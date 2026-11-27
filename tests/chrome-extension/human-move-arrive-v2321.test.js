@@ -86,13 +86,13 @@ function makeEnv(plan) {
     ok("押すのは欄の近くに着いた後", e.log.join(",") === "move,move,fire", e.log.join(","));
   }
 
-  console.log("■ 4. 3回でも着かない → 押す（駅の選びを落とさない）・印を残す");
+  console.log("■ 4. 5回動かしても着かない → 押さない（2.8.330・竹内さん「着いてから押す」）・印を残す");
   {
     const e = makeEnv([false]);
     await e.run();
-    ok("動かすのは3回まで", e.moves() === 3, "moves=" + e.moves());
-    ok("最後に1回だけ押す", e.log.filter((x) => x === "fire").length === 1 && e.log[e.log.length - 1] === "fire", e.log.join(","));
-    ok("press_no_arrive が1回残る（DB で数えられる）", e.steps.filter((s) => s.k === "press_no_arrive").length === 1);
+    ok("動かすのは5回まで", e.moves() === 5, "moves=" + e.moves());
+    ok("着かないまま押さない（fire が0）", e.log.filter((x) => x === "fire").length === 0, e.log.join(","));
+    ok("press_no_arrive が1回残る（押さなかった・DB で数えられる）", e.steps.filter((s) => s.k === "press_no_arrive").length === 1);
   }
 
   console.log("■ 5. 点検の一覧（間引きで消えない）");
@@ -106,6 +106,8 @@ function makeEnv(plan) {
       /var _PIN = \/[^\n]*\|move_retry\|press_no_arrive\|press_no_cursor_ui\|/.test(page) && /var _clearKey = \/[^\n]*\|move_retry\|press_no_arrive\|press_no_cursor_ui\|/.test(page));
     ok("手順書の決まりの目印（_moveUntilArrived）が実在する", page.includes("_moveUntilArrived"));
     ok("_AXLX_RULES_DONE に human_move_arrive", /"human_move_arrive",/.test(page));
+    ok("2.8.330: 着かなければ押さない（noarrive で返し、押す処理へ進まない）",
+      /return "noarrive";/.test(page) && /if \(_arr === "noarrive"\)/.test(page) && !/カーソルが着かないまま3回→押した/.test(page));
   }
 
   console.log("■ 6. 悪い入力を止める自己点検（旧の形に戻したら赤になる）");

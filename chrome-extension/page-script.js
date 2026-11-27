@@ -6499,8 +6499,11 @@ function _guideLikeAreaSkip(why) {
        *     reject せず **false で終わる**。旧は _move().then(...) が戻り値を見ずに、待ち時間のあと押していた
        *     ＝カーソルが着く前（途中で止まったまま）に駅のチェックが入る。
        *   → 「着いた」（戻り値 true・かつ見えるカーソルが欄の近く）を確かめ、着かなければ**動かし直す**（最大3回）。
-       *     3回でも着かない時だけ押し（駅の選びを落とさない）、press_no_arrive を残して DB で数えられるようにする。
+       *     ★ 2.8.330 竹内さん「着いてから押す」（選択: 押さずに止める）: 最大5回動かし直しても着かない時は**押さない**。
+       *     押さなかったことを press_no_arrive（押さなかった）として残し、枠に未確認で出す（押したふりをしない）。
+       *     駅の選びを落とす代わりに、落ちた事実を記録して止める（静かに抜けない）。
        */
+      var _MOVE_MAX = 5;
       var _moveTry = 0;
       var _arrivedAt = function (ok) {
         if (ok !== true) return false;
@@ -6559,10 +6562,10 @@ function _guideLikeAreaSkip(why) {
         } catch (_) { _pr = Promise.resolve(false); }
         return _pr.then(function (ok) { return _arrivedAt(ok); }, function () { return false; }).then(function (arrived) {
           if (arrived) return true;
-          if (_moveTry >= 3) {
-            try { if (_audit) _auditStepP("press_no_arrive", String(_opLabel(el)).slice(0, 40) + " カーソルが着かないまま3回→押した"); } catch (_) {}
-            _pressNote("press", "unverified", String(_opLabel(el)).slice(0, 24) + "（カーソルが着かず）");
-            return false;
+          if (_moveTry >= _MOVE_MAX) {
+            // 2.8.330: 着かなければ押さない（ここで止める・次の手は呼び元が決める）
+            try { if (_audit) _auditStepP("press_no_arrive", String(_opLabel(el)).slice(0, 40) + " カーソルが" + _MOVE_MAX + "回着かず→押さなかった"); } catch (_) {}
+            return "noarrive";
           }
           try { if (_audit) _auditStepP("move_retry", String(_opLabel(el)).slice(0, 40) + " カーソルが着く前に止まった→動かし直す" + _moveTry); } catch (_) {}
           return new Promise(function (resv) { setTimeout(resv, 160 + Math.floor(Math.random() * 240)); }).then(function () {
@@ -6579,6 +6582,10 @@ function _guideLikeAreaSkip(why) {
       return _moveUntilArrived().then(function (_arr) {
         if (_arr === "gone") {
           _pressNote("press", "unverified", String(_opLabel(el)).slice(0, 24) + "（押す物が外れた・押さない）");
+          return false;
+        }
+        if (_arr === "noarrive") {
+          _pressNote("press", "unverified", String(_opLabel(el)).slice(0, 24) + "（カーソルが着かず・押さなかった）");
           return false;
         }
         var _dwell = H && H.logNormalDelay ? H.logNormalDelay(280, 0.5) : (180 + Math.floor(Math.random() * 220));

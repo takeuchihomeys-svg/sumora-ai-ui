@@ -63,7 +63,7 @@ console.log("■ 6. まとめて直した押し（検索・並べ替え・確か
   ok("page-script に送る関数 _pressNote がある（axlx-press-note）", /function _pressNote\(what, result, detail\)[\s\S]{0,200}from: "axlx-press-note"/.test(pg));
   ok("検索の押した（search_press_ok）を送る", /_auditStepP\("search_press_ok"[\s\S]{0,120}_pressNote\("search", "pressed", ""\)/.test(pg));
   ok("見えない欄の押し（hidden_press）を確かめられずとして送る", /"hidden_press"[\s\S]{0,260}_pressNote\("press", "unverified"/.test(pg));
-  ok("カーソルが着かず押した（press_no_arrive）を確かめられずとして送る", /"press_no_arrive"[\s\S]{0,300}_pressNote\("press", "unverified"/.test(pg));
+  ok("カーソルが着かず押さなかった（press_no_arrive）を未確認として送る（2.8.330）", /_arr === "noarrive"[\s\S]{0,200}_pressNote\("press", "unverified"/.test(pg) && /"press_no_arrive"/.test(pg));
   ok("見えるカーソル無しの押し（press_no_cursor_ui）を確かめられずとして送る", /"press_no_cursor_ui"[\s\S]{0,260}_pressNote\("press", "unverified"/.test(pg));
   ok("bulk-dl は axlx-press-note を window で受けて _setPressNote へ", /e\.data\.from !== "axlx-press-note"[\s\S]{0,200}_setPressNote\(/.test(dl));
   ok("並べ替えの押せた・押せずを枠へ（_setPressNote sort）", /_setPressNote\("sort", "pressed"/.test(dl) && /_setPressNote\("sort", "not_pressed"/.test(dl));
