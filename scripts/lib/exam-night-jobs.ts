@@ -75,5 +75,7 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-11-28 作業員A（#675・統括役の決め）: 地図の外の off の行は linkage-map.ts に手で写さず、毎晩 --offparts で作り直す（ファイルだけ・DB は読むだけ）
     //   -offparts.json＝地図の外の行（読む所から・auto.<スイッチ>）・-offreasons.json＝built_off の全行の off の理由と鎖の場所
     { name: "地図の外の off の行（#675・offparts の json）", args: ["scripts/audit-off-reasons.ts", "--offparts", `--gen=${jsonPath.replace(/\.json$/, "")}-offparts.json`, `--json=${jsonPath.replace(/\.json$/, "")}-offreasons.json`], timeoutMin: 5 },
+    // 2026-11-29 作業員A（#753）: 土台「気持ち」の物差しを場面で分けて（下書きを出した同じ番・7日・quality_daily の writer_link:latent_kind:in_draft:scene:*）
+    { name: "気持ちを場面で分けて（#753・quality_daily の writer_link:latent_kind:in_draft:scene:*）", args: ["scripts/audit-feeling-by-scene.ts", "--hours=168", "--write"], timeoutMin: 5 },
   ];
 }

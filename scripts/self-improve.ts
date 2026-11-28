@@ -291,6 +291,8 @@ async function main() {
     if (cf) {
       coreRows.push({ metric: "core:foundation", value: cf.score, n: cf.n });
       lines.push(`### 芯: 土台が無い（表 ${cf.tables.join("・")}・4列そろった ${cf.full}/${cf.n}＝${cf.score ?? "—"}%）`, ...cf.gaps.slice(0, 8).map((g) => `- ${g.name}（${currentOwnerOf(g.owner, g.id)}）: 欠け ${g.missing.join("・")}｜${g.detail.slice(0, 80)}`));
+      // 2026-11-29 作業員A（#753・L の #858 と同じ扱い）: 物差しの元の欄の親が off の土台は「on 待ち」＝数が0でも弱い所に数えない
+      if (cf.onWait?.length) lines.push(`- on 待ち（親が off・数が0でも弱いと見ない）: ${cf.onWait.map((x) => `${x.name}（${x.off.join("・")}）`).join("／")}`);
       for (const g of cf.gaps.slice(0, 5)) coreFix.push(`土台が無い: ${g.name}（欠け ${g.missing.join("・")}）→ ${currentOwnerOf(g.owner, g.id)}`);
     }
     // 芯 ① の穴の型①「作ったのに回っていない」（check-stale・cron の最後の記録・毎日の数の最後の日・統括役 11/21 の5つの型）
