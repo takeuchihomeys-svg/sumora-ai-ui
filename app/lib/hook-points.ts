@@ -10,6 +10,7 @@
 //   SENT_HOOK_WEIGHT=on … 🌟の像の比べ（STAR_SENT_LIKE=on の時）で、刺さった点の軸の点を2倍にする（既定 off）
 // テスト: app/lib/__tests__/hook-points.test.ts
 import { splitOurSend, readUptake, HOOK_POINTS, type HookPoint } from "@/app/lib/our-send-uptake";
+import { stagedOn, STAGE_OFF } from "@/app/lib/switch-stage";
 
 type Env = Record<string, string | undefined>;
 const envOf = (): Env => (typeof process !== "undefined" ? process.env : {});
@@ -37,12 +38,29 @@ export function hookPointsOf(quotedText: string, replyText: string): HookPoint[]
  *   スイッチ SENT_HOOK_IMAGE_TEXT: 既定 on（記録だけ・customer_hook_points を書く時の読み元だけ）／off で前と同じ
  */
 export const sentHookImageTextOn = (env: Env = envOf()) => String(env.SENT_HOOK_IMAGE_TEXT ?? "").trim().toLowerCase() !== "off";
-export const isImageOnlyQuote = (q: string | null | undefined) => { const t = String(q ?? "").replace(/\[画像\]|\s/g, ""); return t.length < 4; };
+/** 2026-11-29 作業員A（#793 (b)）: pickup_id の無い行の画像の引用を、行の物件名・号室・家賃で代わりの文にする（既定 off・段階で読む） */
+export const sentHookImageNameRentOn = (env: Env = envOf()) => stagedOn("SENT_HOOK_IMAGE_NAME_RENT", env, STAGE_OFF);
+export const isImageOnlyQuote =(q: string | null | undefined) => { const t = String(q ?? "").replace(/\[画像\]|\s/g, ""); return t.length < 4; };
 /** 引用先の文の代わり（物件名・号室＋資料の要約）。資料が無ければ "" */
 export function quotedTextForHook(propertyName: string | null | undefined, roomNo: string | null | undefined, summary: string | null | undefined): string {
   const head = [propertyName, roomNo].filter(Boolean).join(" ");
   const body = String(summary ?? "").trim();
   return body ? `${head ? `【${head}】\n` : ""}${body}` : "";
+}
+
+/**
+ * 2026-11-29 作業員A（台帳 #793・統括役の決め (b)）: 物件カードの画像の引用で pickup_id が無い送った物件の行（30日で見た 12行中 11行）は、資料の要約が引けず
+ *   引用先の文が「[画像]」だけ＝刺さった点が必ず 0 だった。その行の読めた値だけで代わりの文を作る（物件名・号室・家賃＝sent_properties にある点の語の列は rent だけ）。
+ *   物件名と号室の両方が読めない時は作らない（""）。家賃は読めた時だけ書き、推測で埋めない。
+ *   スイッチ SENT_HOOK_IMAGE_NAME_RENT: 既定 off（段階で読む・switch-stage の名簿）・記録だけ（customer_hook_points を書く時の読み元だけ）
+ */
+export function quotedTextFromSentRow(propertyName: string | null | undefined, roomNo: string | null | undefined, rent: number | string | null | undefined): string {
+  const name = String(propertyName ?? "").trim(), room = String(roomNo ?? "").trim();
+  if (!name || !room) return "";
+  const r = typeof rent === "number" ? rent : Number(String(rent ?? "").replace(/[,，円\s]/g, ""));
+  // 同じ1行に置く（splitOurSend は行で分ける＝物件の行の点に家賃が入る）
+  const rentPart = Number.isFinite(r) && r >= 10_000 && r <= 2_000_000 ? ` 家賃${Math.round(r).toLocaleString("ja-JP")}円` : "";
+  return `🌟${name} ${room}${rentPart}`;
 }
 
 /** 保存された値を読む（知らない語は捨てる） */
