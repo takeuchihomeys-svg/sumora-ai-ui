@@ -77,5 +77,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "地図の外の off の行（#675・offparts の json）", args: ["scripts/audit-off-reasons.ts", "--offparts", `--gen=${jsonPath.replace(/\.json$/, "")}-offparts.json`, `--json=${jsonPath.replace(/\.json$/, "")}-offreasons.json`], timeoutMin: 5 },
     // 2026-11-29 作業員A（#753）: 土台「気持ち」の物差しを場面で分けて（下書きを出した同じ番・7日・quality_daily の writer_link:latent_kind:in_draft:scene:*）
     { name: "気持ちを場面で分けて（#753・quality_daily の writer_link:latent_kind:in_draft:scene:*）", args: ["scripts/audit-feeling-by-scene.ts", "--hours=168", "--write"], timeoutMin: 5 },
+    // 2026-11-29 作業員A（#766）: 土台「決めに行く」の物差しを場面で分けて（決めに行った番の60日の json → 同じ照らしの json の駅で分ける・quality_daily の route:closing:scene:*）
+    { name: "決めに行った番（#766・closing の json・60日）", args: ["scripts/audit-closing-takeuchi.ts", "--days=60", `--json=${jsonPath.replace(/\.json$/, "")}-closing.json`], timeoutMin: 30 },
+    { name: "決めに行くを場面で分けて（#766・quality_daily の route:closing:scene:*）", args: ["scripts/audit-closing-by-scene.ts", `--closing=${jsonPath.replace(/\.json$/, "")}-closing.json`, `--from=${jsonPath}`, "--write"], timeoutMin: 5 },
   ];
 }
