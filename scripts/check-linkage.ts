@@ -52,7 +52,12 @@ export async function checkLinkage() {
   const out = join(tmpdir(), `writer-linkage-cl-${process.pid}.json`);
   try { runTsx(["scripts/audit-writer-linkage.ts", "--hours=24", "--max=60", `--json=${out}`], 180_000); fields = (JSON.parse(readFileSync(out, "utf8")).fields ?? []); } catch { /* 読めなければ地図だけ */ } finally { try { rmSync(out); } catch { /* 無し */ } }
   const owners = new Map(LINKAGE_MAP.map((r) => [r.id, r.owner ?? "-"]));
-  const r = weakLinksOf(rep.results, fields, (id) => owners.get(id) ?? "-");
+  // 2026-11-29 作業員L（朝の1枚 11/27 の 重点の下の種類 focus_sub 0/3）: 作っていない欄（配線が無い・スイッチ off＝self-improve-growth の notBuiltField・毎朝の1枚が「数えない」と書く欄）を
+  //   「届いていない」に数えていた＝数え方の穴。その欄は on 待ちに回す（地図の行の parent_off と同じ扱い）
+  const { notBuiltField } = await import("./lib/self-improve-growth");
+  const nb = fields.filter((f) => notBuiltField(f as never));
+  const r = weakLinksOf(rep.results, fields.filter((f) => !notBuiltField(f as never)), (id) => owners.get(id) ?? "-");
+  for (const f of nb) r.onWait.push({ id: `writer.${f.key}`, owner: "作業員L", why: "書き手への配線が無い・スイッチ off（作っていない欄）" });
   // 物件オススメ → 売上サポ（AIX ツール）の連携（作業員K2 の発見・台帳 #479・竹内さん 11/21）: 通っていない物件は AIX がその物件を理解できない。7日で 90% に届かなければ弱い所
   const av = appealViaToolNow(7, (x) => existsSync(x) || inOriginMain(x));
   if (av && av.rate != null && av.rate < 90) {

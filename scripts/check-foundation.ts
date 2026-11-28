@@ -32,8 +32,15 @@ export async function checkFoundation() {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
   const rows = [...FOUNDATION_N, ...otherTables()];
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
-  const { data } = await sb.from("quality_daily").select("metric").gte("day", since).limit(5000);
-  const seen = new Set(((data ?? []) as Array<{ metric: string }>).map((r) => r.metric));
+  // 2026-11-29 作業員L（朝の1枚 11/27 の「土台が無い: つなぎ（欠け metric）」）: limit(5000) でも Supabase は1回に 1,000行までしか返さない
+  //   （7日で 4,282行）＝あるのに「無い」と数える数え方の穴（foundation:link:tsunagi_rate は 11/29 まで毎日ある）。1,000行ずつ全部読む（metric の列だけ）
+  const seen = new Set<string>();
+  for (let from = 0; from < 50_000; from += 1000) {
+    const { data, error } = await sb.from("quality_daily").select("metric").gte("day", since).order("id", { ascending: true }).range(from, from + 999);
+    if (error) throw new Error(`quality_daily: ${error.message}`);
+    for (const r of (data ?? []) as Array<{ metric: string }>) seen.add(r.metric);
+    if ((data ?? []).length < 1000) break;
+  }
   const codeText = (() => { try { return readdirSync("app/lib").filter((f) => f.endsWith(".ts")).map((f) => readFileSync(join("app/lib", f), "utf8")).join("\n"); } catch { return ""; } })();
   const gaps = foundationGapsOf(rows, {
     // 2026-11-21 統括役: 作業ツリーが古いと台本を見落とす＝今の作業ツリーか origin/main のどちらかにあれば、ある事にする

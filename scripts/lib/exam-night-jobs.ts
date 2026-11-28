@@ -47,6 +47,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "お客様のカルテの物差し（quality_daily karte:*）", args: ["scripts/audit-customer-karte.ts", "--days=7", "--max-conv=150", "--write", "--wait-min=20"], timeoutMin: 15 },
     // 2026-11-28 作業員L（統括役の決め・試験の費用は llm_usage_logs の名札で数えるのが正）: 前の3晩の 係の試験・手元の試験・ほか（DB の関数 exam_cost_by_night の集計1本・LLM 0）
     { name: "試験の費用の名札ごとの数え（quality_daily exam_cost:*）", args: ["scripts/audit-exam-cost-daily.ts", "--nights=3", "--write"], timeoutMin: 5 },
+    // 2026-11-29 作業員L（朝の1枚 11/27 の next.situation_grasp「本番の直近の記録に1行も無い」）: 現状把握の物差しを係の答案の新しい3本に当てて cron_run_logs に1行（ファイルだけ読む・LLM 0・DB は書くだけ）
+    { name: "現状把握の物差し（cron_run_logs situation-grasp）", args: ["scripts/audit-situation-grasp.ts", "--latest=3", "--write"], timeoutMin: 10 },
     // 2026-11-28 作業員L（#811 任せられる度）: 番の行（個人情報あり＝係の置き場の json の隣・リポジトリに置かない）→ 場面ごとの表を quality_daily deleg:* に（LLM 0）
     { name: "任せられる度の番の行（#811 の元）", args: ["scripts/audit-split-reply-aix.ts", "--days=30", `--out=${jsonPath}.deleg-turns.jsonl`], timeoutMin: 20 },
     { name: "任せられる度（quality_daily deleg:*）", args: ["scripts/audit-delegation-index.ts", `--from=${jsonPath}.deleg-turns.jsonl`, "--write", "--wait-min=10"], timeoutMin: 15 },
