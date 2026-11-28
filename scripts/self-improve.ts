@@ -44,6 +44,7 @@ import { inOriginMain } from "./check-foundation";
 import { mapDaily, type QdOut } from "./lib/metric-map-server";
 import { orderSheetLines } from "./lib/sheet-order";
 import { isHoleReachDay, holesNotReached, holesMaxNew, type HoleRow } from "./lib/hole-reach-weekly";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -72,7 +73,7 @@ const famOf = (t: string | null | undefined) => (t === "property_send" || t === 
  *  押した AIX の直前24時間のブレインの判断の後に、お客様の新しい発言もスタッフの手打ちも無い番・ブレインが aix で同じ系統なら一致）。竹内さんの番は messages.staff_writer */
 async function measureDay(d: string) {
   const s0 = new Date(`${d}T00:00:00+09:00`).toISOString(), e0 = new Date(Date.parse(s0) + 86_400_000).toISOString();
-  const { data: wt } = await sb.from("line_watch_turns").select("verdict,vd_writer:verdict_detail->>staff_writer").gte("customer_turn_at", s0).lt("customer_turn_at", e0).not("verdict", "is", null).neq("verdict", "na").limit(3000);
+  const { data: wt } = await fetchAllRowsResult((f, t) => sb.from("line_watch_turns").select("verdict,vd_writer:verdict_detail->>staff_writer").gte("customer_turn_at", s0).lt("customer_turn_at", e0).not("verdict", "is", null).neq("verdict", "na").order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(3000)） */);
   const turns = (wt ?? []) as Array<{ verdict: string; vd_writer: string | null }>;
   const isMatch = (v: string) => v === "same" || v === "same_meaning";
   const m = (rs: typeof turns) => ({ n: rs.length, match: pct(rs.filter((r) => isMatch(r.verdict)).length, rs.length) });
@@ -85,7 +86,7 @@ async function measureDay(d: string) {
     const from = new Date(Date.parse(s0) - 86_400_000).toISOString();
     const [mq, bq] = await Promise.all([
       sb.from("messages").select("sender,created_at,is_aix_generated,staff_writer,line_message_id").eq("conversation_id", c).gte("created_at", from).lt("created_at", e0).order("created_at").limit(3000),
-      sb.from("brain_decision_logs").select("created_at,suggested_action,suggested_reply_mode").eq("conversation_id", c).gte("created_at", from).lt("created_at", e0).order("created_at").limit(2000),
+      fetchAllRowsResult((f, t) => sb.from("brain_decision_logs").select("created_at,suggested_action,suggested_reply_mode").eq("conversation_id", c).gte("created_at", from).lt("created_at", e0).order("created_at").order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(2000)） */),
     ]);
     const ms = (mq.data ?? []) as Array<{ sender: string; created_at: string; is_aix_generated: boolean | null; staff_writer: string | null; line_message_id: string | null }>;
     const bs = (bq.data ?? []) as Array<{ created_at: string; suggested_action: string | null; suggested_reply_mode: string | null }>;
@@ -191,7 +192,7 @@ async function main() {
       try {
         const co = await import("../app/lib/conductor-ownership");
         const since1 = new Date(now - 864e5).toISOString();
-        const { data: dl } = await sb.from("brain_decision_logs").select("conversation_id,created_at,digest").gte("created_at", since1).limit(3000);
+        const { data: dl } = await fetchAllRowsResult((f, t) => sb.from("brain_decision_logs").select("conversation_id,created_at,digest").gte("created_at", since1).order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(3000)） */);
         const { data: al } = await sb.from("aix_usage_logs").select("conversation_id,created_at,aix_type").gte("created_at", since1).limit(3000);
         const cs = co.ownershipTable(((dl ?? []) as Array<{ conversation_id: string; created_at: string; digest: Record<string, unknown> | null }>).map((r) => ({ conv: r.conversation_id, at: r.created_at, digest: r.digest ?? {} })), ((al ?? []) as Array<{ conversation_id: string; created_at: string; aix_type: string | null }>).map((r) => ({ conv: r.conversation_id, at: r.created_at, type: String(r.aix_type ?? "") })));
         for (const r of CONDUCTOR_DUTY) { const pl = co.dutyPartLine(r.partKeys, cs); if (pl) lines.push(`  - ${r.name}`, pl); }
@@ -276,7 +277,7 @@ async function main() {
     // 2026-11-24 作業員A（統括役の決め・COMPOSE_PLAN_REUSE=shadow 既定）: 前の日の返信の番で、設計図が作られた番・使い回しで作れた番（shadow の印）・作られなかった番（軽い読み・日付で絞る）
     try {
       const from = new Date(Date.parse(dayStart)).toISOString(), to = new Date(Date.parse(dayStart) + 86_400_000).toISOString();
-      const { data: wt } = await sb.from("line_watch_turns").select("cp:materials->reply->compose_plan, sh:materials->reply->compose_plan_reuse_shadow, sk:materials->reply->compose_plan_skip").gte("created_at", from).lt("created_at", to).limit(3000);
+      const { data: wt } = await fetchAllRowsResult((f, t) => sb.from("line_watch_turns").select("cp:materials->reply->compose_plan, sh:materials->reply->compose_plan_reuse_shadow, sk:materials->reply->compose_plan_skip").gte("created_at", from).lt("created_at", to).order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(3000)） */);
       const w = (wt ?? []) as Array<{ cp: unknown; sh: { built?: boolean } | null; sk: { reason?: string } | null }>;
       const made = w.filter((x) => x.cp).length, shadowBuilt = w.filter((x) => x.sh?.built).length, skip = w.filter((x) => x.sk).length;
       const reasons = new Map<string, number>(); for (const x of w) if (x.sk?.reason) reasons.set(x.sk.reason, (reasons.get(x.sk.reason) ?? 0) + 1);
@@ -740,7 +741,7 @@ async function main() {
   //   渡った数（最後の通の時刻で読んだ）より本当の今の数が多い番＝統括に渡り損ねた番。数日見て on を決める
   if (!only || doCandidates) {
     const { parseOverdueNowDigest } = await import("../app/lib/conductor-overdue-promises");
-    const { data: odn } = await sb.from("brain_decision_logs").select("odn:digest->odn").gte("created_at", new Date(now - 86_400_000).toISOString()).not("digest->odn", "is", null).limit(2000);
+    const { data: odn } = await fetchAllRowsResult((f, t) => sb.from("brain_decision_logs").select("odn:digest->odn").gte("created_at", new Date(now - 86_400_000).toISOString()).not("digest->odn", "is", null).order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(2000)） */);
     const rs = ((odn ?? []) as Array<{ odn: unknown }>).map((r) => parseOverdueNowDigest(r.odn)).filter((x): x is NonNullable<typeof x> => !!x);
     if (rs.length) {
       const miss = rs.filter((r) => r.nNow > (r.nTurn ?? 0));
@@ -755,7 +756,7 @@ async function main() {
   if (!only || doCandidates) {
     try {
       const { materialPriorityMeasures } = await import("../app/lib/material-priority");
-      const { data: dg } = await sb.from("brain_decision_logs").select("conversation_id, created_at, conversation_status, digest").gte("created_at", new Date(now - 86_400_000).toISOString()).neq("source", "test").limit(2000);
+      const { data: dg } = await fetchAllRowsResult((f, t) => sb.from("brain_decision_logs").select("conversation_id, created_at, conversation_status, digest").gte("created_at", new Date(now - 86_400_000).toISOString()).neq("source", "test").order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(2000)） */);
       const rowsD = (dg ?? []) as Array<{ conversation_id: string; created_at: string; conversation_status: string | null; digest: Record<string, unknown> | null }>;
       const ds = rowsD.map((r) => r.digest ?? {});
       if (ds.length) {
@@ -846,7 +847,7 @@ async function main() {
       try {
         const srw = await import("../app/lib/switch-regress-watch");
         const { data: vers } = await sb.from("brain_switch_versions").select("switches, first_seen_at").order("first_seen_at", { ascending: true }).limit(200);
-        const { data: qd } = await sb.from("quality_daily").select("day, metric, scope, value, n, source").in("metric", [...srw.WATCH_METRICS]).gte("day", jstDay(now - 70 * 86_400_000)).limit(2000);
+        const { data: qd } = await fetchAllRowsResult((f, t) => sb.from("quality_daily").select("day, metric, scope, value, n, source").in("metric", [...srw.WATCH_METRICS]).gte("day", jstDay(now - 70 * 86_400_000)).order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(2000)） */);
         const watch = srw.groupByOnDay(srw.switchesToWatch(srw.switchOnDays((vers ?? []) as never), jstDay(now)));
         items.push(...bh.regressItems(watch.map((w) => srw.decideSwitchRegress({ ...w, rows: (qd ?? []) as never, todayYmd: jstDay(now) }))));
       } catch (e) { items.push({ area: "効き", label: "on の部品の前後比べ", status: "unknown", owner: "作業員A", why: `読めない（${e instanceof Error ? e.message.slice(0, 60) : e}）` }); }

@@ -5,13 +5,14 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { focusTable, focusLine, type WatchRow } from "./lib/exam-focus-scenes";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 const DAYS = Number(process.argv.find((a) => a.startsWith("--days="))?.slice(7) ?? "14");
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "", { auth: { persistSession: false } });
 const DICT = join(__dirname, "..", "..", "..", "..", ".claude", "exam-cache", "exam-dictionary.json");
 
 async function main() {
-  const { data, error } = await sb.from("line_watch_turns").select("scene_key, tpo_label, verdict, verdict_detail, brain_reply_mode, brain_action, staff_aix").gte("customer_turn_at", new Date(Date.now() - DAYS * 864e5).toISOString()).limit(5000);
+  const { data, error } = await fetchAllRowsResult((f, t) => sb.from("line_watch_turns").select("scene_key, tpo_label, verdict, verdict_detail, brain_reply_mode, brain_action, staff_aix").gte("customer_turn_at", new Date(Date.now() - DAYS * 864e5).toISOString()).order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(5000)） */);
   if (error) throw error;
   const rows: WatchRow[] = ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
     scene: String(r.scene_key ?? r.tpo_label ?? "-"), verdict: (r.verdict as string | null) ?? null,
