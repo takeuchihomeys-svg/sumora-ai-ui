@@ -699,6 +699,52 @@
       setTimeout(function () { try { _liveDlStep("perf_loaf", (pageKind() + " 60秒 " + summary()).slice(0, 80)); } catch (_) {} }, 60000);
     } catch (_) {}
   })();
+  /**
+   * ★ 2.8.329 竹内さん「同じのが大量に入って重くて固まっていないか」「読み込みがなぜそんなに多いのか」:
+   *   動きは変えず、読み込みの帳簿を取って点検に残す（load-report.ts で見る）。
+   *   ① dl:load … この頁の読み込みの種類（押した＝navigate／読み直し＝reload／戻る＝back_forward）と、前の読み込みからの秒数。
+   *      同じ住所（パス＋検索）を30秒以内にもう一度読んだ時は「同じ住所を30秒内に再読込」と書く（頁送りの誤判定もありうる）。
+   *   ② dl:load_sum … 客の完了（_sendBatchDone）の時に、そこまでの読み込みを種類別に数えた1行（数えたら0に戻す）。
+   *   数えは sessionStorage に置く（同じタブの読み直しをまたいで続く）。
+   */
+  (function _axlxLoadLedger() {
+    try {
+      if (window.__axlxLoadLedgerOn) return;
+      window.__axlxLoadLedgerOn = true;
+      var KEY = "axlx_load_ledger";
+      var st = null;
+      try { st = JSON.parse(sessionStorage.getItem(KEY) || "null"); } catch (_) { st = null; }
+      if (!st || typeof st !== "object" || !st.cnt) st = { cnt: { navigate: 0, reload: 0, back_forward: 0, other: 0 }, dup: 0, last: null };
+      var nav = null;
+      try { nav = performance.getEntriesByType("navigation")[0] || null; } catch (_) { nav = null; }
+      var type = nav && nav.type ? String(nav.type) : "other";
+      if (!(type in st.cnt)) type = "other";
+      var key = String(location.pathname || "") + String(location.search || "");
+      var now = Date.now();
+      var gapS = st.last && st.last.at ? Math.round((now - st.last.at) / 1000) : -1;
+      var again = !!(st.last && st.last.key === key && gapS >= 0 && gapS < 30);
+      st.cnt[type] = (Number(st.cnt[type]) || 0) + 1;
+      if (again) st.dup = (Number(st.dup) || 0) + 1;
+      st.last = { key: key, at: now };
+      try { sessionStorage.setItem(KEY, JSON.stringify(st)); } catch (_) {}
+      var kindJa = { navigate: "押した", reload: "読み直し", back_forward: "戻る", other: "その他" }[type] || type;
+      try {
+        _liveDlStep("load", (kindJa + (again ? " 同じ住所を30秒内に再読込" : "") + (gapS >= 0 ? " 前から" + gapS + "秒" : " 最初") + " " + key.slice(-30)).slice(0, 80));
+      } catch (_) {}
+      window.__axlxLoadSum = function (why) {
+        try {
+          var s2 = JSON.parse(sessionStorage.getItem(KEY) || "null");
+          if (!s2 || !s2.cnt) return;
+          var total = Number(s2.cnt.navigate || 0) + Number(s2.cnt.reload || 0) + Number(s2.cnt.back_forward || 0) + Number(s2.cnt.other || 0);
+          _liveDlStep("load_sum", ("客の完了まで 読込" + total + "回（押した" + (s2.cnt.navigate || 0) + " 読み直し" + (s2.cnt.reload || 0)
+            + " 戻る" + (s2.cnt.back_forward || 0) + " 同住所再読込" + (s2.dup || 0) + "） " + String(why || "")).slice(0, 80));
+          s2.cnt = { navigate: 0, reload: 0, back_forward: 0, other: 0 };
+          s2.dup = 0;
+          sessionStorage.setItem(KEY, JSON.stringify(s2));
+        } catch (_) {}
+      };
+    } catch (_) {}
+  })();
   function _liveDlStep(k, d, cid) {
     try { _perfC.live++; } catch (_) {}
     try { _tmark(k, d, cid); } catch (_) {}
@@ -6593,6 +6639,7 @@
       _guideLikeListFlowGrasp("handoff", function (g) {
         try { _tmark("handoff_grasp", (g && g.summary ? g.summary : "handoff").slice(0, 60)); } catch (_) {}
         try { _stampSeriesToNextCustomer(why || "send_batch_done"); } catch (_) {}
+        try { if (window.__axlxLoadSum) window.__axlxLoadSum(why || "send_batch_done"); } catch (_) {}
       });
     } catch (_) {}
     try {
