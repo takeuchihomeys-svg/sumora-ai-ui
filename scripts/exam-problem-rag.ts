@@ -14,9 +14,10 @@ import { maskForEmbedding } from "../app/lib/pii-mask";
 import { SWITCH_REACH } from "./lib/exam-switch-reach";
 import { SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
 import { loadLearnedReach } from "./lib/exam-learned-reach";
-import { SWITCH_SCENE_WORDS, SWITCH_SCENE_WORDS_V2, centerVecs, centroidOf, commentsNearSwitch, ragCandidates, ragEvalOf, ragQueryMode3, reachedIdsOf, rerankWithin, sceneShapeTextV2, shapeCandidatesFrom, subVec, ragMissOf, sceneShapeText, switchSceneText, type RagEvalRun, type RagProblemIn } from "./lib/exam-problem-rag";
+import { SWITCH_SCENE_WORDS, SWITCH_SCENE_WORDS_V2, centerVecs, centroidOf, commentsNearSwitch, ragCandidates, ragEvalOf, ragQueryMode3, reachedIdsOf, rerankWithin, sceneShapeTextV2, subVec, ragMissOf, sceneShapeText, switchSceneText, type RagEvalRun, type RagProblemIn } from "./lib/exam-problem-rag";
 import { readRunsWithMarks } from "./build-exam-dictionary";
 import type { ExamDictionary } from "./lib/exam-dictionary";
+import { shapeCandidates, type ProblemIn } from "./lib/exam-shape-candidates";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const has = (k: string) => process.argv.includes(`--${k}`);
@@ -91,10 +92,10 @@ if (require.main === module) (async () => {
   // ⑤ 前の回（係の結果のファイル・DB なし）: --eval=<results の場所>
   const evalDir = arg("eval");
   const evalRuns: RagEvalRun[] | null = evalDir ? readRunsWithMarks(evalDir).runs.map((r) => ({ label: r.label, switches: r.switches, rows: r.rowsFull })) : null;
-  // ② の受け口: 形の当てはめ（作業員A の決まった計算・来るまでは <exam-cache>/exam-shape-candidates.json）
-  const shapeJson = (() => { try { return JSON.parse(readFileSync(arg("shape-file", join(examCacheRoot(), "exam-shape-candidates.json")), "utf8")); } catch { return null; } })();
+  // ② 形の当てはめ: 作業員A の決まった計算 shapeCandidates（scripts/lib/exam-shape-candidates.ts）を直に呼ぶ
+  //   2026-11-28 作業員L（push の後・統括役の頼み）: A の関数が main に入ったので、置き場の json（exam-shape-candidates.json・--shape-file）の受け口はやめた
   for (const sw of [...new Set([...sws, ...Object.keys(sceneWords)])]) {
-    const s = store.switches[sw]; const shape = shapeCandidatesFrom(shapeJson, sw);
+    const s = store.switches[sw]; const shape = shapeCandidates(sw, ps as unknown as ReadonlyArray<ProblemIn>);
     if (!s && !store.switches[`scene:${sw}`] && !shape) continue;
     // 2026-11-27 統括役の決め: 2段＝届いた例が2問以上あれば重心で・無ければ場面の言葉（SWITCH_SCENE_WORDS）・それも無ければ説明
     const marks = [SWITCH_TARGET_MARK[sw], (SWITCH_REACH[sw] as { mark?: string } | undefined)?.mark].filter((x): x is string => !!x);

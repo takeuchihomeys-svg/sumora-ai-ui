@@ -38,13 +38,6 @@
  ],
  "knownFail": [
   {
-   "file": "aix-catalog.test.ts",
-   "owner": "作業員A",
-   "was": "作業員21",
-   "ledger": 826,
-   "why": "AIX の場面の長さの上限 5,500字を ack が 5,623字で超えた。削るか上限を上げるかは AIX の持ち主の A が決める（統括役の決め 11/27・AIX の文なら提案タブの流れ）"
-  },
-  {
    "file": "auto-next-page-resume.test.ts",
    "owner": "Cursor",
    "ledger": 825
