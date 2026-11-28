@@ -41,7 +41,9 @@ export function weakLinksOf(
   }
   weak.sort((a, b) => (a.rate ?? -1) - (b.rate ?? -1));
   // 穴の型②「記録に残らない（分母が無い）」（統括役 11/21）: 地図の行のうち、値のある番の数（分母）が取れない行＝status unknown（記録の欄が無い・見張りにつないでいない・読めない）
-  const noDenominator = rows.filter((r) => r.status === "unknown").map((r) => ({ id: r.id, owner: ownerOf(r.id), why: r.why }));
+  // 2026-11-29 統括役の決め（#866）: 分母を持たない道具の行（地図の fill が src none で読む側も無い＝next.measure など）は「記録に残らない」に数えない
+  const toolRows = new Set(LINKAGE_MAP.filter((m) => m.fill.src === "none" && !m.readers.length).map((m) => m.id));
+  const noDenominator = rows.filter((r) => r.status === "unknown" && !toolRows.has(r.id)).map((r) => ({ id: r.id, owner: ownerOf(r.id), why: r.why }));
   return { score: measured.length ? Math.round((connected / measured.length) * 1000) / 10 : null, measured: measured.length, connected, weak, noDenominator, onWait };
 }
 
