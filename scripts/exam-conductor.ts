@@ -1465,13 +1465,26 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
         const nz = nightZeroCostDue(readJson<{ key?: string } | null>(nzFile, null)?.key ?? null, Date.now(), process.env);
         if (nz.due) {
           mkdirSync(MARKS, { recursive: true });
-          writeFileSync(nzFile, JSON.stringify({ key: nz.key, at: new Date().toISOString() })); // 先に印＝失敗しても同じ晩に繰り返さない
+          // 2026-11-29 作業員L: 起動の失敗で鍵を戻した晩は、その回数（tries）を持ち越す（3回で止める）
+          const nzPrev = readJson<{ released?: string; tries?: number } | null>(nzFile, null);
+          const nzTries = nzPrev?.released === nz.key ? Number(nzPrev.tries ?? 0) : 0;
+          writeFileSync(nzFile, JSON.stringify({ key: nz.key, at: new Date().toISOString(), ...(nzTries ? { tries: nzTries } : {}) })); // 先に印＝失敗しても同じ晩に繰り返さない
+          // 2026-11-29 作業員L（統括役の見込みの確かめ）: 11/28 の晩は 22:02 に古い係が晩の鍵を使い、22:03 の係の起動し直しで2本目から全部
+          //   「起動に失敗」（終わりの番号 3221225794＝0xC0000142・0秒）で落ちた＝新しい係はその晩を流さなかった。起動の失敗が3本以上なら晩の鍵を戻し、次の回で流し直す
+          let spawnFails = 0;
           for (const st of nightZeroCostSteps(join(MARKS, `route-progress-60d-${nz.key}.json`))) {
             const t0 = Date.now();
             // 2026-11-25 作業員A: shell: true は空白の入った引数（置き場の道筋「竹内 悠馬」）を2つに割る＝--json= の書き先が壊れて落ちた（11/25 22:03 の2つ）。空白のある引数は引用符で包む
             const r = spawnSync("npx", ["tsx", "--env-file=.env.local", ...st.args.map((x) => (/\s/.test(x) ? `"${x}"` : x))], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: st.timeoutMin * 60_000 });
             const tail = String(r.stdout ?? "").trim().split(/\r?\n/).filter(Boolean).pop() ?? "";
+            if (r.status === 3221225794) spawnFails++; // 0xC0000142＝子の起動に失敗（係の起動し直し・資源の不足）
             log(`晩の費用0の仕事・${st.name}: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）`}・${Math.round((Date.now() - t0) / 1000)}秒・${tail.slice(0, 160)}`);
+          }
+          if (spawnFails >= 3) {
+            const prevTries = Number((readJson<{ tries?: number; released?: string } | null>(nzFile, null) as { tries?: number } | null)?.tries ?? 0);
+            const tries = prevTries + 1;
+            if (tries < 3) { writeFileSync(nzFile, JSON.stringify({ key: null, released: nz.key, tries, at: new Date().toISOString(), why: `起動に失敗 ${spawnFails}本` })); log(`  晩の費用0の仕事: 起動に失敗 ${spawnFails}本＝晩の鍵 ${nz.key} を戻した（次の回で流し直す・${tries}回目）`); }
+            else log(`  ⚠ 晩の費用0の仕事: 起動に失敗 ${spawnFails}本が ${tries} 回続いた＝この晩は流さない（統括役へ）`);
           }
         }
         // 2026-11-21 作業員N（統括役の確かめ: quality_daily に growth:*・core:*・found:* が1行も無かった＝毎朝の1枚を流す所が無かった）:
