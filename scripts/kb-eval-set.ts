@@ -462,4 +462,6 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   {q: "入居時期が先のお客様に今から探すか時期を伝えて待つかの線は何日",gold: ["442426b2"],from: "decision-1128"},
   {q: "入居まで2ヶ月先のお客様に連絡の日を約束するか今から物件を探すか",gold: ["442426b2"],from: "decision-1128"},
   {q: "入居時期が分からないお客様は探す約束か時期の約束か",gold: ["442426b2"],from: "decision-1128"},
+  {q: "クロージングの番でちゃんと決めに行く・チャンスを見極める竹内さんの指示",gold: ["76b69145"],from: "instruction-1123"},
+  {q: "申込に誘う時を見逃さず早すぎもしないように強化するという決まりは",gold: ["76b69145"],from: "instruction-1123"},
 ];
