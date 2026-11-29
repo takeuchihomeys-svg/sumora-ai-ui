@@ -761,6 +761,14 @@ async function deepseekJson(sys: string, user: string, modelOverride?: string, o
       const usd1 = pr && j.usage ? (((j.usage.prompt_cache_miss_tokens ?? 0) * pr.in + (j.usage.prompt_cache_hit_tokens ?? 0) * pr.read + (j.usage.completion_tokens ?? 0) * pr.out) / 1e6) * (pr.peakDouble && isDeepseekPeakAt(new Date()) ? 2 : 1) : 0;
       judgeCost.usd += usd1;
       judgeCost.calls++;
+      // 2026-11-29 作業員L（統括役の頼み・試験の費用の数え方の直し）: 判定（DeepSeek 直）は llm_usage_logs に1行も残らず、試験の費用の物差し（exam_cost_by_night）から抜けていた（7日 $4.81）。
+      //   名札 exam_judge で1行残す（本当に呼んだ時だけ・再生と判定の控えは数えない）。止める EXAM_JUDGE_USAGE_LOG=off
+      if ((process.env.EXAM_JUDGE_USAGE_LOG ?? "").trim().toLowerCase() !== "off") {
+        try {
+          const { recordAltUsage } = await import("../app/lib/llm-usage-recorder");
+          recordAltUsage({ model, action: sys.includes("下書きを採点") ? "exam_judge_draft" : "exam_judge", conversationId: null, usage: { input_tokens: j.usage?.prompt_cache_miss_tokens ?? 0, cache_read_input_tokens: j.usage?.prompt_cache_hit_tokens ?? 0, output_tokens: j.usage?.completion_tokens ?? 0 }, status: 200, errorType: null, durationMs: 0, sysHead: sys.slice(0, 80), sysKeyFull: null, maxTokens: null });
+        } catch { /* 記録できなくても判定は続ける */ }
+      }
       judgeCost.tokens.hit += j.usage?.prompt_cache_hit_tokens ?? 0; judgeCost.tokens.miss += j.usage?.prompt_cache_miss_tokens ?? 0; judgeCost.tokens.out += j.usage?.completion_tokens ?? 0;
       // 10/20: 判定（DeepSeek 直）は llm_usage_logs に残らない＝手元の記録（local-llm-spend.jsonl）に足す＝試験のブレインの1日の上限に数える（旧は数えていなかった）
       try { const { appendLocalSpend } = await import("./lib/brain-self-review-io"); appendLocalSpend({ at: new Date().toISOString(), tool: "brain-exam-judge", usd: usd1, calls: 1, model, cacheHit: j.usage?.prompt_cache_hit_tokens ?? 0, cacheMiss: j.usage?.prompt_cache_miss_tokens ?? 0, out: j.usage?.completion_tokens ?? 0, label: LABEL }); } catch { /* 記録の失敗で止めない */ }

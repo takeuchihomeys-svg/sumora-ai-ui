@@ -6201,6 +6201,8 @@ LANGUAGE sql STABLE AS $$
            WHEN l.model ~ '^gpt-6[.]1-terra' THEN 5 WHEN l.model ~ '^gpt-6-luna' THEN 0.5 ELSE 0 END AS p_out,
       (l.model ~ 'deepseek') AS peak) pr
     WHERE l.env LIKE 'local%'
+      -- 2026-11-29 作業員L（統括役の頼み）: 拡張の学び（learn_supervisor_pro 等・名札 learn_*）は手元で流すが試験ではない＝試験の費用から外す
+      AND COALESCE(l.action, '') !~ '^learn_'
       AND l.created_at >= (p_from::timestamp + interval '12 hours' - interval '9 hours')
       AND l.created_at < ((p_to + 1)::timestamp + interval '12 hours' - interval '9 hours')
   ), er AS (
