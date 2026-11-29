@@ -36,8 +36,15 @@ const rows = [
 const ins = inputsFromDeleg(rows);
 const cond = ins.find((x) => x.scene === "conditions")!;
 assert.equal(cond.n, 58); assert.equal(cond.match, 22); assert.equal(cond.danger, 18); assert.equal(cond.causes.aixMixup, 2); assert.equal(cond.matchSource, "as_is");
-// 影の数があればそちらで数える
-assert.equal(inputsFromDeleg(rows, new Map([["conditions", { judged: 30, same: 25 }]])).find((x) => x.scene === "conditions")!.matchSource, "shadow_same");
+// 同じ意味の列は並べるだけ（駅はそのまま送れた列で決める）
+{ const ci = inputsFromDeleg(rows, new Map([["conditions", { judged: 30, same: 25 }]])).find((x) => x.scene === "conditions")!;
+  assert.equal(ci.matchSource, "as_is"); assert.equal(ci.match, 22); assert.deepEqual(ci.sameMeaning, { k: 25, n: 30 }); }
+// 言い回しだけの直しが多い場面（同じ意味 90%・そのまま 30%・危ない 0・取り違え 0）＝文の書き方を直す
+{ const c = autoCellOf(mk({ n: 50, match: 15, sameMeaning: { k: 45, n: 50 } })); assert.equal(c.station.key, "auto:shadow"); assert.equal(c.state, "auto:shadow.low_match_style"); assert.equal(c.styleGap, 60); }
+// 両方低い＝中身の外れ
+assert.equal(autoCellOf(mk({ n: 50, match: 15, sameMeaning: { k: 20, n: 50 } })).state, "auto:shadow.low_match");
+// 同じ意味が高くても、そのまま送れた列が低ければ一致が十分にしない
+assert.equal(autoCellOf(mk({ n: 100, match: 50, sameMeaning: { k: 100, n: 100 } })).station.key, "auto:shadow");
 const map = autoReplyMap(ins);
 assert.equal(map.cells.length, 1, "全体の行は場面に数えない");
 assert.equal(map.cells[0].station.key, "auto:shadow"); assert.equal(map.cells[0].branch, "aix_fix");

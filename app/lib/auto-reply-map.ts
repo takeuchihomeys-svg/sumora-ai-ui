@@ -32,6 +32,8 @@ const stationByKey = (k: AutoStationKey) => AUTO_STATIONS.find((s) => s.key === 
 /** 線（shadow-auto-reply.sceneReadiness と同じ: 判定 n≥20・同じの下限≥95%・AIX の番 0・危ない間違い 0） */
 export const AUTO_MAP_MIN_N = 20;
 export const AUTO_MAP_LOWER_MIN = 0.95;
+/** 同じ意味の率がそのまま送れた率よりこれ以上高い時、言い回しの直しが多いと読む（pt） */
+export const STYLE_GAP_PT = 20;
 
 /** Wilson の下限（95%）。shadow-auto-reply.wilsonLower と同じ式（ここは import の無い純関数にする） */
 export function wilsonLower(k: number, n: number, z = 1.96): number | null {
@@ -47,9 +49,11 @@ export type MissCauses = {
 };
 export type AutoSceneInput = {
   scene: string;
-  /** 一致を数えた番（返信の番で下書きと送った文がある）。shadow があれば shadow の判定の数 */ n: number;
-  /** 一致した番（shadow の same・same_meaning、無ければ as_is のそのまま） */ match: number;
-  /** どちらで数えたか */ matchSource: "shadow_same" | "as_is" | null;
+  /** 一致を数えた番（返信の番で下書きと送った文がある・任せられる度の as_is の分母） */ n: number;
+  /** そのまま送れた番（as_is）。自動の駅に進めるのはこの列（統括役の決め 11/29） */ match: number;
+  /** 数えた元（as_is＝任せられる度） */ matchSource: "as_is" | null;
+  /** 2026-11-29 統括役の決め: 見張りの同じ意味（same・same_meaning）も並べて数える＝直す所の見つけ方（駅は決めない）。null＝数の出所が無い */
+  sameMeaning?: { k: number; n: number } | null;
   /** 危ない間違い（値の間違い＋約束の言い過ぎ） */ danger: number;
   /** AIX の番の数（その場面でスタッフがすぐ AIX を押した番） */ aixTurns: number;
   /** 外れの原因 */ causes: MissCauses;
@@ -61,6 +65,8 @@ export type AutoBranch = "danger_back" | "danger_fix" | "aix_fix" | "wait_n" | n
 export type AutoCell = {
   scene: string; station: AutoStation; state: string; branch: AutoBranch; next: string;
   n: number; match: number; matchRate: number | null; lower: number | null; danger: number; aixMixup: number | null; matchSource: AutoSceneInput["matchSource"];
+  /** 同じ意味の列（駅は決めない） */ smRate: number | null; smN: number | null;
+  /** 同じ意味の率 − そのまま送れた率（pt）＝言い回しだけの直しの多さ */ styleGap: number | null;
   why: string;
 };
 
@@ -81,7 +87,10 @@ export function autoCellOf(i: AutoSceneInput, o: { minN?: number; lowerMin?: num
   const lower = wilsonLower(i.match, i.n);
   const matchRate = i.n ? Math.round((i.match / i.n) * 1000) / 10 : null;
   const aix = i.causes.aixMixup;
-  const base = { scene: i.scene, n: i.n, match: i.match, matchRate, lower, danger: i.danger, aixMixup: aix, matchSource: i.matchSource };
+  const sm = i.sameMeaning && i.sameMeaning.n > 0 ? i.sameMeaning : null;
+  const smRate = sm ? Math.round((sm.k / sm.n) * 1000) / 10 : null;
+  const styleGap = smRate != null && matchRate != null ? Math.round((smRate - matchRate) * 10) / 10 : null;
+  const base = { scene: i.scene, n: i.n, match: i.match, matchRate, lower, danger: i.danger, aixMixup: aix, matchSource: i.matchSource, smRate, smN: sm ? sm.n : null, styleGap };
   const enough = i.n >= minN && lower != null && lower >= lowerMin && i.danger === 0 && !aix;
   // 上から: 許しと自動の会話（今は無い）
   let st: AutoStationKey = i.n > 0 ? "shadow" : "draft_only";
@@ -107,7 +116,9 @@ export function autoCellOf(i: AutoSceneInput, o: { minN?: number; lowerMin?: num
     if (aix) { state = "aix_mixup"; branch = branch ?? "aix_fix"; next = "返信か AIX かの判断を直す（AIX の番を返信にしない・P0 の3つ目）"; }
     else if (i.danger > 0) { state = "danger"; branch = branch ?? "danger_fix"; next = "危ない間違い（値の間違い・約束の言い過ぎ）を0にする（材料の届きと出口の決まった計算）"; }
     else if (i.n < minN) { state = "counting"; branch = "wait_n"; next = `数を待つ（あと ${minN - i.n} 番）`; }
-    else { state = "low_match"; next = "そのまま送れない直しを型に分け、多い型から直す（材料が届かない／場面の読み違い）"; }
+    // 同じ意味の列で直す所を分ける: 同じ意味が高いのにそのまま送れない＝言い回しの直しが多い（文の書き方）／両方低い＝中身の外れ（材料・読み違い）
+    else if (styleGap != null && styleGap >= STYLE_GAP_PT) { state = "low_match_style"; next = `言い回しだけの直しが多い（同じ意味 ${smRate}%・そのまま ${matchRate}%）＝文の書き方（竹内さんの書き方）を直す`; }
+    else { state = "low_match"; next = "中身の外れを型に分け、多い型から直す（材料が届かない／場面の読み違い）"; }
   } else if (st === "match_enough") { state = "ready"; next = "竹内さんの決めを待つ（自動の許しの一覧に入れるか・一部の会話で試すか）"; }
   else if (st === "partial") { state = "partial"; next = "一部の会話で一致と危ない間違いを見張り、竹内さんの決めで全部へ"; }
   else { state = "auto"; next = "見張りを続ける（危ない間違いが出たら1段戻る）"; }
@@ -126,7 +137,7 @@ export function autoReplyMap(inputs: readonly AutoSceneInput[], o?: { minN?: num
 
 /** 任せられる度（#811）の場面の数を地図の入力にそろえる（quality_daily の deleg:* の1日分から）。shadow の数は無ければ as_is で数える */
 export type DelegDayRow = { metric: string; value: number | string | null; n: number | null; detail?: unknown };
-export function inputsFromDeleg(rows: readonly DelegDayRow[], shadow?: ReadonlyMap<string, { judged: number; same: number }>): AutoSceneInput[] {
+export function inputsFromDeleg(rows: readonly DelegDayRow[], sameMeaning?: ReadonlyMap<string, { judged: number; same: number }>): AutoSceneInput[] {
   const by = new Map<string, Partial<Record<string, DelegDayRow>>>();
   for (const r of rows) {
     const m = /^deleg:([a-z_]+):(.+)$/.exec(r.metric); if (!m) continue;
@@ -136,11 +147,10 @@ export function inputsFromDeleg(rows: readonly DelegDayRow[], shadow?: ReadonlyM
   const out: AutoSceneInput[] = [];
   for (const [scene, k] of by) {
     const asIs = k.as_is; const det = (asIs?.detail ?? {}) as { asIs?: number };
-    const sh = shadow?.get(scene);
-    const n = sh ? sh.judged : Number(asIs?.n ?? 0);
-    const match = sh ? sh.same : Number(det.asIs ?? 0);
+    const sh = sameMeaning?.get(scene);
     out.push({
-      scene, n, match, matchSource: sh ? "shadow_same" : asIs ? "as_is" : null,
+      scene, n: Number(asIs?.n ?? 0), match: Number(det.asIs ?? 0), matchSource: asIs ? "as_is" : null,
+      sameMeaning: sh ? { k: sh.same, n: sh.judged } : null,
       danger: Number(k.danger?.value ?? 0),
       aixTurns: Number(k.aix_as_reply?.n ?? 0),
       causes: { material: null, misread: null, aixMixup: k.aix_as_reply ? Number(k.aix_as_reply.value ?? 0) : null },
@@ -155,7 +165,7 @@ export function autoMapMetricRows(map: AutoMap): Array<{ metric: string; value: 
   return [
     ...AUTO_STATIONS.map((s) => ({ metric: `automap:station:${s.key.slice(5)}:n`, value: map.byStation[s.key], n: total, detail: { name: s.name } })),
     { metric: "automap:goal:at_all", value: map.goal.atAll, n: total, detail: {} },
-    ...map.cells.map((c) => ({ metric: `automap:scene:${c.scene}`, value: c.station.no, n: c.n, detail: { state: c.state, branch: c.branch, why: c.why, lower: c.lower, danger: c.danger, aix: c.aixMixup, src: c.matchSource } })),
+    ...map.cells.map((c) => ({ metric: `automap:scene:${c.scene}`, value: c.station.no, n: c.n, detail: { state: c.state, branch: c.branch, why: c.why, lower: c.lower, danger: c.danger, aix: c.aixMixup, as_is: c.matchRate, same_meaning: c.smRate, sm_n: c.smN, style_gap: c.styleGap } })),
   ];
 }
 
@@ -173,6 +183,6 @@ export function autoMapLines(map: AutoMap): string[] {
   const s = AUTO_STATIONS.map((x) => `${x.name} ${map.byStation[x.key]}`).join("・");
   return [
     `### 自動返信の地図（記録だけ・自動送信は off のまま）: ${s}（ゴール: 全部で自動 ${map.goal.atAll}/${map.goal.scenes}）`,
-    ...map.cells.slice(0, 10).map((c) => `- ${c.scene}: ${c.station.name}（${c.state}）・一致 ${c.match}/${c.n}（下限 ${c.lower != null ? Math.round(c.lower * 1000) / 10 : "—"}%・${c.matchSource ?? "—"}）・危ない ${c.danger}・AIX の取り違え ${c.aixMixup ?? "—"} → ${c.next}`),
+    ...map.cells.slice(0, 10).map((c) => `- ${c.scene}: ${c.station.name}（${c.state}）・そのまま ${c.match}/${c.n}（下限 ${c.lower != null ? Math.round(c.lower * 1000) / 10 : "—"}%）・同じ意味 ${c.smRate ?? "—"}%（${c.smN ?? 0}番）・危ない ${c.danger}・AIX の取り違え ${c.aixMixup ?? "—"} → ${c.next}`),
   ];
 }
