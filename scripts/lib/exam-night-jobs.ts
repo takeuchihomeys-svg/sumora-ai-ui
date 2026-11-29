@@ -80,5 +80,7 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-11-29 作業員A（#766）: 土台「決めに行く」の物差しを場面で分けて（決めに行った番の60日の json → 同じ照らしの json の駅で分ける・quality_daily の route:closing:scene:*）
     { name: "決めに行った番（#766・closing の json・60日）", args: ["scripts/audit-closing-takeuchi.ts", "--days=60", `--json=${jsonPath.replace(/\.json$/, "")}-closing.json`], timeoutMin: 30 },
     { name: "決めに行くを場面で分けて（#766・quality_daily の route:closing:scene:*）", args: ["scripts/audit-closing-by-scene.ts", `--closing=${jsonPath.replace(/\.json$/, "")}-closing.json`, `--from=${jsonPath}`, "--write"], timeoutMin: 5 },
+    // 2026-11-29 作業員A（竹内さん 11/29「試験の弱い部分強化」）: 試験の問題を地図の場面で数え、本番の竹内さん本人の番と比べる（spec.json×同じ照らしの json・quality_daily の exam:scene_problems:*・朝の1枚の弱い駅の行が読む）
+    { name: "試験の問題の場面（exam:scene_problems:*）", args: ["scripts/audit-exam-scene-coverage.ts", `--from=${jsonPath}`, "--write"], timeoutMin: 5 },
   ];
 }

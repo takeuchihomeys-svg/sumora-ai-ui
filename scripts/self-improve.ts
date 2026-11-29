@@ -236,6 +236,14 @@ async function main() {
       const w = ((wq ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; source: string | null }>);
       const d0 = w[0]?.day; const top = w.filter((x) => x.day === d0).sort((a, b) => a.metric.localeCompare(b.metric));
       if (top.length) lines.push(`- 一番弱い駅（${d0}・竹内さん本人の番）: ${top.map((x) => `${x.metric.slice(-1)}. ${String(x.source ?? "").split("・").pop()}（弱さ ${x.value}・番 ${x.n}）`).join("　")}（#687・細分化は audit-route-station-daily）`);
+      // 2026-11-29 作業員A（竹内さん 11/29「試験の弱い部分強化」・統括役の頼み）: 弱い駅の試験の問題の数（晩の audit-exam-scene-coverage --write の exam:scene_problems:<駅>・本番の竹内さん本人の番と並べる）
+      if (top.length) {
+        const nodes = top.map((x) => String(x.source ?? "").split("・").pop() ?? "").filter(Boolean);
+        const { data: eq } = await sb.from("quality_daily").select("day,metric,value,n,detail").in("metric", nodes.map((nd) => `exam:scene_problems:${nd}`)).order("day", { ascending: false }).limit(nodes.length * 3);
+        const er = ((eq ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: { deficit_pt?: number } | null }>);
+        const ed = er[0]?.day;
+        if (ed) lines.push(`- 弱い駅の試験の問題（${ed}・照らしに当たった問題）: ${nodes.map((nd) => { const r = er.find((x) => x.day === ed && x.metric === `exam:scene_problems:${nd}`); return r ? `${nd} 問題 ${r.value ?? 0}（本番の番 ${r.n ?? 0}・不足 ${r.detail?.deficit_pt ?? "—"}pt）` : `${nd} 問題 —`; }).join("　")}（audit-exam-scene-coverage）`);
+      }
     } catch (e) { lines.push(`- 一番弱い駅: 読めない（${String(e).slice(0, 60)}・作業員A）`); }
     // 2026-11-25 作業員A（台帳 #688・竹内さん「なんで AIX の一致がこんなに弱いのか」・統括役の頼み）: スタッフが AIX を押した番でブレインが外した番を組ごとに（30日）。
     //   ④ スタッフだけが知る番（ブレインが知りようのない番）は弱さの数から外して別に数える。quality_daily は --write の時だけ（aix_miss:*_30d）
