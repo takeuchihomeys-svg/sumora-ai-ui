@@ -753,13 +753,19 @@ const baseLabelOf = (cwd: string, label: string): string | null => {
 function killTree(pid?: number): void { try { if (pid) execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" }); } catch { /* 終わった */ } }
 /** npx tsx を子で動かす（出力は outFile に足す）。終わりを待つ */
 function runTsx(cwd: string, argv: string[], env: Record<string, string>, outFile: string): { child: ReturnType<typeof spawn>; done: Promise<number | null> } {
-  return runNpx(cwd, ["tsx", "--env-file=.env.local", ...argv], { ...env, LLM_TEST_MODE: "deepseek-all", EXAM_DAILY_CAP_USD: process.env.EXAM_DAILY_CAP_USD ?? "30" }, outFile);
+  // 2026-11-29 作業員L（#670・Claude との差を見る組）: 依頼の env に LLM_TEST_FINAL_CLAUDE=1 がある時だけ、最後の Claude の確かめで流す（LLM_TEST_MODE を付けない＝
+  //   llm-test-harness は両方付くと止まる）。それ以外は今まで通り deepseek-all
+  const finalClaude = String(env.LLM_TEST_FINAL_CLAUDE ?? "").trim() === "1";
+  return runNpx(cwd, ["tsx", "--env-file=.env.local", ...argv], { ...env, ...(finalClaude ? {} : { LLM_TEST_MODE: "deepseek-all" }), EXAM_DAILY_CAP_USD: process.env.EXAM_DAILY_CAP_USD ?? "30" }, outFile);
 }
 function runNpx(cwd: string, argv: string[], env: Record<string, string>, outFile: string): { child: ReturnType<typeof spawn>; done: Promise<number | null> } {
   const fd = openSync(outFile, "a");
   // Windows は shell 経由で動かす＝空白・日本語のあるパス（C:\Users\竹内 悠馬\…）は引用符で包む
   const q = (a: string) => (process.platform === "win32" && /[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a);
-  const child = spawn(process.platform === "win32" ? "npx.cmd" : "npx", argv.map(q), { cwd, shell: process.platform === "win32", env: { ...process.env, ...env }, stdio: ["ignore", fd, fd] });
+  // 2026-11-29 作業員L: 最後の Claude の確かめ（LLM_TEST_FINAL_CLAUDE=1）の依頼は、係の親の env の LLM_TEST_MODE も外す（両方付くと llm-test-harness が止める）
+  const merged: Record<string, string | undefined> = { ...process.env, ...env };
+  if (String(env.LLM_TEST_FINAL_CLAUDE ?? "").trim() === "1" && !env.LLM_TEST_MODE) delete merged.LLM_TEST_MODE;
+  const child = spawn(process.platform === "win32" ? "npx.cmd" : "npx", argv.map(q), { cwd, shell: process.platform === "win32", env: merged as NodeJS.ProcessEnv, stdio: ["ignore", fd, fd] });
   const done = new Promise<number | null>((res) => child.on("close", (c) => { try { closeSync(fd); } catch { /* */ } res(c); }));
   return { child, done };
 }
