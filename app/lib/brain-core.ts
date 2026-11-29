@@ -3804,6 +3804,8 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (ackSoftNextText) materialMarks.ack_soft_next = ackSoftNextText.length; // 2026-11-27 作業員L（#815 ACK_SOFT_NEXT の印・候補の1行を渡した番だけ）
   // 2026-11-27 作業員L（BRAIN_MATERIAL_MISS_NOTE の印・on で「読めなかった」を材料に足した番だけ・数＝読めなかった材料の数）
   if (materialMissOn && materialMisses.length) materialMarks.material_miss_note = materialMisses.length;
+  // 2026-11-29 作業員L（built_off の仕分け 2A・試験の前の印・記録だけ）: BRAIN_SEVEN_FIELDS=on で出力の欄（7つの欄・潜在の4欄）を頼んだ番だけ字数
+  if (brainSevenOn()) materialMarks.seven_fields = brainSevenOutputItem().length;
   if (msgWindowUnitsMark > 0) materialMarks.msg_window_units = msgWindowUnitsMark; // 2026-11-27 作業員A（BRAIN_MSG_WINDOW_UNITS の届きの印）
   let ackPickupPathGiven = false; // 2026-11-25 作業員A: ピックアップの道の1行を渡した番（ACK_PICKUP_AIX_PATH=on の時だけ・後の aix_follows_contract の書き換えを止める）
   if (aixCardMarkLen) materialMarks.aix_state_card = aixCardMarkLen;
@@ -4105,6 +4107,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
       if (decisions1103.length) (await import("@/app/lib/aix-commander")).noteDecisions1103(conversationId, decisions1103); // 作業員1の AIX の統括（No.21 の相談のきっかけ）が受け取る
       // 2026-11-23 作業員A（#648 の点検の印・記録だけ）: No.15・17・19 の1行を足した番だけ字数を material_marks.d1103_n15/n17/n19 に（off の時は空文字＝付かない）
       (["n15", "n17", "n19"] as const).forEach((k, i) => { if (dl[i]) materialMarks[`d1103_${k}`] = dl[i].length; });
+      if (dl[4]) materialMarks.d1103_n20 = dl[4].length; // 2026-11-29 作業員L（2A）: No.20 保証会社の言い方の1行を足した番だけ
       if (decisions1103.length) { customerStateBlockText += "\n\n" + dl.filter(Boolean).join("\n"); console.log(JSON.stringify({ tag: "brain:decisions-1103", conversationId, hit: decisions1103 })); }
     } catch (e) { console.warn("[brain-core] decisions-1103 skipped:", e instanceof Error ? e.message : String(e)); }
   }
@@ -4250,7 +4253,8 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         try {
           const { data: wide } = await supabase.from("messages").select("text, created_at").eq("conversation_id", conversationId).eq("sender", "customer").order("created_at", { ascending: false }).limit(40);
           const w = ((wide ?? []) as Array<{ text: string | null; created_at: string }>).reverse().map((mm) => ({ text: mm.text, atMs: Date.parse(mm.created_at) })).filter((x) => Number.isFinite(x.atMs));
-          if (w.length > custMsgs.length) custMsgs = w;
+          // 2026-11-29 作業員L（2A・試験の前の印）: 窓の外まで読んで増えた番だけ、増えた通の数
+          if (w.length > custMsgs.length) { materialMarks.timeline_wide = w.length - custMsgs.length; custMsgs = w; }
         } catch { /* 今の窓のまま */ }
       }
       situationTimelineRec = stl.buildTimeline({ customerMsgs: custMsgs, calendar: (cal ?? []) as never, nowMs: Date.now() });
