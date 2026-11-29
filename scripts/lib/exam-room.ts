@@ -43,7 +43,8 @@ export function effScenesOf(rows: ReadonlyArray<{ sw: string; effN?: number; sce
   for (const r of rows) if ((r.effN ?? 0) >= minEff && r.scene) out[r.sw] = [r.scene];
   return out;
 }
-export const roomEffSceneOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.EXAM_ROOM_EFF_SCENE ?? "").trim().toLowerCase() === "on";
+// 2026-11-30 統括役の決め: 試験の側だけの物＝既定 on（=off で戻す）
+export const roomEffSceneOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.EXAM_ROOM_EFF_SCENE ?? "").trim().toLowerCase() !== "off";
 export function roomOf(o: { onSwitches: readonly string[]; turns: readonly RoomTurn[]; table?: Record<string, SwitchReachDef>; scene?: Readonly<Record<string, { where: string }>>; minApplicable?: number; effScenes?: Readonly<Record<string, readonly string[]>> }): RoomResult {
   const table = o.table ?? SWITCH_REACH, scene = o.scene ?? SWITCH_SCENE;
   const sw = o.onSwitches.filter(Boolean);

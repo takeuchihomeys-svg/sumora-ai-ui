@@ -751,6 +751,17 @@ async function main() {
       const aq = j.autoQueue as { on?: boolean; picks?: Array<{ sw: string; ids: string[]; guards: string[]; usd: number }> } | undefined;
       if (aq?.picks?.length) lines.push(`  - 次の晩の組（EXAM_AUTO_QUEUE=${aq.on ? "on＝積んだ" : "off＝選んだだけ"}）: ${aq.picks.map((x) => `${x.sw}（${x.ids.length}+${x.guards.length}問・$${x.usd}）`).join("・")}・計 $${aq.picks.reduce((t, x) => t + x.usd, 0).toFixed(2)}`); } catch { /* 無い晩は出さない */ }
   }
+  // 2026-11-30 作業員L（#684・統括役の決め）: 余地の関所のなぞり（前の7晩・晩の audit-room-rule --write-json）。EXAM_ROOM_GATE はまだ off＝止める組が出始めたら統括役へ
+  if (!only || doCandidates) {
+    try {
+      const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs");
+      const j = JSON.parse(rf(`${examCacheRoot()}/room-rule.json`, "utf8")) as { at?: string; jobs?: number; byDecision?: Record<string, number>; okBetter?: number; blockedBetter?: string[]; deferBetter?: string[] };
+      if (j.at && Date.now() - Date.parse(j.at) < 36 * 3_600_000) {
+        const b = j.byDecision ?? {}, blocked = b.block ?? 0;
+        lines.push(`- 余地の関所のなぞり（#684・前の7晩 ${j.jobs ?? 0}組・EXAM_ROOM_GATE は off）: 余地あり ${b.ok ?? 0}（良くなった ${j.okBetter ?? 0}）・後回し ${b.defer ?? 0}・止める ${blocked}・決めない ${b.unknown ?? 0}${blocked ? `・⚠ 止める組が出た（良くなったのに止める ${(j.blockedBetter ?? []).length}）＝統括役へ` : ""}`);
+      }
+    } catch { /* 晩のなぞりがまだ無い */ }
+  }
   // 2026-11-30 作業員L（#670・統括役の決め）: 場面ごとの切り替えの表（晩の build-provider-scene-table が書く・上げる案は竹内さんに聞く・戻した物）
   if (!only || doCandidates) {
     try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/provider-scene-table.json`, "utf8")) as { morning?: string; at?: string }; if (j.morning && j.at && Date.now() - Date.parse(j.at) < 36 * 3_600_000) lines.push(j.morning); } catch { /* 晩の表がまだ無い */ }

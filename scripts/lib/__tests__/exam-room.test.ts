@@ -52,7 +52,8 @@ console.log("exam-room: ok");
 }
 // 2026-11-30 作業員L（#684）: 表に無いスイッチは試験の土台の効く問題の場面で効く番を見る（EXAM_ROOM_EFF_SCENE・既定 off）
 {
-  assert.equal(roomEffSceneOn({}), false);
+  assert.equal(roomEffSceneOn({}), true, "既定 on（11/30 統括役）");
+  assert.equal(roomEffSceneOn({ EXAM_ROOM_EFF_SCENE: "off" }), false);
   assert.deepEqual(effScenesOf([{ sw: "X_ONE", effN: 1, scene: "ack" }, { sw: "X_TWO", effN: 3, scene: "ack" }, { sw: "X_NOSCENE", effN: 5, scene: null }]), { X_TWO: ["ack"] });
   const t = (scene: string, mismatch: boolean) => ({ conv: "c", at: 0, isReply: true, mismatch, materials: {}, scene });
   const turns = [...Array(9).fill(t("ack", false)), t("ack", true), ...Array(5).fill(t("question", true))];

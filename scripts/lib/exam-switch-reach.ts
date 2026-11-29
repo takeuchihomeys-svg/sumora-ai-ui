@@ -83,6 +83,15 @@ export const SWITCH_REACH: Record<string, SwitchReachDef> = {
   APPLY_ROUTE_GREETING_SENT_SKIP: { mark: "route_next_by_turn", partial: "APPLY_ROUTE_NEXT_BY_TURN と同じ印（このスイッチだけの印は無い）", fixes: { scene: ["ack"] } },
   //   BRAIN_DEMOTE_ANSWERABLE_DIRECT: 印 answerable_direct_fired が出た q127（question）・q123・q209（cost）・q205（property_share）
   BRAIN_DEMOTE_ANSWERABLE_DIRECT: { mark: "answerable_direct_fired", fixes: { scene: ["question", "cost", "property_share"] } },
+  // 2026-11-30 作業員L（#684・統括役の決め・次の4つ）: 同じく on の回で印が出た問題の場面から（手元の結果の写し・全作業ツリー）
+  //   CHECK_ORDER_GUIDE: 印 check_order_guide 11問＝property_share 4・viewing 3・conditions 2・ack 2
+  CHECK_ORDER_GUIDE: { mark: "check_order_guide", fixes: { scene: ["property_share", "viewing", "conditions", "ack"] } },
+  //   BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3: 印 date_wish_s3_fired 1問＝viewing（内覧の日の希望の信号＝場面は viewing だけ）
+  BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3: { mark: "date_wish_s3_fired", fixes: { scene: ["viewing"] } },
+  //   CHECK_NOW_POSSIBLE_LINE: 印 check_now_possible 7問＝property_share 5・question 1・cost 1
+  CHECK_NOW_POSSIBLE_LINE: { mark: "check_now_possible", fixes: { scene: ["property_share", "question", "cost"] } },
+  //   ACK_SOFT_NEXT: 印 ack_soft_next 5問＝other 3・considering 1・cost 1
+  ACK_SOFT_NEXT: { mark: "ack_soft_next", fixes: { scene: ["other", "considering", "cost"] } },
   // 2026-11-23 作業員A（統括役の頼み・#662 の「持つ」が欠けた土台の部品）
   TURN_READ: { metaKey: "turn_read" },
   LATENT_FIVE: { metaKey: "latent_five" },
