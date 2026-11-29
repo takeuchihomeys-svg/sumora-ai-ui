@@ -46,7 +46,6 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "作ってあるのに todo の候補（quality_daily ledger:stale:*）", args: ["scripts/audit-ledger-stale.ts", "--write"], timeoutMin: 5 },
     { name: "1,000行の上限で切れうる読み（quality_daily code:limit_over_1000:*）", args: ["scripts/audit-limit-over-1000.ts", "--write"], timeoutMin: 5 },
     // 2026-11-29 作業員L（竹内さん「試験のブレインとブレインはちゃんと連携できているのか」）: 試験の確かな悪化→統括の学びの下書き（exam-lessons-shadow.json・CONDUCTOR_LESSONS_FROM_EXAM=on の時だけ shadow で書く）
-    { name: "試験の外れ→統括の学びの下書き", args: ["scripts/exam-lessons-shadow.ts", "--days=7", "--write"], timeoutMin: 5 },
     // 2026-11-29 作業員L: スイッチのつながりの表（費用0・DB なし）を試験の土台の前に作る（SWITCH_LINK_COMBO=on の時に組の相手を読む）
     { name: "スイッチのつながりの表", args: ["scripts/build-switch-links.ts"], timeoutMin: 3 },
     { name: "試験の土台（exam-foundation.json）", args: ["scripts/build-exam-foundation.ts", "--auto-baseline", "--auto-queue"], timeoutMin: 5 },
@@ -86,5 +85,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-11-28 作業員A（#675・統括役の決め）: 地図の外の off の行は linkage-map.ts に手で写さず、毎晩 --offparts で作り直す（ファイルだけ・DB は読むだけ）
     //   -offparts.json＝地図の外の行（読む所から・auto.<スイッチ>）・-offreasons.json＝built_off の全行の off の理由と鎖の場所
     { name: "地図の外の off の行（#675・offparts の json）", args: ["scripts/audit-off-reasons.ts", "--offparts", `--gen=${jsonPath.replace(/\.json$/, "")}-offparts.json`, `--json=${jsonPath.replace(/\.json$/, "")}-offreasons.json`], timeoutMin: 5 },
+    // 2026-11-29 作業員L: 最後に置く（作業員A の audit-night-results --lessons-out の後＝その晩の json を読む）
+    // 2026-11-29 作業員L: 作業員A の audit-night-results --lessons-out（同じ印の頭の -exam-lessons.json）も読む（無ければ今まで通り・A の仕事はこの前に置く）
+    { name: "試験の外れ→統括の学びの下書き", args: ["scripts/exam-lessons-shadow.ts", "--days=7", "--write", `--from=${jsonPath.replace(/\.json$/, "-exam-lessons.json")}`], timeoutMin: 5 },
   ];
 }

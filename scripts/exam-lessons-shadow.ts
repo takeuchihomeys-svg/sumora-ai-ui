@@ -29,8 +29,20 @@ const OFF = /^(?:off|0|false|)$/i;
     if (!r?.worseSure?.length) continue;
     results.push({ label: j.label, at: j.createdAt ?? f.slice(0, 19), switches: Object.entries(j.env ?? {}).filter(([, v]) => !OFF.test(String(v ?? "").trim())).map(([k]) => k), worseSure: r.worseSure, missStages: r.missStages ?? [] });
   }
+  // 2026-11-29 作業員L（作業員A と分担・⑥学ぶ→②気づく）: --from=<作業員A の audit-night-results --lessons-out の json>（{ v:1, night, results: ExamResultLite[] }）も読む。
+  //   同じ印の組は上の読みと重ねない。場面は missStages[].scene があれば辞書より先
+  const fromFiles = arg("from", "").split(",").filter(Boolean);
+  const sceneOfMiss = new Map<string, string>();
+  for (const ff of fromFiles) {
+    const j = readJson<{ v?: number; results?: Array<ExamResultLite & { missStages: Array<ExamResultLite["missStages"][number] & { scene?: string }> }> } | null>(ff, null);
+    for (const r of j?.results ?? []) {
+      if (!r?.label || !r.worseSure?.length || results.some((x) => x.label === r.label)) continue;
+      for (const m of r.missStages ?? []) if (m.scene) sceneOfMiss.set(`${r.label}|${m.id}`, m.scene);
+      results.push({ label: r.label, at: r.at, switches: r.switches ?? [], worseSure: r.worseSure, missStages: r.missStages ?? [] });
+    }
+  }
   const drafts: ShadowLesson[] = []; const seen = new Set<string>();
-  for (const r of results) for (const d of shadowLessonsOf(r, (id) => dict?.problems?.[id]?.scene ?? null)) { if (seen.has(d.dedupe_key) || lessonRowProblems(d as never).length) continue; seen.add(d.dedupe_key); drafts.push(d); }
+  for (const r of results) for (const d of shadowLessonsOf(r, (id) => sceneOfMiss.get(`${r.label}|${id}`) ?? dict?.problems?.[id]?.scene ?? null)) { if (seen.has(d.dedupe_key) || lessonRowProblems(d as never).length) continue; seen.add(d.dedupe_key); drafts.push(d); }
   writeFileSync(join(root, "exam-lessons-shadow.json"), JSON.stringify({ at: new Date().toISOString(), days, results: results.length, drafts, back: lessonBackOf(results, new Set(drafts.map((d) => d.dedupe_key))) }, null, 1));
   console.log(`試験の外れ→学びの下書き: 確かな悪化のあった依頼 ${results.length}・下書き ${drafts.length}（${days}日）`);
   if (!argv.includes("--write")) return;
