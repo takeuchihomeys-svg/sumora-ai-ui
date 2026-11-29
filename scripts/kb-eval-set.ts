@@ -469,4 +469,8 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   {q: "特定の物件の入居日を聞かれた時は管理会社に確かめるかその場で答えるか",gold: ["a9f6477a"],from: "decision-1129"},
   {q: "バーや店舗・事務所の物件を探してほしいと言われた時の返し方",gold: ["e2c104bf"],from: "decision-1129"},
   {q: "住まいの部屋をお店や事務所にも使いたい SOHO の相談は探すか断るか",gold: ["e2c104bf"],from: "decision-1129"},
+  {q: "申込から取りやめで探し直しに戻った会話に戻すの記録が無い時は申込中のままか",gold: ["b12dfc4b"],from: "decision-1129"},
+  {q: "審査落ちで切り替えた会話の画像を DeepSeek で読むのはいつから",gold: ["b12dfc4b"],from: "decision-1129"},
+  {q: "日割の家賃に管理費は含めるか・どう計算するか",gold: ["955299ea"],from: "decision-1129"},
+  {q: "日割の額を出す家賃が読めない時はどうするか",gold: ["955299ea"],from: "decision-1129"},
 ];
