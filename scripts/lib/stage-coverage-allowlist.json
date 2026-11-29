@@ -327,6 +327,7 @@
   "DRAFT_CONFIDENCE",
   "DRAFT_FACT_GROUNDING",
   "DRAFT_SELF_REPEAT_DROP",
+  "EMBEDDING_PURGE_NIGHTLY",
   "ENGAGEMENT_TEXT_MASK",
   "EQUIP_WISH_PICKUP",
   "ESTIMATE_ASKED_APPEAL",
@@ -797,5 +798,6 @@
   "ZENRYOKU_CANDIDATE_EXIT",
   "ZENRYOKU_CANDIDATE_STRONG",
   "ZENRYOKU_FIRST_ONLY"
- ]
+ ],
+ "note2": "2026-11-29 作業員A: EMBEDDING_PURGE_NIGHTLY は 10/28 からある cron の時間帯の切替（会話ごとでない・ALS の入れ物が無い）。読む所を route.ts から純関数 embedding-purge-window.ts に移しただけ"
 }
