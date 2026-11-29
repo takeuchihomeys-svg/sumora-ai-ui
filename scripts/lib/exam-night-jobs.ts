@@ -47,6 +47,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "1,000行の上限で切れうる読み（quality_daily code:limit_over_1000:*）", args: ["scripts/audit-limit-over-1000.ts", "--write"], timeoutMin: 5 },
     // 2026-11-29 作業員L（竹内さん「試験のブレインとブレインはちゃんと連携できているのか」）: 試験の確かな悪化→統括の学びの下書き（exam-lessons-shadow.json・CONDUCTOR_LESSONS_FROM_EXAM=on の時だけ shadow で書く）
     { name: "試験の外れ→統括の学びの下書き", args: ["scripts/exam-lessons-shadow.ts", "--days=7", "--write"], timeoutMin: 5 },
+    // 2026-11-29 作業員L: スイッチのつながりの表（費用0・DB なし）を試験の土台の前に作る（SWITCH_LINK_COMBO=on の時に組の相手を読む）
+    { name: "スイッチのつながりの表", args: ["scripts/build-switch-links.ts"], timeoutMin: 3 },
     { name: "試験の土台（exam-foundation.json）", args: ["scripts/build-exam-foundation.ts", "--auto-baseline", "--auto-queue"], timeoutMin: 5 },
     // 2026-11-27 作業員L（#816 スイッチの一生の台帳）: 既定 off の部品ごとの1行と「試す／退役／印が先」の候補（exam-cache/switch-life.json・朝の1枚の1行・DB は台帳と設計知見の軽い読み・積まない）
     { name: "スイッチの一生（switch-life.json）", args: ["scripts/switch-life.ts", "--write"], timeoutMin: 30 },

@@ -55,10 +55,12 @@ export function scanSwitchDefaults(names: ReadonlyArray<string>, sources: Readon
       }
       // 2026-11-29 作業員L: 段階で読む形 stagedOn("NAME", env, STAGE_ALL|STAGE_OFF)（竹内さんの決め 11/27）も読み方に数える（STAGE_ALL＝on・それ以外と省略＝off）。
       //   移した後に既定が「なし」（コードに無い名前）になり、連携の地図が on 待ちを読み違えていた
-      for (const m of src.text.matchAll(new RegExp(`stagedOn\\(\\s*["']${name}["']\\s*(?:,([^)]*))?\\)`, "g"))) {
+      //   stageOn／stageOnNow（rollout）で既定の段 { kind: "all" } を渡す読み（CONDUCTOR_INTAKE の入口）も。段の all は env の読みより強い（10票）
+      for (const m of src.text.matchAll(new RegExp(`stage(?:d)?On(?:Now)?\\(\\s*["']${name}["']\\s*(?:,([^;]{0,160}))?`, "g"))) {
         hit = true;
-        const d = /STAGE_ALL|kind:\s*["']all["']/.test(m[1] ?? "") ? "on" : "off";
-        votes.set(d, (votes.get(d) ?? 0) + 1);
+        const all = /STAGE_ALL|kind:\s*["']all["']/.test(m[1] ?? "");
+        const d = all ? "on" : "off";
+        votes.set(d, (votes.get(d) ?? 0) + (all ? 10 : 1));
       }
       if (hit) files++;
     }

@@ -40,3 +40,11 @@ assert.equal(autoBaselineOn({}), false); assert.equal(autoBaselineOn({ EXAM_AUTO
 }
 { const st = nightZeroCostSteps("x.json"); assert.ok(st.find((s) => s.args[0] === "scripts/build-exam-foundation.ts")!.args.includes("--auto-queue")); }
 console.log("exam-foundation ok 20");
+// 2026-11-29 作業員L: つながった相手を同じ組に（partnersOf を渡した時だけ）
+{
+  const mk = (sw: string) => ({ sw, mark: null, eff: [`${sw}-1`, `${sw}-2`], guards: [], effN: 2, guardN: 0, noBase: [], scene: null, last: null, notExam: null });
+  const p = autoQueuePicks([mk("A")], () => 0.1, Date.parse("2026-11-29T12:00:00Z"), { partnersOf: (sw) => (sw === "A" ? ["R"] : []) });
+  assert.deepEqual(p[0].partners, ["R"]);
+  assert.equal(autoQueuePicks([mk("A")], () => 0.1, Date.parse("2026-11-29T12:00:00Z"))[0].partners, undefined, "渡さなければ今まで通り");
+  console.log("exam-foundation の組の相手 ok");
+}

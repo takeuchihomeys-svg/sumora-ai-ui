@@ -36,6 +36,9 @@ import { flexMetricsOf, trustMetricsOf, routeSgMatchRowsOf, tsunagiRowsOf, type 
 import { stationStatsOf, stationMetricRowsOf, weakStationsOf, type RouteStationRow } from "../app/lib/route-station-trust";
 import { misreadMetricRowsOf, type MisreadRow } from "../app/lib/route-station-misread";
 import { stationWindowFromRow, stationWindowStepNote } from "../app/lib/route-station-daily";
+import { countChangeMorningLine } from "./lib/count-change-marks";
+import { linkHolesMorningLine } from "./lib/switch-links";
+import { buildSwitchLinks } from "./build-switch-links";
 import { comboDaily } from "./lib/combo-daily";
 import { foundationFill } from "./foundation-fill";
 import { fillNotShrinking } from "./lib/foundation-fill";
@@ -172,6 +175,10 @@ async function main() {
   const ledger: FoundGap[] = []; // 穴の型③〜⑤の穴（--write の時に台帳へ・題で重ねない）
   let linkNextWhy = ""; // 2026-11-26 作業員A: 次に何をなぜ に連携の切れ目の1位
   const mapQd: QdOut[] = []; // 芯 ⑤ 数ごとの地図（map:* / forecast:*・detail 付きで別に書く）
+  // 2026-11-29 作業員L（統括役の決め）: 数え方の変わり目の印（scripts/lib/count-change-marks.ts・3日の内）
+  { const cc = countChangeMorningLine(jstDay(now)); if (cc) lines.push(cc); }
+  // 2026-11-29 作業員L（竹内さん 11/29「スイッチも連携できる部分はちゃんと連携」）: スイッチのつながりの穴 ①作っても使われない・②読んでも届かない（コードの既定・費用0）
+  try { lines.push(linkHolesMorningLine(buildSwitchLinks().holes)); } catch (e) { lines.push(`- スイッチのつながりの穴: 失敗（${String(e).slice(0, 60)}）`); }
   if (doCore) {
     const cl = await checkLinkage().catch(() => null);
     if (cl) {

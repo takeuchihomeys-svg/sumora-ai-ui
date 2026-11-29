@@ -29,7 +29,7 @@ export const LINKAGE_SWITCH_DEFAULTS: Readonly<Record<string, string>> = {
   CONDUCTOR_EXCHANGE_LEDGER_BRAIN: "off",
   CONDUCTOR_FOCUS: "shadow",
   CONDUCTOR_HANDOFF: "on",
-  CONDUCTOR_INTAKE: "off",
+  CONDUCTOR_INTAKE: "on", // 読み方が割れている
   CONDUCTOR_LESSONS: "shadow",
   CONDUCTOR_MATERIAL_INDEX: "on",
   CONDUCTOR_NEAR_OPINION: "on",
@@ -48,7 +48,7 @@ export const LINKAGE_SWITCH_DEFAULTS: Readonly<Record<string, string>> = {
   IMAGE_READ_ROOMS: "off",
   LATENT_FIVE: "off",
   MATERIAL_INDEX_GAP: "shadow",
-  MATERIAL_ON_HAND: "off",
+  MATERIAL_ON_HAND: "shadow",
   OUR_SIDE_TO_COMPOSE: "on",
   OWN_PROPERTY_PORTAL_TITLE: "on",
   PROMISE_CLOSE_LINK: "on",

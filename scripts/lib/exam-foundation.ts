@@ -74,8 +74,9 @@ export function foundationMorningLines(rows: readonly FoundationRow[], flags: re
 //   選ぶ: 試験で測るスイッチ・効く問題2問以上・効く問題と守りが全部 夜の基準にある・前の回から24時間より後（24時間の関所）・見込みの $ の合計が上限（既定 $8）の内。
 //   並び: 効く問題の多い順。積む時は exam-conductor --add に EXAM_ROOM_GATE=on を渡す＝本番の余地0の組は積む前の関所で止まる（#684）。値打ちの余地はそこで決まる
 export const autoQueueOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.EXAM_AUTO_QUEUE ?? "").trim().toLowerCase() === "on";
-export type AutoPick = { sw: string; ids: string[]; guards: string[]; usd: number };
-export function autoQueuePicks(rows: readonly FoundationRow[], unitUsdOf: (id: string) => number, nowMs: number, o: { capUsd?: number; repeat?: number; maxEff?: number; maxGuard?: number } = {}): AutoPick[] {
+// 2026-11-29 作業員L（竹内さん 11/29「スイッチも連携できる部分はちゃんと連携していく」）: partners＝同じ組で on にする相手（scripts/lib/switch-links.ts・SWITCH_LINK_COMBO=on の時だけ渡す）
+export type AutoPick = { sw: string; ids: string[]; guards: string[]; usd: number; partners?: string[] };
+export function autoQueuePicks(rows: readonly FoundationRow[], unitUsdOf: (id: string) => number, nowMs: number, o: { capUsd?: number; repeat?: number; maxEff?: number; maxGuard?: number; partnersOf?: (sw: string) => string[] } = {}): AutoPick[] {
   const cap = o.capUsd ?? 8, rep = o.repeat ?? 2, maxEff = o.maxEff ?? 8, maxGuard = o.maxGuard ?? 4;
   const cands = rows.filter((r) => !r.notExam && r.effN >= 2 && !r.noBase.length && (!r.last || nowMs - Date.parse(r.last.at) > 24 * 3_600_000))
     .sort((a, b) => b.effN - a.effN || a.sw.localeCompare(b.sw));
@@ -84,7 +85,9 @@ export function autoQueuePicks(rows: readonly FoundationRow[], unitUsdOf: (id: s
     const ids = r.eff.slice(0, maxEff), guards = r.guards.slice(0, maxGuard);
     const usd = Math.round([...ids, ...guards].reduce((a, id) => a + unitUsdOf(id), 0) * rep * 1000) / 1000; // 基準はある＝on の側だけ
     if (sum + usd > cap) continue;
-    sum += usd; out.push({ sw: r.sw, ids, guards, usd });
+    sum += usd;
+    const partners = o.partnersOf?.(r.sw) ?? [];
+    out.push({ sw: r.sw, ids, guards, usd, ...(partners.length ? { partners } : {}) });
   }
   return out;
 }

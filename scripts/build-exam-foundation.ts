@@ -8,6 +8,9 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { SWITCH_REACH } from "./lib/exam-switch-reach";
+import { switchEdgesOf, linkedOffPartners, switchLinkComboOn } from "./lib/switch-links";
+import { LINKAGE_MAP } from "../app/lib/linkage-map";
+import { LINKAGE_SWITCH_DEFAULTS } from "../app/lib/linkage-switch-defaults";
 import { foundationRows, problemFlags, autoBaselineIds, autoBaselineOn, autoQueueOn, autoQueuePicks, type JobLite } from "./lib/exam-foundation";
 import type { ExamDictionary } from "./lib/exam-dictionary";
 
@@ -42,7 +45,10 @@ const rows = foundationRows({ dict, reach: SWITCH_REACH as never, jobs, nightlyB
 const flags = problemFlags(dict);
 const auto = autoBaselineIds(rows, flags);
 const at = new Date().toISOString();
-const picks = autoQueuePicks(rows, (id) => dict.problems[id]?.unitUsd ?? 0.01, Date.now(), { capUsd: Number(arg("cap-usd", "8")) || 8 });
+// 2026-11-29 作業員L: SWITCH_LINK_COMBO=on の時、作る側と読む側で off の相手を同じ組に入れる（作る側だけ on にして読む側が off のままにしない・scripts/lib/switch-links.ts）
+const linkEdges = switchLinkComboOn() ? switchEdgesOf(LINKAGE_MAP) : [];
+const linkVal = (n: string) => (LINKAGE_SWITCH_DEFAULTS as Record<string, string>)[n] ?? "?";
+const picks = autoQueuePicks(rows, (id) => dict.problems[id]?.unitUsd ?? 0.01, Date.now(), { capUsd: Number(arg("cap-usd", "8")) || 8, ...(linkEdges.length ? { partnersOf: (sw: string) => linkedOffPartners(sw, linkEdges, linkVal) } : {}) });
 writeFileSync(join(root, "exam-foundation.json"), JSON.stringify({ at, dictBuiltAt: dict.builtAt, jobs: jobs.length, nightlyBase: nightlyBase.size, rows, flags, autoBaseline: auto, autoQueue: { on: autoQueueOn(), picks } }, null, 1));
 const ex = rows.filter((r) => !r.notExam);
 console.log(`試験の土台: スイッチ ${ex.length}・効く問題が2問未満 ${ex.filter((r) => r.effN < 2).length}・基準なし ${ex.filter((r) => r.effN >= 2 && r.noBase.length).length}・守りなし ${ex.filter((r) => r.effN >= 2 && !r.guardN).length}｜夜の基準 ${nightlyBase.size}問・依頼 ${jobs.length}｜いつも落ちる ${flags.filter((f) => f.kind === "いつも落ちる").length}・いつも割れる ${flags.filter((f) => f.kind === "いつも割れる").length}｜基準を積む候補 ${auto.length}問`);
@@ -62,7 +68,7 @@ if (argv.includes("--auto-queue")) {
   if (!autoQueueOn()) console.log(`  晩の組は積まない（EXAM_AUTO_QUEUE は既定 off）・選んだ候補 ${picks.length}組（${picks.map((p) => p.sw).join("・")}）`);
   else for (const p of picks) {
     const label = `auto-${p.sw.toLowerCase().replace(/_/g, "-").slice(0, 30)}-${at.slice(5, 10).replace("-", "")}`;
-    const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/exam-conductor.ts", "--add", `--label=${label}`, "--owner=作業員L", `--switch=${p.sw}`, `--env=${p.sw}=on`, `--only=${[...p.ids, ...p.guards].join(",")}`, "--stage=brain", "--repeat=2", "--priority=5"], { encoding: "utf8", shell: true, timeout: 180_000, env: { ...process.env, EXAM_ROOM_GATE: "on" } });
+    const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/exam-conductor.ts", "--add", `--label=${label}`, "--owner=作業員L", `--switch=${p.sw}`, `--env=${[p.sw, ...(p.partners ?? [])].map((x) => `${x}=on`).join(",")}`, `--only=${[...p.ids, ...p.guards].join(",")}`, "--stage=brain", "--repeat=2", "--priority=5"], { encoding: "utf8", shell: true, timeout: 180_000, env: { ...process.env, EXAM_ROOM_GATE: "on" } });
     console.log(`  晩の組を積んだ: ${label}（${p.sw}・${p.ids.length}+${p.guards.length}問・見込み $${p.usd}・終わりの番号 ${r.status}）`);
   }
 }
