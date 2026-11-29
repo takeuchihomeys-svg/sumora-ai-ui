@@ -16,8 +16,10 @@ assert.ok(r331); assert.equal(r331!.basis, "cancel_text"); assert.equal(r331!.ba
 assert.ok(CANCEL_TEXT_RE.test("無事審査も通過出来ましたので") === false, "審査通過の知らせは取りやめではない");
 // 8b260f7e: 申込へだけ・取りやめの文も段階の記録も無い＝戻さない（推測で時刻を作らない）
 assert.equal(implicitMoveBackAt({ status: "viewing", applicationAt: "2026-07-17T02:53:09Z", messages: [{ at: "2026-07-20T00:00:00Z", sender: "staff", text: "新着のお部屋お送りします" }], stageHistory: [] }), null);
-// 段階の記録だけで戻る
-assert.equal(implicitMoveBackAt({ status: "proposing", applicationAt: "2026-07-17T02:53:09Z", messages: [], stageHistory: [{ at: "2026-07-25T00:00:00Z", toStatus: "proposing" }, { at: "2026-07-10T00:00:00Z", toStatus: "proposing" }] })!.backAt, "2026-07-25T00:00:00.000Z");
+// 2026-11-30（竹内さんの答え 11/29 夜）: 段階の記録だけでは戻さない（根拠は取りやめの文だけ・段階は参考に残す）
+assert.equal(implicitMoveBackAt({ status: "proposing", applicationAt: "2026-07-17T02:53:09Z", messages: [], stageHistory: [{ at: "2026-07-25T00:00:00Z", toStatus: "proposing" }, { at: "2026-07-10T00:00:00Z", toStatus: "proposing" }] }), null);
+// 段階の記録が取りやめの文より早くても、戻す時刻は取りやめの文（331b0338 の形）
+assert.equal(implicitMoveBackAt({ status: "viewing", applicationAt: "2026-08-23T13:45:32.890Z", messages: [{ at: "2026-08-31T08:44:00Z", sender: "customer", text: "少し考えたいので今回は辞退させていただきます。" }], stageHistory: [{ at: "2026-08-25T00:00:00Z", toStatus: "viewing" }] })!.backAt, "2026-08-31T08:44:00.000Z");
 // 審査落ちの知らせ
 assert.equal(implicitMoveBackAt({ status: "proposing", applicationAt: "2026-07-17T00:00:00Z", messages: [{ at: "2026-07-22T00:00:00Z", sender: "staff", text: "誠に恐れ入りますが審査否決となりました" }], stageHistory: [] })!.basis, "cancel_text");
 // 当てない: まだ申込の段・スタッフの印・もう戻しの記録がある・申込の記録が無い

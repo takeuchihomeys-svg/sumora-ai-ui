@@ -35,13 +35,13 @@ export type MoveBackInput = {
   /** 段階の記録（conversation_stage_history の changed_at・to_status） */
   stageHistory: ReadonlyArray<{ at: string; toStatus: string | null }>;
 };
-export type MoveBack = { backAt: string; basis: "cancel_text" | "stage_history"; cancelAt: string | null; stageAt: string | null } | null;
+export type MoveBack = { backAt: string; basis: "cancel_text"; cancelAt: string | null; /** 参考（根拠にしない） */ stageAt: string | null } | null;
 
 const ms = (s: string | null | undefined) => { const t = Date.parse(String(s ?? "")); return Number.isFinite(t) ? t : null; };
 
 /**
  * 戻した時刻（純関数）。当てる時: 申込の記録があり・今の段が探し直しの段・スタッフの印（is_post_apply）が無く・戻すの記録が申込の記録より後に無い。
- * 申込の記録より後の「取りやめの文」と「探し直しの段に入った段階の記録」の早い方。どちらも無い時は null（推測で時刻を作らない＝8b260f7e は戻さない）。
+ * 申込の記録より後の最初の「取りやめの文」の時刻（11/29 夜 竹内さん: 根拠は取りやめの文だけ・段階の記録は参考）。無い時は null（推測で時刻を作らない＝8b260f7e は戻さない）。
  */
 export function implicitMoveBackAt(i: MoveBackInput): MoveBack {
   const app = ms(i.applicationAt);
@@ -50,10 +50,11 @@ export function implicitMoveBackAt(i: MoveBackInput): MoveBack {
   if (backs.some((b) => b > app)) return null; // もう戻しの記録がある
   const cancel = [...i.messages].filter((m) => { const t = ms(m.at); return t !== null && t > app && isCancelText(m.text); })
     .sort((a, b) => ms(a.at)! - ms(b.at)!)[0];
+  // 段階の記録は shadow の参考に出すだけ（根拠にしない）
   const stage = [...i.stageHistory].filter((h) => { const t = ms(h.at); return t !== null && t > app && BROWSE_STATUSES.has(String(h.toStatus ?? "")); })
     .sort((a, b) => ms(a.at)! - ms(b.at)!)[0];
-  const cands = [cancel ? { t: ms(cancel.at)!, basis: "cancel_text" as const } : null, stage ? { t: ms(stage.at)!, basis: "stage_history" as const } : null].filter((x): x is { t: number; basis: "cancel_text" | "stage_history" } => !!x);
-  if (!cands.length) return null;
-  const first = cands.sort((a, b) => a.t - b.t)[0];
-  return { backAt: new Date(first.t).toISOString(), basis: first.basis, cancelAt: cancel?.at ?? null, stageAt: stage?.at ?? null };
+  // 2026-11-30 作業員A（竹内さんの答え 11/29 夜 AskUserQuestion）: 根拠は「取りやめの文だけ」。状態の変化だけでは戻さない
+  //   （shadow の本文の読みで、申込・契約の中なのに status が proposing のままの会話＝84b560f4・c024b7b9 があった＝状態の時刻を根拠にすると誤って戻す）
+  if (!cancel) return null;
+  return { backAt: new Date(ms(cancel.at)!).toISOString(), basis: "cancel_text", cancelAt: cancel.at, stageAt: stage?.at ?? null };
 }
