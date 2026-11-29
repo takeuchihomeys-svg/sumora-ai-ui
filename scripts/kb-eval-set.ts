@@ -473,4 +473,7 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   {q: "審査落ちで切り替えた会話の画像を DeepSeek で読むのはいつから",gold: ["b12dfc4b"],from: "decision-1129"},
   {q: "日割の家賃に管理費は含めるか・どう計算するか",gold: ["955299ea"],from: "decision-1129"},
   {q: "日割の額を出す家賃が読めない時はどうするか",gold: ["955299ea"],from: "decision-1129"},
+  {q: "申込へを押しただけで書類が届いていない会話は申込以降か",gold: ["701730c4"],from: "decision-1129"},
+  {q: "申込の線はいつ引くか（申込フォーム・本人確認書類）",gold: ["701730c4"],from: "decision-1129"},
+  {q: "APPLICATION_LINE_DOCS_ONLY は何を変えるか",gold: ["701730c4"],from: "decision-1129"},
 ];

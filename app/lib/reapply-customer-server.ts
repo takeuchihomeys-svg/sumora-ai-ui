@@ -1,7 +1,7 @@
 // app/lib/reapply-customer-server.ts（サーバー専用・読むだけ・LLM なし）
 // 「申込歴あり（再探し）」と戻った理由を DB から読む。決まりは reapply-customer.ts（純関数）。
 //   1会話: loadReapplyInfo（画面のメモの帯・ブレインの材料）／たくさん: loadReapplyStates（やることリスト・ターゲットの並び）
-import { loadPostApplyFacts, loadParallelSecondState, parallelEligible, type PostApplyFacts } from "@/app/lib/post-apply";
+import { loadPostApplyFacts, loadParallelSecondState, parallelEligible, applicationLineDocsOnlyOn, toDocsOnlyLine, type PostApplyFacts } from "@/app/lib/post-apply";
 import { parallelSecondEnabled } from "@/app/lib/parallel-second";
 import {
   resolveReapply, detectReturnPattern, staffPatternOf, reapplyMarkEnabled, buildReapplyBrainNote, formOnHand,
@@ -72,6 +72,7 @@ export async function loadReapplyStates(sb: Sb, rows: ReadonlyArray<ReapplyConvR
   const cand = rows.filter((r) => r.status_manual_back_at || r.deepseek_cutoff_at);
   if (!cand.length) return out;
   const pushBy = new Map<string, string>(), docBy = new Map<string, string>();
+  const docsOnly = applicationLineDocsOnlyOn();
   const CH = 100;
   try {
     for (let i = 0; i < cand.length; i += CH) {
@@ -89,10 +90,13 @@ export async function loadReapplyStates(sb: Sb, rows: ReadonlyArray<ReapplyConvR
     return out;
   }
   for (const r of cand) {
-    const f: PostApplyFacts = {
+    const f0: PostApplyFacts = {
       status: r.status ?? null, isPostApply: r.is_post_apply === true, applicationPushAt: pushBy.get(r.id) ?? null, idDocumentAt: docBy.get(r.id) ?? null,
       statusManualBackAt: r.status_manual_back_at ?? null, deepseekCutoffAt: r.deepseek_cutoff_at ?? null,
     };
+    // 2026-11-30 作業員A（#882・APPLICATION_LINE_DOCS_ONLY・既定 off）: 申込の線を書類だけにした時は、押下だけの戻りは申込歴に数えない（1会話の loadPostApplyFacts と同じ線）。
+    //   一覧はフォームを読まない（並びの目安）＝フォームだけ届いて戻った会話はここでは数えない（1会話の読み＝ブレインの材料は数える）
+    const f: PostApplyFacts = docsOnly ? toDocsOnlyLine(f0, true) : f0;
     const st = resolveReapply(f);
     if (!st.reapply) continue;
     // 2026-10-21 判定を1つにした: 2番手で申込中（並行で探す・post-apply.judgeParallelSecond）は申込歴ありにしない（1会話の loadReapplyInfo と同じ）。読めなければ今まで通り

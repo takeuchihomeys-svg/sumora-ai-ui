@@ -43,6 +43,7 @@
 import { DRAFT_SKIP_STATUSES } from "./conversation-status";
 import { examplePiiReason } from "./example-pii-guard";
 import { altPiiSignal, altReapplyGateEnabled } from "./alt-pii-gate";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { resolveParallelSecond, staffParallelChoiceOf, staffParallelChoiceAt, parallelSecondEnabled, parallelSecondDeepseekEnabled, PARALLEL_STATUSES, PARALLEL_WINDOW_BEFORE_MS, PARALLEL_LOOKBACK_MS, PARALLEL_BACK_GRACE_MS, type ParallelState, type ParallelInput } from "./parallel-second";
 
 export type PostApplyFacts = {
@@ -64,6 +65,15 @@ export type PostApplyFacts = {
   applicationFormAt?: string | null;
   /** フォームの記録が読めなかった（DeepSeek の線は渡さない側へ倒す・下書きの判定には効かない） */
   applicationFormUnreadable?: boolean;
+  /**
+   * 2026-11-30 作業員A（#882・竹内さんの決定: 申込の線＝お客様の申込の書類〔記入済みの申込フォーム・本人確認／収入の書類〕が届いた時。
+   *   【申込へ】を押しただけでお客様の書類が無い会話は申込前のまま）。APPLICATION_LINE_DOCS_ONLY（段階で読む・既定 off）が on の時だけ true。
+   *   true の時: 押下は線に使わない（applicationPushAt は null・押した時刻は applicationPushOnlyAt に残す）・記入済みフォーム（applicationFormAt）を
+   *   resolvePostApply と戻しの判定（badgeMovedBackCore・badgeMovedBackForDeepseek）の線に入れる。フォームの記録が読めない時は true にしない（今まで通り押下も線）
+   */
+  applicationLineDocsOnly?: boolean;
+  /** 上が true の時の【申込へ】の最後の押下（線には使わない・2番手の線〔parallelSecondCutoff〕だけは安全側に入れる） */
+  applicationPushOnlyAt?: string | null;
   /**
    * 2026-10-21 竹内さんの決定（ec4d5990）: 2番手で申込中（並行で探す）と明示的に決まった会話（parallel-second.ts）。
    *   loadPostApplyFacts が「今も申込中」の時だけ読む（読めなければ false＝今まで通り止める・Claude）
@@ -90,13 +100,32 @@ export function applicationFormLineEnabled(): boolean {
   return typeof process === "undefined" || (process.env?.DEEPSEEK_CUTOFF_APPLICATION_FORM ?? "").toLowerCase() !== "off";
 }
 
-export type PostApplyReason = "status" | "badge" | "application_push" | "id_document" | null;
+export type PostApplyReason = "status" | "badge" | "application_push" | "id_document" | "application_form" | null;
 
 const ms = (iso: string | null | undefined): number | null => {
   if (!iso) return null;
   const t = new Date(iso).getTime();
   return Number.isFinite(t) ? t : null;
 };
+
+/**
+ * #882 申込の線を「お客様の申込の書類が届いた時」だけにする（竹内さんの決定 11/29・段階で読む・既定 off）。戻す: APPLICATION_LINE_DOCS_ONLY=off
+ *   読むのは loadPostApplyFacts（1か所）と、押下を自分で読む所（post-apply-brain-gate-server・line-watch-eval-server）・申込歴の一覧（reapply-customer-server）
+ */
+export function applicationLineDocsOnlyOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOn("APPLICATION_LINE_DOCS_ONLY", env, STAGE_OFF);
+}
+/** 申込の記録の最後（押下・書類。書類だけの線の時は記入済みフォームも）。無ければ -Infinity。off の時は今までの式と同じ */
+function applicationRecordLatest(f: PostApplyFacts): number {
+  return Math.max(ms(f.applicationPushAt) ?? -Infinity, ms(f.idDocumentAt) ?? -Infinity, f.applicationLineDocsOnly ? (ms(f.applicationFormAt) ?? -Infinity) : -Infinity);
+}
+/**
+ * 事実を書類だけの線に直す（純関数・押下を線から外して applicationPushOnlyAt に残す）。formRead＝フォームの記録が読めた（読めない・読んでいない時は直さない）
+ */
+export function toDocsOnlyLine(f: PostApplyFacts, formRead: boolean): PostApplyFacts {
+  if (!formRead) return f;
+  return { ...f, applicationLineDocsOnly: true, applicationPushOnlyAt: f.applicationPushAt ?? null, applicationPushAt: null };
+}
 
 /** 申込以降の会話か（純関数）。理由も返す（ログ・監査用）。movedBack は「申込の記録はあるが、その後に戻した」 */
 export function resolvePostApply(f: PostApplyFacts): { postApply: boolean; reason: PostApplyReason; movedBack: boolean } {
@@ -106,11 +135,11 @@ export function resolvePostApply(f: PostApplyFacts): { postApply: boolean; reaso
   // 戻した時刻は2つの列の新しい方（切り替えた時刻は消えない列、戻しの印は前進で消える）
   const backs = [ms(f.statusManualBackAt), ms(f.deepseekCutoffAt)].filter((x): x is number => x !== null);
   const backAt = backs.length ? Math.max(...backs) : null;
-  const latest = Math.max(pushAt ?? -Infinity, docAt ?? -Infinity);
+  const latest = applicationRecordLatest(f);
   if (!Number.isFinite(latest)) return { postApply: false, reason: null, movedBack: false };
   // 最後の申込の記録より後に戻していれば申込前（否決→物件提案中）。同時刻は「戻した」側に倒さない（記録が先）
   if (backAt !== null && backAt > latest) return { postApply: false, reason: null, movedBack: true };
-  return { postApply: true, reason: latest === pushAt ? "application_push" : "id_document", movedBack: false };
+  return { postApply: true, reason: latest === pushAt ? "application_push" : latest === docAt ? "id_document" : "application_form", movedBack: false };
 }
 
 /**
@@ -130,7 +159,7 @@ export function badgeMovedBackCore(f: PostApplyFacts): boolean {
   const backs = [ms(f.statusManualBackAt), ms(f.deepseekCutoffAt)].filter((x): x is number => x !== null);
   if (!backs.length) return false;
   const backAt = Math.max(...backs);
-  const latest = Math.max(ms(f.applicationPushAt) ?? -Infinity, ms(f.idDocumentAt) ?? -Infinity);
+  const latest = applicationRecordLatest(f);
   return backAt > latest;
 }
 
@@ -176,7 +205,8 @@ export function parallelSecondDeepseek(f: PostApplyFacts, env: Record<string, st
  *   時刻が1つも無い・読めない時は null（Claude のまま）。
  */
 export function parallelSecondCutoff(f: PostApplyFacts): DeepseekCutoff {
-  const vals = [f.applicationPushAt, f.idDocumentAt, f.applicationFormAt, f.parallel2ndAt, f.deepseekCutoffAt, f.statusManualBackAt];
+  // #882 書類だけの線でも押下の時刻は入れる（遅い方が狭い＝安全側・off の時は applicationPushOnlyAt が無いので今まで通り）
+  const vals = [f.applicationPushAt, f.applicationPushOnlyAt, f.idDocumentAt, f.applicationFormAt, f.parallel2ndAt, f.deepseekCutoffAt, f.statusManualBackAt];
   for (const v of vals) if (v && ms(v) === null) return null;
   if (f.applicationFormUnreadable) return null;
   const ts = vals.map((v) => ms(v ?? null)).filter((x): x is number => x !== null);
@@ -223,7 +253,7 @@ export function badgeMovedBackForDeepseek(f: PostApplyFacts, env: Record<string,
   if (!reapplyDeepseekEnabled(env) || !badgeMovedBackCore(f)) return false;
   const back = ms(f.statusManualBackAt);
   if (back === null) return false;
-  const latest = Math.max(ms(f.applicationPushAt) ?? -Infinity, ms(f.idDocumentAt) ?? -Infinity);
+  const latest = applicationRecordLatest(f);
   return back > latest;
 }
 /** DeepSeek に渡さない側の「申込以降」（下書きを止める判定とは別）: 印だけ残って戻した会話は申込以降に数えない（線で切る） */
@@ -263,7 +293,7 @@ export async function loadPostApplyFacts(sb: Sb, conversationId: string): Promis
   if (idDoc.error) throw new Error(`post-apply: messages: ${idDoc.error.message}`);
   const row = (conv.data ?? null) as { status?: string | null; is_post_apply?: boolean | null; status_manual_back_at?: string | null; deepseek_cutoff_at?: string | null } | null;
   const first = (r: Res): string | null => (((r.data ?? []) as Array<{ created_at?: string | null }>)[0]?.created_at ?? null);
-  const facts: PostApplyFacts = {
+  const raw: PostApplyFacts = {
     status: row?.status ?? null,
     isPostApply: row?.is_post_apply === true,
     applicationPushAt: first(push),
@@ -273,6 +303,8 @@ export async function loadPostApplyFacts(sb: Sb, conversationId: string): Promis
     applicationFormAt: form.error ? null : (((form.data ?? []) as Array<{ created_at?: string | null; text?: string | null }>).find((m) => isFilledApplicationForm(m.text))?.created_at ?? null),
     applicationFormUnreadable: !!form.error,
   };
+  // 2026-11-30 作業員A（#882）: 申込の線を書類だけに（段階で読む・既定 off）。フォームの記録が読めた時だけ（読めない・フォームの線が off なら今まで通り押下も線）
+  const facts: PostApplyFacts = applicationLineDocsOnlyOn() ? toDocsOnlyLine(raw, formOn && !form.error) : raw;
   // 2026-10-21（ec4d5990）今も申込中の会話だけ「2番手で並行して探しているか」を読む（申込前・契約以降は読まない＝余計なクエリなし）。読めなければ false（今まで通り）
   if (parallelSecondEnabled() && parallelEligible(facts)) {
     const st = await loadParallelSecondState(sb, conversationId, facts).catch(() => null);
