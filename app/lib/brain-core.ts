@@ -3374,6 +3374,8 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   if (materialMissOn && materialMisses.length) customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${materialMissNote(materialMisses)}`;
   // 2026-11-23 作業員A（#648 の点検の印）: 照らし合わせの残りをブレインに足した時の字数（下の material_marks.exchange・記録だけ・off の時は付かない）
   let exchangeMarkLen = 0;
+  let contractScreeningMark = 0; // 2026-11-29 作業員A（#882 ②）: 審査の通りやすさの問いから保証会社の行を読んだ番（material_marks.contract_screening_guarantor）
+  let contractAllSentMark = 0; // 2026-11-29 作業員A（#882 ⑤）: 送った物件の全体を指す問いで並べた物件の数（material_marks.contract_all_sent）
   let moveInGeneralMarkLen = 0; // 2026-11-29 作業員A（#876）: MOVE_IN_GENERAL_QUESTION_LINE で1行を足した番の字数（material_marks.move_in_general）
   let equipWishMarkLen = 0; // 2026-11-23 作業員A（#648）: EQUIPMENT_WISH_LOOKUP で希望の1行を足した番の字数（material_marks.equip_wish・記録だけ）
   // 2026-11-12 作業員4: やり取りの照らし合わせの残り（事実の一覧・道の言葉なし）をブレインにも。道に触る所なので入口とは別スイッチ（既定 off CONDUCTOR_EXCHANGE_LEDGER_BRAIN=on）。毎回変わる並び（3）
@@ -3576,6 +3578,8 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
     } catch (e) { console.warn("[brain-core] material-answer skipped:", e instanceof Error ? e.message : String(e)); }
   }
   if (contractTerms?.note) {
+    if (contractTerms.allSent) contractAllSentMark = contractTerms.allSent; // 2026-11-29 作業員A（#882 ⑤・CONTRACT_TERMS_ALL_SENT=on の番だけ）
+    if (contractTerms.byScreening) contractScreeningMark = 1; // 2026-11-29 作業員A（#882 ②・CONTRACT_TERMS_SCREENING_GUARANTOR=on の番だけ）
     customerStateBlockText += `\n\n${contractTerms.note}`;
     console.log(JSON.stringify({ tag: "brain:contract-terms", conversationId, target: contractTerms.target.name, routes: contractTerms.routes.map((r) => ({ topic: r.topic, route: r.route, why: r.why })), source: contractTerms.source }));
   }
@@ -3829,6 +3833,8 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (pickupFlowMarkLen) materialMarks.pickup_promise_flow = pickupFlowMarkLen; // 2026-11-26 作業員A（BRAIN_PICKUP_PROMISE_FLOW=on の番だけ） // 2026-11-25 作業員A（BRAIN_CHECK_PROMISE_FLOW=on の番だけ・記録だけ） // 2026-11-25 作業員A（#688・AIX_STATE_CARD=on の番だけ・記録だけ）
   if (fulfilMarkLen) materialMarks.fulfil_turn = fulfilMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   if (moveInGeneralMarkLen) materialMarks.move_in_general = moveInGeneralMarkLen; // 2026-11-29 作業員A（#876・on の番だけ）
+  if (contractScreeningMark) materialMarks.contract_screening_guarantor = contractScreeningMark; // 2026-11-29 作業員A（#882 ②・on の番だけ）
+  if (contractAllSentMark) materialMarks.contract_all_sent = contractAllSentMark; // 2026-11-29 作業員A（#882 ⑤・on の番だけ）
   if (residentialOnlyMark) materialMarks.residential_only = residentialOnlyMark; // 2026-11-29 作業員A（#881・COMPANY_FACT_RESIDENTIAL_ONLY が on で当たった番だけ）
   if (equipWishMarkLen) materialMarks.equip_wish = equipWishMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   // 2026-11-27 作業員A: ⑥の差し替えが効く番（お客様の番がお礼・了承だけ）にだけ付く印 rule6_open_turn（試験の届いたかの関所用・on の時だけ・off は付かない）

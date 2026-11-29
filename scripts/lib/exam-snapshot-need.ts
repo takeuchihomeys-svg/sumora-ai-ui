@@ -57,6 +57,8 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   CHECK_ORDER_GUIDE: "check_order_guide", // 2026-11-27 #818 竹内さんの P0 7d6fe3eb（確かめる順番となぜの1行を材料に足した番）
   EQUIPMENT_WISH_LOOKUP: "equip_wish", // 2026-11-29 作業員A（試験の要る物で効く問題がある物の印・brain-core の material_marks.equip_wish＝設備の希望の1行を足した番）
   MOVE_IN_GENERAL_QUESTION_LINE: "move_in_general", // 2026-11-29 作業員A（#876・brain-core の material_marks.move_in_general＝物件を指していない入居時期の問いの1行を足した番）
+  CONTRACT_TERMS_SCREENING_GUARANTOR: "contract_screening_guarantor", // 2026-11-29 作業員A（#882 ②・審査の通りやすさの問いから保証会社の行を読んだ番）
+  CONTRACT_TERMS_ALL_SENT: "contract_all_sent", // 2026-11-29 作業員A（#882 ⑤・brain-core の material_marks.contract_all_sent＝送った物件の全体を並べた番）
   COMPANY_FACT_RESIDENTIAL_ONLY: "residential_only", // 2026-11-29 作業員A（#881・brain-core の material_marks.residential_only＝住居用のみの事実を渡した番）
   BRAIN_DEMOTE_ANSWERABLE_DIRECT: "answerable_direct_fired", // 2026-11-28 届いた＝決め打ちが動いた番（食い違った番だけの demote_answerable_direct は差の印・11/27 の晩は印0で届いたか分からなかった）
   BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3: "date_wish_s3_fired", // 2026-11-28 届いた＝内覧の日の希望・S3 の信号が動いた番（demote_date_wish_s3 は食い違った番だけ）
