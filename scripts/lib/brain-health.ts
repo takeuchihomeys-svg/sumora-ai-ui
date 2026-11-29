@@ -13,7 +13,7 @@ export type HealthArea = "届き" | "効き" | "費用" | "行き止まり" | "�
 export type HealthStatus = "bad" | "ok" | "unknown";
 export type HealthItem = { area: HealthArea; label: string; status: HealthStatus; owner: string; why: string; next?: string };
 type Env = Record<string, string | undefined>;
-export const brainHealthLedgerOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.BRAIN_HEALTH_LEDGER ?? "").trim().toLowerCase() === "on";
+export const brainHealthLedgerOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.BRAIN_HEALTH_LEDGER ?? "on").trim().toLowerCase() !== "off" /* 2026-11-29 統括役の決め（記録だけ＝台帳の候補を積むだけ）: 既定 on・=off で止まる */;
 const DEFAULT_OWNER = "統括役";
 
 // ── ① 届き ──────────────────────────────────────────────

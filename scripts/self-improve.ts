@@ -245,6 +245,12 @@ async function main() {
         if (ed) lines.push(`- 弱い駅の試験の問題（${ed}・照らしに当たった問題）: ${nodes.map((nd) => { const r = er.find((x) => x.day === ed && x.metric === `exam:scene_problems:${nd}`); return r ? `${nd} 問題 ${r.value ?? 0}（本番の番 ${r.n ?? 0}・不足 ${r.detail?.deficit_pt ?? "—"}pt）` : `${nd} 問題 —`; }).join("　")}（audit-exam-scene-coverage）`);
       }
     } catch (e) { lines.push(`- 一番弱い駅: 読めない（${String(e).slice(0, 60)}・作業員A）`); }
+    // 2026-11-29 作業員A（統括役の決め）: 記録・数えだけの部品を on にした日＝数え方の変わり目（前の日との比べの段差を直しの効きと取り違えない）
+    try {
+      const { recentCountChanges } = await import("./lib/count-change-days");
+      const cc = recentCountChanges(new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10));
+      if (cc.length) lines.push(`- 数え方の変わり目（記録だけの部品を on にした・前の日との比べに段差が出る）: ${cc.map((c) => `${c.switch}（${c.day}・#${c.item}・${c.what.slice(0, 30)}）`).join("・")}`);
+    } catch { /* 表が読めない時は出さない */ }
     // 2026-11-29 作業員A（竹内さんの決め 11/29「自動で on にしてよい」）: 試験で3つがそろって自動で on にした物（晩の audit-night-results --apply・AUTO_STAGE_ON_FROM_EXAM=on の時だけ書かれる）
     try {
       const { data: aq } = await sb.from("rollout_overrides").select("switch_name,stage,reason,updated_at").eq("set_by", "auto-stage-on").gte("updated_at", new Date(Date.now() - 36 * 3_600_000).toISOString());

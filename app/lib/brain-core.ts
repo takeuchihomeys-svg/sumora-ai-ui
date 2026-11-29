@@ -271,7 +271,8 @@ const BRAIN_READ_CANDIDATES_SHADOW = readCandidatesMode() === "shadow";
 const BRAIN_LATENT_FIVE_ON = latentFiveOn();
 const BRAIN_OUR_SEND_UPTAKE_ON = ourSendUptakeOn();
 /** 2026-11-12 作業員7: LLM の AIX を名前なしで落とした番に名札（記録だけ・道は変えない・既定 off） */
-const decisionSourceUnlabeledOn = () => (process.env.DECISION_SOURCE_UNLABELED ?? "").trim().toLowerCase() === "on";
+// 2026-11-29 統括役の決め（記録だけ＝meta.decision_source_no_aix の名札・道は変えない）: 既定 on・=off で止まる
+const decisionSourceUnlabeledOn = () => (process.env.DECISION_SOURCE_UNLABELED ?? "on").trim().toLowerCase() !== "off";
 const BRAIN_MAIN_POINT_ON = mainPointOn();
 const BRAIN_THREE_LAYER_AFTER = threeLayerMode() === "after";
 const BRAIN_MAIN_POINT_AFTER = mainPointMode() === "after";

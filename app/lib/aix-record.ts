@@ -10,7 +10,8 @@
 //   既定 off（WATCH_AIX_RECORD_V2=on の時だけ staff_aix に欄を足し、verdict_detail.staff_aix_state を書く）
 
 export function watchAixRecordV2On(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.WATCH_AIX_RECORD_V2 ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 統括役の決め（記録だけ＝見張りの行の欄だけ・返信・AIX・判断は読まない）: 既定 on・=off で止まる
+  return (env.WATCH_AIX_RECORD_V2 ?? "on").trim().toLowerCase() !== "off";
 }
 
 /** aix_usage_logs の1行（読む欄だけ） */
