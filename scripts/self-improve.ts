@@ -245,6 +245,11 @@ async function main() {
         if (ed) lines.push(`- 弱い駅の試験の問題（${ed}・照らしに当たった問題）: ${nodes.map((nd) => { const r = er.find((x) => x.day === ed && x.metric === `exam:scene_problems:${nd}`); return r ? `${nd} 問題 ${r.value ?? 0}（本番の番 ${r.n ?? 0}・不足 ${r.detail?.deficit_pt ?? "—"}pt）` : `${nd} 問題 —`; }).join("　")}（audit-exam-scene-coverage）`);
       }
     } catch (e) { lines.push(`- 一番弱い駅: 読めない（${String(e).slice(0, 60)}・作業員A）`); }
+    // 2026-11-29 作業員A（竹内さん 11/29「ブレインは実際の人間の脳のように」・統括役の決め）: ブレインの働きの表（6つの働きごとの on と切れ目の数）
+    try {
+      const { brainFunctionSummary } = await import("./lib/brain-function-map");
+      lines.push(`- ブレインの働き: ${brainFunctionSummary().line}（scripts/lib/brain-function-map.ts・作る側→読む側は連携の地図と同じ）`);
+    } catch { /* 表が読めない時は出さない */ }
     // 2026-11-29 作業員A（統括役の決め）: 記録・数えだけの部品を on にした日＝数え方の変わり目（前の日との比べの段差を直しの効きと取り違えない）
     try {
       const { recentCountChanges } = await import("./lib/count-change-days");

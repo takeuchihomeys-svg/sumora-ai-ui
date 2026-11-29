@@ -18,7 +18,13 @@ const Q = join(examCacheRoot(), "exam-queue");
 const RES = join(Q, "results"), DONE = join(Q, "done");
 const MAIN_RESULTS = join(examCacheRoot(), "..", "worktrees", "brain-exam-main", "scripts", "brain-exam", "results");
 
-type ResultJson = { label?: string; switch?: string; verdict?: string; at?: string; worseSure?: Array<string | { id?: string }> };
+type MissStage = { id: string; stage?: string; line?: string; perRep?: string[]; essence?: string; markers?: string[] };
+type ResultJson = { label?: string; switch?: string; verdict?: string; at?: string; worseSure?: Array<string | { id?: string; why?: string }>; missStages?: MissStage[] };
+/** 2026-11-29 作業員A（L と分担・統括役の決め）: 統括の学び（L の CONDUCTOR_LESSONS_FROM_EXAM・scripts/lib/exam-lessons-shadow.ts の ExamResultLite）に渡す組ごとの読み。本文・名前は入れない（id・道・場面の鍵だけ） */
+type ExamResultLite = { label: string; switches: string[]; at: string; verdict: string; worseSure: Array<{ id: string; why?: string }>; missStages: Array<{ id: string; stage?: string; line?: string; perRep?: string[]; essence?: string; scene?: string; guardFail?: boolean }> };
+const lessonsOut: ExamResultLite[] = [];
+/** 本文（「…」の引用）を伏せる・長さを切る（学びの入口に本文・名前を渡さない） */
+const noBody = (s: string | undefined, n = 240) => (s == null ? s : s.replace(/「[^」]*」/g, "「…」").slice(0, n));
 type Job = { label: string; env?: Record<string, string>; only?: string; cwd?: string; runner?: string };
 const readJson = <T>(p: string): T | null => { try { return JSON.parse(readFileSync(p, "utf8")) as T; } catch { return null; } };
 const readRows = (p: string): ProbRow[] => {
@@ -57,7 +63,11 @@ const readRows = (p: string): ProbRow[] => {
       for (const id of ids) seen.add(id);
     }
     const worse = (r.worseSure ?? []).map((w) => (typeof w === "string" ? w : w?.id ?? "")).filter(Boolean);
-    groups.push({ ...readGroup({ label: r.label!, switch: r.switch ?? "", env: job.env ?? {}, at: r.at!, verdict: r.verdict!, worseSure: worse, only, nowRows, baseRows }), only });
+    const g = readGroup({ label: r.label!, switch: r.switch ?? "", env: job.env ?? {}, at: r.at!, verdict: r.verdict!, worseSure: worse, only, nowRows, baseRows });
+    groups.push({ ...g, only });
+    lessonsOut.push({ label: r.label!, switches: g.onSwitches.length ? g.onSwitches : [r.switch ?? ""].filter(Boolean), at: r.at!, verdict: noBody(r.verdict!, 300)!,
+      worseSure: (r.worseSure ?? []).map((w) => (typeof w === "string" ? { id: w } : { id: w?.id ?? "", ...(w?.why ? { why: w.why } : {}) })).filter((w) => w.id),
+      missStages: (r.missStages ?? []).map((m) => ({ id: m.id, stage: m.stage, line: noBody(m.line), perRep: m.perRep?.map((x) => noBody(x)!), essence: m.essence, scene: (m.markers ?? []).find((k) => k.startsWith("scene_net:"))?.slice(10), guardFail: g.guardsFail.includes(m.id) || undefined })) });
   }
   groups.sort((a, b) => a.at.localeCompare(b.at));
   console.log(`### 前の ${hours}時間の試験の組（${groups.length}組・ブレインの試験だけ）`);
@@ -102,5 +112,7 @@ const readRows = (p: string): ProbRow[] => {
     }
   }
   if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ hours, groups, decisions, plan, skipped }, null, 1));
+  // L の学びの入口（--from）が読む形: { v: 1, night, results: ExamResultLite[] }（--lessons-out=<ファイル>）
+  if (arg("lessons-out")) { writeFileSync(arg("lessons-out"), JSON.stringify({ v: 1, night: new Date(Date.now() + 9 * 3600_000 - 12 * 3600_000).toISOString().slice(0, 10), results: lessonsOut }, null, 1)); console.log(`学びの入口へ: ${arg("lessons-out")}（${lessonsOut.length}組）`); }
   process.exitCode = 0; // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ）
 })().catch((e) => { console.error(e); process.exitCode = 1; });
