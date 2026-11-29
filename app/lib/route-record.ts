@@ -115,8 +115,7 @@ export const SUBSTATE_ALSO_AT: Readonly<Record<string, readonly string[]>> = {
   cost_installment: ["proposing", "interested"],
 };
 export function substateAlsoAtOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  // 2026-11-29 作業員L（統括役の決め・「印が無い」の仕分け 1・記録だけ）: 既定 on（=off で止まる）
-  return (env.ROUTE_SUBSTATE_ALSO_AT ?? "").trim().toLowerCase() !== "off";
+  return (env.ROUTE_SUBSTATE_ALSO_AT ?? "").trim().toLowerCase() === "on";
 }
 /** 状態が地図の今の位置と合うか（at の駅か分かれ道・ROUTE_SUBSTATE_ALSO_AT=on なら隣の駅も） */
 export function substateAtMatch(sub: Pick<Substate, "id" | "at">, node: string | null, branch: string | null, env?: Env): boolean {

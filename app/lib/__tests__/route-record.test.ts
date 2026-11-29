@@ -65,8 +65,7 @@ t("段の語を駅に寄せる（customer-state の語）", stationOf({ checkpoi
 t("同じ駅か: 寄せて比べる・物件検索中は3つの駅のどれでも", sameStation("viewing_arrange", "viewing_arranging") === true && sameStation("estimate", "estimate_sent") === true && sameStation("pickup", "searching") === true && sameStation("hearing", "searching") === true && sameStation("viewed", "searching") === false && sameStation("proposing", "interested") === false && sameStation(null, "x") === null && sameStation("x", null) === null);
 // #619: 状態の at と地図の駅（隣の駅も合う・ROUTE_SUBSTATE_ALSO_AT・既定 off）
 { const cons = { id: "proposing_considering", at: "considering" as const };
-  const OFF = { ROUTE_SUBSTATE_ALSO_AT: "off" }; // 11/29 既定 on になった＝=off の時の今までの形を確かめる
-  t("=off: 分かれ道の状態は分かれ道の時だけ合う", !substateAlsoAtOn(OFF) && substateAtMatch(cons, "proposing", "considering", OFF) && !substateAtMatch(cons, "proposing", null, OFF));
+  t("既定 off: 分かれ道の状態は分かれ道の時だけ合う", !substateAlsoAtOn({}) && substateAtMatch(cons, "proposing", "considering", {}) && !substateAtMatch(cons, "proposing", null, {}));
   t("on: 検討しますは 提案中・気に入った・見積の後の駅でも合う／内覧の駅では合わない", substateAtMatch(cons, "proposing", null, { ROUTE_SUBSTATE_ALSO_AT: "on" }) && substateAtMatch(cons, "estimate", null, { ROUTE_SUBSTATE_ALSO_AT: "on" }) && !substateAtMatch(cons, "viewed", null, { ROUTE_SUBSTATE_ALSO_AT: "on" }));
   t("on: 条件が多いは 問い合わせ・ピックアップでも合う", substateAtMatch({ id: "hearing_many_conditions", at: "hearing" as const }, "inquiry", null, { ROUTE_SUBSTATE_ALSO_AT: "on" })); }
 console.log(`\nroute-record: ${passed} passed, ${failed} failed`);
