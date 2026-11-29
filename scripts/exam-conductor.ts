@@ -80,7 +80,7 @@ import { checkEnvNames, formatUnread, missingPrereqs, sameAsDefault } from "./li
 import { syncExamWorktree } from "./lib/exam-worktree-sync";
 import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, preflightGateMode } from "./lib/exam-preflight-reach";
 import { examNarrowOn, narrowProblems, baseMajorityOf } from "./lib/exam-narrow";
-import { roomOf, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf } from "./lib/exam-room";
+import { roomOfWindows, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf, ROOM_WINDOW_DAYS } from "./lib/exam-room";
 import { appReaders, readDotenvLocal } from "./lib/exam-env-fp";
 import { examRefusalOf, nightBudgetGate, nightCapUsd, budgetUsdOf, partPlanUsd, type NightJob } from "./lib/exam-cost-gate";
 import { summarizeMisses, ownerOf, parseLogTags, weaknessHitsFromMisses, type MissRowLite } from "./lib/exam-miss-stage";
@@ -508,7 +508,8 @@ async function addJob(): Promise<void> {
           const { rowOfWith, tableOf } = await import("./lib/exam-reach-rows");
           // 2026-11-30 作業員L（#684）: EXAM_ROOM_EFF_SCENE=on（既定 off）の時、表に無いスイッチは試験の土台の効く問題の場面で効く番を見る
           const effScenes = roomEffSceneOn() ? (() => { try { return effScenesOf((JSON.parse(readFileSync(join(examCacheRoot(), "exam-foundation.json"), "utf8")) as { rows?: Array<{ sw: string; effN?: number; scene?: string | null }> }).rows ?? []); } catch { return undefined; } })() : undefined;
-          const rr = roomOf({ onSwitches: onSw, table: tableOf(onSw, rowOfWith({ cacheRoot: examCacheRoot() })), effScenes, turns: await readRoomTurns(db() as never, new Date(Date.now() - 14 * 86_400_000).toISOString()) });
+          // 2026-11-30 作業員L（#684・統括役の決め）: 窓は28日・新しい14日と並べ、割合が20点より離れたら決めない（roomOfWindows）
+          const rr = roomOfWindows({ onSwitches: onSw, table: tableOf(onSw, rowOfWith({ cacheRoot: examCacheRoot() })), effScenes, turns: await readRoomTurns(db() as never, new Date(Date.now() - ROOM_WINDOW_DAYS * 86_400_000).toISOString()) }, Date.now());
           // 2026-11-28 作業員L（#684 の③）: 関所の答えを試験の行に残す（--add の画面にしか出ず、晩ごとに何本止められたか数えられなかった）
           job.room = { decision: rr.decision, why: String(rr.why).slice(0, 200), mode: roomMode };
           if (rr.decision === "unknown") log(`  （#684）本番の余地: 決めない（${rr.why}）`);

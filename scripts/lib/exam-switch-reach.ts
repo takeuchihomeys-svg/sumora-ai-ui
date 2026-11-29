@@ -77,6 +77,12 @@ export const SWITCH_REACH: Record<string, SwitchReachDef> = {
   // fixes（2026-11-25 作業員L・#684）: スイッチが変えるのは detectEquipmentQuestion の読み（希望の言い方・カウンターキッチン）だけ。呼ぶ所（brain-core・generate-reply・深い確かめ）はどれもその番のお客様の文を渡す
   //   ＝その番の文で on と off の読みが違う番だけ効く（equip-wish-pickup はスイッチに関係なく on で読む）
   EQUIPMENT_WISH_LOOKUP: { mark: "equip_wish", markSince: "5351dc589", fixes: { turn: "equip_wish" } },
+  // 2026-11-30 作業員L（#684・統括役の決め）: 余地の関所で「表に無い」の上位3つ。場面は試験の結果の印から（on の回で印が出た問題の場面・resolveReplyScene＝照らしの scene_key と同じ計算）
+  //   APPLY_ROUTE_ACK_SETUP_NOT_TODAY・APPLY_ROUTE_GREETING_SENT_SKIP: 印 route_next_by_turn が出た q108・q461・q462・q463 は4問とも ack（内覧の段取りの後のお礼・当日の問い）
+  APPLY_ROUTE_ACK_SETUP_NOT_TODAY: { mark: "route_next_by_turn", partial: "APPLY_ROUTE_NEXT_BY_TURN と同じ印（このスイッチだけの印は無い）", fixes: { scene: ["ack"] } },
+  APPLY_ROUTE_GREETING_SENT_SKIP: { mark: "route_next_by_turn", partial: "APPLY_ROUTE_NEXT_BY_TURN と同じ印（このスイッチだけの印は無い）", fixes: { scene: ["ack"] } },
+  //   BRAIN_DEMOTE_ANSWERABLE_DIRECT: 印 answerable_direct_fired が出た q127（question）・q123・q209（cost）・q205（property_share）
+  BRAIN_DEMOTE_ANSWERABLE_DIRECT: { mark: "answerable_direct_fired", fixes: { scene: ["question", "cost", "property_share"] } },
   // 2026-11-23 作業員A（統括役の頼み・#662 の「持つ」が欠けた土台の部品）
   TURN_READ: { metaKey: "turn_read" },
   LATENT_FIVE: { metaKey: "latent_five" },

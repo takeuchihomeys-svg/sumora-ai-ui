@@ -6,7 +6,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { roomOf, effScenesOf } from "./lib/exam-room";
+import { roomOfWindows, effScenesOf, ROOM_WINDOW_DAYS } from "./lib/exam-room";
 import { readRoomTurns } from "./lib/exam-room-db";
 // 2026-11-30 作業員L（#684）: 関所（exam-conductor --add）と同じ表で読む。旧は表を渡さず SWITCH_REACH だけで読み、学んだ届き・試験の辞書の行が入らず 79本全部「決めない」だった
 import { rowOfWith, tableOf } from "./lib/exam-reach-rows";
@@ -31,14 +31,14 @@ const days = Number(arg("days", "7")) || 7;
       if (on.length) jobs.push({ label: j.label, at, on });
     } catch { /* */ }
   }
-  const turns = await readRoomTurns(sb as never, new Date(since - 14 * 86_400_000).toISOString());
+  const turns = await readRoomTurns(sb as never, new Date(since - ROOM_WINDOW_DAYS * 86_400_000).toISOString());
   const rowOf = rowOfWith({ cacheRoot: examCacheRoot() });
   // --eff-scene: 表に無いスイッチは試験の土台の効く問題の場面で効く番を見る（関所の EXAM_ROOM_EFF_SCENE=on と同じ）
   const effScenes = argv.includes("--eff-scene") ? (() => { try { return effScenesOf((JSON.parse(readFileSync(join(examCacheRoot(), "exam-foundation.json"), "utf8")) as { rows?: Array<{ sw: string; effN?: number; scene?: string | null }> }).rows ?? []); } catch { return {}; } })() : undefined;
   const whyUnknown: Record<string, number> = {}, unknownSw: Record<string, number> = {};
   const out = { jobs: jobs.length, byDecision: {} as Record<string, number>, withResult: 0, blockedUsd: 0, blockedBetter: [] as string[], blockedSure: [] as string[], deferBetter: [] as string[], okBetter: 0, okJobs: 0, rows: [] as string[] };
   for (const j of jobs) {
-    const rr = roomOf({ onSwitches: j.on, table: tableOf(j.on, rowOf), effScenes, turns: turns.filter((t) => t.at < j.at && t.at >= j.at - 14 * 86_400_000) });
+    const rr = roomOfWindows({ onSwitches: j.on, table: tableOf(j.on, rowOf), effScenes, turns }, j.at);
     out.byDecision[rr.decision] = (out.byDecision[rr.decision] ?? 0) + 1;
     if (rr.decision === "unknown") { const k = rr.why.replace(/（[^）]*）/g, "").slice(0, 40); whyUnknown[k] = (whyUnknown[k] ?? 0) + 1; for (const m of rr.why.matchAll(/（([A-Z0-9_,]+)）/g)) for (const sw of m[1].split(",")) unknownSw[sw] = (unknownSw[sw] ?? 0) + 1; }
     const rf = join(Q, "results", `${j.label}.json`);

@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { readWatchTurns } from "./prod-yardstick-db";
 import { SWITCH_REACH } from "./exam-switch-reach";
 import type { RoomTurn } from "./exam-room";
+import { resolveReplyScene } from "../../app/lib/reply-scene";
 
 const MATERIAL_TABLES = [...new Set(Object.values(SWITCH_REACH).flatMap((d) => d.needs ?? []))];
 
@@ -46,6 +47,6 @@ export async function readRoomTurns(sb: SupabaseClient, sinceIso: string, untilI
     let k = ms.length - 1; const cust: string[] = [];
     while (k >= 0 && ms[k].customer) { cust.unshift(ms[k].text); k--; }
     const lastStaff = k >= 0 ? ms[k].text : null;
-    return { conv: t.conversation_id, at: ts, isReply: !String(t.brain_action ?? "").trim(), mismatch: t.verdict === "different" || t.verdict === "partial", materials, scene: t.scene_key, text: cust.join("\n"), lastStaff };
+    return { conv: t.conversation_id, at: ts, isReply: !String(t.brain_action ?? "").trim(), mismatch: t.verdict === "different" || t.verdict === "partial", materials, scene: t.scene_key, replyScene: cust.length ? resolveReplyScene({ customerText: cust.join("\n") }).scene : null, text: cust.join("\n"), lastStaff };
   });
 }

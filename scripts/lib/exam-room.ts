@@ -13,7 +13,8 @@ import { detectEquipmentQuestion } from "../../app/lib/equipment-question";
 
 export type RoomTurn = {
   conv: string; at: number; isReply: boolean; mismatch: boolean; materials: Readonly<Record<string, number>>;
-  /** 照らしの場面（line_watch_turns.scene_key） */ scene?: string | null;
+  /** 照らしの場面（line_watch_turns.scene_key・「返信:質問」「AIX:…」の言葉） */ scene?: string | null;
+  /** 2026-11-30 作業員L: お客様の番の文の場面（resolveReplyScene＝試験の問題と brain_decision_logs と同じ言葉 ack・question 等）。fixes.scene と効く問題の場面はこちらで当てる（無ければ scene） */ replyScene?: string | null;
   /** お客様のこの番の文（連投はつなぐ）・直前のこちらの文（読むだけ・報告に出さない） */ text?: string; lastStaff?: string | null;
 };
 export type RoomDecision = "unknown" | "block" | "defer" | "ok";
@@ -53,9 +54,10 @@ export function roomOf(o: { onSwitches: readonly string[]; turns: readonly RoomT
   if (unknown.length) return { decision: "unknown", applicable: 0, room: 0, turns: o.turns.length, why: `材料・場面の表に無いスイッチ（${unknown.join(",")}）＝効く番が分からない` };
   if (!o.turns.length) return { decision: "unknown", applicable: 0, room: 0, turns: 0, why: "本番の照らしの番が無い" };
   const appliesOne = (s: string, t: RoomTurn): boolean => {
-    if (!inTable(s)) return (o.effScenes?.[s] ?? []).includes(String(t.scene ?? "")); // 効く問題の場面の番
+    const sc = String(t.replyScene ?? t.scene ?? "");
+    if (!inTable(s)) return (o.effScenes?.[s] ?? []).includes(sc); // 効く問題の場面の番
     const fx = table[s]?.fixes;
-    if (fx?.turn || fx?.scene?.length) return (fx.turn ? TURN_TESTS[fx.turn](t) : true) && (fx.scene?.length ? fx.scene.includes(String(t.scene ?? "")) : true);
+    if (fx?.turn || fx?.scene?.length) return (fx.turn ? TURN_TESTS[fx.turn](t) : true) && (fx.scene?.length ? fx.scene.includes(sc) : true);
     return (table[s]?.needs ?? []).some((n) => (t.materials[n] ?? 0) > 0) || (scene[s]?.where === "reply_draft" && t.isReply);
   };
   const ap = o.turns.filter((t) => sw.some((s) => appliesOne(s, t)));
@@ -64,4 +66,22 @@ export function roomOf(o: { onSwitches: readonly string[]; turns: readonly RoomT
   if (ap.length < minAp) return { decision: "unknown", applicable: ap.length, room, turns: o.turns.length, why: `本番の効く番が少ない（${ap.length}/${o.turns.length}・${minAp} 未満）＝余地を言えない` };
   const decision: RoomDecision = room === 0 ? "block" : room < ROOM_MIN_OK ? "defer" : "ok";
   return { decision, applicable: ap.length, room, turns: o.turns.length, why: `効く番 ${ap.length}/${o.turns.length}・食い違い（余地）${room}` };
+}
+
+// ─── 2026-11-30 作業員L（#684・統括役の決め）: 照らしの窓を28日に。古い14日はブレインのコードが今と違う＝「新しい14日だけ」と「28日」の両方を出し、
+//   決めるのは28日。2つの余地の割合（食い違い÷効く番）が線（仮に20点）より離れていたら決めない（下限10は下げない）
+export const ROOM_WINDOW_DAYS = 28, ROOM_RECENT_DAYS = 14, ROOM_GAP_MAX = 0.2;
+export type RoomWindows = RoomResult & { recent: RoomResult; wide: RoomResult };
+export function roomOfWindows(o: Parameters<typeof roomOf>[0], nowMs: number, w: { days?: number; recentDays?: number; gapMax?: number } = {}): RoomWindows {
+  const days = w.days ?? ROOM_WINDOW_DAYS, recentDays = w.recentDays ?? ROOM_RECENT_DAYS, gapMax = w.gapMax ?? ROOM_GAP_MAX;
+  const wide = roomOf({ ...o, turns: o.turns.filter((t) => t.at < nowMs && t.at >= nowMs - days * 86_400_000) });
+  const recent = roomOf({ ...o, turns: o.turns.filter((t) => t.at < nowMs && t.at >= nowMs - recentDays * 86_400_000) });
+  const why = `${days}日: ${wide.why}／新しい${recentDays}日: ${recent.why}`;
+  if (wide.decision === "unknown") return { ...wide, why, recent, wide };
+  const rate = (r: RoomResult) => (r.applicable ? r.room / r.applicable : 0);
+  const minAp = o.minApplicable ?? ROOM_MIN_APPLICABLE;
+  if (recent.applicable >= minAp && Math.abs(rate(wide) - rate(recent)) > gapMax) {
+    return { ...wide, decision: "unknown", why: `新旧の余地の割合が ${Math.round(Math.abs(rate(wide) - rate(recent)) * 100)}点離れている（線 ${Math.round(gapMax * 100)}点）＝決めない・${why}`, recent, wide };
+  }
+  return { ...wide, why, recent, wide };
 }
