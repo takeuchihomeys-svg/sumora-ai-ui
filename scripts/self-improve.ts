@@ -709,6 +709,14 @@ async function main() {
   if (!only || doCandidates) {
     try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/switch-life.json`, "utf8")) as { at?: string; line?: string }; if (j.line && j.at && now - Date.parse(j.at) < 36 * 3600_000) lines.push(`- ${j.line}`); } catch { /* 無い晩は出さない */ }
   }
+  // 2026-11-29 作業員L（統括役の頼み）: C ドライブの空きと大きい置き場（exam-cache・Temp\claude）の大きさ・空きが 5GB を切ったら ⚠（読むだけ・費用0・全部の1枚の時だけ＝2時間ごとの --only では数えない）
+  if (!only) {
+    try {
+      const ds = await import("./lib/disk-space"); const { examCacheRoot } = await import("./lib/llm-cassette");
+      const dirs = [{ label: "exam-cache", path: examCacheRoot() }, { label: "Temp\\claude", path: join(tmpdir(), "claude") }].map((d) => { try { return { label: d.label, ...ds.dirSizeOf(d.path, 20_000) }; } catch (e) { return { label: d.label, error: e instanceof Error ? e.message : String(e) }; } });
+      lines.push(ds.diskLine(ds.freeBytesOf("C:/"), dirs));
+    } catch { /* 読めない時は出さない */ }
+  }
   // 2026-11-28 作業員L（#811 任せられる度）: 一番新しい日の deleg:*:全体（そのまま送れた割合・危ない間違い・AIX の番を返信で済ませた数）と、そのまま送れた割合の高い場面の上位3
   if (!only || doCandidates) {
     const { data: dl0 } = await sb.from("quality_daily").select("day, metric, value, n").eq("scope", "all").like("metric", "deleg:%").lte("day", jstDay(now)).order("day", { ascending: false }).limit(200);
