@@ -52,6 +52,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "任せられる度（quality_daily deleg:*）", args: ["scripts/audit-delegation-index.ts", `--from=${jsonPath}.deleg-turns.jsonl`, "--write", "--wait-min=10"], timeoutMin: 15 },
     // 2026-11-29 作業員A（#880 自動返信の地図・統括役の頼み③）: 任せられる度の後に、見張りの同じ意味の列と並べて場面ごとの駅を quality_daily automap:* に（LLM 0・記録だけ・自動送信は off のまま）
     { name: "自動返信の地図（quality_daily automap:*）", args: ["scripts/audit-auto-reply-map.ts", "--days=30", "--write"], timeoutMin: 15 },
+    // 2026-11-29 作業員A（#883・竹内さんの決め 11/29・統括役「まず shadow で数日」）: 内覧の記録を会話にそろえる計画の数（書かない・quality_daily viewing_sync:*・朝の1枚）
+    { name: "内覧の記録の shadow（quality_daily viewing_sync:*）", args: ["scripts/audit-viewing-sync.ts", "--days=21", "--write"], timeoutMin: 15 },
     // 2026-11-28 作業員L（#803 ①・#686）: 試験の効率の物差し（test:efficiency:*）は 11/25 に1回書いたきりで、朝の1枚の「試験の効率」が古い数を出していた。
     //   晩の初め（22時）に流すので、数えるのは前の晩（--night＝JST の日付の前の晩・既定のままだと始まったばかりの今夜で空になる）。台帳への自動の積み（--write-items）は統括役の決めの後
     { name: "試験の効率の物差し（quality_daily test:efficiency:*）", args: ["scripts/audit-night-cost.ts", `--night=${new Date(Date.now() + 9 * 3_600_000 - 34 * 3_600_000).toISOString().slice(0, 10)}`, "--days=7", "--write"], timeoutMin: 10 },

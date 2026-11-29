@@ -250,6 +250,13 @@ async function main() {
       const { brainFunctionSummary } = await import("./lib/brain-function-map");
       lines.push(`- ブレインの働き: ${brainFunctionSummary().line}（scripts/lib/brain-function-map.ts・作る側→読む側は連携の地図と同じ）`);
     } catch { /* 表が読めない時は出さない */ }
+    // 2026-11-29 作業員A（台帳 #883・統括役「shadow の数を朝の1枚に・見てから on を決める」）: 内覧の記録を会話にそろえる計画（書いていない）
+    try {
+      const { data: vq } = await sb.from("quality_daily").select("day,metric,value,n,detail").like("metric", "viewing_sync:%").order("day", { ascending: false }).limit(12);
+      const vr = (vq ?? []) as Array<{ day: string; metric: string; value: number; n: number; detail: { convs?: string[] } | null }>;
+      const vd = vr[0]?.day;
+      if (vd) { const g = (k: string) => vr.find((x) => x.day === vd && x.metric === `viewing_sync:${k}`); lines.push(`- 内覧の記録の shadow（#883・${vd}・書いていない・VIEWING_SYNC は off）: 内覧の話の会話 ${g("conversations")?.n ?? "—"}・そろえる会話 ${g("conversations")?.value ?? "—"}・作る行 ${g("insert")?.value ?? "—"}・時刻を直す行 ${g("update_time")?.value ?? "—"}（${(g("update_time")?.detail?.convs ?? []).slice(0, 4).join("・") || "—"}）・重なりで消す行 ${g("dedupe_rows")?.value ?? "—"}`); }
+    } catch { /* 数が無い時は出さない */ }
     // 2026-11-29 作業員A（統括役の決め）: 記録・数えだけの部品を on にした日＝数え方の変わり目（前の日との比べの段差を直しの効きと取り違えない）
     try {
       const { recentCountChanges } = await import("./lib/count-change-days");

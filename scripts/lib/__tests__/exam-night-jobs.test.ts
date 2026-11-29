@@ -12,7 +12,7 @@ t("同じ晩は1回だけ", !nightZeroCostDue(nightKeyOf(jst("2026-11-25T22:05:0
 t("次の晩はまた流す", nightZeroCostDue(nightKeyOf(jst("2026-11-25T22:05:00")), jst("2026-11-26T22:30:00")).due);
 t("=off で止まる", !nightZeroCostDue(null, jst("2026-11-25T23:00:00"), { EXAM_NIGHT_ZERO_COST: "off" }).due);
 // 2026-11-28 統括役（合わせ）: 作業員L の晩の仕事（カルテ・試験の費用・任せられる度・約束の一生 等）も同じ並びに入るので、A の並びの確かめは L の分を除いて見る
-const L_STEPS = ["switch-life", "audit-customer-karte", "audit-exam-cost-daily", "audit-split-reply-aix", "audit-delegation-index", "audit-night-cost", "audit-promise-kinds", "audit-promise-kept", "list-done-at-backfill", "audit-promise-lifecycle", "audit-auto-reply-map"]; // audit-auto-reply-map（作業員A・#880）は任せられる度の後に続く物なので L の並びと一緒に除く
+const L_STEPS = ["switch-life", "audit-customer-karte", "audit-exam-cost-daily", "audit-split-reply-aix", "audit-delegation-index", "audit-night-cost", "audit-promise-kinds", "audit-promise-kept", "list-done-at-backfill", "audit-promise-lifecycle", "audit-auto-reply-map", "audit-viewing-sync"]; // audit-auto-reply-map（作業員A・#880）・audit-viewing-sync（#883）は任せられる度の後に続く物なので L の並びと一緒に除く
 const _ARM = nightZeroCostSteps("x.json").findIndex((s) => s.args[0].includes("audit-auto-reply-map")), _DLG = nightZeroCostSteps("x.json").findIndex((s) => s.args[0].includes("audit-delegation-index"));
 t("自動返信の地図は任せられる度のすぐ後", _ARM === _DLG + 1);
 
