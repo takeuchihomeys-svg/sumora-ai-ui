@@ -166,7 +166,7 @@ import { propertyLabelsForImages } from "@/app/lib/quoted-context";
 import { viewingReportBlockForBrain } from "@/app/lib/viewing-report";
 import { loadViewingReports } from "@/app/lib/viewing-report-store";
 // 2026-09-09 Fable5 行動台帳: 「我々が何をしたか（done）／何をすると言ったか（promised）」を generate-reply と同じ関数で構築しブレインにも渡す
-import { buildActionLedger, buildLedgerLinesForBrain, buildViewingFlowForBrain, type LedgerInput } from "@/app/lib/action-ledger";
+import { buildActionLedger, buildLedgerLinesForBrain, buildViewingFlowForBrain, ledgerEstimateDeclWideOn, STAFF_ESTIMATE_DECL_WIDE_RE, type LedgerInput } from "@/app/lib/action-ledger";
 // 2026-10-20 竹内さん（5b0b8e82・67f54c24）: 何の日か・確認の相手の決まった読み（既定 on・DAY_SUBJECT_READER=off で止まる）
 import { daySubjectNoteIfEnabled } from "@/app/lib/day-subject-reader";
 // 2026-10-21 つなぎのブレイン 段3 司令塔: 次の一手（スタッフしか分からない事は AIX）を1行（LINK_CONDUCTOR_BRAIN=on の時だけ・既定 off＝1文字も変わらない）
@@ -213,7 +213,7 @@ import { buildAixFlowNote, buildAixTransitionMap, STRATEGY_FLOW_LINE, type AixTr
 import { decideAnalysisMode, nothingNewSinceLastAnalysis, isDuplicateRun, DUPLICATE_RUN_WINDOW_MS } from "@/app/lib/brain-analysis-mode";
 import { brainMissedCustomerMessage } from "@/app/lib/brain-meta-restore";
 // 2026-09-12 竹内（KENYOU 事例）: 送付物件の一部を外した発言は必ず分析し直す（cached で前回の「もう1件の内覧日確定」を持ち越さない）
-import { detectPropertyPass, CUST_WILL_SEND_SELF_PRED, analyzeSubstance } from "@/app/lib/reply-context";
+import { detectPropertyPass, CUST_WILL_SEND_SELF_PRED, analyzeSubstance, reactionPassWideOn, STAFF_ESTIMATE_DECL_RE } from "@/app/lib/reply-context";
 import { resolveClosedAck } from "@/app/lib/closed-ack";
 // 2026-09-16 竹内（YUYA 事例）: 内覧当日の送り出しの後のお礼は返信しない（次は内覧後の挨拶）
 import { resolveViewingDayAck } from "@/app/lib/viewing-day";
@@ -3811,6 +3811,16 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (brainSevenOn()) materialMarks.seven_fields = brainSevenOutputItem().length;
   // 2026-11-29 作業員L（#69 印を足す順・記録だけ）: SENT_CONFIRMED_NOTE=on で送った物件の「確認済み」の1行が台帳の材料に入った番だけ字数
   if (sentConfirmedNote) materialMarks.sent_confirmed = sentConfirmedNote.length;
+  // 2026-11-30 作業員L（#878 ② の照らし・記録だけ）: 台帳の読みの広げた2つが、この番の材料で今までと違う読みをした数（on の時だけ）
+  if (reactionPassWideOn()) {
+    const lastStaffT = typedMessages.find((m) => m.sender !== "customer" && !!(m.text ?? "").trim())?.text ?? "";
+    const n = typedMessages.filter((m) => m.sender === "customer" && !!(m.text ?? "").trim()).slice(0, 10).filter((m) => !detectPropertyPass(m.text ?? "", { recentStaffText: lastStaffT, wide: false }) && !!detectPropertyPass(m.text ?? "", { recentStaffText: lastStaffT, wide: true })).length;
+    if (n) materialMarks.pass_wide = n;
+  }
+  if (ledgerEstimateDeclWideOn()) {
+    const n = typedMessages.filter((m) => m.sender !== "customer" && STAFF_ESTIMATE_DECL_WIDE_RE.test(m.text ?? "") && !STAFF_ESTIMATE_DECL_RE.test(m.text ?? "")).length;
+    if (n) materialMarks.estimate_decl_wide = n;
+  }
   // 2026-11-29 作業員L（竹内さんの決定 11/29・支払いの文の順）: 振込の一括を先にした会社の事実が材料に入った番だけ
   if (companyFactsText.includes("お振込での一括が基本")) materialMarks.payment_transfer_first = 1;
   if (msgWindowUnitsMark > 0) materialMarks.msg_window_units = msgWindowUnitsMark; // 2026-11-27 作業員A（BRAIN_MSG_WINDOW_UNITS の届きの印）
