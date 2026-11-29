@@ -50,6 +50,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", defaultStage: { kind: "off" } }, // #870（#821）日時の希望の S3 の上書きを下げる
   { name: "AIX_EDIT_COUNT_RECOMMENDATION", defaultStage: { kind: "off" } }, // #839 AIX の文の手直しの数の候補（記録だけ・印の対象外）
   { name: "STAFF_TODO_SILENT_FOLLOWUP", defaultStage: { kind: "off" } }, // #805 やることリストの追いの行（cron・印の対象外）
+  { name: "COMPOSE_CLOSING_TABLE", defaultStage: { kind: "off" } }, // #347（#870）書き手の締めの表（返信の下書きの注記・番ごと）
+  { name: "COMPOSE_DEST_FROM_BRAIN", defaultStage: { kind: "off" } }, // #199（#870）書き手の行き先をブレインの次の一手から
+  { name: "COMPOSE_LEAD_JUDGE_FIRST", defaultStage: { kind: "off" } }, // #198（#870）書き手の導きは判断を先に
   { name: "SENT_HOOK_IMAGE_NAME_RENT", defaultStage: { kind: "off" } }, // #793 pickup_id の無い画像の引用を物件名・号室・家賃の代わりの文で（記録だけ）
 ];
 
