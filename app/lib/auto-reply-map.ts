@@ -46,7 +46,39 @@ export type MissCauses = {
   /** 材料が AI に届いていない（null＝数の出所が無い） */ material: number | null;
   /** 場面や決まりの読み違い（null＝数の出所が無い） */ misread: number | null;
   /** AIX の番を返信にした（deleg の aix_as_reply） */ aixMixup: number | null;
+  /** 2026-11-29: スタッフだけが持っていた事実（材料が届かないか、スタッフだけが知る事＝AIX の番か・本文で分ける）。null＝数の出所が無い */ staffOnly?: number | null;
+  /** 2026-11-29: 言い回しだけ遠い（P0 の3つではない・文の書き方） */ style?: number | null;
 };
+
+/**
+ * 2026-11-29 作業員A（#880 ②・統括役の頼み）: 見張りの判定の中身（line_watch_turns.verdict_detail）から外れの原因を P0 の3つに当てる（純関数・決まった計算）。
+ *   本文で確かめた当て方（30日の返信の番・理由ごとに2番ずつ読んだ）:
+ *     text_but_aix・text_but_staff_fact … スタッフは AIX／スタッフだけの事実＝返信か AIX かの取り違え（aix）
+ *     fact_conflict … 下書きの事実がスタッフと食い違う（ad97cd40 店舗の仲介をしない事実が無い・fd241181 部屋の違いを資料と違えて書いた）＝材料が届かない（material）
+ *     facts.staffOnly がある番（acts_extra・acts_missing・fact_one_side）… スタッフだけが持つ事実（ceaae459 探した結果・2cb0feb7 交渉の結果・7ec16043 資料にある駐車場）
+ *       ＝材料が届かない時と、スタッフだけが知る事（AIX の番）の時が混ざる＝決まった計算では分けず staff_only に置く（本文で分ける）
+ *     acts_extra・acts_missing・acts_conflict・ask_diff・no_reply_needed_but_sent・fact_one_side（staffOnly なし）… 約束の足し過ぎ・抜け・問いの取り違え
+ *       （58ae93f3 ピックアップの約束の抜け・82c4d3e8 家賃の超えを言い足した）＝場面や決まりの読み違い（misread）
+ *     wording_far … 言い回しだけ（5760594f・2cb0feb7）＝P0 の3つではない（style）
+ */
+export type MissCause = "material" | "misread" | "aix" | "staff_only" | "style";
+export function missCauseOf(detail: unknown): MissCause | null {
+  const d = (detail && typeof detail === "object" ? detail : {}) as { reason?: unknown; facts?: { staffOnly?: unknown; conflict?: unknown } };
+  const reason = String(d.reason ?? "");
+  const staffOnly = Array.isArray(d.facts?.staffOnly) && d.facts!.staffOnly.length > 0;
+  if (reason === "text_but_aix" || reason === "text_but_staff_fact") return "aix";
+  if (reason === "fact_conflict") return "material";
+  if (reason === "wording_far") return "style";
+  if (["acts_extra", "acts_missing", "acts_conflict", "ask_diff", "no_reply_needed_but_sent", "fact_one_side"].includes(reason)) return staffOnly ? "staff_only" : "misread";
+  return null;
+}
+/** 場面ごとの原因の数（呼ぶ側が場面をそろえてから渡す） */
+export type CauseCount = { material: number; misread: number; aix: number; staff_only: number; style: number };
+export function addCause(m: Map<string, CauseCount>, scene: string, c: MissCause | null): void {
+  if (!c) return;
+  const x = m.get(scene) ?? { material: 0, misread: 0, aix: 0, staff_only: 0, style: 0 };
+  x[c]++; m.set(scene, x);
+}
 export type AutoSceneInput = {
   scene: string;
   /** 一致を数えた番（返信の番で下書きと送った文がある・任せられる度の as_is の分母） */ n: number;
@@ -68,6 +100,7 @@ export type AutoCell = {
   /** 同じ意味の列（駅は決めない） */ smRate: number | null; smN: number | null;
   /** 同じ意味の率 − そのまま送れた率（pt）＝言い回しだけの直しの多さ */ styleGap: number | null;
   why: string;
+  /** 外れの原因の数（材料・読み違い・スタッフだけ・言い回し・AIX の取り違え） */ causes: MissCauses;
 };
 
 /**
@@ -90,7 +123,7 @@ export function autoCellOf(i: AutoSceneInput, o: { minN?: number; lowerMin?: num
   const sm = i.sameMeaning && i.sameMeaning.n > 0 ? i.sameMeaning : null;
   const smRate = sm ? Math.round((sm.k / sm.n) * 1000) / 10 : null;
   const styleGap = smRate != null && matchRate != null ? Math.round((smRate - matchRate) * 10) / 10 : null;
-  const base = { scene: i.scene, n: i.n, match: i.match, matchRate, lower, danger: i.danger, aixMixup: aix, matchSource: i.matchSource, smRate, smN: sm ? sm.n : null, styleGap };
+  const base = { scene: i.scene, n: i.n, match: i.match, matchRate, lower, danger: i.danger, aixMixup: aix, matchSource: i.matchSource, smRate, smN: sm ? sm.n : null, styleGap, causes: i.causes };
   const enough = i.n >= minN && lower != null && lower >= lowerMin && i.danger === 0 && !aix;
   // 上から: 許しと自動の会話（今は無い）
   let st: AutoStationKey = i.n > 0 ? "shadow" : "draft_only";
@@ -118,7 +151,13 @@ export function autoCellOf(i: AutoSceneInput, o: { minN?: number; lowerMin?: num
     else if (i.n < minN) { state = "counting"; branch = "wait_n"; next = `数を待つ（あと ${minN - i.n} 番）`; }
     // 同じ意味の列で直す所を分ける: 同じ意味が高いのにそのまま送れない＝言い回しの直しが多い（文の書き方）／両方低い＝中身の外れ（材料・読み違い）
     else if (styleGap != null && styleGap >= STYLE_GAP_PT) { state = "low_match_style"; next = `言い回しだけの直しが多い（同じ意味 ${smRate}%・そのまま ${matchRate}%）＝文の書き方（竹内さんの書き方）を直す`; }
-    else { state = "low_match"; next = "中身の外れを型に分け、多い型から直す（材料が届かない／場面の読み違い）"; }
+    else {
+      state = "low_match";
+      // 中身の外れの一番多い原因から直す（材料が届かない／場面の読み違い／スタッフだけの事実＝本文で分ける）
+      const cs: Array<[string, number | null | undefined]> = [["材料が届かない（会社の事実・物件の資料をつなぐ）", i.causes.material], ["場面や決まりの読み違い（約束の足し過ぎ・抜け）", i.causes.misread], ["スタッフだけの事実（材料か AIX の番かを本文で分ける）", i.causes.staffOnly]];
+      const top = cs.filter((x) => (x[1] ?? 0) > 0).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0];
+      next = top ? `中身の外れを直す: 一番多いのは ${top[0]} ${top[1]}番` : "中身の外れを型に分け、多い型から直す（材料が届かない／場面の読み違い）";
+    }
   } else if (st === "match_enough") { state = "ready"; next = "竹内さんの決めを待つ（自動の許しの一覧に入れるか・一部の会話で試すか）"; }
   else if (st === "partial") { state = "partial"; next = "一部の会話で一致と危ない間違いを見張り、竹内さんの決めで全部へ"; }
   else { state = "auto"; next = "見張りを続ける（危ない間違いが出たら1段戻る）"; }
@@ -137,7 +176,7 @@ export function autoReplyMap(inputs: readonly AutoSceneInput[], o?: { minN?: num
 
 /** 任せられる度（#811）の場面の数を地図の入力にそろえる（quality_daily の deleg:* の1日分から）。shadow の数は無ければ as_is で数える */
 export type DelegDayRow = { metric: string; value: number | string | null; n: number | null; detail?: unknown };
-export function inputsFromDeleg(rows: readonly DelegDayRow[], sameMeaning?: ReadonlyMap<string, { judged: number; same: number }>): AutoSceneInput[] {
+export function inputsFromDeleg(rows: readonly DelegDayRow[], sameMeaning?: ReadonlyMap<string, { judged: number; same: number }>, causes?: ReadonlyMap<string, CauseCount>): AutoSceneInput[] {
   const by = new Map<string, Partial<Record<string, DelegDayRow>>>();
   for (const r of rows) {
     const m = /^deleg:([a-z_]+):(.+)$/.exec(r.metric); if (!m) continue;
@@ -153,7 +192,8 @@ export function inputsFromDeleg(rows: readonly DelegDayRow[], sameMeaning?: Read
       sameMeaning: sh ? { k: sh.same, n: sh.judged } : null,
       danger: Number(k.danger?.value ?? 0),
       aixTurns: Number(k.aix_as_reply?.n ?? 0),
-      causes: { material: null, misread: null, aixMixup: k.aix_as_reply ? Number(k.aix_as_reply.value ?? 0) : null },
+      // 駅を決める AIX の取り違えは任せられる度（deleg）の数のまま。材料・読み違い・スタッフだけ・言い回しは見張りの判定の中身から（無ければ null＝数なし）
+      causes: { material: causes?.get(scene)?.material ?? null, misread: causes?.get(scene)?.misread ?? null, aixMixup: k.aix_as_reply ? Number(k.aix_as_reply.value ?? 0) : null, staffOnly: causes?.get(scene)?.staff_only ?? null, style: causes?.get(scene)?.style ?? null },
     });
   }
   return out;
@@ -165,7 +205,7 @@ export function autoMapMetricRows(map: AutoMap): Array<{ metric: string; value: 
   return [
     ...AUTO_STATIONS.map((s) => ({ metric: `automap:station:${s.key.slice(5)}:n`, value: map.byStation[s.key], n: total, detail: { name: s.name } })),
     { metric: "automap:goal:at_all", value: map.goal.atAll, n: total, detail: {} },
-    ...map.cells.map((c) => ({ metric: `automap:scene:${c.scene}`, value: c.station.no, n: c.n, detail: { state: c.state, branch: c.branch, why: c.why, lower: c.lower, danger: c.danger, aix: c.aixMixup, as_is: c.matchRate, same_meaning: c.smRate, sm_n: c.smN, style_gap: c.styleGap } })),
+    ...map.cells.map((c) => ({ metric: `automap:scene:${c.scene}`, value: c.station.no, n: c.n, detail: { state: c.state, branch: c.branch, why: c.why, lower: c.lower, danger: c.danger, aix: c.aixMixup, as_is: c.matchRate, same_meaning: c.smRate, sm_n: c.smN, style_gap: c.styleGap, causes: c.causes } })),
   ];
 }
 

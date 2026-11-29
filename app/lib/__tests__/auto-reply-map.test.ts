@@ -1,6 +1,6 @@
 // 実行: npx tsx app/lib/__tests__/auto-reply-map.test.ts
 import assert from "node:assert/strict";
-import { AUTO_STATIONS, autoCellOf, autoReplyMap, inputsFromDeleg, autoMapMetricRows, moveDaysOf, autoMapLines, type AutoSceneInput } from "../auto-reply-map";
+import { AUTO_STATIONS, autoCellOf, autoReplyMap, inputsFromDeleg, autoMapMetricRows, moveDaysOf, autoMapLines, missCauseOf, addCause, type AutoSceneInput, type CauseCount } from "../auto-reply-map";
 
 const mk = (o: Partial<AutoSceneInput>): AutoSceneInput => ({ scene: "x", n: 0, match: 0, matchSource: "as_is", danger: 0, aixTurns: 0, causes: { material: null, misread: null, aixMixup: 0 }, ...o });
 
@@ -59,4 +59,17 @@ assert.ok(mr.some((r) => r.metric === "automap:scene:conditions" && r.value === 
 assert.equal(moveDaysOf([{ day: "2026-11-27", stationNo: 1 }, { day: "2026-11-28", stationNo: 2 }, { day: "2026-11-29", stationNo: 2 }]), 2);
 assert.equal(moveDaysOf([]), 0);
 assert.ok(autoMapLines(map)[0].includes("自動送信は off のまま"));
+// ② 外れの原因（見張りの verdict_detail の実物の形）
+assert.equal(missCauseOf({ reason: "text_but_aix", staff_aix: ["phone_call"] }), "aix");
+assert.equal(missCauseOf({ reason: "fact_conflict", facts: { conflict: ["property"], staffOnly: [] } }), "material"); // ad97cd40
+assert.equal(missCauseOf({ reason: "acts_extra", facts: { staffOnly: ["property"] } }), "staff_only"); // ceaae459
+assert.equal(missCauseOf({ reason: "acts_missing", facts: { staffOnly: [] } }), "misread"); // 7f73dc32 の形
+assert.equal(missCauseOf({ reason: "fact_one_side", facts: { draftOnly: ["money"], staffOnly: [] } }), "misread");
+assert.equal(missCauseOf({ reason: "wording_far" }), "style");
+assert.equal(missCauseOf({ reason: "same" }), null); assert.equal(missCauseOf(null), null);
+{ const m = new Map<string, CauseCount>(); addCause(m, "question", "material"); addCause(m, "question", "material"); addCause(m, "question", "misread"); addCause(m, "question", null);
+  const ci = inputsFromDeleg([{ metric: "deleg:as_is:question", value: 20, n: 30, detail: { asIs: 6 } }], undefined, m)[0];
+  assert.equal(ci.causes.material, 2); assert.equal(ci.causes.misread, 1); assert.equal(ci.causes.staffOnly, 0);
+  const c = autoCellOf({ ...ci, causes: { ...ci.causes, aixMixup: 0 } });
+  assert.equal(c.state, "auto:shadow.low_match"); assert.ok(c.next.includes("材料が届かない") && c.next.includes("2番"), c.next); }
 console.log("auto-reply-map: PASS");

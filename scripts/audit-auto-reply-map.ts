@@ -11,7 +11,7 @@ import { requireFreeMemMb } from "./lib/free-mem-guard";
 import { createClient } from "@supabase/supabase-js";
 import { resolveReplyScene } from "../app/lib/reply-scene";
 import { isPostApplyStatus } from "../app/lib/llm-alt-provider";
-import { autoReplyMap, inputsFromDeleg, autoMapMetricRows, autoMapLines, moveDaysOf, type DelegDayRow } from "../app/lib/auto-reply-map";
+import { autoReplyMap, inputsFromDeleg, autoMapMetricRows, autoMapLines, moveDaysOf, missCauseOf, addCause, type CauseCount, type DelegDayRow } from "../app/lib/auto-reply-map";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -34,10 +34,10 @@ async function main() {
   // ② 見張りの同じ意味（1,000行ずつ全部読む）
   const days = Number(arg("days", "30")) || 30;
   const since = new Date(Date.now() - days * 86400e3).toISOString();
-  type W = { conversation_id: string; customer_turn_at: string; customer_last_at: string | null; verdict: string | null; scene_key: string | null; conv_status: string | null; staff_aix: unknown };
+  type W = { conversation_id: string; customer_turn_at: string; customer_last_at: string | null; verdict: string | null; scene_key: string | null; conv_status: string | null; staff_aix: unknown; verdict_detail: unknown };
   const ws: W[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await sb.from("line_watch_turns").select("id, conversation_id, customer_turn_at, customer_last_at, verdict, scene_key, conv_status, staff_aix").gte("customer_turn_at", since).order("id").range(from, from + 999);
+    const { data, error } = await sb.from("line_watch_turns").select("id, conversation_id, customer_turn_at, customer_last_at, verdict, scene_key, conv_status, staff_aix, verdict_detail").gte("customer_turn_at", since).order("id").range(from, from + 999);
     if (error) throw error; ws.push(...((data ?? []) as W[])); if (!data || data.length < 1000) break;
   }
   const replyTurns = ws.filter((w) => JUDGED.has(String(w.verdict)) && /^返信:/.test(String(w.scene_key ?? "")) && !isPostApplyStatus(w.conv_status)
@@ -45,6 +45,7 @@ async function main() {
   // お客様の番の文（会話ごとに1回読む）
   const byConv = new Map<string, W[]>(); for (const w of replyTurns) byConv.set(w.conversation_id, [...(byConv.get(w.conversation_id) ?? []), w]);
   const sm = new Map<string, { judged: number; same: number }>();
+  const causes = new Map<string, CauseCount>(); // ② 外れの原因（見張りの判定の中身から・missCauseOf）
   const bump = (scene: string, same: boolean) => { const c = sm.get(scene) ?? { judged: 0, same: 0 }; c.judged++; if (same) c.same++; sm.set(scene, c); };
   for (const [conv, xs] of byConv) {
     const lo = xs.reduce((a, w) => (w.customer_turn_at < a ? w.customer_turn_at : a), xs[0].customer_turn_at);
@@ -55,10 +56,12 @@ async function main() {
       const text = cm.filter((m) => { const t = Date.parse(m.created_at); return t >= a && t <= b; }).map((m) => m.text ?? "").join("\n");
       const scene = resolveReplyScene({ customerText: text }).scene;
       bump(scene, SAME.has(String(w.verdict))); bump("全体", SAME.has(String(w.verdict)));
+      if (!SAME.has(String(w.verdict))) { const c = missCauseOf(w.verdict_detail); addCause(causes, scene, c); addCause(causes, "全体", c); }
     }
   }
   // ③ 地図
-  const map = autoReplyMap(inputsFromDeleg((dr ?? []) as DelegDayRow[], sm));
+  const map = autoReplyMap(inputsFromDeleg((dr ?? []) as DelegDayRow[], sm, causes));
+  const all = causes.get("全体"); if (all) console.log(`外れの原因（見張り・${days}日・返信の番）: 材料が届かない ${all.material}・読み違い ${all.misread}・AIX の取り違え ${all.aix}・スタッフだけの事実 ${all.staff_only}・言い回し ${all.style}`);
   console.log(`任せられる度 ${delegDay}・見張りの返信の番 ${replyTurns.length}（${days}日）`);
   for (const l of autoMapLines(map)) console.log(l);
   if (flag("write")) {
