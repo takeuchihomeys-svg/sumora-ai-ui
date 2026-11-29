@@ -4588,7 +4588,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         : holdFirstReason(validCircumstances(extractCircumstances(oldestAR.filter((m) => m.sender === "customer").map((m) => ({ text: m.text, createdAt: m.created_at })), turnStartAR), Date.now()), Date.now());
       const psInAR = parallelSearchInputsFromMessages(typedMessages.map((m) => ({ sender: m.sender, text: m.text, created_at: m.created_at })));
       const lastMsgAR = typedMessages[0];
-      const ar0 = applyRouteBrainTextIfEnabled({
+      const ar0raw = applyRouteBrainTextIfEnabled({
         stage: customerState?.stage ?? null,
         searching: customerState?.searching ?? null,
         ledger: brainLedger.facts,
@@ -4604,6 +4604,8 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         greetingSentToday: greetingSentTodayOf(aixLogs, Date.now()), // 2026-11-23 作業員A: APPLY_ROUTE_GREETING_SENT_SKIP=on の時だけ読む（off は文が変わらない）
         viewingUnconfirmed: customerState?.stage === "viewed" && customerState?.stageDetail === "実施は未確認", // 2026-11-23 作業員R（#621）: VIEWING_LAPSED_BRANCH=on の時だけ読む
       });
+      // 2026-11-30 作業員A（#657・統括役の決め・BROUGHT_CHECK_PENDING_BRANCH・既定 off・段階で読む）: 持ち込みの物件の確認を約束して結果がまだの番は 分かれ道「他社物件の持ち込み」（q452・q453）。印 brought_check_pending
+      const ar0 = await (async () => { try { const bc = await import("@/app/lib/route-brought-check"); const on = bc.broughtCheckPendingBranchOn(); if (!on) return ar0raw; const r = bc.withBroughtCheckPending(ar0raw, { on, pending: bc.broughtCheckPendingOf(typedMessages, aixLogs) }); if (r.changed) materialMarks.brought_check_pending = 1; return { text: r.text, loc: r.loc }; } catch { return ar0raw; } })();
       // 2026-11-28 作業員A（#804・ROUTE_ESTIMATE_NEXT_REPLY・既定 off・段階で読む）: 見積の駅の次の一手の候補を返信へ（材料の言葉だけ・off は ar0 のまま）
       const ar1 = await (async () => { try { const re = await import("@/app/lib/route-estimate-next"); const r = re.withEstimateNextReply(ar0, re.routeEstimateNextOn()); if (r.changed) materialMarks.route_estimate_next = 1; return { text: r.text, loc: r.loc }; } catch { return ar0; } })();
       // 2026-11-28 作業員A（#737・竹内さんの決定 11/28・ROUTE_MOVE_IN_LATER_SPLIT・既定 off・段階で読む）: 分かれ道 入居時期が先 の次の一手を入居までの日数で2つに（線 time-map.MOVE_IN_SEARCH_NOW_DAYS）

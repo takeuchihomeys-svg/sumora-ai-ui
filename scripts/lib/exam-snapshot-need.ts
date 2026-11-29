@@ -59,6 +59,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   MOVE_IN_GENERAL_QUESTION_LINE: "move_in_general", // 2026-11-29 作業員A（#876・brain-core の material_marks.move_in_general＝物件を指していない入居時期の問いの1行を足した番）
   CONTRACT_TERMS_SCREENING_GUARANTOR: "contract_screening_guarantor", // 2026-11-29 作業員A（#882 ②・審査の通りやすさの問いから保証会社の行を読んだ番）
   CONTRACT_TERMS_ALL_SENT: "contract_all_sent", // 2026-11-29 作業員A（#882 ⑤・brain-core の material_marks.contract_all_sent＝送った物件の全体を並べた番）
+  BROUGHT_CHECK_PENDING_BRANCH: "brought_check_pending", // 2026-11-30 作業員A（#657・brain-core の material_marks.brought_check_pending＝持ち込みの確認の約束が開いていて地図の分かれ道を開いた番）
   AIX_USAGE_CONTEXT_LINE: "aix_usage_context", // 2026-11-30 作業員A（#688・brain-core の material_marks.aix_usage_context＝同じ状況の竹内さんの一手の1行を足した番）
   PRORATED_RENT_LINE: "prorated_rent_line", // 2026-11-30 作業員A（#882 ③・brain-core の material_marks.prorated_rent_line＝日割を聞いた番に1日あたりの1行を足した番）
   APPLICATION_LINE_DOCS_ONLY: "application_line_docs_only", // 2026-11-30 作業員A（#882・brain-core の material_marks.application_line_docs_only＝書類だけの線で押下だけの会話が申込前になった番）

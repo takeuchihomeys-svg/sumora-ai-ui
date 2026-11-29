@@ -94,6 +94,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "unanswered", name: "UNANSWERED_ASKS_LINE", owner: "作業員A", mark: "unanswered" },
   { key: "vacate_viewing_hold", name: "VACATE_VIEWING_HOLD_FIRST", owner: "作業員A", mark: "vacate_viewing_hold" },
   { key: "viewed_state", name: "VIEWED_STATE_LINE", owner: "作業員A", mark: "viewed_state" },
+  { key: "brought_check_pending", name: "持ち込みの確認の約束が開いた番の分かれ道（BROUGHT_CHECK_PENDING_BRANCH）", owner: "作業員A", mark: "brought_check_pending" }, // 2026-11-30 #657
 ];
 export type OwnDecision = { digest: Record<string, unknown>; conv: string; at: string };
 export type OwnAix = { conv: string; at: string; type: string };
