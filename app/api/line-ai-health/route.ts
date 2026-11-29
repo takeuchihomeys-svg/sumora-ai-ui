@@ -17,9 +17,11 @@ export async function GET(req: Request) {
     readRowsUpTo((a, b, paged) => { const q = supabase
       .from("ai_reply_examples")
       .select("was_ai_used, is_starred, was_ai_modified, conversation_state, created_at"); return (paged ? q.order("id", { ascending: true }) : q).range(a, b); }, 20000),
-    supabase
+    // 2026-11-29 作業員L（統括役の決め・1,000行の上限）: limit なしでも1回 1,000行で切れ、ナレッジ 17,718行のうち 1,000行だけで数えていた。
+    //   read-all-rows（READ_ALL_ROWS・既定 on・=off で今までの1回の読み）で全部読む（上限 50,000行）
+    readRowsUpTo((a, b, paged) => { const q = supabase
       .from("ai_reply_knowledge")
-      .select("id, category, importance, conversation_state", { count: "exact" }),
+      .select("id, category, importance, conversation_state"); return (paged ? q.order("id", { ascending: true }) : q).range(a, b); }, 50000),
     supabase
       .from("phrase_dictionary")
       .select("id, category, priority", { count: "exact" }),
