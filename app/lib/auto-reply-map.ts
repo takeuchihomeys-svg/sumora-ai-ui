@@ -1,0 +1,178 @@
+// app/lib/auto-reply-map.ts — 自動返信の地図（返信の場面ごとに「今どの駅にいて、次に何をすれば自動にできるか」・純関数・DB/LLM なし・記録だけ）
+//
+// 2026-11-29 作業員A（竹内さん 11/29「つくってよい」・統括役の頼み）:
+//   申込までの地図と同じ形（駅・細かい状態・分かれ道・次の一手・ゴール）。
+//   ゴール＝AIX 以外の番（申込以降を除く）の場面が全部「全部で自動」の駅に着く
+//   （P0 a ca55d42b「返信は AI が知り得る材料だけで書ける番・目標100%」）。
+//   ⚠ 地図は記録だけ。送る・送らないは変えない（自動送信は off の決まりのまま）。自動の駅へ進めるのは竹内さんの決め。
+//   駅の名前は作業員L の「道具の道筋の地図」（tool:）とそろえる: key は `auto:<駅>`、細かい状態は `<駅の key>.<状態>`、
+//   毎朝の数は automap:station:<駅>:n と automap:move_days:<駅>（scope all）。場面は任せられる度（deleg:*:<場面>）と同じ値と「全体」。
+//
+// 元にする数（新しく数えない・今ある物をつなぐ）:
+//   ① 任せられる度（#811・app/lib/delegation-index.ts の DelegCell＝quality_daily の deleg:*）:
+//      そのまま送れた（as_is）・危ない間違い（danger＝値の間違い＋約束の言い過ぎ）・AIX の番を返信にした（aix_as_reply）
+//   ② 影の自動返信（#812・app/lib/shadow-auto-reply.ts の SceneReadiness）: 関所を通る番で、見張りの「同じ」の下限
+//      （場面のキーが deleg と違う時は、呼ぶ側が deleg の場面にそろえてから渡す）
+//   ③ 自動の許し（AUTO_GATE_SCENE_ALLOW_LIST の場面・自動に切り替えた会話があるか）。今は off＝全部の場面が③の手前
+//
+// 外れの原因は P0 の3つ（材料が届かない／場面・決まりの読み違い／AIX と返信の取り違え）で持つ。
+//   ③の取り違えは deleg の aix_as_reply から来る。①②は今は場面ごとの数の出所が無い＝null（「数なし」）。埋める口だけ置く。
+
+export type AutoStationKey = "draft_only" | "shadow" | "match_enough" | "partial" | "all";
+export type AutoStation = { key: `auto:${AutoStationKey}`; name: string; no: 1 | 2 | 3 | 4 | 5 };
+export const AUTO_STATIONS: readonly AutoStation[] = [
+  { key: "auto:draft_only", name: "下書きだけ", no: 1 },
+  { key: "auto:shadow", name: "影で数えている", no: 2 },
+  { key: "auto:match_enough", name: "一致が十分", no: 3 },
+  { key: "auto:partial", name: "一部の会話で自動", no: 4 },
+  { key: "auto:all", name: "全部で自動", no: 5 },
+];
+const stationByKey = (k: AutoStationKey) => AUTO_STATIONS.find((s) => s.key === `auto:${k}`)!;
+
+/** 線（shadow-auto-reply.sceneReadiness と同じ: 判定 n≥20・同じの下限≥95%・AIX の番 0・危ない間違い 0） */
+export const AUTO_MAP_MIN_N = 20;
+export const AUTO_MAP_LOWER_MIN = 0.95;
+
+/** Wilson の下限（95%）。shadow-auto-reply.wilsonLower と同じ式（ここは import の無い純関数にする） */
+export function wilsonLower(k: number, n: number, z = 1.96): number | null {
+  if (!n) return null;
+  const p = k / n, d = 1 + (z * z) / n;
+  return Math.round(((p + (z * z) / (2 * n) - z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d) * 1000) / 1000;
+}
+
+export type MissCauses = {
+  /** 材料が AI に届いていない（null＝数の出所が無い） */ material: number | null;
+  /** 場面や決まりの読み違い（null＝数の出所が無い） */ misread: number | null;
+  /** AIX の番を返信にした（deleg の aix_as_reply） */ aixMixup: number | null;
+};
+export type AutoSceneInput = {
+  scene: string;
+  /** 一致を数えた番（返信の番で下書きと送った文がある）。shadow があれば shadow の判定の数 */ n: number;
+  /** 一致した番（shadow の same・same_meaning、無ければ as_is のそのまま） */ match: number;
+  /** どちらで数えたか */ matchSource: "shadow_same" | "as_is" | null;
+  /** 危ない間違い（値の間違い＋約束の言い過ぎ） */ danger: number;
+  /** AIX の番の数（その場面でスタッフがすぐ AIX を押した番） */ aixTurns: number;
+  /** 外れの原因 */ causes: MissCauses;
+  /** 自動の許しの一覧に場面があるか（AUTO_GATE_SCENE_ALLOW_LIST） */ allowed?: boolean;
+  /** 許しの下で自動に切り替えた会話があるか／全部か（今は無い） */ autoConversations?: "none" | "some" | "all";
+  /** 申込以降の場面（地図の外） */ postApply?: boolean;
+};
+export type AutoBranch = "danger_back" | "danger_fix" | "aix_fix" | "wait_n" | null;
+export type AutoCell = {
+  scene: string; station: AutoStation; state: string; branch: AutoBranch; next: string;
+  n: number; match: number; matchRate: number | null; lower: number | null; danger: number; aixMixup: number | null; matchSource: AutoSceneInput["matchSource"];
+  why: string;
+};
+
+/**
+ * 場面の駅を決める（純関数）。上の駅から順に満たすかを見る。
+ *   全部で自動 … 許しがあり、全部の会話で自動（今は無い）
+ *   一部で自動 … 許しがあり、一部の会話で自動
+ *   一致が十分 … 判定 n≥20・一致の下限≥95%・危ない間違い 0・AIX の取り違え 0
+ *   影で数えている … 数えた番が1以上
+ *   下書きだけ … 数えた番が無い
+ * 分かれ道（駅を決めた後に当てる）:
+ *   危ない間違いが出た（danger>0）＝一致が十分より上の駅に居られない＝1段戻る（danger_back）
+ *   AIX の番を返信にした（aixMixup>0）＝判断の直しへ（aix_fix・一致が十分には上がらない）
+ *   番が足りない（n<20）＝数を待つ（wait_n）
+ */
+export function autoCellOf(i: AutoSceneInput, o: { minN?: number; lowerMin?: number } = {}): AutoCell {
+  const minN = o.minN ?? AUTO_MAP_MIN_N, lowerMin = o.lowerMin ?? AUTO_MAP_LOWER_MIN;
+  const lower = wilsonLower(i.match, i.n);
+  const matchRate = i.n ? Math.round((i.match / i.n) * 1000) / 10 : null;
+  const aix = i.causes.aixMixup;
+  const base = { scene: i.scene, n: i.n, match: i.match, matchRate, lower, danger: i.danger, aixMixup: aix, matchSource: i.matchSource };
+  const enough = i.n >= minN && lower != null && lower >= lowerMin && i.danger === 0 && !aix;
+  // 上から: 許しと自動の会話（今は無い）
+  let st: AutoStationKey = i.n > 0 ? "shadow" : "draft_only";
+  if (enough) st = "match_enough";
+  if (i.allowed && i.autoConversations === "some") st = "partial";
+  if (i.allowed && i.autoConversations === "all") st = "all";
+  // 分かれ道: 危ない間違いは一致が十分以上に居させない（1段戻る）
+  let branch: AutoBranch = null;
+  //   （一致が十分は danger 0 が条件なので、ここで戻るのは自動の駅＝全部→一部・一部→一致が十分）
+  const DOWN: Partial<Record<AutoStationKey, AutoStationKey>> = { all: "partial", partial: "match_enough", match_enough: "shadow" };
+  if (i.danger > 0 && DOWN[st]) { st = DOWN[st]!; branch = "danger_back"; }
+  const station = stationByKey(st);
+  // 細かい状態と次の一手（何を直せば次の駅か）
+  const reasons: string[] = [];
+  if (i.n < minN) reasons.push(`判定 ${i.n}（${minN} から）`);
+  if (lower != null && lower < lowerMin) reasons.push(`一致の下限 ${Math.round(lower * 1000) / 10}%（${lowerMin * 100}% から）`);
+  if (i.danger > 0) reasons.push(`危ない間違い ${i.danger}`);
+  if (aix) reasons.push(`AIX の番を返信に ${aix}`);
+  let state: string, next: string;
+  if (branch === "danger_back" && st !== "shadow") { state = "danger_back"; next = "危ない間違いが出たので1段戻した。間違いを0にしてから竹内さんの決めで戻す"; }
+  else if (st === "draft_only") { state = "not_counted"; next = "影で数え始める（任せられる度・影の自動返信の数にこの場面を入れる）"; }
+  else if (st === "shadow") {
+    if (aix) { state = "aix_mixup"; branch = branch ?? "aix_fix"; next = "返信か AIX かの判断を直す（AIX の番を返信にしない・P0 の3つ目）"; }
+    else if (i.danger > 0) { state = "danger"; branch = branch ?? "danger_fix"; next = "危ない間違い（値の間違い・約束の言い過ぎ）を0にする（材料の届きと出口の決まった計算）"; }
+    else if (i.n < minN) { state = "counting"; branch = "wait_n"; next = `数を待つ（あと ${minN - i.n} 番）`; }
+    else { state = "low_match"; next = "そのまま送れない直しを型に分け、多い型から直す（材料が届かない／場面の読み違い）"; }
+  } else if (st === "match_enough") { state = "ready"; next = "竹内さんの決めを待つ（自動の許しの一覧に入れるか・一部の会話で試すか）"; }
+  else if (st === "partial") { state = "partial"; next = "一部の会話で一致と危ない間違いを見張り、竹内さんの決めで全部へ"; }
+  else { state = "auto"; next = "見張りを続ける（危ない間違いが出たら1段戻る）"; }
+  return { ...base, station, state: `${station.key}.${state}`, branch, next, why: reasons.join("・") || "線を満たす" };
+}
+
+/** 地図全体（場面ごと＋駅ごとの数＋ゴールまで）。申込以降の場面は外す */
+export type AutoMap = { cells: AutoCell[]; byStation: Record<string, number>; goal: { scenes: number; atAll: number; done: boolean } };
+export function autoReplyMap(inputs: readonly AutoSceneInput[], o?: { minN?: number; lowerMin?: number }): AutoMap {
+  const cells = inputs.filter((x) => !x.postApply && x.scene !== "全体").map((x) => autoCellOf(x, o)).sort((a, b) => b.station.no - a.station.no || b.n - a.n);
+  const byStation: Record<string, number> = Object.fromEntries(AUTO_STATIONS.map((s) => [s.key, 0]));
+  for (const c of cells) byStation[c.station.key]++;
+  const atAll = byStation["auto:all"];
+  return { cells, byStation, goal: { scenes: cells.length, atAll, done: cells.length > 0 && atAll === cells.length } };
+}
+
+/** 任せられる度（#811）の場面の数を地図の入力にそろえる（quality_daily の deleg:* の1日分から）。shadow の数は無ければ as_is で数える */
+export type DelegDayRow = { metric: string; value: number | string | null; n: number | null; detail?: unknown };
+export function inputsFromDeleg(rows: readonly DelegDayRow[], shadow?: ReadonlyMap<string, { judged: number; same: number }>): AutoSceneInput[] {
+  const by = new Map<string, Partial<Record<string, DelegDayRow>>>();
+  for (const r of rows) {
+    const m = /^deleg:([a-z_]+):(.+)$/.exec(r.metric); if (!m) continue;
+    const [, kind, scene] = m;
+    by.set(scene, { ...(by.get(scene) ?? {}), [kind]: r });
+  }
+  const out: AutoSceneInput[] = [];
+  for (const [scene, k] of by) {
+    const asIs = k.as_is; const det = (asIs?.detail ?? {}) as { asIs?: number };
+    const sh = shadow?.get(scene);
+    const n = sh ? sh.judged : Number(asIs?.n ?? 0);
+    const match = sh ? sh.same : Number(det.asIs ?? 0);
+    out.push({
+      scene, n, match, matchSource: sh ? "shadow_same" : asIs ? "as_is" : null,
+      danger: Number(k.danger?.value ?? 0),
+      aixTurns: Number(k.aix_as_reply?.n ?? 0),
+      causes: { material: null, misread: null, aixMixup: k.aix_as_reply ? Number(k.aix_as_reply.value ?? 0) : null },
+    });
+  }
+  return out;
+}
+
+/** 毎朝の数の行（quality_daily）: automap:station:<駅>:n（駅ごとの場面の数）・automap:goal:at_all・場面ごとの駅 automap:scene:<場面>（値＝駅の番号） */
+export function autoMapMetricRows(map: AutoMap): Array<{ metric: string; value: number; n: number; detail: Record<string, unknown> }> {
+  const total = map.cells.length;
+  return [
+    ...AUTO_STATIONS.map((s) => ({ metric: `automap:station:${s.key.slice(5)}:n`, value: map.byStation[s.key], n: total, detail: { name: s.name } })),
+    { metric: "automap:goal:at_all", value: map.goal.atAll, n: total, detail: {} },
+    ...map.cells.map((c) => ({ metric: `automap:scene:${c.scene}`, value: c.station.no, n: c.n, detail: { state: c.state, branch: c.branch, why: c.why, lower: c.lower, danger: c.danger, aix: c.aixMixup, src: c.matchSource } })),
+  ];
+}
+
+/** その駅にいる日数（場面ごとの毎朝の駅の並び＝古い順 から・今の駅に連続で居る日数） */
+export function moveDaysOf(history: ReadonlyArray<{ day: string; stationNo: number }>): number {
+  if (!history.length) return 0;
+  const xs = [...history].sort((a, b) => a.day.localeCompare(b.day));
+  const last = xs[xs.length - 1].stationNo; let d = 0;
+  for (let k = xs.length - 1; k >= 0 && xs[k].stationNo === last; k--) d++;
+  return d;
+}
+
+/** 朝の1枚の行 */
+export function autoMapLines(map: AutoMap): string[] {
+  const s = AUTO_STATIONS.map((x) => `${x.name} ${map.byStation[x.key]}`).join("・");
+  return [
+    `### 自動返信の地図（記録だけ・自動送信は off のまま）: ${s}（ゴール: 全部で自動 ${map.goal.atAll}/${map.goal.scenes}）`,
+    ...map.cells.slice(0, 10).map((c) => `- ${c.scene}: ${c.station.name}（${c.state}）・一致 ${c.match}/${c.n}（下限 ${c.lower != null ? Math.round(c.lower * 1000) / 10 : "—"}%・${c.matchSource ?? "—"}）・危ない ${c.danger}・AIX の取り違え ${c.aixMixup ?? "—"} → ${c.next}`),
+  ];
+}
