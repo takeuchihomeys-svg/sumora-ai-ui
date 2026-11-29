@@ -1429,7 +1429,13 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
       // 2026-11-27 作業員L（竹内さんの決め 11/25・11/27）: 試験（deepseek-all）の入口の読み（conductor_intake）だけ、本番と同じ道（OpenAI・統括の係のモデル）へ。
       //   DeepSeek には出さない（この番は DeepSeek に行かない）。OpenAI が失敗しても Claude には戻さない（試験の歯止め）。入り切り LLM_TEST_ALLOW_INTAKE_OPENAI=on
       const examOa = sens && cfg.testMode && examIntakeToOpenAI(process.env, routeName) ? readProviderTarget(process.env, "openai") : null;
-      if (sens && examOa) {
+      // 2026-11-29 作業員L（#670・統括役: 試験の OpenAI の比べで書き手・ブレインの番が審査の事情の網で Claude に戻され、試験の歯止めで止まり全部「生成に失敗」だった）:
+      //   試験で OpenAI を名指しした係（EXAM_WRITER_PROVIDER・EXAM_BRAIN_PROVIDER=openai）は、本番と同じく OpenAI に回してよい（竹内さんの決め 11/25「OpenAI は可」・DeepSeek には出さない）
+      const examRoleOa = sens && cfg.testMode ? (isWriterRouteName(routeName) ? cfg.examWriter : isBrainRouteName(routeName) ? cfg.examBrain : null) ?? null : null;
+      if (sens && !examOa && examRoleOa && examRoleOa.provider === "openai") {
+        budgetTarget = { ...cfg, ...examRoleOa, routes: new Map() }; budgetFallback = false;
+        console.log(JSON.stringify({ tag: "llm-test:role-screening", route: routeName, to: "openai", model: examRoleOa.model, category: sens.category, conversationId: convForGate }));
+      } else if (sens && examOa) {
         const { readBudgetConfig, BUDGET_ROLE_TABLE } = await import("./llm-budget-route");
         const model = readBudgetConfig(process.env).models.conductor ?? BUDGET_ROLE_TABLE.conductor.model;
         budgetTarget = { ...cfg, ...examOa, model, routes: new Map() }; budgetFallback = false;
