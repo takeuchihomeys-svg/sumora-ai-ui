@@ -16,6 +16,7 @@ import { inDraftOf, metricRowsOf } from "./lib/writer-field-metrics";
 import { deliveryOfTurn, DELIVERY_FIELDS } from "../app/lib/delivery-check";
 import { isTestConversation, isNoLineTestConversation } from "../app/lib/test-conversations";
 import { LINKAGE_SWITCH_DEFAULTS } from "../app/lib/linkage-switch-defaults";
+import { feelingBySceneOf } from "./lib/feeling-by-scene";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const sw = (k: string) => (process.env[k] ?? (LINKAGE_SWITCH_DEFAULTS as Record<string, string>)[k] ?? "off").trim().toLowerCase();
@@ -63,6 +64,12 @@ type Row = { id: string; ai_draft_shown: string | null; ai_draft_shown_at: strin
     console.log(`${f.key.padEnd(15)} 値 ${String(val).padStart(2)} → ①届いた ${writerOk}${Object.keys(whyNo).length ? `（届かない: ${Object.entries(whyNo).map(([k, n]) => `${k}=${n}`).join("・")}）` : ""} → ②下書き ${inDraft}/${inDraftN} ／ 2通目 ${aix2}`);
   }
 
+  // 2026-11-30 作業員L（#505 土台×場面の表）: 気持ち（潜在の気持ち・下の種類）を場面ごとに（土台 n.feeling の物差しを「全体だけ」から「場面ごと」に）
+  const feel = feelingBySceneOf(rows.map((r) => ({ meta: r.last_brain_meta!, draft: r.ai_draft_shown ?? "" })));
+  console.log(`
+## 気持ちの欄・場面ごと（値のある番 → ①届いた → ②下書き）`);
+  for (const x of feel) console.log(`${x.key.padEnd(15)} ${x.scene.padEnd(14)} 値 ${x.val} → ①${x.writerOk} → ②${x.inDraft}/${x.inDraftN}`);
+
   // ③ 今の状況・計画・教訓（配線とスイッチ・値のある番の数）
   const sn = rows.filter((r) => r.last_brain_meta!.situation_now);
   const ouOpen = sn.filter((r) => ((r.last_brain_meta!.situation_now as { our_items?: Array<{ answered?: boolean | null }> }).our_items ?? []).some((o) => o.answered === false)).length;
@@ -75,5 +82,5 @@ type Row = { id: string; ai_draft_shown: string | null; ai_draft_shown_at: strin
   console.log(`conductor_lessons  値 ${lessons}（CONDUCTOR_LESSONS=${process.env.CONDUCTOR_LESSONS?.trim() || "shadow（既定）"}・学びの行が少ない間は読まない）→ ①書き手へは配線しない設計（統括の材料だけ）`);
   // 2026-11-23 作業員L（#466）: quality_daily に書ける行（作業員N2・P が書く・名前は scripts/lib/writer-field-metrics.ts）
   if (arg("metrics", "")) writeFileSync(arg("metrics", ""), JSON.stringify(metricRowsOf({ fields: table as never, brief: Object.fromEntries(up), hours }), null, 1));
-  if (arg("json", "")) writeFileSync(arg("json", ""), JSON.stringify({ hours, n: rows.length, brief: Object.fromEntries(up), fields: table, situation: { n: sn.length, ouOpen, poOpen }, plan, lessons }, null, 1));
+  if (arg("json", "")) writeFileSync(arg("json", ""), JSON.stringify({ hours, n: rows.length, brief: Object.fromEntries(up), fields: table, feelingByScene: feel, situation: { n: sn.length, ouOpen, poOpen }, plan, lessons }, null, 1));
 })().catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
