@@ -3,6 +3,8 @@
 import type { UsageProfile } from "./aix-usage-context";
 
 export const AIX_USAGE_CONTEXT_GENERATED_AT = "2026-11-30 07:00";
+/** 作った時の分け方の版（aix-usage-context.OURS_KIND_VERSION）。この表は初めの7種の分け方で作った（版を持つ前の表＝v1 と書き足した・11/30） */
+export const AIX_USAGE_CONTEXT_KIND_VERSION = "v1";
 export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
  "application_push": {
   "n": 26,

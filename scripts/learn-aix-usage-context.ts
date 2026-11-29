@@ -7,7 +7,7 @@ import { createClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isTestConversation } from "../app/lib/test-conversations";
-import { contextOf, buildUsageProfiles, type Decision } from "../app/lib/aix-usage-context";
+import { contextOf, buildUsageProfiles, OURS_KIND_VERSION, type Decision } from "../app/lib/aix-usage-context";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const P = (s: string) => Date.parse(s);
@@ -82,6 +82,8 @@ async function main() {
 import type { UsageProfile } from "./aix-usage-context";
 
 export const AIX_USAGE_CONTEXT_GENERATED_AT = "${genAt}";
+/** 作った時の分け方の版（aix-usage-context.OURS_KIND_VERSION） */
+export const AIX_USAGE_CONTEXT_KIND_VERSION = "${OURS_KIND_VERSION}";
 export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = ${JSON.stringify(profiles, null, 1)};
 `;
     writeFileSync(join(__dirname, "..", "app", "lib", "aix-usage-context-learned.ts"), body);

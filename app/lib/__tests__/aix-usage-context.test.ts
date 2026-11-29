@@ -1,8 +1,8 @@
 // 実行: npx tsx app/lib/__tests__/aix-usage-context.test.ts（台帳 #688・AIX の種類ごとの使い方の表）
 import assert from "node:assert/strict";
-import { oursKindOf, contextOf, contextKey, buildUsageProfiles, usageProfileLine, contextDistributionLine, type Decision } from "../aix-usage-context";
-import { AIX_USAGE_CONTEXT } from "../aix-usage-context-learned";
-import { aixUsageContextLineFor, aixUsageContextLineOn } from "../aix-usage-context-server";
+import { oursKindOf, contextOf, contextKey, buildUsageProfiles, usageProfileLine, contextDistributionLine, OURS_KIND_VERSION, type Decision } from "../aix-usage-context";
+import { AIX_USAGE_CONTEXT, AIX_USAGE_CONTEXT_KIND_VERSION } from "../aix-usage-context-learned";
+import { aixUsageContextLineFor, aixUsageContextLineOn, aixUsageContextFor } from "../aix-usage-context-server";
 
 // 前のこちらの通の種類
 assert.equal(oursKindOf("管理会社に確認してご連絡致します"), "確認の約束");
@@ -30,7 +30,13 @@ assert.equal(oursKindOf("こちらの電話をかけるボタンよりお電話�
 assert.equal(oursKindOf("お送りしたお部屋の中でもテストハイツが1番オススメできるお部屋となります！！"), "オススメ");
 assert.equal(oursKindOf("【テストハイツ 201号室】\n初期費用さらに\n🌟30,000円割引させて頂き"), "見積の案内");
 assert.equal(oursKindOf("はい😊！！\nごゆっくりご検討頂けますと幸いです！！"), "検討の待ち");
-assert.equal(oursKindOf("エアコンはお部屋に1台ついている形となります😊！！"), "その他"); // 資料の答え（まだ分けない）
+// v3: 資料の答え（設備・距離・入居時期・費用の決まり）
+assert.equal(oursKindOf("エアコンはお部屋に1台ついている形となります😊！！"), "資料の答え");
+assert.equal(oursKindOf("テスト駅までは徒歩29分となります！！"), "資料の答え");
+assert.equal(oursKindOf("はい！！ペット飼育時敷金が1ヶ月分必要となります！！"), "資料の答え");
+assert.equal(oursKindOf("10月末退去予定の為11月中旬〜下旬でのご入居となります！！"), "資料の答え");
+assert.equal(oursKindOf("まもなく到着いたします！\n少々お待ちください！！"), "その他");
+assert.equal(oursKindOf("全力でサポートさせていただきます😌！！\n何卒よろしくお願い致します！！"), "その他");
 
 // 表の作り方: 同じ状況で竹内さんが選んだ他の一手（境目）と、前提（30日以内にあった AIX）
 const ctxA = contextOf({ customerText: "ありがとうございます", prevOursText: "管理会社に確認してご連絡致します", prevAix: "property_send" });
@@ -72,4 +78,17 @@ const msgs = [
 const r = aixUsageContextLineFor(msgs, [{ aix_type: "property_send", created_at: iso(60) }]);
 assert.ok(r === null || r.startsWith("【竹内さんの実際の一手"), String(r));
 assert.equal(aixUsageContextLineFor([{ sender: "staff", text: "x", created_at: iso(1) }], []), null);
+
+// 版の守り（統括役の決め 11/30）: 表の分け方の版がコードと違う時は on でも出さない・版ずれの印
+const tblCur = buildUsageProfiles([
+  ...Array.from({ length: 6 }, () => ({ action: "property_check_result", ctx: contextOf({ customerText: "ありがとうございます", prevOursText: "管理会社に確認してご連絡致します", prevAix: "property_send" }), gapMin: 5, priors: [] })),
+  ...Array.from({ length: 2 }, () => ({ action: "返信", ctx: contextOf({ customerText: "ありがとうございます", prevOursText: "管理会社に確認してご連絡致します", prevAix: "property_send" }), gapMin: 5, priors: [] })),
+]);
+const same = aixUsageContextFor(msgs, [{ aix_type: "property_send", created_at: iso(60) }], { table: tblCur, tableVersion: OURS_KIND_VERSION });
+assert.equal(same.versionSkew, false); assert.ok(same.line?.includes("AIX【物件確認した（募集状況）】 75%"), String(same.line));
+const skew = aixUsageContextFor(msgs, [{ aix_type: "property_send", created_at: iso(60) }], { table: tblCur, tableVersion: "v1" });
+assert.deepEqual(skew, { line: null, versionSkew: true });
+// 今の生成物は v1（7種の分け方）＝コードの版と違う＝作り直すまで出ない
+assert.equal(AIX_USAGE_CONTEXT_KIND_VERSION === OURS_KIND_VERSION, false);
+assert.equal(aixUsageContextFor(msgs, []).versionSkew, true);
 console.log("aix-usage-context: PASS");

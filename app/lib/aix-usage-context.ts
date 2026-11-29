@@ -18,7 +18,13 @@ import { customerIntentOf, type CustomerIntent } from "./aix-meaning-learn";
  */
 export type OursKind =
   | "初回の挨拶" | "確認の結果" | "確認の約束" | "探す約束" | "物件を送った" | "内覧の日程" | "申込の案内" | "電話の案内"
-  | "オススメ" | "見積の案内" | "検討の待ち" | "問い返し" | "その他" | "なし";
+  | "オススメ" | "見積の案内" | "検討の待ち" | "問い返し" | "資料の答え" | "その他" | "なし";
+/**
+ * 分け方の版（2026-11-30 統括役の決め）。oursKindOf の種類や並びを変えたら必ず上げる。表（aix-usage-context-learned.ts）は作った時の版を持ち、
+ *   版が違う表は状況の鍵が合わない＝読む側（aix-usage-context-server）は on でも1行を出さず、印に版ずれを残す。
+ *   v1: 初めの7種（34da968a7）／v2: 14種（7796e7c3a）／v3: 資料の答え を分けた
+ */
+export const OURS_KIND_VERSION = "v3";
 export function oursKindOf(text: string | null | undefined): OursKind {
   const t = String(text ?? "").normalize("NFKC").trim();
   if (!t) return "なし";
@@ -34,6 +40,9 @@ export function oursKindOf(text: string | null | undefined): OursKind {
   if (/見積|初期費用|割引|分割|お支払/.test(t)) return "見積の案内";
   if (/ごゆっくり|お気軽に(?:ご連絡|お申し付け)|ご検討/.test(t)) return "検討の待ち";
   if (/[?？]|でしょうか|ますか|ませんか/.test(t)) return "問い返し";
+  // 資料の答え（設備・距離・広さ・入居時期・費用の決まり等を答えた通・v3）: 物件の事柄の語＋言い切りの形
+  if (/エアコン|徒歩|駅まで|乗り換え|帖|㎡|築|階|駐車場|駐輪場|バイク|ペット|インターネット|オートロック|宅配ボックス|浴室|シャワー|洗面|コンロ|キッチン|収納|鍵|告知事項|フリーレント|退去|入居可能|ご入居|クリーニング|保証会社|間取り|日当たり|向き|相場|治安|家賃|敷金|礼金|火災保険|更新|リノベーション|写真/.test(t)
+    && /となります|ございます|ございません|ついて(?:おり|い)|付いて(?:おり|い)|可能です|可能となります|かかりません|かからない|不要|必要|です[!！。😊😌]|ません[!！。]|でした[!！。]|おります/.test(t)) return "資料の答え";
   return "その他";
 }
 
