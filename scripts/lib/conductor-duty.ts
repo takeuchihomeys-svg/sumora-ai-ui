@@ -28,6 +28,13 @@ export const CONDUCTOR_DUTY: readonly DutyRow[] = [
   { id: "n.asks", name: "要件", owner: "作業員A", have: ["read.turn_read"], use: ["conductor.brief"], reflect: ["conductor.delivery"] },
   { id: "n.link", name: "つなぎ", owner: "作業員L", have: ["read.uptake"], use: ["conductor.combo"], reflect: ["writer.reply"] },
   { id: "n.lessons", name: "統括の学び", owner: "作業員L", have: ["rag.near_focus"], use: ["conductor.near"], reflect: ["conductor.brief"], parts: ["CONDUCTOR_LESSONS"] },
+  // 2026-11-30 作業員L（統括役の頼み・A の dutyCoverageGaps d9780b7bc で「表に行の無い土台」だった3つ・持ち主の案）:
+  //   l.dealflow＝成約データの1行（申込までの地図の駅から）を入口の統括に渡し（conductor.intake）、指示書に返す
+  { id: "l.dealflow", name: "成約データの流れ（申込までの実際の道）", owner: "作業員L", have: ["read.route_map"], use: ["conductor.intake"], reflect: ["conductor.brief"], parts: ["CONDUCTOR_DEAL_FLOW_LINE", "DEAL_FLOW_PRE_APPLY_LINE"] }, // 部品 deal_flow_pre_apply は決めに行く（n.closing）の下のまま（部品は1つの土台の下）
+  //   l.intake_reach＝入口の統括（conductor.intake）の決めがブレインの本質の帯（read.brain）に入り、物差し（next.measure）で数える
+  { id: "l.intake_reach", name: "統括の入口がブレインに届く", owner: "作業員L", have: ["conductor.intake"], use: ["read.brain"], reflect: ["next.measure"], parts: ["CONDUCTOR_INTAKE"] },
+  //   l.writer_reach＝指示書（conductor.brief）の決めが届いたかの記録（conductor.delivery）を経て書き手（writer.reply）に入る
+  { id: "l.writer_reach", name: "統括の決めが書き手に届く", owner: "作業員L", have: ["conductor.brief"], use: ["conductor.delivery"], reflect: ["writer.reply"], parts: ["DELIVERY_CHECK"] },
 ];
 
 export type LinkStatus = { cut: ReadonlySet<string>; off: ReadonlySet<string>; unmeasured?: ReadonlySet<string> };
