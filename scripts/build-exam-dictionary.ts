@@ -9,6 +9,7 @@ import { examCacheRoot } from "./lib/llm-cassette";
 import { SWITCH_REACH, onSwitchesOfMeta } from "./lib/exam-switch-reach";
 import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, snapshotHas } from "./lib/exam-snapshot-need";
 import { loadLearnedReach } from "./lib/exam-learned-reach";
+import { readMaterialRuns, inferSwitchMaterialEffects } from "./lib/exam-material-effect";
 import { readObs } from "./lib/exam-flake";
 import { readPriorLedger } from "./lib/exam-preflight-reach";
 import { buildDictionary, dictEval, dictReachGate, inferSwitchMarks, type DictProblemIn, type ExamDictionary, type InferRun } from "./lib/exam-dictionary";
@@ -97,6 +98,15 @@ if (require.main === module) {
     for (const j of jobs) { const rows = rowsOf.get(j.label) ?? []; const targets = j.ids.filter((x) => !j.guards.includes(x)); const vs = j.switches.map((sw) => dictReachGate(d, sw, rows, targets)); if (!vs.length || vs.every((v) => v.verdict === "印なし")) { noMark++; continue; } if (vs.some((v) => v.verdict === "比べる")) compared++; else { gated++; gatedLabels.push(j.label); } }
     console.log(`届いたかの関所（前の晩の組 ${jobs.length}）: 比べる ${compared}・届かず ${gated}${gatedLabels.length ? `（${gatedLabels.slice(0, 6).join(",")}）` : ""}・印なし ${noMark}`);
     console.log(`物差し（前の${arg("days", "7")}晩の試験の組 ${e.jobs}）: 辞書で外れた問題 ${e.dropped}・浮いた費用 $${e.savedUsd.toFixed(2)}・守りに回す ${e.toGuard}・比べられる問題（守りでない・揺れの小さい）${e.comparableBefore}→${e.comparableAfter}・悪化を見張る問題（守りに回した分を含む）${e.comparableBefore}→${e.watchedAfter}・外した問題の確かな悪化（見落とし）${e.missedSignals}${e.untestableJobs.length ? `・試験できないスイッチの組 ${e.untestableJobs.length}（${e.untestableJobs.slice(0, 5).join(",")}）` : ""}`);
+  }
+  // 2026-11-30 作業員A（#683・表は辞書の1本のまま）: 統括の材料の目録（conductor_brief.extra.materials）から スイッチ→効く材料→効く問題 を推定して辞書の switches に足す（印の無い部品・塊の中の1行も見える）
+  {
+    const swOf = new Map(rr.runs.map((r) => [r.label, r.switches]));
+    const mr = readMaterialRuns(join(cwd, "scripts", "brain-exam", "results"), (label) => swOf.get(label) ?? []);
+    const me = inferSwitchMaterialEffects(mr.runs, (id) => mr.off.get(id));
+    let attached = 0; const orphan: string[] = [];
+    for (const [sw, eff] of Object.entries(me.effects)) { if (d.switches[sw]) { d.switches[sw].matEffect = eff; attached++; } else orphan.push(sw); }
+    console.log(`材料の目録から: 効く材料が見えたスイッチ ${Object.keys(me.effects).length}（辞書に足した ${attached}・辞書に無い ${orphan.length}${orphan.length ? `＝${orphan.slice(0, 5).join(",")}` : ""}）・揺れで外した材料 ${me.noise.join(",") || "なし"}`);
   }
   if (!process.argv.includes("--dry")) { writeFileSync(EXAM_DICTIONARY_FILE(), JSON.stringify(d)); console.log(`書いた: ${EXAM_DICTIONARY_FILE()}`); }
 }
