@@ -1209,6 +1209,48 @@ async function callBedrock(cfg: AltProviderConfig, body: AnthropicBody): Promise
 
 /** globalThis.fetch を包む（instrumentation.ts から。二重に包まない） */
 let installed = false;
+/**
+ * 2026-11-29 作業員L（#670・竹内さん 11/29）: 本番の影の比べ。Claude に行くブレイン・書き手の呼び出しの一部（provider-shadow.shadowStopWhy）を、
+ *   同じ要求で OpenAI にも投げ、答えを provider_shadow_logs に残すだけ（送らない・本番の答えに使わない）。待たせない（呼ぶ側は await しない）。
+ *   費用は llm_usage_logs に名札 <元の名札>:shadow で残る（1日の上限・今月の余地の関所はここから数える）
+ */
+function fireShadow(body: AnthropicBody, routeName: string | null, conv: string | null, cfg: AltProviderConfig, headers: Headers, original: typeof fetch): void {
+  if ((process.env.PROVIDER_SHADOW ?? "").trim().toLowerCase() !== "on") return;
+  const sp = shadowToOpenAI(body, routeName, conv, !!cfg.testMode, isAutoSendCall(headers), cfg, original).catch(() => { /* 記録だけ */ });
+  import("@vercel/functions").then((m) => m.waitUntil(sp)).catch(() => { /* Vercel 以外 */ });
+}
+async function shadowToOpenAI(body: AnthropicBody, routeName: string | null, conversationId: string | null, testMode: boolean, autoSend: boolean, cfg: AltProviderConfig, original: typeof fetch): Promise<void> {
+  const ps = await import("./provider-shadow");
+  if (!ps.providerShadowOn()) return;
+  if (!routeName || !ps.SHADOW_ROUTES.has(routeName) || !ps.shadowPicked(conversationId, Number(process.env.PROVIDER_SHADOW_EVERY ?? "") || 5)) return;
+  const srv = await import("./provider-shadow-server");
+  const why = ps.shadowStopWhy({ routeName, conversationId, testMode, autoSend }, await srv.shadowBudgetNow());
+  if (why) { console.log(JSON.stringify({ tag: "provider-shadow:skip", routeName, why })); return; }
+  const oa = readProviderTarget(process.env, "openai");
+  if (!oa) return;
+  const sCfg: AltProviderConfig = { ...cfg, ...oa, routes: new Map(), testMode: null, examBrain: null, examWriter: null, fallbackToAnthropic: false };
+  const t0 = Date.now();
+  let usd = 0;
+  const { altPriceOf } = await import("./llm-price");
+  const onUsage = (u: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number }, errorType: string | null) => {
+    const p = altPriceOf(oa.model); usd = p ? (u.input_tokens * p.in + u.cache_read_input_tokens * p.read + u.output_tokens * p.out) / 1e6 : 0;
+    srv.noteShadowSpend(usd);
+    recordAltUsage({ model: oa.model, action: ps.shadowActionOf(routeName), conversationId, usage: u, status: errorType ? 0 : 200, errorType, durationMs: Date.now() - t0, sysHead: null, sysKeyFull: null, maxTokens: typeof body.max_tokens === "number" ? body.max_tokens : null });
+  };
+  try {
+    const res = await Promise.race([
+      callOpenAICompatible(sCfg, { ...body, stream: false } as AnthropicBody, original, onUsage, openaiGuardOf(readBusyGuard({ DEEPSEEK_FALLBACK_CLAUDE: "off" })), routeName),
+      new Promise<null>((r) => setTimeout(() => r(null), 60_000)),
+    ]);
+    if (!res) { await srv.recordShadow({ conversation_id: conversationId, action: routeName, model: oa.model, output: "", usd, ms: Date.now() - t0, ok: false, error: "timeout_or_null" }); return; }
+    const j = await res.json().catch(() => null) as { content?: Array<{ text?: string }> } | null;
+    const text = (j?.content ?? []).map((c) => c.text ?? "").join("");
+    await srv.recordShadow({ conversation_id: conversationId, action: routeName, model: oa.model, output: text, usd, ms: Date.now() - t0, ok: res.ok && !!text, error: res.ok ? null : `status_${res.status}` });
+  } catch (e) {
+    await srv.recordShadow({ conversation_id: conversationId, action: routeName, model: oa.model, output: "", usd, ms: Date.now() - t0, ok: false, error: String(e instanceof Error ? e.message : e).slice(0, 200) });
+  }
+}
+
 export function installAltProvider(env: EnvLike = process.env): boolean {
   if (installed && isAltFetchInstalled()) return true;
   // LLM_TEST_MODE が入っているのに効かせない時（本番・知らない値）は1行だけ知らせる。経路は今までどおり
@@ -1248,10 +1290,13 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
     if (refusal) blockAndThrow(refusal);
     // 2026-10-01: Claude に行く所は全部ここを通す。deepseek-all の間は黙って Claude に行かせず止める（LLM_TEST_ALLOW_CLAUDE に書いた名札だけ通す）。
     //   本番・普段の手元（deepseek-all でない）は strictClaudeBlockReason が null ＝今までどおり original
+    // 2026-11-29 作業員L（#670・PROVIDER_SHADOW・既定 off）: Claude に行くブレインと書き手の一部の番を、裏で OpenAI にも投げて答えを記録だけ（本番の答えは変えない・待たせない）
+    const shadowOnce = () => fireShadow(body!, routeName, convForGate, cfg, headers, original);
     const toClaude = (why: string): Promise<Response> => {
       const blocked = strictClaudeBlockReason(process.env, { action: routeName, why });
       if (blocked) blockAndThrow(blocked);
       if (cfg.testMode) console.warn("[llm-test-mode] LLM_TEST_ALLOW_CLAUDE で Claude に通す", JSON.stringify({ route: routeName, why }));
+      shadowOnce();
       return original(input as RequestInfo, init);
     };
     // 2026-09-19 竹内「自動返信モードのお客さんの返信はクロードのAPI使う形でいく」:

@@ -6219,6 +6219,22 @@ LANGUAGE sql STABLE AS $$
 $$;
 REVOKE ALL ON FUNCTION exam_cost_by_night(date, date) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION exam_cost_by_night(date, date) TO service_role;
+-- 2026-11-29 作業員L（#670・竹内さん 11/29「本番のブレインと書き手もちゃんと分析して切り替えれるように」）: 本番の影の比べ（PROVIDER_SHADOW・既定 off）の OpenAI の答え。送らない・記録だけ
+CREATE TABLE IF NOT EXISTS provider_shadow_logs (
+  id BIGSERIAL PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  conversation_id UUID,
+  action TEXT NOT NULL,
+  model TEXT NOT NULL,
+  output TEXT NOT NULL DEFAULT ,
+  usd NUMERIC NOT NULL DEFAULT 0,
+  ms INTEGER NOT NULL DEFAULT 0,
+  ok BOOLEAN NOT NULL DEFAULT false,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_provider_shadow_logs_conv ON provider_shadow_logs(conversation_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_provider_shadow_logs_at ON provider_shadow_logs(created_at DESC);
+ALTER TABLE provider_shadow_logs ENABLE ROW LEVEL SECURITY;
 
 -- スキーマキャッシュ再読込（新カラム追加後に必須・末尾で再実行）
 SELECT pg_notify('pgrst', 'reload schema');
