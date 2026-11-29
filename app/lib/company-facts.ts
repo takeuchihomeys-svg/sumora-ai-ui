@@ -37,7 +37,23 @@ export type CompanyFact = {
   n: number;
   /** 2026-10-08 Q11: ブランド別の事実（会話のアカウント＝conversations.account が一致する時だけ渡す。アカウント不明なら渡さない） */
   brand?: ReadonlyArray<"sumora" | "ieyasu" | "giga">;
+  /** 2026-11-29 作業員A: 段階で読む事実のスイッチの名前。呼ぶ側が opts.enabledStaged に名前を入れた時だけ渡す（このファイルは画面からも読まれるので段階の入れ物 node:async_hooks を持たない・company-facts-staged.ts が決める） */
+  staged?: string;
 };
+
+/**
+ * 2026-11-29 作業員A（台帳 #881・竹内さんの決定 11/29）: 店舗・事務所だけの物件（住まいでない物件）を頼む問いか（純関数）。
+ *   実物: ad97cd40 11-27「難波でバーとかスナックの箱探して欲しいです」→ スタッフ「弊社、提携先不動産業者含め事務所やテナントの仲介業をしておりません…」。
+ *   住まいを事業にも使う（2479762a 11-27「お店おkかどうか」・11-26「引越し、またはサロンを開く為に物件を探してます」）にも当てる＝事実の側に「SOHO は探せる」が入っている。
+ *   外す（監査 6/1〜のお客様の通・店舗／テナント／事務所／バー等を含む 60通を読んだ）: 弊社の事務所への来訪・場所（「事務所に伺います」「事務所は場所どこ」）・
+ *   保証会社のテナントファースト・カタカナの中のバー（オーバー・マイナンバー・ウルバーノ・検索バー）・勤め先のお店（「職場の住所とかはお店のことを書いたら」）
+ */
+const COMMERCIAL_USE_RE = /(?:店舗|テナント(?!ファースト)|(?<![ァ-ヶー])バー(?![ァ-ヶー])|スナック|飲食店|居酒屋|カフェ|サロン|美容室|オフィス|事業用|事務所(?:用|使用|利用|物件)|お店)[^。\n]{0,14}(?:探|物件|箱|開(?:く|き|業|店)|出店|借り|紹介|取り?扱|向け|用の|使用|利用|おk|OK|ok|オッケー|可|でき)/i;
+export function isCommercialUseAsk(t: string): boolean {
+  const s = String(t ?? "").normalize("NFKC");
+  if (/^\s*\[(?:画像|動画)\]/.test(s)) return false;
+  return COMMERCIAL_USE_RE.test(s);
+}
 
 /**
  * 2026-11-14 作業員G（brain_unknowns 939「30分での件数の会社基準」・36bb96d9 11/13「30分でしたら1件ぐらいしか回れないですか？」）:
@@ -452,6 +468,16 @@ export const COMPANY_FACTS: CompanyFact[] = [
     fact: "SUUMO（等のポータル）に掲載の物件は、**募集していれば基本的にすべて取り扱える**（他社の掲載でも弊社でご紹介・お申込み可能。「取り扱えない」と書かない）。ただし **SUUMO の掲載は2週間ごとの更新**のため、掲載されていても実際は募集が終了している事がある。**専任物件**（その会社だけが扱う部屋）は弊社で案内できない事があり、**サクラ物件・専任の部屋は募集サイトに載らない事もある**（竹内さん 11/05 No.31(b)(c)）。だから返信では「取り扱えます」「空いています」と結果を言い切らず、**お送り頂いた物件の募集状況を確認する約束**にする（結果はスタッフが確認して AIX【物件確認した】で送る）。言い方（竹内さんの実送信）: 物件が届いた時「お送り頂きました物件の募集状況確認させて頂きます！！確認出来次第ご連絡させて頂きます😊！！」／まだ届いていない時「気になるお部屋ございましたらお送りください！！募集状況の確認と最大限割引しました初期費用御見積し送らせて頂きます😌！！」／載っているのに募集終了の理由を聞かれた時「SUUMO掲載期間2週間となりますので、条件の良いお部屋はその間に募集終了する可能性御座います！！」。",
   },
   {
+    id: "residential_only",
+    // 2026-11-29 作業員A（台帳 #881・竹内さんの決定 11/29 AskUserQuestion）: ①店舗・事務所だけの物件（住まいでない物件）は仲介していない
+    //   ②住まいの部屋を事業にも使う（SOHO・テナント利用可）は探す ③お断りは短く丁寧に。自動返信の地図（#880）の外れの実物 ad97cd40 で見つけた（材料が届かない）。
+    //   段階で読む（COMPANY_FACT_RESIDENTIAL_ONLY・既定 off・印 residential_only）
+    staged: "COMPANY_FACT_RESIDENTIAL_ONLY",
+    ask: (t) => isCommercialUseAsk(t),
+    n: 1,
+    fact: "**弊社は住居用のお部屋のみのお取り扱い**。店舗・事務所だけの物件（住まいでない物件・バーや飲食店などの箱）は、提携先の不動産業者も含めて仲介していない。**住まいのお部屋を事業にも使う（SOHO・事務所使用可・テナント利用可の住居）はお探しできる**。店舗・事務所だけの物件を頼まれた時は、短く丁寧にお断りする（「大変申し訳ございませんが、弊社では住居用のお部屋のみのお取り扱いとなっております」の形）。住まいか店舗だけかが分からない時は、どちらかを確かめる",
+  },
+  {
     id: "portal_otori",
     // 2026-11-13 作業員1（統括役・点検役の読み・見張り 11865）: お客様「おとり物件てことですか」→ 竹内さんは「不動産ポータルサイトは終了したお部屋を…オトリ物件として掲載されている場合御座います」
     //   ＋「SUUMOですと掲載のルールが厳しく…（2週間毎の更新）」＋「お送り頂きますと募集状況確認させて頂きます」で答えた。ブレインは「おとりではない」と逆を言い、会社の知識が材料に無かった。
@@ -842,7 +868,7 @@ function unitsOf(customerText: string | string[] | null | undefined): string[] {
  *   語の網は候補。ブレインが内覧の当日（viewing_day）と読んだ駐車場・車の話には car_visit を渡し、物件の設備・空き（property_equipment・vacancy）と読んだ駐車場の話には渡さない。
  *   戻す COMPANY_FACT_AXIS=off（語の網だけ）
  */
-export type CompanyFactOpts = { account?: string | null; abouts?: ReadonlyArray<string> | null; /** 2026-11-18 作業員L: 申込の段にいるか（申込以降の会話の状態）。キャンセルの網を広げる時だけ見る */ applying?: boolean };
+export type CompanyFactOpts = { /** 2026-11-29 作業員A: 段階で読む事実のうち on の物の名前（company-facts-staged.companyFactsEnabledStaged）。無ければ段階の事実は渡さない */ enabledStaged?: ReadonlySet<string> | null; account?: string | null; abouts?: ReadonlyArray<string> | null; /** 2026-11-18 作業員L: 申込の段にいるか（申込以降の会話の状態）。キャンセルの網を広げる時だけ見る */ applying?: boolean };
 /** 2026-11-18 作業員L（COMPANY_FACT_CANCEL_WIDE・既定 off）: 申込の段にいる時だけ、「辞退・お断り・見送り・取りやめ・白紙」も申込の取り消しとして読む。
  *  申込の前の「この物件はお断り（他の物件にする）」は意味が違うので当てない（申込の段でない時は今の網のまま） */
 export const CANCEL_WIDE_RE = /辞退|お断り|断りたい|見送|取りやめ|取り止め|白紙|なかった事に|なかったことに|やめておき|やめさせ/;
@@ -864,7 +890,7 @@ export function matchCompanyFacts(customerText: string | string[] | null | undef
   if (units.length === 0) return [];
   const asked = (f: CompanyFact, t: string) => (typeof f.ask === "function" ? f.ask(t) : f.ask.test(t));
   const acct = (opts.account ?? "").trim().toLowerCase();
-  const hit = COMPANY_FACTS.filter((f) => (!f.brand || (f.brand as readonly string[]).includes(acct)) && units.some((t) => asked(f, t) && !(f.not && f.not.test(t))));
+  const hit = COMPANY_FACTS.filter((f) => (!f.staged || !!opts.enabledStaged?.has(f.staged)) && (!f.brand || (f.brand as readonly string[]).includes(acct)) && units.some((t) => asked(f, t) && !(f.not && f.not.test(t))));
   if (opts.applying && companyFactCancelWideOn() && units.some((t) => CANCEL_WIDE_RE.test(t.normalize("NFKC")))) { const c = COMPANY_FACTS.find((f) => f.id === "cancel"); if (c && !hit.includes(c)) hit.push(c); }
   const ab = process.env.COMPANY_FACT_AXIS === "off" ? [] : (opts.abouts ?? []);
   if (!ab.length) return hit;

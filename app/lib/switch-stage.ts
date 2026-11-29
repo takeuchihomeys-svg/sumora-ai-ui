@@ -55,6 +55,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "COMPOSE_LEAD_JUDGE_FIRST", defaultStage: { kind: "off" } }, // #198（#870）書き手の導きは判断を先に
   { name: "SENT_HOOK_IMAGE_NAME_RENT", defaultStage: { kind: "off" } }, // #793 pickup_id の無い画像の引用を物件名・号室・家賃の代わりの文で（記録だけ）
   { name: "MOVE_IN_GENERAL_QUESTION_LINE", defaultStage: { kind: "off" } }, // #876 物件を指していない入居時期の問いという事実の1行（竹内さんの決め 11/29）
+  { name: "COMPANY_FACT_RESIDENTIAL_ONLY", defaultStage: { kind: "off" } }, // #881 会社の事実: 住居用のみの取り扱い（店舗・事務所だけの物件は仲介しない・SOHO は探す・竹内さんの決定 11/29）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

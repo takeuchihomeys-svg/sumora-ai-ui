@@ -467,4 +467,6 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   {q: "お客様が物件を指さずに最短でいつ入居できるか聞いた時は返信で答えるか確認するか",gold: ["a9f6477a"],from: "decision-1129"},
   {q: "どの物件もそうなんですが最短でいつ頃入居できるかへの一手",gold: ["a9f6477a"],from: "decision-1129"},
   {q: "特定の物件の入居日を聞かれた時は管理会社に確かめるかその場で答えるか",gold: ["a9f6477a"],from: "decision-1129"},
+  {q: "バーや店舗・事務所の物件を探してほしいと言われた時の返し方",gold: ["e2c104bf"],from: "decision-1129"},
+  {q: "住まいの部屋をお店や事務所にも使いたい SOHO の相談は探すか断るか",gold: ["e2c104bf"],from: "decision-1129"},
 ];

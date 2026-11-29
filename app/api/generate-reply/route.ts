@@ -40,6 +40,7 @@ import { loadApplyPeriodNote, ensureApplyPeriodSummary } from "@/app/lib/apply-p
 import { createMasker, type Masker } from "@/app/lib/pii-pseudonym";
 import { buildBrainSpecificNote } from "@/app/lib/brain-specific-note";
 import { buildCompanyFactsNote, brandCostOverrideNote } from "@/app/lib/company-facts";
+import { companyFactsEnabledStaged } from "@/app/lib/company-facts-staged"; // 2026-11-29 作業員A（#881・段階で読む会社の事実）
 import { VIEWING_SCENE_SUMMARY } from "@/app/lib/post-viewing-estimate";
 // 2026-10-01 竹内「家賃込みだけの部分ならAIXじゃなくて自動返信からでも大丈夫」（S9 の本文の置換を外す判定）
 import { rentIncludedOnlyTurn } from "@/app/lib/rent-included-question";
@@ -5839,7 +5840,9 @@ ${note}` : "";
       //   ⚠ 物件・保証会社によって変わる事は入れない（竹内「物件によって保証会社に違いあるから適当に答えない」）
       // 2026-10-15 軸の直し: ブレインの「何について」で会社の事実の材料を選ぶ（内覧当日の駐車場＝car_visit・物件の駐車場の空き＝渡さない）
       const tcAbouts = turnContract?.source === "brain" ? turnContract.asks.map((a) => a.axis?.about).filter((x): x is NonNullable<typeof x> => !!x) : [];
-      const companyFacts = buildCompanyFactsNote(message, { account: convAccount, abouts: tcAbouts }) + brandCostOverrideNote(convAccount);   // 10/08 Q11・Q-C ブランド別
+      // 2026-11-29 作業員A（#881）: 段階で読む会社の事実（住居用のみ 等）は、段階の入れ物で on の物だけ渡す（既定 off＝今と同じ）
+      const cfStaged = companyFactsEnabledStaged();
+      const companyFacts = buildCompanyFactsNote(message, { account: convAccount, abouts: tcAbouts, enabledStaged: cfStaged }) + brandCostOverrideNote(convAccount);   // 10/08 Q11・Q-C ブランド別
       if (companyFacts) lines.push(companyFacts.trim());
       // 2026-11-05 竹内さん No.10: 延滞歴・カードローン等の審査の不安への一般の答え（独立系の保証会社の知識・材料は guarantor-companies のマスタ側）
       { const shn = buildScreeningHistoryNote(message); if (shn) lines.push(shn.trim()); }
@@ -5859,7 +5862,7 @@ ${note}` : "";
       //   ブロックの中で「必ず答える」と書くだけでは弱く、3回中1回しか直らなかった。
       //   → **必ず含める内容そのものに足す**（同じ強さにする。受け止めとは両立するので打ち消し合わない）。
       //   実データでは 2.0%（120日で48件）と少ないが、自動返信では事故になる場面。
-      const factTopics = buildCompanyFactsNote(message, { account: convAccount, abouts: tcAbouts })
+      const factTopics = buildCompanyFactsNote(message, { account: convAccount, abouts: tcAbouts, enabledStaged: cfStaged })
         ? [`お客様が聞いている会社の事実（上の【🏢】の内容）への直接の回答`]
         : [];
       // 10/15: 了承の返事の番は前の約束の中身（確認・見積・ピックアップの進行）を必ず含める内容から外す（ack_form と書けと書くなを並べない）

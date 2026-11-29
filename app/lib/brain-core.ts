@@ -2544,9 +2544,12 @@ async function analyzeConversationCore(
     catch { return null; }
   })();
   // 2026-10-20 竹内さん（13:07 の画面）: 窓はこちらの最後の送信より後のお客様の発言だけ（既に答えた前の話題の事実を「今聞いている」と渡さない）。戻す COMPANY_FACT_TURN_SCOPE=off
+  // 2026-11-29 作業員A（#881）: 段階で読む会社の事実（住居用のみ 等・既定 off）は on の物だけ渡す。渡した番に印 residential_only（material_marks）
+  const cfStaged = (await import("@/app/lib/company-facts-staged")).companyFactsEnabledStaged();
+  const residentialOnlyMark = cfStaged.has("COMPANY_FACT_RESIDENTIAL_ONLY") && matchCompanyFacts(customerTextsForCompanyFacts([...typedMessages].reverse()), { account: convAccount, enabledStaged: cfStaged }).some((f) => f.id === "residential_only") ? 1 : 0;
   const companyFactsText = buildCompanyFactsNote(
     customerTextsForCompanyFacts([...typedMessages].reverse()),
-    { account: convAccount, applying: isPostApplyStatus(convStatus) },
+    { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged },
   ) + brandCostOverrideNote(convAccount)
     // 2026-11-05 竹内さん No.10: 延滞歴・カードローン等の審査の不安は、独立系の保証会社の知識から返信で言ってよい（材料は guarantor-companies のマスタ側・既定 on）
     + (await import("@/app/lib/guarantor-companies")).buildScreeningHistoryNote(customerTextsForCompanyFacts([...typedMessages].reverse()));
@@ -3826,6 +3829,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (pickupFlowMarkLen) materialMarks.pickup_promise_flow = pickupFlowMarkLen; // 2026-11-26 作業員A（BRAIN_PICKUP_PROMISE_FLOW=on の番だけ） // 2026-11-25 作業員A（BRAIN_CHECK_PROMISE_FLOW=on の番だけ・記録だけ） // 2026-11-25 作業員A（#688・AIX_STATE_CARD=on の番だけ・記録だけ）
   if (fulfilMarkLen) materialMarks.fulfil_turn = fulfilMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   if (moveInGeneralMarkLen) materialMarks.move_in_general = moveInGeneralMarkLen; // 2026-11-29 作業員A（#876・on の番だけ）
+  if (residentialOnlyMark) materialMarks.residential_only = residentialOnlyMark; // 2026-11-29 作業員A（#881・COMPANY_FACT_RESIDENTIAL_ONLY が on で当たった番だけ）
   if (equipWishMarkLen) materialMarks.equip_wish = equipWishMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   // 2026-11-27 作業員A: ⑥の差し替えが効く番（お客様の番がお礼・了承だけ）にだけ付く印 rule6_open_turn（試験の届いたかの関所用・on の時だけ・off は付かない）
   if (rule6OpenPromiseOn() && !BRAIN_RULES_678_FACTS_ON && isAckOnlyTurn(String(unrepliedTurn.text ?? ""))) materialMarks.rule6_open_turn = 1;
