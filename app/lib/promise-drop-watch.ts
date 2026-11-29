@@ -17,7 +17,8 @@ type Env = Record<string, string | undefined>;
 export type PromiseDropMode = "off" | "shadow" | "on";
 export function promiseDropWatchMode(env: Env = typeof process !== "undefined" ? process.env : {}): PromiseDropMode {
   const v = (env.PROMISE_DROP_WATCH ?? "").trim().toLowerCase();
-  return v === "on" ? "on" : v === "off" ? "off" : "shadow";
+  // 2026-11-29 作業員L（竹内さん 11/29「全部推奨で」・確認の一覧 【1】毎朝 5:25 に売上番長グループへ）: 既定 on（=off で止まる）（=shadow で記録だけに戻す）
+  return v === "off" ? "off" : v === "shadow" ? "shadow" : "on";
 }
 
 export const PROMISE_DROP_MAX_DAYS = 30;

@@ -7,7 +7,7 @@
 // 決まり（AIX_ITEM_CLOSE_STRICT=on の時・既定 off）: 同じ種類か、下の「同じ要件を果たす組」の時だけ閉じる。それ以外は待ちのまま残し、
 //   resolution_note に「別の AIX（種類）を送った・果たしたか確かめる」を書く（スタッフへの指示と統括が読む）。
 type Env = Record<string, string | undefined>;
-export const aixItemCloseStrictOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.AIX_ITEM_CLOSE_STRICT ?? "").trim().toLowerCase() === "on";
+export const aixItemCloseStrictOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.AIX_ITEM_CLOSE_STRICT ?? "").trim().toLowerCase() !== "off"; // 2026-11-29 作業員L（竹内さん 11/29「全部推奨で」・確認の一覧 【4】同じ用件の AIX の時だけ済み）: 既定 on（=off で止まる）
 const norm = (x: string) => (x === "property_check" ? "property_check_result" : x);
 /** 勧めた AIX → それで果たしたと読める AIX（同じ要件・先の段階）。estimate は見積書を同封した時だけ */
 const FULFIL_BY: Readonly<Record<string, ReadonlyArray<string>>> = {

@@ -8,10 +8,10 @@
 //   行の更新ごとに索引の書き込みが要る。AUTO_STAR_BULK_CHUNK=<n>（既定なし＝今まで通り1文）で n 行ずつに分ける
 type Env = Record<string, string | undefined>;
 
-export const updateKnowledgeBudgetOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.UPDATE_KNOWLEDGE_TIME_BUDGET ?? "").trim().toLowerCase() === "on";
+export const updateKnowledgeBudgetOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.UPDATE_KNOWLEDGE_TIME_BUDGET ?? "").trim().toLowerCase() !== "off"; // 2026-11-29 作業員L（竹内さん 11/29「全部推奨で」・確認の一覧 【6】）: 既定 on（=off で止まる）
 /** 2026-11-22 統括役の決め: 未使用の知識の行を消さずに印（hypothesis_status=rejected・rejection_reason=unused_30d／unused_90d）を付ける（既定 off・UPDATE_KNOWLEDGE_UNUSED_MARK=on）。
  *  UPDATE_KNOWLEDGE_TIME_BUDGET はこれを on にしてから on にする（片付けが届くと、止まっていた 3,646行を一度に消してしまうため） */
-export const updateKnowledgeUnusedMarkOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.UPDATE_KNOWLEDGE_UNUSED_MARK ?? "").trim().toLowerCase() === "on";
+export const updateKnowledgeUnusedMarkOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.UPDATE_KNOWLEDGE_UNUSED_MARK ?? "").trim().toLowerCase() !== "off"; // 2026-11-29 作業員L（竹内さん 11/29「全部推奨で」・確認の一覧 【6】消さずに無効の印）: 既定 on（=off で止まる）
 /** 次の組を始めてよい最後の時刻（始めてからの ms）と、掃除を始めてよい最後の時刻 */
 export const UPDATE_KNOWLEDGE_BUDGET = { nextChunkUntilMs: 25_000, cleanupUntilMs: 40_000 } as const;
 

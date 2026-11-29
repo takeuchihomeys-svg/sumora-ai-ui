@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { updateKnowledgeBudgetOn, canStartWithin, UPDATE_KNOWLEDGE_BUDGET, autoStarBulkChunk, chunksOf, updateKnowledgeUnusedMarkOn } from "../cron-time-budget";
 
-assert.equal(updateKnowledgeBudgetOn({}), false, "既定 off");
+assert.equal(updateKnowledgeBudgetOn({}), true, "11/29 竹内さん【6】既定 on"); assert.equal(updateKnowledgeBudgetOn({ UPDATE_KNOWLEDGE_TIME_BUDGET: "off" }), false);
 assert.equal(updateKnowledgeBudgetOn({ UPDATE_KNOWLEDGE_TIME_BUDGET: "on" }), true);
 // 11/21 の本番の形: 1組目の書き込みが 41秒で終わる → 2組目は始めない（始めると 60秒で切れていた）
 assert.equal(canStartWithin(0, 41_000, UPDATE_KNOWLEDGE_BUDGET.nextChunkUntilMs), false);
@@ -17,6 +17,6 @@ const ids = Array.from({ length: 46 }, (_, i) => `id${i}`);
 assert.deepEqual(chunksOf(ids, 10).map((c) => c.length), [10, 10, 10, 10, 6]);
 assert.deepEqual(chunksOf(ids, null).map((c) => c.length), [46], "off は今まで通り1文");
 assert.deepEqual(chunksOf([], 10), []);
-assert.equal(updateKnowledgeUnusedMarkOn({}), false, "印も既定 off");
+assert.equal(updateKnowledgeUnusedMarkOn({}), true, "印も既定 on（11/29 竹内さん【6】）"); assert.equal(updateKnowledgeUnusedMarkOn({ UPDATE_KNOWLEDGE_UNUSED_MARK: "off" }), false);
 assert.equal(updateKnowledgeUnusedMarkOn({ UPDATE_KNOWLEDGE_UNUSED_MARK: "on" }), true);
 console.log("cron-time-budget: ok");

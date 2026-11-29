@@ -21,8 +21,10 @@ const input = (extra: Partial<TodoInput> = {}): TodoInput => ({
 
 t("既定は off（今まで通り外すだけ・stalePromises も付けない）", () => {
   assert.equal(todoCloseBySentOn({}), false);
-  assert.equal(todoOldPromisesOn({}), false);
+  assert.equal(todoOldPromisesOn({}), true); assert.equal(todoOldPromisesOn({ STAFF_TODO_OLD_PROMISES: "off" }), false); // 11/29 竹内さん【2】
+  const prevOld = process.env.STAFF_TODO_OLD_PROMISES; process.env.STAFF_TODO_OLD_PROMISES = "off"; // =off の時は今まで通り
   const l = buildStaffTodoList(input());
+  if (prevOld === undefined) delete process.env.STAFF_TODO_OLD_PROMISES; else process.env.STAFF_TODO_OLD_PROMISES = prevOld;
   assert.equal(l.skipped.promise_stale, 2);
   assert.equal(l.stalePromises, undefined);
   assert.doesNotMatch(renderStaffTodoList(l) ?? "", /古い約束/);

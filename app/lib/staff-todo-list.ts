@@ -174,7 +174,7 @@ export type TodoBuildOptions = { conductor?: TodoConductor | null; /** 2026-11-2
  *   ② STAFF_TODO_OLD_PROMISES=on: 外した古い未履行の約束を、リストの末尾に「古い約束」としてまとめて出す（スタッフに見える変わり＝竹内さんの確認の後）
  */
 export const todoCloseBySentOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.STAFF_TODO_CLOSE_BY_SENT ?? "").trim().toLowerCase() === "on";
-export const todoOldPromisesOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.STAFF_TODO_OLD_PROMISES ?? "").trim().toLowerCase() === "on";
+export const todoOldPromisesOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.STAFF_TODO_OLD_PROMISES ?? "").trim().toLowerCase() !== "off"; // 2026-11-29 作業員L（竹内さん 11/29「全部推奨で」・確認の一覧 【2】果たすまで残す）: 既定 on（=off で止まる）
 export type StalePromise = { id: number; conversationId: string; header: string; eventType: string | null; kindLabel: string; task: string; createdAt: string; dueAt: string; openDays: number };
 export const OLD_PROMISES_MAX = 10;
 
