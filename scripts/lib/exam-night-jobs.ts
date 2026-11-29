@@ -76,7 +76,9 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "約束の種類の数え（約束の一生の元）", args: ["scripts/audit-promise-kinds.ts", "--days=14", "--wide2", `--out=${jsonPath}.promise-kinds.json`], timeoutMin: 15 },
     { name: "約束を期限内に果たした割合 B1（約束の一生の元）", args: ["scripts/audit-promise-kept.ts", "--days=30", "--max-convs=400", `--out=${jsonPath}.promise-b1.json`], timeoutMin: 30 },
     { name: "約束の閉じた時刻（約束の一生の元）", args: ["scripts/list-done-at-backfill.ts", "--days=60", `--out=${jsonPath}.promise-done.json`], timeoutMin: 10 },
-    { name: "約束の一生の段ごとの数（quality_daily promise_life:*）", args: ["scripts/audit-promise-lifecycle.ts", `--kinds=${jsonPath}.promise-kinds.json`, `--b1=${jsonPath}.promise-b1.json`, `--done=${jsonPath}.promise-done.json`, "--write"], timeoutMin: 5 },
+    // 2026-11-30 作業員L（#664 ④）: 期限を過ぎた約束がブレインの番に渡ったかの元（判断の記録の時刻と digest.odp・会話は頭8字）
+    { name: "判断の記録の odp（約束の一生の④の元）", args: ["scripts/dump-decision-odp.ts", "--days=35", `--out=${jsonPath}.decision-odp.json`], timeoutMin: 10 },
+    { name: "約束の一生の段ごとの数（quality_daily promise_life:*）", args: ["scripts/audit-promise-lifecycle.ts", `--kinds=${jsonPath}.promise-kinds.json`, `--b1=${jsonPath}.promise-b1.json`, `--done=${jsonPath}.promise-done.json`, `--odp=${jsonPath}.decision-odp.json`, "--write"], timeoutMin: 5 },
     // 2026-11-26 作業員L（#799 ⑤）: 週の全部 on の組の候補（土曜の晩だけ作る・係の置き場の md に足すだけ・積まない）
     //   統括役 11/26 の決め: 土曜に作って係の候補（memory/night_bundle_candidates.md・係の作業ツリーから ../../../memory）に足し、日曜の晩に流す
     { name: "週の全部 on の組の候補（土曜だけ）", args: ["scripts/plan-week-combo.ts", "--weekly", "--write=../../../memory/night_bundle_candidates.md"], timeoutMin: 5 },
