@@ -21,6 +21,7 @@ import { noViewingNoteAllowed } from "./look-hesitation";
 import { noViewingByDecision, type AppealDecision } from "./tsunagi-one-place";
 import { MGMT_TOPIC_RE, mgmtNightNoDirectOn } from "./mgmt-hours-split";
 import { routeFix1020 } from "./brain-route-fix-1020";
+import { stagedOn, STAGE_OFF } from "./switch-stage"; // 2026-11-29 作業員L: 段階で読む（#870）
 import { brainAixFollowsContractOn } from "./aix-follows-contract";
 import { askPartsSplitOn } from "./ask-parts"; // 11/13 作業員7b: T4 は BRAIN_AIX_FOLLOWS_CONTRACT の③（古いスイッチ TWO_STAGE_KIND_FROM_ABOUT も残す）
 /** 2026-11-13 作業員7b: ブレインの約束の about が search_condition の時は、AIX の欄が物件確認したでもピックアップの約束にする（既定 off） */
@@ -85,7 +86,8 @@ export function broughtScreeningNoPromiseOn(env: Record<string, string | undefin
   return (env.BROUGHT_SCREENING_NO_PROMISE ?? "").trim().toLowerCase() === "on";
 }
 export function screeningNoRewriteEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.TWO_STAGE_SCREENING_NO_REWRITE ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員L（台帳 #870・竹内さんの決め 11/27「on の部品は段階で読む」）: 今の読み（=== "on"＝既定 off）と同じ答えを段階で読む
+  return stagedOn("TWO_STAGE_SCREENING_NO_REWRITE", env, STAGE_OFF);
 }
 /**
  * 2026-11-06 弱い所 351（q055）: 送った束の中の物件への「気になります」だけの番でブレインが返信と決めた番を、check_question で確認の約束の2段に書き換えない（S3 と同じ型）。

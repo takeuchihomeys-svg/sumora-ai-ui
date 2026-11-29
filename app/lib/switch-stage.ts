@@ -35,6 +35,14 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "ROUTE_ESTIMATE_NEXT_REPLY", defaultStage: { kind: "off" } }, // #804 見積の駅の次の一手の候補を返信へ
   { name: "AIX_BRAIN_READ_CARD", defaultStage: { kind: "off" } }, // #827 AIX ボタンの文作りにブレインの読みの札
   { name: "PENDING_CHECK_ANSWERED_GUARD", defaultStage: { kind: "off" } }, // #829 文で答えた確認タスクを確認中から外す（generate-reply）
+  // 2026-11-29 作業員L（台帳 #870・作業員A の洗い出し）: 試験の候補なのに env だけで読んでいた L の7本（どれも === "on"＝既定 off・答えは1字も変えない）
+  { name: "BRAIN_CLOSED_THANKS_NO_REPLY", defaultStage: { kind: "off" } }, // #573
+  { name: "BRAIN_FAR_OTHER_FIRST", defaultStage: { kind: "off" } }, // #575
+  { name: "BRAIN_LAYOUT_ASK_TEMPORARY", defaultStage: { kind: "off" } }, // #574
+  { name: "BRAIN_SEVEN_FIELDS", defaultStage: { kind: "off" } }, // #306
+  { name: "INFO_FILL_MAP", defaultStage: { kind: "off" } }, // #439
+  { name: "SITUATION_TIMELINE_WIDE", defaultStage: { kind: "off" } }, // #578
+  { name: "TWO_STAGE_SCREENING_NO_REWRITE", defaultStage: { kind: "off" } }, // #98
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

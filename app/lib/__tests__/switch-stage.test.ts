@@ -4,6 +4,11 @@ import { stagedOn, runWithSwitchStage, loadOverridesSafe, loadSwitchStageCtx, en
 import { watchedSwitches, allSinceMs } from "../rollout-watch";
 import { brainRagStateFilterOn } from "../brain-rag-state-filter";
 import { brainDigestSituationOn } from "../brain-decision-ledger";
+import { closedThanksNoReplyOn, farOtherFirstOn, layoutAskTemporaryOn } from "../decisions-1103";
+import { brainSevenOn } from "../brain-seven-fields";
+import { infoFillMapOn } from "../info-fill-map";
+import { situationTimelineWideOn } from "../situation-timeline";
+import { screeningNoRewriteEnabled } from "../two-stage";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
@@ -54,8 +59,15 @@ t("入れ物の外では表は読まない（env だけ）", stagedOn("X", { X: 
     t(`移した ${name}: 空の入れ物の中でも同じ`, runWithSwitchStage({ conversationId: "c2", overrides: [], loadedAt: 0, fellBack: false }, () => VALUES.every((v) => fn({ [name]: v }) === oldDefaultOn(v))));
     t(`移した ${name}: 夜の見張りが off を書けば戻る`, runWithSwitchStage({ conversationId: "c3", overrides: [{ switch_name: name, stage: "off" }], loadedAt: 0, fellBack: false }, () => fn({ [name]: "on" })) === false);
   }
-  t("名簿: 移した2本（既定 all）＋今日の既定 off の3本（既定 off）", STAGED_SWITCHES.map((r) => r.name).join() === "BRAIN_RAG_STATE_FILTER,BRAIN_DIGEST_SITUATION,AFTER_DECISION_RECORDS,PICKUP_SPEC_SHARED,SEARCH_CONDITION_VIEW,SHADOW_REACH,CHECK_NOW_POSSIBLE_LINE,PICKUP_FIT_NOW_LINE" && STAGED_SWITCHES.slice(0, 2).every((r) => r.defaultStage.kind === "all") && STAGED_SWITCHES.slice(2).every((r) => r.defaultStage.kind === "off"));
+  t("名簿: 移した2本（既定 all）＋今日の既定 off の3本（既定 off）", STAGED_SWITCHES.map((r) => r.name).join().startsWith("BRAIN_RAG_STATE_FILTER,BRAIN_DIGEST_SITUATION,AFTER_DECISION_RECORDS,PICKUP_SPEC_SHARED,SEARCH_CONDITION_VIEW,SHADOW_REACH,CHECK_NOW_POSSIBLE_LINE,PICKUP_FIT_NOW_LINE,") && STAGED_SWITCHES.slice(0, 2).every((r) => r.defaultStage.kind === "all") && STAGED_SWITCHES.slice(2).every((r) => r.defaultStage.kind === "off"));
   t("見張りの名簿に入る（本番の env=on）", watchedSwitches({ BRAIN_RAG_STATE_FILTER: "on", BRAIN_DIGEST_SITUATION: "on" }, STAGED_SWITCHES).join() === "BRAIN_DIGEST_SITUATION,BRAIN_RAG_STATE_FILTER");
+  // 2026-11-29 作業員L（#870）: 移した L の7本（既定 off）: 今の読み手（=== "on"）と env の組すべてで同じ・夜の見張りが off を書けば戻る・名簿に既定 off で入る
+  for (const [name, fn] of [["BRAIN_CLOSED_THANKS_NO_REPLY", closedThanksNoReplyOn], ["BRAIN_FAR_OTHER_FIRST", farOtherFirstOn], ["BRAIN_LAYOUT_ASK_TEMPORARY", layoutAskTemporaryOn], ["BRAIN_SEVEN_FIELDS", brainSevenOn], ["INFO_FILL_MAP", infoFillMapOn], ["SITUATION_TIMELINE_WIDE", situationTimelineWideOn], ["TWO_STAGE_SCREENING_NO_REWRITE", screeningNoRewriteEnabled]] as const) {
+    t(`移した ${name}: 入れ物の外で今の読み手と同じ（12通り）`, VALUES.every((v) => fn({ [name]: v }) === oldDefaultOff(v)));
+    t(`移した ${name}: 空の入れ物の中でも同じ`, runWithSwitchStage({ conversationId: "c2", overrides: [], loadedAt: 0, fellBack: false }, () => VALUES.every((v) => fn({ [name]: v }) === oldDefaultOff(v))));
+    t(`移した ${name}: 夜の見張りが off を書けば戻る`, runWithSwitchStage({ conversationId: "c3", overrides: [{ switch_name: name, stage: "off" }], loadedAt: 0, fellBack: false }, () => fn({ [name]: "on" })) === false);
+    t(`移した ${name}: 名簿に既定 off で入る`, STAGED_SWITCHES.some((r) => r.name === name && r.defaultStage.kind === "off"));
+  }
   console.log(`switch-stage: ${pass} pass / ${fail} fail`);
   process.exit(fail ? 1 : 0);
 })();
