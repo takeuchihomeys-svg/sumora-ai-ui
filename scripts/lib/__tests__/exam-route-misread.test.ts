@@ -17,11 +17,13 @@ assert.equal(examRouteMisreadOf({ id: "q3", at, node: null, branch: null, aix: [
 // 正解の一手で照らす（読んだ駅の次の一手なら match）
 const b = examRouteMisreadOf({ id: "q4", at, node: "interested", branch: null, aix: [], accept: ["AIX:estimate_sheet"] })!;
 assert.equal(b.goldAix, "estimate_sheet"); assert.equal(b.move, "match");
-const c = examRouteMisreadOf({ id: "q5", at, node: "proposing", branch: null, aix: [], accept: ["AIX:estimate_sheet"] })!;
+const c = examRouteMisreadOf({ id: "q5", at, node: "pickup", branch: null, aix: [], accept: ["AIX:estimate_sheet"] })!;
 assert.notEqual(c.move, "match");
 // 組の数え（match・unknown は数えない）
 const pairs = examMisreadPairs([a, b, c, { ...c, id: "q6" }]);
-assert.equal(pairs[0].n, 2); assert.ok(pairs[0].pair.startsWith("proposing｜正解 estimate_sheet:"), pairs[0].pair);
+assert.equal(pairs[0].n, 2); assert.ok(pairs[0].pair.startsWith("pickup｜正解 estimate_sheet:"), pairs[0].pair);
+// 2026-11-30 ①: 提案中で正解が見積書は合う（読み違いに数えない）
+assert.equal(examRouteMisreadOf({ id: "q7", at, node: "proposing", branch: null, aix: [], accept: ["AIX:estimate_sheet"] })!.move, "match");
 assert.ok(pairs.some((p) => p.pair === "proposing｜送付の床: after_estimate" && p.ids.join() === "q1"));
 assert.ok(!pairs.some((p) => p.pair.startsWith("interested")));
 assert.deepEqual(examMisreadSummary([a, b, c]), { n: 3, moveJudged: 2, moveMatch: 1, floorMiss: 1 });

@@ -14,6 +14,9 @@ ok("地図が先＝読み違い", misreadMoveOf({ node: "viewing_scheduled", bra
 ok("時刻で送る物・24時間より後は数え方（一手に数えない）", misreadMoveOf({ node: "pickup", branch: null, moveAix: "greeting_viewing", hoursAfter: 1 }).kind === "timed" && misreadMoveOf({ node: "pickup", branch: null, moveAix: "property_send", hoursAfter: 30 }).cause === "counting");
 ok("返信だけは照らさない", misreadMoveOf({ node: "pickup", branch: null, moveAix: null, hoursAfter: null }).kind === "unknown");
 ok("分かれ道の次の一手なら合う（持ち込み→物件確認した）", misreadMoveOf({ node: "inquiry", branch: "brought_property", moveAix: "property_check_result", hoursAfter: 1 }).kind === "match");
+// 2026-11-30 統括役の決め ①（試験の q079・q123・q205・q341・q392 の型: 提案中で「初期費用いくらですか？」→ 見積書）
+ok("提案中から見積書へは直の一手＝合う", misreadMoveOf({ node: "proposing", branch: null, moveAix: "estimate_sheet", hoursAfter: 0, sentBefore: ["property_send", "property_recommendation"] }).kind === "match");
+ok("提案中の手前（ピックアップ）から見積書は今まで通り地図が手前", misreadMoveOf({ node: "pickup", branch: null, moveAix: "estimate_sheet", hoursAfter: 0 }).kind === "behind");
 const m = misreadMoveMetricRows([{ kind: "match" }, { kind: "behind" }, { kind: "unknown" }, { kind: "timed" }]);
 ok("毎朝の数は照らせた番だけで割る", m[0].metric === "route:station_misread_move" && m[0].value === 50 && m[0].n === 2, m);
 ok("手打ちの返信の締めを一手として読む", replyAsMove("ご都合よろしいお日にちにお部屋ご案内させて頂きます！！") === "viewing_invite" && replyAsMove("御見積書を作成しお送りさせて頂きます") === "estimate_sheet" && replyAsMove("管理会社に募集状況確認させて頂きます") === "property_check_result" && replyAsMove("かしこまりました！！") === null && replyAsMove("") === null);

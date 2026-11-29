@@ -42,6 +42,9 @@ export function misreadMoveOf(i: MoveInput): { kind: MoveKind; cause: MoveCause 
   if (!nat.mainIdx.length) return nat.branches.length ? { kind: "other_path", cause: "misread" } : { kind: "unknown", cause: null };
   if (j < 0) return { kind: "unknown", cause: null };
   if (nat.mainIdx.includes(j)) return { kind: "match", cause: null };
+  // 2026-11-30 作業員A（#657・統括役の決め ①・物差しだけ）: 提案中から費用を聞かれて見積書へ進むのは直の一手（気に入ったの駅を通らない）。
+  //   試験の q079・q123・q205・q341・q392 は5問ともブレインの一手が正解の見積書なのに「地図が手前（材料が無い）」と数えていた
+  if (!i.branch && i.node === "proposing" && norm(i.moveAix) === "estimate_sheet") return { kind: "match", cause: null };
   if (Math.min(...nat.mainIdx) > j) {
     // 地図が手前: 判断の前にその先の駅を示す送付があったか（あれば読み違い・無ければ材料が無い）
     const later = (i.sentBefore ?? []).some((s) => naturalOf(s).mainIdx.some((k) => k > j));
