@@ -63,8 +63,13 @@ export function collectReaders(sources: string[]): Map<string, EnvReader> {
   //   「戻す X=off」の書き置きだけで読み方が見えない名前も拾う（読み方が分からない＝raw＝安全側）。手伝い経由の名前は bool の読み方があっても raw にする
   const viaHelper = /\b[A-Za-z_$][\w$]*\(\s*(?:["'`]([A-Z][A-Z0-9_]{3,})["'`]\s*,\s*[\w$.?]*\benv\b|[\w$.?]*\benv\s*,\s*["'`]([A-Z][A-Z0-9_]{3,})["'`])/g;
   const docSwitch = /\b([A-Z][A-Z0-9_]{3,})\s*=\s*(?:on|off)\b/g;
+  // 2026-11-29 作業員L（統括役: A の l-sct-1129・l-asn-1129 が「コードが読まない env の名前」で止まった）: 段階で読む口
+  //   stageOn("X", null, env)・stageOnNow("X", conversationId) は2つ目が env でなく、上の手伝いの網に当たらなかった＝読む名前に入れる（raw）
+  const viaStage = /\bstage(?:d)?On(?:Now)?\(\s*["'`]([A-Z][A-Z0-9_]{3,})["'`]/g;
   for (const src of sources) {
     let m: RegExpExecArray | null;
+    viaStage.lastIndex = 0;
+    while ((m = viaStage.exec(src))) { const a = seen.get(m[1]) ?? []; a.push({ kind: "raw" }); seen.set(m[1], a); }
     viaHelper.lastIndex = 0;
     while ((m = viaHelper.exec(src))) { const name = m[1] ?? m[2]; const a = seen.get(name) ?? []; a.push({ kind: "raw" }); seen.set(name, a); }
     docSwitch.lastIndex = 0;
