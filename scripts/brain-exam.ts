@@ -66,7 +66,7 @@ import { decideStageFromDiff, examVersionKey, examStageKeys, STAGE_KEY_VERSION }
 import { fillProblemsFromShared, publishProblems, sharedProblemsEnabled, SHARED_PROBLEMS_DIR } from "./lib/exam-problems-store";
 import { atomicWriteJson } from "./lib/exam-shared-file";
 import { examRefusalLine, baseNowGate, nightStartMs } from "./lib/exam-cost-gate";
-import { cassetteStats as cassetteStatsNow, pinsFromRows, examCacheRoot, type CallRef, type InputDiff } from "./lib/llm-cassette";
+import { cassetteStats as cassetteStatsNow, pinsFromRows, examCacheRoot, layer1SameAnswerOn, type CallRef, type InputDiff } from "./lib/llm-cassette";
 import { examContextText, examProdLayerOk } from "./lib/exam-after-ours";
 import { examEnvFingerprintVsBase, defaultEnvOf, baseDotenvOf, underlayOf, formatEnvFp, envFpMismatchNote } from "./lib/exam-env-fp";
 /** 本当に呼んだ LLM の回数（判定＝名札なしの DeepSeek 直を除く＝ブレイン・下書きの分）。揺れの記録の「独立に回したか」に使う */
@@ -381,6 +381,8 @@ type ResultRow = {
   draft?: { text: string | null; skipped?: string; code: string; ok: boolean; asks: boolean[] | null; ng: boolean[] | null; pass: boolean; marks?: Record<string, number> | null } | null; // marks: 2026-11-29 作業員L（#884）書き手の側の部品の印
   /** 2026-10-29: 下書きの生成に失敗して下書きの段を数えなかった印 */
   draftSkippedNote?: string;
+  /** 2026-11-30 作業員L: EXAM_LAYER1_SAME_ANSWER=on の回（戦略の層を1番目の答えで固定）＝揺れの数えに入れない */
+  layer1Same?: boolean;
   ledger?: { inserted: Record<string, number>; errors: string[] };
   pcMismatch?: string[];
   /** 10/13 厳しい採点（物件の AIX の種類まで分ける）の道 */
@@ -1859,7 +1861,7 @@ async function main() {
   }
   console.log(`スイッチの指紋: ${formatEnvFp(ENV_FP)}`);
   // 2026-11-24 作業員L（#670 の子）: 使い方の表の版（相手が openai の時だけ・答案と結果に必ず残す）
-  writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`, JSON.stringify({ providerProfiles: examProfileVersions(process.env), envFp: { hash: ENV_FP.hash, text: ENV_FP.text, pairs: Object.fromEntries(ENV_FP.pairs) }, conv: LANES.length ? LANES.map((l) => l.name).join(",") : (L0.lease?.name ?? "YUMA"), ...(LANES.length ? { concurrency: LANES.length } : {}), layer: LAYER, ledger: USE_LEDGER, draft: DRAFT, stage: STAGE, cassette: CASSETTE_MODE, exhaustedRule: EXHAUSTED_RULE, model, startedAt: new Date().toISOString(), head, floorGaps: Object.keys(gaps).length ? gaps : null, inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null, basis: THINK || null,
+  writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`, JSON.stringify({ ...(layer1SameAnswerOn() ? { layer1Same: true } : {}), providerProfiles: examProfileVersions(process.env), envFp: { hash: ENV_FP.hash, text: ENV_FP.text, pairs: Object.fromEntries(ENV_FP.pairs) }, conv: LANES.length ? LANES.map((l) => l.name).join(",") : (L0.lease?.name ?? "YUMA"), ...(LANES.length ? { concurrency: LANES.length } : {}), layer: LAYER, ledger: USE_LEDGER, draft: DRAFT, stage: STAGE, cassette: CASSETTE_MODE, exhaustedRule: EXHAUSTED_RULE, model, startedAt: new Date().toISOString(), head, floorGaps: Object.keys(gaps).length ? gaps : null, inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null, basis: THINK || null,
     // 10/14 構成のスイッチ（試験の頃の環境変数・BRAIN_*/TWO_STAGE_*/SEARCH_*/TURN_* 等）。答案の比べで「どの構成か」を残す
     switches: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:BRAIN_|TWO_STAGE_|SEARCH_|TURN_|NEXT_PUBLIC_SEARCH_|AIX_|CONFIRM_|REPEAT_|FINAL_CHECK_|PICKUP_|VIEWING_|EXHAUSTED_|ROOM_PHOTO_|CONTRACT_)/.test(k) && !/KEY|SECRET|TOKEN/.test(k)).sort()) }, null, 1));
   console.log(`問題 ${problems.length}・回 ${REPEAT}・${model}・層 ${LAYER}・台帳 ${USE_LEDGER ? "写す" : "写さない"}・下書き ${DRAFT ? `あり（--stage=${STAGE}・${problems.filter((p) => stageOf(p) === "draft").length}問）` : `なし（--stage=${STAGE}）`}・録音 ${CASSETTE_MODE}・判定 ${NO_JUDGE ? "なし" : "DeepSeek"}`);
@@ -2305,7 +2307,9 @@ async function main() {
       if (!row.error) donePP.set(p.id, [...(donePP.get(p.id) ?? []), passPathOf(row as never)]);
       doneMaj.set(p.id, [...(doneMaj.get(p.id) ?? []), majoritySigOfRow(row)]);
       // 揺れの記録（共有）。録音の再生だけで出た回は前の答えの写し＝independent=false（安定の証拠に数えない）
-      if (flakeEnabled()) {
+      // 2026-11-30 作業員L（統括役）: 戦略の層を固定した回（EXAM_LAYER1_SAME_ANSWER=on）は揺れの数えに入れない（印を付けて記録しない）
+      if (layer1SameAnswerOn()) row.layer1Same = true;
+      if (flakeEnabled() && !layer1SameAnswerOn()) {
         const st = cassetteStatsNow();
         const independent = !st || st.mode === "record" || nonJudgeReal() > realBefore;
         try { recordObs({ id: p.id, problemHash: B0.problemHash(p), model, codeKey, label: LABEL, rep, at: row.at, sig: sigOfRow(row), pathSig: pathSigOfRow(row), independent }); } catch (e) { console.warn("揺れの記録を書けない:", String(e)); }

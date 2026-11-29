@@ -124,6 +124,17 @@ export function cassetteKey(o: { host: string; path: string; action: string | nu
  * 2026-10-18: 最後の Claude の確かめ（LLM_TEST_FINAL_CLAUDE）も pro の回と同じ鍵だった → 「Sonnet の回」が pro の回の答えを再生し、
  *   比べが同じに見えた（mc1018-sonnet は brain_fresh を1回も呼んでいない）。Claude の回は印を足して別の鍵にする。DeepSeek へ直に送る要求には足さない。
  */
+// ─── 2026-11-30 作業員L（統括役の了承・案1）: 戦略の層（brain_full）の答えを、要求が同じなら何回目でも・off の回でも on の回でも1番目に固定する（既定 off・試験の側だけ）───
+//   元: 回ごとに m0 の答えが変わる → m0 が書く ai_summary（顧客プロファイル）と戦略の文が変わる → 今回の層（brain_fresh）の2つ目の塊から後が毎回キャッシュに乗らない
+//   （7日の録音 558組の 358組が【顧客プロファイル】の中で、76組が【前回の全体分析】の手前で最初に違った）。
+//   鍵は回（rep）とスイッチの指紋（env）を入れない＝要求の中身（伏せた本文）が同じ時だけ使い回す。中身が違えば今まで通り呼ぶ。
+//   録る側: brain_full を録った・再生した時、この鍵が無ければ1番目として書く（off の回でも書く＝on の回が off の答えを使える・答えは変えない）
+export const layer1SameAnswerOn = (env: Record<string, string | undefined> = process.env): boolean => String(env.EXAM_LAYER1_SAME_ANSWER ?? "").trim().toLowerCase() === "on";
+export const LAYER1_ACTION = "brain_full";
+export function layer1KeyOf(o: { host: string; path: string; action: string | null; normBody: string; salt: string }): string | null {
+  if (o.action !== LAYER1_ACTION) return null;
+  return cassetteKey({ host: o.host, path: o.path, action: o.action, normBody: o.normBody + o.salt + "\n#layer1-same" });
+}
 export function cassetteSalt(env: Record<string, string | undefined>, host: string, actionModel: string | null = null): string {
   if (/deepseek/.test(host)) return "";
   if (String(env.LLM_TEST_FINAL_CLAUDE ?? "").trim()) return "\n#provider=claude";
@@ -265,7 +276,7 @@ export function diffHint(oldBody: string, newBody: string, span = 90): string {
 }
 
 // ─── 数え ──────────────────────────────────────────────────────────────
-export type CassetteTally = { real: number; realUsd: number; replayed: number; replayUsd: number; missed: number; unrecordable: number; /** 2026-10-21 入力の差: main と同じ要求に main の答えを返した数（replayed にも入る） */ pinned?: number };
+export type CassetteTally = { real: number; realUsd: number; replayed: number; replayUsd: number; missed: number; unrecordable: number; /** 2026-10-21 入力の差: main と同じ要求に main の答えを返した数（replayed にも入る） */ pinned?: number; /** 2026-11-30 戦略の層を1番目の答えで使い回した数（EXAM_LAYER1_SAME_ANSWER=on・replayed にも入る） */ layer1Same?: number };
 const emptyTally = (): CassetteTally => ({ real: 0, realUsd: 0, replayed: 0, replayUsd: 0, missed: 0, unrecordable: 0 });
 export type CassetteStats = {
   mode: CassetteMode; dir: string;
@@ -443,6 +454,16 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
         return new Response(JSON.stringify({ type: "error", error: { type: "cassette_miss", message: `llm-cassette plan: 入力が main と違う（${action ?? "名札なし"}）` } }), { status: 400, headers: { "content-type": "application/json", [CASSETTE_HEADER]: "miss" } });
       }
     }
+    const l1Key = layer1KeyOf({ host: u!.host, path: u!.pathname, action, normBody, salt: cassetteSalt(env, u!.host, actionModel) + (tfp ? `\n#transport=${tfp}` : "") }); // off の回はこの上で返している
+    const l1Save = (resp: CassetteEntry["responses"][number]) => { if (!l1Key || readEntry(o.dir, l1Key)) return; try { writeEntry(o.dir, { key: l1Key, host: u!.host, path: u!.pathname, action, reqModel: null, tag: { ...tagNow() }, firstAt: resp.at, normBody, responses: [resp] }); } catch { /* 書けなければ今まで通り */ } };
+    if (l1Key && layer1SameAnswerOn(env) && o.mode !== "record") {
+      const h1 = readEntry(o.dir, l1Key)?.responses.filter((r) => cassetteResponseFits(env, r.usage?.model ?? null))[0] ?? null;
+      if (h1) {
+        bump(action, (t) => { t.replayed++; t.replayUsd += h1.usd; t.layer1Same = (t.layer1Same ?? 0) + 1; });
+        logCall({ pk, key: l1Key, sha: shaOfBody(h1.body), action, src: "replay" });
+        return new Response(h1.body, { status: h1.status, headers: { "content-type": h1.contentType, [CASSETTE_HEADER]: "replay", "x-llm-cassette-layer1": "1" } });
+      }
+    }
     const keyFor = (mode: CassetteMode) => cassetteKey({ host: u!.host, path: u!.pathname, action, normBody: normBody + cassetteSalt(env, u!.host, actionModel) + cassetteRunSalt({ envFp: o.envFp, host: u!.host, action, rep: tagNow().rep, mode, env }) });
     // 2026-10-21 確かめる人: strict は旧の鍵（回なし）だが、回を足して録った2回目以降（record/replay で録った物）があればそちらを再生する
     //   （無いと --repeat=2 で録った回を strict で流すと2回目が「録った答えは1個」で止まる）
@@ -453,6 +474,7 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
     // 2026-10-18: 録った答えのうち、この回の宛先（Claude／DeepSeek）に合う物だけを n 番目として返す（cassetteResponseFits）
     const hit = o.mode !== "record" ? (entry?.responses.filter((r) => cassetteResponseFits(env, r.usage?.model ?? null))[nth] ?? null) : null;
     if (hit) {
+      l1Save(hit);
       bump(action, (t) => { t.replayed++; t.replayUsd += hit.usd; });
       logCall({ pk, key, sha: shaOfBody(hit.body), action, src: "replay" });
       return new Response(hit.body, { status: hit.status, headers: { "content-type": hit.contentType, [CASSETTE_HEADER]: "replay" } });
@@ -492,6 +514,7 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
         const e: CassetteEntry = cur ?? { key, host: u!.host, path: u!.pathname, action, reqModel, tag: { ...tagNow() }, firstAt: at, normBody, responses: [] };
         e.responses.push({ at, status: res.status, contentType: ct, body: text, usage, usd });
         writeEntry(o.dir, e);
+        l1Save(e.responses[e.responses.length - 1]);
       }).catch((err) => log(`[llm-cassette] 録れなかった: ${err instanceof Error ? err.message : err}`));
       pending.add(done); void done.finally(() => pending.delete(done));
     } else { bump(action, (t) => t.real++); logCall({ pk, key, sha: "", action, src: "fail" }); }
