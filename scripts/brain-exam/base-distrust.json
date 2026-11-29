@@ -1,0 +1,6 @@
+{
+ "note": "比べる元（main の取り置き）が当てにならない問題。scripts/audit-night-results.ts がこの問題の悪化を「揺れ（判断に使わない）」に分ける。足す時は理由と確かめた組を書く（2026-11-29 作業員A・統括役の決め）",
+ "problems": {
+  "q065": { "since": "2026-11-29", "why": "取り置きの main c982eb7 は 4/4 だったが、スイッチを足さない今の main（now-q065-1129）で 1/4（2段:pickup・2段:check に倒れる）＝取り置きが良い方に寄っていた。3つの別々のスイッチ（APPLY_ROUTE_NEXT_BY_TURN・CHAIN_INSIGHT_LINE・APPLY_ROUTE_GREETING_SENT_SKIP）で同じく倒れた", "checked": "now-q065-1129" }
+ }
+}

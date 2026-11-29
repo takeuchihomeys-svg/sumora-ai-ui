@@ -12,6 +12,19 @@ import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { readGroup, autoOnCandidates, splitPlanLines, type NightGroup, type ProbRow } from "./lib/night-results";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
+import { readObs, flakeVerdict } from "./lib/exam-flake";
+
+/** 2026-11-29 作業員A（統括役の決め）: 揺れる問題＝比べる元が当てにならない問題（scripts/brain-exam/base-distrust.json）と、係の揺れの記録で同じコードで答えが割れた問題（exam-flake・30日）。この問題の悪化は判断に使わない（既定 on・NIGHT_RESULTS_FLAKY=off で今まで通り） */
+const DISTRUST: Set<string> = (() => { try { return new Set(Object.keys((JSON.parse(readFileSync(join("scripts", "brain-exam", "base-distrust.json"), "utf8")) as { problems?: Record<string, unknown> }).problems ?? {})); } catch { return new Set<string>(); } })();
+const flakyMemo = new Map<string, boolean>();
+function isFlaky(id: string): boolean {
+  if (DISTRUST.has(id)) return true;
+  if (flakyMemo.has(id)) return flakyMemo.get(id)!;
+  const obs = readObs(id); const last = [...obs].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+  const v = last ? flakeVerdict(obs, { problemHash: last.problemHash, model: last.model }).verdict === "flaky" : false;
+  flakyMemo.set(id, v); return v;
+}
+const flakyOn = () => String(process.env.NIGHT_RESULTS_FLAKY ?? "on").trim().toLowerCase() !== "off";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const Q = join(examCacheRoot(), "exam-queue");
@@ -63,7 +76,8 @@ const readRows = (p: string): ProbRow[] => {
       for (const id of ids) seen.add(id);
     }
     const worse = (r.worseSure ?? []).map((w) => (typeof w === "string" ? w : w?.id ?? "")).filter(Boolean);
-    const g = readGroup({ label: r.label!, switch: r.switch ?? "", env: job.env ?? {}, at: r.at!, verdict: r.verdict!, worseSure: worse, only, nowRows, baseRows });
+    const flaky = flakyOn() ? new Set([...only, ...worse].filter(isFlaky)) : new Set<string>();
+    const g = readGroup({ label: r.label!, switch: r.switch ?? "", env: job.env ?? {}, at: r.at!, verdict: r.verdict!, worseSure: worse, only, nowRows, baseRows, flaky });
     groups.push({ ...g, only });
     lessonsOut.push({ label: r.label!, switches: g.onSwitches.length ? g.onSwitches : [r.switch ?? ""].filter(Boolean), at: r.at!, verdict: noBody(r.verdict!, 300)!,
       worseSure: (r.worseSure ?? []).map((w) => (typeof w === "string" ? { id: w } : { id: w?.id ?? "", ...(w?.why ? { why: w.why } : {}) })).filter((w) => w.id),
@@ -71,7 +85,7 @@ const readRows = (p: string): ProbRow[] => {
   }
   groups.sort((a, b) => a.at.localeCompare(b.at));
   console.log(`### 前の ${hours}時間の試験の組（${groups.length}組・ブレインの試験だけ）`);
-  for (const g of groups) console.log(`- ${g.label}［${g.switch}${g.onSwitches.length > 1 ? `＋${g.onSwitches.length - 1}` : ""}${g.claude ? "・Claude" : ""}］${g.kind}・効いた ${g.effect.join(",") || "—"}・印の届いた ${g.reached.length}問・守り 合格 ${g.guardsPass.length}／不合格 ${g.guardsFail.join(",") || "0"}${g.worse.length ? `・悪化 ${g.worse.join(",")}` : ""}`);
+  for (const g of groups) console.log(`- ${g.label}［${g.switch}${g.onSwitches.length > 1 ? `＋${g.onSwitches.length - 1}` : ""}${g.claude ? "・Claude" : ""}］${g.kind}・効いた ${g.effect.join(",") || "—"}・印の届いた ${g.reached.length}問・守り 合格 ${g.guardsPass.length}／不合格 ${g.guardsFail.join(",") || "0"}${g.worse.length ? `・悪化 ${g.worse.join(",")}` : ""}${g.worseFlaky.length ? `・揺れ（判断に使わない） ${g.worseFlaky.join(",")}` : ""}`);
   if (skipped.length) console.log(`  （読まない組 ${skipped.length}: ${skipped.slice(0, 8).join("・")}）`);
 
   // 自動で on の候補

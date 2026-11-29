@@ -12,6 +12,8 @@ export type ProbRow = { id: string; pass: boolean; marks: Record<string, unknown
 export type NightGroup = {
   label: string; switch: string; onSwitches: string[]; claude: boolean; at: string; kind: Kind; verdict: string;
   effect: string[]; guardsPass: string[]; guardsFail: string[]; reached: string[]; worse: string[];
+  /** 2026-11-29 作業員A（統括役の決め）: 揺れる問題（係の揺れの記録・比べる元が当てにならない問題）の悪化＝判断に使わない */
+  worseFlaky: string[];
 };
 /** 印の言い換え（目当ての印と同じ部品が付ける別の印・11/29 a-mil の far_move_in_search_now） */
 export const MARK_ALIAS: Readonly<Record<string, readonly string[]>> = { ROUTE_MOVE_IN_LATER_SPLIT: ["far_move_in_search_now"] };
@@ -36,19 +38,26 @@ export function majorityPass(rows: readonly ProbRow[]): Map<string, boolean> {
 export function readGroup(o: {
   label: string; switch: string; env: Record<string, string>; at: string; verdict: string; worseSure?: string[];
   only: string[]; nowRows: readonly ProbRow[]; baseRows: readonly ProbRow[];
+  /** 揺れる問題の id（係の揺れの記録 flaky・base-distrust.json）。この問題の悪化は「揺れ」に分け、効いた問題にも数えない */
+  flaky?: ReadonlySet<string>;
 }): NightGroup {
   const onSwitches = Object.entries(o.env).filter(([k, v]) => v === "on" && /^[A-Z][A-Z0-9_]+$/.test(k) && !/^EXAM_|^LLM_/.test(k)).map(([k]) => k);
   const claude = String(o.env.LLM_TEST_FINAL_CLAUDE ?? "") === "1";
   const keys = marksOf(o.switch);
   const reached = [...new Set(o.nowRows.filter((r) => keys.some((k) => r.marks && k in r.marks)).map((r) => r.id))];
   const now = majorityPass(o.nowRows), base = majorityPass(o.baseRows);
-  const effect = reached.filter((id) => now.get(id) === true && base.get(id) === false);
+  const fl = o.flaky ?? new Set<string>();
+  const effect = reached.filter((id) => now.get(id) === true && base.get(id) === false && !fl.has(id));
   const guards = o.only.filter((id) => !effect.includes(id) && now.has(id));
   let kind = kindOfVerdict(o.verdict);
+  const worseAll = o.worseSure ?? [];
+  const worseFlaky = worseAll.filter((id) => fl.has(id)), worseReal = worseAll.filter((id) => !fl.has(id));
+  // 悪化が全部揺れる問題なら、判断は悪化0（揺れは別の欄に残す）＝読みの分け方だけ（係の結果は変えない）
+  if (kind === "悪化" && worseAll.length && !worseReal.length) kind = "悪化0";
   if (keys.length && !reached.length && (kind === "悪化0" || kind === "少ない")) kind = "届かず";
   return {
     label: o.label, switch: o.switch, onSwitches, claude, at: o.at, kind, verdict: o.verdict.slice(0, 120), effect,
-    guardsPass: guards.filter((id) => now.get(id) === true), guardsFail: guards.filter((id) => now.get(id) === false), reached, worse: o.worseSure ?? [],
+    guardsPass: guards.filter((id) => now.get(id) === true), guardsFail: guards.filter((id) => now.get(id) === false && !fl.has(id)), reached, worse: worseReal, worseFlaky,
   };
 }
 

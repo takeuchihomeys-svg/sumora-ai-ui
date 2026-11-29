@@ -36,4 +36,10 @@ assert.equal(rn.kind, "悪化");
 assert.equal(splitPlanLines(rn, ["q459", "q065"]).length, 3, "スイッチを1つずつ3組");
 assert.equal(autoOnCandidates([rn], { staged: new Set(["APPLY_ROUTE_NEXT_BY_TURN"]), pending: new Set() })[0].ok, false, "2つ以上 on の組は対象外");
 assert.equal(splitPlanLines(mil, ["q481"]).length, 0, "悪化0の組は案を出さない");
+// 2026-11-29: 揺れる問題（q065）の悪化は「揺れ」に分けて判断に使わない＝route-next-p1 は悪化0・効いた q108
+const rnF = readGroup({ label: "a-route-next-1129-p1", switch: "APPLY_ROUTE_NEXT_BY_TURN", env: { APPLY_ROUTE_NEXT_BY_TURN: "on" }, at: "t", verdict: "確かな悪化 1（q065 合格 前 4/4 → 今 1/4）", worseSure: ["q065"],
+  only: ["q108", "q065"], nowRows: [{ id: "q108", pass: true, marks: { route_next_by_turn: 1 } }, mk("q065", false)], baseRows: [{ id: "q108", pass: false, marks: null }, mk("q065", true)], flaky: new Set(["q065"]) });
+assert.equal(rnF.kind, "悪化0", "悪化が全部揺れる問題なら悪化0");
+assert.deepEqual(rnF.worse, []); assert.deepEqual(rnF.worseFlaky, ["q065"]); assert.deepEqual(rnF.effect, ["q108"]);
+assert.ok(!rnF.guardsFail.includes("q065"), "揺れる問題は守りの不合格にも数えない");
 console.log("night-results: PASS");
