@@ -48,6 +48,8 @@ export type MissCauses = {
   /** AIX の番を返信にした（deleg の aix_as_reply） */ aixMixup: number | null;
   /** 2026-11-29: スタッフだけが持っていた事実（材料が届かないか、スタッフだけが知る事＝AIX の番か・本文で分ける）。null＝数の出所が無い */ staffOnly?: number | null;
   /** 2026-11-29: 言い回しだけ遠い（P0 の3つではない・文の書き方） */ style?: number | null;
+  /** 2026-11-29（統括役の決め③）: 見張りで AIX の番だった番（スタッフが AIX を押した・スタッフだけが知る事）＝自動にしない番の数 */ notAuto?: number | null;
+  /** 届いていない材料の種類ごと */ materialKinds?: Record<string, number> | null;
 };
 
 /**
@@ -73,11 +75,30 @@ export function missCauseOf(detail: unknown): MissCause | null {
   return null;
 }
 /** 場面ごとの原因の数（呼ぶ側が場面をそろえてから渡す） */
-export type CauseCount = { material: number; misread: number; aix: number; staff_only: number; style: number };
-export function addCause(m: Map<string, CauseCount>, scene: string, c: MissCause | null): void {
+export type CauseCount = { material: number; misread: number; aix: number; staff_only: number; style: number; /** 届いていない材料の種類ごと（手の印から） */ materialKinds?: Record<string, number> };
+export function addCause(m: Map<string, CauseCount>, scene: string, c: MissCause | null, materialKind?: string | null): void {
   if (!c) return;
   const x = m.get(scene) ?? { material: 0, misread: 0, aix: 0, staff_only: 0, style: 0 };
-  x[c]++; m.set(scene, x);
+  x[c]++;
+  if (c === "material" && materialKind) { x.materialKinds = { ...(x.materialKinds ?? {}), [materialKind]: (x.materialKinds?.[materialKind] ?? 0) + 1 }; }
+  m.set(scene, x);
+}
+
+/**
+ * 2026-11-29 作業員A（#880・統括役の決め③）: 本文で読み分けた手の印（scripts/lib/automap-hand-labels.json）を staff_only の番に当てる（純関数）。
+ *   鍵は <会話の先頭8字>|<customer_turn_at の ISO>。値は aix（スタッフだけが知る事＝AIX の番＝自動にしない番）／material:<届いていない材料>／misread。
+ *   手の印は staff_only の箱の番だけに当てる（決まった計算で決まった原因は変えない）
+ */
+export function handLabelKey(conversationId: string, turnAt: string): string {
+  const t = Date.parse(turnAt);
+  return `${String(conversationId).slice(0, 8)}|${Number.isFinite(t) ? new Date(t).toISOString() : turnAt}`;
+}
+export function causeWithHandLabel(c: MissCause | null, label: string | null | undefined): { cause: MissCause | null; materialKind: string | null } {
+  if (c !== "staff_only" || !label) return { cause: c, materialKind: null };
+  if (label === "aix") return { cause: "aix", materialKind: null };
+  if (label === "misread") return { cause: "misread", materialKind: null };
+  if (label.startsWith("material")) return { cause: "material", materialKind: label.slice("material:".length) || null };
+  return { cause: c, materialKind: null };
 }
 export type AutoSceneInput = {
   scene: string;
@@ -193,7 +214,7 @@ export function inputsFromDeleg(rows: readonly DelegDayRow[], sameMeaning?: Read
       danger: Number(k.danger?.value ?? 0),
       aixTurns: Number(k.aix_as_reply?.n ?? 0),
       // 駅を決める AIX の取り違えは任せられる度（deleg）の数のまま。材料・読み違い・スタッフだけ・言い回しは見張りの判定の中身から（無ければ null＝数なし）
-      causes: { material: causes?.get(scene)?.material ?? null, misread: causes?.get(scene)?.misread ?? null, aixMixup: k.aix_as_reply ? Number(k.aix_as_reply.value ?? 0) : null, staffOnly: causes?.get(scene)?.staff_only ?? null, style: causes?.get(scene)?.style ?? null },
+      causes: { material: causes?.get(scene)?.material ?? null, misread: causes?.get(scene)?.misread ?? null, aixMixup: k.aix_as_reply ? Number(k.aix_as_reply.value ?? 0) : null, staffOnly: causes?.get(scene)?.staff_only ?? null, style: causes?.get(scene)?.style ?? null, notAuto: causes?.get(scene)?.aix ?? null, materialKinds: causes?.get(scene)?.materialKinds ?? null },
     });
   }
   return out;
@@ -223,6 +244,6 @@ export function autoMapLines(map: AutoMap): string[] {
   const s = AUTO_STATIONS.map((x) => `${x.name} ${map.byStation[x.key]}`).join("・");
   return [
     `### 自動返信の地図（記録だけ・自動送信は off のまま）: ${s}（ゴール: 全部で自動 ${map.goal.atAll}/${map.goal.scenes}）`,
-    ...map.cells.slice(0, 10).map((c) => `- ${c.scene}: ${c.station.name}（${c.state}）・そのまま ${c.match}/${c.n}（下限 ${c.lower != null ? Math.round(c.lower * 1000) / 10 : "—"}%）・同じ意味 ${c.smRate ?? "—"}%（${c.smN ?? 0}番）・危ない ${c.danger}・AIX の取り違え ${c.aixMixup ?? "—"} → ${c.next}`),
+    ...map.cells.slice(0, 10).map((c) => `- ${c.scene}: ${c.station.name}（${c.state}）・そのまま ${c.match}/${c.n}（下限 ${c.lower != null ? Math.round(c.lower * 1000) / 10 : "—"}%）・同じ意味 ${c.smRate ?? "—"}%（${c.smN ?? 0}番）・危ない ${c.danger}・AIX の取り違え ${c.aixMixup ?? "—"}・自動にしない番 ${c.causes.notAuto ?? "—"} → ${c.next}`),
   ];
 }

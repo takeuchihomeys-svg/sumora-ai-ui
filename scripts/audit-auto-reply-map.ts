@@ -11,7 +11,11 @@ import { requireFreeMemMb } from "./lib/free-mem-guard";
 import { createClient } from "@supabase/supabase-js";
 import { resolveReplyScene } from "../app/lib/reply-scene";
 import { isPostApplyStatus } from "../app/lib/llm-alt-provider";
-import { autoReplyMap, inputsFromDeleg, autoMapMetricRows, autoMapLines, moveDaysOf, missCauseOf, addCause, type CauseCount, type DelegDayRow } from "../app/lib/auto-reply-map";
+import { autoReplyMap, inputsFromDeleg, autoMapMetricRows, autoMapLines, moveDaysOf, missCauseOf, addCause, handLabelKey, causeWithHandLabel, type CauseCount, type DelegDayRow } from "../app/lib/auto-reply-map";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+// 2026-11-29 作業員A（統括役の決め③）: 「スタッフだけの事実」を本文で読み分けた手の印（無ければ空＝staff_only のまま）
+const HAND: Record<string, string> = (() => { try { return (JSON.parse(readFileSync(join(__dirname, "lib", "automap-hand-labels.json"), "utf8")) as { labels?: Record<string, string> }).labels ?? {}; } catch { return {}; } })();
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -56,12 +60,12 @@ async function main() {
       const text = cm.filter((m) => { const t = Date.parse(m.created_at); return t >= a && t <= b; }).map((m) => m.text ?? "").join("\n");
       const scene = resolveReplyScene({ customerText: text }).scene;
       bump(scene, SAME.has(String(w.verdict))); bump("全体", SAME.has(String(w.verdict)));
-      if (!SAME.has(String(w.verdict))) { const c = missCauseOf(w.verdict_detail); addCause(causes, scene, c); addCause(causes, "全体", c); }
+      if (!SAME.has(String(w.verdict))) { const h = causeWithHandLabel(missCauseOf(w.verdict_detail), HAND[handLabelKey(w.conversation_id, w.customer_turn_at)]); addCause(causes, scene, h.cause, h.materialKind); addCause(causes, "全体", h.cause, h.materialKind); }
     }
   }
   // ③ 地図
   const map = autoReplyMap(inputsFromDeleg((dr ?? []) as DelegDayRow[], sm, causes));
-  const all = causes.get("全体"); if (all) console.log(`外れの原因（見張り・${days}日・返信の番）: 材料が届かない ${all.material}・読み違い ${all.misread}・AIX の取り違え ${all.aix}・スタッフだけの事実 ${all.staff_only}・言い回し ${all.style}`);
+  const all = causes.get("全体"); if (all) console.log(`外れの原因（見張り・${days}日・返信の番）: 材料が届かない ${all.material}（${Object.entries(all.materialKinds ?? {}).map(([k, v]) => `${k} ${v}`).join("・") || "種類は未読"}）・読み違い ${all.misread}・AIX の番（自動にしない番）${all.aix}・スタッフだけの事実（未読）${all.staff_only}・言い回し ${all.style}`);
   console.log(`任せられる度 ${delegDay}・見張りの返信の番 ${replyTurns.length}（${days}日）`);
   for (const l of autoMapLines(map)) console.log(l);
   if (flag("write")) {

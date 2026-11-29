@@ -1,6 +1,8 @@
 // 実行: npx tsx app/lib/__tests__/auto-reply-map.test.ts
 import assert from "node:assert/strict";
-import { AUTO_STATIONS, autoCellOf, autoReplyMap, inputsFromDeleg, autoMapMetricRows, moveDaysOf, autoMapLines, missCauseOf, addCause, type AutoSceneInput, type CauseCount } from "../auto-reply-map";
+import { AUTO_STATIONS, autoCellOf, autoReplyMap, inputsFromDeleg, autoMapMetricRows, moveDaysOf, autoMapLines, missCauseOf, addCause, handLabelKey, causeWithHandLabel, type AutoSceneInput, type CauseCount } from "../auto-reply-map";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const mk = (o: Partial<AutoSceneInput>): AutoSceneInput => ({ scene: "x", n: 0, match: 0, matchSource: "as_is", danger: 0, aixTurns: 0, causes: { material: null, misread: null, aixMixup: 0 }, ...o });
 
@@ -72,4 +74,18 @@ assert.equal(missCauseOf({ reason: "same" }), null); assert.equal(missCauseOf(nu
   assert.equal(ci.causes.material, 2); assert.equal(ci.causes.misread, 1); assert.equal(ci.causes.staffOnly, 0);
   const c = autoCellOf({ ...ci, causes: { ...ci.causes, aixMixup: 0 } });
   assert.equal(c.state, "auto:shadow.low_match"); assert.ok(c.next.includes("材料が届かない") && c.next.includes("2番"), c.next); }
+// ③ 手の印（本文で読み分けた28番）
+assert.equal(handLabelKey("43e1cbb5-xxxx", "2026-11-25 02:23:10.47+00"), "43e1cbb5|2026-11-25T02:23:10.470Z");
+assert.deepEqual(causeWithHandLabel("staff_only", "aix"), { cause: "aix", materialKind: null });
+assert.deepEqual(causeWithHandLabel("staff_only", "material:物件の資料"), { cause: "material", materialKind: "物件の資料" });
+assert.deepEqual(causeWithHandLabel("staff_only", "misread"), { cause: "misread", materialKind: null });
+assert.deepEqual(causeWithHandLabel("misread", "aix"), { cause: "misread", materialKind: null }, "決まった計算で決まった原因は変えない");
+assert.deepEqual(causeWithHandLabel("staff_only", null), { cause: "staff_only", materialKind: null });
+{ const j = JSON.parse(readFileSync(join(__dirname, "..", "..", "..", "scripts", "lib", "automap-hand-labels.json"), "utf8")) as { labels: Record<string, string> };
+  const vs = Object.values(j.labels);
+  assert.equal(vs.length, 28); assert.equal(vs.filter((v) => v === "aix").length, 8); assert.equal(vs.filter((v) => v.startsWith("material")).length, 10); assert.equal(vs.filter((v) => v === "misread").length, 10);
+  for (const k of Object.keys(j.labels)) assert.ok(/^[0-9a-f]{8}\|\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(k), k); }
+{ const m = new Map<string, CauseCount>(); addCause(m, "viewing", "material", "内覧の予定の記録"); addCause(m, "viewing", "material", "内覧の予定の記録"); addCause(m, "viewing", "aix");
+  const ci = inputsFromDeleg([{ metric: "deleg:as_is:viewing", value: 20, n: 10, detail: { asIs: 2 } }], undefined, m)[0];
+  assert.deepEqual(ci.causes.materialKinds, { "内覧の予定の記録": 2 }); assert.equal(ci.causes.notAuto, 1); }
 console.log("auto-reply-map: PASS");
