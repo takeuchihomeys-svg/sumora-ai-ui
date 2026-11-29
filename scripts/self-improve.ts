@@ -709,6 +709,29 @@ async function main() {
   if (!only || doCandidates) {
     try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/switch-life.json`, "utf8")) as { at?: string; line?: string }; if (j.line && j.at && now - Date.parse(j.at) < 36 * 3600_000) lines.push(`- ${j.line}`); } catch { /* 無い晩は出さない */ }
   }
+  // 2026-11-29 作業員L（統括役の頼み・毎晩の点検）: 作ってあるのに todo の候補（持ち主ごと）と、1,000行の上限で切れうる読みの数（前の日との増減）
+  if (!only || doCandidates) {
+    const { data: ls0 } = await sb.from("quality_daily").select("day, metric, value").eq("scope", "all").like("metric", "ledger:stale:%").lte("day", jstDay(now)).order("day", { ascending: false }).limit(40);
+    const ls = ((ls0 ?? []) as Array<{ day: string; metric: string; value: number | null }>).filter((r, _i, a) => r.day === a[0]?.day);
+    if (ls.length) {
+      const byOwner = new Map<string, Record<string, number>>(); for (const r of ls) { const [, , v, o] = r.metric.split(":"); const m = byOwner.get(o) ?? {}; m[v] = Number(r.value ?? 0); byOwner.set(o, m); }
+      lines.push(`- 作ってあるのに todo の候補（${ls[0].day}・台帳は書き換えない）: ${[...byOwner.entries()].map(([o, m]) => `${o} done 候補 ${m.done_candidate ?? 0}・built_off 候補 ${m.built_off_candidate ?? 0}・一部 ${m.partly ?? 0}`).join("／")}`);
+    }
+    const { data: lo0 } = await sb.from("quality_daily").select("day, metric, value").eq("scope", "all").like("metric", "code:limit_over_1000:%").lte("day", jstDay(now)).order("day", { ascending: false }).limit(8);
+    const lo = (lo0 ?? []) as Array<{ day: string; metric: string; value: number | null }>;
+    if (lo.length) {
+      const days = [...new Set(lo.map((r) => r.day))]; const v = (d: string | undefined, k: string) => (d ? lo.find((r) => r.day === d && r.metric === `code:limit_over_1000:${k}`)?.value ?? null : null);
+      const ln = (await import("./lib/limit-over-1000")).limitOverMorningLine({ day: days[0], app: v(days[0], "app"), scripts: v(days[0], "scripts") }, days[1] ? { app: v(days[1], "app"), scripts: v(days[1], "scripts") } : null);
+      if (ln) lines.push(ln);
+    }
+  }
+  // 2026-11-29 作業員L（竹内さん 11/29「試験の弱い部分強化する・土台もつくって」）: 試験の土台（exam-foundation.json・晩の費用0の仕事が作る）の1行と、比べから外す候補
+  if (!only || doCandidates) {
+    try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/exam-foundation.json`, "utf8")); const fd = await import("./lib/exam-foundation"); lines.push(...fd.foundationMorningLines(j.rows ?? [], j.flags ?? [], String(j.at ?? "")));
+      // 2026-11-29: 次の晩の組（EXAM_AUTO_QUEUE が on なら積んだ組・off なら選んだだけ）
+      const aq = j.autoQueue as { on?: boolean; picks?: Array<{ sw: string; ids: string[]; guards: string[]; usd: number }> } | undefined;
+      if (aq?.picks?.length) lines.push(`  - 次の晩の組（EXAM_AUTO_QUEUE=${aq.on ? "on＝積んだ" : "off＝選んだだけ"}）: ${aq.picks.map((x) => `${x.sw}（${x.ids.length}+${x.guards.length}問・$${x.usd}）`).join("・")}・計 $${aq.picks.reduce((t, x) => t + x.usd, 0).toFixed(2)}`); } catch { /* 無い晩は出さない */ }
+  }
   // 2026-11-29 作業員L（統括役の頼み）: C ドライブの空きと大きい置き場（exam-cache・Temp\claude）の大きさ・空きが 5GB を切ったら ⚠（読むだけ・費用0・全部の1枚の時だけ＝2時間ごとの --only では数えない）
   if (!only) {
     try {

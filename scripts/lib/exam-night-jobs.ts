@@ -41,6 +41,13 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "MATERIAL_PRIORITY の shadow の当たり（quality_daily）", args: ["scripts/audit-material-priority-hit.ts", "--hours=168", "--write"], timeoutMin: 15 },
     // 2026-11-27 作業員L（#803 試験の辞書）: 問題の定義・要る材料・前の on の覚え・揺れを1つの表に（exam-cache/exam-dictionary.json・ファイルだけ）と前の7晩の物差し
     { name: "試験の辞書（exam-dictionary.json）", args: ["scripts/build-exam-dictionary.ts", "--eval"], timeoutMin: 5 },
+    // 2026-11-29 作業員L（竹内さん 11/29「試験の弱い部分強化する・土台もつくって」）: 試験の土台の表（exam-foundation.json・ファイルだけ）と、基準の無い問題の基準の依頼（EXAM_AUTO_BASELINE=on の時だけ積む）
+    // 2026-11-29 作業員L（統括役の頼み・毎晩の点検）: 作ってあるのに todo の候補（台帳の読み1回＋git）と、1,000行の上限で切れうる読みの数（ファイルだけ）
+    { name: "作ってあるのに todo の候補（quality_daily ledger:stale:*）", args: ["scripts/audit-ledger-stale.ts", "--write"], timeoutMin: 5 },
+    { name: "1,000行の上限で切れうる読み（quality_daily code:limit_over_1000:*）", args: ["scripts/audit-limit-over-1000.ts", "--write"], timeoutMin: 5 },
+    // 2026-11-29 作業員L（竹内さん「試験のブレインとブレインはちゃんと連携できているのか」）: 試験の確かな悪化→統括の学びの下書き（exam-lessons-shadow.json・CONDUCTOR_LESSONS_FROM_EXAM=on の時だけ shadow で書く）
+    { name: "試験の外れ→統括の学びの下書き", args: ["scripts/exam-lessons-shadow.ts", "--days=7", "--write"], timeoutMin: 5 },
+    { name: "試験の土台（exam-foundation.json）", args: ["scripts/build-exam-foundation.ts", "--auto-baseline", "--auto-queue"], timeoutMin: 5 },
     // 2026-11-27 作業員L（#816 スイッチの一生の台帳）: 既定 off の部品ごとの1行と「試す／退役／印が先」の候補（exam-cache/switch-life.json・朝の1枚の1行・DB は台帳と設計知見の軽い読み・積まない）
     { name: "スイッチの一生（switch-life.json）", args: ["scripts/switch-life.ts", "--write"], timeoutMin: 30 },
     // 2026-11-28 作業員L（#806 お客様のカルテ）: 前の7日の会話にカルテの計算を当てて、出る割合・欄ごとの埋まり・審査の事情で落とした欄を数える（quality_daily karte:*・本番の会話を軽く読む・LLM 0）

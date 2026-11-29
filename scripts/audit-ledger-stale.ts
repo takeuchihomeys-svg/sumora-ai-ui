@@ -38,6 +38,13 @@ async function main() {
       for (const r of rs) console.log(`- #${r.id}｜${r.title}｜${r.why}${r.refCommits.length ? `｜最後 ${r.refCommits[0].hash} ${r.refCommits[0].date}` : ""}`);
     }
   }
+  // 2026-11-29 作業員L（統括役の頼み・毎晩の点検）: --write で持ち主ごとの候補の数を quality_daily に（ledger:stale:<分け>:<持ち主>・scope all・台帳は書き換えない）
+  if (argv.includes("--write")) {
+    const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+    const qrows = owners.flatMap((o) => order.slice(0, 3).map((v) => ({ day, scope: "all", metric: `ledger:stale:${v}:${o}`, value: rows.filter((r) => r.owner === o && r.verdict === v).length, n: rows.filter((r) => r.owner === o).length, source: "scripts/audit-ledger-stale.ts（作業員L）", detail: { ids: rows.filter((r) => r.owner === o && r.verdict === v).map((r) => r.id).slice(0, 40) } })));
+    const { error: we } = await sb.from("quality_daily").upsert(qrows, { onConflict: "day,metric,scope" });
+    console.log(we ? `quality_daily に書けない: ${we.message}` : `quality_daily に ${qrows.length}行`);
+  }
   const j = arg("json");
   if (j) writeFileSync(j, JSON.stringify({ at: new Date().toISOString(), owners, stages, rows }, null, 1));
 }
