@@ -9,7 +9,8 @@
 // テスト: app/lib/__tests__/watch-reopen.test.ts
 type Env = Record<string, string | undefined>;
 export function watchReopenOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.WATCH_REOPEN_ON_NEW_CUSTOMER ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員L（統括役の決め・「印が無い」の仕分け 1・記録だけ）: 既定 on（=off で止まる）
+  return String(env.WATCH_REOPEN_ON_NEW_CUSTOMER ?? "").trim().toLowerCase() !== "off";
 }
 /** 判定の後に、同じ番にお客様の発言が足されたか（読み直す番か） */
 export function needsReopen(row: { customer_last_at?: string | null; evaluated_at?: string | null }): boolean {

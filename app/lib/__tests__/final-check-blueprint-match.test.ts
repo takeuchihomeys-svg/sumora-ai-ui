@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, extra: unknown = "") => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`, JSON.stringify(extra)); } };
-t("既定 off", !fcBlueprintMarkOn({}));
+t("既定 on（11/29 印だけ）・=off で止まる", fcBlueprintMarkOn({}) && !fcBlueprintMarkOn({ FC_BLUEPRINT_MARK: "off" }));
 t("設計図が無い番は何も言わない", markUnmatchedSentences("はい😊！！", null) === null && markUnmatchedSentences("はい😊！！", []) === null);
 
 // 12164（11/07・名前は伏せた）: 竹内さんは「ご査収頂きありがとうございます／お気に召して頂けたようで何よりです／お申込みしお部屋押さえさせて頂きます」

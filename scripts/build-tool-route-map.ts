@@ -17,6 +17,15 @@ const readJson = <T>(f: string): T | null => { try { return JSON.parse(readFileS
 /** 2026-11-29 統括役の決め（built_off の仕分け 1）: 記録・数えだけの部品（試験の駅を通らない） */
 export const RECORD_ONLY = new Set(["MATERIAL_ON_HAND", "LINK_WATCH_CHECK_FIRST", "LINK_WATCH_REACTION_STRICT", "LINK_HUB", "LINE_WATCH_GEN_NOTE", "EXAM_CLOUD", "EXAM_SEQ_SCORE", "AUTO_STAR_BULK_CHUNK", "AUTO_GATE_REQUIRE_FC_STATE", "COMPOSE_PLAN_REUSE", "MATERIAL_PRIORITY", "ESTIMATE_RECORD_COST_ITEMS", "BRAIN_MATERIAL_CLASH"]);
 
+/** 2026-11-29 統括役の決め（「印が無い」の仕分け 3）: 台帳の行が無い古い・配線の無い部品の退役（理由付き・コードは消さない） */
+export const RETIRED_NO_LEDGER: Record<string, string> = {
+  ROUTE_NEXT_STONE_LINE: "未配線のまま（逆算の1行に束ねた）",
+  HUMAN_LEARN_DAYTIME_REBUILD: "拡張の学びの旧の動きに戻す口",
+  LEARN_AFTER_WAIT_LANE: "拡張の学びの旧の動きに戻す口",
+  DRAFT_BLOCK_BY_TASK: "旧の動きに戻す口（やることで下書きを止めない決め）",
+};
+/** 地図の拾いから外す名前（スイッチではない・rollout.ts の使い方の説明の例） */
+export const NOT_A_SWITCH = new Set(["BRAIN_X"]);
 type LifeRow = { sw: string; code: string | null; prod: string | null; staged: string | null; notExam: string | null; cron: boolean; mark: string | null; where: string[]; kbIds?: string[]; ledger: { id: number; stage: string; owner: string; requested_at?: string | null; updated_at?: string | null } | null };
 type FRow = { sw: string; effN: number; guardN: number; noBase: string[]; last: { cls: ToolPart["lastExam"] } | null };
 
@@ -39,12 +48,12 @@ type FRow = { sw: string; effN: number; guardN: number; noBase: string[]; last: 
     }
   }
   const nowMs = Date.now();
-  const parts: ToolPart[] = life.rows.filter((r) => r.ledger || r.where.length).map((r) => {
+  const parts: ToolPart[] = life.rows.filter((r) => (r.ledger || r.where.length) && !NOT_A_SWITCH.has(r.sw)).map((r) => {
     const f = fnd.get(r.sw);
     const staged = r.staged != null;
     const prod: ToolPart["prod"] = r.staged === "all" || (r.prod ?? "").toLowerCase() === "on" ? "all" : r.staged && /pct/.test(r.staged) ? "pct" : "off";
     return {
-      sw: r.sw, ledgerId: r.ledger?.id ?? null, ledgerStage: r.ledger?.stage ?? null, owner: r.ledger?.owner ?? null, updatedAt: r.ledger?.updated_at ?? r.ledger?.requested_at ?? null,
+      sw: r.sw, ledgerId: r.ledger?.id ?? null, ledgerStage: r.ledger?.stage ?? (RETIRED_NO_LEDGER[r.sw] ? "dropped" : null), owner: r.ledger?.owner ?? null, updatedAt: r.ledger?.updated_at ?? r.ledger?.requested_at ?? null,
       inCode: r.where.length > 0, recordOnly: RECORD_ONLY.has(r.sw) || !!r.cron || !!(SWITCH_REACH as Record<string, { notExam?: string }>)[r.sw]?.notExam,
       codeDefault: r.code, mark: r.mark, linkOff: linkOff.get(r.sw) ?? [],
       effN: f?.effN ?? 0, guardN: f?.guardN ?? 0, noBaseN: f?.noBase?.length ?? 0, lastExam: f?.last?.cls ?? null,

@@ -12,7 +12,8 @@
 // テスト: app/lib/__tests__/aix-family.test.ts
 type Env = Record<string, string | undefined>;
 export function aixFamilyOneOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.AIX_FAMILY_ONE ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員L（統括役の決め・「印が無い」の仕分け 1・記録だけ）: 既定 on（=off で止まる）
+  return String(env.AIX_FAMILY_ONE ?? "").trim().toLowerCase() !== "off";
 }
 export const AIX_FAMILIES = ["物件", "確認", "費用", "内覧", "電話", "申込"] as const;
 /** AIX の種類（"ボタン" か "ボタン/ピッカー"）→ 系統。系統に入らない物は種類のまま */

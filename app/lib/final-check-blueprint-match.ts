@@ -16,7 +16,8 @@ import { trustEmbedsShown, trustEmbedLogFields } from "./compose-plan-rows-v2";
 type TrustEmbedLog = ReturnType<typeof trustEmbedLogFields>;
 
 export function fcBlueprintMarkOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.FC_BLUEPRINT_MARK ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員L（統括役の決め・「印が無い」の仕分け 1・記録だけ）: 既定 on（=off で止まる）（印だけ・本文は変えない）
+  return (env.FC_BLUEPRINT_MARK ?? "").trim().toLowerCase() !== "off";
 }
 
 /** 作業員10 の PlanRowV2 のうち当てに使う欄だけ */
