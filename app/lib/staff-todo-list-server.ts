@@ -347,7 +347,9 @@ export async function loadStaffTodoList(sb: SupabaseClient, atMs: number = Date.
   const timer = opts.timer ?? createStageTimer();
   // 段ごとの所要時間の札（切替に関係なく出す・読むだけ）。どこが遅いかを Vercel のログで見られるように
   const report = (extra: Record<string, unknown>) => console.log(JSON.stringify({ tag: "staff-todo:timing", fast, totalMs: timer.totalMs(), stages: timer.stages(), ...extra }));
-  const input = await loadStaffTodoInput(sb, atMs, { ...opts, fastLoad: fast, timer });
+  const input0 = await loadStaffTodoInput(sb, atMs, { ...opts, fastLoad: fast, timer });
+  // 2026-11-29 作業員A（#870）: 段階で読むスイッチの表（会話ごとの段を会話 id で分ける・時間切れ・失敗は空＝env だけ）
+  const input = { ...input0, stageOverrides: (await (await import("./switch-stage")).loadOverridesSafe()).rows };
   const first = buildStaffTodoList(input);
   timer.mark("build");
   if (!(opts.hubScore ?? staffTodoHubScoreEnabled())) { report({ hub: "off" }); await attachConductorViews(sb, first, input); return first; }

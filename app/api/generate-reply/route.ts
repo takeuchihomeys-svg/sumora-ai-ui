@@ -3292,6 +3292,9 @@ async function handleGenerateReply(req: NextRequest) {
     conversationId = body.conversationId || "";
     includeStopReason = body.includeStopReason === true;
     shadowNoWrite = (body as Record<string, unknown>)[SHADOW_NO_WRITE_FIELD] === true && isTestConversation(conversationId);
+    // 2026-11-29 作業員A（統括役の頼み・#870）: 段階で読むスイッチ（書き手の COMPOSE_*・2段の FIRST_CONTACT_READY_TWO_STAGE ほか）がこの番の会話で分かれるように、
+    //   会話 id と rollout_overrides を入れ物に入れる（brain-core の入口と同じ形・この関数の後の流れで stagedOn が読む）。off と all の段では答えは今と同じ
+    if (conversationId) { try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length) ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversationId)); } catch { /* 入れ物なし＝env だけ（今と同じ） */ } }
     {
       const v = (body as Record<string, unknown>).testSceneMaterials;
       testSceneMaterials = (v === "off" || v === "on") && isTestConversation(conversationId) && !process.env.VERCEL_ENV ? v : null;

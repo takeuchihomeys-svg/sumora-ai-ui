@@ -315,7 +315,8 @@ async function resolvePropertyReference(
         const { data: pkRow } = await db.from("property_pickups").select("property_name, room_no, summary_text").eq("id", (hit as { pickup_id: string }).pickup_id).maybeSingle();
         const alt = hp.quotedTextForHook(pkRow?.property_name ?? hit.property_name, pkRow?.room_no ?? hit.room_no, pkRow?.summary_text ?? null);
         if (alt) hookQ = alt;
-      } else if (hp.sentHookImageNameRentOn() && hp.isImageOnlyQuote(qText) && !(hit as { pickup_id?: string | null }).pickup_id) {
+      } else if (hp.isImageOnlyQuote(qText) && !(hit as { pickup_id?: string | null }).pickup_id && await (async () => { try { const ss = await import("@/app/lib/switch-stage"); return ss.runWithSwitchStage(await ss.loadSwitchStageCtx(convId), () => hp.sentHookImageNameRentOn()); } catch { return hp.sentHookImageNameRentOn(); } })()) {
+        // 2026-11-29 作業員A（#870）: 段は会話 id で読む（pct の段で会話ごとに分かれる・off と all は今と同じ）
         // 2026-11-29 作業員A（#793 (b)・SENT_HOOK_IMAGE_NAME_RENT 既定 off）: 資料の無い行は、行の物件名・号室・家賃（読めた物だけ）を引用先の文の代わりに。名前と号室が無ければ作らない
         const alt = hp.quotedTextFromSentRow(hit.property_name, hit.room_no, (hit as { rent?: number | string | null }).rent ?? null);
         if (alt) { hookQ = alt; console.log(JSON.stringify({ tag: "webhook:hook-name-rent", convId })); }

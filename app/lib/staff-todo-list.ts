@@ -22,7 +22,8 @@ import { LINE_ACCOUNT_LABELS, normalizeLineAccountKey } from "./line-accounts";
 import { planPromiseCompletion, promiseAixActionOf, promiseCheckPatternOf, PROMISE_MUST_MARK, TODAY_MARK } from "./promise-calendar";
 import { isWaitPromiseNotes } from "./promise-timing";
 import { isTestConversation } from "./test-conversations";
-import { stagedOn, STAGE_OFF } from "./switch-stage";
+import { stagedOn, STAGE_OFF, runWithSwitchStage } from "./switch-stage";
+import type { RolloutOverride } from "./rollout";
 import { MORNING_GREETING_NOTE_PREFIX } from "./viewing-day-greeting";
 import { PROMISE_QUEUE_NOTE_PREFIX } from "./promise-queue";
 import type { LedgerKind } from "./action-ledger";
@@ -134,6 +135,8 @@ export type TodoCustomerTurnRow = { conversation_id: string; created_at: string 
 
 export type TodoInput = {
   atMs: number;
+  /** 2026-11-29 作業員A（#870）: rollout_overrides（段階で読むスイッチの表）。会話ごとの段（pct）を会話 id で分けるのに使う。無ければ env だけ（今と同じ） */
+  stageOverrides?: ReadonlyArray<RolloutOverride>;
   conversations: ReadonlyArray<TodoConversation>;
   aixItems: ReadonlyArray<TodoAixItemRow>;
   promises: ReadonlyArray<TodoPromiseRow>;
@@ -572,10 +575,13 @@ export function buildStaffTodoList(input: TodoInput, opts: TodoBuildOptions = {}
   //   120日の数え（scripts/audit-followup-timing.ts・前の通が約束でない本当の追い）: 1〜2日の追いで 72時間以内に戻った 45/59（76%）・3〜4日 22/34（65%）・5〜7日 9/19（47%）＝早いほど戻る。
   //   読みは今の 49時間の窓のまま（足さない）＝24〜48時間の止まりだけ。AIX 要対応・お約束の行がある会話・前のこちらの通が約束（約束を果たすのはお約束の行の仕事）は作らない。
   //   決めるのはスタッフ・自動では送らない・人だけが知る事（確認の結果・金額）は書かない
-  if (silentFollowupOn()) {
+  // 2026-11-29 作業員A（#870）: 会話ごとに段を読む（pct の段で会話 id で分かれる・off と all は今と同じ）。名簿が off の時は会話を回さない
+  const silentOnFor = (cid: string) => runWithSwitchStage({ conversationId: cid, overrides: [...(input.stageOverrides ?? [])], loadedAt: 0, fellBack: false }, () => silentFollowupOn());
+  if (silentFollowupOn() || (input.stageOverrides ?? []).some((o) => o.switch_name === "STAFF_TODO_SILENT_FOLLOWUP") || /^pct:/i.test(String(process.env.STAFF_TODO_SILENT_FOLLOWUP_STAGE ?? ""))) {
     const busy = new Set(items.filter((x) => x.source === "aix_item" || x.source === "promise").map((x) => x.conversationId));
     for (const [cid, msgs] of lastByConv) {
       if (isTestConversation(cid) || openAixConv.has(cid) || busy.has(cid)) continue;
+      if (!silentOnFor(cid)) continue;
       const conv = convById.get(cid);
       if (!conv || postApplyOrClosed(conv)) continue;
       msgs.sort((a, b) => t(a.created_at) - t(b.created_at));
