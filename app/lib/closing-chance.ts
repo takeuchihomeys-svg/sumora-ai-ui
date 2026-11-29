@@ -70,8 +70,8 @@ export function closingSummaryOf(rows: readonly ClosingRow[]) {
     gapCount,
   };
 }
-/** 2026-11-30 作業員L（#505）: 場面ごとの決めに行くの数（純関数）。n＝竹内さん本人の番・closeRate＝竹内さんが決めに行った番でブレインも決めに行った割合 */
-export function closingBySceneOf(rows: readonly ClosingRow[]): Array<{ scene: string; n: number; takeuchiClose: number; both: number; missed: number; early: number; closeRate: number | null }> {
+/** 2026-11-30 作業員L（#505）: 返信の場面ごとの決めに行くの数（作業員A の scripts/lib/closing-by-scene.ts＝地図の場面ごと とは別の軸・両方残す）（純関数）。n＝竹内さん本人の番・closeRate＝竹内さんが決めに行った番でブレインも決めに行った割合 */
+export function closingByReplySceneOf(rows: readonly ClosingRow[]): Array<{ scene: string; n: number; takeuchiClose: number; both: number; missed: number; early: number; closeRate: number | null }> {
   const by = new Map<string, ClosingRow[]>();
   for (const r of rows) { const k = r.scene || "(場面なし)"; by.set(k, [...(by.get(k) ?? []), r]); }
   return [...by].map(([scene, xs]) => {

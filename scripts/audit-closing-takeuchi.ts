@@ -15,7 +15,7 @@ import { POST_APPLY_RE } from "./lib/combo-daily";
 import { loadTurnApplicationRecords } from "../app/lib/turn-application-gate-server";
 import { turnApplicationReason } from "../app/lib/turn-application-gate";
 import { detectApplyReadiness } from "../app/lib/apply-readiness";
-import { CLOSE_TEXT_RE, isClosingAix, isBrainClosing, closingVerdictOf, graspGapsOf, closingSummaryOf, closingBySceneOf, CLOSING_GRASP_FIELDS, type ClosingRow } from "../app/lib/closing-chance";
+import { CLOSE_TEXT_RE, isClosingAix, isBrainClosing, closingVerdictOf, graspGapsOf, closingSummaryOf, closingByReplySceneOf, CLOSING_GRASP_FIELDS, type ClosingRow } from "../app/lib/closing-chance";
 import { resolveReplyScene } from "../app/lib/reply-scene";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -86,7 +86,7 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
   const lv = (v: string) => { const xs = rows.filter((r) => r.verdict === v); const c2: Record<string, number> = {}; for (const r of xs) c2[r.level ?? "—"] = (c2[r.level ?? "—"] ?? 0) + 1; return JSON.stringify(c2); };
   console.log(`  申込予測の度合い: 見逃し ${lv("missed")}・早すぎ ${lv("early")}・両方 ${lv("both")}`);
   // 2026-11-30 作業員L（#505 土台×場面の表）: 場面ごと（決めに行くの土台の物差しを「全体だけ」から「場面ごと」に）
-  console.log(`  場面ごと: ${closingBySceneOf(rows).map((x) => `${x.scene} ${x.n}（決めに行った ${x.takeuchiClose}・両方 ${x.both}・見逃し ${x.missed}・早すぎ ${x.early}・主 ${x.closeRate ?? "—"}%）`).join("／")}`);
+  console.log(`  返信の場面ごと（駅ごとは作業員A の audit-closing-by-scene）: ${closingByReplySceneOf(rows).map((x) => `${x.scene} ${x.n}（決めに行った ${x.takeuchiClose}・両方 ${x.both}・見逃し ${x.missed}・早すぎ ${x.early}・主 ${x.closeRate ?? "—"}%）`).join("／")}`);
   // --candidates: APPLY_READINESS_WIDE の試験の問題の候補＝見逃しの番のうち、7日の窓の外に見積書・内覧の希望・割引の合図がある番（申込以降は上で外している）
   if (process.argv.includes("--candidates")) {
     const WIDE_KEYS = new Set(["estimate_sent", "cust_viewing_req", "discount_told"]);
