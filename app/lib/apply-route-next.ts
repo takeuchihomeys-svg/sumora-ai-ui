@@ -14,6 +14,7 @@
 //   ここで変える候補は3つだけ（同じ 262番の監査で 良くなった/悪くなった）: 費用の問い→御見積書（f7ed2a87・2/1）・気に入った物件のある審査の相談→申込のご案内（1/0）・
 //   内覧の2日以上前の問い→当日のご挨拶を外す（7/0）。試験（brain-exam の地図の組）で悪化0を確かめてから on。
 import type { RouteType } from "./brain-route-type";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 import type { ApplyRouteLocation, RouteNodeId, RouteStep } from "./apply-route-map";
 
 /** 本線の駅の順（apply-route-map の MAIN_ROUTE と同じ・値を import すると apply-route-map と輪になるので写す。同じかはテストで確かめる） */
@@ -21,7 +22,8 @@ export const ROUTE_ORDER: readonly RouteNodeId[] = ["inquiry", "hearing", "picku
 
 type Env = Record<string, string | undefined>;
 export function applyRouteNextByTurnOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.APPLY_ROUTE_NEXT_BY_TURN ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員A（#870・統括役の決め）: 段階で読む（今の答えと同じ: =on→all・=off／無し→off）。試験で3つがそろえば自動で最初の段に上げられる
+  return stagedOn("APPLY_ROUTE_NEXT_BY_TURN", env, STAGE_OFF);
 }
 
 export type RouteNextSignals = {
