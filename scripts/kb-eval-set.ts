@@ -462,6 +462,12 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   {q: "入居時期が先のお客様に今から探すか時期を伝えて待つかの線は何日",gold: ["442426b2"],from: "decision-1128"},
   {q: "入居まで2ヶ月先のお客様に連絡の日を約束するか今から物件を探すか",gold: ["442426b2"],from: "decision-1128"},
   {q: "入居時期が分からないお客様は探す約束か時期の約束か",gold: ["442426b2"],from: "decision-1128"},
+  // 2026-11-30 作業員L（統括役の決め・今日の設計知見）
+  {q: "ブレインや書き手を場面ごとに OpenAI に寄せる時、段を上げるのは自動か",gold: ["72dbf58e"],from: "decision-1130"},
+  {q: "場面ごとの提供元の段はどこに置くか（rollout_overrides）",gold: ["72dbf58e"],from: "decision-1130"},
+  {q: "試験で今回の層のキャッシュが外れる元は何か",gold: ["b15c7e76"],from: "insight-1130"},
+  {q: "照らしの scene_key と表の場面の言葉は同じか",gold: ["aba56575"],from: "insight-1130"},
+  {q: "期限内に果たせなかった約束はどんな約束に偏っているか",gold: ["4963ac45"],from: "insight-1130"},
   // 2026-11-29 作業員L（竹内さん「全部推奨で」・確認の一覧 11/29 の決定）
   {q: "初期費用の支払いは一括の振込か分割できるか",gold: ["380bc8eb"],from: "decision-1129"},
   {q: "初期費用の分割払いはできますかと聞かれた時の答え",gold: ["380bc8eb"],from: "decision-1129"},
