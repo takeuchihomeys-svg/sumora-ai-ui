@@ -37,6 +37,8 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   // 2026-11-29 作業員L（built_off の仕分け 2A・統括役の決め）: 1本ずつの組の前の印
   COMPANY_FACT_PAYMENT_TRANSFER_FIRST: "payment_transfer_first", // 2026-11-29 支払いの文の順
   BRAIN_DEEP_RECHECK: "deep_recheck_due", // 2026-11-29 作業員L（印を足す順）: 読み直す理由がある番（off の時も付く）
+  FINAL_CHECK_GATE: "fc_gate_skip", // 2026-11-29 晩 作業員L（#884 書き手の側の印・結果の行の draft.marks・省ける候補と判定した番＝off でも付く）
+  SENT_CONFIRMED_NOTE: "sent_confirmed", VIEWING_CONFIRMED_ACK_WAIT: "viewing_confirmed_ack", // 2026-11-29 晩 作業員L（印を足す順・#69・#88・on で1行を足した番だけ）
   BRAIN_SEVEN_FIELDS: "seven_fields", SITUATION_TIMELINE_WIDE: "timeline_wide", BRAIN_GUARANTOR_WORDING: "d1103_n20",
   TIME_MAP_LINE: "time_map", // 2026-11-27 #808（配線は逆算の on の後）
   BACKPLAN_TO_WRITER: "backplan_to_writer", BACKPLAN_NEXT_STONE: "backplan_next_stone",
@@ -64,6 +66,12 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   SUBSTATE_MULTI_STATION: "substate_multi_station", // 2026-11-27 #804 細かい状態の出てよい駅を複数（足した駅の状態を材料の候補に入れた番）
   BRAIN_MSG_WINDOW_UNITS: "msg_window_units", // 束ねた画像の行＋いつもの窓より多く読めた通の数（0＝off と同じ材料）
 };
+/** 結果の行の印（brain.material_marks と、書き手の側の draft.marks を合わせる・純関数）。2026-11-29 作業員L（#884） */
+export function rowMarksOf(r: { brain?: { material_marks?: Record<string, unknown> | null } | null; draft?: { marks?: Record<string, unknown> | null } | null }): Record<string, unknown> | null {
+  const a = r.brain?.material_marks ?? null, b = r.draft?.marks ?? null;
+  if (!a && !b) return null;
+  return { ...(a ?? {}), ...(b ?? {}) };
+}
 export type ReachRow = { id: string; marks: Record<string, unknown> | null | undefined };
 export type ReachVerdict = { mark: string | null; reached: string[]; notReached: string[]; verdict: "比べる" | "届かず" | "印なし" };
 /** on の回の行（問題 id と brain.material_marks）から、目当ての印が出た問題だけを比べる（純関数）。届いた問題が minReached より少なければ「届かず」 */

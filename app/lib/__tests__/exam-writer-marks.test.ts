@@ -1,0 +1,42 @@
+// 2026-11-29 晩 作業員L（台帳 #884）: 書き手の側の印（最終チェックの要否）は試験の写しの時だけ箱に置く＝本番・本文は変わらない
+// 実行: npx tsx app/lib/__tests__/exam-writer-marks.test.ts
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { writerMarksOf, putExamWriterMarks, takeExamWriterMarks } from "../exam-writer-marks";
+import { rowMarksOf, SWITCH_TARGET_MARK } from "../../../scripts/lib/exam-snapshot-need";
+
+// ① 印の作り方
+assert.deepEqual(writerMarksOf({ gate: null }), {});
+assert.deepEqual(writerMarksOf({ gate: { run: "full", applied: false } }), { fc_gate_judged: 1 });
+assert.deepEqual(writerMarksOf({ gate: { run: "skip", applied: false } }), { fc_gate_judged: 1, fc_gate_skip: 1 });
+assert.deepEqual(writerMarksOf({ gate: { run: "skip", applied: true } }), { fc_gate_judged: 1, fc_gate_skip: 1, fc_gate_applied: 1 });
+
+// ② 箱: キーが無い・空の印は置かない／受け取ったら消える
+putExamWriterMarks(null, { a: 1 });
+putExamWriterMarks("k1", {});
+assert.equal(takeExamWriterMarks("k1"), null);
+putExamWriterMarks("k2", { fc_gate_skip: 1 });
+assert.deepEqual(takeExamWriterMarks("k2"), { fc_gate_skip: 1 });
+assert.equal(takeExamWriterMarks("k2"), null);
+
+// ③ route: 試験の写し（shadowNoWrite）でキーがある時だけ置く・本文に触らない1行
+const route = readFileSync(join(__dirname, "../../api/generate-reply/route.ts"), "utf8").replace(/\r\n/g, "\n");
+assert.ok(route.includes("if (shadowNoWrite) { const k = (body as Record<string, unknown>).examWriterMarksKey;"), "キーは shadowNoWrite の時だけ読む");
+const put = route.split("\n").filter((l) => l.includes("putExamWriterMarks("));
+assert.equal(put.length, 1);
+assert.equal(put[0].trim(), "if (shadowNoWrite && examWriterMarksKey) putExamWriterMarks(examWriterMarksKey, writerMarksOf({ gate: finalCheckGateLog }));");
+
+// ④ 試験の係: 箱の名前を本文に付け、受け取った印を draft.marks に
+const exam = readFileSync(join(__dirname, "../../../scripts/brain-exam.ts"), "utf8");
+assert.ok(exam.includes("examWriterMarksKey: wmKey,"), "本文に箱の名前");
+assert.ok(exam.includes("takeExamWriterMarks(wmKey)"), "受け取る");
+assert.ok(exam.includes("...(writerMarks ? { marks: writerMarks } : {})"), "draft.marks に");
+
+// ⑤ 辞書の読み: brain の印と合わせる
+assert.equal(rowMarksOf({}), null);
+assert.deepEqual(rowMarksOf({ brain: { material_marks: { a: 1 } } }), { a: 1 });
+assert.deepEqual(rowMarksOf({ brain: { material_marks: { a: 1 } }, draft: { marks: { fc_gate_skip: 1 } } }), { a: 1, fc_gate_skip: 1 });
+assert.deepEqual(rowMarksOf({ brain: null, draft: { marks: { fc_gate_skip: 1 } } }), { fc_gate_skip: 1 });
+assert.equal(SWITCH_TARGET_MARK.FINAL_CHECK_GATE, "fc_gate_skip");
+console.log("exam-writer-marks ok 5");

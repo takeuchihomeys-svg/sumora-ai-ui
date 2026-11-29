@@ -378,7 +378,7 @@ type ResultRow = {
   /** 10/09: 判断の出どころ（決まり・補正・信号）。brain-core の meta にある物だけ */
   trace?: Record<string, unknown>;
   /** 10/09: 下書き（--draft） */
-  draft?: { text: string | null; skipped?: string; code: string; ok: boolean; asks: boolean[] | null; ng: boolean[] | null; pass: boolean } | null;
+  draft?: { text: string | null; skipped?: string; code: string; ok: boolean; asks: boolean[] | null; ng: boolean[] | null; pass: boolean; marks?: Record<string, number> | null } | null; // marks: 2026-11-29 作業員L（#884）書き手の側の部品の印
   /** 2026-10-29: 下書きの生成に失敗して下書きの段を数えなかった印 */
   draftSkippedNote?: string;
   ledger?: { inserted: Record<string, number>; errors: string[] };
@@ -2206,6 +2206,7 @@ async function main() {
           const afterAixHint = AFTER_AIX_DRAFT === "hint" ? (() => { const plan = planFromMeta(meta as never, null) ?? planMessages({ asks: afterAixAsks, finalAix: afterAixKey }); return afterAixDraftHint(afterAixReplyBrief(plan, afterAixKey, afterAixAsks), afterAixKey); })() : "";
           if (AFTER_AIX_DRAFT) row.afterAix = { mode: AFTER_AIX_DRAFT, sentAix: afterAixKey, hint: afterAixHint, aixMsgs: afterAixSegs.length };
           const lastAt = times.length ? Date.parse(times[times.length - 1]) : Date.now();
+          const wmKey = `${p.id}#${rep}#${Math.random().toString(36).slice(2, 8)}`; // 2026-11-29 作業員L（#884）: 書き手の側の印の箱の名前（プロンプトには入らない）
           const afterAixRecent = afterAixSegs.map((t, k) => ({ sender: "staff", text: t, createdAt: new Date(lastAt + (k + 1) * 60_000).toISOString(), isAix: true }));
           const body = {
             message: customer.join(MSG_SEP), customerMessages: customer, state: staffEngaged ? "proposing" : "first_reply", conversationId: S().conv, customerName: "YUMA",
@@ -2213,7 +2214,7 @@ async function main() {
             recentMessages: [...p.context.slice(-25).map((m, k, arr) => ({ sender: m.s, text: texts[p.context.length - arr.length + k], createdAt: times[times.length - arr.length + k], isAix: !!m.aix })), ...afterAixRecent],
             ...(afterAixHint ? { replyHint: afterAixHint } : {}),
             brainMetaDirect: { meta, customerName: "YUMA", conversationDirection: (meta.conversation_direction as Record<string, unknown> | undefined) ?? null, brainAnalyzedAt: new Date().toISOString() },
-            shadowNoWrite: true, testSceneMaterials: "on", testExcludeReplyText: p.staffText ?? "",
+            shadowNoWrite: true, testSceneMaterials: "on", testExcludeReplyText: p.staffText ?? "", examWriterMarksKey: wmKey,
             // 2026-10-15 監査の残り #7: --auto-hint で本番の bg-async と同じ自動の手がかり（replyHint＋replyHintAuto）を渡す（REPLY_HINT_BRAIN=off で旧の上書き）
             ...(flag("auto-hint") ? (() => {
               const lastStaff = [...p.context].reverse().find((m) => m.s === "staff" && !m.aix)?.t ?? "";
@@ -2222,6 +2223,7 @@ async function main() {
             })() : {}),
           };
           let text: string | null = null, skipped: string | undefined;
+          let writerMarks: Record<string, number> | null = null;
           try {
             // 2026-11-04 レーンの時は本文を読み切るまで線の囲いの中（流れの続きで読む DB にもレーンの線を当てる）
             const got = await inFloorScope(async (): Promise<{ text: string | null; skipped?: string }> => {
@@ -2231,6 +2233,7 @@ async function main() {
               return { text: parseStream(await res.text()) };
             });
             text = got.text; if (got.skipped !== undefined) skipped = got.skipped;
+            writerMarks = (await import("../app/lib/exam-writer-marks")).takeExamWriterMarks(wmKey);
           } catch (e) { skipped = `失敗: ${e instanceof Error ? e.message : String(e)}`.slice(0, 120); }
           // 2026-10-29: 下書きが「生成に失敗」の時（試験の歯止め＝審査の事情・申込以降で Claude が要るのに deepseek-all で止めた 等）は、
           //   下書きの外れに数えない（両側で数えると比べが汚れる・msgplan-draft で main 3回・on 4回）。下書きの段を外し、ブレインの段で採点する
@@ -2248,7 +2251,7 @@ async function main() {
             // 2026-10-16 決まりで判定できる設計知見（費用0）。出どころは問題の会話（日付をずらした物）と条件の行
             const kbHits = KB_RULES_MODE === "off" ? [] : checkKbRules(text, { contextText: texts.join("\n"), pcText: p.pc ? JSON.stringify(p.pc) : "" });
             if (kbHits.length) row.kbRules = kbHits;
-            row.draft = { text, code: dcode, ok: dv.ok, asks: dj?.asks ?? null, ng: dj?.ng ?? null, pass: dv.ok && (!dj || (dj.asks.every(Boolean) && !dj.ng.some(Boolean))) && !(KB_RULES_MODE === "score" && kbHits.length) };
+            row.draft = { text, code: dcode, ok: dv.ok, asks: dj?.asks ?? null, ng: dj?.ng ?? null, pass: dv.ok && (!dj || (dj.asks.every(Boolean) && !dj.ng.some(Boolean))) && !(KB_RULES_MODE === "score" && kbHits.length), ...(writerMarks ? { marks: writerMarks } : {}) };
           } else row.draft = { text: null, skipped: skipped ?? "下書きなし", code: "（下書きなし）", ok: false, asks: null, ng: null, pass: false };
         }
       }

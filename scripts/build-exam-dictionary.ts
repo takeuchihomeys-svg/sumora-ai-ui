@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { SWITCH_REACH, onSwitchesOfMeta } from "./lib/exam-switch-reach";
-import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, snapshotHas } from "./lib/exam-snapshot-need";
+import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, snapshotHas, rowMarksOf } from "./lib/exam-snapshot-need";
 import { loadLearnedReach } from "./lib/exam-learned-reach";
 import { readObs } from "./lib/exam-flake";
 import { readPriorLedger } from "./lib/exam-preflight-reach";
@@ -24,8 +24,9 @@ export function readRunsWithMarks(dir: string): { runs: Array<InferRun & { label
     let txt = ""; try { txt = readFileSync(join(dir, f), "utf8"); } catch { continue; }
     const rowsFull: Array<{ id: string; marks: Record<string, unknown> }> = [];
     for (const l of txt.split("\n")) {
-      if (!l.includes('"material_marks"')) continue;
-      try { const r = JSON.parse(l) as { id?: string; error?: string; brain?: { material_marks?: Record<string, unknown> | null } | null }; if (r.id && !r.error && r.brain?.material_marks) rowsFull.push({ id: r.id, marks: r.brain.material_marks }); } catch { /* 飛ばす */ }
+      if (!l.includes('"material_marks"') && !l.includes('"marks"')) continue;
+      // 2026-11-29 作業員L（#884）: 書き手の側の印（draft.marks）も合わせて読む
+      try { const r = JSON.parse(l) as { id?: string; error?: string; brain?: { material_marks?: Record<string, unknown> | null } | null; draft?: { marks?: Record<string, unknown> | null } | null }; const mk = rowMarksOf(r); if (r.id && !r.error && mk) rowsFull.push({ id: r.id, marks: mk }); } catch { /* 飛ばす */ }
     }
     if (!rowsFull.length) continue;
     const keysOf = (m: Record<string, unknown>) => Object.entries(m).filter(([, v]) => Number(v) > 0).map(([k]) => k);
