@@ -73,6 +73,7 @@ export const TOOL_NEXT: Record<string, { next: string; back: ToolStation | null 
   "tool:settled.on": { next: "（ゴール）既定 on に移す・台帳を on/done に", back: null },
   "tool:settled.retired": { next: "（ゴール）退役", back: null },
   "tool:settled.owner_wait": { next: "竹内さんの答えを待つ", back: null },
+  "tool:settled.blocked": { next: "台帳の止まっている訳を解く", back: null },
 };
 
 /** 部品1つの今の駅（純関数）: 下の駅から順に、満たしていない最初の駅で止まる */
@@ -86,7 +87,9 @@ export function toolPlaceOf(p: ToolPart, nowMs: number): ToolPlace {
   if (st === "dropped") return mk("tool:settled", "retired", "台帳で退役");
   if (st === "waiting_owner") return mk("tool:settled", "owner_wait", "台帳で竹内さん待ち");
   // 台帳で on・done の物は、読み方の拾いが外れていてもコードにある（数の読み AUTO_STAR_BULK_CHUNK など）
-  if (!p.inCode && st !== "on" && st !== "done") return mk("tool:built", "missing", "コードに読む所が無い");
+  // 台帳で作り終えた・作っている物は、読み方の拾いが外れていてもコードにある（数の読み・const v = (env.X ?? …) の形など）
+  if (!p.inCode && !["on", "done", "building", "testing", "blocked", "passed"].includes(st)) return mk("tool:built", "missing", "コードに読む所が無い");
+  if (st === "blocked") return mk("tool:settled", "blocked", "台帳で止まっている（訳は台帳の blocker）");
   const prodOn = p.prod === "all" || (p.prod === "off" && isOn(p.codeDefault)) || (p.prod === "off" && !p.inCode && (st === "on" || st === "done"));
   // 本番で動いている物は見張りの駅から（印・試験は後から足しても良いが、今は動いている）
   if (prodOn || p.prod === "pct" || p.prod === "yuma" || p.prod === "rolled_back") {
@@ -120,7 +123,7 @@ export function toolPlaceOf(p: ToolPart, nowMs: number): ToolPlace {
 /** 朝の1枚の1行（駅ごとの部品の数・止まっている上位3・ゴールの数） */
 export function toolMapMorningLine(places: ReadonlyArray<ToolPlace>): string {
   const c = new Map<string, number>(); for (const p of places) c.set(p.station, (c.get(p.station) ?? 0) + 1);
-  const goal = places.filter((p) => p.station === "tool:settled" && p.state !== "owner_wait").length;
+  const goal = places.filter((p) => p.station === "tool:settled" && (p.state === "on" || p.state === "retired")).length;
   const stuck = places.filter((p) => p.station !== "tool:settled" && p.days != null).sort((a, b) => (b.days ?? 0) - (a.days ?? 0)).slice(0, 3);
   return `- 道具の道筋の地図（部品 ${places.length}）: ${TOOL_STATIONS.map((s) => `${s.ja} ${c.get(s.key) ?? 0}`).join("・")}｜ゴール ${goal}｜止まっている上位 ${stuck.map((p) => `${p.sw}（${p.station.replace("tool:", "")}.${p.state}・${p.days}日）`).join("・") || "なし"}`;
 }
@@ -135,7 +138,16 @@ export function toolMapQualityRows(places: ReadonlyArray<ToolPlace>, day: string
   });
 }
 /** 台帳の段との食い違い（地図の駅から出した段と台帳の段が違う部品） */
+/** 台帳の段が地図の駅と食い違うか（done は on より先・blocked はそのまま・testing は試験の駅より前でも積んだ印として許す） */
+export function ledgerStageMismatch(p: ToolPlace, ledgerStage: string): boolean {
+  const m = ledgerStageOf(p);
+  if (ledgerStage === m) return false;
+  if (m === "on" && ledgerStage === "done") return false;
+  if (p.state === "blocked" && ledgerStage === "blocked") return false;
+  return true;
+}
 export function ledgerStageOf(p: ToolPlace): string {
+  if (p.state === "blocked") return "blocked";
   if (p.station === "tool:settled") return p.state === "retired" ? "dropped" : p.state === "owner_wait" ? "waiting_owner" : "on";
   if (p.station === "tool:prod" || p.station === "tool:watch") return p.state === "off" ? "passed" : "on";
   if (p.station === "tool:exam" && p.state === "queued") return "testing";

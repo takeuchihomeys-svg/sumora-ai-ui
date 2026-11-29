@@ -1,6 +1,6 @@
 // npx tsx scripts/lib/__tests__/tool-route-map.test.ts
 import assert from "node:assert/strict";
-import { toolPlaceOf, toolMapMorningLine, toolMapQualityRows, ledgerStageOf, TOOL_STATIONS, type ToolPart } from "../tool-route-map";
+import { toolPlaceOf, toolMapMorningLine, toolMapQualityRows, ledgerStageOf, ledgerStageMismatch, TOOL_STATIONS, type ToolPart } from "../tool-route-map";
 
 const now = Date.parse("2026-11-29T12:00:00Z");
 const P = (x: Partial<ToolPart>): ToolPart => ({ sw: "X", inCode: true, recordOnly: false, codeDefault: "off", mark: "m", linkOff: [], effN: 4, guardN: 1, noBaseN: 0, lastExam: null, staged: true, prod: "off", updatedAt: "2026-11-20T00:00:00Z", ledgerId: 1, owner: "作業員L", ...x });
@@ -39,4 +39,7 @@ assert.equal(ledgerStageOf(places[1]), "dropped");
 assert.equal(ledgerStageOf(places[0]), "built_off");
 assert.equal(at({ recordOnly: true, codeDefault: "staged" }), "tool:prod.off", "段階で読む記録だけは all にするまで本番 off");
 assert.equal(at({ inCode: false, ledgerStage: "on", codeDefault: null, recordOnly: true }), "tool:settled.on", "台帳で on の物は読み方の拾いが外れても missing にしない");
-console.log("tool-route-map ok 32");
+assert.equal(at({ ledgerStage: "blocked" }), "tool:settled.blocked");
+assert.equal(at({ inCode: false, ledgerStage: "building" }), "tool:marked.no_mark".replace("marked.no_mark", "exam.not_run"), "作っている台帳の物は missing にしない");
+assert.equal(ledgerStageMismatch(toolPlaceOf(P({ prod: "all", onAfter: "ok" }), now), "done"), false, "done は on より先");
+console.log("tool-route-map ok 35");

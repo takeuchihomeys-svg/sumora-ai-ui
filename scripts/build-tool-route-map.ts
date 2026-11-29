@@ -8,7 +8,7 @@ import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { toolPlaceOf, toolMapMorningLine, toolMapQualityRows, ledgerStageOf, type ToolPart } from "./lib/tool-route-map";
+import { toolPlaceOf, toolMapMorningLine, toolMapQualityRows, ledgerStageOf, ledgerStageMismatch, type ToolPart } from "./lib/tool-route-map";
 import { buildSwitchLinks } from "./build-switch-links";
 import { SWITCH_REACH } from "./lib/exam-switch-reach";
 
@@ -52,7 +52,7 @@ type FRow = { sw: string; effN: number; guardN: number; noBase: string[]; last: 
     };
   });
   const places = parts.map((p) => toolPlaceOf(p, nowMs));
-  const mismatch = places.filter((p) => p.ledgerId != null && parts.find((x) => x.sw === p.sw)?.ledgerStage && ledgerStageOf(p) !== parts.find((x) => x.sw === p.sw)!.ledgerStage).map((p) => ({ sw: p.sw, ledgerId: p.ledgerId, ledger: parts.find((x) => x.sw === p.sw)!.ledgerStage, map: ledgerStageOf(p), at: `${p.station}.${p.state}` }));
+  const mismatch = places.filter((p) => p.ledgerId != null && parts.find((x) => x.sw === p.sw)?.ledgerStage && ledgerStageMismatch(p, parts.find((x) => x.sw === p.sw)!.ledgerStage!)).map((p) => ({ sw: p.sw, ledgerId: p.ledgerId, ledger: parts.find((x) => x.sw === p.sw)!.ledgerStage, map: ledgerStageOf(p), at: `${p.station}.${p.state}` }));
   writeFileSync(arg("json") || join(root, "tool-route-map.json"), JSON.stringify({ at: new Date().toISOString(), places, mismatch }, null, 1));
   if (process.argv.includes("--morning")) { console.log(toolMapMorningLine(places)); return; }
   console.log(toolMapMorningLine(places));
