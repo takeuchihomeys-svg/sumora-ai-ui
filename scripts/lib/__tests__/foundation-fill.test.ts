@@ -58,3 +58,9 @@ if (fail) process.exit(1);
   if (!g.FOUNDATION_TERMS["route.now"].test("現状把握の決まり")) throw new Error("今どこの語");
   console.log("foundation-scene-grid の語 ok");
 }
+// 2026-11-29 竹内さん「全部推奨で」: 表の側で結んだ場面の決まり
+{
+  const g = require("../../foundation-scene-grid") as typeof import("../../foundation-scene-grid");
+  if (g.sceneRuleExtraN("n.flex", "ack") !== 2 || g.sceneRuleExtraN("n.flex", "considering") !== 1 || g.sceneRuleExtraN("route.now", "cost") !== 1 || g.sceneRuleExtraN("n.trust", "ack") !== 0) throw new Error("SCENE_RULE_EXTRA");
+  console.log("foundation-scene-grid の結んだ決まり ok");
+}

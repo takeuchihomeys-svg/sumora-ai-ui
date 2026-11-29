@@ -31,6 +31,15 @@ export const FOUNDATION_TERMS: Record<string, RegExp> = {
 };
 /** 2026-11-29 作業員L: 場面で分けない土台（連携の部品・届き方と記録の土台＝返信の場面ごとの決まりを持たない）。場面の決まりの空きの欄に数えない */
 export const SCENE_NOT_APPLICABLE = new Set(["l.dealflow", "l.intake_reach", "l.writer_reach", "n.lessons"]);
+/** 2026-11-29 竹内さん「全部推奨で」（確認の一覧【11】〜【14】）: 場面の札は後から付けず、表の側で場面の決まりに結ぶ行（KB の id の頭8字）。"*" は全部の場面。
+ *   e0e83baa・adc4d260 はその場面の決まり（竹内さんの確認済み・ac10c447）／他は「場面ごとに分けず全場面の決まりで回す」の決定そのもの */
+export const SCENE_RULE_EXTRA: Record<string, Record<string, string[]>> = {
+  "n.flex": { ack: ["e0e83baa", "ac10c447"], cost: ["adc4d260", "ac10c447"], property_send: ["adc4d260", "ac10c447"], "*": ["ac10c447"] },
+  "route.path": { "*": ["4cb8b2de"] }, "route.now": { "*": ["4cb8b2de"] }, "n.closing": { "*": ["4cb8b2de"] },
+  "n.chrono": { considering: ["7cb78727"] }, "n.asks": { considering: ["7cb78727"] },
+  "n.appeal": { conditions: ["291314a1"] },
+};
+export function sceneRuleExtraN(fid: string, scene: string): number { const e = SCENE_RULE_EXTRA[fid]; return e ? new Set([...(e[scene] ?? []), ...(e["*"] ?? [])]).size : 0; }
 /** 場面で分けて数える物差しの台本（それ以外は全体だけ） */
 export const SCENE_SPLIT = new Set(["scripts/audit-off-pattern.ts", "scripts/tsunagi-census.ts", "scripts/audit-guide.ts", "scripts/audit-ask-route-takeuchi.ts", "scripts/audit-promise-kept.ts", "scripts/audit-time-reply-scene.ts", "scripts/audit-appeal-by-scene.ts" /* 2026-11-28 作業員A #755 訴求を駅で分けて数える */, "scripts/audit-route-station-daily.ts" /* 2026-11-28 #758・#761 道筋・今どこを駅ごとに毎晩（route:station:*） */]); // 2026-11-22 作業員L（#501・#502）: 約束の期限内（#495 から場面ごと）・時の言葉への返し方（場面ごと） // audit-ask-route-takeuchi は 11/18 から場面ごと（作業員M）
 
@@ -63,7 +72,7 @@ export async function sceneGrid(sb: any): Promise<{ scenes: string[]; grid: Scen
     const ms = f.measures.filter((m) => existsSync(m) || inOriginMain(m));
     const measure = ms.some((m) => SCENE_SPLIT.has(m)) ? "場面ごと" : ms.length ? "全体だけ" : "無い";
     const cells: Record<string, number> = {};
-    for (const s of SCENES) cells[s] = term ? rulesFor(rows, term, KB_SCENES[s] as { tag: string; titleRe: RegExp | null }) : 0;
+    for (const s of SCENES) cells[s] = (term ? rulesFor(rows, term, KB_SCENES[s] as { tag: string; titleRe: RegExp | null }) : 0) + sceneRuleExtraN(f.id, s);
     const all = term ? allSceneRows.filter((r) => term.test(`${r.title} ${(r.insight ?? "").slice(0, 200)}`)).length : 0;
     grid.push({ id: f.id, name: f.name, owner: f.owner, measure, cells, all });
   }
