@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabase } from "@/app/lib/supabase-server";
+import { readRowsUpTo } from "@/app/lib/read-all-rows";
 
 export async function GET(req: Request) {
   const authHeader = (req.headers as Headers).get("authorization");
@@ -11,10 +12,11 @@ export async function GET(req: Request) {
   const fortyEightHoursAgo = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
 
   const [examplesRes, knowledgeRes, phraseRes, knowledgeCatRes, pendingStaleRes, accuracyRes, missingEmbRes] = await Promise.all([
-    supabase
+    // 2026-11-29 作業員L（統括役の決め・1,000行の上限）: limit(10000) でも1回 1,000行で切れ、手本 10,785行のうち 1,000行だけで割合を出していた。
+    //   read-all-rows（READ_ALL_ROWS・既定 on・=off で今までの1回の読み）で全部読む（上限 20,000行）
+    readRowsUpTo((a, b, paged) => { const q = supabase
       .from("ai_reply_examples")
-      .select("was_ai_used, is_starred, was_ai_modified, conversation_state, created_at", { count: "exact" })
-      .limit(10000),
+      .select("was_ai_used, is_starred, was_ai_modified, conversation_state, created_at"); return (paged ? q.order("id", { ascending: true }) : q).range(a, b); }, 20000),
     supabase
       .from("ai_reply_knowledge")
       .select("id, category, importance, conversation_state", { count: "exact" }),

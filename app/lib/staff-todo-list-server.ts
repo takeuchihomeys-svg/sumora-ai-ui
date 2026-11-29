@@ -239,7 +239,10 @@ export async function loadStaffTodoInput(sb: SupabaseClient, atMs: number = Date
       const pc = [...new Set(promiseRows.map((p) => p.conversation_id).filter((x): x is string => !!x))];
       propertySends = [];
       for (let i = 0; i < pc.length; i += 50) {
-        const { data } = await sb.from("sent_properties").select("conversation_id, sent_at, source, delivery").in("conversation_id", pc.slice(i, i + 50)).gte("sent_at", new Date(atMs - 60 * 86_400_000).toISOString()).lte("sent_at", new Date(atMs).toISOString()).limit(5000);
+        // 2026-11-29 作業員L（統括役の決め・1,000行の上限）: limit(5000) でも1回 1,000行で切れる＝50会話の60日の送付が 1,000 を超えると古い送付が抜けて【必ず】を閉じ損ねる。
+        //   read-all-rows（READ_ALL_ROWS・既定 on・=off で今までの1回の読み）で全部読む
+        const { readRowsUpTo } = await import("./read-all-rows");
+        const { data } = await readRowsUpTo((a, b, paged) => { const q = sb.from("sent_properties").select("conversation_id, sent_at, source, delivery").in("conversation_id", pc.slice(i, i + 50)).gte("sent_at", new Date(atMs - 60 * 86_400_000).toISOString()).lte("sent_at", new Date(atMs).toISOString()); return (paged ? q.order("id", { ascending: true }) : q).range(a, b); }, 5000);
         for (const r of (data ?? []) as Array<{ conversation_id: string; sent_at: string; source: string | null; delivery: string | null }>) {
           if (r.source === "line_group" || r.delivery === "group" || r.source === "aix:property_check_result") continue;
           propertySends.push({ conversation_id: r.conversation_id, at: r.sent_at });
