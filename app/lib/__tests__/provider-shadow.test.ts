@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { shadowStopWhy, shadowPicked, providerShadowOn, shadowActionOf } from "../provider-shadow";
 
 const ON = { PROVIDER_SHADOW: "on", PROVIDER_SHADOW_EVERY: "1" };
-const base = { routeName: "brain_full", conversationId: "c1", testMode: false, autoSend: false };
+const base = { routeName: "brain_full", conversationId: "c1", testMode: false, autoSend: false, on: true };
 const ok = { todayUsd: 0, monthOpenaiUsd: 22 };
 assert.equal(providerShadowOn({}), false, "既定 off");
-assert.equal(shadowStopWhy(base, ok, {}), "off");
+assert.equal(shadowStopWhy({ ...base, on: false }, ok, {}), "off", "段階で off");
 assert.equal(shadowStopWhy(base, ok, ON), null, "on・選んだ番・余地あり＝投げる");
 assert.equal(shadowStopWhy({ ...base, testMode: true }, ok, ON), "test_mode");
 assert.equal(shadowStopWhy({ ...base, routeName: "conductor_intake" }, ok, ON), "route");

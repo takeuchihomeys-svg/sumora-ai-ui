@@ -1215,16 +1215,16 @@ let installed = false;
  *   費用は llm_usage_logs に名札 <元の名札>:shadow で残る（1日の上限・今月の余地の関所はここから数える）
  */
 function fireShadow(body: AnthropicBody, routeName: string | null, conv: string | null, cfg: AltProviderConfig, headers: Headers, original: typeof fetch): void {
-  if ((process.env.PROVIDER_SHADOW ?? "").trim().toLowerCase() !== "on") return;
   const sp = shadowToOpenAI(body, routeName, conv, !!cfg.testMode, isAutoSendCall(headers), cfg, original).catch(() => { /* 記録だけ */ });
   import("@vercel/functions").then((m) => m.waitUntil(sp)).catch(() => { /* Vercel 以外 */ });
 }
 async function shadowToOpenAI(body: AnthropicBody, routeName: string | null, conversationId: string | null, testMode: boolean, autoSend: boolean, cfg: AltProviderConfig, original: typeof fetch): Promise<void> {
   const ps = await import("./provider-shadow");
-  if (!ps.providerShadowOn()) return;
-  if (!routeName || !ps.SHADOW_ROUTES.has(routeName) || !ps.shadowPicked(conversationId, Number(process.env.PROVIDER_SHADOW_EVERY ?? "") || 5)) return;
+  if (testMode || !routeName || !ps.SHADOW_ROUTES.has(routeName) || !ps.shadowPicked(conversationId, Number(process.env.PROVIDER_SHADOW_EVERY ?? "") || 5)) return;
+  const on = await ps.providerShadowOnNow(conversationId); // 段階で読む（rollout_overrides・1分の控え）
+  if (!on) return;
   const srv = await import("./provider-shadow-server");
-  const why = ps.shadowStopWhy({ routeName, conversationId, testMode, autoSend }, await srv.shadowBudgetNow());
+  const why = ps.shadowStopWhy({ routeName, conversationId, testMode, autoSend, on }, await srv.shadowBudgetNow());
   if (why) { console.log(JSON.stringify({ tag: "provider-shadow:skip", routeName, why })); return; }
   const oa = readProviderTarget(process.env, "openai");
   if (!oa) return;

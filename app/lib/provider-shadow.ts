@@ -1,7 +1,8 @@
 // app/lib/provider-shadow.ts — 本番の影の比べ: Claude に行くブレイン・書き手の呼び出しの一部を、裏で OpenAI にも投げて答えを記録だけ（送らない）
 // 2026-11-29 作業員L（台帳 #670・竹内さん 11/29「本番のブレインと書き手もちゃんと分析して切り替えれるように・質高いまま切り替えれるように」
 //   「これ今から優先してできないのか」・統括役の仕様）。替える前に測る（入口の統括の前例: 5番に1番を並べて本番の記録で比べ、一致 53% で替えなかった）。
-//   ・既定 off（PROVIDER_SHADOW=on の時だけ）。本番の答え・下書き・お客様への送信は1字も変えない（裏で投げて結果を表 provider_shadow_logs に残すだけ）
+//   ・既定 off。入り切りは段階で読む（rollout.stageOnNow("PROVIDER_SHADOW", 会話の id)＝本番の env を書けなくても rollout_overrides で yuma／pct／all に・
+//     2026-11-29 統括役: Vercel の env は権限が無く書けない）。会話の入れ物の外（書き手の generate-reply）でも同じ答え＝表を1分の控えで読む口。本番の答え・下書き・お客様への送信は1字も変えない（裏で投げて結果を表 provider_shadow_logs に残すだけ）
 //   ・選ぶ番: 会話の id の決まった計算で 1/N（PROVIDER_SHADOW_EVERY・既定 5）・名札はブレイン（brain_full／brain_fresh）と書き手（reply_generate）
 //   ・費用の関所: 1日の上限（PROVIDER_SHADOW_DAILY_USD・既定 3）・今月の OpenAI の余地（OPENAI_MONTH_CREDIT_USD − 今月の使用）が
 //     PROVIDER_SHADOW_MIN_LEFT_USD（既定 20）を切ったら止める。数えは5分の控え（毎回 DB を数えない）
@@ -9,6 +10,11 @@
 //   ・使い方の表（provider-profile）を通る（callOpenAICompatible の中）。学習の共有は無効のまま（API の既定）
 type Env = Record<string, string | undefined>;
 const lower = (v: string | undefined) => (v ?? "").trim().toLowerCase();
+/** 段階の答え（rollout.stageOnNow・env の PROVIDER_SHADOW も読む・既定 off） */
+export async function providerShadowOnNow(conversationId: string | null): Promise<boolean> {
+  try { return await (await import("./rollout")).stageOnNow("PROVIDER_SHADOW", conversationId); } catch { return false; }
+}
+/** env だけの答え（画面・試験の確かめ用） */
 export const providerShadowOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => lower(env.PROVIDER_SHADOW) === "on";
 export const SHADOW_ROUTES: ReadonlySet<string> = new Set(["brain_full", "brain_fresh", "reply_generate"]);
 /** 会話の id から 1/N を決まった計算で選ぶ（同じ会話はいつも同じ答え） */
@@ -19,8 +25,8 @@ export function shadowPicked(conversationId: string | null | undefined, every: n
 }
 export type ShadowBudget = { todayUsd: number; monthOpenaiUsd: number };
 /** 投げてよいか（純関数）。理由が返れば投げない */
-export function shadowStopWhy(o: { routeName: string | null; conversationId: string | null; testMode: boolean; autoSend: boolean }, budget: ShadowBudget | null, env: Env = typeof process !== "undefined" ? process.env : {}): string | null {
-  if (!providerShadowOn(env)) return "off";
+export function shadowStopWhy(o: { routeName: string | null; conversationId: string | null; testMode: boolean; autoSend: boolean; on: boolean }, budget: ShadowBudget | null, env: Env = typeof process !== "undefined" ? process.env : {}): string | null {
+  if (!o.on) return "off";
   if (o.testMode) return "test_mode";
   if (!o.routeName || !SHADOW_ROUTES.has(o.routeName)) return "route";
   if (!shadowPicked(o.conversationId, Number(env.PROVIDER_SHADOW_EVERY ?? "") || 5)) return "not_picked";
