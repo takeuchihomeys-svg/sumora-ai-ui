@@ -20,6 +20,7 @@
 //        --accept=返信,AIX:zenryoku_support --must-not=2段:pickup,AIX:物件 --ask="もう少し探して|reply|新着を随時確認し出次第お送りする" \
 //        [--ask=…] [--ng="…"] [--tags=謝罪] --why="竹内さんがそうした理由（会話から言える事だけ）"
 //   accept / must-not の符号は scripts/lib/brain-exam-score.ts の先頭（返信・2段:<種類>・なし・AIX:<action>[/<ピッカー>]・AIX:物件）。
+import { ledgerTableAllowed } from "./lib/exam-ledger-floor";
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { cutBeforeApplicationMaterial, applicationMaterialReason } from "../app/lib/test-pii-guard";
@@ -123,6 +124,8 @@ async function ledgerSnapshot(conv: string, pcId: string | null, at: string, mas
   const out: Record<string, LedgerRow[]> = {};
   for (const [t, c] of Object.entries(LEDGER_TABLES)) {
     if (t === "sent_image_properties" && !examLedgerSipOn()) continue; // 既定 off（今までの問題の写しを変えない）
+    // 2026-11-29 作業員L（統括役の決め）: 行動台帳 sent_facts は 9/14 より前の番に写さない（前の行は後から埋めた物・scripts/lib/exam-ledger-floor.ts・EXAM_SENT_FACTS_FLOOR=off で戻す）
+    if (!ledgerTableAllowed(t, at)) { console.log(`  台帳 ${t}: 9/14 より前の番なので写さない（後から埋めた行）`); continue; }
     // 2026-11-21 作業員H: 送った資料の読みは、後から足した行（source=aix_log:*）で他の行が上限から押し出されないよう多めに読んで選ぶ（scripts/lib/exam-ledger-sip.ts）
     const sipPick = t === "sent_image_properties";
     let q = sb.from(t).select("*").lte(c.time, at).order(c.time, { ascending: false }).limit(sipPick ? c.limit * 3 : c.limit);

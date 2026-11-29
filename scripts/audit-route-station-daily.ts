@@ -5,14 +5,16 @@
 //   計算は app/lib/route-station-daily.ts（駅ごとの here・progress・next・弱さ・細分化）。--write で quality_daily（route:station:<駅>:<物差し>・route:weak_station:<順位>）
 import { readFileSync, existsSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
-import { stationMetricsOf, weakStations, weakStationCells, stationQualityRows, stationKey, type StationRow } from "../app/lib/route-station-daily";
+import { stationMetricsOf, weakStations, weakStationCells, stationQualityRows, stationKey, stationWindowOf, stationWindowRow, type StationRow } from "../app/lib/route-station-daily";
 import { ROUTE_NODES, ROUTE_BRANCHES } from "../app/lib/apply-route-map";
 import { runMisreadMove } from "./audit-route-misread-move";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? "";
 const from = arg("from");
 if (!from || !existsSync(from)) { console.error("--from=<audit-route-progress-takeuchi の json> が要る"); process.exit(1); }
-const days = Number(arg("days") || 60);
+// 2026-11-29 作業員L: --since=YYYY-MM-DD（JST の0時から・--days より先）＝照らしの窓。窓は印の行 route:station:window に残す（朝の1枚の段差の注）
+const win = stationWindowOf(arg("since"), Number(arg("days") || 60), Date.now());
+const days = win.days;
 const ja = (st: string) => (st.startsWith("分:") ? `分:${(ROUTE_BRANCHES as Record<string, { name: string }>)[st.slice(2)]?.name ?? st.slice(2)}` : (ROUTE_NODES as Record<string, { name: string }>)[st]?.name ?? st);
 (async () => {
   const rows = JSON.parse(readFileSync(from, "utf8")) as StationRow[];
@@ -28,6 +30,7 @@ const ja = (st: string) => (st.startsWith("分:") ? `分:${(ROUTE_BRANCHES as Re
   if (process.argv.includes("--write")) {
     const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
     const q = stationQualityRows(ms, day, "scripts/audit-route-station-daily.ts（作業員A・#687）");
+    q.push(stationWindowRow(day, win, rows.length, "scripts/audit-route-station-daily.ts（作業員L・照らしの窓）"));
     const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
     if (error) throw error;
     console.log(`\nquality_daily に書いた: ${q.length}行（${day}）`);

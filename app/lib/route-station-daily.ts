@@ -62,3 +62,32 @@ export function stationQualityRows(ms: ReadonlyArray<StationMetric>, day: string
   weakStations(ms).forEach((m, i) => out.push({ day, metric: `route:weak_station:${i + 1}`, scope: "takeuchi", value: m.weak, n: m.n, source: `${source}・${m.station}` }));
   return out;
 }
+
+// 2026-11-29 作業員L（竹内さん「竹内さん本人の番は過去の LINE を見たら良い」・統括役の決め・#858 と同じ扱い）:
+//   照らしの窓（60日 → 9/1〜 のように日付で決める）が変わった晩は数え方の変わり目。route:station:window（value＝窓の日数・source に since）を残し、
+//   朝の1枚は前の晩と窓の印が違えば「段差（数え方の変わり目）」と書く（前の晩に印が無い＝60日の時代）
+export type StationWindow = { since: string | null; days: number };
+export function stationWindowOf(sinceArg: string, daysArg: number, nowMs: number): StationWindow {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(sinceArg)) return { since: sinceArg, days: Math.ceil((nowMs - Date.parse(`${sinceArg}T00:00:00+09:00`)) / 86_400_000) };
+  return { since: null, days: daysArg };
+}
+export function stationWindowLabel(w: { since: string | null; days: number | null } | null): string {
+  if (!w) return "60日";
+  return w.since ? `${Number(w.since.slice(5, 7))}/${Number(w.since.slice(8, 10))}〜` : `${w.days ?? "?"}日`;
+}
+export function stationWindowRow(day: string, w: StationWindow, n: number, source: string): { day: string; metric: string; scope: string; value: number | null; n: number; source: string } {
+  return { day, metric: "route:station:window", scope: "takeuchi", value: w.days, n, source: `${source}・${w.since ? `since=${w.since}` : `days=${w.days}`}` };
+}
+/** quality_daily の印の行から窓を読む（source の since=／days=） */
+export function stationWindowFromRow(r: { value: number | null; source: string | null } | null | undefined): StationWindow | null {
+  if (!r) return null;
+  const s = /since=(\d{4}-\d{2}-\d{2})/.exec(r.source ?? "")?.[1] ?? null;
+  return { since: s, days: Number(r.value ?? 0) };
+}
+/** 朝の1枚の段差の注（同じ窓なら空） */
+export function stationWindowStepNote(now: StationWindow | null, prev: StationWindow | null): string {
+  if (!now) return "";
+  const a = stationWindowLabel(prev), b = stationWindowLabel(now);
+  if (prev ? (prev.since ?? `d${prev.days}`) === (now.since ?? `d${now.days}`) : !now.since && now.days === 60) return "";
+  return `｜数え方の変わり目（照らしの窓 ${a}→${b}・前の晩との差は段差）`;
+}

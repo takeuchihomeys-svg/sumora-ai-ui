@@ -35,6 +35,7 @@ import { superviseProLine, type QdRow } from "./lib/supervise-pro-line";
 import { flexMetricsOf, trustMetricsOf, routeSgMatchRowsOf, tsunagiRowsOf, type OffPatternJson, type PromiseKeptRow, type RouteProgressRow, type TsunagiCensusJson } from "./lib/flex-daily";
 import { stationStatsOf, stationMetricRowsOf, weakStationsOf, type RouteStationRow } from "../app/lib/route-station-trust";
 import { misreadMetricRowsOf, type MisreadRow } from "../app/lib/route-station-misread";
+import { stationWindowFromRow, stationWindowStepNote } from "../app/lib/route-station-daily";
 import { comboDaily } from "./lib/combo-daily";
 import { foundationFill } from "./foundation-fill";
 import { fillNotShrinking } from "./lib/foundation-fill";
@@ -612,8 +613,15 @@ async function main() {
         const { data: prevRows } = await sb.from("quality_daily").select("metric, value, n").like("metric", "route:station:%:progress").eq("scope", "takeuchi").eq("day", jstDay(now - 7 * 864e5)).limit(200);
         const prev = ((prevRows ?? []) as Array<{ metric: string; value: number | null; n: number | null }>).map((r) => ({ station: r.metric.replace(/^route:station:/, "").replace(/:progress$/, ""), n: r.n ?? 0, progressRate: r.value }));
         const weak = weakStationsOf(ss, prev);
+        // 2026-11-29 作業員L（#858 と同じ扱い）: 晩の照らしの窓が比べる日と違えば段差の注（route:station:window・60日→9/1〜）
+        let winNote = "";
+        try {
+          const { data: wr } = await sb.from("quality_daily").select("day, value, source").eq("metric", "route:station:window").eq("scope", "takeuchi").lte("day", jstDay(now)).order("day", { ascending: false }).limit(1);
+          const { data: wp } = await sb.from("quality_daily").select("day, value, source").eq("metric", "route:station:window").eq("scope", "takeuchi").lte("day", jstDay(now - 7 * 864e5)).order("day", { ascending: false }).limit(1);
+          winNote = stationWindowStepNote(stationWindowFromRow((wr ?? [])[0] as never), stationWindowFromRow((wp ?? [])[0] as never));
+        } catch { /* 印が無い */ }
         // 2026-11-23 統括役の決め: 弱い駅を台帳に足すのは N2 の「地図の穴」の自動の台帳に一本化（同じ駅が2回上がるため）。ここは数と一覧だけ（線は N2 が穴の理由に取り込む）
-        stationLine = `  - 駅ごとの進み（竹内さん本人の一手の後に申込へ近づいた番）: ${ss.filter((s) => s.n >= 10).map((s) => `${s.station} ${s.progressRate}%（${s.n}）`).join("・") || "n10 以上の駅なし"}｜弱い駅 ${weak.map((w) => w.station).join("・") || "なし"}（台帳へは N2 の地図の穴から・作業員A・#650）`;
+        stationLine = `  - 駅ごとの進み（竹内さん本人の一手の後に申込へ近づいた番）: ${ss.filter((s) => s.n >= 10).map((s) => `${s.station} ${s.progressRate}%（${s.n}）`).join("・") || "n10 以上の駅なし"}｜弱い駅 ${weak.map((w) => w.station).join("・") || "なし"}（台帳へは N2 の地図の穴から・作業員A・#650）${winNote}`;
       } catch (e) { stationLine = `  - 駅ごとの進み: 失敗（${String(e).slice(0, 60)}・作業員A）`; }
       const all = rr[0];
       const low = rr.slice(1).filter((r) => r.n >= 5 && r.value != null && r.value < 50).map((r) => `${r.metric.replace("route:sg_match:", "")} ${r.value}%（${r.n}）`);
