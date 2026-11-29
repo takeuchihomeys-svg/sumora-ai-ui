@@ -11,7 +11,7 @@ export const LINKAGE_SWITCH_DEFAULTS: Readonly<Record<string, string>> = {
   BRAIN_COMPOSE_BLUEPRINT: "off",
   BRAIN_ESTIMATE_RECORDS: "on",
   BRAIN_JUDGE_BASIS: "off",
-  BRAIN_MATERIAL_CLASH: "off",
+  BRAIN_MATERIAL_CLASH: "shadow",
   BRAIN_NOW_LATER_FIRST: "on",
   BRAIN_OUR_SEND_UPTAKE: "on",
   BRAIN_SEVEN_FIELDS: "off",

@@ -77,7 +77,7 @@ export function parseCostNote(note: string, index: number): EstimateRecordItem |
  *   本文の「名前: N円」の行（初期費用・合計・割引・家賃・月額は内訳ではないので外す）。書くのは ESTIMATE_RECORD_COST_ITEMS=on の時だけ（列を DB に当てた後に on）
  */
 export type CostItem = { label: string; yen: number };
-export const estimateRecordCostItemsOn = (env: Record<string, string | undefined> = process.env) => (env.ESTIMATE_RECORD_COST_ITEMS ?? "").trim().toLowerCase() === "on";
+export const estimateRecordCostItemsOn = (env: Record<string, string | undefined> = process.env) => (env.ESTIMATE_RECORD_COST_ITEMS ?? "").trim().toLowerCase() !== "off"; // 2026-11-29 作業員L（統括役の決め・竹内さんの決まり「記録だけは試験しない」）: 記録だけ＝既定 on（=off で止まる）・列 cost_items／items_source は本番にある（migrate-schema 2300〜2301 行）
 const NOT_ITEM_RE = /初期費用|合計|総額|割引|差額|節約|家賃|賃料|月額|管理費|共益費/;
 export function costItemsFromNote(note: string | null | undefined): CostItem[] {
   const out: CostItem[] = [];
