@@ -58,6 +58,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONTRACT_TERMS_SCREENING_GUARANTOR", defaultStage: { kind: "off" } }, // #882 ② 物件を指して審査の通りやすさを聞く問いで、資料の保証会社の行を読む
   { name: "CONTRACT_TERMS_ALL_SENT", defaultStage: { kind: "off" } }, // #882 ⑤ 送った物件の全体を指す問いで送った物件を全部見る（竹内さんの決定 311b379e ⑦）
   { name: "VIEWING_SYNC", defaultStage: { kind: "off" } }, // #883 会話で決まった内覧の日時を viewings にそろえる（今は挨拶のボタンの重なりを直すだけ・会話から書く道は shadow の数を見てから）
+  { name: "PRORATED_RENT_LINE", defaultStage: { kind: "off" } }, // #882 ③ 日割を聞いた番に（家賃＋管理費）÷その月の日数の1日あたりを1行（竹内さんの決定 955299ea）
   { name: "APPLICATION_LINE_DOCS_ONLY", defaultStage: { kind: "off" } }, // #882 申込の線＝お客様の申込の書類（記入済みフォーム・本人確認／収入の書類）が届いた時（押下だけは申込前・竹内さんの決定 11/29）
   { name: "COMPANY_FACT_RESIDENTIAL_ONLY", defaultStage: { kind: "off" } }, // #881 会社の事実: 住居用のみの取り扱い（店舗・事務所だけの物件は仲介しない・SOHO は探す・竹内さんの決定 11/29）
 ];
