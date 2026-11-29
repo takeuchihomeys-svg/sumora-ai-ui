@@ -20,24 +20,38 @@ export const DEEP_TOPICS: ReadonlyArray<{ key: string; ja: string; re: RegExp }>
   { key: "contract", ja: "契約", re: /契約|更新料|解約|違約金/ },
   { key: "move_in", ja: "入居日", re: /入居(?:日|可能日|時期)|いつから住め|鍵(?:の)?(?:受け渡し|渡し)/ },
   { key: "viewing", ja: "内覧", re: /内覧|内見|見学/ },
-  { key: "apply", ja: "申込", re: /申込|申し込み|申し込む/ },
+  // 2026-11-30 照らし（a59bedf9）: 「申し込み中の所は」は物件の状態で、申込の問いではない
+  { key: "apply", ja: "申込", re: /(?:申込|申し込み|申し込む)(?!中|が入|済)/ },
 ];
+/** 2026-11-30 照らし（7d5c6008）: お客様の催促（返事を待たせた合図）。信頼の数の取りこぼしだった */
+export const CHASE_RE = /(?:ご)?(?:返答|返信|連絡|お返事)(?:は)?まだ|まだ(?:でしょうか|ですか)|どうなりました(?:か|でしょうか)|(?:その後|あれから)(?:いかが|どう)/;
+/** 同じ種類の約束・手をまとめる窓（1回の宣言・1回の送りが2行に割れていた 72dd34a6・bfde8950） */
+export const SAME_ACT_MS = 30 * 60_000;
 const isQuestion = (t: string) => /[?？]|ですか|ますか|でしょうか|教えて/.test(t);
 
 export type TrustMeter = {
   promises: { kept: number; late: number; overdue: number; open: number };
+  /** 新着を見張る約束（出次第お送り）＝期日の無い約束。果たした数・待っている数だけ */
+  watch: { kept: number; open: number };
+  /** お客様の催促の通の数 */
+  chases: number;
   /** こちらの通の後、お客様が返すまでの分（直近10回の中央値） */
   replyMedianMin: number | null; replyN: number;
   /** 深い質問の話題（出た順） */
   deepTopics: string[];
 };
 export function trustMeterOf(i: { entries: readonly LedgerEntry[]; msgs: readonly MeterMsg[]; nowMs: number }): TrustMeter {
-  const promises = { kept: 0, late: 0, overdue: 0, open: 0 };
+  const promises = { kept: 0, late: 0, overdue: 0, open: 0 }, watch = { kept: 0, open: 0 };
+  const lastOfKind = new Map<string, number>();
   for (const e of i.entries) {
     if (e.status !== "promised" || !PROMISE_KINDS.has(e.kind)) continue;
     const t = ms(e.at);
     if (!Number.isFinite(t)) continue;
+    const prev = lastOfKind.get(e.kind); lastOfKind.set(e.kind, t);
+    if (prev != null && t - prev <= SAME_ACT_MS) continue; // 同じ約束の言い直し
     const done = e.fulfilledBy != null ? i.entries[e.fulfilledBy] : null;
+    // 2026-11-30 照らし（bfde8950）: 新着を見張る約束は期日が無い＝遅れ・期日過ぎに数えない
+    if (e.kind === "pickup_declared" && (e.detail.watch || e.detail.pickupKind === "new_arrival")) { if (done) watch.kept++; else watch.open++; continue; }
     if (done) { const d = ms(done.at); if (Number.isFinite(d) && d - t > PROMISE_DUE_MS) promises.late++; else promises.kept++; continue; }
     if (i.nowMs - t > PROMISE_DUE_MS) promises.overdue++; else promises.open++;
   }
@@ -57,7 +71,8 @@ export function trustMeterOf(i: { entries: readonly LedgerEntry[]; msgs: readonl
     if (!isQuestion(t)) continue;
     for (const d of DEEP_TOPICS) if (d.re.test(t) && !deepTopics.includes(d.ja)) deepTopics.push(d.ja);
   }
-  return { promises, replyMedianMin: median(recent), replyN: recent.length, deepTopics };
+  const chases = msgs.filter((m) => m.sender === "customer" && CHASE_RE.test(m.text ?? "")).length;
+  return { promises, watch, chases, replyMedianMin: median(recent), replyN: recent.length, deepTopics };
 }
 
 /** 打った手（行動台帳の done）。並びは出す順 */
@@ -79,7 +94,9 @@ export function actionEffectOf(i: { entries: readonly LedgerEntry[]; msgs: reado
   const cust = i.msgs.filter((m) => m.sender === "customer" && Number.isFinite(ms(m.createdAt))).map((m) => ms(m.createdAt)).sort((a, b) => a - b);
   const out: ActionEffectRow[] = [];
   for (const a of ACTION_KINDS) {
-    const es = i.entries.filter((e) => e.kind === a.kind && e.status === "done" && Number.isFinite(ms(e.at)));
+    // 2026-11-30 照らし（bfde8950・72dd34a6）: 間にお客様の通が無い同じ種類の手は1回の送り（反応は後の方）
+    const all = i.entries.filter((e) => e.kind === a.kind && e.status === "done" && Number.isFinite(ms(e.at))).sort((x, y) => ms(x.at) - ms(y.at));
+    const es = all.filter((e, k) => { const nx = all[k + 1]; return !nx || cust.some((c) => c > ms(e.at) && c <= ms(nx.at)); });
     if (!es.length) continue;
     const row: ActionEffectRow = { kind: a.kind, ja: a.ja, n: es.length, moved: 0, stopped: 0, silent: 0, other: 0, replyMedianMin: null };
     const gaps: number[] = [];
@@ -100,8 +117,10 @@ export function relationMeterLine(t: TrustMeter, fx: readonly ActionEffectRow[])
   const p = t.promises;
   const parts: string[] = [];
   if (p.kept + p.late + p.overdue + p.open) parts.push(`約束: 守った${p.kept}・遅れ${p.late}・期日過ぎ${p.overdue}・まだ${p.open}`);
+  if (t.watch.kept + t.watch.open) parts.push(`新着の見張りの約束: 送った${t.watch.kept}・待っている${t.watch.open}`);
+  if (t.chases) parts.push(`お客様の催促: ${t.chases}回`);
   if (t.replyN) parts.push(`返事の速さ: 中央${minJa(t.replyMedianMin)}（直近${t.replyN}回）`);
   if (t.deepTopics.length) parts.push(`聞いてきた話題: ${t.deepTopics.join("・")}`);
-  if (fx.length) parts.push(`手の後の反応: ${fx.map((r) => `${r.ja}${r.n}回（進んだ${r.moved}・止まった${r.stopped}・返事なし${r.silent}）`).join("／")}`);
+  if (fx.length) parts.push(`手の後の反応: ${fx.map((r) => `${r.ja}${r.n}回（進んだ${r.moved}・止まった${r.stopped}・返事なし${r.silent}${r.other ? `・その他${r.other}` : ""}）`).join("／")}`);
   return parts.length ? `【関係の数（事実だけ）】${parts.join("｜")}` : "";
 }
