@@ -8,7 +8,7 @@
 // 切替 LEDGER_PROMISE_DUE_TEXT: 既定 on（2026-11-23 統括役の決め・14日 139行で期日が変わるのは期日の前の2件だけ・新しく期日超え0）＝約束の行に dueText を足す（sentence は変えない）／off＝書かない。
 //   dueText を読むのは行動台帳の数（scripts/lib/promise-ledger-metrics）だけ（ブレイン・書き手・カレンダー・AIX の材料は sentence 等の名前の決まった欄だけを読む・grep で確かめた）
 // テスト: app/lib/__tests__/promise-due-text.test.ts
-import { promiseDeadlineMs } from "./promise-drop-watch";
+import { promiseDeadlineMs } from "./promise-deadline"; // 2026-11-29 作業員L: 画面の側に switch-stage を引き込まない
 
 type Env = Record<string, string | undefined>;
 export function ledgerPromiseDueTextEnabled(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {

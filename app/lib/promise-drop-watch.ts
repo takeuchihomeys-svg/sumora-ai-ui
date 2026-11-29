@@ -10,7 +10,8 @@
 //   on＝売上番長グループに送る（竹内さんの OK の後）／off＝何もしない。
 // テスト: app/lib/__tests__/promise-drop-watch.test.ts
 import { aixButtonText } from "./aix-action-text";
-import { promiseDueDay } from "./promise-due";
+import { PROMISE_DROP_MIN_H, promiseDeadlineMs } from "./promise-deadline";
+import { stagedOn, STAGE_OFF } from "./switch-stage"; // 2026-11-29 作業員L: 段階で読む（竹内さんの決め 11/27・stage-coverage）
 
 type Env = Record<string, string | undefined>;
 export type PromiseDropMode = "off" | "shadow" | "on";
@@ -19,7 +20,6 @@ export function promiseDropWatchMode(env: Env = typeof process !== "undefined" ?
   return v === "on" ? "on" : v === "off" ? "off" : "shadow";
 }
 
-export const PROMISE_DROP_MIN_H = 72;
 export const PROMISE_DROP_MAX_DAYS = 30;
 export const PROMISE_DROP_KEY = "promise_drop_watch_last_at";
 export const PROMISE_DROP_TEXT_KEY = "promise_drop_watch_text";
@@ -107,7 +107,8 @@ const FULFIL_AIX = /property|recommend|check_result|estimate|pickup/;
 // 2026-11-28 作業員L（台帳 #856・統括役の決め「募集状況や初期費用の確認は人だけが知る事・果たすのは確認の結果を送った通・物件の送付だけで閉じるのは甘い」）:
 //   PROMISE_CHECK_NO_SENT_CLOSE=on（既定 off）の時、確認の約束（check）は物件の送付（sent_properties）と物件・おすすめの AIX では閉じない。
 //   閉じるのは確認の結果の AIX（*check_result）・見積の AIX（初期費用の確認の答え）・こちらの手打ちの確認の結果の文（CHECK_ANSWERED_RE）だけ
-export const promiseCheckNoSentCloseOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.PROMISE_CHECK_NO_SENT_CLOSE ?? "").trim().toLowerCase() === "on";
+// 2026-11-29 作業員L: 今の読み（=== "on"＝既定 off）と同じ答えを段階で読む
+export const promiseCheckNoSentCloseOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROMISE_CHECK_NO_SENT_CLOSE", env, STAGE_OFF);
 const CHECK_FULFIL_AIX = /check_result|estimate/;
 /** お客様が探すのを止めた・他で決めた（見張らない） */
 // 2026-11-21 本番の試しで直した: お客様の「部屋決まった」・こちらの締め（「無事お部屋決まりよかったです」「またお引越しの機会」）も止めた印
@@ -147,23 +148,8 @@ export function promiseSentenceOf(text: string): string {
   const cs = promiseClausesOf(text).split(/(?<=[。！!？?\n])/).filter((c) => promiseKindNameOf(c));
   return cs.length ? cs.join("") : String(text ?? "");
 }
-/** 期限: 約束の文の期限の言葉（promise-due.promiseDueDay・「明日」「本日中」「週明け」「〇日までに」）ならその日の終わり（JST 24時）、無ければ 72時間 */
-/**
- * 2026-11-25 作業員L（台帳 #664 の②・統括役の頼み「72時間が竹内さんの感覚に合っているか」）: 期限の言葉が無い約束の期限を種類ごとに（PROMISE_DUE_BY_KIND・既定 off）。
- *   竹内さん本人の約束が実際に果たされた時間（B1 60日・scripts/audit-promise-hours.ts）: 確認 30件 中央 1.0時間・8割 15.8時間・72時間超え0／
- *   ピックアップ 65件 中央 11.3時間・8割 42.2時間・72時間超え8／見積 2件（数が小さい）。確認の 72時間は竹内さんの感覚より長すぎる＝期日超えに気づくのが2日遅い。
- *   案: 確認 24時間・ピックアップ 48時間（8割の時間に少し余裕）・見積と他は 72時間のまま。by は今まで通り default72h（読む側を変えない）
- */
-export const promiseDueByKindOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.PROMISE_DUE_BY_KIND ?? "").trim().toLowerCase() === "on";
-export const PROMISE_DUE_HOURS_BY_KIND: Readonly<Partial<Record<PromiseKindName, number>>> = { check: 24, pickup: 48 };
-export function promiseDeadlineMs(text: string, atMs: number, kind?: PromiseKindName | null, env?: Env): { ms: number; by: "words" | "default72h" } {
-  const t = String(text ?? "").normalize("NFKC");
-  // 「出来次第」「確認出来次第」は期限の言葉にしない（作業員N と決めた）。挨拶の「本日はお時間…」も期限にしない
-  const scrubbed = t.replace(/(?:確認)?(?:出来|でき)次第/g, "").replace(/本日は(?:お時間|ご内覧|お電話|ありがとう)[^。！\n]*/g, "");
-  const d = promiseDueDay(scrubbed, atMs);
-  const h = kind && promiseDueByKindOn(env) ? PROMISE_DUE_HOURS_BY_KIND[kind] ?? PROMISE_DROP_MIN_H : PROMISE_DROP_MIN_H;
-  return d != null ? { ms: d + 86_400_000 - 9 * 3_600_000, by: "words" } : { ms: atMs + h * 3_600_000, by: "default72h" };
-}
+// 2026-11-29 作業員L: 期限の計算は app/lib/promise-deadline.ts へ移した（画面の側〔promise-due-text〕が段階で読む switch-stage〔node:async_hooks〕を引き込まないように）。名前はここからも今までどおり出す
+export { PROMISE_DROP_MIN_H, promiseDueByKindOn, PROMISE_DUE_HOURS_BY_KIND, promiseDeadlineMs } from "./promise-deadline";
 /**
  * 2026-11-23 作業員L（台帳 #660）: 「新着で募集で次第お送り」「新着が出次第」は期日の無い約束（外の出来事待ち）。行動台帳の --wide-close（promise-ledger-metrics）と同じ決め方で、
  *   見張り（promiseDropOf・overduePromisesOf＝統括の材料）と B1 も期日超えに数えない。「ピックアップ出来次第」「確認出来次第」は期日の言葉が無いだけで、期日は72時間のまま
@@ -244,7 +230,8 @@ export function promiseFulfilledBy(promise: { at: string; kind: PromiseKindName;
 //     こちらかお客様の電話の後の言葉（「お電話させて頂きました」「先ほどはお電話」「お電話が繋がらず」「不在着信」等）
 //   内覧の調整 … やり取りは LINE の中で済むので、印が無ければ果たしていない（期日で期日超え）。印: 内覧の AIX（greeting_viewing・viewing_invite・meeting_place）・
 //     こちらの手打ちの文に 内覧／ご案内／お待ち合わせ／現地 と 日付か時刻（それ自体が内覧の調整の約束の文は除く）。60日で 1/3（19時間後の日時の案内）
-export const promiseCallViewFulfilOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.PROMISE_CALL_VIEW_FULFIL ?? "").trim().toLowerCase() === "on";
+// 2026-11-29 作業員L: 今の読み（=== "on"＝既定 off）と同じ答えを段階で読む
+export const promiseCallViewFulfilOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROMISE_CALL_VIEW_FULFIL", env, STAGE_OFF);
 export const CALL_DONE_RE = /お電話(?:させて(?:頂|いただ)きました|致しました|いたしました|しました)|お電話(?:が)?(?:繋がら|つながら)|お電話ありがとうございました|先ほどは(?:お電話|ご連絡)|お電話にて(?:失礼|ご説明|お伝え)|不在着信/;
 const VIEW_WORD_RE = /内覧|ご案内|お待ち合わせ|現地/;
 const VIEW_TIME_RE = /[0-9０-９]{1,2}月[0-9０-９]{1,2}日|[0-9０-９]{1,2}[/／][0-9０-９]{1,2}|[0-9０-９]{1,2}時|[0-9０-９]{1,2}[:：][0-9]{2}/;
