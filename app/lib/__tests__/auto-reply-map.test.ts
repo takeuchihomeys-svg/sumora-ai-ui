@@ -83,7 +83,7 @@ assert.deepEqual(causeWithHandLabel("misread", "aix"), { cause: "misread", mater
 assert.deepEqual(causeWithHandLabel("staff_only", null), { cause: "staff_only", materialKind: null });
 { const j = JSON.parse(readFileSync(join(__dirname, "..", "..", "..", "scripts", "lib", "automap-hand-labels.json"), "utf8")) as { labels: Record<string, string> };
   const vs = Object.values(j.labels);
-  assert.equal(vs.length, 28); assert.equal(vs.filter((v) => v === "aix").length, 8); assert.equal(vs.filter((v) => v.startsWith("material")).length, 10); assert.equal(vs.filter((v) => v === "misread").length, 10);
+  assert.equal(vs.length, 28); assert.equal(vs.filter((v) => v === "aix").length, 9); assert.equal(vs.filter((v) => v.startsWith("material")).length, 9); // 11/29 夕 #882: 83391dda を aix に assert.equal(vs.filter((v) => v === "misread").length, 10);
   for (const k of Object.keys(j.labels)) assert.ok(/^[0-9a-f]{8}\|\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(k), k); }
 { const m = new Map<string, CauseCount>(); addCause(m, "viewing", "material", "内覧の予定の記録"); addCause(m, "viewing", "material", "内覧の予定の記録"); addCause(m, "viewing", "aix");
   const ci = inputsFromDeleg([{ metric: "deleg:as_is:viewing", value: 20, n: 10, detail: { asIs: 2 } }], undefined, m)[0];
