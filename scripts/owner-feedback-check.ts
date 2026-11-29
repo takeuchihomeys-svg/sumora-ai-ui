@@ -16,6 +16,7 @@ import { runTsx } from "./lib/self-improve-growth";
 import { LINKAGE_MAP } from "../app/lib/linkage-map";
 import { POINTER_KIND_JA, POINTER_KINDS, type PointerKind } from "../app/lib/owner-pointers";
 import { checkUnread } from "./check-unread";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -72,7 +73,8 @@ async function checkSubdivide(): Promise<CheckOut> {
   const byStage: Record<string, string[]> = {};
   for (const r of rows) (byStage[r.stage] = byStage[r.stage] ?? []).push(r.id);
   const gaps: Gap[] = Object.entries(byStage).map(([st, ids]) => ({ kind: "not_subdivided" as const, title: `連携の地図の段 ${st}: 値の来る所が決まっていない行 ${ids.length}`, detail: ids.join(","), rows: ids.length }));
-  const { data: kb } = await sb().from("system_design_thinking").select("id,title,tags,priority").eq("is_current", true).lte("priority", 1).limit(3000);
+  // 2026-11-29 作業員L: 現行の P0/P1 は 1,230行（11/29）＝.limit(3000) は 1,000行で切れていた。全部を頁で読む
+  const { data: kb } = await fetchAllRowsResult<{ id: string; title: string; tags: string[] | null; priority: number | null }>((f, t) => sb().from("system_design_thinking").select("id,title,tags,priority").eq("is_current", true).lte("priority", 1).order("id").range(f, t), { label: "owner-feedback-check の設計知見" });
   const noScene = ((kb ?? []) as Array<{ id: string; title: string; tags: string[] | null; priority: number | null }>).filter((r) => !(r.tags ?? []).some((t) => t.startsWith("場面:")) && !(r.tags ?? []).includes("Chrome拡張")
     // 返信・AIX の決まりだけ（場面で分かれるべき物）。考え方・回し方の原則は場面に分けない
     && ((r.tags ?? []).some((t) => /^(?:AIX|line-reply|generate-reply|返信|内覧|見積書|申込|TPO)$/.test(t)) || /返信|AIX|内覧|見積|申込/.test(r.title)));

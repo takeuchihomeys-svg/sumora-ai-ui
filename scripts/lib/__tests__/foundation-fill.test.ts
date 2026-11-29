@@ -50,3 +50,11 @@ t("代わりの数が入っていれば本番の数字あり", altGaps.length ==
 t("代わりも無ければ欠け", foundationGapsOf([altRow], { scriptExists: () => true, metricSeen: () => false, switchKnown: () => true })[0]?.missing.includes("metric"));
 console.log(`foundation-fill: ${pass} 通過・${fail} 失敗`);
 if (fail) process.exit(1);
+// 2026-11-29 作業員L（#498）: 後から足した土台にも語（— の行を0と数えない）・場面で分けない土台は空きの欄に数えない
+{
+  const g = require("../../foundation-scene-grid") as typeof import("../../foundation-scene-grid");
+  for (const id of ["route.path", "route.now", "n.closing"]) if (!g.FOUNDATION_TERMS[id]) throw new Error(`語が無い ${id}`);
+  for (const id of ["l.dealflow", "l.intake_reach", "l.writer_reach", "n.lessons"]) if (!g.SCENE_NOT_APPLICABLE.has(id)) throw new Error(`場面で分けない ${id}`);
+  if (!g.FOUNDATION_TERMS["route.now"].test("現状把握の決まり")) throw new Error("今どこの語");
+  console.log("foundation-scene-grid の語 ok");
+}
