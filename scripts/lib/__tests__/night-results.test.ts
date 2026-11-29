@@ -1,7 +1,7 @@
 // scripts/lib/night-results.ts（前の晩の結果の組ごとの読み・自動で on の条件）
 // 実行: npx tsx scripts/lib/__tests__/night-results.test.ts
 import assert from "node:assert/strict";
-import { kindOfVerdict, readGroup, autoOnCandidates, splitPlanLines } from "../night-results";
+import { kindOfVerdict, readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds } from "../night-results";
 
 assert.equal(kindOfVerdict("確かな悪化0（比べた 5/5問）"), "悪化0");
 assert.equal(kindOfVerdict("確かな悪化 1（q065 合格 前 4/4 → 今 1/4）"), "悪化");
@@ -43,3 +43,17 @@ assert.equal(rnF.kind, "悪化0", "悪化が全部揺れる問題なら悪化0")
 assert.deepEqual(rnF.worse, []); assert.deepEqual(rnF.worseFlaky, ["q065"]); assert.deepEqual(rnF.effect, ["q108"]);
 assert.ok(!rnF.guardsFail.includes("q065"), "揺れる問題は守りの不合格にも数えない");
 console.log("night-results: PASS");
+
+// 11/29 L の試験の土台の印（exam-foundation.json の flags）: 新しい表だけ使う
+{
+  const now = Date.parse("2026-11-30T08:00:00+09:00");
+  const fj = { at: "2026-11-30T03:10:00+09:00", flags: [{ id: "q065", kind: "いつも割れる", n: 8, why: "x" }, { id: "q999", kind: "いつも落ちる", n: 6, why: "y" }, { id: "q1", kind: "別" }, { kind: "いつも落ちる" }] };
+  const r = foundationFlakyIds(fj, now);
+  assert.equal(r.fresh, true); assert.deepEqual([...r.ids].sort(), ["q065", "q999"]);
+  const old = foundationFlakyIds({ ...fj, at: "2026-11-29T03:10:00+09:00" }, now);
+  assert.equal(old.fresh, false); assert.equal(old.ids.size, 0, "昨日の表は使わない");
+  assert.equal(foundationFlakyIds(null, now).ids.size, 0);
+  assert.equal(foundationFlakyIds({ at: "壊れた", flags: fj.flags }, now).ids.size, 0);
+  assert.equal(foundationFlakyIds({ at: fj.at }, now).ids.size, 0, "flags が無い");
+  console.log("night-results foundation flags: PASS");
+}

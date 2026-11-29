@@ -91,3 +91,17 @@ export function splitPlanLines(g: NightGroup, only: readonly string[]): string[]
   if (g.kind !== "悪化" || g.onSwitches.length < 2) return [];
   return g.onSwitches.map((sw) => `- ${g.label}-${sw.toLowerCase().replace(/_/g, "-").slice(0, 24)}: --switch=${sw} --env=${sw}=on,EXAM_STOP_EARLY=off --stage=brain --repeat=2 --only=${only.join(",")}（悪化した問題 ${g.worse.join(",") || "—"} を守りに・${g.label} の原因を1つずつ分ける）`);
 }
+
+/** 2026-11-29 作業員A（統括役の決め 2・L の試験の土台）: <exam-cache>/exam-foundation.json の flags（いつも落ちる＝6回以上で合格0・いつも割れる）を揺れる問題の元に足す。
+ *  毎晩 build-exam-foundation が書く。古い表（at が maxAgeH 時間より前・読めない）は使わない＝昨日より前の印で今夜の悪化を消さない */
+export type FoundationFlagLite = { id: string; kind: string; n?: number; why?: string };
+export function foundationFlakyIds(json: unknown, nowMs: number, maxAgeH = 20): { ids: Set<string>; fresh: boolean; at: string | null } {
+  const j = (json && typeof json === "object" ? json : {}) as { at?: unknown; flags?: unknown };
+  const at = typeof j.at === "string" ? j.at : null;
+  const t = at ? Date.parse(at) : NaN;
+  const fresh = Number.isFinite(t) && nowMs - t >= -3_600_000 && nowMs - t <= maxAgeH * 3_600_000;
+  if (!fresh || !Array.isArray(j.flags)) return { ids: new Set(), fresh, at };
+  const ids = new Set<string>();
+  for (const f of j.flags as FoundationFlagLite[]) if (f && typeof f.id === "string" && (f.kind === "いつも落ちる" || f.kind === "いつも割れる")) ids.add(f.id);
+  return { ids, fresh, at };
+}
