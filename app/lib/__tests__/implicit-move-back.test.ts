@@ -29,3 +29,12 @@ assert.equal(implicitMoveBackAt({ ...base, status: "viewing", applicationAt: nul
 // 申込の記録より前の取りやめの文は数えない
 assert.equal(implicitMoveBackAt({ status: "viewing", applicationAt: "2026-07-17T00:00:00Z", messages: [{ at: "2026-07-01T00:00:00Z", sender: "staff", text: "お申込みキャンセルさせていただきます" }], stageHistory: [] }), null);
 console.log("implicit-move-back: PASS");
+
+// 2026-11-29 夜（shadow の本文の読み）: 取りやめを確かめる約束は取りやめではない（217a4b44）
+import { isCancelText } from "../implicit-move-back";
+assert.equal(isCancelText("かしこまりました！！ 管理会社営業時間外となりましたので、明日お申込みやキャンセル可能か含め確認させていただきます！！"), false);
+assert.ok(isCancelText("かしこまりました。 お部屋のお申込みキャンセルさせていただきます。"));
+assert.ok(isCancelText("松本マンション管理会社より、ライフ安心保証の保証会社審査否決で審査継続不可能とのご連絡がございました。"));
+assert.ok(isCancelText("お手数をおかけいたしますが飯田ビルのお申込みはキャンセルとなります。"));
+assert.ok(isCancelText("大変申し訳ございませんが、ジオナ塚本708号室につきましては、今回はキャンセルでお願いいたします。"));
+console.log("implicit-move-back cancel-check: PASS");

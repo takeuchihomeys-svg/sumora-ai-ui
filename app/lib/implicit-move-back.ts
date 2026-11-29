@@ -13,6 +13,16 @@ export const BROWSE_STATUSES = new Set(["first_reply", "hearing", "proposing", "
 /** 申込を取りやめた文（スタッフの確かめ・お客様の辞退）。審査落ちの知らせも含める */
 export const CANCEL_TEXT_RE = /(?:お申込み?|お申し込み|申込|申し込み)[^。\n]{0,10}(?:キャンセル|取り下げ|取下げ|取りやめ|取り止め)|(?:今回は|今回の(?:お申込み?|申込))[^。\n]{0,10}(?:辞退|キャンセル|見送)|審査[^。\n]{0,8}(?:否決|通過(?:でき|出来)(?:ず|ませんでした)|落ち|通らなかった)/;
 
+/**
+ * 2026-11-29 夜 作業員A（shadow の本文の読みで見つけた誤り・統括役の頼み）: 取りやめを確かめる約束（217a4b44 8/31「明日お申込みやキャンセル可能か含め確認させていただきます」）は
+ *   取りやめではない＝同じ文に「可能か・できるか・確認させて／いたし／します」がある時は外す（文ごとに見る）
+ */
+export const CANCEL_CHECK_RE = /(?:可能|でき|出来)(?:る)?か|確認(?:させて|いたし|致し|します|して)|お調べ|問い?合わせ/;
+export function isCancelText(text: string | null | undefined): boolean {
+  const sentences = String(text ?? "").normalize("NFKC").split(/(?<=[。！!？?\n])/);
+  return sentences.some((s) => CANCEL_TEXT_RE.test(s) && !CANCEL_CHECK_RE.test(s));
+}
+
 export type MoveBackInput = {
   status: string | null | undefined;
   isPostApply?: boolean | null;
@@ -38,7 +48,7 @@ export function implicitMoveBackAt(i: MoveBackInput): MoveBack {
   if (app === null || i.isPostApply === true || !BROWSE_STATUSES.has(String(i.status ?? "").trim())) return null;
   const backs = [ms(i.statusManualBackAt), ms(i.deepseekCutoffAt)].filter((x): x is number => x !== null);
   if (backs.some((b) => b > app)) return null; // もう戻しの記録がある
-  const cancel = [...i.messages].filter((m) => { const t = ms(m.at); return t !== null && t > app && CANCEL_TEXT_RE.test(String(m.text ?? "").normalize("NFKC")); })
+  const cancel = [...i.messages].filter((m) => { const t = ms(m.at); return t !== null && t > app && isCancelText(m.text); })
     .sort((a, b) => ms(a.at)! - ms(b.at)!)[0];
   const stage = [...i.stageHistory].filter((h) => { const t = ms(h.at); return t !== null && t > app && BROWSE_STATUSES.has(String(h.toStatus ?? "")); })
     .sort((a, b) => ms(a.at)! - ms(b.at)!)[0];
