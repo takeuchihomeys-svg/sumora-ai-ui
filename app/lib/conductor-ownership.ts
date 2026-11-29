@@ -31,6 +31,9 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "mindset_station", name: "地図が気持ちを読む1行（ROUTE_MINDSET_LINE）", owner: "作業員L", mark: "mindset_station" },
   { key: "pickup_why", name: "物件を選んだ理由（PICKUP_WHY_TO_BRAIN）", owner: "作業員A", mark: "pickup_why" },
   { key: "now_fulfillable", name: "今果たせる約束（SITUATION_NOW_FULFILLABLE）", owner: "作業員1", mark: "now_fulfillable" },
+  // 2026-11-30 作業員A（#688・#882 ③）: 今日足した材料の1行（どちらも既定 off・目当ての AIX は決められない）
+  { key: "aix_usage_context", name: "同じ状況の竹内さんの一手（AIX_USAGE_CONTEXT_LINE）", owner: "作業員A", mark: "aix_usage_context" },
+  { key: "prorated_rent_line", name: "日割の家賃の1行（PRORATED_RENT_LINE）", owner: "作業員A", mark: "prorated_rent_line" },
 ];
 export type OwnDecision = { digest: Record<string, unknown>; conv: string; at: string };
 export type OwnAix = { conv: string; at: string; type: string };

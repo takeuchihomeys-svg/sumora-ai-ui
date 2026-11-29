@@ -98,3 +98,27 @@ export function readMaterialRuns(dir: string, switchesOf: (label: string, meta: 
   }
   return { runs, off };
 }
+
+/**
+ * 2026-11-30 統括役の決め（1週間は記録だけ）: 目録からの推定（matEffect）と L の印の推定（marks・marked）が食い違うスイッチ。朝の1枚に出す（あれば）。
+ *   no_mark … 材料は動くのに、手の印も推定の印も無い（届きの関所で「印なし」になる部品）
+ *   apart   … 印の出た問題と材料の動いた問題が1つも重ならない（どちらかが別の部品を拾っている恐れ）
+ */
+export type MatMarkDisagree = { sw: string; kind: "no_mark" | "apart"; materials: string[]; matProblems: number; markedProblems: number };
+export function matMarkDisagreements(switches: Readonly<Record<string, { marks?: ReadonlyArray<{ mark: string }>; marked?: readonly string[]; matEffect?: MatEffect }>>): MatMarkDisagree[] {
+  const out: MatMarkDisagree[] = [];
+  for (const [sw, s] of Object.entries(switches)) {
+    const me = s.matEffect; if (!me?.problems.length) continue;
+    const base = { sw, materials: me.materials.map((m) => m.k), matProblems: me.problems.length, markedProblems: s.marked?.length ?? 0 };
+    if (!(s.marks ?? []).length) { out.push({ ...base, kind: "no_mark" }); continue; }
+    const marked = new Set(s.marked ?? []);
+    if (marked.size && !me.problems.some((id) => marked.has(id))) out.push({ ...base, kind: "apart" });
+  }
+  return out.sort((a, b) => a.sw.localeCompare(b.sw));
+}
+/** 朝の1枚の1行の理由（無ければ null） */
+export function matMarkDisagreeWhy(ds: readonly MatMarkDisagree[], max = 3): string | null {
+  if (!ds.length) return null;
+  const s = ds.slice(0, max).map((d) => `${d.sw}（${d.kind === "no_mark" ? "印なしで材料が動く" : "印の問題と材料の問題が重ならない"}・${d.materials.slice(0, 2).join("/")}）`).join("／");
+  return `${ds.length}件: ${s}${ds.length > max ? " ほか" : ""}（記録だけ・選びには使わない）`;
+}

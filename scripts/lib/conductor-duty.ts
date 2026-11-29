@@ -24,8 +24,8 @@ export const CONDUCTOR_DUTY: readonly DutyRow[] = [
   { id: "n.flex", name: "臨機応変", owner: "作業員L", have: ["read.turn_read"], use: ["conductor.check_order"], reflect: ["conductor.compose_plan"] },
   { id: "n.trust", name: "信頼", owner: "作業員L", have: ["read.exchange"], use: ["conductor.our_side"], reflect: ["writer.reply"] },
   { id: "n.feeling", name: "気持ち", owner: "作業員A", have: ["read.mindset", "read.latent_five"], use: ["conductor.focus"], reflect: ["conductor.compose_roles"], partKeys: ["mindset_station"] },
-  { id: "n.appeal", name: "訴求", owner: "作業員A", have: ["read.uptake"], use: ["conductor.aix_desk"], reflect: ["writer.aix_second"], partKeys: ["aix_boundary", "aix_dictionary", "pickup_why"] },
-  { id: "n.asks", name: "要件", owner: "作業員A", have: ["read.turn_read"], use: ["conductor.brief"], reflect: ["conductor.delivery"] },
+  { id: "n.appeal", name: "訴求", owner: "作業員A", have: ["read.uptake"], use: ["conductor.aix_desk"], reflect: ["writer.aix_second"], partKeys: ["aix_boundary", "aix_dictionary", "pickup_why", "aix_usage_context"] },
+  { id: "n.asks", name: "要件", owner: "作業員A", have: ["read.turn_read"], use: ["conductor.brief"], reflect: ["conductor.delivery"], partKeys: ["prorated_rent_line"] },
   { id: "n.link", name: "つなぎ", owner: "作業員L", have: ["read.uptake"], use: ["conductor.combo"], reflect: ["writer.reply"] },
   { id: "n.lessons", name: "統括の学び", owner: "作業員L", have: ["rag.near_focus"], use: ["conductor.near"], reflect: ["conductor.brief"], parts: ["CONDUCTOR_LESSONS"] },
 ];
@@ -66,6 +66,37 @@ export function conductorDutySummary(res: readonly DutyResult[]): { line: string
 
 /** 台帳に足す行（欠けの段がある土台だけ・同じ土台の行が開いていれば足さない） */
 export const dutyGapPrefix = (name: string) => `統括の受け持ち ${name}:`;
+
+/**
+ * 2026-11-30 作業員A（#662 の続き・統括役の頼み「全部の土台を3段で数え、欠けを見つける」）: 受け持ち表そのものの抜け（純関数）。
+ *   noDuty      … 土台の表（foundation-table の FOUNDATION_N 等）にあるのに、受け持ち表（CONDUCTOR_DUTY）に行が無い土台＝3段を数えていない
+ *   orphanParts … 部品の表（conductor-ownership の OWN_ROWS）にあるのに、どの土台の partKeys にも入っていない部品＝土台の下で数えない
+ *   unlistedMarks … ブレインが材料の印を付けている（brain-core の materialMarks.<key> =）のに、部品の表に無い印＝持つ段も数えていない
+ *   undefinedParts … 土台の partKeys にあるのに部品の表に無い名前（書き間違い）
+ */
+export type DutyCoverage = { noDuty: string[]; orphanParts: string[]; unlistedMarks: string[]; undefinedParts: string[] };
+export function dutyCoverageGaps(o: { foundations: readonly string[]; duty: readonly Pick<DutyRow, "id" | "partKeys">[]; ownRows: ReadonlyArray<{ key: string; mark: string | null }>; marks: readonly string[] }): DutyCoverage {
+  const dutyIds = new Set(o.duty.map((d) => d.id));
+  const partKeys = new Set(o.duty.flatMap((d) => d.partKeys ?? []));
+  const ownKeys = new Set(o.ownRows.map((r) => r.key));
+  const ownMarks = new Set(o.ownRows.map((r) => r.mark).filter((x): x is string => !!x));
+  return {
+    noDuty: [...new Set(o.foundations)].filter((f) => !dutyIds.has(f)).sort(),
+    orphanParts: o.ownRows.map((r) => r.key).filter((k) => !partKeys.has(k)).sort(),
+    // 部品の印の脇の印（版ずれ・食い違い・外した数）は部品ではない
+    unlistedMarks: [...new Set(o.marks)].filter((m) => !ownMarks.has(m) && !/_(?:skew|mismatch|dropped)$/.test(m)).sort(),
+    undefinedParts: [...partKeys].filter((k) => !ownKeys.has(k)).sort(),
+  };
+}
+/** brain-core の本文から材料の印の名前（materialMarks.<key> = の形・core-material-marks の試験と同じ読み） */
+export function materialMarkKeysOf(src: string): string[] {
+  return [...new Set([...src.matchAll(/materialMarks\.([a-z0-9_]+)\s*=/g)].map((m) => m[1]))].sort();
+}
+/** 朝の1枚の1行 */
+export function dutyCoverageLine(c: DutyCoverage, max = 6): string {
+  const part = (label: string, xs: readonly string[]) => (xs.length ? `${label} ${xs.length}（${xs.slice(0, max).join("・")}${xs.length > max ? " ほか" : ""}）` : `${label} 0`);
+  return `受け持ち表の抜け: ${[part("表に行の無い土台", c.noDuty), part("土台の下に無い部品", c.orphanParts), part("部品の表に無い材料の印", c.unlistedMarks), part("名前の無い部品", c.undefinedParts)].join("・")}`;
+}
 export function conductorDutyGapsToAdd(res: readonly DutyResult[], openTitles: readonly string[]): Array<{ title: string; owner: string; next: string }> {
   return res.filter((r) => (["have", "use", "reflect"] as DutyStage[]).some((s) => r.stages[s].state === "欠け") && !openTitles.some((t) => t.startsWith(dutyGapPrefix(r.name))))
     .map((r) => {

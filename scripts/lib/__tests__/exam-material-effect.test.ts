@@ -1,6 +1,6 @@
 // 実行: npx tsx scripts/lib/__tests__/exam-material-effect.test.ts（台帳 #683・統括の材料の目録から スイッチ→効く材料→効く問題）
 import assert from "node:assert/strict";
-import { matsOfRow, materialDiff, inferSwitchMaterialEffects, type MatRun } from "../exam-material-effect";
+import { matsOfRow, materialDiff, inferSwitchMaterialEffects, matMarkDisagreements, matMarkDisagreeWhy, type MatRun } from "../exam-material-effect";
 
 const M = (o: Record<string, number>) => new Map(Object.entries(o));
 // 結果の1行の目録
@@ -27,4 +27,14 @@ assert.deepEqual(r.effects.SW_B, { materials: [{ k: "applyRoute", n: 2 }], probl
 assert.equal(r.effects.S1, undefined); assert.equal(r.effects.SW_D, undefined);
 // off の回が無い問題は比べない
 assert.deepEqual(inferSwitchMaterialEffects(runs, () => undefined).effects, {});
+// 朝の1枚: 目録の推定と印の推定の食い違い（記録だけ）
+const ds = matMarkDisagreements({
+  A: { marks: [], matEffect: { materials: [{ k: "applyRoute", n: 5 }], problems: ["q1", "q2"] } },
+  B: { marks: [{ mark: "x" }], marked: ["q9"], matEffect: { materials: [{ k: "customerState", n: 2 }], problems: ["q1", "q2"] } },
+  C: { marks: [{ mark: "y" }], marked: ["q1"], matEffect: { materials: [{ k: "aixHistory", n: 2 }], problems: ["q1", "q3"] } },
+  D: { marks: [{ mark: "z" }], marked: ["q1"] },
+});
+assert.deepEqual(ds.map((d) => [d.sw, d.kind]), [["A", "no_mark"], ["B", "apart"]]);
+assert.ok(matMarkDisagreeWhy(ds)!.startsWith("2件: A（印なしで材料が動く・applyRoute）"));
+assert.equal(matMarkDisagreeWhy([]), null);
 console.log("exam-material-effect: PASS");

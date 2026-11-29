@@ -187,6 +187,13 @@ async function main() {
       const ds = conductorDutySummary(dr);
       coreRows.push({ metric: "core:conductor_duty:have", value: ds.have, n: ds.n }, { metric: "core:conductor_duty:use", value: ds.use, n: ds.n }, { metric: "core:conductor_duty:reflect", value: ds.reflect, n: ds.n });
       lines.push(`- ${ds.line}（作業員A・#662）`);
+      // 2026-11-30 作業員A（#662 の続き）: 受け持ち表そのものの抜け（土台の表・部品の表・brain-core の材料の印と突き合わせ・コードを読むだけ）
+      try {
+        const cd = await import("./lib/conductor-duty"); const ft = await import("./lib/foundation-table"); const co0 = await import("../app/lib/conductor-ownership");
+        const { readFileSync } = await import("node:fs");
+        const cov = cd.dutyCoverageGaps({ foundations: ft.FOUNDATION_N.map((f) => f.id), duty: CONDUCTOR_DUTY, ownRows: co0.OWN_ROWS, marks: cd.materialMarkKeysOf(readFileSync(join(process.cwd(), "app", "lib", "brain-core.ts"), "utf8")) });
+        lines.push(`  - ${cd.dutyCoverageLine(cov)}`);
+      } catch (e) { lines.push(`  - 受け持ち表の抜け: 失敗（${String(e).slice(0, 60)}）`); }
       // 2026-11-26 作業員A（#662・統括役の決め「受け持ち表は1つの題に」）: 土台の段の下に部品ごとの番の数（判断の記録 digest.mk・mpr・USED_MARKERS×AIX・1日・軽い読み・記録だけ）
       try {
         const co = await import("../app/lib/conductor-ownership");
@@ -900,6 +907,8 @@ async function main() {
           const reach: Array<{ sw: string; verdict: "比べる" | "届かず" | "印なし"; reached: number; targets: number }> = [];
           for (const j of jobs) { const targets = j.ids.filter((x) => !j.guards.includes(x)); for (const sw of j.switches) { const g = dictReachGate(dict, sw, rowsOf.get(j.label) ?? [], targets); reach.push({ sw: `${sw}（${j.label}）`, verdict: g.verdict, reached: g.reached.length, targets: targets.length }); } }
           items.push(...bh.reachItems(reach));
+          // 2026-11-30 作業員A（#683・統括役の決め: 1週間は記録だけ）: 材料の目録からの推定（matEffect）と L の印の推定が食い違うスイッチ（あれば1行）
+          { const mf = await import("./lib/exam-material-effect"); const why = mf.matMarkDisagreeWhy(mf.matMarkDisagreements(dict.switches)); if (why) items.push({ area: "届き", label: "材料の目録と印の推定の食い違い", status: "unknown", owner: "作業員A", why }); }
         } else items.push({ area: "届き", label: "辞書の届きの関所", status: "unknown", owner: "作業員L", why: "試験の辞書が無い（build-exam-dictionary を先に）" });
       } catch (e) { items.push({ area: "届き", label: "辞書の届きの関所", status: "unknown", owner: "作業員L", why: `読めない（${e instanceof Error ? e.message.slice(0, 60) : e}）` }); }
       items.push(...bh.examCostItems({ runs: runs.length, costUsd: cost, worseLabels: worse.map((r) => r.label), capacityLine: nightCapLine }), ...bh.spendItems(healthSpendLs));
