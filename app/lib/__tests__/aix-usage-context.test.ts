@@ -11,6 +11,26 @@ assert.equal(oursKindOf("内覧は土曜の14時でいかがでしょうか"), "
 assert.equal(oursKindOf("初期費用のお見積りです"), "見積の案内");
 assert.equal(oursKindOf("ご希望のエリアはありますか？"), "問い返し");
 assert.equal(oursKindOf(""), "なし");
+// 2026-11-30 細かくした種類（手元の写しの実物の型・名前と物件名は作り物）
+assert.equal(oursKindOf("テストさん、はじめまして😊！！お部屋探しを担当させて頂きます山田と申します！！"), "初回の挨拶");
+assert.equal(oursKindOf("お送り頂きました物件の募集状況確認させて頂きましたところ、現在募集に出ていないお部屋となっております！！"), "確認の結果");
+assert.equal(oursKindOf("テストハイツの管理会社より審査が否決とのご連絡がございました。"), "確認の結果");
+assert.equal(oursKindOf("管理会社担当者よりご返事があり、中学生以上でしたらご入居可能です"), "確認の結果");
+assert.equal(oursKindOf("テストハイツの募集状況確認させて頂きます！！\n確認出来次第ご連絡させて頂きます！！"), "確認の約束");
+assert.equal(oursKindOf("代理契約可能か明日管理会社に確認出来次第ご連絡させて頂きます"), "確認の約束");
+assert.equal(oursKindOf("かしこまりました！！\nご条件に合ったお部屋ピックアップしてお送りさせて頂きます😊！！"), "探す約束");
+assert.equal(oursKindOf("引き続きご条件に合ったお部屋新着で出次第お送りさせて頂きます！！"), "探す約束");
+assert.equal(oursKindOf("北区周辺全域からオススメできるお部屋ピックアップさせて頂きました！！\nお手隙の際にご査収ください😌！！"), "物件を送った");
+assert.equal(oursKindOf("🌟テストハイツ 201号室\n\n（オススメポイント）\n・家賃59,000円"), "物件を送った");
+assert.equal(oursKindOf("（室内イメージ）\nhttps://example.com/x"), "物件を送った");
+assert.equal(oursKindOf("18:30にテストハイツよりお部屋ご案内させていただきます！！\n現地エントランス前待ち合わせ"), "内覧の日程");
+assert.equal(oursKindOf("お気に召されましたらお申込しお部屋抑えさせて頂きます！！"), "申込の案内");
+assert.equal(oursKindOf("審査について5分程お電話でお打ち合わせさせていただければと思います"), "電話の案内");
+assert.equal(oursKindOf("こちらの電話をかけるボタンよりお電話お願い致します"), "電話の案内");
+assert.equal(oursKindOf("お送りしたお部屋の中でもテストハイツが1番オススメできるお部屋となります！！"), "オススメ");
+assert.equal(oursKindOf("【テストハイツ 201号室】\n初期費用さらに\n🌟30,000円割引させて頂き"), "見積の案内");
+assert.equal(oursKindOf("はい😊！！\nごゆっくりご検討頂けますと幸いです！！"), "検討の待ち");
+assert.equal(oursKindOf("エアコンはお部屋に1台ついている形となります😊！！"), "その他"); // 資料の答え（まだ分けない）
 
 // 表の作り方: 同じ状況で竹内さんが選んだ他の一手（境目）と、前提（30日以内にあった AIX）
 const ctxA = contextOf({ customerText: "ありがとうございます", prevOursText: "管理会社に確認してご連絡致します", prevAix: "property_send" });
