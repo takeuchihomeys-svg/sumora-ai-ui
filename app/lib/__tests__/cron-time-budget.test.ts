@@ -9,7 +9,7 @@ assert.equal(updateKnowledgeBudgetOn({ UPDATE_KNOWLEDGE_TIME_BUDGET: "on" }), tr
 assert.equal(canStartWithin(0, 41_000, UPDATE_KNOWLEDGE_BUDGET.nextChunkUntilMs), false);
 assert.equal(canStartWithin(0, 20_000, UPDATE_KNOWLEDGE_BUDGET.nextChunkUntilMs), true);
 assert.equal(canStartWithin(0, 39_000, UPDATE_KNOWLEDGE_BUDGET.cleanupUntilMs), true);
-assert.equal(autoStarBulkChunk({}), null, "既定は分けない");
+assert.equal(autoStarBulkChunk({}), 20, "既定は20行ずつ（11/29）"); assert.equal(autoStarBulkChunk({ AUTO_STAR_BULK_CHUNK: "off" }), null, "=off で1文");
 assert.equal(autoStarBulkChunk({ AUTO_STAR_BULK_CHUNK: "10" }), 10);
 assert.equal(autoStarBulkChunk({ AUTO_STAR_BULK_CHUNK: "0" }), null);
 assert.equal(autoStarBulkChunk({ AUTO_STAR_BULK_CHUNK: "abc" }), null);

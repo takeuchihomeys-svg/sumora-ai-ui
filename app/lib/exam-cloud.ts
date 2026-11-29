@@ -5,7 +5,7 @@
 //   テストの決まり: VM の env は LLM_TEST_MODE=deepseek-all を固定（Anthropic の宛先は許さない＝Claude は呼べない）。会話は YUMA 系だけ（brain-exam の歯止め）。
 //   止め方: EXAM_CLOUD=on の時だけ動く・1本 timeout 90分・stop の口・1日の本数の上限。純関数だけ（Sandbox を呼ぶのは exam-cloud-server.ts）
 
-export const examCloudOn = (env: Record<string, string | undefined> = process.env) => (env.EXAM_CLOUD ?? "").trim().toLowerCase() === "on";
+export const examCloudOn = (env: Record<string, string | undefined> = process.env) => (env.EXAM_CLOUD ?? "").trim().toLowerCase() !== "off"; // 2026-11-29 作業員L（統括役の決め・竹内さんの決まり「記録だけは試験しない」11/04〜07・built_off の仕分け 1）: 記録・数えだけ＝既定 on（=off で止まる）・合言葉 EXAM_CLOUD_SECRET が無ければ今までどおり断る
 
 /** PC の係からの呼び出しの合言葉（EXAM_CLOUD_SECRET・Bearer）。無ければ常に断る */
 export function examCloudAuthorized(authHeader: string | null, env: Record<string, string | undefined> = process.env): boolean {

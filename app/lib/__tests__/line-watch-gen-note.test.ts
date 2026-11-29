@@ -3,7 +3,7 @@
 import { lineWatchGenNoteOn, generatedDraftSummary, mergeWatchMaterials } from "../line-watch-materials";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, v?: unknown) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`, JSON.stringify(v)); } };
-t("既定は off", !lineWatchGenNoteOn({}));
+t("既定は on（11/29 記録だけ）・=off で止まる", lineWatchGenNoteOn({}) && !lineWatchGenNoteOn({ LINE_WATCH_GEN_NOTE: "off" }));
 t("on で入る", lineWatchGenNoteOn({ LINE_WATCH_GEN_NOTE: "on" }));
 t("off は off", !lineWatchGenNoteOn({ LINE_WATCH_GEN_NOTE: "off" }));
 const s = generatedDraftSummary("かしこまりました！！\n確認させて頂きます！！", "manual");

@@ -22,7 +22,10 @@ export function canStartWithin(startMs: number, nowMs: number, untilMs: number):
 
 /** 一括更新の1文の行の数（AUTO_STAR_BULK_CHUNK・1〜200 の整数だけ・それ以外は null＝分けない） */
 export function autoStarBulkChunk(env: Env = typeof process !== "undefined" ? process.env : {}): number | null {
-  const n = Number((env.AUTO_STAR_BULK_CHUNK ?? "").trim());
+  // 2026-11-29 作業員L（統括役の決め・竹内さんの決まり「記録だけは試験しない」11/04〜07・built_off の仕分け 1）: 記録・数えだけ＝既定 on（=off で止まる）・既定 20行ずつ（=off か 0 で今までどおり1文）
+  const raw = (env.AUTO_STAR_BULK_CHUNK ?? "").trim().toLowerCase();
+  if (raw === "off" || raw === "0") return null;
+  const n = raw === "" ? 20 : Number(raw);
   return Number.isInteger(n) && n >= 1 && n <= 200 ? n : null;
 }
 

@@ -7,7 +7,7 @@
 //   物件・候補・送れる 等の言葉の mm は、送れる候補（pickup_ready）が true なら手元にある。
 // スイッチ: MATERIAL_ON_HAND（既定 off・shadow で meta.material_on_hand と digest.mh に記録だけ）。判断は変えない。
 type Env = Record<string, string | undefined>;
-export const materialOnHandMode = (env: Env = typeof process !== "undefined" ? process.env : {}): "off" | "shadow" => { const v = (env.MATERIAL_ON_HAND ?? "").trim().toLowerCase(); return v === "shadow" || v === "on" ? "shadow" : "off"; };
+export const materialOnHandMode = (env: Env = typeof process !== "undefined" ? process.env : {}): "off" | "shadow" => { const v = (env.MATERIAL_ON_HAND ?? "").trim().toLowerCase(); return v === "off" ? "off" : "shadow"; }; // 2026-11-29 作業員L（統括役の決め・竹内さんの決まり「記録だけは試験しない」11/04〜07・built_off の仕分け 1）: 記録・数えだけ＝既定 shadow（印だけ）（=off で止まる）
 
 export type OnHand = { item: string; onHand: boolean; where: "material" | "pickup_ready" | null };
 const STOP = new Set(["物件", "お部屋", "部屋", "情報", "状況", "確認", "お客様", "こちら", "材料", "内容", "有無"]);
