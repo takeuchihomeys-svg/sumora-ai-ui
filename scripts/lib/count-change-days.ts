@@ -8,6 +8,7 @@ export const COUNT_CHANGE_DAYS: readonly CountChange[] = [
   { switch: "WATCH_WRITER_DEVICE_FIRST", day: "2026-11-29", what: "見張りの書き手を端末の記録で（竹内さん本人の番の数が変わる）", item: 611 },
   { switch: "DECISION_SOURCE_UNLABELED", day: "2026-11-29", what: "AIX を名札なしで落とした番に名札（decision_source_no_aix）", item: 365 },
   { switch: "BRAIN_HEALTH_LEDGER", day: "2026-11-29", what: "朝の1枚のブレインの健康の悪い所を台帳の候補に積む", item: 817 },
+  { switch: "CONDUCTOR_TODOS", day: "2026-11-29", what: "番ごとのやる事の一覧と考える力の配分（meta.conductor_todos・digest の td・tb）", item: 366 },
 ];
 /** 今日（JST の日付）から days 日の内に on にした物 */
 export function recentCountChanges(todayJst: string, days = 2, table: readonly CountChange[] = COUNT_CHANGE_DAYS): CountChange[] {

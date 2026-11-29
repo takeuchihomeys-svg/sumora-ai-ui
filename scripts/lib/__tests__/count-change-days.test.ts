@@ -6,8 +6,8 @@ import { watchAixRecordV2On } from "../../../app/lib/aix-record";
 import { watchWriterDeviceFirstOn } from "../../../app/lib/staff-writer";
 import { brainHealthLedgerOn } from "../brain-health";
 
-assert.equal(recentCountChanges("2026-11-29").length, 4, "on にした当日");
-assert.equal(recentCountChanges("2026-12-01").length, 4, "2日後まで出す");
+assert.equal(recentCountChanges("2026-11-29").length, 5, "on にした当日");
+assert.equal(recentCountChanges("2026-12-01").length, 5, "2日後まで出す");
 assert.equal(recentCountChanges("2026-12-02").length, 0, "3日後は出さない");
 assert.equal(recentCountChanges("2026-11-28").length, 0, "前の日には出さない");
 // 既定 on・=off で止まる（記録だけ）
