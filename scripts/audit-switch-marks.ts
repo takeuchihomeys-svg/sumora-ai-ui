@@ -10,9 +10,14 @@ import { SWITCH_REACH } from "./lib/exam-switch-reach";
 import { SNAPSHOT_NEED, SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
 
 export const ALLOWLIST_FILE = join(__dirname, "lib", "switch-mark-allowlist.json");
+/** 2026-11-29 作業員A（統括役の頼み）: ブレインの材料に入らない部品（記録だけ・画面・cron）は材料の印の対象外＝理由を書いて covered に数える */
+export const MARK_EXEMPT: Readonly<Record<string, string>> = {
+  AIX_EDIT_COUNT_RECOMMENDATION: "AIX の文の手直しの数を手本の候補に数えるだけ（ai_template_candidates の記録・ブレインの材料に入らない・#839）",
+  STAFF_TODO_SILENT_FOLLOWUP: "やることリスト（cron）の追いの行だけ（スタッフの画面・ブレインの材料に入らない・#805）",
+};
 export function coveredSwitches(): Set<string> {
   const r = SWITCH_REACH as Record<string, { mark?: string; needs?: string[] }>;
-  return new Set([...Object.keys(SWITCH_TARGET_MARK), ...Object.keys(SNAPSHOT_NEED), ...Object.entries(r).filter(([, v]) => v.mark || v.needs?.length).map(([k]) => k)]);
+  return new Set([...Object.keys(SWITCH_TARGET_MARK), ...Object.keys(SNAPSHOT_NEED), ...Object.entries(r).filter(([, v]) => v.mark || v.needs?.length).map(([k]) => k), ...Object.keys(MARK_EXEMPT)]);
 }
 export function loadAllowlist(file = ALLOWLIST_FILE): Set<string> {
   try { return new Set((JSON.parse(readFileSync(file, "utf8")) as { switches?: string[] }).switches ?? []); } catch { return new Set(); }

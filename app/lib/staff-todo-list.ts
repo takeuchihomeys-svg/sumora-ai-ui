@@ -22,6 +22,7 @@ import { LINE_ACCOUNT_LABELS, normalizeLineAccountKey } from "./line-accounts";
 import { planPromiseCompletion, promiseAixActionOf, promiseCheckPatternOf, PROMISE_MUST_MARK, TODAY_MARK } from "./promise-calendar";
 import { isWaitPromiseNotes } from "./promise-timing";
 import { isTestConversation } from "./test-conversations";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { MORNING_GREETING_NOTE_PREFIX } from "./viewing-day-greeting";
 import { PROMISE_QUEUE_NOTE_PREFIX } from "./promise-queue";
 import type { LedgerKind } from "./action-ledger";
@@ -329,7 +330,7 @@ function postApplyOrClosed(c: TodoConversation | undefined): boolean {
 }
 const UNANSWERED_MAX_MS = 48 * 3600_000;
 // 2026-11-28 作業員A（#805）: 返事が止まった会話の追いの候補（STAFF_TODO_SILENT_FOLLOWUP・既定 off）。窓は messages の読み（49時間）の内
-export const silentFollowupOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.STAFF_TODO_SILENT_FOLLOWUP ?? "").trim().toLowerCase() === "on";
+export const silentFollowupOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOn("STAFF_TODO_SILENT_FOLLOWUP", env, STAGE_OFF); // 2026-11-29 作業員A（L の stage-coverage）: 段階で読む（今の答えと同じ）
 export const SILENT_FOLLOWUP_MIN_MS = 24 * 3600_000;
 export const SILENT_FOLLOWUP_MAX_MS = 48 * 3600_000;
 /** 前のこちらの通が約束（確認・見積・ピックアップしてお送り 等）＝次は約束を果たす通（お約束の行の仕事）。scripts/audit-followup-timing.ts の PROMISE_BEFORE_RE と同じ線 */

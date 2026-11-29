@@ -7,10 +7,11 @@
 //   スイッチ AIX_EDIT_COUNT_RECOMMENDATION（既定 off・サーバーの /api/ai-template-candidates が読む）
 import { maskPII } from "./pii-mask";
 import { applicationMaterialReason, MOBILE_RE, EMAIL_RE, BIRTH_VALUE_RE } from "./test-pii-guard";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 export const AIX_EDIT_COUNT_SOURCE = "aix_edit_count" as const;
 export const aixEditCountOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) =>
-  (env.AIX_EDIT_COUNT_RECOMMENDATION ?? "").trim().toLowerCase() === "on";
+  stagedOn("AIX_EDIT_COUNT_RECOMMENDATION", env, STAGE_OFF); // 2026-11-29 作業員A（#839・L の stage-coverage）: 段階で読む（今の答えと同じ）
 
 /** 物件の名前・号室・金額・URL を伏せる（数えるのは行の形と種類だけ＝中身の値は要らない） */
 export function maskPropertyFacts(text: string, propertyNames: ReadonlyArray<string | null | undefined> = []): string {

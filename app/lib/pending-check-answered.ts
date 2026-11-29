@@ -11,6 +11,9 @@
 //   スイッチ PENDING_CHECK_ANSWERED_GUARD（既定 off・段階で読む）。印は generate-reply の見張りの記録 tag "gen:pending-check-answered"
 //   監査: scripts/audit-pending-check-answered.ts（過去の実送信で、外した後にスタッフがまだ確認の約束をしていた番＝誤検出を数える）
 
+import { stagedOn, STAGE_OFF } from "./switch-stage";
+/** 2026-11-29 作業員A（#870）: 段階で読む読み口（generate-reply は会話 id と表で stageOn を直に呼ぶ＝同じ名前・同じ既定 off。名簿の突き合わせ stage-coverage が stagedOn の直書きを見る） */
+export const pendingCheckAnsweredGuardOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean => stagedOn("PENDING_CHECK_ANSWERED_GUARD", env, STAGE_OFF);
 export type PcaMessage = { sender: string; text: string; createdAt?: string | null; isAix?: boolean };
 
 /** 済んだ形の結果（管理会社に確かめた結果をこちらが伝えた） */

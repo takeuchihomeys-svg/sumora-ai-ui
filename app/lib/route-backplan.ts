@@ -8,9 +8,10 @@
 //   スイッチ APPLY_ROUTE_BACKPLAN: 既定 off（材料に入れない）／on
 import { MAIN_ROUTE, ROUTE_NODES, type RouteNodeId } from "./apply-route-map";
 import { APPLY_LEAD_DAYS } from "./time-map";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 export function applyRouteBackplanOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.APPLY_ROUTE_BACKPLAN ?? "").trim().toLowerCase() === "on";
+  return stagedOn("APPLY_ROUTE_BACKPLAN", env, STAGE_OFF); // 2026-11-29 作業員A（#870）: 段階で読む（今の答えと同じ）
 }
 export type BackplanFacts = {
   node: RouteNodeId | null;
