@@ -5008,6 +5008,8 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
   let fastSlowRecord: FastSlowRecord | null = null;
   const brainHeaders: Record<string, string> = {
     [LLM_ACTION_HEADER]: isFreshLayer ? "brain_fresh" : "brain_full",
+    // 2026-11-30 作業員L（#670 ①）: 場面ごとの切り替えの表が読む場面（brain_decision_logs の scene_key と同じ計算・英字）。表が off なら何もしない
+    ...(unrepliedTurn.text?.trim() ? { "x-sumora-scene": resolveReplyScene({ customerText: unrepliedTurn.text }).scene } : {}),
     ...(conversationId ? { [LLM_CONVERSATION_HEADER]: conversationId } : {}),
     ...(isPostApplyStatus(convStatus) ? { [LLM_POST_APPLY_HEADER]: "1" } : {}),
   };

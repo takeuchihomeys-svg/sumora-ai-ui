@@ -55,6 +55,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "スイッチの一生（switch-life.json）", args: ["scripts/switch-life.ts", "--write"], timeoutMin: 30 },
     // 2026-11-29 作業員L（竹内さん「道具の道筋の地図は特に細分化して作りこむ」）: スイッチの一生の後に道具の道筋の地図（費用0・quality_daily の toolmap:*）
     { name: "道具の道筋の地図（tool-route-map.json）", args: ["scripts/build-tool-route-map.ts", "--write"], timeoutMin: 5 },
+    // 2026-11-30 作業員L（#670・統括役の決め）: 場面ごとの切り替えの表（影の比べ・上げるのは案だけ・戻すのだけ rollout_overrides へ・LLM 0）
+    { name: "場面ごとの切り替えの表（provider-scene-table.json）", args: ["scripts/build-provider-scene-table.ts", "--days=14", "--apply-back"], timeoutMin: 5 },
     // 2026-11-28 作業員L（#806 お客様のカルテ）: 前の7日の会話にカルテの計算を当てて、出る割合・欄ごとの埋まり・審査の事情で落とした欄を数える（quality_daily karte:*・本番の会話を軽く読む・LLM 0）
     { name: "お客様のカルテの物差し（quality_daily karte:*）", args: ["scripts/audit-customer-karte.ts", "--days=7", "--max-conv=150", "--write", "--wait-min=20"], timeoutMin: 15 },
     // 2026-11-28 作業員L（統括役の決め・試験の費用は llm_usage_logs の名札で数えるのが正）: 前の3晩の 係の試験・手元の試験・ほか（DB の関数 exam_cost_by_night の集計1本・LLM 0）

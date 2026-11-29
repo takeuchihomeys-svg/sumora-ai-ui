@@ -6591,6 +6591,8 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
     const autoSendHeaders = {
       ...(conversationId ? { [LLM_CONVERSATION_HEADER]: conversationId } : {}),
       ...(autoSendConversation ? { [LLM_AUTO_SEND_HEADER]: "1" } : {}),
+      // 2026-11-30 作業員L（#670 ①）: 場面ごとの切り替えの表が読む場面（英字・表が off なら何もしない）
+      ...((message ?? "").trim() ? { "x-sumora-scene": resolveReplyScene({ customerText: message ?? "" }).scene } : {}),
       ...(altPostApply || deepseekBlocked ? { [LLM_POST_APPLY_HEADER]: "1" } : {}),
       // 2026-09-26 時刻の線: 判定を通った印（出口の二重の鍵）。blocked・印なしの会話の呼び出しは DeepSeek に回らない
       [LLM_CUTOFF_HEADER]: formatCutoffMark(replyCutMark),

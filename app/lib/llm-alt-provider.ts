@@ -1326,6 +1326,21 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
         }
       } catch (e) { console.warn("[llm-budget] 振り分けを決められない → 今まで通り:", e instanceof Error ? e.message : String(e)); }
     }
+    // 2026-11-30 作業員L（#670 ①・統括役の決め）: 場面ごとの切り替えの表（PROVIDER_SCENE_TABLE・段階で読む・既定 off）。予算で回っていない番だけ、
+    //   場面の行（rollout_overrides の PROVIDER_SCENE:<brain|writer>:<場面>）が on なら OpenAI へ。下の歯止め（個人の値・審査の事情・申込以降）はそのまま通す
+    if (!cfg.testMode && !budgetTarget && headers.get("x-sumora-scene")) {
+      try {
+        const { sceneRouteToOpenAI } = await import("./provider-scene-route");
+        const hit = await sceneRouteToOpenAI(routeName, headers.get("x-sumora-scene"), convForGate);
+        const oa = hit ? readProviderTarget(process.env, "openai") : null;
+        if (hit && oa) {
+          const { readBudgetConfig, BUDGET_ROLE_TABLE } = await import("./llm-budget-route");
+          const model = readBudgetConfig(process.env).models[hit.route] ?? BUDGET_ROLE_TABLE[hit.route].model;
+          budgetTarget = { ...cfg, ...oa, model, routes: new Map() }; budgetFallback = true;
+          console.log(JSON.stringify({ tag: "provider-scene", route: routeName, scene: headers.get("x-sumora-scene"), name: hit.name, model, conversationId: convForGate }));
+        }
+      } catch (e) { console.warn("[provider-scene] 決められない → 今まで通り:", e instanceof Error ? e.message : String(e)); }
+    }
     // 2026-11-25 竹内さんの決め: 個人情報の歯止めの番の書き手は、線を超えている間だけ OpenAI の書き手の版で（歯止めに当たった時だけ使う控え）
     let piiWriterTarget: AltProviderConfig | null = null;
     const piiToOpenAI = !cfg.testMode && budgetPiiToOpenAIOn() && (process.env.LLM_BUDGET_ROUTE ?? "").trim().toLowerCase() !== "off";

@@ -1,7 +1,7 @@
 // 2026-11-30 作業員L（台帳 #670 場面ごとの切り替えの表）
 // 実行: npx tsx app/lib/__tests__/provider-scene-table.test.ts
 import assert from "node:assert/strict";
-import { shadowBrainAnswerOf, staffTruthOf, scenePairOf, sceneStatsOf, nextSceneStage, SCENE_LINE, type ScenePair } from "../provider-scene-table";
+import { shadowBrainAnswerOf, staffTruthOf, scenePairOf, sceneStatsOf, nextSceneStage, SCENE_LINE, writerScenePairOf, sceneSwitchName, sceneOfSwitchName, sceneStageOfText, sceneStageText, sceneNightPlan, sceneMorningLine, type ScenePair } from "../provider-scene-table";
 
 // ① 影の答えを読む
 assert.deepEqual(shadowBrainAnswerOf('```json\n{"reply_mode":"aix","action":"property_check_result"}\n```'), { mode: "aix", action: "property_check_result" });
@@ -39,4 +39,26 @@ assert.ok(nextSceneStage(st(10, 9, 8, 9), "pct50").why.startsWith("戻す"));
 // claude の段では戻しは起きない（数が足りない）
 assert.equal(nextSceneStage(st(10, 9, 8, 9), "claude").to, "claude");
 assert.equal(SCENE_LINE.minN, 30);
-console.log("provider-scene-table ok 4");
+
+// ⑤ 書き手の組: na は数えない・同じ道＝どちらも合う／どちらも外す
+assert.equal(writerScenePairOf({ scene: "s", at: "t", claude: "na", openai: "as_is" }), null);
+assert.deepEqual(writerScenePairOf({ scene: "s", at: "t", claude: "same_meaning", openai: "miss" }), { scene: "s", at: "t", claudeOk: true, openaiOk: false, agree: false });
+assert.equal(writerScenePairOf({ scene: "s", at: "t", claude: "miss", openai: "miss" })!.agree, true);
+
+// ⑥ 置き場所（rollout_overrides の名前と段の文字）
+assert.equal(sceneSwitchName("brain", "estimate"), "PROVIDER_SCENE:brain:estimate");
+assert.deepEqual(sceneOfSwitchName("PROVIDER_SCENE:writer:a:b"), { route: "writer", scene: "a:b" });
+assert.equal(sceneOfSwitchName("PROVIDER_SHADOW"), null);
+assert.deepEqual(["off", "yuma", "pct:10", "pct:30", "pct:50", "all", ""].map(sceneStageOfText), ["claude", "claude", "pct10", "pct10", "pct50", "openai", "claude"]);
+assert.deepEqual((["claude", "pct10", "pct50", "openai"] as const).map(sceneStageText), ["off", "pct:10", "pct:50", "all"]);
+
+// ⑦ 晩の決め: 上げるのは案だけ・戻すのだけ書く
+const up = { ...nextSceneStage(st(30, 27, 27, 28), "claude"), route: "brain" as const };
+const back = { ...nextSceneStage(st(10, 9, 8, 9), "pct50"), route: "writer" as const };
+const keep = { ...nextSceneStage(st(5, 5, 5, 5), "claude"), route: "brain" as const };
+const plan = sceneNightPlan([up, back, keep]);
+assert.deepEqual(plan.ups.map((u) => [u.name, u.to]), [["PROVIDER_SCENE:brain:s", "pct10"]]);
+assert.deepEqual(plan.backs.map((b) => [b.name, b.stage]), [["PROVIDER_SCENE:writer:s", "off"]]);
+assert.equal(sceneMorningLine({ pairsBrain: 0, pairsWriter: 0, ups: [], backs: [], wrote: false }), "- 場面ごとの切り替えの表（#670・影の比べ ブレイン 0・書き手 0）: 動かす場面なし");
+assert.equal(sceneMorningLine({ pairsBrain: 30, pairsWriter: 10, ups: plan.ups, backs: plan.backs, wrote: true }), "- 場面ごとの切り替えの表（#670・影の比べ ブレイン 30・書き手 10）: 上げる案（竹内さんに聞く）: brain:s→pct10／戻した: writer:s");
+console.log("provider-scene-table ok 7");

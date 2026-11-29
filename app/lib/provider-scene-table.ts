@@ -76,3 +76,51 @@ export function nextSceneStage(stat: SceneStat, cur: SceneStage, line = SCENE_LI
   if (k >= SCENE_STAGES.length - 1) return { scene: stat.scene, from: cur, to: cur, why: `もう一番上（${base}）`, stat };
   return { scene: stat.scene, from: cur, to: SCENE_STAGES[k + 1], why: `1段上げる（線を満たした・${base}）`, stat };
 }
+
+// ─── 2026-11-30 作業員L（統括役の決め ②）: 書き手の比べ。影の下書きと Claude の下書きを、竹内さんの実送信と同じ読み（judgeTurn）で並べる ───
+//   読みは呼ぶ側（scripts/lib/exam-writer-match.matchDraft）で両方に同じ物を当てる（見張りの verdict は窓が違うので使わない）。
+export type WriterMatchKind = "as_is" | "same_meaning" | "miss" | "na";
+const writerOk = (m: WriterMatchKind) => m === "as_is" || m === "same_meaning";
+/** 書き手の1つの番の比べ。どちらかが読めない（na）なら null（数えない）。同じ道＝どちらも合う／どちらも外す */
+export function writerScenePairOf(i: { scene: string | null; at: string; claude: WriterMatchKind; openai: WriterMatchKind }): ScenePair | null {
+  if (i.claude === "na" || i.openai === "na") return null;
+  const c = writerOk(i.claude), o = writerOk(i.openai);
+  return { scene: i.scene || "(場面なし)", at: i.at, claudeOk: c, openaiOk: o, agree: c === o };
+}
+
+// ─── 置き場所: 新しい表は作らず、今の rollout_overrides に場面ごとの行を持たせる（統括役の決め・列も足さない）───
+//   switch_name = PROVIDER_SCENE:<brain|writer>:<場面>・stage = off|pct:10|pct:50|all（rollout.parseStage と同じ形）。
+//   rollout-watch は名簿と _STAGE の名前しか見ない＝この行は見張りの対象外（戻すのはこの表の計算だけ）。
+export type SceneRoute = "brain" | "writer";
+export const sceneSwitchName = (route: SceneRoute, scene: string) => `PROVIDER_SCENE:${route}:${scene}`;
+export function sceneOfSwitchName(name: string): { route: SceneRoute; scene: string } | null {
+  const m = /^PROVIDER_SCENE:(brain|writer):(.+)$/.exec(name);
+  return m ? { route: m[1] as SceneRoute, scene: m[2] } : null;
+}
+const STAGE_TEXT: Record<SceneStage, string> = { claude: "off", pct10: "pct:10", pct50: "pct:50", openai: "all" };
+export const sceneStageText = (s: SceneStage) => STAGE_TEXT[s];
+export function sceneStageOfText(t: string | null | undefined): SceneStage {
+  const v = String(t ?? "").trim().toLowerCase();
+  if (v === "all") return "openai";
+  const m = /^pct:(\d+)$/.exec(v);
+  if (m) return Number(m[1]) >= 50 ? "pct50" : "pct10";
+  return "claude";
+}
+/** 晩の仕事の決め（純関数）: 戻す物だけ書く（自動）。上げる物は案だけ（朝の1枚に出して竹内さんに聞く・11/29 の竹内さんの決め） */
+export function sceneNightPlan(moves: ReadonlyArray<SceneMove & { route: SceneRoute }>): { backs: Array<{ name: string; stage: string; why: string }>; ups: Array<{ name: string; to: SceneStage; why: string }> } {
+  const backs: Array<{ name: string; stage: string; why: string }> = [], ups: Array<{ name: string; to: SceneStage; why: string }> = [];
+  for (const m of moves) {
+    const name = sceneSwitchName(m.route, m.scene);
+    if (m.to === "claude" && m.from !== "claude") backs.push({ name, stage: sceneStageText("claude"), why: m.why });
+    else if (SCENE_STAGES.indexOf(m.to) > SCENE_STAGES.indexOf(m.from)) ups.push({ name, to: m.to, why: m.why });
+  }
+  return { backs, ups };
+}
+/** 朝の1枚の1行 */
+export function sceneMorningLine(o: { pairsBrain: number; pairsWriter: number; ups: ReadonlyArray<{ name: string; to: SceneStage }>; backs: ReadonlyArray<{ name: string }>; wrote: boolean }): string {
+  const head = `- 場面ごとの切り替えの表（#670・影の比べ ブレイン ${o.pairsBrain}・書き手 ${o.pairsWriter}）`;
+  if (!o.ups.length && !o.backs.length) return `${head}: 動かす場面なし`;
+  const up = o.ups.length ? `上げる案（竹内さんに聞く）: ${o.ups.map((u) => `${u.name.replace(/^PROVIDER_SCENE:/, "")}→${u.to}`).join("・")}` : "";
+  const bk = o.backs.length ? `${o.wrote ? "戻した" : "戻す案"}: ${o.backs.map((b) => b.name.replace(/^PROVIDER_SCENE:/, "")).join("・")}` : "";
+  return `${head}: ${[up, bk].filter(Boolean).join("／")}`;
+}
