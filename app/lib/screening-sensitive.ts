@@ -162,3 +162,14 @@ export function dropScreeningSensitiveLines(text: string | null | undefined): st
 export function screeningPiiForcesClaude(action: string | null | undefined, hit: ScreeningSensitiveHit | null | undefined, env: Record<string, string | undefined> = typeof process === "undefined" ? {} : process.env): boolean {
   return !!hit && screeningPiiAixEnabled(env) && screeningPiiPinsAction(action);
 }
+
+/**
+ * 2026-11-29 作業員L（台帳 #885・試験の写しの伏せ）: 文の中の審査の事情の語を全部「［事情・伏せ］」にする（純関数）。
+ *   試験の写しで、材料に審査の事情があって DeepSeek に回せず「ブレインが null」になる問題だけに使う（本番の道では使わない）。
+ *   物件の条件の言い方（外国人可 等）も伏せる側に倒す（写しの中だけ・答えに関わらない問題に限って当てる）
+ */
+export function maskScreeningSensitive(text: string): string {
+  let t = String(text ?? "");
+  for (const r of RULES) t = t.replace(new RegExp(r.re.source, r.re.flags.includes("g") ? r.re.flags : `${r.re.flags}g`), "［事情・伏せ］");
+  return t;
+}

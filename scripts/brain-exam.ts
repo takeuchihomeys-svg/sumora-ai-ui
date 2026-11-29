@@ -45,6 +45,7 @@
 // 2026-11-04 作業員1・指揮役の了承: EXAM_CONCURRENCY=<1〜6>（11/04 から既定 4・=1 で今まで通り）… node を増やさずに1つの処理の中で問題を並べる。
 //   レーン＝テスト専用の会話（YUMA2〜YUMA5）1本・1問ずつ（同じ問題の回は同じレーンで順に）。会話の数で実際は4本まで（YUMA は使わない）。
 //   process.env・録音の札・試験の時計はレーンごと（scripts/lib/exam-lane.ts）。DeepSeek 等の 429 を見たら問題の区切りで並べる数を1つ減らす
+import { maskProblemScreening } from "./lib/exam-screening-mask";
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync, appendFileSync, existsSync, readdirSync, mkdirSync, copyFileSync, unlinkSync } from "node:fs";
 import { randomUUID, createHash } from "node:crypto";
@@ -266,7 +267,9 @@ type AcceptWhen = { acceptWhen?: { searchExhausted?: string[]; searchExhaustedAs
 function acceptStrictOf(p: { accept: string[]; acceptStrict?: string[] } & AcceptWhen): string[] { return p.acceptStrict?.length ? p.acceptStrict : acceptOf(p); }
 function acceptOf(p: { accept: string[] } & AcceptWhen): string[] { return EXHAUSTED_RULE && p.acceptWhen?.searchExhausted?.length ? p.acceptWhen.searchExhausted : p.accept; }
 /** 10/09: 全力サポートが正解の時は依頼も AIX の文で応える（spec の acceptWhen.searchExhaustedAsks）。それ以外はそのまま */
-function effectiveProblem(p: ExamProblem): ExamProblem {
+function effectiveProblem(p0: ExamProblem): ExamProblem {
+  // 2026-11-29 作業員L（台帳 #885）: 答えに審査の事情が関わらない問題（scripts/lib/exam-screening-mask.ts の名前の表）は、写しの材料の審査の事情を伏せて回す（q005）
+  const p = maskProblemScreening(p0);
   const ea = (p as ExamProblem & AcceptWhen).acceptWhen?.searchExhaustedAsks;
   return EXHAUSTED_RULE && p.acceptWhen?.searchExhausted?.length && ea?.length ? { ...p, asks: ea } : p;
 }
