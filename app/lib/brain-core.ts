@@ -309,6 +309,7 @@ import { buildScreeningRoomsBrainText } from "@/app/lib/listing-deal-status";
 // 2026-09-29 送った物件の設備の質問＝資料の設備欄から読んだ事実（equipment-question.ts・林田さん事例）
 import { loadEquipmentAnswerWithin } from "@/app/lib/equipment-answer-server";
 import { equipmentWishBrainLine } from "@/app/lib/equipment-question";
+import { moveInGeneralQuestionLine, moveInGeneralQuestionLineOn } from "@/app/lib/move-in-general-question"; // 2026-11-29 作業員A（#876）
 // 2026-09-30 手続きの質問（審査・入居までの期間と流れ・必要書類）は返信で答える／「確認した」系は資料に記載あり→資料・無し→AIX【確認した】（みこと事例）
 import { loadProcedureAnswerWithin, loadConfirmTopicRoutesWithin, type ProcedureAnswerMaterial, type ConfirmTopicMaterial } from "@/app/lib/procedure-answer-server";
 import { alignProcedureAsks, alignProcedurePriorities, procedureGeneralAskReplyOn } from "@/app/lib/procedure-ask-align"; // 2026-11-10 作業員1 型2 q374
@@ -3370,6 +3371,7 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   if (materialMissOn && materialMisses.length) customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${materialMissNote(materialMisses)}`;
   // 2026-11-23 作業員A（#648 の点検の印）: 照らし合わせの残りをブレインに足した時の字数（下の material_marks.exchange・記録だけ・off の時は付かない）
   let exchangeMarkLen = 0;
+  let moveInGeneralMarkLen = 0; // 2026-11-29 作業員A（#876）: MOVE_IN_GENERAL_QUESTION_LINE で1行を足した番の字数（material_marks.move_in_general）
   let equipWishMarkLen = 0; // 2026-11-23 作業員A（#648）: EQUIPMENT_WISH_LOOKUP で希望の1行を足した番の字数（material_marks.equip_wish・記録だけ）
   // 2026-11-12 作業員4: やり取りの照らし合わせの残り（事実の一覧・道の言葉なし）をブレインにも。道に触る所なので入口とは別スイッチ（既定 off CONDUCTOR_EXCHANGE_LEDGER_BRAIN=on）。毎回変わる並び（3）
   try {
@@ -3518,6 +3520,14 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
     // 2026-11-06 作業員1（型2・統括役「決め打ちをやめて材料＋ログに」）: 決め打ち（rule:procedure_question_*）を下げる時だけ、物件を指す問いか・資料の入居時期・竹内さんの数を材料に
     if (overrideDemoted("procedure_move_in")) customerStateBlockText += procedureMoveInBrainLine({ text: unrepliedTurn.text, targetName: procedureAnswer.plan.target?.name ?? null, moveInKnown: procedureAnswer.plan.mode !== "two_choice" });
     console.log(JSON.stringify({ tag: "brain:procedure-answer", conversationId, kinds: procedureAnswer.plan.question.kinds, mode: procedureAnswer.plan.mode, target: procedureAnswer.plan.target?.name ?? null, moveIn: procedureAnswer.plan.moveIn?.why ?? null, source: procedureAnswer.source }));
+  }
+  // 2026-11-29 作業員A（#876・竹内さんの決め 11/29・MOVE_IN_GENERAL_QUESTION_LINE 段階で読む・既定 off）: 物件を指していない入居時期の問いである事実だけを1行（何をするかは書かない）。
+  //   物件を指すかは決まった計算（引用・URL・号室・ここ／この物件・↑・候補・日付の見込み・この会話の物件の名前）。申込以降は付けない
+  if (!isPostApplyStatus(convStatus) && moveInGeneralQuestionLineOn()) {
+    const leadCustomer: typeof typedMessages = [];
+    for (const m of typedMessages) { if (m.sender !== "customer") break; leadCustomer.push(m); }
+    const mgl = moveInGeneralQuestionLine({ text: unrepliedTurn.text, quoted: leadCustomer.some((m) => !!m.quoted_message_id), propertyNames: (customerState?.properties ?? []).map((p) => p.building) });
+    if (mgl) { customerStateBlockText += `\n\n${mgl}`; moveInGeneralMarkLen = mgl.length; }
   }
   // 2026-11-11 作業員3（A2・弱い所 280/386/452/473）: 申込の意思の番だけ、お客様の申込の情報（記入・本人確認書類）がもう届いているかを材料に。
   //   竹内さんの分かれ目は入居希望日でなくここ（まだ→返信＋同じ番にフォーマット／届いた後→返信だけ）。会話の窓（20通）より前の記入も見るため、その会話の該当の通だけ引く（索引: conversation_id）。
@@ -3815,6 +3825,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (aixBoundaryMarkLen) materialMarks.aix_boundary = aixBoundaryMarkLen;
   if (pickupFlowMarkLen) materialMarks.pickup_promise_flow = pickupFlowMarkLen; // 2026-11-26 作業員A（BRAIN_PICKUP_PROMISE_FLOW=on の番だけ） // 2026-11-25 作業員A（BRAIN_CHECK_PROMISE_FLOW=on の番だけ・記録だけ） // 2026-11-25 作業員A（#688・AIX_STATE_CARD=on の番だけ・記録だけ）
   if (fulfilMarkLen) materialMarks.fulfil_turn = fulfilMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
+  if (moveInGeneralMarkLen) materialMarks.move_in_general = moveInGeneralMarkLen; // 2026-11-29 作業員A（#876・on の番だけ）
   if (equipWishMarkLen) materialMarks.equip_wish = equipWishMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   // 2026-11-27 作業員A: ⑥の差し替えが効く番（お客様の番がお礼・了承だけ）にだけ付く印 rule6_open_turn（試験の届いたかの関所用・on の時だけ・off は付かない）
   if (rule6OpenPromiseOn() && !BRAIN_RULES_678_FACTS_ON && isAckOnlyTurn(String(unrepliedTurn.text ?? ""))) materialMarks.rule6_open_turn = 1;
