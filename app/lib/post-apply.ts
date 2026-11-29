@@ -44,6 +44,7 @@ import { DRAFT_SKIP_STATUSES } from "./conversation-status";
 import { examplePiiReason } from "./example-pii-guard";
 import { altPiiSignal, altReapplyGateEnabled } from "./alt-pii-gate";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
+import { isGuarantorContactFilled } from "./guarantor-contact-filled";
 import { resolveParallelSecond, staffParallelChoiceOf, staffParallelChoiceAt, parallelSecondEnabled, parallelSecondDeepseekEnabled, PARALLEL_STATUSES, PARALLEL_WINDOW_BEFORE_MS, PARALLEL_LOOKBACK_MS, PARALLEL_BACK_GRACE_MS, type ParallelState, type ParallelInput } from "./parallel-second";
 
 export type PostApplyFacts = {
@@ -72,6 +73,11 @@ export type PostApplyFacts = {
    *   resolvePostApply と戻しの判定（badgeMovedBackCore・badgeMovedBackForDeepseek）の線に入れる。フォームの記録が読めない時は true にしない（今まで通り押下も線）
    */
   applicationLineDocsOnly?: boolean;
+  /**
+   * 2026-11-30 作業員A（統括役の決め・9b9b81ba）: 緊急連絡先・連帯保証人の欄に値（名前・続柄・電話番号）を書いたお客様の通の最後の時刻（guarantor-contact-filled.ts）。
+   *   書類だけの線（toDocsOnlyLine）の時だけ記入済みフォームと同じに数える（off の時は使わない＝今まで通り）
+   */
+  guarantorContactAt?: string | null;
   /** 上が true の時の【申込へ】の最後の押下（線には使わない・2番手の線〔parallelSecondCutoff〕だけは安全側に入れる） */
   applicationPushOnlyAt?: string | null;
   /**
@@ -124,7 +130,10 @@ function applicationRecordLatest(f: PostApplyFacts): number {
  */
 export function toDocsOnlyLine(f: PostApplyFacts, formRead: boolean): PostApplyFacts {
   if (!formRead) return f;
-  return { ...f, applicationLineDocsOnly: true, applicationPushOnlyAt: f.applicationPushAt ?? null, applicationPushAt: null };
+  // 緊急連絡先・連帯保証人の値の通も申込の記録（記入済みフォームと同じ欄に遅い方を入れる＝線・DeepSeek の線・2番手の線が全部同じに見る）
+  const forms = [f.applicationFormAt, f.guarantorContactAt].filter((x): x is string => !!x && ms(x) !== null);
+  const formAt = forms.length ? forms.reduce((a, b) => ((ms(b) ?? 0) > (ms(a) ?? 0) ? b : a)) : (f.applicationFormAt ?? null);
+  return { ...f, applicationLineDocsOnly: true, applicationPushOnlyAt: f.applicationPushAt ?? null, applicationPushAt: null, applicationFormAt: formAt };
 }
 
 /** 申込以降の会話か（純関数）。理由も返す（ログ・監査用）。movedBack は「申込の記録はあるが、その後に戻した」 */
@@ -302,6 +311,7 @@ export async function loadPostApplyFacts(sb: Sb, conversationId: string): Promis
     deepseekCutoffAt: row?.deepseek_cutoff_at ?? null,
     applicationFormAt: form.error ? null : (((form.data ?? []) as Array<{ created_at?: string | null; text?: string | null }>).find((m) => isFilledApplicationForm(m.text))?.created_at ?? null),
     applicationFormUnreadable: !!form.error,
+    guarantorContactAt: form.error ? null : (((form.data ?? []) as Array<{ created_at?: string | null; text?: string | null }>).find((m) => isGuarantorContactFilled(m.text))?.created_at ?? null),
   };
   // 2026-11-30 作業員A（#882）: 申込の線を書類だけに（段階で読む・既定 off）。フォームの記録が読めた時だけ（読めない・フォームの線が off なら今まで通り押下も線）
   const facts: PostApplyFacts = applicationLineDocsOnlyOn() ? toDocsOnlyLine(raw, formOn && !form.error) : raw;

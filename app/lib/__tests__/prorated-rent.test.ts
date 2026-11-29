@@ -1,6 +1,6 @@
 // 実行: npx tsx app/lib/__tests__/prorated-rent.test.ts（台帳 #882 ③）
 import assert from "node:assert/strict";
-import { proratedRent, daysInMonth, proratedMonthOf, proratedRentLine, PRORATED_ASK_RE, isProratedAsk } from "../prorated-rent";
+import { proratedRent, daysInMonth, proratedMonthOf, proratedRentLine, PRORATED_ASK_RE, isProratedAsk, reconcileRentSources } from "../prorated-rent";
 
 assert.equal(daysInMonth(2026, 12), 31); assert.equal(daysInMonth(2026, 11), 30); assert.equal(daysInMonth(2028, 2), 29);
 // bb8af82a 11-12「12月分の日割り家賃は￥2870円/1日」（管理費込み 89,000 と見た時）
@@ -42,5 +42,22 @@ assert.equal(proratedRent(0, "2026-12-01"), null); assert.equal(proratedRent(80_
   // 問いの形の短い通だけ（貼った見積書の「日割家賃」の行には当てない）
   assert.ok(isProratedAsk("12月分の日割りはいくらですか？") && isProratedAsk("日割り家賃ってかかりますか") && isProratedAsk("日割り教えてください"));
   assert.ok(!isProratedAsk("日割りでお願いします") && !isProratedAsk(`お見積り\n賃料 63,000\n日割家賃 15,000\n${"・".repeat(200)}`));
+}
+// ═══ 出所の決め（統括役の決め 11/30: 見積の記録が一番・食い違いは出さない）═══
+{
+  const sent = { rentYen: 83_000, adminYen: 6_000, source: "sent_image" as const };
+  const pick = { rentYen: 83_000, adminYen: 6_000, source: "pickup" as const };
+  // 見積の記録なし → 竹内さんの決めの順（送った画像の読み → ピックアップの資料）
+  assert.deepEqual(reconcileRentSources(null, [sent, pick]), { kind: "use", pair: sent, estimateChecked: false });
+  assert.deepEqual(reconcileRentSources(null, [pick]), { kind: "use", pair: pick, estimateChecked: false });
+  assert.deepEqual(reconcileRentSources(null, []), { kind: "none", why: "no_amount" });
+  // 見積の記録が家賃だけ・家賃＋管理費のどちらでも合えば使う
+  assert.deepEqual(reconcileRentSources(83_000, [sent]), { kind: "use", pair: sent, estimateChecked: true });
+  assert.deepEqual(reconcileRentSources(89_000, [sent]), { kind: "use", pair: sent, estimateChecked: true });
+  // 合わない（3d2b1f6a の形: 読みは 74,000・見積は 63,000＋8,000）→ 出さない
+  assert.equal(reconcileRentSources(63_000, [{ rentYen: 66_000, adminYen: 8_000, source: "sent_image" }]).kind, "mismatch");
+  // 見積の記録だけ（管理費が分からない）→ 出さない
+  assert.deepEqual(reconcileRentSources(83_000, []), { kind: "none", why: "estimate_only" });
+  assert.ok(proratedRentLine({ name: "x", roomNo: "1", rentYen: 83_000, adminYen: 6_000, source: "sent_image", month: { y: 2026, m: 12, d: null, label: "12月分" }, estimateChecked: true })!.line.includes("見積の記録と合う"));
 }
 console.log("prorated-rent: PASS");

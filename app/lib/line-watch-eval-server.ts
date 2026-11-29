@@ -19,6 +19,7 @@ import {
 } from "./line-watch-daily";
 import { isTestConversation } from "./test-conversations";
 import { applicationLineDocsOnlyOn, isFilledApplicationForm, APPLICATION_FORM_PREFILTER, applicationFormLineEnabled } from "./post-apply";
+import { isGuarantorContactFilled } from "./guarantor-contact-filled";
 import { loadLineWatch } from "./line-watch-server";
 import { BRAIN_AIX_LABELS } from "./aix-button-view";
 import { detectOutgoingResidue } from "./outgoing-residue";
@@ -79,7 +80,7 @@ export async function loadPostApplyTimelines(sb: SupabaseClient, convIds: string
       try {
         const forms = await readAll<{ conversation_id: string; created_at: string; text: string | null }>((f, t) => sb.from("messages").select("conversation_id, created_at, text").in("conversation_id", chunk).eq("sender", "customer").or(APPLICATION_FORM_PREFILTER).order("created_at").order("id").range(f, t));
         for (const id of chunk) { const g = get(id); g.docsOnly = true; g.applicationForms = []; }
-        for (const m of forms) if (isFilledApplicationForm(m.text)) (get(m.conversation_id).applicationForms as string[]).push(m.created_at);
+        for (const m of forms) if (isFilledApplicationForm(m.text) || isGuarantorContactFilled(m.text)) (get(m.conversation_id).applicationForms as string[]).push(m.created_at);
       } catch (e) {
         console.warn("[line-watch] 申込フォームの時刻が読めない（今まで通り押下も線）:", e instanceof Error ? e.message : String(e));
       }

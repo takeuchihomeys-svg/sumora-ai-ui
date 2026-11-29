@@ -10,6 +10,7 @@ import {
 } from "../post-apply";
 import { postApplyAtTurn } from "../line-watch-scope";
 import { altPiiSignal, altPiiGateEnabled } from "../alt-pii-gate";
+import { isGuarantorContactFilled } from "../guarantor-contact-filled";
 
 let passed = 0, failed = 0; const failures: string[] = []; let current = "";
 function describe(name: string, fn: () => void | Promise<void>) { current = name; return fn(); }
@@ -169,6 +170,38 @@ async function main() {
       });
     });
     await it("値の無いふつうの文は網に当たらない（止めすぎない）", () => eq(altPiiSignal("内覧は土曜の午後でお願いします"), null));
+  });
+
+  // ═══ 緊急連絡先・連帯保証人の値（統括役の決め 11/30・9b9b81ba の形・値は作り物）═══
+  await describe("緊急連絡先・連帯保証人の欄＋値も申込の記録", async () => {
+    const GC = "緊急連絡先\n山田太郎　ヤマダタロウ\n大阪府大阪市北区テスト町1-2-3\n090-0000-1111\n父親";
+    await it("判定: 欄＋番号・欄＋続柄・欄＋名前は当たる", () => {
+      eq(isGuarantorContactFilled(GC), true);
+      eq(isGuarantorContactFilled("連帯保証人\n続柄：母\n勤務先 テスト株式会社"), true);
+      eq(isGuarantorContactFilled("緊急連絡先\nお名前 山田花子\n大阪府"), true);
+      eq(isGuarantorContactFilled("まだ審査出してなかったら緊急連絡先09000001111にして欲しいです"), true);
+    });
+    await it("判定: 問い・欄の名前だけ・空の型紙は当たらない", () => {
+      eq(isGuarantorContactFilled("緊急連絡先って要りますか？"), false);
+      eq(isGuarantorContactFilled("友人の緊急連絡先でも行けますか？"), false);
+      eq(isGuarantorContactFilled("緊急連絡先は父でも大丈夫ですか\n母は遠方です"), false);
+      eq(isGuarantorContactFilled("連帯保証人欄は空白のままで大丈夫ですか？"), false);
+      eq(isGuarantorContactFilled("【緊急連絡先】\n・お名前・続柄\n・電話番号"), false);
+      eq(isGuarantorContactFilled("保証人代行\n緊急連絡先代行は\n使えませんか？"), false);
+    });
+    await it("on: 戻した後に緊急連絡先の値が届いた＝また申込以降・渡さない（9b9b81ba の形）", async () => {
+      await withEnv("on", async () => {
+        const f = await load({ conv: conv({ status_manual_back_at: BACK, deepseek_cutoff_at: BACK }), pushes: [PUSH, T("2026-11-07T00:00:00Z")], docs: [DOC], msgs: [{ created_at: T("2026-11-07T01:00:00Z"), text: GC }] });
+        eq(f.applicationFormAt, T("2026-11-07T01:00:00Z"));
+        eq(resolvePostApply(f).postApply, true); eq(deepseekSafeCutoff(f), null); eq(deepseekSafeCutoff(f, { reapply: true }), null);
+      });
+    });
+    await it("off: 今まで通り（緊急連絡先の値は線に使わない）", async () => {
+      await withEnv(undefined, async () => {
+        const f = await load({ conv: conv(), pushes: [], docs: [], msgs: [{ created_at: FORM_AT, text: GC }] });
+        eq(f.applicationFormAt, null); eq(resolvePostApply(f).postApply, false);
+      });
+    });
   });
 
   await describe("見張りの線（line-watch-scope.postApplyAtTurn）も同じ線", async () => {

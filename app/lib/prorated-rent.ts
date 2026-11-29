@@ -70,11 +70,34 @@ export function proratedMonthOf(textsNewestFirst: ReadonlyArray<{ text: string |
   return null;
 }
 
+/**
+ * 額の出所を決める（純関数・2026-11-30 統括役の決め）: その部屋の見積の記録（estimate_records.rent）があればそれを一番に見る。
+ *   ⚠ 実データ（11/30 の突き合わせ・同じ部屋の送った資料の読み取りと比べた 130行）: 見積の記録の rent は、本文の【】・物件確認の名前の行では家賃だけ（53/63）、
+ *   費用メモの行では家賃だけ 32・家賃＋管理費 34 と割れていた＝見積の記録だけでは管理費が分からない。
+ *   → 見積の記録がある時は、資料（送った画像の読み取り → 売上サポの資料の順）の家賃か家賃＋管理費が見積の記録と同じ時だけ資料の額を使う。
+ *     合わない時は計算しない（mismatch＝印に「食い違い」）。見積の記録だけで資料が無い時も計算しない（管理費が分からない）。
+ *   見積の記録が無い時は竹内さんの決めの順（送った画像の読み取り → 売上サポの資料）のまま。
+ */
+export type RentPair = { rentYen: number; adminYen: number; source: "sent_image" | "pickup" };
+export function reconcileRentSources(estimateRentYen: number | null | undefined, pairs: ReadonlyArray<RentPair>):
+  | { kind: "use"; pair: RentPair; estimateChecked: boolean }
+  | { kind: "mismatch"; estimateRentYen: number; pair: RentPair }
+  | { kind: "none"; why: "estimate_only" | "no_amount" } {
+  const p = pairs[0];
+  const e = typeof estimateRentYen === "number" && Number.isFinite(estimateRentYen) && estimateRentYen > 0 ? estimateRentYen : null;
+  if (e === null) return p ? { kind: "use", pair: p, estimateChecked: false } : { kind: "none", why: "no_amount" };
+  if (!p) return { kind: "none", why: "estimate_only" };
+  if (e === p.rentYen || e === p.rentYen + p.adminYen) return { kind: "use", pair: p, estimateChecked: true };
+  return { kind: "mismatch", estimateRentYen: e, pair: p };
+}
+
 const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
 /** 材料の1行（事実だけ・何を書くかは書かない）。家賃・管理費が無い・月が無い時は null */
 export function proratedRentLine(o: {
   name: string; roomNo: string | null; rentYen: number | null | undefined; adminYen: number | null | undefined;
   source: "sent_image" | "pickup"; month: ProratedMonth | null;
+  /** 見積の記録（estimate_records.rent）と合うのを確かめた */
+  estimateChecked?: boolean;
 }): { line: string; perDay: number } | null {
   if (!o.month || !Number.isFinite(o.rentYen ?? NaN) || (o.rentYen ?? 0) <= 0 || !Number.isFinite(o.adminYen ?? NaN) || (o.adminYen ?? -1) < 0) return null;
   const total = (o.rentYen as number) + (o.adminYen as number);
@@ -82,7 +105,7 @@ export function proratedRentLine(o: {
   const md = daysInMonth(y, m);
   const r = proratedRent(total, `${y}-${m}-${d ?? 2}`);
   if (!r) return null;
-  const src = o.source === "sent_image" ? "お送りした資料の読み取り" : "売上サポの資料";
+  const src = (o.source === "sent_image" ? "お送りした資料の読み取り" : "売上サポの資料") + (o.estimateChecked ? "・見積の記録と合う" : "");
   const head = `【日割の家賃（決まった計算・会社の決まり prorated_rent に合わせる）】${o.name}${o.roomNo ? ` ${o.roomNo}号室` : ""}: 家賃 ${yen(o.rentYen as number)}＋管理費 ${yen(o.adminYen as number)}＝${yen(total)}（${src}）。${m}月は${md}日 → 1日あたり ${yen(r.perDay)}（円未満切り捨て）。`;
   const tail = d === null ? "入居日が決まれば 入居日〜月末の日数 × 1日あたり＋翌月分の前家賃（1日入居は日割なし・前家賃1ヶ月分のみ）。"
     : d === 1 ? `${m}月1日入居は日割なし（前家賃1ヶ月分のみ）。`

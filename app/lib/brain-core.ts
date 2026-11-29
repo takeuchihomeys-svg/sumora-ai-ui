@@ -3381,6 +3381,7 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   let exchangeMarkLen = 0;
   let contractScreeningMark = 0; // 2026-11-29 作業員A（#882 ②）: 審査の通りやすさの問いから保証会社の行を読んだ番（material_marks.contract_screening_guarantor）
   let contractAllSentMark = 0; // 2026-11-29 作業員A（#882 ⑤）: 送った物件の全体を指す問いで並べた物件の数（material_marks.contract_all_sent）
+  let proratedRentMismatchMark = 0; // 2026-11-30 作業員A（#882 ③）: 見積の記録と資料の家賃が食い違って出さなかった番（material_marks.prorated_rent_mismatch）
   let proratedRentMarkLen = 0; // 2026-11-30 作業員A（#882 ③）: PRORATED_RENT_LINE で日割の1行を足した番の字数（material_marks.prorated_rent_line）
   let moveInGeneralMarkLen = 0; // 2026-11-29 作業員A（#876）: MOVE_IN_GENERAL_QUESTION_LINE で1行を足した番の字数（material_marks.move_in_general）
   let equipWishMarkLen = 0; // 2026-11-23 作業員A（#648）: EQUIPMENT_WISH_LOOKUP で希望の1行を足した番の字数（material_marks.equip_wish・記録だけ）
@@ -3597,9 +3598,10 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
       const recentCustomer = typedMessages.filter((m) => m.sender === "customer").map((m) => ({ text: m.text, at: m.created_at }))
         .sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 30);
       const pr = await loadProratedRentLineWithin(6_000, { conversationId, customerText: unrepliedTurn.text, recentCustomer, target: focusRoomForMaterial ? { name: focusRoomForMaterial.name, roomNo: focusRoomForMaterial.roomNo ?? null } : null });
-      if (pr) {
+      if (pr?.mismatch) proratedRentMismatchMark = 1; // 見積の記録と資料の額が食い違う（1行は出さない・統括役の決め 11/30）
+      else if (pr) {
         customerStateBlockText += `\n\n${pr.line}`; proratedRentMarkLen = pr.line.length;
-        console.log(JSON.stringify({ tag: "brain:prorated-rent", conversationId, source: pr.source, perDay: pr.perDay }));
+        console.log(JSON.stringify({ tag: "brain:prorated-rent", conversationId, source: pr.source, estimateChecked: pr.estimateChecked, perDay: pr.perDay }));
       }
     } catch (e) { console.warn("[brain-core] prorated-rent skipped:", e instanceof Error ? e.message : String(e)); }
   }
@@ -3852,6 +3854,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (aixBoundaryMarkLen) materialMarks.aix_boundary = aixBoundaryMarkLen;
   if (pickupFlowMarkLen) materialMarks.pickup_promise_flow = pickupFlowMarkLen; // 2026-11-26 作業員A（BRAIN_PICKUP_PROMISE_FLOW=on の番だけ） // 2026-11-25 作業員A（BRAIN_CHECK_PROMISE_FLOW=on の番だけ・記録だけ） // 2026-11-25 作業員A（#688・AIX_STATE_CARD=on の番だけ・記録だけ）
   if (fulfilMarkLen) materialMarks.fulfil_turn = fulfilMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
+  if (proratedRentMismatchMark) materialMarks.prorated_rent_mismatch = proratedRentMismatchMark; // 2026-11-30 作業員A（#882 ③・食い違い）
   if (proratedRentMarkLen) materialMarks.prorated_rent_line = proratedRentMarkLen; // 2026-11-30 作業員A（#882 ③・on の番だけ）
   if (moveInGeneralMarkLen) materialMarks.move_in_general = moveInGeneralMarkLen; // 2026-11-29 作業員A（#876・on の番だけ）
   if (contractScreeningMark) materialMarks.contract_screening_guarantor = contractScreeningMark; // 2026-11-29 作業員A（#882 ②・on の番だけ）

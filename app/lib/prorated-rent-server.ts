@@ -11,7 +11,7 @@ import { pickEquipmentTargets, type SentPropertyLite } from "@/app/lib/equipment
 import { parseLoose } from "@/app/lib/property-name-loose";
 import { canonicalRoomNo } from "@/app/lib/room-no";
 import { parseListingTerms } from "@/app/lib/listing-terms";
-import { isProratedAsk, proratedMonthOf, proratedRentLine } from "@/app/lib/prorated-rent";
+import { isProratedAsk, proratedMonthOf, proratedRentLine, reconcileRentSources, type RentPair } from "@/app/lib/prorated-rent";
 
 export function proratedRentLineOn(env: Record<string, string | undefined> = process.env): boolean {
   return stagedOn("PRORATED_RENT_LINE", env, STAGE_OFF);
@@ -25,7 +25,9 @@ const sameRoom = (aName: string | null | undefined, aRoom: string | null | undef
 };
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-export type ProratedRentMaterial = { line: string; perDay: number; source: "sent_image" | "pickup"; target: { name: string; roomNo: string | null } };
+export type ProratedRentMaterial = { line: string; perDay: number; source: "sent_image" | "pickup"; estimateChecked: boolean; target: { name: string; roomNo: string | null }; mismatch?: false }
+  /** 見積の記録と資料の額が合わない（1行は出さない・印 prorated_rent_mismatch だけ） */
+  | { mismatch: true; line: null; target: { name: string; roomNo: string | null } };
 
 export async function loadProratedRentLine(o: {
   conversationId: string; customerText: string; nowIso?: string;
@@ -50,21 +52,33 @@ export async function loadProratedRentLine(o: {
   }
   if (!target?.roomNo) return skip("no_target_room");
   const t = target;
+  // 額の候補: ① 送った画像の読み取り ② 売上サポの資料（家賃・管理費の両方が読めた物だけ）
+  const pairs: RentPair[] = [];
   const fromSent = sentRows.find((r) => sameRoom(r.property_name, r.room_no, t.name, t.roomNo) && num(r.facts?.rent) !== null && num(r.facts?.admin_fee_yen) !== null);
-  if (fromSent) {
-    const r = proratedRentLine({ name: t.name, roomNo: t.roomNo, rentYen: num(fromSent.facts?.rent), adminYen: num(fromSent.facts?.admin_fee_yen), source: "sent_image", month });
-    if (r) return { ...r, source: "sent_image", target: t };
-  }
+  if (fromSent) pairs.push({ rentYen: num(fromSent.facts?.rent)!, adminYen: num(fromSent.facts?.admin_fee_yen)!, source: "sent_image" });
   const since = new Date(Date.parse(nowIso) - 60 * 86_400_000).toISOString();
-  const { data: picks } = await supabase.from("property_pickups").select("property_name, room_no, pdf_text, created_at")
-    .eq("conversation_id", o.conversationId).gte("created_at", since).not("pdf_text", "is", null).order("created_at", { ascending: false }).limit(60);
+  const [{ data: picks }, { data: ests }] = await Promise.all([
+    supabase.from("property_pickups").select("property_name, room_no, pdf_text, created_at")
+      .eq("conversation_id", o.conversationId).gte("created_at", since).not("pdf_text", "is", null).order("created_at", { ascending: false }).limit(60),
+    // 見積の記録（その部屋の一番新しい家賃）を一番に見る（統括役の決め 11/30）
+    supabase.from("estimate_records").select("property_name, room_no, rent, created_at")
+      .eq("conversation_id", o.conversationId).not("rent", "is", null).lte("created_at", nowIso).order("created_at", { ascending: false }).limit(40),
+  ]);
   for (const pk of (picks ?? []) as Array<{ property_name: string | null; room_no: string | null; pdf_text: string | null; created_at: string }>) {
     if (!sameRoom(pk.property_name, pk.room_no, t.name, t.roomNo)) continue;
     const lt = parseListingTerms(pk.pdf_text, { today: pk.created_at });
-    const r = proratedRentLine({ name: t.name, roomNo: t.roomNo, rentYen: lt.rentYen, adminYen: lt.adminFeeYen, source: "pickup", month });
-    if (r) return { ...r, source: "pickup", target: t };
+    if (num(lt.rentYen) !== null && (lt.rentYen as number) > 0 && num(lt.adminFeeYen) !== null) { pairs.push({ rentYen: lt.rentYen as number, adminYen: lt.adminFeeYen as number, source: "pickup" }); break; }
   }
-  return skip("no_amount");
+  const est = ((ests ?? []) as Array<{ property_name: string | null; room_no: string | null; rent: number | null }>).find((e) => sameRoom(e.property_name, e.room_no, t.name, t.roomNo));
+  const rc = reconcileRentSources(est?.rent ?? null, pairs);
+  if (rc.kind === "mismatch") {
+    console.log(JSON.stringify({ tag: "prorated-rent:mismatch", conv: o.conversationId.slice(0, 8), estimate: rc.estimateRentYen, rent: rc.pair.rentYen, admin: rc.pair.adminYen, source: rc.pair.source }));
+    return { mismatch: true, line: null, target: t };
+  }
+  if (rc.kind === "none") return skip(rc.why);
+  const r = proratedRentLine({ name: t.name, roomNo: t.roomNo, rentYen: rc.pair.rentYen, adminYen: rc.pair.adminYen, source: rc.pair.source, month, estimateChecked: rc.estimateChecked });
+  if (!r) return skip("no_amount");
+  return { ...r, source: rc.pair.source, estimateChecked: rc.estimateChecked, target: t };
 }
 
 /** 時間の枠つき（ブレインを待たせない）。枠を過ぎた・失敗は null＝今まで通り */
