@@ -1902,10 +1902,12 @@ async function analyzeConversationDeep(...args: Parameters<typeof analyzeConvers
   const [conversationId, isUrgent, convStatus, propertyCustomerId, source, opts] = args;
   if (!meta || opts?.recheck || (source ?? "brain") !== "brain") return meta;
   const { deepRecheckOn, deepRecheckFor, deepRecheckDigest } = await import("@/app/lib/brain-depth");
-  if (!deepRecheckOn()) return meta;
   const aixOf = (m: SuggestedAixMeta | null) => (m?.action && m.reply_mode !== "auto_reply" ? String(m.action) : null);
   // 統括の前半の重点（作業員5・meta.conductor_focus＝{ focus, why }）を受け取る口。無い時は今まで通り
   const rc = deepRecheckFor(meta.brain_depth ?? null, aixOf(meta), meta.conductor_focus ?? null);
+  // 2026-11-29 作業員L（印を足す順 #87・記録だけ）: 読み直す理由がある番（on なら読み直す番）に印 deep_recheck_due（off の時も付く・答えは変えない）
+  if (rc) meta.material_marks = { ...(meta.material_marks ?? {}), deep_recheck_due: 1 };
+  if (!deepRecheckOn()) return meta;
   if (!rc) return meta;
   const t0 = Date.now();
   const again = await analyzeConversationCore(conversationId, isUrgent, convStatus, propertyCustomerId, source, { ...(opts ?? {}), recheck: rc }).catch(() => null);
@@ -1913,6 +1915,7 @@ async function analyzeConversationDeep(...args: Parameters<typeof analyzeConvers
   console.log(JSON.stringify({ tag: "brain:deep-recheck", conversationId, dr, ok: !!again, ms: Date.now() - t0 }));
   if (!again) { meta.deep_recheck_digest = `${dr}:fail`; return meta; }
   again.deep_recheck_digest = dr;
+  again.material_marks = { ...(again.material_marks ?? {}), deep_recheck_due: 1 }; // 2026-11-29 作業員L: 読み直した番も同じ印
   return again;
 }
 
