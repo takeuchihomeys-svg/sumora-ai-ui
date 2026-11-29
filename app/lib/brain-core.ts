@@ -3450,6 +3450,7 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   } catch (e) { console.warn(JSON.stringify({ tag: "check-promise-flow-failed", error: e instanceof Error ? e.message : String(e) })); }
   // 2026-11-26 作業員A（竹内さんの決め 11/26・BRAIN_PICKUP_PROMISE_FLOW=on の時だけ・既定 off）: 探す約束の後のお礼だけの番に、送れる候補の有無と竹内さんの決めの1行
   let pickupFlowMarkLen = 0;
+  let aixUsageContextMarkLen = 0; // 2026-11-30 作業員A（#688・AIX_USAGE_CONTEXT_LINE=on の番だけ）
   let aixBoundaryMarkLen = 0; // 2026-11-26 作業員A（#688・AIX_BOUNDARY_LINE=on の番だけ）
   try {
     const ppf = await import("@/app/lib/pickup-promise-flow");
@@ -3480,6 +3481,16 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
       if (ln) { flowMarks.abd = bsAB[0].aix === "返信" ? "reply" : bsAB[0].aix; /* #783 使った目印 */ customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${ln}`; aixBoundaryMarkLen = ln.length; materialBlocks.push({ key: "aix_boundary", text: ln, from: "cs" }); }
     }
   } catch (e) { console.warn(JSON.stringify({ tag: "aix-boundary-failed", error: e instanceof Error ? e.message : String(e) })); }
+  // 2026-11-30 作業員A（#688・AIX_USAGE_CONTEXT_LINE 段階で読む・既定 off）: 今の番と同じ状況（お客様の通×こちらの前の通×直前の AIX）で竹内さんがどう動いたかの1行（記録・決まりではない）。印 aix_usage_context
+  if (!isPostApplyStatus(convStatus)) {
+    try {
+      const uc = await import("@/app/lib/aix-usage-context-server");
+      if (uc.aixUsageContextLineOn()) {
+        const ln = uc.aixUsageContextLineFor(typedMessages, aixLogs);
+        if (ln) { customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${ln}`; aixUsageContextMarkLen = ln.length; }
+      }
+    } catch (e) { console.warn(JSON.stringify({ tag: "aix-usage-context-failed", error: e instanceof Error ? e.message : String(e) })); }
+  }
   if (briefOnNow) {
     try {
       const el = await import("@/app/lib/exchange-ledger");
@@ -3852,6 +3863,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (estimateReactionMarkLen) materialMarks.estimate_reaction = estimateReactionMarkLen; // 2026-11-28 作業員L（BRAIN_ESTIMATE_REACTION=on の番だけ・off は付かない）
   if (karteMarkLen) materialMarks.customer_karte = karteMarkLen; // 2026-11-27 作業員L（#806・CUSTOMER_KARTE=on の番だけ） // 2026-11-27 作業員L（MOVE_IN_LINE=on の番だけ）
   if (aixBoundaryMarkLen) materialMarks.aix_boundary = aixBoundaryMarkLen;
+  if (aixUsageContextMarkLen) materialMarks.aix_usage_context = aixUsageContextMarkLen; // 2026-11-30 作業員A（#688）
   if (pickupFlowMarkLen) materialMarks.pickup_promise_flow = pickupFlowMarkLen; // 2026-11-26 作業員A（BRAIN_PICKUP_PROMISE_FLOW=on の番だけ） // 2026-11-25 作業員A（BRAIN_CHECK_PROMISE_FLOW=on の番だけ・記録だけ） // 2026-11-25 作業員A（#688・AIX_STATE_CARD=on の番だけ・記録だけ）
   if (fulfilMarkLen) materialMarks.fulfil_turn = fulfilMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   if (proratedRentMismatchMark) materialMarks.prorated_rent_mismatch = proratedRentMismatchMark; // 2026-11-30 作業員A（#882 ③・食い違い）
