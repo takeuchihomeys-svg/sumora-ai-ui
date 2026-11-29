@@ -38,6 +38,8 @@ import { misreadMetricRowsOf, type MisreadRow } from "../app/lib/route-station-m
 import { stationWindowFromRow, stationWindowStepNote } from "../app/lib/route-station-daily";
 import { countChangeMorningLine } from "./lib/count-change-marks";
 import { linkHolesMorningLine } from "./lib/switch-links";
+import { toolMapMorningLine, type ToolPlace } from "./lib/tool-route-map";
+import { examCacheRoot as examCacheRootTm } from "./lib/llm-cassette";
 import { buildSwitchLinks } from "./build-switch-links";
 import { comboDaily } from "./lib/combo-daily";
 import { foundationFill } from "./foundation-fill";
@@ -179,6 +181,8 @@ async function main() {
   { const cc = countChangeMorningLine(jstDay(now)); if (cc) lines.push(cc); }
   // 2026-11-29 作業員L（竹内さん 11/29「スイッチも連携できる部分はちゃんと連携」）: スイッチのつながりの穴 ①作っても使われない・②読んでも届かない（コードの既定・費用0）
   try { lines.push(linkHolesMorningLine(buildSwitchLinks().holes)); } catch (e) { lines.push(`- スイッチのつながりの穴: 失敗（${String(e).slice(0, 60)}）`); }
+  // 2026-11-29 作業員L: 道具の道筋の地図（晩の仕事が書いた tool-route-map.json を読むだけ）
+  try { const tm = JSON.parse(readFileSync(join(examCacheRootTm(), "tool-route-map.json"), "utf8")) as { places: ToolPlace[]; mismatch: unknown[] }; lines.push(`${toolMapMorningLine(tm.places)}｜台帳の段との食い違い ${tm.mismatch.length}`); } catch { /* 晩の仕事がまだ */ }
   if (doCore) {
     const cl = await checkLinkage().catch(() => null);
     if (cl) {
