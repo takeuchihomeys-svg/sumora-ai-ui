@@ -5,6 +5,8 @@
 //   実行: npx tsx scripts/audit-promise-reminders.ts --b1=<audit-promise-kept の json> [--days=28] [--json=<出力>]
 import { readFileSync, writeFileSync } from "node:fs";
 import { dueSoonPromisesOf, weekendPromisesOf, type OpenPromise } from "../app/lib/promise-reminders";
+import { join } from "node:path";
+import { examCacheRoot } from "./lib/llm-cassette";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const JST = 9 * 3_600_000;
@@ -39,4 +41,6 @@ if (require.main === module) {
   const n = s.days.length || 1;
   console.log(`約束の知らせ（shadow・${s.days.length}日）: ①期限の前 1日あたり ${(s.dueSoonTotal / n).toFixed(1)}件（計 ${s.dueSoonTotal}・後で外れた約束のうち前日に知らせが出ていた ${s.dueSoonMissedTotal}/${s.missedAll}）／②週明け 計 ${s.weekendTotal}件`);
   if (arg("json")) writeFileSync(arg("json"), JSON.stringify(s, null, 1));
+  // --write-json: 朝の1枚が読む置き場（<exam-cache>/promise-reminders.json・数日の shadow を竹内さんに見せてから on を聞く）
+  if (process.argv.includes("--write-json")) writeFileSync(join(examCacheRoot(), "promise-reminders.json"), JSON.stringify({ at: new Date().toISOString(), perDay: +(s.dueSoonTotal / n).toFixed(1), ...s }, null, 1));
 }

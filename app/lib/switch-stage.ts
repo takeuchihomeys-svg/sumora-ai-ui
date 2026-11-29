@@ -47,7 +47,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PROMISE_CALL_VIEW_FULFIL", defaultStage: { kind: "off" } },
   { name: "COMPANY_FACT_PAYMENT_TRANSFER_FIRST", defaultStage: { kind: "off" } },
   { name: "REACTION_PASS_WIDE", defaultStage: { kind: "off" } },
-  { name: "LEDGER_ESTIMATE_DECL_WIDE", defaultStage: { kind: "off" } }, // 2026-11-30 作業員L（#878 ② の照らし a59bedf9）見積の約束の続ける形 // 2026-11-30 作業員L（#878 ② の照らし）見送りの取りこぼし（指し示し＋件数・好みでない言い方） // 2026-11-29 竹内さんの決定（KB 380bc8eb）支払いの文の順 // #669 電話・内覧の調整の約束の果たした印（11/28 L）
+  { name: "LEDGER_ESTIMATE_DECL_WIDE", defaultStage: { kind: "off" } },
+  { name: "PROMISE_DUE_SOON_TODO", defaultStage: { kind: "off" } }, // 2026-11-30 作業員L（#664 ⑤）期限が近い約束をやることリストに
+  { name: "PROMISE_WEEKEND_TODO", defaultStage: { kind: "off" } }, // 2026-11-30 作業員L（#664 ⑤）月曜の朝に週末の約束を // 2026-11-30 作業員L（#878 ② の照らし a59bedf9）見積の約束の続ける形 // 2026-11-30 作業員L（#878 ② の照らし）見送りの取りこぼし（指し示し＋件数・好みでない言い方） // 2026-11-29 竹内さんの決定（KB 380bc8eb）支払いの文の順 // #669 電話・内覧の調整の約束の果たした印（11/28 L）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

@@ -77,7 +77,7 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "約束を期限内に果たした割合 B1（約束の一生の元）", args: ["scripts/audit-promise-kept.ts", "--days=30", "--max-convs=400", `--out=${jsonPath}.promise-b1.json`], timeoutMin: 30 },
     { name: "約束の閉じた時刻（約束の一生の元）", args: ["scripts/list-done-at-backfill.ts", "--days=60", `--out=${jsonPath}.promise-done.json`], timeoutMin: 10 },
     // 2026-11-30 作業員L（#664 ⑤・統括役の決め）: 約束の知らせ2つ（期限の前・週明け・既定 off）の shadow＝出していたら何件出たか（B1 の後・LLM 0・DB 0）
-    { name: "約束の知らせの shadow（promise-reminders）", args: ["scripts/audit-promise-reminders.ts", `--b1=${jsonPath}.promise-b1.json`, `--json=${jsonPath}.promise-reminders.json`], timeoutMin: 3 },
+    { name: "約束の知らせの shadow（promise-reminders）", args: ["scripts/audit-promise-reminders.ts", `--b1=${jsonPath}.promise-b1.json`, `--json=${jsonPath}.promise-reminders.json`, "--write-json"], timeoutMin: 3 },
     // 2026-11-30 作業員L（#664 ④）: 期限を過ぎた約束がブレインの番に渡ったかの元（判断の記録の時刻と digest.odp・会話は頭8字）
     { name: "判断の記録の odp（約束の一生の④の元）", args: ["scripts/dump-decision-odp.ts", "--days=35", `--out=${jsonPath}.decision-odp.json`], timeoutMin: 10 },
     { name: "約束の一生の段ごとの数（quality_daily promise_life:*）", args: ["scripts/audit-promise-lifecycle.ts", `--kinds=${jsonPath}.promise-kinds.json`, `--b1=${jsonPath}.promise-b1.json`, `--done=${jsonPath}.promise-done.json`, `--odp=${jsonPath}.decision-odp.json`, "--write"], timeoutMin: 5 },

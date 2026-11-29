@@ -4,10 +4,12 @@
 //   ①期限の前の知らせ（PROMISE_DUE_SOON_TODO）: 果たしていない約束で、期限がこれから24時間の内に来る物
 //   ②週明けの知らせ（PROMISE_WEEKEND_TODO）: 月曜の朝に、土日にした約束でまだ果たしていない物
 //   どちらもスタッフのやることリストに出す物＝既定 off。shadow で何件出るかを晩に数えてから on（scripts/audit-promise-reminders.ts）。
-export type ReminderMode = "off" | "shadow" | "on";
-const modeOf = (v: string | undefined): ReminderMode => { const s = (v ?? "").trim().toLowerCase(); return s === "on" ? "on" : s === "shadow" ? "shadow" : "off"; };
-export const promiseDueSoonMode = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): ReminderMode => modeOf(env.PROMISE_DUE_SOON_TODO);
-export const promiseWeekendMode = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): ReminderMode => modeOf(env.PROMISE_WEEKEND_TODO);
+//   2026-11-30 統括役の決め: 段階で読む（rollout・段階の名簿 switch-stage・既定 off）。やることリストの読み手（staff-todo-list-server）は off の間も数だけ記録する（tag staff-todo:promise-reminders＝本番の shadow）
+//   この表は画面の側からも読まれ得る＝switch-stage（node:async_hooks）を読まず、サーバーで置かれる globalThis.__switchStagedOn を使う（company-facts と同じ）
+type RemStagedFn = (name: string, env: Record<string, string | undefined>, d: { kind: "off" }) => boolean;
+const remStaged = (name: string, env: Record<string, string | undefined>): boolean => { const g = (globalThis as { __switchStagedOn?: RemStagedFn }).__switchStagedOn; return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on"; };
+export const promiseDueSoonOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean => remStaged("PROMISE_DUE_SOON_TODO", env);
+export const promiseWeekendOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean => remStaged("PROMISE_WEEKEND_TODO", env);
 
 export type OpenPromise = { conv: string; at: string; kind: string; dueAt?: string | null; fulfilledAt?: string | null };
 export const DUE_SOON_HOURS = 24;
@@ -40,4 +42,17 @@ export function dueSoonLine(p: OpenPromise): string {
 }
 export function weekendLine(p: OpenPromise): string {
   return `📅 週末（${md(Date.parse(p.at))}）にした${KIND_JA[p.kind] ?? "お約束"}のお約束・まだ`;
+}
+
+/** やることリストのカレンダーの約束の行（calendar_events・【必ず】）から（純関数）。果たした時刻は読み手が promiseDoneAt で渡す */
+export function openPromisesOfCalendar(rows: ReadonlyArray<{ conversation_id: string | null; customer_name: string | null; event_type: string | null; start_at: string; created_at: string; is_done: boolean | null; doneAt?: string | null }>): Array<OpenPromise & { name: string | null }> {
+  const KIND_OF: Record<string, string> = { property_send: "pickup", property_pickup: "pickup", property_check: "check", estimate: "estimate", estimate_sheet: "estimate", contact: "contact", callback: "callback", viewing_slot: "viewing_slot" };
+  return rows.filter((r) => r.conversation_id && !r.is_done).map((r) => ({ conv: r.conversation_id as string, at: r.created_at, kind: KIND_OF[String(r.event_type ?? "")] ?? String(r.event_type ?? "other"), dueAt: r.start_at, fulfilledAt: r.doneAt ?? null, name: r.customer_name }));
+}
+/** やることリストの末尾の段（on の時だけ出す・事実だけ） */
+export function reminderSectionLines(dueSoon: ReadonlyArray<OpenPromise & { name?: string | null }>, weekend: ReadonlyArray<OpenPromise & { name?: string | null }>): string[] {
+  const out: string[] = [];
+  if (dueSoon.length) out.push("", `【期限が近い約束（これから24時間・${dueSoon.length}件）】`, ...dueSoon.map((p) => `・${p.name ?? "お客様"}さん ${dueSoonLine(p)}`));
+  if (weekend.length) out.push("", `【週末にした約束（まだ・${weekend.length}件）】`, ...weekend.map((p) => `・${p.name ?? "お客様"}さん ${weekendLine(p)}`));
+  return out;
 }

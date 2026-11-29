@@ -3,8 +3,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { JST_OFFSET_MS } from "@/app/lib/jst-date";
 import { PROMISE_MUST_MARK } from "@/app/lib/promise-calendar";
+import { openPromisesOfCalendar, dueSoonPromisesOf, weekendPromisesOf, promiseDueSoonOn, promiseWeekendOn, reminderSectionLines } from "@/app/lib/promise-reminders";
 import {
-  buildStaffTodoList, type TodoInput, type TodoList, type TodoAixItemRow, type TodoPromiseRow, type TodoFactRow,
+  buildStaffTodoList, promiseDoneAt, type TodoInput, type TodoList, type TodoAixItemRow, type TodoPromiseRow, type TodoFactRow,
   type TodoViewingRow, type TodoMessageRow, type TodoConversation, type TodoMarkRow, type TodoCustomerTurnRow,
 } from "@/app/lib/staff-todo-list";
 import { loadReapplyStates, type ReapplyConvRow } from "@/app/lib/reapply-customer-server";
@@ -345,6 +346,17 @@ export async function attachConductorViews(sb: SupabaseClient, list: TodoList, i
     }
   } catch (e) { console.warn("[staff-todo] conductor views:", e instanceof Error ? e.message : String(e)); }
 }
+/** 2026-11-30 作業員L（#664 ⑤・統括役の決め）: 期限が近い約束・週末の約束。数は off の間も記録（tag staff-todo:promise-reminders＝本番の shadow）・段はスイッチが on の時だけ（段階で読む・既定 off） */
+function attachPromiseReminders(list: TodoList, input: TodoInput): void {
+  try {
+    const ps = openPromisesOfCalendar(input.promises.map((p) => ({ ...p, doneAt: promiseDoneAt(p, input.facts) })));
+    const ds = dueSoonPromisesOf(ps, input.atMs), wk = weekendPromisesOf(ps, input.atMs);
+    const onD = promiseDueSoonOn(), onW = promiseWeekendOn();
+    console.log(JSON.stringify({ tag: "staff-todo:promise-reminders", dueSoon: ds.length, weekend: wk.length, onDueSoon: onD, onWeekend: onW }));
+    const lines = reminderSectionLines(onD ? ds : [], onW ? wk : []);
+    if (lines.length) list.promiseReminders = lines;
+  } catch { /* 知らせは足すだけ・失敗しても一覧は今まで通り */ }
+}
 export async function loadStaffTodoList(sb: SupabaseClient, atMs: number = Date.now(), opts: StaffTodoLoadOptions = {}): Promise<TodoList> {
   const fast = opts.fastLoad ?? staffTodoFastLoadEnabled();
   const timer = opts.timer ?? createStageTimer();
@@ -353,21 +365,21 @@ export async function loadStaffTodoList(sb: SupabaseClient, atMs: number = Date.
   const input = await loadStaffTodoInput(sb, atMs, { ...opts, fastLoad: fast, timer });
   const first = buildStaffTodoList(input);
   timer.mark("build");
-  if (!(opts.hubScore ?? staffTodoHubScoreEnabled())) { report({ hub: "off" }); await attachConductorViews(sb, first, input); return first; }
+  if (!(opts.hubScore ?? staffTodoHubScoreEnabled())) { report({ hub: "off" }); await attachConductorViews(sb, first, input); attachPromiseReminders(first, input); return first; }
   // やる事が残っているお客様（新着確認だけの人は除く）のハブを読み、並びの点に足して組み立て直す
   const ids = first.customers.filter((c) => c.items.some((i) => !i.doneAt && i.source !== "target_new_arrival")).map((c) => c.conversationId);
-  if (!ids.length) { report({ hub: 0 }); await attachConductorViews(sb, first, input); return first; }
+  if (!ids.length) { report({ hub: 0 }); await attachConductorViews(sb, first, input); attachPromiseReminders(first, input); return first; }
   const base0 = opts.hubBudgetMs ?? Number(process.env.STAFF_TODO_HUB_BUDGET_MS ?? 20_000);
   const base = Number.isFinite(base0) ? base0 : 20_000;
   // 速い読み方: ハブの予算を残り時間から（締め切りが無ければ今まで通り）。残りが少なければ読まない
   const budget = fast ? hubBudgetMs({ baseMs: base, nowMs: Date.now(), deadlineAtMs: opts.deadlineAtMs ?? null }) : base;
-  if (budget <= 0) { report({ hub: "skipped_no_time", ids: ids.length }); await attachConductorViews(sb, first, input); return first; }
+  if (budget <= 0) { report({ hub: "skipped_no_time", ids: ids.length }); await attachConductorViews(sb, first, input); attachPromiseReminders(first, input); return first; }
   const decisions = linkConductorTodoEnabled() ? new Map<string, ConductorDecision>() : undefined;
   const signals = await loadHubSignals(sb, ids, atMs, budget, decisions, { hardStop: fast });
   timer.mark("hub");
   const out = buildStaffTodoList({ ...input, signals }, decisions?.size ? { conductor: conductorTodoOrder(decisions) } : {});
   timer.mark("rebuild");
-  await attachConductorViews(sb, out, input); // 2026-11-24 作業員A（STAFF_TODO_FORMAT_V2・既定 off）
+  await attachConductorViews(sb, out, input); attachPromiseReminders(out, input); // 2026-11-24 作業員A（STAFF_TODO_FORMAT_V2・既定 off）
   report({ hub: Object.keys(signals).length, ids: ids.length, hubBudgetMs: budget });
   return out;
 }

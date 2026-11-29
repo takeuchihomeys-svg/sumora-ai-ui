@@ -751,6 +751,11 @@ async function main() {
       const aq = j.autoQueue as { on?: boolean; picks?: Array<{ sw: string; ids: string[]; guards: string[]; usd: number }> } | undefined;
       if (aq?.picks?.length) lines.push(`  - 次の晩の組（EXAM_AUTO_QUEUE=${aq.on ? "on＝積んだ" : "off＝選んだだけ"}）: ${aq.picks.map((x) => `${x.sw}（${x.ids.length}+${x.guards.length}問・$${x.usd}）`).join("・")}・計 $${aq.picks.reduce((t, x) => t + x.usd, 0).toFixed(2)}`); } catch { /* 無い晩は出さない */ }
   }
+  // 2026-11-30 作業員L（#664 ⑤・統括役の決め）: 約束の知らせ2つの shadow（数日見せてから on を竹内さんに聞く）
+  if (!only || doCandidates) {
+    try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/promise-reminders.json`, "utf8")) as { at?: string; perDay?: number; dueSoonMissedTotal?: number; missedAll?: number; weekendTotal?: number; days?: unknown[] };
+      if (j.at && Date.now() - Date.parse(j.at) < 36 * 3_600_000) lines.push(`- 約束の知らせ（#664・既定 off・shadow ${(j.days ?? []).length}日）: 期限が近い約束 1日あたり ${j.perDay ?? 0}件（後で外れた約束のうち前日に出ていた ${j.dueSoonMissedTotal ?? 0}/${j.missedAll ?? 0}）・週末の約束 計 ${j.weekendTotal ?? 0}件`); } catch { /* 晩の shadow がまだ無い */ }
+  }
   // 2026-11-30 作業員L（#684・統括役の決め）: 余地の関所のなぞり（前の7晩・晩の audit-room-rule --write-json）。EXAM_ROOM_GATE はまだ off＝止める組が出始めたら統括役へ
   if (!only || doCandidates) {
     try {
