@@ -36,15 +36,24 @@ export function roomGateMode(env: Record<string, string | undefined> = typeof pr
   return v === "off" ? "off" : v === "on" ? "on" : "warn";
 }
 
-export function roomOf(o: { onSwitches: readonly string[]; turns: readonly RoomTurn[]; table?: Record<string, SwitchReachDef>; scene?: Readonly<Record<string, { where: string }>>; minApplicable?: number }): RoomResult {
+/** 2026-11-30 作業員L（#684）: 試験の土台（exam-foundation.json）の行から、効く問題が2問以上あるスイッチの場面（効く問題の主な場面）。表に無いスイッチの効く番の代わり（EXAM_ROOM_EFF_SCENE・既定 off） */
+export function effScenesOf(rows: ReadonlyArray<{ sw: string; effN?: number; scene?: string | null }>, minEff = 2): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const r of rows) if ((r.effN ?? 0) >= minEff && r.scene) out[r.sw] = [r.scene];
+  return out;
+}
+export const roomEffSceneOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.EXAM_ROOM_EFF_SCENE ?? "").trim().toLowerCase() === "on";
+export function roomOf(o: { onSwitches: readonly string[]; turns: readonly RoomTurn[]; table?: Record<string, SwitchReachDef>; scene?: Readonly<Record<string, { where: string }>>; minApplicable?: number; effScenes?: Readonly<Record<string, readonly string[]>> }): RoomResult {
   const table = o.table ?? SWITCH_REACH, scene = o.scene ?? SWITCH_SCENE;
   const sw = o.onSwitches.filter(Boolean);
   if (!sw.length) return { decision: "unknown", applicable: 0, room: 0, turns: o.turns.length, why: "on のスイッチが無い" };
-  const known = (s: string) => !!(table[s]?.fixes?.turn || table[s]?.fixes?.scene?.length || table[s]?.needs?.length || scene[s]);
+  const inTable = (s: string) => !!(table[s]?.fixes?.turn || table[s]?.fixes?.scene?.length || table[s]?.needs?.length || scene[s]);
+  const known = (s: string) => inTable(s) || !!o.effScenes?.[s]?.length;
   const unknown = sw.filter((s) => !known(s));
   if (unknown.length) return { decision: "unknown", applicable: 0, room: 0, turns: o.turns.length, why: `材料・場面の表に無いスイッチ（${unknown.join(",")}）＝効く番が分からない` };
   if (!o.turns.length) return { decision: "unknown", applicable: 0, room: 0, turns: 0, why: "本番の照らしの番が無い" };
   const appliesOne = (s: string, t: RoomTurn): boolean => {
+    if (!inTable(s)) return (o.effScenes?.[s] ?? []).includes(String(t.scene ?? "")); // 効く問題の場面の番
     const fx = table[s]?.fixes;
     if (fx?.turn || fx?.scene?.length) return (fx.turn ? TURN_TESTS[fx.turn](t) : true) && (fx.scene?.length ? fx.scene.includes(String(t.scene ?? "")) : true);
     return (table[s]?.needs ?? []).some((n) => (t.materials[n] ?? 0) > 0) || (scene[s]?.where === "reply_draft" && t.isReply);
