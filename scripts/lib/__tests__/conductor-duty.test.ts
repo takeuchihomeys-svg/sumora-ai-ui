@@ -2,6 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/conductor-duty.test.ts（全 PASS で exit 0）
 import { DUTY_PENDING_ROWS, CONDUCTOR_DUTY, conductorDutyOf, conductorDutySummary, conductorDutyGapsToAdd, dutyGapPrefix, dutyGapLinks, dutyDoneCount, dutyChanges, dutyCoverageGaps, materialMarkKeysOf, dutyCoverageLine, type DutyRow } from "../conductor-duty";
 import { LINKAGE_MAP } from "../../../app/lib/linkage-map";
+import { OWN_ROWS as OWN_ROWS_REAL } from "../../../app/lib/conductor-ownership";
 
 let pass = 0, fail = 0;
 const ok = (name: string, c: boolean, d: unknown = "") => { if (c) pass++; else { fail++; console.error(`✗ ${name}`, d); } };
@@ -43,6 +44,12 @@ ok("同じ土台の行が開いていれば足さない", conductorDutyGapsToAdd
   ok("名前の無い部品", cov.undefinedParts.join() === "p9", cov);
   ok("印の名前の読み", materialMarkKeysOf("if (x) materialMarks.a_b = 1;\n materialMarks.c2 = n; materialMarks[k] = 1; materialMarks.a_b = 2").join() === "a_b,c2");
   ok("1行", dutyCoverageLine(cov).startsWith("受け持ち表の抜け: 表に行の無い土台 1（f.b）"), dutyCoverageLine(cov));
+}
+// 2026-11-30: 本物の表で、土台の下の部品はどれも部品の表にあり、部品の表の部品はどれかの土台の下にある（A の分を振り分けた後）
+{
+  const OWN_ROWS = OWN_ROWS_REAL;
+  const real = dutyCoverageGaps({ foundations: CONDUCTOR_DUTY.map((d) => d.id), duty: CONDUCTOR_DUTY, ownRows: OWN_ROWS, marks: [] });
+  ok("本物の表: 名前の無い部品 0・土台の下に無い部品 0", real.undefinedParts.length === 0 && real.orphanParts.length === 0, real);
 }
 console.log(`conductor-duty: PASS ${pass} / FAIL ${fail}`);
 if (fail) process.exit(1);
