@@ -3806,6 +3806,8 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (materialMissOn && materialMisses.length) materialMarks.material_miss_note = materialMisses.length;
   // 2026-11-29 作業員L（built_off の仕分け 2A・試験の前の印・記録だけ）: BRAIN_SEVEN_FIELDS=on で出力の欄（7つの欄・潜在の4欄）を頼んだ番だけ字数
   if (brainSevenOn()) materialMarks.seven_fields = brainSevenOutputItem().length;
+  // 2026-11-29 作業員L（竹内さんの決定 11/29・支払いの文の順）: 振込の一括を先にした会社の事実が材料に入った番だけ
+  if (companyFactsText.includes("お振込での一括が基本")) materialMarks.payment_transfer_first = 1;
   if (msgWindowUnitsMark > 0) materialMarks.msg_window_units = msgWindowUnitsMark; // 2026-11-27 作業員A（BRAIN_MSG_WINDOW_UNITS の届きの印）
   let ackPickupPathGiven = false; // 2026-11-25 作業員A: ピックアップの道の1行を渡した番（ACK_PICKUP_AIX_PATH=on の時だけ・後の aix_follows_contract の書き換えを止める）
   if (aixCardMarkLen) materialMarks.aix_state_card = aixCardMarkLen;

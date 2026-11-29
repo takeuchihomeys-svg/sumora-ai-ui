@@ -44,7 +44,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SITUATION_TIMELINE_WIDE", defaultStage: { kind: "off" } }, // #578
   { name: "TWO_STAGE_SCREENING_NO_REWRITE", defaultStage: { kind: "off" } }, // #98
   { name: "PROMISE_CHECK_NO_SENT_CLOSE", defaultStage: { kind: "off" } }, // #856 確認の約束を物件の送付で閉じない（11/28 L）
-  { name: "PROMISE_CALL_VIEW_FULFIL", defaultStage: { kind: "off" } }, // #669 電話・内覧の調整の約束の果たした印（11/28 L）
+  { name: "PROMISE_CALL_VIEW_FULFIL", defaultStage: { kind: "off" } },
+  { name: "COMPANY_FACT_PAYMENT_TRANSFER_FIRST", defaultStage: { kind: "off" } }, // 2026-11-29 竹内さんの決定（KB 380bc8eb）支払いの文の順 // #669 電話・内覧の調整の約束の果たした印（11/28 L）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
@@ -83,3 +84,6 @@ export function stagedOn(name: string, env: Env = typeof process !== "undefined"
 }
 export const STAGE_ALL: Stage = { kind: "all" };
 export const STAGE_OFF: Stage = { kind: "off" };
+
+// 2026-11-29 作業員L: 画面の側からも読まれる表（company-facts 等）が、この部品を import せずに段階で読めるように（サーバーで読み込まれた時だけ置かれる）
+(globalThis as { __switchStagedOn?: typeof stagedOn }).__switchStagedOn = stagedOn;

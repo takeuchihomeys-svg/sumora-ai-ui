@@ -20,6 +20,11 @@
 //   根拠の通数は scripts/audit-company-facts.ts（直近365日・こちらの送信7,929通）。
 
 import { isRoomPhotoRequest } from "./room-photo-request";
+// 2026-11-29 作業員L: 段階で読む（支払いの文の順）。この表は画面の側（reply-context → initial-cost-tight）からも読まれるので switch-stage（node:async_hooks）を import しない。
+//   サーバーでは switch-stage が読み込まれた時に globalThis.__switchStagedOn を置く＝それを使う。無い所（画面）は env の =on だけ（既定 off と同じ答え）
+type StagedFn = (name: string, env: Record<string, string | undefined>, d: { kind: "off" }) => boolean;
+const STAGE_OFF = { kind: "off" } as const;
+const stagedOn: StagedFn = (name, env, d) => { const g = (globalThis as { __switchStagedOn?: StagedFn }).__switchStagedOn; return g ? g(name, env, d) : (env[name] ?? "").trim().toLowerCase() === "on"; };
 import { detectProcedureQuestion, isProcedureReplyQuestion, PROCEDURE_FACTS, procedureMoveInWideOn } from "./procedure-question";
 import { isRentIncludedQuestion, RENT_INCLUDED_FACT } from "./rent-included-question";
 import { customerAsksStaffCallTime } from "./phone-call";
@@ -118,6 +123,13 @@ export function isVendorNameQuestion(t: string): boolean {
  *   既定 off（カード払いなら分割可・分割はご自身のカード会社で設定・手数料3.24%・お振込も可）。COMPANY_FACT_PAYMENT_LUMP=on の時だけ一括のお振込のみ。
  *   会社の事実（credit_card）・出口の検査（company-fact-guard）・手本の除外（example-hygiene 経由）・手数料の一文（ensureCardFeeLine）が同じ関数を見る（四者同名）。
  */
+/**
+ * 2026-11-29 作業員L（竹内さんの決定 11/29・KB 380bc8eb「振込の一括が基本・聞かれたらカードの分割も可」）: 会社の事実の文の順を、振込の一括を先に・カードの分割は聞かれた時だけに。
+ *   返信・ブレインの材料が変わる＝段階で読む（COMPANY_FACT_PAYMENT_TRANSFER_FIRST・既定 off・印 material_marks.payment_transfer_first）。COMPANY_FACT_PAYMENT_LUMP=on（一括のみ）の方が先
+ */
+export function paymentTransferFirstOn(env: Record<string, string | undefined> = process.env): boolean {
+  return stagedOn("COMPANY_FACT_PAYMENT_TRANSFER_FIRST", env, STAGE_OFF);
+}
 export function paymentLumpTransferOnly(env: Record<string, string | undefined> = process.env): boolean {
   return (env.COMPANY_FACT_PAYMENT_LUMP ?? "").trim().toLowerCase() === "on";
 }
@@ -137,6 +149,8 @@ const KEY_HANDOVER_FACT_1016 = "鍵の受け取りは基本**ご入居日に弊�
  */
 const KEY_HANDOVER_FACT_1018 = "鍵は**ご入居日にお渡し**する（**ご入居日より前にはお渡ししない**・契約のお手続きが全て完了した後）。お渡しの場所は弊社の事務所（大阪市中央区瓦町3-4-10 日宝御堂ビル5階・最寄りは御堂筋線の本町駅）。ご来社でのご相談は受けていないが、鍵のお渡しは事務所で行う。言い方は「鍵はご入居日に弊社事務所にてお渡しさせて頂きます！！」。**入居日より前に鍵が欲しい（前倒し）と頼まれた時**は、出来ないと突き放さず丁寧に「鍵のお渡しはご入居日となりますので、ご入居日に弊社事務所にてお渡しさせて頂きます！！」の形で入居日にお渡しする旨を伝える（謝罪の言葉は重ねない）（前倒しで渡せるか確認する・交渉するとは書かない）。来社の時間は「ご来社可能なお時間分かりましたらご連絡ください」の形で伺う（時刻を作らない）。「管理会社から受け取る」「現地で受け取る」と書かない。";
 const CREDIT_CARD_FACT_CARD ="初期費用は**クレジットカード払いに対応している**（お振込も可）。初期費用の**分割はクレジットカード支払いのみ可能**（クレジットカードが無い場合は一括。弊社独自の分割・分割サービスは無い）。クレジットカード支払いの場合は**カード手数料として合計金額に3.24%が別途必要**。「分割は難しい／出来ない」「カード払いは対応していない」と断定しない（カード払いなら分割できる、と答える）。カード払い・分割が出来ると答える時は、**カード手数料（合計金額に3.24%が別途）も同じ返信で伝える**。分割の回数は**ご自身のカード会社の方で分割の設定をする**（こちらでは一括で決済する・2026-10-02 竹内「お客様って言葉使わない」＝本文で相手を「お客様」と書かない）。分割の回数の目安（「6回程」等）は個別の助言なので AI は書かない。お振込は**ネットバンキングからのお振込も可能**。**デビットカードは使えない**。初期費用をお支払い頂く時期は**審査通過後、管理会社から請求書が届いた時**（それより前に払わなくてよい、とは言い切らない）。お振込の期日は**基本的にご入居日の10日前**（2026-10-08 竹内さんの決定・payment-timing.ts と同じ数字。「5日から1週間前」とは書かない）。代表への分割の交渉・申請のような特例は AI は書かない（スタッフが個別に判断する）。";
+/** 2026-11-29: 振込の一括が基本・カードの分割は聞かれた時だけ（paymentTransferFirstOn） */
+export const CREDIT_CARD_FACT_TRANSFER_FIRST = "初期費用のお支払いは**お振込での一括が基本**（2026-11-29 竹内さんの決定）。お客様に分割・カード払いを聞かれた時だけ「**クレジットカード払いなら分割も可能**（分割はご自身のカード会社で設定・**カード手数料として合計金額に3.24%が別途必要**）」と答える。聞かれていないのに自分から分割・カード払いを先に言わない。「分割は出来ない」「カード払いは対応していない」と断定しない。弊社独自の分割・分割サービスは無い。";
 const CREDIT_CARD_FACT_LUMP = "初期費用のお支払いは**一括のお振込のみ**（2026-10-16 竹内さん確定）。**クレジットカード払い・分割は無い**（旧の「カード払いなら分割可・カード手数料3.24%」は使わない＝本文にカード払い・分割・3.24% を書かない）。弊社独自の分割・分割サービスも無い。「分割できます」「カード払いに対応しております」と書かない。言い方は実送信の形「初期費用のお支払い方法はお振込での一括のみでの対応となります！！」。費用の不安には一括のみと伝えたうえで「最大限割引させて頂いた御見積書を作成しお送りさせて頂きます」の形で抑える方向を添えてよい（9/14 の実送信）。お振込は**ネットバンキングからのお振込も可能**。初期費用をお支払い頂く時期は**審査通過後、管理会社から請求書が届いた時**（それより前に払わなくてよい、とは言い切らない）。お振込の期日は**基本的にご入居日の10日前**（「5日から1週間前」とは書かない）。代表への分割の交渉・申請のような特例は AI は書かない（スタッフが個別に判断する）。";
 
 /**
@@ -510,7 +524,7 @@ export const COMPANY_FACTS: CompanyFact[] = [
     // 2026-10-18 竹内さん 10/16「支払いは一括の振込だけ」: 9/30〜10/02 の「カード払いなら分割可（手数料3.24%）」を置き換える。
     //   実送信も 9/14 f193d13d「初期費用のお支払いは一括でのお振込のみとなりますが、最大限割引させて頂いた御見積書を作成し…」・10/01 c024b7b9「お振込での一括のみでの対応」。
     //   出口の検査（company-fact-guard）・手本の除外（example-hygiene）・手数料の一文（ensureCardFeeLine）も同じ paymentLumpTransferOnly() で切り替える。戻す COMPANY_FACT_PAYMENT_LUMP=off（旧のカード払いの事実）
-    get fact(): string { return paymentLumpTransferOnly() ? CREDIT_CARD_FACT_LUMP : CREDIT_CARD_FACT_CARD; },
+    get fact(): string { return paymentLumpTransferOnly() ? CREDIT_CARD_FACT_LUMP : paymentTransferFirstOn() ? CREDIT_CARD_FACT_TRANSFER_FIRST : CREDIT_CARD_FACT_CARD; },
   },
   // ── 2026-10-14 竹内さん承認（「それでお願い」）の会社の事実4つ（答える返信の調べ・scratchpad answer/labels.json の実物）。戻す COMPANY_FACT_1014=off ──
   {
