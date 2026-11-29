@@ -82,5 +82,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "決めに行くを場面で分けて（#766・quality_daily の route:closing:scene:*）", args: ["scripts/audit-closing-by-scene.ts", `--closing=${jsonPath.replace(/\.json$/, "")}-closing.json`, `--from=${jsonPath}`, "--write"], timeoutMin: 5 },
     // 2026-11-29 作業員A（竹内さん 11/29「試験の弱い部分強化」）: 試験の問題を地図の場面で数え、本番の竹内さん本人の番と比べる（spec.json×同じ照らしの json・quality_daily の exam:scene_problems:*・朝の1枚の弱い駅の行が読む）
     { name: "試験の問題の場面（exam:scene_problems:*）", args: ["scripts/audit-exam-scene-coverage.ts", `--from=${jsonPath}`, "--write"], timeoutMin: 5 },
+    // 2026-11-29 作業員A（竹内さんの決め 11/29「自動で on にしてよい」）: 前の晩の結果を組ごとに読む（ファイルだけ）・悪化した組の原因を分ける組を候補の md に・
+    //   3つがそろったスイッチを最初の段で on（--apply は AUTO_STAGE_ON_FROM_EXAM=on の時だけ書く・既定 off）
+    { name: "前の晩の結果の読み（自動で on の候補・原因を分ける組）", args: ["scripts/audit-night-results.ts", "--hours=24", "--write-candidates", "--apply", `--json=${jsonPath.replace(/\.json$/, "")}-night-results.json`], timeoutMin: 5 },
   ];
 }

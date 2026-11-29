@@ -1,0 +1,106 @@
+// scripts/audit-night-results.ts — 前の晩の試験の結果を組ごとに読み、自動で on にしてよいスイッチと、原因を分ける組の候補を出す（2026-11-29 作業員A・竹内さんの決め 11/29「自動で on にしてよい」・統括役の頼み）
+//   読む物（ファイルだけ・LLM なし）: 係の結果 <exam-queue>/results/<label>.json（verdict・worseSure）と依頼 <exam-queue>/done/*-<label>.json（env・only・cwd・runner）、
+//     on の側の答え <cwd>/scripts/brain-exam/results/<label>.jsonl（score.pass・brain.material_marks）、前の側の答え＝out.log に出た main の基準の label の jsonl（brain-exam-main の作業ツリー・無ければ cwd）。
+//   決め方は純関数 scripts/lib/night-results.ts（組の分け・効いた問題・守り・自動で on の3つの条件・原因を分ける組の案）。
+//   --write-candidates: 悪化した組で on にしたスイッチが2つ以上なら、1つずつの組の案を memory/night_bundle_candidates.md に足す（--md で替える）
+//   --apply: AUTO_STAGE_ON_FROM_EXAM=on の時だけ（既定 off）、3つがそろったスイッチを rollout_overrides に最初の段（AUTO_STAGE_ON_FIRST・既定 pct:10）で書く。
+//     表に行がもうあるスイッチ（rollout-watch が戻した・人が決めた）は書かない。書いた物は quality_daily の auto_stage_on:<スイッチ> にも（朝の1枚が「自動で on にした物」に出す）
+//   実行: npx tsx --env-file=.env.local scripts/audit-night-results.ts [--hours=24] [--write-candidates] [--apply] [--json=<出力>]
+import { existsSync, readFileSync, readdirSync, appendFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createClient } from "@supabase/supabase-js";
+import { examCacheRoot } from "./lib/llm-cassette";
+import { readGroup, autoOnCandidates, splitPlanLines, type NightGroup, type ProbRow } from "./lib/night-results";
+import { STAGED_SWITCHES } from "../app/lib/switch-stage";
+
+const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
+const Q = join(examCacheRoot(), "exam-queue");
+const RES = join(Q, "results"), DONE = join(Q, "done");
+const MAIN_RESULTS = join(examCacheRoot(), "..", "worktrees", "brain-exam-main", "scripts", "brain-exam", "results");
+
+type ResultJson = { label?: string; switch?: string; verdict?: string; at?: string; worseSure?: Array<string | { id?: string }> };
+type Job = { label: string; env?: Record<string, string>; only?: string; cwd?: string; runner?: string };
+const readJson = <T>(p: string): T | null => { try { return JSON.parse(readFileSync(p, "utf8")) as T; } catch { return null; } };
+const readRows = (p: string): ProbRow[] => {
+  if (!existsSync(p)) return [];
+  const out: ProbRow[] = [];
+  for (const line of readFileSync(p, "utf8").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try { const x = JSON.parse(line) as { id: string; score?: { pass?: boolean }; brain?: { material_marks?: Record<string, unknown> } }; out.push({ id: x.id, pass: !!x.score?.pass, marks: x.brain?.material_marks ?? null }); } catch { /* 壊れた行は飛ばす */ }
+  }
+  return out;
+};
+
+(async () => {
+  const hours = Number(arg("hours", "24")) || 24;
+  const since = Date.now() - hours * 3_600_000;
+  const doneFiles = existsSync(DONE) ? readdirSync(DONE).filter((f) => f.endsWith(".json")) : [];
+  const jobOf = (label: string): Job | null => { const f = doneFiles.filter((x) => x.endsWith(`-${label}.json`)).sort().pop(); return f ? readJson<Job>(join(DONE, f)) : null; };
+  const results = readdirSync(RES).filter((f) => f.endsWith(".json") && !/\.(reps|underlay)\.json$|-cf\.reps\.json$/.test(f))
+    .map((f) => readJson<ResultJson>(join(RES, f))).filter((r): r is ResultJson => !!r && !!r.label && !!r.verdict && !!r.at && Date.parse(r.at) >= since);
+  const groups: Array<NightGroup & { only: string[] }> = [];
+  const skipped: string[] = [];
+  for (const r of results) {
+    const job = jobOf(r.label!);
+    if (!job || job.runner !== "brain-exam" || !job.cwd) { skipped.push(`${r.label}（${job ? `runner=${job.runner ?? "?"}` : "依頼の控えが無い"}）`); continue; }
+    const only = String(job.only ?? "").split(",").filter(Boolean);
+    const nowRows = readRows(join(job.cwd, "scripts", "brain-exam", "results", `${r.label}.jsonl`));
+    // 前の側: out.log に出た main の基準の label（出た順・後の方＝今の main で回し直した物を優先）
+    const log = existsSync(join(RES, `${r.label}.out.log`)) ? readFileSync(join(RES, `${r.label}.out.log`), "utf8") : "";
+    const baseLabels = [...new Set([...log.matchAll(/--label=(main-[0-9a-f]+-[0-9a-f]+(?:-[a-z0-9]+)?)/g)].map((m) => m[1]))];
+    const baseRows: ProbRow[] = [];
+    const seen = new Set<string>();
+    for (const bl of [...baseLabels].reverse()) {
+      const rows = [...readRows(join(MAIN_RESULTS, `${bl}.jsonl`)), ...readRows(join(job.cwd, "scripts", "brain-exam", "results", `${bl}.jsonl`))];
+      const ids = new Set(rows.map((x) => x.id).filter((id) => !seen.has(id)));
+      baseRows.push(...rows.filter((x) => ids.has(x.id)));
+      for (const id of ids) seen.add(id);
+    }
+    const worse = (r.worseSure ?? []).map((w) => (typeof w === "string" ? w : w?.id ?? "")).filter(Boolean);
+    groups.push({ ...readGroup({ label: r.label!, switch: r.switch ?? "", env: job.env ?? {}, at: r.at!, verdict: r.verdict!, worseSure: worse, only, nowRows, baseRows }), only });
+  }
+  groups.sort((a, b) => a.at.localeCompare(b.at));
+  console.log(`### 前の ${hours}時間の試験の組（${groups.length}組・ブレインの試験だけ）`);
+  for (const g of groups) console.log(`- ${g.label}［${g.switch}${g.onSwitches.length > 1 ? `＋${g.onSwitches.length - 1}` : ""}${g.claude ? "・Claude" : ""}］${g.kind}・効いた ${g.effect.join(",") || "—"}・印の届いた ${g.reached.length}問・守り 合格 ${g.guardsPass.length}／不合格 ${g.guardsFail.join(",") || "0"}${g.worse.length ? `・悪化 ${g.worse.join(",")}` : ""}`);
+  if (skipped.length) console.log(`  （読まない組 ${skipped.length}: ${skipped.slice(0, 8).join("・")}）`);
+
+  // 自動で on の候補
+  const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
+  const { data: pq } = await sb.from("work_items").select("switch_name").not("switch_name", "is", null).or("owner_question_id.not.is.null,owner_question_uuid.not.is.null");
+  const pending = new Set(((pq ?? []) as Array<{ switch_name: string }>).map((x) => x.switch_name));
+  const decisions = autoOnCandidates(groups, { staged: new Set(STAGED_SWITCHES.map((s) => s.name)), pending });
+  console.log(`\n### 自動で on にしてよいか（3つ: 悪化0・効いた問題・Claude の確かめ）`);
+  for (const d of decisions) console.log(`- ${d.ok ? "◎" : "・"} ${d.switch}: ${d.why}（組 ${d.groups.join(",")}${d.effect.length ? `・効いた ${d.effect.join(",")}` : ""}）`);
+
+  // 原因を分ける組
+  const plan = groups.flatMap((g) => splitPlanLines(g, g.only));
+  if (plan.length) {
+    console.log(`\n### 原因を分ける組の案（悪化した組・スイッチを1つずつ）`); for (const l of plan) console.log(l);
+    if (process.argv.includes("--write-candidates")) {
+      const md = arg("md", join(examCacheRoot(), "..", "..", "memory", "night_bundle_candidates.md"));
+      appendFileSync(md, `\n## ${new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10)} 自動: 悪化した組の原因を分ける組（scripts/audit-night-results.ts・作業員A）\n${plan.join("\n")}\n`);
+      console.log(`  → ${md} に足した`);
+    }
+  }
+
+  // 自動で on（既定 off）
+  if (process.argv.includes("--apply")) {
+    if (String(process.env.AUTO_STAGE_ON_FROM_EXAM ?? "").trim().toLowerCase() !== "on") console.log("\n--apply: AUTO_STAGE_ON_FROM_EXAM が on でない＝書かない（既定 off）");
+    else {
+      const first = String(process.env.AUTO_STAGE_ON_FIRST ?? "pct:10").trim();
+      const { data: ex } = await sb.from("rollout_overrides").select("switch_name");
+      const have = new Set(((ex ?? []) as Array<{ switch_name: string }>).map((x) => x.switch_name));
+      const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+      for (const d of decisions.filter((x) => x.ok)) {
+        if (have.has(d.switch)) { console.log(`  ${d.switch}: 表に行がもうある＝書かない（rollout-watch か人の決め）`); continue; }
+        const reason = `試験で自動（悪化0・効いた ${d.effect.join(",")}・Claude の確かめ・組 ${d.groups.join(",")}）`;
+        const { error } = await sb.from("rollout_overrides").upsert({ switch_name: d.switch, stage: first, reason, set_by: "auto-stage-on", updated_at: new Date().toISOString() }, { onConflict: "switch_name" });
+        if (error) { console.log(`  ${d.switch}: 書けない（${error.message}）`); continue; }
+        await sb.from("quality_daily").upsert({ day, metric: `auto_stage_on:${d.switch}`, scope: "all", value: 1, n: d.effect.length, detail: { stage: first, groups: d.groups, effect: d.effect }, source: "scripts/audit-night-results.ts（作業員A）" }, { onConflict: "day,metric,scope" });
+        console.log(`  ${d.switch}: ${first} で on にした`);
+      }
+    }
+  }
+  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ hours, groups, decisions, plan, skipped }, null, 1));
+  process.exitCode = 0; // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ）
+})().catch((e) => { console.error(e); process.exitCode = 1; });

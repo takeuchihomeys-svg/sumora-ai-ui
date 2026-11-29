@@ -245,6 +245,12 @@ async function main() {
         if (ed) lines.push(`- 弱い駅の試験の問題（${ed}・照らしに当たった問題）: ${nodes.map((nd) => { const r = er.find((x) => x.day === ed && x.metric === `exam:scene_problems:${nd}`); return r ? `${nd} 問題 ${r.value ?? 0}（本番の番 ${r.n ?? 0}・不足 ${r.detail?.deficit_pt ?? "—"}pt）` : `${nd} 問題 —`; }).join("　")}（audit-exam-scene-coverage）`);
       }
     } catch (e) { lines.push(`- 一番弱い駅: 読めない（${String(e).slice(0, 60)}・作業員A）`); }
+    // 2026-11-29 作業員A（竹内さんの決め 11/29「自動で on にしてよい」）: 試験で3つがそろって自動で on にした物（晩の audit-night-results --apply・AUTO_STAGE_ON_FROM_EXAM=on の時だけ書かれる）
+    try {
+      const { data: aq } = await sb.from("rollout_overrides").select("switch_name,stage,reason,updated_at").eq("set_by", "auto-stage-on").gte("updated_at", new Date(Date.now() - 36 * 3_600_000).toISOString());
+      const a = (aq ?? []) as Array<{ switch_name: string; stage: string; reason: string | null }>;
+      if (a.length) lines.push(`- 自動で on にした物（試験で悪化0・効いた問題・Claude の確かめ）: ${a.map((x) => `${x.switch_name}（${x.stage}）`).join("・")}（悪化すれば rollout-watch が1段戻す）`);
+    } catch (e) { lines.push(`- 自動で on にした物: 読めない（${String(e).slice(0, 60)}）`); }
     // 2026-11-25 作業員A（台帳 #688・竹内さん「なんで AIX の一致がこんなに弱いのか」・統括役の頼み）: スタッフが AIX を押した番でブレインが外した番を組ごとに（30日）。
     //   ④ スタッフだけが知る番（ブレインが知りようのない番）は弱さの数から外して別に数える。quality_daily は --write の時だけ（aix_miss:*_30d）
     try {

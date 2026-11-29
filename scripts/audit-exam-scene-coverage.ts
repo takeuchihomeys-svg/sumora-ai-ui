@@ -2,7 +2,7 @@
 //   入力: scripts/brain-exam/spec.json（全部の問題の会話と番の時刻・手元の problems.json は作業ツリーごとの写しで一部だけ＝使わない・--problems で替える）と照らしの json（--from・audit-route-progress-takeuchi --json）。純関数 scripts/lib/exam-scene-coverage.ts
 //   出力: 場面ごとに 本番の竹内さん本人の番・問題の数・不足（本番の割合−問題の割合）。--sub で細かい状態（sub1）まで分ける。照らしの外の問題の数も出す
 //   --write: quality_daily の exam:scene_problems:<場面>（scope takeuchi・value＝問題の数・n＝本番の竹内さん本人の番・detail に不足と問題 id の頭）
-//   実行: npx tsx --env-file=.env.local scripts/audit-exam-scene-coverage.ts --from=<照らしの json> [--problems=<problems.json>] [--sub] [--top=15] [--write]
+//   実行: npx tsx --env-file=.env.local scripts/audit-exam-scene-coverage.ts --from=<照らしの json> [--since=2026-09-01] [--problems=<spec.json>] [--sub] [--top=15] [--write]
 import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { sceneCoverage, type CovProblem, type CovRoute } from "./lib/exam-scene-coverage";
@@ -13,7 +13,9 @@ const pc = (x: number) => Math.round(x * 1000) / 10;
 (async () => {
   const from = arg("from"); if (!from) throw new Error("--from=<照らしの json> が要る");
   const problems = (JSON.parse(readFileSync(arg("problems", "scripts/brain-exam/spec.json"), "utf8")) as CovProblem[]).filter((p) => p.conv && p.at);
-  const route = JSON.parse(readFileSync(from, "utf8")) as CovRoute[];
+  // 2026-11-29 統括役の頼み（竹内さん「竹内さんご本人の番は過去の LINE みたらよい」）: 窓を広げる時は照らしの json を広い --days で作り、ここで --since=YYYY-MM-DD から数える（本番の番も問題の当たりも同じ窓）
+  const since = arg("since") ? Date.parse(arg("since")) : NaN;
+  const route = (JSON.parse(readFileSync(from, "utf8")) as CovRoute[]).filter((r) => !Number.isFinite(since) || Date.parse(r.at) >= since);
   const sub = process.argv.includes("--sub"), top = Number(arg("top", "15"));
   const r = sceneCoverage(problems, route, { sub });
   console.log(`### 試験の問題の場面（${sub ? "細かい状態まで" : "駅・分かれ道"}）: 問題 ${problems.length}（照らしに当たった ${r.probMatched}・照らしの外 ${r.outside.length}）・本番の竹内さん本人の番 ${r.prodTotal}（照らし ${route.length}番）`);
