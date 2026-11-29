@@ -52,6 +52,8 @@ t("状態: 親が off・読む側が off・欄が全部空・空が多い・つ�
   assert.equal(rowStatus(row({ switches: ["T"], onWhen: { T: ["on"] } }), sw({ T: "log" }), {}).status, "parent_off");
   assert.equal(rowStatus(row({ fill: { src: "rag", name: "r" } }), sw({}), {}).status, "unknown");
   assert.equal(rowStatus(row({ producer: "（無い）" }), sw({}), {}).status, "broken");
+  // 2026-11-29 作業員L: 数を待つ部品（supplyMin）は材料が min 未満の間は on 待ち・数がそろえば今までどおり測る・数を読めなければ今までどおり
+  { const sr = row({ supplyMin: { table: "t", min: 10, why: "w" } }); assert.equal(rowStatus(sr, sw({}), { "x.y": { rate: 0, n: 10 } }, { "x.y": 2 }).status, "parent_off"); assert.match(rowStatus(sr, sw({}), { "x.y": { rate: 0, n: 10 } }, { "x.y": 2 }).why, /2\/10/); assert.equal(rowStatus(sr, sw({}), { "x.y": { rate: 0, n: 10 } }, { "x.y": 12 }).status, "broken"); assert.equal(rowStatus(sr, sw({}), { "x.y": { rate: 0, n: 10 } }).status, "broken"); }
 });
 t("meta の欄の空の割合・道の読み", () => {
   assert.equal(nonEmptyAt({ a: { b: [1] } }, "a.b"), true);

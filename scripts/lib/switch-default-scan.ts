@@ -53,6 +53,13 @@ export function scanSwitchDefaults(names: ReadonlyArray<string>, sources: Readon
         const d = /!\s*off\(\s*[\w.()]*$/.test(before) ? "on" : /(?:^|[^\w])on\(\s*[\w.()]*$/.test(before) ? "off" : defaultOfSnippet(snip, name);
         votes.set(d, (votes.get(d) ?? 0) + 1);
       }
+      // 2026-11-29 作業員L: 段階で読む形 stagedOn("NAME", env, STAGE_ALL|STAGE_OFF)（竹内さんの決め 11/27）も読み方に数える（STAGE_ALL＝on・それ以外と省略＝off）。
+      //   移した後に既定が「なし」（コードに無い名前）になり、連携の地図が on 待ちを読み違えていた
+      for (const m of src.text.matchAll(new RegExp(`stagedOn\\(\\s*["']${name}["']\\s*(?:,([^)]*))?\\)`, "g"))) {
+        hit = true;
+        const d = /STAGE_ALL|kind:\s*["']all["']/.test(m[1] ?? "") ? "on" : "off";
+        votes.set(d, (votes.get(d) ?? 0) + 1);
+      }
       if (hit) files++;
     }
     if (!votes.size) return { name, def: "なし", split: false, files: 0 };

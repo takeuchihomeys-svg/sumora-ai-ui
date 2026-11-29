@@ -73,6 +73,8 @@ export type LinkageRow = {
   decided?: DecidedItem;
   /** 作業員K の台本の名前（AIX ツールの行） */
   audit?: string;
+  /** 2026-11-29 作業員L: 作る側が材料の行を min 以上になるまでわざと読まない部品（数を待つ）。足りない間は on 待ち（parent_off と同じ扱い・つながり % の分母の外） */
+  supplyMin?: { table: string; where?: Record<string, string | boolean>; min: number; why: string };
 };
 
 const M = (path: string): FillSpec => ({ src: "meta", path });
@@ -139,7 +141,7 @@ export const LINKAGE_MAP: readonly LinkageRow[] = [
   { id: "staff.promise_drop", stage: "staff", name: "約束の取りこぼしの見張り（ピックアップ・確認を約束して期限を過ぎても物件・確認の結果が届いていない会話・1日1回）", producer: "promise-drop-watch（PROMISE_DROP_WATCH・既定は記録だけ）", key: "cron_run_logs.promise-drop-watch（朝 5:25 の数え）・staff-todo-list の promise_drop_sent（送った便）", readers: ["スタッフ"], switches: ["PROMISE_DROP_WATCH"], onWhen: { PROMISE_DROP_WATCH: ["on", "shadow", ""] }, readerSwitches: [], fill: T("cron_run_logs", 2, "result_json", { cron_name: "promise-drop-watch" }) /* 2026-11-21 作業員L（#435）: 朝の数えの記録（記録だけの間も入る）。送ったかは staff-todo-list の result_json の promise_drop_sent */, owner: "作業員L", layer: "連携", next: "竹内さんの OK の後に PROMISE_DROP_WATCH=on（グループに出す）" },
   // ③ 統括
   { id: "conductor.intake", stage: "conductor", name: "入口の統括（表→背景→重点・近い番）", producer: "conductor-intake（CONDUCTOR_INTAKE）", key: "meta.conductor_intake", readers: ["conductor.focus"], switches: ["CONDUCTOR_INTAKE"], readerSwitches: [], fill: M("conductor_intake"), owner: "作業員4", layer: "連携", next: "shadow を本番で" },
-  { id: "conductor.lessons", stage: "conductor", name: "統括の学び（試験と本番の外れの型となぜ）を入口の統括に", producer: "conductor-lessons-server.loadConductorLessons（CONDUCTOR_LESSONS・既定 shadow＝記録だけ）", key: "meta.conductor_lessons（読んだ学びの id・digest の ls）", readers: ["conductor.intake"], switches: ["CONDUCTOR_LESSONS"], readerSwitches: [], fill: M("conductor_lessons.ids"), owner: "作業員L・作業員H", layer: "連携", next: "本番は今の行が10未満の間は読まない・似ている度合い 0.62 未満は読まない（CONDUCTOR_LESSONS_MIN_SIM）。試験は1行から" },
+  { id: "conductor.lessons", stage: "conductor", name: "統括の学び（試験と本番の外れの型となぜ）を入口の統括に", producer: "conductor-lessons-server.loadConductorLessons（CONDUCTOR_LESSONS・既定 shadow＝記録だけ）", key: "meta.conductor_lessons（読んだ学びの id・digest の ls）", readers: ["conductor.intake"], switches: ["CONDUCTOR_LESSONS"], readerSwitches: [], fill: M("conductor_lessons.ids"), supplyMin: { table: "conductor_lessons", where: { is_current: true }, min: 10, why: "本番は今の学びが10行未満の間は読まない" }, owner: "作業員L・作業員H", layer: "連携", next: "本番は今の行が10未満の間は読まない・似ている度合い 0.62 未満は読まない（CONDUCTOR_LESSONS_MIN_SIM）。試験は1行から" },
   { id: "conductor.focus", stage: "conductor", name: "重点（この番で一番大切にする事）", producer: "conductor-focus（CONDUCTOR_FOCUS）", key: "meta.conductor_focus", readers: ["conductor.compose_plan", "writer.reply"], switches: ["CONDUCTOR_FOCUS"], readerSwitches: ["COMPOSE_SENTENCE_PLAN"], fill: M("conductor_focus"), owner: "作業員5", layer: "連携", next: "重点が書き手で使われたかの印（decided-use）", decided: "focus" },
   { id: "conductor.near", stage: "conductor", name: "近い竹内さんの番の意見", producer: "conductor-near（CONDUCTOR_NEAR_OPINION）", key: "meta.near_opinion", readers: ["read.brain", "conductor.compose_plan"], switches: ["CONDUCTOR_NEAR_OPINION"], readerSwitches: ["COMPOSE_DECIDED"], fill: M("near_opinion"), owner: "作業員4", layer: "連携", next: "COMPOSE_DECIDED の試験" },
   { id: "conductor.check_order", stage: "conductor", name: "判断の順番の型と場面×状態の優先の行", producer: "check-order-wire（CHECK_ORDER_TABLE）", key: "meta.check_order", readers: ["conductor.allocation", "conductor.brief"], switches: ["CHECK_ORDER_TABLE"], readerSwitches: [], fill: M("check_order"), owner: "作業員16・作業員I", layer: "細かさ", next: "作業員I の統括の判断の表とこの行を1つに" },
@@ -245,7 +247,7 @@ export function switchStateOf(name: string, prod: Record<string, string> | null,
 
 export const SPARSE_BELOW = 0.3;
 /** 1行の状態（fills は行の id → {rate, n}・rate は 0〜1） */
-export function rowStatus(row: LinkageRow, sw: (name: string) => SwitchState, fills: Record<string, { rate: number | null; n: number } | undefined>): RowResult {
+export function rowStatus(row: LinkageRow, sw: (name: string) => SwitchState, fills: Record<string, { rate: number | null; n: number } | undefined>, supplies: Record<string, number | undefined> = {}): RowResult {
   const onOf = (s: string) => { const st = sw(s); const want = row.onWhen?.[s]; return want ? want.includes(st.value.trim().toLowerCase()) : st.on; };
   const offSwitches = row.switches.filter((s) => !onOf(s));
   const offReaders = row.readerSwitches.filter((s) => !sw(s).on);
@@ -253,6 +255,9 @@ export function rowStatus(row: LinkageRow, sw: (name: string) => SwitchState, fi
   const fill = f?.rate ?? null, fillN = f?.n ?? null;
   const base = { id: row.id, fill, fillN, offSwitches, offReaders };
   if (offSwitches.length) return { ...base, status: "parent_off", why: `作る側のスイッチが off: ${offSwitches.join("・")}` };
+  // 2026-11-29 作業員L（朝の1枚の「届いていない conductor.lessons 0/10」・統括の学びは今の行が10未満の間は本番で読まない作り＝数を待つ）
+  const sup = row.supplyMin ? supplies[row.id] : undefined;
+  if (row.supplyMin && sup != null && sup < row.supplyMin.min) return { ...base, status: "parent_off", why: `材料の行が ${sup}/${row.supplyMin.min}（${row.supplyMin.why}・数を待つ）` };
   if (row.producer.startsWith("（無い）")) return { ...base, status: "broken", why: "作る側（配線）が無い" };
   if (offReaders.length) return { ...base, status: "broken", why: `作る側は動いているが読む側が off: ${offReaders.join("・")}` };
   if (!row.readers.length && row.stage !== "next") return { ...base, status: "broken", why: "読む側が無い" };
