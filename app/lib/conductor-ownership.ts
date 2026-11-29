@@ -31,6 +31,18 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "mindset_station", name: "地図が気持ちを読む1行（ROUTE_MINDSET_LINE）", owner: "作業員L", mark: "mindset_station" },
   { key: "pickup_why", name: "物件を選んだ理由（PICKUP_WHY_TO_BRAIN）", owner: "作業員A", mark: "pickup_why" },
   { key: "now_fulfillable", name: "今果たせる約束（SITUATION_NOW_FULFILLABLE）", owner: "作業員1", mark: "now_fulfillable" },
+  // 2026-11-30 作業員L（#662・統括役の頼み・A の f72693f69 の一覧の L の分 10）: 部品の表に無かった L の材料の印。本番はどれも off（ACK_SOFT_NEXT・BRAIN_MATERIAL_PARALLEL・
+  //   SEARCH_CHOICE_TWO_MODE_SPLIT は 11/30 朝に rollout_overrides と本番の env の名前で確かめた＝どちらにも無い＝既定 off）
+  { key: "ack_soft_next", name: "お礼の番の柔らかい次の一手の候補（ACK_SOFT_NEXT）", owner: "作業員L", mark: "ack_soft_next" },
+  { key: "customer_karte", name: "お客様のカルテ（CUSTOMER_KARTE）", owner: "作業員L", mark: "customer_karte" },
+  { key: "deal_flow_intake", name: "成約データの1行・入口（CONDUCTOR_DEAL_FLOW_LINE）", owner: "作業員L", mark: "deal_flow_intake" },
+  { key: "estimate_reaction", name: "見積の後の反応の型（BRAIN_ESTIMATE_REACTION）", owner: "作業員L", mark: "estimate_reaction" },
+  { key: "intake_staff_refresh", name: "入口の読みにスタッフの手の後を足す（CONDUCTOR_INTAKE_STAFF_REFRESH）", owner: "作業員L", mark: "intake_staff_refresh" },
+  { key: "material_miss_note", name: "読めなかった材料の1行（BRAIN_MATERIAL_MISS_NOTE）", owner: "作業員L", mark: "material_miss_note" },
+  { key: "material_parallel", name: "材料の読みを並べる（BRAIN_MATERIAL_PARALLEL）", owner: "作業員L", mark: "material_parallel" },
+  { key: "overdue_call_view", name: "期日超えの電話・内覧の調整の約束（PROMISE_CALL_VIEW_FULFIL）", owner: "作業員L", mark: "overdue_call_view" },
+  { key: "overdue_check_strict", name: "期日超えの確認の約束（PROMISE_CHECK_NO_SENT_CLOSE）", owner: "作業員L", mark: "overdue_check_strict" },
+  { key: "search_choice_two_mode", name: "探した結果の2択の分け（SEARCH_CHOICE_TWO_MODE_SPLIT）", owner: "作業員L", mark: "search_choice_two_mode" },
   // 2026-11-30 作業員A（#688・#882 ③）: 今日足した材料の1行（どちらも既定 off・目当ての AIX は決められない）
   { key: "aix_usage_context", name: "同じ状況の竹内さんの一手（AIX_USAGE_CONTEXT_LINE）", owner: "作業員A", mark: "aix_usage_context" },
   { key: "prorated_rent_line", name: "日割の家賃の1行（PRORATED_RENT_LINE）", owner: "作業員A", mark: "prorated_rent_line" },

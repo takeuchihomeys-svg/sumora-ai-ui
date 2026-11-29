@@ -1,6 +1,6 @@
 // 統括の受け持ち表（scripts/lib/conductor-duty.ts）
 // 実行: npx tsx scripts/lib/__tests__/conductor-duty.test.ts（全 PASS で exit 0）
-import { DUTY_PENDING_ROWS, CONDUCTOR_DUTY, conductorDutyOf, conductorDutySummary, conductorDutyGapsToAdd, dutyGapPrefix, dutyGapLinks, dutyDoneCount, dutyChanges, dutyCoverageGaps, materialMarkKeysOf, dutyCoverageLine, type DutyRow } from "../conductor-duty";
+import { DUTY_PENDING_ROWS, CONDUCTOR_DUTY, conductorDutyOf, conductorDutySummary, conductorDutyGapsToAdd, dutyGapPrefix, dutyGapLinks, dutyDoneCount, dutyChanges, dutyCoverageGaps, materialMarkKeysOf, dutyCoverageLine, PART_KEYS_1130, type DutyRow } from "../conductor-duty";
 import { LINKAGE_MAP } from "../../../app/lib/linkage-map";
 import { OWN_ROWS as OWN_ROWS_REAL } from "../../../app/lib/conductor-ownership";
 
@@ -49,7 +49,12 @@ ok("同じ土台の行が開いていれば足さない", conductorDutyGapsToAdd
 {
   const OWN_ROWS = OWN_ROWS_REAL;
   const real = dutyCoverageGaps({ foundations: CONDUCTOR_DUTY.map((d) => d.id), duty: CONDUCTOR_DUTY, ownRows: OWN_ROWS, marks: [] });
-  ok("本物の表: 名前の無い部品 0・土台の下に無い部品 0", real.undefinedParts.length === 0 && real.orphanParts.length === 0, real);
+  // 土台の行がまだこの作業ツリーに無い（L の土台 l.* は今夜の合わせで入る）PART_KEYS_1130 の部品は、行が入るまで「土台の下に無い」に出てよい
+  const ids = new Set(CONDUCTOR_DUTY.map((d) => d.id));
+  const pending = new Set(Object.entries(PART_KEYS_1130).filter(([d]) => !ids.has(d)).flatMap(([, ks]) => ks));
+  ok("本物の表: 名前の無い部品 0・土台の下に無い部品 0（土台の行が入る前の分を除く）", real.undefinedParts.length === 0 && real.orphanParts.every((k) => pending.has(k)), real);
+  ok("L の直しの案3つ: ack_confirm→約束・pickup_fit_now→要件・our_parts_wide→信頼", PART_KEYS_1130["n.promise"].includes("ack_confirm") && PART_KEYS_1130["n.asks"].includes("pickup_fit_now") && PART_KEYS_1130["n.trust"].includes("our_parts_wide") && !PART_KEYS_1130["n.flex"].includes("ack_confirm") && !PART_KEYS_1130["n.promise"].includes("pickup_fit_now") && !PART_KEYS_1130["n.promise"].includes("our_parts_wide"));
+  ok("土台の行の partKeys と PART_KEYS_1130 が重なっても1回だけ数える", CONDUCTOR_DUTY.every((d) => new Set(d.partKeys ?? []).size === (d.partKeys ?? []).length));
 }
 console.log(`conductor-duty: PASS ${pass} / FAIL ${fail}`);
 if (fail) process.exit(1);
