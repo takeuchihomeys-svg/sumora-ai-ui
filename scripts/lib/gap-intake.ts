@@ -159,7 +159,7 @@ export function unplacedMorningLine(u: UnplacedResult): string {
 export const WEAK_UNKNOWN = 0.1;
 const DOMAINS = ["返信", "AIX", "統括", "連鎖", "書き手", "関係の地図", "費用"] as const;
 /** 穴 → 分野（見つけ口・土台・言葉で決める。決まらなければ null＝弱さ WEAK_UNKNOWN） */
-export function gapDomainOf(g: Pick<Gap, "source" | "foundation" | "what" | "scene" | "station">): string | null {
+export function gapDomainOf(g: Pick<Gap, "source" | "foundation" | "what" | "scene" | "station" | "cause">): string | null {
   const w = g.what ?? "";
   for (const d of DOMAINS) if (w.includes(`: ${d}`) || w.startsWith(`${d}`)) return d; // 輪の表・分野ごとの閉じるの穴は「…: <分野>…」
   if (g.source === "conductor_miss" || /統括/.test(w)) return "統括";
