@@ -99,6 +99,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-11-28 作業員A（#675・統括役の決め）: 地図の外の off の行は linkage-map.ts に手で写さず、毎晩 --offparts で作り直す（ファイルだけ・DB は読むだけ）
     //   -offparts.json＝地図の外の行（読む所から・auto.<スイッチ>）・-offreasons.json＝built_off の全行の off の理由と鎖の場所
     { name: "地図の外の off の行（#675・offparts の json）", args: ["scripts/audit-off-reasons.ts", "--offparts", `--gen=${jsonPath.replace(/\.json$/, "")}-offparts.json`, `--json=${jsonPath.replace(/\.json$/, "")}-offreasons.json`], timeoutMin: 5 },
+    // 2026-11-30 作業員L（竹内さん 11/30「ここの部分徹底的に強化する」・統括役の最優先）: 穴の集め口（今ある見つけ口のファイルを同じ形に・重ねない・閉じる・試験の問題の候補・記録だけ・台帳には書かない）
+    { name: "穴の集め口（gap-intake.json）", args: ["scripts/gap-intake.ts", "--db", "--write"], timeoutMin: 5 },
     // 2026-11-29 作業員L: 最後に置く（作業員A の audit-night-results --lessons-out の後＝その晩の json を読む）
     // 2026-11-29 作業員L: 作業員A の audit-night-results --lessons-out（同じ印の頭の -exam-lessons.json）も読む（無ければ今まで通り・A の仕事はこの前に置く）
     { name: "試験の外れ→統括の学びの下書き", args: ["scripts/exam-lessons-shadow.ts", "--days=7", "--write", `--from=${jsonPath.replace(/\.json$/, "-exam-lessons.json")}`], timeoutMin: 5 },

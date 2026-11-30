@@ -751,6 +751,10 @@ async function main() {
       const aq = j.autoQueue as { on?: boolean; picks?: Array<{ sw: string; ids: string[]; guards: string[]; usd: number }> } | undefined;
       if (aq?.picks?.length) lines.push(`  - 次の晩の組（EXAM_AUTO_QUEUE=${aq.on ? "on＝積んだ" : "off＝選んだだけ"}）: ${aq.picks.map((x) => `${x.sw}（${x.ids.length}+${x.guards.length}問・$${x.usd}）`).join("・")}・計 $${aq.picks.reduce((t, x) => t + x.usd, 0).toFixed(2)}`); } catch { /* 無い晩は出さない */ }
   }
+  // 2026-11-30 作業員L（統括役の最優先）: 穴の集め口の1行（晩の gap-intake が書く）
+  if (!only || doCandidates) {
+    try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/gap-intake.json`, "utf8")) as { at?: string; morning?: string }; if (j.morning && j.at && Date.now() - Date.parse(j.at) < 36 * 3_600_000) lines.push(j.morning); } catch { /* 晩の集めがまだ無い */ }
+  }
   // 2026-11-30 作業員L（統括役の頼み）: 台帳の on と本番の照らし（晩の audit-ledger-on-prod が書く・食い違いは数え方の誤りの穴）
   if (!only || doCandidates) {
     try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/ledger-on-prod.json`, "utf8")) as { at?: string; lifeAt?: string | null; morning?: string };

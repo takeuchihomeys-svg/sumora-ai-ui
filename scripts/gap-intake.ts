@@ -1,0 +1,60 @@
+// scripts/gap-intake.ts — 穴の集め口を流す（作業員L・2026-11-30・LLM なし・既定は記録だけ）
+//   読む物（ファイル）: <exam-cache>/exam-lessons-shadow.json・chain-pattern-candidates.json・ledger-on-prod.json・conductor-marks の最新の scene-tree-*.json と *-shadow-aix-as-reply.json。
+//   重ねない: 台帳（--ledger=<json> か、--db の時だけ work_items の todo〜on を読む＝夜だけ）・作業員の枝のコミット名（git log・7日）。
+//   閉じる: <exam-cache>/gap-history.json（晩ごとの数）と、直しのスイッチを on にした日（--db の時だけ work_item_events の to_stage=on）。
+//   書く物: <exam-cache>/gap-intake.json（朝の1枚の1行・試験の問題の候補）。--write の時だけ gap-history.json を足す（台帳には書かない＝まだ記録だけ）。
+//   実行: npx tsx --env-file=.env.local scripts/gap-intake.ts [--db] [--write] [--branches=HEAD,a-aix-1123]
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { examCacheRoot } from "./lib/llm-cassette";
+import { gapsFromExamLessons, gapsFromChain, gapsFromSceneTree, gapsFromAixAsReply, intakeOf, appendHistory, intakeMorningLine, type LedgerRowLite, type GapHistory } from "./lib/gap-intake";
+import type { Gap } from "./lib/gap-types";
+
+const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
+const C = examCacheRoot(), M = join(C, "conductor-marks");
+const rd = <T>(f: string): T | null => { try { return JSON.parse(readFileSync(f, "utf8")) as T; } catch { return null; } };
+const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.test(f)).sort().pop() ?? null; } catch { return null; } };
+
+(async () => {
+  const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+  const tree = latest(/^scene-tree-\d{4}-\d{2}-\d{2}\.json$/), aar = latest(/-shadow-aix-as-reply\.json$/);
+  const lop = rd<{ gaps?: Gap[] }>(join(C, "ledger-on-prod.json"));
+  const parts = [
+    ...gapsFromExamLessons(rd(join(C, "exam-lessons-shadow.json")), day),
+    ...gapsFromChain(rd(join(C, "chain-pattern-candidates.json")), day),
+    ...(tree ? gapsFromSceneTree(rd(join(M, tree)), day) : []),
+    ...(aar ? gapsFromAixAsReply(rd(join(M, aar)), day) : []),
+    ...((lop?.gaps ?? []) as Gap[]),
+  ];
+  let ledger: LedgerRowLite[] = rd<LedgerRowLite[]>(arg("ledger")) ?? [];
+  const onAt = new Map<string, string>();
+  if (process.argv.includes("--db")) {
+    const { createClient } = await import("@supabase/supabase-js");
+    const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
+    const { data } = await sb.from("work_items").select("id, title, stage, switch_name").in("stage", ["todo", "building", "built_off", "testing", "passed", "on", "blocked", "waiting_owner"]).limit(2000);
+    ledger = (data ?? []) as LedgerRowLite[];
+    const sws = [...new Set(parts.map((p) => p.fixSwitch).filter((x): x is string => !!x))];
+    const ids = ledger.filter((r) => r.switch_name && sws.includes(r.switch_name)).map((r) => r.id);
+    if (ids.length) {
+      const { data: ev } = await sb.from("work_item_events").select("item_id, at, to_stage").in("item_id", ids).eq("to_stage", "on").order("at", { ascending: true }).limit(2000);
+      for (const e of (ev ?? []) as Array<{ item_id: number; at: string }>) { const sw = ledger.find((r) => r.id === e.item_id)?.switch_name; if (sw && !onAt.has(sw)) onAt.set(sw, e.at); }
+    }
+  }
+  const commits: string[] = [];
+  for (const b of arg("branches", "HEAD,a-aix-1123").split(",").filter(Boolean)) {
+    try { commits.push(...execFileSync("git", ["log", b, "--since=7.days", "--format=%s"], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean)); } catch { /* 枝が無ければ飛ばす */ }
+  }
+  const histFile = join(C, "gap-history.json");
+  const hist = rd<GapHistory>(histFile) ?? {};
+  const r = intakeOf({ parts, ledger, commits, hist, onAt });
+  const line = intakeMorningLine(r);
+  console.log(line);
+  const bySrc: Record<string, number> = {};
+  for (const x of r.gaps) bySrc[x.source] = (bySrc[x.source] ?? 0) + 1;
+  console.log(`  見つけ口ごと: ${Object.entries(bySrc).map(([k, v]) => `${k} ${v}`).join("・")}・台帳 ${ledger.length}行・コミット名 ${commits.length}`);
+  for (const x of r.gaps.slice(0, 10)) console.log(`  ${x.count}  ${x.source}・${x.cause}・${x.what}${x.ledgerId ? `（台帳 #${x.ledgerId}）` : ""}`);
+  writeFileSync(join(C, "gap-intake.json"), JSON.stringify({ at: new Date().toISOString(), day, ...r, morning: line }, null, 1));
+  if (process.argv.includes("--write")) writeFileSync(histFile, JSON.stringify(appendHistory(hist, r.gaps, day)));
+  process.exitCode = 0;
+})().catch((e) => { console.error(e); process.exitCode = 1; });

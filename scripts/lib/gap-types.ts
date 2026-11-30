@@ -44,6 +44,8 @@ export type Gap = {
   fixSwitch?: string | null;
   /** 閉じ方（無ければ closeByOfSource(source)） */
   closeBy?: GapCloseBy;
+  /** 2026-11-30: 実物の番（会話の頭8字・お客様の番の時刻）＝試験の問題が無い穴の brain-exam-add の候補（最大5） */
+  samples?: Array<{ conv: string; at: string }>;
 };
 
 const norm = (s: string | null | undefined) => String(s ?? "").normalize("NFKC").replace(/\s+/g, "").toLowerCase().slice(0, 30);
@@ -66,6 +68,7 @@ export function mergeGaps(gs: ReadonlyArray<Omit<Gap, "key"> & { key?: string }>
     if (g0.lastSeen > cur.lastSeen) cur.lastSeen = g0.lastSeen;
     cur.ledgerId = cur.ledgerId ?? g0.ledgerId ?? null;
     cur.fixSwitch = cur.fixSwitch ?? g0.fixSwitch ?? null;
+    if (g0.samples?.length) cur.samples = [...(cur.samples ?? []), ...g0.samples].filter((x, i, xs) => xs.findIndex((y) => y.conv === x.conv && y.at === x.at) === i).slice(0, 5);
     if (cur.cause === "unknown" && g0.cause !== "unknown") cur.cause = g0.cause;
   }
   return [...by.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));

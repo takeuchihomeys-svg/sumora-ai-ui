@@ -1,0 +1,82 @@
+// scripts/lib/gap-intake.ts — 穴の集め口（作業員L・2026-11-30・竹内さん 11/30「ここの部分徹底的に強化する」・統括役の最優先・純関数・LLM なし・DB なし）
+//   今ある見つけ口の出力（ファイル）を同じ穴の形（gap-types）にそろえる。新しく見つけ口は作らない。
+//   集める → 重ねない（台帳・作業員の枝のコミット名と照らす）→ 閉じる（晩ごとの数の履歴）→ 試験の問題の候補（問題の無い穴の実物の番）。
+//   今読める見つけ口（11/30）: 試験の外れの下書き（exam-lessons-shadow.json の drafts）・連鎖の型の候補（chain-pattern-candidates.json）・
+//   地図の行き止まり（scene-tree の deadEnds.unknown）・AIX の番を返信にした番（route-progress の shadow-aix-as-reply）・台帳の on と本番の食い違い（ledger-on-prod.json）。
+//   これから足す口: found_gap（self-improve の addFoundGaps の台帳の行）・土台×場面の表・受け持ち表の抜け（A の dutyCoverageGaps）・約束の一生・統括の判断の外れ（check-conductor）
+import { gapKeyOf, mergeGaps, gapCloseVerdictOf, closeByOfSource, type Gap, type GapCause, type GapCloseVerdict } from "./gap-types";
+
+type G0 = Omit<Gap, "key">;
+const g = (o: Partial<G0> & Pick<G0, "source" | "cause" | "what" | "count">, day: string): G0 => ({ foundation: null, scene: null, station: null, convs: [], examIds: [], firstSeen: day, lastSeen: day, ...o });
+
+/** 試験の外れの下書き（scripts/exam-lessons-shadow の drafts） */
+export function gapsFromExamLessons(j: { drafts?: Array<{ scene?: string | null; expected_act?: string; got_act?: string; miss_kind?: string; dedupe_key?: string; source_conv?: string | null }> } | null, day: string): G0[] {
+  const causeOf = (k: string | undefined): GapCause => (k === "scene_misread" || k === "rule_misread" ? "misread" : k === "material_missing" ? "material" : k === "aix_as_reply" ? "aix_turn_as_reply" : "unknown");
+  return (j?.drafts ?? []).map((d) => g({ source: "exam_miss", scene: d.scene ?? null, cause: causeOf(d.miss_kind), what: `試験の外れ ${d.expected_act ?? "?"}→${d.got_act ?? "?"}`, count: 1, examIds: [...String(d.dedupe_key ?? "").matchAll(/\b(q\d{3,})\b/g)].map((m) => m[1]), fixSwitch: String(d.dedupe_key ?? "").match(/^exam:([A-Z0-9_]+)/)?.[1] ?? null }, day));
+}
+/** 連鎖の型の候補（A の audit-chain-patterns --write の added） */
+export function gapsFromChain(j: { added?: Array<{ key: string; move: string; n: number }> } | null, day: string): G0[] {
+  return (j?.added ?? []).map((a) => g({ source: "chain_gap", cause: "unknown", what: `連鎖の型 ${a.key}→${a.move}`, count: a.n }, day));
+}
+/** 申込までの地図の行き止まり（scene-tree の deadEnds.unknown「分:xx > yy（n）」） */
+export function gapsFromSceneTree(j: { deadEnds?: { unknown?: string[] } } | null, day: string): G0[] {
+  return (j?.deadEnds?.unknown ?? []).map((s) => { const m = /^(.*?)（(\d+)）$/.exec(s); return g({ source: "route_misread", station: m ? m[1] : s, cause: "unknown", what: `地図の行き止まり ${m ? m[1] : s}`, count: m ? Number(m[2]) : 1 }, day); });
+}
+/** AIX の番を返信にした番（route-progress の shadow-aix-as-reply・本番の照らし） */
+export function gapsFromAixAsReply(rows: ReadonlyArray<{ conv: string; at: string; scene?: string | null; staff_aix?: Array<{ aix_type?: string | null }> }> | null, day: string): G0[] {
+  return (rows ?? []).map((r) => g({ source: "reply_miss", scene: r.scene ?? null, cause: "aix_turn_as_reply", what: `AIX の番を返信 ${r.staff_aix?.[0]?.aix_type ?? "?"}`, count: 1, convs: [r.conv.slice(0, 8)], samples: [{ conv: r.conv.slice(0, 8), at: r.at }] }, day));
+}
+
+export type LedgerRowLite = { id: number; title: string | null; stage: string; switch_name: string | null };
+const norm = (s: string) => s.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+/** 重ねない（純関数）: 台帳の行・作業員の枝のコミット名に同じ穴の仕事があるか。あれば台帳の行の id／コミットの頭を返す */
+export function existingWorkOf(gap: Gap, ledger: readonly LedgerRowLite[], commits: readonly string[]): { ledgerId: number | null; commit: string | null } {
+  if (gap.ledgerId) return { ledgerId: gap.ledgerId, commit: null };
+  const sw = gap.fixSwitch ?? (gap.what.match(/\b[A-Z][A-Z0-9_]{5,}\b/)?.[0] ?? null);
+  const open = ledger.filter((r) => !["done", "dropped"].includes(r.stage));
+  if (sw) { const r = open.find((x) => x.switch_name === sw || String(x.title ?? "").includes(sw)); if (r) return { ledgerId: r.id, commit: null }; }
+  const w = norm(gap.what.replace(/^(試験の外れ|連鎖の型|地図の行き止まり|AIX の番を返信)\s*/, ""));
+  if (w.length >= 6) {
+    const r = open.find((x) => norm(String(x.title ?? "")).includes(w));
+    if (r) return { ledgerId: r.id, commit: null };
+    const c = commits.find((s) => norm(s).includes(w) || (sw ? s.includes(sw) : false));
+    if (c) return { ledgerId: null, commit: c.slice(0, 60) };
+  }
+  return { ledgerId: null, commit: null };
+}
+
+export type GapHistory = Record<string, Array<{ day: string; count: number }>>;
+/** 閉じる（純関数）: 直しのスイッチを on にした日（onAt）より前と後の晩の数で gapCloseVerdictOf。on の日が分からない穴は wait */
+export function closeOf(gap: Gap, hist: GapHistory, onAt: ReadonlyMap<string, string>): GapCloseVerdict {
+  const at = gap.fixSwitch ? onAt.get(gap.fixSwitch) : undefined;
+  if (!at) return "wait";
+  const h = hist[gap.key] ?? [];
+  const before = h.filter((x) => x.day < at.slice(0, 10)).map((x) => x.count), after = h.filter((x) => x.day > at.slice(0, 10)).map((x) => x.count);
+  return gapCloseVerdictOf(before, after, { closeBy: gap.closeBy ?? closeByOfSource(gap.source) });
+}
+
+export type IntakeResult = { gaps: Gap[]; found: number; stacked: number; closed: number; notFixed: number; examCandidates: Array<{ key: string; conv: string; at: string }> };
+/** 1晩の集め（純関数） */
+export function intakeOf(o: { parts: readonly G0[]; ledger: readonly LedgerRowLite[]; commits: readonly string[]; hist: GapHistory; onAt: ReadonlyMap<string, string> }): IntakeResult {
+  const gaps = mergeGaps(o.parts);
+  let stacked = 0, closed = 0, notFixed = 0;
+  const examCandidates: IntakeResult["examCandidates"] = [];
+  for (const x of gaps) {
+    const e = existingWorkOf(x, o.ledger, o.commits);
+    if (e.ledgerId || e.commit) { stacked++; x.ledgerId = e.ledgerId ?? x.ledgerId ?? null; }
+    const v = closeOf(x, o.hist, o.onAt);
+    if (v === "closed") closed++; else if (v === "not_fixed") notFixed++;
+    if (!x.examIds.length) for (const s of x.samples ?? []) examCandidates.push({ key: x.key, conv: s.conv, at: s.at });
+  }
+  return { gaps, found: gaps.length, stacked, closed, notFixed, examCandidates: examCandidates.slice(0, 30) };
+}
+/** 晩の数の履歴に足す（純関数・同じ日は上書き・28日まで） */
+export function appendHistory(hist: GapHistory, gaps: readonly Gap[], day: string): GapHistory {
+  const out: GapHistory = { ...hist };
+  for (const x of gaps) out[x.key] = [...(out[x.key] ?? []).filter((h) => h.day !== day), { day, count: x.count }].slice(-28);
+  return out;
+}
+export function intakeMorningLine(r: IntakeResult): string {
+  return `- 穴の集め口（gap-intake）: 見つけた ${r.found}・重ねた（台帳か枝に同じ仕事）${r.stacked}・閉じた ${r.closed}・直っていない ${r.notFixed}・試験の問題の候補 ${r.examCandidates.length}`;
+}
+export { gapKeyOf };
