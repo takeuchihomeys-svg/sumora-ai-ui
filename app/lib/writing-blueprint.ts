@@ -18,6 +18,7 @@
 
 import type { ReplyScene } from "./reply-scene";
 import { promiseReadUnifiedOn, isPromiseSentence } from "./promise-read";
+import { notePromiseRead } from "./promise-read-mark";
 
 // ─── 段（パーツ）────────────────────────────────────────────────
 export type BlueprintPart =
@@ -80,7 +81,7 @@ export function classifySentence(s: string): BlueprintPart {
   if (SUPPORT_RE.test(t)) return "support";
   if (INVITE_RE.test(t)) return "invite";
   // 統一の読み（promise-tracker の promiseSentences）は済んだ報告を自分で外す。PAST_DONE_RE は「お送り頂きました物件の…確認させて頂きます」の約束まで外していた
-  if (isPromise(t) && (promiseReadUnifiedOn() || !PAST_DONE_RE.test(t))) return "promise";
+  if (isPromise(t) && (promiseReadUnifiedOn() || !PAST_DONE_RE.test(t))) { if (promiseReadUnifiedOn()) notePromiseRead("writing_blueprint"); return "promise"; } // 2026-11-30 作業員A（#152・統括役の決め）: 統一の読みで約束を見つけた所の記録だけの印（中身は変えない）
   if (GREETING_RE.test(t)) return "greeting";
   return "answer";
 }

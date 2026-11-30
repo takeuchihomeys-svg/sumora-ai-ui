@@ -10,6 +10,7 @@
 //   切替: CONDUCTOR_OUR_SIDE=on（既定 off）。テスト: app/lib/__tests__/conductor-our-side.test.ts
 
 import { promiseReadUnifiedOn, lastOpenPromise, PROMISE_READ_KIND_JA } from "./promise-read";
+import { notePromiseRead } from "./promise-read-mark";
 type Env = Record<string, string | undefined>;
 // 2026-11-15 作業員J: 11/15 試験で悪化0・既定 on（=off で戻す）。試験 j1115b-sit1〜5・jc-sit076（CONDUCTOR_OUR_SIDE・CONDUCTOR_TOPIC_STATE・FACT_LEDGER_THREE・SITUATION_NOW_FULFILLABLE を一緒に・狙い q411,q334,q409,q186,q407,q429,q421,q372・守り q202,q211,q076 等）確かな悪化0
 export const conductorOurSideOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.CONDUCTOR_OUR_SIDE ?? "on").trim().toLowerCase() !== "off";
@@ -118,7 +119,7 @@ export function ourSideBlock(o: { msgs: ReadonlyArray<OurSideMsg>; aix: Readonly
   if (promise && aix.some((a) => FULFIL.has(a.aix_type) && (a.sent_at ?? a.created_at) > promise!.at)) promise = null; // 後で AIX で果たした
   // 2026-11-12 作業員4: 約束の読みを promise-read に寄せる（PROMISE_READ_UNIFIED=on・既定 off は上の今の読み）
   let unifiedKind: string | null = null;
-  if (promiseReadUnifiedOn()) { const p = lastOpenPromise({ msgs, aix, nowMs: o.nowMs, days: 3650 }); promise = p ? { text: p.sentence.slice(0, 50), at: p.at } : null; unifiedKind = p ? PROMISE_READ_KIND_JA[p.kind] : null; }
+  if (promiseReadUnifiedOn()) { const p = lastOpenPromise({ msgs, aix, nowMs: o.nowMs, days: 3650 }); promise = p ? { text: p.sentence.slice(0, 50), at: p.at } : null; unifiedKind = p ? PROMISE_READ_KIND_JA[p.kind] : null; if (p) notePromiseRead("conductor_our_side"); } // 2026-11-30 作業員A（#152・統括役の決め）: 統一の読みで約束を見つけた所の記録だけの印（中身は変えない）
   lines.push(promise ? `・開いている約束: ${unifiedKind ?? promiseKindOf(promise.text)}の約束「${promise.text}」（${ago(o.nowMs, promise.at)}・結果はまだ送っていない）` : "・開いている約束: なし");
   // ② 直前の AIX
   const last = aix[aix.length - 1];

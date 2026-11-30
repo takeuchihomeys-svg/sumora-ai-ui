@@ -378,6 +378,8 @@ type ResultRow = {
   draft?: { text: string | null; skipped?: string; code: string; ok: boolean; asks: boolean[] | null; ng: boolean[] | null; pass: boolean } | null;
   /** 2026-10-29: 下書きの生成に失敗して下書きの段を数えなかった印 */
   draftSkippedNote?: string;
+  /** 2026-11-30 作業員A（#152）: 書き手の側の記録だけの印（promise_read_unified＝約束の統一の読みを使った回数・promise_read_sites＝所ごと） */
+  writerMarks?: Record<string, unknown>;
   ledger?: { inserted: Record<string, number>; errors: string[] };
   pcMismatch?: string[];
   /** 10/13 厳しい採点（物件の AIX の種類まで分ける）の道 */
@@ -2213,12 +2215,16 @@ async function main() {
           let text: string | null = null, skipped: string | undefined;
           try {
             // 2026-11-04 レーンの時は本文を読み切るまで線の囲いの中（流れの続きで読む DB にもレーンの線を当てる）
-            const got = await inFloorScope(async (): Promise<{ text: string | null; skipped?: string }> => {
+            // 2026-11-30 作業員A（#152・統括役の決め）: 下書きの1回を約束の統一の読みの器で包み、書き手の側で読んだ数を答案に残す（row.writerMarks・記録だけ）
+            const prm = await import("../app/lib/promise-read-mark-server");
+            const got = await prm.withPromiseReadMarks(() => inFloorScope(async (): Promise<{ text: string | null; skipped?: string }> => {
               const res = await POST(new Request("http://localhost/api/generate-reply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) as never) as Response;
               const ct = res.headers.get("content-type") ?? "";
               if (ct.includes("application/json")) { const j = await res.json().catch(() => ({})) as Record<string, unknown>; return { text: null, skipped: String(j.reason ?? j.error ?? res.status) }; }
-              return { text: parseStream(await res.text()) };
-            });
+              const out = { text: parseStream(await res.text()) };
+              const pm = prm.promiseReadMarksNow(); if (pm) row.writerMarks = { ...(row.writerMarks ?? {}), promise_read_unified: pm.total, promise_read_sites: pm.sites };
+              return out;
+            }));
             text = got.text; if (got.skipped !== undefined) skipped = got.skipped;
           } catch (e) { skipped = `失敗: ${e instanceof Error ? e.message : String(e)}`.slice(0, 120); }
           // 2026-10-29: 下書きが「生成に失敗」の時（試験の歯止め＝審査の事情・申込以降で Claude が要るのに deepseek-all で止めた 等）は、
