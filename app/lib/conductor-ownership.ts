@@ -64,6 +64,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "date_wish_s3_fired", name: "BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", owner: "作業員A", mark: "date_wish_s3_fired" },
   { key: "demote_date_wish_s3", name: "BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3（決め打ちを下げた番）", owner: "作業員A", mark: "demote_date_wish_s3" },
   { key: "equip_wish", name: "EQUIPMENT_WISH_LOOKUP", owner: "作業員A", mark: "equip_wish" },
+  { key: "uptake_desk", name: "受け取られ方を AIX の統括へ（UPTAKE_TO_AIX_DESK）", owner: "作業員A", mark: "uptake_desk" }, // 2026-11-30 訴求の持つ→使う
   { key: "equip_install_only", name: "設置可の書き方だけの設備を言い分ける（EQUIP_INSTALL_ONLY_SPLIT）", owner: "作業員A", mark: "equip_install_only" }, // 2026-11-30 #479
   { key: "equip_text_loose", name: "資料の設備欄の言い換えを読む（EQUIP_TEXT_LOOSE）", owner: "作業員A", mark: "equip_text_loose" }, // 2026-11-30 #479
   { key: "exchange", name: "CONDUCTOR_EXCHANGE_LEDGER_BRAIN", owner: "作業員A", mark: "exchange" },

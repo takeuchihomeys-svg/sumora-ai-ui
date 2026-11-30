@@ -14,7 +14,9 @@ export type DutyStage = "have" | "use" | "reflect";
 export const DUTY_JA: Record<DutyStage, string> = { have: "持つ", use: "使う", reflect: "反映" };
 export type DutyRow = { id: string; name: string; owner: string; have: string[]; use: string[]; reflect: string[]; parts?: string[];
   /** 2026-11-26 作業員A（#662・統括役の決め「受け持ち表は1つの題に」）: この土台の下の部品（app/lib/conductor-ownership の OWN_ROWS の key）＝毎朝の1枚で土台の段の下に部品ごとの番の数を1行 */
-  partKeys?: string[] };
+  partKeys?: string[];
+  /** 2026-11-30 作業員A（統括役の決め）: 段には数えない物差しの行（受け持ち表は統括のつながりを数える物・物差しはここに残す） */
+  measure?: string[] };
 /**
  * 2026-11-30 作業員A（#662・統括役の決め）: 部品の表に無かった材料の印のうち A の分を土台の下へ（土台の行そのものは触らない・下で足す）。
  *   L の分 10（L の 7647f8d33 の振り分け）もここで受ける＝土台の行の partKeys は触らない（今夜の合わせで L の行の partKeys と重なっても数えるのは1回）。
@@ -29,7 +31,7 @@ export const PART_KEYS_1130: Readonly<Record<string, readonly string[]>> = {
   "n.trust": ["exchange", "exchange_intake", "our_parts_wide", "customer_karte"],
   "n.link": ["message_plan", "ack_soft_next", "estimate_reaction"],
   "n.chrono": ["msg_window_units", "silent_since_ours"],
-  "n.appeal": ["pickup_why_pending", "pickup_why_sip"],
+  "n.appeal": ["pickup_why_pending", "pickup_why_sip", "uptake_desk"],
   "n.closing": ["vacate_viewing_hold"],
   "l.dealflow": ["deal_flow_intake"],
   "l.intake_reach": ["intake_staff_refresh", "material_parallel"],
@@ -38,7 +40,7 @@ const CONDUCTOR_DUTY_BASE: readonly DutyRow[] = [
   { id: "n.promise", name: "約束", owner: "作業員L", have: ["read.overdue_promises"], use: ["conductor.our_side"], reflect: ["conductor.compose_roles"], parts: ["BRIEF_CARRY_TO_WRITER"], partKeys: ["check_promise_flow", "pickup_promise_flow", "now_fulfillable"] },
   { id: "n.chrono", name: "時系列", owner: "作業員L", have: ["read.timeline"], use: ["conductor.brief"], reflect: ["writer.situation"] },
   { id: "route.path", name: "道筋（申込までの地図）", owner: "作業員A", have: ["read.route_map", "read.route_substate"], use: ["conductor.aims"], reflect: ["conductor.compose_roles"], parts: ["ROUTE_TO_BRIEF", "ROUTE_PATH_TO_BRIEF", "BRAIN_TURN_AIMS"], partKeys: ["route_backplan", "intake_route", "next_stone", "chain_insight"] },
-  { id: "route.now", name: "今どこ", owner: "作業員A", have: ["read.situation_now", "read.route_map"], use: ["next.situation_grasp"], reflect: ["conductor.brief"], parts: ["ROUTE_DIGEST"], partKeys: ["station_state", "aix_state_card"] /* 2026-11-24 #657: 物差し route:station_misread_move（scripts/audit-route-misread-move.ts・判断の駅×その後の一手） */ },
+  { id: "route.now", name: "今どこ", owner: "作業員A", have: ["read.situation_now", "read.route_map"], use: ["conductor.brief_now"] /* 2026-11-30 統括役の決め: 使う＝統括の指示書が今どこを読んだ印（前は物差し next.situation_grasp＝下の measure へ） */, measure: ["next.situation_grasp"], reflect: ["conductor.brief"], parts: ["ROUTE_DIGEST"], partKeys: ["station_state", "aix_state_card"] /* 2026-11-24 #657: 物差し route:station_misread_move（scripts/audit-route-misread-move.ts・判断の駅×その後の一手） */ },
   { id: "n.closing", name: "決めに行く", owner: "作業員A", have: ["read.mindset", "read.route_map", "read.situation_now", "read.apply_readiness"], use: ["conductor.focus"], reflect: ["writer.reply", "writer.aix_second"], partKeys: ["deal_flow_pre_apply", "intake_estimate"] }, // 11/23 P の確かめ: 申込までの段と今の状況も要る・AIX【申込の後押し】の側も（申込予測 apply-readiness は地図に行が無い＝L に頼む）
   { id: "n.flex", name: "臨機応変", owner: "作業員L", have: ["read.turn_read"], use: ["conductor.check_order"], reflect: ["conductor.compose_plan"] },
   { id: "n.trust", name: "信頼", owner: "作業員L", have: ["read.exchange"], use: ["conductor.our_side"], reflect: ["writer.reply"] },

@@ -7371,6 +7371,8 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     // 2026-10-29 AIX の統括（KB P1 03d2bdd2・aix-commander.ts）: ブレインが AIX と決めた番だけ、候補の担当の札を比べてボタン×ピッカーを1つ選ぶ。
     //   既定 off／shadow＝記録だけ／on＝選んだ鍵に替える。差し戻し（promise・reply）は書き換えず記録だけ（LINE の統括の読み直しは作業員2の入口）。
     //   同じ連投の別の要件（also）は2つ目の AIX に並べる（1通に詰めない）。別の LLM の呼び出し＝ブレインのプロンプトとキャッシュは変えない
+    // 2026-11-30 作業員A（統括役の決め・訴求の持つ→使う）: our_send_uptake の取り出しを AIX の統括の前へ移した（同じ値・プロンプトとキャッシュは変えない）
+    const uptakeParsed: OurSendUptakeRow[] | null = BRAIN_OUR_SEND_UPTAKE_ON ? normalizeOurSendUptake((parsed as { our_send_uptake?: unknown }).our_send_uptake) : null;
     let aixDesk: NonNullable<SuggestedAixMeta>["aix_desk"] | undefined;
     // 2026-11-03 竹内さんの決定（統括を束ねる6つの型・2「1つの正」）: AIX の統括の答えは提案。LINE の統括の決定を黙って書き換えない。
     //   on でも書き換えず、ブレインと違う答え（changed・also・差し戻し）を recheck に載せる＝読み直しの口（作業員2）が1回だけ決め直す
@@ -7384,7 +7386,10 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         const lastStaff = msgsDesk.map((m) => m.sender !== "customer").lastIndexOf(true);
         const conv = msgsDesk.map((m, i) => `${m.sender === "customer" && i > lastStaff ? "★" : ""}${m.sender === "customer" ? "お客様" : "こちら"}: ${maskBrain(String(m.text ?? "")).replace(/\s+/g, " ").slice(0, 220)}`).join("\n");
         const brought = broughtThisTurnNames(unrepliedTurn.text ?? "");
-        const sit = [customerState ? nowFulfillableLine({ rooms: customerState.properties, pickupReady: pickupReadyMaterial, nowMs: Date.now() }) : "", brought.length ? `今の番の持ち込み（まだ確認が要る）: ${brought.join("・")}` : ""].filter(Boolean).join("／");
+        // 2026-11-30 作業員A（UPTAKE_TO_AIX_DESK・既定 off・段階で読む）: 直前のこちらの送信の受け取られ方を事実の1行で（どのボタンにせよ、は書かない）。印 uptake_desk
+        let uptakeDeskLineNow = "";
+        try { const ud = await import("@/app/lib/uptake-desk"); if (ud.uptakeToAixDeskOn()) { uptakeDeskLineNow = ud.uptakeDeskLine(uptakeParsed); if (uptakeDeskLineNow) materialMarks.uptake_desk = uptakeDeskLineNow.length; } } catch { /* 無ければ今まで通り */ }
+        const sit = [customerState ? nowFulfillableLine({ rooms: customerState.properties, pickupReady: pickupReadyMaterial, nowMs: Date.now() }) : "", brought.length ? `今の番の持ち込み（まだ確認が要る）: ${brought.join("・")}` : "", uptakeDeskLineNow].filter(Boolean).join("／");
         const run = await runAixCommander(client, { conversationId, brainAction: finalAix, brainCheckPattern: checkKind?.check_pattern || null, altActions: finalAlts ?? [], conversation: conv, situationLine: maskBrain(sit), ledgerBlock: [ourSideBlockText, deskLedgerBlock].filter(Boolean).join("\n\n") /* 11/11 作業員4: CONDUCTOR_OUR_SIDE_BRAIN=on の時だけ先頭にこちら側の状態 */, scene: brainSceneRes?.scene ?? null });
         const pickBtn = run.pick ? actionOfKey(run.pick) : null;
         const changed = !!pickBtn && (pickBtn.action !== finalAix || (!!pickBtn.checkPattern && pickBtn.checkPattern !== (checkKind?.check_pattern || null)));
@@ -7446,7 +7451,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     })) : null;
     if (latentSubkindRecordOnly) console.log(JSON.stringify({ tag: "brain:latent-subkind-record", conversationId, sub: latentSubkindRecordOnly.id, from: latentSubkindRecordOnly.from }));
     if (BRAIN_LATENT_FIVE_ON) console.log(JSON.stringify({ tag: "brain:latent-five", conversationId, stages: latentFiveParsed ? Object.entries(latentFiveParsed).filter(([, v]) => v).map(([k]) => k) : [], sub: latentFiveSubRec?.id ?? null, from: latentFiveSubRec?.from ?? null }));
-    const uptakeParsed: OurSendUptakeRow[] | null = BRAIN_OUR_SEND_UPTAKE_ON ? normalizeOurSendUptake((parsed as { our_send_uptake?: unknown }).our_send_uptake) : null;
+    // （uptakeParsed は AIX の統括の前で取り出した＝同じ値・2026-11-30 作業員A）
     if (BRAIN_READ_CANDIDATES_SHADOW) console.log(JSON.stringify({ tag: "brain:read-candidates-shadow", conversationId, rc: readCandidatesDigest(readCandParsed), reading: readHandoffRec?.reading ?? null, why: readHandoffRec?.whyKind ?? null }));
     if (BRAIN_READ_CANDIDATES_ON || BRAIN_OUR_SEND_UPTAKE_ON) console.log(JSON.stringify({ tag: "brain:read-uptake", conversationId, rc: readCandidatesDigest(readCandParsed), reading: chosenReading(readCandParsed), up: ourSendUptakeDigest(uptakeParsed), finalAix: finalAix ?? null }));
     if (BRAIN_NOW_LATER_ON) {

@@ -60,6 +60,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   CONTRACT_TERMS_SCREENING_GUARANTOR: "contract_screening_guarantor", // 2026-11-29 作業員A（#882 ②・審査の通りやすさの問いから保証会社の行を読んだ番）
   CONTRACT_TERMS_ALL_SENT: "contract_all_sent", // 2026-11-29 作業員A（#882 ⑤・brain-core の material_marks.contract_all_sent＝送った物件の全体を並べた番）
   BRANCH_SPLIT_LINE: "branch_split", // 2026-11-30 作業員A（#752・分かれ道×前の通の種類で決まる組の記録の1行を足した番）
+  UPTAKE_TO_AIX_DESK: "uptake_desk", // 2026-11-30 作業員A（訴求・AIX の統括に受け取られ方の1行を足した番）
   EQUIP_INSTALL_ONLY_SPLIT: "equip_install_only", // 2026-11-30 作業員A（#479・設備の答えで設置可の書き方だけの項目を言い分けた数）
   EQUIP_TEXT_LOOSE: "equip_text_loose", // 2026-11-30 作業員A（#479・設備の質問の答えで資料の言い換えから有るに上げた項目の数）
   SUBSTATE_FACT_LINE: "substate_fact", // 2026-11-30 作業員A（#687・駅の中の状態を事実の1行だけ渡した番）
