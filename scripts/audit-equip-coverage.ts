@@ -18,8 +18,11 @@ export function equipQuestionsOf(tally: CoverageTally, minN = 3): string[] {
   const qs: string[] = [];
   for (const [k, v] of Object.entries(tally)) {
     const label = EQUIP_LABELS[k as EquipKey] ?? k;
+    // 2026-11-30 竹内さんの決め（#479）で答え済み: 推しの書き方は「あり」（fill へ上げた）・独立洗面台は洗面台＋トイレと分かれている時だけ・「設置可」は付いている扱いにしない＝聞かない。
+    //   残る推し（グリル付きコンロ＝IH もある）だけ聞く
+    if (k === "washbasin") continue;
     if (v.hint_only >= minN) qs.push(`## ${label}（推しだけ ${v.hint_only}件）\n資料に「${(v.examples.hint_only ?? []).slice(0, 3).join("」「")}」の書き方があります。これを「${label}あり」と答えてよいですか（はい／いいえ／物件確認する）`);
-    if (v.installOnly >= minN) qs.push(`## ${label}（設置可 ${v.installOnly}件）\n「設置可・対応」の書き方（器具が付いているとは限らない）を今は「あり」と読んでいます。設備の質問には 確かめる（物件確認）に倒してよいですか`);
+    // 設置可の扱いは答え済み（EQUIP_INSTALL_ONLY_SPLIT・EQUIP_SCORE_INSTALL_ONLY）＝聞かない
   }
   return qs;
 }

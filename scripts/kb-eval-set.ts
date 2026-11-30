@@ -13,6 +13,12 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-11-30 作業員A: 竹内さんの決め #479（ecc7507c）と実装（eb2ca55a）
+  { q: "資料にシャンプードレッサーとだけ書いてある部屋で独立洗面台ありと答えてよいか", gold: ["ecc7507c"] },
+  { q: "バス・トイレ別と洗面化粧台が書いてある物件は独立洗面台", gold: ["ecc7507c", "eb2ca55a"], ho: true },
+  { q: "オートバスと書いてあれば追い焚きありと答える", gold: ["ecc7507c"] },
+  { q: "物件出しの点数でガスコンロ設置可を○にしてよいか", gold: ["ecc7507c", "eb2ca55a"] },
+  { q: "EQUIP_SCORE_INSTALL_ONLY は何をする", gold: ["eb2ca55a"], ho: true },
   // 2026-11-30 作業員A: 今日の実装の記録（479ab977・2d298c6c・bf967892・de5b16a9・fc26f0cc・33eb6071）
   { q: "前の通がご挨拶の形でも中身が確認の約束ならどちらに数える", gold: ["479ab977"] },
   { q: "oursKindOf の分け方を変えたのに学んだ表が古い版のままだとどうなる", gold: ["479ab977"], ho: true },

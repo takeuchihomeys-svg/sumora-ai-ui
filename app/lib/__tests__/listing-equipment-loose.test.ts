@@ -37,11 +37,25 @@ for (const s of ["ガスレンジ設置可", "ガス2口対応", "自転車置�
 }
 // 「無料」の「無」は打ち消しにしない
 t("無料Wi-Fi は打ち消しでない", fill("無料Wi-Fi").filled.includes("net_free"));
-// 推しは上げない
-for (const [s, k] of [["シャンプードレッサー", "washbasin"], ["フルオートバス", "reheating"], ["インターネット使用料込", "net_free"]] as const) {
+// 2026-11-30 竹内さんの決め①: 推しの書き方も「あり」（独立洗面台を除く）
+for (const [s, k] of [["フルオートバス", "reheating"], ["オートバス", "reheating"], ["自動湯はり", "reheating"], ["インターネット使用料込", "net_free"]] as const) {
   const r = fill(s);
-  t(`推しは上げない ${s}`, r.items[k].status === "unlisted", r.items[k]);
+  t(`推しも上げる ${s}`, r.items[k].status === "ok" && r.filled.includes(k), r.items[k]);
 }
+t("グリル付きコンロは上げない（IH もある）", fill("グリル付きコンロ").items.gas_stove.status === "unlisted");
+// 独立洗面台（竹内さんの訂正 11/30）: 洗面台がある＋トイレと分かれている、の両方が読める時だけ
+t("シャンプードレッサーだけ → 記載なし", fill("シャンプードレッサー").items.washbasin.status === "unlisted");
+t("洗面化粧台だけ → 記載なし", fill("洗面化粧台・エアコン").items.washbasin.status === "unlisted");
+{
+  const r = fill("バス・トイレ別・洗面化粧台");
+  t("バス・トイレ別＋洗面化粧台 → あり", r.items.washbasin.status === "ok" && r.filled.includes("washbasin") && /洗面化粧台/.test(r.items.washbasin.evidence ?? "") && /バス・?トイレ別/.test(r.items.washbasin.evidence ?? ""), r.items.washbasin);
+}
+t("セパレート＋シャンプードレッサー → あり", fill("セパレート シャンプードレッサー").items.washbasin.status === "ok");
+t("3点ユニット＋洗面化粧台 → 記載なし", fill("3点ユニット・洗面化粧台").items.washbasin.status === "unlisted");
+t("3点ユニットとバス・トイレ別が両方 → 記載なし（言い切らない）", fill("バス・トイレ別・3点ユニット・洗面化粧台").items.washbasin.status === "unlisted");
+t("リアプロのユニットバス（浴槽の型）＋バス・トイレ別＋洗面化粧台 → あり", fill("風呂（ユニットバス）・バス・トイレ別・洗面化粧台").items.washbasin.status === "ok");
+t("洗面台なし＋バス・トイレ別 → 記載なし", fill("バス・トイレ別・洗面台なし").items.washbasin.status === "unlisted");
+t("厳しい読みの独立洗面台はそのまま", fill("独立洗面台").items.washbasin.status === "ok" && !fill("独立洗面台").filled.includes("washbasin"));
 // 言い換えが無い文字は何も変えない
 {
   const s = "都市ガス・バス・トイレ別・独立洗面台";

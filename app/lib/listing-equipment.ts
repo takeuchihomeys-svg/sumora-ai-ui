@@ -300,6 +300,35 @@ export function readEquipmentItemsFromText(raw: string | null | undefined): Reco
   return items;
 }
 
+// ───────────────────────── 設置可（器具が付いているとは書いていない）─────────────────────────
+// 2026-11-30 作業員A（#479）: 「ガスコンロ設置可」「エアコン取付可」の書き方しか無い項目は「有る」にしない芯（純関数）。
+//   答えの経路は listing-equipment-loose.splitInstallOnly（EQUIP_INSTALL_ONLY_SPLIT）、物件出しの点数は下の parseListingEquipment の最後で
+//   EQUIP_SCORE_INSTALL_ONLY（竹内さんの決め 11/30「点数でも設置可だけは付いている扱いにしない」・既定 off）。上げることは無い
+//   この file は画面（pickup-card-view → PickupReview）からも読まれる＝switch-stage（node:async_hooks）を import できない。段階の名簿には入れず、env だけで読む（=on の時だけ・既定 off・画面では常に off）
+export const equipScoreInstallOnlyOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.EQUIP_SCORE_INSTALL_ONLY ?? "").trim().toLowerCase() === "on";
+// 根拠の語の後に区切り無しで続く短い語（「2口」＋「ガスコンロ」＋「設置可」）も同じ書き方として見る
+const INSTALL_SUFFIX = /^([^・、,，／/]{0,6}?)[:：]?[（(]?(設置可能?|対応|取付可能?|取り付け可能?|持込可?)[)）]?/;
+const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export function splitInstallOnlyItems<T extends Partial<Record<EquipKey, EquipFact>>>(items: T, raw: string | null | undefined): { items: T; split: EquipKey[] } {
+  const scope = squash(norm(raw));
+  const out = { ...items } as T; const split: EquipKey[] = [];
+  if (!scope) return { items: out, split };
+  for (const [key, f] of Object.entries(items) as Array<[EquipKey, EquipFact | undefined]>) {
+    if (f?.status !== "ok" || !f.evidence) continue;
+    const ev = squash(norm(f.evidence));
+    const at = scope.indexOf(ev);
+    if (at < 0) continue;
+    const suf = INSTALL_SUFFIX.exec(scope.slice(at + ev.length, at + ev.length + 10));
+    if (!suf) continue;
+    // 設置可の書き方を外しても、別の所で同じ項目が「有る」と読めるなら下げない
+    const stripped = scope.replace(new RegExp(`${escapeRe(ev)}[^・、,，／\/]{0,6}?[:：]?[（(]?(?:設置可能?|対応|取付可能?|取り付け可能?|持込可?)[)）]?`, "g"), "／");
+    if (readEquipmentItemsFromText(stripped)[key]?.status === "ok") continue;
+    (out as Record<string, EquipFact>)[key] = { status: "unlisted", evidence: null, hint: `「${ev}${suf[1]}${suf[2]}」の書き方だけ＝付いているとは書いていない` };
+    split.push(key);
+  }
+  return { items: out, split };
+}
+
 /** 見出しだけの行（「設 備」のように字間が空いても良い）の位置 */
 function headingIndex(text: string, label: string): number {
   const re = new RegExp(`(?:^|\\n)[ \\t]*${label.split("").join("[ \\t]*")}[ \\t]*(?=\\n|$)`);
@@ -469,6 +498,8 @@ export function parseListingEquipment(raw: string | null | undefined): ListingEq
   // 構造の段・物件種別（ok＝資料に書いてある。希望との照らし合わせは matchEquipment が段で見る）
   if (out.structure && out.structureTier != null) items.structure = { status: "ok", evidence: `構造 ${out.structure}`, detail: STRUCTURE_TIER_NAMES[out.structureTier] };
   if (out.buildingType) items.bldg_type = { status: "ok", evidence: `物件種別 ${out.buildingType}`, detail: out.buildingType };
+  // 2026-11-30 作業員A（#479・竹内さんの決め②・EQUIP_SCORE_INSTALL_ONLY 既定 off）: 物件出しの点数でも「設置可」だけの書き方は記載なしと同じに
+  if (equipScoreInstallOnlyOn()) out.items = splitInstallOnlyItems(out.items, raw).items;
   return out;
 }
 
