@@ -99,7 +99,20 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
     const outDir = nightA ? join(C, nightA) : C;
     writeFileSync(join(outDir, "gap-unplaced-proposals.md"), `# 付く先の無い穴→新しい土台・地図の案（${day}・記録だけ）\n\n${unplacedProposalMd(unplaced.proposals)}\n`);
   } catch (e) { console.warn("付く先の無い穴の案を作れない:", String(e).slice(0, 120)); }
-  writeFileSync(join(C, "gap-intake.json"), JSON.stringify({ at: new Date().toISOString(), day, ...r, morning: uLine ? [line, uLine].join("\n") : line, ...(unplaced ? { unplaced: { unplaced: unplaced.unplaced, byKind: unplaced.byKind, proposals: unplaced.proposals.length, needsOwner: unplaced.proposals.filter((p) => p.needsOwner).length } } : {}) }, null, 1));
+  // 2026-11-30 作業員L（統括役の頼み）: 並べ順を「弱さ×数」に（分野の弱さは前の晩の completeness.json）・上位3を朝の1枚に・渡しは weakTop[0] から1件ずつ
+  const { rankByWeakness, weakOfCompleteness, weakTopLine } = await import("./lib/gap-intake");
+  const ranked = rankByWeakness(r.gaps, weakOfCompleteness(rd<{ domain?: Parameters<typeof weakOfCompleteness>[0] }>(join(C, "completeness.json"))?.domain));
+  r.gaps = ranked.map((x) => x.gap);
+  const subdivided = new Set<string>();
+  try { // 細分化の案がある穴の鍵: A の晩の置き場の json（gap-subdivide-*・audit-closing-when 等）にある "key"
+    for (const d of readdirSync(C).filter((f) => /^night-a-/.test(f)).sort().slice(-2)) for (const f of readdirSync(join(C, d)).filter((x) => x.endsWith(".json"))) {
+      const s = readFileSync(join(C, d, f), "utf8"); for (const m of s.matchAll(/"key":\s*"([^"]+)"/g)) subdivided.add(m[1]);
+    }
+  } catch { /* 置き場が無い */ }
+  const wLine = weakTopLine(ranked, subdivided);
+  console.log(wLine);
+  const weakTop = ranked.slice(0, 3).map((x) => ({ key: x.gap.key, domain: x.domain, weak: x.weak, what: x.gap.what, count: x.gap.count, subdivided: subdivided.has(x.gap.key) }));
+  writeFileSync(join(C, "gap-intake.json"), JSON.stringify({ at: new Date().toISOString(), day, ...r, weakTop, morning: [line, wLine, uLine].filter(Boolean).join("\n"), ...(unplaced ? { unplaced: { unplaced: unplaced.unplaced, byKind: unplaced.byKind, proposals: unplaced.proposals.length, needsOwner: unplaced.proposals.filter((p) => p.needsOwner).length } } : {}) }, null, 1));
   if (process.argv.includes("--write")) writeFileSync(histFile, JSON.stringify(appendHistory(hist, r.gaps, day)));
   process.exitCode = 0;
 })().catch((e) => { console.error(e); process.exitCode = 1; });

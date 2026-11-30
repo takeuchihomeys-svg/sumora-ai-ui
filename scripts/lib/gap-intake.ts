@@ -152,3 +152,41 @@ export function unplacedMorningLine(u: UnplacedResult): string {
   const need = u.proposals.filter((p) => p.needsOwner).length;
   return `- 新しい土台・地図の候補（付く先の無い穴→gap-unplaced の案・記録だけ）: 案 ${u.proposals.length}（土台 ${u.proposals.filter((p) => p.kind === "foundation").length}・地図 ${u.proposals.filter((p) => p.kind === "map").length}・竹内さんの決めが要る ${need}）・付く先の無い穴 ${u.unplaced}（土台 ${u.byKind.foundation}・地図 ${u.byKind.map}）`;
 }
+
+// ── 2026-11-30 作業員L（竹内さん 11/30「弱い部分強化するように・細分化して強化するようにする」・統括役の頼み）: 穴の並べ順を「弱さ×数」に
+//   分野の弱さ＝完成度の分野の目標（仮の線）との差（completeness.json の domain.notReached の gap・届いた分野は 0・値の無い分野は WEAK_UNKNOWN）。
+//   同じ弱さなら番の数が多い方。朝の1枚に「今日いちばん弱い所 上位3（分野・穴・細分化の案があるか）」。朝の自己改善の渡しはこの上位から1件ずつ（weakTop[0]）。
+export const WEAK_UNKNOWN = 0.1;
+const DOMAINS = ["返信", "AIX", "統括", "連鎖", "書き手", "関係の地図", "費用"] as const;
+/** 穴 → 分野（見つけ口・土台・言葉で決める。決まらなければ null＝弱さ WEAK_UNKNOWN） */
+export function gapDomainOf(g: Pick<Gap, "source" | "foundation" | "what" | "scene" | "station">): string | null {
+  const w = g.what ?? "";
+  for (const d of DOMAINS) if (w.includes(`: ${d}`) || w.startsWith(`${d}`)) return d; // 輪の表・分野ごとの閉じるの穴は「…: <分野>…」
+  if (g.source === "conductor_miss" || /統括/.test(w)) return "統括";
+  if (g.source === "chain_gap" || /連鎖/.test(w)) return "連鎖";
+  if (g.source === "promise_life" || /約束|信頼/.test(w) || (g.foundation ?? "").startsWith("n.promise")) return "関係の地図";
+  if (g.source === "route_misread" || g.cause === "aix_turn_as_reply" || /AIX/.test(w) || g.station) return "AIX";
+  if (/書き手|下書き/.test(w)) return "書き手";
+  if (/費用|USD|\$/.test(w)) return "費用";
+  if (g.source === "exam_miss" || g.source === "reply_miss" || g.scene) return "返信";
+  return null;
+}
+export type WeakRanked = { gap: Gap; domain: string | null; weak: number };
+/** 弱さ×数の並べ（純関数）。weak: 分野 → 目標との差（0〜） */
+export function rankByWeakness(gaps: readonly Gap[], weak: Readonly<Record<string, number>>): WeakRanked[] {
+  return gaps.map((gap) => { const domain = gapDomainOf(gap); return { gap, domain, weak: domain != null && domain in weak ? weak[domain] : WEAK_UNKNOWN }; })
+    .sort((a, b) => b.weak - a.weak || b.gap.count - a.gap.count || a.gap.key.localeCompare(b.gap.key));
+}
+/** completeness.json の domain（notReached・reached）→ 分野の弱さ */
+export function weakOfCompleteness(d: { reached?: string[]; notReached?: Array<{ domain: string; gap: number }> } | null | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const x of d?.reached ?? []) out[x] = 0;
+  for (const x of d?.notReached ?? []) out[x.domain] = Math.max(0, x.gap);
+  return out;
+}
+/** 朝の1枚の1行（上位3）。subdivided: 細分化の案がある穴の鍵（A の gap-subdivide・gap-unplaced の出力から） */
+export function weakTopLine(ranked: readonly WeakRanked[], subdivided: ReadonlySet<string>, n = 3): string {
+  const top = ranked.slice(0, n);
+  if (!top.length) return "- 今日いちばん弱い所: 穴なし";
+  return `- 今日いちばん弱い所 上位${top.length}（弱さ×数・自己改善の渡しは上から1件ずつ）: ${top.map((x, i) => `${i + 1}. ${x.domain ?? "分野なし"}（差 ${Math.round(x.weak * 100) / 100}）・${x.gap.what}（${x.gap.count}）・細分化の案 ${subdivided.has(x.gap.key) ? "あり" : "なし"}`).join("｜")}`;
+}

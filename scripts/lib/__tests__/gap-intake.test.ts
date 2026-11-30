@@ -63,3 +63,19 @@ import { unplacedOf, unplacedMorningLine } from "../gap-intake";
   assert.equal(unplacedOf(gaps, known, () => []).proposals.length, 0, "番の実物が無ければ案にしない（数だけ）");
   console.log("gap-intake 付く先の無い穴 ok 6");
 }
+// 2026-11-30 作業員L: 並べ順「弱さ×数」・朝の上位3
+import { gapDomainOf, rankByWeakness, weakOfCompleteness, weakTopLine } from "../gap-intake";
+{
+  const mk = (key: string, o: Record<string, unknown>) => ({ key, source: "found_gap", foundation: null, scene: null, station: null, cause: "unknown", what: "x", count: 1, convs: [], examIds: [], firstSeen: "d", lastSeen: "d", ...o }) as never;
+  assert.equal(gapDomainOf(mk("a", { what: "輪の段が無い: 費用④つなぎ" })), "費用");
+  assert.equal(gapDomainOf(mk("b", { source: "conductor_miss" })), "統括");
+  assert.equal(gapDomainOf(mk("c", { source: "exam_miss", scene: "ack" })), "返信");
+  assert.equal(gapDomainOf(mk("d", {})), null);
+  const weak = weakOfCompleteness({ reached: ["返信"], notReached: [{ domain: "統括", gap: 0.3 }, { domain: "AIX", gap: 0.1 }] });
+  assert.deepEqual(weak, { 返信: 0, 統括: 0.3, AIX: 0.1 });
+  const gs = [mk("r", { source: "exam_miss", scene: "ack", count: 9 }), mk("c1", { source: "conductor_miss", count: 2 }), mk("c2", { source: "conductor_miss", count: 5 }), mk("n", { count: 50 })];
+  const rk = rankByWeakness(gs, weak);
+  assert.deepEqual(rk.map((x) => (x.gap as { key: string }).key), ["c2", "c1", "n", "r"], "弱い分野が上・同じなら数の多い方・分野なしは 0.1・届いた分野は下");
+  assert.match(weakTopLine(rk, new Set(["c1"])), /^- 今日いちばん弱い所 上位3.*1\. 統括（差 0\.3）・x（5）・細分化の案 なし｜2\. 統括（差 0\.3）・x（2）・細分化の案 あり｜3\. 分野なし/);
+  console.log("gap-intake 弱さ×数 ok 7");
+}
