@@ -3450,6 +3450,7 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   } catch (e) { console.warn(JSON.stringify({ tag: "check-promise-flow-failed", error: e instanceof Error ? e.message : String(e) })); }
   // 2026-11-26 作業員A（竹内さんの決め 11/26・BRAIN_PICKUP_PROMISE_FLOW=on の時だけ・既定 off）: 探す約束の後のお礼だけの番に、送れる候補の有無と竹内さんの決めの1行
   let pickupFlowMarkLen = 0;
+  let aimsAfterAixTooNow = false; // 2026-11-30 作業員A（#687・AIMS_AFTER_AIX_TOO・段階で読む）
   let aixUsageContextSkewMark = 0; // 2026-11-30 作業員A（#688）: 表の版ずれで1行を出さなかった番（material_marks.aix_usage_context_skew）
   let aixUsageContextMarkLen = 0; // 2026-11-30 作業員A（#688・AIX_USAGE_CONTEXT_LINE=on の番だけ）
   let aixBoundaryMarkLen = 0; // 2026-11-26 作業員A（#688・AIX_BOUNDARY_LINE=on の番だけ）
@@ -4615,6 +4616,8 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
       { const { applyRoutePathLineOn } = await import("@/app/lib/route-path"); if (ar.loc && applyRoutePathLineOn()) materialMarks.route_path_line = 1; }
       applyRouteText = ar.text + substateBrainTextIfEnabled(ar.loc, undefined, { procedureTurn: isProcedureReplyQuestion(detectProcedureQuestion(unrepliedTurn.text ?? "")) || SUBSTATE_SKIP_MOVE_IN_RE.test(unrepliedTurn.text ?? "") });
       { const sub = applyRouteText.length - ar.text.length; if (sub > 0) materialMarks.route_substate = sub; }
+      // 2026-11-30 作業員A（#687 の連携の穴・SUBSTATE_FACT_LINE・既定 off・段階で読む）: 駅の中の状態を事実の1行だけ（目的・狙い・誘導先は書かない＝q065 の寄りを避ける）。APPLY_ROUTE_SUBSTATE が出した番は出さない
+      try { const sf = await import("@/app/lib/substate-fact"); aimsAfterAixTooNow = sf.aimsAfterAixTooOn(); if (applyRouteText.length === ar.text.length && sf.substateFactLineOn()) { const ln = sf.substateFactLine(matchSubstateOf(unrepliedTurn.text ?? "")); if (ln) { applyRouteText += ln; materialMarks.substate_fact = ln.length; } } } catch { /* 読めなければ今まで通り */ }
       if (applyRouteText.length > ar.text.length && substateAlsoHit(ar.loc)) materialMarks.substate_multi_station = 1; // 2026-11-27 作業員A（#804・SUBSTATE_MULTI_STATION=on の時だけ）: 足した駅の状態を材料の候補に入れた番
       // 2026-11-25 作業員A（#739・STATION_STATE_LINE=on の時だけ・既定 off）: 駅の中で足りない状態（駅に入ってからの日数・見積書の後のお客様の通）の1行
       try {
@@ -7584,7 +7587,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       ...(shadowReachRec ? { shadow_reach: shadowReachRec } : {}), // 2026-11-27 作業員A: 影の届き（SHADOW_REACH） // 2026-11-27 作業員A: 判断の後の記録（AFTER_DECISION_RECORDS）
       ...(Object.keys(flowMarks).length ? { flow_marks: flowMarks } : {}),
       ...(applyRouteLocRec ? { apply_route: { ...applyRouteLocRec, substate: (() => { try { if (substateContextOn()) { const sc = substateInContext(unrepliedTurn.text ?? "", { estimateSent: !!brainLedger.facts.estimateSent, propertiesSent: (brainLedger.facts.propertiesSentCount ?? 0) > 0 }); if (sc.droppedBy) materialMarks.substate_context_dropped = 1; return sc.id; } return matchSubstateOf(unrepliedTurn.text ?? "")?.id ?? null; } catch { return null; } })() } } : {}),
-      ...(applyRouteLocRec ? (() => { try { const route: "reply" | "aix" = String((parsed as { reply_mode?: unknown }).reply_mode ?? "") === "aix" && String((parsed as { action?: unknown }).action ?? "").trim() ? "aix" : "reply"; const ta = deriveTurnAimsAfter({ customerText: unrepliedTurn.text ?? "", route }); return ta ? { turn_aims_after: ta } : {}; } catch { return {}; } })() : {}),
+      ...(applyRouteLocRec ? (() => { try { const route: "reply" | "aix" = String((parsed as { reply_mode?: unknown }).reply_mode ?? "") === "aix" && String((parsed as { action?: unknown }).action ?? "").trim() ? "aix" : "reply"; const aixToo = route === "aix" && aimsAfterAixTooNow; const ta = deriveTurnAimsAfter({ customerText: unrepliedTurn.text ?? "", route, aixToo }); if (ta && aixToo) materialMarks.aims_after_aix = 1; return ta ? { turn_aims_after: ta } : {}; } catch { return {}; } })() : {}),
       three_layer: BRAIN_THREE_LAYER_ON ? (normalizeThreeLayer((parsed as { three_layer?: unknown }).three_layer) ?? undefined) : undefined,
       main_point: BRAIN_MAIN_POINT_ON ? (normalizeMainPoint((parsed as { main_point?: unknown }).main_point, rentFirst.applied ? rentFirst.keyTopics : keyTopics) ?? undefined) : undefined,
       flow_signals: flowSignalsRec?.kinds.length ? [...flowSignalsRec.kinds] : undefined,

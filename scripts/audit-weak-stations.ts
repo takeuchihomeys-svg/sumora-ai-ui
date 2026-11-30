@@ -16,7 +16,7 @@ const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}
 const P = (s: string) => Date.parse(s);
 export function nightOk(nowMs = Date.now()): boolean { const h = new Date(nowMs + 9 * 3600e3).getUTCHours(); return h >= 22 || h < 8; }
 /** 数える駅（統括役が挙げた弱い駅の上位） */
-export const WEAK_STATIONS: ReadonlySet<string> = new Set(["viewing_scheduled", "estimate", "分:move_in_later", "分:postponed", "分:other_agent_viewing"]);
+export const WEAK_STATIONS: ReadonlySet<string> = new Set(["pickup", "viewing_scheduled", "estimate", "分:move_in_later", "分:postponed", "分:other_agent_viewing"]);
 export const stationKeyOf = (node: string | null, branch: string | null) => (branch ? `分:${branch}` : node ?? "");
 
 type M = { conversation_id: string; sender: string; text: string | null; created_at: string; staff_writer: string | null; staff_writer_confidence: string | null };
@@ -34,6 +34,10 @@ async function main() {
   const logs = (await pageAll<{ conversation_id: string; created_at: string; ar: string | null }>("brain_decision_logs", "conversation_id, created_at, ar:digest->>ar", (q) => q.not("digest->>ar", "is", null))).filter((l) => !isTestConversation(l.conversation_id));
   const msgs = (await pageAll<M>("messages", "conversation_id, sender, text, created_at, staff_writer, staff_writer_confidence")).filter((m) => !isTestConversation(m.conversation_id));
   const uses = (await pageAll<U>("aix_usage_logs", "conversation_id, aix_type, created_at")).filter((u) => u.aix_type);
+  // 2026-11-30: ピックアップの駅の分かれ目の候補（竹内さんの決め 11/26: 送れる候補が揃っているか）＝その時点で作られていてまだ送っていないピックアップの行
+  const picks = await pageAll<{ conversation_id: string | null; created_at: string; sent_at: string | null }>("property_pickups", "conversation_id, created_at, sent_at", (q) => q.not("conversation_id", "is", null));
+  const picksBy = new Map<string, Array<{ created_at: string; sent_at: string | null }>>(); for (const k of picks) (picksBy.get(k.conversation_id!) ?? picksBy.set(k.conversation_id!, []).get(k.conversation_id!)!).push(k);
+  const candsAt = (conv: string, t: number) => ((picksBy.get(conv) ?? []).filter((k) => P(k.created_at) <= t && (!k.sent_at || P(k.sent_at) > t)).length ? "揃っている" : "無い");
   const byConv = new Map<string, M[]>(); for (const m of msgs) (byConv.get(m.conversation_id) ?? byConv.set(m.conversation_id, []).get(m.conversation_id)!).push(m);
   const usesBy = new Map<string, U[]>(); for (const u of uses) (usesBy.get(u.conversation_id) ?? usesBy.set(u.conversation_id, []).get(u.conversation_id)!).push(u);
   const turnsBy = new Map<string, GapTurn[]>(); const seen = new Set<string>();
@@ -55,7 +59,7 @@ async function main() {
     const aix = (usesBy.get(l.conversation_id) ?? []).filter((u) => P(u.created_at) >= P(list[s].created_at) && P(u.created_at) < end).map((u) => u.aix_type!);
     const act = aix[0] ? `AIX:${aix[0]}` : (() => { const m = replyAsMove(ours.join("\n")); return m ? `返信（${m} の働き）` : "返信"; })();
     const prevAix = (usesBy.get(l.conversation_id) ?? []).filter((u) => P(u.created_at) < P(list[s].created_at)).at(-1)?.aix_type ?? "なし";
-    (turnsBy.get(st) ?? turnsBy.set(st, []).get(st)!).push({ conv: l.conversation_id.slice(0, 8), act, axes: { ours: oursKindOf(prevOurs), cust: customerIntentOf(custText), substate: matchSubstateOf(custText)?.id ?? null, prevAix } });
+    (turnsBy.get(st) ?? turnsBy.set(st, []).get(st)!).push({ conv: l.conversation_id.slice(0, 8), act, axes: { ours: oursKindOf(prevOurs), cust: customerIntentOf(custText), substate: matchSubstateOf(custText)?.id ?? null, prevAix, cands: candsAt(l.conversation_id, P(first.created_at)) } });
   }
   const out: Record<string, unknown> = {};
   console.log(`弱い駅の 駅×前の通（v4）×竹内さんの一手（${days}日・竹内さん本人の番）:`);

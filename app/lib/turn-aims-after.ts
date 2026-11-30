@@ -64,8 +64,10 @@ export function matchSubstateOf(customerText: string | null | undefined, env?: E
 }
 
 /** 道が決まった後の目的・中期・仕込み・深さ（返信の番だけ・当たらなければ null） */
-export function deriveTurnAimsAfter(i: { customerText: string | null | undefined; route: "reply" | "aix"; env?: Env }): TurnAims | null {
-  if (!turnAimsAfterOn(i.env) || i.route !== "reply") return null;
+export function deriveTurnAimsAfter(i: { customerText: string | null | undefined; route: "reply" | "aix"; env?: Env;
+  /** 2026-11-30 作業員A（#687・AIMS_AFTER_AIX_TOO・既定 off）: 呼ぶ側（brain-core の meta の記録）が段階で読んで渡す。true の時だけ AIX の番でも作る */
+  aixToo?: boolean }): TurnAims | null {
+  if (!turnAimsAfterOn(i.env) || (i.route !== "reply" && !(i.route === "aix" && i.aixToo === true))) return null;
   const s = matchSubstateOf(i.customerText, i.env);
   if (!s) return null;
   const plant = s.plants.map((p) => PLANT_JA[p]).join("・").slice(0, 30);

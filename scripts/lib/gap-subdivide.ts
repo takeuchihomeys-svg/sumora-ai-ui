@@ -23,8 +23,8 @@ export type GapTurn = {
   /** 試験の問題の id（試験の写しから作った番の時） */
   examId?: string | null;
 };
-export type SplitAxis = "substate" | "cust" | "ours" | "prevAix" | "gap";
-export const AXIS_JA: Record<SplitAxis, string> = { substate: "駅の中の状態", cust: "お客様の通の種類", ours: "こちらの前の通の種類（v4）", prevAix: "直前の AIX", gap: "返すまでの時間" };
+export type SplitAxis = "substate" | "cust" | "ours" | "prevAix" | "gap" | "cands";
+export const AXIS_JA: Record<SplitAxis, string> = { substate: "駅の中の状態", cust: "お客様の通の種類", ours: "こちらの前の通の種類（v4）", prevAix: "直前の AIX", gap: "返すまでの時間", cands: "送れる候補が揃っているか" };
 
 export type AxisScore = { axis: SplitAxis; base: number; split: number; gain: number; groups: Array<{ value: string; n: number; top: string; share: number }> };
 const topOf = (acts: readonly string[]) => {
@@ -35,7 +35,7 @@ const topOf = (acts: readonly string[]) => {
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
 /** 軸ごとに、分けた時の一手の決まり方（多数の割合の重み付きの平均）と、分けない時からの上がり（純関数）。minGroup 未満の組は「その他」にまとめる */
-export function scoreAxes(turns: readonly GapTurn[], axes: readonly SplitAxis[] = ["substate", "cust", "ours", "prevAix", "gap"], minGroup = 3): AxisScore[] {
+export function scoreAxes(turns: readonly GapTurn[], axes: readonly SplitAxis[] = ["substate", "cust", "ours", "prevAix", "gap", "cands"], minGroup = 3): AxisScore[] {
   const base = topOf(turns.map((t) => t.act)).share;
   const out: AxisScore[] = [];
   for (const axis of axes) {
