@@ -129,3 +129,26 @@ export function gapsFromDutyCoverage(c: { noDuty?: string[]; orphanParts?: strin
     ...(c.undefinedParts ?? []).map((k) => g({ source: "duty_coverage", cause: "counting", what: `名前の無い部品 ${k}`, count: 1 }, day)),
   ];
 }
+
+// ── 2026-11-30 作業員L（竹内さん 11/30「土台や必要な地図が見つかればそれもつけて強化するようにする」・統括役の頼み）: 付く先の無い穴 → A の gap-unplaced で新しい土台・地図の案
+//   晩に集めた穴を unplacedKindOf で見分け、その穴の会話の実物の番（6/1 以降・60日の照らしの行 → gapTurnOfRow）を付けて proposeUnplaced に渡す。記録だけ・台帳には書かない。
+//   番の実物が無い穴は案に入らない（数だけ unplaced に数える）。朝の1枚の「新しい土台・地図の候補」は案の数。
+import { unplacedKindOf, proposeUnplaced, type UnplacedProposal, type UnplacedKind } from "./gap-unplaced";
+import type { GapTurn } from "./gap-subdivide";
+export type UnplacedResult = { unplaced: number; byKind: Record<UnplacedKind, number>; proposals: UnplacedProposal[] };
+export function unplacedOf(gaps: readonly Gap[], known: { foundations: ReadonlySet<string>; stations: ReadonlySet<string> }, turnsOfConv: (conv8: string) => readonly GapTurn[], o: { minN?: number } = {}): UnplacedResult {
+  const byKind: Record<UnplacedKind, number> = { foundation: 0, map: 0 };
+  const items: Array<{ gap: Gap; turns: GapTurn[] }> = [];
+  for (const x of gaps) {
+    const k = unplacedKindOf(x, known);
+    if (!k) continue;
+    byKind[k]++;
+    const turns = [...new Set([...x.convs, ...(x.samples ?? []).map((s) => s.conv)])].flatMap((c) => [...turnsOfConv(c.slice(0, 8))]);
+    if (turns.length) items.push({ gap: x, turns });
+  }
+  return { unplaced: byKind.foundation + byKind.map, byKind, proposals: proposeUnplaced(items, known, { minN: o.minN }) };
+}
+export function unplacedMorningLine(u: UnplacedResult): string {
+  const need = u.proposals.filter((p) => p.needsOwner).length;
+  return `- 新しい土台・地図の候補（付く先の無い穴→gap-unplaced の案・記録だけ）: 案 ${u.proposals.length}（土台 ${u.proposals.filter((p) => p.kind === "foundation").length}・地図 ${u.proposals.filter((p) => p.kind === "map").length}・竹内さんの決めが要る ${need}）・付く先の無い穴 ${u.unplaced}（土台 ${u.byKind.foundation}・地図 ${u.byKind.map}）`;
+}

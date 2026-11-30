@@ -43,3 +43,23 @@ import { gapsFromFoundGapRows, gapsFromPromiseLife, gapsFromSceneGrid, gapsFromD
   assert.deepEqual(dc.map((x) => x.what), ["受け持ち表に行が無い土台", "部品の表に無い材料の印 m1"]);
   console.log("gap-intake 残りの口 ok 4");
 }
+// 2026-11-30 作業員L: 付く先の無い穴→A の gap-unplaced の案（番の実物は会話の頭8字で付ける）
+import { unplacedOf, unplacedMorningLine } from "../gap-intake";
+{
+  const base = { source: "scene_grid" as const, cause: "counting" as const, what: "x", count: 1, examIds: [], firstSeen: "d", lastSeen: "d", scene: "ack", station: null };
+  const gaps = [
+    { ...base, key: "a", foundation: null, convs: ["aaaaaaaa"] },
+    { ...base, key: "b", foundation: "n.promise", convs: ["bbbbbbbb"] },
+    { ...base, key: "c", foundation: "n.unknown", convs: ["cccccccc"] },
+  ];
+  const known = { foundations: new Set(["n.promise"]), stations: new Set<string>() };
+  const turns = (c: string) => c === "aaaaaaaa" || c === "cccccccc" ? Array.from({ length: 3 }, (_, i) => ({ conv: `${c}${i}`, act: "返信", axes: { cust: "お礼" } })) : [];
+  const u = unplacedOf(gaps, known, turns);
+  assert.equal(u.unplaced, 2, "土台が空と表に無いの2つ（n.promise は付く）");
+  assert.deepEqual(u.byKind, { foundation: 2, map: 0 });
+  assert.equal(u.proposals.length, 1, "同じ場面×同じ軸の値で 6番＝n≥5 の案1つ");
+  assert.equal(u.proposals[0].needsOwner, false);
+  assert.match(unplacedMorningLine(u), /案 1（土台 1・地図 0・竹内さんの決めが要る 0）・付く先の無い穴 2/);
+  assert.equal(unplacedOf(gaps, known, () => []).proposals.length, 0, "番の実物が無ければ案にしない（数だけ）");
+  console.log("gap-intake 付く先の無い穴 ok 6");
+}

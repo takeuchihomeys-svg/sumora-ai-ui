@@ -77,7 +77,27 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
   for (const x of r.gaps) bySrc[x.source] = (bySrc[x.source] ?? 0) + 1;
   console.log(`  見つけ口ごと: ${Object.entries(bySrc).map(([k, v]) => `${k} ${v}`).join("・")}・台帳 ${ledger.length}行・コミット名 ${commits.length}`);
   for (const x of r.gaps.slice(0, 10)) console.log(`  ${x.count}  ${x.source}・${x.cause}・${x.what}${x.ledgerId ? `（台帳 #${x.ledgerId}）` : ""}`);
-  writeFileSync(join(C, "gap-intake.json"), JSON.stringify({ at: new Date().toISOString(), day, ...r, morning: line }, null, 1));
+  // 2026-11-30 作業員L（統括役の頼み・A の gap-unplaced f9a903a24）: 付く先の無い穴→新しい土台・地図の案（記録だけ・台帳には書かない）。
+  //   番の実物は 6/1 以降・60日の照らしの行（--rp=<json,…>・無ければ A の晩の置き場 night-a-*/audit-route-progress-takeuchi.json の新しい物）。案の md は晩の置き場に書く
+  let unplaced: import("./lib/gap-intake").UnplacedResult | null = null; let uLine = "";
+  try {
+    const [{ FOUNDATION_N }, { ROUTE_NODES, ROUTE_BRANCHES }, { gapTurnOfRow }, { unplacedProposalMd }] = await Promise.all([import("./lib/foundation-table"), import("../app/lib/apply-route-map"), import("./audit-branch-wide"), import("./lib/gap-unplaced")]);
+    const nightA = (() => { try { return readdirSync(C).filter((f) => /^night-a-/.test(f) && existsSync(join(C, f, "audit-route-progress-takeuchi.json"))).sort().pop() ?? null; } catch { return null; } })();
+    const rpFiles = arg("rp") ? arg("rp").split(",").filter(Boolean) : nightA ? [join(C, nightA, "audit-route-progress-takeuchi.json")] : [];
+    const byConv = new Map<string, import("./lib/gap-subdivide").GapTurn[]>();
+    const seen = new Set<string>();
+    for (const f of rpFiles) for (const row of (rd<import("./audit-branch-wide").RpRow[]>(f) ?? [])) {
+      const k = `${row.conv}|${row.at}`; if (seen.has(k)) continue; seen.add(k);
+      const c8 = String(row.conv).slice(0, 8); byConv.set(c8, [...(byConv.get(c8) ?? []), gapTurnOfRow(row)]);
+    }
+    const { unplacedOf, unplacedMorningLine } = await import("./lib/gap-intake");
+    unplaced = unplacedOf(r.gaps, { foundations: new Set(FOUNDATION_N.map((x) => x.id)), stations: new Set([...Object.keys(ROUTE_NODES), ...Object.keys(ROUTE_BRANCHES)]) }, (c) => byConv.get(c) ?? []);
+    uLine = unplacedMorningLine(unplaced);
+    console.log(uLine + `（番の実物 ${seen.size}・元 ${rpFiles.length} 本）`);
+    const outDir = nightA ? join(C, nightA) : C;
+    writeFileSync(join(outDir, "gap-unplaced-proposals.md"), `# 付く先の無い穴→新しい土台・地図の案（${day}・記録だけ）\n\n${unplacedProposalMd(unplaced.proposals)}\n`);
+  } catch (e) { console.warn("付く先の無い穴の案を作れない:", String(e).slice(0, 120)); }
+  writeFileSync(join(C, "gap-intake.json"), JSON.stringify({ at: new Date().toISOString(), day, ...r, morning: uLine ? [line, uLine].join("\n") : line, ...(unplaced ? { unplaced: { unplaced: unplaced.unplaced, byKind: unplaced.byKind, proposals: unplaced.proposals.length, needsOwner: unplaced.proposals.filter((p) => p.needsOwner).length } } : {}) }, null, 1));
   if (process.argv.includes("--write")) writeFileSync(histFile, JSON.stringify(appendHistory(hist, r.gaps, day)));
   process.exitCode = 0;
 })().catch((e) => { console.error(e); process.exitCode = 1; });
