@@ -23,8 +23,8 @@ export type GapTurn = {
   /** 試験の問題の id（試験の写しから作った番の時） */
   examId?: string | null;
 };
-export type SplitAxis = "substate" | "cust" | "ours" | "prevAix" | "gap" | "cands";
-export const AXIS_JA: Record<SplitAxis, string> = { substate: "駅の中の状態", cust: "お客様の通の種類", ours: "こちらの前の通の種類（v4）", prevAix: "直前の AIX", gap: "返すまでの時間", cands: "送れる候補が揃っているか" };
+export type SplitAxis = "substate" | "cust" | "ours" | "prevAix" | "gap" | "cands" | "chase" | "deep" | "station";
+export const AXIS_JA: Record<SplitAxis, string> = { substate: "駅の中の状態", cust: "お客様の通の種類", ours: "こちらの前の通の種類（v4）", prevAix: "直前の AIX", gap: "返すまでの時間", cands: "送れる候補が揃っているか", chase: "お客様の催促があるか（関係の地図 ②信頼）", deep: "深い質問の話題（関係の地図 ②信頼）", station: "申込までの地図の駅" };
 
 export type AxisScore = { axis: SplitAxis; base: number; split: number; gain: number; groups: Array<{ value: string; n: number; top: string; share: number }> };
 const topOf = (acts: readonly string[]) => {
@@ -76,11 +76,11 @@ export type SubdividePlan = {
 const markSlug = (s: string) => (s.startsWith("分:") ? `branch_${s.slice(2)}` : s).replace(/[^a-z0-9]+/gi, "_").replace(/^_|_$/g, "").toLowerCase() || "x";
 const slug = (s: string) => s.normalize("NFKC").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_|_$/g, "").toUpperCase().slice(0, 24) || "X";
 /** 穴1つの案（純関数） */
-export function subdivideGap(g: Gap, turns: readonly GapTurn[], o: { duty?: DutyStageState | null; minDecided?: number; minN?: number } = {}): SubdividePlan {
+export function subdivideGap(g: Gap, turns: readonly GapTurn[], o: { duty?: DutyStageState | null; minDecided?: number; minN?: number; axes?: readonly SplitAxis[] } = {}): SubdividePlan {
   const minDecided = o.minDecided ?? 0.7, minN = o.minN ?? 5;
   const foundation = g.foundation ?? (g.station ? "route.now" : "unknown");
   const missingStages = (["have", "use", "reflect"] as const).filter((s) => o.duty?.[s] && o.duty[s] !== "済").map((s) => ({ have: "持つ", use: "使う", reflect: "反映" })[s]);
-  const scores = scoreAxes(turns);
+  const scores = o.axes ? scoreAxes(turns, o.axes) : scoreAxes(turns);
   const best = scores.find((s) => s.gain > 0) ?? null;
   const decidedGroups = best ? best.groups.filter((x) => x.value !== "その他" && x.n >= minN && x.share >= minDecided) : [];
   const where = g.station ? `駅 ${g.station}` : g.scene ? `場面 ${g.scene}` : foundation;
