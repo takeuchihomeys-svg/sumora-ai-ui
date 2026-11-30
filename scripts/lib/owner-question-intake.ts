@@ -64,3 +64,16 @@ export function kbDraftOfAnswer(q: { id: string; topic: string; question: string
     priority: 1,
   };
 }
+
+/** 2026-11-30 作業員L（統括役の頼み）: 場面の決まりの空き（quality_daily の found:<土台>:<場面>:scene_rules が 0 の欄）→ 問い。
+ *  数で形を決める台本がある土台（sceneRulePlanOf の cmd あり）はまだ聞かない（先に数える）。台本が無い土台＝形を決めるのが竹内さんの番だけ問いにする */
+export function sceneRuleQuestionsOf(leaves: ReadonlyArray<{ metric: string; value: number | null }>, countable: ReadonlySet<string>): { questions: OwnerQuestionRow[]; counting: number } {
+  const qs: OwnerQuestionRow[] = []; let counting = 0;
+  for (const l of leaves) {
+    const m = l.metric.match(/^found:([^:]+):([^:]+):scene_rules$/);
+    if (!m || Number(l.value ?? 1) !== 0) continue;
+    if (countable.has(m[1])) { counting++; continue; }
+    qs.push(questionOfSceneRule({ foundation: m[1], scene: m[2], field: "場面の決まり" }));
+  }
+  return { questions: qs, counting };
+}

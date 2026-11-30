@@ -20,3 +20,11 @@ assert.equal(d.insight, "竹内さんの決め（2026-12-01）: Q? → R", "「�
 assert.equal(d.priority, 1);
 assert.equal(kbDraftOfAnswer({ id: "1", topic: "t", question: "Q?", recommended: "R", answer: "× AIX にする", answered_at: null, source_kind: null, source_ref: null }).insight, "竹内さんの決め（）: Q? → × AIX にする");
 console.log("owner-question-intake ok 13");
+// 2026-11-30 作業員L: 場面の決まりの空き → 問い（数で決める台本がある土台はまだ聞かない）
+import { sceneRuleQuestionsOf } from "../owner-question-intake";
+{
+  const r = sceneRuleQuestionsOf([{ metric: "found:n.link:ack:scene_rules", value: 0 }, { metric: "found:n.asks:ack:scene_rules", value: 0 }, { metric: "found:n.link:question:scene_rules", value: 1 }, { metric: "found:n.link:all:rules", value: 0 }], new Set(["n.asks"]));
+  assert.deepEqual(r.questions.map((q) => q.dedupe_key), ["loop:scene:n.link:ack:場面の決まり"]);
+  assert.equal(r.counting, 1);
+  console.log("owner-question-intake 場面の決まり ok 2");
+}

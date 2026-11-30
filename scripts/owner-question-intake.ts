@@ -6,7 +6,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { questionOfPlan, questionOfUnplaced, dedupeQuestions, kbDraftOfAnswer, type OwnerQuestionRow, type PlanLike, type UnplacedLike } from "./lib/owner-question-intake";
+import { questionOfPlan, questionOfUnplaced, dedupeQuestions, kbDraftOfAnswer, sceneRuleQuestionsOf, type OwnerQuestionRow, type PlanLike, type UnplacedLike } from "./lib/owner-question-intake";
 import { plansOf } from "./morning-a-digest";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -33,6 +33,19 @@ const KINDS = ["gap_subdivide", "gap_unplaced", "scene_rule_gap"];
     sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
     const { data } = await sb.from("owner_questions").select("dedupe_key").like("dedupe_key", "loop:%").limit(5000);
     existing = new Set(((data ?? []) as Array<{ dedupe_key: string | null }>).map((r) => r.dedupe_key ?? "").filter(Boolean));
+    // 2026-11-30 作業員L: 場面の決まりの空き（最新の日の found:*:*:scene_rules が 0 の欄・数で決める台本が無い土台だけ問いに）
+    try {
+      const { data: d0 } = await sb.from("quality_daily").select("day").like("metric", "found:%:scene_rules").order("day", { ascending: false }).limit(1);
+      const last = ((d0 ?? []) as Array<{ day: string }>)[0]?.day;
+      if (last) {
+        const { data: lv } = await sb.from("quality_daily").select("metric, value").eq("day", last).like("metric", "found:%:scene_rules").limit(1000);
+        const [{ sceneRulePlanOf }, { FOUNDATION_N }] = await Promise.all([import("./lib/foundation-scene-rule-plan"), import("./lib/foundation-table")]);
+        const countable = new Set(sceneRulePlanOf(FOUNDATION_N.map((f) => ({ id: f.id, name: f.name, owner: f.owner, emptyScenes: ["x"] })), { days: 30, outDir: "." }).filter((p) => p.cmd).map((p) => p.id)); // 数で形を決める台本がある土台
+        const sr = sceneRuleQuestionsOf(((lv ?? []) as Array<{ metric: string; value: number | null }>).map((r) => ({ metric: r.metric, value: r.value == null ? null : Number(r.value) })), countable);
+        rows.push(...sr.questions);
+        console.log(`  場面の決まりの空き（${last}）: 問い ${sr.questions.length}・数で決める途中（台本あり）${sr.counting}`);
+      }
+    } catch (e) { console.warn("場面の決まりの空きを読めない:", String(e).slice(0, 100)); }
   }
   const fresh = dedupeQuestions(rows, existing);
   console.log(`- 竹内さんへの質問の貯め口（owner_questions・${dir ? dir.split(/[\\/]/).pop() : "置き場なし"}）: 新しい ${fresh.length}（元 ${rows.length}・表にもうある ${rows.length - fresh.length}）${process.argv.includes("--write") ? "・書いた" : "・記録だけ"}`);
