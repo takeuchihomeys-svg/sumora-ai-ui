@@ -62,6 +62,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "EXAM_GATE_ACTUAL_RATIO", defaultStage: { kind: "off" } }, // 費用の④つなぎ 試験の係の晩の上限の関所に 前の3晩の 実際÷見込み の比を掛ける（試験の係の側だけ・off は記録だけ）
   { name: "BRANCH_SPLIT_LINE", defaultStage: { kind: "off" } }, // #752 分かれ道×こちらの前の通の種類（v4）で7割以上で決まる組の記録の1行（分:持ち込み×探す約束）
   { name: "UPTAKE_TO_AIX_DESK", defaultStage: { kind: "off" } }, // 訴求の持つ→使う: 直前のこちらの送信の受け取られ方を AIX の統括の状況のまとめへ事実の1行で（統括役の決め 11/30）
+  { name: "EQUIP_SCORE_INSTALL_ONLY", defaultStage: { kind: "off" } }, // #479 竹内さんの決め② 物件出しの点数でも「設置可」だけの書き方は付いている扱いにしない（parseListingEquipment・画面からも読む＝globalThis.__switchStagedOn の口）
   { name: "EQUIP_INSTALL_ONLY_SPLIT", defaultStage: { kind: "off" } }, // #479 設備の質問の答えで「ガスコンロ設置可」等の書き方しか無い項目を 有る にせず 記載なし（設置可の書き方だけ）と言い分ける（物件出しの点数は変えない）
   { name: "EQUIP_TEXT_LOOSE", defaultStage: { kind: "off" } }, // #479 資料の設備欄の言い換え（カウンター付キッチン・ガス2口 等）を、厳しい読みが記載なしの項目だけ有るに上げる（設備の質問に答える経路だけ）
   { name: "SUBSTATE_FACT_LINE", defaultStage: { kind: "off" } }, // #687 駅の中の状態を事実の1行だけ（目的・狙いは書かない・APPLY_ROUTE_SUBSTATE の q065 の寄りを避ける形）

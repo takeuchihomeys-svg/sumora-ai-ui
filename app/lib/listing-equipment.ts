@@ -304,8 +304,13 @@ export function readEquipmentItemsFromText(raw: string | null | undefined): Reco
 // 2026-11-30 作業員A（#479）: 「ガスコンロ設置可」「エアコン取付可」の書き方しか無い項目は「有る」にしない芯（純関数）。
 //   答えの経路は listing-equipment-loose.splitInstallOnly（EQUIP_INSTALL_ONLY_SPLIT）、物件出しの点数は下の parseListingEquipment の最後で
 //   EQUIP_SCORE_INSTALL_ONLY（竹内さんの決め 11/30「点数でも設置可だけは付いている扱いにしない」・既定 off）。上げることは無い
-//   この file は画面（pickup-card-view → PickupReview）からも読まれる＝switch-stage（node:async_hooks）を import できない。段階の名簿には入れず、env だけで読む（=on の時だけ・既定 off・画面では常に off）
-export const equipScoreInstallOnlyOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.EQUIP_SCORE_INSTALL_ONLY ?? "").trim().toLowerCase() === "on";
+//   この file は画面（pickup-card-view → PickupReview）からも読まれる＝switch-stage（node:async_hooks）を import しない。段階の名簿には入れ、
+//   サーバーで switch-stage が置く globalThis.__switchStagedOn の口で段階に読む（company-facts・promise-reminders と同じ）。口が無い所（画面）は env の =on だけ（既定 off と同じ答え）
+type EquipStagedFn = (name: string, env: Record<string, string | undefined>, d: { kind: "off" }) => boolean;
+export const equipScoreInstallOnlyOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean => {
+  const g = (globalThis as { __switchStagedOn?: EquipStagedFn }).__switchStagedOn;
+  return g ? g("EQUIP_SCORE_INSTALL_ONLY", env, { kind: "off" }) : (env.EQUIP_SCORE_INSTALL_ONLY ?? "").trim().toLowerCase() === "on";
+};
 // 根拠の語の後に区切り無しで続く短い語（「2口」＋「ガスコンロ」＋「設置可」）も同じ書き方として見る
 const INSTALL_SUFFIX = /^([^・、,，／/]{0,6}?)[:：]?[（(]?(設置可能?|対応|取付可能?|取り付け可能?|持込可?)[)）]?/;
 const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

@@ -13,6 +13,18 @@ t("on: 設置可だけは記載なし", on.items.gas_stove.status === "unlisted"
 t("on: ほかの項目は同じ", on.items.washbasin.status === off.items.washbasin.status && on.items.bath_toilet.status === off.items.bath_toilet.status && on.items.city_gas.status === off.items.city_gas.status && on.items.south.status === off.items.south.status);
 const doc2 = "所在階 3 階 主要採光面 東向き\n設備\nシステムキッチン（ガスコンロ） , ガスコンロ設置可\n備考\nなし";
 t("on: 別の所に付いている書き方があれば下げない", withEnv("on", () => parseListingEquipment(doc2)).items.gas_stove.status === "ok");
+// 段階の口（サーバーで switch-stage が置く globalThis.__switchStagedOn）があればそれで読む・無ければ env の =on だけ
+{
+  const G = globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean };
+  const prev = G.__switchStagedOn;
+  let asked = "";
+  G.__switchStagedOn = (n) => { asked = n; return true; };
+  t("口があれば口で読む（段階）", equipScoreInstallOnlyOn({}) === true && asked === "EQUIP_SCORE_INSTALL_ONLY");
+  G.__switchStagedOn = () => false;
+  t("口が off なら env が on でも off", equipScoreInstallOnlyOn({ EQUIP_SCORE_INSTALL_ONLY: "on" }) === false);
+  G.__switchStagedOn = prev;
+}
+t("listing-equipment は switch-stage を import しない（画面からも読まれる）", !/from "\.\/switch-stage"/.test(require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "listing-equipment.ts"), "utf8")));
 t("芯: 上げることは無い", splitInstallOnlyItems(readEquipmentItemsFromText("エアコンなし"), "エアコンなし").items.aircon?.status === "ng");
 console.log(`equip-score-install-only: ${pass} 通過 / ${fail} 失敗`);
 if (fail) process.exit(1);
