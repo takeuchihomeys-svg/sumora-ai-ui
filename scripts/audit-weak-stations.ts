@@ -16,7 +16,7 @@ const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}
 const P = (s: string) => Date.parse(s);
 export function nightOk(nowMs = Date.now()): boolean { const h = new Date(nowMs + 9 * 3600e3).getUTCHours(); return h >= 22 || h < 8; }
 /** 数える駅（統括役が挙げた弱い駅の上位） */
-export const WEAK_STATIONS: ReadonlySet<string> = new Set(["pickup", "viewing_scheduled", "estimate", "分:move_in_later", "分:postponed", "分:other_agent_viewing"]);
+export const WEAK_STATIONS: ReadonlySet<string> = new Set(["pickup", "viewing_scheduled", "estimate", "分:move_in_later", "分:postponed", "分:other_agent_viewing", "分:condition_change", "分:screening_concern"]);
 export const stationKeyOf = (node: string | null, branch: string | null) => (branch ? `分:${branch}` : node ?? "");
 
 type M = { conversation_id: string; sender: string; text: string | null; created_at: string; staff_writer: string | null; staff_writer_confidence: string | null };

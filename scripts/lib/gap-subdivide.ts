@@ -66,6 +66,8 @@ export type SubdividePlan = {
   names: { switch: string; mark: string };
   /** ⑤ 竹内さんの決めが要るか・質問の下書き */
   needsOwner: boolean; question: string | null;
+  /** 番が minN に届かない＝決めの前に数を集める（質問は出さない・推して決まりを作らない） */
+  needsData: boolean;
   /** 分けた組のうち 7割以上で決まる組（直しの候補＝材料の1行の当て先） */
   decidedGroups: Array<{ value: string; n: number; top: string; share: number }>;
 };
@@ -83,7 +85,8 @@ export function subdivideGap(g: Gap, turns: readonly GapTurn[], o: { duty?: Duty
   const decidedGroups = best ? best.groups.filter((x) => x.value !== "その他" && x.n >= minN && x.share >= minDecided) : [];
   const where = g.station ? `駅 ${g.station}` : g.scene ? `場面 ${g.scene}` : foundation;
   const names = { switch: `${slug(g.station ?? g.scene ?? foundation)}_SPLIT_${best ? slug(best.axis) : "NONE"}`, mark: `${markSlug(g.station ?? g.scene ?? foundation)}_split` };
-  const needsOwner = !decidedGroups.length;
+  const needsData = turns.length < minN;
+  const needsOwner = !needsData && !decidedGroups.length;
   const question = needsOwner
     ? `【竹内さんへの確認・${where}】${g.what}（${GAP_CAUSE_JA[g.cause]}・${turns.length}番）。竹内さんの一手が${best ? `「${AXIS_JA[best.axis]}」で分けても7割に届く組がありません（一番近いのは ${best.groups.map((x) => `${x.value}→${x.top} ${Math.round(x.share * 100)}%（${x.n}）`).slice(0, 3).join("・")}）` : "どの軸で分けても決まりません"}。この番はどう動くのが正しいですか？`
     : null;
@@ -93,7 +96,7 @@ export function subdivideGap(g: Gap, turns: readonly GapTurn[], o: { duty?: Duty
     axis: best,
     measure: { what: g.station ? `駅 ${g.station} で駅と竹内さんの一手が合う割合（route:station_misread_move の駅ごと）・読み違いの番の数` : `${where} の「${g.what}」の番の数`, closeBy: g.closeBy ?? closeByOfSource(g.source) },
     names,
-    needsOwner, question,
+    needsOwner, question, needsData,
     decidedGroups,
   };
 }
@@ -123,7 +126,7 @@ export function handoffDraftOf(p: SubdividePlan, owner: string, bundle: { eff: s
     `- 物差し: ${p.measure.what}（閉じ方 ${p.measure.closeBy === "rate_up" ? "率が上がる" : "数が減る"}）`,
     `- 名前の案: スイッチ ${p.names.switch}（既定 off・段階で読む）・印 ${p.names.mark}`,
     `- 試験の組の候補: 効く ${bundle.eff.join("・") || "なし（試験の問題が無い＝先に問題を足す）"}／守り ${bundle.guard.join("・") || "なし"}`,
-    p.needsOwner ? `- 竹内さんの決めが要る: ${p.question}` : "- 竹内さんの決め: 要らない（過半数の形がある）",
+    p.needsData ? "- 竹内さんの決め: まだ聞かない（番が少ない＝先に数を集める）" : p.needsOwner ? `- 竹内さんの決めが要る: ${p.question}` : "- 竹内さんの決め: 要らない（過半数の形がある）",
   ];
   return lines.join("\n");
 }

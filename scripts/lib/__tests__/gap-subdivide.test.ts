@@ -35,4 +35,8 @@ const b = examBundleOf(p, turns, ["a1", "g1", "g2"]);
 assert.deepEqual(b.guard, ["g1", "g2"]); assert.ok(b.eff.includes("a1"));
 const h = handoffDraftOf(p, "作業員A", b);
 assert.ok(h.includes("分ける軸: こちらの前の通の種類（v4）") && h.includes("竹内さんの決め: 要らない"), h);
+// 番が少ない穴は質問を出さず数を集める
+const few = subdivideGap({ ...g, station: "分:negotiation" }, mixed.slice(0, 3));
+assert.equal(few.needsData, true); assert.equal(few.needsOwner, false); assert.equal(few.question, null);
+assert.ok(handoffDraftOf(few, "作業員A", { eff: [], guard: [] }).includes("まだ聞かない"));
 console.log("gap-subdivide: PASS");
