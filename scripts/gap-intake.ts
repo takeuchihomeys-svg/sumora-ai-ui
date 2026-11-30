@@ -1,5 +1,5 @@
 // scripts/gap-intake.ts — 穴の集め口を流す（作業員L・2026-11-30・LLM なし・既定は記録だけ）
-//   読む物（ファイル）: <exam-cache>/exam-lessons-shadow.json・chain-pattern-candidates.json・ledger-on-prod.json・conductor-marks の最新の scene-tree-*.json と *-shadow-aix-as-reply.json。
+//   読む物（ファイル）: <exam-cache>/exam-lessons-shadow.json・chain-pattern-candidates.json・ledger-on-prod.json・loop-table.json（輪の表）・conductor-marks の最新の scene-tree-*.json と *-shadow-aix-as-reply.json。
 //   重ねない: 台帳（--ledger=<json> か、--db の時だけ work_items の todo〜on を読む＝夜だけ）・作業員の枝のコミット名（git log・7日）。
 //   閉じる: <exam-cache>/gap-history.json（晩ごとの数）と、直しのスイッチを on にした日（--db の時だけ work_item_events の to_stage=on）。
 //   書く物: <exam-cache>/gap-intake.json（朝の1枚の1行・試験の問題の候補）。--write の時だけ gap-history.json を足す（台帳には書かない＝まだ記録だけ）。
@@ -20,12 +20,14 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
   const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
   const tree = latest(/^scene-tree-\d{4}-\d{2}-\d{2}\.json$/), aar = latest(/-shadow-aix-as-reply\.json$/);
   const lop = rd<{ gaps?: Gap[] }>(join(C, "ledger-on-prod.json"));
+  const loop = rd<{ gaps?: Gap[] }>(join(C, "loop-table.json")); // 2026-11-30: 輪の表の「無い」「手」の段
   const parts = [
     ...gapsFromExamLessons(rd(join(C, "exam-lessons-shadow.json")), day),
     ...gapsFromChain(rd(join(C, "chain-pattern-candidates.json")), day),
     ...(tree ? gapsFromSceneTree(rd(join(M, tree)), day) : []),
     ...(aar ? gapsFromAixAsReply(rd(join(M, aar)), day) : []),
     ...((lop?.gaps ?? []) as Gap[]),
+    ...((loop?.gaps ?? []) as Gap[]),
   ];
   let ledger: LedgerRowLite[] = rd<LedgerRowLite[]>(arg("ledger")) ?? [];
   const onAt = new Map<string, string>();

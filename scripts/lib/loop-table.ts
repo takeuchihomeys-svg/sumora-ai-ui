@@ -1,0 +1,59 @@
+// scripts/lib/loop-table.ts — 輪の表（作業員L・2026-11-30・竹内さん 11/30「仕組化して強化できるところは仕組化する・細分化して細かく、土台も強化する仕組み」・純関数）
+//   分野12 × 輪の段5（①見つける ②細分化の案 ③土台 ④統括・ブレイン・試験へのつなぎ ⑤閉じる）に、今ある台本（scripts/*.ts）を当てる。
+//   段の状態: 自動＝晩の費用0の仕事か毎朝の self-improve か Vercel の cron が回している台本がある／手＝台本はあるが人が流す／無い＝台本が無い。
+//   「無い」「手」の段は穴（gap-types・cause=unknown）として gap-intake に流し、A の細分化の案に回す。当て方は L の案（持ち主が直す）。
+import { gapKeyOf, type Gap } from "./gap-types";
+
+export const LOOP_STAGES = ["find", "subdivide", "foundation", "link", "close"] as const;
+export type LoopStage = (typeof LOOP_STAGES)[number];
+export const LOOP_STAGE_JA: Record<LoopStage, string> = { find: "①見つける", subdivide: "②細分化の案", foundation: "③土台", link: "④つなぎ", close: "⑤閉じる" };
+export type LoopState = "自動" | "手" | "無い";
+
+/** 分野 → 段 → 台本（scripts/ の下の名前・.ts は付けない）。空の段＝台本が無い */
+export const LOOP_TABLE: Readonly<Record<string, Readonly<Record<LoopStage, readonly string[]>>>> = {
+  返信: { find: ["audit-split-reply-aix"], subdivide: ["audit-scene-branches"], foundation: ["foundation-fill"], link: ["audit-writer-linkage"], close: [] },
+  AIX: { find: ["audit-aix-miss-causes"], subdivide: ["audit-appeal-by-scene"], foundation: ["audit-aix-first-move"], link: ["audit-conductor-ownership"], close: [] },
+  ブレイン: { find: ["find-brain-gaps"], subdivide: ["audit-situation-grasp"], foundation: ["build-learned-reach"], link: ["audit-material-priority-hit"], close: ["audit-on-after"] },
+  統括: { find: ["check-conductor"], subdivide: ["audit-conductor-duty"], foundation: ["audit-conductor-ownership"], link: ["audit-conductor-intake-reach"], close: [] },
+  連鎖: { find: ["audit-chain-patterns"], subdivide: ["plan-week-combo"], foundation: ["audit-customer-read-chain"], link: ["audit-linkage-gap-recount"], close: [] },
+  書き手: { find: ["audit-exam-writer-match"], subdivide: ["audit-writer-field-takeuchi"], foundation: ["audit-writer-linkage"], link: ["audit-timeline-delivery"], close: [] },
+  試験: { find: ["exam-lessons-shadow"], subdivide: ["audit-exam-focus-scenes"], foundation: ["build-exam-foundation", "build-exam-dictionary"], link: ["build-claude-split"], close: ["audit-room-rule"] },
+  約束: { find: ["audit-promise-kinds"], subdivide: ["audit-promise-lifecycle"], foundation: ["audit-promise-kept"], link: ["dump-decision-odp"], close: ["list-done-at-backfill"] },
+  申込までの地図: { find: ["audit-route-progress-takeuchi"], subdivide: ["nightly-scene-tree"], foundation: ["audit-route-station-daily"], link: ["audit-route-backplan-hit"], close: ["audit-route-backplan-miss"] },
+  関係の地図: { find: ["audit-relation-meters"], subdivide: [], foundation: ["audit-customer-karte"], link: [], close: [] },
+  道具の地図: { find: ["switch-life"], subdivide: ["build-switch-links"], foundation: ["build-tool-route-map"], link: ["audit-room-rule"], close: ["audit-ledger-on-prod"] },
+  費用: { find: ["audit-exam-cost-daily"], subdivide: ["audit-night-cost"], foundation: ["build-provider-scene-table"], link: [], close: [] },
+};
+
+export type LoopCell = { domain: string; stage: LoopStage; state: LoopState; scripts: string[]; auto: string[] };
+/** 段の状態（純関数）: auto＝自動で回っている台本の名前の集まり・exists＝台本があるか */
+export function loopCellsOf(auto: ReadonlySet<string>, exists: (name: string) => boolean, table = LOOP_TABLE): LoopCell[] {
+  const out: LoopCell[] = [];
+  for (const [domain, row] of Object.entries(table)) for (const stage of LOOP_STAGES) {
+    const scripts = [...(row[stage] ?? [])].filter(exists);
+    const a = scripts.filter((s) => auto.has(s));
+    out.push({ domain, stage, state: a.length ? "自動" : scripts.length ? "手" : "無い", scripts, auto: a });
+  }
+  return out;
+}
+export function loopCountsOf(cells: readonly LoopCell[]): Record<LoopState, number> {
+  const c: Record<LoopState, number> = { 自動: 0, 手: 0, 無い: 0 };
+  for (const x of cells) c[x.state]++;
+  return c;
+}
+/** 「無い」「手」の段を穴の形に（gap-intake へ） */
+export function loopGapsOf(cells: readonly LoopCell[], day: string): Gap[] {
+  return cells.filter((x) => x.state !== "自動").map((x) => {
+    const g = { source: "found_gap" as const, foundation: null, scene: null, station: null, cause: "unknown" as const, what: `輪の段が${x.state === "無い" ? "無い" : "手"}: ${x.domain}${LOOP_STAGE_JA[x.stage]}`, count: 1, convs: [], examIds: [], firstSeen: day, lastSeen: day };
+    return { ...g, key: gapKeyOf(g) };
+  });
+}
+export function loopMorningLine(cells: readonly LoopCell[]): string {
+  const c = loopCountsOf(cells);
+  const none = cells.filter((x) => x.state === "無い").map((x) => `${x.domain}${LOOP_STAGE_JA[x.stage].slice(0, 1)}`);
+  return `- 輪の表（分野${Object.keys(LOOP_TABLE).length}×段5）: 自動 ${c.自動}・手 ${c.手}・無い ${c.無い}${none.length ? `（無い: ${none.slice(0, 8).join("・")}${none.length > 8 ? " ほか" : ""}）` : ""}`;
+}
+/** self-improve の本文から、それが回している台本の名前（scripts/x.ts と import("./x")） */
+export function scriptsReferencedIn(src: string): string[] {
+  return [...new Set([...src.matchAll(/scripts\/([a-z0-9-]+)\.ts/g), ...src.matchAll(/import\("\.\/([a-z0-9-]+)"\)/g)].map((m) => m[1]))];
+}
