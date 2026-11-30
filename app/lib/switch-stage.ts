@@ -35,6 +35,37 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "ROUTE_ESTIMATE_NEXT_REPLY", defaultStage: { kind: "off" } }, // #804 見積の駅の次の一手の候補を返信へ
   { name: "AIX_BRAIN_READ_CARD", defaultStage: { kind: "off" } }, // #827 AIX ボタンの文作りにブレインの読みの札
   { name: "PENDING_CHECK_ANSWERED_GUARD", defaultStage: { kind: "off" } }, // #829 文で答えた確認タスクを確認中から外す（generate-reply）
+  { name: "APPLY_ROUTE_NEXT_BY_TURN", defaultStage: { kind: "off" } }, // #617（#870 で移した）番ごとに地図の次の一手を選び直す
+  { name: "CHECK_ORDER_GUIDE", defaultStage: { kind: "off" } }, // #151（#870 で移した）確かめる順番となぜの1行（竹内さんの P0 7d6fe3eb）
+  { name: "ACK_PICKUP_AIX_PATH", defaultStage: { kind: "off" } }, // #612（#870）約束の後のお礼で AIX【物件ピックアップした】への道
+  { name: "CHAIN_INSIGHT_LINE", defaultStage: { kind: "off" } }, // #800（#870）連鎖の型の見立ての1行
+  { name: "PICKUP_WHY_TO_BRAIN", defaultStage: { kind: "off" } }, // #511（#870）物件を選んだ理由を LINE のブレインへ
+  { name: "EQUIPMENT_WISH_LOOKUP", defaultStage: { kind: "off" } }, // #132（#870）設備の希望を物件の記録から引く
+  { name: "FIRST_CONTACT_READY_TWO_STAGE", defaultStage: { kind: "off" } }, // #36（#870）初回の条件がそろった番の2段
+  { name: "SCREENING_SIGNAL_BRAIN_FIRST", defaultStage: { kind: "off" } }, // #169（#870）審査の合図はブレインを先に
+  { name: "APPLY_ROUTE_ACK_SETUP_NOT_TODAY", defaultStage: { kind: "off" } }, // #870 段取りの後のお礼で内覧が2日以上先（APPLY_ROUTE_NEXT_BY_TURN の中）
+  { name: "APPLY_ROUTE_GREETING_SENT_SKIP", defaultStage: { kind: "off" } }, // #870 今日ご挨拶を送った内覧予定の番は次の一手からご挨拶を外す
+  { name: "APPLY_ROUTE_BACKPLAN", defaultStage: { kind: "off" } }, // #870（#745）申込から逆算した計画
+  { name: "BRAIN_DEMOTE_ANSWERABLE_DIRECT", defaultStage: { kind: "off" } }, // #870（#821）答えられる問いの上書きを下げる
+  { name: "BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", defaultStage: { kind: "off" } }, // #870（#821）日時の希望の S3 の上書きを下げる
+  { name: "AIX_EDIT_COUNT_RECOMMENDATION", defaultStage: { kind: "off" } }, // #839 AIX の文の手直しの数の候補（記録だけ・印の対象外）
+  { name: "STAFF_TODO_SILENT_FOLLOWUP", defaultStage: { kind: "off" } }, // #805 やることリストの追いの行（cron・印の対象外）
+  { name: "COMPOSE_CLOSING_TABLE", defaultStage: { kind: "off" } }, // #347（#870）書き手の締めの表（返信の下書きの注記・番ごと）
+  { name: "COMPOSE_DEST_FROM_BRAIN", defaultStage: { kind: "off" } }, // #199（#870）書き手の行き先をブレインの次の一手から
+  { name: "COMPOSE_LEAD_JUDGE_FIRST", defaultStage: { kind: "off" } }, // #198（#870）書き手の導きは判断を先に
+  { name: "SENT_HOOK_IMAGE_NAME_RENT", defaultStage: { kind: "off" } }, // #793 pickup_id の無い画像の引用を物件名・号室・家賃の代わりの文で（記録だけ）
+  { name: "MOVE_IN_GENERAL_QUESTION_LINE", defaultStage: { kind: "off" } }, // #876 物件を指していない入居時期の問いという事実の1行（竹内さんの決め 11/29）
+  { name: "CONTRACT_TERMS_SCREENING_GUARANTOR", defaultStage: { kind: "off" } }, // #882 ② 物件を指して審査の通りやすさを聞く問いで、資料の保証会社の行を読む
+  { name: "CONTRACT_TERMS_ALL_SENT", defaultStage: { kind: "off" } }, // #882 ⑤ 送った物件の全体を指す問いで送った物件を全部見る（竹内さんの決定 311b379e ⑦）
+  { name: "VIEWING_SYNC", defaultStage: { kind: "off" } }, // #883 会話で決まった内覧の日時を viewings にそろえる（今は挨拶のボタンの重なりを直すだけ・会話から書く道は shadow の数を見てから）
+  { name: "BRANCH_SPLIT_LINE", defaultStage: { kind: "off" } }, // #752 分かれ道×こちらの前の通の種類（v4）で7割以上で決まる組の記録の1行（分:持ち込み×探す約束）
+  { name: "SUBSTATE_FACT_LINE", defaultStage: { kind: "off" } }, // #687 駅の中の状態を事実の1行だけ（目的・狙いは書かない・APPLY_ROUTE_SUBSTATE の q065 の寄りを避ける形）
+  { name: "AIMS_AFTER_AIX_TOO", defaultStage: { kind: "off" } }, // #687 道が決まった後の状態の狙いを AIX の番でも統括の狙いへ（道は変えない）
+  { name: "BROUGHT_CHECK_PENDING_BRANCH", defaultStage: { kind: "off" } }, // #657 持ち込みの物件の確認を約束して結果がまだの番は地図の分かれ道「他社物件の持ち込み」（q452・q453）
+  { name: "AIX_USAGE_CONTEXT_LINE", defaultStage: { kind: "off" } }, // #688 今の番と同じ状況で竹内さんがどう動いたか（AIX の種類ごとの使い方の表から・記録の1行）
+  { name: "PRORATED_RENT_LINE", defaultStage: { kind: "off" } }, // #882 ③ 日割を聞いた番に（家賃＋管理費）÷その月の日数の1日あたりを1行（竹内さんの決定 955299ea）
+  { name: "APPLICATION_LINE_DOCS_ONLY", defaultStage: { kind: "off" } }, // #882 申込の線＝お客様の申込の書類（記入済みフォーム・本人確認／収入の書類）が届いた時（押下だけは申込前・竹内さんの決定 11/29）
+  { name: "COMPANY_FACT_RESIDENTIAL_ONLY", defaultStage: { kind: "off" } }, // #881 会社の事実: 住居用のみの取り扱い（店舗・事務所だけの物件は仲介しない・SOHO は探す・竹内さんの決定 11/29）
   // 2026-11-29 作業員L（台帳 #870・作業員A の洗い出し）: 試験の候補なのに env だけで読んでいた L の7本（どれも === "on"＝既定 off・答えは1字も変えない）
   { name: "BRAIN_CLOSED_THANKS_NO_REPLY", defaultStage: { kind: "off" } }, // #573
   { name: "BRAIN_FAR_OTHER_FIRST", defaultStage: { kind: "off" } }, // #575

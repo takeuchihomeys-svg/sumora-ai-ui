@@ -22,7 +22,8 @@ export type DictMark = { mark: string; source: "手" | "推定"; n: number };
 export type DictSwitch = { sw: string; needs: string[]; testable: boolean; why: string; withMaterial: string[]; hit: string[]; none: string[];
   /** 2026-11-27: 部品の材料の印（手＝SWITCH_REACH.mark・SWITCH_TARGET_MARK／推定＝前の on の回だけに出て off の回に出ない印） */ marks?: DictMark[];
   /** 前の on の回の行がある問題・そのうち印が出た問題（届いた） */ ranOn?: string[]; marked?: string[];
-  /** 写しの欄（作業員A の SNAPSHOT_NEED）で決めたか */ snapshotRule?: boolean };
+  /** 写しの欄（作業員A の SNAPSHOT_NEED）で決めたか */ snapshotRule?: boolean;
+  /** 2026-11-30 作業員A（#683）: 統括の材料の目録から推定した 効く材料（on の回だけで字数が変わった材料と問題の数）と 効く問題（exam-material-effect） */ matEffect?: { materials: Array<{ k: string; n: number }>; problems: string[] } };
 /** 2026-11-27 作業員L（統括役の頼み・#683 の考え方）: 前の回の結果から スイッチ→材料の印 を推定（純関数）。
  *   on の回（そのスイッチを on にした回・同時に on のスイッチが maxCo 以下）の行に出た印のうち、同じ問題の off の回（main の答え）に一度も出ない印を、
  *   その問題の数で数え、minN 問以上の印を「推定」にする。手で書いた行（SWITCH_REACH.mark 等）は別に「手」で持つ */

@@ -62,6 +62,18 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   VIEWED_STATE_LINE: "viewed_state", // 2026-11-28 #739 内覧後の駅の状態の1行を足した番
   ROUTE_ESTIMATE_NEXT_REPLY: "route_estimate_next", // 2026-11-28 #804 見積の駅の次の一手の候補を返信へ替えた番
   CHECK_ORDER_GUIDE: "check_order_guide", // 2026-11-27 #818 竹内さんの P0 7d6fe3eb（確かめる順番となぜの1行を材料に足した番）
+  EQUIPMENT_WISH_LOOKUP: "equip_wish", // 2026-11-29 作業員A（試験の要る物で効く問題がある物の印・brain-core の material_marks.equip_wish＝設備の希望の1行を足した番）
+  MOVE_IN_GENERAL_QUESTION_LINE: "move_in_general", // 2026-11-29 作業員A（#876・brain-core の material_marks.move_in_general＝物件を指していない入居時期の問いの1行を足した番）
+  CONTRACT_TERMS_SCREENING_GUARANTOR: "contract_screening_guarantor", // 2026-11-29 作業員A（#882 ②・審査の通りやすさの問いから保証会社の行を読んだ番）
+  CONTRACT_TERMS_ALL_SENT: "contract_all_sent", // 2026-11-29 作業員A（#882 ⑤・brain-core の material_marks.contract_all_sent＝送った物件の全体を並べた番）
+  BRANCH_SPLIT_LINE: "branch_split", // 2026-11-30 作業員A（#752・分かれ道×前の通の種類で決まる組の記録の1行を足した番）
+  SUBSTATE_FACT_LINE: "substate_fact", // 2026-11-30 作業員A（#687・駅の中の状態を事実の1行だけ渡した番）
+  AIMS_AFTER_AIX_TOO: "aims_after_aix", // 2026-11-30 作業員A（#687・AIX の番でも状態の狙いを meta.turn_aims_after に残した番）
+  BROUGHT_CHECK_PENDING_BRANCH: "brought_check_pending", // 2026-11-30 作業員A（#657・brain-core の material_marks.brought_check_pending＝持ち込みの確認の約束が開いていて地図の分かれ道を開いた番）
+  AIX_USAGE_CONTEXT_LINE: "aix_usage_context", // 2026-11-30 作業員A（#688・brain-core の material_marks.aix_usage_context＝同じ状況の竹内さんの一手の1行を足した番）
+  PRORATED_RENT_LINE: "prorated_rent_line", // 2026-11-30 作業員A（#882 ③・brain-core の material_marks.prorated_rent_line＝日割を聞いた番に1日あたりの1行を足した番）
+  APPLICATION_LINE_DOCS_ONLY: "application_line_docs_only", // 2026-11-30 作業員A（#882・brain-core の material_marks.application_line_docs_only＝書類だけの線で押下だけの会話が申込前になった番）
+  COMPANY_FACT_RESIDENTIAL_ONLY: "residential_only", // 2026-11-29 作業員A（#881・brain-core の material_marks.residential_only＝住居用のみの事実を渡した番）
   BRAIN_DEMOTE_ANSWERABLE_DIRECT: "answerable_direct_fired", // 2026-11-28 届いた＝決め打ちが動いた番（食い違った番だけの demote_answerable_direct は差の印・11/27 の晩は印0で届いたか分からなかった）
   BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3: "date_wish_s3_fired", // 2026-11-28 届いた＝内覧の日の希望・S3 の信号が動いた番（demote_date_wish_s3 は食い違った番だけ）
   SUBSTATE_MULTI_STATION: "substate_multi_station", // 2026-11-27 #804 細かい状態の出てよい駅を複数（足した駅の状態を材料の候補に入れた番）

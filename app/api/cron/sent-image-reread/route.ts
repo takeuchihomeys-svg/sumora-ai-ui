@@ -17,6 +17,14 @@ async function handleGET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const num = (k: string) => { const v = Number(sp.get(k)); return Number.isFinite(v) && v > 0 ? v : undefined; };
   const report = await runSentImageReread({ dry: sp.get("dry") === "1", windowHours: num("hours"), limit: num("limit") });
+  // 2026-11-29 作業員A（台帳 #882・統括役の決め）: 毎晩の数（選んだ・申込の線で外した・読んだ結果ごと・書いた）を cron の記録に1行残す（会話の id・本文は入れない）
+  if (report.counts) {
+    try {
+      const { startCronLog, finishCronLog } = await import("@/app/lib/cron-logger");
+      const id = await startCronLog("sent-image-reread:counts");
+      await finishCronLog(id, report.ok, { ...report.counts, dry: report.dry, conversations: report.conversations });
+    } catch { /* 記録だけ・失敗しても読み直しは変えない */ }
+  }
   return NextResponse.json(report, { status: report.ok ? 200 : 500 });
 }
 

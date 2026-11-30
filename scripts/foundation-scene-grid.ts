@@ -42,7 +42,7 @@ export const SCENE_RULE_EXTRA: Record<string, Record<string, string[]>> = {
 export function sceneRuleExtraN(fid: string, scene: string): number { const e = SCENE_RULE_EXTRA[fid]; return e ? new Set([...(e[scene] ?? []), ...(e["*"] ?? [])]).size : 0; }
 /** 場面で分けて数える物差しの台本（それ以外は全体だけ） */
 // 2026-11-30 作業員L（#505）: audit-closing-takeuchi も場面ごとに数える（決めに行くの土台の物差しが「全体だけ」だった）
-export const SCENE_SPLIT = new Set(["scripts/audit-closing-takeuchi.ts", "scripts/audit-writer-linkage.ts", "scripts/audit-off-pattern.ts", "scripts/tsunagi-census.ts", "scripts/audit-guide.ts", "scripts/audit-ask-route-takeuchi.ts", "scripts/audit-promise-kept.ts", "scripts/audit-time-reply-scene.ts", "scripts/audit-appeal-by-scene.ts" /* 2026-11-28 作業員A #755 訴求を駅で分けて数える */, "scripts/audit-route-station-daily.ts" /* 2026-11-28 #758・#761 道筋・今どこを駅ごとに毎晩（route:station:*） */]); // 2026-11-22 作業員L（#501・#502）: 約束の期限内（#495 から場面ごと）・時の言葉への返し方（場面ごと） // audit-ask-route-takeuchi は 11/18 から場面ごと（作業員M）
+export const SCENE_SPLIT = new Set(["scripts/audit-closing-takeuchi.ts", "scripts/audit-writer-linkage.ts", "scripts/audit-closing-by-scene.ts", "scripts/audit-feeling-by-scene.ts", "scripts/audit-off-pattern.ts", "scripts/tsunagi-census.ts", "scripts/audit-guide.ts", "scripts/audit-ask-route-takeuchi.ts", "scripts/audit-promise-kept.ts", "scripts/audit-time-reply-scene.ts", "scripts/audit-appeal-by-scene.ts" /* 2026-11-28 作業員A #755 訴求を駅で分けて数える */, "scripts/audit-route-station-daily.ts" /* 2026-11-28 #758・#761 道筋・今どこを駅ごとに毎晩（route:station:*） */]); // 2026-11-22 作業員L（#501・#502）: 約束の期限内（#495 から場面ごと）・時の言葉への返し方（場面ごと） // audit-ask-route-takeuchi は 11/18 から場面ごと（作業員M）
 
 /** 1つの土台×場面の決まりの数（純関数） */
 /** 2026-11-23 作業員N（穴の型④ 数え方の誤りで低く見える）: 場面の札の表記ゆれ（KB の現行に 場面:物件オススメ 9・場面:検討 3 ほか）を正しい札に読み替える（純関数） */

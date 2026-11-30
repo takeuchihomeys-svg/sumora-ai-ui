@@ -4,7 +4,7 @@ import { toAixRecords, staffAixState, brainMatchOf, pickerSub, pressedByOf, watc
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, d = "") => { if (ok) pass++; else { fail++; console.log(`NG ${n} ${d}`); } };
 
-t("既定 off", !watchAixRecordV2On({}) && watchAixRecordV2On({ WATCH_AIX_RECORD_V2: "on" }));
+t("既定 on（11/29 統括役の決め・記録だけ）・=off で止まる", watchAixRecordV2On({}) && watchAixRecordV2On({ WATCH_AIX_RECORD_V2: "on" }) && !watchAixRecordV2On({ WATCH_AIX_RECORD_V2: "off" }));
 // 11/13 の実物の形（物件確認した・空きあり・代わり・勧め none・直した・見積同封）
 const rows = [
   { aix_type: "property_check_result", check_pattern: "available", created_at: "2026-11-12T23:10:00Z", picker_choices: { all_available: false, estimate_text: false, viewing_continue: true }, prop_statuses: ["available", "alternative"], suggested_action: "none", was_edited: true, estimate_sent: true, line_message_id: "L1" },

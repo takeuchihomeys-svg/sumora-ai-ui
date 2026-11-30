@@ -9,7 +9,7 @@ import { createClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { FOUNDATION_N, foundationGapsOf, type FoundationRow } from "./lib/foundation-table";
+import { FOUNDATION_N, foundationGapsOf, foundationOnWait, type FoundationRow } from "./lib/foundation-table";
 import { LINKAGE_SWITCH_DEFAULTS } from "../app/lib/linkage-switch-defaults";
 
 /** origin/main にその道のファイルがあるか（git cat-file・手元の git だけ・費用0） */
@@ -51,11 +51,15 @@ export async function checkFoundation() {
   const full = rows.length - gaps.length;
   // 2026-11-21 土台の埋まりの表（foundation-fill）が同じ行と数の有無を使う
   const metricsSeen = rows.flatMap((r) => [r.metric, ...(r.metricAlt ?? [])]).filter((m): m is string => !!m && seen.has(m));
-  return { rows, metricsSeen, n: rows.length, full, score: rows.length ? Math.round((full / rows.length) * 1000) / 10 : null, gaps, tables: ["N", ...(existsSync(FOUNDATION_TABLE_DIR) ? readdirSync(FOUNDATION_TABLE_DIR).filter((x) => x.endsWith(".json")) : [])] };
+  // 2026-11-29 作業員A（#753・L の #858 と同じ扱い）: 物差しの元の欄を作る親のスイッチがどれも on でない行は「on 待ち」（数が0でも弱いと出さない）
+  const swOn = (s: string) => String(process.env[s] ?? (LINKAGE_SWITCH_DEFAULTS as Record<string, string>)[s] ?? "off").trim().toLowerCase() === "on";
+  const onWait = rows.map((r) => ({ id: r.id, name: r.name, owner: r.owner, off: foundationOnWait(r, swOn) })).filter((x) => x.off.length);
+  return { onWait, rows, metricsSeen, n: rows.length, full, score: rows.length ? Math.round((full / rows.length) * 1000) / 10 : null, gaps, tables: ["N", ...(existsSync(FOUNDATION_TABLE_DIR) ? readdirSync(FOUNDATION_TABLE_DIR).filter((x) => x.endsWith(".json")) : [])] };
 }
 
 if (process.argv[1]?.endsWith("check-foundation.ts")) checkFoundation().then((r) => {
   if (process.argv.includes("--json")) { console.log(JSON.stringify(r)); return; }
   console.log(`土台が無い（表 ${r.tables.join("・")}・土台 ${r.n}・4列そろった ${r.full}＝${r.score ?? "—"}%）`);
   for (const g of r.gaps) console.log(`- ${g.name}（${g.owner}）: 欠け ${g.missing.join("・")}｜${g.detail.slice(0, 140)}`);
+  if (r.onWait.length) console.log(`on 待ち（物差しの元の欄の親が off・数が0でも弱いと見ない）: ${r.onWait.map((x) => `${x.name}（${x.off.join("・")}）`).join("／")}`);
 }).catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

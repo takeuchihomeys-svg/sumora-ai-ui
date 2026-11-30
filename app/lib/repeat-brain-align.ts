@@ -16,6 +16,7 @@
 // 戻す: REPEAT_BRAIN_ALIGN=off（①②とも出さない＝旧の「繰り返さない」の1行だけ・最終チェックは今まで通り LLM の DOUBLE_DECLARATION だけ）
 // テスト: app/lib/__tests__/repeat-brain-align.test.ts
 import { splitSentencesJa, sentenceSimilarity, normalizeSentence, repeatTypeOf, isCourtesyOnly, promiseTopics, isAckOnlyTurn, type PromiseTopic } from "./draft-repeat";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 type Env = Record<string, string | undefined>;
 export function repeatBrainAlignEnabled(env: Env = process.env): boolean {
@@ -267,7 +268,7 @@ export function ackConfirmAixPathOn(env: Env = process.env): boolean {
 //   既定 off（ACK_PICKUP_AIX_PATH=on で入る）。決定 C に戻している時（ACK_AFTER_PROMISE_REPLY=on）は足さない。
 //   作業員M の BRAIN_FULFIL_TURN（同じ番に物件探しの約束の1塊を足す）が on の時は足さない（同じ材料を2つ並べない・11/23 M と決めた）。
 export function ackPickupAixPathOn(env: Env = process.env): boolean {
-  return (env.ACK_PICKUP_AIX_PATH ?? "").trim().toLowerCase() === "on";
+  return stagedOn("ACK_PICKUP_AIX_PATH", env, STAGE_OFF); // 2026-11-29 作業員A（#870）: 段階で読む（今の答えと同じ）
 }
 function ackPickupAixPathLine(f: AckFormFacts, env: Env): string {
   if (!ackPickupAixPathOn(env) || f.family !== "探す") return "";

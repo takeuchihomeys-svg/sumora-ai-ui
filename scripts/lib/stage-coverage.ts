@@ -39,7 +39,13 @@ export function scanDir(dir: string): { env: string[]; staged: string[] } {
  *   名簿の突き合わせは A の stagedOn（switch-stage.ts）の呼び出しだけ（rollout.ts の stageOn／stageOnNow は別の入れ物で、名簿に入れない）
  */
 export function stagedOnNamesInCode(code: string): string[] {
-  return [...new Set([...code.matchAll(/\bstagedOn\(\s*["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]/g)].map((m) => m[1]))].sort();
+  const out = new Set([...code.matchAll(/\bstagedOn\(\s*["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]/g)].map((m) => m[1]));
+  // 2026-11-30 作業員L（merge-1130・L と A の合わせ）: 画面からも読まれる表は switch-stage を読まず、サーバーで置かれる globalThis.__switchStagedOn で段階を読む
+  //   （company-facts・reply-context・action-ledger・promise-reminders 等）。その形の名前（name = "X"／staged: "X"／xxxStaged("X")）も段階で読む物として数える
+  if (code.includes("__switchStagedOn") && !code.includes("export const STAGED_SWITCHES")) {
+    for (const m of code.matchAll(/(?:\bname\s*=\s*|\bstaged\s*:\s*|\b\w*Staged\(\s*)["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]/g)) out.add(m[1]);
+  }
+  return [...out].sort();
 }
 export function scanStagedOnNames(dir: string): string[] {
   const out = new Set<string>();

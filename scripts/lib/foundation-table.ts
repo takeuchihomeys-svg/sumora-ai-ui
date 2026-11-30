@@ -5,13 +5,20 @@
 //   rules … 設計知見の id の頭8字（P0/P1 の決まり）／measures … 数える台本（scripts/ の名前）／metric … quality_daily の metric（毎日の数）／parts … 担当の部品のスイッチ
 export type FoundationRow = { id: string; name: string; owner: string; rules: string[]; measures: string[]; metric: string | null; parts: string[]; note?: string;
   /** 2026-11-23 作業員N（台帳 #464）: 主の毎日の数がまだ書かれていない時に、同じ土台を測っている既にある数（どれか1つが7日に入っていれば本番の数字あり） */
-  metricAlt?: string[] };
+  metricAlt?: string[];
+  /** 2026-11-29 作業員A（#753・L の #858 と同じ扱い）: 物差しの値の元になる欄を作る親のスイッチ（どれか1つが on なら欄が埋まる）。どれも on でない間は、数が0でも「弱い」ではなく「on 待ち（親が off）」 */
+  waitOn?: string[] };
+/** 親のスイッチがどれも on でない＝on 待ち（off の名前を返す）（純関数・状態は呼ぶ側が env と既定から渡す） */
+export function foundationOnWait(row: Pick<FoundationRow, "waitOn">, swOn: (name: string) => boolean): string[] {
+  const w = row.waitOn ?? [];
+  return w.length && !w.some(swOn) ? [...w] : [];
+}
 
 // 2026-11-23 統括役の決め（持ち主は今の4人・作業員A の受け持ち表も同じ）: 約束・時系列・統括の学び・信頼・つなぎ＝L／道筋・今どこ・要件＝A／決めに行く・気持ち・訴求＝P／臨機応変＝N2
 export const FOUNDATION_N: FoundationRow[] = [
   { id: "n.flex", name: "臨機応変", owner: "作業員L", /* 2026-11-24 統括役: 2人体制で N2→L */ rules: ["3c744786", "ecd7b961"], measures: ["scripts/audit-off-pattern.ts"], metric: "growth:flex:off_rate", parts: ["TURN_READ"], note: "2026-11-29 統括役の決め（#513）: 今ある部品を臨機応変の部品として書く＝一通の読み TURN_READ（#681・本番は log＝記録だけ）と、型外の番の数え scripts/audit-off-pattern.ts（measures）。統括の行き先の3行の部品は 12/05 の数え直しの後" },
   { id: "n.trust", name: "信頼", owner: "作業員L", rules: ["d71352cd", "aa21438c", "45110555"], measures: ["scripts/audit-promise-kept.ts", "scripts/audit-trust-b4b5.ts", "scripts/audit-trust-repeat.ts"], metric: "growth:trust:promise_kept", parts: ["CONDUCTOR_OVERDUE_PROMISES", "PROMISE_DROP_WATCH"] },
-  { id: "n.feeling", name: "気持ち", owner: "作業員A", rules: ["c3b40411", "5cb0dd4c"], measures: ["scripts/audit-writer-linkage.ts"], metric: "writer_link:field:latent_kind:in_draft", parts: ["LATENT_FIVE", "BRAIN_CONCERN_SUBTOPIC"], note: "当たりの物差しは正解付け（#236）待ち", metricAlt: ["writer_link:field:latent_kind:delivered"] /* 2026-11-23 作業員N2: 名前の取り違えを直した（毎朝の1枚が書く名前は latent_kind・latent_feeling は1度も無い＝check-stale の「毎日の数が一度も無い」の元） */ },
+  { id: "n.feeling", name: "気持ち", owner: "作業員A", rules: ["c3b40411", "5cb0dd4c"], measures: ["scripts/audit-writer-linkage.ts", "scripts/audit-feeling-by-scene.ts" /* 2026-11-29 作業員A（#753）: 場面で分ける */], metric: "writer_link:field:latent_kind:in_draft", parts: ["LATENT_FIVE", "BRAIN_CONCERN_SUBTOPIC"], waitOn: ["BRAIN_SEVEN_FIELDS", "TURN_READ"] /* 潜在の欄（latent_read・turn_read.latent）を作る親（#753） */, note: "当たりの物差しは正解付け（#236）待ち", metricAlt: ["writer_link:field:latent_kind:delivered"] /* 2026-11-23 作業員N2: 名前の取り違えを直した（毎朝の1枚が書く名前は latent_kind・latent_feeling は1度も無い＝check-stale の「毎日の数が一度も無い」の元） */ },
   { id: "n.appeal", name: "訴求", owner: "作業員A", /* 2026-11-28 作業員A（台帳 #754）: 決まりは設計知見にあったが表につながっていなかった＝本文を読んで訴求の決まり（P1・現行）だけを入れた: aef0a1df 訴求のタイミングの1関数・a92b6655 遠方・内覧まで期間は申込で抑える・6bb6195c 内見に前向きな一言の受け方・59b45146 誘い方は場面の担当（日程は AIX）・21845b12 退去予定の内覧が1週間以内は申込で抑える */ rules: ["aef0a1df", "a92b6655", "6bb6195c", "59b45146", "21845b12"], measures: ["scripts/audit-appeal-points.ts", "scripts/audit-aix-edit-diff.ts", "scripts/audit-appeal-by-scene.ts"], metric: "growth:aix_edit:ピックアップ", parts: ["SECOND_APPEAL_COUNT_BY_SCENE", "APPEAL_RECORD"], note: "竹内さんの選び A（11/18）の KB の id を足す" },
   // 2026-11-22 作業員L（台帳 #501・#518）: 物差し＝時の言葉が帳面に届くか（audit-timeline-coverage・窓の内外）と、竹内さんの番の場面ごとの時の言葉への返し方（audit-time-reply-scene）。本番の数は作業員N2 が quality_daily に
   { id: "n.chrono", name: "時系列", owner: "作業員L", rules: ["b8dac051", "27aa2736"], measures: ["scripts/audit-timeline-coverage.ts", "scripts/audit-time-reply-scene.ts"], metric: "foundation:chrono:timeline_reach", parts: ["TIME_FACTS", "STALE_DAY_DRAFT_CLEAR"], note: "取り違えの台本 audit-chrono-mixup は未作成", metricAlt: ["writer_link:timeline:words:to_brain", "writer_link:timeline:promises:to_writer", "core:window_miss:timeline.customer"] },
@@ -25,7 +32,7 @@ export const FOUNDATION_N: FoundationRow[] = [
     metricAlt: ["map:route:progress_60d:value", "route:sg_match", "map:route:next_match_60d:value"], note: "地図は道筋（一手はブレイン・KB 2d1c4c74）。弱い駅は地図の穴として台帳へ（self-improve）" },
   { id: "route.now", name: "今どこ", owner: "作業員A", rules: ["3907f365", "9f674d62"], measures: ["scripts/audit-route-progress-takeuchi.ts", "scripts/audit-route-station-daily.ts" /* 2026-11-28 #761: 駅ごとの今どこ（here）の物差し */], metric: "route:substate_mismatch_v2", /* 2026-11-28 作業員A（台帳 #759）: 今どこを決める部品はあった＝地図の駅を出す APPLY_ROUTE_MAP（既定 on）・駅を記録に残す APPLY_ROUTE_RECORD（既定 on）・駅の中の状態 STATION_STATE_LINE／細かい状態の前提 SUBSTATE_CONTEXT（どちらも既定 off） */ parts: ["APPLY_ROUTE_MAP", "APPLY_ROUTE_RECORD", "STATION_STATE_LINE", "SUBSTATE_CONTEXT"],
     metricAlt: ["route:sg_match", "map:route:next_match_60d:value"], note: "駅の中の状態の読み違い（0 に向かう）・駅の記録との一致（sg の時代）" },
-  { id: "n.closing", name: "決めに行く", owner: "作業員A", /* 2026-11-24 統括役: 2人体制で P→A（#658） */ rules: [], measures: ["scripts/audit-closing-takeuchi.ts"], metric: "route:closing", parts: [],
+  { id: "n.closing", name: "決めに行く", owner: "作業員A", /* 2026-11-24 統括役: 2人体制で P→A（#658） */ rules: ["76b69145", "d5c33e6e", "c44d2b50", "21845b12", "6a449ea0", "e5997a6c", "354834ee"] /* 2026-11-29 作業員A（#762）: 決めに行く番の竹内さんの決定（P1・現行）＝費用の不満は気に入り具合で割引で決めに行く・すぐ埋まるの文で抑え申込へ・退去予定で内覧1週間以内は先に申込で抑える・申込に誘うのは入居が近い／急ぐ／かなり刺さった時・部屋が決まらない時に1部屋の申込の文にしない・物件を送る前の申込で抑えるは退去予定・すぐ埋まる時。76b69145＝11/23 の竹内さんの指示「決めに行く・チャンスを見極める・人間を超える」（P1・P0 にするかは竹内さんに確認中） */, measures: ["scripts/audit-closing-takeuchi.ts", "scripts/audit-closing-by-scene.ts" /* 2026-11-29 作業員A（#766）: 場面で分ける */], metric: "route:closing", parts: ["APPLY_READINESS_WIDE", "CONDUCTOR_FOCUS"] /* 2026-11-29 作業員A（#764）: 決めに行くの担当の部品＝申込予測を7日の通で測る（apply-readiness・ブレインと書き手・既定 off）と、統括の重点の close（決めに行く・conductor-focus） */,
     metricAlt: ["map:route:closing:value", "route:closing_early", "map:route:closing_early:value"], note: "竹内さんの P0（11/23・#658）の KB の id を足す" },
   // 2026-11-26 作業員L（台帳 #505・統括役の頼み）: L が作った土台を帳面に（約束の一生の表は n.promise に足した・成約データの流れ・入口の届き・書き手への届き）
   { id: "l.dealflow", name: "成約データの流れ（申込までの実際の道）", owner: "作業員L", rules: [], measures: ["scripts/audit-deal-flow.ts", "scripts/audit-deal-conv-read.ts", "scripts/audit-deal-condition-gap.ts"], metric: null,

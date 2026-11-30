@@ -80,7 +80,7 @@ async function main() {
     });
     await it("3つの記録を1つの facts にまとめる（最後の時刻だけ）", async () => {
       const f = await loadPostApplyFacts(fake({ status: "proposing", push: "2026-09-20T01:00:00.000Z", back: "2026-09-16T00:00:00.000Z" }), "c1");
-      eq(f, { status: "proposing", isPostApply: false, applicationPushAt: "2026-09-20T01:00:00.000Z", idDocumentAt: null, statusManualBackAt: "2026-09-16T00:00:00.000Z", deepseekCutoffAt: null, applicationFormAt: null, applicationFormUnreadable: false });
+      eq(f, { status: "proposing", isPostApply: false, applicationPushAt: "2026-09-20T01:00:00.000Z", idDocumentAt: null, statusManualBackAt: "2026-09-16T00:00:00.000Z", deepseekCutoffAt: null, applicationFormAt: null, applicationFormUnreadable: false, guarantorContactAt: null });
       eq(resolvePostApply(f).reason, "application_push");
     });
     await it("どれか1つでも読めなければ例外（呼び出し側が fail-closed にできる）", async () => {

@@ -9,6 +9,8 @@
 //     ② この会話で送った画像の読み取り（image_details.lines）
 //   質問でなければ DB も引かない。失敗・時間切れは null（呼び出し側は今まで通り）。戻す CONTRACT_TERMS_ANSWER=off
 import { supabase } from "@/app/lib/supabase-server";
+import { stagedOn, STAGE_OFF } from "@/app/lib/switch-stage";
+import { isWholeSentReference, pickAllSentTargets, allSentHeader } from "@/app/lib/contract-terms-all-sent";
 import { pickEquipmentTargets, type SentPropertyLite } from "@/app/lib/equipment-question";
 import { collectStaffFreeRent, staffFreeRentFor, type StaffFreeRentFact } from "@/app/lib/staff-free-rent";
 import {
@@ -28,6 +30,10 @@ export type ContractTermsMaterial = {
   note: string;
   /** どこから読んだか（監査・ログ用） */
   source: "pickup" | "image_details" | "both" | "none";
+  /** 2026-11-29 作業員A（#882 ⑤・CONTRACT_TERMS_ALL_SENT=on の時だけ）: 送った物件の全体を指す問いで並べた物件の数（印 contract_all_sent） */
+  allSent?: number;
+  /** 2026-11-29 作業員A（#882 ②・CONTRACT_TERMS_SCREENING_GUARANTOR=on の時だけ）: 審査の通りやすさの問いから保証会社の行を読んだ（印 contract_screening_guarantor） */
+  byScreening?: boolean;
 };
 
 export function contractTermsAnswerEnabled(): boolean {
@@ -115,7 +121,11 @@ export async function loadContractTermsAnswer(o: {
   excludeTopics?: ReadonlyArray<ContractTermTopic>;
 }): Promise<ContractTermsMaterial | null> {
   if (!contractTermsAnswerEnabled()) return null;
-  const topics = detectContractTermTopics(o.customerText).filter((t) => !(o.excludeTopics ?? []).includes(t));
+  // 2026-11-29 作業員A（#882 ②）: 物件を指して審査の通りやすさを聞く問いも保証会社の行を読む（CONTRACT_TERMS_SCREENING_GUARANTOR・段階で読む・既定 off）
+  const screeningGuarantor = stagedOn("CONTRACT_TERMS_SCREENING_GUARANTOR", process.env, STAGE_OFF);
+  const plainTopics = detectContractTermTopics(o.customerText);
+  const topics = detectContractTermTopics(o.customerText, { screeningGuarantor }).filter((t) => !(o.excludeTopics ?? []).includes(t));
+  const byScreening = screeningGuarantor && topics.includes("guarantor_company") && !plainTopics.includes("guarantor_company");
   if (!topics.length) return null;
   const { data: lastCust } = await supabase.from("messages").select("created_at, quoted_message_id")
     .eq("conversation_id", o.conversationId).eq("sender", "customer").order("created_at", { ascending: false }).limit(1);
@@ -125,6 +135,7 @@ export async function loadContractTermsAnswer(o: {
     .eq("conversation_id", o.conversationId).order("created_at", { ascending: false }).limit(40);
   const sentRows = (sent ?? []) as SentPropertyLite[];
   let target: { name: string; roomNo: string | null; imageUrl: string | null } | null = null;
+  let targetByThread = false; // 2026-11-29 作業員A（#882 ⑤）: 物件ごとの台帳が1つに決めた時は全体を見ない
   const quotedLineId = o.askedAt ? null : ((lastCust?.[0]?.quoted_message_id as string | null | undefined) ?? null);
   let quotedImageUrl: string | null = null;
   if (quotedLineId) {
@@ -148,8 +159,30 @@ export async function loadContractTermsAnswer(o: {
     if (room?.ref.building) {
       const sentHit = sentRows.find((s) => room.names.includes(s.property_name) || s.property_name === room.ref.building);
       target = { name: sentHit?.property_name ?? room.ref.building, roomNo: room.ref.room ?? sentHit?.room_no ?? null, imageUrl: sentHit?.image_url ?? null };
+      targetByThread = true;
     }
   } catch { /* 台帳が読めなければ今まで通り */ }
+  // 2026-11-29 作業員A（#882 ⑤・竹内さんの決定 311b379e ⑦・CONTRACT_TERMS_ALL_SENT 段階で読む・既定 off）: 名前・引用・台帳で1つに決まらず、
+  //   お客様が送った物件の全体を指している（「教えてくださったところに駐車場ってありますか？」）時は、送った物件（30日・6件まで）を全部見て並べる
+  if (!targetByThread && (!picked.length || picked[0].by === "latest" || picked[0].by === "same_batch") && isWholeSentReference(o.customerText) && stagedOn("CONTRACT_TERMS_ALL_SENT", process.env, STAGE_OFF)) {
+    const all = pickAllSentTargets(sentRows, askedAt);
+    if (all.rows.length >= 2) {
+      const parts: Array<{ t: ContractTarget; routes: ContractRoute[]; note: string; source: ContractTermsMaterial["source"] }> = [];
+      for (const r of all.rows) {
+        const usable = r.room_no ? topics : topics.filter((x) => BUILDING_TOPICS.has(x));
+        if (!usable.length) continue;
+        const { material, source } = await loadContractMaterial({ conversationId: o.conversationId, name: r.property_name, roomNo: r.room_no ?? null, imageUrl: r.image_url ?? null });
+        const routes = usable.map((x) => routeContractTerm(x, material, { questionText: o.customerText }));
+        const t: ContractTarget = { name: r.property_name, roomNo: r.room_no ?? null };
+        parts.push({ t, routes, note: buildContractTermsNote(t, routes), source });
+      }
+      if (parts.length >= 2) {
+        const routes = parts.flatMap((p) => p.routes);
+        console.log(JSON.stringify({ tag: "contract-terms:all-sent", conv: o.conversationId.slice(0, 8), n: parts.length, total: all.total, tooMany: all.tooMany }));
+        return { topics: [...new Set(routes.map((r) => r.topic))], target: parts[0].t, routes, allInMaterial: contractTermsAllInMaterial(routes), note: [allSentHeader(parts.length, all.tooMany, all.total), ...parts.map((p) => p.note)].join("\n"), source: parts.some((p) => p.source !== "none") ? "both" : "none", allSent: parts.length };
+      }
+    }
+  }
   if (!target && picked.length) target = { name: picked[0].property_name, roomNo: picked[0].room_no ?? null, imageUrl: picked[0].image_url ?? null };
   else if (!target && o.target) target = { name: o.target.name, roomNo: o.target.roomNo, imageUrl: null };
   if (!target) return null;
@@ -164,12 +197,12 @@ export async function loadContractTermsAnswer(o: {
   }
   const routes = usable.map((t) => routeContractTerm(t, material, { questionText: o.customerText }));
   const t: ContractTarget = { name: target.name, roomNo: target.roomNo };
-  return { topics: usable, target: t, routes, allInMaterial: contractTermsAllInMaterial(routes), note: buildContractTermsNote(t, routes), source };
+  return { topics: usable, target: t, routes, allInMaterial: contractTermsAllInMaterial(routes), note: buildContractTermsNote(t, routes), source, ...(byScreening && usable.includes("guarantor_company") ? { byScreening: true } : {}) };
 }
 
 /** 時間の枠つき（返信生成・ブレインは待ちすぎない）。枠を過ぎたら null＝今まで通り */
 export async function loadContractTermsAnswerWithin(ms: number, o: Parameters<typeof loadContractTermsAnswer>[0]): Promise<ContractTermsMaterial | null> {
-  if (!contractTermsAnswerEnabled() || !detectContractTermTopics(o.customerText).filter((t) => !(o.excludeTopics ?? []).includes(t)).length) return null; // 質問でなければ DB も引かない
+  if (!contractTermsAnswerEnabled() || !detectContractTermTopics(o.customerText, { screeningGuarantor: stagedOn("CONTRACT_TERMS_SCREENING_GUARANTOR", process.env, STAGE_OFF) }).filter((t) => !(o.excludeTopics ?? []).includes(t)).length) return null; // 質問でなければ DB も引かない
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     return await Promise.race([

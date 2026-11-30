@@ -4,7 +4,8 @@
 import { initTurnTodos, todoDigest, thinkBudget } from "./conductor-roles";
 
 type Env = Record<string, string | undefined>;
-export const conductorTodosOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.CONDUCTOR_TODOS ?? "").trim().toLowerCase() === "on";
+// 2026-11-29 統括役の決め（記録だけ＝meta.conductor_todos と digest の td・tb・ブレインの入力には入らない）: 既定 on・=off で止まる
+export const conductorTodosOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.CONDUCTOR_TODOS ?? "on").trim().toLowerCase() !== "off";
 
 const ROUTES = new Set(["reply", "promise", "aix", "none"]);
 /** ブレインの答え（turn_contract の生の asks・最終の AIX・need）から、やる事の一覧の digest と考える力の配分 */

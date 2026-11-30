@@ -18,6 +18,8 @@ import {
   type StatTurn, type OurViewing, type ScreeningTask, type C7Finding,
 } from "./line-watch-daily";
 import { isTestConversation } from "./test-conversations";
+import { applicationLineDocsOnlyOn, isFilledApplicationForm, APPLICATION_FORM_PREFILTER, applicationFormLineEnabled } from "./post-apply";
+import { isGuarantorContactFilled } from "./guarantor-contact-filled";
 import { loadLineWatch } from "./line-watch-server";
 import { BRAIN_AIX_LABELS } from "./aix-button-view";
 import { detectOutgoingResidue } from "./outgoing-residue";
@@ -68,6 +70,20 @@ export async function loadPostApplyTimelines(sb: SupabaseClient, convIds: string
     for (const d of docs) get(d.conversation_id).idDocuments.push(d.created_at);
     for (const c of (conv.data ?? []) as Array<{ id: string; status_manual_back_at: string | null; deepseek_cutoff_at: string | null }>) {
       const g = get(c.id); g.statusManualBackAt = c.status_manual_back_at; g.deepseekCutoffAt = c.deepseek_cutoff_at;
+    }
+  }
+  // 2026-11-30 作業員A（#882・APPLICATION_LINE_DOCS_ONLY・既定 off）: 申込の線を書類だけにした時だけ、記入済みの申込フォームの時刻も読む（loadPostApplyFacts と同じ語の絞り＋判定）。
+  //   読めなければフォームは付けない＝その会話は今まで通り押下も線（docsOnly を付けない）
+  if (applicationLineDocsOnlyOn() && applicationFormLineEnabled()) {
+    for (let i = 0; i < convIds.length; i += 50) {
+      const chunk = convIds.slice(i, i + 50);
+      try {
+        const forms = await readAll<{ conversation_id: string; created_at: string; text: string | null }>((f, t) => sb.from("messages").select("conversation_id, created_at, text").in("conversation_id", chunk).eq("sender", "customer").or(APPLICATION_FORM_PREFILTER).order("created_at").order("id").range(f, t));
+        for (const id of chunk) { const g = get(id); g.docsOnly = true; g.applicationForms = []; }
+        for (const m of forms) if (isFilledApplicationForm(m.text) || isGuarantorContactFilled(m.text)) (get(m.conversation_id).applicationForms as string[]).push(m.created_at);
+      } catch (e) {
+        console.warn("[line-watch] 申込フォームの時刻が読めない（今まで通り押下も線）:", e instanceof Error ? e.message : String(e));
+      }
     }
   }
   return out;

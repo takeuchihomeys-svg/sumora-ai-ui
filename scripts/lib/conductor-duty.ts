@@ -15,27 +15,47 @@ export const DUTY_JA: Record<DutyStage, string> = { have: "持つ", use: "使う
 export type DutyRow = { id: string; name: string; owner: string; have: string[]; use: string[]; reflect: string[]; parts?: string[];
   /** 2026-11-26 作業員A（#662・統括役の決め「受け持ち表は1つの題に」）: この土台の下の部品（app/lib/conductor-ownership の OWN_ROWS の key）＝毎朝の1枚で土台の段の下に部品ごとの番の数を1行 */
   partKeys?: string[] };
-export const CONDUCTOR_DUTY: readonly DutyRow[] = [
-  { id: "n.promise", name: "約束", owner: "作業員L", have: ["read.overdue_promises"], use: ["conductor.our_side"], reflect: ["conductor.compose_roles"], parts: ["BRIEF_CARRY_TO_WRITER"], partKeys: ["check_promise_flow", "pickup_promise_flow", "now_fulfillable", "overdue_call_view", "overdue_check_strict"] }, // 2026-11-30 作業員L: 期日超えの約束の印2つ
+/**
+ * 2026-11-30 作業員A（#662・統括役の決め）: 部品の表に無かった材料の印のうち A の分を土台の下へ（土台の行そのものは触らない・下で足す）。
+ *   L の分 10（L の 7647f8d33 の振り分け）もここで受ける＝土台の行の partKeys は触らない（今夜の合わせで L の行の partKeys と重なっても数えるのは1回）。
+ *   11/30 統括役が L の直しの案3つを採った: ack_confirm→約束・pickup_fit_now→要件・our_parts_wide→信頼
+ */
+export const PART_KEYS_1130: Readonly<Record<string, readonly string[]>> = {
+  "n.flex": ["check_order_guide", "date_wish_s3_fired", "demote_date_wish_s3", "material_miss_note", "search_choice_two_mode"],
+  "n.promise": ["conductor_todos", "ack_pickup_path", "check_now_possible", "fulfil_turn", "rule6_open", "rule6_open_turn", "ack_confirm", "overdue_call_view", "overdue_check_strict"],
+  "route.now": ["topic_state", "application_line_docs_only", "info_fill", "route_substate", "substate_context", "substate_multi_station", "viewed_state", "brought_check_pending"],
+  "n.asks": ["answerable_direct_fired", "demote_answerable_direct", "contract_all_sent", "contract_screening_guarantor", "equip_wish", "move_in_general", "move_in_line", "residential_only", "screening_no_rewrite_turn", "screening_signal_brain_first", "unanswered", "pickup_fit_now"],
+  "route.path": ["backplan_next_stone", "backplan_to_writer", "cond_pickup_sent_first", "far_move_in_search_now", "first_contact_two_stage", "route_estimate_next", "route_move_in_later_split", "route_next_by_turn", "route_path_line", "substate_fact", "aims_after_aix", "branch_split"],
+  "n.trust": ["exchange", "exchange_intake", "our_parts_wide", "customer_karte"],
+  "n.link": ["message_plan", "ack_soft_next", "estimate_reaction"],
+  "n.chrono": ["msg_window_units", "silent_since_ours"],
+  "n.appeal": ["pickup_why_pending", "pickup_why_sip"],
+  "n.closing": ["vacate_viewing_hold"],
+  "l.dealflow": ["deal_flow_intake"],
+  "l.intake_reach": ["intake_staff_refresh", "material_parallel"],
+};
+const CONDUCTOR_DUTY_BASE: readonly DutyRow[] = [
+  { id: "n.promise", name: "約束", owner: "作業員L", have: ["read.overdue_promises"], use: ["conductor.our_side"], reflect: ["conductor.compose_roles"], parts: ["BRIEF_CARRY_TO_WRITER"], partKeys: ["check_promise_flow", "pickup_promise_flow", "now_fulfillable"] },
   { id: "n.chrono", name: "時系列", owner: "作業員L", have: ["read.timeline"], use: ["conductor.brief"], reflect: ["writer.situation"] },
   { id: "route.path", name: "道筋（申込までの地図）", owner: "作業員A", have: ["read.route_map", "read.route_substate"], use: ["conductor.aims"], reflect: ["conductor.compose_roles"], parts: ["ROUTE_TO_BRIEF", "ROUTE_PATH_TO_BRIEF", "BRAIN_TURN_AIMS"], partKeys: ["route_backplan", "intake_route", "next_stone", "chain_insight"] },
   { id: "route.now", name: "今どこ", owner: "作業員A", have: ["read.situation_now", "read.route_map"], use: ["next.situation_grasp"], reflect: ["conductor.brief"], parts: ["ROUTE_DIGEST"], partKeys: ["station_state", "aix_state_card"] /* 2026-11-24 #657: 物差し route:station_misread_move（scripts/audit-route-misread-move.ts・判断の駅×その後の一手） */ },
   { id: "n.closing", name: "決めに行く", owner: "作業員A", have: ["read.mindset", "read.route_map", "read.situation_now", "read.apply_readiness"], use: ["conductor.focus"], reflect: ["writer.reply", "writer.aix_second"], partKeys: ["deal_flow_pre_apply", "intake_estimate"] }, // 11/23 P の確かめ: 申込までの段と今の状況も要る・AIX【申込の後押し】の側も（申込予測 apply-readiness は地図に行が無い＝L に頼む）
-  { id: "n.flex", name: "臨機応変", owner: "作業員L", have: ["read.turn_read"], use: ["conductor.check_order"], reflect: ["conductor.compose_plan"], partKeys: ["material_miss_note", "search_choice_two_mode"] }, // 2026-11-30 作業員L: 材料が無い時・2択の分け
-  { id: "n.trust", name: "信頼", owner: "作業員L", have: ["read.exchange"], use: ["conductor.our_side"], reflect: ["writer.reply"], partKeys: ["customer_karte"] }, // 2026-11-30 作業員L: お客様ごとに覚えている事
+  { id: "n.flex", name: "臨機応変", owner: "作業員L", have: ["read.turn_read"], use: ["conductor.check_order"], reflect: ["conductor.compose_plan"] },
+  { id: "n.trust", name: "信頼", owner: "作業員L", have: ["read.exchange"], use: ["conductor.our_side"], reflect: ["writer.reply"] },
   { id: "n.feeling", name: "気持ち", owner: "作業員A", have: ["read.mindset", "read.latent_five"], use: ["conductor.focus"], reflect: ["conductor.compose_roles"], partKeys: ["mindset_station"] },
-  { id: "n.appeal", name: "訴求", owner: "作業員A", have: ["read.uptake"], use: ["conductor.aix_desk"], reflect: ["writer.aix_second"], partKeys: ["aix_boundary", "aix_dictionary", "pickup_why"] },
-  { id: "n.asks", name: "要件", owner: "作業員A", have: ["read.turn_read"], use: ["conductor.brief"], reflect: ["conductor.delivery"] },
-  { id: "n.link", name: "つなぎ", owner: "作業員L", have: ["read.uptake"], use: ["conductor.combo"], reflect: ["writer.reply"], partKeys: ["ack_soft_next", "estimate_reaction"] }, // 2026-11-30 作業員L: お礼の番の次の一手・見積の後の反応
+  { id: "n.appeal", name: "訴求", owner: "作業員A", have: ["read.uptake"], use: ["conductor.aix_desk"], reflect: ["writer.aix_second"], partKeys: ["aix_boundary", "aix_dictionary", "pickup_why", "aix_usage_context"] },
+  { id: "n.asks", name: "要件", owner: "作業員A", have: ["read.turn_read"], use: ["conductor.brief"], reflect: ["conductor.delivery"], partKeys: ["prorated_rent_line"] },
+  { id: "n.link", name: "つなぎ", owner: "作業員L", have: ["read.uptake"], use: ["conductor.combo"], reflect: ["writer.reply"] },
   { id: "n.lessons", name: "統括の学び", owner: "作業員L", have: ["rag.near_focus"], use: ["conductor.near"], reflect: ["conductor.brief"], parts: ["CONDUCTOR_LESSONS"] },
   // 2026-11-30 作業員L（統括役の頼み・A の dutyCoverageGaps d9780b7bc で「表に行の無い土台」だった3つ・持ち主の案）:
   //   l.dealflow＝成約データの1行（申込までの地図の駅から）を入口の統括に渡し（conductor.intake）、指示書に返す
-  { id: "l.dealflow", name: "成約データの流れ（申込までの実際の道）", owner: "作業員L", have: ["read.route_map"], use: ["conductor.intake"], reflect: ["conductor.brief"], parts: ["CONDUCTOR_DEAL_FLOW_LINE", "DEAL_FLOW_PRE_APPLY_LINE"], partKeys: ["deal_flow_intake"] }, // 部品 deal_flow_pre_apply は決めに行く（n.closing）の下のまま（部品は1つの土台の下）
+  { id: "l.dealflow", name: "成約データの流れ（申込までの実際の道）", owner: "作業員L", have: ["read.route_map"], use: ["conductor.intake"], reflect: ["conductor.brief"], parts: ["CONDUCTOR_DEAL_FLOW_LINE", "DEAL_FLOW_PRE_APPLY_LINE"] }, // 部品 deal_flow_pre_apply は決めに行く（n.closing）の下のまま（部品は1つの土台の下）
   //   l.intake_reach＝入口の統括（conductor.intake）の決めがブレインの本質の帯（read.brain）に入り、物差し（next.measure）で数える
-  { id: "l.intake_reach", name: "統括の入口がブレインに届く", owner: "作業員L", have: ["conductor.intake"], use: ["read.brain"], reflect: ["next.measure"], parts: ["CONDUCTOR_INTAKE"], partKeys: ["intake_staff_refresh", "material_parallel"] },
+  { id: "l.intake_reach", name: "統括の入口がブレインに届く", owner: "作業員L", have: ["conductor.intake"], use: ["read.brain"], reflect: ["next.measure"], parts: ["CONDUCTOR_INTAKE"] },
   //   l.writer_reach＝指示書（conductor.brief）の決めが届いたかの記録（conductor.delivery）を経て書き手（writer.reply）に入る
   { id: "l.writer_reach", name: "統括の決めが書き手に届く", owner: "作業員L", have: ["conductor.brief"], use: ["conductor.delivery"], reflect: ["writer.reply"], parts: ["DELIVERY_CHECK"] },
 ];
+export const CONDUCTOR_DUTY: readonly DutyRow[] = CONDUCTOR_DUTY_BASE.map((r) => (PART_KEYS_1130[r.id]?.length ? { ...r, partKeys: [...new Set([...(r.partKeys ?? []), ...PART_KEYS_1130[r.id]])] } : r));
 
 export type LinkStatus = { cut: ReadonlySet<string>; off: ReadonlySet<string>; unmeasured?: ReadonlySet<string> };
 export type StageState = "済" | "欠け" | "未確認";
@@ -73,6 +93,37 @@ export function conductorDutySummary(res: readonly DutyResult[]): { line: string
 
 /** 台帳に足す行（欠けの段がある土台だけ・同じ土台の行が開いていれば足さない） */
 export const dutyGapPrefix = (name: string) => `統括の受け持ち ${name}:`;
+
+/**
+ * 2026-11-30 作業員A（#662 の続き・統括役の頼み「全部の土台を3段で数え、欠けを見つける」）: 受け持ち表そのものの抜け（純関数）。
+ *   noDuty      … 土台の表（foundation-table の FOUNDATION_N 等）にあるのに、受け持ち表（CONDUCTOR_DUTY）に行が無い土台＝3段を数えていない
+ *   orphanParts … 部品の表（conductor-ownership の OWN_ROWS）にあるのに、どの土台の partKeys にも入っていない部品＝土台の下で数えない
+ *   unlistedMarks … ブレインが材料の印を付けている（brain-core の materialMarks.<key> =）のに、部品の表に無い印＝持つ段も数えていない
+ *   undefinedParts … 土台の partKeys にあるのに部品の表に無い名前（書き間違い）
+ */
+export type DutyCoverage = { noDuty: string[]; orphanParts: string[]; unlistedMarks: string[]; undefinedParts: string[] };
+export function dutyCoverageGaps(o: { foundations: readonly string[]; duty: readonly Pick<DutyRow, "id" | "partKeys">[]; ownRows: ReadonlyArray<{ key: string; mark: string | null }>; marks: readonly string[] }): DutyCoverage {
+  const dutyIds = new Set(o.duty.map((d) => d.id));
+  const partKeys = new Set(o.duty.flatMap((d) => d.partKeys ?? []));
+  const ownKeys = new Set(o.ownRows.map((r) => r.key));
+  const ownMarks = new Set(o.ownRows.map((r) => r.mark).filter((x): x is string => !!x));
+  return {
+    noDuty: [...new Set(o.foundations)].filter((f) => !dutyIds.has(f)).sort(),
+    orphanParts: o.ownRows.map((r) => r.key).filter((k) => !partKeys.has(k)).sort(),
+    // 部品の印の脇の印（版ずれ・食い違い・外した数）は部品ではない
+    unlistedMarks: [...new Set(o.marks)].filter((m) => !ownMarks.has(m) && !/_(?:skew|mismatch|dropped)$/.test(m)).sort(),
+    undefinedParts: [...partKeys].filter((k) => !ownKeys.has(k)).sort(),
+  };
+}
+/** brain-core の本文から材料の印の名前（materialMarks.<key> = の形・core-material-marks の試験と同じ読み） */
+export function materialMarkKeysOf(src: string): string[] {
+  return [...new Set([...src.matchAll(/materialMarks\.([a-z0-9_]+)\s*=/g)].map((m) => m[1]))].sort();
+}
+/** 朝の1枚の1行 */
+export function dutyCoverageLine(c: DutyCoverage, max = 6): string {
+  const part = (label: string, xs: readonly string[]) => (xs.length ? `${label} ${xs.length}（${xs.slice(0, max).join("・")}${xs.length > max ? " ほか" : ""}）` : `${label} 0`);
+  return `受け持ち表の抜け: ${[part("表に行の無い土台", c.noDuty), part("土台の下に無い部品", c.orphanParts), part("部品の表に無い材料の印", c.unlistedMarks), part("名前の無い部品", c.undefinedParts)].join("・")}`;
+}
 export function conductorDutyGapsToAdd(res: readonly DutyResult[], openTitles: readonly string[]): Array<{ title: string; owner: string; next: string }> {
   return res.filter((r) => (["have", "use", "reflect"] as DutyStage[]).some((s) => r.stages[s].state === "欠け") && !openTitles.some((t) => t.startsWith(dutyGapPrefix(r.name))))
     .map((r) => {

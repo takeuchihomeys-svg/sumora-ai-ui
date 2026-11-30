@@ -5,6 +5,7 @@
 //   ② 当てはまった型を1行の「見立て」（A がそろっている＋B → 竹内さん本人は D）にして、ブレインの材料（控えの行 chain_insight）に。既定 off（CHAIN_INSIGHT_LINE）。
 //      前例（ブレインの出力に欄を足すと道がずれた q406）を踏まえ、出力の欄は足さない・決め直させない＝材料の1行で「決めるのはあなた」
 import { CHAIN_PATTERNS_REPLY } from "./chain-patterns-reply";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 export type ChainFeatures = { station: string; sub: string | null; marks: string[] };
 const DAY = 864e5;
 /** 前に送った AIX の印（種類×日数の幅）。sentBefore＝AIX の種類 → 一番新しい送った時刻 */
@@ -70,7 +71,7 @@ export function chainTableDiff(found: readonly ChainPattern[], table: readonly C
   return { added: found.filter((p) => !tk.has(`${p.key}>${p.move}`)), gone: table.filter((p) => !fk.has(`${p.key}>${p.move}`)) };
 }
 export function chainInsightLineOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.CHAIN_INSIGHT_LINE ?? "").trim().toLowerCase() === "on";
+  return stagedOn("CHAIN_INSIGHT_LINE", env, STAGE_OFF); // 2026-11-29 作業員A（#870）: 段階で読む（今の答えと同じ）
 }
 const MOVE_JA: Record<string, string> = { "reply:promise": "確かめる・探す約束の返信", "reply:invite_viewing": "内覧の誘いの返信", "reply:invite_estimate": "見積の誘いの返信", "reply:answer": "問いへの答えの返信", "reply:wait": "待つ返信", "reply:invite_apply": "申込のご案内の返信",
   "aix:estimate_sheet": "AIX【見積書送る】", "aix:property_send": "AIX【物件ピックアップした】", "aix:property_recommendation": "AIX【物件オススメ】", "aix:property_check_result": "AIX【物件確認した】", "aix:viewing_invite": "AIX【内覧誘い】", "aix:application_push": "AIX【申込へ】", "aix:condition_hearing": "AIX【条件の聞き取り】" };

@@ -24,6 +24,7 @@ import { routeFix1020 } from "./brain-route-fix-1020";
 import { stagedOn, STAGE_OFF } from "./switch-stage"; // 2026-11-29 作業員L: 段階で読む（#870）
 import { brainAixFollowsContractOn } from "./aix-follows-contract";
 import { askPartsSplitOn } from "./ask-parts"; // 11/13 作業員7b: T4 は BRAIN_AIX_FOLLOWS_CONTRACT の③（古いスイッチ TWO_STAGE_KIND_FROM_ABOUT も残す）
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 /** 2026-11-13 作業員7b: ブレインの約束の about が search_condition の時は、AIX の欄が物件確認したでもピックアップの約束にする（既定 off） */
 export function twoStageKindFromAboutOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.TWO_STAGE_KIND_FROM_ABOUT ?? "").trim().toLowerCase() === "on";
@@ -795,7 +796,7 @@ export function pickupDirectionWithBrainAsk(
  *   この時だけピックアップの約束の2段を作る（竹内さんは条件を復唱してピックアップの約束・spec q118）。既定 off（FIRST_CONTACT_READY_TWO_STAGE=on）
  */
 export function firstContactReadyTwoStageOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.FIRST_CONTACT_READY_TWO_STAGE ?? "").trim().toLowerCase() === "on";
+  return stagedOn("FIRST_CONTACT_READY_TWO_STAGE", env, STAGE_OFF); // 2026-11-29 作業員A（#870）: 段階で読む（今の答えと同じ）
 }
 export function firstContactReadyPickupTwoStage(customerText: string, env?: Record<string, string | undefined>): TwoStageVerdict | null {
   if (!firstContactReadyTwoStageOn(env)) return null;

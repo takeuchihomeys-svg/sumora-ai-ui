@@ -43,6 +43,6 @@ t("欄: 悪い所が無ければ「なし」", brainHealthLines([de])[1] === "- 
 // 台帳
 const led = brainHealthLedger(all, ["ブレインの健康: 届き: BRAIN_CHECK_PROMISE_FLOW"]);
 t("台帳: 悪い所だけ・開いている題は重ねない・効きは先に", led.length === 3 && !led.some((r) => r.title.endsWith("BRAIN_CHECK_PROMISE_FLOW")) && led.find((r) => r.title.includes("FOO_LINE"))?.priority === 10);
-t("台帳に積むのは既定 off", !brainHealthLedgerOn({}) && brainHealthLedgerOn({ BRAIN_HEALTH_LEDGER: "on" }));
+t("台帳に積むのは既定 on（11/29 統括役の決め）・=off で止まる", brainHealthLedgerOn({}) && brainHealthLedgerOn({ BRAIN_HEALTH_LEDGER: "on" }) && !brainHealthLedgerOn({ BRAIN_HEALTH_LEDGER: "off" }));
 console.log(`brain-health: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);

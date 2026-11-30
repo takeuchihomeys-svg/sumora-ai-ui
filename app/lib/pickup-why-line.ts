@@ -11,10 +11,11 @@
 // テスト: app/lib/__tests__/pickup-why-line.test.ts
 import { reasonJa, reasonPoints } from "@/app/lib/property-brain";
 import { unspokenGoodPointsOn, unspokenGoodPoints, GOOD_POINT_JA } from "@/app/lib/unspoken-good-points";
+import { stagedOn, STAGE_OFF } from "@/app/lib/switch-stage";
 
 type Env = Record<string, string | undefined>;
 export function pickupWhyToBrainOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.PICKUP_WHY_TO_BRAIN ?? "").trim().toLowerCase() === "on";
+  return stagedOn("PICKUP_WHY_TO_BRAIN", env, STAGE_OFF); // 2026-11-29 作業員A（#870）: 段階で読む（今の答えと同じ）
 }
 
 export type SentPickupRow = { property_name: string | null; room_no: string | null; recommended: number | boolean | null; score: number | null; reason_codes: string[] | null; sent_at: string | null; summary_text?: string | null; terms?: { deposit?: number | null; keyMoney?: number | null; renovated?: boolean | null } | null };

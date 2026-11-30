@@ -16,12 +16,16 @@ if (c.allowed.length) console.log(`  ⚠ 段階で読んでいないスイッチ
 assert.deepEqual(c.fresh, [], `新しいスイッチが env だけで読まれている: ${c.fresh.join(",")}（段階 stagedOn("X") で読む・竹内さんの決め 11/27）`);
 // 2026-11-27 A の名簿（STAGED_SWITCHES）との突き合わせ・段階で読むようになった物は許しの一覧から外す
 assert.deepEqual(stagedOnNamesInCode('stagedOn("A_ON", env, S); stageOn("B_ON", c, env); stagedOn(n, env)'), ["A_ON"], "名簿の突き合わせは stagedOn の直書きだけ");
+assert.deepEqual(stagedOnNamesInCode('const g = globalThis.__switchStagedOn; const name = "H_ON"; remStaged("R_ON", env); x = { staged: "C_ON" }'), ["C_ON", "H_ON", "R_ON"], "画面から読まれる表の段階の形（globalThis.__switchStagedOn）も数える");
+assert.deepEqual(stagedOnNamesInCode('const name = "H_ON"; remStaged("R_ON", env)'), [], "__switchStagedOn の無いファイルの name = は数えない");
 assert.deepEqual(stagedNameCheck(["A_ON", "B_ON"], new Set(["A_ON", "C_ON"]), new Set(["C_ON", "D_ON"])), { listedOnly: ["B_ON"], unlisted: ["C_ON"], staleAllow: ["C_ON"] });
 {
   const { STAGED_SWITCHES } = require("../../../app/lib/switch-stage") as typeof import("../../../app/lib/switch-stage");
   const k = stagedNameCheck(STAGED_SWITCHES.map((x) => x.name), new Set(scanStagedOnNames(join(__dirname, "..", "..", "..", "app", "lib"))), new Set(r.staged.filter((x) => allow.has(x))));
-  assert.deepEqual(k.listedOnly, [], `名簿にあるのに stagedOn で読んでいない: ${k.listedOnly.join(",")}`);
+  // 2026-11-30 作業員L（merge-1130）: app/api で読む物（VIEWING_SYNC・POST /api/viewings）も「段階で読んでいる」に数える（許しの一覧の点検は今までどおり app/lib だけ）
+  const apiStaged = new Set(scanStagedOnNames(join(__dirname, "..", "..", "..", "app", "api")));
+  assert.deepEqual(k.listedOnly.filter((x) => !apiStaged.has(x)), [], `名簿にあるのに stagedOn で読んでいない: ${k.listedOnly.join(",")}`);
   assert.deepEqual(k.unlisted, [], `stagedOn で読んでいるのに名簿（STAGED_SWITCHES）に無い: ${k.unlisted.join(",")}（rollout-watch が見張らない）`);
   assert.deepEqual(k.staleAllow, [], `段階で読むようになったのに許しの一覧に残っている: ${k.staleAllow.join(",")}（stage-coverage-allowlist.json から外す）`);
 }
-console.log("stage-coverage ok 9");
+console.log("stage-coverage ok 11");

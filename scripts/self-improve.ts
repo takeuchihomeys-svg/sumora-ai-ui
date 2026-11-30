@@ -200,6 +200,13 @@ async function main() {
       const ds = conductorDutySummary(dr);
       coreRows.push({ metric: "core:conductor_duty:have", value: ds.have, n: ds.n }, { metric: "core:conductor_duty:use", value: ds.use, n: ds.n }, { metric: "core:conductor_duty:reflect", value: ds.reflect, n: ds.n });
       lines.push(`- ${ds.line}（作業員A・#662）`);
+      // 2026-11-30 作業員A（#662 の続き）: 受け持ち表そのものの抜け（土台の表・部品の表・brain-core の材料の印と突き合わせ・コードを読むだけ）
+      try {
+        const cd = await import("./lib/conductor-duty"); const ft = await import("./lib/foundation-table"); const co0 = await import("../app/lib/conductor-ownership");
+        const { readFileSync } = await import("node:fs");
+        const cov = cd.dutyCoverageGaps({ foundations: ft.FOUNDATION_N.map((f) => f.id), duty: CONDUCTOR_DUTY, ownRows: co0.OWN_ROWS, marks: cd.materialMarkKeysOf(readFileSync(join(process.cwd(), "app", "lib", "brain-core.ts"), "utf8")) });
+        lines.push(`  - ${cd.dutyCoverageLine(cov)}`);
+      } catch (e) { lines.push(`  - 受け持ち表の抜け: 失敗（${String(e).slice(0, 60)}）`); }
       // 2026-11-26 作業員A（#662・統括役の決め「受け持ち表は1つの題に」）: 土台の段の下に部品ごとの番の数（判断の記録 digest.mk・mpr・USED_MARKERS×AIX・1日・軽い読み・記録だけ）
       try {
         const co = await import("../app/lib/conductor-ownership");
@@ -249,7 +256,39 @@ async function main() {
       const w = ((wq ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; source: string | null }>);
       const d0 = w[0]?.day; const top = w.filter((x) => x.day === d0).sort((a, b) => a.metric.localeCompare(b.metric));
       if (top.length) lines.push(`- 一番弱い駅（${d0}・竹内さん本人の番）: ${top.map((x) => `${x.metric.slice(-1)}. ${String(x.source ?? "").split("・").pop()}（弱さ ${x.value}・番 ${x.n}）`).join("　")}（#687・細分化は audit-route-station-daily）`);
+      // 2026-11-29 作業員A（竹内さん 11/29「試験の弱い部分強化」・統括役の頼み）: 弱い駅の試験の問題の数（晩の audit-exam-scene-coverage --write の exam:scene_problems:<駅>・本番の竹内さん本人の番と並べる）
+      if (top.length) {
+        const nodes = top.map((x) => String(x.source ?? "").split("・").pop() ?? "").filter(Boolean);
+        const { data: eq } = await sb.from("quality_daily").select("day,metric,value,n,detail").in("metric", nodes.map((nd) => `exam:scene_problems:${nd}`)).order("day", { ascending: false }).limit(nodes.length * 3);
+        const er = ((eq ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: { deficit_pt?: number } | null }>);
+        const ed = er[0]?.day;
+        if (ed) lines.push(`- 弱い駅の試験の問題（${ed}・照らしに当たった問題）: ${nodes.map((nd) => { const r = er.find((x) => x.day === ed && x.metric === `exam:scene_problems:${nd}`); return r ? `${nd} 問題 ${r.value ?? 0}（本番の番 ${r.n ?? 0}・不足 ${r.detail?.deficit_pt ?? "—"}pt）` : `${nd} 問題 —`; }).join("　")}（audit-exam-scene-coverage）`);
+      }
     } catch (e) { lines.push(`- 一番弱い駅: 読めない（${String(e).slice(0, 60)}・作業員A）`); }
+    // 2026-11-29 作業員A（竹内さん 11/29「ブレインは実際の人間の脳のように」・統括役の決め）: ブレインの働きの表（6つの働きごとの on と切れ目の数）
+    try {
+      const { brainFunctionSummary } = await import("./lib/brain-function-map");
+      lines.push(`- ブレインの働き: ${brainFunctionSummary().line}（scripts/lib/brain-function-map.ts・作る側→読む側は連携の地図と同じ）`);
+    } catch { /* 表が読めない時は出さない */ }
+    // 2026-11-29 作業員A（台帳 #883・統括役「shadow の数を朝の1枚に・見てから on を決める」）: 内覧の記録を会話にそろえる計画（書いていない）
+    try {
+      const { data: vq } = await sb.from("quality_daily").select("day,metric,value,n,detail").like("metric", "viewing_sync:%").order("day", { ascending: false }).limit(12);
+      const vr = (vq ?? []) as Array<{ day: string; metric: string; value: number; n: number; detail: { convs?: string[] } | null }>;
+      const vd = vr[0]?.day;
+      if (vd) { const g = (k: string) => vr.find((x) => x.day === vd && x.metric === `viewing_sync:${k}`); lines.push(`- 内覧の記録の shadow（#883・${vd}・書いていない・VIEWING_SYNC は off）: 内覧の話の会話 ${g("conversations")?.n ?? "—"}・そろえる会話 ${g("conversations")?.value ?? "—"}・作る行 ${g("insert")?.value ?? "—"}・時刻を直す行 ${g("update_time")?.value ?? "—"}（${(g("update_time")?.detail?.convs ?? []).slice(0, 4).join("・") || "—"}）・重なりで消す行 ${g("dedupe_rows")?.value ?? "—"}`); }
+    } catch { /* 数が無い時は出さない */ }
+    // 2026-11-29 作業員A（統括役の決め）: 記録・数えだけの部品を on にした日＝数え方の変わり目（前の日との比べの段差を直しの効きと取り違えない）
+    try {
+      const { recentCountChanges } = await import("./lib/count-change-days");
+      const cc = recentCountChanges(new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10));
+      if (cc.length) lines.push(`- 数え方の変わり目（記録だけの部品を on にした・前の日との比べに段差が出る）: ${cc.map((c) => `${c.switch}（${c.day}・#${c.item}・${c.what.slice(0, 30)}）`).join("・")}`);
+    } catch { /* 表が読めない時は出さない */ }
+    // 2026-11-29 作業員A（竹内さんの決め 11/29「自動で on にしてよい」）: 試験で3つがそろって自動で on にした物（晩の audit-night-results --apply・AUTO_STAGE_ON_FROM_EXAM=on の時だけ書かれる）
+    try {
+      const { data: aq } = await sb.from("rollout_overrides").select("switch_name,stage,reason,updated_at").eq("set_by", "auto-stage-on").gte("updated_at", new Date(Date.now() - 36 * 3_600_000).toISOString());
+      const a = (aq ?? []) as Array<{ switch_name: string; stage: string; reason: string | null }>;
+      if (a.length) lines.push(`- 自動で on にした物（試験で悪化0・効いた問題・Claude の確かめ）: ${a.map((x) => `${x.switch_name}（${x.stage}）`).join("・")}（悪化すれば rollout-watch が1段戻す）`);
+    } catch (e) { lines.push(`- 自動で on にした物: 読めない（${String(e).slice(0, 60)}）`); }
     // 2026-11-25 作業員A（台帳 #688・竹内さん「なんで AIX の一致がこんなに弱いのか」・統括役の頼み）: スタッフが AIX を押した番でブレインが外した番を組ごとに（30日）。
     //   ④ スタッフだけが知る番（ブレインが知りようのない番）は弱さの数から外して別に数える。quality_daily は --write の時だけ（aix_miss:*_30d）
     try {
@@ -304,6 +343,8 @@ async function main() {
     if (cf) {
       coreRows.push({ metric: "core:foundation", value: cf.score, n: cf.n });
       lines.push(`### 芯: 土台が無い（表 ${cf.tables.join("・")}・4列そろった ${cf.full}/${cf.n}＝${cf.score ?? "—"}%）`, ...cf.gaps.slice(0, 8).map((g) => `- ${g.name}（${currentOwnerOf(g.owner, g.id)}）: 欠け ${g.missing.join("・")}｜${g.detail.slice(0, 80)}`));
+      // 2026-11-29 作業員A（#753・L の #858 と同じ扱い）: 物差しの元の欄の親が off の土台は「on 待ち」＝数が0でも弱い所に数えない
+      if (cf.onWait?.length) lines.push(`- on 待ち（親が off・数が0でも弱いと見ない）: ${cf.onWait.map((x) => `${x.name}（${x.off.join("・")}）`).join("／")}`);
       for (const g of cf.gaps.slice(0, 5)) coreFix.push(`土台が無い: ${g.name}（欠け ${g.missing.join("・")}）→ ${currentOwnerOf(g.owner, g.id)}`);
     }
     // 芯 ① の穴の型①「作ったのに回っていない」（check-stale・cron の最後の記録・毎日の数の最後の日・統括役 11/21 の5つの型）
@@ -954,6 +995,8 @@ async function main() {
           const reach: Array<{ sw: string; verdict: "比べる" | "届かず" | "印なし"; reached: number; targets: number }> = [];
           for (const j of jobs) { const targets = j.ids.filter((x) => !j.guards.includes(x)); for (const sw of j.switches) { const g = dictReachGate(dict, sw, rowsOf.get(j.label) ?? [], targets); reach.push({ sw: `${sw}（${j.label}）`, verdict: g.verdict, reached: g.reached.length, targets: targets.length }); } }
           items.push(...bh.reachItems(reach));
+          // 2026-11-30 作業員A（#683・統括役の決め: 1週間は記録だけ）: 材料の目録からの推定（matEffect）と L の印の推定が食い違うスイッチ（あれば1行）
+          { const mf = await import("./lib/exam-material-effect"); const why = mf.matMarkDisagreeWhy(mf.matMarkDisagreements(dict.switches)); if (why) items.push({ area: "届き", label: "材料の目録と印の推定の食い違い", status: "unknown", owner: "作業員A", why }); }
         } else items.push({ area: "届き", label: "辞書の届きの関所", status: "unknown", owner: "作業員L", why: "試験の辞書が無い（build-exam-dictionary を先に）" });
       } catch (e) { items.push({ area: "届き", label: "辞書の届きの関所", status: "unknown", owner: "作業員L", why: `読めない（${e instanceof Error ? e.message.slice(0, 60) : e}）` }); }
       items.push(...bh.examCostItems({ runs: runs.length, costUsd: cost, worseLabels: worse.map((r) => r.label), capacityLine: nightCapLine }), ...bh.spendItems(healthSpendLs));

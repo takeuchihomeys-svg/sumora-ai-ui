@@ -16,7 +16,7 @@
 //   ③ 一致率の分母から外す番（watchTurnExclusion）: 埋め戻し・申込以降・番の鍵が消えた重複行・連投の途中向けの古い下書き（返信の道）
 //   ④ 番の鍵（お客様の連投の最初の発言）が消えた・時刻が変わった重複行（findDuplicateTurns）→ 本物の行に寄せて判定する
 // テスト: app/lib/__tests__/line-watch-scope.test.ts
-import { resolvePostApply, type PostApplyReason } from "./post-apply";
+import { resolvePostApply, toDocsOnlyLine, type PostApplyReason } from "./post-apply";
 
 const ms = (s: string | null | undefined): number | null => {
   if (!s) return null;
@@ -41,6 +41,12 @@ export type PostApplyTimeline = {
   /** 段階を前に戻した時刻（conversations.status_manual_back_at・deepseek_cutoff_at の今の値＝最後の1回だけ） */
   statusManualBackAt?: string | null;
   deepseekCutoffAt?: string | null;
+  /**
+   * 2026-11-30 作業員A（#882・APPLICATION_LINE_DOCS_ONLY）: 申込の線を書類だけにした時の記入済みの申込フォームの時刻（読めた時だけ配列）。
+   *   docsOnly が true でフォームが読めている時は、押下を線に使わずフォームを入れる（loadPostApplyFacts と同じ）。どちらか無ければ今まで通り
+   */
+  applicationForms?: ReadonlyArray<string>;
+  docsOnly?: boolean;
 };
 
 /**
@@ -56,13 +62,16 @@ export function postApplyAtTurn(status: string | null | undefined, tl: PostApply
     return best === null ? null : new Date(best).toISOString();
   };
   const before = (s: string | null | undefined) => { const t = ms(s); return t !== null && t <= at ? s! : null; };
-  const r = resolvePostApply({
+  const base = {
     status,
     applicationPushAt: lastBefore(tl.applicationPushes),
     idDocumentAt: lastBefore(tl.idDocuments),
     statusManualBackAt: before(tl.statusManualBackAt),
     deepseekCutoffAt: before(tl.deepseekCutoffAt),
-  });
+  };
+  const r = resolvePostApply(tl.docsOnly === true && tl.applicationForms
+    ? toDocsOnlyLine({ ...base, applicationFormAt: lastBefore(tl.applicationForms) }, true)
+    : base);
   return { postApply: r.postApply, reason: r.reason };
 }
 

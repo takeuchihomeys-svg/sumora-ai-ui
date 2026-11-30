@@ -8,6 +8,7 @@
 //   規則の材料（場面の証拠・内覧の流れ・ピックアップの約束・締めの後のお礼 等）はブレインのプロンプトに既にあるか、ここで足す。
 // 1つずつ下げる（竹内さん「1つずつ下げてすぐ本番に入れ、悪くなった問題は後も直し続ける」）。家族ごとに戻す環境変数がある。
 
+import { stagedOn, STAGE_ALL, STAGE_OFF } from "./switch-stage";
 type Env = Record<string, string | undefined>;
 
 export type OverrideFamily = "answerable_direct" | "signal_date_wish_s3" | "signal" | "signal_decided" | "image_only" | "two_stage_promise" | "closed_ack_wait" | "viewing_day_ack" | "turn_route_guards" | "search_exhausted" | "staff_promise" | "procedure_move_in";
@@ -59,7 +60,11 @@ const DEFAULT_ON: Record<OverrideFamily, boolean> = {
   procedure_move_in: false,
 };
 
+/** 2026-11-29 作業員A（#870）: 段階で読む家族（今の答えと同じ: =on→all・=off→off・それ以外→その家族の既定）。名簿は switch-stage の STAGED_SWITCHES */
 export function overrideDemoted(f: OverrideFamily, env: Env = process.env): boolean {
+  // 名前は直書き（stage-coverage が stagedOn の直書きで名簿と突き合わせる）
+  if (f === "answerable_direct") return stagedOn("BRAIN_DEMOTE_ANSWERABLE_DIRECT", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF);
+  if (f === "signal_date_wish_s3") return stagedOn("BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF);
   const v = (env[DEMOTE_ENV[f]] ?? "").trim().toLowerCase();
   if (v === "off") return false;
   if (v === "on") return true;

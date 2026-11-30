@@ -59,7 +59,7 @@ import { loadCacheWarmDecision, saveConvWarmPrefix } from "@/app/lib/cache-warm-
 import { decideNightDeferNow, type BrainOrigin } from "@/app/lib/brain-night-defer";
 export type { BrainOrigin };
 import { isPostApplyStatus, willRouteAlt, brainDsPartsOn } from "@/app/lib/llm-alt-provider";
-import { loadDeepseekCutoff, cutoffMarkOf, formatCutoffMark, loadPostApplyFacts, parallelSecondActive } from "@/app/lib/post-apply";
+import { loadDeepseekCutoff, cutoffMarkOf, formatCutoffMark, loadPostApplyFacts, parallelSecondActive, applicationLineDocsOnlyOn, resolvePostApply } from "@/app/lib/post-apply";
 import { buildSendReplyTimingNote } from "@/app/lib/send-reply-timing";
 import { buildAixSceneNote } from "@/app/lib/aix-scene-stats";
 import { buildCompanyFactsNote, brandCostOverrideNote, matchCompanyFacts, customerTextsForCompanyFacts } from "@/app/lib/company-facts";
@@ -271,7 +271,8 @@ const BRAIN_READ_CANDIDATES_SHADOW = readCandidatesMode() === "shadow";
 const BRAIN_LATENT_FIVE_ON = latentFiveOn();
 const BRAIN_OUR_SEND_UPTAKE_ON = ourSendUptakeOn();
 /** 2026-11-12 作業員7: LLM の AIX を名前なしで落とした番に名札（記録だけ・道は変えない・既定 off） */
-const decisionSourceUnlabeledOn = () => (process.env.DECISION_SOURCE_UNLABELED ?? "").trim().toLowerCase() === "on";
+// 2026-11-29 統括役の決め（記録だけ＝meta.decision_source_no_aix の名札・道は変えない）: 既定 on・=off で止まる
+const decisionSourceUnlabeledOn = () => (process.env.DECISION_SOURCE_UNLABELED ?? "on").trim().toLowerCase() !== "off";
 const BRAIN_MAIN_POINT_ON = mainPointOn();
 const BRAIN_THREE_LAYER_AFTER = threeLayerMode() === "after";
 const BRAIN_MAIN_POINT_AFTER = mainPointMode() === "after";
@@ -308,6 +309,7 @@ import { buildScreeningRoomsBrainText } from "@/app/lib/listing-deal-status";
 // 2026-09-29 送った物件の設備の質問＝資料の設備欄から読んだ事実（equipment-question.ts・林田さん事例）
 import { loadEquipmentAnswerWithin } from "@/app/lib/equipment-answer-server";
 import { equipmentWishBrainLine } from "@/app/lib/equipment-question";
+import { moveInGeneralQuestionLine, moveInGeneralQuestionLineOn } from "@/app/lib/move-in-general-question"; // 2026-11-29 作業員A（#876）
 // 2026-09-30 手続きの質問（審査・入居までの期間と流れ・必要書類）は返信で答える／「確認した」系は資料に記載あり→資料・無し→AIX【確認した】（みこと事例）
 import { loadProcedureAnswerWithin, loadConfirmTopicRoutesWithin, type ProcedureAnswerMaterial, type ConfirmTopicMaterial } from "@/app/lib/procedure-answer-server";
 import { alignProcedureAsks, alignProcedurePriorities, procedureGeneralAskReplyOn } from "@/app/lib/procedure-ask-align"; // 2026-11-10 作業員1 型2 q374
@@ -2545,9 +2547,17 @@ async function analyzeConversationCore(
     catch { return null; }
   })();
   // 2026-10-20 竹内さん（13:07 の画面）: 窓はこちらの最後の送信より後のお客様の発言だけ（既に答えた前の話題の事実を「今聞いている」と渡さない）。戻す COMPANY_FACT_TURN_SCOPE=off
+  // 2026-11-29 作業員A（#881）: 段階で読む会社の事実（住居用のみ 等・既定 off）は on の物だけ渡す。渡した番に印 residential_only（material_marks）
+  const cfStaged = (await import("@/app/lib/company-facts-staged")).companyFactsEnabledStaged();
+  // 2026-11-30 作業員A（#882・APPLICATION_LINE_DOCS_ONLY・既定 off）: 書類だけの線で【申込へ】の押下だけの会話が申込前になった番だけ印 application_line_docs_only（線が動いた番）
+  const appLineDocsOnlyMark = applicationLineDocsOnlyOn() ? await (async () => {
+    try { const f = await loadPostApplyFacts(supabase, conversationId); return f.applicationLineDocsOnly && f.applicationPushOnlyAt && !resolvePostApply(f).postApply ? 1 : 0; }
+    catch { return 0; }
+  })() : 0;
+  const residentialOnlyMark = cfStaged.has("COMPANY_FACT_RESIDENTIAL_ONLY") && matchCompanyFacts(customerTextsForCompanyFacts([...typedMessages].reverse()), { account: convAccount, enabledStaged: cfStaged }).some((f) => f.id === "residential_only") ? 1 : 0;
   const companyFactsText = buildCompanyFactsNote(
     customerTextsForCompanyFacts([...typedMessages].reverse()),
-    { account: convAccount, applying: isPostApplyStatus(convStatus) },
+    { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged },
   ) + brandCostOverrideNote(convAccount)
     // 2026-11-05 竹内さん No.10: 延滞歴・カードローン等の審査の不安は、独立系の保証会社の知識から返信で言ってよい（材料は guarantor-companies のマスタ側・既定 on）
     + (await import("@/app/lib/guarantor-companies")).buildScreeningHistoryNote(customerTextsForCompanyFacts([...typedMessages].reverse()));
@@ -3372,6 +3382,11 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   if (materialMissOn && materialMisses.length) customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${materialMissNote(materialMisses)}`;
   // 2026-11-23 作業員A（#648 の点検の印）: 照らし合わせの残りをブレインに足した時の字数（下の material_marks.exchange・記録だけ・off の時は付かない）
   let exchangeMarkLen = 0;
+  let contractScreeningMark = 0; // 2026-11-29 作業員A（#882 ②）: 審査の通りやすさの問いから保証会社の行を読んだ番（material_marks.contract_screening_guarantor）
+  let contractAllSentMark = 0; // 2026-11-29 作業員A（#882 ⑤）: 送った物件の全体を指す問いで並べた物件の数（material_marks.contract_all_sent）
+  let proratedRentMismatchMark = 0; // 2026-11-30 作業員A（#882 ③）: 見積の記録と資料の家賃が食い違って出さなかった番（material_marks.prorated_rent_mismatch）
+  let proratedRentMarkLen = 0; // 2026-11-30 作業員A（#882 ③）: PRORATED_RENT_LINE で日割の1行を足した番の字数（material_marks.prorated_rent_line）
+  let moveInGeneralMarkLen = 0; // 2026-11-29 作業員A（#876）: MOVE_IN_GENERAL_QUESTION_LINE で1行を足した番の字数（material_marks.move_in_general）
   let equipWishMarkLen = 0; // 2026-11-23 作業員A（#648）: EQUIPMENT_WISH_LOOKUP で希望の1行を足した番の字数（material_marks.equip_wish・記録だけ）
   // 2026-11-12 作業員4: やり取りの照らし合わせの残り（事実の一覧・道の言葉なし）をブレインにも。道に触る所なので入口とは別スイッチ（既定 off CONDUCTOR_EXCHANGE_LEDGER_BRAIN=on）。毎回変わる並び（3）
   try {
@@ -3438,6 +3453,9 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   } catch (e) { console.warn(JSON.stringify({ tag: "check-promise-flow-failed", error: e instanceof Error ? e.message : String(e) })); }
   // 2026-11-26 作業員A（竹内さんの決め 11/26・BRAIN_PICKUP_PROMISE_FLOW=on の時だけ・既定 off）: 探す約束の後のお礼だけの番に、送れる候補の有無と竹内さんの決めの1行
   let pickupFlowMarkLen = 0;
+  let aimsAfterAixTooNow = false; // 2026-11-30 作業員A（#687・AIMS_AFTER_AIX_TOO・段階で読む）
+  let aixUsageContextSkewMark = 0; // 2026-11-30 作業員A（#688）: 表の版ずれで1行を出さなかった番（material_marks.aix_usage_context_skew）
+  let aixUsageContextMarkLen = 0; // 2026-11-30 作業員A（#688・AIX_USAGE_CONTEXT_LINE=on の番だけ）
   let aixBoundaryMarkLen = 0; // 2026-11-26 作業員A（#688・AIX_BOUNDARY_LINE=on の番だけ）
   try {
     const ppf = await import("@/app/lib/pickup-promise-flow");
@@ -3468,6 +3486,18 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
       if (ln) { flowMarks.abd = bsAB[0].aix === "返信" ? "reply" : bsAB[0].aix; /* #783 使った目印 */ customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${ln}`; aixBoundaryMarkLen = ln.length; materialBlocks.push({ key: "aix_boundary", text: ln, from: "cs" }); }
     }
   } catch (e) { console.warn(JSON.stringify({ tag: "aix-boundary-failed", error: e instanceof Error ? e.message : String(e) })); }
+  // 2026-11-30 作業員A（#688・AIX_USAGE_CONTEXT_LINE 段階で読む・既定 off）: 今の番と同じ状況（お客様の通×こちらの前の通×直前の AIX）で竹内さんがどう動いたかの1行（記録・決まりではない）。印 aix_usage_context
+  if (!isPostApplyStatus(convStatus)) {
+    try {
+      const uc = await import("@/app/lib/aix-usage-context-server");
+      if (uc.aixUsageContextLineOn()) {
+        const ucr = uc.aixUsageContextFor(typedMessages, aixLogs);
+        if (ucr.versionSkew) aixUsageContextSkewMark = 1; // 表の分け方の版がコードと違う＝出さない（22時以降に作り直す）
+        const ln = ucr.line;
+        if (ln) { customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${ln}`; aixUsageContextMarkLen = ln.length; }
+      }
+    } catch (e) { console.warn(JSON.stringify({ tag: "aix-usage-context-failed", error: e instanceof Error ? e.message : String(e) })); }
+  }
   if (briefOnNow) {
     try {
       const el = await import("@/app/lib/exchange-ledger");
@@ -3521,6 +3551,14 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
     if (overrideDemoted("procedure_move_in")) customerStateBlockText += procedureMoveInBrainLine({ text: unrepliedTurn.text, targetName: procedureAnswer.plan.target?.name ?? null, moveInKnown: procedureAnswer.plan.mode !== "two_choice" });
     console.log(JSON.stringify({ tag: "brain:procedure-answer", conversationId, kinds: procedureAnswer.plan.question.kinds, mode: procedureAnswer.plan.mode, target: procedureAnswer.plan.target?.name ?? null, moveIn: procedureAnswer.plan.moveIn?.why ?? null, source: procedureAnswer.source }));
   }
+  // 2026-11-29 作業員A（#876・竹内さんの決め 11/29・MOVE_IN_GENERAL_QUESTION_LINE 段階で読む・既定 off）: 物件を指していない入居時期の問いである事実だけを1行（何をするかは書かない）。
+  //   物件を指すかは決まった計算（引用・URL・号室・ここ／この物件・↑・候補・日付の見込み・この会話の物件の名前）。申込以降は付けない
+  if (!isPostApplyStatus(convStatus) && moveInGeneralQuestionLineOn()) {
+    const leadCustomer: typeof typedMessages = [];
+    for (const m of typedMessages) { if (m.sender !== "customer") break; leadCustomer.push(m); }
+    const mgl = moveInGeneralQuestionLine({ text: unrepliedTurn.text, quoted: leadCustomer.some((m) => !!m.quoted_message_id), propertyNames: (customerState?.properties ?? []).map((p) => p.building) });
+    if (mgl) { customerStateBlockText += `\n\n${mgl}`; moveInGeneralMarkLen = mgl.length; }
+  }
   // 2026-11-11 作業員3（A2・弱い所 280/386/452/473）: 申込の意思の番だけ、お客様の申込の情報（記入・本人確認書類）がもう届いているかを材料に。
   //   竹内さんの分かれ目は入居希望日でなくここ（まだ→返信＋同じ番にフォーマット／届いた後→返信だけ）。会話の窓（20通）より前の記入も見るため、その会話の該当の通だけ引く（索引: conversation_id）。
   //   個人の値は渡さない（状態の語と日付だけ）。11/11 既定 on（止める APPLY_INTENT_FORM_STATE=off）
@@ -3565,8 +3603,25 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
     } catch (e) { console.warn("[brain-core] material-answer skipped:", e instanceof Error ? e.message : String(e)); }
   }
   if (contractTerms?.note) {
+    if (contractTerms.allSent) contractAllSentMark = contractTerms.allSent; // 2026-11-29 作業員A（#882 ⑤・CONTRACT_TERMS_ALL_SENT=on の番だけ）
+    if (contractTerms.byScreening) contractScreeningMark = 1; // 2026-11-29 作業員A（#882 ②・CONTRACT_TERMS_SCREENING_GUARANTOR=on の番だけ）
     customerStateBlockText += `\n\n${contractTerms.note}`;
     console.log(JSON.stringify({ tag: "brain:contract-terms", conversationId, target: contractTerms.target.name, routes: contractTerms.routes.map((r) => ({ topic: r.topic, route: r.route, why: r.why })), source: contractTerms.source }));
+  }
+  // 2026-11-30 作業員A（#882 ③・竹内さんの決定 955299ea・PRORATED_RENT_LINE 段階で読む・既定 off）: 日割を聞いた番だけ、対象の部屋の（家賃＋管理費）÷その月の日数の1日あたりを
+  //   決まった計算で1行（送った資料の読み取り→売上サポの資料。部屋・額・月のどれかが読めなければ出さない）。印 prorated_rent_line
+  if (!isPostApplyStatus(convStatus)) {
+    try {
+      const { loadProratedRentLineWithin } = await import("@/app/lib/prorated-rent-server");
+      const recentCustomer = typedMessages.filter((m) => m.sender === "customer").map((m) => ({ text: m.text, at: m.created_at }))
+        .sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 30);
+      const pr = await loadProratedRentLineWithin(6_000, { conversationId, customerText: unrepliedTurn.text, recentCustomer, target: focusRoomForMaterial ? { name: focusRoomForMaterial.name, roomNo: focusRoomForMaterial.roomNo ?? null } : null });
+      if (pr?.mismatch) proratedRentMismatchMark = 1; // 見積の記録と資料の額が食い違う（1行は出さない・統括役の決め 11/30）
+      else if (pr) {
+        customerStateBlockText += `\n\n${pr.line}`; proratedRentMarkLen = pr.line.length;
+        console.log(JSON.stringify({ tag: "brain:prorated-rent", conversationId, source: pr.source, estimateChecked: pr.estimateChecked, perDay: pr.perDay }));
+      }
+    } catch (e) { console.warn("[brain-core] prorated-rent skipped:", e instanceof Error ? e.message : String(e)); }
   }
   // 2026-11-11 作業員1（A1・弱い所 326 の system の側②）: 聞かれていなくても、主のお部屋の資料に書いてある入居時期・保証会社・礼金敷金 等を参考の材料に（BRAIN_FOCUS_DOC_DIGEST=on の時だけ・既定 off）
   // 11/11 a1-doc-dig2-1111: 主のお部屋が無い番（送った直後の「気になります」等）は物件ごとの台帳の今の番の物件（引用・名指し／主語の抜けた番の1件）を対象に（threadDocTarget）。
@@ -3831,8 +3886,17 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (estimateReactionMarkLen) materialMarks.estimate_reaction = estimateReactionMarkLen; // 2026-11-28 作業員L（BRAIN_ESTIMATE_REACTION=on の番だけ・off は付かない）
   if (karteMarkLen) materialMarks.customer_karte = karteMarkLen; // 2026-11-27 作業員L（#806・CUSTOMER_KARTE=on の番だけ） // 2026-11-27 作業員L（MOVE_IN_LINE=on の番だけ）
   if (aixBoundaryMarkLen) materialMarks.aix_boundary = aixBoundaryMarkLen;
+  if (aixUsageContextMarkLen) materialMarks.aix_usage_context = aixUsageContextMarkLen; // 2026-11-30 作業員A（#688）
+  if (aixUsageContextSkewMark) materialMarks.aix_usage_context_skew = aixUsageContextSkewMark;
   if (pickupFlowMarkLen) materialMarks.pickup_promise_flow = pickupFlowMarkLen; // 2026-11-26 作業員A（BRAIN_PICKUP_PROMISE_FLOW=on の番だけ） // 2026-11-25 作業員A（BRAIN_CHECK_PROMISE_FLOW=on の番だけ・記録だけ） // 2026-11-25 作業員A（#688・AIX_STATE_CARD=on の番だけ・記録だけ）
   if (fulfilMarkLen) materialMarks.fulfil_turn = fulfilMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
+  if (proratedRentMismatchMark) materialMarks.prorated_rent_mismatch = proratedRentMismatchMark; // 2026-11-30 作業員A（#882 ③・食い違い）
+  if (proratedRentMarkLen) materialMarks.prorated_rent_line = proratedRentMarkLen; // 2026-11-30 作業員A（#882 ③・on の番だけ）
+  if (moveInGeneralMarkLen) materialMarks.move_in_general = moveInGeneralMarkLen; // 2026-11-29 作業員A（#876・on の番だけ）
+  if (contractScreeningMark) materialMarks.contract_screening_guarantor = contractScreeningMark; // 2026-11-29 作業員A（#882 ②・on の番だけ）
+  if (contractAllSentMark) materialMarks.contract_all_sent = contractAllSentMark; // 2026-11-29 作業員A（#882 ⑤・on の番だけ）
+  if (appLineDocsOnlyMark) materialMarks.application_line_docs_only = appLineDocsOnlyMark; // 2026-11-30 作業員A（#882・on で線が動いた番だけ）
+  if (residentialOnlyMark) materialMarks.residential_only = residentialOnlyMark; // 2026-11-29 作業員A（#881・COMPANY_FACT_RESIDENTIAL_ONLY が on で当たった番だけ）
   if (equipWishMarkLen) materialMarks.equip_wish = equipWishMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   // 2026-11-27 作業員A: ⑥の差し替えが効く番（お客様の番がお礼・了承だけ）にだけ付く印 rule6_open_turn（試験の届いたかの関所用・on の時だけ・off は付かない）
   if (rule6OpenPromiseOn() && !BRAIN_RULES_678_FACTS_ON && isAckOnlyTurn(String(unrepliedTurn.text ?? ""))) materialMarks.rule6_open_turn = 1;
@@ -4547,7 +4611,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         : holdFirstReason(validCircumstances(extractCircumstances(oldestAR.filter((m) => m.sender === "customer").map((m) => ({ text: m.text, createdAt: m.created_at })), turnStartAR), Date.now()), Date.now());
       const psInAR = parallelSearchInputsFromMessages(typedMessages.map((m) => ({ sender: m.sender, text: m.text, created_at: m.created_at })));
       const lastMsgAR = typedMessages[0];
-      const ar0 = applyRouteBrainTextIfEnabled({
+      const ar0raw = applyRouteBrainTextIfEnabled({
         stage: customerState?.stage ?? null,
         searching: customerState?.searching ?? null,
         ledger: brainLedger.facts,
@@ -4563,6 +4627,8 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         greetingSentToday: greetingSentTodayOf(aixLogs, Date.now()), // 2026-11-23 作業員A: APPLY_ROUTE_GREETING_SENT_SKIP=on の時だけ読む（off は文が変わらない）
         viewingUnconfirmed: customerState?.stage === "viewed" && customerState?.stageDetail === "実施は未確認", // 2026-11-23 作業員R（#621）: VIEWING_LAPSED_BRANCH=on の時だけ読む
       });
+      // 2026-11-30 作業員A（#657・統括役の決め・BROUGHT_CHECK_PENDING_BRANCH・既定 off・段階で読む）: 持ち込みの物件の確認を約束して結果がまだの番は 分かれ道「他社物件の持ち込み」（q452・q453）。印 brought_check_pending
+      const ar0 = await (async () => { try { const bc = await import("@/app/lib/route-brought-check"); const on = bc.broughtCheckPendingBranchOn(); if (!on) return ar0raw; const r = bc.withBroughtCheckPending(ar0raw, { on, pending: bc.broughtCheckPendingOf(typedMessages, aixLogs) }); if (r.changed) materialMarks.brought_check_pending = 1; return { text: r.text, loc: r.loc }; } catch { return ar0raw; } })();
       // 2026-11-28 作業員A（#804・ROUTE_ESTIMATE_NEXT_REPLY・既定 off・段階で読む）: 見積の駅の次の一手の候補を返信へ（材料の言葉だけ・off は ar0 のまま）
       const ar1 = await (async () => { try { const re = await import("@/app/lib/route-estimate-next"); const r = re.withEstimateNextReply(ar0, re.routeEstimateNextOn()); if (r.changed) materialMarks.route_estimate_next = 1; return { text: r.text, loc: r.loc }; } catch { return ar0; } })();
       // 2026-11-28 作業員A（#737・竹内さんの決定 11/28・ROUTE_MOVE_IN_LATER_SPLIT・既定 off・段階で読む）: 分かれ道 入居時期が先 の次の一手を入居までの日数で2つに（線 time-map.MOVE_IN_SEARCH_NOW_DAYS）
@@ -4572,6 +4638,10 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
       { const { applyRoutePathLineOn } = await import("@/app/lib/route-path"); if (ar.loc && applyRoutePathLineOn()) materialMarks.route_path_line = 1; }
       applyRouteText = ar.text + substateBrainTextIfEnabled(ar.loc, undefined, { procedureTurn: isProcedureReplyQuestion(detectProcedureQuestion(unrepliedTurn.text ?? "")) || SUBSTATE_SKIP_MOVE_IN_RE.test(unrepliedTurn.text ?? "") });
       { const sub = applyRouteText.length - ar.text.length; if (sub > 0) materialMarks.route_substate = sub; }
+      // 2026-11-30 作業員A（#687 の連携の穴・SUBSTATE_FACT_LINE・既定 off・段階で読む）: 駅の中の状態を事実の1行だけ（目的・狙い・誘導先は書かない＝q065 の寄りを避ける）。APPLY_ROUTE_SUBSTATE が出した番は出さない
+      try { const sf = await import("@/app/lib/substate-fact"); aimsAfterAixTooNow = sf.aimsAfterAixTooOn(); if (applyRouteText.length === ar.text.length && sf.substateFactLineOn()) { const ln = sf.substateFactLine(matchSubstateOf(unrepliedTurn.text ?? "")); if (ln) { applyRouteText += ln; materialMarks.substate_fact = ln.length; } } } catch { /* 読めなければ今まで通り */ }
+      // 2026-11-30 作業員A（#752・BRANCH_SPLIT_LINE・既定 off・段階で読む）: 分かれ道 × こちらの前の通の種類（v4）で7割以上で決まる組の記録の1行（分:持ち込み×探す約束）。印 branch_split
+      try { const bs = await import("@/app/lib/route-branch-split"); if (bs.branchSplitLineOn()) { const lead = typedMessages.findIndex((m) => m.sender !== "customer"); const ln = bs.branchSplitLine(bs.branchSplitOf(ar.loc?.branch ?? null, lead >= 0 ? typedMessages[lead].text : null)); if (ln) { applyRouteText += ln; materialMarks.branch_split = ln.length; } } } catch { /* 読めなければ今まで通り */ }
       if (applyRouteText.length > ar.text.length && substateAlsoHit(ar.loc)) materialMarks.substate_multi_station = 1; // 2026-11-27 作業員A（#804・SUBSTATE_MULTI_STATION=on の時だけ）: 足した駅の状態を材料の候補に入れた番
       // 2026-11-25 作業員A（#739・STATION_STATE_LINE=on の時だけ・既定 off）: 駅の中で足りない状態（駅に入ってからの日数・見積書の後のお客様の通）の1行
       try {
@@ -7543,7 +7613,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       ...(shadowReachRec ? { shadow_reach: shadowReachRec } : {}), // 2026-11-27 作業員A: 影の届き（SHADOW_REACH） // 2026-11-27 作業員A: 判断の後の記録（AFTER_DECISION_RECORDS）
       ...(Object.keys(flowMarks).length ? { flow_marks: flowMarks } : {}),
       ...(applyRouteLocRec ? { apply_route: { ...applyRouteLocRec, substate: (() => { try { if (substateContextOn()) { const sc = substateInContext(unrepliedTurn.text ?? "", { estimateSent: !!brainLedger.facts.estimateSent, propertiesSent: (brainLedger.facts.propertiesSentCount ?? 0) > 0 }); if (sc.droppedBy) materialMarks.substate_context_dropped = 1; return sc.id; } return matchSubstateOf(unrepliedTurn.text ?? "")?.id ?? null; } catch { return null; } })() } } : {}),
-      ...(applyRouteLocRec ? (() => { try { const route: "reply" | "aix" = String((parsed as { reply_mode?: unknown }).reply_mode ?? "") === "aix" && String((parsed as { action?: unknown }).action ?? "").trim() ? "aix" : "reply"; const ta = deriveTurnAimsAfter({ customerText: unrepliedTurn.text ?? "", route }); return ta ? { turn_aims_after: ta } : {}; } catch { return {}; } })() : {}),
+      ...(applyRouteLocRec ? (() => { try { const route: "reply" | "aix" = String((parsed as { reply_mode?: unknown }).reply_mode ?? "") === "aix" && String((parsed as { action?: unknown }).action ?? "").trim() ? "aix" : "reply"; const aixToo = route === "aix" && aimsAfterAixTooNow; const ta = deriveTurnAimsAfter({ customerText: unrepliedTurn.text ?? "", route, aixToo }); if (ta && aixToo) materialMarks.aims_after_aix = 1; return ta ? { turn_aims_after: ta } : {}; } catch { return {}; } })() : {}),
       three_layer: BRAIN_THREE_LAYER_ON ? (normalizeThreeLayer((parsed as { three_layer?: unknown }).three_layer) ?? undefined) : undefined,
       main_point: BRAIN_MAIN_POINT_ON ? (normalizeMainPoint((parsed as { main_point?: unknown }).main_point, rentFirst.applied ? rentFirst.keyTopics : keyTopics) ?? undefined) : undefined,
       flow_signals: flowSignalsRec?.kinds.length ? [...flowSignalsRec.kinds] : undefined,

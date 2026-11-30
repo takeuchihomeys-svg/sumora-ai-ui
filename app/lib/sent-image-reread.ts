@@ -14,6 +14,14 @@ export function sentImageRereadOn(env: Record<string, string | undefined> = type
 }
 
 export const REREAD_WINDOW_HOURS = 72;
+
+/** 2026-11-29 作業員A（台帳 #882・統括役の決め）: 毎晩の読み直しの数（cron の記録に残す）。picked＝申込の線の前に選んだ数・cutSkipped＝申込の線で外した数 */
+export type RereadCounts = { picked: number; cutSkipped: number; targets: number; read: Record<string, number>; inserted: number };
+export function rereadCountsOf(picked: number, cutSkipped: number, results: ReadonlyArray<{ read?: string; sentProperties?: string }>): RereadCounts {
+  const read: Record<string, number> = {};
+  for (const r of results) if (r.read) read[r.read] = (read[r.read] ?? 0) + 1;
+  return { picked, cutSkipped, targets: results.length, read, inserted: results.filter((r) => r.sentProperties === "inserted").length };
+}
 /** 物件の資料でない画像を送る AIX（読んでも物件にならない＝毎晩読み直さない） */
 const NOT_PROPERTY_AIX = /^(?:estimate_sheet|application_push|application_format|meeting_place|guarantor_info|cost_explain|cost_breakdown)$/;
 

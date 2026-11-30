@@ -17,6 +17,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
   return [
     { name: "駅ごとの元の数（9/1〜の照らし・竹内さん本人の番は過去の LINE を見る・11/29）", args: ["scripts/audit-route-progress-takeuchi.ts", "--since=2026-09-01", "--max-conv=400", "--first-move", `--json=${jsonPath}`], timeoutMin: 40 },
     { name: "駅ごとの物差し（quality_daily）", args: ["scripts/audit-route-station-daily.ts", `--from=${jsonPath}`, "--since=2026-09-01", "--write"], timeoutMin: 15 },
+    // 2026-11-30 作業員A（#657・統括役の頼み）: 試験の問題で「今どこ」の読み違いの多い組（手元の写しだけ・DB を読まない・ファイルだけ）
+    { name: "試験の問題の今どこの読み違い（exam-route-misread.json）", args: ["scripts/audit-exam-route-misread.ts", "--days=14", `--json=${jsonPath}.exam-route-misread.json`], timeoutMin: 5 },
     // 2026-11-25 作業員A（#745 ③）: 逆算の計画の この先 の当たり（同じ照らしの json・DB は書くだけ）
     { name: "地図の先読みの当たり（quality_daily）", args: ["scripts/audit-route-backplan-hit.ts", `--from=${jsonPath}`, "--write"], timeoutMin: 5 },
     // 2026-11-26 作業員A（#745 の直し④）: 竹内さんの先読みとの一致（主の物差し・竹内さん本人の文を軽く読む）
@@ -78,6 +80,10 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-11-28 作業員L（#811 任せられる度）: 番の行（個人情報あり＝係の置き場の json の隣・リポジトリに置かない）→ 場面ごとの表を quality_daily deleg:* に（LLM 0）
     { name: "任せられる度の番の行（#811 の元）", args: ["scripts/audit-split-reply-aix.ts", "--days=30", `--out=${jsonPath}.deleg-turns.jsonl`], timeoutMin: 20 },
     { name: "任せられる度（quality_daily deleg:*）", args: ["scripts/audit-delegation-index.ts", `--from=${jsonPath}.deleg-turns.jsonl`, "--write", "--wait-min=10"], timeoutMin: 15 },
+    // 2026-11-29 作業員A（#880 自動返信の地図・統括役の頼み③）: 任せられる度の後に、見張りの同じ意味の列と並べて場面ごとの駅を quality_daily automap:* に（LLM 0・記録だけ・自動送信は off のまま）
+    { name: "自動返信の地図（quality_daily automap:*）", args: ["scripts/audit-auto-reply-map.ts", "--days=30", "--write"], timeoutMin: 15 },
+    // 2026-11-29 作業員A（#883・竹内さんの決め 11/29・統括役「まず shadow で数日」）: 内覧の記録を会話にそろえる計画の数（書かない・quality_daily viewing_sync:*・朝の1枚）
+    { name: "内覧の記録の shadow（quality_daily viewing_sync:*）", args: ["scripts/audit-viewing-sync.ts", "--days=21", "--write"], timeoutMin: 15 },
     // 2026-11-28 作業員L（#803 ①・#686）: 試験の効率の物差し（test:efficiency:*）は 11/25 に1回書いたきりで、朝の1枚の「試験の効率」が古い数を出していた。
     //   晩の初め（22時）に流すので、数えるのは前の晩（--night＝JST の日付の前の晩・既定のままだと始まったばかりの今夜で空になる）。台帳への自動の積み（--write-items）は統括役の決めの後
     { name: "試験の効率の物差し（quality_daily test:efficiency:*）", args: ["scripts/audit-night-cost.ts", `--night=${new Date(Date.now() + 9 * 3_600_000 - 34 * 3_600_000).toISOString().slice(0, 10)}`, "--days=7", "--write"], timeoutMin: 10 },
@@ -107,6 +113,16 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-11-28 作業員A（#675・統括役の決め）: 地図の外の off の行は linkage-map.ts に手で写さず、毎晩 --offparts で作り直す（ファイルだけ・DB は読むだけ）
     //   -offparts.json＝地図の外の行（読む所から・auto.<スイッチ>）・-offreasons.json＝built_off の全行の off の理由と鎖の場所
     { name: "地図の外の off の行（#675・offparts の json）", args: ["scripts/audit-off-reasons.ts", "--offparts", `--gen=${jsonPath.replace(/\.json$/, "")}-offparts.json`, `--json=${jsonPath.replace(/\.json$/, "")}-offreasons.json`], timeoutMin: 5 },
+    // 2026-11-29 作業員A（#753）: 土台「気持ち」の物差しを場面で分けて（下書きを出した同じ番・7日・quality_daily の writer_link:latent_kind:in_draft:scene:*）
+    { name: "気持ちを場面で分けて（#753・quality_daily の writer_link:latent_kind:in_draft:scene:*）", args: ["scripts/audit-feeling-by-scene.ts", "--hours=168", "--write"], timeoutMin: 5 },
+    // 2026-11-29 作業員A（#766）: 土台「決めに行く」の物差しを場面で分けて（決めに行った番の60日の json → 同じ照らしの json の駅で分ける・quality_daily の route:closing:scene:*）
+    { name: "決めに行った番（#766・closing の json・60日）", args: ["scripts/audit-closing-takeuchi.ts", "--days=60", `--json=${jsonPath.replace(/\.json$/, "")}-closing.json`], timeoutMin: 30 },
+    { name: "決めに行くを場面で分けて（#766・quality_daily の route:closing:scene:*）", args: ["scripts/audit-closing-by-scene.ts", `--closing=${jsonPath.replace(/\.json$/, "")}-closing.json`, `--from=${jsonPath}`, "--write"], timeoutMin: 5 },
+    // 2026-11-29 作業員A（竹内さん 11/29「試験の弱い部分強化」）: 試験の問題を地図の場面で数え、本番の竹内さん本人の番と比べる（spec.json×同じ照らしの json・quality_daily の exam:scene_problems:*・朝の1枚の弱い駅の行が読む）
+    { name: "試験の問題の場面（exam:scene_problems:*）", args: ["scripts/audit-exam-scene-coverage.ts", `--from=${jsonPath}`, "--write"], timeoutMin: 5 },
+    // 2026-11-29 作業員A（竹内さんの決め 11/29「自動で on にしてよい」）: 前の晩の結果を組ごとに読む（ファイルだけ）・悪化した組の原因を分ける組を候補の md に・
+    //   3つがそろったスイッチを最初の段で on（--apply は AUTO_STAGE_ON_FROM_EXAM=on の時だけ書く・既定 off）
+    { name: "前の晩の結果の読み（自動で on の候補・原因を分ける組）", args: ["scripts/audit-night-results.ts", "--hours=24", "--write-candidates", "--apply", `--json=${jsonPath.replace(/\.json$/, "")}-night-results.json`, `--lessons-out=${jsonPath.replace(/\.json$/, "")}-exam-lessons.json`], timeoutMin: 5 },
     // 2026-11-30 作業員L（竹内さん 11/30「ここの部分徹底的に強化する」・統括役の最優先）: 穴の集め口（今ある見つけ口のファイルを同じ形に・重ねない・閉じる・試験の問題の候補・記録だけ・台帳には書かない）
     // 2026-11-30 作業員L（竹内さん 11/30「仕組化して強化できるところは仕組化する」）: 輪の表（分野×輪の段の 自動／手／無い・LLM 0・DB 0）＝集め口の前に
     // 2026-11-30 作業員L（統括役の頼み）: 分野ごとの ⑤閉じる（直しの on の前後で分野の物差しが上がったか・LLM 0・読むだけ）
