@@ -4,7 +4,7 @@
 //   ここは決まった計算だけ（純関数・LLM なし・DB なし）。材料は影の比べ（PROVIDER_SHADOW の provider_shadow_logs）と、
 //   同じ番の Claude の判断の記録（brain_decision_logs の matched＝スタッフの実際と合ったか）。
 //   段の表を本番の振り分けに使うのは別のスイッチ（まだ作らない・既定 off・段階で読む・rollout_overrides）。今は案を出すだけ。
-//   申込以降の会話は影でも回さない（provider-shadow の止め）＝ここにも入らない。
+//   申込以降の会話も影で回す（竹内さんの決め: OpenAI は申込以降も可・DeepSeek には渡さない＝影の投げ先は OpenAI だけ）。2026-11-30 作業員L: 決めに合わせてコメントを直した
 
 /** 場面の段（上ほど OpenAI に多く回す） */
 export const SCENE_STAGES = ["claude", "pct10", "pct50", "openai"] as const;

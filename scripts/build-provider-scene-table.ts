@@ -20,14 +20,14 @@ import {
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const PAIR_WINDOW_MS = 10 * 60_000;
-type Shadow = { conversation_id: string | null; action: string; output: string; created_at: string };
+type Shadow = { conversation_id: string | null; action: string; output: string; created_at: string; /** 2026-11-30: お客様の番の時刻（無い古い行は null＝今までの時刻の組） */ turn_at?: string | null };
 
 (async () => {
   const days = Number(arg("days", "14")) || 14;
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
-  const { data: sh, error } = await sb.from("provider_shadow_logs").select("conversation_id, action, output, created_at")
-    .in("action", ["brain_full", "brain_fresh", "reply_generate"]).eq("ok", true).gte("created_at", since).order("created_at", { ascending: true }).limit(5000);
+  const { data: sh, error } = await sb.from("provider_shadow_logs").select("conversation_id, action, output, created_at, turn_at")
+    .in("action", ["brain_full", "brain_fresh", "reply_generate", "reply_generate_claude"]).eq("ok", true).gte("created_at", since).order("created_at", { ascending: true }).limit(5000);
   if (error) throw new Error(error.message);
   const shadows = (sh ?? []) as Shadow[];
   const convs = [...new Set(shadows.map((s) => s.conversation_id).filter((x): x is string => !!x))];
@@ -45,7 +45,7 @@ type Shadow = { conversation_id: string | null; action: string; output: string; 
   const pairs: Record<SceneRoute, ScenePair[]> = { brain: [], writer: [] };
   for (const s of shadows) {
     const t = Date.parse(s.created_at);
-    if (s.action === "reply_generate") {
+    if (s.action === "reply_generate" || s.action === "reply_generate_claude") {
       // 影の下書きの番＝その時より前で一番新しいお客様の番（スタッフの最初の通より前か、その10分後まで）
       const turn = turns.filter((x) => x.conversation_id === s.conversation_id && Date.parse(x.customer_turn_at) <= t && (!x.staff_first_at || t <= Date.parse(x.staff_first_at) + PAIR_WINDOW_MS))
         .sort((a, b) => Date.parse(b.customer_turn_at) - Date.parse(a.customer_turn_at))[0];
@@ -56,7 +56,9 @@ type Shadow = { conversation_id: string | null; action: string; output: string; 
       if (p) pairs.writer.push(p); else skip.na++;
       continue;
     }
-    const near = logs.filter((l) => l.conversation_id === s.conversation_id && Math.abs(Date.parse(l.created_at) - t) <= PAIR_WINDOW_MS)
+    // 2026-11-30: お客様の番の時刻がある行は、その番より後の判断だけと組む（同じ会話の別の番の判断と組まない）
+    const turnAtMs = s.turn_at ? Date.parse(s.turn_at) : null;
+    const near = logs.filter((l) => l.conversation_id === s.conversation_id && Math.abs(Date.parse(l.created_at) - t) <= PAIR_WINDOW_MS && (turnAtMs == null || Date.parse(l.created_at) >= turnAtMs))
       .sort((a, b) => Math.abs(Date.parse(a.created_at) - t) - Math.abs(Date.parse(b.created_at) - t))[0];
     if (!near) { skip.noLog++; continue; }
     const shadow = shadowBrainAnswerOf(s.output);

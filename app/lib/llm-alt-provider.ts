@@ -1230,6 +1230,7 @@ async function shadowToOpenAI(body: AnthropicBody, routeName: string | null, con
   if (!oa) return;
   const sCfg: AltProviderConfig = { ...cfg, ...oa, routes: new Map(), testMode: null, examBrain: null, examWriter: null, fallbackToAnthropic: false };
   const t0 = Date.now();
+  const reqKey = systemFullKey(body.system); // 2026-11-30: 組の鍵（llm_usage_logs.sys_key_full と同じハッシュ）
   let usd = 0;
   const { altPriceOf } = await import("./llm-price");
   const onUsage = (u: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number }, errorType: string | null) => {
@@ -1242,12 +1243,12 @@ async function shadowToOpenAI(body: AnthropicBody, routeName: string | null, con
       callOpenAICompatible(sCfg, { ...body, stream: false } as AnthropicBody, original, onUsage, openaiGuardOf(readBusyGuard({ DEEPSEEK_FALLBACK_CLAUDE: "off" })), routeName),
       new Promise<null>((r) => setTimeout(() => r(null), 60_000)),
     ]);
-    if (!res) { await srv.recordShadow({ conversation_id: conversationId, action: routeName, model: oa.model, output: "", usd, ms: Date.now() - t0, ok: false, error: "timeout_or_null" }); return; }
+    if (!res) { await srv.recordShadow({ req_key: reqKey, sentAtMs: t0, conversation_id: conversationId, action: routeName, model: oa.model, output: "", usd, ms: Date.now() - t0, ok: false, error: "timeout_or_null" }); return; }
     const j = await res.json().catch(() => null) as { content?: Array<{ text?: string }> } | null;
     const text = (j?.content ?? []).map((c) => c.text ?? "").join("");
-    await srv.recordShadow({ conversation_id: conversationId, action: routeName, model: oa.model, output: text, usd, ms: Date.now() - t0, ok: res.ok && !!text, error: res.ok ? null : `status_${res.status}` });
+    await srv.recordShadow({ req_key: reqKey, sentAtMs: t0, conversation_id: conversationId, action: routeName, model: oa.model, output: text, usd, ms: Date.now() - t0, ok: res.ok && !!text, error: res.ok ? null : `status_${res.status}` });
   } catch (e) {
-    await srv.recordShadow({ conversation_id: conversationId, action: routeName, model: oa.model, output: "", usd, ms: Date.now() - t0, ok: false, error: String(e instanceof Error ? e.message : e).slice(0, 200) });
+    await srv.recordShadow({ req_key: reqKey, sentAtMs: t0, conversation_id: conversationId, action: routeName, model: oa.model, output: "", usd, ms: Date.now() - t0, ok: false, error: String(e instanceof Error ? e.message : e).slice(0, 200) });
   }
 }
 

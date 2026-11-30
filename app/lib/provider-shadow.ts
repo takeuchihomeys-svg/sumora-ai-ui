@@ -16,7 +16,10 @@ export async function providerShadowOnNow(conversationId: string | null): Promis
 }
 /** env だけの答え（画面・試験の確かめ用） */
 export const providerShadowOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => lower(env.PROVIDER_SHADOW) === "on";
-export const SHADOW_ROUTES: ReadonlySet<string> = new Set(["brain_full", "brain_fresh", "reply_generate"]);
+// 2026-11-30 作業員L（統括役の決め）: 書き手の Claude の2回目の道（generate-reply の名札 reply_generate_claude）も測る
+export const SHADOW_ROUTES: ReadonlySet<string> = new Set(["brain_full", "brain_fresh", "reply_generate", "reply_generate_claude"]);
+/** 書き手の名札か（場面の表で書き手として数える） */
+export const isWriterShadowAction = (a: string) => a === "reply_generate" || a === "reply_generate_claude";
 /** 会話の id から 1/N を決まった計算で選ぶ（同じ会話はいつも同じ答え） */
 export function shadowPicked(conversationId: string | null | undefined, every: number): boolean {
   if (!conversationId || every < 1) return false;
