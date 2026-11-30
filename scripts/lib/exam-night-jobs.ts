@@ -53,6 +53,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "試験の土台（exam-foundation.json）", args: ["scripts/build-exam-foundation.ts", "--auto-baseline", "--auto-queue"], timeoutMin: 5 },
     // 2026-11-27 作業員L（#816 スイッチの一生の台帳）: 既定 off の部品ごとの1行と「試す／退役／印が先」の候補（exam-cache/switch-life.json・朝の1枚の1行・DB は台帳と設計知見の軽い読み・積まない）
     { name: "スイッチの一生（switch-life.json）", args: ["scripts/switch-life.ts", "--write"], timeoutMin: 30 },
+    // 2026-11-30 作業員L（統括役の頼み・#407 の型）: 台帳で on の行を本番の実際（env・段階・コードの既定）と照らす（スイッチの一生の後・LLM 0・DB 0）
+    { name: "台帳の on と本番の照らし（ledger-on-prod.json）", args: ["scripts/audit-ledger-on-prod.ts", "--write"], timeoutMin: 3 },
     // 2026-11-29 作業員L（竹内さん「道具の道筋の地図は特に細分化して作りこむ」）: スイッチの一生の後に道具の道筋の地図（費用0・quality_daily の toolmap:*）
     { name: "道具の道筋の地図（tool-route-map.json）", args: ["scripts/build-tool-route-map.ts", "--write"], timeoutMin: 5 },
     // 2026-11-30 作業員L（#670・統括役の決め）: 場面ごとの切り替えの表（影の比べ・上げるのは案だけ・戻すのだけ rollout_overrides へ・LLM 0）
