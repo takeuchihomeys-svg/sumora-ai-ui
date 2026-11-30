@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { gapsFromExamLessons, gapsFromChain, gapsFromSceneTree, gapsFromAixAsReply, intakeOf, appendHistory, intakeMorningLine, type LedgerRowLite, type GapHistory } from "./lib/gap-intake";
+import { gapsFromExamLessons, gapsFromChain, gapsFromSceneTree, gapsFromAixAsReply, gapsFromConductorCheck, intakeOf, appendHistory, intakeMorningLine, type LedgerRowLite, type GapHistory } from "./lib/gap-intake";
 import type { Gap } from "./lib/gap-types";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -21,6 +21,9 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
   const tree = latest(/^scene-tree-\d{4}-\d{2}-\d{2}\.json$/), aar = latest(/-shadow-aix-as-reply\.json$/);
   const lop = rd<{ gaps?: Gap[] }>(join(C, "ledger-on-prod.json"));
   const loop = rd<{ gaps?: Gap[] }>(join(C, "loop-table.json")); // 2026-11-30: 輪の表の「無い」「手」の段
+  const dc = rd<{ gaps?: Gap[] }>(join(C, "domain-close.json")); // 2026-11-30: 分野ごとの閉じるで「直っていない」
+  const chkF = latest(/\.check-conductor\.json$/); // 2026-11-30: 統括の判断の外れ（晩の check-conductor --out）
+  const chk = chkF ? rd<Parameters<typeof gapsFromConductorCheck>[0]>(join(M, chkF)) : null;
   const parts = [
     ...gapsFromExamLessons(rd(join(C, "exam-lessons-shadow.json")), day),
     ...gapsFromChain(rd(join(C, "chain-pattern-candidates.json")), day),
@@ -28,6 +31,8 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
     ...(aar ? gapsFromAixAsReply(rd(join(M, aar)), day) : []),
     ...((lop?.gaps ?? []) as Gap[]),
     ...((loop?.gaps ?? []) as Gap[]),
+    ...((dc?.gaps ?? []) as Gap[]),
+    ...(chk ? gapsFromConductorCheck(chk, day) : []),
   ];
   let ledger: LedgerRowLite[] = rd<LedgerRowLite[]>(arg("ledger")) ?? [];
   const onAt = new Map<string, string>();

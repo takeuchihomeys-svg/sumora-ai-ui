@@ -80,3 +80,17 @@ export function intakeMorningLine(r: IntakeResult): string {
   return `- 穴の集め口（gap-intake）: 見つけた ${r.found}・重ねた（台帳か枝に同じ仕事）${r.stacked}・閉じた ${r.closed}・直っていない ${r.notFixed}・試験の問題の候補 ${r.examCandidates.length}`;
 }
 export { gapKeyOf };
+
+/** 2026-11-30: 統括の判断の外れ（scripts/check-conductor.ts --out の turns・場面と元ごとに数える）。閉じ方は場面の一致の率（rate_up） */
+export function gapsFromConductorCheck(j: { turns?: Array<{ id: number; sceneKey: string | null; miss: string; cause: string | null }> } | null, day: string): G0[] {
+  const by = new Map<string, G0>();
+  for (const t of j?.turns ?? []) {
+    if (t.miss === "ok") continue;
+    const cause: GapCause = t.cause === "material" || t.cause === "misread" || t.cause === "aix_turn_as_reply" || t.cause === "counting" ? t.cause : "unknown";
+    const k = `${t.sceneKey ?? "-"}|${cause}|${t.miss}`;
+    const cur = by.get(k);
+    if (cur) cur.count++;
+    else by.set(k, g({ source: "conductor_miss", scene: t.sceneKey, cause, what: `統括の判断の外れ ${t.miss}`, count: 1, closeBy: "rate_up" }, day));
+  }
+  return [...by.values()];
+}

@@ -142,6 +142,9 @@ export async function checkConductor(days = 7, sinceMs?: number) {
 if (process.argv[1]?.endsWith("check-conductor.ts")) {
   const days = Number(process.argv.find((a) => a.startsWith("--days="))?.slice(7) ?? 7) || 7;
   checkConductor(days).then((r) => {
+    // 2026-11-30 作業員L（輪の表・gap-intake の口）: --out=<file> で結果を書く（晩の仕事・統括の判断の外れの穴の元）
+    const out = process.argv.find((a) => a.startsWith("--out="))?.slice(6);
+    if (out) { void import("node:fs").then((fs) => fs.writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), ...r }))); }
     if (process.argv.includes("--json")) { console.log(JSON.stringify(r)); return; }
     console.log(`統括の判断（${r.days}日・竹内さんの番 ${r.n}・送る直前の判断で道の一致 ${r.score ?? "—"}%・AIX を送った番 ${r.aixTurns} で ${r.aixScore ?? "—"}%・見張りのブレインと直前の判断の食い違い（揺れ）${r.swayRate ?? "—"}%）`);
     console.log(`- 端末の記録で竹内さん本人の番（*Device）: ${r.nDevice} 番で道の一致 ${r.scoreDevice ?? "—"}%・AIX を送った番 ${r.aixTurnsDevice} で ${r.aixScoreDevice ?? "—"}%`);

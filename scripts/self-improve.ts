@@ -751,6 +751,10 @@ async function main() {
       const aq = j.autoQueue as { on?: boolean; picks?: Array<{ sw: string; ids: string[]; guards: string[]; usd: number }> } | undefined;
       if (aq?.picks?.length) lines.push(`  - 次の晩の組（EXAM_AUTO_QUEUE=${aq.on ? "on＝積んだ" : "off＝選んだだけ"}）: ${aq.picks.map((x) => `${x.sw}（${x.ids.length}+${x.guards.length}問・$${x.usd}）`).join("・")}・計 $${aq.picks.reduce((t, x) => t + x.usd, 0).toFixed(2)}`); } catch { /* 無い晩は出さない */ }
   }
+  // 2026-11-30 作業員L（統括役の頼み）: 分野ごとの閉じるの1行（晩の audit-domain-close が書く）
+  if (!only || doCandidates) {
+    try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/domain-close.json`, "utf8")) as { at?: string; morning?: string }; if (j.morning && j.at && Date.now() - Date.parse(j.at) < 36 * 3_600_000) lines.push(j.morning); } catch { /* 晩の数がまだ無い */ }
+  }
   // 2026-11-30 作業員L（竹内さん 11/30「仕組化」）: 輪の表の1行（晩の audit-loop-table が書く）
   if (!only || doCandidates) {
     try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/loop-table.json`, "utf8")) as { at?: string; morning?: string }; if (j.morning && j.at && Date.now() - Date.parse(j.at) < 36 * 3_600_000) lines.push(j.morning); } catch { /* 晩の表がまだ無い */ }

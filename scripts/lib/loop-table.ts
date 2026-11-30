@@ -2,6 +2,7 @@
 //   分野12 × 輪の段5（①見つける ②細分化の案 ③土台 ④統括・ブレイン・試験へのつなぎ ⑤閉じる）に、今ある台本（scripts/*.ts）を当てる。
 //   段の状態: 自動＝晩の費用0の仕事か毎朝の self-improve か Vercel の cron が回している台本がある／手＝台本はあるが人が流す／無い＝台本が無い。
 //   「無い」「手」の段は穴（gap-types・cause=unknown）として gap-intake に流し、A の細分化の案に回す。当て方は L の案（持ち主が直す）。
+//   2026-11-30: ⑤閉じるが無かった7分野は audit-domain-close（分野の物差しが直しの on の前後で上がったか）で閉じる
 import { gapKeyOf, type Gap } from "./gap-types";
 
 export const LOOP_STAGES = ["find", "subdivide", "foundation", "link", "close"] as const;
@@ -11,18 +12,18 @@ export type LoopState = "自動" | "手" | "無い";
 
 /** 分野 → 段 → 台本（scripts/ の下の名前・.ts は付けない）。空の段＝台本が無い */
 export const LOOP_TABLE: Readonly<Record<string, Readonly<Record<LoopStage, readonly string[]>>>> = {
-  返信: { find: ["audit-split-reply-aix"], subdivide: ["audit-scene-branches"], foundation: ["foundation-fill"], link: ["audit-writer-linkage"], close: [] },
-  AIX: { find: ["audit-aix-miss-causes"], subdivide: ["audit-appeal-by-scene"], foundation: ["audit-aix-first-move"], link: ["audit-conductor-ownership"], close: [] },
+  返信: { find: ["audit-split-reply-aix"], subdivide: ["audit-scene-branches"], foundation: ["foundation-fill"], link: ["audit-writer-linkage"], close: ["audit-domain-close"] },
+  AIX: { find: ["audit-aix-miss-causes"], subdivide: ["audit-appeal-by-scene"], foundation: ["audit-aix-first-move"], link: ["audit-conductor-ownership"], close: ["audit-domain-close"] },
   ブレイン: { find: ["find-brain-gaps"], subdivide: ["audit-situation-grasp"], foundation: ["build-learned-reach"], link: ["audit-material-priority-hit"], close: ["audit-on-after"] },
-  統括: { find: ["check-conductor"], subdivide: ["audit-conductor-duty"], foundation: ["audit-conductor-ownership"], link: ["audit-conductor-intake-reach"], close: [] },
-  連鎖: { find: ["audit-chain-patterns"], subdivide: ["plan-week-combo"], foundation: ["audit-customer-read-chain"], link: ["audit-linkage-gap-recount"], close: [] },
-  書き手: { find: ["audit-exam-writer-match"], subdivide: ["audit-writer-field-takeuchi"], foundation: ["audit-writer-linkage"], link: ["audit-timeline-delivery"], close: [] },
+  統括: { find: ["check-conductor"], subdivide: ["audit-conductor-duty"], foundation: ["audit-conductor-ownership"], link: ["audit-conductor-intake-reach"], close: ["audit-domain-close"] },
+  連鎖: { find: ["audit-chain-patterns"], subdivide: ["plan-week-combo"], foundation: ["audit-customer-read-chain"], link: ["audit-linkage-gap-recount"], close: ["audit-domain-close"] },
+  書き手: { find: ["audit-exam-writer-match"], subdivide: ["audit-writer-field-takeuchi"], foundation: ["audit-writer-linkage"], link: ["audit-timeline-delivery"], close: ["audit-domain-close"] },
   試験: { find: ["exam-lessons-shadow"], subdivide: ["audit-exam-focus-scenes"], foundation: ["build-exam-foundation", "build-exam-dictionary"], link: ["build-claude-split"], close: ["audit-room-rule"] },
   約束: { find: ["audit-promise-kinds"], subdivide: ["audit-promise-lifecycle"], foundation: ["audit-promise-kept"], link: ["dump-decision-odp"], close: ["list-done-at-backfill"] },
   申込までの地図: { find: ["audit-route-progress-takeuchi"], subdivide: ["nightly-scene-tree"], foundation: ["audit-route-station-daily"], link: ["audit-route-backplan-hit"], close: ["audit-route-backplan-miss"] },
-  関係の地図: { find: ["audit-relation-meters"], subdivide: [], foundation: ["audit-customer-karte"], link: [], close: [] },
+  関係の地図: { find: ["audit-relation-meters"], subdivide: [], foundation: ["audit-customer-karte"], link: [], close: ["audit-domain-close"] },
   道具の地図: { find: ["switch-life"], subdivide: ["build-switch-links"], foundation: ["build-tool-route-map"], link: ["audit-room-rule"], close: ["audit-ledger-on-prod"] },
-  費用: { find: ["audit-exam-cost-daily"], subdivide: ["audit-night-cost"], foundation: ["build-provider-scene-table"], link: [], close: [] },
+  費用: { find: ["audit-exam-cost-daily"], subdivide: ["audit-night-cost"], foundation: ["build-provider-scene-table"], link: [], close: ["audit-domain-close"] },
 };
 
 export type LoopCell = { domain: string; stage: LoopStage; state: LoopState; scripts: string[]; auto: string[] };
