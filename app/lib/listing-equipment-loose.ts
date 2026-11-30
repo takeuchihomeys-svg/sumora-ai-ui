@@ -138,3 +138,34 @@ export function tallyEquipCoverage(rows: EquipCoverage[], maxEx = 5): CoverageTa
   }
   return t;
 }
+
+// ───────────────────────── 設置可（器具が付いているとは書いていない）─────────────────────────
+// 2026-11-30 作業員A（#479・統括役の指示）: 厳しい読みは「ガスコンロ設置可」「エアコン取付可」を「有る」と読む。お客様への答えでは
+//   事実と違う事（付いています）を言う恐れがある → 答えの経路だけ、その書き方しか無い項目を「記載なし（設置可の書き方だけ）」に言い分ける。
+//   EQUIP_INSTALL_ONLY_SPLIT（既定 off）。物件出しの点数（parseListingEquipment）は変えない＝竹内さんの決め待ち
+export const equipInstallOnlySplitOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("EQUIP_INSTALL_ONLY_SPLIT", env, STAGE_OFF);
+// 根拠の語の後に区切り無しで続く短い語（「2口」＋「ガスコンロ」＋「設置可」）も同じ書き方として見る
+const INSTALL_SUFFIX = /^([^・、,，／/]{0,6}?)[:：]?[（(]?(設置可能?|対応|取付可能?|取り付け可能?|持込可?)[)）]?/;
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** 「有る」の項目のうち、根拠が「〜設置可・対応・取付可」の書き方しか無い物を unlisted（hint 付き）に下げる。上げることは無い */
+export function splitInstallOnly(items: Partial<Record<EquipKey, EquipFact>> | null, raw: string | null | undefined): { items: Partial<Record<EquipKey, EquipFact>> | null; split: EquipKey[] } {
+  if (!items) return { items, split: [] };
+  const scope = scopeOf(raw);
+  const out = { ...items }; const split: EquipKey[] = [];
+  if (!scope) return { items: out, split };
+  for (const [key, f] of Object.entries(items) as Array<[EquipKey, EquipFact | undefined]>) {
+    if (f?.status !== "ok" || !f.evidence) continue;
+    const ev = scopeOf(f.evidence);
+    const at = scope.indexOf(ev);
+    if (at < 0) continue;
+    const suf = INSTALL_SUFFIX.exec(scope.slice(at + ev.length, at + ev.length + 10));
+    if (!suf) continue;
+    // 設置可の書き方を外しても、別の所で同じ項目が「有る」と読めるなら下げない
+    const stripped = scope.replace(new RegExp(`${escapeRe(ev)}[^・、,，／\/]{0,6}?[:：]?[（(]?(?:設置可能?|対応|取付可能?|取り付け可能?|持込可?)[)）]?`, "g"), "／");
+    if (readEquipmentItemsFromText(stripped)[key]?.status === "ok") continue;
+    out[key] = { status: "unlisted", evidence: null, hint: `「${ev}${suf[1]}${suf[2]}」の書き方だけ＝付いているとは書いていない` };
+    split.push(key);
+  }
+  return { items: out, split };
+}

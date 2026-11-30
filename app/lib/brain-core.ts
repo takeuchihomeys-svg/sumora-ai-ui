@@ -3384,6 +3384,7 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   let proratedRentMismatchMark = 0; // 2026-11-30 作業員A（#882 ③）: 見積の記録と資料の家賃が食い違って出さなかった番（material_marks.prorated_rent_mismatch）
   let proratedRentMarkLen = 0; // 2026-11-30 作業員A（#882 ③）: PRORATED_RENT_LINE で日割の1行を足した番の字数（material_marks.prorated_rent_line）
   let moveInGeneralMarkLen = 0; // 2026-11-29 作業員A（#876）: MOVE_IN_GENERAL_QUESTION_LINE で1行を足した番の字数（material_marks.move_in_general）
+  let equipInstallMarkN = 0; // 2026-11-30 作業員A（#479）: 設備の答えで設置可の書き方だけの項目を言い分けた数（material_marks.equip_install_only）
   let equipLooseMarkN = 0; // 2026-11-30 作業員A（#479）: 設備の答えで資料の言い換えから有るに上げた項目の数（material_marks.equip_text_loose）
   let equipWishMarkLen = 0; // 2026-11-23 作業員A（#648）: EQUIPMENT_WISH_LOOKUP で希望の1行を足した番の字数（material_marks.equip_wish・記録だけ）
   // 2026-11-12 作業員4: やり取りの照らし合わせの残り（事実の一覧・道の言葉なし）をブレインにも。道に触る所なので入口とは別スイッチ（既定 off CONDUCTOR_EXCHANGE_LEDGER_BRAIN=on）。毎回変わる並び（3）
@@ -3529,6 +3530,7 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
     // 2026-11-18 作業員H（EQUIPMENT_WISH_LOOKUP・既定 off・q439）: 希望の言い方で読んだ番は、何のための事実かを1行（決めるのはブレイン）
     // 2026-11-21 竹内さんの決定で1行を「探す約束の返信→次は AIX（2段:pickup）・資料の答えは事実だけ」に直した（equipment-question.equipmentWishBrainLine）。以下は前の経緯: 前の1行は「資料で分からない時は探す約束」へ押していた → 送った物件の資料の答え（有る／全部無い／分からない）で3つに分けた1行（equipmentWishBrainLine）
     if (equipmentAnswer.question.wish) { const wl = equipmentWishBrainLine(equipmentAnswer.plan); customerStateBlockText += `\n${wl}`; equipWishMarkLen = wl.length; }
+    if (equipmentAnswer.installSplit) equipInstallMarkN = equipmentAnswer.installSplit; // 2026-11-30 作業員A（#479・EQUIP_INSTALL_ONLY_SPLIT=on の時だけ）
     if (equipmentAnswer.looseFilled) equipLooseMarkN = equipmentAnswer.looseFilled; // 2026-11-30 作業員A（#479・EQUIP_TEXT_LOOSE=on の時だけ）
     console.log(JSON.stringify({ tag: "brain:equipment-answer", conversationId, topics: equipmentAnswer.question.topics, mode: equipmentAnswer.plan.mode, sources: equipmentAnswer.sources }));
   }
@@ -3880,6 +3882,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (contractAllSentMark) materialMarks.contract_all_sent = contractAllSentMark; // 2026-11-29 作業員A（#882 ⑤・on の番だけ）
   if (appLineDocsOnlyMark) materialMarks.application_line_docs_only = appLineDocsOnlyMark; // 2026-11-30 作業員A（#882・on で線が動いた番だけ）
   if (residentialOnlyMark) materialMarks.residential_only = residentialOnlyMark; // 2026-11-29 作業員A（#881・COMPANY_FACT_RESIDENTIAL_ONLY が on で当たった番だけ）
+  if (equipInstallMarkN) materialMarks.equip_install_only = equipInstallMarkN; // 2026-11-30 作業員A（#479）
   if (equipLooseMarkN) materialMarks.equip_text_loose = equipLooseMarkN; // 2026-11-30 作業員A（#479）
   if (equipWishMarkLen) materialMarks.equip_wish = equipWishMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   // 2026-11-27 作業員A: ⑥の差し替えが効く番（お客様の番がお礼・了承だけ）にだけ付く印 rule6_open_turn（試験の届いたかの関所用・on の時だけ・off は付かない）

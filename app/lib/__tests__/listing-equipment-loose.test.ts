@@ -1,6 +1,7 @@
 // app/lib/__tests__/listing-equipment-loose.test.ts — 資料の設備欄の言い換えを拾う（#479・EQUIP_TEXT_LOOSE・既定 off）
 import { readEquipmentItemsFromText } from "../listing-equipment";
-import { equipTextLooseOn, fillLooseEquipment, fillLoosePartial, equipCoverageOf, tallyEquipCoverage } from "../listing-equipment-loose";
+import { resolveEquipAnswer } from "../equipment-question";
+import { equipInstallOnlySplitOn, splitInstallOnly, equipTextLooseOn, fillLooseEquipment, fillLoosePartial, equipCoverageOf, tallyEquipCoverage } from "../listing-equipment-loose";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
 
@@ -67,6 +68,32 @@ t("Partial: 元を書き換えない", (() => { const o = {}; fillLoosePartial(o
   t("束: 例は前後の語だけ", (tl.counter_kitchen.examples.loose_fill ?? []).every((e) => e.length <= 20), tl.counter_kitchen.examples);
 }
 t("空の資料は空", Object.keys(equipCoverageOf(null)).length === 0);
+
+// 設置可の言い分け（EQUIP_INSTALL_ONLY_SPLIT・既定 off）
+t("設置可: 既定 off", equipInstallOnlySplitOn({}) === false && equipInstallOnlySplitOn({ EQUIP_INSTALL_ONLY_SPLIT: "on" }) === true);
+const sp = (s: string) => splitInstallOnly(readEquipmentItemsFromText(s), s);
+for (const s of ["ガスコンロ設置可", "ガスコンロ（設置可）", "ガスコンロ対応", "ガスコンロ設置可能"]) {
+  const r = sp(s);
+  t(`設置可: ${s} → 記載なし`, r.items?.gas_stove?.status === "unlisted" && !!r.items?.gas_stove?.hint && r.split.includes("gas_stove"), r.items?.gas_stove);
+}
+{
+  const r = sp("2口ガスコンロ設置可");
+  t("設置可: 口数も付いているとは言わない", r.items?.gas_stove?.status === "unlisted" && r.items?.burner2?.status === "unlisted", r.items);
+}
+for (const s of ["ガスコンロ", "システムキッチン・ガスコンロ（2口）", "ガスコンロ・エアコン設置可"]) {
+  t(`設置可: 付いている書き方は下げない ${s}`, sp(s).items?.gas_stove?.status === "ok", sp(s).items?.gas_stove);
+}
+t("設置可: 別の所に付いている書き方があれば下げない", sp("ガスコンロ設置可・ガスキッチン").items?.gas_stove?.status === "ok");
+t("設置可: エアコン取付可も", sp("エアコン取付可").items?.aircon?.status === "unlisted");
+t("設置可: 無い・下げない物は触らない", sp("エアコンなし").items?.aircon?.status === "ng" && sp("エアコンなし").split.length === 0);
+t("設置可: null はそのまま", splitInstallOnly(null, "ガスコンロ設置可").items === null);
+{
+  const items = sp("ガスコンロ設置可").items;
+  const a = resolveEquipAnswer("gas_stove" as never, { text: items, textLabel: "資料の設備欄", plan: null } as never);
+  t("設置可: 答えは 付いている と言わず根拠に設置可の書き方", a.verdict !== "listed" && a.verdict !== "yes" && a.basis.some((b) => b.includes("設置可")), a);
+  const b = resolveEquipAnswer("gas_stove" as never, { text: readEquipmentItemsFromText("ガスコンロ設置可"), textLabel: "資料の設備欄", plan: null } as never);
+  t("設置可: off の今は listed（今まで通り）", b.verdict === "listed", b);
+}
 
 console.log(`listing-equipment-loose: ${pass} 通過 / ${fail} 失敗`);
 if (fail) process.exit(1);
