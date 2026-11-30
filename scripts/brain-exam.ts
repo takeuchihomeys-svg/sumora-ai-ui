@@ -84,7 +84,7 @@ import { planFromMeta, planMessages, afterAixReplyBrief, afterAixDraftHint, type
 import { verifyCopy, type CopyVerdict } from "./lib/exam-copy-check";
 import { isNoLineTestConversation, isTestOnlyConversation, NO_LINE_TEST_CONVERSATIONS } from "../app/lib/test-conversations";
 // 2026-11-05 作業員8（弱い所 314・統括役の了承の 1）: 試験の入力を決まった形に（時計を問題ごとに固定・本番 DB の育つ材料をその日の写しに固定）
-import { frozenSceneNow, frozenClockOn, dbSnapshotOn, installDbSnapshot, snapshotDay, examClockAnchorOn, CLOCK_ANCHOR_LAG_MS, type SnapshotStats } from "./lib/exam-frozen-input";
+import { frozenSceneNow, frozenClockOn, frozenClockAllOn, dbSnapshotOn, installDbSnapshot, snapshotDay, examClockAnchorOn, CLOCK_ANCHOR_LAG_MS, type SnapshotStats } from "./lib/exam-frozen-input";
 import { decideBasePin, defaultOnFromSubjects, touchesExam, nightPinUpdate, type NightlyRecord } from "./lib/exam-base-pin";
 import { essenceOverride } from "./lib/exam-essence";
 import { readLedger, rowFromReusedId } from "./lib/exam-id-ledger";
@@ -1240,7 +1240,7 @@ async function prepareMainBaseline(): Promise<boolean> {
     ...(examRealGapsOn(mainEnv as Record<string, string | undefined>) ? { sceneTimes: "gaps-day" } : {}),
     // 2026-11-05 作業員8: 時計の固定・DB の材料の写しの回は、今までの前の答えと比べない（取り置きを作り直す・入れた時だけ構成に足す）
     // 2026-11-25 作業員A（#683）: ブレインを呼ぶ直前に時計を合わせ直す回（EXAM_CLOCK_ANCHOR・既定 on）は、合わせ直さない前の答えと比べない（構成に足す＝1回だけ作り直し）
-    ...(frozenClockOn(mainEnv as Record<string, string | undefined>) ? { clock: examClockAnchorOn(mainEnv as Record<string, string | undefined>) ? "frozen-anchor" : "frozen" } : {}),
+    ...(frozenClockOn(mainEnv as Record<string, string | undefined>) ? { clock: `${examClockAnchorOn(mainEnv as Record<string, string | undefined>) ? "frozen-anchor" : "frozen"}${frozenClockAllOn(mainEnv as Record<string, string | undefined>) ? "-all" : ""}` || "frozen" } : {}),
     ...(dbSnapshotOn(mainEnv as Record<string, string | undefined>) ? { dbSnap: "day" } : {}),
     // 判定の決まりを v2 にした回は、v1 で判定した前の答えと比べない（合否の物差しが違う）
     ...(judgeRubricOf() !== "v1" ? { judgeRubric: judgeRubricOf() } : {}),
@@ -1951,6 +1951,9 @@ async function main() {
   // 2026-11-05 作業員1（弱い所 id 298）: EXAM_REPLAY_ELAPSED=on の時は、元の番の「お客様の通 → 最初の送信」の分だけ時計を進めてブレインを回す（経過だけ・確かめの準備の有無は答えなので入れない）
   const REPLAY_ELAPSED = (process.env.EXAM_REPLAY_ELAPSED ?? "").trim().toLowerCase() === "on";
   const FROZEN_CLOCK = frozenClockOn();
+  // 2026-11-30 作業員L（統括役の決め・q353 の追い）: 写しの使い回し（--reuse-fixture）と YUMA のレーンでも時計を元の番の時刻（7日の倍数だけ進めた今）に固定する（EXAM_FROZEN_CLOCK_ALL・既定 off）。
+  //   旧は使い回す回と YUMA では固定せず回した時刻の今で数えた＝昼と夜で【時間情報】の約束の経過（遅れ気味／期限内）が変わり、q353 が昼 3/3・夜 0/3 に割れた
+  const FROZEN_ALL = frozenClockAllOn();
   if (REUSE_FIXTURE || REPLAY_ELAPSED || FROZEN_CLOCK) examClock.installExamClock();
   if (FROZEN_CLOCK) console.log("  時計: 問題ごとに元の番と同じ曜日・時刻の仮の今で回す（借りたテスト用の会話だけ・EXAM_FROZEN_CLOCK=off で止める）");
   const heldNow = (): HeldFixture | null => S().held;
@@ -2005,7 +2008,7 @@ async function main() {
       // 2026-11-05 作業員8: 時計の固定（借りたテスト用の会話だけ・YUMA は共有なので今まで通り・写しの使い回し --reuse-fixture も今まで通り）:
       //   仮の今＝元の番の時刻を7日の倍数だけ進めた今に一番近い過去の時刻（曜日・時刻が元の番と同じ・1週間は同じ値）。文の日付のずらしも同じ日数
       const noShift = !!(p as ExamProblem & { noDateShift?: boolean }).noDateShift;
-      const frozen = FROZEN_CLOCK && !REUSE_FIXTURE && isNoLineTestConversation(S().conv) ? (noShift ? { nowMs: Date.parse(p.at), shiftDays: 0 } : frozenSceneNow(Date.parse(p.at), examClock.realNow())) : null;
+      const frozen = FROZEN_CLOCK && (FROZEN_ALL || (!REUSE_FIXTURE && isNoLineTestConversation(S().conv))) ? (noShift ? { nowMs: Date.parse(p.at), shiftDays: 0 } : frozenSceneNow(Date.parse(p.at), examClock.realNow())) : null;
       const shiftDays = frozen ? frozen.shiftDays : examShiftDays({ diffDays, noDateShift: !!(p as ExamProblem & { noDateShift?: boolean }).noDateShift, mode: process.env.EXAM_DATE_SHIFT,
         texts: [...p.context.map((m) => m.t), p.customer, p.staffText ?? "", ...(p.asks ?? []).flatMap((a) => [a.q, a.point]), ...(p.ng ?? [])] }).days; // 旧: 曜日を変えない（scenario-date-shift.shiftDaysFor と同じ）。10/09: 月の家賃の計算の問題（q060）はずらすと月の言い方（11月分・12月分）と食い違う＝spec の noDateShift
       // 10/09: 日付のずらしを会話・お客様の日だけの言い方・正解（要点・言ってはいけない事）に同じく当てる。判定にはずらした問題（ps）を渡す
@@ -2045,7 +2048,7 @@ async function main() {
       if (frozen) examClock.setExamClockSigned(examClock.realNow() - frozen.nowMs);
       // A: 使い回す回は、1回目に写しを作った時からの経過だけ時計を戻す（通の時刻からの経過を毎回写し直した時と同じに・exam-clock）
       const setupAt = reuse ? reuse.setupAt : examClock.realNow();
-      if (reuse) examClock.setExamClockOffset(examClock.realNow() - reuse.setupAt);
+      if (reuse && !frozen) examClock.setExamClockOffset(examClock.realNow() - reuse.setupAt); // 2026-11-30: 時計を固定した回は固定の今のまま（使い回しの戻しと重ねない）
       const delayMin = (p as { staffDelayMin?: number | null }).staffDelayMin;
       if (REPLAY_ELAPSED && typeof delayMin === "number" && times.length) {
         const target = Date.parse(times[times.length - 1]) + delayMin * 60_000;
@@ -2057,7 +2060,7 @@ async function main() {
       //   off（前の main の答え）の控えが当たらなかった（11/21〜 brain_full 1370組の主な出所が時計 216・時計を含む 876）。
       //   ブレインを呼ぶ直前に、時計を「仮の今＋3分」（最後の通は仮の今＋2分まで）に合わせ直す＝回ごと・off と on で同じ時刻を見る。
       //   時計の固定の回だけ（経過の再生 EXAM_REPLAY_ELAPSED・写しの使い回し --reuse-fixture は今まで通り）。止める: EXAM_CLOCK_ANCHOR=off
-      const anchorBrainClock = () => { if (frozen && !reuse && !(REPLAY_ELAPSED && typeof delayMin === "number") && examClockAnchorOn()) examClock.setExamClockSigned(examClock.realNow() - (frozen.nowMs + CLOCK_ANCHOR_LAG_MS)); };
+      const anchorBrainClock = () => { if (frozen && (!reuse || FROZEN_ALL) && !(REPLAY_ELAPSED && typeof delayMin === "number") && examClockAnchorOn()) examClock.setExamClockSigned(examClock.realNow() - (frozen.nowMs + CLOCK_ANCHOR_LAG_MS)); };
       // 連投の始まり（最後のお客様の通のまとまり）
       let burst = p.context.length; while (burst - 1 >= 0 && p.context[burst - 1].s === "customer") burst--;
       // 2026-10-16 引用返信（ExamMsg の lm/q/img）: 引用された通と引用した通を同じ新しい id でつなぐ（元の LINE の id は使わない）。

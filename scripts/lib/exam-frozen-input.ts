@@ -26,6 +26,8 @@ export function frozenSceneNow(atMs: number, realNowMs: number): { nowMs: number
 }
 
 export const frozenClockOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_FROZEN_CLOCK ?? "").trim().toLowerCase() !== "off";
+/** 2026-11-30 作業員L（q353・昼と夜で答えが変わる揺れの元）: 写しの使い回しと YUMA のレーンでも時計を固定する（既定 off・比べてから決める） */
+export const frozenClockAllOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_FROZEN_CLOCK_ALL ?? "").trim().toLowerCase() === "on";
 /** 2026-11-25 作業員A（#683）: ブレインを呼ぶ直前に時計を「仮の今＋3分」に合わせ直す（既定 on・=off で止まる）。最後の通は仮の今＋2分まで */
 export const examClockAnchorOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_CLOCK_ANCHOR ?? "").trim().toLowerCase() !== "off";
 export const CLOCK_ANCHOR_LAG_MS = 3 * 60_000;
