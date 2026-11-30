@@ -5,13 +5,15 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { nightZeroCostSteps } from "./lib/exam-night-jobs";
-import { loopCellsOf, loopCountsOf, loopGapsOf, loopMorningLine, scriptsReferencedIn, LOOP_STAGE_JA } from "./lib/loop-table";
+import { loopCellsOf, loopCountsOf, loopGapsOf, loopMorningLine, scriptsReferencedIn, LOOP_STAGE_JA, loopTableWithFoundations } from "./lib/loop-table";
+import { FOUNDATION_N } from "./lib/foundation-table";
 
 const auto = new Set<string>([
   ...nightZeroCostSteps("x.json").map((s) => s.args[0].replace(/^scripts\//, "").replace(/\.ts$/, "")),
   ...scriptsReferencedIn(readFileSync(join(__dirname, "self-improve.ts"), "utf8")),
 ]);
-const cells = loopCellsOf(auto, (n) => existsSync(join(__dirname, `${n}.ts`)));
+// 2026-11-30 作業員L: 土台の表の新しい分野も行にする（loopTableWithFoundations）
+const cells = loopCellsOf(auto, (n) => existsSync(join(__dirname, `${n}.ts`)), loopTableWithFoundations(FOUNDATION_N));
 const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
 const line = loopMorningLine(cells);
 console.log(line);

@@ -37,6 +37,7 @@ export const PART_KEYS_1130: Readonly<Record<string, readonly string[]>> = {
   "l.dealflow": ["deal_flow_intake"],
   "l.intake_reach": ["intake_staff_refresh", "material_parallel"],
 };
+import { FOUNDATION_N } from "./foundation-table";
 const CONDUCTOR_DUTY_BASE: readonly DutyRow[] = [
   { id: "n.promise", name: "約束", owner: "作業員L", have: ["read.overdue_promises"], use: ["conductor.our_side"], reflect: ["conductor.compose_roles"], parts: ["BRIEF_CARRY_TO_WRITER"], partKeys: ["check_promise_flow", "pickup_promise_flow", "now_fulfillable"] },
   { id: "n.chrono", name: "時系列", owner: "作業員L", have: ["read.timeline"], use: ["conductor.brief"], reflect: ["writer.situation"] },
@@ -58,7 +59,12 @@ const CONDUCTOR_DUTY_BASE: readonly DutyRow[] = [
   //   l.writer_reach＝指示書（conductor.brief）の決めが届いたかの記録（conductor.delivery）を経て書き手（writer.reply）に入る
   { id: "l.writer_reach", name: "統括の決めが書き手に届く", owner: "作業員L", have: ["conductor.brief"], use: ["conductor.delivery"], reflect: ["writer.reply"], parts: ["DELIVERY_CHECK"] },
 ];
-export const CONDUCTOR_DUTY: readonly DutyRow[] = CONDUCTOR_DUTY_BASE.map((r) => (PART_KEYS_1130[r.id]?.length ? { ...r, partKeys: [...new Set([...(r.partKeys ?? []), ...PART_KEYS_1130[r.id]])] } : r));
+/** 2026-11-30 作業員L（統括役の決め・表の自動の行）: 土台の表（FOUNDATION_N）にあって受け持ち表に無い土台を、3段とも空の行で足す（＝欠けとして出る・手の行は上書き分だけ）。純関数 */
+export function dutyRowsWithFoundations(base: readonly DutyRow[], foundations: ReadonlyArray<{ id: string; name: string; owner: string }>): DutyRow[] {
+  const have = new Set(base.map((r) => r.id));
+  return [...base, ...foundations.filter((f) => !have.has(f.id)).map((f) => ({ id: f.id, name: f.name, owner: f.owner, have: [], use: [], reflect: [] }))];
+}
+export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => (PART_KEYS_1130[r.id]?.length ? { ...r, partKeys: [...new Set([...(r.partKeys ?? []), ...PART_KEYS_1130[r.id]])] } : r));
 
 export type LinkStatus = { cut: ReadonlySet<string>; off: ReadonlySet<string>; unmeasured?: ReadonlySet<string> };
 export type StageState = "済" | "欠け" | "未確認";

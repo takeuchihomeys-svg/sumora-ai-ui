@@ -26,6 +26,12 @@ export const LOOP_TABLE: Readonly<Record<string, Readonly<Record<LoopStage, read
   費用: { find: ["audit-exam-cost-daily"], subdivide: ["audit-night-cost"], foundation: ["build-provider-scene-table"], link: [], close: ["audit-domain-close"] },
 };
 
+/** 2026-11-30 作業員L（統括役の決め・表の自動の行）: 土台の表（FOUNDATION_N の domain）にあって輪の表に無い分野を、5段とも空の行で足す（手の行はそのまま・上書き分だけ手で書く） */
+export function loopTableWithFoundations(foundations: ReadonlyArray<{ domain?: string }>, table = LOOP_TABLE): Readonly<Record<string, Readonly<Record<LoopStage, readonly string[]>>>> {
+  const out: Record<string, Readonly<Record<LoopStage, readonly string[]>>> = { ...table };
+  for (const f of foundations) if (f.domain && !out[f.domain]) out[f.domain] = { find: [], subdivide: [], foundation: [], link: [], close: [] };
+  return out;
+}
 export type LoopCell = { domain: string; stage: LoopStage; state: LoopState; scripts: string[]; auto: string[] };
 /** 段の状態（純関数）: auto＝自動で回っている台本の名前の集まり・exists＝台本があるか */
 export function loopCellsOf(auto: ReadonlySet<string>, exists: (name: string) => boolean, table = LOOP_TABLE): LoopCell[] {

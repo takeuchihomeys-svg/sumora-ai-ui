@@ -79,3 +79,11 @@ import { gapDomainOf, rankByWeakness, weakOfCompleteness, weakTopLine } from "..
   assert.match(weakTopLine(rk, new Set(["c1"])), /^- 今日いちばん弱い所 上位3.*1\. 統括（差 0\.3）・x（5）・細分化の案 なし｜2\. 統括（差 0\.3）・x（2）・細分化の案 あり｜3\. 分野なし/);
   console.log("gap-intake 弱さ×数 ok 7");
 }
+// 2026-11-30 作業員L: 渡し済みの頼み（handoffs.jsonl）
+import { handoffTitlesOf } from "../gap-intake";
+{
+  const now = Date.parse("2026-12-01T12:00:00+09:00");
+  const txt = ['{"at":"2026-11-30T10:00:00+09:00","to":"作業員L","title":"現状把握の物差しを毎晩1行"}', "壊れた行", '{"at":"2026-11-20T10:00:00+09:00","to":"作業員A","title":"古い頼み"}', ""].join("\n");
+  assert.deepEqual(handoffTitlesOf(txt, now), ["頼み（作業員L）: 現状把握の物差しを毎晩1行"], "7日の内だけ・壊れた行は飛ばす");
+  console.log("gap-intake 渡し済みの頼み ok 1");
+}

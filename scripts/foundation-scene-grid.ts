@@ -30,6 +30,8 @@ export const FOUNDATION_TERMS: Record<string, RegExp> = {
   "n.closing": /決めに行く|背中を押|クロージング|決め手|申込へ(?:の)?(?:誘|進|押)/,
 };
 /** 2026-11-29 作業員L: 場面で分けない土台（連携の部品・届き方と記録の土台＝返信の場面ごとの決まりを持たない）。場面の決まりの空きの欄に数えない */
+/** 名前 → 語（記号を外して文字どおり当てる） */
+export const termOfName = (name: string): RegExp | null => { const n = name.replace(/[（(].*$/, "").trim(); return n ? new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) : null; };
 export const SCENE_NOT_APPLICABLE = new Set(["l.dealflow", "l.intake_reach", "l.writer_reach", "n.lessons"]);
 /** 2026-11-29 竹内さん「全部推奨で」（確認の一覧【11】〜【14】）: 場面の札は後から付けず、表の側で場面の決まりに結ぶ行（KB の id の頭8字）。"*" は全部の場面。
  *   e0e83baa・adc4d260 はその場面の決まり（竹内さんの確認済み・ac10c447）／他は「場面ごとに分けず全場面の決まりで回す」の決定そのもの */
@@ -69,7 +71,8 @@ export async function sceneGrid(sb: any): Promise<{ scenes: string[]; grid: Scen
   const grid: SceneGridRow[] = [];
   for (const f of FOUNDATION_N) {
     if (SCENE_NOT_APPLICABLE.has(f.id)) continue;
-    const term = FOUNDATION_TERMS[f.id];
+    // 2026-11-30 作業員L（統括役の決め・表の自動の行）: 語の表に無い新しい土台は名前を語にする（行は FOUNDATION_N から自動・語は上書き分だけ手で書く）
+    const term = FOUNDATION_TERMS[f.id] ?? termOfName(f.name);
     const ms = f.measures.filter((m) => existsSync(m) || inOriginMain(m));
     const measure = ms.some((m) => SCENE_SPLIT.has(m)) ? "場面ごと" : ms.length ? "全体だけ" : "無い";
     const cells: Record<string, number> = {};

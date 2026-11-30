@@ -14,3 +14,17 @@ assert.ok(g.some((x) => x.what === "輪の段が手: X②細分化の案"));
 assert.ok(loopMorningLine(cells).includes("自動 2・手 1・無い 2"));
 assert.deepEqual(scriptsReferencedIn('run("scripts/foo-bar.ts"); await import("./baz-q"); // scripts/foo-bar.ts'), ["foo-bar", "baz-q"]);
 console.log("loop-table ok 5");
+// 2026-11-30 作業員L（統括役の決め・表の自動の行）: 土台の表の新しい分野・土台・名前から、輪の表・受け持ち表・場面の語が自動で出る
+import { loopTableWithFoundations } from "../loop-table";
+import { dutyRowsWithFoundations } from "../conductor-duty";
+import { termOfName } from "../../foundation-scene-grid";
+{
+  const t = loopTableWithFoundations([{ domain: "新しい分野" }, { domain: "返信" }, {}]);
+  assert.deepEqual(t["新しい分野"], { find: [], subdivide: [], foundation: [], link: [], close: [] }, "無い分野は5段とも空の行");
+  assert.ok(t["返信"].find.length > 0, "手の行はそのまま");
+  const d = dutyRowsWithFoundations([{ id: "n.a", name: "A", owner: "L", have: ["x"], use: [], reflect: [] }], [{ id: "n.a", name: "A2", owner: "A" }, { id: "n.new", name: "新しい", owner: "作業員A" }]);
+  assert.deepEqual(d.map((r) => [r.id, r.name, r.have.length]), [["n.a", "A", 1], ["n.new", "新しい", 0]], "手の行が上書き・無い土台は3段空");
+  assert.ok(termOfName("決めに行く（クロージング）")!.test("ここで決めに行く"), "括弧の後を外して名前を語に");
+  assert.equal(termOfName(""), null);
+  console.log("loop-table 表の自動の行 ok 5");
+}

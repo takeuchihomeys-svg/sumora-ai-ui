@@ -190,3 +190,15 @@ export function weakTopLine(ranked: readonly WeakRanked[], subdivided: ReadonlyS
   if (!top.length) return "- 今日いちばん弱い所: 穴なし";
   return `- 今日いちばん弱い所 上位${top.length}（弱さ×数・自己改善の渡しは上から1件ずつ）: ${top.map((x, i) => `${i + 1}. ${x.domain ?? "分野なし"}（差 ${Math.round(x.weak * 100) / 100}）・${x.gap.what}（${x.gap.count}）・細分化の案 ${subdivided.has(x.gap.key) ? "あり" : "なし"}`).join("｜")}`;
 }
+
+// ── 2026-11-30 作業員L（統括役の決め）: 渡し済みの頼み（統括役が <exam-cache>/handoffs.jsonl に1行ずつ書く）も「重ねない」に入れる
+//   1行の形: {"at":"2026-12-01T10:00:00+09:00","to":"作業員L","title":"現状把握の物差しを毎晩1行"}。7日の内の題をコミット名と同じに照らす（existingWorkOf）
+export type HandoffLine = { at: string; to?: string; title: string };
+export function handoffTitlesOf(text: string, nowMs: number, days = 7): string[] {
+  const out: string[] = [];
+  for (const l of text.split(/\r?\n/)) {
+    if (!l.trim()) continue;
+    try { const h = JSON.parse(l) as HandoffLine; const t = Date.parse(h.at); if (h.title && Number.isFinite(t) && nowMs - t <= days * 86_400_000 && t <= nowMs + 3_600_000) out.push(`頼み（${h.to ?? "-"}）: ${h.title}`); } catch { /* 壊れた行は飛ばす */ }
+  }
+  return out;
+}

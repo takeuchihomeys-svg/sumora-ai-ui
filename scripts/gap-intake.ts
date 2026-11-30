@@ -1,6 +1,6 @@
 // scripts/gap-intake.ts — 穴の集め口を流す（作業員L・2026-11-30・LLM なし・既定は記録だけ）
 //   読む物（ファイル）: <exam-cache>/exam-lessons-shadow.json・chain-pattern-candidates.json・ledger-on-prod.json・loop-table.json（輪の表）・conductor-marks の最新の scene-tree-*.json と *-shadow-aix-as-reply.json。
-//   重ねない: 台帳（--ledger=<json> か、--db の時だけ work_items の todo〜on を読む＝夜だけ）・作業員の枝のコミット名（git log・7日）。
+//   重ねない: 台帳（--ledger=<json> か、--db の時だけ work_items の todo〜on を読む＝夜だけ）・作業員の枝のコミット名（git log・7日）・渡し済みの頼み（<exam-cache>/handoffs.jsonl・7日）。
 //   閉じる: <exam-cache>/gap-history.json（晩ごとの数）と、直しのスイッチを on にした日（--db の時だけ work_item_events の to_stage=on）。
 //   書く物: <exam-cache>/gap-intake.json（朝の1枚の1行・試験の問題の候補）。--write の時だけ gap-history.json を足す（台帳には書かない＝まだ記録だけ）。
 //   実行: npx tsx --env-file=.env.local scripts/gap-intake.ts [--db] [--write] [--branches=HEAD,a-aix-1123]
@@ -70,6 +70,8 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
   for (const b of arg("branches", "HEAD,a-aix-1123").split(",").filter(Boolean)) {
     try { commits.push(...execFileSync("git", ["log", b, "--since=7.days", "--format=%s"], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean)); } catch { /* 枝が無ければ飛ばす */ }
   }
+  // 2026-11-30 作業員L（統括役の決め）: 渡し済みの頼み（handoffs.jsonl・統括役が書く）の題もコミット名と同じに照らす
+  try { const { handoffTitlesOf } = await import("./lib/gap-intake"); commits.push(...handoffTitlesOf(readFileSync(join(C, "handoffs.jsonl"), "utf8"), Date.now())); } catch { /* まだ無い */ }
   const histFile = join(C, "gap-history.json");
   const hist = rd<GapHistory>(histFile) ?? {};
   const r = intakeOf({ parts, ledger, commits, hist, onAt });

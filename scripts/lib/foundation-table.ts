@@ -7,7 +7,9 @@ export type FoundationRow = { id: string; name: string; owner: string; rules: st
   /** 2026-11-23 作業員N（台帳 #464）: 主の毎日の数がまだ書かれていない時に、同じ土台を測っている既にある数（どれか1つが7日に入っていれば本番の数字あり） */
   metricAlt?: string[];
   /** 2026-11-29 作業員A（#753・L の #858 と同じ扱い）: 物差しの値の元になる欄を作る親のスイッチ（どれか1つが on なら欄が埋まる）。どれも on でない間は、数が0でも「弱い」ではなく「on 待ち（親が off）」 */
-  waitOn?: string[] };
+  waitOn?: string[];
+  /** 2026-11-30 作業員L（統括役の決め・表の自動の行）: 輪の表の分野（無ければ輪の表に行を足さない）。新しい分野の土台を足すと輪の表に5段「無い」の行が自動で出る */
+  domain?: string };
 /** 親のスイッチがどれも on でない＝on 待ち（off の名前を返す）（純関数・状態は呼ぶ側が env と既定から渡す） */
 export function foundationOnWait(row: Pick<FoundationRow, "waitOn">, swOn: (name: string) => boolean): string[] {
   const w = row.waitOn ?? [];
