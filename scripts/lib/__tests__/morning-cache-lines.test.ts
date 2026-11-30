@@ -1,0 +1,31 @@
+// npx tsx scripts/lib/__tests__/morning-cache-lines.test.ts — 朝の1枚の晩の置き場の行の空打ち（2026-11-30 作業員L・一時の置き場だけ・DB なし）
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { morningCacheLines } from "../morning-cache-lines";
+
+const dir = mkdtempSync(join(tmpdir(), "mcl-"));
+try {
+  const now = Date.parse("2026-12-01T07:00:00+09:00");
+  const at = new Date(now - 6 * 3_600_000).toISOString(), old = new Date(now - 40 * 3_600_000).toISOString();
+  const w = (f: string, j: unknown) => writeFileSync(join(dir, f), JSON.stringify(j));
+  w("completeness.json", { at, morning: "- ★完成度 X" });
+  w("gap-intake.json", { at, morningWeak: "- 今日いちばん弱い所 上位3 Y", morning: "- 穴の集め口 Z\n- 新しい土台・地図の候補 U" });
+  w("owner-questions-pending.json", { at, rows: [{ topic: "場面の決まり" }, { topic: "場面の決まり" }, { topic: "新しい土台・地図" }] });
+  w("ledger-on-prod.json", { at, lifeAt: old, morning: "- 台帳の on と本番 L" });
+  w("loop-table.json", { at, morning: "- 輪の表 R" });
+  w("domain-close.json", { at: old, morning: "- 分野ごとの閉じる D" });
+  mkdirSync(join(dir, "night-a-1130")); const ma = join(dir, "night-a-1130", "morning-a.md"); writeFileSync(ma, "# A\n\n- 1\n- 2\n");
+  const t = new Date(now - 3_600_000); utimesSync(ma, t, t);
+  const r = morningCacheLines(dir, now);
+  assert.deepEqual(r.top, ["- ★完成度 X", "- 今日いちばん弱い所 上位3 Y"], "一番上: 完成度 → 弱い所");
+  const heads = ["- 穴の集め口", "- 新しい土台・地図の候補", "- 竹内さんへの質問の貯め口", "- 台帳の on と本番", "- 輪の表", "- A の朝の1枚"];
+  assert.equal(r.body.length, heads.length, "古い分野の閉じるは出さない");
+  heads.forEach((h, k) => assert.ok(r.body[k].startsWith(h), `本文の並び ${k}: ${r.body[k]}`));
+  assert.match(r.body[2], /記録だけ＝書くはずの行）: 3（場面の決まり 2・新しい土台・地図 1）/);
+  assert.match(r.body[3], /⚠ スイッチの一生の表が古い/);
+  assert.match(r.body[5], /morning-a\.md・3行）/);
+  assert.deepEqual(morningCacheLines(join(dir, "無い"), now), { top: [], body: [] }, "置き場が無くても落ちない");
+  console.log("morning-cache-lines ok 6");
+} finally { rmSync(dir, { recursive: true, force: true }); }

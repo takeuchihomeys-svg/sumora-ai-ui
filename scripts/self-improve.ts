@@ -123,7 +123,9 @@ async function main() {
   const doPolicy = !only || only === "policy", doMetrics = !only || only === "metrics", doChecks = !only, doCandidates = !only || only === "candidates", doCore = !only || only === "core";
   const lines: string[] = [`# 自己改善の統括 毎朝の1枚（${day} の分・${new Date(now + 9 * 3600e3).toISOString().slice(0, 16).replace("T", " ")} JST に作った・LLM なし）`, ""];
   // 2026-11-30 作業員L（竹内さん 11/30「完全に強化されるようになるまで」・統括役の頼み）: 完成度の1行を一番上に（晩の audit-completeness の completeness.json・36時間の内だけ）
-  try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/completeness.json`, "utf8")) as { at?: string; morning?: string }; if (j.morning && j.at && Date.now() - Date.parse(j.at) < 36 * 3_600_000) lines.push(j.morning, ""); } catch { /* 晩の数えがまだ無い */ }
+  //   2026-11-30 統括役の頼み（15:57）: 晩の置き場から作る行は morning-cache-lines に1つにまとめた（一番上＝完成度・今日いちばん弱い所 上位3／本文＝下の方の1か所）
+  const cacheLines = await (async () => { try { const [{ examCacheRoot }, { morningCacheLines }] = await Promise.all([import("./lib/llm-cassette"), import("./lib/morning-cache-lines")]); return morningCacheLines(examCacheRoot()); } catch { return { top: [] as string[], body: [] as string[] }; } })();
+  if (cacheLines.top.length) lines.push(...cacheLines.top, "");
 
   // 1 方針
   const { data: ptr } = await sb.from("owner_pointers").select("id,kinds,areas,said_at,state,quote,kb_draft,source").neq("state", "closed").limit(2000);
@@ -794,23 +796,8 @@ async function main() {
       const aq = j.autoQueue as { on?: boolean; picks?: Array<{ sw: string; ids: string[]; guards: string[]; usd: number }> } | undefined;
       if (aq?.picks?.length) lines.push(`  - 次の晩の組（EXAM_AUTO_QUEUE=${aq.on ? "on＝積んだ" : "off＝選んだだけ"}）: ${aq.picks.map((x) => `${x.sw}（${x.ids.length}+${x.guards.length}問・$${x.usd}）`).join("・")}・計 $${aq.picks.reduce((t, x) => t + x.usd, 0).toFixed(2)}`); } catch { /* 無い晩は出さない */ }
   }
-  // 2026-11-30 作業員L（統括役の頼み）: 分野ごとの閉じるの1行（晩の audit-domain-close が書く）
-  if (!only || doCandidates) {
-    try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/domain-close.json`, "utf8")) as { at?: string; morning?: string }; if (j.morning && j.at && Date.now() - Date.parse(j.at) < 36 * 3_600_000) lines.push(j.morning); } catch { /* 晩の数がまだ無い */ }
-  }
-  // 2026-11-30 作業員L（竹内さん 11/30「仕組化」）: 輪の表の1行（晩の audit-loop-table が書く）
-  if (!only || doCandidates) {
-    try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/loop-table.json`, "utf8")) as { at?: string; morning?: string }; if (j.morning && j.at && Date.now() - Date.parse(j.at) < 36 * 3_600_000) lines.push(j.morning); } catch { /* 晩の表がまだ無い */ }
-  }
-  // 2026-11-30 作業員L（統括役の最優先）: 穴の集め口の1行（晩の gap-intake が書く）
-  if (!only || doCandidates) {
-    try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/gap-intake.json`, "utf8")) as { at?: string; morning?: string }; if (j.morning && j.at && Date.now() - Date.parse(j.at) < 36 * 3_600_000) lines.push(j.morning); } catch { /* 晩の集めがまだ無い */ }
-  }
-  // 2026-11-30 作業員L（統括役の頼み）: 台帳の on と本番の照らし（晩の audit-ledger-on-prod が書く・食い違いは数え方の誤りの穴）
-  if (!only || doCandidates) {
-    try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/ledger-on-prod.json`, "utf8")) as { at?: string; lifeAt?: string | null; morning?: string };
-      if (j.morning && j.at && Date.now() - Date.parse(j.at) < 36 * 3_600_000) lines.push(`${j.morning}${j.lifeAt && Date.now() - Date.parse(j.lifeAt) > 36 * 3_600_000 ? "（⚠ スイッチの一生の表が古い）" : ""}`); } catch { /* 晩の照らしがまだ無い */ }
-  }
+  // 2026-11-30 作業員L（統括役の頼み 15:57）: 晩の置き場の行（穴の集め口・新しい土台／地図の候補・質問の貯め口・台帳の on と本番・輪の表・分野の閉じる・A の朝の1枚への道）を決まった並びで（scripts/lib/morning-cache-lines）
+  if (!only || doCandidates) lines.push(...cacheLines.body);
   // 2026-11-30 作業員L（#664 ⑤・統括役の決め）: 約束の知らせ2つの shadow（数日見せてから on を竹内さんに聞く）
   if (!only || doCandidates) {
     try { const { examCacheRoot } = await import("./lib/llm-cassette"); const { readFileSync: rf } = await import("node:fs"); const j = JSON.parse(rf(`${examCacheRoot()}/promise-reminders.json`, "utf8")) as { at?: string; perDay?: number; dueSoonMissedTotal?: number; missedAll?: number; weekendTotal?: number; days?: unknown[] };
