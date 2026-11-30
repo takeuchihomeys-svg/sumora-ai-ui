@@ -93,5 +93,7 @@ async function main() {
     }
   }
   console.log(`\n境目の表の案（n≥${min}・7割以上）:\n${cands.map((c) => `- ${c}`).join("\n") || "- なし"}`);
+  // 2026-11-30: 朝の1枚（scripts/morning-a-digest.ts）が読む json
+  const json = arg("json"); if (json) { const { writeFileSync } = await import("node:fs"); writeFileSync(json, JSON.stringify({ builtAt: new Date().toISOString(), kind: "a744", n: rows.length, decided: cands })); console.log(`書いた: ${json}`); }
 }
 if (require.main === module) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

@@ -42,7 +42,32 @@ export function nightStartMs(nowMs: number): number {
   const noon = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 12) - 9 * 3600_000;
   return nowMs >= noon ? noon : noon - 86_400_000;
 }
-export type NightJob = { label: string; createdAt: string; usd: number };
+export type NightJob = { label: string; createdAt: string; usd: number;
+  /** 2026-11-30 作業員A（EXAM_GATE_ACTUAL_RATIO）: 依頼の状態・見込み・終わった依頼の実際の額（比を作る元・無ければ今まで通り） */
+  state?: "done" | "running" | "queued"; planUsd?: number | null; actualUsd?: number | null };
+
+/**
+ * 2026-11-30 作業員A（輪の表 費用の④つなぎ・統括役の決め: EXAM_GATE_ACTUAL_RATIO・既定 off・段階で読む・試験の係の側だけ）:
+ *   晩の上限の関所は、まだ流れていない依頼を見込みで数える（11/21: 実際 約 $2 の晩を見込みで $19.80 と数えた）。竹内さんの上限は実際の額。
+ *   前の nights 晩に終わった依頼の 実際÷見込み の比（minJobs 本以上・0.2〜1.5 に丸める）を、まだ流れていない依頼と新しい依頼の見込みに掛ける。
+ *   比が作れない時は null（今まで通り）
+ */
+export const ACTUAL_RATIO_MIN = 0.2, ACTUAL_RATIO_MAX = 1.5;
+export function actualRatioOf(jobs: ReadonlyArray<NightJob>, nowMs: number, o: { nights?: number; minJobs?: number } = {}): { ratio: number | null; n: number; planUsd: number; actualUsd: number } {
+  const nights = o.nights ?? 3, minJobs = o.minJobs ?? 3;
+  const from = nightStartMs(nowMs) - nights * 86_400_000, to = nightStartMs(nowMs);
+  const xs = jobs.filter((j) => j.state === "done" && (j.planUsd ?? 0) > 0 && j.actualUsd != null && Number.isFinite(j.actualUsd) && Date.parse(j.createdAt) >= from && Date.parse(j.createdAt) < to);
+  const plan = xs.reduce((s, j) => s + (j.planUsd as number), 0), act = xs.reduce((s, j) => s + Math.max(0, j.actualUsd as number), 0);
+  if (xs.length < minJobs || plan <= 0) return { ratio: null, n: xs.length, planUsd: plan, actualUsd: act };
+  const r = Math.min(ACTUAL_RATIO_MAX, Math.max(ACTUAL_RATIO_MIN, act / plan));
+  return { ratio: Math.round(r * 100) / 100, n: xs.length, planUsd: Math.round(plan * 100) / 100, actualUsd: Math.round(act * 100) / 100 };
+}
+/** 比を掛けた晩の関所（純関数）: 終わった依頼はそのまま（実際の額）・まだの依頼と新しい依頼は 見込み×比 */
+export function nightBudgetGateRatio(jobs: ReadonlyArray<NightJob>, newUsd: number, nowMs: number, cap: number | null, ratio: number): { go: boolean; usedUsd: number; why: string } {
+  const scaled = jobs.map((j) => (j.state && j.state !== "done" ? { ...j, usd: Math.max(0, Number(j.usd) || 0) * ratio } : j));
+  const g = nightBudgetGate(scaled, newUsd * ratio, nowMs, cap);
+  return { ...g, why: `${g.why}（見込み×実際の比 ${ratio}）` };
+}
 export function nightBudgetGate(jobs: ReadonlyArray<NightJob>, newUsd: number, nowMs: number, cap: number | null): { go: boolean; usedUsd: number; why: string } {
   if (cap == null) return { go: true, usedUsd: 0, why: "晩の上限なし" };
   const start = nightStartMs(nowMs);

@@ -23,7 +23,7 @@ assert.deepEqual(stagedNameCheck(["A_ON", "B_ON"], new Set(["A_ON", "C_ON"]), ne
   const { STAGED_SWITCHES } = require("../../../app/lib/switch-stage") as typeof import("../../../app/lib/switch-stage");
   const k = stagedNameCheck(STAGED_SWITCHES.map((x) => x.name), new Set(scanStagedOnNames(join(__dirname, "..", "..", "..", "app", "lib"))), new Set(r.staged.filter((x) => allow.has(x))));
   // 2026-11-30 作業員L（merge-1130）: app/api で読む物（VIEWING_SYNC・POST /api/viewings）も「段階で読んでいる」に数える（許しの一覧の点検は今までどおり app/lib だけ）
-  const apiStaged = new Set(scanStagedOnNames(join(__dirname, "..", "..", "..", "app", "api")));
+  const apiStaged = new Set([...scanStagedOnNames(join(__dirname, "..", "..", "..", "app", "api")), ...scanStagedOnNames(join(__dirname, "..", ".."))]); // 2026-11-30: scripts で読む物（A の EXAM_GATE_ACTUAL_RATIO・BUDGET_FORECAST_ADVICE）も
   assert.deepEqual(k.listedOnly.filter((x) => !apiStaged.has(x)), [], `名簿にあるのに stagedOn で読んでいない: ${k.listedOnly.join(",")}`);
   assert.deepEqual(k.unlisted, [], `stagedOn で読んでいるのに名簿（STAGED_SWITCHES）に無い: ${k.unlisted.join(",")}（rollout-watch が見張らない）`);
   assert.deepEqual(k.staleAllow, [], `段階で読むようになったのに許しの一覧に残っている: ${k.staleAllow.join(",")}（stage-coverage-allowlist.json から外す）`);

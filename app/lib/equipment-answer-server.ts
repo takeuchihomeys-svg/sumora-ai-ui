@@ -8,6 +8,7 @@
 //     unit_key='eqtext|<画像URLのハッシュ>'。画像で分析の読み取り SHEET_PROMPT_VERSION とは版が違うので、そちらの引き当てには混ざらない）
 //   ・写真の中の設備（コンロ等）は読ませない（equipment-question.ts の説明: DeepSeek は両向きに読み違えた）
 //   ・読めない・時間切れは「材料なし」（呼び出し側は今まで通り）。Claude には倒さない
+import { equipTextLooseOn, fillLoosePartial, equipInstallOnlySplitOn, splitInstallOnly } from "./listing-equipment-loose";
 import { createHash } from "node:crypto";
 import { supabase } from "@/app/lib/supabase-server";
 import { callDeepSeekRead } from "@/app/lib/vision-alt-provider";
@@ -100,6 +101,10 @@ export type EquipmentAnswerMaterial = {
   question: EquipmentQuestion; plan: EquipAnswerPlan; note: string;
   /** どこから読んだか（監査・ログ用）: pdf＝文字層・image_saved／image_read＝画像から写した設備欄・none＝読めない */
   sources: Array<{ name: string; roomNo: string | null; source: "pdf" | "image_saved" | "image_read" | "none"; ms: number }>;
+  /** 2026-11-30 作業員A（#479・EQUIP_TEXT_LOOSE=on の時だけ）: 資料の言い換えから有るに上げた項目の数（印 equip_text_loose） */
+  looseFilled?: number;
+  /** 2026-11-30 作業員A（#479・EQUIP_INSTALL_ONLY_SPLIT=on の時だけ）: 設置可の書き方だけで 有る にしていた項目を言い分けた数（印 equip_install_only） */
+  installSplit?: number;
 };
 
 /**
@@ -134,26 +139,35 @@ export async function loadEquipmentAnswer(o: {
   const targets = pickEquipmentTargets(o.customerText, (sent ?? []) as SentPropertyLite[], { askedAt, quotedImageUrl, customerImageAts });
   if (!targets.length) return null;
   const sources: EquipmentAnswerMaterial["sources"] = [];
+  const looseOn = equipTextLooseOn(); let looseFilled = 0;
+  const installOn = equipInstallOnlySplitOn(); let installSplit = 0;
   const properties: EquipPropertyAnswer[] = await Promise.all(targets.map(async (t) => {
     const t0 = Date.now();
     const pk = pickupMaterialUsable(question.topics, t.room_no) ? await loadPickupMaterial(t.property_name, t.room_no).catch(() => null) : null;
     const eq = pk?.pdfText ? parseListingEquipment(pk.pdfText) : null;
     // 2026-09-29 反証: 文字層の「〇〇なし」を有ると読む穴（採点側は別の話）→ 質問に答える時だけ安全側に下げる
     let text: Partial<Record<EquipKey, EquipFact>> | null = eq?.hasText ? downgradeNegatedItems(eq.items, pk?.pdfText) : null;
-    let textLabel = "資料の設備欄";
+    let textLabel = "資料の設備欄"; let sheetRaw: string | null = null;
     let src: EquipmentAnswerMaterial["sources"][number]["source"] = text ? "pdf" : "none";
     if (!text && t.image_url) {
       const r = await readSheetEquipText(t.image_url, { conversationId: o.conversationId, timeoutMs: o.timeoutMs });
       text = textItemsFromSheetText(r.facts);
       textLabel = "資料の画像の設備欄";
       src = r.source === "saved" ? "image_saved" : r.source === "read" ? "image_read" : "none";
+      sheetRaw = r.facts?.equip_text ?? null;
+      if (looseOn && text) { const lf = fillLoosePartial(text, r.facts?.equip_text); text = lf.items; looseFilled += lf.filled.length; }
+    } else if (looseOn && text) {
+      // 2026-11-30 作業員A（#479・既定 off）: 厳しい読みが記載なしの項目だけ、言い換え（カウンター付キッチン・ガス2口 等）で有るに上げる（ng・有るは触らない）
+      const lf = fillLoosePartial(text, pk?.pdfText); text = lf.items; looseFilled += lf.filled.length;
     }
+    // 2026-11-30 作業員A（#479・既定 off）: 「ガスコンロ設置可」の書き方しか無い項目は 有る と答えない（記載なし＋設置可の書き方だけ、と言い分ける）
+    if (installOn && text) { const sp = splitInstallOnly(text, src === "pdf" ? pk?.pdfText : sheetRaw); text = sp.items; installSplit += sp.split.length; }
     sources.push({ name: t.property_name, roomNo: t.room_no, source: src, ms: Date.now() - t0 });
     const answers = question.topics.map((topic) => resolveEquipAnswer(topic, { text, textLabel, plan: pk?.plan ?? null }));
     return { name: t.property_name, roomNo: t.room_no, by: t.by, answers, materialRead: !!text };
   }));
   const plan = equipAnswerPlan(properties);
-  return { question, plan, note: buildEquipmentAnswerNote(plan), sources };
+  return { question, plan, note: buildEquipmentAnswerNote(plan), sources, ...(looseFilled ? { looseFilled } : {}), ...(installSplit ? { installSplit } : {}) };
 }
 
 /** 時間の枠つき（返信生成・ブレインは待ちすぎない）。枠を過ぎたら null＝今まで通り */

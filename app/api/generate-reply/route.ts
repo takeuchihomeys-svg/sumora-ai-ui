@@ -3151,7 +3151,12 @@ async function applyAixGateAndRespond(
 // ─── POST ────────────────────────────────────────────────────────────────────
 // 2026-09-26: リクエストごとに「DeepSeek に渡す時刻の線」の箱を開ける（app/lib/deepseek-scope.ts）。
 //   線を引くまでの呼び出し・名札の無い中の判定（最終チェック等）も、出口（llm-alt-provider）がこの箱の印で守る
+// 2026-11-30 作業員A（#152・統括役の決め）: 書き手の側で約束の統一の読み（PROMISE_READ_UNIFIED）を使った所を1回の下書きごとに数える器で包む（記録だけ・中身は変えない）
 export async function POST(req: NextRequest) {
+  const { withPromiseReadMarks } = await import("@/app/lib/promise-read-mark-server");
+  return withPromiseReadMarks(() => postGenerateReply(req));
+}
+async function postGenerateReply(req: NextRequest) {
   return runInDeepseekScope(() => runInRulesOverlayScope(() => handleGenerateReply(req)));
 }
 
@@ -8125,6 +8130,8 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
             // ⚠️ 必ず【最後】のトレーラーとして出力する（SUGGESTED_AIX より後）。
             //    以前 STOP_REASON→SUGGESTED_AIX の順で出力していたため、呼び出し元の末尾アンカー抽出が失敗し
             //    タグ入りドラフトが ai_draft に保存されるバグが発生した（2026-07 修正済み）
+            // 2026-11-30 作業員A（#152・統括役の決め）: 約束の統一の読みを使った所の数（器の中・数がある時だけ1行のログ・本文とトレーラーは変えない）
+            try { const { promiseReadMarksNow } = await import("@/app/lib/promise-read-mark-server"); const pm = promiseReadMarksNow(); if (pm) console.log(JSON.stringify({ tag: "writer:promise-read-unified", conversationId, total: pm.total, sites: pm.sites })); } catch { /* 印だけ */ }
             if (includeStopReason && !isTemplateOptimize) {
               controller.enqueue(encoder.encode(`\n<<<STOP_REASON:${String(genStopReason ?? "unknown")}>>>`));
             }

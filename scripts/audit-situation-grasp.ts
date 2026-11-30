@@ -4,6 +4,7 @@
 //   × 録音の入力（llm-cassette の brain_fresh）で、欄ごとに 持っていた／DB にあったのに持っていなかった／DB にも無かった／食い違い を数え、
 //   竹内さん本人の番で割合を出す。その番の道の当たり（本質の道 essence.ok・最終の道 score.path）と、どの欄の把握漏れが重なるかも並べる。
 // 実行: npx tsx scripts/audit-situation-grasp.ts --results=<jsonl,…> [--problems=<dir>] [--cassette=<dir>] [--json=<出力>] [--all（竹内さん以外の番も）] [--write]
+// 2026-11-30 作業員A（統括役の決め）: 竹内さん本人の番が0なら --write でも書かない（空の行で「測れた」にしない）。晩の読みは L の --latest=N（A の --since-hours は合わせで外した・同じ手が2つ並ぶため）
 import { readFileSync, existsSync, readdirSync, writeFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { graspOfTurn, tallyGrasp, graspLine, GRASP_FIELDS, FIELD_LABEL, type GraspRow, type ProblemLike, type Grasp } from "./lib/situation-grasp";
@@ -57,7 +58,8 @@ for (const k of GRASP_FIELDS) {
 }
 if (arg("json")) writeFileSync(resolve(process.cwd(), arg("json")), JSON.stringify(target, null, 1));
 // --write: cron_run_logs に cron_name=situation-grasp の1行（毎朝の拾い上げの「把握漏れの多い欄」・呼ぶのは作業員H の朝の cron か手元）
-if (args.includes("--write")) {
+if (args.includes("--write") && !target.length) console.log("竹内さん本人の番が0＝書かない");
+else if (args.includes("--write")) {
   void (async () => {
     const { createClient } = await import("@supabase/supabase-js");
     const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });

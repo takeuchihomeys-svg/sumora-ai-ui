@@ -64,6 +64,25 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "date_wish_s3_fired", name: "BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", owner: "作業員A", mark: "date_wish_s3_fired" },
   { key: "demote_date_wish_s3", name: "BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3（決め打ちを下げた番）", owner: "作業員A", mark: "demote_date_wish_s3" },
   { key: "equip_wish", name: "EQUIPMENT_WISH_LOOKUP", owner: "作業員A", mark: "equip_wish" },
+  { key: "material_fetch_got", name: "ブレインが無いと書いた材料を取りに行って取れた数（BRAIN_MATERIAL_FETCH）", owner: "作業員A", mark: "material_fetch_got" }, // 2026-11-30 built_off の印 #124
+  { key: "contract_pet_cleaning", name: "契約条件の網がペット・クリーニング代を受け持った番（CONTRACT_TERMS_PET_CLEANING）", owner: "作業員A", mark: "contract_pet_cleaning" }, // 2026-11-30 built_off の印 #374
+  { key: "send_combo", name: "返信と AIX の組を記録した番（SEND_COMBO_TABLE）", owner: "作業員A", mark: "send_combo" }, // 2026-11-30 built_off の印 #407
+  { key: "route_ack_setup_not_today", name: "段取りの後のお礼で次の一手を選び直した番（APPLY_ROUTE_ACK_SETUP_NOT_TODAY）", owner: "作業員A", mark: "route_ack_setup_not_today" }, // 2026-11-30 built_off の印 #871
+  { key: "route_greeting_sent_skip", name: "今日ご挨拶を送った番で次の一手を選び直した番（APPLY_ROUTE_GREETING_SENT_SKIP）", owner: "作業員A", mark: "route_greeting_sent_skip" }, // 2026-11-30 built_off の印 #872
+  { key: "focus_guard", name: "触れない話題の決まりが入口の統括の指示文に入った番（CONDUCTOR_FOCUS_GUARD）", owner: "作業員A", mark: "focus_guard" }, // 2026-11-30 built_off の印 #73
+  { key: "opener_schema", name: "ブレインが書き出しの欄に答えた番（BRAIN_OPENER_SCHEMA）", owner: "作業員A", mark: "opener_schema" }, // 2026-11-30 built_off の印 #133
+  { key: "route_type_material", name: "番の型の材料を足した番（BRAIN_ROUTE_TYPE_MATERIAL）", owner: "作業員A", mark: "route_type_material" }, // 2026-11-30 built_off の印 #155
+  { key: "first_contact_self_send", name: "初回にお客様が物件を送ると言った番を返信にした（FIRST_CONTACT_SELF_SEND_REPLY）", owner: "作業員A", mark: "first_contact_self_send" }, // 2026-11-30 built_off の印 #248
+  { key: "fast_slow", name: "速く（1）・じっくり（2）に分けた番（BRAIN_FAST_SLOW）", owner: "作業員A", mark: "fast_slow" }, // 2026-11-30 built_off の印 #254
+  { key: "screenshot_speaker", name: "スクショの話し手の札を付けた行の数（BRAIN_SCREENSHOT_SPEAKER）", owner: "作業員A", mark: "screenshot_speaker" }, // 2026-11-30 built_off の印 #468
+  { key: "check_result_state", name: "確認の結果の状態の行を足した番（CHECK_RESULT_STATE）", owner: "作業員A", mark: "check_result_state" }, // 2026-11-30 built_off の印 #615
+  { key: "substate_also_at", name: "駅の中の状態を隣の駅として合わせた番（ROUTE_SUBSTATE_ALSO_AT）", owner: "作業員A", mark: "substate_also_at" }, // 2026-11-30 built_off の印 #619
+  { key: "route_lapsed_viewing", name: "内覧が流れた分かれ道を開いた番（VIEWING_LAPSED_BRANCH）", owner: "作業員A", mark: "route_lapsed_viewing" }, // 2026-11-30 built_off の印 #621
+  { key: "ack_form_count_aix", name: "了承の番の数の1行が材料に入った番（ACK_FORM_COUNT_WITH_AIX）", owner: "作業員A", mark: "ack_form_count_aix" }, // 2026-11-30 built_off の印 #625
+  { key: "brief_read_extra", name: "指示書に入った読む口の数（BRIEF_READ_EXTRA）", owner: "作業員A", mark: "brief_read_extra" }, // 2026-11-30 built_off の印 #674
+  { key: "uptake_desk", name: "受け取られ方を AIX の統括へ（UPTAKE_TO_AIX_DESK）", owner: "作業員A", mark: "uptake_desk" }, // 2026-11-30 訴求の持つ→使う
+  { key: "equip_install_only", name: "設置可の書き方だけの設備を言い分ける（EQUIP_INSTALL_ONLY_SPLIT）", owner: "作業員A", mark: "equip_install_only" }, // 2026-11-30 #479
+  { key: "equip_text_loose", name: "資料の設備欄の言い換えを読む（EQUIP_TEXT_LOOSE）", owner: "作業員A", mark: "equip_text_loose" }, // 2026-11-30 #479
   { key: "exchange", name: "CONDUCTOR_EXCHANGE_LEDGER_BRAIN", owner: "作業員A", mark: "exchange" },
   { key: "exchange_intake", name: "CONDUCTOR_EXCHANGE_LEDGER", owner: "作業員A", mark: "exchange_intake" },
   { key: "far_move_in_search_now", name: "入居が先の今から探す（#737）", owner: "作業員A", mark: "far_move_in_search_now" },

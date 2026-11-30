@@ -11,6 +11,7 @@
 import { splitOurPartsFine, aixPart, splitTheirParts, OUR_PART_KIND_LABEL, EXPECT_LABEL, THEIR_PART_LABEL, type OurPart, type TheirPart } from "./our-part-types";
 import { AIX_JA, pickJa, type OurSideMsg, type OurSideAix } from "./conductor-our-side";
 import { promiseReadUnifiedOn, openPromises, PROMISE_READ_KIND_JA } from "./promise-read";
+import { notePromiseRead } from "./promise-read-mark";
 import { unansweredAsks, ASK_TOPIC_JA } from "./unanswered-asks";
 
 type Env = Record<string, string | undefined>;
@@ -86,6 +87,7 @@ export function buildExchangeLedger(o: { msgs: ReadonlyArray<OurSideMsg>; aix: R
   if (promiseReadUnifiedOn()) {
     for (const p of openPromises({ msgs: o.msgs, aix: o.aix, nowMs: o.nowMs, days: o.days ?? 7 }).filter((x) => x.at >= winStart)) {
       open.push({ kind: "our_promise_unkept", what: `${PROMISE_READ_KIND_JA[p.kind]}「${p.sentence.slice(0, 30)}」`, at: p.at, overdue: !p.waiting && p.elapsedH > 24 });
+      notePromiseRead("exchange_ledger"); // 2026-11-30 作業員A（#152・統括役の決め）: 統一の読みで約束を見つけた所の記録だけの印（中身は変えない）
     }
   }
   // 送った物件（文の物件・物件の AIX）の最後の1つに反応が無いか
