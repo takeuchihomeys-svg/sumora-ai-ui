@@ -112,7 +112,7 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
   const wLine = weakTopLine(ranked, subdivided);
   console.log(wLine);
   const weakTop = ranked.slice(0, 3).map((x) => ({ key: x.gap.key, domain: x.domain, weak: x.weak, what: x.gap.what, count: x.gap.count, subdivided: subdivided.has(x.gap.key) }));
-  writeFileSync(join(C, "gap-intake.json"), JSON.stringify({ at: new Date().toISOString(), day, ...r, weakTop, morning: [line, wLine, uLine].filter(Boolean).join("\n"), ...(unplaced ? { unplaced: { unplaced: unplaced.unplaced, byKind: unplaced.byKind, proposals: unplaced.proposals.length, needsOwner: unplaced.proposals.filter((p) => p.needsOwner).length } } : {}) }, null, 1));
+  writeFileSync(join(C, "gap-intake.json"), JSON.stringify({ at: new Date().toISOString(), day, ...r, weakTop, morning: [line, wLine, uLine].filter(Boolean).join("\n"), ...(unplaced ? { unplaced: { unplaced: unplaced.unplaced, byKind: unplaced.byKind, proposals: unplaced.proposals.length, needsOwner: unplaced.proposals.filter((p) => p.needsOwner).length, items: unplaced.proposals.slice(0, 30).map((p) => ({ name: p.name, n: p.n, top: p.top, share: p.share, needsOwner: p.needsOwner, why: p.why, part: p.part, convs: p.convs })) } } : {}) }, null, 1));
   if (process.argv.includes("--write")) writeFileSync(histFile, JSON.stringify(appendHistory(hist, r.gaps, day)));
   process.exitCode = 0;
 })().catch((e) => { console.error(e); process.exitCode = 1; });

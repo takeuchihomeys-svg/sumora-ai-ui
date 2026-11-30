@@ -132,6 +132,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "穴の集め口（gap-intake.json）", args: ["scripts/gap-intake.ts", "--db", "--write"], timeoutMin: 5 },
     // 2026-11-30 作業員L（統括役の頼み）: 完成度の1行（輪の表・gap-intake の後・朝の1枚の一番上・止まった段は次の晩の gap-intake が穴として読む）
     { name: "完成度の1行（completeness.json）", args: ["scripts/audit-completeness.ts", "--db", "--write"], timeoutMin: 3 },
+    // 2026-11-30 作業員L（竹内さん 11/30「貯めればよい」・統括役の頼み）: 竹内さんの決めが要る物を owner_questions に貯める口。初めの数晩は --write なし＝書くはずの行を owner-questions-pending.json に（統括役が読む）・答えから設計知見の下書き
+    { name: "竹内さんへの質問の貯め口（記録だけ）", args: ["scripts/owner-question-intake.ts", "--db", "--kb-drafts"], timeoutMin: 3 },
     // 2026-11-29 作業員L: 最後に置く（作業員A の audit-night-results --lessons-out の後＝その晩の json を読む）
     // 2026-11-29 作業員L: 作業員A の audit-night-results --lessons-out（同じ印の頭の -exam-lessons.json）も読む（無ければ今まで通り・A の仕事はこの前に置く）
     { name: "試験の外れ→統括の学びの下書き", args: ["scripts/exam-lessons-shadow.ts", "--days=7", "--write", `--from=${jsonPath.replace(/\.json$/, "-exam-lessons.json")}`], timeoutMin: 5 },

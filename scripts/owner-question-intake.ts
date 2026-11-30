@@ -1,0 +1,52 @@
+// scripts/owner-question-intake.ts — 輪の「竹内さんの決めが要る」を owner_questions に貯める口（作業員L・2026-11-30・LLM なし）
+//   読む: --dir=<A の晩の置き場>（無ければ exam-cache の一番新しい night-a-*）の *.json の plan（needsOwner）・<exam-cache>/gap-intake.json の unplaced.items（gap-unplaced の案）。
+//   既定は記録だけ: 書くはずの行を <exam-cache>/owner-questions-pending.json に（初めの数晩は統括役が読む）。--db で表にある dedupe_key と照らし、--write の時だけ表に足す（重ねない）。
+//   --kb-drafts（--db と一緒）: 答えが入って設計知見がまだの行 → <exam-cache>/owner-answers-kb-drafts-<日>.json（kb-insert の JSON の下書き・入れるのは統括役）
+//   実行: npx tsx --env-file=.env.local scripts/owner-question-intake.ts [--dir=<置き場>] [--db] [--write] [--kb-drafts]
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { examCacheRoot } from "./lib/llm-cassette";
+import { questionOfPlan, questionOfUnplaced, dedupeQuestions, kbDraftOfAnswer, type OwnerQuestionRow, type PlanLike, type UnplacedLike } from "./lib/owner-question-intake";
+import { plansOf } from "./morning-a-digest";
+
+const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
+const C = examCacheRoot();
+const rd = <T>(f: string): T | null => { try { return JSON.parse(readFileSync(f, "utf8")) as T; } catch { return null; } };
+const KINDS = ["gap_subdivide", "gap_unplaced", "scene_rule_gap"];
+
+(async () => {
+  const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+  const dir = arg("dir") || (() => { try { const d = readdirSync(C).filter((f) => /^night-a-/.test(f)).sort().pop(); return d ? join(C, d) : ""; } catch { return ""; } })();
+  const rows: OwnerQuestionRow[] = [];
+  if (dir && existsSync(dir)) {
+    for (const f of readdirSync(dir).filter((x) => x.endsWith(".json"))) {
+      const j = rd<unknown>(join(dir, f)); if (!j) continue;
+      for (const p of plansOf(f, j)) { const q = questionOfPlan(p.name, p.plan as PlanLike); if (q) rows.push(q); }
+    }
+  }
+  const gi = rd<{ unplaced?: { items?: UnplacedLike[] } }>(join(C, "gap-intake.json"));
+  for (const p of gi?.unplaced?.items ?? []) if (p.needsOwner || p.n >= 5) rows.push(questionOfUnplaced(p));
+  let existing = new Set<string>();
+  let sb: import("@supabase/supabase-js").SupabaseClient | null = null;
+  if (process.argv.includes("--db")) {
+    const { createClient } = await import("@supabase/supabase-js");
+    sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
+    const { data } = await sb.from("owner_questions").select("dedupe_key").like("dedupe_key", "loop:%").limit(5000);
+    existing = new Set(((data ?? []) as Array<{ dedupe_key: string | null }>).map((r) => r.dedupe_key ?? "").filter(Boolean));
+  }
+  const fresh = dedupeQuestions(rows, existing);
+  console.log(`- 竹内さんへの質問の貯め口（owner_questions・${dir ? dir.split(/[\\/]/).pop() : "置き場なし"}）: 新しい ${fresh.length}（元 ${rows.length}・表にもうある ${rows.length - fresh.length}）${process.argv.includes("--write") ? "・書いた" : "・記録だけ"}`);
+  for (const r of fresh.slice(0, 8)) console.log(`  [${r.topic}] ${r.question.slice(0, 80)}｜推奨: ${r.recommended ?? "-"}`);
+  writeFileSync(join(C, "owner-questions-pending.json"), JSON.stringify({ at: new Date().toISOString(), day, dir, rows: fresh }, null, 1));
+  if (sb && process.argv.includes("--write") && fresh.length) {
+    const { error } = await sb.from("owner_questions").upsert(fresh, { onConflict: "dedupe_key", ignoreDuplicates: true });
+    if (error) console.warn("owner_questions に書けない:", error.message);
+  }
+  if (sb && process.argv.includes("--kb-drafts")) {
+    const { data } = await sb.from("owner_questions").select("id, topic, question, recommended, answer, answered_at, source_kind, source_ref").in("source_kind", KINDS).not("answer", "is", null).is("kb_id", null).limit(200);
+    const drafts = ((data ?? []) as Array<Parameters<typeof kbDraftOfAnswer>[0]>).map(kbDraftOfAnswer);
+    writeFileSync(join(C, `owner-answers-kb-drafts-${day}.json`), JSON.stringify(drafts, null, 1));
+    console.log(`  答えから設計知見の下書き ${drafts.length}（owner-answers-kb-drafts-${day}.json・入れるのは統括役）`);
+  }
+  process.exitCode = 0;
+})().catch((e) => { console.error(e); process.exitCode = 1; });
