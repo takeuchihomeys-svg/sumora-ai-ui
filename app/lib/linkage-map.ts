@@ -76,7 +76,7 @@ export type LinkageRow = {
   /** 2026-11-29 作業員L: 作る側が材料の行を min 以上になるまでわざと読まない部品（数を待つ）。足りない間は on 待ち（parent_off と同じ扱い・つながり % の分母の外） */
   supplyMin?: { table: string; where?: Record<string, string | boolean>; min: number; why: string };
   /** 2026-11-30 作業員L（統括役の頼み）: その係が動く番だけを分母にする（meta の道 path の値が eq の番だけ）。無ければ全部の番で割る（今まで通り）。src=meta の行だけ効く */
-  denomWhere?: { path: string; eq: string; why: string };
+  denomWhere?: { path?: string; eq?: string; /** 2026-11-30: 道と値で書けない条件（作る側のコードの条件と同じ式） */ test?: (meta: Record<string, unknown>) => boolean; why: string };
 };
 
 const M = (path: string): FillSpec => ({ src: "meta", path });
@@ -90,6 +90,12 @@ export const RAG_FILL_DAYS = 7;
 /** 2026-11-21 作業員L（統括役の決め・K2 の WATCH_REOPEN_ON_NEW_CUSTOMER）: 見張りの行で読み直した印（verdict_detail.reopened）のある行は前の日・先週との比べから外す */
 const REOPEN_OUT: Record<string, string> = { "verdict_detail->reopened": "isnull:" };
 
+/** 2026-11-30 作業員L（統括役の頼み・分母の候補をコードで確かめた）: 道の後の状態の狙い（turn_aims_after）は brain-core が route=reply の番だけ作る
+ *  （reply_mode=aix かつ action がある番は route=aix＝作らない・AIMS_AFTER_AIX_TOO が on で作った番は印 aims_after_aix が付く）＝分母は作る番だけ */
+export const AIMS_TURN_DENOM: NonNullable<LinkageRow["denomWhere"]> = {
+  test: (m) => !(m.reply_mode === "aix" && typeof m.action === "string" && m.action.trim() !== "") || Number(((m.material_marks ?? {}) as Record<string, unknown>).aims_after_aix ?? 0) > 0,
+  why: "道の後の狙いは返信の道の番だけ作る（AIX の番は AIMS_AFTER_AIX_TOO の印がある時だけ）",
+};
 export const LINKAGE_MAP: readonly LinkageRow[] = [
   // ① お客様の通・画像
   { id: "in.messages", stage: "in", name: "お客様の通を受けて保存する（LINE の受け口）", producer: "app/api/line-webhook", key: "messages", readers: ["read.brain"], switches: [], readerSwitches: [], fill: T("messages", 1), owner: "統括役", layer: "土台", next: "受け口のログを見る" },
@@ -131,7 +137,7 @@ export const LINKAGE_MAP: readonly LinkageRow[] = [
 
   { id: "read.route_map", stage: "read", name: "申込までの地図の駅（決定論の位置）", producer: "apply-route-map（APPLY_ROUTE_MAP）", key: "材料: 申込までの地図", readers: ["read.brain"], switches: ["APPLY_ROUTE_MAP"], readerSwitches: [], fill: M("apply_route.node") /* 11/21 L #481: 作業員M の APPLY_ROUTE_RECORD（既定 on）が meta に駅を残す */, owner: "作業員7", layer: "土台", next: "地図の駅を状況の記録の欄に" },
   { id: "read.route_substate", stage: "read", name: "駅の中の細かい状態（送った・反応待ち・刺さらず・候補切れ）", producer: "apply-route-map（APPLY_ROUTE_SUBSTATE）", key: "材料: 駅の中の状態", readers: ["read.brain"], switches: ["APPLY_ROUTE_SUBSTATE"], readerSwitches: [], fill: M("apply_route.substate") /* 11/21 L #481: 同じく駅の中の状態 */, owner: "作業員7", layer: "細かさ", next: "束5 の試験（設計図 追記2）" },
-  { id: "read.aims_after", stage: "read", name: "道の後に目的・中期を決まった計算で（TURN_AIMS_AFTER・返信の番だけ）", producer: "turn-aims-after.metaWithTurnAimsAfter（generate-reply の中で作る）", key: "書き手の受け渡し（conductor-handoff の decided）", readers: ["conductor.compose_plan"], switches: ["TURN_AIMS_AFTER"], readerSwitches: ["CONDUCTOR_HANDOFF"], fill: M("turn_aims_after") /* 11/21 L: 作業員M の APPLY_ROUTE_RECORD（既定 on）が同じ計算（deriveTurnAimsAfter）で meta に残す */, owner: "作業員7", layer: "連携", next: "届いた数を [turn-aims-after] のログから数える（状況の記録に入れる）" },
+  { id: "read.aims_after", stage: "read", name: "道の後に目的・中期を決まった計算で（TURN_AIMS_AFTER・返信の番だけ）", producer: "turn-aims-after.metaWithTurnAimsAfter（generate-reply の中で作る）", key: "書き手の受け渡し（conductor-handoff の decided）", readers: ["conductor.compose_plan"], switches: ["TURN_AIMS_AFTER"], readerSwitches: ["CONDUCTOR_HANDOFF"], fill: M("turn_aims_after") /* 11/21 L: 作業員M の APPLY_ROUTE_RECORD（既定 on）が同じ計算（deriveTurnAimsAfter）で meta に残す */, denomWhere: AIMS_TURN_DENOM, owner: "作業員7", layer: "連携", next: "届いた数を [turn-aims-after] のログから数える（状況の記録に入れる）" },
   { id: "read.topic_state", stage: "read", name: "話題の済み・開き（答えていない問い）", producer: "conductor-topic-state（CONDUCTOR_TOPIC_STATE）", key: "材料: 話題", readers: ["read.brain"], switches: ["CONDUCTOR_TOPIC_STATE"], readerSwitches: [], fill: M("material_marks.topic_state") /* 11/21 L: 材料の1行を足した印（字数・数だけ・既定 on） */, owner: "作業員4", layer: "細かさ", next: "試験で on" },
   { id: "read.fact_ledger3", stage: "read", name: "事実の帳面3つ（一次・まとめ・食い違い）", producer: "customer-fact-ledger（FACT_LEDGER_THREE）", key: "材料: 確かな事実の帳面", readers: ["read.brain"], switches: ["FACT_LEDGER_THREE"], readerSwitches: [], fill: T("customer_fact_ledger", 7) /* 2026-11-21 作業員K2: fill だけ書き足し・#479 の「物件ごとの事実の食い違い」の元 */, owner: "作業員1", layer: "土台", next: "状況の記録の元に" },
   { id: "read.now_fulfillable", stage: "read", name: "今果たせる約束（手元に結果がある約束）", producer: "situation-now（SITUATION_NOW_FULFILLABLE）", key: "材料: 今果たせる約束", readers: ["read.brain"], switches: ["SITUATION_NOW_FULFILLABLE"], readerSwitches: [], fill: M("material_marks.now_fulfillable") /* 11/21 L: 材料の1行を足した印（字数・数だけ・既定 on） */, owner: "作業員1", layer: "連携", next: "約束の完了の結び付けとつなぐ" },
@@ -152,9 +158,9 @@ export const LINKAGE_MAP: readonly LinkageRow[] = [
   { id: "conductor.combo", stage: "conductor", name: "何通・どの順・各通の受け持ち（返信と AIX の組）", producer: "conductor-combine（CONDUCTOR_COMBINE）", key: "meta.two_message_plan", readers: ["writer.reply", "writer.aix_second"], switches: ["CONDUCTOR_COMBINE"], readerSwitches: [], fill: M("two_message_plan"), owner: "作業員7", layer: "連携", next: "違う番の planFromMeta を直してから on（aix_second の宿題）", decided: "combo_order" },
   // 2026-11-30 作業員A（統括役の決め: 受け持ち表の 今どこ の「使う」は統括の行に）: 統括の指示書が今どこ（駅と要る情報の埋まり＝info-fill-map）を読んで missing.node に置いた印
   { id: "conductor.brief_now", stage: "conductor", name: "統括の指示書が今どこ（今の駅・要る情報の埋まり）を読んだ印", producer: "conductor-brief（inputs.info → missing.node・keys）", key: "meta.conductor_brief.missing", readers: ["writer.reply", "conductor.compose_roles"], switches: ["CONDUCTOR_BRIEF"], readerSwitches: [], fill: M("conductor_brief.missing.node"), owner: "作業員A", layer: "連携", next: "指示書の missing が書き手の欄に届いているかを delivery_check で見る" },
-  { id: "conductor.aims", stage: "conductor", name: "この番の目的・中期の狙い・仕込み", producer: "turn-aims-after（TURN_AIMS_AFTER・既定 on）＝道が決まった後の状態の表の狙い（旧のブレインの欄 BRAIN_TURN_AIMS は凍結・既定 off）", key: "meta.turn_aims_after（文の統括へは conductor-handoff が metaWithTurnAimsAfter で渡す）", readers: ["conductor.compose_plan"], switches: ["TURN_AIMS_AFTER"], readerSwitches: ["CONDUCTOR_HANDOFF"], fill: M("turn_aims_after") /* 2026-11-23 作業員L（統括役の頼み・作業員A の受け持ち表）: 作り手を凍結した BRAIN_TURN_AIMS から既定 on の TURN_AIMS_AFTER に */, owner: "作業員7", layer: "連携", next: "全体の統括（お客様ごとの計画）に束ねる" },
+  { id: "conductor.aims", stage: "conductor", name: "この番の目的・中期の狙い・仕込み", producer: "turn-aims-after（TURN_AIMS_AFTER・既定 on）＝道が決まった後の状態の表の狙い（旧のブレインの欄 BRAIN_TURN_AIMS は凍結・既定 off）", key: "meta.turn_aims_after（文の統括へは conductor-handoff が metaWithTurnAimsAfter で渡す）", readers: ["conductor.compose_plan"], switches: ["TURN_AIMS_AFTER"], readerSwitches: ["CONDUCTOR_HANDOFF"], fill: M("turn_aims_after") /* 2026-11-23 作業員L（統括役の頼み・作業員A の受け持ち表）: 作り手を凍結した BRAIN_TURN_AIMS から既定 on の TURN_AIMS_AFTER に */, denomWhere: AIMS_TURN_DENOM, owner: "作業員7", layer: "連携", next: "全体の統括（お客様ごとの計画）に束ねる" },
   { id: "conductor.our_side", stage: "conductor", name: "こちら側の帳面（開いている約束・送った物件・見積・内覧）を文へ", producer: "conductor-our-side（OUR_SIDE_TO_COMPOSE）", key: "meta.our_side_note", readers: ["conductor.compose_plan"], switches: ["OUR_SIDE_TO_COMPOSE"], readerSwitches: ["COMPOSE_SENTENCE_PLAN"], fill: M("our_side_note"), owner: "作業員4", layer: "連携", next: "試験で on" },
-  { id: "conductor.aix_desk", stage: "conductor", name: "AIX の統括（どのボタン×ピッカー・差し戻し）", producer: "aix-commander（AIX_DESK_COMMAND）", key: "meta.aix_desk", readers: ["read.brain", "writer.aix_first"], switches: ["AIX_DESK_COMMAND"], readerSwitches: [], fill: M("aix_desk"), denomWhere: { path: "reply_mode", eq: "aix", why: "AIX の統括はブレインが AIX と決めた番だけ動く（brain-core の replyMode === \"aix\"・11/30 統括役: UPTAKE_TO_AIX_DESK の効きが映るように）" }, owner: "作業員1・作業員I", layer: "連携", next: "-" , decided: "next_send" },
+  { id: "conductor.aix_desk", stage: "conductor", name: "AIX の統括（どのボタン×ピッカー・差し戻し）", producer: "aix-commander（AIX_DESK_COMMAND）", key: "meta.aix_desk", readers: ["read.brain", "writer.aix_first"], switches: ["AIX_DESK_COMMAND"], readerSwitches: [], fill: M("aix_desk"), denomWhere: { test: (m) => m.reply_mode === "aix" && typeof m.action === "string" && m.action.trim() !== "", why: "AIX の統括はブレインが AIX と決めた番（replyMode === \"aix\" かつ finalAix あり）だけ動く（brain-core・11/30 統括役: UPTAKE_TO_AIX_DESK の効きが映るように）" }, owner: "作業員1・作業員I", layer: "連携", next: "-" , decided: "next_send" },
   { id: "conductor.compose_plan", stage: "conductor", name: "文の統括の1文ずつの設計図（役目・何を・どうやって）", producer: "compose-sentence-plan（COMPOSE_SENTENCE_PLAN）", key: "書き手の注記: 設計図", readers: ["writer.reply"], switches: ["COMPOSE_SENTENCE_PLAN"], readerSwitches: [], fill: T("line_watch_turns", 7, "materials->reply->compose_plan", REOPEN_OUT) /* 2026-11-21 作業員M（#483）: WATCH_COMPOSE_PLAN（11/21 から既定 on・=off で止める）の控え */, owner: "作業員10", layer: "連携", next: "書き手で使われたかの印", decided: "writer_roles" },
   { id: "conductor.compose_roles", stage: "conductor", name: "指示書の欄を文の役目ごとに書き手へ", producer: "compose-brief-roles（COMPOSE_BRIEF_ROLES）", key: "書き手の注記: 役目ごと", readers: ["writer.reply"], switches: ["COMPOSE_BRIEF_ROLES"], readerSwitches: [], fill: T("line_watch_turns", 7, "materials->reply->compose_plan->note->roles", REOPEN_OUT) /* 2026-11-21 作業員M（#483）: 役目ごとの注記の控え（WATCH_COMPOSE_PLAN・既定 on） */, owner: "作業員22", layer: "連携", next: "CONDUCTOR_BRIEF と一緒に試験", decided: "writer_roles" },
   { id: "conductor.delivery", stage: "conductor", name: "決めた事が書き手まで届いたかの記録", producer: "delivery-check（DELIVERY_CHECK）", key: "meta.delivery_check", readers: ["next.measure"], switches: ["DELIVERY_CHECK"], readerSwitches: [], fill: M("delivery_check"), owner: "作業員22", layer: "連携", next: "shadow を本番で（記録だけ）" },
@@ -307,7 +313,7 @@ export function metaFills(metas: ReadonlyArray<unknown>, rows: ReadonlyArray<Lin
     if (r.fill.src !== "meta") continue;
     const path = r.fill.path;
     const dw = r.denomWhere;
-    const base = dw ? metas.filter((m) => metaValueAt(m, dw.path) === dw.eq) : metas;
+    const base = dw ? metas.filter((m) => (dw.test ? dw.test((m ?? {}) as Record<string, unknown>) : true) && (dw.path ? metaValueAt(m, dw.path) === dw.eq : true)) : metas;
     const n = base.length, hit = base.filter((m) => nonEmptyAt(m, path)).length;
     out[r.id] = { rate: n ? hit / n : 0, n };
   }
