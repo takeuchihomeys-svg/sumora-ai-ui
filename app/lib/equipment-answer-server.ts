@@ -8,6 +8,7 @@
 //     unit_key='eqtext|<画像URLのハッシュ>'。画像で分析の読み取り SHEET_PROMPT_VERSION とは版が違うので、そちらの引き当てには混ざらない）
 //   ・写真の中の設備（コンロ等）は読ませない（equipment-question.ts の説明: DeepSeek は両向きに読み違えた）
 //   ・読めない・時間切れは「材料なし」（呼び出し側は今まで通り）。Claude には倒さない
+import { equipTextLooseOn, fillLoosePartial } from "./listing-equipment-loose";
 import { createHash } from "node:crypto";
 import { supabase } from "@/app/lib/supabase-server";
 import { callDeepSeekRead } from "@/app/lib/vision-alt-provider";
@@ -100,6 +101,8 @@ export type EquipmentAnswerMaterial = {
   question: EquipmentQuestion; plan: EquipAnswerPlan; note: string;
   /** どこから読んだか（監査・ログ用）: pdf＝文字層・image_saved／image_read＝画像から写した設備欄・none＝読めない */
   sources: Array<{ name: string; roomNo: string | null; source: "pdf" | "image_saved" | "image_read" | "none"; ms: number }>;
+  /** 2026-11-30 作業員A（#479・EQUIP_TEXT_LOOSE=on の時だけ）: 資料の言い換えから有るに上げた項目の数（印 equip_text_loose） */
+  looseFilled?: number;
 };
 
 /**
@@ -134,6 +137,7 @@ export async function loadEquipmentAnswer(o: {
   const targets = pickEquipmentTargets(o.customerText, (sent ?? []) as SentPropertyLite[], { askedAt, quotedImageUrl, customerImageAts });
   if (!targets.length) return null;
   const sources: EquipmentAnswerMaterial["sources"] = [];
+  const looseOn = equipTextLooseOn(); let looseFilled = 0;
   const properties: EquipPropertyAnswer[] = await Promise.all(targets.map(async (t) => {
     const t0 = Date.now();
     const pk = pickupMaterialUsable(question.topics, t.room_no) ? await loadPickupMaterial(t.property_name, t.room_no).catch(() => null) : null;
@@ -147,13 +151,17 @@ export async function loadEquipmentAnswer(o: {
       text = textItemsFromSheetText(r.facts);
       textLabel = "資料の画像の設備欄";
       src = r.source === "saved" ? "image_saved" : r.source === "read" ? "image_read" : "none";
+      if (looseOn && text) { const lf = fillLoosePartial(text, r.facts?.equip_text); text = lf.items; looseFilled += lf.filled.length; }
+    } else if (looseOn && text) {
+      // 2026-11-30 作業員A（#479・既定 off）: 厳しい読みが記載なしの項目だけ、言い換え（カウンター付キッチン・ガス2口 等）で有るに上げる（ng・有るは触らない）
+      const lf = fillLoosePartial(text, pk?.pdfText); text = lf.items; looseFilled += lf.filled.length;
     }
     sources.push({ name: t.property_name, roomNo: t.room_no, source: src, ms: Date.now() - t0 });
     const answers = question.topics.map((topic) => resolveEquipAnswer(topic, { text, textLabel, plan: pk?.plan ?? null }));
     return { name: t.property_name, roomNo: t.room_no, by: t.by, answers, materialRead: !!text };
   }));
   const plan = equipAnswerPlan(properties);
-  return { question, plan, note: buildEquipmentAnswerNote(plan), sources };
+  return { question, plan, note: buildEquipmentAnswerNote(plan), sources, ...(looseFilled ? { looseFilled } : {}) };
 }
 
 /** 時間の枠つき（返信生成・ブレインは待ちすぎない）。枠を過ぎたら null＝今まで通り */

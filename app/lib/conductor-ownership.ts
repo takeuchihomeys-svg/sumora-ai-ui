@@ -64,6 +64,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "date_wish_s3_fired", name: "BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", owner: "作業員A", mark: "date_wish_s3_fired" },
   { key: "demote_date_wish_s3", name: "BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3（決め打ちを下げた番）", owner: "作業員A", mark: "demote_date_wish_s3" },
   { key: "equip_wish", name: "EQUIPMENT_WISH_LOOKUP", owner: "作業員A", mark: "equip_wish" },
+  { key: "equip_text_loose", name: "資料の設備欄の言い換えを読む（EQUIP_TEXT_LOOSE）", owner: "作業員A", mark: "equip_text_loose" }, // 2026-11-30 #479
   { key: "exchange", name: "CONDUCTOR_EXCHANGE_LEDGER_BRAIN", owner: "作業員A", mark: "exchange" },
   { key: "exchange_intake", name: "CONDUCTOR_EXCHANGE_LEDGER", owner: "作業員A", mark: "exchange_intake" },
   { key: "far_move_in_search_now", name: "入居が先の今から探す（#737）", owner: "作業員A", mark: "far_move_in_search_now" },

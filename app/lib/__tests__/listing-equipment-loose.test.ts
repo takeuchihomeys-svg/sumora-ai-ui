@@ -1,0 +1,72 @@
+// app/lib/__tests__/listing-equipment-loose.test.ts — 資料の設備欄の言い換えを拾う（#479・EQUIP_TEXT_LOOSE・既定 off）
+import { readEquipmentItemsFromText } from "../listing-equipment";
+import { equipTextLooseOn, fillLooseEquipment, fillLoosePartial, equipCoverageOf, tallyEquipCoverage } from "../listing-equipment-loose";
+let pass = 0, fail = 0;
+const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
+
+t("既定 off", equipTextLooseOn({}) === false);
+t("on で読む", equipTextLooseOn({ EQUIP_TEXT_LOOSE: "on" }) === true);
+
+const fill = (s: string) => fillLooseEquipment(readEquipmentItemsFromText(s), s);
+// 言い換え → 有る
+for (const [s, k] of [
+  ["カウンター付キッチン", "counter_kitchen"], ["カウンター付きキッチン", "counter_kitchen"], ["アイランドキッチン", "counter_kitchen"],
+  ["対面型キッチン", "counter_kitchen"], ["ガス2口", "gas_stove"], ["2口ガス", "gas_stove"], ["ガスレンジ", "gas_stove"],
+  ["自転車置き場", "bike_parking"], ["24時間ごみ出し", "garbage24"], ["ゴミ出し24時間", "garbage24"], ["TVモニターホン", "monitor_intercom"],
+  ["TVインターホン", "monitor_intercom"], ["洗浄便座", "washlet"], ["室内洗濯置場", "laundry_in"], ["宅配便ボックス", "delivery_box"],
+  ["無料Wi-Fi", "net_free"], ["冷暖房機", "aircon"], ["カ ウ ン タ ー 付\nキッチン", "counter_kitchen"],
+] as const) {
+  const r = fill(s);
+  t(`言い換え ${s}→${k}`, r.items[k].status === "ok" && r.filled.includes(k), r.filled);
+}
+// 厳しい読みで決まっている物は触らない
+{
+  const s = "エアコンなし・冷暖房機";
+  const r = fill(s);
+  t("ng は上げない", r.items.aircon.status === "ng" && !r.filled.includes("aircon"), r.items.aircon);
+}
+{
+  const s = "カウンターキッチン";
+  const r = fill(s);
+  t("厳しい読みの有るはそのまま（filled に入れない）", r.items.counter_kitchen.status === "ok" && !r.filled.includes("counter_kitchen"));
+}
+// 打ち消し・設置可 は拾わない
+for (const s of ["ガスレンジ設置可", "ガス2口対応", "自転車置き場なし", "TVインターホン無", "洗浄便座(残置)", "宅配便ボックス不可"]) {
+  t(`打ち消しは拾わない ${s}`, fill(s).filled.length === 0, fill(s).filled);
+}
+// 「無料」の「無」は打ち消しにしない
+t("無料Wi-Fi は打ち消しでない", fill("無料Wi-Fi").filled.includes("net_free"));
+// 推しは上げない
+for (const [s, k] of [["シャンプードレッサー", "washbasin"], ["フルオートバス", "reheating"], ["インターネット使用料込", "net_free"]] as const) {
+  const r = fill(s);
+  t(`推しは上げない ${s}`, r.items[k].status === "unlisted", r.items[k]);
+}
+// 言い換えが無い文字は何も変えない
+{
+  const s = "都市ガス・バス・トイレ別・独立洗面台";
+  const before = readEquipmentItemsFromText(s);
+  const r = fillLooseEquipment(before, s);
+  t("言い換えが無ければ同じ", r.filled.length === 0 && JSON.stringify(r.items) === JSON.stringify(before));
+}
+// Partial（答えの経路）
+t("Partial: null はそのまま", fillLoosePartial(null, "ガス2口").items === null);
+t("Partial: 無い項目も上げる", fillLoosePartial({}, "アイランドキッチン").items?.counter_kitchen?.status === "ok");
+t("Partial: 元を書き換えない", (() => { const o = {}; fillLoosePartial(o, "アイランドキッチン"); return Object.keys(o).length === 0; })());
+
+// 数える
+{
+  const c = equipCoverageOf("システムキッチン・カウンター付キッチン・ガスコンロ設置可・シャンプードレッサー・浴室乾燥機");
+  t("数え: 厳しい読み", c.system_kitchen?.cls === "strict_ok" && c.bath_dryer?.cls === "strict_ok", c);
+  t("数え: 言い換え", c.counter_kitchen?.cls === "loose_fill", c.counter_kitchen);
+  t("数え: 推し", c.washbasin?.cls === "hint_only", c.washbasin);
+  t("数え: 設置可の印", c.gas_stove?.cls === "strict_ok" && c.gas_stove?.installOnly === true, c.gas_stove);
+  t("数え: 話題だけ（口数が読めない）", c.burner2?.cls === "topic_only", c.burner2);
+  t("数え: 無い", c.loft?.cls === "absent");
+  const tl = tallyEquipCoverage([c, equipCoverageOf("アイランドキッチン"), equipCoverageOf("")]);
+  t("束: 項目ごと", tl.counter_kitchen.loose_fill === 2 && tl.gas_stove.installOnly === 1, tl.counter_kitchen);
+  t("束: 例は前後の語だけ", (tl.counter_kitchen.examples.loose_fill ?? []).every((e) => e.length <= 20), tl.counter_kitchen.examples);
+}
+t("空の資料は空", Object.keys(equipCoverageOf(null)).length === 0);
+
+console.log(`listing-equipment-loose: ${pass} 通過 / ${fail} 失敗`);
+if (fail) process.exit(1);
