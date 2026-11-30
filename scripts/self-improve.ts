@@ -871,6 +871,15 @@ async function main() {
         // 2026-11-25 統括役の頼み: 本番（route が script: でない）と試験を分けて出す（前は混ぜて「本番のブレインは DeepSeek」と読み違えた）
         `- うち本番（試験を除く）: Claude ${(ms.prod?.claudeUsd ?? 0).toFixed(2)}・OpenAI ${(ms.prod?.openaiUsd ?? 0).toFixed(2)}・DeepSeek ${(ms.prod?.deepseekUsd ?? 0).toFixed(2)}／試験: Claude ${(ms.claudeUsd - (ms.prod?.claudeUsd ?? 0)).toFixed(2)}・OpenAI ${(ms.openaiUsd - (ms.prod?.openaiUsd ?? 0)).toFixed(2)}・DeepSeek ${(ms.deepseekUsd - (ms.prod?.deepseekUsd ?? 0)).toFixed(2)}（Claude は基準より後の行だけ）`,
         `- 切り替え: LLM_BUDGET_ROUTE=${bc.mode}・線 ${bc.switchAtUsd == null ? "未設定" : `${bc.switchAtUsd}`}（${be.from === "prod" ? `本番のスイッチの組 ${pe?.hash.slice(0, 8)}・無い名前はコードの既定` : "⚠ 本番の控えが無く手元の env"}${be.dropped.length ? `・手元の env と違うので捨てた: ${be.dropped.join(" ")}` : ""}）`);
+      // 2026-11-30 作業員A（竹内さんの決め 11/30「案だけ出す」・BUDGET_FORECAST_ADVICE・段階で読む・既定 off）: Claude の月末の見込みが特典を越えそうな時だけ、線を前に動かす案を1行（線は自動で動かさない）
+      try {
+        const { stagedOn, STAGE_OFF } = await import("../app/lib/switch-stage");
+        if (stagedOn("BUDGET_FORECAST_ADVICE", be.env, STAGE_OFF) && (!only || doCandidates)) {
+          const { budgetForecastAdvice } = await import("./lib/budget-forecast-advice");
+          const c = ls[0]; const adv = budgetForecastAdvice({ provider: c.provider, spendUsd: c.spendUsd, forecastUsd: c.forecastUsd, creditUsd: c.creditUsd, lineUsd: bc.switchAtUsd ?? null });
+          if (adv.line) lines.push(adv.line);
+        }
+      } catch { /* 案は出さないだけ */ }
       for (const l of ls) spendRows.push({ metric: `cost:${l.provider.toLowerCase()}_month_usd`, value: l.spendUsd, n: null }, { metric: `cost:${l.provider.toLowerCase()}_month_forecast_usd`, value: l.forecastUsd, n: null });
     }
   } catch (e) { console.warn("[self-improve] API の使用額を読めない:", e instanceof Error ? e.message : String(e)); }
