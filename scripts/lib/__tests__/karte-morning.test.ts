@@ -11,7 +11,7 @@ assert.ok(nightZeroCostSteps("x.json").some((s) => s.args[0] === "scripts/audit-
 // 2026-11-28 #664: 約束の一生は元の3本の後に lifecycle が同じ晩の json を読んで書く
 { const st = nightZeroCostSteps("m/x.json"); const i = (f: string) => st.findIndex((s) => s.args[0] === f); const life = st[i("scripts/audit-promise-lifecycle.ts")];
   assert.ok(i("scripts/audit-promise-kinds.ts") < i("scripts/audit-promise-lifecycle.ts") && i("scripts/audit-promise-kept.ts") < i("scripts/audit-promise-lifecycle.ts") && i("scripts/list-done-at-backfill.ts") < i("scripts/audit-promise-lifecycle.ts"));
-  assert.deepEqual(life.args.slice(1), ["--kinds=m/x.json.promise-kinds.json", "--b1=m/x.json.promise-b1.json", "--done=m/x.json.promise-done.json", "--write"]); }
+  assert.deepEqual(life.args.slice(1), ["--kinds=m/x.json.promise-kinds.json", "--b1=m/x.json.promise-b1.json", "--done=m/x.json.promise-done.json", "--odp=m/x.json.decision-odp.json", "--write"]); /* 2026-11-30 作業員L: #664 ④ の --odp（統括に届いたか） */ }
 // 2026-11-28 #803 ①: 試験の効率の物差しは前の晩を --night で渡す（晩の初めに流すので既定だと今夜で空）
 { const st = nightZeroCostSteps("x.json").find((s) => s.args[0] === "scripts/audit-night-cost.ts"); assert.ok(st && st.args.includes("--write") && !st.args.includes("--write-items")); const n = st!.args.find((x) => x.startsWith("--night="))!.slice(8); assert.match(n, /^\d{4}-\d{2}-\d{2}$/); const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10); assert.ok(n < today, "前の晩（今日より前の日付）"); }
 // 2026-11-28 #811: 任せられる度は番の行を同じ晩の置き場に書いてから表にする（リポジトリに置かない）

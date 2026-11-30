@@ -18,5 +18,5 @@ assert.match(d[0].lesson, /^questionの番で正解 AIX:property_check_result\/a
 assert.deepEqual(lessonRowProblems(d[0] as never), [], "表の決まり（120字・miss_kind・必須の欄）を満たす");
 assert.deepEqual(lessonBackOf([r], new Set([d[0].dedupe_key])), { BRAIN_X: { misses: 2, drafted: 1 } });
 assert.equal(lessonsFromExamOn({}), false); assert.equal(lessonsFromExamOn({ CONDUCTOR_LESSONS_FROM_EXAM: "on" }), true);
-{ const st = nightZeroCostSteps("x.json"); const i = (f: string) => st.findIndex((s) => s.args[0] === f); assert.ok(i("scripts/exam-lessons-shadow.ts") >= 0 && i("scripts/exam-lessons-shadow.ts") < i("scripts/build-exam-foundation.ts"), "下書きの後に土台の表"); }
+{ const st = nightZeroCostSteps("x.json"); const i = (f: string) => st.findIndex((s) => s.args[0] === f); assert.ok(i("scripts/exam-lessons-shadow.ts") >= 0 && i("scripts/audit-night-results.ts") < i("scripts/exam-lessons-shadow.ts"), "A の audit-night-results（-exam-lessons.json）の後に下書き（11/29 に後ろへ移した並び・土台の表は次の晩に読む）"); }
 console.log("exam-lessons-shadow ok 12");

@@ -27,7 +27,7 @@ export function readRunsWithMarks(dir: string): { runs: Array<InferRun & { label
     for (const l of txt.split("\n")) {
       if (!l.includes('"material_marks"') && !l.includes('"marks"')) continue;
       // 2026-11-29 作業員L（#884）: 書き手の側の印（draft.marks）も合わせて読む
-      try { const r = JSON.parse(l) as { id?: string; error?: string; brain?: { material_marks?: Record<string, unknown> | null } | null; draft?: { marks?: Record<string, unknown> | null } | null }; const mk = rowMarksOf(r); if (r.id && !r.error && mk) rowsFull.push({ id: r.id, marks: mk }); } catch { /* 飛ばす */ }
+      try { const r = JSON.parse(l) as { id?: string; error?: string; brain?: { material_marks?: Record<string, unknown> | null } | null; draft?: { marks?: Record<string, unknown> | null } | null; writerMarks?: Record<string, unknown> | null }; const mk = rowMarksOf(r); if (r.id && !r.error && mk) rowsFull.push({ id: r.id, marks: mk }); } catch { /* 飛ばす */ }
     }
     if (!rowsFull.length) continue;
     const keysOf = (m: Record<string, unknown>) => Object.entries(m).filter(([, v]) => Number(v) > 0).map(([k]) => k);

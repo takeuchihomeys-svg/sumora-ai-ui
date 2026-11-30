@@ -38,5 +38,9 @@ assert.equal(rowMarksOf({}), null);
 assert.deepEqual(rowMarksOf({ brain: { material_marks: { a: 1 } } }), { a: 1 });
 assert.deepEqual(rowMarksOf({ brain: { material_marks: { a: 1 } }, draft: { marks: { fc_gate_skip: 1 } } }), { a: 1, fc_gate_skip: 1 });
 assert.deepEqual(rowMarksOf({ brain: null, draft: { marks: { fc_gate_skip: 1 } } }), { fc_gate_skip: 1 });
+// 2026-11-30 作業員L（A の #152）: 答案の row.writerMarks（promise_read_unified）も合わせる
+assert.deepEqual(rowMarksOf({ brain: { material_marks: { a: 1 } }, writerMarks: { promise_read_unified: 2, promise_read_sites: 1 } }), { a: 1, promise_read_unified: 2, promise_read_sites: 1 });
+assert.deepEqual(rowMarksOf({ writerMarks: { promise_read_unified: 1 } }), { promise_read_unified: 1 });
+assert.equal(SWITCH_TARGET_MARK.PROMISE_READ_UNIFIED, "promise_read_unified");
 assert.equal(SWITCH_TARGET_MARK.FINAL_CHECK_GATE, "fc_gate_skip");
-console.log("exam-writer-marks ok 5");
+console.log("exam-writer-marks ok 6");

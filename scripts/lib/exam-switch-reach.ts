@@ -37,6 +37,13 @@ export const SWITCH_REACH: Record<string, SwitchReachDef> = {
   //   会話・時刻（2時間の内）で突き合わせ、chain-patterns の型に当てはまって見立ての1行が出る問題だけ（343問中 照らしと合った 107・型に当てはまる 18）
   // 2026-11-27 作業員L（作業員A の頼み）: やることリストに切れを足すのは夜の cron（link-brain-watch）＝ブレインの試験では届きも効きも測れない
   LINK_BRAIN_TODO: { notExam: "cron の物（link-brain-watch がやることリストに切れを足す）・ブレインの試験で測らない" },
+  // 2026-11-30 作業員L（統括役の頼み・A が notExam にした6件）: 試験の代わりの確かめ方を理由に書く
+  BRAIN_INPUT_KEY_STRICT: { notExam: "#115 入力の鍵の厳しさ＝答えでなくキャッシュの当たりが変わる・確かめはキャッシュの当たり（llm_usage_logs の cache_read）を on の前後で比べる" },
+  VIEWING_SAME_DAY_ADD_ON: { notExam: "#224 同じ日の内覧の足し＝書く道（viewings）・確かめは YUMA の会話で1回＋shadow の数" },
+  PROMISE_RESTATE_MARK: { notExam: "#442 書き手の出口の印・確かめは書き手の出口の全件監査（過去の実送信・下書きに当てて前後を目で読む）" },
+  CUSTOMER_IMAGE_DEEP_READ: { notExam: "#461 お客様の画像の深い読み（Vision）＝写しに画像が無い・確かめは本番の shadow の記録" },
+  CHECK_NAME_FILL: { notExam: "#471 確認の物件名の埋め・確かめは過去の24件に当て直す（決定論の前後比べ）" },
+  PROMISE_READ_UNIFIED: { mark: "promise_read_unified" }, // #152 約束の読みを1つに・A の書き手の印（brain-exam の答案 row.writerMarks.promise_read_unified・辞書は rowMarksOf で読む）
   CHAIN_INSIGHT_LINE: { mark: "chain_insight", eff: ["q062", "q089", "q108", "q199", "q215", "q337", "q357", "q358", "q360", "q361", "q391", "q406", "q414", "q419", "q448", "q462", "q463", "q464"] },
   // 2026-11-24 作業員L（統括役の頼み・7晩でよく出たスイッチ）: 文書の要点（brain-core の focusDocDigestOn の段）は、主のお部屋の資料（property_pickups.image_lines）と
   //   こちらが送った資料の画像の読み取り（sent_image_properties・FOCUS_DOC_SENT_IMAGE）が材料。どちらも0行の番は「focus-doc-digest-empty」で何も足さない
@@ -53,13 +60,13 @@ export const SWITCH_REACH: Record<string, SwitchReachDef> = {
   SIP_JUDGE: { mark: "pickup_why_sip", markSince: "4b86a9d72", needs: ["sent_image_properties"] },
   EXAM_LEDGER_SIP: { needs: ["sent_image_properties"] },
   EXAM_LEDGER_CHECK_TASKS: { needs: ["line_tasks"] },
-  CHECK_RESULT_STATE: { needs: ["line_tasks"] },
+  CHECK_RESULT_STATE: { needs: ["line_tasks"], mark: "check_result_state" }, // 2026-11-30 作業員L（統括役の頼み）: A の印 check_result_state（brain-core・確認の結果の状態の行を足した番）
   SITUATION_NOW_FULFILLABLE: { mark: "now_fulfillable" },
   CONDUCTOR_TOPIC_STATE: { mark: "topic_state" },
   ACK_FORM_BRAIN: { mark: "ack_confirm" },
   ACK_CONFIRM_AIX_PATH: { mark: "ack_confirm", partial: "了承の材料の行が出た番まで（道の1行の有無は見えない）" },
   ACK_PICKUP_AIX_PATH: { mark: "ack_confirm", partial: "了承の材料の行が出た番まで（ピックアップの道の1行の有無は見えない）" },
-  ACK_FORM_COUNT_WITH_AIX: { mark: "ack_confirm", partial: "了承の材料の行が出た番まで（数の1行の有無は見えない）" },
+  ACK_FORM_COUNT_WITH_AIX: { mark: "ack_form_count_aix" }, // 2026-11-30 作業員L（統括役の頼み）: A の印 ack_form_count_aix（了承の番の数の1行が材料に入った番）に替える（前は ack_confirm の部分）
   // 2026-11-23 作業員A（統括役の頼み・N2 の数え: 昨夜 $3.82 のうち $3.42 が「効いたか分からない」回）: 今夜流すスイッチに記録だけの印（off では付かない・on でも動きは変えない）
   BRAIN_RULE6_OPEN_PROMISE: { mark: "rule6_open", markSince: "5351dc589", partial: "差し替えた⑥が指示文に入ったか（全問に同じ文＝効き目は答えの比べ）" },
   // fixes（2026-11-25 作業員L・#684）: decisions-1103 の closedThanksLine・layoutAskLine・farOtherFirstLine が1行を出す番だけ＝その番の文で決まる

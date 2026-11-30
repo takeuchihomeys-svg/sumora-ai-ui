@@ -75,6 +75,8 @@ export type LinkageRow = {
   audit?: string;
   /** 2026-11-29 作業員L: 作る側が材料の行を min 以上になるまでわざと読まない部品（数を待つ）。足りない間は on 待ち（parent_off と同じ扱い・つながり % の分母の外） */
   supplyMin?: { table: string; where?: Record<string, string | boolean>; min: number; why: string };
+  /** 2026-11-30 作業員L（統括役の頼み）: その係が動く番だけを分母にする（meta の道 path の値が eq の番だけ）。無ければ全部の番で割る（今まで通り）。src=meta の行だけ効く */
+  denomWhere?: { path: string; eq: string; why: string };
 };
 
 const M = (path: string): FillSpec => ({ src: "meta", path });
@@ -150,7 +152,7 @@ export const LINKAGE_MAP: readonly LinkageRow[] = [
   { id: "conductor.combo", stage: "conductor", name: "何通・どの順・各通の受け持ち（返信と AIX の組）", producer: "conductor-combine（CONDUCTOR_COMBINE）", key: "meta.two_message_plan", readers: ["writer.reply", "writer.aix_second"], switches: ["CONDUCTOR_COMBINE"], readerSwitches: [], fill: M("two_message_plan"), owner: "作業員7", layer: "連携", next: "違う番の planFromMeta を直してから on（aix_second の宿題）", decided: "combo_order" },
   { id: "conductor.aims", stage: "conductor", name: "この番の目的・中期の狙い・仕込み", producer: "turn-aims-after（TURN_AIMS_AFTER・既定 on）＝道が決まった後の状態の表の狙い（旧のブレインの欄 BRAIN_TURN_AIMS は凍結・既定 off）", key: "meta.turn_aims_after（文の統括へは conductor-handoff が metaWithTurnAimsAfter で渡す）", readers: ["conductor.compose_plan"], switches: ["TURN_AIMS_AFTER"], readerSwitches: ["CONDUCTOR_HANDOFF"], fill: M("turn_aims_after") /* 2026-11-23 作業員L（統括役の頼み・作業員A の受け持ち表）: 作り手を凍結した BRAIN_TURN_AIMS から既定 on の TURN_AIMS_AFTER に */, owner: "作業員7", layer: "連携", next: "全体の統括（お客様ごとの計画）に束ねる" },
   { id: "conductor.our_side", stage: "conductor", name: "こちら側の帳面（開いている約束・送った物件・見積・内覧）を文へ", producer: "conductor-our-side（OUR_SIDE_TO_COMPOSE）", key: "meta.our_side_note", readers: ["conductor.compose_plan"], switches: ["OUR_SIDE_TO_COMPOSE"], readerSwitches: ["COMPOSE_SENTENCE_PLAN"], fill: M("our_side_note"), owner: "作業員4", layer: "連携", next: "試験で on" },
-  { id: "conductor.aix_desk", stage: "conductor", name: "AIX の統括（どのボタン×ピッカー・差し戻し）", producer: "aix-commander（AIX_DESK_COMMAND）", key: "meta.aix_desk", readers: ["read.brain", "writer.aix_first"], switches: ["AIX_DESK_COMMAND"], readerSwitches: [], fill: M("aix_desk"), owner: "作業員1・作業員I", layer: "連携", next: "-" , decided: "next_send" },
+  { id: "conductor.aix_desk", stage: "conductor", name: "AIX の統括（どのボタン×ピッカー・差し戻し）", producer: "aix-commander（AIX_DESK_COMMAND）", key: "meta.aix_desk", readers: ["read.brain", "writer.aix_first"], switches: ["AIX_DESK_COMMAND"], readerSwitches: [], fill: M("aix_desk"), denomWhere: { path: "reply_mode", eq: "aix", why: "AIX の統括はブレインが AIX と決めた番だけ動く（brain-core の replyMode === \"aix\"・11/30 統括役: UPTAKE_TO_AIX_DESK の効きが映るように）" }, owner: "作業員1・作業員I", layer: "連携", next: "-" , decided: "next_send" },
   { id: "conductor.compose_plan", stage: "conductor", name: "文の統括の1文ずつの設計図（役目・何を・どうやって）", producer: "compose-sentence-plan（COMPOSE_SENTENCE_PLAN）", key: "書き手の注記: 設計図", readers: ["writer.reply"], switches: ["COMPOSE_SENTENCE_PLAN"], readerSwitches: [], fill: T("line_watch_turns", 7, "materials->reply->compose_plan", REOPEN_OUT) /* 2026-11-21 作業員M（#483）: WATCH_COMPOSE_PLAN（11/21 から既定 on・=off で止める）の控え */, owner: "作業員10", layer: "連携", next: "書き手で使われたかの印", decided: "writer_roles" },
   { id: "conductor.compose_roles", stage: "conductor", name: "指示書の欄を文の役目ごとに書き手へ", producer: "compose-brief-roles（COMPOSE_BRIEF_ROLES）", key: "書き手の注記: 役目ごと", readers: ["writer.reply"], switches: ["COMPOSE_BRIEF_ROLES"], readerSwitches: [], fill: T("line_watch_turns", 7, "materials->reply->compose_plan->note->roles", REOPEN_OUT) /* 2026-11-21 作業員M（#483）: 役目ごとの注記の控え（WATCH_COMPOSE_PLAN・既定 on） */, owner: "作業員22", layer: "連携", next: "CONDUCTOR_BRIEF と一緒に試験", decided: "writer_roles" },
   { id: "conductor.delivery", stage: "conductor", name: "決めた事が書き手まで届いたかの記録", producer: "delivery-check（DELIVERY_CHECK）", key: "meta.delivery_check", readers: ["next.measure"], switches: ["DELIVERY_CHECK"], readerSwitches: [], fill: M("delivery_check"), owner: "作業員22", layer: "連携", next: "shadow を本番で（記録だけ）" },
@@ -290,13 +292,21 @@ export function nonEmptyAt(obj: unknown, path: string): boolean {
   if (typeof v === "object") return Object.keys(v as object).length > 0;
   return true;
 }
-/** meta の並び → 行ごとの空でない割合（src=meta の行だけ） */
+/** meta の道（a.b.c）の値を文字にして返す（無い・物は null）。分母の絞り（denomWhere）に使う */
+export function metaValueAt(obj: unknown, path: string): string | null {
+  let v: unknown = obj;
+  for (const k of path.split(".")) { if (!v || typeof v !== "object") return null; v = (v as Record<string, unknown>)[k]; }
+  return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : null;
+}
+/** meta の並び → 行ごとの空でない割合（src=meta の行だけ・denomWhere のある行はその係が動く番だけで割る） */
 export function metaFills(metas: ReadonlyArray<unknown>, rows: ReadonlyArray<LinkageRow> = LINKAGE_MAP): Record<string, { rate: number; n: number }> {
   const out: Record<string, { rate: number; n: number }> = {};
   for (const r of rows) {
     if (r.fill.src !== "meta") continue;
     const path = r.fill.path;
-    const n = metas.length, hit = metas.filter((m) => nonEmptyAt(m, path)).length;
+    const dw = r.denomWhere;
+    const base = dw ? metas.filter((m) => metaValueAt(m, dw.path) === dw.eq) : metas;
+    const n = base.length, hit = base.filter((m) => nonEmptyAt(m, path)).length;
     out[r.id] = { rate: n ? hit / n : 0, n };
   }
   return out;

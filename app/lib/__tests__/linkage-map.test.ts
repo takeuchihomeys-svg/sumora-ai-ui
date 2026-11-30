@@ -61,6 +61,13 @@ t("meta の欄の空の割合・道の読み", () => {
   const f = metaFills([{ conductor_focus: { focus: "answer" } }, {}]);
   assert.deepEqual(f["conductor.focus"], { rate: 0.5, n: 2 });
 });
+t("2026-11-30 その係が動く番だけを分母にする（conductor.aix_desk は reply_mode=aix の番だけ）", () => {
+  const ms = [{ reply_mode: "aix", aix_desk: { pick: "x" } }, { reply_mode: "aix" }, { reply_mode: "auto_reply" }, { reply_mode: "auto_reply" }, {}];
+  const f = metaFills(ms);
+  assert.deepEqual(f["conductor.aix_desk"], { rate: 0.5, n: 2 }, "AIX の番2つのうち1つ（全部の5番で割ると 20%）");
+  assert.deepEqual(f["conductor.focus"].n, 5, "denomWhere の無い行は今まで通り全部の番");
+  assert.deepEqual(metaFills([{ reply_mode: "auto_reply" }])["conductor.aix_desk"], { rate: 0, n: 0 }, "AIX の番が無い時は n 0（測れない側）");
+});
 t("要約の1行（先週からの増減）と md（切れている行が一番上・段ごと）", () => {
   const results = [{ id: "read.brain", status: "broken" as const, why: "w", fill: 0, fillN: 3, offSwitches: [], offReaders: [] }, { id: "in.messages", status: "connected" as const, why: "", fill: 1, fillN: 3, offSwitches: [], offReaders: [] }];
   assert.match(summaryLine({ results, prevBroken: 3 }), /切れている 1行.*先週 3 → 1（-2）/);

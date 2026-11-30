@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { execSync } from "node:child_process";
 import { createClient } from "@supabase/supabase-js";
 import { switchReachOf, onSwitchesOfMeta, REACH_JA, type ReachRow } from "./lib/exam-switch-reach";
+import { rowMarksOf } from "./lib/exam-snapshot-need";
 import { wastedCostOf } from "./lib/exam-preflight-reach";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -21,7 +22,7 @@ const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}
   const has = (head?: string) => (c: string) => { if (!head) return false; try { execSync(`git merge-base --is-ancestor ${c} ${head}`, { stdio: "ignore" }); return true; } catch { return false; } };
   const runs = metas.map((m) => {
     const on = onSwitchesOfMeta(m.meta);
-    const rows: ReachRow[] = readFileSync(join(dir, `${m.label}.jsonl`), "utf8").split("\n").filter(Boolean).map((l) => { const r = JSON.parse(l) as { id: string; brain?: { material_marks?: Record<string, number> | null } | null; ledger?: { inserted?: Record<string, number> } | null }; return { id: r.id, marks: r.brain?.material_marks ?? null, ledger: r.ledger?.inserted ?? null }; });
+    const rows: ReachRow[] = readFileSync(join(dir, `${m.label}.jsonl`), "utf8").split("\n").filter(Boolean).map((l) => { const r = JSON.parse(l) as { id: string; brain?: { material_marks?: Record<string, number> | null } | null; draft?: { marks?: Record<string, unknown> | null } | null; writerMarks?: Record<string, unknown> | null; ledger?: { inserted?: Record<string, number> } | null }; return { id: r.id, marks: rowMarksOf(r) as Record<string, number> | null /* 2026-11-30 作業員L: 書き手の側の印（draft.marks・writerMarks）も見る */, ledger: r.ledger?.inserted ?? null }; });
     return { label: m.label, cost: costOf.get(m.label) ?? null, on, reach: on.length ? switchReachOf(on, rows, has(m.meta.head)) : [] };
   }).filter((r) => r.on.length);
   const w = wastedCostOf(runs);

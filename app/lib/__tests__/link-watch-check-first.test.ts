@@ -33,8 +33,9 @@ const input = () => base({
 
 console.log("link-watch-check-first");
 it("off は今まで通り（送れる物件が揃ったと数える）", () => {
-  delete process.env.LINK_WATCH_CHECK_FIRST;
+  process.env.LINK_WATCH_CHECK_FIRST = "off"; // 2026-11-30 作業員L: 11/29 から既定 on（f30f7b76a）＝今まで通りは =off
   eq(of(watchConversation(input(), W), "result_brain")[0]?.breakType, "pickup_ready_brain_other");
+  delete process.env.LINK_WATCH_CHECK_FIRST;
 });
 it("on: 確認の約束を物件確認したで果たした番は確認の側で見る", () => {
   process.env.LINK_WATCH_CHECK_FIRST = "on";
@@ -44,7 +45,7 @@ it("on: 確認の約束を物件確認したで果たした番は確認の側で
   } finally { delete process.env.LINK_WATCH_CHECK_FIRST; }
 });
 it("③ LINK_WATCH_REACTION_STRICT: 「一旦無しで通して貰ってもいいですか」は外す地域ではない（10/21 実物）", () => {
-  delete process.env.LINK_WATCH_REACTION_STRICT;
+  process.env.LINK_WATCH_REACTION_STRICT = "off"; // 2026-11-30 作業員L: 11/29 から既定 on（f30f7b76a）＝今まで通りは =off
   eq(reactionTokensOf("今出張で1ヶ月ぐらい帰って来れないので一旦無しで通して貰ってもいいですか？").length, 1);
   process.env.LINK_WATCH_REACTION_STRICT = "on";
   try {
