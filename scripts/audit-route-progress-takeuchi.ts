@@ -30,6 +30,7 @@ import { farMoveInTurn } from "../app/lib/contact-promise";
 import { loadTurnApplicationRecords } from "../app/lib/turn-application-gate-server";
 import { turnApplicationReason } from "../app/lib/turn-application-gate";
 import { locateAt as locateAtLib } from "./lib/route-locate-at";
+import { oursKindOf } from "../app/lib/aix-usage-context";
 const locateAt = (input: CustomerStateInput, T: number, envV2: boolean) => locateAtLib(input, T, envV2, { farMoveIn: FAR_MOVE_IN });
 const FAR_MOVE_IN = process.argv.includes("--far-move-in");
 // 2026-11-23 作業員A: --first-move（既定なし＝今と同じ）＝竹内さんの一手を「最初の通から2時間以内の AIX」に限る（guide-measure の firstMoveH）。後で時刻で送った AIX は laterAix に分ける
@@ -55,6 +56,8 @@ function sentBeforeOf(aix: ReadonlyArray<GAix>, T: number): Record<string, strin
 }
 
 type Row = {
+  /** 2026-11-30 作業員A（#752・gap-subdivide の軸）: お客様の連投の前のこちらの通の種類（aix-usage-context.oursKindOf・v4）・お客様の今の連投の言葉（本文は持たない＝種類だけを後で作る時のため状態の id だけ） */
+  oursKind?: string;
   conv: string; at: string; writer?: string | null; reached: boolean; node: RouteNodeId | null; branch: string | null; digestNode: RouteNodeId | null; act: string;
   dir: ActDirection | null; agree: Agreement; agree2: Agreement; rule2: string | null; agree3: Agreement; rule3: string | null; agree4: Agreement; rule4: string | null; laterAix: string | null; rt: string | null; detail: string | null; outcome: GuideTurn["outcome"]; after: RouteNodeId | null; sub1: string | null; sub2: string | null; subAt1: boolean | null; subAt2: boolean | null; nextAix: string[]; afterBranch?: string | null; sentBefore?: Record<string, string>; promiseWait?: GuideTurn["promiseWait"];
 };
@@ -136,6 +139,7 @@ type Row = {
         sub1: r.sub1, sub2: r.sub2, subAt1: atOk(s1), subAt2: atOk(s2), nextAix: r.loc.next?.aix ?? [],
         ...(afterBranch !== undefined ? { afterBranch } : {}),
         sentBefore: sentBeforeOf(((a30.data ?? []) as GAix[]), T),
+        oursKind: (() => { const i = input.messages.indexOf(lastCust); let k = i; while (k > 0 && input.messages[k - 1].sender === "customer") k--; return oursKindOf(k > 0 ? input.messages[k - 1].text : null); })(),
         ...(t.promiseWait ? { promiseWait: t.promiseWait } : {}), // 2026-11-24 作業員A: こちらの約束待ちを駅の数で分ける（route-station-trust.our_wait）
       });
     }

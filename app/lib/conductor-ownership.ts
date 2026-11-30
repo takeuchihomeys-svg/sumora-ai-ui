@@ -94,6 +94,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "unanswered", name: "UNANSWERED_ASKS_LINE", owner: "作業員A", mark: "unanswered" },
   { key: "vacate_viewing_hold", name: "VACATE_VIEWING_HOLD_FIRST", owner: "作業員A", mark: "vacate_viewing_hold" },
   { key: "viewed_state", name: "VIEWED_STATE_LINE", owner: "作業員A", mark: "viewed_state" },
+  { key: "branch_split", name: "分かれ道×前の通の種類で決まる組の記録の1行（BRANCH_SPLIT_LINE）", owner: "作業員A", mark: "branch_split" }, // 2026-11-30 #752
   { key: "substate_fact", name: "駅の中の状態を事実の1行だけ（SUBSTATE_FACT_LINE）", owner: "作業員A", mark: "substate_fact" }, // 2026-11-30 #687
   { key: "aims_after_aix", name: "AIX の番でも状態の狙いを統括へ（AIMS_AFTER_AIX_TOO）", owner: "作業員A", mark: "aims_after_aix" }, // 2026-11-30 #687
   { key: "brought_check_pending", name: "持ち込みの確認の約束が開いた番の分かれ道（BROUGHT_CHECK_PENDING_BRANCH）", owner: "作業員A", mark: "brought_check_pending" }, // 2026-11-30 #657

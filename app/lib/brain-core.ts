@@ -4618,6 +4618,8 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
       { const sub = applyRouteText.length - ar.text.length; if (sub > 0) materialMarks.route_substate = sub; }
       // 2026-11-30 作業員A（#687 の連携の穴・SUBSTATE_FACT_LINE・既定 off・段階で読む）: 駅の中の状態を事実の1行だけ（目的・狙い・誘導先は書かない＝q065 の寄りを避ける）。APPLY_ROUTE_SUBSTATE が出した番は出さない
       try { const sf = await import("@/app/lib/substate-fact"); aimsAfterAixTooNow = sf.aimsAfterAixTooOn(); if (applyRouteText.length === ar.text.length && sf.substateFactLineOn()) { const ln = sf.substateFactLine(matchSubstateOf(unrepliedTurn.text ?? "")); if (ln) { applyRouteText += ln; materialMarks.substate_fact = ln.length; } } } catch { /* 読めなければ今まで通り */ }
+      // 2026-11-30 作業員A（#752・BRANCH_SPLIT_LINE・既定 off・段階で読む）: 分かれ道 × こちらの前の通の種類（v4）で7割以上で決まる組の記録の1行（分:持ち込み×探す約束）。印 branch_split
+      try { const bs = await import("@/app/lib/route-branch-split"); if (bs.branchSplitLineOn()) { const lead = typedMessages.findIndex((m) => m.sender !== "customer"); const ln = bs.branchSplitLine(bs.branchSplitOf(ar.loc?.branch ?? null, lead >= 0 ? typedMessages[lead].text : null)); if (ln) { applyRouteText += ln; materialMarks.branch_split = ln.length; } } } catch { /* 読めなければ今まで通り */ }
       if (applyRouteText.length > ar.text.length && substateAlsoHit(ar.loc)) materialMarks.substate_multi_station = 1; // 2026-11-27 作業員A（#804・SUBSTATE_MULTI_STATION=on の時だけ）: 足した駅の状態を材料の候補に入れた番
       // 2026-11-25 作業員A（#739・STATION_STATE_LINE=on の時だけ・既定 off）: 駅の中で足りない状態（駅に入ってからの日数・見積書の後のお客様の通）の1行
       try {
