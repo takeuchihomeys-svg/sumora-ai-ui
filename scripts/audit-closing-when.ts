@@ -52,8 +52,9 @@ if (require.main === module) {
     console.log(handoffDraftOf(plan, "作業員A", { eff: decided.length ? g0.examIds.slice(0, 6) : [], guard: [] }).split("\n").slice(2, 4).join("\n"));
     if (goGroups.length) console.log(`- 決めに行く時の案: ${goGroups.map((g) => `${plan.axis ? plan.axis.axis : ""}=${g.value}（${Math.round(g.share * 100)}%・${g.n}番）`).join("／")}`);
     // 決めの空き: 決めに行く番が 2〜8割あるのに、7割で決まる組が無い駅だけ質問の下書き（ふだん行かない駅・ふだん行く駅は聞かない）
-    if (!goGroups.length && !decided.length && rate >= 0.2 && rate <= 0.8 && !plan.needsData) qs.push(`## ${st}（${ts.length}番・決めに行った ${closed}）\n竹内さんは この駅で ${Math.round((closed / ts.length) * 100)}% の番で決めに行っています（申込へ・内覧の誘い・申込のご案内）。こちらの前の通・お客様の通の種類・駅の中の状態で分けても、決めに行く番と行かない番が7割で分かれません。この駅で「決めに行く」のはどんな時ですか？（例: お客様が費用を聞いた時・内覧の後のお礼・物件を気に入った一言）`);
-    out.push({ station: st, n: ts.length, closed, goGroups, plan });
+    const asked = !goGroups.length && !decided.length && rate >= 0.2 && rate <= 0.8 && !plan.needsData;
+    if (asked) qs.push(`## ${st}（${ts.length}番・決めに行った ${closed}）\n竹内さんは この駅で ${Math.round((closed / ts.length) * 100)}% の番で決めに行っています（申込へ・内覧の誘い・申込のご案内）。こちらの前の通・お客様の通の種類・駅の中の状態で分けても、決めに行く番と行かない番が7割で分かれません。この駅で「決めに行く」のはどんな時ですか？（例: お客様が費用を聞いた時・内覧の後のお礼・物件を気に入った一言）`);
+    out.push({ station: st, n: ts.length, closed, goGroups, asked, plan });
   }
   const json = arg("json"); if (json) { writeFileSync(json, JSON.stringify({ builtAt: now, src, title: CLOSING_TITLE, stations: out })); console.log(`書いた: ${json}`); }
   const qf = arg("questions"); if (qf) { writeFileSync(qf, `# 竹内さんへの確認の下書き（#658 決めに行く時・作業員A・${now.slice(0, 10)}・統括役が出すか決める）\n元: ${src}\n\n${qs.join("\n\n") || "（決めが要る駅は無い）"}\n`); console.log(`書いた: ${qf}`); }

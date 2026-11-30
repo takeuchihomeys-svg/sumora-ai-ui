@@ -68,5 +68,7 @@ async function main() {
   const total = [...tally.values()].reduce((a, b) => a + b.length, 0);
   for (const [k, cs] of [...tally].sort((a, b) => b[1].length - a[1].length)) console.log(`- ${k}: ${cs.length}（${total ? Math.round((cs.length / total) * 100) : 0}%・会話 ${new Set(cs).size}・${[...new Set(cs)].slice(0, 6).join(",")}）`);
   console.log(`計 ${total}`);
+  // 2026-11-30: 朝の1枚（scripts/morning-a-digest.ts）が読む json
+  const json = arg("json"); if (json) { const { writeFileSync } = await import("node:fs"); writeFileSync(json, JSON.stringify({ builtAt: new Date().toISOString(), kind: `night-${check}`, total, tally: Object.fromEntries([...tally].map(([k, cs]) => [k, cs.length])) })); console.log(`書いた: ${json}`); }
 }
 if (require.main === module) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
