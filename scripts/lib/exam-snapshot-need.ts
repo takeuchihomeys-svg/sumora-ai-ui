@@ -60,6 +60,23 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   CONTRACT_TERMS_SCREENING_GUARANTOR: "contract_screening_guarantor", // 2026-11-29 作業員A（#882 ②・審査の通りやすさの問いから保証会社の行を読んだ番）
   CONTRACT_TERMS_ALL_SENT: "contract_all_sent", // 2026-11-29 作業員A（#882 ⑤・brain-core の material_marks.contract_all_sent＝送った物件の全体を並べた番）
   BRANCH_SPLIT_LINE: "branch_split", // 2026-11-30 作業員A（#752・分かれ道×前の通の種類で決まる組の記録の1行を足した番）
+  BRAIN_MATERIAL_FETCH: "material_fetch_got", // 2026-11-30 作業員A（built_off の印・#124・ブレインが無いと書いた材料を取りに行って取れた数）
+  CONTRACT_TERMS_PET_CLEANING: "contract_pet_cleaning", // 2026-11-30 作業員A（built_off の印・#374・契約条件の網がペット・クリーニング代を受け持った番）
+  SEND_COMBO_TABLE: "send_combo", // 2026-11-30 作業員A（built_off の印・#407・返信と AIX の組を記録した番）
+  APPLY_ROUTE_ACK_SETUP_NOT_TODAY: "route_ack_setup_not_today", // 2026-11-30 作業員A（built_off の印・#871・段取りの後のお礼で次の一手を選び直した番）
+  APPLY_ROUTE_GREETING_SENT_SKIP: "route_greeting_sent_skip", // 2026-11-30 作業員A（built_off の印・#872・今日ご挨拶を送った番で次の一手を選び直した番）
+  CONDUCTOR_FOCUS_GUARD: "focus_guard", // 2026-11-30 作業員A（built_off の印・#73・触れない話題の決まりが入口の統括の指示文に入った番）
+  BRAIN_OPENER_SCHEMA: "opener_schema", // 2026-11-30 作業員A（built_off の印・#133・ブレインが書き出しの欄に答えた番）
+  BRAIN_ROUTE_TYPE_MATERIAL: "route_type_material", // 2026-11-30 作業員A（built_off の印・#155・番の型の材料を足した番）
+  FIRST_CONTACT_SELF_SEND_REPLY: "first_contact_self_send", // 2026-11-30 作業員A（built_off の印・#248・初回にお客様が物件を送ると言った番を返信にした）
+  BRAIN_FAST_SLOW: "fast_slow", // 2026-11-30 作業員A（built_off の印・#254・速く（1）・じっくり（2）に分けた番）
+  BRAIN_SCREENSHOT_SPEAKER: "screenshot_speaker", // 2026-11-30 作業員A（built_off の印・#468・スクショの話し手の札を付けた行の数）
+  CHECK_RESULT_STATE: "check_result_state", // 2026-11-30 作業員A（built_off の印・#615・確認の結果の状態の行を足した番）
+  ROUTE_SUBSTATE_ALSO_AT: "substate_also_at", // 2026-11-30 作業員A（built_off の印・#619・駅の中の状態を隣の駅として合わせた番）
+  VIEWING_LAPSED_BRANCH: "route_lapsed_viewing", // 2026-11-30 作業員A（built_off の印・#621・内覧が流れた分かれ道を開いた番）
+  ACK_FORM_COUNT_WITH_AIX: "ack_form_count_aix", // 2026-11-30 作業員A（built_off の印・#625・了承の番の数の1行が材料に入った番）
+  SIP_JUDGE: "pickup_why_sip", // 2026-11-30 作業員A（built_off の印・#648・画像の読みから足した物件の数（印は前から有る））
+  BRIEF_READ_EXTRA: "brief_read_extra", // 2026-11-30 作業員A（built_off の印・#674・指示書に入った読む口の数）
   UPTAKE_TO_AIX_DESK: "uptake_desk", // 2026-11-30 作業員A（訴求・AIX の統括に受け取られ方の1行を足した番）
   EQUIP_INSTALL_ONLY_SPLIT: "equip_install_only", // 2026-11-30 作業員A（#479・設備の答えで設置可の書き方だけの項目を言い分けた数）
   EQUIP_TEXT_LOOSE: "equip_text_loose", // 2026-11-30 作業員A（#479・設備の質問の答えで資料の言い換えから有るに上げた項目の数）

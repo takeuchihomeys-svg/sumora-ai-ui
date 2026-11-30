@@ -20,16 +20,17 @@ export type DutyRow = { id: string; name: string; owner: string; have: string[];
 /**
  * 2026-11-30 作業員A（#662・統括役の決め）: 部品の表に無かった材料の印のうち A の分を土台の下へ（土台の行そのものは触らない・下で足す）。
  *   L の分 10（L の 7647f8d33 の振り分け）もここで受ける＝土台の行の partKeys は触らない（今夜の合わせで L の行の partKeys と重なっても数えるのは1回）。
+ *   11/30 作業員A（統括役の決め）: built_off の印 16（ブレインの段・印なし と ①のみ）をそれぞれ近い土台へ
  *   11/30 統括役が L の直しの案3つを採った: ack_confirm→約束・pickup_fit_now→要件・our_parts_wide→信頼
  */
 export const PART_KEYS_1130: Readonly<Record<string, readonly string[]>> = {
-  "n.flex": ["check_order_guide", "date_wish_s3_fired", "demote_date_wish_s3", "material_miss_note", "search_choice_two_mode"],
-  "n.promise": ["conductor_todos", "ack_pickup_path", "check_now_possible", "fulfil_turn", "rule6_open", "rule6_open_turn", "ack_confirm", "overdue_call_view", "overdue_check_strict"],
-  "route.now": ["topic_state", "application_line_docs_only", "info_fill", "route_substate", "substate_context", "substate_multi_station", "viewed_state", "brought_check_pending"],
-  "n.asks": ["answerable_direct_fired", "demote_answerable_direct", "contract_all_sent", "contract_screening_guarantor", "equip_wish", "equip_text_loose", "equip_install_only", "move_in_general", "move_in_line", "residential_only", "screening_no_rewrite_turn", "screening_signal_brain_first", "unanswered", "pickup_fit_now"],
-  "route.path": ["backplan_next_stone", "backplan_to_writer", "cond_pickup_sent_first", "far_move_in_search_now", "first_contact_two_stage", "route_estimate_next", "route_move_in_later_split", "route_next_by_turn", "route_path_line", "substate_fact", "aims_after_aix", "branch_split"],
-  "n.trust": ["exchange", "exchange_intake", "our_parts_wide", "customer_karte"],
-  "n.link": ["message_plan", "ack_soft_next", "estimate_reaction"],
+  "n.flex": ["check_order_guide", "date_wish_s3_fired", "demote_date_wish_s3", "material_miss_note", "search_choice_two_mode", "focus_guard", "fast_slow"],
+  "n.promise": ["conductor_todos", "ack_pickup_path", "check_now_possible", "fulfil_turn", "rule6_open", "rule6_open_turn", "ack_confirm", "overdue_call_view", "overdue_check_strict", "check_result_state", "ack_form_count_aix"],
+  "route.now": ["topic_state", "application_line_docs_only", "info_fill", "route_substate", "substate_context", "substate_multi_station", "viewed_state", "brought_check_pending", "route_type_material", "substate_also_at"],
+  "n.asks": ["answerable_direct_fired", "demote_answerable_direct", "contract_all_sent", "contract_screening_guarantor", "equip_wish", "equip_text_loose", "equip_install_only", "move_in_general", "move_in_line", "residential_only", "screening_no_rewrite_turn", "screening_signal_brain_first", "unanswered", "pickup_fit_now", "material_fetch_got", "contract_pet_cleaning", "first_contact_self_send", "screenshot_speaker"],
+  "route.path": ["backplan_next_stone", "backplan_to_writer", "cond_pickup_sent_first", "far_move_in_search_now", "first_contact_two_stage", "route_estimate_next", "route_move_in_later_split", "route_next_by_turn", "route_path_line", "substate_fact", "aims_after_aix", "branch_split", "route_ack_setup_not_today", "route_greeting_sent_skip", "route_lapsed_viewing"],
+  "n.trust": ["exchange", "exchange_intake", "our_parts_wide", "customer_karte", "opener_schema"],
+  "n.link": ["message_plan", "ack_soft_next", "estimate_reaction", "send_combo", "brief_read_extra"],
   "n.chrono": ["msg_window_units", "silent_since_ours"],
   "n.appeal": ["pickup_why_pending", "pickup_why_sip", "uptake_desk"],
   "n.closing": ["vacate_viewing_hold"],

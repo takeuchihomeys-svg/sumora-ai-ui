@@ -40,7 +40,7 @@ import { strategySummaryPatternsEnabled, formatSummaryPatternsForStrategy } from
 import { sanitizeAfterAixTemplate } from "@/app/lib/post-aix-template-rec";
 import { currentPropertyExists, refineCurrentProperty, currentPropertiesOf } from "@/app/lib/current-property-gate";
 // 2026-10-13 竹内さん（ブレインの使い残し 4）: 決定論の上書きを「ブレインへの材料＋食い違いのログ」に下げる（家族ごとに戻す環境変数）
-import { ackFormBrainEnabled, ackFormFacts, ackFormMaterialLine, ackPickupAixPathGiven } from "@/app/lib/repeat-brain-align";
+import { ackFormBrainEnabled, ackFormFacts, ackFormMaterialLine, ackPickupAixPathGiven, ackFormCountWithAixOn } from "@/app/lib/repeat-brain-align";
 import { markCoreWins, applyOverride, addDemoted, compactDemoted, overrideDemoted, pickupReadyMaterialLine, brainContractSaysDirectPropertyAix, brainContractPromisesPickup, brainContractRejectsPromise, twoStageSourceDemotable, rawContractRouteDigest, closedAckMaterialLine, viewingDayAckMaterialLine, pickupPromiseOpen, directPropertyNeedsPromise, staffPromiseMaterialLine, samePromiseFamily, isPromiseNudge, type DemotedOverride } from "@/app/lib/override-demote";
 import {
   AIX_STAFF_NOTES,
@@ -1783,7 +1783,7 @@ export async function analyzeConversation(...args: Parameters<typeof analyzeConv
       const mm = meta as unknown as Record<string, unknown>;
       const cues = comboCuesFromMeta(mm);
       const rec = sendComboRecord(mm, cues);
-      if (rec) mm.send_combo = { combo: rec.pick.combo, order: rec.pick.order, gap: rec.pick.gap, row: rec.pick.row, digest: rec.digest, cues };
+      if (rec) { mm.send_combo = { combo: rec.pick.combo, order: rec.pick.order, gap: rec.pick.gap, row: rec.pick.row, digest: rec.digest, cues }; mm.material_marks = { ...((mm.material_marks as Record<string, number> | undefined) ?? {}), send_combo: 1 }; } // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）
     }
   } catch (e) { console.warn(JSON.stringify({ tag: "brain:send-combo-failed", error: e instanceof Error ? e.message : String(e) })); }
   // 2026-11-15 作業員M（竹内さん「どの部分を返信で答え、どの部分を AIX で送るかを把握する・細分化」・P0 ca55d42b）: 要件の帳面（app/lib/ask-ledger.ts）。
@@ -1866,6 +1866,15 @@ export async function analyzeConversation(...args: Parameters<typeof analyzeConv
       { const bi = mm.conductor_brief_inputs as Record<string, unknown> | undefined; if (bi && "materials" in bi) delete bi.materials; if (bi && "aixStateCard" in bi) delete bi.aixStateCard; }
       // 2026-11-24 作業員A（#648 の点検の印・記録だけ）: 指示書に地図の欄（ROUTE_TO_BRIEF=on の時だけ）が入った番の印
       if ((brief as { route?: unknown }).route) mm.material_marks = { ...((mm.material_marks as Record<string, number> | undefined) ?? {}), route_brief: 1 };
+      // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）: BRIEF_READ_EXTRA で指示書に入った読む口の数／ROUTE_SUBSTATE_ALSO_AT で隣の駅として合った状態
+      try {
+        const { briefReadExtraOn } = await import("@/app/lib/conductor-brief");
+        const ex = (brief as { extra?: Record<string, unknown> | null }).extra ?? null;
+        const exN = briefReadExtraOn() && ex ? ["basis", "clash", "time_words"].filter((k) => ex[k] != null).length : 0;
+        if (exN) mm.material_marks = { ...((mm.material_marks as Record<string, number> | undefined) ?? {}), brief_read_extra: exN };
+        const rt = (brief as { route?: { node?: string | null; branch?: string | null; substate?: { id: string; at_match: boolean } | null } | null }).route ?? null;
+        if (rt?.substate?.at_match) { const { SUBSTATES } = await import("@/app/lib/apply-route-substate"); const sd = SUBSTATES.find((x) => x.id === rt.substate!.id); if (sd && sd.at !== rt.node && sd.at !== rt.branch) mm.material_marks = { ...((mm.material_marks as Record<string, number> | undefined) ?? {}), substate_also_at: 1 }; }
+      } catch { /* 印だけ */ }
       if (prevCustomerPlanForBrief) { const { planBriefSection } = await import("@/app/lib/customer-plan"); const sec = planBriefSection(prevCustomerPlanForBrief, mm, Date.now()); if (sec) (brief as unknown as Record<string, unknown>).plan = sec; }
       if (mm.judge_basis && typeof mm.judge_basis === "object") Object.assign(mm.judge_basis as Record<string, unknown>, { doubts: brief.doubts.map((d) => d.kind), sure: brief.sure.level });
       else if (mm.judge_basis_rec && typeof mm.judge_basis_rec === "object") Object.assign(mm.judge_basis_rec as Record<string, unknown>, { doubts: brief.doubts.map((d) => d.kind), sure: brief.sure.level });
@@ -2246,6 +2255,7 @@ async function analyzeConversationCore(
   } catch (e) {
     console.warn("[brain-core] quoted property resolve failed:", e instanceof Error ? e.message : e);
   }
+  let screenshotSpeakerMarkN = 0; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）: BRAIN_SCREENSHOT_SPEAKER で話し手の札を付けた行の数（material_marks.screenshot_speaker）
   const historyLineOf = (m: (typeof typedMessages)[number]): string => {
       let senderLabel = "顧客";
       if (m.sender === "staff") {
@@ -2273,6 +2283,7 @@ async function analyzeConversationCore(
         : (m.text ?? "（画像/添付）");
       // 2026-11-21 作業員G（#468・番16493）: お客様のやり取りのスクショは話し手の札（他社→お客様・家族とのやり取り）を付ける。既定 off（BRAIN_SCREENSHOT_SPEAKER=on）
       const speakerTag = screenshotSpeakerTag(m.sender, m.text);
+      if (speakerTag) screenshotSpeakerMarkN++;
       return `[${senderLabel} ${dateLabel}] ${quoteTag}${bodyText}${imageTag}${speakerTag}`;
     };
   // 2026-11-13 作業員1（BRAIN_MSG_WINDOW_UNITS=on）: AIX の物件の画像の束は1行にまとめる（brain-msg-window.collapseAixImageBursts）
@@ -3279,8 +3290,9 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   const taskLabel: Record<string, string> = { property_check: "物件確認（空室確認）", property_send: "物件送付" };
   // 2026-11-15 作業員H: 段の組み立ては task-result-from-aix.buildCheckResultsText に移した（文字は同じ・AIX から結果を付ける TASK_RESULT_FROM_AIX のテストで同じ関数を通す）
   // 2026-11-23 作業員G（台帳 #615）: 空室確認の結果が手元にあるか（on_hand／pending＝スタッフが確かめている／none）を1行足す。既定 off（CHECK_RESULT_STATE=on）・off の時は文が変わらない
+  const checkResultStateLine = checkResultStateOn() ? checkResultStateText(checkResultState(allTasks)) : "";
   const checkResultsText = buildCheckResultsText(allTasks)
-    + (checkResultStateOn() ? checkResultStateText(checkResultState(allTasks)) : "");
+    + checkResultStateLine; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）: 印 check_result_state＝足した字数
   // M1: AIX「物件確認した」でスタッフが入力した物件別の空き状況（aix_usage_logs.property_names / prop_statuses）。
   // line_tasks 由来の checkResultsText は「タスク単位の代表1値」しか持たないため、
   // 「3件確認して1件だけ空室」のような物件粒度の確定事実はここでしか供給できない。
@@ -3584,10 +3596,12 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   // 2026-10-08 8巡目 竹内「資料に書いてある事は返信の本文で答えて良い」: 契約条件（礼金・敷金・フリーレント・保証会社・保証人・入居時期/退去予定・駐車場・管理会社）。
   //   対象は送った物件（引用・名指し・直前の送付）→ 無ければ主のお部屋。受け持つ項目（駐車場・入居時期）は下の「確認した」系から外す（道が2つにならない）
   let contractTerms: import("@/app/lib/contract-terms-answer-server").ContractTermsMaterial | null = null;
+  let contractPetCleaningMark = 0;
   if (!isPostApplyStatus(convStatus)) {
     try {
       const { loadContractTermsAnswerWithin } = await import("@/app/lib/contract-terms-answer-server");
       contractTerms = await loadContractTermsAnswerWithin(8_000, { conversationId, customerText: unrepliedTurn.text, target: focusRoomForMaterial, excludeTopics: procedureAnswer?.plan.moveIn ? ["move_in"] : [] });
+      if (contractTerms?.topics.some((t) => t === "pet" || t === "cleaning_fee")) contractPetCleaningMark = 1; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）（CONTRACT_TERMS_PET_CLEANING=on の時だけこの2つの話題が出る）
     } catch (e) { console.warn("[brain-core] contract-terms skipped:", e instanceof Error ? e.message : String(e)); }
   }
   // 2026-10-14 区切り3（竹内さん「物件資料に書いてある事を聞かれたら、資料を物件検索ブレインで解析して答える」）:
@@ -3879,6 +3893,10 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (proratedRentMarkLen) materialMarks.prorated_rent_line = proratedRentMarkLen; // 2026-11-30 作業員A（#882 ③・on の番だけ）
   if (moveInGeneralMarkLen) materialMarks.move_in_general = moveInGeneralMarkLen; // 2026-11-29 作業員A（#876・on の番だけ）
   if (contractScreeningMark) materialMarks.contract_screening_guarantor = contractScreeningMark; // 2026-11-29 作業員A（#882 ②・on の番だけ）
+  if (contractPetCleaningMark) materialMarks.contract_pet_cleaning = 1; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）
+  if (checkResultStateLine) materialMarks.check_result_state = checkResultStateLine.length; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）
+  if (screenshotSpeakerMarkN) materialMarks.screenshot_speaker = screenshotSpeakerMarkN; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）
+  if (routeTypeText) materialMarks.route_type_material = routeTypeText.length; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）（BRAIN_ROUTE_TYPE_MATERIAL=on の時だけ字が入る）
   if (contractAllSentMark) materialMarks.contract_all_sent = contractAllSentMark; // 2026-11-29 作業員A（#882 ⑤・on の番だけ）
   if (appLineDocsOnlyMark) materialMarks.application_line_docs_only = appLineDocsOnlyMark; // 2026-11-30 作業員A（#882・on で線が動いた番だけ）
   if (residentialOnlyMark) materialMarks.residential_only = residentialOnlyMark; // 2026-11-29 作業員A（#881・COMPANY_FACT_RESIDENTIAL_ONLY が on で当たった番だけ）
@@ -3893,6 +3911,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
     try {
       const ackFacts = ackFormFacts([...typedMessages].reverse().map((m) => ({ sender: m.sender, text: m.text, created_at: m.created_at })));
       const ackLine = ackFormMaterialLine(ackFacts);
+      if (ackLine && ackFormCountWithAixOn()) materialMarks.ack_form_count_aix = 1; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）（数の1行が了承の材料に入った番）
       if (ackLine) { customerStateBlockText += `\n\n${ackLine}`; materialMarks.ack_confirm = ackLine.length; materialBlocks.push({ key: "ack_confirm", text: ackLine, from: "cs" }); ackPickupPathGiven = ackPickupAixPathGiven(ackFacts); if (ackPickupPathGiven) materialMarks.ack_pickup_path = 1; /* 2026-11-27 作業員A: 試験で届いたかの印（ACK_PICKUP_AIX_PATH=on で道の1行を渡した番だけ・off は付かない） */ }
     } catch (e) { console.warn("[brain-core] ack-form material skipped:", e instanceof Error ? e.message : String(e)); }
   }
@@ -4252,6 +4271,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         const near = await Promise.race([liveNearTurns(supabase, { conversationId, propertyCustomerId: propertyCustomerId ?? null, turnAt: turnAt0, scene: resolveReplyScene({ customerText: unrepliedTurn.text ?? "" }).scene, customerTurn: unrepliedTurn.text ?? "" }), new Promise<null>((r) => setTimeout(() => r(null), 1_500))]).catch(() => null);
         nearFocus = near?.near ?? null;
       }
+      try { const cf = await import("@/app/lib/conductor-focus"); if (cf.conductorFocusMode() !== "off" && cf.focusGuardOn()) materialMarks.focus_guard = 1; } catch { /* 印だけ */ } // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）（決まりが入口の統括の指示文に入った番・全部の番に同じ文＝効きは答えの比べ）
       return runConductorIntake({
         conversationId, turnAt: turnAt0, customerTurn: unrepliedTurn.text ?? "", lastStaff: lastStaffTxt,
         // 2026-11-11 作業員4（弱い所 565・568・KB P1 bfb1d47d）: CONDUCTOR_OUR_SIDE=on（既定 off）の時だけ、こちら側の状態（開いている約束・直前の AIX とピッカー・送った物件）を先頭に
@@ -4620,6 +4640,8 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
       // 2026-11-12 作業員7: 駅の中の細かい状態（APPLY_ROUTE_SUBSTATE・既定 off）。一般の手続きの問い（PROCEDURE の網）では出さない（q065）
       // 2026-11-24 作業員A（#648 の点検の印・記録だけ）: 道筋の言い方の1行（APPLY_ROUTE_PATH_LINE）・駅の中の状態（APPLY_ROUTE_SUBSTATE）が材料に入った番
       { const { applyRoutePathLineOn } = await import("@/app/lib/route-path"); if (ar.loc && applyRoutePathLineOn()) materialMarks.route_path_line = 1; }
+      // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）: 選び直しの規則（ack_setup_not_today・greeting_sent_today）と内覧が流れた分かれ道が効いた番（どれもスイッチが on の時だけ起きる）
+      { const ev = ar.loc?.evidence ?? []; if (ev.includes("次の一手を番で選び直し:ack_setup_not_today")) materialMarks.route_ack_setup_not_today = 1; if (ev.includes("次の一手を番で選び直し:greeting_sent_today")) materialMarks.route_greeting_sent_skip = 1; if (ev.includes("内覧後・実施の記録なし")) materialMarks.route_lapsed_viewing = 1; }
       applyRouteText = ar.text + substateBrainTextIfEnabled(ar.loc, undefined, { procedureTurn: isProcedureReplyQuestion(detectProcedureQuestion(unrepliedTurn.text ?? "")) || SUBSTATE_SKIP_MOVE_IN_RE.test(unrepliedTurn.text ?? "") });
       { const sub = applyRouteText.length - ar.text.length; if (sub > 0) materialMarks.route_substate = sub; }
       // 2026-11-30 作業員A（#687 の連携の穴・SUBSTATE_FACT_LINE・既定 off・段階で読む）: 駅の中の状態を事実の1行だけ（目的・狙い・誘導先は書かない＝q065 の寄りを避ける）。APPLY_ROUTE_SUBSTATE が出した番は出さない
@@ -5200,6 +5222,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     //   じっくりの道: 難しい番で1回目の判断が受け止めだけでない時、同じ入力でもう1回。道（依頼ごとの route・AIX・返信か AIX か）が割れたら3回目で多数決。
     //     3つとも違えば1回目のまま split（下書きの自信 reader_split＝低に寄る・自動返信は人に残す）
     if (fastSlow) {
+      if (fastSlow.level !== "normal") materialMarks.fast_slow = fastSlow.level === "hard" ? 2 : 1; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）（easy=1・hard=2＝材料か2回目が変わる番）
       fastSlowRecord = { v: BRAIN_FAST_SLOW_VERSION, lv: fastSlow.level, why: fastSlow.reasons.slice(0, 4), ...(fsDroppedChars ? { drop: fsDroppedChars } : {}) };
       const parseOf = (r: Awaited<ReturnType<typeof callBrain>>) => {
         const p = tryParseBrainJson(r.content.find((c) => c.type === "text")?.text ?? "");
@@ -6681,7 +6704,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       // 2026-11-12 作業員4（弱い所 brain:question-first-then-condition-hearing）: お客様が自分で物件を送る申し出（「随時お送りさせて頂いてもよろしいでしょうか」）の
       //   初回は AIX【条件ヒアリング】を残さず返信（竹内さん q432・フォームはお客様の次の番）。既定 off FIRST_CONTACT_SELF_SEND_REPLY=on
       const selfSendReply = firstContactSelfSendReplyOn() && customerOffersToSendProperties(typedMessages.filter((m) => m.sender === "customer").map((m) => m.text ?? ""));
-      if (selfSendReply) console.log(JSON.stringify({ tag: "brain:first-contact-self-send-reply", conversationId, finalAix }));
+      if (selfSendReply) { materialMarks.first_contact_self_send = 1; console.log(JSON.stringify({ tag: "brain:first-contact-self-send-reply", conversationId, finalAix })); } // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）
       if (finalAix === null && !selfSendReply && !twoStage && !custSentConditionForm && (process.env.FIRST_CONTACT_HEARING_FROM_REPLY ?? "").toLowerCase() !== "off"
         && matchCompanyFacts(typedMessages.filter((m) => m.sender === "customer").map((m) => m.text ?? "").join(" ")).length === 0
         && !typedMessages.some((m) => m.sender === "customer" && (!!m.image_type || /https?:\/\/|^\[画像\]|^\[動画\]/.test(m.text ?? "")))
@@ -7491,6 +7514,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       const arc = await import("@/app/lib/aix-brain-read-card");
       if (arc.aixBrainReadCardOn()) aixReadSrc = arc.aixReadSrcOf({ blocks: materialBlocks, holdSoftNext: holdSoftNextText, aims: (await import("@/app/lib/turn-aims-after")).turnAimsForAixCard(unrepliedTurn.text ?? "") });
     } catch (e) { console.warn("[brain-core] aix-read-src skipped:", e instanceof Error ? e.message : String(e)); }
+    if ((process.env.BRAIN_OPENER_SCHEMA ?? "").toLowerCase() === "on" && normalizeBrainOpener(parsed.reply_opener)) materialMarks.opener_schema = 1; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）（欄に答えた番）
     return {
       action: finalAix ?? "",
       parallel_search: parallelOut.parallel,
@@ -8711,6 +8735,7 @@ async function analyzeAndSaveBrainMetaInner(
         const res = await fetchMissingMaterial(supabase, conversationId, labels);
         const mat = fetchedMaterialText(res);
         (meta as unknown as Record<string, unknown>).material_fetch = materialFetchDigest(res);
+        { const got = res.filter((r) => r.facts.length).length; if (got) { const mmF = meta as unknown as Record<string, unknown>; mmF.material_marks = { ...((mmF.material_marks as Record<string, number> | undefined) ?? {}), material_fetch_got: got }; } } // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）（取れた材料の数）
         if (mat) (meta as unknown as Record<string, unknown>).aix_recheck = { from: "fetch", kind: "reread", why: "ブレインが無いと書いた材料を取りに行って取れた", firstAix: (meta as unknown as { action?: string | null }).action ?? null, material: mat };
         console.log(JSON.stringify({ tag: "brain:material-fetch", conversationId, n: labels.length, got: res.filter((r) => r.facts.length).length, staff: res.filter((r) => !r.facts.length).length }));
       }
