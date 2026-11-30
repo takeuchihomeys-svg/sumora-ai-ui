@@ -4,15 +4,16 @@
 //   分野と物差しの当て方は L の案（持ち主が直す・どれも今 quality_daily に毎晩入っている名前）。台帳の area から分野を決める。
 import { gapCloseVerdictOf, gapKeyOf, type Gap, type GapCloseVerdict } from "./gap-types";
 
-export type DomainMetric = { metric: string; better: "up" | "down"; ja: string };
+//   2026-11-30 統括役の直し: 返信は頭打ちの状況の読み（situation:match 97%）でなく竹内さん本人の番の返信の一致に。n（その晩の数）が少ない物差しは minN に届かない晩を数えず「待つ」に倒す
+export type DomainMetric = { metric: string; scope: string; better: "up" | "down"; ja: string; minN?: number };
 export const DOMAIN_CLOSE_METRICS: Readonly<Record<string, DomainMetric>> = {
-  返信: { metric: "situation:match", better: "up", ja: "状況の読みの一致" },
-  AIX: { metric: "map:aix_turn:match_60d_device:value", better: "up", ja: "AIX の番の一致（端末・60日）" },
-  統括: { metric: "core:conductor", better: "up", ja: "統括の判断の一致" },
-  連鎖: { metric: "chain:brain_match_hit", better: "up", ja: "連鎖の型とブレインの当てはまり" },
-  書き手: { metric: "writer_link:brief:next:in_draft", better: "up", ja: "指示書の次の一手が下書きに入った" },
-  関係の地図: { metric: "karte:has_block", better: "up", ja: "カルテが出た割合" },
-  費用: { metric: "cost:claude_month_forecast_usd", better: "down", ja: "Claude の月の見込み額" },
+  返信: { metric: "growth:flex:normal_match", scope: "takeuchi", better: "up", ja: "竹内さん本人の番の返信の一致", minN: 30 },
+  AIX: { metric: "map:aix_turn:match_60d_device:value", scope: "all", better: "up", ja: "AIX の番の一致（端末・60日）", minN: 30 },
+  統括: { metric: "core:conductor", scope: "all", better: "up", ja: "統括の判断の一致", minN: 15 },
+  連鎖: { metric: "chain:brain_match_hit", scope: "takeuchi", better: "up", ja: "連鎖の型とブレインの当てはまり", minN: 10 },
+  書き手: { metric: "reply_match", scope: "all", better: "up", ja: "下書きと竹内さんの実送信の一致", minN: 10 },
+  関係の地図: { metric: "growth:trust:promise_kept", scope: "all", better: "up", ja: "約束を守った割合（信頼）", minN: 30 },
+  費用: { metric: "cost:claude_month_forecast_usd", scope: "all", better: "down", ja: "Claude の月の見込み額" },
 };
 /** 台帳の area → 分野（純関数・当たらなければ null） */
 export function domainOfArea(area: string | null | undefined): string | null {
@@ -29,13 +30,14 @@ export function domainOfArea(area: string | null | undefined): string | null {
 export type OnEvent = { itemId: number; at: string; area: string | null; switchName: string | null };
 export type DomainCloseRow = { itemId: number; domain: string; metric: string; onDay: string; before: number[]; after: number[]; verdict: GapCloseVerdict };
 /** on にした直しごとの判定（純関数）。series＝物差しの名前 → 日ごとの値 */
-export function domainCloseOf(events: readonly OnEvent[], series: ReadonlyMap<string, ReadonlyArray<{ day: string; value: number }>>): DomainCloseRow[] {
+export function domainCloseOf(events: readonly OnEvent[], series: ReadonlyMap<string, ReadonlyArray<{ day: string; value: number; n?: number | null }>>): DomainCloseRow[] {
   const out: DomainCloseRow[] = [];
   for (const e of events) {
     const domain = domainOfArea(e.area);
     if (!domain) continue;
     const m = DOMAIN_CLOSE_METRICS[domain];
-    const s = [...(series.get(m.metric) ?? [])].sort((a, b) => a.day.localeCompare(b.day));
+    // n の少ない晩は数えない（n が無い物差し＝費用は全部数える）
+    const s = [...(series.get(m.metric) ?? [])].filter((x) => !m.minN || (x.n ?? 0) >= m.minN).sort((a, b) => a.day.localeCompare(b.day));
     const onDay = e.at.slice(0, 10);
     const before = s.filter((x) => x.day < onDay).slice(-7).map((x) => x.value), after = s.filter((x) => x.day > onDay).slice(0, 7).map((x) => x.value);
     // 費用は下がった方が良い＝符号を返して「上がった」で見る

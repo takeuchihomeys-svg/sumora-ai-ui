@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { gapsFromExamLessons, gapsFromChain, gapsFromSceneTree, gapsFromAixAsReply, gapsFromConductorCheck, intakeOf, appendHistory, intakeMorningLine, type LedgerRowLite, type GapHistory } from "./lib/gap-intake";
+import { gapsFromExamLessons, gapsFromChain, gapsFromSceneTree, gapsFromAixAsReply, gapsFromConductorCheck, gapsFromFoundGapRows, gapsFromPromiseLife, gapsFromSceneGrid, gapsFromDutyCoverage, intakeOf, appendHistory, intakeMorningLine, type LedgerRowLite, type GapHistory } from "./lib/gap-intake";
 import type { Gap } from "./lib/gap-types";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -39,8 +39,24 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
   if (process.argv.includes("--db")) {
     const { createClient } = await import("@supabase/supabase-js");
     const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
-    const { data } = await sb.from("work_items").select("id, title, stage, switch_name").in("stage", ["todo", "building", "built_off", "testing", "passed", "on", "blocked", "waiting_owner"]).limit(2000);
+    const { data } = await sb.from("work_items").select("id, title, stage, switch_name, origin").in("stage", ["todo", "building", "built_off", "testing", "passed", "on", "blocked", "waiting_owner"]).limit(2000);
     ledger = (data ?? []) as LedgerRowLite[];
+    // 2026-11-30 残りの口（夜だけ）: ①self-improve が足した found_gap の台帳の行 ②約束の一生の段の数 ③土台×場面の表で決まりが0の欄 ④受け持ち表の抜け（A の関数がある時だけ）
+    parts.push(...gapsFromFoundGapRows(((data ?? []) as Array<LedgerRowLite & { origin?: string | null }>).filter((r) => r.origin === "found_gap"), day));
+    try {
+      const { data: pl } = await sb.from("quality_daily").select("day, metric, value, n").like("metric", "promise_life:%").eq("scope", "all").order("day", { ascending: false }).limit(40);
+      const lastDay = ((pl ?? []) as Array<{ day: string }>)[0]?.day;
+      parts.push(...gapsFromPromiseLife(((pl ?? []) as Array<{ day: string; metric: string; value: number; n: number | null }>).filter((r) => r.day === lastDay).map((r) => ({ ...r, value: Number(r.value) })), day));
+    } catch { /* 読めなければ飛ばす */ }
+    try { const { sceneGrid } = await import("./foundation-scene-grid"); parts.push(...gapsFromSceneGrid((await sceneGrid(sb)).grid, day)); } catch (e) { console.warn("土台×場面の表を読めない:", String(e).slice(0, 80)); }
+    try {
+      const cd = await import("./lib/conductor-duty") as Record<string, unknown>;
+      const fn = cd.dutyCoverageGaps as ((o: unknown) => Parameters<typeof gapsFromDutyCoverage>[0]) | undefined;
+      if (typeof fn === "function") {
+        const [{ FOUNDATION_N }, { OWN_ROWS }, { SWITCH_TARGET_MARK }] = await Promise.all([import("./lib/foundation-table"), import("../app/lib/conductor-ownership"), import("./lib/exam-snapshot-need")]);
+        parts.push(...gapsFromDutyCoverage(fn({ foundations: FOUNDATION_N.map((f) => f.id), duty: cd.CONDUCTOR_DUTY, ownRows: OWN_ROWS, marks: Object.values(SWITCH_TARGET_MARK) }), day));
+      }
+    } catch { /* A の関数がまだ無い枝 */ }
     const sws = [...new Set(parts.map((p) => p.fixSwitch).filter((x): x is string => !!x))];
     const ids = ledger.filter((r) => r.switch_name && sws.includes(r.switch_name)).map((r) => r.id);
     if (ids.length) {

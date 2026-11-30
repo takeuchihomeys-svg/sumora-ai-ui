@@ -1,5 +1,5 @@
 // scripts/audit-domain-close.ts — 分野ごとの「⑤閉じる」を数える（作業員L・2026-11-30・読むだけ・LLM なし・晩の仕事）
-//   読む物（夜だけ）: work_item_events（前の30日の to_stage=on）・work_items の area・quality_daily の分野の物差し（前の45日・scope=all）。
+//   読む物（夜だけ）: work_item_events（前の30日の to_stage=on）・work_items の area・quality_daily の分野の物差し（前の45日・物差しごとの scope・n の少ない晩は数えない）。
 //   書く物: <exam-cache>/domain-close.json（朝の1枚の1行・gap-intake が読む「直っていない」の穴）
 //   実行: npx tsx --env-file=.env.local scripts/audit-domain-close.ts [--write]
 import { writeFileSync } from "node:fs";
@@ -21,9 +21,10 @@ import { DOMAIN_CLOSE_METRICS, domainCloseOf, domainCloseGaps, domainCloseMornin
   }
   const events: OnEvent[] = evs.map((e) => ({ itemId: e.item_id, at: e.at, area: items.get(e.item_id)?.area ?? null, switchName: items.get(e.item_id)?.switch_name ?? null }));
   const metrics = [...new Set(Object.values(DOMAIN_CLOSE_METRICS).map((m) => m.metric))];
-  const { data: q } = await sb.from("quality_daily").select("day, metric, value").in("metric", metrics).eq("scope", "all").gte("day", since45).limit(5000);
-  const series = new Map<string, Array<{ day: string; value: number }>>();
-  for (const r of (q ?? []) as Array<{ day: string; metric: string; value: number | string }>) series.set(r.metric, [...(series.get(r.metric) ?? []), { day: String(r.day).slice(0, 10), value: Number(r.value) }]);
+  const { data: q } = await sb.from("quality_daily").select("day, metric, scope, value, n").in("metric", metrics).gte("day", since45).limit(10000);
+  const scopeOf = new Map(Object.values(DOMAIN_CLOSE_METRICS).map((m) => [m.metric, m.scope]));
+  const series = new Map<string, Array<{ day: string; value: number; n: number | null }>>();
+  for (const r of (q ?? []) as Array<{ day: string; metric: string; scope: string; value: number | string; n: number | null }>) { if (r.scope !== scopeOf.get(r.metric)) continue; series.set(r.metric, [...(series.get(r.metric) ?? []), { day: String(r.day).slice(0, 10), value: Number(r.value), n: r.n }]); }
   const rows = domainCloseOf(events, series);
   const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
   const line = domainCloseMorningLine(rows);

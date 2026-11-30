@@ -94,3 +94,38 @@ export function gapsFromConductorCheck(j: { turns?: Array<{ id: number; sceneKey
   }
   return [...by.values()];
 }
+
+// ─── 2026-11-30 残りの口（夜の DB で読む物・読み手は scripts/gap-intake.ts の --db） ───
+/** self-improve の addFoundGaps が台帳に足した行（origin=found_gap・まだ済んでいない）＝台帳の行がもうある穴 */
+export function gapsFromFoundGapRows(rows: ReadonlyArray<{ id: number; title: string | null; stage: string; area?: string | null; switch_name?: string | null }>, day: string): G0[] {
+  return rows.filter((r) => !["done", "dropped"].includes(r.stage)).map((r) => g({ source: "found_gap", cause: "unknown", what: String(r.title ?? "").replace(/\s+/g, " ").slice(0, 30), count: 1, ledgerId: r.id, fixSwitch: r.switch_name ?? null }, day));
+}
+/** 約束の一生の段ごとの数（quality_daily promise_life:*）が線に届かない段。線は L の仮（下がる方が良い物は low） */
+export const PROMISE_LIFE_LINES: Readonly<Record<string, { line: number; low?: boolean; ja: string }>> = {
+  find_miss: { line: 5, low: true, ja: "①見つけるの外れ" }, record_fact: { line: 95, ja: "③記録（台帳）" }, record_calendar: { line: 90, ja: "③記録（カレンダー）" },
+  kept_in_time: { line: 85, ja: "⑤期限内に果たした" }, closed_with_time: { line: 95, ja: "⑥閉じた時刻" }, conductor_reach: { line: 90, ja: "④統括に渡った" },
+};
+export function gapsFromPromiseLife(rows: ReadonlyArray<{ metric: string; value: number; n: number | null }>, day: string): G0[] {
+  const out: G0[] = [];
+  for (const r of rows) {
+    const k = r.metric.replace(/^promise_life:/, ""), L = PROMISE_LIFE_LINES[k];
+    if (!L || !(r.n ?? 0)) continue;
+    const bad = L.low ? r.value > L.line : r.value < L.line;
+    if (bad) out.push(g({ source: "promise_life", foundation: "n.promise", cause: k === "conductor_reach" ? "material" : "unknown", what: `約束の一生 ${L.ja}が線に届かない`, count: Math.round(Math.abs(r.value - L.line)) }, day));
+  }
+  return out;
+}
+/** 土台×場面の表（foundation-scene-grid.sceneGrid）で決まりが0の欄＝場面の決まりが無い（竹内さんの決めが要る） */
+export function gapsFromSceneGrid(grid: ReadonlyArray<{ id: string; cells: Record<string, number>; all: number }>, day: string): G0[] {
+  return grid.flatMap((f) => Object.entries(f.cells).filter(([, n]) => n === 0).map(([scene]) => g({ source: "scene_grid", foundation: f.id, scene, cause: "misread", what: `場面の決まりが無い`, count: 1 }, day)));
+}
+/** 受け持ち表の抜け（作業員A の conductor-duty.dutyCoverageGaps の出力） */
+export function gapsFromDutyCoverage(c: { noDuty?: string[]; orphanParts?: string[]; unlistedMarks?: string[]; undefinedParts?: string[] } | null, day: string): G0[] {
+  if (!c) return [];
+  return [
+    ...(c.noDuty ?? []).map((f) => g({ source: "duty_coverage", foundation: f, cause: "counting", what: "受け持ち表に行が無い土台", count: 1 }, day)),
+    ...(c.orphanParts ?? []).map((k) => g({ source: "duty_coverage", cause: "counting", what: `土台の下に無い部品 ${k}`, count: 1 }, day)),
+    ...(c.unlistedMarks ?? []).map((k) => g({ source: "duty_coverage", cause: "counting", what: `部品の表に無い材料の印 ${k}`, count: 1 }, day)),
+    ...(c.undefinedParts ?? []).map((k) => g({ source: "duty_coverage", cause: "counting", what: `名前の無い部品 ${k}`, count: 1 }, day)),
+  ];
+}

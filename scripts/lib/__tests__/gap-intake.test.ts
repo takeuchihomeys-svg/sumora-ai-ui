@@ -30,3 +30,16 @@ assert.equal(intakeMorningLine(r), "- 穴の集め口（gap-intake）: 見つけ
 const h2 = appendHistory({}, r.gaps, D); assert.equal(Object.values(h2)[0].length, 1);
 assert.equal(appendHistory(h2, r.gaps, D)[r.gaps[0].key].length, 1, "同じ日は上書き");
 console.log("gap-intake ok 6");
+// 2026-11-30 残りの口
+import { gapsFromFoundGapRows, gapsFromPromiseLife, gapsFromSceneGrid, gapsFromDutyCoverage } from "../gap-intake";
+{
+  const fg = gapsFromFoundGapRows([{ id: 5, title: "穴の題", stage: "todo" }, { id: 6, title: "済んだ", stage: "done" }], D);
+  assert.deepEqual(fg.map((x) => [x.ledgerId, x.source]), [[5, "found_gap"]]);
+  const pl = gapsFromPromiseLife([{ metric: "promise_life:kept_in_time", value: 68.3, n: 126 }, { metric: "promise_life:find_miss", value: 8.2, n: 195 }, { metric: "promise_life:record_fact", value: 96, n: 141 }, { metric: "promise_life:conductor_reach", value: 50, n: 0 }], D);
+  assert.deepEqual(pl.map((x) => [x.what, x.count]), [["約束の一生 ⑤期限内に果たしたが線に届かない", 17], ["約束の一生 ①見つけるの外れが線に届かない", 3]], "線に届かない段だけ・n 0 は数えない");
+  const sg = gapsFromSceneGrid([{ id: "n.chrono", cells: { ack: 0, cost: 2 }, all: 3 }], D);
+  assert.deepEqual(sg.map((x) => [x.foundation, x.scene, x.cause]), [["n.chrono", "ack", "misread"]]);
+  const dc = gapsFromDutyCoverage({ noDuty: ["l.x"], unlistedMarks: ["m1"] }, D);
+  assert.deepEqual(dc.map((x) => x.what), ["受け持ち表に行が無い土台", "部品の表に無い材料の印 m1"]);
+  console.log("gap-intake 残りの口 ok 4");
+}
