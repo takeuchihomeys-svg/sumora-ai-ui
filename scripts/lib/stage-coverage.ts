@@ -25,7 +25,7 @@ export function scanDir(dir: string): { env: string[]; staged: string[] } {
     for (const f of readdirSync(d)) {
       if (f === "__tests__" || f === "node_modules") continue;
       const p = join(d, f); let st; try { st = statSync(p); } catch { continue; }
-      if (st.isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) { try { const c = readFileSync(p, "utf8"); for (const s of envSwitchesInCode(c)) env.add(s); for (const s of stagedSwitchesInCode(c)) staged.add(s); } catch { /* 読めないファイルは飛ばす */ } }
+      if (st.isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) { try { const c = readFileSync(p, "utf8"); for (const s of envSwitchesInCode(c)) env.add(s); for (const s of stagedSwitchesInCode(c)) staged.add(s); if (c.includes("__switchStagedOn")) for (const s of stagedOnNamesInCode(c)) staged.add(s); /* 2026-12-01 作業員L: 画面からも読む表の段階の口（globalThis.__switchStagedOn）で読む名前も段階で読む物に（A の EQUIP_SCORE_INSTALL_ONLY） */ } catch { /* 読めないファイルは飛ばす */ } }
     }
   };
   walk(dir);
@@ -43,7 +43,7 @@ export function stagedOnNamesInCode(code: string): string[] {
   // 2026-11-30 作業員L（merge-1130・L と A の合わせ）: 画面からも読まれる表は switch-stage を読まず、サーバーで置かれる globalThis.__switchStagedOn で段階を読む
   //   （company-facts・reply-context・action-ledger・promise-reminders 等）。その形の名前（name = "X"／staged: "X"／xxxStaged("X")）も段階で読む物として数える
   if (code.includes("__switchStagedOn") && !code.includes("export const STAGED_SWITCHES")) {
-    for (const m of code.matchAll(/(?:\bname\s*=\s*|\bstaged\s*:\s*|\b\w*Staged\(\s*)["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]/g)) out.add(m[1]);
+    for (const m of code.matchAll(/(?:\bname\s*=\s*|\bstaged\s*:\s*|\b\w*Staged\(\s*|\bg\(\s*)["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]/g)) out.add(m[1]);
   }
   return [...out].sort();
 }
