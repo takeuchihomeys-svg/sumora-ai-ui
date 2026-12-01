@@ -38,7 +38,8 @@ const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { f
   ];
   for (const [f, re] of sites) t(`配線 ${f}`, re.test(read(f)));
   const route = readFileSync(join(__dirname, "..", "..", "api", "generate-reply", "route.ts"), "utf8");
-  t("generate-reply は器で包む", /export async function POST\(req: NextRequest\) \{\n\s*const \{ withPromiseReadMarks \} = await import\("@\/app\/lib\/promise-read-mark-server"\);\n\s*return withPromiseReadMarks\(\(\) => postGenerateReply\(req\)\);/.test(route.replace(/\r\n/g, "\n")));
+  // 2026-12-01: 書き手の印の一般の器（writer-mark-server）で包む
+  t("generate-reply は器で包む", /export async function POST\(req: NextRequest\) \{\n\s*const \{ withWriterMarks \} = await import\("@\/app\/lib\/writer-mark-server"\);\n\s*return withWriterMarks\(\(\) => postGenerateReply\(req\)\);/.test(route.replace(/\r\n/g, "\n")));
   console.log(`promise-read-mark: ${pass} 通過 / ${fail} 失敗`);
   if (fail) process.exit(1);
 })();

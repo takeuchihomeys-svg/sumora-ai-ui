@@ -77,6 +77,8 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   ACK_FORM_COUNT_WITH_AIX: "ack_form_count_aix", // 2026-11-30 作業員A（built_off の印・#625・了承の番の数の1行が材料に入った番）
   SIP_JUDGE: "pickup_why_sip", // 2026-11-30 作業員A（built_off の印・#648・画像の読みから足した物件の数（印は前から有る））
   BRIEF_READ_EXTRA: "brief_read_extra", // 2026-11-30 作業員A（built_off の印・#674・指示書に入った読む口の数）
+  AIX_CATALOG_LEARNED: "aix_catalog_learned", // 2026-12-01 作業員A（#367・ブレインの一覧のピッカーの行に学んだ1行を添えた番）
+  AIX_DESK_COMMAND: "aix_desk_recheck", // 2026-12-01 作業員A（#332・AIX の統括が on で読み直しの口へ回した番）
   UPTAKE_TO_AIX_DESK: "uptake_desk", // 2026-11-30 作業員A（訴求・AIX の統括に受け取られ方の1行を足した番）
   EQUIP_INSTALL_ONLY_SPLIT: "equip_install_only", // 2026-11-30 作業員A（#479・設備の答えで設置可の書き方だけの項目を言い分けた数）
   EQUIP_TEXT_LOOSE: "equip_text_loose", // 2026-11-30 作業員A（#479・設備の質問の答えで資料の言い換えから有るに上げた項目の数）

@@ -1,3 +1,4 @@
+import { noteWriterMark } from "./writer-mark";
 // app/lib/shared-property-ref.ts
 // お客様が送ってきた物件の呼び方を「お送り頂きました物件（お部屋）」に揃える決定論の後処理（2026-09-12 竹内・YUYA 事例）。
 //   お客様がポータルの共有文（「阪急神戸本線 十三 徒歩7分 1R 4万円 [詳細] https://…」）＋「ここはどうでしょうか？」を送った時、
@@ -58,6 +59,7 @@ export function normalizeSharedPropertyReference(text: string, customerTurn: str
     text = text.replace(/(お送り(?:頂|いただ)きました)([^、。！!？?\n「」]{2,40}?)の(物件|お部屋|部屋)/g, (whole, lead: string, desc: string, noun: string) => {
       if (!/徒[歩步]\s*[0-9０-９]+\s*分|[0-9０-９.．]+\s*万円/.test(desc) || /お送り|ピックアップ|ご紹介|オススメ|新着|条件/.test(desc)) return whole;
       count++;
+      noteWriterMark("shared_ref_guard"); // 2026-12-01 作業員A（書き手の印・記録だけ）（守りの置き換え）
       return `${lead}${noun === "部屋" ? "お部屋" : noun}`;
     });
   }
@@ -79,13 +81,13 @@ export function normalizeSharedPropertyReference(text: string, customerTurn: str
       //   置き換えを減らす向き（新しく書き換えるのは上の「お送り頂きました〈徒歩分・家賃の描写〉」だけ・監査 scripts/audit-shared-property-ref.ts で目で読む）。既定 off（SHARED_REF_GUARD_1121=on）
       const prev = all.slice(0, offset).slice(-1);
       const startsAtBoundary = prev === "" || /[\s、。！!？?」）)】\]:：]/.test(prev) || /[はもをがにでとへやんたすね]/.test(prev) || /お送り(?:頂|いただ)(?:きました|いた)\s*$/.test(before);
-      if (!startsAtBoundary) return whole;
+      if (!startsAtBoundary) { noteWriterMark("shared_ref_guard"); return whole; } // 2026-12-01 作業員A（書き手の印・記録だけ）（守りで止めた）
       const sentenceHead = all.slice(0, offset).split(/[。！!？?\n]/).pop() ?? "";
       if (/ピックアップ|ご紹介|紹介させ|新着|オススメ|おすすめ|お探し|探させ|お調べ|調べさせ|全域から|周辺から|似た|ご条件|条件で/.test(sentenceHead + sentenceRest)) return whole;
       // 店の実送信（120日）は「お送り頂きました園田1LDK3階のお部屋」「お送り頂きましたTikTokの堀江エリア2LDKのお部屋」「〇〇（建物名）2階のお部屋」のように
       //   建物名・地域・間取り・階で呼ぶ番がある（今の置き換えはこれを 7通書き換えていた＝誤削除）。竹内さんが嫌ったのは「十三徒歩7分の物件」＝徒歩分・家賃の描写（9/12）。
       //   守りの間は、徒歩N分・N万円を含む呼び方だけを置き換える
-      if (!/徒[歩步]\s*[0-9０-９]+\s*分|[0-9０-９.．]+\s*万円/.test(span)) return whole;
+      if (!/徒[歩步]\s*[0-9０-９]+\s*分|[0-9０-９.．]+\s*万円/.test(span)) { noteWriterMark("shared_ref_guard"); return whole; } // 2026-12-01 作業員A（書き手の印・記録だけ）（守りで止めた）
     }
     count++;
     // 直前が既に「お送り頂きました」（スタッフ実文「お送り頂きました園田1LDK3階のお部屋」）→ 描写だけ外す

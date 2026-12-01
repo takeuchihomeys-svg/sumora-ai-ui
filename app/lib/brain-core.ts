@@ -3893,6 +3893,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (proratedRentMarkLen) materialMarks.prorated_rent_line = proratedRentMarkLen; // 2026-11-30 作業員A（#882 ③・on の番だけ）
   if (moveInGeneralMarkLen) materialMarks.move_in_general = moveInGeneralMarkLen; // 2026-11-29 作業員A（#876・on の番だけ）
   if (contractScreeningMark) materialMarks.contract_screening_guarantor = contractScreeningMark; // 2026-11-29 作業員A（#882 ②・on の番だけ）
+  try { const ac = await import("@/app/lib/aix-catalog"); if (ac.aixCatalogLearnedEnabled()) materialMarks.aix_catalog_learned = 1; } catch { /* 印だけ */ } // 2026-12-01 作業員A（built_off の書き手の段の分け (B)・統括役の決め③・印だけ）（学んだ1行がブレインの一覧に入った番・全部の番に同じ形＝効きは答えの比べ）
   if (contractPetCleaningMark) materialMarks.contract_pet_cleaning = 1; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）
   if (checkResultStateLine) materialMarks.check_result_state = checkResultStateLine.length; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）
   if (screenshotSpeakerMarkN) materialMarks.screenshot_speaker = screenshotSpeakerMarkN; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）
@@ -7421,6 +7422,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         const conflict = run.pick ? deskFactConflict(run.pick, { sentProperties: brainLedger.facts.propertiesSentCount ?? 0, needCheck: !!nfD?.needCheck.length || brought.length > 0, confirmed: !!nfD?.confirmed.length, viewingStage: brainLedger.facts.viewingFlow?.stage ?? null }) : null;
         aixDesk = { mode: deskMode, brain: run.brainKey, cands: run.cands, pick: run.pick, also: run.also, sb: run.sendBack, why: run.why.slice(0, 120), changed, ...(conflict ? { cf: conflict } : {}), ...(run.skip ? { skip: run.skip } : {}) };
         if (deskMode === "on" && run.ran && (changed || run.also.length || run.sendBack)) aixDesk = { ...aixDesk, recheck: true };
+        if (aixDesk.recheck) materialMarks.aix_desk_recheck = 1; // 2026-12-01 作業員A（built_off の書き手の段の分け (B)・統括役の決め③・印だけ）（on で読み直しの口へ回した番）
         console.log(JSON.stringify({ tag: "brain:aix-desk", conversationId, brainAix: finalAix, ...aixDesk, ms: run.ms }));
       } catch (e) {
         console.warn(JSON.stringify({ tag: "brain:aix-desk", conversationId, error: (e instanceof Error ? e.message : String(e)).slice(0, 160) }));

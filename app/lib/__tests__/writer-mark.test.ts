@@ -1,0 +1,66 @@
+// app/lib/__tests__/writer-mark.test.ts — 書き手・2通目・出口の段の記録だけの印（2026-12-01 作業員A・統括役の決め①・中身は変えない）
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { noteWriterMark } from "../writer-mark";
+import { withWriterMarks, writerMarksNow, enterWriterMarks } from "../writer-mark-server";
+import { SWITCH_WRITER_MARK } from "../../../scripts/lib/writer-marks-table";
+import { closingNote } from "../compose-value-slots";
+import { composeDropsDuplicate } from "../compose-blueprint";
+let pass = 0, fail = 0;
+const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
+const read = (p: string) => readFileSync(join(__dirname, "..", "..", "..", p), "utf8").replace(/\r\n/g, "\n");
+
+(async () => {
+  noteWriterMark("x"); // 器の外: 何もしない
+  t("器の外は null", writerMarksNow() === null);
+  const r = await withWriterMarks(async () => { noteWriterMark("a"); await new Promise((res) => setTimeout(res, 3)); noteWriterMark("a", 2); noteWriterMark("b", 0); return writerMarksNow(); });
+  t("器の中で数える・0 は数えない", r?.a === 3 && r.b === undefined, r);
+  const [x, y] = await Promise.all([
+    withWriterMarks(async () => { noteWriterMark("p"); await new Promise((res) => setTimeout(res, 2)); return writerMarksNow(); }),
+    withWriterMarks(async () => { noteWriterMark("q"); return writerMarksNow(); }),
+  ]);
+  t("並んだ器は混ざらない", x?.p === 1 && !x.q && y?.q === 1 && !y.p, { x, y });
+  const e = await (async () => { enterWriterMarks(); noteWriterMark("e"); const a = writerMarksNow(); enterWriterMarks(); return [a, writerMarksNow()]; })();
+  t("enterWriterMarks で1問ごとに器を入れ替える", e[0]?.e === 1 && e[1] === null, e);
+
+  // 本物の関数で（スイッチ off は印なし・on は印あり・答えは同じ）
+  const d = { invite: "viewing", sign: "nanisotsu", why: ["x"] } as never;
+  const off = await withWriterMarks(async () => { const s = closingNote(d, {}); return { s, m: writerMarksNow() }; });
+  const on = await withWriterMarks(async () => { const s = closingNote(d, { COMPOSE_CLOSING_TABLE: "on" }); return { s, m: writerMarksNow() }; });
+  t("締めの表: off は印なし・on は印", off.s === "" && off.m === null && on.s.startsWith("- 締め:") && on.m?.compose_closing === 1, { off, on });
+  const dd = await withWriterMarks(async () => { const k = composeDropsDuplicate("x" as never, true, { BRAIN_COMPOSE_BLUEPRINT: "on", COMPOSE_DROP_DUPLICATES: "on", COMPOSE_BLUEPRINT: "on" }); return { k, m: writerMarksNow() }; });
+  t("重ねて言う注記を外した時だけ印", (dd.k === true && dd.m?.compose_drop_dup === 1) || (dd.k === false && dd.m === null), dd);
+
+  // 配線（各所・on の枝の中だけ）
+  const wires: Array<[string, RegExp]> = [
+    ["app/lib/compose-blueprint.ts", /if \(keep\.has\(k\)\) return false;\n\s*noteWriterMark\("compose_drop_dup"\)/],
+    ["app/api/generate-reply/route.ts", /if \(need\.score > 0\) \{\n\s*noteWriterMark\("compose_rewrite"\)/],
+    ["app/api/generate-reply/route.ts", /if \(sk\.writer\.rules\.length\) noteWriterMark\("scene_skills"/],
+    ["app/lib/compose-sentence-plan.ts", /out\.src\.leadTo = "material"; noteWriterMark\("compose_lead_judge"\)/],
+    ["app/lib/compose-sentence-plan.ts", /if \(fromBrain\) noteWriterMark\("compose_dest_brain"\)/],
+    ["app/lib/reply-context.ts", /if \(ex !== ex0\) noteWriterMark\("closer_first_only"\)/],
+    ["app/lib/reply-context.ts", /if \(ruleCloser === "commit_until_found"\) noteWriterMark\("closer_first_only"\)/],
+    ["app/lib/compose-decided.ts", /if \(mixed && o\.mixedNeedsCheck === undefined && checkS\.length && nowS\.length\) noteWriterMark\("ask_parts_mixed"\)/],
+    ["app/lib/compose-brief-roles.ts", /case "carry_asks": \{ if \(o\) noteWriterMark\("brief_carry"\)/],
+    ["app/api/generate-reply/route.ts", /if \(r\.all\) noteWriterMark\("pending_answered_guard"\)/],
+    ["app/lib/shared-property-ref.ts", /count\+\+;\n\s*noteWriterMark\("shared_ref_guard"\)/],
+    ["app/api/aix-template-generate/route.ts", /aixSecondLeanOn\(\) && \(noteWriterMark\("second_lean"\), true\)\) \? "" : knowledgeSection/],
+    ["app/api/aix-template-generate/route.ts", /noteWriterMark\("second_knowledge"\)/],
+    ["app/api/aix-template-generate/route.ts", /if \(secondGapLine\) noteWriterMark\("second_link"\)/],
+    ["app/api/aix-template-generate/route.ts", /if \(rr\.reread\) noteWriterMark\("second_reread"\)/],
+    ["app/api/aix-template-generate/route.ts", /if \(card\) \{ noteWriterMark\("aix_read_card"\)/],
+    ["app/lib/second-message-scene.ts", /if \(ng\.length && recommendSecondWishNgEnabled\(\)\) noteWriterMark\("second_wish_ng"\)/],
+    ["app/lib/two-message-plan.ts", /if \(shape\) noteWriterMark\("two_msg_tpl"\)/],
+    ["app/lib/recommend-appeal-points-server.ts", /if \(note\) noteWriterMark\("appeal_points"\)/],
+  ];
+  for (const [f, re] of wires) t(`配線 ${f} ${re.source.slice(0, 40)}`, re.test(read(f)));
+  // 表と配線がそろう（表の印は全部どこかで付く）
+  const all = ["app/lib/compose-blueprint.ts", "app/api/generate-reply/route.ts", "app/lib/compose-sentence-plan.ts", "app/lib/reply-context.ts", "app/lib/compose-decided.ts", "app/lib/compose-value-slots.ts", "app/lib/compose-brief-roles.ts", "app/lib/shared-property-ref.ts", "app/api/aix-template-generate/route.ts", "app/lib/second-message-scene.ts", "app/lib/two-message-plan.ts", "app/lib/recommend-appeal-points-server.ts", "app/lib/promise-read-mark.ts"].map(read).join("\n");
+  for (const [sw, v] of Object.entries(SWITCH_WRITER_MARK)) t(`表の印 ${sw}=${v.mark} が付く所がある`, all.includes(`noteWriterMark("${v.mark}"`));
+  // 試験の側
+  t("brain-exam は書き手の印を全部残す", /const wm = prm\.writerMarksNow\(\); if \(wm\) row\.writerMarks = \{ \.\.\.\(row\.writerMarks \?\? \{\}\), \.\.\.wm \};/.test(read("scripts/brain-exam.ts")));
+  t("exam-aix-text は1問ごとに器を入れ替えて行に残す", /wmS\.enterWriterMarks\(\)/.test(read("scripts/exam-aix-text.ts")) && /const wm = wmS\.writerMarksNow\(\); if \(wm\)/.test(read("scripts/exam-aix-text.ts")));
+  t("書き手の印の口は node の部品を使わない（画面からも読める）", !/node:/.test(read("app/lib/writer-mark.ts")));
+  console.log(`writer-mark: ${pass} 通過 / ${fail} 失敗`);
+  if (fail) process.exit(1);
+})();
