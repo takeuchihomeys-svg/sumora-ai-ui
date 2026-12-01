@@ -13,7 +13,11 @@ export const stationOursSplitLineOn = (env: Env = typeof process !== "undefined"
 
 export type StationOursSplit = { node: string; ours: OursKind; act: string; actJa: string; n: number; share: number; source: string };
 /** 7割以上・5番以上で決まった組だけ（draft-station-ours-split の表の案から人が写す・推して足さない）。今夜の本番の数を見てから入れる */
-export const STATION_OURS_SPLITS: readonly StationOursSplit[] = [];
+export const STATION_OURS_SPLITS: readonly StationOursSplit[] = [
+  // 2026-12-02 作業員A（夜の読み night-a-1201・draft-station-ours-split と audit-closing-when・統括役の頼み）
+  { node: "hearing", ours: "なし", act: "2段", actJa: "探す（確かめる）約束の返信", n: 69, share: 0.84, source: "本番の照らし（6/1 以降・竹内さん本人の番・night-a-1201）" },
+  { node: "viewing_arrange", ours: "確認の結果", act: "決めに行く", actJa: "内覧の誘い・内覧調整で決めに行く", n: 7, share: 0.71, source: "本番の照らし（6/1 以降・竹内さん本人の番・night-a-1201）（audit-closing-when の 決めに行った）" },
+];
 
 /** 今の番に当たる組（純関数）。分かれ道が開いている番・前の通の種類が合わない時は null */
 export function stationOursSplitOf(node: string | null | undefined, branch: string | null | undefined, prevOursText: string | null | undefined, table: readonly StationOursSplit[] = STATION_OURS_SPLITS): StationOursSplit | null {

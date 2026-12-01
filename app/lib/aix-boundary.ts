@@ -13,6 +13,20 @@ export function aixBoundaryLineOn(env: Record<string, string | undefined> = type
   return g ? g("AIX_BOUNDARY_LINE", env, { kind: "off" }) : (env.AIX_BOUNDARY_LINE ?? "").trim().toLowerCase() === "on";
 }
 export type Boundary = { id: string; aix: string; vs: string; when: string; take: string; source: string };
+/** 2026-12-02 作業員A（夜の読み night-a-1201 の audit-aix-pair-boundary・統括役の頼み）: 見積書送る⇄物件確認した の境目を直前の AIX で分ける3行を渡すか。
+ *   AIX_BOUNDARY_PREVAIX（既定 off・段階の口）。AIX_BOUNDARY_LINE の中で読む（そちらが off なら渡らない） */
+export function aixBoundaryPrevAixOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("AIX_BOUNDARY_PREVAIX", env, { kind: "off" }) : (env.AIX_BOUNDARY_PREVAIX ?? "").trim().toLowerCase() === "on";
+}
+/** 今の番より前の一番新しい AIX の種類（無ければ "なし"）。audit-branch-wide の prevAix と同じ読み（送った AIX の一番新しい物） */
+export function prevAixOf(rows: ReadonlyArray<{ aix_type?: string | null; created_at?: string | null }>, beforeMs: number): string {
+  let best: { t: string; ms: number } | null = null;
+  for (const r of rows) { const ms = Date.parse(String(r.created_at ?? "")); if (!r.aix_type || !Number.isFinite(ms) || ms > beforeMs) continue; if (!best || ms > best.ms) best = { t: r.aix_type, ms }; }
+  return best?.t ?? "なし";
+}
+/** 見積か確認の番か（お客様の通に見積・費用の語がある・見積の約束がまだ・確認の場面がある）。直前の AIX の行はこの番だけ */
+export const ESTIMATE_TURN_RE = /見積|初期費用|費用|いくら|おいくら/;
 /** 境目の表（左の AIX と右＝隣の AIX か返信。when の時は take） */
 export const AIX_BOUNDARIES: readonly Boundary[] = [
   { id: "check_ack_wait", aix: "property_check_result", vs: "返信", when: "お客様が送ってきた物件の確認を約束済み・結果はまだ・お客様はお礼／了承だけ", take: "返信は書かず、確認の結果が揃ったら AIX【物件確認した】", source: "竹内さんの決め 11/25 ①・#744 13/14" },
@@ -21,9 +35,13 @@ export const AIX_BOUNDARIES: readonly Boundary[] = [
   { id: "check_ack_plus", aix: "返信", vs: "property_check_result", when: "確認の約束の後、お客様が了承に一言足した", take: "足した所に返信・結果が揃ったら【物件確認した】", source: "竹内さんの決め 11/25 ④" },
   { id: "pickup_ack_ready", aix: "property_send", vs: "返信", when: "探す約束の後、お客様がお礼だけ・送れる候補が揃っている", take: "返信は書かず AIX【物件ピックアップした】", source: "竹内さんの決め 11/26（揃っている時 AIX 2/2）" },
   { id: "pickup_ack_not_ready", aix: "返信", vs: "property_send", when: "探す約束の後、お客様がお礼だけ・送れる候補がまだ揃っていない", take: "受けの短い返信（揃い次第お送り）・揃ったら【物件ピックアップした】", source: "竹内さんの決め 11/26（揃っていない時 返信 4/6）" },
+  // 2026-12-02 作業員A（夜の読み night-a-1201・audit-aix-pair-boundary・軸 直前の AIX 64%→74%）: 竹内さん本人が 見積書送る か 物件確認した を押した番を直前の AIX で分けた
+  { id: "estimate_vs_check_prev_none", aix: "estimate_sheet", vs: "property_check_result", when: "見積・確認の番で、まだこの会話で AIX を送っていない", take: "見積書送る（物件確認した より先）", source: "竹内さん本人の番 17番中12（71%）・本番の照らし（6/1 以降・竹内さん本人の番・night-a-1201）" },
+  { id: "estimate_vs_check_prev_recommend", aix: "estimate_sheet", vs: "property_check_result", when: "見積・確認の番で、直前に送った AIX が 物件オススメ", take: "見積書送る", source: "竹内さん本人の番 15番中11（73%）・本番の照らし（6/1 以降・竹内さん本人の番・night-a-1201）" },
+  { id: "estimate_vs_check_prev_check", aix: "property_check_result", vs: "estimate_sheet", when: "見積・確認の番で、直前に送った AIX が 物件確認した", take: "物件確認した（見積書より先）", source: "竹内さん本人の番 6番中5（83%）・本番の照らし（6/1 以降・竹内さん本人の番・night-a-1201）" },
   { id: "general_explain", aix: "返信", vs: "property_check_result", when: "退去予定の部屋の一般的な流れ・広告の仕組みなど、物件ごとの確かめが要らない説明を聞かれた", take: "確かめずに返信で説明する（確認の約束・物件確認した ではない）", source: "q059・q069（竹内さん本人は返信）" },
 ];
-export type BoundaryCtx = { checkScene: string | null; pickupScene: string | null; customerAsked: boolean };
+export type BoundaryCtx = { checkScene: string | null; pickupScene: string | null; customerAsked: boolean; /** 2026-12-02: 直前の AIX（prevAixOf）・見積か確認の番か・AIX_BOUNDARY_PREVAIX */ prevAix?: string | null; estimateTurn?: boolean; prevAixOn?: boolean };
 /** 今の番に当たる境目（純関数） */
 export function boundariesFor(c: BoundaryCtx): Boundary[] {
   const ids: string[] = [];
@@ -33,6 +51,8 @@ export function boundariesFor(c: BoundaryCtx): Boundary[] {
   if (c.checkScene === "ack_plus") ids.push("check_ack_plus");
   if (c.pickupScene === "ack_ready") ids.push("pickup_ack_ready");
   if (c.pickupScene === "ack_not_ready") ids.push("pickup_ack_not_ready");
+  // 2026-12-02 作業員A（AIX_BOUNDARY_PREVAIX・既定 off）: 見積・確認の番だけ、直前の AIX で 見積書⇄物件確認した の行（確認の約束の後の4行がある番は重ねない）
+  if (c.prevAixOn && c.estimateTurn && !c.checkScene) { const p = c.prevAix ?? "なし"; const id = p === "なし" ? "estimate_vs_check_prev_none" : p === "property_recommendation" ? "estimate_vs_check_prev_recommend" : p === "property_check_result" ? "estimate_vs_check_prev_check" : null; if (id) ids.push(id); }
   if (c.customerAsked && !ids.length) ids.push("general_explain");
   return AIX_BOUNDARIES.filter((b) => ids.includes(b.id));
 }
