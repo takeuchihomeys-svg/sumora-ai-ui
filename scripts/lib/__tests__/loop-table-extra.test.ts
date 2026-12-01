@@ -8,7 +8,7 @@ import { ownerQuestionMetricsOf } from "../owner-questions-metrics";
 const E = { find: [], subdivide: [], foundation: [], link: [], close: [] };
 const t = withLoopExtra({ 竹内さんへの質問: { ...E, foundation: ["owner-questions"] }, 返信: { ...E, find: ["a"] } });
 assert.deepEqual(t["竹内さんへの質問"].foundation, ["owner-question-intake"]); // 手の道具を貯め口に当て替え
-assert.deepEqual(t["竹内さんへの質問"].close, ["audit-owner-questions-metrics"]);
+assert.deepEqual(t["竹内さんへの質問"].close, ["audit-owner-questions-metrics", "audit-domain-close"]);
 assert.deepEqual(t["返信"].find, ["a"]); // 上書きの無い行はそのまま
 assert.ok(!("AIXの連携の地図" in t)); // 表に無い分野は足さない
 assert.ok(Object.keys(LOOP_EXTRA).length >= 3);
@@ -26,4 +26,11 @@ const m = ownerQuestionMetricsOf([
   { status: "answered", created_at: "2026-09-01T00:00:00Z", answered_at: "2026-09-05T00:00:00Z" },
 ], now);
 assert.deepEqual(m, { open: 2, openOld: 1, answered30: 2, answerDaysMedian: 1.5 });
-console.log("loop-table-extra: ok");
+// 12/02: 分野の閉じるの物差し（L の DOMAIN_CLOSE_METRICS_NEW の名のまま）
+import("../domain-close-metrics").then(({ kbEvalMissOf, answeredToKbOf, healthFailuresOf }) => {
+  assert.deepEqual(kbEvalMissOf({ n: 40, r10: 0.85 }), { value: 6, n: 40 });
+  assert.equal(kbEvalMissOf(null), null);
+  assert.deepEqual(answeredToKbOf([{ status: "answered", answered_at: "2026-11-30T00:00:00Z", kb_id: "x" }, { status: "answered", answered_at: "2026-11-29T00:00:00Z", kb_id: null }, { status: "answered", answered_at: "2026-09-01T00:00:00Z", kb_id: "y" }], now), { value: 50, n: 2 });
+  assert.deepEqual(healthFailuresOf(2, 5), { value: 7, detail: { cron: 2, llm: 5 } });
+  console.log("loop-table-extra: ok");
+});

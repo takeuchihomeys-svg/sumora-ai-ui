@@ -1,0 +1,19 @@
+// scripts/lib/domain-close-metrics.ts — 分野ごとの閉じるの物差しのうち、まだ毎晩入っていない物を数える（作業員D・2026-12-02・L から引き取り＝新しい仕組みの候補 #8・#9・#13・竹内さんへの質問・純関数）
+//   物差しの名は L の DOMAIN_CLOSE_METRICS_NEW（scripts/lib/domain-close.ts）のまま。ここは値の数え方だけ。
+//     本番の健康   health:failures（下がると良い）＝前の24時間の cron の失敗の数＋LLM の呼び出しの失敗の数
+//     設計知見     kb:eval_miss（下がると良い）＝毎週の kb-eval（cron）の最新の結果で、上位10に引けなかった問いの数＝n×(1−r10)
+//     自動返信の地図 auto_reply_map:auto_scenes（上がると良い）＝同じ晩の automap:goal:at_all（自動にできる場面の数・audit-auto-reply-map が書く）
+//     竹内さんへの質問 owner_q:answered_to_kb（上がると良い）＝前の30日に答えた問いのうち、設計知見の行（kb_id）まで届いた割合（%）
+export type KbEvalOverall = { n?: number; r10?: number } | null | undefined;
+export function kbEvalMissOf(overall: KbEvalOverall): { value: number; n: number } | null {
+  if (!overall || typeof overall.n !== "number" || typeof overall.r10 !== "number") return null;
+  return { value: Math.round(overall.n * (1 - overall.r10)), n: overall.n };
+}
+export function answeredToKbOf(rows: ReadonlyArray<{ status: string; answered_at: string | null; kb_id: string | null }>, nowMs: number): { value: number | null; n: number } {
+  const since = nowMs - 30 * 86_400_000;
+  const ans = rows.filter((r) => r.status === "answered" && r.answered_at && Date.parse(r.answered_at) >= since);
+  return { value: ans.length ? Math.round((ans.filter((r) => !!r.kb_id).length / ans.length) * 1000) / 10 : null, n: ans.length };
+}
+export function healthFailuresOf(cronFailed: number, llmFailed: number): { value: number; detail: { cron: number; llm: number } } {
+  return { value: cronFailed + llmFailed, detail: { cron: cronFailed, llm: llmFailed } };
+}
