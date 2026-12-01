@@ -27,6 +27,8 @@ export type SwitchReachDef = {
   eff?: readonly string[];
   /** 2026-11-27: ブレインの試験で測れないスイッチの理由（cron の物など）。昼の届きの確かめから外す */
   notExam?: string;
+  /** 2026-12-01 作業員C: eff の問題の置き場。無し＝ブレインの試験（brain-exam・draft の段も同じ問題）／"aix"＝scripts/exam-aix-text.ts の問題（aix-text-exam/questions.json の id） */
+  effPath?: "aix";
 };
 /** 番の文の判定の名前（scripts/lib/exam-room.ts が app/lib/decisions-1103 の関数で判定する） */
 export type TurnTestId = "closed_thanks" | "layout_ask" | "far_other" | "equip_wish";
@@ -126,6 +128,29 @@ export const SWITCH_REACH: Record<string, SwitchReachDef> = {
   BRAIN_GUARANTOR_WORDING: { mark: "d1103_n20", eff: ["q021", "q035", "q036", "q054", "q099", "q116", "q117", "q122", "q135", "q159", "q186", "q205", "q320", "q385", "q400", "q406", "q410", "q424"] },
   //   窓（20通）の外のお客様の発言に時期・内覧の言葉があり、今の番も時期・内覧を言う問題（写しは30通まで＝試験で増えるのは最大10通）
   SITUATION_TIMELINE_WIDE: { mark: "timeline_wide", eff: ["q015", "q045", "q049", "q072", "q073", "q085", "q116", "q120", "q122", "q136", "q159", "q163", "q181", "q183", "q199", "q210", "q320", "q336", "q375", "q409", "q429", "q430"] },
+  // 2026-12-01 作業員C（統括役の頼み・A の d540dfab5 の書き手の印 scripts/lib/writer-marks-table.ts）: 書き手の段（brain-exam --stage=draft・印は row.writerMarks）
+  //   下書きを作る問題（正解が 返信／2段 で従業員の番でない 245問）から、条件で決まる物はその条件で選んだ（scripts/audit-builtoff-eff.ts と同じ写し・LLM/DB なし）
+  CLOSER_COMMIT_RULE_FIRST_ONLY: { mark: "closer_first_only", eff: ["q009", "q018", "q019", "q032", "q081", "q116", "q117", "q362", "q367", "q398", "q510", "q521"] }, // 場面 conditions・正解 2段:pickup（条件の言い直しの番）
+  ASK_PARTS_MIXED_NEEDS_CHECK: { mark: "ask_parts_mixed", eff: ["q034", "q043", "q061", "q064", "q076", "q134", "q155", "q199", "q415", "q505", "q509", "q519"] }, // 今の番の問いが2つ以上（今答える物と確かめる物が混ざりうる・混ざるかはブレインの答え次第）
+  BRIEF_CARRY_TO_WRITER: { mark: "brief_carry", eff: ["q041", "q059", "q062", "q064", "q067", "q070", "q095", "q096", "q135", "q173", "q349", "q375", "q446"] }, // 前の番の問いが open で残る（指示書の carry_asks が出る番・入口の統括が動く時だけ）
+  SHARED_REF_GUARD_1121: { mark: "shared_ref_guard", eff: ["q076", "q096", "q099", "q119", "q120", "q133", "q137", "q183", "q184", "q199", "q394", "q399"] }, // 今の番にお客様の画像（持ち込みを画像の中身で呼ぶ下書きが出うる・印は下書きの文次第）
+  //   下書きを作る全問で通る段（立つかは LLM の出力次第の物もある）＝場面を散らした12問
+  COMPOSE_DROP_DUPLICATES: { mark: "compose_drop_dup", eff: ["q003", "q007", "q013", "q023", "q051", "q057", "q108", "q134", "q167", "q362", "q503", "q514"] },
+  COMPOSE_CLOSING_TABLE: { mark: "compose_closing", eff: ["q003", "q007", "q013", "q023", "q051", "q057", "q108", "q134", "q167", "q362", "q503", "q514"] },
+  COMPOSE_DEST_FROM_BRAIN: { mark: "compose_dest_brain", eff: ["q003", "q007", "q013", "q023", "q051", "q057", "q108", "q134", "q167", "q362", "q503", "q514"] },
+  COMPOSE_LEAD_JUDGE_FIRST: { mark: "compose_lead_judge", eff: ["q003", "q007", "q013", "q023", "q051", "q057", "q108", "q134", "q167", "q362", "q503", "q514"], partial: "材料の判定が書き出しの行き先と違った番だけ印（LLM の出力次第）" },
+  COMPOSE_REWRITE: { mark: "compose_rewrite", eff: ["q003", "q007", "q013", "q023", "q051", "q057", "q108", "q134", "q167", "q362", "q503", "q514"], partial: "書き直しが起きた番だけ印（下書き次第）" },
+  SCENE_SKILLS: { mark: "scene_skills", eff: ["q003", "q007", "q013", "q023", "q051", "q057", "q108", "q134", "q167", "q362", "q503", "q514"], partial: "場面の決まりの本（設計知見の DB）から書き手の決まりが1つ以上出た番" },
+  PENDING_CHECK_ANSWERED_GUARD: { mark: "pending_answered_guard", notExam: "#829 確認中のタスク（line_tasks）が要る・試験の写しに line_tasks が0行（EXAM_LEDGER_CHECK_TASKS=on で写してから）" },
+  //   AIX の文の段（scripts/exam-aix-text.ts・印は行の writerMarks・問題は aix-text-exam/questions.json の 33問）
+  AIX_SECOND_LEAN: { mark: "second_lean", effPath: "aix", eff: ["property_recommendation:second:16234be2", "property_recommendation:second:e30d8453", "property_recommendation:second:f3cc994a", "property_recommendation:second:ffd55543", "property_recommendation:second:f6259165", "property_recommendation:second:df63dc68"] }, // オススメの2通目＝全部
+  RECOMMEND_SECOND_WISH_NG: { mark: "second_wish_ng", effPath: "aix", eff: ["property_recommendation:second:f3cc994a", "property_recommendation:second:ffd55543", "property_recommendation:second:df63dc68"] }, // 写しの条件に ng_points がある2通目
+  AIX_SECOND_REREAD: { mark: "second_reread", effPath: "aix", eff: ["property_recommendation:second:e30d8453", "property_recommendation:second:f6259165", "property_recommendation:second:df63dc68"], partial: "写しのブレインの判断が押したボタンと違う2通目（読み直しが返った番だけ印・LLM 次第）" },
+  TWO_MESSAGE_SEND_TEMPLATE: { mark: "two_msg_tpl", effPath: "aix", eff: ["property_send:aix:64cf7cce", "property_send:aix:98be9bf3", "property_send:aix:6354bef0", "property_send:aix:96b54b79", "property_send:aix:b184732a"] }, // ピックアップの AIX＝全部
+  RECOMMEND_APPEAL_POINTS: { mark: "appeal_points", effPath: "aix", eff: ["property_recommendation:tpl:d88bc551", "property_recommendation:tpl:fd241181", "property_recommendation:second:16234be2", "property_recommendation:second:e30d8453", "property_recommendation:second:f3cc994a", "property_recommendation:second:ffd55543", "property_recommendation:second:f6259165", "property_recommendation:second:df63dc68"], partial: "物件の訴求点（DB の資料）が読めた番だけ印" },
+  AIX_SECOND_KNOWLEDGE: { mark: "second_knowledge", effPath: "aix", eff: ["estimate_sheet:second:2460d2e4", "estimate_sheet:second:9f17f008", "property_recommendation:second:16234be2", "property_recommendation:second:e30d8453", "property_recommendation:second:f3cc994a", "property_recommendation:second:ffd55543", "property_recommendation:second:f6259165", "property_recommendation:second:df63dc68"], partial: "2通目の全部・知識（DB）の行が1つ以上出た番だけ印" },
+  AIX_SECOND_LINK: { mark: "second_link", effPath: "aix", eff: ["estimate_sheet:second:2460d2e4", "estimate_sheet:second:9f17f008", "property_recommendation:second:16234be2", "property_recommendation:second:e30d8453", "property_recommendation:second:f3cc994a", "property_recommendation:second:ffd55543", "property_recommendation:second:f6259165", "property_recommendation:second:df63dc68"], partial: "2通目の全部・1通目との間の行（secondGapLine）が出た番だけ印" },
+  AIX_BRAIN_READ_CARD: { mark: "aix_read_card", effPath: "aix", eff: ["estimate_sheet:aix:9f17f008", "estimate_sheet:second:9f17f008", "property_recommendation:tpl:fd241181", "property_recommendation:second:e30d8453", "property_check_result:aix:df46e955", "property_check_result:aix:9cc91a81", "property_send:aix:64cf7cce", "viewing_invite:aix:a495ddc0", "viewing_invite:aix:02c26493", "viewing_invite:aix:e2e5fbba", "meeting_place:aix:6761c1f6", "meeting_place:aix:d9f998d1", "application_push:aix:6af2c400"], partial: "写しにブレインの判断（testBrainMeta.action）がある問題・札が作れた番だけ印" },
   DELIVERY_CHECK: { metaKey: "delivery_check" },
 };
 
