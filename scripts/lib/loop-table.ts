@@ -24,7 +24,8 @@ export const LOOP_TABLE: Readonly<Record<string, Readonly<Record<LoopStage, read
   // 2026-12-01 作業員D（#878・統括役の頼み）: ②細分化の案＝駅ごとの分かれ（A の relation-subdivide）と関係の数×申込（audit-relation-weight）・④つなぎ＝関係の欄（relation-wire）の届きと効き（audit-relation-link）。どれも晩の費用0の仕事
   関係の地図: { find: ["audit-relation-meters"], subdivide: ["relation-subdivide", "audit-relation-weight"], foundation: ["audit-customer-karte"], link: ["audit-relation-link"], close: ["audit-domain-close"] },
   道具の地図: { find: ["switch-life"], subdivide: ["build-switch-links"], foundation: ["build-tool-route-map"], link: ["audit-room-rule"], close: ["audit-ledger-on-prod"] },
-  費用: { find: ["audit-exam-cost-daily"], subdivide: ["audit-night-cost"], foundation: ["build-provider-scene-table"], link: [], close: ["audit-domain-close"] },
+  // 2026-12-01 作業員D（統括役の頼み）: ④つなぎ＝作業員A の cost-link-plan（費用の見張り→届け先の確かめ・晩の費用0の仕事）
+  費用: { find: ["audit-exam-cost-daily"], subdivide: ["audit-night-cost"], foundation: ["build-provider-scene-table"], link: ["cost-link-plan"], close: ["audit-domain-close"] },
 };
 
 /** 2026-11-30 作業員L（統括役の決め・表の自動の行）: 土台の表（FOUNDATION_N の domain）にあって輪の表に無い分野を、5段とも空の行で足す（手の行はそのまま・上書き分だけ手で書く） */

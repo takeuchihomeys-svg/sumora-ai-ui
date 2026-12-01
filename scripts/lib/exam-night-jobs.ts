@@ -44,6 +44,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "関係の地図の細分化の案（relation-subdivide）", args: ["scripts/relation-subdivide.ts", "--days=30", `--json=${jsonPath}.relation-subdivide.json`], timeoutMin: 5 },
     { name: "関係の数 × 申込（audit-relation-weight）", args: ["scripts/audit-relation-weight.ts", "--since=2026-06-01", "--n=300", `--out=${jsonPath}.relation-weight.md`, `--json=${jsonPath}.relation-weight.json`], timeoutMin: 20 },
     { name: "関係の欄の届きと効き（quality_daily relation:*）", args: ["scripts/audit-relation-link.ts", "--days=7", "--write"], timeoutMin: 10 },
+    // 2026-12-01 作業員D（統括役の頼み・輪の表の 費用④つなぎ を自動に）: 作業員A の cost-link-plan（11/30・3bbf171cc・中身は変えない・コードを読むだけ・DB/LLM なし）
+    { name: "費用の見張りの届け先（cost-link-plan）", args: ["scripts/cost-link-plan.ts", `--json=${jsonPath}.cost-link-plan.json`], timeoutMin: 5 },
     { name: "AIX の外れの組ごとの数（quality_daily）", args: ["scripts/audit-aix-miss-causes.ts", "--days=30", "--write"], timeoutMin: 15 },
     // 2026-11-25 作業員A（#683・L と表を1本に）: 前の on の回から覚えた表（exam-cache/learned-reach.json・L の reachRowOf が読む）
     { name: "覚えた表（learned-reach.json）", args: ["scripts/build-learned-reach.ts", "--days=60"], timeoutMin: 10 },
