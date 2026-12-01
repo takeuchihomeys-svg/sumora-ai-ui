@@ -56,7 +56,7 @@ async function main() {
   // 送った画像の読み（sent_image_properties.facts.equipment＝設備の語の正規形の並び）
   const sipRows: EquipCoverage[] = [];
   for (let from = 0; ; from += 500) {
-    const { data, error } = await sb.from("sent_image_properties").select("id, facts").gte("created_at", since).not("facts", "is", null).order("id").range(from, from + 499);
+    const { data, error } = await sb.from("sent_image_properties").select("image_url, facts").gte("created_at", since).not("facts", "is", null).order("created_at").order("image_url") /* 2026-12-01 夜: この表に id の列は無い（image_url・created_at で並べる） */.range(from, from + 499);
     if (error) { console.log("sent_image_properties を引けない:", error.message); break; }
     for (const r of (data ?? []) as Array<{ facts: { equipment?: string[] | null } | null }>) {
       const eqs = Array.isArray(r.facts?.equipment) ? r.facts!.equipment!.filter((x) => typeof x === "string") : [];
