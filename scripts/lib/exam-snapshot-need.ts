@@ -66,7 +66,8 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3: "date_wish_s3_fired", // 2026-11-28 届いた＝内覧の日の希望・S3 の信号が動いた番（demote_date_wish_s3 は食い違った番だけ）
   SUBSTATE_MULTI_STATION: "substate_multi_station", // 2026-11-27 #804 細かい状態の出てよい駅を複数（足した駅の状態を材料の候補に入れた番）
   BRAIN_FRESH_STABLE_ORDER: "fresh_stable_order",
-  BRAIN_RAG_EXAMPLES: "rag_examples", // 2026-12-01 作業員L（#888）: お手本を RAG の行に差し替えた番（数） // 2026-12-01 作業員L: 今回の層の並べ替えをした番（今回の層の全部の番＝効き目は答えの比べ）
+  BRAIN_RAG_EXAMPLES: "rag_examples",
+  BRAIN_PRIORITY_KB_SITUATION: "kb_situation", // 2026-12-01 作業員L（#902）: 状況で引いた竹内さんの決め（P1）の数 // 2026-12-01 作業員L（#888）: お手本を RAG の行に差し替えた番（数） // 2026-12-01 作業員L: 今回の層の並べ替えをした番（今回の層の全部の番＝効き目は答えの比べ）
   BRAIN_MSG_WINDOW_UNITS: "msg_window_units", // 束ねた画像の行＋いつもの窓より多く読めた通の数（0＝off と同じ材料）
 };
 /** 結果の行の印（brain.material_marks と、書き手の側の draft.marks を合わせる・純関数）。2026-11-29 作業員L（#884） */

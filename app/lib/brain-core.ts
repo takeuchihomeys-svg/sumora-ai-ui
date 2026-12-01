@@ -4955,7 +4955,12 @@ ${history}`;
   if (BRAIN_PRIORITY_STEP_ON && priorityRetrievalOn()) {
     const { pullPriorityKb } = await import("@/app/lib/brain-priority-server");
     const sceneNow: string | null = brainScene ?? resolveReplyScene({ customerText: unrepliedTurn.text ?? "" }).scene ?? null;
-    const pulled = await pullPriorityKb(supabase, sceneNow, unrepliedTurn.text ?? "");
+    // 2026-12-01 作業員L（#902・BRAIN_PRIORITY_KB_SITUATION・既定 off）: 番の事実（台帳の見積・物件・内覧・残った約束・段）。off の時は使わない
+    const pulled = await pullPriorityKb(supabase, sceneNow, unrepliedTurn.text ?? "", {
+      hasImage: unrepliedTurn.hasImage, estimateSent: brainLedger.facts.estimateSent, propertiesSent: brainLedger.facts.propertiesSentCount,
+      viewingBooked: viewings.some((v) => v.status === "scheduled"), promiseOpen: !!promiseBrainText.trim(), status: convStatus, firstContact: convStatus === "first_reply",
+    });
+    { const nSit = pulled.rows.filter((r) => r.sit).length; if (nSit) materialMarks.kb_situation = nSit; }
     const sit = {
       promise: !!promiseBrainText.trim(), sentProps: sentProps.length, customerMemory: !!customerStateBlockText.trim(), examples: examples.length,
       judgeExamples: judgeExamplesText.split("\n- ").length - 1, timing: !!timingText.trim(), applyRoute: !!applyRouteText.trim(),

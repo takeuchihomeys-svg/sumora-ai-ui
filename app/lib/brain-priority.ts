@@ -171,7 +171,7 @@ export function renderPrioritiesNote(items: ReadonlyArray<PriorityItem> | null |
 }
 
 // ── ⑤ 取り寄せた材料のブロック（user 側・会話のキャッシュの後ろ） ────────────────────
-export type PulledKbRow = { id: string; title: string; insight: string; priority: number | null };
+export type PulledKbRow = { id: string; title: string; insight: string; priority: number | null; /** 2026-12-01（#902・BRAIN_PRIORITY_KB_SITUATION）: 状況で引いた時の当たり（きっかけ・前提） */ sit?: string };
 export type PulledSituation = { promise: boolean; sentProps: number; customerMemory: boolean; examples: number; judgeExamples: number; timing: boolean; applyRoute: boolean };
 export function renderPulledBlock(scene: string | null, rows: ReadonlyArray<PulledKbRow>, sit: PulledSituation | null): string {
   if (!rows.length && !sit) return "";
@@ -183,9 +183,15 @@ export function renderPulledBlock(scene: string | null, rows: ReadonlyArray<Pull
     L.push("竹内さんの原則（★絶対・最優先）:");
     for (const r of p0) L.push(`- ★${r.title.slice(0, 150)}`);
   }
-  if (p1.length) {
+  // 2026-12-01 作業員L（#902・BRAIN_PRIORITY_KB_SITUATION）: 状況で引いた P1（きっかけ・前提・答えを知っている人が今の番と同じ決定＝応用の根拠）。sit の無い行は今まで通りの枠（1字も同じ）
+  const p1s = p1.filter((r) => r.sit), p1w = p1.filter((r) => !r.sit);
+  if (p1s.length) {
+    L.push("今の番と状況（お客様が言った事・もう送った事・答えを知っている人）が同じ竹内さんの過去の決定（応用の根拠。中身が今の番と食い違えば使わず原則で決める）:");
+    for (const r of p1s) L.push(`- ${r.title.split(/\s+—\s+/)[0].slice(0, 110)}（当たり: ${r.sit}）`);
+  }
+  if (p1w.length) {
     L.push("似た場面の竹内さんの過去の決定（参考。今の番と状況が同じ時だけ当てる・違えば使わず原則で決める）:");
-    for (const r of p1) L.push(`- ${r.title.split(/\s+—\s+/)[0].slice(0, 110)}`);
+    for (const r of p1w) L.push(`- ${r.title.split(/\s+—\s+/)[0].slice(0, 110)}`);
   }
   if (sit) {
     const has = (b: boolean) => (b ? "あり" : "なし");

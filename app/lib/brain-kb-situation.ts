@@ -1,0 +1,381 @@
+// app/lib/brain-kb-situation.ts — 竹内さんの決定（設計知見 P1）を「状況」で引く（純関数・DB/LLM なし）
+//
+// 2026-10-23 竹内さん（原則 かなり重要）: 「原則と応用・状況に応じたデータを自分で取りに行く」。
+//   優先順位の段（brain-priority-server）の P1 の取り寄せは場面の語の点で引いていて、同じ場面の別の状況の決まりを持ってきた
+//   （試験 q047: 送った見積の金額の確かめ＝返信 に「初期費用→AIX 見積書」の決定が4件・q106: 申込の流れの質問＝返信 に「審査の相談→AIX 管理会社に確認した」）。
+//   語の点では関係する行もしない行も同じ点だった（34問で測った）。
+// 形:
+//   ① 決定ごとの状況（app/lib/kb-situations.json・一度だけ Haiku で付けた＝scripts/kb-situation.ts --structure・DB には書かない）:
+//      きっかけ（お客様が何を言った・聞いた）・段（ヒアリング〜申込）・もう送った／した事（前提・無い事が前提）・答えを知っているのは誰（材料＝AI が知り得る／スタッフだけ）・した事（返信・約束・AIX）
+//   ② 番の状況（turnSituationOf）: お客様の連投の文 → きっかけ（決まった語の型・複数）＋台帳の事実（見積を送った・物件を送った・内覧が決まった・約束が残っている・申込の後）
+//      → きっかけごとに答えを知っているのは誰（例: 見積を送った後の金額の確かめ＝材料・空き＝スタッフだけ）
+//   ③ 当て方（matchKbSituations）: きっかけが重なり・前提が満たされ・知っている人が同じ・段が合う決定だけ。話題の語では当てない
+// スイッチ: BRAIN_PRIORITY_KB_SITUATION=on（既定 off）。on の時は P1 の決定をこの当て方で引く（BRAIN_PRIORITY_KB_P1 の語の点より先）
+
+import type { Env } from "@/app/lib/brain-priority";
+import { stagedOn, STAGE_OFF } from "@/app/lib/switch-stage";
+
+const envOf = (): Env => (typeof process !== "undefined" ? process.env : {});
+/** BRAIN_PRIORITY_KB_SITUATION（段階で読む・既定 off・2026-12-01 作業員L が作業場所 brain-kb-situation の fb8918612 から今の main の上に作り直した・台帳 #902） */
+export function priorityKbSituationOn(env: Env = envOf()): boolean { return stagedOn("BRAIN_PRIORITY_KB_SITUATION", env, STAGE_OFF); }
+
+// ── 語彙（決定の状況・番の状況で同じ物を使う） ────────────────────────────────
+/** きっかけ＝お客様が何を言った・聞いた・頼んだか */
+export const TRIGGERS = {
+  cost_request: "まだ見積を出していない物件の初期費用・見積を聞く・頼む",
+  cost_confirm_sent: "こちらが送った見積・伝えた金額の確かめ・中身の質問（合ってますか・〜円ですか・先程の初期費用から〜）",
+  discount_request: "値下げ・割引・礼金の調整・交渉・もっと安くならないか",
+  payment_question: "支払い方法・カード払い・分割・振込・支払いの時期",
+  availability: "空いているか・募集中か・取引できるか・まだあるか（部屋・駐車場の空き）",
+  property_fact: "物件の中身・入居の条件の質問（設備・ペット・子ども・二人入居・駐車場の有無・間取り）",
+  property_share: "お客様が物件（URL・画像・資料）を送ってきた",
+  conditions: "希望条件の提示・変更・追加・物件を探して送ってほしい",
+  interest: "送った物件が気になる・いいなと思う（まだ内覧・申込の依頼ではない）",
+  viewing_request: "内覧したい・実際に見たい・見られる日はあるか",
+  viewing_time: "内覧の日時を決める・指定する・その日は可能か",
+  viewing_day: "決まった内覧の当日・前日の連絡（よろしく・向かっています・着きました・遅れます）",
+  apply_intent: "申込・契約したい・ここに決めたい・こっちに行きたい",
+  apply_process: "申込から入居までの流れ・審査の流れ・期間・必要書類の質問（一般の手続き）",
+  screening_concern: "この方の審査が通るかの不安・事情（ブラック・無職・他社で落ちた・落ちたら）",
+  screening_result: "審査の結果・進み具合を聞く",
+  move_in_date: "入居日・いつから住めるか",
+  considering: "検討します・考えます・迷っている・また連絡します",
+  decline: "見送り・キャンセル・他で決めた",
+  ack_thanks: "お礼・了承・よろしくお願いしますだけ",
+  company_question: "会社・仲介手数料・スモラの仕組み・担当の質問",
+  other: "上のどれでもない",
+} as const;
+export type Trigger = keyof typeof TRIGGERS;
+export const TRIGGER_KEYS = Object.keys(TRIGGERS) as Trigger[];
+
+/** 段（会話の今の駅） */
+export const STAGES = ["hearing", "proposing", "viewing", "applying", "contract"] as const;
+export type Stage = typeof STAGES[number];
+
+/** もう送った・した事（決定の前提） */
+export const SENT_FLAGS = {
+  estimate_sent: "御見積書・初期費用の金額をもう送った",
+  properties_sent: "こちらから物件をもう送った",
+  viewing_booked: "内覧の日時がもう決まっている",
+  promise_open: "まだ果たしていない約束（確認・交渉・探す・見積）が残っている",
+  applied: "申込の後（審査中・契約の段）",
+} as const;
+export type SentFlag = keyof typeof SENT_FLAGS;
+export const SENT_KEYS = Object.keys(SENT_FLAGS) as SentFlag[];
+
+/**
+ * 状況の条件（きっかけだけでは分からない、その決まりが当てはまる前提）。決定に付いた条件は番で全部が確かめられた時だけ当てる。
+ *   番で決まった計算で確かめられない条件（出し切り・古い資料・退去予定・引用・結果が揃った）は今は「無い」として扱う＝その決定は引かない（取り違えより引かない方が安全）
+ */
+export const QUALIFIERS = {
+  competitor: "他社・他の不動産と比べている（他社の見積・他社で審査・他社で内覧）",
+  first_contact: "初回の問い合わせ・最初の挨拶の番（こちらがまだ返していない）",
+  after_promise: "こちらの確認・交渉・探す・見積の約束がまだ果たされていない（約束の直後・約束の続き）",
+  multi_request: "1つの発言・連投に別々の依頼が2つ以上ある",
+  others_ask: "『他はないですか』『他にも候補があれば』と他の物件を求めている",
+  unspecified_property: "どの物件か指していない（送った中の・物件を指さない問い）",
+  estimate_only_share: "物件を持ち込んで見積だけを頼んでいる（空き・設備・内覧の問いが無い）",
+  distant_or_busy: "遠方・出張・予定が詰まっていてすぐ来られない",
+  family_consult: "家族・友人と相談する",
+  after_screening_fail: "審査に落ちた後・否決の後",
+  exhausted: "条件に合う物件を出し切った後",
+  old_material: "7日以上前の資料・古い物件の情報",
+  vacating: "退去予定・居住中の部屋",
+  quoted: "お客様が引用（メンション）した",
+  results_ready: "約束した確認の結果が手元に揃った後",
+} as const;
+export type Qualifier = keyof typeof QUALIFIERS;
+export const QUALIFIER_KEYS = Object.keys(QUALIFIERS) as Qualifier[];
+
+/** 答えを知っているのは誰: materials＝会話・送った物・資料・会社の事実・業界の知識（AI が知り得る）／staff＝スタッフ・管理会社だけ／any＝問わない */
+export type Knower = "materials" | "staff" | "any";
+/** 決定でした事: reply＝この返信で答える／promise＝確かめる・作る・探すと約束／aix＝AIX で送る／style＝書き方だけ（状況で引かない） */
+export type KbAction = "reply" | "promise" | "aix" | "style";
+
+export type KbSituation = {
+  id: string;
+  /** 1つの番の状況の決まりでない（書き方・仕組み・全般の原則）＝状況で引かない */
+  general: boolean;
+  /** 決めている事: handling＝言われた事の扱い（返信・約束・AIX・順番・誘う／閉じる）／content＝文の中身・書き方／system＝仕組み。優先順位の段は handling だけ引く */
+  about: "handling" | "content" | "system";
+  /** きっかけの当て方: any＝どれか1つ／all＝全部が同じ番にある時（複数の依頼の決まり等） */
+  match: "any" | "all";
+  triggers: Trigger[];
+  /** 状況の条件（全部が番に有る時だけ当てる） */
+  qualifiers?: Qualifier[];
+  stages: Stage[];
+  requires: SentFlag[];
+  excludes: SentFlag[];
+  knower: Knower;
+  action: KbAction;
+  aix: string | null;
+  /** 状況の一言（記録・見出し用） */
+  summary: string;
+};
+
+/** 構造化の答え（JSON）を整える（語彙の外は落とす） */
+export function normalizeKbSituation(id: string, raw: unknown): KbSituation | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const pick = <T extends string>(v: unknown, keys: readonly T[]): T[] => (Array.isArray(v) ? [...new Set(v.map(String).filter((x): x is T => (keys as readonly string[]).includes(x)))] : []);
+  const knower = ["materials", "staff", "any"].includes(String(o.knower)) ? (String(o.knower) as Knower) : "any";
+  const action = ["reply", "promise", "aix", "style"].includes(String(o.action)) ? (String(o.action) as KbAction) : "style";
+  const triggers = pick(o.triggers, TRIGGER_KEYS).filter((t) => t !== "other");
+  const about = o.about === "content" || o.about === "system" ? o.about : "handling";
+  return {
+    id, general: o.general === true || !triggers.length, about, match: o.match === "all" && triggers.length > 1 ? "all" : "any",
+    triggers, qualifiers: pick(o.qualifiers, QUALIFIER_KEYS), stages: pick(o.stages, STAGES), requires: pick(o.requires, SENT_KEYS), excludes: pick(o.excludes, SENT_KEYS),
+    knower, action, aix: o.aix == null || String(o.aix).trim() === "" || String(o.aix) === "null" ? null : String(o.aix).slice(0, 60),
+    summary: String(o.summary ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
+  };
+}
+
+// ── ② 番の状況 ─────────────────────────────────────────────────────────────
+export type TurnFacts = {
+  /** お客様の連投の文（改行でつないだ物） */
+  text: string;
+  hasImage?: boolean;
+  estimateSent?: boolean;
+  propertiesSent?: number;
+  viewingBooked?: boolean;
+  promiseOpen?: boolean;
+  /** 会話の段（conversations.status・checkpoint_stage）。first_reply は hearing */
+  status?: string | null;
+  /** 初回の番（こちらがまだ1通も返していない） */
+  firstContact?: boolean;
+};
+export type TurnSituation = {
+  triggers: Trigger[];
+  sent: Record<SentFlag, boolean>;
+  stage: Stage | null;
+  /** きっかけごとの「答えを知っているのは誰」 */
+  knower: Partial<Record<Trigger, Exclude<Knower, "any">>>;
+  /** 番で確かめられた状況の条件 */
+  qualifiers: Qualifier[];
+  /** 物件の中身の問いの種類（factTopicsOf） */
+  topics?: string[];
+};
+
+const REQUEST_TRIGGERS: ReadonlySet<Trigger> = new Set<Trigger>(["cost_request", "discount_request", "payment_question", "availability", "property_fact", "property_share", "conditions", "viewing_request", "viewing_time", "apply_intent", "apply_process", "screening_result", "move_in_date", "company_question"]);
+const COMPETITOR_RE = /他社|他の不動産|違う不動産|他の(?:ところ|所)|他所|よそ|別の不動産/;
+const OTHERS_ASK_RE = /他(?:に|は|にも)[^。？?\n]{0,12}(?:ない|あり|候補|ござい)|ほか(?:に|は)[^。？?\n]{0,12}(?:ない|あり|候補)|他の(?:物件|部屋|お部屋|候補)/;
+const DISTANT_RE = /遠方|出張|遠い|忙し|予定が詰|県外|上京|仕事の都合|なかなか行け/;
+const FAMILY_RE = /家族|両親|親(?:と|に)|妻|夫|旦那|主人|嫁|彼女|彼氏|友人|友達|パートナー/;
+const SCREEN_FAIL_RE = /審査(?:に|が)?落ち|否決|審査(?:に|が)?通りませんでした|審査(?:に|が)?通らなかった/;
+const NAMED_PROPERTY_RE = /号室|https?:\/\/|[ァ-ヶー]{3,}|[0-9０-９]{3,4}\s*(?:号|室)|この(?:物件|お部屋|部屋)|こちら(?:の(?:物件|お部屋|部屋))?|ここ/;
+
+/** 番の文・事実・きっかけ → 確かめられた状況の条件 */
+export function qualifiersOf(text0: string, triggers: ReadonlyArray<Trigger>, f: Pick<TurnFacts, "promiseOpen" | "firstContact"> = {}): Qualifier[] {
+  const text = customerParts(String(text0 ?? "").normalize("NFKC")).join("\n");
+  const out: Qualifier[] = [];
+  const tr = new Set(triggers);
+  if (COMPETITOR_RE.test(text)) out.push("competitor");
+  if (f.firstContact) out.push("first_contact");
+  if (f.promiseOpen) out.push("after_promise");
+  if (triggers.filter((t) => REQUEST_TRIGGERS.has(t)).length >= 2) out.push("multi_request");
+  if (OTHERS_ASK_RE.test(text)) out.push("others_ask");
+  if (tr.has("cost_request") && !tr.has("property_share") && !NAMED_PROPERTY_RE.test(text)) out.push("unspecified_property");
+  if (tr.has("property_share") && tr.has("cost_request") && !["availability", "property_fact", "viewing_request", "viewing_time", "conditions"].some((t) => tr.has(t as Trigger))) out.push("estimate_only_share");
+  if (DISTANT_RE.test(text)) out.push("distant_or_busy");
+  if (FAMILY_RE.test(text)) out.push("family_consult");
+  if (SCREEN_FAIL_RE.test(text)) out.push("after_screening_fail");
+  return out;
+}
+
+const PORTAL_RE = /https?:\/\/|suumo|homes\.co|athome|chintai\.net|物件名\s*[:：]|専有面積|賃料\s*[:：]|【物件/i;
+const COST_RE = /初期費用|見積|総額|諸費用|費用|いくら|[0-9０-９,，]{4,}\s*円?|[0-9０-９.]+\s*万/;
+const COST_ASK_RE = /初期費用|見積|いくら|総額|費用(?:は|も|を|って)/;
+/** 送った見積・伝えた金額の確かめ（金額の復唱・「合ってますか」・「先程の初期費用」・「〜の費用は別ですか・プラスですか」） */
+const COST_CONFIRM_RE = /(?:合って|あって)(?:ます|る|い)|[0-9０-９,，]{4,}\s*円?\s*(?:です|で|って|これ|に)|(?:先程|さっき|先ほど|頂いた|いただいた|送って(?:頂|いただ|くださ|下さ)った)[^。？?\n]{0,12}(?:初期費用|見積|費用|金額)|プラス[0-9０-９,，]*|(?:別|込み|含まれ)(?:です|ます|でしょう)?か|高くなる(?:こと|事)?は/;
+const DISCOUNT_RE = /安く|値下げ|値引|割引|調整(?:する|して|でき)|交渉|下げ(?:られ|て)|礼金(?:を|の)?(?:なし|無し|調整|交渉)|敷金礼金(?:なし|無し)|もっと安/;
+const PAYMENT_RE = /支払|払い|カード(?:払|で|決済)|クレジット|分割|振込|振り込/;
+const AVAIL_RE = /空いて(?:ない|ます|る|い)|空き(?:は|あり|が|状況)|募集(?:中|終わ|終了|して)|まだ(?:あり|空|募集)|取引(?:でき|可能)|紹介(?:でき|可能)|代理契約|埋まっ/;
+const FACT_RE = /子(?:ども|供)|二人|ふたり|2人|同居|ペット|猫|犬|駐車場|駐輪場|バイク|設備|洗濯|エアコン|ネット|オートロック|宅配|日当たり|騒音|間取|広さ|何階|角部屋|入居(?:可|でき)|可能ですか|不可/;
+const CONDITIONS_RE = /(?:物件|部屋)[^。？?\n]{0,8}(?:ない|あり|ござい)(?:です|ます)?か|探して|送って(?:貰|もら|頂|いただ|くださ|下さ)|ピックアップ|紹介して|(?:物件|部屋|お部屋)(?:は|って|とか)?(?:あり|ござい|ない)(?:ます|ません)?(?:か|かね)|良さそうな|あれば|条件|希望|エリア|家賃|[1-4１-４]\s*(?:K|DK|LDK)\b|ワンルーム/i;
+const INTEREST_RE = /気になり|気になって|気になる|いいな|良いな|いい感じ|良さそう|惹かれ|魅力/;
+const VIEW_REQ_RE = /内覧|内見|見学|(?:実際に|一度)?見(?:て|に)(?:決め|行き|みたい|たい)|見に行|見たい|案内(?:可能|でき|して)/;
+const DATE_RE = /[0-9０-９]{1,2}\s*時|[0-9０-９]{1,2}\s*[\/／月]\s*[0-9０-９]{1,2}|[0-9０-９]{1,2}\s*日(?![本曜])|[月火水木金土日]曜|平日|週末|土日|明日|明後日|今日|本日|来週|今週|午前|午後/;
+const VIEW_DAY_RE = /向かって|着きました|到着|遅れ|現地|待ち合わせ|明日よろしく|本日よろしく|今日よろしく/;
+const APPLY_INTENT_RE = /申(?:し)?込(?:み)?(?:たい|します|させ|して|いたし|でき)|契約(?:したい|させ|します|いたし)|(?:ここ|こちら|こっち|この(?:物件|お部屋|部屋))(?:に|で)(?:決め|しよう|します|お願い)|決めました|行きたいです|(?:に|へ)行きたい|抑え(?:て|たい)|押さえ(?:て|たい)/;
+const APPLY_PROC_RE = /流れ|手続き|必要書類|書類|審査(?:など|って|の(?:流れ|期間|日数)|は(?:どの|何日|いつ))|詳細|何日|どれくらい(?:かかり|で)|期間|どうすれば|どうしたら|(?:何|なに)が必要/;
+const SCREEN_CONCERN_RE = /審査(?:に)?(?:通|落ち|とお|大丈夫|不安|厳し|難し)|落ちたら|ブラック|滞納|無職|収入|自己破産|保証会社[^。？?\n]{0,10}(?:通|落)|厳しい(?:か|と)/;
+const SCREEN_RESULT_RE = /審査(?:の)?(?:結果|状況|どう|進み|まだ)|結果(?:は|って|が)/;
+const MOVEIN_RE = /入居(?:日|可能日|時期)|いつから(?:住|入居)|最短|いつ(?:頃)?入居/;
+const CONSIDER_RE = /検討|考え(?:ます|させ|てみ|中)|迷(?:って|い)|悩(?:んで|み)|また(?:ご)?連絡|改めて(?:ご)?連絡|決まり次第|保留/;
+const DECLINE_RE = /見送|キャンセル|他(?:社|で)(?:で)?決め|やめ(?:ます|てお)|辞退|今回は(?:大丈夫|結構)|無くなり|なくなり/;
+const ACK_RE = /^(?:\s|[!！。、.…~〜ー😊😌🙇‍♀️🙇💦✨🙏]|ありがとう(?:ござい(?:ます|ました))?|有難う|承知(?:しました|いたしました)?|了解(?:です|しました)?|わかりました|分かりました|かしこまりました|よろしく(?:お願い(?:します|いたします|致します|しま?す))?|宜しく(?:お願い(?:します|致します))?|お願い(?:します|いたします|致します|ます)|はい|助かります|お世話になって(?:い|お)ります|\[スタンプ\])+$/;
+const COMPANY_RE = /仲介手数料|手数料|スモラ|御社|貴社|担当(?:者|の方)?(?:は|って)|店舗|会社(?:は|って)/;
+
+const STATUS_TO_STAGE: Record<string, Stage> = {
+  first_reply: "hearing", hearing: "hearing", proposing: "proposing", viewing: "viewing", viewing_scheduled: "viewing", viewed: "viewing",
+  applying: "applying", applied: "applying", screening: "applying", contract: "contract", contracted: "contract", closed: "contract",
+};
+export function stageOfStatus(s: string | null | undefined): Stage | null { return s ? STATUS_TO_STAGE[String(s).trim().toLowerCase()] ?? null : null; }
+
+/** 画像の読み取り（[画像] の後の資料の文字）を除いたお客様の文の区切り。画像の後は、お客様の文らしい行（です・ます・お願い・？）が来るまで資料の文字として読まない（「実際に見学したい」等の画面の文言を依頼と読まない） */
+export function customerParts(text: string): string[] {
+  const out: string[] = [];
+  let inImage = false;
+  for (const line0 of text.split(/\n+/)) {
+    const line = line0.trim();
+    if (!line) { inImage = false; continue; }
+    if (/^\[画像\]/.test(line)) { inImage = true; continue; }
+    if (inImage && !/(?:です|ます|でしょう|下さい|ください|お願い|[？?])\s*[。！!😊🙇‍♀️💦]*$/u.test(line)) continue;
+    inImage = false;
+    out.push(...line.split(/(?<=[。？?！!])/).map((x) => x.trim()).filter(Boolean));
+  }
+  return out;
+}
+
+/** 番の文 → きっかけ（複数）。決まった語の型だけ（外のサービスに会話を送らない） */
+export function triggersOf(text0: string, f: Pick<TurnFacts, "hasImage" | "estimateSent"> = {}): Trigger[] {
+  const text = String(text0 ?? "").normalize("NFKC").replace(/⁣/g, "").trim();
+  const out = new Set<Trigger>();
+  if (!text && !f.hasImage) return [];
+  if (PORTAL_RE.test(text) || f.hasImage || /^\s*\[画像\]/m.test(text)) out.add("property_share");
+  // 文ごと（連投・句点・？で切る）に見る＝1つの文の意思と質問を両方拾う
+  const parts = customerParts(text);
+  for (const p of parts.length ? parts : [text]) {
+    const costy = COST_ASK_RE.test(p) || (COST_RE.test(p) && /[？?]|ですか|ますか/.test(p));
+    if (costy) {
+      // 送った見積の確かめは見積を送った後だけ（送る前の「いくら」は見積の依頼）
+      if (f.estimateSent && COST_CONFIRM_RE.test(p)) out.add("cost_confirm_sent");
+      else if (COST_ASK_RE.test(p) && !DISCOUNT_RE.test(p)) out.add("cost_request");
+      else if (f.estimateSent) out.add("cost_confirm_sent");
+    }
+    if (DISCOUNT_RE.test(p)) out.add("discount_request");
+    if (PAYMENT_RE.test(p) && /[？?]|ですか|ますか|でしょう/.test(p)) out.add("payment_question");
+    if (AVAIL_RE.test(p)) out.add("availability");
+    if (FACT_RE.test(p) && /[？?]|ですか|ますか|でしょう|かね/.test(p) && !AVAIL_RE.test(p.replace(/駐車場|駐輪場/g, ""))) out.add("property_fact");
+    if (SCREEN_CONCERN_RE.test(p)) out.add("screening_concern");
+    else if (SCREEN_RESULT_RE.test(p)) out.add("screening_result");
+    if (APPLY_INTENT_RE.test(p) && !/内覧|内見|見学|見に/.test(p)) out.add("apply_intent");
+    if (APPLY_PROC_RE.test(p) && (/審査|申込|申し込|契約|入居|手続|書類|流れ/.test(p) || out.has("apply_intent"))) out.add("apply_process");
+    if (MOVEIN_RE.test(p)) out.add("move_in_date");
+    if (VIEW_DAY_RE.test(p)) out.add("viewing_day");
+    if (VIEW_REQ_RE.test(p)) out.add(DATE_RE.test(p) ? "viewing_time" : "viewing_request");
+    else if (DATE_RE.test(p) && (/お願い|可能|空いて|大丈夫|いけ|行け|ですか|でしょう|から/.test(p)) && !/入居|退去|引っ越|引越/.test(p)) out.add("viewing_time");
+    if (INTEREST_RE.test(p) && !out.has("viewing_request")) out.add("interest");
+    if (CONSIDER_RE.test(p)) out.add("considering");
+    if (DECLINE_RE.test(p)) out.add("decline");
+    if (COMPANY_RE.test(p) && /[？?]|ですか|ますか/.test(p)) out.add("company_question");
+    if (CONDITIONS_RE.test(p) && !costy && !/^(?:よろしく|お願い)/.test(p) && (/探|送って|ピックアップ|紹介|あれば|ありますか|ございますか|ないですか|条件|希望/.test(p))) out.add("conditions");
+  }
+  if (!out.size) out.add(ACK_RE.test(text.replace(/\s+/g, "")) ? "ack_thanks" : "other");
+  else if (parts.every((p) => ACK_RE.test(p.replace(/\s+/g, "")))) out.add("ack_thanks");
+  return [...out];
+}
+
+/** きっかけごとの「答えを知っているのは誰」（話題の語でなく、答えが今ある材料に有るか） */
+export function knowerOf(t: Trigger, sent: Record<SentFlag, boolean>): Exclude<Knower, "any"> | null {
+  switch (t) {
+    case "cost_confirm_sent": return "materials"; // こちらが送った見積・伝えた金額＝会話に有る
+    case "apply_process": return "materials"; // 一般の流れ・期間・書類＝会社の事実・業界の知識
+    case "company_question": return "materials";
+    case "cost_request": return "staff"; // まだ作っていない見積（別の物件の見積を前に送っていても）＝スタッフ。送った見積の確かめは cost_confirm_sent
+    case "availability": case "property_fact": case "discount_request": case "screening_result": return "staff";
+    case "screening_concern": return "staff"; // この方の見込みは管理会社・保証会社
+    case "move_in_date": return "staff";
+    default: return null;
+  }
+}
+
+export function turnSituationOf(f: TurnFacts): TurnSituation {
+  const sent: Record<SentFlag, boolean> = {
+    estimate_sent: !!f.estimateSent, properties_sent: (f.propertiesSent ?? 0) > 0, viewing_booked: !!f.viewingBooked, promise_open: !!f.promiseOpen,
+    applied: (() => { const s = stageOfStatus(f.status); return s === "applying" || s === "contract"; })(),
+  };
+  const triggers = triggersOf(f.text, { hasImage: f.hasImage, estimateSent: f.estimateSent });
+  const knower: TurnSituation["knower"] = {};
+  for (const t of triggers) { const k = knowerOf(t, sent); if (k) knower[t] = k; }
+  return { triggers, sent, stage: stageOfStatus(f.status), knower, qualifiers: qualifiersOf(f.text, triggers, f), topics: factTopicsOf(customerParts(String(f.text ?? "").normalize("NFKC")).join(" ")) };
+}
+
+// ── ③ 当て方 ───────────────────────────────────────────────────────────────
+/**
+ * 物件の中身の問い（property_fact）の「何の事か」（子ども・二人入居・ペット・駐車場 等）。物件の中身の決まりは中身の種類が同じ時だけ当てる
+ *   （「フリーレントは物件ごと」の決まりを「子ども不可ですか」に当てない）。決定は題から・番はお客様の文から（決まった語の表）
+ */
+export const FACT_TOPICS: ReadonlyArray<readonly [string, RegExp]> = [
+  ["子ども", /子(?:ども|供)|お子様|小学生|中学生|赤ちゃん|年齢|入居者の条件/],
+  ["二人入居", /二人|ふたり|2人|同居|ルームシェア/],
+  ["代理契約", /代理契約|名義/],
+  ["ペット", /ペット|猫|犬|飼育/],
+  ["駐車場", /駐車場|駐輪場|バイク置き場|バイク/],
+  ["フリーレント", /フリーレント/],
+  ["保証会社", /保証会社|保証人/],
+  ["鍵", /鍵/],
+  ["設備", /洗濯|エアコン|ネット|オートロック|宅配|設備|浴室|お風呂|バス|トイレ|コンロ|収納|日当たり/],
+  ["更新", /更新料|更新/],
+  ["礼金敷金", /礼金|敷金/],
+];
+export function factTopicsOf(text: string): string[] {
+  const t = String(text ?? "").normalize("NFKC");
+  return FACT_TOPICS.filter(([, re]) => re.test(t)).map(([k]) => k);
+}
+
+/**
+ * 題から決まった計算で直す（Haiku の付けた状況の取りこぼしを、題にはっきり書いてある条件だけ足す・LLM なし）:
+ *   引用・メンション → quoted（番で確かめられない＝引かない）／AIX の文（1通目・2通目・テンプレート）・締め・書き出しの決まりで扱いの語が無い → content
+ */
+export function refineKbSituation<T extends KbSituation>(s: T, title: string): T {
+  const t = String(title ?? "");
+  const q = new Set(s.qualifiers ?? []);
+  if (/引用|メンション/.test(t)) q.add("quoted");
+  if (/7日以上前|古い資料/.test(t)) q.add("old_material");
+  if (/出し切/.test(t)) q.add("exhausted");
+  if (/退去予定|居住中/.test(t)) q.add("vacating");
+  const contentOnly = /[12１２]通目|テンプレート|の文(?:は|も|に)|締め|書き出し|言い方|呼び名/.test(t) && !/返信で|約束|の番は|で返す|AIX ?【[^】]+】(?:で|を選)/.test(t);
+  return { ...s, qualifiers: [...q], about: contentOnly && s.about === "handling" ? "content" : s.about };
+}
+
+export type SituationMatch ={ id: string; score: number; on: Trigger[]; why: string };
+/** 当て方の細かい設定（既定＝本番の形。比べ・テスト用に変えられる） */
+export type MatchOpts = {
+  /** 段で外す（既定 true。34問の比べで外す方が精度が上（外さない 30%→外す 32%・拾い率 20%→19%）） */
+  stageStrict?: boolean;
+  /** match=any で きっかけがこの数以上の決定は「全般」とみなして引かない（既定 3。34問: 4→3 で精度 37%→43%・拾い率 17% のまま） */
+  broadAt?: number;
+  /** 引かない about（既定 system・content＝仕組み・文の中身の決まり。34問で content も引くと精度 19%・外すと 32%） */
+  skipAbout?: ReadonlyArray<KbSituation["about"]>;
+};
+/** 1つの決定が番の状況に当たるか（当たらなければ null）。点＝重なったきっかけの数＋重なりの割合＋条件・前提の小さな足し */
+export function matchOne(s: KbSituation & { topics?: string[] }, t: TurnSituation & { topics?: string[] }, o: MatchOpts = {}): SituationMatch | null {
+  if (s.general || !s.triggers.length) return null;
+  if ((o.skipAbout ?? ["system", "content"]).includes(s.about ?? (s.action === "style" ? "content" : "handling"))) return null;
+  // きっかけを多く並べた決定（match=any）は特定の状況の決まりでない＝全般（原則の層が受け持つ）
+  if (s.match !== "all" && s.triggers.length >= (o.broadAt ?? 3)) return null;
+  // 前提: 決定が要る「もう送った事」が全部あり、「無い事が前提」の物が1つも無い
+  if (s.requires.some((f) => !t.sent[f])) return null;
+  if (s.excludes.some((f) => t.sent[f])) return null;
+  // 状況の条件: 決定に付いた条件が全部この番に有る時だけ（例「他社と比べている」「物件を出し切った後」）
+  if ((s.qualifiers ?? []).some((q) => !(t.qualifiers ?? []).includes(q))) return null;
+  const stageOk = !s.stages.length || !t.stage || s.stages.includes(t.stage);
+  if ((o.stageStrict ?? true) && !stageOk) return null;
+  const on: Trigger[] = [];
+  for (const tr of s.triggers) {
+    if (!t.triggers.includes(tr)) continue;
+    // 答えを知っている人: 決定が「材料／スタッフ」を決めていて、番のそのきっかけの知っている人が分かる時は同じ時だけ
+    const k = t.knower[tr];
+    if (s.knower !== "any" && k && k !== s.knower) continue;
+    // 物件の中身の問いは中身の種類が同じ時だけ（決定が種類を書いている時）
+    if (tr === "property_fact" && s.topics?.length && t.topics && !s.topics.some((x) => t.topics!.includes(x))) continue;
+    on.push(tr);
+  }
+  if (!on.length) return null;
+  if (s.match === "all" && on.length < s.triggers.length) return null;
+  // 番のきっかけのうち決定が触れない物が多い＝別の状況の決まりの見込み（例: 番は「金額の確かめ＋内覧の日時」・決定は「見積の依頼」）。重なりの割合で並べる
+  const cover = on.length / Math.max(1, t.triggers.filter((x) => x !== "ack_thanks" || t.triggers.length === 1).length);
+  // 決定の側の重なりの割合（決定のきっかけの多くが当たった＝状況が近い）
+  const own = on.length / s.triggers.length;
+  const qs = s.qualifiers ?? [];
+  const score = on.length + cover + own + 0.3 * qs.length + 0.1 * s.requires.length + (stageOk && s.stages.length ? 0.2 : 0) + (s.about === "handling" ? 0.2 : 0);
+  return { id: s.id, score, on, why: `${on.join("+")}${qs.length ? `・${qs.join("+")}` : ""}${s.requires.length ? `・前提 ${s.requires.join("+")}` : ""}` };
+}
+
+/** 決定の状況の一覧 → 番の状況に当たる物を点の順に上位 k（同点は新しい行＝並びの順を保つため渡された順） */
+export function matchKbSituations(sits: ReadonlyArray<KbSituation & { topics?: string[] }>, t: TurnSituation, k = 3, o: MatchOpts = {}): SituationMatch[] {
+  const out: SituationMatch[] = [];
+  sits.forEach((s) => { const m = matchOne(s, t, o); if (m) out.push(m); });
+  return out.map((m, i) => ({ m, i })).sort((a, b) => b.m.score - a.m.score || b.i - a.i).slice(0, k).map((x) => x.m);
+}
