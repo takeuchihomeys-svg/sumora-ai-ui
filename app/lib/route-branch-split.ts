@@ -14,10 +14,9 @@ export const branchSplitLineOn = (env: Env = typeof process !== "undefined" ? pr
 export type BranchSplit = { branch: string; ours?: OursKind; prevAix?: string; staged?: string; act: string; actJa: string; n: number; share: number; source: string };
 /** 7割以上で決まった組だけ（gap-subdivide の decidedGroups から人が写す・推して足さない） */
 export const BRANCH_SPLITS: readonly BranchSplit[] = [
-  // 2026-12-02 作業員A（夜の読み night-a-1201・audit-branch-wide）: 本番でも 持ち込み×探す約束 → 約束の返信 9番中8（89%）＝下の行と同じ向き（下は確認の約束）
-  { branch: "screening_concern", ours: "なし", act: "2段", actJa: "約束の返信（確かめる・ご案内する）", n: 7, share: 0.71, source: "本番の照らし（6/1 以降・竹内さん本人の番・night-a-1201）" },
-  { branch: "condition_change", prevAix: "property_recommendation", staged: "BRANCH_SPLIT_PREVAIX", act: "2段", actJa: "新しい条件で探す・確かめる約束の返信（すぐ物件の AIX にしない）", n: 49, share: 0.73, source: "本番の照らし（6/1 以降・竹内さん本人の番・night-a-1201）" },
-  { branch: "condition_change", prevAix: "なし", staged: "BRANCH_SPLIT_PREVAIX", act: "2段", actJa: "新しい条件で探す約束の返信", n: 16, share: 0.81, source: "本番の照らし（6/1 以降・竹内さん本人の番・night-a-1201）" },
+  // 2026-12-02 作業員A（夜の読み night-a-1201・audit-branch-wide）: 本番でも 持ち込み×探す約束 → 約束の返信（端末で竹内さんの番 7番中6・86%）＝下の行と同じ向き（下は確認の約束）
+  //   端末だけで数え直して外した（竹内さん待ち）: 審査の相談×前の通なし 4/6（67%）・条件変更×まだ AIX なし 2/3（n<5・前の 13/16 のうち 13 番は文の癖の書き手）
+  { branch: "condition_change", prevAix: "property_recommendation", staged: "BRANCH_SPLIT_PREVAIX", act: "2段", actJa: "新しい条件で探す・確かめる約束の返信（すぐ物件の AIX にしない）", n: 47, share: 0.74, source: "本番の照らし（6/1 以降・端末で竹内さんと決まった番（staff_writer_source が device・group_speaker）だけ・night-a-1201 の数え直し 12/02）" },
   { branch: "brought_property", ours: "探す約束", act: "2段:check", actJa: "確認の約束を返信して、結果は AIX【物件確認した】", n: 7, share: 0.86, source: "試験の写し 11/30（scripts/gap-subdivide-branches.ts）" },
 ];
 

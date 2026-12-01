@@ -17,11 +17,11 @@ t("直前の AIX の読み: 番より後は数えない・無ければ なし", 
 t("見積の番の語", ESTIMATE_TURN_RE.test("初期費用知りたいです") && !ESTIMATE_TURN_RE.test("内覧お願いします"));
 // 分かれ道
 const off = {}, on = { BRANCH_SPLIT_PREVAIX: "on" };
-t("審査の相談×前の通なし（ours の行・BRANCH_SPLIT_LINE の中）", branchSplitOf("screening_concern", null, BRANCH_SPLITS, { env: off })?.ours === "なし");
+t("審査の相談×前の通なしは端末だけの数え直しで7割を切った＝表に無い", branchSplitOf("screening_concern", null, BRANCH_SPLITS, { env: on }) === null);
 t("条件変更×直前が物件オススメ: BRANCH_SPLIT_PREVAIX off なら当たらない", branchSplitOf("condition_change", "何か", BRANCH_SPLITS, { prevAix: "property_recommendation", env: off }) === null);
 const cc = branchSplitOf("condition_change", "何か", BRANCH_SPLITS, { prevAix: "property_recommendation", env: on });
 t("条件変更×直前が物件オススメ: on なら当たる・1行は直前の AIX の言い方", cc?.prevAix === "property_recommendation" && /直前に送った AIX が「property_recommendation」/.test(branchSplitLine(cc)));
-t("条件変更×まだ AIX が無い: on なら当たる", branchSplitOf("condition_change", null, BRANCH_SPLITS, { prevAix: "なし", env: on })?.prevAix === "なし");
+t("条件変更×まだ AIX が無いは端末だけで n<5＝表に無い", branchSplitOf("condition_change", null, BRANCH_SPLITS, { prevAix: "なし", env: on }) === null);
 t("今までの行（持ち込み×探す約束）は変わらない", branchSplitOf("brought_property", "物件をピックアップしてお送りさせて頂きます", BRANCH_SPLITS)?.act === "2段:check");
 t("表の行は全部 7割以上・5番以上・出所あり", BRANCH_SPLITS.every((x) => x.share >= 0.7 && x.n >= 5 && !!x.source && (!!x.ours || !!x.prevAix)));
 console.log(`decided-rows-1202: ${pass} pass / ${fail} fail`);

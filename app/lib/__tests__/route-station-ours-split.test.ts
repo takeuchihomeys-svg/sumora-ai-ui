@@ -7,7 +7,7 @@ const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { f
 
 t("既定 off", stationOursSplitLineOn({}) === false);
 // 2026-12-02 作業員A: 12/01 の晩の本番の数で2行を入れた（hearing×なし 84%・viewing_arrange×確認の結果 71%）。前の「今は空」の確かめを置き換えた
-t("表: 7割以上・5番以上の2行（hearing×なし・viewing_arrange×確認の結果）", STATION_OURS_SPLITS.length === 2 && STATION_OURS_SPLITS.every((x) => x.share >= 0.7 && x.n >= 5 && !!x.source));
+t("表: 7割以上・5番以上の1行（hearing×なし・端末で竹内さんの番だけで数え直し）", STATION_OURS_SPLITS.length === 1 && STATION_OURS_SPLITS.every((x) => x.share >= 0.7 && x.n >= 5 && !!x.source));
 t("hearing×前の通なし → 当たる・探す約束の後は当たらない", stationOursSplitOf("hearing", null, null)?.node === "hearing" && stationOursSplitOf("hearing", null, "物件をピックアップしてお送りさせて頂きます") === null);
 t("分かれ道が開いている番は当てない", stationOursSplitOf("hearing", "condition_change", null) === null);
 const tbl: StationOursSplit[] = [{ node: "estimate", ours: "確認の結果", act: "AIX:viewing_invite", actJa: "内覧に誘う", n: 8, share: 0.75, source: "試験" }];
