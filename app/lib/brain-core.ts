@@ -32,7 +32,7 @@ import { brainMaterialSelfReportOn, MATERIAL_SELF_REPORT_INSTRUCTION, normalizeM
 import { withRelativeDatesRule, relativeDatesBrainNoteFor } from "@/app/lib/relative-dates"; // 2026-10-23 日付の距離（BRAIN_RELATIVE_DATES・既定 off）
 import { isTimeoutError } from "@/app/lib/line-watch-materials";
 import { generateEmbedding } from "@/app/lib/knowledge-utils";
-import { brainRagStateFilterOn, filterKnowledgeByState } from "@/app/lib/brain-rag-state-filter";
+import { brainRagStateFilterOn, filterKnowledgeByState, brainRagExamplesOn, pickRagExamples } from "@/app/lib/brain-rag-state-filter";
 // 2026-10-13 要約はブレインの戦略の層だけが書く（送信の後の customer-summary をやめた）。要約側の成約パターンの RAG も戦略へ
 import { saveBrainSummary } from "@/app/lib/brain-only-summary-save";
 import { fetchWinningPatterns } from "@/app/lib/summary-winning-patterns";
@@ -2291,6 +2291,8 @@ async function analyzeConversationCore(
   let ragCheckpoints: Array<{ checkpoint_index: number; summary: string | null; key_facts: unknown; conversation_stage: string | null; similarity?: number }> = [];
   type RagKnowledgeRow = { id?: string | null; title: string | null; content: string | null; category: string | null; conversation_state: string | null; importance: number | null; similarity: number };
   let ragKnowledgeRaw: RagKnowledgeRow[] = [];
+  /** 2026-12-01 作業員L（#888・BRAIN_RAG_EXAMPLES・段階で読む・既定 off）: 全体分析の層のお手本を同じ段階の RAG で引いた行（同じ会話は除く・手打ちの返信だけ）。空なら今まで通り */
+  let ragExamplesRaw: Array<{ id: string; sent_reply: string | null; conversation_state: string | null; similarity?: number | null }> = [];
   let ragWinningPatterns: Array<{ situation: string | null; pattern: string; closing_action: string | null; human_type_label: string | null; outcome_type: string; notes: string | null; win_rate: number | null; importance: number; customer_intent: string | null; staff_reply_intent: string | null; checkpoint_stage: string | null; similarity: number }> = [];
   let ragTemplates: Array<{ id: string; category: string | null; label: string | null; win_rate: number | null; use_count: number | null; won_count: number | null; similarity: number }> = [];
   // 2026-11-27 作業員L（統括役の頼み・BRAIN_MATERIAL_PARALLEL・既定 off）: 前の部品の答えに依らない材料の読みを、ここで先に始めて置き場で待つ（app/lib/material-prefetch.ts）。
@@ -2454,6 +2456,14 @@ async function analyzeConversationCore(
             ]);
             ragKnowledgeRaw = ((knRes as { data: unknown }).data ?? []) as RagKnowledgeRow[];
             if (brainRagStateFilterOn()) ragKnowledgeRaw = filterKnowledgeByState(ragKnowledgeRaw, convStatus, isFreshLayer ? 12 : 30);
+            if (!isFreshLayer && convStatus && brainRagExamplesOn()) {
+              try {
+                const { data: exRows } = await supabase.rpc("match_reply_examples", { query_embedding: qEmb, match_count: 20, filter_states: [convStatus] });
+                const rows0 = (exRows ?? []) as Array<{ id: string; sent_reply: string | null; conversation_state: string | null; similarity: number | null }>;
+                const { data: exConv } = rows0.length ? await supabase.from("ai_reply_examples").select("id, conversation_id, entry_source").in("id", rows0.map((r) => r.id)) : { data: [] };
+                ragExamplesRaw = pickRagExamples(rows0, (exConv ?? []) as Array<{ id: string; conversation_id: string | null; entry_source: string | null }>, conversationId ?? null);
+              } catch (e) { console.warn(JSON.stringify({ tag: "brain:rag-examples", conversationId, error: String(e).slice(0, 160) })); }
+            }
             // 2026-09-13 RAG 監査: RPC の error を捨てていたため、検索が丸ごと死んでいても気づけなかった（セーブデータ検索は毎回エラーだった）。
             //   件数・エラー・最大類似度を1行で出す（精度の見張りと、改善の前後比較に使う）
             {
@@ -2969,14 +2979,19 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   // 成約/申込到達の別（[成約]=closed_won / [申込到達]=applying等）をラベル化
   const outcomeOf = (e: ContractExample): string => {
     const st = Array.isArray(e.conversations) ? e.conversations[0]?.status : e.conversations?.status;
-    return st === "closed_won" ? "成約" : "申込到達";
+    return st === "closed_won" ? "成約" : st === "__rag_example" ? "似た場面" : "申込到達"; // 2026-12-01: RAG のお手本（BRAIN_RAG_EXAMPLES）は成約／申込到達の別が無い＝「似た場面」（印 __rag_example の行だけ・off は今と同じ）
   };
   const rawContractExamples = ((contractExamplesResult.data ?? []) as ContractExample[])
     .filter((e) => isUsableExampleText(e.sent_reply) && isCustomerFacingExample(e.sent_reply));
   // 現在のステータスと同じ段階の返信例を優先し、最大3件・各100字に切り詰め
   const stateMatched = rawContractExamples.filter((e) => e.conversation_state === convStatus);
   const stateOthers = rawContractExamples.filter((e) => e.conversation_state !== convStatus);
-  const contractExamples = [...stateMatched, ...stateOthers].slice(0, 3);
+  // 2026-12-01 作業員L（#888・BRAIN_RAG_EXAMPLES=on の時だけ）: 同じ段階の RAG のお手本（手打ちの返信だけ）が取れた時はそれを使う。取れない番・off は今と1字も同じ
+  const ragExamples = ragExamplesRaw.filter((e) => isUsableExampleText(e.sent_reply) && isCustomerFacingExample(e.sent_reply)).slice(0, 3);
+  const contractExamples = ragExamples.length
+    ? ragExamples.map((e) => ({ sent_reply: e.sent_reply, conversation_state: e.conversation_state, conversations: { status: "__rag_example" } }) as unknown as ContractExample)
+    : [...stateMatched, ...stateOthers].slice(0, 3);
+  const ragExamplesMark = ragExamples.length; // 印は materialMarks を作った後に付ける（下）
 
   const contractKnowledgeLines = contractKnowledge
     .map((k) => `- ${(k.title ?? "").slice(0, 40)}: ${(k.content ?? "").replace(/\n/g, " ").slice(0, 600)}`)
@@ -3803,6 +3818,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   //   turn_contract.ack_form に決めさせる（repeat-brain-align.ackFormFacts／ackFormMaterialLine・ACK_FORM_BRAIN=on）
   // 2026-11-21 作業員L（連携の地図 #481・統括役の決め「記録だけの印・既定 on」）: 本番の記録に欄が無かった材料の1行を、足した時だけ字数の印で meta.material_marks に（中身は写さない・動きは変えない）
   const materialMarks: Record<string, number> = {};
+  if (ragExamplesMark) materialMarks.rag_examples = ragExamplesMark; // 2026-12-01 作業員L（#888・BRAIN_RAG_EXAMPLES）: お手本を RAG の行に差し替えた番
   if (pickupFitNowLen > 0) materialMarks.pickup_fit_now = pickupFitNowLen; // 2026-11-27 作業員A（#821）
   if (ackSoftNextText) materialMarks.ack_soft_next = ackSoftNextText.length; // 2026-11-27 作業員L（#815 ACK_SOFT_NEXT の印・候補の1行を渡した番だけ）
   // 2026-11-27 作業員L（BRAIN_MATERIAL_MISS_NOTE の印・on で「読めなかった」を材料に足した番だけ・数＝読めなかった材料の数）
