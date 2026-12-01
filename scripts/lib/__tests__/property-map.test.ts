@@ -48,6 +48,14 @@ import { sameWithMisread, nearByMisread, buildingKeyLoose } from "../property-ma
   t("守り: 短い名前（5字未満）は寄せない", !nearByMisread("ルッソ", "ルッソ2"));
   t("守り: 大きく違う名前は寄せない", !sameWithMisread("プレジオ難波EURO 0402号室", "大阪難波Noah 1006号室", ["大阪難波Noah"], strict));
   t("守り: 1字違いでも送った物件の一覧に無ければ寄せない", !sameWithMisread("サンシエ南泉", "サンシエ南巽", [], strict));
+  t("整えると同じ（英字の方角とカナ）は送った一覧に無くても同じ", sameWithMisread("シーズンフラッツ心斎橋イースト", "シーズンフラッツ心斎橋EAST 201号室", [], () => false));
   console.log(`property-map（読み違いの寄せ）: PASS ${pass} / FAIL ${fail}`);
+  if (fail) process.exitCode = 1;
+}
+// 2026-12-02 作業員C: お客様が名前で挙げた物件の当て方（--prod の持ち込みの判定と同じ式）
+{
+  const custText = buildingKeyLoose("リーガルあみだ池新町\nパンセ新町\nの見積もいただくことは可能でしょうか");
+  t("名前で挙げた持ち込みはお客様の文に入る", custText.includes(buildingKeyLoose("パンセ新町 701号室")) && !custText.includes(buildingKeyLoose("CITY SPIRE難波WEST 305号室")));
+  console.log(`property-map（持ち込みの名前）: PASS ${pass} / FAIL ${fail}`);
   if (fail) process.exitCode = 1;
 }

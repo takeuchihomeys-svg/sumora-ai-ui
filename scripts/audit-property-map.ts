@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { resolvePropertyThreads, type PtMsg, type PtAix, type PtEstimate } from "../app/lib/property-thread";
 import { similarity } from "../app/lib/property-name-match";
 import { judgeCurrentProperty } from "./lib/brain-exam-score";
-import { mixupStageOf, passTimesOf, leafWithPass, prodMixupOf, sameWithMisread, PROPERTY_STAGE_JA, type PropertyStage, type PropertyLeaf, type ProdMixup } from "./lib/property-map";
+import { mixupStageOf, passTimesOf, leafWithPass, prodMixupOf, sameWithMisread, buildingKeyLoose, PROPERTY_STAGE_JA, type PropertyStage, type PropertyLeaf, type ProdMixup } from "./lib/property-map";
 import { detectPropertyPass } from "../app/lib/reply-context";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { gapKeyOf, type Gap } from "./lib/gap-types";
@@ -120,7 +120,13 @@ if (process.argv.includes("--prod")) {
         // 2026-12-02 作業員C: 名前の読み違い（1〜2字の崩れ・英字とカナ）で、送った物件に1つだけ当たる時は同じ物件（sameWithMisread）
         if ((a.property_names ?? []).some((p) => sameWithMisread(noFloor(prop!), noFloor(p), sentNames, same))) { v = "match"; misreadMerged++; }
         // 2026-12-02 作業員C: 押した物件がその番までに送った物件に無い＝新しく探した物件の見積（5dd2d456）・取り違えに数えない
-        else if (!(a.property_names ?? []).some((p) => sentNames.some((n) => sameWithMisread(noFloor(p), noFloor(n), sentNames, same)))) { newProp++; continue; }
+        else if (!(a.property_names ?? []).some((p) => sentNames.some((n) => sameWithMisread(noFloor(p), noFloor(n), sentNames, same)))) {
+          // 2026-12-02 作業員C（043502cc の漏れ）: 送った一覧に無くても、お客様がその番の前 3日の内に名前で挙げた物件（持ち込み）は新しい物件にしない
+          const { data: cm } = await sb.from("messages").select("text").eq("conversation_id", a.conversation_id).eq("sender", "customer").lte("created_at", at).gte("created_at", new Date(Date.parse(at) - 3 * 86_400_000).toISOString()).order("created_at", { ascending: false }).limit(30);
+          const custText = ((cm ?? []) as Array<{ text: string | null }>).map((x) => buildingKeyLoose(String(x.text ?? ""))).join("\n");
+          if (!(a.property_names ?? []).some((p) => { const k = buildingKeyLoose(noFloor(p)); return k.length >= 4 && custText.includes(k); })) { newProp++; continue; }
+          shape = "お客様が名前で挙げた物件と取り違え";
+        }
         else shape = sentNames.some((n) => same(n, prop!)) ? "前に送った別の物件と取り違え" : "送った物件に無い名前（持ち込み・読み違い）";
       }
       const row = (by[a.aix_type] ??= { match: 0, miss: 0, brain_null: 0, no_staff_property: 0 }); row[v]++;

@@ -139,6 +139,8 @@ export function nearByMisread(a: string, b: string): boolean {
 /** a（ブレインの名前）と b（押した名前）を同じ物件と見なすか: same で同じ／または読み違いで近く、同じ会話で送った物件のうち a に近いのが1つだけでそれが b */
 export function sameWithMisread(a: string, b: string, sentNames: ReadonlyArray<string>, same: (x: string, y: string) => boolean): boolean {
   if (same(a, b)) return true;
+  // 2026-12-02 作業員C: 空白・記号・英字の方角とカナだけの違い（字の崩れが無い・整えると同じ）は、送った物件の一覧に無くても同じ（d88bc551 心斎橋イースト⇔EAST）
+  if (buildingKeyLoose(a) && buildingKeyLoose(a) === buildingKeyLoose(b)) return true;
   if (!nearByMisread(a, b)) return false;
   const near = [...new Set(sentNames.map(buildingKeyLoose))].filter((k) => k && nearByMisread(a, k));
   return near.length === 1 && nearByMisread(near[0], b);
