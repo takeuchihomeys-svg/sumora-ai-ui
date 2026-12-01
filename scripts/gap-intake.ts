@@ -44,6 +44,8 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
     ...((cpl?.gaps ?? []) as Gap[]),
     ...((mml?.gaps ?? []) as Gap[]),
     ...((pmap?.gaps ?? []) as Gap[]),
+    ...((rd<{ gaps?: Gap[] }>(join(C, "time-map.json"))?.gaps ?? []) as Gap[]), // 2026-12-02 作業員L 2代目: 時間の地図の弱い所（scripts/audit-time-map.ts --write）
+    ...((rd<{ gaps?: Gap[] }>(join(C, "map-types.json"))?.gaps ?? []) as Gap[]), // 2026-12-02 作業員L 2代目: 地図の型の欠けた段（scripts/audit-map-types.ts --write）
     ...(chk ? gapsFromConductorCheck(chk, day) : []),
   ];
   let ledger: LedgerRowLite[] = rd<LedgerRowLite[]>(arg("ledger")) ?? [];
