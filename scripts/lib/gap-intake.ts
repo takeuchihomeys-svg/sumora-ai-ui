@@ -169,12 +169,12 @@ export function gapDomainOf(g: Pick<Gap, "source" | "foundation" | "what" | "sce
   if (g.source === "exam_miss" || g.source === "reply_miss") return "返信";
   for (const d of DOMAINS) if (w.includes(`: ${d}`) || w.startsWith(`${d}`)) return d; // 輪の表・分野ごとの閉じるの穴は「…: <分野>…」
   if (/統括/.test(w)) return "統括";
-  if (g.source === "chain_gap" || /連鎖/.test(w)) return "連鎖";
-  if (g.source === "promise_life" || /約束|信頼/.test(w) || (g.foundation ?? "").startsWith("n.promise")) return "関係の地図";
-  if (g.source === "route_misread" || g.cause === "aix_turn_as_reply" || /AIX/.test(w) || g.station) return "AIX";
+  if (/連鎖/.test(w)) return "連鎖";
+  if (/約束|信頼/.test(w) || (g.foundation ?? "").startsWith("n.promise")) return "関係の地図";
+  if (/AIX/.test(w) || g.station) return "AIX";
   if (/書き手|下書き/.test(w)) return "書き手";
   if (/費用|USD|\$/.test(w)) return "費用";
-  if (g.source === "exam_miss" || g.source === "reply_miss" || g.scene) return "返信";
+  if (g.scene) return "返信";
   return null;
 }
 export type WeakRanked = { gap: Gap; domain: string | null; weak: number };
