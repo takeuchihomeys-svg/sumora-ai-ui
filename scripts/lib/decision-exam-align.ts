@@ -144,15 +144,24 @@ export function reachByMarks(mtkLists: ReadonlyArray<string | null | undefined>,
   for (const l of mtkLists) { const ks = new Set(String(l ?? "").split(",").filter(Boolean)); if (!ks.size) continue; for (const [id, ms] of marksOf) if (ms.some((m) => ks.has(m))) c.set(id, c.get(id)! + 1); }
   return c;
 }
-/** ④ 穴（純関数）。reach が null（読んでいない＝昼）なら届きの穴は出さない */
-export function alignGaps(rows: readonly AlignRow[], linked: ReadonlyMap<string, DecisionMove[]>, reach: ReadonlyMap<string, number> | null, day: string): Gap[] {
+/** 届きを数える対象か（純関数・2026-12-01 夜 統括役の決め）: 返信の判断に効く P0／状況の表（KB_SITUATIONS）の行／返信の判断の P1 の決定だけ。
+ *  仕組み・試験・監査の行（isReplyP1Decision の外の P1・isReplyP0 の外の P0）は、ブレインに引いて届ける物ではない＝届きの穴にしない。判定の関数は渡す（本番の部品と同じ物） */
+export type ReachClass = "P0" | "状況の表" | "返信の P1" | null;
+export function reachClassOf(d: KbDecision, o: { sitIds: ReadonlySet<string>; isReplyP0: (r: never) => boolean; isReplyP1: (r: never) => boolean }): ReachClass {
+  const row = { id: d.id, title: d.title, insight: d.insight, tags: [...d.tags], priority: d.priority, is_current: true } as never;
+  if (d.priority === 0) return o.isReplyP0(row) ? "P0" : null;
+  if (o.sitIds.has(d.id)) return "状況の表";
+  return o.isReplyP1(row) ? "返信の P1" : null;
+}
+/** ④ 穴（純関数）。reach が null（読んでいない＝昼）なら届きの穴は出さない。eligible が渡れば、その決めだけ届きの穴にする */
+export function alignGaps(rows: readonly AlignRow[], linked: ReadonlyMap<string, DecisionMove[]>, reach: ReadonlyMap<string, number> | null, day: string, eligible?: (kb8: string) => boolean): Gap[] {
   const out: Gap[] = [];
   for (const r of rows) {
     if (r.strength === "場面") continue; // 弱い当たりは要確認の一覧だけ（穴にしない）
     const g = { source: "exam_miss" as const, foundation: null, scene: r.scene, station: null, cause: "counting" as const, what: `決め${r.kb}と試験${r.problem}の食い違い`, count: 1, convs: [], examIds: [r.problem], firstSeen: day, lastSeen: day };
     out.push({ ...g, key: gapKeyOf(g) });
   }
-  if (reach) for (const [kb] of linked) if ((reach.get(kb) ?? 0) === 0 && !DECISION_DELIVERY[kb]) {
+  if (reach) for (const [kb] of linked) if ((reach.get(kb) ?? 0) === 0 && !DECISION_DELIVERY[kb] && (!eligible || eligible(kb))) {
     const g = { source: "duty_coverage" as const, foundation: null, scene: null, station: null, cause: "material" as const, what: `決め${kb}がブレインに届いていない`, count: 1, convs: [], examIds: [...new Set((linked.get(kb) ?? []).map((m) => m.problem!).filter(Boolean))].slice(0, 5), firstSeen: day, lastSeen: day };
     out.push({ ...g, key: gapKeyOf(g) });
   }
