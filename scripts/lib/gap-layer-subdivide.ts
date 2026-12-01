@@ -11,8 +11,10 @@ import { aixLinkOf, type AixLinkTurn } from "./aix-linkage";
 
 export type GapLayerKind = "連携" | "統括" | "ブレイン" | "書き手" | "数え方" | "AIX";
 /** L の層の欄が無い間の決め方（cause から） */
-export function layerOfCause(c: GapCause): GapLayerKind | null {
-  return c === "material" ? "連携" : c === "misread" || c === "aix_turn_as_reply" ? "ブレイン" : c === "counting" ? "数え方" : null;
+/** 2026-12-01: L の層（exam-miss-layer・todo-old-1124 の 8d6e3c027）の cause（linkage／conductor／brain／writer）をそのまま層に。前からの cause は近い層へ */
+export function layerOfCause(c: GapCause | "linkage" | "conductor" | "brain" | "writer" | "aix_link"): GapLayerKind | null {
+  return c === "linkage" ? "連携" : c === "conductor" ? "統括" : c === "brain" ? "ブレイン" : c === "writer" ? "書き手" : c === "aix_link" ? "AIX"
+    : c === "material" ? "連携" : c === "misread" || c === "aix_turn_as_reply" ? "ブレイン" : c === "counting" ? "数え方" : null;
 }
 
 // ── 連携 ──

@@ -4,6 +4,7 @@ let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
 
 t("cause → 層", layerOfCause("material") === "連携" && layerOfCause("misread") === "ブレイン" && layerOfCause("aix_turn_as_reply") === "ブレイン" && layerOfCause("counting") === "数え方" && layerOfCause("unknown") === null);
+t("L の層の cause をそのまま", layerOfCause("linkage") === "連携" && layerOfCause("conductor") === "統括" && layerOfCause("brain") === "ブレイン" && layerOfCause("writer") === "書き手" && layerOfCause("aix_link") === "AIX");
 t("連携: 最初に落ちた段", linkLeafOf({ material: "約束", made: true, delivered: false, read: null, decided: null })?.stage === "届く");
 t("連携: 全部できていれば無い", linkLeafOf({ material: "約束", made: true, delivered: true, read: true, decided: true }) === null);
 t("連携: 分からない段で止まる（推さない）", linkLeafOf({ material: "約束", made: true, delivered: null, read: false, decided: false }) === null);

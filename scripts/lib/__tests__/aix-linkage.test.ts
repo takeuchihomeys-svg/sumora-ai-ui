@@ -1,5 +1,5 @@
 // scripts/lib/__tests__/aix-linkage.test.ts — AIX の連携の地図（作業員A・2026-12-01）
-import { aixOfCode, aixLinkOf, aixLinkTally, aixLinkGapsOf, aixFoundationGapsOf } from "../aix-linkage";
+import { aixOfCode, choiceAixesOf, aixLinkOf, aixLinkTally, aixLinkGapsOf, aixFoundationGapsOf } from "../aix-linkage";
 import { layerPlanOf, aixLeafOf } from "../gap-layer-subdivide";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
@@ -17,6 +17,10 @@ t("種類違い・AIX の統括が動いていない", v({ takeuchi: "AIX:estima
 const ok = v({ takeuchi: "AIX:estimate_sheet", brainCode: "AIX:property_check_result", deskRan: true, deskPick: "estimate_sheet|x" });
 t("種類違い・AIX の統括は合っていた・境目の組", ok.stage.includes("合っていた") && ok.pair === "estimate_vs_check", ok);
 t("種類違い・AIX の統括も外れ", v({ takeuchi: "AIX:estimate_sheet", brainCode: "AIX:property_check_result", deskRan: true, deskPick: "viewing_invite" }).stage.includes("も外れ"));
+t("2択: 選択肢の AIX", JSON.stringify(choiceAixesOf("2択（AIX:property_check_result/available｜2段:check）")) === JSON.stringify(["property_check_result", "property_check_result"]) && choiceAixesOf("返信") === null);
+t("2択: 竹内さんの一手を含む", v({ takeuchi: "AIX:property_check_result", brainCode: "2択（AIX:estimate_sheet｜2段:check）" }).stage === "ブレイン→2択（竹内さんの一手を含む）");
+t("2択: 含まない", v({ takeuchi: "AIX:viewing_invite", brainCode: "2択（AIX:estimate_sheet｜2段:check）" }).stage === "ブレイン→2択（竹内さんの一手を含まない）");
+t("2択: 返信の番の2択は AIX に寄った側", v({ brainCode: "2択（AIX:estimate_sheet｜2段:check）" }).stage === "ブレイン→返信の番を AIX に");
 const vs = [v({ takeuchi: "AIX:estimate_sheet", brainCode: "AIX:estimate_sheet" }), v({ takeuchi: "AIX:viewing_invite", briefForm: "aix" }), v({}), v({ brainCode: "AIX:property_send" })];
 const ta = aixLinkTally(vs);
 t("数え: AIX の番・一致・段", ta.aixTurns === 2 && ta.agree === 1 && ta.byStage["ブレイン→返信の番を AIX に"] === 1 && !("AIX の番でない" in ta.byStage), ta);

@@ -18,6 +18,12 @@ export function aixOfCode(code: string | null | undefined): string | null {
   if (/^2段:estimate/.test(c)) return "estimate_sheet";
   return null;
 }
+/** 2択（「2択（AIX:x｜2段:check）」）の選択肢ごとの AIX の種類（2択でなければ null）。2026-12-01: 2択を返信と数えていた数え違いを直す */
+export function choiceAixesOf(code: string | null | undefined): string[] | null {
+  const m = String(code ?? "").match(/^2択[（(](.+)[）)]$/);
+  if (!m) return null;
+  return m[1].split(/[｜|]/).map((x) => aixOfCode(x.trim().replace(/\/.*$/, ""))).filter((x): x is string => !!x);
+}
 export type AixLinkTurn = {
   id: string;
   /** ⑤ 竹内さん本人の最初の一手（正解の最初） */
@@ -31,7 +37,7 @@ export type AixLinkTurn = {
   deskPick?: string | null; deskRan?: boolean;
 };
 export type AixLinkStage = "一致" | "ブレイン→AIX の番を返信に（統括は AIX と読んだ）" | "ブレイン→AIX の番を返信に（統括も返信と読んだ）" | "ブレイン→AIX の番を返信に（統括の読みなし）"
-  | "ブレイン→返信の番を AIX に" | "AIX の種類違い→AIX の統括は合っていた（直す口に届いていない）" | "AIX の種類違い→AIX の統括も外れ" | "AIX の種類違い→AIX の統括が動いていない" | "AIX の番でない";
+  | "ブレイン→返信の番を AIX に" | "ブレイン→2択（竹内さんの一手を含む）" | "ブレイン→2択（竹内さんの一手を含まない）" | "AIX の種類違い→AIX の統括は合っていた（直す口に届いていない）" | "AIX の種類違い→AIX の統括も外れ" | "AIX の種類違い→AIX の統括が動いていない" | "AIX の番でない";
 export type AixLinkVerdict = { id: string; stage: AixLinkStage; takeuchiAix: string | null; brainAix: string | null; deskAix: string | null; pair: string | null };
 
 const pairOf = (a: string | null, b: string | null): string | null => {
@@ -41,9 +47,12 @@ const pairOf = (a: string | null, b: string | null): string | null => {
 };
 
 export function aixLinkOf(t: AixLinkTurn): AixLinkVerdict {
-  const tk = aixOfCode(t.takeuchi), br = aixOfCode(t.brainCode);
+  const tk = aixOfCode(t.takeuchi), choices = choiceAixesOf(t.brainCode);
+  const br = choices ? (choices[0] ?? null) : aixOfCode(t.brainCode);
   const desk = t.deskPick ? String(t.deskPick).split("|")[0] : null;
   const base = { id: t.id, takeuchiAix: tk, brainAix: br, deskAix: desk, pair: pairOf(tk, br) };
+  // 2択の番: ブレインは AIX を候補に出した（決めきらなかった）。竹内さんの一手が候補にあるか
+  if (choices && tk) return { ...base, stage: choices.includes(tk) ? "ブレイン→2択（竹内さんの一手を含む）" : "ブレイン→2択（竹内さんの一手を含まない）" };
   if (!tk && !br) return { ...base, stage: "AIX の番でない" };
   if (!tk && br) return { ...base, stage: "ブレイン→返信の番を AIX に" };
   if (tk && !br) {
