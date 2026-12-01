@@ -31,9 +31,11 @@ export const conductorFocusMode = (env: Env = typeof process !== "undefined" ? p
 // 2026-11-11 統括役 OK（作業員5）: 内覧の既定 on を外す。漏れの直し 8c1b057c の後の off/on 各2回で本質 on 5/6・off 6/6（得なし）・3票の正解の解き直しで内覧 8/24（33%）
 //   （内覧の決まり1段が「内覧できますか・待ち合わせ・時間」を聞く番まで close に寄せる＝竹内さんは先に答える）。既定の場面は空＝未設定は渡さない
 export const FOCUS_TO_BRAIN_DEFAULT_SCENES: readonly string[] = [];
+/** CONDUCTOR_FOCUS_TO_BRAIN の値（11/07 からの止め・場面の既定と on/off の両方に使う＝1か所で読む。2026-12-01 作業員A: WIDE の止めも同じ読みを使う） */
+function focusToBrainEnv(env: Env): string { const v = (env.CONDUCTOR_FOCUS_TO_BRAIN ?? "").trim().toLowerCase(); return v; }
 export function focusOnForScene(scene: string | null | undefined, env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
   if (conductorFocusMode(env) === "off") return false;
-  const v = (env.CONDUCTOR_FOCUS_TO_BRAIN ?? "").trim().toLowerCase();
+  const v = focusToBrainEnv(env);
   if (v === "off") return false;
   const set = (env.CONDUCTOR_FOCUS_ON_SCENES ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   if (set.length) return !!scene && set.includes(scene);
@@ -54,7 +56,7 @@ const stagedOn = (name: string, env: Env): boolean => {
 export const focusToBrainWideOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("CONDUCTOR_FOCUS_TO_BRAIN_WIDE", env);
 /** 広げた場面で重点を渡すか（既定の focusOnForScene が渡す場面は含めない＝印を付ける番だけ） */
 export function focusWideOnForScene(scene: string | null | undefined, env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  if (conductorFocusMode(env) === "off" || (env.CONDUCTOR_FOCUS_TO_BRAIN ?? "").trim().toLowerCase() === "off") return false;
+  if (conductorFocusMode(env) === "off" || focusToBrainEnv(env) === "off") return false;
   return focusToBrainWideOn(env) && !!scene && FOCUS_TO_BRAIN_WIDE_SCENES.includes(scene);
 }
 // 2026-12-01 作業員A（統括役の決め・統括の層の外れ 187回の一番 relation×T5_ack_hypothesis 66回）: 了承だけの番で確認の約束が開いている時、
