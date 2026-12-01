@@ -29,10 +29,14 @@ const gaps = [
   g("k5", { source: "promise_life", what: "約束の段が細い: 期限の前", count: 4, ledgerId: 77 }),
 ];
 const r = handoffDraftsOf(gaps, { foundationOwner: fo, ledgerTitles: [], kbTitles: [], handoffTitles: [], subdivided: new Set(["k1"]), weakOf: (d) => (d === "統括" ? 0.3 : 0.1) });
-assert.deepEqual(r.drafts.map((d) => [d.to, d.key]), [["作業員A", "k1"], ["作業員L", "k4"]], "A は1通目だけ・L は二重の k5 を飛ばして k4");
+assert.deepEqual(r.drafts.map((d) => [d.to, d.key]), [["作業員A", "k1"], ["作業員L", "k4"], ["作業員C", "k1"]], "A は1通目だけ・L は k4・関係の地図の k5 は台帳にある（二重）・C は試験の問題の無い一番上の k1");
+assert.match(r.drafts[2].text, /試験の問題を作る: 統括の外れ: 了承の番/);
 assert.match(r.drafts[0].text, /差 0\.3）・細分化の案 あり/);
 assert.match(r.drafts[0].text, /会話 aaaaaaaa（|会話 aaaaaaaa$/m);
 assert.match(r.drafts[1].text, /試験の問題 q101/);
 assert.match(r.drafts[1].text, /handoff-log\.ts --to=作業員L --title="返信の穴: 試験の外れ: お礼の番を返さなかった"/);
-assert.deepEqual(r.skipped.map((s) => s.key), ["k3"], "k5 は L が1通埋まった後なので外した理由に入らない");
-console.log("handoff-drafts ok 15");
+assert.deepEqual(r.skipped.map((s) => s.key), ["k3", "k5"], "k3 は受け持ちが無い・k5 は D の台帳 #77 と二重");
+// 2026-12-01: 見つけ口を語より先に（名前に AIX が入った返信の穴は返信）・関係の地図は土台の持ち主より先に D
+assert.equal(ownerOfGap(g("x", { source: "exam_miss", what: "試験の外れ: お礼の番を AIX にした" }), fo), "作業員L");
+assert.equal(ownerOfGap(g("y", { source: "promise_life", foundation: "n.promise" }), fo), "作業員D");
+console.log("handoff-drafts ok 18");

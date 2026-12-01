@@ -161,8 +161,14 @@ const DOMAINS = ["返信", "AIX", "統括", "連鎖", "書き手", "関係の地
 /** 穴 → 分野（見つけ口・土台・言葉で決める。決まらなければ null＝弱さ WEAK_UNKNOWN） */
 export function gapDomainOf(g: Pick<Gap, "source" | "foundation" | "what" | "scene" | "station" | "cause">): string | null {
   const w = g.what ?? "";
+  // 2026-12-01 作業員L（統括役の決め）: 見つけ口（source）を語より先に見る（名前に「AIX」が入った返信の穴を AIX にしない）
+  if (g.source === "conductor_miss") return "統括";
+  if (g.source === "chain_gap") return "連鎖";
+  if (g.source === "promise_life") return "関係の地図";
+  if (g.source === "route_misread" || g.cause === "aix_turn_as_reply") return "AIX";
+  if (g.source === "exam_miss" || g.source === "reply_miss") return "返信";
   for (const d of DOMAINS) if (w.includes(`: ${d}`) || w.startsWith(`${d}`)) return d; // 輪の表・分野ごとの閉じるの穴は「…: <分野>…」
-  if (g.source === "conductor_miss" || /統括/.test(w)) return "統括";
+  if (/統括/.test(w)) return "統括";
   if (g.source === "chain_gap" || /連鎖/.test(w)) return "連鎖";
   if (g.source === "promise_life" || /約束|信頼/.test(w) || (g.foundation ?? "").startsWith("n.promise")) return "関係の地図";
   if (g.source === "route_misread" || g.cause === "aix_turn_as_reply" || /AIX/.test(w) || g.station) return "AIX";
