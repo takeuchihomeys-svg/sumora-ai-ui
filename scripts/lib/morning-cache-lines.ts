@@ -33,7 +33,7 @@ export function morningCacheLines(dir: string, now = Date.now()): { top: string[
   if (fresh(dc, now) && typeof dc.morning === "string") body.push(dc.morning);
   // 2026-12-01 作業員D: 竹内さんの決めと試験の照らし・効いた直しの型を広げる案
   // 2026-12-01 作業員L（#670・竹内さん「月 $200 で」）: ブレインを全部 OpenAI にした時の月の見込み（brain-openai-forecast.json）
-  for (const f of ["decision-exam-align.json", "fix-pattern-spread.json", "asks-map.json", "mechanism-candidates.json", "brain-openai-forecast.json"]) { const j = rd(dir, f); if (fresh(j, now) && typeof j!.morning === "string") body.push(j!.morning as string); }
+  for (const f of ["decision-exam-align.json", "fix-pattern-spread.json", "asks-map.json", "mechanism-candidates.json", "brain-openai-forecast.json", /* 2026-12-02 作業員L: 書き手の付け直しの注記（付け直した日から36時間） */ "writer-rejudge.json"]) { const j = rd(dir, f); if (fresh(j, now) && typeof j!.morning === "string") body.push(j!.morning as string); }
   // 2026-12-01 作業員D: ストレージの見張り（空きが線を切った時は一番上へ）
   { const j = rd(dir, "storage-watch.json"); if (fresh(j, now) && typeof j!.morning === "string") ((j!.morning as string).includes("⚠") ? top : body).push(j!.morning as string); }
   try {

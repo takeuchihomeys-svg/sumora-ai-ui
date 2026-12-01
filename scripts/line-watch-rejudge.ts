@@ -111,9 +111,18 @@ type Dec = { id: string; conversation_id: string; created_at: string; analyzed_m
   console.log(`\n## 見本（変わった番）`);
   for (const s of samples) console.log(s);
   if (!APPLY) { console.log(`\n（dry: 書いていない。--apply で ${updates.length}行を付け直す）`); return; }
+  // 2026-12-02 作業員L（統括役の決め）: 書くのは 22〜9時だけ（営業時間の DB の重さ・--same-as-cron と同じ）
+  { const h = new Date(Date.now() + 9 * 3600_000).getUTCHours(); if (h >= 9 && h < 22) { console.log(`営業時間（JST ${h}時）なので書かない（22〜9時に流す）`); return; } }
   let ok = 0, fail = 0;
   for (let i = 0; i < updates.length; i += 8) {
     await Promise.all(updates.slice(i, i + 8).map(async (u) => { const { error } = await sb.from("line_watch_turns").update(u.patch).eq("id", u.id); if (error) { fail++; console.error(error.message); } else ok++; }));
   }
   console.log(`\n書いた: ${ok}・失敗 ${fail}`);
+  // 2026-12-02 作業員L（統括役の決め）: 朝の1枚に「書き手を端末で付け直した・前後の値」を1行（morning-cache-lines が writer-rejudge.json を読む）
+  if (ok) {
+    const tk = writerMoves.get("takeuchi→employee") ?? 0, ut = writerMoves.get("不明→takeuchi") ?? 0, et = writerMoves.get("employee→takeuchi") ?? 0;
+    const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(5, 10).replace("-", "/");
+    const morning = `- ${day} に見張りの書き手を端末の記録で付け直した（直近${DAYS}日・${ok}行・書き手が変わった ${writerChanged.length}行＝竹内さん→従業員 ${tk}・不明→竹内さん ${ut}・従業員→竹内さん ${et}）。竹内さんの番の一致 ${pct(takBA, takBN)}（n=${takBN}）→ ${pct(takAA, takAN)}（n=${takAN}）。quality_daily の scope=takeuchi と竹内さんの番を数える監査は、この日から値が動く`;
+    try { const { examCacheRoot } = await import("./lib/llm-cassette"); (await import("node:fs")).writeFileSync((await import("node:path")).join(examCacheRoot(), "writer-rejudge.json"), JSON.stringify({ at: new Date().toISOString(), days: DAYS, ok, fail, writerMoves: Object.fromEntries(writerMoves), takBefore: { a: takBA, n: takBN }, takAfter: { a: takAA, n: takAN }, morning }, null, 1)); console.log(morning); } catch (e) { console.warn("朝の1枚の注記を書けない:", e instanceof Error ? e.message : String(e)); }
+  }
 })().catch((e) => { console.error(e); process.exit(1); });
