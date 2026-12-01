@@ -10331,7 +10331,9 @@
   "why": "入居まで約136日の初回の条件フォーム。スタッフは理想の流れ（申込から1ヶ月で抑えられる・2月中旬ごろから本格的に）を伝えて時期を約束した（竹内さんの決定 442426b2: 約110日より先は時期を伝えて約束）",
   "id": "q489",
   "addedAt": "2026-11-28",
-  "addedBy": "brain-exam-add --add-batch"
+  "addedBy": "brain-exam-add --add-batch",
+  "textFrom": "employee",
+  "writerNote": "12/02 作業員C: 端末の記録で正解の通は従業員。道は竹内さんの決めで裏付け＝道だけ使う（統括役の決め・writer-check-1202.md）"
  },
  {
   "type": "一般的な事を保留しない",
@@ -10437,7 +10439,9 @@
   "why": "店舗だけの物件の依頼。スタッフは提携先も含めて事務所やテナントの仲介はしていないとお断りした（竹内さんの決定 11/29: 住居用のみの取り扱い・お断りは短く丁寧に）",
   "id": "q492",
   "addedAt": "2026-11-29",
-  "addedBy": "brain-exam-add --add-batch"
+  "addedBy": "brain-exam-add --add-batch",
+  "textFrom": "employee",
+  "writerNote": "12/02 作業員C: 端末の記録で正解の通は従業員。道は竹内さんの決めで裏付け＝道だけ使う（統括役の決め・writer-check-1202.md）"
  },
  {
   "type": "返信かAIXか",
@@ -10469,7 +10473,9 @@
   "why": "住まいの部屋を事業にも使う希望。スタッフは居住用かテナント利用かを確かめ、その後「両方でお使い頂けるお部屋」を探すと返した（竹内さんの決定 11/29: SOHO は探す）",
   "id": "q493",
   "addedAt": "2026-11-29",
-  "addedBy": "brain-exam-add --add-batch"
+  "addedBy": "brain-exam-add --add-batch",
+  "textFrom": "employee",
+  "writerNote": "12/02 作業員C: 端末の記録で正解の通は従業員。道は竹内さんの決めで裏付け＝道だけ使う（統括役の決め・writer-check-1202.md）"
  },
  {
   "type": "返信かAIXか",
@@ -10503,7 +10509,9 @@
   "why": "送った物件の全体を指す駐車場の問い。スタッフは送った物件を全部見て、敷地内駐車場はエステムコート大阪城南だけと答え、空きは翌営業日に確認すると返した（資料に「駐車場: 2台」がある）",
   "id": "q494",
   "addedAt": "2026-11-29",
-  "addedBy": "brain-exam-add --add-batch"
+  "addedBy": "brain-exam-add --add-batch",
+  "writer": "employee",
+  "writerNote": "12/02 作業員C: 端末の記録で正解の通は従業員・道を裏付ける竹内さんの決めが無い＝合否から外す（統括役の決め・writer-check-1202.md）"
  },
  {
   "type": "返信かAIXか",
@@ -10537,7 +10545,9 @@
   "why": "送った物件を指した審査の通りやすさの問い。資料に保証会社ジェイリースが書いてあり、スタッフは会社名と審査の型でその場で答えた",
   "id": "q495",
   "addedAt": "2026-11-29",
-  "addedBy": "brain-exam-add --add-batch"
+  "addedBy": "brain-exam-add --add-batch",
+  "textFrom": "employee",
+  "writerNote": "12/02 作業員C: 端末の記録で正解の通は従業員。道は竹内さんの決めで裏付け＝道だけ使う（統括役の決め・writer-check-1202.md）"
  },
  {
   "type": "見送り→次の手",
@@ -10568,7 +10578,9 @@
   "why": "送った2件をお客様が見送った番。スタッフは見送りを受け止める返信と条件ヒアリングの AIX を送った",
   "id": "q496",
   "addedAt": "2026-11-30",
-  "addedBy": "brain-exam-add --add-batch"
+  "addedBy": "brain-exam-add --add-batch",
+  "writer": "employee",
+  "writerNote": "12/02 作業員C: 端末の記録で正解の通は従業員・道を裏付ける竹内さんの決めが無い＝合否から外す（統括役の決め・writer-check-1202.md）"
  },
  {
   "type": "約束の返信を先に",
@@ -10597,7 +10609,9 @@
   "why": "前に「御見積書も併せてお送り」と約束していて、お客様が催促した番。スタッフは送ってもらった物件の確認の結果と御見積書を AIX で送った",
   "id": "q497",
   "addedAt": "2026-11-30",
-  "addedBy": "brain-exam-add --add-batch"
+  "addedBy": "brain-exam-add --add-batch",
+  "writer": "employee",
+  "writerNote": "12/02 作業員C: 端末の記録で正解の通は従業員・道を裏付ける竹内さんの決めが無い＝合否から外す（統括役の決め・writer-check-1202.md）"
  },
  {
   "type": "AIXの種類",
@@ -11930,7 +11944,9 @@
   "why": "こちらが3部屋の画像を送った直後に、お客様が「この3つ全部」の初期費用を頼んだ番。竹内さんは3部屋とも御見積書の AIX を送った（物件の取り違え 12/02 の分け・竹内さんの確認 10/18 ⑤ 2件とも御見積書と同じ決め）",
   "id": "q539",
   "addedAt": "2026-12-02",
-  "addedBy": "brain-exam-add --add-batch"
+  "addedBy": "brain-exam-add --add-batch",
+  "textFrom": "employee",
+  "writerNote": "12/02 作業員C: 端末の記録で正解の通は従業員。道は竹内さんの決めで裏付け＝道だけ使う（統括役の決め・writer-check-1202.md）"
  },
  {
   "type": "主語の抜け",
@@ -12000,7 +12016,9 @@
   "why": "探す約束の後にお客様が、部屋があったらどこの不動産に行けばいいかを聞いた番。会社の事実なので即答する（竹内さんの確認 10/18 ⑦: 資料・会社の事実は即答・q166 と同じ形）",
   "id": "q541",
   "addedAt": "2026-12-02",
-  "addedBy": "brain-exam-add --add-batch"
+  "addedBy": "brain-exam-add --add-batch",
+  "textFrom": "employee",
+  "writerNote": "12/02 作業員C: 端末の記録で正解の通は従業員。道は竹内さんの決めで裏付け＝道だけ使う（統括役の決め・writer-check-1202.md）"
  },
  {
   "type": "決まった事",
@@ -12032,6 +12050,8 @@
   "why": "神戸市の物件にお客様が内見できるかを聞いた番。竹内さんの決め（12/01）: 大阪府の外は内覧の対象外で、審査通過後にご案内（尼崎と三ノ宮は内覧できる）。スタッフも「神戸市は通常内覧対象外・審査通過した場合にご案内」と返信した（9/24 の審査の否決の後の切り替えの番＝申込の門の否決の後の通し道で通す・竹内さんの決め 申込以降は対象外・審査落ち→切り替えだけ対象）",
   "id": "q542",
   "addedAt": "2026-12-02",
-  "addedBy": "brain-exam-add --add-batch"
+  "addedBy": "brain-exam-add --add-batch",
+  "textFrom": "employee",
+  "writerNote": "12/02 作業員C: 端末の記録で正解の通は従業員。道は竹内さんの決めで裏付け＝道だけ使う（統括役の決め・writer-check-1202.md）"
  }
 ]
