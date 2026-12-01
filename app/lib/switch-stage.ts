@@ -72,6 +72,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONDUCTOR_ACK_KEEP_FOCUS", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（統括の層の外れ relation×T5 66回）: 了承だけの番で確認の約束が開いている時、ブレインに渡す重点を promise_keep に
   { name: "CUSTOMER_PART_TYPES", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（合わせの点検 stage-coverage）: お客様の一通の部分の型の表（型だけ・配線は試験の後）
   { name: "ACK_PICKUP_SEARCH_NOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（C の調べ・pendingPromise の7問・竹内さんの決め 11/26）: 探す約束の後のお礼だけ・条件そろい＝候補0件でも【物件ピックアップした】
+  { name: "ESTIMATE_MULTI_PROPS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（C の見積書の取り違え A 型・竹内さんの確認⑤）: 複数の物件の見積を頼まれた番は頼まれたまとまりを今の番の物件の先頭に
   { name: "MINDSET_FRESH_READ", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（棚卸し info-kind-1112 の作り直し）: 気持ちの読み直し（前回の気持ちを持ち越さない・開いている約束と口にした不安だけ）
   { name: "COMPANY_FACT_PROACTIVE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（同）: 口にした不安から先回りで使える会社の事実（数えは L の w21-night）
   { name: "APPEAL_EFFECT_STUCK_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（#878 ④ の書き手の側）: 同じ手が続けて進まない時だけ訴求の材料に事実の1行（印 appeal_effect_stuck・書き手の印）
@@ -85,6 +86,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PRORATED_RENT_LINE", defaultStage: { kind: "off" } }, // #882 ③ 日割を聞いた番に（家賃＋管理費）÷その月の日数の1日あたりを1行（竹内さんの決定 955299ea）
   { name: "APPLICATION_LINE_DOCS_ONLY", defaultStage: { kind: "off" } }, // #882 申込の線＝お客様の申込の書類（記入済みフォーム・本人確認／収入の書類）が届いた時（押下だけは申込前・竹内さんの決定 11/29）
   { name: "COMPANY_FACT_RESIDENTIAL_ONLY", defaultStage: { kind: "off" } }, // #881 会社の事実: 住居用のみの取り扱い（店舗・事務所だけの物件は仲介しない・SOHO は探す・竹内さんの決定 11/29）
+  { name: "COMPANY_FACT_VIEWING_AREA", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/01 23:50）: 会社の事実 内覧の対象エリア（大阪府の外は対象外・尼崎と三ノ宮は可）
+  { name: "COMPANY_FACT_WHERE_AGENCY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（D の A-3・cd0503c7）: 会社の事実 other_company_viewing を「どこの不動産に行けば・どこで申込すれば」にも当てる
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

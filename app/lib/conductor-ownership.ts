@@ -83,6 +83,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "aix_catalog_learned", name: "ブレインの一覧のピッカーの行に学んだ1行を添えた番（AIX_CATALOG_LEARNED）", owner: "作業員A", mark: "aix_catalog_learned" }, // 2026-12-01 built_off の印 #367
   { key: "aix_desk_recheck", name: "AIX の統括が on で読み直しの口へ回した番（AIX_DESK_COMMAND）", owner: "作業員A", mark: "aix_desk_recheck" }, // 2026-12-01 built_off の印 #332
   { key: "station_ours_split", name: "駅×前の通の種類の分け（STATION_OURS_SPLIT_LINE）", owner: "作業員A", mark: "station_ours_split" }, // 2026-12-01
+  { key: "estimate_multi_props", name: "複数の物件の見積を頼まれた番に頼まれたまとまりを今の番の物件の先頭に並べた番（ESTIMATE_MULTI_PROPS）", owner: "作業員A", mark: "estimate_multi_props" }, // 2026-12-02 C の見積書の取り違え A 型
   { key: "ack_pickup_search_now", name: "探す約束の後のお礼だけ・条件そろいで【物件ピックアップした】と読んだ番（ACK_PICKUP_SEARCH_NOW）", owner: "作業員A", mark: "ack_pickup_search_now" }, // 2026-12-01 C の調べ（pendingPromise の7問）
   { key: "owner_book_cards", name: "竹内さんの考え方の本で引いたカードがブレインの材料に入った番（BRAIN_OWNER_BOOK）", owner: "作業員A", mark: "owner_book_cards" }, // 2026-12-01 D の見つけ（引いたカードの id を記録に）
   { key: "focus_brain_wide", name: "入口の統括の重点の1行を広げた場面でブレインに渡した番（CONDUCTOR_FOCUS_TO_BRAIN_WIDE）", owner: "作業員A", mark: "focus_brain_wide" }, // 2026-12-01 統括→ブレインの受け渡し 案1
@@ -108,6 +109,8 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "pickup_why_pending", name: "PICKUP_WHY_PENDING_MATCH", owner: "作業員A", mark: "pickup_why_pending" },
   { key: "pickup_why_sip", name: "SIP_JUDGE", owner: "作業員A", mark: "pickup_why_sip" },
   { key: "residential_only", name: "COMPANY_FACT_RESIDENTIAL_ONLY", owner: "作業員A", mark: "residential_only" },
+  { key: "where_agency", name: "COMPANY_FACT_WHERE_AGENCY（どこの不動産に行けば・どこで申込すればの網）", owner: "作業員A", mark: "company_fact:other_company_viewing" }, // 2026-12-02 D の A-3
+  { key: "viewing_area", name: "COMPANY_FACT_VIEWING_AREA（会社の事実 内覧の対象エリア）", owner: "作業員A", mark: "company_fact:viewing_area" }, // 2026-12-02 竹内さんの決め 12/01
   { key: "route_estimate_next", name: "ROUTE_ESTIMATE_NEXT_REPLY", owner: "作業員A", mark: "route_estimate_next" },
   { key: "route_move_in_later_split", name: "ROUTE_MOVE_IN_LATER_SPLIT", owner: "作業員A", mark: "route_move_in_later_split" },
   { key: "route_next_by_turn", name: "APPLY_ROUTE_NEXT_BY_TURN", owner: "作業員A", mark: "route_next_by_turn" },

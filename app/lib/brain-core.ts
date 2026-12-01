@@ -2567,10 +2567,12 @@ async function analyzeConversationCore(
   const residentialOnlyMark = cfStaged.has("COMPANY_FACT_RESIDENTIAL_ONLY") && matchCompanyFacts(customerTextsForCompanyFacts([...typedMessages].reverse()), { account: convAccount, enabledStaged: cfStaged }).some((f) => f.id === "residential_only") ? 1 : 0;
   let companyFactProactiveMark = 0, mindsetFreshMark = 0; // 2026-12-01 作業員A（印 company_fact_proactive・字数／mindset_fresh）
   // 2026-12-01 作業員A（D の調べ・統括役の頼み）: 材料に出た会社の事実の id（buildCompanyFactsNote と同じ当て方）。印 company_fact:<id> は materialMarks を作った後に付ける（記録だけ）
-  const companyFactIds = matchCompanyFacts(customerTextsForCompanyFacts([...typedMessages].reverse()), { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged }).map((f) => f.id);
+  // 2026-12-02 作業員A（COMPANY_FACT_VIEWING_AREA・既定 off）: 直近20通（お客様・こちら）に大阪府の外の所在地があるか（内覧の問いに地名が無い形・元の事例 969f0162）
+  const viewingOutOfAreaContext = cfStaged.has("COMPANY_FACT_VIEWING_AREA") ? (await import("@/app/lib/company-facts")).outOfAreaInTexts(typedMessages.slice(0, 20).map((m) => m.text)) : false;
+  const companyFactIds = matchCompanyFacts(customerTextsForCompanyFacts([...typedMessages].reverse()), { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged, viewingOutOfAreaContext }).map((f) => f.id);
   const companyFactsText = buildCompanyFactsNote(
     customerTextsForCompanyFacts([...typedMessages].reverse()),
-    { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged },
+    { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged, viewingOutOfAreaContext },
   ) + brandCostOverrideNote(convAccount)
     // 2026-11-05 竹内さん No.10: 延滞歴・カードローン等の審査の不安は、独立系の保証会社の知識から返信で言ってよい（材料は guarantor-companies のマスタ側・既定 on）
     + (await import("@/app/lib/guarantor-companies")).buildScreeningHistoryNote(customerTextsForCompanyFacts([...typedMessages].reverse()))
@@ -7713,7 +7715,23 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       repeated_concern: repeatedConcern,
       current_property: currentProperty,
       // 2026-10-13 当たり率の直し（区切り5）: 今の番の物件の並び（ブレインの物件を先・台帳の ▶ を後ろ）。LLM の出力は変えない。戻す CURRENT_PROPERTIES=off
-      current_properties: currentPropertiesOf(currentProperty, propertyThreadNoteText),
+      // 2026-12-02 作業員A（ESTIMATE_MULTI_PROPS・既定 off・C の estimate-mixup-1202 の A 型・竹内さんの確認⑤）: 複数の物件の見積を頼まれた番は、頼まれたまとまりを先頭に並べる（current_property は変えない）
+      current_properties: await (async () => {
+        const base = currentPropertiesOf(currentProperty, propertyThreadNoteText);
+        try {
+          const em = await import("@/app/lib/estimate-multi-props");
+          if (!em.estimateMultiPropsOn() || typedMessages[0]?.sender !== "customer") return base;
+          const mp = em.estimateMultiPropsOf({
+            turnText: unrepliedTurn.text ?? "", turnAtMs: Date.parse(typedMessages[0].created_at),
+            sent: sentProps.filter((p) => !p.shared_only).map((p) => ({ property_name: p.property_name, room_no: p.room_no, sent_at: p.sent_at })),
+            estimateDeclaredFor: brainLedger.entries.filter((e) => e.kind === "estimate_declared" && e.status === "promised" && e.fulfilledBy == null).flatMap((e) => (e as { estimateFor?: string[] }).estimateFor ?? []),
+          });
+          if (!mp) return base;
+          materialMarks.estimate_multi_props = mp.names.length;
+          console.log(JSON.stringify({ tag: "brain:estimate-multi-props", conversationId, why: mp.why, n: mp.names.length }));
+          return em.mergeMultiFirst(mp.names, base);
+        } catch { return base; }
+      })(),
       condition_change_type: conditionChangeType,
       condition_change_scope: conditionChangeType ? normalizeBrainScope(parsed.condition_change_scope) : null,
       hesitancy_pattern: hesitancyPattern,

@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-02 作業員A: 竹内さんの決め 12/01 23:50 内覧の対象エリア（a70e61e9）
+  { q: "神戸市の物件で内見できますかと聞かれたら内覧調整の AIX を出してよいか", gold: ["a70e61e9"] },
+  { q: "尼崎や三ノ宮のお部屋は内覧できるか", gold: ["a70e61e9"] },
+  { q: "COMPANY_FACT_VIEWING_AREA は何をする", gold: ["a70e61e9"], ho: true },
   // 2026-11-30 作業員A: 竹内さんの決め #479（ecc7507c）と実装（eb2ca55a）
   { q: "資料にシャンプードレッサーとだけ書いてある部屋で独立洗面台ありと答えてよいか", gold: ["ecc7507c"] },
   { q: "バス・トイレ別と洗面化粧台が書いてある物件は独立洗面台", gold: ["ecc7507c", "eb2ca55a"], ho: true },
