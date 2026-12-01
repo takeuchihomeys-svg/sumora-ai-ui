@@ -33,7 +33,9 @@ const GAP_CAUSE: Record<GapCause, GC | null> = { 数え方: "counting", 会話�
     if (!msgs.length) continue;
     const { data: ax } = await sb.from("aix_usage_logs").select("aix_type, created_at, sent_at").eq("conversation_id", c.id).limit(300);
     const aix = ((ax ?? []) as Array<{ aix_type: string | null; created_at: string; sent_at: string | null }>).filter((a) => a.aix_type).map((a) => ({ aix_type: String(a.aix_type), at: a.sent_at ?? a.created_at }));
-    for (const leaf of asksMapOf({ msgs, aix, nowMs: Date.parse(msgs[msgs.length - 1].at) })) {
+    const { data: dov } = await sb.from("deal_outcomes").select("applied_at").eq("conversation_id", c.id).not("applied_at", "is", null).order("applied_at", { ascending: true }).limit(1);
+      const appliedAt = ((dov ?? [])[0] as { applied_at?: string } | undefined)?.applied_at ?? null; // 2026-12-02 未明: 申込の後の区間の切れ目（成約の記録）
+      for (const leaf of asksMapOf({ msgs, aix, nowMs: Date.parse(msgs[msgs.length - 1].at), appliedAt })) {
       if (leaf.state !== "stale" && leaf.state !== "lapsed") continue;
       const end = new Date(Date.parse(leaf.at) + 3 * 86_400_000).toISOString();
       const ours = msgs.filter((m) => m.sender !== "customer" && m.at > leaf.at && m.at <= end).map((m) => ({ at: m.at, text: String(m.text ?? ""), isAix: m.isAix }));
@@ -42,6 +44,7 @@ const GAP_CAUSE: Record<GapCause, GC | null> = { 数え方: "counting", 会話�
       { const cause = causeOf(leaf, after); items.push({ conv: c.id.slice(0, 8), topic: leaf.topic, state: leaf.state, cause, response: responseOf(after), ...(cause === "数え方" ? { why: countingWhyOf(after) ?? "-" } : {}) }); }
     }
   }
+  if (flag("list")) for (const x of items) console.log(`  ${x.conv} ${x.topic} ${x.state} ${x.cause}${x.why ? "（" + x.why + "）" : ""} ${x.response}`);
   const pats = patternsOf(items, Number(arg("min", "3")) || 3);
   const by: Record<string, number> = {}; for (const x of items) by[x.cause] = (by[x.cause] ?? 0) + 1;
   console.log(`答え漏れ ${items.filter((x) => x.state === "stale").length}・約束の抜け ${items.filter((x) => x.state === "lapsed").length}（元ごと: ${Object.entries(by).map(([k, v]) => `${k} ${v}`).join("・")}）`);

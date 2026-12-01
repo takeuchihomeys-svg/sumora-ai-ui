@@ -1,7 +1,7 @@
 // 2026-12-01 作業員D: お客様の頼み事の地図（葉の一生・聞き返し・穴）
 // 実行: npx tsx scripts/lib/__tests__/asks-map.test.ts
 import assert from "node:assert/strict";
-import { asksMapOf, asksMapTally, asksMapGaps, asksMapLines, sameThing, otherSubOf, topicJa } from "../asks-map";
+import { asksMapOf, asksMapTally, asksMapGaps, asksMapLines, sameThing, otherSubOf, topicJa, extraAnswered, applyCutOf } from "../asks-map";
 
 const D = (d: number, h: number) => new Date(Date.UTC(2026, 10, d, h)).toISOString();
 const msgs = [
@@ -60,4 +60,25 @@ const sr = asksMapOf({ msgs: [
   { sender: "staff", text: "続き", at: D3(3) },
 ], aix: [{ aix_type: "property_send", at: D3(2) }], nowMs: Date.parse(D3(4)) });
 assert.deepEqual([sr[0].state, sr[0].sub], ["answered", "探す"]); // 探す＝物件の AIX が答え
+// 12/02 未明: 申込の後の区間は葉にしない・はい／いいえ・名前・月の入居・取り消し
+const D4 = (h: number) => new Date(Date.UTC(2026, 10, 7, h)).toISOString();
+const ap = asksMapOf({ msgs: [
+  { sender: "customer", text: "初期費用はいくらですか？", at: D4(1) },
+  { sender: "staff", text: "【お申込者様記入欄】 ・氏名", at: D4(2), isAix: true },
+  { sender: "customer", text: "鍵はいつもらえますか？", at: D4(3) },
+  { sender: "staff", text: "続き", at: D4(4) },
+], aix: [], nowMs: Date.parse(D4(5)) });
+assert.deepEqual(ap.map((l) => l.quote.slice(0, 2)), ["初期"]); // 記入欄の後の問いは葉にしない
+assert.equal(applyCutOf([], [{ aix_type: "application_push", at: "2026-11-07T02:00:00Z" }]), "2026-11-07T02:00:00Z");
+assert.equal(extraAnswered("ではまたそれぐらいにお伺いしてもいいですか?", [{ text: "はい！！7月下旬から" }]), true);
+assert.equal(extraAnswered("お名前を教えていただけますでしょうか?", [{ text: "担当させて頂いております鈴木と申します！！" }]), true);
+assert.equal(extraAnswered("いちばん早くて10月末入居ですか?", [{ text: "10月中旬以降のご入居となります" }]), true);
+assert.equal(extraAnswered("初期費用はいくらですか?", [{ text: "管理会社に確認させて頂きます" }]), false); // 約束は答えではない
+const wd = asksMapOf({ msgs: [
+  { sender: "customer", text: "社会保険証と住民票でも可能でしょうか?", at: D4(1) },
+  { sender: "customer", text: "事情があり、この物件はキャンセルさせていただきたいです", at: D4(2) },
+  { sender: "staff", text: "承知しました", at: D4(3) },
+  { sender: "staff", text: "続き", at: D4(4) },
+], aix: [], nowMs: Date.parse(D4(5)) + 9 * 86400000 });
+assert.equal(wd[0].state, "withdrawn"); // こちらが返す前の取り消しも
 console.log("asks-map: ok");

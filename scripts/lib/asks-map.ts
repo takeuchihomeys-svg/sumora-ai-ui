@@ -40,13 +40,40 @@ const OTHER_SUBS: ReadonlyArray<{ sub: OtherSub; re: RegExp; aix: RegExp; text: 
 export function otherSubOf(quote: string): OtherSub | null { const q = quote.normalize("NFKC"); return OTHER_SUBS.find((s) => s.re.test(q))?.sub ?? null; }
 /** 確認の約束を果たす AIX（物件確認した・管理会社に確認した＝確認の結果を送る AIX）。約束の後にこれが出たら、種類に関わらず果たした */
 const CHECK_RESULT_AIX = /property_check_result|check_result/;
-/** 会話1本の葉（純関数）。今の番（最後のこちらの通より後のお客様の問い）は葉にしない */
-export function asksMapOf(o: { msgs: readonly MapMsg[]; aix: readonly MapAix[]; nowMs: number }): AskLeaf[] {
+/** 2026-12-02 未明（統括役の頼み・12/01 の21件を読んだ結果の直し）: 答えの照らしの足し（決まった計算）
+ *  ①はい・いいえの問い＝すぐ後のこちらの通が はい／いいえ／可能／難しい 等で始まる ②担当の名前を聞く問い＝「と申します」「担当」 ③「◯月末入居ですか」の時期の語＝月・旬・以降 */
+const YESNO_Q = /(?:いいですか|よいですか|良いですか|できますか|出来ますか|可能ですか|大丈夫ですか|ありますか|ますか|ですか|でしょうか)[?？!！]*$/;
+const YESNO_A = /^(?:[^\n！!。]{0,14}(?:さん|様)[、,]?\s*)?(?:お世話になっております[！!。]*\s*)?(?:はい|いいえ|可能|大丈夫|出来|できま|難し|申し訳|残念|かしこまりました)/;
+const NAME_Q = /お名前|名前|どなた|担当(?:の方|者)?(?:は|って)/;
+const NAME_A = /と申します|担当させて|担当の/;
+const MONTH_Q = /[0-9]+月(?:末|中旬|上旬|下旬|頃|中|初め)?(?:の|に|から|まで)?(?:ご)?入居|入居(?:は|が|日は)?[0-9]+月/;
+const MONTH_A = /[0-9]+月|中旬|下旬|上旬|以降|即入居|入居可能/;
+export function extraAnswered(quote: string, ours: ReadonlyArray<{ text: string | null }>): boolean {
+  const q = quote.normalize("NFKC").trim(), f = String(ours[0]?.text ?? "").normalize("NFKC").trim();
+  if (!f || PROMISE_RE.test(f)) return false;
+  if (NAME_Q.test(q) && ours.slice(0, 2).some((m) => NAME_A.test(String(m.text ?? "")))) return true;
+  if (MONTH_Q.test(q) && MONTH_A.test(f)) return true;
+  if (YESNO_Q.test(q) && YESNO_A.test(f)) return true;
+  return false;
+}
+/** 申込の後の区間の始まり（純関数・2026-12-02 未明）: 申込へ の AIX か、申込の書類（記入欄）がこちらから出た時刻。status が申込以降になっていない会話にも効く。無ければ null */
+export function applyCutOf(msgs: readonly MapMsg[], aix: readonly MapAix[]): string | null {
+  const a = aix.filter((x) => /application/.test(x.aix_type)).map((x) => x.at);
+  // こちらの通の申込の後の印（記入欄・審査の結果・契約の手続き・鍵の受け渡し）。申込へ の AIX の記録が無い会話（手続きを文で進めた）にも効く
+  const m = msgs.filter((x) => x.sender !== "customer" && /お申込者様記入欄|お申し込み者様記入欄|審査(?:に|が)?(?:通過|承認|可決)(?:しま|致しま|いたしま|となりま|の(?:ご)?連絡)|ご契約(?:日|金)(?:は|が|の)|鍵(?:の)?(?:お)?(?:渡し|受け渡し|引き渡し)(?:日|の日程|完了|させて)|お申込み?(?:頂き|いただき)(?:まして)?ありがとう/.test(String(x.text ?? "").normalize("NFKC"))).map((x) => x.at);
+  const all = [...a, ...m].sort();
+  return all[0] ?? null;
+}
+/** 会話1本の葉（純関数）。今の番（最後のこちらの通より後のお客様の問い）は葉にしない。申込の後の区間（applyCutOf）の問いも葉にしない */
+export function asksMapOf(o: { msgs: readonly MapMsg[]; aix: readonly MapAix[]; nowMs: number; appliedAt?: string | null }): AskLeaf[] {
   const asc = [...o.msgs].filter((m) => Date.parse(m.at) <= o.nowMs).sort((a, b) => a.at.localeCompare(b.at));
   const lastOurAt = [...asc].reverse().find((m) => m.sender !== "customer")?.at ?? "";
+  // 成約の記録（deal_outcomes.applied_at）があればそれも切れ目に（申込へ の AIX も記入欄も無い会話＝手続きを文で進めた会話に効く）
+  const cutAt = [applyCutOf(asc, o.aix.filter((x) => Date.parse(x.at) <= o.nowMs)), o.appliedAt ?? null].filter((x): x is string => !!x).sort()[0] ?? null;
   const leaves: AskLeaf[] = [];
   for (const m of asc) {
     if (m.sender !== "customer" || !lastOurAt || m.at >= lastOurAt) continue;
+    if (cutAt && m.at >= cutAt) continue; // 申込の後（対象の外・project_post_apply_out_of_scope）
     for (const a of customerAsksOf(m.text, m.at)) {
       // 聞き返し（2026-12-01 夜 統括役の条件で直した・前は同じ種類の問いが2回あれば数えて本番 266＝数え過ぎ）:
       //   前の同じ種類の問いに こちらが答えた（answered・kept）後に、同じ物件か同じ言葉（種類の一般の語を除いた語が重なる）でまた聞いた
@@ -63,9 +90,12 @@ export function asksMapOf(o: { msgs: readonly MapMsg[]; aix: readonly MapAix[]; 
       const subDef = sub ? OTHER_SUBS.find((s) => s.sub === sub)! : null;
       const subAnswered = (ours: readonly MapMsg[], ax: readonly MapAix[]) => !!subDef && (ax.some((x) => subDef.aix.test(x.aix_type)) || ours.slice(0, 2).some((x) => !PROMISE_RE.test(String(x.text ?? "")) && subDef.text.test(String(x.text ?? "").normalize("NFKC"))));
       let st0 = promisedFirst ? "promised" : askStateOf(a, txt(laterOurs), laterAix);
-      if (st0 !== "answered" && st0 !== "promised" && subAnswered(laterOurs, laterAix)) st0 = "answered";
+      if (st0 !== "answered" && st0 !== "promised" && (subAnswered(laterOurs, laterAix) || extraAnswered(a.quote, laterOurs))) st0 = "answered";
+      // 取り消し（2026-12-02 未明）: 問いの後にお客様が取り消した（こちらの返す前でも）＝答え・約束の続きは要らない
+      const withdrawnAny = asc.some((x) => x.sender === "customer" && x.at > a.at && WITHDRAW_RE.test(String(x.text ?? "").normalize("NFKC").trim()));
       let state: LeafState;
       if (st0 === "answered") state = "answered";
+      else if (withdrawnAny) state = "withdrawn";
       else if (st0 === "promised" && pm) {
         const oursAfter = laterOurs.filter((x) => x.at > pm.at && !PROMISE_RE.test(String(x.text ?? ""))), aixAfter = laterAix.filter((x) => x.at > pm.at);
         const after = askStateOf(a, txt(oursAfter), aixAfter);
