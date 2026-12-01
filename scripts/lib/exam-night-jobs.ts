@@ -129,6 +129,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-11-30 作業員L（統括役の頼み）: 分野ごとの ⑤閉じる（直しの on の前後で分野の物差しが上がったか・LLM 0・読むだけ）
     { name: "分野ごとの閉じる（domain-close.json）", args: ["scripts/audit-domain-close.ts", "--write"], timeoutMin: 5 },
     { name: "輪の表（loop-table.json）", args: ["scripts/audit-loop-table.ts", "--write"], timeoutMin: 2 },
+    // 2026-12-01 作業員C（統括役の頼み）: 物件の地図（写しと手元の答案だけ・LLM 0・DB 0）＝集め口の前に（出し直し・見送りの出し直し・取り違えの穴）
+    { name: "物件の地図（property-map.json）", args: ["scripts/audit-property-map.ts", "--write"], timeoutMin: 5 },
     { name: "穴の集め口（gap-intake.json）", args: ["scripts/gap-intake.ts", "--db", "--write"], timeoutMin: 5 },
     // 2026-11-30 作業員L（統括役の頼み）: 完成度の1行（輪の表・gap-intake の後・朝の1枚の一番上・止まった段は次の晩の gap-intake が穴として読む）
     { name: "完成度の1行（completeness.json）", args: ["scripts/audit-completeness.ts", "--db", "--write"], timeoutMin: 3 },

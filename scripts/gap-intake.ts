@@ -23,6 +23,7 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
   const loop = rd<{ gaps?: Gap[] }>(join(C, "loop-table.json")); // 2026-11-30: 輪の表の「無い」「手」の段
   const dc = rd<{ gaps?: Gap[] }>(join(C, "domain-close.json")); // 2026-11-30: 分野ごとの閉じるで「直っていない」
   const cpl = rd<{ gaps?: Gap[] }>(join(C, "completeness.json")); // 2026-11-30: 完成度の段が7日止まった物（前の晩の audit-completeness）
+  const pmap = rd<{ gaps?: Gap[] }>(join(C, "property-map.json")); // 2026-12-01 作業員C: 物件の地図の穴（同じ物件の出し直し・見送った物件の出し直し・取り違え・scripts/audit-property-map.ts --write）
   const chkF = latest(/\.check-conductor\.json$/); // 2026-11-30: 統括の判断の外れ（晩の check-conductor --out）
   const chk = chkF ? rd<Parameters<typeof gapsFromConductorCheck>[0]>(join(M, chkF)) : null;
   const parts = [
@@ -34,6 +35,7 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
     ...((loop?.gaps ?? []) as Gap[]),
     ...((dc?.gaps ?? []) as Gap[]),
     ...((cpl?.gaps ?? []) as Gap[]),
+    ...((pmap?.gaps ?? []) as Gap[]),
     ...(chk ? gapsFromConductorCheck(chk, day) : []),
   ];
   let ledger: LedgerRowLite[] = rd<LedgerRowLite[]>(arg("ledger")) ?? [];
