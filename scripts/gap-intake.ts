@@ -22,6 +22,9 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
   const lop = rd<{ gaps?: Gap[] }>(join(C, "ledger-on-prod.json"));
   const loop = rd<{ gaps?: Gap[] }>(join(C, "loop-table.json")); // 2026-11-30: 輪の表の「無い」「手」の段
   const dc = rd<{ gaps?: Gap[] }>(join(C, "domain-close.json")); // 2026-11-30: 分野ごとの閉じるで「直っていない」
+  const dea = rd<{ gaps?: Gap[] }>(join(C, "decision-exam-align.json")); // 2026-12-01 作業員D: 竹内さんの決めと試験の正解の食い違い（counting）・ブレインに届いていない決め（material）
+  const asm = rd<{ gaps?: Gap[] }>(join(C, "asks-map.json")); // 2026-12-01 作業員D: お客様の頼み事の地図（答え漏れ・約束の抜け・聞き返し）
+  const fps = rd<{ gaps?: Gap[] }>(join(C, "fix-pattern-spread.json")); // 2026-12-01 作業員D: 効いた直しの型を広げる案（KB 0f38f47f）
   const cpl = rd<{ gaps?: Gap[] }>(join(C, "completeness.json")); // 2026-11-30: 完成度の段が7日止まった物（前の晩の audit-completeness）
   const mml = rd<{ gaps?: Gap[] }>(join(C, "exam-miss-layer.json")); // 2026-12-01: 試験の外れの層（連携・統括・ブレイン・書き手）＝晩の audit-exam-miss-layer
   const pmap = rd<{ gaps?: Gap[] }>(join(C, "property-map.json")); // 2026-12-01 作業員C: 物件の地図の穴（同じ物件の出し直し・見送った物件の出し直し・取り違え・scripts/audit-property-map.ts --write）
@@ -35,6 +38,9 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
     ...((lop?.gaps ?? []) as Gap[]),
     ...((loop?.gaps ?? []) as Gap[]),
     ...((dc?.gaps ?? []) as Gap[]),
+    ...((dea?.gaps ?? []) as Gap[]),
+    ...((fps?.gaps ?? []) as Gap[]),
+    ...((asm?.gaps ?? []) as Gap[]),
     ...((cpl?.gaps ?? []) as Gap[]),
     ...((mml?.gaps ?? []) as Gap[]),
     ...((pmap?.gaps ?? []) as Gap[]),

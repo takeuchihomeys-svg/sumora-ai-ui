@@ -31,6 +31,10 @@ export function morningCacheLines(dir: string, now = Date.now()): { top: string[
   if (fresh(loop, now) && typeof loop.morning === "string") body.push(loop.morning);
   const dc = rd(dir, "domain-close.json");
   if (fresh(dc, now) && typeof dc.morning === "string") body.push(dc.morning);
+  // 2026-12-01 作業員D: 竹内さんの決めと試験の照らし・効いた直しの型を広げる案
+  for (const f of ["decision-exam-align.json", "fix-pattern-spread.json", "asks-map.json", "mechanism-candidates.json"]) { const j = rd(dir, f); if (fresh(j, now) && typeof j!.morning === "string") body.push(j!.morning as string); }
+  // 2026-12-01 作業員D: ストレージの見張り（空きが線を切った時は一番上へ）
+  { const j = rd(dir, "storage-watch.json"); if (fresh(j, now) && typeof j!.morning === "string") ((j!.morning as string).includes("⚠") ? top : body).push(j!.morning as string); }
   try {
     const nights = readdirSync(dir).filter((f) => /^night-a-/.test(f) && existsSync(join(dir, f, "morning-a.md"))).sort();
     const last = nights.pop();

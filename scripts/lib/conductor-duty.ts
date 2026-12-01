@@ -66,7 +66,15 @@ export function dutyRowsWithFoundations(base: readonly DutyRow[], foundations: R
   const have = new Set(base.map((r) => r.id));
   return [...base, ...foundations.filter((f) => !have.has(f.id)).map((f) => ({ id: f.id, name: f.name, owner: f.owner, have: [], use: [], reflect: [] }))];
 }
-export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => (PART_KEYS_1130[r.id]?.length ? { ...r, partKeys: [...new Set([...(r.partKeys ?? []), ...PART_KEYS_1130[r.id]])] } : r));
+/** 2026-12-01 作業員D（台帳 #878・統括役の決めたつなぎ先・app/lib/relation-wire.ts）: 関係の地図の4つの欄を土台の下へ（土台の行・A の PART_KEYS_1130 は触らない） */
+export const PART_KEYS_RELATION_1201: Readonly<Record<string, readonly string[]>> = {
+  "n.promise": ["relation_promise"], "n.trust": ["relation_reply_speed", "relation_deep"], "n.appeal": ["relation_effect"],
+  "n.asks": ["asks_map"], // 2026-12-01 作業員D: お客様の頼み事の地図（scripts/audit-asks-map.ts・晩の数え・まだブレインには渡さない）
+};
+export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => {
+  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? [])];
+  return add.length ? { ...r, partKeys: [...new Set([...(r.partKeys ?? []), ...add])] } : r;
+});
 
 export type LinkStatus = { cut: ReadonlySet<string>; off: ReadonlySet<string>; unmeasured?: ReadonlySet<string> };
 export type StageState = "済" | "欠け" | "未確認";
