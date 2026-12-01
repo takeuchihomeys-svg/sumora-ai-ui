@@ -99,7 +99,7 @@ if (process.argv.includes("--prod")) {
     const { data: ax, error } = await sb.from("aix_usage_logs").select("conversation_id, aix_type, property_names, created_at, sent_at")
       .gte("created_at", since).in("aix_type", ["property_check_result", "estimate_sheet", "property_recommendation", "viewing_invite", "meeting_place"]).limit(3000);
     if (error) throw new Error(error.message);
-    const by: Record<string, Record<ProdMixup, number>> = {}; const missConvs: string[] = [];
+    const by: Record<string, Record<ProdMixup, number>> = {}; const missConvs: string[] = []; const missShapes: string[] = [];
     for (const a of (ax ?? []) as Array<{ conversation_id: string; aix_type: string; property_names: string[] | null; created_at: string; sent_at: string | null }>) {
       const at = a.sent_at ?? a.created_at;
       // 押した通の書き手（竹内さんだけ）
@@ -109,13 +109,24 @@ if (process.argv.includes("--prod")) {
       const { data: b } = await sb.from("brain_decision_logs").select("digest, created_at").eq("conversation_id", a.conversation_id).lte("created_at", at).gte("created_at", new Date(Date.parse(at) - 2 * 3600_000).toISOString()).order("created_at", { ascending: false }).limit(1);
       const prop = ((b?.[0] as { digest?: { prop?: string | null } } | undefined)?.digest?.prop) ?? null;
       if (!b?.length) continue;
-      const v = prodMixupOf({ brainProp: prop, staffProps: a.property_names ?? [], same });
+      // 2026-12-01 作業員C（1回目の数えの見直し）: 階の言い方（「1階」）は外して照らす（ART TENDOU WEST 1階 ⇔ ART TENDOU WEST が違ったに数えられた）
+      const noFloor = (x: string) => x.replace(/s*[0-9０-９]+s*階s*$/, "");
+      const v = prodMixupOf({ brainProp: prop ? noFloor(prop) : prop, staffProps: (a.property_names ?? []).map(noFloor), same });
       const row = (by[a.aix_type] ??= { match: 0, miss: 0, brain_null: 0, no_staff_property: 0 }); row[v]++;
       if (v === "miss" && missConvs.length < 5) missConvs.push(a.conversation_id.slice(0, 8));
+      if (v === "miss") {
+        // 違った形: ブレインの物件が前にこちらが送った物件か（sent_properties・sent_image_properties の名前）
+        const [{ data: sp }, { data: sip }] = await Promise.all([sb.from("sent_properties").select("property_name").eq("conversation_id", a.conversation_id).lte("sent_at", at).limit(100), sb.from("sent_image_properties").select("property_name").eq("conversation_id", a.conversation_id).lte("created_at", at).limit(100)]);
+        const sentNames = [...((sp ?? []) as Array<{ property_name: string | null }>), ...((sip ?? []) as Array<{ property_name: string | null }>)].map((x) => String(x.property_name ?? "")).filter(Boolean);
+        const shape = sentNames.some((n) => same(n, prop!)) ? "前に送った別の物件と取り違え" : "送った物件に無い名前（持ち込み・読み違い）";
+        missShapes.push(`${a.aix_type}｜${shape}｜ブレイン「${String(prop).slice(0, 24)}」⇔ 押した「${(a.property_names ?? []).join("・").slice(0, 40)}」｜${a.conversation_id.slice(0, 8)}`);
+      }
     }
     console.log(`本番の取り違え（${arg("days", "14")}日・竹内さんが押した物件の AIX）:`);
     for (const [k, r] of Object.entries(by)) console.log(`  ${k}: 合った ${r.match}・違った ${r.miss}・ブレインが物件なし ${r.brain_null}・物件名なし ${r.no_staff_property}`);
-    const miss = Object.values(by).reduce((s, r) => s + r.miss, 0);
+    for (const m of missShapes) console.log(`  違った: ${m}`);
+    // 物件オススメは新しい物件を送る AIX＝今の番の物件と違って当然（取り違えに数えない・表には出す）
+    const miss = Object.entries(by).filter(([k]) => k !== "property_recommendation").reduce((s, [, r]) => s + r.miss, 0);
     if (process.argv.includes("--write") && miss) {
       const f = join(examCacheRoot(), "property-map.json");
       const j = existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) as { gaps?: Gap[] } : { gaps: [] };
