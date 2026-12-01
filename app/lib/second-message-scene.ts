@@ -29,6 +29,7 @@
 //   下の EXAMPLES は全部スタッフが実際に送った2通目の本文そのまま。変えているのはお客様の名前だけ（今回のお客様の名前に置き換える）。
 //   物件名・駅・金額はその時の物 → 今回の文に持ち込んでいないかを出口（leakedExampleFacts）で見る。
 
+import { noteWriterMark } from "./writer-mark";
 import type { RecommendationScenario } from "./recommendation-frame";
 import { aixTakeuchiFormOn } from "./aix-takeuchi-form";
 import { readMaterialViewable } from "./recommend-viewable";
@@ -338,6 +339,7 @@ export function buildSecondMaterialNote(row: SecondMaterialRow | null | undefine
   //   （「ペット飼育可能なお部屋では御座いませんが、ダントツで室内綺麗…」）。資料で合わないと確かめた物（equipment.match の ng）は今まで書く役に渡していなかった。
   //   エリアのずれ（recommend-second-wish-gap）と同じ向き。決めるのは書く役。入れる RECOMMEND_SECOND_WISH_NG=on（既定 off）
   const ng = (row.equipment?.match ?? []).filter((m) => m?.result === "ng" && m.label).map((m) => String(m.label));
+  if (ng.length && recommendSecondWishNgEnabled()) noteWriterMark("second_wish_ng"); // 2026-12-01 作業員A（書き手の印・記録だけ）
   if (ng.length && recommendSecondWishNgEnabled()) L.push(`・ご希望に合わない点（資料で確かめた物）: ${[...new Set(ng)].join("／")} → 勧める時は1行目で先に正直に書く（竹内さんの形「〇〇なお部屋では御座いませんが、」の後に良い所）。合うとは書かない`);
   const facts = row.equipment?.facts ?? {};
   const eq = EQUIP_KEYS.map((k) => (facts[k]?.s === "ok" ? facts[k]?.ev : null)).filter((x): x is string => !!x);

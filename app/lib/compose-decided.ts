@@ -53,6 +53,7 @@ export function factCertaintyOf(a: { basis?: unknown; route?: unknown; quote?: u
  *   1通に聞かれた事が複数ある時は、依頼（turn_contract.asks）ごとに1行（実例 12548 は4つ）。
  */
 // 出所の名前は app/lib/answer-source.ts の7つ（統括役 11/13 の決め・読み替えはそこの1か所）
+import { noteWriterMark } from "./writer-mark";
 import { fromContractBasis, fromBrainAnswerSource, type AnswerSource } from "./answer-source";
 /** 確かめる・交渉する・問い合わせる約束の文（今は言えない部分） */
 export const CHECK_PART_RE = /確認(?:させて|致し|いたし|して|し(?:ご連絡|次第)|出来次第)|交渉(?:させて|致し|いたし|して|し)|問い?合わせ|お調べ|管理会社(?:に|へ)/;
@@ -79,6 +80,7 @@ export function askPartsOf(asks: ReadonlyArray<{ quote?: unknown; basis?: unknow
     }
     const source = fromContractBasis(a.basis, a.route, { checkResultReady: o.checkResultReady });
     const certainty = checkS.length && !nowS.length ? (o.checkResultReady ? "assertable" : "needs_check") : mixed && checkS.length ? mixedCert() : factCertaintyOf(a, o);
+    if (mixed && o.mixedNeedsCheck === undefined && checkS.length && nowS.length) noteWriterMark("ask_parts_mixed"); // 2026-12-01 作業員A（書き手の印・記録だけ）（スイッチで混ざった依頼の確かさを変えた番）
     return { quote: String(a.quote).trim().slice(0, 40), source, now: nowS.length ? nowS.join("") : null, check: checkS.length ? checkS.join("") : (a.route === "promise" && !nowS.length ? (ans || "確かめる") : null), certainty: source.kind === "staff_only" && !nowS.length && !o.checkResultReady ? "needs_check" : certainty };
   });
 }

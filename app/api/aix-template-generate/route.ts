@@ -1,3 +1,4 @@
+import { noteWriterMark } from "@/app/lib/writer-mark";
 import { secondVacatingAllOn } from "@/app/lib/second-vacating";
 import { manYen } from "@/app/lib/man-yen";
 // 2026-10-22 竹内さんの決定（4f027a6b・721d5cf3）: AIX のブレイン（実行の指揮官＋実行役＋確かめ）。AIX_BRAIN のボタンごとの切替（既定＝内覧日調整だけ）
@@ -1346,6 +1347,7 @@ export async function POST(req: NextRequest) {
     });
     const brainAct = (brainMeta?.action as string | undefined) ?? "";
     secondRereadNote = rereadNote({ pressedLabel: actionLabel, brainLabel: brainAct ? (AIX_BUTTON_LABELS[brainAct] ?? brainAct) : null, reread: rr.reread });
+    if (rr.reread) noteWriterMark("second_reread"); // 2026-12-01 作業員A（書き手の印・記録だけ）
     console.log(JSON.stringify({ tag: "aix-template-generate:second-reread", pressed: actionType, brain: brainAct || null, ok: !!rr.reread, skipped: rr.skipped ?? null, ms: rr.ms }));
   }
   const brainMetaSection = buildBrainStrategyNote(rereadOn ? stripBrainDirection(brainMeta as unknown as Record<string, unknown>) as unknown as typeof brainMeta : brainMeta, {
@@ -1501,7 +1503,7 @@ export async function POST(req: NextRequest) {
     const arc = await import("@/app/lib/aix-brain-read-card");
     if (!isStaleMeta && arc.aixBrainReadCardOn()) {
       const card = arc.aixBrainReadCard((brainMeta as Parameters<typeof arc.aixBrainReadCard>[0]) ?? null);
-      if (card) { aixChainNote = `${aixChainNote ?? ""}${card}`; console.log(JSON.stringify({ tag: "aix-template-generate:brain-read-card", conversationId, actionType, len: card.length })); }
+      if (card) { noteWriterMark("aix_read_card"); aixChainNote = `${aixChainNote ?? ""}${card}`; console.log(JSON.stringify({ tag: "aix-template-generate:brain-read-card", conversationId, actionType, len: card.length })); }
     }
   } catch (e) { console.warn("[aix-template-generate] brain-read-card skipped:", e instanceof Error ? e.message : String(e)); }
   // 退去予定（まだご内覧頂けない）: 1通目の本文の退去予定日 → 資料の現況 → ブレインの判断 の順（ブレインの判断は会話全体の物で、別の物件の事がある）
@@ -1761,6 +1763,7 @@ export async function POST(req: NextRequest) {
   // 2026-11-12 作業員25（AIX_SECOND_LINK=on・既定 off）: ブレインの決め手の残り（お客様の言葉・点）を2通目の材料に。1通目のお部屋にその言葉があれば推す軸の一番に（竹内さん #28）。
   //   古い判断（isStaleMeta）では渡さない・道は変えない（材料だけ）
   const secondGapLine = aixSecondLinkOn() && !isStaleMeta ? secondDecideGapLine(decideGapOfMeta(brainMeta), sentMessage) : null;
+  if (secondGapLine) noteWriterMark("second_link"); // 2026-12-01 作業員A（書き手の印・記録だけ）
   let secondAppealNote = "";
   if (isRecSecond && !pickupPushLabel && secondAppealPointsOn()) {
     const bm = brainMeta as (SuggestedAixMeta & { customer_concern?: { topic?: string; object?: string } | null; turn_contract?: { situation?: string | null; background?: string | null } | null }) | null;
@@ -1871,7 +1874,7 @@ export async function POST(req: NextRequest) {
             propertyName: String(sentMessage ?? "").split("\n").find((l) => /号室|[ァ-ヶー]{3,}/.test(l)) ?? null,
             lifestyle: (Array.isArray(recentMessages) ? recentMessages : []).filter((m) => m?.sender === "customer").map((m) => String(m?.text ?? "")).slice(-20),
           });
-          if (kl.length) secondJudgeNote = `${secondJudgeNote}\n${kl.join("\n")}`;
+          if (kl.length) { secondJudgeNote = `${secondJudgeNote}\n${kl.join("\n")}`; noteWriterMark("second_knowledge"); } // 2026-12-01 作業員A（書き手の印・記録だけ）
         }
       }
       console.log(JSON.stringify({ tag: "aix-template-generate:second-appeal-judge", ok: !!secondJudge, scene, first: secondJudge?.first.text.slice(0, 40) ?? null, count: secondJudge?.count ?? null, closing: secondJudge?.closing ?? null }));
@@ -2028,7 +2031,7 @@ export async function POST(req: NextRequest) {
     //   成約パターンも外す案は2巡とも1問悪くなった（df63dc68: 物件名を書かず「こちらのお部屋如何でしょうか」の形に寄った）＝成約パターンは残す。
     //   入れる AIX_SECOND_LEAN=on（既定 off・aix-second-lean.ts）
     isEstimateSecond ? "" : winningSection,
-    isEstimateSecond || (isRecSecond && aixSecondLeanOn()) ? "" : knowledgeSection,
+    isEstimateSecond || (isRecSecond && aixSecondLeanOn() && (noteWriterMark("second_lean"), true)) ? "" : knowledgeSection, // 2026-12-01 作業員A（書き手の印・記録だけ）
     actionBucketSection,
     `━━━━━━━━━━━━━━━━━━━━\n【現在の状況】\n━━━━━━━━━━━━━━━━━━━━`,
     jstContextNote,

@@ -7,6 +7,7 @@
 // final-check（finalCheckCtx / detCtx / postDetCtx）／tpo_debug が同一オブジェクトを参照する（見積 verdict・confirmCtx と同型）。
 // 循環 import 禁止: このファイルは他の app/lib/* を runtime import しない（action-ledger は type-only）。
 // 2026-09-09 Fable5 行動台帳: action-ledger.ts → reply-context.ts の一方向 runtime 依存。ここは `import type` のみ（TDZ 回避）
+import { noteWriterMark } from "./writer-mark";
 import type { ActionLedger } from "./action-ledger";
 import { resolveInitialCostTight, INITIAL_COST_SAVE_DECL_RE, INITIAL_COST_SAVE_LITERAL } from "./initial-cost-tight";
 // 2026-09-18 竹内（𝒮❦ 事例）: 待ちが生まれた場面は「次にいつ何をご連絡するか」を約束する
@@ -2460,6 +2461,7 @@ export function buildTurnPairNote(
     const ex0 = sel.text ?? fillPairPlaceholders(pair.rule.example, pair);
     // 2026-11-06 作業員9: 締めの線（CLOSER_COMMIT_RULE_FIRST_ONLY）と同じ番は、手本の全力サポートの1文も見せない（前の送信がある＝初回でない）
     const ex = closerCommitRuleFirstOnlyOn() && pair.customer.kind === "condition_change" && (pair.lastStaffText ?? "").trim() ? stripCommitSentence(ex0) : ex0;
+    if (ex !== ex0) noteWriterMark("closer_first_only"); // 2026-12-01 作業員A（書き手の印・記録だけ）
     const nameHint = customerName ? `顧客名は「${customerName}さん」` : "顧客名不明: 呼びかけは書かない";
     if (pair.rule.examplePremise && !sel.premiseOk) {
       lines.push(`- 型（⚠ この成約実例は【${pair.rule.examplePremise}】の場面のもので、今回のお客様のメッセージにはその前提が**無い**。骨格（開口語→受け→行動宣言→締めの並びと文体）だけを真似し、文はそのまま使わない。前提に依存する語（ご相談・ご検討・随時ピックアップ等）は1語も持ち込まない）:`);
@@ -2756,6 +2758,7 @@ export function resolveCloser(
   //   CLOSER_COMMIT_RULE_FIRST_ONLY=on で、条件の言い直しのセルにも初回だけの線を当てる（既定 off・懸念のセルは今のまま）
   const ruleCommitPass = ruleCloser !== "commit_until_found" || (c === "condition_change" && closerCommitRuleFirstOnlyOn());
   if (milestone && sig.hasConcreteDeclaration && !opts.isFirstContact && ruleCommitPass && (process.env.ZENRYOKU_FIRST_ONLY ?? "").toLowerCase() !== "off") {
+    if (ruleCloser === "commit_until_found") noteWriterMark("closer_first_only"); // 2026-12-01 作業員A（書き手の印・記録だけ）（条件の言い直しのセルに初回だけの線が当たった番）
     return mk("none", false, "節目だが初回でない→全力サポートは入れない（竹内さん 初回以外は 28%以下・10/09）");
   }
   if (milestone && sig.hasConcreteDeclaration) {

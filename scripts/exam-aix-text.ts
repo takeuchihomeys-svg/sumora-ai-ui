@@ -280,6 +280,8 @@ async function main() {
     const keyMode = process.env.LLM_CASSETTE_KEY;
     if (shiftDays) process.env.LLM_CASSETTE_KEY = "exact";
     let text = "", err = "";
+    // 2026-12-01 作業員A（書き手の印）: 1問ごとに新しい器を置き、入口の中で付いた印（noteWriterMark）を行の writerMarks に残す（記録だけ）
+    const wmS = await import("../app/lib/writer-mark-server"); wmS.enterWriterMarks();
     // 2026-10-23: 流している間に会話が申込以降に変わった（入口が Claude に固定して止めた／前後の確かめで変わった）時は、別の申込前の会話へ移って1回だけ流し直す
     for (let attempt = 0; attempt < 2; attempt++) {
     text = ""; err = "";
@@ -325,6 +327,7 @@ async function main() {
     if (convName !== "YUMA" && !PLAN) { const ck = await convCheck(CONV); if (!ck.clean) { err = `試験の会話が流している間に変わった（${ck.why}）＝採点から外す`; score = null; } }
     if (/申込以降の会話/.test(err)) { err = `試験の会話が申込以降（入口が止めた）＝採点から外す: ${err.slice(0, 80)}`; score = null; }
     const row: Row = { id: q.id, hash: q.hash, button: q.button, kind: q.kind, picker: q.picker, text: gen, err: err || null, score, inputSame: idf.same, calls: calls.length, rep: 1, llmCalls: calls, ms: Date.now() - t0, ...(shiftDays ? { shiftDays } : {}) };
+    { const wm = wmS.writerMarksNow(); if (wm) (row as Row & { writerMarks?: Record<string, number> }).writerMarks = wm; }
     rows.push(row);
     const s = score;
     console.log(`[${rows.length}/${qs.length}] ${q.id} ${q.button}・${KIND_JA[q.kind]}${q.picker ? `・${q.picker}` : ""} ${Math.round(row.ms / 1000)}s ${err ? `ERR ${err.slice(0, 120)}` : `${s!.pass ? "○" : "×"} ${s!.score}点（中身 ${s!.content.toFixed(2)}・形 ${s!.structure.toFixed(2)}・近さ ${s!.similarity.toFixed(2)}）${idf.same ? "・入力が main と同じ" : idf.pinned ? `・main と違う所 ${idf.changed.join("/")}` : ""}${s!.missing.length ? ` 抜け[${s!.missing.join(" ")}]` : ""}${s!.fabricated.length ? ` 作り事[${s!.fabricated.join(" ")}]` : ""}${s!.staffOnly.length ? ` スタッフだけ[${s!.staffOnly.join(" ")}]` : ""}${s!.judge ? ` 判定:${s!.judge.same ? "同じ要件" : `違う(${s!.judge.missing.join("/")})`}` : ""}`}`);

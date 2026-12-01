@@ -2,6 +2,7 @@
 //   物件の事実: 売上サポの行（summary_text・pdf_text・terms・equipment）→ recommendation-snapshot-server.factsFromPickup／savedFactsFromPickup
 //   お客様の希望: property_customers の条件欄＋画面が渡したお客様の発言（recommendation-gaps.customerWants）
 //   広げた軸: 判定の札（reason_codes）。作り方は recommend-appeal-points.ts（純）
+import { noteWriterMark } from "@/app/lib/writer-mark";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildAppealPoints, buildAppealPointsNote, recommendAppealPointsEnabled, type AppealPoints } from "@/app/lib/recommend-appeal-points";
 import { customerWants } from "@/app/lib/recommendation-gaps";
@@ -28,7 +29,9 @@ export async function loadRecommendAppealNote(
       : [];
     const wants = customerWants({ conditions: pc as never, messages: msgs });
     const points = buildAppealPoints(facts, wants, { rentMax: pc?.rent_max ?? null, walkMax: pc?.walk_minutes ?? null, ageMax: pc?.building_age ?? null, sqmMin: pc?.floor_area_min ?? null }, { reasonCodes: input.row.reason_codes ?? null });
-    return { note: buildAppealPointsNote(points), points };
+    const note = buildAppealPointsNote(points);
+    if (note) noteWriterMark("appeal_points"); // 2026-12-01 作業員A（書き手の印・記録だけ）
+    return { note, points };
   } catch (e) {
     console.warn("[recommend-appeal-points] 材料を作れない（画像だけで続ける）:", e instanceof Error ? e.message : String(e));
     return { note: "", points: null };

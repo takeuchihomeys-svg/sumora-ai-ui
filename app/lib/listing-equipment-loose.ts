@@ -6,10 +6,11 @@
 //   （書いてあるのに「記載なし」）。
 // 2つの段に分ける:
 //   fill: 同じ物の別の書き方（言い換えだけ）。EQUIP_TEXT_LOOSE が on の時、厳しい読みが unlisted の項目だけ ok に上げる（ng は触らない・ok を下げない）
-//   hint: 意味の推し（「シャンプードレッサー」→独立洗面台・「オートバス」→追い焚き 等）は竹内さんの決めが要る＝上げない。数えて質問の下書きにだけ出す
+//   hint: 意味の推し。11/30 竹内さんの決め①で「オートバス」→追い焚き 等は fill へ上げた。独立洗面台は訂正のとおり洗面台＋トイレと分かれている、の両方が読める時だけ（washbasinOfSeparation）。
+//         グリル付きコンロ（IH もある）・洗面台の語だけ は上げずに数える
 //   どちらも直後に「なし・無・不可・残置・設置可・対応」が続けば拾わない（有ると言わない側に倒す）
 // 純関数（fs・DB・LLM なし）。数えるのは scripts/audit-equip-coverage.ts（晩・DB の写し）
-import { readEquipmentItemsFromText, type EquipKey, type EquipFact } from "./listing-equipment";
+import { readEquipmentItemsFromText, splitInstallOnlyItems, type EquipKey, type EquipFact } from "./listing-equipment";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 type Env = Record<string, string | undefined>;
@@ -26,17 +27,32 @@ export const LOOSE_FILL: Partial<Record<EquipKey, RegExp[]>> = {
   washlet: [/(?<!温水)洗浄便座/],
   laundry_in: [/室内洗濯置き?場/],
   delivery_box: [/宅配便(?:BOX|ボックス|ロッカー)/i],
-  net_free: [/無料(?:Wi-?Fi|ネット|インターネット)/i],
   aircon: [/冷暖房機/],
+  // 2026-11-30 竹内さんの決め①（#479）: 推しの書き方も「あり」と答える（資料の言葉は添えなくてよい）。独立洗面台だけは下の washbasinOfSeparation（訂正）
+  reheating: [/(?:フル|セミ)?オートバス/, /自動湯(?:はり|張り)/],
+  net_free: [/無料(?:Wi-?Fi|ネット|インターネット)/i, /インターネット使用料込/, /ネット(?:使用料)?込/],
 };
 
-/** 意味の推し（上げない・数えて聞くだけ） */
+/** 意味の推し（上げない・数えて聞くだけ）。2026-11-30: 竹内さんの決め①で多くは上の表へ。残すのは
+ *   グリル付きコンロ＝IH のグリルもある（ガスコンロと言い切れない）／洗面台の語だけ（トイレと分かれているか読めない＝独立洗面台とは言わない） */
 export const LOOSE_HINT: Partial<Record<EquipKey, RegExp[]>> = {
-  washbasin: [/シャンプードレッサー/, /洗髪洗面化粧台/],
-  reheating: [/(?:フル|セミ)?オートバス/, /自動湯(?:はり|張り)/],
-  net_free: [/インターネット使用料込/, /ネット(?:使用料)?込/],
+  washbasin: [/シャンプードレッサー/, /洗髪洗面化粧台/, /洗面化粧台/],
   gas_stove: [/グリル付き?コンロ/],
 };
+
+// ── 独立洗面台（竹内さんの訂正 11/30）: 「ちゃんと資料みて、洗面台とトイレが分かれていて独立していて、そのうえで洗面台がある場合、独立洗面台となる」
+//   ①洗面台がある（シャンプードレッサー・洗面化粧台 等）かつ ②トイレと分かれている（バス・トイレ別・セパレート 等）の両方が読めて、3点ユニットの書き方が無い時だけ「あり」。
+//   ②が読めない・3点ユニットなら上げない（記載なしのまま＝確かめる番）。「ユニットバス」はリアプロで浴槽の型の書き方（バス・トイレ別と両方ある）なので3点ユニットに数えない
+const WASHBASIN_WORD = [/シャンプードレッサー/, /洗髪洗面化粧台/, /洗面化粧台/, /洗面台/];
+const BATH_TOILET_SEPARATE = [/バス・?トイレ別/, /風呂・?トイレ別/, /バストイレ別/, /トイレ・?バス別/, /セパレート/];
+const THREE_UNIT = /3点ユニット|3点式ユニット|バス・?トイレ(?:一緒|同室)|トイレ同室/;
+export function washbasinOfSeparation(raw: string | null | undefined, bathToilet?: EquipFact | null): EquipFact | null {
+  const scope = scopeOf(raw);
+  if (!scope || THREE_UNIT.test(scope) || bathToilet?.status === "ng") return null;
+  const w = firstPlainHit(scope, WASHBASIN_WORD);
+  const sep = bathToilet?.status === "ok" ? bathToilet.evidence : firstPlainHit(scope, BATH_TOILET_SEPARATE);
+  return w && sep ? { status: "ok", evidence: `${w}＋${sep}` } : null;
+}
 
 /** 話題の語（どちらの読みにも当たらないが、その項目の話が資料にある＝読めていない候補） */
 export const TOPIC_WORDS: Partial<Record<EquipKey, RegExp>> = {
@@ -86,6 +102,7 @@ export function fillLoosePartial(items: Partial<Record<EquipKey, EquipFact>> | n
     const hit = firstPlainHit(scope, res);
     if (hit) { out[key] = { status: "ok", evidence: hit }; filled.push(key); }
   }
+  if (!out.washbasin || out.washbasin.status === "unlisted") { const wb = washbasinOfSeparation(raw, out.bath_toilet ?? null); if (wb) { out.washbasin = wb; filled.push("washbasin"); } }
   return { items: out, filled };
 }
 
@@ -110,7 +127,7 @@ export function equipCoverageOf(raw: string | null | undefined, strict?: Record<
       out[k] = { cls: "strict_ok", evidence: f.evidence, ...(installOnly ? { installOnly } : {}) }; continue;
     }
     if (f?.status === "ng") { out[k] = { cls: "strict_ng", evidence: f.evidence }; continue; }
-    const fill = firstPlainHit(scope, LOOSE_FILL[k]);
+    const fill = firstPlainHit(scope, LOOSE_FILL[k]) ?? (k === "washbasin" ? washbasinOfSeparation(raw, s.bath_toilet ?? null)?.evidence ?? null : null);
     if (fill) { out[k] = { cls: "loose_fill", evidence: fill }; continue; }
     const hint = firstPlainHit(scope, LOOSE_HINT[k]);
     if (hint) { out[k] = { cls: "hint_only", evidence: hint }; continue; }
@@ -144,28 +161,8 @@ export function tallyEquipCoverage(rows: EquipCoverage[], maxEx = 5): CoverageTa
 //   事実と違う事（付いています）を言う恐れがある → 答えの経路だけ、その書き方しか無い項目を「記載なし（設置可の書き方だけ）」に言い分ける。
 //   EQUIP_INSTALL_ONLY_SPLIT（既定 off）。物件出しの点数（parseListingEquipment）は変えない＝竹内さんの決め待ち
 export const equipInstallOnlySplitOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("EQUIP_INSTALL_ONLY_SPLIT", env, STAGE_OFF);
-// 根拠の語の後に区切り無しで続く短い語（「2口」＋「ガスコンロ」＋「設置可」）も同じ書き方として見る
-const INSTALL_SUFFIX = /^([^・、,，／/]{0,6}?)[:：]?[（(]?(設置可能?|対応|取付可能?|取り付け可能?|持込可?)[)）]?/;
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** 「有る」の項目のうち、根拠が「〜設置可・対応・取付可」の書き方しか無い物を unlisted（hint 付き）に下げる。上げることは無い */
+/** 「有る」の項目のうち、根拠が「〜設置可・対応・取付可」の書き方しか無い物を unlisted（hint 付き）に下げる。上げることは無い（芯は listing-equipment.splitInstallOnlyItems） */
 export function splitInstallOnly(items: Partial<Record<EquipKey, EquipFact>> | null, raw: string | null | undefined): { items: Partial<Record<EquipKey, EquipFact>> | null; split: EquipKey[] } {
   if (!items) return { items, split: [] };
-  const scope = scopeOf(raw);
-  const out = { ...items }; const split: EquipKey[] = [];
-  if (!scope) return { items: out, split };
-  for (const [key, f] of Object.entries(items) as Array<[EquipKey, EquipFact | undefined]>) {
-    if (f?.status !== "ok" || !f.evidence) continue;
-    const ev = scopeOf(f.evidence);
-    const at = scope.indexOf(ev);
-    if (at < 0) continue;
-    const suf = INSTALL_SUFFIX.exec(scope.slice(at + ev.length, at + ev.length + 10));
-    if (!suf) continue;
-    // 設置可の書き方を外しても、別の所で同じ項目が「有る」と読めるなら下げない
-    const stripped = scope.replace(new RegExp(`${escapeRe(ev)}[^・、,，／\/]{0,6}?[:：]?[（(]?(?:設置可能?|対応|取付可能?|取り付け可能?|持込可?)[)）]?`, "g"), "／");
-    if (readEquipmentItemsFromText(stripped)[key]?.status === "ok") continue;
-    out[key] = { status: "unlisted", evidence: null, hint: `「${ev}${suf[1]}${suf[2]}」の書き方だけ＝付いているとは書いていない` };
-    split.push(key);
-  }
-  return { items: out, split };
+  return splitInstallOnlyItems(items, raw);
 }

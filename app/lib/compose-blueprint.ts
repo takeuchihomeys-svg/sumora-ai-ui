@@ -1,3 +1,4 @@
+import { noteWriterMark } from "./writer-mark";
 import { promiseReadUnifiedOn, isPromiseSentence } from "./promise-read";
 import { notePromiseRead } from "./promise-read-mark";
 // app/lib/compose-blueprint.ts — 文の指示役（構成のブレイン）: 意図（趣旨・主語・メインの1文・添え・締め）→ 文の設計図（純関数・DB/LLM なし）
@@ -344,5 +345,7 @@ export function composeDropDuplicatesOn(env: Env = envOf()): boolean {
 export function composeDropsDuplicate(k: ComposeDuplicateNote, composeOn: boolean, env: Env = envOf()): boolean {
   if (!composeOn || !composeDropDuplicatesOn(env)) return false;
   const keep = new Set((env.COMPOSE_DROP_KEEP ?? "").split(",").map((s) => s.trim()).filter(Boolean));
-  return !keep.has(k);
+  if (keep.has(k)) return false;
+  noteWriterMark("compose_drop_dup"); // 2026-12-01 作業員A（書き手の印・記録だけ）
+  return true;
 }
