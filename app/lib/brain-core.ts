@@ -674,6 +674,8 @@ export type SuggestedAixMeta = {
   decision_source_no_aix?: string;
   /** 2026-11-06（試験の本質の採点・統括役）: 送れる物件の候補があったか（pickupReadyMaterialLine の材料と同じ値・null は見ていない）。記録だけ */
   pickup_ready?: boolean | null;
+  /** 2026-12-01 作業員A（D の見つけ）: 竹内さんの考え方の本（BRAIN_OWNER_BOOK）で引いて材料に入れたカードの id8。記録だけ */
+  owner_book_cards?: string[];
   /** 2026-10-13（ブレインの使い残し 4）: 下げた上書き（override-demote.ts）。f=家族・would=規則の答え・brain=ブレインの判断 */
   demoted_overrides?: Array<{ f: string; src: string; would: string | null; brain: string | null }>;
   // 2026-09-12 竹内方針「条件がきたら AIX に連動して自動で物件検索」: 真の初回（スタッフ未返信）でお客様が条件を送ってきた時、
@@ -5027,6 +5029,7 @@ ${history}`;
   //   決まった計算（語と札）で引く＝外のサービスに会話を送らない。会話のキャッシュのブロックの後ろ・素の入力の前に置く（前置きのキャッシュは崩さない）。何を引いたかは meta.priority_step.pulled → digest.pr
   let priorityPulled: PriorityStepRecord["pulled"] | undefined;
   let priorityPulledText = "";
+  let ownerBookCards: string[] | undefined; // 2026-12-01 作業員A（D の見つけ）: 考え方の本で引いたカードの id（記録だけ）
   if (BRAIN_PRIORITY_STEP_ON && priorityRetrievalOn()) {
     const { pullPriorityKb } = await import("@/app/lib/brain-priority-server");
     const sceneNow: string | null = brainScene ?? resolveReplyScene({ customerText: unrepliedTurn.text ?? "" }).scene ?? null;
@@ -5050,6 +5053,8 @@ ${history}`;
           new Promise<null>((r) => setTimeout(() => r(null), 2_500)),
         ]);
         if (ob?.block) priorityPulledText = priorityPulledText ? `${priorityPulledText}\n\n${ob.block}` : ob.block;
+        // 2026-12-01 作業員A（D の見つけ・統括役の頼み）: 引いたカードの id を meta・digest（obc）・印に残す（記録だけ・中身とプロンプトは変えない）。ブロックが材料に入った番だけ
+        if (ob?.block && ob.cards.length) { ownerBookCards = ob.cards.map((c) => c.id8); materialMarks.owner_book_cards = ob.cards.length; }
         logWatchMaterial(JSON.stringify({ tag: "brain:owner-book", conversationId, scene: sceneNow, cards: ob?.cards.map((c) => c.id8) ?? [], marks: ob?.marks ?? null, ms: ob?.ms ?? null, timeout: ob === null, ...(ob?.err ? { err: ob.err } : {}) }));
       }
     } catch (e) { console.warn("[brain-core] owner-book skipped:", e instanceof Error ? e.message : String(e)); }
@@ -7809,6 +7814,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       property_state: brainPropertyState,
       appeal_timing: appealTiming ? { kind: appealTiming.verdict.kind, level: appealTiming.verdict.level, reason: appealTiming.verdict.reason } : null,
       // 2026-11-27 作業員A: material_marks は返す物の最後に（上の欄を組む時に付けた印＝message_plan・conductor_todos も入る・欄の順は JSON の中身に関わらない）
+      owner_book_cards: ownerBookCards, // 2026-12-01 作業員A（D の見つけ）: 竹内さんの考え方の本で引いたカードの id
       material_marks: Object.keys(materialMarks).length ? { ...materialMarks } : undefined, // aims_after は作業員M の meta.turn_aims_after（APPLY_ROUTE_RECORD）が同じ計算で既に残す＝重ねない
     };
   } catch (e) {

@@ -69,6 +69,9 @@ export function summarizeMaterialLog(obj: unknown): { source: WatchSource; key: 
       return { source: "brain", key: "knIds", summary: { ids: Array.isArray(o.ids) ? (o.ids as unknown[]).slice(0, 12).map((x) => String(x).slice(0, 8)) : [] } };
     case "brain:priority-pulled":
       return { source: "brain", key: "kb", summary: { ids: Array.isArray(o.kb) ? (o.kb as unknown[]).slice(0, 12).map((x) => String(x).slice(0, 8)) : [], scene: short(o.scene, 40), ...(o.err ? { err: short(o.err) } : {}) } };
+    // 2026-12-01 作業員A（D の見つけ）: 竹内さんの考え方の本で引いたカードの id（ログだけで要約に残っていなかった）
+    case "brain:owner-book":
+      return { source: "brain", key: "ownerBook", summary: { ids: Array.isArray(o.cards) ? (o.cards as unknown[]).slice(0, 5).map((x) => String(x).slice(0, 8)) : [], scene: short(o.scene, 40), timeout: o.timeout === true, ...(o.err ? { err: short(o.err) } : {}) } };
     case "brain:parallel-search":
       return { source: "brain", key: "parallel", summary: { scene: short(o.scene, 40), on: o.on ?? null } };
     // 2026-11-13 作業員9（統括役 S9・FC_BLUEPRINT_MARK）: 最終チェックの4つ目の段＝設計図の行に当たらない文の印（印だけ）

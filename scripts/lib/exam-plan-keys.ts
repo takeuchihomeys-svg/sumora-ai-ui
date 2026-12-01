@@ -41,7 +41,9 @@ export const PLAN_KEYS = ["current_property", "reply_mode", "action", "check_pat
   // 2026-11-28 作業員A（統括役の頼み・a-demote-ad で「決め打ちとブレインが一致したのか、ブレインが自分で選んだのか」が答案から見分けられなかった）: 決めた出どころ・下げた上書き（記録だけ）
   "decision_source", "demoted_overrides", "aix_read_src",
   // 2026-12-01 作業員A（CONDUCTOR_ACK_KEEP_FOCUS）: 送れる候補があったか（了承×探す約束の番で重点を読み直すかの分かれ目・竹内さんの決め 11/26）
-  "pickup_ready"] as const;
+  "pickup_ready",
+  // 2026-12-01 作業員A（D の見つけ）: 竹内さんの考え方の本で引いたカードの id（D の決めと試験の照らしが読む）
+  "owner_book_cards"] as const;
 export function planOf(meta: Record<string, unknown> | null): Record<string, unknown> {
   if (!meta) return {};
   const out: Record<string, unknown> = {};

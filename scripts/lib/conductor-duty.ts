@@ -37,6 +37,7 @@ export const PART_KEYS_1130: Readonly<Record<string, readonly string[]>> = {
   "n.closing": ["vacate_viewing_hold"],
   "l.dealflow": ["deal_flow_intake"],
   "l.intake_reach": ["intake_staff_refresh", "material_parallel"],
+  "n.lessons": ["owner_book_cards"], // 2026-12-01 作業員A（D の見つけ）: 竹内さんの考え方の本のカード
 };
 const CONDUCTOR_DUTY_BASE: readonly DutyRow[] = [
   { id: "n.promise", name: "約束", owner: "作業員L", have: ["read.overdue_promises"], use: ["conductor.our_side"], reflect: ["conductor.compose_roles"], parts: ["BRIEF_CARRY_TO_WRITER"], partKeys: ["check_promise_flow", "pickup_promise_flow", "now_fulfillable"] },
