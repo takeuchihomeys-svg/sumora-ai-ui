@@ -1,7 +1,7 @@
 // 2026-12-01 作業員D: 竹内さんの決め × 試験の正解 の照らし（語の当て方・向き・食い違い・届き・穴）
 // 実行: npx tsx scripts/lib/__tests__/decision-exam-align.test.ts
 import assert from "node:assert/strict";
-import { movesOfDecision, alignConflicts, reachOf, alignGaps, polarityAt, type KbDecision } from "../decision-exam-align";
+import { movesOfDecision, alignConflicts, reachOf, reachByMarks, switchesOfDecision, scenesOfDecision, alignGaps, polarityAt, type KbDecision } from "../decision-exam-align";
 
 const D = (id: string, insight: string): KbDecision => ({ id: `${id}-0000`, title: "竹内さんの決定", insight, priority: 1, tags: ["竹内さんの決定"] });
 // 12/01 に見つけた実物の形（q159）: 「内覧調整の AIX も外れにしない」＝許す
@@ -33,4 +33,18 @@ const gaps = alignGaps(rows, linked, reach, "2026-12-01");
 assert.equal(gaps.filter((g) => g.cause === "counting").length, 2);
 assert.deepEqual(gaps.filter((g) => g.cause === "material").map((g) => g.what), ["決めccccccccがブレインに届いていない"]);
 assert.equal(alignGaps(rows, linked, null, "2026-12-01").filter((g) => g.cause === "material").length, 0); // 昼は届きの穴を出さない
+// 12/01 当て方を広げる: ①言い切り「AIX【X】で送る」は許す ②引用の中は向きに取らない ③場面の札で当てる（弱い＝穴にしない・多すぎる時は出さない）④材料の印の届き
+assert.equal(polarityAt("AIX【見積書送る】から送る", 0, 11), "allow");
+assert.equal(polarityAt("AIX【待ち合わせ】専用」は正しいが禁止にはしない", 0, 11), null);
+const ds = { id: "dddddddd-0", title: "竹内さんの決定: 内覧の日が決まったら", insight: "AIX【待ち合わせ場所】で送る。MEETING_PLACE_LINE を使う", priority: 1, tags: ["場面:内覧"] } as KbDecision;
+assert.deepEqual(scenesOfDecision(ds), ["viewing"]);
+const pv = [{ id: "q1", scene: "viewing", accept: ["返信"], mustNot: ["AIX:meeting_place"] }, { id: "q2", scene: "cost", accept: ["返信"], mustNot: ["AIX:meeting_place"] }];
+const w = alignConflicts([ds], pv);
+assert.deepEqual(w.rows.map((r) => [r.problem, r.strength]), [["q1", "場面"]]);
+assert.equal(alignGaps(w.rows, w.linked, null, "2026-12-01").length, 0); // 場面の当たりは穴にしない
+const many = [...Array(6)].map((_, i) => ({ id: "v" + i, scene: "viewing", accept: ["返信"], mustNot: ["AIX:meeting_place"] }));
+assert.equal(alignConflicts([ds], many).rows.length, 0); // 6問以上に当たる＝場面の一般の話＝出さない
+assert.deepEqual(switchesOfDecision(ds, new Set(["MEETING_PLACE_LINE"])), ["MEETING_PLACE_LINE"]);
+const rm = reachByMarks(["a,meeting_place", "b", null, "meeting_place"], new Map([["dddddddd", ["meeting_place"]], ["eeeeeeee", ["x"]]]));
+assert.equal(rm.get("dddddddd"), 2); assert.equal(rm.get("eeeeeeee"), 0);
 console.log("decision-exam-align: ok");

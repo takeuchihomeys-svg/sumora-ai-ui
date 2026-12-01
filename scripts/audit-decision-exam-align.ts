@@ -8,7 +8,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { alignConflicts, reachOf, alignGaps, type KbDecision, type ExamProblem } from "./lib/decision-exam-align";
+import { alignConflicts, reachOf, reachByMarks, switchesOfDecision, alignGaps, type KbDecision, type ExamProblem } from "./lib/decision-exam-align";
+import { resolveReplyScene } from "../app/lib/reply-scene";
+import { SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
 import { isDaytimeJst } from "./lib/relation-weight";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -23,33 +25,42 @@ const listOf = <T>(j: unknown): T[] => (Array.isArray(j) ? j : ((j as { problems
   for (let from = 0; from < 10000; from += 1000) { const { data, error } = await sb.from("system_design_thinking").select("id, title, insight, priority, tags").eq("is_current", true).or("priority.lte.1,tags.cs.{竹内さんの決定}").order("id").range(from, from + 999); if (error) throw new Error(error.message); kb.push(...((data ?? []) as Array<Record<string, unknown>>)); if ((data ?? []).length < 1000) break; }
   const ds = kb.map((r) => ({ id: String(r.id), title: String(r.title ?? ""), insight: String(r.insight ?? ""), priority: (r.priority as number | null) ?? null, tags: (r.tags as string[] | null) ?? [] })) as KbDecision[];
   const spec = listOf<ExamProblem>(rd(join(process.cwd(), "scripts", "brain-exam", "spec.json")));
-  const subOf = new Map(listOf<ExamProblem>(rd(join(process.cwd(), "scripts", "brain-exam", "problems.json"))).map((p) => [p.id, p.sub]));
-  const probs = spec.map((p) => ({ ...p, sub: p.sub ?? subOf.get(p.id) ?? undefined }));
+  const pj = listOf<ExamProblem & { customer?: string }>(rd(join(process.cwd(), "scripts", "brain-exam", "problems.json")));
+  const subOf = new Map(pj.map((p) => [p.id, p.sub]));
+  // 2026-12-01 作業員D（当て方を広げる）: 問題の場面＝お客様の通の場面（resolveReplyScene・設計知見の場面と同じ9つ）
+  const sceneOf = new Map(pj.map((p) => [p.id, p.customer ? resolveReplyScene({ customerText: String(p.customer) }).scene : null]));
+  const probs = spec.map((p) => ({ ...p, sub: p.sub ?? subOf.get(p.id) ?? undefined, scene: sceneOf.get(p.id) ?? null }));
   const { rows, linked } = alignConflicts(ds, probs);
   let reach: Map<string, number> | null = null;
   if (!flag("no-reach") && !isDaytimeJst(Date.now())) {
     const since = new Date(Date.now() - (Number(arg("days", "7")) || 7) * 86_400_000).toISOString();
-    const lists: string[][] = [];
+    const lists: string[][] = [], mtks: Array<string | null> = [];
     for (let from = 0; from < 30000; from += 1000) {
       const { data, error: e } = await sb.from("brain_decision_logs").select("digest").gte("created_at", since).order("id").range(from, from + 999);
       if (e) throw new Error(e.message);
-      for (const r of (data ?? []) as Array<{ digest: { pr?: { pulled?: { kb?: string[] } } } | null }>) lists.push(r.digest?.pr?.pulled?.kb ?? []);
+      for (const r of (data ?? []) as Array<{ digest: { pr?: { pulled?: { kb?: string[] } }; mtk?: string } | null }>) { lists.push(r.digest?.pr?.pulled?.kb ?? []); mtks.push(r.digest?.mtk ?? null); }
       if ((data ?? []).length < 1000) break;
     }
-    reach = reachOf(lists, [...linked.keys()]);
+    // 届きの元は2つ: 優先順位の段で引いた設計知見（pr.pulled.kb）と、決めの本文に出るスイッチの材料の印（digest.mtk）
+    const known = new Set(Object.keys(SWITCH_TARGET_MARK));
+    const marksOf = new Map([...linked.keys()].map((k) => { const d = ds.find((x) => x.id.startsWith(k))!; return [k, switchesOfDecision(d, known).map((sw) => SWITCH_TARGET_MARK[sw])] as [string, string[]]; }));
+    const byPull = reachOf(lists, [...linked.keys()]), byMark = reachByMarks(mtks, marksOf);
+    reach = new Map([...linked.keys()].map((k) => [k, (byPull.get(k) ?? 0) + (byMark.get(k) ?? 0)]));
+    for (const k of linked.keys()) console.log(`  届き ${k}: 引き ${byPull.get(k) ?? 0}・材料の印 ${byMark.get(k) ?? 0}（${(marksOf.get(k) ?? []).join(",") || "印なし"}）`);
     console.log(`ブレインの記録 ${lists.length}（引いた設計知見のある記録 ${lists.filter((l) => l.length).length}）`);
   }
   const gaps = alignGaps(rows, linked, reach, day);
   console.log(`竹内さんの決め ${ds.length}・試験の問題 ${probs.length}・問題と一手が当たった決め ${linked.size}（当たり ${[...linked.values()].reduce((a, m) => a + m.length, 0)}）`);
   if (flag("verbose")) for (const [k, mv] of linked) console.log(`  当たり ${k}: ${mv.map((m) => `${m.problem} ${m.move} ${m.polarity === "allow" ? "許す" : "禁じる"}`).join("・")}`);
-  console.log(`食い違い ${rows.length}:`);
-  for (const r of rows) console.log(`- 決め ${r.kb}（P${r.priority ?? "-"}）× 場面 ${r.scene} × 問題 ${r.problem}: ${r.move} を決めは${r.polarity === "allow" ? "許す" : "禁じる"}・${r.kind}｜「${r.quote}」｜${r.title}`);
+  const strong = rows.filter((r) => r.strength !== "場面"), weak = rows.filter((r) => r.strength === "場面");
+  console.log(`食い違い（問題の番号で当たった・穴にする） ${strong.length}／場面で当たった（要確認・穴にしない） ${weak.length}:`);
+  for (const r of [...strong, ...weak.slice(0, 20)]) console.log(`- ${r.strength === "場面" ? "〔場面〕" : ""}決め ${r.kb}（P${r.priority ?? "-"}）× 場面 ${r.scene} × 問題 ${r.problem}: ${r.move} を決めは${r.polarity === "allow" ? "許す" : "禁じる"}・${r.kind}｜「${r.quote}」｜${r.title}`);
   if (reach) { const not = [...reach].filter(([, n]) => n === 0).map(([k]) => k); console.log(`届き: 問題と当たった決め ${reach.size} のうち ブレインが引いた記録が0の決め ${not.length}${not.length ? `（${not.slice(0, 12).join("・")}${not.length > 12 ? " ほか" : ""}）` : ""}`); }
   else console.log("届き: 数えていない（昼か --no-reach）");
   console.log(`穴 ${gaps.length}（食い違い＝counting・届いていない＝material）`);
   if (flag("write")) {
     const f = join(examCacheRoot(), "decision-exam-align.json");
-    writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), day, decisions: ds.length, problems: probs.length, linked: Object.fromEntries(linked), rows, reach: reach ? Object.fromEntries(reach) : null, gaps, morning: `- 竹内さんの決めと試験の正解（決め ${ds.length}・問題と当たった決め ${linked.size}）: 食い違い ${rows.length}${rows.length ? `（${rows.slice(0, 3).map((r) => `${r.kb}×${r.problem}`).join("・")}）` : ""}・ブレインに届いていない決め ${reach ? [...reach.values()].filter((n) => n === 0).length : "（数えていない）"}` }, null, 1));
+    writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), day, decisions: ds.length, problems: probs.length, linked: Object.fromEntries(linked), rows, reach: reach ? Object.fromEntries(reach) : null, gaps, morning: `- 竹内さんの決めと試験の正解（決め ${ds.length}・問題と当たった決め ${linked.size}）: 食い違い ${strong.length}${strong.length ? `（${strong.slice(0, 3).map((r) => `${r.kb}×${r.problem}`).join("・")}）` : ""}・場面で当たった要確認 ${weak.length}・ブレインに届いていない決め ${reach ? [...reach.values()].filter((n) => n === 0).length : "（数えていない）"}` }, null, 1));
     console.log(`書いた: ${f}`);
   }
   if (!existsSync(join(process.cwd(), "scripts", "brain-exam", "problems.json"))) console.log("（problems.json が無い＝場面は spec の type）");
