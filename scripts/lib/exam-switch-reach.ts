@@ -70,9 +70,9 @@ export const SWITCH_REACH: Record<string, SwitchReachDef> = {
   // 2026-11-23 作業員A（統括役の頼み・N2 の数え: 昨夜 $3.82 のうち $3.42 が「効いたか分からない」回）: 今夜流すスイッチに記録だけの印（off では付かない・on でも動きは変えない）
   BRAIN_RULE6_OPEN_PROMISE: { mark: "rule6_open", markSince: "5351dc589", partial: "差し替えた⑥が指示文に入ったか（全問に同じ文＝効き目は答えの比べ）" },
   // fixes（2026-11-25 作業員L・#684）: decisions-1103 の closedThanksLine・layoutAskLine・farOtherFirstLine が1行を出す番だけ＝その番の文で決まる
-  BRAIN_CLOSED_THANKS_NO_REPLY: { mark: "d1103_n15", markSince: "5351dc589", fixes: { turn: "closed_thanks" } },
-  BRAIN_LAYOUT_ASK_TEMPORARY: { mark: "d1103_n17", markSince: "5351dc589", fixes: { turn: "layout_ask" } },
-  BRAIN_FAR_OTHER_FIRST: { mark: "d1103_n19", markSince: "5351dc589", fixes: { turn: "far_other" } },
+  BRAIN_CLOSED_THANKS_NO_REPLY: { mark: "d1103_n15", markSince: "5351dc589", fixes: { turn: "closed_thanks" }, eff: ["q051", "q108", "q125", "q390", "q408", "q445", "q446", "q452", "q454", "q465"] }, // 2026-12-01 作業員C: eff は decisions-1103 の同じ関数を写しに当てた（scripts/audit-builtoff-eff.ts）
+  BRAIN_LAYOUT_ASK_TEMPORARY: { mark: "d1103_n17", markSince: "5351dc589", fixes: { turn: "layout_ask" }, eff: ["q077"] }, // 2026-12-01 作業員C: 写しで当たるのは1問だけ
+  BRAIN_FAR_OTHER_FIRST: { mark: "d1103_n19", markSince: "5351dc589", fixes: { turn: "far_other" }, eff: ["q045", "q174", "q418"] }, // 2026-12-01 作業員C
   BRAIN_FULFIL_TURN: { mark: "fulfil_turn", markSince: "5351dc589" },
   // 2026-12-01 作業員C: 1通の計画は指示文の欄（on なら全問に出る）。部品が2つ以上の番＝今の番のお客様の問いが2つ以上の問題を効く問題に（scripts/audit-builtoff-eff.ts）
   BRAIN_MESSAGE_PLAN: { metaKey: "message_plan", eff: ["q034", "q043", "q061", "q064", "q074", "q076", "q077", "q078", "q079", "q092", "q118", "q119", "q134", "q136", "q155", "q157", "q160", "q184", "q186", "q199", "q321", "q322", "q334", "q336", "q301", "q304", "q339", "q352", "q394", "q415", "q423", "q418", "q424", "q429", "q405", "q442", "q444", "q499"] },
@@ -117,6 +117,15 @@ export const SWITCH_REACH: Record<string, SwitchReachDef> = {
   MOVE_IN_GENERAL_QUESTION_LINE: { mark: "move_in_general", eff: ["q065", "q374", "q375", "q490"] },
   //   退去予定のお部屋の内覧が7日以内: 写しで当たるのは1問だけ（効く問題を本番から足すのが先）
   VACATE_VIEWING_HOLD_FIRST: { mark: "vacate_viewing_hold", eff: ["q143"] },
+  // 2026-12-01 作業員C（統括役の頼み②・作業員L の built_off で印はあるのに辞書で1度も立っていない物）: brain-core と同じ純関数を写しに当てた（scripts/audit-builtoff-eff.ts）
+  //   送った物件の確認済みの1行は 216問に出る＝今の番が空き・募集を聞く問題だけ
+  SENT_CONFIRMED_NOTE: { mark: "sent_confirmed", eff: ["q002", "q045", "q082", "q083", "q085", "q093", "q096", "q099", "q127", "q136", "q155", "q157", "q177", "q181", "q188", "q191", "q211", "q202", "q203", "q205", "q334", "q304", "q399", "q416", "q417", "q423"] },
+  //   内覧が決まった後の了承だけの番（isViewingConfirmedAck）
+  VIEWING_CONFIRMED_ACK_WAIT: { mark: "viewing_confirmed_ack", eff: ["q051", "q108"] },
+  //   竹内さんの決定 No.20 保証会社の言い方（guarantorWordingLine）
+  BRAIN_GUARANTOR_WORDING: { mark: "d1103_n20", eff: ["q021", "q035", "q036", "q054", "q099", "q116", "q117", "q122", "q135", "q159", "q186", "q205", "q320", "q385", "q400", "q406", "q410", "q424"] },
+  //   窓（20通）の外のお客様の発言に時期・内覧の言葉があり、今の番も時期・内覧を言う問題（写しは30通まで＝試験で増えるのは最大10通）
+  SITUATION_TIMELINE_WIDE: { mark: "timeline_wide", eff: ["q015", "q045", "q049", "q072", "q073", "q085", "q116", "q120", "q122", "q136", "q159", "q163", "q181", "q183", "q199", "q210", "q320", "q336", "q375", "q409", "q429", "q430"] },
   DELIVERY_CHECK: { metaKey: "delivery_check" },
 };
 

@@ -15,6 +15,10 @@ import { buildExchangeLedger, exchangeLedgerLine } from "../app/lib/exchange-led
 import { viewedStateLine } from "../app/lib/viewed-state-line";
 import { vacateViewingHoldFirstLine, holdNgNamesFrom } from "../app/lib/week-scene-materials";
 import { buildActionLedger } from "../app/lib/action-ledger";
+import { buildSentConfirmedNote } from "../app/lib/sent-confirmed";
+import { isViewingConfirmedAck } from "../app/lib/viewing-confirmed-ack";
+import { analyzeSubstance } from "../app/lib/reply-context";
+import { closedThanksLine, layoutAskLine, farOtherFirstLine, guarantorWordingLine } from "../app/lib/decisions-1103";
 
 type Ctx = { s: string; t: string | null; aix?: boolean; ago: number; q?: unknown; img?: unknown };
 type LRow = { ago: number; row: Record<string, unknown> };
@@ -73,7 +77,25 @@ for (const p of probs) {
     const sent = (p.ledger?.sent_properties ?? []).map((r) => r.row);
     const props = sent.map((r) => ({ name: `${r.property_name ?? ""} ${r.room_no ?? ""}`.trim(), vacating: r.recruitment_status === "move_out_planned" || /退去予定/.test(String(r.sheet_vacancy ?? "")) }));
     if (props.some((x) => x.vacating) && vacateViewingHoldFirstLine({ appointment: f.viewingAppointment, props, nowMs: atMs, holdNgNames: holdNgNamesFrom(msgs.filter((m) => m.sender !== "customer").map((m) => m.text), props) })) add("VACATE_VIEWING_HOLD_FIRST", p.id);
+    // 2026-12-01 作業員C（統括役の頼み②・作業員L の built_off）: SENT_CONFIRMED_NOTE（送った物件の確認済みの1行）
+    if (buildSentConfirmedNote(led.entries as never, atMs)) add("SENT_CONFIRMED_NOTE", p.id);
+    // VIEWING_CONFIRMED_ACK_WAIT: 内覧が決まった後の了承だけの番（brain-core と同じ判定）
+    if (msgs[0]?.sender === "customer") {
+      const lastStaff = msgs.find((m) => m.sender !== "customer" && !!m.text.trim() && !/^\s*\[(?:画像|動画|スタンプ|ファイル)\]\s*$/.test(m.text))?.text ?? null;
+      const ackOnly = !!p.customer.trim() && analyzeSubstance(p.customer, [p.customer]).isAckOnly;
+      if (isViewingConfirmedAck({ viewingConfirmed: f.viewingFlow?.stage === "confirmed" || !!f.viewingAppointment, customerTurnText: p.customer, customerAckOnly: ackOnly, lastStaffText: lastStaff })) add("VIEWING_CONFIRMED_ACK_WAIT", p.id);
+    }
   } catch (e) { if (process.argv.includes("--debug")) console.warn(p.id, String(e).slice(0, 120)); }
+  // 竹内さんの決定 No.15・17・19・20 の1行（brain-core と同じ: お客様の番の文と直前のこちらの文字の通）
+  if (msgs[0]?.sender === "customer") {
+    const lastStaffTxt = msgs.find((m) => m.sender !== "customer" && !!m.text.trim())?.text ?? null;
+    if (closedThanksLine(p.customer, lastStaffTxt)) add("BRAIN_CLOSED_THANKS_NO_REPLY", p.id);
+    if (layoutAskLine(p.customer)) add("BRAIN_LAYOUT_ASK_TEMPORARY", p.id);
+    if (farOtherFirstLine(p.customer)) add("BRAIN_FAR_OTHER_FIRST", p.id);
+    if (guarantorWordingLine(p.customer)) add("BRAIN_GUARANTOR_WORDING", p.id);
+  }
+  // SITUATION_TIMELINE_WIDE: 窓（20通）の外にもお客様の発言がある番（試験はテストの会話に写した通だけ＝写しの30通まで）
+  if (p.context.filter((m) => m.s === "customer").length > p.context.slice(-20).filter((m) => m.s === "customer").length) add("SITUATION_TIMELINE_WIDE", p.id);
 }
 
 const APPROX: Record<string, string> = {
@@ -84,6 +106,13 @@ const APPROX: Record<string, string> = {
   BRAIN_MESSAGE_PLAN: "指示文の欄＝全問に入る。今の番の問いが2つ以上の番を案に",
   VIEWED_STATE_LINE: "地図の駅 viewed を「台帳の内覧済み」で近似",
   VACATE_VIEWING_HOLD_FIRST: "写しの sent_properties の recruitment_status（sheet_vacancy は写しに無い）",
+  SENT_CONFIRMED_NOTE: "台帳は写しの会話と AIX の行だけ（sent_facts は渡さない）",
+  VIEWING_CONFIRMED_ACK_WAIT: "brain-core と同じ判定",
+  BRAIN_CLOSED_THANKS_NO_REPLY: "brain-core と同じ判定",
+  BRAIN_LAYOUT_ASK_TEMPORARY: "brain-core と同じ判定",
+  BRAIN_FAR_OTHER_FIRST: "brain-core と同じ判定",
+  BRAIN_GUARANTOR_WORDING: "brain-core と同じ判定",
+  SITUATION_TIMELINE_WIDE: "窓の数（20通）は近似",
 };
 const out: Hit[] = Object.keys(APPROX).map((sw) => ({ sw, ids: hits[sw] ?? [], approx: APPROX[sw] }));
 const typeOf = new Map(probs.map((p) => [p.id, p.type]));
