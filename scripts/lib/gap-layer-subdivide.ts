@@ -7,8 +7,9 @@
 //   書き手の穴: 書き手の印（writerMarks）のうち、効くはずの印が出なかった所
 import type { Gap, GapCause } from "./gap-types";
 import type { GapTurn } from "./gap-subdivide";
+import { aixLinkOf, type AixLinkTurn } from "./aix-linkage";
 
-export type GapLayerKind = "連携" | "統括" | "ブレイン" | "書き手" | "数え方";
+export type GapLayerKind = "連携" | "統括" | "ブレイン" | "書き手" | "数え方" | "AIX";
 /** L の層の欄が無い間の決め方（cause から） */
 export function layerOfCause(c: GapCause): GapLayerKind | null {
   return c === "material" ? "連携" : c === "misread" || c === "aix_turn_as_reply" ? "ブレイン" : c === "counting" ? "数え方" : null;
@@ -71,10 +72,25 @@ export function writerLeafOf(expected: readonly string[], writerMarks: Readonly<
   return expected.filter((m) => !(writerMarks && Number(writerMarks[m]) > 0));
 }
 
+// ── AIX ──
+/** AIX の層の葉（2026-12-01 統括役の頼み・aix-linkage の段）: ブレイン→統括の指示書→AIX の統括→竹内さんの一手 のどこで食い違ったか */
+export function aixLeafOf(t: AixLinkTurn): { stage: string; fix: string } | null {
+  const v = aixLinkOf(t);
+  if (v.stage === "一致" || v.stage === "AIX の番でない") return null;
+  const fix = /統括は AIX と読んだ/.test(v.stage) ? "統括の指示書は AIX と読んだのにブレインに届いていない＝統括→ブレインの受け渡し（重点・形の1行）を見る"
+    : /統括も返信と読んだ/.test(v.stage) ? "統括の重点も返信に寄った＝統括の重点の選び・AIX の使い方の表（#688）を見る"
+    : /統括の読みなし/.test(v.stage) ? "統括の指示書が無い番＝指示書が作られる条件を見る"
+    : /返信の番を AIX/.test(v.stage) ? "ブレインが AIX に寄った＝AIX と返信の境目（aix-boundary）・P0 ca55d42b を見る"
+    : /合っていた/.test(v.stage) ? "AIX の統括は合っていたが判断に届いていない＝AIX_DESK_COMMAND の on（読み直しの口）を見る"
+    : /動いていない/.test(v.stage) ? "AIX の統括が動いていない（ブレインが AIX と決めた番だけ動く）＝AIX の統括の入口を見る"
+    : "AIX の統括も外れ＝AIX の統括の札（aix_desk_cards）と境目の表を見る";
+  return { stage: v.stage + (v.pair ? `（境目 ${v.pair}）` : ""), fix };
+}
+
 // ── まとめ ──
 export type LayerPlan = { layer: GapLayerKind | null; leaf: string | null; fix: string | null; cells?: BrainCell[] };
 /** 穴1つの層ごとの案（層は L の欄が来るまで cause から） */
-export function layerPlanOf(g: Pick<Gap, "cause">, ev: { layer?: GapLayerKind | null; link?: LinkEvidence; conductor?: ConductorEvidence; brainTurns?: readonly BrainTurn[]; writer?: { expected: readonly string[]; marks: Readonly<Record<string, unknown>> | null } }): LayerPlan {
+export function layerPlanOf(g: Pick<Gap, "cause">, ev: { layer?: GapLayerKind | null; link?: LinkEvidence; conductor?: ConductorEvidence; brainTurns?: readonly BrainTurn[]; writer?: { expected: readonly string[]; marks: Readonly<Record<string, unknown>> | null }; aix?: AixLinkTurn }): LayerPlan {
   const layer = ev.layer ?? layerOfCause(g.cause);
   if (layer === "連携" && ev.link) { const l = linkLeafOf(ev.link); return { layer, leaf: l ? `${ev.link.material}・${l.stage}` : null, fix: l?.fix ?? null }; }
   if (layer === "統括" && ev.conductor) { const l = conductorLeafOf(ev.conductor); return { layer, leaf: l?.where ?? null, fix: l?.fix ?? null }; }
@@ -82,6 +98,7 @@ export function layerPlanOf(g: Pick<Gap, "cause">, ev: { layer?: GapLayerKind | 
     const cells = brainCellsOf(ev.brainTurns); const s = cells.find((c) => c.split);
     return { layer, leaf: s ? `${s.scene}×${s.station}×${s.ours}` : null, fix: s ? `竹内さんの一手が割れる（${s.top} ${Math.round(s.share * 100)}%・${s.n}番）＝竹内さんの決めが要る` : cells.length ? "割れる組は無い＝決まる組の材料の1行の当て先を見る" : null, cells };
   }
+  if (layer === "AIX" && ev.aix) { const l = aixLeafOf(ev.aix); return { layer, leaf: l?.stage ?? null, fix: l?.fix ?? null }; }
   if (layer === "書き手" && ev.writer) { const miss = writerLeafOf(ev.writer.expected, ev.writer.marks); return { layer, leaf: miss.length ? miss.join("・") : null, fix: miss.length ? "効くはずの書き手の印が出ていない＝書き手の on の枝の条件か、材料が書き手に届いていない" : null }; }
   return { layer, leaf: null, fix: null };
 }

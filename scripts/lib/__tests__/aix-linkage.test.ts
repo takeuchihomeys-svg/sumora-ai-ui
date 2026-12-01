@@ -1,0 +1,31 @@
+// scripts/lib/__tests__/aix-linkage.test.ts — AIX の連携の地図（作業員A・2026-12-01）
+import { aixOfCode, aixLinkOf, aixLinkTally, aixLinkGapsOf, aixFoundationGapsOf } from "../aix-linkage";
+import { layerPlanOf, aixLeafOf } from "../gap-layer-subdivide";
+let pass = 0, fail = 0;
+const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
+
+t("code → AIX の種類", aixOfCode("AIX:estimate_sheet") === "estimate_sheet" && aixOfCode("2段:check") === "property_check_result" && aixOfCode("2段:pickup") === "property_send" && aixOfCode("返信") === null);
+const v = (o: Partial<Parameters<typeof aixLinkOf>[0]>) => aixLinkOf({ id: "q", takeuchi: "返信", brainCode: "返信", ...o });
+t("一致", v({ takeuchi: "AIX:estimate_sheet", brainCode: "AIX:estimate_sheet" }).stage === "一致");
+t("AIX の番でない", v({}).stage === "AIX の番でない");
+t("返信の番を AIX に", v({ brainCode: "AIX:property_send" }).stage === "ブレイン→返信の番を AIX に");
+t("AIX の番を返信に・統括は AIX と読んだ", v({ takeuchi: "AIX:viewing_invite", briefForm: "aix" }).stage === "ブレイン→AIX の番を返信に（統括は AIX と読んだ）");
+t("AIX の番を返信に・組も AIX 側", v({ takeuchi: "AIX:viewing_invite", briefForm: "combo" }).stage.includes("統括は AIX と読んだ"));
+t("AIX の番を返信に・統括も返信", v({ takeuchi: "AIX:viewing_invite", briefForm: "reply" }).stage.includes("統括も返信と読んだ"));
+t("AIX の番を返信に・統括の読みなし", v({ takeuchi: "AIX:viewing_invite" }).stage.includes("統括の読みなし"));
+t("種類違い・AIX の統括が動いていない", v({ takeuchi: "AIX:estimate_sheet", brainCode: "AIX:property_check_result" }).stage.includes("動いていない"));
+const ok = v({ takeuchi: "AIX:estimate_sheet", brainCode: "AIX:property_check_result", deskRan: true, deskPick: "estimate_sheet|x" });
+t("種類違い・AIX の統括は合っていた・境目の組", ok.stage.includes("合っていた") && ok.pair === "estimate_vs_check", ok);
+t("種類違い・AIX の統括も外れ", v({ takeuchi: "AIX:estimate_sheet", brainCode: "AIX:property_check_result", deskRan: true, deskPick: "viewing_invite" }).stage.includes("も外れ"));
+const vs = [v({ takeuchi: "AIX:estimate_sheet", brainCode: "AIX:estimate_sheet" }), v({ takeuchi: "AIX:viewing_invite", briefForm: "aix" }), v({}), v({ brainCode: "AIX:property_send" })];
+const ta = aixLinkTally(vs);
+t("数え: AIX の番・一致・段", ta.aixTurns === 2 && ta.agree === 1 && ta.byStage["ブレイン→返信の番を AIX に"] === 1 && !("AIX の番でない" in ta.byStage), ta);
+const gaps = aixLinkGapsOf(ta, "2026-12-01T00:00:00Z");
+t("穴: 層 aix_link・一致は出さない・cause", gaps.every((g) => g.layer === "aix_link") && !gaps.some((g) => g.what.includes("一致")) && gaps.some((g) => g.cause === "aix_turn_as_reply"), gaps);
+t("新しい土台の案: AIX の統括が動かない番が多い時", aixFoundationGapsOf([{ id: "a", takeuchi: "AIX:x", brainCode: "返信" }, { id: "b", takeuchi: "AIX:y", brainCode: "返信" }]).some((s) => s.includes("aix_desk")));
+t("層の葉: AIX", aixLeafOf({ id: "q", takeuchi: "AIX:viewing_invite", brainCode: "返信", briefForm: "aix" })?.fix.includes("統括→ブレイン") === true);
+t("層の葉: 一致は無い", aixLeafOf({ id: "q", takeuchi: "AIX:x", brainCode: "AIX:x" }) === null);
+const lp = layerPlanOf({ cause: "unknown" }, { layer: "AIX", aix: { id: "q", takeuchi: "AIX:estimate_sheet", brainCode: "AIX:property_check_result", deskRan: true, deskPick: "estimate_sheet" } });
+t("まとめ: AIX の層", lp.layer === "AIX" && !!lp.leaf?.includes("境目 estimate_vs_check"), lp);
+console.log(`aix-linkage: ${pass} 通過 / ${fail} 失敗`);
+if (fail) process.exit(1);
