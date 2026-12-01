@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { offSwitchesInDir, markCoverage } from "./lib/switch-mark-coverage";
 import { SWITCH_REACH } from "./lib/exam-switch-reach";
-import { SNAPSHOT_NEED, SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
+import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, writerMarkTable } from "./lib/exam-snapshot-need";
 
 export const ALLOWLIST_FILE = join(__dirname, "lib", "switch-mark-allowlist.json");
 /** 2026-11-29 作業員A（統括役の頼み）: ブレインの材料に入らない部品（記録だけ・画面・cron）は材料の印の対象外＝理由を書いて covered に数える */
@@ -18,7 +18,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
 };
 export function coveredSwitches(): Set<string> {
   const r = SWITCH_REACH as Record<string, { mark?: string; needs?: string[] }>;
-  return new Set([...Object.keys(SWITCH_TARGET_MARK), ...Object.keys(SNAPSHOT_NEED), ...Object.entries(r).filter(([, v]) => v.mark || v.needs?.length).map(([k]) => k), ...Object.keys(MARK_EXEMPT)]);
+  return new Set([...Object.keys(SWITCH_TARGET_MARK), ...Object.keys(SNAPSHOT_NEED), ...Object.entries(r).filter(([, v]) => v.mark || v.needs?.length).map(([k]) => k), ...Object.keys(MARK_EXEMPT), ...Object.keys(writerMarkTable()) /* 2026-12-01 作業員L: 書き手・AIX の文の段の印（A の SWITCH_WRITER_MARK）も印のある物に数える */]);
 }
 export function loadAllowlist(file = ALLOWLIST_FILE): Set<string> {
   try { return new Set((JSON.parse(readFileSync(file, "utf8")) as { switches?: string[] }).switches ?? []); } catch { return new Set(); }
