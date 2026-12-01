@@ -4314,13 +4314,18 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
   //   CONDUCTOR_FOCUS_ON_SCENES で場面を絞る。読めない・遅い時は何も足さない＝今まで通り
   if (intakeP && typedMessages[0]?.sender === "customer") {
     try {
-      const { focusOnForScene, focusBrainLine } = await import("@/app/lib/conductor-focus");
+      const { focusOnForScene, focusBrainLine, focusWideOnForScene, ackKeepFocusOn, ackKeepFocusOf } = await import("@/app/lib/conductor-focus");
       const sceneNow = resolveReplyScene({ customerText: unrepliedTurn.text ?? "" }).scene;
-      if (focusOnForScene(sceneNow)) {
-        const fr = (await intakeDoneGet())?.answer?.focus_read ?? null;
-        const fl = focusBrainLine(fr);
+      const baseOn = focusOnForScene(sceneNow), wideOn = !baseOn && focusWideOnForScene(sceneNow), ackKeepSw = ackKeepFocusOn();
+      if (baseOn || wideOn || ackKeepSw) {
+        let fr = (await intakeDoneGet())?.answer?.focus_read ?? null;
+        // 2026-12-01 作業員A（CONDUCTOR_ACK_KEEP_FOCUS・既定 off）: 了承だけの番で確認の約束が開いている時・探す約束が開いていて送れる候補がある時（pickupReadyMaterial・竹内さんの決め 11/26）の relation を promise_keep に読み直す（ブレインに渡す1行だけ・入口の記録は変えない）
+        const keep = ackKeepSw && fr ? ackKeepFocusOf({ focus: fr.focus, ackOnly: !unrepliedTurn.hasImage && isAckOnlyTurn(unrepliedTurn.text ?? ""), checkOpen: brainLedger.facts.confirmationPromisedUnfulfilled, pickupOpen: brainLedger.facts.pickupPromisedUnfulfilled || pickupPromisedOpenNow === true, pickupReady: pickupReadyMaterial }) : null;
+        if (keep && fr) { fr = { ...fr, focus: keep, background: `了承だけの番・${brainLedger.facts.confirmationPromisedUnfulfilled ? "確認の約束が開いていて未報告" : "探す約束が開いていて送れる候補がある"}${fr.background ? `（入口の読み: ${fr.background}）` : ""}` }; materialMarks.focus_ack_keep = 1; }
+        const fl = baseOn || wideOn || keep ? focusBrainLine(fr) : "";
         if (fl) customerStateBlockText += `\n\n${fl}`;
-        console.log(JSON.stringify({ tag: "brain:focus-on", conversationId, scene: sceneNow, focus: fr?.focus ?? null, added: !!fl }));
+        if (fl && wideOn) materialMarks.focus_brain_wide = 1; // 2026-12-01 作業員A（CONDUCTOR_FOCUS_TO_BRAIN_WIDE の印・広げた場面で1行を足した番だけ）
+        console.log(JSON.stringify({ tag: "brain:focus-on", conversationId, scene: sceneNow, focus: fr?.focus ?? null, added: !!fl, wide: wideOn || undefined, ackKeep: !!keep || undefined }));
       }
     } catch (e) { console.warn("[brain-core] focus-on skipped:", e instanceof Error ? e.message : String(e)); }
   }

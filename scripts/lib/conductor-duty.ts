@@ -24,7 +24,7 @@ export type DutyRow = { id: string; name: string; owner: string; have: string[];
  *   11/30 統括役が L の直しの案3つを採った: ack_confirm→約束・pickup_fit_now→要件・our_parts_wide→信頼
  */
 export const PART_KEYS_1130: Readonly<Record<string, readonly string[]>> = {
-  "n.flex": ["check_order_guide", "date_wish_s3_fired", "demote_date_wish_s3", "material_miss_note", "search_choice_two_mode", "focus_guard", "fast_slow"],
+  "n.flex": ["check_order_guide", "date_wish_s3_fired", "demote_date_wish_s3", "material_miss_note", "search_choice_two_mode", "focus_guard", "fast_slow", "focus_brain_wide", "focus_ack_keep"],
   "n.promise": ["conductor_todos", "ack_pickup_path", "check_now_possible", "fulfil_turn", "rule6_open", "rule6_open_turn", "ack_confirm", "overdue_call_view", "overdue_check_strict", "check_result_state", "ack_form_count_aix"],
   "route.now": ["topic_state", "application_line_docs_only", "info_fill", "route_substate", "substate_context", "substate_multi_station", "viewed_state", "brought_check_pending", "route_type_material", "substate_also_at", "station_ours_split"],
   "n.feeling": ["mindset_fresh"],
