@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { resolvePropertyThreads, type PtMsg, type PtAix, type PtEstimate } from "../app/lib/property-thread";
 import { similarity } from "../app/lib/property-name-match";
 import { judgeCurrentProperty } from "./lib/brain-exam-score";
-import { propertyMapOf, mixupStageOf, PROPERTY_STAGE_JA, type PropertyStage, type PropertyLeaf } from "./lib/property-map";
+import { mixupStageOf, passTimesOf, leafWithPass, prodMixupOf, PROPERTY_STAGE_JA, type PropertyStage, type PropertyLeaf, type ProdMixup } from "./lib/property-map";
+import { detectPropertyPass } from "../app/lib/reply-context";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { gapKeyOf, type Gap } from "./lib/gap-types";
 
@@ -21,12 +22,16 @@ type Prob = { id: string; conv: string; at: string; context: Ctx[]; ledger?: Rec
 const probs = JSON.parse(readFileSync(arg("problems", "scripts/brain-exam/problems.json"), "utf8")) as Prob[];
 const spec = new Map((JSON.parse(readFileSync("scripts/brain-exam/spec.json", "utf8")) as Array<{ id: string; property?: string }>).map((s) => [s.id, s]));
 
+const same = (a: string, b: string) => judgeCurrentProperty(a, b, similarity) === true;
 function leavesOf(p: Prob): PropertyLeaf[] {
   const atMs = Date.parse(p.at);
   const messages: PtMsg[] = p.context.map((m) => ({ sender: m.s === "customer" ? "customer" : "staff", text: m.t ?? "", created_at: new Date(atMs - m.ago * 60_000).toISOString(), line_message_id: m.lm ?? null, quoted_message_id: m.q ?? null, is_aix_generated: !!m.aix }));
   const aix: PtAix[] = (p.ledger?.aix_usage_logs ?? []).map((r) => r.row as PtAix).filter((r) => Date.parse(String(r.created_at)) <= atMs);
   const estimates: PtEstimate[] = (p.ledger?.estimate_records ?? []).map((r) => r.row as PtEstimate).filter((r) => Date.parse(String(r.created_at)) <= atMs);
-  return propertyMapOf(resolvePropertyThreads({ messages, imageLabels: new Map(), aix, estimates })).leaves;
+  const st = resolvePropertyThreads({ messages, imageLabels: new Map(), aix, estimates });
+  // 2026-12-01 作業員C: 見送りは REACTION_PASS_WIDE の読み（detectPropertyPass の wide）にそろえて足す（物件ごとの記録の ng の話題だけでは写し全体で1件だった）
+  const pass = passTimesOf(messages.map((m) => ({ sender: m.sender, text: m.text, created_at: m.created_at })), st.rooms, (t, o) => detectPropertyPass(t, o), same);
+  return st.rooms.map((r) => leafWithPass(r, pass.get(r.key)));
 }
 
 // ① 会話ごと（一番新しい問題の時点の地図）
@@ -55,7 +60,6 @@ if (existsSync(resDir)) for (const f of readdirSync(resDir).filter((x) => x.ends
     try { const o = JSON.parse(line) as { id: string; at?: string; brain?: { current_property?: string | null } }; if (spec.get(o.id)?.property && o.brain && "current_property" in o.brain) lastAnswer.set(`${o.id}|${f}|${o.at ?? ""}`, o.brain.current_property ?? null); } catch { /* 途中の行 */ }
   }
 }
-const same = (a: string, b: string) => judgeCurrentProperty(a, b, similarity) === true;
 const probById = new Map(probs.map((p) => [p.id, p]));
 const leafCache = new Map<string, PropertyLeaf[]>();
 for (const [k, have] of lastAnswer) {
@@ -82,4 +86,43 @@ if (process.argv.includes("--write")) {
   const f = join(examCacheRoot(), "property-map.json");
   writeFileSync(f, JSON.stringify({ day, convs: lastByConv.size, leaves: leavesN, byStage, byOrigin, resent, resentAfterPass, mixups: Object.fromEntries(Object.entries(mix).map(([k, m]) => [k, { n: m.n, miss: m.miss, ids: [...m.ids] }])), gaps }, null, 1));
   console.log(`書いた: ${f}（穴 ${gaps.length}）`);
+}
+
+// ③ 2026-12-01 作業員C（物件の地図の直し②）: 本番の照らしから取り違えを数える（--prod・DB を読む＝晩だけ・--env-file=.env.local で）
+//   竹内さん本人の番で、本番のブレインの今の番の物件（brain_decision_logs.digest.prop）と、その番の後 2時間の内に竹内さんが押した物件の AIX の物件名（aix_usage_logs.property_names）を照らす。
+//   数は prodMixupOf の4つ（合った・違った・ブレインが物件を出さなかった・押した AIX に物件名が無い）を、押した AIX の種類ごとに。会話は頭8字だけ
+if (process.argv.includes("--prod")) {
+  (async () => {
+    const { createClient } = await import("@supabase/supabase-js");
+    const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", (process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ?? "");
+    const since = new Date(Date.now() - Number(arg("days", "14")) * 86_400_000).toISOString();
+    const { data: ax, error } = await sb.from("aix_usage_logs").select("conversation_id, aix_type, property_names, created_at, sent_at")
+      .gte("created_at", since).in("aix_type", ["property_check_result", "estimate_sheet", "property_recommendation", "viewing_invite", "meeting_place"]).limit(3000);
+    if (error) throw new Error(error.message);
+    const by: Record<string, Record<ProdMixup, number>> = {}; const missConvs: string[] = [];
+    for (const a of (ax ?? []) as Array<{ conversation_id: string; aix_type: string; property_names: string[] | null; created_at: string; sent_at: string | null }>) {
+      const at = a.sent_at ?? a.created_at;
+      // 押した通の書き手（竹内さんだけ）
+      const { data: w } = await sb.from("messages").select("staff_writer").eq("conversation_id", a.conversation_id).neq("sender", "customer").gte("created_at", new Date(Date.parse(at) - 120_000).toISOString()).lte("created_at", new Date(Date.parse(at) + 120_000).toISOString()).not("staff_writer", "is", null).limit(1);
+      if ((w?.[0] as { staff_writer?: string } | undefined)?.staff_writer !== "takeuchi") continue;
+      // その押下の前で一番新しいブレインの判断（2時間の内）
+      const { data: b } = await sb.from("brain_decision_logs").select("digest, created_at").eq("conversation_id", a.conversation_id).lte("created_at", at).gte("created_at", new Date(Date.parse(at) - 2 * 3600_000).toISOString()).order("created_at", { ascending: false }).limit(1);
+      const prop = ((b?.[0] as { digest?: { prop?: string | null } } | undefined)?.digest?.prop) ?? null;
+      if (!b?.length) continue;
+      const v = prodMixupOf({ brainProp: prop, staffProps: a.property_names ?? [], same });
+      const row = (by[a.aix_type] ??= { match: 0, miss: 0, brain_null: 0, no_staff_property: 0 }); row[v]++;
+      if (v === "miss" && missConvs.length < 5) missConvs.push(a.conversation_id.slice(0, 8));
+    }
+    console.log(`本番の取り違え（${arg("days", "14")}日・竹内さんが押した物件の AIX）:`);
+    for (const [k, r] of Object.entries(by)) console.log(`  ${k}: 合った ${r.match}・違った ${r.miss}・ブレインが物件なし ${r.brain_null}・物件名なし ${r.no_staff_property}`);
+    const miss = Object.values(by).reduce((s, r) => s + r.miss, 0);
+    if (process.argv.includes("--write") && miss) {
+      const f = join(examCacheRoot(), "property-map.json");
+      const j = existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) as { gaps?: Gap[] } : { gaps: [] };
+      const g = { source: "property_map" as const, foundation: null, scene: null, station: null, cause: "misread" as Gap["cause"], what: "物件の取り違え（本番）", count: miss, convs: missConvs, examIds: [], firstSeen: day, lastSeen: day };
+      j.gaps = [...(j.gaps ?? []).filter((x) => x.what !== g.what), { ...g, key: gapKeyOf(g) }];
+      writeFileSync(f, JSON.stringify({ ...j, prodMixups: by }, null, 1));
+      console.log(`書いた: ${f}`);
+    }
+  })().catch((e) => { console.error(e); process.exitCode = 1; });
 }
