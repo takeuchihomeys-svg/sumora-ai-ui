@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-02 作業員A: 竹内さんの決め 12/02 1時 押さえの問い（ffd6a7c2）
+  { q: "この部屋押さえられますかと聞かれたら物件確認した の AIX にするか", gold: ["ffd6a7c2"], scene: "apply" },
+  { q: "お部屋を押さえることはできますかに空きを確かめる約束をするか", gold: ["ffd6a7c2"] },
+  { q: "押さえの問いの返信はお申込みいただければ押さえられますでよいか", gold: ["ffd6a7c2"], ho: true },
   // 2026-12-02 作業員A: 竹内さんの決め 12/01 23:50 内覧の対象エリア（a70e61e9）
   { q: "神戸市の物件で内見できますかと聞かれたら内覧調整の AIX を出してよいか", gold: ["a70e61e9"] },
   { q: "尼崎や三ノ宮のお部屋は内覧できるか", gold: ["a70e61e9"] },

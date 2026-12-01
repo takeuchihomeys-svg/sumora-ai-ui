@@ -7027,7 +7027,19 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       threadNote: propertyThreadNoteText,
     });
     if (refinedCp.reason !== "kept") console.log(JSON.stringify({ tag: "brain:current_property_refined", conversationId, from: gatedCurrentProperty, to: refinedCp.value, reason: refinedCp.reason }));
-    const currentProperty = refinedCp.value;
+    // 2026-12-02 作業員A（CURRENT_PROPERTY_NAME_REPAIR・既定 off・C の見積書の取り違え B 型）: 読み違いの名前（西橘田⇔西梅田・イースト⇔EAST）を、号室が同じ台帳の物件が1つだけの時にその表記へ
+    const currentProperty = await (async () => {
+      const v = refinedCp.value;
+      try {
+        const nr = await import("@/app/lib/current-property-name-repair");
+        if (!v || !nr.currentPropertyNameRepairOn()) return v;
+        const r = nr.repairNameToLedger(v, [...sentProps.map((p) => `${p.property_name}${p.room_no ? ` ${p.room_no}` : ""}`), ...aixLogs.flatMap((l) => l.property_names ?? [])]);
+        if (!r?.repaired) return v;
+        materialMarks.current_property_name_repair = 1;
+        console.log(JSON.stringify({ tag: "brain:current_property_name_repair", conversationId }));
+        return r.value;
+      } catch { return v; }
+    })();
 
     // enum ゲート（許可リスト不一致は null フェイルクローズ — template_hintゲートと同型）
     const conditionChangeType = (typeof parsed.condition_change_type === "string" && CONDITION_CHANGE_TYPES.has(parsed.condition_change_type))

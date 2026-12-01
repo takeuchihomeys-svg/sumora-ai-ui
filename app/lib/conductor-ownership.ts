@@ -83,6 +83,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "aix_catalog_learned", name: "ブレインの一覧のピッカーの行に学んだ1行を添えた番（AIX_CATALOG_LEARNED）", owner: "作業員A", mark: "aix_catalog_learned" }, // 2026-12-01 built_off の印 #367
   { key: "aix_desk_recheck", name: "AIX の統括が on で読み直しの口へ回した番（AIX_DESK_COMMAND）", owner: "作業員A", mark: "aix_desk_recheck" }, // 2026-12-01 built_off の印 #332
   { key: "station_ours_split", name: "駅×前の通の種類の分け（STATION_OURS_SPLIT_LINE）", owner: "作業員A", mark: "station_ours_split" }, // 2026-12-01
+  { key: "current_property_name_repair", name: "今の番の物件名の読み違いを台帳の表記に寄せた番（CURRENT_PROPERTY_NAME_REPAIR）", owner: "作業員A", mark: "current_property_name_repair" }, // 2026-12-02 C の見積書の取り違え B 型
   { key: "estimate_multi_props", name: "複数の物件の見積を頼まれた番に頼まれたまとまりを今の番の物件の先頭に並べた番（ESTIMATE_MULTI_PROPS）", owner: "作業員A", mark: "estimate_multi_props" }, // 2026-12-02 C の見積書の取り違え A 型
   { key: "ack_pickup_search_now", name: "探す約束の後のお礼だけ・条件そろいで【物件ピックアップした】と読んだ番（ACK_PICKUP_SEARCH_NOW）", owner: "作業員A", mark: "ack_pickup_search_now" }, // 2026-12-01 C の調べ（pendingPromise の7問）
   { key: "owner_book_cards", name: "竹内さんの考え方の本で引いたカードがブレインの材料に入った番（BRAIN_OWNER_BOOK）", owner: "作業員A", mark: "owner_book_cards" }, // 2026-12-01 D の見つけ（引いたカードの id を記録に）
