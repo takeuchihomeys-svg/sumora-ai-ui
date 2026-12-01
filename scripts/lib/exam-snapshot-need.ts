@@ -84,6 +84,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   CONDUCTOR_FOCUS_TO_BRAIN_WIDE: "focus_brain_wide", // 2026-12-01 作業員A（統括→ブレインの受け渡し 案1）
   BRAIN_OWNER_BOOK: "owner_book_cards", // 2026-12-01 作業員A（D の見つけ）: 考え方の本で引いたカードが材料に入った番（記録だけ）
   CONDUCTOR_ACK_KEEP_FOCUS: "focus_ack_keep", // 2026-12-01 作業員A（統括の層の外れ relation×T5）
+  ACK_PICKUP_SEARCH_NOW: "ack_pickup_search_now", // 2026-12-01 作業員A（C の調べ・pendingPromise の7問）
   MINDSET_FRESH_READ: "mindset_fresh", // 2026-12-01 作業員A（棚卸しの作り直し・前回の温度感を外した番）
   COMPANY_FACT_PROACTIVE: "company_fact_proactive", // 2026-12-01 作業員A（棚卸しの作り直し・先回りの会社の事実の字数）
   UPTAKE_TO_AIX_DESK: "uptake_desk", // 2026-11-30 作業員A（訴求・AIX の統括に受け取られ方の1行を足した番）

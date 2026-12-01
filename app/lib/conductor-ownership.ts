@@ -83,6 +83,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "aix_catalog_learned", name: "ブレインの一覧のピッカーの行に学んだ1行を添えた番（AIX_CATALOG_LEARNED）", owner: "作業員A", mark: "aix_catalog_learned" }, // 2026-12-01 built_off の印 #367
   { key: "aix_desk_recheck", name: "AIX の統括が on で読み直しの口へ回した番（AIX_DESK_COMMAND）", owner: "作業員A", mark: "aix_desk_recheck" }, // 2026-12-01 built_off の印 #332
   { key: "station_ours_split", name: "駅×前の通の種類の分け（STATION_OURS_SPLIT_LINE）", owner: "作業員A", mark: "station_ours_split" }, // 2026-12-01
+  { key: "ack_pickup_search_now", name: "探す約束の後のお礼だけ・条件そろいで【物件ピックアップした】と読んだ番（ACK_PICKUP_SEARCH_NOW）", owner: "作業員A", mark: "ack_pickup_search_now" }, // 2026-12-01 C の調べ（pendingPromise の7問）
   { key: "owner_book_cards", name: "竹内さんの考え方の本で引いたカードがブレインの材料に入った番（BRAIN_OWNER_BOOK）", owner: "作業員A", mark: "owner_book_cards" }, // 2026-12-01 D の見つけ（引いたカードの id を記録に）
   { key: "focus_brain_wide", name: "入口の統括の重点の1行を広げた場面でブレインに渡した番（CONDUCTOR_FOCUS_TO_BRAIN_WIDE）", owner: "作業員A", mark: "focus_brain_wide" }, // 2026-12-01 統括→ブレインの受け渡し 案1
   { key: "focus_ack_keep", name: "了承だけの番で確認の約束が開いている時の重点を promise_keep に読み直した番（CONDUCTOR_ACK_KEEP_FOCUS）", owner: "作業員A", mark: "focus_ack_keep" }, // 2026-12-01 統括の層の外れ relation×T5
