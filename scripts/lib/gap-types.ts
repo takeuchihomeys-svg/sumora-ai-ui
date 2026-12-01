@@ -12,7 +12,8 @@ export const GAP_CAUSE_JA: Record<GapCause, string> = { material: "材料が届�
 
 /** どこで見つけたか（今ある見つけ口） */
 //   2026-11-30 統括役の足し: conductor_miss＝統括の判断の外れ（scripts/check-conductor.ts の missOf・CAUSE）／chain_gap＝連鎖の穴（scripts/audit-chain-patterns.ts の型の候補）
-export type GapSource = "found_gap" | "exam_miss" | "scene_grid" | "duty_coverage" | "promise_life" | "reply_miss" | "route_misread" | "conductor_miss" | "chain_gap";
+//   2026-12-01 作業員C（統括役の頼み）: property_map＝物件の地図（scripts/audit-property-map.ts の出し直し・見送りの出し直し・取り違え）
+export type GapSource = "found_gap" | "exam_miss" | "scene_grid" | "duty_coverage" | "promise_life" | "reply_miss" | "route_misread" | "conductor_miss" | "chain_gap" | "property_map";
 /** 閉じ方: 数が減ったか（既定）／率が上がったか（統括の穴＝統括の判断が竹内さんの一手と合った率・場面ごと） */
 export type GapCloseBy = "count_down" | "rate_up";
 export const closeByOfSource = (s: GapSource): GapCloseBy => (s === "conductor_miss" ? "rate_up" : "count_down");
