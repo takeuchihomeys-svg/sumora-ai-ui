@@ -7,7 +7,8 @@
 //   状態の名前が付いていない行（TPO の日本語・AIX の種類の行）は落とさない（段階に依らない知識）。
 // スイッチ: BRAIN_RAG_STATE_FILTER=on（既定 off＝今と同じ件数・同じ行）
 
-import { stagedOn, STAGE_ALL } from "./switch-stage"; // 2026-11-27 作業員A: 段階で読む（竹内さんの決め 11/27）
+import { stagedOn, STAGE_ALL, STAGE_OFF } from "./switch-stage";
+import { writerFromText } from "./staff-writer"; // 2026-11-27 作業員A: 段階で読む（竹内さんの決め 11/27）
 
 export function brainRagStateFilterOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   // 2026-11-27 作業員A（竹内さんの決め 11/27・段階で読む形へ移す1本目）: 今の読み（!== "off"＝既定 on）と同じ答えを段階で読む（rollout_overrides で夜の見張りが1段戻せる）
@@ -22,4 +23,26 @@ export function filterKnowledgeByState<T extends { conversation_state?: string |
   const st = (convStatus ?? "").trim();
   const keep = (r: T) => !st || !r.conversation_state || !STATUS_VOCAB.has(r.conversation_state) || r.conversation_state === st;
   return rows.filter(keep).slice(0, k);
+}
+
+// ── お手本を同じ段階の RAG で（2026-10-27 節約②の2段目・作業場所 rag-deep の途中 df555d5b0 を 12/01 作業員L が今の main の上に作り直した・台帳 #888）────
+// 全体分析の層のお手本は「成功した会話の★・新しい順8件 → 同じ段階を先に上位3件」。本番の番50件で上位3件どうしを比べると、
+//   同じ段階の RAG（match_reply_examples・今の会話は除く）はスタッフの実際の文への近さ 0.498→0.569・字数 406→269（取れた番 40/50・取れない番は今まで通り）。
+// 試験 q140（送った見積の合計の質問＝返信）が4回中2回 AIX に倒れた: お手本の表の半分は AIX で送った文（aix_action・aix_property 等）・RAG から外す印の行もある
+//   → 手打ちの返信（entry_source=line_reply）だけにする（印が読めない行も入れない）。12/01 の数え: 正解が返信だけの問題で AIX に倒れた回がある 16問（q069 44/53 ほか）。
+// スイッチ: BRAIN_RAG_EXAMPLES（段階で読む・既定 off＝今と1字も同じ）。印 rag_examples（差し替えた番のお手本の数）
+export function brainRagExamplesOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOn("BRAIN_RAG_EXAMPLES", env, STAGE_OFF);
+}
+/**
+ * 今の会話の手本（答えそのものになり得る）・空の文・手打ちの返信でない行を除き、近さ＋書き手の寄せで並べる。
+ *   書き方の基準は竹内さん（書き手A）: generate-reply の手本と同じ寄せ（writerFromText で 竹内さん +0.12 ／ 従業員 −0.12・EXAMPLE_WRITER_BOOST=off で寄せない）。
+ *   similarity が無い行は元の順のまま（寄せだけで並べ替えない）
+ */
+export function pickRagExamples<T extends { id: string; sent_reply: string | null; similarity?: number | null }>(rows: ReadonlyArray<T>, convOf: ReadonlyArray<{ id: string; conversation_id: string | null; entry_source?: string | null }>, conversationId: string | null, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): T[] {
+  const m = new Map(convOf.map((x) => [x.id, x]));
+  const kept = rows.filter((r) => { const c = m.get(r.id); return (r.sent_reply ?? "").trim() && !!c && c.entry_source === "line_reply" && (!conversationId || c.conversation_id !== conversationId); });
+  if ((env.EXAMPLE_WRITER_BOOST ?? "").toLowerCase() === "off" || kept.some((r) => typeof r.similarity !== "number")) return kept;
+  const boost = (t: string | null) => { const w = writerFromText(t ?? "").writer; return w === "takeuchi" ? 0.12 : w === "employee" ? -0.12 : 0; };
+  return kept.map((r, i) => ({ r, i, s: (r.similarity as number) + boost(r.sent_reply) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.r);
 }
