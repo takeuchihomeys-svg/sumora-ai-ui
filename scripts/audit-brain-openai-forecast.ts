@@ -51,12 +51,15 @@ type Row = { id: number; model: string | null; action: string | null; created_at
   for (const x of openaiRows) byAction.set(String(x.action ?? "?"), (byAction.get(String(x.action ?? "?")) ?? 0) + altUsageUsd(x));
   const model = (process.env.BRAIN_OPENAI_MODEL ?? "").trim() || BRAIN_OPENAI_MODEL_DEFAULT;
   const price = ALT_PRICES.find((p) => p.re.test(model))?.price ?? { in: 2, read: 0.1, out: 10 };
-  const allowanceUsd = readBudgetConfig(process.env).openaiAllowanceUsd;
+  // 2026-12-02 竹内さんの決め「12/4 から $200」: 本番の env（OPENAI_ALLOWANCE_FROM=2026-12-04）は手元の .env.local に無い＝手元の今の読みは $100。
+  //   見込みは月の枠に収まるかを見る物なので、決まった月の枠（--allowance・無ければ OPENAI_ALLOWANCE_FROM_USD・既定 200）と比べる。今の読みの枠は allowanceNowUsd に残す
+  const allowanceNowUsd = readBudgetConfig(process.env).openaiAllowanceUsd;
+  const allowanceUsd = Number(arg("allowance")) > 0 ? Number(arg("allowance")) : Number(process.env.OPENAI_ALLOWANCE_FROM_USD) > 0 ? Number(process.env.OPENAI_ALLOWANCE_FROM_USD) : 200;
   const f = brainOpenaiForecastLine({ brainCallsPerDay: n / DAYS, avgIn, avgCacheRead, avgOut, price, otherOpenaiMonthUsd, allowanceUsd });
   const morning = `${f.line}（直近${DAYS}日の本番から・${model}・読み直しの割合は今の Claude と同じと仮定）`;
   const out = { at: new Date().toISOString(), days: DAYS, model, brainCalls: n, brainCallsPerDay: Math.round(n / DAYS * 10) / 10, avgIn: Math.round(avgIn), avgCacheRead: Math.round(avgCacheRead), avgOut: Math.round(avgOut), price,
     openaiUsdDays: Math.round(openaiUsdDays * 100) / 100, otherOpenaiMonthUsd, openaiByAction: Object.fromEntries([...byAction].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, v]) => [k, Math.round(v * 100) / 100])),
-    allowanceUsd, ...f, morning };
+    allowanceUsd, allowanceNowUsd, ...f, morning };
   console.log(JSON.stringify(out, null, 2));
   if (WRITE) {
     const dir = examCacheRoot();
