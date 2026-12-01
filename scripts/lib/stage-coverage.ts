@@ -45,6 +45,10 @@ export function stagedOnNamesInCode(code: string): string[] {
   if (code.includes("__switchStagedOn") && !code.includes("export const STAGED_SWITCHES")) {
     for (const m of code.matchAll(/(?:\bname\s*=\s*|\bstaged\s*:\s*|\b\w*Staged\(\s*|\bg\(\s*)["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]/g)) out.add(m[1]);
   }
+  // 2026-12-01 作業員L（固め・D の relation-wire）: stagedOn(表[x].name) の形＝名前の表を通して段階で読むファイルは、表の name: "X"（stagedOn(表 の印）も段階で読む物に数える
+  if (/\bstagedOn\(\s*[A-Za-z_][\w.]*\[/.test(code) && !code.includes("export const STAGED_SWITCHES")) {
+    for (const m of code.matchAll(/\bname\s*:\s*["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]/g)) out.add(m[1]);
+  }
   return [...out].sort();
 }
 export function scanStagedOnNames(dir: string): string[] {
