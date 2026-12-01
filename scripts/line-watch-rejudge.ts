@@ -22,6 +22,8 @@ const APPLY = process.argv.includes("--apply");
 const DAYS = Number(arg("days", "30"));
 const SAMPLES = Number(arg("samples", "12"));
 const ONLY_REASON = arg("reason");
+// 2026-12-02 作業員L: 書き手が変わる番の一覧（会話 id・番の時刻・前→後）をファイルへ（手元だけ・リポジトリに置かない）
+const WRITER_OUT = arg("writer-out");
 const DAY = 86_400_000, HOUR = 3_600_000;
 const P = (s: string) => Date.parse(s);
 const iso = (n: number) => new Date(n).toISOString();
@@ -71,6 +73,7 @@ type Dec = { id: string; conversation_id: string; created_at: string; analyzed_m
   const updates: Array<{ id: number; patch: Record<string, unknown> }> = [];
   const samples: string[] = [];
   const writerMoves = new Map<string, number>(); // 2026-12-02 作業員L: 書き手の前→後（竹内さん・従業員・不明）
+  const writerChanged: Array<{ conv: string; at: string; from: string; to: string; src: string | null }> = [];
   let beforeN = 0, beforeAgree = 0, afterN = 0, afterAgree = 0, takBN = 0, takBA = 0, takAN = 0, takAA = 0, changed = 0;
   for (const t of turns) {
     const ev = evalWatchTurn(t, { msgs: mBy.get(t.conversation_id) ?? [], presses: pBy.get(t.conversation_id) ?? [], decisions: dBy.get(t.conversation_id) ?? [], nowMs });
@@ -95,13 +98,14 @@ type Dec = { id: string; conversation_id: string; created_at: string; analyzed_m
       const st = ev.window.texts.filter((x) => x.burst).map((x) => x.text).join(" / ");
       samples.push(`--- ${t.customer_turn_at.slice(0, 16)} ${t.conversation_id.slice(0, 8)} ${key}\n    brain=${t.brain_action ?? "-"}/${t.brain_reply_mode ?? "-"} 中身=${JSON.stringify(detail.staff_fact ?? [])}\n    案「${maskPII(String(t.draft_last ?? t.draft_first ?? "")).replace(/\n/g, " ").slice(0, 140)}」\n    人「${maskPII(st).replace(/\n/g, " ").slice(0, 160)}」`);
     }
-    { const wk = (x: unknown) => (x === "takeuchi" || x === "employee" ? x : "不明") as string; const b = `${wk(old.staff_writer)}→${wk(detail.staff_writer)}`; writerMoves.set(b, (writerMoves.get(b) ?? 0) + 1); }
+    { const wk = (x: unknown) => (x === "takeuchi" || x === "employee" ? x : "不明") as string; const b = `${wk(old.staff_writer)}→${wk(detail.staff_writer)}`; writerMoves.set(b, (writerMoves.get(b) ?? 0) + 1); if (wk(old.staff_writer) !== wk(detail.staff_writer)) writerChanged.push({ conv: t.conversation_id, at: t.customer_turn_at, from: wk(old.staff_writer), to: wk(detail.staff_writer), src: (detail.staff_writer_src as string | null) ?? null }); }
     updates.push({ id: t.id, patch: { ...ev.patch, verdict, verdict_detail: detail } });
   }
   const pct = (a: number, n: number) => (n ? `${Math.round((a / n) * 1000) / 10}%` : "—");
   console.log(`\n変わる行 ${changed}/${turns.length}`);
   console.log(`一致率（na を除く）: 前 ${beforeAgree}/${beforeN}＝${pct(beforeAgree, beforeN)} → 後 ${afterAgree}/${afterN}＝${pct(afterAgree, afterN)}｜竹内さんの番: 前 ${takBA}/${takBN}＝${pct(takBA, takBN)} → 後 ${takAA}/${takAN}＝${pct(takAA, takAN)}`);
-  console.log(`書き手（前→後）: ${[...writerMoves].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・")}`);
+  if (WRITER_OUT) { (await import("node:fs")).writeFileSync(WRITER_OUT, JSON.stringify(writerChanged, null, 1)); console.log(`書き手が変わる番 ${writerChanged.length} → ${WRITER_OUT}`); }
+  console.log(`書き手（前→後）:${[...writerMoves].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・")}`);
   console.log(`\n## 移り変わり（前 → 後）`);
   for (const [k, v] of [...moves].sort((a, b) => b[1] - a[1])) console.log(`  ${String(v).padStart(4)}  ${k}`);
   console.log(`\n## 見本（変わった番）`);
