@@ -1,0 +1,17 @@
+{
+  "note": "新しい仕組みの候補の扱いの表（作業員D・2026-12-02・統括役の頼み）。扱いは 作った／作らない／竹内さん待ち／未定。from+what が候補の鍵（mechanism-candidates.mechKeyOf）。from が「手で」の行は候補の元に出ない仕組み（もう作った物・待ちの事）の控え。晩の置き場の mechanism-candidates-decided.json（--decide で書く）が後から上書きする。埋めた元: handoffs.jsonl と 12/01〜12/02 のコミット",
+  "items": [
+    { "from": "手で", "what": "お客様の頼み事の地図（葉ごとに 答えた／約束を果たした／答え漏れ／約束の抜け／聞き返し）", "state": "作った", "where": "scripts/audit-asks-map.ts（晩の仕事・朝の1枚・gap-intake）", "switchName": "（記録だけ・スイッチなし）", "at": "2026-12-02", "by": "作業員D" },
+    { "from": "手で", "what": "頼み事の漏れの細分化（外れの見方の3つ＋数え方）", "state": "作った", "where": "scripts/audit-asks-gap-subdivide.ts（晩の仕事・gap-intake は material・aix_turn_as_reply・misread だけ）", "switchName": "（記録だけ）", "at": "2026-12-02", "by": "作業員D" },
+    { "from": "手で", "what": "物件の地図（送った物件と見積書・物件確認した・待ち合わせの照らし・見送りの網・読み違いの寄せ）", "state": "作った", "where": "作業員C の c-exam-1201（audit-property-map・--prod 60日）", "at": "2026-12-02", "by": "作業員C" },
+    { "from": "手で", "what": "竹内さんの決めの届きの表（届きの対象の絞り・別の道で届く決め）", "state": "作った", "where": "scripts/audit-decision-exam-align.ts（reachClassOf・DECISION_DELIVERY・晩の仕事）", "switchName": "（記録だけ）", "at": "2026-12-01", "by": "作業員D" },
+    { "from": "手で", "what": "約束の期限を営業日で数える（週末の遅れの直し）", "state": "作った", "where": "統括役 02dd15768（未 push）", "switchName": "PROMISE_DUE_BUSINESS_DAYS（既定 off）", "at": "2026-12-02", "by": "統括役" },
+    { "from": "手で", "what": "ブレインを OpenAI で回す（枠×0.95 で Claude に戻す）", "state": "作った", "where": "統括役 brain-openai-1202 の 1e3b9d2fa（未 push）", "switchName": "BRAIN_PROVIDER_OPENAI（既定 off）", "at": "2026-12-01", "by": "統括役" },
+    { "from": "手で", "what": "本番の OpenAI の月の枠を $200 にする env（OPENAI_ALLOWANCE_FROM 等が本番に無い＝今は $100）", "state": "竹内さん待ち", "note": "本番の env を変えるのは竹内さんの了承の後（12/02 統括役の見つけ）", "at": "2026-12-02", "by": "統括役" },
+    { "from": "手で", "what": "関係の地図を統括へつなぐ（約束の数・返事の速さ・深い質問・打った手と効き）", "state": "作った", "where": "app/lib/relation-wire.ts（fe30fc8b4）", "switchName": "RELATION_PROMISE_LINE／RELATION_REPLY_SPEED_LINE／RELATION_DEEP_LINE／RELATION_EFFECT_LINE（既定 off）", "at": "2026-12-01", "by": "作業員D" },
+    { "from": "手で", "what": "内覧の対象エリアの会社の事実（大阪府の外は対象外・尼崎と三ノ宮は内覧できる）", "state": "未定", "note": "竹内さん決め済み（12/01）・作るのは A に渡し済み", "at": "2026-12-02", "by": "統括役" },
+    { "from": "横展開", "what": "hearing で「こちらの前の通の種類（v4）」で分けた事実の1行（型 seed:ours-v4）", "state": "未定", "note": "A に渡し済み（12/02）", "at": "2026-12-02", "by": "統括役" },
+    { "from": "横展開", "what": "viewing_arrange で「こちらの前の通の種類（v4）」で分けた事実の1行（型 seed:ours-v4）", "state": "未定", "note": "A に渡し済み（12/02）", "at": "2026-12-02", "by": "統括役" },
+    { "from": "横展開", "what": "estimate で「こちらの前の通の種類（v4）」で分けた事実の1行（型 seed:ours-v4）", "state": "未定", "note": "A に渡し済み（12/02）", "at": "2026-12-02", "by": "統括役" }
+  ]
+}
