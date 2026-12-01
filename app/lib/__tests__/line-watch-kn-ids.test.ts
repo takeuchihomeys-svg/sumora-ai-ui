@@ -15,5 +15,8 @@ t("12件まで", (many?.summary as { ids: string[] }).ids.length === 12, many);
 const merged = mergeWatchMaterials({ brain: { rag: { knowledge: { n: 30 } } } }, [{ ...kn!, at: "2026-10-28T00:00:00Z" }]);
 t("前の材料（rag）を残して足す", !!merged.brain.rag && !!merged.brain.knIds, merged);
 
+// 2026-12-01 作業員A（D の見つけ）: 考え方の本のカードの id も要約に残る
+{ const ob = summarizeMaterialLog({ tag: "brain:owner-book", conversationId: "c1", scene: "ack", cards: ["aaaaaaaa1", "bbbbbbbb"], marks: null, ms: 10, timeout: false });
+  if (!ob || ob.key !== "ownerBook" || JSON.stringify((ob.summary as { ids: string[] }).ids) !== JSON.stringify(["aaaaaaaa", "bbbbbbbb"])) throw new Error("owner-book の要約"); console.log("  ✓ owner-book のカードの id が要約に残る"); }
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

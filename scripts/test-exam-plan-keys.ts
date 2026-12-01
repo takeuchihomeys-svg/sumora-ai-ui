@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { PLAN_KEYS, planOf } from "./lib/exam-plan-keys";
+import { PLAN_KEYS, planOf, intakeReadOf } from "./lib/exam-plan-keys";
 
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
@@ -42,5 +42,15 @@ t("brain-exam.ts は一覧を自分で持たず、この lib を読む（二重�
   const src = readFileSync(resolve(__dirname, "brain-exam.ts"), "utf8");
   assert.ok(!/const PLAN_KEYS\s*=/.test(src));
   assert.match(src, /from "\.\/lib\/exam-plan-keys"/);
+});
+t("2026-12-01 入口の統括の答えを短い形で答案に（案2・記録だけ）", () => {
+  const meta = { reply_mode: "auto_reply", conductor_intake: { answer: { scene: "question", roles: [], need: [], todos: [{ kind: "answer", what: "x" }, { kind: "aix", what: "y" }], doubt: { kind: "route", between: ["reply", "aix"] }, confidence: "mid", focus_read: { focus: "promise_keep" } }, ds: null, agree: null, ms: 1200, cacheRead: null, skippedDs: null } };
+  const b = planOf(meta) as { intake_read?: Record<string, unknown> };
+  assert.deepEqual(b.intake_read, { answered: true, scene: "question", todos: ["answer", "aix"], says_aix: true, focus: "promise_keep", doubt: "route:reply|aix", confidence: "mid", ms: 1200 });
+  assert.ok(!("conductor_intake" in b));
+  assert.deepEqual(intakeReadOf({ answer: null, ms: 4000 }), { answered: false, ms: 4000 });
+  assert.equal((intakeReadOf({ answer: { todos: [], roles: ["aix_desk"] } }) as { says_aix: boolean }).says_aix, true);
+  assert.equal(intakeReadOf(undefined), null);
+  assert.ok(!("intake_read" in planOf({ reply_mode: "auto_reply" })));
 });
 console.log(`\n${n} 件 ok`);

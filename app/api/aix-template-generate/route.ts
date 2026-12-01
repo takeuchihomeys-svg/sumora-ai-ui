@@ -1360,6 +1360,7 @@ export async function POST(req: NextRequest) {
     signalGuides: SIGNAL_CTA_GUIDES,
     contractPresent: !!tplContractNote,
   }) + (tplContractNote ? `${tplContractNote}\n\n` : "");
+  if (brainMetaSection.trim() && !isStaleMeta) noteWriterMark("aix_text_got_brain"); // 2026-12-01 作業員A（AIX の連携の地図の土台②・受け取りの印・記録だけ・中身は変えない）（ブレインの判断の注記が書き手に入った）
 
   // preferences が string の場合は配列化、null/undefined の場合は空配列
   // （string を配列スプレッドすると1文字ずつ分解され「広 / め / ・ / 綺 / 麗」になるバグ防止 — ragQuery側と同処理）
@@ -1483,14 +1484,14 @@ export async function POST(req: NextRequest) {
   // 2026-11-21 作業員L（台帳 #466・AIX_SECOND_FOCUS・既定 off・aix-second-focus.ts）: 統括の重点（返信の書き手には届いていた・2通目は配線なし）を2通目の書き手に1行
   if (aixSecondFocusOn()) {
     const fl = aixSecondFocusLine((brainMeta as Record<string, unknown> | null) ?? null);
-    if (fl) { aixChainNote = `${aixChainNote ?? ""}${fl}`; console.log(JSON.stringify({ tag: "aix-template-generate:second-focus", actionType })); }
+    if (fl) { noteWriterMark("aix_text_got_focus"); aixChainNote = `${aixChainNote ?? ""}${fl}`; console.log(JSON.stringify({ tag: "aix-template-generate:second-focus", actionType })); } // 2026-12-01 作業員A（AIX の連携の地図の土台②・受け取りの印・記録だけ・中身は変えない）（統括の重点）
   }
   // 2026-11-21 作業員L（台帳 #466・AIX_SECOND_DECIDED・既定 off・writer-decided-lines.ts）: 2通目に届いていなかった欄（事実の出所・こちら側・刺さった所）を1塊で。
   //   K2 と決めた: 置く順は L の塊が先・K2 の situation が後。SITUATION_WRITER_NOTE_AIX が on の時は「こちら側」を外す（中身が重なる）
   if (aixSecondDecidedOn()) {
     // 2026-11-21 作業員M の地図の今の状態（ROUTE_TO_BRIEF・指示書の route の欄）も同じ塊の後ろに（M と決めた置き場・状態が使える番だけ文字が入る）
     const dn = aixSecondDecidedNote((brainMeta as Record<string, unknown> | null) ?? null, { situationNoteOn: situationWriterNoteAixOn() })
-      + routeAimNoteForWriter((brainMeta as Record<string, unknown> | null)?.conductor_brief ?? null);
+      + (() => { const ra = routeAimNoteForWriter((brainMeta as Record<string, unknown> | null)?.conductor_brief ?? null); if (ra) noteWriterMark("aix_text_got_brief"); return ra; })(); // 2026-12-01 作業員A（AIX の連携の地図の土台②・受け取りの印・記録だけ・中身は変えない）（統括の指示書の地図の欄）
     if (dn) { aixChainNote = `${aixChainNote ?? ""}${dn}`; console.log(JSON.stringify({ tag: "aix-template-generate:second-decided", actionType, len: dn.length })); }
   }
   if (situationWriterNoteAixOn()) {

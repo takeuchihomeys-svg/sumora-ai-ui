@@ -86,6 +86,13 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRIEF_READ_EXTRA: "brief_read_extra", // 2026-11-30 作業員A（built_off の印・#674・指示書に入った読む口の数）
   AIX_CATALOG_LEARNED: "aix_catalog_learned", // 2026-12-01 作業員A（#367・ブレインの一覧のピッカーの行に学んだ1行を添えた番）
   AIX_DESK_COMMAND: "aix_desk_recheck", // 2026-12-01 作業員A（#332・AIX の統括が on で読み直しの口へ回した番）
+  STATION_OURS_SPLIT_LINE: "station_ours_split", // 2026-12-01 作業員A（駅×前の通の種類の記録の1行を足した番）
+  AIX_DESK_REVIEW_REPLY: "aix_desk_review", // 2026-12-01 作業員A（AIX の連携の地図の土台①）
+  CONDUCTOR_FOCUS_TO_BRAIN_WIDE: "focus_brain_wide", // 2026-12-01 作業員A（統括→ブレインの受け渡し 案1）
+  BRAIN_OWNER_BOOK: "owner_book_cards", // 2026-12-01 作業員A（D の見つけ）: 考え方の本で引いたカードが材料に入った番（記録だけ）
+  CONDUCTOR_ACK_KEEP_FOCUS: "focus_ack_keep", // 2026-12-01 作業員A（統括の層の外れ relation×T5）
+  MINDSET_FRESH_READ: "mindset_fresh", // 2026-12-01 作業員A（棚卸しの作り直し・前回の温度感を外した番）
+  COMPANY_FACT_PROACTIVE: "company_fact_proactive", // 2026-12-01 作業員A（棚卸しの作り直し・先回りの会社の事実の字数）
   UPTAKE_TO_AIX_DESK: "uptake_desk", // 2026-11-30 作業員A（訴求・AIX の統括に受け取られ方の1行を足した番）
   EQUIP_INSTALL_ONLY_SPLIT: "equip_install_only", // 2026-11-30 作業員A（#479・設備の答えで設置可の書き方だけの項目を言い分けた数）
   EQUIP_TEXT_LOOSE: "equip_text_loose", // 2026-11-30 作業員A（#479・設備の質問の答えで資料の言い換えから有るに上げた項目の数）

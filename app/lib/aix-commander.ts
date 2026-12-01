@@ -142,7 +142,18 @@ export function aixDeskConsultMode(env: Env = typeof process !== "undefined" ? p
 /** スタッフしか分からない気配（お客様の言葉）。会話・資料で答えられる質問も混ざる＝相談のきっかけだけ（決めるのは AIX の統括） */
 export const STAFF_ONLY_CUE_RE = /空(?:い|き)|募集|まだ(?:あり|あります|ある)|初期費用|見積|いくら|内覧|内見|見学|何時|何日|駐車場|ペット|入居(?:日|可能)|退去|審査|交渉|安く(?:なり|でき)|https?:\/\/|【物件の(?:画面|資料)/;
 
-export type ConsultTrigger = "contract_aix" | "scene_uncertain" | "no_ground" | "staff_only_cue" | "ack_positive_apply";
+export type ConsultTrigger = "contract_aix" | "scene_uncertain" | "no_ground" | "staff_only_cue" | "ack_positive_apply" | "conductor_aix" | "no_brief";
+/** 2026-12-01 作業員A（AIX の連携の地図の土台①・既定 off・段階の名簿）: ブレインが返信にした番でも、入口の統括が AIX と読んだ番・入口の読みが無い番を相談のきっかけに足す（記録だけ）。
+ *   試験の写し（答案30日）でブレインが返信にした番 146 のうち 65（45%）が当たる見込み＝相談（DeepSeek の安い型・名札 aix_desk_consult）が増える分は1回 約$0.001。印 aix_desk_review */
+export function aixDeskReviewReplyOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Env, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("AIX_DESK_REVIEW_REPLY", env, { kind: "off" }) : (env.AIX_DESK_REVIEW_REPLY ?? "").trim().toLowerCase() === "on";
+}
+/** 見直しのきっかけ（純関数）: 入口の統括のやる事に aix がある＝conductor_aix／入口の読みが無い＝no_brief */
+export function reviewReplyTriggers(intake: { todos?: ReadonlyArray<{ kind?: string | null }> | null } | null | undefined): ConsultTrigger[] {
+  if (!intake) return ["no_brief"];
+  return (intake.todos ?? []).some((t) => t?.kind === "aix") ? ["conductor_aix"] : [];
+}
 /** 2026-11-03 夜 竹内さんの決定 No.21（順番の表 12d）の AIX 側: お礼だけの番で、内覧後・見積書の後に前向きな一言が付いた時だけ、申込への AIX を相談の候補に出す。
  *  ブレイン側（作業員2・BRAIN_ACK_POSITIVE_APPLY）がその材料を渡した番＝decisions_1103 に "n21" がある番だけ。止める: AIX_DESK_ACK_APPLY を off（既定 off） */
 // 2026-11-06 作業員4（弱い所 112）: 試験 ack-apply-on2 で悪化0 → 既定 on（止める AIX_DESK_ACK_APPLY=off）

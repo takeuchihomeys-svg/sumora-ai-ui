@@ -15,6 +15,7 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   PENDING_CHECK_ANSWERED_GUARD: { mark: "pending_answered_guard", path: "draft", ledger: 829 },
   SHARED_REF_GUARD_1121: { mark: "shared_ref_guard", path: "draft", ledger: 454 },
   PROMISE_READ_UNIFIED: { mark: "promise_read_unified", path: "draft", ledger: 152 },
+  APPEAL_EFFECT_STUCK_LINE: { mark: "appeal_effect_stuck", path: "draft", ledger: 878 },
   AIX_SECOND_LEAN: { mark: "second_lean", path: "aix", ledger: 38 },
   AIX_SECOND_KNOWLEDGE: { mark: "second_knowledge", path: "aix", ledger: 51 },
   AIX_SECOND_LINK: { mark: "second_link", path: "aix", ledger: 94 },
@@ -24,3 +25,7 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   TWO_MESSAGE_SEND_TEMPLATE: { mark: "two_msg_tpl", path: "aix", ledger: 421 },
   RECOMMEND_APPEAL_POINTS: { mark: "appeal_points", path: "aix", ledger: 140 },
 };
+
+/** 2026-12-01 作業員A（AIX の連携の地図の土台②）: AIX の文の書き手が受け取った物の印（スイッチに付かない・記録だけ・exam-aix-text の行の writerMarks）
+ *   aix_text_got_brain＝ブレインの判断の注記（古くない時）／aix_text_got_focus＝統括の重点（AIX_SECOND_FOCUS）／aix_text_got_brief＝統括の指示書の地図の欄（AIX_SECOND_DECIDED） */
+export const AIX_TEXT_RECEIPT_MARKS = ["aix_text_got_brain", "aix_text_got_focus", "aix_text_got_brief"] as const;

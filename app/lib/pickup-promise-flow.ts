@@ -7,7 +7,10 @@
 import { isAckOnlyTurn, isAckOrReviewTurn, ackReviewAsAckOn } from "./ack-topic-scope";
 
 export function brainPickupPromiseFlowOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BRAIN_PICKUP_PROMISE_FLOW ?? "").trim().toLowerCase() === "on";
+  // 2026-12-01 作業員A（統括役の決め）: 段階の名簿で読む（本番で pct を入れられる）。画面からも読まれ得るので switch-stage を import せず、サーバーで置かれる
+  //   globalThis.__switchStagedOn の口を使う（company-facts と同じ）。口が無い所は今までと同じ env の =on だけ（既定 off）
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("BRAIN_PICKUP_PROMISE_FLOW", env, { kind: "off" }) : (env.BRAIN_PICKUP_PROMISE_FLOW ?? "").trim().toLowerCase() === "on";
 }
 /** 探す約束の語（audit-split-turns・PREV_PROMISE_OF の物件の約束と同じ網） */
 export const PICKUP_PROMISE_RE = /ピックアップ[^。！\n]{0,20}(?:お送り|させて頂きます|させていただきます)|出次第[^。！\n]{0,10}お送り|お探し(?:して|させて)/;
