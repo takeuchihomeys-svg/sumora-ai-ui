@@ -147,6 +147,14 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-12-02 作業員D（統括役の決め＝新しい仕組みの候補 #11・#32）: 竹内さんへの質問の閉じるの物差し（quality_daily owner_q:*）・連携の地図の見張り（読むだけ・--write なし＝cron_run_logs に書かない）
     { name: "竹内さんへの質問の物差し（quality_daily owner_q:*）", args: ["scripts/audit-owner-questions-metrics.ts", "--write"], timeoutMin: 2 },
     { name: "連携の地図の見張り（読むだけ）", args: ["scripts/linkage-watch.ts"], timeoutMin: 5 },
+    // 2026-12-02 作業員D（L から引き取り・統括役の決め＝新しい仕組みの候補 #19〜#30・#41）: 輪の表の「手」の段の台本を晩に（どれも LLM なし・DB に書かない・出力は画面か exam-cache だけ）
+    ...[
+      "audit-estimate-unsent-cause --days=30", "audit-estimate-reactions", "audit-estimate-body", "audit-estimate-handoff", // 見積 ①〜④
+      "audit-viewing-flow", "audit-viewing-stage", "audit-viewing-detail-promise --days=30", // 内覧 ①②④
+      "audit-pickup-understanding --days=30", "audit-pickup-condition", "audit-pickup-scores", // 物件出し ①〜③
+      "audit-learn-garbage", "audit-learn-material", // 学び ①②
+      "auto-send-line", // 自動返信の地図 ④（exam-cache/auto-send-line に日ごとの json・md）
+    ].map((c) => { const [s, ...a] = c.split(" "); return { name: `輪の表の手の段（${s}）`, args: [`scripts/${s}.ts`, ...a], timeoutMin: 15 }; }),
     { name: "穴の集め口（gap-intake.json）", args: ["scripts/gap-intake.ts", "--db", "--write"], timeoutMin: 5 },
     // 2026-12-01 作業員D（統括役の頼み・L から回した）: 新しい仕組みの候補の貯め口（横展開・輪の表・新しい土台／地図・外の調べの md・上位3を朝の1枚へ・決め済みは二度出さない）
     { name: "新しい仕組みの候補（mechanism-candidates.json）", args: ["scripts/audit-mechanism-candidates.ts", "--write"], timeoutMin: 2 },
