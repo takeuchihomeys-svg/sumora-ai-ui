@@ -47,4 +47,7 @@ assert.equal(alignConflicts([ds], many).rows.length, 0); // 6問以上に当た�
 assert.deepEqual(switchesOfDecision(ds, new Set(["MEETING_PLACE_LINE"])), ["MEETING_PLACE_LINE"]);
 const rm = reachByMarks(["a,meeting_place", "b", null, "meeting_place"], new Map([["dddddddd", ["meeting_place"]], ["eeeeeeee", ["x"]]]));
 assert.equal(rm.get("dddddddd"), 2); assert.equal(rm.get("eeeeeeee"), 0);
+// 別の道で届く決め（会社の事実・コード）は届きの穴にしない（12/01 夜 05129f81・59137816）
+const dd = alignGaps([], new Map([["05129f81", []], ["ffffffff", []]]), new Map([["05129f81", 0], ["ffffffff", 0]]), "2026-12-01");
+assert.deepEqual(dd.map((g) => g.what), ["決めffffffffがブレインに届いていない"]);
 console.log("decision-exam-align: ok");
