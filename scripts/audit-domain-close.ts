@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { DOMAIN_CLOSE_METRICS, domainCloseOf, domainCloseGaps, domainCloseMorningLine, type OnEvent } from "./lib/domain-close";
+import { DOMAIN_CLOSE_METRICS, DOMAIN_CLOSE_EXTRA, domainCloseOf, domainCloseGaps, domainCloseMorningLine, type OnEvent } from "./lib/domain-close";
 
 (async () => {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
@@ -20,9 +20,11 @@ import { DOMAIN_CLOSE_METRICS, domainCloseOf, domainCloseGaps, domainCloseMornin
     for (const r of (data ?? []) as Array<{ id: number; area: string | null; switch_name: string | null }>) items.set(r.id, r);
   }
   const events: OnEvent[] = evs.map((e) => ({ itemId: e.item_id, at: e.at, area: items.get(e.item_id)?.area ?? null, switchName: items.get(e.item_id)?.switch_name ?? null }));
-  const metrics = [...new Set(Object.values(DOMAIN_CLOSE_METRICS).map((m) => m.metric))];
+  // 2026-12-01: 分野ごとに複数の物差し（DOMAIN_CLOSE_EXTRA）と、差で見る相手（minus・同じ scope）も読む
+  const allM = [...Object.values(DOMAIN_CLOSE_METRICS), ...Object.values(DOMAIN_CLOSE_EXTRA).flat()];
+  const metrics = [...new Set(allM.flatMap((m) => [m.metric, ...(m.minus ? [m.minus] : [])]))];
   const { data: q } = await sb.from("quality_daily").select("day, metric, scope, value, n").in("metric", metrics).gte("day", since45).limit(10000);
-  const scopeOf = new Map(Object.values(DOMAIN_CLOSE_METRICS).map((m) => [m.metric, m.scope]));
+  const scopeOf = new Map(allM.flatMap((m) => [[m.metric, m.scope] as [string, string], ...(m.minus ? [[m.minus, m.scope] as [string, string]] : [])]));
   const series = new Map<string, Array<{ day: string; value: number; n: number | null }>>();
   for (const r of (q ?? []) as Array<{ day: string; metric: string; scope: string; value: number | string; n: number | null }>) { if (r.scope !== scopeOf.get(r.metric)) continue; series.set(r.metric, [...(series.get(r.metric) ?? []), { day: String(r.day).slice(0, 10), value: Number(r.value), n: r.n }]); }
   const rows = domainCloseOf(events, series);
