@@ -66,8 +66,47 @@ const COST_R7_RE = /頭金/;
 const CONSIDER_R7_RE = /折り返(?:し|します)|決め(?:て|次第)[^。\n]{0,6}(?:連絡|返信|折り返)/;
 export function replySceneR7Enabled(env: Record<string, string | undefined> = process.env): boolean { return env.REPLY_SCENE_R7 !== "off"; }
 
-/** 番の文（連投は改行でつないだ物）から場面を1つ決める。evidence は当たった理由 */
-export function resolveReplyScene(i: { customerText: string }): { scene: ReplyScene; evidence: string } {
+// 2026-12-01 作業員A（#887・統括役の決め・w2-conductor の 8巡目の網 11/04 を今の main の上に作り直した）: 「その他」を減らす場面の網（候補の網だけ・判断はブレイン）。
+//   当てるのは前の決め方で「その他」になった番だけ（電話・空の番は除く）。手元の写し 348問で「その他」37 のうち 16 を付け替え（内覧7・条件4・検討2・お礼3）。
+//   REPLY_SCENE_R8＝off（既定）｜count（統括の数え・重みの当たり・統括メタだけ＝purpose "count" の呼び出しだけ）｜on（返信の材料にも）。
+//   on の前に、夜に 365日の発言で場面が変わる番を全部読む監査（w2 の scripts/audit-r8-scene-words.ts の形）で目で確かめる
+//   a お礼の語の取りこぼし: カッコの絵文字の文字「(ぴえん)」・拝見させて頂きます・確認いたします・お願います → お礼
+//   b 物件に乗り気・行きたい／e 日にちだけの返事「29日大丈夫です」 → 内覧
+//   c 物件への断り・感想「パスで」「前の方が好き」／d 探しの依頼「もう少し送って」 → 条件／滞納・セーフティ・決めていきたい → 申込
+export type ReplyScenePurpose = "count" | "material";
+export function replySceneR8Mode(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): "off" | "count" | "on" { const v = (env.REPLY_SCENE_R8 ?? "").trim().toLowerCase(); return v === "on" ? "on" : v === "count" ? "count" : "off"; }
+export function replySceneR8Enabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}, purpose: ReplyScenePurpose = "material"): boolean { const m = replySceneR8Mode(env); return m === "on" || (m === "count" && purpose === "count"); }
+const ACK_STRIP_R8_RE = /[(（][^()（）\n]{1,12}[)）]|拝見(?:させて)?(?:頂|いただ)きます|確認(?:いた|致)します|お願います|迅速に(?:ご)?対応(?:して)?(?:頂|いただ)き/g;
+const APPLY_R8_RE = /滞納|セーフティ|ダメだと思って(?:い|な)|審査(?:に)?(?:落ち|通らな)|(?:ほぼ|もう)決め(?:て|たい)|決めていきたい/;
+const COND_R8_RE = /もう少し(?:送|紹介|探)|送って(?:ください|下さい|ほしい|欲しい)|探す(?:の|こと)?(?:を)?お願い|パスで|パスします|前の(?:方|ほう|物件|お部屋)が(?:好|良|い)|予算オーバー|狭(?:い|すぎ)|大阪府内|[0-9]{1,2}月(?:中|頃|ごろ|くらい)/;
+const VIEWING_R8_RE = /気になり(?:ます|まし)|(?:行き|いき)たい|見て?みたい|見に(?:行|い)きたい|伺え(?:そう|ます)|つきました|[0-9]{1,2}\s*日(?:で(?:したら|あれば)|なら|大丈夫|OK|でも)/i;
+const COND_PREF_R8_RE = /(?:が|だと|なら)(?:いい|良い|嬉しい|うれしい)(?:です|んです|な|かな)|(?:アクセス|通勤|通い)(?:し|が)?(?:やすい|良い|いい)|不便(?:だった|でした)/;
+/** 8巡目の網（R8 が効く時だけ呼ぶ）。依頼・断り（条件）を乗り気（内覧）より先に見る（「おすすめあれば見てみたい」は条件） */
+export function sceneR8(text: string): { scene: ReplyScene; evidence: string } | null {
+  const t = String(text ?? "").normalize("NFKC").trim();
+  if (!t) return null;
+  if (APPLY_R8_RE.test(t)) return { scene: "apply", evidence: "apply_r8" };
+  if (/見送(?:ろ|り|る)|様子を見(?:ます|て)/.test(t)) return { scene: "considering", evidence: "considering_r8" };
+  if (/(?:というの|の)が気にな/.test(t)) return { scene: "conditions", evidence: "concern_r8" };
+  if (COND_R8_RE.test(t) || /(?:物件|お部屋|部屋)[^。\n]{0,6}あれば/.test(t)) return { scene: "conditions", evidence: "conditions_r8" };
+  // 12/01 作り直しで足した（作業員C の効く問題 q008・q010・q439 が前の R8 でも その他 のままだった）: 希望の言い方（「〜がいいです」「〜だと嬉しい」「アクセスしやすい」「不便だった」）→ 条件
+  if (COND_PREF_R8_RE.test(t.replace(/\s+/g, ""))) return { scene: "conditions", evidence: "preference_r8" };
+  // 12/01 作り直しで足した（q107「実際に見て決めたい」）
+  if (/見て(?:から)?決め(?:たい|ます|ようと)|実際に見(?:て|に)/.test(t)) return { scene: "viewing", evidence: "see_to_decide_r8" };
+  if (VIEWING_R8_RE.test(t)) return { scene: "viewing", evidence: "viewing_r8" };
+  // a: お礼の語の取りこぼし（カッコの絵文字の文字・拝見させて頂きます 等を外すと、短いお礼だけが残る）
+  const core = t.replace(/[\s!！。、.~〜ー]/g, "").replace(ACK_STRIP_R8_RE, "");
+  if (core.length <= 40 && (ACK_RE.test(core) || /有難う|拝見/.test(t)) && !APPRAISAL_RE.test(core) && core.replace(ACK_STRIP_RE, "").length <= 3) return { scene: "ack", evidence: "short_ack_r8" };
+  return null;
+}
+
+/** 番の文（連投は改行でつないだ物）から場面を1つ決める。evidence は当たった理由。purpose＝count は統括の数え（R8 が count の時も効く） */
+export function resolveReplyScene(i: { customerText: string; purpose?: ReplyScenePurpose }): { scene: ReplyScene; evidence: string } {
+  const base = resolveReplySceneBase(i);
+  if (base.scene !== "other" || base.evidence === "phone" || base.evidence === "empty" || !replySceneR8Enabled(undefined, i.purpose ?? "material")) return base;
+  return sceneR8(i.customerText) ?? base;
+}
+function resolveReplySceneBase(i: { customerText: string }): { scene: ReplyScene; evidence: string } {
   const original = String(i.customerText ?? "");
   const raw = original.normalize("NFKC");
   const t = raw.replace(/⁣/g, "").trim();
