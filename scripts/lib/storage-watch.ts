@@ -7,7 +7,7 @@
 //     ③ 中身が残る: 名前のある枝に乗っている（枝は消さない）か、HEAD が main か別の枝に入っている
 //     ④ 台帳の開いた行（todo〜on・waiting_owner・blocked）の題・次の一手に、作業場所の名前か枝の名前が出てこない
 export const FREE_ALERT_GB = 15;
-export const PROTECTED_WORKTREES: readonly string[] = ["exam-night", "merge-1130", "a-aix-1123", "todo-old-1124", "train-1112", "c-exam-1201", "d-relation-1201"];
+export const PROTECTED_WORKTREES: readonly string[] = ["exam-night", "merge-1130", "a-aix-1123", "todo-old-1124", "train-1112", "c-exam-1201", "d-relation-1201", "cursor-ext", "base-c982"]; // 12/01 統括役: cursor-ext・base-c982 も今使っている
 /** 記録していない変更のうち雑音として数えない物（棚卸し 12/01 の L の見立てと同じ） */
 export const NOISE_RE = /(^|\/)(gate-excluded\.json|rules_digest_review\.md|tmp-[^/]*\.ts|kb-[^/]*\.json)$/;
 /** 動画編集 AI の一時フォルダ（Python の mkdtemp の既定 tmpXXXX・名前に動画の語）。Temp の数とは別に出す */
@@ -29,10 +29,13 @@ export function safeOf(w: WorktreeInfo, o: { nowMs: number; openLedgerText: stri
   return { name: w.name, safe: why.length === 0, why, sizeBytes: w.sizeBytes, branch: w.branch };
 }
 const gb = (b: number | null | undefined) => (b == null ? "—" : `${Math.round((b / 1024 ** 3) * 10) / 10}GB`);
-/** 消す手順（竹内さんに聞いてから）。node_modules のつなぎ（本体へのジャンクション）を先に外す＝11/04 の事故の教え */
+/** 消す手順（竹内さんに聞いてから）。node_modules のつなぎ（本体へのジャンクション）を先に外す＝11/04 の事故の教え
+ *  2026-12-01 作業員D（片付けで起きた事）: node_modules が本物のフォルダで、その中の包み（pdfjs-dist・rimraf・@napi-rs/canvas）だけが本体へのつなぎだった作業場所があり、
+ *  worktree remove がつなぎをたどって本体の3つの包みの中身を消した（exam-cloud の同じ版から写して戻した）。node_modules の中も含め、作業場所の中のつなぎを全部探して先に外す */
 export function removeSteps(repoRoot: string, names: readonly string[]): string[] {
   const root = repoRoot.replace(/\//g, "\\");
   return names.flatMap((n) => [
+    `powershell -c "Get-ChildItem -Recurse -Force -Attributes ReparsePoint '${root}\\.claude\\worktrees\\${n}' | ForEach-Object { cmd /c rmdir $_.FullName }"   ← 中のつなぎを全部外す（node_modules の中も・中身は消さない）`,
     `cmd /c rmdir "${root}\\.claude\\worktrees\\${n}\\node_modules"   ← つなぎだけ外す（中身は消さない）`,
     `git -C "${root}" worktree remove ".claude/worktrees/${n}"   ← 枝は消さない`,
   ]);

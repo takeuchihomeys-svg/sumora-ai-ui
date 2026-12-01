@@ -14,7 +14,7 @@ assert.equal(safeOf(W({ branch: null, headInBranch: false }), { nowMs: now, open
 assert.equal(safeOf(W({}), { nowMs: now, openLedgerText: "作業場所 old-1110 に途中が残っている" }).safe, false);
 assert.equal(safeOf(W({ branch: "feat/admin-link" }), { nowMs: now, openLedgerText: "枝 feat/admin-link（3c9e15c7f）" }).safe, false);
 const st = removeSteps("C:/r", ["a"]);
-assert.ok(st[0].startsWith(String.raw`cmd /c rmdir "C:\r\.claude\worktrees\a\node_modules"`) && st[1].includes("worktree remove"));
+assert.ok(st[1].startsWith(String.raw`cmd /c rmdir "C:\r\.claude\worktrees\a\node_modules"`) && st[2].includes("worktree remove") && st[0].includes("ReparsePoint"));
 assert.ok(storageMorningLine({ freeBytes: 10 * 1024 ** 3, worktrees: 0, worktreeBytes: null, tempOldBytes: null, videoTempBytes: null, safe: [], full: false }).includes("⚠"));
 assert.ok(!storageMorningLine({ freeBytes: 40 * 1024 ** 3, worktrees: 0, worktreeBytes: null, tempOldBytes: null, videoTempBytes: null, safe: [], full: false }).includes("⚠"));
 assert.equal(fullRunDue(Date.parse("2026-12-06T14:00:00Z"), 40 * 1024 ** 3), true); // 日曜の晩（JST 23時）
