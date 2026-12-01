@@ -139,6 +139,10 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-12-01 作業員D（統括役の頼み・竹内さん「ブレインと連携して細かく」）: 竹内さんの決め × 試験の正解 × ブレインへの届き（decision-exam-align.json・gap-intake の前）
     { name: "竹内さんの決めと試験の正解・届き（decision-exam-align.json）", args: ["scripts/audit-decision-exam-align.ts", "--days=7", "--write"], timeoutMin: 10 },
     { name: "効いた直しの型を広げる案（fix-pattern-spread.json・KB 0f38f47f）", args: ["scripts/audit-fix-pattern-spread.ts", "--days=30", "--write"], timeoutMin: 5 },
+    // 2026-12-01 作業員D（統括役の頼み）: ストレージの見張り（毎晩は C の空きだけ・日曜の晩と空きが 15GB を切った晩は全部・何も消さない）
+    { name: "ストレージの見張り（storage-watch.json）", args: ["scripts/audit-storage-watch.ts", "--write"], timeoutMin: 40 },
+    // 2026-12-01 作業員D（統括役の頼み・土台 n.asks）: お客様の頼み事の地図（本番の会話 30日・200件・葉ごとに答えた／約束を果たした／答え漏れ／約束の抜け／聞き返し）。gap-intake より前に並べる必要は無い（次の晩に読む）
+    { name: "お客様の頼み事の地図（asks-map.json）", args: ["scripts/audit-asks-map.ts", "--db", "--days=30", "--n=200", "--write"], timeoutMin: 15 },
     { name: "穴の集め口（gap-intake.json）", args: ["scripts/gap-intake.ts", "--db", "--write"], timeoutMin: 5 },
     // 2026-11-30 作業員L（統括役の頼み）: 完成度の1行（輪の表・gap-intake の後・朝の1枚の一番上・止まった段は次の晩の gap-intake が穴として読む）
     { name: "完成度の1行（completeness.json）", args: ["scripts/audit-completeness.ts", "--db", "--write"], timeoutMin: 3 },

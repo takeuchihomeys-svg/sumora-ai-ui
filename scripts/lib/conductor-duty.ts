@@ -67,6 +67,7 @@ export function dutyRowsWithFoundations(base: readonly DutyRow[], foundations: R
 /** 2026-12-01 作業員D（台帳 #878・統括役の決めたつなぎ先・app/lib/relation-wire.ts）: 関係の地図の4つの欄を土台の下へ（土台の行・A の PART_KEYS_1130 は触らない） */
 export const PART_KEYS_RELATION_1201: Readonly<Record<string, readonly string[]>> = {
   "n.promise": ["relation_promise"], "n.trust": ["relation_reply_speed", "relation_deep"], "n.appeal": ["relation_effect"],
+  "n.asks": ["asks_map"], // 2026-12-01 作業員D: お客様の頼み事の地図（scripts/audit-asks-map.ts・晩の数え・まだブレインには渡さない）
 };
 export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => {
   const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? [])];

@@ -23,6 +23,7 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
   const loop = rd<{ gaps?: Gap[] }>(join(C, "loop-table.json")); // 2026-11-30: 輪の表の「無い」「手」の段
   const dc = rd<{ gaps?: Gap[] }>(join(C, "domain-close.json")); // 2026-11-30: 分野ごとの閉じるで「直っていない」
   const dea = rd<{ gaps?: Gap[] }>(join(C, "decision-exam-align.json")); // 2026-12-01 作業員D: 竹内さんの決めと試験の正解の食い違い（counting）・ブレインに届いていない決め（material）
+  const asm = rd<{ gaps?: Gap[] }>(join(C, "asks-map.json")); // 2026-12-01 作業員D: お客様の頼み事の地図（答え漏れ・約束の抜け・聞き返し）
   const fps = rd<{ gaps?: Gap[] }>(join(C, "fix-pattern-spread.json")); // 2026-12-01 作業員D: 効いた直しの型を広げる案（KB 0f38f47f）
   const cpl = rd<{ gaps?: Gap[] }>(join(C, "completeness.json")); // 2026-11-30: 完成度の段が7日止まった物（前の晩の audit-completeness）
   const chkF = latest(/\.check-conductor\.json$/); // 2026-11-30: 統括の判断の外れ（晩の check-conductor --out）
@@ -37,6 +38,7 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
     ...((dc?.gaps ?? []) as Gap[]),
     ...((dea?.gaps ?? []) as Gap[]),
     ...((fps?.gaps ?? []) as Gap[]),
+    ...((asm?.gaps ?? []) as Gap[]),
     ...((cpl?.gaps ?? []) as Gap[]),
     ...(chk ? gapsFromConductorCheck(chk, day) : []),
   ];
