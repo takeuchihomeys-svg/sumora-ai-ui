@@ -4293,12 +4293,28 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         nearFocus = near?.near ?? null;
       }
       try { const cf = await import("@/app/lib/conductor-focus"); if (cf.conductorFocusMode() !== "off" && cf.focusGuardOn()) materialMarks.focus_guard = 1; } catch { /* 印だけ */ } // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）（決まりが入口の統括の指示文に入った番・全部の番に同じ文＝効きは答えの比べ）
+      // 2026-12-01 作業員D（台帳 #878・関係の地図を統括へ・RELATION_PROMISE_LINE／RELATION_REPLY_SPEED_LINE／RELATION_DEEP_LINE／RELATION_EFFECT_LINE・4本とも既定 off・段階で読む）:
+      //   約束の数＝こちら側の状態の「開いている約束」の行に足す（conductor.our_side）・返事の速さ／深い質問＋催促／手の後の反応＝入口の統括の材料の1行（conductor.focus）。
+      //   事実だけ（重みは #878 ③）。申込以降は出さない。駅の絞りは relation-wire の RELATION_STATIONS（今は全部の番・12/01 夜の A の数を見て差し替える）
+      const relW = await (async () => { try {
+        if (!turnAt0 || isPostApplyStatus(convStatus)) return null;
+        const rw = await import("@/app/lib/relation-wire");
+        const want = rw.RELATION_PARTS.filter((p) => rw.relationOn(p));
+        if (!want.length) return null;
+        const station = rw.RELATION_PARTS.some((p) => rw.RELATION_STATIONS[p]) ? (await import("@/app/lib/apply-route-map")).resolveRouteNode({ stage: customerState?.stage ?? null, searching: customerState?.searching ?? null, ledger: brainLedger.facts, routeType: routeTypeNow ?? null }).node : null;
+        const ourSideOn = (await import("@/app/lib/conductor-our-side")).conductorOurSideOn();
+        const on = Object.fromEntries(rw.RELATION_PARTS.map((p) => [p, want.includes(p) && rw.relationStationAllowed(p, station) && (p !== "promise" || ourSideOn)])) as Record<import("@/app/lib/relation-wire").RelationPart, boolean>;
+        const w = rw.relationWireOf({ entries: brainLedger.entries, msgs: typedMessages.map((m) => ({ sender: m.sender, text: m.text, createdAt: m.created_at })), nowMs: Date.parse(turnAt0), on });
+        for (const [k, v] of Object.entries(w.marks)) if (v) materialMarks[k] = v;
+        console.log(JSON.stringify({ tag: "brain:relation-wire", conversationId, on: want, station, marks: w.marks }));
+        return w;
+      } catch (e) { console.warn("[brain-core] relation-wire skipped:", e instanceof Error ? e.message : String(e)); return null; } })();
       return runConductorIntake({
         conversationId, turnAt: turnAt0, customerTurn: unrepliedTurn.text ?? "", lastStaff: lastStaffTxt,
         // 2026-11-11 作業員4（弱い所 565・568・KB P1 bfb1d47d）: CONDUCTOR_OUR_SIDE=on（既定 off）の時だけ、こちら側の状態（開いている約束・直前の AIX とピッカー・送った物件）を先頭に
         ledgerBlock: [
           (await import("@/app/lib/conductor-our-side")).conductorOurSideOn() && turnAt0
-            ? (await import("@/app/lib/conductor-our-side")).ourSideBlock({ msgs: typedMessages, aix: aixLogs.filter((a): a is AixLog & { aix_type: string } => !!a.aix_type), nowMs: Date.parse(turnAt0) })
+            ? (await import("@/app/lib/conductor-our-side")).ourSideBlock({ msgs: typedMessages, aix: aixLogs.filter((a): a is AixLog & { aix_type: string } => !!a.aix_type), nowMs: Date.parse(turnAt0), ...(relW?.promiseTally ? { promiseTally: relW.promiseTally } : {}) })
             : "",
           factsForConductor.length ? factLedgerBlock(factsForConductor as unknown as Parameters<typeof factLedgerBlock>[0], Date.now()) : "",
         ].filter(Boolean).join("\n\n"),
@@ -4319,7 +4335,8 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
           // 2026-11-21 作業員L（KB 56691196「試験と連動して統括を鍛える」・統括役の決め）: 場面と近さで当たった学び（型・竹内さんの一手・なぜ）を最大3行。
           //   CONDUCTOR_LESSONS=shadow（既定）は読んで記録だけ（材料に渡さない）・on は入口の統括の材料に・off は読まない。試験の問題の元の会話は外す（conductor-lessons-server）
           // 2026-11-23 作業員L（統括役の決め B）: shadow（記録だけ）は待たない＝読み終わった物だけ後で記録（meta を組む時に読み終わっていれば残る・遅れ0）。on と試験は今まで通り待つ
-          await (async () => { try { const cl = await import("@/app/lib/conductor-lessons"); if (cl.conductorLessonsMode() !== "on" && cl.lessonsShadowNoWait()) { void lessonsP.then((got) => { if (!got) return; lessonsRec = got.rows; console.log(JSON.stringify({ tag: "brain:conductor-lessons", conversationId, mode: got.mode, nowait: true, ids: cl.lessonsDigest(got.rows) })); }).catch(() => {}); return ""; } const got = await lessonsP; if (!got) return ""; const { mode, rows } = got; lessonsRec = rows; console.log(JSON.stringify({ tag: "brain:conductor-lessons", conversationId, mode, ids: cl.lessonsDigest(rows) })); return mode === "on" ? cl.lessonsMaterialLine(rows) : ""; } catch { return ""; } })()].filter(Boolean).join("／"), ruleMeta: "", nearFocus,
+          await (async () => { try { const cl = await import("@/app/lib/conductor-lessons"); if (cl.conductorLessonsMode() !== "on" && cl.lessonsShadowNoWait()) { void lessonsP.then((got) => { if (!got) return; lessonsRec = got.rows; console.log(JSON.stringify({ tag: "brain:conductor-lessons", conversationId, mode: got.mode, nowait: true, ids: cl.lessonsDigest(got.rows) })); }).catch(() => {}); return ""; } const got = await lessonsP; if (!got) return ""; const { mode, rows } = got; lessonsRec = rows; console.log(JSON.stringify({ tag: "brain:conductor-lessons", conversationId, mode, ids: cl.lessonsDigest(rows) })); return mode === "on" ? cl.lessonsMaterialLine(rows) : ""; } catch { return ""; } })(),
+          relW?.focusLine ?? "" /* 2026-12-01 作業員D（#878 ②③④・RELATION_*_LINE＝既定 off）: 関係の数の事実の1行（重点の材料） */].filter(Boolean).join("／"), ruleMeta: "", nearFocus,
       });
     }).catch(() => null);
   }

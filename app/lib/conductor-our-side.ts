@@ -104,7 +104,8 @@ export function vacatingRoomsOf(o: { msgs: ReadonlyArray<OurSideMsg>; aix: Reado
 /** 2026-11-24 作業員A: 統括の行の「束 N回」に送った件数も並べる（既定 off） */
 export const sendCountByItemsOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.SEND_COUNT_BY_ITEMS ?? "").trim().toLowerCase() === "on";
 export const ourSideCheckedOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.OUR_SIDE_CHECKED ?? "").trim().toLowerCase() === "on";
-export function ourSideBlock(o: { msgs: ReadonlyArray<OurSideMsg>; aix: ReadonlyArray<OurSideAix>; nowMs: number; withChecked?: boolean }): string {
+/** 2026-12-01 作業員D（#878 ①・RELATION_PROMISE_LINE=on の時だけ呼ぶ側が渡す・既定 off＝1字も変わらない）: promiseTally＝関係の地図の約束の数（守った・遅れ・期日過ぎ・まだ）を「開いている約束」の行の後ろに足す（別の欄は作らない・relation-wire.ts） */
+export function ourSideBlock(o: { msgs: ReadonlyArray<OurSideMsg>; aix: ReadonlyArray<OurSideAix>; nowMs: number; withChecked?: boolean; promiseTally?: string }): string {
   const msgs = [...o.msgs].filter((m) => Date.parse(m.created_at) <= o.nowMs).sort((a, b) => a.created_at.localeCompare(b.created_at));
   const aix = [...o.aix].filter((a) => Date.parse(a.sent_at ?? a.created_at) <= o.nowMs).sort((a, b) => (a.sent_at ?? a.created_at).localeCompare(b.sent_at ?? b.created_at));
   const lines: string[] = [];
@@ -120,7 +121,7 @@ export function ourSideBlock(o: { msgs: ReadonlyArray<OurSideMsg>; aix: Readonly
   // 2026-11-12 作業員4: 約束の読みを promise-read に寄せる（PROMISE_READ_UNIFIED=on・既定 off は上の今の読み）
   let unifiedKind: string | null = null;
   if (promiseReadUnifiedOn()) { const p = lastOpenPromise({ msgs, aix, nowMs: o.nowMs, days: 3650 }); promise = p ? { text: p.sentence.slice(0, 50), at: p.at } : null; unifiedKind = p ? PROMISE_READ_KIND_JA[p.kind] : null; if (p) notePromiseRead("conductor_our_side"); } // 2026-11-30 作業員A（#152・統括役の決め）: 統一の読みで約束を見つけた所の記録だけの印（中身は変えない）
-  lines.push(promise ? `・開いている約束: ${unifiedKind ?? promiseKindOf(promise.text)}の約束「${promise.text}」（${ago(o.nowMs, promise.at)}・結果はまだ送っていない）` : "・開いている約束: なし");
+  lines.push((promise ? `・開いている約束: ${unifiedKind ?? promiseKindOf(promise.text)}の約束「${promise.text}」（${ago(o.nowMs, promise.at)}・結果はまだ送っていない）` : "・開いている約束: なし") + (o.promiseTally ?? ""));
   // ② 直前の AIX
   const last = aix[aix.length - 1];
   if (last) {
