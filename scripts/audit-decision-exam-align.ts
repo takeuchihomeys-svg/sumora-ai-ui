@@ -49,7 +49,7 @@ const listOf = <T>(j: unknown): T[] => (Array.isArray(j) ? j : ((j as { problems
   console.log(`穴 ${gaps.length}（食い違い＝counting・届いていない＝material）`);
   if (flag("write")) {
     const f = join(examCacheRoot(), "decision-exam-align.json");
-    writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), day, decisions: ds.length, problems: probs.length, linked: Object.fromEntries(linked), rows, reach: reach ? Object.fromEntries(reach) : null, gaps }, null, 1));
+    writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), day, decisions: ds.length, problems: probs.length, linked: Object.fromEntries(linked), rows, reach: reach ? Object.fromEntries(reach) : null, gaps, morning: `- 竹内さんの決めと試験の正解（決め ${ds.length}・問題と当たった決め ${linked.size}）: 食い違い ${rows.length}${rows.length ? `（${rows.slice(0, 3).map((r) => `${r.kb}×${r.problem}`).join("・")}）` : ""}・ブレインに届いていない決め ${reach ? [...reach.values()].filter((n) => n === 0).length : "（数えていない）"}` }, null, 1));
     console.log(`書いた: ${f}`);
   }
   if (!existsSync(join(process.cwd(), "scripts", "brain-exam", "problems.json"))) console.log("（problems.json が無い＝場面は spec の type）");
