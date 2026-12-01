@@ -6,7 +6,10 @@
 import { sentencesOf, tagSentence, type SentenceTag } from "../../app/lib/compose-blueprint";
 
 export const REPLY_PARTS = ["受け", "答え", "約束", "次の一手", "寄り添い", "締め"] as const;
-export type ReplyPart = typeof REPLY_PARTS[number];
+/** 細かい部品（AIX の文の2通目用・2026-12-01 統括役の頼み）: 次の一手を 訴求（物件を勧める）・誘い（内覧・申込）・問い に分ける */
+//   2026-12-01 AIX の2通目を読んで: info は「事実」（物件の事実で推す文）・申込してお部屋を抑えるの文（札は promise）は「誘い」
+export const FINE_PARTS = ["受け", "答え", "事実", "約束", "訴求", "誘い", "問い", "寄り添い", "締め"] as const;
+export type ReplyPart = typeof REPLY_PARTS[number] | typeof FINE_PARTS[number];
 /** 文の札 → 部品（list・other は部品にしない＝定型の行と読めない文） */
 export const TAG_TO_PART: Readonly<Partial<Record<SentenceTag, ReplyPart>>> = {
   opener: "受け", greet: "受け", ack: "受け", thanks: "受け",
@@ -16,18 +19,26 @@ export const TAG_TO_PART: Readonly<Partial<Record<SentenceTag, ReplyPart>>> = {
   support: "寄り添い",
   close: "締め",
 };
-/** 1つの文（または複数の通）の部品の並び（続く同じ部品は1つにまとめる） */
-export function partsOf(texts: string | ReadonlyArray<string>): ReplyPart[] {
+export const TAG_TO_FINE_PART: Readonly<Partial<Record<SentenceTag, ReplyPart>>> = { ...TAG_TO_PART, info: "事実", appeal: "訴求", cta_viewing: "誘い", cta_apply: "誘い", ask: "問い" };
+/** 細かい部品の1文（札が promise でも「お申込…抑えさせて」は申込の誘い） */
+export function finePartOf(s: string): ReplyPart | undefined {
+  const tag = tagSentence(s);
+  if (tag === "promise" && /お申込|申込し/.test(s) && /抑え|押さえ/.test(s)) return "誘い";
+  return TAG_TO_FINE_PART[tag];
+}
+/** 1つの文（または複数の通）の部品の並び（続く同じ部品は1つにまとめる）。fine＝細かい部品 */
+export function partsOf(texts: string | ReadonlyArray<string>, o: { fine?: boolean } = {}): ReplyPart[] {
+
   const out: ReplyPart[] = [];
   for (const t of typeof texts === "string" ? [texts] : texts) {
-    for (const s of sentencesOf(t)) { const p = TAG_TO_PART[tagSentence(s)]; if (p && out[out.length - 1] !== p) out.push(p); }
+    for (const s of sentencesOf(t)) { const p = o.fine ? finePartOf(s) : TAG_TO_PART[tagSentence(s)]; if (p && out[out.length - 1] !== p) out.push(p); }
   }
   return out;
 }
 export type AssemblyCompare = { staff: ReplyPart[]; draft: ReplyPart[]; missing: ReplyPart[]; extra: ReplyPart[]; orderOff: string[] };
 /** 竹内さんの通と下書きを部品で照らす。順番違い＝両方にある部品の組で、前後が逆の組（"答え>受け"＝竹内さんは答えが先・下書きは受けが先） */
-export function compareAssembly(staffTexts: string | ReadonlyArray<string>, draft: string): AssemblyCompare {
-  const staff = partsOf(staffTexts), dr = partsOf(draft);
+export function compareAssembly(staffTexts: string | ReadonlyArray<string>, draft: string, o: { fine?: boolean } = {}): AssemblyCompare {
+  const staff = partsOf(staffTexts, o), dr = partsOf(draft, o);
   const sSet = new Set(staff), dSet = new Set(dr);
   const missing = [...sSet].filter((p) => !dSet.has(p));
   const extra = [...dSet].filter((p) => !sSet.has(p));

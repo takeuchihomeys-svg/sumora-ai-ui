@@ -4,6 +4,8 @@
 // 実行: npx tsx scripts/audit-aix-linkage.ts [--cwd=<exam-night>] [--days=30] [--json=<file>] [--gaps=<file>]
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { LAYER_GAP_FILES, toIntakeGaps } from "./lib/layer-gap-files";
+import { examCacheRoot } from "./lib/llm-cassette";
 import { aixLinkOf, aixLinkTally, aixLinkGapsOf, aixFoundationGapsOf, type AixLinkTurn } from "./lib/aix-linkage";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -55,4 +57,6 @@ if (require.main === module) {
   const now = new Date().toISOString();
   const js = arg("json"); if (js) { writeFileSync(js, JSON.stringify({ builtAt: now, tally: t, foundation: fg, verdicts: vs })); console.log(`書いた: ${js}`); }
   const gf = arg("gaps"); if (gf) { writeFileSync(gf, JSON.stringify(aixLinkGapsOf(t, now))); console.log(`書いた: ${gf}`); }
+  // 2026-12-01 作業員A: --write で exam-cache の直下に { gaps }（gap-intake が読む口・scripts/lib/layer-gap-files）
+  if (process.argv.includes("--write")) { const f = join(examCacheRoot(), LAYER_GAP_FILES.aixLink); writeFileSync(f, JSON.stringify({ builtAt: now, gaps: toIntakeGaps(aixLinkGapsOf(t, now)) })); console.log(`書いた: ${f}`); }
 }

@@ -4,12 +4,14 @@
 //     --src=exam（既定・ファイルだけ）: 試験の答案の下書き（row.draft.text）と問題の竹内さんの通（staffText）。場面は問題のお客様の通から resolveReplyScene
 //     --src=db（重い読み＝JST 22〜8時だけ・それ以外は止まる）: 見張りの番（line_watch_turns の draft_last と staff_texts・場面は scene_key）。
 //       書き手は竹内さん本人だけ（messages.staff_writer=takeuchi・AIX でない）＝compose-prod-daily と同じ線。申込より後（conv_status）は外す
-//   --gaps=<file> で葉ごとの外れを層 writer の穴（gap-intake の形・source=reply_miss）に。土台の行への振り分けは明日 L の地図の型に合わせる（今は null）
+//   --write で exam-cache の直下の reply-assembly.json（gap-intake の口・layer-gap-files）。--gaps=<file> で葉ごとの外れを層 writer の穴（gap-intake の形・source=reply_miss）に。土台の行への振り分けは明日 L の地図の型に合わせる（今は null）
 // 実行: npx tsx [--env-file=<.env.local>] scripts/audit-reply-assembly.ts [--src=exam|db] [--cwd=<exam-night>] [--days=14] [--min=3] [--json=<file>] [--gaps=<file>]
 import { readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { compareAssembly, tallyAssembly, assemblyGaps, type AssemblyCompare } from "./lib/reply-assembly-map";
 import { resolveReplyScene } from "../app/lib/reply-scene";
+import { LAYER_GAP_FILES, toIntakeGaps } from "./lib/layer-gap-files";
+import { examCacheRoot } from "./lib/llm-cassette";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 type Row = { scene: string | null; c: AssemblyCompare; id: string };
@@ -81,11 +83,11 @@ if (require.main === module) {
     console.log(`- 層 writer の穴（${minN}番以上・2割以上）: ${gaps.length}`);
     for (const g of gaps.slice(0, 10)) console.log(`  ${g.leaf} ${g.n}/${g.of}（${Math.round(g.rate * 100)}%）`);
     const js = arg("json"); if (js) { writeFileSync(js, JSON.stringify({ src, days, tally: t, gaps, ids: rows.map((r) => r.id) })); console.log(`書いた: ${js}`); }
-    const gf = arg("gaps");
+    const gf = arg("gaps") || (process.argv.includes("--write") ? join(examCacheRoot(), LAYER_GAP_FILES.replyAssembly) : "");
     if (gf) {
       const now = new Date().toISOString();
       // cause＝層（L の exam-miss-layer 8d6e3c027 と同じ: GapCause に writer を足した方に合わせる）
-      writeFileSync(gf, JSON.stringify(gaps.map((g) => ({ source: "reply_miss", layer: "writer", foundation: null, scene: g.scene, station: null, cause: "writer", what: `組み立て: ${g.part}の${g.kind}`.slice(0, 30), count: g.n, convs: [], examIds: [], firstSeen: now, lastSeen: now }))));
+      writeFileSync(gf, JSON.stringify({ builtAt: now, src, gaps: toIntakeGaps(gaps.map((g) => ({ source: "reply_miss", layer: "writer", foundation: null, scene: g.scene, station: null, cause: "writer", what: `組み立て: ${g.part}の${g.kind}`.slice(0, 30), count: g.n, convs: [], examIds: [], firstSeen: now, lastSeen: now }))) }));
       console.log(`書いた: ${gf}`);
     }
   })().catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exitCode = 1; });
