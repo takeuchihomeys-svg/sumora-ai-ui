@@ -7,8 +7,9 @@
 
 /** P0（絶対的な考え方）の外れの3つの元 ＋ 分からない（捨てずに分析する） */
 //   counting＝数え方の誤り（統括の判断の外れ checkConductor の CAUSE と同じ言葉）
-export type GapCause = "material" | "misread" | "aix_turn_as_reply" | "counting" | "unknown";
-export const GAP_CAUSE_JA: Record<GapCause, string> = { material: "材料が届いていない", misread: "場面や決まりの読み違い", aix_turn_as_reply: "AIX の番を返信にした", counting: "数え方の誤り", unknown: "まだ分からない" };
+// 2026-12-01 作業員L（試験の外れの層・scripts/lib/exam-miss-layer.ts）: linkage・conductor・brain・writer を足した
+export type GapCause = "material" | "misread" | "aix_turn_as_reply" | "counting" | "unknown" | "linkage" | "conductor" | "brain" | "writer";
+export const GAP_CAUSE_JA: Record<GapCause, string> = { material: "材料が届いていない", misread: "場面や決まりの読み違い", aix_turn_as_reply: "AIX の番を返信にした", counting: "数え方の誤り", unknown: "まだ分からない", linkage: "試験の外れ・材料が届いていない（連携）", conductor: "試験の外れ・統括の重点の外れ", brain: "試験の外れ・ブレインの判断", writer: "試験の外れ・書き手の文" };
 
 /** どこで見つけたか（今ある見つけ口） */
 //   2026-11-30 統括役の足し: conductor_miss＝統括の判断の外れ（scripts/check-conductor.ts の missOf・CAUSE）／chain_gap＝連鎖の穴（scripts/audit-chain-patterns.ts の型の候補）
