@@ -16,19 +16,29 @@ export const PROMISE_DUE_MS = 3 * 86_400_000;
 const PROMISE_RE = /確認(?:して|させて|致し|いたし|します|しま)|お調べ|調べて|お問い?合わせ|問い合わせ|折り返し|改めて(?:ご連絡|お送り|お伝え)|分かり次第|わかり次第|判明次第|確認が取れ次第/;
 const WITHDRAW_RE = /やっぱり(?:大丈夫|いい|なし|やめ)|^大丈夫です|結構です|キャンセル|取り消|取りやめ|見送|他社(?:で|に)?(?:決|契約)|決まりました|解決しました/;
 
+/** 種類の一般の語（問いの種類を決める語・問いの言い回し）。これだけが重なっても「同じ事」とは見ない */
+const GENERIC = /^(?:初期費用|初期|費用|家賃|賃料|金額|見積|見積書|お見積|総額|内覧|内見|見学|審査|保証|保証会社|契約|手続|書類|入居|入居日|時期|日程|何日|何時|空室|空き|募集|場所|集合|住所|物件|お部屋|部屋|教え|教えて|ください|下さい|いただ|頂け|でしょう|ですか|ますか|可能|大丈夫|確認|こちら|そちら|どれ|どこ|いつ|くらい|ぐらい|無料|最新|状況|空室状況|最近|色々|入居可能時期|入居可能|可能時期|万円|日見)$/;
+// 英字は数えない（「TikTok」等の話の出どころが重なっても同じ問いではない・12/01 目で読んだ q156）。数字は号室・金額として3桁から
+//   ポータルの問い合わせの定型（「無料 最新の空室状況を知りたい」が物件ごとに来る・q161・q179）は一般の語だけ＝重ならない
+const words = (t: string) => new Set((t.normalize("NFKC").match(/[一-龠々ァ-ヶー]{2,}|[0-9]{3,}/g) ?? []).filter((w) => !GENERIC.test(w)));
+/** 同じ物件か同じ言葉か（純関数）: 号室・物件名の片仮名・数字や、一般の語を除いた語が1つでも重なる */
+export function sameThing(a: string, b: string): boolean {
+  const A = words(a), B = words(b);
+  for (const w of A) if (B.has(w)) return true;
+  return false;
+}
 /** 会話1本の葉（純関数）。今の番（最後のこちらの通より後のお客様の問い）は葉にしない */
 export function asksMapOf(o: { msgs: readonly MapMsg[]; aix: readonly MapAix[]; nowMs: number }): AskLeaf[] {
   const asc = [...o.msgs].filter((m) => Date.parse(m.at) <= o.nowMs).sort((a, b) => a.at.localeCompare(b.at));
   const lastOurAt = [...asc].reverse().find((m) => m.sender !== "customer")?.at ?? "";
   const leaves: AskLeaf[] = [];
-  const seenTopicAt = new Map<AskTopic, string>();
   for (const m of asc) {
     if (m.sender !== "customer" || !lastOurAt || m.at >= lastOurAt) continue;
     for (const a of customerAsksOf(m.text, m.at)) {
-      // 聞き返し: 同じ種類（その他・物件の中身は除く）の前の問いに、間にこちらの通があったのにもう一度聞いた
-      const prevAt = a.topic !== "other" && a.topic !== "property" ? seenTopicAt.get(a.topic) : undefined;
-      const reAsked = !!prevAt && asc.some((x) => x.sender !== "customer" && x.at > prevAt && x.at < a.at);
-      if (a.topic !== "other" && a.topic !== "property") seenTopicAt.set(a.topic, a.at);
+      // 聞き返し（2026-12-01 夜 統括役の条件で直した・前は同じ種類の問いが2回あれば数えて本番 266＝数え過ぎ）:
+      //   前の同じ種類の問いに こちらが答えた（answered・kept）後に、同じ物件か同じ言葉（種類の一般の語を除いた語が重なる）でまた聞いた
+      const reAsked = a.topic !== "other" && leaves.some((p) => p.topic === a.topic && (p.state === "answered" || p.state === "kept")
+        && asc.some((x) => x.sender !== "customer" && x.at > p.at && x.at < a.at) && sameThing(p.quote, a.quote));
       const laterOurs = asc.filter((x) => x.sender !== "customer" && x.at > a.at);
       const laterAix = o.aix.filter((x) => x.at > a.at && Date.parse(x.at) <= o.nowMs);
       const txt = (xs: readonly MapMsg[]) => xs.map((x) => ({ text: String(x.text ?? "") }));
