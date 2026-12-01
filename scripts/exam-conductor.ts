@@ -1420,7 +1420,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           if (day && existsSync(planF)) {
             const doneF = join(ROOT, np.nightPlanDoneFileOf(day));
             const done = readJson<Record<string, string>>(doneF, {});
-            const queued = new Set<string>([...readJobs().map((x) => x.label), ...(() => { try { return readdirSync(RES).filter((f) => f.endsWith(".json")).map((f) => f.replace(/.json$/, "")); } catch { return [] as string[]; } })()]);
+            const queued = new Set<string>([...readJobs().map((x) => x.label), ...(() => { try { return readdirSync(RES).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, "")); } catch { return [] as string[]; } })()]);
             const hasCommit = (c: string) => spawnSync("git", ["merge-base", "--is-ancestor", c, "HEAD"], { cwd: process.cwd(), encoding: "utf8" }).status === 0;
             const pick = np.nightPlanPick(readJson<import("./lib/night-plan").NightPlan>(planF, { day: "", items: [] }), { day, done: new Set(Object.keys(done)), queued, hasCommit });
             for (const sk of pick.skip) { if (!done[sk.label]) { done[sk.label] = `飛ばした: ${sk.why}`; log(`積み計画（${day}）: ${sk.label} を飛ばした・${sk.why}`); } }
