@@ -74,7 +74,8 @@ export const SWITCH_REACH: Record<string, SwitchReachDef> = {
   BRAIN_LAYOUT_ASK_TEMPORARY: { mark: "d1103_n17", markSince: "5351dc589", fixes: { turn: "layout_ask" } },
   BRAIN_FAR_OTHER_FIRST: { mark: "d1103_n19", markSince: "5351dc589", fixes: { turn: "far_other" } },
   BRAIN_FULFIL_TURN: { mark: "fulfil_turn", markSince: "5351dc589" },
-  BRAIN_MESSAGE_PLAN: { metaKey: "message_plan" },
+  // 2026-12-01 作業員C: 1通の計画は指示文の欄（on なら全問に出る）。部品が2つ以上の番＝今の番のお客様の問いが2つ以上の問題を効く問題に（scripts/audit-builtoff-eff.ts）
+  BRAIN_MESSAGE_PLAN: { metaKey: "message_plan", eff: ["q034", "q043", "q061", "q064", "q074", "q076", "q077", "q078", "q079", "q092", "q118", "q119", "q134", "q136", "q155", "q157", "q160", "q184", "q186", "q199", "q321", "q322", "q334", "q336", "q301", "q304", "q339", "q352", "q394", "q415", "q423", "q418", "q424", "q429", "q405", "q442", "q444", "q499"] },
   OUR_PARTS_PROMISE_WIDE: { mark: "our_parts_wide", markSince: "5351dc589", partial: "交渉する・電話する の項目が状況の our_items に入った番まで" },
   INFO_FILL_MAP: { mark: "info_fill", markSince: "5351dc589" },
   // 2026-11-24 作業員A（統括役の決め・地図を統括と連携）: 記録だけの印（off では付かない）
@@ -102,7 +103,20 @@ export const SWITCH_REACH: Record<string, SwitchReachDef> = {
   // 2026-11-23 作業員A（統括役の頼み・#662 の「持つ」が欠けた土台の部品）
   TURN_READ: { metaKey: "turn_read" },
   LATENT_FIVE: { metaKey: "latent_five" },
-  CONDUCTOR_EXCHANGE_LEDGER_BRAIN: { mark: "exchange", markSince: "474e7fe63" },
+  // 2026-12-01 作業員C（統括役の頼み①・A の built_off の分け「①なし・印あり 7」）: 全作業ツリーの答案で印が1度も立っていない（on で流していない）ので、
+  //   brain-core が1行を足す条件を試験の写し（problems.json 324問・11/30）に当てて効く問題を選んだ（scripts/audit-builtoff-eff.ts・読むだけ・LLM/DB なし）
+  //   照らし合わせの残り: 期日を過ぎた物（こちらの約束・こちらの問い・送った物件の反応）がある問題（UNANSWERED_ASKS_LINE の受け持ち＝お客様の問いは除く）
+  CONDUCTOR_EXCHANGE_LEDGER_BRAIN: { mark: "exchange", markSince: "474e7fe63", eff: ["q002", "q003", "q007", "q013", "q014", "q025", "q032", "q083", "q110", "q125", "q126", "q134", "q139", "q140", "q172", "q199", "q209", "q304", "q369", "q373", "q382", "q393", "q402", "q415", "q441", "q442", "q444", "q445", "q447", "q472", "q497"] },
+  //   入口の統括に渡す側も同じ1行（入口の統括が動く番だけ＝写しでは見えない）
+  CONDUCTOR_EXCHANGE_LEDGER: { mark: "exchange_intake", eff: ["q002", "q003", "q007", "q013", "q014", "q025", "q032", "q083", "q110", "q125", "q126", "q134", "q139", "q140", "q172", "q199", "q209", "q304", "q369", "q373", "q382", "q393", "q402", "q415", "q441", "q442", "q444", "q445", "q447", "q472", "q497"] },
+  //   まだ答えていない事: 前の番までのお客様の問いが open で残る問題（約束だけの問題は除く）
+  UNANSWERED_ASKS_LINE: { mark: "unanswered", eff: ["q041", "q047", "q059", "q062", "q064", "q065", "q067", "q070", "q076", "q085", "q093", "q095", "q096", "q108", "q135", "q142", "q143", "q165", "q173", "q208", "q212", "q330", "q349", "q359", "q364", "q366", "q375", "q391", "q408", "q424", "q446", "q497"] },
+  //   内覧後の駅の状態: 行動台帳の内覧済み（内覧のお礼）がある問題（brain-core は地図の駅 viewed の時だけ＝近い計算）
+  VIEWED_STATE_LINE: { mark: "viewed_state", eff: ["q049", "q100", "q129", "q136", "q139", "q176", "q177", "q303", "q399", "q502"] },
+  //   物件を指さない入居時期の問い（物件名で指す番は brain-core の customer-state で外れる）。q490 は写しに無かった問題（spec の文「どの物件もそうなんですが」で当たる）
+  MOVE_IN_GENERAL_QUESTION_LINE: { mark: "move_in_general", eff: ["q065", "q374", "q375", "q490"] },
+  //   退去予定のお部屋の内覧が7日以内: 写しで当たるのは1問だけ（効く問題を本番から足すのが先）
+  VACATE_VIEWING_HOLD_FIRST: { mark: "vacate_viewing_hold", eff: ["q143"] },
   DELIVERY_CHECK: { metaKey: "delivery_check" },
 };
 
