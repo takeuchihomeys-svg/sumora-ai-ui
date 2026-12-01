@@ -8,6 +8,7 @@
 import type { Gap, GapCause } from "./gap-types";
 import type { GapTurn } from "./gap-subdivide";
 import { aixLinkOf, type AixLinkTurn } from "./aix-linkage";
+import { assemblyLeaves, type AssemblyCompare } from "./reply-assembly-map";
 
 export type GapLayerKind = "連携" | "統括" | "ブレイン" | "書き手" | "数え方" | "AIX";
 /** L の層の欄が無い間の決め方（cause から） */
@@ -92,7 +93,7 @@ export function aixLeafOf(t: AixLinkTurn): { stage: string; fix: string } | null
 // ── まとめ ──
 export type LayerPlan = { layer: GapLayerKind | null; leaf: string | null; fix: string | null; cells?: BrainCell[] };
 /** 穴1つの層ごとの案（層は L の欄が来るまで cause から） */
-export function layerPlanOf(g: Pick<Gap, "cause">, ev: { layer?: GapLayerKind | null; link?: LinkEvidence; conductor?: ConductorEvidence; brainTurns?: readonly BrainTurn[]; writer?: { expected: readonly string[]; marks: Readonly<Record<string, unknown>> | null }; aix?: AixLinkTurn }): LayerPlan {
+export function layerPlanOf(g: Pick<Gap, "cause">, ev: { layer?: GapLayerKind | null; link?: LinkEvidence; conductor?: ConductorEvidence; brainTurns?: readonly BrainTurn[]; writer?: { expected: readonly string[]; marks: Readonly<Record<string, unknown>> | null }; aix?: AixLinkTurn; assembly?: { scene: string | null; c: AssemblyCompare } }): LayerPlan {
   const layer = ev.layer ?? layerOfCause(g.cause);
   if (layer === "連携" && ev.link) { const l = linkLeafOf(ev.link); return { layer, leaf: l ? `${ev.link.material}・${l.stage}` : null, fix: l?.fix ?? null }; }
   if (layer === "統括" && ev.conductor) { const l = conductorLeafOf(ev.conductor); return { layer, leaf: l?.where ?? null, fix: l?.fix ?? null }; }
@@ -101,6 +102,8 @@ export function layerPlanOf(g: Pick<Gap, "cause">, ev: { layer?: GapLayerKind | 
     return { layer, leaf: s ? `${s.scene}×${s.station}×${s.ours}` : null, fix: s ? `竹内さんの一手が割れる（${s.top} ${Math.round(s.share * 100)}%・${s.n}番）＝竹内さんの決めが要る` : cells.length ? "割れる組は無い＝決まる組の材料の1行の当て先を見る" : null, cells };
   }
   if (layer === "AIX" && ev.aix) { const l = aixLeafOf(ev.aix); return { layer, leaf: l?.stage ?? null, fix: l?.fix ?? null }; }
+  // 2026-12-01 作業員A（返信の組み立ての地図・統括役の頼み②）: 書き手の穴を 場面×部品×（抜け・余計・順番）の葉に。印の葉（writerLeafOf）より先に見る
+  if (layer === "書き手" && ev.assembly) { const lv = assemblyLeaves(ev.assembly.scene, ev.assembly.c); if (lv.length) return { layer, leaf: lv.join("・"), fix: "竹内さんの返信の部品と下書きの部品が食い違う＝その場面の書き手の型（compose の型・writing-blueprint）の部品と順番を見る" }; }
   if (layer === "書き手" && ev.writer) { const miss = writerLeafOf(ev.writer.expected, ev.writer.marks); return { layer, leaf: miss.length ? miss.join("・") : null, fix: miss.length ? "効くはずの書き手の印が出ていない＝書き手の on の枝の条件か、材料が書き手に届いていない" : null }; }
   return { layer, leaf: null, fix: null };
 }

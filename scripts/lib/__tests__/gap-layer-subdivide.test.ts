@@ -1,5 +1,6 @@
 // scripts/lib/__tests__/gap-layer-subdivide.test.ts — 外れの層ごとの細分化の案（作業員A・2026-12-01）
 import { layerOfCause, linkLeafOf, conductorLeafOf, brainCellsOf, writerLeafOf, layerPlanOf, type BrainTurn } from "../gap-layer-subdivide";
+import { compareAssembly } from "../reply-assembly-map";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
 
@@ -28,5 +29,6 @@ const p2 = layerPlanOf({ cause: "misread" }, { brainTurns: turns });
 t("まとめ: ブレイン", p2.layer === "ブレイン" && p2.leaf === "ack×proposing×物件を送った" && /竹内さんの決め/.test(p2.fix ?? ""), p2);
 const p3 = layerPlanOf({ cause: "unknown" }, { layer: "統括", conductor: { decisions: { 迷い: false } } });
 t("まとめ: L の層の欄を先に使う", p3.layer === "統括" && p3.leaf === "迷い", p3);
+{ const c = compareAssembly("ありがとうございます！\n募集状況を確認させて頂きます。", "ありがとうございます！"); const p = layerPlanOf({ cause: "misread" }, { layer: "書き手", assembly: { scene: "property_share", c } }); t("書き手: 組み立ての葉（場面×部品×抜け）", p.leaf === "property_share×約束×抜け" && !!p.fix); }
 console.log(`gap-layer-subdivide: ${pass} 通過 / ${fail} 失敗`);
 if (fail) process.exit(1);
