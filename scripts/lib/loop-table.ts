@@ -63,6 +63,16 @@ export function loopMorningLine(cells: readonly LoopCell[]): string {
   return `- 輪の表（分野${Object.keys(LOOP_TABLE).length}×段5）: 自動 ${c.自動}・手 ${c.手}・無い ${c.無い}${none.length ? `（無い: ${none.slice(0, 8).join("・")}${none.length > 8 ? " ほか" : ""}）` : ""}`;
 }
 /** self-improve の本文から、それが回している台本の名前（scripts/x.ts と import("./x")） */
+/** 2026-12-02 作業員D（統括役の決め・未定41の1位）: Vercel の cron が回している台本も「自動」に数える（頭書きの決まりどおり）。
+ *  vercel.json の crons にある道の route.ts が scripts/<名>.ts の名を持つ物＋同じ関数を route が呼ぶ手元の台本（CRON_EQUIV）。純関数 */
+export const CRON_EQUIV: Readonly<Record<string, string>> = { "kb-curate": "/api/cron/design-knowledge" }; // 毎週の整理（design-knowledge-curation）を route が呼ぶ・手元の台本 kb-curate と同じ
+export function cronScriptsOf(cronPaths: readonly string[], routeSrc: (path: string) => string, equiv: Readonly<Record<string, string>> = CRON_EQUIV): string[] {
+  const paths = new Set(cronPaths.map((p) => p.split("?")[0]));
+  const out = new Set<string>();
+  for (const p of paths) for (const n of scriptsReferencedIn(routeSrc(p))) out.add(n);
+  for (const [n, p] of Object.entries(equiv)) if (paths.has(p)) out.add(n);
+  return [...out];
+}
 export function scriptsReferencedIn(src: string): string[] {
   return [...new Set([...src.matchAll(/scripts\/([a-z0-9-]+)\.ts/g), ...src.matchAll(/import\("\.\/([a-z0-9-]+)"\)/g)].map((m) => m[1]))];
 }
