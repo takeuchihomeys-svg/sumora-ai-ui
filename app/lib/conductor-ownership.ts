@@ -82,6 +82,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "brief_read_extra", name: "指示書に入った読む口の数（BRIEF_READ_EXTRA）", owner: "作業員A", mark: "brief_read_extra" }, // 2026-11-30 built_off の印 #674
   { key: "aix_catalog_learned", name: "ブレインの一覧のピッカーの行に学んだ1行を添えた番（AIX_CATALOG_LEARNED）", owner: "作業員A", mark: "aix_catalog_learned" }, // 2026-12-01 built_off の印 #367
   { key: "aix_desk_recheck", name: "AIX の統括が on で読み直しの口へ回した番（AIX_DESK_COMMAND）", owner: "作業員A", mark: "aix_desk_recheck" }, // 2026-12-01 built_off の印 #332
+  { key: "station_ours_split", name: "駅×前の通の種類の分け（STATION_OURS_SPLIT_LINE）", owner: "作業員A", mark: "station_ours_split" }, // 2026-12-01
   { key: "aix_desk_review", name: "AIX の統括の見直し（AIX_DESK_REVIEW_REPLY）", owner: "作業員A", mark: "aix_desk_review" }, // 2026-12-01 AIX の連携の地図の土台①
   { key: "mindset_fresh", name: "気持ちの読み直し（MINDSET_FRESH_READ）", owner: "作業員A", mark: "mindset_fresh" }, // 2026-12-01 棚卸し info-kind-1112
   { key: "company_fact_proactive", name: "先回りの会社の事実（COMPANY_FACT_PROACTIVE）", owner: "作業員A", mark: "company_fact_proactive" }, // 2026-12-01 棚卸し info-kind-1112
