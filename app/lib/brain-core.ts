@@ -2563,12 +2563,15 @@ async function analyzeConversationCore(
     catch { return 0; }
   })() : 0;
   const residentialOnlyMark = cfStaged.has("COMPANY_FACT_RESIDENTIAL_ONLY") && matchCompanyFacts(customerTextsForCompanyFacts([...typedMessages].reverse()), { account: convAccount, enabledStaged: cfStaged }).some((f) => f.id === "residential_only") ? 1 : 0;
+  let companyFactProactiveMark = 0, mindsetFreshMark = 0; // 2026-12-01 作業員A（印 company_fact_proactive・字数／mindset_fresh）
   const companyFactsText = buildCompanyFactsNote(
     customerTextsForCompanyFacts([...typedMessages].reverse()),
     { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged },
   ) + brandCostOverrideNote(convAccount)
     // 2026-11-05 竹内さん No.10: 延滞歴・カードローン等の審査の不安は、独立系の保証会社の知識から返信で言ってよい（材料は guarantor-companies のマスタ側・既定 on）
-    + (await import("@/app/lib/guarantor-companies")).buildScreeningHistoryNote(customerTextsForCompanyFacts([...typedMessages].reverse()));
+    + (await import("@/app/lib/guarantor-companies")).buildScreeningHistoryNote(customerTextsForCompanyFacts([...typedMessages].reverse()))
+    // 2026-12-01 作業員A（棚卸し info-kind-1112 の作り直し・COMPANY_FACT_PROACTIVE 既定 off・名簿）: 聞かれていなくても、口にした不安から先回りで使える会社の事実（数えは L の w21-night）
+    + (await (async () => { const cp = await import("@/app/lib/company-fact-proactive"); if (!cp.companyFactProactiveEnabled()) return ""; const n = cp.buildProactiveFactsNote(customerTextsForCompanyFacts([...typedMessages].reverse()), { account: convAccount }); if (n) companyFactProactiveMark = n.length; return n; })());
   // 2026-11-18 作業員L（COMPANY_FACT_CANCEL_WIDE・既定 shadow）: 申込の段で広げたキャンセルの網だけに当たった番を記録する（材料には足さない）
   let cancelWideShadow = false;
   try {
@@ -2632,7 +2635,9 @@ async function analyzeConversationCore(
       ? pc.personality_profile.trim().slice(0, 300)
       : summaryStr("personality_profile");
     const profileLines: string[] = [];
-    if (emotion) profileLines.push(`- 温度感: ${emotion}（${emotionChoicesText()}）`);
+    // 2026-12-01 作業員A（MINDSET_FRESH_READ=on の時は前回の気持ち＝温度感を渡さない・既定 off は今まで通り）
+    if (emotion && (await import("@/app/lib/mindset-fresh-read")).mindsetFreshReadEnabled()) mindsetFreshMark = 1;
+    else if (emotion) profileLines.push(`- 温度感: ${emotion}（${emotionChoicesText()}）`);
     if (urgency) profileLines.push(`- 時期感: ${urgency}（今月中/3ヶ月以内/半年以上/未確認）`);
     if (style) profileLines.push(`- 文体: ${style}（絵文字多用/短文/ビジネスライク/丁寧/普通）`);
     if (personality) profileLines.push(`- 人間性: ${personality}`);
@@ -3894,6 +3899,8 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (moveInGeneralMarkLen) materialMarks.move_in_general = moveInGeneralMarkLen; // 2026-11-29 作業員A（#876・on の番だけ）
   if (contractScreeningMark) materialMarks.contract_screening_guarantor = contractScreeningMark; // 2026-11-29 作業員A（#882 ②・on の番だけ）
   try { const ac = await import("@/app/lib/aix-catalog"); if (ac.aixCatalogLearnedEnabled()) materialMarks.aix_catalog_learned = 1; } catch { /* 印だけ */ } // 2026-12-01 作業員A（built_off の書き手の段の分け (B)・統括役の決め③・印だけ）（学んだ1行がブレインの一覧に入った番・全部の番に同じ形＝効きは答えの比べ）
+  if (companyFactProactiveMark) materialMarks.company_fact_proactive = companyFactProactiveMark; // 2026-12-01 作業員A（棚卸しの作り直し）
+  if (mindsetFreshMark) materialMarks.mindset_fresh = 1; // 2026-12-01 作業員A（前回の温度感を外した番）
   if (contractPetCleaningMark) materialMarks.contract_pet_cleaning = 1; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）
   if (checkResultStateLine) materialMarks.check_result_state = checkResultStateLine.length; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）
   if (screenshotSpeakerMarkN) materialMarks.screenshot_speaker = screenshotSpeakerMarkN; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）

@@ -82,6 +82,8 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "brief_read_extra", name: "指示書に入った読む口の数（BRIEF_READ_EXTRA）", owner: "作業員A", mark: "brief_read_extra" }, // 2026-11-30 built_off の印 #674
   { key: "aix_catalog_learned", name: "ブレインの一覧のピッカーの行に学んだ1行を添えた番（AIX_CATALOG_LEARNED）", owner: "作業員A", mark: "aix_catalog_learned" }, // 2026-12-01 built_off の印 #367
   { key: "aix_desk_recheck", name: "AIX の統括が on で読み直しの口へ回した番（AIX_DESK_COMMAND）", owner: "作業員A", mark: "aix_desk_recheck" }, // 2026-12-01 built_off の印 #332
+  { key: "mindset_fresh", name: "気持ちの読み直し（MINDSET_FRESH_READ）", owner: "作業員A", mark: "mindset_fresh" }, // 2026-12-01 棚卸し info-kind-1112
+  { key: "company_fact_proactive", name: "先回りの会社の事実（COMPANY_FACT_PROACTIVE）", owner: "作業員A", mark: "company_fact_proactive" }, // 2026-12-01 棚卸し info-kind-1112
   { key: "uptake_desk", name: "受け取られ方を AIX の統括へ（UPTAKE_TO_AIX_DESK）", owner: "作業員A", mark: "uptake_desk" }, // 2026-11-30 訴求の持つ→使う
   { key: "equip_install_only", name: "設置可の書き方だけの設備を言い分ける（EQUIP_INSTALL_ONLY_SPLIT）", owner: "作業員A", mark: "equip_install_only" }, // 2026-11-30 #479
   { key: "equip_text_loose", name: "資料の設備欄の言い換えを読む（EQUIP_TEXT_LOOSE）", owner: "作業員A", mark: "equip_text_loose" }, // 2026-11-30 #479
