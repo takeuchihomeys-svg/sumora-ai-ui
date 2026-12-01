@@ -16,12 +16,34 @@ export const DOMAIN_CLOSE_METRICS: Readonly<Record<string, DomainMetric>> = {
   関係の地図: { metric: "growth:trust:promise_kept", scope: "all", better: "up", ja: "約束を守った割合（信頼）", minN: 30 },
   費用: { metric: "cost:claude_month_forecast_usd", scope: "all", better: "down", ja: "Claude の月の見込み額" },
 };
+/** 2026-12-01 作業員L（統括役の頼み・7分野を広げる）: 物差しの案（どれも今 quality_daily に毎晩は入っていない＝値が無いまま「待つ」・無い物差しは domainMetricGaps で穴に） */
+export const DOMAIN_CLOSE_METRICS_NEW: Readonly<Record<string, DomainMetric>> = {
+  見積: { metric: "estimate:takeuchi_match", scope: "takeuchi", better: "up", ja: "見積の金額・項目が竹内さんの見積と合う割合", minN: 10 },
+  内覧: { metric: "viewing_sync:match", scope: "all", better: "up", ja: "内覧の予定の記録が会話と合う割合", minN: 10 },
+  物件出し: { metric: "pickup:chosen_rate", scope: "all", better: "up", ja: "送った物件がお客様に選ばれた割合", minN: 10 },
+  学び: { metric: "learn:on_after_effect", scope: "all", better: "up", ja: "差分学習で入れた物が on の後に効いた割合", minN: 5 },
+  本番の健康: { metric: "health:failures", scope: "all", better: "down", ja: "時間切れ・エラー・届かなかった通知の数" },
+  設計知見: { metric: "kb:eval_miss", scope: "all", better: "down", ja: "引けない問い（kb-eval-set の外れ）の数" },
+  竹内さんへの質問: { metric: "owner_q:answered_to_kb", scope: "all", better: "up", ja: "聞いた→答え→決めとして届いた割合", minN: 3 },
+  // 地図ごとの物差し（関係の地図は上の DOMAIN_CLOSE_METRICS）
+  申込までの地図: { metric: "foundation:route:next_agree", scope: "takeuchi", better: "up", ja: "申込の次の一手が竹内さんと合う割合", minN: 15 },
+  道具の地図: { metric: "tool_map:reach", scope: "all", better: "up", ja: "道具（スイッチ）が効く番に届いた割合" },
+  自動返信の地図: { metric: "auto_reply_map:auto_scenes", scope: "all", better: "up", ja: "自動にできる場面の数" },
+  AIXの連携の地図: { metric: "aix_linkage:miss", scope: "all", better: "down", ja: "AIX の段ごとの外れの数" },
+};
+/** 物差しが quality_daily に1度も無い分野 → 穴（物差しを作る・毎晩書く） */
+export function domainMetricGaps(seen: ReadonlySet<string>, day: string, table: Readonly<Record<string, DomainMetric>> = DOMAIN_CLOSE_METRICS_NEW): Gap[] {
+  return Object.entries(table).filter(([, m]) => !seen.has(m.metric)).map(([d, m]) => {
+    const g = { source: "found_gap" as const, foundation: null, scene: null, station: null, cause: "counting" as const, what: `分野の物差しが無い: ${d}（${m.metric}）`, count: 1, convs: [], examIds: [], firstSeen: day, lastSeen: day };
+    return { ...g, key: gapKeyOf(g) };
+  });
+}
 /** 2026-12-01 作業員L（D の案・統括役の頼み）: 分野ごとに物差しを複数（1本目は DOMAIN_CLOSE_METRICS・2本目から）。どれか1本でも「直っていない」なら穴 */
 export const DOMAIN_CLOSE_EXTRA: Readonly<Record<string, readonly DomainMetric[]>> = {
   関係の地図: [{ metric: "relation:path_match_held", minus: "relation:path_match_not_held", scope: "takeuchi", better: "up", ja: "関係を保った番の道の一致（保てなかった番との差）", minN: 15 }],
 };
 export function domainMetricsOf(domain: string): DomainMetric[] {
-  const m = DOMAIN_CLOSE_METRICS[domain];
+  const m = DOMAIN_CLOSE_METRICS[domain] ?? DOMAIN_CLOSE_METRICS_NEW[domain];
   return [...(m ? [m] : []), ...(DOMAIN_CLOSE_EXTRA[domain] ?? [])];
 }
 /** 物差しの日ごとの値（minus がある時は同じ日の差・n は本体の n） */
@@ -41,6 +63,14 @@ export function domainOfArea(area: string | null | undefined): string | null {
   if (/書き手/.test(a)) return "書き手";
   if (/^(信頼|関係)/.test(a)) return "関係の地図";
   if (/^(費用)$/.test(a)) return "費用";
+  // 2026-12-01: 7分野
+  if (/見積/.test(a)) return "見積";
+  if (/内覧/.test(a)) return "内覧";
+  if (/物件出し|ピックアップ|物件探し/.test(a)) return "物件出し";
+  if (/^(学び|差分学習)/.test(a)) return "学び";
+  if (/健康|本番の見張り|cron/.test(a)) return "本番の健康";
+  if (/設計知見|KB/.test(a)) return "設計知見";
+  if (/竹内さんへの質問|owner_questions/.test(a)) return "竹内さんへの質問";
   return null;
 }
 export type OnEvent = { itemId: number; at: string; area: string | null; switchName: string | null };

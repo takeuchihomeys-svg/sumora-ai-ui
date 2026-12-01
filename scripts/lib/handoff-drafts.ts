@@ -17,6 +17,8 @@ export function handoffLineOf(o: { to: string; title: string; nowMs?: number }):
 //   2026-12-01 統括役の決め: 作業員は4人（A・L・C＝試験の問題係・D＝関係の地図のつなぎ）。関係の地図の穴は土台の持ち主より先に D
 export const DOMAIN_OWNER_PROVISIONAL: Readonly<Record<string, string>> = {
   返信: "作業員L", AIX: "作業員A", 統括: "作業員A", 連鎖: "作業員L", 書き手: "作業員A", 関係の地図: "作業員D", 費用: "作業員A",
+  // 2026-12-01: 輪の表の7分野（統括役の頼み）
+  見積: "作業員A", 内覧: "作業員A", 物件出し: "作業員A", 学び: "作業員L", 本番の健康: "作業員L", 設計知見: "作業員L", 竹内さんへの質問: "作業員D", 申込までの地図: "作業員A", 道具の地図: "作業員L", 自動返信の地図: "作業員L", AIXの連携の地図: "作業員A",
 };
 /** 土台の表の持ち主より先に決める分野（受け持ちの係がいる分野） */
 export const DOMAIN_OWNER_FIRST: ReadonlySet<string> = new Set(["関係の地図"]);

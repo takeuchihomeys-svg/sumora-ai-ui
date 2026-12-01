@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { DOMAIN_CLOSE_METRICS, DOMAIN_CLOSE_EXTRA, domainCloseOf, domainCloseGaps, domainCloseMorningLine, type OnEvent } from "./lib/domain-close";
+import { DOMAIN_CLOSE_METRICS, DOMAIN_CLOSE_EXTRA, DOMAIN_CLOSE_METRICS_NEW, domainMetricGaps, domainCloseOf, domainCloseGaps, domainCloseMorningLine, type OnEvent } from "./lib/domain-close";
 
 (async () => {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
@@ -21,7 +21,7 @@ import { DOMAIN_CLOSE_METRICS, DOMAIN_CLOSE_EXTRA, domainCloseOf, domainCloseGap
   }
   const events: OnEvent[] = evs.map((e) => ({ itemId: e.item_id, at: e.at, area: items.get(e.item_id)?.area ?? null, switchName: items.get(e.item_id)?.switch_name ?? null }));
   // 2026-12-01: 分野ごとに複数の物差し（DOMAIN_CLOSE_EXTRA）と、差で見る相手（minus・同じ scope）も読む
-  const allM = [...Object.values(DOMAIN_CLOSE_METRICS), ...Object.values(DOMAIN_CLOSE_EXTRA).flat()];
+  const allM = [...Object.values(DOMAIN_CLOSE_METRICS), ...Object.values(DOMAIN_CLOSE_EXTRA).flat(), ...Object.values(DOMAIN_CLOSE_METRICS_NEW)];
   const metrics = [...new Set(allM.flatMap((m) => [m.metric, ...(m.minus ? [m.minus] : [])]))];
   const { data: q } = await sb.from("quality_daily").select("day, metric, scope, value, n").in("metric", metrics).gte("day", since45).limit(10000);
   const scopeOf = new Map(allM.flatMap((m) => [[m.metric, m.scope] as [string, string], ...(m.minus ? [[m.minus, m.scope] as [string, string]] : [])]));
@@ -32,6 +32,6 @@ import { DOMAIN_CLOSE_METRICS, DOMAIN_CLOSE_EXTRA, domainCloseOf, domainCloseGap
   const line = domainCloseMorningLine(rows);
   console.log(line);
   for (const r of rows.filter((x) => x.verdict !== "wait")) console.log(`  #${r.itemId} ${r.domain}（${r.metric}）: ${r.verdict}・前 ${r.before.join(",")}・後 ${r.after.join(",")}`);
-  if (process.argv.includes("--write")) writeFileSync(join(examCacheRoot(), "domain-close.json"), JSON.stringify({ at: new Date().toISOString(), rows, gaps: domainCloseGaps(rows, day), morning: line }, null, 1));
+  if (process.argv.includes("--write")) writeFileSync(join(examCacheRoot(), "domain-close.json"), JSON.stringify({ at: new Date().toISOString(), rows, gaps: [...domainCloseGaps(rows, day), ...domainMetricGaps(new Set(series.keys()), day)], morning: line }, null, 1));
   process.exitCode = 0;
 })().catch((e) => { console.error(e); process.exitCode = 1; });

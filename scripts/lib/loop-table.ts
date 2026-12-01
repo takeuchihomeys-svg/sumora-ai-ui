@@ -27,7 +27,21 @@ export const LOOP_TABLE: Readonly<Record<string, Readonly<Record<LoopStage, read
 };
 
 /** 2026-11-30 作業員L（統括役の決め・表の自動の行）: 土台の表（FOUNDATION_N の domain）にあって輪の表に無い分野を、5段とも空の行で足す（手の行はそのまま・上書き分だけ手で書く） */
-export function loopTableWithFoundations(foundations: ReadonlyArray<{ domain?: string }>, table = LOOP_TABLE): Readonly<Record<string, Readonly<Record<LoopStage, readonly string[]>>>> {
+/** 2026-12-01 作業員L（竹内さん「このように強化できる仕組み他にあればつけて強化していく・細分化して徹底的に」・統括役の頼み）: 7分野を広げる（今ある台本を当てた・無い段は [] ＝穴）。
+ *  持ち主: 見積・内覧・物件出し＝作業員A／学び・本番の健康・設計知見＝作業員L／竹内さんへの質問＝作業員D（handoff-drafts の DOMAIN_OWNER_PROVISIONAL と同じ） */
+export const LOOP_TABLE_EXTRA: Readonly<Record<string, Readonly<Record<LoopStage, readonly string[]>>>> = {
+  見積: { find: ["audit-estimate-unsent-cause"], subdivide: ["audit-estimate-reactions"], foundation: ["audit-estimate-body"], link: ["audit-estimate-handoff"], close: [] },
+  内覧: { find: ["audit-viewing-flow"], subdivide: ["audit-viewing-stage"], foundation: ["audit-viewing-sync"], link: ["audit-viewing-detail-promise"], close: [] },
+  物件出し: { find: ["audit-pickup-understanding"], subdivide: ["audit-pickup-condition"], foundation: ["audit-pickup-scores"], link: ["audit-pickup-select-link"], close: [] },
+  学び: { find: ["audit-learn-garbage"], subdivide: ["audit-learn-material"], foundation: ["build-learned-reach"], link: ["learn-from-latest-run"], close: ["audit-on-after"] },
+  本番の健康: { find: ["linkage-watch"], subdivide: ["hazard-audit"], foundation: ["audit-night-cost"], link: [], close: [] },
+  設計知見: { find: ["kb-eval"], subdivide: ["kb-curate"], foundation: ["kb-eval-set"], link: ["kb-digest"], close: [] },
+  竹内さんへの質問: { find: ["owner-question-intake"], subdivide: ["owner-feedback-check"], foundation: ["owner-questions"], link: [], close: [] },
+  // 2026-12-01 作業員L（竹内さん「地図の部分ちゃんと強化していくように徹底する」・統括役の頼み）: 地図を全部、輪の表の分野に（申込までの地図・関係の地図・道具の地図は上の表）
+  自動返信の地図: { find: ["audit-auto-send-readiness"], subdivide: ["audit-auto-reply-map"], foundation: [], link: ["auto-send-line"], close: [] },
+  AIXの連携の地図: { find: [], subdivide: [], foundation: [], link: [], close: [] }, // 作業員A が今作っている aix-linkage（台本が入ったらここに書く）
+};
+export function loopTableWithFoundations(foundations: ReadonlyArray<{ domain?: string }>, table = { ...LOOP_TABLE, ...LOOP_TABLE_EXTRA }): Readonly<Record<string, Readonly<Record<LoopStage, readonly string[]>>>> {
   const out: Record<string, Readonly<Record<LoopStage, readonly string[]>>> = { ...table };
   for (const f of foundations) if (f.domain && !out[f.domain]) out[f.domain] = { find: [], subdivide: [], foundation: [], link: [], close: [] };
   return out;
@@ -58,7 +72,7 @@ export function loopGapsOf(cells: readonly LoopCell[], day: string): Gap[] {
 export function loopMorningLine(cells: readonly LoopCell[]): string {
   const c = loopCountsOf(cells);
   const none = cells.filter((x) => x.state === "無い").map((x) => `${x.domain}${LOOP_STAGE_JA[x.stage].slice(0, 1)}`);
-  return `- 輪の表（分野${Object.keys(LOOP_TABLE).length}×段5）: 自動 ${c.自動}・手 ${c.手}・無い ${c.無い}${none.length ? `（無い: ${none.slice(0, 8).join("・")}${none.length > 8 ? " ほか" : ""}）` : ""}`;
+  return `- 輪の表（分野${new Set(cells.map((x) => x.domain)).size}×段5）: 自動 ${c.自動}・手 ${c.手}・無い ${c.無い}${none.length ? `（無い: ${none.slice(0, 8).join("・")}${none.length > 8 ? " ほか" : ""}）` : ""}`;
 }
 /** self-improve の本文から、それが回している台本の名前（scripts/x.ts と import("./x")） */
 export function scriptsReferencedIn(src: string): string[] {

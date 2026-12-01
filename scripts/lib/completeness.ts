@@ -6,7 +6,7 @@
 import type { Gap } from "./gap-types";
 import { gapKeyOf } from "./gap-types";
 
-export type StageId = "loop_auto" | "foundation_full" | "duty_reflect" | "scene_rule_gap" | "built_off" | "gaps_not_fixed" | "domain_reached";
+export type StageId = "loop_auto" | "map_leaf" | "foundation_full" | "duty_reflect" | "scene_rule_gap" | "built_off" | "gaps_not_fixed" | "domain_reached";
 /** 1段の数: done/total（total が無い段は値だけ）。better: 上がると良い／下がると良い */
 export type StageVal = { id: StageId; ja: string; value: number | null; total: number | null; better: "up" | "down"; goal: string; extra?: string };
 export type CompletenessDay = { day: string; vals: Partial<Record<StageId, number | null>> };

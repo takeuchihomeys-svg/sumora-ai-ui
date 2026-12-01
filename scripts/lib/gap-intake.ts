@@ -157,7 +157,7 @@ export function unplacedMorningLine(u: UnplacedResult): string {
 //   分野の弱さ＝完成度の分野の目標（仮の線）との差（completeness.json の domain.notReached の gap・届いた分野は 0・値の無い分野は WEAK_UNKNOWN）。
 //   同じ弱さなら番の数が多い方。朝の1枚に「今日いちばん弱い所 上位3（分野・穴・細分化の案があるか）」。朝の自己改善の渡しはこの上位から1件ずつ（weakTop[0]）。
 export const WEAK_UNKNOWN = 0.1;
-const DOMAINS = ["返信", "AIX", "統括", "連鎖", "書き手", "関係の地図", "費用"] as const;
+const DOMAINS = ["返信", "AIX", "統括", "連鎖", "書き手", "関係の地図", "費用", "見積", "内覧", "物件出し", "学び", "本番の健康", "設計知見", "竹内さんへの質問", "申込までの地図", "関係の地図", "道具の地図", "自動返信の地図", "AIXの連携の地図"] as const; // 2026-12-01: 輪の表の7分野も
 /** 穴 → 分野（見つけ口・土台・言葉で決める。決まらなければ null＝弱さ WEAK_UNKNOWN） */
 export function gapDomainOf(g: Pick<Gap, "source" | "foundation" | "what" | "scene" | "station" | "cause">): string | null {
   const w = g.what ?? "";
