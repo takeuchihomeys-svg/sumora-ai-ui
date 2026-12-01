@@ -20,5 +20,6 @@ t("前の通に府外の所在地: 地名の無い内覧の問いにも当てる
 t("前の通に所在地が無ければ地名の無い問いには当てない", !matchCompanyFacts("こちらのお部屋内見できますか？", { enabledStaged: ON, viewingOutOfAreaContext: false }).some((f) => f.id === "viewing_area"));
 t("前の通の所在地: 神戸市はあり・三ノ宮や尼崎だけ・JR神戸線は無し", outOfAreaInTexts(["神戸市中央区の物件です"]) && !outOfAreaInTexts(["三ノ宮駅から徒歩5分"]) && !outOfAreaInTexts(["尼崎市の物件"]) && !outOfAreaInTexts(["JR神戸線 塚本駅"]));
 t("文脈ありでも内覧を聞いていない通には当てない", !matchCompanyFacts("ありがとうございます", { enabledStaged: ON, viewingOutOfAreaContext: true }).some((f) => f.id === "viewing_area"));
+t("路線の区間の括弧（JR神戸線(大阪～神戸) 塚本駅）は所在地でない（作業員C の照らし・q045）", !outOfAreaInTexts(["JR神戸線(大阪～神戸) 塚本駅 徒歩5分"]) && !outOfAreaInTexts(["JR神戸線(大阪〜神戸)塚本駅"]) && outOfAreaInTexts(["神戸市中央区 JR神戸線(大阪～神戸) 三ノ宮駅 ではない物件"].map((x) => x.replace("三ノ宮駅 ではない物件", "元町駅"))));
 console.log(`company-fact-viewing-area: ${pass} pass / ${fail} fail`);
 if (fail) process.exitCode = 1;

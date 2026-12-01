@@ -59,7 +59,8 @@ const COMMERCIAL_USE_RE = /(?:店舗|テナント(?!ファースト)|(?<![ァ-�
 const VIEWING_ASK_RE = /内見|内覧|見学|見に行(?:け|き)|お部屋を?見(?:れ|られ|たい)/;
 const OUT_OF_OSAKA_RE = /兵庫|神戸|西宮|芦屋|宝塚|伊丹|川西|明石|姫路|加古川|三田市|京都|宇治|長岡京|奈良|生駒|滋賀|大津|草津|和歌山|東京|神奈川|横浜|名古屋|愛知|福岡/;
 const VIEWING_OK_OUTSIDE_RE = /尼崎|三ノ宮|三宮/;
-const stripLines = (t: string) => String(t ?? "").normalize("NFKC").replace(/(?:JR|阪急|阪神|京阪|近鉄|南海)?(?:神戸|京都|宝塚|奈良|大和路|京阪|大阪)(?:本)?線/g, "");
+// 2026-12-02 作業員A（作業員C の照らし・q045）: 物件の要約の路線の区間「JR神戸線(大阪～神戸) 塚本駅」の括弧の中の「神戸」も所在地でない＝区間（～・〜・~ のある括弧）も消す
+const stripLines = (t: string) => String(t ?? "").normalize("NFKC").replace(/[（(][^）)]*[～〜~][^）)]*[）)]/g, "").replace(/(?:JR|阪急|阪神|京阪|近鉄|南海)?(?:神戸|京都|宝塚|奈良|大和路|京阪|大阪)(?:本)?線/g, "");
 /** 前の通（お客様・こちら）に大阪府の外の所在地（尼崎・三ノ宮を除く）が書いてあるか。元の事例 969f0162 は内覧の問いに地名が無く、所在地は前の通にあった */
 export function outOfAreaInTexts(texts: ReadonlyArray<string | null | undefined>): boolean {
   return texts.some((x) => { const s = stripLines(String(x ?? "")); return OUT_OF_OSAKA_RE.test(s) && !VIEWING_OK_OUTSIDE_RE.test(s); });
