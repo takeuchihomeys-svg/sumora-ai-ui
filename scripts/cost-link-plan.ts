@@ -5,6 +5,7 @@
 import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gapKeyOf, mergeGaps, type Gap } from "./lib/gap-types";
+import { costLinkDecidedOf } from "./lib/cost-link-decided"; // 2026-12-01 作業員D（統括役の頼み）: 作らないと決め済みの物は穴に数えない（一覧は lib/cost-link-decided.ts・COST_LINKS は変えない）
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const ROOT = join(__dirname, "..");
@@ -48,10 +49,10 @@ export function costLinkStatus(l: CostLink, read: (rel: string) => string = src)
 
 if (require.main === module) {
   const now = new Date().toISOString();
-  const rows = COST_LINKS.map((l) => ({ l, st: costLinkStatus(l) })).map((x) => ({ ...x, reached: x.st !== "届かない" }));
+  const rows = COST_LINKS.map((l) => ({ l, st: costLinkStatus(l), dec: costLinkDecidedOf(l.id) })).map((x) => ({ ...x, reached: x.st !== "届かない" || !!x.dec }));
   const gaps: Gap[] = mergeGaps(rows.filter((r) => !r.reached).map((r) => ({ source: "duty_coverage" as const, foundation: "cost", scene: null, station: null, cause: "material" as const, what: `${r.l.dest}に届かない: ${r.l.id}`, count: 1, convs: [], examIds: [], firstSeen: now, lastSeen: now, fixSwitch: r.l.switchName })));
   console.log("費用の④つなぎ（コードを読むだけ）:");
-  for (const { l, st, reached } of rows) console.log(`- ${st === "届く" ? "✓ 届く" : st === "届かない" ? "✗ 届かない" : "？ この作業ツリーでは確かめられない（合わせの後に見る）"} ${l.monitor} → ${l.dest}（${l.destWhere}）${reached ? "" : `\n    案: ${l.plan}\n    物差し: ${l.measure}・名前の案: ${l.switchName}${l.needsOwner ? `\n    竹内さんの決めが要る: ${l.question}` : ""}`}`);
+  for (const { l, st, reached, dec } of rows) console.log(`- ${dec && st === "届かない" ? `― 作らない（決め済み ${dec.decidedAt}・${dec.by}: ${dec.reason}）` : st === "届く" ? "✓ 届く" : st === "届かない" ? "✗ 届かない" : "？ この作業ツリーでは確かめられない（合わせの後に見る）"} ${l.monitor} → ${l.dest}（${l.destWhere}）${reached ? "" : `\n    案: ${l.plan}\n    物差し: ${l.measure}・名前の案: ${l.switchName}${l.needsOwner ? `\n    竹内さんの決めが要る: ${l.question}` : ""}`}`);
   console.log(`\n穴 ${gaps.length}（gap-types の形・source=duty_coverage・土台 cost）: ${gaps.map((g) => g.key).join(" ／ ")}`);
   const json = arg("json"); if (json) { writeFileSync(json, JSON.stringify({ builtAt: now, links: rows.map(({ l, reached }) => ({ ...l, probe: String(l.probe), reached })), gaps })); console.log(`書いた: ${json}`); }
 }
