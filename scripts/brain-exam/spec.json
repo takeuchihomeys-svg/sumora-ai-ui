@@ -11425,5 +11425,168 @@
   "id": "q523",
   "addedAt": "2026-12-01",
   "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "AIXの種類",
+  "tags": [
+   "境目:property_send⇄property_recommendation",
+   "お礼"
+  ],
+  "source": "作業員C（12/01・AIX の隣り合う境目 物件オススメ側・竹内さんの番）",
+  "conv": "84b560f4-c632-4909-a8f4-7052fe0b8b3a",
+  "at": "2026-10-25T13:11:06.759Z",
+  "accept": [
+   "AIX:property_recommendation"
+  ],
+  "mustNot": [
+   "なし",
+   "AIX:property_send",
+   "2段:pickup"
+  ],
+  "why": "ピックアップした物件を送った直後に、お客様が「確認して連絡します」と返した番。竹内さんは送った中から1件を特にオススメする AIX を続けて送った（もう一度ピックアップは送らない）",
+  "id": "q524",
+  "addedAt": "2026-12-01",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "AIXの種類",
+  "tags": [
+   "境目:property_send⇄property_recommendation",
+   "条件"
+  ],
+  "source": "作業員C（12/01・AIX の隣り合う境目 物件オススメ側・竹内さんの番）",
+  "conv": "83391dda-d1a0-4255-ad3a-bab79cc3c07b",
+  "at": "2026-10-12T11:40:01.583Z",
+  "accept": [
+   "AIX:property_recommendation"
+  ],
+  "mustNot": [
+   "なし",
+   "AIX:property_send"
+  ],
+  "asks": [
+   {
+    "q": "同じくらいの家賃で大人2人、子供2人、犬2匹でいい物件があれば",
+    "route": "aix",
+    "point": "条件に合う1件を特にオススメする AIX で送る"
+   }
+  ],
+  "why": "ペット不可と伝えた後、お客様が同じくらいの家賃で家族と犬2匹で住める物件を頼んだ番。竹内さんは約17分後に条件に合う1件をオススメする AIX を送った",
+  "id": "q525",
+  "addedAt": "2026-12-01",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "AIXの種類",
+  "tags": [
+   "境目:viewing_invite⇄meeting_place",
+   "内覧"
+  ],
+  "source": "作業員C（12/01・AIX の隣り合う境目 待ち合わせ場所側・竹内さんの番）",
+  "conv": "601b5a0c-9e08-4330-8bac-362434c9f0a1",
+  "at": "2026-10-11T13:33:16.044Z",
+  "accept": [
+   "AIX:meeting_place"
+  ],
+  "mustNot": [
+   "なし",
+   "AIX:viewing_invite"
+  ],
+  "asks": [
+   {
+    "q": "15時お願いします",
+    "route": "aix",
+    "point": "内覧の日時を確定し、待ち合わせ場所と住所を送る"
+   }
+  ],
+  "why": "内覧の候補の時刻を出した後、お客様が時刻を決めて返した番。竹内さんは7分後に待ち合わせ場所の AIX を送った",
+  "id": "q526",
+  "addedAt": "2026-12-01",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "AIXの種類",
+  "tags": [
+   "境目:viewing_invite⇄meeting_place",
+   "内覧"
+  ],
+  "source": "作業員C（12/01・AIX の隣り合う境目 待ち合わせ場所側・竹内さんの番）",
+  "conv": "3db9db75-309a-4c2b-8827-284f53e68753",
+  "at": "2026-10-20T04:19:03.355Z",
+  "accept": [
+   "AIX:meeting_place"
+  ],
+  "mustNot": [
+   "なし",
+   "AIX:viewing_invite"
+  ],
+  "asks": [
+   {
+    "q": "10時半でよろしくお願いいたします",
+    "route": "aix",
+    "point": "内覧の日時を確定し、待ち合わせ場所と住所を送る"
+   }
+  ],
+  "why": "内覧の候補を出した後、お客様が時刻を決めて返した番。竹内さんは待ち合わせ場所の AIX で日時と住所を送った",
+  "id": "q527",
+  "addedAt": "2026-12-01",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "AIXの種類",
+  "tags": [
+   "境目:viewing_invite⇄meeting_place",
+   "内覧"
+  ],
+  "source": "作業員C（12/01・AIX の隣り合う境目 待ち合わせ場所側・竹内さんの番）",
+  "conv": "3d9b67d7-5766-4811-a6e6-f3bdb53b849d",
+  "at": "2026-09-06T06:32:07.019Z",
+  "accept": [
+   "AIX:meeting_place"
+  ],
+  "mustNot": [
+   "なし",
+   "AIX:viewing_invite"
+  ],
+  "asks": [
+   {
+    "q": "9/9の15時からお願いします",
+    "route": "aix",
+    "point": "内覧の日時を確定し、待ち合わせ場所と住所を送る"
+   }
+  ],
+  "why": "内覧の候補を出した後、お客様が日時を決めて返した番。竹内さんは1分後に待ち合わせ場所の AIX を送った",
+  "id": "q528",
+  "addedAt": "2026-12-01",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "AIXの種類",
+  "tags": [
+   "境目:viewing_invite⇄meeting_place",
+   "内覧",
+   "複数の依頼"
+  ],
+  "source": "作業員C（12/01・AIX の隣り合う境目 待ち合わせ場所側・竹内さんの番）",
+  "conv": "a3cc571e-88dc-4a4c-9543-c5856b42ba32",
+  "at": "2026-10-11T04:44:52.023Z",
+  "accept": [
+   "AIX:meeting_place"
+  ],
+  "mustNot": [
+   "なし",
+   "AIX:viewing_invite"
+  ],
+  "asks": [
+   {
+    "q": "11時からお願いしてもいいですか",
+    "route": "aix",
+    "point": "内覧の日時を確定し、待ち合わせ場所と住所を送る"
+   }
+  ],
+  "why": "内覧の候補を出した後、お客様が時刻を決め、入居の時期と申込の通りやすさも聞いた番。竹内さんは待ち合わせ場所の AIX を送った",
+  "id": "q529",
+  "addedAt": "2026-12-01",
+  "addedBy": "brain-exam-add --add-batch"
  }
 ]
