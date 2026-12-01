@@ -13,6 +13,15 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-02 作業員A: 竹内さんの決め 12/02 2時ごろの4つ（f86ec2de・30deb9fb・633b5aa4・233150cd）
+  { q: "お客様がこの2件はパスしますと言ったら何を送る", gold: ["f86ec2de"] },
+  { q: "送った物件をあまり好きじゃないと言われた番は条件を聞き直すか", gold: ["f86ec2de"], ho: true },
+  { q: "見積書を送ると約束した後にまだですかと催促されたら返信するか", gold: ["30deb9fb"] },
+  { q: "見積の催促に少々お待ちくださいと返すか見積書の AIX か", gold: ["30deb9fb"], ho: true },
+  { q: "審査通りますかと聞かれた番で確認してお伝えしますの約束にするか", gold: ["633b5aa4"], scene: "apply" },
+  { q: "保証会社大丈夫ですかへの答え方", gold: ["633b5aa4"] },
+  { q: "内覧調整中に物件確認した で空きを送った後の番は内覧へ を押すか", gold: ["233150cd"], scene: "viewing" },
+  { q: "空いております ご都合のよろしいお日にちをの返信の後で内覧へ", gold: ["233150cd"], ho: true },
   // 2026-12-02 作業員A: 竹内さんの決め 12/02 1時 押さえの問い（ffd6a7c2）
   { q: "この部屋押さえられますかと聞かれたら物件確認した の AIX にするか", gold: ["ffd6a7c2"], scene: "apply" },
   { q: "お部屋を押さえることはできますかに空きを確かめる約束をするか", gold: ["ffd6a7c2"] },

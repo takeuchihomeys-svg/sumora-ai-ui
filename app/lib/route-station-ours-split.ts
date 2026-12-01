@@ -11,11 +11,13 @@ import { oursKindOf, type OursKind } from "./aix-usage-context";
 type Env = Record<string, string | undefined>;
 export const stationOursSplitLineOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("STATION_OURS_SPLIT_LINE", env, STAGE_OFF);
 
-export type StationOursSplit = { node: string; ours: OursKind; act: string; actJa: string; n: number; share: number; source: string };
+/** owner＝竹内さんの決め（KB の id・日付）。ある行は実データの割合ではなく決めで立つ */
+export type StationOursSplit = { node: string; ours: OursKind; act: string; actJa: string; n: number; share: number; source: string; owner?: string };
 /** 7割以上・5番以上で決まった組だけ（draft-station-ours-split の表の案から人が写す・推して足さない）。今夜の本番の数を見てから入れる */
 export const STATION_OURS_SPLITS: readonly StationOursSplit[] = [
   // 2026-12-02 作業員A（夜の読み night-a-1201・draft-station-ours-split・統括役の頼み）。端末で竹内さんと決まった番（staff_writer_source が device・group_speaker）だけ・night-a-1201 の数え直し 12/02
-  //   外した（竹内さん待ち）: viewing_arrange×確認の結果→決めに行く 4/6（67%・端末だけ）
+  //   viewing_arrange×確認の結果 は端末だけで 4/6（67%）と割れて外した→竹内さんの決め 12/02 2時ごろ（KB 233150cd）で下の行に
+  { node: "viewing_arrange", ours: "確認の結果", act: "返信", actJa: "まず返信で「空いております・ご都合のよろしいお日にちをご案内させて頂きます」と伝え、お客様が乗ってきたら AIX【内覧へ！】", n: 6, share: 0.5, source: "端末で竹内さんの番 6番（内覧の誘い 3・約束の返信 2・内覧調整 1）", owner: "竹内さんの決め 12/02（KB 233150cd）" },
   { node: "hearing", ours: "なし", act: "2段", actJa: "探す（確かめる）約束の返信", n: 66, share: 0.83, source: "本番の照らし（6/1 以降・竹内さん本人の番・night-a-1201）" },
 ];
 
@@ -28,6 +30,7 @@ export function stationOursSplitOf(node: string | null | undefined, branch: stri
 /** 材料の1行（記録・決まりではない） */
 export function stationOursSplitLine(s: StationOursSplit | null): string {
   if (!s) return "";
+  if (s.owner) return `\n【駅の中の分け（${s.owner}）】この駅で、こちらの前の通が「${s.ours}」だった番は、${s.actJa}。今の番を読んで決めるのはあなた。`;
   return `\n【駅の中の分け（記録・決まりではない）】この駅で、こちらの前の通が「${s.ours}」だった番では、竹内さんは ${s.actJa}（${s.n}番中 ${Math.round(s.share * 100)}%・${s.source}）。決めるのは今の番を読んだあなた。`;
 }
 

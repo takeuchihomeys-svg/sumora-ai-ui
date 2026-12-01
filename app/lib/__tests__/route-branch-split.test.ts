@@ -14,7 +14,7 @@ assert.equal(branchSplitOf("condition_change", "ピックアップしてお送�
 assert.equal(branchSplitOf(null, "ピックアップしてお送りさせて頂きます"), null);
 assert.equal(branchSplitLine(null), "");
 // 表は 7割以上の組だけ
-assert.ok(BRANCH_SPLITS.every((x) => x.share >= 0.7 && x.n >= 5));
+assert.ok(BRANCH_SPLITS.every((x) => !!x.owner || (x.share >= 0.7 && x.n >= 5))); // 2026-12-02: 竹内さんの決めの行（owner）は割合で立たない
 assert.equal(branchSplitLineOn({}), false); assert.equal(branchSplitLineOn({ BRANCH_SPLIT_LINE: "on" }), true);
 // 6/1 以降の照らしの行 → 番の実物
 const rows = [{ conv: "abcdefgh123", at: "2026-07-01T00:00:00Z", node: "hearing", branch: "brought_property", act: "返信:promise", rt: "brought_property", sub1: "brought_vacancy", oursKind: "探す約束", sentBefore: { property_send: "2026-06-20T00:00:00Z", estimate_sheet: "2026-06-25T00:00:00Z" } }, { conv: "x", at: "2026-07-02T00:00:00Z", node: "pickup", branch: null, act: "返信" }];
