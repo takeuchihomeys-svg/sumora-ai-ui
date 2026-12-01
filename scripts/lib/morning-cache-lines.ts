@@ -35,6 +35,8 @@ export function morningCacheLines(dir: string, now = Date.now()): { top: string[
   // 2026-12-01 作業員L（#670・竹内さん「月 $200 で」）: ブレインを全部 OpenAI にした時の月の見込み（brain-openai-forecast.json）
   for (const f of ["decision-exam-align.json", "fix-pattern-spread.json", "asks-map.json", "mechanism-candidates.json", "brain-openai-forecast.json", /* 2026-12-02 作業員L: 書き手の付け直しの注記（付け直した日から36時間） */ "writer-rejudge.json"]) { const j = rd(dir, f); if (fresh(j, now) && typeof j!.morning === "string") body.push(j!.morning as string); }
   // 2026-12-01 作業員D: ストレージの見張り（空きが線を切った時は一番上へ）
+  // 2026-12-02 作業員L: 出しの見張り（⚠＝本番の出しが READY でない・main より 24時間超え遅れ → 一番上）
+  { const j = rd(dir, "deploy-watch.json"); if (fresh(j, now) && typeof j!.morning === "string") (j!.warn === true ? top : body).push(j!.morning as string); }
   { const j = rd(dir, "storage-watch.json"); if (fresh(j, now) && typeof j!.morning === "string") ((j!.morning as string).includes("⚠") ? top : body).push(j!.morning as string); }
   try {
     const nights = readdirSync(dir).filter((f) => /^night-a-/.test(f) && existsSync(join(dir, f, "morning-a.md"))).sort();
