@@ -54,7 +54,15 @@ export function extraAnswered(quote: string, ours: ReadonlyArray<{ text: string 
   if (NAME_Q.test(q) && ours.slice(0, 2).some((m) => NAME_A.test(String(m.text ?? "")))) return true;
   if (MONTH_Q.test(q) && MONTH_A.test(f)) return true;
   if (YESNO_Q.test(q) && YESNO_A.test(f)) return true;
+  // 「教えて」の問い（2026-12-02）: すぐ後のこちらの通が中身のある説明（30字以上で、数字か、問いと同じ語がある）なら答えた（8809fb90「月ごとに教えて」→月ごとの支払いの説明）
+  if (/教えて|知りたい/.test(q) && f.length >= 30 && (/[0-9]/.test(f) || sameThing(q, f))) return true;
   return false;
+}
+/** 問いでない条件・お願いの文（2026-12-02・9faff2ec「1DK が第1希望…1K が第2希望でお願いします。」）: 疑問の印が無く「お願いします」で終わる・「希望です」で言い切る */
+export function isConditionStatement(quote: string): boolean {
+  const q = quote.normalize("NFKC").trim();
+  if (/[?？]|か[。!！]*$|でしょうか|ますか|ですか/.test(q)) return false;
+  return /(?:お願い(?:します|致します|いたします)|希望(?:です|します))[。!！\s]*$/.test(q);
 }
 /** 問いの種類に合う AIX（2026-12-02 未明・統括役の頼み・一か所の表）: 問いの後に「この種類の答えになる AIX」が出た時だけ答えた／数え方に分ける。
  *  その他は細かい種類（OTHER_SUBS）の aix を使う。試験 asks-map.test.ts で守る */
@@ -94,7 +102,7 @@ export function asksMapOf(o: { msgs: readonly MapMsg[]; aix: readonly MapAix[]; 
   for (const m of asc) {
     if (m.sender !== "customer" || !lastOurAt || m.at >= lastOurAt) continue;
     if (cutAt && m.at >= cutAt) continue; // 申込の後（対象の外・project_post_apply_out_of_scope）
-    for (const a of customerAsksOf(m.text, m.at)) {
+    for (const a of customerAsksOf(m.text, m.at).filter((x) => !isConditionStatement(x.quote))) {
       // 聞き返し（2026-12-01 夜 統括役の条件で直した・前は同じ種類の問いが2回あれば数えて本番 266＝数え過ぎ）:
       //   前の同じ種類の問いに こちらが答えた（answered・kept）後に、同じ物件か同じ言葉（種類の一般の語を除いた語が重なる）でまた聞いた
       const reAsked = a.topic !== "other" && leaves.some((p) => p.topic === a.topic && (p.state === "answered" || p.state === "kept")

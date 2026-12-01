@@ -1,7 +1,7 @@
 // 2026-12-01 作業員D: お客様の頼み事の地図（葉の一生・聞き返し・穴）
 // 実行: npx tsx scripts/lib/__tests__/asks-map.test.ts
 import assert from "node:assert/strict";
-import { asksMapOf, asksMapTally, asksMapGaps, asksMapLines, sameThing, otherSubOf, topicJa, extraAnswered, applyCutOf, aixFitsAsk, TOPIC_AIX } from "../asks-map";
+import { asksMapOf, asksMapTally, asksMapGaps, asksMapLines, sameThing, otherSubOf, topicJa, extraAnswered, applyCutOf, aixFitsAsk, TOPIC_AIX, isConditionStatement } from "../asks-map";
 
 const D = (d: number, h: number) => new Date(Date.UTC(2026, 10, d, h)).toISOString();
 const msgs = [
@@ -92,4 +92,10 @@ assert.equal(aixFitsAsk("other", null, "property_send"), false);
 assert.equal(Object.keys(TOPIC_AIX).sort().join(), "availability,cost,other,place,procedure,property,viewing,when");
 assert.equal(applyCutOf([{ sender: "staff", text: "アカリ様より夢ナビVisaカードの作成でエラーが発生して", at: "2026-11-17T01:25:00Z" }], []), "2026-11-17T01:25:00Z");
 assert.equal(applyCutOf([{ sender: "staff", text: "ご契約のお手続きは申込の後にご案内します", at: "2026-11-17T01:25:00Z" }], []), null); // 申込の前の説明では切らない
+// 12/02: 条件の文は問いにしない・「教えて」の照らし
+assert.equal(isConditionStatement("1DKが第1希望どこも無ければ1Kが第2希望でお願いします。"), true);
+assert.equal(isConditionStatement("どこの不動産にいけばいいのですか"), false);
+assert.equal(isConditionStatement("内覧お願いできますか？"), false);
+assert.equal(extraAnswered("を月ごとに教えてください。", [{ text: "11月1日ご入居の場合11月分、12月分の2ヶ月分がフリーレントとなり、1月分の前家賃を初期費用でのお支払いとなります" }]), true);
+assert.equal(extraAnswered("費用を教えてください", [{ text: "かしこまりました！！" }]), false); // 短い受けは答えではない
 console.log("asks-map: ok");
