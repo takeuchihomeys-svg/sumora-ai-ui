@@ -107,11 +107,18 @@ export function rowMarksOf(r: { brain?: { material_marks?: Record<string, unknow
   if (!a && !b && !c) return null;
   return { ...(a ?? {}), ...(b ?? {}), ...(c ?? {}) };
 }
+/** 2026-12-01 作業員L（統括役の頼み）: A の書き手の印の表（scripts/lib/writer-marks-table.ts の SWITCH_WRITER_MARK＝スイッチ→{ mark, path: draft|aix }）も読む。
+ *  A のコミットが入るまで表が無い枝では空（require を包む＝無くても落ちない）。印は答案の row.writerMarks（rowMarksOf が合わせる） */
+export function writerMarkTable(): Record<string, string> {
+  try { const m = require("./writer-marks-table") as { SWITCH_WRITER_MARK?: Record<string, { mark?: string }> }; return Object.fromEntries(Object.entries(m.SWITCH_WRITER_MARK ?? {}).filter(([, v]) => typeof v?.mark === "string").map(([k, v]) => [k, v.mark as string])); } catch { return {}; }
+}
+/** スイッチ → 目当ての印（ブレインの段 SWITCH_TARGET_MARK が先・無ければ書き手の段） */
+export const targetMarkOf = (sw: string): string | null => SWITCH_TARGET_MARK[sw] ?? writerMarkTable()[sw] ?? null;
 export type ReachRow = { id: string; marks: Record<string, unknown> | null | undefined };
 export type ReachVerdict = { mark: string | null; reached: string[]; notReached: string[]; verdict: "比べる" | "届かず" | "印なし" };
 /** on の回の行（問題 id と brain.material_marks）から、目当ての印が出た問題だけを比べる（純関数）。届いた問題が minReached より少なければ「届かず」 */
 export function reachGateOf(sw: string, onRows: readonly ReachRow[], targets: readonly string[], minReached = 3): ReachVerdict {
-  const mark = SWITCH_TARGET_MARK[sw] ?? null;
+  const mark = targetMarkOf(sw);
   if (!mark) return { mark: null, reached: [], notReached: [...targets], verdict: "印なし" };
   const reached = targets.filter((id) => onRows.some((r) => r.id === id && Number((r.marks ?? {})[mark] ?? 0) > 0));
   const notReached = targets.filter((id) => !reached.includes(id));

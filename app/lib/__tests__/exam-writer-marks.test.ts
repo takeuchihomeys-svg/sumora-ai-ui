@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writerMarksOf, putExamWriterMarks, takeExamWriterMarks } from "../exam-writer-marks";
-import { rowMarksOf, SWITCH_TARGET_MARK } from "../../../scripts/lib/exam-snapshot-need";
+import { rowMarksOf, SWITCH_TARGET_MARK, writerMarkTable, targetMarkOf, reachGateOf } from "../../../scripts/lib/exam-snapshot-need";
 
 // ① 印の作り方
 assert.deepEqual(writerMarksOf({ gate: null }), {});
@@ -43,4 +43,9 @@ assert.deepEqual(rowMarksOf({ brain: { material_marks: { a: 1 } }, writerMarks: 
 assert.deepEqual(rowMarksOf({ writerMarks: { promise_read_unified: 1 } }), { promise_read_unified: 1 });
 assert.equal(SWITCH_TARGET_MARK.PROMISE_READ_UNIFIED, "promise_read_unified");
 assert.equal(SWITCH_TARGET_MARK.FINAL_CHECK_GATE, "fc_gate_skip");
-console.log("exam-writer-marks ok 6");
+// 2026-12-01 作業員L: A の書き手の印の表（無い枝では空＝落ちない・入った後は書き手の段のスイッチも目当ての印を持つ）
+{ const wm = writerMarkTable(); assert.equal(typeof wm, "object"); assert.equal(targetMarkOf("FINAL_CHECK_GATE"), "fc_gate_skip", "ブレインの段の表が先");
+  for (const [sw, mk] of Object.entries(wm)) { assert.equal(targetMarkOf(sw), SWITCH_TARGET_MARK[sw] ?? mk); }
+  const sw = Object.keys(wm).find((k) => !SWITCH_TARGET_MARK[k]);
+  if (sw) assert.equal(reachGateOf(sw, [{ id: "q1", marks: rowMarksOf({ writerMarks: { [wm[sw]]: 1 } }) }], ["q1"], 1).verdict, "比べる", "答案の writerMarks から届いた問題を拾う"); }
+console.log("exam-writer-marks ok 7");
