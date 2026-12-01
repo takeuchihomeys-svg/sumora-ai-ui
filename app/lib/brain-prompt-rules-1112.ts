@@ -122,7 +122,10 @@ export function applyPromptRules1113(text: string, env: Record<string, string | 
 //   既定 off（BRAIN_RULE6_OPEN_PROMISE=on で入る）＝off の時は指示文は1文字も変わらない。ACK_PICKUP_AIX_PATH・ACK_FORM_COUNT_WITH_AIX と同じ①の組で別の行に流す。
 //   差し替えは元の文が一字一句ある時だけ（BRAIN_RULES_678_FACTS=on の時は旧の⑥が無いので何もしない）
 export function rule6OpenPromiseOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BRAIN_RULE6_OPEN_PROMISE ?? "").trim().toLowerCase() === "on";
+  // 2026-12-01 作業員A（統括役の決め）: 段階の名簿で読む（本番で pct を入れられる）。画面からも読まれ得るので switch-stage を import せず、サーバーで置かれる
+  //   globalThis.__switchStagedOn の口を使う（company-facts と同じ）。口が無い所は今までと同じ env の =on だけ（既定 off）
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("BRAIN_RULE6_OPEN_PROMISE", env, { kind: "off" }) : (env.BRAIN_RULE6_OPEN_PROMISE ?? "").trim().toLowerCase() === "on";
 }
 export const RULE6_OPEN_PROMISE_EDIT: PromptRuleEdit = {
   id: "rule6_open_promise_aix",
