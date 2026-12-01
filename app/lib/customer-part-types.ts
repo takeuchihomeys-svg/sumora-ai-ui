@@ -19,8 +19,10 @@ import { readAnxietyFine, isAckLikeTurn, leadsOfPrevBurst, type FineAnxiety, typ
 import { INFO_KINDS_16 } from "./aix-catalog-map";
 
 type Env = Record<string, string | undefined>;
+// 2026-12-01 作業員A（合わせの点検 stage-coverage）: 段階で読む。画面からも読まれうる型の表なので switch-stage は import せず、サーバーで置かれる globalThis.__switchStagedOn の口（無い時は env の on だけ）
 export function customerPartTypesOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.CUSTOMER_PART_TYPES ?? "").trim().toLowerCase() === "on";
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Env, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("CUSTOMER_PART_TYPES", env, { kind: "off" }) : String(env.CUSTOMER_PART_TYPES ?? "").trim().toLowerCase() === "on";
 }
 
 export const CUSTOMER_PART_KINDS = ["question", "condition", "worry", "accept", "schedule", "property_bring", "reaction", "hesitation", "decide"] as const;
