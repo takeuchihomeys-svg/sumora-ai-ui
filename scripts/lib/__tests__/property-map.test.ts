@@ -36,3 +36,18 @@ import { passTimesOf, leafWithPass, prodMixupOf } from "../property-map";
   console.log(`property-map（見送り・本番の取り違え）: PASS ${pass} / FAIL ${fail}`);
   if (fail) process.exitCode = 1;
 }
+// 2026-12-01 作業員C: 名前の読み違いの寄せ（同じ会話で送った物件に1つだけ当たる時だけ）
+import { sameWithMisread, nearByMisread, buildingKeyLoose } from "../property-map";
+{
+  const strict = (x: string, y: string) => buildingKeyLoose(x) === buildingKeyLoose(y);
+  t("梅→橘の1字の崩れ（送った物件に1つだけ）", sameWithMisread("ラヴィータ西橘田603号室", "ラ ヴィータ西梅田 603号室", ["ラ ヴィータ西梅田 603号室", "セレニテ難波 401"], strict));
+  t("資料の読み取りの崩れ（南泉⇔南巽）", sameWithMisread("サンシエ南泉103", "サンシエ南巽 103号室", ["サンシエ南巽 103号室", "FmaisonLOREI番館 203号室"], strict));
+  t("英字の方角とカナ（EAST⇔イースト）", sameWithMisread("シーズンフラッツ心斎橋イースト", "シーズンフラッツ心斎橋EAST 201号室", [], strict));
+  t("守り: 別の建物の2字違い（6字）は寄せない", !nearByMisread("セレニテ難波", "セレニテ桜川") && !sameWithMisread("セレニテ難波", "セレニテ桜川", ["セレニテ桜川"], strict));
+  t("守り: 送った物件に近いのが2つある時は寄せない", !sameWithMisread("サンシエ南泉", "サンシエ南巽", ["サンシエ南巽", "サンシエ南森"], strict));
+  t("守り: 短い名前（5字未満）は寄せない", !nearByMisread("ルッソ", "ルッソ2"));
+  t("守り: 大きく違う名前は寄せない", !sameWithMisread("プレジオ難波EURO 0402号室", "大阪難波Noah 1006号室", ["大阪難波Noah"], strict));
+  t("守り: 1字違いでも送った物件の一覧に無ければ寄せない", !sameWithMisread("サンシエ南泉", "サンシエ南巽", [], strict));
+  console.log(`property-map（読み違いの寄せ）: PASS ${pass} / FAIL ${fail}`);
+  if (fail) process.exitCode = 1;
+}

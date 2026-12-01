@@ -105,3 +105,41 @@ export function prodMixupOf(i: { brainProp: string | null | undefined; staffProp
   if (!i.brainProp || !i.brainProp.trim()) return "brain_null";
   return props.some((p) => i.same(p, i.brainProp!)) ? "match" : "miss";
 }
+
+/**
+ * 2026-12-01 作業員C（統括役の頼み・物件の地図の照らしの直し）: 名前の読み違い（画像・資料の読み取りの1〜2字の崩れ・空白や記号・英字とカナ）を同じ物件と見なす寄せ。
+ *   例: ラヴィータ西橘田 ⇔ ラ ヴィータ西梅田（梅→橘）・サンシエ南泉 ⇔ サンシエ南巽・シーズンフラッツ心斎橋イースト ⇔ …EAST。
+ *   寄せてよいのは「同じ会話で送った物件の名前のうち、近い物が1つだけ」の時だけ（2つ以上近ければ寄せない）。
+ *   違ってよい字数: 建物の名前（号室・階を外し、空白・記号を外し、英字の方角をカナに）の長さ 10字未満は1字・10字以上は2字まで。
+ *   別の建物を寄せない守り: 「セレニテ難波」⇔「セレニテ桜川」（2字違い・6字）は寄せない。
+ */
+const DIR_EN: Array<[RegExp, string]> = [[/east/g, "イースト"], [/west/g, "ウエスト"], [/north/g, "ノース"], [/south/g, "サウス"]];
+export function buildingKeyLoose(name: string): string {
+  let s = String(name ?? "").normalize("NFKC").toLowerCase();
+  s = s.replace(/[（(][^）)]*[）)]/g, "").replace(/\s*[0-9]+\s*階(?:部分)?\s*$/, "").replace(/\s*(?:[0-9]{3,4}|[0-9]{1,4}\s*号室?)\s*$/, ""); // 号室は3〜4桁か「号」付きだけ（「ルッソ2」の続き番号は外さない）
+  for (const [re, ja] of DIR_EN) s = s.replace(re, ja);
+  return s.replace(/ウェスト/g, "ウエスト").replace(/[\s・･\-‐–—~〜'’".,、。・]/g, "");
+}
+function editDistance(a: string, b: string): number {
+  const m = a.length, n = b.length; if (Math.abs(m - n) > 3) return 99;
+  const d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)] as number[]);
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[m][n];
+}
+/** 読み違いで近いか（字数の線の中） */
+export function nearByMisread(a: string, b: string): boolean {
+  const x = buildingKeyLoose(a), y = buildingKeyLoose(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const len = Math.min(x.length, y.length);
+  if (len < 5) return false;
+  return editDistance(x, y) <= (len >= 10 ? 2 : 1);
+}
+/** a（ブレインの名前）と b（押した名前）を同じ物件と見なすか: same で同じ／または読み違いで近く、同じ会話で送った物件のうち a に近いのが1つだけでそれが b */
+export function sameWithMisread(a: string, b: string, sentNames: ReadonlyArray<string>, same: (x: string, y: string) => boolean): boolean {
+  if (same(a, b)) return true;
+  if (!nearByMisread(a, b)) return false;
+  const near = [...new Set(sentNames.map(buildingKeyLoose))].filter((k) => k && nearByMisread(a, k));
+  return near.length === 1 && nearByMisread(near[0], b);
+}
