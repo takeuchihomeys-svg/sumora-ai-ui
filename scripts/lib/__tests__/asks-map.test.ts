@@ -1,7 +1,7 @@
 // 2026-12-01 作業員D: お客様の頼み事の地図（葉の一生・聞き返し・穴）
 // 実行: npx tsx scripts/lib/__tests__/asks-map.test.ts
 import assert from "node:assert/strict";
-import { asksMapOf, asksMapTally, asksMapGaps, asksMapLines, sameThing } from "../asks-map";
+import { asksMapOf, asksMapTally, asksMapGaps, asksMapLines, sameThing, otherSubOf, topicJa } from "../asks-map";
 
 const D = (d: number, h: number) => new Date(Date.UTC(2026, 10, d, h)).toISOString();
 const msgs = [
@@ -41,4 +41,23 @@ const re = asksMapOf({ msgs: [
 ], aix: [], nowMs: Date.parse(D2(7)) });
 assert.deepEqual(re.map((l) => l.reAsked), [false, false, true]); // 別の物件の費用は聞き返しではない・同じ物件はまた聞いた
 assert.equal(sameThing("初期費用はいくらですか", "初期費用を教えてください"), false);
+// 12/01 夜: その他の細かい種類・確認の結果の AIX で約束を果たした
+assert.equal(otherSubOf("もう少し探していただけますか?"), "探す");
+assert.equal(otherSubOf("ここって厳しいですか?"), "物件の見立て");
+assert.equal(otherSubOf("仮押さえとかは難しいのですよね?"), "押さえ・申込");
+assert.equal(otherSubOf("どういう意味ですか?"), "意味・言葉");
+assert.equal(topicJa("other:探す"), "その他・探す");
+const D3 = (h: number) => new Date(Date.UTC(2026, 10, 5, h)).toISOString();
+const kp = asksMapOf({ msgs: [
+  { sender: "customer", text: "入居者アプリとはなんですか?", at: D3(1) },
+  { sender: "staff", text: "管理会社に確認させて頂きます！！", at: D3(2) },
+  { sender: "staff", text: "[画像]", at: D3(4) },
+], aix: [{ aix_type: "property_check_result", at: D3(3) }], nowMs: Date.parse(D3(5)) + 5 * 86400000 });
+assert.equal(kp[0].state, "kept"); // 確認の約束の後に確認の結果の AIX＝果たした
+const sr = asksMapOf({ msgs: [
+  { sender: "customer", text: "もう少し探していただけますか?", at: D3(1) },
+  { sender: "staff", text: "かしこまりました！！", at: D3(2) },
+  { sender: "staff", text: "続き", at: D3(3) },
+], aix: [{ aix_type: "property_send", at: D3(2) }], nowMs: Date.parse(D3(4)) });
+assert.deepEqual([sr[0].state, sr[0].sub], ["answered", "探す"]); // 探す＝物件の AIX が答え
 console.log("asks-map: ok");
