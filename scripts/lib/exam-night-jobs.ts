@@ -39,6 +39,11 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "試験の下書きと竹内さんの実送信（audit-exam-writer-match・前の24時間の組）", args: ["scripts/audit-exam-writer-match.ts", "--recent-hours=24", `--json=${jsonPath}.writer-match.json`], timeoutMin: 5 },
     { name: "書き手の欄と竹内さんの番（audit-writer-field-takeuchi）", args: ["scripts/audit-writer-field-takeuchi.ts", "--days=30"], timeoutMin: 15 },
     { name: "関係のメーターの見本（audit-relation-meters）", args: ["scripts/audit-relation-meters.ts", "--n=8"], timeoutMin: 5 },
+    // 2026-12-01 作業員D（#878・統括役の頼み・輪の表の関係の地図 ②細分化の案・④つなぎ を自動に・どれも LLM 0・読むだけ）:
+    //   ② 駅ごとに関係の合図で一手が分かれるか（手元の写しだけ・A の台本）・② 関係の数 × 申込に進んだか（#878 ③ の下準備・本文は出さない）・④ 関係の欄の届きと効き（quality_daily relation:*）
+    { name: "関係の地図の細分化の案（relation-subdivide）", args: ["scripts/relation-subdivide.ts", "--days=30", `--json=${jsonPath}.relation-subdivide.json`], timeoutMin: 5 },
+    { name: "関係の数 × 申込（audit-relation-weight）", args: ["scripts/audit-relation-weight.ts", "--since=2026-06-01", "--n=300", `--out=${jsonPath}.relation-weight.md`, `--json=${jsonPath}.relation-weight.json`], timeoutMin: 20 },
+    { name: "関係の欄の届きと効き（quality_daily relation:*）", args: ["scripts/audit-relation-link.ts", "--days=7", "--write"], timeoutMin: 10 },
     { name: "AIX の外れの組ごとの数（quality_daily）", args: ["scripts/audit-aix-miss-causes.ts", "--days=30", "--write"], timeoutMin: 15 },
     // 2026-11-25 作業員A（#683・L と表を1本に）: 前の on の回から覚えた表（exam-cache/learned-reach.json・L の reachRowOf が読む）
     { name: "覚えた表（learned-reach.json）", args: ["scripts/build-learned-reach.ts", "--days=60"], timeoutMin: 10 },

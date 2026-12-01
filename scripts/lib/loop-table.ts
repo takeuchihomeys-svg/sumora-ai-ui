@@ -21,7 +21,8 @@ export const LOOP_TABLE: Readonly<Record<string, Readonly<Record<LoopStage, read
   試験: { find: ["exam-lessons-shadow"], subdivide: ["audit-exam-focus-scenes"], foundation: ["build-exam-foundation", "build-exam-dictionary"], link: ["build-claude-split"], close: ["audit-room-rule"] },
   約束: { find: ["audit-promise-kinds"], subdivide: ["audit-promise-lifecycle"], foundation: ["audit-promise-kept"], link: ["dump-decision-odp"], close: ["list-done-at-backfill"] },
   申込までの地図: { find: ["audit-route-progress-takeuchi"], subdivide: ["nightly-scene-tree"], foundation: ["audit-route-station-daily"], link: ["audit-route-backplan-hit"], close: ["audit-route-backplan-miss"] },
-  関係の地図: { find: ["audit-relation-meters"], subdivide: [], foundation: ["audit-customer-karte"], link: [], close: ["audit-domain-close"] },
+  // 2026-12-01 作業員D（#878・統括役の頼み）: ②細分化の案＝駅ごとの分かれ（A の relation-subdivide）と関係の数×申込（audit-relation-weight）・④つなぎ＝関係の欄（relation-wire）の届きと効き（audit-relation-link）。どれも晩の費用0の仕事
+  関係の地図: { find: ["audit-relation-meters"], subdivide: ["relation-subdivide", "audit-relation-weight"], foundation: ["audit-customer-karte"], link: ["audit-relation-link"], close: ["audit-domain-close"] },
   道具の地図: { find: ["switch-life"], subdivide: ["build-switch-links"], foundation: ["build-tool-route-map"], link: ["audit-room-rule"], close: ["audit-ledger-on-prod"] },
   費用: { find: ["audit-exam-cost-daily"], subdivide: ["audit-night-cost"], foundation: ["build-provider-scene-table"], link: [], close: ["audit-domain-close"] },
 };
