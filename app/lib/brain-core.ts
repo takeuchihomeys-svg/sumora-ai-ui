@@ -4965,14 +4965,21 @@ ${history}`;
   }
   const sceneBlockText = cacheOrderOn ? maskBrain(`${aixCatalogText}${actionRulesText}`) : "";
   const withScene = <T extends { type: "text"; text: string }>(uc: T[]) => (cacheOrderOn ? withSceneBlock(uc as never, sceneBlockText, sys.blocks.length) : uc);
-  let userContent = withScene([
-    ...convBlocks,
+  // 2026-12-01 作業員L（統括役の頼み・BRAIN_FRESH_STABLE_ORDER・段階で読む・既定 off）: 今回の層は B（前回の全体分析・セーブデータ・出力の指定）を最後へ（app/lib/brain-fresh-order.ts）。off は今と1字も同じ
+  const freshOrderOn = isFreshLayer && (await import("@/app/lib/brain-fresh-order")).brainFreshStableOrderOn();
+  const freshOrdered = async (rest: Array<{ type: "text"; text: string }>) => {
+    const { freshStableOrder } = await import("@/app/lib/brain-fresh-order");
+    const r = freshStableOrder(convBlocks, rest, { on: freshOrderOn, isFreshLayer, hasA: !!freshStableA.trim() });
+    if (r.moved) materialMarks.fresh_stable_order = 1;
+    return r.blocks;
+  };
+  let userContent = withScene(await freshOrdered([
     ...(priorityPulledText ? [{ type: "text" as const, text: maskBrain(priorityPulledText) }] : []),
     // 2026-10-29 材料の自己申告（記録だけ・BRAIN_MATERIAL_SELF_REPORT=off で止める）: 指示は最後のブロックの末尾＝前置きのキャッシュは崩さない
     { type: "text" as const, text: maskBrain(brainMaterialSelfReportOn() ? `${coreUserText}
 
 ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
-  ]);
+  ]));
   // 2026-11-15 作業員L（統括の土台②・KB 878a2f0b q091）: 材料どうしの食い違いの見張り（記録だけ・BRAIN_MATERIAL_CLASH=shadow・既定 off）。
   //   送る文（system と user）をそのまま読むだけで、送る文は1文字も変えない。決まった形の網（LLM なし）
   let materialClashRec: import("@/app/lib/material-clash").MaterialClash | null = null;
@@ -5157,7 +5164,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         if (fsDroppedChars > 0) {
           const up = fastEscapeReason(parsedAny);
           if (up) {
-            userContent = withScene([...convBlocks, { type: "text" as const, text: maskBrain(customerSpecificTextFull) }]);
+            userContent = withScene(await freshOrdered([{ type: "text" as const, text: maskBrain(customerSpecificTextFull) }]));
             const full = await callBrain();
             logLlmUsage("brain:fast-escape", full.usage, { conversationId, mode: isFreshLayer ? "fresh" : (opts?.mode ?? "full") });
             const fp = parseOf(full);
