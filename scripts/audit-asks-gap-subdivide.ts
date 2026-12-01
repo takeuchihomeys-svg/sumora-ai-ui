@@ -41,7 +41,7 @@ const GAP_CAUSE: Record<GapCause, GC | null> = { 数え方: "counting", 会話�
       const ours = msgs.filter((m) => m.sender !== "customer" && m.at > leaf.at && m.at <= end).map((m) => ({ at: m.at, text: String(m.text ?? ""), isAix: m.isAix }));
       const cust = msgs.filter((m) => m.sender === "customer" && m.at > (ours[0]?.at ?? leaf.at));
       const after = { ours, aix: aix.filter((a) => a.at > leaf.at && a.at <= end), custAfter: cust.length, customerMovedOn: cust.some((m) => MOVED_ON.test(String(m.text ?? ""))) };
-      { const cause = causeOf(leaf, after); items.push({ conv: c.id.slice(0, 8), topic: leaf.topic, state: leaf.state, cause, response: responseOf(after), ...(cause === "数え方" ? { why: countingWhyOf(after) ?? "-" } : {}) }); }
+      { const cause = causeOf(leaf, after); items.push({ conv: c.id.slice(0, 8), topic: leaf.topic, state: leaf.state, cause, response: responseOf(after), ...(cause === "数え方" ? { why: countingWhyOf(after, leaf) ?? "-" } : {}) }); }
     }
   }
   if (flag("list")) for (const x of items) console.log(`  ${x.conv} ${x.topic} ${x.state} ${x.cause}${x.why ? "（" + x.why + "）" : ""} ${x.response}`);

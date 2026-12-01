@@ -5,7 +5,7 @@
 //     AIX の番を返信 … スタッフだけが知る結果（空き・費用の金額・審査・設備の確認）を、こちらが文だけで返した／約束だけで結果を送っていない
 //     材料が届いていない … 確認の約束をしたが、その後のこちらの通に結果の材料が無い（管理会社の答え待ち・スタッフの手元にある事実が渡っていない）
 //     読み違い      … 上のどれでもない（問いが別の話に流された・答えの言葉が問いに合っていない）
-import type { AskLeaf } from "./asks-map";
+import { aixFitsAsk, type AskLeaf } from "./asks-map";
 import type { AskTopic } from "../../app/lib/unanswered-asks";
 
 export type GapCause = "数え方" | "会話が止まった" | "AIX の番を返信" | "材料が届いていない" | "読み違い";
@@ -16,7 +16,8 @@ export type After = { ours: Array<{ at: string; text: string; isAix: boolean }>;
 /** 1件の葉の元（純関数） */
 export function causeOf(leaf: AskLeaf, a: After): GapCause {
   const first2 = a.ours.slice(0, 2);
-  if (a.aix.length || first2.some((m) => /\[画像\]|\[動画\]|\[通話/.test(m.text))) return "数え方";
+  // 2026-12-02 未明: 後の AIX は、問いの種類に合う物だけ（表は asks-map の TOPIC_AIX・aixFitsAsk）
+  if (a.aix.some((x) => aixFitsAsk(leaf.topic, leaf.sub, x.aix_type)) || first2.some((m) => !m.isAix && /\[画像\]|\[動画\]|\[通話/.test(m.text))) return "数え方"; // AIX の画像（物件の送付）は問いの答えではない（12/02 cd0503c7）
   if (a.custAfter === 0) return "会話が止まった";
   if (a.customerMovedOn) return "数え方";
   if (leaf.state === "lapsed") return STAFF_ONLY.has(leaf.topic) ? "AIX の番を返信" : "材料が届いていない";
@@ -33,9 +34,9 @@ export function responseOf(a: After): string {
 }
 export type GapItem = { conv: string; topic: AskTopic; state: string; cause: GapCause; response: string; why?: string };
 /** 数え方に分けた訳（目で確かめる用）: 後の AIX／画像・電話／お客様が先に進んだ */
-export function countingWhyOf(a: After): string | null {
-  if (a.aix.length) return "後の AIX";
-  if (a.ours.slice(0, 2).some((m) => /\[画像\]|\[動画\]|\[通話/.test(m.text))) return "画像・電話";
+export function countingWhyOf(a: After, leaf?: AskLeaf): string | null {
+  if (leaf ? a.aix.some((x) => aixFitsAsk(leaf.topic, leaf.sub, x.aix_type)) : a.aix.length) return "後の AIX";
+  if (a.ours.slice(0, 2).some((m) => !m.isAix && /\[画像\]|\[動画\]|\[通話/.test(m.text))) return "画像・電話";
   if (a.custAfter > 0 && a.customerMovedOn) return "お客様が先に進んだ";
   return null;
 }

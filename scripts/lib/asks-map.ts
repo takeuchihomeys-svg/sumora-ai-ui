@@ -56,11 +56,31 @@ export function extraAnswered(quote: string, ours: ReadonlyArray<{ text: string 
   if (YESNO_Q.test(q) && YESNO_A.test(f)) return true;
   return false;
 }
-/** 申込の後の区間の始まり（純関数・2026-12-02 未明）: 申込へ の AIX か、申込の書類（記入欄）がこちらから出た時刻。status が申込以降になっていない会話にも効く。無ければ null */
+/** 問いの種類に合う AIX（2026-12-02 未明・統括役の頼み・一か所の表）: 問いの後に「この種類の答えになる AIX」が出た時だけ答えた／数え方に分ける。
+ *  その他は細かい種類（OTHER_SUBS）の aix を使う。試験 asks-map.test.ts で守る */
+export const TOPIC_AIX: Readonly<Record<AskTopic, RegExp>> = {
+  cost: /estimate|cost/,
+  viewing: /viewing|meeting/,
+  availability: /property_check_result|check_result/,
+  when: /viewing|meeting|property_check_result|check_result/,
+  place: /meeting|viewing/,
+  procedure: /application|guarantor|property_check_result|check_result/,
+  property: /property_check_result|check_result|property_recommendation|property_send/,
+  other: /$^/,
+};
+/** 問い（種類・その他の細かい種類）に合う AIX か（純関数） */
+export function aixFitsAsk(topic: AskTopic, sub: string | null | undefined, aixType: string): boolean {
+  if (topic === "other") { const d = OTHER_SUBS.find((s) => s.sub === sub); return !!d && d.aix.test(aixType); }
+  return TOPIC_AIX[topic].test(aixType);
+}
+/** 申込の後の区間の始まり（純関数・2026-12-02 未明）:
+ *  12/02 未明の足し: 入居の手続きの言い切り（保証のカードの作成・口座登録・入居日の確定）。親の LINE グループ等、申込が別の会話で済んだ会話（5760594f の型）に効く。
+ *  「ご契約のお手続き」は申込の前の説明にも出る（本番 30日で申込の印より前に5会話）＝切れ目にしない
+ *  申込へ の AIX か、申込の書類（記入欄）がこちらから出た時刻。status が申込以降になっていない会話にも効く。無ければ null */
 export function applyCutOf(msgs: readonly MapMsg[], aix: readonly MapAix[]): string | null {
   const a = aix.filter((x) => /application/.test(x.aix_type)).map((x) => x.at);
   // こちらの通の申込の後の印（記入欄・審査の結果・契約の手続き・鍵の受け渡し）。申込へ の AIX の記録が無い会話（手続きを文で進めた）にも効く
-  const m = msgs.filter((x) => x.sender !== "customer" && /お申込者様記入欄|お申し込み者様記入欄|審査(?:に|が)?(?:通過|承認|可決)(?:しま|致しま|いたしま|となりま|の(?:ご)?連絡)|ご契約(?:日|金)(?:は|が|の)|鍵(?:の)?(?:お)?(?:渡し|受け渡し|引き渡し)(?:日|の日程|完了|させて)|お申込み?(?:頂き|いただき)(?:まして)?ありがとう/.test(String(x.text ?? "").normalize("NFKC"))).map((x) => x.at);
+  const m = msgs.filter((x) => x.sender !== "customer" && /お申込者様記入欄|お申し込み者様記入欄|審査(?:に|が)?(?:通過|承認|可決)(?:しま|致しま|いたしま|となりま|の(?:ご)?連絡)|ご契約(?:日|金)(?:は|が|の)|鍵(?:の)?(?:お)?(?:渡し|受け渡し|引き渡し)(?:日|の日程|完了|させて)|お申込み?(?:頂き|いただき)(?:まして)?ありがとう|(?:カード|クレジット)(?:の)?(?:作成|発行)|口座(?:の)?登録|入居日(?:が|は)?(?:確定|決定)/.test(String(x.text ?? "").normalize("NFKC"))).map((x) => x.at);
   const all = [...a, ...m].sort();
   return all[0] ?? null;
 }

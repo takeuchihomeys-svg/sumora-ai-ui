@@ -18,4 +18,8 @@ const ps = patternsOf(items, 3);
 assert.equal(ps.length, 1); assert.deepEqual([ps[0].type, ps[0].n, ps[0].owner], ["otherの約束の抜け", 3, "L（仕組み）"]);
 // gap-intake に入れるのは material・aix_turn_as_reply・misread だけ（counting は入れない・12/01 夜 統括役の決め）
 assert.deepEqual(asksGapsForIntake([{ cause: "counting" }, { cause: "material" }, { cause: "aix_turn_as_reply" }, { cause: "misread" }, { cause: "unknown" }]).map((g) => g.cause), ["material", "aix_turn_as_reply", "misread"]);
+// 種類に合わない後の AIX は数え方にしない（費用の問いの後の物件オススメ）
+assert.equal(causeOf(L("cost", "stale"), A({ aix: [{ at: "x", aix_type: "property_recommendation" }], ours: [{ at: "x", text: "はい", isAix: false }] })), "AIX の番を返信");
+// AIX の画像（物件の送付）は答えではない＝数え方にしない（12/02 cd0503c7）
+assert.equal(causeOf(L("place", "stale"), A({ ours: [{ at: "x", text: "[画像]", isAix: true }] })), "読み違い");
 console.log("asks-gap-subdivide: ok");

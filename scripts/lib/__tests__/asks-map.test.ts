@@ -1,7 +1,7 @@
 // 2026-12-01 作業員D: お客様の頼み事の地図（葉の一生・聞き返し・穴）
 // 実行: npx tsx scripts/lib/__tests__/asks-map.test.ts
 import assert from "node:assert/strict";
-import { asksMapOf, asksMapTally, asksMapGaps, asksMapLines, sameThing, otherSubOf, topicJa, extraAnswered, applyCutOf } from "../asks-map";
+import { asksMapOf, asksMapTally, asksMapGaps, asksMapLines, sameThing, otherSubOf, topicJa, extraAnswered, applyCutOf, aixFitsAsk, TOPIC_AIX } from "../asks-map";
 
 const D = (d: number, h: number) => new Date(Date.UTC(2026, 10, d, h)).toISOString();
 const msgs = [
@@ -81,4 +81,15 @@ const wd = asksMapOf({ msgs: [
   { sender: "staff", text: "続き", at: D4(4) },
 ], aix: [], nowMs: Date.parse(D4(5)) + 9 * 86400000 });
 assert.equal(wd[0].state, "withdrawn"); // こちらが返す前の取り消しも
+// 12/02 未明: 問いの種類に合う AIX の表（一か所）と、手続きの言い切りの切れ目
+assert.equal(aixFitsAsk("cost", null, "estimate_sheet"), true);
+assert.equal(aixFitsAsk("cost", null, "property_recommendation"), false);
+assert.equal(aixFitsAsk("viewing", null, "meeting_place"), true);
+assert.equal(aixFitsAsk("availability", null, "property_check_result"), true);
+assert.equal(aixFitsAsk("availability", null, "viewing_invite"), false);
+assert.equal(aixFitsAsk("other", "探す", "property_send"), true);
+assert.equal(aixFitsAsk("other", null, "property_send"), false);
+assert.equal(Object.keys(TOPIC_AIX).sort().join(), "availability,cost,other,place,procedure,property,viewing,when");
+assert.equal(applyCutOf([{ sender: "staff", text: "アカリ様より夢ナビVisaカードの作成でエラーが発生して", at: "2026-11-17T01:25:00Z" }], []), "2026-11-17T01:25:00Z");
+assert.equal(applyCutOf([{ sender: "staff", text: "ご契約のお手続きは申込の後にご案内します", at: "2026-11-17T01:25:00Z" }], []), null); // 申込の前の説明では切らない
 console.log("asks-map: ok");
