@@ -15,6 +15,7 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   PENDING_CHECK_ANSWERED_GUARD: { mark: "pending_answered_guard", path: "draft", ledger: 829 },
   SHARED_REF_GUARD_1121: { mark: "shared_ref_guard", path: "draft", ledger: 454 },
   PROMISE_READ_UNIFIED: { mark: "promise_read_unified", path: "draft", ledger: 152 },
+  APPEAL_EFFECT_STUCK_LINE: { mark: "appeal_effect_stuck", path: "draft", ledger: 878 },
   AIX_SECOND_LEAN: { mark: "second_lean", path: "aix", ledger: 38 },
   AIX_SECOND_KNOWLEDGE: { mark: "second_knowledge", path: "aix", ledger: 51 },
   AIX_SECOND_LINK: { mark: "second_link", path: "aix", ledger: 94 },

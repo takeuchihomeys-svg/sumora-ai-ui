@@ -186,6 +186,7 @@ import { detectAixSceneEvidence, detectAvailabilityCheckContext, AIX_CONDITION_C
 import { resolveGreeting, enforceOpening, buildFirstGreeting, buildGreetingNote, computeAlreadyGreetedToday, toGreetingLite, isProgressPushMessage, type GreetingDecision } from "@/app/lib/greeting";
 import { fetchGroundTruth } from "@/app/lib/ground-truth";
 import { DRAFT_SKIP_STATUSES } from "@/app/lib/conversation-status";
+import { appealEffectStuckLine } from "@/app/lib/appeal-effect-stuck";
 import { safeSlice, hasBrokenSurrogate, stripBrokenSurrogates } from "@/app/lib/safe-slice";
 import { classifyReplyMode } from "@/app/lib/reply-mode-classifier";
 import {
@@ -6433,7 +6434,9 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
     // 2026-10-15 竹内さん（7番 営業マンの思考）: 保留の番でブレインが柔らかい次の一手を添えると決めた時だけ、その1文を生成に渡す（届かない側の直し・HOLD_SOFT_NEXT=off で旧）
     const holdSoftNote = !isTemplateOptimize && brainLocalFresh ? holdSoftReplyNote({ customerText: message ?? "", brainDirection: brainMeta?.reply_direction ?? null, scene: appealSceneRoom[0]?.scene ?? null, room: appealSceneRoom[0]?.room ?? null, delayed: appealSceneRoom[0]?.delayed, checkAllUnavailable: !!aixDone?.checkAllUnavailable || lastPropertyMoveAllUnavailable(recentAixRows) }) : "";
     if (holdSoftNote) console.info(JSON.stringify({ tag: "reply:hold-soft-next", conversationId }));
-    const applyReadinessNote = [buildApplyReadinessNote(applyReadiness), appealReplyNote, holdSoftNote, propertyBrainReplyNote].filter(Boolean).join("\n");
+    // 2026-12-01 作業員A（#878 ④ の書き手の側・APPEAL_EFFECT_STUCK_LINE 既定 off）: こちらの一番新しい手と同じ手が直近2回以上続けて進んでいない時だけ、訴求の材料に事実の1行（印 appeal_effect_stuck）
+    const appealEffectNote = (() => { if (isTemplateOptimize || !ledgerActive) return ""; try { return appealEffectStuckLine({ entries: ledger.entries, msgs: recentMessages.map((m) => ({ sender: m.sender, createdAt: m.createdAt ?? null })), postApply: !!state && DRAFT_SKIP_STATUSES.has(state) }); } catch { return ""; } })();
+    const applyReadinessNote = [buildApplyReadinessNote(applyReadiness), appealReplyNote, appealEffectNote, holdSoftNote, propertyBrainReplyNote].filter(Boolean).join("\n");
     if (applyReadiness.level !== "low") {
       console.log(`[generate-reply] 申込が近い合図: ${applyReadiness.level} ${applyReadiness.score}点 (${applyReadiness.reason}) 窓${applyReadiness.windowCount}通`);
     }
