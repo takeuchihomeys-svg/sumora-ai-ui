@@ -18,7 +18,9 @@ function t(name: string, ok: boolean, extra?: unknown) {
 
 /** コメントを外したコード部分（説明のコメントに require.resolve と書いてあるのは許す） */
 function codeOnly(src: string): string {
-  return src.replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map((l) => l.replace(/(^|[^:"'`])\/\/.*$/, "$1")).join("\n");
+  // 2026-12-01 作業員C（台帳 #826）: 改行が CRLF の写し（Windows の作業ツリー）では行のコメントの `.*$` が \r の前で止まって外れず、
+  //   コメントの中の require.resolve を拾って落ちていた（環境の落ちではなく試験の読み方）＝改行をそろえてから外す
+  return src.replace(/\r\n/g, "\n").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map((l) => l.replace(/(^|[^:"'`])\/\/.*$/, "$1")).join("\n");
 }
 
 async function main() {

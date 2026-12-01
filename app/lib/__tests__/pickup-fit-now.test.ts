@@ -19,6 +19,8 @@ t("条件も言い足しも無ければ出さない", pickupFitNowLine({ candida
 t("事実だけ（送るべき・約束すべき の言葉が無い）", !/すべき|送ってください|約束して/.test(line));
 t("既定 off・印", !pickupFitNowOn({}) && pickupFitNowOn({ PICKUP_FIT_NOW_LINE: "on" }) && SWITCH_TARGET_MARK.PICKUP_FIT_NOW_LINE === "pickup_fit_now");
 const bc = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8");
-t("配線: 同じ読みに列を足すだけ・印は materialMarks を作った後", bc.includes("candList || fitNowOn ?") && bc.includes("if (pickupFitNowLen > 0) materialMarks.pickup_fit_now = pickupFitNowLen;") && bc.indexOf("const materialMarks: Record<string, number> = {};") < bc.indexOf("materialMarks.pickup_fit_now"));
+// 2026-12-01 作業員C（台帳 #826）: 11/28 の合わせで列の選びは材料の先読み（material-prefetch-server の pendNow・pickupCandidatesListOn() || pickupFitNowOn()）へ移った＝試験が古かった（同じ読みに列を足すだけは同じ）
+const pf = readFileSync(join(__dirname, "..", "material-prefetch-server.ts"), "utf8");
+t("配線: 同じ読みに列を足すだけ・印は materialMarks を作った後", (bc.includes("candList || fitNowOn ?") || pf.includes("pickupCandidatesListOn() || pickupFitNowOn() ?")) && bc.includes("if (pickupFitNowLen > 0) materialMarks.pickup_fit_now = pickupFitNowLen;") && bc.indexOf("const materialMarks: Record<string, number> = {};") < bc.indexOf("materialMarks.pickup_fit_now"));
 console.log(`pickup-fit-now: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
