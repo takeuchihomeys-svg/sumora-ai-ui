@@ -1410,6 +1410,30 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
     const tscAlerted = new Set<string>();
     let emptyNoted = false; let nightSkipNoted = "";
     for (;;) {
+      // 2026-12-01 作業員L（統括役の頼み・EXAM_NIGHT_PLAN=on の時だけ・既定 off）: その晩の積み計画（<exam-cache>/night-plan-<晩の日>.json）を 22:00 を過ぎたら自分で積む。
+      //   積み方は手と同じ --add（上限・夜だけ・env の名前の点検はそのまま）。needsCommit が係の作業ツリーの HEAD に無い組は積まずに飛ばして記録（scripts/lib/night-plan.ts）
+      if (!REMOTE_ONLY && (process.env.EXAM_NIGHT_PLAN ?? "").trim().toLowerCase() === "on") {
+        try {
+          const np = await import("./lib/night-plan");
+          const day = np.nightDayOf(Date.now());
+          const planF = day ? join(examCacheRoot(), np.nightPlanFileOf(day)) : "";
+          if (day && existsSync(planF)) {
+            const doneF = join(ROOT, np.nightPlanDoneFileOf(day));
+            const done = readJson<Record<string, string>>(doneF, {});
+            const queued = new Set<string>([...readJobs().map((x) => x.label), ...(() => { try { return readdirSync(RES).filter((f) => f.endsWith(".json")).map((f) => f.replace(/.json$/, "")); } catch { return [] as string[]; } })()]);
+            const hasCommit = (c: string) => spawnSync("git", ["merge-base", "--is-ancestor", c, "HEAD"], { cwd: process.cwd(), encoding: "utf8" }).status === 0;
+            const pick = np.nightPlanPick(readJson<import("./lib/night-plan").NightPlan>(planF, { day: "", items: [] }), { day, done: new Set(Object.keys(done)), queued, hasCommit });
+            for (const sk of pick.skip) { if (!done[sk.label]) { done[sk.label] = `飛ばした: ${sk.why}`; log(`積み計画（${day}）: ${sk.label} を飛ばした・${sk.why}`); } }
+            for (const it of pick.add) {
+              const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/exam-conductor.ts", ...np.nightPlanAddArgs(it).map((x) => (/[\s"&|<>^]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x))], { /* shell で渡す＝空白のある引数は包む */ cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 5 * 60_000 });
+              done[it.label] = r.status === 0 ? `積んだ ${new Date().toISOString()}` : `積めなかった（終わりの番号 ${r.status}）: ${String(r.stderr ?? "").trim().split(/?
+/).pop()?.slice(0, 160) ?? ""}`;
+              log(`積み計画（${day}）: ${it.label} を${r.status === 0 ? "積んだ" : `積めなかった（${done[it.label]}）`}`);
+            }
+            if (pick.add.length || pick.skip.length) writeFileSync(doneF, JSON.stringify(done, null, 1));
+          }
+        } catch (e) { log(`積み計画を読めない: ${String(e instanceof Error ? e.message : e).slice(0, 160)}`); }
+      }
       // 2026-11-15 作業員I: 本番のスイッチの組の控えを3時間ごとに読み直す（入れる設定の時だけ）
       if (prodEnvWanted({ env: process.env, config: readJson<{ prodEnv?: string; prodEnvFrom?: string }>(CONFIG, {}) }) || readJobs().some((x) => x.prodEnv)) await ensureProdEnv();
       // 2026-11-05 作業員4（竹内さん KB 95f492fc ⑤）: 危ない所の見張りの手元の分を夜1回（2つ目の流す役だけ・止める EXAM_HAZARD_AUDIT=off）。本番の分は Vercel の cron hazard-audit-db
