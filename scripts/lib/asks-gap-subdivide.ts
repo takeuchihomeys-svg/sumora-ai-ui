@@ -50,3 +50,8 @@ export function patternsOf(items: readonly GapItem[], min = 3): GapPattern[] {
     return { type: `${topic}の${state === "lapsed" ? "約束の抜け" : "答え漏れ"}`, cause, topic, n: xs.length, convs: [...new Set(xs.map((x) => x.conv))].slice(0, 5), owner: DOMAIN_OF[cause], response: [...rc].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, n]) => `${r} ${n}`).join("・") };
   }).sort((a, b) => b.n - a.n);
 }
+
+/** gap-intake に入れる穴（純関数・12/01 夜 統括役の決め）: 元が material・aix_turn_as_reply・misread の物だけ。counting（数え方）は D が自分の地図で直す分＝入れない */
+export function asksGapsForIntake<T extends { cause: string }>(gaps: readonly T[]): T[] {
+  return gaps.filter((g) => g.cause === "material" || g.cause === "aix_turn_as_reply" || g.cause === "misread");
+}

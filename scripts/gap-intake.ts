@@ -8,6 +8,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { asksGapsForIntake } from "./lib/asks-gap-subdivide";
 import { gapsFromExamLessons, gapsFromChain, gapsFromSceneTree, gapsFromAixAsReply, gapsFromConductorCheck, gapsFromFoundGapRows, gapsFromPromiseLife, gapsFromSceneGrid, gapsFromDutyCoverage, intakeOf, appendHistory, intakeMorningLine, type LedgerRowLite, type GapHistory } from "./lib/gap-intake";
 import type { Gap } from "./lib/gap-types";
 
@@ -39,6 +40,7 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
     ...((dea?.gaps ?? []) as Gap[]),
     ...((fps?.gaps ?? []) as Gap[]),
     ...((asm?.gaps ?? []) as Gap[]),
+    ...asksGapsForIntake((rd<{ gaps?: Gap[] }>(join(C, "asks-gap-subdivide.json"))?.gaps ?? []) as Gap[]), // 2026-12-01 夜 作業員D: 頼み事の漏れの細分化（数え方の counting は入れない）
     ...((cpl?.gaps ?? []) as Gap[]),
     ...(chk ? gapsFromConductorCheck(chk, day) : []),
   ];

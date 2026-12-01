@@ -1,7 +1,7 @@
 // 2026-12-01 夜 作業員D: 頼み事の答え漏れ・約束の抜けの元（数え方・会話が止まった・AIX の番を返信・材料が届いていない・読み違い）と同じ形の束ね
 // 実行: npx tsx scripts/lib/__tests__/asks-gap-subdivide.test.ts
 import assert from "node:assert/strict";
-import { causeOf, responseOf, patternsOf, countingWhyOf } from "../asks-gap-subdivide";
+import { causeOf, responseOf, patternsOf, countingWhyOf, asksGapsForIntake } from "../asks-gap-subdivide";
 
 const L = (topic: string, state: string) => ({ quote: "q", topic, at: "2026-11-01T00:00:00Z", state, reAsked: false }) as never;
 const A = (o: Partial<{ ours: Array<{ at: string; text: string; isAix: boolean }>; aix: Array<{ at: string; aix_type: string }>; custAfter: number; customerMovedOn: boolean }>) => ({ ours: [], aix: [], custAfter: 1, customerMovedOn: false, ...o });
@@ -16,4 +16,6 @@ assert.equal(responseOf(A({ ours: [{ at: "x", text: "はい", isAix: false }], a
 const items = [...Array(3)].map((_, i) => ({ conv: "c" + i, topic: "other" as never, state: "lapsed", cause: "材料が届いていない" as const, response: "返信" })).concat([{ conv: "d", topic: "cost" as never, state: "stale", cause: "読み違い" as never, response: "返信" }]);
 const ps = patternsOf(items, 3);
 assert.equal(ps.length, 1); assert.deepEqual([ps[0].type, ps[0].n, ps[0].owner], ["otherの約束の抜け", 3, "L（仕組み）"]);
+// gap-intake に入れるのは material・aix_turn_as_reply・misread だけ（counting は入れない・12/01 夜 統括役の決め）
+assert.deepEqual(asksGapsForIntake([{ cause: "counting" }, { cause: "material" }, { cause: "aix_turn_as_reply" }, { cause: "misread" }, { cause: "unknown" }]).map((g) => g.cause), ["material", "aix_turn_as_reply", "misread"]);
 console.log("asks-gap-subdivide: ok");
