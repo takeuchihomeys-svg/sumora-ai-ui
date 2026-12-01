@@ -33,7 +33,7 @@ export const PART_KEYS_1130: Readonly<Record<string, readonly string[]>> = {
   "n.trust": ["exchange", "exchange_intake", "our_parts_wide", "customer_karte", "opener_schema"],
   "n.link": ["message_plan", "ack_soft_next", "estimate_reaction", "send_combo", "brief_read_extra", "aix_desk_recheck"],
   "n.chrono": ["msg_window_units", "silent_since_ours"],
-  "n.appeal": ["pickup_why_pending", "pickup_why_sip", "uptake_desk", "aix_catalog_learned"],
+  "n.appeal": ["pickup_why_pending", "pickup_why_sip", "uptake_desk", "aix_catalog_learned", "aix_desk_review"],
   "n.closing": ["vacate_viewing_hold"],
   "l.dealflow": ["deal_flow_intake"],
   "l.intake_reach": ["intake_staff_refresh", "material_parallel"],

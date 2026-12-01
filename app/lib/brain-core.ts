@@ -7447,6 +7447,8 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         const { aixDeskAckApplyOn, hasAckPositiveApply, takeDecisions1103, ACK_APPLY_BUTTON } = await import("@/app/lib/aix-commander");
         const ackApply = aixDeskAckApplyOn() && hasAckPositiveApply({ decisions_1103: takeDecisions1103(conversationId) });
         const triggers = consultTriggers({ contractAsksAixOrPromise: tcAsks.some((a) => a.route === "aix" || a.route === "promise"), sceneUncertain: brainSceneUncertain, noGround: false, turnText: unrepliedTurn.text ?? "", ackPositiveApply: ackApply });
+        // 2026-12-01 作業員A（AIX の連携の地図の土台①・AIX_DESK_REVIEW_REPLY 既定 off）: 入口の統括が AIX と読んだ番・入口の読みが無い番も相談のきっかけに（記録だけ・道は変えない）。印 aix_desk_review
+        try { const ac = await import("@/app/lib/aix-commander"); if (ac.aixDeskReviewReplyOn()) { const rv = ac.reviewReplyTriggers((await intakeDoneGet())?.answer ?? null); for (const x of rv) if (!triggers.includes(x)) triggers.push(x); if (rv.length) materialMarks.aix_desk_review = 1; } } catch { /* 印だけ */ }
         if (triggers.length) {
           const { runAixConsult } = await import("@/app/lib/aix-commander-server");
           const { catalogSceneButtons } = await import("@/app/lib/aix-catalog");

@@ -25,3 +25,7 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   TWO_MESSAGE_SEND_TEMPLATE: { mark: "two_msg_tpl", path: "aix", ledger: 421 },
   RECOMMEND_APPEAL_POINTS: { mark: "appeal_points", path: "aix", ledger: 140 },
 };
+
+/** 2026-12-01 作業員A（AIX の連携の地図の土台②）: AIX の文の書き手が受け取った物の印（スイッチに付かない・記録だけ・exam-aix-text の行の writerMarks）
+ *   aix_text_got_brain＝ブレインの判断の注記（古くない時）／aix_text_got_focus＝統括の重点（AIX_SECOND_FOCUS）／aix_text_got_brief＝統括の指示書の地図の欄（AIX_SECOND_DECIDED） */
+export const AIX_TEXT_RECEIPT_MARKS = ["aix_text_got_brain", "aix_text_got_focus", "aix_text_got_brief"] as const;
