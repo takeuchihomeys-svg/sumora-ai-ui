@@ -144,6 +144,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-12-01 作業員D（統括役の頼み・土台 n.asks）: お客様の頼み事の地図（本番の会話 30日・200件・葉ごとに答えた／約束を果たした／答え漏れ／約束の抜け／聞き返し）。gap-intake より前に並べる必要は無い（次の晩に読む）
     { name: "お客様の頼み事の地図（asks-map.json）", args: ["scripts/audit-asks-map.ts", "--db", "--days=30", "--n=200", "--write"], timeoutMin: 15 },
     { name: "穴の集め口（gap-intake.json）", args: ["scripts/gap-intake.ts", "--db", "--write"], timeoutMin: 5 },
+    // 2026-12-01 作業員D（統括役の頼み・L から回した）: 新しい仕組みの候補の貯め口（横展開・輪の表・新しい土台／地図・外の調べの md・上位3を朝の1枚へ・決め済みは二度出さない）
+    { name: "新しい仕組みの候補（mechanism-candidates.json）", args: ["scripts/audit-mechanism-candidates.ts", "--write"], timeoutMin: 2 },
     // 2026-11-30 作業員L（統括役の頼み）: 完成度の1行（輪の表・gap-intake の後・朝の1枚の一番上・止まった段は次の晩の gap-intake が穴として読む）
     { name: "完成度の1行（completeness.json）", args: ["scripts/audit-completeness.ts", "--db", "--write"], timeoutMin: 3 },
     // 2026-11-30 作業員L（竹内さん 11/30「貯めればよい」・統括役の頼み）: 竹内さんの決めが要る物を owner_questions に貯める口。初めの数晩は --write なし＝書くはずの行を owner-questions-pending.json に（統括役が読む）・答えから設計知見の下書き
