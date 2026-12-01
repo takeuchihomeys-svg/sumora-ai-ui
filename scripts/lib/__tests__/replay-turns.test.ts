@@ -9,7 +9,7 @@ assert.deepEqual(replayAcceptOf({ path: "AIX", staff_aix: ["x y", "estimate_shee
 assert.equal(replayAcceptOf({ path: null }), null, "道の無い番は入れない");
 assert.equal(replayAcceptOf(null), null);
 
-const T = (conv: string, at: string, w: string | null, path: string | null, aix?: string[]): WatchTurn => ({ conversation_id: conv, customer_turn_at: at, verdict_detail: { path, staff_writer: w, staff_aix: aix ?? null } });
+const T = (conv: string, at: string, w: string | null, path: string | null, aix?: string[], src = "device"): WatchTurn => ({ conversation_id: conv, customer_turn_at: at, verdict_detail: { path, staff_writer: w, staff_writer_src: src, staff_aix: aix ?? null } });
 const rows = [
   T("aaaaaaaa-1", "2026-12-01T02:00:00Z", "takeuchi", "AIX", ["viewing_invite"]),
   T("aaaaaaaa-1", "2026-11-30T02:00:00Z", "takeuchi", "返信"), // 同じ会話の古い番は外す
@@ -27,6 +27,10 @@ assert.deepEqual(s[0].accept, ["AIX:viewing_invite"]);
 assert.equal(replaySpecsOf(rows, { day: "2026-12-02", writers: ["takeuchi", "employee"], n: 10, isTest }).length, 3);
 assert.equal(replaySpecsOf(rows, { day: "2026-12-02", writers: ["takeuchi"], n: 1, isTest }).length, 1, "n まで");
 
+// 書き手が文の癖だけの番は使わない（styleOk で使う）
+{ const st = [T("ffffffff-7", "2026-12-01T05:00:00Z", "takeuchi", "返信", undefined, "style_edit")];
+  assert.equal(replaySpecsOf(st, { day: "2026-12-02", writers: ["takeuchi"], n: 10, isTest }).length, 0);
+  assert.equal(replaySpecsOf(st, { day: "2026-12-02", writers: ["takeuchi"], n: 10, isTest, styleOk: true }).length, 1); }
 const c = replayCompare([
   { id: "r1", conv: "aaaaaaaa-1", off: true, on: true },
   { id: "r2", conv: "bbbbbbbb-2", off: false, on: true },

@@ -58,7 +58,9 @@ type Dec = { id: string; conversation_id: string; created_at: string; analyzed_m
   const msgs: Msg[] = [], presses: Press[] = [], decs: Dec[] = [];
   for (let i = 0; i < convIds.length; i += 50) {
     const chunk = convIds.slice(i, i + 50);
-    msgs.push(...await readAll<Msg>((f, t) => sb.from("messages").select("conversation_id, sender, created_at, text, is_aix_generated").in("conversation_id", chunk).gte("created_at", iso(P(since) - 4 * DAY)).order("created_at").order("id").range(f, t)));
+    // 2026-12-02 作業員L（書き手の分からない番の穴）: cron（line-watch-eval-server）と同じく端末の書き手の列も読む。前は読まず、付け直すと
+    //   端末の書き手（WATCH_WRITER_DEVICE_FIRST・既定 on）が効かず文の癖の書き手に戻っていた（--apply すると端末の記録を消す）
+    msgs.push(...await readAll<Msg>((f, t) => sb.from("messages").select("conversation_id, sender, created_at, text, is_aix_generated, staff_writer, staff_writer_source").in("conversation_id", chunk).gte("created_at", iso(P(since) - 4 * DAY)).order("created_at").order("id").range(f, t)));
     presses.push(...await readAll<Press>((f, t) => sb.from("aix_usage_logs").select("conversation_id, aix_type, check_pattern, created_at").in("conversation_id", chunk).gte("created_at", since).not("aix_type", "is", null).order("created_at").order("id").range(f, t)));
     decs.push(...await readAll<Dec>((f, t) => sb.from("brain_decision_logs").select("id, conversation_id, created_at, analyzed_msg_ts, intent:digest->>intent").in("conversation_id", chunk).gte("created_at", since).order("created_at").order("id").range(f, t)));
   }
@@ -68,6 +70,7 @@ type Dec = { id: string; conversation_id: string; created_at: string; analyzed_m
   const moves = new Map<string, number>();
   const updates: Array<{ id: number; patch: Record<string, unknown> }> = [];
   const samples: string[] = [];
+  const writerMoves = new Map<string, number>(); // 2026-12-02 作業員L: 書き手の前→後（竹内さん・従業員・不明）
   let beforeN = 0, beforeAgree = 0, afterN = 0, afterAgree = 0, takBN = 0, takBA = 0, takAN = 0, takAA = 0, changed = 0;
   for (const t of turns) {
     const ev = evalWatchTurn(t, { msgs: mBy.get(t.conversation_id) ?? [], presses: pBy.get(t.conversation_id) ?? [], decisions: dBy.get(t.conversation_id) ?? [], nowMs });
@@ -92,11 +95,13 @@ type Dec = { id: string; conversation_id: string; created_at: string; analyzed_m
       const st = ev.window.texts.filter((x) => x.burst).map((x) => x.text).join(" / ");
       samples.push(`--- ${t.customer_turn_at.slice(0, 16)} ${t.conversation_id.slice(0, 8)} ${key}\n    brain=${t.brain_action ?? "-"}/${t.brain_reply_mode ?? "-"} 中身=${JSON.stringify(detail.staff_fact ?? [])}\n    案「${maskPII(String(t.draft_last ?? t.draft_first ?? "")).replace(/\n/g, " ").slice(0, 140)}」\n    人「${maskPII(st).replace(/\n/g, " ").slice(0, 160)}」`);
     }
+    { const wk = (x: unknown) => (x === "takeuchi" || x === "employee" ? x : "不明") as string; const b = `${wk(old.staff_writer)}→${wk(detail.staff_writer)}`; writerMoves.set(b, (writerMoves.get(b) ?? 0) + 1); }
     updates.push({ id: t.id, patch: { ...ev.patch, verdict, verdict_detail: detail } });
   }
   const pct = (a: number, n: number) => (n ? `${Math.round((a / n) * 1000) / 10}%` : "—");
   console.log(`\n変わる行 ${changed}/${turns.length}`);
   console.log(`一致率（na を除く）: 前 ${beforeAgree}/${beforeN}＝${pct(beforeAgree, beforeN)} → 後 ${afterAgree}/${afterN}＝${pct(afterAgree, afterN)}｜竹内さんの番: 前 ${takBA}/${takBN}＝${pct(takBA, takBN)} → 後 ${takAA}/${takAN}＝${pct(takAA, takAN)}`);
+  console.log(`書き手（前→後）: ${[...writerMoves].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・")}`);
   console.log(`\n## 移り変わり（前 → 後）`);
   for (const [k, v] of [...moves].sort((a, b) => b[1] - a[1])) console.log(`  ${String(v).padStart(4)}  ${k}`);
   console.log(`\n## 見本（変わった番）`);

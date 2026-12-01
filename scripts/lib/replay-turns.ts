@@ -7,7 +7,7 @@
 //     道が AIX → AIX:<押した種類>（種類が無い時は AIX だけ）／道が返信 → 返信・2段（約束の返信も返信の道）。道の無い番は入れない（推測しない）
 export type WatchTurn = {
   conversation_id: string; customer_turn_at: string;
-  verdict_detail: { path?: string | null; staff_writer?: string | null; staff_aix?: unknown } | null;
+  verdict_detail: { path?: string | null; staff_writer?: string | null; staff_writer_src?: string | null; staff_aix?: unknown } | null;
 };
 export type ReplaySpec = { id: string; conv: string; at: string; type: string; accept: string[]; tags: string[]; source: string; writer: string };
 
@@ -20,7 +20,9 @@ export function replayAcceptOf(d: WatchTurn["verdict_detail"]): string[] | null 
 }
 
 /** 番を選ぶ: 書き手が writers の番・道がある番・テストの会話でない番。同じ会話は一番新しい番だけ（1会話が数を食わない）。新しい順に n まで */
-export function replaySpecsOf(rows: readonly WatchTurn[], o: { day: string; writers: readonly string[]; n: number; isTest: (conv: string) => boolean }): ReplaySpec[] {
+/** 2026-12-02 作業員L（書き手の分からない番の穴）: 見張りの書き手が文の癖（style・style_edit）だけの番は使わない。8日の竹内さんの番 11 は端末の記録では全部従業員だった＝端末（device・group_speaker）で決まった番だけ（styleOk で外せる） */
+export const REPLAY_WRITER_SOURCES = ["device", "group_speaker"] as const;
+export function replaySpecsOf(rows: readonly WatchTurn[], o: { day: string; writers: readonly string[]; n: number; isTest: (conv: string) => boolean; styleOk?: boolean }): ReplaySpec[] {
   const seen = new Set<string>();
   const out: ReplaySpec[] = [];
   const sorted = [...rows].sort((a, b) => b.customer_turn_at.localeCompare(a.customer_turn_at));
@@ -28,6 +30,7 @@ export function replaySpecsOf(rows: readonly WatchTurn[], o: { day: string; writ
     if (out.length >= o.n) break;
     const w = String(r.verdict_detail?.staff_writer ?? "");
     if (!o.writers.includes(w) || o.isTest(r.conversation_id) || seen.has(r.conversation_id)) continue;
+    if (!o.styleOk && !(REPLAY_WRITER_SOURCES as readonly string[]).includes(String(r.verdict_detail?.staff_writer_src ?? ""))) continue;
     const accept = replayAcceptOf(r.verdict_detail);
     if (!accept) continue;
     seen.add(r.conversation_id);
