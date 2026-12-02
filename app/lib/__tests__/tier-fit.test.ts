@@ -66,3 +66,22 @@ import { referencesFromImageTexts } from "../condition-tiers";
   assert.equal(referencesFromImageTexts(["[画像] 本人確認書類"], base.tiers).length, 0);
 }
 console.log("tier-fit 場面A・B ok");
+
+// holdout の読み漏れの直し・竹内さんの決め ⑭⑰⑱（2026-12-02 夕）
+import { readAreaPhrases } from "../area-phrases";
+{
+  const ph = (s: string) => readAreaPhrases(s);
+  const k = ph("浪速区近辺");
+  assert.ok(k.some((h) => h.kind === "ward_near" && h.wards.includes("大阪市浪速区") && !h.stations.includes("心斎橋")), "⑭ 区の近辺は区の中だけ");
+  const c = ph("希望はないが市内に電車で30分以内で行ける距離");
+  assert.ok(c.some((h) => h.base.length === 2 && h.stations.length > 10), "⑱ 市内に電車で30分は梅田・なんばの両方から");
+  assert.ok(ph("北新地からタクシー10分以内").some((h) => h.kind === "car" && h.wards.length > 0), "⑰ タクシーは車と同じ");
+  assert.ok(ph("梅田(大阪)へ通勤しやすいところ").some((h) => h.kind === "soft" && h.stations.length > 5), "通勤しやすい＝行きやすい（15分）");
+  assert.deepEqual(buildConditionTiers({ form: { floor_plan: "2L D K以上" } })!.tiers[0].floor_plans, ["2LDK"]);
+  assert.ok(buildConditionTiers({ form: { move_in: "まだ決めていません" } })!.unsure.some((u) => u.item === "move_in"));
+  assert.ok(buildConditionTiers({ form: { initial_cost: "まだ費用を貯めてる途中なので分かりません" } })!.unsure.some((u) => u.item === "initial_cost"));
+  assert.ok(buildConditionTiers({ form: { floor_plan: "1K" } })!.unsure.some((u) => u.item === "rent"), "家賃の欄が空は要確認");
+  const v = analyzeSumoraForm(["①ご入居時期", "8月", "③ご希望間取り", "1DK以上", "⑤ご希望エリア・最寄り駅", "四ツ橋駅、堀江付近", "⑧その他こだわり条件（ペット・保証人・駐車場等）", "ペット可能", "3階以上"].join("\n"));
+  assert.ok(!v.isFilledForm && v.values.area === "四ツ橋駅、堀江付近", "見出しの次の行の値も読む（受信の見分けは変えない）");
+}
+console.log("tier-fit holdout ok");
