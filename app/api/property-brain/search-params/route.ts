@@ -11,6 +11,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { buildPropertyBrainContext } from "@/app/lib/property-brain-rag";
 import { supabase } from "@/app/lib/supabase-server";
 import { loadConditionTiers } from "@/app/lib/condition-tiers-server";
+import { ngPointsForSearch } from "@/app/lib/ng-points-grounding-server";
+import { ngPointsGroundedOn } from "@/app/lib/ng-points-grounding";
 
 export const maxDuration = 20;
 
@@ -78,11 +80,16 @@ export async function GET(req: NextRequest) {
   // ── Step 4b: 2026-12-02 作業員D 物件出しの条件の段（第一・第二＋エリアの駅の一覧・PROPERTY_CONDITION_TIERS 既定 off）──
   //   お客様のヒアリングの答え（元の言葉）から作る。古い拡張はこの欄を読まないだけ（今のキーは変えない）
   let conditionTiers = null;
+  // 2026-12-02 夜 作業員D: NG の欄は芯のある節だけ（NG_POINTS_GROUNDED・既定 off は元のまま）
+  let ngOut: { ng_points: string | null; ng_points_raw?: string | null } = { ng_points: c.ngPoints ?? null };
   try {
     const { data: row } = await supabase.from("property_customers")
-      .select("id, parent_customer_id, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min")
+      .select("id, parent_customer_id, raw_format_text, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min")
       .eq("id", customerId).maybeSingle();
-    if (row) conditionTiers = await loadConditionTiers(supabase, row);
+    if (row) {
+      conditionTiers = await loadConditionTiers(supabase, row);
+      if (ngPointsGroundedOn()) ngOut = await ngPointsForSearch(supabase, row);
+    }
   } catch { conditionTiers = null; }
 
   // ── Step 5: レスポンス組み立て ───────────────────────────────────────────────
@@ -124,7 +131,8 @@ export async function GET(req: NextRequest) {
       commute_station: c.commuteStation,
       commute_minutes: c.commuteMinutes,
       preferences:     c.preferences,
-      ng_points:       c.ngPoints,
+      ng_points:       ngOut.ng_points,
+      ...(ngOut.ng_points_raw !== undefined ? { ng_points_raw: ngOut.ng_points_raw } : {}),
     },
 
     // 送付履歴 & 重複送付防止（これが brain 統合の主な付加価値）

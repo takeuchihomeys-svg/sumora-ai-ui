@@ -32,5 +32,21 @@ t("文が無い時は判断しない（元のまま）", groundedNgPoints("ワ�
 t("芯ありだけ残す", groundedNgPoints("1階NG、ワンルーム、木造NG(アパート指定)", ["アパートで2階以上"]) === "1階NG");
 t("全部芯なしなら null", groundedNgPoints("ワンルーム", ["阪急京都線沿線"]) === null);
 
-console.log(`\n結果: ${ok} OK / ${ng} NG`);
-if (ng) process.exit(1);
+// 拡張に返す値（スイッチ・会話の無いお客様は原文だけで照らす）
+(async () => {
+  const { ngPointsForSearch } = await import("../ng-points-grounding-server");
+  // 会話を持たない作りの DB（conversations が空）
+  const chain: Record<string, unknown> = {};
+  for (const k of ["select", "in", "eq", "not", "order"]) chain[k] = () => chain;
+  chain.limit = async () => ({ data: [] });
+  const sb = { from: () => chain } as never;
+  const row = { id: "x", ng_points: "1階NG、ワンルーム", raw_format_text: "⑧【その他ご要望あれば】⇒2階以上、バストイレ別" };
+  const off = await ngPointsForSearch(sb, row, {});
+  t("スイッチ off は元のまま（ng_points_raw も付けない）", off.ng_points === "1階NG、ワンルーム" && !("ng_points_raw" in off), off);
+  const on = await ngPointsForSearch(sb, row, { NG_POINTS_GROUNDED: "on" });
+  t("スイッチ on は芯のある節だけ・元は ng_points_raw", on.ng_points === "1階NG" && on.ng_points_raw === "1階NG、ワンルーム", on);
+  const empty = await ngPointsForSearch(sb, { id: "y", ng_points: "ワンルーム" }, { NG_POINTS_GROUNDED: "on" });
+  t("文が1つも無い時は元のまま", empty.ng_points === "ワンルーム", empty);
+  console.log(`\n結果: ${ok} OK / ${ng} NG`);
+  if (ng) process.exit(1);
+})();

@@ -18,6 +18,7 @@
 //   - 文が1つも無い時は判断しない（grounded=null・呼ぶ側は今のまま効かせる）。
 
 import { strengthOf } from "./condition-tiers";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 export type NgClauseGrounding = {
   clause: string;
@@ -119,6 +120,6 @@ export function groundedNgPoints(ngPoints: string | null | undefined, customerTe
   return kept.length ? kept.join("、") : null;
 }
 
-export function ngPointsGroundedOn(env: Record<string, string | undefined> = process.env): boolean {
-  return env.NG_POINTS_GROUNDED === "on";
+export function ngPointsGroundedOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOn("NG_POINTS_GROUNDED", env, STAGE_OFF);
 }
