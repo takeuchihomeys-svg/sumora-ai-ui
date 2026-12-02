@@ -30,6 +30,7 @@ import { rmdirSync, unlinkSync, existsSync, mkdirSync, readdirSync, readFileSync
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { nightOutNameOf, nightOutBodyOf, nightOutDirOf, saveNightOut, pruneNightOut } from "./lib/night-out"; // 2026-12-02 作業員L 2代目: 晩の段の出力を残す
 import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveDue } from "./lib/exam-near-hook";
 import { pathCheck, composePlanMarkers } from "./lib/exam-path-check";
 import { markersOf } from "./lib/exam-miss-stage";
@@ -1520,11 +1521,15 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           // 2026-11-29 作業員L（統括役の見込みの確かめ）: 11/28 の晩は 22:02 に古い係が晩の鍵を使い、22:03 の係の起動し直しで2本目から全部
           //   「起動に失敗」（終わりの番号 3221225794＝0xC0000142・0秒）で落ちた＝新しい係はその晩を流さなかった。起動の失敗が3本以上なら晩の鍵を戻し、次の回で流し直す
           let spawnFails = 0;
+          // 2026-12-02 作業員L 2代目（統括役の頼み・D の報告「手の段の台本12本は画面に出すだけで残らない」）: 各段の stdout・stderr を <exam-cache>/night-out/<晩の日>/<段>.txt に（長い物は先頭と末尾・7日で消す）
+          const outDir = nightOutDirOf(examCacheRoot(), nz.key), outUsed = new Set<string>();
+          { const gone = pruneNightOut(examCacheRoot(), nz.key); if (gone.length) log(`  晩の段の出力: 7日より古い ${gone.length}晩を消した`); }
           for (const st of nightZeroCostSteps(join(MARKS, `route-progress-60d-${nz.key}.json`))) {
             const t0 = Date.now();
             // 2026-11-25 作業員A: shell: true は空白の入った引数（置き場の道筋「竹内 悠馬」）を2つに割る＝--json= の書き先が壊れて落ちた（11/25 22:03 の2つ）。空白のある引数は引用符で包む
             const r = spawnSync("npx", ["tsx", "--env-file=.env.local", ...st.args.map((x) => (/\s/.test(x) ? `"${x}"` : x))], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: st.timeoutMin * 60_000 });
             const tail = String(r.stdout ?? "").trim().split(/\r?\n/).filter(Boolean).pop() ?? "";
+            saveNightOut(outDir, nightOutNameOf(st.args, outUsed), nightOutBodyOf({ name: st.name, args: st.args, status: r.status, sec: Math.round((Date.now() - t0) / 1000), stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""), at: new Date().toISOString() }));
             if (r.status === 3221225794) spawnFails++; // 0xC0000142＝子の起動に失敗（係の起動し直し・資源の不足）
             log(`晩の費用0の仕事・${st.name}: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）`}・${Math.round((Date.now() - t0) / 1000)}秒・${tail.slice(0, 160)}`);
           }

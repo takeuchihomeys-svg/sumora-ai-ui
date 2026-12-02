@@ -66,3 +66,11 @@ export function timeMorningLine(t: TimeTally): string {
   const w = (Object.keys(TIME_WEAK) as TimeWeak[]).map((k) => `${TIME_WEAK[k].replace(/番$/, "")} ${t.weak[k].n}（${pct(t.weak[k].n)}）`);
   return `- 時間の地図（試験の写し ${t.turns}番・${t.convs}会話・予定表の1行は未配線）: ${w.join("・")}`;
 }
+/** 2026-12-02 統括役の決め（物差しの値だけ quality_daily に書いてよい・relation-link と同じ型）: 弱い所3つの番の数と割合。scope=all・source で試験の写しと分かる */
+export function timeQualityRows(t: TimeTally, day: string, source = "audit-time-map:exam") {
+  const pct = (n: number) => (t.turns ? Math.round((n / t.turns) * 1000) / 10 : 0);
+  return (Object.keys(TIME_WEAK) as TimeWeak[]).flatMap((w) => [
+    { day, metric: `time_map:${w}`, scope: "all", value: t.weak[w].n, n: t.turns, detail: { convs: t.convs }, source },
+    { day, metric: `time_map:${w}_rate`, scope: "all", value: pct(t.weak[w].n), n: t.turns, source },
+  ]);
+}

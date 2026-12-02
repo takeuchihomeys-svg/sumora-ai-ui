@@ -26,7 +26,8 @@ export type MapEvidence =
   | { k: "metric"; metric: string; writer: string }
   | { k: "gap"; script: string; file: string }
   | { k: "wired"; path: string; symbol: string };
-export type MapRow = { domain: string; key: string; owner: string; steps: Readonly<Record<MapStep, readonly MapEvidence[]>>; note?: string };
+/** skip＝その地図には要らない段（統括役の決め・数えない＝穴にしない） */
+export type MapRow = { domain: string; key: string; owner: string; steps: Readonly<Record<MapStep, readonly MapEvidence[]>>; skip?: readonly MapStep[]; note?: string };
 
 /** 地図9つ（domain は輪の表の分野の名前とそろえる） */
 export const MAP_TYPE_TABLE: readonly MapRow[] = [
@@ -59,10 +60,11 @@ export const MAP_TYPE_TABLE: readonly MapRow[] = [
       auto_weak: [{ k: "gap", script: "audit-ledger-on-prod", file: "ledger-on-prod.json" }],
       conductor: [],
     },
-    note: "道具の地図は作業の側の地図（スイッチの一生）＝本番の統括に渡す物が今は無い。要るかは決め待ち",
+    skip: ["conductor"], // 2026-12-02 統括役の決め: 道具の地図は作業の側の地図（スイッチの一生）＝本番の統括に渡す段は要らない
+    note: "⑤統括につなぐは要らない（統括役の決め 12/02）",
   },
   {
-    domain: "自動返信の地図", key: "auto-reply", owner: "作業員L",
+    domain: "自動返信の地図", key: "auto-reply", owner: "作業員A",
     steps: {
       foundation: [{ k: "file", path: "app/lib/auto-reply-map.ts" }],
       subdivide: [{ k: "night", script: "audit-auto-reply-map" }],
@@ -78,7 +80,7 @@ export const MAP_TYPE_TABLE: readonly MapRow[] = [
       subdivide: [{ k: "night", script: "audit-aix-linkage" }],
       meter: [{ k: "metric", metric: "aix_linkage:", writer: "audit-aix-linkage" }],
       auto_weak: [{ k: "gap", script: "audit-aix-linkage", file: "aix-linkage.json" }],
-      conductor: [],
+      conductor: [], // 2026-12-02 統括役の決め: 要る（つなぎ方は作業員A が案を出す）＝今は「無い」の穴
     },
   },
   {
@@ -164,7 +166,7 @@ export type MapCell = { domain: string; key: string; owner: string; step: MapSte
 /** 地図×段の状態（段の状態＝証拠のうち一番良い物・証拠が無い段は「無い」） */
 export function mapTypeCellsOf(env: MapEnv, table: readonly MapRow[] = MAP_TYPE_TABLE): MapCell[] {
   const out: MapCell[] = [];
-  for (const r of table) for (const step of MAP_STEPS) {
+  for (const r of table) for (const step of MAP_STEPS.filter((s) => !(r.skip ?? []).includes(s))) {
     const ev = r.steps[step] ?? [];
     const sts = ev.map((e) => ({ e, st: evidenceState(e, env) }));
     const best = sts.reduce<MapStepState>((a, x) => (RANK[x.st] > RANK[a] ? x.st : a), "無い");
@@ -196,7 +198,7 @@ export function mapTypeMorningLine(cells: readonly MapCell[]): string {
   const full = [...new Set(cells.map((x) => x.domain))].filter((d) => cells.filter((x) => x.domain === d).every((x) => x.state === "ある"));
   const m = missingByStep(cells);
   const weak = MAP_STEPS.map((s) => [s, m[s].length] as const).filter(([, k]) => k).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([s, k]) => `${MAP_STEP_JA[s]} ${k}`);
-  return `- 地図の型（地図${n}×段5）: ある ${c.ある}・途中 ${c.途中}・無い ${c.無い}・5段そろった地図 ${full.length}/${n}${weak.length ? `（欠けの多い段: ${weak.join("・")}）` : ""}`;
+  return `- 地図の型（地図${n}・段${cells.length}＝要らない段を除く）: ある ${c.ある}・途中 ${c.途中}・無い ${c.無い}・5段そろった地図 ${full.length}/${n}${weak.length ? `（欠けの多い段: ${weak.join("・")}）` : ""}`;
 }
 /** 4つの LINE の地図（統括役の頼み 12/01: 返信の組み立て A・頼み事 D・物件 C・時間 L）＝完成度の行で地図ごとの段の数を出す */
 export const LINE_MAPS = ["返信の組み立ての地図", "頼み事の地図", "物件の地図", "時間の地図"] as const;

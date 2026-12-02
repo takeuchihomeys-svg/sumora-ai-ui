@@ -32,3 +32,11 @@ assert.equal(g[0].cause, "material"); assert.equal(g[0].foundation, "n.chrono");
 assert.equal(timeGapsOf(t, "2026-12-02", { min: 1 }).length, 3);
 assert.ok(timeMorningLine(t).includes("期限を過ぎた約束がある 3（100%）"));
 console.log("time-map-leaves 数え ok 8");
+import { timeQualityRows } from "../time-map-leaves";
+{
+  const q = timeQualityRows(t, "2026-12-02");
+  assert.equal(q.length, 6);
+  assert.deepEqual(q.find((x) => x.metric === "time_map:overdue_promise"), { day: "2026-12-02", metric: "time_map:overdue_promise", scope: "all", value: 3, n: 3, detail: { convs: 2 }, source: "audit-time-map:exam" }, "物差し time_map:overdue_promise（domain-close の名前と同じ）");
+  assert.equal(q.find((x) => x.metric === "time_map:move_in_unknown_rate")?.value, 66.7);
+  console.log("time-map-leaves 物差し ok 3");
+}

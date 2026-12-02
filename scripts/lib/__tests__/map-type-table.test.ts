@@ -67,3 +67,12 @@ const st = mapTypeStageOf({ cells: [{ domain: "時間の地図", state: "ある"
 assert.equal(st.value, 2); assert.equal(st.total, 3);
 assert.equal(st.extra, "（LINE の地図: 時間 1/2）", "LINE の地図だけ地図ごとに");
 console.log("map-type-table 完成度 ok 3");
+// 2026-12-02 統括役の決め: 要らない段（skip）は数えない・道具の地図の⑤・自動返信の持ち主は A
+{
+  const c2 = mapTypeCellsOf(env, [{ ...t[0], skip: ["meter"] }]);
+  assert.equal(c2.length, 4); assert.ok(!c2.some((x) => x.step === "meter"));
+  assert.deepEqual(MAP_TYPE_TABLE.find((r) => r.domain === "道具の地図")?.skip, ["conductor"]);
+  assert.equal(MAP_TYPE_TABLE.find((r) => r.domain === "自動返信の地図")?.owner, "作業員A");
+  assert.ok(!MAP_TYPE_TABLE.find((r) => r.domain === "AIXの連携の地図")?.skip, "AIX の連携の⑤は要る");
+  console.log("map-type-table 要らない段 ok 4");
+}

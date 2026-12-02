@@ -39,7 +39,7 @@ const morning = mapTypeMorningLine(cells);
 console.log(morning);
 const mark = { ある: "○", 途中: "△", 無い: "×" } as const;
 console.log(`  ${"地図".padEnd(12, "　")} ${MAP_STEPS.map((s) => MAP_STEP_JA[s]).join(" ")}  持ち主`);
-for (const r of MAP_TYPE_TABLE) console.log(`  ${r.domain.padEnd(12, "　")} ${MAP_STEPS.map((s) => mark[cells.find((c) => c.domain === r.domain && c.step === s)!.state]).join("　　　　")}  ${r.owner}`);
+for (const r of MAP_TYPE_TABLE) console.log(`  ${r.domain.padEnd(12, "　")} ${MAP_STEPS.map((s) => (() => { const c = cells.find((x) => x.domain === r.domain && x.step === s); return c ? mark[c.state] : "－"; })()).join("　　　　")}  ${r.owner}`);
 console.log("  欠けた段:");
 for (const c of cells.filter((x) => x.state !== "ある")) console.log(`    ${mark[c.state]} ${c.domain} ${MAP_STEP_JA[c.step]}（${c.owner}）: ${c.why}`);
 const miss = missingByStep(cells);

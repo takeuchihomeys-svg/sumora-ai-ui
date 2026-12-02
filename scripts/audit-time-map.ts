@@ -4,13 +4,14 @@
 //   約束は promise-drop-watch の openPromisesWithDue（その番より前のこちらの手打ちの文・AIX の記録・送った物件）。内覧は写しの台帳 viewings（取り消しは外す）。
 //   数え方は scripts/lib/time-map-leaves.ts。お客様の文は出さない（数と問題の id だけ）。
 //   --write: <exam-cache>/time-map.json（gaps は gap-intake・morning は朝の1枚が読む）
-// 実行: npx tsx scripts/audit-time-map.ts [--cwd=<exam-night>] [--write]
+//   --qd: 物差しの値だけ quality_daily に（time_map:*・夜だけ・統括役の決め 12/02）
+// 実行: npx tsx [--env-file=.env.local] scripts/audit-time-map.ts [--cwd=<exam-night>] [--write] [--qd]
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { moveInFor } from "../app/lib/move-in-line";
 import { openPromisesWithDue, type PdMsg, type PdAix, type PdSent } from "../app/lib/promise-drop-watch";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { timeLeavesOf, timeTallyOf, timeGapsOf, timeMorningLine, TIME_LEAF_JA, type TimeTurn } from "./lib/time-map-leaves";
+import { timeLeavesOf, timeTallyOf, timeGapsOf, timeMorningLine, timeQualityRows, TIME_LEAF_JA, type TimeTurn } from "./lib/time-map-leaves";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 type LRow = { ago?: number; row?: Record<string, unknown> };
@@ -41,3 +42,15 @@ console.log(morning);
 for (const [k, n] of Object.entries(t.byLeaf).sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${TIME_LEAF_JA[k] ?? k}: ${n}`);
 for (const g of gaps) console.log(`  穴: ${g.what} ${g.count}（${g.examIds.slice(0, 5).join("・")}）`);
 if (process.argv.includes("--write")) { const f = join(examCacheRoot(), "time-map.json"); writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), day, source: "試験の写し", tally: t, gaps, morning }, null, 1)); console.log(`書いた: ${f}`); }
+// 2026-12-02 統括役の決め: 物差しの値だけ quality_daily に書く（time_map:*・他の表には書かない）。--qd の時だけ・夜（JST 22時〜翌9時）だけ
+if (process.argv.includes("--qd")) {
+  const h = new Date(Date.now() + 9 * 3_600_000).getUTCHours();
+  if (h >= 9 && h < 22) console.log("quality_daily は夜だけ書く（今は昼・書かない）");
+  else void (async () => {
+    const { createClient } = await import("@supabase/supabase-js");
+    const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
+    const rows = timeQualityRows(t, day);
+    const { error } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" });
+    if (error) { console.error(`quality_daily に書けない: ${error.message}`); process.exitCode = 1; } else console.log(`書いた: quality_daily ${rows.length}行（${day}）`);
+  })();
+}
