@@ -34,13 +34,13 @@ v = switchReasonOf("SW", [G({ label: "o", better: 1 })], [G({ label: "o", better
 assert.equal(v.reason, "auto_on", "悪化0・効きあり（過去の組も）・Claude 通過の3つ"); assert.deepEqual(v.claudeGroups, ["c"]);
 console.log("not-on-subdivide 理由 ok 9");
 
-// 揺れの疑い: 同じ問題が別の2組で悪化（12/01 の q415）
+// 揺れの疑い: 同じ問題が別の2組で悪化（12/01 の q415 の形（q415 は正解が変わったので q499 で））
 const f = flakySuspectsOf([
-  G({ label: "x1", switch: "A", verdict: "確かな悪化 2（…）", worse: 2, worseSure: [{ id: "q415" }, { id: "q341" }] }),
-  G({ label: "x2", switch: "B", verdict: "確かな悪化 1（…）", worse: 1, worseSure: [{ id: "q415" }] }),
+  G({ label: "x1", switch: "A", verdict: "確かな悪化 2（…）", worse: 2, worseSure: [{ id: "q499" }, { id: "q341" }] }),
+  G({ label: "x2", switch: "B", verdict: "確かな悪化 1（…）", worse: 1, worseSure: [{ id: "q499" }] }),
   G({ label: "old", switch: "B", at: "2026-11-01T00:00:00Z", verdict: "確かな悪化 1（…）", worse: 1, worseSure: [{ id: "q341" }] }),
 ], 2, { sinceMs: Date.parse("2026-11-20T00:00:00Z") });
-assert.deepEqual(f, [{ id: "q415", groups: ["x1", "x2"], switches: ["A", "B"] }], "14日より前の組は見ない");
+assert.deepEqual(f, [{ id: "q499", groups: ["x1", "x2"], switches: ["A", "B"] }], "14日より前の組は見ない");
 console.log("not-on-subdivide 揺れ ok 1");
 
 // 翌晩の積む案（night-plan の形）
@@ -59,13 +59,13 @@ console.log("not-on-subdivide 案 ok 6");
 // 穴・台帳・朝の1枚
 const vs = [switchReasonOf("NE", [G({ label: "o", switch: "NE" })], [G({ label: "o", switch: "NE" })]), switchReasonOf("SW", [worse], [worse])];
 const gaps = notOnGapsOf(vs, f, "2026-12-02");
-assert.deepEqual(gaps.map((g) => [g.what, g.cause]), [["効き無し: NE", "material"], ["問題の揺れの疑い: q415", "counting"]]);
+assert.deepEqual(gaps.map((g) => [g.what, g.cause]), [["効き無し: NE", "material"], ["問題の揺れの疑い: q499", "counting"]]);
 assert.equal(gaps[0].fixSwitch, "NE");
 const led = ledgerReasonsOf([{ id: 1, switch_name: "SW", days: 9 }, { id: 2, switch_name: "ZZ", days: 12 }, { id: 3, switch_name: null, days: 30 }], vs, [worse]);
 assert.deepEqual(led.map((r) => r.reason), ["worse", "no_exam", "no_switch"]);
 const ml = notOnMorningLines(vs, { ok0: 1, worse: 1, unusable: 0 }, f, led);
 assert.ok(ml[0].includes("悪化0 1・悪化 1・判断に使えない 0") && ml[0].includes("悪化 1・効き無し 1"));
-assert.ok(ml.some((l) => l.includes("q415（2組）"))); assert.ok(ml.some((l) => l.includes("台帳の off の行 3")));
+assert.ok(ml.some((l) => l.includes("q499（2組）"))); assert.ok(ml.some((l) => l.includes("台帳の off の行 3")));
 console.log("not-on-subdivide 穴・台帳・朝 ok 6");
 import { notOnMorningDue } from "../not-on-subdivide";
 {

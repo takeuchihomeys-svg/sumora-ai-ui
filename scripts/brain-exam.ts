@@ -72,7 +72,7 @@ import { examEnvFingerprintVsBase, defaultEnvOf, baseDotenvOf, underlayOf, forma
 /** 本当に呼んだ LLM の回数（判定＝名札なしの DeepSeek 直を除く＝ブレイン・下書きの分）。揺れの記録の「独立に回したか」に使う */
 function nonJudgeReal(): number { const st = cassetteStatsNow(); if (!st) return 0; return st.total.real - (st.byAction.get("(名札なし)")?.real ?? 0); }
 import { formatLinks, orderForCache, topLinks, type KbLink } from "./lib/exam-rag";
-import { ruleJudge } from "./lib/exam-brain";
+import { ruleJudge, lazySafeSkip, baseRepTally } from "./lib/exam-brain";
 import { checkKbRules, kbRulesMode, type KbRuleHit } from "./lib/exam-kb-rules";
 import { currentCodeKey, flakeEnabled, flakeVerdict, readObs, recordObs, shouldRunRep, skipNoRegressionOn, noRegressionPossible, repsOnlyIfDifferOn, firstTwoSameAsBase, repsOneIfSameOn, firstSameAsUnanimousBase, passPathOf, type PassPath, sigOfRow, pathSigOfRow, majoritySigOfRow, majoritySettled, majorityEarlyStopOn, judgeMajoritySettled, confirmJudgeMerge, type JudgeVote, type FlakeVerdict } from "./lib/exam-flake";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -198,6 +198,9 @@ const LINK_KB = arg("link-kb").split(",").map((s) => s.trim()).filter(Boolean);
 //   EXAM_JUDGE_MODEL=<model> … 判定のモデル（既定は DEEPSEEK_MODEL か deepseek-v4-pro・ブレインを flash にした時も判定はそろえる）
 const REPS_OF: Record<string, number> | null = (() => { const f = arg("reps-file"); if (!f) return null; try { return JSON.parse(readFileSync(f, "utf8")) as Record<string, number>; } catch (e) { throw new Error(`--reps-file が読めない: ${String(e)}`); } })();
 const JUDGE_LAZY = arg("judge") === "lazy";
+// 2026-12-02 作業員L 2代目（統括役の決め (d) 案B）: --judge=lazy-safe＝前でも全部の回で外れた問題の、道が外れた回だけ判定を呼ばない（lazySafeSkip）。
+//   構成の鍵には入れない（前を作る回は --baseline が無い＝飛ばさない＝取り置きは今までと同じ）
+const JUDGE_LAZY_SAFE = arg("judge") === "lazy-safe";
 const JUDGE_MODEL = (process.env.EXAM_JUDGE_MODEL ?? "").trim();
 const STOP_FILE = (process.env.EXAM_STOP_FILE ?? "").trim();
 const IS_BASELINE_CHILD = process.env.BRAIN_EXAM_BASELINE_CHILD === "1";
@@ -349,6 +352,12 @@ const judgeCost = { calls: 0, usd: 0, fail: 0, replayed: 0, cached: 0, earlyStop
 // 2026-11-11 作業員8（統括役の③）: 悪化に見えた回の判定の確かめ（呼んだ回・直した回）と、前（--baseline）の問題ごとの合格（過半数・今の正解で採り直し）
 const confirmWorse = { problems: 0, calls: 0, flipped: 0 };
 let basePassMemo: Map<string, boolean> | null = null;
+let baseRepMemo: Map<string, { n: number; p: number }> | null = null;
+function baseRepOf(id: string): { n: number; p: number } | null {
+  if (!BASELINE) return null;
+  if (!baseRepMemo) { try { const probs = new Map(loadProblems().map((q) => [q.id, effectiveProblem(q)])); baseRepMemo = baseRepTally(rescore(readResults(BASELINE), probs)); } catch { baseRepMemo = new Map(); } }
+  return baseRepMemo.get(id) ?? null;
+}
 function basePassOf(id: string): boolean {
   if (!BASELINE) return false;
   if (!basePassMemo) { try { const probs = new Map(loadProblems().map((q) => [q.id, effectiveProblem(q)])); basePassMemo = new Map(perProblem(rescore(readResults(BASELINE), probs)).map((x) => [x.id, x.pass])); } catch { basePassMemo = new Map(); } }
@@ -1993,6 +2002,7 @@ async function main() {
     if (rep > 1 && repsOneIfSameOn() && baseRowsById.size && firstSameAsUnanimousBase(donePP.get(p.id) ?? [], (baseRowsById.get(p.id) ?? []) as never)) { skippedReps.n++; skippedReps.sameAsBase++; continue; }
     if (EARLY_STOP && rep > 1 && majoritySettled(doneMaj.get(p.id) ?? [], REPS_OF ? Math.max(1, Math.min(REPEAT, REPS_OF[p.id] ?? 1)) : REPEAT)) { skippedReps.n++; skippedReps.settled++; continue; }
     const realBefore = nonJudgeReal(); startedReps = true;
+    const keyedBefore = Object.values(dbSnap?.skipKeyed ?? {}).reduce((x, y) => x + y, 0); // 2026-12-02 作業員L 2代目: この回の鍵が要る読みの欠け（材料の差の見分け）
     const row: ResultRow = { ...({ profiles: examProfileVersions(process.env) } as object), id: p.id, rep, type: p.type, tags: p.tags ?? [], label: LABEL, model, layer: LAYER, at: new Date().toISOString(), brain: null, path: { code: "", acceptHit: null, mustNotHit: null, ok: false }, asks: null, ng: null, score: { path: false, asks: null, ng: null, pass: false } };
     const acc = acceptOf(p), mn = p.mustNot ?? [];
     // 2026-11-05 作業員1（統括役の (c)・入力が同じ回の写しと片付けを軽くする前に、回ごとの段の時間を測る）: row.timing＝回の始めからの ms
@@ -2164,7 +2174,7 @@ async function main() {
       const rawIsAix = AIX_KEYS.has(rawAction);
       const needRaw = !!row.raw && !rawIsAix;
       // 2026-10-17 --judge=lazy: 道が外れていれば合格は決まりで✕。本質の道も決まりで出る（AIX か最初の答えが無い）なら判定を呼ばない
-      const skipLazy = JUDGE_LAZY && !pv.ok && !needRaw && !NO_JUDGE;
+      const skipLazy = (JUDGE_LAZY && !pv.ok && !needRaw && !NO_JUDGE) || (JUDGE_LAZY_SAFE && lazySafeSkip({ pathOk: pv.ok, needRawPath: needRaw, noJudge: NO_JUDGE, base: baseRepOf(p.id) }));
       if (skipLazy) { judgeSkip.lazy++; (row as ResultRow & { judgeSkipped?: string }).judgeSkipped = "lazy"; }
       // ⑤ 決まりで全部決まる時は判定の AI を呼ばない（決まりは答案だけで決まる＝main の取り置きも同じ決まりで採点する）
       const rj = JUDGE_LAZY && JUDGE_RULES && !NO_JUDGE && !skipLazy ? ruleJudge({ asks: ps.asks ?? [], ngN: (ps.ng ?? []).length, pathLabel: code.label, pathOk: pv.ok, needRawPath: needRaw }) : null;
@@ -2310,6 +2320,7 @@ async function main() {
       if (planStopOnDiffOn() && planRepDiffers(row)) planDiffered.add(p.id);
       continue;
     }
+    if (dbSnap) (row as ResultRow & { matGap?: number }).matGap = Object.values(dbSnap.skipKeyed ?? {}).reduce((x, y) => x + y, 0) - keyedBefore; // 2026-12-02 作業員L 2代目（統括役の決め②）
     appendFileSync(OUT, JSON.stringify(row) + "\n");
     if (!row.error) {
       doneSigs.set(p.id, [...(doneSigs.get(p.id) ?? []), sigOfRow(row)]);
