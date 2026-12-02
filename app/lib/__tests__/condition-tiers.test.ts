@@ -119,6 +119,11 @@ console.log("■ 物差しの読み漏れの直し（12/02 夕）");
   const k = buildConditionTiers({ columns: { desired_area: "阪急京都線沿線", floor_plan: "1K" }, texts: ["エリアについてなのですが、大阪市内・京都市内も検討可能ですが、希望としては阪急京都線沿線で探していただきたいです。"] })!;
   t("発言の「大阪市内・京都市内も検討可能ですが」はエリアの第二", (k.tiers[1]?.area_add ?? []).some((x) => /京都市内/.test(x)), k.tiers);
 }
+{
+  const w = readAreaPhrases("天王寺区又はその周辺");
+  t("「天王寺区又はその周辺」は区の代表駅（天王寺）を起点に、区と前後1駅（寺田町も入る）", w.some((h) => h.kind === "ward_near" && h.base[0] === "天王寺" && h.stations.includes("寺田町") && h.wards.includes("大阪市天王寺区")), w);
+  t("駅名の揺れは L2 の stationKeyOf で寄せる（忍ヶ丘＝忍ケ丘）", readAreaPhrases("忍ヶ丘駅周辺").some((h) => h.base.includes("忍ケ丘")));
+}
 console.log("■ L2 の station-direct でつないだ言い方（①②③⑤⑧・キタ）");
 {
   const st = (area: string) => buildConditionTiers({ form: { area } })!.area!;
