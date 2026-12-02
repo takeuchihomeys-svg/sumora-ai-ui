@@ -13,6 +13,13 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-02 作業員D: 竹内さんの決定（#87・#5/#27）と A の見つけ（brain-core の制御の流れの上限）
+  { q: "持ち込みのお部屋で推す点が無い時の見積書の2通目の締め", gold: ["9f9cef62"] },
+  { q: "見積書の2通目で無理に訴求を作ってよいか", gold: ["9f9cef62"], ho: true },
+  { q: "火災保険は初期費用に含まれていますかと聞かれた", gold: ["1efe7623"], scene: "question" },
+  { q: "火災保険のピッカーが無い時はどうする", gold: ["1efe7623"], ho: true },
+  { q: "brain-core に if を足したら別のファイルで型エラーが出た", gold: ["ac338e01"] },
+  { q: "ブレインの本体に新しい判断を足す時はどこに書く", gold: ["ac338e01"], ho: true },
   // 2026-12-02 作業員D: 竹内さんの決定（12/02 昼・質問 #70 #74 #29 #15 #62）
   { q: "審査中の会話でスタッフが送った物件資料の画像を AI に読ませてよいか", gold: ["e69659d6"] },
   { q: "申込中のお客様の身分証の画像は DeepSeek に渡すか", gold: ["e69659d6"], ho: true },
