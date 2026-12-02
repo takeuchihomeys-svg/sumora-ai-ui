@@ -132,6 +132,26 @@ console.log("■ 物差しの読み漏れの直し（12/02 夕）");
   t("⑧のエリアの言い方（寺田町辺り・自転車送迎）は⑤（天王寺区の周辺）と和集合", ct8.area!.phrases.some((h) => h.kind === "ward_near") && ct8.area!.phrases.some((h) => h.kind === "bike" && h.base.includes("寺田町")) && ct8.area!.stations.includes("寺田町"), ct8.area!.phrases.map((h) => h.kind + ":" + h.base));
   t("⑧の設備の文（初期費用の安さ最優先）はエリアにしない", !ct8.area!.phrases.some((h) => /初期費用/.test(h.phrase)));
 }
+console.log("■ 設備・階・入居時期・間取りの並べ方（12/02 夕）");
+{
+  const plans = (x: string) => buildConditionTiers({ form: { floor_plan: x } })!.tiers[0].floor_plans.join("/");
+  t("「1k 1dk」は 1K と 1DK（2つ目の数を帖と読まない）", plans("1k 1dk") === "1K/1DK", plans("1k 1dk"));
+  t("「1〜2LDK」は 1LDK と 2LDK", plans("1〜2LDK") === "1LDK/2LDK", plans("1〜2LDK"));
+  t("「1k5など」の 5 は帖のまま", buildConditionTiers({ form: { floor_plan: "1dkあれば嬉しいが1k5など" } })!.tiers[1]?.room_jo_min === 5);
+  const o = (x: string) => buildConditionTiers({ form: { other: x } })!.parts;
+  t("「全室洋室（和室なし）」の和室は NG", o("全室洋室（和室なし）").some((p) => p.strength === "ng" && /和室/.test(p.text)));
+  t("「階段なしでお願いします」は階の NG", o("階段なしでお願いします").some((p) => p.item === "floor_level" && p.strength === "ng"));
+  t("「2階以上はエレベーター必須」は階の必須ではない（条件つき）", o("2階以上はエレベーター必須").some((p) => p.item === "floor_level" && p.strength === "first"));
+  t("「3階以下」は階の上限", o("3階以下").some((p) => p.item === "floor_level" && p.norm?.floorMax === 3));
+  t("「最上階希望」は階の希望", o("最上階希望").some((p) => p.item === "floor_level"));
+  t("「ペット相談可」は要確認にしない", !o("ペット相談可").some((p) => p.strength === "unsure"));
+  t("「事故物件❌」は NG", o("事故物件❌").some((p) => p.strength === "ng"));
+  const mv = buildConditionTiers({ form: { move_in: "時期未定だが、条件が合えば早めがいい" } })!.parts.find((p) => p.item === "move_in");
+  t("入居時期「未定だが早め」は第一", mv?.strength === "first", mv);
+  const F = ["①【ご入居の時期】⇒早め", "③【希望の広さ・間取り】⇒1LDK", "⑤【ご希望のエリア・駅名】⇒本町", "⑧【その他ご要望あれば】⇒小型犬わんちゃん有", "オートロック", "2階以上", "木造以外", "________________________", "※ 審査に不安な事がある方お気軽に"].join("\n");
+  const v8 = analyzeSumoraForm(F).values.other ?? "";
+  t("⑧の矢印の後の値に続く行（オートロック・2階以上・木造以外）も読む・区切り線と※で止める", /オートロック/.test(v8) && /木造以外/.test(v8) && !/審査/.test(v8), v8);
+}
 console.log("■ L2 の station-direct でつないだ言い方（①②③⑤⑧・キタ）");
 {
   const st = (area: string) => buildConditionTiers({ form: { area } })!.area!;

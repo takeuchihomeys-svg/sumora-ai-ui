@@ -12,7 +12,7 @@ import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { gapKeyOf, type Gap } from "./lib/gap-types";
 import { join } from "node:path";
 import { analyzeSumoraForm } from "../app/lib/condition-format";
-import { buildConditionTiers, type ConditionTiers, type CondItem } from "../app/lib/condition-tiers";
+import { buildConditionTiers, PLAN_ORDER, type ConditionTiers, type CondItem } from "../app/lib/condition-tiers";
 import { stationNameVariants } from "../app/lib/area-phrases";
 
 type Truth = { strength?: string; first?: string | null; second?: string | null; ng?: string[]; wards?: string[]; commute?: { to?: string | null; minutes?: number | null } | null; confirm?: string | null };
@@ -24,7 +24,17 @@ const SET = arg("set", join(ROOT, "condition-read-set.json"));
 const ON = { PROPERTY_CONDITION_TIERS: "on" };
 
 const PLAN_RE = /([1-5])\s*(S?LDK|DK|K|R)(?![a-z])/gi;
-export const plansIn = (s: string | null | undefined) => [...new Set([...String(s ?? "").normalize("NFKC").matchAll(PLAN_RE)].map((m) => `${m[1]}${m[2].toUpperCase()}`))].sort();
+/** 正解の間取り（「1K〜1LDK」は同じ部屋数の間の間取りも＝PLAN_ORDER・部屋数が違う「1LDK〜2LDK」は両端だけ） */
+export const plansIn = (s: string | null | undefined) => {
+  const t = String(s ?? "").normalize("NFKC");
+  const out = new Set([...t.matchAll(PLAN_RE)].map((m) => `${m[1]}${m[2].toUpperCase()}`));
+  for (const m of t.matchAll(/([1-4])\s*(S?LDK|DK|K)\s*[〜~～]\s*([1-4])\s*(S?LDK|DK|K)/gi)) {
+    if (m[1] !== m[3]) continue;
+    const a = PLAN_ORDER.indexOf(`${m[1]}${m[2].toUpperCase()}` as never), b = PLAN_ORDER.indexOf(`${m[3]}${m[4].toUpperCase()}` as never);
+    if (a >= 0 && b > a) for (const x of PLAN_ORDER.slice(a, b + 1)) out.add(x);
+  }
+  return [...out].sort();
+};
 const joIn = (s: string | null | undefined) => { const m = String(s ?? "").normalize("NFKC").match(/(\d{1,2}(?:\.\d)?)\s*(?:帖|畳)/); return m ? Number(m[1]) : null; };
 const STRENGTH_OF: Record<string, string> = { first: "第一", second: "第二", must: "必須", ng: "NG", unsure: "要確認" };
 /** 正解の項目の名前 → condition-tiers の項目 */
@@ -69,8 +79,10 @@ export function checkItem(it: Item): Check[] {
       if (tr.second) add(field, "エリアの第二", !!t2?.area_add?.length, tr.second, t2?.area_add?.join("・") ?? "(なし)");
     }
     for (const ngw of tr.ng ?? []) {
+      // 正解の言い方は言い換え（「洗濯機置き場がリビング」）なので、名詞の切れ端（が・の・は・括弧で切った2字以上）が全部 NG の部分に出たかで照らす
       const w = ngw.replace(/NG$/, "").replace(/^大阪市/, "");
-      const ok = ct.parts.some((p) => p.strength === "ng" && p.text.includes(w));
+      const keys = w.split(/[がのはを（）()、・\s]+/).map((x) => x.replace(/なし$/, "")).filter((x) => x.length >= 2);
+      const ok = ct.parts.some((p) => p.strength === "ng" && (p.text.includes(w) || (keys.length > 0 && keys.every((k) => p.text.includes(k)))));
       add(field, "NG", ok, ngw, ct.parts.filter((p) => p.strength === "ng").map((p) => p.text).join("・") || "(なし)");
     }
     if (field === "floor" && tr.first) { const m = String(tr.first).normalize("NFKC").match(/(\d)\s*階以上/); if (m) add(field, "階の下限", ct.parts.some((p) => p.item === "floor_level" && p.norm?.floorMin === Number(m[1])), m[0], ct.parts.filter((p) => p.item === "floor_level").map((p) => p.text).join("・") || "(なし)"); }
