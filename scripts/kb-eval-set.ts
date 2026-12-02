@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-02 作業員D: 竹内さんの決定 39・40（エリアの言い方 続き6つ）
+  { q: "浪速区近辺は隣の区も入れるか", gold: ["2658faeb"] },
+  { q: "乗り換え1回以内で行けるところは何分までの駅", gold: ["2658faeb"], ho: true },
+  { q: "市内に電車で30分以内の起点はどこ", gold: ["2658faeb"] },
   // 2026-12-02 作業員D: 竹内さんの決定 38（物件出しの画像の使い方）
   { q: "お客様が送ってきた気に入った物件の画像の間取りを第一希望にしてよいか", gold: ["bbab5041"] },
   { q: "間取り図で読んだ帖数を AIX の文に書いてよいか", gold: ["bbab5041"], ho: true },
