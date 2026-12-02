@@ -99,6 +99,9 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   AIX_LINK_TO_INTAKE: "aix_link_intake", // 2026-12-02 作業員A（AIX の連携の地図の⑤-1）
   BRAIN_FRESH_VOLATILE_LAST: "fresh_volatile_last", // 2026-12-02 作業員A（今回の層の材料を分けた番）
   OVERDUE_NUDGE_RULE_LINE: "overdue_nudge_rule", // 2026-12-02 作業員A（#64）
+  COMPANY_FACT_CHECK_DIRECT: "company_fact:proxy_two_person_check", // 2026-12-02 作業員A（二人入居・ライフラインの事実が材料に出た番＝company_fact:<id> の印）
+  COMPANY_FACT_BROKERAGE_FEE: "company_fact:brokerage_fee_sumora", // 2026-12-02 作業員A
+  COMPANY_FACT_SWITCH_AGENCY: "company_fact:switch_from_other_agency", // 2026-12-02 作業員A
   MINDSET_FRESH_READ: "mindset_fresh", // 2026-12-01 作業員A（棚卸しの作り直し・前回の温度感を外した番）
   COMPANY_FACT_PROACTIVE: "company_fact_proactive", // 2026-12-01 作業員A（棚卸しの作り直し・先回りの会社の事実の字数）
   UPTAKE_TO_AIX_DESK: "uptake_desk", // 2026-11-30 作業員A（訴求・AIX の統括に受け取られ方の1行を足した番）

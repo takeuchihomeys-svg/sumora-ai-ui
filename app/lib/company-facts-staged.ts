@@ -7,6 +7,8 @@ export const STAGED_COMPANY_FACT_TABLE = [
   { name: "COMPANY_FACT_RESIDENTIAL_ONLY" }, // 2026-11-29 #881
   { name: "COMPANY_FACT_VIEWING_AREA" }, // 2026-12-02 作業員A: 内覧の対象エリア（竹内さんの決め 12/01）
   { name: "COMPANY_FACT_WHERE_AGENCY" }, // 2026-12-02 作業員A: どこの不動産に行けば（D の A-3）
+  { name: "COMPANY_FACT_BROKERAGE_FEE" }, // 2026-12-02 作業員A: スモラの仲介手数料 2,980円（竹内さんの決め 12/02 昼）
+  { name: "COMPANY_FACT_SWITCH_AGENCY" }, // 2026-12-02 作業員A: 他社で申込中の乗り換え（竹内さんの決め 12/02 昼）
 ] as const;
 export const STAGED_COMPANY_FACTS: readonly string[] = STAGED_COMPANY_FACT_TABLE.map((x) => x.name);
 export function companyFactsEnabledStaged(env: Record<string, string | undefined> = process.env): Set<string> {
