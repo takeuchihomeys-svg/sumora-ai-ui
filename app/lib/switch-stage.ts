@@ -129,6 +129,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_PICKUP_COND_WORDS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さん「徹底的に強化」・pickup.cond_words）: 物件ピックアップした の2通目の材料にお客様の元の字（フォームの答え・強さつき）
   { name: "AIX_PICKUP_AREA_ANCHOR", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（pickup.area_anchor）: 物件ピックアップした の2通目の材料にエリアの基準（基準の駅・分・足した場所）
   { name: "AIX_RECOMMEND_ROOMS_JO", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（recommend.rooms_jo）: 物件オススメ の材料に、間取り図の読みで段の広さの条件に合うかの判定だけ（数字は出さない・竹内さんの答え 12/02 午後）
+  { name: "AIX_PICKUP_AREA_EXTRA_REASON", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（pickup.area_extra_reason）: 物件ピックアップした の2通目の材料に「〜も・なども」で足した場所の物件の件数（事実）
+  { name: "AIX_TIER_FIT_LINE", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（tier_fit）: 物件ピックアップした の束と物件オススメの材料に、物件が第何の段に合うか（D の tierFitOf・数字は出さない）
   { name: "BRAIN_TIERS_KEEP_PICKUP_AIX", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q547・q549）: 条件の段で探せる条件が揃い・探す約束への了承だけの番は、ブレインの物件の AIX を最後の書き換え（all_reply）から守る（送れる候補の記録が無くても守る＝竹内さんの決め 12/02 19時台）
   { name: "PICKUP_AREA_UNSPECIFIED", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q481・決め⑨）: 「駅チカであれば問わない」等のエリアの指定なしを、物件ピックアップの条件のエリアありと数えない
   { name: "FORM_AREA_RAW_KEEP", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）

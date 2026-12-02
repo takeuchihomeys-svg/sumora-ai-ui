@@ -16,11 +16,13 @@
 //   ・スイッチはブレインの側と同じ PROPERTY_CONDITION_TIERS（既定 off）。ブレイン・拡張の検索・2通目の段をずらさない
 //   ・読みは loadConditionTiers（会話1つ＋お客様の発言 最新40通）。物件ピックアップした（property_send）の時だけ
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { ConditionTiers } from "./condition-tiers";
+import { tierFitOf, TIER_FIT_JA, type ConditionTiers, type TierFitCode } from "./condition-tiers";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 type Env = Record<string, string | undefined>;
 export const pickupCondWordsOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_PICKUP_COND_WORDS", env, STAGE_OFF);
+export const pickupAreaExtraReasonOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_PICKUP_AREA_EXTRA_REASON", env, STAGE_OFF);
+export const aixTierFitLineOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_TIER_FIT_LINE", env, STAGE_OFF);
 export const pickupAreaAnchorOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_PICKUP_AREA_ANCHOR", env, STAGE_OFF);
 const STRENGTH_JA: Record<string, string> = { first: "第一", second: "第二", must: "必須", ng: "NG", unsure: "要確認" };
 const ITEM_JA: Record<string, string> = { floor_plan: "間取り", floor_area: "広さ", area: "エリア", rent: "家賃", building_age: "築年数", floor_level: "階", equipment: "設備", move_in: "入居時期", walk: "徒歩", initial_cost: "初期費用" };
@@ -97,8 +99,42 @@ export async function loadTiersForCustomer(sb: SupabaseClient, id: string): Prom
   return data ? srv.loadConditionTiers(sb, data as never) : null;
 }
 
-export type TiersReason = { guidance: string; note: string; used: boolean; words: string; anchor: string };
-const NONE: TiersReason = { guidance: "", note: "", used: false, words: "", anchor: "" };
+/**
+ * 2026-12-02 夜 作業員A（連携の地図 pickup.area_extra_reason・AIX_PICKUP_AREA_EXTRA_REASON 既定 off）:
+ *   竹内さんは足した場所の物件を入れた時に一言添える（例「〇〇区となりますが〇〇に近く人気エリアなので含めさせて」）。
+ *   お客様の「〜も・なども」で足した場所（area-want の plan.extra）に、今回送る物件が何件入っているかを事実の1行で渡す（言い回しは書かない）
+ */
+const normWardName = (w: string) => String(w ?? "").normalize("NFKC").replace(/^大阪府/, "").replace(/^大阪市/, "").trim();
+export function areaExtraNote(t: ConditionTiers | null | undefined, wards: ReadonlyArray<string | null | undefined>): string {
+  const extra = t?.area?.plan?.extra?.wards ?? [];
+  if (!extra.length || !wards.length) return "";
+  const set = new Set(extra.map(normWardName).filter(Boolean));
+  const counts = new Map<string, number>();
+  for (const w of wards) { const n = normWardName(String(w ?? "")); if (n && set.has(n)) counts.set(n, (counts.get(n) ?? 0) + 1); }
+  if (!counts.size) return "";
+  const bits = [...counts].map(([w, n]) => `${w} ${n}件`).join("・");
+  return `【「〜も・なども」で足した場所の物件（事実）】${bits}（お客様の言い方「${t?.area?.raw ?? ""}」で足した場所・基準の範囲の外）`;
+}
+
+/**
+ * 2026-12-02 夜 作業員A（連携の地図 recommend.tier_fit・pickup の束・AIX_TIER_FIT_LINE 既定 off）:
+ *   D の tierFitOf（物件が第何の段に合うか）を、AIX の文の材料の事実の1行にする。帖数・㎡の読んだ数字は出さない（竹内さんの答え 12/02 午後）
+ */
+export function tierFitSummary(t: ConditionTiers | null | undefined, layouts: ReadonlyArray<string | null | undefined>): string {
+  if (!t || !Array.isArray(t.tiers) || t.tiers.length < 2) return ""; // 段が1つなら「第一に合う」だけで材料にならない
+  const counts = new Map<TierFitCode, number>();
+  for (const l of layouts) {
+    if (!l) continue;
+    for (const c of tierFitOf(t.tiers, { plan: l }).codes) counts.set(c, (counts.get(c) ?? 0) + 1);
+  }
+  if (!counts.size) return "";
+  const order: TierFitCode[] = ["TIER_1", "TIER_2", "JO_UNKNOWN", "TIER_NONE"];
+  const bits = order.filter((c) => counts.has(c)).map((c) => `${TIER_FIT_JA[c]} ${counts.get(c)}件`);
+  return `【今回の物件と条件の段（事実・数字は書かない）】${bits.join("・")}`;
+}
+
+export type TiersReason = { guidance: string; note: string; used: boolean; words: string; anchor: string; extra: string; fit: string };
+const NONE: TiersReason = { guidance: "", note: "", used: false, words: "", anchor: "", extra: "", fit: "" };
 
 /**
  * 物件ピックアップした の時に段を読んで理由の材料を返す（スイッチ off・お客様の行が無い・段が無い・失敗は空）。
@@ -106,7 +142,7 @@ const NONE: TiersReason = { guidance: "", note: "", used: false, words: "", anch
  */
 export async function pickupTiersReasonFor(
   sb: SupabaseClient,
-  o: { action: string; customerId: string | null | undefined; layouts: ReadonlyArray<string | null | undefined>; conversationId?: string | null; snap?: Record<string, unknown> },
+  o: { action: string; customerId: string | null | undefined; layouts: ReadonlyArray<string | null | undefined>; conversationId?: string | null; snap?: Record<string, unknown>; wards?: ReadonlyArray<string | null | undefined>; sentLayouts?: ReadonlyArray<string | null | undefined> },
   deps?: { load?: (sb: SupabaseClient, customerId: string) => Promise<ConditionTiers | null>; lineOf?: (t: ConditionTiers | null) => string },
 ): Promise<TiersReason> {
   if (o.action !== "property_send" || !o.customerId) return NONE;
@@ -115,8 +151,8 @@ export async function pickupTiersReasonFor(
     const lineOf = deps?.lineOf ?? (await import("./condition-tiers")).conditionTiersLine;
     const t = await load(sb, String(o.customerId));
     const u = tierTwoUsed(t, o.layouts);
-    const r: TiersReason = { guidance: tiersReasonGuidance(u), note: tiersReasonNote(u, lineOf(t)), used: !!u, words: pickupCondWordsOn() ? condWordsNote(t) : "", anchor: pickupAreaAnchorOn() ? areaAnchorNote(t) : "" };
-    if (t && o.snap) o.snap.condition_tiers_reason = { used: r.used, second: u?.usedPlans ?? [], words: r.words.length, anchor: r.anchor.length }; // 送った記録（conditions_snapshot）に残す・中身は間取りの字だけ
+    const r: TiersReason = { guidance: tiersReasonGuidance(u), note: tiersReasonNote(u, lineOf(t)), used: !!u, words: pickupCondWordsOn() ? condWordsNote(t) : "", anchor: pickupAreaAnchorOn() ? areaAnchorNote(t) : "", extra: pickupAreaExtraReasonOn() ? areaExtraNote(t, o.wards ?? []) : "", fit: aixTierFitLineOn() ? tierFitSummary(t, o.sentLayouts ?? o.layouts) : "" };
+    if (t && o.snap) o.snap.condition_tiers_reason = { used: r.used, second: u?.usedPlans ?? [], words: r.words.length, anchor: r.anchor.length, extra: r.extra.length, fit: r.fit.length }; // 送った記録（conditions_snapshot）に残す・中身は間取りの字だけ
     if (t) console.log(JSON.stringify({ tag: "aix:pickup-tiers-reason", conversationId: o.conversationId ?? null, used: r.used, second: u?.usedPlans ?? [] }));
     return r;
   } catch (e) {

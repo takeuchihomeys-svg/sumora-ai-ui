@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tierTwoUsed, tiersReasonGuidance, tiersReasonNote, secondPlanLabel, pickupTiersReasonFor, condWordsNote, areaAnchorNote, pickupCondWordsOn, pickupAreaAnchorOn } from "../pickup-tiers-reason";
 import { buildConditionTiers, conditionTiersLine, type ConditionTiers } from "../condition-tiers";
+import { areaExtraNote, tierFitSummary, pickupAreaExtraReasonOn, aixTierFitLineOn } from "../pickup-tiers-reason";
 
 let ok = 0, ng = 0;
 async function t(name: string, f: () => unknown | Promise<unknown>) {
@@ -78,6 +79,24 @@ const sb = {} as never;
   const route = readFileSync(join(__dirname, "..", "..", "api", "aix", "action", "route.ts"), "utf8");
   await t("配線: 段の理由は検索した条件の後・③の1行・送った記録", () =>
     route.includes("searchedConditionsNote, tiersReason.note, tiersReason.words, tiersReason.anchor,") && route.includes("tiersReason.guidance].filter(Boolean)") && route.includes("snap: conditionsSnapshot") && route.includes("searchedLayoutsForTiers = searched?.layouts ?? [];"));
+
+  // 2026-12-02 夜: 足した場所の物件（3）・段に合う件数（5）
+  const formX = buildConditionTiers({ form: { area: "京橋に行きやすい所、東淀川なども", floor_plan: "1DK、1Kでも可", rent: "6万前半" }, env: { PROPERTY_CONDITION_TIERS: "on" } });
+  await t("足した場所: 送る物件の区が足した場所に入れば件数", () => { const n = areaExtraNote(formX, ["大阪市東淀川区", "東淀川区", "大阪市城東区", null]); return n.includes("東淀川区 2件") && n.includes("お客様の言い方「京橋に行きやすい所、東淀川なども」"); });
+  await t("足した場所: 入っていなければ空・足した場所が無ければ空", () => areaExtraNote(formX, ["大阪市城東区"]) === "" && areaExtraNote(buildConditionTiers({ form: { area: "難波周辺" } }), ["大阪市浪速区"]) === "");
+  await t("段の件数: 第一・第二に合う件数（2段の時だけ）", () => { const f = tierFitSummary(T, ["1DK", "1K", "1K", null]); return f.includes("第一の段に合う 1件") && f.includes("第二の段に合う 2件") && f.includes("帖数は確認 2件"); });
+  await t("段の件数: 段が1つなら空", () => tierFitSummary({ ...T, tiers: [T.tiers[0]] } as ConditionTiers, ["1DK"]) === "");
+  await t("段の件数: どの段にも合わない物も数える", () => tierFitSummary(T, ["2LDK"]).includes("どの段の間取り・広さにも合わない 1件"));
+  await t("スイッチ: 2つとも既定 off で、on で渡す", async () => {
+    const dep = { load: async () => formX, lineOf: () => "" };
+    const o = { action: "property_send", customerId: "c", layouts: ["1K"], wards: ["大阪市東淀川区"], sentLayouts: ["1K"] };
+    const off = await pickupTiersReasonFor(sb, o, dep);
+    process.env.AIX_PICKUP_AREA_EXTRA_REASON = "on"; process.env.AIX_TIER_FIT_LINE = "on";
+    const on = await pickupTiersReasonFor(sb, o, dep);
+    delete process.env.AIX_PICKUP_AREA_EXTRA_REASON; delete process.env.AIX_TIER_FIT_LINE;
+    return !pickupAreaExtraReasonOn({}) && !aixTierFitLineOn({}) && off.extra === "" && off.fit === "" && on.extra.includes("東淀川区") && on.fit.includes("条件の段");
+  });
+  await t("配線: route は区と送る間取りを渡し、2行を検索した条件の後に足す", () => route.includes("wards: pickupWards, sentLayouts: pickupFacts.map((f) => f.layout)") && route.includes("tiersReason.anchor, tiersReason.extra, tiersReason.fit,"));
 
   console.log(`pickup-tiers-reason: ${ok} OK / ${ng} NG`);
   if (ng) process.exit(1);

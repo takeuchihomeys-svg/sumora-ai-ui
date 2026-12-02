@@ -14,7 +14,19 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { roomsFactsOf } from "./image-read-rooms";
-import type { ConditionTiers } from "./condition-tiers";
+import { tierFitOf, TIER_FIT_JA, type ConditionTiers } from "./condition-tiers";
+
+/** AIX_TIER_FIT_LINE（既定 off・pickup-tiers-reason と同じスイッチ）: この物件が第何の段に合うか（D の tierFitOf）を事実の1行で */
+export const recommendTierFitOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_TIER_FIT_LINE", env, STAGE_OFF);
+/** 物件1件の段の1行（段が2つ以上か広さの条件がある時だけ・数字は出さない） */
+export function recommendTierFitLine(tiers: ConditionTiers | null | undefined, facts: { plan?: string | null; sqm?: number | null; rooms?: ReadonlyArray<{ name: string; jo: number | null }> | null }): string {
+  if (!tiers || !Array.isArray(tiers.tiers) || !tiers.tiers.length) return "";
+  const meaningful = tiers.tiers.length >= 2 || tiers.tiers.some((t) => t.room_jo_min != null || t.floor_area_min != null);
+  if (!meaningful || !facts.plan) return "";
+  const fit = tierFitOf(tiers.tiers, facts);
+  if (!fit.codes.length) return "";
+  return `\n【この物件と条件の段（事実・数字は書かない）】${fit.codes.map((c) => TIER_FIT_JA[c]).join("・")}`;
+}
 
 type Env = Record<string, string | undefined>;
 export const recommendRoomsJoOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_RECOMMEND_ROOMS_JO", env, STAGE_OFF);
@@ -55,11 +67,12 @@ export function sizeJudgeLine(js: ReadonlyArray<SizeJudge>): string {
 /** 行と段を読んで材料の1行を返す（スイッチ off・お客様が無い・段が無い・失敗は ""） */
 export async function recommendRoomsJoNote(
   db: SupabaseClient,
-  row: { id?: string | null; image_facts?: unknown } | null | undefined,
+  row: { id?: string | null; image_facts?: unknown; floor_plan?: string | null } | null | undefined,
   customerId?: string | null,
   deps?: { loadTiers?: (sb: SupabaseClient, id: string) => Promise<ConditionTiers | null> },
 ): Promise<string> {
-  if (!recommendRoomsJoOn() || !row || !customerId) return "";
+  const sizeOn = recommendRoomsJoOn(), fitOn = recommendTierFitOn();
+  if ((!sizeOn && !fitOn) || !row || !customerId) return "";
   try {
     const loadTiers = deps?.loadTiers ?? (await import("./pickup-tiers-reason")).loadTiersForCustomer;
     const tiers = await loadTiers(db, String(customerId));
@@ -69,10 +82,13 @@ export async function recommendRoomsJoNote(
       const { data } = await db.from("property_pickups").select("image_facts").eq("id", row.id).maybeSingle();
       facts = (data as { image_facts?: unknown } | null)?.image_facts ?? null;
     }
-    const js = sizeJudgeOf(tiers, facts);
-    const line = sizeJudgeLine(js);
-    if (line) console.log(JSON.stringify({ tag: "aix:recommend-size-judge", pickupId: row.id ?? null, judges: js }));
-    return line;
+    const js = sizeOn ? sizeJudgeOf(tiers, facts) : [];
+    const sizeLine = sizeJudgeLine(js);
+    const f = (facts && typeof facts === "object" ? facts : {}) as { floor_plan?: unknown; area_sqm?: unknown; rooms?: unknown };
+    const plan = row.floor_plan ?? (typeof f.floor_plan === "string" ? f.floor_plan : null);
+    const fitLine = fitOn ? recommendTierFitLine(tiers, { plan, sqm: typeof f.area_sqm === "number" ? f.area_sqm : null, rooms: Array.isArray(f.rooms) ? (f.rooms as Array<{ name: string; jo: number | null }>) : null }) : "";
+    if (sizeLine || fitLine) console.log(JSON.stringify({ tag: "aix:recommend-size-judge", pickupId: row.id ?? null, judges: js, fit: !!fitLine }));
+    return `${sizeLine}${fitLine}`;
   } catch (e) {
     console.warn("[recommend-rooms-jo] 広さの照らしができなかった（無しで続ける）:", e instanceof Error ? e.message : String(e));
     return "";
