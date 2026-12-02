@@ -8,7 +8,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { analyzeSumoraForm } from "./condition-format";
 import { DRAFT_SKIP_STATUSES } from "./conversation-status";
-import { buildConditionTiers, conditionTiersSummary, REFERENCE_IMAGE_HEAD_RE, type ConditionTiers, type TierInput } from "./condition-tiers";
+import { buildConditionTiers, conditionTiersSummary, formValuesForTiers, REFERENCE_IMAGE_HEAD_RE, type ConditionTiers, type TierInput } from "./condition-tiers";
 
 type Env = Record<string, string | undefined>;
 export const conditionTiersOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROPERTY_CONDITION_TIERS", env, STAGE_OFF);
@@ -48,7 +48,8 @@ export async function latestCustomerMaterial(sb: SupabaseClient, customerId: str
     if (isImage && (inApplication || !conditionImageReadOn())) continue;
     // 場面A: ヒアリングの答えを画像（スクショ）で送ってきた時も、書き起こしを文と同じ読み方に通す（費用0・もう読んだ書き起こし）
     const v = analyzeSumoraForm(m.text);
-    if (v.isFilledForm && Object.keys(v.values).length) { if (!form) form = v.values; }
+    const fv = formValuesForTiers(v);
+    if (fv) { if (!form) form = fv; }
     else if (isImage) { if (REFERENCE_IMAGE_HEAD_RE.test(String(m.text)) && imageTexts.length < 3) imageTexts.push(String(m.text)); }
     else if (m.text && texts.length < 20) texts.push(m.text);
   }

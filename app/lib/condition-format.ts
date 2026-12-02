@@ -148,6 +148,13 @@ export function analyzeSumoraForm(text: string | null | undefined): SumoraFormVe
     // 2026-12-02 作業員D（物件出しの条件の読み取り・実物 cr032・cr010）: ⑧その他は値を何行も書く形がある
     //   （見出しだけの行の後に「子供の保育園が、寺田町辺り…」／「⇒小型犬わんちゃん有」の後に「オートロック」「2階以上」「木造以外」…）。
     //   次の見出し・区切り線（____）・「※」の行まで続きとして読む。values だけに入れる（filled・isFilledForm の数え方は今のまま）
+    // 2026-12-02 夕（holdout ch009）: 見出しだけの行の次の行に値を書く形（「⑤ご希望エリア・最寄り駅」の次の行に「四ツ橋駅、堀江付近」）は、
+    //   どの項目でも次の見出しまでを値として values に入れる（filled・isFilledForm は今のまま＝受信の見分けは変えない）
+    if (!v && !(key in values)) {
+      const rest: string[] = [];
+      for (let k = i + 1; k < lines.length && rest.length < 4; k++) { const ln = lines[k].trim(); if (labelOfLine(lines[k]) || /^[_＿ー-]{4,}|^※/.test(ln)) break; if (ln) rest.push(ln); }
+      if (rest.length && key !== "other") values[key] = rest.join("\n");
+    }
     if (key === "other" && !(key in values && values[key] !== v)) {
       const rest: string[] = [];
       for (let k = i + 1; k < lines.length && rest.length < 12; k++) { const ln = lines[k].trim(); if (labelOfLine(lines[k]) || /^[_＿ー-]{4,}|^※/.test(ln)) break; if (ln && ln.replace(/^[\s⇒→=＝:：]+/, "") !== v) rest.push(ln); }

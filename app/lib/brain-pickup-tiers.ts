@@ -8,7 +8,53 @@
 //   ■ 印 material_marks.condition_tiers＝渡した1行の字数（渡した番だけ）。
 //   ■ brain-core には呼び出しの1行だけ（制御の流れの上限・if/try はここに置く）。読みは会話1つ＋お客様の発言 最新40通（loadConditionTiers の軽い読み）。
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { ConditionTiers } from "./condition-tiers";
+import { tiersSearchReady, type ConditionTiers } from "./condition-tiers";
+import { ackFormFacts } from "./repeat-brain-align";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
+
+/** この番に読んだ段（会話ごと・同じ番の後の判定 tiersKeepPropertyAix が読み直さずに使う。古い物は捨てる） */
+const TIERS_SEEN = new Map<string, { t: ConditionTiers | null; at: number }>();
+const TIERS_SEEN_MAX = 200;
+const TIERS_SEEN_TTL_MS = 10 * 60_000;
+function rememberTiers(conversationId: string | undefined, t: ConditionTiers | null) {
+  if (!conversationId) return;
+  TIERS_SEEN.set(conversationId, { t, at: Date.now() });
+  if (TIERS_SEEN.size > TIERS_SEEN_MAX) { const k = TIERS_SEEN.keys().next().value; if (k !== undefined) TIERS_SEEN.delete(k); }
+}
+export function tiersSeenFor(conversationId: string | undefined, now = Date.now()): ConditionTiers | null {
+  const e = conversationId ? TIERS_SEEN.get(conversationId) : undefined;
+  return e && now - e.at <= TIERS_SEEN_TTL_MS ? e.t : null;
+}
+
+type Env = Record<string, string | undefined>;
+export const brainTiersKeepPickupAixOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("BRAIN_TIERS_KEEP_PICKUP_AIX", env, STAGE_OFF);
+
+/**
+ * 2026-12-02 夕 作業員A（q547・q549・D の見つけ・BRAIN_TIERS_KEEP_PICKUP_AIX 既定 off）:
+ *   本質は AIX:property_send で正しいのに、最後の aix_follows_contract（rule all_reply）が返信に書き換えていた。
+ *   書き換えを止める keepBrainPropertyAix は「ピックアップの道の1行を渡した番」（ACK_PICKUP_AIX_PATH）だけだった。
+ *   条件の段から「探せる条件（エリア・家賃・間取りが第一にあり要確認でない）」が揃っていて、お客様の番が探す約束への了承だけ（条件つきでない）なら、ブレインの物件の AIX を残す。
+ *   送れる候補が無いと分かっている番（pickupReady === false）は残さない＝竹内さんの決め 11/26「送れる物件が揃っていれば AIX」と逆にしない
+ *   （候補の記録が無い時も AIX でよいかは竹内さんへの問い・決めが出るまで入れない）。
+ *   brain-core は今までの値（given）を渡すだけ＝ off の時は今までと同じ値を返す。
+ */
+export function tiersKeepPropertyAix(
+  i: { given: boolean; messagesNewestFirst: ReadonlyArray<{ sender: string; text: string | null; created_at?: string | null }>; pickupReady: boolean | null; conversationId?: string; tiers?: ConditionTiers | null },
+  marks?: Record<string, number>,
+  env?: Env,
+): boolean {
+  if (i.given) return true;
+  if (!brainTiersKeepPickupAixOn(env)) return false;
+  if (i.pickupReady === false) return false;
+  try {
+    const t = i.tiers !== undefined ? i.tiers : tiersSeenFor(i.conversationId);
+    if (!t || !tiersSearchReady(t).ready) return false;
+    const f = ackFormFacts([...i.messagesNewestFirst].reverse());
+    if (!f || f.customer !== "了承だけ" || f.family !== "探す" || f.conditional) return false;
+    if (marks) marks.tiers_keep_pickup_aix = 1;
+    return true;
+  } catch { return false; }
+}
 
 export type TiersMarks = Record<string, number> | ((k: string, n: number) => void);
 
@@ -41,6 +87,7 @@ export async function brainPickupTiersMaterial(
     const load = deps?.load ?? (await import("./condition-tiers-server")).loadConditionTiers;
     const lineOf = deps?.lineOf ?? (await import("./condition-tiers")).conditionTiersLine;
     const t = await load(sb, { ...row, id: customerId } as never);
+    rememberTiers(conversationId, t);
     const text = pickupTiersMaterialText(lineOf(t));
     if (text) {
       putMark(marks, text.length);

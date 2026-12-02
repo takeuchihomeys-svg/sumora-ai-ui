@@ -12,8 +12,9 @@ import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { gapKeyOf, type Gap } from "./lib/gap-types";
 import { join } from "node:path";
 import { analyzeSumoraForm } from "../app/lib/condition-format";
-import { buildConditionTiers, PLAN_ORDER, type ConditionTiers, type CondItem } from "../app/lib/condition-tiers";
+import { buildConditionTiers, formValuesForTiers, PLAN_ORDER, type ConditionTiers, type CondItem } from "../app/lib/condition-tiers";
 import { stationNameVariants } from "../app/lib/area-phrases";
+import { stationKeyOf } from "../app/lib/osaka-geo";
 
 type Truth = { strength?: string; first?: string | null; second?: string | null; ng?: string[]; wards?: string[]; commute?: { to?: string | null; minutes?: number | null } | null; confirm?: string | null };
 type Item = { id: string; text: string; truth: Record<string, Truth>; toolFields?: Record<string, unknown> };
@@ -44,7 +45,7 @@ export type Check = { id: string; field: string; check: string; ok: boolean; wan
 
 export function checkItem(it: Item): Check[] {
   const form = analyzeSumoraForm(it.text);
-  const ct: ConditionTiers | null = buildConditionTiers({ form: form.isFilledForm ? form.values : null, columns: (it.toolFields ?? null) as never, env: ON, texts: form.isFilledForm ? [] : [it.text] });
+  const ct: ConditionTiers | null = buildConditionTiers({ form: formValuesForTiers(form), columns: (it.toolFields ?? null) as never, env: ON, texts: formValuesForTiers(form) ? [] : [it.text] });
   const out: Check[] = [];
   const add = (field: string, check: string, ok: boolean, want: unknown, got: unknown) => out.push({ id: it.id, field, check, ok, want: String(want ?? ""), got: String(got ?? "") });
   if (!ct) { add("all", "読めた", false, "段", "null"); return out; }
@@ -92,7 +93,8 @@ export function checkItem(it: Item): Check[] {
       const tos = (Array.isArray(toRaw) ? toRaw : toRaw ? [toRaw] : []).map((x) => String(x).replace(/駅$/, ""));
       // 基準の駅: area_plan の起点と、言い方（1本・周辺・N駅以内・自転車・車・ミナミ/キタ）の起点
       const bases = [...(ct.area?.plan?.anchors.map((a) => a.station) ?? []), ...(ct.area?.phrases ?? []).flatMap((h) => h.base)];
-      const k = (x: string) => stationNameVariants(x).map((v) => v.replace(/ヶ/g, "ケ"))[0];
+      // 駅名の揺れ（難波＝なんば・忍ヶ丘＝忍ケ丘）は L2 の stationKeyOf で寄せて照らす
+      const k = (x: string) => { const y = x.replace(/[（(].*$/, ""); return stationKeyOf(y) ?? stationNameVariants(y).map((v) => stationKeyOf(v)).find((z): z is string => !!z) ?? y; };
       for (const to of tos) add(field, "基準の駅", bases.some((b) => k(b) === k(to) || to.includes(b) || b.includes(to)), to, bases.join("・") || "(範囲なし)");
       if (tr.second) add(field, "エリアの第二", !!t2?.area_add?.length, tr.second, t2?.area_add?.join("・") ?? "(なし)");
     }
