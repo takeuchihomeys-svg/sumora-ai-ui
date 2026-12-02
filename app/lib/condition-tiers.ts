@@ -30,6 +30,7 @@
 
 import { customerAreaPlan, parseAreaWant } from "./area-want";
 import { joToFloorAreaMin } from "./rent-raise";
+import { linesInText, normWard, normStation, STATION_LINES, wardOfStation } from "./osaka-geo";
 import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
 import type { AreaPlan } from "./osaka-area-profile";
 
@@ -252,6 +253,25 @@ export const AREA_NONE_RE = /^(?:指定なし|指定無し|特に(?:なし|無�
 /** ⑩ 「〜も検討可」（エリアの第二＝竹内さんの決め 12/02 昼） */
 export const AREA_SECOND_RE = /(?:も|でも)?\s*検討(?:可|可能|でき|OK|ok)|(?:も|でも)\s*(?:可|OK|ok|大丈夫)(?:です)?$/;
 
+/**
+ * エリアの言い方が決めつけられない形（要確認の線・2026-12-02 夕 作業員D・C の束 cr024・cr028）:
+ *   ・「〜路線」「〜沿線」で線の名前が読めない（「新加美〜難波路線」＝どの線か分からない）
+ *   ・「区(地名…)」の括弧の中の駅が、その区に無い（「中央区(堀江、桜川、大国町)」の桜川・大国町は浪速区）＝区の中だけか地名で読むか
+ */
+export function areaAmbiguity(raw: string): { text: string; why: string } | null {
+  const t = nf(raw);
+  for (const c of clausesOf(t)) {
+    if (/路線|沿線/.test(c) && !linesInText(c).length) return { text: c, why: `「${c}」はどの線か読めない＝要確認` };
+  }
+  for (const m of t.matchAll(/([^\s、,・()（）]{1,8}?[区市])\s*[（(]([^）)]+)[）)]/g)) {
+    const outer = normWard(m[1]);
+    if (!outer) continue;
+    const off = m[2].split(/[、,・\s]+/).filter(Boolean).filter((w) => { const s = normStation(w); const wd = STATION_LINES.has(s) ? wardOfStation(s) : null; return wd && wd !== outer; });
+    if (off.length) return { text: m[0], why: `${m[1]}の括弧の中の${off.join("・")}は別の区＝区の中だけか地名で読むか要確認` };
+  }
+  return null;
+}
+
 export function readArea(text: string, env?: Record<string, string | undefined>): { parts: CondPart[]; plan: AreaPlan | null; phrases: AreaPhraseHit[] } {
   const raw0 = nf(text).trim().replace(/[。．.！!]+$/, "");
   if (!raw0) return { parts: [], plan: null, phrases: [] };
@@ -273,6 +293,7 @@ export function readArea(text: string, env?: Record<string, string | undefined>)
     // 読めない言葉（どの線か分からない「新加美〜難波路線」・区の中に別の区の地名 等）がある時は要確認（推測で範囲を作らない）
     const unread = parseAreaWant(raw).unread;
     if (!phrases.length && unread.length) parts.push({ item: "area", strength: "unsure", text: unread.join("・"), why: `エリアに読めない言葉（${unread.join("・")}）＝要確認` });
+    else { const amb = areaAmbiguity(raw); if (amb) parts.push({ item: "area", strength: "unsure", text: amb.text, why: amb.why }); }
     for (const c of clausesOf(raw)) {
       if (phrases.some((h) => c.includes(h.phrase) || h.phrase.includes(c))) continue;
       const s = strengthOf(c);
@@ -357,6 +378,12 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
     phrases.push(h);
     parts.push({ item: "area", strength: "first", text: h.phrase, why: `${h.why}（お客様の発言から）` });
     if (!areaRaw) areaRaw = h.phrase;
+  }
+  // ⑩ フォームでない発言の「大阪市内・京都市内も検討可能ですが、希望としては阪急京都線沿線で」（実物 cr037）＝検討可の節はエリアの第二
+  for (const tx of input.texts ?? []) for (const cl of clausesOf(tx)) {
+    if (!AREA_SECOND_RE.test(cl) || !/市内|[区市町]|線|駅|エリア|沿線|周辺/.test(cl)) continue;
+    if (parts.some((p) => p.item === "area" && p.strength === "second" && p.text === cl)) continue;
+    parts.push({ item: "area", strength: "second", text: cl, why: "「〜も検討可」＝エリアの第二（竹内さんの決め 12/02・お客様の発言から）" });
   }
   // ⑪ 「古すぎなければ」「築浅でなくても」＝築は問わない（数を持たない）・古い物件はリノベ済みを優先（並べ方の印）
   const allText = [...Object.values(f ?? {}), c?.preferences ?? "", c?.ng_points ?? "", c?.move_in_time ?? ""].join("\n");

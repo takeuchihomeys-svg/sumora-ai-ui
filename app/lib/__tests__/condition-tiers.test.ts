@@ -111,6 +111,14 @@ console.log("■ 物差しの読み漏れの直し（12/02 夕）");
   t("「特になし。」（句点つき）も要確認", buildConditionTiers({ form: { area: "特になし。" } })!.unsure.some((u) => u.item === "area"));
   t("フォームでない発言の「〇〇まで電車でN分」もエリアに足す", (buildConditionTiers({ columns: { desired_area: "七道駅" }, texts: ["七道駅まで電車で15分程度で行ける範囲を希望しています。"] })!.area?.stations ?? []).includes("堺"));
 }
+{
+  const amb1 = buildConditionTiers({ form: { area: "新加美〜難波路線、寺田町、桃谷、今里、鶴橋、芦原橋" } })!;
+  t("どの線か読めない「〜路線」は要確認", amb1.unsure.some((u) => u.item === "area"), amb1.parts.filter((p) => p.item === "area"));
+  const amb2 = buildConditionTiers({ form: { area: "浪速区、中央区(堀江、桜川、大国町)" } })!;
+  t("「中央区(桜川、大国町)」の括弧の駅が別の区なら要確認", amb2.unsure.some((u) => u.item === "area"), amb2.parts.filter((p) => p.item === "area"));
+  const k = buildConditionTiers({ columns: { desired_area: "阪急京都線沿線", floor_plan: "1K" }, texts: ["エリアについてなのですが、大阪市内・京都市内も検討可能ですが、希望としては阪急京都線沿線で探していただきたいです。"] })!;
+  t("発言の「大阪市内・京都市内も検討可能ですが」はエリアの第二", (k.tiers[1]?.area_add ?? []).some((x) => /京都市内/.test(x)), k.tiers);
+}
 console.log("■ L2 の station-direct でつないだ言い方（①②③⑤⑧・キタ）");
 {
   const st = (area: string) => buildConditionTiers({ form: { area } })!.area!;
