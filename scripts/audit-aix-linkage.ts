@@ -6,6 +6,8 @@ import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from "
 import { join } from "node:path";
 import { LAYER_GAP_FILES, toIntakeGaps } from "./lib/layer-gap-files";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { buildAixLinkIntakeRows } from "../app/lib/aix-link-intake";
+import { resolveReplyScene } from "../app/lib/reply-scene";
 import { aixLinkOf, aixLinkTally, aixLinkGapsOf, aixFoundationGapsOf, type AixLinkTurn } from "./lib/aix-linkage";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -14,7 +16,7 @@ if (require.main === module) {
   const cwd = arg("cwd", process.cwd());
   const days = Number(arg("days", "30")) || 30;
   const raw = JSON.parse(readFileSync(join(cwd, "scripts", "brain-exam", "problems.json"), "utf8"));
-  const probs = (Array.isArray(raw) ? raw : raw.problems ?? Object.values(raw)) as Array<{ id: string; accept?: string[] }>;
+  const probs = (Array.isArray(raw) ? raw : raw.problems ?? Object.values(raw)) as Array<{ id: string; accept?: string[]; customer?: unknown }>;
   const acc = new Map(probs.map((p) => [p.id, (p.accept ?? [])[0] ?? ""]));
   // 答案の最新の行（問題ごと・days 日以内のファイル）
   const dir = join(cwd, "scripts", "brain-exam", "results");
@@ -56,6 +58,15 @@ if (require.main === module) {
   if (fg.length) { console.log("\n新しい土台の案:"); for (const x of fg) console.log(`- ${x}`); }
   const now = new Date().toISOString();
   const js = arg("json"); if (js) { writeFileSync(js, JSON.stringify({ builtAt: now, tally: t, foundation: fg, verdicts: vs })); console.log(`書いた: ${js}`); }
+  // 2026-12-02 作業員A（AIX の連携の地図の⑤-1・AIX_LINK_TO_INTAKE）: --intake-draft=<md> で入口の統括の表の案（場面ごと・5番以上・竹内さんが AIX の番が半分以上）。人が app/lib/aix-link-intake.ts に写す
+  const idr = arg("intake-draft");
+  if (idr) {
+    const txt = (x: unknown): string => (typeof x === "string" ? x : Array.isArray(x) ? x.map((m) => (m && typeof m === "object" ? String((m as { text?: unknown }).text ?? "") : String(m ?? ""))).join("\n") : x && typeof x === "object" ? String((x as { text?: unknown }).text ?? "") : "");
+    const pm = new Map(probs.map((p) => [p.id, p]));
+    const rows = buildAixLinkIntakeRows(turns.map((tu, i) => ({ scene: resolveReplyScene({ customerText: txt(pm.get(tu.id)?.customer) }).scene, takeuchi: tu.takeuchi, stage: vs[i].stage })), { source: `試験の写し（答案 ${days}日・${now.slice(0, 10)}）` });
+    writeFileSync(idr, ["# AIX_LINK_INTAKE_TABLE の案（作業員A の晩の仕事・入れるのは統括役の決めの後・推して足さない）", "", "```ts", ...rows.map((r) => `  ${JSON.stringify(r)},`), "```", ""].join("\n"));
+    console.log(`書いた: ${idr}（${rows.length}行）`);
+  }
   const gf = arg("gaps"); if (gf) { writeFileSync(gf, JSON.stringify(aixLinkGapsOf(t, now))); console.log(`書いた: ${gf}`); }
   // 2026-12-01 作業員A: --write で exam-cache の直下に { gaps }（gap-intake が読む口・scripts/lib/layer-gap-files）
   if (process.argv.includes("--write")) { const f = join(examCacheRoot(), LAYER_GAP_FILES.aixLink); writeFileSync(f, JSON.stringify({ builtAt: now, gaps: toIntakeGaps(aixLinkGapsOf(t, now)) })); console.log(`書いた: ${f}`); }

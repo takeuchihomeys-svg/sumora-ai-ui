@@ -43,3 +43,15 @@ export function repairNameToLedger(name: string | null | undefined, ledger: Read
   const to = [...cands.values()][0];
   return { value: to, repaired: true, from: name };
 }
+
+/** brain-core から呼ぶ1つの口（2026-12-02: brain-core の大きな関数の上限）。off・寄せない時は v のまま。寄せた時は印 current_property_name_repair */
+export function repairCurrentPropertyFor(v: string | null, ledger: ReadonlyArray<string | null | undefined>, marks: Record<string, number>, conversationId?: string | null, env?: Env): string | null {
+  try {
+    if (!v || !currentPropertyNameRepairOn(env)) return v;
+    const r = repairNameToLedger(v, ledger);
+    if (!r?.repaired) return v;
+    marks.current_property_name_repair = 1;
+    console.log(JSON.stringify({ tag: "brain:current_property_name_repair", conversationId: conversationId ?? null }));
+    return r.value;
+  } catch { return v; }
+}

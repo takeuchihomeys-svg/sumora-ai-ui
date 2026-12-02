@@ -1,7 +1,7 @@
 // 実行: npx tsx app/lib/__tests__/estimate-multi-props.test.ts（決定論・LLM/DB なし・名前と文は作った物）
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { estimateMultiPropsOf, mergeMultiFirst, deixisCount, estimateMultiPropsOn } from "../estimate-multi-props";
+import { estimateMultiPropsOf, mergeMultiFirst, deixisCount, estimateMultiPropsOn, currentPropertiesWithMulti } from "../estimate-multi-props";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log("  OK ", name); } else { fail++; console.log("  NG ", name); } };
 const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -30,6 +30,10 @@ t("③ 2件の見積を約束した後の番 → 2件とも", !!c && c.why === "
 t("③ 1件の約束は出さない", estimateMultiPropsOf({ turnText: "ありがとうございます", turnAtMs: T, sent: [], estimateDeclaredFor: ["メゾンA"] }) === null);
 t("並び: まとまりを先・ブレインの物件は後ろ・同じ物件は1つ", eq(mergeMultiFirst(["テスト北タワー 704", "テスト東テラス 602"], ["サンプル前の家 402", "テスト北タワー 704"]), ["テスト北タワー 704", "テスト東テラス 602", "サンプル前の家 402"]));
 const src = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8").replace(/\r\n/g, "\n");
-t("配線: current_properties に並べ・印 estimate_multi_props", /em\.mergeMultiFirst\(mp\.names, base\)/.test(src) && /materialMarks\.estimate_multi_props = mp\.names\.length/.test(src));
+t("配線: current_properties は1つの口（currentPropertiesWithMulti）", /\.currentPropertiesWithMulti\(currentPropertiesOf\(currentProperty, propertyThreadNoteText\)/.test(src));
+{ const marks: Record<string, number> = {}; const base = ["サンプル前の家 402"];
+  t("口: off は base のまま", JSON.stringify(currentPropertiesWithMulti(base, { isCustomerTurn: true, turnText: "この3つ全部初期費用知りたいです！", turnAtIso: new Date(T).toISOString(), sent, ledgerEntries: [] }, marks, null, {})) === JSON.stringify(base));
+  const r = currentPropertiesWithMulti(base, { isCustomerTurn: true, turnText: "この3つ全部初期費用知りたいです！", turnAtIso: new Date(T).toISOString(), sent, ledgerEntries: [] }, marks, null, { ESTIMATE_MULTI_PROPS: "on" });
+  t("口: on でまとまりを先頭・印", r[0] === "テスト北タワー 704" && r[r.length - 1] === "サンプル前の家 402" && marks.estimate_multi_props === 3); }
 console.log(`estimate-multi-props: ${pass} pass / ${fail} fail`);
 if (fail) process.exitCode = 1;

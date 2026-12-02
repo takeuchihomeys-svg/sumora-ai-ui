@@ -96,6 +96,9 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   CURRENT_PROPERTY_NAME_REPAIR: "current_property_name_repair", // 2026-12-02 作業員A（C の見積書の取り違え B 型）
   AIX_BOUNDARY_PREVAIX: "aix_boundary", // 2026-12-02 作業員A（境目の1行が出た番・AIX_BOUNDARY_LINE と同じ印）
   BRANCH_SPLIT_PREVAIX: "branch_split", // 2026-12-02 作業員A（分かれ道の分けの1行が出た番・BRANCH_SPLIT_LINE と同じ印）
+  AIX_LINK_TO_INTAKE: "aix_link_intake", // 2026-12-02 作業員A（AIX の連携の地図の⑤-1）
+  BRAIN_FRESH_VOLATILE_LAST: "fresh_volatile_last", // 2026-12-02 作業員A（今回の層の材料を分けた番）
+  OVERDUE_NUDGE_RULE_LINE: "overdue_nudge_rule", // 2026-12-02 作業員A（#64）
   MINDSET_FRESH_READ: "mindset_fresh", // 2026-12-01 作業員A（棚卸しの作り直し・前回の温度感を外した番）
   COMPANY_FACT_PROACTIVE: "company_fact_proactive", // 2026-12-01 作業員A（棚卸しの作り直し・先回りの会社の事実の字数）
   UPTAKE_TO_AIX_DESK: "uptake_desk", // 2026-11-30 作業員A（訴求・AIX の統括に受け取られ方の1行を足した番）

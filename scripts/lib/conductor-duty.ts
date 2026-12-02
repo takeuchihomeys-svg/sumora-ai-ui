@@ -24,8 +24,8 @@ export type DutyRow = { id: string; name: string; owner: string; have: string[];
  *   11/30 統括役が L の直しの案3つを採った: ack_confirm→約束・pickup_fit_now→要件・our_parts_wide→信頼
  */
 export const PART_KEYS_1130: Readonly<Record<string, readonly string[]>> = {
-  "n.flex": ["check_order_guide", "date_wish_s3_fired", "demote_date_wish_s3", "material_miss_note", "search_choice_two_mode", "focus_guard", "fast_slow", "focus_brain_wide", "focus_ack_keep"],
-  "n.promise": ["conductor_todos", "ack_pickup_path", "ack_pickup_search_now", "check_now_possible", "fulfil_turn", "rule6_open", "rule6_open_turn", "ack_confirm", "overdue_call_view", "overdue_check_strict", "check_result_state", "ack_form_count_aix"],
+  "n.flex": ["fresh_volatile_last", "check_order_guide", "date_wish_s3_fired", "demote_date_wish_s3", "material_miss_note", "search_choice_two_mode", "focus_guard", "fast_slow", "focus_brain_wide", "focus_ack_keep"],
+  "n.promise": ["overdue_nudge_rule", "conductor_todos", "ack_pickup_path", "ack_pickup_search_now", "check_now_possible", "fulfil_turn", "rule6_open", "rule6_open_turn", "ack_confirm", "overdue_call_view", "overdue_check_strict", "check_result_state", "ack_form_count_aix"],
   "route.now": ["topic_state", "application_line_docs_only", "info_fill", "route_substate", "substate_context", "substate_multi_station", "viewed_state", "brought_check_pending", "route_type_material", "substate_also_at", "station_ours_split"],
   "n.feeling": ["mindset_fresh"],
   "n.asks": ["viewing_area", "where_agency", "estimate_multi_props", "current_property_name_repair", "answerable_direct_fired", "demote_answerable_direct", "contract_all_sent", "contract_screening_guarantor", "equip_wish", "equip_text_loose", "equip_install_only", "move_in_general", "move_in_line", "residential_only", "screening_no_rewrite_turn", "screening_signal_brain_first", "unanswered", "pickup_fit_now", "material_fetch_got", "contract_pet_cleaning", "first_contact_self_send", "screenshot_speaker", "company_fact_proactive"],
@@ -33,7 +33,7 @@ export const PART_KEYS_1130: Readonly<Record<string, readonly string[]>> = {
   "n.trust": ["exchange", "exchange_intake", "our_parts_wide", "customer_karte", "opener_schema"],
   "n.link": ["message_plan", "ack_soft_next", "estimate_reaction", "send_combo", "brief_read_extra", "aix_desk_recheck"],
   "n.chrono": ["msg_window_units", "silent_since_ours"],
-  "n.appeal": ["pickup_why_pending", "pickup_why_sip", "uptake_desk", "aix_catalog_learned", "aix_desk_review"],
+  "n.appeal": ["pickup_why_pending", "pickup_why_sip", "uptake_desk", "aix_catalog_learned", "aix_desk_review", "aix_link_intake"],
   "n.closing": ["vacate_viewing_hold"],
   "l.dealflow": ["deal_flow_intake"],
   "l.intake_reach": ["intake_staff_refresh", "material_parallel"],

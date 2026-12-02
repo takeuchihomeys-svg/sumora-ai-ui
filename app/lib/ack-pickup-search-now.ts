@@ -23,3 +23,8 @@ export function ackPickupSearchNowLine(): string {
   return "【今の番（材料・竹内さんの決め 11/26）】探す約束が開いていて、お客様の今の発言はお礼・了承だけ、探す条件もそろっている。"
     + "竹内さんはこの番、売上サポに今送れる候補が無くてもその場で探して【物件ピックアップした】（property_send）を送る（候補の数では決めない）。返信の下書きは作らない。";
 }
+
+/** brain-core から呼ぶ1つの口（2026-12-02: brain-core の大きな関数の上限）。候補がある・決定 C の番でない・off・条件がそろっていない時は false */
+export function ackPickupSearchNowFor(o: { readyNow: boolean; ackAfterPickup: boolean; condReady: () => boolean }, env?: Env): boolean {
+  try { return !o.readyNow && o.ackAfterPickup && ackPickupSearchNowOn(env) && ackPickupSearchNow({ ackAfterPickup: o.ackAfterPickup, condReady: o.condReady() }); } catch { return false; }
+}

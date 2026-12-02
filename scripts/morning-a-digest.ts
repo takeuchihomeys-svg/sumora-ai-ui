@@ -4,6 +4,7 @@
 // 実行: npx tsx scripts/morning-a-digest.ts --dir=<置き場> [--out=<md>]
 import { readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { examCacheRoot } from "./lib/llm-cassette"; // 2026-12-02 作業員A: 晩の aix-linkage.json の置き場
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 type Group = { value: string; n: number; top: string; share: number };
@@ -42,6 +43,23 @@ export function classifyPlan(file: string, name: string, p: PlanLike): DigestIte
   return null;
 }
 /** 質問の下書き（questions-*.md）を1つに集める: 見出し（## ）ごとに重ねない */
+/**
+ * 2026-12-02 作業員A（AIX の連携の地図の⑤「統括につなぐ」の5・竹内さん 11/25「AIX の中身と使う時を正確に・統括と連携」）: 晩の audit-aix-linkage --write が書く
+ *   exam-cache/aix-linkage.json の { builtAt, gaps }（段ごとの外れ）を朝の1枚の行に。一致・AIX の番でない段は穴に出ない。多い順・一番多い段に見る所を添える（純関数）
+ */
+export function aixLinkSection(j: unknown): string[] {
+  const d = (j ?? {}) as { builtAt?: string; gaps?: Array<{ what?: string; count?: number; examIds?: string[] }> };
+  const gs = (d.gaps ?? []).filter((g) => typeof g.count === "number" && g.count > 0).sort((a, b) => (b.count ?? 0) - (a.count ?? 0));
+  if (!gs.length) return ["- なし（晩の aix-linkage.json が無いか、外れの段が無い）"];
+  const total = gs.reduce((n, g) => n + (g.count ?? 0), 0);
+  const stageOf = (w?: string) => String(w ?? "").replace(/^AIX の連携: /, "");
+  const top = stageOf(gs[0].what);
+  const look = /統括は AIX と読んだ/.test(top) ? "統括→ブレインの受け渡し（重点の1行・CONDUCTOR_FOCUS_TO_BRAIN_WIDE）" : /統括も返信と読んだ/.test(top) ? "統括の重点の選び・AIX の使い方の表（#688）" : /返信の番を AIX/.test(top) ? "AIX と返信の境目（aix-boundary）・P0 ca55d42b" : /2択/.test(top) ? "境目の表（AIX_BOUNDARY_PREVAIX）" : /動いていない|AIX の統括/.test(top) ? "AIX の統括の相談の入口（AIX_DESK_REVIEW_REPLY）" : /指示書/.test(top) ? "指示書が作られる条件" : "段の中身を読む";
+  return [
+    `- 外れ ${total}番（${d.builtAt ? d.builtAt.slice(0, 16).replace("T", " ") + " の晩" : "日時不明"}）・一番多い段は「${top}」${gs[0].count}番 → 見る所: ${look}`,
+    ...gs.map((g) => `- ${stageOf(g.what)}: ${g.count}${g.examIds?.length ? `（例 ${g.examIds.slice(0, 3).join("・")}）` : ""}`),
+  ];
+}
 export function collectQuestions(texts: ReadonlyArray<{ file: string; text: string }>): string[] {
   const seen = new Set<string>(); const out: string[] = [];
   for (const { file, text } of texts) {
@@ -72,6 +90,8 @@ if (require.main === module) {
     "", ...sec("② 竹内さんの決めが要る物（推して決まりにしない）", items.filter((x) => x.kind === "owner")),
     "", ...sec("③ 数が足りない物（窓を広げるか数を集める）", items.filter((x) => x.kind === "data")),
     "", "## 数だけの台本の要点", ...(counts.length ? counts : ["- なし"]),
+    // 2026-12-02 作業員A（AIX の連携の地図の⑤-5）: 晩の aix-linkage.json（exam-cache の直下）
+    "", "## AIX の段ごとの外れ（ブレイン→統括の指示書→AIX の統括→竹内さんの一手・答案）", ...aixLinkSection((() => { try { return JSON.parse(readFileSync(join(examCacheRoot(), "aix-linkage.json"), "utf8")); } catch { return null; } })()),
     "", `## 竹内さんへの質問（1つの所に集めた・${qs.length}）`, ...(qs.length ? qs : ["- なし"]),
   ].join("\n");
   const out = arg("out"); if (out) { writeFileSync(out, md + "\n"); console.log(`書いた: ${out}`); } else console.log(md);

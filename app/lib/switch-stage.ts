@@ -76,6 +76,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CURRENT_PROPERTY_NAME_REPAIR", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（C の見積書の取り違え B 型）: 今の番の物件名の読み違いを号室が同じ台帳の物件の表記へ
   { name: "AIX_BOUNDARY_PREVAIX", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（夜の読み）: AIX の境目 見積書⇄物件確認した を直前の AIX で分ける3行（AIX_BOUNDARY_LINE の中）
   { name: "BRANCH_SPLIT_PREVAIX", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（夜の読み）: 分かれ道 条件変更 を直前の AIX で分ける2行（BRANCH_SPLIT_LINE の中）
+  { name: "AIX_LINK_TO_INTAKE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（AIX の連携の地図の⑤-1）: 入口の統括に この場面で竹内さんが AIX で動いた割合と外れやすい段の1行（静的な表）
+  { name: "BRAIN_FRESH_VOLATILE_LAST", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（試験の費用の見直し・brain_fresh の入力の外れ 19%）: 今回の層の材料を 変わりにくい物（区切り）→ A → B → 毎回変わる物 の並びに
+  { name: "OVERDUE_NUDGE_RULE_LINE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（#64・竹内さんの決め）: 確認の約束の後の催促の番に 結果あり→AIX／無し→お詫び＋新しい期限 の1行
   { name: "MINDSET_FRESH_READ", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（棚卸し info-kind-1112 の作り直し）: 気持ちの読み直し（前回の気持ちを持ち越さない・開いている約束と口にした不安だけ）
   { name: "COMPANY_FACT_PROACTIVE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（同）: 口にした不安から先回りで使える会社の事実（数えは L の w21-night）
   { name: "APPEAL_EFFECT_STUCK_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（#878 ④ の書き手の側）: 同じ手が続けて進まない時だけ訴求の材料に事実の1行（印 appeal_effect_stuck・書き手の印）

@@ -2,7 +2,7 @@
 // 2026-12-02 作業員A（C の見積書の取り違え B 型）: 読み違いの名前を号室が同じ台帳の物件1つに寄せる
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { repairNameToLedger, currentPropertyNameRepairOn } from "../current-property-name-repair";
+import { repairNameToLedger, currentPropertyNameRepairOn, repairCurrentPropertyFor } from "../current-property-name-repair";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log("  OK ", name); } else { fail++; console.log("  NG ", name); } };
 t("既定 off", !currentPropertyNameRepairOn({}) && currentPropertyNameRepairOn({ CURRENT_PROPERTY_NAME_REPAIR: "on" }));
@@ -19,6 +19,9 @@ t("当たる物が2つ以上なら寄せない（推測しない）", repairName
 t("号室が無い名前は寄せない", repairNameToLedger("ラヴィータ西橘田", ["ラヴィータ西梅田 603"])?.repaired === false);
 t("名前が無ければ null", repairNameToLedger(null, ["x 101"]) === null);
 const src = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8").replace(/\r\n/g, "\n");
-t("配線: 実在ゲートと台帳の寄せの後・印 current_property_name_repair", /nr\.repairNameToLedger\(v, /.test(src) && /materialMarks\.current_property_name_repair = 1/.test(src));
+t("配線: 実在ゲートと台帳の寄せの後の1つの口（repairCurrentPropertyFor）", /\.repairCurrentPropertyFor\(refinedCp\.value, /.test(src));
+{ const marks: Record<string, number> = {};
+  t("口: off はそのまま", repairCurrentPropertyFor("サンシエ南泉 201", ["サンシエ南巽 201"], marks, null, {}) === "サンシエ南泉 201");
+  t("口: on で寄せる・印", /南巽/.test(String(repairCurrentPropertyFor("サンシエ南泉 201", ["サンシエ南巽 201"], marks, null, { CURRENT_PROPERTY_NAME_REPAIR: "on" }))) && marks.current_property_name_repair === 1); }
 console.log(`current-property-name-repair: ${pass} pass / ${fail} fail`);
 if (fail) process.exitCode = 1;
