@@ -381,9 +381,9 @@ export type TierInput = {
   imageTexts?: ReadonlyArray<string> | null;
 };
 /** 発言の文から足してよい言い方（周辺・線沿い・地名は会話の別の話題を拾いやすいので入れない） */
-export const TEXT_PHRASE_KINDS: ReadonlySet<AreaPhraseHit["kind"]> = new Set(["ride_minutes", "one_ride", "bike", "car", "stops"]);
+export const TEXT_PHRASE_KINDS: ReadonlySet<AreaPhraseHit["kind"]> = new Set(["ride_minutes", "one_ride", "bike", "car", "stops", "transfer1", "between", "loop", "soft"]);
 /** ⑧その他から足すエリアの言い方（フォームの中なので周辺・区の周辺・線沿いも足す。地名だけ〈ミナミ〉は足さない） */
-export const OTHER_AREA_KINDS: ReadonlySet<AreaPhraseHit["kind"]> = new Set(["ride_minutes", "one_ride", "bike", "car", "stops", "near", "ward_near", "line"]);
+export const OTHER_AREA_KINDS: ReadonlySet<AreaPhraseHit["kind"]> = new Set(["ride_minutes", "one_ride", "bike", "car", "stops", "near", "ward_near", "line", "transfer1", "between", "loop", "soft"]);
 
 /** お客様の答えから段を作る */
 export function buildConditionTiers(input: TierInput): ConditionTiers | null {

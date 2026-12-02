@@ -85,3 +85,16 @@ import { readAreaPhrases } from "../area-phrases";
   assert.ok(!v.isFilledForm && v.values.area === "四ツ橋駅、堀江付近", "見出しの次の行の値も読む（受信の見分けは変えない）");
 }
 console.log("tier-fit holdout ok");
+
+// ⑬⑮⑯（竹内さんの決め 12/02 夕・L2 station-direct）
+{
+  const ph = (s: string) => readAreaPhrases(s);
+  const t1 = ph("野田阪神駅・住之江駅へ乗り換え1回で行けるところ");
+  assert.ok(t1.some((h) => h.kind === "transfer1" && h.base.includes("野田阪神") && h.base.includes("住ノ江") && h.stations.length > 20), "⑬ 乗り換え1回まで・2つの起点・住之江＝住ノ江");
+  assert.ok(ph("谷町四丁目に乗り換え一回以内").some((h) => h.kind === "transfer1" && h.base.includes("谷町四丁目")));
+  const lp = ph("環状線圏内、おおさか東線(野江～放出)");
+  assert.ok(lp.some((h) => h.kind === "loop" && h.stations.includes("天王寺") && h.stations.includes("本町") && !h.stations.includes("江坂")), "⑮ 環状線の駅＋内側");
+  const bt = ph("松屋町など北新地(梅田)と難波の間希望");
+  assert.ok(bt.some((h) => h.kind === "between" && h.base.includes("北新地") && h.stations.length > 0), "⑯ 2つの起点の積");
+}
+console.log("tier-fit ⑬⑮⑯ ok");

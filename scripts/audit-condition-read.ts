@@ -94,7 +94,7 @@ export function checkItem(it: Item): Check[] {
       // 基準の駅: area_plan の起点と、言い方（1本・周辺・N駅以内・自転車・車・ミナミ/キタ）の起点
       const bases = [...(ct.area?.plan?.anchors.map((a) => a.station) ?? []), ...(ct.area?.phrases ?? []).flatMap((h) => h.base)];
       // 駅名の揺れ（難波＝なんば・忍ヶ丘＝忍ケ丘）は L2 の stationKeyOf で寄せて照らす
-      const k = (x: string) => stationKeyOf(x.replace(/[（(].*$/, "")) ?? stationNameVariants(x).map((v) => v.replace(/ヶ/g, "ケ"))[0];
+      const k = (x: string) => { const y = x.replace(/[（(].*$/, ""); return stationKeyOf(y) ?? stationNameVariants(y).map((v) => stationKeyOf(v)).find((z): z is string => !!z) ?? y; };
       for (const to of tos) add(field, "基準の駅", bases.some((b) => k(b) === k(to) || to.includes(b) || b.includes(to)), to, bases.join("・") || "(範囲なし)");
       if (tr.second) add(field, "エリアの第二", !!t2?.area_add?.length, tr.second, t2?.area_add?.join("・") ?? "(なし)");
     }
