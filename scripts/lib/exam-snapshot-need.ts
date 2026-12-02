@@ -34,6 +34,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   UNANSWERED_ASKS_LINE: "unanswered", // 2026-11-27 #814 まだ答えていない事
   PROMISE_PICKUP_NO_CHECK_CLOSE: "overdue_pickup_strict", PROMISE_ESTIMATE_KEEP_ALT: "estimate_keep_alt", // 2026-12-02 作業員L 2代目（#78・#69）
   PROMISE_CHECK_NO_SENT_CLOSE: "overdue_check_strict", PROMISE_CALL_VIEW_FULFIL: "overdue_call_view", // 2026-11-28 作業員L（#856・#669・期日超えの約束の材料に入った番だけ）
+  PROMISE_DUE_BUSINESS_DAYS: "overdue_business_days", // 2026-12-02 作業員L（遅れの照らし・週末をまたいだ既定72h）: on で期日超えの約束の材料を読んだ番
   CONDUCTOR_DEAL_FLOW_LINE: "deal_flow_intake", DEAL_FLOW_PRE_APPLY_LINE: "deal_flow_pre_apply", // 2026-11-28 作業員L（#728 ③ 成約データの1行・入口と申込準備の手前の駅）
   // 2026-11-29 作業員L（built_off の仕分け 2A・統括役の決め）: 1本ずつの組の前の印
   COMPANY_FACT_PAYMENT_TRANSFER_FIRST: "payment_transfer_first", // 2026-11-29 支払いの文の順

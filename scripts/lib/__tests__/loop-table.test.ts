@@ -35,8 +35,8 @@ import { DOMAIN_OWNER_PROVISIONAL } from "../handoff-drafts";
 {
   const t = loopTableWithFoundations([]);
   for (const d of Object.keys(LOOP_TABLE_EXTRA)) { assert.ok(t[d], `輪の表に ${d}`); assert.ok(DOMAIN_CLOSE_METRICS_NEW[d], `物差しの案 ${d}`); assert.ok(DOMAIN_OWNER_PROVISIONAL[d], `持ち主 ${d}`); }
-  assert.equal(Object.keys(LOOP_TABLE_EXTRA).length, 15, "7分野＋地図8つ（自動返信・AIXの連携・返信の組み立て・頼み事・物件・時間・条件の読み取り D・条件の連携 L2）");
-  assert.deepEqual(domainMetricGaps(new Set(["estimate:property_match"]) /* 12/02 作業員D: 見積の物差しの名前を変えた・条件の読み取りの地図を足した */, "2026-12-01").length, 16, "quality_daily に無い物差しは穴（7分野＋地図8つのうち1つある）");
+  assert.equal(Object.keys(LOOP_TABLE_EXTRA).length, 15, "7分野＋地図8つ（自動返信・AIXの連携・返信の組み立て・頼み事・物件・時間・条件の連携 L2・条件の読み取り D）");
+  assert.deepEqual(domainMetricGaps(new Set(["estimate:property_match"]) /* 12/02 作業員D: 見積の物差しの名前を変えた・合わせ 12/02: L2 の条件の連携と D の条件の読み取りを両方 */, "2026-12-01").length, 16, "quality_daily に無い物差しは穴（17のうち1つある）");
   assert.equal(domainOfArea("見積書"), "見積"); assert.equal(domainOfArea("統括"), "統括");
   console.log("loop-table 7分野 ok 4");
 }

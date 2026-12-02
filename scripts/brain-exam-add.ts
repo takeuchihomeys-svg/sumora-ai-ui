@@ -168,7 +168,7 @@ type Msg = { id: number | string; sender: string; text: string | null; created_a
 /** 1問の会話を作る。作れない時は理由（文字列）を返す */
 export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string> {
   if (isTestConversation(spec.conv)) return "テスト・社内の会話";
-  { const why = turnApplicationReason(await loadTurnApplicationRecords(sb, spec.conv), spec.at); if (why) return `申込の門: ${why}`; }
+  { const why = turnApplicationReason(await loadTurnApplicationRecords(sb, spec.conv), spec.at, { allowAfterReject: true }); if (why) return `申込の門: ${why}`; /* 2026-12-02 作業員C: 審査の否決の後の切り替えの番は通す（竹内さんの決め・狭い通し道） */ }
   const { data: conv } = await sb.from("conversations").select("customer_name, property_customer_id").eq("id", spec.conv).maybeSingle();
   const { data } = await sb.from("messages").select("id, sender, text, created_at, is_aix_generated, staff_writer, line_message_id, quoted_message_id, image_url").eq("conversation_id", spec.conv).lte("created_at", spec.at).order("created_at", { ascending: false }).limit(60);
   const msgs = ((data ?? []) as Msg[]).reverse();
@@ -195,7 +195,12 @@ export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string
   ].sort((a, b) => a - b);
   if (postStarts.length) {
     const last = postStarts[postStarts.length - 1];
-    if (!msgs.some((m) => STAFF_FAIL_RE.test(m.text ?? "") && ms(m.created_at) > last)) return "申込以降の番";
+    if (!msgs.some((m) => STAFF_FAIL_RE.test(m.text ?? "") && ms(m.created_at) > last)) {
+      // 2026-12-02 作業員C（969f0162）: 読んだ通は番の前の 60通だけ＝否決の知らせがそれより前（申込から1か月以上の切り替え）だと見つからず外していた。
+      //   押下・申込のフォームの後・番までのこちらの通を DB で引き直す（否決・審査 の語で絞る軽い読み）
+      const { data: fr } = await sb.from("messages").select("text, created_at").eq("conversation_id", spec.conv).neq("sender", "customer").gt("created_at", new Date(last).toISOString()).lte("created_at", spec.at).or("text.ilike.%否決%,text.ilike.%審査%").limit(50);
+      if (!((fr ?? []) as Array<{ text: string | null }>).some((m) => STAFF_FAIL_RE.test(m.text ?? ""))) return "申込以降の番";
+    }
   }
   const name = (conv?.customer_name as string | null) ?? null;
   // こちらの文の呼び名は番の後の竹内さんの文も含めて集める（正解の文の伏せにも使う）
@@ -289,7 +294,7 @@ async function rebuild(only: string[] = []) {
     if (only.length && !only.includes(s.id)) { const p = prev.get(s.id); if (p) out.push(p); continue; }
     const sp = useShared ? readSharedProblem<ExamProblem>(s as unknown as Record<string, unknown>) : null;
     // 共有の置き場の問題も門に通す（前に作った問題は門を通っていない）
-    if (sp) { const why = turnApplicationReason(await loadTurnApplicationRecords(sb, s.conv), s.at); if (why) { skipped.push(`${s.id}（${s.type}）: 申込の門: ${why}`); gateOut.push({ id: s.id, reason: why }); continue; } out.push(sp); fromShared++; continue; }
+    if (sp) { const why = turnApplicationReason(await loadTurnApplicationRecords(sb, s.conv), s.at, { allowAfterReject: true }); if (why) { skipped.push(`${s.id}（${s.type}）: 申込の門: ${why}`); gateOut.push({ id: s.id, reason: why }); continue; } out.push(sp); fromShared++; continue; }
     const r = await buildProblem(s);
     if (typeof r === "string") { skipped.push(`${s.id}（${s.type}）: ${r}`); if (r.startsWith("申込の門: ")) gateOut.push({ id: s.id, reason: r.slice(6) }); continue; }
     out.push(r);

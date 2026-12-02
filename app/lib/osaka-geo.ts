@@ -272,7 +272,7 @@ export function normStation(raw: string | null | undefined): string {
 }
 
 // ── 2026-12-02 作業員L 2代目: 表記の揺れの寄せ（カタカナ⇔ひらがな・旧字・ヶ／ケ／が）。作業員D の area-phrases.stationNameVariants がここを呼ぶ ──
-const OLD_KANJI: Record<string, string> = { 濱: "浜", 澤: "沢", 邊: "辺", 邉: "辺", 櫻: "桜", 國: "国", 嶋: "島", 嶌: "島", 﨑: "崎", 髙: "高", 驛: "駅", 舊: "旧", 廣: "広", 曽: "曾", 槇: "槙", 淵: "渕" };
+const OLD_KANJI: Record<string, string> = { 之: "の" /* 住之江＝住ノ江（作業員D の頼み 12/02） */, 濱: "浜", 澤: "沢", 邊: "辺", 邉: "辺", 櫻: "桜", 國: "国", 嶋: "島", 嶌: "島", 﨑: "崎", 髙: "高", 驛: "駅", 舊: "旧", 廣: "広", 曽: "曾", 槇: "槙", 淵: "渕" };
 /** 照らす前の鍵（純関数・字数は変えない＝文の中の位置がそのまま使える）: NFKC・カタカナ→ひらがな・旧字→新字・丘や崎の前のヶ／ケ／が→け・ノ→の */
 export function foldStationKey(s: string): string {
   return [...String(s ?? "").normalize("NFKC")]
