@@ -11,7 +11,7 @@
 //     - 同じ駅が複数の線で1本の時は、線ごとに別の行（その線での分）。上限を超える線の行は出さない
 //     - 府県は駅の区・市（osaka-geo.wardOfStation）から。分からない駅（null）は府県で絞っても残す
 import { transitData } from "./transit-route";
-import { wardOfStation, linesInText } from "./osaka-geo";
+import { wardOfStation, linesInText, STATION_LINES } from "./osaka-geo";
 import { shortLineName, type TransitData } from "./transit-core";
 import { RELATIVE_AREA_RULE } from "./osaka-area-profile";
 import { directReach } from "./direct-reach";
@@ -188,3 +188,14 @@ export function stationsAlongLine(name: string, opts: { prefs?: readonly string[
 }
 /** ③ 作業員D の呼び名（stationsAlongLine と同じ） */
 export const stationsOnLine = (line: string, opts: { prefs?: readonly string[] } = { prefs: ["大阪府"] }) => stationsAlongLine(line, opts);
+
+/**
+ * 2026-12-02 作業員L 2代目（作業員D の頼み・「天王寺区又はその周辺」の起点）: 区・市の代表の駅（その区・市にある駅を、通る線の数の多い順・同じなら名前順）。
+ *   区は「天王寺区」「大阪市天王寺区」のどちらでも。知らない区は []。地名（ミナミ・キタ）は PLACE_ANCHORS の側。
+ */
+export function wardHubStations(ward: string, max = 1): string[] {
+  const w = String(ward ?? "").normalize("NFKC").replace(/[\s　]/g, "").replace(/(?:又は|または)?(?:その)?(?:周辺|付近|辺り|あたり)$/, "");
+  const match = (x: string | null) => !!x && (x === w || x === `大阪市${w}` || x.endsWith(w));
+  const st = [...STATION_LINES.keys()].filter((s) => match(wardOfStation(s)));
+  return st.sort((a, b) => (STATION_LINES.get(b)?.length ?? 0) - (STATION_LINES.get(a)?.length ?? 0) || a.localeCompare(b)).slice(0, Math.max(0, max));
+}
