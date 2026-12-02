@@ -98,7 +98,9 @@ export async function jevSystemOne(input: {
   try {
     const res = await doFetch(cfg.endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
+      // 2026-12-02 作業員L 2代目（統括役の決め③）: 名札（x-sumora-llm-action）を付ける＝試験の録音が jev の呼び出しを名前で見分ける（「名札なし」で止まらない）。
+      //   録音の鍵が変わるので一度だけ録り直し（1回 $0.0001）。記録（llm-usage-recorder）は Anthropic 宛てだけを見る＝本番の記録は変わらない
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}`, "x-sumora-llm-action": `jev:${input.action ?? "unknown"}` },
       body: JSON.stringify({ model: cfg.model, state: input.state, questions: input.questions }),
       signal: AbortSignal.timeout(input.timeoutMs ?? 8_000),
     });

@@ -18,3 +18,12 @@ assert.equal(testBusyRetryOk({ ...base, retried: true }, {}), false, "2回目は
 assert.equal(testBusyRetryOk({ ...base, bodyIsString: false }, {}), false, "本文が読めない要求");
 assert.equal(testBusyRetryOk(base, { EXAM_BUSY_RETRY: "off" }), false);
 console.log("exam-llm-failures-1202 ok 10");
+// 統括役の決め③: jev の呼び出しに名札（x-sumora-llm-action: jev:<action>）
+import { jevSystemOne } from "../jev-client";
+void (async () => {
+  let seen: string | null = null;
+  const fake = (async (_u: unknown, init?: RequestInit) => { seen = new Headers(init?.headers).get("x-sumora-llm-action"); return new Response(JSON.stringify({ answers: {} }), { status: 200 }); }) as typeof fetch;
+  await jevSystemOne({ state: "x", questions: {}, action: "picker:property_check_result", env: { JEV_API_KEY: "test" }, fetchImpl: fake });
+  assert.equal(seen, "jev:picker:property_check_result");
+  console.log("exam-llm-failures-1202 jev の名札 ok 1");
+})();
