@@ -8,9 +8,12 @@
 export type DictProblemIn = { id: string; type?: string; sub?: string; ledger?: Record<string, unknown> | null };
 export type DictObs = { sig: string; at: string; independent?: boolean; model?: string; codeKey?: string };
 export type DictProblem = { id: string; type: string; scene: string; materials: Record<string, number>; flake: { n: number; same: number; share: number | null; flaky: boolean }; last: { pass: boolean | null; at: string | null }; unitUsd: number;
-  /** 2026-11-27: 一度も合格していない（観測 NEVER_PASS_MIN 回以上で全部不合格）＝守り（悪化の見張り）に使っても意味がない（統括役の決め・q203 の 17回） */ neverPassed?: boolean };
+  /** 2026-11-27: 一度も合格していない（観測 NEVER_PASS_MIN 回以上で全部不合格）＝守り（悪化の見張り）に使っても意味がない（統括役の決め・q203 の 17回） */ neverPassed?: boolean;
+  /** 2026-11-29: 独立の観測の数・合格の数（obsCountOf） */ obsN?: number; passN?: number };
 export const NEVER_PASS_MIN = 5;
 /** 一度も合格していないか（純関数）: 独立の観測が NEVER_PASS_MIN 回以上あり、合格（|○）が1つも無い */
+/** 2026-11-29 作業員L（試験の土台・統括役の頼み）: 独立の観測の数と合格の数（いつも落ちる問題を数で見る・q335 の16回） */
+export function obsCountOf(obs: readonly DictObs[]): { obsN: number; passN: number } { const xs = obs.filter((o) => o.independent !== false); return { obsN: xs.length, passN: xs.filter((o) => /\|○/.test(o.sig)).length }; }
 export function neverPassedOf(obs: readonly DictObs[]): boolean { const xs = obs.filter((o) => o.independent !== false); return xs.length >= NEVER_PASS_MIN && !xs.some((o) => /\|○/.test(o.sig)); }
 /** 守りの選びから外す問題（純関数・既定は記録だけ＝呼ぶ側が1行出す・EXAM_GUARD_SKIP_NEVER_PASSED=on で外す） */
 export function guardSkipNeverPassed(d: ExamDictionary | null, guards: readonly string[]): string[] { return d ? guards.filter((g) => d.problems[g]?.neverPassed) : []; }
@@ -81,7 +84,7 @@ export function buildDictionary(i: {
   for (const p of i.problems) {
     const obs = i.obsOf(p.id);
     const lastObs = [...obs].sort((a, b) => a.at.localeCompare(b.at)).pop();
-    problems[p.id] = { id: p.id, type: String(p.type ?? ""), scene: String(p.sub ?? "").split(":")[0] || "-", materials: materialsOf(p, i.priorOf?.(p.id) ?? null), flake: flakeOf(obs), last: { pass: lastObs ? /\|○/.test(lastObs.sig) : null, at: lastObs?.at ?? null }, unitUsd: unit, neverPassed: neverPassedOf(obs) };
+    problems[p.id] = { id: p.id, type: String(p.type ?? ""), scene: String(p.sub ?? "").split(":")[0] || "-", materials: materialsOf(p, i.priorOf?.(p.id) ?? null), flake: flakeOf(obs), last: { pass: lastObs ? /\|○/.test(lastObs.sig) : null, at: lastObs?.at ?? null }, unitUsd: unit, neverPassed: neverPassedOf(obs), ...obsCountOf(obs) };
   }
   const switches: Record<string, DictSwitch> = {};
   const names = new Set([...Object.keys(i.reach), ...Object.keys(i.learned ?? {}), ...Object.keys(i.handMarks ?? {}), ...Object.keys(i.inferred ?? {}), ...Object.keys(i.onRuns ?? {})]);

@@ -13,6 +13,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { deviceWriterOfWindow, type DeviceWriterMsg } from "../app/lib/staff-writer";
 import { shouldBeAixOf } from "../app/lib/aix-should-be";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 export type MissType = "reply_not_aix" | "aix_not_reply" | "aix_kind" | "reply_content";
 export type Cause = "aix_turn_as_reply" | "misread" | "material";
@@ -46,7 +47,7 @@ export function aixTurnCauseOf(type: "reply_not_aix" | "aix_kind", vd: Vd, staff
 export async function checkConductor(days = 7, sinceMs?: number) {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
   const since = new Date(sinceMs ?? Date.now() - days * 86_400_000).toISOString();
-  const { data, error } = await sb.from("line_watch_turns").select("id,conversation_id,customer_turn_at,customer_last_at,staff_first_at,verdict,brain_reply_mode,brain_action,verdict_detail,scene_key,staff_aix").gte("customer_turn_at", since).not("verdict", "is", null).neq("verdict", "na").limit(3000);
+  const { data, error } = await fetchAllRowsResult((f, t) => sb.from("line_watch_turns").select("id,conversation_id,customer_turn_at,customer_last_at,staff_first_at,verdict,brain_reply_mode,brain_action,verdict_detail,scene_key,staff_aix").gte("customer_turn_at", since).not("verdict", "is", null).neq("verdict", "na").order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(3000)） */);
   if (error) throw new Error(error.message);
   type W = { id: number; conversation_id: string; customer_turn_at: string; customer_last_at?: string | null; staff_first_at: string | null; verdict: string; brain_reply_mode: string | null; brain_action: string | null; verdict_detail: Vd | null; scene_key?: string | null; staff_aix?: Array<{ at?: string; aix_type?: string }> | null };
   const all = (data ?? []) as W[];
@@ -63,7 +64,7 @@ export async function checkConductor(days = 7, sinceMs?: number) {
   const handFirstOf = new Map<number, boolean>();
   for (const [c, ws] of byConv) {
     const lo = new Date(Math.min(...ws.map((w) => Date.parse(w.customer_turn_at))) - 86_400_000).toISOString();
-    const { data: bs } = await sb.from("brain_decision_logs").select("created_at,suggested_action,suggested_reply_mode").eq("conversation_id", c).gte("created_at", lo).order("created_at").limit(2000);
+    const { data: bs } = await fetchAllRowsResult((f, t) => sb.from("brain_decision_logs").select("created_at,suggested_action,suggested_reply_mode").eq("conversation_id", c).gte("created_at", lo).order("created_at").order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(2000)） */);
     const list = (bs ?? []) as Array<{ created_at: string; suggested_action: string | null; suggested_reply_mode: string | null }>;
     const { data: ms } = await sb.from("messages").select("sender,created_at,staff_writer,staff_writer_source,text,is_aix_generated").eq("conversation_id", c).gte("created_at", lo).order("created_at").limit(5000);
     const msgs = (ms ?? []) as Array<DeviceWriterMsg & { text?: string | null; is_aix_generated?: boolean | null }>;
@@ -141,6 +142,9 @@ export async function checkConductor(days = 7, sinceMs?: number) {
 if (process.argv[1]?.endsWith("check-conductor.ts")) {
   const days = Number(process.argv.find((a) => a.startsWith("--days="))?.slice(7) ?? 7) || 7;
   checkConductor(days).then((r) => {
+    // 2026-11-30 作業員L（輪の表・gap-intake の口）: --out=<file> で結果を書く（晩の仕事・統括の判断の外れの穴の元）
+    const out = process.argv.find((a) => a.startsWith("--out="))?.slice(6);
+    if (out) { void import("node:fs").then((fs) => fs.writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), ...r }))); }
     if (process.argv.includes("--json")) { console.log(JSON.stringify(r)); return; }
     console.log(`統括の判断（${r.days}日・竹内さんの番 ${r.n}・送る直前の判断で道の一致 ${r.score ?? "—"}%・AIX を送った番 ${r.aixTurns} で ${r.aixScore ?? "—"}%・見張りのブレインと直前の判断の食い違い（揺れ）${r.swayRate ?? "—"}%）`);
     console.log(`- 端末の記録で竹内さん本人の番（*Device）: ${r.nDevice} 番で道の一致 ${r.scoreDevice ?? "—"}%・AIX を送った番 ${r.aixTurnsDevice} で ${r.aixScoreDevice ?? "—"}%`);

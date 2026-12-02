@@ -1209,6 +1209,49 @@ async function callBedrock(cfg: AltProviderConfig, body: AnthropicBody): Promise
 
 /** globalThis.fetch を包む（instrumentation.ts から。二重に包まない） */
 let installed = false;
+/**
+ * 2026-11-29 作業員L（#670・竹内さん 11/29）: 本番の影の比べ。Claude に行くブレイン・書き手の呼び出しの一部（provider-shadow.shadowStopWhy）を、
+ *   同じ要求で OpenAI にも投げ、答えを provider_shadow_logs に残すだけ（送らない・本番の答えに使わない）。待たせない（呼ぶ側は await しない）。
+ *   費用は llm_usage_logs に名札 <元の名札>:shadow で残る（1日の上限・今月の余地の関所はここから数える）
+ */
+function fireShadow(body: AnthropicBody, routeName: string | null, conv: string | null, cfg: AltProviderConfig, headers: Headers, original: typeof fetch): void {
+  const sp = shadowToOpenAI(body, routeName, conv, !!cfg.testMode, isAutoSendCall(headers), cfg, original).catch(() => { /* 記録だけ */ });
+  import("@vercel/functions").then((m) => m.waitUntil(sp)).catch(() => { /* Vercel 以外 */ });
+}
+async function shadowToOpenAI(body: AnthropicBody, routeName: string | null, conversationId: string | null, testMode: boolean, autoSend: boolean, cfg: AltProviderConfig, original: typeof fetch): Promise<void> {
+  const ps = await import("./provider-shadow");
+  if (testMode || !routeName || !ps.SHADOW_ROUTES.has(routeName) || !ps.shadowPicked(conversationId, Number(process.env.PROVIDER_SHADOW_EVERY ?? "") || 5)) return;
+  const on = await ps.providerShadowOnNow(conversationId); // 段階で読む（rollout_overrides・1分の控え）
+  if (!on) return;
+  const srv = await import("./provider-shadow-server");
+  const why = ps.shadowStopWhy({ routeName, conversationId, testMode, autoSend, on }, await srv.shadowBudgetNow());
+  if (why) { console.log(JSON.stringify({ tag: "provider-shadow:skip", routeName, why })); return; }
+  const oa = readProviderTarget(process.env, "openai");
+  if (!oa) return;
+  const sCfg: AltProviderConfig = { ...cfg, ...oa, routes: new Map(), testMode: null, examBrain: null, examWriter: null, fallbackToAnthropic: false };
+  const t0 = Date.now();
+  const reqKey = systemFullKey(body.system); // 2026-11-30: 組の鍵（llm_usage_logs.sys_key_full と同じハッシュ）
+  let usd = 0;
+  const { altPriceOf } = await import("./llm-price");
+  const onUsage = (u: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number }, errorType: string | null) => {
+    const p = altPriceOf(oa.model); usd = p ? (u.input_tokens * p.in + u.cache_read_input_tokens * p.read + u.output_tokens * p.out) / 1e6 : 0;
+    srv.noteShadowSpend(usd);
+    recordAltUsage({ model: oa.model, action: ps.shadowActionOf(routeName), conversationId, usage: u, status: errorType ? 0 : 200, errorType, durationMs: Date.now() - t0, sysHead: null, sysKeyFull: null, maxTokens: typeof body.max_tokens === "number" ? body.max_tokens : null });
+  };
+  try {
+    const res = await Promise.race([
+      callOpenAICompatible(sCfg, { ...body, stream: false } as AnthropicBody, original, onUsage, openaiGuardOf(readBusyGuard({ DEEPSEEK_FALLBACK_CLAUDE: "off" })), routeName),
+      new Promise<null>((r) => setTimeout(() => r(null), 60_000)),
+    ]);
+    if (!res) { await srv.recordShadow({ req_key: reqKey, sentAtMs: t0, conversation_id: conversationId, action: routeName, model: oa.model, output: "", usd, ms: Date.now() - t0, ok: false, error: "timeout_or_null" }); return; }
+    const j = await res.json().catch(() => null) as { content?: Array<{ text?: string }> } | null;
+    const text = (j?.content ?? []).map((c) => c.text ?? "").join("");
+    await srv.recordShadow({ req_key: reqKey, sentAtMs: t0, conversation_id: conversationId, action: routeName, model: oa.model, output: text, usd, ms: Date.now() - t0, ok: res.ok && !!text, error: res.ok ? null : `status_${res.status}` });
+  } catch (e) {
+    await srv.recordShadow({ req_key: reqKey, sentAtMs: t0, conversation_id: conversationId, action: routeName, model: oa.model, output: "", usd, ms: Date.now() - t0, ok: false, error: String(e instanceof Error ? e.message : e).slice(0, 200) });
+  }
+}
+
 export function installAltProvider(env: EnvLike = process.env): boolean {
   if (installed && isAltFetchInstalled()) return true;
   // LLM_TEST_MODE が入っているのに効かせない時（本番・知らない値）は1行だけ知らせる。経路は今までどおり
@@ -1248,10 +1291,13 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
     if (refusal) blockAndThrow(refusal);
     // 2026-10-01: Claude に行く所は全部ここを通す。deepseek-all の間は黙って Claude に行かせず止める（LLM_TEST_ALLOW_CLAUDE に書いた名札だけ通す）。
     //   本番・普段の手元（deepseek-all でない）は strictClaudeBlockReason が null ＝今までどおり original
+    // 2026-11-29 作業員L（#670・PROVIDER_SHADOW・既定 off）: Claude に行くブレインと書き手の一部の番を、裏で OpenAI にも投げて答えを記録だけ（本番の答えは変えない・待たせない）
+    const shadowOnce = () => fireShadow(body!, routeName, convForGate, cfg, headers, original);
     const toClaude = (why: string): Promise<Response> => {
       const blocked = strictClaudeBlockReason(process.env, { action: routeName, why });
       if (blocked) blockAndThrow(blocked);
       if (cfg.testMode) console.warn("[llm-test-mode] LLM_TEST_ALLOW_CLAUDE で Claude に通す", JSON.stringify({ route: routeName, why }));
+      shadowOnce();
       return original(input as RequestInfo, init);
     };
     // 2026-09-19 竹内「自動返信モードのお客さんの返信はクロードのAPI使う形でいく」:
@@ -1280,6 +1326,21 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
           else { budgetTarget = { ...cfg, ...oa, model: d.model, routes: new Map() }; budgetFallback = d.fallbackToClaude; }
         }
       } catch (e) { console.warn("[llm-budget] 振り分けを決められない → 今まで通り:", e instanceof Error ? e.message : String(e)); }
+    }
+    // 2026-11-30 作業員L（#670 ①・統括役の決め）: 場面ごとの切り替えの表（PROVIDER_SCENE_TABLE・段階で読む・既定 off）。予算で回っていない番だけ、
+    //   場面の行（rollout_overrides の PROVIDER_SCENE:<brain|writer>:<場面>）が on なら OpenAI へ。下の歯止め（個人の値・審査の事情・申込以降）はそのまま通す
+    if (!cfg.testMode && !budgetTarget && headers.get("x-sumora-scene")) {
+      try {
+        const { sceneRouteToOpenAI } = await import("./provider-scene-route");
+        const hit = await sceneRouteToOpenAI(routeName, headers.get("x-sumora-scene"), convForGate);
+        const oa = hit ? readProviderTarget(process.env, "openai") : null;
+        if (hit && oa) {
+          const { readBudgetConfig, BUDGET_ROLE_TABLE } = await import("./llm-budget-route");
+          const model = readBudgetConfig(process.env).models[hit.route] ?? BUDGET_ROLE_TABLE[hit.route].model;
+          budgetTarget = { ...cfg, ...oa, model, routes: new Map() }; budgetFallback = true;
+          console.log(JSON.stringify({ tag: "provider-scene", route: routeName, scene: headers.get("x-sumora-scene"), name: hit.name, model, conversationId: convForGate }));
+        }
+      } catch (e) { console.warn("[provider-scene] 決められない → 今まで通り:", e instanceof Error ? e.message : String(e)); }
     }
     // 2026-11-25 竹内さんの決め: 個人情報の歯止めの番の書き手は、線を超えている間だけ OpenAI の書き手の版で（歯止めに当たった時だけ使う控え）
     let piiWriterTarget: AltProviderConfig | null = null;
@@ -1384,7 +1445,13 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
       // 2026-11-27 作業員L（竹内さんの決め 11/25・11/27）: 試験（deepseek-all）の入口の読み（conductor_intake）だけ、本番と同じ道（OpenAI・統括の係のモデル）へ。
       //   DeepSeek には出さない（この番は DeepSeek に行かない）。OpenAI が失敗しても Claude には戻さない（試験の歯止め）。入り切り LLM_TEST_ALLOW_INTAKE_OPENAI=on
       const examOa = sens && cfg.testMode && examIntakeToOpenAI(process.env, routeName) ? readProviderTarget(process.env, "openai") : null;
-      if (sens && examOa) {
+      // 2026-11-29 作業員L（#670・統括役: 試験の OpenAI の比べで書き手・ブレインの番が審査の事情の網で Claude に戻され、試験の歯止めで止まり全部「生成に失敗」だった）:
+      //   試験で OpenAI を名指しした係（EXAM_WRITER_PROVIDER・EXAM_BRAIN_PROVIDER=openai）は、本番と同じく OpenAI に回してよい（竹内さんの決め 11/25「OpenAI は可」・DeepSeek には出さない）
+      const examRoleOa = sens && cfg.testMode ? (isWriterRouteName(routeName) ? cfg.examWriter : isBrainRouteName(routeName) ? cfg.examBrain : null) ?? null : null;
+      if (sens && !examOa && examRoleOa && examRoleOa.provider === "openai") {
+        budgetTarget = { ...cfg, ...examRoleOa, routes: new Map() }; budgetFallback = false;
+        console.log(JSON.stringify({ tag: "llm-test:role-screening", route: routeName, to: "openai", model: examRoleOa.model, category: sens.category, conversationId: convForGate }));
+      } else if (sens && examOa) {
         const { readBudgetConfig, BUDGET_ROLE_TABLE } = await import("./llm-budget-route");
         const model = readBudgetConfig(process.env).models.conductor ?? BUDGET_ROLE_TABLE.conductor.model;
         budgetTarget = { ...cfg, ...examOa, model, routes: new Map() }; budgetFallback = false;

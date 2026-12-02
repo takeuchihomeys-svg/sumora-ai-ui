@@ -34,6 +34,13 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   UNANSWERED_ASKS_LINE: "unanswered", // 2026-11-27 #814 まだ答えていない事
   PROMISE_CHECK_NO_SENT_CLOSE: "overdue_check_strict", PROMISE_CALL_VIEW_FULFIL: "overdue_call_view", // 2026-11-28 作業員L（#856・#669・期日超えの約束の材料に入った番だけ）
   CONDUCTOR_DEAL_FLOW_LINE: "deal_flow_intake", DEAL_FLOW_PRE_APPLY_LINE: "deal_flow_pre_apply", // 2026-11-28 作業員L（#728 ③ 成約データの1行・入口と申込準備の手前の駅）
+  // 2026-11-29 作業員L（built_off の仕分け 2A・統括役の決め）: 1本ずつの組の前の印
+  COMPANY_FACT_PAYMENT_TRANSFER_FIRST: "payment_transfer_first", // 2026-11-29 支払いの文の順
+  BRAIN_DEEP_RECHECK: "deep_recheck_due", // 2026-11-29 作業員L（印を足す順）: 読み直す理由がある番（off の時も付く）
+  REACTION_PASS_WIDE: "pass_wide", LEDGER_ESTIMATE_DECL_WIDE: "estimate_decl_wide", // 2026-11-30 作業員L（#878 ② の照らし・台帳の読みが今までと違った番だけ）
+  FINAL_CHECK_GATE: "fc_gate_skip", // 2026-11-29 晩 作業員L（#884 書き手の側の印・結果の行の draft.marks・省ける候補と判定した番＝off でも付く）
+  SENT_CONFIRMED_NOTE: "sent_confirmed", VIEWING_CONFIRMED_ACK_WAIT: "viewing_confirmed_ack", // 2026-11-29 晩 作業員L（印を足す順・#69・#88・on で1行を足した番だけ）
+  BRAIN_SEVEN_FIELDS: "seven_fields", SITUATION_TIMELINE_WIDE: "timeline_wide", BRAIN_GUARANTOR_WORDING: "d1103_n20",
   TIME_MAP_LINE: "time_map", // 2026-11-27 #808（配線は逆算の on の後）
   BACKPLAN_TO_WRITER: "backplan_to_writer", BACKPLAN_NEXT_STONE: "backplan_next_stone",
   ACK_PICKUP_AIX_PATH: "ack_pickup_path", BRAIN_RULE6_OPEN_PROMISE: "rule6_open_turn", APPLY_ROUTE_NEXT_BY_TURN: "route_next_by_turn",
@@ -106,13 +113,33 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_DEMOTE_ANSWERABLE_DIRECT: "answerable_direct_fired", // 2026-11-28 届いた＝決め打ちが動いた番（食い違った番だけの demote_answerable_direct は差の印・11/27 の晩は印0で届いたか分からなかった）
   BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3: "date_wish_s3_fired", // 2026-11-28 届いた＝内覧の日の希望・S3 の信号が動いた番（demote_date_wish_s3 は食い違った番だけ）
   SUBSTATE_MULTI_STATION: "substate_multi_station", // 2026-11-27 #804 細かい状態の出てよい駅を複数（足した駅の状態を材料の候補に入れた番）
+  PROMISE_READ_UNIFIED: "promise_read_unified", // 2026-11-30 作業員L（A の #152）: 下書きの段で約束の統一の読みを書き手が読んだ数（row.writerMarks）
+  BRAIN_FRESH_STABLE_ORDER: "fresh_stable_order",
+  BRAIN_RAG_EXAMPLES: "rag_examples",
+  BRAIN_PRIORITY_KB_SITUATION: "kb_situation", // 2026-12-01 作業員L（#902）: 状況で引いた竹内さんの決め（P1）の数 // 2026-12-01 作業員L（#888）: お手本を RAG の行に差し替えた番（数） // 2026-12-01 作業員L: 今回の層の並べ替えをした番（今回の層の全部の番＝効き目は答えの比べ）
   BRAIN_MSG_WINDOW_UNITS: "msg_window_units", // 束ねた画像の行＋いつもの窓より多く読めた通の数（0＝off と同じ材料）
+  // 2026-12-01 作業員D（#878・relation-wire.ts・入口の統括に関係の数の欄を渡した番＝欄の字数）
+  RELATION_PROMISE_LINE: "relation_promise", RELATION_REPLY_SPEED_LINE: "relation_reply_speed", RELATION_DEEP_LINE: "relation_deep", RELATION_EFFECT_LINE: "relation_effect",
 };
+/** 結果の行の印（brain.material_marks と、書き手の側の draft.marks を合わせる・純関数）。2026-11-29 作業員L（#884）
+ *  2026-11-30 作業員L（統括役の頼み・A の #152）: 答案の row.writerMarks（下書きの段で書き手が読んだ数・例 promise_read_unified）も合わせる */
+export function rowMarksOf(r: { brain?: { material_marks?: Record<string, unknown> | null } | null; draft?: { marks?: Record<string, unknown> | null } | null; writerMarks?: Record<string, unknown> | null }): Record<string, unknown> | null {
+  const a = r.brain?.material_marks ?? null, b = r.draft?.marks ?? null, c = r.writerMarks ?? null;
+  if (!a && !b && !c) return null;
+  return { ...(a ?? {}), ...(b ?? {}), ...(c ?? {}) };
+}
+/** 2026-12-01 作業員L（統括役の頼み）: A の書き手の印の表（scripts/lib/writer-marks-table.ts の SWITCH_WRITER_MARK＝スイッチ→{ mark, path: draft|aix }）も読む。
+ *  A のコミットが入るまで表が無い枝では空（require を包む＝無くても落ちない）。印は答案の row.writerMarks（rowMarksOf が合わせる） */
+export function writerMarkTable(): Record<string, string> {
+  try { const m = require("./writer-marks-table") as { SWITCH_WRITER_MARK?: Record<string, { mark?: string }> }; return Object.fromEntries(Object.entries(m.SWITCH_WRITER_MARK ?? {}).filter(([, v]) => typeof v?.mark === "string").map(([k, v]) => [k, v.mark as string])); } catch { return {}; }
+}
+/** スイッチ → 目当ての印（ブレインの段 SWITCH_TARGET_MARK が先・無ければ書き手の段） */
+export const targetMarkOf = (sw: string): string | null => SWITCH_TARGET_MARK[sw] ?? writerMarkTable()[sw] ?? null;
 export type ReachRow = { id: string; marks: Record<string, unknown> | null | undefined };
 export type ReachVerdict = { mark: string | null; reached: string[]; notReached: string[]; verdict: "比べる" | "届かず" | "印なし" };
 /** on の回の行（問題 id と brain.material_marks）から、目当ての印が出た問題だけを比べる（純関数）。届いた問題が minReached より少なければ「届かず」 */
 export function reachGateOf(sw: string, onRows: readonly ReachRow[], targets: readonly string[], minReached = 3): ReachVerdict {
-  const mark = SWITCH_TARGET_MARK[sw] ?? null;
+  const mark = targetMarkOf(sw);
   if (!mark) return { mark: null, reached: [], notReached: [...targets], verdict: "印なし" };
   const reached = targets.filter((id) => onRows.some((r) => r.id === id && Number((r.marks ?? {})[mark] ?? 0) > 0));
   const notReached = targets.filter((id) => !reached.includes(id));

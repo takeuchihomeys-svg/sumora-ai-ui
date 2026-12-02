@@ -183,7 +183,8 @@ export function applyFormSearchGuardEnabled(env: Record<string, string | undefin
   return (env.DEAL_APPLY_FORM_SEARCH_GUARD ?? "").trim().toLowerCase() !== "off"; // 2026-11-26 統括役の決め: 悪化0（申込 145→145・no_road 77→77）で既定 on。止める =off
 }
 export function conditionHandAskEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return (env.DEAL_CONDITION_HAND_ASK ?? "off").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員L（統括役の決め・「印が無い」の仕分け 1・記録だけ）: 既定 on（=off で止まる）
+  return (env.DEAL_CONDITION_HAND_ASK ?? "on").trim().toLowerCase() !== "off";
 }
 export function handAskedConditionAts(messages: ReadonlyArray<{ sender: string; text: string | null; createdAt: string; isAix?: boolean }>): string[] {
   return messages.filter((m) => m.sender === "staff" && !m.isAix && CONDITION_HAND_ASK_RE.test(String(m.text ?? ""))).map((m) => m.createdAt);

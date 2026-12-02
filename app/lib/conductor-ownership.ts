@@ -131,6 +131,12 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "substate_fact", name: "駅の中の状態を事実の1行だけ（SUBSTATE_FACT_LINE）", owner: "作業員A", mark: "substate_fact" }, // 2026-11-30 #687
   { key: "aims_after_aix", name: "AIX の番でも状態の狙いを統括へ（AIMS_AFTER_AIX_TOO）", owner: "作業員A", mark: "aims_after_aix" }, // 2026-11-30 #687
   { key: "brought_check_pending", name: "持ち込みの確認の約束が開いた番の分かれ道（BROUGHT_CHECK_PENDING_BRANCH）", owner: "作業員A", mark: "brought_check_pending" }, // 2026-11-30 #657
+  // 2026-12-01 作業員D（#878・関係の地図・入口の統括へ渡す欄。印は brain-core の material_marks に欄の字数）
+  { key: "relation_promise", name: "関係の数・約束（RELATION_PROMISE_LINE）", owner: "作業員D", mark: "relation_promise" },
+  { key: "relation_reply_speed", name: "関係の数・返事の速さ（RELATION_REPLY_SPEED_LINE）", owner: "作業員D", mark: "relation_reply_speed" },
+  { key: "relation_deep", name: "関係の数・深い質問＋催促（RELATION_DEEP_LINE）", owner: "作業員D", mark: "relation_deep" },
+  { key: "relation_effect", name: "関係の数・打った手と効き（RELATION_EFFECT_LINE）", owner: "作業員D", mark: "relation_effect" },
+  { key: "asks_map", name: "お客様の頼み事の地図（scripts/audit-asks-map.ts・晩の数え・材料にはまだ渡さない）", owner: "作業員D", mark: null }, // 2026-12-01 #n.asks
 ];
 export type OwnDecision = { digest: Record<string, unknown>; conv: string; at: string };
 export type OwnAix = { conv: string; at: string; type: string };

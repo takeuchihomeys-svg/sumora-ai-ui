@@ -302,7 +302,7 @@ const CONFIRM_ANSWERED_BY_ESTIMATE_RE = /募集状況|空室|空き|番手|初�
 //   ②物件名のある「初期費用・割引の確認」の約束は、その物件の「募集に出ていない／別のお部屋」の報告で閉じる（dbe2cf9c）。
 //     報告に物件名が無い・名前が合わない時は閉じない（別の物件の行を閉じない）。物件名の無い御見積書の約束を閉じる今の決まりと同じ向き
 type Env = Record<string, string | undefined>;
-export const promiseCalendarCloseWideOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.PROMISE_CALENDAR_CLOSE_WIDE ?? "").trim().toLowerCase() === "on";
+export const promiseCalendarCloseWideOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.PROMISE_CALENDAR_CLOSE_WIDE ?? "").trim().toLowerCase() !== "off"; // 2026-11-29 作業員L（竹内さん 11/29「全部推奨で」・確認の一覧 【3】）: 既定 on（=off で止まる）
 const CONFIRM_SYNONYMS: ReadonlyArray<ReadonlyArray<string>> = [["保証会社", "審査"]];
 const synonymMatch = (a: string, b: string) => CONFIRM_SYNONYMS.some((g) => g.some((x) => a.includes(x)) && g.some((x) => b.includes(x)));
 /** 約束の要件と報告の要件が同じか（相手だけの要件＝管理会社・確認事項は何にでも当たる） */

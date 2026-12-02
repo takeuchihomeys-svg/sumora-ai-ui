@@ -91,6 +91,29 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "COMPANY_FACT_RESIDENTIAL_ONLY", defaultStage: { kind: "off" } }, // #881 会社の事実: 住居用のみの取り扱い（店舗・事務所だけの物件は仲介しない・SOHO は探す・竹内さんの決定 11/29）
   { name: "COMPANY_FACT_VIEWING_AREA", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/01 23:50）: 会社の事実 内覧の対象エリア（大阪府の外は対象外・尼崎と三ノ宮は可）
   { name: "COMPANY_FACT_WHERE_AGENCY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（D の A-3・cd0503c7）: 会社の事実 other_company_viewing を「どこの不動産に行けば・どこで申込すれば」にも当てる
+  // 2026-11-29 作業員L（台帳 #870・作業員A の洗い出し）: 試験の候補なのに env だけで読んでいた L の7本（どれも === "on"＝既定 off・答えは1字も変えない）
+  { name: "BRAIN_CLOSED_THANKS_NO_REPLY", defaultStage: { kind: "off" } }, // #573
+  { name: "BRAIN_FAR_OTHER_FIRST", defaultStage: { kind: "off" } }, // #575
+  { name: "BRAIN_LAYOUT_ASK_TEMPORARY", defaultStage: { kind: "off" } }, // #574
+  { name: "BRAIN_SEVEN_FIELDS", defaultStage: { kind: "off" } }, // #306
+  { name: "INFO_FILL_MAP", defaultStage: { kind: "off" } }, // #439
+  { name: "SITUATION_TIMELINE_WIDE", defaultStage: { kind: "off" } }, // #578
+  { name: "TWO_STAGE_SCREENING_NO_REWRITE", defaultStage: { kind: "off" } }, // #98
+  { name: "PROMISE_CHECK_NO_SENT_CLOSE", defaultStage: { kind: "off" } }, // #856 確認の約束を物件の送付で閉じない（11/28 L）
+  { name: "PROMISE_CALL_VIEW_FULFIL", defaultStage: { kind: "off" } },
+  { name: "COMPANY_FACT_PAYMENT_TRANSFER_FIRST", defaultStage: { kind: "off" } },
+  { name: "REACTION_PASS_WIDE", defaultStage: { kind: "off" } },
+  { name: "LEDGER_ESTIMATE_DECL_WIDE", defaultStage: { kind: "off" } },
+  { name: "PROMISE_DUE_SOON_TODO", defaultStage: { kind: "off" } }, // 2026-11-30 作業員L（#664 ⑤）期限が近い約束をやることリストに
+  { name: "BRAIN_FRESH_STABLE_ORDER", defaultStage: { kind: "off" } },
+  { name: "BRAIN_RAG_EXAMPLES", defaultStage: { kind: "off" } },
+  { name: "BRAIN_PRIORITY_KB_SITUATION", defaultStage: { kind: "off" } }, // 2026-12-01 作業員L（#902）: 竹内さんの決め（P1）を状況で引く // 2026-12-01 作業員L（#888）: 全体分析の層のお手本を同じ段階の RAG（手打ちの返信だけ）で // 2026-12-01 作業員L: 今回の層の B（前回の全体分析）を最後へ（キャッシュ・並びが答えを動かしうる＝試験で比べてから）
+  { name: "PROMISE_WEEKEND_TODO", defaultStage: { kind: "off" } }, // 2026-11-30 作業員L（#664 ⑤）月曜の朝に週末の約束を // 2026-11-30 作業員L（#878 ② の照らし a59bedf9）見積の約束の続ける形 // 2026-11-30 作業員L（#878 ② の照らし）見送りの取りこぼし（指し示し＋件数・好みでない言い方） // 2026-11-29 竹内さんの決定（KB 380bc8eb）支払いの文の順 // #669 電話・内覧の調整の約束の果たした印（11/28 L）
+  // 2026-12-01 作業員D（台帳 #878・関係の地図を統括へ・app/lib/relation-wire.ts）: 4本とも既定 off
+  { name: "RELATION_PROMISE_LINE", defaultStage: { kind: "off" } }, // ① 約束の数をこちら側の状態の開いた約束の行へ
+  { name: "RELATION_REPLY_SPEED_LINE", defaultStage: { kind: "off" } }, // ② 返事の速さを入口の統括（重点）へ
+  { name: "RELATION_DEEP_LINE", defaultStage: { kind: "off" } }, // ③ 深い質問の話題＋催促を入口の統括（重点）へ
+  { name: "RELATION_EFFECT_LINE", defaultStage: { kind: "off" } }, // ④ 打った手と効きを入口の統括（重点）へ
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
@@ -129,3 +152,6 @@ export function stagedOn(name: string, env: Env = typeof process !== "undefined"
 }
 export const STAGE_ALL: Stage = { kind: "all" };
 export const STAGE_OFF: Stage = { kind: "off" };
+
+// 2026-11-29 作業員L: 画面の側からも読まれる表（company-facts 等）が、この部品を import せずに段階で読めるように（サーバーで読み込まれた時だけ置かれる）
+(globalThis as { __switchStagedOn?: typeof stagedOn }).__switchStagedOn = stagedOn;

@@ -121,7 +121,8 @@ const MAX_DRAFT = 2000;
  *   トリガーとは別の道（会話ごとにまとめて書く materials）でも控え、どれだけ抜けているかを数えられるようにする（判定は変えない・数えるのは scripts/line-watch-gen-note-check.ts）
  */
 export function lineWatchGenNoteOn(env: Record<string, string | undefined> = process.env): boolean {
-  return (env.LINE_WATCH_GEN_NOTE ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員L（統括役の決め・竹内さんの決まり「記録だけは試験しない」11/04〜07・built_off の仕分け 1）: 記録・数えだけ＝既定 on（=off で止まる）
+  return (env.LINE_WATCH_GEN_NOTE ?? "").trim().toLowerCase() !== "off";
 }
 /** 保存した下書きの控え（本文・字数・どこからの生成か） */
 export function generatedDraftSummary(text: string, caller: string | null | undefined): MaterialSummary {

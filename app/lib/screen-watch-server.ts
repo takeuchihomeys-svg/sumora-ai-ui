@@ -74,8 +74,11 @@ export async function todaySpend(nowMs = Date.now()): Promise<{ usd: number; cou
   const counts: Record<WatchStage, number> = { jev: 0, text: 0, image: 0, arbiter: 0 };
   if (!sb) return { usd: Infinity, counts, error: "SUPABASE_SERVICE_ROLE_KEY が無い" };
   const names = Object.values(WATCH_USAGE_ACTIONS);
-  const { data, error } = await sb.from("llm_usage_logs").select("created_at, model, action, input_uncached, cache_read, output_tokens")
-    .in("action", names).gte("created_at", jstDayStartIso(nowMs)).limit(5000);
+  // 2026-11-29 作業員L（統括役の決め・1,000行の上限）: limit(5000) でも1回 1,000行で切れる＝見張りの1日の行が 1,000 を超えると費用を少なく数える。
+  //   read-all-rows（READ_ALL_ROWS・既定 on・=off で今までの1回の読み）で全部読む（11/29 朝の時点で1日の最大 39行＝今は切れていない）
+  const { readRowsUpTo } = await import("./read-all-rows");
+  const { data, error } = await readRowsUpTo((a, b, paged) => { const q = sb.from("llm_usage_logs").select("created_at, model, action, input_uncached, cache_read, output_tokens")
+    .in("action", names).gte("created_at", jstDayStartIso(nowMs)); return (paged ? q.order("id", { ascending: true }) : q).range(a, b); }, 5000);
   // 読めない時は上限に達したとみなす（費用が分からないまま呼ばない＝安全側）
   if (error) return { usd: Infinity, counts, error: error.message };
   let usd = 0;

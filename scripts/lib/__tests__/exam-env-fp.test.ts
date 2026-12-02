@@ -128,3 +128,10 @@ ok("録音の印: LLM_CASSETTE_REP=off で rep の印を止める", cassetteRunS
   console.log(`exam-env-fp: ${pass} PASS / ${fail} FAIL`);
   if (fail) process.exitCode = 1;
 })();
+// 2026-11-29 作業員L: 段階で読む口（stageOn("X", null, env)・stageOnNow("X", conv)）も読む名前に入る
+{
+  const { collectReaders } = require("../exam-env-fp") as typeof import("../exam-env-fp");
+  const m = collectReaders(['if (stageOn("AAA_SW", null, env, [])) x();', 'await stageOnNow("BBB_SW", conversationId);']);
+  if (!m.has("AAA_SW") || !m.has("BBB_SW")) throw new Error("段階で読む口が拾えない");
+  console.log("exam-env-fp の段階の口 ok");
+}

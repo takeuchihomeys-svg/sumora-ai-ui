@@ -1,0 +1,50 @@
+// 2026-12-01 作業員D: 竹内さんの決め × 試験の正解 の照らし（語の当て方・向き・食い違い・届き・穴）
+// 実行: npx tsx scripts/lib/__tests__/decision-exam-align.test.ts
+import assert from "node:assert/strict";
+import { movesOfDecision, alignConflicts, reachOf, reachByMarks, switchesOfDecision, scenesOfDecision, alignGaps, polarityAt, type KbDecision } from "../decision-exam-align";
+
+const D = (id: string, insight: string): KbDecision => ({ id: `${id}-0000`, title: "竹内さんの決定", insight, priority: 1, tags: ["竹内さんの決定"] });
+// 12/01 に見つけた実物の形（q159）: 「内覧調整の AIX も外れにしない」＝許す
+const d1 = D("aaaaaaaa", "③q159: 最終の支払い金額は AIX【初期費用について】を先に／AIX【見積書送る】も正解／誘いの一文が基本だが、内覧調整の AIX も外れにしない＝良い答えの幅。");
+const m1 = movesOfDecision(d1);
+assert.ok(m1.some((m) => m.problem === "q159" && m.move === "AIX:viewing_invite" && m.polarity === "allow"), JSON.stringify(m1));
+assert.ok(m1.some((m) => m.problem === "q159" && m.move === "AIX:estimate_sheet" && m.polarity === "allow"));
+// 括弧の中の言い添えは向きに取らない（q151 の誤検出の元）
+const d2 = D("bbbbbbbb", "⑥q151: ペットの結果は AIX【確認した→管理会社に確認した→ペット飼育について】（物件確認した ではない）");
+assert.equal(movesOfDecision(d2).length, 0);
+assert.equal(polarityAt("AIX【見積書送る】は×", 0, 10), "forbid");
+assert.equal(polarityAt("内覧調整の AIX も外れにしない", 0, 9), "allow");
+// 丸数字の項目の中では問題 id を引き継ぐ・別の項目には引き継がない
+const d3 = D("cccccccc", "①q010: 返信が基本／確認の約束にしない②AIX【電話】でよい");
+const m3 = movesOfDecision(d3);
+assert.ok(m3.some((m) => m.problem === "q010" && m.move === "2段:check" && m.polarity === "forbid"));
+assert.ok(m3.some((m) => m.problem === null && m.move === "AIX:phone_call"));
+// 食い違い
+const probs = [{ id: "q159", type: "AIXの種類", accept: ["AIX:cost_breakdown", "AIX:estimate_sheet"], mustNot: ["AIX:viewing_invite"] }, { id: "q010", type: "返信かAIXか", accept: ["返信", "2段:check"], mustNot: [] }];
+const { rows, linked } = alignConflicts([d1, d2, d3], probs);
+assert.equal(rows.length, 2);
+assert.ok(rows.some((r) => r.problem === "q159" && r.kind === "試験が禁じる" && r.scene === "AIXの種類"));
+assert.ok(rows.some((r) => r.problem === "q010" && r.kind === "試験が正解にしている"));
+assert.deepEqual([...linked.keys()].sort(), ["aaaaaaaa", "cccccccc"]);
+// 届きと穴
+const reach = reachOf([["aaaaaaaa", "zzzzzzzz"], null, ["aaaaaaaa-1111"]], [...linked.keys()]);
+assert.equal(reach.get("aaaaaaaa"), 2); assert.equal(reach.get("cccccccc"), 0);
+const gaps = alignGaps(rows, linked, reach, "2026-12-01");
+assert.equal(gaps.filter((g) => g.cause === "counting").length, 2);
+assert.deepEqual(gaps.filter((g) => g.cause === "material").map((g) => g.what), ["決めccccccccがブレインに届いていない"]);
+assert.equal(alignGaps(rows, linked, null, "2026-12-01").filter((g) => g.cause === "material").length, 0); // 昼は届きの穴を出さない
+// 12/01 当て方を広げる: ①言い切り「AIX【X】で送る」は許す ②引用の中は向きに取らない ③場面の札で当てる（弱い＝穴にしない・多すぎる時は出さない）④材料の印の届き
+assert.equal(polarityAt("AIX【見積書送る】から送る", 0, 11), "allow");
+assert.equal(polarityAt("AIX【待ち合わせ】専用」は正しいが禁止にはしない", 0, 11), null);
+const ds = { id: "dddddddd-0", title: "竹内さんの決定: 内覧の日が決まったら", insight: "AIX【待ち合わせ場所】で送る。MEETING_PLACE_LINE を使う", priority: 1, tags: ["場面:内覧"] } as KbDecision;
+assert.deepEqual(scenesOfDecision(ds), ["viewing"]);
+const pv = [{ id: "q1", scene: "viewing", accept: ["返信"], mustNot: ["AIX:meeting_place"] }, { id: "q2", scene: "cost", accept: ["返信"], mustNot: ["AIX:meeting_place"] }];
+const w = alignConflicts([ds], pv);
+assert.deepEqual(w.rows.map((r) => [r.problem, r.strength]), [["q1", "場面"]]);
+assert.equal(alignGaps(w.rows, w.linked, null, "2026-12-01").length, 0); // 場面の当たりは穴にしない
+const many = [...Array(6)].map((_, i) => ({ id: "v" + i, scene: "viewing", accept: ["返信"], mustNot: ["AIX:meeting_place"] }));
+assert.equal(alignConflicts([ds], many).rows.length, 0); // 6問以上に当たる＝場面の一般の話＝出さない
+assert.deepEqual(switchesOfDecision(ds, new Set(["MEETING_PLACE_LINE"])), ["MEETING_PLACE_LINE"]);
+const rm = reachByMarks(["a,meeting_place", "b", null, "meeting_place"], new Map([["dddddddd", ["meeting_place"]], ["eeeeeeee", ["x"]]]));
+assert.equal(rm.get("dddddddd"), 2); assert.equal(rm.get("eeeeeeee"), 0);
+console.log("decision-exam-align: ok");

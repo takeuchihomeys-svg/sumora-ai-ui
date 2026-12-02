@@ -41,7 +41,9 @@ export function weakLinksOf(
   }
   weak.sort((a, b) => (a.rate ?? -1) - (b.rate ?? -1));
   // 穴の型②「記録に残らない（分母が無い）」（統括役 11/21）: 地図の行のうち、値のある番の数（分母）が取れない行＝status unknown（記録の欄が無い・見張りにつないでいない・読めない）
-  const noDenominator = rows.filter((r) => r.status === "unknown").map((r) => ({ id: r.id, owner: ownerOf(r.id), why: r.why }));
+  // 2026-11-29 統括役の決め（#866）: 分母を持たない道具の行（地図の fill が src none で読む側も無い＝next.measure など）は「記録に残らない」に数えない
+  const toolRows = new Set(LINKAGE_MAP.filter((m) => m.fill.src === "none" && !m.readers.length).map((m) => m.id));
+  const noDenominator = rows.filter((r) => r.status === "unknown" && !toolRows.has(r.id)).map((r) => ({ id: r.id, owner: ownerOf(r.id), why: r.why }));
   return { score: measured.length ? Math.round((connected / measured.length) * 1000) / 10 : null, measured: measured.length, connected, weak, noDenominator, onWait };
 }
 
@@ -52,7 +54,12 @@ export async function checkLinkage() {
   const out = join(tmpdir(), `writer-linkage-cl-${process.pid}.json`);
   try { runTsx(["scripts/audit-writer-linkage.ts", "--hours=24", "--max=60", `--json=${out}`], 180_000); fields = (JSON.parse(readFileSync(out, "utf8")).fields ?? []); } catch { /* 読めなければ地図だけ */ } finally { try { rmSync(out); } catch { /* 無し */ } }
   const owners = new Map(LINKAGE_MAP.map((r) => [r.id, r.owner ?? "-"]));
-  const r = weakLinksOf(rep.results, fields, (id) => owners.get(id) ?? "-");
+  // 2026-11-29 作業員L（朝の1枚 11/27 の 重点の下の種類 focus_sub 0/3）: 作っていない欄（配線が無い・スイッチ off＝self-improve-growth の notBuiltField・毎朝の1枚が「数えない」と書く欄）を
+  //   「届いていない」に数えていた＝数え方の穴。その欄は on 待ちに回す（地図の行の parent_off と同じ扱い）
+  const { notBuiltField } = await import("./lib/self-improve-growth");
+  const nb = fields.filter((f) => notBuiltField(f as never));
+  const r = weakLinksOf(rep.results, fields.filter((f) => !notBuiltField(f as never)), (id) => owners.get(id) ?? "-");
+  for (const f of nb) r.onWait.push({ id: `writer.${f.key}`, owner: "作業員L", why: "書き手への配線が無い・スイッチ off（作っていない欄）" });
   // 物件オススメ → 売上サポ（AIX ツール）の連携（作業員K2 の発見・台帳 #479・竹内さん 11/21）: 通っていない物件は AIX がその物件を理解できない。7日で 90% に届かなければ弱い所
   const av = appealViaToolNow(7, (x) => existsSync(x) || inOriginMain(x));
   if (av && av.rate != null && av.rate < 90) {

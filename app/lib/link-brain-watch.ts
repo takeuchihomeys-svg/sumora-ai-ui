@@ -190,7 +190,7 @@ const resultBrain: Reader = {
       // 2026-10-28 調べ（あかり 10/26 の②の切れ 2件）: お客様が持ち込んだ物件の募集状況を確かめるために拡張で探した行（送る為の行ではない）が
       //   「送れる物件が揃った」に数えられ、確認の約束を果たした番（ブレイン=物件確認した・スタッフ=物件確認した）まで切れにしていた。
       //   確認の約束が開いていてスタッフがこの番の後に物件確認したで果たした時は、確認の側で見る（LINK_WATCH_CHECK_FIRST=on の時だけ・既定 off）
-      const checkFirst = (process.env.LINK_WATCH_CHECK_FIRST ?? "").toLowerCase() === "on"
+      const checkFirst = (process.env.LINK_WATCH_CHECK_FIRST ?? "on").toLowerCase() !== "off" /* 2026-11-29 作業員L（統括役の決め・竹内さんの決まり「記録だけは試験しない」11/04〜07・built_off の仕分け 1）: 記録・数えだけ＝既定 on（=off で止まる） */
         && open.some((s) => s.kind === "check" || s.kind === "confirm" || s.kind === "photo") && staffAll.includes("property_check_result");
       if (!checkFirst && open.some((s) => s.kind === "pickup") && pickupReadyAt(input.pickups, at, lastPropertiesSentBefore(input.facts, at))) {
         const ok = PROPERTY_AIX.has(brain);
@@ -220,7 +220,7 @@ export function reactionTokensOf(text: string | null | undefined): Array<{ kind:
   const out: Array<{ kind: "exclude" | "size"; token: string }> = [];
   // 2026-10-28 調べ（③の切れ 2件＝10/21 孝成さんの「一旦無しで通して貰ってもいいですか」＝連帯保証人の話・申込の後）: 「一旦」「とりあえず」等の副詞を
   //   外す地域と読んでいた。LINK_WATCH_REACTION_STRICT=on の時だけ副詞・時の語を地名にしない（既定 off）
-  const strict = (process.env.LINK_WATCH_REACTION_STRICT ?? "").toLowerCase() === "on";
+  const strict = (process.env.LINK_WATCH_REACTION_STRICT ?? "on").toLowerCase() !== "off"; // 2026-11-29 作業員L（統括役の決め・竹内さんの決まり「記録だけは試験しない」11/04〜07・built_off の仕分け 1）: 記録・数えだけ＝既定 on（=off で止まる）
   for (const m of t.matchAll(EXCLUDE_RE)) if (!NOT_PLACE_RE.test(m[1]) && !(strict && NOT_PLACE_ADVERB_RE.test(m[1]))) out.push({ kind: "exclude", token: m[1] });
   for (const m of t.matchAll(SIZE_RE)) out.push({ kind: "size", token: `${m[1]}${m[2] === "畳" ? "帖" : m[2] === "平米" ? "㎡" : m[2]}` });
   return out;

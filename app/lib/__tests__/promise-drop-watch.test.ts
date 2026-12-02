@@ -8,7 +8,7 @@ const at = (h: number) => new Date(T0 + h * H).toISOString();
 const base = (over: Partial<PdInput> = {}): PdInput => ({ conversationId: "44fd59ab-xxxx", customerName: "テスト", status: "proposing", msgs: [], aix: [], sent: [], items: [], picks: [], ...over });
 
 // スイッチ: 既定は記録だけ
-assert.equal(promiseDropWatchMode({}), "shadow");
+assert.equal(promiseDropWatchMode({}), "on"); assert.equal(promiseDropWatchMode({ PROMISE_DROP_WATCH: "shadow" }), "shadow"); // 11/29 竹内さん【1】
 assert.equal(promiseDropWatchMode({ PROMISE_DROP_WATCH: "on" }), "on");
 assert.equal(promiseDropWatchMode({ PROMISE_DROP_WATCH: "off" }), "off");
 

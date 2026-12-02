@@ -8,9 +8,11 @@
 // テスト: npx tsx app/lib/__tests__/brain-seven-fields.test.ts
 import { parseSevenRead, parseLatentFour, POINT_METHODS, TRUST_METHODS, type SevenRead, type LatentFour } from "./takeuchi-seven-read";
 
+import { stagedOn, STAGE_OFF } from "./switch-stage"; // 2026-11-29 作業員L: 段階で読む（#870）
 type Env = Record<string, string | undefined>;
 export function brainSevenOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BRAIN_SEVEN_FIELDS ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員L（台帳 #870・竹内さんの決め 11/27「on の部品は段階で読む」）: 今の読み（=== "on"＝既定 off）と同じ答えを段階で読む
+  return stagedOn("BRAIN_SEVEN_FIELDS", env, STAGE_OFF);
 }
 
 export const BRAIN_SEVEN_FIELD = `"seven_read"（返信の文の統括に渡す・この番で竹内さんならどう書くか。判断［道・AIX］は変えない・材料に無い事実は書かない）: {"point": {"what": "お客様の一通のどの部分（どの物件のどの点・どの問い）を一番押さえるか 40字", "how": "どう押さえるか 30字", "skipped": "後に回す所・答えない所 か null"}, "bridge": {"what": "次の一歩につなげるために細かく書く所 40字", "how": "どうつなぐか 30字"} か null, "lead": "viewing|apply|estimate|ask_send|keep|answer_only|none", "appeal": {"property": "物件名と号室 か null", "point": "推す点（家賃・広さ・駅・新しさ・設備・初期費用・空き の具体）", "how": "どう推すか"} か null（推さない番は null）, "latent": {"what": "この物件・この時期・この人の事情で具体に何が気になっているか（種類で止めない）40字", "fact": "先回りに使う事実（会話・資料・会社の事実にある物だけ）", "how": "どう先回りするか"} か null, "point_how": [${POINT_METHODS.join("|")} から], "trust_how": [${TRUST_METHODS.join("|")} から], "push": {"push": true/false, "strength": "strong|mid|weak|null", "reason": "押す・待つ理由（刺さり・時期・物件の残り・お客様の言葉）"}}`;

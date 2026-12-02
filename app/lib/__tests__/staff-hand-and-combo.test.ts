@@ -43,7 +43,7 @@ t("② 問いが2つ → 返信→返信", mt.multiTopics === true && pickSendCo
 t("② 条件ヒアリング → 返信→すぐ AIX", pickSendCombo({ type: null, route: "aix", cues: comboCuesFromMeta(aix("condition_hearing")) })?.combo === "reply_then_aix_quick");
 t("② 他の AIX は今まで通り AIX だけ", pickSendCombo({ type: null, route: "aix", cues: comboCuesFromMeta(aix("viewing_invite")) })?.combo === "aix_only");
 t("② 返信の番は aixKind を持たない", comboCuesFromMeta({ reply_mode: "auto_reply", action: "property_send" }).aixKind === null);
-t("② 既定 off は何も記録しない", sendComboRecord(aix("property_send"), comboCuesFromMeta(aix("property_send")), {}) === null && !!sendComboRecord(aix("property_send"), comboCuesFromMeta(aix("property_send")), { SEND_COMBO_TABLE: "shadow" }));
+t("② =off は何も記録しない（11/29 から既定 shadow・2bd125724）", sendComboRecord(aix("property_send"), comboCuesFromMeta(aix("property_send")), { SEND_COMBO_TABLE: "off" }) === null && !!sendComboRecord(aix("property_send"), comboCuesFromMeta(aix("property_send")), { SEND_COMBO_TABLE: "shadow" }));
 
 // 配線
 const bc = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8");

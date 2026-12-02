@@ -80,7 +80,7 @@ import { checkEnvNames, formatUnread, missingPrereqs, sameAsDefault } from "./li
 import { syncExamWorktree } from "./lib/exam-worktree-sync";
 import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, preflightGateMode } from "./lib/exam-preflight-reach";
 import { examNarrowOn, narrowProblems, baseMajorityOf } from "./lib/exam-narrow";
-import { roomOf, roomGateMode, ROOM_MIN_OK } from "./lib/exam-room";
+import { roomOfWindows, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf, ROOM_WINDOW_DAYS } from "./lib/exam-room";
 import { appReaders, readDotenvLocal } from "./lib/exam-env-fp";
 import { examRefusalOf, nightBudgetGate, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, type NightJob } from "./lib/exam-cost-gate";
 import { stagedOn, STAGE_OFF } from "../app/lib/switch-stage";
@@ -509,7 +509,10 @@ async function addJob(): Promise<void> {
           const { readRoomTurns } = await import("./lib/exam-room-db");
           // 表は1本（exam-reach-rows の rowOf＝exam-select と同じ行・統括役の決め）
           const { rowOfWith, tableOf } = await import("./lib/exam-reach-rows");
-          const rr = roomOf({ onSwitches: onSw, table: tableOf(onSw, rowOfWith({ cacheRoot: examCacheRoot() })), turns: await readRoomTurns(db() as never, new Date(Date.now() - 14 * 86_400_000).toISOString()) });
+          // 2026-11-30 作業員L（#684）: EXAM_ROOM_EFF_SCENE=on（既定 off）の時、表に無いスイッチは試験の土台の効く問題の場面で効く番を見る
+          const effScenes = roomEffSceneOn() ? (() => { try { return effScenesOf((JSON.parse(readFileSync(join(examCacheRoot(), "exam-foundation.json"), "utf8")) as { rows?: Array<{ sw: string; effN?: number; scene?: string | null }> }).rows ?? []); } catch { return undefined; } })() : undefined;
+          // 2026-11-30 作業員L（#684・統括役の決め）: 窓は28日・新しい14日と並べ、割合が20点より離れたら決めない（roomOfWindows）
+          const rr = roomOfWindows({ onSwitches: onSw, table: tableOf(onSw, rowOfWith({ cacheRoot: examCacheRoot() })), effScenes, turns: await readRoomTurns(db() as never, new Date(Date.now() - ROOM_WINDOW_DAYS * 86_400_000).toISOString()) }, Date.now());
           // 2026-11-28 作業員L（#684 の③）: 関所の答えを試験の行に残す（--add の画面にしか出ず、晩ごとに何本止められたか数えられなかった）
           job.room = { decision: rr.decision, why: String(rr.why).slice(0, 200), mode: roomMode };
           if (rr.decision === "unknown") log(`  （#684）本番の余地: 決めない（${rr.why}）`);
@@ -769,13 +772,19 @@ const baseLabelOf = (cwd: string, label: string): string | null => {
 function killTree(pid?: number): void { try { if (pid) execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" }); } catch { /* 終わった */ } }
 /** npx tsx を子で動かす（出力は outFile に足す）。終わりを待つ */
 function runTsx(cwd: string, argv: string[], env: Record<string, string>, outFile: string): { child: ReturnType<typeof spawn>; done: Promise<number | null> } {
-  return runNpx(cwd, ["tsx", "--env-file=.env.local", ...argv], { ...env, LLM_TEST_MODE: "deepseek-all", EXAM_DAILY_CAP_USD: process.env.EXAM_DAILY_CAP_USD ?? "30" }, outFile);
+  // 2026-11-29 作業員L（#670・Claude との差を見る組）: 依頼の env に LLM_TEST_FINAL_CLAUDE=1 がある時だけ、最後の Claude の確かめで流す（LLM_TEST_MODE を付けない＝
+  //   llm-test-harness は両方付くと止まる）。それ以外は今まで通り deepseek-all
+  const finalClaude = String(env.LLM_TEST_FINAL_CLAUDE ?? "").trim() === "1";
+  return runNpx(cwd, ["tsx", "--env-file=.env.local", ...argv], { ...env, ...(finalClaude ? {} : { LLM_TEST_MODE: "deepseek-all" }), EXAM_DAILY_CAP_USD: process.env.EXAM_DAILY_CAP_USD ?? "30" }, outFile);
 }
 function runNpx(cwd: string, argv: string[], env: Record<string, string>, outFile: string): { child: ReturnType<typeof spawn>; done: Promise<number | null> } {
   const fd = openSync(outFile, "a");
   // Windows は shell 経由で動かす＝空白・日本語のあるパス（C:\Users\竹内 悠馬\…）は引用符で包む
   const q = (a: string) => (process.platform === "win32" && /[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a);
-  const child = spawn(process.platform === "win32" ? "npx.cmd" : "npx", argv.map(q), { cwd, shell: process.platform === "win32", env: { ...process.env, ...env }, stdio: ["ignore", fd, fd] });
+  // 2026-11-29 作業員L: 最後の Claude の確かめ（LLM_TEST_FINAL_CLAUDE=1）の依頼は、係の親の env の LLM_TEST_MODE も外す（両方付くと llm-test-harness が止める）
+  const merged: Record<string, string | undefined> = { ...process.env, ...env };
+  if (String(env.LLM_TEST_FINAL_CLAUDE ?? "").trim() === "1" && !env.LLM_TEST_MODE) delete merged.LLM_TEST_MODE;
+  const child = spawn(process.platform === "win32" ? "npx.cmd" : "npx", argv.map(q), { cwd, shell: process.platform === "win32", env: merged as NodeJS.ProcessEnv, stdio: ["ignore", fd, fd] });
   const done = new Promise<number | null>((res) => child.on("close", (c) => { try { closeSync(fd); } catch { /* */ } res(c); }));
   return { child, done };
 }
@@ -1401,6 +1410,29 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
     const tscAlerted = new Set<string>();
     let emptyNoted = false; let nightSkipNoted = "";
     for (;;) {
+      // 2026-12-01 作業員L（統括役の頼み・EXAM_NIGHT_PLAN=on の時だけ・既定 off）: その晩の積み計画（<exam-cache>/night-plan-<晩の日>.json）を 22:00 を過ぎたら自分で積む。
+      //   積み方は手と同じ --add（上限・夜だけ・env の名前の点検はそのまま）。needsCommit が係の作業ツリーの HEAD に無い組は積まずに飛ばして記録（scripts/lib/night-plan.ts）
+      if (!REMOTE_ONLY && (process.env.EXAM_NIGHT_PLAN ?? "").trim().toLowerCase() === "on") {
+        try {
+          const np = await import("./lib/night-plan");
+          const day = np.nightDayOf(Date.now());
+          const planF = day ? join(examCacheRoot(), np.nightPlanFileOf(day)) : "";
+          if (day && existsSync(planF)) {
+            const doneF = join(ROOT, np.nightPlanDoneFileOf(day));
+            const done = readJson<Record<string, string>>(doneF, {});
+            const queued = new Set<string>([...readJobs().map((x) => x.label), ...(() => { try { return readdirSync(RES).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, "")); } catch { return [] as string[]; } })()]);
+            const hasCommit = (c: string) => spawnSync("git", ["merge-base", "--is-ancestor", c, "HEAD"], { cwd: process.cwd(), encoding: "utf8" }).status === 0;
+            const pick = np.nightPlanPick(readJson<import("./lib/night-plan").NightPlan>(planF, { day: "", items: [] }), { day, done: new Set(Object.keys(done)), queued, hasCommit });
+            for (const sk of pick.skip) { if (!done[sk.label]) { done[sk.label] = `飛ばした: ${sk.why}`; log(`積み計画（${day}）: ${sk.label} を飛ばした・${sk.why}`); } }
+            for (const it of pick.add) {
+              const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/exam-conductor.ts", ...np.nightPlanAddArgs(it).map((x) => (/[\s"&|<>^]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x))], { /* shell で渡す＝空白のある引数は包む */ cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 5 * 60_000 });
+              done[it.label] = r.status === 0 ? `積んだ ${new Date().toISOString()}` : `積めなかった（終わりの番号 ${r.status}）: ${String(r.stderr ?? "").trim().split(/\r?\n/).pop()?.slice(0, 160) ?? ""}`;
+              log(`積み計画（${day}）: ${it.label} を${r.status === 0 ? "積んだ" : `積めなかった（${done[it.label]}）`}`);
+            }
+            if (pick.add.length || pick.skip.length) writeFileSync(doneF, JSON.stringify(done, null, 1));
+          }
+        } catch (e) { log(`積み計画を読めない: ${String(e instanceof Error ? e.message : e).slice(0, 160)}`); }
+      }
       // 2026-11-15 作業員I: 本番のスイッチの組の控えを3時間ごとに読み直す（入れる設定の時だけ）
       if (prodEnvWanted({ env: process.env, config: readJson<{ prodEnv?: string; prodEnvFrom?: string }>(CONFIG, {}) }) || readJobs().some((x) => x.prodEnv)) await ensureProdEnv();
       // 2026-11-05 作業員4（竹内さん KB 95f492fc ⑤）: 危ない所の見張りの手元の分を夜1回（2つ目の流す役だけ・止める EXAM_HAZARD_AUDIT=off）。本番の分は Vercel の cron hazard-audit-db
@@ -1481,13 +1513,26 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
         const nz = nightZeroCostDue(readJson<{ key?: string } | null>(nzFile, null)?.key ?? null, Date.now(), process.env);
         if (nz.due) {
           mkdirSync(MARKS, { recursive: true });
-          writeFileSync(nzFile, JSON.stringify({ key: nz.key, at: new Date().toISOString() })); // 先に印＝失敗しても同じ晩に繰り返さない
+          // 2026-11-29 作業員L: 起動の失敗で鍵を戻した晩は、その回数（tries）を持ち越す（3回で止める）
+          const nzPrev = readJson<{ released?: string; tries?: number } | null>(nzFile, null);
+          const nzTries = nzPrev?.released === nz.key ? Number(nzPrev.tries ?? 0) : 0;
+          writeFileSync(nzFile, JSON.stringify({ key: nz.key, at: new Date().toISOString(), ...(nzTries ? { tries: nzTries } : {}) })); // 先に印＝失敗しても同じ晩に繰り返さない
+          // 2026-11-29 作業員L（統括役の見込みの確かめ）: 11/28 の晩は 22:02 に古い係が晩の鍵を使い、22:03 の係の起動し直しで2本目から全部
+          //   「起動に失敗」（終わりの番号 3221225794＝0xC0000142・0秒）で落ちた＝新しい係はその晩を流さなかった。起動の失敗が3本以上なら晩の鍵を戻し、次の回で流し直す
+          let spawnFails = 0;
           for (const st of nightZeroCostSteps(join(MARKS, `route-progress-60d-${nz.key}.json`))) {
             const t0 = Date.now();
             // 2026-11-25 作業員A: shell: true は空白の入った引数（置き場の道筋「竹内 悠馬」）を2つに割る＝--json= の書き先が壊れて落ちた（11/25 22:03 の2つ）。空白のある引数は引用符で包む
             const r = spawnSync("npx", ["tsx", "--env-file=.env.local", ...st.args.map((x) => (/\s/.test(x) ? `"${x}"` : x))], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: st.timeoutMin * 60_000 });
             const tail = String(r.stdout ?? "").trim().split(/\r?\n/).filter(Boolean).pop() ?? "";
+            if (r.status === 3221225794) spawnFails++; // 0xC0000142＝子の起動に失敗（係の起動し直し・資源の不足）
             log(`晩の費用0の仕事・${st.name}: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）`}・${Math.round((Date.now() - t0) / 1000)}秒・${tail.slice(0, 160)}`);
+          }
+          if (spawnFails >= 3) {
+            const prevTries = Number((readJson<{ tries?: number; released?: string } | null>(nzFile, null) as { tries?: number } | null)?.tries ?? 0);
+            const tries = prevTries + 1;
+            if (tries < 3) { writeFileSync(nzFile, JSON.stringify({ key: null, released: nz.key, tries, at: new Date().toISOString(), why: `起動に失敗 ${spawnFails}本` })); log(`  晩の費用0の仕事: 起動に失敗 ${spawnFails}本＝晩の鍵 ${nz.key} を戻した（次の回で流し直す・${tries}回目）`); }
+            else log(`  ⚠ 晩の費用0の仕事: 起動に失敗 ${spawnFails}本が ${tries} 回続いた＝この晩は流さない（統括役へ）`);
           }
         }
         // 2026-11-21 作業員N（統括役の確かめ: quality_daily に growth:*・core:*・found:* が1行も無かった＝毎朝の1枚を流す所が無かった）:

@@ -39,7 +39,8 @@ const iso = (n: number) => new Date(n).toISOString();
 
 /** 切替: 見張り（link-brain-watch）がハブを読む（既定 off・LINK_HUB=on で読む）。本番の返信・AIX には関係しない */
 export function linkHubEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.LINK_HUB ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員L（統括役の決め・竹内さんの決まり「記録だけは試験しない」11/04〜07・built_off の仕分け 1）: 記録・数えだけ＝既定 on（=off で止まる）
+  return (env.LINK_HUB ?? "").trim().toLowerCase() !== "off";
 }
 
 // ───────── 材料（DB の行・読むだけ） ─────────

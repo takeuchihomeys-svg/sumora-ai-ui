@@ -14,7 +14,8 @@ const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}
 /** スイッチの効く問題（純関数）: 写しに材料のある問題 → 前の on の回で走った問題 → 前に効いた問題 の順に重ねて per 問 */
 export function problemsForSwitch(d: ExamDictionary | null, sw: string, per = 4): string[] {
   // 2026-11-27: 手で選んだ効く問題（SWITCH_REACH の eff）があれば先に（辞書に無いスイッチも確かめられる）
-  const eff = (SWITCH_REACH[sw]?.eff ?? []) as readonly string[];
+  // 2026-12-01 作業員C: effPath="aix" の eff は AIX の文の試験の問題 id（ブレインの試験の問題ではない）＝ここでは使わない
+  const eff = (SWITCH_REACH[sw]?.effPath === "aix" ? [] : SWITCH_REACH[sw]?.eff ?? []) as readonly string[];
   const s = d?.switches[sw];
   if (!s) return [...eff].slice(0, per);
   return [...new Set([...eff, ...s.withMaterial, ...(s.ranOn ?? []), ...s.hit])].slice(0, per);

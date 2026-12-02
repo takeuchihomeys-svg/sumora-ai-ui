@@ -31,7 +31,7 @@ const CONV_ACK = ["[スタッフ 11/14 10:00] 確認出来次第ご連絡させ�
 const CONV_Q = ["[スタッフ 11/14 10:00] 確認出来次第ご連絡させて頂きます😊！", "[顧客 11/14 10:02] ペットは大丈夫ですか？"];
 
 t("既定 off・shadow と on はどちらも記録だけ", () => {
-  assert.equal(materialClashMode({}), "off");
+  assert.equal(materialClashMode({}), "shadow"); assert.equal(materialClashMode({ BRAIN_MATERIAL_CLASH: "off" }), "off"); // 11/29 記録だけは既定 on
   assert.equal(materialClashMode({ BRAIN_MATERIAL_CLASH: "shadow" }), "shadow");
   assert.equal(materialClashMode({ BRAIN_MATERIAL_CLASH: "on" }), "shadow");
 });

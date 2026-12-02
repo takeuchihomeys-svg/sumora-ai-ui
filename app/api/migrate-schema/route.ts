@@ -6201,6 +6201,8 @@ LANGUAGE sql STABLE AS $$
            WHEN l.model ~ '^gpt-6[.]1-terra' THEN 5 WHEN l.model ~ '^gpt-6-luna' THEN 0.5 ELSE 0 END AS p_out,
       (l.model ~ 'deepseek') AS peak) pr
     WHERE l.env LIKE 'local%'
+      -- 2026-11-29 作業員L（統括役の頼み）: 拡張の学び（learn_supervisor_pro 等・名札 learn_*）は手元で流すが試験ではない＝試験の費用から外す
+      AND COALESCE(l.action, '') !~ '^learn_'
       AND l.created_at >= (p_from::timestamp + interval '12 hours' - interval '9 hours')
       AND l.created_at < ((p_to + 1)::timestamp + interval '12 hours' - interval '9 hours')
   ), er AS (
@@ -6217,6 +6219,34 @@ LANGUAGE sql STABLE AS $$
 $$;
 REVOKE ALL ON FUNCTION exam_cost_by_night(date, date) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION exam_cost_by_night(date, date) TO service_role;
+-- 2026-11-29 作業員L（#670・竹内さん 11/29「本番のブレインと書き手もちゃんと分析して切り替えれるように」）: 本番の影の比べ（PROVIDER_SHADOW・既定 off）の OpenAI の答え。送らない・記録だけ
+CREATE TABLE IF NOT EXISTS provider_shadow_logs (
+  id BIGSERIAL PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  conversation_id UUID,
+  action TEXT NOT NULL,
+  model TEXT NOT NULL,
+  output TEXT NOT NULL DEFAULT '',
+  usd NUMERIC NOT NULL DEFAULT 0,
+  ms INTEGER NOT NULL DEFAULT 0,
+  ok BOOLEAN NOT NULL DEFAULT false,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_provider_shadow_logs_conv ON provider_shadow_logs(conversation_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_provider_shadow_logs_at ON provider_shadow_logs(created_at DESC);
+ALTER TABLE provider_shadow_logs ENABLE ROW LEVEL SECURITY;
+-- 2026-11-30 作業員L（統括役の決め・12/4 に all の前に）: 組の鍵（要求の system のハッシュ＝llm_usage_logs.sys_key_full と同じ・お客様の番の時刻）
+ALTER TABLE provider_shadow_logs ADD COLUMN IF NOT EXISTS req_key TEXT;
+ALTER TABLE provider_shadow_logs ADD COLUMN IF NOT EXISTS turn_at TIMESTAMPTZ;
+-- 2026-11-30 作業員L: 影の費用の控え（今月の OpenAI の型ごとのトークンの合計）を rpc 1回で（5万行の読みをやめる・値段はアプリの表で掛ける）
+CREATE OR REPLACE FUNCTION llm_usage_tokens_by_model(p_since timestamptz, p_model_like text)
+RETURNS TABLE(model text, input_uncached bigint, cache_read bigint, output_tokens bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $fn$
+  SELECT l.model, SUM(COALESCE(l.input_uncached, 0))::bigint, SUM(COALESCE(l.cache_read, 0))::bigint, SUM(COALESCE(l.output_tokens, 0))::bigint
+  FROM llm_usage_logs l WHERE l.created_at >= p_since AND l.model LIKE p_model_like GROUP BY l.model
+$fn$;
+REVOKE ALL ON FUNCTION llm_usage_tokens_by_model(timestamptz, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION llm_usage_tokens_by_model(timestamptz, text) TO service_role;
 
 -- スキーマキャッシュ再読込（新カラム追加後に必須・末尾で再実行）
 SELECT pg_notify('pgrst', 'reload schema');

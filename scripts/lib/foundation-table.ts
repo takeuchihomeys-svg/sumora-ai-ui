@@ -7,7 +7,9 @@ export type FoundationRow = { id: string; name: string; owner: string; rules: st
   /** 2026-11-23 作業員N（台帳 #464）: 主の毎日の数がまだ書かれていない時に、同じ土台を測っている既にある数（どれか1つが7日に入っていれば本番の数字あり） */
   metricAlt?: string[];
   /** 2026-11-29 作業員A（#753・L の #858 と同じ扱い）: 物差しの値の元になる欄を作る親のスイッチ（どれか1つが on なら欄が埋まる）。どれも on でない間は、数が0でも「弱い」ではなく「on 待ち（親が off）」 */
-  waitOn?: string[] };
+  waitOn?: string[];
+  /** 2026-11-30 作業員L（統括役の決め・表の自動の行）: 輪の表の分野（無ければ輪の表に行を足さない）。新しい分野の土台を足すと輪の表に5段「無い」の行が自動で出る */
+  domain?: string };
 /** 親のスイッチがどれも on でない＝on 待ち（off の名前を返す）（純関数・状態は呼ぶ側が env と既定から渡す） */
 export function foundationOnWait(row: Pick<FoundationRow, "waitOn">, swOn: (name: string) => boolean): string[] {
   const w = row.waitOn ?? [];
@@ -16,7 +18,7 @@ export function foundationOnWait(row: Pick<FoundationRow, "waitOn">, swOn: (name
 
 // 2026-11-23 統括役の決め（持ち主は今の4人・作業員A の受け持ち表も同じ）: 約束・時系列・統括の学び・信頼・つなぎ＝L／道筋・今どこ・要件＝A／決めに行く・気持ち・訴求＝P／臨機応変＝N2
 export const FOUNDATION_N: FoundationRow[] = [
-  { id: "n.flex", name: "臨機応変", owner: "作業員L", /* 2026-11-24 統括役: 2人体制で N2→L */ rules: ["3c744786", "ecd7b961"], measures: ["scripts/audit-off-pattern.ts"], metric: "growth:flex:off_rate", parts: [], note: "統括の行き先の3行の部品が無い（12/05 の数え直しの後）" },
+  { id: "n.flex", name: "臨機応変", owner: "作業員L", /* 2026-11-24 統括役: 2人体制で N2→L */ rules: ["3c744786", "ecd7b961"], measures: ["scripts/audit-off-pattern.ts"], metric: "growth:flex:off_rate", parts: ["TURN_READ"], note: "2026-11-29 統括役の決め（#513）: 今ある部品を臨機応変の部品として書く＝一通の読み TURN_READ（#681・本番は log＝記録だけ）と、型外の番の数え scripts/audit-off-pattern.ts（measures）。統括の行き先の3行の部品は 12/05 の数え直しの後" },
   { id: "n.trust", name: "信頼", owner: "作業員L", rules: ["d71352cd", "aa21438c", "45110555"], measures: ["scripts/audit-promise-kept.ts", "scripts/audit-trust-b4b5.ts", "scripts/audit-trust-repeat.ts"], metric: "growth:trust:promise_kept", parts: ["CONDUCTOR_OVERDUE_PROMISES", "PROMISE_DROP_WATCH"] },
   { id: "n.feeling", name: "気持ち", owner: "作業員A", rules: ["c3b40411", "5cb0dd4c"], measures: ["scripts/audit-writer-linkage.ts", "scripts/audit-feeling-by-scene.ts" /* 2026-11-29 作業員A（#753）: 場面で分ける */], metric: "writer_link:field:latent_kind:in_draft", parts: ["LATENT_FIVE", "BRAIN_CONCERN_SUBTOPIC"], waitOn: ["BRAIN_SEVEN_FIELDS", "TURN_READ"] /* 潜在の欄（latent_read・turn_read.latent）を作る親（#753） */, note: "当たりの物差しは正解付け（#236）待ち", metricAlt: ["writer_link:field:latent_kind:delivered"] /* 2026-11-23 作業員N2: 名前の取り違えを直した（毎朝の1枚が書く名前は latent_kind・latent_feeling は1度も無い＝check-stale の「毎日の数が一度も無い」の元） */ },
   { id: "n.appeal", name: "訴求", owner: "作業員A", /* 2026-11-28 作業員A（台帳 #754）: 決まりは設計知見にあったが表につながっていなかった＝本文を読んで訴求の決まり（P1・現行）だけを入れた: aef0a1df 訴求のタイミングの1関数・a92b6655 遠方・内覧まで期間は申込で抑える・6bb6195c 内見に前向きな一言の受け方・59b45146 誘い方は場面の担当（日程は AIX）・21845b12 退去予定の内覧が1週間以内は申込で抑える */ rules: ["aef0a1df", "a92b6655", "6bb6195c", "59b45146", "21845b12"], measures: ["scripts/audit-appeal-points.ts", "scripts/audit-aix-edit-diff.ts", "scripts/audit-appeal-by-scene.ts"], metric: "growth:aix_edit:ピックアップ", parts: ["SECOND_APPEAL_COUNT_BY_SCENE", "APPEAL_RECORD"], note: "竹内さんの選び A（11/18）の KB の id を足す" },

@@ -94,7 +94,8 @@ export const SEND_COMBO_ROWS: readonly ComboRow[] = [
 export type SendComboMode = "off" | "shadow" | "on";
 export function sendComboMode(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): SendComboMode {
   const v = (env.SEND_COMBO_TABLE ?? "").trim().toLowerCase();
-  return v === "shadow" || v === "on" ? v : "off";
+  // 2026-11-29 作業員L（統括役の決め・「印が無い」の仕分け 1・記録だけ）: 既定 shadow（記録だけ）（=off で止まる）
+  return v === "on" ? "on" : v === "off" ? "off" : "shadow";
 }
 
 /** 決まった道（meta）を読む: AIX の番か・2段か・返信か。道は変えない */

@@ -16,6 +16,6 @@ const ms = [
   { sender: "customer", text: "ご予算は", createdAt: "c" },
 ];
 assert.deepEqual(handAskedConditionAts(ms), ["a"]);
-assert.equal(conditionHandAskEnabled({}), false);
+assert.equal(conditionHandAskEnabled({}), true); assert.equal(conditionHandAskEnabled({ DEAL_CONDITION_HAND_ASK: "off" }), false); // 11/29 記録だけは既定 on
 assert.equal(conditionHandAskEnabled({ DEAL_CONDITION_HAND_ASK: "on" }), true);
 console.log("deal-outcome hand-ask ok 3");

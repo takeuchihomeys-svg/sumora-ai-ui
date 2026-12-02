@@ -78,7 +78,17 @@ export async function runLinkageWatch(sb: SupabaseClient, o: { metaLimit?: numbe
     if (hit.error) { notes.push(`${r.id}（rag_call_logs の行）: ${hit.error.message}`); fills[r.id] = { rate: null, n }; continue; }
     fills[r.id] = { rate: (hit.count ?? 0) / n, n };
   }
-  const results: RowResult[] = LINKAGE_MAP.map((r) => rowStatus(r, sw, fills));
+  // (e) 2026-11-29 作業員L: 数を待つ部品（supplyMin）の材料の行の数（件数だけ読む）
+  const supplies: Record<string, number | undefined> = {};
+  for (const r of LINKAGE_MAP) {
+    if (!r.supplyMin) continue;
+    let q = sb.from(r.supplyMin.table).select("*", { count: "exact", head: true });
+    for (const [k, v] of Object.entries(r.supplyMin.where ?? {})) q = q.eq(k, v as never);
+    const { count, error } = await q;
+    if (error) { notes.push(`${r.id}（${r.supplyMin.table} の材料の数）: ${error.message}`); continue; }
+    supplies[r.id] = count ?? 0;
+  }
+  const results: RowResult[] = LINKAGE_MAP.map((r) => rowStatus(r, sw, fills, supplies));
   // 先週の切れている数（6日より前の一番新しい記録）
   let prevBroken: number | null = null;
   {

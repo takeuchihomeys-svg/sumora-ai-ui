@@ -3,7 +3,7 @@
 import { examCloudOn, examCloudAuthorized, forbiddenPath, vmEnv, brokeredPolicy, runScript, labelOk } from "../exam-cloud";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
-t("既定 off", !examCloudOn({}) && examCloudOn({ EXAM_CLOUD: "on" }));
+t("既定 on（11/29 記録だけ・合言葉が無ければ断る）・=off で止まる", examCloudOn({}) && !examCloudOn({ EXAM_CLOUD: "off" }));
 const S = "x".repeat(32);
 t("合言葉: 一致の時だけ・短い合言葉は常に断る", examCloudAuthorized(`Bearer ${S}`, { EXAM_CLOUD_SECRET: S }) && !examCloudAuthorized("Bearer y", { EXAM_CLOUD_SECRET: S }) && !examCloudAuthorized("Bearer short", { EXAM_CLOUD_SECRET: "short" }) && !examCloudAuthorized(null, {}));
 t("送ってはいけない物（.env*・.claude・node_modules・exam-cache・.vercel）", [".env.local", "app/.env", ".env.production.local", ".claude/settings.json", "node_modules/x/y.js", "a/exam-cache/b", ".vercel/project.json"].every(forbiddenPath) && !forbiddenPath("app/lib/env-check.ts") && !forbiddenPath("scripts/brain-exam.ts") && !forbiddenPath(".envrc-not") === true);

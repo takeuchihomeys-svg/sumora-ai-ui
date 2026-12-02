@@ -975,22 +975,33 @@ async function runChunk3(): Promise<Record<string, unknown>> {
   }
 
   // Stage A: 自動却下（content短すぎ ≤ 20文字）
-  const { data: shortContent } = await supabase
+  // 2026-11-29 作業員L（統括役の決め・1,000行の上限）: limit なしでも1回 1,000行で切れ、仮説 9,917行のうち id の順の 1,000行（短い行 35）しか見ていなかった（全部では短い行 374）。
+  //   全部読むのは read-all-rows（READ_ALL_ROWS・既定 on・=off で今までの1回の読み）。1回の cron で却下するのは上限 100行（残りは次の週・一度に大きく変えない・消さずに退役なので戻せる）。
+  //   書き換えは 100件ずつに分けてエラーを見る（前は1回の in で送り、エラーを見ていなかった）
+  const { readRowsUpTo } = await import("@/app/lib/read-all-rows");
+  const { data: shortContent, error: shortErr } = await readRowsUpTo((a, b, paged) => { const q = supabase
     .from("ai_reply_knowledge")
     .select("id, content")
-    .eq("hypothesis_status", "hypothesis");
+    .eq("hypothesis_status", "hypothesis"); return (paged ? q.order("id", { ascending: true }) : q).range(a, b); }, 50000);
+  if (shortErr) console.error("[weekly-learning] Stage A too-short の読み失敗:", shortErr.message);
 
   if (shortContent) {
-    const shortIds = shortContent
+    const SHORT_REJECT_MAX = 100, SHORT_REJECT_CHUNK = 100;
+    const shortAll = shortContent
       .filter((r: { content: string }) => (r.content ?? "").length < 20)
       .map((r: { id: string }) => r.id);
-    if (shortIds.length > 0) {
-      await supabase
+    const shortIds = shortAll.slice(0, SHORT_REJECT_MAX);
+    for (let i = 0; i < shortIds.length; i += SHORT_REJECT_CHUNK) {
+      const chunk = shortIds.slice(i, i + SHORT_REJECT_CHUNK);
+      const { error: upErr } = await supabase
         .from("ai_reply_knowledge")
         .update({ hypothesis_status: "rejected", rejection_reason: "auto_too_short" })
-        .in("id", shortIds);
-      autoRejected += shortIds.length;
+        .in("id", chunk)
+        .eq("hypothesis_status", "hypothesis");
+      if (upErr) { console.error(`[weekly-learning] Stage A too-short の書き換え失敗（${i}〜${i + chunk.length}件目）:`, upErr.message); break; }
+      autoRejected += chunk.length;
     }
+    if (shortAll.length > shortIds.length) console.log(`[weekly-learning] Stage A too-short: ${shortIds.length}件（上限 ${SHORT_REJECT_MAX}・残り ${shortAll.length - shortIds.length}件は次の週）`);
   }
 
   // Stage B: 自動昇格（apply_count≥5 + correct_rate≥70%）

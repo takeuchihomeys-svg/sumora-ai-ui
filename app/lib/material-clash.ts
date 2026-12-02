@@ -40,7 +40,8 @@ type Env = Record<string, string | undefined>;
 /** 既定 off。shadow で記録（on と書いても記録だけ＝同じ。道を変える形は作らない） */
 export function materialClashMode(env: Env = typeof process !== "undefined" ? process.env : {}): "off" | "shadow" {
   const v = (env.BRAIN_MATERIAL_CLASH ?? "").trim().toLowerCase();
-  return v === "shadow" || v === "on" ? "shadow" : "off";
+  // 2026-11-29 作業員L（統括役の決め・竹内さんの決まり「記録だけは試験しない」）: 記録だけ＝既定 shadow（=off で止まる）。situation_now.conflicts と meta.material_clash に残すだけ（書き手の注記・プロンプトは読まない）
+  return v === "off" ? "off" : "shadow";
 }
 
 /** いつも出る手順・一覧・出力の指定・会話の要約の塊（全部の番に出る＝見分けにならない）。見出しの頭で比べる */

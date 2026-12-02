@@ -13,7 +13,7 @@ assert.deepEqual(costItemsFromText("お見積もりです\n初期費用: 250,000
 assert.deepEqual(costItemsForRecord({ index: 0, source: "cost_notes" }, { aixType: "estimate_sheet", generatedText: "", propCostNotes: [note] }, 1)?.source, "cost_notes");
 assert.equal(costItemsForRecord({ index: 0, source: "aix_text" }, { aixType: "estimate_sheet", generatedText: "礼金: 70,000円" }, 2), null, "本文の行は物件が1件の時だけ");
 assert.equal(costItemsForRecord({ index: 0, source: "aix_no_items" }, { aixType: "estimate_sheet", generatedText: "お送りします" }, 1), null);
-assert.equal(estimateRecordCostItemsOn({}), false, "書くのは既定 off（列を当てた後に on）");
+assert.equal(estimateRecordCostItemsOn({}), true, "11/29 から既定 on（列は本番にある・記録だけ）"); assert.equal(estimateRecordCostItemsOn({ ESTIMATE_RECORD_COST_ITEMS: "off" }), false);
 // 読む側
 assert.equal(estimateItemsOn({}), false, "読むのは既定 off");
 assert.equal(costItemsText([{ label: "礼金", yen: 70000 }, { label: "仲介", yen: 77000 }], "cost_notes"), "内訳（記録の分） 仲介 77,000円・礼金 70,000円");

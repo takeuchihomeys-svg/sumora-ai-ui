@@ -9,10 +9,12 @@
 //   既定 off（入れる INFO_FILL_MAP=on）。
 import type { RouteNodeId } from "./apply-route-map";
 
+import { stagedOn, STAGE_OFF } from "./switch-stage"; // 2026-11-29 作業員L: 段階で読む（#870）
 type Env = Record<string, string | undefined>;
 export function infoFillMapOn(env?: Env): boolean {
   const e = env ?? (typeof process !== "undefined" ? process.env : {});
-  return (e.INFO_FILL_MAP ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員L（台帳 #870・竹内さんの決め 11/27「on の部品は段階で読む」）: 今の読み（=== "on"＝既定 off）と同じ答えを段階で読む
+  return stagedOn("INFO_FILL_MAP", e, STAGE_OFF);
 }
 
 /** 情報の項目（名前は判断の根拠のメモ・作業員16 の型の表と揃える時はここだけ直す） */

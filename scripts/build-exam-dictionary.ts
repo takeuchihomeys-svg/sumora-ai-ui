@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { SWITCH_REACH, onSwitchesOfMeta } from "./lib/exam-switch-reach";
-import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, snapshotHas } from "./lib/exam-snapshot-need";
+import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, snapshotHas, rowMarksOf, writerMarkTable } from "./lib/exam-snapshot-need";
 import { loadLearnedReach } from "./lib/exam-learned-reach";
 import { readMaterialRuns, inferSwitchMaterialEffects } from "./lib/exam-material-effect";
 import { readObs } from "./lib/exam-flake";
@@ -25,8 +25,9 @@ export function readRunsWithMarks(dir: string): { runs: Array<InferRun & { label
     let txt = ""; try { txt = readFileSync(join(dir, f), "utf8"); } catch { continue; }
     const rowsFull: Array<{ id: string; marks: Record<string, unknown> }> = [];
     for (const l of txt.split("\n")) {
-      if (!l.includes('"material_marks"')) continue;
-      try { const r = JSON.parse(l) as { id?: string; error?: string; brain?: { material_marks?: Record<string, unknown> | null } | null }; if (r.id && !r.error && r.brain?.material_marks) rowsFull.push({ id: r.id, marks: r.brain.material_marks }); } catch { /* 飛ばす */ }
+      if (!l.includes('"material_marks"') && !l.includes('"marks"')) continue;
+      // 2026-11-29 作業員L（#884）: 書き手の側の印（draft.marks）も合わせて読む
+      try { const r = JSON.parse(l) as { id?: string; error?: string; brain?: { material_marks?: Record<string, unknown> | null } | null; draft?: { marks?: Record<string, unknown> | null } | null; writerMarks?: Record<string, unknown> | null }; const mk = rowMarksOf(r); if (r.id && !r.error && mk) rowsFull.push({ id: r.id, marks: mk }); } catch { /* 飛ばす */ }
     }
     if (!rowsFull.length) continue;
     const keysOf = (m: Record<string, unknown>) => Object.entries(m).filter(([, v]) => Number(v) > 0).map(([k]) => k);
@@ -73,7 +74,7 @@ if (require.main === module) {
     for (const r of rr.runs) { const js = jobSw.get(r.label) ?? jobSw.get(r.label.replace(/-p\d+$/, "")); (r as { switches: readonly string[] }).switches = js && js.length ? js : r.switches.filter((x) => !common.has(x)); } }
   const EMPTY = new Set<string>();
   const inferred = inferSwitchMarks(rr.runs, (id) => rr.offMarks.get(id) ?? EMPTY);
-  const handMarks: Record<string, string> = { ...Object.fromEntries(Object.entries(SWITCH_REACH as Record<string, { mark?: string }>).filter(([, v]) => v.mark).map(([k, v]) => [k, v.mark as string])), ...SWITCH_TARGET_MARK };
+  const handMarks: Record<string, string> = { ...Object.fromEntries(Object.entries(SWITCH_REACH as Record<string, { mark?: string }>).filter(([, v]) => v.mark).map(([k, v]) => [k, v.mark as string])), ...writerMarkTable() /* 2026-12-01: A の書き手の段の印（row.writerMarks） */, ...SWITCH_TARGET_MARK };
   const marksOfSw = (sw: string) => [...new Set([handMarks[sw], ...(inferred[sw] ?? []).map((m) => m.mark)].filter(Boolean) as string[])];
   const onRuns: Record<string, Record<string, boolean>> = {};
   for (const r of rr.runs) for (const sw of r.switches) { const ms = marksOfSw(sw); if (!ms.length) continue; const o = (onRuns[sw] ??= {}); for (const row of r.rows) o[row.id] = o[row.id] || ms.some((k) => row.marks.includes(k)); }

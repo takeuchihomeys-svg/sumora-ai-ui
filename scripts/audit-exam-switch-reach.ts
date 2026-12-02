@@ -9,6 +9,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { execSync } from "node:child_process";
 import { switchReachOf, onSwitchesOfMeta, REACH_JA, type ReachRow } from "./lib/exam-switch-reach";
+import { rowMarksOf } from "./lib/exam-snapshot-need";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const dir = arg("dir", "scripts/brain-exam/results");
@@ -29,8 +30,8 @@ for (const label of labels) {
   const meta = existsSync(metaPath) ? JSON.parse(readFileSync(metaPath, "utf8")) : null;
   const on = arg("switches") ? arg("switches").split(",").map((s) => s.trim()).filter(Boolean) : onSwitchesOfMeta(meta);
   const rows: ReachRow[] = readFileSync(join(dir, `${label}.jsonl`), "utf8").split("\n").filter(Boolean).map((l) => {
-    const r = JSON.parse(l) as { id: string; brain?: { material_marks?: Record<string, number> | null } | null; ledger?: { inserted?: Record<string, number> } | null };
-    return { id: r.id, marks: r.brain?.material_marks ?? null, ledger: r.ledger?.inserted ?? null, metaKeys: Object.entries((r.brain ?? {}) as Record<string, unknown>).filter(([, v]) => v != null && v !== "").map(([k]) => k) };
+    const r = JSON.parse(l) as { id: string; brain?: { material_marks?: Record<string, number> | null } | null; draft?: { marks?: Record<string, unknown> | null } | null; writerMarks?: Record<string, unknown> | null; ledger?: { inserted?: Record<string, number> } | null };
+    return { id: r.id, marks: rowMarksOf(r) as Record<string, number> | null /* 2026-11-30 作業員L: 書き手の側の印（draft.marks・writerMarks）も見る */, ledger: r.ledger?.inserted ?? null, metaKeys: Object.entries((r.brain ?? {}) as Record<string, unknown>).filter(([, v]) => v != null && v !== "").map(([k]) => k) };
   });
   const reach = switchReachOf(on, rows, headHas(meta?.head ?? null));
   out.push({ label, head: meta?.head ?? null, problems: new Set(rows.map((r) => r.id)).size, reach });

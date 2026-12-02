@@ -52,12 +52,26 @@ t("状態: 親が off・読む側が off・欄が全部空・空が多い・つ�
   assert.equal(rowStatus(row({ switches: ["T"], onWhen: { T: ["on"] } }), sw({ T: "log" }), {}).status, "parent_off");
   assert.equal(rowStatus(row({ fill: { src: "rag", name: "r" } }), sw({}), {}).status, "unknown");
   assert.equal(rowStatus(row({ producer: "（無い）" }), sw({}), {}).status, "broken");
+  // 2026-11-29 作業員L: 数を待つ部品（supplyMin）は材料が min 未満の間は on 待ち・数がそろえば今までどおり測る・数を読めなければ今までどおり
+  { const sr = row({ supplyMin: { table: "t", min: 10, why: "w" } }); assert.equal(rowStatus(sr, sw({}), { "x.y": { rate: 0, n: 10 } }, { "x.y": 2 }).status, "parent_off"); assert.match(rowStatus(sr, sw({}), { "x.y": { rate: 0, n: 10 } }, { "x.y": 2 }).why, /2\/10/); assert.equal(rowStatus(sr, sw({}), { "x.y": { rate: 0, n: 10 } }, { "x.y": 12 }).status, "broken"); assert.equal(rowStatus(sr, sw({}), { "x.y": { rate: 0, n: 10 } }).status, "broken"); }
 });
 t("meta の欄の空の割合・道の読み", () => {
   assert.equal(nonEmptyAt({ a: { b: [1] } }, "a.b"), true);
   assert.equal(nonEmptyAt({ a: { b: [] } }, "a.b"), false);
   const f = metaFills([{ conductor_focus: { focus: "answer" } }, {}]);
   assert.deepEqual(f["conductor.focus"], { rate: 0.5, n: 2 });
+});
+t("2026-11-30 その係が動く番だけを分母にする（conductor.aix_desk は reply_mode=aix の番だけ）", () => {
+  const ms = [{ reply_mode: "aix", action: "a", aix_desk: { pick: "x" } }, { reply_mode: "aix", action: "b" }, { reply_mode: "aix", action: "" }, { reply_mode: "auto_reply" }, {}];
+  const f = metaFills(ms);
+  assert.deepEqual(f["conductor.aix_desk"], { rate: 0.5, n: 2 }, "AIX の番2つのうち1つ（全部の5番で割ると 20%）");
+  assert.deepEqual(f["conductor.focus"].n, 5, "denomWhere の無い行は今まで通り全部の番");
+  assert.deepEqual(metaFills([{ reply_mode: "auto_reply" }])["conductor.aix_desk"], { rate: 0, n: 0 }, "AIX の番が無い時は n 0（測れない側）");
+  // 道の後の狙い（read.aims_after・conductor.aims）: AIX の道の番（reply_mode=aix かつ action あり）は外す・AIMS_AFTER_AIX_TOO の印がある AIX の番は入れる
+  const am = [{ reply_mode: "auto_reply", turn_aims_after: { aim: "a" } }, { reply_mode: "auto_reply" }, { reply_mode: "aix", action: "property_send" }, { reply_mode: "aix", action: "" , turn_aims_after: { aim: "b" } }, { reply_mode: "aix", action: "x", material_marks: { aims_after_aix: 1 }, turn_aims_after: { aim: "c" } }];
+  const fa = metaFills(am);
+  assert.deepEqual(fa["read.aims_after"], { rate: 0.75, n: 4 }, "AIX の道の番1つを外して 3/4");
+  assert.deepEqual(fa["conductor.aims"], fa["read.aims_after"]);
 });
 t("要約の1行（先週からの増減）と md（切れている行が一番上・段ごと）", () => {
   const results = [{ id: "read.brain", status: "broken" as const, why: "w", fill: 0, fillN: 3, offSwitches: [], offReaders: [] }, { id: "in.messages", status: "connected" as const, why: "", fill: 1, fillN: 3, offSwitches: [], offReaders: [] }];

@@ -70,6 +70,10 @@ type Row = {
   // 2026-11-23 作業員A: --convs=<会話の頭8字,…> の時は、その会話だけを会話ごとに読む（全件の読みをしない＝昼でも日数を絞らない）
   const CONVS = arg("convs", "").split(",").map((x) => x.trim()).filter(Boolean);
   if (h >= 9 && h < 22 && !process.argv.includes("--force") && !CONVS.length) { days = Math.min(days, 2); maxConv = Math.min(maxConv, 10); console.log(`営業時間なので --days=${days} --max-conv=${maxConv} に絞った`); }
+  // 2026-11-29 作業員L（竹内さん「竹内さん本人の番は過去の LINE を見たら良い」・統括役の決め）: --since=YYYY-MM-DD（JST の0時から）で窓を日付で決める（--days より先）。
+  //   本人の通は9月が一番多い・材料はブレインの記録 9/5〜・行動台帳 9/14〜でそろう＝晩の仕事は --since=2026-09-01
+  const sinceArg = arg("since", "");
+  if (/^\d{4}-\d{2}-\d{2}$/.test(sinceArg) && !(h >= 9 && h < 22 && !process.argv.includes("--force") && !CONVS.length)) days = Math.ceil((Date.now() - Date.parse(`${sinceArg}T00:00:00+09:00`)) / 86_400_000);
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
   const skip = new Set<string>(TEST_CONVERSATION_IDS);
   let convs: string[];
@@ -77,8 +81,10 @@ type Row = {
     convs = [];
     for (const p of CONVS) { const { data } = await sb.from("conversations").select("id").like("id", `${p}%`).limit(1); const id = (data?.[0] as { id?: string } | undefined)?.id; if (id && !skip.has(id)) convs.push(id); }
   } else {
-    const { data: tk, error } = await sb.from("messages").select("conversation_id").eq("sender", "staff").in("staff_writer", ALL_WRITERS ? ["takeuchi", "employee"] : ["takeuchi"]).gte("created_at", since).limit(40000);
-    if (error) throw new Error(error.message);
+    // 2026-11-29 作業員L（統括役の頼み・1,000行の上限）: limit(40000) でも1回 1,000行で切れ、60日の竹内さんの通 2,059行のうち 1,000行・会話 105 しか読めていなかった
+    //   （全部読むと会話 168・前に無かった会話 63）＝駅ごとの元の数（地図の一致）の元が欠けていた。1,000行ずつ全部読む（scripts/lib/fetch-all-rows.ts）
+    const { fetchAllRows } = await import("./lib/fetch-all-rows");
+    const tk = await fetchAllRows<{ conversation_id: string }>((f, t) => sb.from("messages").select("conversation_id").eq("sender", "staff").in("staff_writer", ALL_WRITERS ? ["takeuchi", "employee"] : ["takeuchi"]).gte("created_at", since).order("id").range(f, t), { label: "route-progress staff 通" });
     convs = [...new Set(((tk ?? []) as Array<{ conversation_id: string }>).map((r) => r.conversation_id))].filter((c) => !skip.has(c)).slice(0, maxConv);
   }
   const rows: Row[] = [];

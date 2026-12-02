@@ -178,7 +178,7 @@ export type TodoBuildOptions = { conductor?: TodoConductor | null; /** 2026-11-2
  *   ② STAFF_TODO_OLD_PROMISES=on: 外した古い未履行の約束を、リストの末尾に「古い約束」としてまとめて出す（スタッフに見える変わり＝竹内さんの確認の後）
  */
 export const todoCloseBySentOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.STAFF_TODO_CLOSE_BY_SENT ?? "").trim().toLowerCase() === "on";
-export const todoOldPromisesOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.STAFF_TODO_OLD_PROMISES ?? "").trim().toLowerCase() === "on";
+export const todoOldPromisesOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.STAFF_TODO_OLD_PROMISES ?? "").trim().toLowerCase() !== "off"; // 2026-11-29 作業員L（竹内さん 11/29「全部推奨で」・確認の一覧 【2】果たすまで残す）: 既定 on（=off で止まる）
 export type StalePromise = { id: number; conversationId: string; header: string; eventType: string | null; kindLabel: string; task: string; createdAt: string; dueAt: string; openDays: number };
 export const OLD_PROMISES_MAX = 10;
 
@@ -232,7 +232,7 @@ export type TodoCustomer = {
 /** 見出しに付ける印（申込歴あり＝アツいお客様） */
 // 2026-10-21 竹内さんの決定（414dc9d4）: 印は【申込歴あり】（旧「🔥申込歴あり（再探し）」）。札・ターゲットと同じ文字（reapply-customer.REAPPLY_MARK_TEXT）
 export const REAPPLY_HEADER_MARK = "【申込歴あり】";
-export type TodoList = { atMs: number; customers: TodoCustomer[]; openCount: number; doneCount: number; skipped: Record<string, number>; screening?: string[]; targetsMerged?: boolean; /** #667: 14営業日を過ぎて外した約束（collectStale か STAFF_TODO_OLD_PROMISES=on の時だけ） */ stalePromises?: StalePromise[] };
+export type TodoList = { /** 2026-11-30 作業員L（#664 ⑤）: 期限が近い約束・週末の約束の段（PROMISE_DUE_SOON_TODO・PROMISE_WEEKEND_TODO が on の時だけ読み手が入れる） */ promiseReminders?: string[]; atMs: number; customers: TodoCustomer[]; openCount: number; doneCount: number; skipped: Record<string, number>; screening?: string[]; targetsMerged?: boolean; /** #667: 14営業日を過ぎて外した約束（collectStale か STAFF_TODO_OLD_PROMISES=on の時だけ） */ stalePromises?: StalePromise[] };
 
 // ─── 小さな道具 ────────────────────────────────────────────────────────
 const t = (iso: string | null | undefined) => { const v = Date.parse(iso ?? ""); return Number.isFinite(v) ? v : NaN; };
@@ -986,6 +986,7 @@ function renderList(list: TodoList, mode: RenderMode): string {
   }
   // #667 ②（STAFF_TODO_OLD_PROMISES=on）: 14営業日を過ぎて外した未履行の約束を末尾にまとめて（古い順・上限 OLD_PROMISES_MAX）
   if (todoOldPromisesOn() && list.stalePromises?.length) out.push(...oldPromisesLines(list.stalePromises));
+  if (list.promiseReminders?.length) out.push(...list.promiseReminders); // 2026-11-30 作業員L（#664 ⑤・既定 off＝読み手が入れない）
   out.push("", list.openCount === 0 ? "🎉 全部✅！" : `残り ${list.openCount}件／済み ${list.doneCount}件（✅=済み・☑=確認済み物件なし・（●日）=経過日数）`);
   if (list.openCount > 0) {
     out.push("済んだら「✅3」「✅3 5」や「〇〇さん 完了」とこのグループに返すと✅になります（LINE で送った物は自動で✅）");

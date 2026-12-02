@@ -1,0 +1,47 @@
+// scripts/lib/morning-cache-lines.ts — 朝の1枚（self-improve）の、晩の置き場（exam-cache）のファイルから作る行をまとめて並べる（作業員L・2026-11-30・ファイルだけ読む・DB なし）
+//   統括役の頼み（11/30 15:57）: 今日足した物が全部そろって、決まった並びで出るか。並び:
+//     一番上: ①完成度の1行 ②今日いちばん弱い所 上位3
+//     本文:   ③穴の集め口（gap-intake）④新しい土台・地図の候補 ⑤竹内さんへの質問の貯め口（書くはずの数）⑥台帳の on と本番 ⑦輪の表 ⑧分野ごとの閉じる ⑨A の朝の1枚（morning-a.md）への道
+//   どれも 36時間より古いファイルは出さない（前の晩の物を今日の物と取り違えない）。
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+const FRESH_MS = 36 * 3_600_000;
+type J = Record<string, unknown> & { at?: string };
+const rd = (dir: string, f: string): J | null => { try { return JSON.parse(readFileSync(join(dir, f), "utf8")) as J; } catch { return null; } };
+const fresh = (j: J | null, now: number): j is J => !!j && typeof j.at === "string" && now - Date.parse(j.at) < FRESH_MS;
+
+export function morningCacheLines(dir: string, now = Date.now()): { top: string[]; body: string[] } {
+  const top: string[] = [], body: string[] = [];
+  const cpl = rd(dir, "completeness.json");
+  if (fresh(cpl, now) && typeof cpl.morning === "string") top.push(cpl.morning);
+  const gi = rd(dir, "gap-intake.json");
+  const giFresh = fresh(gi, now);
+  if (giFresh && typeof gi!.morningWeak === "string") top.push(gi!.morningWeak as string);
+  if (giFresh && typeof gi!.morning === "string") body.push(...(gi!.morning as string).split("\n").filter(Boolean));
+  const oq = rd(dir, "owner-questions-pending.json");
+  if (fresh(oq, now)) {
+    const rows = (oq.rows ?? []) as Array<{ topic?: string }>;
+    const by: Record<string, number> = {}; for (const r of rows) by[r.topic ?? "-"] = (by[r.topic ?? "-"] ?? 0) + 1;
+    body.push(`- 竹内さんへの質問の貯め口（owner_questions・記録だけ＝書くはずの行）: ${rows.length}${rows.length ? `（${Object.entries(by).map(([k, v]) => `${k} ${v}`).join("・")}）` : ""}・owner-questions-pending.json`);
+  }
+  const lop = rd(dir, "ledger-on-prod.json");
+  if (fresh(lop, now) && typeof lop.morning === "string") body.push(`${lop.morning}${typeof lop.lifeAt === "string" && now - Date.parse(lop.lifeAt) > FRESH_MS ? "（⚠ スイッチの一生の表が古い）" : ""}`);
+  const loop = rd(dir, "loop-table.json");
+  if (fresh(loop, now) && typeof loop.morning === "string") body.push(loop.morning);
+  const dc = rd(dir, "domain-close.json");
+  if (fresh(dc, now) && typeof dc.morning === "string") body.push(dc.morning);
+  // 2026-12-01 作業員D: 竹内さんの決めと試験の照らし・効いた直しの型を広げる案
+  for (const f of ["decision-exam-align.json", "fix-pattern-spread.json", "asks-map.json", "mechanism-candidates.json"]) { const j = rd(dir, f); if (fresh(j, now) && typeof j!.morning === "string") body.push(j!.morning as string); }
+  // 2026-12-01 作業員D: ストレージの見張り（空きが線を切った時は一番上へ）
+  { const j = rd(dir, "storage-watch.json"); if (fresh(j, now) && typeof j!.morning === "string") ((j!.morning as string).includes("⚠") ? top : body).push(j!.morning as string); }
+  try {
+    const nights = readdirSync(dir).filter((f) => /^night-a-/.test(f) && existsSync(join(dir, f, "morning-a.md"))).sort();
+    const last = nights.pop();
+    if (last) {
+      const p = join(dir, last, "morning-a.md");
+      if (now - statSync(p).mtimeMs < FRESH_MS) { const n = readFileSync(p, "utf8").split("\n").filter((l) => l.trim()).length; body.push(`- A の朝の1枚（morning-a.md・${n}行）: ${p}`); }
+    }
+  } catch { /* 置き場が無い */ }
+  return { top, body };
+}

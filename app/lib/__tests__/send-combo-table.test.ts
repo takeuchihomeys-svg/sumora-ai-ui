@@ -5,7 +5,7 @@ import { pickSendCombo, routeOfMeta, sendComboRecord, sendComboMode, sendComboDi
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean) => { if (ok) pass++; else { fail++; console.error(`NG ${n}`); } };
 
-t("既定 off は何も足さない", sendComboMode({}) === "off" && sendComboRecord({ reply_mode: "aix", action: "condition_hearing" }, { firstContact: true }, {}) === null);
+t("=off は何も足さない（11/29 から既定 shadow）", sendComboMode({ SEND_COMBO_TABLE: "off" }) === "off" && sendComboRecord({ reply_mode: "aix", action: "condition_hearing" }, { firstContact: true }, { SEND_COMBO_TABLE: "off" }) === null && sendComboMode({}) === "shadow");
 t("shadow で記録", sendComboMode({ SEND_COMBO_TABLE: "shadow" }) === "shadow");
 // 道は meta から読むだけ
 t("道: AIX", routeOfMeta({ reply_mode: "aix", action: "estimate_sheet" }) === "aix");

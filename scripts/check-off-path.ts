@@ -14,6 +14,7 @@ import { isTestConversation, isNoLineTestConversation } from "../app/lib/test-co
 import { addFoundGaps } from "./lib/found-gap-ledger";
 import { isPostApplyStatus } from "../app/lib/llm-alt-provider";
 import { isConfirmedViewingEvent } from "../app/lib/viewing-confirmed";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 export type OffPath = { id: string; label: string; owner: string; n: number; off: number; rate: number | null; why: string; convs: string[]; note?: string };
 const DAY = 86_400_000;
@@ -57,7 +58,7 @@ export async function checkOffPath(sb: SupabaseClient, nowMs = Date.now()): Prom
 
   // 返信: 下書きが無かった番
   //   スタッフが文を送った番だけ（AIX だけで返した番は AIX の道を通っている）・申込以降の会話は除く（下書きをわざと作らない）
-  const { data: wt } = await sb.from("line_watch_turns").select("conversation_id, draft_first, draft_sentinel, staff_texts, conv_status").gte("customer_turn_at", d7).not("staff_first_at", "is", null).limit(3000);
+  const { data: wt } = await fetchAllRowsResult((f, t) => sb.from("line_watch_turns").select("conversation_id, draft_first, draft_sentinel, staff_texts, conv_status").gte("customer_turn_at", d7).not("staff_first_at", "is", null).order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(3000)） */);
   const turns = ((wt ?? []) as Array<{ conversation_id: string; draft_first: string | null; draft_sentinel: string | null; staff_texts: unknown; conv_status: string | null }>).filter((t) => !isTest(t.conversation_id) && !isPostApplyStatus(t.conv_status) && Array.isArray(t.staff_texts) && t.staff_texts.length > 0);
   //   2026-11-21 実物で照らした（2cb0feb7 ほか）: 下書きの代わりに印（[AIX誘導中]・[返信不要]）がある番はブレインが判断した＝主な道の中（返信か AIX かの外れは見張りの一致で数える）。印も下書きも無い番だけ道の外
   const noDraft = turns.filter((t) => !t.draft_first && !t.draft_sentinel);

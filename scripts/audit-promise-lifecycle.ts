@@ -8,6 +8,7 @@
 //   会話の文は出さない（伏せた形の頭だけ・会話は頭8字）。
 // 実行: npx tsx scripts/audit-promise-lifecycle.ts --kinds=<kinds.json> --b1=<b1.json> --done=<done-at.json> [--spec=scripts/brain-exam/spec.json]
 import { readFileSync, readdirSync, statSync } from "node:fs";
+import { overdueReachOf, type ReachLog } from "./lib/promise-overdue-reach";
 import { join } from "node:path";
 
 const argv = process.argv.slice(2);
@@ -22,6 +23,8 @@ export const HOLE_GUESS: Record<string, string> = {
   お申込: "申込以降に寄る（申込の手配）", "（動詞なし）": "動詞の取り出しが外れた（割引・条件に加える・探し続ける）",
 };
 
+// 2026-11-30 作業員L（#664 ④）: --odp=<json>（scripts/dump-decision-odp.ts・判断の記録の digest.odp）があれば、期限を過ぎた約束がその間のブレインの番に渡ったかを数える
+const odpFile = rd(arg("odp"));
 const kinds = rd(arg("kinds")), b1 = rd(arg("b1")), done = rd(arg("done")), spec = rd(arg("spec", "scripts/brain-exam/spec.json"));
 if (!kinds || !b1) { console.error("--kinds と --b1 の JSON が要る"); process.exit(1); }
 type KRow = { type: string; bucket?: string | null; key?: string | null; shape?: string | null; fact?: boolean; calendar?: boolean };
@@ -45,7 +48,8 @@ console.log(`| ① 見つける | 種類が付いた ${typed.length}・網の外
 console.log(`| ② 期日 | 約束の文に期限あり ${words}・72時間の決めで見た ${b1r.length - words} | 文に期限 ${pct(words, b1r.length)} | B1 の deadlineBy |`);
 const fact = typed.filter((r) => r.fact).length, cal = typed.filter((r) => r.calendar).length;
 console.log(`| ③ 記録 | 行動台帳 ${fact}・カレンダー ${cal}（種類の付いた ${typed.length} のうち） | 台帳 ${pct(fact, typed.length)}・カレンダー ${pct(cal, typed.length)} | audit-promise-kinds の記録の有無 |`);
-console.log(`| ④ 統括 | 期限を過ぎた約束を統括に渡す（CONDUCTOR_OVERDUE_PROMISES 既定 on） | 渡った数の物差しが無い | 読む所はある・番ごとに渡ったかを数える欄が無い |`);
+const reach = odpFile ? overdueReachOf(b1r as never, ((odpFile.rows ?? []) as ReachLog[]), Date.parse(String(odpFile.at ?? "")) || Date.now()) : null;
+console.log(reach ? `| ④ 統括 | 期限を過ぎた約束 ${reach.windows}・その間にブレインの番があった ${reach.withTurn}・渡った ${reach.reached} | ${pct(reach.reached, reach.withTurn)} | digest.odp（CONDUCTOR_OVERDUE_PROMISES 既定 on）・渡っていない例 ${reach.missed.slice(0, 3).map((m) => `${m.conv} ${m.kind}`).join("・") || "なし"} |` : `| ④ 統括 | 期限を過ぎた約束を統括に渡す（CONDUCTOR_OVERDUE_PROMISES 既定 on） | --odp が無い | 判断の記録の odp を渡すと数える（scripts/dump-decision-odp.ts） |`);
 console.log(`| ⑤ 果たす | 期限内 ${inTime}（判定 ${judged.length}） | ${pct(inTime, judged.length)} | B1 |`);
 if (done) console.log(`| ⑥ 閉じる | 果たした時刻あり ${done.withTime}・時刻なし ${done.noTime}（${done.rows}行） | ${pct(done.withTime, done.rows)} | list-done-at-backfill |`);
 console.log(`| ⑦ 見張り | 期限を過ぎて果たしていない約束を見張りの窓で取りこぼした 0（core:window_miss:promise.14d） | — | 毎朝の1枚（quality_daily） |`);
@@ -103,6 +107,7 @@ for (const [k, xs] of [...by].sort((a, b) => b[1].length - a[1].length)) {
     const kv: Array<[string, number | null, number]> = [
       ["find_miss", v(rest.length, scope), scope], ["due_words", v(words, b1r.length), b1r.length], ["record_fact", v(fact, typed.length), typed.length], ["record_calendar", v(cal, typed.length), typed.length],
       ["kept_in_time", v(inTime, judged.length), judged.length], ["closed_with_time", done ? v(done.withTime, done.rows) : null, done?.rows ?? 0],
+      ["conductor_reach", reach ? v(reach.reached, reach.withTurn) : null, reach?.withTurn ?? 0],
       ["exam_promise_covered", v(pr.covered, pr.asks), pr.asks], ["exam_promise_route", v(pr.route, pr.asks), pr.asks],
     ];
     const rowsQ = kv.filter(([, x]) => x != null).map(([k, x, n]) => ({ day, metric: `promise_life:${k}`, scope: "all", value: x as number, n, source: "scripts/audit-promise-lifecycle.ts" }));

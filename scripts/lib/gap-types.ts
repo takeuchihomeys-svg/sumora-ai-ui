@@ -7,12 +7,14 @@
 
 /** P0（絶対的な考え方）の外れの3つの元 ＋ 分からない（捨てずに分析する） */
 //   counting＝数え方の誤り（統括の判断の外れ checkConductor の CAUSE と同じ言葉）
-export type GapCause = "material" | "misread" | "aix_turn_as_reply" | "counting" | "unknown";
-export const GAP_CAUSE_JA: Record<GapCause, string> = { material: "材料が届いていない", misread: "場面や決まりの読み違い", aix_turn_as_reply: "AIX の番を返信にした", counting: "数え方の誤り", unknown: "まだ分からない" };
+// 2026-12-01 作業員L（試験の外れの層・scripts/lib/exam-miss-layer.ts）: linkage・conductor・brain・writer を足した
+export type GapCause = "material" | "misread" | "aix_turn_as_reply" | "counting" | "unknown" | "linkage" | "conductor" | "brain" | "writer";
+export const GAP_CAUSE_JA: Record<GapCause, string> = { material: "材料が届いていない", misread: "場面や決まりの読み違い", aix_turn_as_reply: "AIX の番を返信にした", counting: "数え方の誤り", unknown: "まだ分からない", linkage: "試験の外れ・材料が届いていない（連携）", conductor: "試験の外れ・統括の重点の外れ", brain: "試験の外れ・ブレインの判断", writer: "試験の外れ・書き手の文" };
 
 /** どこで見つけたか（今ある見つけ口） */
 //   2026-11-30 統括役の足し: conductor_miss＝統括の判断の外れ（scripts/check-conductor.ts の missOf・CAUSE）／chain_gap＝連鎖の穴（scripts/audit-chain-patterns.ts の型の候補）
-export type GapSource = "found_gap" | "exam_miss" | "scene_grid" | "duty_coverage" | "promise_life" | "reply_miss" | "route_misread" | "conductor_miss" | "chain_gap";
+//   2026-12-01 作業員C（統括役の頼み）: property_map＝物件の地図（scripts/audit-property-map.ts の出し直し・見送りの出し直し・取り違え）
+export type GapSource = "found_gap" | "exam_miss" | "scene_grid" | "duty_coverage" | "promise_life" | "reply_miss" | "route_misread" | "conductor_miss" | "chain_gap" | "property_map";
 /** 閉じ方: 数が減ったか（既定）／率が上がったか（統括の穴＝統括の判断が竹内さんの一手と合った率・場面ごと） */
 export type GapCloseBy = "count_down" | "rate_up";
 export const closeByOfSource = (s: GapSource): GapCloseBy => (s === "conductor_miss" ? "rate_up" : "count_down");
@@ -44,6 +46,8 @@ export type Gap = {
   fixSwitch?: string | null;
   /** 閉じ方（無ければ closeByOfSource(source)） */
   closeBy?: GapCloseBy;
+  /** 2026-11-30: 実物の番（会話の頭8字・お客様の番の時刻）＝試験の問題が無い穴の brain-exam-add の候補（最大5） */
+  samples?: Array<{ conv: string; at: string }>;
 };
 
 const norm = (s: string | null | undefined) => String(s ?? "").normalize("NFKC").replace(/\s+/g, "").toLowerCase().slice(0, 30);
@@ -66,6 +70,7 @@ export function mergeGaps(gs: ReadonlyArray<Omit<Gap, "key"> & { key?: string }>
     if (g0.lastSeen > cur.lastSeen) cur.lastSeen = g0.lastSeen;
     cur.ledgerId = cur.ledgerId ?? g0.ledgerId ?? null;
     cur.fixSwitch = cur.fixSwitch ?? g0.fixSwitch ?? null;
+    if (g0.samples?.length) cur.samples = [...(cur.samples ?? []), ...g0.samples].filter((x, i, xs) => xs.findIndex((y) => y.conv === x.conv && y.at === x.at) === i).slice(0, 5);
     if (cur.cause === "unknown" && g0.cause !== "unknown") cur.cause = g0.cause;
   }
   return [...by.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));

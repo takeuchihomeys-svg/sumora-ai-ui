@@ -38,7 +38,8 @@ function importAll() {
       const rs = readJsonl(join(d, f));
       if (!rs.length) continue;
       // 録音の再生（replay/strict）で回した実行は前の答えの写し＝独立でない。録音の前（10/15 より前）と record は独立
-      let cassette = ""; try { cassette = String((JSON.parse(readFileSync(join(d, `${label}.meta.json`), "utf8")) as { cassette?: string }).cassette ?? ""); } catch { /* meta が無い */ }
+      let cassette = "", layer1Same = false; try { const mj = JSON.parse(readFileSync(join(d, `${label}.meta.json`), "utf8")) as { cassette?: string; layer1Same?: boolean }; cassette = String(mj.cassette ?? ""); layer1Same = mj.layer1Same === true; } catch { /* meta が無い */ }
+      if (layer1Same) continue; // 2026-11-30 作業員L: 戦略の層を固定した回（EXAM_LAYER1_SAME_ANSWER=on）は揺れの数えに入れない
       rows += importLegacyRows(rs, label, undefined, { independent: cassette !== "replay" && cassette !== "strict" }); files++;
     }
   }

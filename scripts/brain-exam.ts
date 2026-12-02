@@ -45,6 +45,7 @@
 // 2026-11-04 作業員1・指揮役の了承: EXAM_CONCURRENCY=<1〜6>（11/04 から既定 4・=1 で今まで通り）… node を増やさずに1つの処理の中で問題を並べる。
 //   レーン＝テスト専用の会話（YUMA2〜YUMA5）1本・1問ずつ（同じ問題の回は同じレーンで順に）。会話の数で実際は4本まで（YUMA は使わない）。
 //   process.env・録音の札・試験の時計はレーンごと（scripts/lib/exam-lane.ts）。DeepSeek 等の 429 を見たら問題の区切りで並べる数を1つ減らす
+import { maskProblemScreening } from "./lib/exam-screening-mask";
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync, appendFileSync, existsSync, readdirSync, mkdirSync, copyFileSync, unlinkSync } from "node:fs";
 import { randomUUID, createHash } from "node:crypto";
@@ -65,7 +66,7 @@ import { decideStageFromDiff, examVersionKey, examStageKeys, STAGE_KEY_VERSION }
 import { fillProblemsFromShared, publishProblems, sharedProblemsEnabled, SHARED_PROBLEMS_DIR } from "./lib/exam-problems-store";
 import { atomicWriteJson } from "./lib/exam-shared-file";
 import { examRefusalLine, baseNowGate, nightStartMs } from "./lib/exam-cost-gate";
-import { cassetteStats as cassetteStatsNow, pinsFromRows, examCacheRoot, type CallRef, type InputDiff } from "./lib/llm-cassette";
+import { cassetteStats as cassetteStatsNow, pinsFromRows, examCacheRoot, layer1SameAnswerOn, type CallRef, type InputDiff } from "./lib/llm-cassette";
 import { examContextText, examProdLayerOk } from "./lib/exam-after-ours";
 import { examEnvFingerprintVsBase, defaultEnvOf, baseDotenvOf, underlayOf, formatEnvFp, envFpMismatchNote } from "./lib/exam-env-fp";
 /** 本当に呼んだ LLM の回数（判定＝名札なしの DeepSeek 直を除く＝ブレイン・下書きの分）。揺れの記録の「独立に回したか」に使う */
@@ -83,7 +84,7 @@ import { planFromMeta, planMessages, afterAixReplyBrief, afterAixDraftHint, type
 import { verifyCopy, type CopyVerdict } from "./lib/exam-copy-check";
 import { isNoLineTestConversation, isTestOnlyConversation, NO_LINE_TEST_CONVERSATIONS } from "../app/lib/test-conversations";
 // 2026-11-05 作業員8（弱い所 314・統括役の了承の 1）: 試験の入力を決まった形に（時計を問題ごとに固定・本番 DB の育つ材料をその日の写しに固定）
-import { frozenSceneNow, frozenClockOn, dbSnapshotOn, installDbSnapshot, snapshotDay, examClockAnchorOn, CLOCK_ANCHOR_LAG_MS, type SnapshotStats } from "./lib/exam-frozen-input";
+import { frozenSceneNow, frozenClockOn, frozenClockAllOn, dbSnapshotOn, installDbSnapshot, snapshotDay, examClockAnchorOn, CLOCK_ANCHOR_LAG_MS, type SnapshotStats } from "./lib/exam-frozen-input";
 import { decideBasePin, defaultOnFromSubjects, touchesExam, nightPinUpdate, type NightlyRecord } from "./lib/exam-base-pin";
 import { essenceOverride } from "./lib/exam-essence";
 import { readLedger, rowFromReusedId } from "./lib/exam-id-ledger";
@@ -266,7 +267,9 @@ type AcceptWhen = { acceptWhen?: { searchExhausted?: string[]; searchExhaustedAs
 function acceptStrictOf(p: { accept: string[]; acceptStrict?: string[] } & AcceptWhen): string[] { return p.acceptStrict?.length ? p.acceptStrict : acceptOf(p); }
 function acceptOf(p: { accept: string[] } & AcceptWhen): string[] { return EXHAUSTED_RULE && p.acceptWhen?.searchExhausted?.length ? p.acceptWhen.searchExhausted : p.accept; }
 /** 10/09: 全力サポートが正解の時は依頼も AIX の文で応える（spec の acceptWhen.searchExhaustedAsks）。それ以外はそのまま */
-function effectiveProblem(p: ExamProblem): ExamProblem {
+function effectiveProblem(p0: ExamProblem): ExamProblem {
+  // 2026-11-29 作業員L（台帳 #885）: 答えに審査の事情が関わらない問題（scripts/lib/exam-screening-mask.ts の名前の表）は、写しの材料の審査の事情を伏せて回す（q005）
+  const p = maskProblemScreening(p0);
   const ea = (p as ExamProblem & AcceptWhen).acceptWhen?.searchExhaustedAsks;
   return EXHAUSTED_RULE && p.acceptWhen?.searchExhausted?.length && ea?.length ? { ...p, asks: ea } : p;
 }
@@ -375,9 +378,11 @@ type ResultRow = {
   /** 10/09: 判断の出どころ（決まり・補正・信号）。brain-core の meta にある物だけ */
   trace?: Record<string, unknown>;
   /** 10/09: 下書き（--draft） */
-  draft?: { text: string | null; skipped?: string; code: string; ok: boolean; asks: boolean[] | null; ng: boolean[] | null; pass: boolean } | null;
+  draft?: { text: string | null; skipped?: string; code: string; ok: boolean; asks: boolean[] | null; ng: boolean[] | null; pass: boolean; marks?: Record<string, number> | null } | null; // marks: 2026-11-29 作業員L（#884）書き手の側の部品の印
   /** 2026-10-29: 下書きの生成に失敗して下書きの段を数えなかった印 */
   draftSkippedNote?: string;
+  /** 2026-11-30 作業員L: EXAM_LAYER1_SAME_ANSWER=on の回（戦略の層を1番目の答えで固定）＝揺れの数えに入れない */
+  layer1Same?: boolean;
   /** 2026-11-30 作業員A（#152）: 書き手の側の記録だけの印（promise_read_unified＝約束の統一の読みを使った回数・promise_read_sites＝所ごと） */
   writerMarks?: Record<string, unknown>;
   ledger?: { inserted: Record<string, number>; errors: string[] };
@@ -763,6 +768,14 @@ async function deepseekJson(sys: string, user: string, modelOverride?: string, o
       const usd1 = pr && j.usage ? (((j.usage.prompt_cache_miss_tokens ?? 0) * pr.in + (j.usage.prompt_cache_hit_tokens ?? 0) * pr.read + (j.usage.completion_tokens ?? 0) * pr.out) / 1e6) * (pr.peakDouble && isDeepseekPeakAt(new Date()) ? 2 : 1) : 0;
       judgeCost.usd += usd1;
       judgeCost.calls++;
+      // 2026-11-29 作業員L（統括役の頼み・試験の費用の数え方の直し）: 判定（DeepSeek 直）は llm_usage_logs に1行も残らず、試験の費用の物差し（exam_cost_by_night）から抜けていた（7日 $4.81）。
+      //   名札 exam_judge で1行残す（本当に呼んだ時だけ・再生と判定の控えは数えない）。止める EXAM_JUDGE_USAGE_LOG=off
+      if ((process.env.EXAM_JUDGE_USAGE_LOG ?? "").trim().toLowerCase() !== "off") {
+        try {
+          const { recordAltUsage } = await import("../app/lib/llm-usage-recorder");
+          recordAltUsage({ model, action: sys.includes("下書きを採点") ? "exam_judge_draft" : "exam_judge", conversationId: null, usage: { input_tokens: j.usage?.prompt_cache_miss_tokens ?? 0, cache_read_input_tokens: j.usage?.prompt_cache_hit_tokens ?? 0, output_tokens: j.usage?.completion_tokens ?? 0 }, status: 200, errorType: null, durationMs: 0, sysHead: sys.slice(0, 80), sysKeyFull: null, maxTokens: null });
+        } catch { /* 記録できなくても判定は続ける */ }
+      }
       judgeCost.tokens.hit += j.usage?.prompt_cache_hit_tokens ?? 0; judgeCost.tokens.miss += j.usage?.prompt_cache_miss_tokens ?? 0; judgeCost.tokens.out += j.usage?.completion_tokens ?? 0;
       // 10/20: 判定（DeepSeek 直）は llm_usage_logs に残らない＝手元の記録（local-llm-spend.jsonl）に足す＝試験のブレインの1日の上限に数える（旧は数えていなかった）
       try { const { appendLocalSpend } = await import("./lib/brain-self-review-io"); appendLocalSpend({ at: new Date().toISOString(), tool: "brain-exam-judge", usd: usd1, calls: 1, model, cacheHit: j.usage?.prompt_cache_hit_tokens ?? 0, cacheMiss: j.usage?.prompt_cache_miss_tokens ?? 0, out: j.usage?.completion_tokens ?? 0, label: LABEL }); } catch { /* 記録の失敗で止めない */ }
@@ -1229,7 +1242,7 @@ async function prepareMainBaseline(): Promise<boolean> {
     ...(examRealGapsOn(mainEnv as Record<string, string | undefined>) ? { sceneTimes: "gaps-day" } : {}),
     // 2026-11-05 作業員8: 時計の固定・DB の材料の写しの回は、今までの前の答えと比べない（取り置きを作り直す・入れた時だけ構成に足す）
     // 2026-11-25 作業員A（#683）: ブレインを呼ぶ直前に時計を合わせ直す回（EXAM_CLOCK_ANCHOR・既定 on）は、合わせ直さない前の答えと比べない（構成に足す＝1回だけ作り直し）
-    ...(frozenClockOn(mainEnv as Record<string, string | undefined>) ? { clock: examClockAnchorOn(mainEnv as Record<string, string | undefined>) ? "frozen-anchor" : "frozen" } : {}),
+    ...(frozenClockOn(mainEnv as Record<string, string | undefined>) ? { clock: `${examClockAnchorOn(mainEnv as Record<string, string | undefined>) ? "frozen-anchor" : "frozen"}${frozenClockAllOn(mainEnv as Record<string, string | undefined>) ? "-all" : ""}` || "frozen" } : {}),
     ...(dbSnapshotOn(mainEnv as Record<string, string | undefined>) ? { dbSnap: "day" } : {}),
     // 判定の決まりを v2 にした回は、v1 で判定した前の答えと比べない（合否の物差しが違う）
     ...(judgeRubricOf() !== "v1" ? { judgeRubric: judgeRubricOf() } : {}),
@@ -1850,7 +1863,7 @@ async function main() {
   }
   console.log(`スイッチの指紋: ${formatEnvFp(ENV_FP)}`);
   // 2026-11-24 作業員L（#670 の子）: 使い方の表の版（相手が openai の時だけ・答案と結果に必ず残す）
-  writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`, JSON.stringify({ providerProfiles: examProfileVersions(process.env), envFp: { hash: ENV_FP.hash, text: ENV_FP.text, pairs: Object.fromEntries(ENV_FP.pairs) }, conv: LANES.length ? LANES.map((l) => l.name).join(",") : (L0.lease?.name ?? "YUMA"), ...(LANES.length ? { concurrency: LANES.length } : {}), layer: LAYER, ledger: USE_LEDGER, draft: DRAFT, stage: STAGE, cassette: CASSETTE_MODE, exhaustedRule: EXHAUSTED_RULE, model, startedAt: new Date().toISOString(), head, floorGaps: Object.keys(gaps).length ? gaps : null, inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null, basis: THINK || null,
+  writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`, JSON.stringify({ ...(layer1SameAnswerOn() ? { layer1Same: true } : {}), providerProfiles: examProfileVersions(process.env), envFp: { hash: ENV_FP.hash, text: ENV_FP.text, pairs: Object.fromEntries(ENV_FP.pairs) }, conv: LANES.length ? LANES.map((l) => l.name).join(",") : (L0.lease?.name ?? "YUMA"), ...(LANES.length ? { concurrency: LANES.length } : {}), layer: LAYER, ledger: USE_LEDGER, draft: DRAFT, stage: STAGE, cassette: CASSETTE_MODE, exhaustedRule: EXHAUSTED_RULE, model, startedAt: new Date().toISOString(), head, floorGaps: Object.keys(gaps).length ? gaps : null, inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null, basis: THINK || null,
     // 10/14 構成のスイッチ（試験の頃の環境変数・BRAIN_*/TWO_STAGE_*/SEARCH_*/TURN_* 等）。答案の比べで「どの構成か」を残す
     switches: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:BRAIN_|TWO_STAGE_|SEARCH_|TURN_|NEXT_PUBLIC_SEARCH_|AIX_|CONFIRM_|REPEAT_|FINAL_CHECK_|PICKUP_|VIEWING_|EXHAUSTED_|ROOM_PHOTO_|CONTRACT_)/.test(k) && !/KEY|SECRET|TOKEN/.test(k)).sort()) }, null, 1));
   console.log(`問題 ${problems.length}・回 ${REPEAT}・${model}・層 ${LAYER}・台帳 ${USE_LEDGER ? "写す" : "写さない"}・下書き ${DRAFT ? `あり（--stage=${STAGE}・${problems.filter((p) => stageOf(p) === "draft").length}問）` : `なし（--stage=${STAGE}）`}・録音 ${CASSETTE_MODE}・判定 ${NO_JUDGE ? "なし" : "DeepSeek"}`);
@@ -1940,6 +1953,9 @@ async function main() {
   // 2026-11-05 作業員1（弱い所 id 298）: EXAM_REPLAY_ELAPSED=on の時は、元の番の「お客様の通 → 最初の送信」の分だけ時計を進めてブレインを回す（経過だけ・確かめの準備の有無は答えなので入れない）
   const REPLAY_ELAPSED = (process.env.EXAM_REPLAY_ELAPSED ?? "").trim().toLowerCase() === "on";
   const FROZEN_CLOCK = frozenClockOn();
+  // 2026-11-30 作業員L（統括役の決め・q353 の追い）: 写しの使い回し（--reuse-fixture）と YUMA のレーンでも時計を元の番の時刻（7日の倍数だけ進めた今）に固定する（EXAM_FROZEN_CLOCK_ALL・既定 off）。
+  //   旧は使い回す回と YUMA では固定せず回した時刻の今で数えた＝昼と夜で【時間情報】の約束の経過（遅れ気味／期限内）が変わり、q353 が昼 3/3・夜 0/3 に割れた
+  const FROZEN_ALL = frozenClockAllOn();
   if (REUSE_FIXTURE || REPLAY_ELAPSED || FROZEN_CLOCK) examClock.installExamClock();
   if (FROZEN_CLOCK) console.log("  時計: 問題ごとに元の番と同じ曜日・時刻の仮の今で回す（借りたテスト用の会話だけ・EXAM_FROZEN_CLOCK=off で止める）");
   const heldNow = (): HeldFixture | null => S().held;
@@ -1994,7 +2010,7 @@ async function main() {
       // 2026-11-05 作業員8: 時計の固定（借りたテスト用の会話だけ・YUMA は共有なので今まで通り・写しの使い回し --reuse-fixture も今まで通り）:
       //   仮の今＝元の番の時刻を7日の倍数だけ進めた今に一番近い過去の時刻（曜日・時刻が元の番と同じ・1週間は同じ値）。文の日付のずらしも同じ日数
       const noShift = !!(p as ExamProblem & { noDateShift?: boolean }).noDateShift;
-      const frozen = FROZEN_CLOCK && !REUSE_FIXTURE && isNoLineTestConversation(S().conv) ? (noShift ? { nowMs: Date.parse(p.at), shiftDays: 0 } : frozenSceneNow(Date.parse(p.at), examClock.realNow())) : null;
+      const frozen = FROZEN_CLOCK && (FROZEN_ALL || (!REUSE_FIXTURE && isNoLineTestConversation(S().conv))) ? (noShift ? { nowMs: Date.parse(p.at), shiftDays: 0 } : frozenSceneNow(Date.parse(p.at), examClock.realNow())) : null;
       const shiftDays = frozen ? frozen.shiftDays : examShiftDays({ diffDays, noDateShift: !!(p as ExamProblem & { noDateShift?: boolean }).noDateShift, mode: process.env.EXAM_DATE_SHIFT,
         texts: [...p.context.map((m) => m.t), p.customer, p.staffText ?? "", ...(p.asks ?? []).flatMap((a) => [a.q, a.point]), ...(p.ng ?? [])] }).days; // 旧: 曜日を変えない（scenario-date-shift.shiftDaysFor と同じ）。10/09: 月の家賃の計算の問題（q060）はずらすと月の言い方（11月分・12月分）と食い違う＝spec の noDateShift
       // 10/09: 日付のずらしを会話・お客様の日だけの言い方・正解（要点・言ってはいけない事）に同じく当てる。判定にはずらした問題（ps）を渡す
@@ -2034,7 +2050,7 @@ async function main() {
       if (frozen) examClock.setExamClockSigned(examClock.realNow() - frozen.nowMs);
       // A: 使い回す回は、1回目に写しを作った時からの経過だけ時計を戻す（通の時刻からの経過を毎回写し直した時と同じに・exam-clock）
       const setupAt = reuse ? reuse.setupAt : examClock.realNow();
-      if (reuse) examClock.setExamClockOffset(examClock.realNow() - reuse.setupAt);
+      if (reuse && !frozen) examClock.setExamClockOffset(examClock.realNow() - reuse.setupAt); // 2026-11-30: 時計を固定した回は固定の今のまま（使い回しの戻しと重ねない）
       const delayMin = (p as { staffDelayMin?: number | null }).staffDelayMin;
       if (REPLAY_ELAPSED && typeof delayMin === "number" && times.length) {
         const target = Date.parse(times[times.length - 1]) + delayMin * 60_000;
@@ -2046,7 +2062,7 @@ async function main() {
       //   off（前の main の答え）の控えが当たらなかった（11/21〜 brain_full 1370組の主な出所が時計 216・時計を含む 876）。
       //   ブレインを呼ぶ直前に、時計を「仮の今＋3分」（最後の通は仮の今＋2分まで）に合わせ直す＝回ごと・off と on で同じ時刻を見る。
       //   時計の固定の回だけ（経過の再生 EXAM_REPLAY_ELAPSED・写しの使い回し --reuse-fixture は今まで通り）。止める: EXAM_CLOCK_ANCHOR=off
-      const anchorBrainClock = () => { if (frozen && !reuse && !(REPLAY_ELAPSED && typeof delayMin === "number") && examClockAnchorOn()) examClock.setExamClockSigned(examClock.realNow() - (frozen.nowMs + CLOCK_ANCHOR_LAG_MS)); };
+      const anchorBrainClock = () => { if (frozen && (!reuse || FROZEN_ALL) && !(REPLAY_ELAPSED && typeof delayMin === "number") && examClockAnchorOn()) examClock.setExamClockSigned(examClock.realNow() - (frozen.nowMs + CLOCK_ANCHOR_LAG_MS)); };
       // 連投の始まり（最後のお客様の通のまとまり）
       let burst = p.context.length; while (burst - 1 >= 0 && p.context[burst - 1].s === "customer") burst--;
       // 2026-10-16 引用返信（ExamMsg の lm/q/img）: 引用された通と引用した通を同じ新しい id でつなぐ（元の LINE の id は使わない）。
@@ -2197,6 +2213,7 @@ async function main() {
           const afterAixHint = AFTER_AIX_DRAFT === "hint" ? (() => { const plan = planFromMeta(meta as never, null) ?? planMessages({ asks: afterAixAsks, finalAix: afterAixKey }); return afterAixDraftHint(afterAixReplyBrief(plan, afterAixKey, afterAixAsks), afterAixKey); })() : "";
           if (AFTER_AIX_DRAFT) row.afterAix = { mode: AFTER_AIX_DRAFT, sentAix: afterAixKey, hint: afterAixHint, aixMsgs: afterAixSegs.length };
           const lastAt = times.length ? Date.parse(times[times.length - 1]) : Date.now();
+          const wmKey = `${p.id}#${rep}#${Math.random().toString(36).slice(2, 8)}`; // 2026-11-29 作業員L（#884）: 書き手の側の印の箱の名前（プロンプトには入らない）
           const afterAixRecent = afterAixSegs.map((t, k) => ({ sender: "staff", text: t, createdAt: new Date(lastAt + (k + 1) * 60_000).toISOString(), isAix: true }));
           const body = {
             message: customer.join(MSG_SEP), customerMessages: customer, state: staffEngaged ? "proposing" : "first_reply", conversationId: S().conv, customerName: "YUMA",
@@ -2204,7 +2221,7 @@ async function main() {
             recentMessages: [...p.context.slice(-25).map((m, k, arr) => ({ sender: m.s, text: texts[p.context.length - arr.length + k], createdAt: times[times.length - arr.length + k], isAix: !!m.aix })), ...afterAixRecent],
             ...(afterAixHint ? { replyHint: afterAixHint } : {}),
             brainMetaDirect: { meta, customerName: "YUMA", conversationDirection: (meta.conversation_direction as Record<string, unknown> | undefined) ?? null, brainAnalyzedAt: new Date().toISOString() },
-            shadowNoWrite: true, testSceneMaterials: "on", testExcludeReplyText: p.staffText ?? "",
+            shadowNoWrite: true, testSceneMaterials: "on", testExcludeReplyText: p.staffText ?? "", examWriterMarksKey: wmKey,
             // 2026-10-15 監査の残り #7: --auto-hint で本番の bg-async と同じ自動の手がかり（replyHint＋replyHintAuto）を渡す（REPLY_HINT_BRAIN=off で旧の上書き）
             ...(flag("auto-hint") ? (() => {
               const lastStaff = [...p.context].reverse().find((m) => m.s === "staff" && !m.aix)?.t ?? "";
@@ -2213,6 +2230,7 @@ async function main() {
             })() : {}),
           };
           let text: string | null = null, skipped: string | undefined;
+          let writerMarks: Record<string, number> | null = null;
           try {
             // 2026-11-04 レーンの時は本文を読み切るまで線の囲いの中（流れの続きで読む DB にもレーンの線を当てる）
             // 2026-11-30 作業員A（#152・統括役の決め）: 下書きの1回を約束の統一の読みの器で包み、書き手の側で読んだ数を答案に残す（row.writerMarks・記録だけ）
@@ -2226,6 +2244,7 @@ async function main() {
               return out;
             }));
             text = got.text; if (got.skipped !== undefined) skipped = got.skipped;
+            writerMarks = (await import("../app/lib/exam-writer-marks")).takeExamWriterMarks(wmKey);
           } catch (e) { skipped = `失敗: ${e instanceof Error ? e.message : String(e)}`.slice(0, 120); }
           // 2026-10-29: 下書きが「生成に失敗」の時（試験の歯止め＝審査の事情・申込以降で Claude が要るのに deepseek-all で止めた 等）は、
           //   下書きの外れに数えない（両側で数えると比べが汚れる・msgplan-draft で main 3回・on 4回）。下書きの段を外し、ブレインの段で採点する
@@ -2243,7 +2262,7 @@ async function main() {
             // 2026-10-16 決まりで判定できる設計知見（費用0）。出どころは問題の会話（日付をずらした物）と条件の行
             const kbHits = KB_RULES_MODE === "off" ? [] : checkKbRules(text, { contextText: texts.join("\n"), pcText: p.pc ? JSON.stringify(p.pc) : "" });
             if (kbHits.length) row.kbRules = kbHits;
-            row.draft = { text, code: dcode, ok: dv.ok, asks: dj?.asks ?? null, ng: dj?.ng ?? null, pass: dv.ok && (!dj || (dj.asks.every(Boolean) && !dj.ng.some(Boolean))) && !(KB_RULES_MODE === "score" && kbHits.length) };
+            row.draft = { text, code: dcode, ok: dv.ok, asks: dj?.asks ?? null, ng: dj?.ng ?? null, pass: dv.ok && (!dj || (dj.asks.every(Boolean) && !dj.ng.some(Boolean))) && !(KB_RULES_MODE === "score" && kbHits.length), ...(writerMarks ? { marks: writerMarks } : {}) };
           } else row.draft = { text: null, skipped: skipped ?? "下書きなし", code: "（下書きなし）", ok: false, asks: null, ng: null, pass: false };
         }
       }
@@ -2297,7 +2316,9 @@ async function main() {
       if (!row.error) donePP.set(p.id, [...(donePP.get(p.id) ?? []), passPathOf(row as never)]);
       doneMaj.set(p.id, [...(doneMaj.get(p.id) ?? []), majoritySigOfRow(row)]);
       // 揺れの記録（共有）。録音の再生だけで出た回は前の答えの写し＝independent=false（安定の証拠に数えない）
-      if (flakeEnabled()) {
+      // 2026-11-30 作業員L（統括役）: 戦略の層を固定した回（EXAM_LAYER1_SAME_ANSWER=on）は揺れの数えに入れない（印を付けて記録しない）
+      if (layer1SameAnswerOn()) row.layer1Same = true;
+      if (flakeEnabled() && !layer1SameAnswerOn()) {
         const st = cassetteStatsNow();
         const independent = !st || st.mode === "record" || nonJudgeReal() > realBefore;
         try { recordObs({ id: p.id, problemHash: B0.problemHash(p), model, codeKey, label: LABEL, rep, at: row.at, sig: sigOfRow(row), pathSig: pathSigOfRow(row), independent }); } catch (e) { console.warn("揺れの記録を書けない:", String(e)); }

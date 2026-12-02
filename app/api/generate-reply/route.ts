@@ -155,6 +155,7 @@ import { fcKeepsBrainSentence } from "@/app/lib/final-check-answer-keep";
 import { runFinalCheck, runFinalCheckWithRevision, runGroundedRevision, runDeterministicChecks, safetyLineIssues, sha1, findUnanchoredConditionEchoes, skeletonBlockCodes, cellElementGaps, type CheckResult, type CheckIssue } from "@/app/lib/final-check";
 // 2026-10-02 竹内「ファイナルチェックが必要かどうかの監査」: 要否の判定（既定は影の運用＝記録だけ・FINAL_CHECK_GATE=on で省く）
 import { runFinalCheckGated, type FinalCheckGateLog } from "@/app/lib/final-check-gated";
+import { putExamWriterMarks, writerMarksOf } from "@/app/lib/exam-writer-marks"; // 2026-11-29 作業員L（#884 書き手の側の印・試験の写しの時だけ）
 import { scoreDraftConfidence, draftConfidenceEnabled } from "@/app/lib/draft-confidence";
 import { sceneKeyOf } from "@/app/lib/line-watch-turn";
 import { duplicateOfSentApplies } from "@/app/lib/final-check-overfire"; // 2026-10-02 DUPLICATE_OF_SENT はお客様が了承・お礼だけの番だけ
@@ -3193,6 +3194,7 @@ async function handleGenerateReply(req: NextRequest) {
   //   draft_pending_at・reply_mode_shadow_logs・closing_strategy_logs・body_block_code・古い判断の再分析 after・申込期間のまとめ）。
   //   body.shadowNoWrite=true かつ isTestConversation の時だけ（本物の会話では無視）。llm_usage_logs（費用）は残る
   let shadowNoWrite = false;
+  let examWriterMarksKey: string | null = null; // 2026-11-29 作業員L（#884）: 試験の係が付けた時だけ（shadowNoWrite の会話だけ）・書き手の側の印を渡す箱の名前
   // 2026-10-07 場面の整理（reply-scene.ts）: テストの会話だけ、場面ごとの材料の取捨を "off"/"on" で上書きして前後を比べる（本番の会話・本番の環境では無視）
   let testSceneMaterials: string | null = null;
   // 同じテストで: 本番の過去の番を再生する時、その番のスタッフの実送信（手本の表に入っている）を手本から外す（答えの写しで一致を水増ししない）
@@ -3300,6 +3302,7 @@ async function handleGenerateReply(req: NextRequest) {
     conversationId = body.conversationId || "";
     includeStopReason = body.includeStopReason === true;
     shadowNoWrite = (body as Record<string, unknown>)[SHADOW_NO_WRITE_FIELD] === true && isTestConversation(conversationId);
+    if (shadowNoWrite) { const k = (body as Record<string, unknown>).examWriterMarksKey; examWriterMarksKey = typeof k === "string" && k ? k.slice(0, 120) : null; }
     // 2026-11-29 作業員A（統括役の頼み・#870）: 段階で読むスイッチ（書き手の COMPOSE_*・2段の FIRST_CONTACT_READY_TWO_STAGE ほか）がこの番の会話で分かれるように、
     //   会話 id と rollout_overrides を入れ物に入れる（brain-core の入口と同じ形・この関数の後の流れで stagedOn が読む）。off と all の段では答えは今と同じ
     if (conversationId) { try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length) ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversationId)); } catch { /* 入れ物なし＝env だけ（今と同じ） */ } }
@@ -6605,6 +6608,8 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
     const autoSendHeaders = {
       ...(conversationId ? { [LLM_CONVERSATION_HEADER]: conversationId } : {}),
       ...(autoSendConversation ? { [LLM_AUTO_SEND_HEADER]: "1" } : {}),
+      // 2026-11-30 作業員L（#670 ①）: 場面ごとの切り替えの表が読む場面（英字・表が off なら何もしない）
+      ...((message ?? "").trim() ? { "x-sumora-scene": resolveReplyScene({ customerText: message ?? "" }).scene } : {}),
       ...(altPostApply || deepseekBlocked ? { [LLM_POST_APPLY_HEADER]: "1" } : {}),
       // 2026-09-26 時刻の線: 判定を通った印（出口の二重の鍵）。blocked・印なしの会話の呼び出しは DeepSeek に回らない
       [LLM_CUTOFF_HEADER]: formatCutoffMark(replyCutMark),
@@ -7914,6 +7919,8 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
               draftHead: (finalDraftText ?? "").trim().slice(0, 200),
             } : null;
             if (finalCheck && tpoDebug) finalCheck.tpo_debug = tpoDebug;
+            // 2026-11-29 作業員L（#884）: 試験の写しの時だけ、書き手の側の部品の印（最終チェックの要否）を試験の係へ（本文・保存する物は変えない）
+            if (shadowNoWrite && examWriterMarksKey) putExamWriterMarks(examWriterMarksKey, writerMarksOf({ gate: finalCheckGateLog }));
             // 2026-10-09 事実の照らしの担当: 自動にしていない会話の下書きにも「根拠なし」の印（日付・時刻・号室・物件名が材料に無い言い切り）を残す（本文は変えない・DRAFT_FACT_GROUNDING=off）
             //   ＋本質の確かめ（H4・H5・H1）と AIX の中身の言い切りの型も同じ所に（見張りで数える）
             if (finalCheck?.tpo_debug && !isTemplateOptimize && (finalDraftText ?? "").trim()) {

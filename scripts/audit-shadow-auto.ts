@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { writeFileSync } from "node:fs";
 import { gateHoles, sceneReadiness, shadowLines, type ShadowTurn } from "../app/lib/shadow-auto-reply";
 import { watchFinalCheckState } from "../app/lib/shadow-auto-gate"; // 見張りの写しは passes に改名して持つ
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 const DAYS = Number(process.argv.find((a) => a.startsWith("--days="))?.slice(7) ?? "30");
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "", { auth: { persistSession: false } });
@@ -17,7 +18,7 @@ let dangerOfEdit: ((d: string | null, s: string | null) => string[]) | null = nu
 try { dangerOfEdit = (req(delegPath) as { dangerOfEdit: (d: string | null, s: string | null) => string[] }).dangerOfEdit; } catch { dangerOfEdit = null; }
 
 async function main() {
-  const { data, error } = await sb.from("line_watch_turns").select("conversation_id, customer_turn_at, brain_action, brain_reply_mode, scene_key, tpo_label, verdict, auto_eligible, draft_last, staff_texts, staff_aix, final_check, conv_status").gte("customer_turn_at", new Date(Date.now() - DAYS * 864e5).toISOString()).limit(5000);
+  const { data, error } = await fetchAllRowsResult((f, t) => sb.from("line_watch_turns").select("conversation_id, customer_turn_at, brain_action, brain_reply_mode, scene_key, tpo_label, verdict, auto_eligible, draft_last, staff_texts, staff_aix, final_check, conv_status").gte("customer_turn_at", new Date(Date.now() - DAYS * 864e5).toISOString()).order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(5000)） */);
   if (error) throw error;
   const turns: ShadowTurn[] = ((data ?? []) as Array<Record<string, unknown>>).map((r) => {
     const staff = Array.isArray(r.staff_texts) ? (r.staff_texts as Array<{ text?: string } | string>).map((x) => (typeof x === "string" ? x : x?.text ?? "")).join("\n") : (r.staff_texts as string | null) ?? null;
