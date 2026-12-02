@@ -11,9 +11,31 @@
 import type { RegisteredConditions, SearchOverride } from "./search-override";
 import { parseConditionSource, type ConditionWriter } from "./condition-history";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
+import { conditionTiersLine, type ConditionTiers } from "./condition-tiers";
 
 type Env = Record<string, string | undefined>;
 // 2026-11-27 作業員A（竹内さんの決め 11/27「これから on にする部品は段階で読む」・stage-coverage の点検）: 今の読み（=== "on"）と同じ答えを段階で読む＝夜の見張りが1段戻せる
+/**
+ * 2026-12-02 夜 作業員A（#820 の続き・統括役の見回り 21:57・PICKUP_SPEC_TIERS 既定 off）: 探す条件の1枚に条件の段（condition_tiers）を載せる。
+ *   今の1枚は登録の行（1つの値）の写しで、条件の段（第一／第二・エリアの基準と「〜も・なども」で足した場所・要確認）を持てない。
+ *   PROPERTY_CONDITION_TIERS を on にすると、検索（拡張・判定の札）は段で探し、【物件ピックアップした】の文は1枚＝行の写しで書く＝ずれる。
+ *   手元の照らし（condition-read-set.json の埋まったフォーム 26件・12/02 夜）: 第二の段 1件（正解と一致）・エリアの基準 1件・足した場所 1件・要確認 6件・家賃の幅の言い方 3件
+ *   が、今の1枚に載らない（行の1つの値として言い切られる）。
+ *   直し: 1枚に tiers（段の1行・第一／第二の間取り・エリアの基準・足した場所・要確認の項目）を足し、文に渡す text の後ろに段の1行を足す。
+ *   文と探した条件の照らし（specTextMismatch）は、第二の段の間取りを文に書いても「違う」と数えない。
+ *   スイッチは PICKUP_SPEC_SHARED（1枚を作る）の上で PICKUP_SPEC_TIERS（段を載せる）。段の読みは PROPERTY_CONDITION_TIERS が on の時だけ（off は null＝今まで通り）。
+ */
+export const pickupSpecTiersOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PICKUP_SPEC_TIERS", env, STAGE_OFF);
+export type SpecTiers = { line: string; plans1: string[]; plans2: string[]; anchor: string | null; extra: string[]; unsure: string[] };
+/** 条件の段 → 1枚に載せる形（段が無ければ null） */
+export function specTiersOf(t: ConditionTiers | null | undefined): SpecTiers | null {
+  if (!t || !Array.isArray(t.tiers) || !t.tiers.length) return null;
+  const line = conditionTiersLine(t);
+  if (!line) return null;
+  const t1 = t.tiers.find((x) => x.rank === 1), t2 = t.tiers.find((x) => x.rank === 2);
+  const anchor = t.area?.plan?.summary ? t.area.plan.summary.split("｜")[0].replace(/\s*\d+駅$/, "").trim() || null : null;
+  return { line, plans1: t1?.floor_plans ?? [], plans2: t2?.floor_plans ?? [], anchor, extra: t.area?.plan?.extra?.wards ?? [], unsure: t.unsure.map((u) => u.item) };
+}
 export const pickupSpecSharedOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PICKUP_SPEC_SHARED", env, STAGE_OFF);
 
 /** 文に出す欄（登録の行の写し・探す欄より広い＝入居・こだわり・NG・その他も） */
@@ -92,12 +114,16 @@ export function lastWritersOf(history: readonly HistoryRow[], sameTimeMs = SAME_
   return { writers, contested };
 }
 
-export type PickupSearchSpec = { v: 1; at: string; customer_id: string; effective: EffectiveConditions; text: string; override: SearchOverride | null; writers: Record<string, FieldWriter>; contested: Array<{ field: string; writers: string[]; winner: string }> };
+export type PickupSearchSpec = { v: 1; at: string; customer_id: string; effective: EffectiveConditions; text: string; override: SearchOverride | null; writers: Record<string, FieldWriter>; contested: Array<{ field: string; writers: string[]; winner: string }>; tiers?: SpecTiers | null };
 /** 探す命令を積む時の1枚（命令の payload.pickup_spec に入れる） */
-export function buildPickupSearchSpec(o: { customerId: string; row: SpecRow | null; override: SearchOverride | null; history?: readonly HistoryRow[]; nowIso: string }): PickupSearchSpec {
+export function buildPickupSearchSpec(o: { customerId: string; row: SpecRow | null; override: SearchOverride | null; history?: readonly HistoryRow[]; nowIso: string; tiers?: ConditionTiers | null }): PickupSearchSpec {
   const effective = effectiveConditions(o.row, o.override);
   const { writers, contested } = lastWritersOf(o.history ?? []);
-  return { v: 1, at: o.nowIso, customer_id: o.customerId, effective, text: specConditionsText(effective), override: o.override ?? null, writers, contested };
+  const base = specConditionsText(effective);
+  // 2026-12-02 夜 作業員A（PICKUP_SPEC_TIERS）: 段があれば1枚に載せ、文に渡す text の後ろに段の1行（第一／第二・エリアの基準・要確認）を足す
+  const tiers = o.tiers !== undefined ? specTiersOf(o.tiers) : null;
+  const text = tiers ? [base, tiers.line].filter(Boolean).join(" / ").slice(0, 1200) : base;
+  return { v: 1, at: o.nowIso, customer_id: o.customerId, effective, text, override: o.override ?? null, writers, contested, ...(tiers ? { tiers } : {}) };
 }
 /** 命令の payload から読む（形が違えば null） */
 export function readPickupSpec(x: unknown): PickupSearchSpec | null {
@@ -117,6 +143,8 @@ export function specTextMismatch(spec: PickupSearchSpec, aixText: string): strin
   }
   if (e.floor_plan) {
     const want = new Set((e.floor_plan.toUpperCase().match(/[1-4](?:SLDK|LDK|SDK|DK|K)|1R|ワンルーム/g) ?? []));
+    // 2026-12-02 夜 作業員A（PICKUP_SPEC_TIERS）: 1枚に段があれば、第一・第二の段の間取りも探した間取り（第二の段で送った 1K を「違う」と数えない）
+    for (const p of [...(spec.tiers?.plans1 ?? []), ...(spec.tiers?.plans2 ?? [])]) want.add(String(p).normalize("NFKC").toUpperCase());
     const said = (t.toUpperCase().match(/[1-4](?:SLDK|LDK|SDK|DK|K)(?=[^0-9]|$)/g) ?? []).filter((x) => !/号/.test(x));
     if (said.length && want.size && !said.some((x) => want.has(x)) && !/以上/.test(e.floor_plan)) out.push("floor_plan");
   }
