@@ -31,6 +31,7 @@ import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { nightOutNameOf, nightOutBodyOf, nightOutDirOf, saveNightOut, pruneNightOut } from "./lib/night-out"; // 2026-12-02 作業員L 2代目: 晩の段の出力を残す
+import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業員L 2代目
 import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveDue } from "./lib/exam-near-hook";
 import { pathCheck, composePlanMarkers } from "./lib/exam-path-check";
 import { markersOf } from "./lib/exam-miss-stage";
@@ -1544,6 +1545,15 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
         //   self-improve --write（全部・LLM なし）を JST 6:30〜8:59 に1日1回（流せなかった日は 22時以降）。失敗しても試験は止めない
         const siFile = join(MARKS, "self-improve-last.json");
         const si = selfImproveDue(readJson<{ day?: string } | null>(siFile, null)?.day ?? null, Date.now(), process.env);
+        // 2026-12-02 作業員L 2代目（統括役の決め）: on にならなかったスイッチの細分化を、晩の組が全部終わった後（列が空・7時台・self-improve の直前）にもう1回（晩の始めの回は前の晩の分）
+        { const nmFile = join(MARKS, "not-on-morning-last.json");
+          const qEmpty = !readJobs().some((x) => x.runner !== "tsc-remote" && x.runner !== "tsc" && !(x.runner === "cmd" && x.readOnly));
+          const nm = notOnMorningDue(readJson<{ key?: string; complete?: boolean } | null>(nmFile, null), Date.now(), { queueEmpty: qEmpty, selfImproveDue: si.due }, process.env);
+          if (nm.due) {
+            mkdirSync(MARKS, { recursive: true }); writeFileSync(nmFile, JSON.stringify({ key: nm.key, complete: qEmpty, at: new Date().toISOString() }));
+            const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/audit-not-on-subdivide.ts", `--night=${nm.key}`, "--db", "--write"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 5 * 60_000 });
+            log(`on にならなかったスイッチの細分化（朝の回・晩 ${nm.key}・列が${qEmpty ? "空" : "まだ残る"}）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}）`}`);
+          } }
         if (si.due) {
           mkdirSync(MARKS, { recursive: true });
           writeFileSync(siFile, JSON.stringify({ day: si.day, at: new Date().toISOString() })); // 先に印＝失敗しても同じ日に繰り返さない

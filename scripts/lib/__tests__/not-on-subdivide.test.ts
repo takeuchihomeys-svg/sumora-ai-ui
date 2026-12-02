@@ -67,3 +67,16 @@ const ml = notOnMorningLines(vs, { ok0: 1, worse: 1, unusable: 0 }, f, led);
 assert.ok(ml[0].includes("悪化0 1・悪化 1・判断に使えない 0") && ml[0].includes("悪化 1・効き無し 1"));
 assert.ok(ml.some((l) => l.includes("q415（2組）"))); assert.ok(ml.some((l) => l.includes("台帳の off の行 3")));
 console.log("not-on-subdivide 穴・台帳・朝 ok 6");
+import { notOnMorningDue } from "../not-on-subdivide";
+{
+  const jst = (s: string) => Date.parse(`${s}+09:00`);
+  assert.deepEqual(notOnMorningDue(null, jst("2026-12-03T05:00:00"), { queueEmpty: true, selfImproveDue: false }), { due: true, key: "2026-12-02" }, "列が空になった朝＝前の晩の分");
+  assert.equal(notOnMorningDue(null, jst("2026-12-03T05:00:00"), { queueEmpty: false, selfImproveDue: false }).due, false, "まだ組が流れている");
+  assert.equal(notOnMorningDue(null, jst("2026-12-03T06:30:00"), { queueEmpty: false, selfImproveDue: true }).due, true, "self-improve の直前");
+  assert.equal(notOnMorningDue(null, jst("2026-12-03T07:10:00"), { queueEmpty: false, selfImproveDue: false }).due, true, "7時台");
+  assert.equal(notOnMorningDue({ key: "2026-12-02", complete: false }, jst("2026-12-03T07:40:00"), { queueEmpty: true, selfImproveDue: false }).due, true, "途中で流した回は列が空になったらもう1回");
+  assert.equal(notOnMorningDue({ key: "2026-12-02", complete: true }, jst("2026-12-03T07:40:00"), { queueEmpty: true, selfImproveDue: false }).due, false, "同じ晩は1回");
+  assert.equal(notOnMorningDue(null, jst("2026-12-03T10:00:00"), { queueEmpty: true, selfImproveDue: true }).due, false, "昼は流さない");
+  assert.equal(notOnMorningDue(null, jst("2026-12-03T05:00:00"), { queueEmpty: true, selfImproveDue: false }, { EXAM_NOT_ON_MORNING: "off" }).due, false);
+  console.log("not-on-subdivide 朝の回 ok 8");
+}

@@ -136,3 +136,16 @@ export function notOnMorningLines(vs: readonly SwitchVerdict[], kinds: Record<Gr
   if (ledger?.length) { const lb: Record<string, number> = {}; for (const r of ledger) lb[r.reason] = (lb[r.reason] ?? 0) + 1; lines.push(`  台帳の off の行 ${ledger.length}: ${Object.entries(lb).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${NOT_ON_REASON_JA[k as NotOnReason] ?? (k === "no_exam" ? "試験の組が無い" : "スイッチ名なし")} ${n}`).join("・")}`); }
   return lines;
 }
+
+/** 2026-12-02 統括役の決め: 朝の1枚（self-improve）の前に、その晩の組が全部終わった後でもう1回数える（晩の始め 22時の回は前の晩の分になるため）。
+ *  JST 4:00〜8:59 の間で、①係の列が空になった時 ②7時台 ③self-improve を流す直前 のどれか。同じ晩は1回。ただし列が空でない時に流した回（complete=false）は、
+ *  後で列が空になったらもう1回流す（終わっていなかった組を入れる）。純関数 */
+export function notOnMorningDue(last: { key?: string | null; complete?: boolean } | null | undefined, nowMs: number, o: { queueEmpty: boolean; selfImproveDue: boolean }, env: Record<string, string | undefined> = {}): { due: boolean; key: string } {
+  const jst = new Date(nowMs + 9 * 3_600_000);
+  const key = new Date(nowMs + 9 * 3_600_000 - 12 * 3_600_000).toISOString().slice(0, 10); // 晩の日（exam-night-jobs の nightKeyOf と同じ）
+  if ((env.EXAM_NOT_ON_MORNING ?? "").trim().toLowerCase() === "off") return { due: false, key };
+  const h = jst.getUTCHours();
+  if (h < 4 || h >= 9) return { due: false, key };
+  if (last?.key === key && (last.complete || !o.queueEmpty)) return { due: false, key };
+  return { due: o.queueEmpty || h >= 7 || o.selfImproveDue, key };
+}
