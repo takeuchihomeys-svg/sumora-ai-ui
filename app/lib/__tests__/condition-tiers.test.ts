@@ -172,5 +172,18 @@ console.log("■ L2 の station-direct でつないだ言い方（①②③⑤�
   t("①「本町まで電車1本」は乗り換え無しなら時間は問わない（中央線の遠い駅も入る）", one.stations.includes("本町") && one.stations.length > 30, one.stations.length);
 }
 
+{
+  // 作業員A の 12/03 昼の YUMA 場面1（12/02 夜）: 間取りの直後のかっこ＋「でも可」・台なしの「6万前半」
+  const fp = readFloorPlan("1DK、1K（洋室5帖以上）でも可").parts;
+  t("場面1「1K（洋室5帖以上）でも可」の 1K は第二", fp.some((p) => p.item === "floor_plan" && p.strength === "second" && p.norm.plans?.[0] === "1K"), fp);
+  t("場面1 の 1DK は第一", fp.some((p) => p.item === "floor_plan" && p.strength === "first" && p.norm.plans?.[0] === "1DK"), fp);
+  t("場面1 の洋室5帖は 1K と同じ第二", fp.some((p) => p.item === "floor_area" && p.strength === "second" && p.norm.jo === 5), fp);
+  const r = readRent("6万前半").parts;
+  t("「6万前半」は 6万〜6.3万", r[0]?.norm.yenMin === 60000 && r[0]?.norm.yenMax === 63000, r);
+  const a = analyzeSumoraForm("（ご希望のお部屋探しご条件）\n①【ご入居の時期】⇒1月\n②【ご希望の家賃（◯万円〜◯万円）】⇒6万前半\n③【希望の広さ・間取り】⇒1DK、1K（洋室5帖以上）でも可\n⑤【ご希望のエリア・駅名】⇒京橋に行きやすい所、東淀川なども");
+  const ts = buildConditionTiers({ form: a.values, env: ON })?.tiers ?? [];
+  t("場面1 は2段（第一 1DK／第二 1K 洋室5帖以上）", ts.length === 2 && ts[0].floor_plans.join() === "1DK" && ts[1].floor_plans.join() === "1K" && ts[1].room_jo_min === 5, ts);
+}
+
 console.log(`\n結果: ${ok} OK / ${ng} NG`);
 if (ng) process.exit(1);

@@ -183,7 +183,11 @@ const SQM_RE = /(\d{2,3}(?:\.\d)?)\s*(?:㎡|平米|m2|m²)/gi;
 /** ③広さ・間取り の答えを読む */
 export function readFloorPlan(text0: string): { parts: CondPart[]; unread: string[] } {
   // 「2L D K以上」（実物 ch015）の間取りの字の間の空白を寄せる
-  const text = nf(text0).replace(/(?<=[0-9SLDKR])\s+(?=[SLDKR])/gi, "");
+  // 「1K（洋室5帖以上）でも可」（作業員A の場面1・12/02 夜）: 間取りの直後のかっこは、その間取りの添え書き。
+  // かっこで節を切ると「でも可」が間取りから離れて第一に読まれるので、かっこを外して同じ節に戻す
+  const text = nf(text0)
+    .replace(/(?<=[0-9SLDKR])\s+(?=[SLDKR])/gi, "")
+    .replace(/([1-5]\s*(?:S?LDK|DK|K|R))\s*[（(]([^（）()]{1,20})[）)]/gi, "$1 $2");
   const parts: CondPart[] = [];
   const unread: string[] = [];
   let planSeen = 0;
@@ -218,9 +222,14 @@ export function readFloorPlan(text0: string): { parts: CondPart[]; unread: strin
       // 2つ目以降の間取りの節は、強さの言葉が無くても第二（「1DKあれば嬉しいが1K」）
       const strength: Strength = s?.strength ?? (planSeen > 0 && cc.contrast ? "second" : "first");
       const why = s?.why ?? (planSeen > 0 && cc.contrast ? "2つ目の間取り（逆接の後）" : planSeen > 0 ? "並べた間取り" : "書いてある間取り");
+      // 間取りが1つの節で「洋室5帖以上」のように広さが添えてあれば、その間取りの広さ（かっこを外した添え書き）
+      const sideJo = plans.length === 1 && plans[0].jo == null
+        ? [...c.matchAll(JO_RE)].map((m) => Number(m[1])).find((v) => v >= 3 && v <= 30) ?? null
+        : null;
       for (const p of plans) {
         parts.push({ item: "floor_plan", strength, text: c, why, norm: { plans: [p.plan] } });
         if (p.jo != null) parts.push({ item: "floor_area", strength, text: c, why: `${p.plan}の後ろの数（${p.jo}帖）`, norm: { jo: p.jo } });
+        else if (sideJo != null) parts.push({ item: "floor_area", strength, text: c, why: `${p.plan}に添えた広さ（${sideJo}帖）`, norm: { jo: sideJo } });
       }
       planSeen += plans.length;
       lastPlanStrength = strength;
@@ -251,7 +260,8 @@ export function readRent(text: string): { parts: CondPart[]; unread: string[] } 
     let yenMax: number | null = null, yenMin: number | null = null;
     // 「6万円台前半」と「60000円台前半」（実物 cr001）の両方
     const bandYen = t.match(/(\d)0000\s*円?台(前半|半ば|後半)?/);
-    const band = t.match(/(\d{1,2}(?:\.\d)?)\s*万(?:円)?台(前半|半ば|後半)?/) ?? bandYen;
+    // 「6万前半」（台なし・作業員A の場面1）も同じ帯
+    const band = t.match(/(\d{1,2}(?:\.\d)?)\s*万(?:円)?台(前半|半ば|後半)?/) ?? t.match(/(\d{1,2})\s*万(?:円)?(前半|半ば|後半)/) ?? bandYen;
     const range = t.match(/(\d{1,2}(?:\.\d)?)\s*万?\s*(?:円)?\s*[〜~～-]\s*(\d{1,2}(?:\.\d)?)\s*万/);
     const single = t.match(/(\d{1,2}(?:\.\d)?)\s*万(?:円)?/);
     const yen = t.match(/(\d{5,6})\s*円?/);
