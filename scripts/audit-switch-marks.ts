@@ -16,6 +16,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   EQUIP_SCORE_INSTALL_ONLY: "物件出しの点数で設置可だけの書き方を記載なしと同じにする（物件出しの道具の点数・ブレインの材料に入らない・#479・2026-12-01 合わせで足した）。A: 答えの経路の効きは EQUIP_INSTALL_ONLY_SPLIT の印 equip_install_only と同じ番に出る",
   CUSTOMER_PART_TYPES: "お客様の一通の部分の型の表（型と語彙だけ・どこからも読まれていない＝ブレインの材料に入る配線が無い。配線する時に印 customer_part を足してここから外す・2026-12-01 作業員A）",
   PROPERTY_CONDITION_TIERS: "物件出しの検索の条件の段（API の condition_tiers・拡張の検索・物件の照合の area-want）。ブレインの材料の1行は作業員A が別の印（material_marks.condition_tiers）で配線する予定（2026-12-02 作業員D）",
+  FORM_AREA_RAW_KEEP: "受信の時に埋まったフォームの⑤エリアを元の言葉のまま顧客の列に書くだけ（物件出しの検索の条件・ブレインの材料に入る配線は無い・2026-12-02 作業員D）",
   STAFF_TODO_SILENT_FOLLOWUP:"やることリスト（cron）の追いの行だけ（スタッフの画面・ブレインの材料に入らない・#805）",
 };
 export function coveredSwitches(): Set<string> {
