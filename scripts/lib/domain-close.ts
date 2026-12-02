@@ -32,6 +32,11 @@ export const DOMAIN_CLOSE_METRICS_NEW: Readonly<Record<string, DomainMetric>> = 
   AIXの連携の地図: { metric: "aix_linkage:miss", scope: "all", better: "down", ja: "AIX の段ごとの外れの数" },
   // 2026-12-02 作業員D: 条件の読み取りの地図（C の束の項目ごとの正解に当てた読めた割合・audit-condition-read が毎晩書く）
   条件の読み取りの地図: { metric: "condition_read:all", scope: "all", better: "up", ja: "物件出しの条件を項目ごとに読めた割合", minN: 30 },
+  // 2026-12-02 作業員L 2代目（統括役の頼み・4つの LINE の地図を完成度の行に）: 物差しの案（どれもまだ quality_daily に書く台本が無い＝「物差しが無い」の穴で待つ・持ち主が書く台本を決める）
+  返信の組み立ての地図: { metric: "reply_assembly:leaf_miss", scope: "takeuchi", better: "down", ja: "竹内さんの返信と部品が食い違った葉の数（抜け・余計・順番）" },
+  頼み事の地図: { metric: "asks_map:missed", scope: "all", better: "down", ja: "答え漏れと約束の抜けの数" },
+  物件の地図: { metric: "property_map:resent_after_pass", scope: "all", better: "down", ja: "見送った物件をまた出した数" },
+  時間の地図: { metric: "time_map:overdue_promise", scope: "all", better: "down", ja: "期限を過ぎた約束がある番の数" },
 };
 /** 物差しが quality_daily に1度も無い分野 → 穴（物差しを作る・毎晩書く） */
 export function domainMetricGaps(seen: ReadonlySet<string>, day: string, table: Readonly<Record<string, DomainMetric>> = DOMAIN_CLOSE_METRICS_NEW): Gap[] {

@@ -42,6 +42,12 @@ export const LOOP_TABLE_EXTRA: Readonly<Record<string, Readonly<Record<LoopStage
   // 2026-12-01 作業員L（竹内さん「地図の部分ちゃんと強化していくように徹底する」・統括役の頼み）: 地図を全部、輪の表の分野に（申込までの地図・関係の地図・道具の地図は上の表）
   自動返信の地図: { find: ["audit-auto-send-readiness"], subdivide: ["audit-auto-reply-map"], foundation: [], link: ["auto-send-line"], close: [] },
   AIXの連携の地図: { find: [], subdivide: [], foundation: [], link: [], close: [] }, // 作業員A が今作っている aix-linkage（台本が入ったらここに書く）
+  // 2026-12-02 作業員L 2代目（統括役の頼み・4つの LINE の地図を輪の表に）: 今ある台本だけを当てた（無い段は [] ＝穴・まだ main に無い台本は「無い」に数える）。
+  //   ⑤閉じる＝audit-domain-close（物差しは domain-close の DOMAIN_CLOSE_METRICS_NEW に案を足した・quality_daily に入るまでは「物差しが無い」の穴）
+  返信の組み立ての地図: { find: ["audit-reply-assembly"], subdivide: [], foundation: [], link: ["audit-writer-linkage"], close: ["audit-domain-close"] }, // 作業員A
+  頼み事の地図: { find: ["audit-asks-map"], subdivide: ["audit-asks-gap-subdivide"], foundation: ["audit-unanswered-asks"], link: ["audit-ask-route-takeuchi"], close: ["audit-domain-close"] }, // 作業員D（細分化は D の枝 6721857ff）
+  物件の地図: { find: ["audit-property-map"], subdivide: [], foundation: ["audit-property-thread"], link: ["audit-brain-property-link"], close: ["audit-domain-close"] }, // 作業員C
+  時間の地図: { find: ["audit-time-map"], subdivide: ["audit-timeline-by-scene", "audit-time-reply-scene"], foundation: ["audit-timeline-coverage"], link: ["audit-route-backplan-hit"], close: ["audit-domain-close"] }, // 作業員L
   // 2026-12-02 作業員D（竹内さん「物件出しの条件の読み取りを最優先で細かく把握」・統括役の頼み⑤）: 条件の読み取りの地図（項目×強さ×段・condition-tiers）。
   //   ①見つける＝C の束に当てた読み違い（audit-condition-read・晩の仕事）／③土台＝同じ台本（束と項目ごとの正解が土台）。④つなぎはブレインの1行（A が明日）が入ってから
   条件の読み取りの地図: { find: ["audit-condition-read"], subdivide: [], foundation: ["audit-condition-read"], link: [], close: [] },

@@ -17,6 +17,7 @@
 //   動的（DB rent_observations / area_rent_stats）: 家賃の相場（app/lib/area-rent-explain.ts）
 import { normStation, stationPoint, distanceKm, wardOfStation, stationsInText, linesInText, isKnownStation, STATION_GROUPS, STATION_LINES, LINES, type LatLon } from "./osaka-geo";
 import { stationsWithin, transit, oneRideStations } from "./transit-route";
+import { directReach } from "./direct-reach";
 
 /** 竹内さんの決定（2026-10-02）。線を変える時はここだけ */
 export const RELATIVE_AREA_RULE = {
@@ -247,6 +248,8 @@ export function reachMap(anchor: string, minutes: number = RELATIVE_AREA_RULE.so
   const key = `${anchor}|${minutes}|${maxTransfers}`;
   const hit = reachCache.get(key);
   if (hit) return hit;
+  // 2026-12-02 作業員L 2代目（統括役の頼み・竹内さんの答え 12/02「京橋に行きやすい＝電車15分（10/02 と同じ）」）: 乗り換え0は物件出しの stationsDirectTo と同じ1つの計算（direct-reach）に寄せた（答えは同じ・fixtures/reach-map-1202.json で守る）
+  if (maxTransfers === 0) { const m0 = directReach(anchor, minutes).map; reachCache.set(key, m0); return m0; }
   const m = new Map<string, number>();
   const g = transit().groupOf(anchor);
   for (const s of g?.members ?? [anchor]) m.set(s, 0);
