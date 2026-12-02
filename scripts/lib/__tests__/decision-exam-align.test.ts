@@ -1,7 +1,7 @@
 // 2026-12-01 作業員D: 竹内さんの決め × 試験の正解 の照らし（語の当て方・向き・食い違い・届き・穴）
 // 実行: npx tsx scripts/lib/__tests__/decision-exam-align.test.ts
 import assert from "node:assert/strict";
-import { movesOfDecision, alignConflicts, reachOf, reachByMarks, switchesOfDecision, scenesOfDecision, alignGaps, polarityAt, type KbDecision } from "../decision-exam-align";
+import { reachClassOf, movesOfDecision, alignConflicts, reachOf, reachByMarks, switchesOfDecision, scenesOfDecision, alignGaps, polarityAt, type KbDecision } from "../decision-exam-align";
 
 const D = (id: string, insight: string): KbDecision => ({ id: `${id}-0000`, title: "竹内さんの決定", insight, priority: 1, tags: ["竹内さんの決定"] });
 // 12/01 に見つけた実物の形（q159）: 「内覧調整の AIX も外れにしない」＝許す
@@ -47,4 +47,18 @@ assert.equal(alignConflicts([ds], many).rows.length, 0); // 6問以上に当た�
 assert.deepEqual(switchesOfDecision(ds, new Set(["MEETING_PLACE_LINE"])), ["MEETING_PLACE_LINE"]);
 const rm = reachByMarks(["a,meeting_place", "b", null, "meeting_place"], new Map([["dddddddd", ["meeting_place"]], ["eeeeeeee", ["x"]]]));
 assert.equal(rm.get("dddddddd"), 2); assert.equal(rm.get("eeeeeeee"), 0);
+// 別の道で届く決め（会社の事実・コード）は届きの穴にしない（12/01 夜 05129f81・59137816）
+const dd = alignGaps([], new Map([["05129f81", []], ["ffffffff", []]]), new Map([["05129f81", 0], ["ffffffff", 0]]), "2026-12-01");
+assert.deepEqual(dd.map((g) => g.what), ["決めffffffffがブレインに届いていない"]);
+// 届きの対象（12/01 夜）: 返信の判断の P0・状況の表の行・返信の判断の P1 だけ
+const K = (id: string, priority: number, tags: string[]): KbDecision => ({ id: id + "-0", title: "t", insight: "i", priority, tags });
+const P0 = (r: { tags: string[] }) => r.tags.includes("AIX"), P1 = (r: { tags: string[] }) => r.tags.includes("竹内さんの決定") && !r.tags.includes("試験");
+const o = { sitIds: new Set(["s1111111-0"]), isReplyP0: P0 as never, isReplyP1: P1 as never };
+assert.equal(reachClassOf(K("a", 0, ["AIX"]), o), "P0");
+assert.equal(reachClassOf(K("b", 0, ["監査"]), o), null);
+assert.equal(reachClassOf(K("s1111111", 1, []), o), "状況の表");
+assert.equal(reachClassOf(K("c", 1, ["竹内さんの決定"]), o), "返信の P1");
+assert.equal(reachClassOf(K("d", 1, ["竹内さんの決定", "試験"]), o), null);
+const el = alignGaps([], new Map([["gggggggg", []], ["hhhhhhhh", []]]), new Map([["gggggggg", 0], ["hhhhhhhh", 0]]), "2026-12-01", (k) => k === "gggggggg");
+assert.deepEqual(el.map((g) => g.what), ["決めggggggggがブレインに届いていない"]);
 console.log("decision-exam-align: ok");

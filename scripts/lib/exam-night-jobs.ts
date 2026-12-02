@@ -83,6 +83,9 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "会社の事実の先回りの数え（company-fact-proactive.json）", args: ["scripts/count-company-fact-proactive.ts", "--days=60", "--limit=300", `--json=${jsonPath}.company-fact-proactive.json`], timeoutMin: 15 },
     // 2026-12-01 作業員L（統括役の頼み・竹内さん「土台として強化されていく仕組み」）: 試験の外れを層（連携・統括・ブレイン・書き手）で数える（ファイルだけ読む・exam-miss-layer.json＝gap-intake が層つきの穴として読む）
     { name: "試験の外れの層（exam-miss-layer.json）", args: ["scripts/audit-exam-miss-layer.ts", "--days=7", "--write"], timeoutMin: 5 },
+    // 2026-12-02 作業員A（L2 の地図の型の表・統括役の頼み）: 返信の組み立ての地図と AIX の連携の地図（ファイルだけ読む・LLM なし・DB に書かない）。--write で exam-cache の直下に { gaps }（gap-intake が readLayerGapFiles で読む）
+    { name: "返信の組み立ての地図（reply-assembly.json・答案だけ）", args: ["scripts/audit-reply-assembly.ts", "--src=exam", "--days=14", "--write"], timeoutMin: 5 },
+    { name: "AIX の連携の地図（aix-linkage.json・答案だけ）", args: ["scripts/audit-aix-linkage.ts", "--days=30", "--write", `--intake-draft=${jsonPath}.aix-link-intake.md`], timeoutMin: 5 },
     { name: "お客様のカルテの物差し（quality_daily karte:*）", args: ["scripts/audit-customer-karte.ts", "--days=7", "--max-conv=150", "--write", "--wait-min=20"], timeoutMin: 15 },
     // 2026-11-28 作業員L（統括役の決め・試験の費用は llm_usage_logs の名札で数えるのが正）: 前の3晩の 係の試験・手元の試験・ほか（DB の関数 exam_cost_by_night の集計1本・LLM 0）
     { name: "試験の費用の名札ごとの数え（quality_daily exam_cost:*）", args: ["scripts/audit-exam-cost-daily.ts", "--nights=3", "--write"], timeoutMin: 5 },
@@ -146,7 +149,7 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "条件の連携の地図（condition-link.json・quality_daily condition_link:*）", args: ["scripts/audit-condition-link.ts", "--db", "--write"], timeoutMin: 5 },
     { name: "地図の型の表（map-types.json）", args: ["scripts/audit-map-types.ts", "--write"], timeoutMin: 2 },
     // 2026-12-01 作業員C（統括役の頼み）: 物件の地図（写しと手元の答案だけ・LLM 0・DB 0）＝集め口の前に（出し直し・見送りの出し直し・取り違えの穴）
-    { name: "物件の地図（property-map.json）", args: ["scripts/audit-property-map.ts", "--write"], timeoutMin: 5 },
+    { name: "物件の地図（property-map.json）", args: ["scripts/audit-property-map.ts", "--prod", "--write"], timeoutMin: 15 }, // 2026-12-02 作業員D（統括役の決め）: --prod（見積書の照らし＝見積の閉じる estimate:property_match の元・DB を読むだけ・書くのは exam-cache だけ）。12/02 C の段の数え（prodByStage→pickup:chosen_rate）も同じ --prod --write で書く・--skip-mixups は付けない（取り違えの照らしも要る）
     // 2026-12-01 作業員D（統括役の頼み・竹内さん「ブレインと連携して細かく」）: 竹内さんの決め × 試験の正解 × ブレインへの届き（decision-exam-align.json・gap-intake の前）
     { name: "竹内さんの決めと試験の正解・届き（decision-exam-align.json）", args: ["scripts/audit-decision-exam-align.ts", "--days=7", "--write"], timeoutMin: 10 },
     { name: "効いた直しの型を広げる案（fix-pattern-spread.json・KB 0f38f47f）", args: ["scripts/audit-fix-pattern-spread.ts", "--days=30", "--write"], timeoutMin: 5 },
@@ -158,6 +161,20 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "ブレインを OpenAI にした時の月の見込み（brain-openai-forecast.json）", args: ["scripts/audit-brain-openai-forecast.ts", "--days=7", "--write"], timeoutMin: 10 },
     // 2026-12-02 作業員L（統括役の頼み・本番の出しが 11/28〜12/01 に3日止まっていた）: 出しの見張り（READY・main の先頭か・遅れの時間。LLM 0・DB 0）
     { name: "出しの見張り（deploy-watch.json）", args: ["scripts/audit-deploy-watch.ts", "--write"], timeoutMin: 3 },
+    { name: "頼み事の漏れの細分化（asks-gap-subdivide.json・gap-intake の前）", args: ["scripts/audit-asks-gap-subdivide.ts", "--days=30", "--n=200", "--write"], timeoutMin: 10 }, // 2026-12-02 作業員D
+    // 2026-12-02 作業員D（統括役の決め＝新しい仕組みの候補 #11・#32）: 竹内さんへの質問の閉じるの物差し（quality_daily owner_q:*）・連携の地図の見張り（読むだけ・--write なし＝cron_run_logs に書かない）
+    { name: "竹内さんへの質問の物差し（quality_daily owner_q:*）", args: ["scripts/audit-owner-questions-metrics.ts", "--write"], timeoutMin: 2 },
+    { name: "連携の地図の見張り（読むだけ）", args: ["scripts/linkage-watch.ts"], timeoutMin: 5 },
+    { name: "分野の閉じるの物差し（health:failures・kb:eval_miss・auto_reply_map:auto_scenes・owner_q:answered_to_kb）", args: ["scripts/audit-domain-close-metrics.ts", "--write"], timeoutMin: 3 }, // 2026-12-02 作業員D（L から引き取り・自動返信の地図・内覧の記録・物件の地図の行の後）
+    { name: "物件出しの条件の読み取り（condition_read:*・C の束 condition-read-set.json）", args: ["scripts/audit-condition-read.ts", "--write"], timeoutMin: 3 }, // 2026-12-02 作業員D（竹内さん「これ優先で細かく把握」・LLM なし・束が無ければ何もしない）
+    // 2026-12-02 作業員D（L から引き取り・統括役の決め＝新しい仕組みの候補 #19〜#30・#41）: 輪の表の「手」の段の台本を晩に（どれも LLM なし・DB に書かない・出力は画面か exam-cache だけ）
+    ...[
+      "audit-estimate-unsent-cause --days=30", "audit-estimate-reactions", "audit-estimate-body", "audit-estimate-handoff", // 見積 ①〜④
+      "audit-viewing-flow", "audit-viewing-stage", "audit-viewing-detail-promise --days=30", // 内覧 ①②④
+      "audit-pickup-understanding --days=30", "audit-pickup-condition", "audit-pickup-scores", // 物件出し ①〜③
+      "audit-learn-garbage", "audit-learn-material", // 学び ①②
+      "auto-send-line", // 自動返信の地図 ④（exam-cache/auto-send-line に日ごとの json・md）
+    ].map((c) => { const [s, ...a] = c.split(" "); return { name: `輪の表の手の段（${s}）`, args: [`scripts/${s}.ts`, ...a], timeoutMin: 15 }; }),
     // 2026-12-02 作業員L 2代目（竹内さん 12/02「on にならなかったのも細分化して強化する仕組み」・統括役の頼み）: 前の晩の試験の組の結果を理由ごとに（LLM 0・台帳は読むだけ・集め口の前）
     { name: "on にならなかったスイッチの細分化（not-on-subdivide.json）", args: ["scripts/audit-not-on-subdivide.ts", "--db", "--write"], timeoutMin: 3 },
     { name: "穴の集め口（gap-intake.json）", args: ["scripts/gap-intake.ts", "--db", "--write"], timeoutMin: 5 },

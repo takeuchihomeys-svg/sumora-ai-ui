@@ -8,8 +8,10 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { asksGapsForIntake } from "./lib/asks-gap-subdivide";
 import { gapsFromExamLessons, gapsFromChain, gapsFromSceneTree, gapsFromAixAsReply, gapsFromConductorCheck, gapsFromFoundGapRows, gapsFromPromiseLife, gapsFromSceneGrid, gapsFromDutyCoverage, intakeOf, appendHistory, intakeMorningLine, type LedgerRowLite, type GapHistory } from "./lib/gap-intake";
 import type { Gap } from "./lib/gap-types";
+import { readLayerGapFiles } from "./lib/layer-gap-files"; // 2026-12-02 作業員A: 層 writer（返信の組み立て・AIX の2通目）と aix_link の穴
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const C = examCacheRoot(), M = join(C, "conductor-marks");
@@ -41,9 +43,12 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
     ...((dea?.gaps ?? []) as Gap[]),
     ...((fps?.gaps ?? []) as Gap[]),
     ...((asm?.gaps ?? []) as Gap[]),
+    ...asksGapsForIntake((rd<{ gaps?: Gap[] }>(join(C, "asks-gap-subdivide.json"))?.gaps ?? []) as Gap[]), // 2026-12-01 夜 作業員D: 頼み事の漏れの細分化（数え方の counting は入れない）
     ...((cpl?.gaps ?? []) as Gap[]),
     ...((mml?.gaps ?? []) as Gap[]),
+    ...(readLayerGapFiles(C) as unknown as Gap[]), // 2026-12-02 作業員A（L2 の地図の型の表）: reply-assembly.json・aix-second-assembly.json・aix-linkage.json（無い晩は空）
     ...((pmap?.gaps ?? []) as Gap[]),
+    ...((rd<{ gaps?: Gap[] }>(join(C, "condition-read.json"))?.gaps ?? []) as Gap[]), // 2026-12-02 作業員D: 物件出しの条件の読み違い（scripts/audit-condition-read.ts --write）
     ...((rd<{ gaps?: Gap[] }>(join(C, "time-map.json"))?.gaps ?? []) as Gap[]), // 2026-12-02 作業員L 2代目: 時間の地図の弱い所（scripts/audit-time-map.ts --write）
     ...((rd<{ gaps?: Gap[] }>(join(C, "map-types.json"))?.gaps ?? []) as Gap[]),
     ...((rd<{ gaps?: Gap[] }>(join(C, "condition-link.json"))?.gaps ?? []) as Gap[]), // 2026-12-02 作業員L 2代目: 物件出しの条件の連携の地図（穴・途切れ）

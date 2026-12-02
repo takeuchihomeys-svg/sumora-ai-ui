@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { loadConditionTiers } from "@/app/lib/condition-tiers-server";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
 import { recordConditionHistory, conditionSourceTag } from "@/app/lib/condition-history";
 import { itemizeWants, type WantsCustomerLike } from "@/app/lib/customer-wants";
@@ -208,6 +210,12 @@ export async function GET(req: NextRequest) {
     linked_accounts: linkedAccountsOf(c, acctMap),
     search_focus: focusMap.get(c.id) ?? null,
   }));
+  // 2026-12-02 作業員D（竹内さん 12/02 昼・物件出しの条件の段）: 1人の時だけ condition_tiers（第一・第二の段＋エリアの駅の一覧）を足す。
+  //   スイッチ PROPERTY_CONDITION_TIERS（既定 off）・今の列は変えない＝古い拡張はこの欄を読まないだけ。一覧（?view=list）では作らない（会話を読むため）
+  if (singleId && result.length === 1) {
+    const ct = await loadConditionTiers(supabase as unknown as SupabaseClient, result[0] as unknown as Parameters<typeof loadConditionTiers>[1]);
+    if (ct) (result[0] as Record<string, unknown>).condition_tiers = ct;
+  }
   return NextResponse.json(result, {
     headers: { "Cache-Control": "no-store, must-revalidate" },
   });

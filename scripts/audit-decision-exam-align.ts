@@ -8,7 +8,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { alignConflicts, reachOf, reachByMarks, switchesOfDecision, alignGaps, type KbDecision, type ExamProblem } from "./lib/decision-exam-align";
+import { alignConflicts, reachOf, reachByMarks, switchesOfDecision, alignGaps, reachClassOf, DECISION_DELIVERY, type KbDecision, type ExamProblem } from "./lib/decision-exam-align";
 import { resolveReplyScene } from "../app/lib/reply-scene";
 import { SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
 import { isDaytimeJst } from "./lib/relation-weight";
@@ -49,7 +49,13 @@ const listOf = <T>(j: unknown): T[] => (Array.isArray(j) ? j : ((j as { problems
     for (const k of linked.keys()) console.log(`  届き ${k}: 引き ${byPull.get(k) ?? 0}・材料の印 ${byMark.get(k) ?? 0}（${(marksOf.get(k) ?? []).join(",") || "印なし"}）`);
     console.log(`ブレインの記録 ${lists.length}（引いた設計知見のある記録 ${lists.filter((l) => l.length).length}）`);
   }
-  const gaps = alignGaps(rows, linked, reach, day);
+  // 2026-12-01 夜（統括役の決め）: 届きの穴の対象を P0（返信の判断）・状況の表の行・返信の判断の P1 に絞る。判定は本番の部品（brain-priority-server）の関数、
+  //   状況の表は app/lib/kb-situations.json（#902・無ければ空）を読む
+  const sitIds = new Set<string>(((rd<{ items?: Array<{ id: string }> }>(join(process.cwd(), "app", "lib", "kb-situations.json"))?.items) ?? []).map((x) => x.id));
+  const bps = await import("../app/lib/brain-priority-server");
+  const classOf = new Map([...linked.keys()].map((k) => { const d = ds.find((x) => x.id.startsWith(k))!; return [k, reachClassOf(d, { sitIds, isReplyP0: bps.isReplyP0 as never, isReplyP1: bps.isReplyP1Decision as never })] as [string, ReturnType<typeof reachClassOf>]; }));
+  for (const [k, c] of classOf) console.log(`  届きの対象 ${k}: ${c ?? "対象の外（仕組み・試験の行）"}${DECISION_DELIVERY[k] ? `・別の道（${DECISION_DELIVERY[k].via}）` : ""}`);
+  const gaps = alignGaps(rows, linked, reach, day, (k) => !!classOf.get(k));
   console.log(`竹内さんの決め ${ds.length}・試験の問題 ${probs.length}・問題と一手が当たった決め ${linked.size}（当たり ${[...linked.values()].reduce((a, m) => a + m.length, 0)}）`);
   if (flag("verbose")) for (const [k, mv] of linked) console.log(`  当たり ${k}: ${mv.map((m) => `${m.problem} ${m.move} ${m.polarity === "allow" ? "許す" : "禁じる"}`).join("・")}`);
   const strong = rows.filter((r) => r.strength !== "場面"), weak = rows.filter((r) => r.strength === "場面");

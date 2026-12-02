@@ -58,7 +58,7 @@ async function fromDb(days: number): Promise<Row[]> {
   }
   const out: Row[] = [];
   for (const w of rows) {
-    if (isTestConversation(w.conversation_id) || isPostApplyStatus(w.conv_status) || w.staff_aix) continue;
+    if (isTestConversation(w.conversation_id) || isPostApplyStatus(w.conv_status) || (Array.isArray(w.staff_aix) ? w.staff_aix.length > 0 : !!w.staff_aix)) continue; // 2026-12-01 夜: staff_aix は AIX が無い番も空の配列（[]）＝空なら返信の番
     const texts = (w.staff_texts ?? []).map((s) => String(s.text ?? "")).filter(Boolean); if (!texts.length) continue;
     const first = (w.staff_texts ?? []).find((s) => s.at); if (!first?.at) continue;
     const t = Date.parse(first.at);

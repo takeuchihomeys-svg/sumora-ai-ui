@@ -15,5 +15,8 @@ t("ファイルが無い晩は空", readLayerGapFiles(dir).length === 0);
 writeFileSync(join(dir, LAYER_GAP_FILES.replyAssembly), JSON.stringify({ gaps: [g] }));
 writeFileSync(join(dir, LAYER_GAP_FILES.aixLink), JSON.stringify({ gaps: [{ ...g, layer: "aix_link", cause: "misread", what: "AIX の連携: x" }] }));
 t("3つのファイルを足す", readLayerGapFiles(dir).length === 2);
+// 2026-12-02 作業員A: gap-intake の1行と晩の仕事の2本
+{ const { readFileSync } = require("node:fs") as typeof import("node:fs"); const gi = readFileSync(join(__dirname, "..", "..", "gap-intake.ts"), "utf8"); t("gap-intake が readLayerGapFiles(C) を parts に足す", gi.includes("...(readLayerGapFiles(C)")); }
+{ const { nightZeroCostSteps } = require("../exam-night-jobs") as typeof import("../exam-night-jobs"); const st = nightZeroCostSteps("x.json"); t("晩の仕事: 返信の組み立て（答案）と AIX の連携の地図を --write で", st.some((x) => x.args[0].includes("audit-reply-assembly") && x.args.includes("--src=exam") && x.args.includes("--write")) && st.some((x) => x.args[0].includes("audit-aix-linkage") && x.args.includes("--write"))); }
 console.log(`layer-gap-files: ${pass} pass / ${fail} fail`);
 if (fail) process.exitCode = 1;

@@ -37,6 +37,7 @@ import { hasStrengthSignal } from "@/app/lib/requirement-strength";
 import { walkMinutesInText } from "@/app/lib/walk-minutes-text";
 // 2026-09-18 竹内（💋chibi💋 事例）: うちのテンプレートが埋まって返ってきたかは決定論で確定させる（LLM に聞かない）
 import { isFilledSumoraForm, CONDITION_FORMAT_TEMPLATE } from "@/app/lib/condition-format";
+import { keepFormAreaRaw } from "@/app/lib/form-area-raw";
 import { occupantsFromText } from "@/app/lib/co-resident";
 // 2026-09-29 お客様の要望を 設備／NG／その他 の欄に節ごとに振り分ける（純関数）
 import { routeConditionText, formOtherWants, initialCostLimitFromText } from "@/app/lib/customer-wants";
@@ -1235,6 +1236,8 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
     raw_format_text: text,
     updated_at: new Date().toISOString(),
   };
+  // 2026-12-02 作業員D（統括役の決め「なども」案A・FORM_AREA_RAW_KEEP 既定 off）: 埋まったフォームの⑤は元の言葉のまま desired_area に（app/lib/form-area-raw.ts）
+  if (deterministicForm) keepFormAreaRaw(parsed, text);
   // 正式フォーマット用フィールド（全条件フィールド + additional_conditions リセット）
   // 新規顧客INSERT・売上番長通知にも使用する
   // 2026-09-27: 正式フォーマットでも「7畳以上」は面積の下限に（家賃の決まりはカジュアル更新だけ＝フォームの家賃欄はそのまま）

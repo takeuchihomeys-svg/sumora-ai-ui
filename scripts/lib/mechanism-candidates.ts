@@ -5,7 +5,26 @@
 //   候補ごとに 何を直すか・効く層／分野・効きの見込み・費用・竹内さんの決めが要るか を1行に。朝の1枚に上位3。
 //   採った物は台帳へ（統括役が決める）・採らない物は理由つきで決め済みの表（mechanism-candidates-decided.json）に残し、同じ候補を二度出さない。
 export type MechCandidate = { key: string; from: "横展開" | "輪の表" | "新しい土台・地図" | "外の調べ"; what: string; layer: string; gain: string; score: number; cost: string; needsOwner: boolean };
-export type MechDecision = { decision: "採る" | "採らない"; reason: string; at: string; by: string; ledgerId?: number | null };
+/** 扱い（2026-12-02 統括役の頼み・4つ）: 作った（どこで・スイッチ名）／作らない（理由）／竹内さん待ち／未定。表に無い候補は「未定」 */
+export type MechState = "作った" | "作らない" | "竹内さん待ち" | "未定";
+export const MECH_STATES: readonly MechState[] = ["作った", "作らない", "竹内さん待ち", "未定"];
+export type MechDecision = { state?: MechState; where?: string; switchName?: string; reason?: string; note?: string; at: string; by: string; ledgerId?: number | null;
+  /** 前の形（採る／採らない）。読む時に 作った／作らない に読み替える */ decision?: "採る" | "採らない" };
+export const stateOf = (d: MechDecision | undefined): MechState => (!d ? "未定" : d.state ?? (d.decision === "採る" ? "作った" : d.decision === "採らない" ? "作らない" : "未定"));
+/** 表の1行（統括役・竹内さんが読む形） */
+export function decisionLine(what: string, d: MechDecision | undefined): string {
+  const s = stateOf(d);
+  const tail = s === "作った" ? `（${[d?.where, d?.switchName].filter(Boolean).join("・") || "どこで—"}）` : s === "作らない" ? `（${d?.reason || "理由—"}）` : d?.note ? `（${d.note}）` : "";
+  return `${s}${tail}｜${what}`;
+}
+/** 表の手の行（候補の元に出ない、もう作った仕組み・竹内さん待ちの事。repo の scripts/lib/mechanism-decisions.json に置く） */
+export type MechSeed = { from: string; what: string } & MechDecision;
+export function decisionsOf(seed: readonly MechSeed[], cache: Readonly<Record<string, MechDecision>>): Record<string, MechDecision & { what?: string; from?: string }> {
+  const out: Record<string, MechDecision & { what?: string; from?: string }> = {};
+  for (const s of seed) out[mechKeyOf(s.from, s.what)] = { ...s };
+  for (const [k, v] of Object.entries(cache)) out[k] = { ...(out[k] ?? {}), ...v }; // 晩の置き場の決め（CLI で書いた物）が後
+  return out;
+}
 const norm = (s: string) => s.normalize("NFKC").replace(/\s+/g, "").slice(0, 80);
 export const mechKeyOf = (from: string, what: string) => `${from}|${norm(what)}`;
 const C = (from: MechCandidate["from"], what: string, o: Omit<MechCandidate, "key" | "from" | "what">): MechCandidate => ({ key: mechKeyOf(from, what), from, what, ...o });
@@ -34,14 +53,28 @@ export function candidatesOf(src: { spread?: Spread | null; loop?: Loop | null; 
   }
   return out;
 }
-/** 決め済み（採った・採らない）を外して、点の高い順 */
+/** 朝に出す候補＝扱いが「未定」の物（作った・作らない・竹内さん待ちを外す）。点の高い順・重なりは1つ */
 export function openCandidates(cs: readonly MechCandidate[], decided: Readonly<Record<string, MechDecision>>): MechCandidate[] {
   const seen = new Set<string>();
-  return cs.filter((c) => !decided[c.key] && !seen.has(c.key) && seen.add(c.key)).sort((a, b) => b.score - a.score);
+  return cs.filter((c) => stateOf(decided[c.key]) === "未定" && !seen.has(c.key) && seen.add(c.key)).sort((a, b) => b.score - a.score);
+}
+/** 竹内さん待ちの行（候補に出た物＋表の手の行） */
+export function waitingOwner(decided: Readonly<Record<string, MechDecision & { what?: string }>>, cs: readonly MechCandidate[]): string[] {
+  const byKey = new Map(cs.map((c) => [c.key, c.what]));
+  return Object.entries(decided).filter(([, d]) => stateOf(d) === "竹内さん待ち").map(([k, d]) => `${byKey.get(k) ?? d.what ?? k}${d.note ? `（${d.note}）` : ""}`);
+}
+/** 毎晩の出直しを見分ける: 初めて見た日の表（key → 日）を更新し、今日初めての候補の数を返す（純関数） */
+export function seenUpdate(seen: Readonly<Record<string, string>>, cs: readonly MechCandidate[], day: string): { seen: Record<string, string>; fresh: number } {
+  const out = { ...seen }; let fresh = 0;
+  for (const c of cs) if (!out[c.key]) { out[c.key] = day; fresh++; }
+  return { seen: out, fresh };
 }
 export function mechLine(c: MechCandidate): string {
   return `${c.what}｜効く所: ${c.layer}｜見込み: ${c.gain}｜費用: ${c.cost}｜竹内さんの決め: ${c.needsOwner ? "要る" : "要らない"}｜元: ${c.from}`;
 }
-export function mechMorningLine(open: readonly MechCandidate[], decidedN: number): string {
-  return `- 新しい仕組みの候補（貯め ${open.length}・決め済み ${decidedN}）${open.length ? `: ${open.slice(0, 3).map((c, i) => `${i + 1}) ${c.what}（${c.gain}）`).join("／")}` : ""}`;
+/** 朝の1枚（未定と竹内さん待ちだけ・2026-12-02 統括役の決め）。decidedN は作った・作らないの数（数だけ） */
+export function mechMorningLine(open: readonly MechCandidate[], decidedN: number, waiting: readonly string[] = [], fresh = 0): string {
+  const u = open.length ? `未定 ${open.length}${fresh ? `（今日初めて ${fresh}）` : ""}: ${open.slice(0, 3).map((c, i) => `${i + 1}) ${c.what}（${c.gain}）`).join("／")}` : "未定 0";
+  const w = waiting.length ? `｜竹内さん待ち ${waiting.length}: ${waiting.slice(0, 3).join("／")}` : "｜竹内さん待ち 0";
+  return `- 新しい仕組みの候補（作った・作らない ${decidedN} は出さない）${u}${w}`;
 }

@@ -101,6 +101,8 @@ export type SumoraFormVerdict = {
   hasHeading: boolean;
   /** うちのフォーマットが「埋まって」返ってきたか */
   isFilledForm: boolean;
+  /** 2026-12-02 作業員D: 項目ごとのお客様の答え（最初に読めた値・元の言葉のまま）。物件出しの条件の段（condition-tiers）が読む */
+  values: Record<string, string>;
 };
 
 /**
@@ -114,6 +116,7 @@ export function analyzeSumoraForm(text: string | null | undefined): SumoraFormVe
   const lines = raw.split("\n");
   const seen = new Set<string>();
   const filled = new Set<string>();
+  const values: Record<string, string> = {};
   for (let i = 0; i < lines.length; i++) {
     const key = labelOfLine(lines[i]);
     if (!key) continue;
@@ -142,7 +145,15 @@ export function analyzeSumoraForm(text: string | null | undefined): SumoraFormVe
       if (/[0-9０-９]/.test(paren)) v = paren.trim();
     }
     // 「特になし」「なし」も「答えた」ので値として扱う（条件が無いことも条件）
-    if (v) filled.add(key);
+    // 2026-12-02 作業員D（物件出しの条件の読み取り・実物 cr032・cr010）: ⑧その他は値を何行も書く形がある
+    //   （見出しだけの行の後に「子供の保育園が、寺田町辺り…」／「⇒小型犬わんちゃん有」の後に「オートロック」「2階以上」「木造以外」…）。
+    //   次の見出し・区切り線（____）・「※」の行まで続きとして読む。values だけに入れる（filled・isFilledForm の数え方は今のまま）
+    if (key === "other" && !(key in values && values[key] !== v)) {
+      const rest: string[] = [];
+      for (let k = i + 1; k < lines.length && rest.length < 12; k++) { const ln = lines[k].trim(); if (labelOfLine(lines[k]) || /^[_＿ー-]{4,}|^※/.test(ln)) break; if (ln && ln.replace(/^[\s⇒→=＝:：]+/, "") !== v) rest.push(ln); }
+      if (rest.length) values[key] = [v, ...rest].filter(Boolean).join("\n");
+    }
+    if (v) { filled.add(key); if (!(key in values)) values[key] = v; }
   }
   const hasHeading = FORM_HEADING_RE.test(raw);
   return {
@@ -150,6 +161,7 @@ export function analyzeSumoraForm(text: string | null | undefined): SumoraFormVe
     filled: [...filled],
     hasHeading,
     isFilledForm: seen.size >= 3 && filled.size >= 1,
+    values,
   };
 }
 

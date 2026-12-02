@@ -24,7 +24,7 @@ export function actOf(aixTypes: ReadonlyArray<string>, ourText: string): string 
   return CHECK_PROMISE_RE.test(ourText) ? "返信（確認の約束）" : "返信（ほか）";
 }
 
-type M = { conversation_id: string; sender: string; text: string | null; created_at: string; staff_writer: string | null; staff_writer_confidence: string | null; is_aix_generated: boolean | null };
+type M = { conversation_id: string; sender: string; text: string | null; created_at: string; staff_writer: string | null; staff_writer_confidence: string | null; staff_writer_source?: string | null; is_aix_generated: boolean | null };
 type U = { conversation_id: string; aix_type: string | null; created_at: string };
 
 async function main() {
@@ -41,7 +41,7 @@ async function main() {
     }
     return out;
   }
-  const msgs = (await pageAll<M>("messages", "conversation_id, sender, text, created_at, staff_writer, staff_writer_confidence, is_aix_generated", (q) => q.gte("created_at", since))).filter((m) => !isTestConversation(m.conversation_id));
+  const msgs = (await pageAll<M>("messages", "conversation_id, sender, text, created_at, staff_writer, staff_writer_confidence, staff_writer_source, is_aix_generated", (q) => q.gte("created_at", since))).filter((m) => !isTestConversation(m.conversation_id));
   const uses = (await pageAll<U>("aix_usage_logs", "conversation_id, aix_type, created_at", (q) => q.gte("created_at", since))).filter((u) => u.aix_type && !isTestConversation(u.conversation_id));
   const byConv = new Map<string, M[]>(); for (const m of msgs) (byConv.get(m.conversation_id) ?? byConv.set(m.conversation_id, []).get(m.conversation_id)!).push(m);
   const usesBy = new Map<string, U[]>(); for (const u of uses) (usesBy.get(u.conversation_id) ?? usesBy.set(u.conversation_id, []).get(u.conversation_id)!).push(u);
@@ -55,6 +55,8 @@ async function main() {
       const first = list[k];
       if (first.sender === "customer" || list[k - 1].sender !== "customer") continue; // 塊の最初のこちらの通
       if (!(first.staff_writer === "takeuchi" && first.staff_writer_confidence === "sure")) continue;
+      // 2026-12-02 作業員A（統括役の決め・L の調べ: 文の癖で「竹内さん」と付いた番に従業員の番が混ざる。直近8日の11件は端末で全部従業員）: --device-only で書き手が端末で決まった番だけ
+      if (process.argv.includes("--device-only") && !["device", "group_speaker"].includes(String(first.staff_writer_source ?? ""))) continue;
       let j = k - 1; const burst: string[] = [];
       while (j >= 0 && list[j].sender === "customer") { burst.unshift(list[j].text ?? ""); j--; }
       const custAt = P(list[j + 1].created_at);

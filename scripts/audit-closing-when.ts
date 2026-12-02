@@ -32,7 +32,8 @@ if (require.main === module) {
     const seen = new Set<string>();
     for (const f of files) {
       if (!existsSync(f)) { console.log(`無い: ${f}`); continue; }
-      for (const r of JSON.parse(readFileSync(f, "utf8")) as RpRow[]) { const k = `${r.conv}|${r.at}`; if (seen.has(k)) continue; seen.add(k); add(r.branch ? `分:${r.branch}` : r.node ?? "不明", gapTurnOfRow(r)); }
+      // 2026-12-02 作業員A（統括役の決め・L の調べ: 文の癖で「竹内さん」と付いた番に従業員の番が混ざる。直近8日の11件は端末で全部従業員）: --device-only で行の writerSrc が device・group_speaker の番だけ
+      for (const r of JSON.parse(readFileSync(f, "utf8")) as RpRow[]) { if (process.argv.includes("--device-only") && !["device", "group_speaker"].includes(String(r.writerSrc ?? ""))) continue; const k = `${r.conv}|${r.at}`; if (seen.has(k)) continue; seen.add(k); add(r.branch ? `分:${r.branch}` : r.node ?? "不明", gapTurnOfRow(r)); }
     }
     src = `本番の照らし（${files.length}本・重ねない）`;
   }

@@ -25,7 +25,7 @@
 //     分の指定が無い → COMMUTE_INFO（0・所要を見せるだけ）／駅が読めない・路線図に無い → COMMUTE_UNKNOWN（0・要確認）
 import {
   normStation, stationPoint, wardPoint, normWard, distanceKm, wardsAdjacent, insideLoop, MULTI_WARD_MAP,
-  stationsInText, wardsInText, linesInText, placesInText, townsInText, wardOfStation, wardOfAddress, STATION_LINES, LINES, STATION_GROUPS, isKnownStation, type LatLon,
+  stationsInText, wardsInText, linesInText, placesInText, townsInText, wardOfStation, stationsOfWard, wardOfAddress, STATION_LINES, LINES, STATION_GROUPS, isKnownStation, type LatLon,
 } from "./osaka-geo";
 import { shortestRoute, shortLineName } from "./transit-route";
 // 2026-10-02 ⑯「なんば・梅田に出やすい」「タクシーでそこまでかからない」（竹内さんの決定: 電車15分・乗り換えなし／直線5km）
@@ -196,7 +196,8 @@ function radiusAfter(after: string): number | null {
   const v = after.match(/^(?:駅)?\s*(?:から|まで)\s*(車|タクシー|自転車|チャリ|バイク|徒歩|歩いて)\s*(?:で)?\s*(\d{1,2})\s*分/);
   if (v) {
     const mins = parseInt(v[2], 10);
-    const perMin = /車|タクシー|バイク/.test(v[1]) ? 0.4 : /自転車|チャリ/.test(v[1]) ? 0.25 : 0.08;
+    // 2026-12-02 作業員D（竹内さんの決め 12/02 昼「自転車で15分は約3km」＝1分 0.2km・area-phrases の BIKE_KM_PER_MIN と同じ）: PROPERTY_CONDITION_TIERS の時だけ（off は 0.25 のまま）
+    const perMin = /車|タクシー|バイク/.test(v[1]) ? 0.4 : /自転車|チャリ/.test(v[1]) ? (areaAdditiveOn() ? 0.2 : 0.25) : 0.08;
     return Math.min(15, Math.max(0.5, +(mins * perMin).toFixed(1)));
   }
   return null;
@@ -488,7 +489,8 @@ export function matchArea(want: AreaWant, loc: PropertyLocation): AreaMatch | nu
   }
   const withDir = (m: AreaMatch): AreaMatch => (dirNg ? { ...m, directionNg: dirNg } : m);
   // 2026-10-02 ⑯ 「A・Bに出やすい」: 住む駅の希望が無い時は、基準の駅に電車15分・乗り換えなしで出られるかで照らす（梅田側の物件が AREA_FAR にならない）
-  if (want.anchors.length && !isConcreteArea(want)) {
+  // 2026-12-02 作業員D: 具体的な場所が全部「〜も・なども・や」の足す言い方なら、基準の駅で合えばそれ・合わなければ足した場所で照らす（和集合・PROPERTY_CONDITION_TIERS）
+  if (want.anchors.length && (!isConcreteArea(want) || (areaAdditiveOn() && additiveConcrete(want)))) {
     const am = matchAnchors(want, loc);
     // 出られない時、ほかに希望の駅・範囲（「難波周辺」＋「難波まで1本」の難波周辺・「大阪市内」）があれば今までの照合（近さ・範囲）に任せる
     //   当て直し（scripts/audit-area-plan-regression.ts）で「難波周辺」の物件6行が AREA_NEAR/CLOSE → AREA_ANCHOR_FAR に下がっていた
@@ -633,11 +635,80 @@ export function isConcreteArea(want: AreaWant, anchorKeys?: Set<string>): boolea
  * （「弁天町駅、森ノ宮駅、大国町駅（本町駅と京都に行きやすいところ）」の本町・京都は通勤の目安で、検索を京都まで広げない）。
  * desired_area に地点が無い時は条件欄の「◯◯に出やすい」も読む（parseAreaWant と同じ）
  */
-export function customerAreaPlan(desiredArea: string | null | undefined, freeText?: string | null): AreaPlan | null {
+export function customerAreaPlan(desiredArea: string | null | undefined, freeText?: string | null, env?: Record<string, string | undefined>): AreaPlan | null {
   const want = parseAreaWant(desiredArea, freeText);
   if (!want.anchors.length && !(want.rideLines ?? []).length) return null;
-  if (isConcreteArea(want)) return null;
+  if (isConcreteArea(want)) {
+    // 2026-12-02 作業員D（竹内さんの決め 12/02 昼「京橋に行きやすい」は電車15分まで・東淀川なども＝和集合）:
+    //   具体的な場所が全部「〜も・なども・や」で足す言い方の時だけ、基準の駅の範囲を作って足す（PROPERTY_CONDITION_TIERS・既定 off）
+    const extra = areaAdditiveOn(env) ? additiveConcrete(want) : null;
+    if (!extra) return null;
+    const plan = buildAreaPlan({ anchors: want.anchors, taxiKm: want.taxiKm, spans: [], words: [], rideLines: want.rideLines ?? [] });
+    return plan ? withAreaExtras(plan, extra) : null;
+  }
   return buildAreaPlan({ anchors: want.anchors, taxiKm: want.taxiKm, spans: [], words: [], rideLines: want.rideLines ?? [] });
+}
+
+// ─── 2026-12-02 作業員D: 「〜も・なども・や」で足す場所（物件出しの条件の段・竹内さんの決め 12/02 昼）───
+//   例（ギガ賃貸のお客様・名前は伏せる）: 「京橋行きやすいエリア、東淀川なども」→ 京橋に電車15分・乗り換えなしの駅 ＋ 東淀川区。
+//   10/02 の「住む駅・区が書いてある人は広げない」（「弁天町駅、森ノ宮駅…（本町駅と京都に行きやすいところ）」）は、
+//   住む場所が先にあって行きやすさは目安の形。「〜も」「〜なども」は逆に足す（または）の言い方なので、ここだけ和集合にする。
+//   路線・地名（places）が書いてある時と、足す言い方でない具体的な場所が1つでもある時は今まで通り（作らない）。
+type StagedFn = (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean;
+/** PROPERTY_CONDITION_TIERS（既定 off）。画面からも読まれるので switch-stage を import せず、サーバーで置かれる口を使う（company-facts と同じ） */
+export function areaAdditiveOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: StagedFn }).__switchStagedOn;
+  if (g) return g("PROPERTY_CONDITION_TIERS", env, { kind: "off" });
+  return (env.PROPERTY_CONDITION_TIERS ?? "").trim().toLowerCase() === "on";
+}
+/** 場所の語の後ろが「足す」言い方か（「東淀川なども」「東淀川区も」「東淀川や淡路も」「東淀川とかも」） */
+export const ADDITIVE_AFTER_RE = /^(?:駅|区|市)?(?:周辺|付近|あたり|辺り)?(?:(?:など|なんか|とか|あたり)?も|や(?![^\s、,・]{0,2}[すさ]))/;
+function additiveAt(raw: string, word: string): boolean {
+  if (!word) return false;
+  let from = 0;
+  for (;;) {
+    const i = raw.indexOf(word, from);
+    if (i < 0) return false;
+    if (ADDITIVE_AFTER_RE.test(raw.slice(i + word.length, i + word.length + 8))) return true;
+    from = i + 1;
+  }
+}
+/** 具体的な場所が全部「足す」言い方なら、その駅・区を返す（1つでも違えば null＝今まで通り広げない） */
+export function additiveConcrete(want: AreaWant): { stations: string[]; wards: string[] } | null {
+  if (want.places.length || want.lines.length) return null;
+  const raw = toHalf(want.raw ?? "");
+  const keys = new Set(want.anchors.map((a) => a.station));
+  const key = (s: string) => transit().groupOf(s)?.key ?? s;
+  const stations: string[] = [], wards: string[] = [];
+  for (const s of want.stations) {
+    if (keys.has(key(s.station))) continue;
+    if (!additiveAt(raw, s.word ?? s.station) && !additiveAt(raw, s.station)) return null;
+    stations.push(s.station);
+    // 区と同じ名前の駅（「東淀川」＝JR東淀川駅と東淀川区）は区も足す（竹内さんの決め 12/02「東淀川区の和集合」）
+    const w = normWard(`${s.station}区`);
+    if (w && !wards.includes(w)) wards.push(w);
+  }
+  for (const w of want.wards) {
+    const short = w.replace(/^大阪市/, "");
+    if (![short, short.replace(/[区市]$/, "")].some((x) => x.length >= 2 && additiveAt(raw, x))) return null;
+    if (!wards.includes(w)) wards.push(w);
+  }
+  return stations.length || wards.length ? { stations, wards } : null;
+}
+/** 基準の駅の範囲に、足す駅・区（区の中の駅）を足す。足した駅は reach が空（基準の駅への分は無い） */
+export function withAreaExtras(plan: AreaPlan, extra: { stations: string[]; wards: string[] }): AreaPlan {
+  const have = new Set(plan.stations.map((s) => s.station));
+  const stations = [...plan.stations];
+  const add = (st: string) => { if (!have.has(st)) { have.add(st); stations.push({ station: st, ward: wardOfStation(st), reach: [], km: null }); } };
+  for (const st of extra.stations) add(st);
+  const wardsOut = [...plan.wards];
+  for (const w of extra.wards) {
+    const inWard = stationsOfWard(w);
+    for (const st of inWard) add(st);
+    if (!wardsOut.some((x) => x.ward === w)) wardsOut.push({ ward: w, stations: inWard, bestMinutes: 99, km: null });
+  }
+  const names = [...extra.wards.map((w) => w.replace(/^大阪市/, "")), ...extra.stations.filter((s) => !extra.wards.some((w) => w.replace(/^大阪市/, "").replace(/区$/, "") === s))];
+  return { ...plan, stations, wards: wardsOut, extra, summary: `${plan.summary}｜足す: ${names.join("・")}（${stations.length - plan.stations.length}駅）` };
 }
 
 export const COMMUTE_SLIGHT_RATIO = 1.2;

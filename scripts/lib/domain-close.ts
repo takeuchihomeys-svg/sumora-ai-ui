@@ -18,7 +18,7 @@ export const DOMAIN_CLOSE_METRICS: Readonly<Record<string, DomainMetric>> = {
 };
 /** 2026-12-01 作業員L（統括役の頼み・7分野を広げる）: 物差しの案（どれも今 quality_daily に毎晩は入っていない＝値が無いまま「待つ」・無い物差しは domainMetricGaps で穴に） */
 export const DOMAIN_CLOSE_METRICS_NEW: Readonly<Record<string, DomainMetric>> = {
-  見積: { metric: "estimate:takeuchi_match", scope: "takeuchi", better: "up", ja: "見積の金額・項目が竹内さんの見積と合う割合", minN: 10 },
+  見積: { metric: "estimate:property_match", scope: "all", better: "up", ja: "見積書の物件がブレインの指す物件と合う割合", minN: 10 }, // 2026-12-02 統括役の決め（作業員D）: 金額・項目は比べる元が無い（金額は見積書ツールが作る）→物件の地図 --prod の見積書の照らし
   内覧: { metric: "viewing_sync:match", scope: "all", better: "up", ja: "内覧の予定の記録が会話と合う割合", minN: 10 },
   物件出し: { metric: "pickup:chosen_rate", scope: "all", better: "up", ja: "送った物件がお客様に選ばれた割合", minN: 10 },
   学び: { metric: "learn:on_after_effect", scope: "all", better: "up", ja: "差分学習で入れた物が on の後に効いた割合", minN: 5 },
@@ -30,6 +30,8 @@ export const DOMAIN_CLOSE_METRICS_NEW: Readonly<Record<string, DomainMetric>> = 
   道具の地図: { metric: "tool_map:reach", scope: "all", better: "up", ja: "道具（スイッチ）が効く番に届いた割合" },
   自動返信の地図: { metric: "auto_reply_map:auto_scenes", scope: "all", better: "up", ja: "自動にできる場面の数" },
   AIXの連携の地図: { metric: "aix_linkage:miss", scope: "all", better: "down", ja: "AIX の段ごとの外れの数" },
+  // 2026-12-02 作業員D: 条件の読み取りの地図（C の束の項目ごとの正解に当てた読めた割合・audit-condition-read が毎晩書く）
+  条件の読み取りの地図: { metric: "condition_read:all", scope: "all", better: "up", ja: "物件出しの条件を項目ごとに読めた割合", minN: 30 },
   // 2026-12-02 作業員L 2代目（統括役の頼み・4つの LINE の地図を完成度の行に）: 物差しの案（どれもまだ quality_daily に書く台本が無い＝「物差しが無い」の穴で待つ・持ち主が書く台本を決める）
   返信の組み立ての地図: { metric: "reply_assembly:leaf_miss", scope: "takeuchi", better: "down", ja: "竹内さんの返信と部品が食い違った葉の数（抜け・余計・順番）" },
   頼み事の地図: { metric: "asks_map:missed", scope: "all", better: "down", ja: "答え漏れと約束の抜けの数" },
