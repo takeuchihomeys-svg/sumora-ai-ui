@@ -1,7 +1,7 @@
 // npx tsx app/lib/__tests__/condition-tiers.test.ts
 // 2026-12-02 作業員D: 物件出しの条件の段（竹内さんの決め 12/02 昼: 第一 1DK／第二 1K で洋室5帖以上・京橋に行きやすい＝電車15分・東淀川なども＝和集合・
 //   家賃・築・徒歩の小さな差は広げて検索で拾う＝段に分けない）
-import { buildConditionTiers, clausesOf, strengthOf, readFloorPlan, readRent, tiersOf, wideAddedPlans, conditionTiersLine } from "../condition-tiers";
+import { buildConditionTiers, clausesOf, strengthOf, readFloorPlan, readRent, readOther, tiersOf, wideAddedPlans, conditionTiersLine } from "../condition-tiers";
 import { analyzeSumoraForm } from "../condition-format";
 import { customerAreaPlan, additiveConcrete, parseAreaWant } from "../area-want";
 import { readAreaPhrases } from "../area-phrases";
@@ -183,6 +183,15 @@ console.log("■ L2 の station-direct でつないだ言い方（①②③⑤�
   const a = analyzeSumoraForm("（ご希望のお部屋探しご条件）\n①【ご入居の時期】⇒1月\n②【ご希望の家賃（◯万円〜◯万円）】⇒6万前半\n③【希望の広さ・間取り】⇒1DK、1K（洋室5帖以上）でも可\n⑤【ご希望のエリア・駅名】⇒京橋に行きやすい所、東淀川なども");
   const ts = buildConditionTiers({ form: a.values, env: ON })?.tiers ?? [];
   t("場面1 は2段（第一 1DK／第二 1K 洋室5帖以上）", ts.length === 2 && ts[0].floor_plans.join() === "1DK" && ts[1].floor_plans.join() === "1K" && ts[1].room_jo_min === 5, ts);
+}
+{
+  // cr002（L2 のカルテの照らし 12/02 夜）: 避けたい場所はエリアの NG（設備にしない）
+  const o = readOther("西成区、玉出など治安面で避けたいエリアは除外・木造NG").parts;
+  t("「〜など治安面で避けたいエリアは除外」はエリアの NG", o.some((p) => p.item === "area" && p.strength === "ng" && p.text.includes("玉出")), o);
+  t("「木造NG」は設備の NG のまま", o.some((p) => p.item === "equipment" && p.strength === "ng" && p.text.includes("木造")), o);
+  const ct = buildConditionTiers({ columns: { desired_area: "七道駅", ng_points: "西成区、天下茶屋、木造" }, env: ON });
+  t("NG の欄の区・駅はエリアの NG", ["西成区", "天下茶屋"].every((w) => ct?.parts.some((p) => p.item === "area" && p.strength === "ng" && p.text.includes(w))), ct?.parts);
+  t("NG の欄の木造は設備の NG", !!ct?.parts.some((p) => p.item === "equipment" && p.strength === "ng" && p.text === "木造"), ct?.parts);
 }
 
 console.log(`\n結果: ${ok} OK / ${ng} NG`);

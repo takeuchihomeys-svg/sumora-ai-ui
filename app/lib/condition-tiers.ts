@@ -30,7 +30,7 @@
 
 import { customerAreaPlan, parseAreaWant } from "./area-want";
 import { joToFloorAreaMin } from "./rent-raise";
-import { linesInText, normWard, normStation, STATION_LINES, wardOfStation, stationsInText } from "./osaka-geo";
+import { linesInText, normWard, normStation, STATION_LINES, wardOfStation, stationsInText, wardsInText } from "./osaka-geo";
 import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
 import { parseListingText } from "./listing-text";
 import type { AreaPlan } from "./osaka-area-profile";
@@ -366,9 +366,18 @@ export function readOther(text: string): { parts: CondPart[]; unread: string[] }
     }
     // 竹内さんの決め 12/02 午後: 「1階NG」は「2階以上」と同じ扱い（2階以上で検索）
     if (/(?:^|[^\d])1\s*階/.test(c) && s?.strength === "ng") { parts.push({ item: "floor_level", strength: "first", text: c, why: "1階NG＝2階以上と同じ（2階以上で検索・竹内さんの決め 12/02）", norm: { floorMin: 2 } }); continue; }
+    // 「西成区、玉出…治安面で避けたいエリアは除外」（実物 cr002・L2 のカルテの照らし 12/02 夜）: NG の場所はエリアの NG（設備にしない）
+    if (s?.strength === "ng" && isPlaceClause(c)) { parts.push({ item: "area", strength: "ng", text: c, why: `避けたい場所＝エリアの NG（${s.why}）` }); continue; }
     parts.push({ item: "equipment", strength: s?.strength ?? "first", text: c, why: s?.why ?? "書いてある設備・こだわり" });
   }
   return { parts, unread };
+}
+/** 節が場所（区・駅・「エリア」「地域」）を指すか。NG の欄・避けたい言い方の場所をエリアの NG に回すのに使う */
+export function isPlaceClause(c: string): boolean {
+  if (/エリア|地域|地区|治安/.test(c)) return true;
+  if (wardsInText(c).length) return true;
+  // 駅名は2字以上の語だけ（1字の駅名が設備の語の中に当たるのを避ける）
+  return stationsInText(c).some((h) => h.word.length >= 2);
 }
 
 function simplePart(item: CondItem, text: string | null | undefined, normOf?: (t: string) => CondPart["norm"] | null): CondPart[] {
@@ -422,7 +431,11 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
     if (c.rent_max) parts.push({ item: "rent", strength: "first", text: `${c.rent_max}円`, why: "登録の家賃の上限", norm: { yenMax: c.rent_max, ...(c.rent_min ? { yenMin: c.rent_min } : {}) } });
     if (c.desired_area) { areaRaw = c.desired_area; const a = readArea(c.desired_area, input.env); plan = a.plan; phrases = a.phrases; parts.push(...a.parts); }
     if (c.preferences) take(readOther(c.preferences));
-    if (c.ng_points) for (const p of readOther(c.ng_points).parts) parts.push({ ...p, strength: p.strength === "first" ? "ng" : p.strength, why: p.strength === "first" ? "NG の欄" : p.why });
+    if (c.ng_points) for (const p of readOther(c.ng_points).parts) {
+      // NG の欄の場所（「西成区」「玉出」）はエリアの NG（実物 cr002）
+      const item = p.item === "equipment" && isPlaceClause(p.text) ? "area" : p.item;
+      parts.push({ ...p, item, strength: p.strength === "first" ? "ng" : p.strength, why: p.strength === "first" ? (item === "area" ? "NG の欄の場所＝エリアの NG" : "NG の欄") : p.why });
+    }
     if (c.building_age) parts.push({ item: "building_age", strength: "first", text: `築${c.building_age}年`, why: "登録の築年数", norm: { years: c.building_age } });
     if (c.walk_minutes) parts.push({ item: "walk", strength: "first", text: `徒歩${c.walk_minutes}分`, why: "登録の徒歩分", norm: { minutes: c.walk_minutes } });
     if (c.initial_cost_limit) parts.push({ item: "initial_cost", strength: "first", text: `${c.initial_cost_limit}円`, why: "登録の初期費用", norm: { yenMax: c.initial_cost_limit } });
