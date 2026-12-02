@@ -13,7 +13,8 @@ import { kbEvalMissOf, answeredToKbOf, healthFailuresOf, type KbEvalOverall } fr
   const rows: Array<Record<string, unknown>> = [];
   // 本番の健康
   const { count: cronFailed } = await sb.from("cron_run_logs").select("id", { count: "exact", head: true }).gte("started_at", since).eq("ok", false);
-  const { count: llmFailed } = await sb.from("llm_usage_logs").select("id", { count: "exact", head: true }).gte("created_at", since).not("error_type", "is", null);
+  // 12/02: 試験の台本の呼び出し（route が script: で始まる・試験で止めた test_blocked）は本番の健康に数えない（12/02 の24時間の失敗 218 は全部試験の物だった）
+  const { count: llmFailed } = await sb.from("llm_usage_logs").select("id", { count: "exact", head: true }).gte("created_at", since).not("error_type", "is", null).neq("error_type", "test_blocked").not("route", "like", "script:%");
   const h = healthFailuresOf(cronFailed ?? 0, llmFailed ?? 0);
   rows.push({ day, metric: "health:failures", scope: "all", value: h.value, n: null, detail: h.detail, source });
   console.log(`本番の健康: 前の24時間の失敗 ${h.value}（cron ${h.detail.cron}・LLM ${h.detail.llm}）`);
