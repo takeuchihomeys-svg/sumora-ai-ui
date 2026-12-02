@@ -22,7 +22,7 @@ const noRent = buildConditionTiers({ form: { area: "難波周辺", floor_plan: "
 t("今までの値（道の1行を渡した番）はそのまま true", () => tiersKeepPropertyAix({ given: true, messagesNewestFirst: [], pickupReady: false, tiers: null }, undefined, {}));
 t("off では今までと同じ（false）", () => !tiersKeepPropertyAix({ given: false, messagesNewestFirst: msgs, pickupReady: true, tiers: ready }, undefined, {}) && !brainTiersKeepPickupAixOn({}));
 t("on: 揃った段・探す約束への了承だけ → 守る・印", () => { const m: Record<string, number> = {}; return tiersKeepPropertyAix({ given: false, messagesNewestFirst: msgs, pickupReady: null, tiers: ready }, m, ON) && m.tiers_keep_pickup_aix === 1; });
-t("on: 送れる候補が無いと分かっている（pickupReady=false）は守らない（決め 11/26）", () => !tiersKeepPropertyAix({ given: false, messagesNewestFirst: msgs, pickupReady: false, tiers: ready }, undefined, ON));
+t("on: 送れる候補の記録が無くても（pickupReady=false）条件が揃えば守る（竹内さんの決め 12/02 19時台）", () => tiersKeepPropertyAix({ given: false, messagesNewestFirst: msgs, pickupReady: false, tiers: ready }, undefined, ON));
 t("on: 段が揃っていない（家賃なし）は守らない", () => !tiersKeepPropertyAix({ given: false, messagesNewestFirst: msgs, pickupReady: true, tiers: noRent }, undefined, ON));
 t("on: 段が無い（PROPERTY_CONDITION_TIERS off）は守らない", () => !tiersKeepPropertyAix({ given: false, messagesNewestFirst: msgs, pickupReady: true, tiers: null }, undefined, ON));
 t("on: お客様の番が質問つきは守らない", () => !tiersKeepPropertyAix({ given: false, messagesNewestFirst: [{ sender: "customer", text: "初期費用はどれくらいかかりますか？", created_at: "2026-09-20T10:05:00Z" }, msgs[1]], pickupReady: true, tiers: ready }, undefined, ON));

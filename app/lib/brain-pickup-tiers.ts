@@ -34,8 +34,8 @@ export const brainTiersKeepPickupAixOn = (env: Env = typeof process !== "undefin
  *   本質は AIX:property_send で正しいのに、最後の aix_follows_contract（rule all_reply）が返信に書き換えていた。
  *   書き換えを止める keepBrainPropertyAix は「ピックアップの道の1行を渡した番」（ACK_PICKUP_AIX_PATH）だけだった。
  *   条件の段から「探せる条件（エリア・家賃・間取りが第一にあり要確認でない）」が揃っていて、お客様の番が探す約束への了承だけ（条件つきでない）なら、ブレインの物件の AIX を残す。
- *   送れる候補が無いと分かっている番（pickupReady === false）は残さない＝竹内さんの決め 11/26「送れる物件が揃っていれば AIX」と逆にしない
- *   （候補の記録が無い時も AIX でよいかは竹内さんへの問い・決めが出るまで入れない）。
+ *   竹内さんの決め（12/02 19時台・直接）: 送れる候補の記録が無い時（手で探す時）でも、条件が揃っていればお礼の番は【物件ピックアップした】の AIX
+ *   （11/26「揃っていれば AIX」の明確化）＝ pickupReady は見ない（引数は記録のため残す）
  *   brain-core は今までの値（given）を渡すだけ＝ off の時は今までと同じ値を返す。
  */
 export function tiersKeepPropertyAix(
@@ -45,7 +45,6 @@ export function tiersKeepPropertyAix(
 ): boolean {
   if (i.given) return true;
   if (!brainTiersKeepPickupAixOn(env)) return false;
-  if (i.pickupReady === false) return false;
   try {
     const t = i.tiers !== undefined ? i.tiers : tiersSeenFor(i.conversationId);
     if (!t || !tiersSearchReady(t).ready) return false;

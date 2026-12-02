@@ -13,6 +13,9 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-02 作業員A: 竹内さんの決め 12/02 19時台 探す約束へのお礼・候補の記録が無くても条件が揃えば AIX（1f03674d）
+  { q: "手で探す時でも探す約束へのお礼の番は物件ピックアップした の AIX か", gold: ["1f03674d"] },
+  { q: "送れる候補がシステムに無いお礼の番は揃い次第の返信か", gold: ["1f03674d"], ho: true },
   // 2026-12-02 作業員A: 竹内さんの決め 12/02 2時台 見積の催促の分け（a092eb66）
   { q: "募集状況の確認と御見積書を約束した後に催促されたら見積書と物件確認したのどちらが先", gold: ["a092eb66", "30deb9fb"] },
   // 2026-12-02 作業員A: 竹内さんの決め 12/02 2時ごろの4つ（f86ec2de・30deb9fb・633b5aa4・233150cd）
