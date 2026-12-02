@@ -285,6 +285,8 @@ export type AreaPlan = {
   lines: string[];
   /** 画面・ブレインに出す1行（事実だけ。お客様への文ではない） */
   summary: string;
+  /** 2026-12-02 作業員D: 「〜も・なども・や」で足した場所（基準の駅の範囲との和集合・PROPERTY_CONDITION_TIERS の時だけ） */
+  extra?: { stations: string[]; wards: string[] };
 };
 
 /** osaka-geo で足した路線名 → 拡張の辞書の路線名（リアプロ内部名）。commute-reach-core の LINE_TO_EXT と同じ */

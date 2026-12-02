@@ -1,0 +1,76 @@
+// npx tsx app/lib/__tests__/condition-tiers.test.ts
+// 2026-12-02 作業員D: 物件出しの条件の段（竹内さんの決め 12/02 昼: 第一 1DK／第二 1K で洋室5帖以上・京橋に行きやすい＝電車15分・東淀川なども＝和集合・
+//   家賃・築・徒歩の小さな差は広げて検索で拾う＝段に分けない）
+import { buildConditionTiers, clausesOf, strengthOf, readFloorPlan, readRent, tiersOf, wideAddedPlans, conditionTiersLine } from "../condition-tiers";
+import { analyzeSumoraForm } from "../condition-format";
+import { customerAreaPlan, additiveConcrete, parseAreaWant } from "../area-want";
+
+let ok = 0, ng = 0;
+const t = (name: string, cond: boolean, detail?: unknown) => { if (cond) { ok++; console.log(`  OK  ${name}`); } else { ng++; console.log(`  NG  ${name}`, detail ?? ""); } };
+const ON = { PROPERTY_CONDITION_TIERS: "on" };
+
+console.log("■ 実例（ギガ賃貸のお客様・名前は伏せる・12/02 竹内さんのスクショ）");
+const FORM = [
+  "①【ご入居の時期】⇒12月下旬〜1月1週目",
+  "②【ご希望の家賃（◯万円〜◯万円）】⇒6万円台前半",
+  "③【希望の広さ・間取り】⇒1dkあれば嬉しいが1k5など、8畳あれば助かる",
+  "④【希望築年数】⇒15年未満",
+  "⑤【ご希望のエリア・駅名】⇒京橋行きやすいエリア、東淀川なども",
+  "⑥【ご希望の駅徒歩分数】⇒特になし",
+  "⑦【初期費用の限度額】⇒14万くらい",
+  "⑧【その他ご要望あれば】⇒風呂トイレ別・和室NG・2階以上",
+].join("\n");
+const form = analyzeSumoraForm(FORM);
+t("フォームの答えを項目ごとに読む（間取り・エリアが元の言葉のまま）", form.values.floor_plan === "1dkあれば嬉しいが1k5など、8畳あれば助かる" && form.values.area === "京橋行きやすいエリア、東淀川なども", form.values);
+const ct = buildConditionTiers({ form: form.values, env: ON })!;
+t("段は2つ", ct.tiers.length === 2, ct.tiers);
+t("第一の段: 1DK", JSON.stringify(ct.tiers[0].floor_plans) === JSON.stringify(["1DK"]), ct.tiers[0]);
+t("第一の段の広さは下限にしない（「8畳あれば助かる」はあれば良い）", ct.tiers[0].room_jo_min === null, ct.tiers[0]);
+t("第二の段: 1K・洋室5帖以上（竹内さんの決め）", JSON.stringify(ct.tiers[1].floor_plans) === JSON.stringify(["1K"]) && ct.tiers[1].room_jo_min === 5, ct.tiers[1]);
+t("第二の段で替えたのは間取りと広さだけ", JSON.stringify(ct.tiers[1].changed) === JSON.stringify(["floor_plan", "floor_area"]), ct.tiers[1].changed);
+t("家賃は段で変えない（6万円台前半＝〜6.3万・広げて検索で拾う）", ct.tiers[0].rent_max === 63000 && ct.tiers[1].rent_max === 63000, ct.tiers);
+t("エリア: 京橋に電車15分・乗り換えなし＋東淀川区（和集合）", !!ct.area?.plan && ct.area.plan.rule.minutes === 15 && ct.area.plan.rule.maxTransfers === 0 && (ct.area.plan.extra?.wards ?? []).includes("大阪市東淀川区"), ct.area?.plan?.summary);
+t("エリアの駅に京橋の駅と東淀川区の駅（淡路・上新庄）が入る", !!ct.area?.plan && ["京橋", "大阪城公園", "淡路", "上新庄"].every((s) => ct.area!.plan!.stations.some((x) => x.station === s)), ct.area?.plan?.stations.map((s) => s.station));
+t("東淀川は第一と並び（parallel）", ct.parts.some((p) => p.item === "area" && p.parallel && p.strength === "first"));
+t("和室NG は NG・2階以上は階の下限", ct.parts.some((p) => p.item === "equipment" && p.strength === "ng" && /和室/.test(p.text)) && ct.parts.some((p) => p.item === "floor_level" && p.norm?.floorMin === 2));
+t("初期費用 14万・築15年", ct.parts.some((p) => p.item === "initial_cost" && p.norm?.yenMax === 140000) && ct.parts.some((p) => p.item === "building_age" && p.norm?.years === 15));
+t("検索し直しの線は5件", ct.retry.minResults === 5);
+t("1行（ブレイン・画面）", /第一: 1DK.*第二: 1K・洋室5帖以上/.test(conditionTiersLine(ct)), conditionTiersLine(ct));
+t("スイッチ off ではエリアの和集合を作らない（今まで通り）", buildConditionTiers({ form: form.values, env: {} })!.area?.plan === null);
+
+console.log("■ 希望の強さの言葉の表");
+t("逆接で節を分ける", JSON.stringify(clausesOf("1dkあれば嬉しいが1k5など、8畳あれば助かる")) === JSON.stringify(["1dkあれば嬉しい", "1k5など", "8畳あれば助かる"]), clausesOf("1dkあれば嬉しいが1k5など、8畳あれば助かる"));
+t("「あれば嬉しい」は第一", strengthOf("1dkあれば嬉しい")?.strength === "first");
+t("「〜など」「でも可」「妥協」「最悪」は第二", ["1k5など", "1Kでも可", "妥協して1K", "最悪1K"].every((c) => strengthOf(c)?.strength === "second"));
+t("「絶対」「必須」は必須", ["オートロック絶対", "バストイレ別必須"].every((c) => strengthOf(c)?.strength === "must"));
+t("「NG」「嫌」「避けたい」は NG", ["和室NG", "1階は嫌", "線路沿いは避けたい"].every((c) => strengthOf(c)?.strength === "ng"));
+t("決めつけられない言い方は要確認", ["1Kかも", "どちらでも", "相談したい"].every((c) => strengthOf(c)?.strength === "unsure"));
+t("強さの言葉が無ければ null（呼ぶ側で第一）", strengthOf("1LDK") === null);
+
+console.log("■ 間取り・広さ");
+const fp = readFloorPlan("1LDK希望、2DKでも可");
+t("1LDK 第一・2DK 第二", fp.parts.some((p) => p.norm?.plans?.[0] === "1LDK" && p.strength === "first") && fp.parts.some((p) => p.norm?.plans?.[0] === "2DK" && p.strength === "second"), fp.parts);
+t("1LDK 第一・1DK 第二は広げて検索が足す（段に分けない）", tiersOf(readFloorPlan("1LDKが理想、1DKでも可").parts).length === 1 && JSON.stringify(wideAddedPlans(["1LDK"])) === JSON.stringify(["1DK"]));
+t("1LDK 第一・1K 第二は段に分ける", tiersOf(readFloorPlan("1LDKが理想、1Kでも可").parts).length === 2);
+t("広さだけの第二（「1K、狭くても18㎡なら可」）も段にする", (() => { const ts = tiersOf(readFloorPlan("1K、狭くても18㎡なら可").parts); return ts.length === 2 && ts[1].floor_area_min === 18; })());
+
+console.log("■ 家賃（広げて検索で拾う）");
+const rr = buildConditionTiers({ form: { rent: "6万前半、6.5万まででも可", floor_plan: "1K" } })!;
+t("家賃の第二は第一に寄せる（広げて検索で拾う）・段は1つ", rr.tiers.length === 1 && rr.parts.filter((p) => p.item === "rent").every((p) => p.strength === "first") && rr.parts.some((p) => p.item === "rent" && /6\.5万/.test(p.text) && /広げて検索で拾う/.test(p.why)), rr.parts);
+t("6万円台前半 → 6万〜6.3万", (() => { const r = readRent("6万円台前半").parts[0]; return r?.norm?.yenMin === 60000 && r?.norm?.yenMax === 63000; })());
+
+console.log("■ エリア（area-want の和集合・10/02 の「広げない」の線は逆向きで守る）");
+t("「〜なども」は足す言い方", !!additiveConcrete(parseAreaWant("京橋行きやすいエリア、東淀川なども")));
+t("「〜や〜も」も足す", !!customerAreaPlan("京橋行きやすいエリア、東淀川や淡路も", null, ON)?.extra);
+t("「区も」も足す", !!customerAreaPlan("京橋行きやすいエリア、東淀川区も", null, ON)?.extra);
+t("足す言い方が無い（「・東淀川」）は今まで通り作らない", customerAreaPlan("京橋行きやすいエリア・東淀川", null, ON) === null);
+t("住む駅が先にある人（凛さん）は今まで通り作らない", customerAreaPlan("弁天町駅、森ノ宮駅、大国町駅（本町駅と京都に行きやすいところ）", null, ON) === null);
+t("みくさん（「梅田まで電車1本・大阪市都島区・大阪市福島区」）は今まで通り作らない", customerAreaPlan("梅田まで電車1本・大阪市都島区・大阪市福島区", null, ON) === null);
+t("スイッチ off は今まで通り（作らない）", customerAreaPlan("京橋行きやすいエリア、東淀川なども", null, {}) === null);
+
+console.log("■ 列だけの時（フォームが無い）");
+const col = buildConditionTiers({ columns: { floor_plan: "1DK希望（1Kでも8畳あれば可）", desired_area: "京橋行きやすいエリア・東淀川", rent_max: 63000 }, env: ON })!;
+t("列から: 第一 1DK・第二 1K", col.source === "columns" && col.tiers.length === 2 && col.tiers[1].floor_plans[0] === "1K", col.tiers);
+
+console.log(`\n結果: ${ok} OK / ${ng} NG`);
+if (ng) process.exit(1);

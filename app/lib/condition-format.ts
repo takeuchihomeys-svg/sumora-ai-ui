@@ -101,6 +101,8 @@ export type SumoraFormVerdict = {
   hasHeading: boolean;
   /** うちのフォーマットが「埋まって」返ってきたか */
   isFilledForm: boolean;
+  /** 2026-12-02 作業員D: 項目ごとのお客様の答え（最初に読めた値・元の言葉のまま）。物件出しの条件の段（condition-tiers）が読む */
+  values: Record<string, string>;
 };
 
 /**
@@ -114,6 +116,7 @@ export function analyzeSumoraForm(text: string | null | undefined): SumoraFormVe
   const lines = raw.split("\n");
   const seen = new Set<string>();
   const filled = new Set<string>();
+  const values: Record<string, string> = {};
   for (let i = 0; i < lines.length; i++) {
     const key = labelOfLine(lines[i]);
     if (!key) continue;
@@ -142,7 +145,7 @@ export function analyzeSumoraForm(text: string | null | undefined): SumoraFormVe
       if (/[0-9０-９]/.test(paren)) v = paren.trim();
     }
     // 「特になし」「なし」も「答えた」ので値として扱う（条件が無いことも条件）
-    if (v) filled.add(key);
+    if (v) { filled.add(key); if (!(key in values)) values[key] = v; }
   }
   const hasHeading = FORM_HEADING_RE.test(raw);
   return {
@@ -150,6 +153,7 @@ export function analyzeSumoraForm(text: string | null | undefined): SumoraFormVe
     filled: [...filled],
     hasHeading,
     isFilledForm: seen.size >= 3 && filled.size >= 1,
+    values,
   };
 }
 

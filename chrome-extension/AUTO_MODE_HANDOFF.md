@@ -193,3 +193,62 @@ YUMA（テスト用の会話）: `dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7`（竹内
 - ITANDI の 1件ごとの判定（`/api/property-brain/judge`）は今はリアプロ（bulk-dl.js 760）だけが呼んでいて、`property_brain_judgments` の ITANDI は 0件。拡張の動きが変わるので、入れるかは竹内さんに確認中。今は頼まない。
 
 ---
+
+## 12. Cursor に頼む所 — 物件出しの条件の段（第一・第二）と「X に行きやすい」の駅の一覧（作業員D・2026-12-02・竹内さんの決め）
+
+竹内さん（12/02 昼）「これ優先でここの部分細かく把握できるように強化していく。第２希望の部分も強化」。
+実例（ギガ賃貸のお客様・名前は伏せる）のヒアリングの答え: ③「1dkあれば嬉しいが1k5など、8畳あれば助かる」⑤「京橋行きやすいエリア、東淀川なども」。
+拡張に届いていたのは「所在地: 京橋行きやすいエリア・東淀川」「1DK希望（1Kでも8畳あれば可）」だけでした。そのため次の2つが起きていました。
+- 京橋に行きやすい駅が入らなかった（10/02 の area_plan が「東淀川（区）」があるため作られなかった）
+- 1DK と 1K を1回で検索し、1K の広さの条件が入っていなかった
+
+竹内さんの決め: 第一 1DK／第二 1K で洋室5帖以上。「京橋に行きやすい」は電車15分・乗り換えなし（10/02 と同じ）。東淀川なども＝和集合。
+家賃・築・徒歩の小さな差は広げて検索で拾うので、段に分けません。
+
+### サーバー側（済み・ブランチ d-relation-1201・スイッチ PROPERTY_CONDITION_TIERS は既定 off）
+- `GET /api/property-customers?id=` の1行と、`GET /api/property-brain/search-params` の応答に `condition_tiers` を足しました。
+  - スイッチ off の間は、property-customers には欄が無く、search-params は null です。
+  - 今のキー（desired_area・floor_plan・realpro・itandi・area_plan 等）は変えていません。古い拡張はこの欄を読まないだけで、今まで通り動きます。
+- 作り方: app/lib/condition-tiers.ts（純関数）と condition-tiers-server.ts。お客様が送った一番新しい「埋まったヒアリングのフォーム」を元の言葉のまま読み、無ければ列から作ります。
+- 形の例（上の実例）:
+```json
+{
+  "v": 1,
+  "tiers": [
+    { "rank": 1, "floor_plans": ["1DK"], "room_jo_min": null, "floor_area_min": null, "rent_max": 63000, "changed": [], "line": "第一: 1DK・家賃〜6.3万" },
+    { "rank": 2, "floor_plans": ["1K"], "room_jo_min": 5, "floor_area_min": 16, "rent_max": 63000, "changed": ["floor_plan", "floor_area"], "line": "第二: 1K・洋室5帖以上・家賃〜6.3万" }
+  ],
+  "area": {
+    "raw": "京橋行きやすいエリア、東淀川なども",
+    "plan": {
+      "mode": "stations",
+      "rule": { "minutes": 15, "maxTransfers": 0 },
+      "stations": [{ "station": "京橋", "ward": "大阪市都島区", "reach": [{ "anchor": "京橋", "minutes": 0 }] }, "… 61駅"],
+      "extra": { "stations": ["東淀川"], "wards": ["大阪市東淀川区"] },
+      "summary": "京橋に電車15分以内・乗り換えなしで出られる駅 52駅｜…｜足す: 東淀川区（9駅）"
+    }
+  },
+  "retry": { "minResults": 5 },
+  "parts": ["項目ごとの強さ（first/second/must/ng/unsure）・お客様の言葉・理由"],
+  "unsure": [],
+  "unread": [],
+  "source": "form"
+}
+```
+
+### 拡張側（未・Cursor にお願いする事）
+1. **段での検索し直し**: `condition_tiers.tiers` が2つある時の流れ。
+   - まず rank 1 の間取り（floor_plans）と広さ（floor_area_min）で検索する。
+   - 結果が `retry.minResults`（5件）より少なければ、同じお客様・同じ回で rank 2 の間取り・広さに替えて検索し直す。
+   - ピンポイント／広げて検索の区別は今のまま（rank ごとに同じ検索の種類）。
+   - 点検の記録・検索の種類の覚え書き（mode-core の pinpoint/widen）に、どの段で検索したか（rank）を残す。
+   - 段が1つ・欄が無い時は今まで通り。
+2. **駅の一覧の入れ方**: `condition_tiers.area.plan` がある時は、その stations（基準の駅へ15分・乗り換えなしの駅＋足した区の駅）を駅として入れる。今の apiData.area_plan と同じ扱いで、駅モード・区は外す。
+   - 足した区（extra.wards）の駅も stations に入っているので、区の検索を別に混ぜる必要はありません。
+   - 各サイトの名前（リアプロ・ITANDI の表記）はまだ付けていません。今の resolve-area の area_plan.sites と同じ形が要るなら言ってください。サーバーで付けます。
+3. **「行きやすい」を拡張で二重に読まない**: popup の resolveDirectCommute（「X まで1本」の路線の全駅）・hasCommuteExpression の正規表現に「行きやすい」を足さない。サーバーの condition_tiers.area.plan／area_plan を正にする。
+
+### 確かめる時
+- Vercel の env に PROPERTY_CONDITION_TIERS（段階で on）を入れる。
+- 実例のお客様で `?id=` を1回開き、condition_tiers の tiers が2つ・area.plan.extra に東淀川区が出るのを見る。
+- 拡張の版を上げたら、1回だけ自動で検索して点検の記録の rank を見る。
