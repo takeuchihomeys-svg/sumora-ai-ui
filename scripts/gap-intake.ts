@@ -46,6 +46,7 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
     ...((cpl?.gaps ?? []) as Gap[]),
     ...((mml?.gaps ?? []) as Gap[]),
     ...((pmap?.gaps ?? []) as Gap[]),
+    ...((rd<{ gaps?: Gap[] }>(join(C, "condition-read.json"))?.gaps ?? []) as Gap[]), // 2026-12-02 作業員D: 物件出しの条件の読み違い（scripts/audit-condition-read.ts --write）
     ...(chk ? gapsFromConductorCheck(chk, day) : []),
   ];
   let ledger: LedgerRowLite[] = rd<LedgerRowLite[]>(arg("ledger")) ?? [];

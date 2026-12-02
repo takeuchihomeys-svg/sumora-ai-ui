@@ -42,6 +42,9 @@ export const LOOP_TABLE_EXTRA: Readonly<Record<string, Readonly<Record<LoopStage
   // 2026-12-01 作業員L（竹内さん「地図の部分ちゃんと強化していくように徹底する」・統括役の頼み）: 地図を全部、輪の表の分野に（申込までの地図・関係の地図・道具の地図は上の表）
   自動返信の地図: { find: ["audit-auto-send-readiness"], subdivide: ["audit-auto-reply-map"], foundation: [], link: ["auto-send-line"], close: [] },
   AIXの連携の地図: { find: [], subdivide: [], foundation: [], link: [], close: [] }, // 作業員A が今作っている aix-linkage（台本が入ったらここに書く）
+  // 2026-12-02 作業員D（竹内さん「物件出しの条件の読み取りを最優先で細かく把握」・統括役の頼み⑤）: 条件の読み取りの地図（項目×強さ×段・condition-tiers）。
+  //   ①見つける＝C の束に当てた読み違い（audit-condition-read・晩の仕事）／③土台＝同じ台本（束と項目ごとの正解が土台）。④つなぎはブレインの1行（A が明日）が入ってから
+  条件の読み取りの地図: { find: ["audit-condition-read"], subdivide: [], foundation: ["audit-condition-read"], link: [], close: [] },
 };
 export function loopTableWithFoundations(foundations: ReadonlyArray<{ domain?: string }>, table = { ...LOOP_TABLE, ...LOOP_TABLE_EXTRA }): Readonly<Record<string, Readonly<Record<LoopStage, readonly string[]>>>> {
   const out: Record<string, Readonly<Record<LoopStage, readonly string[]>>> = { ...table };

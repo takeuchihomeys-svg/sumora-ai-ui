@@ -154,6 +154,7 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "竹内さんへの質問の物差し（quality_daily owner_q:*）", args: ["scripts/audit-owner-questions-metrics.ts", "--write"], timeoutMin: 2 },
     { name: "連携の地図の見張り（読むだけ）", args: ["scripts/linkage-watch.ts"], timeoutMin: 5 },
     { name: "分野の閉じるの物差し（health:failures・kb:eval_miss・auto_reply_map:auto_scenes・owner_q:answered_to_kb）", args: ["scripts/audit-domain-close-metrics.ts", "--write"], timeoutMin: 3 }, // 2026-12-02 作業員D（L から引き取り・自動返信の地図・内覧の記録・物件の地図の行の後）
+    { name: "物件出しの条件の読み取り（condition_read:*・C の束 condition-read-set.json）", args: ["scripts/audit-condition-read.ts", "--write"], timeoutMin: 3 }, // 2026-12-02 作業員D（竹内さん「これ優先で細かく把握」・LLM なし・束が無ければ何もしない）
     // 2026-12-02 作業員D（L から引き取り・統括役の決め＝新しい仕組みの候補 #19〜#30・#41）: 輪の表の「手」の段の台本を晩に（どれも LLM なし・DB に書かない・出力は画面か exam-cache だけ）
     ...[
       "audit-estimate-unsent-cause --days=30", "audit-estimate-reactions", "audit-estimate-body", "audit-estimate-handoff", // 見積 ①〜④

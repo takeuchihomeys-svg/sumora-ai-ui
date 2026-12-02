@@ -196,7 +196,8 @@ function radiusAfter(after: string): number | null {
   const v = after.match(/^(?:駅)?\s*(?:から|まで)\s*(車|タクシー|自転車|チャリ|バイク|徒歩|歩いて)\s*(?:で)?\s*(\d{1,2})\s*分/);
   if (v) {
     const mins = parseInt(v[2], 10);
-    const perMin = /車|タクシー|バイク/.test(v[1]) ? 0.4 : /自転車|チャリ/.test(v[1]) ? 0.25 : 0.08;
+    // 2026-12-02 作業員D（竹内さんの決め 12/02 昼「自転車で15分は約3km」＝1分 0.2km・area-phrases の BIKE_KM_PER_MIN と同じ）: PROPERTY_CONDITION_TIERS の時だけ（off は 0.25 のまま）
+    const perMin = /車|タクシー|バイク/.test(v[1]) ? 0.4 : /自転車|チャリ/.test(v[1]) ? (areaAdditiveOn() ? 0.2 : 0.25) : 0.08;
     return Math.min(15, Math.max(0.5, +(mins * perMin).toFixed(1)));
   }
   return null;

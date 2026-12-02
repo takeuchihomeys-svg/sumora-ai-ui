@@ -30,6 +30,8 @@ export const DOMAIN_CLOSE_METRICS_NEW: Readonly<Record<string, DomainMetric>> = 
   道具の地図: { metric: "tool_map:reach", scope: "all", better: "up", ja: "道具（スイッチ）が効く番に届いた割合" },
   自動返信の地図: { metric: "auto_reply_map:auto_scenes", scope: "all", better: "up", ja: "自動にできる場面の数" },
   AIXの連携の地図: { metric: "aix_linkage:miss", scope: "all", better: "down", ja: "AIX の段ごとの外れの数" },
+  // 2026-12-02 作業員D: 条件の読み取りの地図（C の束の項目ごとの正解に当てた読めた割合・audit-condition-read が毎晩書く）
+  条件の読み取りの地図: { metric: "condition_read:all", scope: "all", better: "up", ja: "物件出しの条件を項目ごとに読めた割合", minN: 30 },
 };
 /** 物差しが quality_daily に1度も無い分野 → 穴（物差しを作る・毎晩書く） */
 export function domainMetricGaps(seen: ReadonlySet<string>, day: string, table: Readonly<Record<string, DomainMetric>> = DOMAIN_CLOSE_METRICS_NEW): Gap[] {

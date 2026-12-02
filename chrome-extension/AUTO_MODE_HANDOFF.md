@@ -247,6 +247,7 @@ YUMA（テスト用の会話）: `dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7`（竹内
    - 足した区（extra.wards）の駅も stations に入っているので、区の検索を別に混ぜる必要はありません。
    - 各サイトの名前（リアプロ・ITANDI の表記）はまだ付けていません。今の resolve-area の area_plan.sites と同じ形が要るなら言ってください。サーバーで付けます。
 3. **「行きやすい」を拡張で二重に読まない**: popup の resolveDirectCommute（「X まで1本」の路線の全駅）・hasCommuteExpression の正規表現に「行きやすい」を足さない。サーバーの condition_tiers.area.plan／area_plan を正にする。
+4. **広げて検索の前後1駅（getAdjacentStations）も、大阪環状線を輪として数える**（端の駅の大阪の前後は福島と天満の両方）。サーバーの stationsAround／maxStops（L2 の station-direct）は環状線を輪で数えるので、拡張が輪にしていないと端の駅で前後1駅が片側だけになり、サーバーと1駅ずれる（作業員L2・2026-12-02）。
 
 ### 確かめる時
 - Vercel の env に PROPERTY_CONDITION_TIERS（段階で on）を入れる。
