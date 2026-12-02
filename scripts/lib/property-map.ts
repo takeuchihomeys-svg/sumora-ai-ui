@@ -145,3 +145,26 @@ export function sameWithMisread(a: string, b: string, sentNames: ReadonlyArray<s
   const near = [...new Set(sentNames.map(buildingKeyLoose))].filter((k) => k && nearByMisread(a, k));
   return near.length === 1 && nearByMisread(near[0], b);
 }
+
+/**
+ * 2026-12-02 作業員C（統括役の頼み・D の物差し pickup:chosen_rate＝竹内さんの決め「内覧が決まった段から」を本番で毎晩数える口）:
+ *   本番の会話（前の30日・申込の前）の物件の地図を葉の段ごとに数える。読みは scripts/audit-property-map.ts --prod（会話ごとの軽い読み）、ここは数えるだけ（純関数）。
+ *   申込の前で切る時刻: 申込の門の記録（turn-application-gate の records）の一番早い時刻。読めない会話・時刻の無い申込以降の会話は外す（skip）。
+ */
+export type GateLike = { isPostApply: boolean; unreadable?: boolean; records: ReadonlyArray<{ first: string | null }> };
+export function applicationCutOf(r: GateLike | null | undefined): { skip: boolean; cutAt: string | null } {
+  if (!r || r.unreadable) return { skip: true, cutAt: null };
+  const firsts = r.records.map((x) => x.first).filter((x): x is string => !!x).sort();
+  if (firsts.length) return { skip: false, cutAt: firsts[0] };
+  return r.isPostApply ? { skip: true, cutAt: null } : { skip: false, cutAt: null };
+}
+export type ProdStageCount = { convs: number; leaves: number; byStage: Partial<Record<PropertyStage, number>>; convsWithStage: Partial<Record<PropertyStage, number>> };
+export function emptyProdStageCount(): ProdStageCount { return { convs: 0, leaves: 0, byStage: {}, convsWithStage: {} }; }
+/** 1会話の葉を足す（葉の無い会話も会話の数には入れる） */
+export function addConvLeaves(acc: ProdStageCount, leaves: ReadonlyArray<Pick<PropertyLeaf, "stage">>): ProdStageCount {
+  acc.convs++;
+  const seen = new Set<PropertyStage>();
+  for (const l of leaves) { acc.leaves++; acc.byStage[l.stage] = (acc.byStage[l.stage] ?? 0) + 1; seen.add(l.stage); }
+  for (const s of seen) acc.convsWithStage[s] = (acc.convsWithStage[s] ?? 0) + 1;
+  return acc;
+}

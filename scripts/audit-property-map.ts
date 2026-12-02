@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { resolvePropertyThreads, type PtMsg, type PtAix, type PtEstimate } from "../app/lib/property-thread";
 import { similarity } from "../app/lib/property-name-match";
 import { judgeCurrentProperty } from "./lib/brain-exam-score";
-import { mixupStageOf, passTimesOf, leafWithPass, prodMixupOf, sameWithMisread, buildingKeyLoose, PROPERTY_STAGE_JA, type PropertyStage, type PropertyLeaf, type ProdMixup } from "./lib/property-map";
+import { mixupStageOf, passTimesOf, leafWithPass, prodMixupOf, sameWithMisread, buildingKeyLoose, propertyMapOf, applicationCutOf, emptyProdStageCount, addConvLeaves, PROPERTY_STAGE_JA, type PropertyStage, type PropertyLeaf, type ProdMixup } from "./lib/property-map";
 import { detectPropertyPass } from "../app/lib/reply-context";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { gapKeyOf, type Gap } from "./lib/gap-types";
@@ -95,6 +95,8 @@ if (process.argv.includes("--prod")) {
   (async () => {
     const { createClient } = await import("@supabase/supabase-js");
     const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", (process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ?? "");
+    // 2026-12-02 作業員C: --skip-mixups で取り違えの照らしを飛ばす（段の数えだけを流す時・昼の軽い読み）
+    if (!process.argv.includes("--skip-mixups")) {
     const since = new Date(Date.now() - Number(arg("days", "14")) * 86_400_000).toISOString();
     const { data: ax, error } = await sb.from("aix_usage_logs").select("conversation_id, aix_type, property_names, created_at, sent_at")
       .gte("created_at", since).in("aix_type", ["property_check_result", "estimate_sheet", "property_recommendation", "viewing_invite", "meeting_place"]).limit(3000);
@@ -148,6 +150,39 @@ if (process.argv.includes("--prod")) {
       j.gaps = [...(j.gaps ?? []).filter((x) => x.what !== g.what), { ...g, key: gapKeyOf(g) }];
       writeFileSync(f, JSON.stringify({ ...j, prodMixups: by }, null, 1));
       console.log(`書いた: ${f}`);
+    }
+    }
+    // ④ 2026-12-02 作業員C（統括役の頼み・D の物差し pickup:chosen_rate＝竹内さんの決め「内覧が決まった段から」を本番で毎晩数える口）:
+    //   前の N 日（--stage-days・既定 30）にお客様の通がある会話ごとに、申込の前（申込の門の一番早い記録の時刻）で切った物件の地図を作り、葉の段ごとに数える（prodByStage）。
+    //   読みは会話ごとの軽い読み（申込の門の記録＝index のある列の limit 付き・物件の記録＝loadPropertyThreads の30日）。試験の会話（YUMA・社内・LINE 無し）は外す。
+    //   見送りは物件ごとの記録の ng の話題だけ（propertyMapOf・写しの数えの wide の見送りは本文をもう1回読むので足さない）。上限 --max-convs（既定 400）
+    {
+      const { loadTurnApplicationRecords } = await import("../app/lib/turn-application-gate-server");
+      const { loadPropertyThreads } = await import("../app/lib/property-thread-server");
+      const tc = await import("../app/lib/test-conversations");
+      const tests = new Set<string>([tc.YUMA_CONVERSATION_ID, ...tc.NO_LINE_TEST_CONVERSATION_IDS, ...tc.STAFF_INTERNAL_CONVERSATION_IDS]);
+      const stageDays = Number(arg("stage-days", "30")), maxConvs = Number(arg("max-convs", "400"));
+      const since2 = new Date(Date.now() - stageDays * 86_400_000).toISOString();
+      const { data: cm, error: e2 } = await sb.from("messages").select("conversation_id").eq("sender", "customer").gte("created_at", since2).order("created_at", { ascending: false }).limit(20000);
+      if (e2) throw new Error(e2.message);
+      const convIds = [...new Set(((cm ?? []) as Array<{ conversation_id: string }>).map((x) => x.conversation_id))].filter((c) => !tests.has(c)).slice(0, maxConvs);
+      const acc = emptyProdStageCount(); let skipped = 0, failed = 0;
+      for (const c of convIds) {
+        const cut = applicationCutOf(await loadTurnApplicationRecords(sb, c));
+        if (cut.skip) { skipped++; continue; }
+        const st = await loadPropertyThreads(c, { asOf: cut.cutAt ?? new Date().toISOString(), days: stageDays });
+        if (!st) { failed++; continue; }
+        addConvLeaves(acc, propertyMapOf(st).leaves);
+      }
+      console.log(`本番の物件の地図（${stageDays}日・申込の前・会話 ${acc.convs}／外した ${skipped}・読めなかった ${failed}・葉 ${acc.leaves}）`);
+      console.log(`  段（葉）: ${Object.entries(acc.byStage).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${PROPERTY_STAGE_JA[k as PropertyStage] ?? k} ${v}`).join("・") || "-"}`);
+      console.log(`  段のある会話: ${Object.entries(acc.convsWithStage).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${PROPERTY_STAGE_JA[k as PropertyStage] ?? k} ${v}`).join("・") || "-"}`);
+      if (process.argv.includes("--write")) {
+        const f = join(examCacheRoot(), "property-map.json");
+        const j = existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) as Record<string, unknown> : {};
+        writeFileSync(f, JSON.stringify({ ...j, prodByStage: { day, days: stageDays, ...acc, skipped, failed } }, null, 1));
+        console.log(`書いた: ${f}（prodByStage）`);
+      }
     }
   })().catch((e) => { console.error(e); process.exitCode = 1; });
 }

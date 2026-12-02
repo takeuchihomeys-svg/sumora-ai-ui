@@ -1,6 +1,6 @@
 // 物件の地図（scripts/lib/property-map.ts）
 // 実行: npx tsx scripts/lib/__tests__/property-map.test.ts（全 PASS で exit 0）
-import { leafOf, propertyMapOf, mixupStageOf } from "../property-map";
+import { leafOf, propertyMapOf, mixupStageOf, applicationCutOf, emptyProdStageCount, addConvLeaves } from "../property-map";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean) => { if (ok) pass++; else { fail++; console.error("FAIL", n); } };
 const room = (events: Array<{ at: string; kind: string; topic?: string }>, o: Record<string, unknown> = {}) => ({ key: "k", ref: {} as never, names: ["テスト101"], events: events.map((e) => ({ by: "record" as const, ...e })) as never, sentByUs: true, origin: "ours" as const, ...o });
@@ -57,5 +57,24 @@ import { sameWithMisread, nearByMisread, buildingKeyLoose } from "../property-ma
   const custText = buildingKeyLoose("リーガルあみだ池新町\nパンセ新町\nの見積もいただくことは可能でしょうか");
   t("名前で挙げた持ち込みはお客様の文に入る", custText.includes(buildingKeyLoose("パンセ新町 701号室")) && !custText.includes(buildingKeyLoose("CITY SPIRE難波WEST 305号室")));
   console.log(`property-map（持ち込みの名前）: PASS ${pass} / FAIL ${fail}`);
+  if (fail) process.exitCode = 1;
+}
+
+// 2026-12-02 作業員C: 本番の段の数え（D の pickup:chosen_rate の口）
+{
+  let pass = 0, fail = 0;
+  const t = (n: string, ok: boolean) => { if (ok) pass++; else { fail++; console.error("FAIL", n); } };
+
+  t("申込の記録が無い前の会話は切らない", JSON.stringify(applicationCutOf({ isPostApply: false, records: [{ first: null }] })) === JSON.stringify({ skip: false, cutAt: null }));
+  t("一番早い記録で切る", applicationCutOf({ isPostApply: true, records: [{ first: "2026-11-05T00:00:00Z" }, { first: "2026-11-02T00:00:00Z" }, { first: null }] }).cutAt === "2026-11-02T00:00:00Z");
+  t("時刻の無い申込以降は外す", applicationCutOf({ isPostApply: true, records: [] }).skip);
+  t("読めない会話は外す", applicationCutOf({ isPostApply: false, unreadable: true, records: [] }).skip && applicationCutOf(null).skip);
+  const acc = emptyProdStageCount();
+  addConvLeaves(acc, [{ stage: "sent" }, { stage: "sent" }, { stage: "viewing_set" }]);
+  addConvLeaves(acc, [{ stage: "sent" }]);
+  addConvLeaves(acc, []);
+  t("葉の段の数", acc.leaves === 4 && acc.byStage.sent === 3 && acc.byStage.viewing_set === 1);
+  t("会話の数と段のある会話の数", acc.convs === 3 && acc.convsWithStage.sent === 2 && acc.convsWithStage.viewing_set === 1);
+  console.log(`property-map（本番の段の数え）: PASS ${pass} / FAIL ${fail}`);
   if (fail) process.exitCode = 1;
 }
