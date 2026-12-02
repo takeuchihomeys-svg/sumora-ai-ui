@@ -1,7 +1,11 @@
 // 2026-12-02 作業員L 2代目（竹内さんの頼み「京橋行きやすいエリア」を京橋まで1本の駅に分解）
 // 実行: npx tsx app/lib/__tests__/station-direct.test.ts
 import assert from "node:assert/strict";
-import { stationsDirectTo, linesThrough, prefOfStation, displayLine, DIRECT_MAX_MINUTES_DEFAULT } from "../station-direct";
+import { stationsDirectTo, linesThrough, prefOfStation, displayLine, directMaxMinutesDefault } from "../station-direct";
+import { reachMap } from "../osaka-area-profile";
+import { customerAreaPlan } from "../area-want";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 let n = 0;
 const ok = (c: boolean, m: string) => { assert.ok(c, m); n++; };
@@ -20,8 +24,8 @@ for (const s of ["本町", "江坂", "西中島南方", "中津", "東梅田", "
 ok(!kyo.some((x) => x.line === "御堂筋線" || x.line === "谷町線"), "御堂筋線・谷町線の行は無い");
 ok(kyo.every((x) => x.transfers === 0), "どれも乗り換え0");
 ok(!kyo.some((x) => x.station === "京橋"), "行き先そのものは入らない");
-// 上限: 既定 30分・引数で変えられる・null で上限なし
-ok(kyo.every((x) => (x.minutes ?? 0) <= DIRECT_MAX_MINUTES_DEFAULT), "既定は30分まで");
+// 上限: 既定＝竹内さんの決定 15分（10/02 ⑯・12/02 昼）・引数で変えられる・null で上限なし
+ok(directMaxMinutesDefault() === 15 && kyo.every((x) => (x.minutes ?? 0) <= 15), "既定は15分まで");
 const k10 = stationsDirectTo(K, { maxMinutes: 10 });
 ok(k10.length < kyo.length && k10.every((x) => (x.minutes ?? 0) <= 10), "10分にすると減る");
 ok(stationsDirectTo({ ...K, maxMinutes: 10 }).length === k10.length, "anchor の maxMinutes が先");
@@ -47,4 +51,19 @@ ok(nan.some((x) => x.line === "御堂筋線") && nan.some((x) => /南海/.test(x
 ok(!nan.some((x) => x.station === "京橋"), "難波から京橋は乗り換えが要る（入らない）");
 // 知らない行き先は空
 ok(stationsDirectTo({ station: "存在しない駅", mode: "direct" }).length === 0, "知らない行き先は空");
+// ── 10/02 の reachMap と1つの計算（答えが 12/02 の前と同じ） ──
+const fx = (f: string) => JSON.parse(readFileSync(join(__dirname, "fixtures", f), "utf8")) as Record<string, string>;
+const snap = fx("reach-map-1202.json");
+for (const [k, v] of Object.entries(snap)) {
+  const [a, m, t] = k.split("|");
+  const now = [...reachMap(a, Number(m), Number(t))].sort((x, y) => x[0].localeCompare(y[0])).map(([st, mi]) => `${st}:${mi}`).join(",");
+  ok(now === v, `reachMap(${k}) は 12/02 の前と同じ`);
+}
+const plans = fx("area-plan-1202.json");
+for (const [k, v] of Object.entries(plans)) { const [a, f] = k.split("|"); ok(JSON.stringify(customerAreaPlan(a === "null" ? null : a, f === "null" ? null : f)) === v, `customerAreaPlan(${k}) は 12/02 の前と同じ`); }
+// 駅の集まりは reachMap(行き先, 15, 0) と同じ（まとまりの駅を除く）
+for (const a of ["京橋", "梅田", "難波", "心斎橋", "新今宮"]) {
+  const r = reachMap(a, 15, 0), sd = new Set(stationsDirectTo({ station: a, mode: "direct" }).map((x) => x.station));
+  ok([...r.entries()].filter(([, mi]) => mi > 0 || !r.has(a)).every(([st, mi]) => mi === 0 || sd.has(st)) && [...sd].every((st) => r.has(st)), `${a}: 駅の集まりが reachMap と同じ`);
+}
 console.log(`station-direct ok ${n}`);
