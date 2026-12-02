@@ -14,6 +14,17 @@ export async function loadRecommendAppealNote(
   db: SupabaseClient,
   input: { row: AppealPickupRow | null; propertyCustomerId: string | null | undefined; recentMessages?: unknown },
 ): Promise<{ note: string; points: AppealPoints | null }> {
+  // 2026-12-02 夕 作業員A（連携の地図 recommend.rooms_jo・AIX_RECOMMEND_ROOMS_JO 既定 off）: 間取り図の読みで「段の広さの条件に合うか」の判定だけを足す
+  //   （竹内さんの答え 12/02 午後: 読んだ帖数は文に書かない・判定にだけ使う・読めない時は「帖数は確認」）。訴求の材料（RECOMMEND_APPEAL_POINTS）とは別のスイッチ
+  const base = await loadAppealBase(db, input);
+  const rooms = await (await import("@/app/lib/recommend-rooms-jo")).recommendRoomsJoNote(db, input.row as { id?: string | null; image_facts?: unknown } | null, input.propertyCustomerId ?? null);
+  return rooms ? { note: `${base.note}${rooms}`, points: base.points } : base;
+}
+
+async function loadAppealBase(
+  db: SupabaseClient,
+  input: { row: AppealPickupRow | null; propertyCustomerId: string | null | undefined; recentMessages?: unknown },
+): Promise<{ note: string; points: AppealPoints | null }> {
   if (!recommendAppealPointsEnabled() || !input.row) return { note: "", points: null };
   try {
     const { factsFromPickup, savedFactsFromPickup } = await import("@/app/lib/recommendation-snapshot-server");

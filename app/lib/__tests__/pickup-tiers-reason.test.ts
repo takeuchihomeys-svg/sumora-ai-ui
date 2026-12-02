@@ -1,7 +1,7 @@
 // 2026-12-02 作業員A: AIX【物件ピックアップした】の2通目に条件の段を理由の材料として渡す（pickup-tiers-reason）の純関数の試験
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { tierTwoUsed, tiersReasonGuidance, tiersReasonNote, secondPlanLabel, pickupTiersReasonFor } from "../pickup-tiers-reason";
+import { tierTwoUsed, tiersReasonGuidance, tiersReasonNote, secondPlanLabel, pickupTiersReasonFor, condWordsNote, areaAnchorNote, pickupCondWordsOn, pickupAreaAnchorOn } from "../pickup-tiers-reason";
 import { buildConditionTiers, conditionTiersLine, type ConditionTiers } from "../condition-tiers";
 
 let ok = 0, ng = 0;
@@ -25,9 +25,26 @@ const sb = {} as never;
   await t("段なしは null", () => tierTwoUsed(null, ["1K"]) === null);
   await t("全角・小文字の間取りもそろえる", () => !!tierTwoUsed(T, ["１ｋ"]));
   await t("第二の言い方に洋室の帖", () => secondPlanLabel(tierTwoUsed(T, ["1K"])!) === "1K（洋室5帖以上）");
-  await t("理由の1行は竹内さんの実送信の形（のみですと…少なく…併せて）と②は検索した条件のまま", () => {
+  await t("理由の1行は事実だけ（第一・第二の間取り）・言い回しの手本はコードに無い（提案タブ）・②は検索した条件のまま", () => {
     const g = tiersReasonGuidance(tierTwoUsed(T, ["1K"]));
-    return g.includes("1DKのお部屋のみですと、物件数が少なく選択の幅が狭くなりますので、1K（洋室5帖以上）のお部屋も併せてお送りさせて頂きました！！") && g.includes("【今回実際に検索した条件】のまま");
+    return g.includes("第一の段（1DK）") && g.includes("第二の段（1K（洋室5帖以上））") && !g.includes("頂きました") && !g.includes("のみですと") && g.includes("【今回実際に検索した条件】のまま");
+  });
+  // 2026-12-02 夕: お客様の元の字・エリアの基準（事実の1行）
+  const form = buildConditionTiers({ form: { area: "京橋に行きやすい所、東淀川なども", floor_plan: "1DK、1Kでも可", rent: "6万前半" }, env: { PROPERTY_CONDITION_TIERS: "on" } });
+  await t("元の字: フォームの段は項目と字（強さつき）", () => { const w = condWordsNote(form); return w.startsWith("【お客様の元の字") && w.includes("家賃「6万前半」") && w.includes("エリア「京橋に行きやすい所、東淀川なども」"); });
+  await t("元の字: 同じ字は1回だけ", () => (condWordsNote(form).match(/エリア「/g) ?? []).length === 1);
+  await t("元の字: 列から作った段は出さない（今の材料と同じ）", () => condWordsNote(buildConditionTiers({ columns: { floor_plan: "1DK" } })) === "");
+  await t("元の字: 段なしは空", () => condWordsNote(null) === "");
+  await t("エリアの基準: 基準の駅・分と足した場所（駅の数は落とす）", () => { const a = areaAnchorNote(form); return a.includes("お客様の言い方「京橋に行きやすい所、東淀川なども」") && a.includes("京橋") && !/\d+駅｜|\d+駅$/.test(a) && a.includes("足した場所: ") && a.includes("東淀川区"); });
+  await t("エリアの基準: 基準が読めない時は空", () => areaAnchorNote(buildConditionTiers({ columns: { floor_plan: "1DK" } })) === "" && areaAnchorNote(null) === "");
+  await t("スイッチ: 2つとも既定 off で、on で渡す", async () => {
+    const dep = { load: async () => form, lineOf: () => "" };
+    delete process.env.AIX_PICKUP_COND_WORDS; delete process.env.AIX_PICKUP_AREA_ANCHOR;
+    const off = await pickupTiersReasonFor(sb, { action: "property_send", customerId: "c", layouts: [] }, dep);
+    process.env.AIX_PICKUP_COND_WORDS = "on"; process.env.AIX_PICKUP_AREA_ANCHOR = "on";
+    const on = await pickupTiersReasonFor(sb, { action: "property_send", customerId: "c", layouts: [] }, dep);
+    delete process.env.AIX_PICKUP_COND_WORDS; delete process.env.AIX_PICKUP_AREA_ANCHOR;
+    return !pickupCondWordsOn({}) && !pickupAreaAnchorOn({}) && off.words === "" && off.anchor === "" && on.words.includes("元の字") && on.anchor.includes("エリアの基準");
   });
   await t("使っていなければ理由も事実の行も空", () => tiersReasonGuidance(null) === "" && tiersReasonNote(null, "条件の段 第一: 1DK") === "");
   await t("事実の行は段の1行つき", () => tiersReasonNote(tierTwoUsed(T, ["1K"]), "条件の段 第一: 1DK／第二: 1K").includes("条件の段 第一: 1DK／第二: 1K"));
@@ -42,7 +59,7 @@ const sb = {} as never;
   await t("第二を使った時は理由・事実・記録", async () => {
     const snap: Record<string, unknown> = {};
     const r = await pickupTiersReasonFor(sb, { action: "property_send", customerId: "c", layouts: ["1K", "1DK"], snap }, { load: async () => T, lineOf: () => "条件の段 第一: 1DK／第二: 1K" });
-    return r.used && r.guidance.includes("併せて") && r.note.includes("条件の段") && (snap.condition_tiers_reason as { used: boolean }).used === true;
+    return r.used && r.guidance.includes("併せて送る") && r.note.includes("条件の段") && (snap.condition_tiers_reason as { used: boolean }).used === true;
   });
   await t("段が null（スイッチ off）は空・記録なし", async () => {
     const snap: Record<string, unknown> = {};
@@ -60,7 +77,7 @@ const sb = {} as never;
   // 配線: route は②の条件（検索した条件）の後に段の事実を足し、広げた条件の③に理由の1行を足す
   const route = readFileSync(join(__dirname, "..", "..", "api", "aix", "action", "route.ts"), "utf8");
   await t("配線: 段の理由は検索した条件の後・③の1行・送った記録", () =>
-    route.includes("searchedConditionsNote, tiersReason.note,") && route.includes("tiersReason.guidance].filter(Boolean)") && route.includes("snap: conditionsSnapshot") && route.includes("searchedLayoutsForTiers = searched?.layouts ?? [];"));
+    route.includes("searchedConditionsNote, tiersReason.note, tiersReason.words, tiersReason.anchor,") && route.includes("tiersReason.guidance].filter(Boolean)") && route.includes("snap: conditionsSnapshot") && route.includes("searchedLayoutsForTiers = searched?.layouts ?? [];"));
 
   console.log(`pickup-tiers-reason: ${ok} OK / ${ng} NG`);
   if (ng) process.exit(1);
