@@ -502,6 +502,8 @@ export const SCORE_MAX = 200;
 
 export const REASON_JA: Record<string, string> = {
   RENT_OK: "家賃は上限内",
+  // 2026-12-02 作業員C: 条件の段の札（condition-tiers の TIER_FIT_JA と同じ言葉・帖の数字は入れない＝竹内さんの決め 38③）
+  TIER_1: "第一の段に合う", TIER_2: "第二の段に合う", TIER_NONE: "どの段の間取り・広さにも合わない", JO_UNKNOWN: "帖数は確認",
   RENT_WIDE: "家賃が広げた検索の幅の中（上限＋5千円／10万円超は＋1万円まで・管理費込み）",
   RENT_SLIGHTLY_OVER: "家賃が上限を少し超過（1割まで・または1万円まで）",
   RENT_OVER_110: "家賃が上限を1割超",
@@ -873,6 +875,9 @@ export const REASON_POINTS: Record<string, number> = {
   // 2026-09-27 洋室の帖数（希望以上 +3＝広さの ○ と同じ・狭い −15 外す候補・目安より狭い −10 保留・読めない 0点の要確認）
   //   間取り図の読みだけで狭い −10 保留（ROOM_JO_IMG_NG・図の帖数の読み違いが実物で 4件あったので外す候補にしない）
   ROOM_JO_OK: 3, ROOM_JO_NG: -15, ROOM_JO_SOFT_NG: -10, ROOM_JO_IMG_NG: -10, ROOM_JO_UNKNOWN: 0,
+  // 2026-12-02 作業員C（統括役の決め・竹内さんの決め 38・D の tierFitOf）: 物件が条件の第何の段に合うか（PROPERTY_CONDITION_TIERS=on の時だけ付く・tier-fit-judge.ts）。
+  //   第一は 0（間取りの札が既に +15）・第二は少し下げる −5（第一が足りれば第一が上）・どの段にも合わない −25（間取りの × −15 と小さすぎる −35 の間＝候補の下の方）・帖数は確認 −2（合う段の扱いでほんの少し下げる）
+  TIER_1: 0, TIER_2: -5, TIER_NONE: -25, JO_UNKNOWN: -2,
   // 2026-10-01 STRUCTURE_WOOD_NG: 点は構造の × の札（EQUIP_STRUCTURE_NG）で数える＝この札は外す候補にする印だけ（0点）
   STRUCTURE_WOOD_NG: 0,
   // 2026-09-29 リビングの帖数（希望以上 +3・狭い −10 保留＝洋室と違い外す候補にしない（LDK の帖数の書き方は資料で揺れる）・読めない 0点の要確認）

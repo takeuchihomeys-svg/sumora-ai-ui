@@ -493,6 +493,7 @@ export async function recordPickupBatch(input: RecordPickupInput): Promise<{ row
       }
       void i;
     }));
+    await (await import("@/app/lib/tier-fit-judge-server")).applyTierFitToItems(supabase, input.propertyCustomerId, items, prefW); // 2026-12-02 作業員C: 条件の段の札（PROPERTY_CONDITION_TIERS・既定 off）
     // 2026-09-25 一番オススメ: 行の recommended（🌟★=2・🌟=1）は merge-pdfs で判定の**前**に DeepSeek が付けた印のまま残す（書き換えない）。
     //   売上サポの「一番オススメ」は判定の後の点の1位（👑・pickup-best の pickCustomerBest／roundBestId）で画面と「完了」のまとめが決め、
     //   recommended は「点が並んだ時の順番」（pickCustomerBest の tail・compareForReview）の材料にだけ使う。
