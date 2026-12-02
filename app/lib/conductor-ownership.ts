@@ -42,6 +42,8 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "material_parallel", name: "材料の読みを並べる（BRAIN_MATERIAL_PARALLEL）", owner: "作業員L", mark: "material_parallel" },
   { key: "overdue_call_view", name: "期日超えの電話・内覧の調整の約束（PROMISE_CALL_VIEW_FULFIL）", owner: "作業員L", mark: "overdue_call_view" },
   { key: "overdue_check_strict", name: "期日超えの確認の約束（PROMISE_CHECK_NO_SENT_CLOSE）", owner: "作業員L", mark: "overdue_check_strict" },
+  { key: "overdue_pickup_strict", name: "期日超えの探す約束・確認の結果で閉じない（PROMISE_PICKUP_NO_CHECK_CLOSE・#78）", owner: "作業員L", mark: "overdue_pickup_strict" },
+  { key: "estimate_keep_alt", name: "見積の約束を募集終了で閉じず別のお部屋として残す（PROMISE_ESTIMATE_KEEP_ALT・#69）", owner: "作業員L", mark: "estimate_keep_alt" },
   { key: "search_choice_two_mode", name: "探した結果の2択の分け（SEARCH_CHOICE_TWO_MODE_SPLIT）", owner: "作業員L", mark: "search_choice_two_mode" },
   // 2026-11-30 作業員A（#688・#882 ③）: 今日足した材料の1行（どちらも既定 off・目当ての AIX は決められない）
   { key: "aix_usage_context", name: "同じ状況の竹内さんの一手（AIX_USAGE_CONTEXT_LINE）", owner: "作業員A", mark: "aix_usage_context" },

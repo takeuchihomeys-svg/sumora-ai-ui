@@ -111,6 +111,13 @@ const FULFIL_AIX = /property|recommend|check_result|estimate|pickup/;
 // 2026-11-29 作業員L: 今の読み（=== "on"＝既定 off）と同じ答えを段階で読む
 export const promiseCheckNoSentCloseOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROMISE_CHECK_NO_SENT_CLOSE", env, STAGE_OFF);
 const CHECK_FULFIL_AIX = /check_result|estimate/;
+// 2026-12-02 作業員L 2代目（台帳 #78・竹内さんの決め 12/02 昼「確認の結果（物件確認した）を送っても、探す約束は閉じない」）:
+//   PROMISE_PICKUP_NO_CHECK_CLOSE=on（既定 off）の時、探す約束（pickup）は確認の結果の AIX（*check_result）では閉じない（物件・おすすめ・ピックアップの AIX・物件の送付は今まで通り）
+export const promisePickupNoCheckCloseOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROMISE_PICKUP_NO_CHECK_CLOSE", env, STAGE_OFF);
+/** その AIX が約束を閉じるか（純関数）: 種類の正規表現に当たり、探す約束の時（スイッチ on）は確認の結果でない */
+export function aixFulfilsPromise(aixType: string, re: RegExp, pickupNoCheck: boolean): boolean {
+  return re.test(aixType) && !(pickupNoCheck && /check_result/.test(aixType));
+}
 /** お客様が探すのを止めた・他で決めた（見張らない） */
 // 2026-11-21 本番の試しで直した: お客様の「部屋決まった」・こちらの締め（「無事お部屋決まりよかったです」「またお引越しの機会」）も止めた印
 // 確認の約束は、こちらの手打ちの文で結果を伝えて果たす事もある（「管理会社より…」「確認させて頂きましたところ」）
@@ -211,7 +218,8 @@ export function promiseFulfilledBy(promise: { at: string; kind: PromiseKindName;
   const checkStrict = promise.kind === "check" && promiseCheckNoSentCloseOn(o.env);
   const re = promise.kind === "estimate" ? /estimate/ : checkStrict ? CHECK_FULFIL_AIX : FULFIL_AIX;
   const cands: Array<{ by: string; at: string }> = [];
-  for (const a of ev.aix) { const at = a.sent_at ?? a.created_at; if (after(at) && re.test(String(a.aix_type ?? ""))) cands.push({ by: `aix:${a.aix_type}`, at }); }
+  const pickupNoCheck = promise.kind === "pickup" && promisePickupNoCheckCloseOn(o.env); // 2026-12-02 作業員L 2代目（#78）
+  for (const a of ev.aix) { const at = a.sent_at ?? a.created_at; if (after(at) && aixFulfilsPromise(String(a.aix_type ?? ""), re, pickupNoCheck)) cands.push({ by: `aix:${a.aix_type}`, at }); }
   if (promise.kind !== "estimate" && !checkStrict) for (const s of ev.sent) if (after(s.sent_at)) cands.push({ by: "sent_properties", at: s.sent_at as string });
   if (promise.kind === "check") for (const m of ev.msgs) if (m.sender === "staff" && !m.is_aix_generated && after(m.created_at) && CHECK_ANSWERED_RE.test(String(m.text ?? "").normalize("NFKC"))) cands.push({ by: "staff_text", at: m.created_at });
   // 2026-11-21 作業員N の B1 の数え（見積の約束2つが AIX 無しで「果たしていない」）: こちらの手打ちの文で御見積書を送った番も果たした
