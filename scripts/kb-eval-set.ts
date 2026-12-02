@@ -13,6 +13,15 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-02 作業員D: 竹内さんの決定（12/02 昼・質問 #70 #74 #29 #15 #62）
+  { q: "審査中の会話でスタッフが送った物件資料の画像を AI に読ませてよいか", gold: ["e69659d6"] },
+  { q: "申込中のお客様の身分証の画像は DeepSeek に渡すか", gold: ["e69659d6"], ho: true },
+  { q: "他社で審査中だけど交渉できるならこちらに乗り換えたいと言われた", gold: ["6c931085"], scene: "considering" },
+  { q: "他社で申込中のお客様に申込への AIX を出すか", gold: ["6c931085"], ho: true },
+  { q: "こちらが送った物件の資料をお客様がそのまま送り返してきた時は見積か内覧か", gold: ["aa2c50ef"], scene: "property_share" },
+  { q: "送った物件の画像が送り返された番で募集状況の確認をするか", gold: ["aa2c50ef", "932e73a9"], ho: true },
+  { q: "仲介手数料が2,980円なのはなぜかと聞かれた", gold: ["89182cde"], scene: "cost" },
+  { q: "イエヤスのアカウントで仲介手数料2980円と言ってよいか", gold: ["89182cde", "b79c055e"], ho: true },
   // 2026-12-02 作業員D: 竹内さんの決定（12/02 昼・質問 #64 #78 #75 #69 #73 #25 #14 #63）
   { q: "管理会社連絡つきましたかと聞かれて約束の期限も過ぎている時", gold: ["09ba3562"], scene: "question" },
   { q: "確認の結果がまだ無いまま期限切れで催促された時はお詫びと新しい期限", gold: ["09ba3562"], ho: true },
