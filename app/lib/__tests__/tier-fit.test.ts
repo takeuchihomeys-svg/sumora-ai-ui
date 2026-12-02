@@ -42,3 +42,27 @@ assert.equal(shouldReadFloorPlan(ct.tiers, { plan: "1K" }, { isCandidate: true, 
   assert.equal(conditionTiersSummary(null), null);
 }
 console.log("tier-fit ok");
+
+// 場面A・B（2026-12-02 午後・竹内さんの決め 38）
+import { analyzeSumoraForm } from "../condition-format";
+import { referencesFromImageTexts } from "../condition-tiers";
+{
+  // 場面A: ヒアリングの答えのスクショの書き起こし（"[画像] 【種類不明】\n①…"）も文と同じに読める
+  const shot = ["[画像] 【種類不明】", "①【ご入居の時期】⇒1月", "②【ご希望の家賃（◯万円〜◯万円）】⇒7万", "③【希望の広さ・間取り】⇒1LDK", "⑤【ご希望のエリア・駅名】⇒本町"].join("\n");
+  const v = analyzeSumoraForm(shot);
+  assert.ok(v.isFilledForm && v.values.floor_plan === "1LDK");
+  // 場面B: 気に入った物件の画像は参考・第一は書き換えない・食い違いは要確認
+  const base = buildConditionTiers({ form: { floor_plan: "1LDK", rent: "7万" } })!;
+  const img = "[画像] 【物件の資料】\nグランメゾン本町 302号室\n賃料 85,000円 管理費 5,000円\n2LDK 45.2㎡\n大阪メトロ御堂筋線 本町駅 徒歩5分";
+  const refs = referencesFromImageTexts([img], base.tiers);
+  assert.equal(refs.length, 1);
+  assert.equal(refs[0].plan, "2LDK");
+  assert.ok(refs[0].conflicts.some((c) => c.startsWith("間取り")));
+  const withRef = buildConditionTiers({ form: { floor_plan: "1LDK", rent: "7万" }, imageTexts: [img] })!;
+  assert.deepEqual(withRef.tiers[0].floor_plans, ["1LDK"]); // 第一は書き換えない
+  assert.ok(withRef.unsure.some((u) => u.item === "floor_plan"));
+  assert.equal(withRef.reference.length, 1);
+  // 身分証などの見出しの画像は参考にしない
+  assert.equal(referencesFromImageTexts(["[画像] 本人確認書類"], base.tiers).length, 0);
+}
+console.log("tier-fit 場面A・B ok");

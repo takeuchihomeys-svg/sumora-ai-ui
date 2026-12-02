@@ -131,6 +131,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_PICKUP_AREA_ANCHOR", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（pickup.area_anchor）: 物件ピックアップした の2通目の材料にエリアの基準（基準の駅・分・足した場所）
   { name: "AIX_RECOMMEND_ROOMS_JO", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（recommend.rooms_jo）: 物件オススメ の材料に、間取り図の読みで段の広さの条件に合うかの判定だけ（数字は出さない・竹内さんの答え 12/02 午後）
   { name: "FORM_AREA_RAW_KEEP", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
+  { name: "CONDITION_TIERS_IMAGE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 条件の段にお客様の画像の書き起こし（場面A ヒアリングのスクショ・場面B 気に入った物件の参考）・申込の間は読まない // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
