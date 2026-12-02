@@ -49,7 +49,7 @@ assert.ok(mapTypeMorningLine(cells).includes("ある 2・途中 2・無い 1・5
 console.log("map-type-table 段 ok 10");
 
 // 表の形: 地図9つ・どれも5段・分野の名前は輪の表と物差しと持ち主の表にある・LINE の地図4つは表の中
-assert.equal(MAP_TYPE_TABLE.length, 9);
+assert.equal(MAP_TYPE_TABLE.length, 10);
 const loopAll = { ...LOOP_TABLE, ...LOOP_TABLE_EXTRA };
 for (const r of MAP_TYPE_TABLE) {
   assert.deepEqual(Object.keys(r.steps).sort(), [...MAP_STEPS].sort(), `5段 ${r.domain}`);
@@ -58,7 +58,7 @@ for (const r of MAP_TYPE_TABLE) {
   assert.equal(DOMAIN_OWNER_PROVISIONAL[r.domain], r.owner, `持ち主が持ち主の表と同じ ${r.domain}`);
 }
 for (const d of LINE_MAPS) assert.ok(MAP_TYPE_TABLE.some((r) => r.domain === d), d);
-assert.equal(new Set(MAP_TYPE_TABLE.map((r) => r.key)).size, 9, "key は重ならない");
+assert.equal(new Set(MAP_TYPE_TABLE.map((r) => r.key)).size, 10, "key は重ならない");
 console.log("map-type-table 表 ok 4");
 
 // 完成度の段

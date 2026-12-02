@@ -47,6 +47,8 @@ export const LOOP_TABLE_EXTRA: Readonly<Record<string, Readonly<Record<LoopStage
   返信の組み立ての地図: { find: ["audit-reply-assembly"], subdivide: [], foundation: [], link: ["audit-writer-linkage"], close: ["audit-domain-close"] }, // 作業員A
   頼み事の地図: { find: ["audit-asks-map"], subdivide: ["audit-asks-gap-subdivide"], foundation: ["audit-unanswered-asks"], link: ["audit-ask-route-takeuchi"], close: ["audit-domain-close"] }, // 作業員D（細分化は D の枝 6721857ff）
   物件の地図: { find: ["audit-property-map"], subdivide: [], foundation: ["audit-property-thread"], link: ["audit-brain-property-link"], close: ["audit-domain-close"] }, // 作業員C
+  // 2026-12-02 作業員L 2代目（竹内さん 12/02 午後「ここの連携の部分かなり重要」）: 物件出しの条件の連携の地図（段1〜12・各段の中身は D・A・Cursor・見張りは L2）
+  条件の連携の地図: { find: ["audit-condition-link"], subdivide: ["audit-condition-read"], foundation: [], link: ["audit-condition-link"], close: ["audit-domain-close"] },
   時間の地図: { find: ["audit-time-map"], subdivide: ["audit-timeline-by-scene", "audit-time-reply-scene"], foundation: ["audit-timeline-coverage"], link: ["audit-route-backplan-hit"], close: ["audit-domain-close"] }, // 作業員L
 };
 export function loopTableWithFoundations(foundations: ReadonlyArray<{ domain?: string }>, table = { ...LOOP_TABLE, ...LOOP_TABLE_EXTRA }): Readonly<Record<string, Readonly<Record<LoopStage, readonly string[]>>>> {
