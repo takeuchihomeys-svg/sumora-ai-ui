@@ -82,6 +82,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "COMPANY_FACT_CHECK_DIRECT", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: 二人入居・ライフラインは 資料にあれば即答・無ければ約束を挟まず AIX【確認した（条件・交渉）】
   { name: "COMPANY_FACT_BROKERAGE_FEE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: スモラの仲介手数料 2,980円（スモ割の最大とは別の事実）
   { name: "COMPANY_FACT_SWITCH_AGENCY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: 他社で申込中の乗り換えは可能・交渉の約束・結果は AIX
+  { name: "APPLICATION_IMAGE_CLASSIFY_ONLY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め・個人の情報の守り）: 申込以降のお客様の画像は種類だけ・書き起こしをしない（YUMA の確かめの後に既定 on）
+  { name: "LIFELINE_RULE_V2", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め）: 返信の決まりのライフラインを 資料にあれば即答・無ければ AIX 直接 に（読み込みの時に1回だけ決まる＝前置きのキャッシュを崩さない）
   { name: "MINDSET_FRESH_READ", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（棚卸し info-kind-1112 の作り直し）: 気持ちの読み直し（前回の気持ちを持ち越さない・開いている約束と口にした不安だけ）
   { name: "COMPANY_FACT_PROACTIVE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（同）: 口にした不安から先回りで使える会社の事実（数えは L の w21-night）
   { name: "APPEAL_EFFECT_STUCK_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（#878 ④ の書き手の側）: 同じ手が続けて進まない時だけ訴求の材料に事実の1行（印 appeal_effect_stuck・書き手の印）
