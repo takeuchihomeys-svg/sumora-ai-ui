@@ -14,7 +14,7 @@ t("=off で止まる", !nightZeroCostDue(null, jst("2026-11-25T23:00:00"), { EXA
 // 2026-11-28 統括役（合わせ）: 作業員L の晩の仕事（カルテ・試験の費用・任せられる度・約束の一生 等）も同じ並びに入るので、A の並びの確かめは L の分を除いて見る
 const L_STEPS = ["audit-exam-miss-layer", "count-company-fact-proactive", "audit-completeness", "owner-question-intake", "switch-life", "audit-customer-karte", "audit-exam-cost-daily", "audit-split-reply-aix", "audit-delegation-index", "audit-night-cost", "audit-promise-kinds", "audit-promise-kept", "list-done-at-backfill", "audit-promise-lifecycle", "audit-auto-reply-map", "audit-viewing-sync", "audit-domain-close", "check-conductor", "audit-conductor-duty", "audit-conductor-intake-reach", "find-brain-gaps", "audit-exam-writer-match", "audit-writer-field-takeuchi", "audit-relation-meters", "audit-loop-table", "gap-intake", "audit-ledger-on-prod", "audit-promise-reminders", "dump-decision-odp", "build-provider-scene-table", "audit-room-rule", "audit-ledger-stale", "audit-limit-over-1000", "exam-lessons-shadow", "build-exam-foundation", "audit-situation-grasp", "build-switch-links", "find-decision-turns", "build-tool-route-map"]; // audit-auto-reply-map（作業員A・#880）・audit-viewing-sync（#883）は任せられる度の後に続く物なので L の並びと一緒に除く
 // 2026-12-02 作業員L 2代目: 時間の地図・地図の型の表（どちらも LLM 0・DB 0・集め口の前）
-L_STEPS.push("audit-time-map", "audit-map-types");
+L_STEPS.push("audit-time-map", "audit-map-types", "audit-not-on-subdivide");
 const _ARM = nightZeroCostSteps("x.json").findIndex((s) => s.args[0].includes("audit-auto-reply-map")), _DLG = nightZeroCostSteps("x.json").findIndex((s) => s.args[0].includes("audit-delegation-index"));
 t("自動返信の地図は任せられる度のすぐ後", _ARM === _DLG + 1);
 
