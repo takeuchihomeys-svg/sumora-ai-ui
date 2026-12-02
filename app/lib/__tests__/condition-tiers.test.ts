@@ -142,6 +142,9 @@ console.log("■ 設備・階・入居時期・間取りの並べ方（12/02 夕
   t("「全室洋室（和室なし）」の和室は NG", o("全室洋室（和室なし）").some((p) => p.strength === "ng" && /和室/.test(p.text)));
   t("「階段なしでお願いします」は階の NG", o("階段なしでお願いします").some((p) => p.item === "floor_level" && p.strength === "ng"));
   t("「2階以上はエレベーター必須」は階の必須ではない（条件つき）", o("2階以上はエレベーター必須").some((p) => p.item === "floor_level" && p.strength === "first"));
+  t("竹内さん 12/02: 「2階以上はエレベーター必須」は階の下限にしない・エレベーターは2階以上の部屋だけ必須", (() => { const ps = o("2階以上はエレベーター必須"); return !ps.some((p) => p.item === "floor_level" && p.norm?.floorMin != null) && ps.some((p) => p.item === "equipment" && p.strength === "must" && p.norm?.floorMin === 2); })());
+  t("竹内さん 12/02: 「1階NG」は2階以上と同じ（下限2・第一）", o("1階NG").some((p) => p.item === "floor_level" && p.strength === "first" && p.norm?.floorMin === 2));
+  t("竹内さん 12/02: 「最上階希望」はあれば良い（第一・下限にしない）", o("最上階希望").some((p) => p.item === "floor_level" && p.strength === "first" && p.norm?.floorMin == null));
   t("「3階以下」は階の上限", o("3階以下").some((p) => p.item === "floor_level" && p.norm?.floorMax === 3));
   t("「最上階希望」は階の希望", o("最上階希望").some((p) => p.item === "floor_level"));
   t("「ペット相談可」は要確認にしない", !o("ペット相談可").some((p) => p.strength === "unsure"));

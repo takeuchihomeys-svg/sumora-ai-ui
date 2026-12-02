@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-02 作業員D: 竹内さんの決定 33（階の読み方）
+  { q: "2階以上はエレベーター必須のお客様に1階の物件を送ってよいか", gold: ["42c51b7b"] },
+  { q: "1階NGは何階以上で検索する", gold: ["42c51b7b"], ho: true },
+  { q: "最上階希望のお客様に他の階も送るか", gold: ["42c51b7b"] },
   // 2026-12-02 作業員D: 竹内さんの決定 25〜32（物件出しの条件の段・エリアの読み方）
   { q: "1DKあれば嬉しいが1Kでもの第二希望はどう探す", gold: ["3657fb25"] },
   { q: "家賃の5千円の差を第二希望にするか", gold: ["3657fb25"], ho: true },

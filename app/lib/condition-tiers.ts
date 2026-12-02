@@ -326,11 +326,23 @@ export function readOther(text: string): { parts: CondPart[]; unread: string[] }
     // 「3階以下」「最上階」「高層階」「低層階」（統括役の頼み・階の読み分け）
     const flMax = c.replace(/([一二三四五])(?=\s*階)/g, (k) => kanji[k] ?? k).match(/(\d{1,2})\s*階(?:以下|まで)/);
     if (flMax && !fl) { parts.push({ item: "floor_level", strength: s?.strength === "ng" ? "ng" : s?.strength ?? "first", text: c, why: s?.why ?? "階の上限", norm: { floorMax: Number(flMax[1]) } }); continue; }
-    if (/最上階|高層階|上層階|低層階/.test(c)) { parts.push({ item: "floor_level", strength: s?.strength ?? "first", text: c, why: s?.why ?? "階の位置の希望（最上階・高層階・低層階）" }); continue; }
-    if (fl && /階以上\s*(?:は|なら|の場合)/.test(c)) { parts.push({ item: "floor_level", strength: "first", text: c, why: "「N階以上は〜」＝条件つき（階の必須ではない）", norm: { floorMin: Number(fl[1]) } }); continue; }
+    // 竹内さんの決め 12/02 午後（memory 33）: 「最上階」「高層階」はあれば良い（第一）＝優先して送るが他の階も送る（検索の階の下限にはしない）
+    if (/最上階|高層階|上層階|低層階/.test(c)) { parts.push({ item: "floor_level", strength: s?.strength === "must" || s?.strength === "ng" ? s.strength : "first", text: c, why: s?.why && s.strength !== "first" ? s.why : "最上階・高層階はあれば良い＝優先して送り、他の階も送る（竹内さんの決め 12/02）" }); continue; }
+    // 竹内さんの決め 12/02 午後: 「2階以上はエレベーター必須」＝2階以上の部屋はエレベーター付きだけ・1階はエレベーター無しでも可（階の下限にはしない）
+    if (fl && /階以上\s*(?:は|なら|の場合)/.test(c)) {
+      parts.push({ item: "floor_level", strength: "first", text: c, why: "「N階以上は〜」＝条件つき（階の下限にしない・1階も可）（竹内さんの決め 12/02）" });
+      if (/エレベ|EV|ＥＶ/.test(c)) parts.push({ item: "equipment", strength: "must", text: c, why: `エレベーターは${fl[1]}階以上の部屋だけ必須・1階は無しでも可（竹内さんの決め 12/02）`, norm: { floorMin: Number(fl[1]) } });
+      continue;
+    }
     if (/階段(?:は)?(?:なし|無し|がない|が無い|NG)/.test(c)) { parts.push({ item: "floor_level", strength: "ng", text: c, why: "階段なし＝階段で上がる部屋は NG" }); continue; }
-    if (fl) { parts.push({ item: "floor_level", strength: s?.strength === "unsure" ? "unsure" : (s?.strength === "second" ? "second" : s?.strength ?? "first"), text: c, why: s?.why ?? "階の下限", norm: { floorMin: Number(fl[1]) } }); continue; }
-    if (/1\s*階/.test(c) && s?.strength === "ng") { parts.push({ item: "floor_level", strength: "ng", text: c, why: s.why, norm: { floorMin: 2 } }); continue; }
+    if (fl) {
+      parts.push({ item: "floor_level", strength: s?.strength === "unsure" ? "unsure" : (s?.strength === "second" ? "second" : s?.strength ?? "first"), text: c, why: s?.why ?? "階の下限", norm: { floorMin: Number(fl[1]) } });
+      // 「2階以上でエレベーター付き」（実物 cr026）＝階の下限とエレベーターの両方
+      if (/エレベ|EV|ＥＶ/.test(c)) parts.push({ item: "equipment", strength: s?.strength === "must" ? "must" : "first", text: c, why: "エレベーター付き（階の下限と両方の条件）" });
+      continue;
+    }
+    // 竹内さんの決め 12/02 午後: 「1階NG」は「2階以上」と同じ扱い（2階以上で検索）
+    if (/(?:^|[^\d])1\s*階/.test(c) && s?.strength === "ng") { parts.push({ item: "floor_level", strength: "first", text: c, why: "1階NG＝2階以上と同じ（2階以上で検索・竹内さんの決め 12/02）", norm: { floorMin: 2 } }); continue; }
     parts.push({ item: "equipment", strength: s?.strength ?? "first", text: c, why: s?.why ?? "書いてある設備・こだわり" });
   }
   return { parts, unread };
