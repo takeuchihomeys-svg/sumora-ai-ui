@@ -53,3 +53,14 @@ ok(has(mi, "大国町", "御堂筋線") && has(mi, "西大橋", "長堀鶴見緑
 ok(!has(mi, "なんば") && !has(mi, "心斎橋"), "起点の駅そのものは入らない");
 ok(has(stationsAround("ミナミ"), "本町", "御堂筋線") && has(stationsAround("ミナミ"), "長堀橋") && has(stationsAround("ミナミ"), "大国町") && !has(stationsAround("ミナミ"), "四ツ橋"), "ミナミ周辺＝なんば・心斎橋それぞれの前後1駅（四ツ橋は心斎橋のまとまり＝起点の側）");
 console.log(`station-direct-ways ok ${n}`);
+// ⑤ 「キタ」＝梅田のまとまり（大阪・梅田・東梅田・西梅田・北新地・竹内さん 12/02 昼）
+{
+  let k = 0;
+  const kita = stationsDirectTo({ station: "キタ", mode: "direct" }), ume = stationsDirectTo({ station: "梅田", mode: "direct" });
+  assert.equal(anchorStationsOf("キタ").join(), "梅田"); k++;
+  assert.equal(JSON.stringify(kita), JSON.stringify(ume), "キタ＝梅田のまとまりと同じ一覧"); k++;
+  assert.ok(!["大阪", "梅田", "東梅田", "西梅田", "北新地"].some((s) => has(kita, s)), "まとまりの駅そのものは入らない"); k++;
+  assert.ok(has(stationsAround("キタ"), "肥後橋", "四つ橋線") && has(stationsAround("キタ"), "中崎町", "谷町線") && has(stationsAround("キタ"), "新福島", "JR東西線"), "キタ周辺＝西梅田・東梅田・北新地からの前後1駅も"); k++;
+  assert.ok(stationsOneRide("キタ").length > kita.length, "キタまで1本"); k++;
+  console.log(`station-direct-ways キタ ok ${k}`);
+}

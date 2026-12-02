@@ -89,7 +89,7 @@ export function stationsDirectTo(anchor: AreaAnchor, opts: DirectOpts = {}): Are
   // ⑤ 地名（ミナミ＝なんば・心斎橋）は両方の駅から
   const starts = anchorStationsOf(anchor.station);
   if (starts.length > 1) return mergeRows(starts.map((st) => directCore({ ...anchor, station: st }, opts)), new Set(starts.flatMap(groupMembers)));
-  return directCore(anchor, opts);
+  return directCore({ ...anchor, station: starts[0] }, opts);
 }
 function directCore(anchor: AreaAnchor, opts: DirectOpts): AreaStation[] {
   const max = anchor.maxMinutes !== undefined && anchor.maxMinutes !== null ? anchor.maxMinutes : opts.maxMinutes === undefined ? directMaxMinutesDefault() : opts.maxMinutes;
@@ -116,8 +116,8 @@ export function linesThrough(anchor: AreaAnchor, opts: { data?: TransitData } = 
 }
 
 // ───────────── 2026-12-02 作業員L 2代目（竹内さんの決め 12/02 昼・memory 29・30）: 言い方ごとの選び肢 ─────────────
-/** ⑤ 地名の起点（駅のまとまりとして扱う）。「ミナミ」＝なんば・心斎橋の両方 */
-export const PLACE_ANCHORS: Readonly<Record<string, readonly string[]>> = { ミナミ: ["なんば", "心斎橋"] };
+/** ⑤ 地名の起点（駅のまとまりとして扱う）。「ミナミ」＝なんば・心斎橋の両方／「キタ」＝梅田のまとまり（大阪・梅田・東梅田・西梅田・北新地・竹内さん 12/02 昼） */
+export const PLACE_ANCHORS: Readonly<Record<string, readonly string[]>> = { ミナミ: ["なんば", "心斎橋"], キタ: ["梅田"] };
 /** 起点の駅（地名なら両方の駅・駅ならその駅） */
 export const anchorStationsOf = (name: string): string[] => [...(PLACE_ANCHORS[String(name ?? "").trim()] ?? [name])];
 /** 複数の起点の行をまとめる（駅×線ごとに短い方・起点の駅そのものは外す） */
