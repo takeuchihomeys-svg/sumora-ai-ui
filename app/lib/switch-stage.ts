@@ -137,6 +137,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_PROPERTY_FACTS_IMAGE", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（竹内さん「画像の読みとも連携」）: 物件オススメの資料の事実に、AIX ツールが一度読んだ画像の行の設備を足す（新しい読みなし・数字は取らない）
   { name: "BRAIN_TIERS_KEEP_PICKUP_AIX", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q547・q549）: 条件の段で探せる条件が揃い・探す約束への了承だけの番は、ブレインの物件の AIX を最後の書き換え（all_reply）から守る（送れる候補の記録が無くても守る＝竹内さんの決め 12/02 19時台）
   { name: "PICKUP_AREA_UNSPECIFIED", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q481・決め⑨）: 「駅チカであれば問わない」等のエリアの指定なしを、物件ピックアップの条件のエリアありと数えない
+  { name: "FIRST_CONTACT_AREA_ASK", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（q481・D の firstContactAreaAsk）: 初回にフォームが来てもエリアの指定なしなら物件ピックアップの道を出さず、エリアを聞き直す返信に
   { name: "FORM_AREA_RAW_KEEP", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
   { name: "CONDITION_TIERS_IMAGE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 条件の段にお客様の画像の書き起こし（場面A ヒアリングのスクショ・場面B 気に入った物件の参考）・申込の間は読まない // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
 ];

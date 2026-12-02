@@ -103,6 +103,7 @@ import { costQuestionNotEstimate } from "@/app/lib/cost-question-kind";
 import { pickupConditionsReady } from "@/app/lib/hearing-form";
 import { staffHandMaterialOn, staffHandLine } from "@/app/lib/staff-hand-material";
 import { tiersKeepPropertyAix } from "@/app/lib/brain-pickup-tiers";
+import { firstContactPickupAreaAsk } from "@/app/lib/first-contact-area-wire";
 import { buildCheckResultsText } from "@/app/lib/task-result-from-aix";
 import { checkResultState, checkResultStateOn, checkResultStateText } from "@/app/lib/check-result-state";
 import { guarantorDocsOn, guarantorDocsAsked, guarantorDocsLine, type GuarantorDocRow } from "@/app/lib/guarantor-docs-line";
@@ -6821,7 +6822,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         // 2026-11-10 作業員1（q118）: 2段はこの前でヒアリングの番として決まり済み＝ここでピックアップの約束の2段を作る（FIRST_CONTACT_READY_TWO_STAGE=on の時だけ）
         if (!twoStage) { twoStage = firstContactReadyPickupTwoStage(unrepliedTurn.text ?? ""); if (twoStage) { materialMarks.first_contact_two_stage = 1; /* 2026-11-27 作業員A: 届きの印（FIRST_CONTACT_READY_TWO_STAGE=on で2段を作った番だけ） */ console.log(JSON.stringify({ tag: "brain:first-contact-ready-two-stage", conversationId })); } }
       }
-      firstContactPickup = resolveFirstContactPickup({ finalAix, custSentConditionForm, sceneEvidence: compactSceneEvidence(sceneEvidence), imageType: firstContactImageType });
+      firstContactPickup = firstContactPickupAreaAsk(resolveFirstContactPickup({ finalAix, custSentConditionForm, sceneEvidence: compactSceneEvidence(sceneEvidence), imageType: firstContactImageType }), { formSent: custSentConditionForm, messagesNewestFirst: typedMessages, known: pc, parsed }, markSink); // 2026-12-02 夜 作業員A（q481・FIRST_CONTACT_AREA_ASK 既定 off）: エリアの指定なしは初回の物件の道を出さず聞き直す
       // 2026-10-09 竹内さん「友だち追加だけで条件がまだ無い初回は AIX【条件ヒアリング】が正解・guard:first_contact で消さない（条件が既にある初回とは分ける）」
       //   戻す FIRST_CONTACT_KEEP_HEARING=off
       // 2026-10-09 同じ竹内さんの答え（試験 q021「ブラックなど審査は通らないですか」・友だち追加の直後の最初の発言）: 条件がまだ無い初回に LLM が返信（AIX なし）を
