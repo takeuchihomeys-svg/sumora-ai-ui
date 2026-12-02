@@ -19,7 +19,7 @@ t("自動返信の地図は任せられる度のすぐ後", _ARM === _DLG + 1);
 // 2026-11-30 作業員A（#657）: 試験の問題の今どこの読み違い（手元の写しだけ）は並びの確かめの外で、駅ごとの物差しのすぐ後にあるかだけを見る
 const _ERM = nightZeroCostSteps("x.json").findIndex((s) => s.args[0].includes("audit-exam-route-misread")), _RSD = nightZeroCostSteps("x.json").findIndex((s) => s.args[0].includes("audit-route-station-daily"));
 t("試験の問題の今どこの読み違いは駅ごとの物差しのすぐ後・json は係の置き場", _ERM === _RSD + 1 && nightZeroCostSteps("x.json")[_ERM].args.includes("--json=x.json.exam-route-misread.json"));
-const A_SIDE_STEPS = ["audit-exam-route-misread", "audit-situation-grasp", /* 2026-12-01 作業員D（#878）*/ "relation-subdivide", "audit-relation-weight", "audit-relation-link", /* 2026-12-01 作業員D（費用④）*/ "cost-link-plan", "audit-decision-exam-align", "audit-fix-pattern-spread", "audit-storage-watch", "audit-asks-map", "audit-mechanism-candidates"];
+const A_SIDE_STEPS = ["audit-exam-route-misread", /* 2026-12-02 作業員A（L2 の地図の型の表） */ "audit-reply-assembly", "audit-aix-linkage", "audit-situation-grasp", /* 2026-12-01 作業員D（#878）*/ "relation-subdivide", "audit-relation-weight", "audit-relation-link", /* 2026-12-01 作業員D（費用④）*/ "cost-link-plan", "audit-decision-exam-align", "audit-fix-pattern-spread", "audit-storage-watch", "audit-asks-map", "audit-mechanism-candidates"];
 t("現状把握の物差しは毎晩書く（係の答案の新しい3本・L の手1つ）", nightZeroCostSteps("x.json").filter((s) => s.args[0].includes("audit-situation-grasp")).length === 1 && nightZeroCostSteps("x.json").some((s) => s.args[0].includes("audit-situation-grasp") && s.args.includes("--write") && s.args.includes("--latest=3")));
 // 2026-12-01 作業員C: 本番の外れ→試験の問題の候補（exam-problem-candidates）は並びの確かめの外（費用0・読むだけ・どこに置いても他の仕事の json を読まない）
 const C_SIDE_STEPS = ["exam-problem-candidates", "audit-property-map"];

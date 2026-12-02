@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { gapsFromExamLessons, gapsFromChain, gapsFromSceneTree, gapsFromAixAsReply, gapsFromConductorCheck, gapsFromFoundGapRows, gapsFromPromiseLife, gapsFromSceneGrid, gapsFromDutyCoverage, intakeOf, appendHistory, intakeMorningLine, type LedgerRowLite, type GapHistory } from "./lib/gap-intake";
 import type { Gap } from "./lib/gap-types";
+import { readLayerGapFiles } from "./lib/layer-gap-files"; // 2026-12-02 作業員A: 層 writer（返信の組み立て・AIX の2通目）と aix_link の穴
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const C = examCacheRoot(), M = join(C, "conductor-marks");
@@ -43,6 +44,7 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
     ...((asm?.gaps ?? []) as Gap[]),
     ...((cpl?.gaps ?? []) as Gap[]),
     ...((mml?.gaps ?? []) as Gap[]),
+    ...(readLayerGapFiles(C) as unknown as Gap[]), // 2026-12-02 作業員A（L2 の地図の型の表）: reply-assembly.json・aix-second-assembly.json・aix-linkage.json（無い晩は空）
     ...((pmap?.gaps ?? []) as Gap[]),
     ...(chk ? gapsFromConductorCheck(chk, day) : []),
   ];

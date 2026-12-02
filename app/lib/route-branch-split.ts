@@ -12,6 +12,9 @@ export const branchSplitLineOn = (env: Env = typeof process !== "undefined" ? pr
 
 /** 2026-12-02 作業員A: ours か prevAix（直前の AIX・"なし" を含む）のどちらかで分けた行。staged＝行ごとの段階のスイッチ（無ければ BRANCH_SPLIT_LINE だけ） */
 /** owner＝竹内さんの決め（KB の id・日付）。ある行は実データの割合ではなく決めで立つ（n・share は数えた時の実データ・決めと向きが違ってもよい） */
+/** 行ごとのスイッチ（名前を直書きで読む＝合わせの点検が段階で読む名前として数える・2026-12-02） */
+const ROW_SWITCHES: Readonly<Record<string, (env?: Env) => boolean>> = { BRANCH_SPLIT_PREVAIX: (env) => stagedOn("BRANCH_SPLIT_PREVAIX", env, STAGE_OFF) };
+const rowOn = (staged: string | undefined, env?: Env) => !staged || (ROW_SWITCHES[staged]?.(env) ?? false);
 export type BranchSplit = { branch: string; ours?: OursKind; prevAix?: string; staged?: string; act: string; actJa: string; n: number; share: number; source: string; owner?: string };
 /** 7割以上で決まった組だけ（gap-subdivide の decidedGroups から人が写す・推して足さない） */
 export const BRANCH_SPLITS: readonly BranchSplit[] = [
@@ -29,8 +32,8 @@ export function branchSplitOf(branch: string | null | undefined, prevOursText: s
   if (!branch) return null;
   const k = oursKindOf(prevOursText);
   // 前の通の行が先（今までの行）・直前の AIX の行は行ごとのスイッチが on の時だけ
-  return table.find((s) => s.branch === branch && !!s.ours && s.ours === k && (!s.staged || stagedOn(s.staged, o.env, STAGE_OFF)))
-    ?? table.find((s) => s.branch === branch && !!s.prevAix && s.prevAix === (o.prevAix ?? "なし") && (!s.staged || stagedOn(s.staged, o.env, STAGE_OFF)))
+  return table.find((s) => s.branch === branch && !!s.ours && s.ours === k && rowOn(s.staged, o.env))
+    ?? table.find((s) => s.branch === branch && !!s.prevAix && s.prevAix === (o.prevAix ?? "なし") && rowOn(s.staged, o.env))
     ?? null;
 }
 /** 材料の1行（記録・決まりではない） */
