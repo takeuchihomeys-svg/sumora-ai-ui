@@ -3899,7 +3899,8 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   // 2026-11-21 作業員L（連携の地図 #481・統括役の決め「記録だけの印・既定 on」）: 本番の記録に欄が無かった材料の1行を、足した時だけ字数の印で meta.material_marks に（中身は写さない・動きは変えない）
   const materialMarks: Record<string, number> = {};
   // 2026-12-02 作業員L 2代目（#69 PROMISE_ESTIMATE_KEEP_ALT）: 見積の約束が開いている番（募集終了でも閉じずに残す直しが効く番）の印
-  if (brainLedger.facts.estimatePromisedUnfulfilled) { try { const pc = await import("@/app/lib/promise-calendar"); if (pc.promiseEstimateKeepAltOn()) materialMarks.estimate_keep_alt = 1; } catch { /* 印だけ */ } }
+  //   合わせ 12/02: 外の関数の型の流れの解析の上限（TS2563）に近いので、if の中の呼び出しは内側の関数に入れる（外に if を足さない）
+  await (async () => { if (!brainLedger.facts.estimatePromisedUnfulfilled) return; try { const pc = await import("@/app/lib/promise-calendar"); if (pc.promiseEstimateKeepAltOn()) materialMarks.estimate_keep_alt = 1; } catch { /* 印だけ */ } })();
   if (ragExamplesMark) materialMarks.rag_examples = ragExamplesMark; // 2026-12-01 作業員L（#888・BRAIN_RAG_EXAMPLES）: お手本を RAG の行に差し替えた番
   if (pickupFitNowLen > 0) materialMarks.pickup_fit_now = pickupFitNowLen; // 2026-11-27 作業員A（#821）
   if (ackSoftNextText) materialMarks.ack_soft_next = ackSoftNextText.length; // 2026-11-27 作業員L（#815 ACK_SOFT_NEXT の印・候補の1行を渡した番だけ）
