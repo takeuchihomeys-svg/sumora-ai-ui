@@ -12,6 +12,9 @@ export const LOOP_EXTRA: Readonly<Record<string, Partial<Record<LoopStage, reado
   自動返信の地図: { foundation: ["audit-auto-reply-map"], close: ["audit-domain-close"] },
   // 12/02 ⑤閉じる＝分野ごとの閉じる（domain-close）。物差しの値は audit-domain-close-metrics が毎晩書く（health:failures・kb:eval_miss・auto_reply_map:auto_scenes・owner_q:answered_to_kb）
   本番の健康: { close: ["audit-domain-close"] },
+  // 12/02 #4 見積＝estimate:property_match（物件の地図 --prod）・#5 内覧＝viewing_sync:match（audit-domain-close-metrics が書く）。#6 物件出しは本番の口ができてから
+  見積: { close: ["audit-domain-close"] },
+  内覧: { close: ["audit-domain-close"] },
   設計知見: { close: ["audit-domain-close"] },
   // #16 ③土台＝AIX の一手の表（audit-aix-first-move・AIX 分野の土台と同じ台本）／#17 ④つなぎ＝段ごとの食い違い（audit-aix-linkage・A が晩の仕事に入れる #14）
   AIXの連携の地図: { foundation: ["audit-aix-first-move"], link: ["audit-aix-linkage"] },

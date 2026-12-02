@@ -17,3 +17,20 @@ export function answeredToKbOf(rows: ReadonlyArray<{ status: string; answered_at
 export function healthFailuresOf(cronFailed: number, llmFailed: number): { value: number; detail: { cron: number; llm: number } } {
   return { value: cronFailed + llmFailed, detail: { cron: cronFailed, llm: llmFailed } };
 }
+/** 2026-12-02 #5 内覧 viewing_sync:match（上がると良い）＝同じ晩の viewing_sync:conversations（そろえる必要がある会話の数・n＝読んだ内覧中の会話）から (n − そろえる) ÷ n ×100 */
+export function viewingSyncMatchOf(row: { value: number | null; n: number | null } | null | undefined): { value: number; n: number } | null {
+  if (!row || typeof row.value !== "number" || typeof row.n !== "number" || row.n <= 0) return null;
+  return { value: Math.round(((row.n - row.value) / row.n) * 1000) / 10, n: row.n };
+}
+/** 2026-12-02 #4 見積 estimate:property_match（上がると良い）＝物件の地図 --prod の見積書の照らし（property-map.json の prodMixups.estimate_sheet）の 合 ÷（合＋違） */
+export function estimatePropertyMatchOf(pm: { day?: string; prodMixups?: Record<string, { match?: number; miss?: number }> } | null | undefined, day: string): { value: number; n: number } | null {
+  const e = pm?.prodMixups?.estimate_sheet; if (!pm || pm.day !== day || !e) return null;
+  const n = (e.match ?? 0) + (e.miss ?? 0); if (!n) return null;
+  return { value: Math.round(((e.match ?? 0) / n) * 1000) / 10, n };
+}
+/** 2026-12-02 #6 物件出し pickup:chosen_rate（上がると良い・竹内さんの答え 12/02「内覧が決まった段から」）＝送った物件の葉のうち、内覧が決まった段まで進んだ割合（募集終了は除く）。物件の地図の段の数（byStage）から */
+export function pickupChosenRateOf(byStage: Record<string, number> | null | undefined): { value: number; n: number } | null {
+  if (!byStage) return null;
+  const n = Object.entries(byStage).filter(([k]) => k !== "ended").reduce((a, [, v]) => a + v, 0); if (!n) return null;
+  return { value: Math.round(((byStage.viewing_set ?? 0) / n) * 1000) / 10, n };
+}

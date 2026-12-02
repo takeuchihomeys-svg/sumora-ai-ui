@@ -27,7 +27,12 @@ const m = ownerQuestionMetricsOf([
 ], now);
 assert.deepEqual(m, { open: 2, openOld: 1, answered30: 2, answerDaysMedian: 1.5 });
 // 12/02: 分野の閉じるの物差し（L の DOMAIN_CLOSE_METRICS_NEW の名のまま）
-import("../domain-close-metrics").then(({ kbEvalMissOf, answeredToKbOf, healthFailuresOf }) => {
+import("../domain-close-metrics").then(({ kbEvalMissOf, answeredToKbOf, healthFailuresOf, viewingSyncMatchOf, estimatePropertyMatchOf, pickupChosenRateOf }) => {
+  assert.deepEqual(viewingSyncMatchOf({ value: 3, n: 40 }), { value: 92.5, n: 40 });
+  assert.equal(viewingSyncMatchOf({ value: 0, n: 0 }), null);
+  assert.deepEqual(estimatePropertyMatchOf({ day: "2026-12-02", prodMixups: { estimate_sheet: { match: 19, miss: 5 } } }, "2026-12-02"), { value: 79.2, n: 24 });
+  assert.equal(estimatePropertyMatchOf({ day: "2026-12-01", prodMixups: { estimate_sheet: { match: 19, miss: 5 } } }, "2026-12-02"), null); // 古い日の地図は書かない
+  assert.deepEqual(pickupChosenRateOf({ sent: 751, estimate: 229, reacted: 14, viewing_set: 27, ended: 9, checked: 19, viewing_offered: 3, passed: 1 }), { value: 2.6, n: 1044 });
   assert.deepEqual(kbEvalMissOf({ n: 40, r10: 0.85 }), { value: 6, n: 40 });
   assert.equal(kbEvalMissOf(null), null);
   assert.deepEqual(answeredToKbOf([{ status: "answered", answered_at: "2026-11-30T00:00:00Z", kb_id: "x" }, { status: "answered", answered_at: "2026-11-29T00:00:00Z", kb_id: null }, { status: "answered", answered_at: "2026-09-01T00:00:00Z", kb_id: "y" }], now), { value: 50, n: 2 });

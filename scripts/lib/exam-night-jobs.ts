@@ -141,7 +141,7 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "分野ごとの閉じる（domain-close.json）", args: ["scripts/audit-domain-close.ts", "--write"], timeoutMin: 5 },
     { name: "輪の表（loop-table.json）", args: ["scripts/audit-loop-table.ts", "--write"], timeoutMin: 2 },
     // 2026-12-01 作業員C（統括役の頼み）: 物件の地図（写しと手元の答案だけ・LLM 0・DB 0）＝集め口の前に（出し直し・見送りの出し直し・取り違えの穴）
-    { name: "物件の地図（property-map.json）", args: ["scripts/audit-property-map.ts", "--write"], timeoutMin: 5 },
+    { name: "物件の地図（property-map.json）", args: ["scripts/audit-property-map.ts", "--prod", "--write"], timeoutMin: 15 }, // 2026-12-02 作業員D（統括役の決め）: --prod（見積書の照らし＝見積の閉じる estimate:property_match の元・DB を読むだけ・書くのは exam-cache だけ）
     // 2026-12-01 作業員D（統括役の頼み・竹内さん「ブレインと連携して細かく」）: 竹内さんの決め × 試験の正解 × ブレインへの届き（decision-exam-align.json・gap-intake の前）
     { name: "竹内さんの決めと試験の正解・届き（decision-exam-align.json）", args: ["scripts/audit-decision-exam-align.ts", "--days=7", "--write"], timeoutMin: 10 },
     { name: "効いた直しの型を広げる案（fix-pattern-spread.json・KB 0f38f47f）", args: ["scripts/audit-fix-pattern-spread.ts", "--days=30", "--write"], timeoutMin: 5 },
@@ -153,7 +153,7 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-12-02 作業員D（統括役の決め＝新しい仕組みの候補 #11・#32）: 竹内さんへの質問の閉じるの物差し（quality_daily owner_q:*）・連携の地図の見張り（読むだけ・--write なし＝cron_run_logs に書かない）
     { name: "竹内さんへの質問の物差し（quality_daily owner_q:*）", args: ["scripts/audit-owner-questions-metrics.ts", "--write"], timeoutMin: 2 },
     { name: "連携の地図の見張り（読むだけ）", args: ["scripts/linkage-watch.ts"], timeoutMin: 5 },
-    { name: "分野の閉じるの物差し（health:failures・kb:eval_miss・auto_reply_map:auto_scenes・owner_q:answered_to_kb）", args: ["scripts/audit-domain-close-metrics.ts", "--write"], timeoutMin: 3 }, // 2026-12-02 作業員D（L から引き取り・自動返信の地図の行の後）
+    { name: "分野の閉じるの物差し（health:failures・kb:eval_miss・auto_reply_map:auto_scenes・owner_q:answered_to_kb）", args: ["scripts/audit-domain-close-metrics.ts", "--write"], timeoutMin: 3 }, // 2026-12-02 作業員D（L から引き取り・自動返信の地図・内覧の記録・物件の地図の行の後）
     // 2026-12-02 作業員D（L から引き取り・統括役の決め＝新しい仕組みの候補 #19〜#30・#41）: 輪の表の「手」の段の台本を晩に（どれも LLM なし・DB に書かない・出力は画面か exam-cache だけ）
     ...[
       "audit-estimate-unsent-cause --days=30", "audit-estimate-reactions", "audit-estimate-body", "audit-estimate-handoff", // 見積 ①〜④

@@ -4,7 +4,10 @@
 //   自動返信の地図は同じ晩の automap:goal:at_all を読む＝晩の仕事で audit-auto-reply-map の後に流す。
 //   実行: npx tsx --env-file=.env.local scripts/audit-domain-close-metrics.ts [--write]
 import { createClient } from "@supabase/supabase-js";
-import { kbEvalMissOf, answeredToKbOf, healthFailuresOf, type KbEvalOverall } from "./lib/domain-close-metrics";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { examCacheRoot } from "./lib/llm-cassette";
+import { kbEvalMissOf, answeredToKbOf, healthFailuresOf, viewingSyncMatchOf, estimatePropertyMatchOf, type KbEvalOverall } from "./lib/domain-close-metrics";
 
 (async () => {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
@@ -27,6 +30,16 @@ import { kbEvalMissOf, answeredToKbOf, healthFailuresOf, type KbEvalOverall } fr
   const { data: am } = await sb.from("quality_daily").select("day, value, n").eq("metric", "automap:goal:at_all").order("day", { ascending: false }).limit(1).maybeSingle();
   if (am && am.day === day) rows.push({ day, metric: "auto_reply_map:auto_scenes", scope: "all", value: am.value, n: am.n, detail: { from: "automap:goal:at_all" }, source });
   console.log(`自動返信の地図: 自動にできる場面 ${am ? `${am.value}（${am.day}）` : "（automap の行が無い）"}${am && am.day !== day ? "・今日の行が無いので書かない" : ""}`);
+  // 内覧（同じ晩の viewing_sync:conversations の行から・新しい読み無し）
+  const { data: vs } = await sb.from("quality_daily").select("day, value, n").eq("metric", "viewing_sync:conversations").eq("day", day).maybeSingle();
+  const vm = viewingSyncMatchOf(vs as { value: number | null; n: number | null } | null);
+  if (vm) rows.push({ day, metric: "viewing_sync:match", scope: "all", value: vm.value, n: vm.n, detail: { from: "viewing_sync:conversations" }, source });
+  console.log(`内覧: 記録が会話と合う ${vm ? `${vm.value}%（${vm.n}会話）` : "（今日の viewing_sync の行が無い）"}`);
+  // 見積（物件の地図 --prod の見積書の照らし・exam-cache/property-map.json）
+  const pm = (() => { try { return JSON.parse(readFileSync(join(examCacheRoot(), "property-map.json"), "utf8")); } catch { return null; } })();
+  const em = estimatePropertyMatchOf(pm, day);
+  if (em) rows.push({ day, metric: "estimate:property_match", scope: "all", value: em.value, n: em.n, detail: { from: "property-map.json prodMixups.estimate_sheet" }, source });
+  console.log(`見積: 見積書の物件が合う ${em ? `${em.value}%（${em.n}番）` : "（今日の物件の地図の --prod が無い）"}`);
   // 竹内さんへの質問
   const { data: oq } = await sb.from("owner_questions").select("status, answered_at, kb_id").eq("status", "answered").order("answered_at", { ascending: false }).limit(1000);
   const ak = answeredToKbOf((oq ?? []) as Array<{ status: string; answered_at: string | null; kb_id: string | null }>, now);

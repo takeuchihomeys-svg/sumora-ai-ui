@@ -36,7 +36,7 @@ import { DOMAIN_OWNER_PROVISIONAL } from "../handoff-drafts";
   const t = loopTableWithFoundations([]);
   for (const d of Object.keys(LOOP_TABLE_EXTRA)) { assert.ok(t[d], `輪の表に ${d}`); assert.ok(DOMAIN_CLOSE_METRICS_NEW[d], `物差しの案 ${d}`); assert.ok(DOMAIN_OWNER_PROVISIONAL[d], `持ち主 ${d}`); }
   assert.equal(Object.keys(LOOP_TABLE_EXTRA).length, 9, "7分野＋地図2つ（自動返信の地図・AIXの連携の地図）");
-  assert.deepEqual(domainMetricGaps(new Set(["estimate:takeuchi_match"]), "2026-12-01").length, 10, "quality_daily に無い物差しは穴（7分野＋地図4つのうち1つある）");
+  assert.deepEqual(domainMetricGaps(new Set(["estimate:property_match"]), "2026-12-01") /* 12/02 作業員D: 見積の物差しの名前を変えた（統括役の決め） */.length, 10, "quality_daily に無い物差しは穴（7分野＋地図4つのうち1つある）");
   assert.equal(domainOfArea("見積書"), "見積"); assert.equal(domainOfArea("統括"), "統括");
   console.log("loop-table 7分野 ok 4");
 }
