@@ -511,3 +511,72 @@ export function conditionTiersLine(t: ConditionTiers | null): string {
   const unsure = t.unsure.length ? `要確認: ${t.unsure.map((u) => `${ITEM_JA[u.item]}「${u.text}」`).join("・")}` : "";
   return [`条件の段 ${head}`, area, unsure].filter(Boolean).join("｜");
 }
+
+// ─── 2026-12-02 午後 作業員D: 物件が第何の段に合うか（tierFitOf）・間取り図を読むかの条件・届いた印の要約（竹内さんの決め 12/02 午後 memory 38）───
+//   決め: ① 気に入った物件の画像から読んだ条件は参考（第一は書き換えない）② 帖数が読めない物件も「帖数は確認」と添えて第二の段の候補に入れる
+//         ③ 画像で読んだ帖数は AIX の文に書かない（合う／合わないの判定にだけ使う＝ここは印と理由だけを返し、数字を文の材料にしない）
+//   持ち主: tierFitOf と読む条件は D・点数と札への配線は C・間取り図を読む関数は A（property-image-read の rooms）。
+
+/** 物件の札（property_pickups.reason_codes に足す名前） */
+export const TIER_FIT_CODES = ["TIER_1", "TIER_2", "TIER_NONE", "JO_UNKNOWN"] as const;
+export type TierFitCode = (typeof TIER_FIT_CODES)[number];
+export const TIER_FIT_JA: Record<TierFitCode, string> = { TIER_1: "第一の段に合う", TIER_2: "第二の段に合う", TIER_NONE: "どの段の間取り・広さにも合わない", JO_UNKNOWN: "帖数は確認" };
+
+/** 物件の事実（間取り・専有㎡・部屋ごとの帖＝A の rooms） */
+export type PropertyFitFacts = { plan?: string | null; sqm?: number | null; rooms?: ReadonlyArray<{ name: string; jo: number | null }> | null };
+export type TierFit = { rank: 1 | 2 | null; codes: TierFitCode[]; why: string };
+
+const normPlan = (p: string | null | undefined) => String(p ?? "").normalize("NFKC").replace(/\s+/g, "").toUpperCase().replace(/^ワンルーム$/, "1R");
+/** 居室（洋室・和室・寝室・居室）の一番広い帖。LDK・DK・K は数えない */
+function roomJoMax(rooms: PropertyFitFacts["rooms"]): number | null {
+  const v = (rooms ?? []).filter((r) => r.jo != null && /洋室|和室|寝室|居室|主寝室|部屋/.test(r.name) && !/LDK|DK|キッチン|ダイニング|リビング/.test(r.name)).map((r) => r.jo as number);
+  return v.length ? Math.max(...v) : null;
+}
+
+/**
+ * 物件が第何の段に合うか（純関数）。間取りが段の間取りに入るか → 段に帖の下限があれば居室の帖で確かめる。
+ *   帖が読めない（rooms が無い）時は、間取りが合えばその段の候補に入れて JO_UNKNOWN（「帖数は確認」・竹内さんの決め②）。
+ *   第一の段から順に見て、最初に合った段を返す。どれにも合わなければ TIER_NONE。段が1つで間取り・広さの条件が無い時は TIER_1。
+ */
+export function tierFitOf(tiers: ReadonlyArray<ConditionTier> | null | undefined, facts: PropertyFitFacts): TierFit {
+  if (!tiers || !tiers.length) return { rank: null, codes: [], why: "段が無い" };
+  const plan = normPlan(facts.plan);
+  const jo = roomJoMax(facts.rooms);
+  for (const t of tiers) {
+    if (t.floor_plans.length && (!plan || !t.floor_plans.map(normPlan).includes(plan))) continue;
+    if (t.room_jo_min != null) {
+      if (jo == null) return { rank: t.rank, codes: [t.rank === 1 ? "TIER_1" : "TIER_2", "JO_UNKNOWN"], why: `${t.line}の間取りに合う・帖数は確認` };
+      if (jo < t.room_jo_min) continue;
+    }
+    if (t.floor_area_min != null && t.room_jo_min == null && facts.sqm != null && facts.sqm < t.floor_area_min) continue;
+    return { rank: t.rank, codes: [t.rank === 1 ? "TIER_1" : "TIER_2"], why: `${t.line}に合う` };
+  }
+  return { rank: null, codes: ["TIER_NONE"], why: "どの段の間取り・広さにも合わない" };
+}
+
+/**
+ * 間取り図を読む（A の IMAGE_READ_ROOMS の読み）かの条件（純関数）: 段に帖の下限がある・その物件の間取りが帖の下限のある段に入る・
+ *   前に読んだ帖が無い・候補に上がった物件・この検索で読んだ枚数が上限（3枚）より少ない。
+ */
+export const FLOOR_PLAN_READ_MAX_PER_SEARCH = 3;
+export function shouldReadFloorPlan(tiers: ReadonlyArray<ConditionTier> | null | undefined, facts: PropertyFitFacts, ctx: { isCandidate: boolean; readSoFar: number }): boolean {
+  if (!tiers || !ctx.isCandidate || ctx.readSoFar >= FLOOR_PLAN_READ_MAX_PER_SEARCH) return false;
+  if (roomJoMax(facts.rooms) != null) return false;
+  const plan = normPlan(facts.plan);
+  return tiers.some((t) => t.room_jo_min != null && (!t.floor_plans.length || (!!plan && t.floor_plans.map(normPlan).includes(plan))));
+}
+
+/** 段3〜5 の届いた印（search_audits.intended.condition_tiers に並べる要約・個人の言葉は入れない） */
+export function conditionTiersSummary(t: ConditionTiers | null): Record<string, unknown> | null {
+  if (!t) return null;
+  return {
+    v: 1, source: t.source, tiers: t.tiers.length,
+    second_changed: t.tiers[1]?.changed ?? [],
+    plans: t.tiers.map((x) => x.floor_plans),
+    room_jo_min: t.tiers.map((x) => x.room_jo_min),
+    area_stations: t.area?.stations.length ?? 0, area_wards: t.area?.wards.length ?? 0,
+    area_kinds: [...new Set((t.area?.phrases ?? []).map((h) => h.kind))],
+    area_extra: !!t.area?.plan?.extra,
+    unsure: t.unsure.map((u) => u.item), relax: t.relax.length > 0, renovated_first: t.renovated_first,
+  };
+}

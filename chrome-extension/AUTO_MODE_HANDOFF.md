@@ -249,6 +249,7 @@ YUMA（テスト用の会話）: `dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7`（竹内
 3. **「行きやすい」を拡張で二重に読まない**: popup の resolveDirectCommute（「X まで1本」の路線の全駅）・hasCommuteExpression の正規表現に「行きやすい」を足さない。サーバーの condition_tiers.area.plan／area_plan を正にする。
 4. **広げて検索の前後1駅（getAdjacentStations）も、大阪環状線を輪として数える**（端の駅の大阪の前後は福島と天満の両方）。サーバーの stationsAround／maxStops（L2 の station-direct）は環状線を輪で数えるので、拡張が輪にしていないと端の駅で前後1駅が片側だけになり、サーバーと1駅ずれる（作業員L2・2026-12-02）。
 5. **エリアの語の分解（popup.js・resolution-core.js の parseAreaTokens）で、1文字の助詞だけの語（も・や・の・か）を捨てる**。サーバーの FORM_AREA_RAW_KEEP（既定 off）を on にすると、埋まったフォームの⑤が元の言葉のまま desired_area に入る（「京橋行きやすいエリア、東淀川なども」）。今の分解は「など」で切るので「も」が余計な語として残る（京橋・東淀川は今と同じに読める）。この直しか、拡張が condition_tiers を読むようになるまで、サーバーは off のまま（作業員D・2026-12-02）。
+6. **第二の段で検索し直した回は、search_audits の点検の記録（/api/search-audits の started）の pass に段の番号を入れる**（例 pass: "tier2"・第一の回は "tier1"）。サーバーは同じ回の intended.condition_tiers に条件の段の要約を並べる（PROPERTY_CONDITION_TIERS・既定 off）ので、拡張がどの段で検索したかと、サーバーの段が突き合わせられる（条件の連携の地図の段6〜7 の印・作業員D・2026-12-02 統括役の決め）。
 
 ### 確かめる時
 - Vercel の env に PROPERTY_CONDITION_TIERS（段階で on）を入れる。

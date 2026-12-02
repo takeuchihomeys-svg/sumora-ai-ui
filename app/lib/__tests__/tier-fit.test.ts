@@ -1,0 +1,44 @@
+// npx tsx app/lib/__tests__/tier-fit.test.ts — 物件が第何の段に合うか（tierFitOf）・間取り図を読む条件・届いた印の要約（2026-12-02 午後 作業員D・竹内さんの決め 38）
+import assert from "node:assert/strict";
+import { buildConditionTiers, tierFitOf, shouldReadFloorPlan, conditionTiersSummary, TIER_FIT_JA, FLOOR_PLAN_READ_MAX_PER_SEARCH } from "../condition-tiers";
+
+// 実例（ギガ賃貸のお客様・名前は伏せる）: 第一 1DK／第二 1K・洋室5帖以上
+const ct = buildConditionTiers({ form: { floor_plan: "1dkあれば嬉しいが1k5など、8畳あれば助かる" } })!;
+assert.equal(ct.tiers.length, 2);
+// 1DK は第一
+assert.deepEqual(tierFitOf(ct.tiers, { plan: "1DK" }).codes, ["TIER_1"]);
+// 1K で洋室6帖は第二
+assert.deepEqual(tierFitOf(ct.tiers, { plan: "1K", rooms: [{ name: "洋室", jo: 6 }] }).codes, ["TIER_2"]);
+// 1K で洋室4.5帖はどの段にも合わない
+assert.deepEqual(tierFitOf(ct.tiers, { plan: "1K", rooms: [{ name: "洋室", jo: 4.5 }] }).codes, ["TIER_NONE"]);
+// 1K で帖が読めない＝第二の候補に「帖数は確認」（竹内さんの決め②）
+{
+  const f = tierFitOf(ct.tiers, { plan: "1K", sqm: 20 });
+  assert.deepEqual(f.codes, ["TIER_2", "JO_UNKNOWN"]);
+  assert.equal(TIER_FIT_JA.JO_UNKNOWN, "帖数は確認");
+  // 理由の文に帖の数字を入れない（決め③: 画像で読んだ帖数は AIX の文に書かない）
+  assert.ok(!/\d+(?:\.\d)?帖(?!以上)/.test(tierFitOf(ct.tiers, { plan: "1K", rooms: [{ name: "洋室", jo: 6 }] }).why));
+}
+// キッチン・LDK の帖は居室に数えない
+assert.deepEqual(tierFitOf(ct.tiers, { plan: "1K", rooms: [{ name: "キッチン", jo: 6 }] }).codes, ["TIER_2", "JO_UNKNOWN"]);
+// 2LDK はどの段にも合わない
+assert.deepEqual(tierFitOf(ct.tiers, { plan: "2LDK" }).codes, ["TIER_NONE"]);
+// 段が無い
+assert.deepEqual(tierFitOf(null, { plan: "1K" }).codes, []);
+
+// 間取り図を読む条件: 帖の下限がある段の間取り・候補・前に読んだ帖が無い・上限の枚数より少ない
+assert.equal(shouldReadFloorPlan(ct.tiers, { plan: "1K" }, { isCandidate: true, readSoFar: 0 }), true);
+assert.equal(shouldReadFloorPlan(ct.tiers, { plan: "1K" }, { isCandidate: false, readSoFar: 0 }), false);
+assert.equal(shouldReadFloorPlan(ct.tiers, { plan: "1K", rooms: [{ name: "洋室", jo: 6 }] }, { isCandidate: true, readSoFar: 0 }), false);
+assert.equal(shouldReadFloorPlan(ct.tiers, { plan: "1DK" }, { isCandidate: true, readSoFar: 0 }), false); // 第一の 1DK は帖の下限なし
+assert.equal(shouldReadFloorPlan(ct.tiers, { plan: "1K" }, { isCandidate: true, readSoFar: FLOOR_PLAN_READ_MAX_PER_SEARCH }), false);
+
+// 届いた印の要約（個人の言葉を入れない）
+{
+  const s = conditionTiersSummary(ct)!;
+  assert.equal(s.tiers, 2);
+  assert.deepEqual(s.second_changed, ["floor_plan", "floor_area"]);
+  assert.ok(!JSON.stringify(s).includes("嬉しい"));
+  assert.equal(conditionTiersSummary(null), null);
+}
+console.log("tier-fit ok");

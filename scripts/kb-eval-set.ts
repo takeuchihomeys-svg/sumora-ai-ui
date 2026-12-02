@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-02 作業員D: 竹内さんの決定 38（物件出しの画像の使い方）
+  { q: "お客様が送ってきた気に入った物件の画像の間取りを第一希望にしてよいか", gold: ["bbab5041"] },
+  { q: "間取り図で読んだ帖数を AIX の文に書いてよいか", gold: ["bbab5041"], ho: true },
+  { q: "帖数が分からない1Kは第二希望の候補に入れるか", gold: ["bbab5041"] },
   // 2026-12-02 作業員D: 竹内さんの決定 33（階の読み方）
   { q: "2階以上はエレベーター必須のお客様に1階の物件を送ってよいか", gold: ["42c51b7b"] },
   { q: "1階NGは何階以上で検索する", gold: ["42c51b7b"], ho: true },
