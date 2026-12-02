@@ -23,7 +23,7 @@ ok(h.filter((x) => x.no === 2).map((x) => x.kind).sort().join() === "foundation,
 ok(!h.some((x) => x.no === 3), "段3: 穴なし");
 // 今の表の穴（12/02 午後の答え）: 印の無い段＝1・3・4・5・7・8・12
 const real = linkHolesOf();
-ok(real.filter((x) => x.kind === "mark").map((x) => x.no).join() === "1,3,4,5,7,8,12", "今の表で印の無い段");
+ok(real.filter((x) => x.kind === "mark").map((x) => x.no).join() === "1,5,12", "今の表で印の無い段（段3・4・7・8 は作業員D の 6ea8fd7f4 で印ができた）");
 ok(!real.some((x) => x.kind === "owner"), "持ち主の空いた段は無い");
 
 // 途切れ: 同じ単位（お客様）の段どうし・数えられない段は飛ばす
@@ -38,14 +38,14 @@ const q = linkQualityRows([{ key: "p", n: 100, unit: "お客様" }, { key: "q", 
 ok(q.every((r) => r.metric.startsWith("condition_link:")), "condition_link:* だけ");
 ok(q.some((r) => r.metric === "condition_link:reach:p" && r.value === 100) && !q.some((r) => r.metric === "condition_link:reach:q"), "数えられない段は書かない");
 ok(q.some((r) => r.metric === "condition_link:holes" && r.value === real.length), "穴の数");
-ok(linkMorningLine([], [], real).includes("印の無い段 1,3,4,5,7,8,12"), "朝の1枚の1行");
+ok(linkMorningLine([], [], real).includes("印の無い段 1,5,12"), "朝の1枚の1行");
 console.log(`condition-link-map ok ${n}`);
 import { AIX_TEXT_LEAVES, aixLeafGapsOf } from "../condition-link-map";
 {
   let k = 0;
-  assert.equal(AIX_TEXT_LEAVES.filter((l) => !l.reached).map((l) => l.key).join(), "pickup.cond_words,pickup.area_anchor,pickup.area_extra_reason,recommend.rooms_jo,recommend.tier_fit", "作業員A の見つけの届いていない5つ"); k++;
+  assert.equal(AIX_TEXT_LEAVES.filter((l) => !l.reached).map((l) => l.key).join(), "pickup.area_extra_reason,recommend.rooms_jo,recommend.tier_fit", "届いていない3つ（cond_words・area_anchor は作業員A の 8dba20c40 で届いた）"); k++;
   const g = aixLeafGapsOf("2026-12-02");
-  assert.ok(g.length === 5 && g.every((x) => x.cause === "material" && x.what.length <= 30), "届いていない葉は材料の穴"); k++;
+  assert.ok(g.length === 3 && g.every((x) => x.cause === "material" && x.what.length <= 30), "届いていない葉は材料の穴"); k++;
   assert.equal(new Set(AIX_TEXT_LEAVES.map((l) => l.key)).size, AIX_TEXT_LEAVES.length, "key は重ならない"); k++;
   console.log(`condition-link-map 段12の葉 ok ${k}`);
 }
