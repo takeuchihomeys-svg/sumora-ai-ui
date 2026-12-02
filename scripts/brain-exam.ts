@@ -2419,6 +2419,7 @@ main().catch((e) => { console.error(e instanceof Error ? e.message : e); process
     const cas = await import("./lib/llm-cassette");
     const cst = cas.cassetteStats();
     if (dbSnap) console.log(`本番 DB の育つ材料の写し: 控えから ${dbSnap.hit}回・新しく読んで控えた ${dbSnap.miss}回・控えなかった（失敗）${dbSnap.skip}回`);
+    if (dbSnap?.skip) { const { snapshotSkipLine } = await import("./lib/exam-frozen-input"); console.log(`  ${snapshotSkipLine(dbSnap)}`); } // 2026-12-02 作業員L 2代目: 内訳（鍵が要る読み／読みの失敗）
     if (baselineReuse) console.log(`前（main ${baselineReuse.commit.slice(0, 7)}）: 使い回した ${baselineReuse.reused}問（うち前の main から持ち越し ${baselineReuse.carried ?? 0}）${baselineReuse.reusedUsd ? `（回していたら約 $${baselineReuse.reusedUsd.toFixed(4)}）` : ""}・新しく回した ${baselineReuse.ran}問${baselineReuse.deferred ? `・今は回さない ${baselineReuse.deferred}問` : ""}・前を作った子の費用 $${(baselineReuse.childUsd ?? 0).toFixed(4)}（${(baselineReuse.childRuns ?? []).length}本${baselineReuse.pinned ? `・夜の基準 ${baselineReuse.pinned.slice(0, 7)}` : ""}）`);
     if (baselineReuse && cst) console.log(`この依頼の費用（前を作った分も）: 約 $${((cst.total?.realUsd ?? 0) + judgeCost.usd + (baselineReuse.childUsd ?? 0)).toFixed(4)}`);
     if (cst && LABEL) {
