@@ -9,6 +9,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { buildPropertyBrainContext } from "@/app/lib/property-brain-rag";
+import { supabase } from "@/app/lib/supabase-server";
+import { loadConditionTiers } from "@/app/lib/condition-tiers-server";
 
 export const maxDuration = 20;
 
@@ -73,8 +75,20 @@ export async function GET(req: NextRequest) {
       ? "search_now"
       : "normal";
 
+  // ── Step 4b: 2026-12-02 作業員D 物件出しの条件の段（第一・第二＋エリアの駅の一覧・PROPERTY_CONDITION_TIERS 既定 off）──
+  //   お客様のヒアリングの答え（元の言葉）から作る。古い拡張はこの欄を読まないだけ（今のキーは変えない）
+  let conditionTiers = null;
+  try {
+    const { data: row } = await supabase.from("property_customers")
+      .select("id, parent_customer_id, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min")
+      .eq("id", customerId).maybeSingle();
+    if (row) conditionTiers = await loadConditionTiers(supabase, row);
+  } catch { conditionTiers = null; }
+
   // ── Step 5: レスポンス組み立て ───────────────────────────────────────────────
   return NextResponse.json({
+    // 2026-12-02 作業員D: 条件の段（スイッチ off の間は null）
+    condition_tiers: conditionTiers,
     // エリアモード
     area_mode: c.areaMode ?? "auto",
 

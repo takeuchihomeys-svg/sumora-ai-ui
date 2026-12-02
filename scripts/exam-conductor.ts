@@ -64,7 +64,7 @@ import { pcState } from "./lib/exam-pc-state";
 import { prodWatchMs, prodHealthCap, prodHealthVerdict, serviceKeyFrom, parseAfterAixDraft, afterAixDraftArgv, examDayHoldWhy } from "./lib/exam-conductor-core";
 import { hazardAuditDue, splitWorse, cheapNow, maxExamsNow, earlyVerdict, repsPlan, pickProblems, updateReleaseOrder, compareJobs, createdAtIso, effectivePriority, longWaiting, splitIds, splitByTime, cleanupTargets, remoteDeployState, inspectOutputText, estimateJobMin, remainingIds, comparedIds, staleExamGuard, type RowLite, type SceneMap } from "./lib/exam-conductor-core";
 import { ensureLedger, idClashes } from "./lib/exam-id-ledger";
-import { nightBaseJobDue, nightBaseAlready, isExamJobShape, pinConfirmIds, mergePinnedBase, NIGHT_BASE_REPEAT, nightBaseIds, nightBaseSkip } from "./lib/exam-base-pin";
+import { nightBaseJobDue, nightBaseAlready, isExamJobShape, pinConfirmIds, mergePinnedBase, NIGHT_BASE_REPEAT, nightBaseIds, nightBaseSkip, followNightBase, nightBaseFollowOn } from "./lib/exam-base-pin";
 import { findOverlaps, overlapBlocks, overlapLine, weakFor, type OverlapJob, type WeakRow } from "./lib/exam-overlap";
 import { chooseGuards, trimGuardsToReusable, fitGuardsToCap, guardLine } from "./lib/exam-guards";
 import { reflectionLine, replanLine, type ReflRow } from "./lib/exam-reflection";
@@ -1493,6 +1493,19 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           writeFileSync(nbFile, JSON.stringify({ day: nb.day, at: new Date().toISOString() }));
           writeFileSync(join(ROOT, `${String(nb.job.createdAt).replace(/[:.]/g, "-")}-${nb.job.label}.json`), JSON.stringify(nb.job, null, 1));
           log(`夜の基準の依頼を積んだ: ${nb.job.label}（夜だけ流す）`);
+        }
+        // 2026-12-02 作業員D（EXAM_NIGHT_BASE_FOLLOW=on の時だけ・既定 off）: まだ流れていない今夜の夜の基準に、後から積まれた依頼の問題を足し、依頼より先に流す（exam-base-pin.followNightBase）
+        if (nightBaseFollowOn() && nightOnly.length) {
+          try {
+            const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+            const f = readdirSync(ROOT).find((x) => x.endsWith(`-night-base-${day}.json`));
+            if (f) {
+              const job = readJson<Record<string, unknown> | null>(join(ROOT, f), null);
+              const reps = readdirSync(ROOT).filter((x) => x.endsWith(".json") && !x.includes("night-base")).map((x) => Number(readJson<{ repeat?: number } | null>(join(ROOT, x), null)?.repeat ?? 1));
+              const fl = job ? followNightBase(job as { cmds?: string[]; priority?: number }, nightOnly, reps) : null;
+              if (job && fl) { writeFileSync(join(ROOT, f), JSON.stringify({ ...job, cmds: fl.cmds, priority: fl.priority }, null, 1)); log(`夜の基準の追い: ${fl.added.length}問を足した・先に流す（priority ${fl.priority}）`); }
+            }
+          } catch (e) { log(`夜の基準の追いを飛ばした: ${e instanceof Error ? e.message : e}`); }
         }
       }
       // 2026-11-11 作業員8（統括役の頼み）: 作業員9 の毎晩の取りこぼしの網（owner-base-nightly・LLM なし・数十秒）を JST 1:30 以降に1日1回。失敗しても試験は止めない

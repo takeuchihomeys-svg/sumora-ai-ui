@@ -5,15 +5,18 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { nightZeroCostSteps } from "./lib/exam-night-jobs";
-import { loopCellsOf, loopCountsOf, loopGapsOf, loopMorningLine, scriptsReferencedIn, LOOP_STAGE_JA, loopTableWithFoundations } from "./lib/loop-table";
+import { loopCellsOf, loopCountsOf, loopGapsOf, loopMorningLine, scriptsReferencedIn, LOOP_STAGE_JA, loopTableWithFoundations, cronScriptsOf } from "./lib/loop-table";
 import { FOUNDATION_N } from "./lib/foundation-table";
+import { withLoopExtra } from "./lib/loop-table-extra";
 
 const auto = new Set<string>([
   ...nightZeroCostSteps("x.json").map((s) => s.args[0].replace(/^scripts\//, "").replace(/\.ts$/, "")),
   ...scriptsReferencedIn(readFileSync(join(__dirname, "self-improve.ts"), "utf8")),
+  // 2026-12-02 作業員D: Vercel の cron が回している台本（vercel.json の crons の route.ts）
+  ...cronScriptsOf(((JSON.parse(readFileSync(join(__dirname, "..", "vercel.json"), "utf8")) as { crons?: Array<{ path: string }> }).crons ?? []).map((c) => c.path), (p) => { try { return readFileSync(join(__dirname, "..", "app", ...p.replace(/^\//, "").split("/"), "route.ts"), "utf8"); } catch { return ""; } }),
 ]);
 // 2026-11-30 作業員L: 土台の表の新しい分野も行にする（loopTableWithFoundations）
-const cells = loopCellsOf(auto, (n) => existsSync(join(__dirname, `${n}.ts`)), loopTableWithFoundations(FOUNDATION_N));
+const cells = loopCellsOf(auto, (n) => existsSync(join(__dirname, `${n}.ts`)), withLoopExtra(loopTableWithFoundations(FOUNDATION_N))); // 2026-12-02 作業員D: 今ある台本を段に当てる上書き（loop-table-extra）
 const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
 const line = loopMorningLine(cells);
 console.log(line);

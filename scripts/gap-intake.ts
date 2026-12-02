@@ -8,6 +8,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { asksGapsForIntake } from "./lib/asks-gap-subdivide";
 import { gapsFromExamLessons, gapsFromChain, gapsFromSceneTree, gapsFromAixAsReply, gapsFromConductorCheck, gapsFromFoundGapRows, gapsFromPromiseLife, gapsFromSceneGrid, gapsFromDutyCoverage, intakeOf, appendHistory, intakeMorningLine, type LedgerRowLite, type GapHistory } from "./lib/gap-intake";
 import type { Gap } from "./lib/gap-types";
 import { readLayerGapFiles } from "./lib/layer-gap-files"; // 2026-12-02 作業員A: 層 writer（返信の組み立て・AIX の2通目）と aix_link の穴
@@ -42,6 +43,7 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
     ...((dea?.gaps ?? []) as Gap[]),
     ...((fps?.gaps ?? []) as Gap[]),
     ...((asm?.gaps ?? []) as Gap[]),
+    ...asksGapsForIntake((rd<{ gaps?: Gap[] }>(join(C, "asks-gap-subdivide.json"))?.gaps ?? []) as Gap[]), // 2026-12-01 夜 作業員D: 頼み事の漏れの細分化（数え方の counting は入れない）
     ...((cpl?.gaps ?? []) as Gap[]),
     ...((mml?.gaps ?? []) as Gap[]),
     ...(readLayerGapFiles(C) as unknown as Gap[]), // 2026-12-02 作業員A（L2 の地図の型の表）: reply-assembly.json・aix-second-assembly.json・aix-linkage.json（無い晩は空）

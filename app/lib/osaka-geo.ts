@@ -363,6 +363,12 @@ export function wardOfStation(station: string): string | null {
   const s = normStation(station);
   return STATION_WARD_EXTRA[s] ?? EXT_STATION_WARD_MAP[s] ?? null;
 }
+/** 2026-12-02 作業員D（物件出しの「京橋に行きやすい・東淀川なども」）: その区・市にある駅（路線の表にある駅だけ・wardOfStation と同じ表） */
+export function stationsOfWard(ward: string): string[] {
+  const out: string[] = [];
+  for (const st of STATION_LINES.keys()) if (wardOfStation(st) === ward && !out.includes(st)) out.push(st);
+  return out;
+}
 
 /** 区・市の正式な形（「北区」→「大阪市北区」・「豊中」→「豊中市」・「堺市北区」はそのまま）。知らない名前は null */
 export function normWard(raw: string | null | undefined): string | null {

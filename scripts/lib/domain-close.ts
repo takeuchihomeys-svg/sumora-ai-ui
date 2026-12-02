@@ -18,7 +18,7 @@ export const DOMAIN_CLOSE_METRICS: Readonly<Record<string, DomainMetric>> = {
 };
 /** 2026-12-01 作業員L（統括役の頼み・7分野を広げる）: 物差しの案（どれも今 quality_daily に毎晩は入っていない＝値が無いまま「待つ」・無い物差しは domainMetricGaps で穴に） */
 export const DOMAIN_CLOSE_METRICS_NEW: Readonly<Record<string, DomainMetric>> = {
-  見積: { metric: "estimate:takeuchi_match", scope: "takeuchi", better: "up", ja: "見積の金額・項目が竹内さんの見積と合う割合", minN: 10 },
+  見積: { metric: "estimate:property_match", scope: "all", better: "up", ja: "見積書の物件がブレインの指す物件と合う割合", minN: 10 }, // 2026-12-02 統括役の決め（作業員D）: 金額・項目は比べる元が無い（金額は見積書ツールが作る）→物件の地図 --prod の見積書の照らし
   内覧: { metric: "viewing_sync:match", scope: "all", better: "up", ja: "内覧の予定の記録が会話と合う割合", minN: 10 },
   物件出し: { metric: "pickup:chosen_rate", scope: "all", better: "up", ja: "送った物件がお客様に選ばれた割合", minN: 10 },
   学び: { metric: "learn:on_after_effect", scope: "all", better: "up", ja: "差分学習で入れた物が on の後に効いた割合", minN: 5 },

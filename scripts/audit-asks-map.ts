@@ -33,7 +33,9 @@ const flag = (k: string) => process.argv.includes(`--${k}`);
       const msgs = ((ms ?? []) as Array<{ sender: string; text: string | null; created_at: string; is_aix_generated: boolean | null }>).map((m) => ({ sender: m.sender, text: m.text, at: m.created_at, isAix: !!m.is_aix_generated }));
       if (!msgs.length) continue;
       const aix = ((ax ?? []) as Array<{ aix_type: string | null; created_at: string; sent_at: string | null }>).filter((a) => a.aix_type).map((a) => ({ aix_type: String(a.aix_type), at: a.sent_at ?? a.created_at }));
-      maps.push(asksMapOf({ msgs, aix, nowMs: Date.parse(msgs[msgs.length - 1].at) }));
+      const { data: dov } = await sb.from("deal_outcomes").select("applied_at").eq("conversation_id", c.id).not("applied_at", "is", null).order("applied_at", { ascending: true }).limit(1);
+      const appliedAt = ((dov ?? [])[0] as { applied_at?: string } | undefined)?.applied_at ?? null; // 2026-12-02 未明: 申込の後の区間の切れ目（成約の記録）
+      maps.push(asksMapOf({ msgs, aix, nowMs: Date.parse(msgs[msgs.length - 1].at), appliedAt }));
     }
   } else {
     const cwd = arg("cwd", process.cwd());
