@@ -12,7 +12,8 @@ export const PROMISE_DROP_MIN_H = 72;
  *   ピックアップ 65件 中央 11.3時間・8割 42.2時間・72時間超え8／見積 2件（数が小さい）。確認の 72時間は竹内さんの感覚より長すぎる＝期日超えに気づくのが2日遅い。
  *   案: 確認 24時間・ピックアップ 48時間（8割の時間に少し余裕）・見積と他は 72時間のまま。by は今まで通り default72h（読む側を変えない）
  */
-export const promiseDueByKindOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.PROMISE_DUE_BY_KIND ?? "").trim().toLowerCase() === "on";
+// 2026-12-02 作業員L 2代目（退役・竹内さんの決め 12/02 昼 #75「日付の言葉が無い約束は今のまま 72時間」）: 種類ごとに短くする案（確認 24h・ピックアップ 48h）は決めと逆＝off のまま固定（env を読まない）
+export const promiseDueByKindOn = (_env?: Env): boolean => false;
 export const PROMISE_DUE_HOURS_BY_KIND: Readonly<Partial<Record<PromiseKindName, number>>> = { check: 24, pickup: 48 };
 export function promiseDeadlineMs(text: string, atMs: number, kind?: PromiseKindName | null, env?: Env): { ms: number; by: "words" | "default72h" } {
   const t = String(text ?? "").normalize("NFKC");

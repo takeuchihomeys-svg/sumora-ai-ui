@@ -48,6 +48,10 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
     ...((mml?.gaps ?? []) as Gap[]),
     ...(readLayerGapFiles(C) as unknown as Gap[]), // 2026-12-02 作業員A（L2 の地図の型の表）: reply-assembly.json・aix-second-assembly.json・aix-linkage.json（無い晩は空）
     ...((pmap?.gaps ?? []) as Gap[]),
+    ...((rd<{ gaps?: Gap[] }>(join(C, "condition-read.json"))?.gaps ?? []) as Gap[]), // 2026-12-02 作業員D: 物件出しの条件の読み違い（scripts/audit-condition-read.ts --write）
+    ...((rd<{ gaps?: Gap[] }>(join(C, "time-map.json"))?.gaps ?? []) as Gap[]), // 2026-12-02 作業員L 2代目: 時間の地図の弱い所（scripts/audit-time-map.ts --write）
+    ...((rd<{ gaps?: Gap[] }>(join(C, "map-types.json"))?.gaps ?? []) as Gap[]),
+    ...((rd<{ gaps?: Gap[] }>(join(C, "not-on-subdivide.json"))?.gaps ?? []) as Gap[]), // 2026-12-02 作業員L 2代目: on にならなかったスイッチ（効き無し・余地0・問題の揺れの疑い） // 2026-12-02 作業員L 2代目: 地図の型の欠けた段（scripts/audit-map-types.ts --write）
     ...(chk ? gapsFromConductorCheck(chk, day) : []),
   ];
   let ledger: LedgerRowLite[] = rd<LedgerRowLite[]>(arg("ledger")) ?? [];

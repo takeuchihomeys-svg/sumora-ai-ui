@@ -108,6 +108,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "INFO_FILL_MAP", defaultStage: { kind: "off" } }, // #439
   { name: "SITUATION_TIMELINE_WIDE", defaultStage: { kind: "off" } }, // #578
   { name: "TWO_STAGE_SCREENING_NO_REWRITE", defaultStage: { kind: "off" } }, // #98
+  { name: "PROMISE_PICKUP_NO_CHECK_CLOSE", defaultStage: { kind: "off" } }, // #78 確認の結果で探す約束を閉じない（12/02 L 2代目・竹内さんの決め）
+  { name: "PROMISE_ESTIMATE_KEEP_ALT", defaultStage: { kind: "off" } }, // #69 募集終了で見積の約束を閉じず別のお部屋として残す（12/02 L 2代目・竹内さんの決め）
   { name: "PROMISE_CHECK_NO_SENT_CLOSE", defaultStage: { kind: "off" } }, // #856 確認の約束を物件の送付で閉じない（11/28 L）
   { name: "PROMISE_CALL_VIEW_FULFIL", defaultStage: { kind: "off" } },
   { name: "COMPANY_FACT_PAYMENT_TRANSFER_FIRST", defaultStage: { kind: "off" } },
@@ -123,6 +125,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "RELATION_REPLY_SPEED_LINE", defaultStage: { kind: "off" } }, // ② 返事の速さを入口の統括（重点）へ
   { name: "RELATION_DEEP_LINE", defaultStage: { kind: "off" } }, // ③ 深い質問の話題＋催促を入口の統括（重点）へ
   { name: "RELATION_EFFECT_LINE", defaultStage: { kind: "off" } }, // ④ 打った手と効きを入口の統括（重点）へ
+  { name: "PROPERTY_CONDITION_TIERS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

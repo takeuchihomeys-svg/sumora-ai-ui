@@ -143,6 +143,9 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-11-30 作業員L（統括役の頼み）: 分野ごとの ⑤閉じる（直しの on の前後で分野の物差しが上がったか・LLM 0・読むだけ）
     { name: "分野ごとの閉じる（domain-close.json）", args: ["scripts/audit-domain-close.ts", "--write"], timeoutMin: 5 },
     { name: "輪の表（loop-table.json）", args: ["scripts/audit-loop-table.ts", "--write"], timeoutMin: 2 },
+    // 2026-12-02 作業員L 2代目（統括役の頼み・地図の型をそろえる）: 時間の地図（写しだけ・LLM 0・DB は物差しの値 time_map:* だけ quality_daily に＝統括役の決め 12/02）と地図の型の表（コードを読むだけ）＝集め口の前に
+    { name: "時間の地図（time-map.json・物差し time_map:* は quality_daily へ）", args: ["scripts/audit-time-map.ts", "--write", "--qd"], timeoutMin: 3 },
+    { name: "地図の型の表（map-types.json）", args: ["scripts/audit-map-types.ts", "--write"], timeoutMin: 2 },
     // 2026-12-01 作業員C（統括役の頼み）: 物件の地図（写しと手元の答案だけ・LLM 0・DB 0）＝集め口の前に（出し直し・見送りの出し直し・取り違えの穴）
     { name: "物件の地図（property-map.json）", args: ["scripts/audit-property-map.ts", "--prod", "--write"], timeoutMin: 15 }, // 2026-12-02 作業員D（統括役の決め）: --prod（見積書の照らし＝見積の閉じる estimate:property_match の元・DB を読むだけ・書くのは exam-cache だけ）。12/02 C の段の数え（prodByStage→pickup:chosen_rate）も同じ --prod --write で書く・--skip-mixups は付けない（取り違えの照らしも要る）
     // 2026-12-01 作業員D（統括役の頼み・竹内さん「ブレインと連携して細かく」）: 竹内さんの決め × 試験の正解 × ブレインへの届き（decision-exam-align.json・gap-intake の前）
@@ -157,6 +160,7 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "竹内さんへの質問の物差し（quality_daily owner_q:*）", args: ["scripts/audit-owner-questions-metrics.ts", "--write"], timeoutMin: 2 },
     { name: "連携の地図の見張り（読むだけ）", args: ["scripts/linkage-watch.ts"], timeoutMin: 5 },
     { name: "分野の閉じるの物差し（health:failures・kb:eval_miss・auto_reply_map:auto_scenes・owner_q:answered_to_kb）", args: ["scripts/audit-domain-close-metrics.ts", "--write"], timeoutMin: 3 }, // 2026-12-02 作業員D（L から引き取り・自動返信の地図・内覧の記録・物件の地図の行の後）
+    { name: "物件出しの条件の読み取り（condition_read:*・C の束 condition-read-set.json）", args: ["scripts/audit-condition-read.ts", "--write"], timeoutMin: 3 }, // 2026-12-02 作業員D（竹内さん「これ優先で細かく把握」・LLM なし・束が無ければ何もしない）
     // 2026-12-02 作業員D（L から引き取り・統括役の決め＝新しい仕組みの候補 #19〜#30・#41）: 輪の表の「手」の段の台本を晩に（どれも LLM なし・DB に書かない・出力は画面か exam-cache だけ）
     ...[
       "audit-estimate-unsent-cause --days=30", "audit-estimate-reactions", "audit-estimate-body", "audit-estimate-handoff", // 見積 ①〜④
@@ -165,6 +169,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
       "audit-learn-garbage", "audit-learn-material", // 学び ①②
       "auto-send-line", // 自動返信の地図 ④（exam-cache/auto-send-line に日ごとの json・md）
     ].map((c) => { const [s, ...a] = c.split(" "); return { name: `輪の表の手の段（${s}）`, args: [`scripts/${s}.ts`, ...a], timeoutMin: 15 }; }),
+    // 2026-12-02 作業員L 2代目（竹内さん 12/02「on にならなかったのも細分化して強化する仕組み」・統括役の頼み）: 前の晩の試験の組の結果を理由ごとに（LLM 0・台帳は読むだけ・集め口の前）
+    { name: "on にならなかったスイッチの細分化（not-on-subdivide.json）", args: ["scripts/audit-not-on-subdivide.ts", "--db", "--write"], timeoutMin: 3 },
     { name: "穴の集め口（gap-intake.json）", args: ["scripts/gap-intake.ts", "--db", "--write"], timeoutMin: 5 },
     // 2026-12-01 作業員D（統括役の頼み・L から回した）: 新しい仕組みの候補の貯め口（横展開・輪の表・新しい土台／地図・外の調べの md・上位3を朝の1枚へ・決め済みは二度出さない）
     { name: "新しい仕組みの候補（mechanism-candidates.json）", args: ["scripts/audit-mechanism-candidates.ts", "--write"], timeoutMin: 2 },

@@ -72,5 +72,46 @@ console.log("■ 列だけの時（フォームが無い）");
 const col = buildConditionTiers({ columns: { floor_plan: "1DK希望（1Kでも8畳あれば可）", desired_area: "京橋行きやすいエリア・東淀川", rent_max: 63000 }, env: ON })!;
 t("列から: 第一 1DK・第二 1K", col.source === "columns" && col.tiers.length === 2 && col.tiers[1].floor_plans[0] === "1K", col.tiers);
 
+console.log("■ 竹内さんの決め 12/02 昼（memory 29〜31）");
+t("④「最大で1LDK」は 1K〜1LDK（第一の並び）", JSON.stringify(buildConditionTiers({ form: { floor_plan: "最大で1LDK" } })!.tiers[0].floor_plans) === JSON.stringify(["1K", "1DK", "1LDK"]));
+t("並べた間取り（「1LDK、2DK」）は両方第一（逆接ではない）", JSON.stringify(buildConditionTiers({ form: { floor_plan: "1LDK、2DK" } })!.tiers[0].floor_plans) === JSON.stringify(["1LDK", "2DK"]));
+{
+  const bike = buildConditionTiers({ form: { area: "天満橋から自転車で15分" } })!;
+  const h = bike.area?.phrases[0];
+  t("⑥「自転車で15分」は約3km の内の駅", !!h && h.kind === "bike" && /約3km/.test(h.why) && h.stations.includes("天満橋") && h.stations.includes("北浜") && !h.stations.includes("天王寺") && !h.stations.includes("新大阪"), h);
+  const car = buildConditionTiers({ form: { area: "梅田から車で30〜40分圏内" } })!;
+  const hc = car.area?.phrases[0];
+  t("⑦「車で30〜40分圏内」は区・市の一覧（40分×0.4km）", !!hc && hc.kind === "car" && hc.wards.includes("大阪市北区") && hc.wards.includes("豊中市") && !hc.wards.includes("岸和田市"), hc?.wards);
+}
+t("⑨ エリアの指定なしは要確認", ["指定なし", "駅チカなら問わない", "特になし"].every((a) => buildConditionTiers({ form: { area: a } })!.unsure.some((u) => u.item === "area")));
+{
+  const kentou = buildConditionTiers({ form: { area: "阪急京都線沿い、大阪市内も検討可", floor_plan: "1K" } })!;
+  t("⑩「〜も検討可」はエリアの第二（段2で足す）", kentou.tiers.length === 2 && (kentou.tiers[1].area_add ?? []).some((a) => /大阪市内/.test(a)) && kentou.tiers[1].changed.includes("area"), kentou.tiers);
+}
+{
+  const old = buildConditionTiers({ form: { building_age: "古すぎなければ", floor_plan: "1K" } })!;
+  t("⑪「古すぎなければ」は築を問わない（数を持たない）・リノベ優先の印", old.renovated_first && !old.parts.some((p) => p.item === "building_age" && p.norm?.years != null), old.parts);
+}
+{
+  const rx = buildConditionTiers({ form: { floor_plan: "1LDK", other: "どれか1つ条件を変えた物件も見たいです" } })!;
+  t("⑫「どれか1つ条件を変えた物件も」は第二希望として別に探す", rx.relax.length === 1 && rx.tiers.length === 2 && rx.tiers[1].relax === true, rx.tiers);
+}
+console.log("■ L2 の station-direct でつないだ言い方（①②③⑤⑧・キタ）");
+{
+  const st = (area: string) => buildConditionTiers({ form: { area } })!.area!;
+  const near = st("天満橋周辺");
+  t("②「天満橋周辺」は天満橋と前後1駅（北浜・谷町四丁目）", ["天満橋", "北浜", "谷町四丁目"].every((s) => near.stations.includes(s)) && !near.stations.includes("梅田"), near.stations);
+  const minami = st("ミナミ周辺");
+  t("⑤「ミナミ周辺」はなんば・心斎橋の両方から前後1駅", ["なんば", "心斎橋", "長堀橋"].every((s) => minami.stations.includes(s)), minami.stations.slice(0, 20));
+  const kita = st("キタ");
+  t("キタ＝梅田（竹内さん 12/02）", kita.stations.includes("梅田"), kita.stations);
+  const stops = st("天王寺から3駅以内");
+  t("⑧「天王寺から3駅以内」は乗り換え無しで前後3駅（環状線の寺田町・桃谷・鶴橋）", ["寺田町", "桃谷", "鶴橋", "新今宮"].every((s) => stops.stations.includes(s)) && !stops.stations.includes("京橋"), stops.stations.slice(0, 30));
+  const line = st("御堂筋線沿い");
+  t("③「御堂筋線沿い」は府内のその線の全駅", ["江坂", "梅田", "なんば", "天王寺", "なかもず"].every((s) => line.stations.includes(s)), line.stations.length);
+  const one = st("本町まで電車1本");
+  t("①「本町まで電車1本」は乗り換え無しなら時間は問わない（中央線の遠い駅も入る）", one.stations.includes("本町") && one.stations.length > 30, one.stations.length);
+}
+
 console.log(`\n結果: ${ok} OK / ${ng} NG`);
 if (ng) process.exit(1);

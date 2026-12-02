@@ -958,6 +958,13 @@ export class AltBusyError extends Error {
  *   alt_failed に数えると試験の失敗率が 10% に見えた（11/12 401/3785 のほぼ全部が下見）。本文に cassette_miss がある時だけ plan_miss。本番は録音を通らない＝今まで通り alt_failed
  */
 export function altFailureType(e: unknown): "alt_failed" | "plan_miss" { return /cassette_miss/.test(String(e)) ? "plan_miss" : "alt_failed"; }
+/** 2026-12-02 作業員L 2代目: 試験の間の混雑の送り直しの印（同じ要求の2回目には付いている＝2回目は送り直さない） */
+export const TEST_BUSY_RETRIED = Symbol.for("sumora.testBusyRetried");
+/** 試験の間だけ混雑の失敗を1回送り直すか（純関数）。本番（testMode なし）・混雑でない失敗・2回目・本文が文字列でない要求は送り直さない */
+export function testBusyRetryOk(o: { testMode: string | null | undefined; busy: boolean; retried: boolean; bodyIsString: boolean }, env: EnvLike = process.env): boolean {
+  if (!o.testMode || !o.busy || o.retried || !o.bodyIsString) return false;
+  return (env.EXAM_BUSY_RETRY ?? "").trim().toLowerCase() !== "off";
+}
 export function isBusyFailure(e: unknown): boolean {
   if (e instanceof AltBusyError) return true;
   if (e instanceof Error) {
@@ -1549,6 +1556,12 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
       //   理由: 戻すと、費用が黙って Claude に漏れる＋「DeepSeek で回したつもりの結果」が実は Claude の結果になり、試行錯誤の比較が混ざる。
       //   最終チェック等の呼び出し側はそれぞれ失敗時の扱い（fail-open 等）を持っているので、テストではそれがそのまま見える。
       //   本番（testMode は常に null）はここを通らない＝今までどおり Anthropic にフォールバック
+      // 2026-12-02 作業員L 2代目（D の調べ: 12/02 1:01 に deepseek-v4-pro の時間切れ 60秒が同じ番で3件＝混雑・試験の間は Claude に戻さないので、その回が丸ごと外れて揺れに見えた）:
+      //   試験の間だけ、混雑の失敗（時間切れ・5xx・429）は1回だけ同じ要求を送り直す（本番＝testMode が無い時は通らない・EXAM_BUSY_RETRY=off で止める）
+      if (testBusyRetryOk({ testMode: cfg.testMode, busy, retried: !!(init as Record<symbol, unknown> | undefined)?.[TEST_BUSY_RETRIED], bodyIsString: typeof init?.body === "string" }, process.env)) {
+        console.warn(`[llm-test-mode] DeepSeek の混雑の失敗（${routeName}）→ 1回だけ送り直す: ${String(e).slice(0, 120)}`);
+        return (globalThis.fetch as typeof fetch)(input as RequestInfo, { ...init, [TEST_BUSY_RETRIED]: true } as RequestInit);
+      }
       if (cfg.testMode) { console.error(`[llm-test-mode] ⛔ DeepSeek が失敗（${routeName}）。テストの間は Claude に戻さない: ${String(e).slice(0, 200)}`); throw e; }
       if (routeName && NO_CLAUDE_FALLBACK_ACTIONS.has(routeName)) throw e; // 物件の判断・読み取りは Claude に倒さない
       return original(input as RequestInfo, claudeInit()); // 失敗したら今までどおり Anthropic で返す
