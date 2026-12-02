@@ -2627,6 +2627,7 @@ async function handleAction(request: NextRequest): Promise<Response> {
     // 2026-10-06 ⑰ 竹内「物件ピックアップの文のところもAIXツールと連携したら、最善の文が出来る」:
     //   今回の送付の前に拡張が実際に検索した条件（search_audits.filled.form・12時間以内・サイトごとの最新）を②の材料に渡す（app/lib/pickup-search-facts.ts）。
     //   戻すのは PICKUP_SEARCH_FACTS=off
+    let searchedLayoutsForTiers: string[] = []; // 2026-12-02 作業員A（条件の段の理由・pickup-tiers-reason）: 実際に検索した間取り
     const searchedConditionsNote = await (async (): Promise<string> => {
       if (action !== "property_send" || (process.env.PICKUP_SEARCH_FACTS ?? "on").trim() === "off") return "";
       try {
@@ -2666,10 +2667,13 @@ async function handleAction(request: NextRequest): Promise<Response> {
         const note = buildSearchedConditionsNote(searched, imgCount || null);
         console.log(JSON.stringify({ tag: "aix:pickup-searched-conditions", conversationId, from, used: !!note, sendMode: body.send_mode ?? null, pickupRows: pickupRowsForFacts.length, sites: searched?.sites ?? [], widened: searched?.widened ?? false }));
         conditionsSnapshot.send_mode = typeof body.send_mode === "string" ? body.send_mode : null;
+        searchedLayoutsForTiers = searched?.layouts ?? [];
         conditionsSnapshot.searched_conditions = note ? { from, widened: searched?.widened ?? false, rent_max: searched?.rentMax ?? null, wards: (searched?.wards ?? []).slice(0, 8), stations: (searched?.stations ?? []).slice(0, 10) } : { from: null };
         return note;
       } catch { return ""; }
     })();
+    // 2026-12-02 作業員A（竹内さん「今から優先」・PROPERTY_CONDITION_TIERS 既定 off）: 第二の段でも探して送る時に2通目で理由（「〜も含めて」）が書けるよう、段を理由の材料に（②の条件は検索した条件のまま）
+    const tiersReason = await (await import("@/app/lib/pickup-tiers-reason")).pickupTiersReasonFor(supabase, { action: String(action), customerId: resolvedPCID ? String(resolvedPCID) : null, layouts: [...searchedLayoutsForTiers, ...pickupFacts.map((f) => f.layout)], conversationId: conversationId ? String(conversationId) : null, snap: conditionsSnapshot });
     const mustSendNote = await (async (): Promise<string> => {
       if ((action !== "property_send" && action !== "property_recommendation") || !resolvedPCID) return "";
       try {
@@ -3750,7 +3754,7 @@ ${aixTakeuchiFormOn() ? "・形・書き出し・締めはユーザーメッセ�
         "初期費用": "初期費用：ご希望より初期費用が少し高めの物件も含めてピックアップした旨。会話・条件データから具体的な金額が読み取れれば使う。",
       };
       const expandedConditions = Array.isArray(body.expanded_conditions) ? (body.expanded_conditions as string[]) : [];
-      const expandedCondGuidanceLines = expandedConditions.map(c => EXPANDED_COND_GUIDANCE[c] ?? "").filter(Boolean);
+      const expandedCondGuidanceLines = [...expandedConditions.map(c => EXPANDED_COND_GUIDANCE[c] ?? ""), tiersReason.guidance].filter(Boolean); // 2026-12-02 作業員A: 第二の段でも探した時の間取りの1行（pickup-tiers-reason）
       const expandedCondNote = expandedCondGuidanceLines.length > 0
         ? `\n\n【広げた条件の説明文生成指示（必須・expanded フィールドに出力）】\n` +
           `以下の広げた条件ごとに、上記のお客様の希望条件データと会話履歴から実際の数値・エリア名を読み取り、具体的な1文を書くこと。数値が読み取れない場合は「少し」等の表現で留める。スモラスタイル（！！）で締める。\n` +
@@ -3761,7 +3765,7 @@ ${aixTakeuchiFormOn() ? "・形・書き出し・締めはユーザーメッセ�
       const conditionsInfo = customer_conditions ? String(customer_conditions) : null;
       // 今回送る物件の事実（売上サポから来た時だけ・間取り・家賃のみ）
       // 2026-09-27: 送る物件の所在地（区）も渡す（YUMA「大阪市北区・福島区から」で西区・大正区の20件を送った）
-      const pickupFactsNote = [buildPickupFactsNote(pickupFacts, conditionsInfo), buildPickupWardNote(pickupWards, pickupWards.length), mustSendNote, searchedConditionsNote, bundleFit?.note ?? "", bundleCommonNote].filter(Boolean).join("\n");
+      const pickupFactsNote = [buildPickupFactsNote(pickupFacts, conditionsInfo), buildPickupWardNote(pickupWards, pickupWards.length), mustSendNote, searchedConditionsNote, tiersReason.note, bundleFit?.note ?? "", bundleCommonNote].filter(Boolean).join("\n");
       const conditionsRule = conditionsInfo && aixTakeuchiPickupOn()
         ? takeuchiPickupConditionsRule()
         : conditionsInfo
