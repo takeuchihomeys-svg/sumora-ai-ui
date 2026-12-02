@@ -26,15 +26,25 @@ type Env = Record<string, string | undefined>;
  *   スイッチは PICKUP_SPEC_SHARED（1枚を作る）の上で PICKUP_SPEC_TIERS（段を載せる）。段の読みは PROPERTY_CONDITION_TIERS が on の時だけ（off は null＝今まで通り）。
  */
 export const pickupSpecTiersOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PICKUP_SPEC_TIERS", env, STAGE_OFF);
+const ITEM_JA_SPEC: Record<string, string> = { floor_plan: "間取り", floor_area: "広さ", area: "エリア", rent: "家賃", building_age: "築年数", floor_level: "階", equipment: "設備", move_in: "入居時期", walk: "徒歩", initial_cost: "初期費用" };
 export type SpecTiers = { line: string; plans1: string[]; plans2: string[]; anchor: string | null; extra: string[]; unsure: string[] };
 /** 条件の段 → 1枚に載せる形（段が無ければ null） */
 export function specTiersOf(t: ConditionTiers | null | undefined): SpecTiers | null {
   if (!t || !Array.isArray(t.tiers) || !t.tiers.length) return null;
-  const line = conditionTiersLine(t);
-  if (!line) return null;
+  if (!conditionTiersLine(t)) return null;
   const t1 = t.tiers.find((x) => x.rank === 1), t2 = t.tiers.find((x) => x.rank === 2);
   const anchor = t.area?.plan?.summary ? t.area.plan.summary.split("｜")[0].replace(/\s*\d+駅$/, "").trim() || null : null;
-  return { line, plans1: t1?.floor_plans ?? [], plans2: t2?.floor_plans ?? [], anchor, extra: t.area?.plan?.extra?.wards ?? [], unsure: t.unsure.map((u) => u.item) };
+  const extra = t.area?.plan?.extra?.wards ?? [];
+  const unsure = t.unsure.map((u) => u.item);
+  // 2026-12-02 夜 作業員A（C の物差し: 段の1行が「・」を4つ以上並べた長い行＝入れない事に触れた）: 1枚の段の1行は短く・区切りは「、」。
+  //   載せるのは1枚（登録の行の写し）に無い物だけ＝第二の段の間取り・広さ／エリアの基準・足した場所／要確認の項目（第一の段は行の写しと同じなので書かない）
+  const bits: string[] = [];
+  if (t2) bits.push(`第二の段: ${t2.floor_plans.join("、")}${t2.room_jo_min != null ? `（洋室${t2.room_jo_min}帖以上）` : t2.floor_area_min != null ? `（${t2.floor_area_min}㎡以上）` : ""}も可`);
+  if (anchor) bits.push(`エリアの基準: ${anchor}`);
+  if (extra.length) bits.push(`足した場所: ${extra.slice(0, 3).map((w) => w.replace(/^大阪市/, "")).join("、")}`);
+  if (unsure.length) bits.push(`要確認: ${[...new Set(unsure)].map((i) => ITEM_JA_SPEC[i] ?? i).join("、")}`);
+  if (!bits.length) return null;
+  return { line: `条件の段（${bits.join("｜")}）`, plans1: t1?.floor_plans ?? [], plans2: t2?.floor_plans ?? [], anchor, extra, unsure };
 }
 export const pickupSpecSharedOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PICKUP_SPEC_SHARED", env, STAGE_OFF);
 

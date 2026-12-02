@@ -20,7 +20,17 @@ export async function loadRecommendAppealNote(
   // 2026-12-02 夜 作業員A（AIX_TIER_FIT_LINE）: この物件の間取り（売上サポの行の読み＝pickup-send-facts と同じ）を段の照らしに渡す
   const planOf = input.row ? (await import("@/app/lib/pickup-send-facts")).parsePickupFact(input.row as never).layout : null;
   const rooms = await (await import("@/app/lib/recommend-rooms-jo")).recommendRoomsJoNote(db, input.row ? { ...(input.row as { id?: string | null; image_facts?: unknown }), floor_plan: planOf } : null, input.propertyCustomerId ?? null);
-  return rooms ? { note: `${base.note}${rooms}`, points: base.points } : base;
+  // 2026-12-02 夜 作業員A（AIX_PROPERTY_FACTS_LINE 既定 off・C の物差しで物件オススメの事実の載る率 16%）: この物件の資料の事実を話題ごとに並べて足す（選ばない・作らない）
+  let factsLine = "";
+  try {
+    const pf = await import("@/app/lib/property-facts-line");
+    if (pf.propertyFactsLineOn() && input.row) {
+      const { factsFromPickup, savedFactsFromPickup } = await import("@/app/lib/recommendation-snapshot-server");
+      factsLine = pf.propertyFactsLines({ ...factsFromPickup(input.row as never), ...savedFactsFromPickup(input.row as never) } as CandidateFacts);
+    }
+  } catch (e) { console.warn("[recommend-appeal-points] 資料の事実の行を作れない（無しで続ける）:", e instanceof Error ? e.message : String(e)); }
+  const extra = `${rooms}${factsLine}`;
+  return extra ? { note: `${base.note}${extra}`, points: base.points } : base;
 }
 
 async function loadAppealBase(

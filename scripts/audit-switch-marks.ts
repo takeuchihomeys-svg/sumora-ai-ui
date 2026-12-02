@@ -22,6 +22,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   AIX_PICKUP_AREA_EXTRA_REASON: "AIX【物件ピックアップした】の2通目の材料の1行（ブレインの材料ではない・届きは conditions_snapshot.condition_tiers_reason.extra で見る・2026-12-02 作業員A）",
   AIX_TIER_FIT_LINE: "AIX【物件ピックアップした】【物件オススメ】の材料の1行（ブレインの材料ではない・届きは conditions_snapshot.condition_tiers_reason.fit とログ aix:recommend-size-judge の fit で見る・2026-12-02 作業員A）",
   PICKUP_SPEC_TIERS: "探す命令の1枚（automation_commands.payload.pickup_spec）に条件の段を載せるだけ（ブレインの材料ではない・届きはログ aix-action-items:pickup-spec と1枚の tiers で見る・2026-12-02 作業員A）",
+  AIX_PROPERTY_FACTS_LINE: "AIX【物件オススメ】の材料の行（ブレインの材料ではない・効きは C の物差し scripts/audit-aix-pickup-text.ts の appeal で見る・2026-12-02 作業員A）",
   PICKUP_AREA_UNSPECIFIED: "物件ピックアップの条件が揃ったかの数え方（hearing-form.pickupConditionsReady）を変えるだけ（ブレインの材料の1行ではない・効きは初回の道＝q481 で見る・2026-12-02 作業員A）",
   LIFELINE_RULE_V2: "返信の固定の決まりのブロック（REAL_ESTATE_RULES）の中の文の差し替え（読み込みの時に1回だけ決まる・材料の印の付く番が無い・2026-12-02 作業員A）",
   APPLICATION_IMAGE_CLASSIFY_ONLY: "申込以降のお客様の画像の書き起こしを止める（line-webhook の画像の読み取り・ブレインの材料に足す物ではなく、材料から個人の情報を外す守り・2026-12-02 作業員A）",

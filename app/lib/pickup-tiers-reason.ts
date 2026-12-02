@@ -72,7 +72,8 @@ export function condWordsNote(t: ConditionTiers | null | undefined): string {
     seen.add(key);
     bits.push(`${ITEM_JA[p.item] ?? p.item}「${p.text}」${p.strength !== "first" ? `（${STRENGTH_JA[p.strength] ?? p.strength}）` : ""}`);
   }
-  return bits.length ? `【お客様の元の字（ヒアリングの答え・事実）】${bits.slice(0, 10).join("・")}` : "";
+  // 2026-12-02 夜 作業員A（C の物差し: on で ng に触れる行 24→49）: 区切りは「、」・多くて5つ（長い1行で詰め込まない）
+  return bits.length ? `【お客様の元の字（ヒアリングの答え）】${bits.slice(0, 5).join("、")}` : "";
 }
 
 /** ②エリアの基準（お客様の言い方と、基準の駅・分）。基準が読めた時だけ */
@@ -80,9 +81,9 @@ export function areaAnchorNote(t: ConditionTiers | null | undefined): string {
   const a = t?.area;
   if (!a?.plan?.summary) return "";
   const head = a.plan.summary.split("｜")[0].replace(/\s*\d+駅$/, "").trim();
-  const extra = a.plan.extra ? [...a.plan.extra.wards, ...a.plan.extra.stations].slice(0, 6).join("・") : "";
+  const extra = a.plan.extra ? [...new Set([...a.plan.extra.wards.map((w) => w.replace(/^大阪市/, "")), ...a.plan.extra.stations])].slice(0, 3).join("、") : "";
   if (!head) return "";
-  return `【エリアの基準（事実）】お客様の言い方「${a.raw}」＝基準: ${head}${extra ? `｜「〜も・なども」で足した場所: ${extra}` : ""}`;
+  return `【エリアの基準（事実）】お客様の言い方「${a.raw}」＝基準: ${head}${extra ? `｜足した場所: ${extra}` : ""}`;
 }
 
 /** 材料の欄に足す事実の1行（理由の材料・条件の作文はしない） */
@@ -114,8 +115,8 @@ export function areaExtraNote(t: ConditionTiers | null | undefined, wards: Reado
   const counts = new Map<string, number>();
   for (const w of wards) { const n = normWardName(String(w ?? "")); if (n && set.has(n)) counts.set(n, (counts.get(n) ?? 0) + 1); }
   if (!counts.size) return "";
-  const bits = [...counts].map(([w, n]) => `${w} ${n}件`).join("・");
-  return `【「〜も・なども」で足した場所の物件（事実）】${bits}（お客様の言い方「${t?.area?.raw ?? ""}」で足した場所・基準の範囲の外）`;
+  const bits = [...counts].map(([w, n]) => `${w} ${n}件`).join("、");
+  return `【足した場所の物件（事実）】${bits}（お客様の言い方「${t?.area?.raw ?? ""}」で足した場所・基準の範囲の外）`;
 }
 
 /**
@@ -132,7 +133,7 @@ export function tierFitSummary(t: ConditionTiers | null | undefined, layouts: Re
   if (!counts.size) return "";
   const order: TierFitCode[] = ["TIER_1", "TIER_2", "JO_UNKNOWN", "TIER_NONE"];
   const bits = order.filter((c) => counts.has(c)).map((c) => `${TIER_FIT_JA[c]} ${counts.get(c)}件`);
-  return `【今回の物件と条件の段（事実・数字は書かない）】${bits.join("・")}`;
+  return `【今回の物件と条件の段（事実）】${bits.join("、")}`;
 }
 
 export type TiersReason = { guidance: string; note: string; used: boolean; words: string; anchor: string; extra: string; fit: string };
