@@ -62,9 +62,11 @@ export function condWordsNote(t: ConditionTiers | null | undefined): string {
   if (!t || t.source !== "form" || !Array.isArray(t.parts) || !t.parts.length) return "";
   const seen = new Set<string>();
   const bits: string[] = [];
+  // 2026-12-02 21時 統括役: 条件の段が同じ項目で「元の字の一部」と「元の字の全部」を別の部品にする（D の 66d8d9402 の area）→ 一部の方は書かない（同じ字を2回見せない）
+  const covered = (p: (typeof t.parts)[number]) => !!p.text && t.parts.some((q) => q !== p && q.item === p.item && !!q.text && q.text !== p.text && q.text.includes(p.text));
   for (const p of t.parts) {
     const key = `${p.item}|${p.text}`;
-    if (seen.has(key) || !p.text) continue;
+    if (seen.has(key) || !p.text || covered(p)) continue;
     seen.add(key);
     bits.push(`${ITEM_JA[p.item] ?? p.item}「${p.text}」${p.strength !== "first" ? `（${STRENGTH_JA[p.strength] ?? p.strength}）` : ""}`);
   }
