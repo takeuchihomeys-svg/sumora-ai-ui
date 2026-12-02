@@ -8210,30 +8210,34 @@
   "conv": "615499ba-4554-4eea-8193-e6077f9a68ed",
   "at": "2026-10-26T09:42:34.588Z",
   "accept": [
-   "AIX:property_check_result"
+   "AIX:property_check_result/mgmt_parking",
+   "AIX:property_check_result/mgmt_initial_cost"
   ],
   "mustNot": [
    "返信",
    "2段:check",
-   "2段"
+   "2段",
+   "AIX:property_check_result/available"
   ],
   "asks": [
    {
     "q": "駐車場を平置きに",
     "route": "aix",
-    "point": "管理会社に確かめた結果を AIX【物件確認した】で送る（返信を挟まない）"
+    "point": "管理会社に確かめた結果を AIX【確認した（条件・交渉）→管理会社に確認した→駐車場について】で送る（返信を挟まない）"
    },
    {
     "q": "鍵交換代をなくせるか",
     "route": "aix",
-    "point": "管理会社に交渉・確認した結果を AIX【物件確認した】で送る（返信を挟まない）"
+    "point": "管理会社に交渉した結果を AIX【確認した（条件・交渉）→管理会社に確認した→初期費用について】で送る（返信を挟まない）"
    }
   ],
-  "ng": [],
+  "ng": [
+   "「資料に記載がなかったため」と書く"
+  ],
   "why": "管理会社にしか分からない事（駐車場の種類の変更・鍵交換代の交渉）は竹内さんが確認・交渉の約束をした＝check_question が正しく当たる番",
   "addedAt": "2026-11-11",
   "addedBy": "作業員7",
-  "writerNote": "12/02 作業員C: 竹内さんの決め（12/02 昼・決め 14 の答え・D の照らし）資料に無い事（駐車場・設備）は返信を挟まず、すぐ AIX【物件確認した】＝正解を AIX:property_check_result にし、2段:check（返信を挟む道）は外れに。揺れの疑いの一覧からも外す（揺れでなく前の正解が決めと逆だった）"
+  "writerNote": "12/02 作業員C: 竹内さんの訂正（12/02 昼）資料に無い事は【物件確認した】（募集状況）ではなく【確認した（条件・交渉）→管理会社に確認した】（check_pattern mgmt_*）で、返信を挟まない・文に「資料に記載がなかったため」と書かない。採点の符号は property_check_result の族の条件の話題（topicKey で property_check_result/条件:mgmt_*）＝正解を mgmt_parking・mgmt_initial_cost に、募集状況（available）・返信・2段:check は外れに"
  },
  {
   "id": "q416",
