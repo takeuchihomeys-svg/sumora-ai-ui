@@ -265,7 +265,35 @@ const KANJI_NUM: Record<string, string> = { "1": "一", "2": "二", "3": "三", 
 /** 駅名をそろえる（見つからない駅名もそろえた形で返す。空は ""） */
 // 中身は transit-core.ts の normStationWith（拡張の osaka-transit.js と同じ関数）
 export function normStation(raw: string | null | undefined): string {
-  return normStationWith(raw, ALIASES, PREFIXES, (s) => STATION_INDEX.has(s));
+  const r = normStationWith(raw, ALIASES, PREFIXES, (s) => STATION_INDEX.has(s));
+  // 2026-12-02 作業員L 2代目（竹内さんの最優先・物件出しの条件の読み取り）: 読めなかった時だけ、カタカナ⇔ひらがな・旧字を寄せて引き直す（読めていた名前の答えは変えない）
+  if (!r || STATION_INDEX.has(r)) return r;
+  return foldIndex().get(foldStationKey(r)) ?? r;
+}
+
+// ── 2026-12-02 作業員L 2代目: 表記の揺れの寄せ（カタカナ⇔ひらがな・旧字・ヶ／ケ／が）。作業員D の area-phrases.stationNameVariants がここを呼ぶ ──
+const OLD_KANJI: Record<string, string> = { 濱: "浜", 澤: "沢", 邊: "辺", 邉: "辺", 櫻: "桜", 國: "国", 嶋: "島", 嶌: "島", 﨑: "崎", 髙: "高", 驛: "駅", 舊: "旧", 廣: "広", 曽: "曾", 槇: "槙", 淵: "渕" };
+/** 照らす前の鍵（純関数・字数は変えない＝文の中の位置がそのまま使える）: NFKC・カタカナ→ひらがな・旧字→新字・丘や崎の前のヶ／ケ／が→け・ノ→の */
+export function foldStationKey(s: string): string {
+  return [...String(s ?? "").normalize("NFKC")]
+    .map((c) => { const k = c.charCodeAt(0); return k >= 0x30a1 && k <= 0x30f6 ? String.fromCharCode(k - 0x60) : OLD_KANJI[c] ?? c; })
+    .join("")
+    .replace(/[ヶヵけが](?=[丘崎谷原森浦])/g, "け");
+}
+let _fold: Map<string, string> | null = null;
+/** 鍵 → 正式な駅の名前（別名も入れる・同じ鍵に別の駅が2つ当たる時は入れない） */
+function foldIndex(): Map<string, string> {
+  if (_fold) return _fold;
+  const m = new Map<string, string>(), clash = new Set<string>();
+  const put = (k: string, v: string) => { if (clash.has(k)) return; const c = m.get(k); if (c && c !== v) { m.delete(k); clash.add(k); } else m.set(k, v); };
+  for (const n of STATION_INDEX) put(foldStationKey(n), n);
+  for (const [a, n] of Object.entries(ALIASES)) if (STATION_INDEX.has(n)) put(foldStationKey(a), n);
+  return (_fold = m);
+}
+/** 言葉 → 知っている駅の正式な名前（知らなければ null）。ヶ／ケ／が・ノ／の・会社名の前置き・末尾の駅・別名・カタカナ⇔ひらがな・旧字を寄せる */
+export function stationKeyOf(word: string | null | undefined): string | null {
+  const r = normStation(word);
+  return r && STATION_INDEX.has(r) ? r : null;
 }
 
 // ───────────────────────── 組み立て ─────────────────────────
@@ -492,6 +520,22 @@ export function stationsInText(text: string): Array<{ station: string; index: nu
       if (n === "大阪" && /[東北南西]$/.test(t.slice(Math.max(0, i - 1), i))) continue; // 「東大阪」「北大阪」
       taken.push([i, j]);
       out.push({ station: normStation(n), index: i, word: n });
+    }
+  }
+  // 2026-12-02 作業員L 2代目: 表記の揺れ（カタカナ⇔ひらがな・旧字）で書かれた駅も拾う。鍵は字数を変えないので位置はそのまま。2字以上・区や市の一部は拾わない
+  const ft = foldStationKey(t);
+  for (const [k, n] of [...foldIndex()].filter(([k]) => k.length >= 2 && !(/^[ぁ-ゖー]+$/.test(k) && k.length <= 2)).sort((a, b) => b[0].length - a[0].length)) {
+    let from = 0;
+    for (;;) {
+      const i = ft.indexOf(k, from);
+      if (i < 0) break;
+      from = i + 1;
+      const j = i + k.length;
+      if (STATION_INDEX.has(t.slice(i, j)) || ALIASES[t.slice(i, j)]) continue; // そのままの名前で書かれた所は上の読み（決まりで外した所も）に任せる
+      if (taken.some(([x, y]) => i < y && j > x)) continue;
+      if (/^[区市町村線]/.test(t.slice(j, j + 1))) continue; // 区・市の一部・線の名前（四つ橋線）は駅にしない
+      taken.push([i, j]);
+      out.push({ station: n, index: i, word: t.slice(i, j) });
     }
   }
   return out.sort((a, b) => a.index - b.index);
