@@ -98,3 +98,17 @@ console.log("tier-fit holdout ok");
   assert.ok(bt.some((h) => h.kind === "between" && h.base.includes("北新地") && h.stations.length > 0), "⑯ 2つの起点の積");
 }
 console.log("tier-fit ⑬⑮⑯ ok");
+
+// 探せる条件が揃っているか（q547・q549）・エリアの指定なしの見分け（q481）
+import { tiersSearchReady, areaUnspecified } from "../condition-tiers";
+{
+  const full = buildConditionTiers({ form: { area: "藤井寺市", rent: "9万以内", floor_plan: "1LDK以上" } })!;
+  assert.deepEqual(tiersSearchReady(full), { ready: true, missing: [] });
+  const noArea = buildConditionTiers({ form: { area: "駅チカであれば問わない", rent: "9万以内", floor_plan: "1LDK" } })!;
+  assert.deepEqual(tiersSearchReady(noArea).missing, ["area"]);
+  assert.equal(areaUnspecified("駅チカであれば問わない"), true);
+  assert.equal(areaUnspecified("特になし。"), true);
+  assert.equal(areaUnspecified("藤井寺市"), false);
+  assert.equal(tiersSearchReady(null).ready, false);
+}
+console.log("tier-fit 揃い ok");

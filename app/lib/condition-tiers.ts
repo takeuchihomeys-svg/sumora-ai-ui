@@ -632,3 +632,24 @@ export function referencesFromImageTexts(texts: ReadonlyArray<string | null | un
   }
   return out;
 }
+
+// ─── 2026-12-02 夜 作業員D（統括役の頼み・試験 d-condtiers-dig-1202-day の q547・q549・q481）───
+//   探す約束の後のお礼の番（竹内さんの決め 11/26 fact_search_promise_thanks: 送れる物件が揃っていれば【物件ピックアップした】・揃っていなければ短い返信）。
+//   「揃っている」は本来「送れる候補（売上サポの行）がある」で、条件の段だけでは分からない（9月の実物は売上サポの行が無い＝staff-hand の pickupReady は false）。
+//   ここは条件の側の「探せる条件が揃っているか」だけを返す（純関数）。道を変えるかは A の配線（brain-core は1行・既定 off）と、竹内さんの決め待ち（下の問い）。
+/** 探せる条件が揃っているか（エリア・家賃・間取りか広さが第一にあり、どれも要確認でない） */
+export function tiersSearchReady(t: ConditionTiers | null): { ready: boolean; missing: Array<"area" | "rent" | "plan"> } {
+  if (!t) return { ready: false, missing: ["area", "rent", "plan"] };
+  const unsure = new Set(t.unsure.map((u) => u.item));
+  const has = (item: CondItem) => t.parts.some((p) => p.item === item && (p.strength === "first" || p.strength === "must"));
+  const missing: Array<"area" | "rent" | "plan"> = [];
+  if (unsure.has("area") || !(has("area") || (t.area?.stations.length ?? 0) > 0)) missing.push("area");
+  if (unsure.has("rent") || !has("rent")) missing.push("rent");
+  if (unsure.has("floor_plan") || !(t.tiers[0]?.floor_plans.length || has("floor_area"))) missing.push("plan");
+  return { ready: missing.length === 0, missing };
+}
+/** エリアの指定が無い言い方か（⑨・hearing-form の pickupConditionsReady が「駅チカであれば問わない」をエリアありと数える件・q481） */
+export function areaUnspecified(text: string | null | undefined): boolean {
+  const t = nf(String(text ?? "")).trim().replace(/[。．.！!]+$/, "");
+  return !!t && AREA_NONE_RE.test(t);
+}
