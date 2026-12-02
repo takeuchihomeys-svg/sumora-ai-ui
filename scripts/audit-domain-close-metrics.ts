@@ -7,7 +7,7 @@ import { createClient } from "@supabase/supabase-js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { kbEvalMissOf, answeredToKbOf, healthFailuresOf, viewingSyncMatchOf, estimatePropertyMatchOf, type KbEvalOverall } from "./lib/domain-close-metrics";
+import { kbEvalMissOf, answeredToKbOf, healthFailuresOf, viewingSyncMatchOf, estimatePropertyMatchOf, pickupChosenRateOf, type KbEvalOverall } from "./lib/domain-close-metrics";
 
 (async () => {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
@@ -40,6 +40,11 @@ import { kbEvalMissOf, answeredToKbOf, healthFailuresOf, viewingSyncMatchOf, est
   const em = estimatePropertyMatchOf(pm, day);
   if (em) rows.push({ day, metric: "estimate:property_match", scope: "all", value: em.value, n: em.n, detail: { from: "property-map.json prodMixups.estimate_sheet" }, source });
   console.log(`見積: 見積書の物件が合う ${em ? `${em.value}%（${em.n}番）` : "（今日の物件の地図の --prod が無い）"}`);
+  // 物件出し（2026-12-02 作業員C の audit-property-map --prod --write が書く prodByStage＝前の30日・申込の前の本番の葉の段・C e7772eea9）
+  const ps = pm?.prodByStage as { day?: string; byStage?: Record<string, number>; convs?: number; days?: number } | undefined;
+  const pc = ps && ps.day === day ? pickupChosenRateOf(ps.byStage) : null;
+  if (pc) rows.push({ day, metric: "pickup:chosen_rate", scope: "all", value: pc.value, n: pc.n, detail: { from: "property-map.json prodByStage", convs: ps?.convs ?? null, days: ps?.days ?? null }, source });
+  console.log(`物件出し: 内覧が決まった段まで進んだ葉 ${pc ? `${pc.value}%（葉 ${pc.n}・会話 ${ps?.convs ?? "—"}）` : "（今日の物件の地図の prodByStage が無い）"}`);
   // 竹内さんへの質問
   const { data: oq } = await sb.from("owner_questions").select("status, answered_at, kb_id").eq("status", "answered").order("answered_at", { ascending: false }).limit(1000);
   const ak = answeredToKbOf((oq ?? []) as Array<{ status: string; answered_at: string | null; kb_id: string | null }>, now);
