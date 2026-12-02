@@ -13,6 +13,16 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-02 作業員D: 竹内さんの決定 25〜32（物件出しの条件の段・エリアの読み方）
+  { q: "1DKあれば嬉しいが1Kでもの第二希望はどう探す", gold: ["3657fb25"] },
+  { q: "家賃の5千円の差を第二希望にするか", gold: ["3657fb25"], ho: true },
+  { q: "京橋行きやすいエリア東淀川なども は東淀川だけに絞るか", gold: ["5e2c8b7f"] },
+  { q: "行きやすいは電車何分まで", gold: ["5e2c8b7f"], ho: true },
+  { q: "梅田まで電車1本のお客様は何分までの駅を入れる", gold: ["6ecd8a4d"] },
+  { q: "自転車で15分は何キロで駅を出す", gold: ["6ecd8a4d"], ho: true },
+  { q: "エリアの指定なしと言われたら物件を出すか聞き直すか", gold: ["d5d4dcd0"] },
+  { q: "古すぎなければの築年数の扱い", gold: ["d5d4dcd0"], ho: true },
+  { q: "キタと書いたお客様の起点の駅", gold: ["fefd15f4"] },
   // 2026-12-02 作業員D: 竹内さんの決定（#87・#5/#27）と A の見つけ（brain-core の制御の流れの上限）
   { q: "持ち込みのお部屋で推す点が無い時の見積書の2通目の締め", gold: ["9f9cef62"] },
   { q: "見積書の2通目で無理に訴求を作ってよいか", gold: ["9f9cef62"], ho: true },
