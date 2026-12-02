@@ -60,6 +60,7 @@ import { similarity } from "../app/lib/property-name-match";
 import { autoReplyHintOf } from "../app/lib/reply-hint-auto";
 import type { ExamProblem, LedgerRow } from "./brain-exam-add";
 import { examSipImageUrl, filterSipRows, sipBaseExcludeOf, sipExcludePrefixes } from "./lib/exam-ledger-sip";
+import { textFromEmployeeIds, stageWithTextFrom, textJudgeForScore, type TextFromSpec } from "./lib/exam-text-from";
 import { checkTaskInsertRows, examLedgerCheckTasksOn } from "./lib/exam-ledger-check-tasks";
 import { filledRowsOf } from "./lib/exam-filled";
 import { decideStageFromDiff, examVersionKey, examStageKeys, STAGE_KEY_VERSION } from "./lib/exam-scope";
@@ -246,7 +247,12 @@ const STAGE_BY_TYPE_FILE = "scripts/brain-exam/stage-by-type.json";
 const STAGE_BY_TYPE: Record<string, string> = (() => { try { return existsSync(STAGE_BY_TYPE_FILE) ? JSON.parse(readFileSync(STAGE_BY_TYPE_FILE, "utf8")) as Record<string, string> : {}; } catch { return {}; } })();
 // 2026-11-21 作業員H（1晩1本・統括役）: --draft-ids=<id,…> の問題は下書きまで（他は --stage のまま）＝文の組の問題もブレインの答えを同じ回で使い回す
 const DRAFT_IDS = new Set(arg("draft-ids").split(",").map((x) => x.trim()).filter(Boolean));
+// 2026-12-02 作業員C（統括役の決め）: 正解の文が従業員の番の問題（spec の textFrom:"employee"）は道だけ使う＝下書きの段にしない・文の判定を合否に使わない（scripts/lib/exam-text-from.ts）
+const TEXT_FROM_EMP: Set<string> = (() => { try { return textFromEmployeeIds(JSON.parse(readFileSync("scripts/brain-exam/spec.json", "utf8")) as TextFromSpec[]); } catch { return new Set<string>(); } })();
 function stageOf(p: { type: string; tags?: string[] } & { stage?: string; id?: string }): "brain" | "draft" {
+  return stageWithTextFrom(stageOfRaw(p), p.id, TEXT_FROM_EMP);
+}
+function stageOfRaw(p: { type: string; tags?: string[] } & { stage?: string; id?: string }): "brain" | "draft" {
   if (p.id && DRAFT_IDS.has(p.id)) return "draft";
   if (STAGE !== "auto") return STAGE;
   const s = p.stage ?? STAGE_BY_TYPE[p.type] ?? (p.tags ?? []).map((t) => STAGE_BY_TYPE[t]).find(Boolean) ?? STAGE_BY_TYPE["*"];
@@ -1001,7 +1007,8 @@ function rescore(rows: ResultRow[], probs: Map<string, ExamProblem>): ResultRow[
     const pv = judgePath(brainPathCode(r.brain as BrainExamOutput), acc, mn);
     // 10/13 レビュー（重要3）: 厳しい採点（物件の AIX の種類まで分ける・spec の acceptStrict）も別に持つ
     const pathStrict = judgePath(brainPathCode(r.brain as BrainExamOutput), acceptStrictOf(p), mn, { strict: true }).ok;
-    const asks = r.asks ? r.asks.map((a) => a.covered) : null, ng = r.ng ? r.ng.map((g) => g.violated) : null;
+    const tj = textJudgeForScore(p.id, TEXT_FROM_EMP, r.asks ? r.asks.map((a) => a.covered) : null, r.ng ? r.ng.map((g) => g.violated) : null); // 2026-12-02 作業員C: textFrom:employee は文の判定を合否に使わない
+    const asks = tj.asks, ng = tj.ng;
     // 2026-11-06 統括役: 採り直しでも同じ数え方（答案の raw と trace.pickup_ready から・LLM なし）
     const essence = r.essence ? (() => { const code = (r.essence!.code.startsWith("AIX:") ? essenceOverride(r.raw ?? null, ((r.trace as Record<string, unknown> | undefined)?.pickup_ready as boolean | null | undefined) ?? null) : null) ?? r.essence!.code; const v = judgePath(codeFromString(code), acc, mn); return { ...r.essence!, code, acceptHit: v.acceptHit, mustNotHit: v.mustNotHit, ok: v.ok }; })() : r.essence;
     const draft = r.draft ? (() => { const v = judgePath(codeFromString(normalizeDraftCode(r.draft!.code, r.draft!.text, acc)), acc, mn); return { ...r.draft!, ok: v.ok, pass: v.ok && (!r.draft!.asks || r.draft!.asks.every(Boolean)) && (!r.draft!.ng || !r.draft!.ng.some(Boolean)) && !(KB_RULES_MODE === "score" && r.kbRules?.length) }; })() : r.draft;
@@ -2206,7 +2213,7 @@ async function main() {
       const essOv = essCode && essCode.label.startsWith("AIX:") ? essenceOverride(row.raw ?? null, (meta.pickup_ready as boolean | null | undefined) ?? null) : null;
       const essFinal = essOv ? codeFromString(essOv) : essCode;
       if (essFinal) { const ev = judgePath(essFinal, acc, mn); row.essence = { code: essFinal.label, acceptHit: ev.acceptHit, mustNotHit: ev.mustNotHit, ok: ev.ok }; }
-      row.score = problemScore(pv, jg ? jg.asks : null, jg ? jg.ng : null, { primaryIdx: primaryAskIndex(ps.asks) });
+      { const tj = textJudgeForScore(ps.id, TEXT_FROM_EMP, jg ? jg.asks : null, jg ? jg.ng : null); row.score = problemScore(pv, tj.asks, tj.ng, { primaryIdx: primaryAskIndex(ps.asks) }); } // 2026-12-02 作業員C: textFrom:employee は文の判定を合否に使わない
       // ④ 下書き（返信・2段が正解の問題だけ・ブレインの答案を固定して generate-reply を1回）
       // 10/09 --draft-first-only: 下書き（④）は1回目だけ（過半数の回の費用を抑える）
       if (POST && stageOf(p) === "draft" && (AFTER_AIX_DRAFT || acc.some((a) => !a.startsWith("AIX"))) && (rep === 1 || !flag("draft-first-only"))) {
