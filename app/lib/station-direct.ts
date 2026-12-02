@@ -11,14 +11,14 @@
 //     - 同じ駅が複数の線で1本の時は、線ごとに別の行（その線での分）。上限を超える線の行は出さない
 //     - 府県は駅の区・市（osaka-geo.wardOfStation）から。分からない駅（null）は府県で絞っても残す
 import { transitData } from "./transit-route";
-import { wardOfStation } from "./osaka-geo";
+import { wardOfStation, linesInText } from "./osaka-geo";
 import { shortLineName, type TransitData } from "./transit-core";
 import { RELATIVE_AREA_RULE } from "./osaka-area-profile";
 import { directReach } from "./direct-reach";
 
 /** D の condition-tiers.ts と同じ形（D の型ができたらそちらを import する） */
 export type AreaAnchor = { station: string; mode: "direct" | "near"; maxMinutes?: number | null };
-export type AreaStation = { station: string; line: string; minutes: number | null; transfers: 0 | 1; /** 乗る経路（直通の運転の名前・路線の名前） */ via?: string; /** 府県（分からなければ null） */ pref?: string | null };
+export type AreaStation = { station: string; line: string; minutes: number | null; transfers: 0 | 1; /** 乗る経路（直通の運転の名前・路線の名前） */ via?: string; /** 府県（分からなければ null） */ pref?: string | null; /** 起点から何駅目か（駅の数で選んだ時だけ） */ stops?: number };
 
 /** 「通いやすい」の乗っている時間の上限の既定＝竹内さんの決定（10/02 ⑯・12/02 昼にも同じと確かめた）。1か所（RELATIVE_AREA_RULE）から読む */
 export const directMaxMinutesDefault = (): number => RELATIVE_AREA_RULE.softMinutes;
@@ -78,7 +78,20 @@ function lineMinutes(d: TransitData, members: ReadonlySet<string>): Map<string, 
  *   上限: anchor.maxMinutes → opts.maxMinutes → 竹内さんの決定（15分）の順。null は上限なし。
  *   駅の集まりは 10/02 の reachMap(行き先, 上限, 0) と同じ（direct-reach）。opts.prefs で府県を絞る（分からない駅は残す）。知らない行き先は []。
  */
-export function stationsDirectTo(anchor: AreaAnchor, opts: { maxMinutes?: number | null; prefs?: readonly string[]; data?: TransitData } = {}): AreaStation[] {
+export type DirectOpts = { maxMinutes?: number | null; /** ⑧ 駅の数の上限（前後 N 駅・乗り換え無し）。maxMinutes を書いた時は両方を満たす物 */ maxStops?: number | null; prefs?: readonly string[]; data?: TransitData };
+export function stationsDirectTo(anchor: AreaAnchor, opts: DirectOpts = {}): AreaStation[] {
+  // ⑧ 駅の数で数える時（分は anchor か opts に書いた時だけ絞る＝既定の15分は使わない）
+  if (opts.maxStops != null) {
+    const rows = stationsWithinStops(anchor.station, opts.maxStops, { prefs: opts.prefs, data: opts.data });
+    const mm = anchor.maxMinutes != null ? anchor.maxMinutes : opts.maxMinutes;
+    return mm == null ? rows : rows.filter((x) => (x.minutes ?? 0) <= mm);
+  }
+  // ⑤ 地名（ミナミ＝なんば・心斎橋）は両方の駅から
+  const starts = anchorStationsOf(anchor.station);
+  if (starts.length > 1) return mergeRows(starts.map((st) => directCore({ ...anchor, station: st }, opts)), new Set(starts.flatMap(groupMembers)));
+  return directCore(anchor, opts);
+}
+function directCore(anchor: AreaAnchor, opts: DirectOpts): AreaStation[] {
   const max = anchor.maxMinutes !== undefined && anchor.maxMinutes !== null ? anchor.maxMinutes : opts.maxMinutes === undefined ? directMaxMinutesDefault() : opts.maxMinutes;
   const lim = max === null ? NO_LIMIT : max;
   const { rows, members } = directReach(anchor.station, lim);
@@ -101,3 +114,77 @@ export function stationsDirectTo(anchor: AreaAnchor, opts: { maxMinutes?: number
 export function linesThrough(anchor: AreaAnchor, opts: { data?: TransitData } = {}): string[] {
   return [...new Set(stationsDirectTo(anchor, { ...opts, maxMinutes: null }).map((x) => x.line))].sort();
 }
+
+// ───────────── 2026-12-02 作業員L 2代目（竹内さんの決め 12/02 昼・memory 29・30）: 言い方ごとの選び肢 ─────────────
+/** ⑤ 地名の起点（駅のまとまりとして扱う）。「ミナミ」＝なんば・心斎橋の両方 */
+export const PLACE_ANCHORS: Readonly<Record<string, readonly string[]>> = { ミナミ: ["なんば", "心斎橋"] };
+/** 起点の駅（地名なら両方の駅・駅ならその駅） */
+export const anchorStationsOf = (name: string): string[] => [...(PLACE_ANCHORS[String(name ?? "").trim()] ?? [name])];
+/** 複数の起点の行をまとめる（駅×線ごとに短い方・起点の駅そのものは外す） */
+function mergeRows(lists: AreaStation[][], drop: ReadonlySet<string>): AreaStation[] {
+  const m = new Map<string, AreaStation>();
+  for (const l of lists) for (const x of l) {
+    if (drop.has(x.station)) continue;
+    const k = `${x.station}|${x.line}`, c = m.get(k);
+    if (!c || (c.minutes ?? Infinity) > (x.minutes ?? Infinity) || ((x.stops ?? Infinity) < (c.stops ?? Infinity))) m.set(k, x);
+  }
+  return [...m.values()].sort((a, b) => (a.stops ?? 0) - (b.stops ?? 0) || (a.minutes ?? 0) - (b.minutes ?? 0) || a.line.localeCompare(b.line) || a.station.localeCompare(b.station));
+}
+const groupMembers = (st: string): string[] => directReach(st, 0).members;
+
+/** ① 「〇〇まで電車1本」＝乗り換え無しなら時間は問わない（竹内さんの決め 12/02 昼・「行きやすい」の15分とは別の言い方）＝stationsDirectTo(…, { maxMinutes: null }) */
+export function stationsOneRide(station: string, opts: { prefs?: readonly string[] } = {}): AreaStation[] {
+  return stationsDirectTo({ station, mode: "direct", maxMinutes: null }, { ...opts, maxMinutes: null });
+}
+
+/**
+ * ②⑧ 乗り換え無しで前後 maxStops 駅（駅の数で数える・各駅に止まる路線の並びで数える＝急行の直通は使わない・環状線は輪で数える）。
+ *   ② 「辺り・付近・周辺」＝前後1駅（拡張の「広げて検索」・area-want.adjacentStations と同じ幅）／⑧ 「〇〇から3駅以内」＝前後3駅。
+ *   起点が駅のまとまり（梅田＝大阪・西梅田・北新地…）なら、まとまりのどの駅から数えてもよい。地名（ミナミ）は両方の駅から。
+ */
+export function stationsWithinStops(anchor: string, maxStops: number, opts: { prefs?: readonly string[]; data?: TransitData } = {}): AreaStation[] {
+  const d = opts.data ?? transitData();
+  const starts = anchorStationsOf(anchor).flatMap(groupMembers);
+  const startSet = new Set(starts);
+  const out: AreaStation[] = [];
+  for (const [line, st] of Object.entries(d.lines)) {
+    const loop = st.length > 2 && st[0] === st[st.length - 1];
+    const seq = loop ? st.slice(0, -1) : st;
+    const at = seq.map((s, i) => (startSet.has(s) ? i : -1)).filter((i) => i >= 0);
+    if (!at.length) continue;
+    const hops = d.hops[line] ?? [];
+    const cum = [0]; for (const h of hops) cum.push(cum[cum.length - 1] + h);
+    const L = cum[cum.length - 1];
+    for (let i = 0; i < seq.length; i++) {
+      if (startSet.has(seq[i])) continue;
+      let best: { stops: number; minutes: number } | null = null;
+      for (const j of at) {
+        const raw = Math.abs(i - j), stops = loop ? Math.min(raw, seq.length - raw) : raw;
+        const mRaw = Math.abs(cum[i] - cum[j]), minutes = loop ? Math.min(mRaw, L - mRaw) : mRaw;
+        if (!best || stops < best.stops) best = { stops, minutes };
+      }
+      if (best && best.stops <= maxStops) out.push({ station: seq[i], line: displayLine(line), minutes: Math.round(best.minutes), transfers: 0, via: line, pref: prefOfStation(seq[i]), stops: best.stops });
+    }
+  }
+  const f = opts.prefs?.length ? out.filter((x) => x.pref == null || opts.prefs!.includes(x.pref)) : out;
+  return mergeRows([f], startSet);
+}
+/** ② 「〇〇辺り・付近・周辺」＝前後1駅 */
+export const stationsAround = (anchor: string, opts: { prefs?: readonly string[] } = {}) => stationsWithinStops(anchor, 1, opts);
+
+/**
+ * ③ 「〇〇線沿い」＝その線の駅を全部（既定は大阪府内・分からない駅は残す）。線の名前は osaka-geo.linesInText と同じ読み（「御堂筋線」「京阪」「JR東西線」…）。
+ *   読めない名前は []。会社名だけ（「京阪」）は、その会社の線を全部。
+ */
+export function stationsAlongLine(name: string, opts: { prefs?: readonly string[]; data?: TransitData } = { prefs: ["大阪府"] }): AreaStation[] {
+  const d = opts.data ?? transitData();
+  const hits = linesInText(String(name ?? ""));
+  const lines = [...new Set([...(d.lines[name] ? [name] : []), ...hits.flatMap((h) => h.lines)])].filter((l) => d.lines[l]);
+  const out: AreaStation[] = [];
+  for (const line of lines) for (const s of new Set(d.lines[line])) out.push({ station: s, line: displayLine(line), minutes: null, transfers: 0, via: line, pref: prefOfStation(s) });
+  const prefs = opts.prefs ?? ["大阪府"];
+  const f = prefs.length ? out.filter((x) => x.pref == null || prefs.includes(x.pref)) : out;
+  return mergeRows([f], new Set());
+}
+/** ③ 作業員D の呼び名（stationsAlongLine と同じ） */
+export const stationsOnLine = (line: string, opts: { prefs?: readonly string[] } = { prefs: ["大阪府"] }) => stationsAlongLine(line, opts);
