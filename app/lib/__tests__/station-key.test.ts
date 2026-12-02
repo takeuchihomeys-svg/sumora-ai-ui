@@ -12,6 +12,9 @@ const st = (t: string) => stationsInText(t).map((x) => x.station);
 for (const [w, want] of [["忍ヶ丘", "忍ケ丘"], ["忍が丘", "忍ケ丘"], ["忍ケ丘駅", "忍ケ丘"], ["天満橋駅", "天満橋"], ["京阪天満橋", "天満橋"], ["地下鉄天満橋", "天満橋"], ["難波", "なんば"], ["なんば", "なんば"], ["七道", "七道"],
   ["四つ橋", "四ツ橋"], ["ナンバ", "なんば"], ["八戸の里", "八戸ノ里"]] as const) eq(stationKeyOf(w), want, `${w} → ${want}`);
 eq(stationKeyOf("存在しない駅"), null, "知らない言葉は null");
+eq(stationKeyOf("住之江"), "住ノ江", "住之江＝南海の住ノ江（之／ノ）");
+eq(stationKeyOf("住之江公園"), "住之江公園", "住之江公園はそのまま");
+eq(st("住之江区あたり"), [], "住之江区（区の名前）は駅にしない");
 eq(stationKeyOf(""), null, "空は null");
 // 読めていた名前の答えは変えない（normStation）
 for (const w of ["梅田", "京橋", "本町", "天王寺", "なかもず", "三ノ宮", "存在しない"]) eq(normStation(w), w === "存在しない" ? "存在しない" : normStation(w), `${w} の答えは同じ`);
