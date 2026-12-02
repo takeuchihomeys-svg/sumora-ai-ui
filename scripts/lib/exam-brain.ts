@@ -462,6 +462,22 @@ export function peakWaitMs(o: { now: Date; waitMin: number }): number {
  *   lazy の時は、道が既に外れ（合格は決まりで✕）・本質の道も決まりで出る（LLM の最初の答えが AIX か無い）→ 呼ばない。
  *   返り値 false の時、答案の asks・ng は null（合否は道だけで決まる）
  */
+/**
+ * 2026-12-02 作業員L 2代目（統括役の決め・(d) 案B＝安全な lazy・--judge=lazy-safe）: 道が外れ・本質の道も決まりで出る回のうち、
+ *   前（--baseline の取り置き・今の正解で採り直し）でもその問題が全部の回で外れている時だけ判定を呼ばない。
+ *   悪化の説明に要る回（前は1回でも合格）は今まで通り判定する＝合否・道・本質・悪化の見分けは変わらない（外れの中身は前の答案にある）。
+ *   前を作る回（--baseline が無い）は飛ばさない＝取り置きはいつも全部の判定を持つ。純関数
+ */
+export function lazySafeSkip(o: { pathOk: boolean; needRawPath: boolean; noJudge: boolean; base: { n: number; p: number } | null | undefined }): boolean {
+  if (o.pathOk || o.needRawPath || o.noJudge) return false;
+  return !!o.base && o.base.n > 0 && o.base.p === 0;
+}
+/** 前の答案の問題ごとの回数と合格（混ざり・失敗の回は数えない） */
+export function baseRepTally(rows: ReadonlyArray<{ id: string; error?: string | null; score?: { pass?: boolean } | null }>): Map<string, { n: number; p: number }> {
+  const m = new Map<string, { n: number; p: number }>();
+  for (const r of rows) { if (r.error || !r.score) continue; const x = m.get(r.id) ?? { n: 0, p: 0 }; x.n++; if (r.score.pass) x.p++; m.set(r.id, x); }
+  return m;
+}
 export function needJudge(o: { asks: number; ng: number; needRawPath: boolean; pathOk: boolean; lazy: boolean }): boolean {
   if (!o.asks && !o.ng && !o.needRawPath) return false;
   if (o.lazy && !o.pathOk && !o.needRawPath) return false;

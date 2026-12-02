@@ -10,7 +10,7 @@ import { supabase } from "@/app/lib/supabase-server";
 import { calendarDonePatch } from "@/app/lib/calendar-done-at";
 import { classifyStaffTextFacts, aixLedgerKind, aixTextPromises, extractViewingAppointment, appointmentFromMeetingInput, appointmentYmd, confirmObjectOf, confirmTopicForCheckPattern, fillConfirmObjectFromCustomer, isConfirmPartyObject, type RecordedFact, type ViewingAppointment, type LedgerEntry } from "@/app/lib/action-ledger";
 // 2026-09-16 竹内「今日約束した事はカレンダーに【必ず】と入れて、お客さん名と要件を入れる（AIX と合わせて）」
-import { promiseEventRows, planPromiseInsert, planPromiseCompletion, PROMISE_MUST_MARK } from "@/app/lib/promise-calendar";
+import { promiseEventRows, planPromiseInsert, planPromiseCompletion, planEstimateCarryOver, PROMISE_MUST_MARK } from "@/app/lib/promise-calendar";
 // 2026-09-26 お客様の状況（customer-state）: 見積の物件名を本文の【】から・申込の案内の物件をこちらの本文の「〇〇号室お申込み」から（純関数は customer-state に1つ）
 import { estimateNamesFromText, applicationPropertyFromText } from "@/app/lib/customer-state";
 // 2026-10-08 竹内さん「連絡する期間を約束したらカレンダーに入れる」: 送った文の連絡の日の約束（contact-promise）を同じカレンダーの【必ず】の行に
@@ -38,6 +38,11 @@ export async function syncPromiseCalendar(o: { conversationId: string; entries: 
       .eq("conversation_id", o.conversationId).eq("is_done", false).like("notes", `${PROMISE_MUST_MARK}%`).limit(50);
     const openRows = (open ?? []) as Array<{ id: number; event_type: string | null; notes: string | null; is_done: boolean | null }>;
     const closeIds = planPromiseCompletion(done, openRows);
+    // 2026-12-02 作業員L 2代目（#69・PROMISE_ESTIMATE_KEEP_ALT・既定 off＝空）: 募集終了・別のお部屋の報告で、御見積書の約束を閉じずに「別のお部屋」の見積として残す
+    for (const c of planEstimateCarryOver(done, openRows)) {
+      const { error } = await supabase.from("calendar_events").update({ notes: c.notes }).eq("id", c.id);
+      if (error) console.warn("[sent-facts] promise calendar carry-over failed:", error.message);
+    }
     if (closeIds.length > 0) {
       const { error } = await supabase.from("calendar_events").update(calendarDonePatch(true)).in("id", closeIds);
       if (error) console.warn("[sent-facts] promise calendar close failed:", error.message);

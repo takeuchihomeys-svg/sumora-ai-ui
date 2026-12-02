@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { completenessLine, appendCompleteness, stalledStageGaps, domainReached, type StageVal, type CompletenessHistory } from "./lib/completeness";
 import { DOMAIN_CLOSE_METRICS } from "./lib/domain-close";
+import { mapTypeStageOf } from "./lib/map-type-table";
 
 const C = examCacheRoot();
 const rd = <T>(f: string): T | null => { try { return JSON.parse(readFileSync(f, "utf8")) as T; } catch { return null; } };
@@ -48,6 +49,8 @@ const rd = <T>(f: string): T | null => { try { return JSON.parse(readFileSync(f,
   const stages: StageVal[] = [
     { id: "loop_auto", ja: "輪の自動", value: lc ? lc["自動"] ?? 0 : null, total: loopTotal, better: "up", goal: "全部の段が自動" },
     { id: "map_leaf", ja: "地図の葉の埋まり", value: mapLeaf ? mapLeaf.filled : null, total: mapLeaf ? mapLeaf.total : null, better: "up", goal: "地図の土台の葉が全部埋まる" },
+    // 2026-12-02 作業員L 2代目（統括役の頼み・地図の型をそろえる）: 地図9×段5（土台→細分化→物差し→自動で弱い所→統括につなぐ）の「ある」の数・4つの LINE の地図は地図ごとに
+    (() => { const m = mapTypeStageOf(rd(join(C, "map-types.json"))); return { id: "map_type" as const, ja: "地図の型の段", value: m.value, total: m.total, better: "up" as const, goal: "全部の地図が5段そろう", extra: m.extra }; })(),
     { id: "foundation_full", ja: "土台の欄", value: q["found:full"]?.value ?? null, total: q["found:full"]?.n ?? null, better: "up", goal: "全部の土台の欄がそろう" },
     { id: "duty_reflect", ja: "受け持ちの反映", value: q["core:conductor_duty:reflect"]?.value ?? null, total: q["core:conductor_duty:reflect"]?.n ?? null, better: "up", goal: "全部の土台が反映まで" },
     { id: "scene_rule_gap", ja: "場面の決まりの空き", value: q["found:scene_rule_gap"]?.value ?? null, total: null, better: "down", goal: "0", extra: q["found:scene_rule_gap"]?.n != null ? `（欄 ${q["found:scene_rule_gap"].n}${waitingOwner != null ? `・竹内さんの決め待ちの台帳 ${waitingOwner}` : ""}）` : undefined },

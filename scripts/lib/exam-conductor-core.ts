@@ -2,6 +2,7 @@
 //   scripts/exam-conductor.ts が使う。DB・ファイル・子の実行は持たない（テストは scripts/__tests__/exam-conductor.test.ts）
 import type { FlakeObs } from "./exam-flake";
 import { flakeVerdict } from "./exam-flake";
+import { scoredBeforeAnswerChange } from "./exam-answer-changed"; // 2026-12-02 作業員L 2代目
 
 // ─── 関所の時間 ───────────────────────────────────────────────────────────
 const jstHM = (d: Date) => { const j = new Date(d.getTime() + 9 * 3600_000); return { h: j.getUTCHours(), dow: j.getUTCDay() }; };
@@ -51,7 +52,17 @@ export function serviceKeyFrom(env: Record<string, string | undefined>, readProd
 //   前（main）で合格していた問題がそうなったら「悪化が確定」＝残りを回しても判断（悪化0か）は変わらない → 止める。
 //   どの問題も合否が決まった（残りの回で変わらない）時も止める（残りは答えを変えない回＝無駄）。
 //   ※ 行の score.pass は試験の中の採点。最後の集計（rescore）で変わる事がまれにある＝打ち切った後に --report で集計し直した数を正とする
-export type RowLite = { id: string; rep: number; error?: string; score?: { pass?: boolean }; foreignMsgs?: number; pcMismatch?: string[]; path?: { code?: string | null } | null };
+export type RowLite = { id: string; rep: number; error?: string; score?: { pass?: boolean }; foreignMsgs?: number; pcMismatch?: string[]; path?: { code?: string | null } | null; /** 2026-12-02 その回で鍵が要る読みが欠けた数（brain-exam・無い行は古い答案） */ matGap?: number; at?: string };
+/** 2026-12-02 作業員L 2代目（統括役の決め②・C の調べ「育つ材料の写しの控えなかった 42回」）: 前と今で、鍵が要る読みの欠け（統括の重点・近い番・書き手の手本）が違う問題か（純関数）。
+ *  今の回に欠けがあって前に無い・前に欠けがあって今に無い＝材料の差。前の答案に印（matGap）が無い時は、今に欠けがあれば材料の差とみる。両方とも同じだけ欠けていれば比べは公平＝差にしない */
+export function materialDiffOf(id: string, cur: readonly RowLite[], base: readonly RowLite[]): boolean {
+  const c = cur.filter((r) => r.id === id), b = base.filter((r) => r.id === id);
+  const cGap = c.some((r) => (r.matGap ?? 0) > 0);
+  const bKnown = b.some((r) => typeof r.matGap === "number");
+  const bGap = b.some((r) => (r.matGap ?? 0) > 0);
+  return bKnown ? cGap !== bGap : cGap;
+}
+const materialDiffOn = () => (process.env.EXAM_MATERIAL_DIFF ?? "").trim().toLowerCase() !== "off";
 /** 2026-11-04 作業員2の頼み: 混ざりの印のある回（他の問題の発言が混ざった・条件の行が回す前に違った）は、悪化とも合格とも数えない（brain-exam の混ざりの印と同じ見方） */
 export function isMixedRow(r: RowLite): boolean { return (r.foreignMsgs ?? 0) > 0 || (r.pcMismatch ?? []).some((k) => k !== "他の問題の発言"); }
 export type EarlyVerdict = { stop: "worse" | "settled" | null; why: string; worse: string[] };
@@ -101,11 +112,13 @@ export function samePathAll(id: string, cur: RowLite[], base: RowLite[]): boolea
   const codes = [...cur, ...base].filter((r) => r.id === id && !r.error && !isMixedRow(r)).map((r) => r.path?.code ?? null);
   return codes.length > 0 && codes.every((c) => c != null && c === codes[0]);
 }
-export function splitWorse(cur: RowLite[], base: RowLite[], flaky: ReadonlySet<string>): { sure: Array<{ id: string; why: string }>; flake: Array<{ id: string; why: string }> } {
+export function splitWorse(cur: RowLite[], base: RowLite[], flaky: ReadonlySet<string>): { sure: Array<{ id: string; why: string }>; flake: Array<{ id: string; why: string }>; material: Array<{ id: string; why: string }> } {
   const tally = (rows: RowLite[]) => { const m = new Map<string, { p: number; n: number }>(); for (const r of rows) { if (r.error || isMixedRow(r)) continue; const x = m.get(r.id) ?? { p: 0, n: 0 }; x.n++; if (r.score?.pass) x.p++; m.set(r.id, x); } return m; };
   const c = tally(cur), b = tally(base);
-  const sure: Array<{ id: string; why: string }> = [], flake: Array<{ id: string; why: string }> = [];
+  const sure: Array<{ id: string; why: string }> = [], flake: Array<{ id: string; why: string }> = [], material: Array<{ id: string; why: string }> = [];
   for (const [id, x] of c) {
+    // 2026-12-02 作業員L 2代目（統括役の頼み）: 正解が変わる前に採点した前の答え（取り置き）とは比べない（exam-answer-changed・q415 等）
+    if (base.some((r) => r.id === id && scoredBeforeAnswerChange(id, r.at))) continue;
     const y = b.get(id);
     if (!y || !(y.p * 2 > y.n) || x.p * 2 > x.n) continue;
     const gap = (y.p / y.n) * x.n - x.p;
@@ -115,9 +128,11 @@ export function splitWorse(cur: RowLite[], base: RowLite[], flaky: ReadonlySet<s
     // 2026-11-15 作業員I（統括役の穴4: q091・q179・q021 等が悪化と出て良い直しを止める）: 揺れる問題で、道が前も今も全部の回で同じ＝違うのは判定（要点・依頼）の合否だけ
     //   → 揺れの範囲の差に入れる（道の確かな悪化は道の物差し pathRegressions で別に見る）。止める EXAM_WORSE_PATH_SAME=off
     if (flaky.has(id) && gap >= 2 && pathSameOn() && samePathAll(id, cur, base)) { flake.push({ id, why: `${why}（道は前も今も同じ・判定の揺れ）` }); continue; }
+    // 2026-12-02 作業員L 2代目（統括役の決め②）: 前と今で鍵が要る読みの欠けが違う問題は「悪化」と言わず「材料の差」に分ける（止める EXAM_MATERIAL_DIFF=off）
+    if (materialDiffOn() && materialDiffOf(id, cur, base)) { material.push({ id, why: `${why}（鍵が要る読みの欠けが前と今で違う）` }); continue; }
     (flaky.has(id) && gap < 2 ? flake : sure).push({ id, why });
   }
-  return { sure, flake };
+  return { sure, flake, material };
 }
 
 // ─── ③ 問題ごとの揺れで回数を決める ─────────────────────────────────────────
