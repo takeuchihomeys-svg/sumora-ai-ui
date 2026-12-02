@@ -70,12 +70,13 @@ export function mergeMultiFirst(multi: ReadonlyArray<string>, base: ReadonlyArra
 }
 
 /** brain-core から呼ぶ1つの口（2026-12-02: brain-core の大きな関数の上限）。off・お客様の番でない・まとまりが無い時は base のまま。並べた時は印 estimate_multi_props */
-export function currentPropertiesWithMulti(base: string[], i: { isCustomerTurn: boolean; turnText: string; turnAtIso: string | null | undefined; sent: ReadonlyArray<{ property_name: string; room_no?: string | null; sent_at: string; shared_only?: boolean }>; ledgerEntries: ReadonlyArray<{ kind: string; status: string; fulfilledBy?: number | null; estimateFor?: string[] }> }, marks: Record<string, number>, conversationId?: string | null, env?: Env): string[] {
+export function currentPropertiesWithMulti(base: string[], i: { isCustomerTurn: boolean; turnText: string; turnAtIso: string | null | undefined; sent: ReadonlyArray<{ property_name: string; room_no?: string | null; sent_at: string; shared_only?: boolean }>; ledgerEntries: ReadonlyArray<{ kind: string; status: string; fulfilledBy?: number | null; estimateFor?: string[] }> }, marks: Record<string, number> | ((k: string, n: number) => void), conversationId?: string | null, env?: Env): string[] {
   try {
     if (!estimateMultiPropsOn(env) || !i.isCustomerTurn) return base;
     const mp = estimateMultiPropsOf({ turnText: i.turnText, turnAtMs: Date.parse(String(i.turnAtIso ?? "")), sent: i.sent.filter((p) => !p.shared_only), estimateDeclaredFor: i.ledgerEntries.filter((e) => e.kind === "estimate_declared" && e.status === "promised" && e.fulfilledBy == null).flatMap((e) => e.estimateFor ?? []) });
     if (!mp) return base;
-    marks.estimate_multi_props = mp.names.length;
+    const put = typeof marks === "function" ? marks : (k: string, n: number) => { marks[k] = n; };
+    put("estimate_multi_props", mp.names.length);
     console.log(JSON.stringify({ tag: "brain:estimate-multi-props", conversationId: conversationId ?? null, why: mp.why, n: mp.names.length }));
     return mergeMultiFirst(mp.names, base);
   } catch { return base; }

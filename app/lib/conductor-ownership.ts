@@ -84,6 +84,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "aix_desk_recheck", name: "AIX の統括が on で読み直しの口へ回した番（AIX_DESK_COMMAND）", owner: "作業員A", mark: "aix_desk_recheck" }, // 2026-12-01 built_off の印 #332
   { key: "station_ours_split", name: "駅×前の通の種類の分け（STATION_OURS_SPLIT_LINE）", owner: "作業員A", mark: "station_ours_split" }, // 2026-12-01
   { key: "brokerage_fee_sumora", name: "スモラの仲介手数料 2,980円の事実が材料に出た番（COMPANY_FACT_BROKERAGE_FEE）", owner: "作業員A", mark: "company_fact:brokerage_fee_sumora" }, // 2026-12-02 竹内さんの決め
+  { key: "brokerage_fee_ieyasu_giga", name: "イエヤス・ギガの仲介手数料（基本 0円・AD が出ない物件は手数料あり）の事実が材料に出た番（COMPANY_FACT_BROKERAGE_FEE）", owner: "作業員A", mark: "company_fact:brokerage_fee_ieyasu_giga" }, // 2026-12-02 竹内さんの決め
   { key: "switch_from_other_agency", name: "他社で申込中の乗り換えの事実が材料に出た番（COMPANY_FACT_SWITCH_AGENCY）", owner: "作業員A", mark: "company_fact:switch_from_other_agency" }, // 2026-12-02 竹内さんの決め
   { key: "company_fact_check_direct", name: "二人入居・ライフラインの事実を 資料にあれば即答・無ければ AIX 直接 の文で渡した番（COMPANY_FACT_CHECK_DIRECT）", owner: "作業員A", mark: "company_fact:proxy_two_person_check" }, // 2026-12-02 竹内さんの決め 12/02 昼
   { key: "overdue_nudge_rule", name: "確認の約束の後の催促の番に竹内さんの決めの1行を渡した番（OVERDUE_NUDGE_RULE_LINE）", owner: "作業員A", mark: "overdue_nudge_rule" }, // 2026-12-02 #64

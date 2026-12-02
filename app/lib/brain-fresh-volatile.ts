@@ -45,14 +45,14 @@ const DROPPABLE: ReadonlySet<string> = new Set(["templates", "examples", "judgeE
  * brain-core から呼ぶ1つの口（2026-12-02: brain-core の大きな関数が TypeScript の制御の流れの上限を越えたので、分け方はここに置く）。
  *   off・会話履歴の見出しが無い・字の合計が元と違う時は null（今まで通り）。分けた時は印 fresh_volatile_last
  */
-export function freshSplitFor(o: { text: string; drop: ReadonlySet<string>; cacheOrderOn: boolean; t: Record<FreshPartKey, string> }, marks: Record<string, number>, conversationId?: string | null, env?: Env): { stable: string; volatile: string } | null {
+export function freshSplitFor(o: { text: string; drop: ReadonlySet<string>; cacheOrderOn: boolean; t: Record<FreshPartKey, string> }, marks: Record<string, number> | ((k: string, n: number) => void), conversationId?: string | null, env?: Env): { stable: string; volatile: string } | null {
   try {
     if (!brainFreshVolatileLastOn(env)) return null;
     const hIdx = o.text.lastIndexOf("\n\n会話履歴（");
     const parts: FreshPart[] = FRESH_PART_ORDER.map((k) => ({ key: k, text: k === "aixCatalog" ? (o.cacheOrderOn ? "" : o.t[k]) : DROPPABLE.has(k) && o.drop.has(k) ? "" : o.t[k] }));
     parts.push({ key: "history", text: hIdx >= 0 ? o.text.slice(hIdx) : "" });
     const sp = splitFreshParts(parts);
-    if (hIdx >= 0 && sameChars(o.text, sp.stable, sp.volatile)) { marks.fresh_volatile_last = sp.stable.length; return sp; }
+    if (hIdx >= 0 && sameChars(o.text, sp.stable, sp.volatile)) { const put = typeof marks === "function" ? marks : (k: string, n: number) => { marks[k] = n; }; put("fresh_volatile_last", sp.stable.length); return sp; }
     console.log(JSON.stringify({ tag: "brain:fresh-volatile-skip", conversationId: conversationId ?? null, hIdx, len: o.text.length, split: sp.stable.length + sp.volatile.length }));
     return null;
   } catch { return null; }

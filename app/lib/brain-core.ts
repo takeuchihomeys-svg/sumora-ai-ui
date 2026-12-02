@@ -3908,6 +3908,8 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   //   turn_contract.ack_form に決めさせる（repeat-brain-align.ackFormFacts／ackFormMaterialLine・ACK_FORM_BRAIN=on）
   // 2026-11-21 作業員L（連携の地図 #481・統括役の決め「記録だけの印・既定 on」）: 本番の記録に欄が無かった材料の1行を、足した時だけ字数の印で meta.material_marks に（中身は写さない・動きは変えない）
   const materialMarks: Record<string, number> = {};
+  /** 2026-12-02 作業員A: 部品の口（見積の複数物件・物件名の寄せ・材料の分け方）が印を書き込む入れ物（materialMarks と同じ物の別名・部品は書くだけで読まない。関数にしない＝大きな関数の上限） */
+  const markSink: Record<string, number> = materialMarks;
   if (ragExamplesMark) materialMarks.rag_examples = ragExamplesMark; // 2026-12-01 作業員L（#888・BRAIN_RAG_EXAMPLES）: お手本を RAG の行に差し替えた番
   if (pickupFitNowLen > 0) materialMarks.pickup_fit_now = pickupFitNowLen; // 2026-11-27 作業員A（#821）
   if (ackPickupSearchNowRec) materialMarks.ack_pickup_search_now = 1; // 2026-12-01 作業員A（ACK_PICKUP_SEARCH_NOW）
@@ -4938,7 +4940,7 @@ ${history}`;
     mgmtNight: mgmtNightText, companyFacts: companyFactsText, sendReplyTiming: sendReplyTimingText, flags: flagsText, aixHistory: aixHistoryText, ledger: ledgerText,
     promise: promiseBrainText, seeMore: seeMoreBrainText, customerState: customerStateBlockText, parallelSearch: parallelSearchBrainText, applyRoute: applyRouteText,
     applyReadiness: applyReadinessText, appealTiming: appealTimingText, sceneEvidence: sceneEvidenceText, judgeExamples: judgeExamplesText, routeType: routeTypeText, ragKnowledge: ragKnowledgeText,
-  } }, materialMarks, conversationId) : null;
+  } }, markSink, conversationId) : null;
 
   // 2026-09-13: ブレインの入力のどの部分に費用がかかっているかの見張り（分析モードごとに何を渡しているかを文字数で残す）
   logWatchMaterial(JSON.stringify({   // 2026-10-08 8巡目: 見張りの行にも届いた材料の文字数を控える（line-watch-materials）
@@ -7114,7 +7116,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     });
     if (refinedCp.reason !== "kept") console.log(JSON.stringify({ tag: "brain:current_property_refined", conversationId, from: gatedCurrentProperty, to: refinedCp.value, reason: refinedCp.reason }));
     // 2026-12-02 作業員A（CURRENT_PROPERTY_NAME_REPAIR・既定 off・C の見積書の取り違え B 型）: 読み違いの名前（西橘田⇔西梅田・イースト⇔EAST）を、号室が同じ台帳の物件が1つだけの時にその表記へ
-    const currentProperty = (await import("@/app/lib/current-property-name-repair")).repairCurrentPropertyFor(refinedCp.value, [...sentProps.map((p) => `${p.property_name}${p.room_no ? ` ${p.room_no}` : ""}`), ...aixLogs.flatMap((l) => l.property_names ?? [])], materialMarks, conversationId);
+    const currentProperty = (await import("@/app/lib/current-property-name-repair")).repairCurrentPropertyFor(refinedCp.value, [...sentProps.map((p) => `${p.property_name}${p.room_no ? ` ${p.room_no}` : ""}`), ...aixLogs.flatMap((l) => l.property_names ?? [])], markSink, conversationId);
 
     // enum ゲート（許可リスト不一致は null フェイルクローズ — template_hintゲートと同型）
     const conditionChangeType = (typeof parsed.condition_change_type === "string" && CONDITION_CHANGE_TYPES.has(parsed.condition_change_type))
@@ -7803,7 +7805,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       current_property: currentProperty,
       // 2026-10-13 当たり率の直し（区切り5）: 今の番の物件の並び（ブレインの物件を先・台帳の ▶ を後ろ）。LLM の出力は変えない。戻す CURRENT_PROPERTIES=off
       // 2026-12-02 作業員A（ESTIMATE_MULTI_PROPS・既定 off・C の estimate-mixup-1202 の A 型・竹内さんの確認⑤）: 複数の物件の見積を頼まれた番は、頼まれたまとまりを先頭に並べる（current_property は変えない）
-      current_properties: (await import("@/app/lib/estimate-multi-props")).currentPropertiesWithMulti(currentPropertiesOf(currentProperty, propertyThreadNoteText), { isCustomerTurn: typedMessages[0]?.sender === "customer", turnText: unrepliedTurn.text ?? "", turnAtIso: typedMessages[0]?.created_at, sent: sentProps, ledgerEntries: brainLedger.entries as never }, materialMarks, conversationId),
+      current_properties: (await import("@/app/lib/estimate-multi-props")).currentPropertiesWithMulti(currentPropertiesOf(currentProperty, propertyThreadNoteText), { isCustomerTurn: typedMessages[0]?.sender === "customer", turnText: unrepliedTurn.text ?? "", turnAtIso: typedMessages[0]?.created_at, sent: sentProps, ledgerEntries: brainLedger.entries as never }, markSink, conversationId),
       condition_change_type: conditionChangeType,
       condition_change_scope: conditionChangeType ? normalizeBrainScope(parsed.condition_change_scope) : null,
       hesitancy_pattern: hesitancyPattern,
