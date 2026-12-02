@@ -117,6 +117,33 @@ export function nightBaseIds(jobs: ReadonlyArray<{ label?: string; createdAt?: s
 }
 
 /**
+ * 夜の基準の追い（純関数・2026-12-02 作業員D・竹内さん「ブレイン等の連携で費用を抑えられる部分は」・統括役の頼み）。EXAM_NIGHT_BASE_FOLLOW=on（既定 off）の時だけ使う。
+ *   12/01 の晩: 夜の基準は 21:04 に積まれ、その時に列にあった 7問だけを作った（後から積まれた依頼 20本・72問は入らない）。しかも priority 9 で最後（04:09）に流れ、
+ *   どの依頼もそれを使えず、依頼ごとに前を作り直した（見込みの 43% が前を作る分）。
+ *   ①まだ流れていない夜の基準の依頼に、後から積まれた依頼の問題を足す（--only を足し直す）②夜の基準を先に流す（priority を依頼より前に）。
+ *   回数は依頼の --repeat の一番大きい物にそろえる（今の NIGHT_BASE_REPEAT=4 のままだと問題が増えた分だけ高くなる＝足す時は依頼の回数まで）。
+ *   変える物が無ければ null（書かない）。
+ */
+export const NIGHT_BASE_FOLLOW_PRIORITY = -40;
+export const nightBaseFollowOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.EXAM_NIGHT_BASE_FOLLOW ?? "").trim().toLowerCase() === "on";
+export function followNightBase(job: { cmds?: string[]; priority?: number }, ids: readonly string[], jobRepeats: readonly number[]): { cmds: string[]; priority: number; added: string[] } | null {
+  const c = (job.cmds ?? [])[0]; if (!c) return null;
+  const m = c.match(/--only=(\S+)/);
+  const have = new Set((m?.[1] ?? "").split(",").filter(Boolean));
+  if (!m && !have.size) return null; // --only の無い夜の基準（全問）は足す物が無い
+  const added = ids.filter((id) => !have.has(id));
+  const pri = Math.min(job.priority ?? 9, NIGHT_BASE_FOLLOW_PRIORITY);
+  if (!added.length && pri === job.priority) return null;
+  const rep = Math.max(1, ...jobRepeats.filter((r) => Number.isFinite(r) && r > 0));
+  const curRep = Number(c.match(/--repeat=(\d+)/)?.[1] ?? NIGHT_BASE_REPEAT);
+  const nextRep = added.length ? Math.max(Math.min(curRep, Math.max(rep, 1)), 1) : curRep;
+  const only = [...new Set([...have, ...added])].sort().join(",");
+  let cmd = c.replace(/--only=\S+/, `--only=${only}`);
+  cmd = /--repeat=\d+/.test(cmd) ? cmd.replace(/--repeat=\d+/, `--repeat=${nextRep}`) : `${cmd} --repeat=${nextRep}`;
+  return { cmds: [cmd, ...(job.cmds ?? []).slice(1)], priority: pri, added };
+}
+
+/**
  * 夜の基準を今夜は積まないか（純関数・2026-11-10 作業員8b・統括役の②）。11/08・11/09 は昼の依頼が 0本なのに、絞った問題が空＝全問の依頼が積まれ、
  *   同じ commit 96491c3 で 247問を作り直した（$8.72＋$10.08・使った依頼は 0本）。
  *   - 控えがあり、絞った問題が空（流れる依頼が無い）→ "no-jobs"（全問にしない・積まない）
