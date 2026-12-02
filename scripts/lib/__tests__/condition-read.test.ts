@@ -23,4 +23,10 @@ assert.equal(gs[0].cause, "misread");
 assert.deepEqual(gs[0].convs, ["abcd1234"]);
 assert.ok(gs[0].what.length <= 30);
 assert.ok(summarize(cs).some((s) => s.key === "all" && s.rate === 100));
+// 正解の部分（equipment.parts・条件つきの必須）を照らす（C の束 cr025 の形・2026-12-02 夕）
+{
+  const text = ["①【ご入居の時期】⇒早め", "③【希望の広さ・間取り】⇒1LDK", "⑤【ご希望のエリア・駅名】⇒本町", "⑧【その他ご要望あれば】⇒2階以上はエレベーター必須"].join("\n");
+  const ev = checkItem({ id: "t2", text, truth: { equipment: { strength: "第一", parts: [{ text: "エレベーター（2階以上の部屋だけ・1階は無しでも可）", strength: "必須", conditional: "floor>=2" }] } as never } });
+  assert.ok(ev.some((c) => c.check === "部分" && c.ok), JSON.stringify(ev));
+}
 console.log("condition-read ok");

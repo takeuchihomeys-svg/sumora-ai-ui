@@ -74,6 +74,11 @@ export async function POST(req: NextRequest) {
       const job = import("@/app/lib/screen-watch-server").then(({ writeIntentExpect }) => writeIntentExpect(String(body.run_id))).then((x) => { if (x.error) console.warn("[search-audits] 意図の記録:", x.error); }, () => undefined);
       try { waitUntil(job); } catch { /* ローカル */ }
     }
+    // 2026-12-02 作業員D（条件の連携の地図の段3〜5 の届いた印・PROPERTY_CONDITION_TIERS 既定 off）: サーバーの条件の段の要約を intended.condition_tiers に並べる（応答は待たせない）
+    if (r.ok && (typeof body.property_customer_id === "string" || typeof body.property_customer_id === "number")) {
+      const tj = import("@/app/lib/condition-tiers-server").then(({ recordTiersOnAudit }) => recordTiersOnAudit(supabase as never, String(body.run_id), String(body.property_customer_id))).then((x) => { if (x.error) console.warn("[search-audits] 条件の段の印:", x.error); }, () => undefined);
+      try { waitUntil(tj); } catch { /* ローカル */ }
+    }
     return NextResponse.json(r, { status: r.ok ? 200 : 500, headers: CORS });
   }
   if (body.phase === "progress") {

@@ -4,6 +4,7 @@
 import { buildConditionTiers, clausesOf, strengthOf, readFloorPlan, readRent, tiersOf, wideAddedPlans, conditionTiersLine } from "../condition-tiers";
 import { analyzeSumoraForm } from "../condition-format";
 import { customerAreaPlan, additiveConcrete, parseAreaWant } from "../area-want";
+import { readAreaPhrases } from "../area-phrases";
 
 let ok = 0, ng = 0;
 const t = (name: string, cond: boolean, detail?: unknown) => { if (cond) { ok++; console.log(`  OK  ${name}`); } else { ng++; console.log(`  NG  ${name}`, detail ?? ""); } };
@@ -95,6 +96,64 @@ t("⑨ エリアの指定なしは要確認", ["指定なし", "駅チカなら�
 {
   const rx = buildConditionTiers({ form: { floor_plan: "1LDK", other: "どれか1つ条件を変えた物件も見たいです" } })!;
   t("⑫「どれか1つ条件を変えた物件も」は第二希望として別に探す", rx.relax.length === 1 && rx.tiers.length === 2 && rx.tiers[1].relax === true, rx.tiers);
+}
+console.log("■ 物差しの読み漏れの直し（12/02 夕）");
+{
+  const ph = (s: string) => readAreaPhrases(s);
+  const a = ph("七道駅まで電車で15分程度で行ける範囲を希望しています。");
+  t("「七道駅まで電車で15分程度」は乗り換え無しで15分の駅（浅香山・住吉大社）", a.length === 1 && a[0].kind === "ride_minutes" && ["七道", "堺", "住ノ江"].every((s) => a[0].stations.includes(s)), a);
+  t("「電車」の「車」を車の圏内と読まない", !ph("梅田まで電車で30分").some((h) => h.kind === "car"));
+  const b = ph("地下鉄天満橋駅まで、アクセス20分圏内");
+  t("「地下鉄天満橋駅まで、アクセス20分圏内」は起点が天満橋", b.some((h) => h.base.includes("天満橋")), b);
+  const c = ph("忍ヶ丘駅周辺、車で30~40分圏内");
+  t("「忍ヶ丘駅周辺、車で30~40分」は前の節の忍ケ丘を起点に区・市の一覧（ヶ／ケを寄せる）", c.some((h) => h.kind === "car" && h.base.includes("忍ケ丘") && h.wards.length > 0), c);
+  t("「なんば自転車で15分以内」（から無し）も読む", ph("なんば自転車で15分以内エリア").some((h) => h.kind === "bike" && h.base.includes("なんば")));
+  t("「特になし。」（句点つき）も要確認", buildConditionTiers({ form: { area: "特になし。" } })!.unsure.some((u) => u.item === "area"));
+  t("フォームでない発言の「〇〇まで電車でN分」もエリアに足す", (buildConditionTiers({ columns: { desired_area: "七道駅" }, texts: ["七道駅まで電車で15分程度で行ける範囲を希望しています。"] })!.area?.stations ?? []).includes("堺"));
+}
+{
+  const amb1 = buildConditionTiers({ form: { area: "新加美〜難波路線、寺田町、桃谷、今里、鶴橋、芦原橋" } })!;
+  t("どの線か読めない「〜路線」は要確認", amb1.unsure.some((u) => u.item === "area"), amb1.parts.filter((p) => p.item === "area"));
+  const amb2 = buildConditionTiers({ form: { area: "浪速区、中央区(堀江、桜川、大国町)" } })!;
+  t("「中央区(桜川、大国町)」の括弧の駅が別の区なら要確認", amb2.unsure.some((u) => u.item === "area"), amb2.parts.filter((p) => p.item === "area"));
+  const k = buildConditionTiers({ columns: { desired_area: "阪急京都線沿線", floor_plan: "1K" }, texts: ["エリアについてなのですが、大阪市内・京都市内も検討可能ですが、希望としては阪急京都線沿線で探していただきたいです。"] })!;
+  t("発言の「大阪市内・京都市内も検討可能ですが」はエリアの第二", (k.tiers[1]?.area_add ?? []).some((x) => /京都市内/.test(x)), k.tiers);
+}
+{
+  const w = readAreaPhrases("天王寺区又はその周辺");
+  t("「天王寺区又はその周辺」は区の代表駅（天王寺）を起点に、区と前後1駅（寺田町も入る）", w.some((h) => h.kind === "ward_near" && h.base[0] === "天王寺" && h.stations.includes("寺田町") && h.wards.includes("大阪市天王寺区")), w);
+  t("駅名の揺れは L2 の stationKeyOf で寄せる（忍ヶ丘＝忍ケ丘）", readAreaPhrases("忍ヶ丘駅周辺").some((h) => h.base.includes("忍ケ丘")));
+}
+{
+  const F8 = ["①【ご入居の時期】⇒1月", "③【希望の広さ・間取り】⇒2LDK", "⑤【ご希望のエリア・駅名】⇒ 天王寺区又はその周辺", "⑧【その他ご要望あれば】", "初期費用の安さ最優先です。", "子供の保育園が、寺田町辺りなので、自転車送迎可能な範囲希望です。"].join("\n");
+  const v = analyzeSumoraForm(F8).values;
+  t("⑧の見出しの後に何行も書いた答えも読む（フォームの見分けは今のまま）", /寺田町辺り/.test(v.other ?? ""), v);
+  const ct8 = buildConditionTiers({ form: v, env: ON })!;
+  t("⑧のエリアの言い方（寺田町辺り・自転車送迎）は⑤（天王寺区の周辺）と和集合", ct8.area!.phrases.some((h) => h.kind === "ward_near") && ct8.area!.phrases.some((h) => h.kind === "bike" && h.base.includes("寺田町")) && ct8.area!.stations.includes("寺田町"), ct8.area!.phrases.map((h) => h.kind + ":" + h.base));
+  t("⑧の設備の文（初期費用の安さ最優先）はエリアにしない", !ct8.area!.phrases.some((h) => /初期費用/.test(h.phrase)));
+}
+console.log("■ 設備・階・入居時期・間取りの並べ方（12/02 夕）");
+{
+  const plans = (x: string) => buildConditionTiers({ form: { floor_plan: x } })!.tiers[0].floor_plans.join("/");
+  t("「1k 1dk」は 1K と 1DK（2つ目の数を帖と読まない）", plans("1k 1dk") === "1K/1DK", plans("1k 1dk"));
+  t("「1〜2LDK」は 1LDK と 2LDK", plans("1〜2LDK") === "1LDK/2LDK", plans("1〜2LDK"));
+  t("「1k5など」の 5 は帖のまま", buildConditionTiers({ form: { floor_plan: "1dkあれば嬉しいが1k5など" } })!.tiers[1]?.room_jo_min === 5);
+  const o = (x: string) => buildConditionTiers({ form: { other: x } })!.parts;
+  t("「全室洋室（和室なし）」の和室は NG", o("全室洋室（和室なし）").some((p) => p.strength === "ng" && /和室/.test(p.text)));
+  t("「階段なしでお願いします」は階の NG", o("階段なしでお願いします").some((p) => p.item === "floor_level" && p.strength === "ng"));
+  t("「2階以上はエレベーター必須」は階の必須ではない（条件つき）", o("2階以上はエレベーター必須").some((p) => p.item === "floor_level" && p.strength === "first"));
+  t("竹内さん 12/02: 「2階以上はエレベーター必須」は階の下限にしない・エレベーターは2階以上の部屋だけ必須", (() => { const ps = o("2階以上はエレベーター必須"); return !ps.some((p) => p.item === "floor_level" && p.norm?.floorMin != null) && ps.some((p) => p.item === "equipment" && p.strength === "must" && p.norm?.floorMin === 2); })());
+  t("竹内さん 12/02: 「1階NG」は2階以上と同じ（下限2・第一）", o("1階NG").some((p) => p.item === "floor_level" && p.strength === "first" && p.norm?.floorMin === 2));
+  t("竹内さん 12/02: 「最上階希望」はあれば良い（第一・下限にしない）", o("最上階希望").some((p) => p.item === "floor_level" && p.strength === "first" && p.norm?.floorMin == null));
+  t("「3階以下」は階の上限", o("3階以下").some((p) => p.item === "floor_level" && p.norm?.floorMax === 3));
+  t("「最上階希望」は階の希望", o("最上階希望").some((p) => p.item === "floor_level"));
+  t("「ペット相談可」は要確認にしない", !o("ペット相談可").some((p) => p.strength === "unsure"));
+  t("「事故物件❌」は NG", o("事故物件❌").some((p) => p.strength === "ng"));
+  const mv = buildConditionTiers({ form: { move_in: "時期未定だが、条件が合えば早めがいい" } })!.parts.find((p) => p.item === "move_in");
+  t("入居時期「未定だが早め」は第一", mv?.strength === "first", mv);
+  const F = ["①【ご入居の時期】⇒早め", "③【希望の広さ・間取り】⇒1LDK", "⑤【ご希望のエリア・駅名】⇒本町", "⑧【その他ご要望あれば】⇒小型犬わんちゃん有", "オートロック", "2階以上", "木造以外", "________________________", "※ 審査に不安な事がある方お気軽に"].join("\n");
+  const v8 = analyzeSumoraForm(F).values.other ?? "";
+  t("⑧の矢印の後の値に続く行（オートロック・2階以上・木造以外）も読む・区切り線と※で止める", /オートロック/.test(v8) && /木造以外/.test(v8) && !/審査/.test(v8), v8);
 }
 console.log("■ L2 の station-direct でつないだ言い方（①②③⑤⑧・キタ）");
 {
