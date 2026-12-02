@@ -83,7 +83,8 @@ export type ConditionTiers = {
   v: 1;
   parts: CondPart[];
   tiers: ConditionTier[];
-  area: { raw: string; plan: AreaPlan | null; phrases: AreaPhraseHit[] } | null;
+  /** エリア: 元の言葉・基準の駅の範囲（area_plan）・言い方ごとの駅（phrases）。stations・wards は検索に入れる和集合（拡張はこれを使う） */
+  area: { raw: string; plan: AreaPlan | null; phrases: AreaPhraseHit[]; stations: string[]; wards: string[] } | null;
   /** ⑪「古すぎなければ」＝築は問わない・古い物件はリノベ済みを優先（ピックアップの並べ方の印・竹内さんの決め 12/02） */
   renovated_first: boolean;
   /** ⑫「それ以外でも〜も探して」「どれか1つ条件を変えた物件も」＝第二希望として別に探す（お客様の言葉） */
@@ -358,7 +359,7 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
   const tiers = tiersOf(parts, relax.length > 0);
   return {
     v: 1, parts, tiers,
-    area: areaRaw ? { raw: areaRaw, plan, phrases } : null,
+    area: areaRaw ? { raw: areaRaw, plan, phrases, stations: [...new Set([...(plan?.stations ?? []).map((x) => x.station), ...phrases.flatMap((h) => h.stations)])], wards: [...new Set([...(plan?.extra?.wards ?? []), ...phrases.flatMap((h) => h.wards)])] } : null,
     renovated_first: renovatedFirst,
     relax,
     retry: { minResults: RETRY_MIN_RESULTS },

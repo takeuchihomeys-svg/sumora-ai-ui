@@ -61,7 +61,9 @@ export function checkItem(it: Item): Check[] {
       if (wards.length && ct.area?.plan) add(field, "足した区", wards.every((w) => got.has(w)), wards.join("・"), [...got].join("・"));
       const toRaw = tr.commute?.to as unknown;
       const tos = (Array.isArray(toRaw) ? toRaw : toRaw ? [toRaw] : []).map((x) => String(x).replace(/駅$/, ""));
-      for (const to of tos) add(field, "基準の駅", !!ct.area?.plan?.anchors.some((a) => a.station === to || to.includes(a.station) || a.station.includes(to)), to, ct.area?.plan?.anchors.map((a) => a.station).join("・") ?? "(範囲なし)");
+      // 基準の駅: area_plan の起点と、言い方（1本・周辺・N駅以内・自転車・車・ミナミ/キタ）の起点
+      const bases = [...(ct.area?.plan?.anchors.map((a) => a.station) ?? []), ...(ct.area?.phrases ?? []).flatMap((h) => h.base)];
+      for (const to of tos) add(field, "基準の駅", bases.some((b) => b === to || to.includes(b) || b.includes(to)), to, bases.join("・") || "(範囲なし)");
       if (tr.second) add(field, "エリアの第二", !!t2?.area_add?.length, tr.second, t2?.area_add?.join("・") ?? "(なし)");
     }
     for (const ngw of tr.ng ?? []) {

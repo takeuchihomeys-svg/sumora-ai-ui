@@ -243,7 +243,7 @@ YUMA（テスト用の会話）: `dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7`（竹内
    - ピンポイント／広げて検索の区別は今のまま（rank ごとに同じ検索の種類）。
    - 点検の記録・検索の種類の覚え書き（mode-core の pinpoint/widen）に、どの段で検索したか（rank）を残す。
    - 段が1つ・欄が無い時は今まで通り。
-2. **駅の一覧の入れ方**: `condition_tiers.area.plan` がある時は、その stations（基準の駅へ15分・乗り換えなしの駅＋足した区の駅）を駅として入れる。今の apiData.area_plan と同じ扱いで、駅モード・区は外す。
+2. **駅の一覧の入れ方**: `condition_tiers.area.stations`（駅の名前の和集合）と `condition_tiers.area.wards`（区・市）を使う。stations には、基準の駅へ15分・乗り換えなしの駅、足した区の駅、言い方ごとの駅が入る（1本＝乗り換え無しの全駅・周辺＝前後1駅・線沿い＝府内の全駅・N駅以内・ミナミ／キタ・自転車＝約3km）。wards は車の圏内の区・市。言い方ごとの理由は `area.phrases[].why`。今の apiData.area_plan と同じ扱いで、駅モード・区は外す。
    - 足した区（extra.wards）の駅も stations に入っているので、区の検索を別に混ぜる必要はありません。
    - 各サイトの名前（リアプロ・ITANDI の表記）はまだ付けていません。今の resolve-area の area_plan.sites と同じ形が要るなら言ってください。サーバーで付けます。
 3. **「行きやすい」を拡張で二重に読まない**: popup の resolveDirectCommute（「X まで1本」の路線の全駅）・hasCommuteExpression の正規表現に「行きやすい」を足さない。サーバーの condition_tiers.area.plan／area_plan を正にする。
