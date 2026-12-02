@@ -124,6 +124,14 @@ console.log("■ 物差しの読み漏れの直し（12/02 夕）");
   t("「天王寺区又はその周辺」は区の代表駅（天王寺）を起点に、区と前後1駅（寺田町も入る）", w.some((h) => h.kind === "ward_near" && h.base[0] === "天王寺" && h.stations.includes("寺田町") && h.wards.includes("大阪市天王寺区")), w);
   t("駅名の揺れは L2 の stationKeyOf で寄せる（忍ヶ丘＝忍ケ丘）", readAreaPhrases("忍ヶ丘駅周辺").some((h) => h.base.includes("忍ケ丘")));
 }
+{
+  const F8 = ["①【ご入居の時期】⇒1月", "③【希望の広さ・間取り】⇒2LDK", "⑤【ご希望のエリア・駅名】⇒ 天王寺区又はその周辺", "⑧【その他ご要望あれば】", "初期費用の安さ最優先です。", "子供の保育園が、寺田町辺りなので、自転車送迎可能な範囲希望です。"].join("\n");
+  const v = analyzeSumoraForm(F8).values;
+  t("⑧の見出しの後に何行も書いた答えも読む（フォームの見分けは今のまま）", /寺田町辺り/.test(v.other ?? ""), v);
+  const ct8 = buildConditionTiers({ form: v, env: ON })!;
+  t("⑧のエリアの言い方（寺田町辺り・自転車送迎）は⑤（天王寺区の周辺）と和集合", ct8.area!.phrases.some((h) => h.kind === "ward_near") && ct8.area!.phrases.some((h) => h.kind === "bike" && h.base.includes("寺田町")) && ct8.area!.stations.includes("寺田町"), ct8.area!.phrases.map((h) => h.kind + ":" + h.base));
+  t("⑧の設備の文（初期費用の安さ最優先）はエリアにしない", !ct8.area!.phrases.some((h) => /初期費用/.test(h.phrase)));
+}
 console.log("■ L2 の station-direct でつないだ言い方（①②③⑤⑧・キタ）");
 {
   const st = (area: string) => buildConditionTiers({ form: { area } })!.area!;

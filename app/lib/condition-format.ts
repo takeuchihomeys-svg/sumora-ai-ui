@@ -146,6 +146,14 @@ export function analyzeSumoraForm(text: string | null | undefined): SumoraFormVe
     }
     // 「特になし」「なし」も「答えた」ので値として扱う（条件が無いことも条件）
     if (v) { filled.add(key); if (!(key in values)) values[key] = v; }
+    // 2026-12-02 作業員D（物件出しの条件の読み取り・実物 cr032）: ⑧その他は見出しだけの行の後に、値を何行も書く形がある
+    //   （「⑧【その他ご要望あれば】」の次の行から「子供の保育園が、寺田町辺りなので、自転車送迎可能な範囲希望です。」まで）。
+    //   values だけに入れる（filled・isFilledForm の数え方は今のまま＝フォームの見分けは変えない）
+    else if (key === "other" && !(key in values)) {
+      const rest: string[] = [];
+      for (let k = i + 1; k < lines.length && rest.length < 12; k++) { const ln = lines[k].trim(); if (labelOfLine(lines[k]) || /^[_＿ー-]{4,}/.test(ln)) break; if (ln) rest.push(ln); }
+      if (rest.length) values[key] = rest.join("\n");
+    }
   }
   const hasHeading = FORM_HEADING_RE.test(raw);
   return {

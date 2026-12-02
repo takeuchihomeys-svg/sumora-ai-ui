@@ -94,6 +94,15 @@ export function readAreaPhrases(text: string | null | undefined): AreaPhraseHit[
     }
   }
   const used = (i: number, len: number) => hits.some((h) => { const j = raw.indexOf(h.phrase); return j >= 0 && i < j + h.phrase.length && i + len > j; });
+  // 分の無い自転車（「寺田町辺りなので、自転車送迎可能な範囲」・実物 cr032 の⑧）＝15分（約3km）として、起点は前の節の駅
+  for (const m of raw.matchAll(/(自転車|チャリ)\s*(?:で|の)?\s*(?:送迎|通える|通勤|通学|行ける|圏内|範囲|移動)/g)) {
+    const i = m.index ?? 0;
+    if (used(i, m[0].length)) continue;
+    const bases = baseBefore(raw, i);
+    if (!bases.length) continue;
+    const km = +(15 * BIKE_KM_PER_MIN).toFixed(1);
+    hits.push({ kind: "bike", phrase: m[0], base: bases, stations: stationsWithinKm(bases, km), wards: [], why: `${bases.join("・")}から${m[0]}（分の指定なし＝15分・約${km}km として）` });
+  }
   const names = (xs: AreaStation[]) => [...new Set(xs.map((x) => x.station))];
   // 「七道駅まで電車で15分程度」「地下鉄天満橋駅まで、アクセス20分圏内」＝その駅に乗り換え無しで N 分の駅（L2 station-direct.stationsDirectTo）
   for (const m of raw.matchAll(new RegExp(`${WORD}(?:駅)?\\s*(?:まで|へ|に)\\s*[、,]?\\s*(?:電車|地下鉄|JR)?\\s*(?:で)?\\s*(?:の)?\\s*(?:アクセス|通勤|通学)?\\s*(?:約)?\\s*(\\d{1,2})\\s*分\\s*(?:程度|以内|圏内|くらい|ぐらい|ほど|位)?`, "g"))) {
@@ -159,7 +168,7 @@ export function readAreaPhrases(text: string | null | undefined): AreaPhraseHit[
 }
 /** 起点の語が無い言い方（「…周辺、車で30分」）は、前の節の一番後ろの駅・地名を起点にする */
 function baseBefore(raw: string, idx: number): string[] {
-  const words = raw.slice(0, idx).split(/[、,，。・\s／/()（）]+/).map((w) => w.replace(/(?:駅)?(?:の)?(?:周辺|付近|辺り|あたり|近辺|エリア)$/, "").trim()).filter(Boolean);
+  const words = raw.slice(0, idx).split(/[、,，。・\s／/()（）]+/).map((w) => w.replace(/(?:なので|ので|だから|ですが|で|が|は|に|も)$/, "").replace(/(?:駅)?(?:の)?(?:周辺|付近|辺り|あたり|近辺|エリア)$/, "").trim()).filter(Boolean);
   for (let k = words.length - 1; k >= 0; k--) { const b = basesOf(words[k]); if (b.length) return b; }
   return [];
 }

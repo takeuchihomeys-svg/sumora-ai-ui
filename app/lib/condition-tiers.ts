@@ -339,6 +339,8 @@ export type TierInput = {
 };
 /** 発言の文から足してよい言い方（周辺・線沿い・地名は会話の別の話題を拾いやすいので入れない） */
 export const TEXT_PHRASE_KINDS: ReadonlySet<AreaPhraseHit["kind"]> = new Set(["ride_minutes", "one_ride", "bike", "car", "stops"]);
+/** ⑧その他から足すエリアの言い方（フォームの中なので周辺・区の周辺・線沿いも足す。地名だけ〈ミナミ〉は足さない） */
+export const OTHER_AREA_KINDS: ReadonlySet<AreaPhraseHit["kind"]> = new Set(["ride_minutes", "one_ride", "bike", "car", "stops", "near", "ward_near", "line"]);
 
 /** お客様の答えから段を作る */
 export function buildConditionTiers(input: TierInput): ConditionTiers | null {
@@ -371,6 +373,14 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
     if (c.initial_cost_limit) parts.push({ item: "initial_cost", strength: "first", text: `${c.initial_cost_limit}円`, why: "登録の初期費用", norm: { yenMax: c.initial_cost_limit } });
     if (c.move_in_time) parts.push(...simplePart("move_in", c.move_in_time));
     if (c.floor_area_min && !parts.some((p) => p.item === "floor_area")) parts.push({ item: "floor_area", strength: "first", text: `${c.floor_area_min}㎡`, why: "登録の広さ", norm: { sqm: c.floor_area_min } });
+  }
+  // ⑧その他ご要望の中のエリアの言い方（「子供の保育園が、寺田町辺りなので、自転車送迎可能な範囲希望です。」・実物 cr032）も⑤と和集合
+  //   拾うのはエリアの言い方の形（周辺・自転車・車・1本・N駅以内・電車でN分・区の周辺・線沿い）だけ。設備・階の文は readOther のまま
+  if (f?.other) for (const h of readAreaPhrases(f.other)) {
+    if (!OTHER_AREA_KINDS.has(h.kind) || phrases.some((x) => x.phrase === h.phrase)) continue;
+    phrases.push(h);
+    parts.push({ item: "area", strength: "first", parallel: true, text: h.phrase, why: `${h.why}（⑧その他ご要望から・⑤と和集合）` });
+    if (!areaRaw) areaRaw = h.phrase;
   }
   // フォームでない発言のはっきりした通勤の言い方（「七道駅まで電車で15分程度で行ける範囲」）もエリアに
   for (const tx of input.texts ?? []) for (const h of readAreaPhrases(tx)) {
