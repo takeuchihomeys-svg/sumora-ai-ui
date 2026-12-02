@@ -26,7 +26,10 @@ export async function loadRecommendAppealNote(
     const pf = await import("@/app/lib/property-facts-line");
     if (pf.propertyFactsLineOn() && input.row) {
       const { factsFromPickup, savedFactsFromPickup } = await import("@/app/lib/recommendation-snapshot-server");
-      factsLine = pf.propertyFactsLines({ ...factsFromPickup(input.row as never), ...savedFactsFromPickup(input.row as never) } as CandidateFacts);
+      const rowFacts = { ...factsFromPickup(input.row as never), ...savedFactsFromPickup(input.row as never) } as CandidateFacts;
+      // 2026-12-02 夜 作業員A（AIX_PROPERTY_FACTS_IMAGE 既定 off）: AIX ツールが一度読んだ資料の画像の行から設備の言葉だけ足す（新しい読みは呼ばない・数字は取らない）
+      const r0 = input.row as { image_lines?: unknown; image_facts?: unknown };
+      factsLine = pf.propertyFactsLines(pf.propertyFactsImageOn() ? pf.withImageEquipment(rowFacts, pf.imageEquipmentOf(r0.image_lines, r0.image_facts)) : rowFacts);
     }
   } catch (e) { console.warn("[recommend-appeal-points] 資料の事実の行を作れない（無しで続ける）:", e instanceof Error ? e.message : String(e)); }
   const extra = `${rooms}${factsLine}`;

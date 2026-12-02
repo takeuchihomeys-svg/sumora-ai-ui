@@ -11,7 +11,8 @@ import { analyzeSumoraForm } from "../app/lib/condition-format";
 import { condWordsNote, areaAnchorNote, tiersReasonGuidance, tierTwoUsed, areaExtraNote, tierFitSummary } from "../app/lib/pickup-tiers-reason";
 import { specTiersOf, effectiveConditions, specConditionsText } from "../app/lib/pickup-search-spec";
 // 2026-12-02 夜 作業員A: 物件オススメの資料の事実の行（AIX_PROPERTY_FACTS_LINE）も on に足して測る。行は --rows=<控え>（送った時の売上サポの行・DB を読まずに手元の写し）
-import { propertyFactsLines } from "../app/lib/property-facts-line";
+import { propertyFactsLines, imageEquipmentOf, withImageEquipment } from "../app/lib/property-facts-line";
+const withImage = process.argv.includes("--image"); // AIX_PROPERTY_FACTS_IMAGE の分（読んだ画像の行の設備）も on に足す
 import { factsFromPickup, savedFactsFromPickup } from "../app/lib/recommendation-snapshot-server";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -66,7 +67,8 @@ for (const it of set.items) {
   const wards = (N(`${it.staffText}`).match(/[^\s・、]{1,4}区/g) ?? []);
   const tierLine = specTiersOf(t)?.line ?? "";
   const pr = it.kind === "recommend" ? rowFor(it) : null;
-  const factsLine = pr ? propertyFactsLines({ ...factsFromPickup(pr), ...savedFactsFromPickup(pr) } as never) : "";
+  const rf = pr ? ({ ...factsFromPickup(pr), ...savedFactsFromPickup(pr) } as never) : null;
+  const factsLine = pr && rf ? propertyFactsLines(withImage ? withImageEquipment(rf, imageEquipmentOf(pr.image_lines, pr.image_facts)) : rf) : "";
   const onText = [offText, factsLine, tierLine, condWordsNote(t), areaAnchorNote(t), tiersReasonGuidance(tierTwoUsed(t, plans)), areaExtraNote(t, wards), tierFitSummary(t, plans)].filter(Boolean).join("\n");
   const p = it.truth.parts;
   const parts: Record<string, string | null> = it.kind === "pickup"

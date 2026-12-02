@@ -1,7 +1,7 @@
 // 2026-12-02 夜 作業員A: 物件オススメの材料に資料の事実を話題ごとに並べる（property-facts-line）の純関数の試験
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { propertyFactsLines, propertyFactsLineOn } from "../property-facts-line";
+import { propertyFactsLines, propertyFactsLineOn, imageEquipmentOf, withImageEquipment, propertyFactsImageOn } from "../property-facts-line";
 import type { CandidateFacts } from "../candidate-facts";
 
 let ok = 0, ng = 0;
@@ -14,6 +14,15 @@ t("資料に値が無い話題は出さない", () => { const l = propertyFactsL
 t("敷金ありは敷金礼金なしと書かない", () => !propertyFactsLines({ ...c, deposit_months: 1 } as CandidateFacts).includes("敷金礼金なし"));
 t("何も無ければ空", () => propertyFactsLines({} as CandidateFacts) === "" && propertyFactsLines(null) === "");
 t("既定 off", () => !propertyFactsLineOn({}) && propertyFactsLineOn({ AIX_PROPERTY_FACTS_LINE: "on" }));
+// 2026-12-02 夜: 読んだ画像の行から設備の言葉だけ（AIX_PROPERTY_FACTS_IMAGE）
+t("画像の行: 設備の言葉は取る・数字（共益費・敷金）は取らない", () => {
+  const eq = imageEquipmentOf(["間取り: 1LDK", "ペット: ペット可（小型犬）共益費3,000円増＋敷金1ヶ月要", "設備: バス・トイレ別, 浴室乾燥機, 洗髪洗面化粧台"]);
+  const m = withImageEquipment({ floor_plan: "1LDK", deposit_months: 0, key_money_months: 0 } as CandidateFacts, eq);
+  return eq.includes("浴室乾燥機") && (m as { deposit_months?: number }).deposit_months === 0 && !("admin_fee_yen" in m);
+});
+t("画像の行: カウンターキッチンの読み（image_facts）が true なら足す", () => imageEquipmentOf([], { counter_kitchen: true }).includes("カウンターキッチン") && !imageEquipmentOf([], { counter_kitchen: false }).includes("カウンターキッチン"));
+t("画像の行: 無ければ元のまま", () => { const c0 = { floor_plan: "1K" } as CandidateFacts; return withImageEquipment(c0, imageEquipmentOf(null)) === c0; });
+t("画像の行: 既定 off", () => !propertyFactsImageOn({}) && propertyFactsImageOn({ AIX_PROPERTY_FACTS_IMAGE: "on" }));
 const server = readFileSync(join(__dirname, "..", "recommend-appeal-points-server.ts"), "utf8");
 t("配線: 訴求の材料とは別のスイッチで行の事実から作る", () => server.includes("pf.propertyFactsLineOn() && input.row") && server.includes("pf.propertyFactsLines("));
 
