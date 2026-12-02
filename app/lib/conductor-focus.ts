@@ -31,15 +31,45 @@ export const conductorFocusMode = (env: Env = typeof process !== "undefined" ? p
 // 2026-11-11 統括役 OK（作業員5）: 内覧の既定 on を外す。漏れの直し 8c1b057c の後の off/on 各2回で本質 on 5/6・off 6/6（得なし）・3票の正解の解き直しで内覧 8/24（33%）
 //   （内覧の決まり1段が「内覧できますか・待ち合わせ・時間」を聞く番まで close に寄せる＝竹内さんは先に答える）。既定の場面は空＝未設定は渡さない
 export const FOCUS_TO_BRAIN_DEFAULT_SCENES: readonly string[] = [];
+/** CONDUCTOR_FOCUS_TO_BRAIN の値（11/07 からの止め・場面の既定と on/off の両方に使う＝1か所で読む。2026-12-01 作業員A: WIDE の止めも同じ読みを使う） */
+function focusToBrainEnv(env: Env): string { const v = (env.CONDUCTOR_FOCUS_TO_BRAIN ?? "").trim().toLowerCase(); return v; }
 export function focusOnForScene(scene: string | null | undefined, env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
   if (conductorFocusMode(env) === "off") return false;
-  const v = (env.CONDUCTOR_FOCUS_TO_BRAIN ?? "").trim().toLowerCase();
+  const v = focusToBrainEnv(env);
   if (v === "off") return false;
   const set = (env.CONDUCTOR_FOCUS_ON_SCENES ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   if (set.length) return !!scene && set.includes(scene);
   if (v === "on") return true; // =on で場面の指定が無い＝全部
   // 未設定は既定の場面だけ（空なら渡さない。前の書き方は空の一覧を「全部」と読んでいた）
   return !!scene && FOCUS_TO_BRAIN_DEFAULT_SCENES.includes(scene);
+}
+
+// 2026-12-01 作業員A（統括役の決め・①統括→ブレインの受け渡し）: 「統括は AIX と読んだのにブレインが返信」の5番（q105・q159・q339・q043・q215）は
+//   場面が question・cost・property_share で、重点の1行が届いていなかった（既定の場面は空）。CONDUCTOR_FOCUS_TO_BRAIN_WIDE=on でこの場面と ack に広げる（既定 off・言い方は focusBrainLine のまま・決めるのはブレイン）。
+//   守り: q065（question・返信）・q425（viewing）・q406（apply）・q353（ack）。CONDUCTOR_FOCUS_TO_BRAIN=off・CONDUCTOR_FOCUS=off の時は渡さない
+export const FOCUS_TO_BRAIN_WIDE_SCENES: readonly string[] = ["question", "cost", "property_share", "ack"];
+type StagedHook = (n: string, e: Env, d: { kind: "off" }) => boolean;
+const stagedOn = (name: string, env: Env): boolean => {
+  const g = (globalThis as { __switchStagedOn?: StagedHook }).__switchStagedOn;
+  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
+};
+export const focusToBrainWideOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("CONDUCTOR_FOCUS_TO_BRAIN_WIDE", env);
+/** 広げた場面で重点を渡すか（既定の focusOnForScene が渡す場面は含めない＝印を付ける番だけ） */
+export function focusWideOnForScene(scene: string | null | undefined, env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
+  if (conductorFocusMode(env) === "off" || focusToBrainEnv(env) === "off") return false;
+  return focusToBrainWideOn(env) && !!scene && FOCUS_TO_BRAIN_WIDE_SCENES.includes(scene);
+}
+// 2026-12-01 作業員A（統括役の決め・統括の層の外れ 187回の一番 relation×T5_ack_hypothesis 66回）: 了承だけの番で確認の約束が開いている時、
+//   入口の重点 relation を promise_keep に読み直してブレインに渡す（CONDUCTOR_ACK_KEEP_FOCUS=on・既定 off・meta の入口の記録は変えない）。
+//   竹内さんの決め 11/25 ①（確認の約束の後のお礼だけ→返信は送らず結果が出てから【物件確認した】）に合わせる。
+//   11/25 ②④（問いや言葉を足した番）は了承だけでない＝変えない。11/26（探す約束の後のお礼）は送れる物件が揃っているかで分かれ、
+//   揃っているかの材料がここに無い＝pickupReady が true の時だけ変える（分からない時は relation のまま＝短い返信の側）。見積の約束だけの番は竹内さんの決めが無い＝変えない
+export const ackKeepFocusOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("CONDUCTOR_ACK_KEEP_FOCUS", env);
+export function ackKeepFocusOf(o: { focus: string | null | undefined; ackOnly: boolean; checkOpen: boolean; pickupOpen?: boolean; pickupReady?: boolean | null }): Focus | null {
+  if (o.focus !== "relation" || !o.ackOnly) return null;
+  if (o.checkOpen) return "promise_keep";
+  if (o.pickupOpen && o.pickupReady === true) return "promise_keep";
+  return null;
 }
 
 /** 重点の種類（優先順位の段の順に並べる＝同点はこの順で上を採る） */

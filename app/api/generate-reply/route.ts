@@ -1,3 +1,4 @@
+import { noteWriterMark } from "@/app/lib/writer-mark";
 import { situationWriterNote, situationWriterNoteOn } from "@/app/lib/situation-now";
 import { ourItemsWriterNoteOn, ourItemsReplyNote } from "@/app/lib/situation-writer-aix";
 import { promiseRestateMarkOn, promiseRestatePreNote } from "@/app/lib/promise-restate";
@@ -186,6 +187,7 @@ import { detectAixSceneEvidence, detectAvailabilityCheckContext, AIX_CONDITION_C
 import { resolveGreeting, enforceOpening, buildFirstGreeting, buildGreetingNote, computeAlreadyGreetedToday, toGreetingLite, isProgressPushMessage, type GreetingDecision } from "@/app/lib/greeting";
 import { fetchGroundTruth } from "@/app/lib/ground-truth";
 import { DRAFT_SKIP_STATUSES } from "@/app/lib/conversation-status";
+import { appealEffectStuckLine } from "@/app/lib/appeal-effect-stuck";
 import { safeSlice, hasBrokenSurrogate, stripBrokenSurrogates } from "@/app/lib/safe-slice";
 import { classifyReplyMode } from "@/app/lib/reply-mode-classifier";
 import {
@@ -3153,8 +3155,8 @@ async function applyAixGateAndRespond(
 //   線を引くまでの呼び出し・名札の無い中の判定（最終チェック等）も、出口（llm-alt-provider）がこの箱の印で守る
 // 2026-11-30 作業員A（#152・統括役の決め）: 書き手の側で約束の統一の読み（PROMISE_READ_UNIFIED）を使った所を1回の下書きごとに数える器で包む（記録だけ・中身は変えない）
 export async function POST(req: NextRequest) {
-  const { withPromiseReadMarks } = await import("@/app/lib/promise-read-mark-server");
-  return withPromiseReadMarks(() => postGenerateReply(req));
+  const { withWriterMarks } = await import("@/app/lib/writer-mark-server");
+  return withWriterMarks(() => postGenerateReply(req));
 }
 async function postGenerateReply(req: NextRequest) {
   return runInDeepseekScope(() => runInRulesOverlayScope(() => handleGenerateReply(req)));
@@ -3767,6 +3769,7 @@ async function handleGenerateReply(req: NextRequest) {
         const r = allPendingChecksAnswered((pend ?? []) as Array<{ created_at: string | null }>,
           recentMessages.map((m) => ({ sender: m.sender, text: m.text, createdAt: m.createdAt ?? null, isAix: !!m.isAix })));
         logWatchMaterial(JSON.stringify({ tag: "gen:pending-check-answered", conversationId, tasks: r.verdicts.length, all: r.all, by: r.verdicts.map((v) => v.by) }));
+        if (r.all) noteWriterMark("pending_answered_guard"); // 2026-12-01 作業員A（書き手の印・記録だけ）（確認中のタスクを答え済みとして外した番）
         activeTaskTypes = dropAnsweredCheck(activeTaskTypes, r.all);
       }
     } catch (err) { console.error("[generate-reply] PENDING_CHECK_ANSWERED_GUARD 失敗（今まで通り確認中のまま）:", err); }
@@ -5974,6 +5977,7 @@ ${note}` : "";
       ? await import("@/app/lib/scene-skills-server").then(async (m) => {
           const sk = await m.loadSceneSkill(replyScene);
           console.log(JSON.stringify({ tag: "gen:scene-skill", conversationId, scene: replyScene, version: sk.version, rules: sk.writer.rules.length }));
+          if (sk.writer.rules.length) noteWriterMark("scene_skills", sk.writer.rules.length); // 2026-12-01 作業員A（書き手の印・記録だけ）
           return `\n\n${ruleBookNote(sk.writer.rules, replyScene)}`;
         }).catch((e) => { console.warn(JSON.stringify({ tag: "gen:scene-skill-failed", error: e instanceof Error ? e.message : String(e) })); return ""; })
       : "";
@@ -6433,7 +6437,9 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
     // 2026-10-15 竹内さん（7番 営業マンの思考）: 保留の番でブレインが柔らかい次の一手を添えると決めた時だけ、その1文を生成に渡す（届かない側の直し・HOLD_SOFT_NEXT=off で旧）
     const holdSoftNote = !isTemplateOptimize && brainLocalFresh ? holdSoftReplyNote({ customerText: message ?? "", brainDirection: brainMeta?.reply_direction ?? null, scene: appealSceneRoom[0]?.scene ?? null, room: appealSceneRoom[0]?.room ?? null, delayed: appealSceneRoom[0]?.delayed, checkAllUnavailable: !!aixDone?.checkAllUnavailable || lastPropertyMoveAllUnavailable(recentAixRows) }) : "";
     if (holdSoftNote) console.info(JSON.stringify({ tag: "reply:hold-soft-next", conversationId }));
-    const applyReadinessNote = [buildApplyReadinessNote(applyReadiness), appealReplyNote, holdSoftNote, propertyBrainReplyNote].filter(Boolean).join("\n");
+    // 2026-12-01 作業員A（#878 ④ の書き手の側・APPEAL_EFFECT_STUCK_LINE 既定 off）: こちらの一番新しい手と同じ手が直近2回以上続けて進んでいない時だけ、訴求の材料に事実の1行（印 appeal_effect_stuck）
+    const appealEffectNote = (() => { if (isTemplateOptimize || !ledgerActive) return ""; try { return appealEffectStuckLine({ entries: ledger.entries, msgs: recentMessages.map((m) => ({ sender: m.sender, createdAt: m.createdAt ?? null })), postApply: !!state && DRAFT_SKIP_STATUSES.has(state) }); } catch { return ""; } })();
+    const applyReadinessNote = [buildApplyReadinessNote(applyReadiness), appealReplyNote, appealEffectNote, holdSoftNote, propertyBrainReplyNote].filter(Boolean).join("\n");
     if (applyReadiness.level !== "low") {
       console.log(`[generate-reply] 申込が近い合図: ${applyReadiness.level} ${applyReadiness.score}点 (${applyReadiness.reason}) 窓${applyReadiness.windowCount}通`);
     }
@@ -7106,6 +7112,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                   const mainPoint = String((brainMeta as { main_point?: string | null } | null)?.main_point ?? "") || null;
                   const need = await cs.composeRewriteNeed({ draft: draftBody, blueprint: composeRun.blueprint, customerUnits: units, mainPoint, conversationId: conversationId ?? null });
                   if (need.score > 0) {
+                    noteWriterMark("compose_rewrite"); // 2026-12-01 作業員A（書き手の印・記録だけ）
                     const genR = await consumeGeneration(createGenerationModel({ defaultHeaders: autoSendHeaders, maxRetries: 0 }).stream([
                       ...genMessages,
                       new AIMessage(replyMasker ? replyMasker.maskBlock(draftBody) : draftBody),
@@ -8131,7 +8138,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
             //    以前 STOP_REASON→SUGGESTED_AIX の順で出力していたため、呼び出し元の末尾アンカー抽出が失敗し
             //    タグ入りドラフトが ai_draft に保存されるバグが発生した（2026-07 修正済み）
             // 2026-11-30 作業員A（#152・統括役の決め）: 約束の統一の読みを使った所の数（器の中・数がある時だけ1行のログ・本文とトレーラーは変えない）
-            try { const { promiseReadMarksNow } = await import("@/app/lib/promise-read-mark-server"); const pm = promiseReadMarksNow(); if (pm) console.log(JSON.stringify({ tag: "writer:promise-read-unified", conversationId, total: pm.total, sites: pm.sites })); } catch { /* 印だけ */ }
+            try { const { writerMarksNow } = await import("@/app/lib/writer-mark-server"); const wm = writerMarksNow(); if (wm) console.log(JSON.stringify({ tag: "writer:marks", conversationId, marks: wm })); } catch { /* 印だけ */ } // 2026-12-01: 書き手の印の全部（約束の読みは promise_read_unified）
             if (includeStopReason && !isTemplateOptimize) {
               controller.enqueue(encoder.encode(`\n<<<STOP_REASON:${String(genStopReason ?? "unknown")}>>>`));
             }

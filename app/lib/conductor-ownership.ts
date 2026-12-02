@@ -80,6 +80,15 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "route_lapsed_viewing", name: "内覧が流れた分かれ道を開いた番（VIEWING_LAPSED_BRANCH）", owner: "作業員A", mark: "route_lapsed_viewing" }, // 2026-11-30 built_off の印 #621
   { key: "ack_form_count_aix", name: "了承の番の数の1行が材料に入った番（ACK_FORM_COUNT_WITH_AIX）", owner: "作業員A", mark: "ack_form_count_aix" }, // 2026-11-30 built_off の印 #625
   { key: "brief_read_extra", name: "指示書に入った読む口の数（BRIEF_READ_EXTRA）", owner: "作業員A", mark: "brief_read_extra" }, // 2026-11-30 built_off の印 #674
+  { key: "aix_catalog_learned", name: "ブレインの一覧のピッカーの行に学んだ1行を添えた番（AIX_CATALOG_LEARNED）", owner: "作業員A", mark: "aix_catalog_learned" }, // 2026-12-01 built_off の印 #367
+  { key: "aix_desk_recheck", name: "AIX の統括が on で読み直しの口へ回した番（AIX_DESK_COMMAND）", owner: "作業員A", mark: "aix_desk_recheck" }, // 2026-12-01 built_off の印 #332
+  { key: "station_ours_split", name: "駅×前の通の種類の分け（STATION_OURS_SPLIT_LINE）", owner: "作業員A", mark: "station_ours_split" }, // 2026-12-01
+  { key: "owner_book_cards", name: "竹内さんの考え方の本で引いたカードがブレインの材料に入った番（BRAIN_OWNER_BOOK）", owner: "作業員A", mark: "owner_book_cards" }, // 2026-12-01 D の見つけ（引いたカードの id を記録に）
+  { key: "focus_brain_wide", name: "入口の統括の重点の1行を広げた場面でブレインに渡した番（CONDUCTOR_FOCUS_TO_BRAIN_WIDE）", owner: "作業員A", mark: "focus_brain_wide" }, // 2026-12-01 統括→ブレインの受け渡し 案1
+  { key: "focus_ack_keep", name: "了承だけの番で確認の約束が開いている時の重点を promise_keep に読み直した番（CONDUCTOR_ACK_KEEP_FOCUS）", owner: "作業員A", mark: "focus_ack_keep" }, // 2026-12-01 統括の層の外れ relation×T5
+  { key: "aix_desk_review", name: "AIX の統括の見直し（AIX_DESK_REVIEW_REPLY）", owner: "作業員A", mark: "aix_desk_review" }, // 2026-12-01 AIX の連携の地図の土台①
+  { key: "mindset_fresh", name: "気持ちの読み直し（MINDSET_FRESH_READ）", owner: "作業員A", mark: "mindset_fresh" }, // 2026-12-01 棚卸し info-kind-1112
+  { key: "company_fact_proactive", name: "先回りの会社の事実（COMPANY_FACT_PROACTIVE）", owner: "作業員A", mark: "company_fact_proactive" }, // 2026-12-01 棚卸し info-kind-1112
   { key: "uptake_desk", name: "受け取られ方を AIX の統括へ（UPTAKE_TO_AIX_DESK）", owner: "作業員A", mark: "uptake_desk" }, // 2026-11-30 訴求の持つ→使う
   { key: "equip_install_only", name: "設置可の書き方だけの設備を言い分ける（EQUIP_INSTALL_ONLY_SPLIT）", owner: "作業員A", mark: "equip_install_only" }, // 2026-11-30 #479
   { key: "equip_text_loose", name: "資料の設備欄の言い換えを読む（EQUIP_TEXT_LOOSE）", owner: "作業員A", mark: "equip_text_loose" }, // 2026-11-30 #479

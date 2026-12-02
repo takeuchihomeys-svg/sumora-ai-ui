@@ -62,6 +62,19 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "EXAM_GATE_ACTUAL_RATIO", defaultStage: { kind: "off" } }, // 費用の④つなぎ 試験の係の晩の上限の関所に 前の3晩の 実際÷見込み の比を掛ける（試験の係の側だけ・off は記録だけ）
   { name: "BRANCH_SPLIT_LINE", defaultStage: { kind: "off" } }, // #752 分かれ道×こちらの前の通の種類（v4）で7割以上で決まる組の記録の1行（分:持ち込み×探す約束）
   { name: "UPTAKE_TO_AIX_DESK", defaultStage: { kind: "off" } }, // 訴求の持つ→使う: 直前のこちらの送信の受け取られ方を AIX の統括の状況のまとめへ事実の1行で（統括役の決め 11/30）
+  { name: "BRAIN_CHECK_PROMISE_FLOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（確認の約束の後の流れの材料（悪化0 3回）・globalThis.__switchStagedOn の口）
+  { name: "AIX_BOUNDARY_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（隣り合う AIX の境目の1行（悪化0 2回）・globalThis.__switchStagedOn の口）
+  { name: "BRAIN_RULE6_OPEN_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（旧のルール⑥の差し替え（悪化0 2回・指示文＝全部の番）・globalThis.__switchStagedOn の口）
+  { name: "BRAIN_PICKUP_PROMISE_FLOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（ピックアップの約束の後の流れの材料（悪化0 1回）・globalThis.__switchStagedOn の口）
+  { name: "STATION_OURS_SPLIT_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: 駅×前の通の種類（v4）で7割以上で決まる組の記録の1行（BRANCH_SPLIT_LINE と同じ形・表は今夜の数の後）
+  { name: "AIX_DESK_REVIEW_REPLY", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（AIX の連携の地図の土台①）: ブレインが返信にした番でも、入口が AIX と読んだ・入口の読みが無い番を AIX の統括の相談に（記録だけ）
+  { name: "CONDUCTOR_FOCUS_TO_BRAIN_WIDE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（統括→ブレインの受け渡し・案1）: 入口の統括の重点の1行を question・cost・property_share・ack の場面にも
+  { name: "CONDUCTOR_ACK_KEEP_FOCUS", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（統括の層の外れ relation×T5 66回）: 了承だけの番で確認の約束が開いている時、ブレインに渡す重点を promise_keep に
+  { name: "CUSTOMER_PART_TYPES", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（合わせの点検 stage-coverage）: お客様の一通の部分の型の表（型だけ・配線は試験の後）
+  { name: "MINDSET_FRESH_READ", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（棚卸し info-kind-1112 の作り直し）: 気持ちの読み直し（前回の気持ちを持ち越さない・開いている約束と口にした不安だけ）
+  { name: "COMPANY_FACT_PROACTIVE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（同）: 口にした不安から先回りで使える会社の事実（数えは L の w21-night）
+  { name: "APPEAL_EFFECT_STUCK_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（#878 ④ の書き手の側）: 同じ手が続けて進まない時だけ訴求の材料に事実の1行（印 appeal_effect_stuck・書き手の印）
+  { name: "EQUIP_SCORE_INSTALL_ONLY", defaultStage: { kind: "off" } }, // #479 竹内さんの決め② 物件出しの点数でも「設置可」だけの書き方は付いている扱いにしない（parseListingEquipment・画面からも読む＝globalThis.__switchStagedOn の口）
   { name: "EQUIP_INSTALL_ONLY_SPLIT", defaultStage: { kind: "off" } }, // #479 設備の質問の答えで「ガスコンロ設置可」等の書き方しか無い項目を 有る にせず 記載なし（設置可の書き方だけ）と言い分ける（物件出しの点数は変えない）
   { name: "EQUIP_TEXT_LOOSE", defaultStage: { kind: "off" } }, // #479 資料の設備欄の言い換え（カウンター付キッチン・ガス2口 等）を、厳しい読みが記載なしの項目だけ有るに上げる（設備の質問に答える経路だけ）
   { name: "SUBSTATE_FACT_LINE", defaultStage: { kind: "off" } }, // #687 駅の中の状態を事実の1行だけ（目的・狙いは書かない・APPLY_ROUTE_SUBSTATE の q065 の寄りを避ける形）
@@ -85,6 +98,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "REACTION_PASS_WIDE", defaultStage: { kind: "off" } },
   { name: "LEDGER_ESTIMATE_DECL_WIDE", defaultStage: { kind: "off" } },
   { name: "PROMISE_DUE_SOON_TODO", defaultStage: { kind: "off" } }, // 2026-11-30 作業員L（#664 ⑤）期限が近い約束をやることリストに
+  { name: "BRAIN_FRESH_STABLE_ORDER", defaultStage: { kind: "off" } },
+  { name: "BRAIN_RAG_EXAMPLES", defaultStage: { kind: "off" } },
+  { name: "BRAIN_PRIORITY_KB_SITUATION", defaultStage: { kind: "off" } }, // 2026-12-01 作業員L（#902）: 竹内さんの決め（P1）を状況で引く // 2026-12-01 作業員L（#888）: 全体分析の層のお手本を同じ段階の RAG（手打ちの返信だけ）で // 2026-12-01 作業員L: 今回の層の B（前回の全体分析）を最後へ（キャッシュ・並びが答えを動かしうる＝試験で比べてから）
   { name: "PROMISE_WEEKEND_TODO", defaultStage: { kind: "off" } }, // 2026-11-30 作業員L（#664 ⑤）月曜の朝に週末の約束を // 2026-11-30 作業員L（#878 ② の照らし a59bedf9）見積の約束の続ける形 // 2026-11-30 作業員L（#878 ② の照らし）見送りの取りこぼし（指し示し＋件数・好みでない言い方） // 2026-11-29 竹内さんの決定（KB 380bc8eb）支払いの文の順 // #669 電話・内覧の調整の約束の果たした印（11/28 L）
   // 2026-12-01 作業員D（台帳 #878・関係の地図を統括へ・app/lib/relation-wire.ts）: 4本とも既定 off
   { name: "RELATION_PROMISE_LINE", defaultStage: { kind: "off" } }, // ① 約束の数をこちら側の状態の開いた約束の行へ

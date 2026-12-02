@@ -26,4 +26,21 @@ assert.equal(domainCloseMorningLine(rows), "- 分野ごとの閉じる（on に�
 // 統括の判断の外れの口: 場面×元ごとに数える・合った番は数えない
 const cg = gapsFromConductorCheck({ turns: [{ id: 1, sceneKey: "ack", miss: "reply_not_aix", cause: "aix_turn_as_reply" }, { id: 2, sceneKey: "ack", miss: "reply_not_aix", cause: "aix_turn_as_reply" }, { id: 3, sceneKey: "ack", miss: "ok", cause: null }] }, "2026-11-30");
 assert.deepEqual(cg.map((x) => [x.scene, x.cause, x.count, x.closeBy]), [["ack", "aix_turn_as_reply", 2, "rate_up"]]);
-console.log("domain-close ok 4");
+// 2026-12-01 作業員L（D の案）: 分野ごとに物差しを複数・2本目は同じ晩の差（held − not_held）で見る
+import { domainMetricsOf, metricSeriesOf } from "../domain-close";
+{
+  assert.deepEqual(domainMetricsOf("関係の地図").map((m) => m.metric), ["growth:trust:promise_kept", "relation:path_match_held"]);
+  assert.equal(domainMetricsOf("統括").length, 1);
+  const held = domainMetricsOf("関係の地図")[1];
+  const sr = new Map([["relation:path_match_held", [{ day: "2026-11-10", value: 70, n: 20 }, { day: "2026-11-11", value: 72, n: 20 }]], ["relation:path_match_not_held", [{ day: "2026-11-10", value: 60, n: 9 }]]]);
+  assert.deepEqual(metricSeriesOf(held, sr), [{ day: "2026-11-10", value: 10, n: 20 }], "同じ晩の差・相手の無い晩は数えない");
+  const rel = new Map([
+    ["growth:trust:promise_kept", [...days(10, 7, () => 70), ...days(18, 7, () => 80)]],
+    ["relation:path_match_held", [...days(10, 7, () => 70, 20), ...days(18, 7, () => 70, 20)]],
+    ["relation:path_match_not_held", [...days(10, 7, () => 60, 9), ...days(18, 7, () => 60, 9)]],
+  ]);
+  const rr = domainCloseOf([{ itemId: 9, at: "2026-11-17T10:00:00Z", area: "関係", switchName: null }], rel);
+  assert.deepEqual(rr.map((r) => [r.metric, r.verdict]), [["growth:trust:promise_kept", "closed"], ["relation:path_match_held−relation:path_match_not_held", "not_fixed"]], "1本目は閉じた・2本目（差）は動かない");
+  assert.deepEqual(domainCloseGaps(rr, "2026-11-30").map((g) => g.what), ["直しの後も関係を保った番の道の一致（保てなかった番との差）が上がらない（#9）"]);
+}
+console.log("domain-close ok 9");

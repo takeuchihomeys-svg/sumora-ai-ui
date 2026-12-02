@@ -18,7 +18,7 @@ const rd = <T>(f: string): T | null => { try { return JSON.parse(readFileSync(f,
   const gi = rd<{ notFixed?: number; found?: number }>(join(C, "gap-intake.json"));
   const q: Record<string, { value: number | null; n: number | null }> = {};
   const dom: Record<string, number | null> = {};
-  let builtOff: number | null = null, waitingOwner: number | null = null;
+  let builtOff: number | null = null, waitingOwner: number | null = null; let mapLeaf: { filled: number; total: number } | null = null;
   if (process.argv.includes("--db")) {
     const { createClient } = await import("@supabase/supabase-js");
     const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
@@ -34,6 +34,12 @@ const rd = <T>(f: string): T | null => { try { return JSON.parse(readFileSync(f,
     }
     const cnt = async (stage: string) => { const { count } = await sb.from("work_items").select("id", { count: "exact", head: true }).eq("stage", stage); return count ?? null; };
     builtOff = await cnt("built_off"); waitingOwner = await cnt("waiting_owner");
+    // 2026-12-01 作業員L（竹内さん「地図の部分ちゃんと強化していくように徹底する」）: 地図の葉の埋まり＝土台の葉（found:<土台>:<場面>:<欄>）のうち地図の土台（route.*）の最新の日の埋まった数／全部
+    try {
+      const { data: d0 } = await sb.from("quality_daily").select("day").like("metric", "found:route.%").order("day", { ascending: false }).limit(1);
+      const last = ((d0 ?? []) as Array<{ day: string }>)[0]?.day;
+      if (last) { const { data: lv } = await sb.from("quality_daily").select("value").eq("day", last).like("metric", "found:route.%").limit(2000); const vs = ((lv ?? []) as Array<{ value: number | null }>).map((r) => Number(r.value ?? 0)); mapLeaf = { filled: vs.filter((v) => v >= 1).length, total: vs.length }; }
+    } catch { /* 読めなければ「-」 */ }
   }
   const lc = loop?.counts ?? null;
   const loopTotal = lc ? Object.values(lc).reduce((a, b) => a + b, 0) : null;
@@ -41,6 +47,7 @@ const rd = <T>(f: string): T | null => { try { return JSON.parse(readFileSync(f,
   const domTotal = dr.reached.length + dr.notReached.length;
   const stages: StageVal[] = [
     { id: "loop_auto", ja: "輪の自動", value: lc ? lc["自動"] ?? 0 : null, total: loopTotal, better: "up", goal: "全部の段が自動" },
+    { id: "map_leaf", ja: "地図の葉の埋まり", value: mapLeaf ? mapLeaf.filled : null, total: mapLeaf ? mapLeaf.total : null, better: "up", goal: "地図の土台の葉が全部埋まる" },
     { id: "foundation_full", ja: "土台の欄", value: q["found:full"]?.value ?? null, total: q["found:full"]?.n ?? null, better: "up", goal: "全部の土台の欄がそろう" },
     { id: "duty_reflect", ja: "受け持ちの反映", value: q["core:conductor_duty:reflect"]?.value ?? null, total: q["core:conductor_duty:reflect"]?.n ?? null, better: "up", goal: "全部の土台が反映まで" },
     { id: "scene_rule_gap", ja: "場面の決まりの空き", value: q["found:scene_rule_gap"]?.value ?? null, total: null, better: "down", goal: "0", extra: q["found:scene_rule_gap"]?.n != null ? `（欄 ${q["found:scene_rule_gap"].n}${waitingOwner != null ? `・竹内さんの決め待ちの台帳 ${waitingOwner}` : ""}）` : undefined },

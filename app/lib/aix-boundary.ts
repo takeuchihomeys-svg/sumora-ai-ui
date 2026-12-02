@@ -7,7 +7,10 @@
 //   ブレインには材料の1行で渡す（答えの規則ではない・判断は上書きしない）。MATERIAL_PRIORITY の控えの行（キー aix_boundary）に乗せる。
 //   スイッチ AIX_BOUNDARY_LINE: 既定 off（材料に入れない）／on
 export function aixBoundaryLineOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.AIX_BOUNDARY_LINE ?? "").trim().toLowerCase() === "on";
+  // 2026-12-01 作業員A（統括役の決め）: 段階の名簿で読む（本番で pct を入れられる）。画面からも読まれ得るので switch-stage を import せず、サーバーで置かれる
+  //   globalThis.__switchStagedOn の口を使う（company-facts と同じ）。口が無い所は今までと同じ env の =on だけ（既定 off）
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("AIX_BOUNDARY_LINE", env, { kind: "off" }) : (env.AIX_BOUNDARY_LINE ?? "").trim().toLowerCase() === "on";
 }
 export type Boundary = { id: string; aix: string; vs: string; when: string; take: string; source: string };
 /** 境目の表（左の AIX と右＝隣の AIX か返信。when の時は take） */

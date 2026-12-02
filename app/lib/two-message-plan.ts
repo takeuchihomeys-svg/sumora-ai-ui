@@ -22,6 +22,7 @@
 //   2026-11-12 作業員7（作業員25 の点検）: ここの「どちらも既定 off」はコードとずれていたので直した（コメントだけ・動きは同じ）。
 // テスト: app/lib/__tests__/two-message-plan.test.ts
 
+import { noteWriterMark } from "./writer-mark";
 import { planIsStale } from "./conductor-replan";
 
 type Env = Record<string, string | undefined>;
@@ -327,6 +328,7 @@ function planCore(i: PlanInput): Omit<TwoMessagePlan, "shape" | "shapeWhy"> {
   // AIX のキー: 依頼の中の最初の AIX（無ければ最終の AIX）
   const aixKey = baseKey(aixAsks[0]?.aix) ?? baseKey(i.finalAix);
   const hasTemplate = !!aixKey && (TEMPLATE_AIX.has(aixKey) || (aixKey === "property_send" && twoMessageSendTemplateOn()));
+  if (aixKey === "property_send" && hasTemplate) noteWriterMark("two_msg_tpl"); // 2026-12-01 作業員A（書き手の印・記録だけ）
   const aixAnswers = aixAsks.map(q);
 
   // ① AIX が無い番＝返信1通（受け・約束・答えを1通に）
@@ -485,6 +487,7 @@ export function afterAixDraftHint(brief: ReturnType<typeof afterAixReplyBrief>, 
     const qs0 = brief.answers.map((a) => `「${a.quote}」${a.answer ? `（要点: ${a.answer}）` : ""}`).join("・");
     // 2026-11-18 作業員M（TWO_MESSAGE_SEND_TEMPLATE=on の時だけ）: AIX の種類ごとの竹内さんの形（実送信で確かめた形）を渡す
     const shape = twoMessageSendTemplateOn() ? afterAixTemplateShape(sentAix) : null;
+    if (shape) noteWriterMark("two_msg_tpl"); // 2026-12-01 作業員A（書き手の印・記録だけ）
     if (shape) return `【AIX の後に続けて送る通（この番の組み立て・竹内さん 11/05・組の表 AIX → 返信）】先に AIX【${aixLabelOf(sentAix)}】を送った。この通は AIX の続き: ${shape}。${qs0 ? `次の質問にも答える: ${qs0}。` : ""}AIX で送った金額・日時・資料に無い事は書かない。挨拶は入れない（同じ番の続き）。`;
     return `【AIX の後に続けて送る通（この番の組み立て・竹内さん 11/05）】先に AIX【${aixLabelOf(sentAix)}】を送った。この通は AIX の続き: 送った物の受け止めと信頼（竹内さんの形「〇〇号室最大限割引しました初期費用の御見積書となります！！」「お送りさせて頂きましたお部屋の中でも〇〇号室が…オススメのお部屋となります！！」）と、訴求（「お気に召されましたらご都合よろしいお日にちにお部屋ご案内させて頂きます！！」）を短く。${qs0 ? `次の質問にも答える: ${qs0}。` : ""}AIX で送った金額・日時・資料に無い事は書かない。挨拶は入れない（同じ番の続き）。`;
   }

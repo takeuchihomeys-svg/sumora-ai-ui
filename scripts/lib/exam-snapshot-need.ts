@@ -84,6 +84,15 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   ACK_FORM_COUNT_WITH_AIX: "ack_form_count_aix", // 2026-11-30 作業員A（built_off の印・#625・了承の番の数の1行が材料に入った番）
   SIP_JUDGE: "pickup_why_sip", // 2026-11-30 作業員A（built_off の印・#648・画像の読みから足した物件の数（印は前から有る））
   BRIEF_READ_EXTRA: "brief_read_extra", // 2026-11-30 作業員A（built_off の印・#674・指示書に入った読む口の数）
+  AIX_CATALOG_LEARNED: "aix_catalog_learned", // 2026-12-01 作業員A（#367・ブレインの一覧のピッカーの行に学んだ1行を添えた番）
+  AIX_DESK_COMMAND: "aix_desk_recheck", // 2026-12-01 作業員A（#332・AIX の統括が on で読み直しの口へ回した番）
+  STATION_OURS_SPLIT_LINE: "station_ours_split", // 2026-12-01 作業員A（駅×前の通の種類の記録の1行を足した番）
+  AIX_DESK_REVIEW_REPLY: "aix_desk_review", // 2026-12-01 作業員A（AIX の連携の地図の土台①）
+  CONDUCTOR_FOCUS_TO_BRAIN_WIDE: "focus_brain_wide", // 2026-12-01 作業員A（統括→ブレインの受け渡し 案1）
+  BRAIN_OWNER_BOOK: "owner_book_cards", // 2026-12-01 作業員A（D の見つけ）: 考え方の本で引いたカードが材料に入った番（記録だけ）
+  CONDUCTOR_ACK_KEEP_FOCUS: "focus_ack_keep", // 2026-12-01 作業員A（統括の層の外れ relation×T5）
+  MINDSET_FRESH_READ: "mindset_fresh", // 2026-12-01 作業員A（棚卸しの作り直し・前回の温度感を外した番）
+  COMPANY_FACT_PROACTIVE: "company_fact_proactive", // 2026-12-01 作業員A（棚卸しの作り直し・先回りの会社の事実の字数）
   UPTAKE_TO_AIX_DESK: "uptake_desk", // 2026-11-30 作業員A（訴求・AIX の統括に受け取られ方の1行を足した番）
   EQUIP_INSTALL_ONLY_SPLIT: "equip_install_only", // 2026-11-30 作業員A（#479・設備の答えで設置可の書き方だけの項目を言い分けた数）
   EQUIP_TEXT_LOOSE: "equip_text_loose", // 2026-11-30 作業員A（#479・設備の質問の答えで資料の言い換えから有るに上げた項目の数）
@@ -98,6 +107,9 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3: "date_wish_s3_fired", // 2026-11-28 届いた＝内覧の日の希望・S3 の信号が動いた番（demote_date_wish_s3 は食い違った番だけ）
   SUBSTATE_MULTI_STATION: "substate_multi_station", // 2026-11-27 #804 細かい状態の出てよい駅を複数（足した駅の状態を材料の候補に入れた番）
   PROMISE_READ_UNIFIED: "promise_read_unified", // 2026-11-30 作業員L（A の #152）: 下書きの段で約束の統一の読みを書き手が読んだ数（row.writerMarks）
+  BRAIN_FRESH_STABLE_ORDER: "fresh_stable_order",
+  BRAIN_RAG_EXAMPLES: "rag_examples",
+  BRAIN_PRIORITY_KB_SITUATION: "kb_situation", // 2026-12-01 作業員L（#902）: 状況で引いた竹内さんの決め（P1）の数 // 2026-12-01 作業員L（#888）: お手本を RAG の行に差し替えた番（数） // 2026-12-01 作業員L: 今回の層の並べ替えをした番（今回の層の全部の番＝効き目は答えの比べ）
   BRAIN_MSG_WINDOW_UNITS: "msg_window_units", // 束ねた画像の行＋いつもの窓より多く読めた通の数（0＝off と同じ材料）
   // 2026-12-01 作業員D（#878・relation-wire.ts・入口の統括に関係の数の欄を渡した番＝欄の字数）
   RELATION_PROMISE_LINE: "relation_promise", RELATION_REPLY_SPEED_LINE: "relation_reply_speed", RELATION_DEEP_LINE: "relation_deep", RELATION_EFFECT_LINE: "relation_effect",
@@ -109,11 +121,18 @@ export function rowMarksOf(r: { brain?: { material_marks?: Record<string, unknow
   if (!a && !b && !c) return null;
   return { ...(a ?? {}), ...(b ?? {}), ...(c ?? {}) };
 }
+/** 2026-12-01 作業員L（統括役の頼み）: A の書き手の印の表（scripts/lib/writer-marks-table.ts の SWITCH_WRITER_MARK＝スイッチ→{ mark, path: draft|aix }）も読む。
+ *  A のコミットが入るまで表が無い枝では空（require を包む＝無くても落ちない）。印は答案の row.writerMarks（rowMarksOf が合わせる） */
+export function writerMarkTable(): Record<string, string> {
+  try { const m = require("./writer-marks-table") as { SWITCH_WRITER_MARK?: Record<string, { mark?: string }> }; return Object.fromEntries(Object.entries(m.SWITCH_WRITER_MARK ?? {}).filter(([, v]) => typeof v?.mark === "string").map(([k, v]) => [k, v.mark as string])); } catch { return {}; }
+}
+/** スイッチ → 目当ての印（ブレインの段 SWITCH_TARGET_MARK が先・無ければ書き手の段） */
+export const targetMarkOf = (sw: string): string | null => SWITCH_TARGET_MARK[sw] ?? writerMarkTable()[sw] ?? null;
 export type ReachRow = { id: string; marks: Record<string, unknown> | null | undefined };
 export type ReachVerdict = { mark: string | null; reached: string[]; notReached: string[]; verdict: "比べる" | "届かず" | "印なし" };
 /** on の回の行（問題 id と brain.material_marks）から、目当ての印が出た問題だけを比べる（純関数）。届いた問題が minReached より少なければ「届かず」 */
 export function reachGateOf(sw: string, onRows: readonly ReachRow[], targets: readonly string[], minReached = 3): ReachVerdict {
-  const mark = SWITCH_TARGET_MARK[sw] ?? null;
+  const mark = targetMarkOf(sw);
   if (!mark) return { mark: null, reached: [], notReached: [...targets], verdict: "印なし" };
   const reached = targets.filter((id) => onRows.some((r) => r.id === id && Number((r.marks ?? {})[mark] ?? 0) > 0));
   const notReached = targets.filter((id) => !reached.includes(id));

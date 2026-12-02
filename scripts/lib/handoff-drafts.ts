@@ -14,12 +14,20 @@ export function handoffLineOf(o: { to: string; title: string; nowMs?: number }):
 }
 
 /** 分野 → 受け持ちの作業員（仮・統括役が直す）。土台の id が分かる穴は土台の表の持ち主を先に使う */
+//   2026-12-01 統括役の決め: 作業員は4人（A・L・C＝試験の問題係・D＝関係の地図のつなぎ）。関係の地図の穴は土台の持ち主より先に D
 export const DOMAIN_OWNER_PROVISIONAL: Readonly<Record<string, string>> = {
-  返信: "作業員L", AIX: "作業員A", 統括: "作業員A", 連鎖: "作業員L", 書き手: "作業員A", 関係の地図: "作業員L", 費用: "作業員A",
+  返信: "作業員L", AIX: "作業員A", 統括: "作業員A", 連鎖: "作業員L", 書き手: "作業員A", 関係の地図: "作業員D", 費用: "作業員A",
+  // 2026-12-01: 輪の表の7分野（統括役の頼み）
+  見積: "作業員A", 内覧: "作業員A", 物件出し: "作業員A", 学び: "作業員L", 本番の健康: "作業員L", 設計知見: "作業員L", 竹内さんへの質問: "作業員D", 申込までの地図: "作業員A", 道具の地図: "作業員L", 自動返信の地図: "作業員L", AIXの連携の地図: "作業員A",
 };
+/** 土台の表の持ち主より先に決める分野（受け持ちの係がいる分野） */
+export const DOMAIN_OWNER_FIRST: ReadonlySet<string> = new Set(["関係の地図"]);
+/** 試験の問題の無い穴（実物の番はある＝試験の問題の候補）を問題にする係 */
+export const EXAM_PROBLEM_OWNER = "作業員C";
 export function ownerOfGap(g: Pick<Gap, "source" | "foundation" | "what" | "scene" | "station" | "cause">, foundationOwner: ReadonlyMap<string, string>): string | null {
-  if (g.foundation && foundationOwner.has(g.foundation)) return foundationOwner.get(g.foundation)!;
   const d = gapDomainOf(g);
+  if (d && DOMAIN_OWNER_FIRST.has(d)) return DOMAIN_OWNER_PROVISIONAL[d] ?? null;
+  if (g.foundation && foundationOwner.has(g.foundation)) return foundationOwner.get(g.foundation)!;
   return d ? DOMAIN_OWNER_PROVISIONAL[d] ?? null : null;
 }
 const norm = (s: string) => s.replace(/[\s　・、。（）()「」:：]/g, "").toLowerCase();
@@ -61,6 +69,26 @@ export function handoffDraftsOf(gaps: readonly Gap[], o: { foundationOwner: Read
     ].join("\n");
     drafts.push({ to, key: g.key, domain, title, text });
     count.set(to, (count.get(to) ?? 0) + 1);
+  }
+  // 2026-12-01 統括役の決め: 試験の問題が無い穴（実物の番はある）の上から、作業員C（試験の問題係）に1通（受け持ちの作業員への下書きとは別）
+  for (const g of gaps) {
+    if ((count.get(EXAM_PROBLEM_OWNER) ?? 0) >= per) break;
+    if (g.examIds.length) continue;
+    const convs = [...new Set([...(g.samples ?? []).map((s) => s.conv), ...(g.convs ?? [])])].map((c) => c.slice(0, 8)).slice(0, 5);
+    if (!convs.length) continue;
+    const dup = duplicateOf({ what: `試験の問題 ${g.what}`, ledgerId: null }, o) ?? duplicateOf({ what: g.what, ledgerId: null }, { ledgerTitles: [], kbTitles: [], handoffTitles: o.handoffTitles.filter((h) => h.includes(EXAM_PROBLEM_OWNER)) });
+    if (dup) { skipped.push({ key: g.key, why: `二重（試験の問題）: ${dup}` }); continue; }
+    const domain = gapDomainOf(g);
+    const title = `試験の問題を作る: ${g.what}`.slice(0, 120);
+    const text = [
+      `統括役より（下書き・弱さ×数の上位で試験の問題が無い穴・${EXAM_PROBLEM_OWNER}へ）: ${title}`,
+      `- 穴: ${g.what}（${g.count}・${domain ?? "分野なし"}・見つけ口 ${g.source}${g.scene ? `・場面 ${g.scene}` : ""}）`,
+      `- 実物の番（会話の頭8字）: ${convs.join(",")}（gap-intake の試験の問題の候補）`,
+      `- 頼み: ①申込の書類の手前で切って伏せた問題にする（brain-exam-add）②効く問題と、同じ場面の守りの問題を選ぶ ③辞書（build-exam-dictionary）に載ったかを確かめる`,
+      `- 送ったら: npx tsx scripts/handoff-log.ts --to=${EXAM_PROBLEM_OWNER} --title="${title}"`,
+    ].join("\n");
+    drafts.push({ to: EXAM_PROBLEM_OWNER, key: g.key, domain, title, text });
+    count.set(EXAM_PROBLEM_OWNER, (count.get(EXAM_PROBLEM_OWNER) ?? 0) + 1);
   }
   return { drafts, skipped };
 }

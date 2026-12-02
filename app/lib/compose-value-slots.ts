@@ -29,6 +29,7 @@
 //
 // ■ 名前: 行き先・強さは next-move-types（NEXT_DEST・NEXT_STRENGTH）、情報の出所は作業員21 の info-kind（K8 会社の事実・K9 資料・K10 物件の記録・K11 会話の事実・K1/K2 スタッフだけが知る）に揃える
 
+import { noteWriterMark } from "./writer-mark";
 import type { NextDest, NextStrength } from "./next-move-types";
 import type { AnswerSourceKind } from "./answer-source";
 import { toNextDest, strengthFromSeven } from "./next-move-types";
@@ -248,6 +249,7 @@ export function decideClosing(c: ClosingInput): ClosingDecision {
 }
 export function closingNote(d: ClosingDecision | null, env?: Env): string {
   if (!composeClosingTableOn(env) || !d) return "";
+  noteWriterMark("compose_closing"); // 2026-12-01 作業員A（書き手の印・記録だけ）
   return `- 締め: ${INVITE_JA[d.invite]} → ${SIGN_JA[d.sign]}（${d.why.join("・")}）`;
 }
 export function closingDigest(d: ClosingDecision | null): string {

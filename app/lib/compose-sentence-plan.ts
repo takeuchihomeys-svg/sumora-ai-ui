@@ -16,6 +16,7 @@
 //       main_point・latent_intent・customer_concern・appeal_timing・current_property
 // スイッチ: COMPOSE_SENTENCE_PLAN（2026-11-12 統括役: 既定 on・6問の前後比べで pathWorse 0・essenceWorse 0・確かな悪化 0（w10-csp-maj6-p2・maj6c）。戻す =off）。
 // テスト: npx tsx app/lib/__tests__/compose-sentence-plan.test.ts
+import { noteWriterMark } from "./writer-mark";
 import { toNextDest, type NextDest } from "./next-move-types";
 import type { SentenceRole } from "./takeuchi-anatomy-roles";
 import { ROLE_LABEL } from "./takeuchi-anatomy-roles";
@@ -482,12 +483,12 @@ export function readSevenFields(meta: unknown, opt: { nextIntent?: string | null
   // 2026-11-13 作業員16（LATENT_FIVE=on の時だけ meta.latent_five がある）: 潜在の5段を潜在の行の材料に。言い切ってよい段（出所が推測でない段）だけを使う。
   //   試験の正解の欄（takeuchi_fields）は上書きしない。他（seven_read・material）より5段を先に（段ごとの出所がある）。
   if (out.src.latentCover !== "takeuchi_fields") { const l5 = latentFiveCover(m); if (l5) { out.latentCover = l5; out.src.latentCover = "latent_five"; } }
-  if (!out.leadTo) { const d = composeDestFromBrainOn(opt.env) ? leadFromBrainNext(opt.nextIntent) : leadFromDirection(m.reply_direction); if (d) { out.leadTo = d; out.src.leadTo = "material"; } }
+  if (!out.leadTo) { const fromBrain = composeDestFromBrainOn(opt.env); const d = fromBrain ? leadFromBrainNext(opt.nextIntent) : leadFromDirection(m.reply_direction); if (d) { out.leadTo = d; out.src.leadTo = "material"; if (fromBrain) noteWriterMark("compose_dest_brain"); } } // 2026-12-01 作業員A（書き手の印・記録だけ）
   if (composeLeadJudgeFirstOn() && out.src.leadTo === "seven_read") {
     const at = obj(m.appeal_timing);
     const atLead = at && (at.kind === "viewing" || at.kind === "apply") && (at.level === "must" || at.level === "suggest") ? (at.kind as LeadToV) : null;
     const judged = atLead ?? (composeDestFromBrainOn(opt.env) ? null : leadFromDirection(m.reply_direction));
-    if (judged && judged !== "none" && judged !== out.leadTo) { out.leadAlt = out.leadTo; out.leadTo = judged; out.src.leadTo = "material"; }
+    if (judged && judged !== "none" && judged !== out.leadTo) { out.leadAlt = out.leadTo; out.leadTo = judged; out.src.leadTo = "material"; noteWriterMark("compose_lead_judge"); } // 2026-12-01 作業員A（書き手の印・記録だけ）
   }
   if (!out.latentCover) {
     // 2026-11-12 作業員14 の潜在の4欄（KB d72ad06b）・3段の奥の心配（three_layer.worry）を先に
