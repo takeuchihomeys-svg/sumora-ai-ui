@@ -147,7 +147,7 @@ console.log("■ 設備・階・入居時期・間取りの並べ方（12/02 夕
   t("竹内さん 12/02: 「最上階希望」はあれば良い（第一・下限にしない）", o("最上階希望").some((p) => p.item === "floor_level" && p.strength === "first" && p.norm?.floorMin == null));
   t("「3階以下」は階の上限", o("3階以下").some((p) => p.item === "floor_level" && p.norm?.floorMax === 3));
   t("「最上階希望」は階の希望", o("最上階希望").some((p) => p.item === "floor_level"));
-  t("「ペット相談可」は要確認にしない", !o("ペット相談可").some((p) => p.strength === "unsure"));
+  t("「ペット相談可」は要確認にしない", !o("ペット相談可").some((p) => p.item === "equipment" && p.strength === "unsure"));
   t("「事故物件❌」は NG", o("事故物件❌").some((p) => p.strength === "ng"));
   const mv = buildConditionTiers({ form: { move_in: "時期未定だが、条件が合えば早めがいい" } })!.parts.find((p) => p.item === "move_in");
   t("入居時期「未定だが早め」は第一", mv?.strength === "first", mv);

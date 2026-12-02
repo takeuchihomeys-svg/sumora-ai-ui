@@ -30,8 +30,9 @@
 
 import { customerAreaPlan, parseAreaWant } from "./area-want";
 import { joToFloorAreaMin } from "./rent-raise";
-import { linesInText, normWard, normStation, STATION_LINES, wardOfStation } from "./osaka-geo";
+import { linesInText, normWard, normStation, STATION_LINES, wardOfStation, stationsInText } from "./osaka-geo";
 import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
+import { parseListingText } from "./listing-text";
 import type { AreaPlan } from "./osaka-area-profile";
 
 export type CondItem = "floor_plan" | "floor_area" | "area" | "rent" | "building_age" | "floor_level" | "equipment" | "move_in" | "walk" | "initial_cost";
@@ -91,6 +92,8 @@ export type ConditionTiers = {
   renovated_first: boolean;
   /** ⑫「それ以外でも〜も探して」「どれか1つ条件を変えた物件も」＝第二希望として別に探す（お客様の言葉） */
   relax: Array<{ text: string; why: string }>;
+  /** 場面B: 気に入った物件の画像から読んだ参考（第一・第二は書き換えない・食い違いは unsure に1行・竹内さんの決め 38①） */
+  reference: ConditionReference[];
   retry: { minResults: number };
   /** 要確認（決めつけられない言い方）・読めなかった言葉 */
   unsure: CondPart[];
@@ -100,6 +103,14 @@ export type ConditionTiers = {
 };
 
 export const RETRY_MIN_RESULTS = 5;
+/**
+ * 条件の段に使うフォームの答え（純関数）: 埋まったフォーム（受信の見分け）か、見出しが3つ以上あって値が3つ以上読めた物（見出しの次の行に値を書く形・holdout ch009）。
+ *   受信の見分け（isFilledForm）は変えない＝ここだけの読み
+ */
+export function formValuesForTiers(v: { isFilledForm: boolean; labelCount: number; values: Record<string, string> }): Record<string, string> | null {
+  const n = Object.keys(v.values ?? {}).length;
+  return n && (v.isFilledForm || (v.labelCount >= 3 && n >= 3)) ? v.values : null;
+}
 /** ⑪ 築は問わない言い方 */
 export const OLD_OK_RE = /古すぎ(?:なければ|なかったら|ない(?:なら|限り|程度))|古くなければ|古過ぎなければ|築(?:年数)?(?:は)?(?:古すぎなければ|問わない|こだわらない|気にしない)/;
 /** ⑫ 条件を変えた物も別に探す言い方 */
@@ -123,7 +134,7 @@ export function wideAddedPlans(plans: ReadonlyArray<string>): string[] {
 export const STRENGTH_WORDS: ReadonlyArray<{ strength: Strength; re: RegExp; label: string }> = [
   { strength: "ng", re: /NG|ＮＧ|不可(?!能)|(?:は|が)?(?:嫌|いや|イヤ)(?:です)?|避けたい|以外|ダメ|だめ|無理|×|❌|(?:和室|ロフト|3点ユニット|三点ユニット|ユニットバス|階段)(?:は)?(?:なし|無し|がない|が無い)/i, label: "NG・不可・嫌・避けたい・以外・❌・和室なし" },
   { strength: "must", re: /絶対|必須|必ず|マスト|じゃないと|でないと|は譲れない|譲れない/, label: "絶対・必須・必ず・譲れない" },
-  { strength: "unsure", re: /かも(?:しれ)?|迷って|迷い|どちらでも|どっちでも|要相談|相談(?:したい|させて|中|して(?:から|決め))|検討中|未定|わから|分から/, label: "かも・迷って・どちらでも・相談・未定" },
+  { strength: "unsure", re: /かも(?:しれ)?|迷って|迷い|どちらでも|どっちでも|要相談|相談(?:したい|させて|中|して(?:から|決め))|検討中|未定|わから|分から|分かりません|わかりません|決めて(?:い)?ません|決めてない|決まって(?:い)?(?:ない|ません)/, label: "かも・迷って・どちらでも・相談・未定" },
   { strength: "second", re: /でも(?:可|OK|ok|大丈夫|いい|良い|構いません|かまいません)?|なら(?:可|OK|ok|大丈夫|いい|良い)|妥協|最悪|許容|ギリギリ|ぎりぎり|まででも|など(?!も)|検討(?:可|可能|でき|OK)/, label: "でも可・なら可・妥協・最悪・など・検討可" },
   { strength: "first", re: /できれば|出来れば|あれば(?:嬉しい|うれしい|助かる|いい|良い)|が(?:理想|いい|良い|希望)|希望|理想|第一|第1|優先|ほしい|欲しい/, label: "できれば・あれば嬉しい・希望・理想・第一" },
 ];
@@ -170,7 +181,9 @@ const JO_RE = /(\d{1,2}(?:\.\d)?)\s*(?:畳|帖|j(?![a-z]))/gi;
 const SQM_RE = /(\d{2,3}(?:\.\d)?)\s*(?:㎡|平米|m2|m²)/gi;
 
 /** ③広さ・間取り の答えを読む */
-export function readFloorPlan(text: string): { parts: CondPart[]; unread: string[] } {
+export function readFloorPlan(text0: string): { parts: CondPart[]; unread: string[] } {
+  // 「2L D K以上」（実物 ch015）の間取りの字の間の空白を寄せる
+  const text = nf(text0).replace(/(?<=[0-9SLDKR])\s+(?=[SLDKR])/gi, "");
   const parts: CondPart[] = [];
   const unread: string[] = [];
   let planSeen = 0;
@@ -261,7 +274,7 @@ export function readRent(text: string): { parts: CondPart[]; unread: string[] } 
 /** ⑨ エリアの指定が無い言い方（竹内さんの決め 12/02 昼: 要確認＝聞き直す） */
 export const AREA_NONE_RE = /^(?:指定なし|指定無し|特に(?:なし|無し|ない|指定なし)|なし|無し|どこでも|こだわらない|お任せ|おまかせ|未定)$|駅[チち]カ(?:なら|であれば|なら特に)?(?:どこでも|問わない|こだわらない)|(?:エリア|場所|地域)(?:は|に)?(?:問わない|こだわらない|どこでも)/;
 /** ⑩ 「〜も検討可」（エリアの第二＝竹内さんの決め 12/02 昼） */
-export const AREA_SECOND_RE = /(?:も|でも)?\s*検討(?:可|可能|でき|OK|ok)|(?:も|でも)\s*(?:可|OK|ok|大丈夫)(?:です)?$/;
+export const AREA_SECOND_RE = /(?:も|でも)?\s*検討(?:可|可能|でき|OK|ok)|(?:も|でも)\s*(?:可|OK|ok|大丈夫)(?:です)?$|尚(?:いい|良い)|なお(?:いい|良い)|優先(?:順位)?(?:は|が)?低い/;
 
 /**
  * エリアの言い方が決めつけられない形（要確認の線・2026-12-02 夕 作業員D・C の束 cr024・cr028）:
@@ -319,7 +332,7 @@ export function readOther(text: string): { parts: CondPart[]; unread: string[] }
   const unread: string[] = [];
   // 「風呂トイレ別で和室NG」（実物 cr001）の「〜別で」「〜NGで」も区切り。「二階以上」の漢数字も読む
   const kanji: Record<string, string> = { 一: "1", 二: "2", 三: "3", 四: "4", 五: "5" };
-  for (const c of nf(text).replace(/(別|NG|不可|付き|あり)で/g, "$1、").split(/[、,，。\n・／/]/).map((x) => x.trim()).filter(Boolean)) {
+  for (const c of nf(text).replace(/(別|NG|不可|付き|あり)で/g, "$1、").split(/[、,，。\n・／/]|\s{1,}(?=\S{2,})/).map((x) => x.trim()).filter(Boolean)) {
     if (/^(?:特に(?:なし|無し|ない)|なし|無し)$/.test(c)) continue;
     const s = strengthOf(c);
     const fl = c.replace(/([一二三四五])(?=\s*階)/g, (k) => kanji[k] ?? k).match(/(\d{1,2})\s*階以上/);
@@ -364,11 +377,13 @@ export type TierInput = {
   env?: Record<string, string | undefined>;
   /** お客様の最近の発言（フォームでない文）。はっきりした通勤の言い方（〇〇まで電車でN分・1本・自転車・車・N駅以内）だけをエリアに足す */
   texts?: ReadonlyArray<string> | null;
+  /** お客様が送った物件の画像の書き起こし（"[画像] 【物件の資料】…"・申込の間の物は呼ぶ側で外す） */
+  imageTexts?: ReadonlyArray<string> | null;
 };
 /** 発言の文から足してよい言い方（周辺・線沿い・地名は会話の別の話題を拾いやすいので入れない） */
-export const TEXT_PHRASE_KINDS: ReadonlySet<AreaPhraseHit["kind"]> = new Set(["ride_minutes", "one_ride", "bike", "car", "stops"]);
+export const TEXT_PHRASE_KINDS: ReadonlySet<AreaPhraseHit["kind"]> = new Set(["ride_minutes", "one_ride", "bike", "car", "stops", "transfer1", "between", "loop", "soft"]);
 /** ⑧その他から足すエリアの言い方（フォームの中なので周辺・区の周辺・線沿いも足す。地名だけ〈ミナミ〉は足さない） */
-export const OTHER_AREA_KINDS: ReadonlySet<AreaPhraseHit["kind"]> = new Set(["ride_minutes", "one_ride", "bike", "car", "stops", "near", "ward_near", "line"]);
+export const OTHER_AREA_KINDS: ReadonlySet<AreaPhraseHit["kind"]> = new Set(["ride_minutes", "one_ride", "bike", "car", "stops", "near", "ward_near", "line", "transfer1", "between", "loop", "soft"]);
 
 /** お客様の答えから段を作る */
 export function buildConditionTiers(input: TierInput): ConditionTiers | null {
@@ -384,6 +399,8 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
   if (f) {
     if (f.floor_plan) take(readFloorPlan(f.floor_plan));
     if (f.rent) take(readRent(f.rent));
+    // 家賃の欄が空（実物 ch010）＝要確認（聞き直す・推測で埋めない）。列に家賃があればそれを使う
+    else if (!input.columns?.rent_max) parts.push({ item: "rent", strength: "unsure", text: "（家賃の記入なし）", why: "家賃の記入なし＝要確認" });
     if (f.area) { areaRaw = f.area; const a = readArea(f.area, input.env); plan = a.plan; phrases = a.phrases; parts.push(...a.parts); }
     if (f.other) take(readOther(f.other));
     parts.push(...simplePart("building_age", f.building_age, (t) => { const m = t.match(/(\d{1,2})\s*年/); return m ? { years: Number(m[1]) } : null; }));
@@ -419,7 +436,7 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
   }
   // ⑩ フォームでない発言の「大阪市内・京都市内も検討可能ですが、希望としては阪急京都線沿線で」（実物 cr037）＝検討可の節はエリアの第二
   for (const tx of input.texts ?? []) for (const cl of clausesOf(tx)) {
-    if (!AREA_SECOND_RE.test(cl) || !/市内|[区市町]|線|駅|エリア|沿線|周辺/.test(cl)) continue;
+    if (!AREA_SECOND_RE.test(cl) || !(/市内|[区市町]|線|駅|エリア|沿線|周辺/.test(cl) || stationsInText(cl).length > 0)) continue;
     if (parts.some((p) => p.item === "area" && p.strength === "second" && p.text === cl)) continue;
     parts.push({ item: "area", strength: "second", text: cl, why: "「〜も検討可」＝エリアの第二（竹内さんの決め 12/02・お客様の発言から）" });
   }
@@ -436,11 +453,14 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
   // 広げて検索が吸収する項目の第二は第一に寄せる（段に分けない）
   for (const p of parts) if (p.strength === "second" && WIDE_ABSORBS.has(p.item)) { p.strength = "first"; p.why = `${p.why}${WIDE_ABSORB_NOTE}`; }
   const tiers = tiersOf(parts, relax.length > 0);
+  const reference = referencesFromImageTexts(input.imageTexts ?? [], tiers);
+  for (const r of reference) for (const c of r.conflicts) parts.push({ item: c.startsWith("間取り") ? "floor_plan" : "rent", strength: "unsure", text: c, why: "気に入った物件の画像と希望が食い違う＝要確認（竹内さんの決め 12/02・第一は書き換えない）" });
   return {
     v: 1, parts, tiers,
     area: areaRaw ? { raw: areaRaw, plan, phrases, stations: [...new Set([...(plan?.stations ?? []).map((x) => x.station), ...phrases.flatMap((h) => h.stations)])], wards: [...new Set([...(plan?.extra?.wards ?? []), ...phrases.flatMap((h) => h.wards)])] } : null,
     renovated_first: renovatedFirst,
     relax,
+    reference,
     retry: { minResults: RETRY_MIN_RESULTS },
     unsure: parts.filter((p) => p.strength === "unsure"),
     unread, source: f ? "form" : "columns",
@@ -579,4 +599,57 @@ export function conditionTiersSummary(t: ConditionTiers | null): Record<string, 
     area_extra: !!t.area?.plan?.extra,
     unsure: t.unsure.map((u) => u.item), relax: t.relax.length > 0, renovated_first: t.renovated_first,
   };
+}
+
+// ─── 2026-12-02 午後 作業員D: 場面B 気に入った物件の画像の参考（竹内さんの決め 38①: 参考にとどめる・第一は書き換えない・食い違いは要確認）───
+//   入力はお客様が送った画像の書き起こし（messages.text = "[画像] 【物件の資料】\n<書き起こし>"・image-label の形）。
+//   listing-text.parseListingText で間取り・専有㎡・家賃・駅を読む。読めた物だけ（推測しない）。
+export type ConditionReference = { from: "image"; plan: string | null; sqm: number | null; rentYen: number | null; stations: string[]; conflicts: string[] };
+/** 物件の画像の見出し（参考にする物だけ・身分証・申込書などは対象外） */
+export const REFERENCE_IMAGE_HEAD_RE = /^\[画像\]\s*【(?:物件の資料|物件の写真|物件の画面|間取り図)】/;
+export function referencesFromImageTexts(texts: ReadonlyArray<string | null | undefined>, tiers: ReadonlyArray<ConditionTier>): ConditionReference[] {
+  const out: ConditionReference[] = [];
+  for (const raw of texts) {
+    const t = String(raw ?? "");
+    if (!REFERENCE_IMAGE_HEAD_RE.test(t)) continue;
+    const body = t.replace(REFERENCE_IMAGE_HEAD_RE, "");
+    const f = parseListingText(body);
+    // 資料の形が読めない書き起こし（ポータルの画面のスクショ等）は、間取り・㎡・駅を文字から拾う（読めた物だけ）
+    const pm = nf(body).match(/([1-5])\s*(S?LDK|DK|K|R)(?![a-z])/i);
+    const plan = f.madori ? f.madori.normalize("NFKC").replace(/\s+/g, "").toUpperCase() : pm ? `${pm[1]}${pm[2].toUpperCase()}` : null;
+    const sq = nf(body).match(/(\d{2,3}(?:\.\d{1,2})?)\s*(?:㎡|m2|m²|平米)/i);
+    const rentYen = f.rentYen != null ? f.rentYen + (f.adminFeeYen ?? 0) : null;
+    const stations = [...new Set([...f.access.map((a) => a.station).filter((s): s is string => !!s), ...stationsInText(body).map((s) => s.station)])].slice(0, 3);
+    if (f.areaSqm == null && sq) f.areaSqm = Number(sq[1]);
+    if (!plan && f.areaSqm == null && rentYen == null && !stations.length) continue;
+    const conflicts: string[] = [];
+    const allPlans = new Set(tiers.flatMap((x) => x.floor_plans));
+    if (plan && allPlans.size && !allPlans.has(plan) && !wideAddedPlans([...allPlans]).includes(plan)) conflicts.push(`間取り（画像は${plan}・希望は${[...allPlans].join("/")}）`);
+    const rentMax = tiers[0]?.rent_max ?? null;
+    if (rentYen != null && rentMax != null && rentYen > rentMax + (rentMax <= 100000 ? 5000 : 10000)) conflicts.push("家賃（画像の物件は希望の上限＋広げて検索の幅を超える）");
+    out.push({ from: "image", plan, sqm: f.areaSqm, rentYen, stations, conflicts });
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+// ─── 2026-12-02 夜 作業員D（統括役の頼み・試験 d-condtiers-dig-1202-day の q547・q549・q481）───
+//   探す約束の後のお礼の番（竹内さんの決め 11/26 fact_search_promise_thanks: 送れる物件が揃っていれば【物件ピックアップした】・揃っていなければ短い返信）。
+//   「揃っている」は本来「送れる候補（売上サポの行）がある」で、条件の段だけでは分からない（9月の実物は売上サポの行が無い＝staff-hand の pickupReady は false）。
+//   ここは条件の側の「探せる条件が揃っているか」だけを返す（純関数）。道を変えるかは A の配線（brain-core は1行・既定 off）と、竹内さんの決め待ち（下の問い）。
+/** 探せる条件が揃っているか（エリア・家賃・間取りか広さが第一にあり、どれも要確認でない） */
+export function tiersSearchReady(t: ConditionTiers | null): { ready: boolean; missing: Array<"area" | "rent" | "plan"> } {
+  if (!t) return { ready: false, missing: ["area", "rent", "plan"] };
+  const unsure = new Set(t.unsure.map((u) => u.item));
+  const has = (item: CondItem) => t.parts.some((p) => p.item === item && (p.strength === "first" || p.strength === "must"));
+  const missing: Array<"area" | "rent" | "plan"> = [];
+  if (unsure.has("area") || !(has("area") || (t.area?.stations.length ?? 0) > 0)) missing.push("area");
+  if (unsure.has("rent") || !has("rent")) missing.push("rent");
+  if (unsure.has("floor_plan") || !(t.tiers[0]?.floor_plans.length || has("floor_area"))) missing.push("plan");
+  return { ready: missing.length === 0, missing };
+}
+/** エリアの指定が無い言い方か（⑨・hearing-form の pickupConditionsReady が「駅チカであれば問わない」をエリアありと数える件・q481） */
+export function areaUnspecified(text: string | null | undefined): boolean {
+  const t = nf(String(text ?? "")).trim().replace(/[。．.！!]+$/, "");
+  return !!t && AREA_NONE_RE.test(t);
 }

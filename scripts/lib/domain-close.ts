@@ -36,6 +36,7 @@ export const DOMAIN_CLOSE_METRICS_NEW: Readonly<Record<string, DomainMetric>> = 
   返信の組み立ての地図: { metric: "reply_assembly:leaf_miss", scope: "takeuchi", better: "down", ja: "竹内さんの返信と部品が食い違った葉の数（抜け・余計・順番）" },
   頼み事の地図: { metric: "asks_map:missed", scope: "all", better: "down", ja: "答え漏れと約束の抜けの数" },
   物件の地図: { metric: "property_map:resent_after_pass", scope: "all", better: "down", ja: "見送った物件をまた出した数" },
+  条件の連携の地図: { metric: "condition_link:holes", scope: "all", better: "down", ja: "条件の連携の地図の穴（持ち主・土台・印・物差しの抜け）の数" }, // 2026-12-02 作業員L 2代目
   時間の地図: { metric: "time_map:overdue_promise", scope: "all", better: "down", ja: "期限を過ぎた約束がある番の数" },
 };
 /** 物差しが quality_daily に1度も無い分野 → 穴（物差しを作る・毎晩書く） */

@@ -22,6 +22,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   LIFELINE_RULE_V2: "返信の固定の決まりのブロック（REAL_ESTATE_RULES）の中の文の差し替え（読み込みの時に1回だけ決まる・材料の印の付く番が無い・2026-12-02 作業員A）",
   APPLICATION_IMAGE_CLASSIFY_ONLY: "申込以降のお客様の画像の書き起こしを止める（line-webhook の画像の読み取り・ブレインの材料に足す物ではなく、材料から個人の情報を外す守り・2026-12-02 作業員A）",
   STAFF_TODO_SILENT_FOLLOWUP: "やることリスト（cron）の追いの行だけ（スタッフの画面・ブレインの材料に入らない・#805）",
+  CONDITION_TIERS_IMAGE: "条件の段（condition_tiers）にお客様の画像の書き起こしを足すだけ（ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-02 作業員D）",
   FORM_AREA_RAW_KEEP: "受信の時に埋まったフォームの⑤エリアを元の言葉のまま顧客の列に書くだけ（物件出しの検索の条件・ブレインの材料に入る配線は無い・2026-12-02 作業員D）",
 };
 export function coveredSwitches(): Set<string> {

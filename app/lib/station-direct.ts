@@ -10,8 +10,8 @@
 //     - minutes＝乗っている時間の目安（時刻表ではない・物件から駅までの徒歩は含まない）
 //     - 同じ駅が複数の線で1本の時は、線ごとに別の行（その線での分）。上限を超える線の行は出さない
 //     - 府県は駅の区・市（osaka-geo.wardOfStation）から。分からない駅（null）は府県で絞っても残す
-import { transitData } from "./transit-route";
-import { wardOfStation, linesInText, STATION_LINES } from "./osaka-geo";
+import { transitData, stationsWithin as stationsWithinRoute } from "./transit-route";
+import { wardOfStation, linesInText, STATION_LINES, stationPoint, insideLoop } from "./osaka-geo";
 import { shortLineName, type TransitData } from "./transit-core";
 import { RELATIVE_AREA_RULE } from "./osaka-area-profile";
 import { directReach } from "./direct-reach";
@@ -198,4 +198,65 @@ export function wardHubStations(ward: string, max = 1): string[] {
   const match = (x: string | null) => !!x && (x === w || x === `大阪市${w}` || x.endsWith(w));
   const st = [...STATION_LINES.keys()].filter((s) => match(wardOfStation(s)));
   return st.sort((a, b) => (STATION_LINES.get(b)?.length ?? 0) - (STATION_LINES.get(a)?.length ?? 0) || a.localeCompare(b)).slice(0, Math.max(0, max));
+}
+
+// ───────────── 2026-12-02 作業員L 2代目（作業員D の頼み・竹内さんの決め 12/02 夕 memory 39・40）: ⑬ 乗り換え1回以内・⑮ 環状線圏内・⑯ A と B の間 ─────────────
+/**
+ * ⑬ 「乗り換え1回以内で行ける」＝時間の上限なしで、乗り換え maxTransfers 回までに着く駅を全部（今の路線の表の最短の乗り方・transit-route.stationsWithin と同じ計算）。
+ *   line＝その駅で乗る線（最初の線）・minutes＝乗っている時間＋乗り換えの目安・transfers＝乗り換えの回数。地名（ミナミ・キタ）は PLACE_ANCHORS の両方の駅から（短い方）。
+ */
+export function stationsWithinTransfers(anchor: string, maxTransfers: number, opts: { prefs?: readonly string[]; maxMinutes?: number | null } = {}): AreaStation[] {
+  const starts = anchorStationsOf(anchor);
+  const lim = opts.maxMinutes == null ? NO_LIMIT : opts.maxMinutes;
+  const lists = starts.map((st) => {
+    const { rows } = directReachAny(st, lim, maxTransfers);
+    return rows.map((w) => ({ station: w.station, line: displayLine(w.lines[0] ?? ""), minutes: w.minutes, transfers: Math.min(1, w.transfers) as 0 | 1, via: w.lines.join("⇔"), pref: prefOfStation(w.station) }));
+  });
+  const drop = new Set(starts.flatMap(groupMembers));
+  const merged = new Map<string, AreaStation>();
+  for (const l of lists) for (const x of l) { if (drop.has(x.station)) continue; const c = merged.get(x.station); if (!c || (c.minutes ?? Infinity) > (x.minutes ?? Infinity)) merged.set(x.station, x); }
+  const out = [...merged.values()];
+  const f = opts.prefs?.length ? out.filter((x) => x.pref == null || opts.prefs!.includes(x.pref)) : out;
+  return f.sort((a, b) => a.transfers - b.transfers || (a.minutes ?? 0) - (b.minutes ?? 0) || a.station.localeCompare(b.station));
+}
+/** 乗り換え N 回まで（direct-reach は乗り換え0だけ持つので、ここで stationsWithin を呼ぶ） */
+function directReachAny(anchor: string, minutes: number, maxTransfers: number): { rows: Array<{ station: string; minutes: number; transfers: number; lines: string[] }> } {
+  if (maxTransfers === 0) return { rows: directReach(anchor, minutes).rows };
+  const w = stationsWithinRoute(anchor, minutes, { maxTransfers });
+  return { rows: w?.stations ?? [] };
+}
+
+/** ⑮ 「環状線圏内」＝大阪環状線の駅＋輪の内側の駅（座標が輪の中）。line＝その駅の線のうち最初の1つ・分なし */
+export function stationsInsideLoop(opts: { prefs?: readonly string[] } = {}): AreaStation[] {
+  const d = transitData();
+  // 環状線の駅と、その駅のまとまり（大阪＝梅田・西梅田・北新地 等）は輪の上とみる
+  const loopSt = new Set((d.lines["大阪環状線"] ?? []).flatMap((x) => groupMembers(x)));
+  const out: AreaStation[] = [];
+  for (const [s, lines] of STATION_LINES) {
+    const p = stationPoint(s);
+    const on = loopSt.has(s);
+    if (!on && !(p && !p.approx && insideLoop(p))) continue;
+    out.push({ station: s, line: on ? "大阪環状線" : displayLine(lines[0] ?? ""), minutes: null, transfers: 0, via: on ? "大阪環状線" : "輪の内側", pref: prefOfStation(s) });
+  }
+  const f = opts.prefs?.length ? out.filter((x) => x.pref == null || opts.prefs!.includes(x.pref)) : out;
+  return f.sort((a, b) => a.station.localeCompare(b.station));
+}
+
+/**
+ * ⑯ 「A と B の間」＝A にも B にも、乗り換え無しで maxMinutes 分以内（既定は竹内さんの決め 15分）に行ける駅（2つの起点の積）。
+ *   1駅1行: line＝A 側の線／B 側の線（同じなら1つ）・minutes＝遠い方の分（どちらにも何分以内か）。A・B の起点の駅そのものは入らない。
+ */
+export function stationsBetween(a: string, b: string, opts: { maxMinutes?: number | null; prefs?: readonly string[] } = {}): AreaStation[] {
+  const mm = opts.maxMinutes === undefined ? directMaxMinutesDefault() : opts.maxMinutes;
+  const best = (rows: AreaStation[]) => { const m = new Map<string, AreaStation>(); for (const x of rows) { const c = m.get(x.station); if (!c || (c.minutes ?? Infinity) > (x.minutes ?? Infinity)) m.set(x.station, x); } return m; };
+  const A = best(stationsDirectTo({ station: a, mode: "direct" }, { maxMinutes: mm, prefs: opts.prefs }));
+  const B = best(stationsDirectTo({ station: b, mode: "direct" }, { maxMinutes: mm, prefs: opts.prefs }));
+  const drop = new Set([...anchorStationsOf(a), ...anchorStationsOf(b)].flatMap(groupMembers));
+  const out: AreaStation[] = [];
+  for (const [s, x] of A) {
+    const y = B.get(s);
+    if (!y || drop.has(s)) continue;
+    out.push({ station: s, line: x.line === y.line ? x.line : `${x.line}／${y.line}`, minutes: Math.max(x.minutes ?? 0, y.minutes ?? 0), transfers: 0, via: `${a}:${x.via ?? x.line}／${b}:${y.via ?? y.line}`, pref: x.pref });
+  }
+  return out.sort((p, q) => (p.minutes ?? 0) - (q.minutes ?? 0) || p.station.localeCompare(q.station));
 }
