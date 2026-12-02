@@ -13,6 +13,7 @@ import { gapKeyOf, type Gap } from "./lib/gap-types";
 import { join } from "node:path";
 import { analyzeSumoraForm } from "../app/lib/condition-format";
 import { buildConditionTiers, type ConditionTiers, type CondItem } from "../app/lib/condition-tiers";
+import { stationNameVariants } from "../app/lib/area-phrases";
 
 type Truth = { strength?: string; first?: string | null; second?: string | null; ng?: string[]; wards?: string[]; commute?: { to?: string | null; minutes?: number | null } | null; confirm?: string | null };
 type Item = { id: string; text: string; truth: Record<string, Truth>; toolFields?: Record<string, unknown> };
@@ -33,7 +34,7 @@ export type Check = { id: string; field: string; check: string; ok: boolean; wan
 
 export function checkItem(it: Item): Check[] {
   const form = analyzeSumoraForm(it.text);
-  const ct: ConditionTiers | null = buildConditionTiers({ form: form.isFilledForm ? form.values : null, columns: (it.toolFields ?? null) as never, env: ON });
+  const ct: ConditionTiers | null = buildConditionTiers({ form: form.isFilledForm ? form.values : null, columns: (it.toolFields ?? null) as never, env: ON, texts: form.isFilledForm ? [] : [it.text] });
   const out: Check[] = [];
   const add = (field: string, check: string, ok: boolean, want: unknown, got: unknown) => out.push({ id: it.id, field, check, ok, want: String(want ?? ""), got: String(got ?? "") });
   if (!ct) { add("all", "読めた", false, "段", "null"); return out; }
@@ -63,11 +64,13 @@ export function checkItem(it: Item): Check[] {
       const tos = (Array.isArray(toRaw) ? toRaw : toRaw ? [toRaw] : []).map((x) => String(x).replace(/駅$/, ""));
       // 基準の駅: area_plan の起点と、言い方（1本・周辺・N駅以内・自転車・車・ミナミ/キタ）の起点
       const bases = [...(ct.area?.plan?.anchors.map((a) => a.station) ?? []), ...(ct.area?.phrases ?? []).flatMap((h) => h.base)];
-      for (const to of tos) add(field, "基準の駅", bases.some((b) => b === to || to.includes(b) || b.includes(to)), to, bases.join("・") || "(範囲なし)");
+      const k = (x: string) => stationNameVariants(x).map((v) => v.replace(/ヶ/g, "ケ"))[0];
+      for (const to of tos) add(field, "基準の駅", bases.some((b) => k(b) === k(to) || to.includes(b) || b.includes(to)), to, bases.join("・") || "(範囲なし)");
       if (tr.second) add(field, "エリアの第二", !!t2?.area_add?.length, tr.second, t2?.area_add?.join("・") ?? "(なし)");
     }
     for (const ngw of tr.ng ?? []) {
-      const ok = ct.parts.some((p) => p.strength === "ng" && p.text.includes(ngw.replace(/NG$/, "")));
+      const w = ngw.replace(/NG$/, "").replace(/^大阪市/, "");
+      const ok = ct.parts.some((p) => p.strength === "ng" && p.text.includes(w));
       add(field, "NG", ok, ngw, ct.parts.filter((p) => p.strength === "ng").map((p) => p.text).join("・") || "(なし)");
     }
     if (field === "floor" && tr.first) { const m = String(tr.first).normalize("NFKC").match(/(\d)\s*階以上/); if (m) add(field, "階の下限", ct.parts.some((p) => p.item === "floor_level" && p.norm?.floorMin === Number(m[1])), m[0], ct.parts.filter((p) => p.item === "floor_level").map((p) => p.text).join("・") || "(なし)"); }

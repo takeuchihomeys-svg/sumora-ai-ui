@@ -28,7 +28,7 @@
 //
 // ■ スイッチ PROPERTY_CONDITION_TIERS（既定 off）。off の間は API が condition_tiers を返さない（area-want の和集合も off）。
 
-import { customerAreaPlan } from "./area-want";
+import { customerAreaPlan, parseAreaWant } from "./area-want";
 import { joToFloorAreaMin } from "./rent-raise";
 import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
 import type { AreaPlan } from "./osaka-area-profile";
@@ -253,7 +253,7 @@ export const AREA_NONE_RE = /^(?:指定なし|指定無し|特に(?:なし|無�
 export const AREA_SECOND_RE = /(?:も|でも)?\s*検討(?:可|可能|でき|OK|ok)|(?:も|でも)\s*(?:可|OK|ok|大丈夫)(?:です)?$/;
 
 export function readArea(text: string, env?: Record<string, string | undefined>): { parts: CondPart[]; plan: AreaPlan | null; phrases: AreaPhraseHit[] } {
-  const raw0 = nf(text).trim();
+  const raw0 = nf(text).trim().replace(/[。．.！!]+$/, "");
   if (!raw0) return { parts: [], plan: null, phrases: [] };
   if (AREA_NONE_RE.test(raw0)) return { parts: [{ item: "area", strength: "unsure", text: raw0, why: "エリアの指定なし＝聞き直す（竹内さんの決め 12/02）" }], plan: null, phrases: [] };
   // ⑩ 「〜も検討可」の節は第二（エリアの段）。範囲（area_plan）は第一の節だけで作る
@@ -270,6 +270,9 @@ export function readArea(text: string, env?: Record<string, string | undefined>)
     for (const a of plan.anchors) parts.push({ item: "area", strength: "first", text: raw, why: `${a.station}に電車${plan.rule.minutes ?? "-"}分・乗り換え${plan.rule.maxTransfers}回まで`, norm: { minutes: plan.rule.minutes ?? undefined } });
     for (const w of plan.extra?.wards ?? []) parts.push({ item: "area", strength: "first", parallel: true, text: raw, why: `並び（〜も・なども・や）: ${w.replace(/^大阪市/, "")}` });
   } else {
+    // 読めない言葉（どの線か分からない「新加美〜難波路線」・区の中に別の区の地名 等）がある時は要確認（推測で範囲を作らない）
+    const unread = parseAreaWant(raw).unread;
+    if (!phrases.length && unread.length) parts.push({ item: "area", strength: "unsure", text: unread.join("・"), why: `エリアに読めない言葉（${unread.join("・")}）＝要確認` });
     for (const c of clausesOf(raw)) {
       if (phrases.some((h) => c.includes(h.phrase) || h.phrase.includes(c))) continue;
       const s = strengthOf(c);
@@ -310,7 +313,11 @@ export type TierInput = {
   /** property_customers の列（form が無い時） */
   columns?: { desired_area?: string | null; floor_plan?: string | null; rent_max?: number | null; rent_min?: number | null; building_age?: number | null; walk_minutes?: number | null; initial_cost_limit?: number | null; move_in_time?: string | null; preferences?: string | null; ng_points?: string | null; floor_area_min?: number | null } | null;
   env?: Record<string, string | undefined>;
+  /** お客様の最近の発言（フォームでない文）。はっきりした通勤の言い方（〇〇まで電車でN分・1本・自転車・車・N駅以内）だけをエリアに足す */
+  texts?: ReadonlyArray<string> | null;
 };
+/** 発言の文から足してよい言い方（周辺・線沿い・地名は会話の別の話題を拾いやすいので入れない） */
+export const TEXT_PHRASE_KINDS: ReadonlySet<AreaPhraseHit["kind"]> = new Set(["ride_minutes", "one_ride", "bike", "car", "stops"]);
 
 /** お客様の答えから段を作る */
 export function buildConditionTiers(input: TierInput): ConditionTiers | null {
@@ -343,6 +350,13 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
     if (c.initial_cost_limit) parts.push({ item: "initial_cost", strength: "first", text: `${c.initial_cost_limit}円`, why: "登録の初期費用", norm: { yenMax: c.initial_cost_limit } });
     if (c.move_in_time) parts.push(...simplePart("move_in", c.move_in_time));
     if (c.floor_area_min && !parts.some((p) => p.item === "floor_area")) parts.push({ item: "floor_area", strength: "first", text: `${c.floor_area_min}㎡`, why: "登録の広さ", norm: { sqm: c.floor_area_min } });
+  }
+  // フォームでない発言のはっきりした通勤の言い方（「七道駅まで電車で15分程度で行ける範囲」）もエリアに
+  for (const tx of input.texts ?? []) for (const h of readAreaPhrases(tx)) {
+    if (!TEXT_PHRASE_KINDS.has(h.kind) || phrases.some((x) => x.phrase === h.phrase)) continue;
+    phrases.push(h);
+    parts.push({ item: "area", strength: "first", text: h.phrase, why: `${h.why}（お客様の発言から）` });
+    if (!areaRaw) areaRaw = h.phrase;
   }
   // ⑪ 「古すぎなければ」「築浅でなくても」＝築は問わない（数を持たない）・古い物件はリノベ済みを優先（並べ方の印）
   const allText = [...Object.values(f ?? {}), c?.preferences ?? "", c?.ng_points ?? "", c?.move_in_time ?? ""].join("\n");

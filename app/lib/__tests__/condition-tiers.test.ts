@@ -4,6 +4,7 @@
 import { buildConditionTiers, clausesOf, strengthOf, readFloorPlan, readRent, tiersOf, wideAddedPlans, conditionTiersLine } from "../condition-tiers";
 import { analyzeSumoraForm } from "../condition-format";
 import { customerAreaPlan, additiveConcrete, parseAreaWant } from "../area-want";
+import { readAreaPhrases } from "../area-phrases";
 
 let ok = 0, ng = 0;
 const t = (name: string, cond: boolean, detail?: unknown) => { if (cond) { ok++; console.log(`  OK  ${name}`); } else { ng++; console.log(`  NG  ${name}`, detail ?? ""); } };
@@ -95,6 +96,20 @@ t("⑨ エリアの指定なしは要確認", ["指定なし", "駅チカなら�
 {
   const rx = buildConditionTiers({ form: { floor_plan: "1LDK", other: "どれか1つ条件を変えた物件も見たいです" } })!;
   t("⑫「どれか1つ条件を変えた物件も」は第二希望として別に探す", rx.relax.length === 1 && rx.tiers.length === 2 && rx.tiers[1].relax === true, rx.tiers);
+}
+console.log("■ 物差しの読み漏れの直し（12/02 夕）");
+{
+  const ph = (s: string) => readAreaPhrases(s);
+  const a = ph("七道駅まで電車で15分程度で行ける範囲を希望しています。");
+  t("「七道駅まで電車で15分程度」は乗り換え無しで15分の駅（浅香山・住吉大社）", a.length === 1 && a[0].kind === "ride_minutes" && ["七道", "堺", "住ノ江"].every((s) => a[0].stations.includes(s)), a);
+  t("「電車」の「車」を車の圏内と読まない", !ph("梅田まで電車で30分").some((h) => h.kind === "car"));
+  const b = ph("地下鉄天満橋駅まで、アクセス20分圏内");
+  t("「地下鉄天満橋駅まで、アクセス20分圏内」は起点が天満橋", b.some((h) => h.base.includes("天満橋")), b);
+  const c = ph("忍ヶ丘駅周辺、車で30~40分圏内");
+  t("「忍ヶ丘駅周辺、車で30~40分」は前の節の忍ケ丘を起点に区・市の一覧（ヶ／ケを寄せる）", c.some((h) => h.kind === "car" && h.base.includes("忍ケ丘") && h.wards.length > 0), c);
+  t("「なんば自転車で15分以内」（から無し）も読む", ph("なんば自転車で15分以内エリア").some((h) => h.kind === "bike" && h.base.includes("なんば")));
+  t("「特になし。」（句点つき）も要確認", buildConditionTiers({ form: { area: "特になし。" } })!.unsure.some((u) => u.item === "area"));
+  t("フォームでない発言の「〇〇まで電車でN分」もエリアに足す", (buildConditionTiers({ columns: { desired_area: "七道駅" }, texts: ["七道駅まで電車で15分程度で行ける範囲を希望しています。"] })!.area?.stations ?? []).includes("堺"));
 }
 console.log("■ L2 の station-direct でつないだ言い方（①②③⑤⑧・キタ）");
 {

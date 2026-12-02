@@ -16,25 +16,32 @@ export const FORM_LOOKBACK_MESSAGES = 40;
 
 /** お客様の一番新しい埋まったフォームの答え（項目ごと）。無ければ null */
 export async function latestFormValues(sb: SupabaseClient, customerId: string, parentId?: string | null): Promise<Record<string, string> | null> {
+  return (await latestCustomerMaterial(sb, customerId, parentId)).form;
+}
+/** フォームの答えと、フォームでない最近の発言（はっきりした通勤の言い方を拾う・condition-tiers TEXT_PHRASE_KINDS） */
+export async function latestCustomerMaterial(sb: SupabaseClient, customerId: string, parentId?: string | null): Promise<{ form: Record<string, string> | null; texts: string[] }> {
   const ids = [customerId, parentId].filter((x): x is string => !!x);
   const { data: convs } = await sb.from("conversations").select("id").in("property_customer_id", ids).limit(3);
   const convIds = ((convs ?? []) as Array<{ id: string }>).map((c) => c.id);
-  if (!convIds.length) return null;
+  if (!convIds.length) return { form: null, texts: [] };
   const { data: msgs } = await sb.from("messages").select("text, created_at").in("conversation_id", convIds).eq("sender", "customer")
     .not("text", "is", null).order("created_at", { ascending: false }).limit(FORM_LOOKBACK_MESSAGES);
+  let form: Record<string, string> | null = null;
+  const texts: string[] = [];
   for (const m of (msgs ?? []) as Array<{ text: string | null }>) {
     const v = analyzeSumoraForm(m.text);
-    if (v.isFilledForm && Object.keys(v.values).length) return v.values;
+    if (v.isFilledForm && Object.keys(v.values).length) { if (!form) form = v.values; }
+    else if (m.text && texts.length < 20) texts.push(m.text);
   }
-  return null;
+  return { form, texts };
 }
 
 /** 1人のお客様の段（スイッチ off・失敗は null） */
 export async function loadConditionTiers(sb: SupabaseClient, row: { id: string; parent_customer_id?: string | null } & NonNullable<TierInput["columns"]>, env?: Env): Promise<ConditionTiers | null> {
   if (!conditionTiersOn(env)) return null;
   try {
-    const form = await latestFormValues(sb, row.id, row.parent_customer_id ?? null);
-    return buildConditionTiers({ form, columns: row, env });
+    const { form, texts } = await latestCustomerMaterial(sb, row.id, row.parent_customer_id ?? null);
+    return buildConditionTiers({ form, columns: row, env, texts });
   } catch (e) {
     console.warn("[condition-tiers] 読めなかった（段なしで続ける）:", e instanceof Error ? e.message : e);
     return null;
