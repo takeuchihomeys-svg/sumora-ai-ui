@@ -116,6 +116,18 @@ export const MAP_TYPE_TABLE: readonly MapRow[] = [
     note: "部品の札（compose-blueprint の tagSentence）は書き手に入っている。葉（場面×部品×抜け）は統括に渡っていない",
   },
   {
+    // 2026-12-02 作業員L 2代目（竹内さん 12/02 午後「ここの連携の部分かなり重要」）: 物件出しの条件の連携の地図
+    domain: "条件の連携の地図", key: "condition-link", owner: "作業員L",
+    steps: {
+      foundation: [{ k: "file", path: "scripts/lib/condition-link-map.ts" }, { k: "file", path: "app/lib/condition-tiers.ts" }],
+      subdivide: [{ k: "night", script: "audit-condition-link" }],
+      meter: [{ k: "metric", metric: "condition_link:", writer: "audit-condition-link" }],
+      auto_weak: [{ k: "gap", script: "audit-condition-link", file: "condition-link.json" }],
+      conductor: [{ k: "wired", path: "app/lib/brain-pickup-tiers.ts", symbol: "brainPickupTiersMaterial" }],
+    },
+    note: "段の中身は作業員D・A・Cursor。⑤統括につなぐ＝ブレインの材料 condition_tiers（作業員A の brain-pickup-tiers）",
+  },
+  {
     domain: "時間の地図", key: "time", owner: "作業員L",
     steps: {
       foundation: [{ k: "foundation", id: "n.chrono" }, { k: "file", path: "app/lib/time-map.ts" }, { k: "file", path: "app/lib/move-in-line.ts" }],

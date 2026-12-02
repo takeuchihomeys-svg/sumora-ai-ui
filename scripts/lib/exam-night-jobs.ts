@@ -142,6 +142,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "輪の表（loop-table.json）", args: ["scripts/audit-loop-table.ts", "--write"], timeoutMin: 2 },
     // 2026-12-02 作業員L 2代目（統括役の頼み・地図の型をそろえる）: 時間の地図（写しだけ・LLM 0・DB は物差しの値 time_map:* だけ quality_daily に＝統括役の決め 12/02）と地図の型の表（コードを読むだけ）＝集め口の前に
     { name: "時間の地図（time-map.json・物差し time_map:* は quality_daily へ）", args: ["scripts/audit-time-map.ts", "--write", "--qd"], timeoutMin: 3 },
+    // 2026-12-02 作業員L 2代目（竹内さん 12/02 午後「ここの連携の部分かなり重要」）: 物件出しの条件の連携の地図（段と段の間の届き・DB は読むだけ・quality_daily は condition_link:* だけ）
+    { name: "条件の連携の地図（condition-link.json・quality_daily condition_link:*）", args: ["scripts/audit-condition-link.ts", "--db", "--write"], timeoutMin: 5 },
     { name: "地図の型の表（map-types.json）", args: ["scripts/audit-map-types.ts", "--write"], timeoutMin: 2 },
     // 2026-12-01 作業員C（統括役の頼み）: 物件の地図（写しと手元の答案だけ・LLM 0・DB 0）＝集め口の前に（出し直し・見送りの出し直し・取り違えの穴）
     { name: "物件の地図（property-map.json）", args: ["scripts/audit-property-map.ts", "--prod", "--write"], timeoutMin: 15 }, // 2026-12-02 作業員D（統括役の決め）: --prod（見積書の照らし＝見積の閉じる estimate:property_match の元・DB を読むだけ・書くのは exam-cache だけ）。12/02 C の段の数え（prodByStage→pickup:chosen_rate）も同じ --prod --write で書く・--skip-mixups は付けない（取り違えの照らしも要る）
