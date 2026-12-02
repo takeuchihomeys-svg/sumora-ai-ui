@@ -30,8 +30,9 @@
 
 import { customerAreaPlan, parseAreaWant } from "./area-want";
 import { joToFloorAreaMin } from "./rent-raise";
-import { linesInText, normWard, normStation, STATION_LINES, wardOfStation } from "./osaka-geo";
+import { linesInText, normWard, normStation, STATION_LINES, wardOfStation, stationsInText } from "./osaka-geo";
 import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
+import { parseListingText } from "./listing-text";
 import type { AreaPlan } from "./osaka-area-profile";
 
 export type CondItem = "floor_plan" | "floor_area" | "area" | "rent" | "building_age" | "floor_level" | "equipment" | "move_in" | "walk" | "initial_cost";
@@ -91,6 +92,8 @@ export type ConditionTiers = {
   renovated_first: boolean;
   /** ⑫「それ以外でも〜も探して」「どれか1つ条件を変えた物件も」＝第二希望として別に探す（お客様の言葉） */
   relax: Array<{ text: string; why: string }>;
+  /** 場面B: 気に入った物件の画像から読んだ参考（第一・第二は書き換えない・食い違いは unsure に1行・竹内さんの決め 38①） */
+  reference: ConditionReference[];
   retry: { minResults: number };
   /** 要確認（決めつけられない言い方）・読めなかった言葉 */
   unsure: CondPart[];
@@ -364,6 +367,8 @@ export type TierInput = {
   env?: Record<string, string | undefined>;
   /** お客様の最近の発言（フォームでない文）。はっきりした通勤の言い方（〇〇まで電車でN分・1本・自転車・車・N駅以内）だけをエリアに足す */
   texts?: ReadonlyArray<string> | null;
+  /** お客様が送った物件の画像の書き起こし（"[画像] 【物件の資料】…"・申込の間の物は呼ぶ側で外す） */
+  imageTexts?: ReadonlyArray<string> | null;
 };
 /** 発言の文から足してよい言い方（周辺・線沿い・地名は会話の別の話題を拾いやすいので入れない） */
 export const TEXT_PHRASE_KINDS: ReadonlySet<AreaPhraseHit["kind"]> = new Set(["ride_minutes", "one_ride", "bike", "car", "stops"]);
@@ -436,11 +441,14 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
   // 広げて検索が吸収する項目の第二は第一に寄せる（段に分けない）
   for (const p of parts) if (p.strength === "second" && WIDE_ABSORBS.has(p.item)) { p.strength = "first"; p.why = `${p.why}${WIDE_ABSORB_NOTE}`; }
   const tiers = tiersOf(parts, relax.length > 0);
+  const reference = referencesFromImageTexts(input.imageTexts ?? [], tiers);
+  for (const r of reference) for (const c of r.conflicts) parts.push({ item: c.startsWith("間取り") ? "floor_plan" : "rent", strength: "unsure", text: c, why: "気に入った物件の画像と希望が食い違う＝要確認（竹内さんの決め 12/02・第一は書き換えない）" });
   return {
     v: 1, parts, tiers,
     area: areaRaw ? { raw: areaRaw, plan, phrases, stations: [...new Set([...(plan?.stations ?? []).map((x) => x.station), ...phrases.flatMap((h) => h.stations)])], wards: [...new Set([...(plan?.extra?.wards ?? []), ...phrases.flatMap((h) => h.wards)])] } : null,
     renovated_first: renovatedFirst,
     relax,
+    reference,
     retry: { minResults: RETRY_MIN_RESULTS },
     unsure: parts.filter((p) => p.strength === "unsure"),
     unread, source: f ? "form" : "columns",
@@ -579,4 +587,36 @@ export function conditionTiersSummary(t: ConditionTiers | null): Record<string, 
     area_extra: !!t.area?.plan?.extra,
     unsure: t.unsure.map((u) => u.item), relax: t.relax.length > 0, renovated_first: t.renovated_first,
   };
+}
+
+// ─── 2026-12-02 午後 作業員D: 場面B 気に入った物件の画像の参考（竹内さんの決め 38①: 参考にとどめる・第一は書き換えない・食い違いは要確認）───
+//   入力はお客様が送った画像の書き起こし（messages.text = "[画像] 【物件の資料】\n<書き起こし>"・image-label の形）。
+//   listing-text.parseListingText で間取り・専有㎡・家賃・駅を読む。読めた物だけ（推測しない）。
+export type ConditionReference = { from: "image"; plan: string | null; sqm: number | null; rentYen: number | null; stations: string[]; conflicts: string[] };
+/** 物件の画像の見出し（参考にする物だけ・身分証・申込書などは対象外） */
+export const REFERENCE_IMAGE_HEAD_RE = /^\[画像\]\s*【(?:物件の資料|物件の写真|物件の画面|間取り図)】/;
+export function referencesFromImageTexts(texts: ReadonlyArray<string | null | undefined>, tiers: ReadonlyArray<ConditionTier>): ConditionReference[] {
+  const out: ConditionReference[] = [];
+  for (const raw of texts) {
+    const t = String(raw ?? "");
+    if (!REFERENCE_IMAGE_HEAD_RE.test(t)) continue;
+    const body = t.replace(REFERENCE_IMAGE_HEAD_RE, "");
+    const f = parseListingText(body);
+    // 資料の形が読めない書き起こし（ポータルの画面のスクショ等）は、間取り・㎡・駅を文字から拾う（読めた物だけ）
+    const pm = nf(body).match(/([1-5])\s*(S?LDK|DK|K|R)(?![a-z])/i);
+    const plan = f.madori ? f.madori.normalize("NFKC").replace(/\s+/g, "").toUpperCase() : pm ? `${pm[1]}${pm[2].toUpperCase()}` : null;
+    const sq = nf(body).match(/(\d{2,3}(?:\.\d{1,2})?)\s*(?:㎡|m2|m²|平米)/i);
+    const rentYen = f.rentYen != null ? f.rentYen + (f.adminFeeYen ?? 0) : null;
+    const stations = [...new Set([...f.access.map((a) => a.station).filter((s): s is string => !!s), ...stationsInText(body).map((s) => s.station)])].slice(0, 3);
+    if (f.areaSqm == null && sq) f.areaSqm = Number(sq[1]);
+    if (!plan && f.areaSqm == null && rentYen == null && !stations.length) continue;
+    const conflicts: string[] = [];
+    const allPlans = new Set(tiers.flatMap((x) => x.floor_plans));
+    if (plan && allPlans.size && !allPlans.has(plan) && !wideAddedPlans([...allPlans]).includes(plan)) conflicts.push(`間取り（画像は${plan}・希望は${[...allPlans].join("/")}）`);
+    const rentMax = tiers[0]?.rent_max ?? null;
+    if (rentYen != null && rentMax != null && rentYen > rentMax + (rentMax <= 100000 ? 5000 : 10000)) conflicts.push("家賃（画像の物件は希望の上限＋広げて検索の幅を超える）");
+    out.push({ from: "image", plan, sqm: f.areaSqm, rentYen, stations, conflicts });
+    if (out.length >= 3) break;
+  }
+  return out;
 }

@@ -7,41 +7,60 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { analyzeSumoraForm } from "./condition-format";
-import { buildConditionTiers, conditionTiersSummary, type ConditionTiers, type TierInput } from "./condition-tiers";
+import { DRAFT_SKIP_STATUSES } from "./conversation-status";
+import { buildConditionTiers, conditionTiersSummary, REFERENCE_IMAGE_HEAD_RE, type ConditionTiers, type TierInput } from "./condition-tiers";
 
 type Env = Record<string, string | undefined>;
 export const conditionTiersOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROPERTY_CONDITION_TIERS", env, STAGE_OFF);
 
 export const FORM_LOOKBACK_MESSAGES = 40;
+/**
+ * 申込の間（以降）の会話か（純関数）。状態の一覧は自分で持たず conversation-status.DRAFT_SKIP_STATUSES（8つ）を使う
+ *   （作業員A の確かめ 12/02: 旧の5つは closed_won・closed_lost・lost が抜けていた。llm-alt-provider.isPostApplyStatus と同じ物）。
+ *   APPLICATION_IMAGE_CLASSIFY_ONLY は既定 off で申込中の書き起こしが messages.text に残っているので、ここが守りの本体
+ */
+export function skipCustomerImages(statuses: ReadonlyArray<string | null | undefined>): boolean {
+  return statuses.some((st) => DRAFT_SKIP_STATUSES.has(String(st ?? "")));
+}
+/** 場面A・B（お客様の画像の書き起こしを条件の段に使う）。既定 off（2026-12-02 午後 作業員D） */
+export const conditionImageReadOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("CONDITION_TIERS_IMAGE", env, STAGE_OFF);
 
 /** お客様の一番新しい埋まったフォームの答え（項目ごと）。無ければ null */
 export async function latestFormValues(sb: SupabaseClient, customerId: string, parentId?: string | null): Promise<Record<string, string> | null> {
   return (await latestCustomerMaterial(sb, customerId, parentId)).form;
 }
 /** フォームの答えと、フォームでない最近の発言（はっきりした通勤の言い方を拾う・condition-tiers TEXT_PHRASE_KINDS） */
-export async function latestCustomerMaterial(sb: SupabaseClient, customerId: string, parentId?: string | null): Promise<{ form: Record<string, string> | null; texts: string[] }> {
+export async function latestCustomerMaterial(sb: SupabaseClient, customerId: string, parentId?: string | null): Promise<{ form: Record<string, string> | null; texts: string[]; imageTexts: string[] }> {
   const ids = [customerId, parentId].filter((x): x is string => !!x);
-  const { data: convs } = await sb.from("conversations").select("id").in("property_customer_id", ids).limit(3);
+  const { data: convs } = await sb.from("conversations").select("id, status").in("property_customer_id", ids).limit(3);
   const convIds = ((convs ?? []) as Array<{ id: string }>).map((c) => c.id);
-  if (!convIds.length) return { form: null, texts: [] };
+  if (!convIds.length) return { form: null, texts: [], imageTexts: [] };
+  // 2026-12-02 午後 作業員D（竹内さんの決め 18・38）: 申込の間の会話は、お客様の画像の書き起こしを読まない（場面A・B とも）。
+  //   画像の書き起こしの保存そのものは A の APPLICATION_IMAGE_CLASSIFY_ONLY が止める。ここは読む側の守り（会話の状態で外す）
+  const inApplication = skipCustomerImages(((convs ?? []) as Array<{ status?: string | null }>).map((c) => c.status));
   const { data: msgs } = await sb.from("messages").select("text, created_at").in("conversation_id", convIds).eq("sender", "customer")
     .not("text", "is", null).order("created_at", { ascending: false }).limit(FORM_LOOKBACK_MESSAGES);
   let form: Record<string, string> | null = null;
   const texts: string[] = [];
+  const imageTexts: string[] = [];
   for (const m of (msgs ?? []) as Array<{ text: string | null }>) {
+    const isImage = /^\[画像\]/.test(String(m.text ?? ""));
+    if (isImage && (inApplication || !conditionImageReadOn())) continue;
+    // 場面A: ヒアリングの答えを画像（スクショ）で送ってきた時も、書き起こしを文と同じ読み方に通す（費用0・もう読んだ書き起こし）
     const v = analyzeSumoraForm(m.text);
     if (v.isFilledForm && Object.keys(v.values).length) { if (!form) form = v.values; }
+    else if (isImage) { if (REFERENCE_IMAGE_HEAD_RE.test(String(m.text)) && imageTexts.length < 3) imageTexts.push(String(m.text)); }
     else if (m.text && texts.length < 20) texts.push(m.text);
   }
-  return { form, texts };
+  return { form, texts, imageTexts };
 }
 
 /** 1人のお客様の段（スイッチ off・失敗は null） */
 export async function loadConditionTiers(sb: SupabaseClient, row: { id: string; parent_customer_id?: string | null } & NonNullable<TierInput["columns"]>, env?: Env): Promise<ConditionTiers | null> {
   if (!conditionTiersOn(env)) return null;
   try {
-    const { form, texts } = await latestCustomerMaterial(sb, row.id, row.parent_customer_id ?? null);
-    return buildConditionTiers({ form, columns: row, env, texts });
+    const { form, texts, imageTexts } = await latestCustomerMaterial(sb, row.id, row.parent_customer_id ?? null);
+    return buildConditionTiers({ form, columns: row, env, texts, imageTexts });
   } catch (e) {
     console.warn("[condition-tiers] 読めなかった（段なしで続ける）:", e instanceof Error ? e.message : e);
     return null;
