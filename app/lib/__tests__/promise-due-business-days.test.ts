@@ -25,8 +25,8 @@ assert.equal(iso(addBusinessHoursMs(J("2026-12-28T12:00"), 72)), "2027-01-06T12:
 // 期限の言葉がある約束は変えない
 assert.equal(promiseDeadlineMs("明日ご連絡します", J("2026-12-04T15:00"), "check", ON).by, "words");
 assert.equal(promiseDeadlineMs("明日ご連絡します", J("2026-12-04T15:00"), "check", ON).ms, promiseDeadlineMs("明日ご連絡します", J("2026-12-04T15:00"), "check", {}).ms);
-// 種類ごとの時間（PROMISE_DUE_BY_KIND）と重ねても営業日で数える: 金曜15時の確認 24h → 月曜15時
-assert.equal(iso(promiseDeadlineMs("確認してご連絡します", J("2026-12-04T15:00"), "check", { ...ON, PROMISE_DUE_BY_KIND: "on" }).ms), "2026-12-07T15:00");
+// 種類ごとの時間（PROMISE_DUE_BY_KIND）は 12/02 に退役（竹内さんの決め #75＝72時間のまま）: on にしても営業日の 72時間＝金曜15時 → 水曜15時（合わせ 12/02）
+assert.equal(iso(promiseDeadlineMs("確認してご連絡します", J("2026-12-04T15:00"), "check", { ...ON, PROMISE_DUE_BY_KIND: "on" }).ms), "2026-12-09T15:00");
 
 // 名簿（既定 off）・印
 const r = STAGED_SWITCHES.find((x) => x.name === "PROMISE_DUE_BUSINESS_DAYS");

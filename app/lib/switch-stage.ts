@@ -26,7 +26,6 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PICKUP_SPEC_SHARED", defaultStage: { kind: "off" } },
   { name: "SEARCH_CONDITION_VIEW", defaultStage: { kind: "off" } },
   { name: "SHADOW_REACH", defaultStage: { kind: "off" } }, // #823 影の届き（記録だけ）
-  { name: "PROMISE_DUE_BUSINESS_DAYS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員L: 期限の言葉が無い約束を営業日で数える（promise-deadline・遅れの照らしで週末）
   { name: "CHECK_NOW_POSSIBLE_LINE", defaultStage: { kind: "off" } }, // #821 今確かめられるか
   { name: "PICKUP_FIT_NOW_LINE", defaultStage: { kind: "off" } }, // #821 送れる候補が今の条件にも合うか
   { name: "VACATE_VIEWING_HOLD_FIRST", defaultStage: { kind: "off" } }, // #830 退去予定の部屋の内覧が7日以内なら申込で抑える（材料・10/28 から env だけで読んでいた）
@@ -109,6 +108,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "INFO_FILL_MAP", defaultStage: { kind: "off" } }, // #439
   { name: "SITUATION_TIMELINE_WIDE", defaultStage: { kind: "off" } }, // #578
   { name: "TWO_STAGE_SCREENING_NO_REWRITE", defaultStage: { kind: "off" } }, // #98
+  { name: "PROMISE_DUE_BUSINESS_DAYS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員L（合わせ 12/02: 名簿の頭の8本の並びの外へ移した）: 期限の言葉が無い約束を営業日で数える（promise-deadline・遅れの照らしで週末）
   { name: "PROMISE_PICKUP_NO_CHECK_CLOSE", defaultStage: { kind: "off" } }, // #78 確認の結果で探す約束を閉じない（12/02 L 2代目・竹内さんの決め）
   { name: "PROMISE_ESTIMATE_KEEP_ALT", defaultStage: { kind: "off" } }, // #69 募集終了で見積の約束を閉じず別のお部屋として残す（12/02 L 2代目・竹内さんの決め）
   { name: "PROMISE_CHECK_NO_SENT_CLOSE", defaultStage: { kind: "off" } }, // #856 確認の約束を物件の送付で閉じない（11/28 L）
