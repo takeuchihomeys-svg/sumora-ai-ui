@@ -54,9 +54,27 @@ export function checkItem(it: Item): Check[] {
     const item = FIELD_ITEM[field];
     // 強さ（第一・必須・要確認）: その項目の部分の一番強い物
     if (item && tr.strength && (tr.first || tr.confirm || tr.strength === "要確認")) {
-      const ps = ct.parts.filter((p) => p.item === item && p.strength !== "ng" && p.strength !== "second");
+      // 2026-12-02 夕: C の束の elevator（2階以上の部屋だけ必須・竹内さんの決め 33）は別の項目＝設備の強さからは外して照らす
+      // 正解の項目の中の部分（equipment.parts＝条件つきの必須など）は、強さ（一番強い物）からは外して部分ごとに照らす
+      const elevatorApart = !!it.truth?.elevator || ((tr as { parts?: Array<{ text?: string }> }).parts ?? []).some((x) => /エレベ/.test(String(x.text ?? "")));
+      const ps = ct.parts.filter((p) => p.item === item && p.strength !== "ng" && p.strength !== "second" && !(item === "equipment" && elevatorApart && /エレベ|EV|ＥＶ/.test(p.text) && p.strength === "must"));
       const got = ps.some((p) => p.strength === "unsure") ? "要確認" : ps.some((p) => p.strength === "must") ? "必須" : ps.length ? "第一" : "";
       if (got || tr.strength === "要確認") add(field, "強さ", got === tr.strength, tr.strength, got || "(読めず)");
+    }
+    // 正解の部分ごと（{ text, strength }）: 部分の頭の語（括弧の前）が読みの同じ項目の部分に出て、強さも合うか
+    for (const tp of ((tr as { parts?: Array<{ text?: string; strength?: string }> }).parts ?? [])) {
+      const key = String(tp.text ?? "").split(/[（(]/)[0].replace(/\s+/g, "");
+      if (!key || !item) continue;
+      const hit = ct.parts.filter((p) => p.item === item && p.text.includes(key.slice(0, 4)));
+      const SJ: Record<string, string> = { must: "必須", first: "第一", second: "第二", ng: "NG", unsure: "要確認" };
+      // 条件（conditional: "floor>=2"）は、読みの部分の norm.floorMin と照らす
+      const cm = String((tp as { conditional?: string }).conditional ?? "").match(/floor\s*>=\s*(\d+)/);
+      add(field, "部分", hit.some((p) => SJ[p.strength] === tp.strength && (!cm || p.norm?.floorMin === Number(cm[1]))),`${key}:${tp.strength}`, hit.map((p) => `${p.text}:${SJ[p.strength]}`).join("・") || "(読めず)");
+    }
+    if (field === "elevator" && tr.strength) {
+      const ev = ct.parts.filter((p) => p.item === "equipment" && /エレベ|EV|ＥＶ/.test(p.text));
+      const got = ev.some((p) => p.strength === "must") ? "必須" : ev.length ? "第一" : "";
+      add(field, "強さ", got === tr.strength, tr.strength, got || "(読めず)");
     }
     if (field === "layout") {
       const wf = plansIn(tr.first), ws = plansIn(tr.second);
