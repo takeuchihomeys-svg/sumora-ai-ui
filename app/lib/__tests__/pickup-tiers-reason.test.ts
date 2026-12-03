@@ -1,7 +1,7 @@
 // 2026-12-02 作業員A: AIX【物件ピックアップした】の2通目に条件の段を理由の材料として渡す（pickup-tiers-reason）の純関数の試験
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { tierTwoUsed, tiersReasonGuidance, tiersReasonNote, secondPlanLabel, pickupTiersReasonFor, condWordsNote, areaAnchorNote, pickupCondWordsOn, pickupAreaAnchorOn } from "../pickup-tiers-reason";
+import { tierTwoUsed, tiersReasonGuidance, tiersReasonNote, secondPlanLabel, stripSizeNumbers, pickupTiersReasonFor, condWordsNote, areaAnchorNote, pickupCondWordsOn, pickupAreaAnchorOn } from "../pickup-tiers-reason";
 import { buildConditionTiers, conditionTiersLine, type ConditionTiers } from "../condition-tiers";
 import { areaExtraNote, tierFitSummary, pickupAreaExtraReasonOn, aixTierFitLineOn } from "../pickup-tiers-reason";
 
@@ -25,10 +25,12 @@ const sb = {} as never;
   await t("段が1つだけは null", () => tierTwoUsed({ ...T, tiers: [T.tiers[0]] } as ConditionTiers, ["1K"]) === null);
   await t("段なしは null", () => tierTwoUsed(null, ["1K"]) === null);
   await t("全角・小文字の間取りもそろえる", () => !!tierTwoUsed(T, ["１ｋ"]));
-  await t("第二の言い方に洋室の帖", () => secondPlanLabel(tierTwoUsed(T, ["1K"])!) === "1K（洋室5帖以上）");
+  await t("第二の言い方は間取りの字だけ（広さの数字は材料に出さない・C の測り 37c9da0a）", () => secondPlanLabel(tierTwoUsed(T, ["1K"])!) === "1K");
+  await t("事実の行にも広さの数字が出ない", () => { const n = tiersReasonNote(tierTwoUsed(T, ["1K"]), "条件の段 第一: 1DK／第二: 1K・洋室5帖以上"); return n.includes("第二: 1K") && !/d+s*(?:帖|畳|㎡)/.test(n); });
+  await t("広さの数字を落とす: 洋室N帖以上・N畳・N㎡", () => stripSizeNumbers("条件の段 第一: 1DK／第二: 1K・洋室5帖以上・〜6.3万") === "条件の段 第一: 1DK／第二: 1K・〜6.3万" && stripSizeNumbers("1K（洋室8畳以上）") === "1K" && stripSizeNumbers("25㎡以上") === "");
   await t("理由の1行は事実だけ（第一・第二の間取り）・言い回しの手本はコードに無い（提案タブ）・②は検索した条件のまま", () => {
     const g = tiersReasonGuidance(tierTwoUsed(T, ["1K"]));
-    return g.includes("第一の段（1DK）") && g.includes("第二の段（1K（洋室5帖以上））") && !g.includes("頂きました") && !g.includes("のみですと") && g.includes("【今回実際に検索した条件】のまま");
+    return g.includes("第一の段（1DK）") && g.includes("第二の段（1K）") && g.includes("広さの条件があるが、送る部屋が合うかは確かめていない") && !/d+s*(?:帖|畳|㎡)/.test(g) && !g.includes("頂きました") && !g.includes("のみですと") && g.includes("【今回実際に検索した条件】のまま");
   });
   // 2026-12-02 夕: お客様の元の字・エリアの基準（事実の1行）
   const form = buildConditionTiers({ form: { area: "京橋に行きやすい所、東淀川なども", floor_plan: "1DK、1Kでも可", rent: "6万前半" }, env: { PROPERTY_CONDITION_TIERS: "on" } });
