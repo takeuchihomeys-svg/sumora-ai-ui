@@ -13,6 +13,9 @@ const fresh = (j: J | null, now: number): j is J => !!j && typeof j.at === "stri
 
 export function morningCacheLines(dir: string, now = Date.now()): { top: string[]; body: string[] } {
   const top: string[] = [], body: string[] = [];
+  // 2026-12-03 作業員L 2代目（竹内さん 12/03「つくる」・統括役の頼み）: 返信の一致（竹内さん本人の返信の番・30日）を一番上に（CLAUDE.md「返信は100%一致が目標」）
+  const rm = rd(dir, "reply-match.json");
+  if (fresh(rm, now) && typeof rm!.morning === "string") top.push(rm!.morning as string);
   const cpl = rd(dir, "completeness.json");
   if (fresh(cpl, now) && typeof cpl.morning === "string") top.push(cpl.morning);
   const gi = rd(dir, "gap-intake.json");
