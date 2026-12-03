@@ -17,8 +17,23 @@ export async function loadRecommendAppealNote(
   // 2026-12-02 夕 作業員A（連携の地図 recommend.rooms_jo・AIX_RECOMMEND_ROOMS_JO 既定 off）: 間取り図の読みで「段の広さの条件に合うか」の判定だけを足す
   //   （竹内さんの答え 12/02 午後: 読んだ帖数は文に書かない・判定にだけ使う・読めない時は「帖数は確認」）。訴求の材料（RECOMMEND_APPEAL_POINTS）とは別のスイッチ
   const base = await loadAppealBase(db, input);
-  const rooms = await (await import("@/app/lib/recommend-rooms-jo")).recommendRoomsJoNote(db, input.row as { id?: string | null; image_facts?: unknown } | null, input.propertyCustomerId ?? null);
-  return rooms ? { note: `${base.note}${rooms}`, points: base.points } : base;
+  // 2026-12-02 夜 作業員A（AIX_TIER_FIT_LINE）: この物件の間取り（売上サポの行の読み＝pickup-send-facts と同じ）を段の照らしに渡す
+  const planOf = input.row ? (await import("@/app/lib/pickup-send-facts")).parsePickupFact(input.row as never).layout : null;
+  const rooms = await (await import("@/app/lib/recommend-rooms-jo")).recommendRoomsJoNote(db, input.row ? { ...(input.row as { id?: string | null; image_facts?: unknown }), floor_plan: planOf } : null, input.propertyCustomerId ?? null);
+  // 2026-12-02 夜 作業員A（AIX_PROPERTY_FACTS_LINE 既定 off・C の物差しで物件オススメの事実の載る率 16%）: この物件の資料の事実を話題ごとに並べて足す（選ばない・作らない）
+  let factsLine = "";
+  try {
+    const pf = await import("@/app/lib/property-facts-line");
+    if (pf.propertyFactsLineOn() && input.row) {
+      const { factsFromPickup, savedFactsFromPickup } = await import("@/app/lib/recommendation-snapshot-server");
+      const rowFacts = { ...factsFromPickup(input.row as never), ...savedFactsFromPickup(input.row as never) } as CandidateFacts;
+      // 2026-12-02 夜 作業員A（AIX_PROPERTY_FACTS_IMAGE 既定 off）: AIX ツールが一度読んだ資料の画像の行から設備の言葉だけ足す（新しい読みは呼ばない・数字は取らない）
+      const r0 = input.row as { image_lines?: unknown; image_facts?: unknown };
+      factsLine = pf.propertyFactsLines(pf.propertyFactsImageOn() ? pf.withImageEquipment(rowFacts, pf.imageEquipmentOf(r0.image_lines, r0.image_facts)) : rowFacts);
+    }
+  } catch (e) { console.warn("[recommend-appeal-points] 資料の事実の行を作れない（無しで続ける）:", e instanceof Error ? e.message : String(e)); }
+  const extra = `${rooms}${factsLine}`;
+  return extra ? { note: `${base.note}${extra}`, points: base.points } : base;
 }
 
 async function loadAppealBase(

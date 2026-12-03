@@ -294,7 +294,7 @@ async function enqueueAixPropertySearch(conversationId: string, action: string, 
         supabase.from("property_customers").select("desired_area, area_mode, floor_plan, rent_max, rent_min, walk_minutes, building_age, floor_area_min, pet, move_in_time, preferences, ng_points, other_requests").eq("id", customerId).maybeSingle(),
         supabase.from("property_condition_history").select("changed_field, source_message_id, created_at").eq("property_customer_id", customerId).gte("created_at", new Date(Date.now() - 30 * 864e5).toISOString()).order("created_at", { ascending: true }).limit(200),
       ]);
-      const spec = ps.buildPickupSearchSpec({ customerId, row: (pcRow ?? null) as never, override: eff ?? null, history: (hist ?? []) as never, nowIso: new Date().toISOString() });
+      const spec = ps.buildPickupSearchSpec({ customerId, row: (pcRow ?? null) as never, override: eff ?? null, history: (hist ?? []) as never, nowIso: new Date().toISOString(), tiers: ps.pickupSpecTiersOn() ? await (await import("@/app/lib/pickup-tiers-reason")).loadTiersForCustomer(supabase, customerId).catch(() => null) : undefined }); // 2026-12-02 夜 作業員A（PICKUP_SPEC_TIERS 既定 off）: 段を1枚に載せる
       pickupSpec = spec;
       console.log(JSON.stringify({ tag: "aix-action-items:pickup-spec", conversationId, customerId, temp: spec.effective.temp, contested: spec.contested.map((c) => `${c.field}:${c.writers.join(">")}`) }));
     }

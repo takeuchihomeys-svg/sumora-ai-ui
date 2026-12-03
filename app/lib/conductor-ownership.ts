@@ -92,6 +92,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "overdue_nudge_rule", name: "確認の約束の後の催促の番に竹内さんの決めの1行を渡した番（OVERDUE_NUDGE_RULE_LINE）", owner: "作業員A", mark: "overdue_nudge_rule" }, // 2026-12-02 #64
   { key: "condition_tiers", name: "物件出しの条件の段（第一・第二・エリアの駅・要確認）の1行をブレインに渡した番（PROPERTY_CONDITION_TIERS）", owner: "作業員A", mark: "condition_tiers" }, // 2026-12-02 竹内さん「今から優先」
   { key: "tiers_keep_pickup_aix", name: "条件の段で探せる条件が揃った了承だけの番にブレインの物件の AIX を守った番（BRAIN_TIERS_KEEP_PICKUP_AIX）", owner: "作業員A", mark: "tiers_keep_pickup_aix" }, // 2026-12-02 夕 q547・q549
+  { key: "first_contact_area_ask", name: "初回のエリアの指定なしで物件ピックアップの道を出さず聞き直しにした番（FIRST_CONTACT_AREA_ASK）", owner: "作業員A", mark: "first_contact_area_ask" }, // 2026-12-02 夜 q481
   { key: "fresh_volatile_last", name: "今回の層の材料を変わりにくい物と毎回変わる物に分けた番（BRAIN_FRESH_VOLATILE_LAST）", owner: "作業員A", mark: "fresh_volatile_last" }, // 2026-12-02 試験の費用の見直し
   { key: "aix_link_intake", name: "入口の統括に AIX の連携の地図の1行を渡した番（AIX_LINK_TO_INTAKE）", owner: "作業員A", mark: "aix_link_intake" }, // 2026-12-02 AIX の連携の地図の⑤-1
   { key: "current_property_name_repair", name: "今の番の物件名の読み違いを台帳の表記に寄せた番（CURRENT_PROPERTY_NAME_REPAIR）", owner: "作業員A", mark: "current_property_name_repair" }, // 2026-12-02 C の見積書の取り違え B 型

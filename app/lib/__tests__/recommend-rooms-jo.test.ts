@@ -2,7 +2,7 @@
 //   竹内さんの答え（12/02 午後）: 読んだ帖数は AIX の文に書かない・判定にだけ使う・読めない時は「帖数は確認」
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { sizeJudgeOf, sizeJudgeLine, recommendRoomsJoNote, recommendRoomsJoOn } from "../recommend-rooms-jo";
+import { sizeJudgeOf, sizeJudgeLine, recommendRoomsJoNote, recommendRoomsJoOn, recommendTierFitLine, recommendTierFitOn } from "../recommend-rooms-jo";
 import type { ConditionTiers } from "../condition-tiers";
 
 let ok = 0, ng = 0;
@@ -53,6 +53,19 @@ const noNum = (s: string) => !/\d/.test(s.replace(/【[^】]*】/, ""));
   await t("on: 読みの失敗は空", async () => { process.env.AIX_RECOMMEND_ROOMS_JO = "on"; const r = await recommendRoomsJoNote({} as never, { id: "x" }, "c", { loadTiers: async () => { throw new Error("db"); } }); delete process.env.AIX_RECOMMEND_ROOMS_JO; return r === ""; });
   const server = readFileSync(join(__dirname, "..", "recommend-appeal-points-server.ts"), "utf8");
   await t("配線: 訴求の材料とは別のスイッチ・お客様の id を渡す", () => server.includes("recommendRoomsJoNote(db, input.row") && server.includes("input.propertyCustomerId ?? null)") && server.includes("async function loadAppealBase("));
+
+  // 2026-12-02 夜: この物件が第何の段に合うか（AIX_TIER_FIT_LINE）
+  await t("段の1行: 第二の段に合う・帖数は確認（数字なし）", () => { const l = recommendTierFitLine(tiers(5), { plan: "1K" }); return l.includes("第二の段に合う") && l.includes("帖数は確認") && noNum(l); });
+  await t("段の1行: 帖が読めて足りれば確認なし", () => { const l = recommendTierFitLine(tiers(5), { plan: "1K", rooms: [{ name: "洋室", jo: 6 }] }); return l.includes("第二の段に合う") && !l.includes("帖数は確認") && noNum(l); });
+  await t("段の1行: 第一に合う", () => recommendTierFitLine(tiers(5), { plan: "1DK" }).includes("第一の段に合う"));
+  await t("段の1行: 間取りが無い・段なしは空", () => recommendTierFitLine(tiers(5), { plan: null }) === "" && recommendTierFitLine(null, { plan: "1K" }) === "");
+  await t("段の1行: 既定 off・on なら広さの判定が off でも届く", async () => {
+    process.env.AIX_TIER_FIT_LINE = "on";
+    const r = await recommendRoomsJoNote({} as never, { id: "x", image_facts: k4, floor_plan: "1K" }, "c", { loadTiers: async () => tiers(5) });
+    delete process.env.AIX_TIER_FIT_LINE;
+    return !recommendTierFitOn({}) && r.includes("この物件と条件の段") && !r.includes("広さの条件との照らし");
+  });
+  await t("配線: 行の間取りを渡す", () => server.includes("floor_plan: planOf"));
 
   console.log(`recommend-rooms-jo: ${ok} OK / ${ng} NG`);
   if (ng) process.exit(1);
