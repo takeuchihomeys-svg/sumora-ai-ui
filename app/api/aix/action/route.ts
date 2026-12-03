@@ -669,13 +669,13 @@ async function getKnowledgeForState(states: string[], actionType?: string, conve
     if ((editExamples?.length ?? 0) > 0) {
       parts.push("【✏️ スタッフが実際に改善した送信例（この質感・表現を目指すこと。ただし上記の【構成】ルールを最優先にすること）】\n" +
         (editExamples as { template_text: string }[])
-          .map((r, i) => `[改善例${i + 1}]\n${safeSlice(r.template_text, 250)}`)
+          .map((r, i) => `[改善例${i + 1}]\n${safeSlice(maskExampleForPrompt(r.template_text), 250)}`)
           .join("\n\n"));
     }
     // HIGH-05: テンプレート修正学習ルール注入
     if ((adaptRules?.length ?? 0) > 0) {
       parts.push("【📘 テンプレート修正学習ルール（テンプレ活用時の改善パターン — テンプレを使う場合は必ず参照）】\n" +
-        (adaptRules as { rule_text: string; category: string }[]).map(r => `・[${r.category}] ${r.rule_text}`).join("\n"));
+        (adaptRules as { rule_text: string; category: string }[]).map(r => `・[${r.category}] ${maskExampleForPrompt(r.rule_text)}`).join("\n"));
     }
     // adaptation_improvement_rules の使用記録（after()でレスポンス返却後も実行保証）
     // used_count 専用 RPC がない場合は updated_at をタッチして「最後に使われた日時」を記録する
@@ -1471,7 +1471,7 @@ async function getAdaptImprovementRules(actionType: string): Promise<string> {
         }
       });
     }
-    return rules.map((r) => `・${r.rule_text}`).join("\n");
+    return rules.map((r) => `・${maskExampleForPrompt(r.rule_text)}`).join("\n");
   } catch (e) {
     console.error("[aix/action] getAdaptImprovementRules失敗:", e);
     return ""; // ルール取得失敗は生成自体を止めない
