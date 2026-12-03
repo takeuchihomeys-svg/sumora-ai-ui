@@ -1,0 +1,36 @@
+// 2026-12-03 作業員A: 売上サポの行が無い物件オススメに、押下で読んだ台帳の設備の言葉だけを渡す（AIX_PROPERTY_FACTS_LEDGER・#476）
+//   台帳の行は直近の物件オススメの台帳（aix_generate_log.property_details.ledger.lines）の設備の行の実物の形（名前・住所は含まない行だけ）
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ledgerFactsNote, propertyFactsLedgerOn, trackSettled, settledNow } from "../property-facts-line";
+
+let ok = 0, ng = 0;
+async function t(name: string, f: () => unknown | Promise<unknown>) { try { const r = await f(); if (r === false) throw new Error("false"); ok++; } catch (e) { ng++; console.log("NG", name, e instanceof Error ? e.message : e); } }
+const ON = { AIX_PROPERTY_FACTS_LEDGER: "on" };
+const LED = { lines: [
+  "所在地: 大阪市〇〇区〇〇1丁目",
+  "賃料: 6.5万円 / 管理費: 5,000円",
+  "間取り: 1K（洋室7.5帖・25.3㎡）",
+  "設備: 角部屋・給湯器（ガス）・ガスコンロ（2口）・システムキッチン・浴室乾燥機・シャワートイレ・洗髪洗面化粧台・バス・トイレ別・洗濯機置場（室内）・エアコン・ネット使用料不要・オートロック",
+  "号室: 301",
+] };
+
+(async () => {
+  await t("既定 off は空", () => ledgerFactsNote(LED, false, {}) === "" && !propertyFactsLedgerOn({}));
+  await t("on: 設備の行の言葉を並べる", () => { const n = ledgerFactsNote(LED, false, ON); return n.includes("設備:") && n.includes("浴室乾燥機") && n.includes("オートロック") && n.includes("角部屋") && n.includes("ネット使用料不要"); });
+  await t("on: 帖数・㎡・金額・号室・所在地は入らない（数字なし）", () => { const n = ledgerFactsNote(LED, false, ON); return !/\d+(?:\.\d+)?\s*(?:帖|畳|㎡|円|万)/.test(n) && !n.includes("301") && !n.includes("大阪市") && !n.includes("6.5"); });
+  await t("on: 売上サポの行がある時は今のまま（台帳で上書きしない）", () => ledgerFactsNote(LED, true, ON) === "");
+  await t("on: 台帳が無い・設備の行が無い時は空", () => ledgerFactsNote(null, false, ON) === "" && ledgerFactsNote({ lines: ["賃料: 6万円"] }, false, ON) === "");
+  await t("on: インフラの語（都市ガス・給湯 等）は落とす", () => !ledgerFactsNote({ lines: ["設備: 水道公営、都市ガス、排水下水、給湯、独立洗面台"] }, false, ON).includes("都市ガス"));
+  await t("待たない: 済んでいない約束は null・済んだら値", async () => {
+    let res: (v: string) => void = () => {};
+    const p = trackSettled(new Promise<string>((r) => { res = r; }));
+    const before = settledNow(p);
+    res("x"); await p; await Promise.resolve();
+    return before === null && settledNow(p) === "x" && settledNow(null) === null;
+  });
+  const route = readFileSync(join(__dirname, "..", "..", "api", "aix", "action", "route.ts"), "utf8");
+  await t("配線: 台帳の読みは今の1回（trackSettled で包む）・文の材料は訴求の材料の後・行がある時は渡さない", () => route.includes(".trackSettled(import(\"@/app/lib/image-read-ledger\")") && route.includes("${recAppeal.note}${recLedgerFactsNote}") && route.includes("settledNow(recLedgerPromise), pickupRowsForFacts.length > 0)"));
+  console.log(`ledger-facts-note: ${ok} OK / ${ng} NG`);
+  if (ng) process.exit(1);
+})();

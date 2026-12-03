@@ -2848,13 +2848,14 @@ async function handleAction(request: NextRequest): Promise<Response> {
       // 2026-10-17 ②: 生成と並べて資料を1回だけ読む（書き写し1回＋文字2回・待ちは生成と重なる）。出口（下の fact-guard）と生成ログ・送った後の記録が使う
       const recLedgerT0 = Date.now();
       // 2026-10-18 竹内さん 10/16: 売上サポから来た1件は行に保存した資料の文字から台帳を作る（AI で読み直さない・費用0）。作れない時だけ今まで通り読む（REC_LEDGER_FROM_PICKUP=off で旧）
-      recLedgerPromise = import("@/app/lib/image-read-ledger")
+      // 2026-12-03 作業員A（AIX_PROPERTY_FACTS_LEDGER）: 済んだら値を覚える（文を作る時に待たずに使えるか見る）
+      recLedgerPromise = (await import("@/app/lib/property-facts-line")).trackSettled(import("@/app/lib/image-read-ledger")
         .then((m) => {
           const saved = pickupRowsForFacts.length === 1 && m.savedLedgerFromPickupEnabled() ? m.savedLedgerFromPickup(String(image_url), pickupRowsForFacts[0]) : null;
           if (saved) { console.log(JSON.stringify({ tag: "aix:ledger-from-pickup", conversationId, pickupId: pickupRowsForFacts[0].id, stations: saved.facts.stations.length, adminFee: saved.facts.adminFee, areaSqm: saved.facts.areaSqm })); return saved; }
           return m.loadOrReadLedger(String(image_url), { conversationId: conversationId ? String(conversationId) : null, timeoutMs: 40_000 });
         })
-        .catch(() => null);
+        .catch(() => null));
 
       // 実例・knowledge・DBプロンプトを並列取得
       const DEFAULT_PROP_SYSTEM = `あなたは賃貸仲介サービス「スモラ」のLINE営業担当です。
@@ -3191,7 +3192,9 @@ ${SMORA_COMMON_RULES}`;
         && isExampleFrameCompatible((template_structure ?? []).map((b) => `${b.label}：${b.text}`).join("\n"), recScenario));
       if (!recTemplateOk && (templateSampleNote || templateStructureNote)) console.log(JSON.stringify({ tag: "aix:recommend-template-dropped", conversationId, scenario: recScenario }));
 
-      const userText = `お客様名は「${name}」です。お客様名は「${name}」をそのまま使うこと（すでに「さん」付きのため「さん」を重ねない・助詞の後でも省略禁止）。\n${name}へのオススメ物件メッセージを作成してください。${conditionsText ? `\n\nお客様の希望条件:\n${conditionsText}` : ""}${summaryNoteForRec}${pspGuidanceNote}${recAppeal.note}${patternHintsNote}${extra_input ? `\n追加情報: ${extra_input}` : ""}${recTemplateOk ? templateSampleNote + templateStructureNote : ""}${openingPointNote}${moveOutNote}${simpleModeNote}${skipConfirmationNote}${newArrivalNote}${situationNote}${scenarioNote}`;
+      // 2026-12-03 作業員A（#476・AIX_PROPERTY_FACTS_LEDGER 既定 off）: 売上サポの行が無い物件オススメは、この押下で読んだ台帳の設備の言葉だけを事実の行に（読み終わっている時だけ・待たない・行がある時は今のまま）
+      const recLedgerFactsNote = (await import("@/app/lib/property-facts-line")).ledgerFactsNote((await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0);
+      const userText = `お客様名は「${name}」です。お客様名は「${name}」をそのまま使うこと（すでに「さん」付きのため「さん」を重ねない・助詞の後でも省略禁止）。\n${name}へのオススメ物件メッセージを作成してください。${conditionsText ? `\n\nお客様の希望条件:\n${conditionsText}` : ""}${summaryNoteForRec}${pspGuidanceNote}${recAppeal.note}${recLedgerFactsNote}${patternHintsNote}${extra_input ? `\n追加情報: ${extra_input}` : ""}${recTemplateOk ? templateSampleNote + templateStructureNote : ""}${openingPointNote}${moveOutNote}${simpleModeNote}${skipConfirmationNote}${newArrivalNote}${situationNote}${scenarioNote}`;
 
       const knowledgeSection = knowledge ? `\n\n【物件オススメ時のノウハウ】\n${knowledge}` : "";
       // aix_property実例（実送信文・⭐顧客反応あり優先）があれば☆手動実例より優先。両方ある場合は実送信文を先に置く
