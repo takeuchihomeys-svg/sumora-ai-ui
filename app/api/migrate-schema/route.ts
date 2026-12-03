@@ -3667,6 +3667,20 @@ CREATE INDEX IF NOT EXISTS idx_image_details_conv ON image_details(conversation_
 -- 2026-11-22 作業員K2（#287 画像の記録の①・統括役の了承）: こちらが送った画像の部分（listing 資料／interior 室内／floor_plan 間取り図／exterior 外観／cost 費用・見積）。
 --   言葉は customer_image_records.part と同じ。null 可・既定なし（kind を読む今の側は変わらない）。戻す: ALTER TABLE image_details DROP COLUMN IF EXISTS part;
 ALTER TABLE image_details ADD COLUMN IF NOT EXISTS part TEXT;
+-- image_read_ledgers: 画像の読みの台帳を URL で残す（2026-12-03 作業員A・統括役 OK・AIX_IMAGE_LEDGER_PREFETCH 既定 off）
+--   AIX の画面で画像を選んだ時の前倒しの読み（/api/image-ledger/prefetch）と、押下・送った後の読みが同じ台帳を使う（二重に読まない・指紋の待ちなし）。
+--   ledger が null の行＝読みの途中（picked_at＝画面で選んだ時刻・選んでから生成までの秒を数える）。RLS を有効にして service の鍵だけが読み書き（公開キーでは読めない）。
+CREATE TABLE IF NOT EXISTS image_read_ledgers (
+  image_url TEXT PRIMARY KEY,
+  hash TEXT,
+  conversation_id TEXT,
+  ledger JSONB,
+  picked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_image_read_ledgers_conv ON image_read_ledgers(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_image_read_ledgers_hash ON image_read_ledgers(hash);
+ALTER TABLE image_read_ledgers ENABLE ROW LEVEL SECURITY;
 
 -- 2026-11-21 作業員K2（#469 の (a)・統括役の了承）: 送った物件のどの点が刺さったか（our-send-uptake の HOOK_POINTS の言葉: 家賃／広さ・間取り／駅・場所／新しさ／設備…）。
 --   お客様が物件の通を引用して返した時だけ line-webhook-text が書く（SENT_HOOK_POINTS=on）。null 可・既定なし。戻す: ALTER TABLE sent_properties DROP COLUMN IF EXISTS customer_hook_points;

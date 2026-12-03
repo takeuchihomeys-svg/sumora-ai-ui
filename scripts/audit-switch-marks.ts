@@ -28,6 +28,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   AIX_SEND_EMPTY_FALLBACK: "AIX の文が空の時の出口の守り（ブレインの材料ではない・届きはログ aix:send-empty-fallback で見る・2026-12-03 作業員A）",
   AIX_TIERS_INTENDED_LAYOUTS: "AIX【物件ピックアップした】の第二の段の照らしの間取りの出所を足すだけ（ブレインの材料ではない・届きは conditions_snapshot.condition_tiers_layouts_extra・2026-12-03 作業員A）",
   AIX_TIERS_IMAGE_LAYOUTS: "同上（送る画像の読みの間取り・届きは conditions_snapshot.condition_tiers_layouts_extra・2026-12-03 作業員A）",
+  AIX_IMAGE_LEDGER_PREFETCH: "画像の読みを前倒しで始めて台帳の表に残すだけ（ブレインの材料ではない・届きはログ image-ledger:prefetch と image-ledger:prefetch-lookup の hit・sincePickSec・2026-12-03 作業員A）",
   PICKUP_AREA_UNSPECIFIED: "物件ピックアップの条件が揃ったかの数え方（hearing-form.pickupConditionsReady）を変えるだけ（ブレインの材料の1行ではない・効きは初回の道＝q481 で見る・2026-12-02 作業員A）",
   LIFELINE_RULE_V2: "返信の固定の決まりのブロック（REAL_ESTATE_RULES）の中の文の差し替え（読み込みの時に1回だけ決まる・材料の印の付く番が無い・2026-12-02 作業員A）",
   APPLICATION_IMAGE_CLASSIFY_ONLY: "申込以降のお客様の画像の書き起こしを止める（line-webhook の画像の読み取り・ブレインの材料に足す物ではなく、材料から個人の情報を外す守り・2026-12-02 作業員A）",
