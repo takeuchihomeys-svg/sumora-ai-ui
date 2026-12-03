@@ -76,6 +76,12 @@ export async function POST(req: NextRequest) {
     }
     // 2026-12-02 作業員D（条件の連携の地図の段3〜5 の届いた印・PROPERTY_CONDITION_TIERS 既定 off）: サーバーの条件の段の要約を intended.condition_tiers に並べる（応答は待たせない）
     if (r.ok && (typeof body.property_customer_id === "string" || typeof body.property_customer_id === "number")) {
+      // 2026-12-03 作業員D: 段階の入れ物に入る（PROPERTY_CONDITION_TIERS の all／yuma を届ける・API_SWITCH_STAGE_ENTRY 既定 off）
+      {
+        const { switchStageCtxForCustomer } = await import("@/app/lib/condition-tiers-server");
+        const ctx = await switchStageCtxForCustomer(supabase as never, String(body.property_customer_id));
+        if (ctx) (await import("@/app/lib/switch-stage")).enterSwitchStage(ctx);
+      }
       const tj = import("@/app/lib/condition-tiers-server").then(({ recordTiersOnAudit }) => recordTiersOnAudit(supabase as never, String(body.run_id), String(body.property_customer_id))).then((x) => { if (x.error) console.warn("[search-audits] 条件の段の印:", x.error); }, () => undefined);
       try { waitUntil(tj); } catch { /* ローカル */ }
     }
