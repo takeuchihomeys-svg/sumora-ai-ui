@@ -37,6 +37,13 @@ t("配線: on の時だけ・命令の payload.search_view に（新しい命令
   t("bare: 文の「駐車場と併せて13万円」＝駐車場込み 13万（off と同じ）", (() => { const r = rentBasisOf(["駐車場と併せて13万円"], { bareUnits: true }); return r?.basis === "with_parking" && r.amountMan === 13; })());
   t("bare: 文の「共益費込みで家賃15万」＝15万（off と同じ）", rentBasisOf(["共益費込みで家賃15万の物件も"], { bareUnits: true })?.amountMan === 15);
   t("bare: 込みの言い方が無ければ null（off と同じ）", rentBasisOf(["②5〜7\n③1LDK", "家賃は8万までで"], { bareUnits: true }) === null);
+  // 2026-12-04 朝: 段の読み（readRent）にそろえた後の切り出しの守り（監査の実物の形）
+  t("bare: 欄の答えが空で次の欄が「3【希望の広さ・間取り】」＝金額なし（3万にしない）", (() => { const r = rentBasisOf(["②【ご希望家賃（管理費込み）】⇒\n3【希望の広さ・間取り】⇒30平米以上"], { bareUnits: true }); return r?.basis === "with_fee" && r.amountMan === null; })());
+  t("bare: 「共益費込み）初期費用30万まで」＝金額なし（費用の数を家賃にしない）", rentBasisOf(["②【ご希望家賃（共益費込み）】⇒初期費用30万まで"], { bareUnits: true })?.amountMan === null);
+  t("bare: 答えが次の行「②ご希望家賃（管理費込み）\\n9〜12万円」＝12万", rentBasisOf(["②ご希望家賃（管理費込み）\n9〜12万円\n③ご希望間取り"], { bareUnits: true })?.amountMan === 12);
+  t("bare: 同じ行の後ろの欄は読まない「6~7 3ご希望間取り 1K」＝7万", rentBasisOf(["②【ご希望家賃（管理費込み）】⇒6~7 3ご希望間取り 1K"], { bareUnits: true })?.amountMan === 7);
+  t("bare: 「7.8万 3ご希望間取り」＝7.8万（小数点を欄の番号にしない）", rentBasisOf(["②ご希望家賃(管理費込み)7.8万 3ご希望間取り1K、1DK"], { bareUnits: true })?.amountMan === 7.8);
+  t("bare: 文「管理費込で¥107,000で」＝10.7万", rentBasisOf(["管理費込で¥107,000で おさまりそうなので確認お願いします"], { bareUnits: true })?.amountMan === 10.7);
   t("見立ては CONDITION_TIERS_BARE_UNITS で切り替わる（上限 11万と込み 11万＝疑いあり／off は差 3万）", (() => {
     const on = buildSearchConditionView({ customerTexts: [FORM("8万から11万")], rentMaxYen: 110000, nowIso: "x", env: { CONDITION_TIERS_BARE_UNITS: "on" } });
     const off = buildSearchConditionView({ customerTexts: [FORM("8万から11万")], rentMaxYen: 110000, nowIso: "x", env: {} });
