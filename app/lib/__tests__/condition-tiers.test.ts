@@ -193,6 +193,13 @@ console.log("■ L2 の station-direct でつないだ言い方（①②③⑤�
   t("NG の欄の区・駅はエリアの NG", ["西成区", "天下茶屋"].every((w) => ct?.parts.some((p) => p.item === "area" && p.strength === "ng" && p.text.includes(w))), ct?.parts);
   t("NG の欄の木造は設備の NG", !!ct?.parts.some((p) => p.item === "equipment" && p.strength === "ng" && p.text === "木造"), ct?.parts);
 }
+{
+  // L2 の見つけ 12/03（YUMA の列）: 「難波駅・梅田駅まで電車で30分以内」の前の駅が落ちていた＝並べた駅は全部起点（和集合）
+  const h = readAreaPhrases("難波駅・梅田駅まで電車で30分以内で行ける距離").find((x) => x.kind === "ride_minutes");
+  t("「A駅・B駅まで電車でN分」は A も B も起点", !!h && h.base.length === 2 && h.phrase.startsWith("難波"), h);
+  const h2 = readAreaPhrases("バス・トイレ別、梅田まで電車で20分").find((x) => x.kind === "ride_minutes");
+  t("駅でない語の並び（バス・トイレ）は起点にしない", !!h2 && h2.base.length === 1, h2);
+}
 
 console.log(`\n結果: ${ok} OK / ${ng} NG`);
 if (ng) process.exit(1);

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { loadConditionTiers } from "@/app/lib/condition-tiers-server";
+import { loadConditionTiers, switchStageCtxForCustomer } from "@/app/lib/condition-tiers-server";
+import { enterSwitchStage } from "@/app/lib/switch-stage";
 import { ngPointsForSearch, type NgRow } from "@/app/lib/ng-points-grounding-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
@@ -176,6 +177,11 @@ export async function GET(req: NextRequest) {
   const listView = !singleId && sp.get("view") === "list";
   const headN = listView ? Math.min(LIST_HEAD_MAX, Math.max(0, Math.floor(Number(sp.get("limit")) || 0))) : 0;
   if (listView && headN > 0) return listHead(headN);
+  // 2026-12-03 作業員D: 1人の時だけ段階の入れ物に入る（rollout_overrides の all／yuma を condition_tiers 等に届ける・API_SWITCH_STAGE_ENTRY 既定 off）
+  if (singleId) {
+    const ctx = await switchStageCtxForCustomer(supabase as unknown as SupabaseClient, singleId);
+    if (ctx) enterSwitchStage(ctx);
+  }
   const pcQuery = singleId
     ? supabase.from("property_customers").select("*").eq("id", singleId)
     : supabase.from("property_customers").select(listView ? await listColumns() : "*").order("updated_at", { ascending: false });

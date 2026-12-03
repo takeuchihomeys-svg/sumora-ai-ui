@@ -75,6 +75,17 @@ export function wardsWithinKm(bases: ReadonlyArray<string>, km: number): string[
 }
 
 const WORD = "([^\\s、,・/／()（）]{1,12}?)";
+/** 言い方の直前に「・」「と」「や」で並べた駅（「難波駅・梅田駅まで」の「難波駅・」）。駅に当たる物だけ・当たらなければ空 */
+export function listedBefore(raw: string, i: number): { bases: string[]; start: number } {
+  const head = raw.slice(Math.max(0, i - 40), i);
+  const m = head.match(/((?:[^\s、,・/／()（）とや]{1,12}?(?:駅)?\s*[・とや]\s*)+)$/);
+  if (!m) return { bases: [], start: i };
+  const words = m[1].split(/\s*[・とや]\s*/).map((w) => w.replace(/駅$/, "").trim()).filter(Boolean);
+  const bases = words.flatMap((w) => basesOf(w));
+  // 1つでも駅でない語が混ざれば並びとは見ない（「バス・トイレ別」等を拾わない）
+  if (!bases.length || bases.length < words.length) return { bases: [], start: i };
+  return { bases, start: i - m[1].length };
+}
 /** エリアの文の言い方を読む */
 export function readAreaPhrases(text: string | null | undefined): AreaPhraseHit[] {
   const raw = nf(String(text ?? ""));
@@ -109,11 +120,14 @@ export function readAreaPhrases(text: string | null | undefined): AreaPhraseHit[
   for (const m of raw.matchAll(new RegExp(`${WORD}(?:駅)?\\s*(?:まで|へ|に)\\s*[、,]?\\s*(?:電車|地下鉄|JR)?\\s*(?:で)?\\s*(?:の)?\\s*(?:アクセス|通勤|通学)?\\s*(?:約)?\\s*(\\d{1,2})\\s*分\\s*(?:程度|以内|圏内|くらい|ぐらい|ほど|位)?`, "g"))) {
     const i = m.index ?? 0;
     if (used(i, m[0].length) || /自転車|チャリ|(?<!電)車|タクシー|徒歩|歩いて|バス/.test(m[0])) continue;
-    const bases = basesOf(m[1]);
-    if (!bases.length) continue;
+    const own = basesOf(m[1]);
+    if (!own.length) continue;
+    // 「難波駅・梅田駅まで電車で30分以内」（YUMA の列・作業員L2 の見つけ 12/03）: 「・」「と」「や」で並べた前の駅も同じ起点（どちらにも N 分＝和集合）
+    const prev = listedBefore(raw, i);
+    const bases = [...new Set([...prev.bases, ...own])];
     const n = Number(m[2]);
     const st = bases.flatMap((b) => names(stationsDirectTo({ station: b, mode: "direct", maxMinutes: n }, { maxMinutes: n })));
-    hits.push({ kind: "ride_minutes", phrase: m[0], base: bases, stations: [...new Set([...bases, ...st])], wards: [], why: `${m[1]}まで電車で${n}分＝乗り換え無しで${n}分の駅` });
+    hits.push({ kind: "ride_minutes", phrase: raw.slice(prev.start, i + m[0].length), base: bases, stations: [...new Set([...bases, ...st])], wards: [], why: `${bases.join("・")}まで電車で${n}分＝乗り換え無しで${n}分の駅` });
   }
   // ⑧ 「X(駅)から3駅以内」＝乗り換え無しで前後 N 駅（L2 station-direct.stationsWithinStops）
   for (const m of raw.matchAll(new RegExp(`${WORD}(?:駅)?\\s*から\\s*(\\d{1,2}|[一二三四五])\\s*駅\\s*(?:以内|圏内|くらい|ぐらい|程度)?`, "g"))) {

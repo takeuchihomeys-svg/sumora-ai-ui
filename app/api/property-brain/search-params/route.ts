@@ -10,7 +10,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { buildPropertyBrainContext } from "@/app/lib/property-brain-rag";
 import { supabase } from "@/app/lib/supabase-server";
-import { loadConditionTiers } from "@/app/lib/condition-tiers-server";
+import { loadConditionTiers, switchStageCtxForCustomer } from "@/app/lib/condition-tiers-server";
+import { enterSwitchStage } from "@/app/lib/switch-stage";
 import { ngPointsForSearch } from "@/app/lib/ng-points-grounding-server";
 import { ngPointsGroundedOn } from "@/app/lib/ng-points-grounding";
 
@@ -20,6 +21,11 @@ export async function GET(req: NextRequest) {
   const customerId = req.nextUrl.searchParams.get("customerId");
   if (!customerId) {
     return NextResponse.json({ error: "customerId required" }, { status: 400 });
+  }
+  // 2026-12-03 作業員D: 段階の入れ物に入る（PROPERTY_CONDITION_TIERS の all／yuma を condition_tiers・area_plan に届ける・API_SWITCH_STAGE_ENTRY 既定 off）
+  {
+    const ctx = await switchStageCtxForCustomer(supabase as never, customerId);
+    if (ctx) enterSwitchStage(ctx);
   }
 
   // ── Step 1: RAGコンテキスト組み立て ──────────────────────────────────────

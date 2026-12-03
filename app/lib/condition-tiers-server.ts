@@ -13,6 +13,24 @@ import { buildConditionTiers, conditionTiersSummary, formValuesForTiers, REFEREN
 type Env = Record<string, string | undefined>;
 export const conditionTiersOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROPERTY_CONDITION_TIERS", env, STAGE_OFF);
 
+/**
+ * 2026-12-03 作業員D（C の測り・51bdf318 の段の area.plan が null）: 拡張に返す API（property-customers ?id=・search-params・search-audits）は
+ *   番の入口で段階の入れ物（enterSwitchStage）を通っていなかった＝rollout_overrides の all／yuma が届かず、env だけで off と読まれていた
+ *   （本番 12/03 昼: PROPERTY_CONDITION_TIERS は表で all なのに ?id= に condition_tiers が無く、search-params の area_plan も null）。
+ *   お客様の紐付いた会話を1つ引いて、その会話の id で入れ物を作る（yuma 段も効く）。呼ぶ側が `ss.enterSwitchStage(ctx)` を自分の関数の中で呼ぶ
+ *   （async の関数の中の enterWith は await の後だと呼んだ側に届かないため・switch-stage の説明と同じ）。失敗は null＝今まで通り env だけ。
+ *   スイッチ API_SWITCH_STAGE_ENTRY（env・既定 off）。off の間は今まで通り
+ */
+export async function switchStageCtxForCustomer(sb: SupabaseClient, customerId: string | null | undefined, env: Env = typeof process !== "undefined" ? process.env : {}) {
+  if (String(env.API_SWITCH_STAGE_ENTRY ?? "").trim().toLowerCase() !== "on" || !customerId) return null;
+  try {
+    const { data } = await sb.from("conversations").select("id").eq("property_customer_id", customerId).limit(1);
+    const convId = ((data ?? []) as Array<{ id: string }>)[0]?.id ?? null;
+    const ss = await import("./switch-stage");
+    return await ss.loadSwitchStageCtx(convId);
+  } catch { return null; }
+}
+
 export const FORM_LOOKBACK_MESSAGES = 40;
 /**
  * 申込の間（以降）の会話か（純関数）。状態の一覧は自分で持たず conversation-status.DRAFT_SKIP_STATUSES（8つ）を使う
