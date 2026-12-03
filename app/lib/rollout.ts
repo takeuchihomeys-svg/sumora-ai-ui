@@ -57,10 +57,46 @@ export function stepDown(s: Stage): Stage {
 let cache: { at: number; rows: RolloutOverride[] } | null = null;
 /** サーバーだけ（表は RLS・REVOKE＝サーバーの鍵 SUPABASE_SERVICE_ROLE_KEY の client で読む。共通の supabase（公開キー）では読めない）。
  *  画面から呼ばれた時・鍵が無い時は表を読まずに env だけ（その事は1回だけログに出す） */
-export async function loadRolloutOverrides(nowMs = Date.now()): Promise<RolloutOverride[]> {
+/**
+ * 2026-12-03 作業員D（統括役の頼み・17時の確かめ）: 拡張向けの API の1回目で段が抜ける（search-params の condition_tiers が null）。
+ *   原因は2つ: ①冷えた起動で表の読み（supabase-js の読み込み＋問い合わせ）が PREPARE_TIMEOUT_MS（300ms）を越える
+ *   ②1分の控えが切れた後の読み直しも 300ms を越えると、前に読めた行があっても「表が空」に戻る（控えの古い行を捨てていた）。
+ *   ROLLOUT_STALE_OK=on（env・既定 off）の時: 控えが切れていても前の行をすぐ返し、裏で1回だけ読み直す（stale-while-revalidate）。
+ *   段を1段下げた（悪化で戻した）事が効くのは、最長でその次の番から（1回分の遅れ）。待ちは増えない。
+ */
+export const rolloutStaleOk = (): boolean => String(process.env.ROLLOUT_STALE_OK ?? "").trim().toLowerCase() === "on";
+let refreshing: Promise<RolloutOverride[]> | null = null;
+/** 前の行を使ってよい古さの上限（2026-12-03 統括役の頼み①: 段を下げた事が効く遅れに上限）。これより古い時は冷えた時と同じく待つ */
+export const STALE_MAX_MS = 5 * 60_000;
+/** 裏の読み直しの時間切れ（統括役の頼み②: 止まった1本が残り続けない） */
+export const REFRESH_TIMEOUT_MS = 4_000;
+/** 前に読めた表（無い・5分より古い時は null）。時間切れの時の落とし所に使う */
+export function lastKnownOverrides(nowMs = Date.now()): RolloutOverride[] | null { return cache && nowMs - cache.at <= STALE_MAX_MS ? cache.rows : null; }
+/** 試験用: 控えを消す・置く */
+export function __setRolloutCacheForTest(c: { at: number; rows: RolloutOverride[] } | null): void { cache = c; refreshing = null; }
+
+/** opts.fresh: 控えを使わず必ず読み直す（見張りの cron rollout-watch 用・統括役の頼み③: 古い段から1段下げを書かない） */
+export async function loadRolloutOverrides(nowMs = Date.now(), opts?: { fresh?: boolean }): Promise<RolloutOverride[]> {
   if (typeof window !== "undefined") return [];
   if (String(process.env.ROLLOUT_OVERRIDES ?? "").trim().toLowerCase() === "off") return [];
+  if (opts?.fresh) return fetchRolloutOverrides(nowMs);
   if (cache && nowMs - cache.at < 60_000) return cache.rows;
+  if (rolloutStaleOk()) {
+    // 読み直しは1本だけ（先読みと番の読みを重ねない）。前の行は読み直しを始める前に控える（読み直しの同期の部分が控えを書き換えるため）。
+    //   5分より古い行は返さず読み直しを待つ（呼ぶ側の loadOverridesSafe が冷えた時と同じく最大 1.5秒で切る）
+    const prevRows = lastKnownOverrides(nowMs);
+    if (!refreshing) refreshing = withTimeout(fetchRolloutOverrides(nowMs), REFRESH_TIMEOUT_MS).finally(() => { refreshing = null; });
+    return prevRows ?? refreshing;
+  }
+  return fetchRolloutOverrides(nowMs);
+}
+/** 読み直しが REFRESH_TIMEOUT_MS を越えたら前の控え（無ければ空）で終える＝止まった1本を残さない（控えは書き換えない） */
+export function withTimeout(p: Promise<RolloutOverride[]>, ms: number): Promise<RolloutOverride[]> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const t = new Promise<RolloutOverride[]>((res) => { timer = setTimeout(() => res(cache?.rows ?? []), ms); });
+  return Promise.race([p, t]).finally(() => { if (timer) clearTimeout(timer); });
+}
+async function fetchRolloutOverrides(nowMs: number): Promise<RolloutOverride[]> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) { if (!cache) console.warn("[rollout] SUPABASE_SERVICE_ROLE_KEY が無い → rollout_overrides を読まず env だけで段を決める"); cache = { at: nowMs, rows: [] }; return []; }
   try {

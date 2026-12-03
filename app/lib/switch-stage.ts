@@ -9,12 +9,14 @@
 // 今と同じ答えになる理由: rollout.stageOf は `<NAME>=on` を all・`=off` を off と読み、表が空で `<NAME>_STAGE` が無ければ env だけで決まる。
 //   既定 on の部品（`!== "off"`）は defaultStage=all で、既定 off の部品（`=== "on"`）は defaultStage=off で、今の読み手と同じ答え（テストで env の組すべてを比べる）。
 import { AsyncLocalStorage } from "node:async_hooks";
-import { stageOn, loadRolloutOverrides, type RolloutOverride, type Stage } from "./rollout";
+import { stageOn, loadRolloutOverrides, lastKnownOverrides, rolloutStaleOk, type RolloutOverride, type Stage } from "./rollout";
 
 type Env = Record<string, string | undefined>;
 export type SwitchStageCtx = { conversationId: string | null; overrides: RolloutOverride[]; loadedAt: number; fellBack: boolean };
 const als = new AsyncLocalStorage<SwitchStageCtx>();
 export const PREPARE_TIMEOUT_MS = 300;
+/** 冷えた起動の1回目だけの待ち（ROLLOUT_STALE_OK=on の時・2026-12-03 作業員D）。手元の実測で冷えた表の読みは 0.4〜1.2秒 */
+export const COLD_PREPARE_TIMEOUT_MS = 1500;
 
 /** 段階で読む名簿（rollout-watch が見張る・移した順に足す）。defaultStage はコードの既定（今の読み手の既定と同じにする） */
 export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage; codeDefaultOnDay?: string }> = [
@@ -157,14 +159,31 @@ export function codeDefaultOnDayOf(name: string): string | null {
 }
 
 /** 表を読む（時間切れ・失敗は空＝env だけ）。純粋に近い形で試せるように読み手を渡せる */
-export async function loadOverridesSafe(load: () => Promise<RolloutOverride[]> = () => loadRolloutOverrides(), timeoutMs = PREPARE_TIMEOUT_MS): Promise<{ rows: RolloutOverride[]; fellBack: boolean }> {
+export async function loadOverridesSafe(
+  load: () => Promise<RolloutOverride[]> = () => loadRolloutOverrides(),
+  timeoutMs = PREPARE_TIMEOUT_MS,
+  // 2026-12-03 作業員D: 時間切れ・失敗の時、前に読めた表があればそれを使う（ROLLOUT_STALE_OK=on の時だけ渡す・既定は今まで通り空）
+  lastKnown: () => RolloutOverride[] | null = () => (rolloutStaleOk() ? lastKnownOverrides() : null),
+): Promise<{ rows: RolloutOverride[]; fellBack: boolean }> {
   let timer: ReturnType<typeof setTimeout> | null = null;
+  const fallback = () => { const k = lastKnown(); return { rows: k ?? [], fellBack: true }; };
+  // 冷えた起動（前に読めた表がまだ無い）の1回目だけ、待ちを COLD_PREPARE_TIMEOUT_MS まで延ばす（その実体の最初の1番だけ・2番目からは控えをすぐ返す）
+  const waitMs = rolloutStaleOk() && lastKnownOverrides() === null && timeoutMs === PREPARE_TIMEOUT_MS ? COLD_PREPARE_TIMEOUT_MS : timeoutMs;
   try {
-    const timeout = new Promise<null>((res) => { timer = setTimeout(() => res(null), timeoutMs); });
+    const timeout = new Promise<null>((res) => { timer = setTimeout(() => res(null), waitMs); });
     const rows = await Promise.race([load().catch(() => null), timeout]);
-    return rows ? { rows, fellBack: false } : { rows: [], fellBack: true };
-  } catch { return { rows: [], fellBack: true }; } finally { if (timer) clearTimeout(timer); }
+    return rows ? { rows, fellBack: false } : fallback();
+  } catch { return fallback(); } finally { if (timer) clearTimeout(timer); }
 }
+/**
+ * 冷えた起動の1回目（控えがまだ無い）の抜けを無くす先読み: サーバーでこのモジュールが読み込まれた時に表を1回読み始める（待たない）。
+ * ROLLOUT_STALE_OK=on の時だけ（画面・鍵の無い所では loadRolloutOverrides が何もしない）
+ */
+export function prefetchRolloutOverrides(): void {
+  if (typeof window !== "undefined" || !rolloutStaleOk()) return;
+  void loadRolloutOverrides().catch(() => undefined);
+}
+prefetchRolloutOverrides();
 
 /** 番の入口で1回: 会話 id と表を読んで入れ物の中身を作る（同じ番の中で2回目は読まず今の物を返す）。
  *  入れ物に入れるのは呼んだ側で enterSwitchStage(await loadSwitchStageCtx(id)) と書く（async の関数の中の enterWith は await の後だと呼んだ側に届かないため） */
