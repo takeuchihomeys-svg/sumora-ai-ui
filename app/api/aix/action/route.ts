@@ -515,11 +515,11 @@ async function getPropertyKnowledge(conversationId?: string, customerContext?: s
   }
   const parts: string[] = [];
   if ((diffLearned?.length ?? 0) > 0)
-    parts.push("【🔴 過去の修正パターン（必ず守る）】\n" + (diffLearned as KRow[]).map(r => `・${r.title}: ${neutralizeWaitedInExample(r.content)}`).join("\n"));
+    parts.push("【🔴 過去の修正パターン（必ず守る）】\n" + (diffLearned as KRow[]).map(r => `・${r.title}: ${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`).join("\n"));
   if ((stateKnowledge?.length ?? 0) > 0)
-    parts.push("【物件オススメのノウハウ】\n" + (stateKnowledge as KRow[]).map(r => `・${neutralizeWaitedInExample(r.content)}`).join("\n"));
+    parts.push("【物件オススメのノウハウ】\n" + (stateKnowledge as KRow[]).map(r => `・${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`).join("\n"));
   if (vectorExtras.length > 0)
-    parts.push("【📍 このお客様の状況に関連するノウハウ（RAG）】\n" + vectorExtras.map(r => `・${neutralizeWaitedInExample(r.content)}`).join("\n"));
+    parts.push("【📍 このお客様の状況に関連するノウハウ（RAG）】\n" + vectorExtras.map(r => `・${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`).join("\n"));
   return parts.join("\n\n");
 }
 
@@ -660,22 +660,22 @@ async function getKnowledgeForState(states: string[], actionType?: string, conve
     const parts: string[] = [];
     if (sortedDiff.length > 0) {
       parts.push("【🔴 過去の修正パターン（必ず守る）】\n" +
-        sortedDiff.map(r => `・${r.title}: ${neutralizeWaitedInExample(r.content)}`).join("\n"));
+        sortedDiff.map(r => `・${r.title}: ${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`).join("\n"));
     }
     if (sortedOther.length > 0) {
       parts.push("【📚 ノウハウ・鉄則（言い回し・表現の参考にすること。ただし上記の【構成】ルールと矛盾する場合は【構成】ルールを最優先にすること）】\n" +
-        sortedOther.map(r => `・${neutralizeWaitedInExample(r.content)}`).join("\n"));
+        sortedOther.map(r => `・${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`).join("\n"));
     }
     if ((editExamples?.length ?? 0) > 0) {
       parts.push("【✏️ スタッフが実際に改善した送信例（この質感・表現を目指すこと。ただし上記の【構成】ルールを最優先にすること）】\n" +
         (editExamples as { template_text: string }[])
-          .map((r, i) => `[改善例${i + 1}]\n${safeSlice(r.template_text, 250)}`)
+          .map((r, i) => `[改善例${i + 1}]\n${safeSlice(maskExampleForPrompt(r.template_text), 250)}`)
           .join("\n\n"));
     }
     // HIGH-05: テンプレート修正学習ルール注入
     if ((adaptRules?.length ?? 0) > 0) {
       parts.push("【📘 テンプレート修正学習ルール（テンプレ活用時の改善パターン — テンプレを使う場合は必ず参照）】\n" +
-        (adaptRules as { rule_text: string; category: string }[]).map(r => `・[${r.category}] ${r.rule_text}`).join("\n"));
+        (adaptRules as { rule_text: string; category: string }[]).map(r => `・[${r.category}] ${maskExampleForPrompt(r.rule_text)}`).join("\n"));
     }
     // adaptation_improvement_rules の使用記録（after()でレスポンス返却後も実行保証）
     // used_count 専用 RPC がない場合は updated_at をタッチして「最後に使われた日時」を記録する
@@ -695,7 +695,7 @@ async function getKnowledgeForState(states: string[], actionType?: string, conve
     // F04: pgvector で追加取得した文脈関連ルール
     if (vectorExtras.length > 0) {
       parts.push("【🔍 この顧客メッセージへの関連ルール（文脈検索）】\n" +
-        vectorExtras.map(r => `・${neutralizeWaitedInExample(r.content)}`).join("\n"));
+        vectorExtras.map(r => `・${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`).join("\n"));
     }
     return parts.length > 0 ? "\n\n" + parts.join("\n\n") : "";
   } catch (e) {
@@ -1471,7 +1471,7 @@ async function getAdaptImprovementRules(actionType: string): Promise<string> {
         }
       });
     }
-    return rules.map((r) => `・${r.rule_text}`).join("\n");
+    return rules.map((r) => `・${maskExampleForPrompt(r.rule_text)}`).join("\n");
   } catch (e) {
     console.error("[aix/action] getAdaptImprovementRules失敗:", e);
     return ""; // ルール取得失敗は生成自体を止めない
@@ -6703,7 +6703,7 @@ M/D（曜日）HH:MM〜HH:MM
       const knowledgeText = (checkKnowledge || []).length > 0
         ? "\n\n【スモラのノウハウ（必ず従うこと）】\n" +
           (checkKnowledge as { category: string; content: string }[])
-            .map((r) => `・[${r.category}] ${neutralizeWaitedInExample(r.content)}`)
+            .map((r) => `・[${r.category}] ${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`)
             .join("\n")
         : "";
 

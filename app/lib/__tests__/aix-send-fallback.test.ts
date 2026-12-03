@@ -34,6 +34,8 @@ const GOOD = '{"intro":"YUMAさんお世話になっております！！","pick
   });
   const route = readFileSync(join(__dirname, "..", "..", "api", "aix", "action", "route.ts"), "utf8");
   await t("配線: 手本の本文とお客様の発言は全部伏せてから載せる", () => !/neutralizeWaitedInExample\((?:r|e)\.sent_reply\)/.test(route) && !route.includes("${r.customer_message}") && route.includes("maskExampleForPrompt(e.customer_message)"));
+  await t("配線: スタッフが直した AIX の実例・学習ルールも伏せてから載せる（D の2回目の確かめで名前が残った道）", () => route.includes("safeSlice(maskExampleForPrompt(r.template_text), 250)") && route.includes("${maskExampleForPrompt(r.rule_text)}") && !/\$\{r\.rule_text\}/.test(route));
+  await t("配線: ナレッジ（ai_reply_knowledge・10/09 以降の行は伏せていない）も伏せてから載せる", () => !route.includes("neutralizeWaitedInExample(r.content)") && route.includes("neutralizeWaitedInExample(maskExampleForPrompt(r.content))"));
   await t("配線: 物件ピックアップした の JSON が空の時だけ出口の守り", () => route.includes("const sfb = !message_text.trim() ? await") && route.includes("materialLines: [tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, tiersReason.guidance]"));
 
   console.log(`aix-send-fallback: ${ok} OK / ${ng} NG`);
