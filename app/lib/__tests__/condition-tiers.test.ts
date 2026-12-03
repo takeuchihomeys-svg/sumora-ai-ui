@@ -200,6 +200,29 @@ console.log("■ L2 の station-direct でつないだ言い方（①②③⑤�
   const h2 = readAreaPhrases("バス・トイレ別、梅田まで電車で20分").find((x) => x.kind === "ride_minutes");
   t("駅でない語の並び（バス・トイレ）は起点にしない", !!h2 && h2.base.length === 1, h2);
 }
+{
+  // C の読み直しの穴（12/03・実物の字）: 単位の無い数を欄の単位で読む（CONDITION_TIERS_BARE_UNITS）
+  const ONB = { PROPERTY_CONDITION_TIERS: "on", CONDITION_TIERS_BARE_UNITS: "on" };
+  const r = readRent("15〜17", { bareUnits: true }).parts;
+  t("dbe2cf9c 家賃「15〜17」は 15万〜17万", r[0]?.norm.yenMin === 150000 && r[0]?.norm.yenMax === 170000, r);
+  t("スイッチ off の家賃「15〜17」は今まで通り読まない", readRent("15〜17").parts.length === 0);
+  t("家賃「~10万円以内(諸々込みで)」は変えない", readRent("~10万円以内", { bareUnits: true }).parts[0]?.norm.yenMax === 100000);
+  t("家賃「80000」は変えない（4桁以上は円）", readRent("80000", { bareUnits: true }).parts[0]?.norm.yenMax === 80000);
+  const fp = readFloorPlan("45以上　1LDK以上", { bareUnits: true }).parts;
+  t("dbe2cf9c 広さ「45以上　1LDK以上」は 45㎡以上と 1LDK", fp.some((p) => p.item === "floor_area" && p.norm.sqm === 45) && fp.some((p) => p.item === "floor_plan" && p.norm.plans?.[0] === "1LDK"), fp);
+  t("スイッチ off の「45以上」は今まで通り広さにしない", !readFloorPlan("45以上　1LDK以上").parts.some((p) => p.item === "floor_area"));
+  t("4af14d77「寝るだけなので広さにこだわりなし」は読めない字にしない", readFloorPlan("寝るだけなので広さにこだわりなし").unread.length === 0);
+  const f1 = analyzeSumoraForm("（ご希望のお部屋探しご条件）\n①【ご入居の時期】⇒1月\n②【ご希望の家賃（◯万円〜◯万円）】⇒15〜17\n③【希望の広さ・間取り】⇒45以上　1LDK以上\n⑤【ご希望のエリア・駅名】⇒梅田\n⑦【初期費用の限度額】⇒10〜20");
+  const c1 = buildConditionTiers({ form: f1.values, env: ONB });
+  const ic = c1?.parts.find((p) => p.item === "initial_cost");
+  t("dbe2cf9c 初期費用「10〜20」は 10万〜20万", ic?.norm?.yenMin === 100000 && ic?.norm?.yenMax === 200000, ic);
+  t("dbe2cf9c の段の家賃の上限は 17万（広さ 45㎡ は第一の希望の部品＝段の下限にはしない・今の決まりのまま）", c1?.tiers[0]?.rent_max === 170000 && !!c1?.parts.some((p) => p.item === "floor_area" && p.norm?.sqm === 45), c1?.tiers);
+  const c0 = buildConditionTiers({ form: f1.values, env: ON });
+  t("スイッチ off は初期費用の数を作らない（今まで通り）", !c0?.parts.find((p) => p.item === "initial_cost")?.norm?.yenMax);
+  const f2 = analyzeSumoraForm("（ご希望のお部屋探しご条件）\n②【ご希望の家賃（◯万円〜◯万円）】⇒~10万円以内(諸々込みで)\n③【希望の広さ・間取り】⇒1DK / 1LDK\n⑤【ご希望のエリア・駅名】⇒梅田\n⑦【初期費用の限度額】⇒20~24");
+  const ic2 = buildConditionTiers({ form: f2.values, env: ONB })?.parts.find((p) => p.item === "initial_cost");
+  t("3623ee42 初期費用「20~24」は 20万〜24万", ic2?.norm?.yenMin === 200000 && ic2?.norm?.yenMax === 240000, ic2);
+}
 
 console.log(`\n結果: ${ok} OK / ${ng} NG`);
 if (ng) process.exit(1);
