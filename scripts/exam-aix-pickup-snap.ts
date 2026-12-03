@@ -52,6 +52,7 @@ async function pickupSnapOf(q: AixQuestion): Promise<{ ids: number[]; rows: unkn
     .gte("sent_at", new Date(at - 30 * 60_000).toISOString()).lte("sent_at", new Date(at + 10 * 60_000).toISOString())
     .order("sent_at", { ascending: true }).order("rank", { ascending: true }).limit(20);
   let list = [...((rows ?? []) as Array<Record<string, unknown>>)];
+  let imageFixed = false;
   // 物件オススメ（1件）: 送った束の中から、送った文（正解）か押下の物件名に名前が出る1件だけ（束の送付の印が無い時はその番より前の行から探す）
   if (q.aixType === "property_recommendation") {
     const norm = (s: unknown) => String(s ?? "").normalize("NFKC").replace(/\s+/g, "");
@@ -65,6 +66,16 @@ async function pickupSnapOf(q: AixQuestion): Promise<{ ids: number[]; rows: unkn
       hit = byName.length ? [byName[0]] : [];
     }
     list = hit;
+    // 2026-12-03 作業員C: 番の作り（audit-r9s2 の画像を読む経路）は押下の近くの最初の画像を取る＝別の物件の画像のことがある（5問中3問・Claude が別の物件名を書いた）。
+    //   送った画像の読み（sent_image_properties）でこの行と同じ名前の画像に差し替える。見つからなければ写さない
+    if (list.length === 1) {
+      const { data: si } = await sb.from("sent_image_properties").select("image_url, property_name, room_no, created_at").eq("conversation_id", conv)
+        .gte("created_at", new Date(at - 30 * 60_000).toISOString()).lte("created_at", new Date(at + 30 * 60_000).toISOString()).limit(40);
+      const want = norm(list[0].property_name);
+      const img = ((si ?? []) as Array<{ image_url: string; property_name: string | null }>).find((r) => { const n = norm(r.property_name); return n.length >= 3 && (n.includes(want) || want.includes(n)); });
+      if (!img) return "送った画像の中にこの物件の画像が無い";
+      if (img.image_url !== q.body.image_url) { q.body = { ...q.body, image_url: img.image_url }; q.hash = questionHash(q); imageFixed = true; }
+    }
   }
   // --rows-from-sent-images: 売上サポの行が無い番（スタッフが手で探して送った束）は、AIX ツールが送った画像から読んだ事実（sent_image_properties.facts）で行の形を組む。
   //   ⚠ 本番の道ではない（本番は売上サポの行がある時だけ材料が届く）＝部品が働いた時の合い方を測るためだけ。id は 900000000＋の仮の番号・notes に残す
@@ -111,6 +122,7 @@ async function pickupSnapOf(q: AixQuestion): Promise<{ ids: number[]; rows: unkn
       notes.push("段は今の登録の行と会話から組んだ（その番の後の発言が入りうる）");
     }
   } else notes.push("お客様の行なし（段なし）");
+  if (imageFixed) notes.push("画像を送った画像の読みでこの物件の物に差し替えた（番の作りの画像の取り違え）");
   if (trim !== null) notes.push(`画像 ${imgN} 枚を物件の画像 ${trim} 枚に合わせた（image_count）`);
   return { ids: list.map((r) => Number(r.id)), rows: m.v as unknown[], tiers, notes, secondPlans, trim };
 }
