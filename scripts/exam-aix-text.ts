@@ -18,6 +18,7 @@
 //   直した後:     npx tsx --env-file=.env.local scripts/exam-aix-text.ts --label=fix1（今の作業ツリー・main の控えで同じ要求は呼ばない）
 //   下見（呼ばない）: … --plan（main の答えの控えと録音だけで流す＝入力が main と違う問題を数える・$0）
 //   絞る: --only=<id,…> --buttons=見積書,待ち合わせ --kinds=aix,second ／ 判定: --judge=lazy|full|off ／ 会話: --conv=YUMA4
+//   2026-12-03 作業員C: --prefetch-ledger＝物件オススメの画像の台帳を押す前に読んでおく（本番の AIX_IMAGE_LEDGER_PREFETCH の代わり・AIX_PROPERTY_FACTS_LEDGER の測り）。--only は問題の id を全部書く（例 property_send:aix:37c9da0a）
 //   採点し直し（物差しを直した時・LLM なし）: … --rescore=baseline ／ --rescore=<結果の json>
 //   その番の時点の写しで（2026-10-28）: 先に scripts/exam-aix-text-snap.ts（q.snap を作る）→ … --snap [--vs=<前の結果の json か label>]
 //     写し＝条件の文字・登録の条件・売上サポの行・送った資料の読み・AIX の履歴・ブレインの判断の要点（入口は試験の会話の時だけ読む app/lib/exam-test-snapshot.ts）。
@@ -71,13 +72,15 @@ const AIX_ENTRIES = ["app/api/aix/action/route.ts", "app/api/aix-template-genera
 const git = (a: string[]) => { try { return execFileSync("git", a, { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }).toString().trim(); } catch { return ""; } };
 
 /** 問題に写したその番の時点の材料（scripts/exam-aix-text-snap.ts） */
-type QSnap = { cut?: string; customerConditions?: string; testPropertyCustomer?: Record<string, unknown>; testSnapshot?: Record<string, unknown>; testBrainMeta?: Record<string, unknown>; notes?: string[] };
+type QSnap = { pickupIds?: number[]; cut?: string; customerConditions?: string; testPropertyCustomer?: Record<string, unknown>; testSnapshot?: Record<string, unknown>; testBrainMeta?: Record<string, unknown>; notes?: string[] };
 /** --snap の時、入口に渡す本文へ写しを足す（入口は isTestModeAllowed＋テスト専用の会話の時だけ読む） */
 function withSnap(q: AixQuestion, body: Record<string, unknown>): Record<string, unknown> {
   const sn = (q as AixQuestion & { snap?: QSnap }).snap;
   if (!SNAP || !sn) return body;
   const out: Record<string, unknown> = { ...body, ...(sn.testSnapshot ? { testSnapshot: sn.testSnapshot } : {}), ...(sn.testBrainMeta ? { testBrainMeta: sn.testBrainMeta } : {}), ...(sn.testPropertyCustomer ? { testPropertyCustomer: sn.testPropertyCustomer } : {}) };
   if (sn.customerConditions) { if (q.route === "aix/action") out.customer_conditions ??= sn.customerConditions; else out.customerConditions ??= sn.customerConditions; }
+  // 2026-12-03 作業員C: 送った物件の id（scripts/exam-aix-pickup-snap.ts の写し）。入口は testSnapshot.pickupRows から行を読む（画像の枚数と同じ数の時だけ）
+  if (q.route === "aix/action" && Array.isArray(sn.pickupIds) && sn.pickupIds.length) out.pickup_ids ??= sn.pickupIds;
   return out;
 }
 type Row = AixRow & { picker: string | null; rep: number; llmCalls: CallRef[]; ms: number; error?: string; /** 日付をずらした日数（採点し直しも同じだけずらす） */ shiftDays?: number };
@@ -291,6 +294,10 @@ async function main() {
         text = buildApplicationFormat(q.body.living_type === "shared" ? "shared" : "single", q.body.guarantor_kind === "guarantor" ? "guarantor" : "emergency");
       } else if (q.route === "aix/action") {
         const body = withSnap(q, { ...q.body, conversation_id: CONV, customer_name: "YUMA", testFlags: { rules_r9: "off" } });
+        // 2026-12-03 作業員C: --prefetch-ledger＝本番の AIX_IMAGE_LEDGER_PREFETCH（画像を付けた時に台帳を先に読む）の代わりに、押す前に同じプロセスで台帳を読んでおく（物件オススメの画像だけ・on と off の両方で同じ）
+        if (process.argv.includes("--prefetch-ledger") && q.aixType === "property_recommendation" && typeof q.body.image_url === "string") {
+          try { await (await import("@/app/lib/image-read-ledger")).loadOrReadLedger(String(q.body.image_url), { conversationId: CONV }); } catch { /* 読めなければ今まで通り */ }
+        }
         const res = await workAsyncStorage.run(store, () => aixPost(new Request("http://localhost/api/aix/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) as never)) as Response;
         const j = await res.json().catch(() => ({})) as Record<string, unknown>;
         text = String((q.aixType === "estimate_sheet" ? j.coverLetter : j.message_text) ?? "");

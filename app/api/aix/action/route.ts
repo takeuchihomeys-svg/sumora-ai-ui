@@ -126,6 +126,7 @@ import { resolveViewingThread, buildViewingThreadBlock, stripEstimatePromiseLine
 // 2026-09-27 竹内: テスト用の会話（YUMA）は学習に入れない（一覧は test-conversations.ts の1か所）
 import { isTestConversation, isTestOnlyConversation } from "@/app/lib/test-conversations";
 import { isTestModeAllowed } from "@/app/lib/llm-test-mode";
+import { examPickupRowsByIds, examTiersDeps } from "@/app/lib/exam-test-snapshot";
 import { checkResultNameGuardOn, checkResultNameMaterial, estimateHeadName } from "@/app/lib/check-result-name-guard";
 import { checkRequestFocusOn, checkRequestFocus } from "@/app/lib/check-request-focus";
 // 9巡目（10/08）: 学習ルールの総点検（rules-review-r9）を testFlags.rules_r9（off／on／stage2）で DB を変えずに重ねる。テストの会話・本番でない環境だけ
@@ -2590,6 +2591,7 @@ async function handleAction(request: NextRequest): Promise<Response> {
       const ids = (body.pickup_ids as unknown[]).map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0).slice(0, 20);
       const imgCount = action === "property_send" ? (Array.isArray(image_urls) ? (image_urls as unknown[]).length : 0) : (image_url ? 1 : 0);
       if (ids.length === 0 || ids.length !== imgCount) return [];
+      const examRows = examPickupRowsByIds<PickupRowForFacts>(body, conversationId, ids); if (examRows) return examRows; // 2026-12-03 作業員C: 試験の写し（テスト専用の会話＋テストの印の時だけ・本番は null）
       try {
         const { data } = await supabase.from("property_pickups").select("id, property_name, summary_text, image_lines, location, pdf_text, terms, verdict, reason_codes, equipment")
           .in("id", ids).eq("conversation_id", conversationId);
@@ -2676,7 +2678,7 @@ async function handleAction(request: NextRequest): Promise<Response> {
       } catch { return ""; }
     })();
     // 2026-12-02 作業員A（竹内さん「今から優先」・PROPERTY_CONDITION_TIERS 既定 off）: 第二の段でも探して送る時に2通目で理由（「〜も含めて」）が書けるよう、段を理由の材料に（②の条件は検索した条件のまま）
-    const tiersReason = await (await import("@/app/lib/pickup-tiers-reason")).pickupTiersReasonFor(supabase, { action: String(action), customerId: resolvedPCID ? String(resolvedPCID) : null, layouts: [...searchedLayoutsForTiers, ...pickupFacts.map((f) => f.layout)], conversationId: conversationId ? String(conversationId) : null, snap: conditionsSnapshot, wards: pickupWards, sentLayouts: pickupFacts.map((f) => f.layout), imageUrls: Array.isArray(image_urls) ? (image_urls as unknown[]).filter((x): x is string => typeof x === "string") : [] });
+    const tiersReason = await (await import("@/app/lib/pickup-tiers-reason")).pickupTiersReasonFor(supabase, { action: String(action), customerId: resolvedPCID ? String(resolvedPCID) : null, layouts: [...searchedLayoutsForTiers, ...pickupFacts.map((f) => f.layout)], conversationId: conversationId ? String(conversationId) : null, snap: conditionsSnapshot, wards: pickupWards, sentLayouts: pickupFacts.map((f) => f.layout), imageUrls: Array.isArray(image_urls) ? (image_urls as unknown[]).filter((x): x is string => typeof x === "string") : [] }, examTiersDeps(body, conversationId)); // 試験の写しの段（2026-12-03 作業員C・本番は undefined）
     const mustSendNote = await (async (): Promise<string> => {
       if ((action !== "property_send" && action !== "property_recommendation") || !resolvedPCID) return "";
       try {
@@ -3195,6 +3197,7 @@ ${SMORA_COMMON_RULES}`;
       // 2026-12-03 作業員A（#476・AIX_PROPERTY_FACTS_LEDGER 既定 off）: 売上サポの行が無い物件オススメは、この押下で読んだ台帳の設備の言葉だけを事実の行に（読み終わっている時だけ・待たない・行がある時は今のまま）
       const recLedgerFactsNote = (await import("@/app/lib/property-facts-line")).ledgerFactsNote((await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0);
       conditionsSnapshot.ledger_facts = (await import("@/app/lib/property-facts-line")).ledgerFactsMark((await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0);
+      if (isTestModeAllowed(process.env) && (process.env.LLM_TEST_MODE || process.env.LLM_TEST_FINAL_CLAUDE)) console.log(JSON.stringify({ tag: "exam:rec-ledger-settled", conversationId, settled: !!(await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), sinceStartMs: Date.now() - recLedgerT0, noteLen: recLedgerFactsNote.length })); // 2026-12-03 作業員C: 試験の時だけ（文を作る時に台帳が読み終わっているか）
       const userText = `お客様名は「${name}」です。お客様名は「${name}」をそのまま使うこと（すでに「さん」付きのため「さん」を重ねない・助詞の後でも省略禁止）。\n${name}へのオススメ物件メッセージを作成してください。${conditionsText ? `\n\nお客様の希望条件:\n${conditionsText}` : ""}${summaryNoteForRec}${pspGuidanceNote}${recAppeal.note}${recLedgerFactsNote}${patternHintsNote}${extra_input ? `\n追加情報: ${extra_input}` : ""}${recTemplateOk ? templateSampleNote + templateStructureNote : ""}${openingPointNote}${moveOutNote}${simpleModeNote}${skipConfirmationNote}${newArrivalNote}${situationNote}${scenarioNote}`;
 
       const knowledgeSection = knowledge ? `\n\n【物件オススメ時のノウハウ】\n${knowledge}` : "";
