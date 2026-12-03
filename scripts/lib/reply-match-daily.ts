@@ -1,0 +1,164 @@
+// scripts/lib/reply-match-daily.ts — 返信の一致の毎日の物差し（竹内さん本人の返信の番・30日と90日）（純関数・DB/LLM なし）
+//
+// 2026-12-03 作業員L 2代目（竹内さん 12/03「つくる」・統括役の頼み・CLAUDE.md「返信は100%一致が目標」の物差し）:
+//   新しく作らず、見張り（line_watch_turns）が番ごとに既に付けている物を数える＝費用 0:
+//     verdict（same／same_meaning／partial／different）・verdict_detail（書き手 staff_writer・理由 reason・言った事 draft_acts/staff_acts/missing_acts/extra_acts・
+//     事実 facts.conflict/draftOnly/staffOnly）・ブレインの道 brain_reply_mode・最後の下書き draft_last・竹内さんの実送信 staff_texts／押した AIX staff_aix。
+//   数える番: 書き手が竹内さん（verdict_detail.staff_writer＝takeuchi・端末で確かな物）・テストの会話と申込以降（reason out_of_scope・状態）は外す・
+//     判定の対象外の理由（窓が閉じていない・重複・内覧の後のお礼・前の約束の AIX だけ・スタッフが送っていない 等）も外す。
+//   ① 判断の一致: 竹内さんが返信（手打ちだけ）か AIX かと、AI（ブレイン）の道が同じか（約束の返信→その AIX を直接＝two_stage_fulfilled は一致）
+//   ② 中身の一致: 返信の番で AI も返信・下書きがある番の verdict（same・same_meaning＝一致／partial／different）
+//   ③ 直しの量: 下書きと実送信を edit-diff.classifyEdit で（none/tiny＝そのまま・small＝少し・large＝大きく・rewrite＝使わなかった）・下書きなしは別に数える
+//   ④ 外れの元（CLAUDE.md の3つ）: 材料が届いていない（竹内さんだけが書いた事実・食い違う事実＝facts.staffOnly／conflict）／場面・決まりの読み違い
+//     （言った事の違い＝missing_acts／extra_acts・AI だけが書いた事実 draftOnly・聞き返しの有無 ask・AI は AIX で竹内さんは返信）／AIX の番を返信にした（竹内さんは AIX・AI は返信）／分けられない物は未分類
+//   一番の数（返信の一致）＝竹内さんの返信の番のうち、AI も返信で中身が一致した割合（100% が目標）
+import { classifyEdit } from "../../app/lib/edit-diff";
+import { DRAFT_SKIP_STATUSES } from "../../app/lib/conversation-status";
+
+export type WatchTurn = {
+  conversation_id: string;
+  customer_turn_at: string;
+  conv_status?: string | null;
+  verdict: string | null;
+  verdict_detail: Record<string, unknown> | null;
+  brain_reply_mode?: string | null;
+  draft_last?: string | null;
+  staff_texts?: unknown;
+  staff_aix?: unknown;
+};
+export type Cause = "material" | "scene" | "aix_as_reply" | "unclassified";
+export const CAUSE_JA: Record<Cause, string> = { material: "材料が届いていない", scene: "場面・決まりの読み違い", aix_as_reply: "AIX の番を返信にした", unclassified: "未分類" };
+export type EditBucket = "asis" | "minor" | "major" | "unused";
+export const EDIT_JA: Record<EditBucket, string> = { asis: "そのまま", minor: "少し直した", major: "大きく直した", unused: "使わなかった" };
+
+/** 数えない理由（見張りの判定の対象外・申込以降） */
+export const SKIP_REASONS: ReadonlySet<string> = new Set(["pending", "duplicate_turn", "out_of_scope", "no_staff", "no_staff_out_of_topic", "no_brain", "no_reply_needed_same", "no_reply_needed_but_sent", "after_viewing_greeting", "promise_fulfilment_only"]);
+/** 申込以降の状態（conversation-status.DRAFT_SKIP_STATUSES の8つ・見張りの out_of_scope と同じ線） */
+export const POST_APPLY_STATUSES: ReadonlySet<string> = DRAFT_SKIP_STATUSES;
+
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const textsOf = (v: unknown): string[] => arr(v).map((x) => (typeof x === "string" ? x : String((x as { text?: unknown })?.text ?? ""))).filter((s) => s.trim());
+
+export type TurnClass = {
+  key: string;
+  writerTakeuchi: boolean;
+  skip: string | null;
+  /** 竹内さんの道 */
+  staffRoute: "reply" | "aix" | null;
+  aiRoute: "reply" | "aix";
+  judgeMatch: boolean | null;
+  /** 返信の番（竹内さんが手打ちだけ）の時の中身 */
+  content: "match" | "partial" | "different" | null;
+  edit: EditBucket | "no_draft" | null;
+  sim: number | null;
+  cause: Cause | null;
+};
+
+/** 1つの番を分ける（純関数） */
+export function classifyTurn(t: WatchTurn, isTest: (cid: string) => boolean = () => false): TurnClass {
+  const vd = (t.verdict_detail ?? {}) as Record<string, unknown>;
+  const reason = String(vd.reason ?? "");
+  const key = `${String(t.conversation_id).slice(0, 8)}@${t.customer_turn_at}`;
+  const writerTakeuchi = vd.staff_writer === "takeuchi";
+  const aiRoute: "reply" | "aix" = t.brain_reply_mode === "aix" || vd.path === "AIX" ? "aix" : "reply";
+  const base: TurnClass = { key, writerTakeuchi, skip: null, staffRoute: null, aiRoute, judgeMatch: null, content: null, edit: null, sim: null, cause: null };
+  if (isTest(t.conversation_id)) return { ...base, skip: "test" };
+  if (!t.verdict || t.verdict === "na") return { ...base, skip: reason || "na" };
+  if (SKIP_REASONS.has(reason)) return { ...base, skip: reason };
+  if (POST_APPLY_STATUSES.has(String(t.conv_status ?? ""))) return { ...base, skip: "post_apply" };
+  const staffAix = arr(vd.staff_aix).length > 0 || arr(t.staff_aix).length > 0;
+  const staffTexts = textsOf(t.staff_texts);
+  const staffRoute: "reply" | "aix" | null = staffAix ? "aix" : staffTexts.length ? "reply" : null;
+  if (!staffRoute) return { ...base, skip: "no_staff_send" };
+  // ① 判断: 約束の返信→その AIX を直接（決まりどおり）は一致
+  const judgeMatch = reason === "two_stage_fulfilled" ? true : staffRoute === aiRoute;
+  let content: TurnClass["content"] = null, edit: TurnClass["edit"] = null, sim: number | null = null, cause: Cause | null = null;
+  if (staffRoute === "reply") {
+    const draft = String(t.draft_last ?? "").trim();
+    if (aiRoute === "reply") {
+      content = t.verdict === "same" || t.verdict === "same_meaning" ? "match" : t.verdict === "partial" ? "partial" : "different";
+      if (draft) { const d = classifyEdit(draft, staffTexts.join("\n")); sim = Math.round(d.sim * 100) / 100; edit = d.amount === "none" || d.amount === "tiny" ? "asis" : d.amount === "small" ? "minor" : d.amount === "large" ? "major" : "unused"; }
+      else edit = "no_draft";
+    }
+  }
+  // ④ 外れの元
+  const miss = !judgeMatch || (content !== null && content !== "match");
+  if (miss) {
+    // 事実の種類のうち name（名前）は見張りの判定でも数えない（line-watch-judge の factHard・fact_one_side と同じ）
+    const facts = (vd.facts ?? {}) as { conflict?: unknown; staffOnly?: unknown; draftOnly?: unknown };
+    const fk = (v: unknown) => arr(v).filter((k) => k !== "name");
+    if (!judgeMatch && staffRoute === "aix" && aiRoute === "reply") cause = "aix_as_reply";
+    else if (!judgeMatch) cause = "scene"; // AI は AIX・竹内さんは返信＝場面・決まりの読み違い
+    else if (fk(facts.staffOnly).length || fk(facts.conflict).length || vd.fact_diff === true) cause = "material";
+    else if (arr(vd.missing_acts).length || arr(vd.extra_acts).length) cause = "scene";
+    // 2026-12-03（30日の実物の未分類7番を読んで）: AI だけが書いた事実（facts.draftOnly・例 お金の話を竹内さんは言わなかった＝理由 fact_one_side）と
+    //   聞き返しの有無の違い（ask・理由 ask_diff）は、その場面で何を言うかの読み違い＝場面に数える
+    else if (fk(facts.draftOnly).length || (Array.isArray(vd.ask) && vd.ask.length === 2 && vd.ask[0] !== vd.ask[1])) cause = "scene";
+    else cause = "unclassified";
+  }
+  return { ...base, staffRoute, judgeMatch, content, edit, sim, cause };
+}
+
+const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
+export type ReplyMatchTally = {
+  days: number; turns: number; takeuchi: number; skipped: Record<string, number>;
+  scope: number; judgeMatch: number; judgeRate: number | null; aixAsReply: number; aixWhenReply: number;
+  replyTurns: number; replyMatch: number; replyRate: number | null;
+  contentN: number; content: { match: number; partial: number; different: number }; contentRate: number | null;
+  edit: Record<EditBucket | "no_draft", number>; editRate: Record<EditBucket, number | null>;
+  misses: number; causes: Record<Cause, number>;
+  examples: Partial<Record<Cause, string[]>>;
+};
+/** 窓の中の番を数える（純関数）。now から days 日 */
+export function tallyReplyMatch(turns: ReadonlyArray<WatchTurn>, days: number, nowMs: number, isTest?: (cid: string) => boolean): ReplyMatchTally {
+  const since = nowMs - days * 86_400_000;
+  const inWin = turns.filter((t) => { const x = Date.parse(t.customer_turn_at); return Number.isFinite(x) && x >= since && x <= nowMs; });
+  const cls = inWin.map((t) => classifyTurn(t, isTest));
+  const tk = cls.filter((c) => c.writerTakeuchi);
+  const skipped: Record<string, number> = {};
+  for (const c of tk) if (c.skip) skipped[c.skip] = (skipped[c.skip] ?? 0) + 1;
+  const sc = tk.filter((c) => !c.skip);
+  const reply = sc.filter((c) => c.staffRoute === "reply");
+  const replyMatch = reply.filter((c) => c.judgeMatch && c.content === "match").length;
+  const withContent = reply.filter((c) => c.content);
+  const edit = { asis: 0, minor: 0, major: 0, unused: 0, no_draft: 0 } as Record<EditBucket | "no_draft", number>;
+  for (const c of reply) if (c.edit) edit[c.edit]++;
+  const withDraft = edit.asis + edit.minor + edit.major + edit.unused;
+  const causes = { material: 0, scene: 0, aix_as_reply: 0, unclassified: 0 } as Record<Cause, number>;
+  const examples: Partial<Record<Cause, string[]>> = {};
+  for (const c of sc) if (c.cause) { causes[c.cause]++; const e = (examples[c.cause] ??= []); if (e.length < 5) e.push(c.key); }
+  const judgeMatch = sc.filter((c) => c.judgeMatch).length;
+  return {
+    days, turns: inWin.length, takeuchi: tk.length, skipped,
+    scope: sc.length, judgeMatch, judgeRate: pct(judgeMatch, sc.length),
+    aixAsReply: causes.aix_as_reply, aixWhenReply: reply.filter((c) => c.aiRoute === "aix").length,
+    replyTurns: reply.length, replyMatch, replyRate: pct(replyMatch, reply.length),
+    contentN: withContent.length, content: { match: withContent.filter((c) => c.content === "match").length, partial: withContent.filter((c) => c.content === "partial").length, different: withContent.filter((c) => c.content === "different").length },
+    contentRate: pct(withContent.filter((c) => c.content === "match").length, withContent.length),
+    edit, editRate: { asis: pct(edit.asis, withDraft), minor: pct(edit.minor, withDraft), major: pct(edit.major, withDraft), unused: pct(edit.unused, withDraft) },
+    misses: sc.filter((c) => c.cause).length, causes, examples,
+  };
+}
+
+/** quality_daily の行（scope=all・30d／90d の窓ごと） */
+export function replyMatchRows(ts: ReadonlyArray<ReplyMatchTally>, day: string, source = "scripts/audit-reply-match-daily.ts（作業員L 2代目）"): Array<{ day: string; metric: string; scope: string; value: number | null; n: number; source: string; detail: Record<string, unknown> }> {
+  const out: Array<{ day: string; metric: string; scope: string; value: number | null; n: number; source: string; detail: Record<string, unknown> }> = [];
+  for (const t of ts) {
+    const w = `${t.days}d`;
+    const put = (metric: string, value: number | null, n: number, detail: Record<string, unknown> = {}) => out.push({ day, metric: `reply_turn:${metric}_${w}`, scope: "all", value, n, source, detail });
+    put("match", t.replyRate, t.replyTurns, { writer: "takeuchi", match: t.replyMatch, takeuchi_turns: t.takeuchi, skipped: t.skipped });
+    put("judge", t.judgeRate, t.scope, { match: t.judgeMatch, ai_aix_when_reply: t.aixWhenReply, aix_as_reply: t.aixAsReply });
+    put("content", t.contentRate, t.contentN, t.content);
+    for (const k of ["asis", "minor", "major", "unused"] as const) put(`edit:${k}`, t.editRate[k], t.edit.asis + t.edit.minor + t.edit.major + t.edit.unused, { count: t.edit[k], no_draft: t.edit.no_draft });
+    for (const k of ["material", "scene", "aix_as_reply", "unclassified"] as const) put(`cause:${k}`, t.causes[k], t.misses, { examples: t.examples[k] ?? [] });
+  }
+  return out;
+}
+
+/** 毎朝の1枚の一番上の1行 */
+export function replyMatchMorningLine(t30: ReplyMatchTally, t90?: ReplyMatchTally | null): string {
+  const f = (v: number | null) => (v == null ? "—" : `${v}%`);
+  const c = t30.causes;
+  return `- 返信の一致（竹内さんの返信の番・30日）: ${f(t30.replyRate)}（${t30.replyMatch}/${t30.replyTurns}番・目標100%）｜判断 ${f(t30.judgeRate)}・中身 ${f(t30.contentRate)}・そのまま ${f(t30.editRate.asis)}`
+    + `｜外れ ${t30.misses}: 材料 ${c.material}・場面 ${c.scene}・AIX の番を返信 ${c.aix_as_reply}・未分類 ${c.unclassified}${t90 ? `｜90日 ${f(t90.replyRate)}（${t90.replyTurns}番）` : ""}`;
+}
