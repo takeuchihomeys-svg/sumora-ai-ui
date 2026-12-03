@@ -10,6 +10,19 @@
 //   個人の値: 文字は maskPII を通し、piiValueSignal が残る行は写さない（その問題は写しなし）。
 // 実行: npx tsx --env-file=.env.local scripts/exam-aix-pickup-snap.ts --qfile=<名前.json> [--only=<id,…>] [--dry]
 //   先に scripts/exam-aix-text-snap.ts --qfile=<同じ> で q.snap（条件・ブレインの要点）を作っておく（無ければ最小の写しを作る）
+//   --rows-from-sent-images: 売上サポの行が無い番は送った画像の読みから仮の行を組む（本番の道ではない・notes に残す）／--no-rows: 行を外す（本番と同じ＝pickup_ids の行が無い送付）。段と検索の記録（searchAudits）は残す
+//
+// ■ 12/03 に作った束の作り方（同じ手順で作り直せるように・置き場は <倉庫の根>/.claude/exam-cache/aix-text-exam/・作る前の写しは *.bak-built）
+//   共通: ① 押下を軽い読みで選ぶ（aix_usage_logs・試験の会話は除く・全件読みはしない）→ ② scripts/audit-r9s2-aix-cases.ts --fixed --ids=<押下の id,…> [--any-writer]
+//         （--any-writer は --ids の番だけスタッフの文も正解にする）→ ③ scripts/exam-aix-text-build.ts --reuse-raw --raw1=<②の出力> --raw2=raw-empty.json --qfile=<束> --quota=<その種類だけ>
+//         [--keep-vision＝物件オススメの1通目] → ④ scripts/exam-aix-text-snap.ts --qfile=<束> → ⑤ この道具
+//   pickup-rows-1203.json（16問）: 竹内さんの【物件ピックアップした】で送った印（sent_at）のある売上サポの行がある番（11/01〜11/22）。画像の数は image_count に合わせた。段は全部1つ
+//   tier2-rows-1203.json（5問）: 第二の段を持つ会話（51bdf318・0177e9ed）の6番（スタッフの文）。⑤に --rows-from-sent-images（4問は仮の行）。第二の段の間取りを使った束 3問
+//   tier2-norows-1203.json（5問）: tier2-rows と同じ番で ⑤に --rows-from-sent-images --no-rows（売上サポの行なし・検索の記録あり）＝AIX_TIERS_INTENDED_LAYOUTS の測り
+//   sparse-rows-1203.json（5問）: aix-pickup-text-set-sparse の10件の押下から物件オススメの1通目（--keep-vision）。行は送った文の🌟の名前で選び、
+//         問題の画像は送った画像の読み（sent_image_properties）で同じ物件の物に差し替えた（番の作りが押下の近くの最初の画像を取り、5問中3問が別の物件だった）
+//   ledger-rec-1203.json（20問）: scripts/exam-ledger-facts-set.ts の束（台帳の設備の行がある・売上サポの行が無い物件オススメ 30件）の押下から ②③（--keep-vision）。
+//         画像は送った文の🌟の物件名と同じ名前の送った画像に差し替え、無い2問は外した（⑤は使わない＝売上サポの行が無い番）。測りは exam-aix-text.ts --prefetch-ledger
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

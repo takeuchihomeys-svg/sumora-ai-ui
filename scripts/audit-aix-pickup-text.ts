@@ -6,12 +6,15 @@
 //   writer 別（竹内さん／従業員）・第二の段の有無で分けて出す。試験は積まない（材料の載り方だけ）。
 //   使い方: npx tsx scripts/audit-aix-pickup-text.ts [--set=<path>] [--raw=<aixset-raw.json>] [--cond=<condition-read-set.json>] [--root=<exam-cache>] [--show]
 //   --raw は束を作った時の条件の列の写し（無ければ元の27件は条件の文だけで段を作る）
+//   2026-12-03: --ledger=<.claude/exam-cache/ledger-facts-set-1203.json>＝売上サポの行が無い物件オススメで、台帳の設備の行の事実の行（AIX_PROPERTY_FACTS_LEDGER）が送った文の設備をどれだけ載せるか（off 0% → on）。束は scripts/exam-ledger-facts-set.ts で作る
 import { readFileSync, existsSync } from "node:fs";
 import { buildConditionTiers, type ConditionTiers } from "../app/lib/condition-tiers";
 import { analyzeSumoraForm } from "../app/lib/condition-format";
 import { condWordsNote, areaAnchorNote, tiersReasonGuidance, tierTwoUsed, areaExtraNote, tierFitSummary } from "../app/lib/pickup-tiers-reason";
 import { specTiersOf, effectiveConditions, specConditionsText } from "../app/lib/pickup-search-spec";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { ledgerFactsNote } from "../app/lib/property-facts-line";
+import { equipmentWords } from "../app/lib/candidate-facts";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const root = arg("root", examCacheRoot());
@@ -45,6 +48,22 @@ function ngTouches(material: string): number {
 }
 
 type Row = { id: string; writer: string; tiers2: boolean; kind: string; facts: number; off: number; on: number; ngOff: number; ngOn: number; partsOff: Record<string, [number, number]>; partsOn: Record<string, [number, number]> };
+// 2026-12-03 作業員C（統括役の頼み・AIX_PROPERTY_FACTS_LEDGER）: --ledger=<束> の時は、売上サポの行が無い物件オススメで、台帳の設備の行（写し）から作る事実の行（ledgerFactsNote）が
+//   送った文の設備の言葉（equipmentWords でそろえた設備・家具家電などの語）をどれだけ載せるかを off（材料なし）→ on で数える。数字・名前は見ない
+if (arg("ledger")) {
+  const lset = JSON.parse(readFileSync(arg("ledger"), "utf8")) as { items: Array<{ id: string; conv8: string; eqLines: string[]; sentText: string }> };
+  let tot = 0, hitOn = 0, withAny = 0, extra = 0;
+  for (const it of lset.items) {
+    const truth = [...new Set(equipmentWords(it.sentText))];
+    const note = ledgerFactsNote({ lines: it.eqLines }, false, { AIX_PROPERTY_FACTS_LEDGER: "on" });
+    const mat = new Set(equipmentWords(note));
+    const h = truth.filter((w) => mat.has(w));
+    tot += truth.length; hitOn += h.length; if (truth.length) withAny++; extra += [...mat].filter((w) => !truth.includes(w)).length;
+    if (process.argv.includes("--show")) console.log(`${it.id} ${it.conv8} 正解の設備 ${truth.length}・載る ${h.length}（${h.join("/")}）・抜け [${truth.filter((w) => !mat.has(w)).join("/")}]`);
+  }
+  console.log(`台帳の設備の行 ${lset.items.length}件（送った文に設備の言葉がある ${withAny}件・言葉 ${tot}）: 載る率 off 0.0% → on ${tot ? (100 * hitOn / tot).toFixed(1) : "-"}%（${hitOn}/${tot}）・材料にあって文に無い設備 ${extra}語`);
+  process.exit(0);
+}
 const rows: Row[] = [];
 for (const it of set.items) {
   const form = it.condText ? analyzeSumoraForm(it.condText).values ?? null : null;

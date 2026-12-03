@@ -3196,6 +3196,7 @@ ${SMORA_COMMON_RULES}`;
 
       // 2026-12-03 作業員A（#476・AIX_PROPERTY_FACTS_LEDGER 既定 off）: 売上サポの行が無い物件オススメは、この押下で読んだ台帳の設備の言葉だけを事実の行に（読み終わっている時だけ・待たない・行がある時は今のまま）
       const recLedgerFactsNote = (await import("@/app/lib/property-facts-line")).ledgerFactsNote((await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0);
+      if (isTestModeAllowed(process.env) && (process.env.LLM_TEST_MODE || process.env.LLM_TEST_FINAL_CLAUDE)) console.log(JSON.stringify({ tag: "exam:rec-ledger-settled", conversationId, settled: !!(await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), sinceStartMs: Date.now() - recLedgerT0, noteLen: recLedgerFactsNote.length })); // 2026-12-03 作業員C: 試験の時だけ（文を作る時に台帳が読み終わっているか）
       const userText = `お客様名は「${name}」です。お客様名は「${name}」をそのまま使うこと（すでに「さん」付きのため「さん」を重ねない・助詞の後でも省略禁止）。\n${name}へのオススメ物件メッセージを作成してください。${conditionsText ? `\n\nお客様の希望条件:\n${conditionsText}` : ""}${summaryNoteForRec}${pspGuidanceNote}${recAppeal.note}${recLedgerFactsNote}${patternHintsNote}${extra_input ? `\n追加情報: ${extra_input}` : ""}${recTemplateOk ? templateSampleNote + templateStructureNote : ""}${openingPointNote}${moveOutNote}${simpleModeNote}${skipConfirmationNote}${newArrivalNote}${situationNote}${scenarioNote}`;
 
       const knowledgeSection = knowledge ? `\n\n【物件オススメ時のノウハウ】\n${knowledge}` : "";
