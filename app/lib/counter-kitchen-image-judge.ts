@@ -30,14 +30,19 @@ export function counterKitchenImageValue(imageFacts: unknown): boolean | null {
  *   言い換えは竹内さんの決め 11/30（設備の言い換えは「あり」）: 対面・カウンター・アイランド・ペニンシュラ＝有る／壁付け＝無い／どちらも無い・両方ある・「非対面」は分からない
  */
 export const counterKitchenFromAnalysisOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean => stagedOn("COUNTER_KITCHEN_FROM_ANALYSIS", env, STAGE_OFF);
-/** 画像の分析の kitchen（字か {type}）→ true（対面）／false（壁付け）／null（分からない） */
+/**
+ * 画像の分析の kitchen（字か {type}）→ false（壁付け）／null（分からない）。「有る（true）」は返さない。
+ * 2026-12-04 作業員A（目の監査・統括役の決め）: 保存の資料の画像 16件で、壁付け 15件は全部正しく、対面 1件は誤り（間取り図・写真とも壁付けのキッチン）。
+ *   有ると言い過ぎる向きで外れたので、分析の字は「壁付け＝無い」だけに使い、対面・カウンター等は分からない扱い。
+ *   有るは画像の読み（image_facts.counter_kitchen）か資料の字（equipment.facts）がある時だけ
+ */
 export function counterKitchenOfAnalysis(imageAnalysis: unknown): boolean | null {
   const k = imageAnalysis && typeof imageAnalysis === "object" ? (imageAnalysis as Record<string, unknown>).kitchen : null;
   const s = typeof k === "string" ? k : k && typeof k === "object" ? String((k as Record<string, unknown>).type ?? "") : "";
   const t = s.normalize("NFKC");
   const yes = /(?<!非)対面|カウンター|アイランド|ペニンシュラ/.test(t);
   const no = /壁付|壁向き|壁面/.test(t);
-  return yes && !no ? true : no && !yes ? false : null;
+  return no && !yes ? false : null;
 }
 /** 画像の読み（image_facts）が先・決まっていなければ分析の字（スイッチ on の時だけ） */
 export function counterKitchenValueWith(imageFacts: unknown, imageAnalysis: unknown, env?: Env): boolean | null {
