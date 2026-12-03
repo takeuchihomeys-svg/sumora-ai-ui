@@ -4,32 +4,20 @@
 //   off（今の材料＝探す条件の1枚の文だけ）と on（＋段の1行・元の字・エリアの基準・第二の段の理由・足した場所・物件と段）で作り、
 //   正解の部品（pickup/expanded/appeal/fit/caveat/closing）の事実の言葉が材料に載っている率と、入れない事（ng）に触れる数を数える。
 //   writer 別（竹内さん／従業員）・第二の段の有無で分けて出す。試験は積まない（材料の載り方だけ）。
-//   使い方: npx tsx scripts/audit-aix-pickup-text.ts [--set=<path>] [--raw=<aixset-raw.json>] [--cond=<condition-read-set.json>] [--show]
+//   使い方: npx tsx scripts/audit-aix-pickup-text.ts [--set=<path>] [--raw=<aixset-raw.json>] [--cond=<condition-read-set.json>] [--root=<exam-cache>] [--show]
+//   --raw は束を作った時の条件の列の写し（無ければ元の27件は条件の文だけで段を作る）
 import { readFileSync, existsSync } from "node:fs";
 import { buildConditionTiers, type ConditionTiers } from "../app/lib/condition-tiers";
 import { analyzeSumoraForm } from "../app/lib/condition-format";
 import { condWordsNote, areaAnchorNote, tiersReasonGuidance, tierTwoUsed, areaExtraNote, tierFitSummary } from "../app/lib/pickup-tiers-reason";
 import { specTiersOf, effectiveConditions, specConditionsText } from "../app/lib/pickup-search-spec";
-// 2026-12-02 夜 作業員A: 物件オススメの資料の事実の行（AIX_PROPERTY_FACTS_LINE）も on に足して測る。行は --rows=<控え>（送った時の売上サポの行・DB を読まずに手元の写し）
-import { propertyFactsLines, imageEquipmentOf, withImageEquipment } from "../app/lib/property-facts-line";
-const withImage = process.argv.includes("--image"); // AIX_PROPERTY_FACTS_IMAGE の分（読んだ画像の行の設備）も on に足す
-import { factsFromPickup, savedFactsFromPickup } from "../app/lib/recommendation-snapshot-server";
+import { examCacheRoot } from "./lib/llm-cassette";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
-const root = arg("root", "C:/Users/竹内 悠馬/sumora-ai-ui/.claude/exam-cache");
+const root = arg("root", examCacheRoot());
 const set = JSON.parse(readFileSync(arg("set", `${root}/aix-pickup-text-set.json`), "utf8")) as { items: any[] };
 // 条件の列（property_customers の値）: 元の27件は束を作った時の写し（aixset-raw）、足した10件は条件の束の toolFields
 const rawP = arg("raw", ""), condP = arg("cond", `${root}/condition-read-set.json`);
-const rowsP = arg("rows", "");
-const pickRows: Record<string, any[]> = rowsP && existsSync(rowsP) ? JSON.parse(readFileSync(rowsP, "utf8")) : {};
-/** その送信の物件の行: 物件名が本文に出る行 → 無ければ送信の前の一番新しい行 */
-function rowFor(it: any): any | null {
-  const rows = pickRows[it.id] ?? [];
-  if (!rows.length) return null;
-  const body = String(it.staffText ?? "").normalize("NFKC");
-  const named = rows.find((r) => r.property_name && body.includes(String(r.property_name).normalize("NFKC").slice(0, 6)));
-  return named ?? rows.find((r) => Date.parse(r.created_at) <= Date.parse(it.at) + 60_000) ?? null;
-}
 const rawFields = new Map<string, any>();
 if (rawP && existsSync(rawP)) for (const r of JSON.parse(readFileSync(rawP, "utf8")) as any[]) if (r.fields) rawFields.set(`${r.kind}|${r.conv8}`, r.fields);
 const condFields = new Map<string, any>();
@@ -66,10 +54,7 @@ for (const it of set.items) {
   const plans = [...new Set((N(`${it.staffText} ${it.staffText2 ?? ""}`).toUpperCase().match(PLAN_RE) ?? []))];
   const wards = (N(`${it.staffText}`).match(/[^\s・、]{1,4}区/g) ?? []);
   const tierLine = specTiersOf(t)?.line ?? "";
-  const pr = it.kind === "recommend" ? rowFor(it) : null;
-  const rf = pr ? ({ ...factsFromPickup(pr), ...savedFactsFromPickup(pr) } as never) : null;
-  const factsLine = pr && rf ? propertyFactsLines(withImage ? withImageEquipment(rf, imageEquipmentOf(pr.image_lines, pr.image_facts)) : rf) : "";
-  const onText = [offText, factsLine, tierLine, condWordsNote(t), areaAnchorNote(t), tiersReasonGuidance(tierTwoUsed(t, plans)), areaExtraNote(t, wards), tierFitSummary(t, plans)].filter(Boolean).join("\n");
+  const onText = [offText, tierLine, condWordsNote(t), areaAnchorNote(t), tiersReasonGuidance(tierTwoUsed(t, plans)), areaExtraNote(t, wards), tierFitSummary(t, plans)].filter(Boolean).join("\n");
   const p = it.truth.parts;
   const parts: Record<string, string | null> = it.kind === "pickup"
     ? { area: p.pickup?.area_phrase ?? null, pickup: p.pickup?.text ?? null, expanded: p.expanded, appeal: p.appeal, closing: p.closing }
