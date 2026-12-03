@@ -1809,6 +1809,7 @@ async function main() {
   // 2026-10-21 録音の鍵に入れるスイッチの指紋は始めに出した物（途中で試験が足す環境変数を混ぜない）。前（main）の子は "-"＝既定
   if (!process.env.LLM_CASSETTE_ENV_FP?.trim()) process.env.LLM_CASSETTE_ENV_FP = ENV_FP.hash || "-";
   h = await setupLlmTest(`brain-exam-${LABEL}`.slice(0, 60));
+  (await import("./lib/exam-step-times")).installStepTimes(); // 2026-12-03 作業員A（EXAM_STEP_TIMES=on の時だけ）: 段の印に経過秒・60秒ごとに会話ごとの最後の印と待っている物（a-acksearch-1202-p2 の止まる await を探す）
   await installRawBrainCapture(); // ← brain-core を読む前に（SDK は読んだ時の fetch を握る）
   if (LANES.length) await installLaneFetch();
   // 2026-11-05 作業員8: 本番 DB の学習で育つ材料（返信例・ナレッジ・決まり・統計・RAG）は、その日（JST 4:00 区切り）に最初に読んだ答えを使う＝夜の基準と昼の依頼が同じ材料を見る。
