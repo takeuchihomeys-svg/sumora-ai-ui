@@ -14,6 +14,14 @@ export type ExamTestSnapshot = {
   sentImages?: Array<Record<string, unknown>>;
   /** aix_usage_logs の行（その番の時点より前・新しい順） */
   aixUsage?: Array<Record<string, unknown>>;
+  /**
+   * 2026-12-03 作業員C（統括役の頼み・AIX の段のスイッチを測る入れ物）: 送った物件の売上サポの行の中身（その番の時点・pickup_ids の物）。
+   *   aix/action の pickupRowsForFacts が試験の会話の property_pickups の代わりに読む
+   *   （id・property_name・room_no・summary_text・pdf_text・image_lines・image_facts・location・terms・verdict・reason_codes・equipment）
+   */
+  pickupRows?: Array<Record<string, unknown>>;
+  /** 同じく: 元のお客様の条件の段（loadConditionTiers の結果の写し）。pickupTiersReasonFor が試験の会話のお客様の段を読む代わり */
+  conditionTiers?: Record<string, unknown> | null;
 };
 
 /** テスト専用の会話＋手元のテストの時だけ写しを返す（無ければ null＝今まで通り DB を読む） */
@@ -29,4 +37,22 @@ export function snapshotRows<T = Record<string, unknown>>(rows: ReadonlyArray<Re
   const list = (rows ?? []).filter((r) => r && typeof r === "object" && (!o.where || o.where(r)));
   const t = (r: Record<string, unknown>) => Date.parse(String(r.created_at ?? r.sent_at ?? "")) || 0;
   return [...list].sort((a, b) => t(b) - t(a)).slice(0, o.limit ?? 1000) as T[];
+}
+
+/**
+ * 2026-12-03 作業員C: aix/action の売上サポの行（pickup_ids の順）を写しから返す。写しが無い・本番・テスト専用の会話でない・id が全部そろわない時は null（＝今まで通り DB を読む）
+ */
+export function examPickupRowsByIds<T = Record<string, unknown>>(body: unknown, conversationId: unknown, ids: ReadonlyArray<number>, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): T[] | null {
+  const rows = examTestSnapshot(body, conversationId, env)?.pickupRows;
+  if (!Array.isArray(rows) || !rows.length || !ids.length) return null;
+  const byId = new Map(rows.filter((r) => r && typeof r === "object").map((r) => [Number(r.id), r]));
+  return ids.every((id) => byId.has(id)) ? ids.map((id) => byId.get(id) as T) : null;
+}
+
+/** 2026-12-03 作業員C: pickupTiersReasonFor の deps（写しに段がある時だけ・無ければ undefined＝今まで通り DB から読む） */
+export function examTiersDeps<T = unknown>(body: unknown, conversationId: unknown, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): { load: () => Promise<T | null> } | undefined {
+  const snap = examTestSnapshot(body, conversationId, env);
+  if (!snap || !("conditionTiers" in snap)) return undefined;
+  const t = (snap.conditionTiers ?? null) as T | null;
+  return { load: async () => t };
 }

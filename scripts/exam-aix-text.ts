@@ -71,13 +71,15 @@ const AIX_ENTRIES = ["app/api/aix/action/route.ts", "app/api/aix-template-genera
 const git = (a: string[]) => { try { return execFileSync("git", a, { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }).toString().trim(); } catch { return ""; } };
 
 /** 問題に写したその番の時点の材料（scripts/exam-aix-text-snap.ts） */
-type QSnap = { cut?: string; customerConditions?: string; testPropertyCustomer?: Record<string, unknown>; testSnapshot?: Record<string, unknown>; testBrainMeta?: Record<string, unknown>; notes?: string[] };
+type QSnap = { pickupIds?: number[]; cut?: string; customerConditions?: string; testPropertyCustomer?: Record<string, unknown>; testSnapshot?: Record<string, unknown>; testBrainMeta?: Record<string, unknown>; notes?: string[] };
 /** --snap の時、入口に渡す本文へ写しを足す（入口は isTestModeAllowed＋テスト専用の会話の時だけ読む） */
 function withSnap(q: AixQuestion, body: Record<string, unknown>): Record<string, unknown> {
   const sn = (q as AixQuestion & { snap?: QSnap }).snap;
   if (!SNAP || !sn) return body;
   const out: Record<string, unknown> = { ...body, ...(sn.testSnapshot ? { testSnapshot: sn.testSnapshot } : {}), ...(sn.testBrainMeta ? { testBrainMeta: sn.testBrainMeta } : {}), ...(sn.testPropertyCustomer ? { testPropertyCustomer: sn.testPropertyCustomer } : {}) };
   if (sn.customerConditions) { if (q.route === "aix/action") out.customer_conditions ??= sn.customerConditions; else out.customerConditions ??= sn.customerConditions; }
+  // 2026-12-03 作業員C: 送った物件の id（scripts/exam-aix-pickup-snap.ts の写し）。入口は testSnapshot.pickupRows から行を読む（画像の枚数と同じ数の時だけ）
+  if (q.route === "aix/action" && Array.isArray(sn.pickupIds) && sn.pickupIds.length) out.pickup_ids ??= sn.pickupIds;
   return out;
 }
 type Row = AixRow & { picker: string | null; rep: number; llmCalls: CallRef[]; ms: number; error?: string; /** 日付をずらした日数（採点し直しも同じだけずらす） */ shiftDays?: number };

@@ -1,0 +1,123 @@
+// scripts/exam-aix-pickup-snap.ts — 試験の「AIX の文」の問題（aix/action の物件ピックアップした・物件オススメ）に、送った物件の売上サポの行と元のお客様の条件の段を写す（読むだけ・LLM なし）
+//
+// 2026-12-03 作業員C（統括役の頼み・AIX_TIER_FIT_LINE・AIX_PICKUP_AREA_EXTRA_REASON・AIX_PROPERTY_FACTS_LINE を測る入れ物）:
+//   今の問題は pickup_ids を持たず、aix/action の pickupRowsForFacts が空（試験の会話 YUMA4 の property_pickups を読む）＝4つのスイッチの材料が入力まで届かなかった
+//   （12/03 昼の測り: on と off で入力が同じ・差は DeepSeek の揺れだけ）。
+//   ここで、その番に送った物件（property_pickups.sent_at が押した時刻の前30分〜後10分・数が画像の枚数と同じ物）の行の中身と、
+//   元のお客様の条件の段（loadConditionTiers・PROPERTY_CONDITION_TIERS=on で組む）を q.snap に足す。
+//   入口は isTestModeAllowed かつテスト専用の会話の時だけ写しを読む（app/lib/exam-test-snapshot.ts の examPickupRowsByIds・examTiersDeps）。本番は読まない。
+//   ⚠ 段はお客様の今の行と会話から組む（履歴が無い）＝その番より後の発言が入りうる（notes に出す）。
+//   個人の値: 文字は maskPII を通し、piiValueSignal が残る行は写さない（その問題は写しなし）。
+// 実行: npx tsx --env-file=.env.local scripts/exam-aix-pickup-snap.ts --qfile=<名前.json> [--only=<id,…>] [--dry]
+//   先に scripts/exam-aix-text-snap.ts --qfile=<同じ> で q.snap（条件・ブレインの要点）を作っておく（無ければ最小の写しを作る）
+import { createClient } from "@supabase/supabase-js";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { examCacheRoot } from "./lib/llm-cassette";
+import { maskPII } from "../app/lib/pii-mask";
+import { piiValueSignal } from "../app/lib/test-pii-guard";
+import { questionHash, type AixQuestion } from "./lib/exam-aix-text";
+
+const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
+const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
+const QFILE = join(examCacheRoot(), "aix-text-exam", arg("qfile", "questions.json"));
+const only = arg("only").split(",").map((s) => s.trim()).filter(Boolean);
+const DRY = process.argv.includes("--dry");
+
+const ROW_COLS = "id, property_name, room_no, summary_text, pdf_text, image_lines, image_facts, location, terms, verdict, reason_codes, equipment, sent_at, created_at";
+const PC_COLS = "id, parent_customer_id, desired_area, floor_plan, rent_min, rent_max, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min";
+
+/** 文字は伏せる。伏せた後も個人の値が残れば null（写さない） */
+function maskDeep(v: unknown): { v: unknown; bad: string | null } {
+  let bad: string | null = null;
+  const walk = (x: unknown): unknown => {
+    if (typeof x === "string") { const m = maskPII(x); const r = piiValueSignal(m); if (r) bad ??= r; return m; }
+    if (Array.isArray(x)) return x.map(walk);
+    if (x && typeof x === "object") return Object.fromEntries(Object.entries(x as Record<string, unknown>).map(([k, y]) => [k, walk(y)]));
+    return x;
+  };
+  const out = walk(v);
+  return { v: out, bad };
+}
+
+type Snap = { madeAt?: string; cut?: string; notes?: string[]; pickupIds?: number[]; testSnapshot?: Record<string, unknown>; [k: string]: unknown };
+
+async function pickupSnapOf(q: AixQuestion): Promise<{ ids: number[]; rows: unknown[]; tiers: unknown; notes: string[]; secondPlans: string[]; trim: number | null } | string> {
+  const { data: press } = await sb.from("aix_usage_logs").select("conversation_id, created_at").eq("id", q.src).maybeSingle();
+  const conv = (press as { conversation_id?: string } | null)?.conversation_id;
+  if (!conv) return "押下の記録なし";
+  const at = Date.parse(q.at);
+  const imgN = q.aixType === "property_send" ? (Array.isArray(q.body.image_urls) ? (q.body.image_urls as unknown[]).length : 0) : (q.body.image_url ? 1 : 0);
+  const { data: rows } = await sb.from("property_pickups").select(ROW_COLS).eq("conversation_id", conv)
+    .gte("sent_at", new Date(at - 30 * 60_000).toISOString()).lte("sent_at", new Date(at + 10 * 60_000).toISOString())
+    .order("sent_at", { ascending: true }).order("rank", { ascending: true }).limit(20);
+  const list = [...((rows ?? []) as Array<Record<string, unknown>>)];
+  // --rows-from-sent-images: 売上サポの行が無い番（スタッフが手で探して送った束）は、AIX ツールが送った画像から読んだ事実（sent_image_properties.facts）で行の形を組む。
+  //   ⚠ 本番の道ではない（本番は売上サポの行がある時だけ材料が届く）＝部品が働いた時の合い方を測るためだけ。id は 900000000＋の仮の番号・notes に残す
+  if (!list.length && process.argv.includes("--rows-from-sent-images")) {
+    const { data: si } = await sb.from("sent_image_properties").select("property_name, room_no, created_at, facts").eq("conversation_id", conv)
+      .gte("created_at", new Date(at - 60_000).toISOString()).lte("created_at", new Date(at + 120_000).toISOString()).order("created_at", { ascending: true }).limit(20);
+    const seen = new Set<string>();
+    (si ?? []).forEach((r0, i) => {
+      const r = r0 as { property_name?: string | null; room_no?: string | null; facts?: Record<string, unknown> | null };
+      const f = r.facts ?? {}; const key = `${r.property_name}|${r.room_no}`;
+      if (seen.has(key)) return; seen.add(key);
+      const yen = (v: unknown) => (typeof v === "number" ? `${v.toLocaleString("en-US")}円` : "");
+      const summary = [`${r.property_name ?? ""} ${r.room_no ?? ""}号室`, [yen(f.rent), yen(f.admin_fee_yen)].filter(Boolean).join(" "), [f.floor_plan, f.area_sqm ? `${f.area_sqm}㎡` : ""].filter(Boolean).join(" "), f.station ? `「${f.station}」徒歩${f.walk_minutes ?? "-"}分` : ""].filter(Boolean).join("\n");
+      list.push({ id: 900000000 + Math.floor(at / 1000) % 1000000 * 10 + i, property_name: r.property_name ?? null, room_no: r.room_no ?? null, summary_text: summary, pdf_text: null, image_lines: null, image_facts: null, location: null, terms: null, verdict: null, reason_codes: null, equipment: null, fromSentImages: true });
+    });
+  }
+  if (!list.length) return "送った売上サポの行なし";
+  // 押した時の画像には物件の画像の他（image_count の外）が入る番がある（作り直しの番の image_urls は送った画像全部）。本番の売上サポの送付は物件の画像の数＝行の数の時だけ行を使う。
+  //   行の数が image_count と同じ時は、物件の画像の数に合わせる（property_send は画像を読まない＝並びの字だけ・on と off で同じ入力）
+  const icN = Number(q.body.image_count ?? NaN);
+  const trim = list.length !== imgN && q.aixType === "property_send" && list.length === icN ? icN : null;
+  if (list.length !== imgN && trim === null) return `行 ${list.length} と画像 ${imgN} の数が違う（image_count ${Number.isFinite(icN) ? icN : "-"}）`;
+  const m = maskDeep(list.map((r) => ({ ...r, sent_at: undefined })));
+  if (m.bad) return `行に個人の値（${m.bad}）`;
+  const notes: string[] = list.some((r) => r.fromSentImages) ? ["行は送った画像の読み（sent_image_properties）から組んだ仮の行（本番の道ではない）"] : [];
+  // 元のお客様の条件の段（PROPERTY_CONDITION_TIERS=on で組む・今の行と会話）
+  const { data: cv } = await sb.from("conversations").select("property_customer_id").eq("id", conv).maybeSingle();
+  const pcId = (cv as { property_customer_id?: string | null } | null)?.property_customer_id ?? null;
+  let tiers: unknown = null, secondPlans: string[] = [];
+  if (pcId) {
+    const { data: pc } = await sb.from("property_customers").select(PC_COLS).eq("id", pcId).maybeSingle();
+    if (pc) {
+      const srv = await import("../app/lib/condition-tiers-server");
+      const t = await srv.loadConditionTiers(sb, pc as never, { ...process.env, PROPERTY_CONDITION_TIERS: "on" });
+      const tm = maskDeep(t);
+      if (tm.bad) notes.push(`段に個人の値（${tm.bad}・写さない）`);
+      else tiers = tm.v;
+      if (t) {
+        const { tierTwoUsed } = await import("../app/lib/pickup-tiers-reason");
+        const { parsePickupFact } = await import("../app/lib/pickup-send-facts");
+        const layouts = list.map((r) => parsePickupFact(r as never).layout);
+        secondPlans = tierTwoUsed(t, layouts)?.usedPlans ?? [];
+      }
+      notes.push("段は今の登録の行と会話から組んだ（その番の後の発言が入りうる）");
+    }
+  } else notes.push("お客様の行なし（段なし）");
+  if (trim !== null) notes.push(`画像 ${imgN} 枚を物件の画像 ${trim} 枚に合わせた（image_count）`);
+  return { ids: list.map((r) => Number(r.id)), rows: m.v as unknown[], tiers, notes, secondPlans, trim };
+}
+
+(async () => {
+  const j = JSON.parse(readFileSync(QFILE, "utf8")) as { questions: Array<AixQuestion & { snap?: Snap }> };
+  let n = 0, second = 0;
+  for (const q of j.questions) {
+    if (only.length && !only.some((o) => q.id.includes(o))) continue;
+    if (q.route !== "aix/action" || !["property_send", "property_recommendation"].includes(q.aixType)) continue;
+    const r = await pickupSnapOf(q);
+    if (typeof r === "string") { console.log(`${q.id}: 写さない（${r}）`); continue; }
+    const s: Snap = q.snap ?? { madeAt: new Date().toISOString(), cut: q.at, notes: [], testSnapshot: { pickups: [], sentImages: [], aixUsage: [] } };
+    if (r.trim !== null) { q.body = { ...q.body, image_urls: (q.body.image_urls as unknown[]).slice(0, r.trim), property_count: r.trim }; q.hash = questionHash(q); }
+    s.pickupIds = r.ids;
+    s.testSnapshot = { ...(s.testSnapshot ?? {}), pickupRows: r.rows, conditionTiers: r.tiers };
+    s.notes = [...(s.notes ?? []).filter((x) => !/^段は今の登録|^お客様の行なし|^段に個人の値|^画像 d+ 枚を/.test(x)), ...r.notes];
+    (s as Record<string, unknown>).tierTwoPlans = r.secondPlans;
+    q.snap = s; n++; if (r.secondPlans.length) second++;
+    console.log(`${q.id}: 行 ${r.ids.length}・段 ${r.tiers ? "○" : "×"}・第二の段の間取り [${r.secondPlans.join("/")}]`);
+  }
+  if (!DRY) writeFileSync(QFILE, JSON.stringify(j, null, 1));
+  console.log(`\n写し ${n}問（第二の段を使った束 ${second}）${DRY ? "（--dry: 書かない）" : ` → ${QFILE}`}`);
+})().catch((e) => { console.error(e); process.exit(1); });

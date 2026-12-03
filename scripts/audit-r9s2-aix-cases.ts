@@ -22,6 +22,7 @@ const OUT = arg("out", "scripts/.replay-out/r9s2-aix-cases.json");
 // 2026-10-22 試験の AIX の文の段（scripts/exam-aix-text-build.ts）: --fixed＝固定の文の経路（会話を合わせるを押していない）も番にする・会話を合わせるは押した通り
 const FIXED = process.argv.includes("--fixed");
 // 2026-11-21 作業員K2（EQUIP_WISH_PICKUP の問題作り）: --ids=<aix_usage_logs.id,...> の押下だけを番にする（狙った番から問題を作る・他の関所はそのまま）
+const ANY_WRITER = process.argv.includes("--any-writer");
 const IDS = new Set(arg("ids", "").split(",").map((x) => x.trim()).filter(Boolean));
 const cm = (p: { conversation_match: boolean | null }) => (FIXED ? p.conversation_match === true : true);
 const ms = (s: string) => Date.parse(s);
@@ -146,7 +147,8 @@ function estimateFromSent(s: string): { property_name: string; room_number: stri
       sentMsg = genText ? near.map((m) => ({ m, s: dice(coreOf(genText), coreOf(m.text ?? "")) })).sort((a, b) => b.s - a.s)[0]?.m : near[0];
     }
     if (!sentMsg) { bump(p.aix_type, "送った通なし"); continue; }
-    if (sentMsg.staff_writer !== "takeuchi") { bump(p.aix_type, `書き手=${sentMsg.staff_writer ?? "不明"}`); continue; }
+    // 2026-12-03 作業員C: --any-writer＝--ids の番だけスタッフの文も正解にする（第二の段の束は竹内さんの番が無い・書き手は writer に残す）
+    if (sentMsg.staff_writer !== "takeuchi" && !(ANY_WRITER && IDS.size)) { bump(p.aix_type, `書き手=${sentMsg.staff_writer ?? "不明"}`); continue; }
     const conv = convs.get(p.conversation_id);
     const names = [conv?.customer_name ?? "", ...staffCallNames(all)];
     // 会話は AIX の通（送った塊の最初）・生成・押下のどれより前で切る（送った文そのものを材料に入れない）
