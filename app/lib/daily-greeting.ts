@@ -43,7 +43,12 @@ const ANY_OPENING_RE = /お世話になっております|夜分|お待たせ(?:
 /** 条件を受け取ったお礼の書き出し（これも挨拶として数える・AIX_GREETING_COND_THANKS） */
 export const COND_THANKS_OPENING_RE = /ご条件(?:を)?お送り(?:頂|いただ)き(?:まして)?(?:誠に)?ありがとう/;
 // 画面（AixModal・page.tsx）からも読まれる部品なので switch-stage（node:async_hooks）は使わず env だけで読む（画面では常に off＝今と同じ）
-export const condThanksOpeningOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => String(env.AIX_GREETING_COND_THANKS ?? "").trim().toLowerCase() === "on";
+// 2026-12-03 作業員L 2代目（merge-1203c・stage-coverage の試験）: 段階の名簿で読む。このファイルは画面からも読まれる＝switch-stage を import せず、
+//   サーバーで置かれる globalThis.__switchStagedOn の口を使う（aix-boundary・company-facts と同じ）。口が無い所は今までの env の =on だけ（既定 off）
+export const condThanksOpeningOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("AIX_GREETING_COND_THANKS", env, { kind: "off" }) : String(env.AIX_GREETING_COND_THANKS ?? "").trim().toLowerCase() === "on";
+};
 /** 付けない通（物件カード・御見積書の金額・画像や URL だけ） */
 const NO_GREETING_HEAD_RE = /^\s*(?:【|🌟|\[画像\]|https?:\/\/|（室内イメージ）)/u;
 
