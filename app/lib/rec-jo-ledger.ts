@@ -20,7 +20,8 @@ export const REC_JO_SWITCH = "AIX_REC_JO_FROM_LEDGER_ONLY";
 export type RecJoMode = "off" | "shadow" | "on";
 export function recJoMode(env: Env = typeof process !== "undefined" ? process.env : {}): RecJoMode {
   if (String(env[REC_JO_SWITCH] ?? "").trim().toLowerCase() === "shadow") return "shadow";
-  return stagedOn(REC_JO_SWITCH, env, STAGE_OFF) ? "on" : "off";
+  // 2026-12-03 作業員L 2代目（merge-1203g）: 名前を直書き（stage-coverage は stagedOn("名前") の直書きだけを段階の読みと数える・動きは同じ）
+  return stagedOn("AIX_REC_JO_FROM_LEDGER_ONLY", env, STAGE_OFF) ? "on" : "off";
 }
 
 const nk = (s: string) => String(s ?? "").normalize("NFKC");
