@@ -196,6 +196,19 @@ function record(action: string, model: string, u: Usage | null, status: number, 
  */
 export async function loadOrReadLedger(url: string, opts: { conversationId?: string | null; timeoutMs?: number } = {}): Promise<ImageLedger | null> {
   if (!url || !imageReadLedgerEnabled()) return null;
+  // 2026-12-03 作業員A（AIX_IMAGE_LEDGER_PREFETCH 既定 off）: 表（image_read_ledgers）に URL で残った台帳があれば、画像を取りに行かず（指紋の待ちなし）それを使う。
+  //   off の時はここを通らない＝今と同じ。読みの途中の行（ledger null）は、選んでからの秒をログに残して今まで通り読む
+  const store = await import("./image-ledger-store");
+  const prefetchOn = store.imageLedgerPrefetchOn();
+  if (prefetchOn) {
+    const mem0 = memGet(`u:${url}`);
+    if (mem0) return mem0;
+    const row = await store.storedRowByUrl(url);
+    const since = store.secondsSincePick(row);
+    const fromRow = row?.ledger ? ledgerFromStored(row.ledger) : null;
+    console.log(JSON.stringify({ tag: "image-ledger:prefetch-lookup", conversationId: opts.conversationId ?? null, hit: !!fromRow, pending: !!row && !row.ledger, sincePickSec: since }));
+    if (fromRow) { const l = fromRow.url === url ? fromRow : { ...fromRow, url }; memPut(l); return l; }
+  }
   const hash = await imageContentHash(url);
   const stored = await findStoredLedger({ url, conversationId: opts.conversationId ?? null, hash });
   if (stored) {
@@ -205,7 +218,10 @@ export async function loadOrReadLedger(url: string, opts: { conversationId?: str
   const key = hash ? `h:${hash}` : `u:${url}`;
   const running = inflight.get(key);
   if (running) return running;
-  const p = readLedger(url, hash, opts).finally(() => inflight.delete(key));
+  // 2026-12-03 作業員A（AIX_IMAGE_LEDGER_PREFETCH）: on の時は読めた台帳を表にも残す＝別のリクエスト（押下・送った後）が URL で引ける
+  const p = readLedger(url, hash, opts)
+    .then(async (l) => { if (l && prefetchOn) await store.saveLedgerRow(l, opts.conversationId ?? null); return l; })
+    .finally(() => inflight.delete(key));
   inflight.set(key, p);
   return p;
 }

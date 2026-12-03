@@ -1000,6 +1000,23 @@ export default function AixModal({
   const [checkCalendarLoading, setCheckCalendarLoading] = useState(false);
   // 物件ピックアップした専用: 複数画像 + 退去予定メモ + カレンダー自動取得
   const [sendImageFiles, setSendImageFiles] = useState<File[]>(initialSendImages ?? []);
+  // 2026-12-03 作業員A（統括役 OK・AIX_IMAGE_LEDGER_PREFETCH）: 物件の AIX で画像を選んだ時に先にアップロードし、読み（台帳）を前倒しで始める（生成の時はキャッシュの URL を使う＝二重にアップロードしない）。
+  //   画面の印 NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH が on でない時は何もしない＝今と全く同じ（先にアップロードしない）。読むかはサーバーの段階のスイッチが決める
+  const prefetchSeenRef = useRef<WeakSet<File>>(new WeakSet());
+  useEffect(() => {
+    if (process.env.NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH !== "on" || !conversationId) return;
+    if (actionType !== "property_send" && actionType !== "property_recommendation") return;
+    const files = actionType === "property_send" ? sendImageFiles : imageFile ? [imageFile] : [];
+    for (const [i, f] of files.entries()) {
+      if (prefetchSeenRef.current.has(f)) continue;
+      prefetchSeenRef.current.add(f);
+      const pickedAt = new Date().toISOString();
+      void uploadImageCached(f, i)
+        .then((url) => fetch("/api/image-ledger/prefetch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, conversationId, action: actionType, pickedAt }) }))
+        .catch(() => { /* 前倒しは失敗しても生成の時に今まで通り */ });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sendImageFiles, imageFile, actionType, conversationId]);
   // 2026-10-18 竹内さん 10/16: 売上サポの物件一覧から足した画像（行 ID と一緒に持つ・送る時に画像ごとの行 ID に結ぶ）
   const [addedPickups, setAddedPickups] = useState<PickedPickup[]>([]);
   // 2026-10-28 竹内さん #18: 物件オススメで AIX ツールから選んだ1件（同じ File のまま送る時だけ行 ID を渡す）
