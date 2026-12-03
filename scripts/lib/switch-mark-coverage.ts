@@ -25,8 +25,8 @@ export function offSwitchesInDir(dir: string): string[] {
   return [...out].sort();
 }
 /** 部品でない切り替え（試験の道具・確かめの回の印）は数えない */
-// 2026-12-03 作業員L 2代目（merge-1203c）: API_SWITCH_STAGE_ENTRY（D）は段階の入れ物に入るかを決める切り替え＝入れ物の外で読むので段階では読めない（env だけ）。部品ではないので数えない
-export const NOT_PART_SWITCH_RE = /^(?:EXAM_|LLM_TEST_|API_SWITCH_STAGE_ENTRY$)/;
+// 2026-12-03 作業員L 2代目（merge-1203c）: API_SWITCH_STAGE_ENTRY（D）は段階の入れ物に入るかを決める切り替え＝入れ物の外で読むので段階では読めない（env だけ）。部品ではないので数えない。ROLLOUT_STALE_OK（D・12/03 merge-1203g）も段の表そのものの読み方の切り替え＝同じ
+export const NOT_PART_SWITCH_RE = /^(?:EXAM_|LLM_TEST_|API_SWITCH_STAGE_ENTRY$|ROLLOUT_STALE_OK$)/;
 /** 印の決まっていないスイッチ（純関数）: covered に無い物を、許しの一覧にある物（警告）と新しい物（止める）に分ける */
 export function markCoverage(offSwitches: readonly string[], covered: ReadonlySet<string>, allow: ReadonlySet<string>): { covered: string[]; allowed: string[]; fresh: string[] } {
   const c: string[] = [], a: string[] = [], f: string[] = [];
