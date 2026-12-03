@@ -42,7 +42,7 @@ function maskDeep(v: unknown): { v: unknown; bad: string | null } {
 
 type Snap = { madeAt?: string; cut?: string; notes?: string[]; pickupIds?: number[]; testSnapshot?: Record<string, unknown>; [k: string]: unknown };
 
-async function pickupSnapOf(q: AixQuestion): Promise<{ ids: number[]; rows: unknown[]; tiers: unknown; notes: string[]; secondPlans: string[]; trim: number | null } | string> {
+async function pickupSnapOf(q: AixQuestion): Promise<{ ids: number[]; rows: unknown[]; tiers: unknown; notes: string[]; secondPlans: string[]; trim: number | null; audits: unknown[] } | string> {
   const { data: press } = await sb.from("aix_usage_logs").select("conversation_id, created_at").eq("id", q.src).maybeSingle();
   const conv = (press as { conversation_id?: string } | null)?.conversation_id;
   if (!conv) return "押下の記録なし";
@@ -104,12 +104,16 @@ async function pickupSnapOf(q: AixQuestion): Promise<{ ids: number[]; rows: unkn
   // 元のお客様の条件の段（PROPERTY_CONDITION_TIERS=on で組む・今の行と会話）
   const { data: cv } = await sb.from("conversations").select("property_customer_id").eq("id", conv).maybeSingle();
   const pcId = (cv as { property_customer_id?: string | null } | null)?.property_customer_id ?? null;
-  let tiers: unknown = null, secondPlans: string[] = [];
+  let tiers: unknown = null, secondPlans: string[] = [], audits: unknown[] = [];
   if (pcId) {
     const { data: pc } = await sb.from("property_customers").select(PC_COLS).eq("id", pcId).maybeSingle();
     if (pc) {
       const srv = await import("../app/lib/condition-tiers-server");
       const t = await srv.loadConditionTiers(sb, pc as never, { ...process.env, PROPERTY_CONDITION_TIERS: "on" });
+      // 2026-12-03 作業員C: 元のお客様の検索の記録（押した時刻の前12時間・AIX_TIERS_INTENDED_LAYOUTS の読みの代わり）
+      const { data: au } = await sb.from("search_audits").select("filled, intended, status, created_at").eq("property_customer_id", pcId)
+        .gte("created_at", new Date(at - 12 * 3_600_000).toISOString()).lte("created_at", new Date(at).toISOString()).order("created_at", { ascending: false }).limit(6);
+      audits = ((au ?? []) as Array<Record<string, unknown>>).map((a) => ({ filled: a.filled ?? null, intended: a.intended ?? null, status: (a.status as string | null) ?? null }));
       const tm = maskDeep(t);
       if (tm.bad) notes.push(`段に個人の値（${tm.bad}・写さない）`);
       else tiers = tm.v;
@@ -124,7 +128,7 @@ async function pickupSnapOf(q: AixQuestion): Promise<{ ids: number[]; rows: unkn
   } else notes.push("お客様の行なし（段なし）");
   if (imageFixed) notes.push("画像を送った画像の読みでこの物件の物に差し替えた（番の作りの画像の取り違え）");
   if (trim !== null) notes.push(`画像 ${imgN} 枚を物件の画像 ${trim} 枚に合わせた（image_count）`);
-  return { ids: list.map((r) => Number(r.id)), rows: m.v as unknown[], tiers, notes, secondPlans, trim };
+  return { ids: list.map((r) => Number(r.id)), rows: m.v as unknown[], tiers, notes, secondPlans, trim, audits: maskDeep(audits).v as unknown[] };
 }
 
 (async () => {
@@ -137,8 +141,10 @@ async function pickupSnapOf(q: AixQuestion): Promise<{ ids: number[]; rows: unkn
     if (typeof r === "string") { console.log(`${q.id}: 写さない（${r}）`); continue; }
     const s: Snap = q.snap ?? { madeAt: new Date().toISOString(), cut: q.at, notes: [], testSnapshot: { pickups: [], sentImages: [], aixUsage: [] } };
     if (r.trim !== null) { q.body = { ...q.body, image_urls: (q.body.image_urls as unknown[]).slice(0, r.trim), property_count: r.trim }; q.hash = questionHash(q); }
-    s.pickupIds = r.ids;
-    s.testSnapshot = { ...(s.testSnapshot ?? {}), pickupRows: r.rows, conditionTiers: r.tiers };
+    // --no-rows: 売上サポの行を外す（本番と同じ＝pickup_ids の行が無い送付）。段と検索の記録は残す
+    const noRows = process.argv.includes("--no-rows");
+    if (noRows) delete s.pickupIds; else s.pickupIds = r.ids;
+    s.testSnapshot = { ...(s.testSnapshot ?? {}), ...(noRows ? { pickupRows: undefined } : { pickupRows: r.rows }), conditionTiers: r.tiers, searchAudits: r.audits };
     s.notes = [...(s.notes ?? []).filter((x) => !/^段は今の登録|^お客様の行なし|^段に個人の値|^画像 d+ 枚を/.test(x)), ...r.notes];
     (s as Record<string, unknown>).tierTwoPlans = r.secondPlans;
     q.snap = s; n++; if (r.secondPlans.length) second++;

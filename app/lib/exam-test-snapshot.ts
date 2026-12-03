@@ -22,6 +22,8 @@ export type ExamTestSnapshot = {
   pickupRows?: Array<Record<string, unknown>>;
   /** 同じく: 元のお客様の条件の段（loadConditionTiers の結果の写し）。pickupTiersReasonFor が試験の会話のお客様の段を読む代わり */
   conditionTiers?: Record<string, unknown> | null;
+  /** 2026-12-03 作業員C: 元のお客様の検索の記録（押した時刻の前12時間・filled・intended・status）。AIX_TIERS_INTENDED_LAYOUTS の読みの代わり */
+  searchAudits?: Array<{ filled?: unknown; intended?: unknown; status?: string | null }>;
 };
 
 /** テスト専用の会話＋手元のテストの時だけ写しを返す（無ければ null＝今まで通り DB を読む） */
@@ -50,9 +52,10 @@ export function examPickupRowsByIds<T = Record<string, unknown>>(body: unknown, 
 }
 
 /** 2026-12-03 作業員C: pickupTiersReasonFor の deps（写しに段がある時だけ・無ければ undefined＝今まで通り DB から読む） */
-export function examTiersDeps<T = unknown>(body: unknown, conversationId: unknown, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): { load: () => Promise<T | null> } | undefined {
+export function examTiersDeps<T = unknown>(body: unknown, conversationId: unknown, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): { load: () => Promise<T | null>; audits?: () => Promise<Array<{ filled?: unknown; intended?: unknown; status?: string | null }>> } | undefined {
   const snap = examTestSnapshot(body, conversationId, env);
   if (!snap || !("conditionTiers" in snap)) return undefined;
   const t = (snap.conditionTiers ?? null) as T | null;
-  return { load: async () => t };
+  const audits = Array.isArray(snap.searchAudits) ? snap.searchAudits : null;
+  return audits ? { load: async () => t, audits: async () => audits } : { load: async () => t };
 }
