@@ -223,6 +223,26 @@ console.log("■ L2 の station-direct でつないだ言い方（①②③⑤�
   const ic2 = buildConditionTiers({ form: f2.values, env: ONB })?.parts.find((p) => p.item === "initial_cost");
   t("3623ee42 初期費用「20~24」は 20万〜24万", ic2?.norm?.yenMin === 200000 && ic2?.norm?.yenMax === 240000, ic2);
 }
+{
+  // C の読み直し 12/03 夜（埋まる→空 83件の実物の字・CONDITION_TIERS_BARE_UNITS）
+  const R = (s: string) => readRent(s, { bareUnits: true }).parts[0]?.norm ?? null;
+  t("「120,000円」は 12万（桁の , で割れない）", R("120,000円")?.yenMax === 120000, R("120,000円"));
+  t("スイッチ off の「120,000円」は今まで通り（120 と 000円 に割れる）", readRent("120,000円").parts[0]?.norm.yenMax !== 120000);
+  t("「5万〜6.5位」は 5万〜6.5万", R("5万〜6.5位")?.yenMin === 50000 && R("5万〜6.5位")?.yenMax === 65000, R("5万〜6.5位"));
+  t("「0〜9マン」は上限 9万・下限なし", R("0〜9マン")?.yenMax === 90000 && R("0〜9マン")?.yenMin == null, R("0〜9マン"));
+  t("「8万から11万」は 8万〜11万", R("8万から11万")?.yenMin === 80000 && R("8万から11万")?.yenMax === 110000, R("8万から11万"));
+  t("「45000~50000」は円の幅", R("45000~50000")?.yenMin === 45000 && R("45000~50000")?.yenMax === 50000, R("45000~50000"));
+  t("「13万円〜◯万円」は下限 13万だけ", R("13万円〜◯万円")?.yenMin === 130000 && R("13万円〜◯万円")?.yenMax == null, R("13万円〜◯万円"));
+  const fp = readFloorPlan("2LDKまたは50m2以上の1LDK", { bareUnits: true }).parts;
+  t("「2LDKまたは50m2以上の1LDK」は 50㎡ の部品も出す", fp.some((p) => p.item === "floor_area" && p.norm.sqm === 50), fp);
+  t("「1L」は広さにしない", !readFloorPlan("1L", { bareUnits: true }).parts.some((p) => p.item === "floor_area"));
+  const f3 = analyzeSumoraForm("（ご希望のお部屋探しご条件）\n②【ご希望の家賃（◯万円〜◯万円）】⇒7万\n④【希望築年数】⇒0〜35\n⑤【ご希望のエリア・駅名】⇒梅田\n⑥【ご希望の駅徒歩分数】⇒15以内");
+  const c3 = buildConditionTiers({ form: f3.values, env: { PROPERTY_CONDITION_TIERS: "on", CONDITION_TIERS_BARE_UNITS: "on" } });
+  t("築年数「0〜35」は 35年", c3?.parts.some((p) => p.item === "building_age" && p.norm?.years === 35) ?? false, c3?.parts);
+  t("徒歩「15以内」は 15分", c3?.parts.some((p) => p.item === "walk" && p.norm?.minutes === 15) ?? false, c3?.parts);
+  const c3off = buildConditionTiers({ form: f3.values, env: ON });
+  t("スイッチ off の築年数「0〜35」・徒歩「15以内」は数を作らない（今まで通り）", !c3off?.parts.some((p) => (p.item === "building_age" || p.item === "walk") && p.norm && Object.keys(p.norm).length));
+}
 
 console.log(`\n結果: ${ok} OK / ${ng} NG`);
 if (ng) process.exit(1);

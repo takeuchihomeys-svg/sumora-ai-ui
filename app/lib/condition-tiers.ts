@@ -235,6 +235,11 @@ export function readFloorPlan(text0: string, opts?: { bareUnits?: boolean }): { 
         if (p.jo != null) parts.push({ item: "floor_area", strength, text: c, why: `${p.plan}の後ろの数（${p.jo}帖）`, norm: { jo: p.jo } });
         else if (sideJo != null) parts.push({ item: "floor_area", strength, text: c, why: `${p.plan}に添えた広さ（${sideJo}帖）`, norm: { jo: sideJo } });
       }
+      // 「2LDKまたは50m2以上の1LDK」（C の読み直し 12/03 夜の実物・CONDITION_TIERS_BARE_UNITS）: 間取りの節の中の㎡も広さの部品にする
+      if (opts?.bareUnits) {
+        const sideSqm = [...c.matchAll(SQM_RE)].map((m) => Number(m[1])).find((v) => v >= 15 && v <= 200);
+        if (sideSqm != null && !parts.some((p) => p.item === "floor_area" && p.text === c)) parts.push({ item: "floor_area", strength, text: c, why: `間取りの節に書いた広さ（${sideSqm}㎡）`, norm: { sqm: sideSqm } });
+      }
       planSeen += plans.length;
       lastPlanStrength = strength;
       continue;
@@ -272,13 +277,37 @@ export function withManUnit(t: string): string {
   return t.replace(/(\d{1,2}(?:\.\d)?)(?![\d.])/g, "$1万");
 }
 
+/**
+ * お金の書き方をそろえる（CONDITION_TIERS_BARE_UNITS の時だけ・C の読み直し 12/03 夜の「埋まる→空」の実物）:
+ *   「120,000円」の桁の「,」（節に切られて 120 と 000円 に割れていた）・「9マン」・「8万から11万」・「5万〜6.5位」（後ろの数に万が無い）
+ */
+export function normalizeMoneyText(t0: string): string {
+  return nf(t0)
+    .replace(/(\d),(?=\d{3}(?!\d))/g, "$1")
+    .replace(/マン|まん(?=[^぀-ゟ]|$)/g, "万")
+    .replace(/(\d(?:\.\d)?\s*万?\s*円?)\s*から\s*(?=\d)/g, "$1〜")
+    // 前に万がある範囲の後ろの数（「5万〜6.5位」）にも万を付ける
+    .replace(/(\d{1,2}(?:\.\d)?\s*万\s*円?\s*[〜~～\-]\s*)(\d{1,2}(?:\.\d)?)(?![\d.万円])/g, "$1$2万");
+}
+
 export function readRent(text: string, opts?: { bareUnits?: boolean }): { parts: CondPart[]; unread: string[] } {
   const parts: CondPart[] = [];
   const unread: string[] = [];
   let seen = 0;
-  for (const c of clausesOf(text)) {
+  for (const c of clausesOf(opts?.bareUnits ? normalizeMoneyText(text) : text)) {
     const s = strengthOf(c);
     const t = opts?.bareUnits ? withManUnit(c.replace(/,/g, "")) : c.replace(/,/g, "");
+    if (opts?.bareUnits) {
+      // 「13万円〜◯万円」（上限が書いていない＝下限だけ）・「45000~50000」（円の幅）
+      const lowOnly = t.match(/^(\d{1,2}(?:\.\d)?)\s*万\s*円?\s*[〜~～\-]\s*[◯〇○]+\s*万?/);
+      const yenRange = t.match(/(\d{5,6})\s*円?\s*[〜~～\-]\s*(\d{5,6})/);
+      if (lowOnly || yenRange) {
+        const norm = lowOnly ? { yenMin: Math.round(Number(lowOnly[1]) * 10000) } : { yenMin: Number(yenRange![1]), yenMax: Number(yenRange![2]) };
+        parts.push({ item: "rent", strength: s?.strength ?? (seen > 0 ? "second" : "first"), text: c, why: lowOnly ? "家賃の下限だけ（上限は書いていない）" : "円で書いた家賃の幅", norm: norm as CondPart["norm"] });
+        seen++;
+        continue;
+      }
+    }
     let yenMax: number | null = null, yenMin: number | null = null;
     // 「6万円台前半」と「60000円台前半」（実物 cr001）の両方
     const bandYen = t.match(/(\d)0000\s*円?台(前半|半ば|後半)?/);
@@ -291,7 +320,7 @@ export function readRent(text: string, opts?: { bareUnits?: boolean }): { parts:
       const base = Number(band[1]);
       yenMin = Math.round(base * 10000);
       yenMax = Math.round((base + (band[2] === "前半" ? 0.3 : band[2] === "半ば" ? 0.6 : 0.9)) * 10000);
-    } else if (range) { yenMin = Math.round(Number(range[1]) * 10000); yenMax = Math.round(Number(range[2]) * 10000); }
+    } else if (range) { yenMin = Math.round(Number(range[1]) * 10000); if (opts?.bareUnits && yenMin === 0) yenMin = null; yenMax = Math.round(Number(range[2]) * 10000); } // 「0〜9万」の 0 は下限なし（BARE_UNITS の時だけ）
     else if (single) yenMax = Math.round(Number(single[1]) * 10000);
     else if (yen) yenMax = Number(yen[1]);
     if (yenMax == null) { if (c.trim()) unread.push(c); continue; }
@@ -445,12 +474,14 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
     else if (!input.columns?.rent_max) parts.push({ item: "rent", strength: "unsure", text: "（家賃の記入なし）", why: "家賃の記入なし＝要確認" });
     if (f.area) { areaRaw = f.area; const a = readArea(f.area, input.env); plan = a.plan; phrases = a.phrases; parts.push(...a.parts); }
     if (f.other) take(readOther(f.other));
-    parts.push(...simplePart("building_age", f.building_age, (t) => { const m = t.match(/(\d{1,2})\s*年/); return m ? { years: Number(m[1]) } : null; }));
-    parts.push(...simplePart("walk", f.walk, (t) => { const m = t.match(/(\d{1,2})\s*分/); return m ? { minutes: Number(m[1]) } : null; }));
+    // 単位の無い築年数「0〜35」「〜10」・徒歩「15」「15以内」（C の読み直し 12/03 夜の実物・CONDITION_TIERS_BARE_UNITS）＝欄の単位（年・分）。幅は上の数
+    const bareNum = (t: string, max: number) => { if (!bare) return null; const u = nf(t).trim(); const m = u.match(/^(?:築)?\s*(?:\d{1,2}\s*[〜~～\-]\s*|[〜~～\-]\s*)?(\d{1,2})\s*(?:以内|以下|まで|くらい|ぐらい|程度)?$/); return m && Number(m[1]) > 0 && Number(m[1]) <= max ? Number(m[1]) : null; };
+    parts.push(...simplePart("building_age", f.building_age, (t) => { const m = t.match(/(\d{1,2})\s*年/); if (m) return { years: Number(m[1]) }; const b = bareNum(t, 60); return b != null ? { years: b } : null; }));
+    parts.push(...simplePart("walk", f.walk, (t) => { const m = t.match(/(\d{1,2})\s*分/); if (m) return { minutes: Number(m[1]) }; const b = bareNum(t, 30); return b != null ? { minutes: b } : null; }));
     parts.push(...simplePart("initial_cost", f.initial_cost, (t) => {
       // 「10〜20」「20~24」（単位なし・実物 dbe2cf9c・3623ee42）＝万円の幅（CONDITION_TIERS_BARE_UNITS）
-      if (bare) { const w = withManUnit(t.replace(/,/g, "")).match(/(\d{1,2}(?:\.\d)?)万\s*[〜~～\-]\s*(\d{1,2}(?:\.\d)?)万/); if (w) return { yenMin: Math.round(Number(w[1]) * 10000), yenMax: Math.round(Number(w[2]) * 10000) }; }
-      const u = bare ? withManUnit(t.replace(/,/g, "")) : t.replace(/,/g, ""); const m = u.match(/(\d{1,3}(?:\.\d)?)\s*万/); if (m) return { yenMax: Math.round(Number(m[1]) * 10000) }; const y = u.match(/(\d{5,7})\s*円?/); return y ? { yenMax: Number(y[1]) } : null; }));
+      if (bare) { const w = withManUnit(normalizeMoneyText(t).replace(/,/g, "")).match(/(\d{1,2}(?:\.\d)?)万\s*[〜~～\-]\s*(\d{1,2}(?:\.\d)?)万/); if (w) return { yenMin: Math.round(Number(w[1]) * 10000), yenMax: Math.round(Number(w[2]) * 10000) }; }
+      const u = bare ? withManUnit(normalizeMoneyText(t).replace(/,/g, "")) : t.replace(/,/g, ""); const m = u.match(/(\d{1,3}(?:\.\d)?)\s*万/); if (m) return { yenMax: Math.round(Number(m[1]) * 10000) }; const y = u.match(/(\d{5,7})\s*円?/); return y ? { yenMax: Number(y[1]) } : null; }));
     parts.push(...simplePart("move_in", f.move_in).map((p) => (p.strength === "unsure" && /早め|早く|早期|すぐ|なるべく早/.test(p.text) ? { ...p, strength: "first" as Strength, why: "未定でも早めの希望＝第一" } : p)));
   } else if (c) {
     if (c.floor_plan) take(readFloorPlan(c.floor_plan));
