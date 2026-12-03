@@ -4,6 +4,30 @@ import type { FlakeObs } from "./exam-flake";
 import { flakeVerdict } from "./exam-flake";
 import { scoredBeforeAnswerChange } from "./exam-answer-changed"; // 2026-12-02 作業員L 2代目
 
+// ─── --not-before の時刻の読み（2026-12-04 作業員L 2代目・統括役の頼み）────────────────
+//   今まで Date.parse で読めない書き方（「2026-12-04T22」）は黙って捨てられ、すぐ流れる依頼になっていた（12/02 の今夜の計画の行も同じ）。
+//   決め: 短い書き方は JST として読む（理由: 計画の行と人の書き方が「T22」の短い形で、この倉庫の時計は JST＝書いた人の意図どおりに待たせる）。
+//   時差（+09:00・Z）付きはそのまま。読めない字は積むのを断る（黙って捨てない）
+export const NOT_BEFORE_EXAMPLE = "--not-before=2026-12-04T22（JST の22時）・2026-12-04T22:30・2026-12-04 22:30・2026-12-04T22:00:00+09:00・2026-12-04T13:00:00Z";
+export function parseNotBefore(raw: string): { iso: string } | { error: string } {
+  const s = String(raw ?? "").trim();
+  const bad = { error: `--not-before の時刻が読めない: 「${s}」。書き方の例: ${NOT_BEFORE_EXAMPLE}` };
+  if (!s) return bad;
+  // 短い書き方（時差なし）＝JST: YYYY-MM-DD[T ]HH[:mm[:ss]] か YYYY-MM-DD だけ（0時）
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2})(?::(\d{2})(?::(\d{2}))?)?)?$/);
+  if (m) {
+    const n = m.slice(1).map((x) => Number(x ?? 0));
+    if (n[1] < 1 || n[1] > 12 || n[2] < 1 || n[2] > 31 || n[3] > 23 || n[4] > 59 || n[5] > 59) return bad;
+    const ms = Date.UTC(n[0], n[1] - 1, n[2], n[3] - 9, n[4], n[5]);
+    const back = new Date(ms + 9 * 3600_000);
+    if (back.getUTCDate() !== n[2] || back.getUTCMonth() !== n[1] - 1) return bad; // 2月30日 等
+    return { iso: new Date(ms).toISOString() };
+  }
+  // 時差付き（Z・+09:00 等）だけ Date.parse に任せる（時差の無い「ふつうの」字は上で JST として読む・それ以外は断る）
+  if (/^\d{4}-\d{2}-\d{2}T\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/.test(s) && Number.isFinite(Date.parse(s))) return { iso: new Date(Date.parse(s)).toISOString() };
+  return bad;
+}
+
 // ─── 関所の時間 ───────────────────────────────────────────────────────────
 const jstHM = (d: Date) => { const j = new Date(d.getTime() + 9 * 3600_000); return { h: j.getUTCHours(), dow: j.getUTCDay() }; };
 /** DeepSeek の安い時間（平日 JST 10〜13・15〜19 は2倍＝流さない） */
