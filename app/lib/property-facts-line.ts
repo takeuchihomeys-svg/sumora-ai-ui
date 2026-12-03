@@ -60,3 +60,49 @@ export function propertyFactsLines(c: CandidateFacts | null | undefined): string
   const lines = [row("お金", MONEY), row("建物", BUILDING), row("設備", EQUIP)].filter(Boolean);
   return lines.length ? `\n【この物件の資料の事実（資料に有る物だけ・どれを書くかは文の側）】\n${lines.join("\n")}` : "";
 }
+
+/**
+ * 2026-12-03 作業員A（#476・統括役の決め・AIX_PROPERTY_FACTS_LEDGER 既定 off）:
+ *   直近10日の物件オススメ 12件は全部「売上サポの行が無い送信」（画像を AIX の画面で付けた）で、資料の事実の行・訴求の材料が空だった。
+ *   一方で、同じ押下の中で読む台帳（route の recLedgerPromise・費用はもう払っている）には設備の行が豊富にある。
+ *   決め: ①取るのは設備の言葉だけ（帖数・㎡・金額は取らない＝決め34〜38・12/03「帖数は書かない」／名前・住所・号室も入れない）
+ *         ②台帳の読みは今の1回だけ使う＝押下の時に読み終わっている時だけ（待たない・増える待ち0）
+ *         ③売上サポの行がある時は今のまま（台帳で上書きしない） ④言い回しの指示は書かない（事実の行だけ）
+ */
+export const propertyFactsLedgerOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_PROPERTY_FACTS_LEDGER", env, STAGE_OFF);
+
+const SETTLED = new WeakMap<object, { v: unknown }>();
+/** 約束が済んだら値を覚える（待たずに「今もう済んでいるか」を見るため）。約束そのものを返す */
+export function trackSettled<T>(p: Promise<T>): Promise<T> {
+  p.then((v) => { SETTLED.set(p, { v }); }, () => { SETTLED.set(p, { v: null }); });
+  return p;
+}
+/** 済んでいれば値、まだなら null（待たない） */
+export function settledNow<T>(p: Promise<T> | null | undefined): T | null {
+  if (!p) return null;
+  const e = SETTLED.get(p);
+  return e ? (e.v as T) : null;
+}
+
+/** 台帳（lines・写した文字）→ 設備の言葉だけの事実の行（数字・名前・住所は取らない） */
+export function ledgerFactsNote(ledger: { lines?: unknown; transcript?: unknown } | null | undefined, hasPickupRow: boolean, env?: Env): string {
+  if (!propertyFactsLedgerOn(env) || hasPickupRow || !ledger) return "";
+  const lines = Array.isArray(ledger.lines) ? ledger.lines.map((l) => String(l ?? "")) : [];
+  // 設備の行だけを読む（所在地・号室・金額の行は渡さない）
+  const eqLines = lines.filter((l) => /^\s*(?:設備|室内設備|共用設備|その他設備|特徴|条件)\s*[:：]/.test(l));
+  if (!eqLines.length) return "";
+  // 資料の設備の言葉そのもの（竹内さんの推しは資料の言葉で並べる）。帖数・㎡・金額・年の付いた語、インフラの語は落とす
+  const words: string[] = [];
+  for (const l of eqLines) {
+    for (const raw of l.replace(/^\s*[^:：]+[:：]/, "").split(/[、・,，/／|｜\s]+/)) {
+      const w = raw.replace(/[（(][^）)]*[）)]/g, "").trim();
+      if (w.length < 2 || w.length > 15) continue;
+      if (/\d+(?:\.\d+)?\s*(?:帖|畳|㎡|m2|円|万|年|ヶ月|か月)/.test(w)) continue;
+      if (/^(?:水道|上水道|下水道|排水|水道公営|排水下水|都市ガス|プロパンガス|ガス無し|給湯|電気|放送|通信)$/.test(w)) continue;
+      words.push(w);
+    }
+  }
+  const parsed = parseFactsFromText(eqLines.join("\n")).equipment ?? [];
+  const all = [...new Set([...parsed.map(String), ...words])].slice(0, 20);
+  return all.length ? `\n【この物件の資料の事実（資料に有る物だけ・どれを書くかは文の側）】\n設備: ${all.join("、")}` : "";
+}

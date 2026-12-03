@@ -12,9 +12,10 @@ t("既定 off・物件の AIX だけ", () => !imageLedgerPrefetchOn({}) && PREFE
 const led = readFileSync(join(__dirname, "..", "image-read-ledger.ts"), "utf8");
 t("台帳: on の時だけ表を URL で先に引き（指紋の待ちの前）、読めた台帳を表に残す", () => led.indexOf("store.storedRowByUrl(url)") > 0 && led.indexOf("store.storedRowByUrl(url)") < led.indexOf("const hash = await imageContentHash(url)") && led.includes("if (l && prefetchOn) await store.saveLedgerRow("));
 const api = readFileSync(join(__dirname, "..", "..", "api", "image-ledger", "prefetch", "route.ts"), "utf8");
-t("API: off ならすぐ返す・物件の AIX と自分の画像だけ・after で読む", () => api.indexOf("if (!imageLedgerPrefetchOn())") < api.indexOf("after(") && api.includes("PREFETCH_ACTIONS.has(action)") && api.includes("isOwnImageUrl(url)"));
+t("API: 会話の入れ物に入ってから off を見る（yuma の段が効く）・off ならすぐ返す・物件の AIX と自分の画像だけ・after で読む", () => api.indexOf("await enterStage(conversationId);") > 0 && api.indexOf("await enterStage(conversationId);", api.indexOf("export async function POST")) < api.indexOf("if (!imageLedgerPrefetchOn())", api.indexOf("export async function POST")) && api.indexOf("if (!imageLedgerPrefetchOn())") < api.indexOf("after(") && api.includes("PREFETCH_ACTIONS.has(action)") && api.includes("isOwnImageUrl(url)"));
+t("API: GET はこの会話で on かだけを返す（入れ物に入ってから）", () => api.includes("export async function GET") && api.includes("return NextResponse.json({ on: !!conversationId && imageLedgerPrefetchOn() });"));
 const modal = readFileSync(join(__dirname, "..", "..", "components", "AixModal.tsx"), "utf8");
-t("画面: 印が on でない時は何もしない（先にアップロードしない）・画像を選んだ所の1か所", () => modal.includes('if (process.env.NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH !== "on" || !conversationId) return;') && (modal.match(/\/api\/image-ledger\/prefetch/g) ?? []).length === 1);
+t("画面: 印が on でない時は何もしない（先にアップロードしない）・画像を選んだ所の1か所（会話で on かを聞いてから先にアップロード）", () => modal.includes('if (process.env.NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH !== "on" || !conversationId) return;') && (modal.match(/\/api\/image-ledger\/prefetch/g) ?? []).length === 2 && modal.includes("if (!on) return;"));
 const mig = readFileSync(join(__dirname, "..", "..", "api", "migrate-schema", "route.ts"), "utf8");
 t("migrate-schema: 表と RLS", () => mig.includes("CREATE TABLE IF NOT EXISTS image_read_ledgers") && mig.includes("ALTER TABLE image_read_ledgers ENABLE ROW LEVEL SECURITY;"));
 console.log(`image-ledger-store: ${ok} OK / ${ng} NG`);
