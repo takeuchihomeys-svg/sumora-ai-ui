@@ -112,3 +112,18 @@ export function ledgerFactsNote(ledger: { lines?: unknown; transcript?: unknown 
   const all = [...new Set([...parsed.map(String), ...words])].slice(0, 20);
   return all.length ? `\n【この物件の資料の事実（資料に有る物だけ・どれを書くかは文の側）】\n設備: ${all.join("、")}` : "";
 }
+
+/**
+ * 2026-12-03 統括役「on の後の本番で ledger_facts が入った率を見る」: 生成の時に台帳の事実が載ったかの印（aix_generate_log.conditions_snapshot.ledger_facts）。
+ *   言葉そのものは残さない（数だけ）。scripts/audit-ledger-facts-rate.ts が読む。
+ *   state: off＝スイッチ off／pickup_row＝売上サポの行がある（台帳は使わない）／not_ready＝生成の時に台帳が読み終わっていない／no_equipment＝台帳に設備の言葉が無い／in＝載った
+ */
+export type LedgerFactsMark = { state: "off" | "pickup_row" | "not_ready" | "no_equipment" | "in"; words: number };
+export function ledgerFactsMark(ledger: { lines?: unknown; transcript?: unknown } | null | undefined, hasPickupRow: boolean, env?: Env): LedgerFactsMark {
+  if (!propertyFactsLedgerOn(env)) return { state: "off", words: 0 };
+  if (hasPickupRow) return { state: "pickup_row", words: 0 };
+  if (!ledger) return { state: "not_ready", words: 0 };
+  const note = ledgerFactsNote(ledger, false, env);
+  const m = note.match(/設備: (.+)$/);
+  return m ? { state: "in", words: m[1].split("、").length } : { state: "no_equipment", words: 0 };
+}

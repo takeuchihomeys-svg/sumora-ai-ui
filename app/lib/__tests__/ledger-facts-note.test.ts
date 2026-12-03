@@ -2,7 +2,7 @@
 //   台帳の行は直近の物件オススメの台帳（aix_generate_log.property_details.ledger.lines）の設備の行の実物の形（名前・住所は含まない行だけ）
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ledgerFactsNote, propertyFactsLedgerOn, trackSettled, settledNow } from "../property-facts-line";
+import { ledgerFactsNote, ledgerFactsMark, propertyFactsLedgerOn, trackSettled, settledNow } from "../property-facts-line";
 
 let ok = 0, ng = 0;
 async function t(name: string, f: () => unknown | Promise<unknown>) { try { const r = await f(); if (r === false) throw new Error("false"); ok++; } catch (e) { ng++; console.log("NG", name, e instanceof Error ? e.message : e); } }
@@ -36,6 +36,13 @@ const LED = { lines: [
   await t("洗髪洗面化粧台は独立洗面台に読み替えない（#479）", () => { const n = ledgerFactsNote({ lines: ["設備: 洗髪洗面化粧台・バス・トイレ別"] }, false, ON); return n.includes("洗髪洗面化粧台") && !n.includes("独立洗面台"); });
   const route = readFileSync(join(__dirname, "..", "..", "api", "aix", "action", "route.ts"), "utf8");
   await t("配線: 台帳の読みは今の1回（trackSettled で包む）・文の材料は訴求の材料の後・行がある時は渡さない", () => route.includes(".trackSettled(import(\"@/app/lib/image-read-ledger\")") && route.includes("${recAppeal.note}${recLedgerFactsNote}") && route.includes("settledNow(recLedgerPromise), pickupRowsForFacts.length > 0)"));
+  // 2026-12-03 統括役: on の後の本番で載った率を見る印（言葉は残さず数だけ）
+  await t("印: off／行あり／未読／設備なし／載った", () => {
+    const a = ledgerFactsMark(LED, false, {}), b = ledgerFactsMark(LED, true, ON), c = ledgerFactsMark(null, false, ON);
+    const d = ledgerFactsMark({ lines: ["所在地: 大阪市〇〇区", "賃料: 6.5万円"] }, false, ON), e = ledgerFactsMark(LED, false, ON);
+    return a.state === "off" && b.state === "pickup_row" && c.state === "not_ready" && d.state === "no_equipment" && e.state === "in" && e.words >= 5 && !JSON.stringify(e).includes("オートロック");
+  });
+  await t("配線: 印を生成ログの conditions_snapshot.ledger_facts に残す", () => route.includes("conditionsSnapshot.ledger_facts = (await import(\"@/app/lib/property-facts-line\")).ledgerFactsMark("));
   console.log(`ledger-facts-note: ${ok} OK / ${ng} NG`);
   if (ng) process.exit(1);
 })();
