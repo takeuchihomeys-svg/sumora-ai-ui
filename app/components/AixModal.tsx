@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { prefetchAnswerFor } from "@/app/lib/prefetch-answer-cache";
 import { staffDeviceHeader } from "@/app/lib/staff-device";
 import { supabase } from "../lib/supabase";
 import { IMAGE_BATCH_MAX } from "../lib/line-image-batch";
@@ -1004,7 +1005,8 @@ export default function AixModal({
   //   画面の印 NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH が on でない時は何もしない＝今と全く同じ（先にアップロードしない）。読むかはサーバーの段階のスイッチが決める
   const prefetchSeenRef = useRef<WeakSet<File>>(new WeakSet());
   // 2026-12-03 作業員A（統括役「off の会話で Storage に先のアップロードを溜めない」）: この会話で先読みが on か（段階のスイッチ）をサーバーに1回だけ聞き、on の時だけ先にアップロードする
-  const prefetchOnRef = useRef<Promise<boolean> | null>(null);
+  // 2026-12-03 作業員A（L2 の指摘）: 答えは会話 id ごとに覚える（同じ画面で別の会話に切り替えた時に前の会話の答えを使わない）
+  const prefetchOnRef = useRef<Map<string, Promise<boolean>>>(new Map());
   useEffect(() => {
     if (process.env.NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH !== "on" || !conversationId) return;
     if (actionType !== "property_send" && actionType !== "property_recommendation") return;
@@ -1012,8 +1014,8 @@ export default function AixModal({
     if (!files.length) return;
     for (const f of files) prefetchSeenRef.current.add(f);
     const pickedAt = new Date().toISOString();
-    prefetchOnRef.current ??= fetch(`/api/image-ledger/prefetch?conversationId=${encodeURIComponent(conversationId)}`).then((r) => r.json()).then((j: { on?: boolean }) => !!j.on).catch(() => false);
-    void prefetchOnRef.current.then((on) => {
+    const onP = prefetchAnswerFor(prefetchOnRef.current, conversationId, (cid) => fetch(`/api/image-ledger/prefetch?conversationId=${encodeURIComponent(cid)}`).then((r) => r.json()).then((j: { on?: boolean }) => !!j.on));
+    void onP.then((on) => {
       if (!on) return;
       const all = actionType === "property_send" ? sendImageFiles : imageFile ? [imageFile] : [];
       for (const f of files) {
