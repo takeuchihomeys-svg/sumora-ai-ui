@@ -10,7 +10,7 @@
 // スイッチ SEARCH_CONDITION_VIEW（既定 off）: on の時だけ探す命令の payload.search_view に残す（検索・欄・文は変えない）。
 
 import { stagedOn, STAGE_OFF } from "./switch-stage";
-import { normalizeMoneyText, bareUnitsOn } from "./condition-tiers";
+import { normalizeMoneyText, bareUnitsOn, readRent } from "./condition-tiers";
 
 type Env = Record<string, string | undefined>;
 // 2026-11-27 作業員A（竹内さんの決め 11/27「これから on にする部品は段階で読む」・stage-coverage の点検）: 今の読み（=== "on"）と同じ答えを段階で読む＝夜の見張りが1段戻せる
@@ -27,33 +27,40 @@ const num = (s: string | undefined) => (s != null && Number.isFinite(Number(s)) 
  *   bareUnits の時だけ: 段と同じ normalizeMoneyText で書き方をそろえ、欄の答えを先に読み、範囲は上の数・円の数は万に直す・「13万円〜◯万円」の様に上が読めない範囲は金額なし。
  *   off（既定）は今と同じ答え（テストで off の答えを固定）
  */
-const toMan = (v: string | undefined, man: string | undefined): number | null => {
-  const n = num(v);
-  if (n == null) return null;
-  if (man) return n;
-  if (n >= 1000) return Math.round(n / 1000) / 10;
-  return n <= 99 ? n : null;
-};
-/** 見出しの後ろの金額（範囲は上の数）。上が読めない範囲（「13万円〜◯万円」）は null */
-export function upperManOf(seg: string): number | null {
-  const m = seg.match(/^([^0-9\n]{0,10}\n?[^0-9\n]{0,6})(\d{1,7}(?:\.\d{1,2})?)(?!\d)(?!\s*(?:[【\[(（]|ご?希望|[.．]\s*\D))\s*(万)?\s*円?(\s*[〜~～-]\s*(?:(\d{1,7}(?:\.\d{1,2})?)\s*(万)?)?)?/);
-  if (!m) return null;
-  // 監査（scripts/audit-search-view-bare.ts・過去90日のお客様の通 52）で見つけた外れ: 欄の答えが空で次の欄の番号「3【希望の広さ…」を 3万／「初期費用30万まで」を家賃に読んでいた。
-  //   直した後: off と違う 21件を全部目で読み、金額の読み違い 0（違いは範囲の上の数・円の数・off が読めなかった数と、込みだけで金額なしの印）
-  if (/初期|敷|礼|保証|駐車|仲介|手数料/.test(m[1])) return null;
-  m.splice(1, 1);
-  if (m[3] && !m[4]) return null;
-  return m[4] ? toMan(m[4], m[5] ?? m[2]) : toMan(m[1], m[2]);
+/**
+ * 2026-12-04 朝 作業員A（#820 の残り②・統括役 06:57）: 金額の読みを段の読み（condition-tiers.readRent・bareUnits）にそろえた。
+ *   見立ては「込み」の見出し・言い方の後ろの答えの1行だけを切り出し、段と同じ readRent で読む（範囲は上の数＝yenMax・上が読めない範囲は金額なし）。
+ *   切り出しの守り（監査 scripts/audit-search-view-bare.ts で見つけた外れ）: 答えが空で次の欄の番号「3【希望の広さ…」を読まない／「初期費用30万」等の費用の数を家賃にしない
+ */
+// 「7.8万」の小数点を欄の番号「7.」と読まない（監査の実物）
+const ITEM_HEAD_RE = /^\s*(?:\d{1,2}\s*(?:[【\[、)）]|[.．](?!\d))|[①-⑳]|\d{1,2}\s*ご?希望|【)/;
+/** 見出し・言い方の後ろの答えの1行（空なら ""） */
+export function answerLineAfter(t: string, end: number): string {
+  let rest = t.slice(end, end + 80).replace(/^[\s)）】\]」]*[⇒:：=＝]?[ \t　]*/, "");
+  if (rest.startsWith("\n")) rest = rest.replace(/^\n[ \t　]*/, "");
+  const line = rest.split("\n")[0] ?? "";
+  if (ITEM_HEAD_RE.test(line)) return "";
+  return line.split(/(?=[②-⑳])|(?=\s\d{1,2}\s*(?:[【\[]|ご?希望))|(?=【)/)[0].trim();
+}
+/** 答えの1行の家賃の上（万）。段の readRent（bareUnits）で読む。費用の数が先に来る行・上が読めない範囲は null */
+export function rentManByTiers(line: string): number | null {
+  const d = line.search(/\d/);
+  if (d < 0 || /初期|敷|礼|保証|駐車|仲介|手数料/.test(line.slice(0, d))) return null;
+  const part = readRent(line, { bareUnits: true }).parts.find((p) => p.norm && (p.norm.yenMax != null || p.norm.yenMin != null));
+  const max = part?.norm?.yenMax;
+  return typeof max === "number" && max > 0 ? Math.round(max / 1000) / 10 : null;
 }
 function rentBasisBare(t: string): RentBasis | null {
   // 順番は off と同じく駐車場込みが先（フォームの欄の答えが「駐車場と併せて13万円」の実物＝駐車場込み 13万）
+  const at = (m: RegExpMatchArray) => rentManByTiers(answerLineAfter(t, (m.index ?? 0) + m[0].length));
   const p = t.match(/駐車場(?:代)?(?:と|も)?(?:併せて|合わせて|込み|込みで|含めて)/);
-  if (p) return { basis: "with_parking", amountMan: upperManOf(t.slice((p.index ?? 0) + p[0].length, (p.index ?? 0) + p[0].length + 30)), from: "text", quote: t.slice(p.index ?? 0, (p.index ?? 0) + 30) };
+  if (p) return { basis: "with_parking", amountMan: at(p), from: "text", quote: t.slice(p.index ?? 0, (p.index ?? 0) + 30) };
   const form = t.match(/ご?希望(?:の)?家賃[（(](?:管理費|共益費)込み?[）)]/);
-  if (form) return { basis: "with_fee", amountMan: upperManOf(t.slice((form.index ?? 0) + form[0].length, (form.index ?? 0) + form[0].length + 40)), from: "form_label", quote: t.slice(form.index ?? 0, (form.index ?? 0) + 30).replace(/\s+/g, " ") };
+  if (form) return { basis: "with_fee", amountMan: at(form), from: "form_label", quote: t.slice(form.index ?? 0, (form.index ?? 0) + 30).replace(/\s+/g, " ") };
   const f = t.match(/(?:管理費|共益費)(?:込み|込|含む|含め)/);
-  if (f) return { basis: "with_fee", amountMan: upperManOf(t.slice((f.index ?? 0) + f[0].length, (f.index ?? 0) + f[0].length + 30)), from: "text", quote: t.slice(f.index ?? 0, (f.index ?? 0) + 30) };
-  if (/家賃(?:のみ|だけ)で|管理費(?:は)?別で/.test(t)) { const m = t.match(/(\d{1,7}(?:\.\d{1,2})?)\s*(万)?/); return { basis: "rent_only", amountMan: toMan(m?.[1], m?.[2]), from: "text", quote: t.slice(0, 30) }; }
+  if (f) return { basis: "with_fee", amountMan: at(f), from: "text", quote: t.slice(f.index ?? 0, (f.index ?? 0) + 30) };
+  const RONLY = /家賃(?:のみ|だけ)で|管理費(?:は)?別で/;
+  if (RONLY.test(t)) return { basis: "rent_only", amountMan: rentManByTiers(t.split("\n").find((l) => RONLY.test(l)) ?? ""), from: "text", quote: t.slice(0, 30) };
   return null;
 }
 
