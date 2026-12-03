@@ -144,6 +144,7 @@ import { meetingAddressProblem } from "@/app/lib/meeting-address";
 import { ensureCardFeeLine } from "@/app/lib/company-fact-guard";
 import { buildHearingForm, parseConditionText, hearingKnownFromCustomerTexts, mergeHearingKnown, type HearingKnown } from "@/app/lib/hearing-form";
 import { joinAixJsonParts } from "@/app/lib/aix-json-parts";
+import { maskExampleForPrompt } from "@/app/lib/example-name-mask"; // 2026-12-03 作業員A（AIX_EXAMPLE_NAME_MASK）: 手本の他のお客様の名前・連絡先を伏せる
 // 2026-10-06 ⑰: {"message"} の JSON が読めない時に生の出力を文にしない（物件ピックアップの下書きに "} が残り名前の行が消えた・十数か所の同じ読み取りを1つに）
 import { readAixMessageJson, stripJsonEdgeResidue } from "@/app/lib/aix-message-json";
 import { moveInApplyInviteLine, equipmentDefaultClose, aixTakeuchiFormOn, aixTakeuchiPickupOn, takeuchiPickupSystem, takeuchiPickupConditionsRule } from "@/app/lib/aix-takeuchi-form";
@@ -436,7 +437,7 @@ async function getPropertyExamples(): Promise<string> {
   return (data as { sent_reply: string }[])
     .filter((r) => isFirstRecommendation(r.sent_reply) && isCleanFirstExample(r.sent_reply))
     .slice(0, 3)
-    .map((r, i) => `【実例${i + 1}】\n${neutralizeWaitedInExample(r.sent_reply)}`)
+    .map((r, i) => `【実例${i + 1}】\n${neutralizeWaitedInExample(maskExampleForPrompt(r.sent_reply))}`)
     .join("\n\n---\n\n");
 }
 
@@ -744,7 +745,7 @@ async function getStarredExamplesForAction(
     if (!examples.length) return "";
 
     return "\n\n【✅ 過去の成功返信パターン（☆スタッフ承認済み・参考にすること）】\n" +
-      examples.map(e => `顧客:「${safeSlice(e.customer_message, 80)}」\nスタッフ返信:「${safeSlice(neutralizeWaitedInExample(e.sent_reply), 200)}」`).join("\n---\n");
+      examples.map(e => `顧客:「${safeSlice(maskExampleForPrompt(e.customer_message), 80)}」\nスタッフ返信:「${safeSlice(neutralizeWaitedInExample(maskExampleForPrompt(e.sent_reply)), 200)}」`).join("\n---\n");
   } catch {
     return ""; // ☆実例取得失敗は生成自体を止めない
   }
@@ -863,7 +864,7 @@ async function getAixPropertyExamples(
     rows.map((r, i) => {
       const ctx = (r.customer_message ?? "").split("\n")[0];
       const ctxLine = ctx && ctx !== "（初回連絡）" ? `状況:「${safeSlice(ctx, 60)}」\n` : "";
-      return `[実例${i + 1}${r.is_starred ? "⭐" : ""}]\n${ctxLine}${safeSlice(neutralizeWaitedInExample(r.sent_reply), 400)}`;
+      return `[実例${i + 1}${r.is_starred ? "⭐" : ""}]\n${ctxLine}${safeSlice(neutralizeWaitedInExample(maskExampleForPrompt(r.sent_reply)), 400)}`;
     }).join("\n\n");
 }
 
@@ -3734,7 +3735,7 @@ ${aixTakeuchiFormOn() ? "・形・書き出し・締めはユーザーメッセ�
       const sendExamplesText = (sendExamples || []).length > 0
         ? "\n\n【スモラの実際の物件送付メッセージ例 — 文体・言い回し・構成を必ずこれに合わせること】\n" +
           (sendExamples as { sent_reply: string }[])
-            .map((r, i) => `[例${i + 1}]\n${neutralizeWaitedInExample(r.sent_reply)}`)
+            .map((r, i) => `[例${i + 1}]\n${neutralizeWaitedInExample(maskExampleForPrompt(r.sent_reply))}`)
             .join("\n\n")
         : "";
 
@@ -4351,7 +4352,10 @@ ${aixPropertySendRules}
           .filter(k => !(skipViewingInvite && (k === "invite" || k === "calendar"))));
         if (sj.salvaged) console.warn(JSON.stringify({ tag: "aix:json-salvaged", action: currentAction, failed: sj.failed }));
         message_text = sj.text;
-        const propertySendComponents: Record<string, string> | null = sj.salvaged ? null : sj.parts;
+        // 2026-12-03 作業員A（AIX_SEND_EMPTY_FALLBACK 既定 off・D の見つけ）: 部品が拾えず空の時は、段の材料を外して1回作り直す→駄目なら JSON の値を順に（空で返さない）
+        const sfb = !message_text.trim() ? await (await import("@/app/lib/aix-send-fallback")).sendTextFallback({ raw: rawSendText, user: sendUserFinal, order: ["intro", "pickup", "expanded", "vacating", "invite", "calendar", "closing"].filter((k) => !(skipViewingInvite && (k === "invite" || k === "calendar"))), materialLines: [tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, tiersReason.guidance], call: (u) => callClaude(sendSystemSpec, u, currentAction) }) : null;
+        if (sfb?.text) { message_text = sfb.text; console.warn(JSON.stringify({ tag: "aix:send-empty-fallback", action: currentAction, how: sfb.how, conversationId })); }
+        const propertySendComponents: Record<string, string> | null = sfb?.text ? sfb.parts : sj.salvaged ? null : sj.parts;
         // 2026-09-24: 果たす予定の無い確認の約束（駐車場・ペット・保証会社）を落とす（会話を合わせると同じ・監査で誤削除0）
         message_text = stripUnkeptConfirmPromiseLines(message_text).text;
         // ⑦修正: 早期returnでも共通後処理（号室ゼロ除去・内部メモ分離）を通す
@@ -4630,7 +4634,7 @@ ${SMORA_COMMON_RULES}
       const viewingExamplesText = (viewingExamples || []).length > 0
         ? "\n\n【⭐ スモラの実際の内覧誘導例（文体・テンポ・絵文字をこれに合わせる）】\n" +
           (viewingExamples as { customer_message: string; sent_reply: string }[])
-            .map((r, i) => `[例${i + 1}]\nお客様:「${r.customer_message}」\nスモラ:「${neutralizeWaitedInExample(r.sent_reply)}」`)
+            .map((r, i) => `[例${i + 1}]\nお客様:「${maskExampleForPrompt(r.customer_message)}」\nスモラ:「${neutralizeWaitedInExample(maskExampleForPrompt(r.sent_reply))}」`)
             .join("\n\n")
         : "";
 
@@ -4837,7 +4841,7 @@ Mさんお気に召されたお部屋ご都合よろしいお日にちにお部�
       const examplesText = (applyExamples || []).length > 0
         ? "\n\n【⭐ スモラの実際の申込後押し例（文体・テンポ・感嘆符・絵文字をこれに合わせる）】\n" +
           (applyExamples as { customer_message: string; sent_reply: string }[])
-            .map((r, i) => `[例${i + 1}]\nお客様:「${r.customer_message}」\nスモラ:「${neutralizeWaitedInExample(r.sent_reply)}」`)
+            .map((r, i) => `[例${i + 1}]\nお客様:「${maskExampleForPrompt(r.customer_message)}」\nスモラ:「${neutralizeWaitedInExample(maskExampleForPrompt(r.sent_reply))}」`)
             .join("\n\n")
         : "";
 
@@ -6692,7 +6696,7 @@ M/D（曜日）HH:MM〜HH:MM
         ? "\n\n【スモラの実際の送信例（文体・感嘆符・絵文字をこれに合わせる）】\n" +
           filteredExamples
             .slice(0, 4)
-            .map((r, i) => `[実例${i + 1}]\nスモラ:「${neutralizeWaitedInExample(r.sent_reply)}」`)
+            .map((r, i) => `[実例${i + 1}]\nスモラ:「${neutralizeWaitedInExample(maskExampleForPrompt(r.sent_reply))}」`)
             .join("\n\n")
         : "";
 
