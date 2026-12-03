@@ -989,9 +989,16 @@ async function main() {
         const dict = de.loadExamDictionary();
         if (dict) {
           const jobs = de.nightJobsOf(`${examCacheRoot()}/exam-queue/results`, 1);
+          // 2026-12-04 作業員D（朝の1枚の 0/N 16件の共通の元）: 答えの行は依頼の作業ツリーに書かれる＝自分の作業ツリーだけ読むと、
+          //   他の作業ツリー（a-aix-1123・l2-karte-1202 等）で流れた組の行が見つからず「届かず 0/N」になっていた（例 CUSTOMER_KARTE は本当は 3/3）。
+          //   依頼の cwd（exam-queue/done）を label で引き、その作業ツリーの results も読む（自分の作業ツリーが先）。戻す EXAM_REACH_JOB_CWD=off
+          const cwdOf = (process.env.EXAM_REACH_JOB_CWD ?? "").trim().toLowerCase() === "off" ? new Map<string, string>() : de.jobCwdsOf(`${examCacheRoot()}/exam-queue`);
           const rowsOf = new Map(de.readRunsWithMarks(join(process.cwd(), "scripts", "brain-exam", "results")).runs.map((r) => [r.label, r.rowsFull]));
+          for (const cwd of new Set(jobs.map((j) => cwdOf.get(j.label)).filter((x): x is string => !!x))) {
+            try { for (const r of de.readRunsWithMarks(join(cwd, "scripts", "brain-exam", "results")).runs) if (!rowsOf.has(r.label)) rowsOf.set(r.label, r.rowsFull); } catch { /* 作業ツリーが無い（消した）時は飛ばす */ }
+          }
           const reach: Array<{ sw: string; verdict: "比べる" | "届かず" | "印なし"; reached: number; targets: number }> = [];
-          for (const j of jobs) { const targets = j.ids.filter((x) => !j.guards.includes(x)); for (const sw of j.switches) { const g = dictReachGate(dict, sw, rowsOf.get(j.label) ?? [], targets); reach.push({ sw: `${sw}（${j.label}）`, verdict: g.verdict, reached: g.reached.length, targets: targets.length }); } }
+          for (const j of jobs) { const targets = j.ids.filter((x) => !j.guards.includes(x)); for (const sw of j.switches) { const g = dictReachGate(dict, sw, rowsOf.get(j.label) ?? [], targets, Math.max(1, Math.min(3, targets.length))); /* 2026-12-04 作業員D: 目当ての問題が3より少ない組（1問だけの依頼）は全部届けば「比べる」（前は 1/1 でも届かず） */ reach.push({ sw: `${sw}（${j.label}）`, verdict: g.verdict, reached: g.reached.length, targets: targets.length }); } }
           items.push(...bh.reachItems(reach));
           // 2026-11-30 作業員A（#683・統括役の決め: 1週間は記録だけ）: 材料の目録からの推定（matEffect）と L の印の推定が食い違うスイッチ（あれば1行）
           { const mf = await import("./lib/exam-material-effect"); const why = mf.matMarkDisagreeWhy(mf.matMarkDisagreements(dict.switches)); if (why) items.push({ area: "届き", label: "材料の目録と印の推定の食い違い", status: "unknown", owner: "作業員A", why }); }

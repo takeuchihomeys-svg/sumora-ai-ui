@@ -43,6 +43,22 @@ export const EXAM_DICTIONARY_FILE = () => join(examCacheRoot(), "exam-dictionary
 export function loadExamDictionary(file = EXAM_DICTIONARY_FILE()): ExamDictionary | null {
   try { const j = JSON.parse(readFileSync(file, "utf8")) as ExamDictionary; return j?.v === 1 && j.problems && j.switches ? j : null; } catch { return null; }
 }
+/**
+ * 2026-12-04 作業員D（朝の1枚の「on の試験で目当ての印が出た問題が少ない 0/N」16件・統括役の頼み）: 試験の答えの行は、依頼の作業ツリー（cwd）の
+ *   scripts/brain-exam/results に書かれる。結果の JSON には cwd が無いので、依頼のファイル（exam-queue/done・exam-queue の直下）から label で引く。
+ *   無ければ null（読む側は今まで通り自分の作業ツリーだけを見る）
+ */
+export function jobCwdsOf(queueDir: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const d of [join(queueDir, "done"), queueDir]) {
+    if (!existsSync(d)) continue;
+    for (const f of readdirSync(d)) {
+      if (!f.endsWith(".json")) continue;
+      try { const j = JSON.parse(readFileSync(join(d, f), "utf8")) as { label?: string; cwd?: string }; if (j.label && j.cwd && !out.has(j.label)) out.set(j.label, j.cwd); } catch { /* 壊れたファイルは飛ばす */ }
+    }
+  }
+  return out;
+}
 /** 係の結果のファイル（exam-queue/results/*.json）から前の days 日の試験の組 */
 export function nightJobsOf(dir: string, days: number, nowMs = Date.now()) {
   const out: Array<{ label: string; switches: string[]; ids: string[]; guards: string[]; usd: number; signal: string[] }> = [];
