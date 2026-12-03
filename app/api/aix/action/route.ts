@@ -3395,6 +3395,21 @@ ${SMORA_COMMON_RULES}`;
           }
         } catch (e) { console.warn("[aix] fact-guard failed:", e instanceof Error ? e.message : e); }
       }
+      // ── 2026-12-03 竹内さん決め（案A）: 1通目の帖数は資料に字で有る時だけ（app/lib/rec-jo-ledger.ts・AIX_REC_JO_FROM_LEDGER_ONLY 既定 off・=shadow でログだけ）──
+      //   資料＝この押下の台帳の書き起こし＋売上サポの行の資料の文字。どちらも無い時は外さない。2通目・物件出しは触らない
+      //   ⚠ 監査（scripts/audit-rec-jo-ledger.ts・12/03）で今の台帳の書き起こしは間取り図の部屋の帖を写していない＝外す 47 のうち 40 は竹内さん・スタッフが実送信でそのまま書いた数（資料の図に有る）。台帳が図の帖を写すまで on にしない
+      try {
+        const rj = await import("@/app/lib/rec-jo-ledger");
+        const rjMode = rj.recJoMode();
+        if (rjMode !== "off" && rj.joClaimsInText(message_text).length > 0) {
+          const rjLed = recLedgerPromise ? await Promise.race([recLedgerPromise.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 3_000))]) : null;
+          const rjDoc = { transcript: [rjLed?.transcript ?? "", ...pickupRowsForFacts.map((r) => r.pdf_text ?? "")].join("\n"), lines: rjLed?.lines ?? [] };
+          const rjRes = rj.recJoFromLedgerOnly(message_text, rjDoc, rjMode);
+          console.log(JSON.stringify({ tag: "aix:rec-jo-ledger", conversationId, mode: rjMode, skipped: rjRes.skipped, claims: rjRes.claims, kept: rjRes.kept, removed: rjRes.removed, ledger: !!rjLed, pickupRows: pickupRowsForFacts.length }));
+          conditionsSnapshot.rec_jo = { mode: rjMode, skipped: rjRes.skipped, claims: rjRes.claims, kept: rjRes.kept, removed: rjRes.removed };
+          if (rjMode === "on") message_text = rjRes.text;
+        }
+      } catch (e) { console.warn("[aix] rec-jo-ledger failed:", e instanceof Error ? e.message : e); }
       // 見積書同封時は締め文を追加
       if (has_estimate) {
         message_text += "\n\n🌟最大限割引しました初期費用の御見積書同封させて頂きました！";
