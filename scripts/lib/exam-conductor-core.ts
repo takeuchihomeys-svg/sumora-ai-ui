@@ -218,6 +218,25 @@ export function updateReleaseOrder(md: string, switchName: string, status: strin
 //   (a) 小さい依頼（問題数×回数）を先に。同じ大きさは先に入った順。4時間以上待った依頼は大きさを見ない（大きい物がずっと後ろにならない）。priority（小さいほど先・既定 5）で上書き
 //   (b) 1本の時間の上限（既定 40分・依頼の maxMin で上書き）＝ exam-conductor.ts で止めて途中までの結果を出し、残りを分けた依頼にする（remainingIds）
 //   (c) 1本の問題数の上限（12問）を超える依頼は足す時に分ける（splitIds）
+/**
+ * 2026-12-03 作業員A（統括役の頼み・a-acksearch-1202-p2 が 8回続けて 40分で切れ・毎回 0/3問のまま「残りを分けた依頼」で積み直されて空回り＝$0.26×8・晩の8枠）:
+ *   (b) の分けた依頼は「進んだ（解けた問題が1問でもある）」前提だった。1問も解けずに切れた依頼を同じ問題のまま積み直すと、同じ所で止まり続ける。
+ *   決め: 1問も解けずに切れた（rest が依頼の問題の全部）回が続けて limit 回（既定 2）になったら積み直さず、依頼した人に知らせる（原因を調べる番）。
+ *   進んだ回（rest が減った）は今まで通り分けて積む・数え（zeroSplits）は 0 に戻す。止める EXAM_SPLIT_ZERO_STOP=off（既定 off＝今まで通り何度でも積む）
+ */
+export function examSplitZeroStopOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return (env.EXAM_SPLIT_ZERO_STOP ?? "").trim().toLowerCase() === "on";
+}
+export function splitAfterTimeout(o: { only: ReadonlyArray<string>; rest: ReadonlyArray<string>; zeroSplits?: number; limit?: number; on?: boolean }): { requeue: boolean; zeroSplits: number; why: string } {
+  const total = new Set(o.only.filter(Boolean)).size;
+  const noProgress = o.rest.length > 0 && total > 0 && o.rest.length >= total;
+  const zero = noProgress ? (o.zeroSplits ?? 0) + 1 : 0;
+  if (!o.rest.length) return { requeue: false, zeroSplits: 0, why: "残り無し" };
+  const limit = Math.max(1, o.limit ?? 2);
+  if ((o.on ?? examSplitZeroStopOn()) && zero >= limit) return { requeue: false, zeroSplits: zero, why: `同じ ${total}問が ${zero}回続けて 1問も解けずに時間の上限で切れた＝積み直さない（同じ所で止まる・原因を調べる番）` };
+  return { requeue: true, zeroSplits: zero, why: noProgress ? `1問も解けずに切れた（続けて ${zero}回）` : "進んだ所までを集計・残りを分ける" };
+}
+
 export type JobSizeLite = { runner?: string; only?: string; repeat?: number; cmds?: string[]; createdAt: string; priority?: number };
 export function jobSize(j: JobSizeLite): number {
   if (j.runner === "cmd") return (j.cmds?.length ?? 1) * 10;
