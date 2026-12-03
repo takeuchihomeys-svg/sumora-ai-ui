@@ -152,6 +152,47 @@ export function tierFitSummary(t: ConditionTiers | null | undefined, layouts: Re
   return `【今回の物件と条件の段（事実）】${bits.join("、")}`;
 }
 
+/**
+ * 2026-12-03 作業員A（統括役の頼み・C の数え: 本番の【物件ピックアップした】の押下 45件で tierTwoUsed に渡る間取りが空でないのは最大 16%・11/23 以降 0/35）:
+ *   第二の段の理由は「送る物件・検索した間取りに第二の段だけの間取りが入っている」時に出るが、その間取りの材料が本番でほぼ空だった
+ *   （売上サポの行の image_lines が無い送信・検索の記録 filled が null）。間取りの出所を2つ足す（どちらも既定 off・事実だけ）:
+ *   ① AIX_TIERS_INTENDED_LAYOUTS: 検索の記録の filled が無い時、同じ回の intended（案内が組み立てた条件の floor_plan の字・condition_tiers の段の間取り）を読む（12時間・行1つずつの軽い読み）
+ *   ② AIX_TIERS_IMAGE_LAYOUTS: 押下の時に送る画像（image_urls）の読みを台帳（image-read-ledger.loadOrReadLedger＝あれば台帳・無ければ読む）から引き、
+ *      物件の間取りを足す。待つのは全部で 8秒まで（超えたら読めた分だけで進む・読みは続いて台帳に入る＝送った後の読みはそれを使い二重に読まない）
+ */
+export const tiersIntendedLayoutsOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_TIERS_INTENDED_LAYOUTS", env, STAGE_OFF);
+export const tiersImageLayoutsOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_TIERS_IMAGE_LAYOUTS", env, STAGE_OFF);
+export const IMAGE_LAYOUT_BUDGET_MS = 8_000;
+const LAYOUT_RE = /(?<![0-9A-Za-z])([1-5])\s*(SLDK|LDK|SDK|DK|K|R)(?![A-Za-z])|ワンルーム/gi;
+/** 字から間取り（1K・1LDK・ワンルーム→1R）を取り出す */
+export function layoutsInText(text: string | null | undefined): string[] {
+  const out: string[] = [];
+  for (const m of String(text ?? "").normalize("NFKC").matchAll(LAYOUT_RE)) out.push(m[0] === "ワンルーム" ? "1R" : `${m[1]}${m[2].toUpperCase()}`);
+  return [...new Set(out)];
+}
+/** ① 検索の記録の intended（filled が無い回）から間取り */
+export function layoutsFromIntended(rows: ReadonlyArray<{ filled?: unknown; intended?: unknown; status?: string | null }>): string[] {
+  const out: string[] = [];
+  for (const r of rows) {
+    const f = r.filled as { form?: { layouts?: unknown } } | null;
+    if (f && typeof f === "object" && f.form && Array.isArray(f.form.layouts) && f.form.layouts.length) continue; // filled がある回は今まで通り（filled を使う側が読む）
+    const it = (r.intended && typeof r.intended === "object" ? r.intended : {}) as { floor_plan?: unknown; condition_tiers?: { tiers?: Array<{ floor_plans?: unknown }> } | null };
+    out.push(...layoutsInText(typeof it.floor_plan === "string" ? it.floor_plan : Array.isArray(it.floor_plan) ? it.floor_plan.join(" ") : ""));
+    for (const t of it.condition_tiers?.tiers ?? []) if (Array.isArray(t.floor_plans)) out.push(...t.floor_plans.map(String));
+  }
+  return [...new Set(out.map((x) => x.toUpperCase()))];
+}
+/** ② 送る画像の読み（台帳）から間取り。全部で budgetMs まで待ち、読めた分だけ返す */
+export async function layoutsFromImages(urls: ReadonlyArray<string>, read: (url: string) => Promise<{ items?: Array<{ floorPlan?: string | null }> } | null>, budgetMs = IMAGE_LAYOUT_BUDGET_MS): Promise<string[]> {
+  const got: string[] = [];
+  const all = Promise.allSettled(urls.filter(Boolean).slice(0, 12).map(async (u) => {
+    const l = await read(u);
+    for (const it of l?.items ?? []) got.push(...layoutsInText(it.floorPlan ?? ""));
+  }));
+  await Promise.race([all, new Promise((res) => setTimeout(res, Math.max(0, budgetMs)))]);
+  return [...new Set(got)];
+}
+
 export type TiersReason = { guidance: string; note: string; used: boolean; words: string; anchor: string; extra: string; fit: string };
 const NONE: TiersReason = { guidance: "", note: "", used: false, words: "", anchor: "", extra: "", fit: "" };
 
@@ -161,15 +202,31 @@ const NONE: TiersReason = { guidance: "", note: "", used: false, words: "", anch
  */
 export async function pickupTiersReasonFor(
   sb: SupabaseClient,
-  o: { action: string; customerId: string | null | undefined; layouts: ReadonlyArray<string | null | undefined>; conversationId?: string | null; snap?: Record<string, unknown>; wards?: ReadonlyArray<string | null | undefined>; sentLayouts?: ReadonlyArray<string | null | undefined> },
-  deps?: { load?: (sb: SupabaseClient, customerId: string) => Promise<ConditionTiers | null>; lineOf?: (t: ConditionTiers | null) => string },
+  o: { action: string; customerId: string | null | undefined; layouts: ReadonlyArray<string | null | undefined>; conversationId?: string | null; snap?: Record<string, unknown>; wards?: ReadonlyArray<string | null | undefined>; imageUrls?: ReadonlyArray<string>; sentLayouts?: ReadonlyArray<string | null | undefined> },
+  deps?: { load?: (sb: SupabaseClient, customerId: string) => Promise<ConditionTiers | null>; lineOf?: (t: ConditionTiers | null) => string; audits?: (sb: SupabaseClient, customerId: string) => Promise<Array<{ filled?: unknown; intended?: unknown; status?: string | null }>>; readImage?: (url: string) => Promise<{ items?: Array<{ floorPlan?: string | null }> } | null>; budgetMs?: number },
 ): Promise<TiersReason> {
   if (o.action !== "property_send" || !o.customerId) return NONE;
   try {
     const load = deps?.load ?? loadTiersForCustomer;
     const lineOf = deps?.lineOf ?? (await import("./condition-tiers")).conditionTiersLine;
     const t = await load(sb, String(o.customerId));
-    const u = tierTwoUsed(t, o.layouts);
+    // 間取りの出所を足すのは、段が2つある時だけ（第二の段の理由が出うる時だけ読む＝無駄に読まない）
+    const extraLayouts: string[] = [];
+    const twoTiers = !!t && Array.isArray(t.tiers) && t.tiers.length >= 2;
+    if (twoTiers && !o.layouts.some(Boolean) && tiersIntendedLayoutsOn()) {
+      const rows = await (deps?.audits ?? (async (s: SupabaseClient, id: string) => {
+        const { data } = await s.from("search_audits").select("filled, intended, status").eq("property_customer_id", id)
+          .gte("created_at", new Date(Date.now() - 12 * 3_600_000).toISOString()).order("created_at", { ascending: false }).limit(6);
+        return (data ?? []) as Array<{ filled?: unknown; intended?: unknown; status?: string | null }>;
+      }))(sb, String(o.customerId));
+      extraLayouts.push(...layoutsFromIntended(rows));
+    }
+    if (twoTiers && tiersImageLayoutsOn() && (o.imageUrls ?? []).length) {
+      const read = deps?.readImage ?? (async (url: string) => (await import("./image-read-ledger")).loadOrReadLedger(url, { conversationId: o.conversationId ?? null }));
+      extraLayouts.push(...(await layoutsFromImages(o.imageUrls ?? [], read, deps?.budgetMs ?? IMAGE_LAYOUT_BUDGET_MS)));
+    }
+    const u = tierTwoUsed(t, [...o.layouts, ...extraLayouts]);
+    if (extraLayouts.length && o.snap) o.snap.condition_tiers_layouts_extra = extraLayouts.slice(0, 12);
     const r: TiersReason = { guidance: tiersReasonGuidance(u), note: tiersReasonNote(u, lineOf(t)), used: !!u, words: pickupCondWordsOn() ? condWordsNote(t) : "", anchor: pickupAreaAnchorOn() ? areaAnchorNote(t) : "", extra: pickupAreaExtraReasonOn() ? areaExtraNote(t, o.wards ?? []) : "", fit: aixTierFitLineOn() ? tierFitSummary(t, o.sentLayouts ?? o.layouts) : "" };
     if (t && o.snap) o.snap.condition_tiers_reason = { used: r.used, second: u?.usedPlans ?? [], words: r.words.length, anchor: r.anchor.length, extra: r.extra.length, fit: r.fit.length }; // 送った記録（conditions_snapshot）に残す・中身は間取りの字だけ
     if (t) console.log(JSON.stringify({ tag: "aix:pickup-tiers-reason", conversationId: o.conversationId ?? null, used: r.used, second: u?.usedPlans ?? [] }));
