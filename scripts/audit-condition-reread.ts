@@ -23,7 +23,8 @@
 //       npx tsx --env-file=.env.local scripts/audit-condition-reread.ts --all [--days=90] [--limit=400] [--show=5] [--out=x.json]   ← 22時以降
 import { createClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
-import { buildConditionTiers, type ConditionTiers, type CondPart } from "../app/lib/condition-tiers";
+import { buildConditionTiers, formValuesForTiers, type ConditionTiers, type CondPart } from "../app/lib/condition-tiers";
+import { analyzeSumoraForm } from "../app/lib/condition-format";
 import { latestCustomerMaterial } from "../app/lib/condition-tiers-server";
 import { routeConditionText, formOtherWants } from "../app/lib/customer-wants";
 import { floorAreaMinFromJo } from "../app/lib/rent-raise";
@@ -117,6 +118,38 @@ async function targets(): Promise<Array<{ convId: string; pcId: string; status: 
     .map((c) => ({ convId: c.id, pcId: c.property_customer_id, status: c.status }));
 }
 
+/** フォームの答えから読む欄と、その元のフォームの項目 */
+const FORM_KEY_OF: Partial<Record<Field, string>> = { rent_min: "rent", rent_max: "rent", floor_plan: "floor_plan", floor_area_min: "floor_plan", building_age: "building_age", walk_minutes: "walk", initial_cost_limit: "initial_cost", move_in_time: "move_in", desired_area: "area" };
+const FORM_FIELDS = new Set<Field>(Object.keys(FORM_KEY_OF) as Field[]);
+/** 読めなかった字の型（純関数・D の段の読みに返す材料） */
+export function unreadType(raw: string): string {
+  const t = String(raw ?? "").normalize("NFKC").trim();
+  if (!t) return "フォームの答えが空";
+  if (/こだわ|問わ|気にしな|どちらでも|特に|なし|無し|任せ|指定な/.test(t)) return "こだわりなし・問わない（値が無いのが正しい見込み）";
+  if (/[一二三四五六七八九十百千]+\s*万|[一二三四五六七八九十]+\s*(?:分|年)/.test(t)) return "漢数字";
+  if (/[0-9]/.test(t) && /[〜~\-ー－から]/.test(t)) return "数字の範囲の書き方";
+  if (/[0-9]/.test(t) && !/万|円|分|年|帖|畳|㎡|平米|m2|K|DK|LDK|R/i.test(t)) return "単位の無い数字";
+  if (/[0-9]/.test(t)) return "数字と言葉の混ざった文";
+  return "言葉だけの文";
+}
+/** お客様の一番新しい埋まったフォームの時刻（latestCustomerMaterial と同じ選び方・同じ40通） */
+async function formTimeOf(customerId: string, parentId: string | null): Promise<number | null> {
+  const ids = [customerId, parentId].filter((x): x is string => !!x);
+  const { data: convs } = await sb.from("conversations").select("id").in("property_customer_id", ids).limit(3);
+  const convIds = ((convs ?? []) as Array<{ id: string }>).map((c) => c.id);
+  if (!convIds.length) return null;
+  const { data: msgs } = await sb.from("messages").select("text, created_at").in("conversation_id", convIds).eq("sender", "customer").not("text", "is", null).order("created_at", { ascending: false }).limit(40);
+  for (const m of (msgs ?? []) as Array<{ text: string | null; created_at: string }>) if (formValuesForTiers(analyzeSumoraForm(m.text))) return Date.parse(m.created_at);
+  return null;
+}
+/** 欄ごとの最後に書いた時刻（property_condition_history の最後の変更） */
+async function fieldTimesOf(customerId: string): Promise<Map<string, number>> {
+  const { data } = await sb.from("property_condition_history").select("changed_field, created_at").eq("property_customer_id", customerId).order("created_at", { ascending: false }).limit(200);
+  const out = new Map<string, number>();
+  for (const r of (data ?? []) as Array<{ changed_field: string; created_at: string }>) if (!out.has(r.changed_field)) out.set(r.changed_field, Date.parse(r.created_at));
+  return out;
+}
+
 const show = (v: unknown) => (v === null || v === undefined ? "（空）" : maskPII(String(v)).replace(/\n/g, " ").slice(0, 60));
 
 (async () => {
@@ -126,6 +159,8 @@ const show = (v: unknown) => (v === null || v === undefined ? "（空）" : mask
   const counts: Record<string, { fill: number; empty: number; value: number }> = {};
   const examples: Record<string, string[]> = {};
   const rows: Array<{ conv8: string; source: string; changes: Change[] }> = [];
+  const newer: Record<string, Record<string, number>> = {};
+  const unread: Record<string, string[]> = {};
   let looked = 0, withForm = 0, skippedOld = 0;
   for (const t of list) {
     // 直近 DAYS 日にお客様の発言がある人だけ
@@ -159,13 +194,33 @@ const show = (v: unknown) => (v === null || v === undefined ? "（空）" : mask
     if (rawForm) { const occ = occupantsFromText(rawForm); if (occ) after.occupants = occ.count; }
     const changes = diffColumns(row as Partial<Record<Field, unknown>>, after);
     rows.push({ conv8: t.convId.slice(0, 8), source, changes });
+    // 2026-12-03 夜（統括役）: 「値が変わる」はどちらが新しいか（フォームの時刻 vs 欄を書いた時刻＝条件の履歴の最後）・「埋まる→空」は読めなかった字の型
+    const formAt = mat.form && changes.length ? await formTimeOf(row.id, row.parent_customer_id ?? null) : null;
+    const hist = changes.some((c) => c.kind === "value") ? await fieldTimesOf(row.id) : new Map<string, number>();
     for (const c of changes) {
       (counts[c.field] ??= { fill: 0, empty: 0, value: 0 })[c.kind]++;
+      let tag = "";
+      if (c.kind === "value") {
+        const fAt = hist.get(c.field) ?? null;
+        const side = !FORM_FIELDS.has(c.field) ? "振り分け（時刻は比べない）" : formAt === null ? "フォームの時刻なし" : fAt === null ? "履歴なし（同じフォームの読み方の差の見込み）" : fAt > formAt ? "欄が新しい" : "フォームが新しい";
+        (newer[c.field] ??= {})[side] = ((newer[c.field] ??= {})[side] ?? 0) + 1;
+        tag = `［${side}］`;
+      }
+      if (c.kind === "empty") {
+        const raw = FORM_KEY_OF[c.field] && mat.form ? mat.form[FORM_KEY_OF[c.field]!] ?? "" : "";
+        const ty = FORM_FIELDS.has(c.field) ? unreadType(raw) : "振り分けで節が全部ほかの欄へ";
+        (unread[ty] ??= []).push(`${t.convId.slice(0, 8)} ${c.field} 「${show(raw).slice(0, 40)}」`);
+        tag = `［${ty}］`;
+      }
       const key = `${c.field}:${c.kind}`;
       const ex = (examples[key] ??= []);
-      if (ex.length < (c.kind === "empty" ? 50 : SHOW)) ex.push(`${t.convId.slice(0, 8)}（${source}） ${show(c.before)} → ${show(c.after)}`);
+      if (ex.length < (c.kind === "empty" ? 50 : SHOW)) ex.push(`${t.convId.slice(0, 8)} ${tag}${show(c.before)} → ${show(c.after)}`);
     }
   }
+  console.log("\n「値が変わる」のどちらが新しいか（書き戻して良さそうなのは「フォームが新しい」だけ）:");
+  for (const [f, m] of Object.entries(newer)) console.log(`  ${f}: ${Object.entries(m).map(([k, v]) => `${k} ${v}`).join("・")}`);
+  console.log("\n「埋まる→空」の読めなかった字の型（D の段の読みに返す材料）:");
+  for (const [ty, xs] of Object.entries(unread)) { console.log(`  ■ ${ty} ${xs.length}`); for (const x of xs.slice(0, 12)) console.log(`    ${x}`); }
   console.log(`対象 ${list.length}（直近${DAYS}日に発言なしで外した ${skippedOld}）・見た ${looked}・フォームの答えあり ${withForm}・変わる人 ${rows.filter((r) => r.changes.length).length}`);
   console.log("欄ごと（変わる＝空→埋まる＋埋まる→空＋値が変わる）:");
   for (const f of FIELDS) {
