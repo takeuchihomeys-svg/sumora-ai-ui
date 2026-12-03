@@ -167,5 +167,25 @@ it("AIX の挨拶の判定: 資料の文（画像・【】見積の本体・🌟
   expect(aixGreetingTalkOnly({ GREETING_TALK_ONLY_R8: "off" })).toBe(false);
 });
 
+// 2026-12-03 作業員D（YUMA の場面1）: 「〇〇さんご条件お送り頂きありがとう御座います」の書き出しに別の挨拶の行を足さない（AIX_GREETING_COND_THANKS）
+const withCondThanks = (v: string | undefined, fn: () => void) => {
+  const prev = process.env.AIX_GREETING_COND_THANKS;
+  if (v === undefined) delete process.env.AIX_GREETING_COND_THANKS; else process.env.AIX_GREETING_COND_THANKS = v;
+  try { fn(); } finally { if (prev === undefined) delete process.env.AIX_GREETING_COND_THANKS; else process.env.AIX_GREETING_COND_THANKS = prev; }
+};
+it("条件のお礼の書き出しには挨拶を足さない（スイッチ on）", () => withCondThanks("on", () => {
+  const t = "YUMAさんご条件お送り頂きありがとう御座います😊！！\n\n京橋に出やすいエリアから…ピックアップさせて頂きました！！";
+  const r = applyDailyGreeting(t, { staffSentToday: false, greetingPhrase: "ご連絡頂きありがとうございます😊！！", name: "YUMAさん" });
+  expect(r.action).toBe("none"); expect(r.text).toBe(t);
+}));
+it("条件のお礼: スイッチ off は今まで通り挨拶の行を挟む", () => withCondThanks(undefined, () => {
+  const r = applyDailyGreeting("YUMAさんご条件お送り頂きありがとう御座います😊！！\n本文", { staffSentToday: false, greetingPhrase: "ご連絡頂きありがとうございます😊！！", name: "YUMAさん" });
+  expect(r.action).toBe("added");
+}));
+it("条件のお礼が無い通にはスイッチ on でも今まで通り足す", () => withCondThanks("on", () => {
+  const r = applyDailyGreeting("YUMAさんにオススメのお部屋ピックアップさせて頂きました！！", { staffSentToday: false, greetingPhrase: "お世話になっております！！", name: "YUMAさん" });
+  expect(r.action).toBe("added");
+}));
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) { for (const f of failures) console.log(`  - ${f}`); process.exit(1); }
