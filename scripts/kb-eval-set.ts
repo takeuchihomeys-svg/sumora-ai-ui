@@ -13,6 +13,9 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-03 作業員A: 竹内さんの決め 12/03 昼 入居が先でエリア指定なし＝時期の説明だけ（fdb7da4b）
+  { q: "入居が半年先でエリアの指定なしの初回はエリアを聞き直すか", gold: ["fdb7da4b"] },
+  { q: "駅チカであれば問わない で入居2027年4月の時の返信", gold: ["fdb7da4b"], ho: true },
   // 2026-12-02 作業員A: 竹内さんの決め 12/02 19時台 探す約束へのお礼・候補の記録が無くても条件が揃えば AIX（1f03674d）
   { q: "手で探す時でも探す約束へのお礼の番は物件ピックアップした の AIX か", gold: ["1f03674d"] },
   { q: "送れる候補がシステムに無いお礼の番は揃い次第の返信か", gold: ["1f03674d"], ho: true },
