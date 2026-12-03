@@ -134,6 +134,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PICKUP_AREA_UNSPECIFIED", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q481・決め⑨）: 「駅チカであれば問わない」等のエリアの指定なしを、物件ピックアップの条件のエリアありと数えない
   { name: "FORM_AREA_RAW_KEEP", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
   { name: "CONDITION_TIERS_IMAGE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 条件の段にお客様の画像の書き起こし（場面A ヒアリングのスクショ・場面B 気に入った物件の参考）・申込の間は読まない // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
+  { name: "NG_POINTS_GROUNDED", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員D 拡張に返す NG の欄（ng_points）をお客様の言葉に芯のある節だけに（property-customers ?id=・property-conditions・search-params）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

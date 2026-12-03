@@ -15,13 +15,18 @@ import { analyzeSumoraForm } from "../app/lib/condition-format";
 import { buildConditionTiers, formValuesForTiers, PLAN_ORDER, type ConditionTiers, type CondItem } from "../app/lib/condition-tiers";
 import { stationNameVariants } from "../app/lib/area-phrases";
 import { stationKeyOf } from "../app/lib/osaka-geo";
+import { examCacheRoot } from "./lib/llm-cassette";
 
 type Truth = { strength?: string; first?: string | null; second?: string | null; ng?: string[]; wards?: string[]; commute?: { to?: string | null; minutes?: number | null } | null; confirm?: string | null };
 type Item = { id: string; text: string; truth: Record<string, Truth>; toolFields?: Record<string, unknown> };
 
 const arg = (k: string, d = "") => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? `=${d}`).split("=").slice(1).join("=");
-const ROOT = process.env.EXAM_CACHE_ROOT ?? join(__dirname, "..", ".claude", "exam-cache");
-const SET = arg("set", join(ROOT, "condition-read-set.json"));
+// 2026-12-02 夜 統括役: 作業ツリー（exam-night 等）から回すと作業ツリーの .claude/exam-cache を見て「束が無い」で空振りした
+//   → 他の台本と同じく倉庫の根の共有の置き場（examCacheRoot・git の common dir）を読む。EXAM_CACHE_ROOT が先
+const ROOT = process.env.EXAM_CACHE_ROOT ?? examCacheRoot();
+// 「--set=holdout」「--set=set」は共有の置き場の束の名前
+const setArg = arg("set", "set");
+const SET = /^(?:set|holdout)$/.test(setArg) ? join(ROOT, `condition-read-${setArg}.json`) : setArg;
 const ON = { PROPERTY_CONDITION_TIERS: "on" };
 
 const PLAN_RE = /([1-5])\s*(S?LDK|DK|K|R)(?![a-z])/gi;
@@ -102,7 +107,8 @@ export function checkItem(it: Item): Check[] {
       // 正解の言い方は言い換え（「洗濯機置き場がリビング」）なので、名詞の切れ端（が・の・は・括弧で切った2字以上）が全部 NG の部分に出たかで照らす
       const w = ngw.replace(/NG$/, "").replace(/^大阪市/, "");
       const keys = w.split(/[がのはを（）()、・\s]+/).map((x) => x.replace(/なし$/, "")).filter((x) => x.length >= 2);
-      const ok = ct.parts.some((p) => p.strength === "ng" && (p.text.includes(w) || (keys.length > 0 && keys.every((k) => p.text.includes(k)))));
+      // エリアの NG は item も area で照らす（設備の NG に紛れた場所を見逃さない・cr002・12/02 夜）
+      const ok = ct.parts.some((p) => p.strength === "ng" && (field !== "area" || p.item === "area") && (p.text.includes(w) || (keys.length > 0 && keys.every((k) => p.text.includes(k)))));
       add(field, "NG", ok, ngw, ct.parts.filter((p) => p.strength === "ng").map((p) => p.text).join("・") || "(なし)");
     }
     if (field === "floor" && tr.first) { const m = String(tr.first).normalize("NFKC").match(/(\d)\s*階以上/); if (m) add(field, "階の下限", ct.parts.some((p) => p.item === "floor_level" && p.norm?.floorMin === Number(m[1])), m[0], ct.parts.filter((p) => p.item === "floor_level").map((p) => p.text).join("・") || "(なし)"); }

@@ -30,7 +30,7 @@
 
 import { customerAreaPlan, parseAreaWant } from "./area-want";
 import { joToFloorAreaMin } from "./rent-raise";
-import { linesInText, normWard, normStation, STATION_LINES, wardOfStation, stationsInText } from "./osaka-geo";
+import { linesInText, normWard, normStation, STATION_LINES, wardOfStation, stationsInText, wardsInText } from "./osaka-geo";
 import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
 import { parseListingText } from "./listing-text";
 import type { AreaPlan } from "./osaka-area-profile";
@@ -183,7 +183,11 @@ const SQM_RE = /(\d{2,3}(?:\.\d)?)\s*(?:㎡|平米|m2|m²)/gi;
 /** ③広さ・間取り の答えを読む */
 export function readFloorPlan(text0: string): { parts: CondPart[]; unread: string[] } {
   // 「2L D K以上」（実物 ch015）の間取りの字の間の空白を寄せる
-  const text = nf(text0).replace(/(?<=[0-9SLDKR])\s+(?=[SLDKR])/gi, "");
+  // 「1K（洋室5帖以上）でも可」（作業員A の場面1・12/02 夜）: 間取りの直後のかっこは、その間取りの添え書き。
+  // かっこで節を切ると「でも可」が間取りから離れて第一に読まれるので、かっこを外して同じ節に戻す
+  const text = nf(text0)
+    .replace(/(?<=[0-9SLDKR])\s+(?=[SLDKR])/gi, "")
+    .replace(/([1-5]\s*(?:S?LDK|DK|K|R))\s*[（(]([^（）()]{1,20})[）)]/gi, "$1 $2");
   const parts: CondPart[] = [];
   const unread: string[] = [];
   let planSeen = 0;
@@ -218,9 +222,14 @@ export function readFloorPlan(text0: string): { parts: CondPart[]; unread: strin
       // 2つ目以降の間取りの節は、強さの言葉が無くても第二（「1DKあれば嬉しいが1K」）
       const strength: Strength = s?.strength ?? (planSeen > 0 && cc.contrast ? "second" : "first");
       const why = s?.why ?? (planSeen > 0 && cc.contrast ? "2つ目の間取り（逆接の後）" : planSeen > 0 ? "並べた間取り" : "書いてある間取り");
+      // 間取りが1つの節で「洋室5帖以上」のように広さが添えてあれば、その間取りの広さ（かっこを外した添え書き）
+      const sideJo = plans.length === 1 && plans[0].jo == null
+        ? [...c.matchAll(JO_RE)].map((m) => Number(m[1])).find((v) => v >= 3 && v <= 30) ?? null
+        : null;
       for (const p of plans) {
         parts.push({ item: "floor_plan", strength, text: c, why, norm: { plans: [p.plan] } });
         if (p.jo != null) parts.push({ item: "floor_area", strength, text: c, why: `${p.plan}の後ろの数（${p.jo}帖）`, norm: { jo: p.jo } });
+        else if (sideJo != null) parts.push({ item: "floor_area", strength, text: c, why: `${p.plan}に添えた広さ（${sideJo}帖）`, norm: { jo: sideJo } });
       }
       planSeen += plans.length;
       lastPlanStrength = strength;
@@ -251,7 +260,8 @@ export function readRent(text: string): { parts: CondPart[]; unread: string[] } 
     let yenMax: number | null = null, yenMin: number | null = null;
     // 「6万円台前半」と「60000円台前半」（実物 cr001）の両方
     const bandYen = t.match(/(\d)0000\s*円?台(前半|半ば|後半)?/);
-    const band = t.match(/(\d{1,2}(?:\.\d)?)\s*万(?:円)?台(前半|半ば|後半)?/) ?? bandYen;
+    // 「6万前半」（台なし・作業員A の場面1）も同じ帯
+    const band = t.match(/(\d{1,2}(?:\.\d)?)\s*万(?:円)?台(前半|半ば|後半)?/) ?? t.match(/(\d{1,2})\s*万(?:円)?(前半|半ば|後半)/) ?? bandYen;
     const range = t.match(/(\d{1,2}(?:\.\d)?)\s*万?\s*(?:円)?\s*[〜~～-]\s*(\d{1,2}(?:\.\d)?)\s*万/);
     const single = t.match(/(\d{1,2}(?:\.\d)?)\s*万(?:円)?/);
     const yen = t.match(/(\d{5,6})\s*円?/);
@@ -356,9 +366,18 @@ export function readOther(text: string): { parts: CondPart[]; unread: string[] }
     }
     // 竹内さんの決め 12/02 午後: 「1階NG」は「2階以上」と同じ扱い（2階以上で検索）
     if (/(?:^|[^\d])1\s*階/.test(c) && s?.strength === "ng") { parts.push({ item: "floor_level", strength: "first", text: c, why: "1階NG＝2階以上と同じ（2階以上で検索・竹内さんの決め 12/02）", norm: { floorMin: 2 } }); continue; }
+    // 「西成区、玉出…治安面で避けたいエリアは除外」（実物 cr002・L2 のカルテの照らし 12/02 夜）: NG の場所はエリアの NG（設備にしない）
+    if (s?.strength === "ng" && isPlaceClause(c)) { parts.push({ item: "area", strength: "ng", text: c, why: `避けたい場所＝エリアの NG（${s.why}）` }); continue; }
     parts.push({ item: "equipment", strength: s?.strength ?? "first", text: c, why: s?.why ?? "書いてある設備・こだわり" });
   }
   return { parts, unread };
+}
+/** 節が場所（区・駅・「エリア」「地域」）を指すか。NG の欄・避けたい言い方の場所をエリアの NG に回すのに使う */
+export function isPlaceClause(c: string): boolean {
+  if (/エリア|地域|地区|治安/.test(c)) return true;
+  if (wardsInText(c).length) return true;
+  // 駅名は2字以上の語だけ（1字の駅名が設備の語の中に当たるのを避ける）
+  return stationsInText(c).some((h) => h.word.length >= 2);
 }
 
 function simplePart(item: CondItem, text: string | null | undefined, normOf?: (t: string) => CondPart["norm"] | null): CondPart[] {
@@ -412,7 +431,11 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
     if (c.rent_max) parts.push({ item: "rent", strength: "first", text: `${c.rent_max}円`, why: "登録の家賃の上限", norm: { yenMax: c.rent_max, ...(c.rent_min ? { yenMin: c.rent_min } : {}) } });
     if (c.desired_area) { areaRaw = c.desired_area; const a = readArea(c.desired_area, input.env); plan = a.plan; phrases = a.phrases; parts.push(...a.parts); }
     if (c.preferences) take(readOther(c.preferences));
-    if (c.ng_points) for (const p of readOther(c.ng_points).parts) parts.push({ ...p, strength: p.strength === "first" ? "ng" : p.strength, why: p.strength === "first" ? "NG の欄" : p.why });
+    if (c.ng_points) for (const p of readOther(c.ng_points).parts) {
+      // NG の欄の場所（「西成区」「玉出」）はエリアの NG（実物 cr002）
+      const item = p.item === "equipment" && isPlaceClause(p.text) ? "area" : p.item;
+      parts.push({ ...p, item, strength: p.strength === "first" ? "ng" : p.strength, why: p.strength === "first" ? (item === "area" ? "NG の欄の場所＝エリアの NG" : "NG の欄") : p.why });
+    }
     if (c.building_age) parts.push({ item: "building_age", strength: "first", text: `築${c.building_age}年`, why: "登録の築年数", norm: { years: c.building_age } });
     if (c.walk_minutes) parts.push({ item: "walk", strength: "first", text: `徒歩${c.walk_minutes}分`, why: "登録の徒歩分", norm: { minutes: c.walk_minutes } });
     if (c.initial_cost_limit) parts.push({ item: "initial_cost", strength: "first", text: `${c.initial_cost_limit}円`, why: "登録の初期費用", norm: { yenMax: c.initial_cost_limit } });

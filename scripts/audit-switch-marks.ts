@@ -25,6 +25,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   STAFF_TODO_SILENT_FOLLOWUP: "やることリスト（cron）の追いの行だけ（スタッフの画面・ブレインの材料に入らない・#805）",
   CONDITION_TIERS_IMAGE: "条件の段（condition_tiers）にお客様の画像の書き起こしを足すだけ（ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-02 作業員D）",
   FORM_AREA_RAW_KEEP: "受信の時に埋まったフォームの⑤エリアを元の言葉のまま顧客の列に書くだけ（物件出しの検索の条件・ブレインの材料に入る配線は無い・2026-12-02 作業員D）",
+  NG_POINTS_GROUNDED: "拡張に返す NG の欄（ng_points）を芯のある節だけに絞るだけ（欄の値・ブレインの材料は変えない・拡張の点と手順の表示が変わる・2026-12-02 夜 作業員D）",
 };
 export function coveredSwitches(): Set<string> {
   const r = SWITCH_REACH as Record<string, { mark?: string; needs?: string[] }>;

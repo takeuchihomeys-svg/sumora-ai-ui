@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { loadConditionTiers } from "@/app/lib/condition-tiers-server";
+import { ngPointsForSearch, type NgRow } from "@/app/lib/ng-points-grounding-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
 import { recordConditionHistory, conditionSourceTag } from "@/app/lib/condition-history";
@@ -215,6 +216,8 @@ export async function GET(req: NextRequest) {
   if (singleId && result.length === 1) {
     const ct = await loadConditionTiers(supabase as unknown as SupabaseClient, result[0] as unknown as Parameters<typeof loadConditionTiers>[1]);
     if (ct) (result[0] as Record<string, unknown>).condition_tiers = ct;
+    // 2026-12-02 夜 作業員D: NG の欄は芯のある節だけを返す（NG_POINTS_GROUNDED・既定 off・元は ng_points_raw）
+    Object.assign(result[0] as Record<string, unknown>, await ngPointsForSearch(supabase as unknown as SupabaseClient, result[0] as unknown as NgRow));
   }
   return NextResponse.json(result, {
     headers: { "Cache-Control": "no-store, must-revalidate" },
