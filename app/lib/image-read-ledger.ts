@@ -23,6 +23,7 @@ import { PROPERTY_IMAGE_TRANSCRIBE_PROMPT, PROPERTY_IMAGE_PROMPT, PROPERTY_IMAGE
 import { JA_KANJI_INSTRUCTION, jaKanji } from "@/app/lib/ja-kanji";
 import { parseLedgerFacts, trimTranscriptRepetition, type LedgerFacts } from "@/app/lib/recommend-fact-guard";
 export { trimTranscriptRepetition };
+import { stagedOn, STAGE_OFF } from "@/app/lib/switch-stage";
 
 export function imageReadLedgerEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return (env.IMAGE_READ_LEDGER ?? "on").trim().toLowerCase() !== "off";
@@ -59,6 +60,19 @@ export const LEDGER_TRANSCRIBE_PROMPT = PROPERTY_IMAGE_TRANSCRIBE_PROMPT.replace
 - 同じ言葉・同じ行を2回以上書かない（1回写したら次の欄へ）
 【物件の資料】以外は1行目だけで終わる（中身は写さない）`,
 );
+
+/**
+ * 2026-12-03 作業員A（竹内さん決め 案A の土台・IMAGE_LEDGER_ROOM_JO 既定 off）: 間取り図の中に字で書いてある部屋の名前と帖を、1行に字のまま写す。
+ *   監査（scripts/audit-rec-jo-ledger.ts）で、竹内さん・スタッフが実送信に書いた「DK 6.3帖」等の 40/45 が台帳に無かった＝書き起こしが間取り図の部屋の帖を写していない。
+ *   写すのは図に字で有る「部屋の名前＋数＋帖/畳/J」だけ（読めない・かすれ・字の無い部屋は写さない・㎡から計算しない・推測しない）。
+ *   行の形は「間取り図の部屋: DK 6.3帖・洋室 2.7帖」（設備の行ではない＝ledgerFactsNote は読まない・物件出しの段の材料は items の間取りの字だけ）
+ */
+export const LEDGER_ROOM_JO_LINE = `- 間取り図の中に字で書いてある部屋の広さは「間取り図の部屋: DK 6.3帖・洋室 2.7帖」の形で1行に写す（部屋の名前と数と帖・畳・J は図の字のまま。J は帖と書く）。数の字が無い・かすれて読めない部屋は写さない。専有面積から計算しない・推測しない。間取り図が無ければこの行は書かない`;
+export const imageLedgerRoomJoOn = (env: Record<string, string | undefined> = process.env) => stagedOn("IMAGE_LEDGER_ROOM_JO", env, STAGE_OFF);
+/** 台帳の書き起こしの指示（IMAGE_LEDGER_ROOM_JO が on の時だけ部屋の帖の1行を「同じ言葉・同じ行を2回以上書かない」の前に足す） */
+export function ledgerTranscribePrompt(env: Record<string, string | undefined> = process.env): string {
+  return imageLedgerRoomJoOn(env) ? LEDGER_TRANSCRIBE_PROMPT.replace("- 同じ言葉・同じ行を2回以上書かない", `${LEDGER_ROOM_JO_LINE}\n- 同じ言葉・同じ行を2回以上書かない`) : LEDGER_TRANSCRIBE_PROMPT;
+}
 
 /** 写した文字から物件の一覧を読む指示（PROPERTY_IMAGE_PROMPT と同じ JSON の形・画像ではなく写した文字から） */
 export const LEDGER_ITEMS_SYSTEM = PROPERTY_IMAGE_PROMPT
@@ -226,6 +240,9 @@ export async function loadOrReadLedger(url: string, opts: { conversationId?: str
   return p;
 }
 
+/** 試験だけ: 引き当て・控え・表を通らずに1回読む（scripts/measure-ledger-room-jo.ts の off/on の費用と秒） */
+export function readLedgerFreshForTest(url: string, opts: { conversationId?: string | null; timeoutMs?: number } = {}): Promise<ImageLedger | null> { return readLedger(url, null, opts); }
+
 async function readLedger(url: string, hash: string | null, opts: { conversationId?: string | null; timeoutMs?: number }): Promise<ImageLedger | null> {
   const conversationId = opts.conversationId ?? null;
   try {
@@ -241,16 +258,17 @@ async function readLedger(url: string, hash: string | null, opts: { conversation
     const model = (process.env.PROPERTY_IMAGE_MODEL ?? VISION_ALT_MODEL_DEFAULT).trim();
     const budget = opts.timeoutMs ?? 45_000;
     const t0 = Date.now();
+    const trPrompt = ledgerTranscribePrompt();
     // ① 書き写し（vision 1回）
     const tr = await callDeepSeekRead(null, [
-      { type: "text", text: LEDGER_TRANSCRIBE_PROMPT },
+      { type: "text", text: trPrompt },
       { type: "image_url", image_url: { url } },
     ], { maxTokens: LEDGER_TRANSCRIBE_MAX_TOKENS, timeoutMs: Math.min(budget, 40_000), model },
     (t) => (t.trim() ? t : null),
     { retryIf: (elapsed) => budget - elapsed >= 15_000, retryTimeoutMs: (elapsed) => budget - elapsed });
     for (const a of tr.attempts) {
       record("property_ledger_read", a.res?.model ?? model, a.res ? { input_tokens: a.res.usage.cacheMiss, output_tokens: a.res.usage.output, cache_read_input_tokens: a.res.usage.cacheHit } : null,
-        a.res ? 200 : 0, a.ms, a.ok ? null : a.res ? "empty" : "no_response", conversationId, LEDGER_TRANSCRIBE_MAX_TOKENS, LEDGER_TRANSCRIBE_PROMPT);
+        a.res ? 200 : 0, a.ms, a.ok ? null : a.res ? "empty" : "no_response", conversationId, LEDGER_TRANSCRIBE_MAX_TOKENS, trPrompt);
     }
     if (!tr.value) { console.warn(JSON.stringify({ tag: "image-ledger:read-failed", conversationId, url: url.slice(-40) })); return null; }
     const truncated = (tr.res?.usage.output ?? 0) >= LEDGER_TRANSCRIBE_MAX_TOKENS - 5;
