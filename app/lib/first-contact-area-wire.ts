@@ -20,9 +20,11 @@ export const AREA_ASK_TOPIC = "ご希望のエリア（駅・地域）をお伺�
 export const AREA_ASK_STEP = "Step（今すぐ）: ご希望のエリア（駅・地域）をお伺いする返信（物件をピックアップしてお送りする約束はエリアが決まってから）";
 const PICKUP_PROMISE_RE = /ピックアップ(?:して|し)?(?:お送り|送)|ピックアップの約束|お探しして(?:お送り|送)/;
 /** 一覧（key_topics・next_steps）のピックアップの約束の項目を、エリアを聞く項目に替える（無ければ先頭に足す・同じ物は1つ） */
-export function alignAreaAskList(v: unknown, repl: string): unknown {
+/** 2026-12-03 試験 a-fcarea-1203-b（q481）: 道は返信なのに next_steps に「AIX【条件ヒアリング】で聞く」「AIX ボタン条件ヒアリングを押す」が残った＝次の一手の一覧では AIX を押す項目も返信でエリアを聞く項目にそろえる */
+const AIX_STEP_RE = /条件ヒアリング|AIX\s*(?:ボタン|【)/;
+export function alignAreaAskList(v: unknown, repl: string, alsoAix = false): unknown {
   if (!Array.isArray(v)) return v;
-  const out = (v as unknown[]).map((x) => (typeof x === "string" && PICKUP_PROMISE_RE.test(x) ? repl : x));
+  const out = (v as unknown[]).map((x) => (typeof x === "string" && (PICKUP_PROMISE_RE.test(x) || (alsoAix && AIX_STEP_RE.test(x))) ? repl : x));
   if (!out.includes(repl)) out.unshift(repl);
   return out.filter((x, i) => typeof x !== "string" || out.indexOf(x) === i);
 }
@@ -57,7 +59,7 @@ export function firstContactPickupAreaAsk<P extends string | null>(
       // 2026-12-03 試験 a-fcarea-1203（q481）: 方向だけ替えても key_topics・next_steps・turn_contract に「ピックアップしてお送りする約束」が残り、
       //   採点が「エリア聞き直しでなくピックアップ約束を指示」と読んだ＝返信を書く材料の3か所も同じ向き（エリアを聞く・約束しない）にそろえる
       pw.key_topics = alignAreaAskList(pw.key_topics, AREA_ASK_TOPIC);
-      pw.next_steps = alignAreaAskList(pw.next_steps, AREA_ASK_STEP);
+      pw.next_steps = alignAreaAskList(pw.next_steps, AREA_ASK_STEP, true);
       pw.turn_contract = alignAreaAskContract(pw.turn_contract);
     }
     if (marks) marks.first_contact_area_ask = 1;

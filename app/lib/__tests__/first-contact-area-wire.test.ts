@@ -1,7 +1,7 @@
 // 2026-12-02 夜 作業員A: 初回の物件ピックアップの道にエリアの指定なしの聞き直しをつなぐ（first-contact-area-wire・q481）の試験
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { firstContactPickupAreaAsk, firstContactAreaAskOn, AREA_ASK_DIRECTION, AREA_ASK_AVOID } from "../first-contact-area-wire";
+import { firstContactPickupAreaAsk, firstContactAreaAskOn, AREA_ASK_DIRECTION, AREA_ASK_AVOID, alignAreaAskList } from "../first-contact-area-wire";
 
 let ok = 0, ng = 0;
 const t = (name: string, f: () => unknown) => { try { const r = f(); if (r === false) throw new Error("false"); ok++; } catch (e) { ng++; console.log("NG", name, e instanceof Error ? e.message : e); } };
@@ -34,6 +34,13 @@ t("on: key_topics・next_steps・turn_contract の約束もエリアを聞く形
     && !ns.some((x) => /ピックアップしてお送りする約束を返信/.test(x)) && ns.some((x) => x.includes("エリア"))
     && a.route === "reply" && a.answer === "ご希望のエリア（駅・地域）をお伺いする" && a.aix === null;
 });
+t("on: next_steps の AIX【条件ヒアリング】を押す項目も返信でエリアを聞く形に（a-fcarea-1203-b の q481 の答案の形）", () => {
+  const parsed: Record<string, unknown> = { next_steps: ["条件の不足（エリア）をAIX【条件ヒアリング】で聞く", "AIXボタン条件ヒアリングを押す", "初回の挨拶をする"] };
+  firstContactPickupAreaAsk("property_send", { formSent: true, messagesNewestFirst: msgs("駅チカであれば問わない"), parsed }, undefined, ON);
+  const ns = parsed.next_steps as string[];
+  return !ns.some((x) => /条件ヒアリング/.test(x)) && ns.filter((x) => x.includes("エリア（駅・地域）をお伺いする")).length === 1 && ns.includes("初回の挨拶をする");
+});
+t("key_topics では AIX の語は替えない（次の一手の一覧だけ）", () => JSON.stringify(alignAreaAskList(["条件ヒアリングの内容"], "X")) === JSON.stringify(["X", "条件ヒアリングの内容"]));
 t("on: 約束でない依頼（質問への返信）は触らない", () => {
   const parsed: Record<string, unknown> = { turn_contract: { asks: [{ route: "reply", about: "question", answer: "審査は…" }] } };
   firstContactPickupAreaAsk("property_send", { formSent: true, messagesNewestFirst: msgs("駅チカであれば問わない"), parsed }, undefined, ON);
