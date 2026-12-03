@@ -22,6 +22,9 @@ export type WatchTurn = {
   verdict: string | null;
   verdict_detail: Record<string, unknown> | null;
   brain_reply_mode?: string | null;
+  brain_action?: string | null;
+  /** 見張りの場面（line_watch_turns.scene_key） */
+  scene_key?: string | null;
   draft_last?: string | null;
   staff_texts?: unknown;
   staff_aix?: unknown;
@@ -52,7 +55,37 @@ export type TurnClass = {
   edit: EditBucket | "no_draft" | null;
   sim: number | null;
   cause: Cause | null;
+  /** 場面の組（外れの時だけ）: 「場面｜AI がした事 → 竹内さんがした事」 */
+  pair: string | null;
+  /** 組の粗い型（外れの時だけ） */
+  pairKind: string | null;
 };
+
+/**
+ * 2026-12-03 統括役の頼み: 外れを「どの場面で、AI は何をして、竹内さんは何をしたか」の組にする（見張りが付けた物だけ）:
+ *   場面＝line_watch_turns.scene_key・AI＝AIX の種類か返信の言った事 draft_acts（＋AI だけの事実・聞き返し）・竹内さん＝押した AIX か返信の言った事 staff_acts（＋聞き返し）
+ */
+export function pairOf(t: WatchTurn, vd: Record<string, unknown>, aiRoute: "reply" | "aix", staffRoute: "reply" | "aix"): string {
+  const acts = (v: unknown) => arr(v).map(String).filter(Boolean).sort().join("+");
+  const ask = Array.isArray(vd.ask) && vd.ask.length === 2 ? (vd.ask as boolean[]) : null;
+  const factsD = arr((vd.facts as { draftOnly?: unknown } | undefined)?.draftOnly).filter((k) => k !== "name").map(String);
+  const da = acts(vd.draft_acts), sa = acts(vd.staff_acts);
+  const ai = aiRoute === "aix" ? `AIX:${String(t.brain_action || vd.brain_aix || "?")}` : `返信${da ? `（${da}）` : ""}${factsD.length ? `＋事実:${factsD.join("・")}` : ""}${ask?.[0] ? "＋聞き返し" : ""}`;
+  const staffAix = [...arr(vd.staff_aix), ...arr(t.staff_aix)].map((x) => (typeof x === "string" ? x : String((x as { aix_type?: unknown })?.aix_type ?? ""))).filter(Boolean);
+  const st = staffRoute === "aix" ? `AIX:${staffAix[0] ?? "?"}` : `返信${sa ? `（${sa}）` : ""}${ask?.[1] ? "＋聞き返し" : ""}`;
+  return `${t.scene_key || "場面なし"}｜AI ${ai} → 竹内さん ${st}`;
+}
+/** 組の粗い型（細かい組が1件ずつに割れるため・まとめて見る）: AI は AIX:種類→竹内さんは返信／AI だけの事実:種類／聞き返しの違い／言った事の違い（足りない・余分） */
+export function pairKindOf(vd: Record<string, unknown>, aiRoute: "reply" | "aix", staffRoute: "reply" | "aix", brainAction?: string | null): string {
+  if (aiRoute !== staffRoute) return aiRoute === "aix" ? `AI は AIX:${String(brainAction || vd.brain_aix || "?")} → 竹内さんは返信` : "竹内さんは AIX・AI は返信";
+  const fd = arr((vd.facts as { draftOnly?: unknown } | undefined)?.draftOnly).filter((k) => k !== "name").map(String);
+  if (fd.length) return `AI だけが書いた事実:${fd.sort().join("・")}`;
+  const ask = Array.isArray(vd.ask) && vd.ask.length === 2 ? (vd.ask as boolean[]) : null;
+  if (ask && ask[0] !== ask[1]) return ask[1] ? "竹内さんだけ聞き返した" : "AI だけ聞き返した";
+  const mi = arr(vd.missing_acts).map(String), ex = arr(vd.extra_acts).map(String);
+  if (mi.length || ex.length) return `言った事の違い（${[mi.length ? `足りない ${mi.sort().join("+")}` : "", ex.length ? `余分 ${ex.sort().join("+")}` : ""].filter(Boolean).join("・")}）`;
+  return "その他";
+}
 
 /** 1つの番を分ける（純関数） */
 export function classifyTurn(t: WatchTurn, isTest: (cid: string) => boolean = () => false): TurnClass {
@@ -61,7 +94,7 @@ export function classifyTurn(t: WatchTurn, isTest: (cid: string) => boolean = ()
   const key = `${String(t.conversation_id).slice(0, 8)}@${t.customer_turn_at}`;
   const writerTakeuchi = vd.staff_writer === "takeuchi";
   const aiRoute: "reply" | "aix" = t.brain_reply_mode === "aix" || vd.path === "AIX" ? "aix" : "reply";
-  const base: TurnClass = { key, writerTakeuchi, skip: null, staffRoute: null, aiRoute, judgeMatch: null, content: null, edit: null, sim: null, cause: null };
+  const base: TurnClass = { key, writerTakeuchi, skip: null, staffRoute: null, aiRoute, judgeMatch: null, content: null, edit: null, sim: null, cause: null, pair: null, pairKind: null };
   if (isTest(t.conversation_id)) return { ...base, skip: "test" };
   if (!t.verdict || t.verdict === "na") return { ...base, skip: reason || "na" };
   if (SKIP_REASONS.has(reason)) return { ...base, skip: reason };
@@ -96,7 +129,7 @@ export function classifyTurn(t: WatchTurn, isTest: (cid: string) => boolean = ()
     else if (fk(facts.draftOnly).length || (Array.isArray(vd.ask) && vd.ask.length === 2 && vd.ask[0] !== vd.ask[1])) cause = "scene";
     else cause = "unclassified";
   }
-  return { ...base, staffRoute, judgeMatch, content, edit, sim, cause };
+  return { ...base, staffRoute, judgeMatch, content, edit, sim, cause, pair: cause ? pairOf(t, vd, aiRoute, staffRoute) : null, pairKind: cause ? pairKindOf(vd, aiRoute, staffRoute, t.brain_action) : null };
 }
 
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
@@ -108,6 +141,10 @@ export type ReplyMatchTally = {
   edit: Record<EditBucket | "no_draft", number>; editRate: Record<EditBucket, number | null>;
   misses: number; causes: Record<Cause, number>;
   examples: Partial<Record<Cause, string[]>>;
+  /** 元ごとの場面の組（多い順） */
+  pairs: Partial<Record<Cause, Array<{ pair: string; n: number; examples: string[] }>>>;
+  /** 元ごとの粗い型（多い順） */
+  pairKinds: Partial<Record<Cause, Array<{ pair: string; n: number; examples: string[] }>>>;
 };
 /** 窓の中の番を数える（純関数）。now から days 日 */
 export function tallyReplyMatch(turns: ReadonlyArray<WatchTurn>, days: number, nowMs: number, isTest?: (cid: string) => boolean): ReplyMatchTally {
@@ -128,6 +165,17 @@ export function tallyReplyMatch(turns: ReadonlyArray<WatchTurn>, days: number, n
   const examples: Partial<Record<Cause, string[]>> = {};
   for (const c of sc) if (c.cause) { causes[c.cause]++; const e = (examples[c.cause] ??= []); if (e.length < 5) e.push(c.key); }
   const judgeMatch = sc.filter((c) => c.judgeMatch).length;
+  const group = (pick: (c: TurnClass) => string | null): ReplyMatchTally["pairs"] => {
+    const out: ReplyMatchTally["pairs"] = {};
+    for (const k of ["material", "scene", "aix_as_reply", "unclassified"] as const) {
+      const m = new Map<string, string[]>();
+      for (const c of sc) { const p = c.cause === k ? pick(c) : null; if (p) m.set(p, [...(m.get(p) ?? []), c.key]); }
+      const list = [...m].map(([pair, ks]) => ({ pair, n: ks.length, examples: ks.slice(0, 3) })).sort((a, b) => b.n - a.n || a.pair.localeCompare(b.pair));
+      if (list.length) out[k] = list;
+    }
+    return out;
+  };
+  const pairs = group((c) => c.pair), pairKinds = group((c) => c.pairKind);
   return {
     days, turns: inWin.length, takeuchi: tk.length, skipped,
     scope: sc.length, judgeMatch, judgeRate: pct(judgeMatch, sc.length),
@@ -136,7 +184,7 @@ export function tallyReplyMatch(turns: ReadonlyArray<WatchTurn>, days: number, n
     contentN: withContent.length, content: { match: withContent.filter((c) => c.content === "match").length, partial: withContent.filter((c) => c.content === "partial").length, different: withContent.filter((c) => c.content === "different").length },
     contentRate: pct(withContent.filter((c) => c.content === "match").length, withContent.length),
     edit, editRate: { asis: pct(edit.asis, withDraft), minor: pct(edit.minor, withDraft), major: pct(edit.major, withDraft), unused: pct(edit.unused, withDraft) },
-    misses: sc.filter((c) => c.cause).length, causes, examples,
+    misses: sc.filter((c) => c.cause).length, causes, examples, pairs, pairKinds,
   };
 }
 
@@ -150,7 +198,7 @@ export function replyMatchRows(ts: ReadonlyArray<ReplyMatchTally>, day: string, 
     put("judge", t.judgeRate, t.scope, { match: t.judgeMatch, ai_aix_when_reply: t.aixWhenReply, aix_as_reply: t.aixAsReply });
     put("content", t.contentRate, t.contentN, t.content);
     for (const k of ["asis", "minor", "major", "unused"] as const) put(`edit:${k}`, t.editRate[k], t.edit.asis + t.edit.minor + t.edit.major + t.edit.unused, { count: t.edit[k], no_draft: t.edit.no_draft });
-    for (const k of ["material", "scene", "aix_as_reply", "unclassified"] as const) put(`cause:${k}`, t.causes[k], t.misses, { examples: t.examples[k] ?? [] });
+    for (const k of ["material", "scene", "aix_as_reply", "unclassified"] as const) put(`cause:${k}`, t.causes[k], t.misses, { examples: t.examples[k] ?? [], kinds: (t.pairKinds[k] ?? []).slice(0, 10), pairs: (t.pairs[k] ?? []).slice(0, 10) });
   }
   return out;
 }

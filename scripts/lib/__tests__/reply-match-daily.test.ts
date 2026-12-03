@@ -1,11 +1,11 @@
 // 2026-12-03 作業員L 2代目（返信の一致の毎日の物差し・竹内さん 12/03「つくる」）
 // 実行: npx tsx scripts/lib/__tests__/reply-match-daily.test.ts
 import assert from "node:assert/strict";
-import { classifyTurn, tallyReplyMatch, replyMatchRows, replyMatchMorningLine, type WatchTurn } from "../reply-match-daily";
+import { classifyTurn, tallyReplyMatch, replyMatchRows, replyMatchMorningLine, pairKindOf, type WatchTurn } from "../reply-match-daily";
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 const now = Date.parse("2026-12-03T12:00:00Z");
 const at = (d: number) => new Date(now - d * 86_400_000).toISOString();
-const tk = (o: Partial<WatchTurn> & { vd?: Record<string, unknown> }): WatchTurn => ({ conversation_id: o.conversation_id ?? "c0000001-x", customer_turn_at: o.customer_turn_at ?? at(1), conv_status: o.conv_status ?? "proposing", verdict: o.verdict ?? "same", verdict_detail: { staff_writer: "takeuchi", path: "返信", ...(o.vd ?? {}) }, brain_reply_mode: o.brain_reply_mode ?? "auto_reply", draft_last: o.draft_last ?? "物件をお送り致します", staff_texts: o.staff_texts ?? [{ text: "物件をお送り致します" }], staff_aix: o.staff_aix ?? [] });
+const tk = (o: Partial<WatchTurn> & { vd?: Record<string, unknown> }): WatchTurn => ({ conversation_id: o.conversation_id ?? "c0000001-x", customer_turn_at: o.customer_turn_at ?? at(1), conv_status: o.conv_status ?? "proposing", verdict: o.verdict ?? "same", verdict_detail: { staff_writer: "takeuchi", path: "返信", ...(o.vd ?? {}) }, brain_reply_mode: o.brain_reply_mode ?? "auto_reply", brain_action: o.brain_action ?? null, scene_key: o.scene_key ?? null, draft_last: o.draft_last ?? "物件をお送り致します", staff_texts: o.staff_texts ?? [{ text: "物件をお送り致します" }], staff_aix: o.staff_aix ?? [] });
 const same = classifyTurn(tk({}));
 t("そのまま一致", same.judgeMatch === true && same.content === "match" && same.edit === "asis" && same.cause === null);
 t("従業員の番は数えない", tallyReplyMatch([{ ...tk({}), verdict_detail: { staff_writer: "employee" } }], 30, now).scope === 0);
@@ -25,4 +25,13 @@ t("30日の窓", tally.scope === 3 && tally.replyTurns === 2 && tally.replyMatch
 const rows = replyMatchRows([tally], "2026-12-03");
 t("quality_daily の行は scope=all・名前に窓", rows.every((r) => r.scope === "all" && /_30d$/.test(r.metric)) && rows.some((r) => r.metric === "reply_turn:match_30d" && r.value === 50));
 t("毎朝の1行", /^- 返信の一致（竹内さんの返信の番・30日）: 50%（1\/2番・目標100%）/.test(replyMatchMorningLine(tally)));
+// 2026-12-03 統括役の頼み: 外れを場面の組と粗い型で並べる
+const sc1 = classifyTurn(tk({ brain_reply_mode: "aix", brain_action: "property_send", scene_key: "返信:条件提示" }));
+t("組: 場面｜AI AIX:種類 → 竹内さん 返信", sc1.pair === "返信:条件提示｜AI AIX:property_send → 竹内さん 返信" && sc1.pairKind === "AI は AIX:property_send → 竹内さんは返信");
+const sc2 = classifyTurn(tk({ verdict: "partial", scene_key: "返信:質問", vd: { facts: { conflict: [], staffOnly: [], draftOnly: ["money", "name"] }, draft_acts: ["check_promise"], staff_acts: ["check_promise"] } }));
+t("組: AI だけの事実（名前は除く）", sc2.pair === "返信:質問｜AI 返信（check_promise）＋事実:money → 竹内さん 返信（check_promise）" && sc2.pairKind === "AI だけが書いた事実:money");
+t("型: 聞き返し・言った事の違い", pairKindOf({ ask: [false, true] }, "reply", "reply") === "竹内さんだけ聞き返した" && pairKindOf({ missing_acts: ["pickup_promise"], extra_acts: ["estimate_promise"] }, "reply", "reply") === "言った事の違い（足りない pickup_promise・余分 estimate_promise）");
+const tp = tallyReplyMatch([tk({ brain_reply_mode: "aix", brain_action: "property_send" }), tk({ brain_reply_mode: "aix", brain_action: "property_send", customer_turn_at: at(2) }), tk({})], 30, now);
+t("型は多い順で数える", tp.pairKinds.scene?.[0]?.pair === "AI は AIX:property_send → 竹内さんは返信" && tp.pairKinds.scene?.[0]?.n === 2 && tp.pairs.scene?.length === 1);
+t("一致の番には組を付けない", classifyTurn(tk({})).pair === null);
 console.log(`reply-match-daily ok ${n}`);

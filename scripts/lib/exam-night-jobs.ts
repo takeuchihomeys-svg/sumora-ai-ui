@@ -148,6 +148,9 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-12-02 作業員L 2代目（竹内さん 12/02 午後「ここの連携の部分かなり重要」）: 物件出しの条件の連携の地図（段と段の間の届き・DB は読むだけ・quality_daily は condition_link:* だけ）
     { name: "条件の連携の地図（condition-link.json・quality_daily condition_link:*）", args: ["scripts/audit-condition-link.ts", "--db", "--write"], timeoutMin: 5 },
     { name: "地図の型の表（map-types.json）", args: ["scripts/audit-map-types.ts", "--write"], timeoutMin: 2 },
+    // 2026-12-03 作業員L 2代目（竹内さん 12/03「つくる」・CLAUDE.md「返信は100%一致が目標」）: 竹内さん本人の返信の番の一致（見張りの判定を数えるだけ・LLM 0・
+    //   読むのは竹内さんの番の行 約700行/90日）＝毎朝の1枚の一番上の1行（reply-match.json）・quality_daily reply_turn:*_30d／_90d（scope=all）
+    { name: "返信の一致（reply-match.json・quality_daily reply_turn:*）", args: ["scripts/audit-reply-match-daily.ts", "--write", "--qd"], timeoutMin: 5 },
     // 2026-12-01 作業員C（統括役の頼み）: 物件の地図（写しと手元の答案だけ・LLM 0・DB 0）＝集め口の前に（出し直し・見送りの出し直し・取り違えの穴）
     { name: "物件の地図（property-map.json）", args: ["scripts/audit-property-map.ts", "--prod", "--write"], timeoutMin: 15 }, // 2026-12-02 作業員D（統括役の決め）: --prod（見積書の照らし＝見積の閉じる estimate:property_match の元・DB を読むだけ・書くのは exam-cache だけ）。12/02 C の段の数え（prodByStage→pickup:chosen_rate）も同じ --prod --write で書く・--skip-mixups は付けない（取り違えの照らしも要る）
     // 2026-12-01 作業員D（統括役の頼み・竹内さん「ブレインと連携して細かく」）: 竹内さんの決め × 試験の正解 × ブレインへの届き（decision-exam-align.json・gap-intake の前）

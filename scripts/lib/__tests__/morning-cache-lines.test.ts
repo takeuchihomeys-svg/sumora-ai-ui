@@ -27,5 +27,10 @@ try {
   assert.match(r.body[3], /⚠ スイッチの一生の表が古い/);
   assert.match(r.body[5], /morning-a\.md・3行）/);
   assert.deepEqual(morningCacheLines(join(dir, "無い"), now), { top: [], body: [] }, "置き場が無くても落ちない");
-  console.log("morning-cache-lines ok 6");
+  // 2026-12-03 作業員L 2代目: 返信の一致（reply-match.json）は一番上の先頭・古い（36時間より前）物は出さない
+  w("reply-match.json", { at, morning: "- 返信の一致 M" });
+  assert.deepEqual(morningCacheLines(dir, now).top, ["- 返信の一致 M", "- ★完成度 X", "- 今日いちばん弱い所 上位3 Y"], "一番上: 返信の一致 → 完成度 → 弱い所");
+  w("reply-match.json", { at: old, morning: "- 返信の一致 古い" });
+  assert.ok(!morningCacheLines(dir, now).top.some((x) => x.includes("古い")), "古い返信の一致は出さない");
+  console.log("morning-cache-lines ok 8");
 } finally { rmSync(dir, { recursive: true, force: true }); }

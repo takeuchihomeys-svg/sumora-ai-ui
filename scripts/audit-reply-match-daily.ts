@@ -29,7 +29,7 @@ async function main() {
   const since = new Date(now - days * 86_400_000).toISOString();
   // 読むのは竹内さんの番の行だけ（verdict_detail.staff_writer＝takeuchi）。1つの会話の時はその会話の全部
   const { data, error } = await fetchAllRowsResult<WatchTurn>((f, t) => {
-    let q = sb.from("line_watch_turns").select("conversation_id, customer_turn_at, conv_status, verdict, verdict_detail, brain_reply_mode, draft_last, staff_texts, staff_aix").gte("customer_turn_at", since).not("verdict", "is", null);
+    let q = sb.from("line_watch_turns").select("conversation_id, customer_turn_at, conv_status, verdict, verdict_detail, brain_reply_mode, brain_action, scene_key, draft_last, staff_texts, staff_aix").gte("customer_turn_at", since).not("verdict", "is", null);
     q = conv ? q.like("conversation_id", `${conv}%`) : q.eq("verdict_detail->>staff_writer", "takeuchi");
     return q.order("id").range(f, t);
   }, { label: "line_watch_turns" });
@@ -45,6 +45,17 @@ async function main() {
     console.log(`  ② 中身の一致: ${t.contentRate ?? "—"}%（一致 ${t.content.match}・一部違う ${t.content.partial}・別の事 ${t.content.different}／${t.contentN}）`);
     console.log(`  ③ 直しの量: ${(["asis", "minor", "major", "unused"] as const).map((k) => `${EDIT_JA[k]} ${t.editRate[k] ?? "—"}%（${t.edit[k]}）`).join("・")}・下書きなし ${t.edit.no_draft}`);
     console.log(`  ④ 外れ ${t.misses}: ${(Object.keys(CAUSE_JA) as Cause[]).map((k) => `${CAUSE_JA[k]} ${t.causes[k]}`).join("・")}`);
+    // 2026-12-03 統括役の頼み: 元ごとに場面の組（どの場面で AI は何をし、竹内さんは何をしたか）を多い順に
+    const pairCause = (arg("pairs") ?? "scene") as Cause | "all";
+    for (const k of (pairCause === "all" ? (Object.keys(CAUSE_JA) as Cause[]) : [pairCause])) {
+      const list = t.pairs[k] ?? [];
+      if (!list.length) continue;
+      const kinds = t.pairKinds[k] ?? [];
+      console.log(`  ④ ${CAUSE_JA[k]} の型（${t.causes[k]}番・${kinds.length}型・多い順）`);
+      for (const p of kinds) console.log(`    ${String(p.n).padStart(2)}  ${p.pair}`);
+      console.log(`  ④ ${CAUSE_JA[k]} の場面の組（${t.causes[k]}番・${list.length}組・多い順）`);
+      for (const p of list.slice(0, Number(arg("pairs-top") ?? 15))) console.log(`    ${String(p.n).padStart(2)}  ${p.pair}（例 ${p.examples.map((e) => e.slice(0, 19)).join("・")}）`);
+    }
   }
   const show = arg("show") as Cause | undefined;
   if (show) {
