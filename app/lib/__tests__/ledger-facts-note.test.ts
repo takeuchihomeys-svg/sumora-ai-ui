@@ -29,6 +29,11 @@ const LED = { lines: [
     res("x"); await p; await Promise.resolve();
     return before === null && settledNow(p) === "x" && settledNow(null) === null;
   });
+  // 2026-12-03 C の測り: 括弧の修飾を前に付けて残す（実物の台帳の行の形）
+  const REAL = { lines: ["設備: 角部屋・風呂・トイレ（水洗）・洗面台（独立）・暖房便座・バス・トイレ別・インターホン（カメラ付き）・エレベーター・バルコニー/ベランダ", "設備: 洗濯機置場（室内）・ガスコンロ（2口）・給湯器（ガス）・追焚機能"] };
+  await t("括弧の修飾: 洗面台（独立）→独立洗面台・洗濯機置場（室内）→室内洗濯機置場・インターホン（カメラ付き）→カメラ付きインターホン", () => { const n = ledgerFactsNote(REAL, false, ON); return n.includes("独立洗面台") && n.includes("室内洗濯機置場") && n.includes("カメラ付きインターホン") && !/、洗面台、/.test(n); });
+  await t("「バス・トイレ別」は割らない", () => { const n = ledgerFactsNote(REAL, false, ON); return n.includes("バス・トイレ別") && !/、バス、/.test(n) && !/、トイレ別/.test(n); });
+  await t("洗髪洗面化粧台は独立洗面台に読み替えない（#479）", () => { const n = ledgerFactsNote({ lines: ["設備: 洗髪洗面化粧台・バス・トイレ別"] }, false, ON); return n.includes("洗髪洗面化粧台") && !n.includes("独立洗面台"); });
   const route = readFileSync(join(__dirname, "..", "..", "api", "aix", "action", "route.ts"), "utf8");
   await t("配線: 台帳の読みは今の1回（trackSettled で包む）・文の材料は訴求の材料の後・行がある時は渡さない", () => route.includes(".trackSettled(import(\"@/app/lib/image-read-ledger\")") && route.includes("${recAppeal.note}${recLedgerFactsNote}") && route.includes("settledNow(recLedgerPromise), pickupRowsForFacts.length > 0)"));
   console.log(`ledger-facts-note: ${ok} OK / ${ng} NG`);

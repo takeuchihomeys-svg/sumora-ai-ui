@@ -94,8 +94,14 @@ export function ledgerFactsNote(ledger: { lines?: unknown; transcript?: unknown 
   // 資料の設備の言葉そのもの（竹内さんの推しは資料の言葉で並べる）。帖数・㎡・金額・年の付いた語、インフラの語は落とす
   const words: string[] = [];
   for (const l of eqLines) {
-    for (const raw of l.replace(/^\s*[^:：]+[:：]/, "").split(/[、・,，/／|｜\s]+/)) {
-      const w = raw.replace(/[（(][^）)]*[）)]/g, "").trim();
+    // 「バス・トイレ別」は1つの言葉（中黒で割らない）
+    for (const raw0 of l.replace(/^\s*[^:：]+[:：]/, "").replace(/バス・トイレ別/g, "バス〓トイレ別").split(/[、・,，/／|｜\s]+/)) {
+      const raw = raw0.replace(/〓/g, "・");
+      // 2026-12-03 作業員A（C の測り）: 括弧の中が修飾（独立・室内・追い焚き・カメラ付き 等）の時は前に付けて残す（「洗面台（独立）」→「独立洗面台」）。
+      //   数・単位の付いた括弧（「（2口）」以外の帖・㎡・円）や長い説明は落とす。「洗髪洗面化粧台」は #479 の決め（独立洗面台はトイレと分かれている事も資料で確かめる）があるので読み替えない
+      const w = raw.replace(/^(.+?)[（(]([^）)]{1,6})[）)]$/, (_m, head: string, mod: string) =>
+        /^(?:独立|室内|室外|追い?焚き?|カメラ付き?|モニター付き?|TVモニター付き?|2口|3口|ガス|電気|IH|温水|シャワー|浴室|水洗|冷暖房)$/.test(mod.trim()) ? `${mod.trim()}${head}` : head)
+        .replace(/[（(][^）)]*[）)]/g, "").trim();
       if (w.length < 2 || w.length > 15) continue;
       if (/\d+(?:\.\d+)?\s*(?:帖|畳|㎡|m2|円|万|年|ヶ月|か月)/.test(w)) continue;
       if (/^(?:水道|上水道|下水道|排水|水道公営|排水下水|都市ガス|プロパンガス|ガス無し|給湯|電気|放送|通信)$/.test(w)) continue;
