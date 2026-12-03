@@ -47,16 +47,32 @@ export function tierTwoUsed(t: ConditionTiers | null | undefined, layouts: Reado
 }
 
 /** 第二の段の間取りの言い方（例「1K（洋室5帖以上）」） */
+/**
+ * 2026-12-03 作業員A（C の測り 37c9da0a・統括役の頼み）: 文に「洋室5帖以上」（on）・「洋室8畳以上」（off）が出て、採点で作り事になった。
+ *   竹内さんの決め（12/02 午後）「読んだ帖数は文に書かない」の線＝送る部屋が広さの条件に合うかは確かめていない（帖数は確認）ので、
+ *   AIX の材料では第二の段を間取りの字だけで言い、広さは「条件がある・合うかは確かめていない」の事実だけにする（数字を材料に出さない）。
+ *   広さの条件の字そのもの（お客様の言い方）は元の字の行（condWordsNote）に残る＝条件の説明としては書ける
+ */
 export function secondPlanLabel(u: TierTwoUse): string {
-  const extra = u.roomJoMin ? `（洋室${u.roomJoMin}帖以上）` : u.floorAreaMin ? `（${u.floorAreaMin}㎡以上）` : "";
-  return `${u.usedPlans.join("・")}${extra}`;
+  return u.usedPlans.join("・");
+}
+/** 第二の段に広さの条件があるか（数字は出さない） */
+export function secondSizeNote(u: TierTwoUse): string {
+  return u.roomJoMin || u.floorAreaMin ? "（第二の段には広さの条件があるが、送る部屋が合うかは確かめていない＝帖数・㎡は文に書かない）" : "";
+}
+/** 段の1行（conditionTiersLine）から広さの数字（洋室N帖以上・N㎡以上）を落とす */
+export function stripSizeNumbers(line: string): string {
+  return String(line ?? "")
+    .replace(/[・、]?(?:洋室)?\s*\d+(?:\.\d+)?\s*(?:帖|畳|㎡)(?:以上|以下)?/g, "")
+    .replace(/（\s*）/g, "")
+    .replace(/[・、]{2,}/g, "・");
 }
 
 /** widen の③（広げた条件の説明文）に足す材料の1行（事実だけ・言い回しの手本は提案タブ）。使っていなければ "" */
 export function tiersReasonGuidance(u: TierTwoUse | null): string {
   if (!u) return "";
   const first = u.firstPlans.join("・") || "ご希望の間取り";
-  return `間取り：第一の段（${first}）のお部屋だけでは少なかったため、第二の段（${secondPlanLabel(u)}）のお部屋も併せて送る（事実）。間取りの字は今の字のまま（作らない）。②の条件は【今回実際に検索した条件】のまま`;
+  return `間取り：第一の段（${first}）のお部屋だけでは少なかったため、第二の段（${secondPlanLabel(u)}）のお部屋も併せて送る（事実）${secondSizeNote(u)}。間取りの字は今の字のまま（作らない）。②の条件は【今回実際に検索した条件】のまま`;
 }
 
 /** ①お客様の元の字（フォームの答え・強さつき）。フォームから作った段の時だけ（列から作った段は今の材料と同じなので出さない） */
@@ -89,7 +105,7 @@ export function areaAnchorNote(t: ConditionTiers | null | undefined): string {
 /** 材料の欄に足す事実の1行（理由の材料・条件の作文はしない） */
 export function tiersReasonNote(u: TierTwoUse | null, tiersLine: string): string {
   if (!u || !tiersLine) return "";
-  return `【条件の段（第二の段でも探した理由の材料・②の条件は【今回実際に検索した条件】が正）】${tiersLine}｜今回は第二の段の${secondPlanLabel(u)}のお部屋も入っている`;
+  return `【条件の段（第二の段でも探した理由の材料・②の条件は【今回実際に検索した条件】が正）】${stripSizeNumbers(tiersLine)}｜今回は第二の段の${secondPlanLabel(u)}のお部屋も入っている${secondSizeNote(u)}`;
 }
 
 /** お客様1人の段（PROPERTY_CONDITION_TIERS off・行が無い時は null）。物件オススメの広さの照らし（recommend-rooms-jo）とも同じ読み */
