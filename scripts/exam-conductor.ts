@@ -64,7 +64,7 @@ function problemHashesOf(cwd: string): (id: string) => string[] | null {
 }
 import { pcState } from "./lib/exam-pc-state";
 import { prodWatchMs, prodHealthCap, prodHealthVerdict, serviceKeyFrom, parseAfterAixDraft, afterAixDraftArgv, examDayHoldWhy } from "./lib/exam-conductor-core";
-import { hazardAuditDue, splitWorse, cheapNow, maxExamsNow, earlyVerdict, repsPlan, pickProblems, updateReleaseOrder, compareJobs, createdAtIso, effectivePriority, longWaiting, splitIds, splitByTime, cleanupTargets, remoteDeployState, inspectOutputText, estimateJobMin, remainingIds, comparedIds, staleExamGuard, type RowLite, type SceneMap } from "./lib/exam-conductor-core";
+import { hazardAuditDue, splitWorse, cheapNow, maxExamsNow, earlyVerdict, repsPlan, pickProblems, updateReleaseOrder, compareJobs, createdAtIso, effectivePriority, longWaiting, splitIds, splitAfterTimeout, splitByTime, cleanupTargets, remoteDeployState, inspectOutputText, estimateJobMin, remainingIds, comparedIds, staleExamGuard, type RowLite, type SceneMap } from "./lib/exam-conductor-core";
 import { ensureLedger, idClashes } from "./lib/exam-id-ledger";
 import { nightBaseJobDue, nightBaseAlready, isExamJobShape, pinConfirmIds, mergePinnedBase, NIGHT_BASE_REPEAT, nightBaseIds, nightBaseSkip, followNightBase, nightBaseFollowOn } from "./lib/exam-base-pin";
 import { findOverlaps, overlapBlocks, overlapLine, weakFor, type OverlapJob, type WeakRow } from "./lib/exam-overlap";
@@ -1220,8 +1220,15 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
       const tEarly = { stop: "time", why: `1本の時間の上限 ${maxMin}分`, base: bl ?? "" };
       early = tEarly;
       const rest = remainingIds(rp.reps, readRows(rowsFile));
-      if (rest.length) {
-        const nj: ExamJob = { ...j, id: `${j.id}-r`, label: `${j.label}-r`, only: rest.join(","), flaky: (j.flaky ?? []).filter((x) => rest.includes(x)), createdAt: new Date().toISOString(), tries: 0 };
+      // 2026-12-03 作業員A（EXAM_SPLIT_ZERO_STOP 既定 off）: 1問も解けずに切れた回が続けて2回なら積み直さず知らせる（a-acksearch-1202-p2 の8回の空回り）
+      const sz = splitAfterTimeout({ only: String(j.only ?? "").split(","), rest, zeroSplits: (j as { zeroSplits?: number }).zeroSplits ?? 0 });
+      if (rest.length && !sz.requeue) {
+        log(`  ⛔ 分けた依頼にしない: ${sz.why}（${j.label}）`);
+        tEarly.why += `・${sz.why}`;
+        try { appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: j.owner, label: j.label, msg: `試験 ${j.label}: ${sz.why}` }) + "\n"); } catch { /* 知らせられなくても止める */ }
+      }
+      if (rest.length && sz.requeue) {
+        const nj: ExamJob & { zeroSplits?: number } = { ...j, id: `${j.id}-r`, label: `${j.label}-r`, only: rest.join(","), flaky: (j.flaky ?? []).filter((x) => rest.includes(x)), createdAt: new Date().toISOString(), tries: 0, zeroSplits: sz.zeroSplits };
         delete (nj as { file?: string }).file;
         writeFileSync(join(ROOT, `${nj.createdAt.replace(/[:.]/g, "-")}-${nj.label}.json`), JSON.stringify(nj, null, 1));
         log(`  残り ${rest.length}問を分けた依頼にした: ${nj.label}`);

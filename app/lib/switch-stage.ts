@@ -71,6 +71,20 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONDUCTOR_FOCUS_TO_BRAIN_WIDE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（統括→ブレインの受け渡し・案1）: 入口の統括の重点の1行を question・cost・property_share・ack の場面にも
   { name: "CONDUCTOR_ACK_KEEP_FOCUS", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（統括の層の外れ relation×T5 66回）: 了承だけの番で確認の約束が開いている時、ブレインに渡す重点を promise_keep に
   { name: "CUSTOMER_PART_TYPES", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（合わせの点検 stage-coverage）: お客様の一通の部分の型の表（型だけ・配線は試験の後）
+  { name: "ACK_PICKUP_SEARCH_NOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（C の調べ・pendingPromise の7問・竹内さんの決め 11/26）: 探す約束の後のお礼だけ・条件そろい＝候補0件でも【物件ピックアップした】
+  { name: "ESTIMATE_MULTI_PROPS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（C の見積書の取り違え A 型・竹内さんの確認⑤）: 複数の物件の見積を頼まれた番は頼まれたまとまりを今の番の物件の先頭に
+  { name: "CURRENT_PROPERTY_NAME_REPAIR", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（C の見積書の取り違え B 型）: 今の番の物件名の読み違いを号室が同じ台帳の物件の表記へ
+  { name: "AIX_BOUNDARY_PREVAIX", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（夜の読み）: AIX の境目 見積書⇄物件確認した を直前の AIX で分ける3行（AIX_BOUNDARY_LINE の中）
+  { name: "BRANCH_SPLIT_PREVAIX", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（夜の読み）: 分かれ道 条件変更 を直前の AIX で分ける2行（BRANCH_SPLIT_LINE の中）
+  { name: "AIX_LINK_TO_INTAKE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（AIX の連携の地図の⑤-1）: 入口の統括に この場面で竹内さんが AIX で動いた割合と外れやすい段の1行（静的な表）
+  { name: "BRAIN_FRESH_VOLATILE_LAST", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（試験の費用の見直し・brain_fresh の入力の外れ 19%）: 今回の層の材料を 変わりにくい物（区切り）→ A → B → 毎回変わる物 の並びに
+  { name: "OVERDUE_NUDGE_RULE_LINE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（#64・竹内さんの決め）: 確認の約束の後の催促の番に 結果あり→AIX／無し→お詫び＋新しい期限 の1行
+  { name: "COMPANY_FACT_CHECK_DIRECT", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: 二人入居・ライフラインは 資料にあれば即答・無ければ約束を挟まず AIX【確認した（条件・交渉）】
+  { name: "COMPANY_FACT_BROKERAGE_FEE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: スモラの仲介手数料 2,980円（スモ割の最大とは別の事実）
+  { name: "COMPANY_FACT_SWITCH_AGENCY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: 他社で申込中の乗り換えは可能・交渉の約束・結果は AIX
+  { name: "APPLICATION_IMAGE_CLASSIFY_ONLY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め・個人の情報の守り）: 申込以降のお客様の画像は種類だけ・書き起こしをしない（YUMA の確かめの後に既定 on）
+  { name: "LIFELINE_RULE_V2", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め）: 返信の決まりのライフラインを 資料にあれば即答・無ければ AIX 直接 に（読み込みの時に1回だけ決まる＝前置きのキャッシュを崩さない）
+  { name: "AIX_CHECK_DIRECT_NOW", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: 二人入居・ライフライン・入居者の条件の場面の行を 約束を挟まずすぐ AIX（timing now）に
   { name: "MINDSET_FRESH_READ", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（棚卸し info-kind-1112 の作り直し）: 気持ちの読み直し（前回の気持ちを持ち越さない・開いている約束と口にした不安だけ）
   { name: "COMPANY_FACT_PROACTIVE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（同）: 口にした不安から先回りで使える会社の事実（数えは L の w21-night）
   { name: "APPEAL_EFFECT_STUCK_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（#878 ④ の書き手の側）: 同じ手が続けて進まない時だけ訴求の材料に事実の1行（印 appeal_effect_stuck・書き手の印）
@@ -84,6 +98,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PRORATED_RENT_LINE", defaultStage: { kind: "off" } }, // #882 ③ 日割を聞いた番に（家賃＋管理費）÷その月の日数の1日あたりを1行（竹内さんの決定 955299ea）
   { name: "APPLICATION_LINE_DOCS_ONLY", defaultStage: { kind: "off" } }, // #882 申込の線＝お客様の申込の書類（記入済みフォーム・本人確認／収入の書類）が届いた時（押下だけは申込前・竹内さんの決定 11/29）
   { name: "COMPANY_FACT_RESIDENTIAL_ONLY", defaultStage: { kind: "off" } }, // #881 会社の事実: 住居用のみの取り扱い（店舗・事務所だけの物件は仲介しない・SOHO は探す・竹内さんの決定 11/29）
+  { name: "COMPANY_FACT_VIEWING_AREA", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/01 23:50）: 会社の事実 内覧の対象エリア（大阪府の外は対象外・尼崎と三ノ宮は可）
+  { name: "COMPANY_FACT_WHERE_AGENCY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（D の A-3・cd0503c7）: 会社の事実 other_company_viewing を「どこの不動産に行けば・どこで申込すれば」にも当てる
   // 2026-11-29 作業員L（台帳 #870・作業員A の洗い出し）: 試験の候補なのに env だけで読んでいた L の7本（どれも === "on"＝既定 off・答えは1字も変えない）
   { name: "BRAIN_CLOSED_THANKS_NO_REPLY", defaultStage: { kind: "off" } }, // #573
   { name: "BRAIN_FAR_OTHER_FIRST", defaultStage: { kind: "off" } }, // #575
@@ -92,6 +108,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "INFO_FILL_MAP", defaultStage: { kind: "off" } }, // #439
   { name: "SITUATION_TIMELINE_WIDE", defaultStage: { kind: "off" } }, // #578
   { name: "TWO_STAGE_SCREENING_NO_REWRITE", defaultStage: { kind: "off" } }, // #98
+  { name: "PROMISE_DUE_BUSINESS_DAYS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員L（合わせ 12/02: 名簿の頭の8本の並びの外へ移した）: 期限の言葉が無い約束を営業日で数える（promise-deadline・遅れの照らしで週末）
   { name: "PROMISE_PICKUP_NO_CHECK_CLOSE", defaultStage: { kind: "off" } }, // #78 確認の結果で探す約束を閉じない（12/02 L 2代目・竹内さんの決め）
   { name: "PROMISE_ESTIMATE_KEEP_ALT", defaultStage: { kind: "off" } }, // #69 募集終了で見積の約束を閉じず別のお部屋として残す（12/02 L 2代目・竹内さんの決め）
   { name: "PROMISE_CHECK_NO_SENT_CLOSE", defaultStage: { kind: "off" } }, // #856 確認の約束を物件の送付で閉じない（11/28 L）
@@ -109,8 +126,22 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "RELATION_REPLY_SPEED_LINE", defaultStage: { kind: "off" } }, // ② 返事の速さを入口の統括（重点）へ
   { name: "RELATION_DEEP_LINE", defaultStage: { kind: "off" } }, // ③ 深い質問の話題＋催促を入口の統括（重点）へ
   { name: "RELATION_EFFECT_LINE", defaultStage: { kind: "off" } }, // ④ 打った手と効きを入口の統括（重点）へ
-  { name: "PROPERTY_CONDITION_TIERS", defaultStage: { kind: "off" } },
-  { name: "FORM_AREA_RAW_KEEP", defaultStage: { kind: "off" } },
+  { name: "PROPERTY_CONDITION_TIERS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
+  { name: "CUSTOMER_KARTE_TIERS", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員L 2代目 #806 カルテの欄を条件の段（第一・第二・必須/NG・要確認）から作る（CUSTOMER_KARTE も on の時だけ）
+  { name: "AIX_PICKUP_COND_WORDS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さん「徹底的に強化」・pickup.cond_words）: 物件ピックアップした の2通目の材料にお客様の元の字（フォームの答え・強さつき）
+  { name: "AIX_PICKUP_AREA_ANCHOR", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（pickup.area_anchor）: 物件ピックアップした の2通目の材料にエリアの基準（基準の駅・分・足した場所）
+  { name: "AIX_RECOMMEND_ROOMS_JO", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（recommend.rooms_jo）: 物件オススメ の材料に、間取り図の読みで段の広さの条件に合うかの判定だけ（数字は出さない・竹内さんの答え 12/02 午後）
+  { name: "AIX_PICKUP_AREA_EXTRA_REASON", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（pickup.area_extra_reason）: 物件ピックアップした の2通目の材料に「〜も・なども」で足した場所の物件の件数（事実）
+  { name: "AIX_TIER_FIT_LINE", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（tier_fit）: 物件ピックアップした の束と物件オススメの材料に、物件が第何の段に合うか（D の tierFitOf・数字は出さない）
+  { name: "PICKUP_SPEC_TIERS", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（#820 の続き）: 探す条件の1枚（PICKUP_SPEC_SHARED）に条件の段を載せ、物件ピックアップした の文と検索の条件をずらさない
+  { name: "AIX_PROPERTY_FACTS_LINE", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（C の物差し・物件オススメの appeal）: 物件オススメの材料に、この物件の資料の事実を話題ごとに並べる（選ばない・作らない・帖数の読みは書かない）
+  { name: "AIX_PROPERTY_FACTS_IMAGE", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（竹内さん「画像の読みとも連携」）: 物件オススメの資料の事実に、AIX ツールが一度読んだ画像の行の設備を足す（新しい読みなし・数字は取らない）
+  { name: "AIX_EXAMPLE_NAME_MASK", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（D の見つけ・個人の情報）: AIX のプロンプトの手本（他のお客様の実送信・発言）の名前・連絡先を伏せる（入口）
+  { name: "AIX_SEND_EMPTY_FALLBACK", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（D の見つけ）: 物件ピックアップした の JSON の部品が拾えず空の時、段の材料を外して1回作り直す→JSON の値を順に（空で返さない）
+  { name: "BRAIN_TIERS_KEEP_PICKUP_AIX", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q547・q549）: 条件の段で探せる条件が揃い・探す約束への了承だけの番は、ブレインの物件の AIX を最後の書き換え（all_reply）から守る（送れる候補の記録が無くても守る＝竹内さんの決め 12/02 19時台）
+  { name: "PICKUP_AREA_UNSPECIFIED", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q481・決め⑨）: 「駅チカであれば問わない」等のエリアの指定なしを、物件ピックアップの条件のエリアありと数えない
+  { name: "FIRST_CONTACT_AREA_ASK", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（q481・D の firstContactAreaAsk）: 初回にフォームが来てもエリアの指定なしなら物件ピックアップの道を出さず、エリアを聞き直す返信に
+  { name: "FORM_AREA_RAW_KEEP", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
   { name: "CONDITION_TIERS_IMAGE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 条件の段にお客様の画像の書き起こし（場面A ヒアリングのスクショ・場面B 気に入った物件の参考）・申込の間は読まない // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
   { name: "NG_POINTS_GROUNDED", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員D 拡張に返す NG の欄（ng_points）をお客様の言葉に芯のある節だけに（property-customers ?id=・property-conditions・search-params）
 ];

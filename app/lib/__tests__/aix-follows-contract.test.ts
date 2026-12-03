@@ -30,7 +30,7 @@ t("③ 古いスイッチ TWO_STAGE_KIND_FROM_ABOUT=on でも同じ", resolveTwo
 delete process.env.TWO_STAGE_KIND_FROM_ABOUT;
 // 配線
 const bc = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8");
-const i = bc.indexOf("alignAixToContract({ keepBrainPropertyAix: ackPickupPathGiven, finalAix,"), j = bc.indexOf("const twoStageArgs: Parameters<typeof resolveTwoStageOrDirect>[0] = {");
+const i = bc.indexOf("alignAixToContract({ keepBrainPropertyAix: tiersKeepPropertyAix({ given: ackPickupPathGiven,") /* 2026-12-02 夕 作業員A: 今までの値を部品に渡す形（q547・q549） */, j = bc.indexOf("const twoStageArgs: Parameters<typeof resolveTwoStageOrDirect>[0] = {");
 t("配線: brain-core は2段の前で揃える", i > 0 && j > i && bc.includes("brainAixFollowsContractOn() && !isPostApplyStatus(convStatus)"));
 // 2026-11-13 作業員C: q431 の悪化（w7b-t3-on3 の答案の生の出力そのまま）＝道は返信に寄ったが方向は「ピックアップを実行して届ける」のまま
 const q431 = replyPlanAfterFollow({ direction: "内覧のお礼を受け止め、約束した2LDKの物件ピックアップを実行して届ける", keyTopics: [], avoidTopics: [], openPickupPromise: true });

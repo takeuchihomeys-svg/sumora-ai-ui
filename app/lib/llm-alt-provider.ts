@@ -1310,7 +1310,31 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
     // 2026-09-19 竹内「自動返信モードのお客さんの返信はクロードのAPI使う形でいく」:
     //   人の目を通さずに送る文なので、既定では**何を指定していても**別のクラウドに回さない（最優先の歯止め）。
     //   竹内「慣れて問題なければ切り変えていく」→ LLM_ALT_AUTO_SEND=on にした時だけ開く
-    if (isAutoSendCall(headers) && !cfg.allowAutoSend) return toClaude("自動返信の会話（LLM_ALT_AUTO_SEND=off）");
+    // 2026-12-01 作業員L（竹内さん 12/01「ブレインのところをオープンAIにスイッチできるように」・「とりあえず月 $200 で」・台帳 #670・既定 off）:
+    //   本番のブレイン（brain_fresh／brain_full）を rollout_overrides の BRAIN_PROVIDER_OPENAI（会話 id で固定の段）で OpenAI へ（app/lib/brain-provider-switch.ts）。
+    //   OpenAI の枠×0.95 で Claude に戻す・失敗は Claude に戻す・DeepSeek には回さない・自動返信の番は BRAIN_PROVIDER_OPENAI_AUTO_SEND が on の時だけ
+    let brainProviderTarget: AltProviderConfig | null = null;
+    if (!cfg.testMode) {
+      try {
+        const bp = await import("./brain-provider-switch");
+        if (bp.isBrainRouteName(routeName)) {
+          const { stageOnNow } = await import("./rollout");
+          const autoSend = isAutoSendCall(headers);
+          const on = await stageOnNow("BRAIN_PROVIDER_OPENAI", convForGate);
+          if (on) {
+            const [{ readBudgetConfig }, { budgetSumsNoWait }, { supabase: sbBp }] = await Promise.all([import("./llm-budget-route"), import("./llm-budget-route-server"), import("./supabase-server")]);
+            const bcfg = readBudgetConfig(process.env);
+            const s = budgetSumsNoWait(sbBp, Date.now(), process.env);
+            const pick = bp.brainProviderPick({ routeName, on, autoSend, autoSendOn: autoSend ? await stageOnNow("BRAIN_PROVIDER_OPENAI_AUTO_SEND", convForGate) : false,
+              openaiUsd: s ? s.openaiUsd : null, allowanceUsd: bcfg.openaiAllowanceUsd, stopShare: bcfg.openaiStopShare, model: process.env.BRAIN_OPENAI_MODEL ?? null });
+            const oa = pick.openai ? readProviderTarget(process.env, "openai") : null;
+            if (oa && pick.model) brainProviderTarget = { ...cfg, ...oa, model: pick.model, routes: new Map() };
+            console.log(JSON.stringify({ tag: "brain-provider", route: routeName, openai: !!brainProviderTarget, model: brainProviderTarget ? pick.model : null, why: oa || !pick.openai ? pick.why : "OpenAI の鍵が無い", conversationId: convForGate }));
+          }
+        }
+      } catch (e) { console.warn("[brain-provider] 決められない → Claude のまま:", e instanceof Error ? e.message : String(e)); }
+    }
+    if (isAutoSendCall(headers) && !cfg.allowAutoSend && !brainProviderTarget) return toClaude("自動返信の会話（LLM_ALT_AUTO_SEND=off）");
     // 2026-09-19 竹内「申込以降は渡さなくて大丈夫、申込までのツールなので」:
     //   申込フェーズ以降は個人情報（本人確認書類・申込書・勤務先・年収・保証人）が集中し、
     //   かつこのツールの仕事は申込までなので、回す必要がそもそも無い。**スイッチは用意しない**
@@ -1336,10 +1360,23 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
     }
     // 2026-11-30 作業員L（#670 ①・統括役の決め）: 場面ごとの切り替えの表（PROVIDER_SCENE_TABLE・段階で読む・既定 off）。予算で回っていない番だけ、
     //   場面の行（rollout_overrides の PROVIDER_SCENE:<brain|writer>:<場面>）が on なら OpenAI へ。下の歯止め（個人の値・審査の事情・申込以降）はそのまま通す
+    // 2026-12-01 作業員L: ブレインの全体のスイッチ（BRAIN_PROVIDER_OPENAI）が決めた相手（予算で回っていない番だけ）
+    if (!budgetTarget && brainProviderTarget) { budgetTarget = brainProviderTarget; budgetFallback = true; }
     if (!cfg.testMode && !budgetTarget && headers.get("x-sumora-scene")) {
       try {
         const { sceneRouteToOpenAI } = await import("./provider-scene-route");
-        const hit = await sceneRouteToOpenAI(routeName, headers.get("x-sumora-scene"), convForGate);
+        let hit = await sceneRouteToOpenAI(routeName, headers.get("x-sumora-scene"), convForGate);
+        // 2026-12-01 作業員L（竹内さん 12/01「月 $200」）: ブレインの名札は場面の行でも OpenAI の枠×0.95 で Claude に戻す（使用額が読めない時も Claude）
+        if (hit) {
+          const bp = await import("./brain-provider-switch");
+          if (bp.isBrainRouteName(routeName)) {
+            const [{ readBudgetConfig: rbc }, { budgetSumsNoWait }, { supabase: sbBp }] = await Promise.all([import("./llm-budget-route"), import("./llm-budget-route-server"), import("./supabase-server")]);
+            const bcfg = rbc(process.env);
+            const s = budgetSumsNoWait(sbBp, Date.now(), process.env);
+            const pick = bp.brainProviderPick({ routeName, on: true, autoSend: false, autoSendOn: false, openaiUsd: s ? s.openaiUsd : null, allowanceUsd: bcfg.openaiAllowanceUsd, stopShare: bcfg.openaiStopShare });
+            if (!pick.openai) { console.log(JSON.stringify({ tag: "provider-scene", route: routeName, scene: headers.get("x-sumora-scene"), name: hit.name, openai: false, why: pick.why, conversationId: convForGate })); hit = null; }
+          }
+        }
         const oa = hit ? readProviderTarget(process.env, "openai") : null;
         if (hit && oa) {
           const { readBudgetConfig, BUDGET_ROLE_TABLE } = await import("./llm-budget-route");

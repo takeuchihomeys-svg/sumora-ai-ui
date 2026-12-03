@@ -9,7 +9,7 @@ import { subdivideGap, handoffDraftOf, type GapTurn } from "./lib/gap-subdivide"
 import { BRANCH_STONES } from "../app/lib/route-next-stone";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
-export type RpRow = { conv: string; at: string; node: string | null; branch: string | null; act: string; rt?: string | null; sub1?: string | null; oursKind?: string; sentBefore?: Record<string, string> | null };
+export type RpRow = { conv: string; at: string; writerSrc?: string | null; node: string | null; branch: string | null; act: string; rt?: string | null; sub1?: string | null; oursKind?: string; sentBefore?: Record<string, string> | null };
 
 /** 照らしの1行 → 穴の番の実物（一手と軸の値） */
 export function gapTurnOfRow(r: RpRow): GapTurn {
@@ -24,7 +24,9 @@ export function branchTurns(rows: readonly RpRow[]): Map<string, GapTurn[]> {
 }
 
 if (require.main === module) {
-  const load = (f: string): RpRow[] => (f && existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as RpRow[]) : []);
+  // 2026-12-02 作業員A（統括役の決め・L の調べ: 文の癖で「竹内さん」と付いた番に従業員の番が混ざる。直近8日の11件は端末で全部従業員）: --device-only で行の writerSrc が device・group_speaker の番だけ（writerSrc の無い古い json は全部外れる＝route-progress を --device-only で作り直す）
+  const deviceOnly = process.argv.includes("--device-only");
+  const load = (f: string): RpRow[] => (f && existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as RpRow[]).filter((r) => !deviceOnly || ["device", "group_speaker"].includes(String(r.writerSrc ?? ""))) : []);
   const r60 = load(arg("from60")), rWide = load(arg("fromWide"));
   if (!r60.length && !rWide.length) { console.log("照らしの json が無い（--from60 と --fromWide）"); process.exit(0); }
   const b60 = branchTurns(r60), bWide = branchTurns(rWide);

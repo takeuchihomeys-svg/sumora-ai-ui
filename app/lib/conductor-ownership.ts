@@ -85,6 +85,19 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "aix_catalog_learned", name: "ブレインの一覧のピッカーの行に学んだ1行を添えた番（AIX_CATALOG_LEARNED）", owner: "作業員A", mark: "aix_catalog_learned" }, // 2026-12-01 built_off の印 #367
   { key: "aix_desk_recheck", name: "AIX の統括が on で読み直しの口へ回した番（AIX_DESK_COMMAND）", owner: "作業員A", mark: "aix_desk_recheck" }, // 2026-12-01 built_off の印 #332
   { key: "station_ours_split", name: "駅×前の通の種類の分け（STATION_OURS_SPLIT_LINE）", owner: "作業員A", mark: "station_ours_split" }, // 2026-12-01
+  { key: "brokerage_fee_sumora", name: "スモラの仲介手数料 2,980円の事実が材料に出た番（COMPANY_FACT_BROKERAGE_FEE）", owner: "作業員A", mark: "company_fact:brokerage_fee_sumora" }, // 2026-12-02 竹内さんの決め
+  { key: "brokerage_fee_ieyasu_giga", name: "イエヤス・ギガの仲介手数料（基本 0円・AD が出ない物件は手数料あり）の事実が材料に出た番（COMPANY_FACT_BROKERAGE_FEE）", owner: "作業員A", mark: "company_fact:brokerage_fee_ieyasu_giga" }, // 2026-12-02 竹内さんの決め
+  { key: "switch_from_other_agency", name: "他社で申込中の乗り換えの事実が材料に出た番（COMPANY_FACT_SWITCH_AGENCY）", owner: "作業員A", mark: "company_fact:switch_from_other_agency" }, // 2026-12-02 竹内さんの決め
+  { key: "company_fact_check_direct", name: "二人入居・ライフラインの事実を 資料にあれば即答・無ければ AIX 直接 の文で渡した番（COMPANY_FACT_CHECK_DIRECT）", owner: "作業員A", mark: "company_fact:proxy_two_person_check" }, // 2026-12-02 竹内さんの決め 12/02 昼
+  { key: "overdue_nudge_rule", name: "確認の約束の後の催促の番に竹内さんの決めの1行を渡した番（OVERDUE_NUDGE_RULE_LINE）", owner: "作業員A", mark: "overdue_nudge_rule" }, // 2026-12-02 #64
+  { key: "condition_tiers", name: "物件出しの条件の段（第一・第二・エリアの駅・要確認）の1行をブレインに渡した番（PROPERTY_CONDITION_TIERS）", owner: "作業員A", mark: "condition_tiers" }, // 2026-12-02 竹内さん「今から優先」
+  { key: "tiers_keep_pickup_aix", name: "条件の段で探せる条件が揃った了承だけの番にブレインの物件の AIX を守った番（BRAIN_TIERS_KEEP_PICKUP_AIX）", owner: "作業員A", mark: "tiers_keep_pickup_aix" }, // 2026-12-02 夕 q547・q549
+  { key: "first_contact_area_ask", name: "初回のエリアの指定なしで物件ピックアップの道を出さず聞き直しにした番（FIRST_CONTACT_AREA_ASK）", owner: "作業員A", mark: "first_contact_area_ask" }, // 2026-12-02 夜 q481
+  { key: "fresh_volatile_last", name: "今回の層の材料を変わりにくい物と毎回変わる物に分けた番（BRAIN_FRESH_VOLATILE_LAST）", owner: "作業員A", mark: "fresh_volatile_last" }, // 2026-12-02 試験の費用の見直し
+  { key: "aix_link_intake", name: "入口の統括に AIX の連携の地図の1行を渡した番（AIX_LINK_TO_INTAKE）", owner: "作業員A", mark: "aix_link_intake" }, // 2026-12-02 AIX の連携の地図の⑤-1
+  { key: "current_property_name_repair", name: "今の番の物件名の読み違いを台帳の表記に寄せた番（CURRENT_PROPERTY_NAME_REPAIR）", owner: "作業員A", mark: "current_property_name_repair" }, // 2026-12-02 C の見積書の取り違え B 型
+  { key: "estimate_multi_props", name: "複数の物件の見積を頼まれた番に頼まれたまとまりを今の番の物件の先頭に並べた番（ESTIMATE_MULTI_PROPS）", owner: "作業員A", mark: "estimate_multi_props" }, // 2026-12-02 C の見積書の取り違え A 型
+  { key: "ack_pickup_search_now", name: "探す約束の後のお礼だけ・条件そろいで【物件ピックアップした】と読んだ番（ACK_PICKUP_SEARCH_NOW）", owner: "作業員A", mark: "ack_pickup_search_now" }, // 2026-12-01 C の調べ（pendingPromise の7問）
   { key: "owner_book_cards", name: "竹内さんの考え方の本で引いたカードがブレインの材料に入った番（BRAIN_OWNER_BOOK）", owner: "作業員A", mark: "owner_book_cards" }, // 2026-12-01 D の見つけ（引いたカードの id を記録に）
   { key: "focus_brain_wide", name: "入口の統括の重点の1行を広げた場面でブレインに渡した番（CONDUCTOR_FOCUS_TO_BRAIN_WIDE）", owner: "作業員A", mark: "focus_brain_wide" }, // 2026-12-01 統括→ブレインの受け渡し 案1
   { key: "focus_ack_keep", name: "了承だけの番で確認の約束が開いている時の重点を promise_keep に読み直した番（CONDUCTOR_ACK_KEEP_FOCUS）", owner: "作業員A", mark: "focus_ack_keep" }, // 2026-12-01 統括の層の外れ relation×T5
@@ -109,6 +122,8 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "pickup_why_pending", name: "PICKUP_WHY_PENDING_MATCH", owner: "作業員A", mark: "pickup_why_pending" },
   { key: "pickup_why_sip", name: "SIP_JUDGE", owner: "作業員A", mark: "pickup_why_sip" },
   { key: "residential_only", name: "COMPANY_FACT_RESIDENTIAL_ONLY", owner: "作業員A", mark: "residential_only" },
+  { key: "where_agency", name: "COMPANY_FACT_WHERE_AGENCY（どこの不動産に行けば・どこで申込すればの網）", owner: "作業員A", mark: "company_fact:other_company_viewing" }, // 2026-12-02 D の A-3
+  { key: "viewing_area", name: "COMPANY_FACT_VIEWING_AREA（会社の事実 内覧の対象エリア）", owner: "作業員A", mark: "company_fact:viewing_area" }, // 2026-12-02 竹内さんの決め 12/01
   { key: "route_estimate_next", name: "ROUTE_ESTIMATE_NEXT_REPLY", owner: "作業員A", mark: "route_estimate_next" },
   { key: "route_move_in_later_split", name: "ROUTE_MOVE_IN_LATER_SPLIT", owner: "作業員A", mark: "route_move_in_later_split" },
   { key: "route_next_by_turn", name: "APPLY_ROUTE_NEXT_BY_TURN", owner: "作業員A", mark: "route_next_by_turn" },

@@ -12,12 +12,20 @@
 //   ③ 記録の時刻が1つも無いのに今が申込以降（status・印）＝いつから申込以降か分からない → 外す
 // テスト: app/lib/__tests__/turn-application-gate.test.ts
 import { DRAFT_SKIP_STATUSES } from "./conversation-status";
+import { STAFF_FAIL_RE } from "./post-apply-brain-gate";
+
+/** 2026-12-02 作業員C: こちらの通が審査の否決の知らせの言い切りか（文ごと・「否決となった場合」「可能性」等の仮の話は外す） */
+export function isRejectNotice(text: string | null | undefined): boolean {
+  return String(text ?? "").normalize("NFKC").split(/(?<=[。！!？?\n])/).some((sen) => STAFF_FAIL_RE.test(sen) && !/場合|でしたら|なら|可能性|かも|万が一|仮に|ないよう|ないように|しやすい|通りやすい|心配|不安/.test(sen));
+}
 
 export type TurnApplicationRecords = {
   status: string | null;
   isPostApply: boolean;
   /** 申込の記録の時刻（ISO）。種類ごとに最初と最後 */
-  records: Array<{ kind: string; first: string | null; last: string | null }>;
+  records: Array<{ kind: string; first: string | null; last: string | null; /** 2026-12-02 作業員C: その種類の記録の時刻の全部（あれば・否決の後の通し道で「否決の後に次の申込の記録があるか」を見る） */ times?: string[] }>;
+  /** 2026-12-02 作業員C: 審査の否決の知らせの時刻（こちらの通の言い切り・post-apply-brain-gate の STAFF_FAIL_RE・仮の話は外す） */
+  rejectAts?: string[];
   /** 段階を前に戻した時刻（status_manual_back_at・deepseek_cutoff_at の遅い方） */
   backAt: string | null;
   /** どれかが読めなかった */
@@ -31,7 +39,27 @@ const ms = (iso: string | null | undefined): number | null => {
 };
 
 /** その番を外す理由（無ければ null＝申込の手前で渡してよい） */
-export function turnApplicationReason(r: TurnApplicationRecords | null | undefined, atIso: string): string | null {
+/** 否決の後の切り替えの番か（純関数・fail-closed） */
+export function afterRejectOpen(r: TurnApplicationRecords, at: number): boolean {
+  const rs = (r.rejectAts ?? []).map(ms).filter((x): x is number => x !== null && x < at);
+  if (!rs.length) return false;
+  const R = Math.max(...rs);
+  const firstsBeforeR = r.records.some((x) => { const f = ms(x.first); return f !== null && f <= R; });
+  if (!firstsBeforeR) return false; // 否決の前に申込の記録が無い＝否決の知らせの読み違いの恐れ
+  for (const x of r.records) {
+    // 成約の記録（deal_outcomes・outcome_events）は否決の知らせの数分後に同じ申込の締めとして書かれる（969f0162: 知らせ 03:04 → 記録 03:10）＝否決から1時間の内は同じ申込の記録と見る。
+    //   お客様の側の記録（押下・書類・フォーム・書類の印）には猶予を付けない
+    const grace = /成約/.test(x.kind) ? 3600_000 : 0;
+    if (x.times) { if (x.times.map(ms).some((t) => t === null || (t > R + grace && t <= at))) return false; continue; }
+    const f = ms(x.first), l = ms(x.last);
+    if (f === null && l === null) continue;
+    if (f !== null && f > R && f <= at) return false;
+    if (l !== null && l > R && (f === null || f <= R)) return false; // R をまたぐ＝間が分からない
+  }
+  return true;
+}
+
+export function turnApplicationReason(r: TurnApplicationRecords | null | undefined, atIso: string, opts: { allowAfterReject?: boolean } = {}): string | null {
   if (!r || r.unreadable) return "申込の記録が読めない";
   const at = ms(atIso);
   if (at === null) return "番の時刻が読めない";
@@ -44,6 +72,10 @@ export function turnApplicationReason(r: TurnApplicationRecords | null | undefin
     const back = ms(r.backAt);
     // 全部の申込の記録より後に戻し、その戻しが番より前＝申込前に戻った後の番
     if (back !== null && back > lastAll && back < at) return null;
+    // 2026-12-02 作業員C（統括役の決め・竹内さんの決め「申込以降は対象外・審査落ち→切り替えだけ対象」）: 狭い通し道（allowAfterReject の時だけ・既定は今まで通り外す）。
+    //   通すのは、審査の否決の知らせ（R）より後の番で、R より後・番まで（R < t ≤ 番）に次の申込の記録が1つも無い時だけ。
+    //   記録の時刻の全部（times）が無い種類は first/last で見て、R をまたぐ（first ≤ R < last）時は分からない＝外す（fail-closed）
+    if (opts.allowAfterReject && afterRejectOpen(r, at)) return null;
     return `申込以降（${before[0].kind}の後）`;
   }
   if (!firsts.length && (r.isPostApply || DRAFT_SKIP_STATUSES.has((r.status ?? "").trim()))) return "今が申込以降で始まりの時刻が分からない";

@@ -59,3 +59,112 @@ export function mixupStageOf(leaves: ReadonlyArray<PropertyLeaf>, expected: stri
   const l = leaves.find((x) => same(expected, x.display) || same(expected, x.key));
   return l ? l.stage : "none";
 }
+
+/**
+ * 2026-12-01 作業員C（統括役の頼み・物件の地図の直し①）: 見送りの言葉の網を REACTION_PASS_WIDE の読み（reply-context.detectPropertyPass の wide）にそろえる。
+ *   物件ごとの記録の「ng」の話題だけでは見送りが写し全体で1件しか取れなかった。お客様の通ごとに detectPropertyPass(wide) を当て、
+ *   名前の見送り（named・property_noun）はその名前の物件へ、指し示し（「こちらの2件はパスします」）はその通の直前にこちらが送った物件のまとまり（1時間以内）へ当てる。
+ *   順番（「2件目は」）は当てない（どの順か写しから決められない）。決まった計算だけ。
+ */
+export type PassMsg = { sender: string; text: string | null; created_at: string };
+export type PassDetector = (text: string, opts: { recentStaffText?: string; wide?: boolean }) => { object: string; basis: string } | null;
+export function passTimesOf(msgs: ReadonlyArray<PassMsg>, rooms: ReadonlyArray<PtRoom>, detect: PassDetector, same: (a: string, b: string) => boolean): Map<string, string> {
+  const out = new Map<string, string>();
+  const asc = [...msgs].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  for (let i = 0; i < asc.length; i++) {
+    const m = asc[i];
+    if (m.sender !== "customer" || !m.text) continue;
+    const lastStaff = [...asc.slice(0, i)].reverse().find((x) => x.sender !== "customer" && !!x.text && !/^\s*\[画像\]/.test(x.text))?.text ?? "";
+    const p = detect(m.text, { recentStaffText: lastStaff, wide: true });
+    if (!p) continue;
+    let hit: PtRoom[] = [];
+    if (p.basis === "named" || p.basis === "property_noun") hit = rooms.filter((r) => r.names.some((n) => same(p.object, n)) || same(p.object, r.key));
+    else if (p.basis === "demonstrative") {
+      const sends = rooms.map((r) => ({ r, t: [...r.events].filter((e) => SEND_KINDS.has(e.kind) && e.at <= m.created_at).map((e) => e.at).sort().pop() ?? null })).filter((x): x is { r: PtRoom; t: string } => !!x.t);
+      const latest = sends.map((x) => x.t).sort().pop();
+      if (latest) hit = sends.filter((x) => Date.parse(latest) - Date.parse(x.t) <= 3600_000).map((x) => x.r);
+    }
+    for (const r of hit) if (!out.has(r.key)) out.set(r.key, m.created_at);
+  }
+  return out;
+}
+/** 見送りの時刻を足して葉を作り直す（passAt が無い物は今まで通り） */
+export function leafWithPass(r: PtRoom, passAt: string | null | undefined): PropertyLeaf {
+  if (!passAt || r.events.some((e) => e.kind === "customer_ask" && e.topic === "ng")) return leafOf(r);
+  return leafOf({ ...r, events: [...r.events, { at: passAt, kind: "customer_ask", topic: "ng", by: "named" }] });
+}
+
+/**
+ * 2026-12-01 作業員C（物件の地図の直し②・本番の照らしから取り違えを数える道）: 本番のブレインの今の番の物件（brain_decision_logs.digest.prop＝current_property）と、
+ *   その番の後に竹内さんが押した物件の AIX（aix_usage_logs.property_names）を照らす。純関数（読みは scripts/audit-property-map.ts --prod）
+ */
+export type ProdMixup = "match" | "miss" | "brain_null" | "no_staff_property";
+export function prodMixupOf(i: { brainProp: string | null | undefined; staffProps: ReadonlyArray<string>; same: (a: string, b: string) => boolean }): ProdMixup {
+  const props = i.staffProps.filter((x) => !!String(x ?? "").trim());
+  if (!props.length) return "no_staff_property";
+  if (!i.brainProp || !i.brainProp.trim()) return "brain_null";
+  return props.some((p) => i.same(p, i.brainProp!)) ? "match" : "miss";
+}
+
+/**
+ * 2026-12-01 作業員C（統括役の頼み・物件の地図の照らしの直し）: 名前の読み違い（画像・資料の読み取りの1〜2字の崩れ・空白や記号・英字とカナ）を同じ物件と見なす寄せ。
+ *   例: ラヴィータ西橘田 ⇔ ラ ヴィータ西梅田（梅→橘）・サンシエ南泉 ⇔ サンシエ南巽・シーズンフラッツ心斎橋イースト ⇔ …EAST。
+ *   寄せてよいのは「同じ会話で送った物件の名前のうち、近い物が1つだけ」の時だけ（2つ以上近ければ寄せない）。
+ *   違ってよい字数: 建物の名前（号室・階を外し、空白・記号を外し、英字の方角をカナに）の長さ 10字未満は1字・10字以上は2字まで。
+ *   別の建物を寄せない守り: 「セレニテ難波」⇔「セレニテ桜川」（2字違い・6字）は寄せない。
+ */
+const DIR_EN: Array<[RegExp, string]> = [[/east/g, "イースト"], [/west/g, "ウエスト"], [/north/g, "ノース"], [/south/g, "サウス"]];
+export function buildingKeyLoose(name: string): string {
+  let s = String(name ?? "").normalize("NFKC").toLowerCase();
+  s = s.replace(/[（(][^）)]*[）)]/g, "").replace(/\s*[0-9]+\s*階(?:部分)?\s*$/, "").replace(/\s*(?:[0-9]{3,4}|[0-9]{1,4}\s*号室?)\s*$/, ""); // 号室は3〜4桁か「号」付きだけ（「ルッソ2」の続き番号は外さない）
+  for (const [re, ja] of DIR_EN) s = s.replace(re, ja);
+  return s.replace(/ウェスト/g, "ウエスト").replace(/[\s・･\-‐–—~〜'’".,、。・]/g, "");
+}
+function editDistance(a: string, b: string): number {
+  const m = a.length, n = b.length; if (Math.abs(m - n) > 3) return 99;
+  const d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)] as number[]);
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[m][n];
+}
+/** 読み違いで近いか（字数の線の中） */
+export function nearByMisread(a: string, b: string): boolean {
+  const x = buildingKeyLoose(a), y = buildingKeyLoose(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const len = Math.min(x.length, y.length);
+  if (len < 5) return false;
+  return editDistance(x, y) <= (len >= 10 ? 2 : 1);
+}
+/** a（ブレインの名前）と b（押した名前）を同じ物件と見なすか: same で同じ／または読み違いで近く、同じ会話で送った物件のうち a に近いのが1つだけでそれが b */
+export function sameWithMisread(a: string, b: string, sentNames: ReadonlyArray<string>, same: (x: string, y: string) => boolean): boolean {
+  if (same(a, b)) return true;
+  // 2026-12-02 作業員C: 空白・記号・英字の方角とカナだけの違い（字の崩れが無い・整えると同じ）は、送った物件の一覧に無くても同じ（d88bc551 心斎橋イースト⇔EAST）
+  if (buildingKeyLoose(a) && buildingKeyLoose(a) === buildingKeyLoose(b)) return true;
+  if (!nearByMisread(a, b)) return false;
+  const near = [...new Set(sentNames.map(buildingKeyLoose))].filter((k) => k && nearByMisread(a, k));
+  return near.length === 1 && nearByMisread(near[0], b);
+}
+
+/**
+ * 2026-12-02 作業員C（統括役の頼み・D の物差し pickup:chosen_rate＝竹内さんの決め「内覧が決まった段から」を本番で毎晩数える口）:
+ *   本番の会話（前の30日・申込の前）の物件の地図を葉の段ごとに数える。読みは scripts/audit-property-map.ts --prod（会話ごとの軽い読み）、ここは数えるだけ（純関数）。
+ *   申込の前で切る時刻: 申込の門の記録（turn-application-gate の records）の一番早い時刻。読めない会話・時刻の無い申込以降の会話は外す（skip）。
+ */
+export type GateLike = { isPostApply: boolean; unreadable?: boolean; records: ReadonlyArray<{ first: string | null }> };
+export function applicationCutOf(r: GateLike | null | undefined): { skip: boolean; cutAt: string | null } {
+  if (!r || r.unreadable) return { skip: true, cutAt: null };
+  const firsts = r.records.map((x) => x.first).filter((x): x is string => !!x).sort();
+  if (firsts.length) return { skip: false, cutAt: firsts[0] };
+  return r.isPostApply ? { skip: true, cutAt: null } : { skip: false, cutAt: null };
+}
+export type ProdStageCount = { convs: number; leaves: number; byStage: Partial<Record<PropertyStage, number>>; convsWithStage: Partial<Record<PropertyStage, number>> };
+export function emptyProdStageCount(): ProdStageCount { return { convs: 0, leaves: 0, byStage: {}, convsWithStage: {} }; }
+/** 1会話の葉を足す（葉の無い会話も会話の数には入れる） */
+export function addConvLeaves(acc: ProdStageCount, leaves: ReadonlyArray<Pick<PropertyLeaf, "stage">>): ProdStageCount {
+  acc.convs++;
+  const seen = new Set<PropertyStage>();
+  for (const l of leaves) { acc.leaves++; acc.byStage[l.stage] = (acc.byStage[l.stage] ?? 0) + 1; seen.add(l.stage); }
+  for (const s of seen) acc.convsWithStage[s] = (acc.convsWithStage[s] ?? 0) + 1;
+  return acc;
+}

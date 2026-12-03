@@ -34,6 +34,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   UNANSWERED_ASKS_LINE: "unanswered", // 2026-11-27 #814 まだ答えていない事
   PROMISE_PICKUP_NO_CHECK_CLOSE: "overdue_pickup_strict", PROMISE_ESTIMATE_KEEP_ALT: "estimate_keep_alt", // 2026-12-02 作業員L 2代目（#78・#69）
   PROMISE_CHECK_NO_SENT_CLOSE: "overdue_check_strict", PROMISE_CALL_VIEW_FULFIL: "overdue_call_view", // 2026-11-28 作業員L（#856・#669・期日超えの約束の材料に入った番だけ）
+  PROMISE_DUE_BUSINESS_DAYS: "overdue_business_days", // 2026-12-02 作業員L（遅れの照らし・週末をまたいだ既定72h）: on で期日超えの約束の材料を読んだ番
   CONDUCTOR_DEAL_FLOW_LINE: "deal_flow_intake", DEAL_FLOW_PRE_APPLY_LINE: "deal_flow_pre_apply", // 2026-11-28 作業員L（#728 ③ 成約データの1行・入口と申込準備の手前の駅）
   // 2026-11-29 作業員L（built_off の仕分け 2A・統括役の決め）: 1本ずつの組の前の印
   COMPANY_FACT_PAYMENT_TRANSFER_FIRST: "payment_transfer_first", // 2026-11-29 支払いの文の順
@@ -92,6 +93,21 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   CONDUCTOR_FOCUS_TO_BRAIN_WIDE: "focus_brain_wide", // 2026-12-01 作業員A（統括→ブレインの受け渡し 案1）
   BRAIN_OWNER_BOOK: "owner_book_cards", // 2026-12-01 作業員A（D の見つけ）: 考え方の本で引いたカードが材料に入った番（記録だけ）
   CONDUCTOR_ACK_KEEP_FOCUS: "focus_ack_keep", // 2026-12-01 作業員A（統括の層の外れ relation×T5）
+  ACK_PICKUP_SEARCH_NOW: "ack_pickup_search_now", // 2026-12-01 作業員A（C の調べ・pendingPromise の7問）
+  ESTIMATE_MULTI_PROPS: "estimate_multi_props", // 2026-12-02 作業員A（C の見積書の取り違え A 型）
+  CURRENT_PROPERTY_NAME_REPAIR: "current_property_name_repair", // 2026-12-02 作業員A（C の見積書の取り違え B 型）
+  AIX_BOUNDARY_PREVAIX: "aix_boundary", // 2026-12-02 作業員A（境目の1行が出た番・AIX_BOUNDARY_LINE と同じ印）
+  BRANCH_SPLIT_PREVAIX: "branch_split", // 2026-12-02 作業員A（分かれ道の分けの1行が出た番・BRANCH_SPLIT_LINE と同じ印）
+  AIX_LINK_TO_INTAKE: "aix_link_intake", // 2026-12-02 作業員A（AIX の連携の地図の⑤-1）
+  BRAIN_FRESH_VOLATILE_LAST: "fresh_volatile_last", // 2026-12-02 作業員A（今回の層の材料を分けた番）
+  OVERDUE_NUDGE_RULE_LINE: "overdue_nudge_rule", // 2026-12-02 作業員A（#64）
+  PROPERTY_CONDITION_TIERS: "condition_tiers", // 2026-12-02 作業員A（ブレインに条件の段の1行を渡した番・brain-pickup-tiers）
+  CUSTOMER_KARTE_TIERS: "customer_karte", // 2026-12-02 夜 作業員L 2代目（カルテの欄を段から作った番も customer_karte の印・本文の「（第一）」で見分ける）
+  BRAIN_TIERS_KEEP_PICKUP_AIX: "tiers_keep_pickup_aix", // 2026-12-02 夕 作業員A（q547・q549）
+  FIRST_CONTACT_AREA_ASK: "first_contact_area_ask", // 2026-12-02 夜 作業員A（q481）
+  COMPANY_FACT_CHECK_DIRECT: "company_fact:proxy_two_person_check", // 2026-12-02 作業員A（二人入居・ライフラインの事実が材料に出た番＝company_fact:<id> の印）
+  COMPANY_FACT_BROKERAGE_FEE: "company_fact:brokerage_fee_sumora", // 2026-12-02 作業員A
+  COMPANY_FACT_SWITCH_AGENCY: "company_fact:switch_from_other_agency", // 2026-12-02 作業員A
   MINDSET_FRESH_READ: "mindset_fresh", // 2026-12-01 作業員A（棚卸しの作り直し・前回の温度感を外した番）
   COMPANY_FACT_PROACTIVE: "company_fact_proactive", // 2026-12-01 作業員A（棚卸しの作り直し・先回りの会社の事実の字数）
   UPTAKE_TO_AIX_DESK: "uptake_desk", // 2026-11-30 作業員A（訴求・AIX の統括に受け取られ方の1行を足した番）
@@ -104,6 +120,8 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   PRORATED_RENT_LINE: "prorated_rent_line", // 2026-11-30 作業員A（#882 ③・brain-core の material_marks.prorated_rent_line＝日割を聞いた番に1日あたりの1行を足した番）
   APPLICATION_LINE_DOCS_ONLY: "application_line_docs_only", // 2026-11-30 作業員A（#882・brain-core の material_marks.application_line_docs_only＝書類だけの線で押下だけの会話が申込前になった番）
   COMPANY_FACT_RESIDENTIAL_ONLY: "residential_only", // 2026-11-29 作業員A（#881・brain-core の material_marks.residential_only＝住居用のみの事実を渡した番）
+  COMPANY_FACT_VIEWING_AREA: "company_fact:viewing_area", // 2026-12-02 作業員A（会社の事実が材料に出た番の印 company_fact:<id>・f0c86c712）
+  COMPANY_FACT_WHERE_AGENCY: "company_fact:other_company_viewing", // 2026-12-02 作業員A（広げた網で他社の内覧の事実が材料に出た番）
   BRAIN_DEMOTE_ANSWERABLE_DIRECT: "answerable_direct_fired", // 2026-11-28 届いた＝決め打ちが動いた番（食い違った番だけの demote_answerable_direct は差の印・11/27 の晩は印0で届いたか分からなかった）
   BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3: "date_wish_s3_fired", // 2026-11-28 届いた＝内覧の日の希望・S3 の信号が動いた番（demote_date_wish_s3 は食い違った番だけ）
   SUBSTATE_MULTI_STATION: "substate_multi_station", // 2026-11-27 #804 細かい状態の出てよい駅を複数（足した駅の状態を材料の候補に入れた番）

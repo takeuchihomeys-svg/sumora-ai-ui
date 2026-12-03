@@ -168,10 +168,16 @@ export function examEnvFingerprint(env: Record<string, string | undefined> = pro
   return envFingerprintOf(env, readDotenvLocal(root), appReaders(root));
 }
 
+/** 試験だけで相手（OpenAI）を替える名前。前（main）の子には渡さない */
+export const EXAM_PROVIDER_ENV_NAMES = ["EXAM_BRAIN_PROVIDER", "EXAM_BRAIN_MODEL", "EXAM_WRITER_PROVIDER", "EXAM_WRITER_MODEL"] as const;
 /** 既定の環境（main＝本番の構成）: 指紋に入る名前を .env.local の値に戻す（.env.local に無い名前は消す） */
 export function defaultEnvOf(env: Record<string, string | undefined>, fp: EnvFingerprint, dotenv: Record<string, string>): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = { ...env };
   for (const [k] of fp.pairs) { if (k in dotenv) out[k] = dotenv[k]; else delete out[k]; }
+  // 2026-12-01 作業員L（#670・竹内さん 12/01「ブレインのところをオープンAIにスイッチできるように」の試験の組を作っていて見つけた）:
+  //   試験だけの相手の切り替え（EXAM_BRAIN_PROVIDER／EXAM_WRITER_PROVIDER とモデル）は EXAM_ で指紋の外なので、前（main）を作る子にもそのまま渡っていた
+  //   ＝前を作り直す晩は「前」も OpenAI で答え、main の取り置きに OpenAI の答えが Claude の前として残る。前は本番の構成（Claude）なので必ず外す
+  for (const k of EXAM_PROVIDER_ENV_NAMES) delete out[k];
   return out;
 }
 

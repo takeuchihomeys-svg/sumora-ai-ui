@@ -44,7 +44,7 @@ export async function gateCheckSpecs(specs: ReadonlyArray<{ id: string; conv: st
   const out: Array<{ id: string; reason: string }> = [];
   for (const s of specs) {
     if (!cache.has(s.conv)) cache.set(s.conv, await load(s.conv));
-    const r = turnApplicationReason(cache.get(s.conv), s.at);
+    const r = turnApplicationReason(cache.get(s.conv), s.at, { allowAfterReject: true }); // 2026-12-02 作業員C: 否決の後の切り替えの番は通す（brain-exam-add と同じ）
     if (r) out.push({ id: s.id, reason: r });
   }
   return out;

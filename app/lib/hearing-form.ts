@@ -1,6 +1,7 @@
 // app/lib/hearing-form.ts
 import { analyzeSumoraForm } from "./condition-format";
 import { occupantsFromTexts } from "./co-resident";
+import { areaNoneText, pickupAreaUnspecifiedOn } from "./area-none";
 // AIX【条件ヒアリング】のフォーム本体を決定論で組み立てる（純関数・DB 依存なし）。
 //
 // 2026-10-02 竹内さんの決定「お客さんからもらっている条件は項目のところにいれるとお客さん入力しやすい」
@@ -209,11 +210,12 @@ const AREA_TEXT_RE = /区|市内|[^\s]{1,8}市|駅|線|沿い|エリア|周辺|�
 const RENT_TEXT_RE = /[0-9０-９.．]+\s*万|[0-9,，]{5,}\s*円|家賃[^\n]{0,6}[0-9０-９]|(?:^|[^0-9:：/])[0-9]{1,2}(?:\.[0-9])?\s*[〜~ー-]\s*[0-9]{1,2}(?:\.[0-9])?(?![0-9:：時分日月])|(?:^|[^0-9:：/])[0-9]{1,2}(?:\.[0-9])?\s*(?:以下|以内)/;
 
 /** お客様の発言（とフォームの記入）でエリア・家賃に触れているか（粗い線・そろったかの判定の補い） */
-function itemsFromText(texts: ReadonlyArray<string>): { area: boolean; rent: boolean } {
+function itemsFromText(texts: ReadonlyArray<string>, areaNoneOn = false): { area: boolean; rent: boolean } {
   let area = false, rent = false;
   for (const t of texts) {
     const f = analyzeSumoraForm(t);
-    if (f.labelCount >= 3) { area = area || f.filled.includes("area"); rent = rent || f.filled.includes("rent"); continue; }
+    // 2026-12-02 夕 作業員A（q481・PICKUP_AREA_UNSPECIFIED）: フォームの⑤エリアが「駅チカであれば問わない」等の指定なしならエリアありと数えない
+    if (f.labelCount >= 3) { area = area || (f.filled.includes("area") && !(areaNoneOn && areaNoneText(f.values?.area))); rent = rent || f.filled.includes("rent"); continue; }
     area = area || AREA_TEXT_RE.test(t);
     rent = rent || RENT_TEXT_RE.test(t);
   }
@@ -237,9 +239,11 @@ export function pickupReadyAreaOnlyOn(env: Record<string, string | undefined> = 
   return (env.PICKUP_READY_AREA_ONLY ?? "").trim().toLowerCase() !== "off";
 }
 export function pickupConditionsReady(known: HearingKnown | null | undefined, customerTexts: ReadonlyArray<string> = [], env?: Record<string, string | undefined>): PickupReadiness {
-  const rowArea = !!known && (!!s(known.desired_area) || !!s(known.commute_station));
+  // 2026-12-02 夕 作業員A（q481・決め⑨・PICKUP_AREA_UNSPECIFIED 既定 off）: 行のエリアが「駅チカであれば問わない」等の指定なしで通勤先も無い時は、エリアありと数えない（聞き直す）
+  const areaNone = pickupAreaUnspecifiedOn(env) && !!known && areaNoneText(known.desired_area) && !s(known.commute_station);
+  const rowArea = !areaNone && !!known && (!!s(known.desired_area) || !!s(known.commute_station));
   const rowRent = !!known && ((known.rent_max ?? 0) > 0 || (known.rent_min ?? 0) > 0);
-  const txt = rowArea && rowRent ? { area: true, rent: true } : itemsFromText(customerTexts.filter((t) => !!t && t.trim() !== ""));
+  const txt = rowArea && rowRent ? { area: true, rent: true } : itemsFromText(customerTexts.filter((t) => !!t && t.trim() !== ""), pickupAreaUnspecifiedOn(env));
   const missing: Array<"area" | "rent"> = [];
   if (!rowArea && !txt.area) missing.push("area");
   if (!rowRent && !txt.rent) missing.push("rent");
