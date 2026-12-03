@@ -9,6 +9,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { parsePropertyFacts } from "../app/lib/property-brain";
+import { counterKitchenValueWith } from "../app/lib/counter-kitchen-image-judge";
 import { isTestConversation, isNoLineTestConversation } from "../app/lib/test-conversations";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -29,7 +30,7 @@ export const FIELDS: FieldDef[] = [
   { key: "walk", label: "駅徒歩", filled: (r, f) => f.walkMinutes != null || has(obj(r.location).stations), source: (r) => /徒歩\s*\d/.test(pdf(r)) },
   { key: "age", label: "築年", filled: (r, f) => f.buildingAge != null || has(obj(r.terms).buildingAge) || has(obj(r.terms).builtYear), source: (r) => /築|竣工|建築年/.test(pdf(r)) },
   { key: "equip", label: "設備", filled: (r) => Object.keys(obj(obj(r.equipment).facts)).length > 0, source: (r) => /設備|オートロック|宅配|独立洗面|バス・?トイレ別/.test(pdf(r)) || Object.keys(obj(r.image_facts)).length > 0 },
-  { key: "counter_kitchen", label: "カウンターキッチンの有無", filled: (r) => "counter_kitchen" in obj(obj(r.equipment).facts) || (r.reason_codes ?? []).some((c) => /^EQUIP_COUNTER_KITCHEN_/.test(c)), source: (r) => /カウンターキッチン|対面/.test(pdf(r)) || /対面|壁付/.test(String(obj(obj(r.image_analysis).kitchen).type ?? obj(r.image_analysis).kitchen ?? "")) },
+  { key: "counter_kitchen", label: "カウンターキッチンの有無", filled: (r) => "counter_kitchen" in obj(obj(r.equipment).facts) || (r.reason_codes ?? []).some((c) => /^EQUIP_COUNTER_KITCHEN_/.test(c)) || counterKitchenValueWith(r.image_facts, r.image_analysis) != null, source: (r) => /カウンターキッチン|対面/.test(pdf(r)) || /対面|壁付/.test(String(obj(obj(r.image_analysis).kitchen).type ?? obj(r.image_analysis).kitchen ?? "")) },
   { key: "stove", label: "コンロ（ガス・IH・口数）", filled: (r) => ["gas_stove", "ih", "burner2", "burner3"].some((k) => k in obj(obj(r.equipment).facts)), source: (r) => /ガスコンロ|IH|[2-3２-３二三]口/.test(pdf(r)) || /ガス|IH|口/.test(String(obj(r.image_analysis).kitchen ?? "")) },
   { key: "vacancy", label: "空き・入居時期", filled: (r) => { const k = obj(obj(r.terms).moveIn).kind; return !!k && k !== "unknown"; }, source: (r) => /入居|即入|退去予定|空室/.test(pdf(r)) },
   { key: "initial_cost", label: "初期費用（敷金・礼金）", filled: (r, f) => f.depositMonths != null || f.keyMoneyMonths != null || has(obj(r.terms).deposit) || has(obj(r.terms).keyMoney), source: (r) => /敷金|礼金/.test(pdf(r)) },

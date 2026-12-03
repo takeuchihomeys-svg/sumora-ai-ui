@@ -30,6 +30,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   AIX_TIERS_IMAGE_LAYOUTS: "同上（送る画像の読みの間取り・届きは conditions_snapshot.condition_tiers_layouts_extra・2026-12-03 作業員A）",
   AIX_IMAGE_LEDGER_PREFETCH: "画像の読みを前倒しで始めて台帳の表に残すだけ（ブレインの材料ではない・届きはログ image-ledger:prefetch と image-ledger:prefetch-lookup の hit・sincePickSec・2026-12-03 作業員A）",
   AIX_PROPERTY_FACTS_LEDGER: "AIX【物件オススメ】の材料の行（ブレインの材料ではない・効きは C の物差し audit-aix-pickup-text の appeal・2026-12-03 作業員A）",
+  COUNTER_KITCHEN_FROM_ANALYSIS: "物件のカウンターキッチンの有無に画像の分析の字を足すだけ（ブレインの材料ではない・効きは scripts/audit-pickup-understanding.ts の counter_kitchen・2026-12-04 作業員A）",
   IMAGE_LEDGER_ROOM_JO: "画像の台帳の書き起こしに間取り図の部屋の帖の1行を足すだけ（ブレインの材料ではない・効きは scripts/measure-ledger-room-jo.ts と audit-rec-jo-ledger の誤削除の候補・2026-12-03 作業員A）",
   AIX_REC_JO_FROM_LEDGER_ONLY: "AIX【物件オススメ】1通目の出口で資料に字の無い帖数を外すだけ（ブレインの材料ではない・効きはログ aix:rec-jo-ledger と scripts/audit-rec-jo-ledger.ts・2026-12-03 作業員A）",
   PICKUP_AREA_UNSPECIFIED: "物件ピックアップの条件が揃ったかの数え方（hearing-form.pickupConditionsReady）を変えるだけ（ブレインの材料の1行ではない・効きは初回の道＝q481 で見る・2026-12-02 作業員A）",
