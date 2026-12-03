@@ -102,6 +102,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_FRESH_VOLATILE_LAST: "fresh_volatile_last", // 2026-12-02 作業員A（今回の層の材料を分けた番）
   OVERDUE_NUDGE_RULE_LINE: "overdue_nudge_rule", // 2026-12-02 作業員A（#64）
   PROPERTY_CONDITION_TIERS: "condition_tiers", // 2026-12-02 作業員A（ブレインに条件の段の1行を渡した番・brain-pickup-tiers）
+  CUSTOMER_KARTE_TIERS: "customer_karte", // 2026-12-02 夜 作業員L 2代目（カルテの欄を段から作った番も customer_karte の印・本文の「（第一）」で見分ける）
   BRAIN_TIERS_KEEP_PICKUP_AIX: "tiers_keep_pickup_aix", // 2026-12-02 夕 作業員A（q547・q549）
   FIRST_CONTACT_AREA_ASK: "first_contact_area_ask", // 2026-12-02 夜 作業員A（q481）
   COMPANY_FACT_CHECK_DIRECT: "company_fact:proxy_two_person_check", // 2026-12-02 作業員A（二人入居・ライフラインの事実が材料に出た番＝company_fact:<id> の印）
