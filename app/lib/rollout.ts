@@ -57,10 +57,33 @@ export function stepDown(s: Stage): Stage {
 let cache: { at: number; rows: RolloutOverride[] } | null = null;
 /** サーバーだけ（表は RLS・REVOKE＝サーバーの鍵 SUPABASE_SERVICE_ROLE_KEY の client で読む。共通の supabase（公開キー）では読めない）。
  *  画面から呼ばれた時・鍵が無い時は表を読まずに env だけ（その事は1回だけログに出す） */
+/**
+ * 2026-12-03 作業員D（統括役の頼み・17時の確かめ）: 拡張向けの API の1回目で段が抜ける（search-params の condition_tiers が null）。
+ *   原因は2つ: ①冷えた起動で表の読み（supabase-js の読み込み＋問い合わせ）が PREPARE_TIMEOUT_MS（300ms）を越える
+ *   ②1分の控えが切れた後の読み直しも 300ms を越えると、前に読めた行があっても「表が空」に戻る（控えの古い行を捨てていた）。
+ *   ROLLOUT_STALE_OK=on（env・既定 off）の時: 控えが切れていても前の行をすぐ返し、裏で1回だけ読み直す（stale-while-revalidate）。
+ *   段を1段下げた（悪化で戻した）事が効くのは、最長でその次の番から（1回分の遅れ）。待ちは増えない。
+ */
+export const rolloutStaleOk = (): boolean => String(process.env.ROLLOUT_STALE_OK ?? "").trim().toLowerCase() === "on";
+let refreshing: Promise<RolloutOverride[]> | null = null;
+/** 前に読めた表（無ければ null）。時間切れの時の落とし所に使う */
+export function lastKnownOverrides(): RolloutOverride[] | null { return cache ? cache.rows : null; }
+/** 試験用: 控えを消す・置く */
+export function __setRolloutCacheForTest(c: { at: number; rows: RolloutOverride[] } | null): void { cache = c; refreshing = null; }
+
 export async function loadRolloutOverrides(nowMs = Date.now()): Promise<RolloutOverride[]> {
   if (typeof window !== "undefined") return [];
   if (String(process.env.ROLLOUT_OVERRIDES ?? "").trim().toLowerCase() === "off") return [];
   if (cache && nowMs - cache.at < 60_000) return cache.rows;
+  if (rolloutStaleOk()) {
+    // 読み直しは1本だけ（先読みと番の読みを重ねない）。前の行は読み直しを始める前に控える（読み直しの同期の部分が控えを書き換えるため）
+    const prevRows = cache ? cache.rows : null;
+    if (!refreshing) refreshing = fetchRolloutOverrides(nowMs).finally(() => { refreshing = null; });
+    return prevRows ?? refreshing;
+  }
+  return fetchRolloutOverrides(nowMs);
+}
+async function fetchRolloutOverrides(nowMs: number): Promise<RolloutOverride[]> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) { if (!cache) console.warn("[rollout] SUPABASE_SERVICE_ROLE_KEY が無い → rollout_overrides を読まず env だけで段を決める"); cache = { at: nowMs, rows: [] }; return []; }
   try {
