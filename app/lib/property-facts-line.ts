@@ -12,7 +12,7 @@
 import { parseFactsFromText, type CandidateFacts } from "./candidate-facts";
 import { factTopics, TOPIC_LABEL, type TopicKey } from "./recommendation-gaps";
 import { factPhrase } from "./recommend-appeal-points";
-import { stagedOn, STAGE_OFF } from "./switch-stage";
+import { stagedOn, STAGE_OFF, currentSwitchStage } from "./switch-stage";
 
 type Env = Record<string, string | undefined>;
 /**
@@ -118,9 +118,17 @@ export function ledgerFactsNote(ledger: { lines?: unknown; transcript?: unknown 
  *   言葉そのものは残さない（数だけ）。scripts/audit-ledger-facts-rate.ts が読む。
  *   state: off＝スイッチ off／pickup_row＝売上サポの行がある（台帳は使わない）／not_ready＝生成の時に台帳が読み終わっていない／no_equipment＝台帳に設備の言葉が無い／in＝載った
  */
-export type LedgerFactsMark = { state: "off" | "pickup_row" | "not_ready" | "no_equipment" | "in"; words: number };
+/**
+ * 2026-12-04 作業員A（統括役の夜の見回り・表で all なのに本番の押下で state=off の元を見分ける）: off の時は、その番の段階の入れ物の様子を一緒に残す。
+ *   stage: null＝入れ物の外（enterSwitchStage を通っていない）／fellBack: true＝表の読みが時間切れ・失敗で env だけ（ROLLOUT_STALE_OK の件）／rows＝読めた表の行の数（会話 id・言葉は残さない）
+ */
+export type LedgerFactsMark = { state: "off" | "pickup_row" | "not_ready" | "no_equipment" | "in"; words: number; stage?: { fellBack: boolean; rows: number } | null };
+export function stageMarkNow(): { fellBack: boolean; rows: number } | null {
+  const c = currentSwitchStage();
+  return c ? { fellBack: !!c.fellBack, rows: Array.isArray(c.overrides) ? c.overrides.length : 0 } : null;
+}
 export function ledgerFactsMark(ledger: { lines?: unknown; transcript?: unknown } | null | undefined, hasPickupRow: boolean, env?: Env): LedgerFactsMark {
-  if (!propertyFactsLedgerOn(env)) return { state: "off", words: 0 };
+  if (!propertyFactsLedgerOn(env)) return { state: "off", words: 0, stage: stageMarkNow() };
   if (hasPickupRow) return { state: "pickup_row", words: 0 };
   if (!ledger) return { state: "not_ready", words: 0 };
   const note = ledgerFactsNote(ledger, false, env);

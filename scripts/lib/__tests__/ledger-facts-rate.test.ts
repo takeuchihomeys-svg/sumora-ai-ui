@@ -14,5 +14,6 @@ t("間に合わなかった会話は頭8字だけ", () => s.notReadyConvs.length
 t("朝の1行に率と内訳", () => { const l = ledgerFactsRateLine(s); return l.includes("50.0%") && l.includes("in 2") && l.includes("not_ready 1"); });
 t("印が0件の時は配線の前と書く", () => ledgerFactsRateLine(summarizeLedgerFactsRate([r("x", null)])).includes("印のある物件オススメ 0件"));
 t("空は率なし", () => { const e = summarizeLedgerFactsRate([]); return e.inRate === null && e.inRateAll === null; });
+t("off の元: 外・時間切れ・表は読めた・様子なし", () => { const o = summarizeLedgerFactsRate([{ conv8: "a", mark: { state: "off", stage: null }, guardSkipped: null, ledgerLater: false }, { conv8: "b", mark: { state: "off", stage: { fellBack: true, rows: 0 } }, guardSkipped: null, ledgerLater: false }, { conv8: "c", mark: { state: "off", stage: { fellBack: false, rows: 9 } }, guardSkipped: null, ledgerLater: false }, { conv8: "d", mark: { state: "off" }, guardSkipped: null, ledgerLater: false }]).offWhy; return o.outside === 1 && o.fellBack === 1 && o.tableRead === 1 && o.unknown === 1; });
 console.log(`ledger-facts-rate: ${ok} OK / ${ng} NG`);
 if (ng) process.exit(1);
