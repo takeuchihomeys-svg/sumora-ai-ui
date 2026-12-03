@@ -1720,6 +1720,8 @@ async function handleAction(request: NextRequest): Promise<Response> {
     // 2026-09-26: 歯止め（申込以降・時刻の線）は本文を読む前に決める — DeepSeek に回る時は線より前の履歴をここで落とす
     const reqCtx = aixRequestCtx.getStore();
     const convId = typeof body.conversation_id === "string" && body.conversation_id ? body.conversation_id as string : null;
+    // 2026-12-03 作業員A（D の見つけ・統括役の頼み）: AIX の入口でも番ごとの入れ物（会話 id と rollout_overrides）を作る＝yuma の段（PROPERTY_CONDITION_TIERS・AIX_PICKUP_* ほか）が AIX の文に届く。表が読めない時は env だけ（今と同じ）。generate-reply・aix-template-generate と同じ形
+    if (convId) { try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length) ss.enterSwitchStage(await ss.loadSwitchStageCtx(convId)); } catch { /* 入れ物なし＝env だけ */ } }
     {
       const tf = (body as Record<string, unknown>).testFlags as Record<string, unknown> | undefined;
       if (tf && typeof tf === "object") setRulesOverlay(resolveTestRulesOverlay(tf.rules_r9, isTestConversation(convId)));
