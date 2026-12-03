@@ -22,5 +22,26 @@ t("上限が込みの分だけ下がっていれば疑いなし", !inclusiveRent
 t("既定 off", !searchConditionViewOn({}) && searchConditionViewOn({ SEARCH_CONDITION_VIEW: "on" }));
 const ai = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "aix-action-items.ts"), "utf8");
 t("配線: on の時だけ・命令の payload.search_view に（新しい命令・未着手の命令の両方）・検索の欄は変えない", ai.includes("sv.searchConditionViewOn()") && (ai.match(/search_view: searchView/g) ?? []).length === 2);
+// 2026-12-04 作業員A（#820 のつなぎ）: 段の読みの直し（CONDITION_TIERS_BARE_UNITS・作業員D）を見立てにも通す（フォームの欄の答えの実物の形）
+{
+  const FORM = (v: string) => `（ご希望のお部屋探しご条件）\n①【ご希望の間取り】⇒1K\n②【ご希望家賃（管理費込み）】⇒${v}\n⑤【ご希望のエリア・駅名】⇒難波`;
+  const B = (v: string) => rentBasisOf([FORM(v)], { bareUnits: true });
+  t("off の答えは今のまま（「8万から11万」は 8・「95,000円」は 95）", rentBasisOf([FORM("8万から11万")])?.amountMan === 8 && rentBasisOf([FORM("95,000円")])?.amountMan === 95);
+  t("bare: 「8万から11万」＝上の 11万・欄の答え", (() => { const r = B("8万から11万"); return r?.amountMan === 11 && r.from === "form_label" && r.basis === "with_fee"; })());
+  t("bare: 「95,000円」＝9.5万", B("95,000円")?.amountMan === 9.5);
+  t("bare: 「120,000円」＝12万", B("120,000円")?.amountMan === 12);
+  t("bare: 「5万〜6.5位」＝6.5万", B("5万〜6.5位")?.amountMan === 6.5);
+  t("bare: 「45000~50000」＝5万", B("45000~50000")?.amountMan === 5);
+  t("bare: 「13万円〜◯万円」は上が読めない＝金額なし", (() => { const r = B("13万円〜◯万円"); return r?.basis === "with_fee" && r.amountMan === null; })());
+  t("bare: 「9〜12万円」＝12万（off と同じ）", B("9〜12万円")?.amountMan === 12 && rentBasisOf([FORM("9〜12万円")])?.amountMan === 12);
+  t("bare: 文の「駐車場と併せて13万円」＝駐車場込み 13万（off と同じ）", (() => { const r = rentBasisOf(["駐車場と併せて13万円"], { bareUnits: true }); return r?.basis === "with_parking" && r.amountMan === 13; })());
+  t("bare: 文の「共益費込みで家賃15万」＝15万（off と同じ）", rentBasisOf(["共益費込みで家賃15万の物件も"], { bareUnits: true })?.amountMan === 15);
+  t("bare: 込みの言い方が無ければ null（off と同じ）", rentBasisOf(["②5〜7\n③1LDK", "家賃は8万までで"], { bareUnits: true }) === null);
+  t("見立ては CONDITION_TIERS_BARE_UNITS で切り替わる（上限 11万と込み 11万＝疑いあり／off は差 3万）", (() => {
+    const on = buildSearchConditionView({ customerTexts: [FORM("8万から11万")], rentMaxYen: 110000, nowIso: "x", env: { CONDITION_TIERS_BARE_UNITS: "on" } });
+    const off = buildSearchConditionView({ customerTexts: [FORM("8万から11万")], rentMaxYen: 110000, nowIso: "x", env: {} });
+    return on.rentGapMan === 0 && inclusiveRentRisk(on) && off.rentGapMan === 3 && !inclusiveRentRisk(off);
+  })());
+}
 console.log(`search-condition-view: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
