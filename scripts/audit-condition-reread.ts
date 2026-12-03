@@ -160,6 +160,7 @@ const show = (v: unknown) => (v === null || v === undefined ? "（空）" : mask
   const examples: Record<string, string[]> = {};
   const rows: Array<{ conv8: string; source: string; changes: Change[] }> = [];
   const newer: Record<string, Record<string, number>> = {};
+  const compared: Record<string, number> = {}; // 比べた欄（どちらかに値がある・元がある）＝同じ＋変わる
   const unread: Record<string, string[]> = {};
   let looked = 0, withForm = 0, skippedOld = 0;
   for (const t of list) {
@@ -193,6 +194,7 @@ const show = (v: unknown) => (v === null || v === undefined ? "（空）" : mask
     }
     if (rawForm) { const occ = occupantsFromText(rawForm); if (occ) after.occupants = occ.count; }
     const changes = diffColumns(row as Partial<Record<Field, unknown>>, after);
+    for (const f of FIELDS) if (f in after && after[f] !== undefined && !(isEmpty((row as Record<string, unknown>)[f]) && isEmpty(after[f]))) compared[f] = (compared[f] ?? 0) + 1;
     rows.push({ conv8: t.convId.slice(0, 8), source, changes });
     // 2026-12-03 夜（統括役）: 「値が変わる」はどちらが新しいか（フォームの時刻 vs 欄を書いた時刻＝条件の履歴の最後）・「埋まる→空」は読めなかった字の型
     const formAt = mat.form && changes.length ? await formTimeOf(row.id, row.parent_customer_id ?? null) : null;
@@ -224,8 +226,8 @@ const show = (v: unknown) => (v === null || v === undefined ? "（空）" : mask
   console.log(`対象 ${list.length}（直近${DAYS}日に発言なしで外した ${skippedOld}）・見た ${looked}・フォームの答えあり ${withForm}・変わる人 ${rows.filter((r) => r.changes.length).length}`);
   console.log("欄ごと（変わる＝空→埋まる＋埋まる→空＋値が変わる）:");
   for (const f of FIELDS) {
-    const c = counts[f]; if (!c) continue;
-    console.log(`  ${f}: 変わる ${c.fill + c.empty + c.value}（空→埋まる ${c.fill}・埋まる→空 ${c.empty}・値が変わる ${c.value}）`);
+    const c = counts[f] ?? { fill: 0, empty: 0, value: 0 }; if (!compared[f]) continue;
+    console.log(`  ${f}: 同じ ${(compared[f] ?? 0) - (c.fill + c.empty + c.value)}・変わる ${c.fill + c.empty + c.value}（空→埋まる ${c.fill}・埋まる→空 ${c.empty}・値が変わる ${c.value}）`);
   }
   console.log("\n例（会話の頭8字・前 → 後・値は伏せて60字まで）:");
   for (const [k, ex] of Object.entries(examples)) { console.log(`  ■ ${k}${k.endsWith(":empty") ? "（目で読む）" : ""}`); for (const e of ex) console.log(`    ${e}`); }
