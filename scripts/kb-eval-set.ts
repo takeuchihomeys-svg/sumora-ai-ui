@@ -601,4 +601,7 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   {q: "申込へを押しただけで書類が届いていない会話は申込以降か",gold: ["701730c4"],from: "decision-1129"},
   {q: "申込の線はいつ引くか（申込フォーム・本人確認書類）",gold: ["701730c4"],from: "decision-1129"},
   {q: "APPLICATION_LINE_DOCS_ONLY は何を変えるか",gold: ["701730c4"],from: "decision-1129"},
+  {q: "物件オススメの1通目に帖数を書いてよいか",gold: ["b27467fd"],from: "decision-1203"},
+  {q: "資料に無い帖数（画像の読み・推測）を外す出口はいつ on にするか",gold: ["b27467fd"],from: "decision-1203"},
+  {q: "物件オススメの帖数の出口で台帳が無い時は外すか",gold: ["b27467fd"],from: "decision-1203"},
 ];

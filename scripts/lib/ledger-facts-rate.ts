@@ -4,7 +4,7 @@
 
 export type RateRow = {
   conv8: string;
-  mark: { state?: string; words?: number } | null; // conditions_snapshot.ledger_facts
+  mark: { state?: string; words?: number; stage?: { fellBack?: boolean; rows?: number } | null } | null; // conditions_snapshot.ledger_facts（stage は 12/04 から・off の時だけ）
   guardSkipped: string | null; // conditions_snapshot.fact_guard.skipped（"ledger_not_ready" ＝ 生成の時に台帳が12秒で間に合わなかった）
   ledgerLater: boolean; // property_details がある＝後で台帳が読めた
 };
@@ -18,6 +18,8 @@ export type RateSummary = {
   avgWords: number | null;
   unmarked: { total: number; guardNotReady: number; ledgerLater: number };
   notReadyConvs: string[]; // 間に合わなかった会話の頭8字（10件まで）
+  /** off の元（12/04 から）: 入れ物の外／表の読みが時間切れで env だけ／表は読めた（それでも off＝表に行が無い・段の外）／印に様子なし（前の版） */
+  offWhy: { outside: number; fellBack: number; tableRead: number; unknown: number };
 };
 
 export function summarizeLedgerFactsRate(rows: ReadonlyArray<RateRow>): RateSummary {
@@ -25,6 +27,7 @@ export function summarizeLedgerFactsRate(rows: ReadonlyArray<RateRow>): RateSumm
   let words = 0;
   const unmarked = { total: 0, guardNotReady: 0, ledgerLater: 0 };
   const notReady: string[] = [];
+  const offWhy = { outside: 0, fellBack: 0, tableRead: 0, unknown: 0 };
   for (const r of rows) {
     const st = r.mark && typeof r.mark.state === "string" ? r.mark.state : null;
     if (!st) {
@@ -34,6 +37,7 @@ export function summarizeLedgerFactsRate(rows: ReadonlyArray<RateRow>): RateSumm
       continue;
     }
     states[st] = (states[st] ?? 0) + 1;
+    if (st === "off") { const sg = r.mark?.stage; if (sg === null) offWhy.outside++; else if (sg === undefined) offWhy.unknown++; else if (sg.fellBack) offWhy.fellBack++; else offWhy.tableRead++; }
     if (st === "in") words += Number(r.mark?.words ?? 0);
     if (st === "not_ready" && notReady.length < 10 && !notReady.includes(r.conv8)) notReady.push(r.conv8);
   }
@@ -49,6 +53,7 @@ export function summarizeLedgerFactsRate(rows: ReadonlyArray<RateRow>): RateSumm
     avgWords: inN > 0 ? words / inN : null,
     unmarked,
     notReadyConvs: notReady,
+    offWhy,
   };
 }
 

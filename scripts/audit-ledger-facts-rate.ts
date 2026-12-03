@@ -29,6 +29,7 @@ const limit = Math.max(1, Math.min(1000, Number(arg("limit", "200")) || 200));
   console.log(`期間: ${since} 以降・${rows.length}行（上限 ${limit}）`);
   console.log(ledgerFactsRateLine(s));
   if (s.unmarked.total) console.log(`  印なし ${s.unmarked.total}件: 生成の時に台帳が間に合わなかった印（fact_guard）${s.unmarked.guardNotReady}件・後で台帳が読めた ${s.unmarked.ledgerLater}件`);
+  if (s.states.off) console.log(`  off の元: 入れ物の外 ${s.offWhy.outside}・表の読みが時間切れ（env だけ） ${s.offWhy.fellBack}・表は読めた ${s.offWhy.tableRead}・様子なし（12/04 より前の版） ${s.offWhy.unknown}`);
   if (s.notReadyConvs.length) console.log(`  間に合わなかった会話（頭8字）: ${s.notReadyConvs.join(" ")}`);
   if (process.argv.includes("--json")) console.log(JSON.stringify({ since, limit, ...s }));
 })();

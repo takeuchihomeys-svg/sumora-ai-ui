@@ -42,6 +42,14 @@ const LED = { lines: [
     const d = ledgerFactsMark({ lines: ["所在地: 大阪市〇〇区", "賃料: 6.5万円"] }, false, ON), e = ledgerFactsMark(LED, false, ON);
     return a.state === "off" && b.state === "pickup_row" && c.state === "not_ready" && d.state === "no_equipment" && e.state === "in" && e.words >= 5 && !JSON.stringify(e).includes("オートロック");
   });
+  // 2026-12-04 統括役の見回り: off の時は入れ物の様子（外か・表の読みが時間切れか）を残す
+  await t("印の stage: 入れ物の外は null・時間切れは fellBack・表に all があれば off にならない", async () => {
+    const ss = await import("../switch-stage");
+    const outside = ledgerFactsMark(LED, false, {});
+    const fell = ss.runWithSwitchStage({ conversationId: "c", overrides: [], loadedAt: 0, fellBack: true }, () => ledgerFactsMark(LED, false, {}));
+    const ok = ss.runWithSwitchStage({ conversationId: "c", overrides: [{ switch_name: "AIX_PROPERTY_FACTS_LEDGER", stage: "all" }], loadedAt: 0, fellBack: false }, () => ledgerFactsMark(LED, false, {}));
+    return outside.state === "off" && outside.stage === null && fell.state === "off" && fell.stage?.fellBack === true && fell.stage.rows === 0 && ok.state === "in" && ok.stage === undefined;
+  });
   await t("配線: 印を生成ログの conditions_snapshot.ledger_facts に残す", () => route.includes("conditionsSnapshot.ledger_facts = (await import(\"@/app/lib/property-facts-line\")).ledgerFactsMark("));
   console.log(`ledger-facts-note: ${ok} OK / ${ng} NG`);
   if (ng) process.exit(1);
