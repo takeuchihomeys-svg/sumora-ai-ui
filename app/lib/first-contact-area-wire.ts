@@ -16,22 +16,51 @@ export const firstContactAreaAskOn = (env: Env = typeof process !== "undefined" 
 export const AREA_ASK_DIRECTION = "ご希望のエリア（駅・地域）をお伺いする（エリアの指定が無く探す場所が決まらないため）。物件をピックアップしてお送りする約束はしない";
 export const AREA_ASK_AVOID = "物件ピックアップの約束（エリアが決まる前）";
 
+export const AREA_ASK_TOPIC = "ご希望のエリア（駅・地域）をお伺いする";
+export const AREA_ASK_STEP = "Step（今すぐ）: ご希望のエリア（駅・地域）をお伺いする返信（物件をピックアップしてお送りする約束はエリアが決まってから）";
+const PICKUP_PROMISE_RE = /ピックアップ(?:して|し)?(?:お送り|送)|ピックアップの約束|お探しして(?:お送り|送)/;
+/** 一覧（key_topics・next_steps）のピックアップの約束の項目を、エリアを聞く項目に替える（無ければ先頭に足す・同じ物は1つ） */
+/** 2026-12-03 試験 a-fcarea-1203-b（q481）: 道は返信なのに next_steps に「AIX【条件ヒアリング】で聞く」「AIX ボタン条件ヒアリングを押す」が残った＝次の一手の一覧では AIX を押す項目も返信でエリアを聞く項目にそろえる */
+const AIX_STEP_RE = /条件ヒアリング|AIX\s*(?:ボタン|【)/;
+export function alignAreaAskList(v: unknown, repl: string, alsoAix = false): unknown {
+  if (!Array.isArray(v)) return v;
+  const out = (v as unknown[]).map((x) => (typeof x === "string" && (PICKUP_PROMISE_RE.test(x) || (alsoAix && AIX_STEP_RE.test(x))) ? repl : x));
+  if (!out.includes(repl)) out.unshift(repl);
+  return out.filter((x, i) => typeof x !== "string" || out.indexOf(x) === i);
+}
+/** turn_contract の探す条件の依頼（約束の道）を、返信でエリアを聞く形にする */
+export function alignAreaAskContract(tc: unknown): unknown {
+  const c = tc && typeof tc === "object" ? (tc as { asks?: unknown }) : null;
+  if (!c || !Array.isArray(c.asks)) return tc;
+  return { ...c, asks: (c.asks as Array<Record<string, unknown>>).map((a) => (a && (a.about === "search_condition" || PICKUP_PROMISE_RE.test(String(a.answer ?? ""))) && a.route === "promise"
+    ? { ...a, route: "reply", answer: AREA_ASK_TOPIC, aix: null }
+    : a)) };
+}
+
 export function firstContactPickupAreaAsk<P extends string | null>(
   pick: P,
-  i: { formSent: boolean; messagesNewestFirst: ReadonlyArray<{ sender: string; text: string | null }>; known?: unknown; parsed?: unknown },
+  i: { formSent: boolean; messagesNewestFirst: ReadonlyArray<{ sender: string; text: string | null }>; known?: unknown; parsed?: unknown; farMoveIn?: boolean },
   marks?: Record<string, number>,
   env?: Env,
 ): P | null {
   if (!firstContactAreaAskOn(env) || !pick || !/^property_(?:send|recommendation|search)$/.test(String(pick))) return pick;
+  // 2026-12-03 竹内さんの決め（昼・⑨と #737 の組み合わせ）: 入居が先（約110日より後）でエリアの指定が無い時は「時期の説明だけ」（〇月頃に改めてピックアップしてお送りする）。
+  //   エリアはその時に聞く＝入居が先の番ではここは効かない（返信の方向も避ける話題も触らない＝食い違いを作らない）
+  if (i.farMoveIn) return pick;
   try {
     const texts = i.messagesNewestFirst.filter((m) => m.sender === "customer").map((m) => m.text ?? "");
     const r = firstContactAreaAsk({ formSent: i.formSent, conditionTexts: texts, known: (i.known ?? null) as HearingKnown | null, env });
     if (!r.skipPickup) return pick;
-    const pw = (i.parsed && typeof i.parsed === "object" ? i.parsed : null) as { reply_direction?: unknown; avoid_topics?: unknown } | null;
+    const pw = (i.parsed && typeof i.parsed === "object" ? i.parsed : null) as { reply_direction?: unknown; avoid_topics?: unknown; key_topics?: unknown; next_steps?: unknown; turn_contract?: unknown } | null;
     if (pw) {
       pw.reply_direction = AREA_ASK_DIRECTION;
       const av = Array.isArray(pw.avoid_topics) ? (pw.avoid_topics as unknown[]).map(String) : [];
       if (!av.includes(AREA_ASK_AVOID)) pw.avoid_topics = [...av, AREA_ASK_AVOID];
+      // 2026-12-03 試験 a-fcarea-1203（q481）: 方向だけ替えても key_topics・next_steps・turn_contract に「ピックアップしてお送りする約束」が残り、
+      //   採点が「エリア聞き直しでなくピックアップ約束を指示」と読んだ＝返信を書く材料の3か所も同じ向き（エリアを聞く・約束しない）にそろえる
+      pw.key_topics = alignAreaAskList(pw.key_topics, AREA_ASK_TOPIC);
+      pw.next_steps = alignAreaAskList(pw.next_steps, AREA_ASK_STEP, true);
+      pw.turn_contract = alignAreaAskContract(pw.turn_contract);
     }
     if (marks) marks.first_contact_area_ask = 1;
     console.log(JSON.stringify({ tag: "brain:first-contact-area-ask", why: r.why ?? null, from: pick }));
