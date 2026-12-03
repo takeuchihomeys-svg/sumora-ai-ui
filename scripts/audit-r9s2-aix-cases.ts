@@ -201,8 +201,9 @@ function estimateFromSent(s: string): { property_name: string; room_number: stri
   // ── 物件オススメ（aix/action・画像を読む経路＝最後の Claude だけで流す）──
   let nVis = 0;
   for (const p of [...presses].reverse()) {
-    if (nVis >= 4) break;
+    if (nVis >= (IDS.size ? 40 : 4)) break;
     if (p.aix_type !== "property_recommendation" || isTestConversation(p.conversation_id)) continue;
+    if (IDS.size && !IDS.has(p.id)) continue; // 2026-12-03 作業員C: --ids はこの経路にも
     const pt = ms(p.created_at);
     if (appliedAt.has(p.conversation_id) && appliedAt.get(p.conversation_id)! <= pt) continue;
     const g = gens.filter((x) => x.conversation_id === p.conversation_id && x.action_type === p.aix_type && ms(x.generated_at) <= pt + 60_000 && ms(x.generated_at) >= pt - 60 * 60_000 && (x.conditions_snapshot?.source ?? "") !== "aix-template-generate").pop();
@@ -211,7 +212,7 @@ function estimateFromSent(s: string): { property_name: string; room_number: stri
     const near = all.filter((m) => m.sender !== "customer" && m.is_aix_generated && ms(m.created_at) >= pt - 15 * 60_000 && ms(m.created_at) <= pt + 20 * 60_000);
     const img = near.find((m) => m.image_url)?.image_url;
     const best = near.filter((m) => (m.text ?? "").trim().length >= 10 && !m.image_url).map((m) => ({ m, s: dice(coreOf(g.generated_text ?? ""), coreOf(m.text ?? "")) })).sort((a, b) => b.s - a.s)[0];
-    if (!img || !best || best.s < 0.25 || best.m.staff_writer !== "takeuchi") continue;
+    if (!img || !best || best.s < 0.25 || (best.m.staff_writer !== "takeuchi" && !(ANY_WRITER && IDS.size))) continue;
     const conv = convs.get(p.conversation_id);
     const blockStart = Math.min(pt, ms(g.generated_at), ...near.map((m) => ms(m.created_at)));
     const ctx = await contextBefore(p.conversation_id, blockStart, [conv?.customer_name ?? "", ...staffCallNames(all)]);

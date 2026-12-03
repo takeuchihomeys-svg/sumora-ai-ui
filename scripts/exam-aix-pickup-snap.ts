@@ -51,7 +51,21 @@ async function pickupSnapOf(q: AixQuestion): Promise<{ ids: number[]; rows: unkn
   const { data: rows } = await sb.from("property_pickups").select(ROW_COLS).eq("conversation_id", conv)
     .gte("sent_at", new Date(at - 30 * 60_000).toISOString()).lte("sent_at", new Date(at + 10 * 60_000).toISOString())
     .order("sent_at", { ascending: true }).order("rank", { ascending: true }).limit(20);
-  const list = [...((rows ?? []) as Array<Record<string, unknown>>)];
+  let list = [...((rows ?? []) as Array<Record<string, unknown>>)];
+  // 物件オススメ（1件）: 送った束の中から、送った文（正解）か押下の物件名に名前が出る1件だけ（束の送付の印が無い時はその番より前の行から探す）
+  if (q.aixType === "property_recommendation") {
+    const norm = (s: unknown) => String(s ?? "").normalize("NFKC").replace(/\s+/g, "");
+    const hay = norm(`${q.gold}\n${JSON.stringify(q.body.property_name ?? q.body.property_names ?? "")}`);
+    const named = (rs: Array<Record<string, unknown>>) => rs.filter((r) => norm(r.property_name).length >= 3 && hay.includes(norm(r.property_name)));
+    let hit = named(list);
+    if (hit.length !== 1) {
+      const { data: older } = await sb.from("property_pickups").select(ROW_COLS).eq("conversation_id", conv).lte("created_at", new Date(at + 2 * 60_000).toISOString())
+        .order("created_at", { ascending: false }).limit(60);
+      const byName = named((older ?? []) as Array<Record<string, unknown>>);
+      hit = byName.length ? [byName[0]] : [];
+    }
+    list = hit;
+  }
   // --rows-from-sent-images: 売上サポの行が無い番（スタッフが手で探して送った束）は、AIX ツールが送った画像から読んだ事実（sent_image_properties.facts）で行の形を組む。
   //   ⚠ 本番の道ではない（本番は売上サポの行がある時だけ材料が届く）＝部品が働いた時の合い方を測るためだけ。id は 900000000＋の仮の番号・notes に残す
   if (!list.length && process.argv.includes("--rows-from-sent-images")) {
