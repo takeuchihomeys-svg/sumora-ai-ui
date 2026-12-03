@@ -47,7 +47,8 @@ export function propertyFactsLines(c: CandidateFacts | null | undefined): string
   if (!c) return "";
   const yes = new Set(factTopics(c).yes);
   const phrase = (k: TopicKey): string | null => {
-    if (k === "layout") return c.floor_plan ? String(c.floor_plan) : null;
+    // 2026-12-03 作業員A（C の指摘「建物: 2DK、40㎡の2DK」）: 広さの言い方（㎡の後ろに間取り）が出る時は、間取りだけの項目を重ねない
+    if (k === "layout") return c.floor_plan && !(c.area_sqm != null) ? String(c.floor_plan) : null;
     if (k === "rent") return factPhrase("rent", c);
     if (k === "spacious" || k === "station_near" || k === "new_build" || k === "floor2") return factPhrase(k, c);
     return yes.has(k) ? (factPhrase(k, c) ?? TOPIC_LABEL[k]) : null;
