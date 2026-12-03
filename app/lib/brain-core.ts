@@ -103,7 +103,7 @@ import { costQuestionNotEstimate } from "@/app/lib/cost-question-kind";
 import { pickupConditionsReady } from "@/app/lib/hearing-form";
 import { staffHandMaterialOn, staffHandLine } from "@/app/lib/staff-hand-material";
 import { tiersKeepPropertyAix } from "@/app/lib/brain-pickup-tiers";
-import { firstContactPickupAreaAsk } from "@/app/lib/first-contact-area-wire";
+import { firstContactPickupAreaAsk, firstContactTwoStageAreaAsk } from "@/app/lib/first-contact-area-wire";
 import { buildCheckResultsText } from "@/app/lib/task-result-from-aix";
 import { checkResultState, checkResultStateOn, checkResultStateText } from "@/app/lib/check-result-state";
 import { guarantorDocsOn, guarantorDocsAsked, guarantorDocsLine, type GuarantorDocRow } from "@/app/lib/guarantor-docs-line";
@@ -6588,7 +6588,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         })(),
       };
       let twoStageRes = resolveTwoStageOrDirect(twoStageArgs);
-      twoStage = twoStageRes.verdict;
+      twoStage = firstContactTwoStageAreaAsk(twoStageRes.verdict, { isIncremental, messagesNewestFirst: typedMessages, known: pc, farMoveIn: !!farMoveInEarly, isConditionForm: isConditionFormMessage }, markSink); // 2026-12-03 作業員A（q481・Claude で2段:pickup・FIRST_CONTACT_AREA_ASK）
       // 2026-11-11 作業員7（TWO_STAGE_CHECK_QUESTION_BRAIN_FIRST・既定 off・P0 9eb6aa9c）: 聞かれた事の確認の約束（check_question）は、ブレイン自身の aix が空で
       //   依頼に確認の約束が無い番には当てない＝ブレインの道（ピックアップの約束→2段:pickup／依頼が全部 reply・none→返信）を取る（app/lib/check-question-brain-first.ts）
       if (checkQuestionBrainFirstOn() && twoStage && /check_question/.test(twoStage.source) && !twoStageRes.direct && !isPostApplyStatus(convStatus)) {

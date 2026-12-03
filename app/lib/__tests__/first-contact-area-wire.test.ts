@@ -1,7 +1,7 @@
 // 2026-12-02 夜 作業員A: 初回の物件ピックアップの道にエリアの指定なしの聞き直しをつなぐ（first-contact-area-wire・q481）の試験
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { firstContactPickupAreaAsk, firstContactAreaAskOn, AREA_ASK_DIRECTION, AREA_ASK_AVOID, alignAreaAskList } from "../first-contact-area-wire";
+import { firstContactPickupAreaAsk, firstContactAreaAskOn, AREA_ASK_DIRECTION, AREA_ASK_AVOID, alignAreaAskList, firstContactTwoStageAreaAsk } from "../first-contact-area-wire";
 
 let ok = 0, ng = 0;
 const t = (name: string, f: () => unknown) => { try { const r = f(); if (r === false) throw new Error("false"); ok++; } catch (e) { ng++; console.log("NG", name, e instanceof Error ? e.message : e); } };
@@ -52,7 +52,21 @@ t("on: 入居が先の番は効かない（竹内さんの決め 12/03 昼・時
   const r = firstContactPickupAreaAsk("property_send", { formSent: true, messagesNewestFirst: msgs("駅チカであれば問わない"), parsed, farMoveIn: true }, m, ON);
   return r === "property_send" && parsed.reply_direction === "2月14日頃に改めてピックアップしてお送りする" && (parsed.avoid_topics as string[]).length === 0 && !("first_contact_area_ask" in m);
 });
+// 2026-12-03 Claude の確かめ（q481 が 2段:pickup）: ブレインの2段も外す
+const isForm = (s: string) => /ご希望のお部屋探しご条件/.test(s);
+const PICK = { kind: "pickup", direction: "x" };
+t("2段: off は今まで通り", () => firstContactTwoStageAreaAsk(PICK, { isIncremental: false, messagesNewestFirst: msgs("駅チカであれば問わない"), isConditionForm: isForm }, undefined, {}) === PICK);
+t("2段: on・初回・フォーム・エリアの指定なしはピックアップの2段を外す・印", () => { const m: Record<string, number> = {}; return firstContactTwoStageAreaAsk(PICK, { isIncremental: false, messagesNewestFirst: msgs("駅チカであれば問わない"), isConditionForm: isForm }, m, ON) === null && m.first_contact_area_ask_two_stage === 1; });
+t("2段: 入居が先・差分の層・スタッフが話した・具体的なエリア・ピックアップでない2段は外さない", () => {
+  const base = { isIncremental: false, messagesNewestFirst: msgs("駅チカであれば問わない"), isConditionForm: isForm };
+  return firstContactTwoStageAreaAsk(PICK, { ...base, farMoveIn: true }, undefined, ON) === PICK
+    && firstContactTwoStageAreaAsk(PICK, { ...base, isIncremental: true }, undefined, ON) === PICK
+    && firstContactTwoStageAreaAsk(PICK, { ...base, messagesNewestFirst: [...msgs("駅チカであれば問わない"), { sender: "staff", text: "はじめまして" }] }, undefined, ON) === PICK
+    && firstContactTwoStageAreaAsk(PICK, { ...base, messagesNewestFirst: msgs("難波周辺") }, undefined, ON) === PICK
+    && firstContactTwoStageAreaAsk({ kind: "check" }, base, undefined, ON)?.kind === "check";
+});
 const core = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8");
+t("配線: 2段が決まる所で今の値を部品に通すだけ", () => core.includes("twoStage = firstContactTwoStageAreaAsk(twoStageRes.verdict, { isIncremental, messagesNewestFirst: typedMessages, known: pc, farMoveIn: !!farMoveInEarly, isConditionForm: isConditionFormMessage }, markSink)"));
 t("配線: brain-core は今までの値を部品に通すだけ（1行）", () => core.includes("firstContactPickup = firstContactPickupAreaAsk(resolveFirstContactPickup({ finalAix, custSentConditionForm,") && core.includes("{ formSent: custSentConditionForm, messagesNewestFirst: typedMessages, known: pc, parsed, farMoveIn: !!farMoveInEarly }, markSink)"));
 
 console.log(`first-contact-area-wire: ${ok} OK / ${ng} NG`);

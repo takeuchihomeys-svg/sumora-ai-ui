@@ -37,6 +37,33 @@ export function alignAreaAskContract(tc: unknown): unknown {
     : a)) };
 }
 
+/**
+ * 2026-12-03 作業員A（Claude の確かめ final-claude-fcarea-1203: q481 が ✕ 2段:pickup）:
+ *   Claude のブレインは、初回の守り（guard:first_contact）より前に、自分の出力から2段（ピックアップの約束）を作っていた（brain:two-stage src=llm kind=pickup）。
+ *   守りは初回の物件の道を消したが、2段は残った＝エリアの指定なしなのに約束の返信になった（DeepSeek の試験では2段が出ず通っていた）。
+ *   直し: 2段が決まった所で、初回（スタッフの文がまだ無い・差分の層でない）・フォームあり・エリアの指定なし・入居が先でない時は、ピックアップの2段を外す（返信の方向は後の守りでエリアを聞く形になる）。
+ *   brain-core は今の値（twoStageRes.verdict）をこの関数に通すだけ。印 first_contact_area_ask_two_stage
+ */
+export function firstContactTwoStageAreaAsk<V extends { kind?: string } | null>(
+  verdict: V,
+  i: { isIncremental: boolean; messagesNewestFirst: ReadonlyArray<{ sender: string; text: string | null }>; known?: unknown; farMoveIn?: boolean; isConditionForm: (text: string) => boolean },
+  marks?: Record<string, number>,
+  env?: Env,
+): V | null {
+  if (!firstContactAreaAskOn(env) || !verdict || verdict.kind !== "pickup" || i.isIncremental || i.farMoveIn) return verdict;
+  try {
+    const staffSpoke = i.messagesNewestFirst.some((m) => m.sender === "staff" && !!m.text && m.text !== "[画像]" && m.text !== "[動画]");
+    if (staffSpoke) return verdict;
+    const cust = i.messagesNewestFirst.filter((m) => m.sender === "customer").map((m) => m.text ?? "");
+    const formSent = cust.some((t) => i.isConditionForm(t));
+    const r = firstContactAreaAsk({ formSent, conditionTexts: cust, known: (i.known ?? null) as HearingKnown | null, env });
+    if (!r.skipPickup) return verdict;
+    if (marks) marks.first_contact_area_ask_two_stage = 1;
+    console.log(JSON.stringify({ tag: "brain:first-contact-area-ask-two-stage", why: r.why ?? null }));
+    return null;
+  } catch { return verdict; }
+}
+
 export function firstContactPickupAreaAsk<P extends string | null>(
   pick: P,
   i: { formSent: boolean; messagesNewestFirst: ReadonlyArray<{ sender: string; text: string | null }>; known?: unknown; parsed?: unknown; farMoveIn?: boolean },
