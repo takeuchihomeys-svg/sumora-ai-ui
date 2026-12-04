@@ -56,3 +56,43 @@ export function pickAutoTargets(rows: AutoRow[], features: string[], max = AUTO_
   }
   return { targets, skipped };
 }
+
+/**
+ * 2026-12-04 作業員A（竹内さんの決め 12/04 朝「設備を読むための物件画像の自動の分析は全部の行に回す」・統括役・PICKUP_AUTO_ANALYZE_ALL 既定 off）:
+ *   今の自動の分析は、画像でしか分からない強い希望（imageAnalysisNeed=recommended）のお客様の行だけ回る＝30日の売上サポの行の多くは分析が無く、
+ *   カウンターキッチン（壁付け＝無い）・コンロ（ガス・IH・口数）が資料の字に無い行は「読めていない」のままだった。
+ *   広げる回は、希望が無くても、資料の字（equipment.facts）で台所（カウンターキッチンの有無とコンロ）が決まっていない行を読む。
+ *   ・使うのは「壁付け＝無い」とコンロだけ（counter-kitchen-image-judge の絞り・5d0d489fe）
+ *   ・回数の上限: 1日（JST）の行数 PICKUP_AUTO_ANALYZE_ALL_DAILY_MAX（既定 60）・1回の束は今と同じ最大 20件
+ *   ・費用の記録: llm_usage_logs の action を pickup_image_analysis_auto_wide に分ける（今の auto と並べて見られる）
+ *   ・画像の元（pdf_blob_url・page_image_url・trim_image_url）は届いた時しか無い（後の片付けで消える）＝読むのは届いた時の束だけ
+ */
+export const AUTO_ACTION_WIDE = "pickup_image_analysis_auto_wide";
+export const AUTO_WIDE_DAILY_MAX_DEFAULT = 60;
+/** 1日の上限（env・空や不正は既定） */
+export function autoWideDailyMax(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): number {
+  const raw = String(env.PICKUP_AUTO_ANALYZE_ALL_DAILY_MAX ?? "").trim();
+  const n = Number(raw);
+  return raw !== "" && Number.isFinite(n) && n >= 0 ? Math.floor(n) : AUTO_WIDE_DAILY_MAX_DEFAULT;
+}
+const STOVE_KEYS = ["gas_stove", "ih", "burner2", "burner3"];
+/** 資料の字（設備の札）で台所が決まっていないか（カウンターキッチンの有無かコンロのどちらかが無い） */
+export function rowNeedsKitchenRead(equipment: { facts?: Record<string, unknown> | null } | null | undefined): boolean {
+  const f = (equipment?.facts ?? {}) as Record<string, unknown>;
+  return !("counter_kitchen" in f) || !STOVE_KEYS.some((k) => k in f);
+}
+/** 広げる回の読む物件（今の pickAutoTargets と同じ外し方＋台所が資料の字で決まった行は読まない・1日の残りで切る） */
+export function pickWideTargets(rows: AutoRow[], dailyLeft: number, max = AUTO_ANALYZE_MAX): { targets: AutoRow[]; skipped: Array<{ id: number; why: string }> } {
+  const skipped: Array<{ id: number; why: string }> = [];
+  const targets: AutoRow[] = [];
+  const cap = Math.max(0, Math.min(max, dailyLeft));
+  for (const r of [...rows].sort((a, z) => (a.rank - z.rank) || (a.id - z.id))) {
+    if (r.verdict === "drop") { skipped.push({ id: r.id, why: "外す候補" }); continue; }
+    if (r.image_analysis) { skipped.push({ id: r.id, why: "保存済み" }); continue; }
+    if (!r.pdf_blob_url && !r.page_image_url && !r.trim_image_url) { skipped.push({ id: r.id, why: "資料なし" }); continue; }
+    if (!rowNeedsKitchenRead(r.equipment as { facts?: Record<string, unknown> } | null)) { skipped.push({ id: r.id, why: "資料の字で台所が決まった" }); continue; }
+    if (targets.length >= cap) { skipped.push({ id: r.id, why: dailyLeft <= targets.length ? "1日の上限" : "上限" }); continue; }
+    targets.push(r);
+  }
+  return { targets, skipped };
+}

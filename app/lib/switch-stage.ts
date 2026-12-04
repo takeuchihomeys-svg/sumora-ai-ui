@@ -111,6 +111,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SITUATION_TIMELINE_WIDE", defaultStage: { kind: "off" } }, // #578
   { name: "TWO_STAGE_SCREENING_NO_REWRITE", defaultStage: { kind: "off" } }, // #98
   { name: "PROMISE_DUE_BUSINESS_DAYS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員L（合わせ 12/02: 名簿の頭の8本の並びの外へ移した）: 期限の言葉が無い約束を営業日で数える（promise-deadline・遅れの照らしで週末）
+  { name: "PROMISE_DUE_WEEK_WORDS", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（#952）: 約束の期限の「週末まで」「来週中」を読む（画面からも読まれうる＝__switchStagedOn の口）
+  { name: "PROMISE_KIND_WIDE3", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（#664 ①）: 約束の網の外だった「探させて頂きます」「候補に加えさせて」「御見積しお送り」
   { name: "PROMISE_PICKUP_NO_CHECK_CLOSE", defaultStage: { kind: "off" } }, // #78 確認の結果で探す約束を閉じない（12/02 L 2代目・竹内さんの決め）
   { name: "PROMISE_ESTIMATE_KEEP_ALT", defaultStage: { kind: "off" } }, // #69 募集終了で見積の約束を閉じず別のお部屋として残す（12/02 L 2代目・竹内さんの決め）
   { name: "PROMISE_CHECK_NO_SENT_CLOSE", defaultStage: { kind: "off" } }, // #856 確認の約束を物件の送付で閉じない（11/28 L）
@@ -145,6 +147,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_TIERS_IMAGE_LAYOUTS", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A: 送る画像の読み（台帳・無ければ読む・全部で8秒まで）の間取りを第二の段の照らしに足す
   { name: "AIX_IMAGE_LEDGER_PREFETCH", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（統括役 OK）: 物件の AIX で画像を選んだ時に読み（台帳）を前倒しで始め、表 image_read_ledgers に残して押下・送った後は URL で引く（画面は NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH も要る）
   { name: "AIX_PROPERTY_FACTS_LEDGER", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（#476）: 売上サポの行が無い物件オススメに、押下で読んだ台帳の設備の言葉だけを事実の行で（読み終わっている時だけ・待たない）
+  { name: "AIX_DICTIONARY_FULL", defaultStage: { kind: "off" } }, // 2026-12-04 作業員A（台帳 #688 の続き）: AIX の辞書の1行に使う時（aix-catalog の when）を足し、前提だけの6種類（代表に確認・追いかけ・安さの説明・費用の内訳・保証会社・全力サポート）も出す（印 aix_dictionary）
+  { name: "PICKUP_AUTO_ANALYZE_ALL", defaultStage: { kind: "off" } }, // 2026-12-04 作業員A（竹内さんの決め 12/04 朝）: 希望が無いお客様の売上サポの行も、資料の字で台所（カウンターキッチンの有無・コンロ）が決まっていなければ自動の画像の分析を回す（1日 PICKUP_AUTO_ANALYZE_ALL_DAILY_MAX・既定 60行・名札 pickup_image_analysis_auto_wide）
+  { name: "COUNTER_KITCHEN_FROM_ANALYSIS", defaultStage: { kind: "off" } }, // 2026-12-04 作業員A（#476 の続き）: 画像の分析の字（image_analysis.kitchen の対面・壁付け）を、画像の読みが決まっていない行のカウンターキッチンの有無に使う（AIX の資料の事実・送る前の照合）
   { name: "IMAGE_LEDGER_ROOM_JO", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（案A の土台）: 台帳の書き起こしに間取り図の部屋の名前と帖を字のまま1行で写す（読めない・字の無い部屋は写さない）
   { name: "AIX_REC_JO_FROM_LEDGER_ONLY", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（竹内さん決め 案A）: 物件オススメの1通目の帖数は資料（台帳の書き起こし・売上サポの資料）に字で有る時だけ（=shadow でログだけ・台帳が無い時は外さない）
   { name: "BRAIN_TIERS_KEEP_PICKUP_AIX", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q547・q549）: 条件の段で探せる条件が揃い・探す約束への了承だけの番は、ブレインの物件の AIX を最後の書き換え（all_reply）から守る（送れる候補の記録が無くても守る＝竹内さんの決め 12/02 19時台）

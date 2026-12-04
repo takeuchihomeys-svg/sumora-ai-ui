@@ -13,6 +13,6 @@ t("1行: 候補の AIX だけ・2つまで・手本つき", (() => { const l = a
 t("1行: 子の種類（/ 付き）も親で引く・知らない種類は空", aixDictionaryLine(["property_check_result/unavailable"]).includes("property_check_result") && aixDictionaryLine(["unknown"]) === "");
 t("既定 off", !aixDictionaryLineOn({}) && aixDictionaryLineOn({ AIX_DICTIONARY_LINE: "on" }));
 const bc = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8");
-t("配線: on の時だけ・控えの行に登録", bc.includes("ad.aixDictionaryLineOn() && ar.loc?.next?.aix?.length") && bc.includes('key: "aix_dictionary"') && bc.includes("materialMarks.aix_dictionary"));
+t("配線: on の時だけ・控えの行に登録", bc.includes("ad.aixDictionaryAnyOn() && ar.loc?.next?.aix?.length") /* 2026-12-04 #688 の続き: LINE か FULL */ && bc.includes('key: "aix_dictionary"') && bc.includes("materialMarks.aix_dictionary"));
 console.log(`aix-dictionary: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
