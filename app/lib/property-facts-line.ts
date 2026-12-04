@@ -13,6 +13,7 @@ import { parseFactsFromText, type CandidateFacts } from "./candidate-facts";
 import { factTopics, TOPIC_LABEL, type TopicKey } from "./recommendation-gaps";
 import { factPhrase } from "./recommend-appeal-points";
 import { stagedOn, STAGE_OFF, currentSwitchStage } from "./switch-stage";
+import { counterKitchenValueWith } from "./counter-kitchen-image-judge";
 
 type Env = Record<string, string | undefined>;
 /**
@@ -24,10 +25,11 @@ type Env = Record<string, string | undefined>;
  */
 export const propertyFactsImageOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_PROPERTY_FACTS_IMAGE", env, STAGE_OFF);
 /** 読んだ画像の行 → 設備の言葉だけ（数字は取らない） */
-export function imageEquipmentOf(imageLines: unknown, imageFacts?: unknown): string[] {
+export function imageEquipmentOf(imageLines: unknown, imageFacts?: unknown, imageAnalysis?: unknown, env?: Env): string[] {
   const lines = Array.isArray(imageLines) ? imageLines.map((l) => String(l ?? "")).filter(Boolean) : [];
   const eq = lines.length ? (parseFactsFromText(lines.join("\n")).equipment ?? []) : [];
-  const ck = (imageFacts && typeof imageFacts === "object" ? (imageFacts as { counter_kitchen?: unknown }).counter_kitchen : null) === true ? ["カウンターキッチン"] : [];
+  // 2026-12-04 作業員A（COUNTER_KITCHEN_FROM_ANALYSIS 既定 off）: image_facts が決まっていない時は画像の分析の字（対面）も見る。有る時だけ言葉にする（壁付けは書かない）
+  const ck = counterKitchenValueWith(imageFacts, imageAnalysis, env) === true ? ["カウンターキッチン"] : [];
   return [...new Set([...eq, ...ck].map((x) => String(x)).filter(Boolean))];
 }
 /** 行の事実に画像の設備を足した事実（行に有る物はそのまま・設備だけ和） */

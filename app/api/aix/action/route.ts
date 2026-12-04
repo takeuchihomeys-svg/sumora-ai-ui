@@ -2593,7 +2593,7 @@ async function handleAction(request: NextRequest): Promise<Response> {
       if (ids.length === 0 || ids.length !== imgCount) return [];
       const examRows = examPickupRowsByIds<PickupRowForFacts>(body, conversationId, ids); if (examRows) return examRows; // 2026-12-03 作業員C: 試験の写し（テスト専用の会話＋テストの印の時だけ・本番は null）
       try {
-        const { data } = await supabase.from("property_pickups").select("id, property_name, summary_text, image_lines, location, pdf_text, terms, verdict, reason_codes, equipment")
+        const { data } = await supabase.from("property_pickups").select("id, property_name, summary_text, image_lines, location, pdf_text, terms, verdict, reason_codes, equipment, image_facts, image_analysis") // 2026-12-04 作業員A（#476 の続き）: image_facts・image_analysis を足す（今まで選んでいなかった＝画像のカウンターキッチン・部屋の帖の読みが AIX に届いていなかった）
           .in("id", ids).eq("conversation_id", conversationId);
         const byId = new Map(((data ?? []) as PickupRowForFacts[]).map((r) => [r.id, r]));
         if (byId.size !== ids.length) return [];
