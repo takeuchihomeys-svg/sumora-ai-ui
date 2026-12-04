@@ -18,6 +18,19 @@ export function ackFormTakeuchiEnabled(env: Env = (typeof process !== "undefined
   return (env.ACK_FORM_TAKEUCHI ?? "").trim().toLowerCase() === "on";
 }
 
+/**
+ * 2026-12-04 作業員D（竹内さんの答え 12/04 夜「了承だけへの返しの開口はどちらでもよい」）: 型の文が「はい😊！！」に決め打ちしている所を、
+ *   「はい😊！！」か「はい！！」のどちらでもよい形に緩める（手本の近さに任せる）。竹内さんの手打ち: 10/08まで「はい😊！！」33%・「はい！！」16%（43通）
+ *   → 10/09〜「はい😊！！」13%・「はい！！」38%（16通）。スイッチ ACK_OPENER_EITHER（既定 off）
+ */
+export function ackOpenerEitherOn(env: Env = (typeof process !== "undefined" ? process.env : {}) as Env): boolean {
+  return (env.ACK_OPENER_EITHER ?? "").trim().toLowerCase() === "on";
+}
+export function relaxAckOpener(text: string, env?: Env): string {
+  if (!ackOpenerEitherOn(env) || !text) return text;
+  return text.replace(/「はい😊！！([^」]*)」/g, (_m, rest: string) => rest ? `「はい😊！！${rest}」（開口は「はい！！」でもよい）` : "「はい😊！！」か「はい！！」（どちらでもよい・手本の近さで）");
+}
+
 /** generate-reply の長さの目安の「承認・了解」の部分 */
 export function ackLengthGuide(env?: Env): string {
   return ackFormTakeuchiEnabled(env)
@@ -66,6 +79,9 @@ export function knowledgeHeading(kind: "diff" | "critical", env?: Env, hasBrainC
  * 竹内さんの決定 3696fe20「了承だけは『はい😊！！』＋（約束 or お気軽に）＋何卒」の真ん中の1文が無かった（下書き2行以内で竹内さん3行以上 14・次の一手の抜け 5）。
  */
 export function closeOnlyShape(env?: Env): string {
+  return relaxAckOpener(closeOnlyShapeRaw(env), env);
+}
+function closeOnlyShapeRaw(env?: Env): string {
   return ackFormTakeuchiEnabled(env)
     ? "受けの一言＋真ん中の1文＋締め（竹内さんの了承だけへの返事 中央値3行・決定 3696fe20: 「はい😊！！」⏎（まだ果たしていない約束の待ちの形の1文「〜出来次第お送りさせて頂きます！！」か「気になる点出てきましたら何時でもお気軽にご連絡ください！！」）⏎「何卒よろしくお願い致します！！」）"
     : "受けの一言＋締めだけ（竹内さんの形「はい😊！！⏎何卒よろしくお願い致します！！」・よろしくだけへの返し 62%・了承だけ 65% が何卒）";

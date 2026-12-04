@@ -342,7 +342,7 @@ import { resolveReplySceneBrainFirst, replySceneBrainEnabled, questionTurnOverla
 import { sceneStyleNote, replyStyleR11Enabled, noRepeatNote, noNewArrivalNote, repeatCandidates } from "@/app/lib/reply-style-r11";
 import { demoteRepeatNote, pickupAckMaterial, pendingPickupAckLine, ackEchoToWait, repeatBrainAlignEnabled, confirmAckMaterialFor, pickupAckMaterialFor, ackFormCell, ackFormFollowEnabled, ackFormShapeLine, ackFormCloserLine, ackFormDropTopic } from "@/app/lib/repeat-brain-align";
 import { isAckOnlyTurn, applySelfRepeatExit } from "@/app/lib/draft-repeat";
-import { ackLengthGuide, pickupAckLengthPhrase, knowledgeHeading } from "@/app/lib/ack-form-takeuchi";
+import { ackLengthGuide, pickupAckLengthPhrase, knowledgeHeading, relaxAckOpener } from "@/app/lib/ack-form-takeuchi";
 import { priorityStepOn, normalizePriorities } from "@/app/lib/brain-priority";
 import { messagePlanOn, normalizeMessagePlan, alignPlanWithPriorities, planHasNextBusinessDay, type MessagePlan } from "@/app/lib/message-plan";
 import { composePlanGate, composePlanReuseMode, composePlanForWriter } from "@/app/lib/compose-plan-reuse"; // 2026-11-24 作業員A（COMPOSE_PLAN_REUSE・既定 off）
@@ -5898,7 +5898,7 @@ ${note}` : "";
         if (na) lines.push(na);
         // 2026-10-08 竹内さん: 了承だけ（了解です・わかりました）への3行の型／締めの何卒の付け方（竹内さんの手打ちの率・takeuchi-reply-form-r13.ts）
         const ackOnly = isAckOnlyAgree(message);
-        if (ackOnly) lines.push(ACK_ONLY_NOTE);
+        if (ackOnly) lines.push(relaxAckOpener(ACK_ONLY_NOTE)); // 2026-12-04 作業員D: ACK_OPENER_EITHER（既定 off）で開口を「はい😊！！」か「はい！！」に緩める
         const nn = nanisotsuNote({ scene: resolveReplyScene({ customerText: message ?? "" }).scene, isFirstContact: isFirstEverReplyFromMsgs === true, ackOnly });
         if (nn) lines.push(nn);
         const sit = buildSituationNote(message);   // r12 の調査⑧: お客様の事情（審査の不安・お金の用意・同居の相談・人生の出来事…）。CUSTOMER_SITUATION_R11=off
