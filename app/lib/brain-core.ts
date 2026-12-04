@@ -4802,7 +4802,7 @@ ${vl}`; materialMarks.viewed_state = vl.length; materialBlocks.push({ key: "view
       // 2026-11-26 作業員A（#688・AIX_DICTIONARY_LINE=on の時だけ・既定 off）: 地図の次の一手の候補の AIX の前提と竹内さん本人の手本を1行（控えの行 aix_dictionary）
       try {
         const ad = await import("@/app/lib/aix-dictionary");
-        if (ad.aixDictionaryLineOn() && ar.loc?.next?.aix?.length) { const dl = ad.aixDictionaryLine(ar.loc.next.aix); if (dl) { flowMarks.dct = [...new Set(ar.loc.next.aix.map((x: string) => String(x).split("/")[0]))].slice(0, 2).join("+"); /* #783 使った目印 */ applyRouteText += `\n${dl}`; materialMarks.aix_dictionary = dl.length; materialBlocks.push({ key: "aix_dictionary", text: `\n${dl}`, from: "route" }); } }
+        if (ad.aixDictionaryAnyOn() && ar.loc?.next?.aix?.length) { const dl = ad.aixDictionaryLineFor(ar.loc.next.aix); /* 2026-12-04 作業員A（#688 の続き・AIX_DICTIONARY_FULL 既定 off）: 使う時と前提だけの6種類を足した1行 */ if (dl) { flowMarks.dct = [...new Set(ar.loc.next.aix.map((x: string) => String(x).split("/")[0]))].slice(0, 2).join("+"); /* #783 使った目印 */ applyRouteText += `\n${dl}`; materialMarks.aix_dictionary = dl.length; materialBlocks.push({ key: "aix_dictionary", text: `\n${dl}`, from: "route" }); } }
       } catch (e) { console.warn("[brain-core] aix-dictionary skipped:", e instanceof Error ? e.message : String(e)); }
       // 2026-11-26 作業員L（#728 ③・DEAL_FLOW_PRE_APPLY_LINE=on の時だけ・既定 off）: 申込準備の手前の駅に、成約データの申込の直前の一手（手打ちの返信が大半）を1行
       try {

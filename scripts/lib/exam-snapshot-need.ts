@@ -96,6 +96,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   ACK_PICKUP_SEARCH_NOW: "ack_pickup_search_now", // 2026-12-01 作業員A（C の調べ・pendingPromise の7問）
   ESTIMATE_MULTI_PROPS: "estimate_multi_props", // 2026-12-02 作業員A（C の見積書の取り違え A 型）
   CURRENT_PROPERTY_NAME_REPAIR: "current_property_name_repair", // 2026-12-02 作業員A（C の見積書の取り違え B 型）
+  AIX_DICTIONARY_FULL: "aix_dictionary", // 2026-12-04 作業員A（#688 の続き・辞書の1行が出た番・AIX_DICTIONARY_LINE と同じ印）
   AIX_BOUNDARY_PREVAIX: "aix_boundary", // 2026-12-02 作業員A（境目の1行が出た番・AIX_BOUNDARY_LINE と同じ印）
   BRANCH_SPLIT_PREVAIX: "branch_split", // 2026-12-02 作業員A（分かれ道の分けの1行が出た番・BRANCH_SPLIT_LINE と同じ印）
   AIX_LINK_TO_INTAKE: "aix_link_intake", // 2026-12-02 作業員A（AIX の連携の地図の⑤-1）

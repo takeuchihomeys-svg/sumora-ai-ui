@@ -8,6 +8,8 @@
 //   60日の送信数: おすすめ 379・確認した 254・送る 246・内覧の誘い 103・見積 100・集合場所 73・内覧のご挨拶 68・申込の案内 41・電話 39・聞き取り 23（ほかは 5 以下）
 //   ブレインには材料の1行で渡す（地図の次の一手の候補の AIX だけ・答えの規則ではない）。控えの行（キー aix_dictionary・from "route"）。
 //   スイッチ AIX_DICTIONARY_LINE: 既定 off／on
+import { AIX_CATALOG } from "./aix-catalog";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 export function aixDictionaryLineOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.AIX_DICTIONARY_LINE ?? "").trim().toLowerCase() === "on";
 }
@@ -51,4 +53,46 @@ export function aixDictionaryLine(aixTypes: readonly string[]): string {
   const es = [...new Set(aixTypes)].map((t) => AIX_DICTIONARY[String(t).split("/")[0]]).filter((e): e is DictEntry => !!e).slice(0, 2);
   if (!es.length) return "";
   return `【AIX の辞書（前提と竹内さん本人の手本・材料・決めるのはあなた）】${es.map((e) => `${e.aix}: 前提＝${e.premise}${e.examples[0] ? `／手本＝お客様「${e.examples[0].customer}」→ ${e.examples[0].takeuchi}` : ""}`).join("｜")}`;
+}
+
+/**
+ * 2026-12-04 作業員A（台帳 #688 の続き・統括役の頼み・AIX_DICTIONARY_FULL 既定 off）:
+ *   重なりを確かめた: 使う時（when）と似たボタンとの線（lines）は aix-catalog、境目は aix-boundary（AIX_BOUNDARY_LINE）、前提と手本はこの辞書。
+ *   足りなかったのは ①辞書の1行に「使う時」が無い（カタログを引けば足りる＝書き直さない）②ブレインが選べる種類のうち6種類（代表に確認・追いかけ・安さの説明・費用の内訳・保証会社・全力サポート）に前提が無い の2つ。
+ *   ・使う時は aix-catalog のボタンの when をそのまま短く引く（同じ文を2か所に書かない）
+ *   ・6種類の前提はカタログの使う時と送る物（staffOnly）から「押す前にそろっている物」だけを書いた。竹内さん本人の手本はまだ無い（60日で 5回以下・夜に本番の番から足す）
+ *   ・境目は今まで通り aix-boundary の1行（ここでは書かない）
+ *   スイッチ AIX_DICTIONARY_FULL（段で読む・既定 off）: on の時だけ1行に使う時を足し、6種類も出す。AIX_DICTIONARY_LINE（env）だけの時は今と同じ1行
+ */
+export const aixDictionaryFullOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean => stagedOn("AIX_DICTIONARY_FULL", env, STAGE_OFF);
+/** どちらかのスイッチが on（brain-core の1行の配線が読む） */
+export const aixDictionaryAnyOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean => aixDictionaryLineOn(env) || aixDictionaryFullOn(env);
+/** 前提だけの6種類（手本はまだ無い） */
+export const AIX_DICTIONARY_FULL_ONLY: Record<string, DictEntry> = {
+  acknowledge_check: { aix: "acknowledge_check", premise: "御見積書を送ってあり、お客様が更に安くならないかを聞いている（代表に確認する約束を送る）", examples: [] },
+  followup_revive: { aix: "followup_revive", premise: "お客様の返信が3日以上止まっている・申込の書類が届いていない", examples: [] },
+  cost_explain: { aix: "cost_explain", premise: "費用の安さを不審に思われた・安い理由を聞かれた（貸主からの報酬と還元額をスタッフが知っている）", examples: [] },
+  cost_breakdown: { aix: "cost_breakdown", premise: "御見積書を送ってある（内訳の項目と金額がある）", examples: [] },
+  guarantor_info: { aix: "guarantor_info", premise: "物件の保証会社を管理会社に確認してある", examples: [] },
+  zenryoku_support: { aix: "zenryoku_support", premise: "条件で探したが今は送れる物件が無い（新着が出次第送る約束）", examples: [] },
+};
+/** カタログのボタンの使う時（短く・無ければ ""） */
+export function aixWhenOf(aixType: string, max = 60): string {
+  const e = AIX_CATALOG.find((c) => c.key === aixType) ?? AIX_CATALOG.find((c) => c.aixType === aixType);
+  const w = String(e?.when ?? "").replace(/\s+/g, " ").trim();
+  return w.length > max ? `${w.slice(0, max)}…` : w;
+}
+/** 全部入りの1行（使う時・前提・手本・2つまで）。AIX_DICTIONARY_FULL の時に brain-core が使う */
+export function aixDictionaryFullLine(aixTypes: readonly string[]): string {
+  const all: Record<string, DictEntry> = { ...AIX_DICTIONARY, ...AIX_DICTIONARY_FULL_ONLY };
+  const es = [...new Set(aixTypes.map((t) => String(t).split("/")[0]))].map((t) => all[t]).filter((e): e is DictEntry => !!e).slice(0, 2);
+  if (!es.length) return "";
+  return `【AIX の辞書（使う時・前提・竹内さん本人の手本・材料・決めるのはあなた・境目は別の行）】${es.map((e) => {
+    const w = aixWhenOf(e.aix);
+    return `${e.aix}: ${w ? `使う時＝${w}／` : ""}前提＝${e.premise}${e.examples[0] ? `／手本＝お客様「${e.examples[0].customer}」→ ${e.examples[0].takeuchi}` : ""}`;
+  }).join("｜")}`;
+}
+/** brain-core の1行の配線が呼ぶ: FULL が on なら全部入り・そうでなければ今の1行 */
+export function aixDictionaryLineFor(aixTypes: readonly string[], env?: Record<string, string | undefined>): string {
+  return aixDictionaryFullOn(env) ? aixDictionaryFullLine(aixTypes) : aixDictionaryLine(aixTypes);
 }
