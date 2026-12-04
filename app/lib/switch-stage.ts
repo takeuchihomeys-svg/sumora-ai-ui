@@ -111,6 +111,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SITUATION_TIMELINE_WIDE", defaultStage: { kind: "off" } }, // #578
   { name: "TWO_STAGE_SCREENING_NO_REWRITE", defaultStage: { kind: "off" } }, // #98
   { name: "PROMISE_DUE_BUSINESS_DAYS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員L（合わせ 12/02: 名簿の頭の8本の並びの外へ移した）: 期限の言葉が無い約束を営業日で数える（promise-deadline・遅れの照らしで週末）
+  { name: "PROMISE_DUE_WEEK_WORDS", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（#952）: 約束の期限の「週末まで」「来週中」を読む（画面からも読まれうる＝__switchStagedOn の口）
   { name: "PROMISE_PICKUP_NO_CHECK_CLOSE", defaultStage: { kind: "off" } }, // #78 確認の結果で探す約束を閉じない（12/02 L 2代目・竹内さんの決め）
   { name: "PROMISE_ESTIMATE_KEEP_ALT", defaultStage: { kind: "off" } }, // #69 募集終了で見積の約束を閉じず別のお部屋として残す（12/02 L 2代目・竹内さんの決め）
   { name: "PROMISE_CHECK_NO_SENT_CLOSE", defaultStage: { kind: "off" } }, // #856 確認の約束を物件の送付で閉じない（11/28 L）

@@ -24,6 +24,24 @@ const DOW: Record<string, number> = { 日: 0, 月: 1, 火: 2, 水: 3, 木: 4, �
  *   取り出せる形だけ足す: 「翌営業日」（土日を飛ばした次の日・祝日は見ない）・月の無い「〇日に／〇日まで」（言った日以降の一番近いその日）。「至急・すぐに」は日が決まらないので足さない
  */
 export const promiseDueWideOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.PROMISE_DUE_WIDE ?? "").trim().toLowerCase() === "on";
+/**
+ * 2026-12-04 作業員L 2代目（台帳 #952・統括役の頼み）: 週の言葉の期限 PROMISE_DUE_WEEK_WORDS（既定 off）。
+ *   「週末まで」「土日まで」「来週中」「来週」は読めず 72時間に落ちていた（来週中の約束が言った週のうちに期日超えになる）。
+ *   週末・土日＝言った週の日曜の終わり（日曜に言えばその日）／来週・来週中＝次の週の日曜の終わり。「来週の頭・週明け」「来週の金曜」は今までの読み（月曜・その曜日）のまま
+ *   画面からも読まれうる＝switch-stage を import せず、サーバーで置かれる globalThis.__switchStagedOn の口で段階を読む（口が無い所は env の =on だけ）
+ */
+export const promiseDueWeekWordsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean => {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("PROMISE_DUE_WEEK_WORDS", env, { kind: "off" }) : (env.PROMISE_DUE_WEEK_WORDS ?? "").trim().toLowerCase() === "on";
+};
+/** 週の言葉の期限の日（読めなければ null・純関数） */
+export function promiseDueWeekWordDay(t: string, base: number): number | null {
+  const dow = new Date(base).getUTCDay();
+  const toSunday = (7 - dow) % 7;
+  if (/週末|土日(?:まで|中|に|の間)/.test(t)) return base + toSunday * DAY;
+  if (/来週(?:中|いっぱい|まで|に|内)?/.test(t)) return base + (toSunday + 7) * DAY;
+  return null;
+}
 function promiseDueDayWide(t: string, base: number): number | null {
   if (/翌営業日/.test(t)) { let d = base + DAY; while ([0, 6].includes(new Date(d).getUTCDay())) d += DAY; return d; }
   const dm = t.match(/(?<![0-9\/月])(3[01]|[12][0-9]|0?[1-9])\s*日\s*(?:に|まで|中|の(?:午前|午後|夕方))/);
@@ -58,6 +76,7 @@ export function promiseDueDay(sentence: string, saidAtMs: number, env?: Record<s
     if (w[1]) diff += diff === 0 ? 7 : (DOW[w[2]] > dowNow ? 7 : 0);
     return base + diff * DAY;
   }
+  if (promiseDueWeekWordsOn(env)) { const wk = promiseDueWeekWordDay(t, base); if (wk != null) return wk; }
   if (promiseDueWideOn(env)) return promiseDueDayWide(t, base);
   return null;
 }
