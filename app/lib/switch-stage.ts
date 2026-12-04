@@ -159,6 +159,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONDITION_TIERS_IMAGE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 条件の段にお客様の画像の書き起こし（場面A ヒアリングのスクショ・場面B 気に入った物件の参考）・申込の間は読まない // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
   { name: "NG_POINTS_GROUNDED", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員D 拡張に返す NG の欄（ng_points）をお客様の言葉に芯のある節だけに（property-customers ?id=・property-conditions・search-params）
   { name: "CONDITION_TIERS_BARE_UNITS", defaultStage: { kind: "off" } }, // 2026-12-03 作業員D（C の読み直しの穴）: フォームの家賃・初期費用・広さの欄の単位の無い数を欄の単位で読む（15〜17＝万円・45以上＝㎡）
+  { name: "CONDITION_TIERS_AREA_EXAMPLES", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（C の新しい34件 #1 #2）: エリアの例の並びの「など」・範囲の「どこでも」を第一に・括弧の中が全部「〇〇駅」の例は要確認にしない・線の区間（地域の読み）
+  { name: "CONDITION_TIERS_SIZE_PLAN", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（C の新しい34件 #4 #5・D の読み合わせ）: 頭に「〜」の間取り・言い切った㎡の下限（間取りと同じ節の㎡は外す）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
