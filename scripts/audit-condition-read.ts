@@ -27,7 +27,9 @@ const ROOT = process.env.EXAM_CACHE_ROOT ?? examCacheRoot();
 // 「--set=holdout」「--set=set」は共有の置き場の束の名前
 const setArg = arg("set", "set");
 const SET = /^(?:set|holdout)$/.test(setArg) ? join(ROOT, `condition-read-${setArg}.json`) : setArg;
-const ON = { PROPERTY_CONDITION_TIERS: "on" };
+// 2026-12-04 作業員L 2代目: --env=K=V,K2=V2 で段の読みのスイッチを足して測る（新しいスイッチの on の前後を同じ物差しで）
+const envExtra = Object.fromEntries((process.argv.find((x) => x.startsWith("--env="))?.slice(6) ?? "").split(",").filter(Boolean).map((kv) => kv.split("=") as [string, string]));
+const ON = { PROPERTY_CONDITION_TIERS: "on", ...envExtra };
 
 const PLAN_RE = /([1-5])\s*(S?LDK|DK|K|R)(?![a-z])/gi;
 /** 正解の間取り（「1K〜1LDK」は同じ部屋数の間の間取りも＝PLAN_ORDER・部屋数が違う「1LDK〜2LDK」は両端だけ） */

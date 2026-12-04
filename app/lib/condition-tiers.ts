@@ -32,6 +32,7 @@ import { customerAreaPlan, parseAreaWant } from "./area-want";
 import { joToFloorAreaMin } from "./rent-raise";
 import { linesInText, normWard, normStation, STATION_LINES, wardOfStation, stationsInText, wardsInText } from "./osaka-geo";
 import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
+import { transitData } from "./transit-route"; // 2026-12-04 作業員L 2代目（線の区間）
 import { parseListingText } from "./listing-text";
 import type { AreaPlan } from "./osaka-area-profile";
 
@@ -201,9 +202,10 @@ export function readFloorPlan(text0: string, opts?: { bareUnits?: boolean }): { 
     const s = strengthOf(c);
     const plans: Array<{ plan: string; jo: number | null }> = [];
     // ④ 「最大で1LDK」「最大1LDK」「1LDKまで」は 1K〜1LDK を並び（第一）で
-    const upTo = c.match(/最大\s*(?:で|は)?\s*([1-4]\s*(?:S?LDK|DK|K))/i) ?? c.match(/([1-4]\s*(?:S?LDK|DK|K))\s*まで(?!でも)/i);
+    // 2026-12-04 作業員L 2代目（C の新しい34件・#4）: 頭に「〜」だけの「〜2ldk」も上限まで（1K〜2LDK）＝「最大で」と同じ読み
+    const upTo = c.match(/最大\s*(?:で|は)?\s*([1-4]\s*(?:S?LDK|DK|K))/i) ?? c.match(/([1-4]\s*(?:S?LDK|DK|K))\s*まで(?!でも)/i) ?? c.match(/^\s*[〜~～]\s*([1-4]\s*(?:S?LDK|DK|K))(?![a-z])/i);
     if (upTo) {
-      const range = plansUpTo(upTo[1].replace(/\s+/g, ""));
+      const range = plansUpTo(upTo[1].replace(/\s+/g, "").toUpperCase());
       if (range.length) {
         for (const pl of range) parts.push({ item: "floor_plan", strength: "first", text: c, why: `「${upTo[0]}」＝1K〜${upTo[1].toUpperCase()}（竹内さんの決め 12/02）`, norm: { plans: [pl] } });
         planSeen += range.length;
@@ -356,6 +358,43 @@ export function areaAmbiguity(raw: string): { text: string; why: string } | null
   return null;
 }
 
+/**
+ * 2026-12-04 作業員L 2代目（C の新しい34件・#1・#2・統括役の頼み）: エリアの例の並びと範囲の言い方を第一に（CONDITION_TIERS_AREA_EXAMPLES・既定 off）。
+ *   ① 例を並べた「など」（「東成区付近(駅だと鶴橋、玉造、今里、布施など)」「西区(本町駅、阿波座駅、堺筋本町駅など)」）は「〜も」の第二ではなく第一の説明
+ *     ・括弧の中の例の並びは第一の説明として読む（区の外の駅があっても要確認にしない）
+ *   ② 「港区から車で30分ぐらいの距離ならどこでも」の「（なら）どこでも」は範囲を言い切っただけ＝第一（第二の足しにしない）
+ *   画面からも読まれうる＝switch-stage を import せず __switchStagedOn の口（BARE_UNITS と同じ）
+ */
+export function areaExamplesFirstOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  if (g) return g("CONDITION_TIERS_AREA_EXAMPLES", env, { kind: "off" });
+  return (env.CONDITION_TIERS_AREA_EXAMPLES ?? "").trim().toLowerCase() === "on";
+}
+/** 強さを読む前に、例の並びの「など」と範囲の「（なら）どこでも」を外す（純関数・スイッチ on の時だけ呼ぶ） */
+export function areaClauseForStrength(c: string): string {
+  return c.replace(/など(?!も)/g, "").replace(/(?:なら|であれば|だったら)?どこでも/g, "");
+}
+/**
+ * 2026-12-04 作業員L 2代目（C の新しい34件・#3）: 線の区間「御堂筋 中津〜本町」「堺筋線 北浜〜日本橋」を区間の駅に広げる（拡張の resolution-core の沿線区間と同じ読み）。
+ *   線の名前は「線」が無くても足して読む・両端の駅が同じ線にある時だけ（線の駅の並びで両端を含む）。読めなければ null（今まで通り）
+ */
+export function lineSectionStations(text: string): { line: string; stations: string[] } | null {
+  const t = nf(text).trim();
+  const m = t.match(/^(.+?)[\s　]*(?:の|で)?[\s　]*([^\s　〜~～、,]+?)駅?[\s　]*[〜~～\-ー]+[\s　]*([^\s　〜~～、,]+?)駅?(?:間|の間|まで)?$/);
+  if (!m) return null;
+  const word = m[1].replace(/[\s　]+$/, "");
+  const hits = [...linesInText(word), ...(/線$/.test(word) ? [] : linesInText(`${word}線`))].flatMap((h) => h.lines);
+  if (!hits.length) return null;
+  const a = normStation(m[2]), b = normStation(m[3]);
+  const d = transitData();
+  for (const line of [...new Set(hits)]) {
+    const st = d.lines[line] ?? [];
+    const i = st.indexOf(a), j = st.indexOf(b);
+    if (i >= 0 && j >= 0 && i !== j) return { line, stations: st.slice(Math.min(i, j), Math.max(i, j) + 1) };
+  }
+  return null;
+}
+
 export function readArea(text: string, env?: Record<string, string | undefined>): { parts: CondPart[]; plan: AreaPlan | null; phrases: AreaPhraseHit[] } {
   const raw0 = nf(text).trim().replace(/[。．.！!]+$/, "");
   if (!raw0) return { parts: [], plan: null, phrases: [] };
@@ -369,6 +408,9 @@ export function readArea(text: string, env?: Record<string, string | undefined>)
   if (raw !== raw0) for (const c of secondCls) parts.push({ item: "area", strength: "second", text: c, why: "「〜も検討可」＝エリアの第二（竹内さんの決め 12/02）" });
   // ⑥⑦ 自転車・車の範囲（区・駅の一覧）
   const phrases = readAreaPhrases(raw);
+  // 2026-12-04 作業員L 2代目（#3）: 線の区間（今の言い方の網に無い時だけ）
+  if (!phrases.length) { const sec = lineSectionStations(raw); if (sec) phrases.push({ kind: "line", phrase: raw, base: [sec.stations[0], sec.stations[sec.stations.length - 1]], stations: sec.stations, wards: [], why: `${sec.line.replace(/^大阪市高速軌道/, "")}の区間（${sec.stations[0]}〜${sec.stations[sec.stations.length - 1]}・${sec.stations.length}駅）` }); }
+  const exFirst = areaExamplesFirstOn(env);
   for (const h of phrases) parts.push({ item: "area", strength: "first", text: h.phrase, why: h.why });
   if (plan) {
     for (const a of plan.anchors) parts.push({ item: "area", strength: "first", text: raw, why: `${a.station}に電車${plan.rule.minutes ?? "-"}分・乗り換え${plan.rule.maxTransfers}回まで`, norm: { minutes: plan.rule.minutes ?? undefined } });
@@ -377,10 +419,10 @@ export function readArea(text: string, env?: Record<string, string | undefined>)
     // 読めない言葉（どの線か分からない「新加美〜難波路線」・区の中に別の区の地名 等）がある時は要確認（推測で範囲を作らない）
     const unread = parseAreaWant(raw).unread;
     if (!phrases.length && unread.length) parts.push({ item: "area", strength: "unsure", text: unread.join("・"), why: `エリアに読めない言葉（${unread.join("・")}）＝要確認` });
-    else { const amb = areaAmbiguity(raw); if (amb) parts.push({ item: "area", strength: "unsure", text: amb.text, why: amb.why }); }
+    else { const amb = areaAmbiguity(raw); if (amb && !(exFirst && /括弧/.test(amb.why) && /駅/.test(amb.text))) /* 括弧の中が「〇〇駅」の例の並び（C の #1）だけ第一の説明に・地名の並び（「中央区(堀江、桜川、大国町)」cr024）は D の要確認のまま */ parts.push({ item: "area", strength: "unsure", text: amb.text, why: amb.why }); }
     for (const c of clausesOf(raw)) {
       if (phrases.some((h) => c.includes(h.phrase) || h.phrase.includes(c))) continue;
-      const s = strengthOf(c);
+      const s = strengthOf(exFirst ? areaClauseForStrength(c) : c);
       parts.push({ item: "area", strength: s?.strength ?? "first", text: c, why: s?.why ?? "書いてあるエリア" });
     }
   }
@@ -559,7 +601,12 @@ export function tiersOf(parts: ReadonlyArray<CondPart>, relax = false): Conditio
   // 第一の段の広さ: 間取りと同じ節で言った帖（「1K5帖」）と、間取りの無い節の「あれば」の広さは別。
   //   「8畳あれば助かる」（あれば良い）は段の下限にしない＝第一の段の広さは必須の物だけ
   const mustJo = joOf(pick("floor_area", ["must"]));
-  const mustSqm = sqmOf(pick("floor_area", ["must"]));
+  // 2026-12-04 作業員L 2代目（C の新しい34件・#5）: 広さの欄に㎡だけを言い切った物（「35平米以上」「40平米」）も下限に。
+  //   「あれば・できれば・理想・希望」等の柔らかい言葉がある節（FIRST の強さの言葉）と帖（「8畳あれば」）は今まで通り段の下限にしない
+  //   幅の「40〜60平米」は下の数（holdout ch016・部品の sqm は後ろの 60 を持つ＝そのまま下限にすると 40〜59㎡ を外す）
+  const plainSqmParts = pick("floor_area", ["first"]).filter((p) => p.norm?.sqm != null && !STRENGTH_WORDS.some((w) => w.strength === "first" && w.re.test(p.text)));
+  const plainSqm = sqmOf(plainSqmParts.map((p) => { const r = nf(p.text).match(/(\d{2,3}(?:\.\d)?)\s*(?:㎡|平米|m2|m²)?\s*[〜~～\-]\s*\d{2,3}(?:\.\d)?\s*(?:㎡|平米|m2|m²)/i); return r ? { ...p, norm: { ...p.norm, sqm: Number(r[1]) } } : p; }));
+  const mustSqm = sqmOf(pick("floor_area", ["must"])) ?? plainSqm;
   const t1: ConditionTier = {
     rank: 1, floor_plans: firstPlans, room_jo_min: mustJo, floor_area_min: mustSqm ?? (mustJo != null ? joToFloorAreaMin(mustJo) : null), rent_max: firstRent, changed: [],
     line: "",
