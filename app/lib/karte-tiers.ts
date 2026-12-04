@@ -78,13 +78,19 @@ export function karteTierFields(t: ConditionTiers | null, customerTexts: Readonl
   const noScreen = t.parts.filter((p) => !screeningSensitiveSignal(p.text));
   const okParts = noScreen.filter(colNgOk);
   const by = (s: CondPart["strength"]) => okParts.filter((p) => p.strength === s);
-  const first = by("first"), second = by("second"), must = by("must"), ng = by("ng"), unsure = by("unsure");
+  const first0 = by("first"), second = by("second"), must = by("must"), ng = by("ng"), unsure = by("unsure");
+  // 2026-12-03 作業員L 2代目（YUMA で確かめた・統括役の頼み）: エリアの第一は段の部品だと言い方の一部が落ちる（「難波駅・梅田駅まで電車で30分以内で行ける距離」→ 部品は「梅田駅まで電車で30分以内」だけ）。
+  //   カルテはお客様の言葉を並べる所＝エリアの第一は元の言葉（area.raw）を1つで出す（審査の事情に当たる時は部品のまま）。検索の段（condition-tiers）はここでは変えない
+  const raw = t.area?.raw?.trim();
+  const first = raw && first0.some((p) => p.item === "area") && !screeningSensitiveSignal(raw)
+    ? [{ item: "area" as const, strength: "first" as const, text: raw, why: "エリアの元の言葉" }, ...first0.filter((p) => p.item !== "area")]
+    : first0;
   const secondRow = [rowOf(second), ...t.relax.map((r) => `「${clipW(r.text, 30)}」も別に探す`)].filter(Boolean).join("・") || null;
   return {
     first: rowOf(first), second: secondRow,
     noGo: rowOf([...must, ...ng], (p) => (p.strength === "ng" ? "（NG）" : "（必須）")),
     unsure: rowOf(unsure), source: t.source,
-    counts: { first: first.length, second: second.length, must: must.length, ng: ng.length, unsure: unsure.length, screening: t.parts.length - noScreen.length, colNgOff: noScreen.length - okParts.length },
+    counts: { first: first0.length, second: second.length, must: must.length, ng: ng.length, unsure: unsure.length, screening: t.parts.length - noScreen.length, colNgOff: noScreen.length - okParts.length },
   };
 }
 
