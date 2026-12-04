@@ -89,6 +89,20 @@ export function promiseWide2KindOf(clause: string): "pickup" | "check" | "estima
   if (/(?:お部屋|物件)(?:も|を)?[^。！!？?\n]{0,16}?(?:次第|随時)?[^。！!？?\n]{0,6}?お送り(?:させて|さ)(?:頂|いただ)/.test(t) && !/(?:写真|動画|見積|資料|書類|QR)/.test(t)) return "pickup";
   return null;
 }
+// ─── 2026-12-04 作業員L 2代目（台帳 #664 ① 見つける・統括役の頼み）: 「その他」の残り 112 のうち、種類が決まるのに網の外だった言い回し（PROMISE_KIND_WIDE3・既定 off）───
+//   探す: 「（お部屋も並行して／見つかるまで／周辺全域から）探させて頂きます」（WIDE1 は「お部屋」と「探させて」の間 4字までで外れる・WIDE1 は既定 off）・
+//         「〜も候補に加えさせて頂きます」「ご条件に加えさせて頂きます」
+//   見積: 「初期費用御見積しお送りさせて頂きます」「費用御見積させて頂きます」（今の網は「見積書を作成／お送り」の直結だけ）
+//   足さない: 「最大限初期費用割引させて頂きます」だけ（WIDE2 と同じ決め）・写真や動画を送る文（探すではない）
+export const promiseKindWide3On = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROMISE_KIND_WIDE3", env, STAGE_OFF);
+export function promiseWide3KindOf(clause: string): "pickup" | "estimate" | null {
+  const t = String(clause ?? "").normalize("NFKC");
+  if (/御?見積(?:り|もり|書)?(?:し|を|して)?(?:お送り|送らせ)させて(?:頂|いただ)|御?見積(?:り|もり)?させて(?:頂|いただ)き/.test(t)) return "estimate";
+  if (/(?:写真|動画|資料|書類)/.test(t)) return null;
+  if (/探させて(?:頂|いただ)き/.test(t) && /(?:お部屋|物件|全域|周辺|エリア|見つかるまで|並行して)/.test(t)) return "pickup";
+  if (/(?:候補|ご?条件)に加えさせて(?:頂|いただ)き/.test(t)) return "pickup";
+  return null;
+}
 export function promiseDropKindOf(text: string, env?: Env): PdKind | null {
   const t = promiseClausesOf(text);
   if (/新着/.test(t) && !/ピックアップ/.test(t)) return null;
@@ -101,6 +115,7 @@ export function promiseDropKindOf(text: string, env?: Env): PdKind | null {
   if (/(?:(?:募集状況|空き状況|空室状況)[^。！!？?\n]{0,12}?(?:確認|お調べ)|管理会社(?:に|へ)(?:確認|交渉))させていただ(?:きます|き[、,]?[^。！!？?\n]*(?:次第|ご連絡|お送り|ご報告))/.test(t)) return "check";
   if (promiseKindWideOn(env)) { const w = promiseWideKindOf(t); if (w === "pickup" || w === "check") return w; }
   if (promiseKindWide2On(env)) { const w2 = promiseWide2KindOf(t); if (w2 === "pickup" || w2 === "check") return w2; }
+  if (promiseKindWide3On(env) && promiseWide3KindOf(t) === "pickup") return "pickup"; // 2026-12-04 作業員L 2代目（#664 ①）
   return null;
 }
 /** 約束を果たした印（物件・確認の結果・見積の AIX か、物件の送付） */
@@ -143,6 +158,7 @@ export function promiseKindNameOf(text: string, env?: Env): PromiseKindName | nu
   if (/(?:折り返し|改めて)(?:お電話|ご連絡のお電話)させて頂|お電話させて頂/.test(t)) return "callback";
   if (promiseKindWideOn(env)) { const w = promiseWideKindOf(t); if (w) return w; }
   if (promiseKindWide2On(env)) { const w2 = promiseWide2KindOf(t); if (w2) return w2; }
+  if (promiseKindWide3On(env)) { const w3 = promiseWide3KindOf(t); if (w3) return w3; } // 2026-12-04 作業員L 2代目（#664 ①・見積の「御見積しお送り」）
   if (promiseContactKindOn(env)) { const c = promiseContactKindOf(t); if (c) return c; }
   if (/させて頂きます/.test(t) && /(?:確認|お調べ|お送り|ご連絡)/.test(t)) return "other";
   return null;
