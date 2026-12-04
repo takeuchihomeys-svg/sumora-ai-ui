@@ -3194,8 +3194,10 @@ ${SMORA_COMMON_RULES}`;
 
       // 2026-12-03 作業員A（#476・AIX_PROPERTY_FACTS_LEDGER 既定 off）: 売上サポの行が無い物件オススメは、この押下で読んだ台帳の設備の言葉だけを事実の行に（読み終わっている時だけ・待たない・行がある時は今のまま）
       const recLedgerFactsNote = (await import("@/app/lib/property-facts-line")).ledgerFactsNote((await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0);
+      // 2026-12-05 作業員A（AIX_REC_TIERS_FROM_LEDGER 既定 off）: 売上サポの行が無い物件オススメは、押下で読んだ台帳の間取り・㎡を条件の段（第一・第二）に照らした1行（数字は書かない・読み終わっている時だけ）
+      const recTiersLedgerNote = await (await import("@/app/lib/recommend-rooms-jo")).recTiersFromLedgerNote(supabase, resolvedPCID ? String(resolvedPCID) : null, (await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0);
       conditionsSnapshot.ledger_facts = (await import("@/app/lib/property-facts-line")).ledgerFactsMark((await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0);
-      const userText = `お客様名は「${name}」です。お客様名は「${name}」をそのまま使うこと（すでに「さん」付きのため「さん」を重ねない・助詞の後でも省略禁止）。\n${name}へのオススメ物件メッセージを作成してください。${conditionsText ? `\n\nお客様の希望条件:\n${conditionsText}` : ""}${summaryNoteForRec}${pspGuidanceNote}${recAppeal.note}${recLedgerFactsNote}${patternHintsNote}${extra_input ? `\n追加情報: ${extra_input}` : ""}${recTemplateOk ? templateSampleNote + templateStructureNote : ""}${openingPointNote}${moveOutNote}${simpleModeNote}${skipConfirmationNote}${newArrivalNote}${situationNote}${scenarioNote}`;
+      const userText = `お客様名は「${name}」です。お客様名は「${name}」をそのまま使うこと（すでに「さん」付きのため「さん」を重ねない・助詞の後でも省略禁止）。\n${name}へのオススメ物件メッセージを作成してください。${conditionsText ? `\n\nお客様の希望条件:\n${conditionsText}` : ""}${summaryNoteForRec}${pspGuidanceNote}${recAppeal.note}${recLedgerFactsNote}${recTiersLedgerNote}${patternHintsNote}${extra_input ? `\n追加情報: ${extra_input}` : ""}${recTemplateOk ? templateSampleNote + templateStructureNote : ""}${openingPointNote}${moveOutNote}${simpleModeNote}${skipConfirmationNote}${newArrivalNote}${situationNote}${scenarioNote}`;
 
       const knowledgeSection = knowledge ? `\n\n【物件オススメ時のノウハウ】\n${knowledge}` : "";
       // aix_property実例（実送信文・⭐顧客反応あり優先）があれば☆手動実例より優先。両方ある場合は実送信文を先に置く

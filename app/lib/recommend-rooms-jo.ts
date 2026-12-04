@@ -94,3 +94,40 @@ export async function recommendRoomsJoNote(
     return "";
   }
 }
+
+/**
+ * 2026-12-05 作業員A（竹内さん 12/05 未明「AIX ツールの部分もちゃんと連携・ちゃんと把握できるように」・統括役・AIX_REC_TIERS_FROM_LEDGER 既定 off）:
+ *   物件オススメの段の1行（recommendTierFitLine）は、売上サポの行がある時（recommendRoomsJoNote）しか出なかった。
+ *   一方で直近の物件オススメの多くは売上サポの行が無い（AIX の画面で画像を付けた）＝条件の段（第一・第二）との照らしが届いていなかった。
+ *   行が無い時は、この押下で読んだ資料の台帳（image-read-ledger・読み終わっている時だけ）の間取りと専有㎡で同じ tierFitOf に当てる。
+ *   読みの関数は condition-tiers（L2 の画面の第一・第二と同じ）・数字は書かない（12/02・12/03 の決め）・言い回しの指示は書かない
+ */
+export const recTiersFromLedgerOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_REC_TIERS_FROM_LEDGER", env, STAGE_OFF);
+/** 台帳の物件の間取り・専有㎡（物件が1件の時だけ・無ければ null） */
+export function ledgerFitFacts(ledger: { items?: unknown; facts?: unknown } | null | undefined): { plan: string | null; sqm: number | null } | null {
+  if (!ledger) return null;
+  const items = Array.isArray(ledger.items) ? (ledger.items as Array<{ floorPlan?: unknown; areaSqm?: unknown }>) : [];
+  if (items.length !== 1) return null;
+  const f = (ledger.facts && typeof ledger.facts === "object" ? ledger.facts : {}) as { areaSqm?: unknown };
+  const plan = typeof items[0].floorPlan === "string" && items[0].floorPlan.trim() ? items[0].floorPlan.trim() : null;
+  const sqmRaw = typeof items[0].areaSqm === "number" ? items[0].areaSqm : typeof f.areaSqm === "number" ? f.areaSqm : null;
+  return plan ? { plan, sqm: sqmRaw != null && sqmRaw > 0 ? sqmRaw : null } : null;
+}
+/** 売上サポの行が無い物件オススメの段の1行（スイッチ off・行がある・台帳がまだ・段が無い・失敗は ""） */
+export async function recTiersFromLedgerNote(
+  db: SupabaseClient, customerId: string | null | undefined, ledger: { items?: unknown; facts?: unknown } | null | undefined, hasPickupRow: boolean,
+  deps?: { loadTiers?: (sb: SupabaseClient, id: string) => Promise<ConditionTiers | null>; env?: Env },
+): Promise<string> {
+  if (!recTiersFromLedgerOn(deps?.env) || hasPickupRow || !customerId) return "";
+  const facts = ledgerFitFacts(ledger);
+  if (!facts) return "";
+  try {
+    const loadTiers = deps?.loadTiers ?? (await import("./pickup-tiers-reason")).loadTiersForCustomer;
+    const line = recommendTierFitLine(await loadTiers(db, String(customerId)), facts);
+    if (line) console.log(JSON.stringify({ tag: "aix:rec-tiers-ledger", fit: line.length }));
+    return line;
+  } catch (e) {
+    console.warn("[recommend-rooms-jo] 台帳の段の照らしができなかった（無しで続ける）:", e instanceof Error ? e.message : String(e));
+    return "";
+  }
+}
