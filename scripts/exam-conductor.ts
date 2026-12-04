@@ -466,6 +466,26 @@ async function addJob(): Promise<void> {
         if (clash.length) throw new Error(`積まない: 問題 ${clash.join(",")} は前に別の番で使った id（使い回し）。新しい番は brain-exam-add で新しい番号を取る（spec-ids-used.json の maxN＋1）`);
       } catch (e) { if (String(e).includes("積まない")) throw e; }
     }
+    // 2026-12-05 作業員D（竹内さん「試験の仕組みを直して無駄な費用を削る」・scripts/lib/exam-add-gates.ts）: 積む前の関所（費用0・既定 on）
+    //   ① 作業ツリーが origin/main より古ければ断る（--allow-behind で越える・EXAM_ADD_BEHIND=off で止める）
+    //   ③ 前（main）の基準の作業ツリー（brain-exam-main）に写しが無い・今と違う問題は外す（前が作れず「比べられない」になる・EXAM_ADD_BASE_COPY=off）
+    if (ids.length && !flag("force")) {
+      const ag = await import("./lib/exam-add-gates");
+      if (!flag("allow-behind")) {
+        const behind = (() => { try { return Number(execFileSync("git", ["-C", cwd, "rev-list", "--count", "HEAD..origin/main"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim()); } catch { return null; } })();
+        const bg = ag.behindGate(Number.isFinite(behind as number) ? behind : null);
+        if (!bg.go) throw new Error(`積まない: ${bg.why}`);
+      }
+      const mainProblems = (() => { try { return ag.problemKeys(JSON.parse(readFileSync(join(cwd, "..", "brain-exam-main", "scripts", "brain-exam", "problems.json"), "utf8"))); } catch { return null; } })();
+      const cwdProblems = (() => { try { return ag.problemKeys(JSON.parse(readFileSync(join(cwd, "scripts", "brain-exam", "problems.json"), "utf8"))); } catch { return new Map<string, string>(); } })();
+      const noBase = ag.missingBaseCopies(ids, cwdProblems, mainProblems);
+      if (noBase.length) {
+        for (let i = ids.length - 1; i >= 0; i--) if (noBase.includes(ids[i])) ids.splice(i, 1);
+        job.only = ids.join(",");
+        log(`  積む前の関所: 前（main）の基準の作業ツリーに写しが無い・今と違う問題 ${noBase.join(",")} を外した（前が作れない＝比べられない・残り ${ids.length}問）`);
+        if (!ids.length) throw new Error(`積まない: 問題 ${noBase.join(",")} は前（main）の基準の作業ツリーに写しが無い・今と違う（前の写しが無い・前が作れない）。brain-exam-main を載せ直してから積む`);
+      }
+    }
     // 2026-11-10 作業員8b（統括役・試験の統括ブレインの①）: 重なりの知らせ。同じ問題が他の依頼（待ち）・直近24時間に済んだ依頼にあれば1行に出し、
     //   同じスイッチ・同じ問題なら積まない（--force で積む）。弱い所にその問題があれば id と原因も出す。止める EXAM_OVERLAP=off
     if (ids.length && (process.env.EXAM_OVERLAP ?? "").trim().toLowerCase() !== "off") {
@@ -483,6 +503,12 @@ async function addJob(): Promise<void> {
         const pr = preflightReachOf(onSw, ids, readPriorLedger(join(cwd, "scripts", "brain-exam", "results"), new Set(ids)));
         for (const l of preflightLines(pr, { repeat: Number(arg("repeat", "2")) || 2 })) log(`  ${l}`);
         // 2026-11-24 作業員L（統括役の頼み）: 関所（既定）。全部の問題で材料0のスイッチがあれば積まない・一部だけ0なら、その問題を外して積む（--force で越える・EXAM_PREFLIGHT_REACH=warn で今まで通り）
+        // 2026-12-05 作業員D: ② 届く問題（材料のある問題・前の回が無く分からない問題）が min(3, 問題の数) 未満のスイッチは断る（EXAM_ADD_REACH_MIN=off で止める・--force で越える）
+        if (!flag("force")) {
+          const ag = await import("./lib/exam-add-gates");
+          const rc = ag.reachCountGate(pr, ids);
+          if (rc.block.length) throw new Error(`積まない: ${rc.block.map((b) => `${b.sw}（届く問題 ${b.reached}/${b.need}）`).join("・")}＝届く問題が3問未満（印が立たず比べられない・費用だけ使う）。材料のある問題を足すか、--force で積む`);
+        }
         const gate = preflightGate(pr, ids, preflightGateMode());
         if (gate.block.length && !flag("force")) throw new Error(`積まない: ${gate.block.join(",")} の要る材料が、積む問題の前の回の写しで全部0行（確かめられない＝費用だけ使う）。材料のある問題を選ぶか、--force で積む`);
         if (gate.drop.length && !flag("force")) {
@@ -1399,7 +1425,30 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
 
 // 直に流された時だけ動く（テストが関所の関数だけ読む時は動かない）
 if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
-  if (flag("add")) { await addJob(); return; }
+  if (flag("add")) {
+    try { await addJob(); } catch (e) {
+      // 2026-12-05 作業員D（積む前の関所・⑤）: 断った理由と浮いた見込みの費用を控える（<exam-cache>/exam-refusals.jsonl・晩の終わりに1行で数える）
+      const why = e instanceof Error ? e.message : String(e);
+      if (/積まない/.test(why)) {
+        try {
+          const ag = await import("./lib/exam-add-gates");
+          const n = arg("only").split(",").filter(Boolean).length, rep = Math.max(1, Number(arg("repeat", "2")) || 2);
+          const usd = n ? Number((n * rep * 2 * (arg("stage") === "draft" ? DRAFT_USD_PER_REP : BRAIN_USD_PER_REP)).toFixed(3)) : null; // 前と今の2回分の見込み
+          appendFileSync(join(examCacheRoot(), "exam-refusals.jsonl"), JSON.stringify({ at: new Date().toISOString(), label: arg("label"), kind: ag.refusalKindOf(why), why: why.slice(0, 300), usd }) + "\n");
+        } catch { /* 控えられなくても断る */ }
+      }
+      throw e;
+    }
+    return;
+  }
+  // 2026-12-05 作業員D: この晩に断った依頼と浮いた見込みの費用の1行
+  if (flag("refusals")) {
+    const ag = await import("./lib/exam-add-gates");
+    const f = join(examCacheRoot(), "exam-refusals.jsonl");
+    const rows = existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : [];
+    console.log(ag.refusalLine(rows, Date.now()));
+    return;
+  }
   if (arg("bisect")) { bisectJob(arg("bisect")); return; }
   // 11/03 指揮役: 知らせの未配達の見張り。流す役は notify.jsonl に書くだけ（SendMessage を持たない）＝届けた人が --delivered で印を付ける。
   //   未配達＝results/notify.jsonl の行のうち、id（`${at}|${label}`）が results/delivered.jsonl に無い物。作業員1の再開時と指揮役の見回りで全部届ける
@@ -1425,6 +1474,24 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
     const tscAlerted = new Set<string>();
     let emptyNoted = false; let nightSkipNoted = "";
     for (;;) {
+      // 2026-12-05 作業員D（積む前の関所・④ 固まりの見張り・EXAM_STALE_CLAIM_SWEEP=off で止める）: 取った印（.claimed）のまま上限時間の2倍（最低80分）を越えた
+      //   試験の依頼は、この係が今流している物ではない（流すのは1本ずつ・ここは1本の合間）＝固まり。済みに移して枠と晩の上限の数えを空ける
+      if (!REMOTE_ONLY) {
+        try {
+          const ag = await import("./lib/exam-add-gates");
+          const files = readdirSync(ROOT).filter((f) => f.endsWith(".json.claimed")).map((f) => {
+            const j = readJson<Partial<ExamJob> | null>(join(ROOT, f), null);
+            return { file: join(ROOT, f), label: String(j?.label ?? f), runner: j?.runner ?? null, claimedAtMs: statSync(join(ROOT, f)).mtimeMs, maxMin: Number(j?.maxMin ?? process.env.EXAM_JOB_MAX_MIN ?? "40") };
+          });
+          for (const s of ag.staleClaimsOf(files, Date.now(), new Set<string>())) {
+            const mins = Math.round((Date.now() - s.claimedAtMs) / 60_000);
+            const verdict = `固まり: 取った印から ${mins}分（上限の2倍を越えた）→ 係が済みに移して枠を空けた・結果は無い（積み直すなら手で）`;
+            writeFileSync(join(RES, `${s.label}.json`), JSON.stringify({ label: s.label, verdict, stale: true, at: new Date().toISOString() }, null, 1));
+            renameSync(s.file, join(DONE, s.file.split(/[\\/]/).pop()!.replace(/\.claimed$/, "")));
+            log(`  ⏹ ${s.label}: ${verdict}`);
+          }
+        } catch (e) { log(`  固まりの見張り: 見られない（${String(e instanceof Error ? e.message : e).slice(0, 120)}）`); }
+      }
       // 2026-12-01 作業員L（統括役の頼み・EXAM_NIGHT_PLAN=on の時だけ・既定 off）: その晩の積み計画（<exam-cache>/night-plan-<晩の日>.json）を 22:00 を過ぎたら自分で積む。
       //   積み方は手と同じ --add（上限・夜だけ・env の名前の点検はそのまま）。needsCommit が係の作業ツリーの HEAD に無い組は積まずに飛ばして記録（scripts/lib/night-plan.ts）
       if (!REMOTE_ONLY && (process.env.EXAM_NIGHT_PLAN ?? "").trim().toLowerCase() === "on") {
@@ -1599,7 +1666,11 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
       //   列が空でも終わらず待つ（--remote と同じ形）。空になった時に1回だけ知らせる。--once の時だけ今まで通り終わる
       if (!jobs.length) {
         if (flag("once")) { log("順番待ちは空（--once）"); return; }
-        if (!emptyNoted) { log(`順番待ちは空 → 待ち続ける（${REMOTE_ONLY ? 60 : 120}秒ごとに見る）`); emptyNoted = true; }
+        if (!emptyNoted) {
+          log(`順番待ちは空 → 待ち続ける（${REMOTE_ONLY ? 60 : 120}秒ごとに見る）`); emptyNoted = true;
+          // 2026-12-05 作業員D（積む前の関所・⑤）: 列が空になった時に、この晩に断った依頼と浮いた見込みの費用を1行
+          if (!REMOTE_ONLY) { try { const ag = await import("./lib/exam-add-gates"); const f = join(examCacheRoot(), "exam-refusals.jsonl"); const rows = existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : []; log(`  ${ag.refusalLine(rows, Date.now())}`); } catch { /* 数えられなくても続ける */ } }
+        }
         await new Promise((r) => setTimeout(r, (REMOTE_ONLY ? 60 : 120) * 1000)); continue;
       }
       if (emptyNoted) { log(`列に依頼が来た（${jobs.length}本）`); emptyNoted = false; }
