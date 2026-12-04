@@ -40,7 +40,7 @@ export function specTiersOf(t: ConditionTiers | null | undefined): SpecTiers | n
   //   載せるのは1枚（登録の行の写し）に無い物だけ＝第二の段の間取り・広さ／エリアの基準・足した場所／要確認の項目（第一の段は行の写しと同じなので書かない）
   const bits: string[] = [];
   // 2026-12-03 作業員A（C の測り 37c9da0a）: 広さの数字は文の材料に出さない（合うかは確かめていない・竹内さんの決め 12/02 午後の線）
-  if (t2) bits.push(`第二の段: ${t2.floor_plans.join("、")}も可${t2.room_jo_min != null || t2.floor_area_min != null ? "（広さの条件あり・合うかは確かめていない＝帖数・㎡は文に書かない）" : ""}`);
+  if (t2) bits.push(`第二の段: ${t2.floor_plans.join("、")}も可${t2.room_jo_min != null || t2.floor_area_min != null ? "（広さの条件あり・合うかは確かめていない＝こちらが読んだ・計算した帖数・㎡は文に書かない・お客様が書いた条件の字の言い直しは可）" : ""}`);
   if (anchor) bits.push(`エリアの基準: ${anchor}`);
   if (extra.length) bits.push(`足した場所: ${extra.slice(0, 3).map((w) => w.replace(/^大阪市/, "")).join("、")}`);
   if (unsure.length) bits.push(`要確認: ${[...new Set(unsure)].map((i) => ITEM_JA_SPEC[i] ?? i).join("、")}`);
