@@ -63,7 +63,7 @@ function problemHashesOf(cwd: string): (id: string) => string[] | null {
   return (id) => (mm.size ? mm.get(id) ?? [] : null);
 }
 import { pcState } from "./lib/exam-pc-state";
-import { prodWatchMs, prodHealthCap, prodHealthVerdict, serviceKeyFrom, parseAfterAixDraft, afterAixDraftArgv, examDayHoldWhy, parseNotBefore } from "./lib/exam-conductor-core";
+import { prodWatchMs, prodHealthCap, prodHealthVerdict, serviceKeyFrom, parseAfterAixDraft, afterAixDraftArgv, examDayHoldWhy, parseNotBefore, isFinalClaudeEnv, finalClaudeRunPlan, FINAL_CLAUDE_MAX_CALLS } from "./lib/exam-conductor-core";
 import { hazardAuditDue, splitWorse, cheapNow, maxExamsNow, earlyVerdict, repsPlan, pickProblems, updateReleaseOrder, compareJobs, createdAtIso, effectivePriority, longWaiting, splitIds, splitAfterTimeout, splitByTime, cleanupTargets, remoteDeployState, inspectOutputText, estimateJobMin, remainingIds, comparedIds, staleExamGuard, type RowLite, type SceneMap } from "./lib/exam-conductor-core";
 import { ensureLedger, idClashes } from "./lib/exam-id-ledger";
 import { nightBaseJobDue, nightBaseAlready, isExamJobShape, pinConfirmIds, mergePinnedBase, NIGHT_BASE_REPEAT, nightBaseIds, nightBaseSkip, followNightBase, nightBaseFollowOn } from "./lib/exam-base-pin";
@@ -289,6 +289,8 @@ function nightJobsForBudget(): NightJob[] {
  *   EXAM_FLAKY_REPS・EXAM_STABLE_REPS は依頼の --env を先に、無ければ係の env を読む。普通の問題は依頼の --repeat、揺れる問題は揺れの回数、安定は安定の回数
  */
 export function jobRepsPlan(j: Pick<ExamJob, "cwd" | "repeat" | "flaky" | "env" | "dig" | "guards">, ids: string[]): ReturnType<typeof repsPlan> {
+  // 2026-12-05 作業員L 2代目: 最後の Claude の確かめ（LLM_TEST_FINAL_CLAUDE=1）は揺れ・安定で回数を変えず依頼の repeat のまま（12/04 の4組が ×4 で20回の止めに当たった）
+  if (isFinalClaudeEnv(j.env)) return { reps: finalClaudeRunPlan(ids, j.repeat).reps, flaky: [], stable: [] };
   if (j.dig) return { reps: Object.fromEntries(ids.map((id) => [id, Math.max(1, j.repeat)])), flaky: [], stable: [] };
   // 守りの問題は1回（11/07 統括役）
   if (j.guards?.length) { const g = new Set(j.guards); const rest = jobRepsPlanCore(j, ids.filter((id) => !g.has(id))); return { ...rest, reps: { ...rest.reps, ...Object.fromEntries(ids.filter((id) => g.has(id)).map((id) => [id, 1])) } }; }
@@ -1159,7 +1161,10 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
     { const pe = prodExamEnv(j); if (Object.keys(pe).length) log(`  本番のスイッチの組を下敷きに: ${Object.keys(pe).length}個（hash ${readProdEnvCache(PROD_ENV_FILE)?.hash ?? "?"}・依頼の env が上書き）`); }
     if (rp.stable?.length) log(`  安定（揺れの記録で独立に3回以上同じ答え）→ 1回: ${rp.stable.join(",")}`);
     // 2026-11-07 作業員8: --repeat は構成（前の答えの置き場・夜の基準の控え）の鍵に入る＝問題ごとの回は --reps-file が決め、--repeat は夜の基準と同じ上限（NIGHT_BASE_REPEAT）にそろえる（回が少ない依頼も同じ置き場の前を使い回す）
-    const argv = ["scripts/brain-exam.ts", `--label=${j.label}`, "--conv=auto", "--baseline=main", `--repeat=${ids.length ? Math.max(maxRep, NIGHT_BASE_REPEAT) : maxRep}`, `--stage=${j.stage}`];
+    // 2026-12-05 作業員L 2代目: 最後の Claude の確かめは --repeat も依頼の repeat（夜の基準の回数にそろえない＝Claude の前は DeepSeek の夜の基準を使い回せない・20回の止めに当たる）
+    const fcPlan = isFinalClaudeEnv(j.env) && ids.length ? finalClaudeRunPlan(ids, j.repeat) : null;
+    if (fcPlan) log(`  最後の Claude の確かめ: ${ids.length}問×${fcPlan.repeatArg}回×ブレイン2回＝${fcPlan.calls}回${fcPlan.over ? `（${FINAL_CLAUDE_MAX_CALLS}回を超える＝brain-exam が止める・問題を絞って積み直す）` : ""}`);
+    const argv = ["scripts/brain-exam.ts", `--label=${j.label}`, "--conv=auto", "--baseline=main", `--repeat=${fcPlan ? fcPlan.repeatArg : ids.length ? Math.max(maxRep, NIGHT_BASE_REPEAT) : maxRep}`, `--stage=${j.stage}`];
     if (ids.length) argv.push(`--only=${j.only}`, `--reps-file=${repsFile}`);
     if (j.selectRag) argv.push("--select=rag", ...(j.selectN ? [`--select-n=${j.selectN}`] : []));
     argv.push(...afterAixDraftArgv(j));
