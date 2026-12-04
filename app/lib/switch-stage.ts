@@ -143,6 +143,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_TIERS_IMAGE_LAYOUTS", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A: 送る画像の読み（台帳・無ければ読む・全部で8秒まで）の間取りを第二の段の照らしに足す
   { name: "AIX_IMAGE_LEDGER_PREFETCH", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（統括役 OK）: 物件の AIX で画像を選んだ時に読み（台帳）を前倒しで始め、表 image_read_ledgers に残して押下・送った後は URL で引く（画面は NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH も要る）
   { name: "AIX_PROPERTY_FACTS_LEDGER", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（#476）: 売上サポの行が無い物件オススメに、押下で読んだ台帳の設備の言葉だけを事実の行で（読み終わっている時だけ・待たない）
+  { name: "PICKUP_AUTO_ANALYZE_ALL", defaultStage: { kind: "off" } }, // 2026-12-04 作業員A（竹内さんの決め 12/04 朝）: 希望が無いお客様の売上サポの行も、資料の字で台所（カウンターキッチンの有無・コンロ）が決まっていなければ自動の画像の分析を回す（1日 PICKUP_AUTO_ANALYZE_ALL_DAILY_MAX・既定 60行・名札 pickup_image_analysis_auto_wide）
   { name: "COUNTER_KITCHEN_FROM_ANALYSIS", defaultStage: { kind: "off" } }, // 2026-12-04 作業員A（#476 の続き）: 画像の分析の字（image_analysis.kitchen の対面・壁付け）を、画像の読みが決まっていない行のカウンターキッチンの有無に使う（AIX の資料の事実・送る前の照合）
   { name: "IMAGE_LEDGER_ROOM_JO", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（案A の土台）: 台帳の書き起こしに間取り図の部屋の名前と帖を字のまま1行で写す（読めない・字の無い部屋は写さない）
   { name: "AIX_REC_JO_FROM_LEDGER_ONLY", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（竹内さん決め 案A）: 物件オススメの1通目の帖数は資料（台帳の書き起こし・売上サポの資料）に字で有る時だけ（=shadow でログだけ・台帳が無い時は外さない）
