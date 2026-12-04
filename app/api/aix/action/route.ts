@@ -6217,7 +6217,9 @@ ${mgmtInfo}${mgmtTargetNote}${recentHistory}` + (mgmtDiffNote ? `\n\n${mgmtDiffN
           // 適応モードは原則「金額の創作禁止」だが、OCR済みの費用情報は確定事実として明示的に使用許可する
           const adaptEstNote = (cmEstimateFacts.block
             ? `\n\n【追加で使ってよい確定事実（同封する御見積書のOCR結果・創作ではありません）】\n${cmEstimateFacts.block}\n※ベースメッセージの結果・構成・アクションは変えず、上記の費用情報を1〜2文で自然に補足すること。`
-            : "") + (pcrQuotedBlock ? `\n\n${pcrQuotedBlock}` : "");
+            : "") + (pcrQuotedBlock ? `\n\n${pcrQuotedBlock}` : "")
+            // 2026-12-05 作業員A（AIX_CHECK_TIERS 既定 off）: 持ち込みの物件が条件の第何の段に合うか（送った画像の読みの間取り・㎡・数字は書かない）
+            + (await (await import("@/app/lib/recommend-rooms-jo")).checkTiersNote(supabase, conversationId ? String(conversationId) : null, resolvedPCID ? String(resolvedPCID) : null, property_names));
           message_text = await adaptMessageToConversation(baseMessage, recentHistory, name, currentAction, adaptEstNote, adaptRulesNotePCR, aixBrainMeta);
           return finalizeResponse(message_text, cmEstimateExtra);
         }
@@ -7276,7 +7278,7 @@ ${SMORA_COMMON_RULES}
 
         // キャッシュ最適化: hearingCMSystem は全て静的。動的なブレイン改善ルールのみ第4引数へ
         const hearingCMDynamicSuffix = [hearingCMBrainAddendum ? `【ブレイン改善ルール】\n${hearingCMBrainAddendum}` : "", aixContractNote /* 2026-10-13 ブレインの本質（材料） */].filter(Boolean).join("\n\n");
-        const hearingCMUserFinal = greetingTimeNote + `${recentHistory}\n\n上記の会話を読み取り、${name}への挨拶＋ヒアリング導入メッセージを生成してください。` + (hearingCMDiffNote ? `\n\n${hearingCMDiffNote}` : "") + (hearingCMStarNote ? "\n\n【参考にすべき成功返信例（必ず参考にして返信スタイルを合わせてください）】\n" + hearingCMStarNote : "");
+        const hearingCMUserFinal = greetingTimeNote + `${recentHistory}\n\n上記の会話を読み取り、${name}への挨拶＋ヒアリング導入メッセージを生成してください。` + (hearingCMDiffNote ? `\n\n${hearingCMDiffNote}` : "") + (hearingCMStarNote ? "\n\n【参考にすべき成功返信例（必ず参考にして返信スタイルを合わせてください）】\n" + hearingCMStarNote : "") + (await (await import("@/app/lib/hearing-known-tiers")).hearingKnownNote(supabase, resolvedPCID ? String(resolvedPCID) : null)) /* 2026-12-05 作業員A（AIX_HEARING_KNOWN_TIERS 既定 off）: もう伝えてくれた条件の項目の名前だけ */;
         const rawHCM = await callClaude(
           hearingCMSystem,
           hearingCMUserFinal,
@@ -7325,7 +7327,7 @@ ${SMORA_COMMON_RULES}
           routeStatic: hearingSystem + hearingRules.action,
           dynamic: hearingBrainAddendum ? "【ブレイン改善ルール】\n" + hearingBrainAddendum : "",
         };
-        const hearingUserFinal = greetingTimeNote + `${name}へのヒアリング導入メッセージを作成してください。${latestCustomerMsg ? `\nお客様の最新メッセージ: ${latestCustomerMsg}` : ""}${recentHistory}` + (hearingDiffNote ? `\n\n${hearingDiffNote}` : "") + (hearingStarNote ? "\n\n【参考にすべき成功返信例（必ず参考にして返信スタイルを合わせてください）】\n" + hearingStarNote : "");
+        const hearingUserFinal = greetingTimeNote + `${name}へのヒアリング導入メッセージを作成してください。${latestCustomerMsg ? `\nお客様の最新メッセージ: ${latestCustomerMsg}` : ""}${recentHistory}` + (hearingDiffNote ? `\n\n${hearingDiffNote}` : "") + (hearingStarNote ? "\n\n【参考にすべき成功返信例（必ず参考にして返信スタイルを合わせてください）】\n" + hearingStarNote : "") + (await (await import("@/app/lib/hearing-known-tiers")).hearingKnownNote(supabase, resolvedPCID ? String(resolvedPCID) : null)) /* 2026-12-05 作業員A（AIX_HEARING_KNOWN_TIERS 既定 off）: もう伝えてくれた条件の項目の名前だけ */;
         const hearingResult = await callClaude(
           hearingSystemSpec,
           hearingUserFinal,
