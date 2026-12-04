@@ -1504,7 +1504,10 @@ async function prepareMainBaseline(): Promise<boolean> {
         try { N.sweepStaleBackups([join(wt, "scripts", ".replay-out")]); } catch { /* */ }
         console.log(`  main の作業ツリー ${wt} で「前」を${mode === "plan" ? "下見（AI を呼ばない）" : "回す"}: npx ${cmd.join(" ").slice(0, 400)}`);
         // 2026-10-17: shell で回す時（Windows）は空白・引用符を含む引数を囲む（置き場のパスに「竹内 悠馬」の空白がある＝--reps-file が切れていた）
-        const r = spawnSync("npx", process.platform === "win32" ? cmd.map((x) => (/[\s"]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x)) : cmd, { cwd: wt, stdio: "inherit", env: childEnv, shell: process.platform === "win32" });
+        // 2026-12-05 作業員A（12/04 夜 a-estmulti-1204-p2・p2-r: 子が戻らず親が40分止まり試験の係を巻き込んだ）: 子は上限（下見 10分・回す 30分・EXAM_MAIN_*_TIMEOUT_MIN）で木ごと切り、失敗として進む
+        const ct = await import("./lib/child-timeout");
+        const r = await ct.runChildWithTimeout("npx", process.platform === "win32" ? cmd.map((x) => (/[\s"]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x)) : cmd, { cwd: wt, env: childEnv, shell: process.platform === "win32", timeoutMs: ct.childTimeoutMs(mode) });
+        if (r.timedOut) console.warn(`  ⚠ 前（main）の${mode === "plan" ? "下見" : "実行"}が上限 ${Math.round((ct.childTimeoutMs(mode) ?? 0) / 60_000)}分で戻らない → 木ごと切った（取れた問題だけ取り置く・残りは前との比べに入らない）`);
         if (r.status !== 0) console.warn(`  ⚠ 前（main）の${mode === "plan" ? "下見" : "実行"}が ${r.status} で終わった（取れた問題だけ取り置く）`);
         const rows = (() => { const f = join(wt, RESULTS_DIR, `${runLabel}.jsonl`); return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as ResultRow) : []; })();
         const cost = (() => { try { return JSON.parse(readFileSync(join(wt, RESULTS_DIR, `${runLabel}.cost.json`), "utf8")) as { byTag?: Record<string, { real: number; realUsd: number; replayed: number; replayUsd: number }>; total?: { realUsd?: number }; judge?: { usd?: number } }; } catch { return {}; } })();
