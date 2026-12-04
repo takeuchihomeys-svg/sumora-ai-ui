@@ -43,6 +43,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   AIX_GREETING_COND_THANKS: "AIX の文の書き出しの挨拶を足さないだけ（出口の文字の扱い・ブレインの材料に入らない・2026-12-03 作業員D・名簿は merge-1203c で L2）",
   NG_POINTS_GROUNDED: "拡張に返す NG の欄（ng_points）を芯のある節だけに絞るだけ（欄の値・ブレインの材料は変えない・拡張の点と手順の表示が変わる・2026-12-02 夜 作業員D）",
   CONDITION_TIERS_BARE_UNITS: "条件の段（condition_tiers）の読みの中だけ（単位の無い数を欄の単位で読む・ブレインの材料には PROPERTY_CONDITION_TIERS の印で届く・2026-12-03 作業員D）",
+  CONDITION_TIERS_NEWER_COLUMNS: "条件の段（condition_tiers）の読みの中だけ（フォームより後に変わった項目は列から・退役の理由は parts の why と formRetired に残る）・2026-12-05 作業員D",
   ROLLOUT_STALE_OK: "段の表（rollout_overrides）の読み方だけ（前に読めた表を5分まで使う・冷えた起動の待ち・先読み）。部品の中身やブレインの材料は変えない・2026-12-03 作業員D",
 };
 export function coveredSwitches(): Set<string> {

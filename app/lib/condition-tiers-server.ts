@@ -48,7 +48,7 @@ export async function latestFormValues(sb: SupabaseClient, customerId: string, p
   return (await latestCustomerMaterial(sb, customerId, parentId)).form;
 }
 /** フォームの答えと、フォームでない最近の発言（はっきりした通勤の言い方を拾う・condition-tiers TEXT_PHRASE_KINDS） */
-export async function latestCustomerMaterial(sb: SupabaseClient, customerId: string, parentId?: string | null): Promise<{ form: Record<string, string> | null; texts: string[]; imageTexts: string[] }> {
+export async function latestCustomerMaterial(sb: SupabaseClient, customerId: string, parentId?: string | null): Promise<{ form: Record<string, string> | null; texts: string[]; imageTexts: string[]; formAt?: string | null }> {
   const ids = [customerId, parentId].filter((x): x is string => !!x);
   const { data: convs } = await sb.from("conversations").select("id, status").in("property_customer_id", ids).limit(3);
   const convIds = ((convs ?? []) as Array<{ id: string }>).map((c) => c.id);
@@ -59,26 +59,41 @@ export async function latestCustomerMaterial(sb: SupabaseClient, customerId: str
   const { data: msgs } = await sb.from("messages").select("text, created_at").in("conversation_id", convIds).eq("sender", "customer")
     .not("text", "is", null).order("created_at", { ascending: false }).limit(FORM_LOOKBACK_MESSAGES);
   let form: Record<string, string> | null = null;
+  let formAt: string | null = null;
   const texts: string[] = [];
   const imageTexts: string[] = [];
-  for (const m of (msgs ?? []) as Array<{ text: string | null }>) {
+  for (const m of (msgs ?? []) as Array<{ text: string | null; created_at?: string | null }>) {
     const isImage = /^\[画像\]/.test(String(m.text ?? ""));
     if (isImage && (inApplication || !conditionImageReadOn())) continue;
     // 場面A: ヒアリングの答えを画像（スクショ）で送ってきた時も、書き起こしを文と同じ読み方に通す（費用0・もう読んだ書き起こし）
     const v = analyzeSumoraForm(m.text);
     const fv = formValuesForTiers(v);
-    if (fv) { if (!form) form = fv; }
+    if (fv) { if (!form) { form = fv; formAt = m.created_at ?? null; } }
     else if (isImage) { if (REFERENCE_IMAGE_HEAD_RE.test(String(m.text)) && imageTexts.length < 3) imageTexts.push(String(m.text)); }
     else if (m.text && texts.length < 20) texts.push(m.text);
   }
-  return { form, texts, imageTexts };
+  return { form, texts, imageTexts, formAt };
 }
+
+/** 2026-12-05 作業員D: フォームより後に LINE で変わった項目は列から段を作る（CONDITION_TIERS_NEWER_COLUMNS・既定 off・段階で読む・condition-tiers-newer.ts） */
+export const tiersNewerColumnsOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("CONDITION_TIERS_NEWER_COLUMNS", env, STAGE_OFF);
 
 /** 1人のお客様の段（スイッチ off・失敗は null） */
 export async function loadConditionTiers(sb: SupabaseClient, row: { id: string; parent_customer_id?: string | null } & NonNullable<TierInput["columns"]>, env?: Env): Promise<ConditionTiers | null> {
   if (!conditionTiersOn(env)) return null;
   try {
-    const { form, texts, imageTexts } = await latestCustomerMaterial(sb, row.id, row.parent_customer_id ?? null);
+    const { form, texts, imageTexts, formAt } = await latestCustomerMaterial(sb, row.id, row.parent_customer_id ?? null);
+    // 2026-12-05 作業員D（竹内さん「最新の希望の条件に塗り替え・昔の条件は退役」）: フォームより後に変わった項目は列から（スイッチ on の時だけ・読み1回）
+    if (form && formAt && tiersNewerColumnsOn(env)) {
+      const nw = await import("./condition-tiers-newer");
+      const ids = [row.id, row.parent_customer_id].filter((x): x is string => !!x);
+      const { data: hist } = await sb.from("property_condition_history").select("changed_field, new_value, old_value, created_at, source_message_id")
+        .in("property_customer_id", ids).in("changed_field", ["desired_area", "floor_plan", "rent_max", "rent_min"]).gt("created_at", formAt).limit(200);
+      const m = nw.newerColumnsOverForm({ form, formAt, columns: row, history: (hist ?? []) as never });
+      const t = buildConditionTiers({ form: m.form, columns: row, env, texts, imageTexts });
+      if (!t || (!m.retired.length && !m.added.length)) return t;
+      return { ...t, parts: nw.annotateRetired(t.parts, m.retired), formRetired: m.retired };
+    }
     return buildConditionTiers({ form, columns: row, env, texts, imageTexts });
   } catch (e) {
     console.warn("[condition-tiers] 読めなかった（段なしで続ける）:", e instanceof Error ? e.message : e);

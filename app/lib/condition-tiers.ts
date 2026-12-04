@@ -100,6 +100,8 @@ export type ConditionTiers = {
   unread: string[];
   /** 入力がフォームの答えか列か */
   source: "form" | "columns";
+  /** 2026-12-05 作業員D（CONDITION_TIERS_NEWER_COLUMNS）: フォームより後に LINE で変わり、列の字に替えた項目（フォームの字は退役）。無い時は付けない */
+  formRetired?: Array<{ key: "area" | "floor_plan" | "rent"; at: string }>;
 };
 
 export const RETRY_MIN_RESULTS = 5;
