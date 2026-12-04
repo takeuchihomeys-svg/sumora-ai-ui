@@ -45,6 +45,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   CONDITION_TIERS_SIZE_PLAN: "条件の段（condition_tiers）の間取りと広さの読みの中だけ（ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-04 作業員L 2代目）",
   CONDITION_TIERS_AREA_EXAMPLES: "条件の段（condition_tiers）のエリアの読みの中だけ（例の並び・範囲の言い方の強さ・ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-04 作業員L 2代目）",
   CONDITION_TIERS_BARE_UNITS: "条件の段（condition_tiers）の読みの中だけ（単位の無い数を欄の単位で読む・ブレインの材料には PROPERTY_CONDITION_TIERS の印で届く・2026-12-03 作業員D）",
+  CONDITION_TIERS_NEWER_COLUMNS: "条件の段（condition_tiers）の読みの中だけ（フォームより後に変わった項目は列から・退役の理由は parts の why と formRetired に残る）・2026-12-05 作業員D",
   ROLLOUT_STALE_OK: "段の表（rollout_overrides）の読み方だけ（前に読めた表を5分まで使う・冷えた起動の待ち・先読み）。部品の中身やブレインの材料は変えない・2026-12-03 作業員D",
 };
 export function coveredSwitches(): Set<string> {
