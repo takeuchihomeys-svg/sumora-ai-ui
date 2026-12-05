@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { readArea } from "../app/lib/condition-tiers";
 import { parseAreaWant } from "../app/lib/area-want";
-import { stationsOfWard, normStation } from "../app/lib/osaka-geo";
+import { stationsOfWard, normStation, wardOfStation } from "../app/lib/osaka-geo";
+import { stationsOfWardWide } from "../app/lib/area-phrases-more";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const common = (() => { try { return join(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"]).toString().trim(), "..", ".claude", "exam-cache"); } catch { return ".claude/exam-cache"; } })();
@@ -34,7 +35,7 @@ for (const it of gold.items) {
   const want = parseAreaWant(it.text, "");
   const st = new Set<string>([...(r.plan?.stations ?? []).map((x) => x.station), ...r.phrases.flatMap((h) => h.stations), ...want.stations.map((x) => x.station)].map((s) => normStation(s)));
   const wards = new Set<string>([...(r.plan?.extra?.wards ?? []), ...r.phrases.flatMap((h) => h.wards), ...want.wards]);
-  const inWard = new Set<string>([...wards].flatMap((w) => stationsOfWard(w)).map((s) => normStation(s)));
+  const inWard = new Set<string>([...wards].flatMap((w) => stationsOfWardWide(w, stationsOfWard, wardOfStation)).map((s) => normStation(s)));
   const has = (s: string) => st.has(s) || inWard.has(s);
   const missing = (it.stationsMust ?? []).map(nameOf).filter((s): s is string => !!s && !has(s));
   const wrong = (it.stationsMustNot ?? []).map(nameOf).filter((s): s is string => !!s && st.has(s));
