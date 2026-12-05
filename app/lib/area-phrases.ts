@@ -12,6 +12,8 @@
 //   - 起点の駅が読めない言い方は何も足さない（推測しない）。読めた言い方ごとに why（どの言い方から何を足したか）を残す。
 //   - 自転車・車の分は範囲の上の方（「30〜40分」は40分）。
 import { stationPoint, distanceKm, normStation, normWard, stationKeyOf, stationsOfWard, STATION_LINES, WARD_COORDS, type LatLon } from "./osaka-geo";
+import { areaPlanMoreFormsOn } from "./osaka-area-profile";
+import { readMoreAreaPhrases, inOsaka, dropSplitNeighbors } from "./area-phrases-more";
 import { stationsOneRide, stationsWithinStops, stationsAround, stationsOnLine, stationsDirectTo, wardHubStations, stationsWithinTransfers, stationsInsideLoop, stationsBetween, type AreaStation } from "./station-direct";
 
 export const BIKE_KM_PER_MIN = 0.2; // ⑥ 15分≈3km
@@ -221,6 +223,12 @@ export function readAreaPhrases(text: string | null | undefined): AreaPhraseHit[
     if (!a.length || !b.length) continue;
     const st = names(stationsBetween(placeOrStation(m[1], a), placeOrStation(m[2], b)));
     hits.push({ kind: "between", phrase: m[0], base: [...a, ...b], stations: [...new Set([...a, ...b, ...st])], wards: [], why: `${a.join("・")}と${b.join("・")}の間＝両方に乗り換えなし15分以内の駅（竹内さんの決め 12/02）` });
+  }
+  // 2026-12-05 作業員D（AREA_PLAN_MORE_FORMS・既定 off・竹内さんの答え Q1〜Q9・C の正解の束の残り）: 線沿い・付近は府の分かる大阪府内の駅だけ・同じ名前の別の駅の隣を外す・区間・徒歩・km・地下鉄で N 分・区から車
+  if (areaPlanMoreFormsOn()) {
+    for (const h of hits) if (h.kind === "line") h.stations = h.stations.filter(inOsaka);
+    for (const h of hits) if (h.kind === "near") h.stations = dropSplitNeighbors(h.base, h.stations, raw);
+    hits.push(...readMoreAreaPhrases(raw, hits, knownStation, basesOf));
   }
   // ⑤ 周辺の付かない「ミナミ」「キタ」も起点の駅に
   for (const p of PLACE_BASES) {
