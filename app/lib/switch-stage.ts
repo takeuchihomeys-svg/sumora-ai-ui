@@ -167,6 +167,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONDITION_TIERS_NEWER_COLUMNS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員D（竹内さん「最新の希望の条件に塗り替え」）: フォームより後に LINE で変わったエリア・間取り・家賃は列から段を作る（フォームの字は退役）
   { name: "AREA_PLAN_MORE_FORMS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員D（竹内さんの答え Q9・C の正解の束 ap05/ap27/ap28）: 「梅田乗り換えなし（の駅15分前後まで）」を基準の駅の範囲に・「〜にアクセスがいい（出来ればミナミも）」の地名を足す（osaka-area-profile・area-want＝条件の段と resolve-area の読み）
   { name: "TIERS_AREA_PLAN", defaultStage: { kind: "off" } }, // 2026-12-05 作業員D（竹内さん「行きやすい等は条件で読んで拡張に渡す」）: 列の言葉で area_plan が作れない時、条件の段の area.plan を search-params の area_plan に（resolve-area で各サイトの駅の名前に直す）
+  { name: "RESOLVE_AREA_KNOWN_FIRST", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（L2 の YUMA の確かめ・駅を58個以上並べた desired_area で realpro の駅が0個）: resolve-area は名簿に当たる駅を LLM の前に決まった計算で駅に直し、直らない語だけ LLM に（止める時は off＝今まで通り全文を LLM に）
   { name: "CONDITION_TIERS_TIMEOUT", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（作業員A の調べ・試験の止まりの元）: 条件の段の DB の読みに 8秒の時間切れ（過ぎたら段なしで続ける・印 cond_tiers_timeout・止める時は off）
 ];
 
