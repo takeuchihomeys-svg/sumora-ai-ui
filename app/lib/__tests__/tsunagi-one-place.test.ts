@@ -1,7 +1,7 @@
 // つなぎを決める所を1か所に（2026-11-15 作業員H・TSUNAGI_ONE_PLACE・既定 off）
 // 実行: npx tsx app/lib/__tests__/tsunagi-one-place.test.ts
 import { tsunagiOnePlaceOn, noViewingByDecision } from "../tsunagi-one-place";
-import { replyDirectionWithNoViewing } from "../reply-direction-keep";
+import { replyDirectionWithNoViewing, TSUNAGI_VIEWING_FACT, tsunagiViewingLineOn } from "../reply-direction-keep";
 import { pickupDirectionAdjust, type TwoStageVerdict } from "../two-stage";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, extra: unknown = "") => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`, extra); } };
@@ -23,6 +23,19 @@ t("返信の方向: off は判定を見ない（q428 にも足す）", (replyDir
 const pv: TwoStageVerdict = { kind: "pickup", direction: "新しいご条件でお部屋をピックアップしてお送りすると約束する返信にする", keyTopic: "", source: "rule:two_stage_promise(pickup_unless_ack)" };
 t("2段: on・誘う判定 → 足さない", pickupDirectionAdjust(pv, { customerText: q428, appeal: invite }, { ...on, PICKUP_DIRECTION_KEEP: "off" })?.direction === pv.direction);
 t("2段: on・誘わない判定（q174）→ 足す", (pickupDirectionAdjust(pv, { customerText: q174, appeal: none }, { ...on, PICKUP_DIRECTION_KEEP: "off" })?.direction ?? "").includes("内覧の依頼ではない"));
+// 12/05 作業員C: TSUNAGI_VIEWING_LINE（既定 off）＝誘う判定の時は「内覧の案内を一言添える場面」の事実の1行（q555〜q557 の実物）
+{
+  const on2 = { ...on, TSUNAGI_VIEWING_LINE: "on" };
+  const q556 = "ご連絡ありがとうございます！\n関目の方、少し駅から遠いですがお部屋の感じがよくて気になります！";
+  const q555 = "ありがとうございます。\nゆっくり見てみます。";
+  t("誘いの1行: 既定 off", !tsunagiViewingLineOn({}) && tsunagiViewingLineOn(on2));
+  t("誘いの1行: TSUNAGI_ONE_PLACE だけ on は今まで通り（q428 は方向そのまま）", replyDirectionWithNoViewing({ direction: dir, customerText: q428, appeal: invite }, on) === dir);
+  t("誘いの1行: on・誘う判定（q556）→ 事実の1行を足す", replyDirectionWithNoViewing({ direction: dir, customerText: q556, appeal: invite }, on2) === dir + TSUNAGI_VIEWING_FACT);
+  t("誘いの1行: on・誘う判定（q555）→ 事実の1行を足す", (replyDirectionWithNoViewing({ direction: dir, customerText: q555, appeal: invite }, on2) ?? "").endsWith(TSUNAGI_VIEWING_FACT));
+  t("誘いの1行: on・誘わない判定 → 足さない（止めの一文のまま）", !(replyDirectionWithNoViewing({ direction: dir, customerText: q174, appeal: none }, on2) ?? "").includes(TSUNAGI_VIEWING_FACT));
+  t("誘いの1行: on・申込を誘う判定 → 足さない", replyDirectionWithNoViewing({ direction: dir, customerText: q556, appeal: { kind: "apply", level: "suggest" } }, on2) === dir);
+  t("誘いの1行: 言い回しは書かない（事実の1行だけ）", !/させて頂きます|いかがでしょう|如何でしょう/.test(TSUNAGI_VIEWING_FACT));
+}
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);
 // 11/18: 2段の尾（TWO_STAGE_ALSO_ANSWER_PLAIN）の止めの句も1か所の判定に従う
