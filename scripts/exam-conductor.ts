@@ -491,7 +491,12 @@ async function addJob(): Promise<void> {
     // 2026-11-10 作業員8b（統括役・試験の統括ブレインの①）: 重なりの知らせ。同じ問題が他の依頼（待ち）・直近24時間に済んだ依頼にあれば1行に出し、
     //   同じスイッチ・同じ問題なら積まない（--force で積む）。弱い所にその問題があれば id と原因も出す。止める EXAM_OVERLAP=off
     if (ids.length && (process.env.EXAM_OVERLAP ?? "").trim().toLowerCase() !== "off") {
-      const hits = findOverlaps(ids, { label, switch: base.switch }, overlapJobs(24));
+      // 2026-12-05 作業員D: 依頼の作業ツリーの commit と時刻（コードを直した後の積み直しは重なりと見ない・exam-overlap.codeChangedSince）
+      const head = (() => { try { const o = execFileSync("git", ["-C", cwd, "log", "-1", "--format=%H %ct"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim().split(" "); return { sha: o[0] || null, atMs: Number(o[1]) * 1000 || null }; } catch { return { sha: null, atMs: null }; } })();
+      if (head.sha) (job as ExamJob & { headCommit?: string }).headCommit = head.sha;
+      const hits = findOverlaps(ids, { label, switch: base.switch, headCommit: head.sha, headCommitAtMs: head.atMs }, overlapJobs(24));
+      const changedHits = hits.filter((h) => h.sameSwitch && h.codeChanged);
+      if (changedHits.length) log(`  重なり: 同じスイッチ・同じ問題 ${[...new Set(changedHits.map((h) => h.id))].join(",")} は済んだ依頼（${[...new Set(changedHits.map((h) => h.label))].join("・")}）の後にコードが変わった＝積み直しとして通す`);
       const weak = weakFor(ids, await weakRows());
       const line = overlapLine(hits, weak);
       if (line) log(`  ${line}`);
