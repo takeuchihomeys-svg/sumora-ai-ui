@@ -8,9 +8,12 @@ import { screeningSensitiveSignal } from "./screening-sensitive";
 import { maskPII } from "./pii-mask";
 import { buildReactionNegatives, REACTION_ATTR_JA, type RxSend, type RxMsg } from "./reaction-negatives";
 import { karteTiersOn, karteTiersOf } from "./karte-tiers";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 type Env = Record<string, string | undefined>;
-export const customerKarteOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.CUSTOMER_KARTE ?? "").trim().toLowerCase() === "on";
+// 2026-12-03 作業員L 2代目（統括役「CUSTOMER_KARTE_TIERS を on にできる所まで」）: カルテ本体は env だけで読んでいた＝本番の env に無く段（yuma・all）でも入れられなかった。
+//   段階で読む（名簿に既定 off・env の on は今まで通り効く）。CUSTOMER_KARTE_TIERS はこれが on の時だけ効く
+export const customerKarteOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("CUSTOMER_KARTE", env, STAGE_OFF);
 export type KarteMsg = { sender: string; text: string | null; created_at: string };
 export type KartePc = { preferences?: string | null; ng_points?: string | null; desired_area?: string | null; floor_plan?: string | null; rent_max?: number | null; initial_cost_limit?: number | null;
   // 2026-12-02 夜 作業員L 2代目（#806 × 条件の段・CUSTOMER_KARTE_TIERS）: 段を列から作る時に使う列（brain-core の pc には既にある）

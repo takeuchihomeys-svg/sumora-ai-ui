@@ -24,7 +24,7 @@ t("off: 欄の名前は今まで通り", /\n- 優先する条件: /.test(karteBl
 
 // on: フォームから第一・第二・NG
 const k = karteOf({ pc: null, msgs: [{ sender: "customer", text: FORM, created_at: at }], nowIso: at, env: ON });
-t("第一にエリアの言葉", /^エリア「京橋行きやすい」「東淀川なども」/.test(k.priorities ?? ""));
+t("第一のエリアは元の言葉（部品だと一部が落ちる・YUMA の「難波駅・梅田駅まで…」）", /^エリア「京橋行きやすいエリア、東淀川なども」/.test(k.priorities ?? ""));
 t("第一に間取り（嬉しい＝第一）", (k.priorities ?? "").includes("間取り「1dkあれば嬉しい」"));
 t("第二に 1k5", (k.second ?? "").includes("間取り「1k5など」"));
 t("譲れない線に和室NG", k.noGo === "設備「和室NG」（NG）");
