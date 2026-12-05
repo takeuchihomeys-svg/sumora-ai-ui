@@ -6095,7 +6095,9 @@ ${note}` : "";
     const checkpointNote = groundTruth.checkpointFacts
       ? `\n${CHECKPOINT_HEADER}\n${groundTruth.checkpointFacts}`
       : "";
-    const resolvedSummary = (customerSummary || autoSummary) + checkpointNote;
+    // 2026-12-05 作業員L 2代目（REPLY_CONDITION_TIERS・既定 off）: 条件の段（第一希望・第二希望）の1行をお客様の概要の後ろに（事実だけ・帖数は書かない・最大1.5秒）
+    const replyTiersNote = isTemplateOptimize ? "" : await (await import("@/app/lib/reply-condition-tiers")).replyConditionTiersNote(supabase as never, conversationId).catch(() => "");
+    const resolvedSummary = (customerSummary || autoSummary) + checkpointNote + replyTiersNote;
     const resolvedSummaryJson = bodySummaryJson ?? fetchedSummaryJson ?? undefined;
     // GAP-3: Cross-table deduplication — dbRules（ai_prompt_rules）と knowledge（ai_reply_knowledge）の
     // 内容重複を除去する。HUMAN-*/FEEDBACK-*がai_prompt_rulesとai_reply_knowledgeの両方に存在する場合、
