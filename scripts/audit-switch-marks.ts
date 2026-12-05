@@ -34,6 +34,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   P4_AREA_OWN_WORDS: "P4 の希望エリアの書き換えを止めるだけ（ブレインの材料ではない・効きはログ P4:area-own-words と scripts/audit-p4-area-own-words.ts・2026-12-05 作業員A）",
   AIX_HEARING_KNOWN_TIERS: "AIX【条件ヒアリング】の導入文の材料の行（ブレインの材料ではない・効きはログ aix:hearing-known-tiers・2026-12-05 作業員A）",
   AIX_CHECK_TIERS: "AIX【物件確認した】の文の材料の行（ブレインの材料ではない・効きはログ aix:check-tiers・2026-12-05 作業員A）",
+  AIX_REC_TIERS_MULTI: "AIX【物件オススメ】の材料の行（ブレインの材料ではない・効きはログ aix:rec-tiers-multi・2026-12-05 作業員A）",
   AIX_REC_TIERS_FROM_LEDGER: "AIX【物件オススメ】の材料の行（ブレインの材料ではない・効きはログ aix:rec-tiers-ledger と C の物差し audit-aix-pickup-text・2026-12-05 作業員A）",
   PICKUP_AUTO_ANALYZE_ALL: "売上サポの行の自動の画像の分析を回す範囲を広げるだけ（ブレインの材料ではない・効きは scripts/audit-pickup-understanding.ts の台所の欄と llm_usage_logs の pickup_image_analysis_auto_wide・2026-12-04 作業員A）",
   COUNTER_KITCHEN_FROM_ANALYSIS: "物件のカウンターキッチンの有無に画像の分析の字を足すだけ（ブレインの材料ではない・効きは scripts/audit-pickup-understanding.ts の counter_kitchen・2026-12-04 作業員A）",

@@ -192,3 +192,55 @@ export async function examTiersDeps(body: unknown, conversationId: unknown): Pro
     return { ...(ct ? { loadTiers: async () => ct } : {}), ...(sent ? { loadSent: async () => sent } : {}) };
   } catch { return undefined; }
 }
+
+/**
+ * 2026-12-05 作業員A（見回り・案2・AIX_REC_TIERS_MULTI 既定 off）: 物件オススメの資料が複数の物件（台帳の物件が2件以上）の時。
+ *   文を作る前には、どの部屋をオススメ（見出し）にするかが決まっていない（見出しは文を作る側が資料から選ぶ）。
+ *   なので1件を当てて選ぶ（誤当ての恐れ）のでなく、資料の物件ごとに「第一の段／第二の段／どの段にも合わない」を並べる（4件まで・数字は書かない）。
+ *   見出しにする部屋がどの段かを文の側が知れる。物件名と号室は資料の字のまま（名前の伏せは要らない＝物件名）
+ */
+export const recTiersMultiOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_REC_TIERS_MULTI", env, STAGE_OFF);
+export type LedgerItemFacts = { name: string; room: string; plan: string; sqm: number | null };
+/** 台帳の物件ごとの間取り・㎡（間取りのある物・4件まで・名前の無い物は外す） */
+export function ledgerItemsFitFacts(ledger: { items?: unknown } | null | undefined, max = 4): LedgerItemFacts[] {
+  const items = Array.isArray(ledger?.items) ? (ledger!.items as Array<{ propertyName?: unknown; roomNumber?: unknown; floorPlan?: unknown; areaSqm?: unknown }>) : [];
+  const out: LedgerItemFacts[] = [];
+  for (const it of items) {
+    const name = typeof it.propertyName === "string" ? it.propertyName.trim() : "";
+    const plan = typeof it.floorPlan === "string" ? it.floorPlan.trim() : "";
+    if (!name || !plan) continue;
+    out.push({ name, room: typeof it.roomNumber === "string" ? it.roomNumber.trim() : "", plan, sqm: typeof it.areaSqm === "number" && it.areaSqm > 0 ? it.areaSqm : null });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+/** 物件ごとの段の1行（段が2つ以上か広さの条件がある時だけ・物件が2件以上の時だけ・数字は書かない） */
+export function recTiersMultiLine(tiers: ConditionTiers | null | undefined, items: ReadonlyArray<LedgerItemFacts>): string {
+  if (!tiers || !Array.isArray(tiers.tiers) || !tiers.tiers.length || items.length < 2) return "";
+  const meaningful = tiers.tiers.length >= 2 || tiers.tiers.some((t) => t.room_jo_min != null || t.floor_area_min != null);
+  if (!meaningful) return "";
+  const bits: string[] = [];
+  for (const it of items) {
+    const fit = tierFitOf(tiers.tiers, { plan: it.plan, sqm: it.sqm });
+    if (fit.codes.length) bits.push(`${it.name}${it.room ? ` ${it.room}` : ""}: ${fit.codes.map((c) => TIER_FIT_JA[c]).join("・")}`);
+  }
+  return bits.length >= 2 ? `\n【資料の物件ごとの条件の段（事実・数字は書かない・見出しにする部屋の段を見る）】${bits.join("／")}` : "";
+}
+/** 複数件の台帳の段の1行（スイッチ off・行がある・お客様が無い・物件が1件以下・失敗は ""） */
+export async function recTiersMultiNote(
+  db: SupabaseClient, customerId: string | null | undefined, ledger: { items?: unknown } | null | undefined, hasPickupRow: boolean,
+  deps?: { loadTiers?: (sb: SupabaseClient, id: string) => Promise<ConditionTiers | null>; env?: Env },
+): Promise<string> {
+  if (!recTiersMultiOn(deps?.env) || hasPickupRow || !customerId) return "";
+  const items = ledgerItemsFitFacts(ledger);
+  if (items.length < 2) return "";
+  try {
+    const loadTiers = deps?.loadTiers ?? (await import("./pickup-tiers-reason")).loadTiersForCustomer;
+    const line = recTiersMultiLine(await loadTiers(db, String(customerId)), items);
+    if (line) console.log(JSON.stringify({ tag: "aix:rec-tiers-multi", items: items.length }));
+    return line;
+  } catch (e) {
+    console.warn("[recommend-rooms-jo] 複数件の段の照らしができなかった（無しで続ける）:", e instanceof Error ? e.message : String(e));
+    return "";
+  }
+}

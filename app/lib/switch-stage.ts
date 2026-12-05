@@ -153,6 +153,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "P4_AREA_OWN_WORDS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（竹内さん 12/05 最優先）: P4 の抜き出した希望エリアの地名がお客様のその発言の字に無い（前のスタッフの物件の文の地名）時は希望エリアを書き換えない（路線・地域の言い方は止めない）
   { name: "AIX_HEARING_KNOWN_TIERS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（竹内さん 12/05 未明）: 条件ヒアリングの導入文の材料に、お客様がもう伝えてくれた条件の項目の名前だけ（condition-tiers の部品・値は書かない）
   { name: "AIX_CHECK_TIERS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（竹内さん 12/05 未明）: 物件確認した の持ち込み物件が条件の第何の段に合うか（送った画像の読みの間取り・㎡を tierFitOf に・数字は書かない）
+  { name: "AIX_REC_TIERS_MULTI", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（案2）: 物件オススメの資料が複数の物件の時、台帳の物件ごとに条件の段（第一・第二・合わない）を並べる（1件を当てない・数字は書かない）
   { name: "AIX_REC_TIERS_FROM_LEDGER", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（竹内さん 12/05 未明「AIX ツールもちゃんと連携」）: 売上サポの行が無い物件オススメに、押下で読んだ台帳の間取り・㎡を条件の段（第一・第二）に照らした1行（数字は書かない）
   { name: "AIX_DICTIONARY_FULL", defaultStage: { kind: "off" } }, // 2026-12-04 作業員A（台帳 #688 の続き）: AIX の辞書の1行に使う時（aix-catalog の when）を足し、前提だけの6種類（代表に確認・追いかけ・安さの説明・費用の内訳・保証会社・全力サポート）も出す（印 aix_dictionary）
   { name: "PICKUP_AUTO_ANALYZE_ALL", defaultStage: { kind: "off" } }, // 2026-12-04 作業員A（竹内さんの決め 12/04 朝）: 希望が無いお客様の売上サポの行も、資料の字で台所（カウンターキッチンの有無・コンロ）が決まっていなければ自動の画像の分析を回す（1日 PICKUP_AUTO_ANALYZE_ALL_DAILY_MAX・既定 60行・名札 pickup_image_analysis_auto_wide）

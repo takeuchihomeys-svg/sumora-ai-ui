@@ -2,7 +2,7 @@
 // 2026-12-05 作業員A（AIX_REC_TIERS_FROM_LEDGER 既定 off）: 売上サポの行が無い物件オススメに、台帳の間取り・㎡を条件の段に照らした1行
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { recTiersFromLedgerNote, ledgerFitFacts, recTiersFromLedgerOn, examTiersDeps } from "../recommend-rooms-jo";
+import { recTiersFromLedgerNote, ledgerFitFacts, recTiersFromLedgerOn, examTiersDeps, recTiersMultiNote, recTiersMultiLine, ledgerItemsFitFacts, recTiersMultiOn } from "../recommend-rooms-jo";
 import type { ConditionTiers } from "../condition-tiers";
 
 let ok = 0, ng = 0;
@@ -36,8 +36,18 @@ const db = {} as never;
     const notTest = await examTiersDeps(body, "00000000-0000-0000-0000-000000000000");
     return !off && !!on?.loadTiers && (await on.loadTiers(db, "x")) === TIERS && !!on.loadSent && (await on.loadSent("c"))[0].property_name === "X" && !notTest;
   });
+  // 2026-12-05 案2（AIX_REC_TIERS_MULTI）: 資料が複数の物件（30日の実物: 同じ建物の4部屋 1K・1DK×3）
+  const MULTI = { items: [{ propertyName: "ガレリアX", roomNumber: "103", floorPlan: "1K", areaSqm: 28.38 }, { propertyName: "ガレリアX", roomNumber: "102", floorPlan: "1DK", areaSqm: 28.38 }, { propertyName: "", floorPlan: "1LDK" }] };
+  await t("複数件: 既定 off・物件ごとに段を並べる（名前の無い物は外す・数字なし）", async () => {
+    const l = await recTiersMultiNote(db, "pc", MULTI, false, { loadTiers: async () => TIERS, env: { AIX_REC_TIERS_MULTI: "on" } });
+    return !recTiersMultiOn({}) && l.includes("ガレリアX 103: ") && l.includes("ガレリアX 102: 第二の段に合う") && ledgerItemsFitFacts(MULTI).length === 2 && !/d+(?:帖|㎡)/.test(l);
+  });
+  await t("複数件: 1件だけ・off・行がある時は出さない（1件は今の照らしの道）", async () =>
+    recTiersMultiLine(TIERS, ledgerItemsFitFacts({ items: [MULTI.items[0]] })) === "" &&
+    (await recTiersMultiNote(db, "pc", MULTI, false, { loadTiers: async () => TIERS, env: {} })) === "" &&
+    (await recTiersMultiNote(db, "pc", MULTI, true, { loadTiers: async () => TIERS, env: { AIX_REC_TIERS_MULTI: "on" } })) === "");
   const route = readFileSync(join(__dirname, "..", "..", "api", "aix", "action", "route.ts"), "utf8");
-  await t("配線: 物件オススメの文の材料（台帳の事実の行の後）・読み終わっている台帳だけ", () => route.includes("${recLedgerFactsNote}${recTiersLedgerNote}") && route.includes("recTiersFromLedgerNote(supabase, resolvedPCID ? String(resolvedPCID) : null, (await import(\"@/app/lib/property-facts-line\")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0, await (await import(\"@/app/lib/recommend-rooms-jo\")).examTiersDeps(body, conversationId))"));
+  await t("配線: 物件オススメの文の材料（台帳の事実の行の後）・読み終わっている台帳だけ", () => route.includes("${recLedgerFactsNote}${recTiersLedgerNote}") && route.includes(".recTiersMultiNote(supabase, resolvedPCID ? String(resolvedPCID) : null,") && route.includes("recTiersFromLedgerNote(supabase, resolvedPCID ? String(resolvedPCID) : null, (await import(\"@/app/lib/property-facts-line\")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0, await (await import(\"@/app/lib/recommend-rooms-jo\")).examTiersDeps(body, conversationId))"));
   console.log(`rec-tiers-ledger: ${ok} OK / ${ng} NG`);
   if (ng) process.exit(1);
 })();
