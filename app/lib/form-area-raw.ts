@@ -52,6 +52,8 @@ export function keepFormAreaRaw(parsed: Record<string, unknown>, formText: strin
 import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
 import { stationsOfWard as stationsOfWardNarrow, stationsInText, wardsInText, wardOfStation } from "./osaka-geo";
 import { stationsOfWardWide } from "./area-phrases-more";
+import { areaSearchRange } from "./area-search-range";
+import { buildConditionTiers } from "./condition-tiers";
 /** 区・市の駅（作業員D 12/05: 区の表に無い駅＝長田・寝屋川市・香里園 等も、一番近い区・市の中心 4km 以内で引く） */
 const stationsOfWard = (w: string): string[] => stationsOfWardWide(w, stationsOfWardNarrow, wardOfStation);
 import { areaNoteFp } from "./area-note-fresh";
@@ -141,6 +143,17 @@ export function withExplicitPlaces(range: { tokens: string[]; mode: "station" | 
   const add = mode === "station" ? [...st.map(sta), ...wd.flatMap((w) => stationsOfWard(w)).map(sta)] : wd.map(short);
   const tokens = [...new Set([...base, ...add])];
   return tokens.length ? { tokens, mode } : null;
+}
+/** 受信の時の範囲（作業員D の areaSearchRange・12/05「受信の時はこれを使う」）: 駅がある時は 駅＋区の中の駅（区は駅に直す）、駅が無く区だけの時は区 */
+export function areaRangeForWrite(areaText: string | null | undefined, env?: Env): { stations: string[]; wards: string[] } | null {
+  const r = areaSearchRange(areaText, env);
+  // 条件の段の form の読み（「北新地にアクセスがいい（出来ればミナミも）」の行きやすいの範囲）も足す＝どちらかが読めた駅は落とさない（C の正解の束 ap27）
+  const t = buildConditionTiers({ form: { area: String(areaText ?? "") }, env: { ...(env ?? (typeof process !== "undefined" ? process.env : {})), PROPERTY_CONDITION_TIERS: "on" } });
+  const st = [...new Set([...r.stations, ...(t?.area?.stations ?? [])])];
+  const wd = [...new Set([...r.wards, ...(t?.area?.wards ?? [])])];
+  if (st.length) return { stations: [...st, ...r.wardStations], wards: wd };
+  if (wd.length) return { stations: [], wards: wd };
+  return null;
 }
 /** 受信の所の1行用: スイッチが on で、埋まったフォームの⑤に言い方がある時だけ、desired_area を具体的な範囲にし area_mode を合わせ、desired_area_note に意味を書く。
  *  範囲が読めない時は何もしない（今まで通り＝言い方を列に入れない FORM_AREA_RAW_KEEP の物も戻す） */

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { withExplicitPlaces, areaNoteOf, areaRangeOf, areaWordOf, phraseMeaningOf, keepFormAreaNote, formAreaNoteOn } from "../form-area-raw";
+import { areaRangeForWrite, withExplicitPlaces, areaNoteOf, areaRangeOf, areaWordOf, phraseMeaningOf, keepFormAreaNote, formAreaNoteOn } from "../form-area-raw";
 import { buildConditionTiers } from "../condition-tiers";
 import { analyzeSumoraForm } from "../condition-format";
 import { STAGED_SWITCHES } from "../switch-stage";
@@ -50,7 +50,7 @@ t("フォームでない文は何もしない", !keepFormAreaNote(notForm, "京�
 
 // 配線（受信・列・画面）
 const wh = readFileSync(join(__dirname, "..", "line-webhook-text.ts"), "utf8");
-t("受信: 埋まったフォームの時だけ keepFormAreaNote（条件の段で範囲）", /const areaNoteKept = deterministicForm && keepFormAreaNote\(parsed, text, undefined, \(ft\) => \{ const v = analyzeSumoraFormForArea\(ft\); const t = buildConditionTiersForArea\(\{ form: v\.values, env: \{ \.\.\.process\.env, PROPERTY_CONDITION_TIERS: "on" \} \}\)/.test(wh));
+t("受信: 埋まったフォームの時だけ keepFormAreaNote（範囲は areaSearchRange）", wh.includes("const areaNoteKept = deterministicForm && keepFormAreaNote(parsed, text, undefined, (ft) => areaRangeForWrite(analyzeSumoraFormForArea(ft).values.area));"));
 t("受信: desired_area_note を列に書く・area_mode は範囲を書いた時だけ", wh.includes(`"desired_area", "desired_area_note", `) && /if \(areaNoteKept && \(parsed\.area_mode === "station" \|\| parsed\.area_mode === "ward"\)\) parsedFields\.area_mode = parsed\.area_mode;/.test(wh));
 const mig = readFileSync(join(__dirname, "..", "..", "api", "migrate-schema", "route.ts"), "utf8");
 t("migrate-schema に列", mig.includes("ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS desired_area_note TEXT;"));
@@ -99,5 +99,14 @@ t("受信: 指紋も列に書く", wh.includes(`"desired_area", "desired_area_no
   let t0 = Date.now(); readAreaPhrases(many); const ms1 = Date.now() - t0;
   t0 = Date.now(); buildConditionTiers({ columns: { desired_area: many } as never, env: { ...process.env, PROPERTY_CONDITION_TIERS: "on" } }); const ms2 = Date.now() - t0;
   t(`駅を${many.split("・").length}個並べた列: readAreaPhrases ${ms1}ms・条件の段 ${ms2}ms（どちらも 2秒未満）`, many.split("・").length >= 55 && ms1 < 2000 && ms2 < 2000);
+}
+{
+  // 受信の範囲（areaSearchRange）: C の正解の束の ap16・ap19（書いてある駅・市）も範囲になる・区だけは区
+  const a16 = areaRangeForWrite("大阪市西区(本町駅、阿波座駅、堺筋本町駅など)", ON);
+  t("ap16: 書いてある駅も範囲", !!a16 && a16.stations.includes("本町") && a16.stations.includes("阿波座"));
+  const a19 = areaRangeForWrite("東大阪や寝屋川などもエリア増やして大丈夫です", ON);
+  t("ap19: 市は駅か区で範囲になる", !!a19 && (a19.stations.length > 0 || a19.wards.length > 0));
+  const aw = areaRangeForWrite("福島区近辺", ON);
+  t("区だけ: 駅が無ければ区（ward）か区の駅", !!aw);
 }
 console.log(`form-area-note ok ${n}`);
