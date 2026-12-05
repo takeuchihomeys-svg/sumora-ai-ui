@@ -99,8 +99,9 @@ export function promiseWide3KindOf(clause: string): "pickup" | "estimate" | null
   const t = String(clause ?? "").normalize("NFKC");
   if (/御?見積(?:り|もり|書)?(?:し|を|して)?(?:お送り|送らせ)させて(?:頂|いただ)|御?見積(?:り|もり)?させて(?:頂|いただ)き/.test(t)) return "estimate";
   if (/(?:写真|動画|資料|書類)/.test(t)) return null;
-  if (/探させて(?:頂|いただ)き/.test(t) && /(?:お部屋|物件|全域|周辺|エリア|見つかるまで|並行して)/.test(t)) return "pickup";
-  if (/(?:候補|ご?条件)に加えさせて(?:頂|いただ)き/.test(t)) return "pickup";
+  // 2026-12-05 作業員L 2代目（q077 の悪化・統括役の決め (B)）: 「探させて頂きました」「加えさせて頂きました」（済んだ形）は約束として拾わない
+  if (/探させて(?:頂|いただ)き(?!まし)/.test(t) && /(?:お部屋|物件|全域|周辺|エリア|見つかるまで|並行して)/.test(t)) return "pickup";
+  if (/(?:候補|ご?条件)に加えさせて(?:頂|いただ)き(?!まし)/.test(t)) return "pickup";
   return null;
 }
 export function promiseDropKindOf(text: string, env?: Env): PdKind | null {
@@ -182,6 +183,9 @@ export const PROMISE_OPEN_ENDED_RE = /(?:新着|募集)[^。！!？?\n]{0,8}(?:�
 export function promiseOpenEnded(text: string | null | undefined): boolean {
   return PROMISE_OPEN_ENDED_RE.test(promiseClausesOf(String(text ?? "")));
 }
+// 2026-12-05 作業員L 2代目（q077 の悪化・統括役の決め (A)）: PROMISE_KIND_WIDE3 の時、探す約束は後のこちらの「探した結果の報告」（手打ちでも AIX の文でも・q077 は AIX の文）でも閉じる
+//   （「改めて探させて頂きましたが…見つかりませんでした」。報告の後の「引き続き…次第お送り」は新着待ちの約束＝期日超えにしない）
+export const PICKUP_SEARCHED_RE = /探させて(?:頂|いただ)きました|お探し(?:させて(?:頂|いただ)き|致し|いたし|し)ました|(?:見つかり|見当たり)ませんでした|ご紹介(?:出来|でき)るお部屋(?:が|は)(?:ございませんでした|ありませんでした)/;
 const PICKUP_SENT_RE = /新着で出(?:た|ました)?|オススメ出来るお部屋(?:と|に)なります|お部屋(?:を)?お送りさせて頂きました|(?:こちらの)?お部屋如何でしょうか/;
 const ESTIMATE_SENT_RE = /(?:御見積書|お見積(?:もり|り)?書?)(?:と)?(?:なります|になります|お送りさせて頂きました|お送り致しました|送らせて頂きました|添付)/;
 export type PromiseEvidence = { msgs: ReadonlyArray<PdMsg>; aix: ReadonlyArray<PdAix>; sent: ReadonlyArray<PdSent> };
@@ -244,6 +248,7 @@ export function promiseFulfilledBy(promise: { at: string; kind: PromiseKindName;
   // 2026-11-21 作業員N の確かめ（a260169b）: グループに出た物件を、竹内さんが LINE で手で送った番（AIX も送付の記録も無い）。
   //   こちらの手打ちの文に「新着で出」「オススメ出来るお部屋となります」「こちらのお部屋如何でしょうか」等があれば果たした（画像だけは数えない）
   if (promise.kind === "pickup") for (const m of ev.msgs) if (m.sender === "staff" && !m.is_aix_generated && after(m.created_at) && PICKUP_SENT_RE.test(String(m.text ?? "").normalize("NFKC"))) cands.push({ by: "staff_text", at: m.created_at });
+  if (promise.kind === "pickup" && promiseKindWide3On(o.env)) for (const m of ev.msgs) if (m.sender === "staff" && after(m.created_at) && PICKUP_SEARCHED_RE.test(String(m.text ?? "").normalize("NFKC"))) cands.push({ by: m.is_aix_generated ? "aix_text:searched" : "staff_text:searched", at: m.created_at });
   // 穴3（作業員N）: 見積を確認の結果の AIX（物件確認した）に同封した番＝こちらの AIX の文に「御見積書」「初期費用」があれば果たした
   if (promise.kind === "estimate") for (const m of ev.msgs) if (m.sender === "staff" && m.is_aix_generated && after(m.created_at) && /御見積書|お見積(?:もり|り)?書?|初期費用/.test(String(m.text ?? "").normalize("NFKC"))) cands.push({ by: "aix_text", at: m.created_at });
   return cands.sort((x, y) => x.at.localeCompare(y.at))[0] ?? null;
