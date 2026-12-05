@@ -197,7 +197,9 @@ export function readAreaPhrases(text: string | null | undefined): AreaPhraseHit[
     hits.push({ kind: "ride_minutes", phrase: m[0], base: bases, stations: [...new Set([...bases, ...st])], wards: [], why: `市内に電車で${n}分＝梅田・なんばのどちらからでも（竹内さんの決め 12/02）` });
   }
   // ⑬（竹内さんの決め 12/02 夕）「野田阪神駅・住之江駅へ乗り換え1回で行けるところ」「谷町四丁目に乗り換え一回以内」＝時間の上限なしで乗り換え1回までの駅（L2 station-direct.stationsWithinTransfers）
-  for (const m of raw.matchAll(/((?:[^\s、,/／()（）]{1,10}?(?:駅)?\s*[・と]\s*)*[^\s、,/／()（）]{1,10}?)(?:駅)?\s*(?:へ|に|まで|から)?\s*(?:は)?\s*乗り?換え?\s*(?:1|１|一)\s*回(?:以内|まで)?/g)) {
+  // 2026-12-05 作業員D: 旧の正規表現（入れ子の繰り返し）は駅を「・」で長く並べた文で指数的に遅くなった（100字で18秒・380字の列では終わらない＝
+  //   PROPERTY_CONDITION_TIERS=all の本番で条件の段を作る所が CPU で固まる）。「乗り換え1回」を先に探して前を読む形にした（答えは旧と同じ・transfer1Matches）
+  for (const m of transfer1Matches(raw)) {
     const i = m.index ?? 0;
     if (used(i, m[0].length)) continue;
     const bases = [...new Set(m[1].split(/[・と]/).map((w) => w.trim()).filter(Boolean).flatMap((w) => basesOf(w)))];
@@ -228,6 +230,54 @@ export function readAreaPhrases(text: string | null | undefined): AreaPhraseHit[
   }
   return hits;
 }
+/** ⑬ の旧の正規表現（試験で新旧を比べるためだけに残す・本番では使わない＝長い並びで指数的に遅い） */
+export const TRANSFER1_OLD_RE = /((?:[^\s、,/／()（）]{1,10}?(?:駅)?\s*[・と]\s*)*[^\s、,/／()（）]{1,10}?)(?:駅)?\s*(?:へ|に|まで|から)?\s*(?:は)?\s*乗り?換え?\s*(?:1|１|一)\s*回(?:以内|まで)?/g;
+const TRANSFER1_TAIL_RE = /乗り?換え?\s*(?:1|１|一)\s*回(?:以内|まで)?/g;
+/**
+ * ⑬「A駅・B駅へ乗り換え1回」の一致（答えは TRANSFER1_OLD_RE と同じ・指数的に遅くならない形）。
+ *   旧の正規表現は、一致できない始まりの位置ごとに語の分け方を全部試すので、駅を「・」で長く並べた文で止まらなくなる。
+ *   → 「乗り換え1回」を先に探し、その前で旧の一致が始まれる一番左（区切り＝空白・読点・括弧・／の後ろで、10字を超える語の後ろ。
+ *     旧の {1,10}? は語の途中から始まれるので、長い語はその終わりの10字から）を数え、そこから数字だけ手前から旧の正規表現をその位置に固定して当てる。
+ *   違い: 旧は「乗り換え1回」が区切り無しで2つ続く時に1つの長い一致にした（貪欲）。新は1つずつ（実物の文には無い形）
+ */
+export function transfer1Matches(raw: string): Array<{ 0: string; 1: string; index: number }> {
+  const out: Array<{ 0: string; 1: string; index: number }> = [];
+  let floor = 0;
+  // 空白は「・」「と」の後ろなら旧でも並びが続く（\s*）ので区切りに数えない（始まりの下の限りを数えるだけ・答えは旧の正規表現をその位置に当てて決める）
+  const SEP = /[、,/／()（）]/;
+  for (const t of raw.matchAll(TRANSFER1_TAIL_RE)) {
+    const k = t.index ?? 0;
+    if (k < floor) continue;
+    const end = k + t[0].length;
+    // 旧の一致の後ろ（駅・助詞・空白）を外した所から、区切りまで戻る（「…までに 乗り換え1回」の空白は旧でも後ろの側）
+    const sfx = raw.slice(floor, k).match(/(?:駅)?\s*(?:へ|に|まで|から)?\s*(?:は)?\s*$/);
+    let segStart = k - (sfx ? sfx[0].length : 0);
+    while (segStart > floor && !SEP.test(raw[segStart - 1])) segStart--;
+    const seg = raw.slice(segStart, k);
+    const words = seg.split(/(?<=[・と])/);
+    let lo = segStart;
+    for (let j = words.length - 1; j >= 0; j--) {
+      const w = words[j];
+      const core = j === words.length - 1 ? w.replace(/(?:駅)?\s*(?:へ|に|まで|から)?\s*(?:は)?\s*$/, "") : w.replace(/(?:駅)?\s*[・と]\s*$/, "");
+      const wStart = segStart + words.slice(0, j).join("").length;
+      if (core.length <= 10) { lo = wStart; continue; }
+      lo = wStart + core.length - 10;
+      break;
+    }
+    const hay = raw.slice(0, end);
+    for (let p = Math.max(segStart, lo - 12); p < k; p++) {
+      const re = new RegExp(TRANSFER1_OLD_RE.source, "y");
+      re.lastIndex = p;
+      const m = re.exec(hay);
+      if (!m) continue;
+      out.push({ 0: m[0], 1: m[1], index: p });
+      floor = p + m[0].length;
+      break;
+    }
+  }
+  return out;
+}
+
 /** 起点の語が無い言い方（「…周辺、車で30分」）は、前の節の一番後ろの駅・地名を起点にする */
 function baseBefore(raw: string, idx: number): string[] {
   const words = raw.slice(0, idx).split(/[、,，。・\s／/()（）]+/).map((w) => w.replace(/(?:なので|ので|だから|ですが|で|が|は|に|も)$/, "").replace(/(?:駅)?(?:の)?(?:周辺|付近|辺り|あたり|近辺|エリア)$/, "").trim()).filter(Boolean);
