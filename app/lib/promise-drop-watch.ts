@@ -248,7 +248,8 @@ export function promiseFulfilledBy(promise: { at: string; kind: PromiseKindName;
   // 2026-11-21 作業員N の確かめ（a260169b）: グループに出た物件を、竹内さんが LINE で手で送った番（AIX も送付の記録も無い）。
   //   こちらの手打ちの文に「新着で出」「オススメ出来るお部屋となります」「こちらのお部屋如何でしょうか」等があれば果たした（画像だけは数えない）
   if (promise.kind === "pickup") for (const m of ev.msgs) if (m.sender === "staff" && !m.is_aix_generated && after(m.created_at) && PICKUP_SENT_RE.test(String(m.text ?? "").normalize("NFKC"))) cands.push({ by: "staff_text", at: m.created_at });
-  if (promise.kind === "pickup" && promiseKindWide3On(o.env)) for (const m of ev.msgs) if (m.sender === "staff" && after(m.created_at) && PICKUP_SEARCHED_RE.test(String(m.text ?? "").normalize("NFKC"))) cands.push({ by: m.is_aix_generated ? "aix_text:searched" : "staff_text:searched", at: m.created_at });
+  // 2026-12-06 作業員L 2代目（統括役の決め・地図づくりの仕分け）: PROMISE_KIND_WIDE（既定 off）も q077 と同じ「探した結果の報告」で閉じる（WIDE も q077 の約束を拾うため）
+  if (promise.kind === "pickup" && (promiseKindWide3On(o.env) || promiseKindWideOn(o.env))) for (const m of ev.msgs) if (m.sender === "staff" && after(m.created_at) && PICKUP_SEARCHED_RE.test(String(m.text ?? "").normalize("NFKC"))) cands.push({ by: m.is_aix_generated ? "aix_text:searched" : "staff_text:searched", at: m.created_at });
   // 穴3（作業員N）: 見積を確認の結果の AIX（物件確認した）に同封した番＝こちらの AIX の文に「御見積書」「初期費用」があれば果たした
   if (promise.kind === "estimate") for (const m of ev.msgs) if (m.sender === "staff" && m.is_aix_generated && after(m.created_at) && /御見積書|お見積(?:もり|り)?書?|初期費用/.test(String(m.text ?? "").normalize("NFKC"))) cands.push({ by: "aix_text", at: m.created_at });
   return cands.sort((x, y) => x.at.localeCompare(y.at))[0] ?? null;
