@@ -41,3 +41,103 @@ export function keepFormAreaRaw(parsed: Record<string, unknown>, formText: strin
   parsed.desired_area = raw;
   return true;
 }
+
+// ─── 2026-12-05 作業員L 2代目（統括役の頼み・竹内さん 12/05 昼「今から」・物件検索の優先）: エリアの列は駅・区だけ、意味は別の欄に ───
+//   FORM_AREA_RAW_KEEP は元の言葉をそのまま desired_area に入れるので、拡張の語の分け方（parseAreaTokens）で「京橋行きやすい」「も」が余計な語になる。
+//   FORM_AREA_NOTE（段階で読む・既定 off）の時は、埋まったフォームの⑤に言い方がある時だけ:
+//     desired_area      … 拡張が読む列。駅・区・線の語だけを「・」でつなぐ（「京橋・東淀川」）
+//     desired_area_note … 意味の欄（新しい列）。元の言葉に、言い方の読み（area-phrases の why の「＝」の後）を括弧で添える
+//                         （「京橋行きやすいエリア（乗り換え無しの電車15分）・東淀川なども」）。拡張は読まない・返信の材料（formatConditions）にも入れない
+//   読みは area-phrases.readAreaPhrases（条件の段と同じ決定論）。言い方が1つも読めない時は null（今まで通り）
+import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
+import { stationsOfWard } from "./osaka-geo";
+import { areaNoteFp } from "./area-note-fresh";
+export const formAreaNoteOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("FORM_AREA_NOTE", env, STAGE_OFF);
+/** 語の後ろのつなぎ・言い方（駅・区の名前だけを残す） */
+const AREA_TAIL_RE = /(?:(?:など|なんか|とか)?も|でも|(?:も)?検討(?:可|します)?|(?:が)?(?:良い|いい|希望)|エリア|周辺|付近|辺り|あたり|沿線|沿い|近辺|圏内|以内|(?:に|へ)?(?:行きやす|出やす|通いやす)(?:い|く)?(?:所|ところ|場所)?|方面)$/;
+/** それだけでは場所でない節（前の節の言い方の続き）: 「乗り換えなし」「15分以内」「電車で」 */
+const MODIFIER_ONLY_RE = /^(?:乗り?換え?(?:なし|無し|不要|1回(?:まで)?)|電車で?|[0-9０-９]{1,3}分(?:以内|圏内|くらい|程度|まで)?|徒歩[0-9０-９]{0,3}分?(?:以内)?|出来れば|できれば)$/;
+export function areaWordOf(seg: string): string {
+  let s = seg.normalize("NFKC").trim();
+  for (let i = 0; i < 4; i++) { const t = s.replace(AREA_TAIL_RE, "").trim(); if (t === s) break; s = t; }
+  return s;
+}
+/** 言い方の読み（why の「＝」の後・括弧の前）: 「京橋へ通いやすい＝乗り換え無しの電車15分（竹内さんの決め 26）」→「乗り換え無しの電車15分」 */
+export function phraseMeaningOf(h: Pick<AreaPhraseHit, "why">): string {
+  const w = String(h.why ?? "");
+  const i = w.indexOf("＝");
+  return (i >= 0 ? w.slice(i + 1) : w).replace(/（[^）]*）\s*$/, "").trim();
+}
+/** 純関数: エリアの元の言葉 → 拡張が読む列（駅・区だけ）と意味の欄。言い方が読めない時は null */
+export function areaNoteOf(raw: string | null | undefined): { tokens: string; note: string } | null {
+  const text = String(raw ?? "").normalize("NFKC").trim();
+  if (!text) return null;
+  const hits = readAreaPhrases(text);
+  if (!hits.length) return null;
+  // 括弧の中（「東成区付近(駅だと鶴橋、玉造…)」）では分けない
+  const segs: string[] = [];
+  {
+    let depth = 0, cur = "";
+    for (const ch of text) {
+      if ("(（".includes(ch)) depth++;
+      if (")）".includes(ch)) depth = Math.max(0, depth - 1);
+      if (depth === 0 && /[、,，・/／\n\s]/.test(ch)) { if (cur.trim()) segs.push(cur.trim()); cur = ""; } else cur += ch;
+    }
+    if (cur.trim()) segs.push(cur.trim());
+  }
+  const tokens: string[] = [];
+  const notes: string[] = [];
+  const used = new Set<AreaPhraseHit>();
+  for (const seg of segs) {
+    if (MODIFIER_ONLY_RE.test(seg) && notes.length) { notes[notes.length - 1] = notes[notes.length - 1].replace(/（([^）]*)）$/, (_m, x) => `（${x}）`) + `・${seg}`; continue; }
+    const hit = hits.find((h) => !used.has(h) && (seg.includes(h.phrase) || (h.phrase.includes(seg) && seg.length >= 2)));
+    if (hit) {
+      used.add(hit);
+      const words = hit.base.length ? hit.base : [areaWordOf(seg)].filter(Boolean);
+      for (const w of words) if (!tokens.includes(w)) tokens.push(w);
+      const mean = phraseMeaningOf(hit);
+      notes.push(mean ? `${seg}（${mean}）` : seg);
+      continue;
+    }
+    const w = areaWordOf(seg);
+    if (w && !MODIFIER_ONLY_RE.test(w) && !tokens.includes(w)) tokens.push(w);
+    notes.push(seg);
+  }
+  if (!used.size || !tokens.length) return null;
+  return { tokens: tokens.join("・"), note: notes.join("・") };
+}
+/**
+ * 竹内さんの方針（12/05 昼「範囲を読み取って条件欄に入れる・拡張を複雑にしない」）: 拡張が読む列には、条件の段（condition-tiers の area・area-want）が
+ *   読んだ具体的な範囲を入れる。範囲の読みは条件の段の1つだけ（ここでは作らない・buildConditionTiers を呼ぶだけ）。
+ *   作業員D が拡張（popup.js・area-token.js）を読んだ決まり（12/05）:
+ *   ・リアプロの拡張は駅か地域のどちらか1つで検索する（駅モードは区を足さない）＝駅と区を同じ列に混ぜない。area_mode を一緒に書く（DB の値が先に効く）
+ *   ・駅の範囲がある時は駅だけ（足した区は、条件の段がその区の駅に直して stations に入れている）・area_mode=station
+ *   ・駅には必ず「駅」を付ける（area-token.js は「市・区で終わる語」を地域と見る＝「守口市」が落ちる。parseAreaTokens は「駅」を外して読む）
+ *   ・駅が無く区だけの時は区の名前（「大阪市」「堺市」を外す）・area_mode=ward
+ */
+export function areaRangeOf(area: { stations: ReadonlyArray<string>; wards: ReadonlyArray<string> } | null | undefined): { tokens: string[]; mode: "station" | "ward" } | null {
+  if (!area) return null;
+  const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))];
+  // 足した区（「東淀川なども」）は、その区の駅に直して並べる（駅と区を混ぜない・作業員D 12/05・osaka-geo.stationsOfWard）
+  if (area.stations.length) return { tokens: uniq([...area.stations, ...area.wards.flatMap((w) => stationsOfWard(w))].map((s) => (s.endsWith("駅") ? s : s + "駅"))), mode: "station" };
+  if (area.wards.length) return { tokens: uniq(area.wards.map((w) => w.replace(/^(?:大阪市|堺市)/, ""))), mode: "ward" };
+  return null;
+}
+/** 受信の所の1行用: スイッチが on で、埋まったフォームの⑤に言い方がある時だけ、desired_area を具体的な範囲にし area_mode を合わせ、desired_area_note に意味を書く。
+ *  範囲が読めない時は何もしない（今まで通り＝言い方を列に入れない FORM_AREA_RAW_KEEP の物も戻す） */
+export function keepFormAreaNote(parsed: Record<string, unknown>, formText: string | null | undefined, env?: Env, rangeOf?: (formText: string) => { stations: string[]; wards: string[] } | null): boolean {
+  if (!formAreaNoteOn(env)) return false;
+  const raw = formAreaRaw(formText);
+  if (!raw) return false;
+  const r = areaNoteOf(raw);
+  if (!r) return false;
+  let range: ReturnType<typeof areaRangeOf> = null;
+  try { range = areaRangeOf(rangeOf ? rangeOf(String(formText ?? "")) : null); } catch { range = null; }
+  if (!range?.tokens.length) return false;
+  parsed.desired_area = range.tokens.join("・");
+  parsed.area_mode = range.mode;
+  parsed.desired_area_note = r.note;
+  // 書いた時の desired_area の指紋（後で別の道が書き換えたら、画面のチップと API の area_mode を止める・area-note-fresh）
+  parsed.desired_area_note_fp = areaNoteFp(parsed.desired_area as string);
+  return true;
+}

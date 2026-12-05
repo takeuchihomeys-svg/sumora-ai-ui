@@ -4847,6 +4847,13 @@ COMMENT ON COLUMN property_customers.parent_customer_id IS '2つ目の探し物�
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS requirement_strength JSONB;
 COMMENT ON COLUMN property_customers.requirement_strength IS '要望の強さ {move_in|pet|rent_max|area: {strength: must|strong|nice, evidence, at}}。絶対に合わない物件は判定で外す候補（送らない）';
 
+-- 2026-12-05 作業員L 2代目（竹内さんの方針 12/05 昼「行きやすい等は範囲を読み取って条件欄に入れる」・FORM_AREA_NOTE 既定 off）:
+--   拡張が読む desired_area には範囲（駅・区）だけ、元の言い方と読み（「京橋行きやすいエリア（乗り換え無しの電車15分）」）はこの欄に。拡張・返信の材料は読まない
+ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS desired_area_note TEXT;
+ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS desired_area_note_fp TEXT;
+COMMENT ON COLUMN property_customers.desired_area_note IS 'エリアの元の言い方と読み（スタッフの条件欄に出すだけ）。拡張が読む desired_area は範囲の駅・区だけ（FORM_AREA_NOTE）';
+COMMENT ON COLUMN property_customers.desired_area_note_fp IS 'desired_area_note を書いた時の desired_area の指紋（area-note-fresh.areaNoteFp）。今の desired_area と違えば意味の欄を出さず API は area_mode を返さない';
+
 -- 2026-10-06 ⑫ 竹内「名前間違えているの絶対にいれない…お客さん毎に名前決まったら固定していたらこんなミス起きない」（あ・「森本様」）:
 --   会話の固定の呼び名。スタッフ（人）が冒頭で2回以上呼んだ名前で自動で入る（address-name-server）・スタッフが画面で直せる。
 --   生成（返信・AIX）はこの名前だけを呼び名に使い、出口（call-name-guard）で別の名前の呼びかけを直す

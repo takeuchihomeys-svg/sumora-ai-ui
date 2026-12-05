@@ -35,6 +35,13 @@ export async function GET(req: NextRequest) {
   }
 
   const { customer: c, sentHistory, areaKnowledge } = ctx;
+  // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE・統括役の決め）: 範囲を書いた後に desired_area が変わった行は area_mode を返さない（auto＝拡張の自動の補正）。
+  //   列がまだ無い・読めない時は今まで通り（別の小さな読み・失敗は飛ばす）
+  let areaModeOut: string = c.areaMode ?? "auto";
+  try {
+    const { data: nr, error: ne } = await supabase.from("property_customers").select("desired_area, area_mode, desired_area_note, desired_area_note_fp").eq("id", customerId).maybeSingle();
+    if (!ne && nr && (await import("@/app/lib/area-note-fresh")).areaNoteStale(nr as never)) areaModeOut = "auto";
+  } catch { /* 今まで通り */ }
 
   // ── Step 2: resolve-area でフル解決（station_names / city_codes / route_ids）──
   let resolvedArea = null;
@@ -48,7 +55,7 @@ export async function GET(req: NextRequest) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // 2026-10-02 ⑯ 条件欄（「タクシーで帰宅してもそこまでかからない」）も渡す＝resolve-area が決定論の area_plan を作る
-        body: JSON.stringify({ desired_area: c.desiredArea, area_mode: c.areaMode ?? "auto", free_text: [c.preferences, c.otherRequests].filter(Boolean).join("\n") }),
+        body: JSON.stringify({ desired_area: c.desiredArea, area_mode: areaModeOut, free_text: [c.preferences, c.otherRequests].filter(Boolean).join("\n") }),
         signal: AbortSignal.timeout(12_000),
       });
       if (res.ok) resolvedArea = await res.json();
@@ -103,7 +110,7 @@ export async function GET(req: NextRequest) {
     // 2026-12-02 作業員D: 条件の段（スイッチ off の間は null）
     condition_tiers: conditionTiers,
     // エリアモード
-    area_mode: c.areaMode ?? "auto",
+    area_mode: areaModeOut,
 
     // リアプロ（resolve-area と同一 snake_case キー → popup.js の apiData.realpro.* がそのまま動く）
     realpro: {

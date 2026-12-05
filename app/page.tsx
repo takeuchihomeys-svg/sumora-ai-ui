@@ -9,7 +9,8 @@ import SentPropertyPicker from "./components/SentPropertyPicker";
 import { preselectViewingCandidates, toggleCandidateInSlots, latestCustomerTurnStartAt } from "./lib/viewing-property-candidates";
 import BottomNav from "./components/BottomNav";
 import CustomerStateBar from "./components/CustomerStateBar";
-import ConditionTiersPanel from "./components/ConditionTiersPanel"; // 2026-12-05 作業員L 2代目（条件の段・既定 off）
+import ConditionTiersPanel from "./components/ConditionTiersPanel";
+import { areaNoteFresh } from "./lib/area-note-fresh"; // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE） // 2026-12-05 作業員L 2代目（条件の段・既定 off）
 import OutcomeConfirmBar from "./components/OutcomeConfirmBar";
 import UndatedPromiseBar from "./components/UndatedPromiseBar";
 import PromiseQueueBar from "./components/PromiseQueueBar";
@@ -100,7 +101,9 @@ import { planMessages, planFromMeta, planAnnounce, remainingAfterAix, afterAixRe
 // 2026-10-23 試験の通（入る通の約93%）の Realtime は、その会話を選んでいる時だけ当てる（戻す NEXT_PUBLIC_RT_IGNORE_TEST=off）
 import { RT_IGNORE_TEST, shouldIgnoreTestRealtime, shouldIgnoreTestRealtimeForConvs } from "./lib/realtime-test-ignore";
 /** 会話画面の紐付け（linkedEntryOf）に使う物件顧客の列（一覧の読み込み・テスト専用の会話を選んだ時の読み直しで同じ） */
-const PC_LINK_COLUMNS = "id,customer_name,status,last_property_sent_at,property_viewed_at,desired_area,floor_plan,rent_min,rent_max,move_in_time,preferences,ng_points,walk_minutes,other_requests,building_age,initial_cost_limit,additional_conditions,ai_summary,floor_area_min,floor_area_max,pet,rp_update_days";
+const PC_LINK_COLUMNS = "id,customer_name,status,last_property_sent_at,property_viewed_at,desired_area,floor_plan,rent_min,rent_max,move_in_time,preferences,ng_points,walk_minutes,other_requests,building_age,initial_cost_limit,additional_conditions,ai_summary,floor_area_min,floor_area_max,pet,rp_update_days"
+  // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: エリアの意味の欄は列ができてから読む（NEXT_PUBLIC_FORM_AREA_NOTE=on・無い列を選ぶと読みが全部失敗するため）
+  + (process.env.NEXT_PUBLIC_FORM_AREA_NOTE === "on" ? ",desired_area_note,desired_area_note_fp" : "");
 import { brainPickFromMetas } from "./lib/brain-property-display";
 import { calendarDonePatch } from "./lib/calendar-done-at";
 import { VIEWING_MOOD_OPTIONS, VIEWING_LIKE_OPTIONS, VIEWING_CONCERN_OPTIONS, VIEWING_NEXT_OPTIONS, composeViewingReport, parseViewingReport, staffCaptureUiEnabled, type ViewingTaps } from "./lib/staff-capture";
@@ -461,6 +464,9 @@ const TEMPLATE_CATEGORY_TO_ACTION: Record<string, AixActionType> = Object.fromEn
 ) as Record<string, AixActionType>;
 
 type PropertyCustomerRow = {
+  /** 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: エリアの元の言い方と読み（条件欄に出すだけ・返信の材料 formatConditions には入れない） */
+  desired_area_note?: string | null;
+  desired_area_note_fp?: string | null;
   id: string;
   customer_name: string;
   status?: string | null;
@@ -3182,7 +3188,7 @@ export default function Home() {
         const map: Record<string, { id: string; name: string; conditions: string; propertyStatus?: string; lastPropertySentAt?: string | null; ai_summary?: string | null; additional_conditions?: string | null; structured?: CustomerStructuredForGen; rawData?: PropertyCustomerRow | null }> = {};
         for (const conv of formatted) {
           if (!conv.propertyCustomerId) continue;
-          const pc = (pcData as PropertyCustomerRow[]).find((d) => d.id === conv.propertyCustomerId);
+          const pc = (pcData as unknown as PropertyCustomerRow[]).find((d) => d.id === conv.propertyCustomerId);
           if (pc) map[conv.id] = linkedEntryOf(pc);
         }
         setLinkedCustomerMap((prev) => ({ ...prev, ...map }));
@@ -8381,6 +8387,13 @@ export default function Home() {
                         </span>
                       );
                     })}
+                    {/* 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: エリアの意味（「京橋行きやすいエリア（乗り換え無しの電車15分）」）。列のエリアは範囲の駅・区。書いた後にエリアが変わったら出さない（area-note-fresh） */}
+                    {areaNoteFresh(lc.rawData as PropertyCustomerRow | undefined) && (
+                      <span className="flex items-center gap-1 rounded-xl bg-[#f0f2f5] px-2.5 py-1 text-[11px]">
+                        <span className="text-[#8696a0] font-medium">エリアの意味</span>
+                        <span className="text-[#1565C0] font-semibold">{(lc.rawData as PropertyCustomerRow).desired_area_note}</span>
+                      </span>
+                    )}
                   </div>
                   <button
                     onClick={() => { setChatCondAddId(lc.id); setChatCondAddText(""); setChatCondAddOpen(true); }}
