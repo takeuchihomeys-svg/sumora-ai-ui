@@ -76,4 +76,9 @@ t("search-params: 古い行は auto（resolve-area に渡す分と返す分の�
 t("画面: 新しい時だけチップ", page.includes("{areaNoteFresh(lc.rawData as PropertyCustomerRow | undefined) && (") && page.includes(",desired_area_note,desired_area_note_fp"));
 t("migrate-schema に指紋の列", mig.includes("ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS desired_area_note_fp TEXT;"));
 t("受信: 指紋も列に書く", wh.includes(`"desired_area", "desired_area_note", "desired_area_note_fp", `));
+{
+  const p2: Record<string, unknown> = { desired_area: "x" };
+  const f2 = form.replace("京橋行きやすいエリア、東淀川なども", "梅田駅まで電車20分以内");
+  t("言い方の読みが無くても段が範囲を読めれば書く（意味は元の言葉のまま）", keepFormAreaNote(p2, f2, ON, () => ({ stations: ["梅田", "中津"], wards: [] })) && p2.desired_area === "梅田駅・中津駅" && p2.area_mode === "station" && typeof p2.desired_area_note === "string" && String(p2.desired_area_note).startsWith("梅田駅まで電車20分以内"));
+}
 console.log(`form-area-note ok ${n}`);
