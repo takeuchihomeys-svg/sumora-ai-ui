@@ -160,6 +160,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "NG_POINTS_GROUNDED", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員D 拡張に返す NG の欄（ng_points）をお客様の言葉に芯のある節だけに（property-customers ?id=・property-conditions・search-params）
   { name: "CONDITION_TIERS_BARE_UNITS", defaultStage: { kind: "off" } }, // 2026-12-03 作業員D（C の読み直しの穴）: フォームの家賃・初期費用・広さの欄の単位の無い数を欄の単位で読む（15〜17＝万円・45以上＝㎡）
   { name: "CONDITION_TIERS_NEWER_COLUMNS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員D（竹内さん「最新の希望の条件に塗り替え」）: フォームより後に LINE で変わったエリア・間取り・家賃は列から段を作る（フォームの字は退役）
+  { name: "CONDITION_TIERS_TIMEOUT", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（作業員A の調べ・試験の止まりの元）: 条件の段の DB の読みに 8秒の時間切れ（過ぎたら段なしで続ける・印 cond_tiers_timeout・止める時は off）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
