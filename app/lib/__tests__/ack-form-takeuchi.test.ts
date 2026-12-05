@@ -1,6 +1,7 @@
 // app/lib/__tests__/ack-form-takeuchi.test.ts — 了承への返事の長さ・形（竹内さんの実送信）・本質の字数切り（2026-10-13 区切り2）
 //   実行: npx tsx app/lib/__tests__/ack-form-takeuchi.test.ts
-import { ackLengthGuide, patternYDoLine, curatedPickupAckRule, pickupAckLengthPhrase, knowledgeHeading, closeOnlyShape } from "../ack-form-takeuchi";
+import { ackLengthGuide, patternYDoLine, curatedPickupAckRule, pickupAckLengthPhrase, knowledgeHeading, closeOnlyShape, relaxAckOpener } from "../ack-form-takeuchi";
+import { ACK_ONLY_NOTE } from "../takeuchi-reply-form-r13";
 import { clipAtBoundary } from "../turn-contract";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
@@ -30,6 +31,12 @@ t("戻すと旧の slice", clipAtBoundary("オンライン内見をご提案、�
 t("anchor ありは本質が無くても新しい見出し・anchor を指す", /AIX の入力/.test(knowledgeHeading("diff", ON, false, "AIX の入力")) && !/最優先/.test(knowledgeHeading("diff", ON, false, "AIX の入力")) && !/この番の本質/.test(knowledgeHeading("critical", ON, false, "AIX の入力")));
 t("anchor でも安全の線は必ず守る", knowledgeHeading("critical", ON, false, "x").includes("キャンセル料") && /必ず守る/.test(knowledgeHeading("diff", ON, false, "x")));
 t("anchor でも KNOWLEDGE_HEADING_FORM=off で旧", knowledgeHeading("diff", OFF, false, "x") === "【🔴 AIが過去に間違えたパターン（最優先・必ず守る）】" && knowledgeHeading("critical", OFF, false, "x") === "【⚠️ 絶対ルール】");
+
+// 2026-12-04 作業員D（竹内さん「了承だけへの返しの開口はどちらでもよい」・ACK_OPENER_EITHER）
+t("ACK_OPENER_EITHER off は今のまま", relaxAckOpener(ACK_ONLY_NOTE, {}) === ACK_ONLY_NOTE && closeOnlyShape({}) === closeOnlyShape({ ACK_OPENER_EITHER: "off" }));
+t("on: 了承だけの型は「はい😊！！」か「はい！！」", relaxAckOpener(ACK_ONLY_NOTE, { ACK_OPENER_EITHER: "on" }).includes("「はい😊！！」か「はい！！」"));
+t("on: 返事の要らない番の形も「はい！！」を許す", closeOnlyShape({ ACK_OPENER_EITHER: "on" }).includes("「はい！！」でもよい"));
+t("on: 「はい😊！！」の無い文は変えない", relaxAckOpener("ごゆっくりご検討ください", { ACK_OPENER_EITHER: "on" }) === "ごゆっくりご検討ください");
 
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);
