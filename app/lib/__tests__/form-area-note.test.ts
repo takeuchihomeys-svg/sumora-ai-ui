@@ -7,6 +7,7 @@ import { withExplicitPlaces, areaNoteOf, areaRangeOf, areaWordOf, phraseMeaningO
 import { buildConditionTiers } from "../condition-tiers";
 import { analyzeSumoraForm } from "../condition-format";
 import { STAGED_SWITCHES } from "../switch-stage";
+import { readAreaPhrases } from "../area-phrases";
 import { areaNoteFp, areaNoteFresh, areaNoteStale, areaModeForApi } from "../area-note-fresh";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
@@ -87,5 +88,16 @@ t("受信: 指紋も列に書く", wh.includes(`"desired_area", "desired_area_no
   t("書いてある区は範囲に足す（駅の範囲は区の駅で）", !!r && r.mode === "station" && r.tokens.includes("十三駅") && r.tokens.includes("福島駅") && r.tokens.includes("阿波座駅"));
   const w = withExplicitPlaces({ tokens: ["淀川区"], mode: "ward" }, "福島区、西区、淀川区近辺");
   t("区の範囲は区の名前で足す", !!w && w.mode === "ward" && ["淀川区", "福島区", "西区"].every((x) => w.tokens.includes(x)));
+}
+// 速さ（統括役の頼み 12/05 昼・作業員D の 66d28294b の後）: 書いた列（駅を60個ほど「・」で並べた desired_area）を、後の読み
+//   （readAreaPhrases・条件の段＝search-params・property-customers・ブレイン）がすぐ読めること。⑬の正規表現は並びで指数的に遅くなっていた
+{
+  const p: Record<string, unknown> = { desired_area: "元" };
+  keepFormAreaNote(p, form, ON, rangeOf);
+  const col = String(p.desired_area);
+  const many = col.split("・").length >= 55 ? col : [...col.split("・"), ...Array.from({ length: 60 }, (_, i) => ["梅田", "中津", "淀屋橋", "本町", "心斎橋", "なんば", "天王寺", "京橋", "鶴橋", "新大阪"][i % 10] + "駅")].join("・");
+  let t0 = Date.now(); readAreaPhrases(many); const ms1 = Date.now() - t0;
+  t0 = Date.now(); buildConditionTiers({ columns: { desired_area: many } as never, env: { ...process.env, PROPERTY_CONDITION_TIERS: "on" } }); const ms2 = Date.now() - t0;
+  t(`駅を${many.split("・").length}個並べた列: readAreaPhrases ${ms1}ms・条件の段 ${ms2}ms（どちらも 2秒未満）`, many.split("・").length >= 55 && ms1 < 2000 && ms2 < 2000);
 }
 console.log(`form-area-note ok ${n}`);
