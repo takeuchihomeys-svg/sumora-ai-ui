@@ -177,6 +177,13 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "RESOLVE_AREA_KNOWN_FIRST", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（L2 の YUMA の確かめ・駅を58個以上並べた desired_area で realpro の駅が0個）: resolve-area は名簿に当たる駅を LLM の前に決まった計算で駅に直し、直らない語だけ LLM に（止める時は off＝今まで通り全文を LLM に）
   { name: "KEEP_WARM_BUSY", defaultStage: { kind: "off" } }, // 2026-12-05 作業員D（竹内さんの決め 12/05 朝・KB d6391352）: 返信の生成のキャッシュの温め（cron keep-warm）を、書き手の呼び出しが1時間に1回以上ある込む時間帯だけ（直近7日の同じ時の数）
   { name: "ACK_OPENER_EITHER", defaultStage: { kind: "off" } }, // 2026-12-04 作業員D（竹内さん「了承だけへの返しの開口はどちらでもよい」）: 型の文の開口「はい😊！！」の決め打ちを「はい😊！！」か「はい！！」に緩める
+  { name: "STALE_DAY_DRAFT_CLEAR", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 日をまたいだ古い下書きを出さない（cron generate-pending-drafts は会話ごとに入れ物の中で読む）
+  { name: "LEDGER_APPLY_FORM_LABEL", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 行動台帳の申込のフォーマット送付の名前（画面からも読まれる＝globalThis.__switchStagedOn の口）
+  { name: "SENT_IMAGE_FACT", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 手の画像の送付を行動台帳の物件の送付に（送信の口は会話の入れ物の中で読む）
+  { name: "UNSEND_LOG", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 送信取り消しの控え（受信の口は会話の入れ物の中で読む・env の =on／=yuma は今と同じ）
+  { name: "LINE_WEBHOOK_GAPS", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 受信の知らない種類の通を1行で残す・channel secret の無い時に貯める（会話の分かる所だけ会話の段・secret の無い所は env／all だけ）
+  { name: "SHARED_REF_GUARD_1121", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 「お送り頂きました物件」への置き換えの守り（返信の番の入れ物の中で読む）
+  { name: "CUSTOMER_IMAGE_DEEP_READ", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: お客様の物件の画像の深い読み（読む画像の会話ごとに入れ物の中で読む）
   { name: "CONDITION_TIERS_TIMEOUT", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（作業員A の調べ・試験の止まりの元）: 条件の段の DB の読みに 8秒の時間切れ（過ぎたら段なしで続ける・印 cond_tiers_timeout・止める時は off）
 ];
 

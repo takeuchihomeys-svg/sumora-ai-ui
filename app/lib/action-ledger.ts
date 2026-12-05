@@ -11,6 +11,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { promiseDueTextOf, ledgerPromiseDueTextEnabled } from './promise-due-text';
 import { isNotPropertyName } from "./not-property-words";
+import { stagedOnGlobal } from "./staged-global";
 import {
   analyzeSubstance, classifyCustomerResponse,
   STAFF_PICKUP_DECL_RE, STAFF_PROPERTIES_DONE_RE, STAFF_ESTIMATE_WORD_RE, STAFF_ESTIMATE_DECL_RE, staffEstimateDelivered,
@@ -1783,7 +1784,8 @@ export function buildLedgerNote(ledger: ActionLedger, opts: { customerName?: str
  *   on の時だけ、フォーマットを送った行の名前を「申込のフォーマット送付（記入のお願い）」にする。既定 off（LEDGER_APPLY_FORM_LABEL=on）
  */
 export function ledgerApplyFormLabelOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.LEDGER_APPLY_FORM_LABEL ?? "").trim().toLowerCase() === "on";
+  // 2026-12-06 作業員D: 段階で読む（画面からも読まれる＝switch-stage を import しない口・既定 off・env の =on は今と同じ）
+  return stagedOnGlobal("LEDGER_APPLY_FORM_LABEL", env);
 }
 export const APPLY_FORM_TEXT_RE = /お申込者様記入欄|申込(?:書|フォーマット)|緊急連絡先欄/;
 export function ledgerKindJa(e: { kind: LedgerKind; detail?: { applyForm?: boolean } | null }): string {

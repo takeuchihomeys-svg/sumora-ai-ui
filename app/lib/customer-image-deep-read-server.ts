@@ -8,7 +8,13 @@ import { CUSTOMER_IMAGE_DEEP_READ_VERSION, customerImageDeepReadOn, deepReadNeed
 
 export async function deepReadCustomerImages(db: SupabaseClient, messageIds: ReadonlyArray<string>, opts?: { limit?: number }): Promise<{ read: number; filled: number }> {
   const out = { read: 0, filled: 0 };
-  if (!customerImageDeepReadOn() || !messageIds.length) return out;
+  if (!messageIds.length) return out;
+  // 2026-12-06 作業員D: 段階で読む。env の =on でも表に段も無ければ何も読まない（今と同じ）・表に段がある時は会話ごとに読む
+  const envOn = customerImageDeepReadOn();
+  const { loadOverridesSafe } = await import("@/app/lib/switch-stage");
+  const ov = envOn ? [] : (await loadOverridesSafe()).rows;
+  if (!envOn && !ov.some((o) => o.switch_name === "CUSTOMER_IMAGE_DEEP_READ")) return out;
+  const { withConversationStage } = await import("@/app/lib/staged-conv-server");
   const { data: recs } = await db.from("customer_image_records")
     .select("message_id, conversation_id, created_at, kind, property_name, room_no, rent_yen, admin_yen, madori, area_sqm, station, walk_min, age_years")
     .in("message_id", [...messageIds].slice(0, 50));
@@ -22,6 +28,7 @@ export async function deepReadCustomerImages(db: SupabaseClient, messageIds: Rea
   const cutoffs = new Map<string, Awaited<ReturnType<typeof loadDeepseekCutoff>>>();
   for (const r of targets) {
     try {
+      if (!envOn && !(await withConversationStage(r.conversation_id, () => customerImageDeepReadOn()))) continue;
       if (!cutoffs.has(r.conversation_id)) cutoffs.set(r.conversation_id, await loadDeepseekCutoff(db as never, r.conversation_id));
       if (!isAfterCutoff(r.created_at, cutoffs.get(r.conversation_id))) {
         console.log(JSON.stringify({ tag: "deepseek-cutoff:skip-image-read", route: "customer-image-deep-read", conversationId: r.conversation_id }));
