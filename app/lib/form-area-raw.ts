@@ -25,12 +25,12 @@ const NONE_RE = /^(?:指定なし|特に(?:なし|無し|ない)|なし|無し|�
 /**
  * フォームの⑤の元の言葉（純関数）。埋まったフォームで、⑤があり、つなぎの言葉がある時だけ返す。それ以外は null（今まで通り LLM の要約）。
  */
-export function formAreaRaw(formText: string | null | undefined): string | null {
+export function formAreaRaw(formText: string | null | undefined, connective: RegExp = AREA_CONNECTIVE_RE): string | null {
   const v = analyzeSumoraForm(formText);
   if (!v.isFilledForm) return null;
   const a = String(v.values.area ?? "").normalize("NFKC").replace(/[。．.！!]+$/, "").trim();
   if (!a || NONE_RE.test(a) || a.length > 80) return null;
-  return AREA_CONNECTIVE_RE.test(a) ? a : null;
+  return connective.test(a) ? a : null;
 }
 
 /** 受信の所の1行用: スイッチが on で元の言葉がある時だけ desired_area を置き換える（parsed を直接書く） */
@@ -52,6 +52,9 @@ export function keepFormAreaRaw(parsed: Record<string, unknown>, formText: strin
 import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
 import { stationsOfWard } from "./osaka-geo";
 import { areaNoteFp } from "./area-note-fresh";
+/** 範囲を読む入口（FORM_AREA_NOTE だけ）: つなぎの言葉に「近辺」「らへん」「間」「など」と括弧の例を足す（C の正解の束 ap16・ap17・ap21 の形）。
+ *  範囲が読めない時は書かないので、入口を広げても今まで通りの行は変わらない */
+export const AREA_NOTE_GATE_RE = new RegExp(`${AREA_CONNECTIVE_RE.source}|近辺|らへん|辺|の間|など|[(（]`);
 export const formAreaNoteOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("FORM_AREA_NOTE", env, STAGE_OFF);
 /** 語の後ろのつなぎ・言い方（駅・区の名前だけを残す） */
 const AREA_TAIL_RE = /(?:(?:など|なんか|とか)?も|でも|(?:も)?検討(?:可|します)?|(?:が)?(?:良い|いい|希望)|エリア|周辺|付近|辺り|あたり|沿線|沿い|近辺|圏内|以内|(?:に|へ)?(?:行きやす|出やす|通いやす)(?:い|く)?(?:所|ところ|場所)?|方面)$/;
@@ -127,7 +130,7 @@ export function areaRangeOf(area: { stations: ReadonlyArray<string>; wards: Read
  *  範囲が読めない時は何もしない（今まで通り＝言い方を列に入れない FORM_AREA_RAW_KEEP の物も戻す） */
 export function keepFormAreaNote(parsed: Record<string, unknown>, formText: string | null | undefined, env?: Env, rangeOf?: (formText: string) => { stations: string[]; wards: string[] } | null): boolean {
   if (!formAreaNoteOn(env)) return false;
-  const raw = formAreaRaw(formText);
+  const raw = formAreaRaw(formText, AREA_NOTE_GATE_RE);
   if (!raw) return false;
   // 言い方の読み（area-phrases）が無くても、条件の段が範囲を読めていれば書く（「梅田駅まで電車20分以内」は area_plan の読み）。意味の欄は元の言葉のまま
   const r = areaNoteOf(raw);
