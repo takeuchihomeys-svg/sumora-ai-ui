@@ -7,6 +7,7 @@ import OpenAI from "openai";
 // 2026-10-02 ⑯ 「なんば・梅田に出やすい」は LLM の前に静的な路線図で決める（電車15分・乗換なし／タクシーの目安 直線5km＝竹内さんの決定）
 import { readRelativeArea, readRideAsks, extLines, type AreaPlan } from "@/app/lib/osaka-area-profile";
 import { customerAreaPlan } from "@/app/lib/area-want";
+import { validTiersPlan } from "@/app/lib/tiers-area-plan";
 import { desiredKeys, loadSearchKnowledge } from "@/app/lib/property-search-knowledge-server";
 import { cityAllWards, isCityNameNotStation } from "@/app/lib/city-all-wards";
 import { callDeepSeek } from "@/app/lib/vision-alt-provider";
@@ -710,7 +711,12 @@ export async function POST(req: NextRequest) {
     const freeText: string = typeof body.free_text === "string" ? body.free_text : "";
     const relSpans = [...readRelativeArea(desired_area, freeText).spans, ...readRideAsks(desired_area).spans];
     // 住む駅・区・路線が書いてある人（「弁天町駅、森ノ宮駅…（本町駅と京都に行きやすいところ）」）は作らない＝検索を広げない
-    const areaPlan: AreaPlan | null = customerAreaPlan(desired_area, freeText);
+    const ownPlan: AreaPlan | null = customerAreaPlan(desired_area, freeText);
+    // 2026-12-05 作業員D（竹内さん「行きやすい等は条件で読んで拡張に渡す」・範囲の読みは条件の段の1つ）:
+    //   列の言葉で作れない時は、search-params が渡した段の plan（TIERS_AREA_PLAN の時だけ渡る）を使う。段は列の要約で落ちた「なども」まで読んでいる。
+    //   段の plan は範囲を全部読んだ物なので、残りの語の LLM には回さない（下の leftover を空として扱う）
+    const tiersPlan: AreaPlan | null = ownPlan ? null : validTiersPlan(body.tiers_plan);
+    const areaPlan: AreaPlan | null = ownPlan ?? tiersPlan;
     // ── 2026-10-02 ⑯ 手順4b: 整理済みの物件検索の知識を LLM より先に読む（希望の駅・区 → スタッフが実際に届けた駅・区／エリアの言い直し・人数2人以上）。
     //   今は応答に載せるだけ（learned_areas）＝検索の駅は増やさない（1人の癖で広げない・効くかは手順5 以降で測る）。読んだ記録は last_used_at・use_count
     let learnedAreas: Array<{ kind: string; key: string; customers: number; line: string }> = [];
@@ -754,7 +760,10 @@ export async function POST(req: NextRequest) {
         itandi: { line_names: [...result.itandi.line_names], station_names: [...result.itandi.station_names] },
       };
       console.log(`[resolve-area] area_plan: ${areaPlan.summary}（駅 ${result.realpro.station_names.length - realpro_before} を各サイトの名前に）`);
-      if (!leftover) return NextResponse.json({ ...result, area_plan: { ...areaPlan, sites: planSites }, normalized_area: null, learned_areas: learnedAreas });
+      if (!leftover || tiersPlan) {
+        if (tiersPlan) console.log(JSON.stringify({ tag: "resolve-area:tiers-plan", stations: areaPlan.stations.length, rp: planSites.realpro.station_names.length }));
+        return NextResponse.json({ ...result, area_plan: { ...areaPlan, sites: planSites, ...(tiersPlan ? { source: "condition_tiers" } : {}) }, normalized_area: null, learned_areas: learnedAreas });
+      }
     }
 
     for (const tok of tokens) {

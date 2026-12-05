@@ -86,6 +86,13 @@ function anchorStation(word: string): string | null {
   return g ? g.key : s;
 }
 
+/** 2026-12-05 作業員D AREA_PLAN_MORE_FORMS（既定 off）: 「梅田乗り換えなし」の形・「出来ればミナミも」の地名を足す。画面からも読まれるので switch-stage を import せず、サーバーで置かれる口を使う（area-want と同じ） */
+export function areaPlanMoreFormsOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  if (g) return g("AREA_PLAN_MORE_FORMS", env, { kind: "off" });
+  return (env.AREA_PLAN_MORE_FORMS ?? "").trim().toLowerCase() === "on";
+}
+
 /** 文の終わりにある地点の名前（駅・ミナミ／キタ）。無ければ null */
 function trailingAnchor(s: string): { station: string; word: string; start: number } | null {
   for (const [p, st] of Object.entries(PLACE_ANCHOR)) if (s.endsWith(p)) return { station: st, word: p, start: s.length - p.length };
@@ -192,6 +199,7 @@ export function readRideAsks(text: string | null | undefined): RelativeAreaWant 
     // 「梅田まで30分以内で乗り継ぎ一回」: 間の分の言い方を飛ばして目的の駅を探す（分は rideMinutesNear が読む）
     s = s.replace(/(?:約)?[0-9]{1,3}\s*(?:分\s*)?(?:(?:[-〜~～]|から)\s*[0-9]{1,3}\s*)?分\s*(?:以内|圏内|くらい|ぐらい|程度|ほど|位)?\s*(?:で)?\s*$/, "");
     const part = s.match(/(?:駅)?\s*(?:\([^)]{1,8}\))?\s*(?:まで|へ|に|から)\s*(?:は|も)?\s*$/);
+    let spanEnd = end;
     const found: RelativeAnchor[] = [];
     let start = k;
     let lines: string[] | null = null;
@@ -210,6 +218,19 @@ export function readRideAsks(text: string | null | undefined): RelativeAreaWant 
       // 「御堂筋線で梅田まで1本」の路線
       const lm = s.match(/([^\s、。,]{1,12}線)\s*で\s*$/);
       if (found.length && lm) { const l = linesInText(lm[1])[0]; if (l) { lines = l.lines; start = s.length - lm[0].length; } }
+    } else if (areaPlanMoreFormsOn() && transfers === 0 && trailingAnchor(s.replace(/\s*[(（]\s*$/, ""))) {
+      // 2026-12-05 作業員D（C の正解の束 ap05・ap28・実物「大阪駅、御堂筋線（梅田乗り換えなし）の駅（15分前後まで）」）:
+      //   「梅田乗り換えなし」＝梅田へ乗り換えなし（まで・へ が無い形）。前の「御堂筋線（」は範囲を線に絞らず言い方として覆う（正解の束: 福島・塚本・京橋も入る）。
+      //   AREA_PLAN_MORE_FORMS（既定 off）
+      const s0 = s.replace(/\s*[(（]\s*$/, "");
+      const a = trailingAnchor(s0)!;
+      found.push({ station: a.station, word: a.word });
+      start = a.start;
+      const lm = s0.slice(0, a.start).match(/([^\s、。,]{1,12}線?)\s*[(（]?\s*$/);
+      if (lm && linesInText(lm[1]).length) start = a.start - lm[0].length;
+      // 後ろの「）の駅（15分前後まで）」も言い方として覆う（分は rideMinutesNear が読む）
+      const tail = t.slice(end).match(/^s*[)）]?s*(?:の)?s*(?:駅)?s*[(（]?s*(?:約|およそ)?[0-9]{1,3}s*分s*(?:前後|くらい|ぐらい|程度|ほど)?s*(?:まで|以内)?s*[)）]?/);
+      if (tail) spanEnd = end + tail[0].length;
     } else {
       // 「御堂筋線で1本」（目的の駅なし）
       const lm = s.match(/([^\s、。,]{1,12}線)\s*(?:で|の)?\s*$/);
@@ -234,8 +255,8 @@ export function readRideAsks(text: string | null | undefined): RelativeAreaWant 
       if (out.anchors.some((x) => x.station === f.station)) continue;
       out.anchors.push({ ...f, kind: "ride", minutes, maxTransfers: transfers, lines });
     }
-    out.spans.push([start, end]);
-    out.words.push(t.slice(start, end));
+    out.spans.push([start, spanEnd]);
+    out.words.push(t.slice(start, spanEnd));
   }
   return out;
 }
