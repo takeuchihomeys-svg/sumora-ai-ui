@@ -4,6 +4,7 @@
 // 学び（project_brain_weaknesses）: 「速く・じっくり」を全部の番に一律で試して効かなかった → 深さは場面と状態で決める。
 // 第1段（この版）: 深さと理由を毎回ログ（brain:depth）に残すだけ。判断・費用は変えない。数えてから（浅すぎ＝材料が届かない外れ／深すぎ＝読み直しの費用）
 //   軽い番の引き継ぎ（LLM を安い物にする・呼ばない）を次の段で入れる。テスト: app/lib/__tests__/brain-depth.test.ts
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 export type BrainDepth = "light" | "normal" | "deep";
 export type DepthInput = {
   /** 今のお客様の連投の文 */
@@ -93,11 +94,21 @@ export const deepRecheckOn = (env: Record<string, string | undefined> = typeof p
 //     どれも最初の一手が返信。順番は ①お客様の言葉を受けて答える返信（「かしこまりました！！抑えさせて頂きます」「大丈夫です」「お申込みさせて頂きます」）
 //     → ②その後の2通目に AIX（申込フォーマット・内覧の候補日）。見送り・様子見の番（q217）は返信だけで、新しいやる事を作らない。
 //     前の材料「依頼を1つずつ分けて決め直す」は、依頼の無い番で依頼を作り AIX に寄せた（q217 返信→AIX【挨拶（内覧前）】）＝竹内さんの順番に寄せて言い直す。
-export function deepRecheckMaterial(reason: string): string {
+/**
+ * 2026-12-05 作業員A（夜の見回り・q554・BRAIN_DEEP_RECHECK_MULTI_ASK 既定 off）: 依頼が2つ（「〇〇はいつ空きますか」「8日は厳しいですか」）の番で、
+ *   読み直しが動いても内覧調整の AIX のままだった。今の材料は「スタッフだけが知る事は2通目の AIX」とだけ言い、
+ *   「その結果がまだ無い（管理会社に確かめないと答えられない）」依頼を、AIX で送れる物と読み違えていた（日程の誘いの AIX は、空く日・日程の可否が決まってから）。
+ *   スタッフは営業時間外なので明日確認すると返信で約束した＝依頼を1つずつ分けると、どちらも「確認して連絡する」の約束。
+ *   足す: 依頼ごとに「今すぐ答え・送れるか／確かめないと答えられないか（結果がまだ無い）」を分け、全部の依頼に答えられる一手を選ばせる（決めるのはブレイン）
+ */
+export const deepRecheckMultiAskOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOn("BRAIN_DEEP_RECHECK_MULTI_ASK", env, STAGE_OFF);
+export const MULTI_ASK_RECHECK_LINE = "依頼が2つ以上ある時は、依頼ごとに「今すぐ答えられる・送れる物がある」か「管理会社などに確かめないと答えられない（その結果がまだ無い）」かを分け、全部の依頼に答えられる一手を選ぶ。確かめないと答えられない依頼が1つでもあり結果がまだ無いなら、AIX（結果や日程を送る物）ではなく、全部の依頼に触れて「確認してご連絡します」と約束する返信にする（内覧の日程の誘い・物件の AIX は、空く日・日程の可否が分かってから）。";
+export function deepRecheckMaterial(reason: string, env?: Record<string, string | undefined>): string {
+  const multi = reason === "複数の依頼" && deepRecheckMultiAskOn(env) ? MULTI_ASK_RECHECK_LINE : "";
   const order = "竹内さんの順番で決め直す: ①まずお客様の言葉を受けて、会話・送った資料・会社の事実で答えられる事を返信で答える（了承・抑える・申込を受ける・聞かれた事への答え）。②スタッフだけが知る事（管理会社の確認の結果・募集状況・見積の金額・内覧の日程の確定）や送る物（申込フォーマット・内覧の候補日）は、その後の2通目の AIX か次の番。③見送り・様子見・了承だけの番は返信だけで、新しいやる事を作らない。";
   const p0 = "今の番の最初の一手が①の返信で受ける番なら返信に、受ける言葉が無く今すぐスタッフだけが知る事を送る番だけ AIX のままにする。";
   if (reason === "申込" || reason === "審査") return `${order}申込・審査の流れ・必要書類・審査の目安・入居までの期間は会社の事実で答えられる（返信）。${p0}`;
-  return `${order}${p0}`;
+  return `${order}${multi}${p0}`;
 }
 
 /** 深く読む番なら読み直しの材料を返す（深く読む理由が DEEP_RECHECK_REASONS の時だけ・それ以外は null＝普通の番は今まで通り） */
