@@ -50,7 +50,10 @@ export function keepFormAreaRaw(parsed: Record<string, unknown>, formText: strin
 //                         （「京橋行きやすいエリア（乗り換え無しの電車15分）・東淀川なども」）。拡張は読まない・返信の材料（formatConditions）にも入れない
 //   読みは area-phrases.readAreaPhrases（条件の段と同じ決定論）。言い方が1つも読めない時は null（今まで通り）
 import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
-import { stationsOfWard, stationsInText, wardsInText } from "./osaka-geo";
+import { stationsOfWard as stationsOfWardNarrow, stationsInText, wardsInText, wardOfStation } from "./osaka-geo";
+import { stationsOfWardWide } from "./area-phrases-more";
+/** 区・市の駅（作業員D 12/05: 区の表に無い駅＝長田・寝屋川市・香里園 等も、一番近い区・市の中心 4km 以内で引く） */
+const stationsOfWard = (w: string): string[] => stationsOfWardWide(w, stationsOfWardNarrow, wardOfStation);
 import { areaNoteFp } from "./area-note-fresh";
 /** 範囲を読む入口（FORM_AREA_NOTE だけ）: つなぎの言葉に「近辺」「らへん」「間」「など」と括弧の例を足す（C の正解の束 ap16・ap17・ap21 の形）。
  *  範囲が読めない時は書かないので、入口を広げても今まで通りの行は変わらない */
