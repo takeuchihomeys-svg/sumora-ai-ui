@@ -236,7 +236,11 @@ console.log("── 配線（cron・pending・vercel.json）");
     t("自動便どうしは古い順（午前の続きが先）", pickClaimable(q.filter((x) => x.id !== "wb"), at("16:30"))?.id === "am1");
     t("not_before 前の物は渡さない", pickClaimable([q[3]], at("16:00")) === null);
   }
-  t("★ 期限は isPickerWaitExpired（not_before から・拾い手が動いている間は前の人が終わってから）", /isPickerWaitExpired\(r, nowMs, activeAt\)/.test(pend) && pend.includes("const activeAt = await activeAtFor(sources);"));
+  // 2026-12-05 束の直し（作業員L 2代目）: 作業員D の d-pending-expire-1205 で閉じる決まりは app/lib/automation-expire.ts の1か所に移った（pending は closeExpiredPending を呼ぶ）
+  {
+    const exp = fs.readFileSync(path.join(root, "app/lib/automation-expire.ts"), "utf8");
+    t("★ 期限は isPickerWaitExpired（not_before から・拾い手が動いている間は前の人が終わってから）", pend.includes("closeExpiredPending(supabase,") && /isPickerWaitExpired\(r, nowMs, activeAtMs\)/.test(exp) && exp.includes("const activeAt = await activeAtFor(sources);") && exp.includes("idsToExpire(rows, nowMs, activeAt)"));
+  }
   const upd = fs.readFileSync(path.join(root, "app/api/automation/update/route.ts"), "utf8");
   t("★ 心拍: update が running の行の picked_up_at を新しくする（30分の見張りに戻させない）", upd.includes("const heartbeat = body.heartbeat === true || typeof body.processed_customers === \"number\";") && upd.includes(".update({ picked_up_at: new Date().toISOString() })") && upd.includes(".eq(\"status\", \"running\");"));
   const vj = JSON.parse(fs.readFileSync(path.join(root, "vercel.json"), "utf8"));
