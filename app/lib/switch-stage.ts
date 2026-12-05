@@ -176,6 +176,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONDITION_TIERS_SITES", defaultStage: { kind: "off" } }, // 2026-12-05 作業員L 2代目（統括役の頼み・物件検索の優先）: 条件の段のエリアにサイトごとの駅・区の表記（area.sites・API に出すだけ）
   { name: "RESOLVE_AREA_KNOWN_FIRST", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（L2 の YUMA の確かめ・駅を58個以上並べた desired_area で realpro の駅が0個）: resolve-area は名簿に当たる駅を LLM の前に決まった計算で駅に直し、直らない語だけ LLM に（止める時は off＝今まで通り全文を LLM に）
   { name: "KEEP_WARM_BUSY", defaultStage: { kind: "off" } }, // 2026-12-05 作業員D（竹内さんの決め 12/05 朝・KB d6391352）: 返信の生成のキャッシュの温め（cron keep-warm）を、書き手の呼び出しが1時間に1回以上ある込む時間帯だけ（直近7日の同じ時の数）
+  { name: "ACK_OPENER_EITHER", defaultStage: { kind: "off" } }, // 2026-12-04 作業員D（竹内さん「了承だけへの返しの開口はどちらでもよい」）: 型の文の開口「はい😊！！」の決め打ちを「はい😊！！」か「はい！！」に緩める
   { name: "CONDITION_TIERS_TIMEOUT", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（作業員A の調べ・試験の止まりの元）: 条件の段の DB の読みに 8秒の時間切れ（過ぎたら段なしで続ける・印 cond_tiers_timeout・止める時は off）
 ];
 
