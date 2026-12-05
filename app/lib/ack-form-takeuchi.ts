@@ -10,7 +10,6 @@
 // 既定 off（試しで悪くなった・下の ackFormTakeuchiEnabled）。ACK_FORM_TAKEUCHI=on で新しい文
 // テスト: app/lib/__tests__/ack-form-takeuchi.test.ts
 
-import { stagedOn, STAGE_OFF } from "./switch-stage";
 type Env = Record<string, string | undefined>;
 export function ackFormTakeuchiEnabled(env: Env = (typeof process !== "undefined" ? process.env : {}) as Env): boolean {
   // ⚠ 既定 off（入れない）: YUMA4/5 の試し（DeepSeek・受けだけの番 13番×2回・ブレインを今の番の判断に）で、これを on にすると
@@ -25,8 +24,11 @@ export function ackFormTakeuchiEnabled(env: Env = (typeof process !== "undefined
  *   → 10/09〜「はい😊！！」13%・「はい！！」38%（16通）。スイッチ ACK_OPENER_EITHER（既定 off）
  */
 export function ackOpenerEitherOn(env: Env = (typeof process !== "undefined" ? process.env : {}) as Env): boolean {
-  // 2026-12-05 束の直し（作業員L 2代目・stage-coverage「新しいスイッチは段階で読む」）: env だけでなく段階（rollout_overrides）でも読む。off／on の答えは今と同じ
-  return stagedOn("ACK_OPENER_EITHER", env, STAGE_OFF);
+  // 2026-12-05 束の直し（作業員L 2代目・stage-coverage「新しいスイッチは段階で読む」）: 画面（writer-mark 経由）からも読まれる＝switch-stage を読まず、
+  //   サーバーで置かれる globalThis.__switchStagedOn を使う（action-ledger と同じ形・node:async_hooks を画面に入れない）。off／on の答えは今と同じ
+  const g = (globalThis as { __switchStagedOn?: (name: string, env: Env, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  const name = "ACK_OPENER_EITHER";
+  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
 }
 export function relaxAckOpener(text: string, env?: Env): string {
   if (!ackOpenerEitherOn(env) || !text) return text;
