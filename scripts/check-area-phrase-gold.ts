@@ -8,9 +8,8 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { readArea } from "../app/lib/condition-tiers";
-import { parseAreaWant } from "../app/lib/area-want";
-import { stationsOfWard, normStation, wardOfStation } from "../app/lib/osaka-geo";
-import { stationsOfWardWide } from "../app/lib/area-phrases-more";
+import { normStation } from "../app/lib/osaka-geo";
+import { areaSearchRange } from "../app/lib/area-search-range";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const common = (() => { try { return join(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"]).toString().trim(), "..", ".claude", "exam-cache"); } catch { return ".claude/exam-cache"; } })();
@@ -31,11 +30,13 @@ const nameOf = (s: string): string | null => {
 const rows: Array<Record<string, unknown>> = [];
 let okN = 0;
 for (const it of gold.items) {
-  const r = readArea(it.text.replace(/^.*実物:\s*/, ""), env);
-  const want = parseAreaWant(it.text, "");
-  const st = new Set<string>([...(r.plan?.stations ?? []).map((x) => x.station), ...r.phrases.flatMap((h) => h.stations), ...want.stations.map((x) => x.station)].map((s) => normStation(s)));
-  const wards = new Set<string>([...(r.plan?.extra?.wards ?? []), ...r.phrases.flatMap((h) => h.wards), ...want.wards]);
-  const inWard = new Set<string>([...wards].flatMap((w) => stationsOfWardWide(w, stationsOfWard, wardOfStation)).map((s) => normStation(s)));
+  // 2026-12-05: L2 の条件欄の書き込みと同じ範囲（app/lib/area-search-range.ts areaSearchRange）で照らす
+  const text = it.text.replace(/^.*実物:\s*/, "");
+  const r = readArea(text, env);
+  const rg = areaSearchRange(text, env);
+  const st = new Set<string>(rg.stations.map((s) => normStation(s)));
+  const wards = new Set<string>(rg.wards);
+  const inWard = new Set<string>(rg.wardStations.map((s) => normStation(s)));
   const has = (s: string) => st.has(s) || inWard.has(s);
   const missing = (it.stationsMust ?? []).map(nameOf).filter((s): s is string => !!s && !has(s));
   const wrong = (it.stationsMustNot ?? []).map(nameOf).filter((s): s is string => !!s && st.has(s));
