@@ -354,6 +354,14 @@ it("当日の追加にしない: 到着の知らせ・同行者の相談", () =>
     expect(!!resolveViewingFlow(input("本日の内見12時15着くらいになりますので宜しくお願い致します。")).sameDayAddOn).toBe(false);
     expect(!!resolveViewingFlow(input("今日、彼氏も一緒に内覧連れて行ってもいいですか？？")).sameDayAddOn).toBe(false);
     expect(!!resolveViewingFlow(input("ここも内覧したいそうです！")).sameDayAddOn).toBe(true);
+    // 12/06 台帳 #975（見張り 4411 の実物）: 違う／他の／別の＋ところ・お部屋・物件＋も
+    expect(!!resolveViewingFlow(input("違うところも今日見に行けたりしますか❓")).sameDayAddOn).toBe(true);
+    expect(!!resolveViewingFlow(input("今日、他のお部屋も見れたりしますか？")).sameDayAddOn).toBe(true);
+    // 90日の監査で「も」が無く当たらないと確かめた実物の形
+    expect(!!resolveViewingFlow(input("明日見れる他の物件ありますか?")).sameDayAddOn).toBe(false);
+    expect(!!resolveViewingFlow(input("ほかの物件の初期費用や室内データ見せてほしいです")).sameDayAddOn).toBe(false);
+    // 取り下げは今まで通り止める
+    expect(!!resolveViewingFlow(input("違うところも見に行く予定でしたがキャンセルでお願いします")).sameDayAddOn).toBe(false);
   } finally { if (prev === undefined) delete process.env.VIEWING_SAME_DAY_ADD_ON; else process.env.VIEWING_SAME_DAY_ADD_ON = prev; }
 });
 
