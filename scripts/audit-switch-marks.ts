@@ -56,6 +56,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   CONDITION_TIERS_NEWER_COLUMNS: "条件の段（condition_tiers）の読みの中だけ（フォームより後に変わった項目は列から・退役の理由は parts の why と formRetired に残る）・2026-12-05 作業員D",
   CONDITION_TIERS_SITES: "条件の段（condition_tiers）の API の出口だけ（エリアにサイトごとの駅・区の表記 area.sites を足す・ブレインの材料・今のキーは変えない・2026-12-05 作業員L 2代目）",
   RESOLVE_AREA_KNOWN_FIRST: "resolve-area の駅の読みの順番だけ（名簿に当たる駅は LLM の前に決まった計算で・既定 on の守り・ログ resolve-area:known-first・2026-12-05 作業員D）",
+  KEEP_WARM_BUSY: "cron の温め（keep-warm）を込む時間帯だけ開くだけ（ブレインの材料に入らない・ログ keep-warm:busy と keep-warm:done の usd・2026-12-05 作業員D）",
   CONDITION_TIERS_TIMEOUT: "条件の段の DB の読みの時間切れだけ（既定 on の守り・過ぎたらログの印 cond_tiers_timeout・2026-12-05 作業員D）",
   ROLLOUT_STALE_OK: "段の表（rollout_overrides）の読み方だけ（前に読めた表を5分まで使う・冷えた起動の待ち・先読み）。部品の中身やブレインの材料は変えない・2026-12-03 作業員D",
 };
