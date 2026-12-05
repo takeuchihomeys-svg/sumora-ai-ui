@@ -58,7 +58,7 @@ export function secondPlanLabel(u: TierTwoUse): string {
 }
 /** 第二の段に広さの条件があるか（数字は出さない） */
 export function secondSizeNote(u: TierTwoUse): string {
-  return u.roomJoMin || u.floorAreaMin ? "（第二の段には広さの条件があるが、送る部屋が合うかは確かめていない＝帖数・㎡は文に書かない）" : "";
+  return u.roomJoMin || u.floorAreaMin ? "（第二の段には広さの条件があるが、送る部屋が合うかは確かめていない＝こちらが読んだ・計算した帖数・㎡は文に書かない・お客様が書いた条件の字の言い直しは可）" : "";
 }
 /** 段の1行（conditionTiersLine）から広さの数字（洋室N帖以上・N㎡以上）を落とす */
 export function stripSizeNumbers(line: string): string {
