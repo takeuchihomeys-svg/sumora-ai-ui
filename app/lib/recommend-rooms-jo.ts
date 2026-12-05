@@ -178,3 +178,17 @@ export async function checkTiersNote(
     return "";
   }
 }
+
+/**
+ * 2026-12-05 作業員A（写しの届きの組で段の1行が出なかった）: 試験（テスト専用の会話＋手元のテスト）の時は、問題の写しの元のお客様の段（conditionTiers）と
+ *   送った画像の読み（sentImages）を DB の代わりに渡す（C の pickupTiersReasonFor と同じ入れ方・本番は examTestSnapshot が null＝今まで通り DB）
+ */
+export async function examTiersDeps(body: unknown, conversationId: unknown): Promise<{ loadTiers?: (sb: SupabaseClient, id: string) => Promise<ConditionTiers | null>; loadSent?: (conv: string) => Promise<Array<{ property_name: string | null; facts: unknown }>> } | undefined> {
+  try {
+    const snap = (await import("./exam-test-snapshot")).examTestSnapshot(body, conversationId) as { conditionTiers?: unknown; sentImages?: Array<Record<string, unknown>> } | null;
+    if (!snap) return undefined;
+    const ct = snap.conditionTiers && typeof snap.conditionTiers === "object" ? (snap.conditionTiers as unknown as ConditionTiers) : null;
+    const sent = Array.isArray(snap.sentImages) ? snap.sentImages.map((r) => ({ property_name: (r.property_name as string | null) ?? null, facts: r.facts })) : null;
+    return { ...(ct ? { loadTiers: async () => ct } : {}), ...(sent ? { loadSent: async () => sent } : {}) };
+  } catch { return undefined; }
+}

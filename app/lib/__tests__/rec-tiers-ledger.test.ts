@@ -2,7 +2,7 @@
 // 2026-12-05 作業員A（AIX_REC_TIERS_FROM_LEDGER 既定 off）: 売上サポの行が無い物件オススメに、台帳の間取り・㎡を条件の段に照らした1行
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { recTiersFromLedgerNote, ledgerFitFacts, recTiersFromLedgerOn } from "../recommend-rooms-jo";
+import { recTiersFromLedgerNote, ledgerFitFacts, recTiersFromLedgerOn, examTiersDeps } from "../recommend-rooms-jo";
 import type { ConditionTiers } from "../condition-tiers";
 
 let ok = 0, ng = 0;
@@ -27,8 +27,17 @@ const db = {} as never;
     (await recTiersFromLedgerNote(db, null, LED("1DK"), false, deps)) === "" &&
     (await recTiersFromLedgerNote(db, "pc", null, false, deps)) === "");
   await t("読みが失敗しても空で続ける", async () => (await recTiersFromLedgerNote(db, "pc", LED("1DK"), false, { loadTiers: async () => { throw new Error("x"); }, env: ON })) === "");
+  await t("試験の写し: テスト専用の会話＋テストの時だけ写しの段・送った画像の読みを渡す・本番（production）・テスト専用でない会話は渡さない", async () => {
+    const body = { testSnapshot: { conditionTiers: TIERS, sentImages: [{ property_name: "X", facts: { floor_plan: "1DK" } }] } };
+    const pe = process.env as Record<string, string | undefined>; const prevNode = pe.NODE_ENV; pe.NODE_ENV = "production";
+    const off = await examTiersDeps(body, "40f0db25-5fa9-4b96-bc19-3e1e5aba20c2");
+    if (prevNode === undefined) delete pe.NODE_ENV; else pe.NODE_ENV = prevNode;
+    const on = await examTiersDeps(body, "40f0db25-5fa9-4b96-bc19-3e1e5aba20c2");
+    const notTest = await examTiersDeps(body, "00000000-0000-0000-0000-000000000000");
+    return !off && !!on?.loadTiers && (await on.loadTiers(db, "x")) === TIERS && !!on.loadSent && (await on.loadSent("c"))[0].property_name === "X" && !notTest;
+  });
   const route = readFileSync(join(__dirname, "..", "..", "api", "aix", "action", "route.ts"), "utf8");
-  await t("配線: 物件オススメの文の材料（台帳の事実の行の後）・読み終わっている台帳だけ", () => route.includes("${recLedgerFactsNote}${recTiersLedgerNote}") && route.includes("recTiersFromLedgerNote(supabase, resolvedPCID ? String(resolvedPCID) : null, (await import(\"@/app/lib/property-facts-line\")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0)"));
+  await t("配線: 物件オススメの文の材料（台帳の事実の行の後）・読み終わっている台帳だけ", () => route.includes("${recLedgerFactsNote}${recTiersLedgerNote}") && route.includes("recTiersFromLedgerNote(supabase, resolvedPCID ? String(resolvedPCID) : null, (await import(\"@/app/lib/property-facts-line\")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0, await (await import(\"@/app/lib/recommend-rooms-jo\")).examTiersDeps(body, conversationId))"));
   console.log(`rec-tiers-ledger: ${ok} OK / ${ng} NG`);
   if (ng) process.exit(1);
 })();

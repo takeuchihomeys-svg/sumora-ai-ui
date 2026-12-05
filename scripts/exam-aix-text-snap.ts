@@ -135,6 +135,18 @@ async function snapOf(q: AixQuestion): Promise<AixQuestionSnap | null> {
   const pickups = ((pk.data ?? []) as Array<Record<string, unknown>>).map((r) => (r.sent_at && Date.parse(String(r.sent_at)) > cutMs ? { ...r, sent_at: null } : r));
   const aixUsage = ((au.data ?? []) as Array<Record<string, unknown>>).map((r) => ({ ...r, send_keyword: clean(r.send_keyword) }));
   snap.testSnapshot = { pickups, sentImages: (si.data ?? []) as unknown[], aixUsage };
+  // 2026-12-05 作業員A（--tiers・第一・第二希望の届きの組）: 元のお客様の条件の段（loadConditionTiers の結果）を写す。
+  //   ⚠ 段の読みは今の行＋お客様の発言（その番より後の発言も入る）＝写しは近似。文字は clean（伏せる・個人の値が残れば落とす）を通す
+  if (process.argv.includes("--tiers") && pcId) {
+    try {
+      process.env.PROPERTY_CONDITION_TIERS = "on";
+      const { data: pcRow } = await sb.from("property_customers").select("id, parent_customer_id, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min").eq("id", pcId).maybeSingle();
+      const t = pcRow ? await (await import("../app/lib/condition-tiers-server")).loadConditionTiers(sb as never, pcRow as never) : null;
+      const scrub = (v: unknown): unknown => (typeof v === "string" ? clean(v) : Array.isArray(v) ? v.map(scrub) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, scrub(x)])) : v);
+      if (t) (snap.testSnapshot as Record<string, unknown>).conditionTiers = scrub(t);
+      else notes.push("条件の段なし");
+    } catch (e) { notes.push(`条件の段を読めない（${String(e).slice(0, 40)}）`); }
+  }
 
   // ブレインの判断の要点
   const { data: bd } = await sb.from("brain_decision_logs").select("digest, created_at").eq("conversation_id", conv).lte("created_at", cut).not("digest", "is", null)

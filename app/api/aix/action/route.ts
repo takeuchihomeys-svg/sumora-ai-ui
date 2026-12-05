@@ -3197,7 +3197,7 @@ ${SMORA_COMMON_RULES}`;
       // 2026-12-03 作業員A（#476・AIX_PROPERTY_FACTS_LEDGER 既定 off）: 売上サポの行が無い物件オススメは、この押下で読んだ台帳の設備の言葉だけを事実の行に（読み終わっている時だけ・待たない・行がある時は今のまま）
       const recLedgerFactsNote = (await import("@/app/lib/property-facts-line")).ledgerFactsNote((await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0);
       // 2026-12-05 作業員A（AIX_REC_TIERS_FROM_LEDGER 既定 off）: 売上サポの行が無い物件オススメは、押下で読んだ台帳の間取り・㎡を条件の段（第一・第二）に照らした1行（数字は書かない・読み終わっている時だけ）
-      const recTiersLedgerNote = await (await import("@/app/lib/recommend-rooms-jo")).recTiersFromLedgerNote(supabase, resolvedPCID ? String(resolvedPCID) : null, (await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0);
+      const recTiersLedgerNote = await (await import("@/app/lib/recommend-rooms-jo")).recTiersFromLedgerNote(supabase, resolvedPCID ? String(resolvedPCID) : null, (await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0, await (await import("@/app/lib/recommend-rooms-jo")).examTiersDeps(body, conversationId));
       conditionsSnapshot.ledger_facts = (await import("@/app/lib/property-facts-line")).ledgerFactsMark((await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0);
       if (isTestModeAllowed(process.env) && (process.env.LLM_TEST_MODE || process.env.LLM_TEST_FINAL_CLAUDE)) console.log(JSON.stringify({ tag: "exam:rec-ledger-settled", conversationId, settled: !!(await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), sinceStartMs: Date.now() - recLedgerT0, noteLen: recLedgerFactsNote.length })); // 2026-12-03 作業員C: 試験の時だけ（文を作る時に台帳が読み終わっているか）
       const userText = `お客様名は「${name}」です。お客様名は「${name}」をそのまま使うこと（すでに「さん」付きのため「さん」を重ねない・助詞の後でも省略禁止）。\n${name}へのオススメ物件メッセージを作成してください。${conditionsText ? `\n\nお客様の希望条件:\n${conditionsText}` : ""}${summaryNoteForRec}${pspGuidanceNote}${recAppeal.note}${recLedgerFactsNote}${recTiersLedgerNote}${patternHintsNote}${extra_input ? `\n追加情報: ${extra_input}` : ""}${recTemplateOk ? templateSampleNote + templateStructureNote : ""}${openingPointNote}${moveOutNote}${simpleModeNote}${skipConfirmationNote}${newArrivalNote}${situationNote}${scenarioNote}`;
@@ -6222,7 +6222,7 @@ ${mgmtInfo}${mgmtTargetNote}${recentHistory}` + (mgmtDiffNote ? `\n\n${mgmtDiffN
             ? `\n\n【追加で使ってよい確定事実（同封する御見積書のOCR結果・創作ではありません）】\n${cmEstimateFacts.block}\n※ベースメッセージの結果・構成・アクションは変えず、上記の費用情報を1〜2文で自然に補足すること。`
             : "") + (pcrQuotedBlock ? `\n\n${pcrQuotedBlock}` : "")
             // 2026-12-05 作業員A（AIX_CHECK_TIERS 既定 off）: 持ち込みの物件が条件の第何の段に合うか（送った画像の読みの間取り・㎡・数字は書かない）
-            + (await (await import("@/app/lib/recommend-rooms-jo")).checkTiersNote(supabase, conversationId ? String(conversationId) : null, resolvedPCID ? String(resolvedPCID) : null, property_names));
+            + (await (await import("@/app/lib/recommend-rooms-jo")).checkTiersNote(supabase, conversationId ? String(conversationId) : null, resolvedPCID ? String(resolvedPCID) : null, property_names, await (await import("@/app/lib/recommend-rooms-jo")).examTiersDeps(body, conversationId)));
           message_text = await adaptMessageToConversation(baseMessage, recentHistory, name, currentAction, adaptEstNote, adaptRulesNotePCR, aixBrainMeta);
           return finalizeResponse(message_text, cmEstimateExtra);
         }

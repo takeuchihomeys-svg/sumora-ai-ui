@@ -28,7 +28,7 @@ const SENT = [{ property_name: "グランドメゾン梅田 301", facts: { floor
   await t("ヒアリング: 要確認でない項目の名前だけ（値は書かない・決まった順）", () => { const l = hearingKnownLine(TIERS); return knownItemsOf(TIERS).join() === "area,rent,floor_plan" && l.includes("エリア・家賃・間取り") && !l.includes("梅田") && !l.includes("9万") && !l.includes("築年数"); });
   await t("ヒアリング: off・お客様が無い・段が無いは空", async () => (await hearingKnownNote(db, "pc", { loadTiers: async () => TIERS, env: {} })) === "" && (await hearingKnownNote(db, null, { loadTiers: async () => TIERS, env: { AIX_HEARING_KNOWN_TIERS: "on" } })) === "" && hearingKnownLine(null) === "");
   const route = readFileSync(join(__dirname, "..", "..", "api", "aix", "action", "route.ts"), "utf8");
-  await t("配線: 物件確認した の適応の材料・ヒアリングの導入文2か所", () => route.includes(".checkTiersNote(supabase, conversationId ? String(conversationId) : null, resolvedPCID ? String(resolvedPCID) : null, property_names)") && (route.match(/hearingKnownNote\(supabase, resolvedPCID \? String\(resolvedPCID\) : null\)/g) ?? []).length === 2);
+  await t("配線: 物件確認した の適応の材料・ヒアリングの導入文2か所", () => route.includes(".checkTiersNote(supabase, conversationId ? String(conversationId) : null, resolvedPCID ? String(resolvedPCID) : null, property_names, await (await import(\"@/app/lib/recommend-rooms-jo\")).examTiersDeps(body, conversationId))") && (route.match(/hearingKnownNote\(supabase, resolvedPCID \? String\(resolvedPCID\) : null\)/g) ?? []).length === 2);
   console.log(`aix-tiers-check-hearing: ${ok} OK / ${ng} NG`);
   if (ng) process.exit(1);
 })();
