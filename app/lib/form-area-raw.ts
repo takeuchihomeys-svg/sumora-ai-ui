@@ -50,7 +50,7 @@ export function keepFormAreaRaw(parsed: Record<string, unknown>, formText: strin
 //                         （「京橋行きやすいエリア（乗り換え無しの電車15分）・東淀川なども」）。拡張は読まない・返信の材料（formatConditions）にも入れない
 //   読みは area-phrases.readAreaPhrases（条件の段と同じ決定論）。言い方が1つも読めない時は null（今まで通り）
 import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
-import { stationsOfWard } from "./osaka-geo";
+import { stationsOfWard, stationsInText, wardsInText } from "./osaka-geo";
 import { areaNoteFp } from "./area-note-fresh";
 /** 範囲を読む入口（FORM_AREA_NOTE だけ）: つなぎの言葉に「近辺」「らへん」「間」「など」と括弧の例を足す（C の正解の束 ap16・ap17・ap21 の形）。
  *  範囲が読めない時は書かないので、入口を広げても今まで通りの行は変わらない */
@@ -126,6 +126,19 @@ export function areaRangeOf(area: { stations: ReadonlyArray<string>; wards: Read
   if (area.wards.length) return { tokens: uniq(area.wards.map((w) => w.replace(/^(?:大阪市|堺市)/, ""))), mode: "ward" };
   return null;
 }
+/** 元の言葉にはっきり書いてある駅・区を範囲に足す（純関数）。範囲が無い時は、書いてある物だけで作る */
+export function withExplicitPlaces(range: { tokens: string[]; mode: "station" | "ward" } | null, raw: string): { tokens: string[]; mode: "station" | "ward" } | null {
+  const st = [...new Set(stationsInText(raw).map((x) => x.station))];
+  const wd = [...new Set(wardsInText(raw).map((x) => x.ward))];
+  const sta = (x: string) => (x.endsWith("駅") ? x : x + "駅");
+  const short = (w: string) => w.replace(/^(?:大阪市|堺市)/, "");
+  const mode: "station" | "ward" = range?.mode === "station" || (!range && st.length) || (range?.mode === "ward" && st.length) ? "station" : "ward";
+  let base = range?.tokens ?? [];
+  if (mode === "station" && range?.mode === "ward") base = range.tokens.flatMap((w) => stationsOfWard(w).length ? stationsOfWard(w) : stationsOfWard("大阪市" + w)).map(sta);
+  const add = mode === "station" ? [...st.map(sta), ...wd.flatMap((w) => stationsOfWard(w)).map(sta)] : wd.map(short);
+  const tokens = [...new Set([...base, ...add])];
+  return tokens.length ? { tokens, mode } : null;
+}
 /** 受信の所の1行用: スイッチが on で、埋まったフォームの⑤に言い方がある時だけ、desired_area を具体的な範囲にし area_mode を合わせ、desired_area_note に意味を書く。
  *  範囲が読めない時は何もしない（今まで通り＝言い方を列に入れない FORM_AREA_RAW_KEEP の物も戻す） */
 export function keepFormAreaNote(parsed: Record<string, unknown>, formText: string | null | undefined, env?: Env, rangeOf?: (formText: string) => { stations: string[]; wards: string[] } | null): boolean {
@@ -136,6 +149,9 @@ export function keepFormAreaNote(parsed: Record<string, unknown>, formText: stri
   const r = areaNoteOf(raw);
   let range: ReturnType<typeof areaRangeOf> = null;
   try { range = areaRangeOf(rangeOf ? rangeOf(String(formText ?? "")) : null); } catch { range = null; }
+  // 前に正しかった物を崩さない: 元の言葉にはっきり書いてある駅・区（「福島区、西区、淀川区近辺」の福島区・西区）が範囲に無ければ足す
+  //   （条件の段の読みが落とした所＝今の LLM の要約の列には入っていた所。駅の範囲の時は区をその区の駅に直す）
+  range = range?.tokens.length ? withExplicitPlaces(range, raw) : null; // 段が何も読めない時は今まで通り（書かない）
   if (!range?.tokens.length) return false;
   parsed.desired_area = range.tokens.join("・");
   parsed.area_mode = range.mode;
