@@ -13,6 +13,11 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-05 作業員C: 竹内さんの決め 12/05 未明（台帳の竹内さん待ちの8問の答え）
+  { q: "お客様がありがとうございますだけ送ってきた番で申込へや電話を押すか", gold: ["70d0e66a"] },
+  { q: "引越し業者を紹介してもらえますかと聞かれた時の会社の事実", gold: ["70d0e66a"], ho: true },
+  { q: "持ち込みの物件に刺さる点が無い時の見積書の2通目の締め", gold: ["2d1826e7"] },
+  { q: "探させて頂きますの約束もカレンダーのやることに出すか", gold: ["fb9b0e79"] },
   // 2026-12-03 作業員A: 竹内さんの決め 12/03 昼 入居が先でエリア指定なし＝時期の説明だけ（fdb7da4b）
   { q: "入居が半年先でエリアの指定なしの初回はエリアを聞き直すか", gold: ["fdb7da4b"] },
   { q: "駅チカであれば問わない で入居2027年4月の時の返信", gold: ["fdb7da4b"], ho: true },
