@@ -88,7 +88,7 @@ export type ConditionTiers = {
   parts: CondPart[];
   tiers: ConditionTier[];
   /** エリア: 元の言葉・基準の駅の範囲（area_plan）・言い方ごとの駅（phrases）。stations・wards は検索に入れる和集合（拡張はこれを使う） */
-  area: { raw: string; plan: AreaPlan | null; phrases: AreaPhraseHit[]; stations: string[]; wards: string[] } | null;
+  area: { raw: string; plan: AreaPlan | null; phrases: AreaPhraseHit[]; stations: string[]; wards: string[]; /** 2026-12-05 作業員L 2代目（CONDITION_TIERS_SITES・既定 off）: サイトごとの駅・区の表記（API の出口で付ける・condition-tiers-sites） */ sites?: import("./condition-tiers-sites").TiersSites } | null;
   /** ⑪「古すぎなければ」＝築は問わない・古い物件はリノベ済みを優先（ピックアップの並べ方の印・竹内さんの決め 12/02） */
   renovated_first: boolean;
   /** ⑫「それ以外でも〜も探して」「どれか1つ条件を変えた物件も」＝第二希望として別に探す（お客様の言葉） */
