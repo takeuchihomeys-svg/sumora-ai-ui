@@ -4,7 +4,9 @@ import { supabase } from "@/app/lib/supabase-server";
 import { startCronLog, finishCronLog } from "@/app/lib/cron-logger";
 import { createGenerationModel, REPLY_GENERATION_MODEL } from "@/app/lib/reply-generation-model";
 import { LLM_ACTION_HEADER } from "@/app/lib/llm-usage-recorder";
-import { selectWarmTargets, KEEP_WARM_DEFAULTS, KEEP_WARM_TAIL_TEXT, type WarmBlock, type WarmPrefixRow } from "@/app/lib/reply-warm-prefix";
+import { selectWarmTargets, KEEP_WARM_DEFAULTS, KEEP_WARM_TAIL_TEXT, KEEP_WARM_BUSY, isBusyHourJst, countSameJstHour, type WarmBlock, type WarmPrefixRow } from "@/app/lib/reply-warm-prefix";
+import { stagedOn, STAGE_OFF } from "@/app/lib/switch-stage";
+import { claudePriceOf } from "@/app/lib/llm-price";
 
 // ── keep-warm: 返信生成のプロンプトキャッシュを温め続ける（10分毎）──────────────────
 // 2026-09-17 竹内（返信生成の keep-warm）: /api/generate-reply の本体（Sonnet 5・system 2＋human 2 の cache_control 1h）は hit 93% だが、
@@ -70,6 +72,18 @@ async function claimWarm(row: WarmRow, nowIso: string): Promise<boolean> {
   return Array.isArray(data) && data.length > 0;
 }
 
+/**
+ * 今の JST の時が込むか（KEEP_WARM_BUSY）。書き手＝返信の生成（route /api/generate-reply・Sonnet 5 系）の直近7日の呼び出しの時刻だけを読む（1日 数十件・軽い読み）。
+ *   読めない時は決まった表（KEEP_WARM_BUSY.tableJst）
+ */
+async function busyNow(nowMs: number): Promise<{ busy: boolean; perDay: number | null; source: "count" | "table" }> {
+  const from = new Date(nowMs - KEEP_WARM_BUSY.days * 86_400_000).toISOString();
+  const { data, error } = await supabase.from("llm_usage_logs").select("created_at")
+    .gte("created_at", from).eq("route", "/api/generate-reply").like("model", "claude-sonnet-5%").limit(5000);
+  if (error) { console.warn("[keep-warm] busy count failed:", error.message); return isBusyHourJst(nowMs, null); }
+  return isBusyHourJst(nowMs, countSameJstHour((data ?? []).map((r: { created_at: string }) => r.created_at), nowMs));
+}
+
 export async function GET(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   const authHeader = req.headers.get("authorization");
@@ -77,12 +91,21 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
   // 既定オフ。開くのは "on" の一語だけ（true / 1 では開かない＝他のフラグのコピペで意図せず動かない）
-  if ((process.env.KEEP_WARM ?? "").trim() !== "on") {
-    return NextResponse.json({ ok: true, warmed: [], skipped: 0, reason: "disabled(既定オフ・KEEP_WARM=on で開く)" });
+  // 2026-12-05 作業員D（竹内さんの決め 12/05 朝・KB d6391352）: KEEP_WARM_BUSY（段階で読む・既定 off）は、書き手の呼び出しが
+  //   1時間に1回以上ある込む時間帯だけ温める（直近7日の同じ JST の時の数・読めない時は表 9〜19時）。KEEP_WARM=on は今まで通り時間帯の全部
+  const envOn = (process.env.KEEP_WARM ?? "").trim() === "on";
+  const busyOn = !envOn && stagedOn("KEEP_WARM_BUSY", process.env, STAGE_OFF);
+  if (!envOn && !busyOn) {
+    return NextResponse.json({ ok: true, warmed: [], skipped: 0, reason: "disabled(既定オフ・KEEP_WARM=on か KEEP_WARM_BUSY で開く)" });
+  }
+  const nowMs = Date.now();
+  if (busyOn) {
+    const busy = await busyNow(nowMs);
+    console.log(JSON.stringify({ tag: "keep-warm:busy", hour_jst: new Date(nowMs + 9 * 3_600_000).getUTCHours(), per_day: busy.perDay, source: busy.source, busy: busy.busy }));
+    if (!busy.busy) return NextResponse.json({ ok: true, warmed: [], skipped: 0, reason: `not_busy(${busy.perDay ?? "表"}回/時)` });
   }
 
   const runLogId = await startCronLog("keep-warm");
-  const nowMs = Date.now();
   const hoursJst = process.env.KEEP_WARM_HOURS_JST || KEEP_WARM_DEFAULTS.hoursJst;
 
   try {
@@ -153,7 +176,11 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    console.log(JSON.stringify({ tag: "keep-warm:done", warmed: warmed.length, skipped, stopped: stoppedReason, cache_read: warmed.reduce((n, w) => n + w.cache_read, 0), cache_write: warmed.reduce((n, w) => n + w.cache_write, 0) }));
+    // 2026-12-05: 温めの回数と費用をログで数える（mode＝env の全部／busy の込む時間帯だけ・usd＝読み×0.1倍＋1h 書き×2倍の入力単価）
+    const pr = claudePriceOf(REPLY_GENERATION_MODEL);
+    const rk = warmed.reduce((n, w) => n + w.cache_read, 0), wk = warmed.reduce((n, w) => n + w.cache_write, 0);
+    const usd = pr ? +((rk * pr.read + wk * pr.write1h) / 1_000_000).toFixed(4) : null;
+    console.log(JSON.stringify({ tag: "keep-warm:done", mode: envOn ? "env" : "busy", warmed: warmed.length, skipped, stopped: stoppedReason, cache_read: rk, cache_write: wk, usd }));
     const result = { warmed, skipped, reason: stoppedReason };
     await finishCronLog(runLogId, true, { warmed: warmed.length, skipped, stopped: stoppedReason, errors: warmed.filter((w) => w.error).length, cache_write_total: warmed.reduce((n, w) => n + w.cache_write, 0) });
     return NextResponse.json({ ok: true, ...result });

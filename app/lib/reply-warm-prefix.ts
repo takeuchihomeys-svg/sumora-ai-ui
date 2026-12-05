@@ -259,3 +259,37 @@ function stripUndefined<T extends object>(o: T): Partial<T> {
   for (const k of Object.keys(o) as (keyof T)[]) if (o[k] !== undefined) out[k] = o[k];
   return out;
 }
+
+// ── 2026-12-05 作業員D（竹内さんの決め 12/05 朝・KB d6391352）: 込む時間帯だけの温め（KEEP_WARM_BUSY・既定 off）────────────
+//   9/19 に止めた温めを、書き手（返信の生成・Sonnet 5 系）の呼び出しが1時間に1回以上ある時間帯だけ戻す。
+//   込むかは直近7日の同じ JST の時の書き手の呼び出しの数（1日あたり minPerHour 以上）で決める。数が読めない時は決まった表（KEEP_WARM_BUSY_TABLE_JST）。
+//   直近7日の実測（12/05・名前なし）: 9〜19時は 1.7〜4.7回/時・20〜21時は 0.3〜0.4回/時・それ以外は0。
+export const KEEP_WARM_BUSY = {
+  /** 1日あたりこの回数以上の時間帯を「込む」（竹内さん「1時間に1回以上」） */
+  minPerHour: 1,
+  /** 数える日数 */
+  days: 7,
+  /** 数が読めない時の決まった表（JST・直近7日の実測で 9〜19時） */
+  tableJst: "9-20",
+} as const;
+
+/** その時（JST）が込むか。countSameHour＝直近 days 日の同じ時の書き手の呼び出しの数。null（読めない）は決まった表 */
+export function isBusyHourJst(nowMs: number, countSameHour: number | null, opts: Partial<{ minPerHour: number; days: number; tableJst: string }> = {}): { busy: boolean; perDay: number | null; source: "count" | "table" } {
+  const o = { ...KEEP_WARM_BUSY, ...stripUndefined(opts) };
+  if (countSameHour == null || !Number.isFinite(countSameHour)) return { busy: isWarmHourJst(nowMs, o.tableJst), perDay: null, source: "table" };
+  const perDay = Math.round((countSameHour / o.days) * 10) / 10;
+  return { busy: perDay >= o.minPerHour, perDay, source: "count" };
+}
+
+/** 書き手の呼び出しの時刻（ISO）の並びから、nowMs と同じ JST の時の数を数える（直近 days 日・今の時は今の時刻まで） */
+export function countSameJstHour(createdAts: ReadonlyArray<string>, nowMs: number, days: number = KEEP_WARM_BUSY.days): number {
+  const h = jstParts(nowMs).hour;
+  const from = nowMs - days * 86_400_000;
+  let n = 0;
+  for (const iso of createdAts) {
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t) || t < from || t > nowMs) continue;
+    if (jstParts(t).hour === h) n++;
+  }
+  return n;
+}
