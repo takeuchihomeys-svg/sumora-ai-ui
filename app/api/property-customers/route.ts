@@ -221,7 +221,8 @@ export async function GET(req: NextRequest) {
   //   スイッチ PROPERTY_CONDITION_TIERS（既定 off）・今の列は変えない＝古い拡張はこの欄を読まないだけ。一覧（?view=list）では作らない（会話を読むため）
   if (singleId && result.length === 1) {
     const ct = await loadConditionTiers(supabase as unknown as SupabaseClient, result[0] as unknown as Parameters<typeof loadConditionTiers>[1]);
-    if (ct) (result[0] as Record<string, unknown>).condition_tiers = ct;
+    // 2026-12-05 作業員L 2代目: エリアにサイトごとの駅・区の表記（CONDITION_TIERS_SITES・既定 off＝今と同じ）
+    if (ct) (result[0] as Record<string, unknown>).condition_tiers = await (await import("@/app/lib/condition-tiers-sites")).withTiersSites(supabase as unknown as SupabaseClient, ct);
     // 2026-12-02 夜 作業員D: NG の欄は芯のある節だけを返す（NG_POINTS_GROUNDED・既定 off・元は ng_points_raw）
     Object.assign(result[0] as Record<string, unknown>, await ngPointsForSearch(supabase as unknown as SupabaseClient, result[0] as unknown as NgRow));
   }

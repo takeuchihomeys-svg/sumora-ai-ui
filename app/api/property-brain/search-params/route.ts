@@ -93,7 +93,8 @@ export async function GET(req: NextRequest) {
       .select("id, parent_customer_id, raw_format_text, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min")
       .eq("id", customerId).maybeSingle();
     if (row) {
-      conditionTiers = await loadConditionTiers(supabase, row);
+      // 2026-12-05 作業員L 2代目: エリアにサイトごとの駅・区の表記（CONDITION_TIERS_SITES・既定 off＝今と同じ）
+      conditionTiers = await (await import("@/app/lib/condition-tiers-sites")).withTiersSites(supabase, await loadConditionTiers(supabase, row));
       if (ngPointsGroundedOn()) ngOut = await ngPointsForSearch(supabase, row);
     }
   } catch { conditionTiers = null; }
