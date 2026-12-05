@@ -8,6 +8,11 @@ import OpenAI from "openai";
 import { readRelativeArea, readRideAsks, extLines, type AreaPlan } from "@/app/lib/osaka-area-profile";
 import { customerAreaPlan } from "@/app/lib/area-want";
 import { validTiersPlan } from "@/app/lib/tiers-area-plan";
+import { normStation } from "@/app/lib/osaka-geo";
+import { splitKnownStations, lookupNames, tokensForLlm, isPureList } from "@/app/lib/resolve-area-known";
+import { stagedOn } from "@/app/lib/switch-stage";
+/** 2026-12-05 作業員D: 名簿に当たる駅は LLM の前に決まった計算で（既定 all・off で今まで通り全文を LLM に） */
+const resolveKnownFirstOn = () => stagedOn("RESOLVE_AREA_KNOWN_FIRST", process.env, { kind: "all" });
 import { desiredKeys, loadSearchKnowledge } from "@/app/lib/property-search-knowledge-server";
 import { cityAllWards, isCityNameNotStation } from "@/app/lib/city-all-wards";
 import { callDeepSeek } from "@/app/lib/vision-alt-provider";
@@ -697,6 +702,8 @@ export async function POST(req: NextRequest) {
     const [lsc, maps] = await Promise.all([getLineStations(db), getLineMaps(db)]);
     const lineStations = lsc.byLine; // 既存コードとの互換エイリアス
     const tokens = parseTokens(desired_area);
+    // 2026-12-05 作業員D: 路線・区で読めなかった語（駅の名簿で決まった計算に回す／LLM に回す）
+    const restToks: string[] = [];
     const result: ResolveAreaResponse = {
       realpro:      { route_ids: [], city_codes: [], station_names: [] },
       itandi:       { line_names: [], station_names: [], ward_names: [] },
@@ -792,6 +799,7 @@ export async function POST(req: NextRequest) {
             result.reins.station_pairs.push({ line: rName, station: null });
         }
         // 未解決の路線名はClaudeのNL抽出（全文）で処理されるためスキップのみ
+        if (!internal) restToks.push(tok);
         continue;
       }
 
@@ -824,12 +832,15 @@ export async function POST(req: NextRequest) {
         if (!result.realpro.city_codes.includes(code)) result.realpro.city_codes.push(code);
         if (!result.itandi.ward_names.includes(wardKey)) result.itandi.ward_names.push(wardKey);
         if (!result.reins.ward_names.includes(wardKey))  result.reins.ward_names.push(wardKey);
+        // 2026-12-05 作業員D: 「豊中駅」のように駅と書いた市の名前は、駅としても名簿で読む（旧は全文の LLM が駅を足していた＝直近の列の比べで豊中が落ちた）
+        if (desired_area.normalize("NFKC").includes(`${tok}駅`)) restToks.push(tok);
         continue;
       }
 
       // ── それ以外: 数字始まり・都道府県市区郡含みはスキップ ────────────────
       // 残りトークンは Claude NL抽出（全文渡し）で処理される
-      if (/^[0-9０-９]/.test(tok) || /[都道府県市区郡]/.test(tok)) continue;
+      if (/^[0-9０-９]/.test(tok) || /[都道府県市区郡]/.test(tok)) { restToks.push(tok); continue; }
+      restToks.push(tok);
     }
 
     // エリア正規化（ひらがな・略称→正式名）: Haiku NL抽出と並行して実行
@@ -842,7 +853,26 @@ export async function POST(req: NextRequest) {
     // 新: desired_area 全文を渡して stations/lines/areas/commute_constraints を抽出
     // 理由: parseTokens が自然言語構造を破壊するため「阪急茨木市まで30分で通える沿線」の
     //       commute制約が失われていた。全文渡しで自然言語の意味を正確に取得する。
-    if (desired_area.trim()) {
+    // ── 2026-12-05 作業員D（L2 の YUMA の確かめ・統括役の頼み）: 駅を並べた列は LLM の前に名簿で駅に直す ─────────────
+    //   本番で駅を58個以上並べた desired_area は realpro の駅が0個になった（駅は下の Haiku の抽出だけが出していて、出力の max_tokens 512 で JSON が切れ、
+    //   読めずに何も足されなかった）。竹内さん「範囲は条件欄に駅で入れる・読みは決まった計算で」。
+    //   → 名簿（osaka-geo の駅の索引）に完全に当たる語は決まった計算で駅に直す（station_map → line_stations）。市・区の付く語（茨木市・守口市）は駅か地域か
+    //     文脈で決まるので今まで通り LLM。全部の語が駅（・路線・区）に直り、文が名前と区切りだけ（括弧・周辺・エリア・まで等の言い方が無い）の時だけ LLM を呼ばない（isPureList）。直らない語が1つでも残る文は今まで通り全文を LLM に（決まった計算の駅は足したまま＝JSON が切れても駅は残る）。
+    //   RESOLVE_AREA_KNOWN_FIRST（既定 all・止める時は off＝今まで通り全文を LLM に）
+    let llmText = desired_area;
+    if (resolveKnownFirstOn()) {
+      const { known } = splitKnownStations(restToks);
+      if (known.length) {
+        await resolveStationsFromList(lookupNames(known), result, db, maps);
+        const got = new Set(result.realpro.station_names);
+        const unknown = tokensForLlm(restToks, got);
+        // 直らない語が残る時は今まで通り全文を LLM に（語だけ渡すと「難波駅・梅田駅まで30分」の起点・括弧の中の「梅田乗り換えなし」・堺/豊中の駅か市かの文脈が落ちた＝直近の列の比べ 12/05）
+        llmText = unknown.length || !isPureList(desired_area, tokens) ? desired_area : "";
+        console.log(JSON.stringify({ tag: "resolve-area:known-first", known: known.length, resolved: known.filter((t) => got.has(t) || got.has(normStation(t))).length, toLlm: unknown.length }));
+      }
+    }
+
+    if (llmText.trim()) {
       const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, defaultHeaders: { "anthropic-beta": "prompt-caching-2024-07-31", ...sumoraLlmMarks("resolve_area") } });
 
       const systemPrompt = `あなたは大阪府の不動産検索システムの自然言語解析エンジンです。
@@ -955,20 +985,20 @@ commute_constraints: 通勤・通学・乗り換え制約
       try {
         // 2026-10-17 ⑧: 同じ希望エリアの字の抽出は使い回す（温度0・入力は desired_area だけ＝同じ字なら同じ答えの物を毎回呼んでいた）。
         //   処理の中の覚え（24時間・500件）。戻す RESOLVE_AREA_CACHE=off
-        const cacheKey = desired_area.normalize("NFKC").trim();
+        const cacheKey = llmText.normalize("NFKC").trim();
         const useCache = (process.env.RESOLVE_AREA_CACHE ?? "on").trim().toLowerCase() !== "off";
         const cachedText = useCache ? resolveAreaCacheGet(cacheKey) : null;
         if (cachedText !== null) console.log(JSON.stringify({ tag: "resolve-area:cache-hit", len: cacheKey.length }));
         const msg = cachedText !== null ? { content: [{ type: "text" as const, text: cachedText }] } : await anthropic.messages.create({
           model: "claude-haiku-4-5-20251001",
-          max_tokens: 512,
+          max_tokens: 1500, // 2026-12-05: 512 では駅の多い答えの JSON が切れた（58駅以上で0個）
           temperature: 0,
           // prompt cache: systemPrompt は完全に静的（駅名・路線リスト等）のためキャッシュする。
           // 動的なユーザー入力（desired_area）は messages 側のみに置く。
           system: [
             { type: "text", text: systemPrompt, cache_control: { type: "ephemeral", ttl: "1h" } },
           ],
-          messages: [{ role: "user", content: `エリア: "${desired_area}"` }],
+          messages: [{ role: "user", content: `エリア: "${llmText}"` }],
         });
 
         const text = msg.content[0].type === "text" ? msg.content[0].text : "";
