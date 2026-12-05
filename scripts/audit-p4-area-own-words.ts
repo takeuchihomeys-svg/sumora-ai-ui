@@ -15,7 +15,14 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
   let ok = 0, blocked = 0, noMsg = 0;
   for (const r of rows) {
     const mid = r.source_message_id.split(":")[1];
-    const { data: m } = await sb.from("messages").select("text, conversation_id").eq("id", mid).maybeSingle();
+    const { data: m0 } = await sb.from("messages").select("text, conversation_id, created_at").eq("id", mid).maybeSingle();
+    // --recent=N: 根拠の発言とその前の N-1 通のお客様の発言（24時間以内）を合わせて見る（ブレインの書き手の本番の判定と同じ）
+    const recentN = Number(arg("recent", "1"));
+    let m = m0 as { text: string | null; conversation_id: string; created_at: string } | null;
+    if (m && recentN > 1) {
+      const { data: prev } = await sb.from("messages").select("text").eq("conversation_id", m.conversation_id).eq("sender", "customer").lte("created_at", m.created_at).gte("created_at", new Date(Date.parse(m.created_at) - 864e5).toISOString()).order("created_at", { ascending: false }).limit(recentN);
+      m = { ...m, text: ((prev ?? []) as Array<{ text: string | null }>).map((x) => x.text ?? "").join(" ") || m.text };
+    }
     if (!m) { noMsg++; console.log(`  元の発言なし ${r.created_at.slice(0, 16)} pc ${r.property_customer_id.slice(0, 8)} → 新 ${String(r.new_value ?? "").slice(0, 40)}`); continue; }
     // 足した分だけを見る（前の値に無かった地名・areaInOwnWords の3つ目）
     const v = areaInOwnWords(r.new_value, (m as { text: string | null }).text, r.old_value);

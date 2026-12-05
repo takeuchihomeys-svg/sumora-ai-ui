@@ -12,9 +12,19 @@ export async function applyConditionWriteArbiter(
   //   P4 と同じ判定（area-own-words）。off の間はログ condition:area-own-words だけ。書き手は brain_bridge・condition_brain だけ
   if ((args.writer === "brain_bridge" || args.writer === "condition_brain") && typeof args.updates.desired_area === "string" && args.messageId) {
     try {
-      const { data: m } = await db.from("messages").select("text").eq("id", args.messageId).maybeSingle();
+      // ブレインは会話をまとめて書く＝根拠の発言だけでなく、その前の数通のお客様の発言（AREA_OWN_RECENT 既定 3通・24時間以内）にある地名も「お客様の言葉」とみなす
+      //   （12/05 目の確かめ: condition_brain の「礼金が…」の番は、1通前のお客様の発言に北区・中央区・城東区・西区があった）
+      const { data: m } = await db.from("messages").select("text, created_at, conversation_id").eq("id", args.messageId).maybeSingle();
+      const mm = (m ?? null) as { text?: string | null; created_at?: string; conversation_id?: string } | null;
+      let own = mm?.text ?? "";
+      if (mm?.conversation_id && mm.created_at) {
+        const n = Math.max(1, Math.min(10, Number(process.env.AREA_OWN_RECENT ?? "3") || 3));
+        const { data: prev } = await db.from("messages").select("text").eq("conversation_id", mm.conversation_id).eq("sender", "customer")
+          .lte("created_at", mm.created_at).gte("created_at", new Date(Date.parse(mm.created_at) - 864e5).toISOString()).order("created_at", { ascending: false }).limit(n);
+        own = ((prev ?? []) as Array<{ text: string | null }>).map((x) => x.text ?? "").join(" ") || own;
+      }
       const aow = await import("./area-own-words");
-      const v = aow.areaInOwnWords(args.updates.desired_area as string, (m as { text?: string | null } | null)?.text ?? "", (args.current?.desired_area ?? null) as string | null);
+      const v = aow.areaInOwnWords(args.updates.desired_area as string, own, (args.current?.desired_area ?? null) as string | null);
       if (!v.ok) {
         const on = await aow.brainAreaOwnWordsOnFor(args.convId ?? null);
         console.log(JSON.stringify({ tag: "condition:area-own-words", writer: args.writer, convId: args.convId ?? null, on, cores: v.cores.length }));
