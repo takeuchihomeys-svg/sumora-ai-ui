@@ -9,6 +9,7 @@ import { itemizeWants, type WantsCustomerLike } from "@/app/lib/customer-wants";
 import { searchRentMinOf, type CustomerLike } from "@/app/lib/property-brain";
 import { CLEAR_MANUAL_UPDATE_DAYS } from "@/app/lib/search-update-days";
 import { FOCUS_TTL_MS } from "@/app/lib/search-focus";
+import { areaModeForApi } from "@/app/lib/area-note-fresh";
 
 // 条件変更履歴の追跡対象フィールド（condition-history.ts の TRACKED と同一）
 const CONDITION_TRACKED_FIELDS = [
@@ -140,6 +141,8 @@ function toListRow(c: PcRow, convMap: Map<string, ConvRow>, focusMap: ReturnType
   o.linked_accounts = linkedAccountsOf(c, acctMap);
   o.search_focus = focusMap.get(c.id) ?? null;
   o.list_view = true; // 一覧の軽い形の印（拡張はお客様を開く時に ?id= で全部を取り直す）
+  // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: 範囲を書いた後に desired_area が変わった行は area_mode を返さない（拡張の自動の補正に任せる・area-note-fresh）
+  if ("area_mode" in o) o.area_mode = areaModeForApi(c as never);
   return o;
 }
 // ?view=list&limit=N: 最新 N 人（updated_at 順）＋会話から物件検索の印の人（N 人の外でも）。各行に list_head=true（拡張は全員が届くまでの仮の表示に使う）
@@ -206,6 +209,8 @@ export async function GET(req: NextRequest) {
   }
   const result = data.map((c) => ({
     ...c,
+    // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: 範囲を書いた後に desired_area が変わった行は area_mode を返さない（area-note-fresh）
+    area_mode: areaModeForApi(c as never),
     // 2026-09-29 要望の項目（設備／NG／その他・純関数 customer-wants.itemizeWants）。拡張の popup の条件の表示が読む（検索には入れない）
     want_items: itemizeWants(c as WantsCustomerLike),
     // 2026-10-02 ⑫ 竹内さんの決定: 検索に入れる家賃の下限（書いた下限・無ければ おおよその下限 × 保留の線＝採点で保留になる所より下は探さない）。

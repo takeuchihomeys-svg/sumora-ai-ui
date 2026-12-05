@@ -37,7 +37,9 @@ import { hasStrengthSignal } from "@/app/lib/requirement-strength";
 import { walkMinutesInText } from "@/app/lib/walk-minutes-text";
 // 2026-09-18 竹内（💋chibi💋 事例）: うちのテンプレートが埋まって返ってきたかは決定論で確定させる（LLM に聞かない）
 import { isFilledSumoraForm, CONDITION_FORMAT_TEMPLATE } from "@/app/lib/condition-format";
-import { keepFormAreaRaw } from "@/app/lib/form-area-raw";
+import { keepFormAreaRaw, keepFormAreaNote } from "@/app/lib/form-area-raw";
+import { analyzeSumoraForm as analyzeSumoraFormForArea } from "@/app/lib/condition-format";
+import { buildConditionTiers as buildConditionTiersForArea } from "@/app/lib/condition-tiers";
 import { occupantsFromText } from "@/app/lib/co-resident";
 // 2026-09-29 お客様の要望を 設備／NG／その他 の欄に節ごとに振り分ける（純関数）
 import { routeConditionText, formOtherWants, initialCostLimitFromText } from "@/app/lib/customer-wants";
@@ -1238,6 +1240,10 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
   };
   // 2026-12-02 作業員D（統括役の決め「なども」案A・FORM_AREA_RAW_KEEP 既定 off）: 埋まったフォームの⑤は元の言葉のまま desired_area に（app/lib/form-area-raw.ts）
   if (deterministicForm) keepFormAreaRaw(parsed, text);
+  // 2026-12-05 作業員L 2代目（竹内さんの方針 12/05 昼「範囲を読み取って条件欄に入れる」・FORM_AREA_NOTE 既定 off）: 言い方のあるエリアは、
+  //   （範囲は条件の段の読み1つ＝PROPERTY_CONDITION_TIERS の読みを on で呼ぶ。off で呼ぶと足した区「東淀川なども」が落ちる・12/05 確かめ）
+  //   拡張が読む desired_area に条件の段が読んだ範囲（駅・区）を、意味（「京橋行きやすいエリア（乗り換え無しの電車15分）」）は desired_area_note に
+  const areaNoteKept = deterministicForm && keepFormAreaNote(parsed, text, undefined, (ft) => { const v = analyzeSumoraFormForArea(ft); const t = buildConditionTiersForArea({ form: v.values, env: { ...process.env, PROPERTY_CONDITION_TIERS: "on" } }); return t?.area ? { stations: t.area.stations, wards: t.area.wards } : null; });
   // 正式フォーマット用フィールド（全条件フィールド + additional_conditions リセット）
   // 新規顧客INSERT・売上番長通知にも使用する
   // 2026-09-27: 正式フォーマットでも「7畳以上」は面積の下限に（家賃の決まりはカジュアル更新だけ＝フォームの家賃欄はそのまま）
@@ -1252,9 +1258,11 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
     if (occ) baseFields.occupants = occ.count;
   }
   const parsedFields: Record<string, unknown> = { ...baseFields };
-  for (const f of ["move_in_time", "rent_min", "rent_max", "desired_area", "walk_minutes", "commute_station", "commute_minutes", "floor_plan", "initial_cost_limit", "building_age", "floor_area_min", "preferences", "ng_points", "other_requests"]) {
+  for (const f of ["move_in_time", "rent_min", "rent_max", "desired_area", "desired_area_note", "desired_area_note_fp", "walk_minutes", "commute_station", "commute_minutes", "floor_plan", "initial_cost_limit", "building_age", "floor_area_min", "preferences", "ng_points", "other_requests"]) {
     if (parsed[f] !== null && parsed[f] !== undefined) parsedFields[f] = parsed[f];
   }
+  // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: 範囲を書いた時だけ、拡張が先に使う area_mode を範囲に合わせる（駅の範囲は station・区だけは ward）
+  if (areaNoteKept && (parsed.area_mode === "station" || parsed.area_mode === "ward")) parsedFields.area_mode = parsed.area_mode;
   // 正式フォーマット受信時は新着要望バナーに通知エントリを追加（スタッフへの物件検索通知）
   // ※ null クリアではなく "format" パターンエントリを書き込み → フロントがバナー表示
   if (isFormalFormat) {
