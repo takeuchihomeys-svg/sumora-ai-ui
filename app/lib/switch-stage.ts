@@ -147,6 +147,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_TIERS_IMAGE_LAYOUTS", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A: 送る画像の読み（台帳・無ければ読む・全部で8秒まで）の間取りを第二の段の照らしに足す
   { name: "AIX_IMAGE_LEDGER_PREFETCH", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（統括役 OK）: 物件の AIX で画像を選んだ時に読み（台帳）を前倒しで始め、表 image_read_ledgers に残して押下・送った後は URL で引く（画面は NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH も要る）
   { name: "AIX_PROPERTY_FACTS_LEDGER", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（#476）: 売上サポの行が無い物件オススメに、押下で読んだ台帳の設備の言葉だけを事実の行で（読み終わっている時だけ・待たない）
+  { name: "AIX_HEARING_KNOWN_TIERS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（竹内さん 12/05 未明）: 条件ヒアリングの導入文の材料に、お客様がもう伝えてくれた条件の項目の名前だけ（condition-tiers の部品・値は書かない）
+  { name: "AIX_CHECK_TIERS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（竹内さん 12/05 未明）: 物件確認した の持ち込み物件が条件の第何の段に合うか（送った画像の読みの間取り・㎡を tierFitOf に・数字は書かない）
+  { name: "AIX_REC_TIERS_FROM_LEDGER", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（竹内さん 12/05 未明「AIX ツールもちゃんと連携」）: 売上サポの行が無い物件オススメに、押下で読んだ台帳の間取り・㎡を条件の段（第一・第二）に照らした1行（数字は書かない）
   { name: "AIX_DICTIONARY_FULL", defaultStage: { kind: "off" } }, // 2026-12-04 作業員A（台帳 #688 の続き）: AIX の辞書の1行に使う時（aix-catalog の when）を足し、前提だけの6種類（代表に確認・追いかけ・安さの説明・費用の内訳・保証会社・全力サポート）も出す（印 aix_dictionary）
   { name: "PICKUP_AUTO_ANALYZE_ALL", defaultStage: { kind: "off" } }, // 2026-12-04 作業員A（竹内さんの決め 12/04 朝）: 希望が無いお客様の売上サポの行も、資料の字で台所（カウンターキッチンの有無・コンロ）が決まっていなければ自動の画像の分析を回す（1日 PICKUP_AUTO_ANALYZE_ALL_DAILY_MAX・既定 60行・名札 pickup_image_analysis_auto_wide）
   { name: "COUNTER_KITCHEN_FROM_ANALYSIS", defaultStage: { kind: "off" } }, // 2026-12-04 作業員A（#476 の続き）: 画像の分析の字（image_analysis.kitchen の対面・壁付け）を、画像の読みが決まっていない行のカウンターキッチンの有無に使う（AIX の資料の事実・送る前の照合）
@@ -159,6 +162,10 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONDITION_TIERS_IMAGE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 条件の段にお客様の画像の書き起こし（場面A ヒアリングのスクショ・場面B 気に入った物件の参考）・申込の間は読まない // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
   { name: "NG_POINTS_GROUNDED", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員D 拡張に返す NG の欄（ng_points）をお客様の言葉に芯のある節だけに（property-customers ?id=・property-conditions・search-params）
   { name: "CONDITION_TIERS_BARE_UNITS", defaultStage: { kind: "off" } }, // 2026-12-03 作業員D（C の読み直しの穴）: フォームの家賃・初期費用・広さの欄の単位の無い数を欄の単位で読む（15〜17＝万円・45以上＝㎡）
+  { name: "CONDITION_TIERS_AREA_EXAMPLES", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（C の新しい34件 #1 #2）: エリアの例の並びの「など」・範囲の「どこでも」を第一に・括弧の中が全部「〇〇駅」の例は要確認にしない・線の区間（地域の読み）
+  { name: "CONDITION_TIERS_SIZE_PLAN", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（C の新しい34件 #4 #5・D の読み合わせ）: 頭に「〜」の間取り・言い切った㎡の下限（間取りと同じ節の㎡は外す）
+  { name: "CONDITION_TIERS_NEWER_COLUMNS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員D（竹内さん「最新の希望の条件に塗り替え」）: フォームより後に LINE で変わったエリア・間取り・家賃は列から段を作る（フォームの字は退役）
+  { name: "CONDITION_TIERS_TIMEOUT", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（作業員A の調べ・試験の止まりの元）: 条件の段の DB の読みに 8秒の時間切れ（過ぎたら段なしで続ける・印 cond_tiers_timeout・止める時は off）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

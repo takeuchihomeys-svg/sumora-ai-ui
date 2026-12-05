@@ -94,3 +94,87 @@ export async function recommendRoomsJoNote(
     return "";
   }
 }
+
+/**
+ * 2026-12-05 作業員A（竹内さん 12/05 未明「AIX ツールの部分もちゃんと連携・ちゃんと把握できるように」・統括役・AIX_REC_TIERS_FROM_LEDGER 既定 off）:
+ *   物件オススメの段の1行（recommendTierFitLine）は、売上サポの行がある時（recommendRoomsJoNote）しか出なかった。
+ *   一方で直近の物件オススメの多くは売上サポの行が無い（AIX の画面で画像を付けた）＝条件の段（第一・第二）との照らしが届いていなかった。
+ *   行が無い時は、この押下で読んだ資料の台帳（image-read-ledger・読み終わっている時だけ）の間取りと専有㎡で同じ tierFitOf に当てる。
+ *   読みの関数は condition-tiers（L2 の画面の第一・第二と同じ）・数字は書かない（12/02・12/03 の決め）・言い回しの指示は書かない
+ */
+export const recTiersFromLedgerOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_REC_TIERS_FROM_LEDGER", env, STAGE_OFF);
+/** 台帳の物件の間取り・専有㎡（物件が1件の時だけ・無ければ null） */
+export function ledgerFitFacts(ledger: { items?: unknown; facts?: unknown } | null | undefined): { plan: string | null; sqm: number | null } | null {
+  if (!ledger) return null;
+  const items = Array.isArray(ledger.items) ? (ledger.items as Array<{ floorPlan?: unknown; areaSqm?: unknown }>) : [];
+  if (items.length !== 1) return null;
+  const f = (ledger.facts && typeof ledger.facts === "object" ? ledger.facts : {}) as { areaSqm?: unknown };
+  const plan = typeof items[0].floorPlan === "string" && items[0].floorPlan.trim() ? items[0].floorPlan.trim() : null;
+  const sqmRaw = typeof items[0].areaSqm === "number" ? items[0].areaSqm : typeof f.areaSqm === "number" ? f.areaSqm : null;
+  return plan ? { plan, sqm: sqmRaw != null && sqmRaw > 0 ? sqmRaw : null } : null;
+}
+/** 売上サポの行が無い物件オススメの段の1行（スイッチ off・行がある・台帳がまだ・段が無い・失敗は ""） */
+export async function recTiersFromLedgerNote(
+  db: SupabaseClient, customerId: string | null | undefined, ledger: { items?: unknown; facts?: unknown } | null | undefined, hasPickupRow: boolean,
+  deps?: { loadTiers?: (sb: SupabaseClient, id: string) => Promise<ConditionTiers | null>; env?: Env },
+): Promise<string> {
+  if (!recTiersFromLedgerOn(deps?.env) || hasPickupRow || !customerId) return "";
+  const facts = ledgerFitFacts(ledger);
+  if (!facts) return "";
+  try {
+    const loadTiers = deps?.loadTiers ?? (await import("./pickup-tiers-reason")).loadTiersForCustomer;
+    const line = recommendTierFitLine(await loadTiers(db, String(customerId)), facts);
+    if (line) console.log(JSON.stringify({ tag: "aix:rec-tiers-ledger", fit: line.length }));
+    return line;
+  } catch (e) {
+    console.warn("[recommend-rooms-jo] 台帳の段の照らしができなかった（無しで続ける）:", e instanceof Error ? e.message : String(e));
+    return "";
+  }
+}
+
+/**
+ * 2026-12-05 作業員A（竹内さん 12/05 未明「AIX ツールもちゃんと連携」・統括役・AIX_CHECK_TIERS 既定 off）:
+ *   物件確認した（お客様の持ち込み物件）の文には、その物件がお客様の条件の第何の段に合うかが届いていなかった。
+ *   お客様が送った物件の画像の読み（sent_image_properties.facts・source=vision 等・14日で間取り 183/189 行）から、同じ会話・同じ物件名の間取りと㎡を引き、
+ *   同じ tierFitOf に当てる（新しい読みは呼ばない・数字は書かない）。物件は2件まで
+ */
+export const checkTiersOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_CHECK_TIERS", env, STAGE_OFF);
+type SipFacts = { property_name: string | null; facts: unknown };
+/** 物件名で送った画像の読みの事実を選ぶ（名前の頭5字が同じ・間取りのある一番新しい行・純関数） */
+export function pickSentFacts(rows: ReadonlyArray<SipFacts>, name: string): { plan: string; sqm: number | null } | null {
+  const key = String(name ?? "").normalize("NFKC").replace(/\s+/g, "").slice(0, 5);
+  if (key.length < 2) return null;
+  for (const r of rows) {
+    const n = String(r.property_name ?? "").normalize("NFKC").replace(/\s+/g, "");
+    if (!n.startsWith(key)) continue;
+    const f = (r.facts && typeof r.facts === "object" ? r.facts : {}) as { floor_plan?: unknown; area_sqm?: unknown };
+    if (typeof f.floor_plan === "string" && f.floor_plan.trim()) return { plan: f.floor_plan.trim(), sqm: typeof f.area_sqm === "number" && f.area_sqm > 0 ? f.area_sqm : null };
+  }
+  return null;
+}
+/** 物件確認した の持ち込み物件の段の1行（スイッチ off・お客様・会話・物件名が無い・段が無い・失敗は ""） */
+export async function checkTiersNote(
+  db: SupabaseClient, conversationId: string | null | undefined, customerId: string | null | undefined, propertyNames: unknown,
+  deps?: { loadTiers?: (sb: SupabaseClient, id: string) => Promise<ConditionTiers | null>; loadSent?: (conv: string) => Promise<SipFacts[]>; env?: Env },
+): Promise<string> {
+  const names = Array.isArray(propertyNames) ? (propertyNames as unknown[]).map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, 2) : [];
+  if (!checkTiersOn(deps?.env) || !conversationId || !customerId || !names.length) return "";
+  try {
+    const loadTiers = deps?.loadTiers ?? (await import("./pickup-tiers-reason")).loadTiersForCustomer;
+    const tiers = await loadTiers(db, String(customerId));
+    if (!tiers) return "";
+    const rows = deps?.loadSent ? await deps.loadSent(String(conversationId))
+      : (((await db.from("sent_image_properties").select("property_name, facts").eq("conversation_id", String(conversationId)).order("created_at", { ascending: false }).limit(60)).data ?? []) as SipFacts[]);
+    const parts: string[] = [];
+    for (const n of names) {
+      const f = pickSentFacts(rows, n);
+      const l = f ? recommendTierFitLine(tiers, f).replace(/^\n【[^】]*】/, "") : "";
+      if (l) parts.push(`${n}: ${l}`);
+    }
+    if (parts.length) console.log(JSON.stringify({ tag: "aix:check-tiers", n: parts.length }));
+    return parts.length ? `\n\n【持ち込みの物件と条件の段（事実・数字は書かない・言い回しは変えない）】${parts.join("／")}` : "";
+  } catch (e) {
+    console.warn("[recommend-rooms-jo] 持ち込み物件の段の照らしができなかった（無しで続ける）:", e instanceof Error ? e.message : String(e));
+    return "";
+  }
+}

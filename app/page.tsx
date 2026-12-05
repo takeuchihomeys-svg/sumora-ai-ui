@@ -9,6 +9,7 @@ import SentPropertyPicker from "./components/SentPropertyPicker";
 import { preselectViewingCandidates, toggleCandidateInSlots, latestCustomerTurnStartAt } from "./lib/viewing-property-candidates";
 import BottomNav from "./components/BottomNav";
 import CustomerStateBar from "./components/CustomerStateBar";
+import ConditionTiersPanel from "./components/ConditionTiersPanel"; // 2026-12-05 作業員L 2代目（条件の段・既定 off）
 import OutcomeConfirmBar from "./components/OutcomeConfirmBar";
 import UndatedPromiseBar from "./components/UndatedPromiseBar";
 import PromiseQueueBar from "./components/PromiseQueueBar";
@@ -8389,6 +8390,8 @@ export default function Home() {
                     ＋
                   </button>
                 </div>
+                {/* 2026-12-05 作業員L 2代目（竹内さん「LINE のお客さんの条件のところもこれ理解できるように」）: 条件の段（第一希望・第二希望）・物件出しツールと同じ部品・NEXT_PUBLIC_CONDITION_TIERS_UI 既定 off */}
+                <ConditionTiersPanel pcId={lc.id} refreshKey={selectedConversation.messages[selectedConversation.messages.length - 1]?.id ?? ""} />
                 {(() => {
                   // 「どうやったら決まるか」: suggested_aix_meta.closing_strategy から読む（Step1 Sonnet分析 or Haiku brain）
                   const closingStrategy = selectedConversation.suggestedAixMeta?.closing_strategy ?? null;

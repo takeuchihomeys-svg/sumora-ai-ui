@@ -5,7 +5,7 @@
 //   無ければ列から作る。スイッチ PROPERTY_CONDITION_TIERS（既定 off）。off の間は null（API は condition_tiers を返さない）。
 //   読み: 会話1つ（property_customer_id）＋その会話のお客様の発言 最新40通（列は text と created_at だけ）。一覧（?view=list）では呼ばない。
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { stagedOn, STAGE_OFF } from "./switch-stage";
+import { stagedOn, STAGE_OFF, STAGE_ALL } from "./switch-stage";
 import { analyzeSumoraForm } from "./condition-format";
 import { DRAFT_SKIP_STATUSES } from "./conversation-status";
 import { buildConditionTiers, conditionTiersSummary, formValuesForTiers, REFERENCE_IMAGE_HEAD_RE, type ConditionTiers, type TierInput } from "./condition-tiers";
@@ -24,8 +24,9 @@ export const conditionTiersOn = (env: Env = typeof process !== "undefined" ? pro
 export async function switchStageCtxForCustomer(sb: SupabaseClient, customerId: string | null | undefined, env: Env = typeof process !== "undefined" ? process.env : {}) {
   if (String(env.API_SWITCH_STAGE_ENTRY ?? "").trim().toLowerCase() !== "on" || !customerId) return null;
   try {
-    const { data } = await sb.from("conversations").select("id").eq("property_customer_id", customerId).limit(1);
-    const convId = ((data ?? []) as Array<{ id: string }>)[0]?.id ?? null;
+    // 2026-12-05 作業員D: この読みにも同じ時間切れ（CONDITION_TIERS_TIMEOUT・過ぎたら会話なし＝表の段だけで読む）
+    const got = await withCondTiersTimeout(Promise.resolve(sb.from("conversations").select("id").eq("property_customer_id", customerId).limit(1)).then((r) => r.data ?? []), [] as unknown[], "switchStageCtxForCustomer", COND_TIERS_TIMEOUT_MS, env);
+    const convId = ((got ?? []) as Array<{ id: string }>)[0]?.id ?? null;
     const ss = await import("./switch-stage");
     return await ss.loadSwitchStageCtx(convId);
   } catch { return null; }
@@ -48,7 +49,7 @@ export async function latestFormValues(sb: SupabaseClient, customerId: string, p
   return (await latestCustomerMaterial(sb, customerId, parentId)).form;
 }
 /** フォームの答えと、フォームでない最近の発言（はっきりした通勤の言い方を拾う・condition-tiers TEXT_PHRASE_KINDS） */
-export async function latestCustomerMaterial(sb: SupabaseClient, customerId: string, parentId?: string | null): Promise<{ form: Record<string, string> | null; texts: string[]; imageTexts: string[] }> {
+export async function latestCustomerMaterial(sb: SupabaseClient, customerId: string, parentId?: string | null): Promise<{ form: Record<string, string> | null; texts: string[]; imageTexts: string[]; formAt?: string | null }> {
   const ids = [customerId, parentId].filter((x): x is string => !!x);
   const { data: convs } = await sb.from("conversations").select("id, status").in("property_customer_id", ids).limit(3);
   const convIds = ((convs ?? []) as Array<{ id: string }>).map((c) => c.id);
@@ -59,26 +60,63 @@ export async function latestCustomerMaterial(sb: SupabaseClient, customerId: str
   const { data: msgs } = await sb.from("messages").select("text, created_at").in("conversation_id", convIds).eq("sender", "customer")
     .not("text", "is", null).order("created_at", { ascending: false }).limit(FORM_LOOKBACK_MESSAGES);
   let form: Record<string, string> | null = null;
+  let formAt: string | null = null;
   const texts: string[] = [];
   const imageTexts: string[] = [];
-  for (const m of (msgs ?? []) as Array<{ text: string | null }>) {
+  for (const m of (msgs ?? []) as Array<{ text: string | null; created_at?: string | null }>) {
     const isImage = /^\[画像\]/.test(String(m.text ?? ""));
     if (isImage && (inApplication || !conditionImageReadOn())) continue;
     // 場面A: ヒアリングの答えを画像（スクショ）で送ってきた時も、書き起こしを文と同じ読み方に通す（費用0・もう読んだ書き起こし）
     const v = analyzeSumoraForm(m.text);
     const fv = formValuesForTiers(v);
-    if (fv) { if (!form) form = fv; }
+    if (fv) { if (!form) { form = fv; formAt = m.created_at ?? null; } }
     else if (isImage) { if (REFERENCE_IMAGE_HEAD_RE.test(String(m.text)) && imageTexts.length < 3) imageTexts.push(String(m.text)); }
     else if (m.text && texts.length < 20) texts.push(m.text);
   }
-  return { form, texts, imageTexts };
+  return { form, texts, imageTexts, formAt };
 }
 
+/** 2026-12-05 作業員D: フォームより後に LINE で変わった項目は列から段を作る（CONDITION_TIERS_NEWER_COLUMNS・既定 off・段階で読む・condition-tiers-newer.ts） */
+export const tiersNewerColumnsOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("CONDITION_TIERS_NEWER_COLUMNS", env, STAGE_OFF);
+
 /** 1人のお客様の段（スイッチ off・失敗は null） */
+/**
+ * 2026-12-05 作業員D（作業員A の調べ・試験が止まった元＝条件の段の読みの DB の select が戻らない・統括役の頼み）:
+ *   段の読み（会話・発言・条件の履歴の select）に時間切れが無く、遅い時はブレイン・拡張の API がそこで待っていた（PROPERTY_CONDITION_TIERS は本番 all）。
+ *   COND_TIERS_TIMEOUT_MS（既定 8秒）を過ぎたら段なし（null）で続け、ログの印 cond_tiers_timeout を1行出す。
+ *   スイッチ CONDITION_TIERS_TIMEOUT（段階で読む・既定 all＝on・止める時は off＝今まで通り待つ）
+ */
+export const COND_TIERS_TIMEOUT_MS = 8_000;
+let condTiersTimeouts = 0;
+/** この実体で時間切れが起きた回数（数え用） */
+export function condTiersTimeoutCount(): number { return condTiersTimeouts; }
+export const condTiersTimeoutOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("CONDITION_TIERS_TIMEOUT", env, STAGE_ALL);
+/** 時間切れ付きで待つ（過ぎたら fallback・印を出す）。純粋に近い形（試験で ms を渡す） */
+export async function withCondTiersTimeout<T>(p: Promise<T>, fallback: T, what: string, ms = COND_TIERS_TIMEOUT_MS, env?: Env): Promise<T> {
+  if (!condTiersTimeoutOn(env)) return p;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const to = new Promise<T>((res) => { timer = setTimeout(() => { condTiersTimeouts++; console.warn(JSON.stringify({ tag: "cond_tiers_timeout", what, ms, n: condTiersTimeouts })); res(fallback); }, ms); });
+  try { return await Promise.race([p, to]); } finally { if (timer) clearTimeout(timer); }
+}
+
 export async function loadConditionTiers(sb: SupabaseClient, row: { id: string; parent_customer_id?: string | null } & NonNullable<TierInput["columns"]>, env?: Env): Promise<ConditionTiers | null> {
   if (!conditionTiersOn(env)) return null;
+  return withCondTiersTimeout(loadConditionTiersInner(sb, row, env).catch(() => null), null, "loadConditionTiers", COND_TIERS_TIMEOUT_MS, env);
+}
+async function loadConditionTiersInner(sb: SupabaseClient, row: { id: string; parent_customer_id?: string | null } & NonNullable<TierInput["columns"]>, env?: Env): Promise<ConditionTiers | null> {
   try {
-    const { form, texts, imageTexts } = await latestCustomerMaterial(sb, row.id, row.parent_customer_id ?? null);
+    const { form, texts, imageTexts, formAt } = await latestCustomerMaterial(sb, row.id, row.parent_customer_id ?? null);
+    // 2026-12-05 作業員D（竹内さん「最新の希望の条件に塗り替え・昔の条件は退役」）: フォームより後に変わった項目は列から（スイッチ on の時だけ・読み1回）
+    if (form && formAt && tiersNewerColumnsOn(env)) {
+      const nw = await import("./condition-tiers-newer");
+      const ids = [row.id, row.parent_customer_id].filter((x): x is string => !!x);
+      const { data: hist } = await sb.from("property_condition_history").select("changed_field, new_value, old_value, created_at, source_message_id")
+        .in("property_customer_id", ids).in("changed_field", ["desired_area", "floor_plan", "rent_max", "rent_min"]).gt("created_at", formAt).limit(200);
+      const m = nw.newerColumnsOverForm({ form, formAt, columns: row, history: (hist ?? []) as never });
+      const t = buildConditionTiers({ form: m.form, columns: row, env, texts, imageTexts });
+      if (!t || (!m.retired.length && !m.added.length)) return t;
+      return { ...t, parts: nw.annotateRetired(t.parts, m.retired), formRetired: m.retired };
+    }
     return buildConditionTiers({ form, columns: row, env, texts, imageTexts });
   } catch (e) {
     console.warn("[condition-tiers] 読めなかった（段なしで続ける）:", e instanceof Error ? e.message : e);

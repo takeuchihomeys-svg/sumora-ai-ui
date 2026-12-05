@@ -30,6 +30,9 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   AIX_TIERS_IMAGE_LAYOUTS: "同上（送る画像の読みの間取り・届きは conditions_snapshot.condition_tiers_layouts_extra・2026-12-03 作業員A）",
   AIX_IMAGE_LEDGER_PREFETCH: "画像の読みを前倒しで始めて台帳の表に残すだけ（ブレインの材料ではない・届きはログ image-ledger:prefetch と image-ledger:prefetch-lookup の hit・sincePickSec・2026-12-03 作業員A）",
   AIX_PROPERTY_FACTS_LEDGER: "AIX【物件オススメ】の材料の行（ブレインの材料ではない・効きは C の物差し audit-aix-pickup-text の appeal・2026-12-03 作業員A）",
+  AIX_HEARING_KNOWN_TIERS: "AIX【条件ヒアリング】の導入文の材料の行（ブレインの材料ではない・効きはログ aix:hearing-known-tiers・2026-12-05 作業員A）",
+  AIX_CHECK_TIERS: "AIX【物件確認した】の文の材料の行（ブレインの材料ではない・効きはログ aix:check-tiers・2026-12-05 作業員A）",
+  AIX_REC_TIERS_FROM_LEDGER: "AIX【物件オススメ】の材料の行（ブレインの材料ではない・効きはログ aix:rec-tiers-ledger と C の物差し audit-aix-pickup-text・2026-12-05 作業員A）",
   PICKUP_AUTO_ANALYZE_ALL: "売上サポの行の自動の画像の分析を回す範囲を広げるだけ（ブレインの材料ではない・効きは scripts/audit-pickup-understanding.ts の台所の欄と llm_usage_logs の pickup_image_analysis_auto_wide・2026-12-04 作業員A）",
   COUNTER_KITCHEN_FROM_ANALYSIS: "物件のカウンターキッチンの有無に画像の分析の字を足すだけ（ブレインの材料ではない・効きは scripts/audit-pickup-understanding.ts の counter_kitchen・2026-12-04 作業員A）",
   IMAGE_LEDGER_ROOM_JO: "画像の台帳の書き起こしに間取り図の部屋の帖の1行を足すだけ（ブレインの材料ではない・効きは scripts/measure-ledger-room-jo.ts と audit-rec-jo-ledger の誤削除の候補・2026-12-03 作業員A）",
@@ -42,7 +45,11 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   FORM_AREA_RAW_KEEP: "受信の時に埋まったフォームの⑤エリアを元の言葉のまま顧客の列に書くだけ（物件出しの検索の条件・ブレインの材料に入る配線は無い・2026-12-02 作業員D）",
   AIX_GREETING_COND_THANKS: "AIX の文の書き出しの挨拶を足さないだけ（出口の文字の扱い・ブレインの材料に入らない・2026-12-03 作業員D・名簿は merge-1203c で L2）",
   NG_POINTS_GROUNDED: "拡張に返す NG の欄（ng_points）を芯のある節だけに絞るだけ（欄の値・ブレインの材料は変えない・拡張の点と手順の表示が変わる・2026-12-02 夜 作業員D）",
+  CONDITION_TIERS_SIZE_PLAN: "条件の段（condition_tiers）の間取りと広さの読みの中だけ（ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-04 作業員L 2代目）",
+  CONDITION_TIERS_AREA_EXAMPLES: "条件の段（condition_tiers）のエリアの読みの中だけ（例の並び・範囲の言い方の強さ・ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-04 作業員L 2代目）",
   CONDITION_TIERS_BARE_UNITS: "条件の段（condition_tiers）の読みの中だけ（単位の無い数を欄の単位で読む・ブレインの材料には PROPERTY_CONDITION_TIERS の印で届く・2026-12-03 作業員D）",
+  CONDITION_TIERS_NEWER_COLUMNS: "条件の段（condition_tiers）の読みの中だけ（フォームより後に変わった項目は列から・退役の理由は parts の why と formRetired に残る）・2026-12-05 作業員D",
+  CONDITION_TIERS_TIMEOUT: "条件の段の DB の読みの時間切れだけ（既定 on の守り・過ぎたらログの印 cond_tiers_timeout・2026-12-05 作業員D）",
   ROLLOUT_STALE_OK: "段の表（rollout_overrides）の読み方だけ（前に読めた表を5分まで使う・冷えた起動の待ち・先読み）。部品の中身やブレインの材料は変えない・2026-12-03 作業員D",
 };
 export function coveredSwitches(): Set<string> {

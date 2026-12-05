@@ -4,6 +4,7 @@ import { manYen } from "@/app/lib/man-yen";
 import { useEffect, useState, useMemo, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import BottomNav from "@/app/components/BottomNav";
+import ConditionTiersPanel from "@/app/components/ConditionTiersPanel"; // 2026-12-05 作業員L 2代目（条件の段・既定 off）
 import { supabase } from "@/app/lib/supabase";
 import { effectiveRpUpdateDays, autoRpUpdateDays } from "@/app/lib/rp-update-days";
 import { flagOn } from "@/app/lib/brain-attention";
@@ -2605,6 +2606,9 @@ function CustomersPageInner() {
                       ) : (
                         condLines.length === 0 && <p className="text-[11px] text-[#bbb]">条件未入力</p>
                       )}
+
+                      {/* 2026-12-05 作業員L 2代目（竹内さん「第一希望と第二希望ちゃんとわけて」）: 条件の段（開いたカードだけ読む・NEXT_PUBLIC_CONDITION_TIERS_UI 既定 off） */}
+                      {isExp && <ConditionTiersPanel pcId={c.id} />}
 
                       {/* 追加・変更履歴 */}
                       {condLines.length > 0 && (() => {

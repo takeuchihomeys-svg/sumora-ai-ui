@@ -407,3 +407,16 @@ export function parseAfterAixDraft(v: string | null | undefined): { value: "none
 export function afterAixDraftArgv(j: { afterAixDraft?: string | null }): string[] {
   return j.afterAixDraft === "none" || j.afterAixDraft === "hint" ? [`--after-aix-draft=${j.afterAixDraft}`] : [];
 }
+
+// ─── 最後の Claude の確かめの回数（2026-12-05 作業員L 2代目・統括役の頼み） ───────────────
+//   12/04 の晩、Claude の確かめ4組（依頼は repeat=1・5〜6問＝12回以内）が、係の揺れの回数（揺れる問題×4）と夜の基準の回数
+//   （NIGHT_BASE_REPEAT）で --repeat=4 に上がり、brain-exam の「最後の Claude は20回まで」の止めで前も今も 0回で落ちた（比べられない）。
+//   LLM_TEST_FINAL_CLAUDE=1 の依頼は、揺れ・安定・夜の基準で回数を変えず依頼の repeat のまま回す（test_protocol_brain の「場面ごとに1〜2回」）。
+export const FINAL_CLAUDE_MAX_CALLS = 20; // brain-exam の --allow-many-claude の線と同じ
+export function isFinalClaudeEnv(env?: Record<string, string> | null): boolean { return String(env?.LLM_TEST_FINAL_CLAUDE ?? "").trim() === "1"; }
+/** Claude の確かめの回数の計画: 全問 依頼の repeat（1以上）・--repeat も同じ・Claude の呼び出し数（問題×回×ブレインの回数）が20を超えるかも返す */
+export function finalClaudeRunPlan(ids: string[], repeat: number, callsPer = 2): { reps: Record<string, number>; repeatArg: number; calls: number; over: boolean } {
+  const r = Math.max(1, Math.floor(Number(repeat) || 1));
+  const calls = ids.length * r * callsPer;
+  return { reps: Object.fromEntries(ids.map((id) => [id, r])), repeatArg: r, calls, over: calls > FINAL_CLAUDE_MAX_CALLS };
+}
