@@ -30,6 +30,8 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   AIX_TIERS_IMAGE_LAYOUTS: "同上（送る画像の読みの間取り・届きは conditions_snapshot.condition_tiers_layouts_extra・2026-12-03 作業員A）",
   AIX_IMAGE_LEDGER_PREFETCH: "画像の読みを前倒しで始めて台帳の表に残すだけ（ブレインの材料ではない・届きはログ image-ledger:prefetch と image-ledger:prefetch-lookup の hit・sincePickSec・2026-12-03 作業員A）",
   AIX_PROPERTY_FACTS_LEDGER: "AIX【物件オススメ】の材料の行（ブレインの材料ではない・効きは C の物差し audit-aix-pickup-text の appeal・2026-12-03 作業員A）",
+  BRAIN_AREA_OWN_WORDS: "ブレインの橋・条件ブレインの希望エリアの書き込みを止めるだけ（ブレインの材料ではない・効きはログ condition:area-own-words・2026-12-05 作業員A）",
+  P4_AREA_OWN_WORDS: "P4 の希望エリアの書き換えを止めるだけ（ブレインの材料ではない・効きはログ P4:area-own-words と scripts/audit-p4-area-own-words.ts・2026-12-05 作業員A）",
   AIX_HEARING_KNOWN_TIERS: "AIX【条件ヒアリング】の導入文の材料の行（ブレインの材料ではない・効きはログ aix:hearing-known-tiers・2026-12-05 作業員A）",
   AIX_CHECK_TIERS: "AIX【物件確認した】の文の材料の行（ブレインの材料ではない・効きはログ aix:check-tiers・2026-12-05 作業員A）",
   AIX_REC_TIERS_FROM_LEDGER: "AIX【物件オススメ】の材料の行（ブレインの材料ではない・効きはログ aix:rec-tiers-ledger と C の物差し audit-aix-pickup-text・2026-12-05 作業員A）",

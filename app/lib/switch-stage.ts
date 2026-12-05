@@ -149,6 +149,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_TIERS_IMAGE_LAYOUTS", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A: 送る画像の読み（台帳・無ければ読む・全部で8秒まで）の間取りを第二の段の照らしに足す
   { name: "AIX_IMAGE_LEDGER_PREFETCH", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（統括役 OK）: 物件の AIX で画像を選んだ時に読み（台帳）を前倒しで始め、表 image_read_ledgers に残して押下・送った後は URL で引く（画面は NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH も要る）
   { name: "AIX_PROPERTY_FACTS_LEDGER", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（#476）: 売上サポの行が無い物件オススメに、押下で読んだ台帳の設備の言葉だけを事実の行で（読み終わっている時だけ・待たない）
+  { name: "BRAIN_AREA_OWN_WORDS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A: ブレインの橋・条件ブレインの希望エリアの書き込みにも P4_AREA_OWN_WORDS と同じ判定（地名の無い発言で書かない・condition-write-arbiter-server の入口）
+  { name: "P4_AREA_OWN_WORDS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（竹内さん 12/05 最優先）: P4 の抜き出した希望エリアの地名がお客様のその発言の字に無い（前のスタッフの物件の文の地名）時は希望エリアを書き換えない（路線・地域の言い方は止めない）
   { name: "AIX_HEARING_KNOWN_TIERS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（竹内さん 12/05 未明）: 条件ヒアリングの導入文の材料に、お客様がもう伝えてくれた条件の項目の名前だけ（condition-tiers の部品・値は書かない）
   { name: "AIX_CHECK_TIERS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（竹内さん 12/05 未明）: 物件確認した の持ち込み物件が条件の第何の段に合うか（送った画像の読みの間取り・㎡を tierFitOf に・数字は書かない）
   { name: "AIX_REC_TIERS_FROM_LEDGER", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（竹内さん 12/05 未明「AIX ツールもちゃんと連携」）: 売上サポの行が無い物件オススメに、押下で読んだ台帳の間取り・㎡を条件の段（第一・第二）に照らした1行（数字は書かない）

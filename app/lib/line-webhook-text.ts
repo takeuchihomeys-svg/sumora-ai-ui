@@ -1717,6 +1717,16 @@ ${customerText.slice(0, 600)}
     if (g.notes.length) console.log(JSON.stringify({ tag: "P4:condition-guards", convId, notes: g.notes }));
   }
 
+  // 2026-12-05 作業員A（P4_AREA_OWN_WORDS 既定 off・竹内さん 12/05 最優先）: 抜き出した希望エリアの地名がお客様のこの発言の字に無い（前のスタッフの物件の文の地名を読んだ）時は希望エリアを書き換えない（off の間はログだけ）
+  if (extracted.desired_area) {
+    const aow = await import("@/app/lib/area-own-words");
+    const v = aow.areaInOwnWords(extracted.desired_area as string, customerText, (existingPcRec?.desired_area ?? null) as string | null);
+    if (!v.ok) {
+      const on = await aow.p4AreaOwnWordsOnFor(convId);
+      console.log(JSON.stringify({ tag: "P4:area-own-words", convId, on, cores: v.cores.length }));
+      if (on) delete (extracted as Record<string, unknown>).desired_area;
+    }
+  }
   // desired_area: インテント分類してマージ（「〜区もお願い」等の追加要求で既存エリアを上書きしない）
   if (extracted.desired_area && existingPcRec?.desired_area) {
     const existingArea = (existingPcRec.desired_area ?? "") as string;

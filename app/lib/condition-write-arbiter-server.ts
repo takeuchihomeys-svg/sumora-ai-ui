@@ -8,6 +8,20 @@ export async function applyConditionWriteArbiter(
   db: SupabaseClient,
   args: { customerId: string; writer: string; messageId?: string | null; current: Record<string, unknown> | null; updates: Record<string, unknown>; convId?: string | null },
 ): Promise<Record<string, unknown>> {
+  // 2026-12-05 作業員A（竹内さん 12/05 最優先・BRAIN_AREA_OWN_WORDS 既定 off）: ブレインの橋・条件ブレインが、地名の無いお客様の発言を根拠に希望エリアを書く形（30日で 5番）を止める。
+  //   P4 と同じ判定（area-own-words）。off の間はログ condition:area-own-words だけ。書き手は brain_bridge・condition_brain だけ
+  if ((args.writer === "brain_bridge" || args.writer === "condition_brain") && typeof args.updates.desired_area === "string" && args.messageId) {
+    try {
+      const { data: m } = await db.from("messages").select("text").eq("id", args.messageId).maybeSingle();
+      const aow = await import("./area-own-words");
+      const v = aow.areaInOwnWords(args.updates.desired_area as string, (m as { text?: string | null } | null)?.text ?? "", (args.current?.desired_area ?? null) as string | null);
+      if (!v.ok) {
+        const on = await aow.brainAreaOwnWordsOnFor(args.convId ?? null);
+        console.log(JSON.stringify({ tag: "condition:area-own-words", writer: args.writer, convId: args.convId ?? null, on, cores: v.cores.length }));
+        if (on) { const rest = { ...args.updates }; delete rest.desired_area; args = { ...args, updates: rest }; }
+      }
+    } catch { /* 判定の失敗で書き込みを止めない */ }
+  }
   const mode = conditionWriteArbiterMode();
   if (mode === "off" || !args.customerId || Object.keys(args.updates).length === 0) return args.updates;
   try {
