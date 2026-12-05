@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { areaNoteOf, areaRangeOf, areaWordOf, phraseMeaningOf, keepFormAreaNote, formAreaNoteOn } from "../form-area-raw";
+import { withExplicitPlaces, areaNoteOf, areaRangeOf, areaWordOf, phraseMeaningOf, keepFormAreaNote, formAreaNoteOn } from "../form-area-raw";
 import { buildConditionTiers } from "../condition-tiers";
 import { analyzeSumoraForm } from "../condition-format";
 import { STAGED_SWITCHES } from "../switch-stage";
@@ -80,5 +80,12 @@ t("受信: 指紋も列に書く", wh.includes(`"desired_area", "desired_area_no
   const p2: Record<string, unknown> = { desired_area: "x" };
   const f2 = form.replace("京橋行きやすいエリア、東淀川なども", "梅田駅まで電車20分以内");
   t("言い方の読みが無くても段が範囲を読めれば書く（意味は元の言葉のまま）", keepFormAreaNote(p2, f2, ON, () => ({ stations: ["梅田", "中津"], wards: [] })) && p2.desired_area === "梅田駅・中津駅" && p2.area_mode === "station" && typeof p2.desired_area_note === "string" && String(p2.desired_area_note).startsWith("梅田駅まで電車20分以内"));
+}
+{
+  // 前に正しかった物を崩さない（C の正解の束 ap17）: 段が「淀川区近辺」だけ読んでも、書いてある 福島区・西区 の駅を足す
+  const r = withExplicitPlaces({ tokens: ["十三駅", "塚本駅"], mode: "station" }, "福島区、西区、淀川区近辺で探していただきたい");
+  t("書いてある区は範囲に足す（駅の範囲は区の駅で）", !!r && r.mode === "station" && r.tokens.includes("十三駅") && r.tokens.includes("福島駅") && r.tokens.includes("阿波座駅"));
+  const w = withExplicitPlaces({ tokens: ["淀川区"], mode: "ward" }, "福島区、西区、淀川区近辺");
+  t("区の範囲は区の名前で足す", !!w && w.mode === "ward" && ["淀川区", "福島区", "西区"].every((x) => w.tokens.includes(x)));
 }
 console.log(`form-area-note ok ${n}`);
