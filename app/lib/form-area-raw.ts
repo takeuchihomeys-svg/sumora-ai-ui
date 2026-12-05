@@ -129,14 +129,14 @@ export function keepFormAreaNote(parsed: Record<string, unknown>, formText: stri
   if (!formAreaNoteOn(env)) return false;
   const raw = formAreaRaw(formText);
   if (!raw) return false;
+  // 言い方の読み（area-phrases）が無くても、条件の段が範囲を読めていれば書く（「梅田駅まで電車20分以内」は area_plan の読み）。意味の欄は元の言葉のまま
   const r = areaNoteOf(raw);
-  if (!r) return false;
   let range: ReturnType<typeof areaRangeOf> = null;
   try { range = areaRangeOf(rangeOf ? rangeOf(String(formText ?? "")) : null); } catch { range = null; }
   if (!range?.tokens.length) return false;
   parsed.desired_area = range.tokens.join("・");
   parsed.area_mode = range.mode;
-  parsed.desired_area_note = r.note;
+  parsed.desired_area_note = r?.note ?? raw;
   // 書いた時の desired_area の指紋（後で別の道が書き換えたら、画面のチップと API の area_mode を止める・area-note-fresh）
   parsed.desired_area_note_fp = areaNoteFp(parsed.desired_area as string);
   return true;
