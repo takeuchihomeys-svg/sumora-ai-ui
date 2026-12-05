@@ -29,7 +29,7 @@ import {
 } from "./osaka-geo";
 import { shortestRoute, shortLineName } from "./transit-route";
 // 2026-10-02 ⑯「なんば・梅田に出やすい」「タクシーでそこまでかからない」（竹内さんの決定: 電車15分・乗り換えなし／直線5km）
-import { readRelativeArea, readRideAsks, anchorReach, kmToAnchor, buildAreaPlan, RELATIVE_AREA_RULE, type RelativeAnchor, type AreaPlan } from "./osaka-area-profile";
+import { readRelativeArea, readRideAsks, anchorReach, kmToAnchor, buildAreaPlan, RELATIVE_AREA_RULE, areaPlanMoreFormsOn, type RelativeAnchor, type AreaPlan } from "./osaka-area-profile";
 import { transit } from "./transit-route";
 import { normalizeListingText, parseListingText, parseAccessLine } from "./listing-text";
 
@@ -675,8 +675,22 @@ function additiveAt(raw: string, word: string): boolean {
 }
 /** 具体的な場所が全部「足す」言い方なら、その駅・区を返す（1つでも違えば null＝今まで通り広げない） */
 export function additiveConcrete(want: AreaWant): { stations: string[]; wards: string[] } | null {
-  if (want.places.length || want.lines.length) return null;
+  if (want.lines.length) return null;
   const raw = toHalf(want.raw ?? "");
+  // 2026-12-05 作業員D（竹内さんの答え Q9「出来れば△△も」は第一に足す・正解の束 ap27「北新地にアクセスがいい（出来ればミナミも）」）:
+  //   地名（ミナミ等）も「〜も」で足す言い方なら、その地名の半径の中の駅を足す（AREA_PLAN_MORE_FORMS・既定 off は今まで通り地名があれば作らない）
+  const placeStations: string[] = [];
+  if (want.places.length) {
+    if (!areaPlanMoreFormsOn()) return null;
+    for (const pl of want.places) {
+      const word = pl.name.replace(/[（(].*$/, "");
+      if (!additiveAt(raw, word)) return null;
+      for (const st of STATION_LINES.keys()) {
+        const p = stationPoint(st);
+        if (p && !p.approx && distanceKm(pl.point, p) <= pl.radiusKm && !placeStations.includes(st)) placeStations.push(st);
+      }
+    }
+  }
   const keys = new Set(want.anchors.map((a) => a.station));
   const key = (s: string) => transit().groupOf(s)?.key ?? s;
   const stations: string[] = [], wards: string[] = [];
@@ -693,6 +707,7 @@ export function additiveConcrete(want: AreaWant): { stations: string[]; wards: s
     if (![short, short.replace(/[区市]$/, "")].some((x) => x.length >= 2 && additiveAt(raw, x))) return null;
     if (!wards.includes(w)) wards.push(w);
   }
+  for (const st of placeStations) if (!keys.has(key(st)) && !stations.includes(st)) stations.push(st);
   return stations.length || wards.length ? { stations, wards } : null;
 }
 /** 基準の駅の範囲に、足す駅・区（区の中の駅）を足す。足した駅は reach が空（基準の駅への分は無い） */

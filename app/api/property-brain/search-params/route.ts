@@ -14,6 +14,7 @@ import { loadConditionTiers, switchStageCtxForCustomer } from "@/app/lib/conditi
 import { enterSwitchStage } from "@/app/lib/switch-stage";
 import { ngPointsForSearch } from "@/app/lib/ng-points-grounding-server";
 import { ngPointsGroundedOn } from "@/app/lib/ng-points-grounding";
+import { tiersAreaPlanOn, tiersPlanBody } from "@/app/lib/tiers-area-plan";
 
 export const maxDuration = 20;
 
@@ -36,9 +37,27 @@ export async function GET(req: NextRequest) {
 
   const { customer: c, sentHistory, areaKnowledge } = ctx;
 
+  // ── Step 1b（旧 4b・12/05 resolve-area より前に移した＝段の area.plan を resolve-area に渡すため）: 2026-12-02 作業員D 物件出しの条件の段（第一・第二＋エリアの駅の一覧・PROPERTY_CONDITION_TIERS 既定 off）──
+  //   お客様のヒアリングの答え（元の言葉）から作る。古い拡張はこの欄を読まないだけ（今のキーは変えない）
+  let conditionTiers = null;
+  // 2026-12-02 夜 作業員D: NG の欄は芯のある節だけ（NG_POINTS_GROUNDED・既定 off は元のまま）
+  let ngOut: { ng_points: string | null; ng_points_raw?: string | null } = { ng_points: c.ngPoints ?? null };
+  try {
+    const { data: row } = await supabase.from("property_customers")
+      .select("id, parent_customer_id, raw_format_text, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min")
+      .eq("id", customerId).maybeSingle();
+    if (row) {
+      conditionTiers = await loadConditionTiers(supabase, row);
+      if (ngPointsGroundedOn()) ngOut = await ngPointsForSearch(supabase, row);
+    }
+  } catch { conditionTiers = null; }
+
   // ── Step 2: resolve-area でフル解決（station_names / city_codes / route_ids）──
   let resolvedArea = null;
-  if (c.desiredArea) {
+  // 2026-12-05 作業員D（竹内さん「行きやすい等は条件で読んで拡張に渡す」）: 列の言葉で area_plan が作れない時は段の plan を使う（TIERS_AREA_PLAN・既定 off）
+  const tiersPlanExtra = tiersPlanBody(conditionTiers, tiersAreaPlanOn());
+  const areaText = c.desiredArea || tiersPlanExtra.tiers_area_raw || "";
+  if (areaText) {
     const baseUrl =
       process.env.NEXT_PUBLIC_SITE_URL ??
       (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000");
@@ -48,7 +67,7 @@ export async function GET(req: NextRequest) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // 2026-10-02 ⑯ 条件欄（「タクシーで帰宅してもそこまでかからない」）も渡す＝resolve-area が決定論の area_plan を作る
-        body: JSON.stringify({ desired_area: c.desiredArea, area_mode: c.areaMode ?? "auto", free_text: [c.preferences, c.otherRequests].filter(Boolean).join("\n") }),
+        body: JSON.stringify({ desired_area: areaText, area_mode: c.areaMode ?? "auto", free_text: [c.preferences, c.otherRequests].filter(Boolean).join("\n"), ...(tiersPlanExtra.tiers_plan ? { tiers_plan: tiersPlanExtra.tiers_plan } : {}) }),
         signal: AbortSignal.timeout(12_000),
       });
       if (res.ok) resolvedArea = await res.json();
@@ -83,20 +102,6 @@ export async function GET(req: NextRequest) {
       ? "search_now"
       : "normal";
 
-  // ── Step 4b: 2026-12-02 作業員D 物件出しの条件の段（第一・第二＋エリアの駅の一覧・PROPERTY_CONDITION_TIERS 既定 off）──
-  //   お客様のヒアリングの答え（元の言葉）から作る。古い拡張はこの欄を読まないだけ（今のキーは変えない）
-  let conditionTiers = null;
-  // 2026-12-02 夜 作業員D: NG の欄は芯のある節だけ（NG_POINTS_GROUNDED・既定 off は元のまま）
-  let ngOut: { ng_points: string | null; ng_points_raw?: string | null } = { ng_points: c.ngPoints ?? null };
-  try {
-    const { data: row } = await supabase.from("property_customers")
-      .select("id, parent_customer_id, raw_format_text, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min")
-      .eq("id", customerId).maybeSingle();
-    if (row) {
-      conditionTiers = await loadConditionTiers(supabase, row);
-      if (ngPointsGroundedOn()) ngOut = await ngPointsForSearch(supabase, row);
-    }
-  } catch { conditionTiers = null; }
 
   // ── Step 5: レスポンス組み立て ───────────────────────────────────────────────
   return NextResponse.json({

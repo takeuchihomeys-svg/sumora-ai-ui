@@ -44,6 +44,8 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   CONDITION_TIERS_IMAGE: "条件の段（condition_tiers）にお客様の画像の書き起こしを足すだけ（ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-02 作業員D）",
   FORM_AREA_RAW_KEEP: "受信の時に埋まったフォームの⑤エリアを元の言葉のまま顧客の列に書くだけ（物件出しの検索の条件・ブレインの材料に入る配線は無い・2026-12-02 作業員D）",
   AIX_GREETING_COND_THANKS: "AIX の文の書き出しの挨拶を足さないだけ（出口の文字の扱い・ブレインの材料に入らない・2026-12-03 作業員D・名簿は merge-1203c で L2）",
+  AREA_PLAN_MORE_FORMS: "エリアの範囲の読み（area_plan・条件の段）の言い方を足すだけ（ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-05 作業員D）",
+  TIERS_AREA_PLAN: "拡張に返す area_plan（search-params）に条件の段の範囲を入れるだけ（物件検索の道具・ブレインの材料に入る配線は無い・2026-12-05 作業員D）",
   NG_POINTS_GROUNDED: "拡張に返す NG の欄（ng_points）を芯のある節だけに絞るだけ（欄の値・ブレインの材料は変えない・拡張の点と手順の表示が変わる・2026-12-02 夜 作業員D）",
   CONDITION_TIERS_SIZE_PLAN: "条件の段（condition_tiers）の間取りと広さの読みの中だけ（ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-04 作業員L 2代目）",
   CONDITION_TIERS_AREA_EXAMPLES: "条件の段（condition_tiers）のエリアの読みの中だけ（例の並び・範囲の言い方の強さ・ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-04 作業員L 2代目）",
