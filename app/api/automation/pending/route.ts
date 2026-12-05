@@ -1,9 +1,9 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 import {
-  AIX_ONLY_SOURCES, BRAIN_ONLY_SOURCES, WAIT_FOR_PICKER_MS, AIX_EXPIRE_MESSAGE, BRAIN_EXPIRE_MESSAGE, AUTO_DAY_EXPIRE_MESSAGE, pendingSourceOrFilter,
-  pickClaimable, isPickerWaitExpired, pickerActiveAt, deferForRealproNotReady, notForThisInstall, jstDateOf,
+  pendingSourceOrFilter, pickClaimable, deferForRealproNotReady, notForThisInstall,
 } from "@/app/lib/automation-sources";
+import { closeExpiredPending } from "@/app/lib/automation-expire";
 import { claimExtVersion, claimInstallId, isMissingColumnError } from "@/app/lib/extension-snapshots";
 import { extVersionGate, cancelPendingWhilePaused } from "@/app/lib/automation-pause-gate";
 
@@ -85,80 +85,14 @@ export async function GET(req: NextRequest) {
   // v2.5.48: リアプロのタブが検索の画面でない PC（?rp=0）には、リアプロを含む手の命令を少しの間渡さない（deferForRealproNotReady）
   const rpReady = req.nextUrl.searchParams.get("rp") !== "0";
   const nowMs = Date.now();
-  const expireBefore = new Date(nowMs - WAIT_FOR_PICKER_MS).toISOString();
-  const nowIso = new Date(nowMs).toISOString();
   // 2026-09-27 竹内「開始時間を毎日ランダムに」: 3時間は payload.not_before（あれば）から数える（isPickerWaitExpired）。
   //   not_before は積んだ時刻より後なので、積んだ時刻が3時間より前の物だけを候補に取り、JS で決める
   // 2026-09-30 自動便は60人×1人1命令を1台が順に拾う（1人 約7〜9分）: 拾い手が動いている間は「前の人が終わってから」3時間を数える
   //   （同じ出どころの命令の最後の picked_up_at・completed_at。isPickerWaitExpired）。拾い手がいない時は今まで通り not_before から3時間で閉じる
-  const activeAtFor = async (sources: readonly string[]): Promise<number | null> => {
-    const { data, error } = await supabase
-      .from("automation_commands")
-      .select("picked_up_at, completed_at")
-      .in("payload->>source", [...sources])
-      .not("picked_up_at", "is", null)
-      .gte("picked_up_at", expireBefore)
-      .order("picked_up_at", { ascending: false })
-      .limit(20);
-    if (error) { console.warn("[automation/pending] picker activity select error:", error.message); return null; }
-    return pickerActiveAt((data ?? []) as Array<{ picked_up_at: string | null; completed_at: string | null }>);
-  };
-  const closeExpired = async (sources: readonly string[], message: string) => {
-    const activeAt = await activeAtFor(sources);
-    const { data: cand, error: candErr } = await supabase
-      .from("automation_commands")
-      .select("id, created_at, payload")
-      .eq("status", "pending")
-      .in("payload->>source", [...sources])
-      .lt("created_at", expireBefore)
-      .limit(200);
-    if (candErr) { console.warn("[automation/pending] expire select error:", candErr.message); return; }
-    const ids = (cand ?? []).filter((r) => isPickerWaitExpired(r, nowMs, activeAt)).map((r) => r.id);
-    if (ids.length === 0) return;
-    const { error: expErr } = await supabase
-      .from("automation_commands")
-      .update({ status: "error", error_message: message, completed_at: nowIso })
-      .eq("status", "pending")
-      .in("id", ids);
-    if (expErr) console.warn("[automation/pending] expire error:", expErr.message);
-  };
-  await closeExpired(AIX_ONLY_SOURCES, AIX_EXPIRE_MESSAGE);
-  await closeExpired(BRAIN_ONLY_SOURCES, BRAIN_EXPIRE_MESSAGE);
-  /**
-   * 2026-11-14 竹内さん「自動の部分は日を超えたら前日のはしなくて大丈夫になっているかな。
-   *   日ごとにやるから前日にできていなくても持ち越さない」:
-   *   前の日の自動便は**渡さないだけ**でなく、**その場で閉じる**（pending のまま溜めない）。
-   *   実測: 11/14 朝の便が60件 pending のまま（通常モードの PC が拾わない）→ 翌日も残ると
-   *   「拾われないまま60件」と数え続け、統括が今の詰まりを誤解する。
-   *   ⚠ 今日の日付（JST）でない auto_schedule だけ。AIX・web_brain は今まで通り（3時間で閉じる）。
-   */
-  {
-    const todayJst = jstDateOf(nowMs);
-    const { data: oldAuto, error: oaErr } = await supabase
-      .from("automation_commands")
-      .select("id, payload")
-      .eq("status", "pending")
-      .eq("payload->>source", "auto_schedule")
-      .neq("payload->>jst_date", todayJst)
-      .limit(300);
-    if (oaErr) console.warn("[automation/pending] previous-day select error:", oaErr.message);
-    const oldIds = (oldAuto ?? [])
-      .filter((r) => {
-        const p = (r as { payload?: Record<string, unknown> | null }).payload ?? {};
-        const jd = typeof p.jst_date === "string" ? p.jst_date : "";
-        return !!jd && jd !== todayJst;
-      })
-      .map((r) => (r as { id: string }).id);
-    if (oldIds.length) {
-      const { error: ocErr } = await supabase
-        .from("automation_commands")
-        .update({ status: "cancelled", error_message: AUTO_DAY_EXPIRE_MESSAGE, completed_at: nowIso })
-        .eq("status", "pending")
-        .in("id", oldIds);
-      if (ocErr) console.warn("[automation/pending] previous-day close error:", ocErr.message);
-      else console.log(JSON.stringify({ tag: "automation-pending:previous-day-closed", n: oldIds.length, today: todayJst }));
-    }
-  }
+  // 2026-12-05 閉じる決まり（3時間の AIX・自動便・web_brain／前の日の自動便）は app/lib/automation-expire.ts の1か所に移した。
+  //   同じ決まりを cron（/api/cron/search-audit-sweep）からも回す（拾い手の PC が来ない間も pending を溜めない）。
+  //   2026-11-14 竹内さん「日ごとにやるから前日にできていなくても持ち越さない」＝前の日の自動便はその場で閉じる（cancelled）も同じ関数の中
+  await closeExpiredPending(supabase, { nowMs, rounds: 1, logTag: "automation-pending:expire" });
 
   let pendingQuery = supabase
     .from("automation_commands")

@@ -5783,6 +5783,12 @@ ALTER TABLE automation_commands ADD COLUMN IF NOT EXISTS site_keys text[]
 COMMENT ON COLUMN automation_commands.site_keys IS 'sites を realpro/itandi/reins に揃えた写し（生成列・読む用）。拡張とのやり取りは sites（realnetpro）のまま';
 ALTER TABLE extension_devices ADD COLUMN IF NOT EXISTS current_site_key text
   GENERATED ALWAYS AS (CASE WHEN current_site = 'realnetpro' THEN 'realpro' ELSE current_site END) STORED;
+-- 2026-12-05 検索の見張り（search_audits が 11/21 から0件・検索していないのか記録の道が壊れたのか分からなかった）:
+--   拡張の心拍（app/lib/extension-snapshots.ts searchWatchFields）に入っていた時だけ書く。送らない古い版は前の値を消さない
+ALTER TABLE extension_devices ADD COLUMN IF NOT EXISTS last_search_at TIMESTAMPTZ;
+ALTER TABLE extension_devices ADD COLUMN IF NOT EXISTS last_search_site TEXT;
+ALTER TABLE extension_devices ADD COLUMN IF NOT EXISTS last_audit_sent_at TIMESTAMPTZ;
+ALTER TABLE extension_devices ADD COLUMN IF NOT EXISTS last_audit_result TEXT;
 
 
 -- ── (f) ピックアップ・候補に「どの検索の回か」を持たせる（search_audits.run_id へ結ぶ）──────────────
