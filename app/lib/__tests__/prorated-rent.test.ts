@@ -1,6 +1,6 @@
 // 実行: npx tsx app/lib/__tests__/prorated-rent.test.ts（台帳 #882 ③）
 import assert from "node:assert/strict";
-import { proratedRent, daysInMonth, proratedMonthOf, proratedRentLine, PRORATED_ASK_RE, isProratedAsk, reconcileRentSources } from "../prorated-rent";
+import { proratedRent, daysInMonth, proratedMonthOf, proratedRentLine, PRORATED_ASK_RE, isProratedAsk, reconcileRentSources, proratedMonthFromRegistered, wideProratedTarget } from "../prorated-rent";
 
 assert.equal(daysInMonth(2026, 12), 31); assert.equal(daysInMonth(2026, 11), 30); assert.equal(daysInMonth(2028, 2), 29);
 // bb8af82a 11-12「12月分の日割り家賃は￥2870円/1日」（管理費込み 89,000 と見た時）
@@ -59,5 +59,26 @@ assert.equal(proratedRent(0, "2026-12-01"), null); assert.equal(proratedRent(80_
   // 見積の記録だけ（管理費が分からない）→ 出さない
   assert.deepEqual(reconcileRentSources(83_000, []), { kind: "none", why: "estimate_only" });
   assert.ok(proratedRentLine({ name: "x", roomNo: "1", rentYen: 83_000, adminYen: 6_000, source: "sent_image", month: { y: 2026, m: 12, d: null, label: "12月分" }, estimateChecked: true })!.line.includes("見積の記録と合う"));
+}
+// ── 2026-12-06 作業員A（PRORATED_TARGET_WIDE）: ② 登録の入居時期・① 直前の送付の1部屋
+{
+  const now = "2026-12-06T03:00:00Z";
+  assert.deepEqual(proratedMonthFromRegistered("12月中旬", now)?.m, 12);
+  assert.equal(proratedMonthFromRegistered("12月中旬", now)?.d, null); // 旬は日にしない（日まで言った時だけ）
+  assert.equal(proratedMonthFromRegistered("2027年1月", now)?.y, 2027);
+  assert.equal(proratedMonthFromRegistered("12/20", now)?.d, 20);
+  for (const t of ["即入居", "1ヶ月以内", "来月", "", null]) assert.equal(proratedMonthFromRegistered(t, now), null, String(t));
+  const key = (r: { property_name: string | null; room_no: string | null }) => `${r.property_name}|${r.room_no}`;
+  const at = (min: number) => new Date(Date.parse(now) - min * 60_000).toISOString();
+  // 直前の送付が1部屋（物件確認した＝お客様の持ち込み）→ その部屋
+  assert.deepEqual(wideProratedTarget([{ property_name: "A", room_no: "101", channel: "check", created_at: at(60) }, { property_name: "B", room_no: "202", channel: "pickup", created_at: at(3000) }], now, key), { name: "A", roomNo: "101", by: "check" });
+  // 直前の束が2部屋 → 決めない
+  assert.equal(wideProratedTarget([{ property_name: "A", room_no: "101", channel: "pickup", created_at: at(60) }, { property_name: "B", room_no: "202", channel: "pickup", created_at: at(61) }], now, key), null);
+  // 同じ部屋の2枚（束）→ その部屋
+  assert.equal(wideProratedTarget([{ property_name: "A", room_no: "101", channel: "estimate", created_at: at(60) }, { property_name: "A", room_no: "101", channel: "estimate", created_at: at(61) }], now, key)?.by, "estimate");
+  // 問いより後の送付・14日より前・号室なしは見ない
+  assert.equal(wideProratedTarget([{ property_name: "A", room_no: "101", channel: "check", created_at: new Date(Date.parse(now) + 60_000).toISOString() }], now, key), null);
+  assert.equal(wideProratedTarget([{ property_name: "A", room_no: "101", channel: "check", created_at: at(15 * 1440) }], now, key), null);
+  assert.equal(wideProratedTarget([{ property_name: "A", room_no: "", channel: "check", created_at: at(60) }], now, key), null);
 }
 console.log("prorated-rent: PASS");

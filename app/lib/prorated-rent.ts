@@ -112,3 +112,36 @@ export function proratedRentLine(o: {
     : `${m}月${d}日入居なら ${r.days}日分 ${yen(r.amount)}＋翌月分の前家賃。`;
   return { line: head + tail, perDay: r.perDay };
 }
+
+// ─── 2026-12-06 作業員A（統括役の頼み・#882 ③ の届き）: PRORATED_TARGET_WIDE（段階で読む・既定 off・読むのは prorated-rent-server）──
+//   本番の日割の問い 18通（120日）で1行が作れたのは 0（部屋が決まらない 14・入居の月が無い 4・11/30 の数え）。決まった計算で2つを広げる:
+//   ① 部屋: 主のお部屋・名前・引用・30日で1部屋だけ、のどれでも決まらない時、直前に送った物件（見積・物件確認した〔お客様の持ち込み〕・ピックアップ等の直近の1回分が1部屋の時）を対象に
+//   ② 月: お客様の発言に月が無い時、登録の入居時期（property_customers.move_in_time）を「〇月に入居」として読む（即入居・〇ヶ月以内・来月は読まない＝推測しない）
+
+/** ② 登録の入居時期から日割の月（読めなければ null） */
+export function proratedMonthFromRegistered(moveInTime: string | null | undefined, nowIso: string): ProratedMonth | null {
+  const t = String(moveInTime ?? "").normalize("NFKC").trim();
+  if (!t) return null;
+  const mi = moveInFromCustomerText(`${t}に入居希望`, nowIso);
+  if (!mi) return null;
+  return { y: mi.ymd.y, m: mi.ymd.m, d: /\d日|\d+\/\d+/.test(mi.label) ? mi.ymd.d : null, label: `登録の入居時期 ${mi.label}` };
+}
+
+export type WideSentRow = { property_name: string | null; room_no: string | null; channel: string | null; created_at: string };
+/**
+ * ① 直前に送った物件の部屋（号室まで分かる物だけ・問いより前・14日以内）。
+ *   直前の送付の1回分（2分以内の行の束）が1部屋だけの時だけ（見積・物件確認した〔お客様の持ち込み〕・ピックアップ等どの送り方でも。by は送り方）。
+ *   束に2部屋以上・14日より前・号室の無い行は決めない（推測しない）
+ */
+export function wideProratedTarget(rows: ReadonlyArray<WideSentRow>, askedAtIso: string, sameKey: (r: WideSentRow) => string): { name: string; roomNo: string; by: "estimate" | "check" | "latest_one" } | null {
+  const askMs = Date.parse(askedAtIso);
+  const xs = rows.filter((r) => r.property_name && String(r.room_no ?? "").trim() && Date.parse(r.created_at) <= askMs && askMs - Date.parse(r.created_at) <= 14 * 86_400_000)
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  if (!xs.length) return null;
+  const top = xs[0];
+  const batch = xs.filter((r) => Date.parse(top.created_at) - Date.parse(r.created_at) <= 2 * 60_000);
+  const keys = new Set(batch.map(sameKey));
+  if (keys.size !== 1) return null;
+  const by = top.channel === "estimate" ? "estimate" : top.channel === "check" ? "check" : "latest_one";
+  return { name: String(top.property_name), roomNo: String(top.room_no), by };
+}

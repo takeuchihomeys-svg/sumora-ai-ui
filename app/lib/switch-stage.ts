@@ -100,6 +100,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BROUGHT_CHECK_PENDING_BRANCH", defaultStage: { kind: "off" } }, // #657 持ち込みの物件の確認を約束して結果がまだの番は地図の分かれ道「他社物件の持ち込み」（q452・q453）
   { name: "AIX_USAGE_CONTEXT_LINE", defaultStage: { kind: "off" } }, // #688 今の番と同じ状況で竹内さんがどう動いたか（AIX の種類ごとの使い方の表から・記録の1行）
   { name: "PRORATED_RENT_LINE", defaultStage: { kind: "off" } }, // #882 ③ 日割を聞いた番に（家賃＋管理費）÷その月の日数の1日あたりを1行（竹内さんの決定 955299ea）
+  { name: "PRORATED_TARGET_WIDE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（統括役の頼み・#882 ③ の届き・本番の日割の問い 18通で1行 0）: 部屋が決まらない時は直前の送付の1部屋・月が無い時は登録の入居時期（決まった計算）
   { name: "WRITER_PRORATED_RENT", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#882 の棚卸し）: 日割の1行（PRORATED_RENT_LINE と同じ計算）を返信の書き手の注記と資料の値の裏付けにも渡す（PRORATED_RENT_LINE も on の時だけ・印 writer_prorated_rent）
   { name: "APPLICATION_LINE_DOCS_ONLY", defaultStage: { kind: "off" } }, // #882 申込の線＝お客様の申込の書類（記入済みフォーム・本人確認／収入の書類）が届いた時（押下だけは申込前・竹内さんの決定 11/29）
   { name: "COMPANY_FACT_RESIDENTIAL_ONLY", defaultStage: { kind: "off" } }, // #881 会社の事実: 住居用のみの取り扱い（店舗・事務所だけの物件は仲介しない・SOHO は探す・竹内さんの決定 11/29）

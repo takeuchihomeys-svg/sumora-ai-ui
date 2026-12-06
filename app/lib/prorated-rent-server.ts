@@ -11,7 +11,7 @@ import { pickEquipmentTargets, type SentPropertyLite } from "@/app/lib/equipment
 import { parseLoose } from "@/app/lib/property-name-loose";
 import { canonicalRoomNo } from "@/app/lib/room-no";
 import { parseListingTerms } from "@/app/lib/listing-terms";
-import { isProratedAsk, proratedMonthOf, proratedRentLine, reconcileRentSources, type RentPair } from "@/app/lib/prorated-rent";
+import { isProratedAsk, proratedMonthOf, proratedRentLine, reconcileRentSources, proratedMonthFromRegistered, wideProratedTarget, type RentPair } from "@/app/lib/prorated-rent";
 
 export function proratedRentLineOn(env: Record<string, string | undefined> = process.env): boolean {
   return stagedOn("PRORATED_RENT_LINE", env, STAGE_OFF);
@@ -25,7 +25,7 @@ const sameRoom = (aName: string | null | undefined, aRoom: string | null | undef
 };
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-export type ProratedRentMaterial = { line: string; perDay: number; source: "sent_image" | "pickup"; estimateChecked: boolean; target: { name: string; roomNo: string | null }; mismatch?: false }
+export type ProratedRentMaterial = { line: string; perDay: number; source: "sent_image" | "pickup"; estimateChecked: boolean; target: { name: string; roomNo: string | null }; mismatch?: false; /** PRORATED_TARGET_WIDE で広げた所（月＝登録の入居時期・部屋＝直前の送付の送り方） */ wide?: { month?: boolean; target?: string } }
   /** 見積の記録と資料の額が合わない（1行は出さない・印 prorated_rent_mismatch だけ） */
   | { mismatch: true; line: null; target: { name: string; roomNo: string | null } };
 
@@ -34,21 +34,43 @@ export async function loadProratedRentLine(o: {
   /** お客様の前の発言（新しい順・月や入居日を言った通を探す） */
   recentCustomer?: ReadonlyArray<{ text: string | null; at: string }>;
   target?: { name: string; roomNo: string | null } | null;
+  /** PRORATED_TARGET_WIDE を呼ぶ側で決める（監査で off／on を比べる）。無ければ段階で読む */
+  wide?: boolean;
 }): Promise<ProratedRentMaterial | null> {
   if (!proratedRentLineOn() || !isProratedAsk(o.customerText)) return null;
+  const wideMarks: { month?: boolean; target?: string } = {};
   const nowIso = o.nowIso ?? new Date().toISOString();
   const skip = (why: string) => { console.log(JSON.stringify({ tag: "prorated-rent:skip", conv: o.conversationId.slice(0, 8), why })); return null; };
-  const month = proratedMonthOf([{ text: o.customerText, at: nowIso }, ...(o.recentCustomer ?? [])], nowIso);
+  // 2026-12-06 作業員A（PRORATED_TARGET_WIDE・段階で読む・既定 off）: 部屋が決まらない時は直前の送付の1部屋・月が無い時は登録の入居時期（prorated-rent.ts の①②）
+  const wide = o.wide ?? stagedOn("PRORATED_TARGET_WIDE", process.env, STAGE_OFF);
+  let month = proratedMonthOf([{ text: o.customerText, at: nowIso }, ...(o.recentCustomer ?? [])], nowIso);
+  if (!month && wide) {
+    try {
+      const { data: cv } = await supabase.from("conversations").select("property_customer_id").eq("id", o.conversationId).maybeSingle();
+      const pcId = (cv as { property_customer_id?: string | null } | null)?.property_customer_id ?? null;
+      if (pcId) {
+        const { data: pc } = await supabase.from("property_customers").select("move_in_time").eq("id", pcId).maybeSingle();
+        month = proratedMonthFromRegistered((pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, nowIso);
+        if (month) wideMarks.month = true;
+      }
+    } catch { /* 読めなければ今まで通り */ }
+  }
   if (!month) return skip("no_month");
+  // 問いの時刻より後の送付は見ない（本番は今＝変わらない・過去の問いに当てる監査で効く）
   const { data: sent } = await supabase.from("sent_image_properties").select("property_name, room_no, channel, created_at, image_url, facts")
-    .eq("conversation_id", o.conversationId).order("created_at", { ascending: false }).limit(60);
+    .eq("conversation_id", o.conversationId).lte("created_at", nowIso).order("created_at", { ascending: false }).limit(60);
   const sentRows = (sent ?? []) as Array<SentPropertyLite & { facts: Record<string, unknown> | null }>;
+  const roomKey = (r: { property_name: string | null; room_no?: string | null }) => `${parseLoose(r.property_name)?.key ?? r.property_name}|${canonicalRoomNo(r.room_no ?? "")}`;
   let target: { name: string; roomNo: string | null } | null = o.target?.roomNo ? { name: o.target.name, roomNo: o.target.roomNo } : null;
   if (!target) {
     const picked = pickEquipmentTargets(o.customerText, sentRows, { askedAt: nowIso, max: 1 });
     const p = picked[0];
-    const recentRooms = new Set(sentRows.filter((r) => Date.parse(nowIso) - Date.parse(r.created_at) <= 30 * 86_400_000).map((r) => `${parseLoose(r.property_name)?.key ?? r.property_name}|${canonicalRoomNo(r.room_no ?? "")}`));
+    const recentRooms = new Set(sentRows.filter((r) => Date.parse(nowIso) - Date.parse(r.created_at) <= 30 * 86_400_000).map(roomKey));
     if (p && p.room_no && (p.by === "name" || p.by === "quote" || (p.by === "latest" && recentRooms.size === 1))) target = { name: p.property_name, roomNo: p.room_no };
+  }
+  if (!target && wide) {
+    const w = wideProratedTarget(sentRows.map((r) => ({ property_name: r.property_name, room_no: r.room_no ?? null, channel: (r as { channel?: string | null }).channel ?? null, created_at: r.created_at })), nowIso, roomKey);
+    if (w) { target = { name: w.name, roomNo: w.roomNo }; wideMarks.target = w.by; }
   }
   if (!target?.roomNo) return skip("no_target_room");
   const t = target;
@@ -59,7 +81,7 @@ export async function loadProratedRentLine(o: {
   const since = new Date(Date.parse(nowIso) - 60 * 86_400_000).toISOString();
   const [{ data: picks }, { data: ests }] = await Promise.all([
     supabase.from("property_pickups").select("property_name, room_no, pdf_text, created_at")
-      .eq("conversation_id", o.conversationId).gte("created_at", since).not("pdf_text", "is", null).order("created_at", { ascending: false }).limit(60),
+      .eq("conversation_id", o.conversationId).gte("created_at", since).lte("created_at", nowIso).not("pdf_text", "is", null).order("created_at", { ascending: false }).limit(60),
     // 見積の記録（その部屋の一番新しい家賃）を一番に見る（統括役の決め 11/30）
     supabase.from("estimate_records").select("property_name, room_no, rent, created_at")
       .eq("conversation_id", o.conversationId).not("rent", "is", null).lte("created_at", nowIso).order("created_at", { ascending: false }).limit(40),
@@ -78,7 +100,8 @@ export async function loadProratedRentLine(o: {
   if (rc.kind === "none") return skip(rc.why);
   const r = proratedRentLine({ name: t.name, roomNo: t.roomNo, rentYen: rc.pair.rentYen, adminYen: rc.pair.adminYen, source: rc.pair.source, month, estimateChecked: rc.estimateChecked });
   if (!r) return skip("no_amount");
-  return { ...r, source: rc.pair.source, estimateChecked: rc.estimateChecked, target: t };
+  if (wideMarks.month || wideMarks.target) console.log(JSON.stringify({ tag: "prorated-rent:wide", conv: o.conversationId.slice(0, 8), month: !!wideMarks.month, target: wideMarks.target ?? null }));
+  return { ...r, source: rc.pair.source, estimateChecked: rc.estimateChecked, target: t, ...(wideMarks.month || wideMarks.target ? { wide: wideMarks } : {}) };
 }
 
 /** 時間の枠つき（ブレインを待たせない）。枠を過ぎた・失敗は null＝今まで通り */
