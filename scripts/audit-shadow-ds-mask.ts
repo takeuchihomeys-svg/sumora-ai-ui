@@ -3,7 +3,8 @@
 //   回さない／止める／送る の数と、送る本文に残った値（試験の網 piiValueSignal・本番の網 altPiiSignal・ラベルつきの値）を数える。本文・名前は出さない（id 8字と理由だけ）
 //   npx tsx --env-file=.env.local scripts/audit-shadow-ds-mask.ts [--convs=40]
 import { createClient } from "@supabase/supabase-js";
-import { shadowDsMaskBody, shadowDsBodyText, shadowConversationStopWhy } from "../app/lib/brain-shadow-pii";
+import { shadowDsMaskBody, shadowDsBodyText, shadowConversationStopWhy, shadowPartyNames, partyNameParts } from "../app/lib/brain-shadow-pii";
+import { isKnownStation } from "../app/lib/osaka-geo";
 import { piiValueSignal } from "../app/lib/test-pii-guard";
 import { altPiiSignal } from "../app/lib/alt-pii-gate";
 import { isPostApplyStatus } from "../app/lib/llm-alt-provider";
@@ -24,16 +25,23 @@ async function main() {
     const msgs = (ms ?? []) as Array<{ sender: string | null; text: string | null }>;
     const why = shadowConversationStopWhy(msgs);
     if (why) { tally.skip++; reasons.set(`回さない: ${why}`, (reasons.get(`回さない: ${why}`) ?? 0) + 1); continue; }
+    // 本番の回しと同じ: 当事者の名前（駅名・この会話の物件名と完全に同じ物は外す・2字に満たなければ回さない）
+    const [{ data: sp }, { data: pp }] = await Promise.all([
+      sb.from("sent_properties").select("property_name").eq("conversation_id", c.id).limit(500),
+      sb.from("property_pickups").select("property_name").eq("conversation_id", c.id).limit(500),
+    ]);
+    const propNames = new Set([...(sp ?? []), ...(pp ?? [])].map((r) => String((r as { property_name?: string | null }).property_name ?? "").trim()).filter(Boolean));
+    const pn = shadowPartyNames([c.customer_name, c.call_name], (n) => isKnownStation(n) || propNames.has(n));
+    if (pn.stop) { tally.skip++; reasons.set(`回さない: ${pn.stop}`, (reasons.get(`回さない: ${pn.stop}`) ?? 0) + 1); continue; }
     const user = msgs.slice(-40).map((m) => `[${m.sender === "customer" ? "お客様" : "スタッフ"}] ${m.text ?? ""}`).join("\n");
-    const r = shadowDsMaskBody({ system: [{ type: "text", text: "ブレイン" }], messages: [{ role: "user", content: [{ type: "text", text: user }] }] }, [c.customer_name, c.call_name]);
+    const r = shadowDsMaskBody({ system: [{ type: "text", text: "ブレイン" }], messages: [{ role: "user", content: [{ type: "text", text: user }] }] }, pn.mask);
     if (r.stop) { tally.stop++; reasons.set(`止める: ${r.stop}`, (reasons.get(`止める: ${r.stop}`) ?? 0) + 1); continue; }
     tally.send++;
     const sent = shadowDsBodyText(r.body);
     const res = piiValueSignal(sent) ?? altPiiSignal(sent) ?? (LABELED.test(sent) ? "ラベルつきの値" : null);
     if (res) { tally.residual++; console.log(`  残り ${c.id.slice(0, 8)}: ${res}`); }
-    // 当事者の名前（3字以上の表示名）が送る本文に残った数（出口でも伏せる＝0 のはず）
-    const dn = (c.customer_name ?? "").trim();
-    if (dn.length >= 3 && sent.includes(dn)) tally.nameLeft++;
+    // 当事者の名前（表示名・呼び名とその2字以上の部分）が送る本文に残った数（前後の字に関係なく伏せる＝0 のはず）
+    if (partyNameParts(pn.mask).some((n) => sent.includes(n))) tally.nameLeft++;
   }
   console.log(JSON.stringify(tally));
   for (const [k, v] of [...reasons.entries()].sort((a, b) => b[1] - a[1])) console.log(`  ${v}  ${k}`);

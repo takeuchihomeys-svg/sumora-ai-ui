@@ -25,7 +25,8 @@ import { isTestOnlyConversation, YUMA_CONVERSATION_ID } from "@/app/lib/test-con
 import { isPostApplyStatus, altProviderInstalledAnywhere, shadowDeepseekTarget, BRAIN_SHADOW_ACTION_SUFFIX } from "@/app/lib/llm-alt-provider";
 import { claudeUsageUsd, altUsageUsd } from "@/app/lib/llm-price";
 import { actionCodeOf, pickShadowTarget, shadowBudgetStop, type ShadowTarget, type ShadowMetaLite, type ShadowProvider } from "@/app/lib/brain-shadow";
-import { shadowConversationStopWhy } from "@/app/lib/brain-shadow-pii";
+import { shadowConversationStopWhy, shadowPartyNames } from "@/app/lib/brain-shadow-pii";
+import { isKnownStation } from "@/app/lib/osaka-geo";
 
 export const brainShadowCompareOn = () => stagedOn("BRAIN_SHADOW_COMPARE", process.env, STAGE_OFF);
 /** 影を DeepSeek で回すか（段階で読む・既定 off。env の BRAIN_SHADOW_PROVIDER=deepseek も on と同じ） */
@@ -110,8 +111,16 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
       const why = shadowConversationStopWhy(await conversationTexts(o.conversationId));
       // 当事者の名前（表示名・呼び名）を出口の伏せに渡す（brain-core の伏せと二重の鍵）
       const { data: cv } = await supabase.from("conversations").select("customer_name, call_name").eq("id", o.conversationId).maybeSingle();
-      names = [cv?.customer_name, cv?.call_name].map((x) => String(x ?? "").trim()).filter(Boolean);
       if (why) { row.error = `ds_skip: ${why}`.slice(0, 200); return; }
+      // 2026-12-06 統括役の決め: 当事者の名前は前後の字に関係なく伏せる。駅名・この会話の物件名と完全に同じ名前だけ外す。伏せきれない（2字に満たない）時は回さない
+      const [{ data: sp }, { data: pp }] = await Promise.all([
+        supabase.from("sent_properties").select("property_name").eq("conversation_id", o.conversationId).limit(500),
+        supabase.from("property_pickups").select("property_name").eq("conversation_id", o.conversationId).limit(500),
+      ]);
+      const propNames = new Set([...(sp ?? []), ...(pp ?? [])].map((r) => String((r as { property_name?: string | null }).property_name ?? "").trim()).filter(Boolean));
+      const pn = shadowPartyNames([cv?.customer_name, cv?.call_name], (n) => isKnownStation(n) || propNames.has(n));
+      if (pn.stop) { row.error = `ds_skip: ${pn.stop}`; return; }
+      names = pn.mask;
     }
     // ① 下見: on にしてブレインを呼ぶ前の材料の印だけ取る
     let marks: string[] = [];

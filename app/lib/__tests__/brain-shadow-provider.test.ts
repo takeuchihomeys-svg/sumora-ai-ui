@@ -3,7 +3,7 @@
 //   伏せ方のテストは本番の通の形（申込フォーム・携帯・メール・現住所の欄・敬称つきの名前・審査の事情）をそのまま使う。値は作り物（実在の人の値は使わない）
 import assert from "node:assert/strict";
 import { shadowVerdictOf, claudeConfirmStateOf, claudeConfirmPick, shadowMorningLine, providerOfRow } from "../brain-shadow";
-import { shadowDsMaskBody, shadowDsBodyText, shadowConversationStopWhy } from "../brain-shadow-pii";
+import { shadowDsMaskBody, shadowDsBodyText, shadowConversationStopWhy, shadowPartyNames } from "../brain-shadow-pii";
 import { runWithSwitchStage, brainShadowDeepseekNow, type SwitchStageCtx } from "../switch-stage";
 import { willRouteAlt } from "../llm-alt-provider";
 import { piiValueSignal } from "../test-pii-guard";
@@ -99,6 +99,18 @@ const body = (user: string, system = "あなたは不動産の仲介のブレイ
     const r = shadowDsMaskBody(body("[お客様] まりりん です。たかこさんの紹介です", "お客様名: まりりん"), ["まりりん", "たかこ"]);
     const sent = shadowDsBodyText(r.body);
     assert.ok(!sent.includes("まりりん") && !sent.includes("たかこ"), sent);
+  });
+  await t("伏せ方（12/06 40会話の残り1件の形）: ひらがなの表示名が漢字の後ろに続いても伏せる・駅名と同じ名前は外す・2字に満たない名前は回さない", () => {
+    // 実物の形: ひらがな4字の表示名が、日付と漢字の後ろに付き、ひらがな＋漢字が続く（「12月中旬ゆいまる希望」の形）
+    const pn = shadowPartyNames(["ゆいまる", "梅田"], (n) => n === "梅田");
+    assert.equal(pn.stop, null); assert.deepEqual(pn.mask, ["ゆいまる"]);
+    const r = shadowDsMaskBody(body("[スタッフ] 12月中旬ゆいまるさまの希望ですね\n[お客様] 入居は12月中旬ゆいまるの名義で梅田駅の近く"), pn.mask);
+    const sent = shadowDsBodyText(r.body);
+    assert.equal(r.stop, null, String(r.stop));
+    assert.ok(!sent.includes("ゆいまる"), sent);
+    assert.ok(sent.includes("梅田駅"), "駅名は残す");
+    assert.equal(shadowPartyNames(["R"], () => false).stop, "当事者の名前が2字に満たず伏せきれない");
+    assert.equal(shadowPartyNames(["🎀🎀"], () => false).stop, null, "名前の字の無い表示名は伏せない（個人情報でない）");
   });
   await t("止める: 審査の事情（messages）・伏せても値が残る形", () => {
     assert.match(shadowDsMaskBody(body("[お客様] 実は過去に家賃の滞納があって審査が不安です")).stop ?? "", /審査の事情/);

@@ -40,12 +40,21 @@ export function shadowDsBodyText(b: ShadowDsBody): string {
 export function shadowDsMaskBody<B extends ShadowDsBody>(body: B, names: ReadonlyArray<string | null | undefined> = []): { body: B; stop: string | null; changed: boolean } {
   // 当事者の名前（表示名・呼び名）: brain-core の DeepSeek の伏せ（maskPIIForAlt）と同じ束で、system と messages の両方に当てる（出口の二重の鍵）
   const nm = buildAltNameMask([], names);
-  const byName = (t: string) => (nm.names.length || nm.shortNames.length ? maskPIIForAlt(t, { ...nm, base: [] }) : t);
+  // 2026-12-06 統括役の決め（40会話の当て直しで、ひらがな4字の表示名が漢字の後ろに付いて残った1件）: 当事者の名前は前後の字に関係なく伏せる（裸の置き換え）。
+  //   駅名・物件名と完全に同じ名前は呼ぶ側（shadowPartyNames）が外してから渡す。2字に満たない名前は呼ぶ側が会話ごと止める
+  const bare = partyNameParts(names);
+  const byName = (t: string) => {
+    let r = t;
+    for (const n of bare) r = r.split(n).join("お客様");
+    return nm.names.length || nm.shortNames.length ? maskPIIForAlt(r, { ...nm, base: [] }) : r;
+  };
   const step1 = { ...body, ...(body.system !== undefined ? { system: mapText(body.system, byName) } : {}), ...(body.messages ? { messages: body.messages.map((m) => ({ ...m, content: mapText(m.content, (t) => maskPII(byName(t), [], { keepDates: true })) })) } : {}) } as B;
   const mk = maskAltBody(step1 as Parameters<typeof maskAltBody>[0]);
   const masked = mk.masked as unknown as B;
   const changed = shadowDsBodyText(masked) !== shadowDsBodyText(body);
   if (mk.remain) return { body: masked, stop: `伏せきれない値（${mk.remain}）`, changed };
+  const leftName = bare.find((n) => shadowDsBodyText(masked).includes(n));
+  if (leftName) return { body: masked, stop: "当事者の名前が残る", changed };
   const all = shadowDsBodyText(masked);
   const v = piiValueSignal(all) ?? altPiiSignal(all);
   if (v) return { body: masked, stop: `個人の値（${v}）`, changed };
@@ -53,6 +62,35 @@ export function shadowDsMaskBody<B extends ShadowDsBody>(body: B, names: Readonl
   const sens = screeningSensitiveSignal(stripScreeningStaticTexts(msgs));
   if (sens) return { body: masked, stop: `審査の事情（${sens.category}）`, changed };
   return { body: masked, stop: null, changed };
+}
+
+/** 当事者の名前の裸で伏せる部分（全体・空白で分けた2字以上の部分・空白を詰めた形・長い順） */
+export function partyNameParts(names: ReadonlyArray<string | null | undefined>): string[] {
+  const out = new Set<string>();
+  for (const raw of names) {
+    const n = String(raw ?? "").trim().replace(/(?:さん|様|さま)$/, "").trim();
+    if (n.length < 2) continue;
+    out.add(n); out.add(n.replace(/[\s　]+/g, ""));
+    for (const part of n.split(/[\s　]+/)) if (part.length >= 2) out.add(part);
+  }
+  return [...out].filter((x) => x.length >= 2).sort((a, b) => b.length - a.length);
+}
+/** 名前の字（かな・カナ・漢字・英字）があるか（絵文字・記号だけの表示名は個人情報でないので伏せない） */
+const hasNameChars = (s: string) => /[ぁ-んァ-ヴ一-龯々A-Za-zＡ-Ｚａ-ｚ]/.test(s.normalize("NFKC"));
+/**
+ * 当事者の名前を、伏せる束と止める理由に分ける（純関数）。
+ *   keep（駅名・物件名と完全に同じ）の名前は伏せない（駅名・物件名を壊さない）。名前の字の無い物は外す。
+ *   名前の字があって2字に満たない物（「R」「あ」）は前後の字に関係なく伏せると本文を壊す＝伏せきれない→ stop（その会話は回さない）
+ */
+export function shadowPartyNames(names: ReadonlyArray<string | null | undefined>, keep: (name: string) => boolean): { mask: string[]; stop: string | null } {
+  const mask: string[] = [];
+  for (const raw of names) {
+    const n = String(raw ?? "").trim().replace(/(?:さん|様|さま)$/, "").trim();
+    if (!n || !hasNameChars(n) || keep(n)) continue;
+    if (n.replace(/[\s　]+/g, "").length < 2) return { mask: [], stop: "当事者の名前が2字に満たず伏せきれない" };
+    mask.push(n);
+  }
+  return { mask: [...new Set(mask)], stop: null };
 }
 
 /** ①: この会話を影の DeepSeek に回さない理由（会話の通・古い→新しい）。回してよければ null */
