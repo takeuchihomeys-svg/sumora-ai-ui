@@ -17,6 +17,7 @@
 //
 // 推測しない: 日付は決まった言い方だけ読む（「来年」「春」「未定」「すぐ」は読まない）。戻す: FAR_MOVE_IN_CONTACT=off（ブレイン）・CONTACT_PROMISE_CALENDAR=off（カレンダー）
 import { jstParts, JST_OFFSET_MS } from "./jst-date";
+import { MOVE_IN_SEARCH_NOW_DAYS } from "./time-map";
 
 const DAY = 86_400_000;
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -100,6 +101,16 @@ const ASAP_RE = /すぐ|即|最短|至急|早め|早く|未定|いつでも|決�
 
 export type MoveInStart = { ymd: Ymd; evidence: string; label: string };
 
+/** 2026-12-07 竹内さんの決め（至急）: 入居が約110日（#737・time-map.MOVE_IN_SEARCH_NOW_DAYS）より近い・期限の言い方（〇月までに）・
+ *   早まってもよい旨（良い物件があれば早く引っ越す）の時は「〇月〇日頃から本格的に」の時期の約束にせず今から探す。止める FAR_MOVE_IN_SEARCH_NOW=off */
+export function farMoveInSearchNowOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return (env.FAR_MOVE_IN_SEARCH_NOW ?? "on").trim().toLowerCase() !== "off";
+}
+/** 日付のすぐ後の「まで(に)・迄・以内」（「2月までに」「1月中旬まで」「3月末迄」） */
+export const MOVE_IN_DEADLINE_AFTER_RE = /^\s*(?:頃|ごろ|中|末|上旬|中旬|下旬|初旬|前半|後半|くらい|ぐらい)?\s*(?:まで|迄|以内)/;
+/** 良い物件があれば早く引っ越す・早まってもよい（時期の約束にしない） */
+export const MOVE_IN_EARLY_OK_RE = /(?:良い|いい|よい|良さそうな|気に入る|気に入った|条件に合う)(?:物件|お部屋|部屋|所|ところ|とこ)[^。\n]{0,12}(?:あれば|あったら|見つかれば|見つかったら|見つかり次第)|早(?:く|め|まっ)[^。\n]{0,6}?(?:ても|でも)(?:大丈夫|いい|良い|よい|OK|構いません|かまいません)|前倒し|見つかり次第/;
+
 /** 入居時期の文（条件の move_in_time の値・お客様の1文）→ 始まりの日（幅は始まり・「9〜11月」は9月）。読めなければ null */
 export function resolveMoveInStart(text: string | null | undefined, saidIso: string | number): MoveInStart | null {
   const t = normalizeDateText(text);
@@ -109,6 +120,9 @@ export function resolveMoveInStart(text: string | null | undefined, saidIso: str
   if (!mm || mm.index == null) return null;
   // 「すぐ・未定」が日付より前にあれば読まない（「すぐにでも、遅くとも3月」等は始まりが今）
   if (ASAP_RE.test(t.slice(0, mm.index))) return null;
+  // 2026-12-07 竹内さん（「2月までに」が「2月から」と読まれ「12月17日頃から本格的に」の文が出た）: 「〇月まで(に)・迄・以内」は期限＝始まりは今。
+  //   遠い先の始まりとして読まない（今から探す）。止める FAR_MOVE_IN_SEARCH_NOW=off
+  if (farMoveInSearchNowOn() && MOVE_IN_DEADLINE_AFTER_RE.test(t.slice(mm.index + mm[0].length))) return null;
   const r = resolveMatch(mm, said);
   if (!r) return null;
   const label = mm[0].replace(/\s+/g, "").replace(/^(来年|再来年)の?/, "$1").replace(/^(\d{4})\/(\d{1,2})月?/, "$1年$2月");
@@ -158,6 +172,8 @@ export function twoMonthMinDays(): number {
 /** 入居の始まりから、連絡の日（1ヶ月半前）が今日から minDays 以上先なら計画を返す */
 export function farMoveInPlan(start: MoveInStart, nowIso: string | number, source: FarMoveInPlan["source"], minDays = farMoveInMinDays()): FarMoveInPlan | null {
   const today = todayOf(nowIso);
+  // 2026-12-07 竹内さんの決め（#737 の約110日を本番に・至急）: 入居まで約110日以内は時期の約束にしない＝今から探す
+  if (farMoveInSearchNowOn() && daysBetween(today, start.ymd) <= MOVE_IN_SEARCH_NOW_DAYS) return null;
   // 2026-10-08: 入居が遠い先（半年以上）は「2ヶ月前から」＝入居の月の2ヶ月前の月の1日に連絡（戻す FAR_MOVE_IN_TWO_MONTH=off）
   if ((process.env.FAR_MOVE_IN_TWO_MONTH ?? "").toLowerCase() !== "off" && daysBetween(today, start.ymd) >= twoMonthMinDays()) {
     let y = start.ymd.y, m = start.ymd.m - 2;
@@ -194,6 +210,8 @@ export function farMoveInTurn(i: {
 }): FarMoveInPlan | null {
   if ((process.env.FAR_MOVE_IN_CONTACT ?? "").toLowerCase() === "off") return null;
   if (i.customerTurn.length === 0) return null;
+  // 2026-12-07 竹内さん: 早く良い物件があれば引っ越す旨のお客様は時期の約束にしない（今から探す）
+  if (farMoveInSearchNowOn() && [...i.customerTurn.map((m) => m.text), i.conditionMoveIn].some((x) => MOVE_IN_EARLY_OK_RE.test(normalizeDateText(x)))) return null;
   let plan: FarMoveInPlan | null = null;
   for (const m of [...i.customerTurn].reverse()) {
     const s = moveInFromCustomerText(m.text, m.at);
@@ -518,6 +536,6 @@ export function farMoveInFactLine(conditionMoveIn: string | null | undefined, no
   const r = resolveConditionMoveIn(conditionMoveIn, { nowIso });
   if (r.kind !== "future") return null;
   const days = daysBetween(todayOf(nowIso), r.start.ymd);
-  if (!(days >= 45)) return null;
+  if (!(days >= (farMoveInSearchNowOn(env) ? MOVE_IN_SEARCH_NOW_DAYS + 1 : 45))) return null; // 2026-12-07 竹内さん: 約110日以内は「1ヶ月半前から本格的に」を渡さない
   return `【会社の事実・探し始めの時期】入居の始まり ${r.start.label}（条件の入居時期「${r.start.evidence}」・約${days}日先）。お部屋を抑えられるのはお申込みから${HOLD_PERIOD_LABEL}なので、入居の1ヶ月半前から本格的にお部屋探しを始めるのが理想の流れ（会社の事実 hold_period）`;
 }
