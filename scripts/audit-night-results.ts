@@ -13,6 +13,8 @@ import { examCacheRoot } from "./lib/llm-cassette";
 import { readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, type NightGroup, type ProbRow } from "./lib/night-results";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { readObs, flakeVerdict } from "./lib/exam-flake";
+import { shadowMorningSection } from "./lib/shadow-morning"; // 2026-12-06 作業員L 2代目（影の比べの朝の1行）
+import type { ShadowRunLite } from "../app/lib/brain-shadow";
 
 /** 2026-11-29 作業員A（統括役の決め）: 揺れる問題＝比べる元が当てにならない問題（scripts/brain-exam/base-distrust.json）と、係の揺れの記録で同じコードで答えが割れた問題（exam-flake・30日）。この問題の悪化は判断に使わない（既定 on・NIGHT_RESULTS_FLAKY=off で今まで通り） */
 const DISTRUST: Set<string> = (() => { try { return new Set(Object.keys((JSON.parse(readFileSync(join("scripts", "brain-exam", "base-distrust.json"), "utf8")) as { problems?: Record<string, unknown> }).problems ?? {})); } catch { return new Set<string>(); } })();
@@ -96,7 +98,7 @@ const readRows = (p: string): ProbRow[] => {
   if (flakyOn()) console.log(`  （揺れの元: 比べる元が当てにならない ${DISTRUST.size}問・試験の土台の印 ${FOUNDATION.fresh ? `${FOUNDATION.ids.size}問（${FOUNDATION.at}）` : `使わない（${FOUNDATION.at ? `古い表 ${FOUNDATION.at}` : "表が無い・読めない"}）`}・係の揺れの記録）`);
 
   // 自動で on の候補
-  const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
+  const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "", { auth: { persistSession: false } }); // 12/06 作業員L 2代目: 手元の .env.local に service の鍵が無く落ちていた＝他の台本と同じく公開の鍵へ
   const { data: pq } = await sb.from("work_items").select("switch_name").not("switch_name", "is", null).or("owner_question_id.not.is.null,owner_question_uuid.not.is.null");
   const pending = new Set(((pq ?? []) as Array<{ switch_name: string }>).map((x) => x.switch_name));
   const decisions = autoOnCandidates(groups, { staged: new Set(STAGED_SWITCHES.map((s) => s.name)), pending });
@@ -113,6 +115,16 @@ const readRows = (p: string): ProbRow[] => {
       console.log(`  → ${md} に足した`);
     }
   }
+
+  // 2026-12-06 作業員L 2代目（統括役の決め）: 影の比べ（本番の会話・直近7日）の判定を1行ずつ。cron は呼ばない・読むだけ・文は A の shadowMorningLine（cron の lines と同じ）
+  console.log(`\n### 影の比べ（本番の会話・直近7日・段上げの材料）`);
+  try {
+    const sinceShadow = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    const { data: sr, error: se } = await sb.from("shadow_brain_runs").select("switch_name, differs, outcome, created_at, provider").gte("created_at", sinceShadow).eq("marked", true).is("error", null).limit(5000);
+    const { data: st } = await sb.from("shadow_targets").select("switch_name, claude_check");
+    if (se) console.log(`影の比べ: 読めない（${se.message}）`);
+    else for (const l of shadowMorningSection((sr ?? []) as ShadowRunLite[], new Map(((st ?? []) as Array<{ switch_name: string; claude_check: string | null }>).map((t) => [t.switch_name, t.claude_check])))) console.log(l);
+  } catch (e) { console.log(`影の比べ: 読めない（${e instanceof Error ? e.message : String(e)}）`); }
 
   // 自動で on（既定 off）
   if (process.argv.includes("--apply")) {
