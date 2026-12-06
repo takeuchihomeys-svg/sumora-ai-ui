@@ -204,7 +204,7 @@ async function main() {
       const title = `決めたのに入っていない: ${maskNames(d.title).slice(0, 90)}`;
       const { data: dup } = await sb.from("work_items").select("id").eq("title", title).limit(1);
       if (dup?.length) continue;
-      const { error } = await sb.from("work_items").insert({ title, origin: "meeting", stage: "todo", owner: null, kb_ids: d.kbId ? [d.kbId] : null, priority: (d.priority ?? 2) * 10 + 50, next_step: `check-decisions-reflected: ${v.why}。中身を読み、作る物（コード・スイッチ・指示文）を決めて持ち主を割り振る（出どころ ${d.src === "kb" ? `KB ${d.kbId!.slice(0, 8)}` : d.key.replace(/^memory:/, "記憶 ")}）` });
+      const { error } = await sb.from("work_items").insert({ title, origin: "meeting", stage: "todo", owner: null, kb_ids: d.kbId ? [d.kbId] : [], priority: (d.priority ?? 2) * 10 + 50, next_step: `check-decisions-reflected: ${v.why}。中身を読み、作る物（コード・スイッチ・指示文）を決めて持ち主を割り振る（出どころ ${d.src === "kb" ? `KB ${d.kbId!.slice(0, 8)}` : d.key.replace(/^memory:/, "記憶 ")}）` });
       if (!error) added++;
     }
     console.log(`\n台帳に足した: ${added}行（origin=meeting・持ち主なし）`);
