@@ -1,6 +1,6 @@
 // 竹内さんの決めが本番に入っているかの分け方（2026-12-06 作業員C）
 // 実行: npx tsx scripts/lib/__tests__/decisions-reflected.test.ts
-import { classifyDecision, switchesIn, maskNames, quotedPhrases, defaultOnInCode, worthOrder, type Ctx, type Decision, keyTerms, termsCoOccur } from "../decisions-reflected";
+import { classifyDecision, switchesIn, maskNames, quotedPhrases, defaultOnInCode, worthOrder, type Ctx, type Decision, keyTerms, termsCoOccur, switchesByComment, switchStageEntries } from "../decisions-reflected";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, extra: unknown = "") => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`, extra); } };
 const base = (over: Partial<Ctx> = {}): Ctx => ({ switchState: () => "absent", ledgerOf: () => [], kbIdCitedInCode: () => false, fileExists: () => false, phraseInCode: () => false, ...over });
@@ -33,5 +33,18 @@ t("試験の正解の答え → 迷う", classifyDecision(d({ src: "question", t
 t("題の中身の語（ありふれた語を外す・金額を拾う）", keyTerms("【決定】仲介手数料 2,980円はスモラの決まり").join() === "仲介手数料,2,980円,スモラ", keyTerms("【決定】仲介手数料 2,980円はスモラの決まり").join());
 t("語が1つのファイルにそろう → 迷う", classifyDecision(d({ title: "【決定】引越し業者は会社として紹介していない" }), base({ termsInCode: (w) => termsCoOccur(w, ["app/lib/company-facts.ts\n引越し業者は会社として紹介していません"]) })).status === "unsure");
 t("語がばらばらのファイル → 作っていない", classifyDecision(d({ title: "【決定】火災保険は管理会社で確かめる" }), base({ termsInCode: (w) => termsCoOccur(w, ["a\n火災保険", "b\n管理会社"]) })).status === "not_built");
+{
+  const src = `  { name: "PROMISE_ESTIMATE_KEEP_ALT", defaultStage: { kind: "off" } }, // #69 募集終了で見積の約束を閉じず別のお部屋として残す\n  { name: "OTHER_X", defaultStage: { kind: "off" } }, // 内覧の挨拶`;
+  const ent = switchStageEntries(src);
+  t("switch-stage の登録の行を読む", ent.length === 2 && ent[0].name === "PROMISE_ESTIMATE_KEEP_ALT");
+  t("決めの題の語が登録の説明にそろう → そのスイッチ", switchesByComment(keyTerms("【決定】見積書を約束した後に募集が終わっていた→募集終了を伝え、別の部屋の見積として約束を残す（自動で閉じない）"), ent).join() === "PROMISE_ESTIMATE_KEEP_ALT");
+  t("語が少ししか合わない → つながない", switchesByComment(keyTerms("【決定】内覧の日程は返信で聞く"), ent).length === 0);
+}
+{
+  const title = "【決定】見積書を約束した後に募集終了なら見積の約束を残す";
+  t("登録の説明でつなぐ: 他の証拠が無い → 止めたまま", classifyDecision(d({ title }), base({ switchesByTerms: () => ["PROMISE_ESTIMATE_KEEP_ALT"], switchState: () => "off" })).status === "built_off");
+  t("登録の説明でつなぐ: 言い回しがコードにある → 入っている（つなぎより先）", classifyDecision(d({ title, text: "「御見積書を別のお部屋でお送りします」" }), base({ switchesByTerms: () => ["PROMISE_ESTIMATE_KEEP_ALT"], switchState: () => "off", phraseInCode: () => true })).status === "in");
+}
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);
+

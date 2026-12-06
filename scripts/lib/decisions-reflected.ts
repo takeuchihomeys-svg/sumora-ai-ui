@@ -25,6 +25,8 @@ export type Ctx = {
   phraseInCode?: (phrase: string) => boolean;
   /** 題の中身の語が1つのコードのファイルにそろうか（そろえば手がかりのファイル名） */
   termsInCode?: (terms: string[]) => string | null;
+  /** 題の語が switch-stage.ts の登録の行の説明にそろうスイッチ（決めの本文がスイッチ名を書いていない時の道・12/06 夜 PROMISE_ESTIMATE_KEEP_ALT） */
+  switchesByTerms?: (terms: string[]) => string[];
 };
 export type Status = "in" | "built_off" | "in_ledger" | "principle" | "unsure" | "not_built";
 export type Verdict = { key: string; status: Status; why: string; switches: string[]; ledger: number[] };
@@ -80,6 +82,14 @@ export function classifyDecision(d: Decision, ctx: Ctx): Verdict {
   if (d.priority === 0 || (d.tags ?? []).includes("絶対・最優先") || (PRINCIPLE_WORDS_RE.test(d.title) && !PROMPT_WORDS_RE.test(all))) return v("principle", "考え方・運用（作る物を名指ししていない）");
   const ph = quotedPhrases(all).find((q) => ctx.phraseInCode?.(q));
   if (ph) return v("in", `言い回しがコードにある: 「${ph.slice(0, 20)}」`);
+  // 本文にスイッチ名が無い決めは、switch-stage の登録の説明に題の語が3つ以上そろうスイッチでつなぐ（他の証拠が無い時だけ）。
+  // 12/06 夜: 先頭でつなぐと会社の事実の 2,980円 等の入っている決めまで止めたままに落ちた → 最後の手前に置く
+  const linked = (ctx.switchesByTerms?.(keyTerms(d.title)) ?? []).filter((s) => ctx.switchState(s) !== "absent");
+  if (linked.length) {
+    const lon = linked.filter((s) => ctx.switchState(s) === "on");
+    if (lon.length) return { ...v("in", `登録の説明でつないだスイッチが on: ${lon.slice(0, 3).join("・")}`), switches: linked };
+    return { ...v("built_off", `登録の説明でつないだスイッチが off: ${linked.slice(0, 3).join("・")}`), switches: linked };
+  }
   const hit = ctx.termsInCode?.(keyTerms(d.title));
   if (hit) return v("unsure", `題の語がコードの1つのファイルにそろう（${hit}）＝地の文で入っているかも`);
   if (PROMPT_WORDS_RE.test(all)) return v("unsure", "指示文・材料の文の中かもしれない（決まった計算では確かめられない）");
@@ -147,4 +157,17 @@ export function termsCoOccur(terms: string[], files: string[]): string | null {
     if (n >= need) return f.slice(0, 160).split("\n")[0].trim() || "(ファイル)";
   }
   return null;
+}
+
+/** switch-stage.ts の登録の行（name と行末の説明）から、題の語が3つ以上（語が少なければ全部・2つ以上）そろうスイッチ */
+export function switchesByComment(terms: string[], entries: Array<{ name: string; comment: string }>): string[] {
+  if (terms.length < 2) return [];
+  const need = Math.min(3, terms.length);
+  return entries.filter((e) => terms.filter((w) => e.comment.includes(w)).length >= need).map((e) => e.name);
+}
+/** switch-stage.ts の本文から登録の行を読む（{ name: "X", ... }, // 説明） */
+export function switchStageEntries(src: string): Array<{ name: string; comment: string }> {
+  const out: Array<{ name: string; comment: string }> = [];
+  for (const line of String(src ?? "").split(/\r?\n/)) { const m = line.match(/name:\s*"([A-Z0-9_]+)".*?\/\/\s*(.+)$/); if (m) out.push({ name: m[1], comment: m[2].normalize("NFKC") }); }
+  return out;
 }

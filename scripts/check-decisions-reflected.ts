@@ -12,7 +12,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
-import { defaultOnInCode, termsCoOccur, keyTerms, classifyDecision, worthOrder, maskNames, id8sIn, cosine, STATUS_JA, type Decision, type LedgerRow, type SwitchState, type Verdict, type Status } from "./lib/decisions-reflected";
+import { defaultOnInCode, termsCoOccur, keyTerms, switchesByComment, switchStageEntries, classifyDecision, worthOrder, maskNames, id8sIn, cosine, STATUS_JA, type Decision, type LedgerRow, type SwitchState, type Verdict, type Status } from "./lib/decisions-reflected";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -94,7 +94,8 @@ export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts
   const switchState = (name: string): SwitchState => {
     if (stateCache.has(name)) return stateCache.get(name)!;
     let s: SwitchState;
-    if (!code.includes(name)) s = "absent";
+    // 環境の名前として読まれている物だけ（env.X・"X"）。12/06 夜: 定数の LEARN_MECHANISMS・DETAIL_DEGREE をスイッチ off と数えた
+    if (!code.includes(`env.${name}`) && !code.includes(`"${name}"`)) s = "absent";
     else if (ovMap.has(name)) s = /^off$/i.test(ovMap.get(name)!) ? "off" : "on";
     else if (prodEnv[name] != null) s = ["off", "0", "false", ""].includes(String(prodEnv[name]).trim().toLowerCase()) ? "off" : "on";
     else if (staged.has(name)) s = staged.get(name) === "off" ? (defaultOnInCode(name, code) ? "on" : "off") : "on";
@@ -111,7 +112,8 @@ export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts
     || (d.kbId && w.title.includes(d.kbId.slice(0, 8)))); };
   const normCode = code.normalize("NFKC");
   const codeFiles = normCode.split("␞");
-  const ctx = { switchState, ledgerOf, kbIdCitedInCode: (id8: string) => ids.has(id8), fileExists: (p: string) => existsSync(p), phraseInCode: (ph: string) => ph.length >= 8 && normCode.includes(ph), termsInCode: (t: string[]) => termsCoOccur(t, codeFiles) };
+  const stageEntries = existsSync("app/lib/switch-stage.ts") ? switchStageEntries(readFileSync("app/lib/switch-stage.ts", "utf8")) : [];
+  const ctx = { switchState, ledgerOf, kbIdCitedInCode: (id8: string) => ids.has(id8), fileExists: (p: string) => existsSync(p), phraseInCode: (ph: string) => ph.length >= 8 && normCode.includes(ph), termsInCode: (t: string[]) => termsCoOccur(t, codeFiles), switchesByTerms: (t: string[]) => switchesByComment(t, stageEntries) };
 
   const res = decisions.map((d) => ({ d, v: classifyDecision(d, ctx) }));
   const usage = { calls: 0, usd: 0 };
@@ -122,26 +124,34 @@ export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts
     const { altPriceOf } = await import("../app/lib/llm-price");
     const cap = (o.capUsd ?? 0.3) / 2;
     const snippets = (terms: string[]): string => {
-      let best = "", bestN = 0;
-      for (const f of codeFiles) { const n = terms.filter((w) => f.includes(w)).length; if (n > bestN) { bestN = n; best = f; } }
-      if (!bestN) return "";
-      const out: string[] = [best.split("\n")[0].trim()];
-      for (const w of terms) { const i = best.indexOf(w); if (i >= 0) out.push(best.slice(Math.max(0, i - 160), i + 240).replace(/\s+/g, " ")); if (out.length >= 4) break; }
+      // 語の多いファイル上位3つから、語ごとに前後 400字（12/06 夜: 1ファイル 160/240字では DeepSeek が「入っていない」と言い過ぎた）
+      // 珍しい語ほど重く（1/出てくるファイルの数）。12/06 夜: 数だけで選ぶと aix/action・migrate-schema 等の大きいファイルばかり選ばれた
+      const df = new Map(terms.map((w) => [w, codeFiles.filter((f) => f.includes(w)).length || 1]));
+      const ranked = codeFiles.map((f) => ({ f, n: terms.reduce((s, w) => s + (f.includes(w) ? 1 / df.get(w)! : 0), 0) })).filter((x) => x.n).sort((a, b) => b.n - a.n).slice(0, 3);
+      if (!ranked.length) return "";
+      const out: string[] = [];
+      for (const { f } of ranked) {
+        out.push(`■ ${f.split("\n")[0].trim()}`);
+        const seen: number[] = [];
+        for (const w of terms) { const i = f.indexOf(w); if (i < 0 || seen.some((s) => Math.abs(s - i) < 400)) continue; seen.push(i); out.push(f.slice(Math.max(0, i - 400), i + 400).replace(/\s+/g, " ")); }
+      }
       return out.join("\n…\n");
     };
     for (const x of res.filter((r) => r.v.status === "unsure").sort((a, b) => worthOrder(a.d, b.d))) {
       if (usage.usd >= cap) break;
-      const code = snippets(keyTerms(x.d.title)).replace(/\\/g, "／");
+      if (/^試験の正解/.test(x.v.why)) continue; // spec.json の問題で確かめる物（コードを読ませても答えが出ない）
+      const code = snippets(keyTerms(x.d.title));
       if (!code) continue;
-      const prompt = `竹内さんの決め:\n${maskNames(`${x.d.title}\n${x.d.text}`).slice(0, 700)}\n\nコードの抜き出し:\n${code.slice(0, 1600)}\n\nこの決めは、このコード（指示文・材料の文・計算）に入っているか。1語だけ: 入っている／入っていない／分からない`;
-      const r = await callDeepSeek("あなたはコードの点検係。答えは1語だけ。", prompt, { thinking: false, temperature: 0, maxTokens: 8, timeoutMs: 30_000 });
+      const prompt = `竹内さんの決め:\n${maskNames(`${x.d.title}\n${x.d.text}`).slice(0, 900)}\n\nコードの抜き出し（語の多いファイル上位3つ）:\n${code.slice(0, 6000)}\n\nこの決めは、このコード（指示文・材料の文・会社の事実・計算）に入っているか。1行で「答え｜理由（30字）」。答えは 入っている／入っていない／食い違う（コードが決めと逆の事を言う）／分からない のどれか`.replace(/\\/g, "／");
+      const r = await callDeepSeek("あなたはコードの点検係。1行だけで答える。", prompt, { thinking: false, temperature: 0, maxTokens: 120, timeoutMs: 45_000 });
       usage.calls++;
       if (!r) continue;
       const p = altPriceOf(r.model || "deepseek"); if (p) usage.usd += ((r.usage.input - r.usage.cacheHit) * p.in + r.usage.cacheHit * p.read + r.usage.output * p.out) / 1e6;
-      const a = r.text.trim();
-      if (/^入っている/.test(a)) x.v = { ...x.v, status: "in", why: `DeepSeek が入っていると読んだ（${code.split("\n")[0].slice(0, 60)}）` };
-      // 「入っていない」は抜き出しが短いと言い過ぎる（12/06 夜: 会社の事実に入っている引越し業者・2,980円も入っていないと答えた）→ 迷うのまま残す
-      else if (/入っていない/.test(a)) x.v = { ...x.v, why: `DeepSeek が入っていないと読んだ（近いコード ${code.split("\n")[0].slice(0, 60)}）` };
+      const a = r.text.trim().split("\n")[0];
+      const where = code.split("\n")[0].replace(/^■ /, "").slice(0, 60);
+      if (/^入っている/.test(a)) x.v = { ...x.v, status: "in", why: `DeepSeek: ${a.slice(0, 60)}（${where}）` };
+      // 食い違う・入っていないは自動で数を動かさず「迷う」のまま理由に残す（目で読む一覧へ）。食い違うは引越し業者の型（12/06 夜に本番で見つかった）
+      else if (/^(?:食い違う|入っていない)/.test(a)) x.v = { ...x.v, why: `DeepSeek: ${a.slice(0, 70)}（${where}）` };
     }
   }
   const zero = (): Record<Status, number> => ({ in: 0, built_off: 0, in_ledger: 0, principle: 0, unsure: 0, not_built: 0 });
@@ -195,7 +205,7 @@ async function main() {
   console.log(`\n出どころ別: ${Object.entries(r.bySrc).map(([k, v]) => `${k} ${Object.entries(v).filter(([, n]) => n).map(([s, n]) => `${STATUS_JA[s as Status]} ${n}`).join("・")}`).join("／")}`);
   console.log(`\n止めたまま（影の比べ・段上げの候補・上位 ${top}）:\n${r.builtOff.slice(0, top).map(({ d, v }) => `- P${d.priority ?? "-"}｜${maskNames(d.title).slice(0, 60)}｜${v.why}`).join("\n")}`);
   if (r.conflicts.length) console.log(`\n食い違いの候補（近さ 0.90 以上・${r.conflicts.length}組${flag("llm") ? `・DeepSeek ${r.usage.calls}回 $${r.usage.usd.toFixed(4)}` : ""}）:\n${r.conflicts.filter((c) => !c.llm || /食い違/.test(c.llm)).slice(0, top).map((c) => `- ${c.cos}｜${c.a}「${maskNames(c.ta).slice(0, 40)}」×${c.b}「${maskNames(c.tb).slice(0, 40)}」${c.llm ? `→ ${c.llm}` : ""}`).join("\n")}`);
-  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ ...r, notBuilt: r.notBuilt.map((x) => ({ key: x.d.key, title: maskNames(x.d.title), p: x.d.priority, why: x.v.why })), builtOff: r.builtOff.map((x) => ({ key: x.d.key, title: maskNames(x.d.title), p: x.d.priority, why: x.v.why, switches: x.v.switches, ledger: x.v.ledger })), unsure: r.unsure.map((x) => ({ key: x.d.key, title: maskNames(x.d.title), p: x.d.priority })) }, null, 1));
+  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ ...r, notBuilt: r.notBuilt.map((x) => ({ key: x.d.key, title: maskNames(x.d.title), p: x.d.priority, why: x.v.why })), builtOff: r.builtOff.map((x) => ({ key: x.d.key, title: maskNames(x.d.title), p: x.d.priority, why: x.v.why, switches: x.v.switches, ledger: x.v.ledger })), unsure: r.unsure.map((x) => ({ key: x.d.key, title: maskNames(x.d.title), p: x.d.priority, why: x.v.why })) }, null, 1));
   if (arg("md")) writeFileSync(arg("md"), [`# 決めたのに入っていない（${new Date().toISOString().slice(0, 16)}）`, ...decisionsMorningLines(r, 1000), "", "## 止めたまま（影の比べ・段上げの候補）", ...r.builtOff.map(({ d, v }) => `- P${d.priority ?? "-"}｜${maskNames(d.title).slice(0, 80)}｜${v.why}${v.ledger.length ? `｜台帳 #${v.ledger.join(",#")}` : ""}`)].join("\n"));
   if (flag("write")) {
     let added = 0;
