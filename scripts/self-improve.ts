@@ -26,6 +26,7 @@ import { checkFoundation } from "./check-foundation";
 import { checkStale } from "./check-stale";
 import { checkDecisionsReflected, decisionsMorningLines } from "./check-decisions-reflected";
 import { maskNames } from "./lib/decisions-reflected";
+import { subdivideMorningLine, subdivideDoneWeekOf, SUBDIVIDE_TITLE_HEAD } from "./lib/subdivide-leaves"; // 2026-12-07 作業員L 2代目（細かくできる葉の朝の1行）
 import { checkWindows, isNightJst } from "./check-windows";
 import { isWindowGap } from "./lib/read-windows";
 import { checkCountVerified } from "./check-count-verified";
@@ -399,6 +400,16 @@ async function main() {
         for (const x of dr.notBuilt.slice(0, 3)) coreFix.push(`決めたのに入っていない: ${maskNames(x.d.title).slice(0, 50)} → 統括役が割り振る`);
       }
     } else lines.push("### 芯: 決めたのに入っていない（昼は回さない・夜の回で書く）");
+    // 2026-12-07 作業員L 2代目（竹内さん 12/06「細かくしていく仕組化」・統括役の頼み）: 細かくできる葉 N・今週分けた葉 M（前の晩の audit-subdivide-leaves の json と台帳の「細分化: 」の行・LLM なし）
+    {
+      const sv = (() => { try { return JSON.parse(readFileSync(join(examCacheRootTm(), "subdivide-leaves.json"), "utf8")) as { day?: string; ready?: unknown[] }; } catch { return null; } })();
+      const { data: sdr } = await sb.from("work_items").select("title, stage, updated_at").like("title", `${SUBDIVIDE_TITLE_HEAD}%`).limit(500);
+      const doneWeek = subdivideDoneWeekOf((sdr ?? []) as Array<{ title: string | null; stage: string | null; updated_at: string | null }>);
+      if (sv) {
+        coreRows.push({ metric: "core:subdivide_ready", value: (sv.ready ?? []).length, n: null }, { metric: "core:subdivide_done_week", value: doneWeek, n: null });
+        lines.push(`${subdivideMorningLine((sv.ready ?? []).length, doneWeek)}（${sv.day ?? "?"} の晩）`);
+      } else lines.push(`${subdivideMorningLine(0, doneWeek)}（葉の数え subdivide-leaves.json がまだ無い）`);
+    }
     // 芯 ② 細分化が足りない（owner-feedback-check の not_subdivided・ファイルと設計知見の札だけ）: 数は穴の項目の合計（少ないほど良い）
     const sd = (await runChecks(["not_subdivided"], 1).catch(() => []))[0];
     if (sd) {
