@@ -16,6 +16,7 @@
 // ■ 本日中に を言ってよい線（唯一の例外）: 見積書（果たすまで中央値 2.5時間・92%）・自社の作業・平日・16時前。同じ日に果たした割合はまだ数えていない＝確かさ mid。ピックアップ・確認・交渉には「本日中に」を出さない。
 // ■ 〇時頃 は、スタッフが時刻を入力した時（staffGivenHour）だけ。表から作らない（根拠の数が無い）。
 // テスト: app/lib/__tests__/promise-deadline-words.test.ts
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-07 作業員D: 段階で読む（既定 off・答えは今と同じ）
 import { computeTimeFacts } from "./time-facts";
 
 export type DeadlineWord = "本日中に" | "明日一番に" | "〇時頃" | "確認出来次第" | "出来次第" | "新着で募集に出次第" | "営業開始次第";
@@ -141,7 +142,7 @@ export function toNextMoveWhen(c: DeadlineChoice): { at: "now" | "next_turn" | "
 
 // ─── ブレインの約束の材料に事実として足す（PROMISE_DEADLINE_WORDS=on・既定 off）───
 export function promiseDeadlineWordsEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.PROMISE_DEADLINE_WORDS ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("PROMISE_DEADLINE_WORDS", env);
 }
 const KIND_JA: Record<PromiseWhenKind, string> = { pickup: "ピックアップ", new_arrival: "新着待ち", check_vacancy: "募集状況の確認", check_mgmt: "管理会社への確認", negotiate: "交渉", estimate: "御見積書" };
 /**

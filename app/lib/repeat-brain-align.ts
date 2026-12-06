@@ -15,6 +15,7 @@
 //   ② contractAlreadySaidRepeat … 最終チェックの決定論の段（ブレインの「もう言った事」を言い直した文を書き直しに渡す。言い直してよい形は外す）
 // 戻す: REPEAT_BRAIN_ALIGN=off（①②とも出さない＝旧の「繰り返さない」の1行だけ・最終チェックは今まで通り LLM の DOUBLE_DECLARATION だけ）
 // テスト: app/lib/__tests__/repeat-brain-align.test.ts
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-07 作業員D: 段階で読む（既定 off・答えは今と同じ）
 import { splitSentencesJa, sentenceSimilarity, normalizeSentence, repeatTypeOf, isCourtesyOnly, promiseTopics, isAckOnlyTurn, type PromiseTopic } from "./draft-repeat";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 
@@ -66,7 +67,7 @@ export function ackEchoToWait(promiseLabel: string, brainContract: boolean, env:
  *   戻す: ACK_CONFIRM_WAIT_DETECTOR=off（決定論も旧の指摘）
  */
 export function confirmAckWaitLineEnabled(env: Env = process.env): boolean {
-  return repeatBrainAlignEnabled(env) && (env.ACK_CONFIRM_WAIT_LINE ?? "").trim().toLowerCase() === "on";
+  return repeatBrainAlignEnabled(env) && stagedOnGlobal("ACK_CONFIRM_WAIT_LINE", env);
 }
 export function confirmAckWaitDetectorEnabled(env: Env = process.env): boolean {
   return repeatBrainAlignEnabled(env) && (env.ACK_CONFIRM_WAIT_DETECTOR ?? "").trim().toLowerCase() !== "off";
