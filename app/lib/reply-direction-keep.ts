@@ -41,6 +41,25 @@ export function replyDirectionWithNoViewing(o: { direction: string | null; custo
   if (!o.direction || !replyDirectionNoViewingOn(env)) return o.direction;
   if (!LOOK_RE.test(o.customerText) || EXPLICIT_VIEWING_RE.test(o.customerText)) return o.direction;
   if (!noViewingNoteAllowed(o.customerText, env)) return o.direction; // 11/15 作業員H: NO_VIEWING_HESITATION_ONLY=on の時は迷いの語がある番だけ（q428）
-  if (!noViewingByDecision(true, o.appeal, env)) return o.direction; // 11/15 作業員H: TSUNAGI_ONE_PLACE=on の時は appeal-timing の判定を読む（誘う判定なら足さない）
+  if (!noViewingByDecision(true, o.appeal, env)) return withViewingInviteFact(o.direction, o.appeal, env); // 11/15 作業員H: TSUNAGI_ONE_PLACE=on の時は appeal-timing の判定を読む（誘う判定なら足さない）／12/05 作業員C: TSUNAGI_VIEWING_LINE=on なら誘いの事実の1行
   return `${o.direction}（お客様の「一旦見てみたい」「良さそう」等は物件への感想で内覧の依頼ではない＝内覧・内覧の可否の確認・申込・お部屋を押さえる一文を足さない。竹内さんは新たにピックアップしてお送りする約束だけ）`;
+}
+
+/**
+ * 2026-12-05 作業員C（統括役の頼み・TSUNAGI_ONE_PLACE の効く問題 q555〜q557 が on でも外れた理由＝止めの一文を外すだけで、誘いの一文を書かせる側が無い）:
+ *   物件への感想（一旦見てみたい・気になります・綺麗ですね）の番で、appeal-timing の判定が「内覧を誘う（viewing・must/suggest）」の時は、
+ *   方向の文に「この番は内覧の案内を一言添える場面」という事実の1行だけを足す（言い回しは書かない＝言い回しの手本は提案タブの決まり）。
+ *   見張りの実物: 「ゆっくり見てみます」「お部屋の感じがよくて気になります」「綺麗ですね！ここ！」にスタッフは内覧の案内を返信に添えた（acts_extra）。
+ *   切替: TSUNAGI_VIEWING_LINE=on（既定 off・TSUNAGI_ONE_PLACE=on の時だけ働く）。テスト: app/lib/__tests__/tsunagi-one-place.test.ts
+ */
+export const TSUNAGI_VIEWING_FACT = "（事実: この番は物件への感想に、内覧にご案内できる事を一言添える場面）";
+export function tsunagiViewingLineOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Env, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("TSUNAGI_VIEWING_LINE", env, { kind: "off" }) : (env.TSUNAGI_VIEWING_LINE ?? "").trim().toLowerCase() === "on";
+}
+export function withViewingInviteFact(direction: string, appeal: AppealDecision, env?: Env): string {
+  if (!tsunagiViewingLineOn(env)) return direction;
+  if (!appeal || appeal.kind !== "viewing" || appeal.level === "avoid") return direction; // 内覧を誘う判定の時だけ（申込を誘う判定は足さない）
+  if (direction.includes(TSUNAGI_VIEWING_FACT)) return direction;
+  return `${direction}${TSUNAGI_VIEWING_FACT}`;
 }
