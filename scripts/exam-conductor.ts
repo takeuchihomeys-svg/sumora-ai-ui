@@ -92,6 +92,8 @@ import { summarizeMisses, ownerOf, parseLogTags, weaknessHitsFromMisses, type Mi
 import { recordExamWeaknesses } from "../app/lib/brain-weaknesses-server";
 import { NO_LINE_TEST_CONVERSATIONS } from "../app/lib/test-conversations";
 import { worthGate, loadOffPass } from "./lib/exam-worth";
+import { shadowGate, shadowGateOn, jobSwitchesOf } from "./lib/exam-shadow-gate";
+import { shadowVerdictOf, SHADOW_LINES, type ShadowVerdict, type ShadowRunLite } from "../app/lib/brain-shadow";
 import { nightZeroCostDue, nightZeroCostSteps } from "./lib/exam-night-jobs";
 import { smokeDue, smokeProblemOf, smokeVerdictOf, smokeHoldWhy, SMOKE_MARK_FILE, type SmokeMark } from "./lib/exam-night-smoke";
 import { runReachSplit, runReachOn } from "./lib/exam-preflight-reach";
@@ -209,6 +211,18 @@ function gateTsc(): { ok: boolean; why: string } {
 }
 /** 2026-12-06 作業員D: 今日（JST）の最後の Claude の回数（llm_usage_logs の env=local:final-claude・5分覚える・読めない時は null＝止めない） */
 let fcUsed: { day: string; at: number; n: number | null } | null = null;
+/** 2026-12-07 作業員D: 影の比べの判定（直近7日・marked・error なし・その直しの行だけ）。読めなければ null（関所は止めない） */
+async function loadShadowVerdicts(switches: string[]): Promise<ShadowVerdict[] | null> {
+  // shadow_brain_runs は RLS が有効＝サービスの鍵が無い（公開キーの）時は 0行に見える → 「影の行なし」と言わずに読めないとして止めない
+  if (!serviceKeyFrom(process.env, () => { try { return readFileSync(".env.prod", "utf8"); } catch { return null; } })) { log("  影の関所: サービスの鍵が無く影の行を読めない（止めない）"); return null; }
+  try {
+    const since = new Date(Date.now() - SHADOW_LINES.windowDays * 86_400_000).toISOString();
+    const { data, error } = await healthDb().from("shadow_brain_runs").select("switch_name, provider, differs, outcome, created_at")
+      .in("switch_name", switches).gte("created_at", since).eq("marked", true).is("error", null).limit(5000);
+    if (error) return null;
+    return shadowVerdictOf((data ?? []) as ShadowRunLite[]);
+  } catch { return null; }
+}
 async function finalClaudeUsedTodayCached(): Promise<number | null> {
   const day = jstDayStartIso();
   if (fcUsed && fcUsed.day === day && Date.now() - fcUsed.at < 5 * 60_000) return fcUsed.n;
@@ -642,6 +656,23 @@ async function addJob(): Promise<void> {
         const wg = worthGate(eff, loadOffPass(join(examCacheRoot(), "brain-exam-baseline")));
         log(`  値打ちの関所: ${wg.line}`);
         if (wg.block && !flag("force")) throw new Error(`積まない（値打ち）: ${wg.line}。効く問題を --eff=q…（守りは外す）で示すか、悪化だけを見る組なら --force（止める EXAM_WORTH_GATE=off）`);
+      } catch (e) { if (String(e).includes("積まない")) throw e; /* 読めない時は止めない */ }
+    }
+    // 2026-12-07 作業員D（竹内さん 12/06 夕「影の比べと協力したら試験を回す速度が上がる」・統括役の決め）: 積む前の影の関所。
+    //   本番の影の比べ（shadowVerdictOf・(switch_name, provider) の組ごと）で promote／stop と決まった直しは重ねて試験しない。
+    //   DeepSeek の影の promote は Claude の確かめ（LLM_TEST_FINAL_CLAUDE=1）だけ通す。split・few・影の行なしは今までどおり積む（scripts/lib/exam-shadow-gate.ts）。
+    //   越える: --force／止める: EXAM_SHADOW_GATE=off。読めない時は止めない
+    if (job.runner === "brain-exam" && ids.length && !job.dig && shadowGateOn(process.env)) {
+      try {
+        const sws = jobSwitchesOf(base.switch, job.env as Record<string, string>);
+        if (sws.length) {
+          const verdicts = await loadShadowVerdicts(sws);
+          if (verdicts) {
+            const sg = shadowGate({ switches: sws, verdicts, finalClaude: isFinalClaudeEnv(job.env as Record<string, string>) });
+            log(`  ${sg.line}`);
+            if (sg.block && !flag("force")) throw new Error(`積まない（影の比べ）: ${sg.line}。それでも回す時は --force（止める EXAM_SHADOW_GATE=off）`);
+          }
+        }
       } catch (e) { if (String(e).includes("積まない")) throw e; /* 読めない時は止めない */ }
     }
     // 2026-11-25 作業員A（台帳 #683・竹内さん「問題の部分を限定する能力」・L の 1本の表 exam-reach-rows と同じ行を使う）: 回す問題の最小の組（scripts/lib/exam-select.ts）。
