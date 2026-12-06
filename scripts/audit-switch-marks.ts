@@ -12,6 +12,7 @@ import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, writerMarkTable } from "./lib/exam-s
 export const ALLOWLIST_FILE = join(__dirname, "lib", "switch-mark-allowlist.json");
 /** 2026-11-29 作業員A（統括役の頼み）: ブレインの材料に入らない部品（記録だけ・画面・cron）は材料の印の対象外＝理由を書いて covered に数える */
 export const MARK_EXEMPT: Readonly<Record<string, string>> = {
+  LEDGER_AWAIT_CUSTOMER_PROMISE: "台帳の約束の欄（お客様の材料待ちの確認の約束を confirmation_promised として開くだけ）・ブレインの材料の印ではない（作業員C 0388b1d04・台帳 #976・2026-12-07 統括役の決め b）",
   TSUNAGI_VIEWING_LINE: "返信の方向の文に「内覧の案内を一言添える場面」の事実の1行を足すだけ（ブレインの材料ではない・効きは試験の q555〜q557・2026-12-05 作業員C・束で登録 12/06 作業員L 2代目）",
   AIX_EDIT_COUNT_RECOMMENDATION: "AIX の文の手直しの数を手本の候補に数えるだけ（ai_template_candidates の記録・ブレインの材料に入らない・#839）",
   EQUIP_SCORE_INSTALL_ONLY: "物件出しの点数で設置可だけの書き方を記載なしと同じにする（物件出しの道具の点数・ブレインの材料に入らない・#479・2026-12-01 合わせで足した）。A: 答えの経路の効きは EQUIP_INSTALL_ONLY_SPLIT の印 equip_install_only と同じ番に出る",
