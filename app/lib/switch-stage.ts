@@ -140,6 +140,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CUSTOMER_KARTE", defaultStage: { kind: "off" } }, // 2026-12-03 作業員L 2代目 #806 お客様のカルテ本体（今まで env だけ・本番の env に無い＝off のまま段で入れられるように）
   { name: "CUSTOMER_KARTE_TIERS", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員L 2代目 #806 カルテの欄を条件の段（第一・第二・必須/NG・要確認）から作る（CUSTOMER_KARTE も on の時だけ）
   { name: "AIX_PICKUP_COND_WORDS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さん「徹底的に強化」・pickup.cond_words）: 物件ピックアップした の2通目の材料にお客様の元の字（フォームの答え・強さつき）
+  { name: "BRAIN_DEEP_RECHECK_MULTI_ASK", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（q554）: 読み直し（BRAIN_DEEP_RECHECK）の材料に、依頼が2つ以上の時は依頼ごとに「今答えられる／確かめないと答えられない」を分けさせ、結果がまだ無い依頼があれば確認の約束の返信を選ばせる1文
   { name: "AIX_PICKUP_AREA_ANCHOR", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（pickup.area_anchor）: 物件ピックアップした の2通目の材料にエリアの基準（基準の駅・分・足した場所）
   { name: "AIX_RECOMMEND_ROOMS_JO", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（recommend.rooms_jo）: 物件オススメ の材料に、間取り図の読みで段の広さの条件に合うかの判定だけ（数字は出さない・竹内さんの答え 12/02 午後）
   { name: "AIX_PICKUP_AREA_EXTRA_REASON", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（pickup.area_extra_reason）: 物件ピックアップした の2通目の材料に「〜も・なども」で足した場所の物件の件数（事実）
