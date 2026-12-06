@@ -5019,6 +5019,7 @@ ${history}`;
   //   試験の2層（全体の分析 m0→今回の番）の1つ目（お客様の今の番を入れる前・一番新しい通がこちら）では止めない＝今回の番の呼び出しの印だけを見る（11/27 q009 で m0 の印を見誤っていた）
   // 2026-11-27 作業員L（BRAIN_MATERIAL_PARALLEL の印・on の時だけ）: 先に始めた材料の読みの数（プロンプトは変えない＝記録の印だけ）
   if (mpf.started().length) materialMarks.material_parallel = mpf.started().length;
+  (globalThis as { __brainShadowPreflightStop?: (m: Record<string, number>) => void }).__brainShadowPreflightStop?.(materialMarks); // 2026-12-06 作業員A（影の比べの下見・BRAIN_SHADOW_COMPARE 既定 off）: 影の下見の流れだけ印を持って止める（本番・試験では何もしない）
   if (process.env.EXAM_MARKS_PREFLIGHT === "on" && typedMessages[0]?.sender === "customer") { console.log(`[preflight-marks] ${JSON.stringify({ conv: conversationId, keys: Object.keys(materialMarks).filter((k) => materialMarks[k] > 0).sort() })}`); throw new Error("[preflight-marks] 印だけ見る回＝ここで止めた"); }
   const maskedStableText = maskBrain(stableKnowledgeText);
   // 今回の発言の層は A・B の2ブロック（上の並べ替え）。全体分析の層は今まで通り1ブロック（今は空＝省略）
@@ -8854,6 +8855,7 @@ async function analyzeAndSaveBrainMetaInner(
       parallelSecond,
   };
   let meta = await analyzeConversation(conversationId, isUrgent, brainStatus, (conv.property_customer_id as string | null) ?? null, "brain", analyzeOptsMain);
+  void import("@/app/lib/brain-shadow-server").then((m) => m.scheduleBrainShadow({ conversationId, convStatus: brainStatus, offMeta: meta, args: [conversationId, isUrgent, brainStatus, (conv.property_customer_id as string | null) ?? null, "brain", analyzeOptsMain as unknown as Record<string, unknown>] })).catch(() => undefined); // 2026-12-06 作業員A（影の比べ・BRAIN_SHADOW_COMPARE 既定 off）: 本番の判断の後ろで on の判断を裏で作り記録だけ（待たない・書き込まない）
   // 2026-11-03 読み直しの継ぎ目（brain-recheck.ts・BRAIN_RECHECK=off 既定／shadow＝記録だけ／on）: 下の役（AIX の統括・相談・確かめ）の食い違いを
   //   理由つきで opts.recheck に渡し、統括（ブレイン）が決め直す。普通の番は1回・難しい番だけ最大3回・同じ理由が続いたら止める
   // 2026-11-13 作業員1（S4・BRAIN_MATERIAL_FETCH=on の時だけ）: ブレインが「無い」と書いた材料を決まった取り先から取りに行き、

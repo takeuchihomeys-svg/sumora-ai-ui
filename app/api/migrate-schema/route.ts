@@ -6275,6 +6275,46 @@ $fn$;
 REVOKE ALL ON FUNCTION llm_usage_tokens_by_model(timestamptz, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION llm_usage_tokens_by_model(timestamptz, text) TO service_role;
 
+-- 2026-12-06 作業員A（竹内さんの決め「本番の会話で影の比べ」・BRAIN_SHADOW_COMPARE 既定 off）: 影に回す直しの表（統括役が決める）と影の記録（1番×1スイッチ＝1行）
+CREATE TABLE IF NOT EXISTS shadow_targets (
+  switch_name TEXT PRIMARY KEY,
+  stage TEXT NOT NULL DEFAULT 'off',
+  priority INTEGER NOT NULL DEFAULT 5,
+  max_per_day INTEGER NOT NULL DEFAULT 10,
+  target_mark TEXT,
+  note TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE shadow_targets ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS shadow_brain_runs (
+  id BIGSERIAL PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  conversation_id TEXT NOT NULL,
+  analyzed_msg_ts TIMESTAMPTZ,
+  switch_name TEXT NOT NULL,
+  marked BOOLEAN NOT NULL DEFAULT false,
+  off_action TEXT,
+  off_reply_mode TEXT,
+  off_check_pattern TEXT,
+  on_action TEXT,
+  on_reply_mode TEXT,
+  on_check_pattern TEXT,
+  differs BOOLEAN,
+  on_marks JSONB,
+  usd NUMERIC NOT NULL DEFAULT 0,
+  ms INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  staff_actions JSONB,
+  off_hit BOOLEAN,
+  on_hit BOOLEAN,
+  outcome TEXT,
+  scored_at TIMESTAMPTZ,
+  question_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_shadow_brain_runs_switch_at ON shadow_brain_runs(switch_name, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_shadow_brain_runs_turn ON shadow_brain_runs(conversation_id, analyzed_msg_ts);
+CREATE INDEX IF NOT EXISTS idx_shadow_brain_runs_at ON shadow_brain_runs(created_at DESC);
+ALTER TABLE shadow_brain_runs ENABLE ROW LEVEL SECURITY;
 -- スキーマキャッシュ再読込（新カラム追加後に必須・末尾で再実行）
 SELECT pg_notify('pgrst', 'reload schema');
 

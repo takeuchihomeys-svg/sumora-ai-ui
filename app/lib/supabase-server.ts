@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { replayFloorFetch } from "@/app/lib/test-replay-floor";
 import { resolveRestTimeoutMs, withRestTimeout } from "@/app/lib/supabase-fetch-timeout";
 import { serverSupabaseKey } from "@/app/lib/supabase-server-key";
+import { shadowWriteGuard } from "@/app/lib/shadow-write-guard";
 
 // 2026-10-21 RLS を入れる準備 ①（竹内さん OK・最優先）: サーバー専用の Supabase の窓口。
 //   app/api/**・サーバーでだけ使う app/lib/**・scripts はここの `supabase` を使う。
@@ -14,7 +15,9 @@ if (typeof window !== "undefined") {
 }
 
 // fetch の包み方は app/lib/supabase.ts と同じ（再生テストの床・REST 25秒上限）
-const baseFetch: typeof fetch = process.env.REPLAY_FLOOR_FILE ? (replayFloorFetch as typeof fetch) : (input, init) => fetch(input, init);
+const rawFetch: typeof fetch = process.env.REPLAY_FLOOR_FILE ? (replayFloorFetch as typeof fetch) : (input, init) => fetch(input, init);
+// 2026-12-06 作業員A（影の比べ・BRAIN_SHADOW_COMPARE 既定 off）: 影の回しの流れだけ書き込みを送らない（shadow-write-guard.ts・影でない時は素通し）
+const baseFetch: typeof fetch = shadowWriteGuard(rawFetch);
 export const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   serverSupabaseKey()!,
