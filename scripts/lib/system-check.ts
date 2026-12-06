@@ -65,7 +65,7 @@ export function weekCompareOf(rows: ReadonlyArray<{ day: string; metric: string;
 }
 
 // ─── DB（毎朝の self-improve から・軽い読み）────────────────────────────────────────────────
-export async function systemCheck(sb: SupabaseClient, o: { now?: number; write?: boolean; day: string }): Promise<{ lines: string[]; fix: string[] }> {
+export async function systemCheck(sb: SupabaseClient, o: { now?: number; write?: boolean; day: string; reach?: { reachPct: number | null; closed: number; reached: number } | null }): Promise<{ lines: string[]; fix: string[] }> {
   const now = o.now ?? Date.now();
   const lines: string[] = ["### 芯: 仕組みの点検（流れ・無駄・質・2026-12-07）"], fix: string[] = [];
   // 1 流れ
@@ -99,7 +99,7 @@ export async function systemCheck(sb: SupabaseClient, o: { now?: number; write?:
   const since30 = new Date(now - 30 * 86_400_000).toISOString();
   const { data: rb } = await sb.from("work_item_events").select("item_id").eq("from_stage", "on").in("to_stage", ["built_off", "dropped", "testing", "blocked"]).gte("at", since30).limit(1000);
   const q = qualityOf({ verdicts: onItems.map((x) => x.forecast_verdict), onCount: onItems.length, rolledBack: new Set(((rb ?? []) as Array<{ item_id: number }>).map((x) => x.item_id)).size });
-  lines.push(`- 質: on ${onItems.length}件のうち7日後の突き合わせ済み ${q.checked}・効いた ${q.effectivePct ?? "—"}%・30日で戻した ${q.rolledBackPct ?? "—"}%`);
+  lines.push(`- 質: on ${onItems.length}件のうち7日後の突き合わせ済み ${q.checked}・効いた ${q.effectivePct ?? "—"}%・30日で戻した ${q.rolledBackPct ?? "—"}%${o.reach ? `・on にした直しのうちブレインに届いた ${o.reach.reachPct ?? "—"}%（7日の窓が閉じた ${o.reach.closed}件中 ${o.reach.reached}）` : ""}`);
   // 4 台帳の行（1日1件ずつ）
   const cands = ledgerCandidatesOf({ bottleneck: flow.bottleneck, waste, openTitles: open.map((x) => x.title) });
   for (const c of cands) {
@@ -114,6 +114,7 @@ export async function systemCheck(sb: SupabaseClient, o: { now?: number; write?:
     ...flow.rows.map((r) => ({ day: o.day, metric: `system:flow_med_days:${r.stage}`, scope: "all", value: r.medDays, n: r.n })),
     { day: o.day, metric: "system:exam_usable_pct", scope: "all", value: kinds.length ? r1((usable / kinds.length) * 100) : null, n: kinds.length },
     { day: o.day, metric: "system:on_effective_pct", scope: "all", value: q.effectivePct, n: q.checked },
+    ...(o.reach ? [{ day: o.day, metric: "system:on_reach_pct", scope: "all", value: o.reach.reachPct, n: o.reach.closed }] : []),
   ];
   if (o.write) { const { error } = await sb.from("quality_daily").upsert(qd, { onConflict: "day,metric,scope" }); if (error) lines.push(`- 仕組みの数を書けない: ${error.message}`); }
   // 5 週1回（月曜 JST）: 前後の比べと、良くならなかった仕組みの直し
@@ -122,7 +123,7 @@ export async function systemCheck(sb: SupabaseClient, o: { now?: number; write?:
     const h = (hist ?? []) as Array<{ day: string; metric: string; value: number | null }>;
     const bm = flow.bottleneck ? `system:flow_med_days:${flow.bottleneck.stage}` : null;
     const show = (m: string, ja: string) => { const c = weekCompareOf(h, o.day, m); return `${ja} ${c.before ?? "—"} → ${c.after ?? "—"}`; };
-    lines.push(`- 週の比べ（前の7日 → 今の7日）: ${[bm ? show(bm, `流れの日数（${flow.bottleneck!.stage}）`) : null, show("system:exam_usable_pct", "判断に使えた試験%"), show("system:on_effective_pct", "効いた%")].filter(Boolean).join("・")}`);
+    lines.push(`- 週の比べ（前の7日 → 今の7日）: ${[bm ? show(bm, `流れの日数（${flow.bottleneck!.stage}）`) : null, show("system:exam_usable_pct", "判断に使えた試験%"), show("system:on_effective_pct", "効いた%"), show("system:on_reach_pct", "ブレインに届いた%")].filter(Boolean).join("・")}`);
     for (const x of items.filter((y) => y.title.startsWith("仕組み:") && y.stage === "done" && y.done_at && now - Date.parse(y.done_at) >= 7 * 86_400_000 && now - Date.parse(y.done_at) < 14 * 86_400_000)) {
       const m = /詰まり (\S+) の段/.exec(x.title)?.[1];
       const metric = m ? `system:flow_med_days:${m}` : /試験/.test(x.title) ? "system:exam_usable_pct" : null;

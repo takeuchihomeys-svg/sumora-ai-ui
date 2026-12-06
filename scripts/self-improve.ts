@@ -452,10 +452,19 @@ async function main() {
     }
     // 2026-12-07 作業員D（竹内さんの決定 12/07 その2「仕組みそのものを強化する仕組み」P1）: 芯「仕組みの点検」（流れ・無駄・質・毎朝の「仕組み:」の行・週の前後の比べ）。
     //   書くのは --write の時だけ（台帳の行は1日1件ずつ・同じ鍵の開いた行があれば足さない）。止める SELF_IMPROVE_SYSTEM_CHECK=off
+    // 2026-12-07 作業員D（竹内さんの決定 12/07・KB b250ded1「改善の循環はブレインと連携させる」P1）: on にした直しの「ブレインへの届き」3段（持つ・使う・反映）。
+    //   7日で印が0回の直しは台帳に「連携: 届いていない」（--write・JST 22〜9時だけ・二重防止）。割合は仕組みの点検の質へ・行は #610 の突き合わせへ。止める BRAIN_REACH_CHECK=off
+    let reachOut: { lines: string[]; reachPct: number | null; closed: number; reached: number } | null = null;
+    if ((process.env.BRAIN_REACH_CHECK ?? "on").toLowerCase() !== "off") {
+      try {
+        const [{ brainReach }, { MARK_EXEMPT }] = await Promise.all([import("./lib/brain-reach"), import("./audit-switch-marks")]);
+        reachOut = await brainReach(sb as never, { now, write: flag("write"), exempt: MARK_EXEMPT });
+      } catch (e) { reachOut = { lines: [`- ブレインへの届き: 止まった（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`], reachPct: null, closed: 0, reached: 0 }; }
+    }
     if ((process.env.SELF_IMPROVE_SYSTEM_CHECK ?? "on").toLowerCase() !== "off") {
       try {
         const { systemCheck } = await import("./lib/system-check");
-        const sc = await systemCheck(sb as never, { now, write: flag("write"), day: jstDay(now) });
+        const sc = await systemCheck(sb as never, { now, write: flag("write"), day: jstDay(now), reach: reachOut });
         lines.push(...sc.lines); coreFix.push(...sc.fix);
       } catch (e) { lines.push(`### 芯: 仕組みの点検（止まった: ${String(e instanceof Error ? e.message : e).slice(0, 100)}）`); }
     }
@@ -473,7 +482,7 @@ async function main() {
       }
       const mp = await mapDaily(sb, { now, write: flag("write"), night: isNightJst(now) }).catch((e) => { lines.push(`### 芯: 数ごとの地図（止まった: ${e instanceof Error ? e.message.slice(0, 120) : e}）`); return null; });
       if (mp) {
-        lines.push("### 芯: 数ごとの地図と見込みの突き合わせ（#610）", ...afLines, ...mp.lines);
+        lines.push("### 芯: 数ごとの地図と見込みの突き合わせ（#610）", ...afLines, ...mp.lines, ...(reachOut?.lines ?? []));
         coreFix.push(...mp.fix.slice(0, 8));
         mapQd.push(...mp.qd);
         // 2026-11-23 統括役: 1回に新しく足す地図の穴は上限まで（外れの多い順・初めての夜は5行・翌晩から残り＝holesMaxNew）。題で重ねる物は先に外して数える
