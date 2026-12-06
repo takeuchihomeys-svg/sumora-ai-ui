@@ -14,3 +14,9 @@ export function shadowWriteGuard(raw: typeof fetch): typeof fetch {
     return raw(input, init);
   };
 }
+
+// 2026-12-06 作業員L 2代目（束の直し）: brain-core の下見の止めをここで呼ぶ。brain-core に `?.()` を書くと制御の余白（TS2563）を1つ使い切るため、分かれ道はこちらに置く
+export function shadowPreflightStop(marks: Record<string, number>): void {
+  const stop = (globalThis as { __brainShadowPreflightStop?: (m: Record<string, number>) => void }).__brainShadowPreflightStop;
+  if (stop) stop(marks);
+}

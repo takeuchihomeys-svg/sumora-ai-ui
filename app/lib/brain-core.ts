@@ -336,6 +336,7 @@ import { mindsetFreshOutputItem, emotionChoicesText, normalizeMindset, mindsetEm
 import { brainSevenOn, brainSevenOutputItem, normalizeBrainSeven, normalizeBrainLatent } from "@/app/lib/brain-seven-fields";
 import { materialClashMode, detectMaterialClash, materialClashDigest } from "@/app/lib/material-clash"; // 2026-11-15 作業員L（BRAIN_MATERIAL_CLASH・既定 off・記録だけ）
 import { judgeNextOf, brainJudgeBasisOn, brainJudgeBasisShadow, brainJudgeBasisOutputItem, normalizeJudgeBasis } from "@/app/lib/brain-judge-basis"; // 2026-11-12 作業員17（BRAIN_JUDGE_BASIS・既定 off）
+import { shadowPreflightStop } from "@/app/lib/shadow-write-guard"; // 2026-12-06 作業員A（影の比べの下見・BRAIN_SHADOW_COMPARE 既定 off）
 import { turnReadMode, turnReadOutputItem, normalizeTurnRead, turnReadFocusOn, normalizeTurnFocus, turnReadTopicsOn, normalizeTurnTopics, type TurnRead, type TurnFocus, type TurnTopic } from "@/app/lib/turn-read";
 
 /** 2026-11-10 作業員1（型2・q374）: 手続きの一般の問いで返信に決めた番の turn_contract の asks（promise→reply）をそろえる（PROCEDURE_GENERAL_ASK_REPLY・11/11 既定 on・止める =off） */
@@ -5019,7 +5020,7 @@ ${history}`;
   //   試験の2層（全体の分析 m0→今回の番）の1つ目（お客様の今の番を入れる前・一番新しい通がこちら）では止めない＝今回の番の呼び出しの印だけを見る（11/27 q009 で m0 の印を見誤っていた）
   // 2026-11-27 作業員L（BRAIN_MATERIAL_PARALLEL の印・on の時だけ）: 先に始めた材料の読みの数（プロンプトは変えない＝記録の印だけ）
   if (mpf.started().length) materialMarks.material_parallel = mpf.started().length;
-  (globalThis as { __brainShadowPreflightStop?: (m: Record<string, number>) => void }).__brainShadowPreflightStop?.(materialMarks); // 2026-12-06 作業員A（影の比べの下見・BRAIN_SHADOW_COMPARE 既定 off）: 影の下見の流れだけ印を持って止める（本番・試験では何もしない）
+  shadowPreflightStop(materialMarks); // 2026-12-06 作業員A（影の比べの下見・BRAIN_SHADOW_COMPARE 既定 off）: 影の下見の流れだけ印を持って止める（本番・試験では何もしない）
   if (process.env.EXAM_MARKS_PREFLIGHT === "on" && typedMessages[0]?.sender === "customer") { console.log(`[preflight-marks] ${JSON.stringify({ conv: conversationId, keys: Object.keys(materialMarks).filter((k) => materialMarks[k] > 0).sort() })}`); throw new Error("[preflight-marks] 印だけ見る回＝ここで止めた"); }
   const maskedStableText = maskBrain(stableKnowledgeText);
   // 今回の発言の層は A・B の2ブロック（上の並べ替え）。全体分析の層は今まで通り1ブロック（今は空＝省略）
