@@ -14527,7 +14527,8 @@ export default function Home() {
                     }
                     setShowEstimatePicker(false);
                     setAixInitEstimateMulti(key === "multi");
-                    if (key === "single") { openAixWithImagePicker("estimate_sheet"); } else { openAixDirect("estimate_sheet"); }
+                    // 2026-12-06 作業員A（NEXT_PUBLIC_AIX_PROPERTY_CHOICE 既定 off）: on の時は1件でも先に画像を選ばせず AIX を開く（中で AIX ツールの物件から選べる・画像の追加もできる）
+                    if (key === "single" && (process.env.NEXT_PUBLIC_AIX_PROPERTY_CHOICE ?? "").trim().toLowerCase() !== "on") { openAixWithImagePicker("estimate_sheet"); } else { openAixDirect("estimate_sheet"); }
                   }}
                   className="flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 text-left transition active:bg-[#FFF3E0] active:border-[#FF9800]"
                   style={isSuggested ? { border: "2px solid #FF9800", background: "#FFF8E7", boxShadow: "0 0 0 3px #FF980022" } : { border: "1px solid #E5E7EB", background: "#FAFAFA" }}
