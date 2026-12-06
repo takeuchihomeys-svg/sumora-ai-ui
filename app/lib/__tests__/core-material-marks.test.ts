@@ -11,7 +11,8 @@ assert.ok(at("const customerSpecificTextFull = buildCustomerSpecific(new Set<str
 assert.ok(at("{ split: [\"customerState\"], marks: materialMarks }") < coreAt, "材料の目録（指示書の入力）の後に足す＝目録も変わらない");
 // 印の後で materialMarks を読むのは記録（meta.material_marks）だけ
 // 昼の届きの確かめの1行（console に出すだけ・EXAM_MARKS_PREFLIGHT=on の時だけ）は読みに数えない
-const after = src.slice(coreAt + 200).split(/\r?\n/).filter((l) => !l.includes('process.env.EXAM_MARKS_PREFLIGHT === "on"')).join("\n");
+// 2026-12-06 作業員L 2代目（束・A の影の比べ）: 影の下見の止め（shadowPreflightStop・影の流れだけ印を持って止める・プロンプトは変えない）も同じ下見なので数えない
+const after = src.slice(coreAt + 200).split(/\r?\n/).filter((l) => !l.includes('process.env.EXAM_MARKS_PREFLIGHT === "on"') && !/^\s*shadowPreflightStop\(materialMarks\);/.test(l)).join("\n");
 // 2026-11-30 作業員A（L の見つけ）: 印の名前に数字がある（date_wish_s3_fired・demote_date_wish_s3）書き込みを読みに数えていた＝名前に数字も許す
 const uses = [...after.matchAll(/materialMarks(?!\.[a-z0-9_]+\s*=)(?!\[)/g)].map((m) => after.slice(Math.max(0, m.index! - 40), m.index! + 60));
 assert.ok(uses.length >= 1 && uses.every((u) => /material_marks:|materialMarks\)\.length|\.\.\.materialMarks/.test(u)), `印の後の materialMarks の読みは記録だけ: ${uses.join(" ／ ")}`);

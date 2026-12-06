@@ -17,6 +17,7 @@ assert.deepEqual(c.fresh, [], `新しいスイッチが env だけで読まれ�
 // 2026-11-27 A の名簿（STAGED_SWITCHES）との突き合わせ・段階で読むようになった物は許しの一覧から外す
 assert.deepEqual(stagedOnNamesInCode('stagedOn("A_ON", env, S); stageOn("B_ON", c, env); stagedOn(n, env)'), ["A_ON"], "名簿の突き合わせは stagedOn の直書きだけ");
 assert.deepEqual(stagedOnNamesInCode('const g = globalThis.__switchStagedOn; const name = "H_ON"; remStaged("R_ON", env); x = { staged: "C_ON" }'), ["C_ON", "H_ON", "R_ON"], "画面から読まれる表の段階の形（globalThis.__switchStagedOn）も数える");
+assert.deepEqual(stagedOnNamesInCode('return stagedOnGlobal("SG_ON", env); stagedOnGlobalX("NO_ON")'), ["SG_ON"], "D の staged-global の口 stagedOnGlobal(\"X\") も数える（12/06）");
 assert.deepEqual(stagedOnNamesInCode('const name = "H_ON"; remStaged("R_ON", env)'), [], "__switchStagedOn の無いファイルの name = は数えない");
 assert.deepEqual(stagedOnNamesInCode('const SW = { a: { name: "T_ON", mark: "t" } }; const on = (p) => stagedOn(SW[p].name, env);'), ["T_ON"], "名前の表を通して段階で読む形（D の relation-wire・12/01）");
 assert.deepEqual(stagedOnNamesInCode('const g = globalThis.__switchStagedOn; return g ? g("G_ON", env, { kind: "off" }) : false'), ["G_ON"], "g(\"X\") の形も数える（A の listing-equipment・11/30）");
