@@ -13,6 +13,7 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   COMPOSE_CLOSING_TABLE: { mark: "compose_closing", path: "draft", ledger: 347 },
   BRIEF_CARRY_TO_WRITER: { mark: "brief_carry", path: "draft", ledger: 595 },
   PENDING_CHECK_ANSWERED_GUARD: { mark: "pending_answered_guard", path: "draft", ledger: 829 },
+  WRITER_PRORATED_RENT: { mark: "writer_prorated_rent", path: "draft", ledger: 882 }, // 2026-12-06 作業員A: 日割の1行が書き手に届いた
   SHARED_REF_GUARD_1121: { mark: "shared_ref_guard", path: "draft", ledger: 454 },
   PROMISE_READ_UNIFIED: { mark: "promise_read_unified", path: "draft", ledger: 152 },
   APPEAL_EFFECT_STUCK_LINE: { mark: "appeal_effect_stuck", path: "draft", ledger: 878 },

@@ -92,3 +92,24 @@ export async function loadProratedRentLineWithin(ms: number, o: Parameters<typeo
     return null;
   } finally { if (timer) clearTimeout(timer); }
 }
+
+/**
+ * 2026-12-06 作業員A（台帳 #882 の棚卸し・統括役の頼み「届いていない欄が残っていれば既定 off でつなぐ」）:
+ *   日割の1行はブレインの材料（PRORATED_RENT_LINE）にしか入らず、返信の書き手（generate-reply）には届いていなかった
+ *   （書き手は契約条件の網を自分で読むが、日割は網の項目に無い）。額が下書きに入っても資料の値の裏付け（materialFacts）に無いと最後の確かめで消える余地もあった。
+ *   WRITER_PRORATED_RENT（段階で読む・既定 off・PRORATED_RENT_LINE も on の時だけ）: 同じ計算の1行を書き手の注記と資料の値の裏付けに渡す。印 writer_prorated_rent
+ */
+export function writerProratedRentOn(env: Record<string, string | undefined> = process.env): boolean {
+  return stagedOn("WRITER_PRORATED_RENT", env, STAGE_OFF);
+}
+export async function loadProratedRentForWriter(o: {
+  conversationId: string; customerText: string;
+  recent?: ReadonlyArray<{ sender: string; text?: string | null; createdAt?: string }>;
+  target?: { name: string; roomNo: string | null } | null;
+}): Promise<{ line: string } | null> {
+  if (!writerProratedRentOn()) return null;
+  const recentCustomer = (o.recent ?? []).filter((m) => m.sender === "customer" && m.createdAt).map((m) => ({ text: m.text ?? null, at: m.createdAt as string }))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 30);
+  const pr = await loadProratedRentLineWithin(6_000, { conversationId: o.conversationId, customerText: o.customerText, recentCustomer, target: o.target ?? null });
+  return pr && !pr.mismatch && pr.line ? { line: pr.line } : null;
+}
