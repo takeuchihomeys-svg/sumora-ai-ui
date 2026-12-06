@@ -29,6 +29,8 @@ import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { rmdirSync, unlinkSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, appendFileSync, openSync, closeSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
+import { jobSpecificWhy, noHeadBlockOn, finalClaudeDayHoldOn, finalClaudeDayHoldWhy, smokeStoppedByClaudeCap, smokeEnvOf } from "./lib/exam-queue-flow";
+import { finalClaudeDailyMax, jstDayStartIso } from "../app/lib/llm-test-mode";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { nightOutNameOf, nightOutBodyOf, nightOutDirOf, saveNightOut, pruneNightOut } from "./lib/night-out"; // 2026-12-02 作業員L 2代目: 晩の段の出力を残す
 import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業員L 2代目
@@ -205,6 +207,20 @@ function gateTsc(): { ok: boolean; why: string } {
   if (pc.free < minFree) return { ok: false, why: `空きメモリ ${pc.free}MB（tsc は ${minFree} 以上）` };
   return { ok: true, why: `空き ${pc.free}MB` };
 }
+/** 2026-12-06 作業員D: 今日（JST）の最後の Claude の回数（llm_usage_logs の env=local:final-claude・5分覚える・読めない時は null＝止めない） */
+let fcUsed: { day: string; at: number; n: number | null } | null = null;
+async function finalClaudeUsedTodayCached(): Promise<number | null> {
+  const day = jstDayStartIso();
+  if (fcUsed && fcUsed.day === day && Date.now() - fcUsed.at < 5 * 60_000) return fcUsed.n;
+  let n: number | null = null;
+  try {
+    const { count, error } = await db().from("llm_usage_logs").select("id", { count: "exact", head: true })
+      .eq("env", "local:final-claude").gte("created_at", day).ilike("model", "claude%").gt("status", 0).lt("status", 400);
+    n = error ? null : (count ?? 0);
+  } catch { n = null; }
+  fcUsed = { day, at: Date.now(), n };
+  return n;
+}
 async function gate(j?: ExamJob): Promise<{ ok: boolean; why: string }> {
   if (j?.hold) return { ok: false, why: `保留（${j.hold}）` };
   if (j?.notBefore && Date.now() < Date.parse(j.notBefore)) return { ok: false, why: `${j.notBefore} から` };
@@ -218,6 +234,14 @@ async function gate(j?: ExamJob): Promise<{ ok: boolean; why: string }> {
   { const dh = examDayHoldWhy(j, new Date(), process.env); if (dh) return { ok: false, why: dh }; }
   // 2026-11-26 作業員L（台帳 #799 ①）: この晩の煙の1問でブレインの呼び出しが届かなかった印があれば、試験の依頼を流さない（tsc・読むだけは流す）
   { const sh = smokeHoldWhy(j, readJson<SmokeMark | null>(join(MARKS, SMOKE_MARK_FILE), null), Date.now(), process.env); if (sh) return { ok: false, why: sh }; }
+  // 2026-12-06 作業員D（統括役の頼み・12/05 の晩は先頭の Claude の組が上限で止まり晩が流れなかった）: 最後の Claude の組は、今日（JST）の回数＋この組の回数が
+  //   上限を超えるなら JST の日付が変わるまで後ろに回す（依頼だけの理由＝後ろの依頼は流す）。止める EXAM_FINAL_CLAUDE_DAY_HOLD=off
+  if (j && j.runner === "brain-exam" && isFinalClaudeEnv(j.env) && finalClaudeDayHoldOn(process.env)) {
+    const ids0 = String(j.only ?? "").split(",").filter(Boolean);
+    const planned = ids0.length ? finalClaudeRunPlan(ids0, j.repeat).calls : 0;
+    const why = finalClaudeDayHoldWhy({ used: await finalClaudeUsedTodayCached(), planned, max: finalClaudeDailyMax({ ...process.env, ...j.env }), nowMs: Date.now() });
+    if (why) return { ok: false, why };
+  }
   // 2026-11-10 作業員8（D3 漏れの番人）: 近い番の答えの漏れの印があれば試験を止める（exam-near-resolve が置く・確かめて消すまで）
   if (existsSync(join(ROOT, LEAK_STOP_FILE)) && (process.env.EXAM_NEAR_LEAK_GUARD ?? "").trim().toLowerCase() !== "off") {
     if (!leakNoted) { leakNoted = true; appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: j?.owner ?? "?", label: j?.label ?? "", msg: `漏れの番人: exam-queue/${LEAK_STOP_FILE} がある＝試験を止めた（近い番の答えに元の番）` }) + "\n"); log(`  📣 知らせる: to=main 漏れの番人で試験を止めた（exam-queue/${LEAK_STOP_FILE}）`); }
@@ -1166,10 +1190,13 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
         const sl = `smoke-${sd.key}-${pid}`;
         const so = join(RES, `${sl}.out.log`);
         log(`  晩の煙の1問: ${pid}（${j.label} の env・1回・判定なし・前と比べない）`);
-        const sr = runTsx(j.cwd, ["scripts/brain-exam.ts", `--label=${sl}`, "--conv=auto", "--repeat=1", `--stage=${j.stage}`, `--only=${pid}`, "--no-judge"], { ...jobBaseEnv(j), ...j.env, ...(businessHoursLane() ? { EXAM_CONCURRENCY: "1" } : {}) }, so); cur = sr.child;
+        const sr = runTsx(j.cwd, ["scripts/brain-exam.ts", `--label=${sl}`, "--conv=auto", "--repeat=1", `--stage=${j.stage}`, `--only=${pid}`, "--no-judge"], smokeEnvOf({ ...jobBaseEnv(j), ...j.env, ...(businessHoursLane() ? { EXAM_CONCURRENCY: "1" } : {}) }), so); cur = sr.child; // 2026-12-06 作業員D: 煙の1問は DeepSeek で（最後の Claude の上限を使わない）
         const kt = setTimeout(() => killTree(sr.child.pid), 15 * 60_000);
         const sc = await sr.done; clearTimeout(kt);
-        const v = smokeVerdictOf(existsSync(so) ? readFileSync(so, "utf8") : "");
+        const sOut = existsSync(so) ? readFileSync(so, "utf8") : "";
+        const v0 = smokeVerdictOf(sOut);
+        // 2026-12-06 作業員D: 最後の Claude の1日の上限で止まったのは「届かない」ではない＝分からない（晩の試験を止めない）
+        const v = v0.ok === false && smokeStoppedByClaudeCap(sOut) ? { ...v0, ok: null, why: `最後の Claude の1日の上限で止まった＝ブレインの届きは分からない（晩の試験は止めない）・${v0.why}` } : v0;
         const mk: SmokeMark = { key: sd.key, at: at(), ok: v.ok, why: v.why + (sc !== 0 && v.ok !== false ? `・終わりの番号 ${sc}` : ""), brainCalls: v.brainCalls, blocked: v.blocked, label: sl, job: j.label, problem: pid };
         try { mkdirSync(MARKS, { recursive: true }); writeFileSync(smFile, JSON.stringify(mk, null, 1)); } catch { /* 印を置けなくても続ける */ }
         await cleanupRun(j.cwd, sl, so);
@@ -1687,7 +1714,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
       // 先頭から順に関所を見て、通った最初の依頼を流す（試験が安い時間を待つ間も tsc は先に流せる）
       let picked: (typeof jobs)[number] | null = null; const whys: string[] = [];
       let examBlocked = false;
-      for (const j of jobs) { if (j.runner !== "tsc" && j.runner !== "tsc-remote" && examBlocked) continue; const g = await gate(j); if (g.ok) { picked = j; break; } whys.push(`${j.label}: ${g.why}`); if (j.runner !== "tsc" && j.runner !== "tsc-remote" && !j.nightOnly && !j.hold && !j.notBefore) examBlocked = true; }
+      for (const j of jobs) { if (j.runner !== "tsc" && j.runner !== "tsc-remote" && examBlocked) continue; const g = await gate(j); if (g.ok) { picked = j; break; } whys.push(`${j.label}: ${g.why}`); if (j.runner !== "tsc" && j.runner !== "tsc-remote" && !j.nightOnly && !j.hold && !j.notBefore && !(noHeadBlockOn(process.env) && jobSpecificWhy(g.why))) examBlocked = true; } // 2026-12-06 作業員D: 依頼だけの理由で待つ依頼は後ろを止めない（EXAM_NO_HEAD_BLOCK=off で今まで通り）
       // tsc の順番待ちが長い（既定 60分・EXAM_TSC_WAIT_ALERT_MIN）時は指揮役に知らせる（依頼ごとに1回）
       for (const j of jobs.filter((x) => x.runner === "tsc" && !tscAlerted.has(x.id))) { const min = (Date.now() - Date.parse(j.createdAt)) / 60_000; if (min >= Number(process.env.EXAM_TSC_WAIT_ALERT_MIN ?? "60")) { tscAlerted.add(j.id); const why = whys.find((w) => w.startsWith(j.label + ":")) ?? ""; appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: j.owner, label: j.label, msg: `tsc の順番待ちが ${Math.round(min)}分（${why}）` }) + "\n"); log(`  📣 知らせる: to=main tsc の順番待ちが ${Math.round(min)}分（${j.label}・${j.owner}・${why}）`); } }
       if (!picked) { log(`待つ: ${whys.slice(0, 3).join("／")}（${jobs.length}本待ち）`); if (flag("once")) return; await new Promise((r) => setTimeout(r, (jobs.some((x) => x.runner === "tsc") ? 1 : 5) * 60_000)); continue; }
