@@ -157,6 +157,12 @@ async function main() {
   // 2026-11-30 作業員L（竹内さん 11/30「完全に強化されるようになるまで」・統括役の頼み）: 完成度の1行を一番上に（晩の audit-completeness の completeness.json・36時間の内だけ）
   //   2026-11-30 統括役の頼み（15:57）: 晩の置き場から作る行は morning-cache-lines に1つにまとめた（一番上＝完成度・今日いちばん弱い所 上位3／本文＝下の方の1か所）
   const cacheLines = await (async () => { try { const [{ examCacheRoot }, { morningCacheLines }] = await Promise.all([import("./lib/llm-cassette"), import("./lib/morning-cache-lines")]); return morningCacheLines(examCacheRoot()); } catch { return { top: [] as string[], body: [] as string[] }; } })();
+  // 2026-12-07 作業員C（竹内さんの決定 12/07「改善の循環を仕組みとして強化し速くする」P1・統括役の頼み）: 一番上に「off 残り N（前日 ±）・昨夜 on にした数・今夜積んだ数」の1行
+  //   作り終えて off のまま（台帳 built_off）の棚卸しは scripts/off-backlog.ts（LLM なし・軽い読み）。本文の節は下の並べ直しの前に足す。止める SELF_IMPROVE_OFF_BACKLOG=off
+  const offBl = !only && (process.env.SELF_IMPROVE_OFF_BACKLOG ?? "").trim().toLowerCase() !== "off"
+    ? await (async () => { try { const m = await import("./off-backlog"); return { m, r: await m.runOffBacklog(sb) }; } catch (e) { console.error(`off の棚卸しは読めず: ${String(e).slice(0, 120)}`); return null; } })()
+    : null;
+  if (offBl) { const { offHeadline } = await import("./lib/off-backlog"); lines.push(offHeadline(offBl.r.head), ""); }
   if (cacheLines.top.length) lines.push(...cacheLines.top, "");
 
   // 1 方針
@@ -1107,6 +1113,15 @@ async function main() {
     const { data: openWi, error: owe } = await sb.from("work_items").select("id,title,owner,stage,priority,updated_at,next_step,switch_name,blocker").in("stage", ["todo", "building"]).limit(1000);
     if (owe) lines.push(`### 作業員ごとの割り振り`, `- 台帳が読めない: ${owe.message}`);
     else { const { workerPlans, workerPlanLines } = await import("./lib/worker-assign"); lines.push(...workerPlanLines(workerPlans((openWi ?? []) as import("./lib/worker-assign").AssignItem[], coreFix, now), now)); }
+  }
+
+  // 2026-12-07 作業員C: off の棚卸しの節（4つの分け・値打ちの上位・今夜の口の案）と quality_daily core:off_backlog（明日の「前日 ±」の元）
+  if (offBl) {
+    lines.push("", ...offBl.m.offBacklogLines(offBl.r, 8), "");
+    if (flag("write")) {
+      const { error } = await sb.from("quality_daily").upsert({ day: offBl.r.day, metric: "core:off_backlog", scope: "all", value: offBl.r.head.remaining, n: offBl.r.verdicts.length, source: "scripts/self-improve.ts（off の棚卸し・scripts/off-backlog.ts）", detail: offBl.r.counts }, { onConflict: "day,metric,scope" });
+      if (error) console.error(`quality_daily core:off_backlog は書けず: ${error.message}`);
+    }
   }
 
   // 2026-11-23 作業員N2（台帳 #473・統括役の頼み）: 竹内さんが朝に読む順に並べ直す（中身は変えない・止める SELF_IMPROVE_SHEET_ORDER=off）
