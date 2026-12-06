@@ -391,7 +391,8 @@ async function main() {
     // 2026-12-06 作業員C（竹内さん 12/06 夜「打ち合わせしたけど反映されていない土台がもっとあるはず…仕組み化する」）: 決めたのに入っていない
     //   （check-decisions-reflected・決まった計算・LLM なし・記録だけ＝台帳は書かない）。設計知見を全部読むので夜（JST 22〜9時）の回だけ
     if (isNightJst(now)) {
-      const dr = await checkDecisionsReflected(sb).catch(() => null);
+      // 12/06 夜 統括役の決め: 迷うだけ DeepSeek に読ませる（1回 約 $0.01・「入っていない」は採らない）
+      const dr = await checkDecisionsReflected(sb, { llm: true, capUsd: 0.1 }).catch(() => null);
       if (dr) {
         coreRows.push({ metric: "core:decision_not_built", value: dr.byStatus.not_built, n: dr.n }, { metric: "core:decision_built_off", value: dr.byStatus.built_off, n: dr.n }, { metric: "core:decision_unsure", value: dr.byStatus.unsure, n: dr.n });
         lines.push(...decisionsMorningLines(dr, 10));
