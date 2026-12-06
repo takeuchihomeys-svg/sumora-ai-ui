@@ -1936,7 +1936,8 @@ export async function POST(req: NextRequest) {
             ? { data: snapshotRows(examSnap.sentImages, { limit: 60 }) }
             : await supabase.from("sent_image_properties").select("property_name, room_no, created_at, facts").eq("conversation_id", conversationId).not("facts", "is", null).order("created_at", { ascending: false }).limit(60);
           const sa = estimateSipAppeal((sipRows ?? []) as SipRow[], heads, pc as never);
-          if (sa.appeal) { ap = { ...ap, appeal: sa.appeal, found: sa.found }; sipAppealFirst = true; }
+          // 2026-12-07 作業員C（統括役の決め・決め KB 2d1826e7「持ち込みで刺さらない時は ご査収 だけで締める」）: on で刺さり具合を作れた番だけ書き手の印（記録だけ・動きは変えない）
+          if (sa.appeal) { ap = { ...ap, appeal: sa.appeal, found: sa.found }; sipAppealFirst = true; noteWriterMark("estimate_sip_appeal"); }
           console.log(JSON.stringify({ tag: "aix-template-generate:estimate-sip-appeal", heads: heads.length, rows: (sipRows ?? []).length, appeal: sa.appeal, found: sa.found }));
         }
       } catch (e) { console.warn("[aix-template-generate] estimate-sip-appeal failed:", e instanceof Error ? e.message : e); }
