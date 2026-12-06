@@ -169,6 +169,7 @@ export type ExamJob = {
   /** 2026-11-04 指揮役: AI を呼ばない読むだけの依頼（cmd だけ・--read-only）。2つ目の流す役（--remote）が試験と同時に流す */ readOnly?: boolean;
   /** 2026-11-04 (a)(b): 小さいほど先（既定 5）・1本の時間の上限（分・既定 EXAM_JOB_MAX_MIN=40） */ priority?: number; maxMin?: number;
   /** 夜だけ流す（JST 22〜9・重い全件の読み等・--night） */ nightOnly?: boolean;
+  /** 2026-12-07 作業員D: --force で積んだ依頼（係が流す直前の影の関所も越える） */ shadowForce?: boolean;
   /** 2026-11-26: 昼（JST 8〜22時）でも流す DeepSeek の試験（--day-ok・統括役が付ける・examDayHoldWhy） */ dayOk?: boolean;
   /** 保留の理由（あれば流さない・手で外す） */ hold?: string;
   /** この時刻（ISO）より前は流さない（--not-before=2026-11-10T22:00+09:00） */ notBefore?: string;
@@ -662,6 +663,7 @@ async function addJob(): Promise<void> {
     //   本番の影の比べ（shadowVerdictOf・(switch_name, provider) の組ごと）で promote／stop と決まった直しは重ねて試験しない。
     //   DeepSeek の影の promote は Claude の確かめ（LLM_TEST_FINAL_CLAUDE=1）だけ通す。split・few・影の行なしは今までどおり積む（scripts/lib/exam-shadow-gate.ts）。
     //   越える: --force／止める: EXAM_SHADOW_GATE=off。読めない時は止めない
+    if (job.runner === "brain-exam" && flag("force")) job.shadowForce = true;
     if (job.runner === "brain-exam" && ids.length && !job.dig && shadowGateOn(process.env)) {
       try {
         const sws = jobSwitchesOf(base.switch, job.env as Record<string, string>);
@@ -904,6 +906,30 @@ function writeBack(j: ExamJob, status: string): void {
     const r = updateReleaseOrder(readFileSync(f, "utf8"), j.switch, status);
     if (r.changed) { writeFileSync(f, r.md); log(`  入れる順番の表に書いた: ${j.switch} → ${status}`); } else log(`  入れる順番の表にスイッチ ${j.switch} の行が無い（書かない）`);
   } catch (e) { log(`  入れる順番の表に書けない: ${String(e).slice(0, 120)}`); }
+}
+/**
+ * 2026-12-07 作業員D（統括役の決め）: 係が流す直前の影の関所。作業員は鍵の無い作業ツリーから --add する＝積む時の関所は「読めない」で積む。
+ *   係（exam-night の env・鍵あり）が流す直前に見直し、影で上げる・止めると決まった直しは流さず、理由を結果に残して済みへ（入れる順番の表には書かない）。
+ *   DeepSeek の上げる候補は Claude の確かめ（LLM_TEST_FINAL_CLAUDE=1）だけ流す・--force で積んだ依頼・掘り（--dig）は通す。読めない時は流す。止める EXAM_SHADOW_GATE=off
+ */
+async function shadowSkipAtRun(j: ExamJob & { file: string }): Promise<boolean> {
+  if (j.runner !== "brain-exam" || j.dig || j.shadowForce || !shadowGateOn(process.env)) return false;
+  try {
+    const sws = jobSwitchesOf(j.switch, j.env);
+    if (!sws.length) return false;
+    const verdicts = await loadShadowVerdicts(sws);
+    if (!verdicts) return false;
+    const sg = shadowGate({ switches: sws, verdicts, finalClaude: isFinalClaudeEnv(j.env) });
+    log(`  流す前の${sg.line}`);
+    if (!sg.block) return false;
+    const at = new Date().toISOString();
+    const verdict = `流さない（影の比べで決まった）: ${sg.line}`;
+    writeFileSync(join(RES, `${j.label}.json`), JSON.stringify({ label: j.label, owner: j.owner, switch: j.switch, verdict, skippedBy: "shadow-gate", at }, null, 1));
+    appendFileSync(join(RES, "results.md"), `| ${at.slice(0, 16)} | ${j.switch} | ${j.owner} | ${j.label} | ${verdict.replace(/\|/g, "／")} | - | - | 影 |\n`);
+    renameSync(j.file, join(DONE, j.file.split(/[\\/]/).pop()!.replace(/\.claimed$/, "")));
+    log(`  ⏭ ${j.label}: ${verdict}（越える時は --force で積み直す）`);
+    return true;
+  } catch { return false; }
 }
 /** 2026-11-04 依頼の取り合いを防ぐ（流す役が2つ＝試験の列と tsc-remote の列）: 依頼のファイルを .claimed に付け替えられた方だけが流す */
 function claimJob(j: ExamJob & { file: string }): boolean {
@@ -1750,6 +1776,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
       for (const j of jobs.filter((x) => x.runner === "tsc" && !tscAlerted.has(x.id))) { const min = (Date.now() - Date.parse(j.createdAt)) / 60_000; if (min >= Number(process.env.EXAM_TSC_WAIT_ALERT_MIN ?? "60")) { tscAlerted.add(j.id); const why = whys.find((w) => w.startsWith(j.label + ":")) ?? ""; appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: j.owner, label: j.label, msg: `tsc の順番待ちが ${Math.round(min)}分（${why}）` }) + "\n"); log(`  📣 知らせる: to=main tsc の順番待ちが ${Math.round(min)}分（${j.label}・${j.owner}・${why}）`); } }
       if (!picked) { log(`待つ: ${whys.slice(0, 3).join("／")}（${jobs.length}本待ち）`); if (flag("once")) return; await new Promise((r) => setTimeout(r, (jobs.some((x) => x.runner === "tsc") ? 1 : 5) * 60_000)); continue; }
       if (!claimJob(picked)) continue; // もう一方の流す役が先に取った
+      if (await shadowSkipAtRun(picked)) continue; // 2026-12-07 作業員D: 流す直前の影の関所（鍵のある係の中で見直す）
       // 2026-11-10 作業員8（統括役の頼み）: 試験の前と後に「鍵が要る読み」の頼みを解く（scripts/lib/exam-near-hook.ts・EXAM_NEAR_RESOLVE_HOOK=off で止める）
       nearResolveHook(picked, "before");
       pathCheckHook(picked);
