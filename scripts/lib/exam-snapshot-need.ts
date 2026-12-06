@@ -120,6 +120,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BROUGHT_CHECK_PENDING_BRANCH: "brought_check_pending", // 2026-11-30 作業員A（#657・brain-core の material_marks.brought_check_pending＝持ち込みの確認の約束が開いていて地図の分かれ道を開いた番）
   AIX_USAGE_CONTEXT_LINE: "aix_usage_context", // 2026-11-30 作業員A（#688・brain-core の material_marks.aix_usage_context＝同じ状況の竹内さんの一手の1行を足した番）
   PRORATED_RENT_LINE: "prorated_rent_line", // 2026-11-30 作業員A（#882 ③・brain-core の material_marks.prorated_rent_line＝日割を聞いた番に1日あたりの1行を足した番）
+  PRORATED_TARGET_WIDE: "prorated_rent_line", // 2026-12-06 作業員A（#882 ③ の届き）: 部屋・月を広げて同じ1行が作れた番（同じ印・広げた所はログ prorated-rent:wide）
   APPLICATION_LINE_DOCS_ONLY: "application_line_docs_only", // 2026-11-30 作業員A（#882・brain-core の material_marks.application_line_docs_only＝書類だけの線で押下だけの会話が申込前になった番）
   COMPANY_FACT_RESIDENTIAL_ONLY: "residential_only", // 2026-11-29 作業員A（#881・brain-core の material_marks.residential_only＝住居用のみの事実を渡した番）
   COMPANY_FACT_VIEWING_AREA: "company_fact:viewing_area", // 2026-12-02 作業員A（会社の事実が材料に出た番の印 company_fact:<id>・f0c86c712）

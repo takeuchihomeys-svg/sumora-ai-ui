@@ -36,6 +36,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "VIEWED_STATE_LINE", defaultStage: { kind: "off" } }, // #739 内覧後の駅の状態（事実だけ）
   { name: "ROUTE_ESTIMATE_NEXT_REPLY", defaultStage: { kind: "off" } }, // #804 見積の駅の次の一手の候補を返信へ
   { name: "AIX_BRAIN_READ_CARD", defaultStage: { kind: "off" } }, // #827 AIX ボタンの文作りにブレインの読みの札
+  { name: "AIX_READ_CARD_AIMS_LIVE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#796 案A）: 札（AIX_BRAIN_READ_CARD）の目的・中期が記録に無い時に最後のお客様の連投からその場で作る（AIX の番は turn_aims_after が残らない・直近2日 4/22）
+  { name: "AIX_READ_CARD_NARROW", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#796 案A）: 札を目的・中期・こちら側の状態だけに絞る（AIX_SECOND_DECIDED がこちら側を渡す時は重ねない）
   { name: "PENDING_CHECK_ANSWERED_GUARD", defaultStage: { kind: "off" } }, // #829 文で答えた確認タスクを確認中から外す（generate-reply）
   { name: "APPLY_ROUTE_NEXT_BY_TURN", defaultStage: { kind: "off" } }, // #617（#870 で移した）番ごとに地図の次の一手を選び直す
   { name: "CHECK_ORDER_GUIDE", defaultStage: { kind: "off" } }, // #151（#870 で移した）確かめる順番となぜの1行（竹内さんの P0 7d6fe3eb）
@@ -98,6 +100,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BROUGHT_CHECK_PENDING_BRANCH", defaultStage: { kind: "off" } }, // #657 持ち込みの物件の確認を約束して結果がまだの番は地図の分かれ道「他社物件の持ち込み」（q452・q453）
   { name: "AIX_USAGE_CONTEXT_LINE", defaultStage: { kind: "off" } }, // #688 今の番と同じ状況で竹内さんがどう動いたか（AIX の種類ごとの使い方の表から・記録の1行）
   { name: "PRORATED_RENT_LINE", defaultStage: { kind: "off" } }, // #882 ③ 日割を聞いた番に（家賃＋管理費）÷その月の日数の1日あたりを1行（竹内さんの決定 955299ea）
+  { name: "PRORATED_TARGET_WIDE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（統括役の頼み・#882 ③ の届き・本番の日割の問い 18通で1行 0）: 部屋が決まらない時は直前の送付の1部屋・月が無い時は登録の入居時期（決まった計算）
+  { name: "WRITER_PRORATED_RENT", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#882 の棚卸し）: 日割の1行（PRORATED_RENT_LINE と同じ計算）を返信の書き手の注記と資料の値の裏付けにも渡す（PRORATED_RENT_LINE も on の時だけ・印 writer_prorated_rent）
   { name: "APPLICATION_LINE_DOCS_ONLY", defaultStage: { kind: "off" } }, // #882 申込の線＝お客様の申込の書類（記入済みフォーム・本人確認／収入の書類）が届いた時（押下だけは申込前・竹内さんの決定 11/29）
   { name: "COMPANY_FACT_RESIDENTIAL_ONLY", defaultStage: { kind: "off" } }, // #881 会社の事実: 住居用のみの取り扱い（店舗・事務所だけの物件は仲介しない・SOHO は探す・竹内さんの決定 11/29）
   { name: "COMPANY_FACT_VIEWING_AREA", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/01 23:50）: 会社の事実 内覧の対象エリア（大阪府の外は対象外・尼崎と三ノ宮は可）
@@ -178,6 +182,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "KEEP_WARM_BUSY", defaultStage: { kind: "off" } }, // 2026-12-05 作業員D（竹内さんの決め 12/05 朝・KB d6391352）: 返信の生成のキャッシュの温め（cron keep-warm）を、書き手の呼び出しが1時間に1回以上ある込む時間帯だけ（直近7日の同じ時の数）
   { name: "ACK_OPENER_EITHER", defaultStage: { kind: "off" } }, // 2026-12-04 作業員D（竹内さん「了承だけへの返しの開口はどちらでもよい」）: 型の文の開口「はい😊！！」の決め打ちを「はい😊！！」か「はい！！」に緩める
   { name: "CONDITION_TIERS_TIMEOUT", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（作業員A の調べ・試験の止まりの元）: 条件の段の DB の読みに 8秒の時間切れ（過ぎたら段なしで続ける・印 cond_tiers_timeout・止める時は off）
+  { name: "NEW_ARRIVAL_SENT_ROOM_ONLY", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（統括役・会話 3d2b1f6a の件）: 売上サポの🆕新着の数で、送った物件の建物に当たる行を外すのを「こちらが前に送った同じ部屋だけ外す」に（物件確認した＝お客様の持ち込みの記録は外す元にしない・new-arrivals.ts ⑤'・画面からも import される＝__switchStagedOn の口）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

@@ -1503,7 +1503,14 @@ export async function POST(req: NextRequest) {
   try {
     const arc = await import("@/app/lib/aix-brain-read-card");
     if (!isStaleMeta && arc.aixBrainReadCardOn()) {
-      const card = arc.aixBrainReadCard((brainMeta as Parameters<typeof arc.aixBrainReadCard>[0]) ?? null);
+      // 2026-12-06 作業員A（#796 案A・既定 off）: AIMS_LIVE＝記録に目的・中期が無い時に最後のお客様の連投から作る／NARROW＝目的・中期・こちら側だけ（AIX_SECOND_DECIDED がこちら側を渡す時は重ねない）
+      const cardMeta = (brainMeta as Parameters<typeof arc.aixBrainReadCard>[0]) ?? null;
+      const cardOpts = {
+        liveCustomerText: arc.aixReadCardAimsLiveOn() ? arc.trailingCustomerText((recentMessages ?? []) as Array<{ sender?: string; text?: string }>) : null,
+        narrow: arc.aixReadCardNarrowOn(), ourSideElsewhere: aixSecondDecidedOn() && !situationWriterNoteAixOn() };
+      const card = arc.aixBrainReadCard(cardMeta, cardOpts);
+      if (card && arc.cardLiveAimsUsed(cardMeta, cardOpts, card)) noteWriterMark("aix_card_aims_live");
+      if (card && cardOpts.narrow) noteWriterMark("aix_card_narrow");
       if (card) { noteWriterMark("aix_read_card"); aixChainNote = `${aixChainNote ?? ""}${card}`; console.log(JSON.stringify({ tag: "aix-template-generate:brain-read-card", conversationId, actionType, len: card.length })); }
     }
   } catch (e) { console.warn("[aix-template-generate] brain-read-card skipped:", e instanceof Error ? e.message : String(e)); }

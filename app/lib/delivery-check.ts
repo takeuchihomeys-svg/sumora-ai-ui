@@ -55,7 +55,9 @@ export const DELIVERY_FIELDS: readonly DeliveryField[] = [
     liveWiring: () => (composeDecidedOn() ? { compose: true, writer: true } : {}),
     wiring: { compose: "d", writer: "d", aix1: "b", aix2: "b" }, why: "近い番の意見（型と一手の要約）は COMPOSE_DECIDED=on の時だけ文の統括の注記に出る（HANDOFF_FIELDS の near_opinion・既定 off・11/21 の確かめで b→d に直した）" },
   { key: "aim", label: "目的と中期（この番の目的・次の2〜3番の狙い）", value: (m) => { const t = obj(m.turn_aims); return str(t?.turnAim, 30) ?? str(t?.midAim, 40); },
-    wiring: { compose: "d", writer: "d", aix1: "b", aix2: "b" }, why: "BRAIN_TURN_AIMS・TURN_AIMS_AFTER が既定 off。on でも Handoff 経由で構成のブレイン（BRAIN_COMPOSE_BLUEPRINT 既定 off）にしか行かない" },
+    // 2026-12-06 作業員A（統括役の頼み・連携の切れ目の1位 #796 の棚卸し）: 2通目への配線は #827 の AIX_BRAIN_READ_CARD（目的・中期・仕込みの札・既定 off）に既にある。
+    //   AIX の番は目的と中期が meta に残らない（TURN_AIMS_AFTER は返信の番だけ・AIX の番は AIMS_AFTER_AIX_TOO 既定 off）＝札の側で turnAimsForAixCard が作る。b（配線なし）→ d（スイッチが off）に直した
+    wiring: { compose: "d", writer: "d", aix1: "b", aix2: "d" }, why: "BRAIN_TURN_AIMS・TURN_AIMS_AFTER が既定 off。on でも Handoff 経由で構成のブレイン（BRAIN_COMPOSE_BLUEPRINT 既定 off）にしか行かない。AIX の2通目へは AIX_BRAIN_READ_CARD=on の時だけ（#827・札の目的・次の2〜3番の狙い）" },
 ];
 
 const squash = (s: string) => s.normalize("NFKC").replace(/[\s、。・「」（）()／/：:→＝]/g, "");

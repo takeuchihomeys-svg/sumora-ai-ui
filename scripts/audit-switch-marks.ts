@@ -60,6 +60,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   KEEP_WARM_BUSY: "cron の温め（keep-warm）を込む時間帯だけ開くだけ（ブレインの材料に入らない・ログ keep-warm:busy と keep-warm:done の usd・2026-12-05 作業員D）",
   ACK_OPENER_EITHER: "返信の型の文の開口（「はい😊！！」の決め打ち）を緩めるだけ（下書きの指示の字・ブレインの材料ではない・2026-12-04 作業員D）",
   CONDITION_TIERS_TIMEOUT: "条件の段の DB の読みの時間切れだけ（既定 on の守り・過ぎたらログの印 cond_tiers_timeout・2026-12-05 作業員D）",
+  NEW_ARRIVAL_SENT_ROOM_ONLY: "売上サポの🆕新着の数え方だけ（スタッフの画面の数・ブレインの材料に入らない・効きは scripts/audit-new-arrival-room-only.ts・2026-12-06 作業員A）",
   ROLLOUT_STALE_OK: "段の表（rollout_overrides）の読み方だけ（前に読めた表を5分まで使う・冷えた起動の待ち・先読み）。部品の中身やブレインの材料は変えない・2026-12-03 作業員D",
 };
 export function coveredSwitches(): Set<string> {

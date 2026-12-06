@@ -4430,6 +4430,11 @@ async function handleGenerateReply(req: NextRequest) {
       ? await loadContractTermsAnswerWithin(8_000, { conversationId, customerText: message ?? "", excludeTopics: procedureAnswer?.plan.moveIn ? ["move_in"] : [] })
       : null;
     if (contractTerms) console.info("[contract-terms]", JSON.stringify({ conversationId, target: contractTerms.target.name, routes: contractTerms.routes.map((r) => ({ topic: r.topic, route: r.route, why: r.why })), source: contractTerms.source }));
+    // 2026-12-06 作業員A（#882 の棚卸し・WRITER_PRORATED_RENT 段階で読む・既定 off）: 日割の1行（ブレインの材料と同じ計算）を書き手の注記と資料の値の裏付けにも
+    const proratedForWriter = !isTemplateOptimize && !postApplyConversation && !!conversationId
+      ? await import("@/app/lib/prorated-rent-server").then((m) => m.loadProratedRentForWriter({ conversationId: conversationId!, customerText: message ?? "", recent: recentMessages })).catch(() => null)
+      : null;
+    if (proratedForWriter) noteWriterMark("writer_prorated_rent");
     // 2026-10-14 区切り3（竹内さん「物件資料に書いてある事を聞かれたら、資料を物件検索ブレインで解析して答える」）:
     //   間取り・水回りの配置・広さ・階・向き・収納・キッチンの質問（網）の時だけ、対象の物件の読み取り（送った資料の書き写し・売上サポの読み・その場の間取り図の読み）を材料に。
     //   答えるか確認の約束にするかはブレイン（本質）が決める。ブレインの側で読んだ物は保存してあるのでここは引くだけ（無ければ同じ読みを1回）。MATERIAL_ANSWER=off で止まる
@@ -4440,6 +4445,7 @@ async function handleGenerateReply(req: NextRequest) {
     // 資料に書いてある値（退去予定・入居時期の言い切りの免除に使う・validate-reply.materialGroundsAssertion）
     const contractMaterialFacts = [
       ...(contractTerms?.routes ?? []).filter((r) => r.route === "material").flatMap((r) => r.facts),
+      ...(proratedForWriter ? [proratedForWriter.line] : []), // 2026-12-06 WRITER_PRORATED_RENT
       ...(procedureAnswer?.plan.moveIn?.route === "material" ? procedureAnswer.plan.moveIn.lines : []),
       // 2026-10-14 区切り3: 物件資料の読み取り（間取り・水回り等）
       ...(materialAnswer?.properties ?? []).flatMap((p) => [...p.planLines, ...p.textLines]),
@@ -6479,6 +6485,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
         // 2026-09-30 みこと事例: 手続きの質問（審査・入居までの期間と流れ・必要書類）＝流れの事実と資料の入居時期（質問の時だけ）
         + (procedureAnswer?.note ? `\n\n${procedureAnswer.note}` : "")
         + (contractTerms?.note ? `\n\n${contractTerms.note}` : "")
+        + (proratedForWriter ? `\n\n${proratedForWriter.line}` : "") // 2026-12-06 WRITER_PRORATED_RENT（日割を聞いた番だけ・額は決まった計算のまま）
         // 2026-10-14 区切り3: 物件資料の読み取り（間取り・水回りの配置・広さ等の質問の時だけ）
         + (materialAnswer?.note ? `\n\n${materialAnswer.note}` : "")
         // 2026-10-08 竹内さん「連投の依頼ごと全て把握する」: 今の連投の依頼・質問が2件以上の時だけ一覧（request-ledger・REQUEST_LEDGER=off）
