@@ -14,7 +14,7 @@ import { sameBuildingTier } from "./recommend-vacating-source";
 import type { SipRow } from "./recommend-vacating-source";
 
 export function estimateSipAppealOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.ESTIMATE_SIP_APPEAL ?? "").trim().toLowerCase() === "on";
+  return String(env.ESTIMATE_SIP_APPEAL ?? "").trim().toLowerCase() === "on"; // 決め KB 2d1826e7
 }
 
 const roomKey = (s: string) => s.normalize("NFKC").replace(/\D/g, "").replace(/^0+(?=\d)/, "");

@@ -44,7 +44,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "ACK_PICKUP_AIX_PATH", defaultStage: { kind: "off" } }, // #612（#870）約束の後のお礼で AIX【物件ピックアップした】への道
   { name: "CHAIN_INSIGHT_LINE", defaultStage: { kind: "off" } }, // #800（#870）連鎖の型の見立ての1行
   { name: "PICKUP_WHY_TO_BRAIN", defaultStage: { kind: "off" } }, // #511（#870）物件を選んだ理由を LINE のブレインへ
-  { name: "EQUIPMENT_WISH_LOOKUP", defaultStage: { kind: "off" } }, // #132（#870）設備の希望を物件の記録から引く
+  { name: "EQUIPMENT_WISH_LOOKUP", defaultStage: { kind: "off" } }, // #132（#870）設備の希望を物件の記録から引く・決め KB 107e2f8b
   { name: "FIRST_CONTACT_READY_TWO_STAGE", defaultStage: { kind: "off" } }, // #36（#870）初回の条件がそろった番の2段
   { name: "SCREENING_SIGNAL_BRAIN_FIRST", defaultStage: { kind: "off" } }, // #169（#870）審査の合図はブレインを先に
   { name: "APPLY_ROUTE_ACK_SETUP_NOT_TODAY", defaultStage: { kind: "off" } }, // #870 段取りの後のお礼で内覧が2日以上先（APPLY_ROUTE_NEXT_BY_TURN の中）
@@ -58,7 +58,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "COMPOSE_DEST_FROM_BRAIN", defaultStage: { kind: "off" } }, // #199（#870）書き手の行き先をブレインの次の一手から
   { name: "COMPOSE_LEAD_JUDGE_FIRST", defaultStage: { kind: "off" } }, // #198（#870）書き手の導きは判断を先に
   { name: "SENT_HOOK_IMAGE_NAME_RENT", defaultStage: { kind: "off" } }, // #793 pickup_id の無い画像の引用を物件名・号室・家賃の代わりの文で（記録だけ）
-  { name: "MOVE_IN_GENERAL_QUESTION_LINE", defaultStage: { kind: "off" } }, // #876 物件を指していない入居時期の問いという事実の1行（竹内さんの決め 11/29）
+  { name: "MOVE_IN_GENERAL_QUESTION_LINE", defaultStage: { kind: "off" } }, // #876 物件を指していない入居時期の問いという事実の1行（竹内さんの決め 11/29）・決め KB a9f6477a
   { name: "CONTRACT_TERMS_SCREENING_GUARANTOR", defaultStage: { kind: "off" } }, // #882 ② 物件を指して審査の通りやすさを聞く問いで、資料の保証会社の行を読む
   { name: "CONTRACT_TERMS_ALL_SENT", defaultStage: { kind: "off" } }, // #882 ⑤ 送った物件の全体を指す問いで送った物件を全部見る（竹内さんの決定 311b379e ⑦）
   { name: "VIEWING_SYNC", defaultStage: { kind: "off" } }, // #883 会話で決まった内覧の日時を viewings にそろえる（今は挨拶のボタンの重なりを直すだけ・会話から書く道は shadow の数を見てから）
@@ -75,7 +75,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONDUCTOR_FOCUS_TO_BRAIN_WIDE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（統括→ブレインの受け渡し・案1）: 入口の統括の重点の1行を question・cost・property_share・ack の場面にも
   { name: "CONDUCTOR_ACK_KEEP_FOCUS", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（統括の層の外れ relation×T5 66回）: 了承だけの番で確認の約束が開いている時、ブレインに渡す重点を promise_keep に
   { name: "CUSTOMER_PART_TYPES", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（合わせの点検 stage-coverage）: お客様の一通の部分の型の表（型だけ・配線は試験の後）
-  { name: "ACK_PICKUP_SEARCH_NOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（C の調べ・pendingPromise の7問・竹内さんの決め 11/26）: 探す約束の後のお礼だけ・条件そろい＝候補0件でも【物件ピックアップした】
+  { name: "ACK_PICKUP_SEARCH_NOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（C の調べ・pendingPromise の7問・竹内さんの決め 11/26）: 探す約束の後のお礼だけ・条件そろい＝候補0件でも【物件ピックアップした】・決め KB 9397fa5a
   { name: "ESTIMATE_MULTI_PROPS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（C の見積書の取り違え A 型・竹内さんの確認⑤）: 複数の物件の見積を頼まれた番は頼まれたまとまりを今の番の物件の先頭に
   { name: "CURRENT_PROPERTY_NAME_REPAIR", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（C の見積書の取り違え B 型）: 今の番の物件名の読み違いを号室が同じ台帳の物件の表記へ
   { name: "AIX_BOUNDARY_PREVAIX", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（夜の読み）: AIX の境目 見積書⇄物件確認した を直前の AIX で分ける3行（AIX_BOUNDARY_LINE の中）
@@ -84,7 +84,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_FRESH_VOLATILE_LAST", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（試験の費用の見直し・brain_fresh の入力の外れ 19%）: 今回の層の材料を 変わりにくい物（区切り）→ A → B → 毎回変わる物 の並びに
   { name: "OVERDUE_NUDGE_RULE_LINE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（#64・竹内さんの決め）: 確認の約束の後の催促の番に 結果あり→AIX／無し→お詫び＋新しい期限 の1行
   { name: "COMPANY_FACT_CHECK_DIRECT", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: 二人入居・ライフラインは 資料にあれば即答・無ければ約束を挟まず AIX【確認した（条件・交渉）】
-  { name: "COMPANY_FACT_BROKERAGE_FEE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: スモラの仲介手数料 2,980円（スモ割の最大とは別の事実）
+  { name: "COMPANY_FACT_BROKERAGE_FEE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: スモラの仲介手数料 2,980円（スモ割の最大とは別の事実）・決め KB 89182cde
   { name: "COMPANY_FACT_SWITCH_AGENCY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: 他社で申込中の乗り換えは可能・交渉の約束・結果は AIX
   { name: "APPLICATION_IMAGE_CLASSIFY_ONLY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め・個人の情報の守り）: 申込以降のお客様の画像は種類だけ・書き起こしをしない（YUMA の確かめの後に既定 on）
   { name: "LIFELINE_RULE_V2", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め）: 返信の決まりのライフラインを 資料にあれば即答・無ければ AIX 直接 に（読み込みの時に1回だけ決まる＝前置きのキャッシュを崩さない）
@@ -94,7 +94,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "APPEAL_EFFECT_STUCK_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（#878 ④ の書き手の側）: 同じ手が続けて進まない時だけ訴求の材料に事実の1行（印 appeal_effect_stuck・書き手の印）
   { name: "EQUIP_SCORE_INSTALL_ONLY", defaultStage: { kind: "off" } }, // #479 竹内さんの決め② 物件出しの点数でも「設置可」だけの書き方は付いている扱いにしない（parseListingEquipment・画面からも読む＝globalThis.__switchStagedOn の口）
   { name: "EQUIP_INSTALL_ONLY_SPLIT", defaultStage: { kind: "off" } }, // #479 設備の質問の答えで「ガスコンロ設置可」等の書き方しか無い項目を 有る にせず 記載なし（設置可の書き方だけ）と言い分ける（物件出しの点数は変えない）
-  { name: "EQUIP_TEXT_LOOSE", defaultStage: { kind: "off" } }, // #479 資料の設備欄の言い換え（カウンター付キッチン・ガス2口 等）を、厳しい読みが記載なしの項目だけ有るに上げる（設備の質問に答える経路だけ）
+  { name: "EQUIP_TEXT_LOOSE", defaultStage: { kind: "off" } }, // #479 資料の設備欄の言い換え（カウンター付キッチン・ガス2口 等）を、厳しい読みが記載なしの項目だけ有るに上げる（設備の質問に答える経路だけ）・決め KB ecc7507c
   { name: "SUBSTATE_FACT_LINE", defaultStage: { kind: "off" } }, // #687 駅の中の状態を事実の1行だけ（目的・狙いは書かない・APPLY_ROUTE_SUBSTATE の q065 の寄りを避ける形）
   { name: "AIMS_AFTER_AIX_TOO", defaultStage: { kind: "off" } }, // #687 道が決まった後の状態の狙いを AIX の番でも統括の狙いへ（道は変えない）
   { name: "BROUGHT_CHECK_PENDING_BRANCH", defaultStage: { kind: "off" } }, // #657 持ち込みの物件の確認を約束して結果がまだの番は地図の分かれ道「他社物件の持ち込み」（q452・q453）
@@ -103,9 +103,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_SHADOW_COMPARE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（竹内さんの決め「本番の会話で影の比べ」）: 本番の判断の後ろで shadow_targets の直し1つを on にした判断を裏で作り記録だけ（書き込まない・1日 $3）
   { name: "PRORATED_TARGET_WIDE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（統括役の頼み・#882 ③ の届き・本番の日割の問い 18通で1行 0）: 部屋が決まらない時は直前の送付の1部屋・月が無い時は登録の入居時期（決まった計算）
   { name: "WRITER_PRORATED_RENT", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#882 の棚卸し）: 日割の1行（PRORATED_RENT_LINE と同じ計算）を返信の書き手の注記と資料の値の裏付けにも渡す（PRORATED_RENT_LINE も on の時だけ・印 writer_prorated_rent）
-  { name: "APPLICATION_LINE_DOCS_ONLY", defaultStage: { kind: "off" } }, // #882 申込の線＝お客様の申込の書類（記入済みフォーム・本人確認／収入の書類）が届いた時（押下だけは申込前・竹内さんの決定 11/29）
-  { name: "COMPANY_FACT_RESIDENTIAL_ONLY", defaultStage: { kind: "off" } }, // #881 会社の事実: 住居用のみの取り扱い（店舗・事務所だけの物件は仲介しない・SOHO は探す・竹内さんの決定 11/29）
-  { name: "COMPANY_FACT_VIEWING_AREA", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/01 23:50）: 会社の事実 内覧の対象エリア（大阪府の外は対象外・尼崎と三ノ宮は可）
+  { name: "APPLICATION_LINE_DOCS_ONLY", defaultStage: { kind: "off" } }, // #882 申込の線＝お客様の申込の書類（記入済みフォーム・本人確認／収入の書類）が届いた時（押下だけは申込前・竹内さんの決定 11/29）・決め KB 701730c4
+  { name: "COMPANY_FACT_RESIDENTIAL_ONLY", defaultStage: { kind: "off" } }, // #881 会社の事実: 住居用のみの取り扱い（店舗・事務所だけの物件は仲介しない・SOHO は探す・竹内さんの決定 11/29）・決め KB e2c104bf
+  { name: "COMPANY_FACT_VIEWING_AREA", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/01 23:50）: 会社の事実 内覧の対象エリア（大阪府の外は対象外・尼崎と三ノ宮は可）・決め KB a70e61e9
   { name: "COMPANY_FACT_WHERE_AGENCY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（D の A-3・cd0503c7）: 会社の事実 other_company_viewing を「どこの不動産に行けば・どこで申込すれば」にも当てる
   // 2026-11-29 作業員L（台帳 #870・作業員A の洗い出し）: 試験の候補なのに env だけで読んでいた L の7本（どれも === "on"＝既定 off・答えは1字も変えない）
   { name: "BRAIN_CLOSED_THANKS_NO_REPLY", defaultStage: { kind: "off" } }, // #573
@@ -119,12 +119,12 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PROMISE_DUE_WEEK_WORDS", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（#952）: 約束の期限の「週末まで」「来週中」を読む（画面からも読まれうる＝__switchStagedOn の口）
   { name: "PROMISE_KIND_WIDE3", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（#664 ①）: 約束の網の外だった「探させて頂きます」「候補に加えさせて」「御見積しお送り」
   { name: "PROMISE_PICKUP_NO_CHECK_CLOSE", defaultStage: { kind: "off" } }, // #78 確認の結果で探す約束を閉じない（12/02 L 2代目・竹内さんの決め）
-  { name: "PROMISE_ESTIMATE_KEEP_ALT", defaultStage: { kind: "off" } }, // #69 募集終了で見積の約束を閉じず別のお部屋として残す（12/02 L 2代目・竹内さんの決め）
+  { name: "PROMISE_ESTIMATE_KEEP_ALT", defaultStage: { kind: "off" } }, // #69 募集終了で見積の約束を閉じず別のお部屋として残す（12/02 L 2代目・竹内さんの決め）・決め KB 79a4695d
   { name: "PROMISE_CHECK_NO_SENT_CLOSE", defaultStage: { kind: "off" } }, // #856 確認の約束を物件の送付で閉じない（11/28 L）
   { name: "PROMISE_CALL_VIEW_FULFIL", defaultStage: { kind: "off" } },
   { name: "COMPANY_FACT_PAYMENT_TRANSFER_FIRST", defaultStage: { kind: "off" } },
-  { name: "REACTION_PASS_WIDE", defaultStage: { kind: "off" } },
-  { name: "LEDGER_ESTIMATE_DECL_WIDE", defaultStage: { kind: "off" } },
+  { name: "REACTION_PASS_WIDE", defaultStage: { kind: "off" } }, // 決め KB f86ec2de
+  { name: "LEDGER_ESTIMATE_DECL_WIDE", defaultStage: { kind: "off" } }, // 決め KB 30deb9fb
   { name: "PROMISE_DUE_SOON_TODO", defaultStage: { kind: "off" } }, // 2026-11-30 作業員L（#664 ⑤）期限が近い約束をやることリストに
   { name: "BRAIN_FRESH_STABLE_ORDER", defaultStage: { kind: "off" } },
   { name: "BRAIN_RAG_EXAMPLES", defaultStage: { kind: "off" } },
