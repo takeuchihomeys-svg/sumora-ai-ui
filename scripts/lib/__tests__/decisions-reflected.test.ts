@@ -45,6 +45,7 @@ t("語がばらばらのファイル → 作っていない", classifyDecision(d
   t("登録の説明でつなぐ: 他の証拠が無い → 止めたまま", classifyDecision(d({ title }), base({ switchesByTerms: () => ["PROMISE_ESTIMATE_KEEP_ALT"], switchState: () => "off" })).status === "built_off");
   t("登録の説明でつなぐ: 言い回しがコードにある → 入っている（つなぎより先）", classifyDecision(d({ title, text: "「御見積書を別のお部屋でお送りします」" }), base({ switchesByTerms: () => ["PROMISE_ESTIMATE_KEEP_ALT"], switchState: () => "off", phraseInCode: () => true })).status === "in");
 }
+t("既定 on の形（三項で off だけ止める）", defaultOnInCode("CHECK_ORDER_TABLE", 'const v = String(process.env.CHECK_ORDER_TABLE ?? "").trim().toLowerCase();\n  // 既定 on\n  return v === "shadow" ? "shadow" : v === "off" ? "off" : "on";') && !defaultOnInCode("FOO_X", 'const v = String(env.FOO_X ?? "").trim(); return v === "on" ? "on" : "off";'));
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);
 

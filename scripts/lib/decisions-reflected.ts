@@ -124,7 +124,9 @@ export function id8sIn(code: string): Set<string> {
 
 /** 既定 on の形（「(env.X ?? "")...!== "off"」・scripts/audit-off-switch-inventory.ts と同じ。あちらは取り込むと動くので写す） */
 export function defaultOnInCode(name: string, code: string): boolean {
-  return new RegExp(`${name}\\s*\\?\\?\\s*""\\)[^\\n]{0,60}!==\\s*"off"`).test(code);
+  return new RegExp(`${name}\\s*\\?\\?\\s*""\\)[^\\n]{0,60}!==\\s*"off"`).test(code)
+    // 12/07 作業員C: 「v === "off" ? "off" : "on"」で既定 on の形（CHECK_ORDER_TABLE・CONDUCTOR_ALLOCATION を off と取り違えた）
+    || new RegExp(`${name}\\s*\\?\\?\\s*""\\)[\\s\\S]{0,300}?===\\s*"off"\\s*\\?\\s*"off"\\s*:\\s*"on"`).test(code);
 }
 
 /** 2つの決めの近さ（embedding の cos）。食い違いの候補の線 */
