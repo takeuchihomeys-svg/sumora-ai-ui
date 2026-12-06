@@ -1,6 +1,6 @@
 // 竹内さんの決めが本番に入っているかの分け方（2026-12-06 作業員C）
 // 実行: npx tsx scripts/lib/__tests__/decisions-reflected.test.ts
-import { classifyDecision, switchesIn, maskNames, quotedPhrases, defaultOnInCode, worthOrder, type Ctx, type Decision } from "../decisions-reflected";
+import { classifyDecision, switchesIn, maskNames, quotedPhrases, defaultOnInCode, worthOrder, type Ctx, type Decision, keyTerms, termsCoOccur } from "../decisions-reflected";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, extra: unknown = "") => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`, extra); } };
 const base = (over: Partial<Ctx> = {}): Ctx => ({ switchState: () => "absent", ledgerOf: () => [], kbIdCitedInCode: () => false, fileExists: () => false, phraseInCode: () => false, ...over });
@@ -23,5 +23,15 @@ t("名前を伏せる（竹内さん・お客様は残す）", maskNames("慶次
 t("「」の言い回し（8字以上・名前を含む物は外す）", quotedPhrases("「お申込みいただければ押さえられます」「短い」「未桜さんの件について」").join() === "お申込みいただければ押さえられます");
 t("既定 on の形", defaultOnInCode("FOO_BAR", '(env.FOO_BAR ?? "").trim().toLowerCase() !== "off"') && !defaultOnInCode("FOO_BAR", '(env.FOO_BAR ?? "").trim().toLowerCase() === "on"'));
 t("値打ちの順: P0→P1→新しい順", [d({ key: "a", priority: 1, createdAt: "2026-10-01" }), d({ key: "b", priority: 0 }), d({ key: "c", priority: 1, createdAt: "2026-12-01" })].sort(worthOrder).map((x) => x.key).join() === "b,c,a");
+// 12/06 夜の初回の実物で混ざった3つ
+t("入れないの決め＋スイッチ off → 入っている（決めどおり）", classifyDecision(d({ title: "【決定】内覧前の挨拶に物件名と待ち合わせ場所の1行は入れない（決定 No.18 を取りやめ）", text: "VIEWING_BEFORE_DETAIL" }), base({ switchState: () => "off" })).status === "in");
+t("入れないの決め＋スイッチ on → 迷う（食い違いかも）", classifyDecision(d({ title: "【決定】〇〇は入れない", text: "VIEWING_BEFORE_DETAIL" }), base({ switchState: () => "on" })).status === "unsure");
+t("今は作らないの決め・何も無い → 入っている", classifyDecision(d({ title: "【決定】難しい番だけ Claude が道具で調べる形は今は作らない" }), base()).status === "in");
+t("条件付きの「入れない時」は作らないの決めにしない", classifyDecision(d({ title: "物件名を入れない時は確かめる", text: "FOO_BAR_X" }), base({ switchState: () => "off" })).status === "built_off");
+t("試験の回し方の決め → 考え方・運用", classifyDecision(d({ src: "memory", title: "feedback-exam-waste-cut（12/05 竹内さん「試験の仕組みなおして、むだな費用削減する」" }), base()).status === "principle");
+t("試験の正解の答え → 迷う", classifyDecision(d({ src: "question", title: "正解: 試験 q158（お礼・了承だけ）の正解はどれ？" }), base()).status === "unsure");
+t("題の中身の語（ありふれた語を外す・金額を拾う）", keyTerms("【決定】仲介手数料 2,980円はスモラの決まり").join() === "仲介手数料,2,980円,スモラ", keyTerms("【決定】仲介手数料 2,980円はスモラの決まり").join());
+t("語が1つのファイルにそろう → 迷う", classifyDecision(d({ title: "【決定】引越し業者は会社として紹介していない" }), base({ termsInCode: (w) => termsCoOccur(w, ["app/lib/company-facts.ts\n引越し業者は会社として紹介していません"]) })).status === "unsure");
+t("語がばらばらのファイル → 作っていない", classifyDecision(d({ title: "【決定】火災保険は管理会社で確かめる" }), base({ termsInCode: (w) => termsCoOccur(w, ["a\n火災保険", "b\n管理会社"]) })).status === "not_built");
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);

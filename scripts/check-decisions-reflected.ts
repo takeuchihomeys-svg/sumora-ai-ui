@@ -12,7 +12,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
-import { defaultOnInCode, classifyDecision, worthOrder, maskNames, id8sIn, cosine, STATUS_JA, type Decision, type LedgerRow, type SwitchState, type Verdict, type Status } from "./lib/decisions-reflected";
+import { defaultOnInCode, termsCoOccur, keyTerms, classifyDecision, worthOrder, maskNames, id8sIn, cosine, STATUS_JA, type Decision, type LedgerRow, type SwitchState, type Verdict, type Status } from "./lib/decisions-reflected";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -26,7 +26,7 @@ function codeText(): string {
     for (const f of readdirSync(d)) {
       if (f === "node_modules" || f.startsWith(".") || f === "__tests__") continue;
       const p = join(d, f); const st = statSync(p);
-      if (st.isDirectory()) walk(p); else if (/\.(ts|tsx|js)$/.test(f)) out += readFileSync(p, "utf8") + "\n";
+      if (st.isDirectory()) walk(p); else if (/\.(ts|tsx|js)$/.test(f)) out += `␞${p.replace(/\\/g, "/")}\n` + readFileSync(p, "utf8") + "\n";
     }
   };
   for (const d of ["app", "scripts/lib", "chrome-extension"]) { try { walk(d); } catch { /* 無い */ } }
@@ -102,20 +102,53 @@ export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts
     stateCache.set(name, s);
     return s;
   };
-  const ledgerOf = (d: Decision, switches: string[]): LedgerRow[] => ledger.filter((w) =>
+  // 決めの本文の「work_items #962」「台帳 #222」も同じ決めの行（12/06 夜: kb_ids の無い台帳の行が拾えず「作っていない」に出た）
+  const ledgerIdsIn = (d: Decision): Set<number> => new Set([...`${d.text}\n${d.appliedTo ?? ""}`.matchAll(/(?:work_items|台帳)\s*#(\d{2,5})/g)].map((m) => Number(m[1])));
+  const ledgerOf = (d: Decision, switches: string[]): LedgerRow[] => { const named = ledgerIdsIn(d); return ledger.filter((w) =>
+    named.has(w.id) ||
     (d.kbId && (w.kb_ids ?? []).some((k) => k === d.kbId || d.kbId!.startsWith(k) || k.startsWith(d.kbId!.slice(0, 8))))
     || (w.switch_name && switches.includes(w.switch_name))
-    || (d.kbId && w.title.includes(d.kbId.slice(0, 8))));
+    || (d.kbId && w.title.includes(d.kbId.slice(0, 8)))); };
   const normCode = code.normalize("NFKC");
-  const ctx = { switchState, ledgerOf, kbIdCitedInCode: (id8: string) => ids.has(id8), fileExists: (p: string) => existsSync(p), phraseInCode: (ph: string) => ph.length >= 8 && normCode.includes(ph) };
+  const codeFiles = normCode.split("␞");
+  const ctx = { switchState, ledgerOf, kbIdCitedInCode: (id8: string) => ids.has(id8), fileExists: (p: string) => existsSync(p), phraseInCode: (ph: string) => ph.length >= 8 && normCode.includes(ph), termsInCode: (t: string[]) => termsCoOccur(t, codeFiles) };
 
   const res = decisions.map((d) => ({ d, v: classifyDecision(d, ctx) }));
+  const usage = { calls: 0, usd: 0 };
+  // 迷う物だけ DeepSeek に「このコードの抜き出しで決めが入っているか」を聞く（--llm・上限 capUsd の半分まで）。
+  // 12/06 夜の初回: 語の線を足したら「作っていない」144→16、代わりに迷うが 47→168 に増えた → 迷うを読んで in／not_built に戻す
+  if (o.llm) {
+    const { callDeepSeek } = await import("../app/lib/vision-alt-provider");
+    const { altPriceOf } = await import("../app/lib/llm-price");
+    const cap = (o.capUsd ?? 0.3) / 2;
+    const snippets = (terms: string[]): string => {
+      let best = "", bestN = 0;
+      for (const f of codeFiles) { const n = terms.filter((w) => f.includes(w)).length; if (n > bestN) { bestN = n; best = f; } }
+      if (!bestN) return "";
+      const out: string[] = [best.split("\n")[0].trim()];
+      for (const w of terms) { const i = best.indexOf(w); if (i >= 0) out.push(best.slice(Math.max(0, i - 160), i + 240).replace(/\s+/g, " ")); if (out.length >= 4) break; }
+      return out.join("\n…\n");
+    };
+    for (const x of res.filter((r) => r.v.status === "unsure").sort((a, b) => worthOrder(a.d, b.d))) {
+      if (usage.usd >= cap) break;
+      const code = snippets(keyTerms(x.d.title)).replace(/\\/g, "／");
+      if (!code) continue;
+      const prompt = `竹内さんの決め:\n${maskNames(`${x.d.title}\n${x.d.text}`).slice(0, 700)}\n\nコードの抜き出し:\n${code.slice(0, 1600)}\n\nこの決めは、このコード（指示文・材料の文・計算）に入っているか。1語だけ: 入っている／入っていない／分からない`;
+      const r = await callDeepSeek("あなたはコードの点検係。答えは1語だけ。", prompt, { thinking: false, temperature: 0, maxTokens: 8, timeoutMs: 30_000 });
+      usage.calls++;
+      if (!r) continue;
+      const p = altPriceOf(r.model || "deepseek"); if (p) usage.usd += ((r.usage.input - r.usage.cacheHit) * p.in + r.usage.cacheHit * p.read + r.usage.output * p.out) / 1e6;
+      const a = r.text.trim();
+      if (/^入っている/.test(a)) x.v = { ...x.v, status: "in", why: `DeepSeek が入っていると読んだ（${code.split("\n")[0].slice(0, 60)}）` };
+      // 「入っていない」は抜き出しが短いと言い過ぎる（12/06 夜: 会社の事実に入っている引越し業者・2,980円も入っていないと答えた）→ 迷うのまま残す
+      else if (/入っていない/.test(a)) x.v = { ...x.v, why: `DeepSeek が入っていないと読んだ（近いコード ${code.split("\n")[0].slice(0, 60)}）` };
+    }
+  }
   const zero = (): Record<Status, number> => ({ in: 0, built_off: 0, in_ledger: 0, principle: 0, unsure: 0, not_built: 0 });
   const byStatus = zero(); const bySrc: Record<string, Record<Status, number>> = {};
   for (const { d, v } of res) { byStatus[v.status]++; (bySrc[d.src] ??= zero())[v.status]++; }
   const pick = (s: Status) => res.filter((x) => x.v.status === s).sort((a, b) => worthOrder(a.d, b.d));
 
-  const usage = { calls: 0, usd: 0 };
   const conflicts: DecisionsReflected["conflicts"] = [];
   if (o.conflicts) {
     type E = { id: string; title: string; embedding: string | null };
