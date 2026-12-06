@@ -71,6 +71,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "UPTAKE_TO_AIX_DESK", defaultStage: { kind: "off" } }, // 訴求の持つ→使う: 直前のこちらの送信の受け取られ方を AIX の統括の状況のまとめへ事実の1行で（統括役の決め 11/30）
   { name: "BRAIN_CHECK_PROMISE_FLOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（確認の約束の後の流れの材料（悪化0 3回）・globalThis.__switchStagedOn の口）
   { name: "AIX_BOUNDARY_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（隣り合う AIX の境目の1行（悪化0 2回）・globalThis.__switchStagedOn の口）
+  { name: "LEDGER_AWAIT_CUSTOMER_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員C（台帳 #976）: お客様の材料待ちの確認の約束を台帳に開く（期日は材料が届いた時から）
   { name: "BRAIN_RULE6_OPEN_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（旧のルール⑥の差し替え（悪化0 2回・指示文＝全部の番）・globalThis.__switchStagedOn の口）
   { name: "BRAIN_PICKUP_PROMISE_FLOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（ピックアップの約束の後の流れの材料（悪化0 1回）・globalThis.__switchStagedOn の口）
   { name: "STATION_OURS_SPLIT_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: 駅×前の通の種類（v4）で7割以上で決まる組の記録の1行（BRANCH_SPLIT_LINE と同じ形・表は今夜の数の後）

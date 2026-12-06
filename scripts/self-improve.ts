@@ -24,6 +24,8 @@ import { CONDUCTOR_DUTY, conductorDutyOf, conductorDutySummary, conductorDutyGap
 import { checkConductor, CAUSE_JA, type Cause } from "./check-conductor";
 import { checkFoundation } from "./check-foundation";
 import { checkStale } from "./check-stale";
+import { checkDecisionsReflected, decisionsMorningLines } from "./check-decisions-reflected";
+import { maskNames } from "./lib/decisions-reflected";
 import { checkWindows, isNightJst } from "./check-windows";
 import { isWindowGap } from "./lib/read-windows";
 import { checkCountVerified } from "./check-count-verified";
@@ -386,6 +388,17 @@ async function main() {
       lines.push(`### 芯: 主な道の外から来る物（分野 ${op.length}・穴 ${og.length}・線 10% 以上かつ3件）`, ...op.map((o) => `- ${isOffPathGap(o) ? "穴" : "　"}｜${o.label}｜${o.off}/${o.n}＝${o.rate ?? "—"}%｜${o.owner}`));
       for (const o of og) { coreFix.push(`主な道の外から来る: ${o.label}（${o.rate}%）→ ${currentOwnerOf(o.owner)}`); ledger.push({ title: `主な道の外から来る: ${o.label}`, owner: o.owner, next: `check-off-path（穴の型⑤）: ${o.off}/${o.n}（${o.rate}%）・${o.why}${o.note ? `・${o.note}` : ""}・会話 ${o.convs.slice(0, 5).join(",")}・なぜ主な道を通らないかを実物で確かめる（台帳 #505）` }); }
     }
+    // 2026-12-06 作業員C（竹内さん 12/06 夜「打ち合わせしたけど反映されていない土台がもっとあるはず…仕組み化する」）: 決めたのに入っていない
+    //   （check-decisions-reflected・決まった計算・LLM なし・記録だけ＝台帳は書かない）。設計知見を全部読むので夜（JST 22〜9時）の回だけ
+    if (isNightJst(now)) {
+      // 12/06 夜 統括役の決め: 迷うだけ DeepSeek に読ませる（1回 約 $0.01・「入っていない」は採らない）
+      const dr = await checkDecisionsReflected(sb, { llm: true, capUsd: 0.1 }).catch(() => null);
+      if (dr) {
+        coreRows.push({ metric: "core:decision_not_built", value: dr.byStatus.not_built, n: dr.n }, { metric: "core:decision_built_off", value: dr.byStatus.built_off, n: dr.n }, { metric: "core:decision_unsure", value: dr.byStatus.unsure, n: dr.n });
+        lines.push(...decisionsMorningLines(dr, 10));
+        for (const x of dr.notBuilt.slice(0, 3)) coreFix.push(`決めたのに入っていない: ${maskNames(x.d.title).slice(0, 50)} → 統括役が割り振る`);
+      }
+    } else lines.push("### 芯: 決めたのに入っていない（昼は回さない・夜の回で書く）");
     // 芯 ② 細分化が足りない（owner-feedback-check の not_subdivided・ファイルと設計知見の札だけ）: 数は穴の項目の合計（少ないほど良い）
     const sd = (await runChecks(["not_subdivided"], 1).catch(() => []))[0];
     if (sd) {
