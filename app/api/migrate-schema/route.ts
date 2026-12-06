@@ -6315,6 +6315,11 @@ CREATE INDEX IF NOT EXISTS idx_shadow_brain_runs_switch_at ON shadow_brain_runs(
 CREATE INDEX IF NOT EXISTS idx_shadow_brain_runs_turn ON shadow_brain_runs(conversation_id, analyzed_msg_ts);
 CREATE INDEX IF NOT EXISTS idx_shadow_brain_runs_at ON shadow_brain_runs(created_at DESC);
 ALTER TABLE shadow_brain_runs ENABLE ROW LEVEL SECURITY;
+-- 2026-12-06 21時台 作業員A（竹内さんの決め「影の比べを DeepSeek で回す」・BRAIN_SHADOW_PROVIDER 既定 off）: 行の provider（claude＝本番の Claude の off と比べる・deepseek＝off と on の両方を DeepSeek で）と、段上げの前の Claude の確かめ（pending／pass／fail）
+ALTER TABLE shadow_brain_runs ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'claude';
+ALTER TABLE shadow_targets ADD COLUMN IF NOT EXISTS claude_check TEXT;
+ALTER TABLE shadow_targets ADD COLUMN IF NOT EXISTS claude_check_at TIMESTAMPTZ;
+ALTER TABLE shadow_targets ADD COLUMN IF NOT EXISTS claude_check_note TEXT;
 -- スキーマキャッシュ再読込（新カラム追加後に必須・末尾で再実行）
 SELECT pg_notify('pgrst', 'reload schema');
 

@@ -13,7 +13,10 @@ import { stageOn, loadRolloutOverrides, lastKnownOverrides, rolloutStaleOk, type
 
 type Env = Record<string, string | undefined>;
 export type SwitchStageCtx = { conversationId: string | null; overrides: RolloutOverride[]; loadedAt: number; fellBack: boolean };
-const als = new AsyncLocalStorage<SwitchStageCtx>();
+// 2026-12-06 作業員A（影の比べの DeepSeek・BRAIN_SHADOW_PROVIDER）: 入れ物は globalThis に1つだけ置く。fetch の包み（instrumentation）とルートが別の束になると、
+//   モジュールごとの new では包みの側が影の印を読めず「静かに壊れる」（deepseek-scope.ts と同じ形）。中身・読み方は今までと同じ
+const ALS_KEY = "__sumoraSwitchStageAls";
+const als: AsyncLocalStorage<SwitchStageCtx> = ((globalThis as unknown as Record<string, AsyncLocalStorage<SwitchStageCtx> | undefined>)[ALS_KEY] ??= new AsyncLocalStorage<SwitchStageCtx>());
 export const PREPARE_TIMEOUT_MS = 300;
 /** 冷えた起動の1回目だけの待ち（ROLLOUT_STALE_OK=on の時・2026-12-03 作業員D）。手元の実測で冷えた表の読みは 0.4〜1.2秒 */
 export const COLD_PREPARE_TIMEOUT_MS = 1500;
@@ -100,6 +103,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BROUGHT_CHECK_PENDING_BRANCH", defaultStage: { kind: "off" } }, // #657 持ち込みの物件の確認を約束して結果がまだの番は地図の分かれ道「他社物件の持ち込み」（q452・q453）
   { name: "AIX_USAGE_CONTEXT_LINE", defaultStage: { kind: "off" } }, // #688 今の番と同じ状況で竹内さんがどう動いたか（AIX の種類ごとの使い方の表から・記録の1行）
   { name: "PRORATED_RENT_LINE", defaultStage: { kind: "off" } }, // #882 ③ 日割を聞いた番に（家賃＋管理費）÷その月の日数の1日あたりを1行（竹内さんの決定 955299ea）
+  { name: "BRAIN_SHADOW_PROVIDER", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（竹内さんの決め 12/06 21時台「影の比べを DeepSeek で回す」）: on の会話は影の off と on の両方を DeepSeek で作り直して比べる（本番の Claude の off とは比べない・伏せてから渡す・off は今の Claude 片側の形）
   { name: "BRAIN_SHADOW_COMPARE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（竹内さんの決め「本番の会話で影の比べ」）: 本番の判断の後ろで shadow_targets の直し1つを on にした判断を裏で作り記録だけ（書き込まない・1日 $3）
   { name: "PRORATED_TARGET_WIDE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（統括役の頼み・#882 ③ の届き・本番の日割の問い 18通で1行 0）: 部屋が決まらない時は直前の送付の1部屋・月が無い時は登録の入居時期（決まった計算）
   { name: "WRITER_PRORATED_RENT", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#882 の棚卸し）: 日割の1行（PRORATED_RENT_LINE と同じ計算）を返信の書き手の注記と資料の値の裏付けにも渡す（PRORATED_RENT_LINE も on の時だけ・印 writer_prorated_rent）
@@ -256,7 +260,10 @@ export const STAGE_OFF: Stage = { kind: "off" };
 //   影の回し（brain-shadow-server）は同じ入れ物に shadow を付けて analyzeConversation を回す。
 //   readOnly: その流れの DB の書き込みを止める（supabase-server の fetch の包みが globalThis.__brainShadowReadOnly を読む）
 //   preflight: ブレインを呼ぶ前の材料の印だけ取って止める（brain-core の [preflight-marks] の所）
-export type BrainShadowCtx = { readOnly: boolean; preflight: boolean; marks?: string[] };
+//   provider: "deepseek" の流れは、fetch の包み（llm-alt-provider）が Claude 宛ての呼び出しを全部 DeepSeek に回す（伏せてから・Claude には戻さない）。
+//     ds は包みが数える: routed＝DeepSeek に回した数・usd＝その費用（混雑時は2倍・llm-price.altUsageUsd）・stops＝個人の値で止めた理由・errors＝DeepSeek の失敗
+export type BrainShadowDsNote = { routed: number; usd: number; stops: string[]; errors: string[]; names?: string[] };
+export type BrainShadowCtx = { readOnly: boolean; preflight: boolean; marks?: string[]; provider?: "deepseek" | null; ds?: BrainShadowDsNote; names?: string[] };
 export class BrainShadowPreflightStop extends Error { constructor(public readonly marks: string[]) { super("[brain-shadow] preflight stop"); } }
 export function brainShadowNow(): BrainShadowCtx | null { return (als.getStore() as (SwitchStageCtx & { shadow?: BrainShadowCtx }) | undefined)?.shadow ?? null; }
 /** brain-core の材料の印の所で1行: 影の下見の回しなら印を持って止める（本番・試験では何もしない） */
@@ -269,3 +276,10 @@ export function brainShadowPreflightStop(marks: Record<string, number>): void {
 }
 (globalThis as { __brainShadowReadOnly?: () => boolean }).__brainShadowReadOnly = () => !!brainShadowNow()?.readOnly;
 (globalThis as { __brainShadowPreflightStop?: typeof brainShadowPreflightStop }).__brainShadowPreflightStop = brainShadowPreflightStop;
+/** 影の DeepSeek の流れか（fetch の包み・willRouteAlt が globalThis.__brainShadowDeepseek で読む）。本番・試験・Claude 片側の影は null */
+export function brainShadowDeepseekNow(): BrainShadowDsNote | null {
+  const s = brainShadowNow();
+  if (!s || s.provider !== "deepseek") return null;
+  return (s.ds ??= { routed: 0, usd: 0, stops: [], errors: [], names: s.names ?? [] });
+}
+(globalThis as { __brainShadowDeepseek?: typeof brainShadowDeepseekNow }).__brainShadowDeepseek = brainShadowDeepseekNow;

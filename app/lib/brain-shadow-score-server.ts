@@ -3,13 +3,13 @@
 //   番の窓が閉じた（evaluated_at がある）行だけ採点。3日たっても番が見つからない・閉じない行は unknown で閉じる。申込以降（verdict=out_of_scope）は unknown。
 //   決まり（符号・当たり・数の線）は brain-shadow.ts の1か所
 import { supabase } from "@/app/lib/supabase-server";
-import { staffActionsOf, outcomeOf, actionCodeOf, shadowVerdictOf, type ShadowVerdict } from "@/app/lib/brain-shadow";
+import { staffActionsOf, outcomeOf, actionCodeOf, shadowVerdictOf, shadowMorningLine, type ShadowVerdict } from "@/app/lib/brain-shadow";
 
 type RunRow = { id: number; created_at: string; conversation_id: string; analyzed_msg_ts: string | null; switch_name: string; marked: boolean; differs: boolean | null;
   off_action: string | null; off_reply_mode: string | null; off_check_pattern: string | null; on_action: string | null; on_reply_mode: string | null; on_check_pattern: string | null };
 type TurnRow = { conversation_id: string; brain_analyzed_msg_ts: string | null; customer_last_at: string | null; staff_aix: unknown; staff_texts: unknown; verdict: string | null; evaluated_at: string | null };
 
-export async function scoreShadowRuns(opt: { nowMs?: number; limit?: number } = {}): Promise<{ scored: number; waiting: number; verdicts: ShadowVerdict[] }> {
+export async function scoreShadowRuns(opt: { nowMs?: number; limit?: number } = {}): Promise<{ scored: number; waiting: number; verdicts: ShadowVerdict[]; lines: string[] }> {
   const nowMs = opt.nowMs ?? Date.now();
   const { data: runs } = await supabase.from("shadow_brain_runs").select("id, created_at, conversation_id, analyzed_msg_ts, switch_name, marked, differs, off_action, off_reply_mode, off_check_pattern, on_action, on_reply_mode, on_check_pattern")
     .is("scored_at", null).eq("marked", true).not("on_action", "is", null).order("created_at", { ascending: true }).limit(opt.limit ?? 300);
@@ -32,8 +32,12 @@ export async function scoreShadowRuns(opt: { nowMs?: number; limit?: number } = 
     scored++;
   }
   const since = new Date(nowMs - 7 * 86_400_000).toISOString();
-  const { data: wk } = await supabase.from("shadow_brain_runs").select("switch_name, differs, outcome, created_at").gte("created_at", since).eq("marked", true).limit(5000);
-  const verdicts = shadowVerdictOf((wk ?? []) as Array<{ switch_name: string; differs: boolean | null; outcome: string | null; created_at: string }>, nowMs);
+  const { data: wk } = await supabase.from("shadow_brain_runs").select("switch_name, differs, outcome, created_at, provider").gte("created_at", since).eq("marked", true).is("error", null).limit(5000);
+  const verdicts = shadowVerdictOf((wk ?? []) as Array<{ switch_name: string; differs: boolean | null; outcome: string | null; created_at: string; provider: string | null }>, nowMs);
+  // 2026-12-06 21時台 作業員A（BRAIN_SHADOW_PROVIDER）: 朝の段上げの1枚の行（DeepSeek の段上げの候補は「Claude の確かめ待ち」を出す・L2 が lines を貼る）
+  const { data: tgc } = await supabase.from("shadow_targets").select("switch_name, claude_check");
+  const checkOf = new Map(((tgc ?? []) as Array<{ switch_name: string; claude_check: string | null }>).map((t) => [t.switch_name, t.claude_check]));
+  const lines = verdicts.map((v) => shadowMorningLine(v, checkOf.get(v.switch_name) ?? null));
   console.log(JSON.stringify({ tag: "brain-shadow:score", scored, waiting, verdicts }));
-  return { scored, waiting, verdicts };
+  return { scored, waiting, verdicts, lines };
 }
