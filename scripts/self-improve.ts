@@ -450,13 +450,30 @@ async function main() {
       lines.push(`- 統括の学び: conductor_lessons の今の行 ${lc.error ? "読めない" : lc.count ?? 0}・読んだ番（7日・digest の ls）${lr.error ? "読めない" : `${lr.count ?? 0}/${lrAll.count ?? "—"}`}（#433）`);
       if (top) coreFix.push(`統括の判断: 外れの原因で一番多いのは「${CAUSE_JA[top[0] as Cause]}」${top[1]}番 → 問題の候補を作業員H（brain-exam-add）・教訓を作業員L（conductor_lessons）へ`);
     }
+    // 2026-12-07 作業員D（竹内さんの決定 12/07 その2「仕組みそのものを強化する仕組み」P1）: 芯「仕組みの点検」（流れ・無駄・質・毎朝の「仕組み:」の行・週の前後の比べ）。
+    //   書くのは --write の時だけ（台帳の行は1日1件ずつ・同じ鍵の開いた行があれば足さない）。止める SELF_IMPROVE_SYSTEM_CHECK=off
+    if ((process.env.SELF_IMPROVE_SYSTEM_CHECK ?? "on").toLowerCase() !== "off") {
+      try {
+        const { systemCheck } = await import("./lib/system-check");
+        const sc = await systemCheck(sb as never, { now, write: flag("write"), day: jstDay(now) });
+        lines.push(...sc.lines); coreFix.push(...sc.fix);
+      } catch (e) { lines.push(`### 芯: 仕組みの点検（止まった: ${String(e instanceof Error ? e.message : e).slice(0, 100)}）`); }
+    }
     // 芯 ⑤ 数ごとの地図と見込みの突き合わせ（2026-11-23 作業員P・台帳 #610・竹内さん「この予測と今の部分と次の部分を把握するように連携するように」）:
     //   木（数 → AIX の種類 → 場面 → 外れの型 → 原因）は夜に1日1回だけ作る（60日の重い読み）・昼は前の木を読む。葉の順位＝次の一手・穴・子の合計の食い違い・見込みの外れを要確認へ。
     //   止める: SELF_IMPROVE_MAP=off
     if ((process.env.SELF_IMPROVE_MAP ?? "on").toLowerCase() !== "off") {
+      // 2026-12-07 作業員D（竹内さんの決定 12/07・統括役の決め②）: 突き合わせの前に、見込みの無い on の直しへ見込みを自動で付ける（--write・JST 9〜22時は書かない・止める AUTO_FORECAST=off）
+      let afLines: string[] = [];
+      if ((process.env.AUTO_FORECAST ?? "on").toLowerCase() !== "off") {
+        try {
+          const [{ applyAutoForecasts }, { MARK_EXEMPT }, { writerMarkTable }] = await Promise.all([import("./lib/auto-forecast"), import("./audit-switch-marks"), import("./lib/exam-snapshot-need")]);
+          afLines = (await applyAutoForecasts(sb as never, { write: flag("write"), now, exempt: MARK_EXEMPT, writer: writerMarkTable() })).lines;
+        } catch (e) { afLines = [`- 見込みの自動: 止まった（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`]; }
+      }
       const mp = await mapDaily(sb, { now, write: flag("write"), night: isNightJst(now) }).catch((e) => { lines.push(`### 芯: 数ごとの地図（止まった: ${e instanceof Error ? e.message.slice(0, 120) : e}）`); return null; });
       if (mp) {
-        lines.push("### 芯: 数ごとの地図と見込みの突き合わせ（#610）", ...mp.lines);
+        lines.push("### 芯: 数ごとの地図と見込みの突き合わせ（#610）", ...afLines, ...mp.lines);
         coreFix.push(...mp.fix.slice(0, 8));
         mapQd.push(...mp.qd);
         // 2026-11-23 統括役: 1回に新しく足す地図の穴は上限まで（外れの多い順・初めての夜は5行・翌晩から残り＝holesMaxNew）。題で重ねる物は先に外して数える
