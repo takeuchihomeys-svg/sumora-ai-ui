@@ -1,6 +1,6 @@
 // 実行: npx tsx scripts/lib/__tests__/off-backlog.test.ts
 import assert from "node:assert/strict";
-import { classifyOff, hasName, nightProposal, offHeadline, proposalToNightPlan, recordOnlyLine, shadowStageLine, stopReasonOf, type OffCtx, type OffRow } from "../off-backlog";
+import { classifyOff, leafKeyOf, leafMissOf, leafOfTurn, worthOrderOff, hasName, nightProposal, offHeadline, proposalToNightPlan, recordOnlyLine, shadowStageLine, stopReasonOf, type OffCtx, type OffRow } from "../off-backlog";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -56,5 +56,23 @@ t("晩の口: 余地0・当て先なしは積まない・上限で止める・on
 t("先頭の1行", () => {
   assert.match(offHeadline({ remaining: 190, yesterday: 194, onLastNight: 3, queuedTonight: 5 }), /off 残り 190（前日 -4）・昨夜 on にした 3・今夜積んだ 5/);
   assert.match(offHeadline({ remaining: 194, yesterday: null, onLastNight: 0, queuedTonight: 0 }), /前日の数なし/);
+});
+t("葉と本番の外れ・受け持ち表", () => {
+  assert.equal(leafKeyOf({ node: "estimate", branch: "considering", sub1: null }), "estimate > considering");
+  const rp = [{ conv: "abcdefgh-1", at: "2026-12-01T10:30:00Z", node: "viewing_scheduled" }, { conv: "abcdefgh-1", at: "2026-12-03T10:30:00Z", node: "estimate" }];
+  assert.equal(leafOfTurn("abcdefgh", "2026-12-01T10:00:00Z", rp), "viewing_scheduled");
+  assert.equal(leafOfTurn("abcdefgh", "2026-12-01T11:00:00Z", rp), null);
+  const m = leafMissOf([{ source: "line_watch_miss", what: "本番の外れ estimate", count: 4 }, { source: "line_watch_miss", what: "細かくできる葉 estimate", count: 1 }, { source: "shadow_farther", what: "x", count: 9 }]);
+  assert.equal(m.get("estimate"), 5); assert.equal(m.size, 1);
+  const a = classifyOff(row({ id: 1, switch_name: "A_SW" }), ctx({ leavesOf: () => ["estimate"], leafMiss: m }));
+  const b = classifyOff(row({ id: 2, switch_name: "B_SW" }), ctx({ leavesOf: () => ["pickup"], leafMiss: m, effOf: () => ["q1", "q1b"] }));
+  assert.equal(a.prodMiss, 5); assert.equal(b.prodMiss, 0);
+  assert.deepEqual([b, a].sort(worthOrderOff).map((v) => v.row.id), [1, 2]);
+  const c = classifyOff(row({ id: 3, switch_name: "C_SW" }), ctx({ markOf: () => "c", inTable: () => false }));
+  const p = nightProposal([c], { day: "2026-12-07" });
+  assert.equal(p.shadow.length, 0); assert.deepEqual(p.tableFirst.map((x) => x.switch), ["C_SW"]);
+});
+t("目で確かめた分けが先", () => {
+  assert.equal(classifyOff(row({ switch_name: "L_SW" }), ctx({ recordOnlyInCode: () => true, verified: { L_SW: { kind: "shadow", why: "文が変わる" } } })).kind, "shadow");
 });
 console.log(`off-backlog ok ${ok}`);

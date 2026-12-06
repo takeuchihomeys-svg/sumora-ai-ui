@@ -14,6 +14,9 @@ import { BASELINE_DIR } from "./lib/brain-exam-baseline";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { targetMarkOf } from "./lib/exam-snapshot-need";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
+import { OWN_ROWS } from "../app/lib/conductor-ownership";
+import { CONDUCTOR_DUTY } from "./lib/conductor-duty";
+import { leafMissOf, leafOfTurn } from "./lib/off-backlog";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -39,7 +42,7 @@ function defaultOn(name: string, code: string): boolean {
 const jstDay = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
 
 export type OffBacklog = {
-  verdicts: OffVerdict[]; counts: Record<OffKind, number>; proposal: NightProposal; day: string;
+  verdicts: OffVerdict[]; counts: Record<OffKind, number>; proposal: NightProposal; day: string; leafSrc: { routeProgress: string | null; missLeaves: number };
   head: { remaining: number; yesterday: number | null; onLastNight: number; queuedTonight: number };
 };
 
@@ -77,9 +80,33 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
     }
   }
   const effOf = (sw: string) => [...new Set([...(sceneMap[sw]?.only ?? []), ...(pastOnly.get(sw) ?? [])])].slice(0, 8);
-  const spec = (() => { try { return JSON.parse(readFileSync("scripts/brain-exam/spec.json", "utf8")) as Array<{ id: string; type?: string; source?: string }>; } catch { return []; } })();
+  const spec = (() => { try { return JSON.parse(readFileSync("scripts/brain-exam/spec.json", "utf8")) as Array<{ id: string; type?: string; source?: string; conv?: string; at?: string }>; } catch { return []; } })();
+  // 2026-12-07 竹内さんの決定（KB b250ded1「改善の循環はブレインと連携させる」P1）: 値打ちをブレインの本番の外れにそろえる
+  //   葉＝効く問題の番を、晩の照らし（conductor-marks/route-progress-60d-<日>.json の最新）に結んだ葉。外れ＝L2 の subdivide-leaves.json（晩の費用0の仕事）の line_watch_miss
+  const marksDir = join(root, "conductor-marks");
+  const rpFile = (() => { try { return readdirSync(marksDir).filter((f) => /^route-progress-60d-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort().pop() ?? null; } catch { return null; } })();
+  const rp = (() => { try { return rpFile ? (JSON.parse(readFileSync(join(marksDir, rpFile), "utf8")) as Array<{ conv: string; at: string; node?: string | null; branch?: string | null; sub1?: string | null }>).filter((r) => r && r.conv && r.at) : []; } catch { return []; } })();
+  const specById = new Map(spec.map((p) => [p.id, p]));
+  const leafOfProblem = new Map<string, string | null>();
+  const leavesOf = (sw: string) => {
+    const out = new Set<string>();
+    for (const id of effOf(sw)) {
+      if (!leafOfProblem.has(id)) { const p = specById.get(id); leafOfProblem.set(id, p?.conv && p?.at ? leafOfTurn(p.conv, p.at, rp) : null); }
+      const l = leafOfProblem.get(id); if (l) out.add(l);
+    }
+    return [...out];
+  };
+  const missRaw = (() => { try { return leafMissOf((JSON.parse(readFileSync(join(root, "subdivide-leaves.json"), "utf8")) as { gaps?: Array<{ source?: string; what?: string; count?: number }> }).gaps ?? []); } catch { return new Map<string, number>(); } })();
+  // gap の what は 60字で切れる → 切れた鍵は頭の一致で当てる
+  const leafMiss = new Map<string, number>();
+  for (const l of new Set([...rp].map((r) => [r.node, r.branch, r.sub1].filter(Boolean).join(" > ")))) {
+    const n = missRaw.get(l) ?? [...missRaw].find(([k]) => k.length >= 40 && l.startsWith(k))?.[1];
+    if (n) leafMiss.set(l, n);
+  }
+  const inTable = (sw: string) => { const mk = targetMarkOf(sw); return OWN_ROWS.some((r) => hasName(r.name, sw) || (!!mk && r.mark === mk)) || CONDUCTOR_DUTY.some((d) => ((d as { parts?: readonly string[] }).parts ?? []).includes(sw)); };
   const off = loadOffPass(BASELINE_DIR, now);
-  const verdicts = ((rows ?? []) as OffRow[]).map((r) => classifyOff(r, { isOn, recordOnlyInCode, shadowStageInCode, markOf: targetMarkOf, effOf, off, spec })).sort(worthOrderOff);
+  const verified = (() => { try { const j = JSON.parse(readFileSync("scripts/lib/off-backlog-verified.json", "utf8")) as Record<string, unknown>; delete j._note; return j as Record<string, { kind: "record_only" | "shadow"; why: string }>; } catch { return {}; } })();
+  const verdicts = ((rows ?? []) as OffRow[]).map((r) => classifyOff(r, { isOn, recordOnlyInCode, shadowStageInCode, verified, markOf: targetMarkOf, effOf, off, spec, leavesOf, leafMiss, inTable })).sort(worthOrderOff);
   const counts = { stop: 0, record_only: 0, shadow: 0, needs_exam: 0, already_on: 0, no_switch: 0 } as Record<OffKind, number>;
   for (const v of verdicts) counts[v.kind]++;
   const day = jstDay(now);
@@ -89,7 +116,18 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
   const { data: prev } = await sb.from("quality_daily").select("day,value").eq("metric", "core:off_backlog").lt("day", day).order("day", { ascending: false }).limit(1);
   const yesterday = (prev?.[0] as { value?: number } | undefined)?.value ?? null;
   const since = new Date(now - 24 * 3_600_000).toISOString();
-  const { count: onLastNight } = await sb.from("work_items").select("id", { count: "exact", head: true }).in("stage", ["on", "done"]).not("switch_name", "is", null).gte("updated_at", since);
+  // 2026-12-07 統括役の決め⑥: 「昨夜 on にした数」は段の変化で数える（updated_at は他の欄の書き換えでも動く）。
+  //   ① 台帳の段の記録 work_item_events（kind=stage・from≠to・to が on／done・スイッチのある行）② 段の表 rollout_overrides の all／on で updated_at が24時間の内。スイッチの名前で重ねない
+  const onSw = new Set<string>();
+  const { data: ev } = await sb.from("work_item_events").select("item_id,from_stage,to_stage").eq("kind", "stage").in("to_stage", ["on", "done"]).gte("at", since).limit(2000);
+  const evIds = [...new Set(((ev ?? []) as Array<{ item_id: number; from_stage: string | null; to_stage: string }>).filter((e) => e.from_stage !== e.to_stage && e.from_stage !== "on" && e.from_stage !== "done").map((e) => e.item_id))];
+  if (evIds.length) {
+    const { data: wi } = await sb.from("work_items").select("id,switch_name").in("id", evIds).not("switch_name", "is", null);
+    for (const w of (wi ?? []) as Array<{ switch_name: string }>) onSw.add(w.switch_name.trim());
+  }
+  const { data: ovNew } = await sb.from("rollout_overrides").select("switch_name,stage").in("stage", ["all", "on"]).gte("updated_at", since);
+  for (const o of (ovNew ?? []) as Array<{ switch_name: string }>) onSw.add(o.switch_name.trim());
+  const onLastNight = onSw.size;
   let queuedTonight = 0;
   for (const sub of ["done", "."]) {
     let fs: string[] = []; try { fs = readdirSync(join(qdir, sub)).filter((f) => /\.json(?:\.claimed)?$/.test(f)); } catch { continue; }
@@ -101,7 +139,7 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
       } catch { /* 読めない */ }
     }
   }
-  return { verdicts, counts, proposal, day, head: { remaining: verdicts.length, yesterday, onLastNight: onLastNight ?? 0, queuedTonight } };
+  return { verdicts, counts, proposal, day, leafSrc: { routeProgress: rpFile, missLeaves: missRaw.size }, head: { remaining: verdicts.length, yesterday, onLastNight: onLastNight ?? 0, queuedTonight } };
 }
 
 export function offBacklogLines(r: OffBacklog, top = 10): string[] {
@@ -112,9 +150,11 @@ export function offBacklogLines(r: OffBacklog, top = 10): string[] {
   for (const k of ["record_only", "shadow", "needs_exam", "stop", "already_on"] as OffKind[]) {
     const vs = r.verdicts.filter((v) => v.kind === k).slice(0, top);
     if (!vs.length) continue;
-    out.push(`- ${OFF_KIND_JA[k]}（上位 ${vs.length}）: ${vs.map((v) => `#${v.row.id} ${v.row.switch_name}${v.room ? `（余地 ${v.room}）` : ""}`).join("・")}`);
+    out.push(`- ${OFF_KIND_JA[k]}（上位 ${vs.length}）: ${vs.map((v) => `#${v.row.id} ${v.row.switch_name}${v.prodMiss || v.room ? `（${v.prodMiss ? `本番の外れ ${v.prodMiss}・` : ""}余地 ${v.room}）` : ""}${v.inTable ? "" : "［表に無い］"}`).join("・")}`);
   }
   const p = r.proposal;
+  out.push(`- 値打ちの元: 本番の外れのある葉 ${r.leafSrc.missLeaves}（subdivide-leaves.json${r.leafSrc.missLeaves ? "" : " が無い→試験の余地だけで並べた"}）・照らし ${r.leafSrc.routeProgress ?? "無し"}`);
+  if (p.tableFirst.length) out.push(`- 受け持ち表に行が無い（yuma／shadow に上げない・先に表へ＝L2）${p.tableFirst.length}件: ${p.tableFirst.slice(0, 12).map((t) => `#${t.id} ${t.switch}`).join("・")}`);
   out.push(`- 今夜の口の案: yuma/shadow ${p.shadow.length}件・試験 ${p.exams.length}組（見込み $${p.usd} / 上限 $${p.capUsd}）・見送り ${p.skipped.length}（余地0・当て先なし・上限の外）`);
   return out;
 }
@@ -124,12 +164,12 @@ async function main() {
   const r = await runOffBacklog(sb, { capUsd: Number(arg("cap-usd", "8")), maxExams: Number(arg("max-exams", "6")) });
   console.log(offHeadline(r.head));
   console.log(offBacklogLines(r, Number(arg("top", "10"))).join("\n"));
-  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ counts: r.counts, head: r.head, proposal: r.proposal, verdicts: r.verdicts.map((v) => ({ id: v.row.id, switch: v.row.switch_name, kind: v.kind, why: v.why, mark: v.mark, eff: v.eff, room: v.room, weight: v.weight, worth: v.worth, title: v.row.title.slice(0, 80) })) }, null, 1));
+  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ counts: r.counts, head: r.head, leafSrc: r.leafSrc, proposal: r.proposal, verdicts: r.verdicts.map((v) => ({ id: v.row.id, switch: v.row.switch_name, kind: v.kind, why: v.why, mark: v.mark, eff: v.eff, leaves: v.leaves, prodMiss: v.prodMiss, inTable: v.inTable, room: v.room, weight: v.weight, worth: v.worth, title: v.row.title.slice(0, 80) })) }, null, 1));
   if (arg("md")) writeFileSync(arg("md"), [`# 作り終えて off のまま（${r.day}）`, offHeadline(r.head), "", ...offBacklogLines(r, 1000), "", "## 全行", ...r.verdicts.map((v) => `- ${OFF_KIND_JA[v.kind]}｜#${v.row.id} ${v.row.switch_name ?? "（名前なし）"}｜${v.why}${v.mark ? `｜印 ${v.mark}` : ""}${v.eff.length ? `｜問題 ${v.eff.join(",")}・余地 ${v.room}・値打ち ${v.worth}` : ""}`)].join("\n"));
   if (flag("write")) {
     const qdir = join(examCacheRoot(), "exam-queue");
     const f = join(qdir, `night-plan-proposal-${r.day}.json`);
-    writeFileSync(f, JSON.stringify({ ...proposalToNightPlan(r.proposal, r.day), shadow: r.proposal.shadow, skipped: r.proposal.skipped }, null, 1));
+    writeFileSync(f, JSON.stringify({ ...proposalToNightPlan(r.proposal, r.day), shadow: r.proposal.shadow, tableFirst: r.proposal.tableFirst, skipped: r.proposal.skipped }, null, 1));
     const { error } = await sb.from("quality_daily").upsert({ day: r.day, metric: "core:off_backlog", scope: "all", value: r.head.remaining, n: r.verdicts.length, source: "scripts/off-backlog.ts", detail: r.counts }, { onConflict: "day,metric,scope" });
     console.log(`書いた: ${f}${error ? `・quality_daily は書けず: ${error.message}` : "・quality_daily core:off_backlog"}`);
   }

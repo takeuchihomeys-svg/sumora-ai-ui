@@ -1,0 +1,17 @@
+{
+ "_note": "off の棚卸しで「記録だけ」の候補を目で確かめた結果（2026-12-07 作業員C・統括役の頼み）。record_only＝on にしても判断・文・費用が変わらない／shadow＝on で判断か文が変わる（影の比べの側）。分け方の自動の読みより先に当てる",
+ "BRAIN_DEPTH_V2": { "kind": "record_only", "why": "on は深さの記録（depthGateRecord・depthCostRecord）を meta に足すだけ・判断と費用は変えない（brain-depth.ts）" },
+ "CONDUCTOR_DEAL_FLOW_LINE": { "kind": "shadow", "why": "on で成約データの1行が入口の統括の材料に入る（brain-core 4374）" },
+ "AIX_CONTRACT_SITUATION": { "kind": "shadow", "why": "on で AIX の約束の欄に状況が入る（aix-brain-contract）。記録だけの行は別のスイッチ BRAIN_DIGEST_SITUATION の説明" },
+ "BRAIN_FLOW_SIGNALS": { "kind": "shadow", "why": "on で流れの合図がブレインの材料に入る（flow-signals）" },
+ "BRIEF_CARRY_TO_WRITER": { "kind": "shadow", "why": "on で指示書の欄（まだ答えていない要件）が書き手に渡る。記録だけは書き手の印の説明" },
+ "OUR_PARTS_PROMISE_WIDE": { "kind": "shadow", "why": "on で約束の網に 交渉・電話 を足す。記録だけは点検の印の説明" },
+ "CHECK_ORDER_GUIDE": { "kind": "shadow", "why": "on で確かめる順番の1行がブレインの材料に入る（brain-core 4131）" },
+ "BRAIN_DEMOTE_SEARCH_EXHAUSTED": { "kind": "shadow", "why": "on で弱い印の出し切りの上書きを止める（返信か AIX かが変わる）。記録だけは食い違いの記録の説明" },
+ "SEND_COMBO_TABLE": { "kind": "shadow", "why": "on で meta.send_combo を足し、統括の指示書の combine が読む（conductor-brief 221）＝書き手に届く恐れ" },
+ "LATENT_FIVE": { "kind": "shadow", "why": "on でブレインの JSON に欄が増え、文の統括（compose-sentence-plan 483）が読む" },
+ "BRAIN_READ_CANDIDATES": { "kind": "shadow", "why": "on でプロンプトに欄が増える（判断の欄は変えないがプロンプトが変わる）" },
+ "BRAIN_SEVEN_FIELDS": { "kind": "shadow", "why": "on で7つの欄を出させ、文の統括の設計図が読む" },
+ "CHECK_FORM_VACATING_HOLD": { "kind": "shadow", "why": "on で物件確認の AIX のお部屋抑えの締めの形が変わる（aix-brought-prefill）" },
+ "PROMISE_READ_UNIFIED": { "kind": "shadow", "why": "on で約束の読みを promise-read に寄せる（AIX の2通目・指示書・重点が変わる）" }
+}
