@@ -14,6 +14,8 @@ import { DRAFT_SKIP_STATUSES, AIX_SKIP_TYPES, firstReplyStateOrNull, staffHasEng
 import { loadPostApplyFacts, resolvePostApply, postApplyDraftSkip } from "@/app/lib/post-apply";
 import { MSG_SEP } from "@/app/lib/reply-context";
 import { staleDayDraftClearEnabled, isStaleRelativeDayDraft } from "@/app/lib/stale-day-draft";
+import { loadOverridesSafe, runWithSwitchStage } from "@/app/lib/switch-stage";
+import type { RolloutOverride } from "@/app/lib/rollout";
 import { jstDayStartMs } from "@/app/lib/jst-date";
 
 function getDb() {
@@ -71,7 +73,7 @@ function markerOf(c: { draft_pending_at?: string | null; updated_at?: string | n
 }
 
 /** 前の日（JST）に作った日の言い方入りの下書きを消す（ai_draft が読んだ時のままの時だけ・作り直しは②の取りこぼし救済） */
-async function clearStaleDayDrafts(db: ReturnType<typeof getDb>): Promise<number> {
+async function clearStaleDayDrafts(db: ReturnType<typeof getDb>, stage?: { overrides: RolloutOverride[] }): Promise<number> {
   const now = Date.now();
   const dayStart = new Date(jstDayStartMs(now)).toISOString();
   const { data, error } = await db.from("conversations")
@@ -87,6 +89,8 @@ async function clearStaleDayDrafts(db: ReturnType<typeof getDb>): Promise<number
   let n = 0;
   for (const c of (data ?? []) as Array<{ id: string; ai_draft: string | null; brain_analyzed_at: string | null; updated_at: string | null }>) {
     if (!isStaleRelativeDayDraft(c.ai_draft, c.brain_analyzed_at, now)) continue;
+    // 2026-12-06 作業員D: 会話ごとに段を読む（yuma・pct の段で会話 id で分かれる・off と all は今と同じ）
+    if (stage && !runWithSwitchStage({ conversationId: c.id, overrides: stage.overrides, loadedAt: 0, fellBack: false }, () => staleDayDraftClearEnabled())) continue;
     const { error: uErr, count } = await db.from("conversations").update({ ai_draft: null }, { count: "exact" }).eq("id", c.id).eq("ai_draft", c.ai_draft as string);
     if (uErr) { console.warn("[generate-pending-drafts] stale-day-draft clear:", c.id, uErr.message); continue; }
     if (count) { n++; console.log("[generate-pending-drafts] stale-day-draft cleared:", c.id); }
@@ -117,7 +121,12 @@ async function run() {
   const db = getDb();
   // 2026-10-28 竹内さん #4（愛実）: 前の日に作った「明日24日」「本日」の下書きは日が変わると意味が変わる → 消して、下の取りこぼし救済（②）で今日の日付で作り直す。
   //   何を送るか（当日の挨拶の AIX 等）は作り直しの時のブレインが決める（P0）。ここは古い下書きを出さないだけ。STALE_DAY_DRAFT_CLEAR=on（既定 off）
-  if (staleDayDraftClearEnabled()) await clearStaleDayDrafts(db).catch((e) => console.warn("[generate-pending-drafts] stale-day-draft:", String(e)));
+  // 2026-12-06 作業員D: 段階で読む（表に STALE_DAY_DRAFT_CLEAR の段がある時は会話ごとに読む・env の =on は今と同じ全部）
+  {
+    const ov = (await loadOverridesSafe()).rows;
+    const staged = ov.some((o) => o.switch_name === "STALE_DAY_DRAFT_CLEAR");
+    if (staleDayDraftClearEnabled() || staged) await clearStaleDayDrafts(db, staged ? { overrides: ov } : undefined).catch((e) => console.warn("[generate-pending-drafts] stale-day-draft:", String(e)));
+  }
   const threshold = new Date(Date.now() - 60 * 1000).toISOString();
   // 10分以上前のpendingは対象外（処理失敗した会話が毎分再処理され続けるのを防ぐ上限）
   const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();

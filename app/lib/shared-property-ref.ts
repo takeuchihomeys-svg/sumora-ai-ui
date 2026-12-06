@@ -1,3 +1,4 @@
+import { stagedOnGlobal } from "./staged-global";
 import { noteWriterMark } from "./writer-mark";
 // app/lib/shared-property-ref.ts
 // お客様が送ってきた物件の呼び方を「お送り頂きました物件（お部屋）」に揃える決定論の後処理（2026-09-12 竹内・YUYA 事例）。
@@ -36,7 +37,8 @@ function listingTokens(customerTurn: string): string[] {
 
 /** 2026-11-21 作業員G: 置き換えが語の途中から入る・ピックアップの約束の文を書き換える、を止める守り（既定 off） */
 export function sharedRefGuard1121On(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.SHARED_REF_GUARD_1121 ?? "").trim().toLowerCase() === "on";
+  // 2026-12-06 作業員D: 段階で読む（返信の番の入れ物の中で会話の段・既定 off・env の =on は今と同じ）
+  return stagedOnGlobal("SHARED_REF_GUARD_1121", env);
 }
 
 /** 呼び名に使われる一般的な描写（共有文に無くても「〇〇徒歩N分の物件」は物件の呼び名として不自然） */

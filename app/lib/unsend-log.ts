@@ -3,12 +3,16 @@
 //   本文は maskPII で伏せた頭40字だけ・申込以降の会話は残さない（呼ぶ側で status を渡す）。切替: UNSEND_LOG=on（既定 off）
 import { maskPII } from "./pii-mask";
 import { YUMA_CONVERSATION_ID } from "./test-conversations";
+import { stagedOnGlobal } from "./staged-global";
 
 type Env = Record<string, string | undefined>;
 /** 11/13 統括役: =yuma は YUMA の会話だけで書く（本番での確かめ用）・=on は全部の会話 */
 export const unsendLogOn = (env: Env = typeof process !== "undefined" ? process.env : {}, conversationId?: string | null) => {
   const v = (env.UNSEND_LOG ?? "").trim().toLowerCase();
-  return v === "on" || (v === "yuma" && !!conversationId && conversationId === YUMA_CONVERSATION_ID);
+  if (v === "on" || (v === "yuma" && !!conversationId && conversationId === YUMA_CONVERSATION_ID)) return true;
+  if (v) return false;
+  // 2026-12-06 作業員D: env に値が無い時は段階で読む（呼ぶ側が会話の入れ物の中で読む・既定 off）。env の =on／=yuma は今と同じ
+  return stagedOnGlobal("UNSEND_LOG", env);
 };
 export const UNSEND_KEEP_DAYS = 30;
 export const UNSEND_HEAD_CHARS = 40;

@@ -775,7 +775,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           try {
             const UL = await import("@/app/lib/unsend-log");
             const convU = (unsentMsg as { conversation_id?: string | null }).conversation_id ?? null;
-            if (UL.unsendLogOn(process.env, convU)) {
+            // 2026-12-06 作業員D: 会話の段で読む（UNSEND_LOG を yuma・pct で上げられる・env の =on／=yuma は今と同じ）
+            if (await (await import("@/app/lib/staged-conv-server")).withConversationStage(convU, () => UL.unsendLogOn(process.env, convU))) {
               const { data: cst } = convU ? await db.from("conversations").select("status").eq("id", convU).maybeSingle() : { data: null };
               const { isPostApplyStatus } = await import("@/app/lib/llm-alt-provider");
               const row = UL.unsendLogRow({ conversationId: convU, sender: (unsentMsg as { sender?: string | null }).sender ?? null, createdAt: (unsentMsg as { created_at?: string | null }).created_at ?? null, text: unsentText, postApply: isPostApplyStatus(((cst ?? {}) as { status?: string | null }).status ?? null) });
@@ -945,7 +946,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       continue;
     } else {
       // 2026-11-24 作業員A（#437・LINE_WEBHOOK_GAPS=on の時だけ）: 動画・音声・位置情報などを捨てずに「[動画]」等の1行で残す（スタンプと同じ道・下書きは作らない）
-      const ph = lineWebhookGapsOn() ? placeholderTextOf(msgType) : null;
+      // 2026-12-06 作業員D: 段階で読む（知らない種類の通の時だけ、その人の会話を引いて会話の段で読む＝yuma・pct で上げられる）
+      const ph0 = placeholderTextOf(msgType);
+      let gapsOn = lineWebhookGapsOn();
+      if (!gapsOn && ph0) {
+        const { data: gc } = await getDb().from("conversations").select("id").eq("line_user_id", userId).limit(1).maybeSingle();
+        const gid = (gc as { id?: string } | null)?.id ?? null;
+        if (gid) gapsOn = await (await import("@/app/lib/staged-conv-server")).withConversationStage(gid, () => lineWebhookGapsOn());
+      }
+      const ph = gapsOn ? ph0 : null;
       if (ph) {
         const ok = await handleTextMessage(userId, ph, matchedAccount, event.message?.id, undefined, true, replayAtOf(event, isReplay));
         if (!ok) anyFailed = true;
