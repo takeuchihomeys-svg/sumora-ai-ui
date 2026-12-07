@@ -164,6 +164,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    judgments = await (await import("@/app/lib/tier-fit-judge-server")).applyTierFitToJudgments(supabase, customerId, judgments, prefW); // 2026-12-02 作業員C: 条件の段の札（PROPERTY_CONDITION_TIERS・既定 off）
     const applyDrop = process.env.PROPERTY_BRAIN_DROP === "on" && body.staff_mode !== true;
     const counts = countVerdicts(judgments);
     const noteLine = formatBrainNoteLine(judgments, applyDrop);

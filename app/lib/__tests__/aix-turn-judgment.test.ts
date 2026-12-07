@@ -35,7 +35,7 @@ it("竹内さんと従業員が混ざる番は決めない", () => eq(deviceWrit
 it("記録の無い通がある番は決めない（今までどおり癖）", () => eq(deviceWriterOfWindow([W("staff", "2026-11-16T02:00:00Z", "takeuchi"), W("staff", "2026-11-16T02:05:00Z", null, null)], "2026-11-16T01:00:00Z", null), null));
 it("窓の外（次のお客様の発言の後）の通は見ない", () => eq(deviceWriterOfWindow([W("staff", "2026-11-16T02:00:00Z", "takeuchi"), W("staff", "2026-11-16T05:00:00Z", "employee")], "2026-11-16T01:00:00Z", "2026-11-16T03:00:00Z")?.writer, "takeuchi"));
 it("癖の記録（source=style）は端末の記録と数えない", () => eq(deviceWriterOfWindow([W("staff", "2026-11-16T02:00:00Z", "takeuchi", "style")], "2026-11-16T01:00:00Z", null), null));
-it("スイッチは既定 off", () => { eq(watchWriterDeviceFirstOn({}), false); eq(watchWriterDeviceFirstOn({ WATCH_WRITER_DEVICE_FIRST: "on" }), true); });
+it("スイッチは既定 on（11/29 統括役の決め・記録だけ）・=off で止まる", () => { eq(watchWriterDeviceFirstOn({}), true); eq(watchWriterDeviceFirstOn({ WATCH_WRITER_DEVICE_FIRST: "on" }), true); eq(watchWriterDeviceFirstOn({ WATCH_WRITER_DEVICE_FIRST: "off" }), false); });
 
 console.log("repeat-brain-align ACK_PICKUP_AIX_PATH");
 // 実物の形（60日の監査の お礼・了承 × 前のピックアップの約束 の番・伏せ字）

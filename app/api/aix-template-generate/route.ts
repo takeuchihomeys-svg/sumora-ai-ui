@@ -1,3 +1,4 @@
+import { noteWriterMark } from "@/app/lib/writer-mark";
 import { secondVacatingAllOn } from "@/app/lib/second-vacating";
 import { manYen } from "@/app/lib/man-yen";
 // 2026-10-22 竹内さんの決定（4f027a6b・721d5cf3）: AIX のブレイン（実行の指揮官＋実行役＋確かめ）。AIX_BRAIN のボタンごとの切替（既定＝内覧日調整だけ）
@@ -629,6 +630,8 @@ export async function POST(req: NextRequest) {
   if (conversationId && (actionType === "property_send" || actionType === "property_recommendation")) {
     try {
       const ps = await import("@/app/lib/pickup-search-spec");
+      // 2026-11-27 作業員A: 番ごとの入れ物（表が読めない時は env だけ）＝夜の見張りが1段戻した時にここも戻る
+      try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length) ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversationId)); } catch { /* env だけ */ }
       if (ps.pickupSpecSharedOn()) {
         const { data: cmds } = await supabase.from("automation_commands").select("id, payload, created_at").eq("payload->>conversation_id", conversationId).gte("created_at", new Date(Date.now() - 3 * 864e5).toISOString()).order("created_at", { ascending: false }).limit(3);
         const spec = ((cmds ?? []) as Array<{ payload: { pickup_spec?: unknown } | null }>).map((c) => ps.readPickupSpec(c.payload?.pickup_spec)).find(Boolean) ?? null;
@@ -1344,6 +1347,7 @@ export async function POST(req: NextRequest) {
     });
     const brainAct = (brainMeta?.action as string | undefined) ?? "";
     secondRereadNote = rereadNote({ pressedLabel: actionLabel, brainLabel: brainAct ? (AIX_BUTTON_LABELS[brainAct] ?? brainAct) : null, reread: rr.reread });
+    if (rr.reread) noteWriterMark("second_reread"); // 2026-12-01 作業員A（書き手の印・記録だけ）
     console.log(JSON.stringify({ tag: "aix-template-generate:second-reread", pressed: actionType, brain: brainAct || null, ok: !!rr.reread, skipped: rr.skipped ?? null, ms: rr.ms }));
   }
   const brainMetaSection = buildBrainStrategyNote(rereadOn ? stripBrainDirection(brainMeta as unknown as Record<string, unknown>) as unknown as typeof brainMeta : brainMeta, {
@@ -1356,6 +1360,7 @@ export async function POST(req: NextRequest) {
     signalGuides: SIGNAL_CTA_GUIDES,
     contractPresent: !!tplContractNote,
   }) + (tplContractNote ? `${tplContractNote}\n\n` : "");
+  if (brainMetaSection.trim() && !isStaleMeta) noteWriterMark("aix_text_got_brain"); // 2026-12-01 作業員A（AIX の連携の地図の土台②・受け取りの印・記録だけ・中身は変えない）（ブレインの判断の注記が書き手に入った）
 
   // preferences が string の場合は配列化、null/undefined の場合は空配列
   // （string を配列スプレッドすると1文字ずつ分解され「広 / め / ・ / 綺 / 麗」になるバグ防止 — ragQuery側と同処理）
@@ -1479,20 +1484,36 @@ export async function POST(req: NextRequest) {
   // 2026-11-21 作業員L（台帳 #466・AIX_SECOND_FOCUS・既定 off・aix-second-focus.ts）: 統括の重点（返信の書き手には届いていた・2通目は配線なし）を2通目の書き手に1行
   if (aixSecondFocusOn()) {
     const fl = aixSecondFocusLine((brainMeta as Record<string, unknown> | null) ?? null);
-    if (fl) { aixChainNote = `${aixChainNote ?? ""}${fl}`; console.log(JSON.stringify({ tag: "aix-template-generate:second-focus", actionType })); }
+    if (fl) { noteWriterMark("aix_text_got_focus"); aixChainNote = `${aixChainNote ?? ""}${fl}`; console.log(JSON.stringify({ tag: "aix-template-generate:second-focus", actionType })); } // 2026-12-01 作業員A（AIX の連携の地図の土台②・受け取りの印・記録だけ・中身は変えない）（統括の重点）
   }
   // 2026-11-21 作業員L（台帳 #466・AIX_SECOND_DECIDED・既定 off・writer-decided-lines.ts）: 2通目に届いていなかった欄（事実の出所・こちら側・刺さった所）を1塊で。
   //   K2 と決めた: 置く順は L の塊が先・K2 の situation が後。SITUATION_WRITER_NOTE_AIX が on の時は「こちら側」を外す（中身が重なる）
   if (aixSecondDecidedOn()) {
     // 2026-11-21 作業員M の地図の今の状態（ROUTE_TO_BRIEF・指示書の route の欄）も同じ塊の後ろに（M と決めた置き場・状態が使える番だけ文字が入る）
     const dn = aixSecondDecidedNote((brainMeta as Record<string, unknown> | null) ?? null, { situationNoteOn: situationWriterNoteAixOn() })
-      + routeAimNoteForWriter((brainMeta as Record<string, unknown> | null)?.conductor_brief ?? null);
+      + (() => { const ra = routeAimNoteForWriter((brainMeta as Record<string, unknown> | null)?.conductor_brief ?? null); if (ra) noteWriterMark("aix_text_got_brief"); return ra; })(); // 2026-12-01 作業員A（AIX の連携の地図の土台②・受け取りの印・記録だけ・中身は変えない）（統括の指示書の地図の欄）
     if (dn) { aixChainNote = `${aixChainNote ?? ""}${dn}`; console.log(JSON.stringify({ tag: "aix-template-generate:second-decided", actionType, len: dn.length })); }
   }
   if (situationWriterNoteAixOn()) {
     const swn = situationWriterNoteAix((brainMeta as Record<string, unknown> | null)?.situation_now, Date.now());
     if (swn) { aixChainNote = `${aixChainNote ?? ""}${swn}`; console.log(JSON.stringify({ tag: "aix-template-generate:situation-note", actionType, len: swn.length })); }
   }
+  // 2026-11-27 作業員A（台帳 #827・AIX_BRAIN_READ_CARD・既定 off・段階で読む）: その会話の最新のブレインの読み（番の目的・狙い・仕込み・要点・地図の駅・逆算・答え漏れ・誘い）を札1枚で。
+  //   事実と向きだけ・言い回しは手本のまま・AIX の種類とピッカーは変えない。古い判断（isStaleMeta）では渡さない。印＝下のログ（aix_brain_link）
+  try {
+    const arc = await import("@/app/lib/aix-brain-read-card");
+    if (!isStaleMeta && arc.aixBrainReadCardOn()) {
+      // 2026-12-06 作業員A（#796 案A・既定 off）: AIMS_LIVE＝記録に目的・中期が無い時に最後のお客様の連投から作る／NARROW＝目的・中期・こちら側だけ（AIX_SECOND_DECIDED がこちら側を渡す時は重ねない）
+      const cardMeta = (brainMeta as Parameters<typeof arc.aixBrainReadCard>[0]) ?? null;
+      const cardOpts = {
+        liveCustomerText: arc.aixReadCardAimsLiveOn() ? arc.trailingCustomerText((recentMessages ?? []) as Array<{ sender?: string; text?: string }>) : null,
+        narrow: arc.aixReadCardNarrowOn(), ourSideElsewhere: aixSecondDecidedOn() && !situationWriterNoteAixOn() };
+      const card = arc.aixBrainReadCard(cardMeta, cardOpts);
+      if (card && arc.cardLiveAimsUsed(cardMeta, cardOpts, card)) noteWriterMark("aix_card_aims_live");
+      if (card && cardOpts.narrow) noteWriterMark("aix_card_narrow");
+      if (card) { noteWriterMark("aix_read_card"); aixChainNote = `${aixChainNote ?? ""}${card}`; console.log(JSON.stringify({ tag: "aix-template-generate:brain-read-card", conversationId, actionType, len: card.length })); }
+    }
+  } catch (e) { console.warn("[aix-template-generate] brain-read-card skipped:", e instanceof Error ? e.message : String(e)); }
   // 退去予定（まだご内覧頂けない）: 1通目の本文の退去予定日 → 資料の現況 → ブレインの判断 の順（ブレインの判断は会話全体の物で、別の物件の事がある）
   //   2026-10-01: 1通目（aix/action）と同じ関数 resolveRecommendViewable で決める（判定を2か所に持たない）
   let secondViewable: RecommendViewable = { notViewable: recommendState.notViewable, viewableFrom: recommendState.viewableFrom, line: null, source: "brain" };
@@ -1750,6 +1771,7 @@ export async function POST(req: NextRequest) {
   // 2026-11-12 作業員25（AIX_SECOND_LINK=on・既定 off）: ブレインの決め手の残り（お客様の言葉・点）を2通目の材料に。1通目のお部屋にその言葉があれば推す軸の一番に（竹内さん #28）。
   //   古い判断（isStaleMeta）では渡さない・道は変えない（材料だけ）
   const secondGapLine = aixSecondLinkOn() && !isStaleMeta ? secondDecideGapLine(decideGapOfMeta(brainMeta), sentMessage) : null;
+  if (secondGapLine) noteWriterMark("second_link"); // 2026-12-01 作業員A（書き手の印・記録だけ）
   let secondAppealNote = "";
   if (isRecSecond && !pickupPushLabel && secondAppealPointsOn()) {
     const bm = brainMeta as (SuggestedAixMeta & { customer_concern?: { topic?: string; object?: string } | null; turn_contract?: { situation?: string | null; background?: string | null } | null }) | null;
@@ -1860,7 +1882,7 @@ export async function POST(req: NextRequest) {
             propertyName: String(sentMessage ?? "").split("\n").find((l) => /号室|[ァ-ヶー]{3,}/.test(l)) ?? null,
             lifestyle: (Array.isArray(recentMessages) ? recentMessages : []).filter((m) => m?.sender === "customer").map((m) => String(m?.text ?? "")).slice(-20),
           });
-          if (kl.length) secondJudgeNote = `${secondJudgeNote}\n${kl.join("\n")}`;
+          if (kl.length) { secondJudgeNote = `${secondJudgeNote}\n${kl.join("\n")}`; noteWriterMark("second_knowledge"); } // 2026-12-01 作業員A（書き手の印・記録だけ）
         }
       }
       console.log(JSON.stringify({ tag: "aix-template-generate:second-appeal-judge", ok: !!secondJudge, scene, first: secondJudge?.first.text.slice(0, 40) ?? null, count: secondJudge?.count ?? null, closing: secondJudge?.closing ?? null }));
@@ -2017,7 +2039,7 @@ export async function POST(req: NextRequest) {
     //   成約パターンも外す案は2巡とも1問悪くなった（df63dc68: 物件名を書かず「こちらのお部屋如何でしょうか」の形に寄った）＝成約パターンは残す。
     //   入れる AIX_SECOND_LEAN=on（既定 off・aix-second-lean.ts）
     isEstimateSecond ? "" : winningSection,
-    isEstimateSecond || (isRecSecond && aixSecondLeanOn()) ? "" : knowledgeSection,
+    isEstimateSecond || (isRecSecond && aixSecondLeanOn() && (noteWriterMark("second_lean"), true)) ? "" : knowledgeSection, // 2026-12-01 作業員A（書き手の印・記録だけ）
     actionBucketSection,
     `━━━━━━━━━━━━━━━━━━━━\n【現在の状況】\n━━━━━━━━━━━━━━━━━━━━`,
     jstContextNote,

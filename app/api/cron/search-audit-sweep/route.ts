@@ -8,6 +8,8 @@ import { sweepSearchAudits } from "@/app/lib/search-audit-server";
 import { purgeOldSnapshots } from "@/app/lib/extension-snapshots-server";
 import { fillOutcomes } from "@/app/lib/screen-watch-server";
 import { startCronLog, finishCronLog } from "@/app/lib/cron-logger";
+import { closeExpiredPending, expireCronOn } from "@/app/lib/automation-expire";
+import { supabase as serverSupabase } from "@/app/lib/supabase-server";
 
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
@@ -26,7 +28,15 @@ export async function GET(req: NextRequest) {
   // 2026-09-29 ④ 見張り（screen-watch）のその後の実際を結ぶ（24時間たった行: 点検の最後の札・スタッフが手で直したか・条件の変更）。失敗しても見回りは失敗にしない
   const watch = await fillOutcomes().catch((e) => ({ ok: false, filled: 0, error: e instanceof Error ? e.message : String(e) }));
   if (!watch.ok) console.warn("[search-audit-sweep] 見張りの結び付けに失敗:", (watch as { error?: string }).error);
-  const out = { ...report, snapshots, watch };
+  // 2026-12-05 ⑤ 拾われない検索の指示（automation_commands の pending）を閉じる。今までは拡張が /api/automation/pending を
+  //   呼んだ時だけ閉じていたので、拾い手の PC が来ない間（11/20〜）自動便が 1,325件たまった。決まりは口と同じ（app/lib/automation-expire.ts）。
+  //   消さない（status を error／cancelled にするだけ）。1回に最大10巡（1巡200件）。止める時は AUTOMATION_EXPIRE_CRON=off。失敗しても見回りは失敗にしない
+  const expire = expireCronOn()
+    ? await closeExpiredPending(serverSupabase, { rounds: 10, logTag: "automation-expire:cron" })
+        .catch((e) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
+    : { ok: true, skipped: "AUTOMATION_EXPIRE_CRON=off" };
+  if (!expire.ok) console.warn("[search-audit-sweep] 拾われない指示の閉じに失敗:", JSON.stringify(expire).slice(0, 300));
+  const out = { ...report, snapshots, watch, expire };
   await finishCronLog(logId, report.ok, out as unknown as Record<string, unknown>, report.errors[0]);
   return NextResponse.json(out, { status: report.ok ? 200 : 500 });
 }

@@ -12,6 +12,7 @@ import { decideBrainWarm, classifyBrainWarmUsage, BRAIN_WARM_DEFAULTS, sweepRunF
 import { decideNightDeferNow, isOffSwitch } from "@/app/lib/brain-night-defer";
 import { willRouteAlt } from "@/app/lib/llm-alt-provider";
 import { jstDayStartMs } from "@/app/lib/jst-date";
+import { embeddingPurgeNow } from "@/app/lib/embedding-purge-window";
 import { MSG_SEP } from "@/app/lib/reply-context";
 import { pendingApplySummaryConversations, ensureApplyPeriodSummary } from "@/app/lib/apply-period-summary-server";
 // 2026-09-29 竹内「クロードの部分、キャッシュを営業時間中温める」: 最終チェック4段・お客様の要約・次の一手の前置きもここ（対象0件の分岐）で温める
@@ -224,14 +225,16 @@ export async function GET(req: NextRequest) {
   // 2026-09-13 RAG 監査: embedding_cache（検索の問いの平文＋埋め込み）に期限が無く、7日で約3,700行ずつ増え続けていた。
   //   キャッシュなので30日より古い行は消す（5分毎の sweep のうち毎時0〜4分の1回だけ）
   // 2026-10-28 一覧の固まりの調べ: この DELETE は平均 1.36秒（900回）・表は 2.9万行で 549MB（埋め込みが重い）。DB が詰まる昼の時間を避け、
-  //   EMBEDDING_PURGE_NIGHTLY=on の時は1日1回・日本時間 3:10〜3:14（UTC 18:10〜18:14・18:00 と 18:30 の他の cron と重ねない）だけにする（既定 off＝今まで通り毎時）
-  const purgeNow = (process.env.EMBEDDING_PURGE_NIGHTLY ?? "").trim().toLowerCase() === "on"
-    ? new Date().getUTCHours() === 18 && new Date().getUTCMinutes() >= 10 && new Date().getUTCMinutes() < 15
-    : new Date().getUTCMinutes() < 5;
-  if (purgeNow) {
-    const { error: purgeErr } = await supabase.from("embedding_cache").delete()
+  //   EMBEDDING_PURGE_NIGHTLY=on の時は1日1回・日本時間 3:10〜3:14（UTC 18:10〜18:14・18:00 と 18:30 の他の cron と重ねない）だけにする（11/29 から既定 on・=off で今まで通り毎時）
+  // 2026-11-29 作業員A（竹内さん 11/29【7】#328）: 既定 on（夜1回・日本時間 3:10）に。決まりは純関数 embedding-purge-window.ts・=off で今まで通り毎時
+  const purge = embeddingPurgeNow(new Date());
+  if (purge.run) {
+    const t0 = Date.now();
+    const { error: purgeErr, count: purgeCount } = await supabase.from("embedding_cache").delete({ count: "exact" })
       .lt("created_at", new Date(Date.now() - EMBEDDING_CACHE_TTL_MS).toISOString());
     if (purgeErr) console.warn("[brain-sweep] embedding_cache purge failed:", purgeErr.message);
+    // 夜の方だけが動いているかを本番のログで確かめる印（mode・消した行の数・かかった時間）
+    console.log(JSON.stringify({ tag: "brain-sweep:embedding-purge", mode: purge.mode, deleted: purgeCount ?? null, ms: Date.now() - t0, ok: !purgeErr }));
   }
 
   // 2026-09-27 竹内「申込中の部分はクロードに切り替えて要約して（審査否決等になって申込から物件提案中にステータスを切り替えた時に

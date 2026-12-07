@@ -3,6 +3,8 @@
 import { todoFarMoveInEnabled, farMoveInOfTurns, moveInRangeLabel, farMoveInWaitText } from "../far-move-in-todo";
 import { buildStaffTodoList, renderStaffTodoList, numberTodoItems, type TodoInput } from "../staff-todo-list";
 
+// 2026-12-07 竹内さんの決め（約110日以内は今から探す・FAR_MOVE_IN_SEARCH_NOW 既定 on）より前の線（連絡の日が7日より先なら待ち）を確かめる試験＝off で流す
+process.env.FAR_MOVE_IN_SEARCH_NOW = "off";
 let passed = 0, failed = 0;
 function it(name: string, fn: () => void) {
   try { fn(); passed++; console.log(`  ✓ ${name}`); }

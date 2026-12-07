@@ -7,6 +7,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { priorityHitsOf, type PriorityHitRow } from "../app/lib/material-priority";
 import { isTestConversation } from "../app/lib/test-conversations";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 const POST = new Set(["applying", "application", "screening", "approved", "contract", "closed_won"]);
 /** その番の後 24時間の内の最初のこちらの通が竹内さん本人なら一手（AIX の種類・返信は ""）・違えば null */
@@ -21,7 +22,7 @@ export async function takeuchiMoveAfter(sb: SupabaseClient, conv: string, atIso:
   return String(((a ?? []) as Array<{ aix_type: string | null }>)[0]?.aix_type ?? "").split("/")[0] || null;
 }
 export async function measurePriorityHits(sb: SupabaseClient, sinceIso: string, untilIso: string) {
-  const { data } = await sb.from("brain_decision_logs").select("conversation_id, created_at, conversation_status, digest").gte("created_at", sinceIso).lt("created_at", untilIso).neq("source", "test").not("digest->>mpr", "is", null).limit(3000);
+  const { data } = await fetchAllRowsResult((f, t) => sb.from("brain_decision_logs").select("conversation_id, created_at, conversation_status, digest").gte("created_at", sinceIso).lt("created_at", untilIso).neq("source", "test").not("digest->>mpr", "is", null).order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(3000)） */);
   const rows: PriorityHitRow[] = [];
   for (const r of (data ?? []) as Array<{ conversation_id: string; created_at: string; conversation_status: string | null; digest: Record<string, unknown> | null }>) {
     if (!r.digest || isTestConversation(r.conversation_id) || POST.has(String(r.conversation_status ?? ""))) continue;

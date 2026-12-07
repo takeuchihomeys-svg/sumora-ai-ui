@@ -42,6 +42,9 @@ t("× ポストの開け方は入れない", !COMPANY_FACTS.some((f) => /totono|
 // 配線: ブレインと書き手が読む1ブロックに出る
 const note = buildCompanyFactsNote(["代理契約って親が大阪まで来なきゃ行けないとかありますか？"]);
 t("配線: buildCompanyFactsNote", note.includes("郵送") && note.includes("会社として答えが決まっている事実"), note.slice(0, 200));
+// 2026-12-05 竹内さんの決め（#222）: 引越し業者は会社として紹介しない＝事実の文が「手配できる」を言わない
+const mv = COMPANY_FACTS.find((f) => f.id === "moving_company");
+t("引越し業者: 紹介・手配はしていない", !!mv && /していない/.test(mv.fact) && !/手配もできる|ご紹介できる/.test(mv.fact), mv?.fact);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;

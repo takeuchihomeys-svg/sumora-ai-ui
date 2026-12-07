@@ -1,7 +1,7 @@
 // npx tsx app/lib/__tests__/hook-points.test.ts
 // 2026-11-21 作業員K2: 刺さった点（SENT_HOOK_POINTS・SENT_HOOK_WEIGHT・既定 off）
 import assert from "node:assert/strict";
-import { hookPointsOf, normalizeHookPoints, sentHookRecordOn, sentHookWeightOn, isImageOnlyQuote, quotedTextForHook, sentHookImageTextOn } from "../hook-points";
+import { hookPointsOf, normalizeHookPoints, sentHookRecordOn, sentHookWeightOn, isImageOnlyQuote, quotedTextForHook, sentHookImageTextOn, quotedTextFromSentRow, sentHookImageNameRentOn } from "../hook-points";
 import { sentLikePoints, type SentLikeProfile } from "../sent-like-fit";
 
 let n = 0;
@@ -32,5 +32,16 @@ t("画像だけの引用の見分け・代わりの文・既定 on", () => {
   assert.equal(isImageOnlyQuote("[画像]"), true); assert.equal(isImageOnlyQuote(""), true); assert.equal(isImageOnlyQuote("【物件 101号室】家賃8万円"), false);
   assert.equal(quotedTextForHook("物件", "101", "家賃8万円・1LDK"), "【物件 101】\n家賃8万円・1LDK"); assert.equal(quotedTextForHook("物件", "101", null), "");
   assert.equal(sentHookImageTextOn({}), true); assert.equal(sentHookImageTextOn({ SENT_HOOK_IMAGE_TEXT: "off" }), false);
+});
+// 2026-11-29 作業員A（#793 (b)）: pickup_id の無い行の画像の引用＝物件名・号室・家賃（読めた物だけ・名前と号室が無ければ作らない・既定 off）
+t("名前・号室・家賃の代わりの文", () => {
+  assert.equal(sentHookImageNameRentOn({}), false); assert.equal(sentHookImageNameRentOn({ SENT_HOOK_IMAGE_NAME_RENT: "on" }), true);
+  assert.equal(quotedTextFromSentRow("物件A", "301号室", 88000), "🌟物件A 301号室 家賃88,000円");
+  assert.equal(quotedTextFromSentRow("物件A", "301号室", null), "🌟物件A 301号室");
+  assert.equal(quotedTextFromSentRow("物件A", "301号室", "abc"), "🌟物件A 301号室");
+  assert.equal(quotedTextFromSentRow("物件A", null, 88000), ""); assert.equal(quotedTextFromSentRow("", "301", 88000), "");
+  // 家賃が書けた時は、お客様が家賃に触れて刺さった時に「家賃」が拾える（名前と号室だけでは点が無く必ず 0）
+  assert.deepEqual(hookPointsOf(quotedTextFromSentRow("物件A", "301号室", 88000), "この家賃めっちゃいいですね！"), ["家賃"]);
+  assert.deepEqual(hookPointsOf(quotedTextFromSentRow("物件A", "301号室", null), "この家賃めっちゃいいですね！"), []);
 });
 console.log(`${n} ok`);

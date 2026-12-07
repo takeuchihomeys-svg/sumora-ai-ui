@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { prefetchAnswerFor } from "@/app/lib/prefetch-answer-cache";
 import { staffDeviceHeader } from "@/app/lib/staff-device";
 import { supabase } from "../lib/supabase";
 import { IMAGE_BATCH_MAX } from "../lib/line-image-batch";
@@ -9,6 +10,9 @@ import { fetchCalendarSlots, VIEWING_DAY_START, VIEWING_DAY_END, type CalendarDa
 import { customerViewingDateSpec, resolveViewingInvitePrefill, specExtraYmds, noSpecBehaviorFromEnv, TIME_OF_DAY_WINDOW } from "../lib/viewing-invite-prefill";
 // 2026-10-06 竹内（ゆいと・チンシャン事例）「送った物件選択してそこから おこなえるようにする（見積書作成の時のように）」: 内覧の AIX の送った物件の候補
 import SentPropertyPicker from "./SentPropertyPicker";
+import AixPropertyChoicePicker from "./AixPropertyChoicePicker";
+import { aixPropertyChoiceOn, type AixPropertyChoice } from "../lib/aix-property-choices";
+import { buildEstimateHref } from "../lib/estimate-handoff";
 import { preselectViewingCandidates, latestCustomerTurnStartAt, preselectViewingInvite, splitViewingNames, toggleViewingNames, pickedViewingLabels, viewingInviteMultiEnabled, VIEWING_NAMES_SEP, type ViewingPropertyCandidate } from "../lib/viewing-property-candidates";
 // 2026-09-19 竹内（a🤫 事例）: 退去予定物件の「内覧可能日時」は退去日の翌日から（純関数・テストあり）
 import { viewableFromYmd, vacancyExtraYmds, resolveVacancySlotEnabled, isBeforeViewable } from "../lib/viewing-window";
@@ -165,6 +169,8 @@ interface AixModalProps {
 
 /** お客様が送った物件を畳まずに出す件数（これを超えた分だけ「他N件を見る」で畳む） */
 const CUSTOMER_PROPERTY_VISIBLE = 5;
+/** 2026-12-06 作業員A（竹内さん「物件確認した・見積書送る で、AIX ツールの物件から選択できるようにする」）: この会話の AIX ツールの物件の一覧（NEXT_PUBLIC_AIX_PROPERTY_CHOICE・既定 off） */
+const AIX_PROPERTY_CHOICE_ON = aixPropertyChoiceOn(process.env.NEXT_PUBLIC_AIX_PROPERTY_CHOICE);
 
 // 有効な物件ステータス（先頭 count 件）に退去予定("vacating")が含まれるか判定
 function isVacating(propStatuses: string[], count: number): boolean {
@@ -1000,6 +1006,31 @@ export default function AixModal({
   const [checkCalendarLoading, setCheckCalendarLoading] = useState(false);
   // 物件ピックアップした専用: 複数画像 + 退去予定メモ + カレンダー自動取得
   const [sendImageFiles, setSendImageFiles] = useState<File[]>(initialSendImages ?? []);
+  // 2026-12-03 作業員A（統括役 OK・AIX_IMAGE_LEDGER_PREFETCH）: 物件の AIX で画像を選んだ時に先にアップロードし、読み（台帳）を前倒しで始める（生成の時はキャッシュの URL を使う＝二重にアップロードしない）。
+  //   画面の印 NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH が on でない時は何もしない＝今と全く同じ（先にアップロードしない）。読むかはサーバーの段階のスイッチが決める
+  const prefetchSeenRef = useRef<WeakSet<File>>(new WeakSet());
+  // 2026-12-03 作業員A（統括役「off の会話で Storage に先のアップロードを溜めない」）: この会話で先読みが on か（段階のスイッチ）をサーバーに1回だけ聞き、on の時だけ先にアップロードする
+  // 2026-12-03 作業員A（L2 の指摘）: 答えは会話 id ごとに覚える（同じ画面で別の会話に切り替えた時に前の会話の答えを使わない）
+  const prefetchOnRef = useRef<Map<string, Promise<boolean>>>(new Map());
+  useEffect(() => {
+    if (process.env.NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH !== "on" || !conversationId) return;
+    if (actionType !== "property_send" && actionType !== "property_recommendation") return;
+    const files = (actionType === "property_send" ? sendImageFiles : imageFile ? [imageFile] : []).filter((f) => !prefetchSeenRef.current.has(f));
+    if (!files.length) return;
+    for (const f of files) prefetchSeenRef.current.add(f);
+    const pickedAt = new Date().toISOString();
+    const onP = prefetchAnswerFor(prefetchOnRef.current, conversationId, (cid) => fetch(`/api/image-ledger/prefetch?conversationId=${encodeURIComponent(cid)}`).then((r) => r.json()).then((j: { on?: boolean }) => !!j.on));
+    void onP.then((on) => {
+      if (!on) return;
+      const all = actionType === "property_send" ? sendImageFiles : imageFile ? [imageFile] : [];
+      for (const f of files) {
+        void uploadImageCached(f, Math.max(0, all.indexOf(f)))
+          .then((url) => fetch("/api/image-ledger/prefetch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, conversationId, action: actionType, pickedAt }) }))
+          .catch(() => { /* 前倒しは失敗しても生成の時に今まで通り */ });
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sendImageFiles, imageFile, actionType, conversationId]);
   // 2026-10-18 竹内さん 10/16: 売上サポの物件一覧から足した画像（行 ID と一緒に持つ・送る時に画像ごとの行 ID に結ぶ）
   const [addedPickups, setAddedPickups] = useState<PickedPickup[]>([]);
   // 2026-10-28 竹内さん #18: 物件オススメで AIX ツールから選んだ1件（同じ File のまま送る時だけ行 ID を渡す）
@@ -2333,6 +2364,95 @@ export default function AixModal({
   };
 
 
+  // ── 2026-12-06 作業員A（竹内さん「物件確認した・見積書送る で、AIX ツールの物件から選択できるようにする」・NEXT_PUBLIC_AIX_PROPERTY_CHOICE 既定 off）──
+  //   選んだ物件の名前・号室・資料の画像（物件確認した）／送った見積書と資料の画像（見積書送る）を欄に入れる。手で入れる欄・お客様が送った物件の札はそのまま
+  const [choiceSlots, setChoiceSlots] = useState<Record<string, number>>({});
+  const fileFromUrl = async (url: string, name: string): Promise<File | null> => {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) return null;
+      const b = await r.blob();
+      return new File([b], name, { type: b.type || "image/png" });
+    } catch { return null; }
+  };
+  const dataUrlOf = (f: File) => new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result ?? "")); r.onerror = () => res(""); r.readAsDataURL(f); });
+  const pickCheckChoice = async (c: AixPropertyChoice, select: boolean) => {
+    if (!select) {
+      const slot = choiceSlots[c.key];
+      if (slot == null) return;
+      setCheckPropNames((prev) => prev.map((v, i) => (i === slot && v === c.label ? "" : v)));
+      setCheckPropImages((prev) => prev.map((arr, i) => (i === slot ? [] : arr)));
+      setCheckPropImagePreviews((prev) => prev.map((arr, i) => (i === slot ? [] : arr)));
+      setChoiceSlots((prev) => { const n = { ...prev }; delete n[c.key]; return n; });
+      return;
+    }
+    let slot = checkPropNames.findIndex((v, k) => k < checkPropertyCount && isPlaceholderPropertyName(v) && (checkPropImages[k]?.length ?? 0) === 0);
+    if (slot < 0) {
+      if (checkPropertyCount >= CHECK_MAX_PROPS) return;
+      slot = checkPropertyCount;
+      setCheckPropertyCount(checkPropertyCount + 1);
+    }
+    const s = slot;
+    setCheckPropNames((prev) => prev.map((v, i) => (i === s ? c.label : v)));
+    setChoiceSlots((prev) => ({ ...prev, [c.key]: s }));
+    setPreview("");
+    const files = (await Promise.all(c.imageUrls.slice(0, 3).map((u, j) => fileFromUrl(u, `aix-choice-${s}-${j}.png`)))).filter((f): f is File => !!f);
+    if (!files.length) return;
+    const previews = await Promise.all(files.map(dataUrlOf));
+    setCheckPropImages((prev) => prev.map((arr, i) => (i === s ? [...arr, ...files] : arr)));
+    setCheckPropImagePreviews((prev) => prev.map((arr, i) => (i === s ? [...arr, ...previews] : arr)));
+  };
+  const pickEstimateChoice = async (c: AixPropertyChoice, select: boolean) => {
+    if (!estimateMultiMode) {
+      // 1件: 選び直すと入れ替え（見積書画像・物件資料）
+      if (!select) { setChoiceSlots({}); return; }
+      setChoiceSlots({ [c.key]: 0 });
+      sentStepRef.current = {};
+      setPreview("");
+      if (c.estimateImageUrl) {
+        const f = await fileFromUrl(c.estimateImageUrl, "aix-choice-estimate.png");
+        if (f) { setImageFile(f); setImagePreview(await dataUrlOf(f)); setParsedEstimate(null); }
+      }
+      if (c.imageUrls[0]) {
+        const pf = await fileFromUrl(c.imageUrls[0], "aix-choice-property.png");
+        if (pf) { setEstimatePropertyFile(pf); setEstimatePropertyPreview(await dataUrlOf(pf)); }
+      }
+      return;
+    }
+    // 複数件: ①②③の空いている枠に順に（見積書と物件資料）
+    if (!select) {
+      const slot = choiceSlots[c.key];
+      if (slot == null) return;
+      setEstimateMultiFiles((prev) => prev.map((f, i) => (i === slot ? null : f)));
+      setEstimateMultiPreviews((prev) => prev.map((p, i) => (i === slot ? null : p)));
+      setEstimateMultiPropFiles((prev) => prev.map((f, i) => (i === slot ? null : f)));
+      setEstimateMultiPropPreviews((prev) => prev.map((p, i) => (i === slot ? null : p)));
+      setEstimateSlotNames((prev) => prev.map((n, i) => (i === slot ? "" : n)));
+      setChoiceSlots((prev) => { const n = { ...prev }; delete n[c.key]; return n; });
+      return;
+    }
+    const used = new Set(Object.values(choiceSlots));
+    const slot = [0, 1, 2].find((i) => !used.has(i) && !estimateMultiFiles[i]);
+    if (slot == null) return;
+    setChoiceSlots((prev) => ({ ...prev, [c.key]: slot }));
+    setEstimateSlotNames((prev) => { const n = [...prev]; while (n.length < 3) n.push(""); n[slot] = c.label; return n; });
+    sentStepRef.current = {};
+    setPreview("");
+    if (c.estimateImageUrl) {
+      const f = await fileFromUrl(c.estimateImageUrl, `aix-choice-estimate-${slot}.png`);
+      if (f) { const u = await dataUrlOf(f); setEstimateMultiFiles((prev) => prev.map((v, i) => (i === slot ? f : v))); setEstimateMultiPreviews((prev) => prev.map((v, i) => (i === slot ? u : v))); }
+    }
+    if (c.imageUrls[0]) {
+      const pf = await fileFromUrl(c.imageUrls[0], `aix-choice-property-${slot}.png`);
+      if (pf) { const u = await dataUrlOf(pf); setEstimateMultiPropFiles((prev) => prev.map((v, i) => (i === slot ? pf : v))); setEstimateMultiPropPreviews((prev) => prev.map((v, i) => (i === slot ? u : v))); }
+    }
+  };
+  /** 見積書が無い部屋: 見積書ツールを物件セットで開く（作ったらツールの「AIX にセットして LINE へ」でここに戻る） */
+  const estimateToolLink = (c: AixPropertyChoice) => (conversationId && !c.estimateImageUrl ? (
+    <a href={buildEstimateHref(conversationId, "estimate", { pickupId: c.pickupId })}
+      className="flex shrink-0 items-center rounded-lg border border-dashed border-[#FF9800] bg-[#FFF8E7] px-2 text-[10px] font-bold text-[#E65100] active:opacity-70">🧾 見積書ツールで作る</a>
+  ) : null);
+
   const onSelectPropImages = (propIdx: number, e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
@@ -3643,6 +3763,11 @@ export default function AixModal({
       && stripEmoji(trimmedSent) !== stripEmoji(trimmedDraft);
     if (wasEdited && actionType !== "property_recommendation") {
       saveTemplateCandidate(sentText, true, trimmedDraft);
+    }
+    // 2026-11-28 作業員A（台帳 #839）: 物件オススメの直しの組は手本にしないが、数えるためだけに送る（サーバーが AIX_EDIT_COUNT_RECOMMENDATION=on の時だけ伏せて残す・既定 off は捨てる）
+    if (wasEdited && actionType === "property_recommendation" && (account ?? "").toLowerCase() !== "yuma") {
+      fetch("/api/ai-template-candidates", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ actionType, templateText: sentText, conversationId, source: "aix_edit_count", originalText: trimmedDraft }) })
+        .catch(() => { /* 数えるだけ・送信を妨げない */ });
     }
 
     // テンプレートフレーズ学習ログ
@@ -6861,6 +6986,16 @@ export default function AixModal({
               {/* 物件あった: 全件数で物件カード（1件含む） */}
               {checkPattern === "available" ? (
                 <div className="flex flex-col gap-3">
+                  {/* 2026-12-06 作業員A（竹内さん「AIX ツールの物件から選択」・NEXT_PUBLIC_AIX_PROPERTY_CHOICE 既定 off）: 押すと物件名・号室・資料の画像が空いている欄に入る */}
+                  {AIX_PROPERTY_CHOICE_ON && (
+                    <AixPropertyChoicePicker
+                      conversationId={conversationId}
+                      selectedKeys={Object.keys(choiceSlots)}
+                      onPick={(c, select) => { void pickCheckChoice(c, select); }}
+                      title="🏠 AIX ツールの物件から選ぶ（押すと物件名・号室・資料が入ります）"
+                      note="新しい順・同じお部屋は1つにまとめています。札でどこから来た物件か分かります"
+                    />
+                  )}
                   {/* 2026-10-07 5巡目（竹内さん「物件名にする」）: 物件名は必須。送った物件の候補から選ぶと空いている欄に順に入る */}
                   <SentPropertyPicker
                     conversationId={conversationId}
@@ -7401,6 +7536,17 @@ export default function AixModal({
           ) : estimateMultiMode ? (
             /* 見積書送る 複数件モード */
             <div className="mb-4">
+              {/* 2026-12-06 作業員A（NEXT_PUBLIC_AIX_PROPERTY_CHOICE 既定 off）: 選ぶと①②③の空いている枠に送った見積書・物件資料が入る。見積書の無い部屋は見積書ツールを物件セットで開く */}
+              {AIX_PROPERTY_CHOICE_ON && (
+                <AixPropertyChoicePicker
+                  conversationId={conversationId}
+                  selectedKeys={Object.keys(choiceSlots)}
+                  onPick={(c, select) => { void pickEstimateChoice(c, select); }}
+                  title="🏠 AIX ツールの物件から選ぶ（複数選べます・①②③に順に入ります）"
+                  note="「見積書あり」は送った見積書が入ります。無い部屋は右の「見積書ツールで作る」から"
+                  extra={estimateToolLink}
+                />
+              )}
               <label className="mb-2 block text-xs font-semibold text-[#54656f]">見積書（①〜③枚）</label>
               <div className="flex flex-col gap-2">
                 {[0, 1, 2].map((idx) => (
@@ -7492,6 +7638,17 @@ export default function AixModal({
           ) : config.requiresImage ? (
             /* その他の画像あきアクション */
             <div className="mb-4">
+              {/* 2026-12-06 作業員A（NEXT_PUBLIC_AIX_PROPERTY_CHOICE 既定 off）: 1件＝選ぶと送った見積書（あれば）と物件資料が入る・見積書の無い部屋は見積書ツールを物件セットで開く */}
+              {actionType === "estimate_sheet" && AIX_PROPERTY_CHOICE_ON && (
+                <AixPropertyChoicePicker
+                  conversationId={conversationId}
+                  selectedKeys={Object.keys(choiceSlots)}
+                  onPick={(c, select) => { void pickEstimateChoice(c, select); }}
+                  title="🏠 AIX ツールの物件から選ぶ（押すと見積書・物件資料が入ります）"
+                  note="「見積書あり」は送った見積書が入ります。無い部屋は右の「見積書ツールで作る」から"
+                  extra={estimateToolLink}
+                />
+              )}
               {/* 見積書送る: 物件資料（任意）ピッカー */}
               {actionType === "estimate_sheet" && (
                 <div className="mb-3">

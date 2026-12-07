@@ -37,10 +37,29 @@ export const PLAN_KEYS = ["current_property", "reply_mode", "action", "check_pat
   // 2026-11-15 作業員M: 要件の帳面（ASK_LEDGER=shadow|on・要件の id・何通目・取りこぼし／重ね／取り違え）と返信と AIX の組（SEND_COMBO_TABLE=shadow）。scripts/ask-ledger-score.ts が答案から読む
   "ask_ledger", "send_combo",
   // 2026-11-19 作業員M: 前の番のまだの要件（ASK_PROGRESS_READ）と統括の next_send のつながり（NEXT_SEND_LINK=shadow）
-  "ask_carry", "next_send_link"] as const;
+  "ask_carry", "next_send_link",
+  // 2026-11-28 作業員A（統括役の頼み・a-demote-ad で「決め打ちとブレインが一致したのか、ブレインが自分で選んだのか」が答案から見分けられなかった）: 決めた出どころ・下げた上書き（記録だけ）
+  "decision_source", "demoted_overrides", "aix_read_src",
+  // 2026-12-01 作業員A（CONDUCTOR_ACK_KEEP_FOCUS）: 送れる候補があったか（了承×探す約束の番で重点を読み直すかの分かれ目・竹内さんの決め 11/26）
+  "pickup_ready",
+  // 2026-12-01 作業員A（D の見つけ）: 竹内さんの考え方の本で引いたカードの id（D の決めと試験の照らしが読む）
+  "owner_book_cards"] as const;
 export function planOf(meta: Record<string, unknown> | null): Record<string, unknown> {
   if (!meta) return {};
   const out: Record<string, unknown> = {};
   for (const k of PLAN_KEYS) { const v = meta[k]; if (v !== undefined && v !== null && !(Array.isArray(v) && !v.length) && v !== "") out[k] = v; }
+  const ir = intakeReadOf(meta.conductor_intake); if (ir) out.intake_read = ir;
   return out;
+}
+/**
+ * 2026-12-01 作業員A（統括役の決め・統括→ブレインの受け渡し 案2）: 入口の統括の答え（meta.conductor_intake）は本番の meta には残るが、
+ *   答案には欄が無く「統括は AIX と読んだのにブレインが返信」の22番で入口のやる事（todos の aix）を1つも数えられなかった。
+ *   答案には短い形だけ残す（やる事の種類・重点・迷い・確かさ・場面・時間・答えが無かったか）。記録だけ＝本番の判断は変えない（スイッチ不要）
+ */
+export function intakeReadOf(ci: unknown): Record<string, unknown> | null {
+  if (!ci || typeof ci !== "object") return null;
+  const run = ci as { answer?: { scene?: string; todos?: Array<{ kind?: string }>; roles?: string[]; doubt?: { kind?: string; between?: string[] } | null; confidence?: string; focus_read?: { focus?: string } | null } | null; ms?: number };
+  const a = run.answer ?? null;
+  if (!a) return { answered: false, ms: typeof run.ms === "number" ? run.ms : null };
+  return { answered: true, scene: a.scene ?? null, todos: (a.todos ?? []).map((t) => t?.kind).filter(Boolean), says_aix: (a.todos ?? []).some((t) => t?.kind === "aix") || (a.roles ?? []).includes("aix_desk"), focus: a.focus_read?.focus ?? null, doubt: a.doubt ? `${a.doubt.kind ?? ""}:${(a.doubt.between ?? []).join("|")}` : null, confidence: a.confidence ?? null, ms: typeof run.ms === "number" ? run.ms : null };
 }

@@ -9613,3 +9613,12 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 - 守り on: 文の区切り・助詞の後から始まる時だけ／探す約束の文は触らない／徒歩N分・N万円の描写だけ置き換える／「お送り頂きました〈徒歩分・家賃の描写〉のお部屋」は描写を丸ごと外す。
 - 監査 scripts/audit-shared-property-ref.ts（120日）: 店の実送信の書き換え 16→1・下書きの置き換え 14 のうち 13 を止めた（全部目で読んだ）。テスト app/lib/__tests__/shared-ref-guard-1121.test.ts。
 - 入れない物: 2件以上で物件名を並べる下書きを「N件」に直す出口（店も名前を並べる番がある＝誤削除）。
+
+## 2026-11-30 作業員A: 今日の変更（全部 既定 off・a-aix-1123・コミットは push 前）
+- 申込の線: APPLICATION_LINE_DOCS_ONLY（0a64956dc）＋連帯保証人・緊急連絡先の欄の値も申込の書類に数える（ff5bc1584）。KB bf967892（決定 701730c4）
+- 日割: PRORATED_RENT_LINE（7997f7822）・資料の家賃を見積の記録と先に照らし、合わない時は1行を出さず印 prorated_rent_mismatch（ff5bc1584）。KB de5b16a9（決定 955299ea）
+- AIX の使い方の表: oursKindOf v4（形より中身・版ずれは on でも出さない）・AIX_USAGE_CONTEXT_LINE（34da968a7〜c77f2586a）。KB 479ab977
+- 穴の細分化: scripts/lib/gap-subdivide.ts（軸は竹内さんの一手の割れで選ぶ・needsData／needsOwner）と晩の台本（weak-stations・branch-wide・closing-when・aix-pair-boundary・backplan-gap・morning-a-digest）。KB 2d298c6c
+- 1行の材料: SUBSTATE_FACT_LINE・AIMS_AFTER_AIX_TOO（8aa46ddb2）・BRANCH_SPLIT_LINE（899e583cc）・BROUGHT_CHECK_PENDING_BRANCH（18aada7b4）
+- 設備（#479）: EQUIP_TEXT_LOOSE（言い換えだけ拾う・9183cb445）・EQUIP_INSTALL_ONLY_SPLIT（「ガスコンロ設置可」を有ると答えない・ad8bec647）・晩の数え scripts/audit-equip-coverage.ts。KB fc26f0cc（決定 aa5280ce）
+- 受け持ち表のつなぎ（e0fb461e1）: UPTAKE_TO_AIX_DESK（受け取られ方を AIX の統括へ事実の1行）・今どこの使う＝conductor.brief_now・晩に audit-situation-grasp --since-hours=36 --write。KB 33eb6071

@@ -12,6 +12,7 @@
 //   入口は isTestModeAllowed かつテスト専用の会話の時だけ写しを読む（app/lib/exam-test-snapshot.ts）。
 //   個人の値: 条件の文字・自由記述は maskPII を通し、piiValueSignal が残れば写さない。
 // 実行: npx tsx --env-file=.env.local scripts/exam-aix-text-snap.ts [--only=<id,…>] [--dry] [--situation-now（その番の situation_now を組み直して入れる・写しの問題の組で）]
+//   [--full-meta（12/06・会話の最新の判断がその番の物なら、要点に無い欄を足す・12月の新しい番だけ）]
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -135,6 +136,18 @@ async function snapOf(q: AixQuestion): Promise<AixQuestionSnap | null> {
   const pickups = ((pk.data ?? []) as Array<Record<string, unknown>>).map((r) => (r.sent_at && Date.parse(String(r.sent_at)) > cutMs ? { ...r, sent_at: null } : r));
   const aixUsage = ((au.data ?? []) as Array<Record<string, unknown>>).map((r) => ({ ...r, send_keyword: clean(r.send_keyword) }));
   snap.testSnapshot = { pickups, sentImages: (si.data ?? []) as unknown[], aixUsage };
+  // 2026-12-05 作業員A（--tiers・第一・第二希望の届きの組）: 元のお客様の条件の段（loadConditionTiers の結果）を写す。
+  //   ⚠ 段の読みは今の行＋お客様の発言（その番より後の発言も入る）＝写しは近似。文字は clean（伏せる・個人の値が残れば落とす）を通す
+  if (process.argv.includes("--tiers") && pcId) {
+    try {
+      process.env.PROPERTY_CONDITION_TIERS = "on";
+      const { data: pcRow } = await sb.from("property_customers").select("id, parent_customer_id, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min").eq("id", pcId).maybeSingle();
+      const t = pcRow ? await (await import("../app/lib/condition-tiers-server")).loadConditionTiers(sb as never, pcRow as never) : null;
+      const scrub = (v: unknown): unknown => (typeof v === "string" ? clean(v) : Array.isArray(v) ? v.map(scrub) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, scrub(x)])) : v);
+      if (t) (snap.testSnapshot as Record<string, unknown>).conditionTiers = scrub(t);
+      else notes.push("条件の段なし");
+    } catch (e) { notes.push(`条件の段を読めない（${String(e).slice(0, 40)}）`); }
+  }
 
   // ブレインの判断の要点
   const { data: bd } = await sb.from("brain_decision_logs").select("digest, created_at").eq("conversation_id", conv).lte("created_at", cut).not("digest", "is", null)
@@ -152,6 +165,28 @@ async function snapOf(q: AixQuestion): Promise<AixQuestionSnap | null> {
       for (const it of sn.our_items ?? []) it.text = clean(it.text) ?? "";
       for (const p of sn.promises_open ?? []) p.object = p.object ? clean(p.object) : null;
       (snap.testBrainMeta as Record<string, unknown>).situation_now = sn;
+    }
+    // 2026-12-06 作業員A（#796 案B・統括役「本番のブレインの判断を丸ごと持つ問題」）: --full-meta＝会話の最新の判断（conversations.last_brain_meta）が
+    //   この番の判断と同じ物（analyzed_msg_ts がその番の要点の判断と同じ・その番より前）の時だけ、要点に無い欄（目的と中期・こちら側・要点・駅・札の材料・依頼）を足す。
+    //   過去の番の判断の全文は DB に残っていない（digest だけ）＝12月の新しい番でしか作れない。文字は clean（伏せる・個人の値が残れば落とす）を通す
+    if (process.argv.includes("--full-meta")) {
+      try {
+        const { data: cv } = await sb.from("conversations").select("last_brain_meta").eq("id", conv).maybeSingle();
+        const full = (cv as { last_brain_meta?: Record<string, unknown> | null } | null)?.last_brain_meta ?? null;
+        const { data: bd2 } = await sb.from("brain_decision_logs").select("analyzed_msg_ts").eq("conversation_id", conv).lte("created_at", cut).not("digest", "is", null).order("created_at", { ascending: false }).limit(1);
+        const at = String((bd2?.[0] as { analyzed_msg_ts?: string | null } | undefined)?.analyzed_msg_ts ?? "");
+        const fat = String(full?.analyzed_msg_ts ?? "");
+        if (full && at && fat && Date.parse(at) === Date.parse(fat) && Date.parse(fat) <= cutMs) {
+          const scrub = (v: unknown): unknown => (typeof v === "string" ? clean(v) : Array.isArray(v) ? v.map(scrub) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, scrub(x)])) : v);
+          let added = 0;
+          for (const k of ["turn_aims_after", "our_side_note", "main_point", "apply_route", "aix_read_src", "turn_contract", "our_send_uptake", "conductor_focus"]) {
+            if (full[k] == null || full[k] === "") continue;
+            const v = scrub(full[k]);
+            if (v != null && v !== "") { (snap.testBrainMeta as Record<string, unknown>)[k] = v; added++; }
+          }
+          notes.push(`本番の判断の全文から ${added} 欄`);
+        } else notes.push("本番の判断の全文はこの番の物ではない（足さない）");
+      } catch (e) { notes.push(`判断の全文を読めない（${String(e).slice(0, 40)}）`); }
     }
     const age =(cutMs - Date.parse(String((bd?.[0] as { created_at?: string }).created_at))) / 3600_000;
     if (age > 24) notes.push(`ブレインの判断は ${Math.round(age)} 時間前の物`);

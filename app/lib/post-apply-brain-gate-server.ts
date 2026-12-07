@@ -7,7 +7,7 @@
 //   → 同じ記録の判定で「申込以降」なら関所に入れる（status が遅れている時は lagging＝申込が流れた動きがあれば回す側）。
 //   戻す: BRAIN_POST_APPLY_RECORDS=off（status だけの今まで）。関所ごと戻す: BRAIN_POST_APPLY_GATE=off
 import { supabase } from "@/app/lib/supabase-server";
-import { loadPostApplyFacts, resolvePostApply, parallelSecondActive } from "@/app/lib/post-apply";
+import { loadPostApplyFacts, resolvePostApply, parallelSecondActive, applicationLineDocsOnlyOn } from "@/app/lib/post-apply";
 import { PARALLEL_STATUSES, parallelSecondEnabled } from "@/app/lib/parallel-second";
 import { decidePostApplyBrainGate, POST_APPLY_GATE_STATUSES, postApplyAnchorAt, type GateMsg } from "@/app/lib/post-apply-brain-gate";
 
@@ -30,7 +30,12 @@ export async function loadPostApplyBrainGate(conversationId: string, status: str
     const pf = await loadPostApplyFacts(supabase, conversationId).catch(() => null);
     if (pf && parallelSecondActive(pf, env)) return null;
   }
-  if (inGate) {
+  // 2026-11-30 作業員A（#882・APPLICATION_LINE_DOCS_ONLY・既定 off）: 申込の線を書類だけにした時は、起点も押下ではなく書類（本人確認・収入・記入済みフォーム）の新しい方
+  const docsOnly = applicationLineDocsOnlyOn(env);
+  if (inGate && docsOnly) {
+    const pf = await loadPostApplyFacts(supabase, conversationId);
+    anchorAt = postApplyAnchorAt(postApplyAnchorAt(pf.applicationPushAt, pf.idDocumentAt), pf.applicationLineDocsOnly ? pf.applicationFormAt : null);
+  } else if (inGate) {
     const { data: pushRow, error } = await supabase.from("aix_usage_logs").select("created_at")
       .eq("conversation_id", conversationId).eq("aix_type", "application_push")
       .order("created_at", { ascending: false }).limit(1).maybeSingle();
@@ -41,7 +46,7 @@ export async function loadPostApplyBrainGate(conversationId: string, status: str
     const facts = await loadPostApplyFacts(supabase, conversationId);
     if (!resolvePostApply(facts).postApply) return null;
     if (parallelSecondActive(facts, env)) return null; // 2番手で並行して探している（上と同じ）
-    anchorAt = postApplyAnchorAt(facts.applicationPushAt, facts.idDocumentAt);
+    anchorAt = postApplyAnchorAt(postApplyAnchorAt(facts.applicationPushAt, facts.idDocumentAt), facts.applicationLineDocsOnly ? facts.applicationFormAt : null);
     idDocumentAt = facts.idDocumentAt ?? null;
   }
   let q = supabase.from("messages").select("sender, text, created_at").eq("conversation_id", conversationId);

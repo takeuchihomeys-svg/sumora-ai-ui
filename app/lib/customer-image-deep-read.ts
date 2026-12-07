@@ -11,6 +11,7 @@
  *   - 読めなかった欄は空のまま（作らない）
  *   - 既定 off（CUSTOMER_IMAGE_DEEP_READ=on）。DeepSeek の回数は月 約80回の見込み（統括役の承認済み・夜に実測）
  */
+import { stagedOnGlobal } from "./staged-global";
 import type { CustomerImageRecordRow } from "./customer-image-record";
 import { ageFromBuiltYm, parseBuilt } from "./candidate-facts";
 
@@ -18,7 +19,8 @@ export const DEEP_READ_KINDS = new Set(["property_material", "property_screen", 
 export const CUSTOMER_IMAGE_DEEP_READ_VERSION = "g1121-deep1";
 
 export function customerImageDeepReadOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.CUSTOMER_IMAGE_DEEP_READ ?? "").trim().toLowerCase() === "on";
+  // 2026-12-06 作業員D: 段階で読む（読む画像の会話ごとの入れ物の中で・既定 off・env の =on は今と同じ）
+  return stagedOnGlobal("CUSTOMER_IMAGE_DEEP_READ", env);
 }
 
 type Row = Pick<CustomerImageRecordRow, "kind" | "property_name" | "room_no" | "rent_yen" | "admin_yen" | "madori" | "area_sqm" | "station" | "walk_min" | "age_years">;

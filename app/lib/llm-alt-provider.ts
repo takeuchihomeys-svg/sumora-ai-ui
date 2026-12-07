@@ -958,6 +958,13 @@ export class AltBusyError extends Error {
  *   alt_failed に数えると試験の失敗率が 10% に見えた（11/12 401/3785 のほぼ全部が下見）。本文に cassette_miss がある時だけ plan_miss。本番は録音を通らない＝今まで通り alt_failed
  */
 export function altFailureType(e: unknown): "alt_failed" | "plan_miss" { return /cassette_miss/.test(String(e)) ? "plan_miss" : "alt_failed"; }
+/** 2026-12-02 作業員L 2代目: 試験の間の混雑の送り直しの印（同じ要求の2回目には付いている＝2回目は送り直さない） */
+export const TEST_BUSY_RETRIED = Symbol.for("sumora.testBusyRetried");
+/** 試験の間だけ混雑の失敗を1回送り直すか（純関数）。本番（testMode なし）・混雑でない失敗・2回目・本文が文字列でない要求は送り直さない */
+export function testBusyRetryOk(o: { testMode: string | null | undefined; busy: boolean; retried: boolean; bodyIsString: boolean }, env: EnvLike = process.env): boolean {
+  if (!o.testMode || !o.busy || o.retried || !o.bodyIsString) return false;
+  return (env.EXAM_BUSY_RETRY ?? "").trim().toLowerCase() !== "off";
+}
 export function isBusyFailure(e: unknown): boolean {
   if (e instanceof AltBusyError) return true;
   if (e instanceof Error) {
@@ -1209,6 +1216,49 @@ async function callBedrock(cfg: AltProviderConfig, body: AnthropicBody): Promise
 
 /** globalThis.fetch を包む（instrumentation.ts から。二重に包まない） */
 let installed = false;
+/**
+ * 2026-11-29 作業員L（#670・竹内さん 11/29）: 本番の影の比べ。Claude に行くブレイン・書き手の呼び出しの一部（provider-shadow.shadowStopWhy）を、
+ *   同じ要求で OpenAI にも投げ、答えを provider_shadow_logs に残すだけ（送らない・本番の答えに使わない）。待たせない（呼ぶ側は await しない）。
+ *   費用は llm_usage_logs に名札 <元の名札>:shadow で残る（1日の上限・今月の余地の関所はここから数える）
+ */
+function fireShadow(body: AnthropicBody, routeName: string | null, conv: string | null, cfg: AltProviderConfig, headers: Headers, original: typeof fetch): void {
+  const sp = shadowToOpenAI(body, routeName, conv, !!cfg.testMode, isAutoSendCall(headers), cfg, original).catch(() => { /* 記録だけ */ });
+  import("@vercel/functions").then((m) => m.waitUntil(sp)).catch(() => { /* Vercel 以外 */ });
+}
+async function shadowToOpenAI(body: AnthropicBody, routeName: string | null, conversationId: string | null, testMode: boolean, autoSend: boolean, cfg: AltProviderConfig, original: typeof fetch): Promise<void> {
+  const ps = await import("./provider-shadow");
+  if (testMode || !routeName || !ps.SHADOW_ROUTES.has(routeName) || !ps.shadowPicked(conversationId, Number(process.env.PROVIDER_SHADOW_EVERY ?? "") || 5)) return;
+  const on = await ps.providerShadowOnNow(conversationId); // 段階で読む（rollout_overrides・1分の控え）
+  if (!on) return;
+  const srv = await import("./provider-shadow-server");
+  const why = ps.shadowStopWhy({ routeName, conversationId, testMode, autoSend, on }, await srv.shadowBudgetNow());
+  if (why) { console.log(JSON.stringify({ tag: "provider-shadow:skip", routeName, why })); return; }
+  const oa = readProviderTarget(process.env, "openai");
+  if (!oa) return;
+  const sCfg: AltProviderConfig = { ...cfg, ...oa, routes: new Map(), testMode: null, examBrain: null, examWriter: null, fallbackToAnthropic: false };
+  const t0 = Date.now();
+  const reqKey = systemFullKey(body.system); // 2026-11-30: 組の鍵（llm_usage_logs.sys_key_full と同じハッシュ）
+  let usd = 0;
+  const { altPriceOf } = await import("./llm-price");
+  const onUsage = (u: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number }, errorType: string | null) => {
+    const p = altPriceOf(oa.model); usd = p ? (u.input_tokens * p.in + u.cache_read_input_tokens * p.read + u.output_tokens * p.out) / 1e6 : 0;
+    srv.noteShadowSpend(usd);
+    recordAltUsage({ model: oa.model, action: ps.shadowActionOf(routeName), conversationId, usage: u, status: errorType ? 0 : 200, errorType, durationMs: Date.now() - t0, sysHead: null, sysKeyFull: null, maxTokens: typeof body.max_tokens === "number" ? body.max_tokens : null });
+  };
+  try {
+    const res = await Promise.race([
+      callOpenAICompatible(sCfg, { ...body, stream: false } as AnthropicBody, original, onUsage, openaiGuardOf(readBusyGuard({ DEEPSEEK_FALLBACK_CLAUDE: "off" })), routeName),
+      new Promise<null>((r) => setTimeout(() => r(null), 60_000)),
+    ]);
+    if (!res) { await srv.recordShadow({ req_key: reqKey, sentAtMs: t0, conversation_id: conversationId, action: routeName, model: oa.model, output: "", usd, ms: Date.now() - t0, ok: false, error: "timeout_or_null" }); return; }
+    const j = await res.json().catch(() => null) as { content?: Array<{ text?: string }> } | null;
+    const text = (j?.content ?? []).map((c) => c.text ?? "").join("");
+    await srv.recordShadow({ req_key: reqKey, sentAtMs: t0, conversation_id: conversationId, action: routeName, model: oa.model, output: text, usd, ms: Date.now() - t0, ok: res.ok && !!text, error: res.ok ? null : `status_${res.status}` });
+  } catch (e) {
+    await srv.recordShadow({ req_key: reqKey, sentAtMs: t0, conversation_id: conversationId, action: routeName, model: oa.model, output: "", usd, ms: Date.now() - t0, ok: false, error: String(e instanceof Error ? e.message : e).slice(0, 200) });
+  }
+}
+
 export function installAltProvider(env: EnvLike = process.env): boolean {
   if (installed && isAltFetchInstalled()) return true;
   // LLM_TEST_MODE が入っているのに効かせない時（本番・知らない値）は1行だけ知らせる。経路は今までどおり
@@ -1248,16 +1298,43 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
     if (refusal) blockAndThrow(refusal);
     // 2026-10-01: Claude に行く所は全部ここを通す。deepseek-all の間は黙って Claude に行かせず止める（LLM_TEST_ALLOW_CLAUDE に書いた名札だけ通す）。
     //   本番・普段の手元（deepseek-all でない）は strictClaudeBlockReason が null ＝今までどおり original
+    // 2026-11-29 作業員L（#670・PROVIDER_SHADOW・既定 off）: Claude に行くブレインと書き手の一部の番を、裏で OpenAI にも投げて答えを記録だけ（本番の答えは変えない・待たせない）
+    const shadowOnce = () => fireShadow(body!, routeName, convForGate, cfg, headers, original);
     const toClaude = (why: string): Promise<Response> => {
       const blocked = strictClaudeBlockReason(process.env, { action: routeName, why });
       if (blocked) blockAndThrow(blocked);
       if (cfg.testMode) console.warn("[llm-test-mode] LLM_TEST_ALLOW_CLAUDE で Claude に通す", JSON.stringify({ route: routeName, why }));
+      shadowOnce();
       return original(input as RequestInfo, init);
     };
     // 2026-09-19 竹内「自動返信モードのお客さんの返信はクロードのAPI使う形でいく」:
     //   人の目を通さずに送る文なので、既定では**何を指定していても**別のクラウドに回さない（最優先の歯止め）。
     //   竹内「慣れて問題なければ切り変えていく」→ LLM_ALT_AUTO_SEND=on にした時だけ開く
-    if (isAutoSendCall(headers) && !cfg.allowAutoSend) return toClaude("自動返信の会話（LLM_ALT_AUTO_SEND=off）");
+    // 2026-12-01 作業員L（竹内さん 12/01「ブレインのところをオープンAIにスイッチできるように」・「とりあえず月 $200 で」・台帳 #670・既定 off）:
+    //   本番のブレイン（brain_fresh／brain_full）を rollout_overrides の BRAIN_PROVIDER_OPENAI（会話 id で固定の段）で OpenAI へ（app/lib/brain-provider-switch.ts）。
+    //   OpenAI の枠×0.95 で Claude に戻す・失敗は Claude に戻す・DeepSeek には回さない・自動返信の番は BRAIN_PROVIDER_OPENAI_AUTO_SEND が on の時だけ
+    let brainProviderTarget: AltProviderConfig | null = null;
+    if (!cfg.testMode) {
+      try {
+        const bp = await import("./brain-provider-switch");
+        if (bp.isBrainRouteName(routeName)) {
+          const { stageOnNow } = await import("./rollout");
+          const autoSend = isAutoSendCall(headers);
+          const on = await stageOnNow("BRAIN_PROVIDER_OPENAI", convForGate);
+          if (on) {
+            const [{ readBudgetConfig }, { budgetSumsNoWait }, { supabase: sbBp }] = await Promise.all([import("./llm-budget-route"), import("./llm-budget-route-server"), import("./supabase-server")]);
+            const bcfg = readBudgetConfig(process.env);
+            const s = budgetSumsNoWait(sbBp, Date.now(), process.env);
+            const pick = bp.brainProviderPick({ routeName, on, autoSend, autoSendOn: autoSend ? await stageOnNow("BRAIN_PROVIDER_OPENAI_AUTO_SEND", convForGate) : false,
+              openaiUsd: s ? s.openaiUsd : null, allowanceUsd: bcfg.openaiAllowanceUsd, stopShare: bcfg.openaiStopShare, model: process.env.BRAIN_OPENAI_MODEL ?? null });
+            const oa = pick.openai ? readProviderTarget(process.env, "openai") : null;
+            if (oa && pick.model) brainProviderTarget = { ...cfg, ...oa, model: pick.model, routes: new Map() };
+            console.log(JSON.stringify({ tag: "brain-provider", route: routeName, openai: !!brainProviderTarget, model: brainProviderTarget ? pick.model : null, why: oa || !pick.openai ? pick.why : "OpenAI の鍵が無い", conversationId: convForGate }));
+          }
+        }
+      } catch (e) { console.warn("[brain-provider] 決められない → Claude のまま:", e instanceof Error ? e.message : String(e)); }
+    }
+    if (isAutoSendCall(headers) && !cfg.allowAutoSend && !brainProviderTarget) return toClaude("自動返信の会話（LLM_ALT_AUTO_SEND=off）");
     // 2026-09-19 竹内「申込以降は渡さなくて大丈夫、申込までのツールなので」:
     //   申込フェーズ以降は個人情報（本人確認書類・申込書・勤務先・年収・保証人）が集中し、
     //   かつこのツールの仕事は申込までなので、回す必要がそもそも無い。**スイッチは用意しない**
@@ -1280,6 +1357,34 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
           else { budgetTarget = { ...cfg, ...oa, model: d.model, routes: new Map() }; budgetFallback = d.fallbackToClaude; }
         }
       } catch (e) { console.warn("[llm-budget] 振り分けを決められない → 今まで通り:", e instanceof Error ? e.message : String(e)); }
+    }
+    // 2026-11-30 作業員L（#670 ①・統括役の決め）: 場面ごとの切り替えの表（PROVIDER_SCENE_TABLE・段階で読む・既定 off）。予算で回っていない番だけ、
+    //   場面の行（rollout_overrides の PROVIDER_SCENE:<brain|writer>:<場面>）が on なら OpenAI へ。下の歯止め（個人の値・審査の事情・申込以降）はそのまま通す
+    // 2026-12-01 作業員L: ブレインの全体のスイッチ（BRAIN_PROVIDER_OPENAI）が決めた相手（予算で回っていない番だけ）
+    if (!budgetTarget && brainProviderTarget) { budgetTarget = brainProviderTarget; budgetFallback = true; }
+    if (!cfg.testMode && !budgetTarget && headers.get("x-sumora-scene")) {
+      try {
+        const { sceneRouteToOpenAI } = await import("./provider-scene-route");
+        let hit = await sceneRouteToOpenAI(routeName, headers.get("x-sumora-scene"), convForGate);
+        // 2026-12-01 作業員L（竹内さん 12/01「月 $200」）: ブレインの名札は場面の行でも OpenAI の枠×0.95 で Claude に戻す（使用額が読めない時も Claude）
+        if (hit) {
+          const bp = await import("./brain-provider-switch");
+          if (bp.isBrainRouteName(routeName)) {
+            const [{ readBudgetConfig: rbc }, { budgetSumsNoWait }, { supabase: sbBp }] = await Promise.all([import("./llm-budget-route"), import("./llm-budget-route-server"), import("./supabase-server")]);
+            const bcfg = rbc(process.env);
+            const s = budgetSumsNoWait(sbBp, Date.now(), process.env);
+            const pick = bp.brainProviderPick({ routeName, on: true, autoSend: false, autoSendOn: false, openaiUsd: s ? s.openaiUsd : null, allowanceUsd: bcfg.openaiAllowanceUsd, stopShare: bcfg.openaiStopShare });
+            if (!pick.openai) { console.log(JSON.stringify({ tag: "provider-scene", route: routeName, scene: headers.get("x-sumora-scene"), name: hit.name, openai: false, why: pick.why, conversationId: convForGate })); hit = null; }
+          }
+        }
+        const oa = hit ? readProviderTarget(process.env, "openai") : null;
+        if (hit && oa) {
+          const { readBudgetConfig, BUDGET_ROLE_TABLE } = await import("./llm-budget-route");
+          const model = readBudgetConfig(process.env).models[hit.route] ?? BUDGET_ROLE_TABLE[hit.route].model;
+          budgetTarget = { ...cfg, ...oa, model, routes: new Map() }; budgetFallback = true;
+          console.log(JSON.stringify({ tag: "provider-scene", route: routeName, scene: headers.get("x-sumora-scene"), name: hit.name, model, conversationId: convForGate }));
+        }
+      } catch (e) { console.warn("[provider-scene] 決められない → 今まで通り:", e instanceof Error ? e.message : String(e)); }
     }
     // 2026-11-25 竹内さんの決め: 個人情報の歯止めの番の書き手は、線を超えている間だけ OpenAI の書き手の版で（歯止めに当たった時だけ使う控え）
     let piiWriterTarget: AltProviderConfig | null = null;
@@ -1384,7 +1489,13 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
       // 2026-11-27 作業員L（竹内さんの決め 11/25・11/27）: 試験（deepseek-all）の入口の読み（conductor_intake）だけ、本番と同じ道（OpenAI・統括の係のモデル）へ。
       //   DeepSeek には出さない（この番は DeepSeek に行かない）。OpenAI が失敗しても Claude には戻さない（試験の歯止め）。入り切り LLM_TEST_ALLOW_INTAKE_OPENAI=on
       const examOa = sens && cfg.testMode && examIntakeToOpenAI(process.env, routeName) ? readProviderTarget(process.env, "openai") : null;
-      if (sens && examOa) {
+      // 2026-11-29 作業員L（#670・統括役: 試験の OpenAI の比べで書き手・ブレインの番が審査の事情の網で Claude に戻され、試験の歯止めで止まり全部「生成に失敗」だった）:
+      //   試験で OpenAI を名指しした係（EXAM_WRITER_PROVIDER・EXAM_BRAIN_PROVIDER=openai）は、本番と同じく OpenAI に回してよい（竹内さんの決め 11/25「OpenAI は可」・DeepSeek には出さない）
+      const examRoleOa = sens && cfg.testMode ? (isWriterRouteName(routeName) ? cfg.examWriter : isBrainRouteName(routeName) ? cfg.examBrain : null) ?? null : null;
+      if (sens && !examOa && examRoleOa && examRoleOa.provider === "openai") {
+        budgetTarget = { ...cfg, ...examRoleOa, routes: new Map() }; budgetFallback = false;
+        console.log(JSON.stringify({ tag: "llm-test:role-screening", route: routeName, to: "openai", model: examRoleOa.model, category: sens.category, conversationId: convForGate }));
+      } else if (sens && examOa) {
         const { readBudgetConfig, BUDGET_ROLE_TABLE } = await import("./llm-budget-route");
         const model = readBudgetConfig(process.env).models.conductor ?? BUDGET_ROLE_TABLE.conductor.model;
         budgetTarget = { ...cfg, ...examOa, model, routes: new Map() }; budgetFallback = false;
@@ -1482,6 +1593,12 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
       //   理由: 戻すと、費用が黙って Claude に漏れる＋「DeepSeek で回したつもりの結果」が実は Claude の結果になり、試行錯誤の比較が混ざる。
       //   最終チェック等の呼び出し側はそれぞれ失敗時の扱い（fail-open 等）を持っているので、テストではそれがそのまま見える。
       //   本番（testMode は常に null）はここを通らない＝今までどおり Anthropic にフォールバック
+      // 2026-12-02 作業員L 2代目（D の調べ: 12/02 1:01 に deepseek-v4-pro の時間切れ 60秒が同じ番で3件＝混雑・試験の間は Claude に戻さないので、その回が丸ごと外れて揺れに見えた）:
+      //   試験の間だけ、混雑の失敗（時間切れ・5xx・429）は1回だけ同じ要求を送り直す（本番＝testMode が無い時は通らない・EXAM_BUSY_RETRY=off で止める）
+      if (testBusyRetryOk({ testMode: cfg.testMode, busy, retried: !!(init as Record<symbol, unknown> | undefined)?.[TEST_BUSY_RETRIED], bodyIsString: typeof init?.body === "string" }, process.env)) {
+        console.warn(`[llm-test-mode] DeepSeek の混雑の失敗（${routeName}）→ 1回だけ送り直す: ${String(e).slice(0, 120)}`);
+        return (globalThis.fetch as typeof fetch)(input as RequestInfo, { ...init, [TEST_BUSY_RETRIED]: true } as RequestInit);
+      }
       if (cfg.testMode) { console.error(`[llm-test-mode] ⛔ DeepSeek が失敗（${routeName}）。テストの間は Claude に戻さない: ${String(e).slice(0, 200)}`); throw e; }
       if (routeName && NO_CLAUDE_FALLBACK_ACTIONS.has(routeName)) throw e; // 物件の判断・読み取りは Claude に倒さない
       return original(input as RequestInfo, claudeInit()); // 失敗したら今までどおり Anthropic で返す

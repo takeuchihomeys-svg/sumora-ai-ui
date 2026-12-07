@@ -103,8 +103,12 @@ console.log("■ 10/08 遠い先（半年以上）は「2ヶ月前から」・�
   const text = core(far!, "カメ");
   t("本文は「弊社では2ヶ月前から…」の型", text.startsWith("弊社では2ヶ月前からお引越しのサポートをさせて頂いております！！") && text.includes("2028年1月からお部屋探しをさせて頂ければと思います"), text);
   t("本文の連絡の日はカレンダーが読める（parseContactPromise）", (() => { const p = parse(text, "2026-10-06T03:00:00Z"); return !!p && p.contact.y === 2028 && p.contact.m === 1 && p.contact.d === 1; })());
+  // 2026-12-07 竹内さんの決め: 約110日以内（2ヶ月半先）は今から探す＝計画なし。前の線は FAR_MOVE_IN_SEARCH_NOW=off で確かめる
+  t("12/07 の決め: きむら（2ヶ月半先）は今から探す（計画なし）", plan(mv("8月20日頃に入居したいです", "2026-06-07T03:00:00Z")!, "2026-06-07T03:00:00Z", "customer_text") === null);
+  process.env.FAR_MOVE_IN_SEARCH_NOW = "off";
   const near = plan(mv("8月20日頃に入居したいです", "2026-06-07T03:00:00Z")!, "2026-06-07T03:00:00Z", "customer_text");
-  t("06-07 きむら（2ヶ月半先）→ 今まで通り1ヶ月半前（twoMonth なし）", !!near && !near.twoMonth && near.contact.m === 7 && near.contact.d === 5, JSON.stringify(near));
+  delete process.env.FAR_MOVE_IN_SEARCH_NOW;
+  t("off: 06-07 きむら（2ヶ月半先）→ 前の通り1ヶ月半前（twoMonth なし）", !!near && !near.twoMonth && near.contact.m === 7 && near.contact.d === 5, JSON.stringify(near));
 }
 
 // 2026-11-03 作業員2（q197）: 9月に登録した条件「10月・11月」を 11/03 に読むと来年に回って「入居の時期が先」になっていた → 過ぎた月は先にしない
@@ -133,8 +137,10 @@ console.log("■ 10/08 遠い先（半年以上）は「2ヶ月前から」・�
   process.env.CONDITION_MOVE_IN_UNIFIED = "on";
   const q = (setAt: string | null) => farMoveInTurn({ customerTurn: [{ text: "みなみの中の物件や島之内等で良い物件ありますか？", at: now }], conditionMoveIn: "10月・11月（早い方が希望）", conditionSetAt: setAt, staffHistory: [], nowIso: now });
   t("unified on: q197 は先の入居にしない（基準あり・なし）", q("2026-09-15T03:00:00Z") === null && q(null) === null);
+  process.env.FAR_MOVE_IN_SEARCH_NOW = "off"; // 12/07 の決めより前の線（約110日以内でも先の入居）を確かめる
   const far = farMoveInTurn({ customerTurn: [{ text: "物件ありますか？", at: now }], conditionMoveIn: "2月頃〜(正確には未定)", conditionSetAt: "2026-10-10T03:00:00Z", staffHistory: [], nowIso: now });
-  t("unified on: q167 型（2月頃）は今まで通り先の入居", far !== null);
+  delete process.env.FAR_MOVE_IN_SEARCH_NOW;
+  t("unified on（off の線）: q167 型（2月頃）は先の入居", far !== null);
   if (prev == null) delete process.env.CONDITION_MOVE_IN_UNIFIED; else process.env.CONDITION_MOVE_IN_UNIFIED = prev;
 }
 

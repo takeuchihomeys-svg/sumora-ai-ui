@@ -16,6 +16,11 @@
 // ここは「どちらの層が作るか」の分類。両者が食い違っても下流の挙動は変えない（作り手だけを分ける）。
 
 // 2026-09-23: 戦略の項目にも家賃交渉の守りを通す（純関数同士なので依存なしのまま）
+/** 影の届き（#823）の digest（shadow-reach.shadowReachDigest と同じ形・ここは node の入れ物を持つ shadow-reach を import しない） */
+function shadowReachDigestOf(r: { parts?: Record<string, unknown>; ms?: number }): string | null {
+  const xs = Object.entries(r.parts ?? {}).filter(([, v]) => v !== 0 && v !== "on").map(([k, v]) => `${k}:${v}`);
+  return `${xs.join(",") || "-"}|${Math.round(Number(r.ms ?? 0))}ms`.slice(0, 200);
+}
 import { needDigest, planAheadDigest, threeLayerDigest, type BrainNeed, type PlanAhead, type ThreeLayer } from "./brain-need";
 import { conductorMetaDigest, type ConductorMeta } from "./conductor-meta";
 import { intakeDigestLine } from "./conductor-intake";
@@ -141,6 +146,10 @@ export type FreshDigest = {
   rw?: string; dm?: number;
   /** 2026-11-27 作業員A（#821「判定ごとにブレインの答えを記録に残す」・記録だけ）: 物件確認した のピッカー（check_pattern）の書き換え（"LLMのピッカー→最終"）。同じなら付けない */
   rp?: string;
+  /** 2026-11-27 作業員A（AFTER_DECISION_RECORDS・判断の後の記録）: 入居の期限に向いた一手か（1語）・次に来やすい通の種類の上位2つ（"・"でつなぐ） */
+  mif?: string; nl?: string;
+  /** 2026-11-27 作業員A（#823）: 影の届き（"印:字数,…|ms"・SHADOW_REACH） */
+  shr?: string;
   /** 2026-11-03（brain-need.ts・どれも既定 off）: need（難しさ・自信・足りない材料）／次の数手の計画（goal|先頭の手|変）／材料の食い違い（stage,sent） */
   nd?: string; pa?: string; cf?: string;
   /** 2026-11-03 3段の奥の心配（先頭20字）／一番の要点／流れの合図 */
@@ -183,7 +192,7 @@ export type FreshDigest = {
 export function toFreshDigest(meta: Record<string, unknown>, shift: string | null): FreshDigest {
   const str = (v: unknown, n: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null);
   const concern = meta.customer_concern as { topic?: unknown; object?: unknown } | null | undefined;
-  return {
+  const d: FreshDigest = {
     ts: (meta.analyzed_msg_ts as string | null | undefined) ?? null,
     intent: str(meta.customer_intent, 20),
     q: Array.isArray(meta.customer_questions) ? (meta.customer_questions as unknown[]).filter((x): x is string => typeof x === "string").slice(0, 2).map((x) => x.slice(0, 40)) : [],
@@ -207,7 +216,6 @@ export function toFreshDigest(meta: Record<string, unknown>, shift: string | nul
     // 2026-11-03 作業員2（指揮役: 後ろの決まりの書き換えを記録・既定 on・記録だけ）: LLM の AIX（la）と最終（aix）が違う番は「何から何へ・どの決まりで」を1つの欄に。
     //   下げた上書き（規則は当たったがブレインのまま）の数も残す。毎週の line-watch-miss-causes の「返信か AIX か」の章で a を数える
     ...((() => { const la0 = str(meta.aix_llm, 30) ?? str((meta.llm_raw as { action?: unknown } | undefined)?.action, 30); const fin = str(meta.action, 30); const by = str(meta.decision_source, 40) ?? str(meta.decision_source_no_aix, 40); return la0 !== fin && (la0 || fin) ? { rw: `${la0 ?? "返信"}→${fin ?? "返信"}@${by ?? "-"}` } : {}; })()),
-    ...((() => { if (str(meta.action, 30) !== "property_check_result") return {}; const b = str((meta.llm_raw as { cpat?: unknown } | undefined)?.cpat, 30); const f = str(meta.check_pattern, 30); return b !== f && (b || f) ? { rp: `${b ?? "-"}→${f ?? "-"}` } : {}; })()),
     ...(Array.isArray(meta.demoted_overrides) && (meta.demoted_overrides as unknown[]).length ? { dm: (meta.demoted_overrides as unknown[]).length } : {}),
     ...((() => { const nd = needDigest(meta.need as BrainNeed | null | undefined); return nd ? { nd } : {}; })()),
     ...((() => { const pa = planAheadDigest(meta.plan_ahead as PlanAhead | null | undefined); return pa ? { pa } : {}; })()),
@@ -235,7 +243,7 @@ export function toFreshDigest(meta: Record<string, unknown>, shift: string | nul
     // 2026-11-26 作業員L（台帳 #747 MATERIAL_PRIORITY）: 版|mode|入口が間に合ったか|選んだキー|動かしたキー（毎朝の1枚の物差し①②の材料）
     // 2026-11-26 作業員L（#749）: 入口を始めた秒|材料を組み終えた秒|その時に答えがあったか（記録だけ）
     // 2026-11-26 作業員A（#747 の使った目印）: L の塊（itm・mpr）に cpf・ppf・bpn を足した（欄を増やすと union の型が大きすぎて tsc が落ちる）
-    ...(((): Record<string, string> => { const o: Record<string, string> = {}; const t = meta.intake_timing as { start?: number | null; matEnd?: number; ready?: boolean } | undefined; if (t && typeof t.matEnd === "number") o.itm = `${t.start == null ? "-" : (t.start / 1000).toFixed(1)}|${(t.matEnd / 1000).toFixed(1)}|${t.ready ? 1 : 0}`; const mpr = materialPriorityDigest(meta.material_priority as Parameters<typeof materialPriorityDigest>[0]); if (mpr) o.mpr = mpr; const fm = meta.flow_marks as { cpf?: string; ppf?: string; bpn?: string; abd?: string; dct?: string; msm?: string } | null | undefined; if (fm?.cpf) o.cpf = fm.cpf; if (fm?.ppf) o.ppf = fm.ppf; if (fm?.bpn) o.bpn = fm.bpn; if (fm?.abd) o.abd = fm.abd; if (fm?.dct) o.dct = fm.dct; if (fm?.msm) o.msm = fm.msm; /* 2026-11-26 作業員L #795 */ const mkk = Object.keys((meta.material_marks as Record<string, number> | null | undefined) ?? {}); if (mkk.length && (process.env.DIGEST_MATERIAL_KEYS ?? "on").trim().toLowerCase() !== "off") o.mtk = mkk.slice(0, 30).join(","); /* mk は材料の自己申告の鍵（brain-decision-ledger）＝別の欄 */ /* 2026-11-26 作業員A（#662 統括の受け持ち表の①持つ・記録だけ・既定 on） */ return o; })()),
+    ...(((): Record<string, string> => { const o: Record<string, string> = {}; const t = meta.intake_timing as { start?: number | null; matEnd?: number; ready?: boolean } | undefined; if (t && typeof t.matEnd === "number") o.itm = `${t.start == null ? "-" : (t.start / 1000).toFixed(1)}|${(t.matEnd / 1000).toFixed(1)}|${t.ready ? 1 : 0}`; const mpr = materialPriorityDigest(meta.material_priority as Parameters<typeof materialPriorityDigest>[0]); if (mpr) o.mpr = mpr; const fm = meta.flow_marks as { cpf?: string; ppf?: string; bpn?: string; abd?: string; dct?: string; msm?: string } | null | undefined; if (fm?.cpf) o.cpf = fm.cpf; if (fm?.ppf) o.ppf = fm.ppf; if (fm?.bpn) o.bpn = fm.bpn; if (fm?.abd) o.abd = fm.abd; if (fm?.dct) o.dct = fm.dct; if (fm?.msm) o.msm = fm.msm; /* 2026-11-26 作業員L #795 */ const mkk = Object.keys((meta.material_marks as Record<string, number> | null | undefined) ?? {}); if (mkk.length && (process.env.DIGEST_MATERIAL_KEYS ?? "on").trim().toLowerCase() !== "off") o.mtk = mkk.slice(0, 30).join(","); /* 2026-12-01 作業員A（D の見つけ）: 考え方の本で引いたカードの id（記録だけ） */ const obc = meta.owner_book_cards; if (Array.isArray(obc) && obc.length) o.obc = obc.slice(0, 5).map((x) => String(x).slice(0, 8)).join(","); /* mk は材料の自己申告の鍵（brain-decision-ledger）＝別の欄 */ /* 2026-11-26 作業員A（#662 統括の受け持ち表の①持つ・記録だけ・既定 on） */ return o; })()),
     // 2026-11-12 作業員22: 統括の指示書（conductor-brief.conductorBriefDigest・meta.conductor_brief がある番だけ）
     ...((() => { const cb = conductorBriefDigest(meta.conductor_brief); return cb ? { cb } : {}; })()),
     // 2026-11-15 作業員I: 気持ち・状況の表の当たった行と判断（FEELING_CONDUCTOR_TABLE=shadow|on の時だけ）
@@ -267,6 +275,11 @@ export function toFreshDigest(meta: Record<string, unknown>, shift: string | nul
       return `${c.asks.length}:r${n("reply")}p${n("promise")}a${n("aix")}n${n("none")}${c.close_only ? ":c" : ""}${af === "wait_line" ? ":w" : af === "receive_only" ? ":o" : ""}`;
     })(),
   };
+  // 2026-11-27 作業員A: ピッカーの書き換え（rp）・影の届き（shr）・判断の後の記録（mif・nl）は、上の1つの式に足すと型が大きくなりすぎる（union type too complex）ので後から足す
+  Object.assign(d, ((() => { if (str(meta.action, 30) !== "property_check_result") return {}; const b = str((meta.llm_raw as { cpat?: unknown } | undefined)?.cpat, 30); const f = str(meta.check_pattern, 30); return b !== f && (b || f) ? { rp: `${b ?? "-"}→${f ?? "-"}` } : {}; })()));
+  Object.assign(d, ((() => { const r = meta.shadow_reach as { parts?: Record<string, unknown>; ms?: number } | undefined; if (!r) return {}; const d = shadowReachDigestOf(r); return d ? { shr: d } : {}; })()));
+  Object.assign(d, ((() => { const ar = meta.after_records as { mif?: unknown; nl?: unknown } | undefined; if (!ar) return {}; const mif = str(ar.mif, 12); const nl = Array.isArray(ar.nl) ? (ar.nl as unknown[]).map(String).join("・").slice(0, 24) : null; return { ...(mif ? { mif } : {}), ...(nl ? { nl } : {}) }; })()));
+  return d;
 }
 
 /** 決断・断り・他決の語（戦略が変わる発言） */

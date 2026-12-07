@@ -42,6 +42,13 @@ export function misreadMoveOf(i: MoveInput): { kind: MoveKind; cause: MoveCause 
   if (!nat.mainIdx.length) return nat.branches.length ? { kind: "other_path", cause: "misread" } : { kind: "unknown", cause: null };
   if (j < 0) return { kind: "unknown", cause: null };
   if (nat.mainIdx.includes(j)) return { kind: "match", cause: null };
+  // 2026-11-30 作業員A（#657・統括役の決め ①・物差しだけ）: 提案中から費用を聞かれて見積書へ進むのは直の一手（気に入ったの駅を通らない）。
+  //   試験の q079・q123・q205・q341・q392 は5問ともブレインの一手が正解の見積書なのに「地図が手前（材料が無い）」と数えていた
+  if (!i.branch && i.node === "proposing" && norm(i.moveAix) === "estimate_sheet") return { kind: "match", cause: null };
+  // 2026-11-30 作業員A（#657・統括役の決め ③④・物差しだけ）: ③ 見積の駅でもう1通の見積書（別の部屋）は同じ駅の一手（q133・q209）
+  //   ④ 物件確認した は送った物件の空き・設備の問いに答える一手で、どの本線の駅からでも出る（q082・q127）＝駅の読み違いに数えない
+  if (!i.branch && i.node === "estimate" && norm(i.moveAix) === "estimate_sheet") return { kind: "match", cause: null };
+  if (!i.branch && norm(i.moveAix) === "property_check_result" && j >= MAIN_ROUTE.indexOf("proposing")) return { kind: "match", cause: null }; // 物件を送った後の駅だけ（ヒアリングの持ち込みの確認は分かれ道の読み違いとして残す・q452）
   if (Math.min(...nat.mainIdx) > j) {
     // 地図が手前: 判断の前にその先の駅を示す送付があったか（あれば読み違い・無ければ材料が無い）
     const later = (i.sentBefore ?? []).some((s) => naturalOf(s).mainIdx.some((k) => k > j));

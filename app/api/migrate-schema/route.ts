@@ -3667,6 +3667,20 @@ CREATE INDEX IF NOT EXISTS idx_image_details_conv ON image_details(conversation_
 -- 2026-11-22 作業員K2（#287 画像の記録の①・統括役の了承）: こちらが送った画像の部分（listing 資料／interior 室内／floor_plan 間取り図／exterior 外観／cost 費用・見積）。
 --   言葉は customer_image_records.part と同じ。null 可・既定なし（kind を読む今の側は変わらない）。戻す: ALTER TABLE image_details DROP COLUMN IF EXISTS part;
 ALTER TABLE image_details ADD COLUMN IF NOT EXISTS part TEXT;
+-- image_read_ledgers: 画像の読みの台帳を URL で残す（2026-12-03 作業員A・統括役 OK・AIX_IMAGE_LEDGER_PREFETCH 既定 off）
+--   AIX の画面で画像を選んだ時の前倒しの読み（/api/image-ledger/prefetch）と、押下・送った後の読みが同じ台帳を使う（二重に読まない・指紋の待ちなし）。
+--   ledger が null の行＝読みの途中（picked_at＝画面で選んだ時刻・選んでから生成までの秒を数える）。RLS を有効にして service の鍵だけが読み書き（公開キーでは読めない）。
+CREATE TABLE IF NOT EXISTS image_read_ledgers (
+  image_url TEXT PRIMARY KEY,
+  hash TEXT,
+  conversation_id TEXT,
+  ledger JSONB,
+  picked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_image_read_ledgers_conv ON image_read_ledgers(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_image_read_ledgers_hash ON image_read_ledgers(hash);
+ALTER TABLE image_read_ledgers ENABLE ROW LEVEL SECURITY;
 
 -- 2026-11-21 作業員K2（#469 の (a)・統括役の了承）: 送った物件のどの点が刺さったか（our-send-uptake の HOOK_POINTS の言葉: 家賃／広さ・間取り／駅・場所／新しさ／設備…）。
 --   お客様が物件の通を引用して返した時だけ line-webhook-text が書く（SENT_HOOK_POINTS=on）。null 可・既定なし。戻す: ALTER TABLE sent_properties DROP COLUMN IF EXISTS customer_hook_points;
@@ -4686,51 +4700,7 @@ LANGUAGE sql IMMUTABLE AS $$
 $$;
 
 -- 売上サポの行（資料を読んだ物）→ 部屋の条件の列を埋める・無い部屋は足す・使われ方の段を上げる
-CREATE OR REPLACE FUNCTION rent_observe_pickup_apply(p property_pickups) RETURNS void
-LANGUAGE plpgsql AS $$
-DECLARE
-  k text; l2 text; l3 text; v_rent int; v_admin int; v_plan text; v_sqm numeric; v_rank int; v_ward text; v_station text; v_walk int; s text;
-BEGIN
-  k := rent_unit_key(p.property_name, p.room_no);
-  IF coalesce(p.property_name, '') = '' THEN RETURN; END IF;
-  l2 := split_part(coalesce(p.summary_text, ''), E'\\n', 2);
-  l3 := split_part(coalesce(p.summary_text, ''), E'\\n', 3);
-  v_rent := nullif(regexp_replace(coalesce((regexp_match(l2, '([0-9][0-9,]{3,})\\s*円'))[1], ''), ',', '', 'g'), '')::int;
-  v_admin := nullif(regexp_replace(coalesce((regexp_match(l2, '円\\s+([0-9][0-9,]{2,})\\s*円'))[1], ''), ',', '', 'g'), '')::int;
-  v_plan := (regexp_match(upper(normalize(l3, NFKC)), '([1-9]S?(?:LDK|DK|K|R))'))[1];
-  v_sqm := nullif((regexp_match(normalize(l3, NFKC), '([0-9]+(?:\\.[0-9]+)?)\\s*(?:㎡|m2|m²)'))[1], '')::numeric;
-  v_rank := CASE WHEN p.status = 'sent' OR p.sent_at IS NOT NULL THEN 3 WHEN coalesce(p.recommended, 0) > 0 THEN 2 ELSE 1 END;
-  v_ward := rent_norm_ward(p.location->>'ward');
-  v_station := p.location->'stations'->0->>'station';
-  v_walk := CASE WHEN (p.location->'stations'->0->>'walk') ~ '^\\d+$' THEN (p.location->'stations'->0->>'walk')::int END;
-  s := p.equipment->'facts'->'pet'->>'s';
-  INSERT INTO rent_observations AS o (branch_id, unit_key, property_name, room_no, site, ward, station, walk_minutes, floor_plan, plan_group, area_sqm,
-      building_age, built_year, floor, total_floors, structure, rent, admin_fee, rent_total, deposit_months, key_money_months, equipment, pet, ad_yen,
-      usage_rank, usage_stage, pickup_id, attrs_at, first_seen_at, last_seen_at)
-  VALUES ('osaka', k, p.property_name, p.room_no, p.site, v_ward, v_station, v_walk, v_plan, rent_plan_group(v_plan), v_sqm,
-      CASE WHEN (p.terms->>'buildingAge') ~ '^\\d+$' THEN (p.terms->>'buildingAge')::int END,
-      CASE WHEN (p.terms->>'builtYear') ~ '^\\d{4}$' THEN (p.terms->>'builtYear')::int END,
-      CASE WHEN (p.equipment->>'floor') ~ '^-?\\d+$' THEN (p.equipment->>'floor')::int END,
-      CASE WHEN (p.equipment->>'totalFloors') ~ '^\\d+$' THEN (p.equipment->>'totalFloors')::int END,
-      p.equipment->'facts'->'structure'->>'d',
-      v_rent, v_admin, CASE WHEN v_rent IS NOT NULL THEN v_rent + coalesce(v_admin, 0) END,
-      CASE WHEN (p.terms->>'deposit') ~ '^\\d+(\\.\\d+)?$' THEN (p.terms->>'deposit')::numeric END,
-      CASE WHEN (p.terms->>'keyMoney') ~ '^\\d+(\\.\\d+)?$' THEN (p.terms->>'keyMoney')::numeric END,
-      rent_equipment_of(p.equipment->'facts'), CASE WHEN s IN ('ok', 'ng') THEN s = 'ok' END, p.ad_yen,
-      v_rank, rent_usage_stage(v_rank), p.id, now(), coalesce(p.created_at, now()), coalesce(p.created_at, now()))
-  ON CONFLICT (branch_id, unit_key) DO UPDATE SET
-    ward = coalesce(o.ward, EXCLUDED.ward), station = coalesce(o.station, EXCLUDED.station), walk_minutes = coalesce(o.walk_minutes, EXCLUDED.walk_minutes),
-    floor_plan = coalesce(o.floor_plan, EXCLUDED.floor_plan), plan_group = coalesce(o.plan_group, EXCLUDED.plan_group), area_sqm = coalesce(o.area_sqm, EXCLUDED.area_sqm),
-    rent = coalesce(o.rent, EXCLUDED.rent), admin_fee = coalesce(o.admin_fee, EXCLUDED.admin_fee), rent_total = coalesce(o.rent_total, EXCLUDED.rent_total),
-    building_age = coalesce(EXCLUDED.building_age, o.building_age), built_year = coalesce(EXCLUDED.built_year, o.built_year),
-    floor = coalesce(EXCLUDED.floor, o.floor), total_floors = coalesce(EXCLUDED.total_floors, o.total_floors), structure = coalesce(EXCLUDED.structure, o.structure),
-    deposit_months = coalesce(EXCLUDED.deposit_months, o.deposit_months), key_money_months = coalesce(EXCLUDED.key_money_months, o.key_money_months),
-    equipment = coalesce(o.equipment, '{}'::jsonb) || coalesce(EXCLUDED.equipment, '{}'::jsonb), pet = coalesce(EXCLUDED.pet, o.pet), ad_yen = coalesce(EXCLUDED.ad_yen, o.ad_yen),
-    usage_rank = greatest(o.usage_rank, EXCLUDED.usage_rank), usage_stage = rent_usage_stage(greatest(o.usage_rank, EXCLUDED.usage_rank)),
-    sent_to_customer = o.sent_to_customer OR EXCLUDED.usage_rank >= 3,
-    pickup_id = coalesce(EXCLUDED.pickup_id, o.pickup_id), attrs_at = now(), last_seen_at = greatest(o.last_seen_at, EXCLUDED.last_seen_at);
-END;
-$$;
+-- 2026-11-27 作業員L（台帳 #826・統括役の決め）: 前の版はここにあったが、下（is_exam_conversation の後）の CREATE OR REPLACE が毎回勝つ＝前の版を消して後の版だけ残す（後の版＝前の版＋試験の会話の1行）
 
 -- 1行ずつの関数（埋め戻し: SELECT rent_observe_pickup_apply(p) FROM property_pickups p ORDER BY created_at）
 CREATE OR REPLACE FUNCTION rent_observe_pickup() RETURNS trigger
@@ -4748,25 +4718,7 @@ CREATE OR REPLACE TRIGGER rent_observe_pickup_trg AFTER INSERT OR UPDATE OF equi
   FOR EACH ROW EXECUTE FUNCTION rent_observe_pickup();
 
 -- お客様へ届けた（手順1の rent_observe_sent に段と経路を足す）・興味ありは段4
-CREATE OR REPLACE FUNCTION rent_observe_sent() RETURNS trigger
-LANGUAGE plpgsql AS $$
-DECLARE r int;
-BEGIN
-  IF NEW.delivery = 'customer' AND coalesce(NEW.channel, '') NOT IN ('check', 'estimate')
-     AND coalesce(NEW.source, '') NOT IN ('aix:property_check_result', 'aix:estimate_sheet') THEN
-    r := CASE WHEN NEW.customer_reaction = 'interested' THEN 4 ELSE 3 END;
-    UPDATE rent_observations SET sent_to_customer = true, sent_channel = coalesce(sent_channel, NEW.channel, NEW.source),
-      usage_rank = greatest(usage_rank, r), usage_stage = rent_usage_stage(greatest(usage_rank, r))
-      WHERE branch_id = 'osaka' AND unit_key = rent_unit_key(NEW.property_name, NEW.room_no);
-  END IF;
-  RETURN NEW;
-EXCEPTION WHEN OTHERS THEN
-  RAISE WARNING 'rent_observe_sent: %', SQLERRM;
-  RETURN NEW;
-END;
-$$;
-CREATE OR REPLACE TRIGGER rent_observe_sent_trg AFTER INSERT OR UPDATE OF customer_reaction ON sent_properties
-  FOR EACH ROW EXECUTE FUNCTION rent_observe_sent();
+-- 2026-11-27 作業員L（台帳 #826）: rent_observe_sent の前の版も同じ（後の版＝前の版＋試験の会話の1行）。トリガー rent_observe_sent_trg は関数の後の版の直後へ移した（新しい DB でも関数が先に在る）
 
 -- ════════════════════════════════════════════════════════════════════
 -- 2026-10-02 ⑯ 手順4b: property_search_knowledge を「整理済みの物件検索の知識」の置き場に（8/22 に作られ0行・どこからも使われていなかった）
@@ -4894,6 +4846,13 @@ COMMENT ON COLUMN property_customers.parent_customer_id IS '2つ目の探し物�
 --   要望ごとの強さ（絶対 must／強い希望 strong／できれば nice）。webhook が LINE の発言から書き、物件検索ブレインの判定・送付文・拡張が同じ値を読む（requirement-strength.ts）
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS requirement_strength JSONB;
 COMMENT ON COLUMN property_customers.requirement_strength IS '要望の強さ {move_in|pet|rent_max|area: {strength: must|strong|nice, evidence, at}}。絶対に合わない物件は判定で外す候補（送らない）';
+
+-- 2026-12-05 作業員L 2代目（竹内さんの方針 12/05 昼「行きやすい等は範囲を読み取って条件欄に入れる」・FORM_AREA_NOTE 既定 off）:
+--   拡張が読む desired_area には範囲（駅・区）だけ、元の言い方と読み（「京橋行きやすいエリア（乗り換え無しの電車15分）」）はこの欄に。拡張・返信の材料は読まない
+ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS desired_area_note TEXT;
+ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS desired_area_note_fp TEXT;
+COMMENT ON COLUMN property_customers.desired_area_note IS 'エリアの元の言い方と読み（スタッフの条件欄に出すだけ）。拡張が読む desired_area は範囲の駅・区だけ（FORM_AREA_NOTE）';
+COMMENT ON COLUMN property_customers.desired_area_note_fp IS 'desired_area_note を書いた時の desired_area の指紋（area-note-fresh.areaNoteFp）。今の desired_area と違えば意味の欄を出さず API は area_mode を返さない';
 
 -- 2026-10-06 ⑫ 竹内「名前間違えているの絶対にいれない…お客さん毎に名前決まったら固定していたらこんなミス起きない」（あ・「森本様」）:
 --   会話の固定の呼び名。スタッフ（人）が冒頭で2回以上呼んだ名前で自動で入る（address-name-server）・スタッフが画面で直せる。
@@ -5753,6 +5712,8 @@ EXCEPTION WHEN OTHERS THEN
   RETURN NEW;
 END;
 $$;
+CREATE OR REPLACE TRIGGER rent_observe_sent_trg AFTER INSERT OR UPDATE OF customer_reaction ON sent_properties
+  FOR EACH ROW EXECUTE FUNCTION rent_observe_sent();
 
 
 -- 戻す時: rent_observe_pickup_apply・rent_observe_sent の先頭の is_exam_conversation の1行を外して流し直す（DROP FUNCTION IF EXISTS is_exam_conversation(text) はその後）
@@ -5822,6 +5783,12 @@ ALTER TABLE automation_commands ADD COLUMN IF NOT EXISTS site_keys text[]
 COMMENT ON COLUMN automation_commands.site_keys IS 'sites を realpro/itandi/reins に揃えた写し（生成列・読む用）。拡張とのやり取りは sites（realnetpro）のまま';
 ALTER TABLE extension_devices ADD COLUMN IF NOT EXISTS current_site_key text
   GENERATED ALWAYS AS (CASE WHEN current_site = 'realnetpro' THEN 'realpro' ELSE current_site END) STORED;
+-- 2026-12-05 検索の見張り（search_audits が 11/21 から0件・検索していないのか記録の道が壊れたのか分からなかった）:
+--   拡張の心拍（app/lib/extension-snapshots.ts searchWatchFields）に入っていた時だけ書く。送らない古い版は前の値を消さない
+ALTER TABLE extension_devices ADD COLUMN IF NOT EXISTS last_search_at TIMESTAMPTZ;
+ALTER TABLE extension_devices ADD COLUMN IF NOT EXISTS last_search_site TEXT;
+ALTER TABLE extension_devices ADD COLUMN IF NOT EXISTS last_audit_sent_at TIMESTAMPTZ;
+ALTER TABLE extension_devices ADD COLUMN IF NOT EXISTS last_audit_result TEXT;
 
 
 -- ── (f) ピックアップ・候補に「どの検索の回か」を持たせる（search_audits.run_id へ結ぶ）──────────────
@@ -6238,6 +6205,116 @@ REVOKE ALL ON SEQUENCE exam_leaf_results_id_seq FROM anon, authenticated;
 -- conductor_lessons.leaf_keys … 試験の学び（exam-lessons・conductor_lessons）に地図の葉の印（同じ葉の学びを地図から引く・形だけ・書くのは exam-leaf.ts --lessons）
 ALTER TABLE conductor_lessons ADD COLUMN IF NOT EXISTS leaf_keys TEXT[] NOT NULL DEFAULT '{}';
 
+-- 2026-11-28 作業員L（統括役の決め: 試験の費用は llm_usage_logs の名札で数えるのを正にする）: 晩ごと（JST の日付を12時で切る）の試験の費用を 係の試験／手元の試験／ほか に分けて返す（読むだけ）。
+--   単価は app/lib/llm-price.ts の ALT_PRICES と同じ（DeepSeek は混雑時間＝平日 UTC 01-04・06-10 に2倍）。Claude と test-blocked は数えない（試験は DeepSeek・OpenAI）。
+--   係の試験＝route が script:brain-exam-main-*（基準）か、名札が exam_runs.label にある物（係が流した on の回）・手元の試験＝そのほかの script:brain-exam*（名札ごと）・ほか＝残り（名札ごと）
+CREATE OR REPLACE FUNCTION exam_cost_by_night(p_from date, p_to date)
+RETURNS TABLE(night date, cat text, route text, n bigint, usd numeric)
+LANGUAGE sql STABLE AS $$
+  WITH u AS (
+    SELECT (l.created_at + interval '9 hours' - interval '12 hours')::date AS night,
+      COALESCE(l.route, '-') AS route,
+      ((COALESCE(l.input_uncached, 0) * pr.p_in + COALESCE(l.cache_read, 0) * pr.p_read + COALESCE(l.output_tokens, 0) * pr.p_out) / 1e6)
+        * CASE WHEN pr.peak AND extract(isodow FROM l.created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 5
+                AND (extract(hour FROM l.created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 3 OR extract(hour FROM l.created_at AT TIME ZONE 'UTC') BETWEEN 6 AND 9)
+               THEN 2 ELSE 1 END AS usd
+    FROM llm_usage_logs l
+    CROSS JOIN LATERAL (SELECT
+      CASE WHEN l.model ~ 'deepseek-v4-pro|deepseek-pro' THEN 0.66 WHEN l.model ~ 'deepseek' THEN 0.15 WHEN l.model ~ '^gpt-6[.]2-astra' THEN 8 WHEN l.model ~ '^gpt-6[.]2-sol' THEN 2
+           WHEN l.model ~ '^gpt-6[.]1-terra' THEN 1 WHEN l.model ~ '^gpt-6-luna' THEN 0.1 WHEN l.model = 'text-embedding-3-small' THEN 0.02 WHEN l.model ~ '^jev:|jev-' THEN 0.042 ELSE 0 END AS p_in,
+      CASE WHEN l.model ~ 'deepseek-v4-pro|deepseek-pro' THEN 0.022 WHEN l.model ~ 'deepseek' THEN 0.003 WHEN l.model ~ '^gpt-6[.]2-astra' THEN 0.4 WHEN l.model ~ '^gpt-6[.]2-sol' THEN 0.1
+           WHEN l.model ~ '^gpt-6[.]1-terra' THEN 0.05 WHEN l.model ~ '^gpt-6-luna' THEN 0.01 WHEN l.model = 'text-embedding-3-small' THEN 0.02 WHEN l.model ~ '^jev:|jev-' THEN 0.042 ELSE 0 END AS p_read,
+      CASE WHEN l.model ~ 'deepseek-v4-pro|deepseek-pro' THEN 1.98 WHEN l.model ~ 'deepseek' THEN 0.6 WHEN l.model ~ '^gpt-6[.]2-astra' THEN 40 WHEN l.model ~ '^gpt-6[.]2-sol' THEN 10
+           WHEN l.model ~ '^gpt-6[.]1-terra' THEN 5 WHEN l.model ~ '^gpt-6-luna' THEN 0.5 ELSE 0 END AS p_out,
+      (l.model ~ 'deepseek') AS peak) pr
+    WHERE l.env LIKE 'local%'
+      -- 2026-11-29 作業員L（統括役の頼み）: 拡張の学び（learn_supervisor_pro 等・名札 learn_*）は手元で流すが試験ではない＝試験の費用から外す
+      AND COALESCE(l.action, '') !~ '^learn_'
+      AND l.created_at >= (p_from::timestamp + interval '12 hours' - interval '9 hours')
+      AND l.created_at < ((p_to + 1)::timestamp + interval '12 hours' - interval '9 hours')
+  ), er AS (
+    SELECT DISTINCT e.label FROM exam_runs e WHERE e.created_at >= (p_from::timestamp - interval '14 days')
+  ), c AS (
+    SELECT u.night,
+      CASE WHEN u.route ~ '^script:brain-exam-main-' OR er.label IS NOT NULL THEN 'main' WHEN u.route ~ '^script:brain-exam' THEN 'own' ELSE 'other' END AS cat,
+      u.route, u.usd
+    FROM u LEFT JOIN er ON er.label = substring(u.route FROM '^script:brain-exam-(.*)$')
+  )
+  SELECT c.night, c.cat, CASE WHEN c.cat = 'main' THEN NULL ELSE c.route END AS route, count(*)::bigint AS n, round(sum(c.usd)::numeric, 4) AS usd
+  FROM c WHERE c.usd > 0
+  GROUP BY 1, 2, 3
+$$;
+REVOKE ALL ON FUNCTION exam_cost_by_night(date, date) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION exam_cost_by_night(date, date) TO service_role;
+-- 2026-11-29 作業員L（#670・竹内さん 11/29「本番のブレインと書き手もちゃんと分析して切り替えれるように」）: 本番の影の比べ（PROVIDER_SHADOW・既定 off）の OpenAI の答え。送らない・記録だけ
+CREATE TABLE IF NOT EXISTS provider_shadow_logs (
+  id BIGSERIAL PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  conversation_id UUID,
+  action TEXT NOT NULL,
+  model TEXT NOT NULL,
+  output TEXT NOT NULL DEFAULT '',
+  usd NUMERIC NOT NULL DEFAULT 0,
+  ms INTEGER NOT NULL DEFAULT 0,
+  ok BOOLEAN NOT NULL DEFAULT false,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_provider_shadow_logs_conv ON provider_shadow_logs(conversation_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_provider_shadow_logs_at ON provider_shadow_logs(created_at DESC);
+ALTER TABLE provider_shadow_logs ENABLE ROW LEVEL SECURITY;
+-- 2026-11-30 作業員L（統括役の決め・12/4 に all の前に）: 組の鍵（要求の system のハッシュ＝llm_usage_logs.sys_key_full と同じ・お客様の番の時刻）
+ALTER TABLE provider_shadow_logs ADD COLUMN IF NOT EXISTS req_key TEXT;
+ALTER TABLE provider_shadow_logs ADD COLUMN IF NOT EXISTS turn_at TIMESTAMPTZ;
+-- 2026-11-30 作業員L: 影の費用の控え（今月の OpenAI の型ごとのトークンの合計）を rpc 1回で（5万行の読みをやめる・値段はアプリの表で掛ける）
+CREATE OR REPLACE FUNCTION llm_usage_tokens_by_model(p_since timestamptz, p_model_like text)
+RETURNS TABLE(model text, input_uncached bigint, cache_read bigint, output_tokens bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $fn$
+  SELECT l.model, SUM(COALESCE(l.input_uncached, 0))::bigint, SUM(COALESCE(l.cache_read, 0))::bigint, SUM(COALESCE(l.output_tokens, 0))::bigint
+  FROM llm_usage_logs l WHERE l.created_at >= p_since AND l.model LIKE p_model_like GROUP BY l.model
+$fn$;
+REVOKE ALL ON FUNCTION llm_usage_tokens_by_model(timestamptz, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION llm_usage_tokens_by_model(timestamptz, text) TO service_role;
+
+-- 2026-12-06 作業員A（竹内さんの決め「本番の会話で影の比べ」・BRAIN_SHADOW_COMPARE 既定 off）: 影に回す直しの表（統括役が決める）と影の記録（1番×1スイッチ＝1行）
+CREATE TABLE IF NOT EXISTS shadow_targets (
+  switch_name TEXT PRIMARY KEY,
+  stage TEXT NOT NULL DEFAULT 'off',
+  priority INTEGER NOT NULL DEFAULT 5,
+  max_per_day INTEGER NOT NULL DEFAULT 10,
+  target_mark TEXT,
+  note TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE shadow_targets ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS shadow_brain_runs (
+  id BIGSERIAL PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  conversation_id TEXT NOT NULL,
+  analyzed_msg_ts TIMESTAMPTZ,
+  switch_name TEXT NOT NULL,
+  marked BOOLEAN NOT NULL DEFAULT false,
+  off_action TEXT,
+  off_reply_mode TEXT,
+  off_check_pattern TEXT,
+  on_action TEXT,
+  on_reply_mode TEXT,
+  on_check_pattern TEXT,
+  differs BOOLEAN,
+  on_marks JSONB,
+  usd NUMERIC NOT NULL DEFAULT 0,
+  ms INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  staff_actions JSONB,
+  off_hit BOOLEAN,
+  on_hit BOOLEAN,
+  outcome TEXT,
+  scored_at TIMESTAMPTZ,
+  question_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_shadow_brain_runs_switch_at ON shadow_brain_runs(switch_name, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_shadow_brain_runs_turn ON shadow_brain_runs(conversation_id, analyzed_msg_ts);
+CREATE INDEX IF NOT EXISTS idx_shadow_brain_runs_at ON shadow_brain_runs(created_at DESC);
+ALTER TABLE shadow_brain_runs ENABLE ROW LEVEL SECURITY;
 -- スキーマキャッシュ再読込（新カラム追加後に必須・末尾で再実行）
 SELECT pg_notify('pgrst', 'reload schema');
 

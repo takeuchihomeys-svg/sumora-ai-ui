@@ -26,6 +26,8 @@ export function frozenSceneNow(atMs: number, realNowMs: number): { nowMs: number
 }
 
 export const frozenClockOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_FROZEN_CLOCK ?? "").trim().toLowerCase() !== "off";
+/** 2026-11-30 作業員L（q353・昼と夜で答えが変わる揺れの元）: 写しの使い回しと YUMA のレーンでも時計を固定する（既定 off・比べてから決める） */
+export const frozenClockAllOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_FROZEN_CLOCK_ALL ?? "").trim().toLowerCase() === "on";
 /** 2026-11-25 作業員A（#683）: ブレインを呼ぶ直前に時計を「仮の今＋3分」に合わせ直す（既定 on・=off で止まる）。最後の通は仮の今＋2分まで */
 export const examClockAnchorOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_CLOCK_ANCHOR ?? "").trim().toLowerCase() !== "off";
 export const CLOCK_ANCHOR_LAG_MS = 3 * 60_000;
@@ -160,14 +162,22 @@ export function snapshotKey(url: string, method: string, body: string): string {
 }
 
 type Snap = { status: number; contentType: string | null; contentRange: string | null; body: string; at: string; table: string };
-export type SnapshotStats = { hit: number; miss: number; skip: number };
+/** 2026-12-02 作業員L 2代目（C の調べ「控えなかった（失敗）42回」）: skip の中身を分ける＝keyed（鍵が要る読みで控えがまだ無い・公開キーの答えのまま＝材料が欠ける）と http（表の読みが 2xx でない・状態と表ごと） */
+export type SnapshotStats = { hit: number; miss: number; skip: number; skipKeyed?: Record<string, number>; skipHttp?: Record<string, number>; /** 鍵が要る読みが欠けた問題（id→回） */ skipKeyedByProblem?: Record<string, number> };
+/** 分けた数の1行（純関数）: 鍵が要る読み n（名前ごと）・読みの失敗 n（状態:表ごと） */
+export function snapshotSkipLine(s: SnapshotStats): string {
+  const fmt = (m: Record<string, number> | undefined) => Object.entries(m ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, n]) => `${k} ${n}`).join("・");
+  const k = Object.values(s.skipKeyed ?? {}).reduce((a, b) => a + b, 0), h = Object.values(s.skipHttp ?? {}).reduce((a, b) => a + b, 0);
+  const ps = Object.keys(s.skipKeyedByProblem ?? {}).filter((x) => x !== "?").sort();
+  return `控えなかった ${s.skip}回の内訳: 鍵が要る読み（控えがまだ無い＝材料が欠ける）${k}回${k ? `（${fmt(s.skipKeyed)}）` : ""}・読みの失敗 ${h}回${h ? `（${fmt(s.skipHttp)}）` : ""}${ps.length ? `・材料が欠けた問題 ${ps.join(",")}` : ""}`;
+}
 
 /**
  * globalThis.fetch を包む（brain-exam の setupLlmTest の後に1回）。控えるのは成功（2xx）の答えだけ。
  *   dir＝<置き場>/db-snapshot・excludeIds＝今の会話・条件の行の id（呼ぶたびに読む）
  */
 export function installDbSnapshot(opts: { dir: string; excludeIds: () => string[]; nowMs?: () => number; /** 今の問題 id（鍵の要る近い番の読みの鍵・11/07） */ keyHint?: () => string | null; /** 今の問題の元の番（会話・時刻）＝近い番の読みから答えの番を外す（11/10・leakSafeKeyedBody） */ problemTurn?: () => ProblemTurn | null }): SnapshotStats {
-  const stats: SnapshotStats = { hit: 0, miss: 0, skip: 0 };
+  const stats: SnapshotStats = { hit: 0, miss: 0, skip: 0, skipKeyed: {}, skipHttp: {}, skipKeyedByProblem: {} };
   const inner = globalThis.fetch;
   const now = opts.nowMs ?? (() => Date.now());
   const wrapped: typeof fetch = async (input, init) => {
@@ -193,7 +203,7 @@ export function installDbSnapshot(opts: { dir: string; excludeIds: () => string[
         // 2026-11-13 作業員8b（弱い所 517）: 元の番（会話・時刻）と問題 id も残す＝夜の台本が元の番の状況の文の埋め込みで引き直せる（EXAM_NEAR_ORIGIN_VECTOR）。本文は残さない
         if (!existsSync(pf)) writeFileSync(pf, JSON.stringify({ name: keyed, url, method, body: kbody, at: new Date().toISOString(), ls: pturn?.conv && pturn.at ? 1 : 0, pid: opts.keyHint?.() ?? null, oconv: pturn?.conv ?? null, oat: pturn?.at ?? null }));
       } catch { /* 頼みを残せなくても試験は続ける */ }
-      stats.skip++;
+      stats.skip++; stats.skipKeyed![keyed] = (stats.skipKeyed![keyed] ?? 0) + 1; { const pid = opts.keyHint?.() ?? "?"; stats.skipKeyedByProblem![pid] = (stats.skipKeyedByProblem![pid] ?? 0) + 1; }
       return inner(input, init);
     }
     const table = snapshotTarget(url, method, body, opts.excludeIds());
@@ -211,7 +221,7 @@ export function installDbSnapshot(opts: { dir: string; excludeIds: () => string[
       } catch { /* 壊れた控えは読み直す */ }
     }
     const res = await inner(input, init);
-    if (!res.ok) { stats.skip++; return res; }
+    if (!res.ok) { stats.skip++; const hk = `${res.status}:${table}`; stats.skipHttp![hk] = (stats.skipHttp![hk] ?? 0) + 1; return res; }
     const text = await res.text();
     stats.miss++;
     try {

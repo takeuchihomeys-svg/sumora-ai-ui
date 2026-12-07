@@ -11,6 +11,8 @@
 import { createClient } from "@supabase/supabase-js";
 import { generateEmbedding } from "../app/lib/knowledge-utils";
 import { isTestConversation } from "../app/lib/test-conversations";
+import { pickRagExamples } from "../app/lib/brain-rag-state-filter";
+import { writerFromText } from "../app/lib/staff-writer";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=")[1] ?? d;
 const N = Number(arg("n", "50")), DAYS = Number(arg("days", "30")), K = Number(arg("k", "12")), SHOW = Number(arg("show", "0"));
@@ -65,7 +67,66 @@ function rrf(lists: Row[][], k: number): Row[] {
   return [...score.values()].sort((a, b) => b.s - a.s || b.row.importance - a.row.importance).slice(0, k).map((x) => x.row);
 }
 
+// ── --sources: 2段目（お手本）を同じ物差しで測る（2026-10-27）────────────────────────────
+//   E0 今のブレインのお手本（成功した会話の★・line_reply・新しい順8件＝全部の番で同じ）
+//   E1 お手本を RAG で引く（本番の問い・同じ段階・同じ会話は除く・上位8件）
+//   E2 取れたナレッジ（段階で落とした上位12件）から元の手本（source_example_id）の文へたどる（同じ会話は除く）
+//   近さはお手本の「送った文」とスタッフの実際の手打ちの文の埋め込みで測る（同じ会話の手本は答えそのものになり得るので除く）
+async function sources() {
+  const turns = await pickTurns();
+  console.log(`番 ${turns.length}・お手本の源を比べる`);
+  const embText = new Map<string, number[] | null>();
+  const embOfText = async (id: string, text: string) => { if (!embText.has(id)) embText.set(id, await generateEmbedding(text.slice(0, 1500))); return embText.get(id) ?? null; };
+  const { data: e0 } = await sb.from("ai_reply_examples").select("id, sent_reply, conversation_id, conversation_state, conversations!inner(status)")
+    .in("conversations.status", ["closed_won", "applying", "application", "screening", "contract"]).eq("is_starred", true).eq("entry_source", "line_reply").not("sent_reply", "is", null).order("created_at", { ascending: false }).limit(8);
+  const E0 = ((e0 ?? []) as unknown as Array<{ id: string; sent_reply: string; conversation_id: string; conversation_state: string | null }>);
+  const TOP = Number(arg("top", "3")); // ブレインが実際に使う件数（同じ段階を先に・上位3件・各250字）
+  const writers: Record<"E0" | "E1" | "E1w", [number, number, number]> = { E0: [0, 0, 0], E1: [0, 0, 0], E1w: [0, 0, 0] };
+  type S = { max: number[]; mean: number[]; n: number[]; chars: number[] };
+  const agg: Record<string, S> = {};
+  const add = (k: string, sims: number[], chars: number) => { const a = (agg[k] ??= { max: [], mean: [], n: [], chars: [] }); a.n.push(sims.length); a.chars.push(chars); if (sims.length) { a.max.push(Math.max(...sims)); a.mean.push(sims.reduce((x, y) => x + y, 0) / sims.length); } };
+  for (const t of turns) {
+    const gold = await generateEmbedding(t.gold); if (!gold) continue;
+    const prodQ = [`${t.status ?? ""}:`, t.lastStaff ? `[前返信]${t.lastStaff.slice(0, 150)}` : null, `[顧客]${t.customer.slice(0, 600)}`].filter(Boolean).join(" ").slice(0, 1500);
+    const qe = await generateEmbedding(prodQ); if (!qe) continue;
+    // E0
+    const e0all = E0.filter((r) => r.conversation_id !== t.convId);
+    const e0rows = [...e0all.filter((r) => r.conversation_state === t.status), ...e0all.filter((r) => r.conversation_state !== t.status)].slice(0, TOP);
+    const s0: number[] = []; for (const r of e0rows) { const e = await embOfText(r.id, r.sent_reply); if (e) s0.push(cos(e, gold)); }
+    add("E0 今のお手本（新しい順8→同じ段階先・上位）", s0, e0rows.reduce((a, r) => a + Math.min(250, r.sent_reply.length), 0));
+    // E1
+    const { data: e1 } = await sb.rpc("match_reply_examples", { query_embedding: qe, match_count: 20, filter_states: t.status ? [t.status] : null });
+    const e1rows = ((e1 ?? []) as Array<{ id: string; sent_reply: string | null }>).filter((r) => r.sent_reply);
+    const ids1 = e1rows.map((r) => r.id);
+    const { data: c1 } = ids1.length ? await sb.from("ai_reply_examples").select("id, conversation_id, entry_source").in("id", ids1) : { data: [] };
+    const c1rows = (c1 ?? []) as Array<{ id: string; conversation_id: string; entry_source: string | null }>;
+    const conv1 = new Map(((c1 ?? []) as Array<{ id: string; conversation_id: string }>).map((x) => [x.id, x.conversation_id]));
+    const e1keep = e1rows.filter((r) => conv1.get(r.id) !== t.convId).slice(0, TOP);
+    const s1: number[] = []; for (const r of e1keep) { const e = await embOfText(r.id, r.sent_reply!); if (e) s1.push(cos(e, gold)); }
+    add("E1 お手本を RAG で（同じ段階・上位）", s1, e1keep.reduce((a, r) => a + Math.min(250, r.sent_reply?.length ?? 0), 0));
+    // E1w: 本番に入れる形（pickRagExamples＝今の会話を除き、近さ＋書き手の寄せ 竹内さん+0.12・従業員−0.12）
+    const e1w = pickRagExamples((e1 ?? []) as Array<{ id: string; sent_reply: string | null; similarity: number | null }>, c1rows, t.convId).slice(0, TOP);
+    const sw: number[] = []; for (const r of e1w) { const e = await embOfText(r.id, r.sent_reply!); if (e) sw.push(cos(e, gold)); }
+    add("E1w お手本を RAG で＋書き手の寄せ", sw, e1w.reduce((a, r) => a + Math.min(250, r.sent_reply?.length ?? 0), 0));
+    for (const [k2, rows] of [["E0", e0rows], ["E1", e1keep], ["E1w", e1w]] as const) for (const r of rows) { const w = writerFromText(r.sent_reply ?? "").writer; writers[k2][w === "takeuchi" ? 0 : w === "employee" ? 1 : 2]++; }
+    // E2
+    const kn = (await knowledge(prodQ, 30)).filter((r) => !(r.conversation_state && t.status && ["hearing", "proposing", "viewing", "applying", "closed_won", "screening", "property_recommendation", "first_reply", "condition_hearing"].includes(r.conversation_state) && r.conversation_state !== t.status)).slice(0, K);
+    const { data: ks } = kn.length ? await sb.from("ai_reply_knowledge").select("id, source_example_id").in("id", kn.map((r) => r.id)) : { data: [] };
+    const exIds = [...new Set(((ks ?? []) as Array<{ source_example_id: string | null }>).map((x) => x.source_example_id).filter(Boolean) as string[])];
+    const { data: ex2 } = exIds.length ? await sb.from("ai_reply_examples").select("id, sent_reply, conversation_id").in("id", exIds) : { data: [] };
+    const e2keep = ((ex2 ?? []) as Array<{ id: string; sent_reply: string | null; conversation_id: string }>).filter((r) => r.sent_reply && r.conversation_id !== t.convId);
+    const s2: number[] = []; for (const r of e2keep) { const e = await embOfText(r.id, r.sent_reply!); if (e) s2.push(cos(e, gold)); }
+    add("E2 ナレッジ→元の手本へたどる", s2, e2keep.reduce((a, r) => a + (r.sent_reply?.length ?? 0), 0));
+  }
+  const avg = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
+  console.log(`\n源 | 番（取れた番） | 近さ最大 | 近さ平均 | 1番あたりの件数 | 渡す字数`);
+  for (const [k2, a] of Object.entries(agg)) console.log(`${k2} | ${a.max.length}/${a.n.length} | ${avg(a.max).toFixed(3)} | ${avg(a.mean).toFixed(3)} | ${avg(a.n).toFixed(1)} | ${Math.round(avg(a.chars))}`);
+  console.log(`\n書き手の割合（竹内さん／従業員／分からない）`);
+  for (const [k2, [a, b, c]] of Object.entries(writers)) { const n = a + b + c || 1; console.log(`${k2}: ${Math.round((a / n) * 100)}% ／ ${Math.round((b / n) * 100)}% ／ ${Math.round((c / n) * 100)}%（${a + b + c}件）`); }
+}
+
 async function main() {
+  if (process.argv.includes("--sources")) return sources();
   const turns = await pickTurns();
   console.log(`番 ${turns.length}（${DAYS}日・テストの会話を除く・1会話1番）・上位 k=${K}`);
   const embCache = new Map<string, number[] | null>();

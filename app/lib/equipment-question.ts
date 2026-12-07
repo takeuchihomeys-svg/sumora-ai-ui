@@ -26,6 +26,7 @@
 //   ③ 画像で分析の間取り図の読み取り（property_sheet_facts の water）は食い違いの見張りだけ
 import { readEquipmentItemsFromText, BUILDING_KEYS, type EquipKey, type EquipFact } from "./listing-equipment";
 import { isAfterCutoff, type DeepseekCutoff } from "./post-apply";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 // ═════════════════════════════════════════════════════════════════════════════
 // 1. 質問の検出
@@ -114,7 +115,7 @@ export type EquipmentQuestion = { topics: EquipTopic[]; sentences: string[]; wis
  *   切替: EQUIPMENT_WISH_LOOKUP=on（既定 off）。決めるのはブレイン（材料の1行を渡すだけ）。
  */
 export function equipmentWishLookupOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.EQUIPMENT_WISH_LOOKUP ?? "").trim().toLowerCase() === "on";
+  return stagedOn("EQUIPMENT_WISH_LOOKUP", env, STAGE_OFF); // 2026-11-29 作業員A（#870）: 段階で読む（今の答えと同じ）
 }
 const WISH_RE = /(?:だと|なら|があると|があれば|付きだと|付きが|がいい|が良い|がよい)(?:嬉し|うれし|助かり|いい|良い|よい|ありがたい|最高)|できれば|出来れば|希望(?:です|します|して)|欲しい|ほしい/;
 const WISH_ONLY_TOPIC_RES: Array<[EquipTopic, RegExp]> = [["counter_kitchen", /カウンターキッチン|対面(?:式)?キッチン/]];

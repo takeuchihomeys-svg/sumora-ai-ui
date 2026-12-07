@@ -20,6 +20,11 @@
 //   根拠の通数は scripts/audit-company-facts.ts（直近365日・こちらの送信7,929通）。
 
 import { isRoomPhotoRequest } from "./room-photo-request";
+// 2026-11-29 作業員L: 段階で読む（支払いの文の順）。この表は画面の側（reply-context → initial-cost-tight）からも読まれるので switch-stage（node:async_hooks）を import しない。
+//   サーバーでは switch-stage が読み込まれた時に globalThis.__switchStagedOn を置く＝それを使う。無い所（画面）は env の =on だけ（既定 off と同じ答え）
+type StagedFn = (name: string, env: Record<string, string | undefined>, d: { kind: "off" }) => boolean;
+const STAGE_OFF = { kind: "off" } as const;
+const stagedOn: StagedFn = (name, env, d) => { const g = (globalThis as { __switchStagedOn?: StagedFn }).__switchStagedOn; return g ? g(name, env, d) : (env[name] ?? "").trim().toLowerCase() === "on"; };
 import { detectProcedureQuestion, isProcedureReplyQuestion, PROCEDURE_FACTS, procedureMoveInWideOn } from "./procedure-question";
 import { isRentIncludedQuestion, RENT_INCLUDED_FACT } from "./rent-included-question";
 import { customerAsksStaffCallTime } from "./phone-call";
@@ -35,9 +40,70 @@ export type CompanyFact = {
   fact: string;
   /** 実送信での根拠の通数 */
   n: number;
+  /** 2026-12-02 作業員A: 1通だけでなく呼ぶ側が渡した文脈（opts）も見る当て方（ある時は ask の代わりに使う） */
+  askCtx?: (unitText: string, opts: CompanyFactOpts) => boolean;
   /** 2026-10-08 Q11: ブランド別の事実（会話のアカウント＝conversations.account が一致する時だけ渡す。アカウント不明なら渡さない） */
   brand?: ReadonlyArray<"sumora" | "ieyasu" | "giga">;
+  /** 2026-11-29 作業員A: 段階で読む事実のスイッチの名前。呼ぶ側が opts.enabledStaged に名前を入れた時だけ渡す（このファイルは画面からも読まれるので段階の入れ物 node:async_hooks を持たない・company-facts-staged.ts が決める） */
+  staged?: string;
 };
+
+/**
+ * 2026-11-29 作業員A（台帳 #881・竹内さんの決定 11/29）: 店舗・事務所だけの物件（住まいでない物件）を頼む問いか（純関数）。
+ *   実物: ad97cd40 11-27「難波でバーとかスナックの箱探して欲しいです」→ スタッフ「弊社、提携先不動産業者含め事務所やテナントの仲介業をしておりません…」。
+ *   住まいを事業にも使う（2479762a 11-27「お店おkかどうか」・11-26「引越し、またはサロンを開く為に物件を探してます」）にも当てる＝事実の側に「SOHO は探せる」が入っている。
+ *   外す（監査 6/1〜のお客様の通・店舗／テナント／事務所／バー等を含む 60通を読んだ）: 弊社の事務所への来訪・場所（「事務所に伺います」「事務所は場所どこ」）・
+ *   保証会社のテナントファースト・カタカナの中のバー（オーバー・マイナンバー・ウルバーノ・検索バー）・勤め先のお店（「職場の住所とかはお店のことを書いたら」）
+ */
+const COMMERCIAL_USE_RE = /(?:店舗|テナント(?!ファースト)|(?<![ァ-ヶー])バー(?![ァ-ヶー])|スナック|飲食店|居酒屋|カフェ|サロン|美容室|オフィス|事業用|事務所(?:用|使用|利用|物件)|お店)[^。\n]{0,14}(?:探|物件|箱|開(?:く|き|業|店)|出店|借り|紹介|取り?扱|向け|用の|使用|利用|おk|OK|ok|オッケー|可|でき)/i;
+/**
+ * 2026-12-02 作業員A（竹内さんの決め 12/01 23:50・fact_viewing_area）: 大阪府の外の物件は内覧の対象外（審査通過後にご案内）・ただし尼崎と三ノ宮は内覧できる。
+ *   当てる番: 1通の中で内覧を聞いていて、大阪府の外の地名（尼崎・三ノ宮を除く）が書いてある時だけ。所在地が読めない番には当てない（決めつけない）。
+ *   路線の名前（JR神戸線・阪急京都線 等）は所在地でない＝数えない。元の事例 969f0162（11/05・神戸市の物件の「内見できますか」）
+ */
+const VIEWING_ASK_RE = /内見|内覧|見学|見に行(?:け|き)|お部屋を?見(?:れ|られ|たい)/;
+const OUT_OF_OSAKA_RE = /兵庫|神戸|西宮|芦屋|宝塚|伊丹|川西|明石|姫路|加古川|三田市|京都|宇治|長岡京|奈良|生駒|滋賀|大津|草津|和歌山|東京|神奈川|横浜|名古屋|愛知|福岡/;
+const VIEWING_OK_OUTSIDE_RE = /尼崎|三ノ宮|三宮/;
+// 2026-12-02 作業員A（作業員C の照らし・q045）: 物件の要約の路線の区間「JR神戸線(大阪～神戸) 塚本駅」の括弧の中の「神戸」も所在地でない＝区間（～・〜・~ のある括弧）も消す
+const stripLines = (t: string) => String(t ?? "").normalize("NFKC").replace(/[（(][^）)]*[～〜~][^）)]*[）)]/g, "").replace(/(?:JR|阪急|阪神|京阪|近鉄|南海)?(?:神戸|京都|宝塚|奈良|大和路|京阪|大阪)(?:本)?線/g, "");
+/** 前の通（お客様・こちら）に大阪府の外の所在地（尼崎・三ノ宮を除く）が書いてあるか。元の事例 969f0162 は内覧の問いに地名が無く、所在地は前の通にあった */
+export function outOfAreaInTexts(texts: ReadonlyArray<string | null | undefined>): boolean {
+  return texts.some((x) => { const s = stripLines(String(x ?? "")); return OUT_OF_OSAKA_RE.test(s) && !VIEWING_OK_OUTSIDE_RE.test(s); });
+}
+/** 1通が内覧を聞いているか（尼崎・三ノ宮の名前がある通は除く） */
+export function isViewingAsk(t: string): boolean { const s = stripLines(t); return !/^\s*\[(?:画像|動画)\]/.test(s) && VIEWING_ASK_RE.test(s) && !VIEWING_OK_OUTSIDE_RE.test(s); }
+export function isOutOfAreaViewingAsk(t: string): boolean {
+  const s = stripLines(t);
+  if (/^\s*\[(?:画像|動画)\]/.test(s)) return false;
+  return VIEWING_ASK_RE.test(s) && OUT_OF_OSAKA_RE.test(s) && !VIEWING_OK_OUTSIDE_RE.test(s);
+}
+/**
+ * 2026-12-02 作業員A（D の asks-real-misses-1201 の A-3・cd0503c7 11/27）: 部屋があった場合に「どこの不動産に行けばよいか・どこで申込すればよいか」の一般の問い。
+ *   今の other_company_viewing の網（他社＋内覧の語）に当たらず、こちらは答えずに物件の AIX だけを送った（読み違い）。
+ *   「どこで内覧」「どこに行けば」だけの形は待ち合わせ場所の問いと重なるので数えない（不動産・会社・業者・申込の語がある時だけ）。COMPANY_FACT_WHERE_AGENCY（既定 off）
+ */
+export function isWhereAgencyAsk(t: string): boolean {
+  const s = String(t ?? "").normalize("NFKC");
+  if (/^\s*\[(?:画像|動画)\]/.test(s)) return false;
+  return /(?:どこ|どちら|どの)(?:の)?(?:不動産|会社|業者|お店|店舗)[^。\n]{0,16}(?:行け|行った|伺え|伺っ|申込|申し込|内覧|内見|お願い|頼め|頼ん|契約|相談)/.test(s)
+    || /(?:どこ|どちら)で(?:申込|申し込|お申込|お申し込|契約)(?:み)?(?:を)?(?:すれば|したら|できる|出来る|すると|する(?:の|ん))/.test(s)
+    // 元の事例 cd0503c7 の形: 「どこの不動産に〜ですか」と短く聞く（動詞が網の語に無い）。会社は保証会社の問いと重なるので入れない（不動産・業者だけ）
+    || /(?:どこ|どちら|どの)(?:の)?(?:不動産|業者)(?:屋)?(?:さん)?(?:に|へ|で|が)[^。\n]{0,12}(?:ですか|ますか|でしょうか|？|\?)/.test(s);
+}
+/** 2026-12-02 作業員A: 他社で申込中（申し込んでいる・申込した）で、こちらに乗り換えたい・こちらでお願いしたい（純関数） */
+export function isSwitchFromOtherAgencyAsk(t: string): boolean {
+  const s = String(t ?? "").normalize("NFKC");
+  if (/^\s*\[(?:画像|動画)\]/.test(s)) return false;
+  const other = /(?:他社|他の(?:不動産|会社|業者)|別の(?:不動産|会社)|違う(?:不動産|会社)|前の不動産)/.test(s);
+  const applied = /申込|申し込|審査/.test(s);
+  const move = /乗り換え|乗りかえ|のりかえ|こちらで(?:お願い|申込|申し込|契約|進め)|御社で(?:お願い|申込|申し込|契約|進め)|変更(?:でき|したい|可能)|キャンセルして/.test(s);
+  return other && applied && move;
+}
+export function isCommercialUseAsk(t: string): boolean {
+  const s = String(t ?? "").normalize("NFKC");
+  if (/^\s*\[(?:画像|動画)\]/.test(s)) return false;
+  return COMMERCIAL_USE_RE.test(s);
+}
 
 /**
  * 2026-11-14 作業員G（brain_unknowns 939「30分での件数の会社基準」・36bb96d9 11/13「30分でしたら1件ぐらいしか回れないですか？」）:
@@ -118,6 +184,13 @@ export function isVendorNameQuestion(t: string): boolean {
  *   既定 off（カード払いなら分割可・分割はご自身のカード会社で設定・手数料3.24%・お振込も可）。COMPANY_FACT_PAYMENT_LUMP=on の時だけ一括のお振込のみ。
  *   会社の事実（credit_card）・出口の検査（company-fact-guard）・手本の除外（example-hygiene 経由）・手数料の一文（ensureCardFeeLine）が同じ関数を見る（四者同名）。
  */
+/**
+ * 2026-11-29 作業員L（竹内さんの決定 11/29・KB 380bc8eb「振込の一括が基本・聞かれたらカードの分割も可」）: 会社の事実の文の順を、振込の一括を先に・カードの分割は聞かれた時だけに。
+ *   返信・ブレインの材料が変わる＝段階で読む（COMPANY_FACT_PAYMENT_TRANSFER_FIRST・既定 off・印 material_marks.payment_transfer_first）。COMPANY_FACT_PAYMENT_LUMP=on（一括のみ）の方が先
+ */
+export function paymentTransferFirstOn(env: Record<string, string | undefined> = process.env): boolean {
+  return stagedOn("COMPANY_FACT_PAYMENT_TRANSFER_FIRST", env, STAGE_OFF);
+}
 export function paymentLumpTransferOnly(env: Record<string, string | undefined> = process.env): boolean {
   return (env.COMPANY_FACT_PAYMENT_LUMP ?? "").trim().toLowerCase() === "on";
 }
@@ -129,6 +202,15 @@ const PROXY_TWO_PERSON_FACT_1018 = "代理契約・二人入居ができるか�
 const UTILITIES_FACT_1016 = "電気・ガス・水道（ライフライン）のお手続きは**管理ツールの方から別途ご案内している**。返信では手続きの方法・電力会社やガス会社の名前・電話番号・開栓の立ち会いの段取りを**案内しない**（本文に書かない）。聞かれた時は「ライフラインのお手続きにつきましては別途ご案内させて頂きます！！」のように、案内が別に届く旨だけ伝える。";
 /** 2026-10-18 竹内さん 10/18: 答えは AIX【ライフラインについて】のピッカーから */
 const UTILITIES_FACT_1018_TAIL = "約束の後、管理会社に確認したライフラインの指定の有無・連絡先は、スタッフが AIX【確認した（条件・交渉）→管理会社に確認した→ライフラインについて】で送る（本文で会社名・電話番号を作らない）。";
+// 2026-12-02 作業員A（竹内さんの決め 12/02 昼・KB 7e13c776・9c749549・作業員D の照らし）: 資料に無い事（二人入居・ライフライン・入居者の条件）は、資料にあれば即答・無ければ
+//   約束の返信を挟まず、すぐ AIX【確認した（条件・交渉）→管理会社に確認した】。「資料に記載がなかったため」とは書かない。代理契約の「交渉させて頂きます」の約束は今まで通り。
+//   COMPANY_FACT_CHECK_DIRECT（既定 off・段階で読む）。off は今の文と1字も同じ
+export const companyFactCheckDirectOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOn("COMPANY_FACT_CHECK_DIRECT", env, { kind: "off" });
+const PROXY_TWO_PERSON_FACT_1202 = "代理契約・二人入居ができるかは**物件ごとに異なる**。**二人入居**は、その物件の資料（売上サポの行・送った資料の読み）に「二人入居可／不可」「単身者限定」が書いてあり判断できる時は**資料のとおりに本文で即答する**（材料【📄 お客様が聞いた契約条件】の二人入居に「資料に記載あり」とある時・可「〇〇は二人入居可能なお部屋となります😊！！」／不可「〇〇は1人入居専用のお部屋となり、二人入居が出来ないお部屋となります。」）。"
+  + "資料に書いていない・判断できない時は、**確認の約束の返信を挟まず**、スタッフが管理会社に確認して AIX【確認した（条件・交渉）→管理会社に確認した→二人入居について】ですぐ送る（この番は返信を書かない・「資料に記載がなかったため」とは書かない）。"
+  + "**代理契約**は資料に関係なく約束する: 「物件ごとに異なりますので、代理契約可能か管理会社に交渉させて頂きます！！」（**交渉**・実送信 9/10「代理契約可能か貸主側へ交渉させて頂きます」）。交渉の結果はスタッフが AIX【確認した（条件・交渉）→管理会社に確認した→代理契約について】で送る（本文で結果を作らない）。";
+const UTILITIES_FACT_1202 = "電気・ガス・水道（ライフライン）の**手続きの方法・開栓の段取り**は管理ツールの方から別途ご案内している（本文で手続きの方法を案内しない）。"
+  + "**ライフラインの指定の有無・連絡先**を聞かれた時: その物件の資料に書いてあれば本文で即答する。資料に無ければ、**約束の返信を挟まず**、スタッフが管理会社に確認して AIX【確認した（条件・交渉）→管理会社に確認した→ライフラインについて】ですぐ送る（この番は返信を書かない・本文で会社名・電話番号を作らない・「資料に記載がなかったため」とは書かない）。";
 /** 10/16 の鍵の事実（KEY_HANDOVER_MOVE_IN_DAY=off で戻す） */
 const KEY_HANDOVER_FACT_1016 = "鍵の受け取りは基本**ご入居日に弊社の事務所**（大阪市中央区瓦町3-4-10 日宝御堂ビル5階・最寄りは御堂筋線の本町駅）で行う（契約のお手続きが全て完了した後。ご来社でのご相談は受けていないが、鍵のお渡しは事務所で行う）。言い方は実送信の形「鍵のお渡しは弊社事務所にて行わせていただきます！！」。来社の時間は「ご来社可能なお時間分かりましたらご連絡ください」の形で伺う（時刻を作らない）。「管理会社から受け取る」「現地で受け取る」と書かない。";
 /**
@@ -137,6 +219,8 @@ const KEY_HANDOVER_FACT_1016 = "鍵の受け取りは基本**ご入居日に弊�
  */
 const KEY_HANDOVER_FACT_1018 = "鍵は**ご入居日にお渡し**する（**ご入居日より前にはお渡ししない**・契約のお手続きが全て完了した後）。お渡しの場所は弊社の事務所（大阪市中央区瓦町3-4-10 日宝御堂ビル5階・最寄りは御堂筋線の本町駅）。ご来社でのご相談は受けていないが、鍵のお渡しは事務所で行う。言い方は「鍵はご入居日に弊社事務所にてお渡しさせて頂きます！！」。**入居日より前に鍵が欲しい（前倒し）と頼まれた時**は、出来ないと突き放さず丁寧に「鍵のお渡しはご入居日となりますので、ご入居日に弊社事務所にてお渡しさせて頂きます！！」の形で入居日にお渡しする旨を伝える（謝罪の言葉は重ねない）（前倒しで渡せるか確認する・交渉するとは書かない）。来社の時間は「ご来社可能なお時間分かりましたらご連絡ください」の形で伺う（時刻を作らない）。「管理会社から受け取る」「現地で受け取る」と書かない。";
 const CREDIT_CARD_FACT_CARD ="初期費用は**クレジットカード払いに対応している**（お振込も可）。初期費用の**分割はクレジットカード支払いのみ可能**（クレジットカードが無い場合は一括。弊社独自の分割・分割サービスは無い）。クレジットカード支払いの場合は**カード手数料として合計金額に3.24%が別途必要**。「分割は難しい／出来ない」「カード払いは対応していない」と断定しない（カード払いなら分割できる、と答える）。カード払い・分割が出来ると答える時は、**カード手数料（合計金額に3.24%が別途）も同じ返信で伝える**。分割の回数は**ご自身のカード会社の方で分割の設定をする**（こちらでは一括で決済する・2026-10-02 竹内「お客様って言葉使わない」＝本文で相手を「お客様」と書かない）。分割の回数の目安（「6回程」等）は個別の助言なので AI は書かない。お振込は**ネットバンキングからのお振込も可能**。**デビットカードは使えない**。初期費用をお支払い頂く時期は**審査通過後、管理会社から請求書が届いた時**（それより前に払わなくてよい、とは言い切らない）。お振込の期日は**基本的にご入居日の10日前**（2026-10-08 竹内さんの決定・payment-timing.ts と同じ数字。「5日から1週間前」とは書かない）。代表への分割の交渉・申請のような特例は AI は書かない（スタッフが個別に判断する）。";
+/** 2026-11-29: 振込の一括が基本・カードの分割は聞かれた時だけ（paymentTransferFirstOn） */
+export const CREDIT_CARD_FACT_TRANSFER_FIRST = "初期費用のお支払いは**お振込での一括が基本**（2026-11-29 竹内さんの決定）。お客様に分割・カード払いを聞かれた時だけ「**クレジットカード払いなら分割も可能**（分割はご自身のカード会社で設定・**カード手数料として合計金額に3.24%が別途必要**）」と答える。聞かれていないのに自分から分割・カード払いを先に言わない。「分割は出来ない」「カード払いは対応していない」と断定しない。弊社独自の分割・分割サービスは無い。";
 const CREDIT_CARD_FACT_LUMP = "初期費用のお支払いは**一括のお振込のみ**（2026-10-16 竹内さん確定）。**クレジットカード払い・分割は無い**（旧の「カード払いなら分割可・カード手数料3.24%」は使わない＝本文にカード払い・分割・3.24% を書かない）。弊社独自の分割・分割サービスも無い。「分割できます」「カード払いに対応しております」と書かない。言い方は実送信の形「初期費用のお支払い方法はお振込での一括のみでの対応となります！！」。費用の不安には一括のみと伝えたうえで「最大限割引させて頂いた御見積書を作成しお送りさせて頂きます」の形で抑える方向を添えてよい（9/14 の実送信）。お振込は**ネットバンキングからのお振込も可能**。初期費用をお支払い頂く時期は**審査通過後、管理会社から請求書が届いた時**（それより前に払わなくてよい、とは言い切らない）。お振込の期日は**基本的にご入居日の10日前**（「5日から1週間前」とは書かない）。代表への分割の交渉・申請のような特例は AI は書かない（スタッフが個別に判断する）。";
 
 /**
@@ -167,6 +251,37 @@ export const COMPANY_FACTS: CompanyFact[] = [
     ask: (t) => process.env.COMPANY_FACT_BRAND !== "off" && BRAND_COST_ASK_RE.test(t.normalize("NFKC")),
     n: 51,
     fact: "スモラは貸主様からの広告料（AD）から割引し、**最大で初期費用が「2,980円＋前家賃」**になる（スモ割の最大適用）。**物件による**（AD が少ない・出ない物件は割引できる額が小さい）。**スモラの TikTok 動画に掲載の物件はその費用の物件**。全部の物件で「2,980円＋前家賃」と約束しない。**報酬（AD）が出ない物件はスモ割ができない**。**物件を送った直後の費用の質問（初期費用いくら・どのくらい）の返信に「スモ割で初期費用2,980円＋前家賃」を添えない**（その物件がその費用になる時だけの話・竹内さん 11/05 No.12・No.31(f)）。物件ごとの額は御見積書でお伝えする（本文で金額を作らない）。",
+  },
+  {
+    id: "brokerage_fee_sumora", brand: ["sumora"],
+    // 2026-12-02 作業員A（竹内さんの決め 12/02 昼「そこちゃんと把握する」）: 仲介手数料 2,980円はスモラの決まり（一律）。イエヤス・ギガはブランドで違う＝brand で分ける（上の注記と同じ）。
+    //   スモ割の最大「2,980円＋前家賃」（max_discount_sumora）とは別の事実＝混ぜない。言い方は竹内さんの実送信「…前家賃と仲介手数料の2,980円のみでご案内」の「仲介手数料の2,980円」。
+    //   竹内さん本人の通（端末で決まった番）の説明の文の照らしは晩の読みで足す。段階で読む（COMPANY_FACT_BROKERAGE_FEE・既定 off・印 company_fact:brokerage_fee_sumora）
+    staged: "COMPANY_FACT_BROKERAGE_FEE",
+    ask: (t) => /仲介手数料|仲介料|手数料(?:は|って|が|いくら|かかり|無料|0円|０円)/.test(t.normalize("NFKC")),
+    n: 26,
+    fact: "**スモラの仲介手数料は 2,980円**（スモラの決まり・物件によらず同じ・例外なし＝前に「今回も0円」とご案内した会話があっても今は 2,980円）。聞かれたら本文で即答する（言い方「仲介手数料は2,980円となります！！」）。"
+      + "これは**仲介手数料だけの額**で、スモ割の最大（初期費用が「2,980円＋前家賃」になる物件がある事）とは別の事実＝混ぜない（初期費用の全部が 2,980円とは言わない・物件ごとの初期費用は御見積書で）。",
+  },
+  {
+    id: "brokerage_fee_ieyasu_giga", brand: ["ieyasu", "giga"],
+    // 2026-12-02 作業員A（竹内さんの決め 12/02 昼・memory の 24）: ギガ・イエヤスは仲介手数料 0円が基本。貸主様からの広告料（AD）が出ない物件（例: AD の出ない管理会社の物件）は手数料をいただく。
+    //   管理会社の名前で決めつけない（AD の有無が資料で分かる時だけ言う）。いただく時の額は御見積書で。スモラ（brokerage_fee_sumora）と同じスイッチ COMPANY_FACT_BROKERAGE_FEE（既定 off）
+    staged: "COMPANY_FACT_BROKERAGE_FEE",
+    ask: (t) => /仲介手数料|仲介料|手数料(?:は|って|が|いくら|かかり|無料|0円|０円)/.test(t.normalize("NFKC")),
+    n: 1,
+    fact: "このブランド（イエヤス／ギガ賃貸）の**仲介手数料は基本 0円**。ただし貸主様からの広告料（AD）が出ない物件は仲介手数料をいただく（額は御見積書でお伝えする）。"
+      + "**AD が出るかどうかが資料で分かる時だけ**「この物件は手数料がかかる／かからない」と言う。管理会社の名前だけで決めつけない（分からない時は「物件によって異なりますので、御見積書でお伝えさせて頂きます」）。スモラの 2,980円はこのブランドでは使わない。",
+  },
+  {
+    id: "switch_from_other_agency",
+    // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: 他社で申込中のお客様の「こちらに乗り換えたい」は、乗り換えは可能と伝え、「交渉させて頂きます」と約束し、結果は AIX で送る。
+    //   段階で読む（COMPANY_FACT_SWITCH_AGENCY・既定 off・印 company_fact:switch_from_other_agency）
+    staged: "COMPANY_FACT_SWITCH_AGENCY",
+    ask: (t) => isSwitchFromOtherAgencyAsk(t),
+    n: 1,
+    fact: "**他社で申込中のお部屋でも、弊社への乗り換えは可能**。本文では乗り換えできる事を伝え、「乗り換えできるよう管理会社に交渉させて頂きます！！」と交渉を約束する（結果を本文で作らない）。"
+      + "交渉の結果はスタッフが AIX【確認した（条件・交渉）】で送る。",
   },
   {
     id: "max_discount_ieyasu_giga", brand: ["ieyasu", "giga"],
@@ -452,6 +567,27 @@ export const COMPANY_FACTS: CompanyFact[] = [
     fact: "SUUMO（等のポータル）に掲載の物件は、**募集していれば基本的にすべて取り扱える**（他社の掲載でも弊社でご紹介・お申込み可能。「取り扱えない」と書かない）。ただし **SUUMO の掲載は2週間ごとの更新**のため、掲載されていても実際は募集が終了している事がある。**専任物件**（その会社だけが扱う部屋）は弊社で案内できない事があり、**サクラ物件・専任の部屋は募集サイトに載らない事もある**（竹内さん 11/05 No.31(b)(c)）。だから返信では「取り扱えます」「空いています」と結果を言い切らず、**お送り頂いた物件の募集状況を確認する約束**にする（結果はスタッフが確認して AIX【物件確認した】で送る）。言い方（竹内さんの実送信）: 物件が届いた時「お送り頂きました物件の募集状況確認させて頂きます！！確認出来次第ご連絡させて頂きます😊！！」／まだ届いていない時「気になるお部屋ございましたらお送りください！！募集状況の確認と最大限割引しました初期費用御見積し送らせて頂きます😌！！」／載っているのに募集終了の理由を聞かれた時「SUUMO掲載期間2週間となりますので、条件の良いお部屋はその間に募集終了する可能性御座います！！」。",
   },
   {
+    id: "residential_only",
+    // 2026-11-29 作業員A（台帳 #881・竹内さんの決定 11/29 AskUserQuestion）: ①店舗・事務所だけの物件（住まいでない物件）は仲介していない
+    //   ②住まいの部屋を事業にも使う（SOHO・テナント利用可）は探す ③お断りは短く丁寧に。自動返信の地図（#880）の外れの実物 ad97cd40 で見つけた（材料が届かない）。
+    //   段階で読む（COMPANY_FACT_RESIDENTIAL_ONLY・既定 off・印 residential_only）
+    staged: "COMPANY_FACT_RESIDENTIAL_ONLY",
+    ask: (t) => isCommercialUseAsk(t),
+    n: 1,
+    fact: "**弊社は住居用のお部屋のみのお取り扱い**。店舗・事務所だけの物件（住まいでない物件・バーや飲食店などの箱）は、提携先の不動産業者も含めて仲介していない。**住まいのお部屋を事業にも使う（SOHO・事務所使用可・テナント利用可の住居）はお探しできる**。店舗・事務所だけの物件を頼まれた時は、短く丁寧にお断りする（「大変申し訳ございませんが、弊社では住居用のお部屋のみのお取り扱いとなっております」の形）。住まいか店舗だけかが分からない時は、どちらかを確かめる",
+  },
+  {
+    id: "viewing_area",
+    // 2026-12-02 作業員A（竹内さんの決め 12/01 23:50・D の asks-real-misses-1201 の A-1）: 内覧の対象エリア。段階で読む（COMPANY_FACT_VIEWING_AREA・既定 off・印 company_fact:viewing_area）
+    staged: "COMPANY_FACT_VIEWING_AREA",
+    ask: (t) => isOutOfAreaViewingAsk(t),
+    // 1通に地名が無くても、呼ぶ側が「前の通に府外の所在地がある」（outOfAreaInTexts）を渡した時は内覧の問いに当てる。前の通に大阪府内の物件も混ざる会話は、事実の1行の「所在地が読めない時は決めつけない」でブレインが確かめる
+    askCtx: (t, o) => isOutOfAreaViewingAsk(t) || (!!o.viewingOutOfAreaContext && isViewingAsk(t)),
+    n: 1,
+    fact: "**内覧の対象は大阪府内のお部屋**。大阪府の外の物件は通常内覧の対象外で、お申込・審査通過後にご案内する（スタッフの言い方「通常内覧対象外・審査通過後にご案内」）。**ただし尼崎と三ノ宮のお部屋は内覧できる**。"
+      + "府外の物件で内覧を聞かれた番は、内覧調整の AIX ではなく返信でこの事を伝える。物件の所在地が読めない時は決めつけない（所在地を確かめる）。",
+  },
+  {
     id: "portal_otori",
     // 2026-11-13 作業員1（統括役・点検役の読み・見張り 11865）: お客様「おとり物件てことですか」→ 竹内さんは「不動産ポータルサイトは終了したお部屋を…オトリ物件として掲載されている場合御座います」
     //   ＋「SUUMOですと掲載のルールが厳しく…（2週間毎の更新）」＋「お送り頂きますと募集状況確認させて頂きます」で答えた。ブレインは「おとりではない」と逆を言い、会社の知識が材料に無かった。
@@ -510,7 +646,7 @@ export const COMPANY_FACTS: CompanyFact[] = [
     // 2026-10-18 竹内さん 10/16「支払いは一括の振込だけ」: 9/30〜10/02 の「カード払いなら分割可（手数料3.24%）」を置き換える。
     //   実送信も 9/14 f193d13d「初期費用のお支払いは一括でのお振込のみとなりますが、最大限割引させて頂いた御見積書を作成し…」・10/01 c024b7b9「お振込での一括のみでの対応」。
     //   出口の検査（company-fact-guard）・手本の除外（example-hygiene）・手数料の一文（ensureCardFeeLine）も同じ paymentLumpTransferOnly() で切り替える。戻す COMPANY_FACT_PAYMENT_LUMP=off（旧のカード払いの事実）
-    get fact(): string { return paymentLumpTransferOnly() ? CREDIT_CARD_FACT_LUMP : CREDIT_CARD_FACT_CARD; },
+    get fact(): string { return paymentLumpTransferOnly() ? CREDIT_CARD_FACT_LUMP : paymentTransferFirstOn() ? CREDIT_CARD_FACT_TRANSFER_FIRST : CREDIT_CARD_FACT_CARD; },
   },
   // ── 2026-10-14 竹内さん承認（「それでお願い」）の会社の事実4つ（答える返信の調べ・scratchpad answer/labels.json の実物）。戻す COMPANY_FACT_1014=off ──
   {
@@ -518,6 +654,8 @@ export const COMPANY_FACTS: CompanyFact[] = [
     // 51e312c7（10/0x）: 他社で内覧した物件を聞かれ、人は「弊社でお申込みしてお部屋を抑えられる・弊社でも内覧できる」を足した（下書きは確認の約束）
     // 2026-10-18 弱い所B（q166 a3cc571e「スーモに乗せていた / 不動産屋さんに依頼して / 内覧予定… / こちらでお願いとかもできますか？」）:
     //   旧の網は「他社・別の不動産」の語だけで改行で窓が切れ当たらなかった → other-agent-viewing の読み（他社の話＋内覧＋こちらで申込めるかの問い）も足す。戻す OTHER_AGENT_VIEWING=off
+    // 2026-12-02 作業員A: COMPANY_FACT_WHERE_AGENCY（段階の名簿・既定 off）が on の時だけ「どこの不動産に行けば・どこで申込すれば」も当てる（今の網は変えない＝守り q166）
+    askCtx: (t, o) => (process.env.COMPANY_FACT_1014 !== "off" && (/(?:他(?:社|の(?:不動産|会社|業者))|別の(?:不動産|会社)|違う(?:不動産|会社))[^。\n]{0,24}(?:内覧|内見|見学|見た|見に|案内|申込|申し込)|(?:内覧|内見|見学)[^。\n]{0,16}(?:他(?:社|の不動産)|別の不動産|違う不動産)/.test(t) || isOtherAgentViewingApplyQuestion(t))) || (!!o.enabledStaged?.has("COMPANY_FACT_WHERE_AGENCY") && isWhereAgencyAsk(t)),
     ask: (t) => process.env.COMPANY_FACT_1014 !== "off" && (/(?:他(?:社|の(?:不動産|会社|業者))|別の(?:不動産|会社)|違う(?:不動産|会社))[^。\n]{0,24}(?:内覧|内見|見学|見た|見に|案内|申込|申し込)|(?:内覧|内見|見学)[^。\n]{0,16}(?:他(?:社|の不動産)|別の不動産|違う不動産)/.test(t) || isOtherAgentViewingApplyQuestion(t)),
     n: 2,
     // 2026-10-18: 他社で内覧する話は弊社への内覧の希望ではない（ブレインが内覧日の調整に倒れた・q166）＝その線も事実に足す
@@ -601,6 +739,7 @@ export const COMPANY_FACTS: CompanyFact[] = [
     // 2026-10-18 竹内さん 10/18: ライフラインを聞かれた時は「別途ご案内させて頂きます」の約束→答え（管理会社に確認したライフラインの指定・連絡先）は
     //   AIX【確認した（条件・交渉）→ライフラインについて】（mgmt_lifeline）から。戻す AIX_MGMT_LIFELINE=off（10/16 の文）
     get fact() {
+      if (companyFactCheckDirectOn()) return UTILITIES_FACT_1202; // 2026-12-02 作業員A（竹内さんの決め 12/02 昼・既定 off）
       return (process.env.AIX_MGMT_LIFELINE ?? "").trim().toLowerCase() === "off" ? UTILITIES_FACT_1016 : UTILITIES_FACT_1016 + UTILITIES_FACT_1018_TAIL;
     },
   },
@@ -631,6 +770,7 @@ export const COMPANY_FACTS: CompanyFact[] = [
     // 2026-10-18 竹内さん 10/18「二人入居は資料に記載があり判断できれば即答」: 資料の答え（材料【📄 お客様が聞いた契約条件】の二人入居・contract-terms-question）がある時はそれ。
     //   書いていない時だけ確認の約束。代理契約は「交渉」のまま。戻す TWO_PERSON_MATERIAL_ANSWER=off（10/16 の文）
     get fact() {
+      if (companyFactCheckDirectOn()) return PROXY_TWO_PERSON_FACT_1202; // 2026-12-02 作業員A（竹内さんの決め 12/02 昼・既定 off）
       return process.env.TWO_PERSON_MATERIAL_ANSWER === "off" ? PROXY_TWO_PERSON_FACT_1016 : PROXY_TWO_PERSON_FACT_1018;
     },
   },
@@ -731,13 +871,14 @@ export const COMPANY_FACTS: CompanyFact[] = [
   },
   {
     id: "moving_company",
-    // No.11(c) 引越し業者の手配もできる
+    // No.11(c) 引越し業者 → 2026-12-05 竹内さんの決め（#222・KB 70d0e66a）「会社として紹介はしていない（お客様ご自身で手配と答える）」で上書き。
+    //   12/06 夜 作業員C の「決めたのに入っていない土台」の監査で、本番の事実が古い「手配もできる」のままだったのを見つけて直した（統括役）
     ask: (t) => (process.env.COMPANY_FACT_1105 ?? "").trim().toLowerCase() !== "off"
       && /引っ?越し?(?:業者|屋|会社|センター)|引越(?:業者|屋|会社)/.test(t.normalize("NFKC"))
       && /[？?]|ですか|ますか|でしょうか|ください|下さい|欲しい|ほしい|頂け|いただけ|紹介|手配|探して|お願い/.test(t.normalize("NFKC")),
     not: /^\s*\[(?:画像|動画|ファイル)\]/,
     n: 1,
-    fact: "**引越し業者の手配もできる**（ご希望ならこちらで手配・ご紹介できる）。料金は業者・荷物の量・時期で変わるので、本文で金額を言わない。",
+    fact: "**引越し業者のご紹介・手配は弊社ではしていない**（お客様ご自身でご手配頂く形）。こちらから業者名・料金を挙げない。",
   },
   {
     id: "contract_juminhyo",
@@ -842,7 +983,7 @@ function unitsOf(customerText: string | string[] | null | undefined): string[] {
  *   語の網は候補。ブレインが内覧の当日（viewing_day）と読んだ駐車場・車の話には car_visit を渡し、物件の設備・空き（property_equipment・vacancy）と読んだ駐車場の話には渡さない。
  *   戻す COMPANY_FACT_AXIS=off（語の網だけ）
  */
-export type CompanyFactOpts = { account?: string | null; abouts?: ReadonlyArray<string> | null; /** 2026-11-18 作業員L: 申込の段にいるか（申込以降の会話の状態）。キャンセルの網を広げる時だけ見る */ applying?: boolean };
+export type CompanyFactOpts = { /** 2026-11-29 作業員A: 段階で読む事実のうち on の物の名前（company-facts-staged.companyFactsEnabledStaged）。無ければ段階の事実は渡さない */ enabledStaged?: ReadonlySet<string> | null; account?: string | null; abouts?: ReadonlyArray<string> | null; /** 2026-11-18 作業員L: 申込の段にいるか（申込以降の会話の状態）。キャンセルの網を広げる時だけ見る */ applying?: boolean; /** 2026-12-02 作業員A: 前の通に大阪府の外の所在地がある（outOfAreaInTexts・内覧の対象エリアの事実だけが見る） */ viewingOutOfAreaContext?: boolean };
 /** 2026-11-18 作業員L（COMPANY_FACT_CANCEL_WIDE・既定 off）: 申込の段にいる時だけ、「辞退・お断り・見送り・取りやめ・白紙」も申込の取り消しとして読む。
  *  申込の前の「この物件はお断り（他の物件にする）」は意味が違うので当てない（申込の段でない時は今の網のまま） */
 export const CANCEL_WIDE_RE = /辞退|お断り|断りたい|見送|取りやめ|取り止め|白紙|なかった事に|なかったことに|やめておき|やめさせ/;
@@ -864,7 +1005,7 @@ export function matchCompanyFacts(customerText: string | string[] | null | undef
   if (units.length === 0) return [];
   const asked = (f: CompanyFact, t: string) => (typeof f.ask === "function" ? f.ask(t) : f.ask.test(t));
   const acct = (opts.account ?? "").trim().toLowerCase();
-  const hit = COMPANY_FACTS.filter((f) => (!f.brand || (f.brand as readonly string[]).includes(acct)) && units.some((t) => asked(f, t) && !(f.not && f.not.test(t))));
+  const hit = COMPANY_FACTS.filter((f) => (!f.staged || !!opts.enabledStaged?.has(f.staged)) && (!f.brand || (f.brand as readonly string[]).includes(acct)) && units.some((t) => (f.askCtx ? f.askCtx(t, opts) : asked(f, t)) && !(f.not && f.not.test(t))));
   if (opts.applying && companyFactCancelWideOn() && units.some((t) => CANCEL_WIDE_RE.test(t.normalize("NFKC")))) { const c = COMPANY_FACTS.find((f) => f.id === "cancel"); if (c && !hit.includes(c)) hit.push(c); }
   const ab = process.env.COMPANY_FACT_AXIS === "off" ? [] : (opts.abouts ?? []);
   if (!ab.length) return hit;

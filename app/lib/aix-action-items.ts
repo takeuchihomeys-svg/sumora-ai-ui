@@ -283,6 +283,9 @@ async function enqueueAixPropertySearch(conversationId: string, action: string, 
   }
   // 2026-11-27 作業員A（#820 案B・PICKUP_SPEC_SHARED=on の時だけ・既定 off）: 探す条件の1枚（登録の行＋今回だけの上書き＋欄ごとの最後の書き手）を命令に残す。
   //   【物件ピックアップした】の文はこの1枚を読む（aix-template-generate）。読めなければ1枚なしで今まで通り積む
+  // 2026-11-27 作業員A（統括役「悪化したら自動で1段戻すを、どの部品にも効くように」）: 探す命令の所にも番ごとの入れ物（会話 id と rollout_overrides）を入れる。
+  //   PICKUP_SPEC_SHARED・SEARCH_CONDITION_VIEW の stagedOn が表の1段下を読む。表が読めない時（300ms・失敗）は env だけ（今と同じ）
+  try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length) ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversationId)); } catch { /* 入れ物なし＝env だけ */ }
   let pickupSpec: unknown = null;
   try {
     const ps = await import("@/app/lib/pickup-search-spec");
@@ -291,7 +294,7 @@ async function enqueueAixPropertySearch(conversationId: string, action: string, 
         supabase.from("property_customers").select("desired_area, area_mode, floor_plan, rent_max, rent_min, walk_minutes, building_age, floor_area_min, pet, move_in_time, preferences, ng_points, other_requests").eq("id", customerId).maybeSingle(),
         supabase.from("property_condition_history").select("changed_field, source_message_id, created_at").eq("property_customer_id", customerId).gte("created_at", new Date(Date.now() - 30 * 864e5).toISOString()).order("created_at", { ascending: true }).limit(200),
       ]);
-      const spec = ps.buildPickupSearchSpec({ customerId, row: (pcRow ?? null) as never, override: eff ?? null, history: (hist ?? []) as never, nowIso: new Date().toISOString() });
+      const spec = ps.buildPickupSearchSpec({ customerId, row: (pcRow ?? null) as never, override: eff ?? null, history: (hist ?? []) as never, nowIso: new Date().toISOString(), tiers: ps.pickupSpecTiersOn() ? await (await import("@/app/lib/pickup-tiers-reason")).loadTiersForCustomer(supabase, customerId).catch(() => null) : undefined }); // 2026-12-02 夜 作業員A（PICKUP_SPEC_TIERS 既定 off）: 段を1枚に載せる
       pickupSpec = spec;
       console.log(JSON.stringify({ tag: "aix-action-items:pickup-spec", conversationId, customerId, temp: spec.effective.temp, contested: spec.contested.map((c) => `${c.field}:${c.writers.join(">")}`) }));
     }

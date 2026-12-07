@@ -7,6 +7,7 @@
 // final-check（finalCheckCtx / detCtx / postDetCtx）／tpo_debug が同一オブジェクトを参照する（見積 verdict・confirmCtx と同型）。
 // 循環 import 禁止: このファイルは他の app/lib/* を runtime import しない（action-ledger は type-only）。
 // 2026-09-09 Fable5 行動台帳: action-ledger.ts → reply-context.ts の一方向 runtime 依存。ここは `import type` のみ（TDZ 回避）
+import { noteWriterMark } from "./writer-mark";
 import type { ActionLedger } from "./action-ledger";
 import { resolveInitialCostTight, INITIAL_COST_SAVE_DECL_RE, INITIAL_COST_SAVE_LITERAL } from "./initial-cost-tight";
 // 2026-09-18 竹内（𝒮❦ 事例）: 待ちが生まれた場面は「次にいつ何をご連絡するか」を約束する
@@ -737,6 +738,18 @@ const PASS_LINE_RE = new RegExp(
     String.raw`|を\s*(?:外して|除外|見送|やめ(?:とき|てお|ておき|ます))` +
   String.raw`)`,
 );
+// 2026-11-30 作業員L（#878 ② の照らし・統括役の頼み）: 見送りの取りこぼし2つ（REACTION_PASS_WIDE・段階で読む・既定 off）
+//   ①「こちらの2件はパスします」＝指し示し＋件数（7d5c6008）②「セレニテはあまり好きじゃありません」＝好みでない言い方（bfde8950）
+//   この表は画面の側からも読まれる＝switch-stage（node:async_hooks）を読まず、サーバーで置かれる globalThis.__switchStagedOn を使う（company-facts と同じ）
+type PassStagedFn = (name: string, env: Record<string, string | undefined>, d: { kind: "off" }) => boolean;
+export function reactionPassWideOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: PassStagedFn }).__switchStagedOn;
+  const name = "REACTION_PASS_WIDE";
+  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
+}
+const PASS_LINE_WIDE_RE = /^(?:[^\n、,]{0,12}[、,]\s*)?(.{1,30}?)\s*は\s*(?:あまり|ちょっと|少し|正直)?\s*(?:好き(?:じゃ|では)(?:な|あり)|好み(?:じゃ|では)(?:な|あり)|気に入らな|微妙)/;
+const PASS_DEMONSTRATIVE_COUNT_RE = /^(?:そちら|その|この|こちら|ここ|そこ)の?(?:物件|お?部屋)?[0-9０-９一二三両]+(?:件|つ)$/;
+const PASS_WIDE_LEAD_RE = /^(?:少し|ちょっと|正直)[、,\s]*/;
 export type PropertyPass = { object: string; basis: "demonstrative" | "ordinal" | "property_noun" | "named"; line: string };
 /**
  * お客様が送付物件の一部（特定の物件）を外したか。お部屋探しは続いている（断り・お別れではない）。
@@ -745,8 +758,9 @@ export type PropertyPass = { object: string; basis: "demonstrative" | "ordinal" 
  * - お部屋探し自体の終了（SEARCH_END_RE）がある時は null（断り側）
  * opts.recentStaffText: 直近のスタッフ発言（物件送付文）。漢字の建物名はここに出た時だけ物件として扱う
  */
-export function detectPropertyPass(text: string, opts: { recentStaffText?: string } = {}): PropertyPass | null {
+export function detectPropertyPass(text: string, opts: { recentStaffText?: string; wide?: boolean } = {}): PropertyPass | null {
   const raw = (text ?? "").trim();
+  const wide = opts.wide ?? reactionPassWideOn();
   if (!raw || SEARCH_END_RE.test(raw)) return null;
   const staff = opts.recentStaffText ?? "";
   // 漢字の名前は直近スタッフ文で「その名前＋建物の語／号室」として出た時だけ物件名とみなす（「尼崎全域から」の尼崎は地名）
@@ -758,12 +772,13 @@ export function detectPropertyPass(text: string, opts: { recentStaffText?: strin
   for (const lineRaw of raw.split(/\n|。/)) {
     const line = lineRaw.trim();
     if (!line || /[?？]|ですか|ますか|でしょうか/.test(line)) continue;
-    const m = PASS_LINE_RE.exec(line);
+    const m = PASS_LINE_RE.exec(line) ?? (wide ? PASS_LINE_WIDE_RE.exec(line) : null);
     if (!m) continue;
-    const obj = m[1].trim().replace(/^(?:あと|それと|すみません|すいません|ごめんなさい)[、,\s]*/, "");
+    let obj = m[1].trim().replace(/^(?:あと|それと|すみません|すいません|ごめんなさい)[、,\s]*/, "");
+    if (wide) obj = obj.replace(PASS_WIDE_LEAD_RE, "");
     if (!obj || PASS_NON_PROPERTY_OBJ_RE.test(obj)) continue;
     const bare = obj.replace(/の(?:物件|お?部屋)$/, "");
-    if (PASS_DEMONSTRATIVE_RE.test(obj)) return { object: obj, basis: "demonstrative", line };
+    if (PASS_DEMONSTRATIVE_RE.test(obj) || (wide && PASS_DEMONSTRATIVE_COUNT_RE.test(obj))) return { object: obj, basis: "demonstrative", line };
     if (PASS_ORDINAL_RE.test(obj)) return { object: obj, basis: "ordinal", line };
     if (PASS_PROPERTY_NOUN_RE.test(obj) && !PASS_CONDITION_OBJ_RE.test(bare)) return { object: obj, basis: "property_noun", line };
     if (PASS_CONDITION_OBJ_RE.test(bare)) continue;
@@ -2446,6 +2461,7 @@ export function buildTurnPairNote(
     const ex0 = sel.text ?? fillPairPlaceholders(pair.rule.example, pair);
     // 2026-11-06 作業員9: 締めの線（CLOSER_COMMIT_RULE_FIRST_ONLY）と同じ番は、手本の全力サポートの1文も見せない（前の送信がある＝初回でない）
     const ex = closerCommitRuleFirstOnlyOn() && pair.customer.kind === "condition_change" && (pair.lastStaffText ?? "").trim() ? stripCommitSentence(ex0) : ex0;
+    if (ex !== ex0) noteWriterMark("closer_first_only"); // 2026-12-01 作業員A（書き手の印・記録だけ）
     const nameHint = customerName ? `顧客名は「${customerName}さん」` : "顧客名不明: 呼びかけは書かない";
     if (pair.rule.examplePremise && !sel.premiseOk) {
       lines.push(`- 型（⚠ この成約実例は【${pair.rule.examplePremise}】の場面のもので、今回のお客様のメッセージにはその前提が**無い**。骨格（開口語→受け→行動宣言→締めの並びと文体）だけを真似し、文はそのまま使わない。前提に依存する語（ご相談・ご検討・随時ピックアップ等）は1語も持ち込まない）:`);
@@ -2742,6 +2758,7 @@ export function resolveCloser(
   //   CLOSER_COMMIT_RULE_FIRST_ONLY=on で、条件の言い直しのセルにも初回だけの線を当てる（既定 off・懸念のセルは今のまま）
   const ruleCommitPass = ruleCloser !== "commit_until_found" || (c === "condition_change" && closerCommitRuleFirstOnlyOn());
   if (milestone && sig.hasConcreteDeclaration && !opts.isFirstContact && ruleCommitPass && (process.env.ZENRYOKU_FIRST_ONLY ?? "").toLowerCase() !== "off") {
+    if (ruleCloser === "commit_until_found") noteWriterMark("closer_first_only"); // 2026-12-01 作業員A（書き手の印・記録だけ）（条件の言い直しのセルに初回だけの線が当たった番）
     return mk("none", false, "節目だが初回でない→全力サポートは入れない（竹内さん 初回以外は 28%以下・10/09）");
   }
   if (milestone && sig.hasConcreteDeclaration) {

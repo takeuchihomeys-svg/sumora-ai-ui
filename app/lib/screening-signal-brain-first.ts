@@ -8,9 +8,10 @@
 //     保証会社そのものの問い（guarantor_question → AIX【保証会社】）・管理会社・ライフライン・代理契約・二人入居の問いは今まで通り（竹内さんの決定の S3）。
 //   2段の書き換えの止め（TWO_STAGE_SCREENING_NO_REWRITE）と一緒に試す（片方だけだともう片方が出てくる）。
 //   切替: SCREENING_SIGNAL_BRAIN_FIRST=on（既定 off）。テスト: app/lib/__tests__/screening-signal-brain-first.test.ts
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 type Env = Record<string, string | undefined>;
 export function screeningSignalBrainFirstOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.SCREENING_SIGNAL_BRAIN_FIRST ?? "").trim().toLowerCase() === "on";
+  return stagedOn("SCREENING_SIGNAL_BRAIN_FIRST", env, STAGE_OFF); // 2026-11-29 作業員A（#870）: 段階で読む（今の答えと同じ）
 }
 /** 場面の信号を使わない番か（true＝信号で埋めない＝ブレインの「なし」のまま） */
 export function screeningSignalSkipped(o: { reasonCode: string | null | undefined; brainSaidNoAix: boolean }, env?: Env): boolean {

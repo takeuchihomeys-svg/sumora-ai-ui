@@ -7,12 +7,14 @@
 //   No.20 保証会社の話は「別の保証会社でも審査できる・通過までサポート」の言い方に限る（ブレインと書き手の両方の材料）
 // 切替（どれも既定 off）: BRAIN_CLOSED_THANKS_NO_REPLY・BRAIN_LAYOUT_ASK_TEMPORARY・BRAIN_FAR_OTHER_FIRST・BRAIN_ACK_POSITIVE_APPLY・BRAIN_GUARANTOR_WORDING
 // テスト: app/lib/__tests__/decisions-1103.test.ts
+import { stagedOn, STAGE_OFF } from "./switch-stage"; // 2026-11-29 作業員L: 段階で読む（#870）
 type Env = Record<string, string | undefined>;
 const envOf = (): Env => (typeof process !== "undefined" ? process.env : {});
 const on = (v: string | undefined) => (v ?? "").trim().toLowerCase() === "on";
-export const closedThanksNoReplyOn = (env: Env = envOf()) => on(env.BRAIN_CLOSED_THANKS_NO_REPLY);
-export const layoutAskTemporaryOn = (env: Env = envOf()) => on(env.BRAIN_LAYOUT_ASK_TEMPORARY);
-export const farOtherFirstOn = (env: Env = envOf()) => on(env.BRAIN_FAR_OTHER_FIRST);
+// 2026-11-29 作業員L（台帳 #870・竹内さんの決め 11/27「on の部品は段階で読む」）: 今の読み（=== "on"＝既定 off）と同じ答えを段階で読む（3本）
+export const closedThanksNoReplyOn = (env: Env = envOf()) => stagedOn("BRAIN_CLOSED_THANKS_NO_REPLY", env, STAGE_OFF);
+export const layoutAskTemporaryOn = (env: Env = envOf()) => stagedOn("BRAIN_LAYOUT_ASK_TEMPORARY", env, STAGE_OFF);
+export const farOtherFirstOn = (env: Env = envOf()) => stagedOn("BRAIN_FAR_OTHER_FIRST", env, STAGE_OFF);
 // 2026-11-06 作業員4（弱い所 112）: 試験 ack-apply-on2（4問・悪化0・$0.177）で既定 on（竹内さんの決定 No.21・KB 3f67fd3f）。止める BRAIN_ACK_POSITIVE_APPLY=off
 export const ackPositiveApplyOn = (env: Env = envOf()) => (env.BRAIN_ACK_POSITIVE_APPLY ?? "").trim().toLowerCase() !== "off";
 export const guarantorWordingOn = (env: Env = envOf()) => on(env.BRAIN_GUARANTOR_WORDING);

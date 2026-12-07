@@ -7,8 +7,9 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { SWITCH_REACH, onSwitchesOfMeta } from "./lib/exam-switch-reach";
-import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, snapshotHas } from "./lib/exam-snapshot-need";
+import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, snapshotHas, rowMarksOf, writerMarkTable } from "./lib/exam-snapshot-need";
 import { loadLearnedReach } from "./lib/exam-learned-reach";
+import { readMaterialRuns, inferSwitchMaterialEffects } from "./lib/exam-material-effect";
 import { readObs } from "./lib/exam-flake";
 import { readPriorLedger } from "./lib/exam-preflight-reach";
 import { buildDictionary, dictEval, dictReachGate, inferSwitchMarks, type DictProblemIn, type ExamDictionary, type InferRun } from "./lib/exam-dictionary";
@@ -24,8 +25,9 @@ export function readRunsWithMarks(dir: string): { runs: Array<InferRun & { label
     let txt = ""; try { txt = readFileSync(join(dir, f), "utf8"); } catch { continue; }
     const rowsFull: Array<{ id: string; marks: Record<string, unknown> }> = [];
     for (const l of txt.split("\n")) {
-      if (!l.includes('"material_marks"')) continue;
-      try { const r = JSON.parse(l) as { id?: string; error?: string; brain?: { material_marks?: Record<string, unknown> | null } | null }; if (r.id && !r.error && r.brain?.material_marks) rowsFull.push({ id: r.id, marks: r.brain.material_marks }); } catch { /* 飛ばす */ }
+      if (!l.includes('"material_marks"') && !l.includes('"marks"')) continue;
+      // 2026-11-29 作業員L（#884）: 書き手の側の印（draft.marks）も合わせて読む
+      try { const r = JSON.parse(l) as { id?: string; error?: string; brain?: { material_marks?: Record<string, unknown> | null } | null; draft?: { marks?: Record<string, unknown> | null } | null; writerMarks?: Record<string, unknown> | null }; const mk = rowMarksOf(r); if (r.id && !r.error && mk) rowsFull.push({ id: r.id, marks: mk }); } catch { /* 飛ばす */ }
     }
     if (!rowsFull.length) continue;
     const keysOf = (m: Record<string, unknown>) => Object.entries(m).filter(([, v]) => Number(v) > 0).map(([k]) => k);
@@ -40,6 +42,22 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
 export const EXAM_DICTIONARY_FILE = () => join(examCacheRoot(), "exam-dictionary.json");
 export function loadExamDictionary(file = EXAM_DICTIONARY_FILE()): ExamDictionary | null {
   try { const j = JSON.parse(readFileSync(file, "utf8")) as ExamDictionary; return j?.v === 1 && j.problems && j.switches ? j : null; } catch { return null; }
+}
+/**
+ * 2026-12-04 作業員D（朝の1枚の「on の試験で目当ての印が出た問題が少ない 0/N」16件・統括役の頼み）: 試験の答えの行は、依頼の作業ツリー（cwd）の
+ *   scripts/brain-exam/results に書かれる。結果の JSON には cwd が無いので、依頼のファイル（exam-queue/done・exam-queue の直下）から label で引く。
+ *   無ければ null（読む側は今まで通り自分の作業ツリーだけを見る）
+ */
+export function jobCwdsOf(queueDir: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const d of [join(queueDir, "done"), queueDir]) {
+    if (!existsSync(d)) continue;
+    for (const f of readdirSync(d)) {
+      if (!f.endsWith(".json")) continue;
+      try { const j = JSON.parse(readFileSync(join(d, f), "utf8")) as { label?: string; cwd?: string }; if (j.label && j.cwd && !out.has(j.label)) out.set(j.label, j.cwd); } catch { /* 壊れたファイルは飛ばす */ }
+    }
+  }
+  return out;
 }
 /** 係の結果のファイル（exam-queue/results/*.json）から前の days 日の試験の組 */
 export function nightJobsOf(dir: string, days: number, nowMs = Date.now()) {
@@ -72,7 +90,7 @@ if (require.main === module) {
     for (const r of rr.runs) { const js = jobSw.get(r.label) ?? jobSw.get(r.label.replace(/-p\d+$/, "")); (r as { switches: readonly string[] }).switches = js && js.length ? js : r.switches.filter((x) => !common.has(x)); } }
   const EMPTY = new Set<string>();
   const inferred = inferSwitchMarks(rr.runs, (id) => rr.offMarks.get(id) ?? EMPTY);
-  const handMarks: Record<string, string> = { ...Object.fromEntries(Object.entries(SWITCH_REACH as Record<string, { mark?: string }>).filter(([, v]) => v.mark).map(([k, v]) => [k, v.mark as string])), ...SWITCH_TARGET_MARK };
+  const handMarks: Record<string, string> = { ...Object.fromEntries(Object.entries(SWITCH_REACH as Record<string, { mark?: string }>).filter(([, v]) => v.mark).map(([k, v]) => [k, v.mark as string])), ...writerMarkTable() /* 2026-12-01: A の書き手の段の印（row.writerMarks） */, ...SWITCH_TARGET_MARK };
   const marksOfSw = (sw: string) => [...new Set([handMarks[sw], ...(inferred[sw] ?? []).map((m) => m.mark)].filter(Boolean) as string[])];
   const onRuns: Record<string, Record<string, boolean>> = {};
   for (const r of rr.runs) for (const sw of r.switches) { const ms = marksOfSw(sw); if (!ms.length) continue; const o = (onRuns[sw] ??= {}); for (const row of r.rows) o[row.id] = o[row.id] || ms.some((k) => row.marks.includes(k)); }
@@ -97,6 +115,15 @@ if (require.main === module) {
     for (const j of jobs) { const rows = rowsOf.get(j.label) ?? []; const targets = j.ids.filter((x) => !j.guards.includes(x)); const vs = j.switches.map((sw) => dictReachGate(d, sw, rows, targets)); if (!vs.length || vs.every((v) => v.verdict === "印なし")) { noMark++; continue; } if (vs.some((v) => v.verdict === "比べる")) compared++; else { gated++; gatedLabels.push(j.label); } }
     console.log(`届いたかの関所（前の晩の組 ${jobs.length}）: 比べる ${compared}・届かず ${gated}${gatedLabels.length ? `（${gatedLabels.slice(0, 6).join(",")}）` : ""}・印なし ${noMark}`);
     console.log(`物差し（前の${arg("days", "7")}晩の試験の組 ${e.jobs}）: 辞書で外れた問題 ${e.dropped}・浮いた費用 $${e.savedUsd.toFixed(2)}・守りに回す ${e.toGuard}・比べられる問題（守りでない・揺れの小さい）${e.comparableBefore}→${e.comparableAfter}・悪化を見張る問題（守りに回した分を含む）${e.comparableBefore}→${e.watchedAfter}・外した問題の確かな悪化（見落とし）${e.missedSignals}${e.untestableJobs.length ? `・試験できないスイッチの組 ${e.untestableJobs.length}（${e.untestableJobs.slice(0, 5).join(",")}）` : ""}`);
+  }
+  // 2026-11-30 作業員A（#683・表は辞書の1本のまま）: 統括の材料の目録（conductor_brief.extra.materials）から スイッチ→効く材料→効く問題 を推定して辞書の switches に足す（印の無い部品・塊の中の1行も見える）
+  {
+    const swOf = new Map(rr.runs.map((r) => [r.label, r.switches]));
+    const mr = readMaterialRuns(join(cwd, "scripts", "brain-exam", "results"), (label) => swOf.get(label) ?? []);
+    const me = inferSwitchMaterialEffects(mr.runs, (id) => mr.off.get(id));
+    let attached = 0; const orphan: string[] = [];
+    for (const [sw, eff] of Object.entries(me.effects)) { if (d.switches[sw]) { d.switches[sw].matEffect = eff; attached++; } else orphan.push(sw); }
+    console.log(`材料の目録から: 効く材料が見えたスイッチ ${Object.keys(me.effects).length}（辞書に足した ${attached}・辞書に無い ${orphan.length}${orphan.length ? `＝${orphan.slice(0, 5).join(",")}` : ""}）・揺れで外した材料 ${me.noise.join(",") || "なし"}`);
   }
   if (!process.argv.includes("--dry")) { writeFileSync(EXAM_DICTIONARY_FILE(), JSON.stringify(d)); console.log(`書いた: ${EXAM_DICTIONARY_FILE()}`); }
 }

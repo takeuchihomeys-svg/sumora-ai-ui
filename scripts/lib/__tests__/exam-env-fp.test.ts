@@ -42,6 +42,11 @@ ok("raw の読み方は値で比べる", fp({ ...base, STAFF_ONLY_AIX_1020: "on"
 ok("コードに無くてもスイッチの形は入る", fp({ ...base, LINE_WATCH_NEW_THING: "on" }).text === "LINE_WATCH_NEW_THING=on");
 const dEnv = defaultEnvOf({ ...base, DAY_SUBJECT_READER: "on", ACK_TOPIC_SCOPE: "on" }, fp({ ...base, DAY_SUBJECT_READER: "on", ACK_TOPIC_SCOPE: "on" }), dot);
 ok("既定の環境: .env.local に無い名前は消す・ある名前は .env.local の値", !("DAY_SUBJECT_READER" in dEnv) && dEnv.ACK_TOPIC_SCOPE === "off" && fp(dEnv).hash === "");
+{ // 2026-12-01 作業員L（#670）: 試験だけの相手の切り替えは前（main）の子に渡さない＝前は Claude
+  const e2 = { ...base, EXAM_BRAIN_PROVIDER: "openai", EXAM_BRAIN_MODEL: "gpt-6.2-sol", EXAM_WRITER_PROVIDER: "openai", EXAM_WRITER_MODEL: "gpt-x", LLM_TEST_MODE: "deepseek-all" };
+  const d2 = defaultEnvOf(e2, fp(e2), dot);
+  ok("前の子に試験だけの相手の切り替えを渡さない", !("EXAM_BRAIN_PROVIDER" in d2) && !("EXAM_BRAIN_MODEL" in d2) && !("EXAM_WRITER_PROVIDER" in d2) && !("EXAM_WRITER_MODEL" in d2) && d2.LLM_TEST_MODE === "deepseek-all");
+}
 ok("比べの注意: 同じなら null・違えば出す", envFpMismatchNote(on, on) === null && !!envFpMismatchNote(on, null)?.includes("DAY_SUBJECT_READER=on") && envFpMismatchNote(null, { hash: "" }) === null);
 
 // ②b 2026-10-21 確かめる人: ?. の読み方・名前を文字で渡す手伝い・書き置きだけの名前も拾う
@@ -128,3 +133,10 @@ ok("録音の印: LLM_CASSETTE_REP=off で rep の印を止める", cassetteRunS
   console.log(`exam-env-fp: ${pass} PASS / ${fail} FAIL`);
   if (fail) process.exitCode = 1;
 })();
+// 2026-11-29 作業員L: 段階で読む口（stageOn("X", null, env)・stageOnNow("X", conv)）も読む名前に入る
+{
+  const { collectReaders } = require("../exam-env-fp") as typeof import("../exam-env-fp");
+  const m = collectReaders(['if (stageOn("AAA_SW", null, env, [])) x();', 'await stageOnNow("BBB_SW", conversationId);']);
+  if (!m.has("AAA_SW") || !m.has("BBB_SW")) throw new Error("段階で読む口が拾えない");
+  console.log("exam-env-fp の段階の口 ok");
+}

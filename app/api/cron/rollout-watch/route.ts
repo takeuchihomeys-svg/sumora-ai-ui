@@ -26,7 +26,7 @@ async function handleGET(req: NextRequest) {
     const names = watchedSwitches(process.env, STAGED_SWITCHES); // 2026-11-27 作業員A: 段階で読む名簿も見る（名簿が空なら前と同じ）
     if (!names.length) return NextResponse.json({ ok: true, mode, names: [], note: "pct:N か all の _STAGE が無い" });
     const now = Date.now();
-    const overrides = await loadRolloutOverrides(now);
+    const overrides = await loadRolloutOverrides(now, { fresh: true }); // 2026-12-03 作業員D: 見張りは控えを使わず必ず読み直す（古い段から1段下げを書かない）
     // 2026-11-04 危ない所の見張り (b): 1回 1000行で黙って切れる読み → readRowsUpTo（READ_ALL_ROWS=on で 1000行ずつ・off は今まで通り）
   const { data: turns, error } = await readRowsUpTo<{ conversation_id: string; customer_turn_at: string; verdict: string | null }>((a, b, paged) => {
     const q = db.from("line_watch_turns").select("conversation_id, customer_turn_at, verdict").gte("customer_turn_at", new Date(now - 14 * DAY).toISOString());

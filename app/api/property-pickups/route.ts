@@ -186,7 +186,7 @@ export async function GET(req: NextRequest) {
 // 2026-09-24 竹内「ここに一覧が出るように、開くと履歴が見れる。並びは LINE の一覧と連動」:
 //   ピックアップのあるお客様に加えて、直近にお客様へ物件を送った（sent_properties・delivery=customer）お客様も並べる。
 //   並びは LINE の一覧と同じ＝会話の updated_at 降順
-type SentLite = { conversation_id: string | null; property_customer_id: string | null; channel: string | null; delivery: string | null; source: string | null; sent_at: string | null; property_name?: string | null };
+type SentLite = { conversation_id: string | null; property_customer_id: string | null; channel: string | null; delivery: string | null; source: string | null; sent_at: string | null; property_name?: string | null; room_no?: string | null };
 /** 2026-10-06 ⑫ PostgREST の1回の上限（max_rows 1000）を越えて読む（最大 max 行）。最初の失敗はそのまま返す */
 async function readAllPages<T>(mk: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>, max = 6000): Promise<{ data: T[]; error: { message: string } | null }> {
   const out: T[] = [];
@@ -209,7 +209,7 @@ async function buildList(since: string) {
     // 2026-10-06 ⑫: 旧は limit(3000) でも DB の max_rows で 1000行（30日 2,528行のうち新しい側だけ）しか来ていなかった → 1000行ずつ読む（readAllPages）
     readAllPages((a, b) => supabase.from("property_pickups").select("id, created_at, batch_id, property_customer_id, conversation_id, customer_name, rank, property_name, room_no, recommended, status, sent_at, score, verdict, reason_codes, search_override, ad_yen, eq_facts:equipment->facts, eq_match:equipment->match, eq_floor:equipment->floor, tm_age:terms->buildingAge, tm_dep:terms->deposit, tm_key:terms->keyMoney, tm_area:terms->evidence->>area, ia_match:image_analysis->match, ia_raw:image_analysis->match_raw, ia_ok:image_analysis->ok_count, ia_review:image_analysis->review->>status, ia_wants:image_analysis->wants, ia_checks:image_analysis->checks")
       .gte("created_at", since).order("created_at", { ascending: false }).order("id", { ascending: false }).range(a, b)),
-    readAllPages((a, b) => supabase.from("sent_properties").select("conversation_id, property_customer_id, channel, delivery, source, sent_at, property_name")
+    readAllPages((a, b) => supabase.from("sent_properties").select("conversation_id, property_customer_id, channel, delivery, source, sent_at, property_name, room_no")
       .gte("sent_at", since).not("conversation_id", "is", null).or("delivery.eq.customer,and(delivery.is.null,source.neq.line_group)").order("sent_at", { ascending: false }).order("id", { ascending: false }).range(a, b)),
     readRoundIds({ since }),
     readNewArrivalCandidates(nowMs),
@@ -339,7 +339,8 @@ async function buildList(since: string) {
     byKey.set(key, c);
     convToKey.set(s.conversation_id, key);
     const names = sentNamesByKey.get(key) ?? [];
-    names.push({ property_name: s.property_name ?? null });
+    // 2026-12-06 ⑤' NEW_ARRIVAL_SENT_ROOM_ONLY: 号室・届け方も渡す（off の時は使わない）
+    names.push({ property_name: s.property_name ?? null, room_no: s.room_no ?? null, channel: s.channel, source: s.source });
     sentNamesByKey.set(key, names);
   }
   // 2026-09-25 竹内「右の一覧の項目を新着物件に。ブレインの基準をクリアした物件があれば LINE 一覧と同じ UI で 1・2 や文字が出る」:
@@ -397,7 +398,7 @@ async function readNewArrivalCandidates(nowMs: number): Promise<{ rows: NewArriv
   try {
     const since = new Date(nowMs - NEW_ARRIVAL_WINDOW_HOURS * 3600_000).toISOString();
     const { data, error } = await supabase.from("property_pickups")
-      .select("id, created_at, batch_id, property_customer_id, conversation_id, property_name, summary_text, verdict, status, expired_at, seen_at, score, recommended, rank")
+      .select("id, created_at, batch_id, property_customer_id, conversation_id, property_name, room_no, summary_text, verdict, status, expired_at, seen_at, score, recommended, rank")
       .eq("verdict", "pass").eq("status", "pending").is("seen_at", null).is("expired_at", null)
       .gte("created_at", since).order("created_at", { ascending: false }).limit(2000);
     if (error) { console.warn("[property-pickups] 新着を読めない:", error.message); return { rows: [], error: error.message }; }

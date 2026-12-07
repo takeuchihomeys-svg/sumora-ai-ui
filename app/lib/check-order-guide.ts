@@ -11,10 +11,12 @@
 // スイッチ: CHECK_ORDER_GUIDE（既定 off＝何も足さない）。
 
 import { CHECK_ORDER_TYPES, TYPE_INTENT, pickCheckOrder, type CheckOrderCues, type CheckStep } from "./check-order";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 type Env = Record<string, string | undefined>;
 export function checkOrderGuideOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.CHECK_ORDER_GUIDE ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員A（#870・統括役の決め）: 段階で読む（今の答えと同じ: =on→all・=off／無し→off）
+  return stagedOn("CHECK_ORDER_GUIDE", env, STAGE_OFF);
 }
 
 /** 確かめる段の言い方（道より前の段だけ。route・focus・aim・roles は渡さない＝null） */

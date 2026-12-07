@@ -126,6 +126,7 @@ import { resolveViewingThread, buildViewingThreadBlock, stripEstimatePromiseLine
 // 2026-09-27 竹内: テスト用の会話（YUMA）は学習に入れない（一覧は test-conversations.ts の1か所）
 import { isTestConversation, isTestOnlyConversation } from "@/app/lib/test-conversations";
 import { isTestModeAllowed } from "@/app/lib/llm-test-mode";
+import { examPickupRowsByIds, examTiersDeps } from "@/app/lib/exam-test-snapshot";
 import { checkResultNameGuardOn, checkResultNameMaterial, estimateHeadName } from "@/app/lib/check-result-name-guard";
 import { checkRequestFocusOn, checkRequestFocus } from "@/app/lib/check-request-focus";
 // 9巡目（10/08）: 学習ルールの総点検（rules-review-r9）を testFlags.rules_r9（off／on／stage2）で DB を変えずに重ねる。テストの会話・本番でない環境だけ
@@ -144,6 +145,7 @@ import { meetingAddressProblem } from "@/app/lib/meeting-address";
 import { ensureCardFeeLine } from "@/app/lib/company-fact-guard";
 import { buildHearingForm, parseConditionText, hearingKnownFromCustomerTexts, mergeHearingKnown, type HearingKnown } from "@/app/lib/hearing-form";
 import { joinAixJsonParts } from "@/app/lib/aix-json-parts";
+import { maskExampleForPrompt } from "@/app/lib/example-name-mask"; // 2026-12-03 作業員A（AIX_EXAMPLE_NAME_MASK）: 手本の他のお客様の名前・連絡先を伏せる
 // 2026-10-06 ⑰: {"message"} の JSON が読めない時に生の出力を文にしない（物件ピックアップの下書きに "} が残り名前の行が消えた・十数か所の同じ読み取りを1つに）
 import { readAixMessageJson, stripJsonEdgeResidue } from "@/app/lib/aix-message-json";
 import { moveInApplyInviteLine, equipmentDefaultClose, aixTakeuchiFormOn, aixTakeuchiPickupOn, takeuchiPickupSystem, takeuchiPickupConditionsRule } from "@/app/lib/aix-takeuchi-form";
@@ -436,7 +438,7 @@ async function getPropertyExamples(): Promise<string> {
   return (data as { sent_reply: string }[])
     .filter((r) => isFirstRecommendation(r.sent_reply) && isCleanFirstExample(r.sent_reply))
     .slice(0, 3)
-    .map((r, i) => `【実例${i + 1}】\n${neutralizeWaitedInExample(r.sent_reply)}`)
+    .map((r, i) => `【実例${i + 1}】\n${neutralizeWaitedInExample(maskExampleForPrompt(r.sent_reply))}`)
     .join("\n\n---\n\n");
 }
 
@@ -514,11 +516,11 @@ async function getPropertyKnowledge(conversationId?: string, customerContext?: s
   }
   const parts: string[] = [];
   if ((diffLearned?.length ?? 0) > 0)
-    parts.push("【🔴 過去の修正パターン（必ず守る）】\n" + (diffLearned as KRow[]).map(r => `・${r.title}: ${neutralizeWaitedInExample(r.content)}`).join("\n"));
+    parts.push("【🔴 過去の修正パターン（必ず守る）】\n" + (diffLearned as KRow[]).map(r => `・${r.title}: ${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`).join("\n"));
   if ((stateKnowledge?.length ?? 0) > 0)
-    parts.push("【物件オススメのノウハウ】\n" + (stateKnowledge as KRow[]).map(r => `・${neutralizeWaitedInExample(r.content)}`).join("\n"));
+    parts.push("【物件オススメのノウハウ】\n" + (stateKnowledge as KRow[]).map(r => `・${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`).join("\n"));
   if (vectorExtras.length > 0)
-    parts.push("【📍 このお客様の状況に関連するノウハウ（RAG）】\n" + vectorExtras.map(r => `・${neutralizeWaitedInExample(r.content)}`).join("\n"));
+    parts.push("【📍 このお客様の状況に関連するノウハウ（RAG）】\n" + vectorExtras.map(r => `・${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`).join("\n"));
   return parts.join("\n\n");
 }
 
@@ -659,22 +661,22 @@ async function getKnowledgeForState(states: string[], actionType?: string, conve
     const parts: string[] = [];
     if (sortedDiff.length > 0) {
       parts.push("【🔴 過去の修正パターン（必ず守る）】\n" +
-        sortedDiff.map(r => `・${r.title}: ${neutralizeWaitedInExample(r.content)}`).join("\n"));
+        sortedDiff.map(r => `・${r.title}: ${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`).join("\n"));
     }
     if (sortedOther.length > 0) {
       parts.push("【📚 ノウハウ・鉄則（言い回し・表現の参考にすること。ただし上記の【構成】ルールと矛盾する場合は【構成】ルールを最優先にすること）】\n" +
-        sortedOther.map(r => `・${neutralizeWaitedInExample(r.content)}`).join("\n"));
+        sortedOther.map(r => `・${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`).join("\n"));
     }
     if ((editExamples?.length ?? 0) > 0) {
       parts.push("【✏️ スタッフが実際に改善した送信例（この質感・表現を目指すこと。ただし上記の【構成】ルールを最優先にすること）】\n" +
         (editExamples as { template_text: string }[])
-          .map((r, i) => `[改善例${i + 1}]\n${safeSlice(r.template_text, 250)}`)
+          .map((r, i) => `[改善例${i + 1}]\n${safeSlice(maskExampleForPrompt(r.template_text), 250)}`)
           .join("\n\n"));
     }
     // HIGH-05: テンプレート修正学習ルール注入
     if ((adaptRules?.length ?? 0) > 0) {
       parts.push("【📘 テンプレート修正学習ルール（テンプレ活用時の改善パターン — テンプレを使う場合は必ず参照）】\n" +
-        (adaptRules as { rule_text: string; category: string }[]).map(r => `・[${r.category}] ${r.rule_text}`).join("\n"));
+        (adaptRules as { rule_text: string; category: string }[]).map(r => `・[${r.category}] ${maskExampleForPrompt(r.rule_text)}`).join("\n"));
     }
     // adaptation_improvement_rules の使用記録（after()でレスポンス返却後も実行保証）
     // used_count 専用 RPC がない場合は updated_at をタッチして「最後に使われた日時」を記録する
@@ -694,7 +696,7 @@ async function getKnowledgeForState(states: string[], actionType?: string, conve
     // F04: pgvector で追加取得した文脈関連ルール
     if (vectorExtras.length > 0) {
       parts.push("【🔍 この顧客メッセージへの関連ルール（文脈検索）】\n" +
-        vectorExtras.map(r => `・${neutralizeWaitedInExample(r.content)}`).join("\n"));
+        vectorExtras.map(r => `・${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`).join("\n"));
     }
     return parts.length > 0 ? "\n\n" + parts.join("\n\n") : "";
   } catch (e) {
@@ -744,7 +746,7 @@ async function getStarredExamplesForAction(
     if (!examples.length) return "";
 
     return "\n\n【✅ 過去の成功返信パターン（☆スタッフ承認済み・参考にすること）】\n" +
-      examples.map(e => `顧客:「${safeSlice(e.customer_message, 80)}」\nスタッフ返信:「${safeSlice(neutralizeWaitedInExample(e.sent_reply), 200)}」`).join("\n---\n");
+      examples.map(e => `顧客:「${safeSlice(maskExampleForPrompt(e.customer_message), 80)}」\nスタッフ返信:「${safeSlice(neutralizeWaitedInExample(maskExampleForPrompt(e.sent_reply)), 200)}」`).join("\n---\n");
   } catch {
     return ""; // ☆実例取得失敗は生成自体を止めない
   }
@@ -863,7 +865,7 @@ async function getAixPropertyExamples(
     rows.map((r, i) => {
       const ctx = (r.customer_message ?? "").split("\n")[0];
       const ctxLine = ctx && ctx !== "（初回連絡）" ? `状況:「${safeSlice(ctx, 60)}」\n` : "";
-      return `[実例${i + 1}${r.is_starred ? "⭐" : ""}]\n${ctxLine}${safeSlice(neutralizeWaitedInExample(r.sent_reply), 400)}`;
+      return `[実例${i + 1}${r.is_starred ? "⭐" : ""}]\n${ctxLine}${safeSlice(neutralizeWaitedInExample(maskExampleForPrompt(r.sent_reply)), 400)}`;
     }).join("\n\n");
 }
 
@@ -1470,7 +1472,7 @@ async function getAdaptImprovementRules(actionType: string): Promise<string> {
         }
       });
     }
-    return rules.map((r) => `・${r.rule_text}`).join("\n");
+    return rules.map((r) => `・${maskExampleForPrompt(r.rule_text)}`).join("\n");
   } catch (e) {
     console.error("[aix/action] getAdaptImprovementRules失敗:", e);
     return ""; // ルール取得失敗は生成自体を止めない
@@ -1720,6 +1722,8 @@ async function handleAction(request: NextRequest): Promise<Response> {
     // 2026-09-26: 歯止め（申込以降・時刻の線）は本文を読む前に決める — DeepSeek に回る時は線より前の履歴をここで落とす
     const reqCtx = aixRequestCtx.getStore();
     const convId = typeof body.conversation_id === "string" && body.conversation_id ? body.conversation_id as string : null;
+    // 2026-12-03 作業員A（D の見つけ・統括役の頼み）: AIX の入口でも番ごとの入れ物（会話 id と rollout_overrides）を作る＝yuma の段（PROPERTY_CONDITION_TIERS・AIX_PICKUP_* ほか）が AIX の文に届く。表が読めない時は env だけ（今と同じ）。generate-reply・aix-template-generate と同じ形
+    if (convId) { try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length) ss.enterSwitchStage(await ss.loadSwitchStageCtx(convId)); } catch { /* 入れ物なし＝env だけ */ } }
     {
       const tf = (body as Record<string, unknown>).testFlags as Record<string, unknown> | undefined;
       if (tf && typeof tf === "object") setRulesOverlay(resolveTestRulesOverlay(tf.rules_r9, isTestConversation(convId)));
@@ -2587,8 +2591,9 @@ async function handleAction(request: NextRequest): Promise<Response> {
       const ids = (body.pickup_ids as unknown[]).map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0).slice(0, 20);
       const imgCount = action === "property_send" ? (Array.isArray(image_urls) ? (image_urls as unknown[]).length : 0) : (image_url ? 1 : 0);
       if (ids.length === 0 || ids.length !== imgCount) return [];
+      const examRows = examPickupRowsByIds<PickupRowForFacts>(body, conversationId, ids); if (examRows) return examRows; // 2026-12-03 作業員C: 試験の写し（テスト専用の会話＋テストの印の時だけ・本番は null）
       try {
-        const { data } = await supabase.from("property_pickups").select("id, property_name, summary_text, image_lines, location, pdf_text, terms, verdict, reason_codes, equipment")
+        const { data } = await supabase.from("property_pickups").select("id, property_name, summary_text, image_lines, location, pdf_text, terms, verdict, reason_codes, equipment, image_facts, image_analysis") // 2026-12-04 作業員A（#476 の続き）: image_facts・image_analysis を足す（今まで選んでいなかった＝画像のカウンターキッチン・部屋の帖の読みが AIX に届いていなかった）
           .in("id", ids).eq("conversation_id", conversationId);
         const byId = new Map(((data ?? []) as PickupRowForFacts[]).map((r) => [r.id, r]));
         if (byId.size !== ids.length) return [];
@@ -2627,6 +2632,7 @@ async function handleAction(request: NextRequest): Promise<Response> {
     // 2026-10-06 ⑰ 竹内「物件ピックアップの文のところもAIXツールと連携したら、最善の文が出来る」:
     //   今回の送付の前に拡張が実際に検索した条件（search_audits.filled.form・12時間以内・サイトごとの最新）を②の材料に渡す（app/lib/pickup-search-facts.ts）。
     //   戻すのは PICKUP_SEARCH_FACTS=off
+    let searchedLayoutsForTiers: string[] = []; // 2026-12-02 作業員A（条件の段の理由・pickup-tiers-reason）: 実際に検索した間取り
     const searchedConditionsNote = await (async (): Promise<string> => {
       if (action !== "property_send" || (process.env.PICKUP_SEARCH_FACTS ?? "on").trim() === "off") return "";
       try {
@@ -2666,10 +2672,13 @@ async function handleAction(request: NextRequest): Promise<Response> {
         const note = buildSearchedConditionsNote(searched, imgCount || null);
         console.log(JSON.stringify({ tag: "aix:pickup-searched-conditions", conversationId, from, used: !!note, sendMode: body.send_mode ?? null, pickupRows: pickupRowsForFacts.length, sites: searched?.sites ?? [], widened: searched?.widened ?? false }));
         conditionsSnapshot.send_mode = typeof body.send_mode === "string" ? body.send_mode : null;
+        searchedLayoutsForTiers = searched?.layouts ?? [];
         conditionsSnapshot.searched_conditions = note ? { from, widened: searched?.widened ?? false, rent_max: searched?.rentMax ?? null, wards: (searched?.wards ?? []).slice(0, 8), stations: (searched?.stations ?? []).slice(0, 10) } : { from: null };
         return note;
       } catch { return ""; }
     })();
+    // 2026-12-02 作業員A（竹内さん「今から優先」・PROPERTY_CONDITION_TIERS 既定 off）: 第二の段でも探して送る時に2通目で理由（「〜も含めて」）が書けるよう、段を理由の材料に（②の条件は検索した条件のまま）
+    const tiersReason = await (await import("@/app/lib/pickup-tiers-reason")).pickupTiersReasonFor(supabase, { action: String(action), customerId: resolvedPCID ? String(resolvedPCID) : null, layouts: [...searchedLayoutsForTiers, ...pickupFacts.map((f) => f.layout)], conversationId: conversationId ? String(conversationId) : null, snap: conditionsSnapshot, wards: pickupWards, sentLayouts: pickupFacts.map((f) => f.layout), imageUrls: Array.isArray(image_urls) ? (image_urls as unknown[]).filter((x): x is string => typeof x === "string") : [] }, examTiersDeps(body, conversationId)); // 試験の写しの段（2026-12-03 作業員C・本番は undefined）
     const mustSendNote = await (async (): Promise<string> => {
       if ((action !== "property_send" && action !== "property_recommendation") || !resolvedPCID) return "";
       try {
@@ -2841,13 +2850,14 @@ async function handleAction(request: NextRequest): Promise<Response> {
       // 2026-10-17 ②: 生成と並べて資料を1回だけ読む（書き写し1回＋文字2回・待ちは生成と重なる）。出口（下の fact-guard）と生成ログ・送った後の記録が使う
       const recLedgerT0 = Date.now();
       // 2026-10-18 竹内さん 10/16: 売上サポから来た1件は行に保存した資料の文字から台帳を作る（AI で読み直さない・費用0）。作れない時だけ今まで通り読む（REC_LEDGER_FROM_PICKUP=off で旧）
-      recLedgerPromise = import("@/app/lib/image-read-ledger")
+      // 2026-12-03 作業員A（AIX_PROPERTY_FACTS_LEDGER）: 済んだら値を覚える（文を作る時に待たずに使えるか見る）
+      recLedgerPromise = (await import("@/app/lib/property-facts-line")).trackSettled(import("@/app/lib/image-read-ledger")
         .then((m) => {
           const saved = pickupRowsForFacts.length === 1 && m.savedLedgerFromPickupEnabled() ? m.savedLedgerFromPickup(String(image_url), pickupRowsForFacts[0]) : null;
           if (saved) { console.log(JSON.stringify({ tag: "aix:ledger-from-pickup", conversationId, pickupId: pickupRowsForFacts[0].id, stations: saved.facts.stations.length, adminFee: saved.facts.adminFee, areaSqm: saved.facts.areaSqm })); return saved; }
           return m.loadOrReadLedger(String(image_url), { conversationId: conversationId ? String(conversationId) : null, timeoutMs: 40_000 });
         })
-        .catch(() => null);
+        .catch(() => null));
 
       // 実例・knowledge・DBプロンプトを並列取得
       const DEFAULT_PROP_SYSTEM = `あなたは賃貸仲介サービス「スモラ」のLINE営業担当です。
@@ -3184,7 +3194,15 @@ ${SMORA_COMMON_RULES}`;
         && isExampleFrameCompatible((template_structure ?? []).map((b) => `${b.label}：${b.text}`).join("\n"), recScenario));
       if (!recTemplateOk && (templateSampleNote || templateStructureNote)) console.log(JSON.stringify({ tag: "aix:recommend-template-dropped", conversationId, scenario: recScenario }));
 
-      const userText = `お客様名は「${name}」です。お客様名は「${name}」をそのまま使うこと（すでに「さん」付きのため「さん」を重ねない・助詞の後でも省略禁止）。\n${name}へのオススメ物件メッセージを作成してください。${conditionsText ? `\n\nお客様の希望条件:\n${conditionsText}` : ""}${summaryNoteForRec}${pspGuidanceNote}${recAppeal.note}${patternHintsNote}${extra_input ? `\n追加情報: ${extra_input}` : ""}${recTemplateOk ? templateSampleNote + templateStructureNote : ""}${openingPointNote}${moveOutNote}${simpleModeNote}${skipConfirmationNote}${newArrivalNote}${situationNote}${scenarioNote}`;
+      // 2026-12-03 作業員A（#476・AIX_PROPERTY_FACTS_LEDGER 既定 off）: 売上サポの行が無い物件オススメは、この押下で読んだ台帳の設備の言葉だけを事実の行に（読み終わっている時だけ・待たない・行がある時は今のまま）
+      const recLedgerFactsNote = (await import("@/app/lib/property-facts-line")).ledgerFactsNote((await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0);
+      // 2026-12-05 作業員A（AIX_REC_TIERS_FROM_LEDGER 既定 off）: 売上サポの行が無い物件オススメは、押下で読んだ台帳の間取り・㎡を条件の段（第一・第二）に照らした1行（数字は書かない・読み終わっている時だけ）
+      const recTiersLedgerNote = await (await import("@/app/lib/recommend-rooms-jo")).recTiersFromLedgerNote(supabase, resolvedPCID ? String(resolvedPCID) : null, (await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0, await (await import("@/app/lib/recommend-rooms-jo")).examTiersDeps(body, conversationId))
+        // 2026-12-05 作業員A（AIX_REC_TIERS_MULTI 既定 off）: 資料が複数の物件の時は、物件ごとの段を並べる（どれを見出しにするかは文の側）
+        + await (await import("@/app/lib/recommend-rooms-jo")).recTiersMultiNote(supabase, resolvedPCID ? String(resolvedPCID) : null, (await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0, await (await import("@/app/lib/recommend-rooms-jo")).examTiersDeps(body, conversationId));
+      conditionsSnapshot.ledger_facts = (await import("@/app/lib/property-facts-line")).ledgerFactsMark((await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), pickupRowsForFacts.length > 0);
+      if (isTestModeAllowed(process.env) && (process.env.LLM_TEST_MODE || process.env.LLM_TEST_FINAL_CLAUDE)) console.log(JSON.stringify({ tag: "exam:rec-ledger-settled", conversationId, settled: !!(await import("@/app/lib/property-facts-line")).settledNow(recLedgerPromise), sinceStartMs: Date.now() - recLedgerT0, noteLen: recLedgerFactsNote.length })); // 2026-12-03 作業員C: 試験の時だけ（文を作る時に台帳が読み終わっているか）
+      const userText = `お客様名は「${name}」です。お客様名は「${name}」をそのまま使うこと（すでに「さん」付きのため「さん」を重ねない・助詞の後でも省略禁止）。\n${name}へのオススメ物件メッセージを作成してください。${conditionsText ? `\n\nお客様の希望条件:\n${conditionsText}` : ""}${summaryNoteForRec}${pspGuidanceNote}${recAppeal.note}${recLedgerFactsNote}${recTiersLedgerNote}${patternHintsNote}${extra_input ? `\n追加情報: ${extra_input}` : ""}${recTemplateOk ? templateSampleNote + templateStructureNote : ""}${openingPointNote}${moveOutNote}${simpleModeNote}${skipConfirmationNote}${newArrivalNote}${situationNote}${scenarioNote}`;
 
       const knowledgeSection = knowledge ? `\n\n【物件オススメ時のノウハウ】\n${knowledge}` : "";
       // aix_property実例（実送信文・⭐顧客反応あり優先）があれば☆手動実例より優先。両方ある場合は実送信文を先に置く
@@ -3384,6 +3402,21 @@ ${SMORA_COMMON_RULES}`;
           }
         } catch (e) { console.warn("[aix] fact-guard failed:", e instanceof Error ? e.message : e); }
       }
+      // ── 2026-12-03 竹内さん決め（案A）: 1通目の帖数は資料に字で有る時だけ（app/lib/rec-jo-ledger.ts・AIX_REC_JO_FROM_LEDGER_ONLY 既定 off・=shadow でログだけ）──
+      //   資料＝この押下の台帳の書き起こし＋売上サポの行の資料の文字。どちらも無い時は外さない。2通目・物件出しは触らない
+      //   ⚠ 監査（scripts/audit-rec-jo-ledger.ts・12/03）で今の台帳の書き起こしは間取り図の部屋の帖を写していない＝外す 47 のうち 40 は竹内さん・スタッフが実送信でそのまま書いた数（資料の図に有る）。台帳が図の帖を写すまで on にしない
+      try {
+        const rj = await import("@/app/lib/rec-jo-ledger");
+        const rjMode = rj.recJoMode();
+        if (rjMode !== "off" && rj.joClaimsInText(message_text).length > 0) {
+          const rjLed = recLedgerPromise ? await Promise.race([recLedgerPromise.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 3_000))]) : null;
+          const rjDoc = { transcript: [rjLed?.transcript ?? "", ...pickupRowsForFacts.map((r) => r.pdf_text ?? "")].join("\n"), lines: rjLed?.lines ?? [] };
+          const rjRes = rj.recJoFromLedgerOnly(message_text, rjDoc, rjMode);
+          console.log(JSON.stringify({ tag: "aix:rec-jo-ledger", conversationId, mode: rjMode, skipped: rjRes.skipped, claims: rjRes.claims, kept: rjRes.kept, removed: rjRes.removed, ledger: !!rjLed, pickupRows: pickupRowsForFacts.length }));
+          conditionsSnapshot.rec_jo = { mode: rjMode, skipped: rjRes.skipped, claims: rjRes.claims, kept: rjRes.kept, removed: rjRes.removed };
+          if (rjMode === "on") message_text = rjRes.text;
+        }
+      } catch (e) { console.warn("[aix] rec-jo-ledger failed:", e instanceof Error ? e.message : e); }
       // 見積書同封時は締め文を追加
       if (has_estimate) {
         message_text += "\n\n🌟最大限割引しました初期費用の御見積書同封させて頂きました！";
@@ -3728,7 +3761,7 @@ ${aixTakeuchiFormOn() ? "・形・書き出し・締めはユーザーメッセ�
       const sendExamplesText = (sendExamples || []).length > 0
         ? "\n\n【スモラの実際の物件送付メッセージ例 — 文体・言い回し・構成を必ずこれに合わせること】\n" +
           (sendExamples as { sent_reply: string }[])
-            .map((r, i) => `[例${i + 1}]\n${neutralizeWaitedInExample(r.sent_reply)}`)
+            .map((r, i) => `[例${i + 1}]\n${neutralizeWaitedInExample(maskExampleForPrompt(r.sent_reply))}`)
             .join("\n\n")
         : "";
 
@@ -3750,7 +3783,7 @@ ${aixTakeuchiFormOn() ? "・形・書き出し・締めはユーザーメッセ�
         "初期費用": "初期費用：ご希望より初期費用が少し高めの物件も含めてピックアップした旨。会話・条件データから具体的な金額が読み取れれば使う。",
       };
       const expandedConditions = Array.isArray(body.expanded_conditions) ? (body.expanded_conditions as string[]) : [];
-      const expandedCondGuidanceLines = expandedConditions.map(c => EXPANDED_COND_GUIDANCE[c] ?? "").filter(Boolean);
+      const expandedCondGuidanceLines = [...expandedConditions.map(c => EXPANDED_COND_GUIDANCE[c] ?? ""), tiersReason.guidance].filter(Boolean); // 2026-12-02 作業員A: 第二の段でも探した時の間取りの1行（pickup-tiers-reason）
       const expandedCondNote = expandedCondGuidanceLines.length > 0
         ? `\n\n【広げた条件の説明文生成指示（必須・expanded フィールドに出力）】\n` +
           `以下の広げた条件ごとに、上記のお客様の希望条件データと会話履歴から実際の数値・エリア名を読み取り、具体的な1文を書くこと。数値が読み取れない場合は「少し」等の表現で留める。スモラスタイル（！！）で締める。\n` +
@@ -3761,7 +3794,7 @@ ${aixTakeuchiFormOn() ? "・形・書き出し・締めはユーザーメッセ�
       const conditionsInfo = customer_conditions ? String(customer_conditions) : null;
       // 今回送る物件の事実（売上サポから来た時だけ・間取り・家賃のみ）
       // 2026-09-27: 送る物件の所在地（区）も渡す（YUMA「大阪市北区・福島区から」で西区・大正区の20件を送った）
-      const pickupFactsNote = [buildPickupFactsNote(pickupFacts, conditionsInfo), buildPickupWardNote(pickupWards, pickupWards.length), mustSendNote, searchedConditionsNote, bundleFit?.note ?? "", bundleCommonNote].filter(Boolean).join("\n");
+      const pickupFactsNote = [buildPickupFactsNote(pickupFacts, conditionsInfo), buildPickupWardNote(pickupWards, pickupWards.length), mustSendNote, searchedConditionsNote, tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, bundleFit?.note ?? "", bundleCommonNote].filter(Boolean).join("\n");
       const conditionsRule = conditionsInfo && aixTakeuchiPickupOn()
         ? takeuchiPickupConditionsRule()
         : conditionsInfo
@@ -4345,7 +4378,10 @@ ${aixPropertySendRules}
           .filter(k => !(skipViewingInvite && (k === "invite" || k === "calendar"))));
         if (sj.salvaged) console.warn(JSON.stringify({ tag: "aix:json-salvaged", action: currentAction, failed: sj.failed }));
         message_text = sj.text;
-        const propertySendComponents: Record<string, string> | null = sj.salvaged ? null : sj.parts;
+        // 2026-12-03 作業員A（AIX_SEND_EMPTY_FALLBACK 既定 off・D の見つけ）: 部品が拾えず空の時は、段の材料を外して1回作り直す→駄目なら JSON の値を順に（空で返さない）
+        const sfb = !message_text.trim() ? await (await import("@/app/lib/aix-send-fallback")).sendTextFallback({ raw: rawSendText, user: sendUserFinal, order: ["intro", "pickup", "expanded", "vacating", "invite", "calendar", "closing"].filter((k) => !(skipViewingInvite && (k === "invite" || k === "calendar"))), materialLines: [tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, tiersReason.guidance], call: (u) => callClaude(sendSystemSpec, u, currentAction) }) : null;
+        if (sfb?.text) { message_text = sfb.text; console.warn(JSON.stringify({ tag: "aix:send-empty-fallback", action: currentAction, how: sfb.how, conversationId })); }
+        const propertySendComponents: Record<string, string> | null = sfb?.text ? sfb.parts : sj.salvaged ? null : sj.parts;
         // 2026-09-24: 果たす予定の無い確認の約束（駐車場・ペット・保証会社）を落とす（会話を合わせると同じ・監査で誤削除0）
         message_text = stripUnkeptConfirmPromiseLines(message_text).text;
         // ⑦修正: 早期returnでも共通後処理（号室ゼロ除去・内部メモ分離）を通す
@@ -4624,7 +4660,7 @@ ${SMORA_COMMON_RULES}
       const viewingExamplesText = (viewingExamples || []).length > 0
         ? "\n\n【⭐ スモラの実際の内覧誘導例（文体・テンポ・絵文字をこれに合わせる）】\n" +
           (viewingExamples as { customer_message: string; sent_reply: string }[])
-            .map((r, i) => `[例${i + 1}]\nお客様:「${r.customer_message}」\nスモラ:「${neutralizeWaitedInExample(r.sent_reply)}」`)
+            .map((r, i) => `[例${i + 1}]\nお客様:「${maskExampleForPrompt(r.customer_message)}」\nスモラ:「${neutralizeWaitedInExample(maskExampleForPrompt(r.sent_reply))}」`)
             .join("\n\n")
         : "";
 
@@ -4831,7 +4867,7 @@ Mさんお気に召されたお部屋ご都合よろしいお日にちにお部�
       const examplesText = (applyExamples || []).length > 0
         ? "\n\n【⭐ スモラの実際の申込後押し例（文体・テンポ・感嘆符・絵文字をこれに合わせる）】\n" +
           (applyExamples as { customer_message: string; sent_reply: string }[])
-            .map((r, i) => `[例${i + 1}]\nお客様:「${r.customer_message}」\nスモラ:「${neutralizeWaitedInExample(r.sent_reply)}」`)
+            .map((r, i) => `[例${i + 1}]\nお客様:「${maskExampleForPrompt(r.customer_message)}」\nスモラ:「${neutralizeWaitedInExample(maskExampleForPrompt(r.sent_reply))}」`)
             .join("\n\n")
         : "";
 
@@ -6186,7 +6222,9 @@ ${mgmtInfo}${mgmtTargetNote}${recentHistory}` + (mgmtDiffNote ? `\n\n${mgmtDiffN
           // 適応モードは原則「金額の創作禁止」だが、OCR済みの費用情報は確定事実として明示的に使用許可する
           const adaptEstNote = (cmEstimateFacts.block
             ? `\n\n【追加で使ってよい確定事実（同封する御見積書のOCR結果・創作ではありません）】\n${cmEstimateFacts.block}\n※ベースメッセージの結果・構成・アクションは変えず、上記の費用情報を1〜2文で自然に補足すること。`
-            : "") + (pcrQuotedBlock ? `\n\n${pcrQuotedBlock}` : "");
+            : "") + (pcrQuotedBlock ? `\n\n${pcrQuotedBlock}` : "")
+            // 2026-12-05 作業員A（AIX_CHECK_TIERS 既定 off）: 持ち込みの物件が条件の第何の段に合うか（送った画像の読みの間取り・㎡・数字は書かない）
+            + (await (await import("@/app/lib/recommend-rooms-jo")).checkTiersNote(supabase, conversationId ? String(conversationId) : null, resolvedPCID ? String(resolvedPCID) : null, property_names, await (await import("@/app/lib/recommend-rooms-jo")).examTiersDeps(body, conversationId)));
           message_text = await adaptMessageToConversation(baseMessage, recentHistory, name, currentAction, adaptEstNote, adaptRulesNotePCR, aixBrainMeta);
           return finalizeResponse(message_text, cmEstimateExtra);
         }
@@ -6686,14 +6724,14 @@ M/D（曜日）HH:MM〜HH:MM
         ? "\n\n【スモラの実際の送信例（文体・感嘆符・絵文字をこれに合わせる）】\n" +
           filteredExamples
             .slice(0, 4)
-            .map((r, i) => `[実例${i + 1}]\nスモラ:「${neutralizeWaitedInExample(r.sent_reply)}」`)
+            .map((r, i) => `[実例${i + 1}]\nスモラ:「${neutralizeWaitedInExample(maskExampleForPrompt(r.sent_reply))}」`)
             .join("\n\n")
         : "";
 
       const knowledgeText = (checkKnowledge || []).length > 0
         ? "\n\n【スモラのノウハウ（必ず従うこと）】\n" +
           (checkKnowledge as { category: string; content: string }[])
-            .map((r) => `・[${r.category}] ${neutralizeWaitedInExample(r.content)}`)
+            .map((r) => `・[${r.category}] ${neutralizeWaitedInExample(maskExampleForPrompt(r.content))}`)
             .join("\n")
         : "";
 
@@ -7245,7 +7283,7 @@ ${SMORA_COMMON_RULES}
 
         // キャッシュ最適化: hearingCMSystem は全て静的。動的なブレイン改善ルールのみ第4引数へ
         const hearingCMDynamicSuffix = [hearingCMBrainAddendum ? `【ブレイン改善ルール】\n${hearingCMBrainAddendum}` : "", aixContractNote /* 2026-10-13 ブレインの本質（材料） */].filter(Boolean).join("\n\n");
-        const hearingCMUserFinal = greetingTimeNote + `${recentHistory}\n\n上記の会話を読み取り、${name}への挨拶＋ヒアリング導入メッセージを生成してください。` + (hearingCMDiffNote ? `\n\n${hearingCMDiffNote}` : "") + (hearingCMStarNote ? "\n\n【参考にすべき成功返信例（必ず参考にして返信スタイルを合わせてください）】\n" + hearingCMStarNote : "");
+        const hearingCMUserFinal = greetingTimeNote + `${recentHistory}\n\n上記の会話を読み取り、${name}への挨拶＋ヒアリング導入メッセージを生成してください。` + (hearingCMDiffNote ? `\n\n${hearingCMDiffNote}` : "") + (hearingCMStarNote ? "\n\n【参考にすべき成功返信例（必ず参考にして返信スタイルを合わせてください）】\n" + hearingCMStarNote : "") + (await (await import("@/app/lib/hearing-known-tiers")).hearingKnownNote(supabase, resolvedPCID ? String(resolvedPCID) : null)) /* 2026-12-05 作業員A（AIX_HEARING_KNOWN_TIERS 既定 off）: もう伝えてくれた条件の項目の名前だけ */;
         const rawHCM = await callClaude(
           hearingCMSystem,
           hearingCMUserFinal,
@@ -7294,7 +7332,7 @@ ${SMORA_COMMON_RULES}
           routeStatic: hearingSystem + hearingRules.action,
           dynamic: hearingBrainAddendum ? "【ブレイン改善ルール】\n" + hearingBrainAddendum : "",
         };
-        const hearingUserFinal = greetingTimeNote + `${name}へのヒアリング導入メッセージを作成してください。${latestCustomerMsg ? `\nお客様の最新メッセージ: ${latestCustomerMsg}` : ""}${recentHistory}` + (hearingDiffNote ? `\n\n${hearingDiffNote}` : "") + (hearingStarNote ? "\n\n【参考にすべき成功返信例（必ず参考にして返信スタイルを合わせてください）】\n" + hearingStarNote : "");
+        const hearingUserFinal = greetingTimeNote + `${name}へのヒアリング導入メッセージを作成してください。${latestCustomerMsg ? `\nお客様の最新メッセージ: ${latestCustomerMsg}` : ""}${recentHistory}` + (hearingDiffNote ? `\n\n${hearingDiffNote}` : "") + (hearingStarNote ? "\n\n【参考にすべき成功返信例（必ず参考にして返信スタイルを合わせてください）】\n" + hearingStarNote : "") + (await (await import("@/app/lib/hearing-known-tiers")).hearingKnownNote(supabase, resolvedPCID ? String(resolvedPCID) : null)) /* 2026-12-05 作業員A（AIX_HEARING_KNOWN_TIERS 既定 off）: もう伝えてくれた条件の項目の名前だけ */;
         const hearingResult = await callClaude(
           hearingSystemSpec,
           hearingUserFinal,

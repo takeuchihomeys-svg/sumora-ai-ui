@@ -29,7 +29,7 @@ const PARKING_PROMISE = "かしこまりました！！\n駐車場について�
 const PICKUP_PROMISE = "かしこまりました！！\nご条件に合うお部屋ピックアップ出来次第お送りさせて頂きます😌！！";
 
 console.log("切替");
-it("LINK_HUB は既定 off・on で読む", () => { eq(linkHubEnabled({}), false); eq(linkHubEnabled({ LINK_HUB: "on" }), true); eq(linkHubEnabled({ LINK_HUB: "off" }), false); });
+it("LINK_HUB は既定 on（11/29 記録だけ）・=off で止まる", () => { eq(linkHubEnabled({}), true); eq(linkHubEnabled({ LINK_HUB: "on" }), true); eq(linkHubEnabled({ LINK_HUB: "off" }), false); });
 it("見張りのまとめは hub が無ければ今までと同じ形・あれば数だけ足す", () => {
   const s0 = watchLinks([], { fromMs: T0, toMs: NOW, nowMs: NOW });
   eq("hub" in compactLinkSummary(s0), false);

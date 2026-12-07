@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { planPromiseCompletion, promiseCalendarCloseWideOn } from "../promise-calendar";
 
-const ON = { PROMISE_CALENDAR_CLOSE_WIDE: "on" }, OFF = {};
-assert.equal(promiseCalendarCloseWideOn({}), false);
+const ON = { PROMISE_CALENDAR_CLOSE_WIDE: "on" }, OFF = { PROMISE_CALENDAR_CLOSE_WIDE: "off" };
+assert.equal(promiseCalendarCloseWideOn({}), true); assert.equal(promiseCalendarCloseWideOn({ PROMISE_CALENDAR_CLOSE_WIDE: "off" }), false); // 11/29 竹内さん【3】
 assert.equal(promiseCalendarCloseWideOn(ON), true);
 const row = (id: number, head: string) => ({ id, event_type: "follow_up", notes: `${head}\n約束: 「…」`, is_done: false });
 

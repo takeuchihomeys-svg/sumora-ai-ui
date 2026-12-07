@@ -1,6 +1,6 @@
 // 試験の費用の門（scripts/lib/exam-cost-gate.ts）の単体テスト（LLM も DB も使わない）
 // 実行: npx tsx scripts/lib/__tests__/exam-cost-gate.test.ts（全 PASS で exit 0）
-import { estimateExamCost, costGate, repsFor, passK, attributeBaseCost, decideStage, skippableActions, claudeCheckPlan } from "../exam-cost-gate";
+import { estimateExamCost, costGate, repsFor, passK, attributeBaseCost, decideStage, skippableActions, claudeCheckPlan, actualRatioOf, nightBudgetGateRatio, nightBudgetGate, nightStartMs, type NightJob } from "../exam-cost-gate";
 
 let fail = 0, pass = 0;
 function ok(name: string, cond: boolean, detail = "") { if (cond) pass++; else { fail++; console.error(`✗ ${name}${detail ? `\n   ${detail}` : ""}`); } }
@@ -109,6 +109,21 @@ ok("省く: 入口の統括が決め始めたら省かない", !skippableActions
   ok("Claude: 既定 off のままは要らない", d.ids.length === 0);
   const e = claudeCheckPlan({ kind: "brain-text", defaultOn: true, scenes: Array.from({ length: 30 }, (_, i) => ({ scene: `s${i}`, problems: [`q${i}`] })) });
   ok("Claude: 上限20で切る", e.ids.length === 20 && /上限/.test(e.why));
+}
+
+// 2026-11-30 EXAM_GATE_ACTUAL_RATIO: 前の3晩の 実際÷見込み の比（0.2〜1.5）・まだの依頼と新しい依頼の見込みに掛ける
+{
+  const now = Date.parse("2026-11-30T14:00:00Z"); // JST 23時
+  const prev = (d: number) => new Date(nightStartMs(now) - d * 86_400_000 + 3600_000).toISOString();
+  const done: NightJob[] = [1, 1, 2].map((d, i) => ({ label: `d${i}`, createdAt: prev(d), usd: 1, state: "done", planUsd: 10, actualUsd: 1 }));
+  const r = actualRatioOf(done, now);
+  ok("比: 実際 3／見込み 30 は 0.1 → 下限 0.2 に丸める", r.ratio === 0.2 && r.n === 3, JSON.stringify(r));
+  ok("比: 2本だけは作らない（今まで通り）", actualRatioOf(done.slice(0, 2), now).ratio === null);
+  ok("比: 実際が見込みより大きい時は上限 1.5", actualRatioOf(done.map((j) => ({ ...j, actualUsd: 30 })), now).ratio === 1.5);
+  const tonight: NightJob[] = [{ label: "q1", createdAt: new Date(now - 3600_000).toISOString(), usd: 8, state: "queued", planUsd: 8 }];
+  ok("関所: 見込みでは入らない（8＋5 > 10）", !nightBudgetGate(tonight, 5, now, 10).go);
+  ok("関所: 比 0.5 なら入る（4＋2.5 ≤ 10）", nightBudgetGateRatio(tonight, 5, now, 10, 0.5).go);
+  ok("関所: 終わった依頼は比を掛けない（実際の額）", nightBudgetGateRatio([{ ...tonight[0], state: "done", usd: 9.5 }], 5, now, 10, 0.2).go === false);
 }
 
 console.log(`${pass} pass / ${fail} fail`);

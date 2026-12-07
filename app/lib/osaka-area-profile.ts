@@ -17,6 +17,7 @@
 //   動的（DB rent_observations / area_rent_stats）: 家賃の相場（app/lib/area-rent-explain.ts）
 import { normStation, stationPoint, distanceKm, wardOfStation, stationsInText, linesInText, isKnownStation, STATION_GROUPS, STATION_LINES, LINES, type LatLon } from "./osaka-geo";
 import { stationsWithin, transit, oneRideStations } from "./transit-route";
+import { directReach } from "./direct-reach";
 
 /** 竹内さんの決定（2026-10-02）。線を変える時はここだけ */
 export const RELATIVE_AREA_RULE = {
@@ -83,6 +84,13 @@ function anchorStation(word: string): string | null {
   if (!isKnownStation(s)) return null;
   const g = transit().groupOf(s);
   return g ? g.key : s;
+}
+
+/** 2026-12-05 作業員D AREA_PLAN_MORE_FORMS（既定 off）: 「梅田乗り換えなし」の形・「出来ればミナミも」の地名を足す。画面からも読まれるので switch-stage を import せず、サーバーで置かれる口を使う（area-want と同じ） */
+export function areaPlanMoreFormsOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  if (g) return g("AREA_PLAN_MORE_FORMS", env, { kind: "off" });
+  return (env.AREA_PLAN_MORE_FORMS ?? "").trim().toLowerCase() === "on";
 }
 
 /** 文の終わりにある地点の名前（駅・ミナミ／キタ）。無ければ null */
@@ -226,6 +234,7 @@ export function readRideAsks(text: string | null | undefined): RelativeAreaWant 
     // 「梅田まで30分以内で乗り継ぎ一回」: 間の分の言い方を飛ばして目的の駅を探す（分は rideMinutesNear が読む）
     s = s.replace(/(?:約)?[0-9]{1,3}\s*(?:分\s*)?(?:(?:[-〜~～]|から)\s*[0-9]{1,3}\s*)?分\s*(?:以内|圏内|くらい|ぐらい|程度|ほど|位)?\s*(?:で)?\s*$/, "");
     const part = s.match(/(?:駅)?\s*(?:\([^)]{1,8}\))?\s*(?:まで|へ|に|から)\s*(?:は|も)?\s*$/);
+    let spanEnd = end;
     const found: RelativeAnchor[] = [];
     let start = k;
     let lines: string[] | null = null;
@@ -244,6 +253,19 @@ export function readRideAsks(text: string | null | undefined): RelativeAreaWant 
       // 「御堂筋線で梅田まで1本」の路線
       const lm = s.match(/([^\s、。,]{1,12}線)\s*で\s*$/);
       if (found.length && lm) { const l = linesInText(lm[1])[0]; if (l) { lines = l.lines; start = s.length - lm[0].length; } }
+    } else if (areaPlanMoreFormsOn() && transfers === 0 && trailingAnchor(s.replace(/\s*[(（]\s*$/, ""))) {
+      // 2026-12-05 作業員D（C の正解の束 ap05・ap28・実物「大阪駅、御堂筋線（梅田乗り換えなし）の駅（15分前後まで）」）:
+      //   「梅田乗り換えなし」＝梅田へ乗り換えなし（まで・へ が無い形）。前の「御堂筋線（」は範囲を線に絞らず言い方として覆う（正解の束: 福島・塚本・京橋も入る）。
+      //   AREA_PLAN_MORE_FORMS（既定 off）
+      const s0 = s.replace(/\s*[(（]\s*$/, "");
+      const a = trailingAnchor(s0)!;
+      found.push({ station: a.station, word: a.word });
+      start = a.start;
+      const lm = s0.slice(0, a.start).match(/([^\s、。,]{1,12}線?)\s*[(（]?\s*$/);
+      if (lm && linesInText(lm[1]).length) start = a.start - lm[0].length;
+      // 後ろの「）の駅（15分前後まで）」も言い方として覆う（分は rideMinutesNear が読む）
+      const tail = t.slice(end).match(/^s*[)）]?s*(?:の)?s*(?:駅)?s*[(（]?s*(?:約|およそ)?[0-9]{1,3}s*分s*(?:前後|くらい|ぐらい|程度|ほど)?s*(?:まで|以内)?s*[)）]?/);
+      if (tail) spanEnd = end + tail[0].length;
     } else {
       // 「御堂筋線で1本」（目的の駅なし）
       const lm = s.match(/([^\s、。,]{1,12}線)\s*(?:で|の)?\s*$/);
@@ -268,8 +290,8 @@ export function readRideAsks(text: string | null | undefined): RelativeAreaWant 
       if (out.anchors.some((x) => x.station === f.station)) continue;
       out.anchors.push({ ...f, kind: "ride", minutes, maxTransfers: transfers, lines });
     }
-    out.spans.push([start, end]);
-    out.words.push(t.slice(start, end));
+    out.spans.push([start, spanEnd]);
+    out.words.push(t.slice(start, spanEnd));
   }
   return out;
 }
@@ -282,6 +304,8 @@ export function reachMap(anchor: string, minutes: number = RELATIVE_AREA_RULE.so
   const key = `${anchor}|${minutes}|${maxTransfers}`;
   const hit = reachCache.get(key);
   if (hit) return hit;
+  // 2026-12-02 作業員L 2代目（統括役の頼み・竹内さんの答え 12/02「京橋に行きやすい＝電車15分（10/02 と同じ）」）: 乗り換え0は物件出しの stationsDirectTo と同じ1つの計算（direct-reach）に寄せた（答えは同じ・fixtures/reach-map-1202.json で守る）
+  if (maxTransfers === 0) { const m0 = directReach(anchor, minutes).map; reachCache.set(key, m0); return m0; }
   const m = new Map<string, number>();
   const g = transit().groupOf(anchor);
   for (const s of g?.members ?? [anchor]) m.set(s, 0);
@@ -320,6 +344,8 @@ export type AreaPlan = {
   lines: string[];
   /** 画面・ブレインに出す1行（事実だけ。お客様への文ではない） */
   summary: string;
+  /** 2026-12-02 作業員D: 「〜も・なども・や」で足した場所（基準の駅の範囲との和集合・PROPERTY_CONDITION_TIERS の時だけ） */
+  extra?: { stations: string[]; wards: string[] };
 };
 
 /** osaka-geo で足した路線名 → 拡張の辞書の路線名（リアプロ内部名）。commute-reach-core の LINE_TO_EXT と同じ */

@@ -63,8 +63,13 @@ export function collectReaders(sources: string[]): Map<string, EnvReader> {
   //   「戻す X=off」の書き置きだけで読み方が見えない名前も拾う（読み方が分からない＝raw＝安全側）。手伝い経由の名前は bool の読み方があっても raw にする
   const viaHelper = /\b[A-Za-z_$][\w$]*\(\s*(?:["'`]([A-Z][A-Z0-9_]{3,})["'`]\s*,\s*[\w$.?]*\benv\b|[\w$.?]*\benv\s*,\s*["'`]([A-Z][A-Z0-9_]{3,})["'`])/g;
   const docSwitch = /\b([A-Z][A-Z0-9_]{3,})\s*=\s*(?:on|off)\b/g;
+  // 2026-11-29 作業員L（統括役: A の l-sct-1129・l-asn-1129 が「コードが読まない env の名前」で止まった）: 段階で読む口
+  //   stageOn("X", null, env)・stageOnNow("X", conversationId) は2つ目が env でなく、上の手伝いの網に当たらなかった＝読む名前に入れる（raw）
+  const viaStage = /\bstage(?:d)?On(?:Now)?\(\s*["'`]([A-Z][A-Z0-9_]{3,})["'`]/g;
   for (const src of sources) {
     let m: RegExpExecArray | null;
+    viaStage.lastIndex = 0;
+    while ((m = viaStage.exec(src))) { const a = seen.get(m[1]) ?? []; a.push({ kind: "raw" }); seen.set(m[1], a); }
     viaHelper.lastIndex = 0;
     while ((m = viaHelper.exec(src))) { const name = m[1] ?? m[2]; const a = seen.get(name) ?? []; a.push({ kind: "raw" }); seen.set(name, a); }
     docSwitch.lastIndex = 0;
@@ -163,10 +168,16 @@ export function examEnvFingerprint(env: Record<string, string | undefined> = pro
   return envFingerprintOf(env, readDotenvLocal(root), appReaders(root));
 }
 
+/** 試験だけで相手（OpenAI）を替える名前。前（main）の子には渡さない */
+export const EXAM_PROVIDER_ENV_NAMES = ["EXAM_BRAIN_PROVIDER", "EXAM_BRAIN_MODEL", "EXAM_WRITER_PROVIDER", "EXAM_WRITER_MODEL"] as const;
 /** 既定の環境（main＝本番の構成）: 指紋に入る名前を .env.local の値に戻す（.env.local に無い名前は消す） */
 export function defaultEnvOf(env: Record<string, string | undefined>, fp: EnvFingerprint, dotenv: Record<string, string>): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = { ...env };
   for (const [k] of fp.pairs) { if (k in dotenv) out[k] = dotenv[k]; else delete out[k]; }
+  // 2026-12-01 作業員L（#670・竹内さん 12/01「ブレインのところをオープンAIにスイッチできるように」の試験の組を作っていて見つけた）:
+  //   試験だけの相手の切り替え（EXAM_BRAIN_PROVIDER／EXAM_WRITER_PROVIDER とモデル）は EXAM_ で指紋の外なので、前（main）を作る子にもそのまま渡っていた
+  //   ＝前を作り直す晩は「前」も OpenAI で答え、main の取り置きに OpenAI の答えが Claude の前として残る。前は本番の構成（Claude）なので必ず外す
+  for (const k of EXAM_PROVIDER_ENV_NAMES) delete out[k];
   return out;
 }
 

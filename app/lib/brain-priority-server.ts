@@ -6,9 +6,16 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadRagRows } from "@/app/lib/design-knowledge-rag-server";
 import { hybridRank, rowInScene, sceneQuery, KB_SCENES, type KbScene, type RagRow } from "@/app/lib/design-knowledge-rag";
 import { priorityKbP1On, type PulledKbRow } from "@/app/lib/brain-priority";
+// 2026-12-01 作業員L（#902・BRAIN_PRIORITY_KB_SITUATION・段階で読む・既定 off）: P1 の決定を「状況」で引く（作業場所 brain-kb-situation の fb8918612 から作り直し）
+import { priorityKbSituationOn, turnSituationOf, matchKbSituations, factTopicsOf, refineKbSituation, type KbSituation, type TurnFacts, type TurnSituation } from "@/app/lib/brain-kb-situation";
+import kbSituationsJson from "@/app/lib/kb-situations.json";
+/** 決定の状況（app/lib/kb-situations.json・scripts/kb-situation.ts --structure）。id → 状況 */
+const KB_SITUATIONS: ReadonlyMap<string, KbSituation> = new Map(((kbSituationsJson as { items?: KbSituation[] }).items ?? []).map((s) => [s.id, s]));
+/** 状況で引く P1 の上限（状況が同じ決定だけ・少なく） */
+export const PULL_P1_SIT_K = 3;
 
 const TTL_MS = 30 * 60 * 1000;
-let cache: { at: number; rows: RagRow[]; p0Only: boolean } | null = null;
+let cache: { at: number; rows: RagRow[]; p0Only: boolean; sit?: boolean } | null = null;
 /**
  * 2026-11-10 作業員8（brain_weaknesses latency:priority-pulled-kb-timeout）: 本番7日のブレイン 470番のうち、この引きに 2〜10秒が 210番・10秒超 5番・
  *   50秒の時間切れ 1番（fff5b6a3 11/09・その間に画面の起動でブレインがもう一度回った）。原因は控え（30分・インスタンスごと）が無い度に
@@ -25,11 +32,19 @@ async function loadP0Rows(sb: SupabaseClient): Promise<RagRow[]> {
   if (error) throw new Error(`system_design_thinking(P0): ${error.message}`);
   return (data ?? []) as unknown as RagRow[];
 }
-async function rowsOf(sb: SupabaseClient): Promise<RagRow[]> {
+/** 2026-12-01（#902）: 状況で引く時は、P0 に加えて状況の付いた P1 の行だけを id で読む（全行は読まない＝速さの決め BRAIN_PRIORITY_KB_P0_ONLY を崩さない） */
+async function loadSitRows(sb: SupabaseClient): Promise<RagRow[]> {
+  const ids = [...KB_SITUATIONS.keys()];
+  const { data, error } = ids.length ? await sb.from("system_design_thinking").select("id, title, insight, tags, is_current, created_at, priority").eq("is_current", true).in("id", ids).limit(500) : { data: [], error: null };
+  if (error) throw new Error(`system_design_thinking(状況): ${error.message}`);
+  return (data ?? []) as unknown as RagRow[];
+}
+async function rowsOf(sb: SupabaseClient, sit = false): Promise<RagRow[]> {
   const p0Only = priorityKbP0OnlyRead({ p1On: priorityKbP1On() });
-  if (cache && cache.p0Only === p0Only && Date.now() - cache.at < TTL_MS) return cache.rows;
-  const rows = p0Only ? await loadP0Rows(sb) : await loadRagRows(sb);
-  cache = { at: Date.now(), rows, p0Only };
+  if (cache && cache.p0Only === p0Only && !!cache.sit === sit && Date.now() - cache.at < TTL_MS) return cache.rows;
+  const base = p0Only ? await loadP0Rows(sb) : await loadRagRows(sb);
+  const rows = sit && p0Only ? [...base, ...(await loadSitRows(sb)).filter((r) => !base.some((b) => b.id === r.id))] : base;
+  cache = { at: Date.now(), rows, p0Only, sit };
   return rows;
 }
 
@@ -52,10 +67,18 @@ export const PULL_P0_MAX = 4;
 export const PULL_P1_K = 5;
 
 /** 純: 行の一覧 → 引く行（P0 は先頭・場面の P1 の決定を上位 k）。テストできるように DB と分けた */
-export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: string, nowIso: string, opts: { p1?: boolean } = {}): PulledKbRow[] {
+export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: string, nowIso: string, opts: { p1?: boolean; situation?: TurnSituation | null; sits?: ReadonlyMap<string, KbSituation> } = {}): PulledKbRow[] {
   const cur = rows.filter((r) => r.is_current);
   const p0 = cur.filter(isReplyP0).sort((a, b) => (a.created_at < b.created_at ? -1 : 1)).slice(0, PULL_P0_MAX);
   const brief0 = (r: RagRow): PulledKbRow => ({ id: r.id, title: r.title, insight: String(r.insight ?? "").replace(/\s+/g, " ").trim().slice(0, 160), priority: r.priority ?? null });
+  // 2026-12-01（#902・BRAIN_PRIORITY_KB_SITUATION=on の時だけ）: きっかけ・前提・答えを知っている人・段が今の番と同じ決定だけ（話題の語では当てない）
+  if (opts.situation) {
+    const sits = opts.sits ?? KB_SITUATIONS;
+    const cand = cur.filter(isReplyP1Decision).filter((r) => sits.has(r.id)).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+    const byId = new Map(cand.map((r) => [r.id, r]));
+    const hits = matchKbSituations(cand.map((r) => ({ ...refineKbSituation(sits.get(r.id)!, r.title), topics: factTopicsOf(r.title) })), opts.situation, PULL_P1_SIT_K);
+    return [...p0.map(brief0), ...hits.map((m) => ({ ...brief0(byId.get(m.id)!), sit: m.why }))];
+  }
   // 2026-10-23 P1 の決定は既定で引かない（brain-priority.priorityKbP1On の注・試験 q047 q106）
   if (!(opts.p1 ?? priorityKbP1On())) return p0.map(brief0);
   const ks = (scene && scene in KB_SCENES ? scene : "other") as KbScene;
@@ -69,11 +92,13 @@ export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: s
   return [...p0.map(brief), ...p1.map(brief)];
 }
 
-export async function pullPriorityKb(sb: SupabaseClient, scene: string | null, turnText: string): Promise<{ rows: PulledKbRow[]; ms: number; err?: string }> {
+export async function pullPriorityKb(sb: SupabaseClient, scene: string | null, turnText: string, facts?: Omit<TurnFacts, "text"> | null): Promise<{ rows: PulledKbRow[]; ms: number; err?: string; situation?: TurnSituation }> {
   const t0 = Date.now();
   try {
-    const rows = await rowsOf(sb);
-    return { rows: pickPulledRows(rows, scene, turnText, new Date().toISOString()), ms: Date.now() - t0 };
+    // 2026-12-01（#902）: 状況で引く時だけ番の状況（きっかけ・台帳の事実）を作る。off は今と同じ読み・同じ行
+    const situation = facts && priorityKbSituationOn() ? turnSituationOf({ ...facts, text: turnText }) : undefined;
+    const rows = await rowsOf(sb, !!situation);
+    return { rows: pickPulledRows(rows, scene, turnText, new Date().toISOString(), { situation }), ms: Date.now() - t0, ...(situation ? { situation } : {}) };
   } catch (e) {
     return { rows: [], ms: Date.now() - t0, err: (e instanceof Error ? e.message : String(e)).slice(0, 120) };
   }

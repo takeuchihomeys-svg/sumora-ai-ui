@@ -18,6 +18,7 @@
 import { buildRequestLedger, applyBrainRequestStatus, uncoveredRequests, TOPIC_JA, type LedgerItem, type RequestItem } from "./request-ledger";
 import { trackPromises, type OpenPromise } from "./promise-tracker";
 import { promiseReadUnifiedOn } from "./promise-read";
+import { notePromiseRead } from "./promise-read-mark";
 import { openPromisesAfterFirst } from "./aix-second-link";
 import { findConfirmReportSentence } from "./action-ledger";
 import { isEstimateCard, estimatePropertiesOf } from "./estimate-second-message";
@@ -146,7 +147,7 @@ export function outstandingAsks(msgs: ReadonlyArray<SmMsg>, turnStaff: ReadonlyA
 export function openPromises(msgs: ReadonlyArray<SmMsg>, turnStaff: ReadonlyArray<string>, nowMs: number, o?: { actionType?: string | null; sentMessage?: string | null; env?: Record<string, string | undefined> }): OpenPromise[] {
   // 2026-11-12 作業員25（PROMISE_READ_UNIFIED=on の時だけ・既定 off＝下の旧のまま）: 約束の読みを promise-read に寄せ、1通目（AIX）のボタンの種類で果たした約束を閉じる。
   //   旧は文しか見ないので、🌟の物件の札で果たしたピックアップ・新着の約束を「まだ果たしていない」と2通目に渡していた（aix-second-link.ts）
-  if (o && promiseReadUnifiedOn(o.env)) return openPromisesAfterFirst(timed(msgs, turnStaff, nowMs), { nowMs, actionType: o.actionType ?? null, sentMessage: o.sentMessage ?? null });
+  if (o && promiseReadUnifiedOn(o.env)) { const r = openPromisesAfterFirst(timed(msgs, turnStaff, nowMs), { nowMs, actionType: o.actionType ?? null, sentMessage: o.sentMessage ?? null }); if (Array.isArray(r) ? r.length : r) notePromiseRead("second_message"); return r; } // 2026-11-30 作業員A（#152・統括役の決め）: 統一の読みで約束を見つけた所の記録だけの印（中身は変えない）
   return trackPromises(timed(msgs, turnStaff, nowMs), nowMs).open.filter((p) => !/記録なし/.test(p.status));
 }
 

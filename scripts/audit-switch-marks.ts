@@ -7,12 +7,74 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { offSwitchesInDir, markCoverage } from "./lib/switch-mark-coverage";
 import { SWITCH_REACH } from "./lib/exam-switch-reach";
-import { SNAPSHOT_NEED, SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
+import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, writerMarkTable } from "./lib/exam-snapshot-need";
 
 export const ALLOWLIST_FILE = join(__dirname, "lib", "switch-mark-allowlist.json");
+/** 2026-11-29 作業員A（統括役の頼み）: ブレインの材料に入らない部品（記録だけ・画面・cron）は材料の印の対象外＝理由を書いて covered に数える */
+export const MARK_EXEMPT: Readonly<Record<string, string>> = {
+  TSUNAGI_VIEWING_LINE: "返信の方向の文に「内覧の案内を一言添える場面」の事実の1行を足すだけ（ブレインの材料ではない・効きは試験の q555〜q557・2026-12-05 作業員C・束で登録 12/06 作業員L 2代目）",
+  AIX_EDIT_COUNT_RECOMMENDATION: "AIX の文の手直しの数を手本の候補に数えるだけ（ai_template_candidates の記録・ブレインの材料に入らない・#839）",
+  EQUIP_SCORE_INSTALL_ONLY: "物件出しの点数で設置可だけの書き方を記載なしと同じにする（物件出しの道具の点数・ブレインの材料に入らない・#479・2026-12-01 合わせで足した）。A: 答えの経路の効きは EQUIP_INSTALL_ONLY_SPLIT の印 equip_install_only と同じ番に出る",
+  CUSTOMER_PART_TYPES: "お客様の一通の部分の型の表（型と語彙だけ・どこからも読まれていない＝ブレインの材料に入る配線が無い。配線する時に印 customer_part を足してここから外す・2026-12-01 作業員A）",
+  AIX_CHECK_DIRECT_NOW: "場面の行（aix-reply-set・AIX の推しと返信の向き）の timing を変えるだけ（ブレインの材料の1行ではない・効きは道の AIX で見る・2026-12-02 作業員A）",
+  AIX_PICKUP_COND_WORDS: "AIX【物件ピックアップした】の2通目の材料の1行（ブレインの材料ではない・届きは送った記録 conditions_snapshot.condition_tiers_reason.words で見る・2026-12-02 作業員A）",
+  AIX_PICKUP_AREA_ANCHOR: "AIX【物件ピックアップした】の2通目の材料の1行（ブレインの材料ではない・届きは conditions_snapshot.condition_tiers_reason.anchor で見る・2026-12-02 作業員A）",
+  AIX_RECOMMEND_ROOMS_JO: "AIX【物件オススメ】の材料の1行（ブレインの材料ではない・届きはログ aix:recommend-size-judge で見る・2026-12-02 作業員A）",
+  AIX_PICKUP_AREA_EXTRA_REASON: "AIX【物件ピックアップした】の2通目の材料の1行（ブレインの材料ではない・届きは conditions_snapshot.condition_tiers_reason.extra で見る・2026-12-02 作業員A）",
+  AIX_TIER_FIT_LINE: "AIX【物件ピックアップした】【物件オススメ】の材料の1行（ブレインの材料ではない・届きは conditions_snapshot.condition_tiers_reason.fit とログ aix:recommend-size-judge の fit で見る・2026-12-02 作業員A）",
+  PICKUP_SPEC_TIERS: "探す命令の1枚（automation_commands.payload.pickup_spec）に条件の段を載せるだけ（ブレインの材料ではない・届きはログ aix-action-items:pickup-spec と1枚の tiers で見る・2026-12-02 作業員A）",
+  AIX_PROPERTY_FACTS_LINE: "AIX【物件オススメ】の材料の行（ブレインの材料ではない・効きは C の物差し scripts/audit-aix-pickup-text.ts の appeal で見る・2026-12-02 作業員A）",
+  AIX_PROPERTY_FACTS_IMAGE: "AIX【物件オススメ】の材料の行に画像の行の設備を足すだけ（ブレインの材料ではない・効きは scripts/audit-aix-pickup-text.ts の appeal で見る・2026-12-02 作業員A）",
+  AIX_EXAMPLE_NAME_MASK: "AIX のプロンプトの手本の名前・連絡先を伏せるだけ（ブレインの材料ではない・個人の情報の守り・2026-12-03 作業員A）",
+  AIX_SEND_EMPTY_FALLBACK: "AIX の文が空の時の出口の守り（ブレインの材料ではない・届きはログ aix:send-empty-fallback で見る・2026-12-03 作業員A）",
+  AIX_TIERS_INTENDED_LAYOUTS: "AIX【物件ピックアップした】の第二の段の照らしの間取りの出所を足すだけ（ブレインの材料ではない・届きは conditions_snapshot.condition_tiers_layouts_extra・2026-12-03 作業員A）",
+  AIX_TIERS_IMAGE_LAYOUTS: "同上（送る画像の読みの間取り・届きは conditions_snapshot.condition_tiers_layouts_extra・2026-12-03 作業員A）",
+  AIX_IMAGE_LEDGER_PREFETCH: "画像の読みを前倒しで始めて台帳の表に残すだけ（ブレインの材料ではない・届きはログ image-ledger:prefetch と image-ledger:prefetch-lookup の hit・sincePickSec・2026-12-03 作業員A）",
+  AIX_PROPERTY_FACTS_LEDGER: "AIX【物件オススメ】の材料の行（ブレインの材料ではない・効きは C の物差し audit-aix-pickup-text の appeal・2026-12-03 作業員A）",
+  BRAIN_AREA_OWN_WORDS: "ブレインの橋・条件ブレインの希望エリアの書き込みを止めるだけ（ブレインの材料ではない・効きはログ condition:area-own-words・2026-12-05 作業員A）",
+  P4_AREA_OWN_WORDS: "P4 の希望エリアの書き換えを止めるだけ（ブレインの材料ではない・効きはログ P4:area-own-words と scripts/audit-p4-area-own-words.ts・2026-12-05 作業員A）",
+  AIX_HEARING_KNOWN_TIERS: "AIX【条件ヒアリング】の導入文の材料の行（ブレインの材料ではない・効きはログ aix:hearing-known-tiers・2026-12-05 作業員A）",
+  AIX_CHECK_TIERS: "AIX【物件確認した】の文の材料の行（ブレインの材料ではない・効きはログ aix:check-tiers・2026-12-05 作業員A）",
+  AIX_REC_TIERS_MULTI: "AIX【物件オススメ】の材料の行（ブレインの材料ではない・効きはログ aix:rec-tiers-multi・2026-12-05 作業員A）",
+  AIX_REC_TIERS_FROM_LEDGER: "AIX【物件オススメ】の材料の行（ブレインの材料ではない・効きはログ aix:rec-tiers-ledger と C の物差し audit-aix-pickup-text・2026-12-05 作業員A）",
+  PICKUP_AUTO_ANALYZE_ALL: "売上サポの行の自動の画像の分析を回す範囲を広げるだけ（ブレインの材料ではない・効きは scripts/audit-pickup-understanding.ts の台所の欄と llm_usage_logs の pickup_image_analysis_auto_wide・2026-12-04 作業員A）",
+  COUNTER_KITCHEN_FROM_ANALYSIS: "物件のカウンターキッチンの有無に画像の分析の字を足すだけ（ブレインの材料ではない・効きは scripts/audit-pickup-understanding.ts の counter_kitchen・2026-12-04 作業員A）",
+  IMAGE_LEDGER_ROOM_JO: "画像の台帳の書き起こしに間取り図の部屋の帖の1行を足すだけ（ブレインの材料ではない・効きは scripts/measure-ledger-room-jo.ts と audit-rec-jo-ledger の誤削除の候補・2026-12-03 作業員A）",
+  AIX_REC_JO_FROM_LEDGER_ONLY: "AIX【物件オススメ】1通目の出口で資料に字の無い帖数を外すだけ（ブレインの材料ではない・効きはログ aix:rec-jo-ledger と scripts/audit-rec-jo-ledger.ts・2026-12-03 作業員A）",
+  PICKUP_AREA_UNSPECIFIED: "物件ピックアップの条件が揃ったかの数え方（hearing-form.pickupConditionsReady）を変えるだけ（ブレインの材料の1行ではない・効きは初回の道＝q481 で見る・2026-12-02 作業員A）",
+  LIFELINE_RULE_V2: "返信の固定の決まりのブロック（REAL_ESTATE_RULES）の中の文の差し替え（読み込みの時に1回だけ決まる・材料の印の付く番が無い・2026-12-02 作業員A）",
+  APPLICATION_IMAGE_CLASSIFY_ONLY: "申込以降のお客様の画像の書き起こしを止める（line-webhook の画像の読み取り・ブレインの材料に足す物ではなく、材料から個人の情報を外す守り・2026-12-02 作業員A）",
+  STAFF_TODO_SILENT_FOLLOWUP: "やることリスト（cron）の追いの行だけ（スタッフの画面・ブレインの材料に入らない・#805）",
+  CONDITION_TIERS_IMAGE: "条件の段（condition_tiers）にお客様の画像の書き起こしを足すだけ（ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-02 作業員D）",
+  FORM_AREA_RAW_KEEP: "受信の時に埋まったフォームの⑤エリアを元の言葉のまま顧客の列に書くだけ（物件出しの検索の条件・ブレインの材料に入る配線は無い・2026-12-02 作業員D）",
+  FORM_AREA_NOTE: "受信の時に埋まったフォームの⑤エリアの言い方を、顧客の列に条件の段の範囲（駅・区）と意味の欄で書くだけ（列の値・ブレインの材料ではない・2026-12-05 作業員L 2代目）",
+  AIX_GREETING_COND_THANKS: "AIX の文の書き出しの挨拶を足さないだけ（出口の文字の扱い・ブレインの材料に入らない・2026-12-03 作業員D・名簿は merge-1203c で L2）",
+  AREA_PLAN_MORE_FORMS: "エリアの範囲の読み（area_plan・条件の段）の言い方を足すだけ（ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-05 作業員D）",
+  TIERS_AREA_PLAN: "拡張に返す area_plan（search-params）に条件の段の範囲を入れるだけ（物件検索の道具・ブレインの材料に入る配線は無い・2026-12-05 作業員D）",
+  NG_POINTS_GROUNDED: "拡張に返す NG の欄（ng_points）を芯のある節だけに絞るだけ（欄の値・ブレインの材料は変えない・拡張の点と手順の表示が変わる・2026-12-02 夜 作業員D）",
+  CONDITION_TIERS_SIZE_PLAN: "条件の段（condition_tiers）の間取りと広さの読みの中だけ（ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-04 作業員L 2代目）",
+  CONDITION_TIERS_AREA_EXAMPLES: "条件の段（condition_tiers）のエリアの読みの中だけ（例の並び・範囲の言い方の強さ・ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-04 作業員L 2代目）",
+  CONDITION_TIERS_BARE_UNITS: "条件の段（condition_tiers）の読みの中だけ（単位の無い数を欄の単位で読む・ブレインの材料には PROPERTY_CONDITION_TIERS の印で届く・2026-12-03 作業員D）",
+  CONDITION_TIERS_NEWER_COLUMNS: "条件の段（condition_tiers）の読みの中だけ（フォームより後に変わった項目は列から・退役の理由は parts の why と formRetired に残る）・2026-12-05 作業員D",
+  CONDITION_TIERS_SITES: "条件の段（condition_tiers）の API の出口だけ（エリアにサイトごとの駅・区の表記 area.sites を足す・ブレインの材料・今のキーは変えない・2026-12-05 作業員L 2代目）",
+  RESOLVE_AREA_KNOWN_FIRST: "resolve-area の駅の読みの順番だけ（名簿に当たる駅は LLM の前に決まった計算で・既定 on の守り・ログ resolve-area:known-first・2026-12-05 作業員D）",
+  KEEP_WARM_BUSY: "cron の温め（keep-warm）を込む時間帯だけ開くだけ（ブレインの材料に入らない・ログ keep-warm:busy と keep-warm:done の usd・2026-12-05 作業員D）",
+  ACK_OPENER_EITHER: "返信の型の文の開口（「はい😊！！」の決め打ち）を緩めるだけ（下書きの指示の字・ブレインの材料ではない・2026-12-04 作業員D）",
+  STALE_DAY_DRAFT_CLEAR: "cron で古い下書きを消すだけ（ブレインの材料に入らない・ログ stale-day-draft cleared）・2026-12-06 作業員D",
+  LEDGER_APPLY_FORM_LABEL: "行動台帳の行の名前を変えるだけ（申込のフォーマット送付・台帳の表示）・2026-12-06 作業員D",
+  SENT_IMAGE_FACT: "送信の後に行動台帳へ物件の送付を書くだけ（材料は台帳の行で届く・送信の口）・2026-12-06 作業員D",
+  UNSEND_LOG: "送信取り消しの控え（message_unsends）を残すだけ（記録だけ）・2026-12-06 作業員D",
+  LINE_WEBHOOK_GAPS: "受信の口で捨てていた通を残す・貯めるだけ（ログ line-webhook:other-type-saved）・2026-12-06 作業員D",
+  SHARED_REF_GUARD_1121: "返信の文の置き換えを止めるだけ（書き手の後の出口・監査 scripts/audit-shared-property-ref.ts）・2026-12-06 作業員D",
+  CUSTOMER_IMAGE_DEEP_READ: "お客様の画像の記録の空の欄を埋めるだけ（customer_image_records・ログ customer-image-deep-read）・2026-12-06 作業員D",
+  CONDITION_TIERS_TIMEOUT: "条件の段の DB の読みの時間切れだけ（既定 on の守り・過ぎたらログの印 cond_tiers_timeout・2026-12-05 作業員D）",
+  BRAIN_SHADOW_COMPARE: "影の比べの回しの入り切りだけ（本番の答え・材料は変えない・記録は shadow_brain_runs・2026-12-06 作業員A）",
+  NEW_ARRIVAL_SENT_ROOM_ONLY: "売上サポの🆕新着の数え方だけ（スタッフの画面の数・ブレインの材料に入らない・効きは scripts/audit-new-arrival-room-only.ts・2026-12-06 作業員A）",
+  ROLLOUT_STALE_OK: "段の表（rollout_overrides）の読み方だけ（前に読めた表を5分まで使う・冷えた起動の待ち・先読み）。部品の中身やブレインの材料は変えない・2026-12-03 作業員D",
+};
 export function coveredSwitches(): Set<string> {
   const r = SWITCH_REACH as Record<string, { mark?: string; needs?: string[] }>;
-  return new Set([...Object.keys(SWITCH_TARGET_MARK), ...Object.keys(SNAPSHOT_NEED), ...Object.entries(r).filter(([, v]) => v.mark || v.needs?.length).map(([k]) => k)]);
+  return new Set([...Object.keys(SWITCH_TARGET_MARK), ...Object.keys(SNAPSHOT_NEED), ...Object.entries(r).filter(([, v]) => v.mark || v.needs?.length).map(([k]) => k), ...Object.keys(MARK_EXEMPT), ...Object.keys(writerMarkTable()) /* 2026-12-01 作業員L: 書き手・AIX の文の段の印（A の SWITCH_WRITER_MARK）も印のある物に数える */]);
 }
 export function loadAllowlist(file = ALLOWLIST_FILE): Set<string> {
   try { return new Set((JSON.parse(readFileSync(file, "utf8")) as { switches?: string[] }).switches ?? []); } catch { return new Set(); }

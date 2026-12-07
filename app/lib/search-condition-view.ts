@@ -9,15 +9,68 @@
 //   ② 欄ごとの強さ（絶対／できれば）を言った文
 // スイッチ SEARCH_CONDITION_VIEW（既定 off）: on の時だけ探す命令の payload.search_view に残す（検索・欄・文は変えない）。
 
+import { stagedOn, STAGE_OFF } from "./switch-stage";
+import { normalizeMoneyText, bareUnitsOn, readRent } from "./condition-tiers";
+
 type Env = Record<string, string | undefined>;
-export const searchConditionViewOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.SEARCH_CONDITION_VIEW ?? "").trim().toLowerCase() === "on";
+// 2026-11-27 作業員A（竹内さんの決め 11/27「これから on にする部品は段階で読む」・stage-coverage の点検）: 今の読み（=== "on"）と同じ答えを段階で読む＝夜の見張りが1段戻せる
+export const searchConditionViewOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("SEARCH_CONDITION_VIEW", env, STAGE_OFF);
 
 export type RentBasis = { basis: "rent_only" | "with_fee" | "with_parking"; amountMan: number | null; from: "form_label" | "text"; quote: string };
 const N = (s: string) => String(s ?? "").normalize("NFKC");
 const num = (s: string | undefined) => (s != null && Number.isFinite(Number(s)) ? Number(s) : null);
 
-/** ① 家賃の上限の含む物（新しい通ほど優先・最後に言った物） */
-export function rentBasisOf(texts: readonly string[]): RentBasis | null {
+/**
+ * 2026-12-04 作業員A（#820 のつなぎ・統括役の夜の見回り）: 条件の段の読みの直し（condition-tiers の CONDITION_TIERS_BARE_UNITS・作業員D）を見立てにも通す。
+ *   見立ての家賃の金額は 1〜2桁＋万だけを読んでいたため、段では正しく読める答えで次の様に外れていた（_probe の実物の形）:
+ *     「8万から11万」→ 8（下限）を上限として差 3万 ／「95,000円」→ 95万（"95" の2桁だけ拾う）／「120,000円」→ 12（偶然あう）
+ *   bareUnits の時だけ: 段と同じ normalizeMoneyText で書き方をそろえ、欄の答えを先に読み、範囲は上の数・円の数は万に直す・「13万円〜◯万円」の様に上が読めない範囲は金額なし。
+ *   off（既定）は今と同じ答え（テストで off の答えを固定）
+ */
+/**
+ * 2026-12-04 朝 作業員A（#820 の残り②・統括役 06:57）: 金額の読みを段の読み（condition-tiers.readRent・bareUnits）にそろえた。
+ *   見立ては「込み」の見出し・言い方の後ろの答えの1行だけを切り出し、段と同じ readRent で読む（範囲は上の数＝yenMax・上が読めない範囲は金額なし）。
+ *   切り出しの守り（監査 scripts/audit-search-view-bare.ts で見つけた外れ）: 答えが空で次の欄の番号「3【希望の広さ…」を読まない／「初期費用30万」等の費用の数を家賃にしない
+ */
+// 「7.8万」の小数点を欄の番号「7.」と読まない（監査の実物）
+const ITEM_HEAD_RE = /^\s*(?:\d{1,2}\s*(?:[【\[、)）]|[.．](?!\d))|[①-⑳]|\d{1,2}\s*ご?希望|【)/;
+/** 見出し・言い方の後ろの答えの1行（空なら ""） */
+export function answerLineAfter(t: string, end: number): string {
+  let rest = t.slice(end, end + 80).replace(/^[\s)）】\]」]*[⇒:：=＝]?[ \t　]*/, "");
+  if (rest.startsWith("\n")) rest = rest.replace(/^\n[ \t　]*/, "");
+  const line = rest.split("\n")[0] ?? "";
+  if (ITEM_HEAD_RE.test(line)) return "";
+  return line.split(/(?=[②-⑳])|(?=\s\d{1,2}\s*(?:[【\[]|ご?希望))|(?=【)/)[0].trim();
+}
+/** 答えの1行の家賃の上（万）。段の readRent（bareUnits）で読む。費用の数が先に来る行・上が読めない範囲は null */
+export function rentManByTiers(line: string): number | null {
+  const d = line.search(/\d/);
+  if (d < 0 || /初期|敷|礼|保証|駐車|仲介|手数料/.test(line.slice(0, d))) return null;
+  const part = readRent(line, { bareUnits: true }).parts.find((p) => p.norm && (p.norm.yenMax != null || p.norm.yenMin != null));
+  const max = part?.norm?.yenMax;
+  return typeof max === "number" && max > 0 ? Math.round(max / 1000) / 10 : null;
+}
+function rentBasisBare(t: string): RentBasis | null {
+  // 順番は off と同じく駐車場込みが先（フォームの欄の答えが「駐車場と併せて13万円」の実物＝駐車場込み 13万）
+  const at = (m: RegExpMatchArray) => rentManByTiers(answerLineAfter(t, (m.index ?? 0) + m[0].length));
+  const p = t.match(/駐車場(?:代)?(?:と|も)?(?:併せて|合わせて|込み|込みで|含めて)/);
+  if (p) return { basis: "with_parking", amountMan: at(p), from: "text", quote: t.slice(p.index ?? 0, (p.index ?? 0) + 30) };
+  const form = t.match(/ご?希望(?:の)?家賃[（(](?:管理費|共益費)込み?[）)]/);
+  if (form) return { basis: "with_fee", amountMan: at(form), from: "form_label", quote: t.slice(form.index ?? 0, (form.index ?? 0) + 30).replace(/\s+/g, " ") };
+  const f = t.match(/(?:管理費|共益費)(?:込み|込|含む|含め)/);
+  if (f) return { basis: "with_fee", amountMan: at(f), from: "text", quote: t.slice(f.index ?? 0, (f.index ?? 0) + 30) };
+  const RONLY = /家賃(?:のみ|だけ)で|管理費(?:は)?別で/;
+  if (RONLY.test(t)) return { basis: "rent_only", amountMan: rentManByTiers(t.split("\n").find((l) => RONLY.test(l)) ?? ""), from: "text", quote: t.slice(0, 30) };
+  return null;
+}
+
+/** ① 家賃の上限の含む物（新しい通ほど優先・最後に言った物）。opts.bareUnits は CONDITION_TIERS_BARE_UNITS と同じ読み（上の説明） */
+export function rentBasisOf(texts: readonly string[], opts?: { bareUnits?: boolean }): RentBasis | null {
+  if (opts?.bareUnits) {
+    let o: RentBasis | null = null;
+    for (const raw of texts) { const r = rentBasisBare(normalizeMoneyText(N(raw))); if (r) o = r; }
+    return o;
+  }
   let out: RentBasis | null = null;
   for (const raw of texts) {
     const t = N(raw);
@@ -56,8 +109,8 @@ export function fieldStrengthsOf(texts: readonly string[]): FieldStrength[] {
 
 export type SearchConditionView = { v: 1; at: string; rent: RentBasis | null; strengths: FieldStrength[]; rentMaxYen: number | null; rentGapMan: number | null };
 /** 見立て1枚（記録だけ）。rentGapMan＝込みの金額と検索の家賃の上限の差（込みなのに上限が同じ＝0 は「込みの分だけ高く探している」疑い） */
-export function buildSearchConditionView(o: { customerTexts: readonly string[]; rentMaxYen: number | null | undefined; nowIso: string }): SearchConditionView {
-  const rent = rentBasisOf(o.customerTexts);
+export function buildSearchConditionView(o: { customerTexts: readonly string[]; rentMaxYen: number | null | undefined; nowIso: string; env?: Env }): SearchConditionView {
+  const rent = rentBasisOf(o.customerTexts, { bareUnits: bareUnitsOn(o.env ?? (typeof process !== "undefined" ? process.env : {})) });
   const rm = o.rentMaxYen && o.rentMaxYen > 0 ? o.rentMaxYen : null;
   const gap = rent && rent.amountMan != null && rm ? Math.round((rm / 10000 - rent.amountMan) * 10) / 10 : null;
   return { v: 1, at: o.nowIso, rent, strengths: fieldStrengthsOf(o.customerTexts), rentMaxYen: rm, rentGapMan: gap };

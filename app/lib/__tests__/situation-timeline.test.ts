@@ -79,7 +79,7 @@ console.log("promise-close-link ok");
 // ── AIX要対応の閉じ方（AIX_ITEM_CLOSE_STRICT）
 import { aixItemCloseDecision, aixItemCloseStrictOn } from "../aix-item-close-rule";
 t("AIX要対応: 同じ AIX・同じ要件を果たす組だけ閉じる（見積は同封の時だけ）・他は待ちのまま", () => {
-  assert.equal(aixItemCloseStrictOn({}), false);
+  assert.equal(aixItemCloseStrictOn({}), true); assert.equal(aixItemCloseStrictOn({ AIX_ITEM_CLOSE_STRICT: "off" }), false); // 11/29 竹内さん【4】
   assert.equal(aixItemCloseDecision("property_check", "property_check_result").close, true);
   assert.equal(aixItemCloseDecision("property_send", "property_recommendation").close, true);
   assert.equal(aixItemCloseDecision("viewing_invite", "meeting_place").close, true);

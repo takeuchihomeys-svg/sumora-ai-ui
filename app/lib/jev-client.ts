@@ -98,7 +98,9 @@ export async function jevSystemOne(input: {
   try {
     const res = await doFetch(cfg.endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
+      // 2026-12-02 作業員L 2代目（統括役の決め③）: 名札（x-sumora-llm-action）を付ける＝試験の録音が jev の呼び出しを名前で見分ける（「名札なし」で止まらない）。
+      //   録音の鍵が変わるので一度だけ録り直し（1回 $0.0001）。記録（llm-usage-recorder）は Anthropic 宛てだけを見る＝本番の記録は変わらない
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}`, "x-sumora-llm-action": `jev:${input.action ?? "unknown"}` },
       body: JSON.stringify({ model: cfg.model, state: input.state, questions: input.questions }),
       signal: AbortSignal.timeout(input.timeoutMs ?? 8_000),
     });
@@ -107,7 +109,7 @@ export async function jevSystemOne(input: {
       const body = (await res.text().catch(() => "")).slice(0, 200);
       console.warn("[jev] HTTP", res.status, body);
       recordAltUsage({ model: `jev:${cfg.model}`, action: `jev:${input.action ?? "unknown"}`, conversationId: input.conversationId ?? null,
-        usage: {}, status: res.status, errorType: `http_${res.status}`, durationMs: ms, sysHead: null, sysKeyFull: null, maxTokens: null });
+        usage: {}, status: res.status, errorType: jevErrorTypeOf(res.status, res.headers.get("x-llm-cassette"), body), durationMs: ms, sysHead: null, sysKeyFull: null, maxTokens: null });
       return null;
     }
     const j = await res.json() as { model?: string; answers?: Record<string, JevAnswer>; usage?: { input_tokens?: number; output_tokens?: number } };
@@ -123,4 +125,11 @@ export async function jevSystemOne(input: {
       sysHead: null, sysKeyFull: null, maxTokens: null });
     return null;
   }
+}
+
+/** 2026-12-02 作業員L 2代目（D の調べ: 12/02 1:37 の jev の http_400 2件）: 試験の録音の下見が「入力が main と違う」で止めた答え（x-llm-cassette: miss・cassette_miss）は
+ *  Jev の失敗でなく試験の歯止め＝test_blocked と記録する（本番の健康の物差しに混ぜない）。本番には録音の包みが無い＝本番の記録は変わらない。純関数 */
+export function jevErrorTypeOf(status: number, cassetteHeader: string | null | undefined, body: string | null | undefined): string {
+  if (cassetteHeader === "miss" || /"cassette_miss"/.test(String(body ?? ""))) return "test_blocked";
+  return `http_${status}`;
 }

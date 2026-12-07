@@ -54,7 +54,7 @@ async function buildCounts() {
   const nowMs = Date.now();
   const since = new Date(nowMs - NEW_ARRIVAL_WINDOW_HOURS * 3600_000).toISOString();
   const { data, error } = await supabase.from("property_pickups")
-    .select("id, created_at, property_customer_id, conversation_id, property_name, verdict, status, expired_at, seen_at")
+    .select("id, created_at, property_customer_id, conversation_id, property_name, room_no, verdict, status, expired_at, seen_at")
     .eq("verdict", "pass").eq("status", "pending").is("seen_at", null).is("expired_at", null)
     .gte("created_at", since).limit(2000);
   if (error) return { ok: false, error: error.message, counts: {} };
@@ -77,11 +77,14 @@ async function buildCounts() {
   const convIds = [...byConv.keys()];
   const sentBy = new Map<string, SentBuilding[]>();
   for (let i = 0; i < convIds.length; i += 200) {
-    const { data: sp } = await supabase.from("sent_properties").select("conversation_id, property_name")
-      .in("conversation_id", convIds.slice(i, i + 200)).or("delivery.eq.customer,and(delivery.is.null,source.neq.line_group)").limit(3000);
-    for (const s of (sp ?? []) as Array<{ conversation_id: string; property_name: string | null }>) {
+    // 2026-11-29 作業員L（統括役の決め・1,000行の上限）: limit(3000) でも1回 1,000行で切れる（200会話のまとまりで送付は最大 3,253行）＝送った物件が抜けて同じ物件を出しうる。
+    //   read-all-rows（READ_ALL_ROWS・既定 on・=off で今までの1回の読み）で全部読む
+    const { readRowsUpTo } = await import("@/app/lib/read-all-rows");
+    const { data: sp } = await readRowsUpTo((a, b, paged) => { const q = supabase.from("sent_properties").select("conversation_id, property_name, room_no, channel, source")
+      .in("conversation_id", convIds.slice(i, i + 200)).or("delivery.eq.customer,and(delivery.is.null,source.neq.line_group)"); return (paged ? q.order("id", { ascending: true }) : q).range(a, b); }, 3000);
+    for (const s of (sp ?? []) as Array<{ conversation_id: string; property_name: string | null; room_no?: string | null; channel?: string | null; source?: string | null }>) {
       const arr = sentBy.get(s.conversation_id) ?? [];
-      arr.push({ property_name: s.property_name });
+      arr.push({ property_name: s.property_name, room_no: s.room_no ?? null, channel: s.channel ?? null, source: s.source ?? null });
       sentBy.set(s.conversation_id, arr);
     }
   }

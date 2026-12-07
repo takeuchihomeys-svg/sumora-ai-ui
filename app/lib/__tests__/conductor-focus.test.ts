@@ -2,7 +2,7 @@
 import {
   conductorFocusMode, focusOfAix, focusOfReplyText, focusOfTakeuchiTurn, stageAt, openPromiseAt, sentAt, turnSituationTextV2,
   nearestFocus, sceneMajorityFocus, focusDigest, parseFocusRead, nearFocusLine, conductorFocusMeta, focusReadDigest, focusConflict,
-  FOCUS_INTAKE_RULES, FOCUS_INTAKE_FIELD, FOCUS_KINDS, FOCUS_ORDER, focusOrder, orderDigest, laterOverrode, relationKeep, relationKeepCandidate, keepShareOf, focusOnForScene, focusBrainLine, focusHumanOnlyMiss, focusSubOn, focusIntakeField, FOCUS_SUB_RULES, focusSubOfTakeuchiText, type HistMsg,
+  FOCUS_INTAKE_RULES, FOCUS_INTAKE_FIELD, FOCUS_KINDS, FOCUS_ORDER, focusOrder, orderDigest, laterOverrode, relationKeep, relationKeepCandidate, keepShareOf, focusOnForScene, focusBrainLine, focusHumanOnlyMiss, focusWideOnForScene, ackKeepFocusOf, ackKeepFocusOn, focusSubOn, focusIntakeField, FOCUS_SUB_RULES, focusSubOfTakeuchiText, type HistMsg,
 } from "../conductor-focus";
 import { turnSendsForShape, isShapeAttachment } from "../conductor-turn-vectors";
 import { shapeOfSends } from "../two-message-plan";
@@ -150,6 +150,23 @@ it("連投の話題ごとの主と従（CONDUCTOR_TOPIC_STATE=on・既定 off）
   eq(r?.topics?.length, 2); eq(r?.topics?.[1].role, "sub"); eq(r?.topics?.[1].reply_to, "物件ピックアップ");
   eq((conductorFocusMeta(r) as { turn_topics?: unknown[] }).turn_topics?.length, 2);
   eq(parseFocusRead({ focus_read: { focus: "relation", surface: "a", background: "b", why: "c" } })?.topics, undefined);
+});
+it("2026-12-01 案1 WIDE: 既定 off・on で question/cost/property_share/ack だけ・FOCUS_TO_BRAIN=off と FOCUS=off で止まる", () => {
+  eq(focusWideOnForScene("question", {}), false);
+  eq(["question", "cost", "property_share", "ack", "viewing", "apply", "other"].map((x) => focusWideOnForScene(x, { CONDUCTOR_FOCUS_TO_BRAIN_WIDE: "on" })), [true, true, true, true, false, false, false]);
+  eq(focusWideOnForScene("cost", { CONDUCTOR_FOCUS_TO_BRAIN_WIDE: "on", CONDUCTOR_FOCUS_TO_BRAIN: "off" }), false);
+  eq(focusWideOnForScene("cost", { CONDUCTOR_FOCUS_TO_BRAIN_WIDE: "on", CONDUCTOR_FOCUS: "off" }), false);
+  eq(focusWideOnForScene(null, { CONDUCTOR_FOCUS_TO_BRAIN_WIDE: "on" }), false);
+});
+it("2026-12-01 了承×確認の約束: relation→promise_keep（竹内さんの決め 11/25 ①）・足した言葉・見積だけ・探すで揃っていない時は変えない（11/25 ②④・11/26）", () => {
+  eq(ackKeepFocusOn({}), false); eq(ackKeepFocusOn({ CONDUCTOR_ACK_KEEP_FOCUS: "on" }), true);
+  eq(ackKeepFocusOf({ focus: "relation", ackOnly: true, checkOpen: true }), "promise_keep");
+  eq(ackKeepFocusOf({ focus: "relation", ackOnly: false, checkOpen: true }), null);
+  eq(ackKeepFocusOf({ focus: "answer", ackOnly: true, checkOpen: true }), null);
+  eq(ackKeepFocusOf({ focus: "relation", ackOnly: true, checkOpen: false }), null);
+  eq(ackKeepFocusOf({ focus: "relation", ackOnly: true, checkOpen: false, pickupOpen: true, pickupReady: null }), null);
+  eq(ackKeepFocusOf({ focus: "relation", ackOnly: true, checkOpen: false, pickupOpen: true, pickupReady: false }), null);
+  eq(ackKeepFocusOf({ focus: "relation", ackOnly: true, checkOpen: false, pickupOpen: true, pickupReady: true }), "promise_keep");
 });
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

@@ -10,16 +10,17 @@
 //   on＝売上番長グループに送る（竹内さんの OK の後）／off＝何もしない。
 // テスト: app/lib/__tests__/promise-drop-watch.test.ts
 import { aixButtonText } from "./aix-action-text";
-import { promiseDueDay } from "./promise-due";
+import { PROMISE_DROP_MIN_H, promiseDeadlineMs } from "./promise-deadline";
+import { stagedOn, STAGE_OFF } from "./switch-stage"; // 2026-11-29 作業員L: 段階で読む（竹内さんの決め 11/27・stage-coverage）
 
 type Env = Record<string, string | undefined>;
 export type PromiseDropMode = "off" | "shadow" | "on";
 export function promiseDropWatchMode(env: Env = typeof process !== "undefined" ? process.env : {}): PromiseDropMode {
   const v = (env.PROMISE_DROP_WATCH ?? "").trim().toLowerCase();
-  return v === "on" ? "on" : v === "off" ? "off" : "shadow";
+  // 2026-11-29 作業員L（竹内さん 11/29「全部推奨で」・確認の一覧 【1】毎朝 5:25 に売上番長グループへ）: 既定 on（=off で止まる）（=shadow で記録だけに戻す）
+  return v === "off" ? "off" : v === "shadow" ? "shadow" : "on";
 }
 
-export const PROMISE_DROP_MIN_H = 72;
 export const PROMISE_DROP_MAX_DAYS = 30;
 export const PROMISE_DROP_KEY = "promise_drop_watch_last_at";
 export const PROMISE_DROP_TEXT_KEY = "promise_drop_watch_text";
@@ -88,6 +89,21 @@ export function promiseWide2KindOf(clause: string): "pickup" | "check" | "estima
   if (/(?:お部屋|物件)(?:も|を)?[^。！!？?\n]{0,16}?(?:次第|随時)?[^。！!？?\n]{0,6}?お送り(?:させて|さ)(?:頂|いただ)/.test(t) && !/(?:写真|動画|見積|資料|書類|QR)/.test(t)) return "pickup";
   return null;
 }
+// ─── 2026-12-04 作業員L 2代目（台帳 #664 ① 見つける・統括役の頼み）: 「その他」の残り 112 のうち、種類が決まるのに網の外だった言い回し（PROMISE_KIND_WIDE3・既定 off）───
+//   探す: 「（お部屋も並行して／見つかるまで／周辺全域から）探させて頂きます」（WIDE1 は「お部屋」と「探させて」の間 4字までで外れる・WIDE1 は既定 off）・
+//         「〜も候補に加えさせて頂きます」「ご条件に加えさせて頂きます」
+//   見積: 「初期費用御見積しお送りさせて頂きます」「費用御見積させて頂きます」（今の網は「見積書を作成／お送り」の直結だけ）
+//   足さない: 「最大限初期費用割引させて頂きます」だけ（WIDE2 と同じ決め）・写真や動画を送る文（探すではない）
+export const promiseKindWide3On = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROMISE_KIND_WIDE3", env, STAGE_OFF);
+export function promiseWide3KindOf(clause: string): "pickup" | "estimate" | null {
+  const t = String(clause ?? "").normalize("NFKC");
+  if (/御?見積(?:り|もり|書)?(?:し|を|して)?(?:お送り|送らせ)させて(?:頂|いただ)|御?見積(?:り|もり)?させて(?:頂|いただ)き/.test(t)) return "estimate";
+  if (/(?:写真|動画|資料|書類)/.test(t)) return null;
+  // 2026-12-05 作業員L 2代目（q077 の悪化・統括役の決め (B)）: 「探させて頂きました」「加えさせて頂きました」（済んだ形）は約束として拾わない
+  if (/探させて(?:頂|いただ)き(?!まし)/.test(t) && /(?:お部屋|物件|全域|周辺|エリア|見つかるまで|並行して)/.test(t)) return "pickup";
+  if (/(?:候補|ご?条件)に加えさせて(?:頂|いただ)き(?!まし)/.test(t)) return "pickup";
+  return null;
+}
 export function promiseDropKindOf(text: string, env?: Env): PdKind | null {
   const t = promiseClausesOf(text);
   if (/新着/.test(t) && !/ピックアップ/.test(t)) return null;
@@ -100,10 +116,24 @@ export function promiseDropKindOf(text: string, env?: Env): PdKind | null {
   if (/(?:(?:募集状況|空き状況|空室状況)[^。！!？?\n]{0,12}?(?:確認|お調べ)|管理会社(?:に|へ)(?:確認|交渉))させていただ(?:きます|き[、,]?[^。！!？?\n]*(?:次第|ご連絡|お送り|ご報告))/.test(t)) return "check";
   if (promiseKindWideOn(env)) { const w = promiseWideKindOf(t); if (w === "pickup" || w === "check") return w; }
   if (promiseKindWide2On(env)) { const w2 = promiseWide2KindOf(t); if (w2 === "pickup" || w2 === "check") return w2; }
+  if (promiseKindWide3On(env) && promiseWide3KindOf(t) === "pickup") return "pickup"; // 2026-12-04 作業員L 2代目（#664 ①）
   return null;
 }
 /** 約束を果たした印（物件・確認の結果・見積の AIX か、物件の送付） */
 const FULFIL_AIX = /property|recommend|check_result|estimate|pickup/;
+// 2026-11-28 作業員L（台帳 #856・統括役の決め「募集状況や初期費用の確認は人だけが知る事・果たすのは確認の結果を送った通・物件の送付だけで閉じるのは甘い」）:
+//   PROMISE_CHECK_NO_SENT_CLOSE=on（既定 off）の時、確認の約束（check）は物件の送付（sent_properties）と物件・おすすめの AIX では閉じない。
+//   閉じるのは確認の結果の AIX（*check_result）・見積の AIX（初期費用の確認の答え）・こちらの手打ちの確認の結果の文（CHECK_ANSWERED_RE）だけ
+// 2026-11-29 作業員L: 今の読み（=== "on"＝既定 off）と同じ答えを段階で読む
+export const promiseCheckNoSentCloseOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROMISE_CHECK_NO_SENT_CLOSE", env, STAGE_OFF);
+const CHECK_FULFIL_AIX = /check_result|estimate/;
+// 2026-12-02 作業員L 2代目（台帳 #78・竹内さんの決め 12/02 昼「確認の結果（物件確認した）を送っても、探す約束は閉じない」）:
+//   PROMISE_PICKUP_NO_CHECK_CLOSE=on（既定 off）の時、探す約束（pickup）は確認の結果の AIX（*check_result）では閉じない（物件・おすすめ・ピックアップの AIX・物件の送付は今まで通り）
+export const promisePickupNoCheckCloseOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROMISE_PICKUP_NO_CHECK_CLOSE", env, STAGE_OFF);
+/** その AIX が約束を閉じるか（純関数）: 種類の正規表現に当たり、探す約束の時（スイッチ on）は確認の結果でない */
+export function aixFulfilsPromise(aixType: string, re: RegExp, pickupNoCheck: boolean): boolean {
+  return re.test(aixType) && !(pickupNoCheck && /check_result/.test(aixType));
+}
 /** お客様が探すのを止めた・他で決めた（見張らない） */
 // 2026-11-21 本番の試しで直した: お客様の「部屋決まった」・こちらの締め（「無事お部屋決まりよかったです」「またお引越しの機会」）も止めた印
 // 確認の約束は、こちらの手打ちの文で結果を伝えて果たす事もある（「管理会社より…」「確認させて頂きましたところ」）
@@ -129,6 +159,7 @@ export function promiseKindNameOf(text: string, env?: Env): PromiseKindName | nu
   if (/(?:折り返し|改めて)(?:お電話|ご連絡のお電話)させて頂|お電話させて頂/.test(t)) return "callback";
   if (promiseKindWideOn(env)) { const w = promiseWideKindOf(t); if (w) return w; }
   if (promiseKindWide2On(env)) { const w2 = promiseWide2KindOf(t); if (w2) return w2; }
+  if (promiseKindWide3On(env)) { const w3 = promiseWide3KindOf(t); if (w3) return w3; } // 2026-12-04 作業員L 2代目（#664 ①・見積の「御見積しお送り」）
   if (promiseContactKindOn(env)) { const c = promiseContactKindOf(t); if (c) return c; }
   if (/させて頂きます/.test(t) && /(?:確認|お調べ|お送り|ご連絡)/.test(t)) return "other";
   return null;
@@ -142,23 +173,8 @@ export function promiseSentenceOf(text: string): string {
   const cs = promiseClausesOf(text).split(/(?<=[。！!？?\n])/).filter((c) => promiseKindNameOf(c));
   return cs.length ? cs.join("") : String(text ?? "");
 }
-/** 期限: 約束の文の期限の言葉（promise-due.promiseDueDay・「明日」「本日中」「週明け」「〇日までに」）ならその日の終わり（JST 24時）、無ければ 72時間 */
-/**
- * 2026-11-25 作業員L（台帳 #664 の②・統括役の頼み「72時間が竹内さんの感覚に合っているか」）: 期限の言葉が無い約束の期限を種類ごとに（PROMISE_DUE_BY_KIND・既定 off）。
- *   竹内さん本人の約束が実際に果たされた時間（B1 60日・scripts/audit-promise-hours.ts）: 確認 30件 中央 1.0時間・8割 15.8時間・72時間超え0／
- *   ピックアップ 65件 中央 11.3時間・8割 42.2時間・72時間超え8／見積 2件（数が小さい）。確認の 72時間は竹内さんの感覚より長すぎる＝期日超えに気づくのが2日遅い。
- *   案: 確認 24時間・ピックアップ 48時間（8割の時間に少し余裕）・見積と他は 72時間のまま。by は今まで通り default72h（読む側を変えない）
- */
-export const promiseDueByKindOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.PROMISE_DUE_BY_KIND ?? "").trim().toLowerCase() === "on";
-export const PROMISE_DUE_HOURS_BY_KIND: Readonly<Partial<Record<PromiseKindName, number>>> = { check: 24, pickup: 48 };
-export function promiseDeadlineMs(text: string, atMs: number, kind?: PromiseKindName | null, env?: Env): { ms: number; by: "words" | "default72h" } {
-  const t = String(text ?? "").normalize("NFKC");
-  // 「出来次第」「確認出来次第」は期限の言葉にしない（作業員N と決めた）。挨拶の「本日はお時間…」も期限にしない
-  const scrubbed = t.replace(/(?:確認)?(?:出来|でき)次第/g, "").replace(/本日は(?:お時間|ご内覧|お電話|ありがとう)[^。！\n]*/g, "");
-  const d = promiseDueDay(scrubbed, atMs);
-  const h = kind && promiseDueByKindOn(env) ? PROMISE_DUE_HOURS_BY_KIND[kind] ?? PROMISE_DROP_MIN_H : PROMISE_DROP_MIN_H;
-  return d != null ? { ms: d + 86_400_000 - 9 * 3_600_000, by: "words" } : { ms: atMs + h * 3_600_000, by: "default72h" };
-}
+// 2026-11-29 作業員L: 期限の計算は app/lib/promise-deadline.ts へ移した（画面の側〔promise-due-text〕が段階で読む switch-stage〔node:async_hooks〕を引き込まないように）。名前はここからも今までどおり出す
+export { PROMISE_DROP_MIN_H, promiseDueByKindOn, PROMISE_DUE_HOURS_BY_KIND, promiseDeadlineMs } from "./promise-deadline";
 /**
  * 2026-11-23 作業員L（台帳 #660）: 「新着で募集で次第お送り」「新着が出次第」は期日の無い約束（外の出来事待ち）。行動台帳の --wide-close（promise-ledger-metrics）と同じ決め方で、
  *   見張り（promiseDropOf・overduePromisesOf＝統括の材料）と B1 も期日超えに数えない。「ピックアップ出来次第」「確認出来次第」は期日の言葉が無いだけで、期日は72時間のまま
@@ -167,6 +183,9 @@ export const PROMISE_OPEN_ENDED_RE = /(?:新着|募集)[^。！!？?\n]{0,8}(?:�
 export function promiseOpenEnded(text: string | null | undefined): boolean {
   return PROMISE_OPEN_ENDED_RE.test(promiseClausesOf(String(text ?? "")));
 }
+// 2026-12-05 作業員L 2代目（q077 の悪化・統括役の決め (A)）: PROMISE_KIND_WIDE3 の時、探す約束は後のこちらの「探した結果の報告」（手打ちでも AIX の文でも・q077 は AIX の文）でも閉じる
+//   （「改めて探させて頂きましたが…見つかりませんでした」。報告の後の「引き続き…次第お送り」は新着待ちの約束＝期日超えにしない）
+export const PICKUP_SEARCHED_RE = /探させて(?:頂|いただ)きました|お探し(?:させて(?:頂|いただ)き|致し|いたし|し)ました|(?:見つかり|見当たり)ませんでした|ご紹介(?:出来|でき)るお部屋(?:が|は)(?:ございませんでした|ありませんでした)/;
 const PICKUP_SENT_RE = /新着で出(?:た|ました)?|オススメ出来るお部屋(?:と|に)なります|お部屋(?:を)?お送りさせて頂きました|(?:こちらの)?お部屋如何でしょうか/;
 const ESTIMATE_SENT_RE = /(?:御見積書|お見積(?:もり|り)?書?)(?:と)?(?:なります|になります|お送りさせて頂きました|お送り致しました|送らせて頂きました|添付)/;
 export type PromiseEvidence = { msgs: ReadonlyArray<PdMsg>; aix: ReadonlyArray<PdAix>; sent: ReadonlyArray<PdSent> };
@@ -196,6 +215,7 @@ export function narrowCheckObject(promiseText: string | null | undefined, checkO
 }
 export function promiseFulfilledBy(promise: { at: string; kind: PromiseKindName; text?: string | null }, ev: PromiseEvidence, o: { checkObjectOf?: CheckObjectOf; env?: Env } = {}): { by: string; at: string } | null | "n/a" {
   if (promise.kind === "contact" || promise.kind === "negotiate") return promiseContactKindOn(o.env) ? promiseContactFulfilledBy({ at: promise.at, kind: promise.kind }, ev) : "n/a";
+  if ((promise.kind === "callback" || promise.kind === "viewing_slot") && promiseCallViewFulfilOn(o.env)) return promiseCallViewFulfilledBy({ at: promise.at, kind: promise.kind }, ev);
   if (!PROMISE_KIND_JUDGEABLE.has(promise.kind)) return "n/a";
   const t0 = Date.parse(promise.at);
   const after = (iso: string | null | undefined) => !!iso && Date.parse(iso) > t0;
@@ -214,10 +234,13 @@ export function promiseFulfilledBy(promise: { at: string; kind: PromiseKindName;
     if (costObj) for (const a of ev.aix) { const at = a.sent_at ?? a.created_at; if (after(at) && /estimate/.test(String(a.aix_type ?? ""))) cands.push({ by: `aix:${a.aix_type}`, at }); }
     return cands.sort((x, y) => x.at.localeCompare(y.at))[0] ?? null;
   }
-  const re = promise.kind === "estimate" ? /estimate/ : FULFIL_AIX;
+  // 2026-11-28 作業員L（台帳 #856・統括役の決め）: 確認の約束を果たすのは確認の結果の通（PROMISE_CHECK_NO_SENT_CLOSE=on の時だけ・既定 off は今と同じ）
+  const checkStrict = promise.kind === "check" && promiseCheckNoSentCloseOn(o.env);
+  const re = promise.kind === "estimate" ? /estimate/ : checkStrict ? CHECK_FULFIL_AIX : FULFIL_AIX;
   const cands: Array<{ by: string; at: string }> = [];
-  for (const a of ev.aix) { const at = a.sent_at ?? a.created_at; if (after(at) && re.test(String(a.aix_type ?? ""))) cands.push({ by: `aix:${a.aix_type}`, at }); }
-  if (promise.kind !== "estimate") for (const s of ev.sent) if (after(s.sent_at)) cands.push({ by: "sent_properties", at: s.sent_at as string });
+  const pickupNoCheck = promise.kind === "pickup" && promisePickupNoCheckCloseOn(o.env); // 2026-12-02 作業員L 2代目（#78）
+  for (const a of ev.aix) { const at = a.sent_at ?? a.created_at; if (after(at) && aixFulfilsPromise(String(a.aix_type ?? ""), re, pickupNoCheck)) cands.push({ by: `aix:${a.aix_type}`, at }); }
+  if (promise.kind !== "estimate" && !checkStrict) for (const s of ev.sent) if (after(s.sent_at)) cands.push({ by: "sent_properties", at: s.sent_at as string });
   if (promise.kind === "check") for (const m of ev.msgs) if (m.sender === "staff" && !m.is_aix_generated && after(m.created_at) && CHECK_ANSWERED_RE.test(String(m.text ?? "").normalize("NFKC"))) cands.push({ by: "staff_text", at: m.created_at });
   // 2026-11-21 作業員N の B1 の数え（見積の約束2つが AIX 無しで「果たしていない」）: こちらの手打ちの文で御見積書を送った番も果たした
   //   （「御見積書となります」「お見積りお送りさせて頂きました」。「作成させて頂きます」は約束なので数えない。画像だけの送付は中身が分からないので数えない）
@@ -225,9 +248,39 @@ export function promiseFulfilledBy(promise: { at: string; kind: PromiseKindName;
   // 2026-11-21 作業員N の確かめ（a260169b）: グループに出た物件を、竹内さんが LINE で手で送った番（AIX も送付の記録も無い）。
   //   こちらの手打ちの文に「新着で出」「オススメ出来るお部屋となります」「こちらのお部屋如何でしょうか」等があれば果たした（画像だけは数えない）
   if (promise.kind === "pickup") for (const m of ev.msgs) if (m.sender === "staff" && !m.is_aix_generated && after(m.created_at) && PICKUP_SENT_RE.test(String(m.text ?? "").normalize("NFKC"))) cands.push({ by: "staff_text", at: m.created_at });
+  // 2026-12-06 作業員L 2代目（統括役の決め・地図づくりの仕分け）: PROMISE_KIND_WIDE（既定 off）も q077 と同じ「探した結果の報告」で閉じる（WIDE も q077 の約束を拾うため）
+  if (promise.kind === "pickup" && (promiseKindWide3On(o.env) || promiseKindWideOn(o.env))) for (const m of ev.msgs) if (m.sender === "staff" && after(m.created_at) && PICKUP_SEARCHED_RE.test(String(m.text ?? "").normalize("NFKC"))) cands.push({ by: m.is_aix_generated ? "aix_text:searched" : "staff_text:searched", at: m.created_at });
   // 穴3（作業員N）: 見積を確認の結果の AIX（物件確認した）に同封した番＝こちらの AIX の文に「御見積書」「初期費用」があれば果たした
   if (promise.kind === "estimate") for (const m of ev.msgs) if (m.sender === "staff" && m.is_aix_generated && after(m.created_at) && /御見積書|お見積(?:もり|り)?書?|初期費用/.test(String(m.text ?? "").normalize("NFKC"))) cands.push({ by: "aix_text", at: m.created_at });
   return cands.sort((x, y) => x.at.localeCompare(y.at))[0] ?? null;
+}
+// ─── 2026-11-28 作業員L（台帳 #669・統括役の割り振り）: 電話・内覧の調整の約束の果たした印（PROMISE_CALL_VIEW_FULFIL・既定 off）───
+//   今は callback・viewing_slot が n/a（果たした判定が無い）で、期日超えにも統括にも出ない。60日の本番の約束は 9（電話 6・内覧の調整 3）:
+//   電話 … 後に印があったのは 1/6（AIX phone_call）。残り5（同じ会話の5通）は LINE に何も残らない＝電話は LINE の外で済む。
+//     印が無いのを「果たしていない」にすると期日超えの誤りになるので、印が無ければ今と同じ n/a（判定しない）。印: AIX phone_call・
+//     こちらかお客様の電話の後の言葉（「お電話させて頂きました」「先ほどはお電話」「お電話が繋がらず」「不在着信」等）
+//   内覧の調整 … やり取りは LINE の中で済むので、印が無ければ果たしていない（期日で期日超え）。印: 内覧の AIX（greeting_viewing・viewing_invite・meeting_place）・
+//     こちらの手打ちの文に 内覧／ご案内／お待ち合わせ／現地 と 日付か時刻（それ自体が内覧の調整の約束の文は除く）。60日で 1/3（19時間後の日時の案内）
+// 2026-11-29 作業員L: 今の読み（=== "on"＝既定 off）と同じ答えを段階で読む
+export const promiseCallViewFulfilOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROMISE_CALL_VIEW_FULFIL", env, STAGE_OFF);
+export const CALL_DONE_RE = /お電話(?:させて(?:頂|いただ)きました|致しました|いたしました|しました)|お電話(?:が)?(?:繋がら|つながら)|お電話ありがとうございました|先ほどは(?:お電話|ご連絡)|お電話にて(?:失礼|ご説明|お伝え)|不在着信/;
+const VIEW_WORD_RE = /内覧|ご案内|お待ち合わせ|現地/;
+const VIEW_TIME_RE = /[0-9０-９]{1,2}月[0-9０-９]{1,2}日|[0-9０-９]{1,2}[/／][0-9０-９]{1,2}|[0-9０-９]{1,2}時|[0-9０-９]{1,2}[:：][0-9]{2}/;
+export function promiseCallViewFulfilledBy(promise: { at: string; kind: "callback" | "viewing_slot" }, ev: PromiseEvidence): { by: string; at: string } | null | "n/a" {
+  const t0 = Date.parse(promise.at);
+  const after = (iso: string | null | undefined) => !!iso && Date.parse(iso) > t0;
+  const cands: Array<{ by: string; at: string }> = [];
+  const aixRe = promise.kind === "callback" ? /^phone_call/ : /^(?:greeting_viewing|viewing_invite|meeting_place)/;
+  for (const a of ev.aix) { const at = a.sent_at ?? a.created_at; if (after(at) && aixRe.test(String(a.aix_type ?? ""))) cands.push({ by: `aix:${a.aix_type}`, at }); }
+  for (const m of ev.msgs) {
+    if (!after(m.created_at)) continue;
+    const t = String(m.text ?? "").normalize("NFKC");
+    if (promise.kind === "callback" && (m.sender === "staff" || m.sender === "customer") && CALL_DONE_RE.test(t)) cands.push({ by: m.sender === "staff" ? "staff_text" : "customer_text", at: m.created_at });
+    if (promise.kind === "viewing_slot" && m.sender === "staff" && !m.is_aix_generated && VIEW_WORD_RE.test(t) && VIEW_TIME_RE.test(t) && promiseKindNameOf(t) !== "viewing_slot") cands.push({ by: "staff_text", at: m.created_at });
+  }
+  const first = cands.sort((x, y) => x.at.localeCompare(y.at))[0] ?? null;
+  if (!first && promise.kind === "callback") return "n/a"; // 電話は LINE の外で済む＝印が無くても果たしていないとは言えない
+  return first;
 }
 // ─── 2026-11-25 作業員L（台帳 #726・統括役の割り振り）: 連絡・交渉の約束の種類と果たした印（PROMISE_CONTACT_KIND・既定 off）───
 //   今は「ご連絡させて頂きます」「お伝えさせて頂きます」「交渉させて頂きます」が other（果たした判定なし）か、確認（check・WIDE の網）に混ざる。

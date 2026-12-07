@@ -37,7 +37,8 @@ function pickerOf(c: RawCase, type: string, kind: AixTextKind): string | null {
 function toQuestion(c: RawCase, from: "first" | "second"): AixQuestion | null {
   let type: string, kind: AixTextKind;
   if (from === "second") { type = c.action.startsWith("estimate") ? "estimate_sheet" : "property_recommendation"; kind = "second"; }
-  else if (c.id.startsWith("rec-vision")) return null; // 画像を読む経路（DeepSeek は文字だけ）
+  // 2026-12-03 作業員C: --keep-vision＝物件オススメ（1通目・画像を読む経路）も問題にする（最後の Claude の確かめ用・DeepSeek の試験には回せない）
+  else if (c.id.startsWith("rec-vision") && !process.argv.includes("--keep-vision")) return null; // 画像を読む経路（DeepSeek は文字だけ）
   else if (c.route === "aix-template-generate") { type = c.action || "property_recommendation"; kind = "tpl"; }
   else { type = c.action; kind = "aix"; }
   const q: Omit<AixQuestion, "hash"> = { id: `${type}:${kind}:${c.src.replace(/[^0-9a-f]/gi, "").slice(0, 8) || c.id.slice(-8)}`, aixType: type, button: BUTTON_JA[type] ?? type, picker: pickerOf(c, type, kind), kind, route: c.route, body: c.body, gold: c.sent, inputText: c.inputText, at: c.at, src: c.src };

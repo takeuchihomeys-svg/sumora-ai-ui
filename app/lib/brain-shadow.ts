@@ -1,0 +1,94 @@
+// app/lib/brain-shadow.ts — 本番の会話の「影の比べ」の決まり（純関数・DB/LLM なし・2026-12-06 作業員A）
+//
+// 竹内さんの決め（12/06 夕・至急）: 試験の質が悪く効き目が分かっていない → 本番の会話で影の比べをして効き目を測る。
+//   ・止めたままの直し（段階で読むスイッチ）を、本番の番で「動かすが使わない」。お客様に出る答え・下書きは今のまま（off）。
+//     裏で on のブレインの判断を作って記録だけ（shadow_brain_runs）。返信の速さは落とさない（本番の保存の後ろ・時間切れ付き）。
+//   ・毎日、off の一手・on の一手・竹内さん／スタッフが実際に打った一手（line_watch_turns の staff_aix・staff_texts）を並べ、
+//     on が実際に近づいた番（closer）・遠のいた番（farther）を数える。1日の費用の上限 $3。どの直しを回すかは shadow_targets（統括役）。
+//   ・竹内さんの追加: 影で on と off が違った番はそのまま試験の問題に（作業員D の入口）。影で「効きあり・悪化0」がはっきり出た直しは
+//     試験を待たずに段上げの候補（決めるのは統括役の朝の段上げ）。試験は割れた直しの守りと Claude の確かめだけ。
+//   ・費用を抑える: on にした時に材料が変わらない番（ブレインを呼ぶ前の材料の印に target_mark が付かない）はブレインを呼ばずに止める。
+// 一手の符号は試験と同じ（返信・AIX:<action>[/<check_pattern>]・なし）。判定の数の線は shadowVerdictOf の1か所（関所と朝の1枚が同じ物を import する）
+
+export type ShadowTarget = { switch_name: string; stage: string; priority: number; max_per_day: number; target_mark: string | null };
+export type ShadowMetaLite = { action?: unknown; reply_mode?: unknown; suggested_check_pattern?: unknown; check_pattern?: unknown } | null | undefined;
+
+/** ブレインの判断 → 一手の符号（返信・AIX:<action>[/<check_pattern>]・なし） */
+export function actionCodeOf(m: ShadowMetaLite): string {
+  const mode = String(m?.reply_mode ?? "").trim();
+  const action = String(m?.action ?? "").trim();
+  if (mode === "aix" && action) {
+    const cp = String(m?.suggested_check_pattern ?? m?.check_pattern ?? "").trim();
+    return `AIX:${action}${action === "property_check_result" && cp ? `/${cp}` : ""}`;
+  }
+  if (mode === "no_reply" || mode === "none") return "なし";
+  return "返信";
+}
+
+export type StaffAixLite = { aix_type?: string | null; check_pattern?: string | null };
+/** 実際の一手（line_watch_turns の staff_aix・staff_texts）→ 符号の並び（AIX は押した順・手打ちがあれば「返信」） */
+export function staffActionsOf(staffAix: unknown, staffTexts: unknown): string[] {
+  const out: string[] = [];
+  for (const a of (Array.isArray(staffAix) ? staffAix : []) as StaffAixLite[]) {
+    const t = String(a?.aix_type ?? "").trim();
+    if (!t) continue;
+    const cp = String(a?.check_pattern ?? "").trim();
+    const code = `AIX:${t}${t === "property_check_result" && cp ? `/${cp}` : ""}`;
+    if (!out.includes(code)) out.push(code);
+  }
+  if (Array.isArray(staffTexts) && staffTexts.length > 0 && !out.includes("返信")) out.push("返信");
+  return out;
+}
+
+/** その一手が実際の一手の中にあるか（AIX は種類で当てる・物件確認した はピッカーまで両方ある時だけ比べる） */
+export function hitOf(code: string, staff: ReadonlyArray<string>): boolean {
+  if (!staff.length) return false;
+  if (code === "返信" || code === "なし") return staff.includes(code);
+  const [kind, pick] = code.split("/");
+  return staff.some((s) => { const [k, p] = s.split("/"); return k === kind && (!pick || !p || pick === p); });
+}
+
+export type ShadowOutcome = "closer" | "farther" | "same" | "unknown";
+/** 番1つの判定: 実際の一手が無い・申込以降は unknown。on だけ当たり＝closer・off だけ当たり＝farther・それ以外＝same */
+export function outcomeOf(offCode: string, onCode: string, staff: ReadonlyArray<string>, opts: { postApply?: boolean } = {}): { outcome: ShadowOutcome; offHit: boolean | null; onHit: boolean | null } {
+  if (opts.postApply || !staff.length) return { outcome: "unknown", offHit: null, onHit: null };
+  const offHit = hitOf(offCode, staff), onHit = hitOf(onCode, staff);
+  return { outcome: onHit && !offHit ? "closer" : offHit && !onHit ? "farther" : "same", offHit, onHit };
+}
+
+export type ShadowRunLite = { switch_name: string; differs: boolean | null; outcome: string | null; created_at: string };
+export type ShadowVerdict = { switch_name: string; n: number; differs: number; closer: number; farther: number; same: number;
+  verdict: "promote" | "stop" | "split" | "few"; why: string };
+/** 数の線（直しごと・直近7日・differs かつ unknown 以外の番）。関所と朝の1枚がこの1か所を読む */
+export const SHADOW_LINES = { promoteCloserMin: 3, stopFartherMin: 2, windowDays: 7 } as const;
+export function shadowVerdictOf(rows: ReadonlyArray<ShadowRunLite>, nowMs: number = Date.now()): ShadowVerdict[] {
+  const since = nowMs - SHADOW_LINES.windowDays * 86_400_000;
+  const by = new Map<string, ShadowRunLite[]>();
+  for (const r of rows) { if (Date.parse(r.created_at) < since) continue; const a = by.get(r.switch_name) ?? []; a.push(r); by.set(r.switch_name, a); }
+  const out: ShadowVerdict[] = [];
+  for (const [sw, rs] of by) {
+    const d = rs.filter((r) => r.differs);
+    const scored = d.filter((r) => r.outcome && r.outcome !== "unknown");
+    const closer = scored.filter((r) => r.outcome === "closer").length, farther = scored.filter((r) => r.outcome === "farther").length, same = scored.filter((r) => r.outcome === "same").length;
+    let verdict: ShadowVerdict["verdict"], why: string;
+    if (closer >= SHADOW_LINES.promoteCloserMin && farther === 0) { verdict = "promote"; why = `近づいた ${closer}・遠のいた 0（段上げの候補）`; }
+    else if (farther >= SHADOW_LINES.stopFartherMin && farther > closer) { verdict = "stop"; why = `遠のいた ${farther} ＞ 近づいた ${closer}（止める候補）`; }
+    else if (closer + farther > 0) { verdict = "split"; why = `近づいた ${closer}・遠のいた ${farther}（割れ＝試験で守りを見る）`; }
+    else { verdict = "few"; why = `比べられた番 ${scored.length}（少ない＝試験に回す）`; }
+    out.push({ switch_name: sw, n: rs.length, differs: d.length, closer, farther, same, verdict, why });
+  }
+  return out.sort((a, b) => a.switch_name.localeCompare(b.switch_name));
+}
+
+/** 今の番に回す直し（stage=on・今日の数が上限の内・priority の小さい順・同じ priority は今日の数の少ない方）。無ければ null */
+export function pickShadowTarget(targets: ReadonlyArray<ShadowTarget>, todayCount: ReadonlyMap<string, number>, staged: (name: string) => boolean): ShadowTarget | null {
+  const xs = targets.filter((t) => String(t.stage).trim().toLowerCase() === "on" && staged(t.switch_name) && (todayCount.get(t.switch_name) ?? 0) < Math.max(0, t.max_per_day));
+  xs.sort((a, b) => a.priority - b.priority || (todayCount.get(a.switch_name) ?? 0) - (todayCount.get(b.switch_name) ?? 0));
+  return xs[0] ?? null;
+}
+
+/** 費用の関所（純関数）: 今日の影の費用が上限を超えたら止める */
+export function shadowBudgetStop(todayUsd: number, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const cap = Number(env.BRAIN_SHADOW_DAILY_USD ?? "") || 3;
+  return todayUsd >= cap;
+}

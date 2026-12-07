@@ -1,0 +1,59 @@
+// scripts/lib/night-results.ts（前の晩の結果の組ごとの読み・自動で on の条件）
+// 実行: npx tsx scripts/lib/__tests__/night-results.test.ts
+import assert from "node:assert/strict";
+import { kindOfVerdict, readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds } from "../night-results";
+
+assert.equal(kindOfVerdict("確かな悪化0（比べた 5/5問）"), "悪化0");
+assert.equal(kindOfVerdict("確かな悪化 1（q065 合格 前 4/4 → 今 1/4）"), "悪化");
+assert.equal(kindOfVerdict("比べた問題が少ない（両方で解いた 2/3問）"), "少ない");
+assert.equal(kindOfVerdict("比べられない（基準の回が無い）"), "基準なし");
+
+// 11/29 の a-mil の実物の形: q482 だけ印（far_move_in_search_now）が付き、前 0/2 → 今 合格＝効いた・q489 は守りで合格
+const mk = (id: string, pass: boolean, mark = false) => ({ id, pass, marks: mark ? { far_move_in_search_now: 1 } : { core_ledger: 1 } });
+const mil = readGroup({ label: "a-mil-1129", switch: "ROUTE_MOVE_IN_LATER_SPLIT", env: { ROUTE_MOVE_IN_LATER_SPLIT: "on", EXAM_STOP_EARLY: "off" }, at: "2026-11-28T18:52:31Z", verdict: "確かな悪化0（比べた 5/5問）",
+  only: ["q481", "q482", "q489"], nowRows: [mk("q481", true), mk("q482", true, true), mk("q489", true, true)], baseRows: [mk("q481", true), mk("q482", false), mk("q482", false), mk("q489", true), mk("q489", true)] });
+assert.equal(mil.kind, "悪化0");
+assert.deepEqual(mil.effect, ["q482"], "印が付いて off 不合格→on 合格");
+assert.deepEqual(mil.onSwitches, ["ROUTE_MOVE_IN_LATER_SPLIT"], "EXAM_ の env はスイッチに数えない");
+assert.ok(mil.guardsPass.includes("q489"));
+
+// 印が1つも届かない悪化0は「届かず」
+assert.equal(readGroup({ label: "x", switch: "CHECK_ORDER_GUIDE", env: { CHECK_ORDER_GUIDE: "on" }, at: "t", verdict: "確かな悪化0（比べた 3/3問）", only: ["q1"], nowRows: [mk("q1", true)], baseRows: [mk("q1", true)] }).kind, "届かず");
+
+const staged = new Set(["ROUTE_MOVE_IN_LATER_SPLIT", "AIX_BRAIN_READ_CARD"]);
+const cl = { ...mil, label: "a-mil-claude", claude: true, effect: [] };
+assert.equal(autoOnCandidates([mil], { staged, pending: new Set() })[0].ok, false, "Claude の確かめがまだ");
+const ok = autoOnCandidates([mil, cl], { staged, pending: new Set() })[0];
+assert.equal(ok.ok, true, "3つがそろった"); assert.deepEqual(ok.effect, ["q482"]);
+assert.equal(autoOnCandidates([mil, cl], { staged, pending: new Set(["ROUTE_MOVE_IN_LATER_SPLIT"]) })[0].ok, false, "竹内さんの確認待ちは対象外");
+assert.equal(autoOnCandidates([mil, cl], { staged: new Set(), pending: new Set() })[0].ok, false, "段階で読む名簿に無いスイッチは対象外");
+assert.equal(autoOnCandidates([{ ...mil, switch: "AIX_BRAIN_READ_CARD" }, { ...cl, switch: "AIX_BRAIN_READ_CARD" }], { staged, pending: new Set() })[0].ok, false, "AIX の文を変えるスイッチは対象外");
+
+// 11/29 の a-route-next-1129-p1 の形: 3つ on で悪化＝1つずつの組の案
+const rn = readGroup({ label: "a-route-next-1129-p1", switch: "APPLY_ROUTE_NEXT_BY_TURN", env: { APPLY_ROUTE_NEXT_BY_TURN: "on", APPLY_ROUTE_ACK_SETUP_NOT_TODAY: "on", APPLY_ROUTE_GREETING_SENT_SKIP: "on" }, at: "t", verdict: "確かな悪化 1（q065 合格 前 4/4 → 今 1/4）", worseSure: ["q065"],
+  only: ["q459", "q065"], nowRows: [mk("q459", true), mk("q065", false)], baseRows: [mk("q459", true), mk("q065", true)] });
+assert.equal(rn.kind, "悪化");
+assert.equal(splitPlanLines(rn, ["q459", "q065"]).length, 3, "スイッチを1つずつ3組");
+assert.equal(autoOnCandidates([rn], { staged: new Set(["APPLY_ROUTE_NEXT_BY_TURN"]), pending: new Set() })[0].ok, false, "2つ以上 on の組は対象外");
+assert.equal(splitPlanLines(mil, ["q481"]).length, 0, "悪化0の組は案を出さない");
+// 2026-11-29: 揺れる問題（q065）の悪化は「揺れ」に分けて判断に使わない＝route-next-p1 は悪化0・効いた q108
+const rnF = readGroup({ label: "a-route-next-1129-p1", switch: "APPLY_ROUTE_NEXT_BY_TURN", env: { APPLY_ROUTE_NEXT_BY_TURN: "on" }, at: "t", verdict: "確かな悪化 1（q065 合格 前 4/4 → 今 1/4）", worseSure: ["q065"],
+  only: ["q108", "q065"], nowRows: [{ id: "q108", pass: true, marks: { route_next_by_turn: 1 } }, mk("q065", false)], baseRows: [{ id: "q108", pass: false, marks: null }, mk("q065", true)], flaky: new Set(["q065"]) });
+assert.equal(rnF.kind, "悪化0", "悪化が全部揺れる問題なら悪化0");
+assert.deepEqual(rnF.worse, []); assert.deepEqual(rnF.worseFlaky, ["q065"]); assert.deepEqual(rnF.effect, ["q108"]);
+assert.ok(!rnF.guardsFail.includes("q065"), "揺れる問題は守りの不合格にも数えない");
+console.log("night-results: PASS");
+
+// 11/29 L の試験の土台の印（exam-foundation.json の flags）: 新しい表だけ使う
+{
+  const now = Date.parse("2026-11-30T08:00:00+09:00");
+  const fj = { at: "2026-11-30T03:10:00+09:00", flags: [{ id: "q065", kind: "いつも割れる", n: 8, why: "x" }, { id: "q999", kind: "いつも落ちる", n: 6, why: "y" }, { id: "q1", kind: "別" }, { kind: "いつも落ちる" }] };
+  const r = foundationFlakyIds(fj, now);
+  assert.equal(r.fresh, true); assert.deepEqual([...r.ids].sort(), ["q065", "q999"]);
+  const old = foundationFlakyIds({ ...fj, at: "2026-11-29T03:10:00+09:00" }, now);
+  assert.equal(old.fresh, false); assert.equal(old.ids.size, 0, "昨日の表は使わない");
+  assert.equal(foundationFlakyIds(null, now).ids.size, 0);
+  assert.equal(foundationFlakyIds({ at: "壊れた", flags: fj.flags }, now).ids.size, 0);
+  assert.equal(foundationFlakyIds({ at: fj.at }, now).ids.size, 0, "flags が無い");
+  console.log("night-results foundation flags: PASS");
+}

@@ -9,6 +9,7 @@
 //   - DeepSeek に渡す前に: 申込の書類・本人確認書類・個人の値の通は落とす（test-pii-guard.applicationMaterialReason）・名前と番号は maskPII・
 //     DeepSeek に渡してよい線（post-apply.loadDeepseekCutoff＝申込の記録の後に戻した時刻）より後の通・メモの行だけ渡す・申込中は読まない（申込以降は対象外）。
 // 戻す: CUSTOMER_MEMO=off（注記）／CUSTOMER_MEMO_LLM=off（読み取り）／CUSTOMER_MOOD_FLOW=off（気持ちの流れ）
+import { mindsetFreshReadEnabled, buildFreshMoodNote } from "@/app/lib/mindset-fresh-read"; // 2026-12-01 作業員A（MINDSET_FRESH_READ・既定 off）
 import { supabase } from "@/app/lib/supabase-server";
 import { isPostApplyStatus } from "@/app/lib/llm-alt-provider";
 import { loadDeepseekCutoff, filterAfterCutoff } from "@/app/lib/post-apply";
@@ -129,6 +130,8 @@ export type MemoBundle = {
   /** 決め手の残り（決まった計算・新しい順）・前回のブレインが読んだ決め手の残りと状態（2026-10-09） */
   gaps: DecideGap[];
   prevBrain: { state: string | null; hesitation: string | null; gap: BrainGap | null };
+  /** 2026-12-01 作業員A: MINDSET_FRESH_READ=on の時の気持ちの読み直しの注記（off は空・無い） */
+  freshMood?: string;
   /** 2026-11-11 作業員14: 【直前のこちらの誘導】の注記（TURN_READ=on の時だけ・候補の語だけ・判断はブレイン）。それ以外は空文字 */
   prevLead?: string;
   /** 今のお客様の連投（最後の束）の文 */
@@ -180,7 +183,9 @@ export async function loadMemoBundle(conversationId: string, o: { nowMs?: number
   const money = paymentTimingEnabled() ? extractMoneyReady(msgs.filter((m) => m.sender === "customer").map((m) => ({ text: m.text, createdAt: m.createdAt })), now) : null;
   // 今の番（お客様の連投）より前のこちらの送信だけを「もう伝えた」に数える＝今の番の後に作る下書きは含めない
   const prevLead = turnReadMode() === "on" ? buildPrevLeadNote(msgs.filter((m) => !applicationMaterialReasonSafe(m.text))) : "";
-  return { prevLead, memo, told: summarizeTold(msgs), mood: moodFlowEnabled() ? resolveMoodFlow(msgs) : null, prevEmotions, money, desiredMoveInMs: side.desiredMoveInMs, summaryStyle: side.summaryStyle, gaps, prevBrain: { state: prev.state, hesitation: prev.hesitation, gap: prev.gap }, lastCustomerTurn };
+  // 2026-12-01 作業員A（棚卸し info-kind-1112 の作り直し・MINDSET_FRESH_READ 既定 off）: on の時だけ気持ちの流れの注記を読み直し（今の一通とこちらの直前の送信・開いている約束と口にした不安だけ）に替える
+  const freshMood = mindsetFreshReadEnabled() ? buildFreshMoodNote({ flow: moodFlowEnabled() ? resolveMoodFlow(msgs) : null, msgs, lastCustomerTurn }) : "";
+  return { prevLead, freshMood, memo, told: summarizeTold(msgs), mood: moodFlowEnabled() ? resolveMoodFlow(msgs) : null, prevEmotions, money, desiredMoveInMs: side.desiredMoveInMs, summaryStyle: side.summaryStyle, gaps, prevBrain: { state: prev.state, hesitation: prev.hesitation, gap: prev.gap }, lastCustomerTurn };
 }
 
 /** ブレインの毎回変わる並びに足す注記（メモ＋気持ちの流れ）。何も無ければ空文字 */
@@ -192,7 +197,7 @@ export async function customerMemoNoteFor(conversationId: string, o: { scene?: s
   const memoNote = customerMemoEnabled() ? buildCustomerMemoNote({ memo: noteMemo, told: b.told, scene: o.scene, nowMs: now }) : "";
   // 2026-11-11 作業員14: TURN_READ=on の時、お礼・了承だけの一通では前回までの気持ちを渡さない（持ち越しの直し・KB 542e92c9）
   const ackNoCarry = turnReadMode() === "on" && isAckOnlyTurn(b.lastCustomerTurn);
-  const moodNote = moodFlowEnabled() ? buildMoodFlowNote(b.mood, { prevEmotions: b.prevEmotions, ackOnly: ackNoCarry }).trim() : "";
+  const moodNote = b.freshMood ? b.freshMood.trim() : moodFlowEnabled() ? buildMoodFlowNote(b.mood, { prevEmotions: b.prevEmotions, ackOnly: ackNoCarry }).trim() : "";
   const payNote = buildPaymentTimingNote(b.money, { nowMs: now, desiredMoveInMs: b.desiredMoveInMs, scene: o.scene, customerName: o.customerName });
   // 10/08 A/B の判断（ブレインが B の時に申込へを外す・返信の方向に使う）。条件の場面では出さない（注記と同じ）
   const plan = payNote && b.money ? planApplyTiming({ moneyDayMs: b.money.fromDayMs, nowMs: now, desiredMoveInMs: b.desiredMoveInMs }) : null;
@@ -414,7 +419,7 @@ export async function customerMemoReplyNoteFor(conversationId: string, o: { scen
   const b = await loadMemoBundle(conversationId, { nowMs: now });
   const memo = { ...b.memo, items: filterAfterCutoff(b.memo.items, (x) => x.sourceAt ?? x.updatedAt, cutoff) };
   const memoNote = buildCustomerMemoNote({ memo: forNote(memo), told: b.told, scene: o.scene, nowMs: now, maxItems: 6 });
-  const moodNote = moodFlowEnabled() ? buildMoodFlowNote(b.mood, { prevEmotions: b.prevEmotions }).trim() : "";
+  const moodNote = b.freshMood ? b.freshMood.trim() : moodFlowEnabled() ? buildMoodFlowNote(b.mood, { prevEmotions: b.prevEmotions }).trim() : "";
   const payNote = buildPaymentTimingNote(b.money, { nowMs: now, desiredMoveInMs: b.desiredMoveInMs, scene: o.scene });
   const style = summaryStyleText(b.summaryStyle);
   // 決め手の残り（線より後の発言の物だけ）

@@ -98,7 +98,15 @@ const QUESTION_FORM_RE = /[？?]|ですか|ますか|でしょうか|ですか�
 const FORM_OR_OCR_LINE_RE =/[:：⇒]|【|^\s*(?:[①-⑳・\-*#]|\[画像\])/;
 
 /** お客様の文が聞いている契約条件の項目（無ければ空） */
-export function detectContractTermTopics(text: string | null | undefined): ContractTermTopic[] {
+/**
+ * 2026-11-29 作業員A（台帳 #882 ②・統括役の決め）: 送った物件を指して審査の通りやすさを聞く問い（「ここの物件が審査厳しいって聞いたんですけど、やっぱり審査難しいんですかね」c40e1625 11-11）。
+ *   保証会社の語が無いので guarantor_company の網に当たらず、手続きの網は通りやすさを返信の側から外す＝資料の保証会社の行（ジェイリース【JWF…】）が届かなかった。
+ *   スタッフ「ジェイリースという保証会社となり、クレジットカードの滞納歴を審査する保証会社となります」＝資料の会社名と種類で答えた。
+ *   物件を指す語（ここ・こちら・この物件 等）と審査の通りやすさの語が同じ文にある時だけ（物件を指さない一般の「審査通りますか」は外す＝保証会社の名前が決まらない）。
+ *   opts.screeningGuarantor の時だけ（呼ぶ側が CONTRACT_TERMS_SCREENING_GUARANTOR を段階で読む・既定 off）
+ */
+export const SCREENING_AT_PROPERTY_RE = /(?:ここ|こちら|こっち|そこ|そちら|この(?:物件|お部屋|部屋|マンション)|その(?:物件|お部屋|部屋|マンション))[^。\n]{0,14}審査[^。\n]{0,12}(?:厳し|きつ|キツ|難し|通りやす|通りにく|通る|通れ|緩|ゆる|甘|大丈夫|落ち)|審査[^。\n]{0,12}(?:厳し|きつ|キツ|難し|通りやす|通りにく|緩|ゆる|甘)[^。\n]{0,10}(?:ここ|こちら|この(?:物件|お部屋|部屋))/;
+export function detectContractTermTopics(text: string | null | undefined, opts: { screeningGuarantor?: boolean } = {}): ContractTermTopic[] {
   const t = String(text ?? "").normalize("NFKC");
   if (!t.trim()) return [];
   const sentences = t.split(/(?<=[。！!？?\n])/)
@@ -109,6 +117,7 @@ export function detectContractTermTopics(text: string | null | undefined): Contr
     if ((topic === "pet" || topic === "cleaning_fee") && !contractTermsPetCleaningOn()) continue;
     if (sentences.some((s) => re.test(s) && !(topic === "two_person" && TWO_PERSON_SEARCH_RE.test(s)) && !(topic === "cleaning_fee" && CLEANING_ESTIMATE_RE.test(s)))) out.push(topic);
   }
+  if (opts.screeningGuarantor && !out.includes("guarantor_company") && sentences.some((s) => SCREENING_AT_PROPERTY_RE.test(s))) out.push("guarantor_company");
   return out;
 }
 

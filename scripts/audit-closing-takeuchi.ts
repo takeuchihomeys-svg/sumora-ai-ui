@@ -15,7 +15,8 @@ import { POST_APPLY_RE } from "./lib/combo-daily";
 import { loadTurnApplicationRecords } from "../app/lib/turn-application-gate-server";
 import { turnApplicationReason } from "../app/lib/turn-application-gate";
 import { detectApplyReadiness } from "../app/lib/apply-readiness";
-import { CLOSE_TEXT_RE, isClosingAix, isBrainClosing, closingVerdictOf, graspGapsOf, closingSummaryOf, CLOSING_GRASP_FIELDS, type ClosingRow } from "../app/lib/closing-chance";
+import { CLOSE_TEXT_RE, isClosingAix, isBrainClosing, closingVerdictOf, graspGapsOf, closingSummaryOf, closingByReplySceneOf, CLOSING_GRASP_FIELDS, type ClosingRow } from "../app/lib/closing-chance";
+import { resolveReplyScene } from "../app/lib/reply-scene";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 
@@ -38,6 +39,10 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
       // 申込の AIX の下の形（push＝後押し／confirm＝確定／format＝申込書）。staff_aix の aix_type には下の形が無い＝aix_usage_logs の app_sub_mode で見る（60日の申込の AIX は format 42・push 2）
       sb.from("aix_usage_logs").select("created_at, aix_type, app_sub_mode").eq("conversation_id", c).eq("aix_type", "application_push").gte("created_at", lo).lt("created_at", hi).limit(500),
     ]);
+    // 2026-11-29 作業員A（統括役の頼み・L の洗い出し）: Supabase は1回に1,000行までしか返さない（limit を大きくしても1,000で切れる）。
+    //   11/29 の60日の数え: 1会話の通 最大362・判断の記録 最大134・申込の AIX 最大3＝今は切れない。見張りの番（1,710）は readWatchTurns が1,000行ずつ読む。
+    //   1会話で1,000行に届いたら切れている＝黙って数えず、知らせる（その時は L の fetchAllRows に替える）
+    for (const [nm, q] of [["messages", mq], ["brain_decision_logs", bq], ["aix_usage_logs", uq]] as const) if ((q.data ?? []).length >= 1000) console.warn(`⚠ ${nm} が1会話で1,000行に届いた（${c.slice(0, 8)}）＝切れている恐れ・fetchAllRows に替える`);
     const subLogs = ((uq.data ?? []) as Array<{ created_at: string; app_sub_mode: string | null }>).map((u) => ({ at: Date.parse(u.created_at), sub: u.app_sub_mode }));
     const subOf = (at: number) => subLogs.filter((u) => Math.abs(u.at - at) <= 10 * 6e4).sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0]?.sub ?? null;
     const ms = ((mq.data ?? []) as Array<Record<string, unknown>>).map((m) => ({ at: Date.parse(String(m.created_at)), sender: String(m.sender), text: String(m.text ?? ""), aix: !!m.is_aix_generated, writer: (m.staff_writer as string | null) ?? null, createdAt: String(m.created_at) }));
@@ -72,7 +77,7 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
       rows.push({
         id: t.id, conv: c.slice(0, 8), at: t.customer_turn_at.slice(0, 16), takeuchiClose, closeHow: aixClose ? `aix:${aixClose.aixKind}` : handClose ? "hand" : null,
         brainClose, brainAct: dec.suggested_reply_mode === "aix" ? dec.suggested_action : dec.suggested_reply_mode, readiness: ar.windowCount ? ar.score : null, level: ar.windowCount ? ar.level : null,
-        verdict: closingVerdictOf(takeuchiClose, brainClose), applied14, gaps: graspGapsOf(dec.digest), wideHits: [...wide],
+        verdict: closingVerdictOf(takeuchiClose, brainClose), applied14, gaps: graspGapsOf(dec.digest), wideHits: [...wide], scene: custText.trim() ? resolveReplyScene({ customerText: custText }).scene : null,
       });
     }
   }
@@ -84,6 +89,8 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
   console.log(`  決めに行った番の統括の材料の欠け: ${CLOSING_GRASP_FIELDS.map((f) => `${f.label} ${s.gapCount[f.key] ?? 0}`).join("・")}`);
   const lv = (v: string) => { const xs = rows.filter((r) => r.verdict === v); const c2: Record<string, number> = {}; for (const r of xs) c2[r.level ?? "—"] = (c2[r.level ?? "—"] ?? 0) + 1; return JSON.stringify(c2); };
   console.log(`  申込予測の度合い: 見逃し ${lv("missed")}・早すぎ ${lv("early")}・両方 ${lv("both")}`);
+  // 2026-11-30 作業員L（#505 土台×場面の表）: 場面ごと（決めに行くの土台の物差しを「全体だけ」から「場面ごと」に）
+  console.log(`  返信の場面ごと（駅ごとは作業員A の audit-closing-by-scene）: ${closingByReplySceneOf(rows).map((x) => `${x.scene} ${x.n}（決めに行った ${x.takeuchiClose}・両方 ${x.both}・見逃し ${x.missed}・早すぎ ${x.early}・主 ${x.closeRate ?? "—"}%）`).join("／")}`);
   // --candidates: APPLY_READINESS_WIDE の試験の問題の候補＝見逃しの番のうち、7日の窓の外に見積書・内覧の希望・割引の合図がある番（申込以降は上で外している）
   if (process.argv.includes("--candidates")) {
     const WIDE_KEYS = new Set(["estimate_sent", "cust_viewing_req", "discount_told"]);

@@ -100,6 +100,18 @@ export function parseOverduePromisesDigest(op: unknown): OverduePromisesRec | nu
   const m = String(op ?? "").match(/^(\d+)\|([a-z_+]*)\|([01])$/);
   return m ? { n: Number(m[1]), kinds: m[2] ? m[2].split("+") : [], fulfil: m[3] === "1" } : null;
 }
+/**
+ * 2026-12-04 作業員L 2代目（台帳 #952・統括役の頼み）: 判断の記録の digest から「期日超えの約束を統括に渡した」印を取り出す（物差し用・純関数）。
+ *   鍵は 11/25 に op → odp に替えた（op は返信の書き出しと同じ鍵で上書きされていた）。それより前の番は odp が無く、渡っていても「渡っていない」に数えていた
+ *   （#952 の「期限が文の言葉の探す約束が統括に渡らなかった1番」＝11/24 の番の op が「1|pickup|0」＝本当は渡っていた）。
+ *   odp を先に・無ければ op が期日超えの形（n|種類|0/1）の時だけ（返信の書き出しの字は形が違うので拾わない）。判断・本番の動きは変えない＝スイッチなし
+ */
+export function overdueDigestOf(digest: Record<string, unknown> | null | undefined): string | null {
+  const d = digest ?? {};
+  if (typeof d.odp === "string" && parseOverduePromisesDigest(d.odp)) return d.odp;
+  if (typeof d.op === "string" && parseOverduePromisesDigest(d.op)) return d.op;
+  return null;
+}
 
 /**
  * 物差し（読むだけ・作業員A の統括の受け持ち表の「使う・反映する」の列）: 判断の記録の op を集めて、期日超えの約束を渡した番のうち、その番の一手が約束を果たす一手だった割合。

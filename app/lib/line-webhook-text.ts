@@ -37,6 +37,9 @@ import { hasStrengthSignal } from "@/app/lib/requirement-strength";
 import { walkMinutesInText } from "@/app/lib/walk-minutes-text";
 // 2026-09-18 竹内（💋chibi💋 事例）: うちのテンプレートが埋まって返ってきたかは決定論で確定させる（LLM に聞かない）
 import { isFilledSumoraForm, CONDITION_FORMAT_TEMPLATE } from "@/app/lib/condition-format";
+import { keepFormAreaRaw, keepFormAreaNote } from "@/app/lib/form-area-raw";
+import { analyzeSumoraForm as analyzeSumoraFormForArea } from "@/app/lib/condition-format";
+import { areaRangeForWrite } from "@/app/lib/form-area-raw";
 import { occupantsFromText } from "@/app/lib/co-resident";
 // 2026-09-29 お客様の要望を 設備／NG／その他 の欄に節ごとに振り分ける（純関数）
 import { routeConditionText, formOtherWants, initialCostLimitFromText } from "@/app/lib/customer-wants";
@@ -260,7 +263,7 @@ async function resolvePropertyReference(
   //   お客様が引用した返信 277通（60日）が1件も物件に結び付かず、customer_reaction（興味あり）が全行空だった
   const { data: props, error: propsErr } = await db
     .from("sent_properties")
-    .select("id, property_name, room_no, image_url, property_url, pickup_id")
+    .select("id, property_name, room_no, image_url, property_url, pickup_id, rent")
     .eq("conversation_id", convId)
     .order("sent_at", { ascending: false })
     .limit(20);
@@ -315,6 +318,11 @@ async function resolvePropertyReference(
         const { data: pkRow } = await db.from("property_pickups").select("property_name, room_no, summary_text").eq("id", (hit as { pickup_id: string }).pickup_id).maybeSingle();
         const alt = hp.quotedTextForHook(pkRow?.property_name ?? hit.property_name, pkRow?.room_no ?? hit.room_no, pkRow?.summary_text ?? null);
         if (alt) hookQ = alt;
+      } else if (hp.isImageOnlyQuote(qText) && !(hit as { pickup_id?: string | null }).pickup_id && await (async () => { try { const ss = await import("@/app/lib/switch-stage"); return ss.runWithSwitchStage(await ss.loadSwitchStageCtx(convId), () => hp.sentHookImageNameRentOn()); } catch { return hp.sentHookImageNameRentOn(); } })()) {
+        // 2026-11-29 作業員A（#870）: 段は会話 id で読む（pct の段で会話ごとに分かれる・off と all は今と同じ）
+        // 2026-11-29 作業員A（#793 (b)・SENT_HOOK_IMAGE_NAME_RENT 既定 off）: 資料の無い行は、行の物件名・号室・家賃（読めた物だけ）を引用先の文の代わりに。名前と号室が無ければ作らない
+        const alt = hp.quotedTextFromSentRow(hit.property_name, hit.room_no, (hit as { rent?: number | string | null }).rent ?? null);
+        if (alt) { hookQ = alt; console.log(JSON.stringify({ tag: "webhook:hook-name-rent", convId })); }
       }
       const points = hp.hookPointsOf(hookQ, replyText);
       if (points.length) {
@@ -1230,6 +1238,12 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
     raw_format_text: text,
     updated_at: new Date().toISOString(),
   };
+  // 2026-12-02 作業員D（統括役の決め「なども」案A・FORM_AREA_RAW_KEEP 既定 off）: 埋まったフォームの⑤は元の言葉のまま desired_area に（app/lib/form-area-raw.ts）
+  if (deterministicForm) keepFormAreaRaw(parsed, text);
+  // 2026-12-05 作業員L 2代目（竹内さんの方針 12/05 昼「範囲を読み取って条件欄に入れる」・FORM_AREA_NOTE 既定 off）: 言い方のあるエリアは、
+  //   （範囲は作業員D の areaSearchRange＝条件の段の読み＋書いてある駅・区の1つ・12/05）
+  //   拡張が読む desired_area に条件の段が読んだ範囲（駅・区）を、意味（「京橋行きやすいエリア（乗り換え無しの電車15分）」）は desired_area_note に
+  const areaNoteKept = deterministicForm && keepFormAreaNote(parsed, text, undefined, (ft) => areaRangeForWrite(analyzeSumoraFormForArea(ft).values.area));
   // 正式フォーマット用フィールド（全条件フィールド + additional_conditions リセット）
   // 新規顧客INSERT・売上番長通知にも使用する
   // 2026-09-27: 正式フォーマットでも「7畳以上」は面積の下限に（家賃の決まりはカジュアル更新だけ＝フォームの家賃欄はそのまま）
@@ -1244,9 +1258,11 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
     if (occ) baseFields.occupants = occ.count;
   }
   const parsedFields: Record<string, unknown> = { ...baseFields };
-  for (const f of ["move_in_time", "rent_min", "rent_max", "desired_area", "walk_minutes", "commute_station", "commute_minutes", "floor_plan", "initial_cost_limit", "building_age", "floor_area_min", "preferences", "ng_points", "other_requests"]) {
+  for (const f of ["move_in_time", "rent_min", "rent_max", "desired_area", "desired_area_note", "desired_area_note_fp", "walk_minutes", "commute_station", "commute_minutes", "floor_plan", "initial_cost_limit", "building_age", "floor_area_min", "preferences", "ng_points", "other_requests"]) {
     if (parsed[f] !== null && parsed[f] !== undefined) parsedFields[f] = parsed[f];
   }
+  // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: 範囲を書いた時だけ、拡張が先に使う area_mode を範囲に合わせる（駅の範囲は station・区だけは ward）
+  if (areaNoteKept && (parsed.area_mode === "station" || parsed.area_mode === "ward")) parsedFields.area_mode = parsed.area_mode;
   // 正式フォーマット受信時は新着要望バナーに通知エントリを追加（スタッフへの物件検索通知）
   // ※ null クリアではなく "format" パターンエントリを書き込み → フロントがバナー表示
   if (isFormalFormat) {
@@ -1701,6 +1717,16 @@ ${customerText.slice(0, 600)}
     if (g.notes.length) console.log(JSON.stringify({ tag: "P4:condition-guards", convId, notes: g.notes }));
   }
 
+  // 2026-12-05 作業員A（P4_AREA_OWN_WORDS 既定 off・竹内さん 12/05 最優先）: 抜き出した希望エリアの地名がお客様のこの発言の字に無い（前のスタッフの物件の文の地名を読んだ）時は希望エリアを書き換えない（off の間はログだけ）
+  if (extracted.desired_area) {
+    const aow = await import("@/app/lib/area-own-words");
+    const v = aow.areaInOwnWords(extracted.desired_area as string, customerText, (existingPcRec?.desired_area ?? null) as string | null);
+    if (!v.ok) {
+      const on = await aow.p4AreaOwnWordsOnFor(convId);
+      console.log(JSON.stringify({ tag: "P4:area-own-words", convId, on, cores: v.cores.length }));
+      if (on) delete (extracted as Record<string, unknown>).desired_area;
+    }
+  }
   // desired_area: インテント分類してマージ（「〜区もお願い」等の追加要求で既存エリアを上書きしない）
   if (extracted.desired_area && existingPcRec?.desired_area) {
     const existingArea = (existingPcRec.desired_area ?? "") as string;

@@ -73,5 +73,39 @@ console.log("── トーク一覧の並び（新着のあるお客様を新着
   t("元の配列は変えない", list.map((x) => x.key).join("") === "abcd");
 }
 
+
+console.log("── ⑤' NEW_ARRIVAL_SENT_ROOM_ONLY（2026-12-06・こちらが前に送った同じ部屋だけ外す・物件確認した は外す元にしない）");
+{
+  const prev = process.env.NEW_ARRIVAL_SENT_ROOM_ONLY;
+  const g = globalThis as { __switchStagedOn?: unknown };
+  const prevG = g.__switchStagedOn;
+  delete g.__switchStagedOn; // 段の表を読まず env だけで決める（画面と同じ口）
+  const r1002 = row({ id: 101, property_name: "テスト難波レジデンス", room_no: "1002" });
+  const checkBlank = [{ property_name: "テスト難波レジデンス", room_no: "", channel: "check", source: "aix:property_check_result" }];
+  const checkSame = [{ property_name: "テスト難波レジデンス", room_no: "1002", channel: "check", source: "aix:property_check_result" }];
+  const ourSame = [{ property_name: "テスト難波レジデンス", room_no: "1002", channel: "pickup", source: "aix:property_send" }];
+  const ourSame0 = [{ property_name: "テスト難波レジデンス", room_no: "01002", channel: "pickup", source: "vision" }];
+  const ourOther = [{ property_name: "テスト難波レジデンス", room_no: "505", channel: "pickup", source: "aix:property_send" }];
+  const ourNoRoom = [{ property_name: "テスト難波レジデンス", room_no: null, channel: "pickup", source: "vision" }];
+
+  delete process.env.NEW_ARRIVAL_SENT_ROOM_ONLY;
+  t("off: 今まで通り 物件確認した（号室が空）の同じ建物で外す", !isNewArrival(r1002, checkBlank, NOW));
+  t("off: summarize も今まで通り 0件", summarizeNewArrivals([r1002], checkBlank, NOW).count === 0);
+
+  process.env.NEW_ARRIVAL_SENT_ROOM_ONLY = "on";
+  t("★ on: 物件確認した（号室が空）だけ → 新着のまま（12/06 3d2b1f6a の形）", isNewArrival(r1002, checkBlank, NOW));
+  t("★ on: 物件確認した が同じ号室でも外す元にしない", isNewArrival(r1002, checkSame, NOW));
+  t("★ on: こちらが前に送った同じ部屋 → 外す", !isNewArrival(r1002, ourSame, NOW));
+  t("on: 号室の頭の 0 は同じ部屋（送付済みの線と同じ）", !isNewArrival(r1002, ourSame0, NOW));
+  t("on: 同じ建物の別の部屋 → 新着のまま", isNewArrival(r1002, ourOther, NOW));
+  t("on: 送った側の号室が読めない → 外さない（迷ったら新着のまま）", isNewArrival(r1002, ourNoRoom, NOW));
+  t("on: 新着の側に号室が無く名前の末尾に号室 → 名前で読む", !isNewArrival(row({ id: 102, property_name: "テスト難波レジデンス 1002号室", room_no: null }), ourSame, NOW));
+  t("on: 新着の側の号室が読めない → 外さない", isNewArrival(row({ id: 103, property_name: "テスト難波レジデンス", room_no: null }), ourSame, NOW));
+  t("on: summarize は同じ部屋だけ数えない", summarizeNewArrivals([r1002, row({ id: 104, property_name: "テスト難波レジデンス", room_no: "505" })], [...checkBlank, ...ourOther], NOW).ids.join(",") === "101");
+  t("on: 他の決まり（未読・通す）は変わらない", !isNewArrival({ ...r1002, seen_at: at("2026-09-25T12:00:00") }, checkBlank, NOW));
+
+  if (prev === undefined) delete process.env.NEW_ARRIVAL_SENT_ROOM_ONLY; else process.env.NEW_ARRIVAL_SENT_ROOM_ONLY = prev;
+  if (prevG !== undefined) g.__switchStagedOn = prevG;
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

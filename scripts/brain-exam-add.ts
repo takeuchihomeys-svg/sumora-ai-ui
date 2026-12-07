@@ -20,6 +20,7 @@
 //        --accept=返信,AIX:zenryoku_support --must-not=2段:pickup,AIX:物件 --ask="もう少し探して|reply|新着を随時確認し出次第お送りする" \
 //        [--ask=…] [--ng="…"] [--tags=謝罪] --why="竹内さんがそうした理由（会話から言える事だけ）"
 //   accept / must-not の符号は scripts/lib/brain-exam-score.ts の先頭（返信・2段:<種類>・なし・AIX:<action>[/<ピッカー>]・AIX:物件）。
+import { ledgerTableAllowed } from "./lib/exam-ledger-floor";
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { cutBeforeApplicationMaterial, applicationMaterialReason } from "../app/lib/test-pii-guard";
@@ -41,6 +42,7 @@ import { rollbackPcToTurn, type PcAsOf, type PcHist } from "./lib/brain-exam-pc"
 import { publishProblems, readSharedProblem, sharedProblemsEnabled, SHARED_PROBLEMS_DIR } from "./lib/exam-problems-store";
 import { ensureLedger, nextIdNumber, withSpec, writeLedger } from "./lib/exam-id-ledger";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { sceneSliceOf } from "./lib/exam-after-ours";
 
 /** 2026-11-07 統括役: 番号は spec と使った id の控えの両方の最大＋1（外した id を別の番に使い回さない・exam-id-ledger） */
 function nextNumber(spec: ExamSpec[]): number { try { return nextIdNumber(spec, ensureLedger(examCacheRoot(), process.cwd(), spec)); } catch { return nextIdNumber(spec, null); } }
@@ -53,6 +55,8 @@ export const PROBLEMS_FILE = `${EXAM_DIR}/problems.json`;
 export type ExamAsk = { q: string; route: "reply" | "promise" | "aix" | "none"; point: string; /** 10/09: 他にも正解の答え方（例 q038 物件オススメの AIX が第一・探す約束も可） */ routes?: Array<"reply" | "promise" | "aix" | "none">; /** 2026-11-11 答え方が2つ以上の時「どれで扱っても正解」と判定役に書く（書き方だけ・brain-exam.routeText） */ anyRoute?: boolean; /** 2026-10-23 お客様の一番の問い（無ければ1つ目を主な依頼とみなす・重みの点で他の依頼の2倍） */ main?: boolean };
 export type ExamSpec = {
   id: string; type: string; tags?: string[]; source: string; conv: string; at: string;
+  /** 2026-11-28 作業員L（台帳 #861）: 「こちらの通の後」の番（最後のお客様の通の後にこちらの通があり、お客様の返事が無いまま at になった番）。true の時だけ後ろのこちらの通も場面に残す */
+  afterOurs?: boolean;
   accept: string[]; mustNot?: string[]; asks?: ExamAsk[]; ng?: string[]; why: string; addedAt?: string; addedBy?: string;
   /** 決まりが入ったら正解が変わる番（10/08: 出し切り＝search-exhausted が入ったら全力サポートだけ。brain-exam.ts の acceptOf） */
   acceptWhen?: { searchExhausted?: string[]; /** 10/09: 全力サポートが正解の時の依頼（答え方は aix＝AIX の文で応える） */ searchExhaustedAsks?: ExamAsk[]; note?: string };
@@ -120,6 +124,8 @@ async function ledgerSnapshot(conv: string, pcId: string | null, at: string, mas
   const out: Record<string, LedgerRow[]> = {};
   for (const [t, c] of Object.entries(LEDGER_TABLES)) {
     if (t === "sent_image_properties" && !examLedgerSipOn()) continue; // 既定 off（今までの問題の写しを変えない）
+    // 2026-11-29 作業員L（統括役の決め）: 行動台帳 sent_facts は 9/14 より前の番に写さない（前の行は後から埋めた物・scripts/lib/exam-ledger-floor.ts・EXAM_SENT_FACTS_FLOOR=off で戻す）
+    if (!ledgerTableAllowed(t, at)) { console.log(`  台帳 ${t}: 9/14 より前の番なので写さない（後から埋めた行）`); continue; }
     // 2026-11-21 作業員H: 送った資料の読みは、後から足した行（source=aix_log:*）で他の行が上限から押し出されないよう多めに読んで選ぶ（scripts/lib/exam-ledger-sip.ts）
     const sipPick = t === "sent_image_properties";
     let q = sb.from(t).select("*").lte(c.time, at).order(c.time, { ascending: false }).limit(sipPick ? c.limit * 3 : c.limit);
@@ -162,16 +168,17 @@ type Msg = { id: number | string; sender: string; text: string | null; created_a
 /** 1問の会話を作る。作れない時は理由（文字列）を返す */
 export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string> {
   if (isTestConversation(spec.conv)) return "テスト・社内の会話";
-  { const why = turnApplicationReason(await loadTurnApplicationRecords(sb, spec.conv), spec.at); if (why) return `申込の門: ${why}`; }
+  { const why = turnApplicationReason(await loadTurnApplicationRecords(sb, spec.conv), spec.at, { allowAfterReject: true }); if (why) return `申込の門: ${why}`; /* 2026-12-02 作業員C: 審査の否決の後の切り替えの番は通す（竹内さんの決め・狭い通し道） */ }
   const { data: conv } = await sb.from("conversations").select("customer_name, property_customer_id").eq("id", spec.conv).maybeSingle();
   const { data } = await sb.from("messages").select("id, sender, text, created_at, is_aix_generated, staff_writer, line_message_id, quoted_message_id, image_url").eq("conversation_id", spec.conv).lte("created_at", spec.at).order("created_at", { ascending: false }).limit(60);
   const msgs = ((data ?? []) as Msg[]).reverse();
-  let end = msgs.length - 1; while (end >= 0 && msgs[end].sender !== "customer") end--;
-  if (end < 0) return "お客様の通が無い";
-  let start = end; while (start - 1 >= 0 && msgs[start - 1].sender === "customer") start--;
-  let ctx = msgs.slice(Math.max(0, start - 29), start);
-  const cust = msgs.slice(start, end + 1);
-  const cut = cutBeforeApplicationMaterial([...ctx, ...cust]);
+  // 2026-11-28 作業員L（台帳 #861）: 切り出しは scripts/lib/exam-after-ours.ts の sceneSliceOf（印 afterOurs の無い問題は今までと同じ・tail は空）
+  const sl = sceneSliceOf(msgs, !!spec.afterOurs);
+  if (typeof sl === "string") return sl;
+  let ctx = sl.ctx;
+  const cust = sl.cust, tail = sl.tail;
+  if (tail.length && cutBeforeApplicationMaterial(tail).cutAt !== null) return "申込の書類・個人の値がこちらの後の通に入っている";
+  const cut = cutBeforeApplicationMaterial([...ctx, ...cust, ...tail]);
   if (cut.cutAt !== null) {
     // 審査落ちで切り替えた後の番（対象）だけは、切り替え（否決の連絡）より後の通だけで場面を作る（test_protocol 6・設計知見 cd3f3974 の追記）
     const all = [...ctx, ...cust];
@@ -188,7 +195,12 @@ export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string
   ].sort((a, b) => a - b);
   if (postStarts.length) {
     const last = postStarts[postStarts.length - 1];
-    if (!msgs.some((m) => STAFF_FAIL_RE.test(m.text ?? "") && ms(m.created_at) > last)) return "申込以降の番";
+    if (!msgs.some((m) => STAFF_FAIL_RE.test(m.text ?? "") && ms(m.created_at) > last)) {
+      // 2026-12-02 作業員C（969f0162）: 読んだ通は番の前の 60通だけ＝否決の知らせがそれより前（申込から1か月以上の切り替え）だと見つからず外していた。
+      //   押下・申込のフォームの後・番までのこちらの通を DB で引き直す（否決・審査 の語で絞る軽い読み）
+      const { data: fr } = await sb.from("messages").select("text, created_at").eq("conversation_id", spec.conv).neq("sender", "customer").gt("created_at", new Date(last).toISOString()).lte("created_at", spec.at).or("text.ilike.%否決%,text.ilike.%審査%").limit(50);
+      if (!((fr ?? []) as Array<{ text: string | null }>).some((m) => STAFF_FAIL_RE.test(m.text ?? ""))) return "申込以降の番";
+    }
   }
   const name = (conv?.customer_name as string | null) ?? null;
   // こちらの文の呼び名は番の後の竹内さんの文も含めて集める（正解の文の伏せにも使う）
@@ -202,15 +214,18 @@ export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string
   //   旧は引用した通と引用された通が両方とも場面の中にある時だけ写し、3週間前の資料を引用した「こちらの初期費用は」でどの物件か分からなかった（本番のブレインは読めていた）。
   //   こちらの画像の通だけ（お客様の画像は書類の恐れ）・最大3通・場面の頭に時刻の順で足す。戻す EXAM_OLD_QUOTE_COPY=off
   if ((process.env.EXAM_OLD_QUOTE_COPY ?? "").trim().toLowerCase() !== "off") {
-    const inScene = new Set([...ctx, ...cust].map((m) => m.line_message_id).filter(Boolean));
-    const want = [...new Set([...ctx, ...cust].map((m) => m.quoted_message_id).filter((x): x is string => !!x && !inScene.has(x)))].slice(0, 3);
+    const inScene = new Set([...ctx, ...cust, ...tail].map((m) => m.line_message_id).filter(Boolean));
+    const want = [...new Set([...ctx, ...cust, ...tail].map((m) => m.quoted_message_id).filter((x): x is string => !!x && !inScene.has(x)))].slice(0, 3);
     if (want.length) {
       const { data: qd } = await sb.from("messages").select("id, sender, text, created_at, is_aix_generated, staff_writer, line_message_id, quoted_message_id, image_url").eq("conversation_id", spec.conv).in("line_message_id", want);
-      const olds = ((qd ?? []) as Msg[]).filter((m) => m.sender !== "customer" && !!m.image_url && ms(m.created_at) < ms(ctx[0]?.created_at ?? cust[0].created_at)).sort((a, b) => ms(a.created_at) - ms(b.created_at));
+      // 2026-12-01 作業員C（q083 の取り違えの元）: 引用の先がこちらの文字の通（2週前の🌟オススメの文）の時も写す。旧は画像の通だけで、q083「ここまだありますか？」の
+      //   引用先（LOCHAS豊中稲津町の🌟の文）が写しに無く、ブレインは直前に送ったルッソ豊中蛍池を指していた（答案 15行とも）。こちらの通だけ（お客様の通は書類の恐れ）。戻す EXAM_OLD_QUOTE_TEXT=off
+      const quoteText = (process.env.EXAM_OLD_QUOTE_TEXT ?? "").trim().toLowerCase() !== "off";
+      const olds = ((qd ?? []) as Msg[]).filter((m) => m.sender !== "customer" && (!!m.image_url || (quoteText && !!(m.text ?? "").trim())) && ms(m.created_at) < ms(ctx[0]?.created_at ?? cust[0].created_at)).sort((a, b) => ms(a.created_at) - ms(b.created_at));
       if (olds.length) ctx = [...olds, ...ctx];
     }
   }
-  const sceneMsgs = [...ctx, ...cust];
+  const sceneMsgs = [...ctx, ...cust, ...tail];
   const quotedIds = new Set(sceneMsgs.map((m) => m.quoted_message_id).filter((x): x is string => !!x && sceneMsgs.some((o) => o.line_message_id === x)));
   const context: ExamMsg[] = sceneMsgs.map((m) => ({
     s: m.sender === "customer" ? "customer" : "staff", t: mask(m.text) || "[画像]", aix: !!m.is_aix_generated, ago: Math.round((at - ms(m.created_at)) / 60_000),
@@ -279,7 +294,7 @@ async function rebuild(only: string[] = []) {
     if (only.length && !only.includes(s.id)) { const p = prev.get(s.id); if (p) out.push(p); continue; }
     const sp = useShared ? readSharedProblem<ExamProblem>(s as unknown as Record<string, unknown>) : null;
     // 共有の置き場の問題も門に通す（前に作った問題は門を通っていない）
-    if (sp) { const why = turnApplicationReason(await loadTurnApplicationRecords(sb, s.conv), s.at); if (why) { skipped.push(`${s.id}（${s.type}）: 申込の門: ${why}`); gateOut.push({ id: s.id, reason: why }); continue; } out.push(sp); fromShared++; continue; }
+    if (sp) { const why = turnApplicationReason(await loadTurnApplicationRecords(sb, s.conv), s.at, { allowAfterReject: true }); if (why) { skipped.push(`${s.id}（${s.type}）: 申込の門: ${why}`); gateOut.push({ id: s.id, reason: why }); continue; } out.push(sp); fromShared++; continue; }
     const r = await buildProblem(s);
     if (typeof r === "string") { skipped.push(`${s.id}（${s.type}）: ${r}`); if (r.startsWith("申込の門: ")) gateOut.push({ id: s.id, reason: r.slice(6) }); continue; }
     out.push(r);

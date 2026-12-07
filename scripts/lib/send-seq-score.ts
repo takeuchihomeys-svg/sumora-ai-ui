@@ -101,7 +101,8 @@ export function sendSeqSummary(rows: SeqRow[], pct: (a: number, b: number) => st
  *   係は EXAM_SEQ_SCORE=on の時だけ使う（既定 off）。
  */
 export function examSeqScoreOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.EXAM_SEQ_SCORE ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員L（統括役の決め・竹内さんの決まり「記録だけは試験しない」11/04〜07・built_off の仕分け 1）: 記録・数えだけ＝既定 on（=off で止まる）
+  return (env.EXAM_SEQ_SCORE ?? "").trim().toLowerCase() !== "off";
 }
 export type SeqRowForWorse = { id: string; error?: unknown; brain?: SeqBrain };
 export function seqRegressions(cur: ReadonlyArray<SeqRowForWorse>, base: ReadonlyArray<SeqRowForWorse>, ids: ReadonlyArray<string>, wantOf: (id: string) => string | null): Array<{ id: string; want: string; from: string; to: string; why: string }> {

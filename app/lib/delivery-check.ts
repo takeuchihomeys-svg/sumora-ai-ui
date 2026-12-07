@@ -8,6 +8,7 @@
 //   書き手の段は generate-reply の tpoGuidanceNote と同じ物を同じ関数で作る（既定のスイッチ: COMPOSE_SENTENCE_PLAN は既定 on・COMPOSE_CONDUCTOR・BRAIN_COMPOSE_BLUEPRINT は既定 off）。
 // 届かない理由の分け（統括役 11/13）: a＝欄そのものが無い／b＝欄はあるが渡す配線が無い／c＝渡しているが書き手の指示文で使われていない／d＝スイッチが off。
 import { buildTurnContract, renderTurnContractNote } from "./turn-contract";
+import { composeDecidedOn } from "./compose-decided";
 import { buildSentencePlan, readComposeContext, readSevenFields, readTurnUnderstanding, sentencePlanNote, latentKindOf } from "./compose-sentence-plan";
 
 export type Stage = "brain" | "compose" | "writer" | "aix1" | "aix2";
@@ -20,6 +21,8 @@ export type DeliveryField = {
   wiring: Record<Exclude<Stage, "brain">, true | Why>;
   /** 届かない所の中身（なぜ） */
   why: string;
+  /** 2026-11-29 作業員L: 今のスイッチで変わる配線（静的の wiring の上に重ねる）。COMPOSE_DECIDED は 11/15 から既定 on なのに静的に d と書いていた＝届いた番を「スイッチ off」と数えていた */
+  liveWiring?: () => Partial<Record<Exclude<Stage, "brain">, true | Why>>;
 };
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -38,6 +41,7 @@ export const DELIVERY_FIELDS: readonly DeliveryField[] = [
   { key: "asks", label: "依頼ごとの道と答え", value: (m) => { const a = asks(m)[0]; return a ? str(a.quote, 30) : null; },
     wiring: { compose: true, writer: true, aix1: "b", aix2: true }, why: "本質の帯で書き手に届く・2通目はこの AIX で受ける依頼だけ（buildBrainBundleNote）" },
   { key: "fact_source", label: "答えに使う事実の出所（会話・資料・会社の事実）", value: (m) => { const a = asks(m).find((x) => FACT_BASES.has(String(x.basis)) && str(x.answer)); return a ? BASIS_JA[String(a.basis)] : null; },
+    liveWiring: () => (composeDecidedOn() ? { compose: true, writer: true } : {}),
     wiring: { compose: "d", writer: "d", aix1: "b", aix2: "d" }, why: "（2通目は AIX_SECOND_DECIDED=on の時だけ・11/21）答えの値は本質の帯に出る。出所（basis）は COMPOSE_DECIDED=on の時だけ帯の依頼の行の後ろに［出所: …］で付く（既定 off・11/21 の確かめで c→d に直した）" },
   { key: "our_side", label: "こちら側の状態（もう送った・約束した・確かめ済み）", value: (m) => { const t = str(m.our_side_note, 400); return t ? t.split("\n").map((x) => x.trim()).filter(Boolean)[0] ?? null : null; },
     wiring: { compose: true, writer: true, aix1: "b", aix2: "d" }, why: "（2通目は AIX_SECOND_DECIDED=on の時だけ・SITUATION_WRITER_NOTE_AIX が on なら重なるので外す・11/21）設計図の注記で書き手に届く（11/21 から OUR_SIDE_TO_COMPOSE 既定 on・=off で止まる）。AIX の統括・2通目へは渡す配線が無い" },
@@ -48,9 +52,12 @@ export const DELIVERY_FIELDS: readonly DeliveryField[] = [
   { key: "hooked", label: "刺さった所（送った物件のどの点）", value: (m) => { const u = arr(m.our_send_uptake).map(obj).find((x) => x?.hook === "hooked"); return u ? str(u.point, 20) : null; },
     wiring: { compose: "b", writer: "d", aix1: "b", aix2: "d" }, why: "（書き手へは WRITER_HOOKED_PRESS・2通目へは AIX_SECOND_DECIDED が on の時だけ・11/21）our_send_uptake は判断のブレインの事実の欄（BRAIN_OUR_SEND_UPTAKE 既定 off）で、文の統括へは渡していない（BRAIN_FIELD_ROUTE=other）" },
   { key: "near", label: "近い番の意見（竹内さんの似た番）", value: (m) => str(m.near_opinion, 60),
+    liveWiring: () => (composeDecidedOn() ? { compose: true, writer: true } : {}),
     wiring: { compose: "d", writer: "d", aix1: "b", aix2: "b" }, why: "近い番の意見（型と一手の要約）は COMPOSE_DECIDED=on の時だけ文の統括の注記に出る（HANDOFF_FIELDS の near_opinion・既定 off・11/21 の確かめで b→d に直した）" },
   { key: "aim", label: "目的と中期（この番の目的・次の2〜3番の狙い）", value: (m) => { const t = obj(m.turn_aims); return str(t?.turnAim, 30) ?? str(t?.midAim, 40); },
-    wiring: { compose: "d", writer: "d", aix1: "b", aix2: "b" }, why: "BRAIN_TURN_AIMS・TURN_AIMS_AFTER が既定 off。on でも Handoff 経由で構成のブレイン（BRAIN_COMPOSE_BLUEPRINT 既定 off）にしか行かない" },
+    // 2026-12-06 作業員A（統括役の頼み・連携の切れ目の1位 #796 の棚卸し）: 2通目への配線は #827 の AIX_BRAIN_READ_CARD（目的・中期・仕込みの札・既定 off）に既にある。
+    //   AIX の番は目的と中期が meta に残らない（TURN_AIMS_AFTER は返信の番だけ・AIX の番は AIMS_AFTER_AIX_TOO 既定 off）＝札の側で turnAimsForAixCard が作る。b（配線なし）→ d（スイッチが off）に直した
+    wiring: { compose: "d", writer: "d", aix1: "b", aix2: "d" }, why: "BRAIN_TURN_AIMS・TURN_AIMS_AFTER が既定 off。on でも Handoff 経由で構成のブレイン（BRAIN_COMPOSE_BLUEPRINT 既定 off）にしか行かない。AIX の2通目へは AIX_BRAIN_READ_CARD=on の時だけ（#827・札の目的・次の2〜3番の狙い）" },
 ];
 
 const squash = (s: string) => s.normalize("NFKC").replace(/[\s、。・「」（）()／/：:→＝]/g, "");
@@ -67,10 +74,11 @@ export function deliveryOfTurn(meta: Record<string, unknown>): Record<string, Re
   const out: Record<string, Record<Stage, "ok" | "no_value" | Why>> = {};
   for (const f of DELIVERY_FIELDS) {
     const v = f.value(meta);
+    const wiring = { ...f.wiring, ...(f.liveWiring?.() ?? {}) };
     const row = { brain: v ? "ok" : "no_value" } as Record<Stage, "ok" | "no_value" | Why>;
     for (const st of ["compose", "writer", "aix1", "aix2"] as const) {
       if (!v) { row[st] = "no_value"; continue; }
-      const w = f.wiring[st];
+      const w = wiring[st];
       if (w !== true) { row[st] = w; continue; }
       if (st === "compose" || st === "writer") row[st] = squash(notes[st]).includes(squash(v).slice(0, 12)) ? "ok" : "c";
       else row[st] = "ok";

@@ -399,6 +399,10 @@
     {
       "path": "/api/cron/rag-watch-daily",
       "schedule": "25 20 * * *"
+    },
+    {
+      "path": "/api/cron/brain-shadow-score",
+      "schedule": "35 21 * * *"
     }
   ]
 }

@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import { loadConditionTiers, switchStageCtxForCustomer } from "@/app/lib/condition-tiers-server";
+import { enterSwitchStage } from "@/app/lib/switch-stage";
+import { ngPointsForSearch, type NgRow } from "@/app/lib/ng-points-grounding-server";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
 import { recordConditionHistory, conditionSourceTag } from "@/app/lib/condition-history";
 import { itemizeWants, type WantsCustomerLike } from "@/app/lib/customer-wants";
 import { searchRentMinOf, type CustomerLike } from "@/app/lib/property-brain";
 import { CLEAR_MANUAL_UPDATE_DAYS } from "@/app/lib/search-update-days";
 import { FOCUS_TTL_MS } from "@/app/lib/search-focus";
+import { areaModeForApi } from "@/app/lib/area-note-fresh";
 
 // 条件変更履歴の追跡対象フィールド（condition-history.ts の TRACKED と同一）
 const CONDITION_TRACKED_FIELDS = [
@@ -136,6 +141,8 @@ function toListRow(c: PcRow, convMap: Map<string, ConvRow>, focusMap: ReturnType
   o.linked_accounts = linkedAccountsOf(c, acctMap);
   o.search_focus = focusMap.get(c.id) ?? null;
   o.list_view = true; // 一覧の軽い形の印（拡張はお客様を開く時に ?id= で全部を取り直す）
+  // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: 範囲を書いた後に desired_area が変わった行は area_mode を返さない（拡張の自動の補正に任せる・area-note-fresh）
+  if ("area_mode" in o) o.area_mode = areaModeForApi(c as never);
   return o;
 }
 // ?view=list&limit=N: 最新 N 人（updated_at 順）＋会話から物件検索の印の人（N 人の外でも）。各行に list_head=true（拡張は全員が届くまでの仮の表示に使う）
@@ -173,6 +180,11 @@ export async function GET(req: NextRequest) {
   const listView = !singleId && sp.get("view") === "list";
   const headN = listView ? Math.min(LIST_HEAD_MAX, Math.max(0, Math.floor(Number(sp.get("limit")) || 0))) : 0;
   if (listView && headN > 0) return listHead(headN);
+  // 2026-12-03 作業員D: 1人の時だけ段階の入れ物に入る（rollout_overrides の all／yuma を condition_tiers 等に届ける・API_SWITCH_STAGE_ENTRY 既定 off）
+  if (singleId) {
+    const ctx = await switchStageCtxForCustomer(supabase as unknown as SupabaseClient, singleId);
+    if (ctx) enterSwitchStage(ctx);
+  }
   const pcQuery = singleId
     ? supabase.from("property_customers").select("*").eq("id", singleId)
     : supabase.from("property_customers").select(listView ? await listColumns() : "*").order("updated_at", { ascending: false });
@@ -197,6 +209,8 @@ export async function GET(req: NextRequest) {
   }
   const result = data.map((c) => ({
     ...c,
+    // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: 範囲を書いた後に desired_area が変わった行は area_mode を返さない（area-note-fresh）
+    area_mode: areaModeForApi(c as never),
     // 2026-09-29 要望の項目（設備／NG／その他・純関数 customer-wants.itemizeWants）。拡張の popup の条件の表示が読む（検索には入れない）
     want_items: itemizeWants(c as WantsCustomerLike),
     // 2026-10-02 ⑫ 竹内さんの決定: 検索に入れる家賃の下限（書いた下限・無ければ おおよその下限 × 保留の線＝採点で保留になる所より下は探さない）。
@@ -208,6 +222,15 @@ export async function GET(req: NextRequest) {
     linked_accounts: linkedAccountsOf(c, acctMap),
     search_focus: focusMap.get(c.id) ?? null,
   }));
+  // 2026-12-02 作業員D（竹内さん 12/02 昼・物件出しの条件の段）: 1人の時だけ condition_tiers（第一・第二の段＋エリアの駅の一覧）を足す。
+  //   スイッチ PROPERTY_CONDITION_TIERS（既定 off）・今の列は変えない＝古い拡張はこの欄を読まないだけ。一覧（?view=list）では作らない（会話を読むため）
+  if (singleId && result.length === 1) {
+    const ct = await loadConditionTiers(supabase as unknown as SupabaseClient, result[0] as unknown as Parameters<typeof loadConditionTiers>[1]);
+    // 2026-12-05 作業員L 2代目: エリアにサイトごとの駅・区の表記（CONDITION_TIERS_SITES・既定 off＝今と同じ）
+    if (ct) (result[0] as Record<string, unknown>).condition_tiers = await (await import("@/app/lib/condition-tiers-sites")).withTiersSites(supabase as unknown as SupabaseClient, ct);
+    // 2026-12-02 夜 作業員D: NG の欄は芯のある節だけを返す（NG_POINTS_GROUNDED・既定 off・元は ng_points_raw）
+    Object.assign(result[0] as Record<string, unknown>, await ngPointsForSearch(supabase as unknown as SupabaseClient, result[0] as unknown as NgRow));
+  }
   return NextResponse.json(result, {
     headers: { "Cache-Control": "no-store, must-revalidate" },
   });

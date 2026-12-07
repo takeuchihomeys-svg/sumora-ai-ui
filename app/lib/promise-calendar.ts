@@ -302,7 +302,41 @@ const CONFIRM_ANSWERED_BY_ESTIMATE_RE = /募集状況|空室|空き|番手|初�
 //   ②物件名のある「初期費用・割引の確認」の約束は、その物件の「募集に出ていない／別のお部屋」の報告で閉じる（dbe2cf9c）。
 //     報告に物件名が無い・名前が合わない時は閉じない（別の物件の行を閉じない）。物件名の無い御見積書の約束を閉じる今の決まりと同じ向き
 type Env = Record<string, string | undefined>;
-export const promiseCalendarCloseWideOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.PROMISE_CALENDAR_CLOSE_WIDE ?? "").trim().toLowerCase() === "on";
+export const promiseCalendarCloseWideOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.PROMISE_CALENDAR_CLOSE_WIDE ?? "").trim().toLowerCase() !== "off"; // 2026-11-29 作業員L（竹内さん 11/29「全部推奨で」・確認の一覧 【3】）: 既定 on（=off で止まる）
+/**
+ * 2026-12-02 作業員L 2代目（台帳 #69・竹内さんの決め 12/02 昼「見積を約束した後に募集が終わったら、別の部屋の見積として約束を残す」）:
+ *   PROMISE_ESTIMATE_KEEP_ALT=on（既定 off）の時、募集終了・別のお部屋の報告で物件名の無い御見積書の約束を閉じず、見出しを「御見積書送付（別のお部屋）」に付け替えて残す。
+ *   この file は画面の側からも読まれる＝switch-stage を import せず、サーバーで置かれる globalThis.__switchStagedOn の口で段階に読む（口が無い画面は env の =on だけ）
+ */
+type KeepAltStagedFn = (name: string, env: Env, d: { kind: "off" }) => boolean;
+export const promiseEstimateKeepAltOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean => {
+  const g = (globalThis as { __switchStagedOn?: KeepAltStagedFn }).__switchStagedOn;
+  return g ? g("PROMISE_ESTIMATE_KEEP_ALT", env, { kind: "off" }) : (env.PROMISE_ESTIMATE_KEEP_ALT ?? "").trim().toLowerCase() === "on";
+};
+export const ESTIMATE_ALT_HEADLINE = "御見積書送付（別のお部屋）";
+/** 募集終了・別のお部屋の報告で、物件名の無い御見積書の約束か（純関数） */
+function estimateGoneBy(d: { kind: LedgerKind; checkPattern?: string | null }, r: { event_type: string | null; notes: string | null }): boolean {
+  return r.event_type === PROMISE_SPEC.estimate_declared.eventType && d.kind === "confirmation_reported"
+    && (d.checkPattern === "unavailable" || d.checkPattern === "alternative") && !headlineOf(r.notes).includes("（");
+}
+/** 付け替える約束（スイッチ on の時だけ・off は空）: 見出しを「御見積書送付（別のお部屋）」に。見出しに（）が付くので、次の募集終了の報告では閉じない */
+export function planEstimateCarryOver(
+  done: ReadonlyArray<{ kind: LedgerKind; checkPattern?: string | null }>,
+  existingOpen: ReadonlyArray<{ id: number; event_type: string | null; notes: string | null; is_done?: boolean | null }>,
+  env?: Env,
+): Array<{ id: number; notes: string }> {
+  if (!promiseEstimateKeepAltOn(env)) return [];
+  const out: Array<{ id: number; notes: string }> = [];
+  for (const r of existingOpen) {
+    if (r.is_done || !isPromiseMustNotes(r.notes) || out.some((x) => x.id === r.id)) continue;
+    if (!done.some((d) => estimateGoneBy(d, r))) continue;
+    const head = headlineOf(r.notes);
+    // 見出しの頭の【必ず】（と【今日中】は headlineOf が外す）は残し、見出しの言葉だけを替える
+    const word = head.startsWith(PROMISE_MUST_MARK) ? head.slice(PROMISE_MUST_MARK.length) : head;
+    out.push({ id: r.id, notes: word ? String(r.notes).replace(word, ESTIMATE_ALT_HEADLINE) : `${PROMISE_MUST_MARK}${ESTIMATE_ALT_HEADLINE}` });
+  }
+  return out;
+}
 const CONFIRM_SYNONYMS: ReadonlyArray<ReadonlyArray<string>> = [["保証会社", "審査"]];
 const synonymMatch = (a: string, b: string) => CONFIRM_SYNONYMS.some((g) => g.some((x) => a.includes(x)) && g.some((x) => b.includes(x)));
 /** 約束の要件と報告の要件が同じか（相手だけの要件＝管理会社・確認事項は何にでも当たる） */
@@ -377,8 +411,8 @@ export function planPromiseCompletion(
       if (isConfirm && d.kind === "estimate_sent" && (!obj || isConfirmPartyObject(obj) || CONFIRM_ANSWERED_BY_ESTIMATE_RE.test(obj))) ids.add(r.id);
       if (isConfirm && d.kind === "guarantor_explained" && obj && /保証会社|審査/.test(obj)) ids.add(r.id);
       // 募集終了・別のお部屋の報告: 対象の部屋が無くなったので、物件名を持たない御見積書の約束は閉じる
-      if (r.event_type === PROMISE_SPEC.estimate_declared.eventType && d.kind === "confirmation_reported"
-        && (d.checkPattern === "unavailable" || d.checkPattern === "alternative") && !headlineOf(r.notes).includes("（")) ids.add(r.id);
+      //   2026-12-02 作業員L 2代目（#69）: PROMISE_ESTIMATE_KEEP_ALT=on の時は閉じない（planEstimateCarryOver が「別のお部屋」の見積として残す）
+      if (estimateGoneBy(d, r) && !promiseEstimateKeepAltOn(env)) ids.add(r.id);
     }
   }
   return [...ids];

@@ -8,9 +8,11 @@
 //        → on の時は、ほかの失敗と同じく本文を貯めてから 500（署名はまだ確かめられないので、入れ直しの時に確かめる）
 //   自動送信には触らない。off の時は今と1つも変わらない。
 // テスト: app/lib/__tests__/line-webhook-gaps.test.ts
+import { stagedOnGlobal } from "./staged-global";
 type Env = Record<string, string | undefined>;
 export function lineWebhookGapsOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.LINE_WEBHOOK_GAPS ?? "").trim().toLowerCase() === "on";
+  // 2026-12-06 作業員D: 段階で読む（会話の分かる所は会話の入れ物の中で・channel secret の無い所は env／all の段だけ・既定 off）
+  return stagedOnGlobal("LINE_WEBHOOK_GAPS", env);
 }
 const PLACEHOLDER: Record<string, string> = { video: "[動画]", audio: "[音声]", location: "[位置情報]" };
 /** 受け口が知らない種類の通を会話に残す1行（text・image・file・sticker は今ある道で残すので null） */

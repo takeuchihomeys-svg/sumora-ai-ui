@@ -11,6 +11,8 @@
 //   extension_snapshots … kind=request（画面から頼んだ）／result（拡張が撮った）。写真は Blob（推測できない名前・14日で消す）
 // ⚠ 写真・ページの文字・帯の文は DeepSeek（検索の点検の見立て runDiagnosis）に渡さない（お客様の名前が帯に入るため）
 
+import { siteKeyOf } from "./site-key";
+
 export const SNAPSHOT_MAX_IMAGES = 3;
 export const IMAGE_MAX_BYTES = 1200 * 1024;          // 拡張の snapshot-core IMAGE_MAX_BYTES と同じ
 export const TOTAL_IMAGE_MAX_BYTES = 3_000_000;      // Vercel の本文の上限 4.5MB に収める（base64 で 4/3 倍＝4.0MB・拡張の snapshot-core TOTAL_IMAGE_MAX_BYTES と同じ）
@@ -20,7 +22,6 @@ export const RETENTION_DAYS = 14;
 export const HEARTBEAT_STALE_MS = 3 * 60 * 1000;     // 心拍がこれより古い PC は「応答なし」（拡張は1分ごと）
 export const TRIGGERS = ["stall", "pass_deadline", "waiter_timeout", "fill_timeout", "request", "run_end"] as const;
 export type SnapshotTrigger = (typeof TRIGGERS)[number];
-const SITES = new Set(["realpro", "itandi", "reins"]);
 const MODES = new Set(["normal", "staff", "aix", "brain_normal", "brain_staff", "brain_aix"]);
 
 const str = (v: unknown, n: number): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null);
@@ -82,7 +83,43 @@ export type DeviceRow = {
   can_capture: boolean;
   staff_mode: boolean;
   last_seen_at: string;
+  // 2026-12-05 検索をしていないのか・記録を送れていないのかを分ける見張り（拡張が送った時だけ入れる＝送らない古い版は前の値を消さない）
+  last_search_at?: string | null;
+  last_search_site?: string | null;
+  last_audit_sent_at?: string | null;
+  last_audit_result?: string | null;
 };
+
+/** 見張りの4列（心拍に含まれている時だけ upsert に入れる）。列がまだ無い DB では外して上書きし直す */
+export const SEARCH_WATCH_COLUMNS = ["last_search_at", "last_search_site", "last_audit_sent_at", "last_audit_result"] as const;
+
+/**
+ * 2026-12-05 拡張の検索の見張り（統括役: search_audits が 11/21 から0件・検索していないのか記録の道が壊れたのか分からなかった）。
+ *   拡張の心拍に lastSearchAt／lastSearchSite／lastAuditSentAt／lastAuditResult（snake_case でも可）が入っていれば読む。
+ *   時刻はミリ秒の数（他の心拍の時刻と同じ）か ISO の文字。結果は ok／skipped／http_401／timeout のような短い札（英数と _:.- だけ・40字）。
+ *   入っていない項目は返さない（upsert で前の値を null で消さない）
+ */
+export function searchWatchFields(s: Record<string, unknown>): Partial<Pick<DeviceRow, (typeof SEARCH_WATCH_COLUMNS)[number]>> {
+  const pick = (a: string, b: string): unknown => (s[a] !== undefined ? s[a] : s[b]);
+  const time = (v: unknown): string | null | undefined => {
+    if (v === undefined) return undefined;
+    if (typeof v === "string") {
+      const t = Date.parse(v);
+      return Number.isFinite(t) ? isoOrNull(t) : null;
+    }
+    return isoOrNull(v);
+  };
+  const out: Partial<Pick<DeviceRow, (typeof SEARCH_WATCH_COLUMNS)[number]>> = {};
+  const sa = time(pick("last_search_at", "lastSearchAt"));
+  if (sa !== undefined) out.last_search_at = sa;
+  const ss = pick("last_search_site", "lastSearchSite");
+  if (ss !== undefined) { const v = str(ss, 20); out.last_search_site = v ? siteKeyOf(v) : null; }
+  const as = time(pick("last_audit_sent_at", "lastAuditSentAt"));
+  if (as !== undefined) out.last_audit_sent_at = as;
+  const ar = pick("last_audit_result", "lastAuditResult");
+  if (ar !== undefined) { const v = str(ar, 40); out.last_audit_result = v && /^[A-Za-z0-9_:.-]+$/.test(v) ? v : null; }
+  return out;
+}
 
 /** 拡張の心拍（x-snap-state の JSON・snapshot-core heartbeatState と同じ名前）→ extension_devices の1行。読めなければ null */
 export function sanitizeHeartbeat(installId: unknown, raw: unknown, nowMs: number): DeviceRow | null {
@@ -104,6 +141,7 @@ export function sanitizeHeartbeat(installId: unknown, raw: unknown, nowMs: numbe
     can_capture: bool(s.can_capture),
     staff_mode: bool(s.staff_mode),
     last_seen_at: new Date(nowMs).toISOString(),
+    ...searchWatchFields(s),
   };
 }
 
@@ -179,7 +217,7 @@ export function validateResultBody(body: unknown): { ok: true; value: SnapResult
     const isPng = bytes.length > 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
     if ((ct === "image/jpeg" && !isJpeg) || (ct === "image/png" && !isPng)) return { ok: false, error: "写真の中身と種類が合わない" };
     const site = str(o.site, 20);
-    images.push({ site: site && SITES.has(site) ? site : "other", contentType: ct, bytes });
+    images.push({ site: site && siteKeyOf(site) ? siteKeyOf(site)! : "other", contentType: ct, bytes });
   }
   const tabs = (Array.isArray(b.tabs) ? b.tabs : []).slice(0, 6).map((t) => clampJson(t, 6000)).filter((t): t is Record<string, unknown> => !!t);
   const logTail = (Array.isArray(b.log_tail) ? b.log_tail : []).slice(-80).map((l) => {

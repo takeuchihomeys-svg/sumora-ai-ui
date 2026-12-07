@@ -14,6 +14,7 @@
 //   ここで変える候補は3つだけ（同じ 262番の監査で 良くなった/悪くなった）: 費用の問い→御見積書（f7ed2a87・2/1）・気に入った物件のある審査の相談→申込のご案内（1/0）・
 //   内覧の2日以上前の問い→当日のご挨拶を外す（7/0）。試験（brain-exam の地図の組）で悪化0を確かめてから on。
 import type { RouteType } from "./brain-route-type";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 import type { ApplyRouteLocation, RouteNodeId, RouteStep } from "./apply-route-map";
 
 /** 本線の駅の順（apply-route-map の MAIN_ROUTE と同じ・値を import すると apply-route-map と輪になるので写す。同じかはテストで確かめる） */
@@ -21,7 +22,8 @@ export const ROUTE_ORDER: readonly RouteNodeId[] = ["inquiry", "hearing", "picku
 
 type Env = Record<string, string | undefined>;
 export function applyRouteNextByTurnOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.APPLY_ROUTE_NEXT_BY_TURN ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員A（#870・統括役の決め）: 段階で読む（今の答えと同じ: =on→all・=off／無し→off）。試験で3つがそろえば自動で最初の段に上げられる
+  return stagedOn("APPLY_ROUTE_NEXT_BY_TURN", env, STAGE_OFF);
 }
 
 export type RouteNextSignals = {
@@ -58,12 +60,12 @@ export type RouteNextRule = "no_viewing_apply" | "cost_estimate" | "brought_cost
 //   段取りの後のお礼で内覧が2日以上先の番（60日）は 5/5 が受けだけ。前日は q335（前日に当日のご挨拶が正解）があるので今のまま。
 //   スイッチ APPLY_ROUTE_ACK_SETUP_NOT_TODAY（既定 off・APPLY_ROUTE_NEXT_BY_TURN=on の時だけ効く）＝内覧が2日以上先の段取りの後のお礼にも④を当てる
 export function ackSetupNotTodayOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.APPLY_ROUTE_ACK_SETUP_NOT_TODAY ?? "").trim().toLowerCase() === "on";
+  return stagedOn("APPLY_ROUTE_ACK_SETUP_NOT_TODAY", env, STAGE_OFF); // 2026-11-29 作業員A（#870）: 段階で読む
 }
 //   ②（同じ日・n=1 の見つけ・c16e9f4a 10/24）: 当日のご挨拶をもう送った後の当日の問いにも、地図は当日のご挨拶を次の一手に出していた（送ったかが材料に無い）。
 //   スイッチ APPLY_ROUTE_GREETING_SENT_SKIP（既定 off・APPLY_ROUTE_NEXT_BY_TURN=on の時だけ効く）＝今日もうご挨拶を送った内覧予定の番は、次の一手からご挨拶を外す
 export function greetingSentSkipOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.APPLY_ROUTE_GREETING_SENT_SKIP ?? "").trim().toLowerCase() === "on";
+  return stagedOn("APPLY_ROUTE_GREETING_SENT_SKIP", env, STAGE_OFF); // 2026-11-29 作業員A（#870）: 段階で読む
 }
 /** 今日（JST）に AIX【当日のご挨拶】を送ったか（aix_usage_logs の行から・純関数） */
 export function greetingSentTodayOf(rows: ReadonlyArray<{ aix_type?: string | null; sent_at?: string | null; created_at?: string | null }>, nowMs: number): boolean {

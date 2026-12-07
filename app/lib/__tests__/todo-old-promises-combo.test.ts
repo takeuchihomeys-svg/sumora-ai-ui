@@ -31,7 +31,7 @@ const input = (): TodoInput => ({
 const SW = ["STAFF_TODO_FORMAT_V2", "STAFF_TODO_CLOSE_BY_SENT", "STAFF_TODO_OLD_PROMISES"] as const;
 const withEnv = <T,>(on: readonly string[], f: () => T): T => {
   const prev = SW.map((k) => [k, process.env[k]] as const);
-  for (const k of SW) { if (on.includes(k)) process.env[k] = "on"; else delete process.env[k]; }
+  for (const k of SW) { if (on.includes(k)) process.env[k] = "on"; else process.env[k] = "off"; } // 2026-11-30 作業員L: STAFF_TODO_OLD_PROMISES は 11/29 から既定 on（1be56de7a）＝off は =off で比べる
   try { return f(); } finally { for (const [k, v] of prev) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
 };
 

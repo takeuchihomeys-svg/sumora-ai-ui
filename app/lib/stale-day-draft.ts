@@ -8,9 +8,11 @@
 //   作った日は brain_analyzed_at（下書きはブレインの判断の後に作る・下書きの作った時刻の列は無い）。無ければ触らない（今日ブレインが読み直した番も触らない＝取りこぼしは安全側）。切替 STALE_DAY_DRAFT_CLEAR=on（既定 off）
 // テスト: app/lib/__tests__/stale-day-draft.test.ts
 import { jstDayStartMs } from "./jst-date";
+import { stagedOnGlobal } from "./staged-global";
 
 export function staleDayDraftClearEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.STALE_DAY_DRAFT_CLEAR ?? "").trim().toLowerCase() === "on";
+  // 2026-12-06 作業員D: 段階で読む（会話ごとに yuma・pct が効く・既定 off・env の =on は今と同じ）
+  return stagedOnGlobal("STALE_DAY_DRAFT_CLEAR", env);
 }
 
 export const RELATIVE_DAY_RE = /明日|明後日|あした|あさって|本日|今日|今夜|今晩/;

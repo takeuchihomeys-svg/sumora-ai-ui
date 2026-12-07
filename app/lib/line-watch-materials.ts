@@ -69,6 +69,9 @@ export function summarizeMaterialLog(obj: unknown): { source: WatchSource; key: 
       return { source: "brain", key: "knIds", summary: { ids: Array.isArray(o.ids) ? (o.ids as unknown[]).slice(0, 12).map((x) => String(x).slice(0, 8)) : [] } };
     case "brain:priority-pulled":
       return { source: "brain", key: "kb", summary: { ids: Array.isArray(o.kb) ? (o.kb as unknown[]).slice(0, 12).map((x) => String(x).slice(0, 8)) : [], scene: short(o.scene, 40), ...(o.err ? { err: short(o.err) } : {}) } };
+    // 2026-12-01 作業員A（D の見つけ）: 竹内さんの考え方の本で引いたカードの id（ログだけで要約に残っていなかった）
+    case "brain:owner-book":
+      return { source: "brain", key: "ownerBook", summary: { ids: Array.isArray(o.cards) ? (o.cards as unknown[]).slice(0, 5).map((x) => String(x).slice(0, 8)) : [], scene: short(o.scene, 40), timeout: o.timeout === true, ...(o.err ? { err: short(o.err) } : {}) } };
     case "brain:parallel-search":
       return { source: "brain", key: "parallel", summary: { scene: short(o.scene, 40), on: o.on ?? null } };
     // 2026-11-13 作業員9（統括役 S9・FC_BLUEPRINT_MARK）: 最終チェックの4つ目の段＝設計図の行に当たらない文の印（印だけ）
@@ -118,7 +121,8 @@ const MAX_DRAFT = 2000;
  *   トリガーとは別の道（会話ごとにまとめて書く materials）でも控え、どれだけ抜けているかを数えられるようにする（判定は変えない・数えるのは scripts/line-watch-gen-note-check.ts）
  */
 export function lineWatchGenNoteOn(env: Record<string, string | undefined> = process.env): boolean {
-  return (env.LINE_WATCH_GEN_NOTE ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 作業員L（統括役の決め・竹内さんの決まり「記録だけは試験しない」11/04〜07・built_off の仕分け 1）: 記録・数えだけ＝既定 on（=off で止まる）
+  return (env.LINE_WATCH_GEN_NOTE ?? "").trim().toLowerCase() !== "off";
 }
 /** 保存した下書きの控え（本文・字数・どこからの生成か） */
 export function generatedDraftSummary(text: string, caller: string | null | undefined): MaterialSummary {

@@ -7,6 +7,7 @@ import { runBrainAndNotify } from "@/app/lib/brain-core";
 import { unsendRefreshOn, unsendRefreshPlan } from "@/app/lib/unsend-refresh";
 import { imageTextForSave, imageTypeForSave } from "@/app/lib/id-document-guard";
 import { parseVisionTypeOutput } from "@/app/lib/image-label";
+import { classifyOnlyForConversation, VISION_CLASSIFY_ONLY_PROMPT, VISION_CLASSIFY_ONLY_MAX_TOKENS, classifyOnlyResult } from "@/app/lib/application-image-classify"; // 2026-12-02 作業員A（APPLICATION_IMAGE_CLASSIFY_ONLY）
 import { fileMessageText } from "@/app/lib/received-document";
 // 2026-09-21 竹内「LINEのグループでも送れるように。個人とLINEのグループ分けて認識」: 宛先と発言者を分ける
 import { resolveEventTarget, groupConversationName, displayMemberCount, parseStaffUserIds, type LineTargetKind } from "@/app/lib/line-target";
@@ -476,9 +477,11 @@ async function autoPromoteApplyingOnFormImage(
 // 既存のVision 1回呼び出しに分類を相乗りさせる（追加APIコストゼロ）
 // imageType: 'estimate' | 'floor_plan' | 'property_photo' | 'id_document' | 'income_document' | 'other'
 // 2026-09-26 income_document（収入・勤め先・身元の証明書類）を足した。本人確認書類と同じく書き起こしは保存しない（personal-document-guard.ts）
+// 2026-12-02 作業員A（竹内さんの決め・APPLICATION_IMAGE_CLASSIFY_ONLY）: classifyOnly の時は種類の1行だけを頼み、書き起こしは捨てる（申込以降のお客様の画像）
 async function extractImageContent(
   buf: ArrayBuffer,
   mimeType: string,
+  classifyOnly = false,
 ): Promise<{ imageType: string; content: string }> {
   try {
     const base64 = Buffer.from(buf).toString("base64");
@@ -501,7 +504,7 @@ async function extractImageContent(
       },
       body: JSON.stringify({
         model: "claude-haiku-4-5",
-        max_tokens: 600,
+        max_tokens: classifyOnly ? VISION_CLASSIFY_ONLY_MAX_TOKENS : 600,
         messages: [
           {
             role: "user",
@@ -512,7 +515,7 @@ async function extractImageContent(
               },
               {
                 type: "text",
-                text: "1行目に必ず「TYPE: estimate|floor_plan|property_photo|id_document|income_document|other」の形式で画像の種類を1つだけ出力してください。\n- estimate=見積書/初期費用明細, floor_plan=間取り図/物件資料, property_photo=室内外の物件写真,\n  id_document=本人確認書類（免許証・保険証・マイナンバー等）,\n  income_document=収入・勤め先・身元の証明書類（源泉徴収票・給与明細・課税証明書・確定申告書・在籍証明書・内定通知書・雇用契約書・労働条件通知書・年金の通知書・通帳・住民票・印鑑登録証明書・記入済みの申込書）※見積書・初期費用の明細・物件資料は含めない,\n  other=それ以外（LINEスクショ含む）\n2行目以降に、この画像に写っているテキスト・会話・情報をすべて書き起こしてください。LINEスクリーンショットの場合は発言者と内容を整理して返してください。画像の説明は不要で、内容だけ返してください。",
+                text: classifyOnly ? VISION_CLASSIFY_ONLY_PROMPT : "1行目に必ず「TYPE: estimate|floor_plan|property_photo|id_document|income_document|other」の形式で画像の種類を1つだけ出力してください。\n- estimate=見積書/初期費用明細, floor_plan=間取り図/物件資料, property_photo=室内外の物件写真,\n  id_document=本人確認書類（免許証・保険証・マイナンバー等）,\n  income_document=収入・勤め先・身元の証明書類（源泉徴収票・給与明細・課税証明書・確定申告書・在籍証明書・内定通知書・雇用契約書・労働条件通知書・年金の通知書・通帳・住民票・印鑑登録証明書・記入済みの申込書）※見積書・初期費用の明細・物件資料は含めない,\n  other=それ以外（LINEスクショ含む）\n2行目以降に、この画像に写っているテキスト・会話・情報をすべて書き起こしてください。LINEスクリーンショットの場合は発言者と内容を整理して返してください。画像の説明は不要で、内容だけ返してください。",
               },
             ],
           },
@@ -529,7 +532,7 @@ async function extractImageContent(
     const raw = visionData.content?.find((b) => b.type === "text")?.text?.trim() ?? "";
     // 2026-10-01: 1行目が「TYPE:」なしの「id_document」だけの時に種類を other にして、その行ごと書き起こし（身分証・保証会社の申込書）を
     //   保存していた（実データ 14件）。「TYPE:」の有無・** 囲み・全角コロンを問わず読む（image-label.ts・テストあり）
-    return parseVisionTypeOutput(raw);
+    return classifyOnly ? classifyOnlyResult(parseVisionTypeOutput(raw)) : parseVisionTypeOutput(raw);
   } catch (e) {
     console.warn("[line-webhook] Vision抽出エラー:", e);
     return { imageType: "", content: "" };
@@ -564,9 +567,11 @@ async function fetchAndUploadLineImage(
     const arrayBuf = await contentRes.arrayBuffer();
     const storagePath = `${lineMessageId}.${ext}`;
 
+    // 2026-12-02 作業員A（APPLICATION_IMAGE_CLASSIFY_ONLY・既定 off）: 申込以降の会話のお客様の画像は種類だけ（書き起こしをしない）。off・読めない時は今まで通り
+    const classifyOnly = await classifyOnlyForConversation(db, convId);
     // Vision抽出 と Storage upload を並列実行（arrayBuf は読み取り専用で両方に渡せる）
     const [visionResult, uploadResult] = await Promise.allSettled([
-      extractImageContent(arrayBuf, contentType),
+      extractImageContent(arrayBuf, contentType, classifyOnly),
       db.storage
         .from("line-images")
         .upload(storagePath, new Blob([arrayBuf], { type: contentType }), { contentType, upsert: true }),
@@ -770,7 +775,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           try {
             const UL = await import("@/app/lib/unsend-log");
             const convU = (unsentMsg as { conversation_id?: string | null }).conversation_id ?? null;
-            if (UL.unsendLogOn(process.env, convU)) {
+            // 2026-12-06 作業員D: 会話の段で読む（UNSEND_LOG を yuma・pct で上げられる・env の =on／=yuma は今と同じ）
+            if (await (await import("@/app/lib/staged-conv-server")).withConversationStage(convU, () => UL.unsendLogOn(process.env, convU))) {
               const { data: cst } = convU ? await db.from("conversations").select("status").eq("id", convU).maybeSingle() : { data: null };
               const { isPostApplyStatus } = await import("@/app/lib/llm-alt-provider");
               const row = UL.unsendLogRow({ conversationId: convU, sender: (unsentMsg as { sender?: string | null }).sender ?? null, createdAt: (unsentMsg as { created_at?: string | null }).created_at ?? null, text: unsentText, postApply: isPostApplyStatus(((cst ?? {}) as { status?: string | null }).status ?? null) });
@@ -940,7 +946,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       continue;
     } else {
       // 2026-11-24 作業員A（#437・LINE_WEBHOOK_GAPS=on の時だけ）: 動画・音声・位置情報などを捨てずに「[動画]」等の1行で残す（スタンプと同じ道・下書きは作らない）
-      const ph = lineWebhookGapsOn() ? placeholderTextOf(msgType) : null;
+      // 2026-12-06 作業員D: 段階で読む（知らない種類の通の時だけ、その人の会話を引いて会話の段で読む＝yuma・pct で上げられる）
+      const ph0 = placeholderTextOf(msgType);
+      let gapsOn = lineWebhookGapsOn();
+      if (!gapsOn && ph0) {
+        const { data: gc } = await getDb().from("conversations").select("id").eq("line_user_id", userId).limit(1).maybeSingle();
+        const gid = (gc as { id?: string } | null)?.id ?? null;
+        if (gid) gapsOn = await (await import("@/app/lib/staged-conv-server")).withConversationStage(gid, () => lineWebhookGapsOn());
+      }
+      const ph = gapsOn ? ph0 : null;
       if (ph) {
         const ok = await handleTextMessage(userId, ph, matchedAccount, event.message?.id, undefined, true, replayAtOf(event, isReplay));
         if (!ok) anyFailed = true;

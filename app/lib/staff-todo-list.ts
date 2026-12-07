@@ -22,6 +22,8 @@ import { LINE_ACCOUNT_LABELS, normalizeLineAccountKey } from "./line-accounts";
 import { planPromiseCompletion, promiseAixActionOf, promiseCheckPatternOf, PROMISE_MUST_MARK, TODAY_MARK } from "./promise-calendar";
 import { isWaitPromiseNotes } from "./promise-timing";
 import { isTestConversation } from "./test-conversations";
+import { stagedOn, STAGE_OFF, runWithSwitchStage } from "./switch-stage";
+import type { RolloutOverride } from "./rollout";
 import { MORNING_GREETING_NOTE_PREFIX } from "./viewing-day-greeting";
 import { PROMISE_QUEUE_NOTE_PREFIX } from "./promise-queue";
 import type { LedgerKind } from "./action-ledger";
@@ -133,6 +135,8 @@ export type TodoCustomerTurnRow = { conversation_id: string; created_at: string 
 
 export type TodoInput = {
   atMs: number;
+  /** 2026-11-29 作業員A（#870）: rollout_overrides（段階で読むスイッチの表）。会話ごとの段（pct）を会話 id で分けるのに使う。無ければ env だけ（今と同じ） */
+  stageOverrides?: ReadonlyArray<RolloutOverride>;
   conversations: ReadonlyArray<TodoConversation>;
   aixItems: ReadonlyArray<TodoAixItemRow>;
   promises: ReadonlyArray<TodoPromiseRow>;
@@ -174,12 +178,12 @@ export type TodoBuildOptions = { conductor?: TodoConductor | null; /** 2026-11-2
  *   ② STAFF_TODO_OLD_PROMISES=on: 外した古い未履行の約束を、リストの末尾に「古い約束」としてまとめて出す（スタッフに見える変わり＝竹内さんの確認の後）
  */
 export const todoCloseBySentOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.STAFF_TODO_CLOSE_BY_SENT ?? "").trim().toLowerCase() === "on";
-export const todoOldPromisesOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.STAFF_TODO_OLD_PROMISES ?? "").trim().toLowerCase() === "on";
+export const todoOldPromisesOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.STAFF_TODO_OLD_PROMISES ?? "").trim().toLowerCase() !== "off"; // 2026-11-29 作業員L（竹内さん 11/29「全部推奨で」・確認の一覧 【2】果たすまで残す）: 既定 on（=off で止まる）
 export type StalePromise = { id: number; conversationId: string; header: string; eventType: string | null; kindLabel: string; task: string; createdAt: string; dueAt: string; openDays: number };
 export const OLD_PROMISES_MAX = 10;
 
 // ─── 出力 ─────────────────────────────────────────────────────────────
-export type TodoSource = "aix_item" | "promise" | "viewing" | "unanswered" | "target_new_arrival";
+export type TodoSource = "aix_item" | "promise" | "viewing" | "unanswered" | "target_new_arrival" | "silent_followup";
 export type TodoItem = {
   key: string;
   conversationId: string;
@@ -228,7 +232,7 @@ export type TodoCustomer = {
 /** 見出しに付ける印（申込歴あり＝アツいお客様） */
 // 2026-10-21 竹内さんの決定（414dc9d4）: 印は【申込歴あり】（旧「🔥申込歴あり（再探し）」）。札・ターゲットと同じ文字（reapply-customer.REAPPLY_MARK_TEXT）
 export const REAPPLY_HEADER_MARK = "【申込歴あり】";
-export type TodoList = { atMs: number; customers: TodoCustomer[]; openCount: number; doneCount: number; skipped: Record<string, number>; screening?: string[]; targetsMerged?: boolean; /** #667: 14営業日を過ぎて外した約束（collectStale か STAFF_TODO_OLD_PROMISES=on の時だけ） */ stalePromises?: StalePromise[] };
+export type TodoList = { /** 2026-11-30 作業員L（#664 ⑤）: 期限が近い約束・週末の約束の段（PROMISE_DUE_SOON_TODO・PROMISE_WEEKEND_TODO が on の時だけ読み手が入れる） */ promiseReminders?: string[]; atMs: number; customers: TodoCustomer[]; openCount: number; doneCount: number; skipped: Record<string, number>; screening?: string[]; targetsMerged?: boolean; /** #667: 14営業日を過ぎて外した約束（collectStale か STAFF_TODO_OLD_PROMISES=on の時だけ） */ stalePromises?: StalePromise[] };
 
 // ─── 小さな道具 ────────────────────────────────────────────────────────
 const t = (iso: string | null | undefined) => { const v = Date.parse(iso ?? ""); return Number.isFinite(v) ? v : NaN; };
@@ -328,6 +332,12 @@ function postApplyOrClosed(c: TodoConversation | undefined): boolean {
   return !!c && !c.parallelSecond && ((!!c.is_post_apply && !c.reapply) || DRAFT_SKIP_STATUSES.has((c.status ?? "").trim()) || c.status === "closed_lost");
 }
 const UNANSWERED_MAX_MS = 48 * 3600_000;
+// 2026-11-28 作業員A（#805）: 返事が止まった会話の追いの候補（STAFF_TODO_SILENT_FOLLOWUP・既定 off）。窓は messages の読み（49時間）の内
+export const silentFollowupOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOn("STAFF_TODO_SILENT_FOLLOWUP", env, STAGE_OFF); // 2026-11-29 作業員A（L の stage-coverage）: 段階で読む（今の答えと同じ）
+export const SILENT_FOLLOWUP_MIN_MS = 24 * 3600_000;
+export const SILENT_FOLLOWUP_MAX_MS = 48 * 3600_000;
+/** 前のこちらの通が約束（確認・見積・ピックアップしてお送り 等）＝次は約束を果たす通（お約束の行の仕事）。scripts/audit-followup-timing.ts の PROMISE_BEFORE_RE と同じ線 */
+export const SILENT_PROMISE_BEFORE_RE = /(?:確認|お調べ|お問い合わせ|交渉|ピックアップ|お探し|作成|お送り)(?:させて(?:頂|いただ)き|いたし|致し)ます|(?:確認|分かり|わかり)次第|ご連絡させて(?:頂|いただ)きます|お待ちください/;
 const FULFIL_KINDS: ReadonlySet<string> = new Set(["properties_sent", "estimate_sent", "confirmation_reported", "guarantor_explained"]);
 
 /** 約束の行が済んだ時刻: 行を作った後の履行の送信を古い順に照らし、カレンダーを閉じる判定（planPromiseCompletion）が閉じる最初の送信 */
@@ -559,6 +569,37 @@ export function buildStaffTodoList(input: TodoInput, opts: TodoBuildOptions = {}
       task: `${jstMDHm(turn[0].created_at)} のご連絡に返信する`,
       originAt: turn[0].created_at, dueAt: endOfBizDayIso(first), dueHasTime: false, doneAt: marked,
     });
+  }
+
+  // ④-2 2026-11-28 作業員A（#805 の続き・統括役の決め・STAFF_TODO_SILENT_FOLLOWUP=on の時だけ・既定 off）: こちらの連絡の後、お客様の返事が1日止まっている会話の追いの候補。
+  //   120日の数え（scripts/audit-followup-timing.ts・前の通が約束でない本当の追い）: 1〜2日の追いで 72時間以内に戻った 45/59（76%）・3〜4日 22/34（65%）・5〜7日 9/19（47%）＝早いほど戻る。
+  //   読みは今の 49時間の窓のまま（足さない）＝24〜48時間の止まりだけ。AIX 要対応・お約束の行がある会話・前のこちらの通が約束（約束を果たすのはお約束の行の仕事）は作らない。
+  //   決めるのはスタッフ・自動では送らない・人だけが知る事（確認の結果・金額）は書かない
+  // 2026-11-29 作業員A（#870）: 会話ごとに段を読む（pct の段で会話 id で分かれる・off と all は今と同じ）。名簿が off の時は会話を回さない
+  const silentOnFor = (cid: string) => runWithSwitchStage({ conversationId: cid, overrides: [...(input.stageOverrides ?? [])], loadedAt: 0, fellBack: false }, () => silentFollowupOn());
+  if (silentFollowupOn() || (input.stageOverrides ?? []).some((o) => o.switch_name === "STAFF_TODO_SILENT_FOLLOWUP") || /^pct:/i.test(String(process.env.STAFF_TODO_SILENT_FOLLOWUP_STAGE ?? ""))) {
+    const busy = new Set(items.filter((x) => x.source === "aix_item" || x.source === "promise").map((x) => x.conversationId));
+    for (const [cid, msgs] of lastByConv) {
+      if (isTestConversation(cid) || openAixConv.has(cid) || busy.has(cid)) continue;
+      if (!silentOnFor(cid)) continue;
+      const conv = convById.get(cid);
+      if (!conv || postApplyOrClosed(conv)) continue;
+      msgs.sort((a, b) => t(a.created_at) - t(b.created_at));
+      const last = msgs[msgs.length - 1];
+      if (last.sender === "customer") continue;
+      const gap = at - t(last.created_at);
+      if (!(gap >= SILENT_FOLLOWUP_MIN_MS && gap < SILENT_FOLLOWUP_MAX_MS)) continue;
+      if (!msgs.some((m) => m.sender === "customer")) { skip("silent_no_customer_in_window"); continue; } // 窓の中にお客様の通が無い会話（ずっと前から止まっている）は数えない
+      if (SILENT_PROMISE_BEFORE_RE.test(last.text ?? "")) { skip("silent_after_promise"); continue; }
+      const key = `silent:${cid}:${last.created_at}`;
+      const marked = markedAt(key, input.marks, at);
+      if (marked && t(marked) < dayStart) continue;
+      items.push({
+        key, conversationId: cid, source: "silent_followup", action: null, checkPattern: null, kindLabel: "追い",
+        task: `${jstMDHm(last.created_at)} のこちらの連絡から返事が1日ありません。新着の物件か内覧のご案内で一言お送りする（送るかはスタッフが決める）`,
+        originAt: last.created_at, dueAt: endOfBizDayIso(at), dueHasTime: false, doneAt: marked,
+      });
+    }
   }
 
   // ⑤ 🌟ターゲットの毎日の「新着の物件確認」（2026-10-21 竹内さんの決定 268a904a）: 申込になるまで毎日。
@@ -945,6 +986,7 @@ function renderList(list: TodoList, mode: RenderMode): string {
   }
   // #667 ②（STAFF_TODO_OLD_PROMISES=on）: 14営業日を過ぎて外した未履行の約束を末尾にまとめて（古い順・上限 OLD_PROMISES_MAX）
   if (todoOldPromisesOn() && list.stalePromises?.length) out.push(...oldPromisesLines(list.stalePromises));
+  if (list.promiseReminders?.length) out.push(...list.promiseReminders); // 2026-11-30 作業員L（#664 ⑤・既定 off＝読み手が入れない）
   out.push("", list.openCount === 0 ? "🎉 全部✅！" : `残り ${list.openCount}件／済み ${list.doneCount}件（✅=済み・☑=確認済み物件なし・（●日）=経過日数）`);
   if (list.openCount > 0) {
     out.push("済んだら「✅3」「✅3 5」や「〇〇さん 完了」とこのグループに返すと✅になります（LINE で送った物は自動で✅）");

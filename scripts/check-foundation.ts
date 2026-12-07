@@ -9,7 +9,7 @@ import { createClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { FOUNDATION_N, foundationGapsOf, type FoundationRow } from "./lib/foundation-table";
+import { FOUNDATION_N, foundationGapsOf, foundationOnWait, type FoundationRow } from "./lib/foundation-table";
 import { LINKAGE_SWITCH_DEFAULTS } from "../app/lib/linkage-switch-defaults";
 
 /** origin/main にその道のファイルがあるか（git cat-file・手元の git だけ・費用0） */
@@ -32,8 +32,15 @@ export async function checkFoundation() {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
   const rows = [...FOUNDATION_N, ...otherTables()];
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
-  const { data } = await sb.from("quality_daily").select("metric").gte("day", since).limit(5000);
-  const seen = new Set(((data ?? []) as Array<{ metric: string }>).map((r) => r.metric));
+  // 2026-11-29 作業員L（朝の1枚 11/27 の「土台が無い: つなぎ（欠け metric）」）: limit(5000) でも Supabase は1回に 1,000行までしか返さない
+  //   （7日で 4,282行）＝あるのに「無い」と数える数え方の穴（foundation:link:tsunagi_rate は 11/29 まで毎日ある）。1,000行ずつ全部読む（metric の列だけ）
+  const seen = new Set<string>();
+  for (let from = 0; from < 50_000; from += 1000) {
+    const { data, error } = await sb.from("quality_daily").select("metric").gte("day", since).order("id", { ascending: true }).range(from, from + 999);
+    if (error) throw new Error(`quality_daily: ${error.message}`);
+    for (const r of (data ?? []) as Array<{ metric: string }>) seen.add(r.metric);
+    if ((data ?? []).length < 1000) break;
+  }
   const codeText = (() => { try { return readdirSync("app/lib").filter((f) => f.endsWith(".ts")).map((f) => readFileSync(join("app/lib", f), "utf8")).join("\n"); } catch { return ""; } })();
   const gaps = foundationGapsOf(rows, {
     // 2026-11-21 統括役: 作業ツリーが古いと台本を見落とす＝今の作業ツリーか origin/main のどちらかにあれば、ある事にする
@@ -44,11 +51,15 @@ export async function checkFoundation() {
   const full = rows.length - gaps.length;
   // 2026-11-21 土台の埋まりの表（foundation-fill）が同じ行と数の有無を使う
   const metricsSeen = rows.flatMap((r) => [r.metric, ...(r.metricAlt ?? [])]).filter((m): m is string => !!m && seen.has(m));
-  return { rows, metricsSeen, n: rows.length, full, score: rows.length ? Math.round((full / rows.length) * 1000) / 10 : null, gaps, tables: ["N", ...(existsSync(FOUNDATION_TABLE_DIR) ? readdirSync(FOUNDATION_TABLE_DIR).filter((x) => x.endsWith(".json")) : [])] };
+  // 2026-11-29 作業員A（#753・L の #858 と同じ扱い）: 物差しの元の欄を作る親のスイッチがどれも on でない行は「on 待ち」（数が0でも弱いと出さない）
+  const swOn = (s: string) => String(process.env[s] ?? (LINKAGE_SWITCH_DEFAULTS as Record<string, string>)[s] ?? "off").trim().toLowerCase() === "on";
+  const onWait = rows.map((r) => ({ id: r.id, name: r.name, owner: r.owner, off: foundationOnWait(r, swOn) })).filter((x) => x.off.length);
+  return { onWait, rows, metricsSeen, n: rows.length, full, score: rows.length ? Math.round((full / rows.length) * 1000) / 10 : null, gaps, tables: ["N", ...(existsSync(FOUNDATION_TABLE_DIR) ? readdirSync(FOUNDATION_TABLE_DIR).filter((x) => x.endsWith(".json")) : [])] };
 }
 
 if (process.argv[1]?.endsWith("check-foundation.ts")) checkFoundation().then((r) => {
   if (process.argv.includes("--json")) { console.log(JSON.stringify(r)); return; }
   console.log(`土台が無い（表 ${r.tables.join("・")}・土台 ${r.n}・4列そろった ${r.full}＝${r.score ?? "—"}%）`);
   for (const g of r.gaps) console.log(`- ${g.name}（${g.owner}）: 欠け ${g.missing.join("・")}｜${g.detail.slice(0, 140)}`);
+  if (r.onWait.length) console.log(`on 待ち（物差しの元の欄の親が off・数が0でも弱いと見ない）: ${r.onWait.map((x) => `${x.name}（${x.off.join("・")}）`).join("／")}`);
 }).catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

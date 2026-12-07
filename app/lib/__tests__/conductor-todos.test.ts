@@ -4,7 +4,7 @@ import { toFreshDigest } from "../brain-layers";
 let passed = 0, failed = 0;
 function it(name: string, fn: () => void) { try { fn(); passed++; console.log(`  ✓ ${name}`); } catch (e) { failed++; console.log(`  ✗ ${name}\n      ${e instanceof Error ? e.message : String(e)}`); } }
 function ok(v: unknown, label = "") { if (!v) throw new Error(`${label} expected truthy`); }
-it("既定 off", () => { ok(!conductorTodosOn({})); ok(conductorTodosOn({ CONDUCTOR_TODOS: "on" })); });
+it("既定 on（11/29 統括役の決め・記録だけ）・=off で止まる", () => { ok(conductorTodosOn({})); ok(conductorTodosOn({ CONDUCTOR_TODOS: "on" })); ok(!conductorTodosOn({ CONDUCTOR_TODOS: "off" })); });
 it("やる事の一覧と考える力の配分", () => {
   const r = turnTodosRecord({ asks: [{ quote: "駐車場ありますか", route: "reply" }, { quote: "空いてますか", route: "aix" }, { quote: "x", route: "none" }, "bad"], finalAix: "property_check_result", need: { difficulty: "high", confidence: "mid", missing: ["sheet_detail"] } });
   ok(r.td === "答0/1,A0/1,取0/1", r.td ?? ""); ok(r.tb === "sonnet_thinking:4000", r.tb);

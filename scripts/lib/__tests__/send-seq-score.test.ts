@@ -72,7 +72,7 @@ eq("1通の番の下書きの割り", [st3.singleDraftN, st3.draftOverSplit.map(
 eq("要約に下書きの割り", sendSeqSummary([{ id: "a", want: "R", from: "実送信", got: "R", recorded: false, draft: D2 }], pct).includes("返信1通の番の下書きを「---」で割った 1/1"), true);
 // 2026-11-13 作業員7b: 係の並びの悪化（EXAM_SEQ_SCORE・既定 off）
 {
-  eq("EXAM_SEQ_SCORE 既定 off", [examSeqScoreOn({}), examSeqScoreOn({ EXAM_SEQ_SCORE: "on" })], [false, true]);
+  eq("EXAM_SEQ_SCORE 既定 on（11/29 記録だけ）・=off で止まる", [examSeqScoreOn({}), examSeqScoreOn({ EXAM_SEQ_SCORE: "off" })], [true, false]);
   const rar = { send_sequence: [{ slot: "reply" }, { slot: "aix" }, { slot: "reply" }] };
   const aOnly = { reply_mode: "aix", action: "condition_hearing" };
   const base = [{ id: "q390", brain: rar }, { id: "q390", brain: rar }, { id: "q057", brain: { reply_mode: "auto_reply" } }];

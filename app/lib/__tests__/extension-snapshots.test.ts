@@ -60,6 +60,16 @@ console.log("■ 心拍（x-snap-state）");
   t("時刻は ISO・待っている物は120字", !!row && row.last_progress_at === new Date(NOW - 60000).toISOString() && (row.waiting_for ?? "").length === 120 && row.last_seen_at === new Date(NOW).toISOString());
   t("壊れたヘッダーは {}", JSON.stringify(parseStateHeader("%E0%A4%A")) === "{}" && JSON.stringify(parseStateHeader(null)) === "{}" && JSON.stringify(parseStateHeader(encodeURIComponent("[1,2]"))) === "{}");
   t("install_id が変なら null", sanitizeHeartbeat("../../etc", {}, NOW) === null);
+  // 2026-12-05 検索の見張り（送った時だけ入れる・送らない古い版は前の値を消さない）
+  {
+    const old = sanitizeHeartbeat(ID, { ext_version: "2.5.91" }, NOW)!;
+    t("見張りを送らない心拍には4列が無い", !("last_search_at" in old) && !("last_search_site" in old) && !("last_audit_sent_at" in old) && !("last_audit_result" in old));
+    const w = sanitizeHeartbeat(ID, { lastSearchAt: NOW - 120000, lastSearchSite: "realnetpro", lastAuditSentAt: new Date(NOW - 60000).toISOString(), lastAuditResult: "http_401" }, NOW)!;
+    t("見張りの4列を読む（realnetpro は realpro に・ISO の時刻も可）", w.last_search_at === new Date(NOW - 120000).toISOString() && w.last_search_site === "realpro"
+      && w.last_audit_sent_at === new Date(NOW - 60000).toISOString() && w.last_audit_result === "http_401", JSON.stringify(w));
+    const bad = sanitizeHeartbeat(ID, { last_search_at: "きのう", last_search_site: "suumo", last_audit_result: "失敗 <script>" }, NOW)!;
+    t("変な値は null（項目は送られたので null で入れる）", bad.last_search_at === null && bad.last_search_site === null && bad.last_audit_result === null && !("last_audit_sent_at" in bad));
+  }
   t("変なモード・版は null", (() => { const r = sanitizeHeartbeat(ID, { mode: "root", ext_version: "latest", batch_running: "yes" }, NOW); return !!r && r.mode === null && r.ext_version === null && r.batch_running === false; })());
 }
 

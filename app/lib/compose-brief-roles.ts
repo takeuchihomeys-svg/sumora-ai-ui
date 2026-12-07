@@ -7,6 +7,7 @@
 //      - 締め: お客様の言った時期（when.at=customer かつ word）がある時は their_timing にしてその言葉で結ぶ。他は aim.next_when に
 //   ② 書き手: 行ごとに、その役目に要る指示書の欄だけ（作業員16 の briefForRole・decided-subfields の役目の表が正）を短い1行で添える
 // ■ 決まり: 道（返信か AIX か）は変えない。指示書が無い・欄が「未」の時は何も足さない。値は指示書の値のまま（文は写さない）
+import { noteWriterMark } from "./writer-mark";
 import { briefForRole, BRIEF_NONE, type ConductorBrief } from "./conductor-brief";
 import type { SubRole } from "./decided-subfields";
 import type { PlanRowV2 } from "./compose-plan-rows-v2";
@@ -69,7 +70,8 @@ function sectionLine(k: string, v: unknown): string | null {
     // 2026-11-21 作業員M（台帳 #467 の (1)・ROUTE_TO_BRIEF=on の時だけ指示書にある）: 地図の今の状態（駅と合って使ってよい状態の時だけ・値のまま）
     case "route": { const sb = obj(o?.substate); return o && sb?.usable ? `地図の状態: ${cut(sb.label, 20)}${o.node ? `（駅 ${cut(o.node, 20)}）` : ""}${o.turn_aim ? `・目的 ${cut(o.turn_aim, 24)}` : ""}${o.mid_aim ? `・中期 ${cut(o.mid_aim, 30)}` : ""}${o.depth ? `・先読み ${String(o.depth)}` : ""}` : null; }
     // 2026-11-22 作業員M（台帳 #595・BRIEF_CARRY_TO_WRITER=on の時だけ指示書の欄が渡る）: 前の番でまだ答えていない要件／約束して結果がまだの要件（お客様の言葉のまま）
-    case "carry_asks": { const q = o && Array.isArray(o.quotes) ? (o.quotes as unknown[]).map(obj).filter((x): x is Record<string, unknown> => !!x) : []; const op = q.filter((x) => x.state === "open").slice(0, 3); const pr = q.filter((x) => x.state === "promised").slice(0, 3); return op.length || pr.length ? `前の番の続き: ${op.length ? `まだ答えていない要件 ${op.map((x) => `「${cut(x.quote, 24)}」`).join("・")}` : ""}${op.length && pr.length ? "／" : ""}${pr.length ? `約束して結果がまだ ${pr.map((x) => `「${cut(x.quote, 24)}」`).join("・")}` : ""}` : null; }
+    case "carry_asks": { if (o) noteWriterMark("brief_carry"); // 2026-12-01 作業員A（書き手の印・記録だけ）（指示書の欄は BRIEF_CARRY_TO_WRITER=on の時だけある）
+      const q = o && Array.isArray(o.quotes) ? (o.quotes as unknown[]).map(obj).filter((x): x is Record<string, unknown> => !!x) : []; const op = q.filter((x) => x.state === "open").slice(0, 3); const pr = q.filter((x) => x.state === "promised").slice(0, 3); return op.length || pr.length ? `前の番の続き: ${op.length ? `まだ答えていない要件 ${op.map((x) => `「${cut(x.quote, 24)}」`).join("・")}` : ""}${op.length && pr.length ? "／" : ""}${pr.length ? `約束して結果がまだ ${pr.map((x) => `「${cut(x.quote, 24)}」`).join("・")}` : ""}` : null; }
     case "aim": return o ? `目的:${cut(o.purpose ?? "-", 20)}${o.mid && o.mid !== BRIEF_NONE ? `・中期: ${cut(o.mid, 20)}` : ""}` : null;
     default: return null;
   }

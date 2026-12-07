@@ -11,6 +11,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { promiseDueTextOf, ledgerPromiseDueTextEnabled } from './promise-due-text';
 import { isNotPropertyName } from "./not-property-words";
+import { stagedOnGlobal } from "./staged-global";
 import {
   analyzeSubstance, classifyCustomerResponse,
   STAFF_PICKUP_DECL_RE, STAFF_PROPERTIES_DONE_RE, STAFF_ESTIMATE_WORD_RE, STAFF_ESTIMATE_DECL_RE, staffEstimateDelivered,
@@ -806,6 +807,15 @@ export function annotatePromiseRecord<T extends LedgerEntry | null>(e: T): T {
   if (e.kind === 'confirmation_promised' && !e.detail.pickerKey) Object.assign(e.detail, withConfirmPickerKey(e.detail.object));
   return e;
 }
+// 2026-11-30 作業員L: 見積の約束の続ける形（LEDGER_ESTIMATE_DECL_WIDE・既定 off）。画面からも読まれる＝switch-stage を読まず、サーバーで置かれる globalThis.__switchStagedOn を使う
+type LedgerStagedFn = (name: string, env: Record<string, string | undefined>, d: { kind: "off" }) => boolean;
+export function ledgerEstimateDeclWideOn(env: Record<string, string | undefined> = typeof process !== 'undefined' ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: LedgerStagedFn }).__switchStagedOn;
+  const name = 'LEDGER_ESTIMATE_DECL_WIDE';
+  return g ? g(name, env, { kind: 'off' }) : (env[name] ?? '').trim().toLowerCase() === 'on';
+}
+/** 「御見積書も併せてお送りさせていただき、」（続ける形）。過去形（させていただきました）は当たらない */
+export const STAFF_ESTIMATE_DECL_WIDE_RE = /(?:御|お)?見積(?:書|り|もり)[^\n。]{0,40}?(?:作成|お送り|お出し)させて(?:頂|いただ)き[、,]/;
 /** スタッフ本文1通 → 台帳エントリ（本文 regex＝confidence 1）。時制で promised / done を分ける */
 export function classifyStaffTextForLedger(text: string, at: string | null): LedgerEntry | null {
   const e = annotatePromiseRecord(classifyStaffTextForLedgerRaw(text, at));
@@ -907,8 +917,12 @@ export function classifyStaffTextFacts(text: string, at: string | null): LedgerE
     out.push({ kind, status, at, source: 'staff_text', confidence: 1, evidence: evidence.slice(0, 40), detail });
   const sentences = t.split(/\n|(?<=[。！!？?])(?![。！!？?])/);
   if (!has('estimate_sent', 'estimate_declared')) {
-    const s = sentences.find((x) => STAFF_ESTIMATE_DECL_RE.test(x) && !/お気に召され|ございましたら|ございますれば|でしたら|あれば|(?:頂|いただ)けましたら/.test(x));
-    if (s) add('estimate_declared', 'promised', s.match(STAFF_ESTIMATE_DECL_RE)![0], { estimateFor: extractPropertyLabels(t) });
+    // 2026-11-30 作業員L（#878 ② の照らし a59bedf9・LEDGER_ESTIMATE_DECL_WIDE・段階で読む・既定 off）:
+    //   「御見積書も併せてお送りさせていただき、明日中に…ピックアップ」＝続ける形（させていただき、）の見積の約束を取りこぼしていた
+    const wide = ledgerEstimateDeclWideOn();
+    const estDeclOf = (x: string) => x.match(STAFF_ESTIMATE_DECL_RE) ?? (wide ? x.match(STAFF_ESTIMATE_DECL_WIDE_RE) : null);
+    const s = sentences.find((x) => !!estDeclOf(x) && !/お気に召され|ございましたら|ございますれば|でしたら|あれば|(?:頂|いただ)けましたら/.test(x));
+    if (s) add('estimate_declared', 'promised', estDeclOf(s)![0], { estimateFor: extractPropertyLabels(t) });
   }
   if (!has('meeting_place_sent') && !/ご都合|いかが|でしょうか|ございますか/.test(t)) {
     const appt = extractViewingAppointment(t, at);
@@ -1770,7 +1784,8 @@ export function buildLedgerNote(ledger: ActionLedger, opts: { customerName?: str
  *   on の時だけ、フォーマットを送った行の名前を「申込のフォーマット送付（記入のお願い）」にする。既定 off（LEDGER_APPLY_FORM_LABEL=on）
  */
 export function ledgerApplyFormLabelOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.LEDGER_APPLY_FORM_LABEL ?? "").trim().toLowerCase() === "on";
+  // 2026-12-06 作業員D: 段階で読む（画面からも読まれる＝switch-stage を import しない口・既定 off・env の =on は今と同じ）
+  return stagedOnGlobal("LEDGER_APPLY_FORM_LABEL", env);
 }
 export const APPLY_FORM_TEXT_RE = /お申込者様記入欄|申込(?:書|フォーマット)|緊急連絡先欄/;
 export function ledgerKindJa(e: { kind: LedgerKind; detail?: { applyForm?: boolean } | null }): string {

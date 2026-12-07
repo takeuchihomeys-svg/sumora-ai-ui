@@ -23,6 +23,7 @@ import {
   AVAILABILITY_URL_RE, AIX_PAYMENT_INTENT_RE, detectAixSceneEvidence, isConfirmationScene,
   type AixSceneEvidence, type SceneEvidenceInput, type SceneId, type PropertyStatusLite,
 } from "./aix-scene-evidence";
+import { checkDirectRow } from "./aix-check-direct"; // 2026-12-02 作業員A（AIX_CHECK_DIRECT_NOW）
 
 export type { SceneId, PropertyStatusLite };
 /** 本文で書かない範囲（断言検査のコード） */
@@ -333,7 +334,8 @@ export function sceneSafetyRow(action: string, checkPattern: string | null, o: S
   else if (action === "guarantor_info") row = sceneS3(`brain:${action}`);
   else if (action === "phone_call") row = sceneS10(`brain:${action}`);
   else row = genericRow(action, checkPattern, `brain:${action}`);
-  return { ...row, action, check_pattern: checkPattern, label: labelFor(action, checkPattern) };
+  // 2026-12-02 作業員A（AIX_CHECK_DIRECT_NOW・既定 off・竹内さんの決め 12/02 昼）: 二人入居・ライフライン・入居者の条件は約束を挟まずすぐ AIX（timing now・橋渡しなし）
+  return checkDirectRow({ ...row, action, check_pattern: checkPattern, label: labelFor(action, checkPattern) }, checkPattern);
 }
 
 function staffNoteFor(r: Omit<ReplyAix, "note">): string {

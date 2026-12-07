@@ -64,8 +64,10 @@ export function matchSubstateOf(customerText: string | null | undefined, env?: E
 }
 
 /** 道が決まった後の目的・中期・仕込み・深さ（返信の番だけ・当たらなければ null） */
-export function deriveTurnAimsAfter(i: { customerText: string | null | undefined; route: "reply" | "aix"; env?: Env }): TurnAims | null {
-  if (!turnAimsAfterOn(i.env) || i.route !== "reply") return null;
+export function deriveTurnAimsAfter(i: { customerText: string | null | undefined; route: "reply" | "aix"; env?: Env;
+  /** 2026-11-30 作業員A（#687・AIMS_AFTER_AIX_TOO・既定 off）: 呼ぶ側（brain-core の meta の記録）が段階で読んで渡す。true の時だけ AIX の番でも作る */
+  aixToo?: boolean }): TurnAims | null {
+  if (!turnAimsAfterOn(i.env) || (i.route !== "reply" && !(i.route === "aix" && i.aixToo === true))) return null;
   const s = matchSubstateOf(i.customerText, i.env);
   if (!s) return null;
   const plant = s.plants.map((p) => PLANT_JA[p]).join("・").slice(0, 30);
@@ -73,6 +75,15 @@ export function deriveTurnAimsAfter(i: { customerText: string | null | undefined
     state: s.label, depth: s.depth, depthWhy: s.depthWhy.slice(0, 40), turnAim: s.turnAim.slice(0, 30), midAim: s.midAim === "—" ? "" : s.midAim.slice(0, 40),
     plant: PLANT_NOT_PROMISE_RE.test(plant) ? "" : plant,
   };
+}
+
+/** 2026-11-28 作業員A（#827・統括役「番の目的と仕込みは TURN_AIMS_AFTER の側から」）: AIX ボタンの札に入れる目的・狙い・仕込み。道が AIX の番でも作る（判断の後・記録と札だけ＝道は変えない）。当たらなければ null */
+export function turnAimsForAixCard(customerText: string | null | undefined, env?: Env): Pick<TurnAims, "turnAim" | "midAim" | "plant"> | null {
+  if (!turnAimsAfterOn(env)) return null;
+  const s = matchSubstateOf(customerText, env);
+  if (!s) return null;
+  const plant = s.plants.map((p) => PLANT_JA[p]).join("・").slice(0, 30);
+  return { turnAim: s.turnAim.slice(0, 30), midAim: s.midAim === "—" ? "" : s.midAim.slice(0, 40), plant: PLANT_NOT_PROMISE_RE.test(plant) ? "" : plant };
 }
 
 /** 文の統括への受け渡しに使う meta（ブレインの meta に turn_aims が無い時だけ足す・ブレインの meta は書き換えない） */

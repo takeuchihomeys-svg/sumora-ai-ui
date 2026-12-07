@@ -9,7 +9,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
   sanitizeHeartbeat, pendingRequestsFor, blobPathFor, blobPutOptions, planSnapshotPurge, deviceView, validInstallId,
-  REQUEST_TTL_MS, RETENTION_DAYS, type DeviceRow, type DeviceView, type SnapResultInput,
+  REQUEST_TTL_MS, RETENTION_DAYS, SEARCH_WATCH_COLUMNS, isMissingColumnError, type DeviceRow, type DeviceView, type SnapResultInput,
 } from "@/app/lib/extension-snapshots";
 
 let _admin: SupabaseClient | null = null;
@@ -28,7 +28,13 @@ export async function heartbeatAndPoll(installId: string, state: Record<string, 
   if (!sb) return { ok: false, requests: [], error: error ?? "no client" };
   const row = sanitizeHeartbeat(installId, state, nowMs);
   if (!row) return { ok: false, requests: [], error: "install_id が違います" };
-  const { error: upErr } = await sb.from("extension_devices").upsert(row, { onConflict: "install_id" });
+  let { error: upErr } = await sb.from("extension_devices").upsert(row, { onConflict: "install_id" });
+  // 2026-12-05 見張りの4列（last_search_at 等）がまだ DB に無い時は外して入れ直す（心拍そのものは止めない）
+  if (upErr && isMissingColumnError(upErr) && SEARCH_WATCH_COLUMNS.some((c) => c in row)) {
+    const slim: Record<string, unknown> = { ...row };
+    for (const c of SEARCH_WATCH_COLUMNS) delete slim[c];
+    ({ error: upErr } = await sb.from("extension_devices").upsert(slim, { onConflict: "install_id" }));
+  }
   if (upErr) return { ok: false, requests: [], error: `心拍: ${upErr.message}` };
   const since = new Date(nowMs - REQUEST_TTL_MS).toISOString();
   const { data: reqs, error: rErr } = await sb.from("extension_snapshots")

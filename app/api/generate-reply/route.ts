@@ -1,3 +1,4 @@
+import { noteWriterMark } from "@/app/lib/writer-mark";
 import { situationWriterNote, situationWriterNoteOn } from "@/app/lib/situation-now";
 import { ourItemsWriterNoteOn, ourItemsReplyNote } from "@/app/lib/situation-writer-aix";
 import { promiseRestateMarkOn, promiseRestatePreNote } from "@/app/lib/promise-restate";
@@ -40,6 +41,7 @@ import { loadApplyPeriodNote, ensureApplyPeriodSummary } from "@/app/lib/apply-p
 import { createMasker, type Masker } from "@/app/lib/pii-pseudonym";
 import { buildBrainSpecificNote } from "@/app/lib/brain-specific-note";
 import { buildCompanyFactsNote, brandCostOverrideNote } from "@/app/lib/company-facts";
+import { companyFactsEnabledStaged } from "@/app/lib/company-facts-staged"; // 2026-11-29 作業員A（#881・段階で読む会社の事実）
 import { VIEWING_SCENE_SUMMARY } from "@/app/lib/post-viewing-estimate";
 // 2026-10-01 竹内「家賃込みだけの部分ならAIXじゃなくて自動返信からでも大丈夫」（S9 の本文の置換を外す判定）
 import { rentIncludedOnlyTurn } from "@/app/lib/rent-included-question";
@@ -153,6 +155,7 @@ import { fcKeepsBrainSentence } from "@/app/lib/final-check-answer-keep";
 import { runFinalCheck, runFinalCheckWithRevision, runGroundedRevision, runDeterministicChecks, safetyLineIssues, sha1, findUnanchoredConditionEchoes, skeletonBlockCodes, cellElementGaps, type CheckResult, type CheckIssue } from "@/app/lib/final-check";
 // 2026-10-02 竹内「ファイナルチェックが必要かどうかの監査」: 要否の判定（既定は影の運用＝記録だけ・FINAL_CHECK_GATE=on で省く）
 import { runFinalCheckGated, type FinalCheckGateLog } from "@/app/lib/final-check-gated";
+import { putExamWriterMarks, writerMarksOf } from "@/app/lib/exam-writer-marks"; // 2026-11-29 作業員L（#884 書き手の側の印・試験の写しの時だけ）
 import { scoreDraftConfidence, draftConfidenceEnabled } from "@/app/lib/draft-confidence";
 import { sceneKeyOf } from "@/app/lib/line-watch-turn";
 import { duplicateOfSentApplies } from "@/app/lib/final-check-overfire"; // 2026-10-02 DUPLICATE_OF_SENT はお客様が了承・お礼だけの番だけ
@@ -184,6 +187,7 @@ import { detectAixSceneEvidence, detectAvailabilityCheckContext, AIX_CONDITION_C
 import { resolveGreeting, enforceOpening, buildFirstGreeting, buildGreetingNote, computeAlreadyGreetedToday, toGreetingLite, isProgressPushMessage, type GreetingDecision } from "@/app/lib/greeting";
 import { fetchGroundTruth } from "@/app/lib/ground-truth";
 import { DRAFT_SKIP_STATUSES } from "@/app/lib/conversation-status";
+import { appealEffectStuckLine } from "@/app/lib/appeal-effect-stuck";
 import { safeSlice, hasBrokenSurrogate, stripBrokenSurrogates } from "@/app/lib/safe-slice";
 import { classifyReplyMode } from "@/app/lib/reply-mode-classifier";
 import {
@@ -338,7 +342,7 @@ import { resolveReplySceneBrainFirst, replySceneBrainEnabled, questionTurnOverla
 import { sceneStyleNote, replyStyleR11Enabled, noRepeatNote, noNewArrivalNote, repeatCandidates } from "@/app/lib/reply-style-r11";
 import { demoteRepeatNote, pickupAckMaterial, pendingPickupAckLine, ackEchoToWait, repeatBrainAlignEnabled, confirmAckMaterialFor, pickupAckMaterialFor, ackFormCell, ackFormFollowEnabled, ackFormShapeLine, ackFormCloserLine, ackFormDropTopic } from "@/app/lib/repeat-brain-align";
 import { isAckOnlyTurn, applySelfRepeatExit } from "@/app/lib/draft-repeat";
-import { ackLengthGuide, pickupAckLengthPhrase, knowledgeHeading } from "@/app/lib/ack-form-takeuchi";
+import { ackLengthGuide, pickupAckLengthPhrase, knowledgeHeading, relaxAckOpener } from "@/app/lib/ack-form-takeuchi";
 import { priorityStepOn, normalizePriorities } from "@/app/lib/brain-priority";
 import { messagePlanOn, normalizeMessagePlan, alignPlanWithPriorities, planHasNextBusinessDay, type MessagePlan } from "@/app/lib/message-plan";
 import { composePlanGate, composePlanReuseMode, composePlanForWriter } from "@/app/lib/compose-plan-reuse"; // 2026-11-24 作業員A（COMPOSE_PLAN_REUSE・既定 off）
@@ -3149,7 +3153,12 @@ async function applyAixGateAndRespond(
 // ─── POST ────────────────────────────────────────────────────────────────────
 // 2026-09-26: リクエストごとに「DeepSeek に渡す時刻の線」の箱を開ける（app/lib/deepseek-scope.ts）。
 //   線を引くまでの呼び出し・名札の無い中の判定（最終チェック等）も、出口（llm-alt-provider）がこの箱の印で守る
+// 2026-11-30 作業員A（#152・統括役の決め）: 書き手の側で約束の統一の読み（PROMISE_READ_UNIFIED）を使った所を1回の下書きごとに数える器で包む（記録だけ・中身は変えない）
 export async function POST(req: NextRequest) {
+  const { withWriterMarks } = await import("@/app/lib/writer-mark-server");
+  return withWriterMarks(() => postGenerateReply(req));
+}
+async function postGenerateReply(req: NextRequest) {
   return runInDeepseekScope(() => runInRulesOverlayScope(() => handleGenerateReply(req)));
 }
 
@@ -3185,6 +3194,7 @@ async function handleGenerateReply(req: NextRequest) {
   //   draft_pending_at・reply_mode_shadow_logs・closing_strategy_logs・body_block_code・古い判断の再分析 after・申込期間のまとめ）。
   //   body.shadowNoWrite=true かつ isTestConversation の時だけ（本物の会話では無視）。llm_usage_logs（費用）は残る
   let shadowNoWrite = false;
+  let examWriterMarksKey: string | null = null; // 2026-11-29 作業員L（#884）: 試験の係が付けた時だけ（shadowNoWrite の会話だけ）・書き手の側の印を渡す箱の名前
   // 2026-10-07 場面の整理（reply-scene.ts）: テストの会話だけ、場面ごとの材料の取捨を "off"/"on" で上書きして前後を比べる（本番の会話・本番の環境では無視）
   let testSceneMaterials: string | null = null;
   // 同じテストで: 本番の過去の番を再生する時、その番のスタッフの実送信（手本の表に入っている）を手本から外す（答えの写しで一致を水増ししない）
@@ -3292,6 +3302,10 @@ async function handleGenerateReply(req: NextRequest) {
     conversationId = body.conversationId || "";
     includeStopReason = body.includeStopReason === true;
     shadowNoWrite = (body as Record<string, unknown>)[SHADOW_NO_WRITE_FIELD] === true && isTestConversation(conversationId);
+    if (shadowNoWrite) { const k = (body as Record<string, unknown>).examWriterMarksKey; examWriterMarksKey = typeof k === "string" && k ? k.slice(0, 120) : null; }
+    // 2026-11-29 作業員A（統括役の頼み・#870）: 段階で読むスイッチ（書き手の COMPOSE_*・2段の FIRST_CONTACT_READY_TWO_STAGE ほか）がこの番の会話で分かれるように、
+    //   会話 id と rollout_overrides を入れ物に入れる（brain-core の入口と同じ形・この関数の後の流れで stagedOn が読む）。off と all の段では答えは今と同じ
+    if (conversationId) { try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length) ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversationId)); } catch { /* 入れ物なし＝env だけ（今と同じ） */ } }
     {
       const v = (body as Record<string, unknown>).testSceneMaterials;
       testSceneMaterials = (v === "off" || v === "on") && isTestConversation(conversationId) && !process.env.VERCEL_ENV ? v : null;
@@ -3738,6 +3752,27 @@ async function handleGenerateReply(req: NextRequest) {
       ledgerTasks = (data ?? []) as LedgerTask[];
       if (deepseekCutActive) ledgerTasks = filterAfterCutoff(ledgerTasks, (t) => t.created_at ?? null, deepseekCutoff);
     } catch (err) { console.error("[generate-reply] ledger line_tasks 取得失敗:", err); }
+  }
+  // 2026-11-27 作業員A（台帳 #829・竹内さんの決定 KB 212e2945「回答済み物件を未回答と表現しない・履歴照合が必須」）:
+  //   確認タスクが pending のままでも、タスクの作成より後にこちらが文で結果を伝えていれば（全部の pending の確認タスクで）「確認中」から外す
+  //   ＝下の【募集状況確認中】のヒント・確認の文脈・最終チェックが同じ扱いになる。PENDING_CHECK_ANSWERED_GUARD（既定 off・段階で読む）
+  //   線は scripts/audit-pending-check-answered.ts（60日 257件: 外す番 432・前の確認の続きで次の通がまだ確認中＝誤検出 0）
+  if (activeTaskTypes.includes("property_check") && conversationId && !isTemplateOptimize) {
+    try {
+      const { stageOn } = await import("@/app/lib/rollout");
+      const { loadSwitchStageCtx } = await import("@/app/lib/switch-stage");
+      const ctx = await loadSwitchStageCtx(conversationId);
+      if (stageOn("PENDING_CHECK_ANSWERED_GUARD", conversationId, process.env, ctx.overrides)) {
+        const { allPendingChecksAnswered, dropAnsweredCheck } = await import("@/app/lib/pending-check-answered");
+        const { data: pend } = await supabase.from("line_tasks").select("created_at")
+          .eq("conversation_id", conversationId).eq("task_type", "property_check").eq("status", "pending");
+        const r = allPendingChecksAnswered((pend ?? []) as Array<{ created_at: string | null }>,
+          recentMessages.map((m) => ({ sender: m.sender, text: m.text, createdAt: m.createdAt ?? null, isAix: !!m.isAix })));
+        logWatchMaterial(JSON.stringify({ tag: "gen:pending-check-answered", conversationId, tasks: r.verdicts.length, all: r.all, by: r.verdicts.map((v) => v.by) }));
+        if (r.all) noteWriterMark("pending_answered_guard"); // 2026-12-01 作業員A（書き手の印・記録だけ）（確認中のタスクを答え済みとして外した番）
+        activeTaskTypes = dropAnsweredCheck(activeTaskTypes, r.all);
+      }
+    } catch (err) { console.error("[generate-reply] PENDING_CHECK_ANSWERED_GUARD 失敗（今まで通り確認中のまま）:", err); }
   }
   // アクティブタスク状態をreplyHintに反映（動的コンテキスト注入）
   if (activeTaskTypes.includes("property_check")) {
@@ -4395,6 +4430,11 @@ async function handleGenerateReply(req: NextRequest) {
       ? await loadContractTermsAnswerWithin(8_000, { conversationId, customerText: message ?? "", excludeTopics: procedureAnswer?.plan.moveIn ? ["move_in"] : [] })
       : null;
     if (contractTerms) console.info("[contract-terms]", JSON.stringify({ conversationId, target: contractTerms.target.name, routes: contractTerms.routes.map((r) => ({ topic: r.topic, route: r.route, why: r.why })), source: contractTerms.source }));
+    // 2026-12-06 作業員A（#882 の棚卸し・WRITER_PRORATED_RENT 段階で読む・既定 off）: 日割の1行（ブレインの材料と同じ計算）を書き手の注記と資料の値の裏付けにも
+    const proratedForWriter = !isTemplateOptimize && !postApplyConversation && !!conversationId
+      ? await import("@/app/lib/prorated-rent-server").then((m) => m.loadProratedRentForWriter({ conversationId: conversationId!, customerText: message ?? "", recent: recentMessages })).catch(() => null)
+      : null;
+    if (proratedForWriter) noteWriterMark("writer_prorated_rent");
     // 2026-10-14 区切り3（竹内さん「物件資料に書いてある事を聞かれたら、資料を物件検索ブレインで解析して答える」）:
     //   間取り・水回りの配置・広さ・階・向き・収納・キッチンの質問（網）の時だけ、対象の物件の読み取り（送った資料の書き写し・売上サポの読み・その場の間取り図の読み）を材料に。
     //   答えるか確認の約束にするかはブレイン（本質）が決める。ブレインの側で読んだ物は保存してあるのでここは引くだけ（無ければ同じ読みを1回）。MATERIAL_ANSWER=off で止まる
@@ -4405,6 +4445,7 @@ async function handleGenerateReply(req: NextRequest) {
     // 資料に書いてある値（退去予定・入居時期の言い切りの免除に使う・validate-reply.materialGroundsAssertion）
     const contractMaterialFacts = [
       ...(contractTerms?.routes ?? []).filter((r) => r.route === "material").flatMap((r) => r.facts),
+      ...(proratedForWriter ? [proratedForWriter.line] : []), // 2026-12-06 WRITER_PRORATED_RENT
       ...(procedureAnswer?.plan.moveIn?.route === "material" ? procedureAnswer.plan.moveIn.lines : []),
       // 2026-10-14 区切り3: 物件資料の読み取り（間取り・水回り等）
       ...(materialAnswer?.properties ?? []).flatMap((p) => [...p.planLines, ...p.textLines]),
@@ -5816,7 +5857,9 @@ ${note}` : "";
       //   ⚠ 物件・保証会社によって変わる事は入れない（竹内「物件によって保証会社に違いあるから適当に答えない」）
       // 2026-10-15 軸の直し: ブレインの「何について」で会社の事実の材料を選ぶ（内覧当日の駐車場＝car_visit・物件の駐車場の空き＝渡さない）
       const tcAbouts = turnContract?.source === "brain" ? turnContract.asks.map((a) => a.axis?.about).filter((x): x is NonNullable<typeof x> => !!x) : [];
-      const companyFacts = buildCompanyFactsNote(message, { account: convAccount, abouts: tcAbouts }) + brandCostOverrideNote(convAccount);   // 10/08 Q11・Q-C ブランド別
+      // 2026-11-29 作業員A（#881）: 段階で読む会社の事実（住居用のみ 等）は、段階の入れ物で on の物だけ渡す（既定 off＝今と同じ）
+      const cfStaged = companyFactsEnabledStaged();
+      const companyFacts = buildCompanyFactsNote(message, { account: convAccount, abouts: tcAbouts, enabledStaged: cfStaged }) + brandCostOverrideNote(convAccount);   // 10/08 Q11・Q-C ブランド別
       if (companyFacts) lines.push(companyFacts.trim());
       // 2026-11-05 竹内さん No.10: 延滞歴・カードローン等の審査の不安への一般の答え（独立系の保証会社の知識・材料は guarantor-companies のマスタ側）
       { const shn = buildScreeningHistoryNote(message); if (shn) lines.push(shn.trim()); }
@@ -5836,7 +5879,7 @@ ${note}` : "";
       //   ブロックの中で「必ず答える」と書くだけでは弱く、3回中1回しか直らなかった。
       //   → **必ず含める内容そのものに足す**（同じ強さにする。受け止めとは両立するので打ち消し合わない）。
       //   実データでは 2.0%（120日で48件）と少ないが、自動返信では事故になる場面。
-      const factTopics = buildCompanyFactsNote(message, { account: convAccount, abouts: tcAbouts })
+      const factTopics = buildCompanyFactsNote(message, { account: convAccount, abouts: tcAbouts, enabledStaged: cfStaged })
         ? [`お客様が聞いている会社の事実（上の【🏢】の内容）への直接の回答`]
         : [];
       // 10/15: 了承の返事の番は前の約束の中身（確認・見積・ピックアップの進行）を必ず含める内容から外す（ack_form と書けと書くなを並べない）
@@ -5861,7 +5904,7 @@ ${note}` : "";
         if (na) lines.push(na);
         // 2026-10-08 竹内さん: 了承だけ（了解です・わかりました）への3行の型／締めの何卒の付け方（竹内さんの手打ちの率・takeuchi-reply-form-r13.ts）
         const ackOnly = isAckOnlyAgree(message);
-        if (ackOnly) lines.push(ACK_ONLY_NOTE);
+        if (ackOnly) lines.push(relaxAckOpener(ACK_ONLY_NOTE)); // 2026-12-04 作業員D: ACK_OPENER_EITHER（既定 off）で開口を「はい😊！！」か「はい！！」に緩める
         const nn = nanisotsuNote({ scene: resolveReplyScene({ customerText: message ?? "" }).scene, isFirstContact: isFirstEverReplyFromMsgs === true, ackOnly });
         if (nn) lines.push(nn);
         const sit = buildSituationNote(message);   // r12 の調査⑧: お客様の事情（審査の不安・お金の用意・同居の相談・人生の出来事…）。CUSTOMER_SITUATION_R11=off
@@ -5940,6 +5983,7 @@ ${note}` : "";
       ? await import("@/app/lib/scene-skills-server").then(async (m) => {
           const sk = await m.loadSceneSkill(replyScene);
           console.log(JSON.stringify({ tag: "gen:scene-skill", conversationId, scene: replyScene, version: sk.version, rules: sk.writer.rules.length }));
+          if (sk.writer.rules.length) noteWriterMark("scene_skills", sk.writer.rules.length); // 2026-12-01 作業員A（書き手の印・記録だけ）
           return `\n\n${ruleBookNote(sk.writer.rules, replyScene)}`;
         }).catch((e) => { console.warn(JSON.stringify({ tag: "gen:scene-skill-failed", error: e instanceof Error ? e.message : String(e) })); return ""; })
       : "";
@@ -6057,7 +6101,9 @@ ${note}` : "";
     const checkpointNote = groundTruth.checkpointFacts
       ? `\n${CHECKPOINT_HEADER}\n${groundTruth.checkpointFacts}`
       : "";
-    const resolvedSummary = (customerSummary || autoSummary) + checkpointNote;
+    // 2026-12-05 作業員L 2代目（REPLY_CONDITION_TIERS・既定 off）: 条件の段（第一希望・第二希望）の1行をお客様の概要の後ろに（事実だけ・帖数は書かない・最大1.5秒）
+    const replyTiersNote = isTemplateOptimize ? "" : await (await import("@/app/lib/reply-condition-tiers")).replyConditionTiersNote(supabase as never, conversationId).catch(() => "");
+    const resolvedSummary = (customerSummary || autoSummary) + checkpointNote + replyTiersNote;
     const resolvedSummaryJson = bodySummaryJson ?? fetchedSummaryJson ?? undefined;
     // GAP-3: Cross-table deduplication — dbRules（ai_prompt_rules）と knowledge（ai_reply_knowledge）の
     // 内容重複を除去する。HUMAN-*/FEEDBACK-*がai_prompt_rulesとai_reply_knowledgeの両方に存在する場合、
@@ -6399,7 +6445,9 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
     // 2026-10-15 竹内さん（7番 営業マンの思考）: 保留の番でブレインが柔らかい次の一手を添えると決めた時だけ、その1文を生成に渡す（届かない側の直し・HOLD_SOFT_NEXT=off で旧）
     const holdSoftNote = !isTemplateOptimize && brainLocalFresh ? holdSoftReplyNote({ customerText: message ?? "", brainDirection: brainMeta?.reply_direction ?? null, scene: appealSceneRoom[0]?.scene ?? null, room: appealSceneRoom[0]?.room ?? null, delayed: appealSceneRoom[0]?.delayed, checkAllUnavailable: !!aixDone?.checkAllUnavailable || lastPropertyMoveAllUnavailable(recentAixRows) }) : "";
     if (holdSoftNote) console.info(JSON.stringify({ tag: "reply:hold-soft-next", conversationId }));
-    const applyReadinessNote = [buildApplyReadinessNote(applyReadiness), appealReplyNote, holdSoftNote, propertyBrainReplyNote].filter(Boolean).join("\n");
+    // 2026-12-01 作業員A（#878 ④ の書き手の側・APPEAL_EFFECT_STUCK_LINE 既定 off）: こちらの一番新しい手と同じ手が直近2回以上続けて進んでいない時だけ、訴求の材料に事実の1行（印 appeal_effect_stuck）
+    const appealEffectNote = (() => { if (isTemplateOptimize || !ledgerActive) return ""; try { return appealEffectStuckLine({ entries: ledger.entries, msgs: recentMessages.map((m) => ({ sender: m.sender, createdAt: m.createdAt ?? null })), postApply: !!state && DRAFT_SKIP_STATUSES.has(state) }); } catch { return ""; } })();
+    const applyReadinessNote = [buildApplyReadinessNote(applyReadiness), appealReplyNote, appealEffectNote, holdSoftNote, propertyBrainReplyNote].filter(Boolean).join("\n");
     if (applyReadiness.level !== "low") {
       console.log(`[generate-reply] 申込が近い合図: ${applyReadiness.level} ${applyReadiness.score}点 (${applyReadiness.reason}) 窓${applyReadiness.windowCount}通`);
     }
@@ -6437,6 +6485,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
         // 2026-09-30 みこと事例: 手続きの質問（審査・入居までの期間と流れ・必要書類）＝流れの事実と資料の入居時期（質問の時だけ）
         + (procedureAnswer?.note ? `\n\n${procedureAnswer.note}` : "")
         + (contractTerms?.note ? `\n\n${contractTerms.note}` : "")
+        + (proratedForWriter ? `\n\n${proratedForWriter.line}` : "") // 2026-12-06 WRITER_PRORATED_RENT（日割を聞いた番だけ・額は決まった計算のまま）
         // 2026-10-14 区切り3: 物件資料の読み取り（間取り・水回りの配置・広さ等の質問の時だけ）
         + (materialAnswer?.note ? `\n\n${materialAnswer.note}` : "")
         // 2026-10-08 竹内さん「連投の依頼ごと全て把握する」: 今の連投の依頼・質問が2件以上の時だけ一覧（request-ledger・REQUEST_LEDGER=off）
@@ -6568,6 +6617,8 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
     const autoSendHeaders = {
       ...(conversationId ? { [LLM_CONVERSATION_HEADER]: conversationId } : {}),
       ...(autoSendConversation ? { [LLM_AUTO_SEND_HEADER]: "1" } : {}),
+      // 2026-11-30 作業員L（#670 ①）: 場面ごとの切り替えの表が読む場面（英字・表が off なら何もしない）
+      ...((message ?? "").trim() ? { "x-sumora-scene": resolveReplyScene({ customerText: message ?? "" }).scene } : {}),
       ...(altPostApply || deepseekBlocked ? { [LLM_POST_APPLY_HEADER]: "1" } : {}),
       // 2026-09-26 時刻の線: 判定を通った印（出口の二重の鍵）。blocked・印なしの会話の呼び出しは DeepSeek に回らない
       [LLM_CUTOFF_HEADER]: formatCutoffMark(replyCutMark),
@@ -7070,6 +7121,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                   const mainPoint = String((brainMeta as { main_point?: string | null } | null)?.main_point ?? "") || null;
                   const need = await cs.composeRewriteNeed({ draft: draftBody, blueprint: composeRun.blueprint, customerUnits: units, mainPoint, conversationId: conversationId ?? null });
                   if (need.score > 0) {
+                    noteWriterMark("compose_rewrite"); // 2026-12-01 作業員A（書き手の印・記録だけ）
                     const genR = await consumeGeneration(createGenerationModel({ defaultHeaders: autoSendHeaders, maxRetries: 0 }).stream([
                       ...genMessages,
                       new AIMessage(replyMasker ? replyMasker.maskBlock(draftBody) : draftBody),
@@ -7876,6 +7928,8 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
               draftHead: (finalDraftText ?? "").trim().slice(0, 200),
             } : null;
             if (finalCheck && tpoDebug) finalCheck.tpo_debug = tpoDebug;
+            // 2026-11-29 作業員L（#884）: 試験の写しの時だけ、書き手の側の部品の印（最終チェックの要否）を試験の係へ（本文・保存する物は変えない）
+            if (shadowNoWrite && examWriterMarksKey) putExamWriterMarks(examWriterMarksKey, writerMarksOf({ gate: finalCheckGateLog }));
             // 2026-10-09 事実の照らしの担当: 自動にしていない会話の下書きにも「根拠なし」の印（日付・時刻・号室・物件名が材料に無い言い切り）を残す（本文は変えない・DRAFT_FACT_GROUNDING=off）
             //   ＋本質の確かめ（H4・H5・H1）と AIX の中身の言い切りの型も同じ所に（見張りで数える）
             if (finalCheck?.tpo_debug && !isTemplateOptimize && (finalDraftText ?? "").trim()) {
@@ -8092,6 +8146,8 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
             // ⚠️ 必ず【最後】のトレーラーとして出力する（SUGGESTED_AIX より後）。
             //    以前 STOP_REASON→SUGGESTED_AIX の順で出力していたため、呼び出し元の末尾アンカー抽出が失敗し
             //    タグ入りドラフトが ai_draft に保存されるバグが発生した（2026-07 修正済み）
+            // 2026-11-30 作業員A（#152・統括役の決め）: 約束の統一の読みを使った所の数（器の中・数がある時だけ1行のログ・本文とトレーラーは変えない）
+            try { const { writerMarksNow } = await import("@/app/lib/writer-mark-server"); const wm = writerMarksNow(); if (wm) console.log(JSON.stringify({ tag: "writer:marks", conversationId, marks: wm })); } catch { /* 印だけ */ } // 2026-12-01: 書き手の印の全部（約束の読みは promise_read_unified）
             if (includeStopReason && !isTemplateOptimize) {
               controller.enqueue(encoder.encode(`\n<<<STOP_REASON:${String(genStopReason ?? "unknown")}>>>`));
             }

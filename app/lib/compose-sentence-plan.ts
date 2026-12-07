@@ -16,6 +16,7 @@
 //       main_point・latent_intent・customer_concern・appeal_timing・current_property
 // スイッチ: COMPOSE_SENTENCE_PLAN（2026-11-12 統括役: 既定 on・6問の前後比べで pathWorse 0・essenceWorse 0・確かな悪化 0（w10-csp-maj6-p2・maj6c）。戻す =off）。
 // テスト: npx tsx app/lib/__tests__/compose-sentence-plan.test.ts
+import { noteWriterMark } from "./writer-mark";
 import { toNextDest, type NextDest } from "./next-move-types";
 import type { SentenceRole } from "./takeuchi-anatomy-roles";
 import { ROLE_LABEL } from "./takeuchi-anatomy-roles";
@@ -48,13 +49,14 @@ import { normalizeLatentFive, assertableStages } from "./latent-five";
 
 type Env = Record<string, string | undefined>;
 const envOf = (): Env => (typeof process !== "undefined" ? process.env : {});
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 /**
  * 2026-11-12 作業員10（統括役）: 誘導先が食い違う時は判断の側を先にする（既定 off）。
  *   ブレインの7つの欄（seven_read.lead・案A の振り返りの欄）と、判断の側（訴求のタイミング appeal_timing の must/suggest → 方向の文の誘導先）が違う時に判断の側を使う。
  *   手元の答案 w10-seven-on3: q022（竹内さん＝申込へ）で seven_read.lead が keep／answer_only・appeal_timing は apply／q072（竹内さん＝申込へ）で lead viewing・方向の文 apply
  */
 export function composeLeadJudgeFirstOn(env: Env = envOf()): boolean {
-  return (env.COMPOSE_LEAD_JUDGE_FIRST ?? "").trim().toLowerCase() === "on";
+  return stagedOn("COMPOSE_LEAD_JUDGE_FIRST", env, STAGE_OFF); // 2026-11-29 作業員A（#870）: 段階で読む（今の答えと同じ）
 }
 export function composeSentencePlanOn(env: Env = envOf()): boolean {
   return (env.COMPOSE_SENTENCE_PLAN ?? "").trim().toLowerCase() !== "off";
@@ -388,7 +390,7 @@ const DIR_LEAD: Array<[RegExp, LeadToV]> = [
  *   どれも無ければ空のまま（書き手は誘導の行を作らない）。値の読み替えは next-move-types の toNextDest → NEXT_DEST → LeadToV の表だけ。
  */
 export function composeDestFromBrainOn(env: Env = envOf()): boolean {
-  return (env.COMPOSE_DEST_FROM_BRAIN ?? "").trim().toLowerCase() === "on";
+  return stagedOn("COMPOSE_DEST_FROM_BRAIN", env, STAGE_OFF); // 2026-11-29 作業員A（#870）: 段階で読む（今の答えと同じ）
 }
 const DEST_TO_LEAD: Record<NextDest, LeadToV> = {
   viewing: "viewing", apply: "apply", estimate: "estimate", ask_send: "ask_send", ask_condition: "ask_send",
@@ -481,12 +483,12 @@ export function readSevenFields(meta: unknown, opt: { nextIntent?: string | null
   // 2026-11-13 作業員16（LATENT_FIVE=on の時だけ meta.latent_five がある）: 潜在の5段を潜在の行の材料に。言い切ってよい段（出所が推測でない段）だけを使う。
   //   試験の正解の欄（takeuchi_fields）は上書きしない。他（seven_read・material）より5段を先に（段ごとの出所がある）。
   if (out.src.latentCover !== "takeuchi_fields") { const l5 = latentFiveCover(m); if (l5) { out.latentCover = l5; out.src.latentCover = "latent_five"; } }
-  if (!out.leadTo) { const d = composeDestFromBrainOn(opt.env) ? leadFromBrainNext(opt.nextIntent) : leadFromDirection(m.reply_direction); if (d) { out.leadTo = d; out.src.leadTo = "material"; } }
+  if (!out.leadTo) { const fromBrain = composeDestFromBrainOn(opt.env); const d = fromBrain ? leadFromBrainNext(opt.nextIntent) : leadFromDirection(m.reply_direction); if (d) { out.leadTo = d; out.src.leadTo = "material"; if (fromBrain) noteWriterMark("compose_dest_brain"); } } // 2026-12-01 作業員A（書き手の印・記録だけ）
   if (composeLeadJudgeFirstOn() && out.src.leadTo === "seven_read") {
     const at = obj(m.appeal_timing);
     const atLead = at && (at.kind === "viewing" || at.kind === "apply") && (at.level === "must" || at.level === "suggest") ? (at.kind as LeadToV) : null;
     const judged = atLead ?? (composeDestFromBrainOn(opt.env) ? null : leadFromDirection(m.reply_direction));
-    if (judged && judged !== "none" && judged !== out.leadTo) { out.leadAlt = out.leadTo; out.leadTo = judged; out.src.leadTo = "material"; }
+    if (judged && judged !== "none" && judged !== out.leadTo) { out.leadAlt = out.leadTo; out.leadTo = judged; out.src.leadTo = "material"; noteWriterMark("compose_lead_judge"); } // 2026-12-01 作業員A（書き手の印・記録だけ）
   }
   if (!out.latentCover) {
     // 2026-11-12 作業員14 の潜在の4欄（KB d72ad06b）・3段の奥の心配（three_layer.worry）を先に
@@ -831,6 +833,8 @@ export const BRAIN_FIELD_ROUTE: Readonly<Record<string, "plan" | "other" | "none
   conductor_brief_inputs: "other", conductor_brief: "other",
   // 2026-11-15 作業員I: 気持ち・状況の表の入力と判断（FEELING_CONDUCTOR_TABLE・on の時は指示書の feeling 欄で書き手へ）
   feeling_situation_inputs: "none", feeling_conductor: "other", feeling_aix_order: "other",
+  // 2026-12-01 作業員C（台帳 #826）: 作業員A の竹内さんの考え方の本で引いたカードの id（BRAIN_OWNER_BOOK・記録だけ＝カードの文はブレインの材料に入る・書き手には渡さない）
+  owner_book_cards: "none",
   // 2026-11-13 作業員22: 届いたかの確かめ（DELIVERY_CHECK・記録だけ）
   delivery_check: "none",
   // 2026-11-15 作業員L: 判断の根拠のメモの記録だけの形（BRAIN_JUDGE_BASIS=shadow）と、材料どうしの食い違いの見張り（BRAIN_MATERIAL_CLASH=shadow）＝どちらも記録だけ・文に渡さない
@@ -853,7 +857,12 @@ export const BRAIN_FIELD_ROUTE: Readonly<Record<string, "plan" | "other" | "none
   material_conflicts: "none", flow_signals: "none", decisions_1103: "none", conductor_roles: "none", conductor_meta: "none", conductor_intake: "none",
   brain_depth: "none", deep_recheck_digest: "none", conductor_todos: "none", priority_step: "none", llm_raw: "none", checkpoint_stage_llm: "none", analyzed_msg_ts: "none",
   last_aix_history: "none", aix_suppressed_by_accept_rate: "none", signal_aix_ran: "none", signal_aix_result: "none", decision_source: "none", decision_source_no_aix: "none",
+  // 2026-11-29 作業員A: 記録だけの欄（書き手に渡さない）＝AIX の札の出どころ（aix_read_src・#827）・判断の後の記録（after_records）・影の届き（shadow_reach・#823）
+  aix_read_src: "none", after_records: "none", shadow_reach: "none",
   demoted_overrides: "none", first_contact_pickup: "none", dropped_direction: "none", scene_evidence: "none", reason: "none", human_type_label: "none",
+  // 2026-11-27 作業員L（台帳 #826・統括役の決め 1）: 11/22〜11/26 に足した欄の登録漏れ。この表は試験だけが読む（本番で書き手に渡る物は HANDOFF_FIELDS と各注記＝1バイトも変わらない）。
+  //   今の本番の扱いのまま: 記録だけの5つは none／route_backplan は generate-reply の backplanWriterNote（BACKPLAN_TO_WRITER=on の時だけ・既定 off）が運ぶ＝other
+  material_priority: "none", intake_timing: "none", overdue_promises: "none", overdue_now: "none", flow_marks: "none", route_backplan: "other",
 };
 const nz = (t: string) => t.normalize("NFKC").replace(/\s+/g, "");
 /** ブレインに値があるのに設計図の注記に出ない欄（AIX の主の番・注記が空の番は数えない） */

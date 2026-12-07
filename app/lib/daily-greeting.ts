@@ -40,6 +40,15 @@ const HEAD_OSEWA_RE = /^([ \t　]*(?:[^\n！!。]{0,15}(?:さん|様)[、,]?[ \t
 const HEAD_NIGHT_RE = /^([ \t　]*(?:[^\n！!。]{0,15}(?:さん|様)[、,]?[ \t　]*)?)夜分(?:遅く)?に?(?:大変)?失礼(?:致|いた)?します[😊😌🙇]*[！!。]*[ \t　]*/;
 /** 既に冒頭にある挨拶・書き出し（これがあれば足さない） */
 const ANY_OPENING_RE = /お世話になっております|夜分|お待たせ(?:致|いた)しました|ご連絡(?:頂|いただ)きありがとう|はじめまして|初めまして|(?:本日|先日|昨日)(?:は)?[^\n]{0,10}(?:ありがとう|失礼)|お時間(?:頂|いただ)き/;
+/** 条件を受け取ったお礼の書き出し（これも挨拶として数える・AIX_GREETING_COND_THANKS） */
+export const COND_THANKS_OPENING_RE = /ご条件(?:を)?お送り(?:頂|いただ)き(?:まして)?(?:誠に)?ありがとう/;
+// 画面（AixModal・page.tsx）からも読まれる部品なので switch-stage（node:async_hooks）は使わず env だけで読む（画面では常に off＝今と同じ）
+// 2026-12-03 作業員L 2代目（merge-1203c・stage-coverage の試験）: 段階の名簿で読む。このファイルは画面からも読まれる＝switch-stage を import せず、
+//   サーバーで置かれる globalThis.__switchStagedOn の口を使う（aix-boundary・company-facts と同じ）。口が無い所は今までの env の =on だけ（既定 off）
+export const condThanksOpeningOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("AIX_GREETING_COND_THANKS", env, { kind: "off" }) : String(env.AIX_GREETING_COND_THANKS ?? "").trim().toLowerCase() === "on";
+};
 /** 付けない通（物件カード・御見積書の金額・画像や URL だけ） */
 const NO_GREETING_HEAD_RE = /^\s*(?:【|🌟|\[画像\]|https?:\/\/|（室内イメージ）)/u;
 
@@ -90,6 +99,11 @@ export function applyDailyGreeting(text: string, opts: { staffSentToday: boolean
   if (!opts.greetingPhrase) return { text, action: "none" };
   const head = idx.map((i) => lines[i]).join("\n");
   if (ANY_OPENING_RE.test(head)) return { text, action: "none" };
+  // 2026-12-03 作業員D（YUMA の場面1・統括役の頼み）: AIX【物件ピックアップした】は条件を受け取った直後の番に「〇〇さんご条件お送り頂きありがとう御座います」で
+  //   始めるよう指示している（aix/action の psGreetingPhrase）。この書き出しを挨拶と数えず「ご連絡頂きありがとうございます」等をもう1行足していた（挨拶が2行重なる）。
+  //   竹内さん・スタッフの実送信（30日・17通）: 「ご条件お送り頂きありがとうございます」で始まる通に別の挨拶の行は無い 8/8（はじめましての自己紹介の通は別の型）。
+  //   足さない方向だけ（文字は消さない）。スイッチ AIX_GREETING_COND_THANKS（既定 off）
+  if (condThanksOpeningOn() && COND_THANKS_OPENING_RE.test(head)) return { text, action: "none" };
   const first = idx[0];
   if (first === undefined || NO_GREETING_HEAD_RE.test(lines[first])) return { text, action: "none" };
   // 1行目が「〇〇さん」だけ → その行に挨拶をつなぐ（名前と挨拶は同じ行＝実送信の形）

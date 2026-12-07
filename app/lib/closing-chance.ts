@@ -49,6 +49,8 @@ export type ClosingRow = {
   readiness: number | null; level: string | null; verdict: ClosingVerdict; applied14: boolean | null; gaps: string[];
   /** 7日の窓の外（8〜28日前）にだけある申込予測の合図の鍵 */
   wideHits?: string[];
+  /** 2026-11-30 作業員L（#505 土台×場面の表・決めに行くの物差しを場面ごとに）: お客様の番の文の場面（resolveReplyScene） */
+  scene?: string | null;
 };
 /** 決めに行った（または行くべきだった）番の数え（純関数） */
 export function closingSummaryOf(rows: readonly ClosingRow[]) {
@@ -67,4 +69,13 @@ export function closingSummaryOf(rows: readonly ClosingRow[]) {
     afterTakeuchiClose: reached(tk), afterBrainEarly: reached(rows.filter((r) => r.verdict === "early")),
     gapCount,
   };
+}
+/** 2026-11-30 作業員L（#505）: 返信の場面ごとの決めに行くの数（作業員A の scripts/lib/closing-by-scene.ts＝地図の場面ごと とは別の軸・両方残す）（純関数）。n＝竹内さん本人の番・closeRate＝竹内さんが決めに行った番でブレインも決めに行った割合 */
+export function closingByReplySceneOf(rows: readonly ClosingRow[]): Array<{ scene: string; n: number; takeuchiClose: number; both: number; missed: number; early: number; closeRate: number | null }> {
+  const by = new Map<string, ClosingRow[]>();
+  for (const r of rows) { const k = r.scene || "(場面なし)"; by.set(k, [...(by.get(k) ?? []), r]); }
+  return [...by].map(([scene, xs]) => {
+    const s = closingSummaryOf(xs);
+    return { scene, n: s.n, takeuchiClose: s.takeuchiClose, both: s.both, missed: s.missed, early: s.early, closeRate: s.closeRate };
+  }).sort((a, b) => b.n - a.n || a.scene.localeCompare(b.scene));
 }

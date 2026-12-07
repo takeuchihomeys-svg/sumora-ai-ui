@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/app/lib/supabase-server";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { ngPointsForSearch, type NgRow } from "@/app/lib/ng-points-grounding-server";
 
 export const maxDuration = 15;
 
@@ -30,7 +32,7 @@ export async function GET(req: NextRequest) {
   const { data, error } = await supabase
     .from("property_customers")
     .select(
-      "desired_area, floor_plan, rent_max, walk_minutes, move_in_time, preferences, ng_points, pet, building_age, floor_area_min"
+      "id, parent_customer_id, raw_format_text, desired_area, floor_plan, rent_max, walk_minutes, move_in_time, preferences, ng_points, pet, building_age, floor_area_min"
     )
     .eq("id", propertyCustomerId)
     .maybeSingle();
@@ -49,6 +51,9 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  // 2026-12-02 夜 作業員D: NG の欄は芯のある節だけ（NG_POINTS_GROUNDED・既定 off は元のまま）
+  const ng = await ngPointsForSearch(supabase as unknown as SupabaseClient, data as NgRow);
+
   return NextResponse.json(
     {
       conditions: {
@@ -58,7 +63,8 @@ export async function GET(req: NextRequest) {
         walk_minutes: data.walk_minutes ?? null,
         move_in_time: data.move_in_time ?? null,
         preferences: data.preferences ?? null,
-        ng_points: data.ng_points ?? null,
+        ng_points: ng.ng_points,
+        ...(ng.ng_points_raw !== undefined ? { ng_points_raw: ng.ng_points_raw } : {}),
         pet: data.pet ?? null,
         building_age: data.building_age ?? null,
         floor_area_min: data.floor_area_min ?? null,

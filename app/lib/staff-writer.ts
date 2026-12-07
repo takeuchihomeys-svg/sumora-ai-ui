@@ -140,7 +140,8 @@ export function toTakeuchiNotation(text: string): string {
  */
 export type DeviceWriterMsg = { sender: string; created_at: string; staff_writer?: string | null; staff_writer_source?: string | null };
 export function watchWriterDeviceFirstOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.WATCH_WRITER_DEVICE_FIRST ?? "").trim().toLowerCase() === "on";
+  // 2026-11-29 統括役の決め（記録だけ＝見張りの書き手と毎朝の数・返信・AIX・判断は変えない）: 既定 on・=off で止まる
+  return (env.WATCH_WRITER_DEVICE_FIRST ?? "on").trim().toLowerCase() !== "off";
 }
 /** 番の窓（fromIso より後〜toIso まで）のこちらの送信の端末の書き手。全部同じ書き手の時だけ返す（純関数） */
 export function deviceWriterOfWindow(msgs: ReadonlyArray<DeviceWriterMsg>, fromIso: string, toIso: string | null): { writer: StaffWriter; confidence: WriterConfidence; source: string } | null {

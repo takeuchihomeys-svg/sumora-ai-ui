@@ -1,0 +1,299 @@
+// app/lib/area-phrases.ts — エリアの言い方を検索の駅・区に直す（純関数・DB 依存なし）
+//
+// 2026-12-02 作業員D（竹内さんの決め 12/02 昼・memory fact_owner_decisions_1202_night.md の29・30・統括役の頼み）:
+//   ④ （間取りの「最大で1LDK」は condition-tiers.readFloorPlan）
+//   ⑤ 「ミナミ」はなんば・心斎橋の両方を起点にする
+//   ⑥ 「自転車で15分」は約3km（1分 0.2km）
+//   ⑦ 「車で30〜40分圏内」は区・市の一覧（区役所・市役所の座標 WARD_COORDS から、1分 0.4km の距離の内）
+//   ①「〇〇まで電車1本」②「周辺」③「〇〇線沿い」⑤「ミナミ・キタ」⑧「〇〇から3駅以内」は L2 の station-direct（1be37a854）の関数で駅にする。
+//   「行きやすい」（電車15分・乗り換えなし）は area-want の area_plan のまま。
+//
+// ■ 決まり
+//   - 起点の駅が読めない言い方は何も足さない（推測しない）。読めた言い方ごとに why（どの言い方から何を足したか）を残す。
+//   - 自転車・車の分は範囲の上の方（「30〜40分」は40分）。
+import { stationPoint, distanceKm, normStation, normWard, stationKeyOf, stationsOfWard, STATION_LINES, WARD_COORDS, type LatLon } from "./osaka-geo";
+import { areaPlanMoreFormsOn } from "./osaka-area-profile";
+import { readMoreAreaPhrases, inOsaka, dropSplitNeighbors } from "./area-phrases-more";
+import { stationsOneRide, stationsWithinStops, stationsAround, stationsOnLine, stationsDirectTo, wardHubStations, stationsWithinTransfers, stationsInsideLoop, stationsBetween, type AreaStation } from "./station-direct";
+
+export const BIKE_KM_PER_MIN = 0.2; // ⑥ 15分≈3km
+export const CAR_KM_PER_MIN = 0.4;  // ⑦ area-want の radiusAfter と同じ
+/** ⑤ 地名 → 起点の駅 */
+export const PLACE_BASES: ReadonlyArray<{ re: RegExp; name: string; bases: string[] }> = [
+  { re: /ミナミ/, name: "ミナミ", bases: ["なんば", "心斎橋"] },
+  { re: /キタ(?!ノ)/, name: "キタ", bases: ["梅田"] }, // 2026-12-02 竹内さん: キタ＝梅田のまとまり（L2 の PLACE_ANCHORS と同じ）
+];
+
+export type AreaPhraseHit = { kind: "near" | "bike" | "car" | "place" | "stops" | "one_ride" | "line" | "ride_minutes" | "ward_near" | "soft" | "transfer1" | "loop" | "between"; phrase: string; base: string[]; stations: string[]; wards: string[]; why: string };
+
+const nf = (s: string) => String(s ?? "").normalize("NFKC");
+/** 会社・線の前置き（「地下鉄天満橋駅」「阪急十三」）は起点の駅の名前から外す */
+const OPERATOR_PREFIX_RE = /^(?:大阪メトロ|Osaka\s*Metro|メトロ|地下鉄|市営地下鉄|市営|JR|ＪＲ|阪急|阪神|京阪|南海|近鉄|泉北|北大阪急行|北急|モノレール|大阪モノレール)\s*(?:線)?\s*(?:の)?\s*/i;
+/**
+ * 2026-12-02 作業員D（統括役の頼み①・物差しの読み漏れ「忍ヶ丘」「地下鉄天満橋」）: 駅の名前の表記の揺れを寄せる候補（純関数）。
+ *   ヶ／ケ・ヵ／カ・ノ／の・旧字（髙→高・﨑→崎・濵→浜・邊→辺・德→徳）・末尾の「駅」・前置きの会社名。駅の辞書（STATION_LINES）に当たった最初の物を使う
+ */
+export function stationNameVariants(word: string): string[] {
+  const base = nf(word).trim().replace(/駅$/, "").replace(OPERATOR_PREFIX_RE, "").replace(/駅$/, "");
+  const old: Record<string, string> = { 髙: "高", 﨑: "崎", 濵: "浜", 邊: "辺", 德: "徳", 檜: "桧" };
+  const v0 = base.replace(/[髙﨑濵邊德檜]/g, (c) => old[c] ?? c);
+  const out = new Set<string>([base, v0]);
+  for (const v of [...out]) {
+    out.add(v.replace(/ヶ/g, "ケ")); out.add(v.replace(/ケ/g, "ヶ"));
+    out.add(v.replace(/ヵ/g, "カ"));
+    out.add(v.replace(/ノ/g, "の")); out.add(v.replace(/の/g, "ノ"));
+    out.add(v.replace(/之/g, "ノ")); // 「住之江駅」＝南海の住ノ江（holdout ch029）
+  }
+  return [...out].filter(Boolean);
+}
+/** 2026-12-02 夕: 表記の揺れの寄せは L2 の osaka-geo.stationKeyOf を正にする（読めない時だけ前置きの会社名を外した候補で引き直す） */
+const knownStation = (w: string) => stationKeyOf(nf(w).replace(/駅$/, "")) ?? stationNameVariants(w).map((v) => stationKeyOf(v)).find((x): x is string => !!x) ?? null;
+
+/** 起点（駅か地名）を言い方の前の語から読む */
+function basesOf(word: string): string[] {
+  for (const p of PLACE_BASES) if (p.re.test(word)) return p.bases.filter((b) => STATION_LINES.has(normStation(b))).map(normStation);
+  const s = knownStation(word);
+  return s ? [s] : [];
+}
+
+/** 起点から半径 km の内の駅 */
+export function stationsWithinKm(bases: ReadonlyArray<string>, km: number): string[] {
+  const pts = bases.map((b) => stationPoint(b)).filter((p): p is LatLon => !!p);
+  if (!pts.length) return [];
+  const out: string[] = [];
+  for (const st of STATION_LINES.keys()) {
+    const p = stationPoint(st);
+    if (p && pts.some((q) => distanceKm(p, q) <= km) && !out.includes(st)) out.push(st);
+  }
+  return out;
+}
+/** 起点から半径 km の内に中心がある区・市 */
+export function wardsWithinKm(bases: ReadonlyArray<string>, km: number): string[] {
+  const pts = bases.map((b) => stationPoint(b)).filter((p): p is LatLon => !!p);
+  if (!pts.length) return [];
+  const out: string[] = [];
+  for (const [w, p] of WARD_COORDS) if (pts.some((q) => distanceKm(p, q) <= km)) out.push(w);
+  return out;
+}
+
+const WORD = "([^\\s、,・/／()（）]{1,12}?)";
+/** 言い方の直前に「・」「と」「や」で並べた駅（「難波駅・梅田駅まで」の「難波駅・」）。駅に当たる物だけ・当たらなければ空 */
+export function listedBefore(raw: string, i: number): { bases: string[]; start: number } {
+  const head = raw.slice(Math.max(0, i - 40), i);
+  const m = head.match(/((?:[^\s、,・/／()（）とや]{1,12}?(?:駅)?\s*[・とや]\s*)+)$/);
+  if (!m) return { bases: [], start: i };
+  const words = m[1].split(/\s*[・とや]\s*/).map((w) => w.replace(/駅$/, "").trim()).filter(Boolean);
+  const bases = words.flatMap((w) => basesOf(w));
+  // 1つでも駅でない語が混ざれば並びとは見ない（「バス・トイレ別」等を拾わない）
+  if (!bases.length || bases.length < words.length) return { bases: [], start: i };
+  return { bases, start: i - m[1].length };
+}
+/** エリアの文の言い方を読む */
+export function readAreaPhrases(text: string | null | undefined): AreaPhraseHit[] {
+  const raw = nf(String(text ?? ""));
+  const hits: AreaPhraseHit[] = [];
+  // ⑥⑦ 「X(駅)から自転車で15分」「X(駅)から車で30〜40分圏内」
+  // 「なんば自転車で15分」（から無し・実物 cr019）・「忍ヶ丘駅周辺、車で30~40分圏内」（起点は前の節・実物 cr012）も読む
+  for (const m of raw.matchAll(new RegExp(`(?:${WORD}(?:駅)?\\s*(?:から|まで)?\\s*)?(自転車|チャリ|(?<!電)車|タクシー)\\s*で?\\s*(\\d{1,2})\\s*(?:分)?\\s*(?:[〜~～-]\\s*(\\d{1,2}))?\\s*分`, "g"))) {
+    let bases = m[1] ? basesOf(m[1]) : [];
+    if (!bases.length) bases = baseBefore(raw, m.index ?? 0);
+    if (!bases.length) continue;
+    const mins = Number(m[4] ?? m[3]);
+    if (/自転車|チャリ/.test(m[2])) {
+      const km = +(mins * BIKE_KM_PER_MIN).toFixed(1);
+      hits.push({ kind: "bike", phrase: m[0], base: bases, stations: stationsWithinKm(bases, km), wards: [], why: `${m[1]}から自転車で${mins}分＝約${km}km（1分0.2km）の内の駅` });
+    } else {
+      const km = +(mins * CAR_KM_PER_MIN).toFixed(1);
+      hits.push({ kind: "car", phrase: m[0], base: bases, stations: [], wards: wardsWithinKm(bases, km), why: `${m[1]}から車で${mins}分＝約${km}km（1分0.4km）の内に中心がある区・市` });
+    }
+  }
+  const used = (i: number, len: number) => hits.some((h) => { const j = raw.indexOf(h.phrase); return j >= 0 && i < j + h.phrase.length && i + len > j; });
+  // 分の無い自転車（「寺田町辺りなので、自転車送迎可能な範囲」・実物 cr032 の⑧）＝15分（約3km）として、起点は前の節の駅
+  for (const m of raw.matchAll(/(自転車|チャリ)\s*(?:で|の)?\s*(?:送迎|通える|通勤|通学|行ける|圏内|範囲|移動)/g)) {
+    const i = m.index ?? 0;
+    if (used(i, m[0].length)) continue;
+    const bases = baseBefore(raw, i);
+    if (!bases.length) continue;
+    const km = +(15 * BIKE_KM_PER_MIN).toFixed(1);
+    hits.push({ kind: "bike", phrase: m[0], base: bases, stations: stationsWithinKm(bases, km), wards: [], why: `${bases.join("・")}から${m[0]}（分の指定なし＝15分・約${km}km として）` });
+  }
+  const names = (xs: AreaStation[]) => [...new Set(xs.map((x) => x.station))];
+  // 「七道駅まで電車で15分程度」「地下鉄天満橋駅まで、アクセス20分圏内」＝その駅に乗り換え無しで N 分の駅（L2 station-direct.stationsDirectTo）
+  for (const m of raw.matchAll(new RegExp(`${WORD}(?:駅)?\\s*(?:まで|へ|に)\\s*[、,]?\\s*(?:電車|地下鉄|JR)?\\s*(?:で)?\\s*(?:の)?\\s*(?:アクセス|通勤|通学)?\\s*(?:約)?\\s*(\\d{1,2})\\s*分\\s*(?:程度|以内|圏内|くらい|ぐらい|ほど|位)?`, "g"))) {
+    const i = m.index ?? 0;
+    if (used(i, m[0].length) || /自転車|チャリ|(?<!電)車|タクシー|徒歩|歩いて|バス/.test(m[0])) continue;
+    const own = basesOf(m[1]);
+    if (!own.length) continue;
+    // 「難波駅・梅田駅まで電車で30分以内」（YUMA の列・作業員L2 の見つけ 12/03）: 「・」「と」「や」で並べた前の駅も同じ起点（どちらにも N 分＝和集合）
+    const prev = listedBefore(raw, i);
+    const bases = [...new Set([...prev.bases, ...own])];
+    const n = Number(m[2]);
+    const st = bases.flatMap((b) => names(stationsDirectTo({ station: b, mode: "direct", maxMinutes: n }, { maxMinutes: n })));
+    hits.push({ kind: "ride_minutes", phrase: raw.slice(prev.start, i + m[0].length), base: bases, stations: [...new Set([...bases, ...st])], wards: [], why: `${bases.join("・")}まで電車で${n}分＝乗り換え無しで${n}分の駅` });
+  }
+  // ⑧ 「X(駅)から3駅以内」＝乗り換え無しで前後 N 駅（L2 station-direct.stationsWithinStops）
+  for (const m of raw.matchAll(new RegExp(`${WORD}(?:駅)?\\s*から\\s*(\\d{1,2}|[一二三四五])\\s*駅\\s*(?:以内|圏内|くらい|ぐらい|程度)?`, "g"))) {
+    const i = m.index ?? 0;
+    if (used(i, m[0].length)) continue;
+    const bases = basesOf(m[1]);
+    if (!bases.length) continue;
+    const n = Number(({ 一: "1", 二: "2", 三: "3", 四: "4", 五: "5" } as Record<string, string>)[m[2]] ?? m[2]);
+    hits.push({ kind: "stops", phrase: m[0], base: bases, stations: [...bases, ...names(stationsWithinStops(placeOrStation(m[1], bases), n))], wards: [], why: `${m[1]}から${n}駅以内＝乗り換え無しで前後${n}駅（竹内さんの決め 12/02）` });
+  }
+  // ① 「X(駅)まで(電車)1本・乗り換えなし・直通」（分の指定なし）＝乗り換え無しなら時間は問わない（L2 station-direct.stationsOneRide）
+  for (const m of raw.matchAll(new RegExp(`${WORD}(?:駅)?\\s*(?:まで|へ|に)\\s*(?:電車|地下鉄|JR)?\\s*で?\\s*(?:[1１一]本|乗り?換え?(?:なし|無し|不要)|乗換(?:なし|無し)|直通)(?![^、,。]{0,8}\\d{1,2}\\s*分)`, "g"))) {
+    const i = m.index ?? 0;
+    if (used(i, m[0].length)) continue;
+    const bases = basesOf(m[1]);
+    if (!bases.length) continue;
+    const st = bases.flatMap((b) => names(stationsOneRide(b)));
+    hits.push({ kind: "one_ride", phrase: m[0], base: bases, stations: [...new Set([...bases, ...st])], wards: [], why: `${m[1]}まで電車1本＝乗り換え無しなら時間は問わない（竹内さんの決め 12/02・「行きやすい」の15分とは別）` });
+  }
+  // ③ 「〇〇線沿い・沿線」＝大阪府内のその線の全駅（L2 station-direct.stationsOnLine）
+  for (const m of raw.matchAll(/([^\s、,・/／()（）]{1,14}?線)\s*(?:の)?\s*(?:沿い|沿線)/g)) {
+    const i = m.index ?? 0;
+    if (used(i, m[0].length)) continue;
+    const st = names(stationsOnLine(m[1]));
+    if (!st.length) continue;
+    hits.push({ kind: "line", phrase: m[0], base: [], stations: st, wards: [], why: `${m[1]}沿い＝大阪府内のその線の全駅（竹内さんの決め 12/02）` });
+  }
+  // ② 「X(駅)の?(辺り・周辺・付近)」＝X と前後1駅（ミナミ・キタは起点の駅の両方から・L2 station-direct.stationsAround）
+  for (const m of raw.matchAll(new RegExp(`${WORD}(?:駅)?\\s*の?\\s*(?:辺り|あたり|付近|周辺|近辺)`, "g"))) {
+    const i = m.index ?? 0;
+    if (used(i, m[0].length)) continue;
+    const bases = basesOf(m[1]);
+    if (!bases.length) continue;
+    hits.push({ kind: "near", phrase: m[0], base: bases, stations: [...new Set([...bases, ...names(stationsAround(placeOrStation(m[1], bases)))])], wards: [], why: `${m[1]}の周辺＝${bases.join("・")}と前後1駅（竹内さんの決め 12/02）` });
+  }
+  // 「天王寺区又はその周辺」「北区周辺」＝区の代表駅（L2 station-direct.wardHubStations）を起点に、区の駅と代表駅の前後1駅
+  for (const m of raw.matchAll(/((?:大阪市)?[^\s、,・/／()（）]{1,6}?区)\s*(?:又は|または|か)?\s*(?:その)?\s*(?:周辺|付近|辺り|あたり|近辺)/g)) {
+    const i = m.index ?? 0;
+    if (used(i, m[0].length)) continue;
+    const ward = normWard(m[1]);
+    const hubs = ward ? wardHubStations(ward, 1) : [];
+    if (!ward || !hubs.length) continue;
+    // ⑭（竹内さんの決め 12/02 夕）「〇〇区近辺」＝その区の中だけ（「周辺」の前後1駅とは別）
+    if (/近辺/.test(m[0])) {
+      hits.push({ kind: "ward_near", phrase: m[0], base: hubs, stations: stationsOfWard(ward), wards: [ward], why: `${m[1]}近辺＝その区の中だけ（竹内さんの決め 12/02）` });
+      continue;
+    }
+    const st = [...new Set([...hubs, ...hubs.flatMap((h) => names(stationsAround(h)))])];
+    hits.push({ kind: "ward_near", phrase: m[0], base: hubs, stations: st, wards: [ward], why: `${m[1]}の周辺＝区の代表駅（${hubs.join("・")}）を起点に、区と前後1駅` });
+  }
+  // 「梅田(大阪)へ通勤しやすい」「本町にアクセスしやすい」＝行きやすいと同じ（乗り換え無しの電車15分・竹内さんの決め 26）。area_plan が作られない時（線・区が並ぶ人）の受け口
+  for (const m of raw.matchAll(new RegExp(`${WORD}(?:駅)?\\s*(?:[（(][^）)]{1,8}[）)])?\\s*(?:へ|に|まで)?\\s*(?:の)?\\s*(?:通勤|通学|アクセス|行き|出)\\s*(?:し)?\\s*やす(?:い|く)`, "g"))) {
+    const i = m.index ?? 0;
+    if (used(i, m[0].length)) continue;
+    const bases = basesOf(m[1]);
+    if (!bases.length) continue;
+    const st = bases.flatMap((b) => names(stationsDirectTo({ station: b, mode: "direct", maxMinutes: 15 }, { maxMinutes: 15 })));
+    hits.push({ kind: "soft", phrase: m[0], base: bases, stations: [...new Set([...bases, ...st])], wards: [], why: `${m[1]}へ通いやすい＝乗り換え無しの電車15分（竹内さんの決め 26）` });
+  }
+  // ⑱（竹内さんの決め 12/02 夕）「市内に電車で30分以内」＝梅田となんばのどちらからでも（乗り換え無し・N分）
+  for (const m of raw.matchAll(/(?:大阪)?市内\s*(?:に|へ|まで)\s*(?:電車|地下鉄)?\s*で?\s*(\d{1,2})\s*分/g)) {
+    const i = m.index ?? 0;
+    if (used(i, m[0].length)) continue;
+    const n = Number(m[1]);
+    const bases = ["梅田", "なんば"].map((b) => knownStation(b)).filter((x): x is string => !!x);
+    const st = bases.flatMap((b) => names(stationsDirectTo({ station: b, mode: "direct", maxMinutes: n }, { maxMinutes: n })));
+    hits.push({ kind: "ride_minutes", phrase: m[0], base: bases, stations: [...new Set([...bases, ...st])], wards: [], why: `市内に電車で${n}分＝梅田・なんばのどちらからでも（竹内さんの決め 12/02）` });
+  }
+  // ⑬（竹内さんの決め 12/02 夕）「野田阪神駅・住之江駅へ乗り換え1回で行けるところ」「谷町四丁目に乗り換え一回以内」＝時間の上限なしで乗り換え1回までの駅（L2 station-direct.stationsWithinTransfers）
+  // 2026-12-05 作業員D: 旧の正規表現（入れ子の繰り返し）は駅を「・」で長く並べた文で指数的に遅くなった（100字で18秒・380字の列では終わらない＝
+  //   PROPERTY_CONDITION_TIERS=all の本番で条件の段を作る所が CPU で固まる）。「乗り換え1回」を先に探して前を読む形にした（答えは旧と同じ・transfer1Matches）
+  for (const m of transfer1Matches(raw)) {
+    const i = m.index ?? 0;
+    if (used(i, m[0].length)) continue;
+    const bases = [...new Set(m[1].split(/[・と]/).map((w) => w.trim()).filter(Boolean).flatMap((w) => basesOf(w)))];
+    if (!bases.length) continue;
+    const st = bases.flatMap((b) => names(stationsWithinTransfers(placeOrStation(b, [b]), 1)));
+    hits.push({ kind: "transfer1", phrase: m[0], base: bases, stations: [...new Set([...bases, ...st])], wards: [], why: `${bases.join("・")}へ乗り換え1回まで（時間の上限なし・竹内さんの決め 12/02）` });
+  }
+  // ⑮「環状線圏内」「環状線の内側」＝環状線の駅＋内側の駅（L2 station-direct.stationsInsideLoop）
+  for (const m of raw.matchAll(/(?:大阪)?環状線\s*(?:の)?\s*(?:圏内|内側|内|エリア内)/g)) {
+    const i = m.index ?? 0;
+    if (used(i, m[0].length)) continue;
+    hits.push({ kind: "loop", phrase: m[0], base: [], stations: names(stationsInsideLoop()), wards: [], why: "環状線圏内＝環状線の駅＋内側の駅（竹内さんの決め 12/02）" });
+  }
+  // ⑯「北新地(梅田)と難波の間」＝両方に乗り換えなし15分以内の駅（積・L2 station-direct.stationsBetween）
+  for (const m of raw.matchAll(/([^\s、,・/／()（）]{1,10}?)(?:駅)?\s*(?:[（(][^）)]{1,8}[）)])?\s*と\s*([^\s、,・/／()（）]{1,10}?)(?:駅)?\s*(?:の)?\s*(?:間|あいだ)/g)) {
+    const i = m.index ?? 0;
+    if (used(i, m[0].length)) continue;
+    const a = basesOf(m[1].split(/など|等|や/).pop() ?? m[1]), b = basesOf(m[2]);
+    if (!a.length || !b.length) continue;
+    const st = names(stationsBetween(placeOrStation(m[1], a), placeOrStation(m[2], b)));
+    hits.push({ kind: "between", phrase: m[0], base: [...a, ...b], stations: [...new Set([...a, ...b, ...st])], wards: [], why: `${a.join("・")}と${b.join("・")}の間＝両方に乗り換えなし15分以内の駅（竹内さんの決め 12/02）` });
+  }
+  // 2026-12-05 作業員D（AREA_PLAN_MORE_FORMS・既定 off・竹内さんの答え Q1〜Q9・C の正解の束の残り）: 線沿い・付近は府の分かる大阪府内の駅だけ・同じ名前の別の駅の隣を外す・区間・徒歩・km・地下鉄で N 分・区から車
+  if (areaPlanMoreFormsOn()) {
+    for (const h of hits) if (h.kind === "line") h.stations = h.stations.filter(inOsaka);
+    for (const h of hits) if (h.kind === "near") h.stations = dropSplitNeighbors(h.base, h.stations, raw);
+    hits.push(...readMoreAreaPhrases(raw, hits, knownStation, basesOf));
+  }
+  // ⑤ 周辺の付かない「ミナミ」「キタ」も起点の駅に
+  for (const p of PLACE_BASES) {
+    if (!p.re.test(raw) || hits.some((h) => p.re.test(h.phrase))) continue;
+    const bases = p.bases.map(normStation).filter((b) => STATION_LINES.has(b));
+    hits.push({ kind: "place", phrase: p.name, base: bases, stations: bases, wards: [], why: `${p.name}＝${bases.join("・")}を起点（竹内さんの決め 12/02）` });
+  }
+  return hits;
+}
+/** ⑬ の旧の正規表現（試験で新旧を比べるためだけに残す・本番では使わない＝長い並びで指数的に遅い） */
+export const TRANSFER1_OLD_RE = /((?:[^\s、,/／()（）]{1,10}?(?:駅)?\s*[・と]\s*)*[^\s、,/／()（）]{1,10}?)(?:駅)?\s*(?:へ|に|まで|から)?\s*(?:は)?\s*乗り?換え?\s*(?:1|１|一)\s*回(?:以内|まで)?/g;
+const TRANSFER1_TAIL_RE = /乗り?換え?\s*(?:1|１|一)\s*回(?:以内|まで)?/g;
+/**
+ * ⑬「A駅・B駅へ乗り換え1回」の一致（答えは TRANSFER1_OLD_RE と同じ・指数的に遅くならない形）。
+ *   旧の正規表現は、一致できない始まりの位置ごとに語の分け方を全部試すので、駅を「・」で長く並べた文で止まらなくなる。
+ *   → 「乗り換え1回」を先に探し、その前で旧の一致が始まれる一番左（区切り＝空白・読点・括弧・／の後ろで、10字を超える語の後ろ。
+ *     旧の {1,10}? は語の途中から始まれるので、長い語はその終わりの10字から）を数え、そこから数字だけ手前から旧の正規表現をその位置に固定して当てる。
+ *   違い: 旧は「乗り換え1回」が区切り無しで2つ続く時に1つの長い一致にした（貪欲）。新は1つずつ（実物の文には無い形）
+ */
+export function transfer1Matches(raw: string): Array<{ 0: string; 1: string; index: number }> {
+  const out: Array<{ 0: string; 1: string; index: number }> = [];
+  let floor = 0;
+  // 空白は「・」「と」の後ろなら旧でも並びが続く（\s*）ので区切りに数えない（始まりの下の限りを数えるだけ・答えは旧の正規表現をその位置に当てて決める）
+  const SEP = /[、,/／()（）]/;
+  for (const t of raw.matchAll(TRANSFER1_TAIL_RE)) {
+    const k = t.index ?? 0;
+    if (k < floor) continue;
+    const end = k + t[0].length;
+    // 旧の一致の後ろ（駅・助詞・空白）を外した所から、区切りまで戻る（「…までに 乗り換え1回」の空白は旧でも後ろの側）
+    const sfx = raw.slice(floor, k).match(/(?:駅)?\s*(?:へ|に|まで|から)?\s*(?:は)?\s*$/);
+    let segStart = k - (sfx ? sfx[0].length : 0);
+    while (segStart > floor && !SEP.test(raw[segStart - 1])) segStart--;
+    const seg = raw.slice(segStart, k);
+    const words = seg.split(/(?<=[・と])/);
+    let lo = segStart;
+    for (let j = words.length - 1; j >= 0; j--) {
+      const w = words[j];
+      const core = j === words.length - 1 ? w.replace(/(?:駅)?\s*(?:へ|に|まで|から)?\s*(?:は)?\s*$/, "") : w.replace(/(?:駅)?\s*[・と]\s*$/, "");
+      const wStart = segStart + words.slice(0, j).join("").length;
+      if (core.length <= 10) { lo = wStart; continue; }
+      lo = wStart + core.length - 10;
+      break;
+    }
+    const hay = raw.slice(0, end);
+    for (let p = Math.max(segStart, lo - 12); p < k; p++) {
+      const re = new RegExp(TRANSFER1_OLD_RE.source, "y");
+      re.lastIndex = p;
+      const m = re.exec(hay);
+      if (!m) continue;
+      out.push({ 0: m[0], 1: m[1], index: p });
+      floor = p + m[0].length;
+      break;
+    }
+  }
+  return out;
+}
+
+/** 起点の語が無い言い方（「…周辺、車で30分」）は、前の節の一番後ろの駅・地名を起点にする */
+function baseBefore(raw: string, idx: number): string[] {
+  const words = raw.slice(0, idx).split(/[、,，。・\s／/()（）]+/).map((w) => w.replace(/(?:なので|ので|だから|ですが|で|が|は|に|も)$/, "").replace(/(?:駅)?(?:の)?(?:周辺|付近|辺り|あたり|近辺|エリア)$/, "").trim()).filter(Boolean);
+  for (let k = words.length - 1; k >= 0; k--) { const b = basesOf(words[k]); if (b.length) return b; }
+  return [];
+}
+/** 地名（ミナミ・キタ）はそのまま L2 の起点の表に渡す・駅は読めた駅名 */
+function placeOrStation(word: string, bases: string[]): string {
+  const p = PLACE_BASES.find((x) => x.re.test(word));
+  return p ? p.name : bases[0];
+}

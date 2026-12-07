@@ -31,6 +31,125 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "mindset_station", name: "地図が気持ちを読む1行（ROUTE_MINDSET_LINE）", owner: "作業員L", mark: "mindset_station" },
   { key: "pickup_why", name: "物件を選んだ理由（PICKUP_WHY_TO_BRAIN）", owner: "作業員A", mark: "pickup_why" },
   { key: "now_fulfillable", name: "今果たせる約束（SITUATION_NOW_FULFILLABLE）", owner: "作業員1", mark: "now_fulfillable" },
+  // 2026-11-30 作業員L（#662・統括役の頼み・A の f72693f69 の一覧の L の分 10）: 部品の表に無かった L の材料の印。本番はどれも off（ACK_SOFT_NEXT・BRAIN_MATERIAL_PARALLEL・
+  //   SEARCH_CHOICE_TWO_MODE_SPLIT は 11/30 朝に rollout_overrides と本番の env の名前で確かめた＝どちらにも無い＝既定 off）
+  { key: "ack_soft_next", name: "お礼の番の柔らかい次の一手の候補（ACK_SOFT_NEXT）", owner: "作業員L", mark: "ack_soft_next" },
+  { key: "customer_karte", name: "お客様のカルテ（CUSTOMER_KARTE）", owner: "作業員L", mark: "customer_karte" },
+  { key: "deal_flow_intake", name: "成約データの1行・入口（CONDUCTOR_DEAL_FLOW_LINE）", owner: "作業員L", mark: "deal_flow_intake" },
+  { key: "estimate_reaction", name: "見積の後の反応の型（BRAIN_ESTIMATE_REACTION）", owner: "作業員L", mark: "estimate_reaction" },
+  { key: "intake_staff_refresh", name: "入口の読みにスタッフの手の後を足す（CONDUCTOR_INTAKE_STAFF_REFRESH）", owner: "作業員L", mark: "intake_staff_refresh" },
+  { key: "material_miss_note", name: "読めなかった材料の1行（BRAIN_MATERIAL_MISS_NOTE）", owner: "作業員L", mark: "material_miss_note" },
+  { key: "material_parallel", name: "材料の読みを並べる（BRAIN_MATERIAL_PARALLEL）", owner: "作業員L", mark: "material_parallel" },
+  { key: "overdue_call_view", name: "期日超えの電話・内覧の調整の約束（PROMISE_CALL_VIEW_FULFIL）", owner: "作業員L", mark: "overdue_call_view" },
+  { key: "overdue_check_strict", name: "期日超えの確認の約束（PROMISE_CHECK_NO_SENT_CLOSE）", owner: "作業員L", mark: "overdue_check_strict" },
+  { key: "overdue_pickup_strict", name: "期日超えの探す約束・確認の結果で閉じない（PROMISE_PICKUP_NO_CHECK_CLOSE・#78）", owner: "作業員L", mark: "overdue_pickup_strict" },
+  { key: "estimate_keep_alt", name: "見積の約束を募集終了で閉じず別のお部屋として残す（PROMISE_ESTIMATE_KEEP_ALT・#69）", owner: "作業員L", mark: "estimate_keep_alt" },
+  { key: "search_choice_two_mode", name: "探した結果の2択の分け（SEARCH_CHOICE_TWO_MODE_SPLIT）", owner: "作業員L", mark: "search_choice_two_mode" },
+  // 2026-11-30 作業員A（#688・#882 ③）: 今日足した材料の1行（どちらも既定 off・目当ての AIX は決められない）
+  { key: "aix_usage_context", name: "同じ状況の竹内さんの一手（AIX_USAGE_CONTEXT_LINE）", owner: "作業員A", mark: "aix_usage_context" },
+  { key: "prorated_rent_line", name: "日割の家賃の1行（PRORATED_RENT_LINE）", owner: "作業員A", mark: "prorated_rent_line" },
+  // 2026-11-30 作業員A（#662・統括役の決め: 部品の表に無い材料の印は作った作業員が振り分ける・分からない物は A）: A の分 47（目当ての AIX は決めない＝反映は数えない）
+  { key: "ack_confirm", name: "ACK_FORM_BRAIN・ACK_CONFIRM_AIX_PATH", owner: "作業員A", mark: "ack_confirm" },
+  { key: "conductor_todos", name: "CONDUCTOR_TODOS", owner: "作業員A", mark: "conductor_todos" },
+  { key: "topic_state", name: "CONDUCTOR_TOPIC_STATE", owner: "作業員A", mark: "topic_state" },
+  { key: "ack_pickup_path", name: "ACK_PICKUP_AIX_PATH", owner: "作業員A", mark: "ack_pickup_path" },
+  { key: "answerable_direct_fired", name: "BRAIN_DEMOTE_ANSWERABLE_DIRECT", owner: "作業員A", mark: "answerable_direct_fired" },
+  { key: "demote_answerable_direct", name: "BRAIN_DEMOTE_ANSWERABLE_DIRECT（決め打ちを下げた番）", owner: "作業員A", mark: "demote_answerable_direct" },
+  { key: "application_line_docs_only", name: "APPLICATION_LINE_DOCS_ONLY", owner: "作業員A", mark: "application_line_docs_only" },
+  { key: "backplan_next_stone", name: "BACKPLAN_NEXT_STONE", owner: "作業員A", mark: "backplan_next_stone" },
+  { key: "backplan_to_writer", name: "BACKPLAN_TO_WRITER", owner: "作業員A", mark: "backplan_to_writer" },
+  { key: "check_now_possible", name: "CHECK_NOW_POSSIBLE_LINE", owner: "作業員A", mark: "check_now_possible" },
+  { key: "check_order_guide", name: "CHECK_ORDER_GUIDE", owner: "作業員A", mark: "check_order_guide" },
+  { key: "cond_pickup_sent_first", name: "COND_PICKUP_SENT_FIRST", owner: "作業員A", mark: "cond_pickup_sent_first" },
+  { key: "contract_all_sent", name: "CONTRACT_TERMS_ALL_SENT", owner: "作業員A", mark: "contract_all_sent" },
+  { key: "contract_screening_guarantor", name: "CONTRACT_TERMS_SCREENING_GUARANTOR", owner: "作業員A", mark: "contract_screening_guarantor" },
+  { key: "date_wish_s3_fired", name: "BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", owner: "作業員A", mark: "date_wish_s3_fired" },
+  { key: "demote_date_wish_s3", name: "BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3（決め打ちを下げた番）", owner: "作業員A", mark: "demote_date_wish_s3" },
+  { key: "equip_wish", name: "EQUIPMENT_WISH_LOOKUP", owner: "作業員A", mark: "equip_wish" },
+  { key: "material_fetch_got", name: "ブレインが無いと書いた材料を取りに行って取れた数（BRAIN_MATERIAL_FETCH）", owner: "作業員A", mark: "material_fetch_got" }, // 2026-11-30 built_off の印 #124
+  { key: "contract_pet_cleaning", name: "契約条件の網がペット・クリーニング代を受け持った番（CONTRACT_TERMS_PET_CLEANING）", owner: "作業員A", mark: "contract_pet_cleaning" }, // 2026-11-30 built_off の印 #374
+  { key: "send_combo", name: "返信と AIX の組を記録した番（SEND_COMBO_TABLE）", owner: "作業員A", mark: "send_combo" }, // 2026-11-30 built_off の印 #407
+  { key: "route_ack_setup_not_today", name: "段取りの後のお礼で次の一手を選び直した番（APPLY_ROUTE_ACK_SETUP_NOT_TODAY）", owner: "作業員A", mark: "route_ack_setup_not_today" }, // 2026-11-30 built_off の印 #871
+  { key: "route_greeting_sent_skip", name: "今日ご挨拶を送った番で次の一手を選び直した番（APPLY_ROUTE_GREETING_SENT_SKIP）", owner: "作業員A", mark: "route_greeting_sent_skip" }, // 2026-11-30 built_off の印 #872
+  { key: "focus_guard", name: "触れない話題の決まりが入口の統括の指示文に入った番（CONDUCTOR_FOCUS_GUARD）", owner: "作業員A", mark: "focus_guard" }, // 2026-11-30 built_off の印 #73
+  { key: "opener_schema", name: "ブレインが書き出しの欄に答えた番（BRAIN_OPENER_SCHEMA）", owner: "作業員A", mark: "opener_schema" }, // 2026-11-30 built_off の印 #133
+  { key: "route_type_material", name: "番の型の材料を足した番（BRAIN_ROUTE_TYPE_MATERIAL）", owner: "作業員A", mark: "route_type_material" }, // 2026-11-30 built_off の印 #155
+  { key: "first_contact_self_send", name: "初回にお客様が物件を送ると言った番を返信にした（FIRST_CONTACT_SELF_SEND_REPLY）", owner: "作業員A", mark: "first_contact_self_send" }, // 2026-11-30 built_off の印 #248
+  { key: "fast_slow", name: "速く（1）・じっくり（2）に分けた番（BRAIN_FAST_SLOW）", owner: "作業員A", mark: "fast_slow" }, // 2026-11-30 built_off の印 #254
+  { key: "screenshot_speaker", name: "スクショの話し手の札を付けた行の数（BRAIN_SCREENSHOT_SPEAKER）", owner: "作業員A", mark: "screenshot_speaker" }, // 2026-11-30 built_off の印 #468
+  { key: "check_result_state", name: "確認の結果の状態の行を足した番（CHECK_RESULT_STATE）", owner: "作業員A", mark: "check_result_state" }, // 2026-11-30 built_off の印 #615
+  { key: "substate_also_at", name: "駅の中の状態を隣の駅として合わせた番（ROUTE_SUBSTATE_ALSO_AT）", owner: "作業員A", mark: "substate_also_at" }, // 2026-11-30 built_off の印 #619
+  { key: "route_lapsed_viewing", name: "内覧が流れた分かれ道を開いた番（VIEWING_LAPSED_BRANCH）", owner: "作業員A", mark: "route_lapsed_viewing" }, // 2026-11-30 built_off の印 #621
+  { key: "ack_form_count_aix", name: "了承の番の数の1行が材料に入った番（ACK_FORM_COUNT_WITH_AIX）", owner: "作業員A", mark: "ack_form_count_aix" }, // 2026-11-30 built_off の印 #625
+  { key: "brief_read_extra", name: "指示書に入った読む口の数（BRIEF_READ_EXTRA）", owner: "作業員A", mark: "brief_read_extra" }, // 2026-11-30 built_off の印 #674
+  { key: "aix_catalog_learned", name: "ブレインの一覧のピッカーの行に学んだ1行を添えた番（AIX_CATALOG_LEARNED）", owner: "作業員A", mark: "aix_catalog_learned" }, // 2026-12-01 built_off の印 #367
+  { key: "aix_desk_recheck", name: "AIX の統括が on で読み直しの口へ回した番（AIX_DESK_COMMAND）", owner: "作業員A", mark: "aix_desk_recheck" }, // 2026-12-01 built_off の印 #332
+  { key: "station_ours_split", name: "駅×前の通の種類の分け（STATION_OURS_SPLIT_LINE）", owner: "作業員A", mark: "station_ours_split" }, // 2026-12-01
+  { key: "brokerage_fee_sumora", name: "スモラの仲介手数料 2,980円の事実が材料に出た番（COMPANY_FACT_BROKERAGE_FEE）", owner: "作業員A", mark: "company_fact:brokerage_fee_sumora" }, // 2026-12-02 竹内さんの決め
+  { key: "brokerage_fee_ieyasu_giga", name: "イエヤス・ギガの仲介手数料（基本 0円・AD が出ない物件は手数料あり）の事実が材料に出た番（COMPANY_FACT_BROKERAGE_FEE）", owner: "作業員A", mark: "company_fact:brokerage_fee_ieyasu_giga" }, // 2026-12-02 竹内さんの決め
+  { key: "switch_from_other_agency", name: "他社で申込中の乗り換えの事実が材料に出た番（COMPANY_FACT_SWITCH_AGENCY）", owner: "作業員A", mark: "company_fact:switch_from_other_agency" }, // 2026-12-02 竹内さんの決め
+  { key: "company_fact_check_direct", name: "二人入居・ライフラインの事実を 資料にあれば即答・無ければ AIX 直接 の文で渡した番（COMPANY_FACT_CHECK_DIRECT）", owner: "作業員A", mark: "company_fact:proxy_two_person_check" }, // 2026-12-02 竹内さんの決め 12/02 昼
+  { key: "overdue_nudge_rule", name: "確認の約束の後の催促の番に竹内さんの決めの1行を渡した番（OVERDUE_NUDGE_RULE_LINE）", owner: "作業員A", mark: "overdue_nudge_rule" }, // 2026-12-02 #64
+  { key: "condition_tiers", name: "物件出しの条件の段（第一・第二・エリアの駅・要確認）の1行をブレインに渡した番（PROPERTY_CONDITION_TIERS）", owner: "作業員A", mark: "condition_tiers" }, // 2026-12-02 竹内さん「今から優先」
+  { key: "tiers_keep_pickup_aix", name: "条件の段で探せる条件が揃った了承だけの番にブレインの物件の AIX を守った番（BRAIN_TIERS_KEEP_PICKUP_AIX）", owner: "作業員A", mark: "tiers_keep_pickup_aix" }, // 2026-12-02 夕 q547・q549
+  { key: "first_contact_area_ask", name: "初回のエリアの指定なしで物件ピックアップの道を出さず聞き直しにした番（FIRST_CONTACT_AREA_ASK）", owner: "作業員A", mark: "first_contact_area_ask" }, // 2026-12-02 夜 q481
+  { key: "first_contact_area_ask_two_stage", name: "初回のエリアの指定なしでブレインの2段（ピックアップの約束）を外した番（FIRST_CONTACT_AREA_ASK）", owner: "作業員A", mark: "first_contact_area_ask_two_stage" }, // 2026-12-03 q481（Claude で2段）
+  { key: "fresh_volatile_last", name: "今回の層の材料を変わりにくい物と毎回変わる物に分けた番（BRAIN_FRESH_VOLATILE_LAST）", owner: "作業員A", mark: "fresh_volatile_last" }, // 2026-12-02 試験の費用の見直し
+  { key: "aix_link_intake", name: "入口の統括に AIX の連携の地図の1行を渡した番（AIX_LINK_TO_INTAKE）", owner: "作業員A", mark: "aix_link_intake" }, // 2026-12-02 AIX の連携の地図の⑤-1
+  { key: "current_property_name_repair", name: "今の番の物件名の読み違いを台帳の表記に寄せた番（CURRENT_PROPERTY_NAME_REPAIR）", owner: "作業員A", mark: "current_property_name_repair" }, // 2026-12-02 C の見積書の取り違え B 型
+  { key: "estimate_multi_props", name: "複数の物件の見積を頼まれた番に頼まれたまとまりを今の番の物件の先頭に並べた番（ESTIMATE_MULTI_PROPS）", owner: "作業員A", mark: "estimate_multi_props" }, // 2026-12-02 C の見積書の取り違え A 型
+  { key: "ack_pickup_search_now", name: "探す約束の後のお礼だけ・条件そろいで【物件ピックアップした】と読んだ番（ACK_PICKUP_SEARCH_NOW）", owner: "作業員A", mark: "ack_pickup_search_now" }, // 2026-12-01 C の調べ（pendingPromise の7問）
+  { key: "owner_book_cards", name: "竹内さんの考え方の本で引いたカードがブレインの材料に入った番（BRAIN_OWNER_BOOK）", owner: "作業員A", mark: "owner_book_cards" }, // 2026-12-01 D の見つけ（引いたカードの id を記録に）
+  { key: "focus_brain_wide", name: "入口の統括の重点の1行を広げた場面でブレインに渡した番（CONDUCTOR_FOCUS_TO_BRAIN_WIDE）", owner: "作業員A", mark: "focus_brain_wide" }, // 2026-12-01 統括→ブレインの受け渡し 案1
+  { key: "focus_ack_keep", name: "了承だけの番で確認の約束が開いている時の重点を promise_keep に読み直した番（CONDUCTOR_ACK_KEEP_FOCUS）", owner: "作業員A", mark: "focus_ack_keep" }, // 2026-12-01 統括の層の外れ relation×T5
+  { key: "aix_desk_review", name: "AIX の統括の見直し（AIX_DESK_REVIEW_REPLY）", owner: "作業員A", mark: "aix_desk_review" }, // 2026-12-01 AIX の連携の地図の土台①
+  { key: "mindset_fresh", name: "気持ちの読み直し（MINDSET_FRESH_READ）", owner: "作業員A", mark: "mindset_fresh" }, // 2026-12-01 棚卸し info-kind-1112
+  { key: "company_fact_proactive", name: "先回りの会社の事実（COMPANY_FACT_PROACTIVE）", owner: "作業員A", mark: "company_fact_proactive" }, // 2026-12-01 棚卸し info-kind-1112
+  { key: "uptake_desk", name: "受け取られ方を AIX の統括へ（UPTAKE_TO_AIX_DESK）", owner: "作業員A", mark: "uptake_desk" }, // 2026-11-30 訴求の持つ→使う
+  { key: "equip_install_only", name: "設置可の書き方だけの設備を言い分ける（EQUIP_INSTALL_ONLY_SPLIT）", owner: "作業員A", mark: "equip_install_only" }, // 2026-11-30 #479
+  { key: "equip_text_loose", name: "資料の設備欄の言い換えを読む（EQUIP_TEXT_LOOSE）", owner: "作業員A", mark: "equip_text_loose" }, // 2026-11-30 #479
+  { key: "exchange", name: "CONDUCTOR_EXCHANGE_LEDGER_BRAIN", owner: "作業員A", mark: "exchange" },
+  { key: "exchange_intake", name: "CONDUCTOR_EXCHANGE_LEDGER", owner: "作業員A", mark: "exchange_intake" },
+  { key: "far_move_in_search_now", name: "入居が先の今から探す（#737）", owner: "作業員A", mark: "far_move_in_search_now" },
+  { key: "first_contact_two_stage", name: "FIRST_CONTACT_READY_TWO_STAGE", owner: "作業員A", mark: "first_contact_two_stage" },
+  { key: "fulfil_turn", name: "BRAIN_FULFIL_TURN", owner: "作業員A", mark: "fulfil_turn" },
+  { key: "info_fill", name: "INFO_FILL_MAP", owner: "作業員A", mark: "info_fill" },
+  { key: "message_plan", name: "BRAIN_MESSAGE_PLAN", owner: "作業員A", mark: "message_plan" },
+  { key: "move_in_general", name: "MOVE_IN_GENERAL_QUESTION_LINE", owner: "作業員A", mark: "move_in_general" },
+  { key: "move_in_line", name: "MOVE_IN_LINE", owner: "作業員A", mark: "move_in_line" },
+  { key: "msg_window_units", name: "BRAIN_MSG_WINDOW_UNITS", owner: "作業員A", mark: "msg_window_units" },
+  { key: "our_parts_wide", name: "OUR_PARTS_PROMISE_WIDE", owner: "作業員A", mark: "our_parts_wide" },
+  { key: "pickup_fit_now", name: "PICKUP_FIT_NOW_LINE", owner: "作業員A", mark: "pickup_fit_now" },
+  { key: "pickup_why_pending", name: "PICKUP_WHY_PENDING_MATCH", owner: "作業員A", mark: "pickup_why_pending" },
+  { key: "pickup_why_sip", name: "SIP_JUDGE", owner: "作業員A", mark: "pickup_why_sip" },
+  { key: "residential_only", name: "COMPANY_FACT_RESIDENTIAL_ONLY", owner: "作業員A", mark: "residential_only" },
+  { key: "where_agency", name: "COMPANY_FACT_WHERE_AGENCY（どこの不動産に行けば・どこで申込すればの網）", owner: "作業員A", mark: "company_fact:other_company_viewing" }, // 2026-12-02 D の A-3
+  { key: "viewing_area", name: "COMPANY_FACT_VIEWING_AREA（会社の事実 内覧の対象エリア）", owner: "作業員A", mark: "company_fact:viewing_area" }, // 2026-12-02 竹内さんの決め 12/01
+  { key: "route_estimate_next", name: "ROUTE_ESTIMATE_NEXT_REPLY", owner: "作業員A", mark: "route_estimate_next" },
+  { key: "route_move_in_later_split", name: "ROUTE_MOVE_IN_LATER_SPLIT", owner: "作業員A", mark: "route_move_in_later_split" },
+  { key: "route_next_by_turn", name: "APPLY_ROUTE_NEXT_BY_TURN", owner: "作業員A", mark: "route_next_by_turn" },
+  { key: "route_path_line", name: "APPLY_ROUTE_PATH_LINE", owner: "作業員A", mark: "route_path_line" },
+  { key: "route_substate", name: "APPLY_ROUTE_SUBSTATE", owner: "作業員A", mark: "route_substate" },
+  { key: "rule6_open", name: "BRAIN_RULE6_OPEN_PROMISE", owner: "作業員A", mark: "rule6_open" },
+  { key: "rule6_open_turn", name: "BRAIN_RULE6_OPEN_PROMISE（お礼だけの番）", owner: "作業員A", mark: "rule6_open_turn" },
+  { key: "screening_no_rewrite_turn", name: "TWO_STAGE_SCREENING_NO_REWRITE", owner: "作業員A", mark: "screening_no_rewrite_turn" },
+  { key: "screening_signal_brain_first", name: "SCREENING_SIGNAL_BRAIN_FIRST", owner: "作業員A", mark: "screening_signal_brain_first" },
+  { key: "silent_since_ours", name: "SILENT_SINCE_OURS_LINE", owner: "作業員A", mark: "silent_since_ours" },
+  { key: "substate_context", name: "SUBSTATE_CONTEXT", owner: "作業員A", mark: "substate_context" },
+  { key: "substate_multi_station", name: "SUBSTATE_MULTI_STATION", owner: "作業員A", mark: "substate_multi_station" },
+  { key: "unanswered", name: "UNANSWERED_ASKS_LINE", owner: "作業員A", mark: "unanswered" },
+  { key: "vacate_viewing_hold", name: "VACATE_VIEWING_HOLD_FIRST", owner: "作業員A", mark: "vacate_viewing_hold" },
+  { key: "viewed_state", name: "VIEWED_STATE_LINE", owner: "作業員A", mark: "viewed_state" },
+  { key: "branch_split", name: "分かれ道×前の通の種類で決まる組の記録の1行（BRANCH_SPLIT_LINE）", owner: "作業員A", mark: "branch_split" }, // 2026-11-30 #752
+  { key: "substate_fact", name: "駅の中の状態を事実の1行だけ（SUBSTATE_FACT_LINE）", owner: "作業員A", mark: "substate_fact" }, // 2026-11-30 #687
+  { key: "aims_after_aix", name: "AIX の番でも状態の狙いを統括へ（AIMS_AFTER_AIX_TOO）", owner: "作業員A", mark: "aims_after_aix" }, // 2026-11-30 #687
+  { key: "brought_check_pending", name: "持ち込みの確認の約束が開いた番の分かれ道（BROUGHT_CHECK_PENDING_BRANCH）", owner: "作業員A", mark: "brought_check_pending" }, // 2026-11-30 #657
+  // 2026-12-01 作業員D（#878・関係の地図・入口の統括へ渡す欄。印は brain-core の material_marks に欄の字数）
+  { key: "relation_promise", name: "関係の数・約束（RELATION_PROMISE_LINE）", owner: "作業員D", mark: "relation_promise" },
+  { key: "relation_reply_speed", name: "関係の数・返事の速さ（RELATION_REPLY_SPEED_LINE）", owner: "作業員D", mark: "relation_reply_speed" },
+  { key: "relation_deep", name: "関係の数・深い質問＋催促（RELATION_DEEP_LINE）", owner: "作業員D", mark: "relation_deep" },
+  { key: "relation_effect", name: "関係の数・打った手と効き（RELATION_EFFECT_LINE）", owner: "作業員D", mark: "relation_effect" },
+  { key: "asks_map", name: "お客様の頼み事の地図（scripts/audit-asks-map.ts・晩の数え・材料にはまだ渡さない）", owner: "作業員D", mark: null }, // 2026-12-01 #n.asks
 ];
 export type OwnDecision = { digest: Record<string, unknown>; conv: string; at: string };
 export type OwnAix = { conv: string; at: string; type: string };

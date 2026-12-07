@@ -1,7 +1,7 @@
 // npx tsx app/lib/__tests__/promise-kind-wide.test.ts
 // 2026-11-23 作業員L（竹内さん 11/23 P0・約束の細部）: PROMISE_KIND_WIDE（既定 off）で見張り・B1 の種類の網に足す言い回し
 import assert from "node:assert/strict";
-import { promiseWideKindOf, promiseKindWideOn, promiseDropKindOf, promiseKindNameOf } from "../promise-drop-watch";
+import { promiseWideKindOf, promiseKindWideOn, promiseDropKindOf, promiseKindNameOf, promiseFulfilledBy } from "../promise-drop-watch";
 
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
@@ -48,4 +48,16 @@ t("off の時は今までと同じ（今の網の言い回しは変わらない�
   assert.equal(promiseKindNameOf("お部屋探させて頂きます！", OFF), null); // 今は約束にも数えていない（B1 の分母の外）
 });
 
+// 2026-12-06 作業員L 2代目: WIDE も q077 と同じ閉じ方（探した結果の報告・AIX の文でも）。済んだ形（探させて頂きました）は WIDE の網がもともと拾わない
+{
+  const W = { PROMISE_KIND_WIDE: "on" };
+  const iso = (h: number) => new Date(Date.parse("2026-08-19T02:33:00Z") + h * 3600_000).toISOString();
+  const promiseTxt = "かしこまりました！！\n住吉区もご条件エリアに加え中型犬以上飼育可能なお部屋探させていただきます！！";
+  const report = "〇〇様お待たせ致しました！！\n\n住吉区から中型犬以上飼育可能なお部屋を改めて探させて頂きましたが、現在の募集状況では中型犬の飼育可能なお部屋が見つかりませんでした。\n\n引き続き住吉区もご条件に加え中型犬以上飼育可能なお部屋で次第お送りさせていただきます！！";
+  assert.equal(promiseKindNameOf(promiseTxt, W), "pickup");
+  assert.equal(promiseWideKindOf("住吉区から中型犬以上飼育可能なお部屋を改めて探させて頂きましたが"), null);
+  const ev = { msgs: [{ sender: "staff", is_aix_generated: false, created_at: iso(0), text: promiseTxt }, { sender: "staff", is_aix_generated: true, created_at: iso(6), text: report }], aix: [], sent: [] } as never;
+  assert.deepEqual(promiseFulfilledBy({ at: iso(0), kind: "pickup", text: promiseTxt }, ev, { env: W }), { by: "aix_text:searched", at: iso(6) });
+  assert.equal(promiseFulfilledBy({ at: iso(0), kind: "pickup", text: promiseTxt }, ev, { env: {} }), null);
+}
 console.log(`promise-kind-wide: ${n} ok`);

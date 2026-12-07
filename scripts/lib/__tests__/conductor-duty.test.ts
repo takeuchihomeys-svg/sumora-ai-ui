@@ -1,7 +1,8 @@
 // 統括の受け持ち表（scripts/lib/conductor-duty.ts）
 // 実行: npx tsx scripts/lib/__tests__/conductor-duty.test.ts（全 PASS で exit 0）
-import { DUTY_PENDING_ROWS, CONDUCTOR_DUTY, conductorDutyOf, conductorDutySummary, conductorDutyGapsToAdd, dutyGapPrefix, dutyGapLinks, dutyDoneCount, dutyChanges, type DutyRow } from "../conductor-duty";
+import { DUTY_PENDING_ROWS, CONDUCTOR_DUTY, conductorDutyOf, conductorDutySummary, conductorDutyGapsToAdd, dutyGapPrefix, dutyGapLinks, dutyDoneCount, dutyChanges, dutyCoverageGaps, materialMarkKeysOf, dutyCoverageLine, PART_KEYS_1130, type DutyRow } from "../conductor-duty";
 import { LINKAGE_MAP } from "../../../app/lib/linkage-map";
+import { OWN_ROWS as OWN_ROWS_REAL } from "../../../app/lib/conductor-ownership";
 
 let pass = 0, fail = 0;
 const ok = (name: string, c: boolean, d: unknown = "") => { if (c) pass++; else { fail++; console.error(`✗ ${name}`, d); } };
@@ -33,6 +34,27 @@ ok("同じ土台の行が開いていれば足さない", conductorDutyGapsToAdd
   const links = dutyGapLinks(res, [{ id: "r1", switches: ["R1_ON"], readerSwitches: [] }, { id: "conductor.compose_plan", switches: [], readerSwitches: [] }], [{ id: 5, switch_name: "R1_ON", stage: "built_off", title: "r1" }, { id: 673, switch_name: "COMPOSE_PLAN_REUSE", stage: "built_off", title: "設計図" }, { id: 9, switch_name: "R1_ON", stage: "done", title: "済" }]);
   ok("欠けた段を台帳の開いている行に結ぶ（設計図は #673）", links.find((l) => l.row === "r1")?.items.join(",") === "5" && links.find((l) => l.row === "conductor.compose_plan")?.items.join(",") === "673", links);
   ok("済んだ段の数と昨日からの変わり", dutyDoneCount(res[0]) === 1 && dutyChanges(res, { x: 0 }).up[0] === "X（0→1）" && dutyChanges(res, { x: 2 }).down[0] === "X（2→1）" && dutyChanges(res, {}).up.length === 0);
+}
+// 2026-11-30 #662 の続き: 受け持ち表そのものの抜け
+{
+  const cov = dutyCoverageGaps({ foundations: ["f.a", "f.b", "f.a"], duty: [{ id: "f.a", partKeys: ["p1", "p9"] }], ownRows: [{ key: "p1", mark: "m1" }, { key: "p2", mark: null }], marks: ["m1", "m2", "m2_skew", "m3_mismatch"] });
+  ok("土台の表にあって受け持ち表に無い土台", cov.noDuty.join() === "f.b", cov);
+  ok("土台の下に無い部品", cov.orphanParts.join() === "p2", cov);
+  ok("部品の表に無い材料の印（脇の印は数えない）", cov.unlistedMarks.join() === "m2", cov);
+  ok("名前の無い部品", cov.undefinedParts.join() === "p9", cov);
+  ok("印の名前の読み", materialMarkKeysOf("if (x) materialMarks.a_b = 1;\n materialMarks.c2 = n; materialMarks[k] = 1; materialMarks.a_b = 2").join() === "a_b,c2");
+  ok("1行", dutyCoverageLine(cov).startsWith("受け持ち表の抜け: 表に行の無い土台 1（f.b）"), dutyCoverageLine(cov));
+}
+// 2026-11-30: 本物の表で、土台の下の部品はどれも部品の表にあり、部品の表の部品はどれかの土台の下にある（A の分を振り分けた後）
+{
+  const OWN_ROWS = OWN_ROWS_REAL;
+  const real = dutyCoverageGaps({ foundations: CONDUCTOR_DUTY.map((d) => d.id), duty: CONDUCTOR_DUTY, ownRows: OWN_ROWS, marks: [] });
+  // 土台の行がまだこの作業ツリーに無い（L の土台 l.* は今夜の合わせで入る）PART_KEYS_1130 の部品は、行が入るまで「土台の下に無い」に出てよい
+  const ids = new Set(CONDUCTOR_DUTY.map((d) => d.id));
+  const pending = new Set(Object.entries(PART_KEYS_1130).filter(([d]) => !ids.has(d)).flatMap(([, ks]) => ks));
+  ok("本物の表: 名前の無い部品 0・土台の下に無い部品 0（土台の行が入る前の分を除く）", real.undefinedParts.length === 0 && real.orphanParts.every((k) => pending.has(k)), real);
+  ok("L の直しの案3つ: ack_confirm→約束・pickup_fit_now→要件・our_parts_wide→信頼", PART_KEYS_1130["n.promise"].includes("ack_confirm") && PART_KEYS_1130["n.asks"].includes("pickup_fit_now") && PART_KEYS_1130["n.trust"].includes("our_parts_wide") && !PART_KEYS_1130["n.flex"].includes("ack_confirm") && !PART_KEYS_1130["n.promise"].includes("pickup_fit_now") && !PART_KEYS_1130["n.promise"].includes("our_parts_wide"));
+  ok("土台の行の partKeys と PART_KEYS_1130 が重なっても1回だけ数える", CONDUCTOR_DUTY.every((d) => new Set(d.partKeys ?? []).size === (d.partKeys ?? []).length));
 }
 console.log(`conductor-duty: PASS ${pass} / FAIL ${fail}`);
 if (fail) process.exit(1);
