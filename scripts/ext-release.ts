@@ -64,7 +64,11 @@ async function main() {
   check(`dept_search_tool.md の先頭近くに ${version} の記録がある`, version !== "" && memHead.includes(version));
 
   say("\n■ ③ コミット済みか（反映に関わる場所に未コミットが無い）");
-  const st = git(["status", "--porcelain", "--", "chrome-extension", "app/lib", "app/api", "memory/dept_search_tool.md", "tests/chrome-extension", "scripts/attach-playbook.ts", "scripts/ext-test-all.ts"]);
+  // 反映鎖の正本（deep-cause／bottlenecks／reflect-ready／change-premise）も未コミットなら止める（2026-12-07）
+  const st = git(["status", "--porcelain", "--",
+    "chrome-extension", "app/lib", "app/api", "memory/dept_search_tool.md", "tests/chrome-extension",
+    "scripts/attach-playbook.ts", "scripts/ext-test-all.ts", "scripts/ext-release.ts",
+    "scripts/ext-reflect-ready.ts", "scripts/change-premise.ts", "scripts/check-playbook-sync.ts"]);
   const dirty = st.out.split(/\r?\n/).filter(Boolean);
   check("未コミットなし", dirty.length === 0, dirty.slice(0, 3).join(" / "));
 
@@ -139,6 +143,17 @@ async function main() {
         `--summary=${version} を main/cursor-ext へ push・本番・DB の手順書を揃えた（実機は未確認）`, `--next=拡張を再読込→リアプロのタブを開き直す→2客以上で自動→check-playbook-sync の④⑤⑧で確認`, `--commit=${sha}`, "--actor=作業員N"]);
       say(`  ${w.code === 0 ? OK : WA} work_log に「実機の確認待ち」を残した${w.code === 0 ? "" : "（失敗・手で足す）"}`);
     }
+
+    // ⑪ 機械で見られる「最新か／ボトルネック残」をここで必ず回す（再読込・監査版は人の手）
+    say("\n■ ⑪ 最新＋ボトルネック残存（ext-reflect-ready・コード側はここで止める）");
+    const rr = sh("npx", ["tsx", "--env-file=.env.local", "scripts/ext-reflect-ready.ts", `--fix=${version}`, "--audit-hours=2"]);
+    rr.out.split(/\r?\n/).filter((l) => /■ |✅|❌|⚠|結論|→ /.test(l)).slice(0, 40).forEach((l) => say("   " + l.trim()));
+    // コード側の NG（A/C の hard）だけ止める。監査未実行・remote 遅れは人の手のあとに見る
+    if (rr.code !== 0 && /❌/.test(rr.out) && !/このPCは再読込でディスク最新/.test(rr.out)) {
+      check("ext-reflect-ready（コード側）", false, "ボトルネック残か版不揃い");
+    } else {
+      say(`  ${OK} ext-reflect-ready 実行済（再読込・監査の版合わせは下の人の手）`);
+    }
   }
 
   say("\n■ 人にしかできない手（これが済むまで「反映済み」と言わない）");
@@ -148,6 +163,7 @@ async function main() {
   say("   4. npx tsx --env-file=.env.local scripts/ext-reflect-ready.ts --fix=" + version + " --audit-hours=2");
   say("      → 再読込＝ディスク最新か／本番手順書／監査の ext_version／昔のボトルネック残存を見る（2026-12-07）");
   say("   ※ 再読込だけでは他PC・本番手順書は最新にならない。⑥取り込み→--push/--attach までが『全体の最新』");
+  say("   ※ 直しを足したら app/lib/ext-reflect-bottlenecks.ts に必須パターンを1行足す（試験が残存を止める）");
   if (bad.length) process.exit(2);
 }
 

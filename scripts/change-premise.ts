@@ -36,19 +36,22 @@ if (args.includes("--check")) {
   const deepSrc = readFileSync(join(process.cwd(), "app/lib/deep-cause-checklist.ts"), "utf8");
   const deepOk = /DEEP_CAUSE_QUESTIONS/.test(deepSrc) && /DEEP_CAUSE_LAYERS/.test(deepSrc) && /renderDeepCauseChecklist/.test(deepSrc);
   const reflectSrc = readFileSync(join(process.cwd(), "scripts/ext-reflect-ready.ts"), "utf8");
-  const reflectOk = /昔のボトルネック/.test(reflectSrc) && /search_audits/.test(reflectSrc) && /origin\/main/.test(reflectSrc);
+  const reflectOk = /昔のボトルネック/.test(reflectSrc) && /search_audits/.test(reflectSrc) && /origin\/main/.test(reflectSrc) && /ext-reflect-bottlenecks/.test(reflectSrc);
   const releaseSrc = readFileSync(join(process.cwd(), "scripts/ext-release.ts"), "utf8");
-  const releaseOk = /ext-reflect-ready\.ts/.test(releaseSrc);
-  if (p.length || s.length || pw.length || !deepOk || !reflectOk || !releaseOk) {
+  const releaseOk = /ext-reflect-ready\.ts/.test(releaseSrc) && /■ ⑪|⑪ /.test(releaseSrc);
+  const bnSrc = readFileSync(join(process.cwd(), "app/lib/ext-reflect-bottlenecks.ts"), "utf8");
+  const bnOk = /EXT_REFLECT_BOTTLENECKS/.test(bnSrc) && /findMissingBottleneckFixes/.test(bnSrc);
+  if (p.length || s.length || pw.length || !deepOk || !reflectOk || !releaseOk || !bnOk) {
     if (pw.length) console.log("❌ パネルの言葉が地図と合っていない:\n  - " + pw.join("\n  - "));
     if (p.length) console.log("❌ 流れの地図に問題:\n  - " + p.join("\n  - "));
     if (s.length) console.log("❌ 手順書の手が地図より弱い:\n  - " + s.join("\n  - "));
     if (!deepOk) console.log("❌ 深く考える正本（app/lib/deep-cause-checklist.ts）が欠けている");
-    if (!reflectOk) console.log("❌ 最新点検（scripts/ext-reflect-ready.ts）が欠けている／ボトルネック・監査・main の関所が無い");
-    if (!releaseOk) console.log("❌ ext-release の人の手に ext-reflect-ready が無い");
+    if (!reflectOk) console.log("❌ 最新点検（scripts/ext-reflect-ready.ts）が欠けている／ボトルネック正本・監査・main の関所が無い");
+    if (!releaseOk) console.log("❌ ext-release に ext-reflect-ready／⑪ が無い");
+    if (!bnOk) console.log("❌ ボトルネック正本（app/lib/ext-reflect-bottlenecks.ts）が欠けている");
     process.exit(1);
   }
-  console.log("✅ 流れの地図の形は正しい。手順書の③④は地図の完了の文をそのまま載せている。パネルの言葉は地図と合っている。深く考える正本あり。反映＝最新の鎖（ext-reflect-ready）あり");
+  console.log("✅ 流れの地図の形は正しい。手順書の③④は地図の完了の文をそのまま載せている。パネルの言葉は地図と合っている。深く考える正本あり。反映＝最新の鎖（bottlenecks／reflect-ready／⑪）あり");
   process.exit(0);
 }
 

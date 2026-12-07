@@ -22,6 +22,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { DEEP_CAUSE_MISS_PATTERNS } from "../app/lib/deep-cause-checklist";
+import { EXT_REFLECT_BOTTLENECKS, findMissingBottleneckFixes } from "../app/lib/ext-reflect-bottlenecks";
 
 const ROOT = process.cwd();
 const PROD = process.env.AUDIT_BASE || "https://sumora-ai-ui.vercel.app";
@@ -91,18 +92,26 @@ try {
 } catch { live = ""; }
 check(`本番の見直し上限 ≥ 手元 ${version}`, !!live && cmpVer(live, version) >= 0, `本番=${live || "読めない"}（デプロイ待ち／未 push）`, true);
 
-say("\n■ C. 昔のボトルネックがコードに残っていないか（根本確認）");
-const bg = read("chrome-extension/background.js");
-const ps = read("chrome-extension/page-script.js");
-const map = read("app/lib/loop-flow-map.ts");
-const dl = read("chrome-extension/bulk-dl.js");
-check("押す待ちは見える時間（visAge）で数える", /Math\.round\(visAge \/ 1000\)/.test(ps) && /reset_press_hidden/.test(ps));
-check("枠に reset_press_wait がある", /_bulkWaitShow\("reset_press_wait"/.test(bg) && /reset_press_wait/.test(map) && /reset_press_wait/.test(dl));
-check("建物ページは空とみなさず押す", /建物・物件ページのまま→空とみなさずリセットを押す/.test(bg));
-check("hidden／検索フォーム無しは空とみなさない", /why: "tab_hidden"/.test(bg) && /why: "not_search_form"/.test(bg));
-check("空確認は 20〜30秒（旧1.5秒を正にしない）", /_verifyMs = 20000 \+ Math\.floor\(Math\.random\(\) \* 10000\)/.test(bg));
-check("深く考える正本がある", fs.existsSync(path.join(ROOT, "app/lib/deep-cause-checklist.ts")));
+say("\n■ C. 昔のボトルネックがコードに残っていないか（根本確認・正本 app/lib/ext-reflect-bottlenecks.ts）");
+const bundle = {
+  background: read("chrome-extension/background.js"),
+  page: read("chrome-extension/page-script.js"),
+  map: read("app/lib/loop-flow-map.ts"),
+  "bulk-dl": read("chrome-extension/bulk-dl.js"),
+  "deep-cause": fs.existsSync(path.join(ROOT, "app/lib/deep-cause-checklist.ts"))
+    ? read("app/lib/deep-cause-checklist.ts")
+    : "",
+};
+const missingBn = findMissingBottleneckFixes(bundle, wantFix || version);
+for (const b of EXT_REFLECT_BOTTLENECKS) {
+  if (wantFix && cmpVer(b.since, wantFix) > 0) continue;
+  if (cmpVer(b.since, version) > 0) continue;
+  const hit = !missingBn.some((m) => m.startsWith(b.id + ":"));
+  check(b.label, hit, hit ? "" : "正本のパターンがコードから消えている");
+}
+check("深く考える正本ファイルがある", !!bundle["deep-cause"]);
 if (wantFix) check(`指定の直し版 ${wantFix} ≤ ディスク ${version}`, cmpVer(version, wantFix) >= 0, "版が古い＝直しがディスクに無い");
+say(`  正本 ${EXT_REFLECT_BOTTLENECKS.length} 件（直しを足したら app/lib/ext-reflect-bottlenecks.ts に1行）`);
 say("  取りこぼし型（知見）:");
 for (const m of DEEP_CAUSE_MISS_PATTERNS) say(`    ・${m}`);
 

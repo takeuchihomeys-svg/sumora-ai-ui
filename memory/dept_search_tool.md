@@ -4,12 +4,12 @@
 
 ---
 
-## 2026-12-07 **拡張「再読込＝最新」の仕組み強化（ext-reflect-ready／main取込まで閉じる）**
-竹内さん: 「更新したら最新になるように／仕組みとして／今までなんでこの仕組みじゃなかったのか／改善されたか・昔のボトルネックが残っていないかも確認」。
-- **なぜ今まで足りなかったか**: 再読込はディスクだけ（Vercel不可）。push・attach・main取り込みが抜けても「更新した」つもりになれた。監査の版とボトルネック残存を見なかった。
-- **仕組み**: `scripts/ext-reflect-ready.ts`（Aディスク版／B main・本番手順書／Cボトルネック残存／D監査 ext_version）。`ext-release` の人の手④に追加。CLAUDE 8c・`change-premise` ⑦・深く考えるの反映鎖。`--check` で reflect-ready／release 連動も止める。
-- **順**: ext-release →（⑥ NG なら merge origin/main）→ --all → 再読込→自動2客→ ext-reflect-ready --fix=<版>。
-- **いま（2.8.333）**: `origin/main` 取込済・`ext-release` 緑・C（ボトルネック残存）緑。`--all` は竹内さん OK 待ち。その後 chrome 再読込→2客→監査に 2.8.333。
+## 2026-12-07 **拡張「再読込＝最新」の仕組み強化（抜け埋め・bottlenecks正本／⑪／試験）**
+竹内さん: 「更新したら最新／抜けはないのか／仕組みとして徹底的に」。
+- **なぜ今まで足りなかったか**: 再読込＝ディスクだけ。push・attach・main取込が抜けても「更新した」つもり。監査版・ボトルネック残存を見ない。C点検がハードコードで増えず・試験が無く鎖が切れる。
+- **仕組み**: `ext-reflect-bottlenecks.ts`（残存パターン正本）→ `ext-reflect-ready` C／試験が同じ一覧。`ext-release` ⑪で attach後に reflect-ready 自動。未コミット監視に反映鎖。`change-premise` ⑦＋`--check`。試験 `ext-reflect-chain-v28333`。CLAUDE 8c。
+- **順**: ext-release →（⑥ NG なら merge）→ --all（⑦push⑧本番待ち⑨attach⑩sync⑪reflect）→ 再読込→2客→ reflect-ready／check-playbook-sync。
+- **いま（2.8.333）**: `--all` 済（main/cursor-ext push・本番 2.8.333・手順書 attach）。**残る人の手**: chrome 再読込→自動2客→監査に 2.8.333／⑧ verified。sync の「拡張が古い」は再読込前の正常。
 ## 2026-12-07 **深く考える仕組み化（層→時計・見送り門→本質→連鎖）**
 竹内さん: 「これなんで改善した際にここまできづかなかったのか／本質の部分みつけれるように深く考える／1つ改善する際に影響をちゃんとわかる／ちゃんと改善される／原因見つけられる／深く考える形で仕組み化する」。
 - **なぜ気づかなかったか**: 同日の「本質→連鎖→全部連動」（18fdbece）は**すでに選んだ層**（押したあとの settle／empty_check の秒と文）の連動には効いたが、症状の層が「押す最中の時計／空誤読の見送り／枠の待ち id」だったことに気づく問いが無かった。連鎖の前に層を決める段が欠けていた。
