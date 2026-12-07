@@ -15,6 +15,7 @@ import { OWN_ROWS } from "../../app/lib/conductor-ownership";
 import { USED_MARKERS } from "../../app/lib/material-priority";
 import { SWITCH_TARGET_MARK } from "./exam-snapshot-need";
 import { writeHourOk } from "./auto-forecast";
+import { REACH_PLACES, WHERE_JA } from "./reach-place-table";
 
 export const REACH_WINDOW_DAYS = 7;
 const D = 86_400_000;
@@ -65,6 +66,7 @@ export function reachOf(sw: string, startMs: number, ds: readonly ReachDecision[
 
 export const reachTitleOf = (sw: string) => `連携: 届いていない ${sw}`;
 export const noMarkTitleOf = (owner: string) => `連携: 印が無い ${owner}`;
+export const noDbTitleOf = (owner: string) => `連携: 印が DB に残らない ${owner}`;
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 1000) / 10}%` : "—");
 export function reachLineOf(id: number, sw: string, r: ReachOut): string {
   if (r.verdict === "印なし") return `  - #${id} ${sw}: 印なし（本番の digest に出る印が決まっていない・届きを数えられない）`;
@@ -113,15 +115,31 @@ export async function brainReach(sb: SupabaseClient, o: { now?: number; write?: 
     await sb.from("work_item_events").insert({ item_id: (ins as { id: number }).id, from_stage: null, to_stage: "todo", actor: "self-improve", note });
     out.added++; rows.push(`    → 台帳に足した: #${(ins as { id: number }).id} ${title}（${owner}）`);
   };
-  // 印が無い材料の直し: 持ち主ごとに1行（印を書く所を足す・記録だけの直し）
-  const byOwner = new Map<string, typeof noMarkItems>();
-  for (const it of noMarkItems) { const ow = it.owner || "統括役"; byOwner.set(ow, [...(byOwner.get(ow) ?? []), it]); }
+  // 印が無い直し: 持ち主ごとに1行（統括役 12/07: 入口は1つ・行の中でブレインと AIX・出口を分けて並べる・印を書く所を足す記録だけの直し）
+  //   AIX・出口の側は scripts/lib/reach-place-table.ts の表（コードを読んで作った・on かどうかは問わない＝on にする前に印が要る）。持ち主は台帳の直しの持ち主・無ければ表の持ち主
+  const ownerOfSw = new Map(all.filter((x) => x.stage !== "done" && x.stage !== "dropped").map((x) => [x.switch_name, x.owner || ""] as const));
+  const ownOf = (sw: string, fb: string) => ownerOfSw.get(sw) || fb || "統括役";
+  type Ent = { label: string; add: string };
+  const noMarkBy = new Map<string, { brain: Ent[]; aix: Ent[] }>(), noDbBy = new Map<string, Ent[]>();
+  const nm = (ow: string) => { if (!noMarkBy.has(ow)) noMarkBy.set(ow, { brain: [], aix: [] }); return noMarkBy.get(ow)!; };
+  for (const it of noMarkItems) nm(it.owner || "統括役").brain.push({ label: `#${it.id} ${it.switch_name}`, add: "brain-core の material_marks（digest.mtk）に印・SWITCH_TARGET_MARK に載せる" });
+  for (const r of REACH_PLACES) {
+    const ow = ownOf(r.sw, r.owner), label = `${r.sw}（${WHERE_JA[r.where]}）`;
+    if (r.kind === "none") nm(ow).aix.push({ label, add: r.addAt ?? "" });
+    else if (r.kind === "log" || r.addAt) noDbBy.set(ow, [...(noDbBy.get(ow) ?? []), { label: `${label}${r.kind === "log" ? `・今は ${r.place.split("（")[0]}` : "・欄はあるが出所を分けられない"}`, add: r.addAt ?? "" }]);
+  }
+  const short = (xs: Ent[], n: number) => `${xs.slice(0, n).map((x) => x.label.split("（")[0]).join("・")}${xs.length > n ? ` ほか ${xs.length - n}` : ""}`;
   const noMarkLines: string[] = [];
-  for (const [ow, its] of [...byOwner.entries()].sort((a, b) => b[1].length - a[1].length)) {
-    const names = its.map((x) => `#${x.id} ${x.switch_name}`);
-    noMarkLines.push(`  - 印が無い材料の直し（${ow}）${its.length}件: ${names.slice(0, 10).join("・")}${names.length > 10 ? ` ほか ${names.length - 10}` : ""}`);
-    await addRow(noMarkTitleOf(ow), `${noMarkTitleOf(ow)}（材料の直し ${its.length}件に本番の digest の印が無い: ${names.slice(0, 8).join("・")}${names.length > 8 ? " ほか" : ""}）`, ow,
-      `直しごとに brain-core の material_marks（digest.mtk）へ印を書く所を足し、exam-snapshot-need の SWITCH_TARGET_MARK に載せる（記録だけ・試験なしで翌晩の束）: ${names.join("・")}`, "ブレインへの届き（印が無い材料の直し・持ち主ごと）");
+  for (const [ow, g] of [...noMarkBy.entries()].sort((a, b) => (b[1].brain.length + b[1].aix.length) - (a[1].brain.length + a[1].aix.length))) {
+    noMarkLines.push(`  - 印が無い（${ow}）: ブレイン ${g.brain.length}件${g.brain.length ? `（${short(g.brain, 8)}）` : ""}／AIX・出口 ${g.aix.length}件${g.aix.length ? `（${short(g.aix, 6)}）` : ""}`);
+    await addRow(noMarkTitleOf(ow), `${noMarkTitleOf(ow)}（ブレイン ${g.brain.length}件・AIX・出口 ${g.aix.length}件）`, ow,
+      [g.brain.length ? `【ブレイン】${g.brain.map((x) => x.label).join("・")} → 直しごとに ${g.brain[0].add}` : "", g.aix.length ? `【AIX・出口】${g.aix.map((x) => `${x.label} → ${x.add}`).join("／")}` : ""].filter(Boolean).join("　") + "（記録だけ・試験なしで翌晩の束）",
+      "ブレインへの届き（印が無い直し・持ち主ごと）");
+  }
+  for (const [ow, xs] of noDbBy) {
+    noMarkLines.push(`  - 印が DB に残らない（${ow}）${xs.length}件: ${short(xs, 8)}`);
+    await addRow(noDbTitleOf(ow), `${noDbTitleOf(ow)}（AIX・出口 ${xs.length}件の印がログだけ・または出所を分けられない）`, ow,
+      `${xs.map((x) => `${x.label} → ${x.add}`).join("／")}（ログの印を aix_usage_logs の meta か conditions_snapshot に写す・記録だけ・試験なしで翌晩の束）`, "AIX・出口への届き（印が DB に残らない・持ち主ごと）");
   }
   const tail = () => { out.reachPct = out.closed ? Math.round((out.reached / out.closed) * 1000) / 10 : null;
     out.lines.push(`- ブレインへの届き: 届いた割合 ${out.reachPct ?? "—"}%（数えられる直し ${out.closed}件中 ${out.reached}・7日の窓が閉じた物）｜印が無くて数えられない材料の直し ${out.noMark}件${canWrite ? `・台帳に足した ${out.added}` : o.write ? "・JST 9〜22時なので台帳に書かない" : ""}`, ...rows, ...noMarkLines); };
