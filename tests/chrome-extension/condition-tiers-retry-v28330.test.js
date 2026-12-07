@@ -92,7 +92,7 @@ console.log("\n■ parseAreaTokens／環状／配線（字面＋実物）");
   ok("pass: tier2", /pass:\s*"tier2"/.test(bg) || /pass: "tier2"/.test(bg));
   ok("心拍に lastSearchAt", /lastSearchAt:\s*_searchWatch/.test(bg));
   const man = JSON.parse(fs.readFileSync(path.join(ROOT, "chrome-extension/manifest.json"), "utf8"));
-  eq("版 2.8.333", man.version, "2.8.333");
+  eq("版 2.8.334", man.version, "2.8.334");
   ok("一括は ?id= 読み直しの後に段を見る", /_refreshCustomerBeforeSearch\(_bc, _bulkSite\)[\s\S]{0,900}AxlxConditionTiers\.apply\(_bcRaw/.test(bg));
   ok("autofill が tierRank で差し替え", /Number\(opts\.tierRank\)[\s\S]{0,200}AxlxConditionTiers\.apply\(customer/.test(bg));
   ok("手動一括が tierRank: 1 を渡す", /tierRank:\s*1/.test(bg) && /tierRank:\s*2/.test(bg));

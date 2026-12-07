@@ -4157,7 +4157,7 @@ function _guideLikeAreaSkip(why) {
     done: { now: "客完了→リセットへ", next: "リセットを押して30〜34秒落ち着かせ→20〜30秒空を確かめる（第2希望があれば同じ客でもう1回／無ければ次のお客さん）" }
   };
   /* PANEL_WORDS:END */
-  var _AXLX_PAGE_VER = "2.8.333";
+  var _AXLX_PAGE_VER = "2.8.334";
   try { window.__axlxPageVer = _AXLX_PAGE_VER; } catch (_) {}
   /**
    * ★ 2.8.274 竹内さん「重くて固まったと思う」: 一括が止まった時、PC が重かったのかを後から DB で確かめられるようにする計測。
@@ -12113,7 +12113,7 @@ function _guideLikeAreaSkip(why) {
   var _RESET_PRESS_SOFT_MS = 15000;
   var _RESET_PRESS_HARD_MS = 120000;
   var _RESET_PRESS_POLL_MS = 2000;
-  /** ★ 2.8.333: 見えないタブではタイマーが間引かれる。押す待ちの秒数は「見えている時間」だけ数える（タイムアウトで取り消してから遅れて押す→把握ずれを止める） */
+  /** ★ 2.8.334: 見えないタブではタイマーが間引かれる。押す待ちの秒数は「見えている時間」だけ数える（タイムアウトで取り消してから遅れて押す→把握ずれを止める） */
   /**
    * ★ 2.8.320 リセット押下の途中の印（ページ側）。
    *   実測（#1666・2.8.318）: ページ側の「押せず15秒の印」が一度も残らなかった。原因は、ページの点検（_audit）が
@@ -12175,7 +12175,7 @@ function _guideLikeAreaSkip(why) {
         fin({ ok: true, pressed: true, late: true, closed: 0, via: "late", aim: "late", bootAt: window.__axlxBootAt || 0 });
         return;
       }
-      // ★ 2.8.333: 見えない間はタイムアウトに入れない（間引かれた待ちを「押せず」と誤って取り消すと、手順書の押した把握とずれる）
+      // ★ 2.8.334: 見えない間はタイムアウトに入れない（間引かれた待ちを「押せず」と誤って取り消すと、手順書の押した把握とずれる）
       if (document.hidden) {
         if (!hiddenNoted) {
           hiddenNoted = true;

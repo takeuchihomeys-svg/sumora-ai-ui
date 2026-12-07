@@ -101,6 +101,7 @@ const bundle = {
   "deep-cause": fs.existsSync(path.join(ROOT, "app/lib/deep-cause-checklist.ts"))
     ? read("app/lib/deep-cause-checklist.ts")
     : "",
+  "search-audit": read("chrome-extension/search-audit.js"),
 };
 const missingBn = findMissingBottleneckFixes(bundle, wantFix || version);
 for (const b of EXT_REFLECT_BOTTLENECKS) {

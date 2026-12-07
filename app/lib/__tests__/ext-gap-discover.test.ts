@@ -50,9 +50,26 @@ function ok(name: string, cond: boolean, detail?: string) {
 {
   const g = discoverGapsFromAudits({
     rows: [{ id: "1", ext_version: "2.8.331", steps: [] }],
-    diskVersion: "2.8.333",
+    diskVersion: "2.8.334",
   });
   ok("監査にディスク版が無いと disk_ahead", g.some((x) => x.kind === "disk_ahead"));
+}
+
+{
+  const g = discoverGapsFromAudits({
+    rows: [
+      {
+        id: "1688aaaa",
+        ext_version: "2.8.332",
+        steps: [
+          { k: "fill_done", d: "ok" },
+          { k: "dl:press_ng_pdf_effect", d: "timeout" },
+        ],
+      },
+    ],
+    diskVersion: "2.8.334",
+  });
+  ok("fill_doneなのに press_sum 無しを見つける", g.some((x) => x.id === "press_sum_dropped"));
 }
 
 {

@@ -99,8 +99,12 @@ console.log("■ 点検: 押した印が上限で捨てられない");
 {
   const keep = /var KEEP_STEP = \/\^\(([^)]*)/.exec(au);
   const rule = /var RULE_STEP = \/\^\(([^)]*)/.exec(au);
+  const pin = /var PIN_STEP = \/\^\(([^)]*)/.exec(au);
   for (const k of ["page:press_ng_", "page:press_sum", "page:confirm_effect_", "page:area_open_ok", "dl:press_"]) ok(`KEEP_STEP に ${k}`, !!keep && keep[1].split("|").includes(k));
   ok("RULE_STEP に page:press_ok_", !!rule && rule[1].split("|").includes("page:press_ok_"));
+  // ★ 2.8.334 #1682/#1688: KEEP だけでは一覧段に押されて消える → PIN 必須
+  ok("PIN_STEP に page:press_sum（2.8.334）", !!pin && /press_sum/.test(pin[1]));
+  ok("PIN_STEP に fill_done", !!pin && /fill_done/.test(pin[1]));
 }
 
 console.log("■ 裏（background）: リセットのタブ・重いだけの無返事");

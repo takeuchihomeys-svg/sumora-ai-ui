@@ -131,14 +131,6 @@ export const AUDIT_SYMPTOM_WATCHERS: ReadonlyArray<{
     match: /ext_behind|server_behind/,
     next: "ext-release／再読込／attach。反映鎖を閉じる",
   },
-  {
-    id: "press_grasp_missing",
-    layer: "after_press",
-    severity: "中",
-    label: "押した把握の印が無い（press_grasp／press_sum）",
-    match: /press_grasp|page:press_sum|page:press_ng_/,
-    next: "押したあと把握。決まり press_grasp_each と実機印を突合",
-  },
 ] as const;
 
 /** ボトルネックに任意で付ける「直したあとに監査で出たら再発」パターン */
@@ -216,6 +208,36 @@ export function discoverGapsFromAudits(opts: {
       evidence: hits.slice(0, 6).join(" / "),
       next: w.next + (inBn ? "" : " → 直したら ext-reflect-bottlenecks に1行（auditBad も）"),
     });
+  }
+
+  // ③b fill_done があるのに page:press_sum が無い（上限で押し出された型・2.8.334）
+  {
+    const hits: string[] = [];
+    for (const row of opts.rows) {
+      const { keys } = flattenAuditSteps(row.steps || []);
+      const hasFill = keys.some((k) => k === "fill_done" || k === "page:fill_done");
+      const hasSum = keys.some((k) => k === "page:press_sum" || k === "press_sum");
+      if (hasFill && !hasSum) hits.push(`#${String(row.id || "?").slice(0, 8)}@${String(row.ext_version || "-")}`);
+    }
+    if (hits.length) {
+      const afterFix = opts.rows.some((r) => {
+        const ver = String(r.ext_version || "");
+        if (!ver || cmpVer(ver, "2.8.334") < 0) return false;
+        const { keys } = flattenAuditSteps(r.steps || []);
+        const hasFill = keys.some((k) => k === "fill_done" || k === "page:fill_done");
+        const hasSum = keys.some((k) => k === "page:press_sum" || k === "press_sum");
+        return hasFill && !hasSum;
+      });
+      out.push({
+        id: "press_sum_dropped",
+        layer: "after_press",
+        severity: "高",
+        kind: afterFix ? "regress" : "symptom",
+        label: afterFix ? "再発疑い: fill_doneなのに press_sum が無い" : "fill_doneなのに press_sum が無い（上限押し出し）",
+        evidence: hits.slice(0, 6).join(" / "),
+        next: "search-audit PIN_STEP に page:press_sum。決まり press_grasp_each と突合",
+      });
+    }
   }
 
   // ④ bottlenecks の auditBad（任意）が直した版以降に出たら再発

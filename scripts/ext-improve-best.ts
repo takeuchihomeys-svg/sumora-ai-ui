@@ -66,6 +66,7 @@ async function main() {
     map: read("app/lib/loop-flow-map.ts"),
     "bulk-dl": read("chrome-extension/bulk-dl.js"),
     "deep-cause": read("app/lib/deep-cause-checklist.ts"),
+    "search-audit": read("chrome-extension/search-audit.js"),
   };
   const missing = findMissingBottleneckFixes(bundle, disk);
   if (missing.length) {

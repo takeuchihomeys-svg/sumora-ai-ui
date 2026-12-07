@@ -10,7 +10,7 @@ export type ReflectBottleneck = {
   label: string;
   /** 全ファイルの連結テキストに対する必須パターン（全部当たること） */
   must: RegExp[];
-  files: ReadonlyArray<"background" | "page" | "map" | "bulk-dl" | "deep-cause">;
+  files: ReadonlyArray<"background" | "page" | "map" | "bulk-dl" | "deep-cause" | "search-audit">;
   /**
    * 直した版以降の監査にこれが出たら再発（ext-gap-discover が見つける）。
    * 足し忘れ防止: 直しの時に「直ったあとに出てはいけない印／文言」を1つ書く。
@@ -64,6 +64,13 @@ export const EXT_REFLECT_BOTTLENECKS: readonly ReflectBottleneck[] = [
     must: [/DEEP_CAUSE_QUESTIONS/, /DEEP_CAUSE_LAYERS/, /renderDeepCauseChecklist/],
     files: ["deep-cause"],
   },
+  {
+    id: "press_sum_pinned",
+    since: "2.8.334",
+    label: "press_sum は監査上限でも落とさない（PIN）",
+    must: [/page:\(press_sum/, /2\.8\.334: page:press_sum も PIN/],
+    files: ["search-audit"],
+  },
 ] as const;
 
 /** ファイル束からボトルネックが残っていないか（残っていたらラベル配列） */
@@ -73,6 +80,7 @@ export function findMissingBottleneckFixes(bundle: {
   map: string;
   "bulk-dl": string;
   "deep-cause": string;
+  "search-audit"?: string;
 }, sinceMax?: string): string[] {
   const missing: string[] = [];
   for (const b of EXT_REFLECT_BOTTLENECKS) {

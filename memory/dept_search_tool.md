@@ -4,6 +4,12 @@
 
 ---
 
+## 2026-12-07 **拡張 2.8.334 press_sum が上限で消える（press_grasp_each ng）**
+竹内さん: 「仕組みも最善の改善がこなわれるまで／ちゃんと改善されるまで徹底的に」。`ext-improve-best` が press_grasp 候補 → 本番 #1682/#1688/#1690 を読んだ。
+- **層**: 押したあと（after_press）。`fill_done` はあるが `page:press_sum` が無い。
+- **本質**: `search-audit.js` の PIN_STEP に `page:press_sum` が無かった。KEEP だけでは一覧・PDF の KEEP 段が120上限を埋めたとき「非PINから落とす」で press_sum が消え、決まり `press_grasp_each`（onlyIf fill_done → must page:press_sum）が ng。
+- **直し**: PIN に `page:press_sum`。bottlenecks `press_sum_pinned`。発見は fill_done∧¬press_sum。版 2.8.334。試験 press-grasp PIN。
+- **残る人の手**: chrome 再読込→2客→ improve-best／reflect-ready で 2.8.334 と press_sum 残存を確かめる。
 ## 2026-12-07 **拡張改善の最善形（見つけられる→正本に積む→閉じる）**
 竹内さん: 「ほかにも抜け見つかったら改善できる／みつけられる／最善の形」。
 - **なぜ足りなかったか**: 再発は bottlenecks で止められたが、**未知に近い症状を監査から洗う入口**と、見つけた抜けを正本へ積む型が弱かった。版を上げても bn 未登録だと次から見えない。

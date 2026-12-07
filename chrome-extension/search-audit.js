@@ -154,7 +154,12 @@
    *   begin・bulk_pos・page_ver・playbook_seen が消え、check-playbook-reflect が「反映されていない」と誤って読んだ。
    *   → この段は最後の手段でも落とさない（回の途中の段から落とす）。
    */
-  var PIN_STEP = /^(begin|bulk_pos|fill_done|page:(page_ver|playbook_|learn_reflect_|learn_refresh_))/;
+  /**
+   * ★ 2.8.334: page:press_sum も PIN。
+   *   本番 #1682/#1688: fill_done はあるが press_sum が無い。一覧・PDF の KEEP 段が120上限を埋め、
+   *   KEEP だが PIN でない press_sum が「非PINから落とす」段で消えていた（決まり press_grasp_each が ng）。
+   */
+  var PIN_STEP = /^(begin|bulk_pos|fill_done|page:(press_sum|page_ver|playbook_|learn_reflect_|learn_refresh_))/;
   /** 待ち・間・見張りの繰り返し（同じ種類・同じ中身が続く時だけ n 回にまとめる）。押した・押せたの記録（reset_press 等）は数を残すのでまとめない */
   var COLLAPSE_STEP = /^(?:dl:send_bar_show|(?:dl:|page:)[a-z0-9_]*(?:wait|gap|poll|watch|tick|rows)[a-z0-9_]*)$/;
   /** 同じ中身が続いてもまとめない（押した・送った・失敗・終わり＝数える元） */
