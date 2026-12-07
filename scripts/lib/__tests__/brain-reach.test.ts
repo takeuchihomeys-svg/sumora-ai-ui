@@ -1,5 +1,5 @@
 // scripts/lib/__tests__/brain-reach.test.ts — 7日後の突き合わせの「ブレインへの届き」3段（作業員D・2026-12-07）
-import { reachMarkOf, reachOf, reachLineOf, reachTitleOf, type ReachDecision } from "../brain-reach";
+import { reachMarkOf, reachOf, reachLineOf, reachTitleOf, noMarkTitleOf, type ReachDecision } from "../brain-reach";
 import { ledgerKeyOf } from "../system-check";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
@@ -34,5 +34,8 @@ const watch = new Map<string, string | null>([["d0", "same"], ["d1", "same_meani
 // 台帳の鍵: 直しごとに別の鍵（「（」の前にスイッチ名）
 t("鍵: スイッチごとに分かれる", ledgerKeyOf(`${reachTitleOf("A_X")}（7日で0回）`) !== ledgerKeyOf(`${reachTitleOf("B_Y")}（7日で0回）`) && ledgerKeyOf(`${reachTitleOf("A_X")}（…）`) === reachTitleOf("A_X"));
 
+t("鍵: 印が無いは持ち主ごと", ledgerKeyOf(`${noMarkTitleOf("作業員A")}（材料の直し 3件）`) === noMarkTitleOf("作業員A") && noMarkTitleOf("作業員A") !== noMarkTitleOf("作業員L"));
+{ const { MARK_EXEMPT } = require("../../audit-switch-marks") as { MARK_EXEMPT: Record<string, string> };
+  t("振り分け: 道具の側（見張り・試験）は MARK_EXEMPT・材料の側（統括の指示書）は載せない", !!MARK_EXEMPT.EXAM_CLOUD && !!MARK_EXEMPT.LINK_HUB && !MARK_EXEMPT.CONDUCTOR_BRIEF && !MARK_EXEMPT.MATERIAL_ON_HAND); }
 console.log(`brain-reach: ${pass} 通過・${fail} 失敗`);
 if (fail) process.exitCode = 1;

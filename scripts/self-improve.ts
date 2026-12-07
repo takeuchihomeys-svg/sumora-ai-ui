@@ -454,7 +454,7 @@ async function main() {
     //   書くのは --write の時だけ（台帳の行は1日1件ずつ・同じ鍵の開いた行があれば足さない）。止める SELF_IMPROVE_SYSTEM_CHECK=off
     // 2026-12-07 作業員D（竹内さんの決定 12/07・KB b250ded1「改善の循環はブレインと連携させる」P1）: on にした直しの「ブレインへの届き」3段（持つ・使う・反映）。
     //   7日で印が0回の直しは台帳に「連携: 届いていない」（--write・JST 22〜9時だけ・二重防止）。割合は仕組みの点検の質へ・行は #610 の突き合わせへ。止める BRAIN_REACH_CHECK=off
-    let reachOut: { lines: string[]; reachPct: number | null; closed: number; reached: number } | null = null;
+    let reachOut: { lines: string[]; reachPct: number | null; closed: number; reached: number; noMark?: number } | null = null;
     if ((process.env.BRAIN_REACH_CHECK ?? "on").toLowerCase() !== "off") {
       try {
         const [{ brainReach }, { MARK_EXEMPT }] = await Promise.all([import("./lib/brain-reach"), import("./audit-switch-marks")]);

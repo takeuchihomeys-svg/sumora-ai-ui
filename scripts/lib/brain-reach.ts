@@ -64,6 +64,7 @@ export function reachOf(sw: string, startMs: number, ds: readonly ReachDecision[
 }
 
 export const reachTitleOf = (sw: string) => `連携: 届いていない ${sw}`;
+export const noMarkTitleOf = (owner: string) => `連携: 印が無い ${owner}`;
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 1000) / 10}%` : "—");
 export function reachLineOf(id: number, sw: string, r: ReachOut): string {
   if (r.verdict === "印なし") return `  - #${id} ${sw}: 印なし（本番の digest に出る印が決まっていない・届きを数えられない）`;
@@ -85,19 +86,46 @@ export async function brainReach(sb: SupabaseClient, o: { now?: number; write?: 
   const roStage = (sw: string) => String(roMap.get(sw)?.stage ?? "").trim().toLowerCase();
   const targets = all.filter((it) => it.stage !== "done" && it.stage !== "dropped" && !o.exempt[it.switch_name]
     && (it.stage === "on" || (roStage(it.switch_name) !== "" && roStage(it.switch_name) !== "off")) && roStage(it.switch_name) !== "yuma");
+  // 印の決まっていない直し＝MARK_EXEMPT（道具・見張り・試験・台帳だけ）に載っていない＝ブレインの材料の直しで印が無い（統括役 12/07: m が減るのを毎朝見る）
+  const noMarkItems = targets.filter((it) => !reachMarkOf(it.switch_name));
+  out.noMark = noMarkItems.length;
+  const markTargets = targets.filter((it) => reachMarkOf(it.switch_name));
   const since = now - 45 * D;
   const started: Array<{ it: (typeof targets)[number]; startMs: number }> = [];
-  for (let i = 0; i < targets.length; i += 200) {
-    const ids = targets.slice(i, i + 200).map((x) => x.id);
+  for (let i = 0; i < markTargets.length; i += 200) {
+    const ids = markTargets.slice(i, i + 200).map((x) => x.id);
     const { data: ev } = await sb.from("work_item_events").select("item_id,at").in("item_id", ids).eq("to_stage", "on").order("at", { ascending: true }).limit(5000);
     const first = new Map<number, number>();
     for (const e of (ev ?? []) as Array<{ item_id: number; at: string }>) if (!first.has(e.item_id)) first.set(e.item_id, Date.parse(e.at));
-    for (const it of targets.slice(i, i + 200)) {
+    for (const it of markTargets.slice(i, i + 200)) {
       const s = first.get(it.id) ?? (roMap.get(it.switch_name) ? Date.parse(roMap.get(it.switch_name)!.updated_at) : NaN);
       if (Number.isFinite(s) && s >= since) started.push({ it, startMs: s });
     }
   }
-  if (!started.length) { out.lines.push("- ブレインへの届き: 45日の内に本番に入った直しが無い"); return out; }
+  const openTitles = new Set(all.filter((x) => x.stage !== "done" && x.stage !== "dropped").map((x) => x.title.split("（")[0].trim()));
+  const canWrite = !!o.write && writeHourOk(now);
+  const rows: string[] = [];
+  const addRow = async (title: string, full: string, owner: string, next: string, note: string) => {
+    if (openTitles.has(title)) return; openTitles.add(title);
+    if (!canWrite) { rows.push(`    → 台帳の候補: ${full}（${owner}）`); return; }
+    const { data: ins, error: e } = await sb.from("work_items").insert({ title: full, stage: "todo", owner, origin: "found_gap", next_step: next, requested_at: new Date(now).toISOString() }).select("id").single();
+    if (e) { rows.push(`    → 台帳に足せない: ${e.message}`); return; }
+    await sb.from("work_item_events").insert({ item_id: (ins as { id: number }).id, from_stage: null, to_stage: "todo", actor: "self-improve", note });
+    out.added++; rows.push(`    → 台帳に足した: #${(ins as { id: number }).id} ${title}（${owner}）`);
+  };
+  // 印が無い材料の直し: 持ち主ごとに1行（印を書く所を足す・記録だけの直し）
+  const byOwner = new Map<string, typeof noMarkItems>();
+  for (const it of noMarkItems) { const ow = it.owner || "統括役"; byOwner.set(ow, [...(byOwner.get(ow) ?? []), it]); }
+  const noMarkLines: string[] = [];
+  for (const [ow, its] of [...byOwner.entries()].sort((a, b) => b[1].length - a[1].length)) {
+    const names = its.map((x) => `#${x.id} ${x.switch_name}`);
+    noMarkLines.push(`  - 印が無い材料の直し（${ow}）${its.length}件: ${names.slice(0, 10).join("・")}${names.length > 10 ? ` ほか ${names.length - 10}` : ""}`);
+    await addRow(noMarkTitleOf(ow), `${noMarkTitleOf(ow)}（材料の直し ${its.length}件に本番の digest の印が無い: ${names.slice(0, 8).join("・")}${names.length > 8 ? " ほか" : ""}）`, ow,
+      `直しごとに brain-core の material_marks（digest.mtk）へ印を書く所を足し、exam-snapshot-need の SWITCH_TARGET_MARK に載せる（記録だけ・試験なしで翌晩の束）: ${names.join("・")}`, "ブレインへの届き（印が無い材料の直し・持ち主ごと）");
+  }
+  const tail = () => { out.reachPct = out.closed ? Math.round((out.reached / out.closed) * 1000) / 10 : null;
+    out.lines.push(`- ブレインへの届き: 届いた割合 ${out.reachPct ?? "—"}%（数えられる直し ${out.closed}件中 ${out.reached}・7日の窓が閉じた物）｜印が無くて数えられない材料の直し ${out.noMark}件${canWrite ? `・台帳に足した ${out.added}` : o.write ? "・JST 9〜22時なので台帳に書かない" : ""}`, ...rows, ...noMarkLines); };
+  if (!started.length) { tail(); return out; }
   const from = new Date(Math.min(...started.map((x) => x.startMs))).toISOString();
   const ds: ReachDecision[] = [];
   for (let p = 0; p < 20; p++) {
@@ -112,31 +140,15 @@ export async function brainReach(sb: SupabaseClient, o: { now?: number; write?: 
     for (const r of (data ?? []) as Array<{ decision_id: string; verdict: string | null }>) watch.set(r.decision_id, r.verdict);
     if ((data ?? []).length < 1000) break;
   }
-  const openTitles = new Set(all.filter((x) => x.stage !== "done" && x.stage !== "dropped").map((x) => x.title.split("（")[0].trim()));
-  const canWrite = !!o.write && writeHourOk(now);
-  const rows: string[] = [], noMarkNames: string[] = [];
   for (const { it, startMs } of started.sort((a, b) => a.startMs - b.startMs)) {
     const r = reachOf(it.switch_name, startMs, ds, watch, now);
-    if (r.verdict === "印なし") { out.noMark++; noMarkNames.push(`#${it.id} ${it.switch_name}`); continue; }
     rows.push(reachLineOf(it.id, it.switch_name, r));
     if (r.verdict === "窓の途中") continue;
     out.closed++;
     if (r.verdict === "届いた") { out.reached++; continue; }
-    const title = reachTitleOf(it.switch_name);
-    if (openTitles.has(title)) continue;
-    openTitles.add(title);
-    const owner = it.owner || "統括役";
-    const full = `${title}（本番に入って7日で印 ${r.mark} が0回・${r.turns}番・#${it.id}）`;
-    if (!canWrite) { rows.push(`    → 台帳の候補: ${full}（${owner}）`); continue; }
-    const { data: ins, error: e } = await sb.from("work_items").insert({ title: full, stage: "todo", owner, origin: "found_gap", switch_name: null,
-      next_step: `#${it.id} ${it.switch_name} の印 ${r.mark} が本番のブレインの記録に出ない。材料に届かない所（入口・条件・段の表）を確かめてつなぐか、印の付け方を直す`, requested_at: new Date(now).toISOString() }).select("id").single();
-    if (e) { rows.push(`    → 台帳に足せない: ${e.message}`); continue; }
-    await sb.from("work_item_events").insert({ item_id: (ins as { id: number }).id, from_stage: null, to_stage: "todo", actor: "self-improve", note: "ブレインへの届き（7日で印0回）" });
-    out.added++;
-    rows.push(`    → 台帳に足した: #${(ins as { id: number }).id} ${title}（${owner}）`);
+    await addRow(reachTitleOf(it.switch_name), `${reachTitleOf(it.switch_name)}（本番に入って7日で印 ${r.mark} が0回・${r.turns}番・#${it.id}）`, it.owner || "統括役",
+      `#${it.id} ${it.switch_name} の印 ${r.mark} が本番のブレインの記録に出ない。材料に届かない所（入口・条件・段の表）を確かめてつなぐか、印の付け方を直す`, "ブレインへの届き（7日で印0回）");
   }
-  out.reachPct = out.closed ? Math.round((out.reached / out.closed) * 1000) / 10 : null;
-  out.lines.push(`- ブレインへの届き（on の直し ${started.length}件・7日の窓が閉じた ${out.closed}件のうち届いた ${out.reached}＝${out.reachPct ?? "—"}%・印なし ${out.noMark}${canWrite ? `・台帳に足した ${out.added}` : o.write ? "・JST 9〜22時なので台帳に書かない" : ""}）`, ...rows,
-    ...(noMarkNames.length ? [`  - 印なし ${noMarkNames.length}件（本番の digest に出る印が決まっていない＝届きを数えられない・割合の分母に入れない）: ${noMarkNames.slice(0, 12).join("・")}${noMarkNames.length > 12 ? ` ほか ${noMarkNames.length - 12}` : ""}`] : []));
+  tail();
   return out;
 }
