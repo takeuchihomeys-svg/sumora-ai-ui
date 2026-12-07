@@ -145,6 +145,9 @@ async function main() {
   say("   1. chrome://extensions で拡張を再読み込み（リアプロ・ITANDI のタブも開き直す）");
   say("   2. 自動を2客以上で1回回す");
   say("   3. npx tsx --env-file=.env.local scripts/check-playbook-sync.ts … ④の playbook_seen／⑤の版／⑧の新しい決まり（verified になるか）を見る");
+  say("   4. npx tsx --env-file=.env.local scripts/ext-reflect-ready.ts --fix=" + version + " --audit-hours=2");
+  say("      → 再読込＝ディスク最新か／本番手順書／監査の ext_version／昔のボトルネック残存を見る（2026-12-07）");
+  say("   ※ 再読込だけでは他PC・本番手順書は最新にならない。⑥取り込み→--push/--attach までが『全体の最新』");
   if (bad.length) process.exit(2);
 }
 
