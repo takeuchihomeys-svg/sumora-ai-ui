@@ -254,6 +254,14 @@ async function main() {
         const cov = cd.dutyCoverageGaps({ foundations: ft.FOUNDATION_N.map((f) => f.id), duty: CONDUCTOR_DUTY, ownRows: co0.OWN_ROWS, marks: cd.materialMarkKeysOf(readFileSync(join(process.cwd(), "app", "lib", "brain-core.ts"), "utf8")) });
         lines.push(`  - ${cd.dutyCoverageLine(cov)}`);
       } catch (e) { lines.push(`  - 受け持ち表の抜け: 失敗（${String(e).slice(0, 60)}）`); }
+      // 2026-12-07 作業員L 2代目（統括役の決め 3）: 受け持ち表の載り率（既定 off のスイッチのうち表に行がある割合・毎朝増えていくのを見る・9割で関所を block へ）
+      try {
+        const [sg, asm, sn, co1, sm] = await Promise.all([import("./lib/switch-duty-gate"), import("./audit-switch-marks"), import("./lib/exam-snapshot-need"), import("../app/lib/conductor-ownership"), import("./lib/switch-mark-coverage")]);
+        const g = sg.switchDutyGate(sm.offSwitchesInDir(join(process.cwd(), "app", "lib")), { targetMark: sn.SWITCH_TARGET_MARK, ownRows: co1.OWN_ROWS, duty: CONDUCTOR_DUTY, exempt: asm.MARK_EXEMPT });
+        const cr = sg.dutyCoverageRateLine(g);
+        lines.push(`  - ${cr.line}`);
+        coreRows.push({ metric: "core:duty_coverage", value: cr.rate, n: cr.n });
+      } catch (e) { lines.push(`  - 受け持ち表の載り率: 失敗（${String(e).slice(0, 60)}）`); }
       // 2026-11-26 作業員A（#662・統括役の決め「受け持ち表は1つの題に」）: 土台の段の下に部品ごとの番の数（判断の記録 digest.mk・mpr・USED_MARKERS×AIX・1日・軽い読み・記録だけ）
       try {
         const co = await import("../app/lib/conductor-ownership");

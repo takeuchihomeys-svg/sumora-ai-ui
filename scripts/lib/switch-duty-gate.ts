@@ -5,7 +5,10 @@
 //   載っている＝スイッチ → 材料の印（SWITCH_TARGET_MARK か部品の表の名前の括弧）→ 部品の表（OWN_ROWS）の行 → どれかの土台の partKeys に入っている。
 //   載っていない直しを on にすると、統括がその部品を数えない（持つ・使う・反映の3段に出ない）＝ブレインと連携しない改善になる。
 //   ブレインの材料ではない部品（audit-switch-marks の MARK_EXEMPT・理由つき）は関所の外（通す・理由を出す）。
-// 止める: AUTO_ON_DUTY_GATE=off（関所を外す・前の3つの条件だけ）
+// 強さ（2026-12-07 統括役の決め: 180/245 が止まり循環が遅くなる＝今の強さでは入れない）: AUTO_ON_DUTY_GATE=off|warn|block（既定 warn）
+//   warn  … 止めずに理由に ⚠ を付けて出す（1枚と点検に出る）。ただし 12/07 の名簿（switch-duty-baseline.json）に無い＝12/08 以降に作った新しいスイッチは止める
+//   block … 行の無いスイッチは全部止める（受け持ち表の載り率が9割を超えたら統括役が切り替える）
+//   off   … 関所を外す（前の3つの条件だけ）
 export type DutyLite = { id: string; partKeys?: readonly string[] };
 export type OwnLite = { key: string; name: string; mark: string | null };
 export type SwitchDuty = { sw: string; ok: boolean; mark: string | null; part: string | null; duty: string | null; why: string };
@@ -31,8 +34,27 @@ export function switchDutyGate(sws: readonly string[], o: Parameters<typeof swit
   return { pass: all.filter((x) => x.ok), stop: all.filter((x) => !x.ok) };
 }
 
-export function autoOnDutyGateOn(env: Record<string, string | undefined> = process.env): boolean {
-  return (env.AUTO_ON_DUTY_GATE ?? "on").trim().toLowerCase() !== "off";
+export type DutyGateMode = "off" | "warn" | "block";
+export function dutyGateMode(env: Record<string, string | undefined> = process.env): DutyGateMode {
+  const v = (env.AUTO_ON_DUTY_GATE ?? "").trim().toLowerCase();
+  return v === "off" || v === "block" ? v : "warn";
+}
+/** 段上げの判定に渡す形（ok=false で止める）。warn は名簿にある古いスイッチを止めずに ⚠ だけ・名簿に無い新しいスイッチは止める */
+export function dutyGateDecision(d: SwitchDuty, mode: DutyGateMode, baseline: ReadonlySet<string>): { ok: boolean; why: string } {
+  if (d.ok || mode === "off") return { ok: true, why: d.why };
+  if (mode === "block") return { ok: false, why: d.why };
+  if (baseline.has(d.sw)) return { ok: true, why: `⚠ 受け持ち表に行が無い（${d.why}・警告だけ・12/07 の名簿）` };
+  return { ok: false, why: `${d.why}・12/08 以降の新しいスイッチ` };
+}
+/** 12/07 の名簿（この時点で受け持ち表に行の無い既定 off のスイッチ）。足さない＝新しいスイッチは表に載せてから on にする */
+export const DUTY_BASELINE_FILE = "scripts/lib/switch-duty-baseline.json";
+export function loadDutyBaseline(read: () => string): Set<string> {
+  try { return new Set((JSON.parse(read()) as { switches?: string[] }).switches ?? []); } catch { return new Set(); }
+}
+/** 受け持ち表の載り率（仕組みの点検の1行・毎朝増えていくのを見る）。9割で block に切り替えを統括役へ */
+export function dutyCoverageRateLine(g: { pass: readonly SwitchDuty[]; stop: readonly SwitchDuty[] }): { line: string; rate: number; n: number } {
+  const n = g.pass.length + g.stop.length, rate = n ? Math.round((g.pass.length / n) * 1000) / 10 : 0;
+  return { line: `受け持ち表の載り率（既定 off のスイッチ）: ${g.pass.length}/${n}（${rate}%）${rate >= 90 ? "・9割を超えた→関所を block に切り替えるか統括役へ" : "・9割で関所を block へ"}`, rate, n };
 }
 
 /** 朝の1枚・点検の1行 */
