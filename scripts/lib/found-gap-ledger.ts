@@ -13,7 +13,9 @@ export function liveOwnerOf(ownerOrStage: string, id?: string | null): string {
 
 export type FoundGap = { title: string; owner: string; next: string; priority?: number; area?: string;
   /** 2026-11-23 作業員N2（KB 0f38f47f）: 統括に届いているか（地図の穴は必ず付ける・未確認／届いている／届いていない）。列が無い DB では付けずに入れる */
-  reach?: "未確認" | "届いている" | "届いていない" };
+  reach?: "未確認" | "届いている" | "届いていない";
+  /** 2026-12-07 作業員L 2代目（竹内さんの決定 12/07・統括役の決め ①）: 地図の葉の鍵＝work_items.forecast_leaf。地図の順位（rankLeaves）はこの欄で作業を葉に結ぶ（空だと行があっても「持ち主を決める」と出た） */
+  leaf?: string };
 
 export async function addFoundGaps(sb: SupabaseClient, gaps: ReadonlyArray<FoundGap>, actor: string): Promise<number[]> {
   if (!gaps.length) return [];
@@ -23,7 +25,7 @@ export async function addFoundGaps(sb: SupabaseClient, gaps: ReadonlyArray<Found
   for (const g of gaps) {
     if (have.has(g.title)) continue;
     const owner = liveOwnerOf(g.owner);
-    const row = { title: g.title, origin: "found_gap", stage: "todo", area: g.area ?? "土台", owner, priority: g.priority ?? 20, next_step: g.next.slice(0, 400) };
+    const row = { title: g.title, origin: "found_gap", stage: "todo", area: g.area ?? "土台", owner, priority: g.priority ?? 20, next_step: g.next.slice(0, 400), ...(g.leaf ? { forecast_leaf: g.leaf } : {}) };
     let { data: ins, error } = await sb.from("work_items").insert(g.reach ? { ...row, conductor_reach: g.reach } : row).select("id").single();
     // conductor_reach の列がまだ無い DB（migrate-schema の前）では、欄の値を次の一手の頭に書いて入れる
     if (error && g.reach && /conductor_reach/.test(error.message)) ({ data: ins } = await sb.from("work_items").insert({ ...row, next_step: `［統括に届いているか: ${g.reach}］${g.next}`.slice(0, 400) }).select("id").single());

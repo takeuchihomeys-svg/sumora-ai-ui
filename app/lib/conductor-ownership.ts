@@ -150,6 +150,21 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "relation_deep", name: "関係の数・深い質問＋催促（RELATION_DEEP_LINE）", owner: "作業員D", mark: "relation_deep" },
   { key: "relation_effect", name: "関係の数・打った手と効き（RELATION_EFFECT_LINE）", owner: "作業員D", mark: "relation_effect" },
   { key: "asks_map", name: "お客様の頼み事の地図（scripts/audit-asks-map.ts・晩の数え・材料にはまだ渡さない）", owner: "作業員D", mark: null }, // 2026-12-01 #n.asks
+  // 2026-12-07 作業員L 2代目（竹内さんの決定 12/07 KB b250ded1「改善の循環はブレインと連携させる」・統括役の頼み 1）: 朝の1枚の「部品の表に無い材料の印 13」を表に載せる。
+  //   どれも作業員L の系の部品（brain-core の materialMarks.<key> = の作り手）。土台は scripts/lib/conductor-duty.ts の PART_KEYS_1207。目当ての AIX は決めない（反映は数えない）
+  { key: "d1103_n20", name: "保証会社の言い方の1行（BRAIN_GUARANTOR_WORDING・11/03 No.20）", owner: "作業員L", mark: "d1103_n20" },
+  { key: "estimate_decl_wide", name: "見積の約束の言い方を広く拾う（LEDGER_ESTIMATE_DECL_WIDE）", owner: "作業員L", mark: "estimate_decl_wide" },
+  { key: "fresh_stable_order", name: "材料の並びを鮮度で安定させる（BRAIN_FRESH_STABLE_ORDER）", owner: "作業員L", mark: "fresh_stable_order" },
+  { key: "kb_situation", name: "設計知見を状況で選ぶ（BRAIN_PRIORITY_KB_SITUATION）", owner: "作業員L", mark: "kb_situation" },
+  { key: "overdue_business_days", name: "期日超えの約束・営業日で数える（PROMISE_DUE_BUSINESS_DAYS）", owner: "作業員L", mark: "overdue_business_days" },
+  { key: "overdue_week_words", name: "期日超えの約束・週末まで／来週中の期限（PROMISE_DUE_WEEK_WORDS）", owner: "作業員L", mark: "overdue_week_words" },
+  { key: "pass_wide", name: "お見送りの反応を広く拾う（REACTION_PASS_WIDE）", owner: "作業員L", mark: "pass_wide" },
+  { key: "payment_transfer_first", name: "会社の事実・お振込での一括が基本（COMPANY_FACT_PAYMENT_TRANSFER_FIRST）", owner: "作業員L", mark: "payment_transfer_first" },
+  { key: "rag_examples", name: "お手本を RAG の行に差し替える（BRAIN_RAG_EXAMPLES）", owner: "作業員L", mark: "rag_examples" },
+  { key: "sent_confirmed", name: "送った事を確かめた1行（SENT_CONFIRMED_NOTE）", owner: "作業員L", mark: "sent_confirmed" },
+  { key: "seven_fields", name: "ブレインの7つの欄（BRAIN_SEVEN_FIELDS）", owner: "作業員L", mark: "seven_fields" },
+  { key: "timeline_wide", name: "時系列の窓を広げる（SITUATION_TIMELINE_WIDE）", owner: "作業員L", mark: "timeline_wide" },
+  { key: "viewing_confirmed_ack", name: "内覧が決まった後の了承だけの1行（VIEWING_CONFIRMED_ACK_WAIT）", owner: "作業員L", mark: "viewing_confirmed_ack" },
 ];
 export type OwnDecision = { digest: Record<string, unknown>; conv: string; at: string };
 export type OwnAix = { conv: string; at: string; type: string };

@@ -57,3 +57,16 @@ console.log("night-results: PASS");
   assert.equal(foundationFlakyIds({ at: fj.at }, now).ids.size, 0, "flags が無い");
   console.log("night-results foundation flags: PASS");
 }
+
+// 2026-12-07 作業員L 2代目（統括役の頼み 2）: 段上げの前の関所＝受け持ち表に行が無いスイッチは on にしない（dutyOf を渡した時だけ）
+{
+  const stop = autoOnCandidates([mil, cl], { staged, pending: new Set(), dutyOf: () => ({ ok: false, why: "材料の印も部品の表の行も無い" }) })[0];
+  assert.equal(stop.ok, false, "受け持ち表に行が無い");
+  assert.match(stop.why, /受け持ち表に行が無い（材料の印も部品の表の行も無い）/);
+  const pass = autoOnCandidates([mil, cl], { staged, pending: new Set(), dutyOf: () => ({ ok: true, why: "受け持ち表 route.path › route_backplan" }) })[0];
+  assert.equal(pass.ok, true);
+  assert.match(pass.why, /受け持ち表 route\.path/);
+  // 前の条件で止まる物は前の理由のまま
+  assert.match(autoOnCandidates([mil], { staged, pending: new Set(), dutyOf: () => ({ ok: false, why: "x" }) })[0].why, /Claude の確かめがまだ/);
+  console.log("night-results duty gate: PASS");
+}

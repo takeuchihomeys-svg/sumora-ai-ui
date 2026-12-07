@@ -33,6 +33,7 @@ import { checkCountVerified } from "./check-count-verified";
 import { UNVERIFIED_JA, countGapsForLedger } from "./lib/count-verified";
 import { checkOffPath, isOffPathGap } from "./check-off-path";
 import { addFoundGaps, type FoundGap } from "./lib/found-gap-ledger";
+import { weakLeafRowsOf, weakLeafMorningLine, leafCoveredByOpen, WEAK_LEAF_MIN_MISSES, HOLE_TITLE_HEAD, WEAK_LEAF_TITLE_HEAD, type OpenItem } from "./lib/weak-leaf-ledger";
 import { currentOwnerOf } from "./lib/live-owner";
 import { superviseProLine, type QdRow } from "./lib/supervise-pro-line";
 import { flexMetricsOf, trustMetricsOf, routeSgMatchRowsOf, tsunagiRowsOf, type OffPatternJson, type PromiseKeptRow, type RouteProgressRow, type TsunagiCensusJson } from "./lib/flex-daily";
@@ -497,6 +498,21 @@ async function main() {
         const takeHoles = maxNew > 0 ? newHoles.slice(0, maxNew) : newHoles;
         if (takeHoles.length < newHoles.length) lines.push(`- 地図の穴: 新しい穴 ${newHoles.length}のうち今回は外れの多い ${takeHoles.length}行だけ台帳へ（残りは次の回・MAP_HOLES_MAX_NEW）`);
         ledger.push(...takeHoles.map(({ misses: _m, ...h }) => ({ ...h, owner: currentOwnerOf(h.owner) })));
+        // 2026-12-07 作業員L 2代目（竹内さんの決定 12/07 KB「改善の循環を仕組みとして強化し速くする」P1・統括役の決め ③）: 外れ5以上で開いた行の無い弱い葉に「弱い葉: <鍵>」の行（持ち主は受け持ち表・forecast_leaf 付き）。
+        //   開いた行＝地図の穴・弱い葉の題の鍵か forecast_leaf が葉かその上を指す作業（今回足す地図の穴も数える）。止める: MAP_WEAK_LEAF_LEDGER=off
+        if ((process.env.MAP_WEAK_LEAF_LEDGER ?? "on").toLowerCase() !== "off" && mp.weakLeaves.length) {
+          const cols = "id,title,stage,forecast_leaf,forecast_metric";
+          const { data: openL } = await sb.from("work_items").select(cols).not("stage", "in", "(done,dropped)").not("forecast_leaf", "is", null).limit(3000);
+          const { data: openH } = await sb.from("work_items").select(cols).eq("origin", "found_gap").not("stage", "in", "(done,dropped)").like("title", `${HOLE_TITLE_HEAD}%`).limit(2000);
+          const { data: openWk } = await sb.from("work_items").select(cols).eq("origin", "found_gap").not("stage", "in", "(done,dropped)").like("title", `${WEAK_LEAF_TITLE_HEAD}%`).limit(2000);
+          const openW = [...(openL ?? []), ...(openH ?? []), ...(openWk ?? [])];
+          const openRows = [...(openW as unknown as OpenItem[]), ...newHoles.map((h) => ({ id: -1, title: h.title, forecast_leaf: h.leaf ?? null })) /* 上限で次の回に回した穴も数える＝弱い葉と二重にしない */];
+          const cands = [...new Map(mp.weakLeaves.map((w) => [w.key, w])).values()];
+          const add = weakLeafRowsOf(cands, openRows);
+          const covered = cands.filter((c) => c.misses >= WEAK_LEAF_MIN_MISSES && leafCoveredByOpen(c.key, openRows)).length;
+          lines.push(weakLeafMorningLine(add, covered));
+          ledger.push(...add.map((r) => ({ title: r.title, owner: currentOwnerOf(r.owner), next: r.next, leaf: r.leaf, area: "土台" })));
+        }
       }
       // 2026-11-23 統括役の決め: 試験の学び（conductor_lessons）に地図の葉の印（leaf_keys）を毎晩付ける＝「統括に届いているか」の学びの道（LLM なし・止める EXAM_LEAF_LESSONS=off）
       if (flag("write") && (process.env.EXAM_LEAF_LESSONS ?? "on").toLowerCase() !== "off") {

@@ -71,8 +71,17 @@ export const PART_KEYS_RELATION_1201: Readonly<Record<string, readonly string[]>
   "n.promise": ["relation_promise"], "n.trust": ["relation_reply_speed", "relation_deep"], "n.appeal": ["relation_effect"],
   "n.asks": ["asks_map"], // 2026-12-01 作業員D: お客様の頼み事の地図（scripts/audit-asks-map.ts・晩の数え・まだブレインには渡さない）
 };
+/** 2026-12-07 作業員L 2代目（竹内さんの決定 12/07 KB b250ded1・統括役の頼み 1）: 部品の表に無かった材料の印 13 を土台の下へ（A の PART_KEYS_1130・D の表は触らない） */
+export const PART_KEYS_1207: Readonly<Record<string, readonly string[]>> = {
+  "n.promise": ["estimate_decl_wide", "overdue_business_days", "overdue_week_words"],
+  "n.chrono": ["fresh_stable_order", "sent_confirmed", "timeline_wide"],
+  "n.asks": ["d1103_n20", "payment_transfer_first"],
+  "n.flex": ["kb_situation", "rag_examples"],
+  "n.feeling": ["pass_wide"],
+  "route.now": ["seven_fields", "viewing_confirmed_ack"],
+};
 export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => {
-  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? [])];
+  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? [])];
   return add.length ? { ...r, partKeys: [...new Set([...(r.partKeys ?? []), ...add])] } : r;
 });
 
