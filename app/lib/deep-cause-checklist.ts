@@ -85,12 +85,15 @@ export function renderDeepCauseChecklist(opts?: { area?: string }): string {
   lines.push("");
   lines.push("  点検の入口: 本番 search_audits（reset_before_fill／page:reset_press_*／reset_press_late_check／reset_empty_check）");
   lines.push("  道具: npx tsx --env-file=.env.local scripts/change-premise.ts --area=reset|list|all");
+  lines.push("  抜けを見つける（最善）: npx tsx --env-file=.env.local scripts/ext-improve-best.ts --hours=48");
+  lines.push("    （正本 app/lib/ext-gap-discover.ts。当たったら層を上で1つ決め、直して bottlenecks に1行）");
   lines.push('  知見: npx tsx --env-file=.env.local scripts/kb.ts --q="深く考える 本質 層 時計 見送り" --max-p=1');
   lines.push("  【改善完了→拡張反映の鎖】");
   lines.push("    1. npx tsx --env-file=.env.local scripts/ext-release.ts（①〜⑥）");
   lines.push("    2. ⑥ NG なら git merge origin/main → 衝突を直す → 再点検");
   lines.push("    3. 竹内さん OK の後 --all（push＋手順書 DB）");
   lines.push("    4. chrome 再読込→自動2客→ check-playbook-sync ＋ ext-reflect-ready.ts --fix=<版>");
+  lines.push("    5. ext-improve-best.ts → 新しい抜け／再発が無いか。無ければ完了。あれば⑥へ戻る");
   lines.push("    ※ 再読込＝このPCのディスク版だけ。Vercelでは拡張は届かない。他PC・本番手順書は push/attach 必須。");
   lines.push("    ※ 反映済みと言う前に: 監査の ext_version＝版／昔のボトルネック（ext-reflect-ready C）が残っていないこと。");
   return lines.join("\n");

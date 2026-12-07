@@ -11,6 +11,11 @@ export type ReflectBottleneck = {
   /** 全ファイルの連結テキストに対する必須パターン（全部当たること） */
   must: RegExp[];
   files: ReadonlyArray<"background" | "page" | "map" | "bulk-dl" | "deep-cause">;
+  /**
+   * 直した版以降の監査にこれが出たら再発（ext-gap-discover が見つける）。
+   * 足し忘れ防止: 直しの時に「直ったあとに出てはいけない印／文言」を1つ書く。
+   */
+  auditBad?: RegExp;
 };
 
 export const EXT_REFLECT_BOTTLENECKS: readonly ReflectBottleneck[] = [
@@ -20,6 +25,7 @@ export const EXT_REFLECT_BOTTLENECKS: readonly ReflectBottleneck[] = [
     label: "押す待ちは見える時間（visAge）で数える",
     must: [/Math\.round\(visAge \/ 1000\)/, /reset_press_hidden/],
     files: ["page"],
+    auditBad: /reset_press.*timeout|壁時計.*タイムアウト.*リセット/,
   },
   {
     id: "reset_press_wait_frame",
@@ -34,6 +40,7 @@ export const EXT_REFLECT_BOTTLENECKS: readonly ReflectBottleneck[] = [
     label: "建物ページは空とみなさず押す",
     must: [/建物・物件ページのまま→空とみなさずリセットを押す/],
     files: ["background"],
+    auditBad: /建物・物件ページのまま→空とみな|display=building.*空/,
   },
   {
     id: "reset_empty_hidden_form",
@@ -48,6 +55,7 @@ export const EXT_REFLECT_BOTTLENECKS: readonly ReflectBottleneck[] = [
     label: "空確認は 20〜30秒（旧1.5秒を正にしない）",
     must: [/_verifyMs = 20000 \+ Math\.floor\(Math\.random\(\) \* 10000\)/],
     files: ["background"],
+    auditBad: /empty_check.*1\.5|verifyMs\s*=\s*1500/,
   },
   {
     id: "deep_cause_checklist",

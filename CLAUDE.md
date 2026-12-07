@@ -48,8 +48,9 @@
 
 ### 🚨 8c. **改善したら拡張が最新になるまで鎖を閉じる**（2026-12-07 竹内さん「更新したら最新になるように／昔のボトルネックが残っていないかも確認」）
 - **なぜ今まで足りなかったか**: 再読込はディスクだけ／push・手順書 attach・main取り込みが抜けても「更新した」つもりになれた／監査の `ext_version` とボトルネック残存を見なかった。
-- **順**: `ext-release.ts`（①〜⑥）→ ⑥ NG なら `git merge origin/main` → OK 後 `--all` → chrome 再読込＋自動2客 → `ext-reflect-ready.ts --fix=<版> --audit-hours=2` と `check-playbook-sync`。
+- **順**: `ext-release.ts`（①〜⑥）→ ⑥ NG なら `git merge origin/main` → OK 後 `--all` → chrome 再読込＋自動2客 → `ext-reflect-ready.ts --fix=<版> --audit-hours=2` と `check-playbook-sync` → **`ext-improve-best.ts`（監査から抜け／再発を見つける）**。
 - **再読込＝このPCの最新コード**。他PC・本番手順書は push／attach 必須。反映済みと言う前に監査の版＝手元版・C（ボトルネック）が緑であること。
+- **抜けを見つけたら正本へ**: `app/lib/ext-reflect-bottlenecks.ts` に must＋`auditBad` を1行（雛形は `ext-improve-best --scaffold=`）。足さないと次から仕組みが見ない。発見の正本は `app/lib/ext-gap-discover.ts`。
 
 
 ## 🧭 絶対的な考え方（最優先・LINE 返信／AIX／ブレインの全作業に適用・2026-10-07 竹内さん）

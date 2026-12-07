@@ -4,12 +4,17 @@
 
 ---
 
+## 2026-12-07 **拡張改善の最善形（見つけられる→正本に積む→閉じる）**
+竹内さん: 「ほかにも抜け見つかったら改善できる／みつけられる／最善の形」。
+- **なぜ足りなかったか**: 再発は bottlenecks で止められたが、**未知に近い症状を監査から洗う入口**と、見つけた抜けを正本へ積む型が弱かった。版を上げても bn 未登録だと次から見えない。
+- **仕組み**: `ext-gap-discover.ts`（AUDIT_SYMPTOM_WATCHERS・再発／disk_ahead／version_without_bn）＋ `ext-improve-best.ts`（①コード残存②監査発見③premise④次の手）。bottlenecks に `auditBad`。reflect-ready が「この版の bn があるか」を軟点検。鎖試験・CLAUDE 8c。
+- **順に足す手**: 反映後に `ext-improve-best --hours=48`。当たったら⑥で層→直し→ `--scaffold` で1行→ ext-release。
 ## 2026-12-07 **拡張「再読込＝最新」の仕組み強化（抜け埋め・bottlenecks正本／⑪／試験）**
 竹内さん: 「更新したら最新／抜けはないのか／仕組みとして徹底的に」。
 - **なぜ今まで足りなかったか**: 再読込＝ディスクだけ。push・attach・main取込が抜けても「更新した」つもり。監査版・ボトルネック残存を見ない。C点検がハードコードで増えず・試験が無く鎖が切れる。
 - **仕組み**: `ext-reflect-bottlenecks.ts`（残存パターン正本）→ `ext-reflect-ready` C／試験が同じ一覧。`ext-release` ⑪で attach後に reflect-ready 自動。未コミット監視に反映鎖。`change-premise` ⑦＋`--check`。試験 `ext-reflect-chain-v28333`。CLAUDE 8c。
-- **順**: ext-release →（⑥ NG なら merge）→ --all（⑦push⑧本番待ち⑨attach⑩sync⑪reflect）→ 再読込→2客→ reflect-ready／check-playbook-sync。
-- **いま（2.8.333）**: `--all` 済（main/cursor-ext push・本番 2.8.333・手順書 attach）。**残る人の手**: chrome 再読込→自動2客→監査に 2.8.333／⑧ verified。sync の「拡張が古い」は再読込前の正常。
+- **順**: ext-release →（⑥ NG なら merge）→ --all（⑦push⑧本番待ち⑨attach⑩sync⑪reflect）→ 再読込→2客→ reflect-ready／check-playbook-sync → improve-best。
+- **いま（2.8.333）**: `--all` 済。**残る人の手**: chrome 再読込→自動2客→監査に 2.8.333／⑧ verified → `ext-improve-best`。
 ## 2026-12-07 **深く考える仕組み化（層→時計・見送り門→本質→連鎖）**
 竹内さん: 「これなんで改善した際にここまできづかなかったのか／本質の部分みつけれるように深く考える／1つ改善する際に影響をちゃんとわかる／ちゃんと改善される／原因見つけられる／深く考える形で仕組み化する」。
 - **なぜ気づかなかったか**: 同日の「本質→連鎖→全部連動」（18fdbece）は**すでに選んだ層**（押したあとの settle／empty_check の秒と文）の連動には効いたが、症状の層が「押す最中の時計／空誤読の見送り／枠の待ち id」だったことに気づく問いが無かった。連鎖の前に層を決める段が欠けていた。

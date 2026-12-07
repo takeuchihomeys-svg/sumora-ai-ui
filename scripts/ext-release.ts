@@ -68,7 +68,8 @@ async function main() {
   const st = git(["status", "--porcelain", "--",
     "chrome-extension", "app/lib", "app/api", "memory/dept_search_tool.md", "tests/chrome-extension",
     "scripts/attach-playbook.ts", "scripts/ext-test-all.ts", "scripts/ext-release.ts",
-    "scripts/ext-reflect-ready.ts", "scripts/change-premise.ts", "scripts/check-playbook-sync.ts"]);
+    "scripts/ext-reflect-ready.ts", "scripts/ext-improve-best.ts", "scripts/change-premise.ts",
+    "scripts/check-playbook-sync.ts"]);
   const dirty = st.out.split(/\r?\n/).filter(Boolean);
   check("未コミットなし", dirty.length === 0, dirty.slice(0, 3).join(" / "));
 
@@ -162,8 +163,10 @@ async function main() {
   say("   3. npx tsx --env-file=.env.local scripts/check-playbook-sync.ts … ④の playbook_seen／⑤の版／⑧の新しい決まり（verified になるか）を見る");
   say("   4. npx tsx --env-file=.env.local scripts/ext-reflect-ready.ts --fix=" + version + " --audit-hours=2");
   say("      → 再読込＝ディスク最新か／本番手順書／監査の ext_version／昔のボトルネック残存を見る（2026-12-07）");
+  say("   5. npx tsx --env-file=.env.local scripts/ext-improve-best.ts --hours=48");
+  say("      → 監査から新しい抜け／再発を見つけ、正本未登録なら --scaffold で積む（最善の形）");
   say("   ※ 再読込だけでは他PC・本番手順書は最新にならない。⑥取り込み→--push/--attach までが『全体の最新』");
-  say("   ※ 直しを足したら app/lib/ext-reflect-bottlenecks.ts に必須パターンを1行足す（試験が残存を止める）");
+  say("   ※ 直しを足したら app/lib/ext-reflect-bottlenecks.ts に必須パターン＋auditBad を1行足す（試験が残存を止める）");
   if (bad.length) process.exit(2);
 }
 

@@ -40,18 +40,24 @@ if (args.includes("--check")) {
   const releaseSrc = readFileSync(join(process.cwd(), "scripts/ext-release.ts"), "utf8");
   const releaseOk = /ext-reflect-ready\.ts/.test(releaseSrc) && /■ ⑪|⑪ /.test(releaseSrc);
   const bnSrc = readFileSync(join(process.cwd(), "app/lib/ext-reflect-bottlenecks.ts"), "utf8");
-  const bnOk = /EXT_REFLECT_BOTTLENECKS/.test(bnSrc) && /findMissingBottleneckFixes/.test(bnSrc);
-  if (p.length || s.length || pw.length || !deepOk || !reflectOk || !releaseOk || !bnOk) {
+  const bnOk = /EXT_REFLECT_BOTTLENECKS/.test(bnSrc) && /findMissingBottleneckFixes/.test(bnSrc) && /auditBad/.test(bnSrc);
+  const discSrc = readFileSync(join(process.cwd(), "app/lib/ext-gap-discover.ts"), "utf8");
+  const discOk = /discoverGapsFromAudits/.test(discSrc) && /AUDIT_SYMPTOM_WATCHERS/.test(discSrc) && /scaffoldBottleneckLine/.test(discSrc);
+  const bestSrc = readFileSync(join(process.cwd(), "scripts/ext-improve-best.ts"), "utf8");
+  const bestOk = /ext-improve-best|discoverGapsFromAudits/.test(bestSrc) && /findMissingBottleneckFixes/.test(bestSrc);
+  if (p.length || s.length || pw.length || !deepOk || !reflectOk || !releaseOk || !bnOk || !discOk || !bestOk) {
     if (pw.length) console.log("❌ パネルの言葉が地図と合っていない:\n  - " + pw.join("\n  - "));
     if (p.length) console.log("❌ 流れの地図に問題:\n  - " + p.join("\n  - "));
     if (s.length) console.log("❌ 手順書の手が地図より弱い:\n  - " + s.join("\n  - "));
     if (!deepOk) console.log("❌ 深く考える正本（app/lib/deep-cause-checklist.ts）が欠けている");
     if (!reflectOk) console.log("❌ 最新点検（scripts/ext-reflect-ready.ts）が欠けている／ボトルネック正本・監査・main の関所が無い");
     if (!releaseOk) console.log("❌ ext-release に ext-reflect-ready／⑪ が無い");
-    if (!bnOk) console.log("❌ ボトルネック正本（app/lib/ext-reflect-bottlenecks.ts）が欠けている");
+    if (!bnOk) console.log("❌ ボトルネック正本（auditBad 付き）が欠けている");
+    if (!discOk) console.log("❌ 抜け発見正本（app/lib/ext-gap-discover.ts）が欠けている");
+    if (!bestOk) console.log("❌ 最善チェック（scripts/ext-improve-best.ts）が欠けている");
     process.exit(1);
   }
-  console.log("✅ 流れの地図の形は正しい。手順書の③④は地図の完了の文をそのまま載せている。パネルの言葉は地図と合っている。深く考える正本あり。反映＝最新の鎖（bottlenecks／reflect-ready／⑪）あり");
+  console.log("✅ 流れの地図の形は正しい。手順書の③④は地図の完了の文をそのまま載せている。パネルの言葉は地図と合っている。深く考える・反映鎖・抜け発見（improve-best）あり");
   process.exit(0);
 }
 
@@ -165,5 +171,7 @@ console.log(`
   3. 竹内さん OK の後: npx tsx --env-file=.env.local scripts/ext-release.ts --all
   4. chrome 再読込 → 自動2客以上 → check-playbook-sync ＋
      npx tsx --env-file=.env.local scripts/ext-reflect-ready.ts --fix=<版> --audit-hours=2
+  5. 抜けを見つける（最善）: npx tsx --env-file=.env.local scripts/ext-improve-best.ts --hours=48
+     → 当たったら層を⑥で決め、直して bottlenecks に1行（--scaffold）。auditBad も書く。
   ※ 反映済みと言う前に: ディスク版一致・監査 ext_version＝版・C（昔のボトルネック）が緑。
 `);

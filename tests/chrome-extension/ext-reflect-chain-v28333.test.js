@@ -33,13 +33,17 @@ var claude = read("CLAUDE.md");
 var rules = read(".cursor/rules/sumora-ai-ui.mdc");
 check("ext-release が人の手で ext-reflect-ready を出す", /ext-reflect-ready\.ts/.test(release));
 check("ext-release --attach 後に ⑪ で reflect-ready を回す", /■ ⑪|ext-reflect-ready\.ts/.test(release) && /--fix=/.test(release));
+check("ext-release が improve-best（抜け発見）を出す", /ext-improve-best\.ts/.test(release));
 check("ext-release の未コミット監視に reflect 鎖が入る", /ext-reflect-ready\.ts/.test(release) && /change-premise\.ts/.test(release));
 check("ext-reflect-ready がボトルネック正本を使う", /ext-reflect-bottlenecks/.test(reflect) && /findMissingBottleneckFixes/.test(reflect));
 check("change-premise に ⑦ 反映鎖がある", /⑦/.test(premise) && /ext-reflect-ready/.test(premise));
 check("change-premise --check が reflect 鎖を止める", /reflectOk/.test(premise) && /releaseOk/.test(premise));
 check("深く考える正本に反映鎖がある", /ext-reflect-ready\.ts/.test(deep) && /ext-release\.ts/.test(deep));
+check("深く考える正本に抜け発見がある", /ext-improve-best/.test(deep));
 check("CLAUDE.md 8c がある", /8c\.|改善したら拡張が最新/.test(claude));
 check("Cursor ルールに再読込＝最新がある", /再読込＝最新|ext-reflect-ready/.test(rules));
+check("抜け発見正本がある", fs.existsSync(path.join(ROOT, "app/lib/ext-gap-discover.ts")));
+check("最善チェック道具がある", fs.existsSync(path.join(ROOT, "scripts/ext-improve-best.ts")));
 
 console.log("\n■ 3. ボトルネック正本のパターンがコードに残っている");
 var bnSrc = read("app/lib/ext-reflect-bottlenecks.ts");

@@ -111,9 +111,12 @@ for (const b of EXT_REFLECT_BOTTLENECKS) {
 }
 check("深く考える正本ファイルがある", !!bundle["deep-cause"]);
 if (wantFix) check(`指定の直し版 ${wantFix} ≤ ディスク ${version}`, cmpVer(version, wantFix) >= 0, "版が古い＝直しがディスクに無い");
-say(`  正本 ${EXT_REFLECT_BOTTLENECKS.length} 件（直しを足したら app/lib/ext-reflect-bottlenecks.ts に1行）`);
+say(`  正本 ${EXT_REFLECT_BOTTLENECKS.length} 件（直しを足したら app/lib/ext-reflect-bottlenecks.ts に must＋auditBad を1行）`);
+const bnForVer = EXT_REFLECT_BOTTLENECKS.filter((b) => b.since === version);
+check(`この版 ${version} の直しが bottlenecks にある（次回見つけられる）`, bnForVer.length > 0, "版を上げたら since=版 の行を足す。無いと仕組みが見ない", true);
 say("  取りこぼし型（知見）:");
 for (const m of DEEP_CAUSE_MISS_PATTERNS) say(`    ・${m}`);
+say("  抜け発見: npx tsx --env-file=.env.local scripts/ext-improve-best.ts --hours=48");
 
 say(`\n■ D. 本番監査（直近${auditHours}時間）にディスク版が載っているか`);
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
