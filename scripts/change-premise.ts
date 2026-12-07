@@ -12,9 +12,11 @@
  *         ①e 待ちの鎖（LOOP_WAITS・1段ずらすと全体がずれる）※reset/all
  *         ② その場面の決まり（AUTO_RULES）③ 理解の書面（形〜連鎖）④ 設計知見
  *         ⑥ 深く考える・原因発見（症状の層→時計・見送り門→本質→連鎖）※毎回
+ *         ⑦ 改善完了→拡張が最新になるまで（ext-release→main取込→--all→再読込→ext-reflect-ready）※毎回
  * ここに出た「形」を読まずに、手順書の文や番号を足さない。
  * 竹内さん 2026-12-07「本質から直し／連鎖影響も確認／全部連動」— 表面1か所だけの修正はしない。
  * 竹内さん 2026-12-07「深く考える／本質を見つけられる／影響がわかる／原因が見つけられる仕組み」— ⑤の前に層と門を洗う。
+ * 竹内さん 2026-12-07「更新したら最新になるように／ボトルネック残存も確認／仕組みとして」— 直しだけで止めず⑦まで閉じる。
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,14 +35,20 @@ if (args.includes("--check")) {
   const pw = checkPanelWords();
   const deepSrc = readFileSync(join(process.cwd(), "app/lib/deep-cause-checklist.ts"), "utf8");
   const deepOk = /DEEP_CAUSE_QUESTIONS/.test(deepSrc) && /DEEP_CAUSE_LAYERS/.test(deepSrc) && /renderDeepCauseChecklist/.test(deepSrc);
-  if (p.length || s.length || pw.length || !deepOk) {
+  const reflectSrc = readFileSync(join(process.cwd(), "scripts/ext-reflect-ready.ts"), "utf8");
+  const reflectOk = /昔のボトルネック/.test(reflectSrc) && /search_audits/.test(reflectSrc) && /origin\/main/.test(reflectSrc);
+  const releaseSrc = readFileSync(join(process.cwd(), "scripts/ext-release.ts"), "utf8");
+  const releaseOk = /ext-reflect-ready\.ts/.test(releaseSrc);
+  if (p.length || s.length || pw.length || !deepOk || !reflectOk || !releaseOk) {
     if (pw.length) console.log("❌ パネルの言葉が地図と合っていない:\n  - " + pw.join("\n  - "));
     if (p.length) console.log("❌ 流れの地図に問題:\n  - " + p.join("\n  - "));
     if (s.length) console.log("❌ 手順書の手が地図より弱い:\n  - " + s.join("\n  - "));
     if (!deepOk) console.log("❌ 深く考える正本（app/lib/deep-cause-checklist.ts）が欠けている");
+    if (!reflectOk) console.log("❌ 最新点検（scripts/ext-reflect-ready.ts）が欠けている／ボトルネック・監査・main の関所が無い");
+    if (!releaseOk) console.log("❌ ext-release の人の手に ext-reflect-ready が無い");
     process.exit(1);
   }
-  console.log("✅ 流れの地図の形は正しい。手順書の③④は地図の完了の文をそのまま載せている。パネルの言葉は地図と合っている。深く考える正本あり");
+  console.log("✅ 流れの地図の形は正しい。手順書の③④は地図の完了の文をそのまま載せている。パネルの言葉は地図と合っている。深く考える正本あり。反映＝最新の鎖（ext-reflect-ready）あり");
   process.exit(0);
 }
 
@@ -143,4 +151,16 @@ console.log(`
   npx tsx --env-file=.env.local scripts/kb.ts --q="直す前に前提と流れを理解する 流れの地図"
   npx tsx --env-file=.env.local scripts/kb.ts --q="改善は本質から連鎖影響を確認して全部連動" --max-p=1
   npx tsx --env-file=.env.local scripts/kb.ts --q="深く考える 本質 層 時計 見送り" --max-p=1
+  npx tsx --env-file=.env.local scripts/kb.ts --q="拡張 再読込 最新 反映 ボトルネック" --max-p=1
+`);
+
+console.log(`
+■ ⑦ 改善完了→拡張が最新になるまで（ここまで閉じて初めて「更新した」）
+  なぜ今まで足りなかったか: 再読込＝このPCのディスクだけ／push・attach・main取込が抜けても「更新した」つもりになれた／監査版とボトルネック残存を見なかった。
+  1. npx tsx --env-file=.env.local scripts/ext-release.ts
+  2. ⑥ NG なら: git fetch origin main && git merge origin/main（衝突を直してから再点検）
+  3. 竹内さん OK の後: npx tsx --env-file=.env.local scripts/ext-release.ts --all
+  4. chrome 再読込 → 自動2客以上 → check-playbook-sync ＋
+     npx tsx --env-file=.env.local scripts/ext-reflect-ready.ts --fix=<版> --audit-hours=2
+  ※ 反映済みと言う前に: ディスク版一致・監査 ext_version＝版・C（昔のボトルネック）が緑。
 `);

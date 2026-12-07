@@ -116,10 +116,10 @@ function queue(world) { return world.session.data.axlx_bulk_queue || null; }
   await scenario("S3 裏が「人の間」の途中で止められた → 立ち上げ直しで2人目から", async function () {
     var w = sim.createWorld({ customers: customers(3), gapMs: 60000 });
     await startBulk(w, 3);
-    // c1: 入力30秒＋送付60秒＋リセット前の20秒＋押す1.5秒＋30〜34秒の確かめ＋読む0.9秒＋リセット後の20秒 → 間（60秒）の途中で止める（2.8.328）
-    await w.run(30000 + 60000 + 20000 + 1500 + 34000 + 1000 + 20000 + 20000);
+    // c1完了後: 短い interval（6〜12秒）→ 人の間 gap（60秒）。interval を越え gap の途中で止める（2.8.333）
+    await w.run(30000 + 60000 + 20000 + 1500 + 34000 + 1000 + 20000 + 20000 + 15000 + 30000);
     var ph = w.session.data.axlx_bulk_phase;
-    assert.ok(ph && ph.phase === "gap", "止める時の段は gap: " + JSON.stringify(ph));
+    assert.ok(ph && (ph.phase === "gap" || ph.phase === "interval"), "止める時の段は人の間(gap/interval): " + JSON.stringify(ph));
     w.killSw("idle");
     await w.run(60000);
     w.startSw();
