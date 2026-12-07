@@ -9,14 +9,20 @@
  *   npx tsx --env-file=.env.local scripts/change-premise.ts --check         # 地図の形・手順書の③④・パネルの言葉（終了コード 0/1）
  *
  * 出す物: ① 流れの地図（順に行う手／分かれ道／合流）と、コードの目印の場所（ファイル:行）
- *         ② その場面の決まり（AUTO_RULES）③ 理解の書面の雛形（4点）④ 設計知見を引く言い方
+ *         ①e 待ちの鎖（LOOP_WAITS・1段ずらすと全体がずれる）※reset/all
+ *         ② その場面の決まり（AUTO_RULES）③ 理解の書面（形〜連鎖）④ 設計知見
+ *         ⑥ 深く考える・原因発見（症状の層→時計・見送り門→本質→連鎖）※毎回
  * ここに出た「形」を読まずに、手順書の文や番号を足さない。
+ * 竹内さん 2026-12-07「本質から直し／連鎖影響も確認／全部連動」— 表面1か所だけの修正はしない。
+ * 竹内さん 2026-12-07「深く考える／本質を見つけられる／影響がわかる／原因が見つけられる仕組み」— ⑤の前に層と門を洗う。
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { LOOP_FLOW_NODES, LOOP_INTERRUPTS, checkFlowMap, checkInterrupts, checkListPlaybookStrength, checkPanelWords, panelPhases, branchesOf, flowNode, type FlowNode } from "../app/lib/loop-flow-map";
+import { LOOP_FLOW_NODES, LOOP_INTERRUPTS, LOOP_WAITS, checkFlowMap, checkInterrupts, checkListPlaybookStrength, checkPanelWords, checkWaits, panelPhases, branchesOf, flowNode, type FlowNode } from "../app/lib/loop-flow-map";
 import { AUTO_RULES } from "../app/lib/auto-procedure-rules";
 import { PLAYBOOK_LIST_AD_SORT_STEPS } from "../app/lib/action-playbook";
+import { RESET_AFTER_PRESS_CHAIN, RESET_EMPTY_CHECK_RANGE, RESET_WAIT_RANGE } from "../app/lib/reset-facts";
+import { renderDeepCauseChecklist } from "../app/lib/deep-cause-checklist";
 
 const args = process.argv.slice(2);
 const arg = (k: string) => (args.find((a) => a.startsWith(`--${k}=`)) || "").slice(k.length + 3);
@@ -25,20 +31,23 @@ if (args.includes("--check")) {
   const p = checkFlowMap();
   const s = checkListPlaybookStrength(PLAYBOOK_LIST_AD_SORT_STEPS);
   const pw = checkPanelWords();
-  if (p.length || s.length || pw.length) {
+  const deepSrc = readFileSync(join(process.cwd(), "app/lib/deep-cause-checklist.ts"), "utf8");
+  const deepOk = /DEEP_CAUSE_QUESTIONS/.test(deepSrc) && /DEEP_CAUSE_LAYERS/.test(deepSrc) && /renderDeepCauseChecklist/.test(deepSrc);
+  if (p.length || s.length || pw.length || !deepOk) {
     if (pw.length) console.log("❌ パネルの言葉が地図と合っていない:\n  - " + pw.join("\n  - "));
     if (p.length) console.log("❌ 流れの地図に問題:\n  - " + p.join("\n  - "));
     if (s.length) console.log("❌ 手順書の手が地図より弱い:\n  - " + s.join("\n  - "));
+    if (!deepOk) console.log("❌ 深く考える正本（app/lib/deep-cause-checklist.ts）が欠けている");
     process.exit(1);
   }
-  console.log("✅ 流れの地図の形は正しい。手順書の③④は地図の完了の文をそのまま載せている。パネルの言葉は地図と合っている");
+  console.log("✅ 流れの地図の形は正しい。手順書の③④は地図の完了の文をそのまま載せている。パネルの言葉は地図と合っている。深く考える正本あり");
   process.exit(0);
 }
 
 const AREAS: Record<string, { ids: string[]; scenes: string[]; kb: string }> = {
   list: { ids: ["sort", "list_press", "b_all_sent_next", "b_all_sent_last", "b_zero", "customer_done"], scenes: ["list", "next"], kb: "一覧 全部送付済み 次ページ 0件 客完了" },
-  reset: { ids: ["customer_done", "reset_front", "reset", "b_reset_late", "b_reset_insure", "b_reset_stop", "api_reload", "b_api_skip", "fill"], scenes: ["clear", "switch"], kb: "リセット 次客 API読み直し 押せない 背面 タブ" },
-  all: { ids: LOOP_FLOW_NODES.map((n) => n.id), scenes: ["clear", "switch", "cond", "search", "list", "next"], kb: "お客さん1人ぶんの流れ" },
+  reset: { ids: ["customer_done", "reset_front", "reset", "b_reset_late", "b_reset_insure", "b_reset_stop", "api_reload", "b_api_skip", "fill"], scenes: ["clear", "switch"], kb: "改善は本質から連鎖影響を確認して全部連動 リセット 次客" },
+  all: { ids: LOOP_FLOW_NODES.map((n) => n.id), scenes: ["clear", "switch", "cond", "search", "list", "next"], kb: "改善は本質から連鎖影響を確認して全部連動 お客さん1人ぶんの流れ" },
 };
 const area = arg("area") || "all";
 const def = AREAS[area];
@@ -100,6 +109,20 @@ for (const r of AUTO_RULES.filter((x) => def.scenes.includes(x.scene))) {
   console.log(`・${r.id}（${r.since}）${String(r.text).replace(/\s+/g, " ").slice(0, 90)}…`);
 }
 
+if (area === "reset" || area === "all") {
+  console.log("\n■ ①e 待ちの鎖（LOOP_WAITS＝秒数の正本・1段ずらすと枠・決まり・手順書が全部ずれる）\n");
+  for (const w of LOOP_WAITS) {
+    const sec = w.minMs === w.maxMs ? `${Math.round(w.minMs / 1000)}秒` : `${Math.round(w.minMs / 1000)}〜${Math.round(w.maxMs / 1000)}秒`;
+    console.log(`・${w.id}［${w.nodeId}］${sec}　${w.label}`);
+  }
+  const badW = checkWaits();
+  console.log(badW.length ? "\n❌ 待ちの地図に問題:\n  - " + badW.join("\n  - ") : "\n✅ 待ちの形は正しい");
+  console.log(`  正本の文（reset-facts）: 押したあと「${RESET_AFTER_PRESS_CHAIN}」`);
+  console.log(`  settle=${RESET_WAIT_RANGE}／empty_check=${RESET_EMPTY_CHECK_RANGE}`);
+  console.log("  連鎖の当て先: background の ms → WAIT_WORDS（gen-panel-words）→ AUTO_RULES → PLAYBOOK_EXTRA_GUIDES → search-audit KEEP/RULE → 試験 reset-facts-single-source / wait-words-from-map");
+  console.log("  ⚠ 表面だけ（コードの秒だけ・手順書の1行だけ）直さない。正本を直してから全部連動させる（2026-12-07）。");
+}
+
 console.log(`
 ■ ③ 理解の書面（直す前に書く・曖昧なら竹内さんに1つだけ聞く）
   1. 形: 今回の変更は 順に行う手／分かれ道（どの手の？）／繰り返し／合流 のどれか。（上の地図のどこ？）
@@ -107,9 +130,17 @@ console.log(`
   3. 入れ物: 手順書・パネル・点検の入れ物（文字の一列／next が1つ）は、その形を表せるか。表せないなら入れ物を先に直す。
      パネルの言葉も地図の panel から作る（①d）。手を足したら panel か noPanel（理由）を地図に書く。
   4. 言い直し: 竹内さんの言葉を、自分の言葉で言い直して合っているか。ずれる所があれば1つ聞く。
-  ※ 流れを変える時は、コードや手順書の文より先に app/lib/loop-flow-map.ts を直す（手順書の④から先は地図から作られる）。
+  5. 本質と連鎖（2026-12-07）: 直す正本は何か。その1段をずらすと何が全部ずれるか（コード／決まり／手順書／枠／点検／試験）。全部連動するまで完了にしない。表面1か所だけのパッチは禁止。
+  ※ 流れを変える時は、コードや手順書の文より先に app/lib/loop-flow-map.ts を直す（手順書の④から先は地図から作られる）。待ち秒は LOOP_WAITS／reset-facts が正本。
+  ※ ⑤の前に下の⑥（層・時計・見送り門）を埋める。層を決めずに連鎖だけやると取りこぼす。
+`);
 
+console.log(renderDeepCauseChecklist({ area }));
+
+console.log(`
 ■ ④ 設計知見を引く
   npx tsx --env-file=.env.local scripts/kb.ts --q="${def.kb}" --max-p=1
   npx tsx --env-file=.env.local scripts/kb.ts --q="直す前に前提と流れを理解する 流れの地図"
+  npx tsx --env-file=.env.local scripts/kb.ts --q="改善は本質から連鎖影響を確認して全部連動" --max-p=1
+  npx tsx --env-file=.env.local scripts/kb.ts --q="深く考える 本質 層 時計 見送り" --max-p=1
 `);

@@ -21,7 +21,7 @@ import { AUTO_RULES, RULE_SCENE_JA, RULES_CODE_ONLY, verifyKeysOf, type RuleScen
 import { ITANDI_AUTO_RULES, rulesReviewedUpToFor, rulesVersionFor } from "./auto-itandi-rules";
 import { itandiAliasesOf } from "./itandi-field-aliases";
 import { flowNode, LOOP_FLOW_NODES, pressLine, pressLinesOf, renderListPressSteps, type FlowNode, type FlowPress } from "./loop-flow-map";
-import { LAG_GRACE_TEXT, RESET_BUTTON_SIZE, RESET_PRESS_WAIT_TEXT, RESET_WAIT_TEXT, SEARCH_REVIEW_TEXT, SORT_AFTER_SEARCH_TEXT } from "./reset-facts";
+import { LAG_GRACE_TEXT, RESET_AFTER_PRESS_CHAIN, RESET_BUTTON_SIZE, RESET_PRESS_WAIT_TEXT, SEARCH_REVIEW_TEXT, SORT_AFTER_SEARCH_TEXT } from "./reset-facts";
 import { isAllowedMotionFieldName, sanitizeLearnedForSite } from "./human-motion-sanitize";
 
 /** 場面の確かさ: 3回以上の検索で出た＝solid（手順として使える）／1〜2回＝thin（薄い・人が1回確かめる候補） */
@@ -53,7 +53,8 @@ export const PLAYBOOK_MAX_STEPS = 12;
 // 32（2026-11-27 竹内さん「押して空になったことを確実に確かめる。1で完了／2は保険（通知が来ない時だけ・60〜90秒後・確かめ→押し直し1回）／空とみなして次へは無くす」）
 // 37（2026-11-27 竹内さん「手ごとに押したことの把握を流れの地図から付ける・町と構造も手に足す（入れ物を先に直す）」）: リアプロの録画の手に、地図の押す物（playbookStep）と結んで grasp／when を持たせ、手の文に載せる。町・構造は客に要る時だけの手（when）で、録画に無ければ地図から足す（from: "map"）。ITANDI には付けない。
 // 38（2026-11-28 竹内さん「沿線までせんたくすると駅までちゃんと選択するように手順書にいれる ここ(中津～本町)とでているので中津駅から本町駅までの間の駅をすべてせんたくする」）: 地図の入力の手に「駅（沿線の次に駅まで選ぶ）」を足し、駅の場面の手（station_id[]）に区間の駅を全部選ぶ把握を載せる（録画に無ければ駅の設定へ進むの後ろに足す）。
-export const PLAYBOOK_BUILD_V = 39; // 2.8.330: 着かなければ押さない（human_move_arrive の文を直した）
+export const PLAYBOOK_BUILD_V = 41; // 2.8.332: リセット後は settle 30〜34秒→empty_check 20〜30秒（待つだけ＝空とみなすを廃す・LOOP_WAITS 正本）
+// 40（2.8.331）: 第2希望は客完了→リセット→読み直し→入れ（次客と同じ流れ・地図 b_tier2）
 // 31（2026-11-27 竹内さん「まとめてなおす・ちゃんと手順書も反映」）: 押した結果（検索・高→低・リセット・確かめられなかった押し）を枠に出す。手順書の検索・並べ替え・リセットの手に載せた（拡張 2.8.326）。
 // 30（2026-11-27 竹内さん「改善する際、手順書の部分を細かく徹底的に強化」）: ③の末尾と④の文に、地図の「押した時点で並べ替えは完了／読み直した一覧は④物件取得／パネルは物件取得最中」をそのまま載せる。決まり1行だけでは手順書の手は強くならない。checkListPlaybookStrength が、手からその文が消えたら止める。
 // 29（2026-11-27 竹内さん「並べ替えしたあとにつまっている・④のところ物件取得するように・完了を把握できていない」）: 高→低を押したあとの読み直しで、並べ替え完了とみて④物件取得へ進む（sort_pressed_then_list・拡張 2.8.322）。手順書の④自体は地図から既に出ている。
@@ -104,10 +105,10 @@ export const PLAYBOOK_FLOW_SERIES: ReadonlyArray<PlaybookFlowPhase> = [
   /** ★ build_v12: 外す前の把握が一連から抜けていた（after_clear だけだと「外してから」しか測れない） */
   {
     id: "before_clear",
-    label: `リセットを押す（送付のあと1回だけ・左の「リセット」→${RESET_PRESS_WAIT_TEXT}→読み直し→${RESET_WAIT_TEXT}待つだけ＝空とみなす。最初のお客さんと前客リセット済みの客は入れる前に押さない。押す前にタブが背面なら前に出す＝2.8.320。押した結果は枠の「押した」行に出す（✓押した・✗押せず・空の確認＝2.8.326））。${pressLinesOf("reset").join("。")}`,
+    label: `リセットを押す（送付のあと1回だけ・左の「リセット」→${RESET_PRESS_WAIT_TEXT}→読み直し→${RESET_AFTER_PRESS_CHAIN}。最初のお客さんと前客リセット済みの客は入れる前に押さない。押す前にタブが背面なら前に出す＝2.8.320。押した結果は枠の「押した」行に出す（✓押した・✗押せず・空の確認＝2.8.326））。${pressLinesOf("reset").join("。")}`,
     scene: null,
     // ★ build_v14: 外しは「1つずつ外す」ではなくリセットボタン。押下・待ち・空確認の印を先頭に（旧の外す前把握の印も残す＝古い拡張の記録も拾う）
-    grasp: ["reset_vis", "reset_front", "reset_press", "reset_wait", "reset_before_fill", "page:guide_clear_grasp", "page:guide_clear_detail", "page:leftover_scan", "page:guide_clear_clean"],
+    grasp: ["reset_vis", "reset_front", "reset_press", "reset_wait", "reset_empty_check", "reset_before_fill", "page:guide_clear_grasp", "page:guide_clear_detail", "page:leftover_scan", "page:guide_clear_clean"],
     next: "clear_then_fill",
   },
   {
@@ -137,7 +138,7 @@ export const PLAYBOOK_FLOW_SERIES: ReadonlyArray<PlaybookFlowPhase> = [
   { id: "sort_ad", label: "①並べ替え→②AD→③高→低（押したら完了→④物件取得）", scene: "list", grasp: ["dl:sort_head_hover", "dl:sort_ad_hover", "dl:sort_hilo", "dl:sort_pressed", "dl:sort_done", "dl:sort_menu"], next: "list" },
   { id: "list", label: "一覧・印刷用PDF（並べ替え後）", scene: "list", grasp: ["dl:list_flow_grasp", "page:guide_phase_ok", "dl:auto_pdf_start"], next: "next" },
   { id: "next", label: "次ページ（この頁が全部送付済みなら「次へ」で次のページへ・次頁も全部送付済み／最後まで来たら客完了）", scene: "next", grasp: ["dl:next_flow_grasp"], next: "handoff" },
-  { id: "handoff", label: "客完了（送付済みのみ・次頁も全部送付済み・検索結果0件・送って終わり、どれも同じ）→リセットして次客へ（次客の条件は毎回APIから読み直して入れる＝customer_api_reload）", scene: null, grasp: ["dl:handoff_grasp", "flow_handoff_ok", "page:flow_done_ready_next"], next: null },
+  { id: "handoff", label: "客完了（送付済みのみ・次頁も全部送付済み・検索結果0件・送って終わり、どれも同じ）→リセットして次客へ（条件は毎回APIから読み直して入れる＝customer_api_reload）。第2希望があれば次客へ移らず同じ流れでもう1回（b_tier2）", scene: null, grasp: ["dl:handoff_grasp", "flow_handoff_ok", "page:flow_done_ready_next"], next: null },
 ];
 
 /**
@@ -263,10 +264,10 @@ export const PLAYBOOK_EXTRA_GUIDES: ReadonlyArray<PlaybookExtraGuide> = [
     steps: [
       "①送付が終わったら完了の小窓を閉じ、完了の合図のあと20秒あける（reset_gap・1つずつ外さない・箱ごとに開けて外す手は使わない）",
       `②左の「リセット」ボタン（${RESET_BUTTON_SIZE}）を人が押す形で押す（値は直接書き換えない）。${RESET_PRESS_WAIT_TEXT}`,
-      `③ページの読み直しを待ち、ラグがあるので${RESET_WAIT_TEXT}人の間で待つ。そのあと画面を1回読んで、残りを名前付きで空かを確かめる（2.8.327・竹内さん「押して空になったことを確実に確かめる」）`,
+      `③ページの読み直しを待ち、${RESET_AFTER_PRESS_CHAIN}（秒数の正本は LOOP_WAITS・竹内さん「もっと20から30まつ」）`,
       "④空と読めたら完了（reset_settled・空を確認）。空とみなして次へは進まない（2.8.327）。完了したら20秒あけてから次の手へ（reset_done_gap）。リセットは各客の送付のあと1回が基本（最初のお客さん・前客のリセットが済んだ客は、入れる前にも押さない＝first_customer_no_reset）",
       "⑤20秒あけてから次客の条件を拡張ツールのAPIから読み直し（古い手元のコピーは使わない・失敗は2秒・4秒あけて最大3回・customer_api_reload）、読み直したあと20秒あけて空のフォームへ入れる（api_reload_gap・next_customer_api_reload）",
-      "⑥空と読めなかった時（押せない・残りが見える）だけ保険：さらに60〜90秒待つ→スクショを撮る→画面を読む（残り・小窓・読み込み中）→空ならそこで完了（reset_stuck_recovered）。まだ残っていればリセットをもう1回だけ押し、30〜34秒後に空を確かめる（reset_retry_insurance）。それでも空を確かめられなければ止める（次のお客さんへ進まない・従来の1つずつ外しへ行かない・reset_stop）",
+      `⑥空と読めなかった時（押せない・残りが見える）だけ保険：さらに60〜90秒待つ→スクショを撮る→画面を読む（残り・小窓・読み込み中）→空ならそこで完了（reset_stuck_recovered）。まだ残っていればリセットをもう1回だけ押し、${RESET_AFTER_PRESS_CHAIN}（reset_retry_insurance）。それでも空を確かめられなければ止める（次のお客さんへ進まない・従来の1つずつ外しへ行かない・reset_stop）`,
     ],
     rules: [...new Set(["reset_replaces_clear", "reset_between_customers", "reset_empty_is_enough", "first_customer_no_reset", "next_customer_api_reload", "reset_retry_insurance", "clear_single_owner", "clear_detail_grasp", "clear_then_fill_gate", "reset_press_late_grasp", ...AUTO_RULES.filter((r) => r.scene === "clear" && !RETIRED_ONE_BY_ONE.has(r.id)).map((r) => r.id)])],
   },
@@ -276,7 +277,7 @@ export const PLAYBOOK_EXTRA_GUIDES: ReadonlyArray<PlaybookExtraGuide> = [
     steps: [
       "①手順書を読む（playbook_seen）",
       "②次のお客さんに切り替える（次の客までの間は8〜25秒・ときどき40〜95秒の人の間。リセットが成功した客は資料を見る間（1.8〜13秒）を置かない）",
-      `③前客のリセット（送付のあと1回・左の「リセット」→${RESET_WAIT_TEXT}待つだけ＝空とみなす）。順は「前客の送付→リセット→次客の条件をAPIから読み直す→空のフォームへ入れる→検索」を守る（1つずつ外さない。最初のお客さんはリセットしない）`,
+      `③前客のリセット（送付のあと1回・左の「リセット」→${RESET_AFTER_PRESS_CHAIN}）。順は「前客の送付→リセット→次客の条件をAPIから読み直す→空のフォームへ入れる→検索」を守る（1つずつ外さない。最初のお客さんはリセットしない）`,
       "④【最重要】次のお客さんの条件は、毎回、拡張ツールからAPIで最新を読み込み直して入れ直す（古いコピーで入れない・失敗は2秒・4秒あけて最大3回・全部だめな時は古い条件では検索せず、このお客さんを飛ばして理由を残す（2.8.318））。これを毎回やることでループが安定する（竹内さん・2026-11-27「かなり重要」。印: customer_api_reload＝何回目で読めたか・条件が更新されていたか）",
     ],
     rules: [...new Set(["playbook_read", "reset_between_customers", "next_customer_api_reload", "first_customer_no_reset", "series_handoff_order", ...AUTO_RULES.filter((r) => r.scene === "switch").map((r) => r.id)])],

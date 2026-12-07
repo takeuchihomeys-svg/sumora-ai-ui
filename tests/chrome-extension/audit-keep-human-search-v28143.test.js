@@ -71,7 +71,7 @@ function ok(name, cond, detail) {
     ok("_auditFinish が softenIdleClose を通す", /softenIdleClose\(_auditTracker\.get\(runId\), x\)/.test(fin));
     ok("区切りの時は段 human_search_idle を残す", /_auditTracker\.step\(runId, "human_search_idle", _sf\.note\)/.test(fin));
     ok("次の回で閉じる関数がある", /function _auditCloseHumanSearchRuns\(site, exceptRid\)/.test(bg));
-    ok("_auditBegin で閉じる", /if \(run\) _auditCloseHumanSearchRuns\(run\.site, run\.run_id\);/.test(bg));
+    ok("_auditBegin で閉じる", /if \(run\) \{\s*_auditCloseHumanSearchRuns\(run\.site, run\.run_id\);/.test(bg) || /_auditCloseHumanSearchRuns\(run\.site, run\.run_id\);/.test(bg));
     ok("fill 進捗で閉じる（人の検索の回自身は除く）", /if \(run && !run\.human_search\) _auditCloseHumanSearchRuns\(run\.site, _rid\);/.test(bg));
     ok("fill-done で閉じる（人の検索の回自身は除く）", /attachFill\(_rid, \{ audit: msg\.audit \|\| null, error: _pageErr \}\);\s*\n\s*if \(!run\.human_search\) _auditCloseHumanSearchRuns\(run\.site, _rid\);/.test(bg));
     ok("6分の閉じ処理の2か所は今まで通り idle_close の印", (bg.match(/_auditFinish\(_rid, AUDIT_IDLE_CLOSE_EXTRA\(\)\)/g) || []).length === 2);

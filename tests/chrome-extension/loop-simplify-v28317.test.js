@@ -102,7 +102,8 @@ console.log("\n■ ① リセット＝押して待つだけ");
   const seg = range(bg, "async function _postSendResetRealpro", "async function _resetWithInsurance") || bg.slice(bg.indexOf("async function _postSendResetRealpro"), bg.indexOf("async function _postSendResetRealpro") + 12000);
   ok("reset_settled を残す", /_stamp\("reset_settled"/.test(bg));
   ok("押して空を確かめたら完了（confirmed・空とみなさない）", /confirmed: true/.test(bg) && !/assumedEmpty: true/.test(bg));
-  ok("読み戻しは『きれい』印のための1回・最大1.5秒", /maxMs:1500/.test(bg.replace(/\s/g, "")));
+  // 2.8.332: 空確認は reset_empty_check 20〜30秒（旧1.5秒の『きれい』印だけ、は正としない）
+  ok("空確認は reset_empty_check（20〜30秒）", /reset_empty_check/.test(bg) && /_verifyMs = 20000 \+ Math\.floor\(Math\.random\(\) \* 10000\)/.test(bg));
   ok("空の読み戻しの繰り返し（RESET_VERIFY_TOTAL_MS）は無い", bg.indexOf("RESET_VERIFY_TOTAL_MS") < 0);
   ok("リセット後の写真の間（RESET_SHOT_GAP_MIN_MS）は無い", bg.indexOf("RESET_SHOT_GAP_MIN_MS") < 0);
   ok("30〜34秒の待ちは残る（reset_wait）", /_stamp\("reset_wait"/.test(bg));

@@ -79,6 +79,8 @@ export type BulkPanelGraspInput = {
   taskNow?: string | null;
   /** ★ 2.8.329: リセットの位置（pre_fill＝入れる前・post_send＝送付のあと） */
   resetPos?: string | null;
+  /** ★ 2.8.330: 条件の段（第1希望／第2希望） */
+  tierLabel?: string | null;
 };
 
 export type BulkPanelGraspLines = {
@@ -113,8 +115,10 @@ export function formatBulkPanelGrasp(g: BulkPanelGraspInput | null | undefined):
   const index = Math.max(0, Math.floor(Number(g.index) || 0));
   const cur = nm(g.currentName);
   const nxt = nm(g.nextName);
+  const tier = String(g.tierLabel || "").trim().slice(0, 8);
   const graspOk = !!(cur || index === 0) && total > 0;
-  const move = playbookMove(String(g.nextMove || "").trim().slice(0, 40)).slice(0, 40);
+  // 2.8.333: settle＋empty_check のつぎ文が40字を超える（切りすぎると地図の言葉が出ず試験が赤）
+  const move = playbookMove(String(g.nextMove || "").trim().slice(0, 80)).slice(0, 80);
   const taskNow = playbookAction(String(g.taskNow || "").trim().slice(0, 28)).slice(0, 28);
   const act =
     taskNow ||
@@ -126,9 +130,9 @@ export function formatBulkPanelGrasp(g: BulkPanelGraspInput | null | undefined):
   if (index <= 0) {
     now = "一括" + total + "人を把握（開始前）";
   } else if (act) {
-    now = (cur ? cur + "／" : "") + act + "（" + index + "/" + total + "）";
+    now = (cur ? cur + "／" : "") + (tier ? tier + "／" : "") + act + "（" + index + "/" + total + "）";
   } else if (cur) {
-    now = cur + "を検索中（" + index + "/" + total + "）";
+    now = cur + (tier ? "／" + tier : "") + "を検索中（" + index + "/" + total + "）";
   } else {
     now = "一括 " + index + "/" + total + "（客名未把握）";
   }

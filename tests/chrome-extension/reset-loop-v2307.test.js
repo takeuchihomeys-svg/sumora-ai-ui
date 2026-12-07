@@ -58,7 +58,8 @@ ok(
   "series_handoff_order にループ（⑤次のお客さんは①へ戻る・最後は待たない）がある",
   /⑤次のお客さんがいれば①へ戻る/.test(block("series_handoff_order")) && /最後のお客さんは完了を待たせず/.test(block("series_handoff_order"))
 );
-ok("series_handoff_order は『空かの読み戻し・写真・猶予は置かない』と書く（資料を見る間は reset_success_skips_look）", /空かの読み戻し・写真・猶予は置かない/.test(block("series_handoff_order")));
+// 2.8.332: 空確認は reset_empty_check。旧『読み戻し・写真・猶予は置かない』一文は時間の鎖の文に置き換えた
+ok("series_handoff_order は settle＋empty_check の鎖を書く", /reset_settle/.test(block("series_handoff_order")) && /reset_empty_check/.test(block("series_handoff_order")));
 const OLD = [
   "continuous_customer_loop", "flow_series_grasp", "flow_series_order_gate", "customer_loop_one_by_one", "clear_then_fill_gate",
   "one_task_complete_before_next", "samekind_clear_before_fill", "now_action_clear_then_fill", "task_grasp_now_done_next", "continuous_series_next_grasp",

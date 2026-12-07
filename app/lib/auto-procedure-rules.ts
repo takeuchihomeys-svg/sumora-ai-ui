@@ -23,7 +23,7 @@ import { flowNode, LOOP_FLOW_NODES, pressLine } from "./loop-flow-map";
  *   拡張（manifest.json）の版を上げたら、この一覧を見直してからここも同じ版にする。
  *   上げ忘れはテスト（auto-procedure-rules.test.ts）が止める＝直したのに手順書が古いまま、を出さない。
  */
-export const AUTO_RULES_REVIEWED_UP_TO = "2.8.329";
+export const AUTO_RULES_REVIEWED_UP_TO = "2.8.333";
 
 /** 決まりが効く場面（手順書の場面＋自動だけの場面） */
 export type RuleScene = "switch" | "clear" | "area" | "cond" | "pet" | "search" | "list" | "press";
@@ -646,20 +646,20 @@ export const AUTO_RULES: AutoRule[] = [
   {
     id: "reset_replaces_clear",
     scene: "clear",
-    text: "（2.8.328 で書き直し）送付後の順番は固定で、作業は1つずつ・終わってから時間をあける：①完了の合図が来たら20秒あける（reset_gap）②リセットを押して、読み直しを待ち、30〜34秒待つ（送付後 reset_between_customers。一括は送付後の1回だけ・最初のお客さんと前客のリセットが済んだ客は入れる前に押さない＝first_customer_no_reset。単発の入力前は reset_before_fill。単発は iframe がリロードで消えても background が autoFillAfter で自動入力を引き継ぐ）③30〜34秒後に空と読めたら完了（reset_settled）、そこから20秒あける（reset_done_gap）④次客の条件をAPIから読み直し、20秒あけてから入れる（api_reload_gap・next_customer_api_reload）。送付後の外しの旧方式は2.8.328で消した。空を確かめられない時は保険（60〜90秒後に確かめ→押し直し1回）→それでもだめなら止める（reset_stop・次の客へ入れない）。リセットは入力の最中には押さない（入力が消える）。案内モード中（normal）はリセットを押さない（2.8.310）",
+    text: "（2.8.332 で時間の鎖を揃えた）送付後の順番は固定で、作業は1つずつ・終わってから時間をあける：①完了の合図が来たら20秒あける（reset_gap）②リセットを押して読み直しを待ち、30〜34秒落ち着かせる（reset_settle・送付後 reset_between_customers。一括は送付後の1回だけ・最初のお客さんと前客のリセットが済んだ客は入れる前に押さない＝first_customer_no_reset。単発の入力前は reset_before_fill）③さらに20〜30秒かけて空を確かめる（reset_empty_check）→空と読めたら完了（reset_settled）、そこから20秒あける（reset_done_gap）④次客の条件をAPIから読み直し、20秒あけてから入れる（api_reload_gap・next_customer_api_reload）。秒数の正本は流れ地図 LOOP_WAITS。空を確かめられない時は保険（60〜90秒後に確かめ→押し直し1回）→それでもだめなら止める（reset_stop・次の客へ入れない）。リセットは入力の最中には押さない（入力が消える）。案内モード中（normal）はリセットを押さない（2.8.310）",
     since: "2.8.305",
     kb: "265a1cca",
     marker: "_postSendResetRealpro",
     file: "background.js",
     verify: {
       onlyIf: ["reset_press"],
-      mustHaveAny: ["reset_settled", "reset_verified", "reset_stop", "reset_retry"],
+      mustHaveAny: ["reset_settled", "reset_empty_check", "reset_verified", "reset_stop", "reset_retry"],
     },
   },
   {
     id: "series_handoff_order",
     scene: "switch",
-    text: "連続のお客さんのループ（一括・2.8.317 で簡素化。竹内さん「ここでループが安定する」）。各お客さんの流れ：①入力前：最初のお客さんはリセットしない（まっさら）。2人目以降は前客の送付後のリセットが済んでいれば空とみなして押さない（済んでいない・失敗・20分以上前の時だけ入れる前に押す）②次客の条件を拡張ツールのAPI（/api/property-customers・キャッシュなし）から毎回読み直して（失敗は2秒・4秒あけて最大3回）空のフォームへ入力する＝ループの要（next_customer_api_reload・印 customer_api_reload）③検索：条件を入れ終えて 9〜12 秒見直してから押す（search_review_wait）→確認の時刻から40〜50秒待って並べ替え（押した後の猶予15〜20秒）→物件取得→送付 ④送付が終わったら、完了の小窓を閉じてリセットを押し、読み直しを待ち、30〜34秒人の間で待つだけ。空かの読み戻し・写真・猶予は置かない（押して30〜34秒後に空と読めたら完了＝reset_settled）⑤次のお客さんがいれば①へ戻る（リセットは各客の最後に1回だけ）。最後のお客さんは完了を待たせず裏でリセットして終わる。空を確かめられない時は保険（60〜90秒後に確かめ→押し直し1回）→それでもだめなら止める（reset_stop・次のお客さんへ進まない・従来の1つずつ外しへ行かない）。読み直し（②）は必ずリセット（待ち）より後。印: reset_settled／customer_api_reload／reset_before_fill／look_skip／bulk_pos／handoff_loop",
+    text: "連続のお客さんのループ（一括・2.8.332 で時間の鎖を揃えた。竹内さん「ここでループが安定する」）。各お客さんの流れ：①入力前：最初のお客さんはリセットしない（まっさら）。2人目以降は前客の送付後のリセットが済んでいれば入れる前に押さない（済んでいない・失敗・20分以上前の時だけ入れる前に押す）②次客の条件を拡張ツールのAPI（/api/property-customers・キャッシュなし）から毎回読み直して（失敗は2秒・4秒あけて最大3回）空のフォームへ入力する＝ループの要（next_customer_api_reload・印 customer_api_reload）③検索：条件を入れ終えて 9〜12 秒見直してから押す（search_review_wait）→確認の時刻から40〜50秒待って並べ替え（押した後の猶予15〜20秒）→物件取得→送付 ④送付が終わったら、完了の小窓を閉じてリセットを押し、読み直しを待ち、30〜34秒落ち着かせ（reset_settle）→20〜30秒かけて空を確かめる（reset_empty_check）→空と読めたら完了＝reset_settled ⑤次のお客さんがいれば①へ戻る（リセットは各客の最後に1回だけ）。最後のお客さんは完了を待たせず裏でリセットして終わる。空を確かめられない時は保険（60〜90秒後に確かめ→押し直し1回）→それでもだめなら止める（reset_stop）。読み直し（②）は必ずリセット（待ち）より後。印: reset_settled／reset_empty_check／customer_api_reload／reset_before_fill／look_skip／bulk_pos／handoff_loop",
     since: "2.8.306",
     kb: "265a1cca",
     marker: "customer = await _refreshCustomerBeforeSearch(customer, site);",
@@ -672,20 +672,20 @@ export const AUTO_RULES: AutoRule[] = [
   {
     id: "reset_empty_is_enough",
     scene: "clear",
-    text: "一括の送付後のリセットは、押して、読み直しを待ち、30〜34秒待ってから画面を1回読み、空と読めたら完了として次へ進む（2.8.327 竹内さん「押して空になったことを確実に確かめる」）。空と読めなければ「空とみなして次へ」は使わず、保険（reset_retry_insurance）へ。件数が増えたかでは決めない。ページ側に『きれい』の印（axlx_reset_clean）だけ1.5秒以内で付け（前客の外し＝小窓を開いて確かめるを省くため）、印: reset_settled。空と確かめられない時は保険（reset_retry_insurance）→それでもだめなら止める（reset_stop・次のお客さんへ進まない）。入れる前のリセット（reset_before_fill）も同じ（押す前にページが空なら押さない・押したら待つだけ）。単発（ポップアップ）の経路は今まで通り",
+    text: "一括の送付後のリセットは、押して、読み直しを待ち、30〜34秒落ち着かせ（reset_settle）、さらに20〜30秒かけて空を確かめる（reset_empty_check・2.8.332 竹内さん「もっと20から30まつ」）。空と読めたら完了として次へ進む（reset_settled）。空と読めなければ「空とみなして次へ」は使わず、保険（reset_retry_insurance）へ。件数が増えたかでは決めない。空と読めた時にページ側へ『きれい』の印（axlx_reset_clean）を付ける（前客の外し＝小窓を開いて確かめるを省くため）。入れる前のリセット（reset_before_fill）も同じ（押す前にページが空なら押さない・押したら settle＋empty_check）。単発（ポップアップ）の経路は今まで通り",
     since: "2.8.307",
     kb: "1ff4d9b6",
-    marker: "reset_settled",
+    marker: "reset_empty_check",
     file: "background.js",
     verify: {
       onlyIf: ["reset_press"],
-      mustHaveAny: ["reset_settled", "reset_verified", "reset_stop", "reset_retry"],
+      mustHaveAny: ["reset_settled", "reset_empty_check", "reset_verified", "reset_stop", "reset_retry"],
     },
   },
   {
     id: "reset_success_skips_look",
     scene: "switch",
-    text: "一括で送付後のリセットが成功した客は、『資料を見る間（1.8〜13秒）』を置かない。リセット後の待ち（30〜34秒）が、すでに人の間になっているため。リセットが使えなかった客・最後のお客さんだけ従来どおり置く。印: look_skip",
+    text: "一括で送付後のリセットが成功した客は、『資料を見る間（1.8〜13秒）』を置かない。リセット後の待ち（settle 30〜34秒＋空確認 20〜30秒）が、すでに人の間になっているため。リセットが使えなかった客・最後のお客さんだけ従来どおり置く。印: look_skip",
     since: "2.8.307",
     kb: "265a1cca",
     marker: "reset_success_skips_look",
@@ -767,7 +767,7 @@ export const AUTO_RULES: AutoRule[] = [
   {
     id: "all_sent_advance_no_stuck",
     scene: "list",
-    text: "この頁の行が全部「送付済み」（押せるPDF0）なら、印刷用PDFは押さず「次へ」で次のページへ移る（止まらない・all_sent_page）。次のページも全部送付済みなら続けて「次へ」。最後のページまで全部送付済み・次頁無し・1ページのみでも、新しい物件なしとして客完了（all_sent_done）。客完了のあとは送って終わった客と同じく、リセットを押す→30〜34秒待つ→空とみなす→次客の条件をAPIから読み直して入れる（2.8.319 竹内さん「リセットからの流れは同じ」）。all_sent_no_press→_autoFinish→_sendBatchDone一本化。旧 no-rows return と客完了二重送信は廃止。印: all_sent_no_press／all_sent_page／all_sent_done／list_no_next_advance",
+    text: "この頁の行が全部「送付済み」（押せるPDF0）なら、印刷用PDFは押さず「次へ」で次のページへ移る（止まらない・all_sent_page）。次のページも全部送付済みなら続けて「次へ」。最後のページまで全部送付済み・次頁無し・1ページのみでも、新しい物件なしとして客完了（all_sent_done）。客完了のあとは送って終わった客と同じく、リセット→settle 30〜34秒→empty_check 20〜30秒→次客の条件をAPIから読み直して入れる（2.8.319 竹内さん「リセットからの流れは同じ」・秒数は LOOP_WAITS）。all_sent_no_press→_autoFinish→_sendBatchDone一本化。旧 no-rows return と客完了二重送信は廃止。印: all_sent_no_press／all_sent_page／all_sent_done／list_no_next_advance",
     since: "2.8.248",
     kb: "9cff6130",
     marker: "all_sent_no_press",
@@ -841,7 +841,7 @@ export const AUTO_RULES: AutoRule[] = [
   {
     id: "box_shows_waits",
     scene: "list",
-    text: "待ち（並べ替えの押したあと・読み直したあと・検索の後の並べ替え待ち・リセット後の30〜34秒）は、枠の「いま」の下に ⏳ 何を待っているか（あと N 秒）で出し、0秒で消す（2.8.325 竹内さん「待機中や待機している時間もちゃんとボックスに表示されるように／細かく何しているか表示」）。言葉は流れの地図の LOOP_WAITS が正本（WAIT_WORDS を gen-panel-words.ts が作る）。印: sort_lag_grace（読み直し後も同じ）",
+    text: "待ち（並べ替えの押したあと・読み直したあと・検索の後の並べ替え待ち・リセット後の settle 30〜34秒・空確認 20〜30秒・20秒あけの3つ）は、枠の「いま」の下に ⏳ 何を待っているか（あと N 秒）で出し、0秒で消す（2.8.325）。言葉と秒数の正本は流れの地図 LOOP_WAITS（WAIT_WORDS を gen-panel-words.ts が作る・1つずらすと枠と決まりが全部ずれる）。印: sort_lag_grace（読み直し後も同じ）",
     since: "2.8.325",
     kb: null,
     marker: "axlx-wait",
@@ -884,7 +884,7 @@ export const AUTO_RULES: AutoRule[] = [
   {
     id: "zero_result_finish_reset",
     scene: "list",
-    text: "検索結果が0件（0棟0戸・印刷用PDFも0・3回続けて読めた時）は、行が出るのを待ち続けず、押さずに客完了にする（zero_count0_finish・2.8.298）。客完了のあとは「全部送付済み」「次ページも全部送付済み」「送って終わった」客と同じ流れ：リセットを押す→30〜34秒待つ→空とみなす→次客の条件をAPIから読み直して入れる→検索（2.8.319 竹内さん「検索結果0件でもリセットして次のお客さんへ・リセットからの流れは同じ」）。印: zero_count0_finish／post_send_clear／reset_press／reset_settled",
+    text: "検索結果が0件（0棟0戸・印刷用PDFも0・3回続けて読めた時）は、行が出るのを待ち続けず、押さずに客完了にする（zero_count0_finish・2.8.298）。客完了のあとは「全部送付済み」「次ページも全部送付済み」「送って終わった」客と同じ流れ：リセット→settle 30〜34秒→empty_check 20〜30秒→次客の条件をAPIから読み直して入れる→検索（2.8.319 竹内さん「検索結果0件でもリセットして次のお客さんへ・リセットからの流れは同じ」・秒数は LOOP_WAITS）。印: zero_count0_finish／post_send_clear／reset_press／reset_settled／reset_empty_check",
     since: "2.8.319",
     kb: "e9bf9f5b",
     marker: "zero_count0_finish",
@@ -1169,7 +1169,7 @@ export const AUTO_RULES: AutoRule[] = [
      */
     id: "reset_between_customers",
     scene: "clear",
-    text: "作業は1つずつ。送付が終わって完了の合図が来たら、20秒あけてから（2.8.328・完了の合図の直後には押さない）完了の小窓を閉じてリセットを押し、ページの読み直しを待ち、ラグがあるので30秒以上（2.8.292・30〜34秒・3回に分けて）人の間で待つだけ（2.8.317 竹内さん「リセットしたら必ず空になっている」「30〜34秒のところだけでリセットすれば改善」。一括は空の読み戻し・写真・5〜9秒の猶予を置かず、押して30〜34秒後に空と読めたら完了＝reset_settled、そこから20秒あけてから次のお客さんの条件をAPIから読み直して入れる（2.8.328）。ひとつの作業が完了してから時間をあけ、次の作業へ進む＝固まり防止）。「空とみなして次へ」は使わない（2.8.327・空と確かめられなければ保険へ）。入れる前のリセット（reset_before_fill）も同じ（押す前にページが空なら押さない）。該当物件の数（○戸）が増えたかの記録（reset_count_same・2.8.307）は 2.8.317 でやめた。押す先は人が押した形（左の「リセット」の文字・幅160×高さ30＝2.8.287）を先に探し、無ければ div.reset_button・文字の順。値は直接書き換えず人の動きで押す。空と確かめられない時は、60〜90秒後にスクショと画面把握のうえリセットをもう1回だけ押し（reset_retry_insurance）、それでも空を確かめられなければ止める（reset_stop）。検索を押す前は Ajax（jQuery.active・読み込み表示・件数の表示）が落ち着くのを最大5秒待つ。人がリセットを押した時（拡張の押下と分けて人の押下だけ）も拡張が把握し、その画面の自動を止めて一覧を押さず、次のお客さんの条件入力はそこから30秒以上あける（2.8.294）。印: reset_press（押した先）／reset_wait／reset_settled／reset_verified／reset_shot／reset_not_empty／ajax_settle／human_reset_press／human_reset_wait",
+    text: "作業は1つずつ。送付が終わって完了の合図が来たら、20秒あけてから（reset_gap・完了の合図の直後には押さない）完了の小窓を閉じてリセットを押し、ページの読み直しを待ち、30秒以上（30〜34秒・3回に分けて）落ち着かせ（reset_settle）、さらに20〜30秒かけて空を確かめる（reset_empty_check・2.8.332）。空と読めたら完了＝reset_settled、そこから20秒あけてから次のお客さんの条件をAPIから読み直して入れる（reset_done_gap）。秒数の正本は LOOP_WAITS。「空とみなして次へ」は使わない（空と確かめられなければ保険へ）。入れる前のリセット（reset_before_fill）も同じ（押す前にページが空なら押さない）。押す先は人が押した形（左の「リセット」の文字・幅160×高さ30＝2.8.287）を先に探し、無ければ div.reset_button・文字の順。値は直接書き換えず人の動きで押す。空と確かめられない時は、60〜90秒後にスクショと画面把握のうえリセットをもう1回だけ押し（reset_retry_insurance）、それでも空を確かめられなければ止める（reset_stop）。人がリセットを押した時（拡張の押下と分けて人の押下だけ）も拡張が把握し、その画面の自動を止めて一覧を押さず、次のお客さんの条件入力はそこから30秒以上あける（2.8.294）。印: reset_press／reset_wait／reset_empty_check／reset_settled／reset_verified／human_reset_press／human_reset_wait",
     since: "2.8.284",
     kb: "265a1cca",
     marker: "_postSendResetRealpro",
@@ -1178,6 +1178,7 @@ export const AUTO_RULES: AutoRule[] = [
       mustHaveAny: [
         "reset_press",
         "reset_settled",
+        "reset_empty_check",
         "reset_verified",
         "reset_stop",
       ],
@@ -1190,7 +1191,7 @@ export const AUTO_RULES: AutoRule[] = [
      */
     id: "quiet_window_no_interrupt",
     scene: "switch",
-    text: "並べ替え（検索確認→40〜50秒→並べ替え→猶予15〜20秒→読み直し→押し始め）・リセット（送付後のリセット→30〜34秒の待機＝空とみなす）・次のお客さんまでの間・次客の条件入力（fill-done まで）の間は、邪魔しない窓（1つの印・上限で必ず切れる）を立てる。窓の間は、ウェブアプリからの別のお客さんの検索・すぐ拾う指示・写真のためのタブ切替・「検索条件を表示」の押し直し・並べ替え中の案内の戻し・前の回の続きの印を見送り、見送った事を点検に残す。並べ替えの待ちは見張りが固着と取り違えない（待ちの印が古い時だけ外して張り直す）。前客の入力待ちの間は同じ客をもう1本回さない。裏が起き直してリセットの途中で切れた時は、次の回がリセットから30秒以上待ってから条件を入れる。印: quiet_on／quiet_off／quiet_defer／quiet_inherit／reset_clear_marks／dl:sort_wait_stale_reset",
+    text: "並べ替え（検索確認→40〜50秒→並べ替え→猶予15〜20秒→読み直し→押し始め）・リセット（送付後のリセット→settle 30〜34秒＋空確認 20〜30秒）・次のお客さんまでの間・次客の条件入力（fill-done まで）の間は、邪魔しない窓（1つの印・上限で必ず切れる）を立てる。窓の間は、ウェブアプリからの別のお客さんの検索・すぐ拾う指示・写真のためのタブ切替・「検索条件を表示」の押し直し・並べ替え中の案内の戻し・前の回の続きの印を見送り、見送った事を点検に残す。並べ替えの待ちは見張りが固着と取り違えない（待ちの印が古い時だけ外して張り直す）。前客の入力待ちの間は同じ客をもう1本回さない。裏が起き直してリセットの途中で切れた時は、次の回がリセットから30秒以上待ってから条件を入れる。印: quiet_on／quiet_off／quiet_defer／quiet_inherit／reset_clear_marks／dl:sort_wait_stale_reset",
     since: "2.8.295",
     kb: null,
     marker: "_quietSet(\"reset\"",
@@ -1208,7 +1209,7 @@ export const AUTO_RULES: AutoRule[] = [
      */
     id: "reset_before_fill",
     scene: "clear",
-    text: "（2.8.317 から一括は、最初のお客さんと、前客のリセットが済んでいる客では入れる前の確かめ・リセットを省く＝first_customer_no_reset。以下は省かない時と単発の入力前）条件を入れる前に、ページが空かを読み戻して確かめる。空ならリセットは押さない（二重に押さない）。空でなければリセットを押し、30〜34秒の人の間で待つだけ（押した後は空と読めたら完了・送付後のリセットと同じ手順・邪魔しない窓 reset）。入力の最中は押さない。押せない・空にならない時は保険→止める（reset_stop）。印: reset_before_fill（すでに空／空でない→押す／空にできず）",
+    text: "（2.8.317 から一括は、最初のお客さんと、前客のリセットが済んでいる客では入れる前の確かめ・リセットを省く＝first_customer_no_reset。以下は省かない時と単発の入力前）条件を入れる前に、ページが空かを読み戻して確かめる。空ならリセットは押さない（二重に押さない）。空でなければリセットを押し、送付後と同じ時間の鎖（settle 30〜34秒→empty_check 20〜30秒・邪魔しない窓 reset）。入力の最中は押さない。押せない・空にならない時は保険→止める（reset_stop）。印: reset_before_fill（すでに空／空でない→押す／空にできず）",
     since: "2.8.296",
     kb: null,
     marker: "_resetBeforeFill(",
@@ -2048,7 +2049,7 @@ export const AUTO_RULES: AutoRule[] = [
      */
     id: "next_customer_api_reload",
     scene: "switch",
-    text: "次のお客さんへ移る時は、必ず毎回、拡張ツールからAPIでそのお客さんの最新の条件を読み込み直して（古い手元のコピーは使わない）、その条件を空のフォームへ入れる。読み込みに失敗したら2秒・4秒あけて最大3回までやり直し（権限・存在しないエラーはやり直さない）、全部だめな時は古い条件では検索せず、そのお客さんを飛ばして理由を残す（2.8.318・竹内さん「古い条件では検索せず飛ばす」）。何回目で成功したか・条件が更新されていたかは印（customer_api_reload）に残す。これを毎回することでループが安定する（竹内さん・2026-11-27「かなり重要」）。順は ①前客の送付 ②リセット（30〜34秒待つだけ）③次客の条件をAPIから読み直す ④空のフォームへ入れる ⑤検索",
+    text: "次のお客さんへ移る時は、必ず毎回、拡張ツールからAPIでそのお客さんの最新の条件を読み込み直して（古い手元のコピーは使わない）、その条件を空のフォームへ入れる。読み込みに失敗したら2秒・4秒あけて最大3回までやり直し（権限・存在しないエラーはやり直さない）、全部だめな時は古い条件では検索せず、そのお客さんを飛ばして理由を残す（2.8.318・竹内さん「古い条件では検索せず飛ばす」）。何回目で成功したか・条件が更新されていたかは印（customer_api_reload）に残す。これを毎回することでループが安定する（竹内さん・2026-11-27「かなり重要」）。順は ①前客の送付 ②リセット（settle 30〜34秒→empty_check 20〜30秒）③次客の条件をAPIから読み直す（reset_done_gap 20秒のあと）④20秒あけて空のフォームへ入れる（api_reload_gap）⑤検索。秒数の正本は LOOP_WAITS",
     since: "2.8.317",
     kb: "1ff4d9b6",
     marker: "_lastCustomerReload",

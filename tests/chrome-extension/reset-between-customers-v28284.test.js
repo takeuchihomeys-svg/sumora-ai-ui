@@ -47,8 +47,8 @@ ok("押す前に完了の小窓を閉じる", press.indexOf("_closeStrayWindows(
 ok("押す前に読み直しの印（bootAt）を置く", /sessionStorage\.setItem\(_AX_RESET_PRESSED_KEY/.test(press) && /bootAt/.test(press));
 ok("人のようにカーソルを動かして押す（enqueueHumanClick）", /enqueueHumanClick\(btn, _fireReset/.test(press) && /_clickEl\(el\)/.test(press)); // 2.8.315: 押した瞬間を捉えるため _clickEl を包む
 ok("押す物が無ければ no_reset_button", /why: "no_reset_button"/.test(press));
-// 2.8.315: 15秒で諦めず、押していなければ最大40秒まで待ってから返す（押されているのに「押せず」を防ぐ）。必ず返す点は同じ
-ok("40秒までに必ず返す（fail-open）", /_RESET_PRESS_SOFT_MS = 15000/.test(ps) && /_RESET_PRESS_HARD_MS = 120000/.test(ps) && /why: "press_timeout" \+ Math\.round\(age \/ 1000\)/.test(press));
+// 2.8.315→2.8.333: soft15／hard120。タイムアウトは見える時間（visAge）。裏タブでは数えず、必ず返す点は同じ
+ok("押す待ちは soft15／hard120・見える時間で fail-open", /_RESET_PRESS_SOFT_MS = 15000/.test(ps) && /_RESET_PRESS_HARD_MS = 120000/.test(ps) && /why: "press_timeout" \+ Math\.round\(visAge \/ 1000\)/.test(press));
 const closeFn = fnSrc(ps, "  function _closeStrayWindows() {");
 ok("this_window_close を閉じる", /div\.this_window_close/.test(closeFn));
 ok("「閉じる」だけの小窓も閉じる（検索の小窓は別扱い）", /=== "閉じる"/.test(closeFn) && /\.this_window/.test(closeFn));

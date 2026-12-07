@@ -123,7 +123,7 @@ ok("押す物は no_reset_button で断る（従来）", /why: "no_reset_button"
 ok("入力中は押さない（従来の決まり）", /skipped: "fill_running"/.test(press));
 const doReset = fnSrc(ps, "  function _doReset");
 ok("_doReset はリセットを押さない（従来の決まり）", !/_resetPress\(|__axlxResetPressP/.test(doReset || ""));
-ok("ルール文に学習した形が書かれている", /幅160×高さ30/.test(rules) && /reset_press（押した先）/.test(rules));
+ok("ルール文に学習した形が書かれている", /幅160×高さ30/.test(rules) && /人が押した形/.test(rules));
 
 console.log("\n結果: " + pass + " 件OK / " + fail + " 件NG");
 if (fail > 0) process.exitCode = 1;

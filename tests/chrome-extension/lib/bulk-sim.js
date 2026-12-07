@@ -333,6 +333,10 @@ function createSwEnv(world, owner, regions, postAudit, note) {
     _fetchCustomerListWithRetry: function () {
       return Promise.resolve({ ok: true, json: function () { return Promise.resolve((scenario.customers || []).map(function (c) { return Object.assign({ customer_name: c.name }, c); })); } });
     },
+    // 2.8.331: ループが入力前に API 読み直しする。模擬では客をそのまま返す（本物の関数は切り出し範囲外）
+    _refreshCustomerBeforeSearch: function (c) { return Promise.resolve(c); },
+    _lastCustomerReload: { ok: true },
+
     _publishBulkGrasp: function (g) {
       world.publishes.push(g);
       if (scenario.publishHang) return new Promise(function () {});

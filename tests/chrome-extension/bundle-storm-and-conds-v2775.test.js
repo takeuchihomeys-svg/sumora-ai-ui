@@ -71,7 +71,8 @@ console.log("\n■ 依頼2-① 検索の直前に条件を読み直す");
 {
   ok("  読み直す関数がある", /async function _refreshCustomerBeforeSearch/.test(bg));
   ok("  ⚠ キャッシュを使わない（no-store）", /cache: "no-store", signal: AbortSignal\.timeout\(12000\)/.test(bg));
-  ok("  ⚠ 検索の条件を作る直前に呼ぶ（読めなければ飛ばす・2.8.318）", /customer = await _refreshCustomerBeforeSearch\(customer, site\);[\s\S]{0,1600}?AXLX_API_RELOAD_FAILED[\s\S]{0,400}?var conds = _buildBatchConditions/.test(bg));
+  // 2.8.331: 読み直し〜飛ばし〜段の差し替えのあとで条件組み立て（距離が伸びた）
+  ok("  ⚠ 検索の条件を作る直前に呼ぶ（読めなければ飛ばす・2.8.318）", /customer = await _refreshCustomerBeforeSearch\(customer, site\);[\s\S]{0,4000}?AXLX_API_RELOAD_FAILED[\s\S]{0,1200}?var conds = _buildBatchConditions/.test(bg));
   ok("  ⚠ API の返す形が複数でも動く（配列/ customers / customer / 単体）", /Array\.isArray\(j\.customers\)/.test(bg) && /j\.customer\.id/.test(bg));
 }
 

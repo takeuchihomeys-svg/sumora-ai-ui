@@ -4154,10 +4154,10 @@ function _guideLikeAreaSkip(why) {
     list: { now: "物件取得最中", next: "全部送付済みなら次ページへ・無ければ客完了" },
     all_sent: { now: "全部送付済み→次ページへ", next: "次ページ（無ければ客完了→リセット）" },
     next_page: { now: "次ページへ移動中", next: "物件取得（送付済み以外の行）" },
-    done: { now: "客完了→リセットへ", next: "リセットを押して30〜34秒待つ" }
+    done: { now: "客完了→リセットへ", next: "リセットを押して30〜34秒落ち着かせ→20〜30秒空を確かめる（第2希望があれば同じ客でもう1回／無ければ次のお客さん）" }
   };
   /* PANEL_WORDS:END */
-  var _AXLX_PAGE_VER = "2.8.329";
+  var _AXLX_PAGE_VER = "2.8.333";
   try { window.__axlxPageVer = _AXLX_PAGE_VER; } catch (_) {}
   /**
    * ★ 2.8.274 竹内さん「重くて固まったと思う」: 一括が止まった時、PC が重かったのかを後から DB で確かめられるようにする計測。
@@ -11040,11 +11040,17 @@ function _guideLikeAreaSkip(why) {
    *   旧は駅名ごとに「1つでも checked なら1」→ 沿線3本でも十三が1つで完了扱い。
    *   → **同名ラベルの本数ぶん**数える（沿線ごとの駅チェックを把握する）。
    */
+  /**
+   * 駅名の照合（2026-12-07 竹内さん「大阪駅なのに大阪上本町・大阪狭山市に反応」）:
+   *   旧: 前方一致双方向 → want「大阪」が「大阪上本町」「大阪狭山市」「大阪梅田」に全部当たる。
+   *   新: 駅を外したあとの**完全一致だけ**（「大阪駅」↔「大阪」）。ハブ展開（梅田→大阪梅田・大阪）は
+   *     呼び出し側が駅名を列挙する側の仕事で、短い駅名の前方一致では拾わない。
+   */
   function _stationNameMatch(ptxt, clean) {
     var t = String(ptxt || "").replace(/\s+/g, "").replace(/駅$/, "");
     var c = String(clean || "").replace(/\s+/g, "").replace(/駅$/, "");
     if (!t || !c) return false;
-    return t === c || (t.length >= 2 && c.length >= 2 && (t.startsWith(c) || c.startsWith(t)));
+    return t === c;
   }
   /** want 駅名に当たる label.one_station（または station_id[]）の本数＝沿線ごとの候補 */
   function _countWantStationTargets(names, cond, domOnly) {
@@ -12107,6 +12113,7 @@ function _guideLikeAreaSkip(why) {
   var _RESET_PRESS_SOFT_MS = 15000;
   var _RESET_PRESS_HARD_MS = 120000;
   var _RESET_PRESS_POLL_MS = 2000;
+  /** ★ 2.8.333: 見えないタブではタイマーが間引かれる。押す待ちの秒数は「見えている時間」だけ数える（タイムアウトで取り消してから遅れて押す→把握ずれを止める） */
   /**
    * ★ 2.8.320 リセット押下の途中の印（ページ側）。
    *   実測（#1666・2.8.318）: ページ側の「押せず15秒の印」が一度も残らなかった。原因は、ページの点検（_audit）が
@@ -12127,11 +12134,20 @@ function _guideLikeAreaSkip(why) {
     var firedAt = 0;
     var btnQ = null;
     var slowNoted = false;
+    var hiddenNoted = false;
     var guard = null;
     var tStart = Date.now();
+    var visibleMs = 0;
+    var visSliceAt = Date.now();
     _resetStepBuf = [];
     try { window.sessionStorage.removeItem(_AX_RESET_FIRED_KEY); } catch (_) {}
-    _resetStepP("reset_press_start", "hidden=" + (document.hidden ? 1 : 0) + " vis=" + document.visibilityState + " qlen=" + _clickQueue.length + " busy=" + (isClickQueueBusy() ? 1 : 0));
+    _resetStepP("reset_press_start", "hidden=" + (document.hidden ? 1 : 0) + " vis=" + document.visibilityState + " qlen=" + _clickQueue.length + " busy=" + (isClickQueueBusy() ? 1 : 0) + " url=" + String(location.href || "").slice(0, 60));
+    var _accumulateVisible = function () {
+      var now = Date.now();
+      if (!document.hidden) visibleMs += Math.max(0, now - visSliceAt);
+      visSliceAt = now;
+      return visibleMs;
+    };
     var fin = function (r) {
       if (finished) return;
       finished = true;
@@ -12153,21 +12169,31 @@ function _guideLikeAreaSkip(why) {
     var guardTick = function () {
       if (finished) return;
       var age = Date.now() - tStart;
+      var visAge = _accumulateVisible();
       // すでにクリックは実行済み（キューが空くのを待っていただけ）→ 押した扱い
       if (fired) {
         fin({ ok: true, pressed: true, late: true, closed: 0, via: "late", aim: "late", bootAt: window.__axlxBootAt || 0 });
         return;
       }
-      if (!slowNoted) {
-        slowNoted = true;
-        try { _resetStepP("reset_press_slow", Math.round(age / 1000) + "秒たってもまだ押していない（人の動きの待ち）→最大" + Math.round(_RESET_PRESS_HARD_MS / 1000) + "秒まで待つ btn=" + (btnQ ? "queued" : "not_yet") + " busy=" + (isClickQueueBusy() ? 1 : 0) + " hidden=" + (document.hidden ? 1 : 0)); } catch (_) {}
+      // ★ 2.8.333: 見えない間はタイムアウトに入れない（間引かれた待ちを「押せず」と誤って取り消すと、手順書の押した把握とずれる）
+      if (document.hidden) {
+        if (!hiddenNoted) {
+          hiddenNoted = true;
+          try { _resetStepP("reset_press_hidden", "タブが見えない→押す待ちの秒を止める（見えるまで取り消さない） wall=" + Math.round(age / 1000) + "s vis=" + Math.round(visAge / 1000) + "s"); } catch (_) {}
+        }
+        guard = setTimeout(guardTick, _RESET_PRESS_POLL_MS);
+        return;
       }
-      if (age < _RESET_PRESS_HARD_MS) { guard = setTimeout(guardTick, _RESET_PRESS_POLL_MS); return; }
+      if (!slowNoted && visAge >= _RESET_PRESS_SOFT_MS) {
+        slowNoted = true;
+        try { _resetStepP("reset_press_slow", Math.round(visAge / 1000) + "秒見えてもまだ押していない（人の動きの待ち）→最大" + Math.round(_RESET_PRESS_HARD_MS / 1000) + "秒まで待つ btn=" + (btnQ ? "queued" : "not_yet") + " busy=" + (isClickQueueBusy() ? 1 : 0) + " wall=" + Math.round(age / 1000) + "s"); } catch (_) {}
+      }
+      if (visAge < _RESET_PRESS_HARD_MS) { guard = setTimeout(guardTick, _RESET_PRESS_POLL_MS); return; }
       var cut = cancelQueued();
-      try { _resetStepP("reset_press_cancel", Math.round(age / 1000) + "秒押せず→積んだクリックを取り消した=" + (cut ? 1 : 0) + " hidden=" + (document.hidden ? 1 : 0)); } catch (_) {}
-      fin({ ok: false, why: "press_timeout" + Math.round(age / 1000) });
+      try { _resetStepP("reset_press_cancel", Math.round(visAge / 1000) + "秒見えても押せず→積んだクリックを取り消した=" + (cut ? 1 : 0) + " wall=" + Math.round(age / 1000) + "s"); } catch (_) {}
+      fin({ ok: false, why: "press_timeout" + Math.round(visAge / 1000) });
     };
-    guard = setTimeout(guardTick, _RESET_PRESS_SOFT_MS);
+    guard = setTimeout(guardTick, _RESET_PRESS_POLL_MS);
     try {
       var busy = false;
       try { busy = !!window._axFillRunning; } catch (_) { busy = false; }

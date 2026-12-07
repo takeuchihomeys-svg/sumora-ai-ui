@@ -1,0 +1,92 @@
+/**
+ * 改善前の「深く考える」正本（2026-12-07 竹内さん）。
+ *   「なんで改善した際にここまできづかなかったのか／本質の部分みつけれるように深く考える／
+ *    1つ改善する際に影響をちゃんとわかる／ちゃんと改善される／原因見つけられるように仕組み化」
+ *
+ * 使いどころ: scripts/change-premise.ts が毎回出す。直す前にこの7問を埋めてからコードを書く。
+ * ⑤「本質と連鎖」（秒・文の連動）の**前**に、症状の層と原因の門を洗う（今日の取りこぼし防止）。
+ */
+
+/** 画面の「いま」がどの層か（層を外すと別の段を直してしまう） */
+export const DEEP_CAUSE_LAYERS = [
+  { id: "before_press", label: "押す前", ask: "空とみなす／押さない／前面化／建物・物件ページのまま、で止まっていないか" },
+  { id: "during_press", label: "押す最中", ask: "人の動きの列・見える時間／壁時計・soft/hard タイムアウト・キュー取り消し" },
+  { id: "after_press", label: "押したあと", ask: "返事消え・遅れて把握・読み直し印・late_check" },
+  { id: "settle_empty", label: "落ち着く／空確認", ask: "settle・empty_check の秒と印・『待つ＝空』の誤用" },
+  { id: "handoff_next", label: "次客／読み直し", ask: "reset_done_gap・api_reload・入れる前リセットの見送り" },
+] as const;
+
+/** 直す前に必ず埋める7問（書面。曖昧なら竹内さんに1つだけ聞く） */
+export const DEEP_CAUSE_QUESTIONS: ReadonlyArray<{ n: number; title: string; hint: string }> = [
+  {
+    n: 1,
+    title: "症状の層",
+    hint: "画面の「いま／つぎ」と経過秒は、上のどの層か。層を1つ決めてから直す（別層の秒だけ直さない）。",
+  },
+  {
+    n: 2,
+    title: "本番DBの印",
+    hint: "原因を決める前に search_audits 等を読む。その層の印があるか／無い印／見送り文言／秒。画面のエラー文だけで決めない。",
+  },
+  {
+    n: 3,
+    title: "時計を全部列挙",
+    hint: "壁時計・見える時間・soft/hard・settle・empty_check・insure・gap・枠の⏳。タイムアウトを決めるのはどれか。裏タブで間引かれないか。",
+  },
+  {
+    n: 4,
+    title: "見送り・誤読の門",
+    hint: "空とみなす／押さない／URL・hidden・検索フォーム無し。手順書が『押す』なのに門でスキップしていないか。",
+  },
+  {
+    n: 5,
+    title: "枠と手順書の対照",
+    hint: "「いま」の文言 ＝ WAIT_WORDS の id ＝ 地図の panel／待ち。待ち id が無いのに経過だけ伸びていないか（把握と手順書のずれ）。",
+  },
+  {
+    n: 6,
+    title: "タイムアウト後の把握",
+    hint: "cancel→遅れて押す／late_check／保険。『押せず』と『押した』が手順書と矛盾しないか。矛盾はそのまま見せる。",
+  },
+  {
+    n: 7,
+    title: "本質→連鎖→全部連動",
+    hint: "層と門が決まったあと、正本（地図／LOOP_WAITS／facts）を直し、コード・決まり・手順書・枠・点検・試験まで連動。表面1か所禁止。",
+  },
+];
+
+/** 今日取りこぼした型（同じ型を再発させない） */
+export const DEEP_CAUSE_MISS_PATTERNS = [
+  "連鎖（⑤）だけやって、症状の層（押す最中／見送り門）を洗わずに『押したあと』の秒だけ直した",
+  "壁時計でタイムアウトし、裏タブで間引かれた待ちを『押せず』と取り消したあと遅れて押した",
+  "建物ページ・hidden を『すでに空』と誤読して押さず、枠は『リセットを押す』のまま",
+  "枠に押す待ち（WAIT id）が無く、経過だけ伸びて手順書の⏳とずれた",
+] as const;
+
+/** change-premise や報告用のテキスト塊 */
+export function renderDeepCauseChecklist(opts?: { area?: string }): string {
+  const area = opts?.area ? `（area=${opts.area}）` : "";
+  const lines: string[] = [];
+  lines.push(`■ ⑥ 深く考える・原因発見（直す前・2026-12-07）${area}`);
+  lines.push("  ⚠ ⑤の連鎖は『直す層が決まったあと』。先に症状の層・時計・見送り門を洗わないと、別層の表面修正になる。");
+  lines.push("");
+  lines.push("  【層】画面の「いま」はどれか（1つ選ぶ）");
+  for (const L of DEEP_CAUSE_LAYERS) {
+    lines.push(`    ・${L.id}（${L.label}）: ${L.ask}`);
+  }
+  lines.push("");
+  lines.push("  【7問】埋めてから書く（曖昧なら竹内さんに1つだけ）");
+  for (const q of DEEP_CAUSE_QUESTIONS) {
+    lines.push(`    ${q.n}. ${q.title}: ${q.hint}`);
+  }
+  lines.push("");
+  lines.push("  【取りこぼし型・再発防止】");
+  for (const m of DEEP_CAUSE_MISS_PATTERNS) lines.push(`    ・${m}`);
+  lines.push("");
+  lines.push("  点検の入口: 本番 search_audits（reset_before_fill／page:reset_press_*／reset_press_late_check／reset_empty_check）");
+  lines.push("  道具: npx tsx --env-file=.env.local scripts/change-premise.ts --area=reset|list|all");
+  lines.push('  知見: npx tsx --env-file=.env.local scripts/kb.ts --q="深く考える 本質 層 時計 見送り" --max-p=1');
+  lines.push("  【改善完了→拡張反映の鎖】npx tsx --env-file=.env.local scripts/ext-release.ts");
+  lines.push("    → 通ったら竹内さん OK の後 --push／--attach（または --all）。実機（再読込→自動2客以上→check-playbook-sync ⑧）まで「反映済み」と言わない。");
+  return lines.join("\n");
+}

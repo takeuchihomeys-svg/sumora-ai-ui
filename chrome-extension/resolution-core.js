@@ -1695,6 +1695,9 @@ function parseAreaTokens(rawArea) {
   rawArea = rawArea.replace(/（[^）]*）/g, "").replace(/\([^)]*\)/g, "").trim();
   // 「大阪市内の御堂筋線」→「大阪市内,御堂筋線」に分割（市内/府内 + 線名の複合表現）
   rawArea = rawArea.replace(/([^\s,、・\/（(]*(?:市内|府内))の([^\s,、・\/（(]+線)/g, "$1,$2");
+  // 2026-12-05: 「行きやすい／出やすい／通いやすい」を「AかB」「AやB」で分ける前に消す
+  //   （「京橋行きやすいエリア」の「や」で切れて「京橋行き」「すい」になるのを止める。範囲の読みはサーバー）
+  rawArea = rawArea.replace(/(に|へ)?(行き|出|通い)やすい(エリア|所|ところ|場所)?/g, "");
   // 「AあたりからBあたりまで」「AからBまで」「A〜B」「A～B」→ 両端点をカンマで展開
   const expanded = rawArea
     .replace(/([^\s,、・\/～〜]+?)あたりから([^\s,、・\/～〜]+?)あたりまで/g, "$1,$2")
@@ -1710,10 +1713,11 @@ function parseAreaTokens(rawArea) {
                 .replace(/通勤\d+分圏内|通勤\d+分以内|\d+分圏内/g, "") // 「通勤20分圏内」などを除去
                 .replace(/(?:徒歩|電車|バス|歩いて)?\d+分(?:以内|圏内)/g, "") // 「徒歩20分以内」などを除去
                 .replace(/駅|周辺|付近|近く|近辺|沿線|エリア|あたり/g, "")
-                .replace(/[かや]$/, "")  // 「〜駅か」→駅除去後に残る末尾助詞を除去
+                .replace(/[かやも]$/, "")  // 「〜駅か／も」→駅除去後に残る末尾助詞を除去（2026-12-05「も」を足した）
                 .trim())
     .map(t => (STATION_LINE_MAP[t] ? t : normalizeNumerals(t)))
-    .filter(t => t.length >= 1);
+    // 1文字の助詞だけの語は捨てる（駅名の名簿に完全一致する語は残す）
+    .filter(t => t.length >= 1 && (STATION_LINE_MAP[t] || !/^[もやのかとへにで]$/.test(t)));
   // 連結駅名を自動分解（例: "寝屋川萱島大和田古川橋門真"）
   const result = [];
   for (const t of raw) {
@@ -1800,9 +1804,15 @@ function getAdjacentStations(stationName, lines) {
   const adj = new Set();
   for (const line of (lines || [])) {
     const order = LINE_STATION_ORDER[line] || _LEARNED.lineOrder[line] || [];
+    if (!order.length) continue;
     const idx = order.indexOf(stationName);
-    if (idx > 0) adj.add(order[idx - 1]);
-    if (idx >= 0 && idx < order.length - 1) adj.add(order[idx + 1]);
+    if (idx < 0) continue;
+    // 2026-12-05: 大阪環状線は輪（端の「大阪」の前後＝福島と天満の両方）
+    const loop = line === "大阪環状線";
+    const prev = idx > 0 ? order[idx - 1] : (loop ? order[order.length - 1] : null);
+    const next = idx < order.length - 1 ? order[idx + 1] : (loop ? order[0] : null);
+    if (prev) adj.add(prev);
+    if (next) adj.add(next);
   }
   return [...adj];
 }

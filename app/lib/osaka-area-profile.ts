@@ -142,9 +142,17 @@ export function readRelativeArea(text: string | null | undefined, freeText?: str
 
 /** 「1本」「乗り換えなし」「直通」「乗り継ぎ N 回」 */
 const RIDE_RE = /(?:[1１一]\s*本|直通|(?:乗り?換え?|乗換え?|のりかえ|乗り継ぎ|乗継ぎ?)\s*(?:なし|無し|不要|ゼロ|せず|しない|[0０]\s*回)|(?:乗り?換え?|乗換え?|のりかえ|乗り継ぎ|乗継ぎ?)\s*([1-3一二三])\s*回)/g;
+/**
+ * 2026-12-07 竹内さん「大阪駅、御堂筋線（梅田乗り換えなし）の駅（15分前後まで）」:
+ *   括弧の中に「目的駅＋乗り換えなし」がある形。旧の RIDE_RE だけだと目的駅が取れず空になる。
+ *   → 線・目的駅・分（あれば）をここで読む（文字クラスに括弧を混ぜない＝正規表現の壊れ防止）。
+ */
+/** 「前後まで」は 前後＋まで の2語。「15分前後まで」を括弧ごと食う（旧は「前後」だけ当てて「まで）」が残り leftover になった） */
+const LINE_HUB_PAREN_RE =
+  /([ぁ-んァ-ヶー一-龥A-Za-z0-9]{1,16}?線)\s*[（(]\s*([ぁ-んァ-ヶー一-龥A-Za-z0-9]{1,12}?)\s*(?:駅)?\s*(?:(?:乗り?換え?|乗換え?|のりかえ)\s*(?:なし|無し|不要)|直通)\s*[）)]\s*(?:の\s*)?駅?(?:\s*[（(]\s*(?:約)?([0-9]{1,2})\s*分\s*(?:前後|以内|圏内|くらい|ぐらい|程度|ほど|位)?\s*(?:まで)?\s*[）)])?/g;
 const KANJI_N: Record<string, number> = { 一: 1, 二: 2, 三: 3 };
-/** 分の言い方（「20分以内」「20分くらい」「10-15分以内」「15分から20分以内」）。範囲は上の方 */
-const MIN_RE = /(?:約|およそ)?([0-9]{1,3})\s*(?:分\s*)?(?:[-〜~～]|から)\s*([0-9]{1,3})\s*分|(?:約|およそ)?([0-9]{1,3})\s*分\s*(?:以内|圏内|くらい|ぐらい|程度|ほど|位|まで)?/g;
+/** 分の言い方（「20分以内」「20分くらい」「10-15分以内」「15分から20分以内」「15分前後まで」）。範囲は上の方 */
+const MIN_RE = /(?:約|およそ)?([0-9]{1,3})\s*(?:分\s*)?(?:[-〜~～]|から)\s*([0-9]{1,3})\s*分|(?:約|およそ)?([0-9]{1,3})\s*分\s*(?:前後|以内|圏内|くらい|ぐらい|程度|ほど|位)?\s*(?:まで)?/g;
 /** 分の前がこれなら電車の分ではない（徒歩・車・自転車・バス・「駅まで15分」） */
 const NOT_TRAIN_BEFORE_RE = /(?:徒歩|歩いて|歩き|車で?|自転車で?|チャリで?|バスで?|タクシーで?|(?:^|[^一-龥ァ-ヶぁ-ん])駅(?:まで|から)|駅徒歩)\s*(?:約)?\s*$/;
 /** 区切り（フォームの番号・見出し・改行）を越えて分を探さない */
@@ -177,9 +185,36 @@ function rideMinutesNear(t: string, from: number, to: number): number | null {
 export function readRideAsks(text: string | null | undefined): RelativeAreaWant {
   const t = nfkc(String(text ?? ""));
   const out: RelativeAreaWant = { anchors: [], taxiKm: null, spans: [], words: [], rideLines: [] };
+  // 「御堂筋線（梅田乗り換えなし）の駅（15分前後まで）」を先に読む（後の RIDE_RE と二重にしない）
+  for (const m of t.matchAll(LINE_HUB_PAREN_RE)) {
+    const k = m.index ?? 0;
+    const end = k + m[0].length;
+    const lineHit = linesInText(m[1])[0];
+    const st = anchorStation(m[2]);
+    if (!st) continue;
+    const minutes = m[3] ? parseInt(m[3], 10) : rideMinutesNear(t, k, end);
+    const lines = lineHit?.lines?.length ? lineHit.lines : null;
+    if (!out.anchors.some((x) => x.station === st)) {
+      out.anchors.push({ station: st, word: m[2], kind: "ride", minutes: minutes && minutes > 0 ? minutes : null, maxTransfers: 0, lines });
+    }
+    // 「大阪駅、御堂筋線（梅田…）」の先頭ハブ（梅田まとまり＝大阪）も span に含め、住む駅／leftover に残さない
+    let spanStart = k;
+    const before = t.slice(0, k);
+    const hubsBefore = before.match(/((?:[ぁ-んァ-ヶー一-龥A-Za-z0-9]{2,12}?駅?(?:\s*[、，,・\/\s]+)?)+)$/);
+    if (hubsBefore) {
+      const chunk = hubsBefore[1];
+      const names = [...chunk.matchAll(/([ぁ-んァ-ヶー一-龥A-Za-z0-9]{2,12}?)駅?/g)].map((x) => x[1]).filter((n): n is string => !!n && n.length >= 2);
+      if (names.length && names.every((n) => anchorStation(n) === st)) {
+        spanStart = Math.max(0, before.length - chunk.length);
+      }
+    }
+    out.spans.push([spanStart, end]);
+    out.words.push(spanStart < k ? t.slice(spanStart, end) : m[0]);
+  }
   for (const m of t.matchAll(RIDE_RE)) {
     const k = m.index ?? 0;
     const end = k + m[0].length;
+    if (out.spans.some(([a, b]) => k >= a && k < b)) continue;
     const before6 = t.slice(Math.max(0, k - 8), k);
     // 「電話の直通」「直通の固定番号」「1本道」は電車の話ではない
     if (/直通/.test(m[0]) && /^(?:の?固定|の?番号|電話|ダイヤル|TEL)/i.test(t.slice(end, end + 6))) continue;
@@ -309,7 +344,8 @@ export function anchorReach(a: RelativeAnchor): { reach: Map<string, number>; li
   if (a.minutes != null) {
     const m = new Map<string, number>();
     for (const [st, v] of reachMap(a.station, a.minutes, a.maxTransfers ?? 0)) if (members.includes(st) || onLines(st, a.lines)) m.set(st, v);
-    return { reach: m, lines: [] };
+    // 線の指定がある時は範囲の線としても残す（括弧形「御堂筋線（梅田乗り換えなし）…15分」）
+    return { reach: m, lines: a.lines?.length ? [...a.lines] : [] };
   }
   const one = oneRideStations(a.station);
   const timing = reachMap(a.station, 90, 0);

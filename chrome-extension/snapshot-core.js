@@ -173,9 +173,10 @@
   }
 
   // 心拍の中身（サーバーの x-snap-state・extension-snapshots.ts sanitizeHeartbeat と同じ名前）
+  // 2026-12-05: 検索の見張り4列（入っている時だけ送る・古い版でも壊れない）
   function heartbeatState(o) {
     var x = o || {};
-    return {
+    var hb = {
       ext_version: x.extVersion || null,
       mode: x.mode || null,
       device_label: x.deviceLabel || null,
@@ -189,6 +190,14 @@
       can_capture: !!x.canCapture,
       staff_mode: !!x.staffMode,
     };
+    if (x.lastSearchAt != null) hb.lastSearchAt = x.lastSearchAt;
+    if (x.lastSearchSite != null) hb.lastSearchSite = x.lastSearchSite;
+    if (x.lastAuditSentAt != null) hb.lastAuditSentAt = x.lastAuditSentAt;
+    if (x.lastAuditResult != null) {
+      var ar = String(x.lastAuditResult).replace(/[^A-Za-z0-9_:.-]/g, "").slice(0, 40);
+      if (ar) hb.lastAuditResult = ar;
+    }
+    return hb;
   }
 
   // 動作モードの札（brain_aix / aix / brain_normal / normal / brain_staff / staff）

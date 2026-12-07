@@ -109,7 +109,8 @@ console.log("\n■ 配線（拡張の再読み込み後に効く所）");
   ok("background: sent-skip.js を読み込む", /import "\.\/sent-skip\.js";/.test(bg));
   ok("background: 1人ごとに送付済みの部屋を読む（計画の写しの直後）", /var _custPayload = [\s\S]{0,600}await _loadSentRooms\(effectiveCustomer\.id, batchSite\);/.test(bg));
   ok("background: スタッフモードは空（飛ばさない）", /if \(await isStaffModeOn\(\)\) \{ rec\.staff = true; \}/.test(bg));
-  ok("background: 計画の payload を自動入力と直接入力の両方に", /_batchAutofill\(effectiveCustomer, batchSite, batchIsWide, _custPayload, _batchAudit\)/.test(bg) && (bg.match(/_buildBatchConditions\(effectiveCustomer, batchIsWide, _custPayload\)/g) || []).length === 2);
+  // 2.8.331: autofill には payload＋tierRank の _laneFillOpts を渡す。条件組み立ては _custPayload のまま2経路
+  ok("background: 計画の payload を自動入力と直接入力の両方に", /_batchAutofill\(effectiveCustomer, batchSite, batchIsWide, _laneFillOpts, _batchAudit\)/.test(bg) && /Object\.assign\(\{\}, _custPayload \|\| \{\}, \{ tierRank:/.test(bg) && (bg.match(/_buildBatchConditions\(effectiveCustomer, batchIsWide, _custPayload\)/g) || []).length === 2);
   ok("background: 飛ばした数を merge-pdfs へ（リアプロ・ITANDI）", (bg.match(/ext_sent_skipped: msg\.sent_skipped \|\| null/g) || []).length === 2);
   ok("background: 全部送付済みの時は「0件」と言わない", /🔍【新しい物件なし】/.test(bg));
   const bd = read("bulk-dl.js");

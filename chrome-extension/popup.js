@@ -454,13 +454,34 @@ function _auditTag(site, customer, conditions, ctx) {
      */
     // 2026-11-11: AIXモードかどうかは storage の生の値（_modeState）から見る（_aiCustomerModeOn は後の行で定義されるため）
     var _trigger = (ctx && ctx.trigger) || (st.mode === "ai" ? "aix_customer" : "single");
+    // 2026-12-05: 条件の段がある時は pass=tier1・間取り／広さを第1希望に合わせる（第2希望のし直しは一括側）
+    var _tierPass = null;
+    try {
+      var _CT = self.AxlxConditionTiers;
+      if (_CT && customer) {
+        var _ta = _CT.apply(customer, 1);
+        if (_ta && _ta.pass) {
+          _tierPass = _ta.pass;
+          if (_ta.customer) {
+            if (_ta.customer.floor_plan) conditions.floor_plan = _ta.customer.floor_plan;
+            if (_ta.customer.floor_area_min != null) conditions.area_min = _ta.customer.floor_area_min;
+          }
+        }
+      }
+    } catch (_) { _tierPass = null; }
     A.post({
       phase: "started", brain: true, run_id: runId, site: A.siteKey(site), mode: A.modeLabel(st),
       trigger: _trigger, command_id: (ctx && ctx.commandId) || null,
       property_customer_id: customer && customer.id != null ? String(customer.id) : null,
-      is_wide: !!conditions.is_wide, area_mode: conditions.area_mode || null, ext_version: ver,
+      is_wide: !!conditions.is_wide, area_mode: conditions.area_mode || null, pass: _tierPass,
+      ext_version: ver,
       customer_snapshot: A.snapshotCustomer(customer), intended: A.pickIntended(conditions),
     });
+    try {
+      chrome.storage.session.set({
+        axlx_search_watch_search: { at: Date.now(), site: A.siteKey(site) },
+      });
+    } catch (_) {}
     // 2026-09-27 竹内「ピンポイント検索で行ったか広げて検索を行ったかもちゃんと分かるようにする（ブレインモードの場合）」:
     //   この回の種類を覚え書きに残す（送信の background.callMergeApi が merge-pdfs の search_mode に付ける・AxlxModeCore）
     if (customer && customer.id != null && core.rememberSearchMode) {
@@ -501,7 +522,8 @@ async function resolveAreaWithAPI(rawArea, areaMode, customerId) {
 
   // 「梅田から20分以内」「梅田まで電車20分」等の電車通勤時間制約パターンでAPIを呼ぶ
   // 「梅田まで徒歩20分」（徒歩モード）はtransitReで対象駅のみ追加するので API不要
-  const hasCommutePattern = /(?:まで|から|へ)(?:電車|バス)?\d+分/.test(rawArea);
+  // 「15分前後まで」「（15分圏内）」も（まで/から/へ が分の後に来る形）
+  const hasCommutePattern = /(?:まで|から|へ)(?:電車|バス)?\d+分|\d+\s*分\s*(?:前後|以内|圏内|くらい|ぐらい|程度|まで)/.test(rawArea);
   // 乗り換えなし・直通は parseAreaTokens が路線展開するが制約情報は失われるためAPI必須
   const hasTransferNone = /乗り?換え?(?:なし|無し|不要)|乗換(?:なし|無し)|乗り継ぎ|直通|[1１一]本/.test(rawArea); // 2026-10-02 v2.5.67 「1本」「乗り継ぎ」も（サーバーが決定論の area_plan）
   // 通いやすい・アクセスしやすい系は自然言語解析（Haiku）でないと意図が取れない
@@ -800,6 +822,9 @@ function parseAreaTokens(rawArea) {
   // 数字+分 が続く「まで」「から」は場所指定用。AからBまで展開より先に処理する。
   rawArea = rawArea.replace(/([^\s,、・\/（(]{1,8})駅?まで(?:徒歩|電車|バス|歩いて)?\d+分[^,、・\/]*/g, "$1");
   rawArea = rawArea.replace(/([^\s,、・\/（(]{1,8})駅?から(?:徒歩|電車|バス|歩いて)?\d+分[^,、・\/]*/g, "$1");
+  // 2026-12-05: 「行きやすい／出やすい／通いやすい」を「AかB」「AやB」で分ける前に消す
+  //   （「京橋行きやすいエリア」の「や」で切れて「京橋行き」「すい」になるのを止める。範囲の読みはサーバー）
+  rawArea = rawArea.replace(/(に|へ)?(行き|出|通い)やすい(エリア|所|ところ|場所)?/g, "");
   // 「AあたりからBあたりまで」「AからBまで」「A〜B」「A～B」→ 両端点をカンマで展開
   const expanded = rawArea
     .replace(/([^\s,、・\/～〜]+?)あたりから([^\s,、・\/～〜]+?)あたりまで/g, "$1,$2")
@@ -824,10 +849,11 @@ function parseAreaTokens(rawArea) {
                 .replace(/通勤\d+分圏内|通勤\d+分以内|\d+分圏内/g, "") // 「通勤20分圏内」などを除去
                 .replace(/(?:徒歩|電車|バス|歩いて)?\d+分(?:以内|圏内)/g, "") // 「徒歩20分以内」などを除去
                 .replace(/駅|周辺|付近|近く|近辺|沿線|エリア|あたり/g, "")
-                .replace(/[かや]$/, "")  // 「〜駅か」→駅除去後に残る末尾助詞を除去
+                .replace(/[かやも]$/, "")  // 「〜駅か／も」→駅除去後に残る末尾助詞を除去（2026-12-05「も」を足した）
                 .trim())
     .map(t => (STATION_LINE_MAP[t] ? t : normalizeNumerals(t)))
-    .filter(t => t.length >= 1);
+    // 1文字の助詞だけの語は捨てる（駅名の名簿に完全一致する語は残す）
+    .filter(t => t.length >= 1 && (STATION_LINE_MAP[t] || !/^[もやのかとへにで]$/.test(t)));
   // 連結駅名を自動分解（例: "寝屋川萱島大和田古川橋門真"）
   const result = [];
   for (const t of raw) {
@@ -1026,9 +1052,15 @@ function getAdjacentStations(stationName, lines) {
   const adj = new Set();
   for (const line of (lines || [])) {
     const order = LINE_STATION_ORDER[line] || LEARNED_LINE_ORDER[line] || [];
+    if (!order.length) continue;
     const idx = order.indexOf(stationName);
-    if (idx > 0) adj.add(order[idx - 1]);
-    if (idx >= 0 && idx < order.length - 1) adj.add(order[idx + 1]);
+    if (idx < 0) continue;
+    // 2026-12-05: 大阪環状線は輪（端の「大阪」の前後＝福島と天満の両方）
+    const loop = line === "大阪環状線";
+    const prev = idx > 0 ? order[idx - 1] : (loop ? order[order.length - 1] : null);
+    const next = idx < order.length - 1 ? order[idx + 1] : (loop ? order[0] : null);
+    if (prev) adj.add(prev);
+    if (next) adj.add(next);
   }
   return [...adj];
 }
@@ -1503,6 +1535,8 @@ function getOneTransferLines(hubStations) {
 // 全路線を沿線に選び、その沿線の駅をリアプロの駅ページですべて選択する（page-script の select_all_line_stations）。
 // 駅一覧は LINE_STATION_ORDER が部分的（阪急神戸線は武庫之荘まで等）なため、リアプロの駅ページ（全駅が出る）を正とする。
 const DIRECT_COMMUTE_RE = /^(.{1,12}?)駅?(?:まで|から|へ|に)?(?:電車|地下鉄|JR)?で?(?:[1１一]本|(?:乗り?換え?|のりかえ)(?:なし|無し|不要|ゼロ|[0０]回)|直通)/;
+/** 2026-12-07: 「御堂筋線（梅田乗り換えなし）の駅（15分前後まで）」→ 目的駅ハブの乗り換えなし沿線 */
+const LINE_HUB_PAREN_COMMUTE_RE = /^(.{1,16}?線)\s*[（(]\s*(.{1,12}?)\s*(?:駅)?\s*(?:(?:乗り?換え?|のりかえ)(?:なし|無し|不要)|直通)\s*[）)]/;
 // 乗り換えなしで直通運転している路線（その路線の駅から目的駅まで1本）
 const DIRECT_THROUGH_LINES = {
   "大阪市高速軌道御堂筋線": ["北大阪急行南北線"], // 御堂筋線は江坂から北急へ直通（千里中央・箕面萱野まで1本）
@@ -1517,7 +1551,17 @@ function resolveDirectCommute(rawArea) {
   const targets = [], hubStations = [], lines = [];
   const push = (arr, v) => { if (v && !arr.includes(v)) arr.push(v); };
   for (const part of rawArea.split(/[、，,・\/\s]+/)) {
-    const m = part.match(DIRECT_COMMUTE_RE);
+    // 「御堂筋線（梅田乗り換えなし）の駅（15分前後まで）」→ 目的は梅田ハブ（線は直通制限に使う）
+    const pm = part.match(LINE_HUB_PAREN_COMMUTE_RE);
+    let m = part.match(DIRECT_COMMUTE_RE);
+    let forceLines = null;
+    if (pm) {
+      let tgt0 = String(pm[2] || "").replace(/駅$/, "").trim();
+      tgt0 = AREA_STATION_ALIASES[tgt0] || STATION_ALIASES[tgt0] || tgt0;
+      m = tgt0 ? [part, tgt0] : null;
+      const canon = lineNameToCanonical(pm[1]) || pm[1];
+      if (canon) forceLines = [canon].concat(DIRECT_THROUGH_LINES[canon] || []);
+    }
     if (!m) continue;
     for (let tgt of m[1].split(/または|もしくは|[かや]/)) {
       tgt = tgt.replace(/駅$/, "").trim();
@@ -1533,12 +1577,14 @@ function resolveDirectCommute(rawArea) {
       push(targets, tgt);
       for (const st of hub) {
         push(hubStations, st);
-        const stLines = STATION_LINE_MAP[st] || getLearnedStationLines(st) || [];
+        const stLines = forceLines && forceLines.length
+          ? forceLines
+          : (STATION_LINE_MAP[st] || getLearnedStationLines(st) || []);
         for (const l of stLines) {
           push(lines, l);
-          (DIRECT_THROUGH_LINES[l] || []).forEach(tl => push(lines, tl));
+          if (!forceLines) (DIRECT_THROUGH_LINES[l] || []).forEach(tl => push(lines, tl));
         }
-        (DIRECT_THROUGH_BY_STATION[st] || []).forEach(tl => push(lines, tl));
+        if (!forceLines) (DIRECT_THROUGH_BY_STATION[st] || []).forEach(tl => push(lines, tl));
       }
     }
   }

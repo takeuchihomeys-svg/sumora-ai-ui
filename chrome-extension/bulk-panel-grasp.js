@@ -23,7 +23,7 @@
     list: { now: "物件取得最中", next: "全部送付済みなら次ページへ・無ければ客完了" },
     all_sent: { now: "全部送付済み→次ページへ", next: "次ページ（無ければ客完了→リセット）" },
     next_page: { now: "次ページへ移動中", next: "物件取得（送付済み以外の行）" },
-    done: { now: "客完了→リセットへ", next: "リセットを押して30〜34秒待つ" }
+    done: { now: "客完了→リセットへ", next: "リセットを押して30〜34秒落ち着かせ→20〜30秒空を確かめる（第2希望があれば同じ客でもう1回／無ければ次のお客さん）" }
   };
   /* PANEL_WORDS:END */
   // ★ 2.8.329 英字だけの内部の段名（handoff 等）は日本語にするか出さない（app/lib/bulk-panel-grasp.ts と同じ）
@@ -77,8 +77,10 @@
     var index = Math.max(0, Math.floor(Number(g.index) || 0));
     var cur = nm(g.currentName);
     var nxt = nm(g.nextName);
+    var tier = String(g.tierLabel || "").trim().slice(0, 8);
     var graspOk = !!(cur || index === 0) && total > 0;
-    var move = playbookMove(String(g.nextMove || "").trim().slice(0, 40)).slice(0, 40);
+    // 2.8.333: settle＋empty_check のつぎ文が40字を超える（切りすぎると地図の言葉が出ず試験が赤）
+    var move = playbookMove(String(g.nextMove || "").trim().slice(0, 80)).slice(0, 80);
     var taskNow = playbookAction(String(g.taskNow || "").trim().slice(0, 28)).slice(0, 28);
     var act =
       taskNow ||
@@ -87,8 +89,8 @@
       (g.waitingFor ? String(g.waitingFor).slice(0, 28) : "");
     var now = "";
     if (index <= 0) now = "一括" + total + "人を把握（開始前）";
-    else if (act) now = (cur ? cur + "／" : "") + act + "（" + index + "/" + total + "）";
-    else if (cur) now = cur + "を検索中（" + index + "/" + total + "）";
+    else if (act) now = (cur ? cur + "／" : "") + (tier ? tier + "／" : "") + act + "（" + index + "/" + total + "）";
+    else if (cur) now = cur + (tier ? "／" + tier : "") + "を検索中（" + index + "/" + total + "）";
     else now = "一括 " + index + "/" + total + "（客名未把握）";
     var resetting = /外して/.test(act) || /外す/.test(act) || /外:/.test(act) || /間取外/.test(act) || /リセットを押/.test(act);
     var afterName = resetAfterName(cur, nxt, g.resetPos);

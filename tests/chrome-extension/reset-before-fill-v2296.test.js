@@ -46,8 +46,9 @@ console.log("■ ① 配線（一括ループでの位置・点検・手順書�
   }
   ok("手順書の決まり reset_before_fill（since 2.8.296・印が無ければ検出）", /id: "reset_before_fill"[\s\S]{0,1200}since: "2\.8\.296"[\s\S]{0,300}mustHaveAny: \["reset_before_fill"\]/.test(rules));
   ok("ページ側の印の一覧にも入れた（_AXLX_RULES_DONE）", /"quiet_window_no_interrupt",\s*"reset_before_fill",/.test(ps));
-  ok("入力の最中は押さない（_axFillRunning を先に読む）", /_resetBeforeFill[\s\S]{0,1500}window\._axFillRunning/.test(bg));
-  ok("押す手順は送付後と同じ（_resetWithInsurance 経由で _postSendResetRealpro＝30秒以上の待ち・空の確認を再利用・2.8.308 保険つき）", /_resetBeforeFill[\s\S]{0,3500}await _resetWithInsurance\(cid, runId, "pre_fill_reset"\)/.test(bg));
+  // 2.8.333: 前面化・建物ページ判定のあと、空判定の executeScript 内で _axFillRunning を読む
+  ok("入力の最中は押さない（_axFillRunning を先に読む）", /async function _resetBeforeFillOnce[\s\S]{0,12000}window\._axFillRunning/.test(bg));
+  ok("押す手順は送付後と同じ（_resetWithInsurance 経由で _postSendResetRealpro＝30秒以上の待ち・空の確認を再利用・2.8.308 保険つき）", /async function _resetBeforeFillOnce[\s\S]{0,12000}await _resetWithInsurance\(cid, runId, "pre_fill_reset"\)/.test(bg));
 }
 
 function mk(probe, over) {
@@ -89,7 +90,8 @@ const stepOf = (steps) => steps.filter((s) => s.k === "reset_before_fill").map((
     ok("  終わったら窓を外す（残さない）", t.h.ctx._quiet == null, t.h.ctx._quiet);
     ok("  結果 ok", r && r.ok === true, r);
     const d = stepOf(t.steps);
-    ok("  点検に「空でない（残=4 …）→リセットを押す」と「リセットで空を確認」", d.some((x) => /空でない（残=4/.test(x)) && d.some((x) => /リセットを押して待った＝空とみなす/.test(x)), d); // 2.8.317: 押して待ったら空とみなす（読み戻さない）
+    // 2.8.332/333: 押したあと settle＋empty_check で空を確認（「待つ＝空とみなす」は廃止）
+    ok("  点検に「空でない（残=4 …）→リセットを押す」と「リセットを押して空を確認」", d.some((x) => /空でない（残=4/.test(x)) && d.some((x) => /リセットを押して空を確認/.test(x)), d);
     ok("  窓の印 quiet_on / quiet_off も残る", t.steps.some((s) => s.k === "quiet_on" && /^reset/.test(s.d)) && t.steps.some((s) => s.k === "quiet_off" && /pre_fill_done/.test(s.d)), t.steps.map((s) => s.k));
   }
 

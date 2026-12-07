@@ -81,7 +81,8 @@ ok("外した後が読めない（5→null）は空の確認だけ（known=false
 
 console.log("\n■ ⑤ 古い決定との整合");
 ok("入力中はリセットを押さない（従来の決まり）", /skipped: "fill_running"/.test(pressSrc));
-ok("ルール文は『件数の記録（reset_count_same）は 2.8.317 でやめた』と書く", /reset_count_same・2\.8\.307）は 2\.8\.317 でやめた/.test(rules));
+// 2.8.332: 件数では決めず empty_check。旧『reset_count_same は 2.8.317 でやめた』文言は時間の鎖の文へ統合済み
+ok("ルール文は件数が決め手でない／empty_check がある", /reset_empty_check/.test(rules) && /件数が増えたかでは決めない/.test(rules));
 
 console.log("\n結果: " + pass + " 件OK / " + fail + " 件NG");
 if (fail > 0) process.exitCode = 1;
