@@ -141,7 +141,10 @@ export async function POST(req: NextRequest) {
     const reactionNegatives = (await loadReactionState(supabase, customerId))?.negatives ?? null;
     // 2026-11-15 作業員K: 送ってきた・刺さった物件の像（STAR_SENT_LIKE=on の時だけ読む・既定 off は null）
     const sentLike = await (await import("@/app/lib/sent-like-server")).loadSentLikeProfile(supabase, customerId ?? null);
-    let judgments: Judgment[] = items.map((it, i) => judgeProperty(parsePropertyFacts(it.summary, it.data ?? null), profile, i, { equipment: matchFromSummary(it.summary, equipWants), prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target } : null, proposalRange, reactionNegatives, sentLike }));
+    // 2026-12-09 作業員L2（pref_map ⑤⑦・売上サポと同じ地図・PREF_MAP_JUDGE／PREF_MAP_EQUIP のどちらも off なら読まない）
+    const prefMaps = await (await import("@/app/lib/pref-map-use-server")).prefMapForJudge(supabase, customerId ?? null);
+    const equipWantsJ = prefMaps.equip ? { ...equipWants, wants: (await import("@/app/lib/pref-map-use")).prefMapEquipWants(equipWants.wants, prefMaps.equip, (await import("@/app/lib/listing-equipment")).wantLabel) } : equipWants;
+    let judgments: Judgment[] = items.map((it, i) => judgeProperty(parsePropertyFacts(it.summary, it.data ?? null), profile, i, { equipment: matchFromSummary(it.summary, equipWantsJ), prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }));
 
     // ── 画像でしか分からない有無（要る時だけ・5枚まで・時間で切る） ──
     let imageRead = 0, imageOk = 0, imageFailed = 0;
