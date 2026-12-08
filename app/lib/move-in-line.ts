@@ -9,7 +9,8 @@ import { resolveMoveInStart } from "./contact-promise";
 import { APPLY_LEAD_DAYS } from "./time-map";
 
 type Env = Record<string, string | undefined>;
-export const moveInLineOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.MOVE_IN_LINE ?? "").trim().toLowerCase() === "on";
+// 2026-12-09 作業員C（統括役の頼み・#808）: 11/27 に作ってから試験が無く、本番の env にも無いまま off だった（上げ忘れ）。段の表（rollout_overrides）でも読む形に（APPLY_READINESS_WIDE と同じ直し・既定 off は変えない）
+export const moveInLineOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("MOVE_IN_LINE", env, STAGE_OFF);
 /** 作業員A の時間の地図の入力の形 */
 export type MoveInInput = { kind: "date" | "range" | "unknown"; startYmd?: string | null; endYmd?: string | null; source?: "registered" | "conversation" | null; label?: string | null };
 const pad = (n: number) => String(n).padStart(2, "0");

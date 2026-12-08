@@ -31,6 +31,7 @@ import { closedThanksNoReplyOn, layoutAskTemporaryOn, farOtherFirstOn, ackPositi
 import { recheckMaterialLine, recheckMode, recheckLimit, pickRecheck, recheckSig, recheckDigest, type BrainRecheck } from "@/app/lib/brain-recheck";
 import { priorityStepOn, priorityRetrievalOn, BRAIN_PRIORITY_RULES, BRAIN_PRIORITIES_FIELD, normalizePriorities, ensureAsksCovered, reconcilePrioritiesWithAix, priorityRecord, renderPulledBlock, type PriorityStepRecord } from "@/app/lib/brain-priority";
 import { logWatchMaterial, noteWatchMaterials } from "@/app/lib/line-watch-materials-server";
+import { noteTimeMapTurn } from "@/app/lib/time-map-record-server"; // 2026-12-09 作業員C（#808・TIME_MAP_RECORD）
 import { brainMaterialSelfReportOn, MATERIAL_SELF_REPORT_INSTRUCTION, normalizeMaterialMissing } from "@/app/lib/brain-material-self-report";
 import { withRelativeDatesRule, relativeDatesBrainNoteFor } from "@/app/lib/relative-dates"; // 2026-10-23 日付の距離（BRAIN_RELATIVE_DATES・既定 off）
 import { isTimeoutError } from "@/app/lib/line-watch-materials";
@@ -4530,24 +4531,8 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
       console.log(JSON.stringify({ tag: "brain:situation-timeline", conversationId, words: situationTimelineRec.words.length, viewings: situationTimelineRec.viewings.length, promises: situationTimelineRec.promises.length }));
     }
   } catch (e) { console.warn("[brain-core] situation-timeline skipped:", e instanceof Error ? e.message : String(e)); }
-  // 2026-12-09 作業員C（#808 時間の地図・竹内さん 11/27 P0・TIME_MAP_RECORD 既定 off・記録だけ）: 入居（moveInFor）・内覧（今の状況＋カレンダー）・約束（期日超え＋カレンダーの【必ず】）・営業日を
-  //   1本の予定に並べ、見張りの番（materials.brain.time_map）に残す。ブレインの材料には入れない（1行 TIME_MAP_LINE は次の段）。DB の読みは増やさない（ここまでに読んだ物だけ）。申込以降は残さない
-  try {
-    const tmr = await import("@/app/lib/time-map-record");
-    if (tmr.timeMapRecordOn() && conversationId && !isPostApplyStatus(convStatus)) {
-      const nowTm = Date.now();
-      const mil = await import("@/app/lib/move-in-line");
-      const mi = mil.moveInFor({ registered: (pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, customerMsgs: typedMessages.filter((m) => m.sender === "customer").map((m) => ({ text: m.text ?? null, created_at: m.created_at })), nowIso: new Date(nowTm).toISOString() });
-      const { rec } = tmr.timeMapFromSources({
-        nowMs: nowTm, moveIn: mi,
-        upcomingViewing: customerState?.upcomingViewing ? { ymd: customerState.upcomingViewing.ymd, time: customerState.upcomingViewing.time } : null,
-        calendar: situationTimelineRec ? [...situationTimelineRec.viewings, ...situationTimelineRec.promises] : null,
-        overdue: overduePromisesUsed,
-      });
-      noteWatchMaterials(conversationId, "brain", "time_map", rec as unknown as Record<string, unknown>);
-      console.log(JSON.stringify({ tag: "brain:time-map-record", conversationId, n: rec.ev.length, mi: rec.mi.kind }));
-    }
-  } catch (e) { console.warn("[brain-core] time-map-record skipped:", e instanceof Error ? e.message : String(e)); }
+  // 2026-12-09 作業員C（#808 時間の地図・TIME_MAP_RECORD 既定 off・記録だけ・ブレインの材料は変えない）: 入居・内覧・約束・営業日の予定の並びを見張りの番 materials.brain.time_map に（中身は time-map-record-server・この関数の本体が型の解析の上限なので1行）
+  noteTimeMapTurn({ conversationId, postApply: isPostApplyStatus(convStatus), moveInTime: (pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, msgs: typedMessages, upcomingViewing: customerState?.upcomingViewing ?? null, timeline: situationTimelineRec, overdue: overduePromisesUsed });
   let materialConflictsRec: MaterialConflicts | null = null;
   if (BRAIN_MATERIAL_PROVENANCE_ON && opts?.strategy) {
     try {
