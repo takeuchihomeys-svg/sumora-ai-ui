@@ -9,7 +9,7 @@ import { sanitizeJsonForDb } from "@/app/lib/db-json-sanitize";
 import { maskPII, maskHonorificNames, maskPIIForAlt } from "@/app/lib/pii-mask";
 import { resolveScopeForBundle, normalizeBrainScope } from "@/app/lib/condition-change-scope";
 // 2026-12-09 作業員E ④（竹内さんの決定 12/09 f77f229c・BRAIN_COND_SCOPE_FIRST 既定 off）: 条件の言い直しの範囲はブレインが決める・文の語は材料の1行
-import { prefMapMoveInCallLine } from "@/app/lib/pref-map-move-in-brain"; // 2026-12-09 作業員E ⑧（PREF_MAP_MOVE_IN 既定 off）
+import { prefMapMoveInCallLine, prefMapAreaUnreadCallLine } from "@/app/lib/pref-map-move-in-brain"; // 2026-12-09 作業員E ⑧⑨（PREF_MAP_MOVE_IN・PREF_MAP_AREA_UNREAD 既定 off）
 import { condScopeBrainFirstOn, condScopeMaterialLine, condScopeCallField, condScopeItemsOf, condScopeDisagreeEvidence, type CondScopeItem } from "@/app/lib/cond-scope-brain";
 import { brainCacheOrderOn, withSceneBlock } from "@/app/lib/brain-cache-order";
 import { buildSentProps, buildSentPropsText, sentImageFactsOn, sentPropsFullOn, sentPropsFullMode, SENT_PROPS_FULL_LIMIT, SENT_PROPS_DETAIL_N, sentSheetVacancyOn, attachSheetVacancy, attachBundles, attachEstimates, estimatesFromRecords } from "@/app/lib/sent-props-text";
@@ -2677,7 +2677,7 @@ async function analyzeConversationCore(
   const condText = (condParts.length > 0 ? `\n顧客条件: ${condParts.join(" / ")}${searchModeCondSuffix(pc, typedMessages)}` : "") // 2026-12-08 作業員L 2代目: 検索の形の材料（SEARCH_MODE_BRAIN 既定 off＝空）
     + searchModeCallField(STATIC_BRAIN_SYSTEM.includes(SEARCH_MODE_FIELD))
     + prefMapCondSuffix(pc as Record<string, unknown> | null, typedMessages) // 2026-12-09 作業員C: こだわりの地図（PREF_MAP_BRAIN 既定 off＝空・条件の話の番と地図の無い番だけ） // 2026-12-08 作業員C: 読み込み時の定数（STATIC_BRAIN_SYSTEM）に欄が無く、今の番で on（yuma・pct）の時だけ会話ごとの材料に欄を足す（off・all＝空）
-    + prefMapMoveInCallLine(pc as Record<string, unknown> | null, typedMessages) // 2026-12-09 作業員E ⑧: 地図の move_in を月の幅で（PREF_MAP_MOVE_IN×PREF_MAP_BRAIN 既定 off＝空）
+    + prefMapMoveInCallLine(pc as Record<string, unknown> | null, typedMessages) + prefMapAreaUnreadCallLine(pc as Record<string, unknown> | null, typedMessages) // ⑨ エリアの読めない語の材料（既定 off＝空）・2026-12-09 作業員E ⑧: 地図の move_in を月の幅で（PREF_MAP_MOVE_IN×PREF_MAP_BRAIN 既定 off＝空）
     + condScopeMaterialLine([...typedMessages].reverse()) + condScopeCallField(); // 2026-12-09 作業員E ④: 条件の言い直しの読み（材料・typedMessages は新しい順なので古い順に）と項目の欄（BRAIN_COND_SCOPE_FIRST 既定 off＝空） // 2026-12-08 作業員C: 読み込み時の定数（STATIC_BRAIN_SYSTEM）に欄が無く、今の番で on（yuma・pct）の時だけ会話ごとの材料に欄を足す（off・all＝空）
 
   // 【顧客プロファイル】ai_summary_json（emotion/urgency/style/personality_profile）由来。

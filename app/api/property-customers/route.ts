@@ -240,7 +240,9 @@ export async function GET(req: NextRequest) {
     const outTiers = outTiers0 ? await (await import("@/app/lib/area-second-tier")).withAreaSecondTier(supabase as unknown as SupabaseClient, outTiers0 as unknown as import("@/app/lib/condition-tiers").ConditionTiers) : null;
     // 2026-12-09 作業員D（PREF_MAP_TIERS・PREF_MAP_RELAX_ORDER・既定 off）: こだわりの地図（保存した condition_tiers.pref_map）で第二の段を決め、ゆるめる順を付ける。地図なし・off は今のまま
     const outTiersPref = outTiers ? (await import("@/app/lib/pref-map-tiers")).withPrefMapTiers(outTiers as unknown as import("@/app/lib/condition-tiers").ConditionTiers, storedTiers) : null;
-    if (outTiersPref) (result[0] as Record<string, unknown>).condition_tiers = outTiersPref;
+    // 2026-12-09 作業員E ⑨（PREF_MAP_AREA_UNREAD・既定 off）: エリアの読めない語の「要確認」の行に地図の強さ（地図なし・off は今のまま）
+    const outTiersUnread = outTiersPref ? (await import("@/app/lib/pref-map-area-unread")).withAreaUnreadPrefMap(outTiersPref, storedTiers) : null;
+    if (outTiersUnread) (result[0] as Record<string, unknown>).condition_tiers = outTiersUnread;
     // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形）: ブレインが決めた検索の形（所在地／駅／段分け・根拠・確かさ・要確認）を保存がある時だけ返す
     const searchMode = cst.storedSearchModeOf(storedTiers);
     if (searchMode) (result[0] as Record<string, unknown>).search_mode = searchMode;

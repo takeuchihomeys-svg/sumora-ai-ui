@@ -16,3 +16,15 @@ export function prefMapMoveInCallLine(
   if (!prefMapMoveInOn(env) || !prefMapBrainOn(env)) return "";
   return prefMapAskThisTurn(pc ?? null, messages).ask ? PREF_MAP_MOVE_IN_LINE : "";
 }
+
+// 2026-12-09 作業員E ⑨: エリアの読めない語の材料の1行（PREF_MAP_AREA_UNREAD と PREF_MAP_BRAIN がどちらも on・地図を頼む番だけ・off は空）
+import { areaUnreadMaterialText } from "./pref-map-area-unread";
+export const prefMapAreaUnreadBrainOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PREF_MAP_AREA_UNREAD", env, STAGE_OFF);
+export function prefMapAreaUnreadCallLine(
+  pc: Record<string, unknown> | null | undefined,
+  messages: ReadonlyArray<{ sender: string; text: string | null; created_at?: string | null }> | null | undefined,
+  env?: Env,
+): string {
+  if (!prefMapAreaUnreadBrainOn(env) || !prefMapBrainOn(env) || !pc) return "";
+  return prefMapAskThisTurn(pc, messages).ask ? areaUnreadMaterialText(typeof pc.desired_area === "string" ? pc.desired_area : null) : "";
+}
