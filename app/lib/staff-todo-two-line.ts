@@ -8,6 +8,8 @@
 // テスト: app/lib/__tests__/staff-todo-two-line.test.ts
 
 export function todoTwoLineEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  if (g) return g("TODO_TWO_LINE", env, { kind: "off" }); // 2026-12-08 作業員C（built_off の棚卸し B）: 段階で読む（画面からも読まれる＝switch-stage を import しない口・env の =on は今と同じ）
   return (env.TODO_TWO_LINE ?? "").trim().toLowerCase() === "on";
 }
 
