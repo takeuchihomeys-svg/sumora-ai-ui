@@ -38,7 +38,7 @@ export const GRASP_SOURCES: readonly GraspSource[] = [
   // 2026-11-27 作業員A の案（作業員L が足す・統括役の頼み「葉を受け持ち表に・表は1つ」）: 今日できた部品の印 → どの葉の「使う」か（どれも会話から作る出す側）
   { id: "unanswered", name: "まだ答えていない事（#814・UNANSWERED_ASKS_LINE）", derived: true, marks: ["unanswered", "exchange"], leaves: ["open_promise", "waiting_for", "sent_reaction"] },
   { id: "substate_ctx", name: "細かい状態の前提・出てよい駅（#804・SUBSTATE_CONTEXT・SUBSTATE_MULTI_STATION）", derived: true, marks: ["substate_context", "substate_context_dropped", "substate_multi_station"], leaves: ["substate"] },
-  { id: "time_map", name: "予定表（#808・TIME_MAP_LINE）＋入居の1行（MOVE_IN_LINE）", derived: true, marks: ["time_map", "move_in_line"], leaves: ["timing", "move_in"] },
+  { id: "time_map", name: "予定表（#808・TIME_MAP_LINE）＋入居の1行（MOVE_IN_LINE）＋過ぎた入居の希望（MOVE_IN_PAST_LINE）", derived: true, marks: ["time_map", "move_in_line", "move_in_past_line"], leaves: ["timing", "move_in"] },
   { id: "backplan_next", name: "逆算の書き手・次の石・番ごとの次の一手（#804）", derived: true, marks: ["backplan_to_writer", "backplan_next_stone", "route_next_by_turn"], leaves: ["ahead", "next_move", "timing"] },
   { id: "chain_insight", name: "連鎖の見立て（CHAIN_INSIGHT_LINE）", derived: true, marks: ["chain_insight"], leaves: ["ahead", "next_line"] },
   { id: "aix_split", name: "AIX と返信の境目・辞書・すぐ AIX と信号の下げ（#688・#821）", derived: true, marks: ["aix_boundary", "aix_dictionary", "first_contact_two_stage", "demote_answerable_direct", "demote_date_wish_s3", "ack_pickup_path", "rule6_open_turn"], leaves: ["reply_or_aix"] },

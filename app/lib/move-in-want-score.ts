@@ -9,13 +9,15 @@
 //   - none  → MOVE_IN_ANY「入居時期の縛り無し」。採点に通す（点は 0・保留にしない）（③）
 //   - vague・after（と none のうち「来年」「冬」等）→ MOVE_IN_WANT_VAGUE「入居時期: 幅のある希望（要確認）」。月の幅での読みは次の段（③）
 //   - none のうち上のどれでもない（「21日16時希望」＝内覧の日時が欄に入った物）→ MOVE_IN_WANT_UNREAD（要確認・縛り無しと読まない。入口の直しは②で別に）
-//   スイッチ MOVE_IN_WANT_KINDS_SCORE（env・既定 off＝今のまま札なし・on で札）。
-//   段の表（stagedOn）にしない理由: property-brain.ts は画面（/conditions のクライアント）からも読まれ、switch-stage の node:async_hooks を
-//   ブラウザの束に入れると Turbopack のビルドが落ちる（12/08 tsc-remote で確かめた）。画面の採点にも同じ札を出すため env の on で読む
+//   スイッチ MOVE_IN_WANT_KINDS_SCORE（段で読む・既定 off＝今のまま札なし）。12/08 統括役: 段（yuma→pct→all）で上げられるように、
+//   段はサーバーの口（property-pickups-server の recordPickupBatch・会話の入れ物の中で stagedOn）で読み、judgeProperty には opts.moveInKinds で渡す。
+//   property-brain.ts は画面（/conditions のクライアント）からも読まれ、switch-stage の node:async_hooks をブラウザの束に入れると
+//   Turbopack のビルドが落ちる（12/08 tsc-remote で確かめた）ので、このファイルと property-brain は段の表を import しない。
+//   札が付くのは資料の表（terms）を渡す口だけ＝売上サポの記録（recordPickupBatch）だけ。画面・judge の API は terms を渡さないので変わらない
 import type { MoveInWantKind } from "./move-in-want";
 
-type Env = Record<string, string | undefined>;
-export const moveInWantKindsScoreOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.MOVE_IN_WANT_KINDS_SCORE ?? "").trim().toLowerCase() === "on";
+/** 段の名簿の名前（switch-stage の STAGED_SWITCHES・読むのはサーバーの口だけ） */
+export const MOVE_IN_WANT_KINDS_SCORE = "MOVE_IN_WANT_KINDS_SCORE";
 
 export const MOVE_IN_KIND_LABELS = {
   MOVE_IN_WANT_PAST: "入居時期: 古い希望（要確認・過ぎた時期のまま）",

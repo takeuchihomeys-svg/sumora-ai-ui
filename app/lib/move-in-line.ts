@@ -35,3 +35,22 @@ export function moveInLine(mi: MoveInInput, nowIso: string): string {
   const from = mi.source === "conversation" ? "お客様の会話" : "登録の条件";
   return `【入居の時期と期限】${m}/${d}${mi.label ? `（${mi.label}）` : ""}・あと ${days}日（${from}）・申込の目安は入居の${APPLY_LEAD_DAYS.from}〜${APPLY_LEAD_DAYS.to}日前`;
 }
+
+// 2026-12-08 作業員C（竹内さんの決定 12/08「お客様の条件の欄は全部 AIX ツールの採点・判断に届かせる」・統括役の直しの向き①）:
+//   入居時期の欄が過ぎた時期のまま（「11月上旬」を12月に）の会話は、採点（MOVE_IN_WANT_PAST）にもブレインにも「今の入居の時期が分からない」が届いていなかった
+//   （直近30日の入居時期の抜けの最多・お客様の会話に言い直しが無い）。推測で「すぐ」に読み替えず、事実と聞き直しの候補をブレインの材料の1行に。
+//   moveInFor が会話の言い直し（今日以降の入居の日）を読めた時は出さない（新しい希望がある）。申込以降は呼ぶ側で出さない。
+//   切替: MOVE_IN_PAST_LINE（段で読む・既定 off）・印 move_in_past_line
+import { stagedOn, STAGE_OFF } from "./switch-stage";
+export const moveInPastLineOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("MOVE_IN_PAST_LINE", env, STAGE_OFF);
+/** 過ぎた入居の希望の1行（純関数）。setAtIso＝入居時期を最後に書いた時（条件の履歴→作った日）。過ぎていない・言い直しがある時は空 */
+export function moveInPastLine(i: { registered?: string | null; setAtIso?: string | null; customerMsgs?: ReadonlyArray<{ text: string | null; created_at: string }>; nowIso: string }): string {
+  const raw = String(i.registered ?? "").trim();
+  if (!raw) return "";
+  const w = parseMoveInWant(raw, { registeredAt: i.setAtIso ?? null, today: i.nowIso });
+  if (w.kind !== "past") return "";
+  if (moveInFor({ registered: raw, registeredAt: i.setAtIso ?? null, customerMsgs: i.customerMsgs, nowIso: i.nowIso }).source === "conversation") return "";
+  const jst = new Date(Date.parse(i.nowIso) + 9 * 3600e3);
+  const shown = raw.length > 30 ? `${raw.slice(0, 30)}…` : raw;
+  return `【入居の時期（登録の希望が過ぎている）】登録の条件の入居時期「${shown}」は今日（${jst.getUTCMonth() + 1}/${jst.getUTCDate()}）より前の時期のまま・会話に新しい入居の時期の言い直しは無い（今の入居の時期は分からない＝入居の時期を聞き直す候補・推測で「すぐ」と読まない）`;
+}
