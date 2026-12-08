@@ -4,9 +4,12 @@
 // 決まり:
 //   - 確かな行だけ使う: confidence ≥ STATION_TOKEN_MIN_CONFIDENCE（90）かつ realpro_lines が1つ以上（推測で入った行・言い方の行は使わない）
 //   - 鍵は osaka-geo の正式な駅名（normStation＝別名・会社名の前置き・末尾の駅・ヶ／ケ・旧字・カタカナ⇔ひらがなを寄せる）
-//   - 同じ鍵に行が2つ以上ある時: confidence の高い行 → source が hardcoded → token が正式名と同じ → 字の短い順（例 なんば(80)／難波(100) → 難波）
+//   - 同じ鍵に行が2つ以上ある時: confidence の高い行 → 会社の前置きの無い token → 人が確かめた行（hardcoded・source に「:」の印）→ token が正式名と同じ → 字の短い順（例 なんば(80)／難波(100) → 難波・JR難波／難波 → 難波）
 //   - 表に完全一致の token があれば、鍵より先にそれを使う（確かな行の時だけ）
-import { normStation } from "./osaka-geo";
+import { normStation, PREFIXES } from "./osaka-geo";
+
+/** 会社の前置き（osaka-geo の PREFIXES・「JR難波」「阪神尼崎」） */
+const PREFIX_RE = new RegExp(`^(${PREFIXES.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`);
 
 export const STATION_TOKEN_MIN_CONFIDENCE = 90;
 export type StationMapRow = { token: string; confidence: number | null; source: string | null; realpro_lines?: unknown };
@@ -27,7 +30,12 @@ export function buildStationTokenIndex(rows: readonly StationMapRow[]): StationT
   const better = (a: StationMapRow, b: StationMapRow, key: string) => {
     const ca = Number(a.confidence ?? 0), cb = Number(b.confidence ?? 0);
     if (ca !== cb) return ca > cb;
-    const ha = a.source === "hardcoded", hb = b.source === "hardcoded";
+    // 2026-12-08 午後 作業員D: 会社の前置きの付いた token（JR難波）は前置きの無い token（難波）に負ける。
+    //   前は「hardcoded を採る」だけで、難波の行に印（drift_hold:1208）が付いた途端に「なんば」が JR難波 に寄った（本番の station_map で見つけた）
+    const pa = PREFIX_RE.test(a.token), pb = PREFIX_RE.test(b.token);
+    if (pa !== pb) return !pa;
+    // 人が確かめた行（hardcoded と、印のある行＝source に「:」）を採る
+    const ha = a.source === "hardcoded" || String(a.source ?? "").includes(":"), hb = b.source === "hardcoded" || String(b.source ?? "").includes(":");
     if (ha !== hb) return ha;
     const ea = a.token === key, eb = b.token === key;
     if (ea !== eb) return ea;

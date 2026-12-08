@@ -1,6 +1,6 @@
 // app/lib/__tests__/desired-area-stations.test.ts — desired_area を駅の表（station_map）の token の列挙に（作業員D・2026-12-08）
 import { storeDesiredAreaStations, desiredAreaStationsOf, withAreaOriginalNote, AREA_ORIGINAL_NOTE_HEAD } from "../desired-area-stations";
-import { areaTownPendingWords, AREA_TOWN_PENDING_HEAD } from "../area-town-words";
+import { areaTownPendingWords, AREA_TOWN_PENDING_HEAD, townWordStations, AREA_TOWN_STATIONS } from "../area-town-words";
 import { buildStationTokenIndex, stationTokenOf, stationTokenMerges, type StationMapRow } from "../station-token-index";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
@@ -74,6 +74,32 @@ t("表が無い時は書き換えない", desiredAreaStationsOf(EX, null) === nu
   t("町の語: 二度目は足さない", !s2.changed, s2); }
 t("町の語: 大阪市の堀江・新町・島之内を拾い、天満・阿倍野・新町を含む別の語は拾わない", JSON.stringify(areaTownPendingWords("大阪市の堀江・難波・新町あたり、島之内エリア")) === JSON.stringify(["堀江", "新町", "島之内"]) && areaTownPendingWords("天満・阿倍野・今宮新町").length === 0);
 t("町の語: 通勤型・駅だけの書き方には付けない", storeDesiredAreaStations({ desired_area: EX }, null, idx, ON).kind === "plan" && !storeDesiredAreaStations({ desired_area: "なんば周辺" }, null, idx, ON).changed);
+// 竹内さんの決め（12/08 午後）: 町の語は近くの駅で探す（AREA_TOWN_STATIONS）・「難波」は南海の難波と地下鉄のなんばの両方
+{
+  const townSure = ["西長堀", "桜川", "ドーム前千代崎", "西大橋", "四ツ橋", "阿波座", "本町", "長堀橋", "松屋町", "日本橋", "天神橋筋六丁目", "中崎町", "中津"];
+  const rows2: StationMapRow[] = [...rows.filter((r) => r.token !== "なんば"), ...townSure.filter((x) => !sure.includes(x)).map((token) => ({ token, confidence: 100, source: "hardcoded", realpro_lines: L })), { token: "なんば", confidence: 90, source: "drift_fix:1208", realpro_lines: L }];
+  const idx2 = buildStationTokenIndex(rows2);
+  const ON2 = { DESIRED_AREA_STATIONS_STORE: "on", AREA_TOWN_STATIONS: "on" };
+  const r = storeDesiredAreaStations({ desired_area: "南堀江・新町・桜川・西長堀" }, { other_requests: `2階以上\n${AREA_TOWN_PENDING_HEAD}南堀江・新町` }, idx2, ON2);
+  t("町→駅: 南堀江・新町を近くの駅に・重ならない・元の言い方は先頭・要確認の1行は外す・駅で探す",
+    r.changed && r.updates.desired_area === "桜川・西長堀・西大橋・ドーム前千代崎・四ツ橋・阿波座・本町" && String(r.updates.other_requests) === `${AREA_ORIGINAL_NOTE_HEAD}南堀江・新町・桜川・西長堀\n2階以上` && r.updates.area_mode === "station", r);
+  const again = storeDesiredAreaStations({ desired_area: String(r.updates.desired_area) }, { other_requests: r.updates.other_requests }, idx2, ON2);
+  t("町→駅: 二度処理しない", !again.changed, again);
+  t("町→駅: 「本庄西周辺・天六・中津」は周辺の町も駅に", desiredAreaStationsOf("本庄西周辺・天六・中津", idx2, ON2)?.area === "天神橋筋六丁目・中崎町・中津", desiredAreaStationsOf("本庄西周辺・天六・中津", idx2, ON2));
+  t("町→駅: 区が混ざる時は書かない（要確認のまま）", storeDesiredAreaStations({ desired_area: "西区・新町" }, null, idx2, ON2).kind === "town_pending");
+  t("町→駅: スイッチ off は今までどおり要確認", storeDesiredAreaStations({ desired_area: "南堀江・新町・桜川・西長堀" }, null, idx2, ON).kind === "town_pending");
+  t("町→駅: 表の駅が確かでない（表に無い）時は読めなかった駅に出して落とさない", (() => { const x = desiredAreaStationsOf("江戸堀", idx2, ON2); return !!x && x.stations.includes("阿波座") && x.unread.includes("肥後橋"); })(), desiredAreaStationsOf("江戸堀", idx2, ON2));
+  t("難波: なんばが確かな行なら両方入れる", desiredAreaStationsOf("難波、日本橋", idx2, ON)?.area === "なんば・難波・日本橋" && desiredAreaStationsOf("なんば", idx2, ON)?.area === "なんば・難波", desiredAreaStationsOf("難波、日本橋", idx2, ON));
+  t("難波: なんばが確かでない表では今までどおり難波だけ", desiredAreaStationsOf("なんば、日本橋", buildStationTokenIndex([...rows, { token: "日本橋", confidence: 100, source: "hardcoded", realpro_lines: L }]), ON)?.area === "難波・日本橋");
+}
+t("townWordStations: 大阪市の堀江・本庄西周辺・ミナミ は駅・表に無い語は null・写しを返す", JSON.stringify(townWordStations("大阪市の堀江")) === JSON.stringify(AREA_TOWN_STATIONS["堀江"].stations) && townWordStations("本庄西周辺")?.[0] === "天神橋筋六丁目" && townWordStations("ミナミ")?.includes("なんば") === true && townWordStations("池田市渋谷") === null && townWordStations("") === null && (() => { const a = townWordStations("堀江")!; a.push("x"); return !AREA_TOWN_STATIONS["堀江"].stations.includes("x"); })());
+t("AREA_TOWN_STATIONS: どの町も2〜5駅・根拠あり", Object.values(AREA_TOWN_STATIONS).every((v) => v.stations.length >= 2 && v.stations.length <= 5 && v.why.length > 0));
+{ // 12/08 午後: 難波・淡路に印（drift_hold／drift_fix）が付いた途端に「なんば」が JR難波・「淡路」が JR淡路 に寄った → 会社の前置きの無い token を先に
+  const r3: StationMapRow[] = [{ token: "難波", confidence: 100, source: "drift_hold:1208", realpro_lines: L }, { token: "JR難波", confidence: 100, source: "hardcoded", realpro_lines: L }, { token: "なんば", confidence: 80, source: "resolve-area-nl", realpro_lines: L },
+    { token: "淡路", confidence: 100, source: "drift_fix:1208", realpro_lines: L }, { token: "JR淡路", confidence: 100, source: "hardcoded", realpro_lines: L }];
+  const i3 = buildStationTokenIndex(r3);
+  t("寄せ: 印の付いた難波・淡路は JR難波・JR淡路 に負けない", stationTokenOf("なんば", i3) === "難波" && stationTokenOf("淡路", i3) === "淡路" && stationTokenOf("JR難波", i3) === "JR難波", [stationTokenOf("なんば", i3), stationTokenOf("淡路", i3)]);
+}
 t("スイッチ off は何もしない", !storeDesiredAreaStations({ desired_area: EX }, null, idx, {}).changed);
 t("desired_area が無い updates は何もしない", !storeDesiredAreaStations({ rent_max: 1 }, null, idx, ON).changed);
 

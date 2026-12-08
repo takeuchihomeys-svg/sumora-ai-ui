@@ -60,6 +60,12 @@
   - 案（scripts/data/station-map-seed-drift-1208.sql・.plan.json・まだ当てていない）: 11駅は DB をコードの値に直す（drift_fix:1208）・6駅は値を変えず印だけ（drift_hold:1208・竹内さんの決め待ち）。
   - seed-maps の守り（`app/lib/station-map-seed-guard.ts`・既定で守る・止める SEED_MAPS_KEEP_MARKS=off）: 印のある行（source に「:」・not_station）は書かない。コードの表が DB の路線を減らす行も書かない。空の欄で DB の値を消さない。
   - seed-maps の LINE_STATION_ORDER に京阪交野線を足した（無いと「表に無い路線を消す」で DB から消えていた）。
+- 竹内さんの決め（12/08 午後）:
+  - 町の語と「〇〇周辺」は近くの駅で探す。町→駅の表は app/lib/area-town-words.ts の AREA_TOWN_STATIONS（根拠は scripts/area-town-stations-1208.ts＝実際の物件の最寄り駅・検索で押した駅・地図の近さ）。口は townWordStations(word)（C の通勤の欄も使う）。スイッチ AREA_TOWN_STATIONS（段・既定 off・竹内さんに表を見せてから yuma）。
+  - お客様の「難波」は南海の難波と地下鉄のなんばの両方（desired-area-stations の STATION_TOGETHER・なんばの行を確かな行に上げる SQL は station-map-seed-drift-1208.sql）。
+  - 桜井・橋本は別の駅（今の大阪側の行のまま）・塚口は沿線の指定が無ければ両方・REINS はしばらく使わない。
+  - 見つけた本番の誤り: 難波・淡路に印が付いた途端、「なんば」が JR難波・「淡路」が JR淡路 に寄った（寄せ方が hardcoded だけを採っていた）。会社の前置きの無い token を先に採るよう直した（station-token-index.ts）。
+  - 監査 scripts/audit-desired-area-towns-1208.ts（全件・前後・黙って落ちる駅 0・二度処理 0）。駅＋周辺の案は scripts/area-station-around-1208.ts（まだ入れない）。
 - 1人の書き戻しは `scripts/desired-area-stations-backfill.ts --dry|--write`（f216afb9 だけ・本番に出た後に統括役が回す）。
 - 試験は `app/lib/__tests__/desired-area-stations.test.ts`（作り物の駅の表で22項目）。
 - 残り:
