@@ -47,6 +47,19 @@ export async function applyPrefMapWriteArbiter(
         tag: "condition:pref-map-arbiter:skip", convId: args.convId ?? null, customerId: args.customerId, writer: args.writer,
         fields: r.skipped.map((s) => ({ field: s.field, reason: s.reason, proposed: String(args.updates[s.field] ?? "").slice(0, 40) })),
       }));
+      // 2026-12-09 作業員C（統括役の決め・DDL なし）: 止めた欄を見張りの番（line_watch_turns.materials.brain.arbiter_skip_<書き手>）に印＝
+      //   止めた欄は property_condition_history に残らないので、見張りの台本（scripts/watch-pref-map-a.ts）が会話と時刻で数える所。
+      //   開いている番（お客様の通の後・こちらの送信の前）が無い時は印が付かない（7日の自動の書き込みの 88% に番がある・台本が数え漏れの割合も出す）。
+      //   値は条件の語を40字まで（名前・連絡先の欄は条件に無い）。書き手ごとの鍵（同じ番で上書きしない）
+      if (args.convId) {
+        try {
+          const { noteWatchMaterials } = await import("./line-watch-materials-server");
+          noteWatchMaterials(args.convId, "brain", `arbiter_skip_${args.writer}`, {
+            switch: "PREF_MAP_WRITE_ARBITER", customerId: args.customerId, writer: args.writer, messageId: args.messageId ?? null,
+            fields: r.skipped.slice(0, 8).map((s) => ({ field: s.field, reason: s.reason.slice(0, 80), current: String(args.current?.[s.field] ?? "").slice(0, 40), proposed: String(args.updates[s.field] ?? "").slice(0, 40) })),
+          });
+        } catch { /* 印の失敗で本処理を止めない */ }
+      }
     }
     return r.updates;
   } catch (e) {
