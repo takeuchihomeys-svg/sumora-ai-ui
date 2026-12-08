@@ -6,7 +6,7 @@
 // ・このカードは messages に入れない（React の表示だけ）＝LINE 送信・下書き・ブレインの材料に混ざらない
 // ・押す → AIXツール（/conditions?pickup=…&batch=…）を別タブで開き、その回へ移る。同時に既読（seen_at）を入れる＝確認済み
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { cardsBetween, cardHeadline, confirmLabel, pickupReviewHref, type NewArrivalCard } from "@/app/lib/new-arrival-card";
+import { cardsBetween, cardHeadline, cardSendActions, confirmLabel, pickupReviewHref, type CardSendAction, type NewArrivalCard } from "@/app/lib/new-arrival-card";
 import { LIST_CHIP, LIST_CHIP_TONE } from "@/app/lib/list-row-chip";
 
 const AUTH = { Authorization: `Bearer ${process.env.NEXT_PUBLIC_INTERNAL_API_SECRET ?? ""}` };
@@ -16,7 +16,9 @@ function fmt(iso: string): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-export type NewArrivalTalk = { cards: NewArrivalCard[]; focus: string | null; reload: () => void };
+export type NewArrivalTalk = { cards: NewArrivalCard[]; focus: string | null; reload: () => void;
+  /** 2026-12-08 竹内さん: カードの送るボタン → 今の AIX の送る画面（page.tsx の売上サポの handoff と同じ流れ）をその物件を入れて開く。無ければボタンを出さない */
+  onSend?: (action: CardSendAction, batchKey: string) => void };
 
 /** 開いている会話の新着物件カード（60秒ごと・画面に戻った時に取り直す＝AIXツールで開いた・送った印が付く） */
 export function useNewArrivalCards(conversationId: string | null | undefined): NewArrivalTalk {
@@ -126,6 +128,24 @@ function OpenAixButton({ onClick, disabled }: { onClick: () => void; disabled: b
   );
 }
 
+/** 「AIXツールで開く ↗」と送るボタン（右の空いている所・1件＝物件オススメ／複数＝物件ピックアップと物件オススメ）。押しても送らない＝AIX の送る画面を開くだけ */
+function CardButtons({ card, talk, go }: { card: NewArrivalCard; talk: NewArrivalTalk; go: () => void }) {
+  const acts = talk.onSend ? cardSendActions(card.sendIds, card.recommend?.id ?? null) : [];
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <OpenAixButton onClick={go} disabled={!talk.focus} />
+      {acts.map((a) => (
+        <button key={a.aix} type="button"
+          onClick={(e) => { e.stopPropagation(); talk.onSend?.(a, card.key); }}
+          title={a.aix === "property_send" ? `通す ${a.ids.length}件を AIX【物件ピックアップした】に入れて開く（送るのはスタッフ）` : "推す1件を AIX【物件オススメ】に入れて開く（送るのはスタッフ）"}
+          className="mt-1 inline-flex min-h-[32px] items-center rounded-full bg-[#1565C0] px-3 text-[11px] font-bold text-white active:bg-[#0d47a1]">
+          {a.label}{a.aix === "property_send" ? `（${a.ids.length}件）` : ""}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function OneCard({ card, talk }: { card: NewArrivalCard; talk: NewArrivalTalk }) {
   const [open, setOpen] = useState(false);
   const [zoom, setZoom] = useState(false);
@@ -167,7 +187,7 @@ function OneCard({ card, talk }: { card: NewArrivalCard; talk: NewArrivalTalk })
               <div className="text-[9px] font-bold text-[#e65100]">🏠 物件オススメ</div>
               <div className="break-words text-[12px] font-bold text-[#263238]">{card.recommend.name}{card.recommend.room_no ? ` ${card.recommend.room_no}` : ""}</div>
               {/* 2026-10-07 竹内（Ryoichi kiritsuke）: 物件名の下の空いている所に「AIXツールで開く」（▼を開かなくても押せる） */}
-              <OpenAixButton onClick={go} disabled={!talk.focus} />
+              <CardButtons card={card} talk={talk} go={go} />
             </div>
           </div>
         )}
@@ -193,7 +213,7 @@ function OneCard({ card, talk }: { card: NewArrivalCard; talk: NewArrivalTalk })
           <div className="mt-1 text-[10px] font-bold text-[#c62828]">⚠ {card.target.label}に 送れる通す {card.target.pass}件・あと {card.target.short}件{card.target.deal ? `（商談中・審査中の通す ${card.target.deal}件は送れないので数えない）` : ""}</div>
         )}
         {/* 物件オススメの無い回（物件ピックアップ）は物件名が無いので、札の下に同じボタン */}
-        {!card.recommend && <OpenAixButton onClick={go} disabled={!talk.focus} />}
+        {!card.recommend && <CardButtons card={card} talk={talk} go={go} />}
         <div className="mt-0.5 text-[9px] text-[#90a4ae]">🔒 スタッフだけの表示（お客様には届きません）</div>
         {open && (
           <div className="mt-1.5 space-y-1">

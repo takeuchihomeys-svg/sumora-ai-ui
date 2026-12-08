@@ -89,6 +89,7 @@ import { registerSW, requestNotifPermission, showNotif, subscribePush } from "./
 import { retryFetch, retryFetchResponse } from "./lib/retry-fetch";
 import { effectiveRpUpdateDays } from "./lib/rp-update-days";
 import { parsePickupAixHandoff, planPickupMarkSent, handoffAccountMismatch, type PickupAixType } from "./lib/pickup-aix-handoff";
+import type { CardSendAction } from "./lib/new-arrival-card";
 // 2026-10-01 竹内「見積書きかれたら LINE のところに見積書のがでて押したら見積書のツールのところに連携」
 import { buildEstimateHref, parseEstimateReturn, wantsLowInitialCostText } from "./lib/estimate-handoff";
 import { imageUrlsInRankOrder } from "./lib/sent-image-order";
@@ -7139,6 +7140,21 @@ export default function Home() {
     // 2026-09-24 反証: 別の会話に移ったら handoff を捨てる（別のお客様で送った AIX の画像を売上サポの物件に結ばない）
     if (h && h.done && selectedConversation?.id !== h.conv) { pickupHandoffRef.current = null; return; }
     if (!h || h.done || selectedConversation?.id !== h.conv) return;
+    runPickupHandoff(h);
+  }, [selectedConversation?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 2026-12-08 竹内さん「新着物件のカードから送る」: カードの送るボタン → 売上サポの handoff と同じ流れ（物件の資料を入れて AIX の送る画面を開く・
+  //   送った後の送った印も同じ）。新しい送り方は作らない。送るのは必ずスタッフ（開くだけ）
+  const startCardHandoff = (action: CardSendAction, batchKey: string) => {
+    const conv = selectedConversation?.id;
+    if (!conv || action.ids.length === 0) return;
+    const h = { conv, ids: action.ids.join(","), batch: batchKey, aix: action.aix as PickupAixType, acct: null, done: false };
+    pickupHandoffRef.current = h;
+    runPickupHandoff(h);
+  };
+  const nacTalkSend = { ...nacTalk, onSend: startCardHandoff };
+
+  function runPickupHandoff(h: NonNullable<typeof pickupHandoffRef.current>) {
     h.done = true;
     // 2026-10-20 竹内さん（P1 f9d261d4・アカウントの取り違え）: AIX ツールが決めた会話のアカウントと開いた会話のアカウントが違えば、AIX をセットしない
     {
@@ -7207,7 +7223,7 @@ export default function Home() {
         try { window.history.replaceState(null, "", `/?conv=${encodeURIComponent(h.conv)}`); } catch { /* 無視 */ }
       }
     })();
-  }, [selectedConversation?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
   // 2026-10-01 竹内「見積書きかれたら…見積書のツールのところに連携」: 見積書作成（/estimate?conv=…）で作った見積書の画像を持って戻る
   //   /?conv=<会話>&est_img=<Blob の URL>&est_aix=estimate_sheet|property_recommendation → 会話が開いたら AIX にセットして開く（送るのはスタッフ）
@@ -8990,7 +9006,7 @@ export default function Home() {
                     ? new Date(message.rawCreatedAt).toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric" })
                     : "";
                   // 新着物件カード（スタッフだけ）を時系列の位置に・日付の区切り込みで先に入れる（2026-09-27）
-                  const nac = newArrivalElems(nacTalk, idx > 0 ? displayMessages[idx - 1].rawCreatedAt : null, message.rawCreatedAt, lastDate, `nac-${idx}`);
+                  const nac = newArrivalElems(nacTalkSend, idx > 0 ? displayMessages[idx - 1].rawCreatedAt : null, message.rawCreatedAt, lastDate, `nac-${idx}`);
                   lastDate = nac.lastDate;
                   const showDate = msgDate && msgDate !== lastDate;
                   if (showDate) lastDate = msgDate;
@@ -9207,7 +9223,7 @@ export default function Home() {
                       </div>
                     </div>
                   );
-                  if (idx === displayMessages.length - 1) elems.push(...newArrivalElems(nacTalk, message.rawCreatedAt, null, lastDate, "nac-tail").elems);
+                  if (idx === displayMessages.length - 1) elems.push(...newArrivalElems(nacTalkSend, message.rawCreatedAt, null, lastDate, "nac-tail").elems);
                   return elems;
                 });
               })()}
