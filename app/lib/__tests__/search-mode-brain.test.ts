@@ -1,7 +1,7 @@
 // search-mode-brain の試験（off は何も変えない・on の材料の1行・受け取りと保存＝偽の DB）
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns, recordBrainSearchMode } from "../search-mode-brain";
+import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns, recordBrainSearchMode, searchModeCustomerMsgs } from "../search-mode-brain";
 
 const OFF = {}, ON = { SEARCH_MODE_BRAIN: "on" };
 const pc = { desired_area: "西区・港区", town_names: null, condition_tiers: null };
@@ -63,5 +63,15 @@ function fakeDb(row: Record<string, unknown>) {
   assert.ok(src.includes("${searchModeSchemaField()}}"));
   assert.ok(src.includes("search_mode_brain: searchModeRawOf(parsed),"));
   assert.ok(src.includes('created_at" + searchModeExtraColumns())'));
+  // 2026-12-09: 読みの行が on の時は頭20件＋直近20件（off は頭20件のまま）
+  {
+    const ms = Array.from({ length: 50 }, (_, i) => ({ sender: i % 2 ? "staff" : "customer", text: `m${i}` }));
+    const cust = ms.filter((m) => m.sender === "customer");
+    assert.deepEqual(searchModeCustomerMsgs(ms, false).map((m) => m.text), cust.slice(0, 20).map((m) => m.text));
+    assert.equal(searchModeCustomerMsgs(ms, true).length, 25, "25件は全部（40件以下）");
+    const many = Array.from({ length: 60 }, (_, i) => ({ sender: "customer", text: `c${i}` }));
+    const ht = searchModeCustomerMsgs(many, true).map((m) => m.text);
+    assert.equal(ht.length, 40); assert.equal(ht[0], "c0"); assert.equal(ht[39], "c59"); assert.ok(!ht.includes("c30"));
+  }
   console.log("search-mode-brain: ok");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -92,4 +92,19 @@ assert.equal(searchModeMatchesStaff({ place: "station", needs_check: false }, "a
 assert.equal(searchModeCueLeafKey("town"), "condition:match/field=search_mode/stage=words/cue=town");
 assert.ok(CONDITION_FIELDS.some((f) => f.name === "search_mode"));
 
+// 2026-12-09 区切りの書き損じ（/s）: 「s」で切らず、空白で切る
+{
+  const m = readSearchModeMaterial({ desired_area: "Osaka西区 浪速区" });
+  assert.ok(!m.unknown_tokens.some((t) => t === "O" || t === "aka西区"), "s で切らない");
+  assert.ok(m.cues.some((c) => c.text === "浪速区"), "空白で切る");
+}
+
+// 2026-12-09 B: 駅近は検索の形の票に入れない
+{
+  const m = readSearchModeMaterial({ desired_area: "浪速区", messages: [{ ref: "x", text: "駅徒歩10分以内がいいです" }] });
+  assert.equal(m.vote.station, 0);
+  assert.equal(m.place, "location");
+  assert.ok(m.cues.some((c) => c.kind === "walk_from_station"), "手掛かりとしては並べる");
+}
+
 console.log("search-mode: ok");

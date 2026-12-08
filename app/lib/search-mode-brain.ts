@@ -10,9 +10,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { readSearchModeMaterial, searchModeMaterialLine, acceptBrainSearchMode, type SearchModeDecision } from "./search-mode";
+import { readAreaWording, areaReadingLine, areaReadingMismatch } from "./search-mode-area-reading";
 
 type Env = Record<string, string | undefined>;
 export const searchModeBrainOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("SEARCH_MODE_BRAIN", env, STAGE_OFF);
+/** 2026-12-09 作業員L 2代目（竹内さん「駅の人か地域の人かをちゃんと把握・ブレインと連携」）: 希望エリアの言葉の読みの1行を材料に足す（既定 off） */
+export const searchModeAreaReadingOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => searchModeBrainOn(env) && stagedOn("SEARCH_MODE_AREA_READING", env, STAGE_OFF);
 
 type PcLike = { desired_area?: string | null; town_names?: string[] | null; condition_tiers?: unknown } | null | undefined;
 type MsgLike = { sender: string; text: string | null; created_at: string };
@@ -30,11 +33,26 @@ export function searchModeExtraColumns(env?: Env): string {
 /** ① 顧客条件の行の後ろに足す材料（off・条件が無い時は空） */
 export function searchModeCondSuffix(pc: PcLike, messages: ReadonlyArray<MsgLike> | null | undefined, env?: Env): string {
   if (!searchModeBrainOn(env) || !pc) return "";
-  const msgs = (messages ?? []).filter((m) => m.sender === "customer" && m.text).slice(0, 20)
+  return searchModeMaterialText(pc, messages, searchModeAreaReadingOn(env));
+}
+
+/** 材料の文そのもの（スイッチを見ない・本番の searchModeCondSuffix と補充が同じ文を作る）。
+ *  2026-12-09 作業員L2: 補充（入れ物の外）で stagedOn を読むと、表が読めた後は表の段（pct 等）が env の on より先に効き、材料が黙って空になった（12/09 1時の流し直しで発覚） */
+/** 材料に使う顧客の発言。今まで（読みの行 off）は頭20件。読みの行が on の時は頭20件＋直近20件（重なりは1つ）。
+ *  2026-12-09 統括役の決め: 条件は会話の途中で変わる（20461abf は頭20件の外で「難波付近で」と言い直していた＝材料が届いていない形） */
+export function searchModeCustomerMsgs<T extends { sender: string; text: string | null }>(messages: ReadonlyArray<T> | null | undefined, headAndTail: boolean): T[] {
+  const cust = (messages ?? []).filter((m) => m.sender === "customer" && m.text);
+  if (!headAndTail || cust.length <= 40) return headAndTail ? cust : cust.slice(0, 20);
+  return [...cust.slice(0, 20), ...cust.slice(-20)];
+}
+
+export function searchModeMaterialText(pc: NonNullable<PcLike>, messages: ReadonlyArray<MsgLike> | null | undefined, withReading: boolean): string {
+  const msgs = searchModeCustomerMsgs(messages, withReading)
     .map((m) => ({ ref: (m.created_at ?? "").slice(5, 16).replace("T", " "), text: m.text as string }));
   const m = readSearchModeMaterial({ desired_area: pc.desired_area, town_names: pc.town_names, messages: msgs, tiers_count: tiersCountOf(pc.condition_tiers) });
-  if (m.cues.length === 0 && !pc.desired_area) return "";
-  return ` / ${searchModeMaterialLine(m)}`;
+  const reading = withReading ? areaReadingLine(readAreaWording(pc.desired_area, msgs.map((x) => x.text))) : "";
+  if (m.cues.length === 0 && !pc.desired_area && !reading) return "";
+  return ` / ${searchModeMaterialLine(m)}${reading ? ` / ${reading}` : ""}`;
 }
 
 export const SEARCH_MODE_FIELD = `"search_mode": "検索の形（竹内さん 12/08）。お客様が所在地（区・町）で探す人か・駅で探す人か・第一希望→第二希望と分けて探す人かを、会話と条件から決める。1回の検索は所在地か駅のどちらか一方。顧客条件の行の『検索の形の材料』は手掛かりの読みで、決めるのはあなた。形: {\\"mode\\": \\"location|station|tiered\\", \\"place\\": \\"location|station|null（tiered の時に第一希望を所在地と駅のどちらで探すか）\\", \\"basis\\": [{\\"kind\\": \\"quote|field\\", \\"text\\": \\"お客様の言葉そのまま、または欄の値（40字以内）\\", \\"ref\\": \\"発言の日時（MM-DD HH:mm）か欄の名前\\"}], \\"certainty\\": \\"high|low\\"}。根拠を1つ以上書く。竹内さんの決定（12/08）: 町の語（堀江・新町・ミナミ 等）と『〇〇周辺』は所在地ではなく近くの駅で探す（station）。市の名前（大阪市・八尾市 等）と『大阪市内』は所在地で探す（大阪市内＝大阪市の全区・竹内さん 12/08 夕方）。ただし会話の流れで駅が分かる時は駅（station）。区と駅が混ざる・『〇〇から車で30分』のような距離の言い方・目印だけの時も certainty を low にする（推測で埋めない）。希望エリアの話が会話にも条件にも無ければ null"`;
@@ -59,6 +77,19 @@ export function searchModeRawOf(parsed: unknown, env?: Env): unknown {
   return v && typeof v === "object" ? v : undefined;
 }
 
+/** 受け取り（本番と補充で同じ）: ブレインの欄→保存する形。texts（顧客の発言）がある時は読みと食い違いも残す（記録だけ・答えは変えない） */
+export function searchModeStored(raw: unknown, r: PcLike, texts: ReadonlyArray<string> | null, conversationId: string | null | undefined, at = new Date().toISOString()) {
+  const material = r ? readSearchModeMaterial({ desired_area: r.desired_area, town_names: r.town_names, tiers_count: tiersCountOf(r.condition_tiers) }) : null;
+  const d = acceptBrainSearchMode(raw, material);
+  if (!d) return null;
+  const reading = texts ? readAreaWording(r?.desired_area, texts) : null;
+  const mismatch = reading ? areaReadingMismatch(reading, d) : null;
+  return {
+    ...d, at, conv: (conversationId ?? "").slice(0, 8), material: material ? { candidate: material.candidate, certainty: material.certainty } : null,
+    ...(reading ? { area_reading: reading.kind, ...(reading.restate ? { area_restate: reading.restate } : {}), ...(mismatch ? { area_mismatch: mismatch } : {}) } : {}),
+  };
+}
+
 /** ③ 受け取って保存（meta.search_mode_brain → condition_tiers.search_mode）。返り値は記録用 */
 export async function recordBrainSearchMode(
   db: SupabaseClient, meta: Record<string, unknown>, propertyCustomerId: string | null | undefined, conversationId: string | null | undefined, env?: Env,
@@ -70,10 +101,20 @@ export async function recordBrainSearchMode(
   if (!raw || !propertyCustomerId) return { saved: false, why: raw ? "物件出しの客が無い" : "ブレインの出力なし" };
   const { data: row } = await db.from("property_customers").select("desired_area,town_names,condition_tiers").eq("id", propertyCustomerId).maybeSingle();
   const r = (row ?? null) as PcLike;
-  const material = r ? readSearchModeMaterial({ desired_area: r.desired_area, town_names: r.town_names, tiers_count: tiersCountOf(r.condition_tiers) }) : null;
-  const d = acceptBrainSearchMode(raw, material);
-  if (!d) return { saved: false, why: "形が違う" };
-  const stored = { ...d, at: new Date().toISOString(), conv: (conversationId ?? "").slice(0, 8), material: material ? { candidate: material.candidate, certainty: material.certainty } : null };
+  // 言い直しは材料の1行と同じ発言（顧客の頭20件）で読む（読みの行が on の時だけ・食い違いの記録に使う）
+  let texts: string[] | null = null;
+  if (searchModeAreaReadingOn(env) && conversationId) {
+    meta.material_marks = { ...((meta.material_marks as Record<string, number> | undefined) ?? {}), search_mode_area_reading: 1 };
+    // 頭20件＋直近20件（材料の1行と同じ発言・重なりは id で1つに）
+    const q = () => db.from("messages").select("id, text").eq("conversation_id", conversationId).eq("sender", "customer");
+    const [{ data: head }, { data: tail }] = await Promise.all([q().order("created_at", { ascending: true }).limit(20), q().order("created_at", { ascending: false }).limit(20)]);
+    const seen = new Set<string>();
+    texts = [...((head ?? []) as Array<{ id: string; text: string | null }>), ...(((tail ?? []) as Array<{ id: string; text: string | null }>).reverse())]
+      .filter((x) => !seen.has(x.id) && !!seen.add(x.id)).map((x) => x.text ?? "");
+  }
+  const stored = searchModeStored(raw, r, texts, conversationId);
+  if (!stored) return { saved: false, why: "形が違う" };
+  const d = stored as SearchModeDecision;
   const prev = (r?.condition_tiers && typeof r.condition_tiers === "object" ? r.condition_tiers : {}) as Record<string, unknown>;
   const prevSm = (prev.search_mode ?? {}) as Record<string, unknown>;
   const same = JSON.stringify({ ...prevSm, at: "" }) === JSON.stringify({ ...stored, at: "" });
