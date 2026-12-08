@@ -15,7 +15,11 @@ const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.sp
 const apply = process.argv.includes("--apply");
 // 決めて寄せる組（題も action_type も違うが中身が同じ）。2026-12-09 統括役の決め: 31862707（電話・内覧・管理会社の結果を1タップで残す・offline_result_record）を代表に
 //   b159c172（電話・内覧の結果をお礼の1通の所で1タップ保存・phone_call）を寄せる（action_type が違うので要点の語の決まりでは寄らない）
-const MANUAL_MERGES: ManualMerge[] = [{ rep8: "31862707", dup8: "b159c172", why: "電話・内覧の結果を1タップで残す同じ中身（統括役の決め 12/09）" }];
+// 2026-12-09 統括役の決め（2つ目）: 447a9c0f（物件確認結果に募集状況・条件注記欄を追加）を代表に 55715a38（募集状況ピッカー）を寄せ、その中身を代表の説明に足す
+const MANUAL_MERGES: ManualMerge[] = [
+  { rep8: "31862707", dup8: "b159c172", why: "電話・内覧の結果を1タップで残す同じ中身（統括役の決め 12/09）" },
+  { rep8: "447a9c0f", dup8: "55715a38", why: "【物件確認した】に募集状況の書き込み欄を足す同じ案（統括役の決め 12/09）", addToDescription: "（寄せた 55715a38「募集状況ピッカー」の中身）申込順位（例: 3番手でのお申込みが可能）・割引の可否（例: ギガ割が適用できない）・飼育条件も選んで入れられるようにする。" },
+];
 const jstHour = () => Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hour12: false }).format(new Date())) % 24;
 
 (async () => {
@@ -59,8 +63,9 @@ const jstHour = () => Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/
   if (!apply) { console.log("\n（書いていない・--apply --out=<json> で重複の寄せだけ書く）"); return; }
   const out: Array<Record<string, unknown>> = [];
   for (const m of merges) {
-    const rec: Record<string, unknown> = { rep: m.rep.id, rep_before: { evidence_count: m.rep.evidence_count }, rep_after: { evidence_count: m.evidenceAfter }, dups: [] as unknown[] };
-    let q = sb.from("aix_feature_suggestions").update({ evidence_count: m.evidenceAfter, updated_at: new Date().toISOString() }).eq("id", m.rep.id).eq("status", "pending");
+    const descChange = m.descriptionAfter !== undefined && m.descriptionAfter !== (m.rep.description ?? "");
+    const rec: Record<string, unknown> = { rep: m.rep.id, rep_before: { evidence_count: m.rep.evidence_count, ...(descChange ? { description: m.rep.description } : {}) }, rep_after: { evidence_count: m.evidenceAfter, ...(descChange ? { description: m.descriptionAfter } : {}) }, dups: [] as unknown[] };
+    let q = sb.from("aix_feature_suggestions").update({ evidence_count: m.evidenceAfter, ...(descChange ? { description: m.descriptionAfter } : {}), updated_at: new Date().toISOString() }).eq("id", m.rep.id).eq("status", "pending");
     q = m.rep.evidence_count == null ? q.is("evidence_count", null) : q.eq("evidence_count", m.rep.evidence_count);
     const { data: up, error } = await q.select("id");
     rec.rep_written = !error && (up ?? []).length === 1;
