@@ -213,3 +213,83 @@ export function missWeakestMorningLine(rows: ReadonlyArray<{ day: string; metric
   }
   return { line: `- 物件検索の外れ（${day}・一番弱い所）: ${parts.join("・") || "—"}（作業員L2・台帳 #474・pro_search_miss）`, fixes };
 }
+
+// ─── 統括Pro の材料（台帳 #474 の案3・PRO_SEARCH_MISS_CAUSE・既定 off）─────────────────────────
+/** 一番弱い外れ（型×項目×サイト）。quality_daily の pro_search_miss_weakest:<site> の detail.cells[0] から */
+export type MissWeakest = { day: string; site: string; kind: MissKind; item: string; n: number; judged: number | null };
+export const MISS_EVIDENCE_LABEL = "物件検索の外れ（一番弱い所）";
+
+/** quality_daily の行から、最新の日の一番弱い外れ（site を先に・無ければ all）。回数 0 や形の違う行は null */
+export function weakestFromQdRows(rows: ReadonlyArray<{ day: string; metric: string; value: number | string | null; n?: number | null; detail?: unknown }>, site = "all"): MissWeakest | null {
+  const ws = rows.filter((r) => r.metric.startsWith("pro_search_miss_weakest:"));
+  const day = [...new Set(ws.map((r) => r.day))].sort().pop();
+  if (!day) return null;
+  const r = ws.find((x) => x.day === day && x.metric === `pro_search_miss_weakest:${site}`) ?? ws.find((x) => x.day === day && x.metric === "pro_search_miss_weakest:all");
+  const c = ((r?.detail as { cells?: Array<{ kind?: string; item?: string; n?: number }> } | null)?.cells ?? [])[0];
+  if (!r || !c || !MISS_KINDS.includes(c.kind as MissKind) || !(Number(c.n) > 0)) return null;
+  return { day, site: r.metric.split(":")[1] ?? site, kind: c.kind as MissKind, item: String(c.item ?? "other"), n: Number(c.n), judged: r.n == null ? null : Number(r.n) };
+}
+
+/** 統括Pro の根拠の1行（決まった形＝凍結した問題集の再生でも読み直せる） */
+export function missEvidenceRow(w: MissWeakest): { label: string; value: string; guessed: boolean } {
+  const ja = `${MISS_KIND_JA[w.kind]}${w.item === "other" ? "" : `（${PREF_KEY_JA[w.item as PrefKey] ?? w.item}）`}`;
+  return { label: MISS_EVIDENCE_LABEL, value: `型=${w.kind} 項目=${w.item} サイト=${w.site} 回=${w.n} 判定=${w.judged ?? "?"} 日=${w.day}｜${ja} ${w.n}回／判定${w.judged ?? "?"}回`, guessed: false };
+}
+
+/** 根拠の行から読み直す（無い・形が違えば null） */
+export function parseMissEvidence(ev: ReadonlyArray<{ label?: string; value?: string }>): MissWeakest | null {
+  const row = ev.find((e) => e.label === MISS_EVIDENCE_LABEL);
+  const m = String(row?.value ?? "").match(/型=(\S+) 項目=(\S+) サイト=(\S+) 回=(\d+) 判定=(\d+|\?) 日=(\d{4}-\d{2}-\d{2})/);
+  if (!m || !MISS_KINDS.includes(m[1] as MissKind)) return null;
+  return { kind: m[1] as MissKind, item: m[2], site: m[3], n: Number(m[4]), judged: m[5] === "?" ? null : Number(m[5]), day: m[6] };
+}
+
+// ─── 段A の凍結問題の候補（台帳 #474 の案4）─────────────────────────
+/** 一番弱い外れ（型×項目）に当たった回。site が all でなければそのサイトだけ */
+export function runsHittingWeakest(
+  runs: ReadonlyArray<MissRun & { id?: number | string | null }>,
+  customers: ReadonlyMap<string, { condition_tiers?: unknown }>,
+  w: Pick<MissWeakest, "kind" | "item" | "site">,
+): Array<{ id: number | string | null; run_id: string; site: string; created_at: string; kind: MissKind; item: string }> {
+  const out: Array<{ id: number | string | null; run_id: string; site: string; created_at: string; kind: MissKind; item: string }> = [];
+  for (const r of runs) {
+    if (w.site !== "all" && String(r.site ?? "") !== w.site) continue;
+    const map = r.property_customer_id ? readPrefMap(customers.get(r.property_customer_id) ?? null) : null;
+    const m = missOfRun(r, map);
+    if (m.misses.some((x) => x.kind === w.kind && x.item === w.item)) {
+      out.push({ id: r.id ?? null, run_id: String(r.run_id), site: String(r.site ?? "?"), created_at: r.created_at, kind: w.kind, item: w.item });
+    }
+  }
+  return out;
+}
+
+/** 段A（scripts/search-pro-exam/truth.json）に足す候補の形。log_id は一番弱い外れの行を根拠に持つ統括Pro の行（無ければ null＝PRO_SEARCH_MISS_CAUSE の後を待つ） */
+export type MissExamCandidate = {
+  id: string;
+  log_id: number | null;
+  source: string;
+  note: string;
+  atoms_all: string[];
+  search_audit_ids: Array<number | string | null>;
+  runs: string[];
+};
+
+export function missExamCandidate(
+  w: MissWeakest,
+  hits: ReadonlyArray<{ id: number | string | null; run_id: string }>,
+  proLogs: ReadonlyArray<{ id: number; evidence?: ReadonlyArray<{ label?: string; value?: string }> | null }>,
+): MissExamCandidate {
+  const log = proLogs.find((l) => {
+    const p = parseMissEvidence(l.evidence ?? []);
+    return !!p && p.kind === w.kind && p.item === w.item && p.day === w.day;
+  });
+  return {
+    id: `miss-${w.day}-${w.kind}-${w.item}-${w.site}`,
+    log_id: log?.id ?? null,
+    source: `search-miss-daily ${w.day} 一番弱い外れ（${w.kind}・${w.item}・${w.site}・${w.n}回／判定${w.judged ?? "?"}回）`,
+    note: log ? "統括Pro の根拠にこの外れの行がある＝原子 c_search_miss_<型> を出すか見る" : "統括Pro の根拠にまだこの外れの行が無い（PRO_SEARCH_MISS_CAUSE を on にした後の行を待つ）",
+    atoms_all: [`c_search_miss_${w.kind}`],
+    search_audit_ids: hits.map((h) => h.id).slice(0, 20),
+    runs: hits.map((h) => String(h.run_id).slice(0, 8)).slice(0, 20),
+  };
+}
