@@ -1,0 +1,83 @@
+// scripts/refresh-desired-area-old-read-1209.ts — 古い読みのまま書かれた desired_area に、今の読みで増える駅を足す（作業員D・2026-12-09・統括役の頼み）
+//   なぜ: e7bd4f611（12/08 13:50 JST・竹内さんの決め 12/08「難波は地下鉄なんばも含める」）より前に DESIRED_AREA_STATIONS_STORE で書いた行は、
+//         元の言い方に御堂筋線などがあっても「なんば」が入っていない（f216afb9 で見つけた・count-desired-area-store の見張り）。
+//   対象: other_requests に「エリアの元の言い方」の1行があり、desired_area を最後に書いた時（property_condition_history の desired_area の行）が --before より前の行。
+//         写しの行（status=merged）は外す。
+//   守る事: 足すだけ（今の駅は1つも消さない・並びもそのまま・増えた駅を後ろに足す）。元の言い方の1行も other_requests も変えない。
+//   既定は書かない（dry）。--apply は 22時〜8時だけ・--out=<前後の JSON> が要る・数えた時と同じ desired_area の行だけ書く（条件付き update）・history に1行
+// 使い方: npx tsx --env-file=.env.local scripts/refresh-desired-area-old-read-1209.ts [--before=2026-12-08T04:50:19Z] [--apply --out=<json>]
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { writeFileSync } from "node:fs";
+import { desiredAreaStationsOf, AREA_ORIGINAL_NOTE_HEAD, AREA_UNREAD_NOTE_HEAD } from "../app/lib/desired-area-stations";
+import { loadStationTokenIndex } from "../app/lib/desired-area-stations-server";
+import { isMergedStatus } from "../app/lib/customer-merged";
+
+const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!) as SupabaseClient;
+const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=").slice(1).join("=");
+const apply = process.argv.includes("--apply");
+// 本番の段（12/09 朝）: STORE・AREA_TOWN_STATIONS・STATION_AROUND_ADJ・AREA_PLAN_MORE_FORMS が all（backfill-desired-area-stations-1208 と同じ）
+const ENV = { DESIRED_AREA_STATIONS_STORE: "on", AREA_TOWN_STATIONS: "on", STATION_AROUND_ADJ: "on", AREA_PLAN_MORE_FORMS: "on" };
+type Row = { id: string; desired_area: string | null; other_requests: string | null; status: string | null };
+
+/** 足すだけの新しい desired_area（今の駅の並びはそのまま・増えた駅を後ろに）。増えなければ null */
+export function addOnlyArea(stored: string, reread: ReadonlyArray<string>, unreadLine: string): { area: string; added: string[] } | null {
+  const cur = stored.split("・").map((s) => s.trim()).filter(Boolean);
+  const have = new Set(cur);
+  const added = [...new Set(reread)].filter((s) => s && !have.has(s) && !unreadLine.includes(s));
+  return added.length ? { area: [...cur, ...added].join("・"), added } : null;
+}
+
+(async () => {
+  const before = arg("before") ?? "2026-12-08T04:50:19Z"; // e7bd4f611 の時刻
+  if (apply) {
+    if (!arg("out")) throw new Error("--apply には --out=<前後の JSON> が要る");
+    const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hourCycle: "h23" }).format(new Date()));
+    if (h >= 8 && h < 22) throw new Error(`--apply は 22時〜8時だけ（今 ${h}時）`);
+  }
+  const idx = await loadStationTokenIndex(db);
+  if (!idx) throw new Error("station_map が読めない");
+  const { data, error } = await db.from("property_customers").select("id, desired_area, other_requests, status").ilike("other_requests", `%${AREA_ORIGINAL_NOTE_HEAD}%`);
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as Row[];
+  const ids = rows.map((r) => r.id);
+  const wroteAt = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data: hs, error: e2 } = await db.from("property_condition_history").select("property_customer_id, created_at").eq("changed_field", "desired_area").in("property_customer_id", ids.slice(i, i + 100)).order("created_at", { ascending: false });
+    if (e2) throw new Error(e2.message);
+    for (const h of hs ?? []) if (!wroteAt.has(h.property_customer_id)) wroteAt.set(h.property_customer_id, h.created_at);
+  }
+  let merged = 0, noHist = 0, after = 0, target = 0, same = 0, afterGrow = 0;
+  const plan: Array<{ id: string; wroteAt: string; before: { desired_area: string | null }; after: { desired_area: string }; added: string[]; original: string }> = [];
+  const addedCount: Record<string, number> = {};
+  for (const r of rows) {
+    if (isMergedStatus(r.status)) { merged++; continue; }
+    const lines = String(r.other_requests ?? "").split(/\r?\n/);
+    const orig = (lines.find((l) => l.startsWith(AREA_ORIGINAL_NOTE_HEAD)) ?? "").slice(AREA_ORIGINAL_NOTE_HEAD.length);
+    const ur = lines.find((l) => l.startsWith(AREA_UNREAD_NOTE_HEAD)) ?? "";
+    const w = wroteAt.get(r.id);
+    const re = desiredAreaStationsOf(orig, idx, ENV);
+    const add = re ? addOnlyArea(String(r.desired_area ?? ""), re.stations, ur) : null;
+    if (!w) { noHist++; continue; }
+    if (Date.parse(w) >= Date.parse(before)) { after++; if (add) afterGrow++; continue; }
+    target++;
+    if (!add) { same++; continue; }
+    for (const s of add.added) addedCount[s] = (addedCount[s] ?? 0) + 1;
+    plan.push({ id: r.id, wroteAt: w, before: { desired_area: r.desired_area }, after: { desired_area: add.area }, added: add.added, original: orig });
+  }
+  const nAdd = plan.reduce((a, p) => a + p.added.length, 0);
+  console.log(`元の言い方のある行 ${rows.length}・写しで外す ${merged}・書いた記録が無い ${noHist}（触らない）・--before（${before}）より後に書いた ${after}（触らない・今の読みで増える行 ${afterGrow}＝参考）`);
+  console.log(`対象（${before} より前に書いた行）${target}・増える駅の無い行 ${same}・駅が増える行 ${plan.length}（足す駅 ${nAdd}）`);
+  console.log("足す駅の内訳:", JSON.stringify(Object.entries(addedCount).sort((a, b) => b[1] - a[1])));
+  for (const p of plan.slice(0, 15)) console.log(`  ${p.id.slice(0, 8)} 書いた ${p.wroteAt.slice(0, 16)}Z 「${p.original.slice(0, 30)}」 +${p.added.join("・")}`);
+  if (!apply) { console.log("（書いていない・22時〜8時に --apply --out= で書く）"); return; }
+  writeFileSync(arg("out")!, JSON.stringify(plan, null, 1));
+  let ok = 0, skipped = 0;
+  for (const p of plan) {
+    const { data: up, error: e3 } = await db.from("property_customers").update({ desired_area: p.after.desired_area }).eq("id", p.id).eq("desired_area", p.before.desired_area as string).select("id");
+    if (e3) { console.warn(`  ${p.id.slice(0, 8)} 書けず: ${e3.message}`); continue; }
+    if (!(up ?? []).length) { skipped++; console.warn(`  ${p.id.slice(0, 8)} 数えた後に書き換わっていたので飛ばした`); continue; }
+    ok++;
+    await db.from("property_condition_history").insert({ property_customer_id: p.id, changed_field: "desired_area", old_value: p.before.desired_area, new_value: p.after.desired_area, source_message_id: "refresh_area_old_read_1209" });
+  }
+  console.log(`書いた ${ok}/${plan.length}・飛ばした ${skipped}（前後は ${arg("out")}）`);
+})().catch((e) => { console.error(e); process.exit(1); });
