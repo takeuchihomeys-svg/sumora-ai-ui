@@ -20,7 +20,8 @@ type Row = { conversation_id: string; text: string | null; image_type: string | 
     .or("text.ilike.%【物件の資料】%,text.ilike.%【物件の画面%,text.ilike.%suumo.jp%,text.ilike.%homes.co.jp%,text.ilike.%athome.co.jp%,text.ilike.%chintai.net%,text.ilike.%nifty.com%")
     .order("created_at", { ascending: false }).limit(arg("max", 40) * 10);
   const rows = (data ?? []) as Row[];
-  const count = { items: 0, ok: 0, A_image: 0, A_url: 0, B: 0, gate_out: 0 };
+  const changed: string[] = [];
+  const count = { changed: 0, items: 0, ok: 0, A_image: 0, A_url: 0, B: 0, gate_out: 0 };
   const bSamples: string[] = [], aSamples: string[] = [];
   const urlSite: Record<string, number> = {}, urlOnly: Array<{ url: string; at: string; cid: string }> = [];
   // 正本の駅名が文の中にあるか（2〜8字の切れ端を表で引く・完全一致だけ）
@@ -43,6 +44,13 @@ type Row = { conversation_id: string; text: string | null; image_type: string | 
     } else continue;
     count.items++;
     const f = kind === "image" ? factsFromPropertyText(body) : factsFromShareText(text);
+    // 2026-12-08 案2/案3 の前後: 駅の表を渡した時（SENT_PROPERTY_STATION_READ on）の駅と比べ、変わった物を目で読む
+    const f2 = kind === "image" ? factsFromPropertyText(body, { idx }) : factsFromShareText(text, { idx });
+    if (f2.station !== f.station) {
+      count.changed++;
+      const tt = body.normalize("NFKC"); const at2 = f2.station ? tt.indexOf(f2.station) : -1;
+      changed.push(`${r.conversation_id.slice(0, 8)} [${kind}] ${f.station ?? "?"} → ${f2.station ?? "?"} 「${(at2 >= 0 ? tt.slice(Math.max(0, at2 - 25), at2 + 25) : tt.slice(0, 50)).replace(/\s+/g, " ")}」`);
+    }
     if (f.station) { count.ok++; continue; }
     const t = body.normalize("NFKC");
     const hasEki = /駅|徒歩\s*\d|歩\s*\d{1,2}\s*分/.test(t);
@@ -61,6 +69,7 @@ type Row = { conversation_id: string; text: string | null; image_type: string | 
     }
   }
   console.log(JSON.stringify(count));
+  console.log("\n── 案2/案3 で駅が変わった物（前 → 後） ──"); for (const c of changed) console.log(c);
   console.log("URL だけの共有の内訳（サイト別）", JSON.stringify(urlSite));
   // 本番は会話ごとに新しい SUUMO の URL 2件だけページを読む（customer-sent-property-server の PAGE_MAX）。それより古い URL は駅が ? のまま
   const perConv = new Map<string, Set<string>>();
