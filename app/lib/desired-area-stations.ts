@@ -120,7 +120,9 @@ export function stationAroundStations(word: string, idx: StationTokenIndex): str
   const bases = [tok, ...(STATION_TOGETHER[tok] ?? []).filter((x) => x !== tok && idx.exact.has(x))];
   let onLine = false;
   for (const [line, order] of Object.entries(idx.lineOrder)) {
-    if (!bases.some((b) => lineSet(b).has(line))) continue;
+    // 12/08 夕（統括役・dd2dab8f）: 同じ名前の駅（地下鉄の今里と近鉄の今里）は、並びに同じ名前がある路線も見る（竹内さんの決め「同名駅は沿線ごとにすべて」KB 385fe891・
+    //   area-phrases-more の AREA_SPLIT_NAME_BOTH と同じ向き）。JR難波・大阪難波 のように名前の違う駅は今までどおり入れない
+    if (!bases.some((b) => lineSet(b).has(line) || order.includes(b))) continue;
     const i = order.findIndex((x) => key(x) === k);
     if (i < 0) continue;
     onLine = true;
@@ -128,7 +130,7 @@ export function stationAroundStations(word: string, idx: StationTokenIndex): str
       if (!order[j]) continue;
       const t = stationTokenOf(order[j], idx);
       // 同じ駅の別の名前は1つだけ。隣の token の表の路線にこの路線が無い（同じ名前の別の駅）・1つの駅として読めない名前（河内永和＝「河内」の地域に読まれる）は入れない
-      if (!t || keys.has(key(t)) || !lineSet(t).has(line)) continue;
+      if (!t || keys.has(key(t)) || !(lineSet(t).has(line) || order[j] === t)) continue;
       const w = parseAreaWant(t, null);
       if (w.stations.length !== 1 || w.lines.length || w.places.length || w.regions.length || w.unread.length || w.wards.length) continue;
       keys.add(key(t)); uniqPush(out, t);

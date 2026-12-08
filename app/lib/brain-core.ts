@@ -156,7 +156,7 @@ import { turnAimsOn, normalizeTurnAims, BRAIN_TURN_AIMS_RULES, BRAIN_TURN_AIMS_F
 // 2026-11-12 作業員16（案1・KB P1 d030d496）: 今の番と後の番を分ける欄を JSON の最初に（BRAIN_NOW_LATER_FIRST=on の時だけ・既定 off）
 import { latentFiveOn, LATENT_FIVE_FIELD, LATENT_FIVE_RULES, normalizeLatentFive, type LatentFive } from "@/app/lib/latent-five";
 // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・SEARCH_MODE_BRAIN 既定 off）: 材料の1行・出力の欄・受け取り。分かれ道は search-mode-brain の中（制御の余白）
-import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns } from "@/app/lib/search-mode-brain";
+import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns, searchModeCallField, SEARCH_MODE_FIELD } from "@/app/lib/search-mode-brain";
 import { latentRowCandidate, latentSubkindsOn } from "@/app/lib/latent-subkinds";
 import { readCandidatesOn, readCandidatesMode, READ_CANDIDATES_FIELD, READ_CANDIDATES_RULES, READ_CANDIDATES_FIELD_SHADOW, READ_CANDIDATES_RULES_SHADOW, normalizeReadCandidates, normalizeReadCandidatesFull, readingHandoff, readCandidatesDigest, chosenReading, type ReadCandidates, type ReadCandidatesFull } from "@/app/lib/brain-read-candidates";
 import { ourSendUptakeOn, OUR_SEND_UPTAKE_FIELD, OUR_SEND_UPTAKE_RULES, normalizeOurSendUptake, ourSendUptakeDigest, type OurSendUptakeRow } from "@/app/lib/our-send-uptake";
@@ -2654,7 +2654,8 @@ async function analyzeConversationCore(
   if (pc?.preferences) condParts.push(`希望: ${pc.preferences}`);
   if (pc?.ng_points) condParts.push(`NG条件: ${pc.ng_points}`);
   if (pc?.other_requests) condParts.push(`その他要望: ${pc.other_requests}`);
-  const condText = condParts.length > 0 ? `\n顧客条件: ${condParts.join(" / ")}${searchModeCondSuffix(pc, typedMessages)}` : ""; // 2026-12-08 作業員L 2代目: 検索の形の材料（SEARCH_MODE_BRAIN 既定 off＝空）
+  const condText = (condParts.length > 0 ? `\n顧客条件: ${condParts.join(" / ")}${searchModeCondSuffix(pc, typedMessages)}` : "") // 2026-12-08 作業員L 2代目: 検索の形の材料（SEARCH_MODE_BRAIN 既定 off＝空）
+    + searchModeCallField(STATIC_BRAIN_SYSTEM.includes(SEARCH_MODE_FIELD)); // 2026-12-08 作業員C: 読み込み時の定数（STATIC_BRAIN_SYSTEM）に欄が無く、今の番で on（yuma・pct）の時だけ会話ごとの材料に欄を足す（off・all＝空）
 
   // 【顧客プロファイル】ai_summary_json（emotion/urgency/style/personality_profile）由来。
   // 顧客ごとに変わるため必ず userPrompt 側に注入する（system側に入れると prompt caching が壊れる）
@@ -8293,6 +8294,8 @@ export async function runStrategyRefresh(conversationId: string, kind: "consolid
     return null;
   }
   strategyInFlight.add(conversationId);
+  // 2026-12-08 作業員C（統括役「入れ物の外の点検」）: 戦略の作り直しの道も analyzeConversation の後ろ（検索の形の保存 等）が入れ物の外だった。BRAIN_RUN_STAGE_ENTRY の会話だけ入れ物に入れる
+  try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length && await (await import("@/app/lib/rollout")).stageOnNow("BRAIN_RUN_STAGE_ENTRY", conversationId)) ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversationId)); } catch { /* 入れ物なし＝今まで通り */ }
   const t0 = Date.now();
   try {
     const { data: conv } = await supabase.from("conversations")
