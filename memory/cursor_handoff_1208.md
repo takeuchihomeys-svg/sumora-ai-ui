@@ -110,6 +110,23 @@ Chrome 拡張（chrome-extension/）の物件検索を、サーバーが決め�
   3. 止まった回は `abandoned` のままにせず、`error_kind` に「入れる前に止まった」と分かる値を入れる。
 - サーバー側は毎朝の1枚で、`abandoned` の割合と止まった段（`cause_key`）の多い順を出す（`morning_search:abandoned`）。減ったかはそれで確かめる。
 
+## H. 件数（count_number）を必ず残す・0件／少ない時のゆるめる順（relax_order）（12/09 未明 作業員D）
+件数の穴の調べ（30日・realpro 561回・`app/lib/search-audit-count.ts` の頭の注に数）:
+- 件数が読めた回は27回だけ（`result.property_count`）。`result.count_number` は鍵がある26回とも null で、画面の件数の字が result に1回も入っていない。
+- どの回で落ちるか:
+  1. 止まった回 390 のうち 352 は `steps` が1つも無い（G の1と同じ・検索まで行っていない）。
+  2. 終わった回 171 のうち 136 は `finish` まで届いたのに `result` が空。手順の `result` の印は `rows=undefined sent=undefined` で、result を作る所で行の数・送った数が入っていない。
+  3. 見張り（screen_watch_events）の `results` の写しも、件数が入っていたのは 281 のうち 52（`count_text` を読めていない）。12/07 の3回は全部 null。
+- 頼みたい形:
+  1. 一覧の画面に着いたら、画面の件数の字（「該当 N 件」「N棟」等）をそのまま `count_text` に、数を `count_number` に入れ、`finish` の `result` に必ず載せる（`snapshot-core.js` の `countNumberOf` と同じ読み）。0件の画面なら `count_number: 0` と `zero_reason`。
+  2. `finish` の `result` に `property_count`（読んだ行）・`read_rows`・`pages` を入れる。`rows=undefined` のまま送らない。
+  3. 件数の字が読めなかった時は `count_text: null` のままにして、`count_unread: true` を足す（読めなかった事を残す）。
+- サーバー側: 件数の無い回は、手順の印（`dl:flow_atom_ok/gap_after_search_rows` の rows=N・`dl:list_flow_grasp` の 行N・`dl:pager_read` の 番号[..]）を `result.count_from_steps` に残す（`SEARCH_AUDIT_COUNT_FROM_STEPS`・記録だけ）。ただし30日で拾えるのは11回だけなので、拡張の側で入れる直しが本筋。
+- 0件・少ない時のゆるめる順（`PREF_MAP_RELAX_ORDER`・サーバーの既定 off・形は作業員C の「お客様のこだわりの地図」が main に入ってから確定。下は今の案）:
+  - `GET /api/property-customers?id=..` の `condition_tiers.relax_order` に、ゆるめる順の配列が入る。例: `[{ "field": "rent_max", "to": 90000 }, { "field": "area", "to": "second" }, { "field": "walk_minutes", "to": 15 }]`。
+  - 拡張は件数（上の `count_number`）が0か5未満の時、この順に1つずつゆるめて検索し直す。1手ごとに `steps` に `relax:<field>` を1行残し、`search_audits.result.relaxed` に何をゆるめたかを入れる。
+  - `relax_order` が無い・空の時は今まで通り（B・C の第二の段だけ）。
+
 ## 確かめ方
 - YUMA のお客様で `GET /api/property-customers?id=<YUMA の id>` を開き、`area_plan`・`condition_tiers`・（あれば）`search_mode` を見て、その駅・段で検索されること。
 - 欄の無いお客様（区だけ 等）の検索が今と変わらないこと。
