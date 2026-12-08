@@ -35,6 +35,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   COND_PICKUP_SENT_FIRST: "cond_pickup_sent_first", TWO_STAGE_SCREENING_NO_REWRITE: "screening_no_rewrite_turn", // 2026-11-27 作業員L（印を足す順の1番目） // 2026-11-27 作業員L（#806 お客様のカルテ） // 2026-11-27 作業員L（入居の時期と期限の1行）
   // 2026-11-27: 印なしだった3部品に印を足した（brain-core・on の時だけ）
   UNANSWERED_ASKS_LINE: "unanswered", // 2026-11-27 #814 まだ答えていない事
+  SENT_SCOPE_EQUIPMENT_AIX: "sent_scope_equipment", // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: on で送った物件の中の設備の問いの番（材料の1行）
   SEARCH_MODE_BRAIN: "search_mode", // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形）: on で物件出しの客がいる番（材料の1行と出力の欄）
   PROMISE_PICKUP_NO_CHECK_CLOSE: "overdue_pickup_strict", PROMISE_ESTIMATE_KEEP_ALT: "estimate_keep_alt", // 2026-12-02 作業員L 2代目（#78・#69）
   PROMISE_CHECK_NO_SENT_CLOSE: "overdue_check_strict", PROMISE_CALL_VIEW_FULFIL: "overdue_call_view", // 2026-11-28 作業員L（#856・#669・期日超えの約束の材料に入った番だけ）

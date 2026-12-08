@@ -156,6 +156,7 @@ import { turnAimsOn, normalizeTurnAims, BRAIN_TURN_AIMS_RULES, BRAIN_TURN_AIMS_F
 // 2026-11-12 作業員16（案1・KB P1 d030d496）: 今の番と後の番を分ける欄を JSON の最初に（BRAIN_NOW_LATER_FIRST=on の時だけ・既定 off）
 import { latentFiveOn, LATENT_FIVE_FIELD, LATENT_FIVE_RULES, normalizeLatentFive, type LatentFive } from "@/app/lib/latent-five";
 // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・SEARCH_MODE_BRAIN 既定 off）: 材料の1行・出力の欄・受け取り。分かれ道は search-mode-brain の中（制御の余白）
+import { sentScopeEquipmentMaterial } from "@/app/lib/sent-scope-equipment-question"; // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX 既定 off）
 import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns, searchModeCallField, SEARCH_MODE_FIELD } from "@/app/lib/search-mode-brain";
 import { latentRowCandidate, latentSubkindsOn } from "@/app/lib/latent-subkinds";
 import { readCandidatesOn, readCandidatesMode, READ_CANDIDATES_FIELD, READ_CANDIDATES_RULES, READ_CANDIDATES_FIELD_SHADOW, READ_CANDIDATES_RULES_SHADOW, normalizeReadCandidates, normalizeReadCandidatesFull, readingHandoff, readCandidatesDigest, chosenReading, type ReadCandidates, type ReadCandidatesFull } from "@/app/lib/brain-read-candidates";
@@ -3631,6 +3632,9 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
     if (equipmentAnswer.looseFilled) equipLooseMarkN = equipmentAnswer.looseFilled; // 2026-11-30 作業員A（#479・EQUIP_TEXT_LOOSE=on の時だけ）
     console.log(JSON.stringify({ tag: "brain:equipment-answer", conversationId, topics: equipmentAnswer.question.topics, mode: equipmentAnswer.plan.mode, sources: equipmentAnswer.sources }));
   }
+  // 2026-12-08 作業員L2（竹内さん KB 379f3ca0・SENT_SCOPE_EQUIPMENT_AIX 既定 off＝空）: 送った物件の中の設備の問い（「ピックアップされてるとこから〇〇付きの部屋ありますか」）は条件の変更でなく AIX【物件について】→設備について。分かれ道は sent-scope-equipment-question の中（ここは式だけ）
+  const sentScopeEq = sentScopeEquipmentMaterial(unrepliedTurn.text, sentProps.filter((p) => !p.shared_only).length);
+  customerStateBlockText += sentScopeEq.line;
   // 2026-09-30 竹内（みこと「審査通るまでどのくらいの期間見といたらいいですか？」→ 画面は AIX【物件確認した】）
   //   「この場合は AIX の確認したではない…申込から審査、入居までの期間と流れを説明する部分、返信すれば大丈夫」
   //   「物件が退去予定か即入居可能かで入居日が変わる（物件資料から）。資料を読み取って分からなかったら AIX をそのまま送れるように。資料に記載があればそこで答えて大丈夫」
@@ -4024,6 +4028,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (residentialOnlyMark) materialMarks.residential_only = residentialOnlyMark; // 2026-11-29 作業員A（#881・COMPANY_FACT_RESIDENTIAL_ONLY が on で当たった番だけ）
   if (equipInstallMarkN) materialMarks.equip_install_only = equipInstallMarkN; // 2026-11-30 作業員A（#479）
   if (equipLooseMarkN) materialMarks.equip_text_loose = equipLooseMarkN; // 2026-11-30 作業員A（#479）
+  Object.assign(materialMarks, sentScopeEq.marks); // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX の番だけ sent_scope_equipment）
   if (equipWishMarkLen) materialMarks.equip_wish = equipWishMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   // 2026-11-27 作業員A: ⑥の差し替えが効く番（お客様の番がお礼・了承だけ）にだけ付く印 rule6_open_turn（試験の届いたかの関所用・on の時だけ・off は付かない）
   if (rule6OpenPromiseOn() && !BRAIN_RULES_678_FACTS_ON && isAckOnlyTurn(String(unrepliedTurn.text ?? ""))) materialMarks.rule6_open_turn = 1;

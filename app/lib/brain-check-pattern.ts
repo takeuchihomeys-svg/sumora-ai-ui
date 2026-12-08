@@ -12,6 +12,8 @@ import { propertyCheckKindFor, availabilityKind, availabilityFirstKind, type Pro
 import { aixNewPickers1020Enabled, NEW_CHECK_PATTERNS_1020, screeningPickerForBrain } from "./aix-new-pickers";
 import { screeningBrainEnabled } from "./aix-owner-answers-1021";
 import { aixOccupantPickerEnabled } from "./aix-occupant-picker";
+import { sentScopeEquipmentAixOn } from "./sent-scope-equipment-question";
+import { SENT_EQUIPMENT_CHECK_PATTERN } from "./aix-sent-equipment";
 
 type Env = Record<string, string | undefined>;
 export function brainCheckPatternEnabled(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -29,7 +31,7 @@ export const BRAIN_CHECK_PATTERN_VALUES = [
 ] as const;
 export type BrainCheckPattern = typeof BRAIN_CHECK_PATTERN_VALUES[number];
 
-export function normalizeBrainCheckPattern(v: unknown): BrainCheckPattern | null {
+export function normalizeBrainCheckPattern(v: unknown): BrainCheckPattern | typeof SENT_EQUIPMENT_CHECK_PATTERN | null {
   const s = typeof v === "string" ? v.trim() : "";
   if (!s || s === "null") return null;
   if (s === "募集状況" || s === "available" || s === "unavailable" || s === "alternative") return "availability";
@@ -38,6 +40,9 @@ export function normalizeBrainCheckPattern(v: unknown): BrainCheckPattern | null
   // 2026-10-22 新しいピッカーを既定 on にしても、審査について（ご相談）は明示の on か brain の時だけ（screeningPickerForBrain）
   if (s === "mgmt_screening" && !screeningPickerForBrain()) return null;
   if (s === "mgmt_occupant" && !aixOccupantPickerEnabled()) return null;
+  // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: 物件について→設備について（送った物件の中の設備の問い）は SENT_SCOPE_EQUIPMENT_AIX の時だけ読む
+  //   （出力の欄の文＝読み込み時の定数には足さない＝off の時はプロンプトが1文字も変わらない。値は sent-scope-equipment-question の材料の1行が伝える）
+  if (s === SENT_EQUIPMENT_CHECK_PATTERN) return sentScopeEquipmentAixOn() ? SENT_EQUIPMENT_CHECK_PATTERN : null;
   return (BRAIN_CHECK_PATTERN_VALUES as readonly string[]).includes(s) ? (s as BrainCheckPattern) : null;
 }
 
