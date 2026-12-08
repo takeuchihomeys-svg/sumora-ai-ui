@@ -41,3 +41,33 @@ export async function fillSentPropertiesCustomer(db: SupabaseClient, conversatio
     return { filled: 0, ids: [], error: e instanceof Error ? e.message : String(e) };
   }
 }
+
+/**
+ * 2026-12-09 作業員D（統括役の頼み）: 毎晩の空き埋め。line-webhook-text の結び（書式が届いた時）は触らない決まりなので、
+ *   結ばれた後に残った空きを毎晩拾う（/api/cron/sent-image-reread の後ろに1手・JST 4:50）。
+ *   直近 days 日の「顧客が空き・会話あり」の送った行 → 会話が顧客に結ばれていれば埋める。スイッチ（SENT_PROPERTIES_LINK_FILL）に従う。
+ */
+export async function sweepSentPropertiesLink(db: SupabaseClient, opts: { days?: number; maxConversations?: number; dry?: boolean } = {}): Promise<{ on: boolean; rows: number; conversations: number; linked: number; filled: number; errors: number }> {
+  const out = { on: sentPropertiesLinkFillOn(), rows: 0, conversations: 0, linked: 0, filled: 0, errors: 0 };
+  if (!out.on) return out;
+  const since = new Date(Date.now() - (opts.days ?? 30) * 86400000).toISOString();
+  const { data, error } = await db.from("sent_properties").select("conversation_id")
+    .is("property_customer_id", null).not("conversation_id", "is", null).gte("sent_at", since).limit(2000);
+  if (error) { out.errors++; return out; }
+  const rows = (data ?? []) as Array<{ conversation_id: string }>;
+  out.rows = rows.length;
+  const convIds = [...new Set(rows.map((r) => r.conversation_id))].slice(0, opts.maxConversations ?? 200);
+  out.conversations = convIds.length;
+  for (let i = 0; i < convIds.length; i += 25) {
+    const { data: cs, error: ce } = await db.from("conversations").select("id, property_customer_id").in("id", convIds.slice(i, i + 25));
+    if (ce) { out.errors++; continue; }
+    for (const c of (cs ?? []) as Array<{ id: string; property_customer_id: string | null }>) {
+      if (!c.property_customer_id) continue;
+      out.linked++;
+      const r = await fillSentPropertiesCustomer(db, c.id, c.property_customer_id, { dryRun: opts.dry });
+      if (r.error) out.errors++;
+      out.filled += opts.dry ? r.ids.length : r.filled;
+    }
+  }
+  return out;
+}
