@@ -15,6 +15,8 @@ import { isPostApplyStatus } from "../app/lib/llm-alt-provider";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
+// 2026-12-09 作業員L2（統括役の頼み・費用の細分化）: ASKS_COST_LEAF=on（既定 off）で費用の問いを葉に分けて数える（聞き返しは同じ葉だけ）
+const COST_LEAF = (process.env.ASKS_COST_LEAF ?? "").trim().toLowerCase() === "on";
 
 (async () => {
   const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -35,7 +37,7 @@ const flag = (k: string) => process.argv.includes(`--${k}`);
       const aix = ((ax ?? []) as Array<{ aix_type: string | null; created_at: string; sent_at: string | null }>).filter((a) => a.aix_type).map((a) => ({ aix_type: String(a.aix_type), at: a.sent_at ?? a.created_at }));
       const { data: dov } = await sb.from("deal_outcomes").select("applied_at").eq("conversation_id", c.id).not("applied_at", "is", null).order("applied_at", { ascending: true }).limit(1);
       const appliedAt = ((dov ?? [])[0] as { applied_at?: string } | undefined)?.applied_at ?? null; // 2026-12-02 未明: 申込の後の区間の切れ目（成約の記録）
-      maps.push(asksMapOf({ msgs, aix, nowMs: Date.parse(msgs[msgs.length - 1].at), appliedAt }));
+      maps.push(asksMapOf({ costLeaf: COST_LEAF, msgs, aix, nowMs: Date.parse(msgs[msgs.length - 1].at), appliedAt }));
     }
   } else {
     const cwd = arg("cwd", process.cwd());
@@ -45,7 +47,7 @@ const flag = (k: string) => process.argv.includes(`--${k}`);
       const atMs = Date.parse(p.at); if (!Number.isFinite(atMs)) continue;
       const msgs = (p.context ?? []).map((m) => ({ sender: m.s, text: m.t, at: new Date(atMs - m.ago * 60_000).toISOString(), isAix: !!m.aix }));
       const aix = (p.ledger?.aix_usage_logs ?? []).map((x) => x.row).filter((r): r is { aix_type: string; created_at: string; sent_at?: string | null } => !!r?.aix_type && !!r.created_at).map((r) => ({ aix_type: r.aix_type, at: r.sent_at ?? r.created_at }));
-      maps.push(asksMapOf({ msgs, aix, nowMs: atMs }));
+      maps.push(asksMapOf({ costLeaf: COST_LEAF, msgs, aix, nowMs: atMs }));
     }
   }
   const t = asksMapTally(maps);
