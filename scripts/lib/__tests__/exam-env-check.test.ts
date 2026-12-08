@@ -48,5 +48,8 @@ ok("旗の名は parent-off-ok", PREREQ_PASS_FLAG === "parent-off-ok");
   const tr = lib("turn-read.ts").split("\n");
   ok("線: turnReadFocusOn／turnReadTopicsOn は TURN_READ=on の時だけ", ["turnReadFocusOn", "turnReadTopicsOn"].every((fn) => tr.some((l) => l.includes(`export function ${fn}`) && l.includes(`turnReadMode(env) === "on" &&`))));
   ok("線: karteTiersOn を読むのは customer-karte だけ・本番の道は customerKarteOn の中", lib("customer-karte.ts").includes("karteTiersOn(i.env)") && lib("brain-core.ts").includes("ck.customerKarteOn() && ")); }
+ok("PREF_MAP_MOVE_IN・PREF_MAP_AREA_UNREAD は PREF_MAP_BRAIN=on が要る", missingPrereqs({ PREF_MAP_MOVE_IN: "on", PREF_MAP_AREA_UNREAD: "on" }).length === 2 && missingPrereqs({ PREF_MAP_MOVE_IN: "on", PREF_MAP_AREA_UNREAD: "on" }).every((m) => m.need === "PREF_MAP_BRAIN=on") && missingPrereqs({ PREF_MAP_BRAIN: "on", PREF_MAP_MOVE_IN: "on" }).length === 0);
+{ const mb = readFileSync(join(__dirname, "..", "..", "..", "app", "lib", "pref-map-move-in-brain.ts"), "utf8");
+  ok("線: 地図の頼みの1行は PREF_MAP_BRAIN も on の時だけ", mb.includes("if (!prefMapMoveInOn(env) || !prefMapBrainOn(env)) return \"\";") && mb.includes("if (!prefMapAreaUnreadBrainOn(env) || !prefMapBrainOn(env) || !pc) return \"\";")); }
 console.log(`exam-env-check: ${pass} PASS / ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

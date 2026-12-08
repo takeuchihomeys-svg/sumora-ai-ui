@@ -54,6 +54,9 @@ export const SWITCH_PREREQ: Record<string, { needs: Record<string, string>; why:
   CUSTOMER_KARTE_TIERS: { needs: { CUSTOMER_KARTE: "on" }, why: "karteTiersOn を読むのは customer-karte.ts:89 karteOf だけで、本番の道は brain-core.ts:3557 customerKarteOn() の中だけ" },
   TURN_READ_FOCUS: { needs: { TURN_READ: "on" }, why: "turn-read.ts:142 turnReadFocusOn は turnReadMode(env) === \"on\" && …（TURN_READ の既定は log）" },
   TURN_READ_TOPICS: { needs: { TURN_READ: "on" }, why: "turn-read.ts:196 turnReadTopicsOn は turnReadMode(env) === \"on\" && …（TURN_READ の既定は log）" },
+  // 2026-12-09 作業員C（統括役の了承・memory/pref_map_consumers_plan_1209.md）: ブレインへの頼みの1行は PREF_MAP_BRAIN も on の時だけ（ブレインの試験で効くのはこの1行だけ）
+  PREF_MAP_MOVE_IN: { needs: { PREF_MAP_BRAIN: "on" }, why: "pref-map-move-in-brain.ts:16 prefMapMoveInCallLine は prefMapMoveInOn(env) && prefMapBrainOn(env) の時だけ" },
+  PREF_MAP_AREA_UNREAD: { needs: { PREF_MAP_BRAIN: "on" }, why: "pref-map-move-in-brain.ts:27 prefMapAreaUnreadCallLine は prefMapAreaUnreadBrainOn(env) && prefMapBrainOn(env) の時だけ" },
 };
 
 /** 2026-12-09 作業員C（統括役の頼み）: 親子の表の名前（SWITCH_PREREQ と同じ物・表は1つにまとめる＝ずれて抜けないように） */
