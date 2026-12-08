@@ -3634,6 +3634,32 @@ CREATE INDEX IF NOT EXISTS idx_customer_image_records_conv ON customer_image_rec
 CREATE INDEX IF NOT EXISTS idx_customer_image_records_unit ON customer_image_records(unit_key) WHERE unit_key IS NOT NULL;
 ALTER TABLE customer_image_records ENABLE ROW LEVEL SECURITY;
 
+-- customer_portal_reads: お客様が送ってきたポータルの URL 1件 → ページの物件の値（2026-12-08 作業員A・竹内さん OK 案1-b・統括役が当てた）
+--   受け取った時に後で回して（webhook の返事は待たせない）SUUMO のページを1回読み、物件の値だけを残す（ページの本文・所在地は入れない）。
+--   🌟 の順位付け・案 C（customer-sent-property-server）はこの行を先に使う。app/lib/portal-read-store.ts・PORTAL_READ_STORE（既定 off）。
+--   主キーは (conversation_id, url)（同じ URL を別のお客様が送っても上書きしない・統括役 12/08）。サーバーだけが読み書き＝RLS は入れたまま
+CREATE TABLE IF NOT EXISTS customer_portal_reads (
+  url TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  message_id TEXT,
+  site TEXT NOT NULL,
+  status TEXT NOT NULL,
+  property_name TEXT,
+  station TEXT,
+  walk_min INTEGER,
+  rent_yen INTEGER,
+  admin_yen INTEGER,
+  madori TEXT,
+  area_sqm NUMERIC,
+  floor INTEGER,
+  read_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (conversation_id, url)
+);
+CREATE INDEX IF NOT EXISTS idx_customer_portal_reads_conv ON customer_portal_reads(conversation_id, read_at DESC);
+CREATE INDEX IF NOT EXISTS idx_customer_portal_reads_url ON customer_portal_reads(url);
+ALTER TABLE customer_portal_reads ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON customer_portal_reads FROM anon, authenticated;
+
 -- 物件送った表を「共有した／お客様に送った」「どの経路で送ったか」で読む（2026-09-24 竹内「どれ物件ピックアップで送ったか
 --   物件オススメで送ったかもわかる」）。source の値と意味は変えない（'vision'＝照合できなかった印のまま）。判定は app/lib/sent-delivery.ts
 --   delivery: 'shared'（グループに共有しただけ・source='line_group' の時だけ）| 'customer'（お客様に送った）。NULL＝古い行（source から導く）
