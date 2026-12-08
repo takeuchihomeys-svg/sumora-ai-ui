@@ -8,6 +8,8 @@ import { supabase } from "@/app/lib/supabase-server";
 import { sanitizeJsonForDb } from "@/app/lib/db-json-sanitize";
 import { maskPII, maskHonorificNames, maskPIIForAlt } from "@/app/lib/pii-mask";
 import { resolveScopeForBundle, normalizeBrainScope } from "@/app/lib/condition-change-scope";
+// 2026-12-09 作業員E ④（竹内さんの決定 12/09 f77f229c・BRAIN_COND_SCOPE_FIRST 既定 off）: 条件の言い直しの範囲はブレインが決める・文の語は材料の1行
+import { condScopeBrainFirstOn, condScopeMaterialLine, condScopeCallField, condScopeItemsOf, condScopeDisagreeEvidence, type CondScopeItem } from "@/app/lib/cond-scope-brain";
 import { brainCacheOrderOn, withSceneBlock } from "@/app/lib/brain-cache-order";
 import { buildSentProps, buildSentPropsText, sentImageFactsOn, sentPropsFullOn, sentPropsFullMode, SENT_PROPS_FULL_LIMIT, SENT_PROPS_DETAIL_N, sentSheetVacancyOn, attachSheetVacancy, attachBundles, attachEstimates, estimatesFromRecords } from "@/app/lib/sent-props-text";
 import { refResolveOn, refResolveModeOf, resolveRefs, refResolveLine, refResolveDigest, refHandoffReasons, portalIdOf, type RefResolve, type RefBrought, type RefHandoffReason } from "@/app/lib/ref-resolve";
@@ -589,6 +591,8 @@ export type SuggestedAixMeta = {
   condition_change_type?: "area_change" | "rent_change" | "layout_change" | "equip_add" | "condition_relax" | "pickup_request" | "multi" | null;  // 最新メッセージでの条件変更種別
   /** 2026-09-27 竹内「一時調整か、そもそもの条件の切り替えかをブレインが判断」: permanent＝登録の条件を直す／temporary＝その回だけ（search_override）。反映の経路は condition-change-scope.ts resolveConditionChangeScope で決める */
   condition_change_scope?: "permanent" | "temporary" | "none" | null;
+  /** 2026-12-09 作業員E ④: 言い直した項目（足す／入れ替える／外す／ゆるめる）。BRAIN_COND_SCOPE_FIRST の時だけ（off は undefined） */
+  condition_change_items?: CondScopeItem[] | null;
   hesitancy_pattern?: "thinking" | "callback" | "waiting" | "undecided" | "timeline" | null;  // 決断保留パターン
   future_timeline?: string | null;       // 顧客が示した決断・申込タイムライン（会話に実際に出た表現のみ・30字）
   /** 2026-10-08 入居の時期が先（contact-promise・決定論）: 連絡の日の約束をする返信の番。generate-reply が実際の LINE の型で下書きを書く */
@@ -2657,7 +2661,8 @@ async function analyzeConversationCore(
   if (pc?.ng_points) condParts.push(`NG条件: ${pc.ng_points}`);
   if (pc?.other_requests) condParts.push(`その他要望: ${pc.other_requests}`);
   const condText = (condParts.length > 0 ? `\n顧客条件: ${condParts.join(" / ")}${searchModeCondSuffix(pc, typedMessages)}` : "") // 2026-12-08 作業員L 2代目: 検索の形の材料（SEARCH_MODE_BRAIN 既定 off＝空）
-    + searchModeCallField(STATIC_BRAIN_SYSTEM.includes(SEARCH_MODE_FIELD)); // 2026-12-08 作業員C: 読み込み時の定数（STATIC_BRAIN_SYSTEM）に欄が無く、今の番で on（yuma・pct）の時だけ会話ごとの材料に欄を足す（off・all＝空）
+    + searchModeCallField(STATIC_BRAIN_SYSTEM.includes(SEARCH_MODE_FIELD))
+    + condScopeMaterialLine([...typedMessages].reverse()) + condScopeCallField(); // 2026-12-09 作業員E ④: 条件の言い直しの読み（材料・typedMessages は新しい順なので古い順に）と項目の欄（BRAIN_COND_SCOPE_FIRST 既定 off＝空） // 2026-12-08 作業員C: 読み込み時の定数（STATIC_BRAIN_SYSTEM）に欄が無く、今の番で on（yuma・pct）の時だけ会話ごとの材料に欄を足す（off・all＝空）
 
   // 【顧客プロファイル】ai_summary_json（emotion/urgency/style/personality_profile）由来。
   // 顧客ごとに変わるため必ず userPrompt 側に注入する（system側に入れると prompt caching が壊れる）
@@ -7875,6 +7880,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       current_properties: (await import("@/app/lib/estimate-multi-props")).currentPropertiesWithMulti(currentPropertiesOf(currentProperty, propertyThreadNoteText), { isCustomerTurn: typedMessages[0]?.sender === "customer", turnText: unrepliedTurn.text ?? "", turnAtIso: typedMessages[0]?.created_at, sent: sentProps, ledgerEntries: brainLedger.entries as never }, markSink, conversationId),
       condition_change_type: conditionChangeType,
       condition_change_scope: conditionChangeType ? normalizeBrainScope(parsed.condition_change_scope) : null,
+      condition_change_items: condScopeItemsOf(parsed, conditionChangeType), // 2026-12-09 作業員E ④（BRAIN_COND_SCOPE_FIRST 既定 off＝undefined）
       hesitancy_pattern: hesitancyPattern,
       future_timeline: futureTimeline,
       checkpoint_stage: checkpointStage,
@@ -9653,9 +9659,10 @@ export async function runBrainAndNotify(
   //   最後の発言＝今回の判断（P4 の書き込みを戻すか・記録）／前の発言の「今回だけ」は上書きにだけ残す。
   //   旧は束の全文を1回で判断し、先の「今回だけ1階も」に当たって後の「これからは…」「…に変えて」まで今回だけになり、P4 が書いた登録の変更まで戻していた
   const scopeBundle = snapshot.meta.condition_change_type && msgText
-    ? resolveScopeForBundle({ text: msgText, brainScope: snapshot.meta.condition_change_scope })
+    ? resolveScopeForBundle({ text: msgText, brainScope: snapshot.meta.condition_change_scope, brainFirst: condScopeBrainFirstOn() })
     : null;
-  const scopeDecision = scopeBundle?.decision ?? null;
+  // 2026-12-09 作業員E ④: ブレインが決めて決定論の読みと食い違った番は evidence に「決定論 …／ブレイン …」と項目を残す（off は今まで通りの evidence）
+  const scopeDecision = scopeBundle ? { ...scopeBundle.decision, evidence: condScopeDisagreeEvidence(scopeBundle.decision, snapshot.meta.condition_change_items) } : null;
   if (scopeDecision) console.log(JSON.stringify({ tag: "brain:condition-scope", conversationId, cond: snapshot.meta.condition_change_type, brain: snapshot.meta.condition_change_scope ?? null, ...scopeDecision, parts: scopeBundle?.parts ?? 1, earlier_temporary: !!(scopeBundle?.temporaryText && scopeDecision.scope !== "temporary") }));
   void (async () => {
     try {
