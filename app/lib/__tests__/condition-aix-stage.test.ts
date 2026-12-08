@@ -103,4 +103,7 @@ t("初期費用の上限内の観測の札（0点・verdict は変えない）",
   assert.equal(wishOfCustomer({ initial_cost_limit: 0 }).initial_cost, false);
   assert.equal(wishOfCustomer({ initial_cost_limit: 0, preferences: "初期費用を抑えたい" }).initial_cost, true);
 });
+t("段は設備のできれば・必須の札も入る（#790）", () => {
+  assert.deepEqual(aixStageOf("tier", ["EQUIP_AUTOLOCK_SOFT_OK", "EQUIP_BATH_TOILET_MUST_OK", "TIER_1", "EQUIP_AUTOLOCK_OK", "RENT_OK"]), ["EQUIP_AUTOLOCK_SOFT_OK", "EQUIP_BATH_TOILET_MUST_OK", "TIER_1"]);
+});
 console.log(`condition-aix-stage ok ${ok}`);

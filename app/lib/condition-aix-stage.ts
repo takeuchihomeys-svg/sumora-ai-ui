@@ -4,7 +4,7 @@
 //   欄の名前は L2 の条件の地図（app/lib/condition-map.ts）の15欄にそろえる。ここは6段の aix の段（葉の鍵 condition:match/field=<欄>/stage=aix）。
 //   採点は property-brain.ts の judgeProperty（行は property_pickups.reason_codes に全部の札が入る・reasons_ja は一部だけなので数えるのは札）。
 //   欄ごとに: 札の形（reason_codes の正規表現）・お客様の値を読む所・判定（通す／保留／外す）で効くか・採点に入る道が無い部分。
-//   採点に入る道が無い（2026-12-08 のコードの読み）: 高層階・低層階／南以外の向き／「家賃のみ・管理費込み」の区別／階・設備・向きの第一・第二の段／
+//   採点に入る道が無い（2026-12-08 のコードの読みと数え・#790）: 高層階・低層階／南以外の向き／「家賃のみ」の上限／向きの第一・第二の段／キーに無い設備の希望／
 //   会話だけで言われて条件の欄（property_customers の列）に入っていない条件。
 export type ConditionField =
   | "area_station" | "area_town" | "rent" | "floor_plan" | "floor_area" | "floor_level" | "building_age" | "walk"
@@ -27,20 +27,20 @@ export type AixStageRow = {
 export const AIX_STAGE_TABLE: readonly AixStageRow[] = [
   { field: "area_station", codes: /^(?:AREA_(?!WARD)|PROPOSAL_AREA)/, reads: "desired_area・preferences → parseAreaWant（area-want.ts）", verdict: true, gap: null },
   { field: "area_town", codes: /^(?:AREA_|PROPOSAL_AREA)/, reads: "desired_area の区・町 → parseAreaWant", verdict: true, gap: "区・町の希望も駅と同じ AREA_ の札にまとまる（区・町だけの一致は札で分けられない）" },
-  { field: "rent", codes: /^RENT_/, reads: "rent_max・max_rent・rent_min（上限は家賃＋管理費で比べる）", verdict: true, gap: "「家賃のみ／管理費込み」の希望を区別する道が無い" },
+  { field: "rent", codes: /^RENT_/, reads: "rent_max・max_rent・rent_min（上限は家賃＋管理費で比べる）", verdict: true, gap: "「家賃のみ（管理費を含めない上限）」の希望だけ道が無い（「管理費込み」は上限を家賃＋管理費で比べる今の道で入る・2026-12-08 の数え: 込み35人・30日77行／家賃のみ1人・30日0行）" },
   { field: "floor_plan", codes: /^FLOOR_PLAN_/, reads: "floor_plan・layout・raw_format_text の「も可」", verdict: true, gap: null },
   { field: "floor_area", codes: /^(?:SQM_|ROOM_JO|LDK_JO)/, reads: "floor_area_min・文の帖数", verdict: true, gap: null },
   { field: "floor_level", codes: /^(?:EQUIP_FLOOR|EQUIP_TOP_FLOOR|IMAGE_FLOOR)/, reads: "preferences・ng_points 等の文 → parseEquipmentWants の floor2・floor・top_floor", verdict: true, gap: "高層階・低層階は解析しない（直近30日は条件の欄に0件）" },
   { field: "building_age", codes: /^(?:BUILDING_AGE|AGE_)/, reads: "building_age", verdict: true, gap: null },
   { field: "walk", codes: /^WALK_/, reads: "walk_minutes・文の「駅近」", verdict: true, gap: null },
-  { field: "equipment", codes: /^(?:EQUIP_(?!FLOOR|TOP_FLOOR|STRUCTURE|PET)|IMAGE_(?!FLOOR))/, reads: "preferences・ng_points・other_requests・additional_conditions → parseEquipmentWants（キーに当たらない節は uncovered＝点なし）", verdict: true, gap: "南以外の向き・キーに無い設備は点に入らない" },
+  { field: "equipment", codes: /^(?:EQUIP_(?!FLOOR|TOP_FLOOR|STRUCTURE|PET)|IMAGE_(?!FLOOR))/, reads: "preferences・ng_points・other_requests・additional_conditions → parseEquipmentWants（キーに当たらない節は uncovered＝点なし）", verdict: true, gap: "南以外の向き（2026-12-08 の数え: 1人・30日0行・南向きの札も0行）・キーに無い設備（音・カウンターキッチン・洗面台の広さ等）は点に入らない" },
   { field: "move_in", codes: /^MOVE_IN/, reads: "move_in_time → parseMoveInWant（資料の入居時期と照らす）", verdict: true, gap: "過ぎた希望・いつでも・幅のある希望は MOVE_IN_WANT_KINDS_SCORE（段・売上サポの記録の口で読む）が on の会話だけ札" },
   { field: "initial_cost", codes: /^(?:INITIAL_COST|ZERO_ZERO|FREE_RENT)/, reads: "initial_cost_limit・文の初期費用", verdict: false, gap: null },
   { field: "commute", codes: /^COMMUTE_/, reads: "commute_station・commute_minutes → parseCommuteWants", verdict: true, gap: null },
   { field: "preference", codes: /^(?:EQUIP_|IMAGE_|CONDITION_)/, reads: "preferences の文 → 設備・画像・入居の条件の札", verdict: true, gap: "どの札にも当たらない節は uncovered に残るだけ" },
   { field: "ng", codes: /^(?:EQUIP_|STRUCTURE_|PET_|IMAGE_)/, reads: "ng_points の文・structure_types・pet", verdict: true, gap: null },
   { field: "search_mode", codes: /^SEARCH_MODE_/, reads: "condition_tiers.search_mode（mode=location|station|tiered・needs_check）", verdict: false, gap: "採点に入る道がまだ無い（案: needs_check=false の時だけ、所在地／駅の別を物件の当たりに使う・SEARCH_MODE_ の札）。希望に数えるのは needs_check=false の行だけ" },
-  { field: "tier", codes: /^(?:TIER_|.*_MUST)/, reads: "requirement_strength・condition-tiers（PROPERTY_CONDITION_TIERS 既定 off）", verdict: false, gap: "段は間取り・㎡・帖だけ・verdict は変えない。階・設備・向きの第一／第二は道が無い" },
+  { field: "tier", codes: /^(?:TIER_|.*_MUST|.*_SOFT_OK)/, reads: "requirement_strength・condition-tiers（PROPERTY_CONDITION_TIERS 既定 off）", verdict: false, gap: "間取り・㎡・帖は TIER_（verdict は変えない）。設備・階の第一／第二は EQUIP の強さの札（_MUST_OK +5／_SOFT_OK +2）で入る（2026-12-08 の照らし: 段と強さの食い違い0・バス・トイレ別は必須の決めどおり）。向きの第一／第二は道が無い（効く行0）" },
 ];
 
 const BY_FIELD = new Map(AIX_STAGE_TABLE.map((r) => [r.field, r]));
