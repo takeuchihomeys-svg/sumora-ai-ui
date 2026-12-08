@@ -49,9 +49,10 @@ Chrome 拡張（chrome-extension/）の物件検索を、サーバーが決め�
 ## B. エリアの第一／第二（AREA_SECOND_TIER・拡張が入ったらサーバーを上げる）
 - `condition_tiers.tiers[]` の各段に `area` が付く:
 ```json
-"area": { "stations": ["..."], "wards": ["..."], "added": { "stations": ["..."], "wards": [] }, "from": "first" | "order" | "adjacent", "why": "…", "sites": { … } }
+"area": { "stations": ["..."], "wards": ["..."], "added": { "stations": ["..."], "wards": [] }, "from": "first" | "order" | "adjacent" | "line", "why": "…", "sites": { … } }
 ```
 - 第一の段は今のエリアのまま（`from: "first"`）。第二の段は「お客様が書いた順」（`order`）か「駅で書いた人の同じ路線の前後1駅（第一の駅は外す）」（`adjacent`）。区・市・沿線で書いた人と「どこでも」の人には第二は無い。
+- 12/09 追記（竹内さんの決め）: 駅と沿線の両方を書いた人（「〇〇駅周辺（〇〇線沿線付近）」「〇〇線沿いの〇〇駅あたり」）は、第二の段がその沿線の駅になる（`from: "line"`）。書いた駅から8駅まで、書いた駅を通る路線だけ（直通の別の線・乗り換えの先は入れない）、第一の駅は外す。拡張は `adjacent` と同じ扱いで、`stations` で探し直せばよい。
 - エリアだけ替えた第二の段は `stations`＝第二の分だけ（第一はもう探した）。間取り等も替えた段は第一∪第二。
 - 頼み: 件数が `retry.minResults`（既定5）未満で `apply(customer, 2)` する時、段に `area` があればその駅・区（サイトごとは `sites`）で探し直す。`area` が無ければ今まで通りエリアは触らない。
 
