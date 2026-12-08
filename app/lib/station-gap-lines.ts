@@ -52,3 +52,34 @@ export function moveInLaterStateLine(i: { start: { y: number; m: number; d: numb
   const lab = String(i.label ?? "").trim();
   return `【入居時期の状態（事実・材料）】入居の希望${lab ? `（${lab}）` : ""}まで約${days}日＝約${MOVE_IN_SEARCH_NOW_DAYS}日の線の内（竹内さんの決め 11/28・12/07: この線の内は時期の約束にせず今から探す）。`;
 }
+
+/**
+ * brain-core から呼ぶ入口（型の推論を brain-core の中で増やさないため、組み立てをここに寄せた・2026-12-09）。
+ *   返すのは足す行（key と text）の並び。どちらのスイッチも off なら空。
+ */
+export async function stationGapLinesFor(i: {
+  node: string | null; branch: string | null; postApply: boolean;
+  messages: ReadonlyArray<{ sender: string; createdAt: string }>;
+  aixRows: ReadonlyArray<{ aix_type?: string | null; sent_at?: string | null; created_at?: string | null }>;
+  viewingHistory: unknown; lineTasks: unknown;
+  turnText: string | null; conditionMoveIn: string | null; nowMs: number;
+}): Promise<Array<{ key: "viewing_scheduled_state" | "move_in_later_state"; text: string }>> {
+  const out: Array<{ key: "viewing_scheduled_state" | "move_in_later_state"; text: string }> = [];
+  if (viewingScheduledStateLineOn() && i.node === "viewing_scheduled" && !i.branch) {
+    const { buildAixStateCard } = await import("./aix-state-card");
+    const card = buildAixStateCard({ messages: i.messages as never, aixRows: i.aixRows as never, viewingHistory: i.viewingHistory as never, lineTasks: i.lineTasks as never }, i.nowMs);
+    const times: number[] = i.aixRows.filter((a) => a.aix_type === "meeting_place").map((a) => Date.parse(String(a.sent_at ?? a.created_at ?? ""))).filter((t) => Number.isFinite(t));
+    const meet = times.length ? Math.max(...times) : null;
+    const ln = viewingScheduledStateLine({ viewing: card.viewing, messages: i.messages, meetingSentAtMs: meet, nowMs: i.nowMs });
+    if (ln) out.push({ key: "viewing_scheduled_state", text: ln });
+  }
+  if (moveInLaterStateLineOn() && !i.postApply) {
+    const { resolveConditionMoveIn } = await import("./contact-promise");
+    const nowIso = new Date(i.nowMs).toISOString();
+    const mvT = resolveConditionMoveIn(i.turnText, { nowIso, setAtIso: nowIso });
+    const mv = mvT.kind === "future" ? mvT : resolveConditionMoveIn(i.conditionMoveIn, { nowIso });
+    const ln = mv.kind === "future" ? moveInLaterStateLine({ start: mv.start.ymd, label: mv.start.label, onBranch: i.branch === "move_in_later", nowMs: i.nowMs }) : "";
+    if (ln) out.push({ key: "move_in_later_state", text: ln });
+  }
+  return out;
+}

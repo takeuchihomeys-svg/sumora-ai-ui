@@ -4854,23 +4854,8 @@ ${vl}`; materialMarks.viewed_state = vl.length; materialBlocks.push({ key: "view
       //   ② MOVE_IN_LATER_STATE_LINE: 入居の希望まで約110日の線の内（分かれ道 move_in_later は0日から・ほかは45日から）＝日数と線の内の事実・印 move_in_later_state（線の外は FAR_MOVE_IN_FACT が既にある）
       try {
         const sg = await import("@/app/lib/station-gap-lines");
-        if (sg.viewingScheduledStateLineOn() && ar.loc?.node === "viewing_scheduled" && !ar.loc.branch) {
-          const { buildAixStateCard } = await import("@/app/lib/aix-state-card");
-          const nowMs = Date.now();
-          const card = buildAixStateCard({ messages: brainLedgerInput.messages as never, aixRows: brainLedgerInput.recentAixRows as never, viewingHistory: viewingHistoryRows as never, lineTasks: brainLedgerInput.lineTasks as never }, nowMs);
-          const meet = [...((brainLedgerInput.recentAixRows ?? []) as Array<{ aix_type?: string | null; sent_at?: string | null; created_at?: string | null }>)].filter((a) => a.aix_type === "meeting_place").map((a) => Date.parse(String(a.sent_at ?? a.created_at ?? ""))).filter(Number.isFinite).sort((a, b) => b - a)[0] ?? null;
-          const ln = sg.viewingScheduledStateLine({ viewing: card.viewing, messages: brainLedgerInput.messages as never, meetingSentAtMs: meet, nowMs });
-          if (ln) { applyRouteText += `
-${ln}`; materialMarks.viewing_scheduled_state = ln.length; materialBlocks.push({ key: "viewing_scheduled_state", text: ln, from: "route" }); }
-        }
-        if (sg.moveInLaterStateLineOn() && !isPostApplyStatus(convStatus)) {
-          const nowIso = new Date().toISOString();
-          const mvT = resolveConditionMoveIn(unrepliedTurn.text ?? null, { nowIso, setAtIso: nowIso });
-          const mv = mvT.kind === "future" ? mvT : resolveConditionMoveIn((pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, { nowIso });
-          const ln = mv.kind === "future" ? sg.moveInLaterStateLine({ start: mv.start.ymd, label: mv.start.label, onBranch: ar.loc?.branch === "move_in_later", nowMs: Date.now() }) : "";
-          if (ln) { applyRouteText += `
-${ln}`; materialMarks.move_in_later_state = ln.length; materialBlocks.push({ key: "move_in_later_state", text: ln, from: "route" }); }
-        }
+        const lines = await sg.stationGapLinesFor({ node: ar.loc?.node ?? null, branch: ar.loc?.branch ?? null, postApply: isPostApplyStatus(convStatus), messages: brainLedgerInput.messages as never, aixRows: (brainLedgerInput.recentAixRows ?? []) as never, viewingHistory: viewingHistoryRows as unknown, lineTasks: brainLedgerInput.lineTasks as unknown, turnText: unrepliedTurn.text ?? null, conditionMoveIn: (pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, nowMs: Date.now() });
+        for (const l of lines) { applyRouteText += `\n${l.text}`; materialMarks[l.key] = l.text.length; materialBlocks.push({ key: l.key, text: l.text, from: "route" }); }
       } catch (e) { console.warn("[brain-core] station-gap-lines skipped:", e instanceof Error ? e.message : String(e)); }
       // 2026-11-25 作業員A（#745・竹内さん「2手先や最善の方法・逆算してイメージ」・APPLY_ROUTE_BACKPLAN=on の時だけ・既定 off）: 申込から逆算した計画の1行（ブレインには書かせない・材料だけ）
       try {
