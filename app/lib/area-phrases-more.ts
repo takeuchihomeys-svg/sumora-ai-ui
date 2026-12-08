@@ -147,7 +147,7 @@ export function readMoreAreaPhrases(text: string, hits: ReadonlyArray<AreaPhrase
     if (used(i, m[0].length)) continue;
     const d = transitData();
     // 2026-12-09 作業員D: 直通の相手の線は外す（LINE_ALONG_NO_THROUGH_RUN・station-direct.alongLineNames）
-    const lines = alongLineNames(m[1]).filter((l) => d.lines[l]);
+    const lines = alongLineNames(m[1], { contextText: raw }).filter((l) => d.lines[l]);
     const st = [...new Set(lines.flatMap((l) => d.lines[l]))].filter(inOsaka);
     if (!st.length) continue;
     out.push({ kind: "line", phrase: m[0], base: [], stations: st, wards: [], why: `${m[1]}付近＝線沿いと同じ（大阪府内のその線の全駅・竹内さんの答え Q3）` });

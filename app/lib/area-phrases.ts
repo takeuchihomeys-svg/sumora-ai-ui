@@ -153,7 +153,7 @@ export function readAreaPhrases(text: string | null | undefined): AreaPhraseHit[
   for (const m of raw.matchAll(/([^\s、,・/／()（）]{1,14}?線)\s*(?:の)?\s*(?:沿い|沿線)/g)) {
     const i = m.index ?? 0;
     if (used(i, m[0].length)) continue;
-    const st = names(stationsOnLine(m[1]));
+    const st = names(stationsOnLine(m[1], { prefs: ["大阪府"], contextText: raw }));
     if (!st.length) continue;
     hits.push({ kind: "line", phrase: m[0], base: [], stations: st, wards: [], why: `${m[1]}沿い＝大阪府内のその線の全駅（竹内さんの決め 12/02）` });
   }
