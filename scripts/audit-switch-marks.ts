@@ -28,6 +28,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   AIX_EDIT_COUNT_RECOMMENDATION: "AIX の文の手直しの数を手本の候補に数えるだけ（ai_template_candidates の記録・ブレインの材料に入らない・#839）",
   EQUIP_SCORE_INSTALL_ONLY: "物件出しの点数で設置可だけの書き方を記載なしと同じにする（物件出しの道具の点数・ブレインの材料に入らない・#479・2026-12-01 合わせで足した）。A: 答えの経路の効きは EQUIP_INSTALL_ONLY_SPLIT の印 equip_install_only と同じ番に出る",
   TODO_TWO_LINE: "やることリストの2行目（次にする事）を出すだけ（スタッフの画面・ブレインの材料に入らない）・2026-12-08 作業員C",
+  TIME_MAP_RECORD: "時間の地図（#808）の予定の並びを見張りの番 materials.brain.time_map に残すだけ（記録だけ・ブレインの材料に入らない・2026-12-09 作業員C）",
   TARGET_SUMOWARI: "注目の一覧にスモ割を名指しした時刻を出すだけ（スタッフの画面・ブレインの材料に入らない）・2026-12-08 作業員C",
   CHECK_NAME_FILL: "物件確認した の物件名を先に入れて記録するだけ（AIX の入力欄の先入れ・ブレインの材料に入らない）・2026-12-08 作業員C",
   PROPERTY_AGE_FROM_YEAR: "お客様が送った物件の資料の築年を年の形からも読むだけ（決定論の読み取り・値が埋まる）・2026-12-08 作業員C",

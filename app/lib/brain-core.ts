@@ -4530,6 +4530,24 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
       console.log(JSON.stringify({ tag: "brain:situation-timeline", conversationId, words: situationTimelineRec.words.length, viewings: situationTimelineRec.viewings.length, promises: situationTimelineRec.promises.length }));
     }
   } catch (e) { console.warn("[brain-core] situation-timeline skipped:", e instanceof Error ? e.message : String(e)); }
+  // 2026-12-09 作業員C（#808 時間の地図・竹内さん 11/27 P0・TIME_MAP_RECORD 既定 off・記録だけ）: 入居（moveInFor）・内覧（今の状況＋カレンダー）・約束（期日超え＋カレンダーの【必ず】）・営業日を
+  //   1本の予定に並べ、見張りの番（materials.brain.time_map）に残す。ブレインの材料には入れない（1行 TIME_MAP_LINE は次の段）。DB の読みは増やさない（ここまでに読んだ物だけ）。申込以降は残さない
+  try {
+    const tmr = await import("@/app/lib/time-map-record");
+    if (tmr.timeMapRecordOn() && conversationId && !isPostApplyStatus(convStatus)) {
+      const nowTm = Date.now();
+      const mil = await import("@/app/lib/move-in-line");
+      const mi = mil.moveInFor({ registered: (pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, customerMsgs: typedMessages.filter((m) => m.sender === "customer").map((m) => ({ text: m.text ?? null, created_at: m.created_at })), nowIso: new Date(nowTm).toISOString() });
+      const { rec } = tmr.timeMapFromSources({
+        nowMs: nowTm, moveIn: mi,
+        upcomingViewing: customerState?.upcomingViewing ? { ymd: customerState.upcomingViewing.ymd, time: customerState.upcomingViewing.time } : null,
+        calendar: situationTimelineRec ? [...situationTimelineRec.viewings, ...situationTimelineRec.promises] : null,
+        overdue: overduePromisesUsed,
+      });
+      noteWatchMaterials(conversationId, "brain", "time_map", rec as unknown as Record<string, unknown>);
+      console.log(JSON.stringify({ tag: "brain:time-map-record", conversationId, n: rec.ev.length, mi: rec.mi.kind }));
+    }
+  } catch (e) { console.warn("[brain-core] time-map-record skipped:", e instanceof Error ? e.message : String(e)); }
   let materialConflictsRec: MaterialConflicts | null = null;
   if (BRAIN_MATERIAL_PROVENANCE_ON && opts?.strategy) {
     try {
