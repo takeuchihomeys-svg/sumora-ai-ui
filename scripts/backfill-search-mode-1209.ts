@@ -20,15 +20,17 @@ const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.sp
 const apply = process.argv.includes("--apply");
 const DECIDED_BY_OLD = "brain-deepseek-backfill-1209";
 // 2026-12-09 1時 竹内さん「駅の人か地域の人かをちゃんと把握・ブレインと連携」: 本番と同じ関数（searchModeCondSuffix の材料＋希望エリアの読みの1行・searchModeStored の受け取り）を通す
-const DECIDED_BY = "brain-deepseek-backfill-1209-reading3";
+const DECIDED_BY = "brain-deepseek-backfill-1209-reading5";
 // --redo: 先に当てた（DECIDED_BY_OLD）人も、この道で流し直す（前後を比べる）
 const redo = process.argv.includes("--redo");
 // 12/09 1時の流し直し（-reading）は材料の行が黙って空になっていた（表の段が env より先に効いた）ので、それも流し直す
-const REDO_FROM = new Set([DECIDED_BY_OLD, "brain-deepseek-backfill-1209-reading", "brain-deepseek-backfill-1209-reading2"]);
+const REDO_FROM = new Set([DECIDED_BY_OLD, "brain-deepseek-backfill-1209-reading", "brain-deepseek-backfill-1209-reading2", "brain-deepseek-backfill-1209-reading3", "brain-deepseek-backfill-1209-reading4"]);
 // --ids-from=<前の前後の JSON>: 要確認・食い違いの人だけ流し直す（12/09 統括役: 直した読みで 12人＋45人だけ）。--skip=<id8,...> は竹内さんの答え待ちで要確認のまま残す人
 const idsFrom = arg("ids-from");
 const onlySet: Set<string> | null = idsFrom ? new Set((JSON.parse(readFileSync(idsFrom, "utf8")) as Array<{ id: string; after_search_mode?: { needs_check?: boolean; area_mismatch?: string } | null }>)
   .filter((r) => r.after_search_mode && (r.after_search_mode.needs_check || r.after_search_mode.area_mismatch)).map((r) => r.id)) : null;
+// --only-ids=<id8,...>: 決めの来た人だけ流し直す（--apply 可）
+const onlyIds = (arg("only-ids") ?? "").split(",").filter(Boolean);
 const skip = new Set((arg("skip") ?? "").split(",").filter(Boolean));
 // 料金（app/lib/llm-price.ts の deepseek-v4-pro: 一致 $0.022／不一致 $0.66／出力 $1.98 per 1M）
 const PRICE = { hit: 0.022, miss: 0.66, out: 1.98 };
@@ -97,6 +99,7 @@ async function callDeepSeek(user: string): Promise<{ json: unknown; usage: { hit
   for (const pc of pcs) {
     if (onlyId && !pc.id.startsWith(onlyId)) continue;
     if (onlySet && !onlySet.has(pc.id)) continue;
+    if (onlyIds.length && !onlyIds.includes(pc.id.slice(0, 8))) continue;
     if (skip.has(pc.id.slice(0, 8))) continue;
     const sm0 = (pc.condition_tiers as { search_mode?: { decided_by?: string } } | null)?.search_mode;
     if (!onlyId && sm0 && !(redo && REDO_FROM.has(String(sm0.decided_by)))) { has++; continue; }

@@ -16,7 +16,13 @@
 import { parseAreaWant } from "./area-want";
 
 export type AreaReadingKind = "all_station" | "all_location" | "mixed" | "town" | "unread" | "none";
-export type AreaReading = { kind: AreaReadingKind; stations: string[]; places: string[]; unread: string[]; restate: string | null };
+export type AreaReading = { kind: AreaReadingKind; stations: string[]; places: string[]; unread: string[]; restate: string | null; decided?: string };
+
+/** 区の名前と駅の名前が同じ語を「区」も「駅」も付けずに書いた時の、竹内さんの決め（その語だけの時は所在地＝区で探す）。
+ *  決めの無い語は今のまま（parseAreaWant の読み＝駅・要確認はブレインが決める）。増やす時は竹内さんの決めの日付を添える */
+export const OWNER_WARD_WORDS: Readonly<Record<string, { ward: string; at: string }>> = {
+  阿倍野: { ward: "大阪市阿倍野区", at: "12/09" }, // 竹内さん 12/09 1時すぎ「阿倍野だけなら所在地で検索」
+};
 
 // 「大阪 中央区」「大阪府 北区」の頭の「大阪」は駅ではなく所在地の頭（大阪駅と読まない）
 const OSAKA_HEAD_RE = /大阪府?[\s　]+(?=[^\s　、・,]{1,5}区)/g;
@@ -50,6 +56,8 @@ export function readAreaWording(desiredArea: string | null | undefined, customer
     if (la && !locationAsk) locationAsk = la.slice(0, 40);
   }
   if (!raw) return { kind: "none", stations: [], places: [], unread: [], restate };
+  const owner = OWNER_WARD_WORDS[raw];
+  if (owner) return { kind: "all_location", stations: [], places: [owner.ward], unread: [], restate, decided: `${raw}＝所在地（竹内さんの決め ${owner.at}）` };
   const parenWords: string[] = [];
   for (const pm of raw.matchAll(WARD_PAREN_RE)) {
     const pw = parseAreaWant(pm[2], null);
@@ -85,7 +93,7 @@ export function areaReadingLine(r: AreaReading): string {
   if (r.kind === "none" && !r.restate) return "";
   const words = [...r.stations, ...r.places].slice(0, 8).join("・");
   const un = r.unread.length ? `・読めない語 ${r.unread.slice(0, 4).join("・")}` : "";
-  return `希望エリアの読み: ${KIND_JA[r.kind]}${words ? `（${words}）` : ""}${un}${r.restate ? `・会話の言い直し「${r.restate}」（会話で決める）` : ""}`;
+  return `希望エリアの読み: ${KIND_JA[r.kind]}${words ? `（${words}）` : ""}${un}${r.decided ? `・${r.decided}` : ""}${r.restate ? `・会話の言い直し「${r.restate}」（会話で決める）` : ""}`;
 }
 
 /** 読みが「全部駅」「全部区」で言い直しが無いのに、ブレインが要確認・逆の答えにした時の食い違い（記録だけ） */
