@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { recordConditionHistory, conditionSourceTag } from "@/app/lib/condition-history";
 import { secondaryConditionsOf, type SecondaryNeed } from "@/app/lib/condition-reading";
 import { planSecondaryProfile, secondaryProfileName, mergeSecondaryConditions, type ChildRow } from "@/app/lib/secondary-profile";
+import { storeDesiredAreaStationsFor } from "./desired-area-stations-server";
 
 const jstStamp = () => {
   const j = new Date(Date.now() + 9 * 3600_000);
@@ -27,12 +28,14 @@ export async function routeSecondaryNeed(db: SupabaseClient, convId: string, tex
   let created = false;
   let changed: Record<string, unknown> = {};
   if (plan.action === "create") {
-    const row = {
+    const row0 = {
       customer_name: secondaryProfileName(parent.customer_name as string | null, plan.label),
       profile_label: plan.label, parent_customer_id: parentId,
       status: (parent.status as string | null) ?? "hot", account: (parent.account as string | null) ?? null, assignee: (parent.assignee as string | null) ?? null,
       ...mergeSecondaryConditions(null, read),
     };
+    // 2026-12-08 作業員D（DESIRED_AREA_STATIONS_STORE 既定 off）: エリアを駅の表（station_map）の token の列挙で書く（desired-area-stations.ts）
+    const row = (await storeDesiredAreaStationsFor(db, "secondary_profile", row0 as Record<string, unknown>, null)).updates;
     const { data: ins, error } = await db.from("property_customers").insert(row).select("id").single();
     if (error || !ins) { console.warn("[secondary-profile] insert:", error?.message); return none; }
     childId = String(ins.id); created = true; changed = row;
@@ -41,6 +44,8 @@ export async function routeSecondaryNeed(db: SupabaseClient, convId: string, tex
     const cur = (kids ?? []).find((k) => k.id === plan.id) as Record<string, unknown> | undefined;
     changed = { ...mergeSecondaryConditions(cur as never, read), ...(plan.relabel ? { profile_label: plan.label, customer_name: secondaryProfileName(parent.customer_name as string | null, plan.label) } : {}) };
     childId = plan.id;
+    // 2026-12-08 作業員D（DESIRED_AREA_STATIONS_STORE 既定 off）: エリアを駅の表（station_map）の token の列挙で書く（desired-area-stations.ts）
+    changed = (await storeDesiredAreaStationsFor(db, "secondary_profile", changed, (cur ?? null) as { other_requests?: unknown } | null)).updates;
     if (Object.keys(changed).length) {
       const { error } = await db.from("property_customers").update({ ...changed, updated_at: new Date().toISOString() }).eq("id", plan.id);
       if (error) { console.warn("[secondary-profile] update:", error.message); return none; }

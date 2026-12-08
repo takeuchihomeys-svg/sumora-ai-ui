@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabase } from "@/app/lib/supabase-server";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
 
 export const maxDuration = 300;
 
@@ -167,6 +169,8 @@ export async function POST() {
       continue;
     }
 
+    // 2026-12-08 作業員D（DESIRED_AREA_STATIONS_STORE 既定 off）: エリアを駅の表（station_map）の token の列挙で書く（desired-area-stations.ts）
+    Object.assign(fieldsToUpdate, (await storeDesiredAreaStationsFor(supabase as unknown as SupabaseClient, "backfill", fieldsToUpdate, customer as { other_requests?: unknown })).updates);
     await supabase.from("property_customers").update(fieldsToUpdate).eq("id", customer.id as string);
     updated++;
     results.push({ name: customer.customer_name as string, found: true, fields: updatedFields });

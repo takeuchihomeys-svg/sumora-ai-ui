@@ -10,6 +10,8 @@ import { searchRentMinOf, type CustomerLike } from "@/app/lib/property-brain";
 import { CLEAR_MANUAL_UPDATE_DAYS } from "@/app/lib/search-update-days";
 import { FOCUS_TTL_MS } from "@/app/lib/search-focus";
 import { areaModeForApi } from "@/app/lib/area-note-fresh";
+import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
+import { desiredAreaStationsOn } from "@/app/lib/desired-area-stations";
 
 // 条件変更履歴の追跡対象フィールド（condition-history.ts の TRACKED と同一）
 const CONDITION_TRACKED_FIELDS = [
@@ -237,7 +239,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json();
+  let body = await req.json();
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: エリアを駅の表（station_map）の token の列挙で書く（元の言い方は other_requests の先頭・desired-area-stations.ts）
+  if (body && typeof body === "object" && !Array.isArray(body)) body = (await storeDesiredAreaStationsFor(supabase as unknown as SupabaseClient, "screen_new", body as Record<string, unknown>, null)).updates;
   const { error, data } = await supabase
     .from("property_customers")
     .insert(body)
@@ -304,6 +308,12 @@ export async function PATCH(req: NextRequest) {
     }
   }
 
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: エリアを駅の表（station_map）の token の列挙で書く（元の言い方は other_requests の先頭・desired-area-stations.ts）
+  if (typeof fields.desired_area === "string" && desiredAreaStationsOn()) {
+    const { data: areaCur } = await supabase.from("property_customers").select("other_requests").eq("id", id).maybeSingle();
+    const ds = await storeDesiredAreaStationsFor(supabase as unknown as SupabaseClient, "screen_edit", fields, (areaCur ?? null) as { other_requests?: unknown } | null);
+    if (ds.changed) Object.assign(fields, ds.updates);
+  }
   // 条件フィールドが含まれる場合、UPDATE前に旧値を取得（変更履歴の diff 用）
   const trackedInPatch = CONDITION_TRACKED_FIELDS.filter((f) => f in fields);
   let oldConditionRow: Record<string, unknown> | null = null;

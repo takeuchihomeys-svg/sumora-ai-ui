@@ -1,0 +1,9 @@
+{
+  "note": "2026-12-08 作業員D: station_map の印（行は消さない・前と後）。鴨野＝実在しない（正しくは鴫野・12/07 search_audits 1684 で拡張まで渡った）。堀江・新町＝駅ではなく大阪市西区の町（竹内さん 12/08）",
+  "rows": [
+    { "token": "鴨野", "before": { "source": "hardcoded", "confidence": 100, "ward": "東大阪市", "realpro_lines": ["片町線"], "itandi_lines": ["JR片町線(学研都市線)"], "reins_line": "片町線" }, "after": { "source": "typo:鴫野", "confidence": 0 } },
+    { "token": "堀江", "before": { "source": "unknown", "confidence": 0, "ward": null, "realpro_lines": [], "itandi_lines": [], "reins_line": null }, "after": { "source": "town:大阪市西区", "confidence": 0 } },
+    { "token": "大阪市の堀江", "before": { "source": "unknown", "confidence": 0, "ward": null, "realpro_lines": [], "itandi_lines": [], "reins_line": null }, "after": { "source": "town:大阪市西区", "confidence": 0 } },
+    { "token": "新町", "before": { "source": "unknown", "confidence": 0, "ward": null, "realpro_lines": [], "itandi_lines": [], "reins_line": null }, "after": { "source": "town:大阪市西区", "confidence": 0 } }
+  ]
+}
