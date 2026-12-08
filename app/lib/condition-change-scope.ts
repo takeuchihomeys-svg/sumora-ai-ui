@@ -38,7 +38,13 @@
 /** none＝検索条件の話ではない（お客様が送った物件・特定の物件の質問・見積依頼）。ブレインの cond の札の付け過ぎ（2026-09-27 監査: cond ありの番の約3/4）を止める */
 export type ConditionChangeScope = "permanent" | "temporary" | "none";
 export type ScopeDecidedBy = "text_temporary" | "text_temporary_weak" | "text_permanent_future" | "text_permanent" | "text_permanent_area_ask" | "brain" | "default";
-export type ScopeDecision = { scope: ConditionChangeScope; by: ScopeDecidedBy; evidence: string | null };
+export type ScopeDecision = {
+  scope: ConditionChangeScope; by: ScopeDecidedBy; evidence: string | null;
+  /** 2026-12-09 作業員E ④（BRAIN_COND_SCOPE_FIRST）: ブレインが決めた時の、決定論の読み（ブレインが無かったら何になったか）。off の時は付けない */
+  det?: { scope: ConditionChangeScope; by: ScopeDecidedBy; evidence: string | null };
+  /** 同: 決定論の読み（文の語が当たった時だけ）とブレインの答えが食い違った（記録の元） */
+  disagree?: boolean;
+};
 
 import { areaAskCue } from "@/app/lib/condition-restore";
 
@@ -130,6 +136,22 @@ export function weakTemporaryScopeCue(text: string | null | undefined): string |
   return firstHit(t, WEAK_TEMPORARY_RES);
 }
 
+/**
+ * 2026-12-09 作業員E ④: 文の語の読みを全部（最初に当たった1つでなく）並べる。ブレインへの材料の1行に使う（純関数）
+ *   temporary＝強い今回だけ／weak＝弱い今回だけ（一旦・とりあえず）／future＝期間の「これから」／permanent＝切り替えの語／areaAsk＝エリアの追加の依頼
+ */
+export type ScopeCues = { temporary: string | null; weak: string | null; future: string | null; permanent: string | null; areaAsk: string | null };
+export function scopeCuesOf(text: string | null | undefined): ScopeCues {
+  const t = norm(text);
+  return {
+    temporary: temporaryScopeCue(t),
+    weak: weakTemporaryScopeCue(t),
+    future: futurePermanentScopeCue(t),
+    permanent: firstHit(t, PERMANENT_RES),
+    areaAsk: t ? areaAskCue(t) : null,
+  };
+}
+
 /** 登録の条件がある人か（希望エリア・家賃の上限・間取りのどれか）。弱い「今回だけ」の語は、戻す先の条件がある人だけに使う */
 export function hasRegisteredConditions(r: Record<string, unknown> | null | undefined): boolean {
   if (!r) return false;
@@ -149,7 +171,17 @@ export function normalizeBrainScope(v: unknown): ConditionChangeScope | null {
  *   registered: その発言の前の登録の条件（分かる時だけ）。渡して空なら弱い「今回だけ」の語は使わない（初めての条件の文）。
  *   渡さない時（ブレインの後）は使う＝condition-scope-server.ts が「戻す先の条件が空なら切り替えのまま」で守る
  */
-export function resolveConditionChangeScope(input: { text: string | null | undefined; brainScope?: unknown; registered?: Record<string, unknown> | null }): ScopeDecision {
+export function resolveConditionChangeScope(input: { text: string | null | undefined; brainScope?: unknown; registered?: Record<string, unknown> | null; brainFirst?: boolean }): ScopeDecision {
+  // 2026-12-09 作業員E ④（竹内さんの決定 12/09 f77f229c「物件検索の決め打ちは全部ブレインと連携」・BRAIN_COND_SCOPE_FIRST 既定 off）:
+  //   brainFirst の時は、強い「今回だけ」の語（1）だけ今のまま安全側に先に残し、それ以外の文の語（期間・弱い語・切り替えの語・エリアの追加の依頼）は
+  //   材料の1行としてブレインに渡す（cond-scope-brain.ts condScopeMaterialLine）。決めるのはブレインの condition_change_scope。
+  //   食い違った番は det と disagree に残す（condScopeDisagreeEvidence → condition_scope_decisions.evidence）。ブレインの欄が無い時は今まで通りの順。
+  if (input.brainFirst) {
+    const det = resolveConditionChangeScope({ text: input.text, registered: input.registered });
+    const b = normalizeBrainScope(input.brainScope);
+    if (det.by === "text_temporary" || !b) return det;
+    return { scope: b, by: "brain", evidence: null, det, disagree: det.by !== "default" && det.scope !== b };
+  }
   const tmp = temporaryScopeCue(input.text);
   if (tmp) return { scope: "temporary", by: "text_temporary", evidence: tmp };
   const future = futurePermanentScopeCue(input.text);
@@ -187,7 +219,7 @@ export type BundleScope = {
   permanentText: string | null;
   parts: number;
 };
-export function resolveScopeForBundle(input: { text: string | null | undefined; brainScope?: unknown; registered?: Record<string, unknown> | null }): BundleScope {
+export function resolveScopeForBundle(input: { text: string | null | undefined; brainScope?: unknown; registered?: Record<string, unknown> | null; brainFirst?: boolean }): BundleScope {
   const raw = String(input.text ?? "");
   const parts = raw.split(BUNDLE_SEP).map((p) => p.trim()).filter(Boolean);
   if (parts.length <= 1) {
@@ -196,7 +228,7 @@ export function resolveScopeForBundle(input: { text: string | null | undefined; 
     return { decision: d, lastText: only, temporaryText: d.scope === "temporary" ? only : null, permanentText: d.scope === "permanent" ? only : null, parts: parts.length };
   }
   const last = parts[parts.length - 1];
-  const decision = resolveConditionChangeScope({ text: last, brainScope: input.brainScope, registered: input.registered });
+  const decision = resolveConditionChangeScope({ text: last, brainScope: input.brainScope, registered: input.registered, brainFirst: input.brainFirst });
   const temp: string[] = [], perm: string[] = [];
   for (const p of parts.slice(0, -1)) {
     // 前の発言は文の語だけ: 強い今回だけ → 今回だけ／期間の「これから」→ 切り替え／弱い今回だけ → 今回だけ／それ以外は切り替え側（今まで通り登録を書く側に渡る）

@@ -219,6 +219,19 @@ export async function recordPickupBatch(input: RecordPickupInput): Promise<{ row
     const searchMode = input.searchMode === "pinpoint" || input.searchMode === "widen" ? input.searchMode : null;
     const loaded = await loadProfile(input.propertyCustomerId, searchOverride);
     const profile = loaded?.profile ?? null;
+    // 2026-12-09 作業員E ⑧（竹内さんの決定 12/09 f77f229c・PREF_MAP_MOVE_IN 既定 off＝DB も読まない）: 入居時期の決定論の読みが by・asap で無い時だけ、
+    //   こだわりの地図の move_in の月の幅の終わりを「いつまで」にする（pref-map-move-in.ts）。決定論と地図の幅の違いはログ pref-map:move-in
+    await (async () => {
+      try {
+        const ss = await import("@/app/lib/switch-stage");
+        const on = ss.runWithSwitchStage(await ss.loadSwitchStageCtx(conversationId), () => ss.stagedOn("PREF_MAP_MOVE_IN", process.env, ss.STAGE_OFF));
+        if (!on || !profile) return;
+        const map = await (await import("@/app/lib/pref-map-use-server")).loadPrefMap(supabase, input.propertyCustomerId ?? null);
+        const r = (await import("@/app/lib/pref-map-move-in")).moveInWantWithPrefMap(profile.moveInWant, map);
+        if (r.disagree) console.log(JSON.stringify({ tag: "pref-map:move-in", propertyCustomerId: input.propertyCustomerId ?? null, used: r.used, ...r.disagree }));
+        if (r.used) profile.moveInWant = r.want;
+      } catch { /* 地図の読みの失敗で物件の記録を止めない */ }
+    })();
     // 2026-09-29 お客様ごとのこだわりの倍率（scoring_pref_weights の active・customer-pref-learning-server）。表が空なら null＝今まで通りの点。
     //   判定（judgeProperty）と、判定の後で点を付け直す関数（applyRoomJoToJudgment・applyImageFacts）に **同じ物** を渡す（渡さないと倍率なしの点に静かに戻る）
     const { prefWeightForCustomer } = await import("@/app/lib/customer-pref-learning-server");

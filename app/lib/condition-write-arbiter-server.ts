@@ -32,6 +32,12 @@ export async function applyConditionWriteArbiter(
       }
     } catch { /* 判定の失敗で書き込みを止めない */ }
   }
+  // 2026-12-09 作業員E ⑩（竹内さんの決定 12/09 f77f229c・PREF_MAP_WRITE_ARBITER 既定 off＝DB を読まずそのまま）: こだわりの地図の言った時刻と
+  //   根拠の発言の言葉で、古い発言の読み直し・根拠の無い狭めを止める（pref-map-write-arbiter.ts）
+  {
+    const { applyPrefMapWriteArbiter } = await import("./pref-map-write-arbiter-server");
+    args = { ...args, updates: await applyPrefMapWriteArbiter(db, args) };
+  }
   const mode = conditionWriteArbiterMode();
   if (mode === "off" || !args.customerId || Object.keys(args.updates).length === 0) return args.updates;
   try {

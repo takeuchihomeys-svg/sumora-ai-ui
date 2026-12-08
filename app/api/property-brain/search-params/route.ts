@@ -60,6 +60,8 @@ export async function GET(req: NextRequest) {
       conditionTiers = await (await import("@/app/lib/area-second-tier")).withAreaSecondTier(supabase, conditionTiers);
       // 2026-12-09 作業員D（PREF_MAP_TIERS・PREF_MAP_RELAX_ORDER・既定 off）: こだわりの地図で第二の段・ゆるめる順（地図なし・off は今のまま）
       conditionTiers = (await import("@/app/lib/pref-map-tiers")).withPrefMapTiers(conditionTiers, (row as { condition_tiers?: unknown }).condition_tiers ?? null);
+      // 2026-12-09 作業員E ⑨（PREF_MAP_AREA_UNREAD・既定 off）: エリアの読めない語の「要確認」の行に地図の強さ（地図なし・off は今のまま）
+      conditionTiers = (await import("@/app/lib/pref-map-area-unread")).withAreaUnreadPrefMap(conditionTiers, (row as { condition_tiers?: unknown }).condition_tiers ?? null);
       if (ngPointsGroundedOn()) ngOut = await ngPointsForSearch(supabase, row);
     }
   } catch { conditionTiers = null; }
