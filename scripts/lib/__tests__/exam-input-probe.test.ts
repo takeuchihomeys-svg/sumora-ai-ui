@@ -1,0 +1,83 @@
+// 同じコミットの on/off の入力の比べ（scripts/lib/exam-input-probe.ts）と録音の probe のモード（scripts/lib/llm-cassette.ts）
+// 実行: npx tsx scripts/lib/__tests__/exam-input-probe.test.ts（LLM も DB も使わない・全 OK で exit 0）
+// 2026-12-09 作業員L2（台帳 #683・統括役の決め）
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { compareProbe, probeEnvs, inputDiffMode, outcomeFpOf, type ProbeRow } from "../exam-input-probe";
+import { makeCassetteFetch, setCassetteTag, flushCassette, cassetteCallsOf, type CassetteStats, type CassetteMode } from "../llm-cassette";
+
+let pass = 0, fail = 0;
+const t = (name: string, cond: boolean, extra?: unknown) => { if (cond) { pass++; console.log("  OK  " + name); } else { fail++; console.log("  NG  " + name + (extra !== undefined ? "  " + JSON.stringify(extra).slice(0, 300) : "")); } };
+
+const row = (id: string, pks: string[], o: Partial<ProbeRow> = {}, src = "replay"): ProbeRow => ({ id, llmCalls: pks.map((pk) => ({ pk, src })), path: { code: "reply" }, brain: { material_marks: { a: 1 } }, ...o });
+
+(async () => {
+  // ── 比べ（純関数）
+  {
+    const off = [row("q1", ["p1", "p2"]), row("q2", ["p1", "p2"]), row("q3", ["p1"]), row("q4", ["p1"]), row("q5", ["p1"], { error: "x" }), row("q7", ["p1"])];
+    const on = [row("q1", ["p1", "p2"]), row("q2", ["p1", "pX"]), row("q3", ["p1"], { path: { code: "aix:property_send" } }), row("q4", ["p1"], { brain: { material_marks: { a: 1, pref_map_material: 1 } } }), row("q5", ["p1"]), { id: "q7", llmCalls: [{ pk: "p1", src: "miss" }] }];
+    const r = compareProbe({ ids: ["q1", "q2", "q3", "q4", "q5", "q6", "q7"], off, on, onSwitches: ["SW"] });
+    t("3つ全部そろった問題（q1）だけ外す候補", r.drop.join() === "q1", r);
+    const why = Object.fromEntries(r.keep.map((k) => [k.id, k.why]));
+    t("要求が違う＝届いた（q2）", why.q2 === "要求が違う（届いた）");
+    t("答えの行（道の札）が違う（q3）・材料の印が違う（q4）は残す", why.q3 === "答えの行が違う" && why.q4 === "答えの行が違う");
+    t("失敗（q5）・録音で止まった miss（q7）・行が無い（q6）は残す", why.q5 === "失敗・録音で止まった" && why.q7 === "失敗・録音で止まった" && why.q6 === "行が無い");
+  }
+  {
+    // 統括役 12/09 の穴: BRAIN_COND_OBJECT_GUARD はブレインが equip_add と言った時だけ動く。stub の答えがその形でないと off も on も同じ所を通る＝外してはいけない
+    const off = [row("q565", ["p1", "p2"], {}, "stub")], on = [row("q565", ["p1", "p2"], {}, "stub")];
+    const r = compareProbe({ ids: ["q565"], off, on, onSwitches: ["BRAIN_COND_OBJECT_GUARD"] });
+    t("答えの形で分かれるスイッチを stub で流すと残す（入力だけの表に無い）", !r.drop.length && r.keep[0]?.why === "stub あり・入力だけのスイッチでない", r);
+    const r2 = compareProbe({ ids: ["q565"], off, on, onSwitches: ["INPUT_SW"], inputOnly: new Set(["INPUT_SW"]) });
+    t("入力だけの表にあるスイッチなら stub でも外す候補", r2.drop.join() === "q565");
+    const r3 = compareProbe({ ids: ["q565"], off, on, onSwitches: ["INPUT_SW", "BRAIN_COND_OBJECT_GUARD"], inputOnly: new Set(["INPUT_SW"]) });
+    t("on のスイッチが1つでも表に無ければ残す", !r3.drop.length);
+    const r4 = compareProbe({ ids: ["q1"], off: [row("q1", ["p1"])], on: [row("q1", ["p1"])], onSwitches: ["BRAIN_COND_OBJECT_GUARD"] });
+    t("stub が無い（全部本物の録音）なら表に無いスイッチでも外す候補", r4.drop.join() === "q1");
+  }
+  t("下書きの本文が違えば答えの行が違う", outcomeFpOf({ id: "a", draft: { code: "x", text: "A" } }) !== outcomeFpOf({ id: "a", draft: { code: "x", text: "B" } }));
+  {
+    const e = probeEnvs({ SW: "on", OTHER: "on", EXAM_X: "1" }, ["SW"]);
+    t("子の env: 試すスイッチだけ off・ほかはそのまま・probe・入力の差なし", e.off.SW === "off" && e.off.OTHER === "on" && e.on.SW === "on" && e.off.LLM_CASSETTE === "probe" && e.on.EXAM_INPUT_DIFF === "off");
+    t("スイッチ: 既定 off・shadow・on", inputDiffMode({}) === "off" && inputDiffMode({ EXAM_SELECT_INPUT_DIFF: "shadow" }) === "shadow" && inputDiffMode({ EXAM_SELECT_INPUT_DIFF: "on" }) === "on");
+  }
+
+  // ── 録音の probe のモード（呼ばない）
+  const dir = mkdtempSync(join(tmpdir(), "probe-test-"));
+  const stats = (mode: CassetteMode): CassetteStats => ({ mode, dir, total: { real: 0, realUsd: 0, replayed: 0, replayUsd: 0, missed: 0, unrecordable: 0 }, byAction: new Map(), byTag: new Map(), misses: [] });
+  let innerCalls = 0;
+  const inner = async (_i: RequestInfo | URL, init?: RequestInit) => { innerCalls++; const b = JSON.parse(String(init?.body ?? "{}")) as { messages?: Array<{ content: string }> }; return new Response(JSON.stringify({ model: "claude-sonnet-5", content: [{ type: "text", text: `答え:${b.messages?.[0]?.content}` }], usage: { input_tokens: 10, output_tokens: 2 } }), { status: 200, headers: { "content-type": "application/json" } }); };
+  const URL_A = "https://api.anthropic.com/v1/messages";
+  const req = (content: string) => ({ method: "POST", headers: { "content-type": "application/json", "x-sumora-llm-action": "brain_full" }, body: JSON.stringify({ model: "claude-sonnet-5", messages: [{ role: "user", content }] }) });
+  const quiet = () => {};
+  // 録る（off の入力 A）
+  setCassetteTag({ problem: "p9", rep: "1" });
+  await makeCassetteFetch(inner, { mode: "record", dir, stats: stats("record"), env: {}, log: quiet })(URL_A, req("お客様: 内覧できますか（材料A）"));
+  await flushCassette();
+  const before = innerCalls;
+  // strict: on で入力が変わると録音に無い＝400 で止まる（比べでは「失敗・録音で止まった」＝残す側）
+  setCassetteTag({ problem: "p9s", rep: "1" });
+  const rs = await makeCassetteFetch(inner, { mode: "strict", dir, stats: stats("strict"), env: {}, log: quiet })(URL_A, req("お客様: 内覧できますか（材料A＋新しい材料）"));
+  const callsS = cassetteCallsOf("p9s", 1);
+  t("strict: 入力が変わると呼ばずに 400・控えは miss", rs.status === 400 && innerCalls === before && callsS.some((c) => c.src === "miss"));
+  t("strict の miss の行は比べで残す側", compareProbe({ ids: ["p9s"], off: [row("p9s", ["x"])], on: [{ id: "p9s", llmCalls: callsS }], onSwitches: ["SW"] }).keep[0]?.why === "失敗・録音で止まった");
+  // probe: 同じ入力は録音・違う入力は呼ばずに近い録音（stub）。スイッチの指紋が違っても同じ鍵
+  setCassetteTag({ problem: "p9", rep: "1" });
+  const fp = makeCassetteFetch(inner, { mode: "probe", dir, stats: stats("probe"), env: {}, log: quiet, envFp: "on-fp" });
+  const r1 = await fp(URL_A, req("お客様: 内覧できますか（材料A）"));
+  const r2 = await fp(URL_A, req("お客様: 内覧できますか（材料A＋新しい材料）"));
+  const calls = cassetteCallsOf("p9", 1);
+  t("probe: 呼ばない", innerCalls === before);
+  t("probe: 同じ入力はスイッチの指紋が違っても録音を返す（replay）", r1.status === 200 && calls.some((c) => c.src === "replay"));
+  t("probe: 違う入力は近い録音を stub で返す（200）", r2.status === 200 && calls.some((c) => c.src === "stub"));
+  t("probe: 入力が変われば pk が違う＝比べで「要求が違う（届いた）」", new Set(calls.map((c) => c.pk)).size === calls.length);
+  // probe で近い録音も無い名札は止まる（残す側）
+  setCassetteTag({ problem: "p8", rep: "1" });
+  const r3 = await makeCassetteFetch(inner, { mode: "probe", dir, stats: stats("probe"), env: {}, log: quiet })(URL_A, { ...req("x"), headers: { "content-type": "application/json", "x-sumora-llm-action": "no_such_action" } });
+  t("probe: 近い録音も無ければ 400（残す側）", r3.status === 400 && innerCalls === before);
+  rmSync(dir, { recursive: true, force: true });
+
+  console.log(`\n${pass} OK / ${fail} NG`);
+  process.exit(fail ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });
