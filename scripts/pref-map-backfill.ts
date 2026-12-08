@@ -14,7 +14,7 @@
 //   --limit=N（先頭 N 人だけ）・--id=<property_customer_id>（1人だけ）
 //   --verify [--from=<控えの JSON>]  … --apply の後の確かめ（既定は一番新しい控え）。控えの人だけ今の condition_tiers を読み、
 //     書いた人数・地図が控えどおり・段（tiers）と search_mode と前の地図の項目が残ったかを数える（書かない・控えの人数だけの軽い読み）
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { keepExtrasOf, PREF_KEY_JA } from "../app/lib/pref-map";
@@ -27,7 +27,7 @@ const APPLY = argv.includes("--apply");
 const LIMIT = Number(arg("limit") || 0);
 const ONE = arg("id");
 const COLS = "id,status,desired_area,floor_plan,rent_max,rent_min,building_age,walk_minutes,initial_cost_limit,move_in_time,preferences,ng_points,floor_area_min,condition_tiers";
-async function verify(sb: ReturnType<typeof createClient>) {
+async function verify(sb: SupabaseClient) {
   const dir = join(examCacheRoot(), "pref-map-backfill");
   const from = arg("from") || (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => join(dir, f)).pop() ?? "" : "");
   if (!from || !existsSync(from)) throw new Error("控えの JSON が無い（--apply の後に流す・--from=<file> で選ぶ）");
