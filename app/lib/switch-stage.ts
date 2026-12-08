@@ -19,7 +19,8 @@ export const PREPARE_TIMEOUT_MS = 300;
 export const COLD_PREPARE_TIMEOUT_MS = 1500;
 
 /** 段階で読む名簿（rollout-watch が見張る・移した順に足す）。defaultStage はコードの既定（今の読み手の既定と同じにする） */
-export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage; codeDefaultOnDay?: string }> = [
+// loadTimeOnly: 読み込み時の定数で読む（段の yuma・pct が効かない）印（2026-12-08 作業員C）。上げる人は all か env で
+export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage; codeDefaultOnDay?: string; loadTimeOnly?: true }> = [
   // 2026-11-27 移す1・2本目（統括役の条件: 明日の push で本番に出して1日見てから残りを移す）。どちらも env=on（brain_switch_versions に 11/03 から）＝all に上がった日は版の記録から
   { name: "BRAIN_RAG_STATE_FILTER", defaultStage: { kind: "all" } },
   { name: "BRAIN_DIGEST_SITUATION", defaultStage: { kind: "all" } },
@@ -68,7 +69,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "UPTAKE_TO_AIX_DESK", defaultStage: { kind: "off" } }, // 訴求の持つ→使う: 直前のこちらの送信の受け取られ方を AIX の統括の状況のまとめへ事実の1行で（統括役の決め 11/30）
   { name: "BRAIN_CHECK_PROMISE_FLOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（確認の約束の後の流れの材料（悪化0 3回）・globalThis.__switchStagedOn の口）
   { name: "AIX_BOUNDARY_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（隣り合う AIX の境目の1行（悪化0 2回）・globalThis.__switchStagedOn の口）
-  { name: "BRAIN_RULE6_OPEN_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（旧のルール⑥の差し替え（悪化0 2回・指示文＝全部の番）・globalThis.__switchStagedOn の口）
+  { name: "BRAIN_RULE6_OPEN_PROMISE", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-08 作業員C（統括役の決め）: 読み込み時の定数（プロンプトの固定部分に入る）＝段（yuma・pct）では上げられない（効くのは all か env だけ・入れ物の中で読み込まれるとその会話の段が起動の全員に固まる恐れ）。 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（旧のルール⑥の差し替え（悪化0 2回・指示文＝全部の番）・globalThis.__switchStagedOn の口）
   { name: "BRAIN_PICKUP_PROMISE_FLOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（ピックアップの約束の後の流れの材料（悪化0 1回）・globalThis.__switchStagedOn の口）
   { name: "STATION_OURS_SPLIT_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: 駅×前の通の種類（v4）で7割以上で決まる組の記録の1行（BRANCH_SPLIT_LINE と同じ形・表は今夜の数の後）
   { name: "AIX_DESK_REVIEW_REPLY", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（AIX の連携の地図の土台①）: ブレインが返信にした番でも、入口が AIX と読んだ・入口の読みが無い番を AIX の統括の相談に（記録だけ）
@@ -87,7 +88,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "COMPANY_FACT_BROKERAGE_FEE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: スモラの仲介手数料 2,980円（スモ割の最大とは別の事実）
   { name: "COMPANY_FACT_SWITCH_AGENCY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: 他社で申込中の乗り換えは可能・交渉の約束・結果は AIX
   { name: "APPLICATION_IMAGE_CLASSIFY_ONLY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め・個人の情報の守り）: 申込以降のお客様の画像は種類だけ・書き起こしをしない（YUMA の確かめの後に既定 on）
-  { name: "LIFELINE_RULE_V2", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め）: 返信の決まりのライフラインを 資料にあれば即答・無ければ AIX 直接 に（読み込みの時に1回だけ決まる＝前置きのキャッシュを崩さない）
+  { name: "LIFELINE_RULE_V2", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-08 作業員C（統括役の決め）: 読み込み時の定数（プロンプトの固定部分に入る）＝段（yuma・pct）では上げられない（効くのは all か env だけ・入れ物の中で読み込まれるとその会話の段が起動の全員に固まる恐れ）。 2026-12-02 作業員A（竹内さんの決め）: 返信の決まりのライフラインを 資料にあれば即答・無ければ AIX 直接 に（読み込みの時に1回だけ決まる＝前置きのキャッシュを崩さない）
   { name: "AIX_CHECK_DIRECT_NOW", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: 二人入居・ライフライン・入居者の条件の場面の行を 約束を挟まずすぐ AIX（timing now）に
   { name: "MINDSET_FRESH_READ", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（棚卸し info-kind-1112 の作り直し）: 気持ちの読み直し（前回の気持ちを持ち越さない・開いている約束と口にした不安だけ）
   { name: "COMPANY_FACT_PROACTIVE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（同）: 口にした不安から先回りで使える会社の事実（数えは L の w21-night）
@@ -111,7 +112,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_CLOSED_THANKS_NO_REPLY", defaultStage: { kind: "off" } }, // #573
   { name: "BRAIN_FAR_OTHER_FIRST", defaultStage: { kind: "off" } }, // #575
   { name: "BRAIN_LAYOUT_ASK_TEMPORARY", defaultStage: { kind: "off" } }, // #574
-  { name: "BRAIN_SEVEN_FIELDS", defaultStage: { kind: "off" } }, // #306
+  { name: "BRAIN_SEVEN_FIELDS", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-08 作業員C（統括役の決め）: 読み込み時の定数（プロンプトの固定部分に入る）＝段（yuma・pct）では上げられない（効くのは all か env だけ・入れ物の中で読み込まれるとその会話の段が起動の全員に固まる恐れ）。 #306
   { name: "INFO_FILL_MAP", defaultStage: { kind: "off" } }, // #439
   { name: "SITUATION_TIMELINE_WIDE", defaultStage: { kind: "off" } }, // #578
   { name: "TWO_STAGE_SCREENING_NO_REWRITE", defaultStage: { kind: "off" } }, // #98
@@ -137,7 +138,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "RELATION_EFFECT_LINE", defaultStage: { kind: "off" } }, // ④ 打った手と効きを入口の統括（重点）へ
   { name: "TSUNAGI_VIEWING_LINE", defaultStage: { kind: "off" } }, // 2026-12-05 作業員C: 物件への感想の番で内覧を誘う判定の時、方向の文に「内覧の案内を一言添える場面」の事実の1行（TSUNAGI_ONE_PLACE=on の時だけ）
   { name: "CONDITION_TIERS_STORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L 2代目（竹内さんの依頼 12/08）: 条件を書いた後に第一・第二の段を property_customers.condition_tiers に保存し、GET ?id= はそれを返す
-  { name: "SEARCH_MODE_BRAIN", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・所在地／駅／段分け）: ブレインが決め、condition_tiers.search_mode に保存し GET ?id= の search_mode で返す（search-mode-brain）
+  { name: "SEARCH_MODE_BRAIN", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C: 出力の欄は読み込み時の定数（STATIC_BRAIN_SYSTEM）だが、yuma・pct の番は searchModeCallField が会話ごとの材料に足す＝段で上げられる。 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・所在地／駅／段分け）: ブレインが決め、condition_tiers.search_mode に保存し GET ?id= の search_mode で返す（search-mode-brain）
   { name: "PROPERTY_CONDITION_TIERS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
   { name: "REPLY_CONDITION_TIERS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員L 2代目: 返信の下書きの材料に条件の段（第一希望・第二希望）の1行（帖数は書かない）
   { name: "CUSTOMER_KARTE", defaultStage: { kind: "off" } }, // 2026-12-03 作業員L 2代目 #806 お客様のカルテ本体（今まで env だけ・本番の env に無い＝off のまま段で入れられるように）
