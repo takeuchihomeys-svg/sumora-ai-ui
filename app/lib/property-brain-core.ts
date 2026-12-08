@@ -461,7 +461,18 @@ export async function runConditionBrain(
   const { withRentOrder } = await import("@/app/lib/rent-raise");
   const ro = withRentOrder({ rent_max: cur.rentMax ?? null, rent_min: cur.rentMin ?? null }, updates as Record<string, unknown>);
   if (ro.note) console.log(JSON.stringify({ tag: "property-brain:rent-order", customerId, note: ro.note }));
-  const dbUpdate: Record<string, unknown> = { ...ro.updates, updated_at: new Date().toISOString() };
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリアは駅名の列挙で書く（関所の後・元の言い方は other_requests の先頭）
+  let roUpdates = ro.updates as Record<string, unknown>;
+  {
+    const das = await import("@/app/lib/desired-area-stations");
+    if (typeof roUpdates.desired_area === "string" && das.desiredAreaStationsOn()) {
+      const { storeDesiredAreaStationsFor } = await import("@/app/lib/desired-area-stations-server");
+      const { data: areaCur } = await supabase.from("property_customers").select("other_requests").eq("id", customerId).maybeSingle();
+      const ds = await storeDesiredAreaStationsFor(supabase, "condition_brain", roUpdates, (areaCur ?? null) as { other_requests?: unknown } | null);
+      if (ds.changed) { roUpdates = ds.updates; updates = { ...updates, desired_area: ds.to, other_requests: ds.updates.other_requests } as typeof updates; }
+    }
+  }
+  const dbUpdate: Record<string, unknown> = { ...roUpdates, updated_at: new Date().toISOString() };
 
   // 2026-09-27: 条件ブレインの更新も履歴に残す（旧は残していなかった＝どの経路で条件が変わったか後から追えない）
   const { data: oldRow } = await supabase
