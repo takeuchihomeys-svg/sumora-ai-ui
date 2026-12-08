@@ -31,6 +31,7 @@ import { shortestRoute, shortLineName } from "./transit-route";
 // 2026-10-02 ⑯「なんば・梅田に出やすい」「タクシーでそこまでかからない」（竹内さんの決定: 電車15分・乗り換えなし／直線5km）
 import { readRelativeArea, readRideAsks, anchorReach, kmToAnchor, buildAreaPlan, RELATIVE_AREA_RULE, areaPlanMoreFormsOn, type RelativeAnchor, type AreaPlan } from "./osaka-area-profile";
 import { transit } from "./transit-route";
+import { townWordStations } from "./area-town-words"; // 2026-12-08 作業員C（竹内さんの決定 12/08: 町や地域の語は近くの駅で探す・D の正本の表）
 import { normalizeListingText, parseListingText, parseAccessLine } from "./listing-text";
 
 // ───────────────────────── 型 ─────────────────────────
@@ -137,7 +138,7 @@ function commuteTarget(word: string): string | null {
 }
 
 /** 通勤の希望（列・エリアの文・条件欄の文）。同じ目的地は1つにまとめ、分の指定がある方を残す */
-export function parseCommuteWants(c: { commute_station?: string | null; commute_minutes?: number | null; desired_area?: string | null; preferences?: string | null; other_requests?: string | null; additional_conditions?: string | null }, opts: { placeStation?: (word: string) => string | null } = {}): CommuteWant[] {
+export function parseCommuteWants(c: { commute_station?: string | null; commute_minutes?: number | null; desired_area?: string | null; preferences?: string | null; other_requests?: string | null; additional_conditions?: string | null }, opts: { placeStation?: (word: string) => string | readonly string[] | null } = {}): CommuteWant[] {
   const out: CommuteWant[] = [];
   const push = (w: CommuteWant) => {
     const prev = out.find((o) => o.target === w.target);
@@ -151,8 +152,11 @@ export function parseCommuteWants(c: { commute_station?: string | null; commute_
     const hits = stationsInText(col);
     for (const h of hits) push({ target: h.station, minutes: mins, word: col.slice(0, 30), source: "column" });
     if (!hits.length && commuteColumnPlaceOn()) {
-      const anchor = opts.placeStation ? opts.placeStation(col.trim()) : null; // 地名→駅は正本の口からだけ（推測の対応は持たない）
-      if (anchor) push({ target: anchor, minutes: mins, word: col.slice(0, 30), source: "column" });
+      // 地名→駅は正本の口からだけ（推測の対応は持たない）。2026-12-08 竹内さんの決定「町や地域の語は所在地ではなく近くの駅で探す」: 既定は D の表（area-town-words の townWordStations・ミナミ→なんば・難波・心斎橋）。
+      //   駅が複数なら全部を通勤先に（照合は一番近い駅が先頭＝どれかに通えれば良い）。表に無い語（「市内」・店の名前）は今まで通り COMMUTE_UNKNOWN
+      const got = (opts.placeStation ?? townWordStations)(col.trim());
+      const anchors = (typeof got === "string" ? [got] : [...(got ?? [])]).filter((x) => x && x.trim());
+      if (anchors.length) for (const a of anchors) push({ target: a, minutes: mins, word: col.slice(0, 30), source: "column" });
       else push({ target: col.trim().slice(0, 20), minutes: mins, word: col.slice(0, 30), source: "column", place: true });
     }
   }

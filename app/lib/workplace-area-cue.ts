@@ -8,10 +8,12 @@
 //   欄の名前は L2 の条件の欄の正本（condition-map の commute・area_station）に合わせる。駅名は D の正本（station-token-index の確かな token）に
 //   完全一致で寄る物だけ（頭・尻の部分一致や地名→駅の推測はしない・統括役 12/08）。町か駅か決まっていない語（area-town-words）は駅にせず「要確認」に出す
 //   （竹内さん 12/08「物件検索は所在地か駅のどちらか一方」「町か駅か迷う語は竹内さんに確認」）。駅の表が読めない時は何も出さない。
+//   12/08 夕（竹内さんの決め「町の語と〇〇周辺は近くの駅で探す」・D の townWordStations）: 町の語（堀江・新町・ミナミ 等）は D の表の近くの駅を
+//   案に入れる（どの町の語から来たかは townStations に残し、1行に「堀江は近くの駅で」と出す）。表に駅が無い町の語だけ今までどおり要確認。
 //   スイッチ WORKPLACE_AREA_CUE（STAGED・既定 off）。on の時も最初は記録だけ（line-webhook-text の condition:workplace-cue）。
 // テスト: app/lib/__tests__/workplace-area-cue.test.ts
 import { stationTokenOf, type StationTokenIndex } from "./station-token-index";
-import { AREA_TOWN_WORDS } from "./area-town-words";
+import { AREA_TOWN_WORDS, townWordStations, townWordKey } from "./area-town-words";
 import { stagedOn } from "./switch-stage";
 
 export const workplaceAreaCueOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) =>
@@ -20,7 +22,7 @@ export const workplaceAreaCueOn = (env: Record<string, string | undefined> = typ
 export type WorkplaceCueKind = "workplace" | "lean" | "line_add";
 /** 条件の欄（L2 の正本の名前）ごとの案。op=add は今の値に足す案・set は入れる案（どちらもスタッフが確かめる） */
 export type ConditionProposal = { field: "commute" | "area_station"; op: "set" | "add"; value: string[]; why: WorkplaceCueKind };
-export type WorkplaceAreaCue = { kinds: WorkplaceCueKind[]; stations: string[]; lines: string[]; proposals: ConditionProposal[]; townPending: string[]; evidence: string };
+export type WorkplaceAreaCue = { kinds: WorkplaceCueKind[]; stations: string[]; lines: string[]; proposals: ConditionProposal[]; townPending: string[]; townStations: Record<string, string[]>; evidence: string };
 
 const nf = (s: unknown) => String(s ?? "").normalize("NFKC");
 const sentencesOf = (t: string) => t.split(/\n|(?<=[。！!？?])/).map((x) => x.trim()).filter(Boolean);
@@ -39,13 +41,22 @@ const NEAR_RE = /近い|近く|にあ(?:る|り)|です|になり|最寄り|周�
 /** 切れ端の頭か尻にある、駅の表の一番長い語（「寺田町な」→寺田町・「なるべく難波」→難波）。無ければ null */
 // 切れ端の前の言い方（「なるべく難波」「主に梅田」）は外してから表を引く（語そのものは変えない）
 const LEAD_RE = /^(?:なるべく|できれば|出来れば|できるだけ|主に|大体|だいたい|今は|今の)/;
-type Found = { stations: string[]; towns: string[] };
+type Found = { stations: string[]; towns: string[]; townStations: Record<string, string[]> };
 /** 文の中の語を区切って、D の正本に完全一致で寄る駅と、町か駅か決め待ちの語を拾う */
 function placesIn(s: string, idx: StationTokenIndex): Found {
-  const out: Found = { stations: [], towns: [] };
+  const out: Found = { stations: [], towns: [], townStations: {} };
   for (const w0 of s.split(/とか|最寄り|[、,・/／\sやと()（）「」]+|及び|および|から|まで|寄り|側|なので|ので|だから|の|が|は|に|で|も|を/)) {
     const w = w0.replace(LEAD_RE, "").replace(/(?:周辺|付近|辺り|あたり|近辺|近く|方面)$/, "").trim();
     if (w.length < 2) continue;
+    // 町の語 → D の表の近くの駅（駅の名前は正本の token に寄せる・寄らない駅は表の名前のまま＝D が station_map の token で書いた物）
+    const tw = townWordStations(w);
+    if (tw && tw.length) {
+      const k = townWordKey(w);
+      const sts = [...new Set(tw.map((x) => stationTokenOf(x, idx) ?? x))];
+      out.townStations[k] = sts;
+      for (const x of sts) if (!out.stations.includes(x)) out.stations.push(x);
+      continue;
+    }
     if (AREA_TOWN_WORDS[w]) { if (!out.towns.includes(w)) out.towns.push(w); continue; }
     const tk = stationTokenOf(w, idx);
     if (tk && !out.stations.includes(tk)) out.stations.push(tk);
@@ -64,7 +75,13 @@ export function readWorkplaceAreaCue(text: string | null | undefined, idx: Stati
   const raw = String(text ?? "");
   if (!idx || !idx.size || !raw.trim() || SKIP_RE.test(raw)) return null;
   const townPending: string[] = [];
-  const pick = (x: string) => { const f = placesIn(x, idx); for (const t of f.towns) if (!townPending.includes(t)) townPending.push(t); return f.stations; };
+  const townStations: Record<string, string[]> = {};
+  const pick = (x: string) => {
+    const f = placesIn(x, idx);
+    for (const t of f.towns) if (!townPending.includes(t)) townPending.push(t);
+    Object.assign(townStations, f.townStations);
+    return f.stations;
+  };
   const kinds: WorkplaceCueKind[] = [], stations: string[] = [], lines: string[] = [], proposals: ConditionProposal[] = [];
   const ev: string[] = [];
   const addSt = (xs: string[]) => { for (const x of xs) if (!stations.includes(x)) stations.push(x); };
@@ -97,7 +114,7 @@ export function readWorkplaceAreaCue(text: string | null | undefined, idx: Stati
     }
   }
   if (!proposals.length && !townPending.length) return null;
-  return { kinds: [...new Set(kinds)], stations, lines, proposals, townPending, evidence: ev.join(" / ").slice(0, 120) };
+  return { kinds: [...new Set(kinds)], stations, lines, proposals, townPending, townStations, evidence: ev.join(" / ").slice(0, 120) };
 }
 
 /** スタッフに見せる1行（例「条件の変更の案（要確認）: 通勤先＝南森町駅・天満駅・扇町駅／希望エリアに JR沿線 を足す」） */
@@ -107,6 +124,7 @@ export function workplaceCueStaffLine(c: WorkplaceAreaCue): string {
     if (p.field === "commute") parts.push(`通勤先＝${p.value.join("・")}`);
     else parts.push(`希望エリアに ${p.value.join("・")} を足す`);
   }
+  for (const [w, sts] of Object.entries(c.townStations ?? {})) parts.push(`${w}は近くの駅（${sts.join("・")}）で`);
   if (c.townPending.length) parts.push(`${c.townPending.join("・")} は所在地か駅か竹内さんに確認`);
   return `条件の変更の案（要確認）: ${[...new Set(parts)].join("／")}`;
 }

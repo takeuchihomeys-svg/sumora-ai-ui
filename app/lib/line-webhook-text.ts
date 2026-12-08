@@ -610,7 +610,7 @@ export async function handleTextMessage(
         // 駅は D の正本（station_map の確かな行・10分の手元の写し）に完全一致で寄る物だけ。読めない時は何も出さない
         const { loadStationTokenIndex } = await import("@/app/lib/desired-area-stations-server");
         const cue = wc.readWorkplaceAreaCue(text, await loadStationTokenIndex(db));
-        if (cue) console.log(JSON.stringify({ tag: "condition:workplace-cue", conversationId: convId, messageId: insertedMsgId ?? null, kinds: cue.kinds, proposals: cue.proposals, townPending: cue.townPending, line: wc.workplaceCueStaffLine(cue) }));
+        if (cue) console.log(JSON.stringify({ tag: "condition:workplace-cue", conversationId: convId, messageId: insertedMsgId ?? null, kinds: cue.kinds, proposals: cue.proposals, townPending: cue.townPending, townStations: cue.townStations, line: wc.workplaceCueStaffLine(cue) }));
       }
     } catch { /* 記録の失敗で受け取りを止めない */ }
   }

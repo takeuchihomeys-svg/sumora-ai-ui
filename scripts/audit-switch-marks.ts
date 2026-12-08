@@ -16,6 +16,7 @@ export const ALLOWLIST_FILE = join(__dirname, "lib", "switch-mark-allowlist.json
 /** 2026-11-29 作業員A（統括役の頼み）: ブレインの材料に入らない部品（記録だけ・画面・cron）は材料の印の対象外＝理由を書いて covered に数える */
 export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   LEDGER_AWAIT_CUSTOMER_PROMISE: "台帳の約束の欄（お客様の材料待ちの確認の約束を confirmation_promised として開くだけ）・ブレインの材料の印ではない（作業員C 0388b1d04・台帳 #976・2026-12-07 統括役の決め b）",
+  SENT_PROPERTY_STATION_READ: "お客様が送ってきた物件の駅の読み（🌟 の物件検索の順位付けの材料・案 C の候補）だけ。LINE のブレインの材料には入らない（2026-12-08 作業員A 案2/案3）",
   SENT_PROPERTY_AREA_CUE: "お客様が送ってきた物件の駅が希望エリアに無い時の候補を記録するだけ（condition:sent-area-cue のログ・ブレインの材料にも登録の条件にも入らない・2026-12-08 作業員A 案 C）",
   MOVE_IN_WANT_KINDS_SCORE: "物件出しの採点の入居時期の札（過ぎた・幅のある・縛り無し・読めない希望・0点）だけ（売上サポの記録の reason_codes に出る・ブレインの材料に入らない・2026-12-08 作業員C）",
   COMMUTE_COLUMN_PLACE: "物件出しの採点の通勤の札（駅で読めない通勤先を COMMUTE_UNKNOWN の要確認に）だけ（reason_codes に出る・ブレインの材料に入らない・2026-12-08 作業員C）",
@@ -24,6 +25,10 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   TSUNAGI_VIEWING_LINE: "返信の方向の文に「内覧の案内を一言添える場面」の事実の1行を足すだけ（ブレインの材料ではない・効きは試験の q555〜q557・2026-12-05 作業員C・束で登録 12/06 作業員L 2代目）",
   AIX_EDIT_COUNT_RECOMMENDATION: "AIX の文の手直しの数を手本の候補に数えるだけ（ai_template_candidates の記録・ブレインの材料に入らない・#839）",
   EQUIP_SCORE_INSTALL_ONLY: "物件出しの点数で設置可だけの書き方を記載なしと同じにする（物件出しの道具の点数・ブレインの材料に入らない・#479・2026-12-01 合わせで足した）。A: 答えの経路の効きは EQUIP_INSTALL_ONLY_SPLIT の印 equip_install_only と同じ番に出る",
+  TODO_TWO_LINE: "やることリストの2行目（次にする事）を出すだけ（スタッフの画面・ブレインの材料に入らない）・2026-12-08 作業員C",
+  TARGET_SUMOWARI: "注目の一覧にスモ割を名指しした時刻を出すだけ（スタッフの画面・ブレインの材料に入らない）・2026-12-08 作業員C",
+  CHECK_NAME_FILL: "物件確認した の物件名を先に入れて記録するだけ（AIX の入力欄の先入れ・ブレインの材料に入らない）・2026-12-08 作業員C",
+  PROPERTY_AGE_FROM_YEAR: "お客様が送った物件の資料の築年を年の形からも読むだけ（決定論の読み取り・値が埋まる）・2026-12-08 作業員C",
   CUSTOMER_PART_TYPES: "お客様の一通の部分の型の表（型と語彙だけ・どこからも読まれていない＝ブレインの材料に入る配線が無い。配線する時に印 customer_part を足してここから外す・2026-12-01 作業員A）",
   AIX_CHECK_DIRECT_NOW: "場面の行（aix-reply-set・AIX の推しと返信の向き）の timing を変えるだけ（ブレインの材料の1行ではない・効きは道の AIX で見る・2026-12-02 作業員A）",
   AIX_PICKUP_COND_WORDS: "AIX【物件ピックアップした】の2通目の材料の1行（ブレインの材料ではない・届きは送った記録 conditions_snapshot.condition_tiers_reason.words で見る・2026-12-02 作業員A）",
