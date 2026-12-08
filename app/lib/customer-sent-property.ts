@@ -141,6 +141,8 @@ export function factsFromPropertyText(text: string): CustomerSentFacts {
  *   既定 off（PROPERTY_AGE_FROM_YEAR=on）
  */
 export function propertyAgeFromYearOn(env: Record<string, string | undefined> = process.env): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  if (g) return g("PROPERTY_AGE_FROM_YEAR", env, { kind: "off" }); // 2026-12-08 作業員C（built_off の棚卸し B）: 段階で読む（画面からも読まれる＝switch-stage を import しない口・env の =on は今と同じ）
   return (env.PROPERTY_AGE_FROM_YEAR ?? "").trim().toLowerCase() === "on";
 }
 export function ageFromBuiltYear(text: string, now: Date = new Date()): number | null {
