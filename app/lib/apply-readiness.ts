@@ -108,7 +108,30 @@ const MIN_MESSAGES = 4;
  *   7日の通で測り直すと hot が 27番）。APPLY_READINESS_WIDE=on（既定 off）の時だけ、ブレインが会話の直近 APPLY_WINDOW_DAYS 日の通を1回読み、それで測る
  */
 export function applyReadinessWideOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.APPLY_READINESS_WIDE ?? "").trim().toLowerCase() === "on";
+  // 2026-12-09 作業員D（#678・統括役の頼み）: env だけだと段（yuma→一部→all）で上げられず、本番の値も記録に無い（brain_switch_versions に APPLY_ の頭が無い）。
+  //   サーバーでは段の表（rollout_overrides）でも読む。口が無い所（試験・台本）は今まで通り env の =on だけ。既定 off は変わらない
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("APPLY_READINESS_WIDE", env, { kind: "off" }) : (env.APPLY_READINESS_WIDE ?? "").trim().toLowerCase() === "on";
+}
+/**
+ * 2026-12-09 作業員D（台帳 #678・連携の地図 read.apply_readiness が「空が多い」17%＝32/183）:
+ *   元は届いていないのではなく、数え方の分母。申込の近さの塊は hot の番にしか作らない（buildApplyReadinessBrainNote の `level !== "hot"` で空）のに、
+ *   地図の数え（linkage-map の T(line_watch_turns, …chars->applyReadiness)）は7日の全部の番で割っていた（表の数えには denomWhere が効かない）。
+ *   作れた番は全部ブレインの入力に入っている（brain-core の2つの組み立ての両方に applyReadinessText・見張りの chars に字数）。
+ *   APPLY_READINESS_LEVEL_MARK（段階で読む・既定 off）の時だけ: ブレインの塊の記録（brain:blocks）に段（applyLevel）を残し、地図は hot の番だけで割る。
+ */
+export function applyLevelMarkOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("APPLY_READINESS_LEVEL_MARK", env, { kind: "off" }) : (env.APPLY_READINESS_LEVEL_MARK ?? "").trim().toLowerCase() === "on";
+}
+/** brain:blocks の記録に足す欄（off は空＝記録は今と同じ） */
+export function applyLevelLogField(r: Pick<ApplyReadiness, "level"> | null | undefined, env?: Record<string, string | undefined>): { applyLevel?: ApplyLevel } {
+  return r && applyLevelMarkOn(env) ? { applyLevel: r.level } : {};
+}
+/** 地図の数えの絞り（見張りの行の段が hot の番だけ）。off は base のまま＝今の数え方 */
+export const APPLY_HOT_WHERE: Readonly<Record<string, string>> = { "materials->brain->blocks->>applyLevel": "hot" };
+export function applyReadinessFillWhere(base: Record<string, string>, env?: Record<string, string | undefined>): Record<string, string> {
+  return applyLevelMarkOn(env) ? { ...base, ...APPLY_HOT_WHERE } : base;
 }
 /** 窓の通と、7日の通（読めた時だけ）の多い方 */
 export function applyReadinessMessages(windowMsgs: ReadonlyArray<ApplyMsg>, wideMsgs: ReadonlyArray<ApplyMsg> | null | undefined): ReadonlyArray<ApplyMsg> {
