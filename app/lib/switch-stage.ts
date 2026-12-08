@@ -224,6 +224,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "VIEWING_LAPSED_BRANCH", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み・#621）: 内覧後で実施が未確認の番に地図の分かれ道「内覧が流れた」を開く（apply-route-next.lapsedViewingBranchOn・今までは env だけ）。ブレインの入力が変わる＝試験の後に段で上げる
   { name: "VIEWING_SCHEDULED_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739・統括役の頼み）: 内覧予定の駅に、内覧まで何日・待ち合わせの案内・今日の挨拶・案内の後のお客様の通の事実の1行（station-gap-lines・ブレインの入力が変わる＝試験の後に段で上げる）
   { name: "MOVE_IN_LATER_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739）: 入居の希望まで約110日の線の内の時、日数と線の内の事実の1行（線の外は FAR_MOVE_IN_FACT が既にある・station-gap-lines）
+  { name: "TIME_MAP_RECORD", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（#808・統括役の頼み）: 時間の地図（入居・内覧・約束・営業日の予定の並び）を見張りの番 materials.brain.time_map に残すだけ（記録だけ・ブレインの材料に入らない・1行 TIME_MAP_LINE は次の段）
   { name: "APPLY_READINESS_LEVEL_MARK", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（台帳 #678）: ブレインの塊の記録 brain:blocks に申込の近さの段（applyLevel）を残し、連携の地図 read.apply_readiness を hot の番だけで割る（塊は hot の番だけ作る＝全部の番で割ると空が多く見えた・記録だけ）
   { name: "AIX_MISSING_BRAIN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さん「AIX も必要な物が見つかれば記録して、俺に確認する仕組み」）: 人だけが知る情報の話題の番だけ、返信を選んで合う AIX が無い時に aix_missing を書く頼み（user の最後の別ブロック）→ digest.am（aix-missing-brain・記録だけ）。on の前に brain-exam
   { name: "AIX_SUGGEST_TOP3", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D: 毎朝の報告に「AIX の提案 上位3つ（はい／いいえ）」と磨き・ズレの件数の1行（aix-suggestion-triage）
@@ -246,6 +247,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONDITION_TIERS_TIMEOUT", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（作業員A の調べ・試験の止まりの元）: 条件の段の DB の読みに 8秒の時間切れ（過ぎたら段なしで続ける・印 cond_tiers_timeout・止める時は off）
   { name: "MOVE_IN_VIEWING_TIME_GUARD", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（統括役②）: LINE の条件の読み取り（LLM）が内覧の日時を入居時期として返した物を欄に書かない（入口・condition-reading.viewingTimeAsMoveIn・全件監査で誤削除0・統括役が段で上げる）
   { name: "COMMUTE_COLUMN_PLACE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（竹内さんの決定 12/08・通勤 0.23 の原因の分け）: 通勤の欄が駅で読めない時（地名・店の名前）も COMMUTE_UNKNOWN（0点・要確認）で採点に出す・地名→駅は正本の口 opts.placeStation からだけ（area-want.ts・画面からも読まれる＝__switchStagedOn の口）
+  { name: "MOVE_IN_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（#808・統括役の頼み）: 入居の時期と期限の1行（move-in-line.ts・印 move_in_line）。11/27 に作ってから env だけで読み、本番で off のままだった＝段の表で読む形に
   { name: "MOVE_IN_PAST_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（竹内さんの決定 12/08・統括役①）: 入居時期の欄が過ぎた時期のままの事実と聞き直しの候補をブレインの材料の1行に（move-in-line.ts・印 move_in_past_line）
   { name: "UNSCORED_WISH_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（#790・竹内さんの決定 12/08）: 設備の鍵に当たらない希望（点に入らない）をブレインと AIX の物件を送る文の材料に1行（unscored-wish-line.ts・印 unscored_wish_line）
   { name: "MOVE_IN_WANT_KINDS_SCORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（竹内さんの決定 12/08「条件の欄は全部 AIX ツールの採点に届かせる」）: 入居時期の過ぎた・幅のある・縛り無し・読めない希望の札（move-in-want-score.ts・売上サポの記録の口 recordPickupBatch で読む）

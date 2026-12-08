@@ -1,0 +1,69 @@
+// 2026-12-09 作業員C: 時間の地図の部品つなぎ（time-map-record.ts）の試験
+// 実行: npx tsx app/lib/__tests__/time-map-record.test.ts
+import { timeMapFromSources, timeMapRecordOn } from "../time-map-record";
+
+let pass = 0, fail = 0;
+const ok = (n: string, c: boolean, x?: unknown) => { if (c) pass++; else { fail++; console.log("NG", n, JSON.stringify(x ?? "")); } };
+const ms = (iso: string) => Date.parse(iso);
+const now = ms("2026-12-09T01:00:00Z"); // JST 12/09（水）10:00
+
+ok("既定 off", timeMapRecordOn({}) === false);
+
+// 入居の日・内覧（今の状況とカレンダーで同じ日）・期日超えの約束・カレンダーの【必ず】
+{
+  const { events, rec } = timeMapFromSources({
+    nowMs: now,
+    moveIn: { kind: "date", startYmd: "2027-01-20", endYmd: null, source: "registered" },
+    upcomingViewing: { ymd: "2026-12-12", time: null },
+    calendar: [
+      { kind: "viewing", atMs: ms("2026-12-12T05:00:00Z"), hasTime: true, done: false, type: "viewing" }, // JST 14:00 同じ日
+      { kind: "viewing", atMs: ms("2026-12-01T05:00:00Z"), hasTime: true, done: false, type: "viewing" }, // 過ぎた
+      { kind: "promise", atMs: ms("2026-12-10T00:00:00Z"), hasTime: false, done: false, type: "promise" },
+      { kind: "promise", atMs: ms("2026-12-11T00:00:00Z"), hasTime: false, done: true, type: "promise" }, // 済み
+    ],
+    overdue: [{ kind: "check", promisedAt: "2026-12-04T03:00:00Z", dueAt: "2026-12-08T03:00:00Z" }],
+  });
+  const kinds = events.map((e) => `${e.ymd}:${e.kind}`);
+  ok("今日 JST", rec.today === "2026-12-09");
+  ok("内覧は同じ日を1つ・時刻はカレンダーから", events.filter((e) => e.kind === "viewing").length === 1 && events.some((e) => e.kind === "viewing" && e.label.includes("14:00")), kinds);
+  ok("内覧の出所は今の状況", rec.ev.find((e) => e.k === "viewing")?.src === "viewing_state", rec.ev);
+  ok("過ぎた内覧・済んだ約束は入れない", !kinds.includes("2026-12-01:viewing") && !kinds.some((k) => k.startsWith("2026-12-11:promise")), kinds);
+  ok("期日超えの約束は今日に", kinds.includes("2026-12-09:promise_due"), kinds);
+  ok("カレンダーの【必ず】は期日の日", kinds.includes("2026-12-10:promise_due") && rec.ev.find((e) => e.d === "2026-12-10")?.src === "calendar", rec.ev);
+  ok("入居と申込の目安", kinds.includes("2027-01-20:move_in") && events.some((e) => e.kind === "apply_by" && e.soft), kinds);
+  ok("日の順", [...events].map((e) => e.ymd).join() === [...events].map((e) => e.ymd).sort().join());
+  ok("部品の数", JSON.stringify(rec.n) === JSON.stringify({ viewing_state: 1, cal_viewing: 1, cal_promise: 1, overdue: 1 }), rec.n);
+  ok("営業日（水）", rec.open === true);
+  ok("印にカレンダーの題・名前が無い", !JSON.stringify(rec).includes("title") && !JSON.stringify(rec).includes("label"));
+}
+
+// 入居が月の幅（「冬」）＝日にちで言えない → move_in は unknown のまま（月の幅は PREF_MAP_MOVE_IN の役目）
+{
+  const { events, rec } = timeMapFromSources({ nowMs: now, moveIn: { kind: "unknown", startYmd: null, endYmd: null, source: "registered", label: "冬" } });
+  ok("入居が読めない時は入居の行なし", !events.some((e) => e.kind === "move_in" || e.kind === "apply_by") && rec.mi.kind === "unknown" && rec.mi.src === "registered", rec);
+  ok("部品が無い番は 0", rec.n.viewing_state + rec.n.cal_viewing + rec.n.cal_promise + rec.n.overdue === 0);
+}
+
+// 土曜は管理会社が休み → 次の営業日（月）
+{
+  const sat = ms("2026-12-12T01:00:00Z");
+  const { events, rec } = timeMapFromSources({ nowMs: sat, moveIn: { kind: "unknown", source: null } });
+  ok("土曜は休み", rec.open === false && events.some((e) => e.kind === "mgmt_next_open" && e.ymd === "2026-12-14"), events);
+}
+
+// 年末年始
+{
+  const { rec, events } = timeMapFromSources({ nowMs: ms("2026-12-29T01:00:00Z"), moveIn: { kind: "unknown", source: null } });
+  ok("年末は休み・次は 1/4", rec.open === false && events.some((e) => e.kind === "mgmt_next_open" && e.ymd === "2027-01-04"), events);
+}
+
+// 同じ日・同じ種類の期日超えは1つ
+{
+  const { rec } = timeMapFromSources({ nowMs: now, moveIn: { kind: "unknown", source: null }, overdue: [
+    { kind: "check", promisedAt: "a", dueAt: "2026-12-08T03:00:00Z" }, { kind: "check", promisedAt: "b", dueAt: "2026-12-08T05:00:00Z" }, { kind: "pickup", promisedAt: "c", dueAt: "2026-12-08T05:00:00Z" },
+  ] });
+  ok("重なりを除く", rec.ev.filter((e) => e.k === "promise_due").length === 2, rec.ev);
+}
+
+console.log(`time-map-record: ${pass} PASS / ${fail} FAIL`);
+process.exit(fail ? 1 : 0);

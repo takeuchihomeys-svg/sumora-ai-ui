@@ -31,6 +31,20 @@ assert.equal(evidenceState({ k: "wired", path: "app/y.ts", symbol: "used" }, env
 assert.equal(evidenceState({ k: "wired", path: "app/y.ts", symbol: "unused" }, env), "途中", "作ったが本番が使わない");
 assert.equal(evidenceState({ k: "wired", path: "gone.ts", symbol: "used" }, env), "無い");
 console.log("map-type-table 証拠 ok 15");
+// 2026-12-09 作業員C: live＝配線＋本番の実値（MOVE_IN_LINE は配線済みだが本番で off だった）
+{
+  const live = (sw: string, sym = "used") => ({ k: "live" as const, path: "app/y.ts", symbol: sym, switch: sw });
+  const envLive: MapEnv = { ...env, switchOnProd: (n) => (n === "ON_SW" ? true : n === "OFF_SW" ? false : null) };
+  assert.equal(evidenceState(live("ON_SW"), envLive), "ある");
+  assert.equal(evidenceState(live("OFF_SW"), envLive), "途中", "配線済みでも本番で off");
+  assert.equal(evidenceState(live("UNKNOWN_SW"), envLive), "途中", "本番の値が読めない");
+  assert.equal(evidenceState(live("ON_SW", "unused"), envLive), "途中", "本番で on でも使われていない");
+  assert.equal(evidenceState(live("ON_SW"), env), "途中", "本番の値を渡さない時は途中");
+  assert.equal(evidenceState({ ...live("ON_SW"), path: "gone.ts" }, envLive), "無い");
+  const timeRow = MAP_TYPE_TABLE.find((r) => r.key === "time");
+  assert.ok(timeRow?.steps.conductor.some((e) => e.k === "live" && e.switch === "MOVE_IN_LINE"), "時間の地図の⑤は MOVE_IN_LINE の実値で数える");
+  console.log("map-type-table live ok 7");
+}
 
 // 段の状態＝証拠のうち一番良い物・証拠の無い段は無い
 const t: MapRow[] = [{ domain: "X", key: "x", owner: "作業員L", steps: { foundation: [{ k: "foundation", id: "n.y" }, { k: "file", path: "a.ts" }], subdivide: [{ k: "night", script: "hand1" }], meter: [], auto_weak: [{ k: "gap", script: "g1", file: "g1.json" }], conductor: [{ k: "wired", path: "app/y.ts", symbol: "unused" }] } }];

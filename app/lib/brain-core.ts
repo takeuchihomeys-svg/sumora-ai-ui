@@ -31,6 +31,7 @@ import { closedThanksNoReplyOn, layoutAskTemporaryOn, farOtherFirstOn, ackPositi
 import { recheckMaterialLine, recheckMode, recheckLimit, pickRecheck, recheckSig, recheckDigest, type BrainRecheck } from "@/app/lib/brain-recheck";
 import { priorityStepOn, priorityRetrievalOn, BRAIN_PRIORITY_RULES, BRAIN_PRIORITIES_FIELD, normalizePriorities, ensureAsksCovered, reconcilePrioritiesWithAix, priorityRecord, renderPulledBlock, type PriorityStepRecord } from "@/app/lib/brain-priority";
 import { logWatchMaterial, noteWatchMaterials } from "@/app/lib/line-watch-materials-server";
+import { noteTimeMapTurn } from "@/app/lib/time-map-record-server"; // 2026-12-09 作業員C（#808・TIME_MAP_RECORD）
 import { brainMaterialSelfReportOn, MATERIAL_SELF_REPORT_INSTRUCTION, normalizeMaterialMissing } from "@/app/lib/brain-material-self-report";
 import { withRelativeDatesRule, relativeDatesBrainNoteFor } from "@/app/lib/relative-dates"; // 2026-10-23 日付の距離（BRAIN_RELATIVE_DATES・既定 off）
 import { isTimeoutError } from "@/app/lib/line-watch-materials";
@@ -4530,6 +4531,8 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
       console.log(JSON.stringify({ tag: "brain:situation-timeline", conversationId, words: situationTimelineRec.words.length, viewings: situationTimelineRec.viewings.length, promises: situationTimelineRec.promises.length }));
     }
   } catch (e) { console.warn("[brain-core] situation-timeline skipped:", e instanceof Error ? e.message : String(e)); }
+  // 2026-12-09 作業員C（#808 時間の地図・TIME_MAP_RECORD 既定 off・記録だけ・ブレインの材料は変えない）: 入居・内覧・約束・営業日の予定の並びを見張りの番 materials.brain.time_map に（中身は time-map-record-server・この関数の本体が型の解析の上限なので1行）
+  noteTimeMapTurn({ conversationId, postApply: isPostApplyStatus(convStatus), moveInTime: (pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, msgs: typedMessages, upcomingViewing: customerState?.upcomingViewing ?? null, timeline: situationTimelineRec, overdue: overduePromisesUsed });
   let materialConflictsRec: MaterialConflicts | null = null;
   if (BRAIN_MATERIAL_PROVENANCE_ON && opts?.strategy) {
     try {
