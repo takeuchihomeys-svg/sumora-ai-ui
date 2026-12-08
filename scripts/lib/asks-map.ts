@@ -6,12 +6,13 @@
 //   と、同じ種類の問いをお客様がもう一度聞いた（聞き返し・re_asked）を数える。種類（費用・時期…）×状態で数え、穴にする。
 import { customerAsksOf, askStateOf, ASK_TOPIC_JA, type AskTopic, type Ask } from "../../app/lib/unanswered-asks";
 import { gapKeyOf, type Gap } from "./gap-types";
+import { costLeafOf, sameCostLeaf } from "../../app/lib/cost-ask-leaf";
 
 export type MapMsg = { sender: string; text: string | null; at: string; isAix?: boolean };
 export type MapAix = { aix_type: string; at: string };
 export type LeafState = "answered" | "withdrawn" | "kept" | "waiting" | "lapsed" | "open" | "stale";
 export const LEAF_JA: Record<LeafState, string> = { answered: "答えた", withdrawn: "取り消し", kept: "約束を果たした", waiting: "約束の期日内", lapsed: "約束の抜け", open: "まだ（直近）", stale: "答え漏れ" };
-export type AskLeaf = Ask & { state: LeafState; reAsked: boolean; sub?: string };
+export type AskLeaf = Ask & { state: LeafState; reAsked: boolean; sub?: string; /** 2026-12-09 作業員L2（ASKS_COST_LEAF・既定 off）: 費用の問いの葉（app/lib/cost-ask-leaf.ts） */ costLeaf?: string };
 export const PROMISE_DUE_MS = 3 * 86_400_000;
 const PROMISE_RE = /確認(?:して|させて|致し|いたし|します|しま)|お調べ|調べて|お問い?合わせ|問い合わせ|折り返し|改めて(?:ご連絡|お送り|お伝え)|分かり次第|わかり次第|判明次第|確認が取れ次第/;
 const WITHDRAW_RE = /やっぱり(?:大丈夫|いい|なし|やめ)|^大丈夫です|結構です|キャンセル|取り消|取りやめ|見送|他社(?:で|に)?(?:決|契約)|決まりました|解決しました/;
@@ -93,7 +94,8 @@ export function applyCutOf(msgs: readonly MapMsg[], aix: readonly MapAix[]): str
   return all[0] ?? null;
 }
 /** 会話1本の葉（純関数）。今の番（最後のこちらの通より後のお客様の問い）は葉にしない。申込の後の区間（applyCutOf）の問いも葉にしない */
-export function asksMapOf(o: { msgs: readonly MapMsg[]; aix: readonly MapAix[]; nowMs: number; appliedAt?: string | null }): AskLeaf[] {
+/** o.costLeaf（2026-12-09 作業員L2・ASKS_COST_LEAF・既定 off）: 費用の問いを葉（金額・交渉・条件で探す…）に分け、聞き返しは同じ葉の時だけ数える・数えも費用・<葉> で分ける */
+export function asksMapOf(o: { msgs: readonly MapMsg[]; aix: readonly MapAix[]; nowMs: number; appliedAt?: string | null; costLeaf?: boolean }): AskLeaf[] {
   const asc = [...o.msgs].filter((m) => Date.parse(m.at) <= o.nowMs).sort((a, b) => a.at.localeCompare(b.at));
   const lastOurAt = [...asc].reverse().find((m) => m.sender !== "customer")?.at ?? "";
   // 成約の記録（deal_outcomes.applied_at）があればそれも切れ目に（申込へ の AIX も記入欄も無い会話＝手続きを文で進めた会話に効く）
@@ -106,7 +108,8 @@ export function asksMapOf(o: { msgs: readonly MapMsg[]; aix: readonly MapAix[]; 
       // 聞き返し（2026-12-01 夜 統括役の条件で直した・前は同じ種類の問いが2回あれば数えて本番 266＝数え過ぎ）:
       //   前の同じ種類の問いに こちらが答えた（answered・kept）後に、同じ物件か同じ言葉（種類の一般の語を除いた語が重なる）でまた聞いた
       const reAsked = a.topic !== "other" && leaves.some((p) => p.topic === a.topic && (p.state === "answered" || p.state === "kept")
-        && asc.some((x) => x.sender !== "customer" && x.at > p.at && x.at < a.at) && sameThing(p.quote, a.quote));
+        && asc.some((x) => x.sender !== "customer" && x.at > p.at && x.at < a.at) && sameThing(p.quote, a.quote)
+        && (!o.costLeaf || a.topic !== "cost" || sameCostLeaf(p.quote, a.quote)));
       const laterOurs = asc.filter((x) => x.sender !== "customer" && x.at > a.at);
       const laterAix = o.aix.filter((x) => x.at > a.at && Date.parse(x.at) <= o.nowMs);
       const txt = (xs: readonly MapMsg[]) => xs.map((x) => ({ text: String(x.text ?? "") }));
@@ -136,20 +139,20 @@ export function asksMapOf(o: { msgs: readonly MapMsg[]; aix: readonly MapAix[]; 
         const laterBlocks = asc.filter((x, i) => x.sender === "customer" && x.at > a.at && (i === 0 || asc[i - 1].sender !== "customer")).length;
         state = withdrawn ? "withdrawn" : laterBlocks >= 2 || laterOurs.length >= 4 ? "stale" : "open";
       }
-      leaves.push({ ...a, state, reAsked, ...(sub ? { sub } : {}) });
+      leaves.push({ ...a, state, reAsked, ...(sub ? { sub } : {}), ...(o.costLeaf && a.topic === "cost" ? { costLeaf: costLeafOf(a.quote) } : {}) });
     }
   }
   return leaves;
 }
 /** 種類の名前（その他の細かい種類は「その他・探す」の形） */
-export const topicJa = (k: string) => (k.startsWith("other:") ? `その他・${k.slice(6)}` : ASK_TOPIC_JA[k as AskTopic] ?? k);
+export const topicJa = (k: string) => (k.startsWith("other:") ? `その他・${k.slice(6)}` : k.startsWith("cost:") ? `${ASK_TOPIC_JA.cost}・${k.slice(5)}` : ASK_TOPIC_JA[k as AskTopic] ?? k);
 export type MapTally = { convs: number; leaves: number; byTopic: Record<string, Record<LeafState | "reAsked", number>> };
 export function asksMapTally(maps: ReadonlyArray<readonly AskLeaf[]>): MapTally {
   const byTopic: MapTally["byTopic"] = {};
   let leaves = 0;
   for (const m of maps) for (const l of m) {
     leaves++;
-    const t = (byTopic[l.sub ? `other:${l.sub}` : l.topic] ??= { answered: 0, withdrawn: 0, kept: 0, waiting: 0, lapsed: 0, open: 0, stale: 0, reAsked: 0 });
+    const t = (byTopic[l.sub ? `other:${l.sub}` : l.costLeaf ? `cost:${l.costLeaf}` : l.topic] ??= { answered: 0, withdrawn: 0, kept: 0, waiting: 0, lapsed: 0, open: 0, stale: 0, reAsked: 0 });
     t[l.state]++; if (l.reAsked) t.reAsked++;
   }
   return { convs: maps.length, leaves, byTopic };
