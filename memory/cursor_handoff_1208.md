@@ -97,6 +97,18 @@ Chrome 拡張（chrome-extension/）の物件検索を、サーバーが決め�
   - 頼みたい形: 終わった回は `result` を null にしない。`count_text`（画面の件数の字のまま）と `count_number` を入れる。0件の時は `zero_reason` を入れる。読めなかった時は `property_count` に 0 を入れず null にし、`zero_reason: "count_unread"` のように読めなかった事を残す。
   - サーバーの数え（`scripts/search-morning-counts.ts`・quality_daily の `morning_search:*`）は、件数の読めない検索と「件数の字が無い0」を別に数えて毎朝出している。記録が入れば、その数が減ったかで確かめられる。
 
+## G. 検索が最後まで回らない（12/09 未明 作業員D の調べ・`scripts/audit-vision-sent-vs-ext-1209.ts`）
+- 30日の `search_audits` は607回で、そのうち428回（70%）が `abandoned`。
+  - 一番多いのは `cause_key: stalled:realpro:none` の352回。そのうち325回は `steps` も `filled` も空で、条件の欄を入れる前に止まっている。
+  - どこで止まったかが記録に残っていない。
+- スタッフが画像で送った物件（30日・301件）のうち、送る前に拡張の検索が無かった・終わっていなかった会話の物件は161件。
+  - そのうち63件は、別のお客様の拡張の物件に名前が出ていた。サイトにある物件なので、検索が最後まで回れば拾えた物。
+- 頼みたい形:
+  1. 検索を始めた直後から、段ごとに `steps` に1行ずつ残す（開く・ログイン確認・条件の画面・入力・検索）。止まった時に、最後の段が `cause_key` に入るようにする。
+  2. 始めの段で止まった時は、同じお客様をもう1回だけ自動でやり直す。
+  3. 止まった回は `abandoned` のままにせず、`error_kind` に「入れる前に止まった」と分かる値を入れる。
+- サーバー側は毎朝の1枚で、`abandoned` の割合と止まった段（`cause_key`）の多い順を出す（`morning_search:abandoned`）。減ったかはそれで確かめる。
+
 ## 確かめ方
 - YUMA のお客様で `GET /api/property-customers?id=<YUMA の id>` を開き、`area_plan`・`condition_tiers`・（あれば）`search_mode` を見て、その駅・段で検索されること。
 - 欄の無いお客様（区だけ 等）の検索が今と変わらないこと。
