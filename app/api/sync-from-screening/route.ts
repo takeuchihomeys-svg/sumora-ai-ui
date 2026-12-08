@@ -149,7 +149,7 @@ async function handleFormatMessage(conversationId: string, msgText: string): Pro
       }
     }
     // 2026-12-08 作業員D: desired_area を駅の表の token の列挙に（DESIRED_AREA_STATIONS_STORE・新しい行なので other_requests は conditions の物を土台に）
-    const conditionsArea = conditions ? (await storeDesiredAreaStationsFor(supabase, "sync_screening", conditions, null)).updates : conditions;
+    const conditionsArea = conditions ? (await storeDesiredAreaStationsFor(supabase, "sync_screening", conditions, null, { conversationId })).updates : conditions;
     const { data: newCustomer } = await supabase
       .from("property_customers")
       .insert({

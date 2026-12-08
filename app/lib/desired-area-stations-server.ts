@@ -3,6 +3,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { storeDesiredAreaStations, desiredAreaStationsOn, areaStoreLog, type AreaStoreResult } from "./desired-area-stations";
 import { buildStationTokenIndex, type StationMapRow, type StationTokenIndex } from "./station-token-index";
+import { currentSwitchStage, loadSwitchStageCtx, runWithSwitchStage, type SwitchStageCtx } from "./switch-stage";
 
 const TTL_MS = 10 * 60_000;
 let cache: { at: number; idx: StationTokenIndex } | null = null;
@@ -40,12 +41,46 @@ export async function loadStationTokenIndex(db: SupabaseClient): Promise<Station
   }
 }
 
+/**
+ * 2026-12-08 夕 作業員D（統括役の頼み・C の点検「入れ物の外で読むと表の段が効かない」）: 書く口の多くは会話の入れ物（ALS）の外
+ *   （line-webhook の p4・format、bg-async の brain_bridge、画面の保存、同期・補充）。外で stagedOnGlobal を読むと
+ *   会話 id も rollout_overrides も無い＝env の =on だけになり、yuma・pct はもちろん all も届かない。
+ *   ここで入れ物を作ってから段（DESIRED_AREA_STATIONS_STORE・AREA_TOWN_STATIONS・STATION_AROUND_ADJ）を読む。
+ *   会話 id: 今の入れ物の物 → opts.conversationId → お客様の id（opts.customerId・current.id・updates.id）に紐付いた会話を1つ。
+ *   会話が分からない時も表は読む（all は届く・yuma/pct は会話の要る段なので届かない）。
+ */
+export type AreaStageOpts = { conversationId?: string | null; customerId?: string | null };
+const idOf = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null);
+
+/** 段を読む入れ物（今の入れ物に会話 id があれば null＝今の入れ物のまま読む） */
+export async function areaStageCtx(db: SupabaseClient, opts: AreaStageOpts = {}, ...rows: Array<Record<string, unknown> | null | undefined>): Promise<SwitchStageCtx | null> {
+  if (currentSwitchStage()?.conversationId) return null;
+  let cid = idOf(opts.conversationId);
+  const pcId = idOf(opts.customerId) ?? rows.map((r) => idOf(r?.id)).find((x) => !!x) ?? null;
+  if (!cid && pcId) {
+    try {
+      const { data } = await db.from("conversations").select("id").eq("property_customer_id", pcId).order("created_at", { ascending: false }).limit(1);
+      cid = idOf(((data ?? []) as Array<{ id?: unknown }>)[0]?.id);
+    } catch { /* 会話なし＝表の段だけ */ }
+  }
+  try { return await loadSwitchStageCtx(cid); } catch { return null; }
+}
+const inCtx = <R,>(ctx: SwitchStageCtx | null, fn: () => R): R => (ctx ? runWithSwitchStage(ctx, fn) : fn());
+
+/** 入れ物の中で DESIRED_AREA_STATIONS_STORE を読む（書く前に other_requests を読むか決める口・画面の保存と条件ブレイン） */
+export async function desiredAreaStationsOnFor(db: SupabaseClient, opts: AreaStageOpts = {}): Promise<{ on: boolean; ctx: SwitchStageCtx | null }> {
+  const ctx = await areaStageCtx(db, opts);
+  return { on: inCtx(ctx, () => desiredAreaStationsOn()), ctx };
+}
+
 /** 書く直前に当てる（スイッチ off・desired_area が無い時は表を読まない）。直したらログを1行 */
-export async function storeDesiredAreaStationsFor<T extends Record<string, unknown>>(db: SupabaseClient, writer: string, updates: T, current?: { other_requests?: unknown } | null): Promise<AreaStoreResult<T>> {
+export async function storeDesiredAreaStationsFor<T extends Record<string, unknown>>(db: SupabaseClient, writer: string, updates: T, current?: { other_requests?: unknown } | null, opts: AreaStageOpts & { ctx?: SwitchStageCtx | null } = {}): Promise<AreaStoreResult<T>> {
   const same: AreaStoreResult<T> = { updates, changed: false, from: null, to: null, unread: [], kind: null };
-  if (!updates || typeof updates.desired_area !== "string" || !updates.desired_area.trim() || !desiredAreaStationsOn()) return same;
+  if (!updates || typeof updates.desired_area !== "string" || !updates.desired_area.trim()) return same;
+  const ctx = opts.ctx !== undefined ? opts.ctx : await areaStageCtx(db, opts, current as Record<string, unknown> | null, updates);
+  if (!inCtx(ctx, () => desiredAreaStationsOn())) return same;
   const idx = await loadStationTokenIndex(db);
-  const r = storeDesiredAreaStations(updates, current ?? null, idx);
+  const r = inCtx(ctx, () => storeDesiredAreaStations(updates, current ?? null, idx));
   if (r.changed) console.log(areaStoreLog(writer, r as AreaStoreResult<Record<string, unknown>>));
   return r;
 }

@@ -196,6 +196,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "DESIRED_AREA_STATIONS_STORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D（竹内さんの依頼 12/08・物件検索の条件整理）: 条件を書く時に desired_area を駅の表（station_map）の token の列挙に（元の言い方は other_requests の先頭・desired-area-stations.ts・統括役が yuma→all で上げる）
   { name: "SEED_MAPS_KEEP_MARKS", defaultStage: { kind: "all" } }, // 2026-12-08 作業員D: seed-maps が手で直した station_map の行（印）を上書きしない守り（station-map-seed-guard.ts・安全側なので既定 all・止める =off）
   { name: "AREA_TOWN_STATIONS", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D（竹内さんの決め 12/08 午後）: 町の語（堀江・新町…・ミナミ）を近くの駅に（area-town-words AREA_TOWN_STATIONS・desired-area-stations.ts・竹内さんに表を見せてから yuma）
+  { name: "STATION_AROUND_ADJ", defaultStage: { kind: "off" } }, // 2026-12-08 夕 作業員D（竹内さんの決め 12/08 夕「〇〇駅周辺は隣の駅まで広げてよい」）: 駅＋周辺をその駅と line_stations の前後1駅に（desired-area-stations.ts stationAroundStations・統括役が yuma→all で上げる）
   { name: "AREA_PLAN_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D ブレインのエリアの1行（area-plan-line.ts・印 area_plan_line）
   { name: "AREA_PLAN_SITES_API", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D GET ?id= の area_plan（駅ごとの各サイトの路線・area-plan-sites.ts）
   { name: "CONDITION_TIERS_TIMEOUT", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（作業員A の調べ・試験の止まりの元）: 条件の段の DB の読みに 8秒の時間切れ（過ぎたら段なしで続ける・印 cond_tiers_timeout・止める時は off）
