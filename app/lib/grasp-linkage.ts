@@ -42,7 +42,7 @@ export const GRASP_SOURCES: readonly GraspSource[] = [
   { id: "backplan_next", name: "逆算の書き手・次の石・番ごとの次の一手（#804）", derived: true, marks: ["backplan_to_writer", "backplan_next_stone", "route_next_by_turn"], leaves: ["ahead", "next_move", "timing"] },
   { id: "chain_insight", name: "連鎖の見立て（CHAIN_INSIGHT_LINE）", derived: true, marks: ["chain_insight"], leaves: ["ahead", "next_line"] },
   { id: "aix_split", name: "AIX と返信の境目・辞書・すぐ AIX と信号の下げ（#688・#821）", derived: true, marks: ["aix_boundary", "aix_dictionary", "first_contact_two_stage", "demote_answerable_direct", "demote_date_wish_s3", "ack_pickup_path", "rule6_open_turn"], leaves: ["reply_or_aix"] },
-  { id: "pickup_why", name: "物件を選んだ理由（PICKUP_WHY_TO_BRAIN）", derived: true, marks: ["pickup_why"], leaves: ["sent_reaction", "next_move"] },
+  { id: "pickup_why", name: "物件を選んだ理由（PICKUP_WHY_TO_BRAIN）＋点に入らない希望（UNSCORED_WISH_LINE）", derived: true, marks: ["pickup_why", "unscored_wish_line"], leaves: ["sent_reaction", "next_move"] },
   { id: "msg_window", name: "読む窓の単位（BRAIN_MSG_WINDOW_UNITS）", derived: true, marks: ["msg_window_units"], leaves: ["sent_reaction"] },
   { id: "customer_karte", name: "顧客のカルテ（#806・CUSTOMER_KARTE）", derived: true, marks: ["customer_karte"], leaves: ["temp_doubt", "substate", "move_in", "waiting_for"] },
 ];

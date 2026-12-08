@@ -118,6 +118,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "move_in_general", name: "MOVE_IN_GENERAL_QUESTION_LINE", owner: "作業員A", mark: "move_in_general" },
   { key: "move_in_line", name: "MOVE_IN_LINE", owner: "作業員A", mark: "move_in_line" },
   { key: "move_in_past_line", name: "MOVE_IN_PAST_LINE", owner: "作業員C", mark: "move_in_past_line" }, // 2026-12-08 入居時期の欄が過ぎた時期のまま
+  { key: "unscored_wish_line", name: "UNSCORED_WISH_LINE", owner: "作業員C", mark: "unscored_wish_line" }, // 2026-12-08 #790 設備の鍵に当たらない希望（点に入らない）の事実の1行
   { key: "msg_window_units", name: "BRAIN_MSG_WINDOW_UNITS", owner: "作業員A", mark: "msg_window_units" },
   { key: "our_parts_wide", name: "OUR_PARTS_PROMISE_WIDE", owner: "作業員A", mark: "our_parts_wide" },
   { key: "pickup_fit_now", name: "PICKUP_FIT_NOW_LINE", owner: "作業員A", mark: "pickup_fit_now" },
