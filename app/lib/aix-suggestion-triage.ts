@@ -49,9 +49,16 @@ export function keyWordsOverlap(a: string | null | undefined, b: string | null |
   return n >= 2 && n / Math.min(x.size, y.size) >= 0.6;
 }
 
-export type MergePlan = { rep: SuggestionRow; dups: SuggestionRow[]; evidenceAfter: number; by: "same_title" | "key_words" | "manual" };
-/** 統括役・竹内さんが決めた寄せ（題も action_type も違うが中身が同じ物）。rep に dup を寄せる（id の頭8字） */
-export type ManualMerge = { rep8: string; dup8: string; why: string };
+export type MergePlan = { rep: SuggestionRow; dups: SuggestionRow[]; evidenceAfter: number; by: "same_title" | "key_words" | "manual"; descriptionAfter?: string };
+/** 統括役・竹内さんが決めた寄せ（題も action_type も違うが中身が同じ物）。rep に dup を寄せる（id の頭8字）。
+ *  addToDescription: 寄せた側の中身を代表の説明の末尾に足す1行（2026-12-09 統括役の決め: 55715a38 の申込順位・割引可否・飼育条件を 447a9c0f へ） */
+export type ManualMerge = { rep8: string; dup8: string; why: string; addToDescription?: string };
+/** 代表の説明に1行足す（同じ行が既にあれば足さない） */
+export function descriptionWith(desc: string | null | undefined, add: string): string {
+  const cur = String(desc ?? "");
+  if (cur.includes(add)) return cur;
+  return cur.trim() ? `${cur}\n${add}` : add;
+}
 const evOf = (r: SuggestionRow) => Math.max(1, Number(r.evidence_count ?? 1) || 1);
 /**
  * ① 重複の寄せ方（pending だけ・2行以上の束だけ）
@@ -84,7 +91,7 @@ export function planMerges(rows: ReadonlyArray<SuggestionRow>, manual: ReadonlyA
     const rep = pend.find((r) => r.id.startsWith(m.rep8)), dup = pend.find((r) => r.id.startsWith(m.dup8));
     if (!rep || !dup || rep.id === dup.id) continue;
     used.add(rep.id); used.add(dup.id);
-    out.push({ rep, dups: [dup], evidenceAfter: evOf(rep) + evOf(dup), by: "manual" });
+    out.push({ rep, dups: [dup], evidenceAfter: evOf(rep) + evOf(dup), by: "manual", ...(m.addToDescription ? { descriptionAfter: descriptionWith(rep.description, m.addToDescription) } : {}) });
   }
   for (const g of groups) {
     const rs = g.rows.filter((r) => !used.has(r.id));

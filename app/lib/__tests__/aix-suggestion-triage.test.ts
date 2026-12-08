@@ -1,5 +1,5 @@
 // app/lib/__tests__/aix-suggestion-triage.test.ts — AI 提案タブの整理（作業員D・2026-12-09）
-import { planMerges, keyWordsOf, dismissCandidates, topGapLines, countsLine, titleStem, groupOf, scoreOf, mergedReasonOf, type SuggestionRow } from "../aix-suggestion-triage";
+import { planMerges, keyWordsOf, descriptionWith, dismissCandidates, topGapLines, countsLine, titleStem, groupOf, scoreOf, mergedReasonOf, type SuggestionRow } from "../aix-suggestion-triage";
 import { answerUpdateOf } from "../../../scripts/aix-suggestion-answer";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
@@ -47,6 +47,11 @@ const p2 = row({ ago: 135, suggestion_type: "new_picker", action_type: "property
 const p3 = row({ ago: 128, suggestion_type: "new_picker", action_type: "property_check_result", suggested_title: "物件確認結果に募集状況・条件注記欄を追加" });
 const pm = planMerges([p1, p2, p3]);
 t("欠けの言い換えの3行は1つに・代表は新しい行", pm.length === 1 && pm[0].rep.id === p3.id && pm[0].dups.length === 2, pm.map((x) => [x.rep.id, x.dups.length]));
+// 決めた組で中身を代表の説明に足す（統括役の決め 12/09・447a9c0f ← 55715a38）
+const r3 = { ...p3, description: "①観察：募集終了・退去予定" }, r2 = row({ ago: 72, suggestion_type: "new_picker", action_type: "property_check_result", suggested_title: "募集状況ピッカー（申込順位・割引可否・飼育条件の選択入力）", evidence_count: 5 });
+const dm = planMerges([r3, r2], [{ rep8: r3.id.slice(0, 8), dup8: r2.id.slice(0, 8), why: "x", addToDescription: "申込順位・割引可否・飼育条件" }]);
+t("代表の説明の末尾に足す・件数を足す", dm.length === 1 && dm[0].descriptionAfter === "①観察：募集終了・退去予定\n申込順位・割引可否・飼育条件" && dm[0].evidenceAfter === 6, dm[0]);
+t("2回足さない", descriptionWith("a\nb", "b") === "a\nb" && descriptionWith(null, "b") === "b");
 function alOldX() { return row({ ago: 50, suggested_title: "[ズレ検出] 内覧へ！: 時刻のズレ", action_type: "viewing_invite" }); }
 function alNewX() { return row({ ago: 2, suggested_title: "[ズレ検出] 内覧へ！: 大幅書き換え", action_type: "viewing_invite" }); }
 // 却下の候補
