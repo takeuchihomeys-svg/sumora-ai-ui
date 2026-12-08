@@ -15,7 +15,7 @@ import { rowOfWith, tableOf, learnedForSelect } from "./lib/exam-reach-rows";
 const ONE = process.argv.includes("--one-table");
 const rowOf = ONE ? rowOfWith({ cacheRoot: examCacheRoot() }) : null;
 import { selectMinimal, sameConclusion } from "./lib/exam-select";
-import { learnReach, mergeLearned, type LearnRow, type Learned } from "./lib/exam-learned-reach";
+import { learnReach, mergeLearned, loadLearnedReach, type LearnRow, type Learned } from "./lib/exam-learned-reach";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? "";
 const DAYS = Number(arg("days") || 7);
@@ -46,6 +46,17 @@ for (const f of existsSync(join(Q, "done")) ? readdirSync(join(Q, "done")) : [])
 }
 const learnedAt = (sws: string[], t: number) => { const ms = sws.map((sw) => learnReach(runs.filter((r) => r.sw === sw && r.t < t).flatMap((r) => r.rows), SWITCH_REACH[sw]?.mark ? [SWITCH_REACH[sw].mark!] : [])); return (id: string): Learned => mergeLearned(ms, id); };
 const LEARN = !process.argv.includes("--no-learn");
+// 2026-12-09 作業員L2（#683）: --by-mark＝EXAM_SELECT_BY_MARK を当てる。印の欄は置き場（learned-reach.json の marks・--marks-from で別の置き場）から、
+//   印0かは「その組より前の」1つのスイッチの on の回の行だけで決める（印の欄の名前だけ後の物を使う＝甘くはならない側: 欄が多いほど印0は減る）
+const BY_MARK = process.argv.includes("--by-mark");
+const markFile = BY_MARK ? loadLearnedReach(arg("marks-from") || join(examCacheRoot(), "learned-reach.json")) : null;
+const markOfRow = (r: LearnRow, k: string) => Number(r.brain?.material_marks?.[k] ?? r.draft?.marks?.[k] ?? r.writerMarks?.[k] ?? 0) || 0;
+const markZeroAt = (sws: string[], t: number) => (id: string): boolean => sws.length > 0 && sws.every((sw) => {
+  const ks = markFile?.switches?.[sw]?.marks ?? [];
+  if (!ks.length) return false;
+  const xs = runs.filter((r) => r.sw === sw && r.t < t).flatMap((r) => r.rows).filter((x) => x.id === id && !x.error);
+  return xs.length > 0 && xs.every((x) => ks.every((k) => markOfRow(x, k) === 0));
+});
 const rows: Array<{ label: string; n: number; keep: number; usd: number; usdKeep: number; narrowed: boolean; same: boolean | null; missedWorse: string[]; missedBetter: string[]; why: string; dropCounts: Record<string, number> }> = [];
 for (const f of existsSync(join(Q, "done")) ? readdirSync(join(Q, "done")) : []) {
   if (!f.endsWith(".json")) continue;
@@ -62,7 +73,7 @@ for (const f of existsSync(join(Q, "done")) ? readdirSync(join(Q, "done")) : [])
   const resultsDir = join(j.cwd ?? ".", "scripts", "brain-exam", "results");
   const prior = readPriorLedger(resultsDir, new Set(ids), { nowMs: t });
   const off = offAt(t);
-  const sel = selectMinimal({ ids, onSwitches: onSw, prior, off, table: rowOf ? tableOf(onSw, rowOf) : SWITCH_REACH, stage: j.stage === "draft" ? "draft" : "brain", ...(rowOf ? { learned: learnedForSelect(onSw, rowOf) } : LEARN ? { learned: learnedAt(onSw, t) } : {}) });
+  const sel = selectMinimal({ ids, onSwitches: onSw, prior, off, table: rowOf ? tableOf(onSw, rowOf) : SWITCH_REACH, stage: j.stage === "draft" ? "draft" : "brain", ...(rowOf ? { learned: learnedForSelect(onSw, rowOf) } : LEARN ? { learned: learnedAt(onSw, t) } : {}), ...(BY_MARK ? { markZero: markZeroAt(onSw, t) } : {}) });
   // 全部回した時の結論
   const worse = Array.isArray(res.worseSure) ? res.worseSure.map((x) => x.id) : [];
   const onRows = existsSync(join(resultsDir, `${j.label}.jsonl`)) ? readFileSync(join(resultsDir, `${j.label}.jsonl`), "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l) as { id: string; error?: unknown; score?: { pass?: boolean } }; } catch { return null; } }).filter((x): x is { id: string; error?: unknown; score?: { pass?: boolean } } => !!x) : null;
