@@ -63,7 +63,15 @@ t("阿倍野だけ＝所在地（竹内さん 12/09）", () => {
   assert.equal(k("阿倍野"), "all_location");
   assert.equal(areaReadingLine(readAreaWording("阿倍野")), "希望エリアの読み: 全部区・市（大阪市阿倍野区）・阿倍野＝所在地（竹内さんの決め 12/09）");
   assert.equal(k("阿倍野駅"), "all_station", "駅と書いた時は駅");
-  assert.notEqual(k("天王寺"), "all_location", "決めの無い語は今のまま");
+  assert.notEqual(k("天王寺"), "all_location", "決めの無い語は区にしない");
+});
+
+t("区と駅が同じ名前の語だけ＝決め待ち（12/09）", () => {
+  for (const s of ["天王寺", "大正", "藤井寺", "福島・都島"]) assert.equal(k(s), "unread", s);
+  assert.match(areaReadingLine(readAreaWording("天王寺")), /区と駅が同じ名前・竹内さんの決め待ち/);
+  assert.equal(k("天王寺駅"), "all_station");
+  assert.equal(k("天王寺区"), "all_location");
+  assert.equal(areaReadingMismatch(readAreaWording("大正"), { place: "station", needs_check: false }), null);
 });
 
 console.log(`search-mode-area-reading: ${n} OK`);

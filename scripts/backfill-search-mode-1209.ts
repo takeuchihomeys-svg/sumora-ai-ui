@@ -14,6 +14,7 @@ import { SEARCH_MODE_FIELD, searchModeMaterialText, searchModeStored, searchMode
 import { maskPII } from "../app/lib/pii-mask";
 import { readProviderTarget } from "../app/lib/llm-alt-provider";
 import { DRAFT_SKIP_STATUSES } from "../app/lib/conversation-status";
+import { readAreaWording, areaReadingLine, SAME_NAME_PENDING_NOTE } from "../app/lib/search-mode-area-reading";
 
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!) as SupabaseClient;
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=").slice(1).join("=");
@@ -82,6 +83,32 @@ async function callDeepSeek(user: string): Promise<{ json: unknown; usage: { hit
 
 (async () => {
   if (apply && !arg("out")) throw new Error("--apply には --out=<前後の JSON> が要る");
+  // --hold-ids=<id8,...>: 区と駅が同じ名前の語だけの人を、竹内さんの決めが来るまで要確認に下げる（LLM なし・12/09 統括役）。
+  //   読みが「決め待ち」の時だけ下げる。数えた時と同じ at・decided_by の行だけ書く
+  const holdIds = (arg("hold-ids") ?? "").split(",").filter(Boolean);
+  if (holdIds.length) {
+    const { data, error } = await db.from("property_customers").select("id, desired_area, condition_tiers, updated_at").not("condition_tiers->search_mode", "is", null);
+    if (error) throw new Error(error.message);
+    const rows = ((data ?? []) as Pc[]).filter((r) => holdIds.includes(r.id.slice(0, 8)));
+    const plan = rows.flatMap((r) => {
+      const rd = readAreaWording(r.desired_area);
+      if (!rd.unread.includes(SAME_NAME_PENDING_NOTE)) { console.log(`  ${r.id.slice(0, 8)}「${r.desired_area}」決め待ちの語ではないので下げない`); return []; }
+      const sm = (r.condition_tiers as { search_mode: Record<string, unknown> }).search_mode;
+      return [{ id: r.id, updated_at: r.updated_at, before: r.condition_tiers, after_search_mode: { ...sm, certainty: "low", needs_check: true, area_reading: rd.kind, area_hold: areaReadingLine(rd), held_at: new Date().toISOString() } }];
+    });
+    for (const p of plan) console.log(`  ${p.id.slice(0, 8)} → 要確認（${p.after_search_mode.area_hold}）`);
+    if (!apply) { console.log("（書いていない・--apply --out= で書く）"); return; }
+    writeFileSync(arg("out")!, JSON.stringify(plan, null, 1));
+    let ok = 0;
+    for (const p of plan) {
+      const sm = (p.before as { search_mode: { at: string; decided_by: string } }).search_mode;
+      const { data: d2, error: e2 } = await db.from("property_customers").update({ condition_tiers: { ...(p.before as Record<string, unknown>), search_mode: p.after_search_mode } })
+        .eq("id", p.id).eq("updated_at", p.updated_at).eq("condition_tiers->search_mode->>at", sm.at).eq("condition_tiers->search_mode->>decided_by", sm.decided_by).select("id");
+      if (e2) console.warn(`  ${p.id.slice(0, 8)} 書けず: ${e2.message}`); else if (!(d2 ?? []).length) console.warn(`  ${p.id.slice(0, 8)} 数えた後に変わっていたので飛ばした`); else ok++;
+    }
+    console.log(`下げた ${ok}/${plan.length}（前後は ${arg("out")}）`);
+    return;
+  }
   const lim = Number(arg("limit") ?? 0) || Infinity;
   const conc = Math.max(1, Number(arg("concurrency") ?? 4));
   const onlyId = arg("id"); // 比べ用: 本番で決めた人を1人だけ（--dry のみ・書かない）

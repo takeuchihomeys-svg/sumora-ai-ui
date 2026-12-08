@@ -23,6 +23,13 @@ export type AreaReading = { kind: AreaReadingKind; stations: string[]; places: s
 export const OWNER_WARD_WORDS: Readonly<Record<string, { ward: string; at: string }>> = {
   阿倍野: { ward: "大阪市阿倍野区", at: "12/09" }, // 竹内さん 12/09 1時すぎ「阿倍野だけなら所在地で検索」
 };
+/** 区・市の名前と駅の名前が同じ語（station_map × ward-codes・12/09 に並べた）。その語だけで書かれ、竹内さんの決めが無い時は
+ *  「区と駅が同じ名前・竹内さんの決め待ち」＝言葉だけでは決まらない（推測で駅にも区にも寄せない）。決まったら OWNER_WARD_WORDS へ移す */
+export const SAME_NAME_PENDING_WORDS: ReadonlySet<string> = new Set([
+  "都島", "福島", "大正", "天王寺", "東淀川", "住吉", "淀川", "平野",
+  "豊中", "池田", "吹田", "高槻", "守口", "茨木", "八尾", "摂津", "岸和田", "泉大津", "貝塚", "泉佐野", "河内長野", "箕面", "柏原", "藤井寺",
+]);
+export const SAME_NAME_PENDING_NOTE = "区と駅が同じ名前・竹内さんの決め待ち";
 
 // 「大阪 中央区」「大阪府 北区」の頭の「大阪」は駅ではなく所在地の頭（大阪駅と読まない）
 const OSAKA_HEAD_RE = /大阪府?[\s　]+(?=[^\s　、・,]{1,5}区)/g;
@@ -58,6 +65,8 @@ export function readAreaWording(desiredArea: string | null | undefined, customer
   if (!raw) return { kind: "none", stations: [], places: [], unread: [], restate };
   const owner = OWNER_WARD_WORDS[raw];
   if (owner) return { kind: "all_location", stations: [], places: [owner.ward], unread: [], restate, decided: `${raw}＝所在地（竹内さんの決め ${owner.at}）` };
+  const rawParts = raw.split(/[・、,，/／s　]+/).map((x) => x.trim()).filter(Boolean);
+  if (rawParts.length && rawParts.every((x) => SAME_NAME_PENDING_WORDS.has(x))) return { kind: "unread", stations: [], places: rawParts, unread: [SAME_NAME_PENDING_NOTE], restate };
   const parenWords: string[] = [];
   for (const pm of raw.matchAll(WARD_PAREN_RE)) {
     const pw = parseAreaWant(pm[2], null);
