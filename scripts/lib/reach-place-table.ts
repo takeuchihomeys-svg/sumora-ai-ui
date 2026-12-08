@@ -12,6 +12,7 @@ export type ReachPlace = { sw: string; where: ReachWhere; kind: ReachPlaceKind; 
 export const REACH_PLACES: readonly ReachPlace[] = [
   // ─ AIX の書き手（物件ピックアップした・オススメの材料の1行。送った記録 property_pickups.conditions_snapshot に字数が残る）
   { sw: "AIX_PICKUP_COND_WORDS", where: "aix_writer", kind: "db", place: "conditions_snapshot.condition_tiers_reason.words（字数・lib/pickup-tiers-reason.ts）", addAt: null, owner: "作業員A" },
+  { sw: "PREF_MAP_AIX_PICKUP", where: "aix_writer", kind: "db", place: "conditions_snapshot.pref_map_pickup（字数・lib/pickup-tiers-reason.ts）", addAt: null, owner: "作業員C" }, // 2026-12-09
   { sw: "AIX_PICKUP_AREA_ANCHOR", where: "aix_writer", kind: "db", place: "conditions_snapshot.condition_tiers_reason.anchor（字数）", addAt: null, owner: "作業員A" },
   { sw: "AIX_PICKUP_AREA_EXTRA_REASON", where: "aix_writer", kind: "db", place: "conditions_snapshot.condition_tiers_reason.extra（字数）", addAt: null, owner: "作業員A" },
   { sw: "AIX_TIER_FIT_LINE", where: "aix_writer", kind: "db", place: "conditions_snapshot.condition_tiers_reason.fit（字数）＋ログ aix:recommend-size-judge の fit", addAt: null, owner: "作業員A" },
