@@ -2692,6 +2692,18 @@ async function handleAction(request: NextRequest): Promise<Response> {
     // 2026-10-07 竹内（会話「し」・白基調）「希望の条件に合っていない部分をちゃんといれたうえで、具体的に内覧訴求」:
     //   送る束とお客様の要望の合う／合わない（資料から決定論・白基調の希望がある時だけ内装の色を DeepSeek で読む）を②③の材料と出口の注意に。
     //   app/lib/pickup-wants-fit.ts・戻すのは PICKUP_WANTS_FIT=off（色だけ PICKUP_INTERIOR_TONE=off）
+    // 2026-12-08 作業員C（台帳 #790・竹内さんの決定 12/08「条件の欄は全部 AIX ツールの採点・判断に届かせる」・UNSCORED_WISH_LINE 既定 off）:
+    //   送る束の行の equipment.uncovered（設備の鍵に当たらない希望＝点に入らない）を判断の材料に1行（読みは足さない・app/lib/unscored-wish-line.ts）
+    const unscoredWishNote = await (async (): Promise<string> => {
+      if (action !== "property_send" || pickupRowsForFacts.length === 0) return "";
+      try {
+        const uw = await import("@/app/lib/unscored-wish-line");
+        if (!uw.unscoredWishLineOn()) return "";
+        const note = uw.unscoredWishNoteForBundle(pickupRowsForFacts);
+        if (note) console.log(JSON.stringify({ tag: "aix:unscored-wish-note", conversationId, action, len: note.length }));
+        return note;
+      } catch { return ""; }
+    })();
     const bundleFit = action === "property_send" && pickupRowsForFacts.length > 0
       ? await import("@/app/lib/pickup-wants-fit-server")
           .then((m) => m.loadBundleWantsFit(supabase, pickupRowsForFacts.map((r) => r.id), customer_conditions ? String(customer_conditions) : null, { conversationId: conversationId ? String(conversationId) : null }))
@@ -3794,7 +3806,7 @@ ${aixTakeuchiFormOn() ? "・形・書き出し・締めはユーザーメッセ�
       const conditionsInfo = customer_conditions ? String(customer_conditions) : null;
       // 今回送る物件の事実（売上サポから来た時だけ・間取り・家賃のみ）
       // 2026-09-27: 送る物件の所在地（区）も渡す（YUMA「大阪市北区・福島区から」で西区・大正区の20件を送った）
-      const pickupFactsNote = [buildPickupFactsNote(pickupFacts, conditionsInfo), buildPickupWardNote(pickupWards, pickupWards.length), mustSendNote, searchedConditionsNote, tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, bundleFit?.note ?? "", bundleCommonNote].filter(Boolean).join("\n");
+      const pickupFactsNote = [buildPickupFactsNote(pickupFacts, conditionsInfo), buildPickupWardNote(pickupWards, pickupWards.length), mustSendNote, searchedConditionsNote, tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, bundleFit?.note ?? "", bundleCommonNote, unscoredWishNote].filter(Boolean).join("\n");
       const conditionsRule = conditionsInfo && aixTakeuchiPickupOn()
         ? takeuchiPickupConditionsRule()
         : conditionsInfo

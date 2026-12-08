@@ -3495,6 +3495,19 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
       return ln.length;
     } catch (e) { console.warn("[brain-core] move-in past line skipped:", e instanceof Error ? e.message : String(e)); return 0; }
   })();
+  // 2026-12-08 作業員C（台帳 #790・竹内さんの決定 12/08「条件の欄は全部 AIX ツールの採点・判断に届かせる」・UNSCORED_WISH_LINE 既定 off）:
+  //   設備の鍵に当たらない部屋・建物の希望（点に入らない・資料で照らせない）を事実の1行で（app/lib/unscored-wish-line.ts）。読みは無し（登録の行だけ）。印 unscored_wish_line・申込以降は出さない
+  const unscoredWishMarkLen = await (async (): Promise<number> => {
+    try {
+      const uw = await import("@/app/lib/unscored-wish-line");
+      if (!uw.unscoredWishLineOn() || isPostApplyStatus(convStatus) || !pc) return 0;
+      const le = await import("@/app/lib/listing-equipment");
+      const ln = uw.unscoredWishLine(le.parseEquipmentWants(pc as never).uncovered);
+      if (!ln) return 0;
+      customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${ln}`; materialBlocks.push({ key: "unscored_wish_line", text: ln, from: "cs" });
+      return ln.length;
+    } catch (e) { console.warn("[brain-core] unscored wish line skipped:", e instanceof Error ? e.message : String(e)); return 0; }
+  })();
   // 2026-11-27 作業員L（台帳 #806 お客様のカルテ・CUSTOMER_KARTE=on の時だけ・既定 off）: 登録の条件・会話・送った物件×反応から、一人ごとの1枚（優先・譲れない線・決める人・返事の速さ・言葉づかい・費用・前に断った物件と訳）。
   //   審査の事情の欄は落とす・個人情報は伏せる（app/lib/customer-karte.ts）・申込以降は出さない。印 customer_karte
   let karteMarkLen = 0;
@@ -3967,6 +3980,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (moveInMarkLen) materialMarks.move_in_line = moveInMarkLen;
   Object.assign(materialMarks, areaPlanRes.marks); // 2026-12-08 作業員D（AREA_PLAN_LINE の番だけ area_plan_line）
   putMarkIfAny(materialMarks, "move_in_past_line", moveInPastMarkLen); // 外に if を足さない（TS2563）
+  putMarkIfAny(materialMarks, "unscored_wish_line", unscoredWishMarkLen); // 外に if を足さない（TS2563）
   if (estimateReactionMarkLen) materialMarks.estimate_reaction = estimateReactionMarkLen; // 2026-11-28 作業員L（BRAIN_ESTIMATE_REACTION=on の番だけ・off は付かない）
   if (karteMarkLen) materialMarks.customer_karte = karteMarkLen; // 2026-11-27 作業員L（#806・CUSTOMER_KARTE=on の番だけ） // 2026-11-27 作業員L（MOVE_IN_LINE=on の番だけ）
   if (aixBoundaryMarkLen) materialMarks.aix_boundary = aixBoundaryMarkLen;
