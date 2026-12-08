@@ -54,7 +54,7 @@ export function prefRuleOf(pc: PcLike, texts: ReadonlyArray<string>, env?: Env):
   } catch { return []; }
 }
 
-export const PREF_MAP_FIELD = `"pref_map": [{"item": "${PREF_KEYS.join("|")}", "strength": "must|first|second|ng|unsure", "emphasis": true, "relax_rank": 1, "quote": "お客様の字のまま30字まで", "value": "短い値（1LDK・8万まで 等）"}]（お客様のこだわりの地図・竹内さん 12/09。項目ごとに、お客様にとってどれだけ大事かを会話とヒアリングの答えから決める。must＝外せない（「絶対」「必須」・理由つきで強く言った）／first＝第一の希望／second＝妥協してよい・第二（「〜でも可」「できれば」「あれば嬉しい」）／ng＝避けたい／unsure＝決めつけられない。emphasis＝強く言った・何度も言った。relax_rank＝物件が少ない時にゆるめる順（1＝最初にゆるめてよい・must と ng は null）。quote は必ずお客様の発言・ヒアリングの答えの字をそのまま写す（言い換えない・無ければ書かない）。決め打ちの読みは手がかりで、答えではない（「築浅」が書いてあっても妥協してよいと言っていれば second）。条件の話が無い項目は書かない。地図がある時は、この番で変わった項目だけ書く}`;
+export const PREF_MAP_FIELD = `"pref_map": [{"item": "${PREF_KEYS.join("|")}", "strength": "must|first|second|ng|unsure", "emphasis": true, "relax_rank": 1, "quote": "お客様の字のまま30字まで", "value": "短い値（1LDK・8万まで 等）"}]（お客様のこだわりの地図・竹内さん 12/09。項目ごとに、お客様にとってどれだけ大事かを会話とヒアリングの答えから決める。must＝外せない（「絶対」「必須」・理由つきで強く言った）／first＝第一の希望／second＝妥協してよい・第二（「〜でも可」「できれば」「あれば嬉しい」）／ng＝避けたい／unsure＝決めつけられない。emphasis＝強く言った・何度も言った。relax_rank＝物件が少ない時にゆるめる順（1＝最初にゆるめてよい・must と ng は null）。quote は必ずお客様の発言・ヒアリングの答えの字をそのまま写す（言い換えない・無ければ書かない）。決め打ちの読みは手がかりで、答えではない（「築浅」が書いてあっても妥協してよいと言っていれば second）。条件の話が無い項目は書かない。地図がある時は、この番で変わった項目だけ書く。この欄は地図を書くだけで、reply_mode・action・返信の方向の決め方は変えない（地図があっても無くても同じ決め方をする）}`;
 
 /** ① 顧客条件の行の後ろに足す材料と出力の欄（off・頼まない番は空） */
 export function prefMapCondSuffix(pc: PcLike, messages: ReadonlyArray<MsgLike> | null | undefined, env?: Env): string {
@@ -64,8 +64,12 @@ export function prefMapCondSuffix(pc: PcLike, messages: ReadonlyArray<MsgLike> |
   const map = readPrefMap(pc as { condition_tiers?: unknown });
   const rule = prefRuleOf(pc, customerTexts(messages).slice(-20), env);
   const lines = [prefMapLine(map) || "こだわりの地図: まだ無い（この番で全部の項目を作る）", prefRuleLine(rule)].filter(Boolean);
-  return `\n【こだわりの地図（物件検索・AIX の物件選びが読む・事実だけ）】\n${lines.join("\n")}\n【出力に足す欄（こだわりの地図${full ? "・全部の項目" : "・この番で変わった項目だけ"}）】JSON の最上位に次の欄も足す: ${PREF_MAP_FIELD}`;
+  return `${PREF_MAP_MATERIAL_HEAD}\n${lines.join("\n")}${PREF_MAP_OUTPUT_HEAD}${full ? "・全部の項目" : "・この番で変わった項目だけ"}）】JSON の最上位に次の欄も足す: ${PREF_MAP_FIELD}`;
 }
+/** 材料の見出し（印の数えと同じ字を使う）。2026-12-09 作業員C（統括役の頼み②）: 地図は「何を探す・何を送るか」の材料で、
+ *  返信か AIX か・今送るかどうかの判断の材料ではない、と見出しで言い切る（判断が地図に引っぱられないように） */
+export const PREF_MAP_MATERIAL_HEAD = "\n【こだわりの地図（物件検索・AIX の物件選びが読む・事実だけ。何を探す・何を送るかの材料で、返信か AIX か・今送るかどうかの判断には使わない）】";
+export const PREF_MAP_OUTPUT_HEAD = "\n【出力に足す欄（こだわりの地図";
 
 /** ブレインの JSON から欄を取り出す（off・無い時は undefined＝meta に何も足さない） */
 export function prefMapRawOf(parsed: unknown, env?: Env): unknown {
@@ -106,4 +110,14 @@ export async function recordBrainPrefMap(
   if (prev && samePrefMap(prev, merged)) return { saved: false, why: "同じ", ...stat };
   const { error } = await db.from("property_customers").update({ condition_tiers: { ...prevCt, pref_map: merged } }).eq("id", propertyCustomerId);
   return error ? { saved: false, why: error.message, ...stat } : { saved: true, why: "保存した", ...stat };
+}
+
+/** 2026-12-09 作業員C（統括役の頼み）: 材料を足した番の印（material_marks.pref_map_material＝足した字数）。試験の道（保存を通らない）でも数えるため、
+ *  受け取りの印（pref_map）とは別に、材料を作った時点で立てる。brain-core は materialMarks と condText を渡すだけ（分かれ道はここ） */
+export function prefMapMarkInto(marks: Record<string, number>, condText: string): void {
+  const t = condText ?? "";
+  const i = t.indexOf(PREF_MAP_MATERIAL_HEAD);
+  if (i < 0) return;
+  const j = t.indexOf(PREF_MAP_OUTPUT_HEAD, i);
+  marks.pref_map_material = Math.max(1, (j < 0 ? t.length : j) - i);
 }
