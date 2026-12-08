@@ -43,6 +43,12 @@
   - 大阪府・長田区・茨城を not_station に。鴨野を typo:鴫野 に。堀江・新町を town:大阪市西区 に。
   - line_stations で確かめた48行を confidence 90 に（同じ駅の別の書き方は上げない）。
   - line_stations の京阪交野線に JR 片町線の駅が混ざっている（津田 等）ので、その駅は足さない。
+- 12/08 続き2:
+  - 沿線区間（「御堂筋線（中津〜本町）」「御堂筋線の中津から本町」）は、line_stations の並びで両端の間の駅を全部書く。両端が同じ路線に無ければ書かない。
+  - line_stations の京阪交野線を直した（JR 4駅を外し河内森を足す）。御堂筋線の新大阪・西中島南方の順も直した（前後は scripts/data/line-stations-fix-1208.json）。
+  - ブレインのエリアの1行（`app/lib/area-plan-line.ts`・AREA_PLAN_LINE・段・既定 off・印 area_plan_line・持ち主の表 作業員D）。
+  - GET ?id= の area_plan（`app/lib/area-plan-sites.ts`・AREA_PLAN_SITES_API・段・既定 off）。駅ごとの realpro_lines・itandi_lines・reins_line を station_map のまま返す。
+  - Cursor への頼みは memory/cursor_request_1208_area_plan.md。
 - 1人の書き戻しは `scripts/desired-area-stations-backfill.ts --dry|--write`（f216afb9 だけ・本番に出た後に統括役が回す）。
 - 試験は `app/lib/__tests__/desired-area-stations.test.ts`（作り物の駅の表で22項目）。
 - 残り:

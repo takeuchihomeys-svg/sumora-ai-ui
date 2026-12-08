@@ -232,6 +232,16 @@ export async function GET(req: NextRequest) {
     if (ct) (result[0] as Record<string, unknown>).condition_tiers = await (await import("@/app/lib/condition-tiers-sites")).withTiersSites(supabase as unknown as SupabaseClient, ct);
     // 2026-12-02 夜 作業員D: NG の欄は芯のある節だけを返す（NG_POINTS_GROUNDED・既定 off・元は ng_points_raw）
     Object.assign(result[0] as Record<string, unknown>, await ngPointsForSearch(supabase as unknown as SupabaseClient, result[0] as unknown as NgRow));
+    // 2026-12-08 作業員D（竹内さんの依頼 12/08・物件検索の条件整理）: desired_area が駅の列挙の時、駅ごとの各サイトの路線（station_map のまま）を area_plan に（AREA_PLAN_SITES_API・段・既定 off）
+    try {
+      const aps = await import("@/app/lib/area-plan-sites");
+      const names = aps.areaPlanSitesOn() ? aps.areaPlanStationNames((result[0] as { desired_area?: string | null }).desired_area) : null;
+      if (names) {
+        const { data: smRows } = await supabase.from("station_map").select("token, realpro_lines, itandi_lines, reins_line").in("token", names);
+        const plan = aps.areaPlanSitesOf((result[0] as { desired_area?: string | null }).desired_area, (smRows ?? []) as import("@/app/lib/area-plan-sites").AreaPlanSiteRow[]);
+        if (plan) (result[0] as Record<string, unknown>).area_plan = plan;
+      }
+    } catch (e) { console.warn("[property-customers] area_plan skipped:", e instanceof Error ? e.message : String(e)); }
   }
   return NextResponse.json(result, {
     headers: { "Cache-Control": "no-store, must-revalidate" },

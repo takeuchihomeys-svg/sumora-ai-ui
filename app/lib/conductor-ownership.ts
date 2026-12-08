@@ -147,6 +147,8 @@ export const OWN_ROWS: readonly OwnRow[] = [
   // 2026-12-01 作業員D（#878・関係の地図・入口の統括へ渡す欄。印は brain-core の material_marks に欄の字数）
   { key: "relation_promise", name: "関係の数・約束（RELATION_PROMISE_LINE）", owner: "作業員D", mark: "relation_promise" },
   { key: "relation_reply_speed", name: "関係の数・返事の速さ（RELATION_REPLY_SPEED_LINE）", owner: "作業員D", mark: "relation_reply_speed" },
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・物件検索の条件整理・エリアの1行。印は brain-core の material_marks に1行の字数）
+  { key: "area_plan_line", name: "エリアの1行（AREA_PLAN_LINE）", owner: "作業員D", mark: "area_plan_line" },
   { key: "relation_deep", name: "関係の数・深い質問＋催促（RELATION_DEEP_LINE）", owner: "作業員D", mark: "relation_deep" },
   { key: "relation_effect", name: "関係の数・打った手と効き（RELATION_EFFECT_LINE）", owner: "作業員D", mark: "relation_effect" },
   { key: "asks_map", name: "お客様の頼み事の地図（scripts/audit-asks-map.ts・晩の数え・材料にはまだ渡さない）", owner: "作業員D", mark: null }, // 2026-12-01 #n.asks

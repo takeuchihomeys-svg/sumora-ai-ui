@@ -59,6 +59,7 @@ import { loadCacheWarmDecision, saveConvWarmPrefix } from "@/app/lib/cache-warm-
 import { decideNightDeferNow, type BrainOrigin } from "@/app/lib/brain-night-defer";
 export type { BrainOrigin };
 import { isPostApplyStatus, willRouteAlt, brainDsPartsOn } from "@/app/lib/llm-alt-provider";
+import { areaPlanForBrain } from "@/app/lib/area-plan-line"; // 2026-12-08 作業員D（エリアの1行・AREA_PLAN_LINE）
 import { loadDeepseekCutoff, cutoffMarkOf, formatCutoffMark, loadPostApplyFacts, parallelSecondActive, applicationLineDocsOnlyOn, resolvePostApply } from "@/app/lib/post-apply";
 import { buildSendReplyTimingNote } from "@/app/lib/send-reply-timing";
 import { buildAixSceneNote } from "@/app/lib/aix-scene-stats";
@@ -3474,6 +3475,11 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
       if (ln) { customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${ln}`; moveInMarkLen = ln.length; materialBlocks.push({ key: "move_in_line", text: ln, from: "cs" }); }
     }
   } catch (e) { console.warn("[brain-core] move-in line skipped:", e instanceof Error ? e.message : String(e)); }
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・物件検索の条件整理・AREA_PLAN_LINE は段で読む・既定 off）: エリアの1行（元の言い方→探す駅・読めなかった駅・所在地か駅か決め待ち）。
+  //   読みは app/lib/area-plan-line（desired_area と other_requests の印の行だけ・事実だけ）。印 area_plan_line（material_marks・SWITCH_TARGET_MARK）。申込以降は出さない
+  //   ※ この関数は大きすぎて分岐を足すと型の検査が止まる（12/08 tsc）→ 分岐は areaPlanForBrain の中・ここは1文だけ
+  const areaPlanRes = areaPlanForBrain(pc, isPostApplyStatus(convStatus), customerStateBlockText, materialBlocks);
+  customerStateBlockText = areaPlanRes.text;
   // 2026-11-27 作業員L（台帳 #806 お客様のカルテ・CUSTOMER_KARTE=on の時だけ・既定 off）: 登録の条件・会話・送った物件×反応から、一人ごとの1枚（優先・譲れない線・決める人・返事の速さ・言葉づかい・費用・前に断った物件と訳）。
   //   審査の事情の欄は落とす・個人情報は伏せる（app/lib/customer-karte.ts）・申込以降は出さない。印 customer_karte
   let karteMarkLen = 0;
@@ -3944,6 +3950,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (aixCardMarkLen) materialMarks.aix_state_card = aixCardMarkLen;
   if (checkFlowMarkLen) materialMarks.check_promise_flow = checkFlowMarkLen;
   if (moveInMarkLen) materialMarks.move_in_line = moveInMarkLen;
+  Object.assign(materialMarks, areaPlanRes.marks); // 2026-12-08 作業員D（AREA_PLAN_LINE の番だけ area_plan_line）
   if (estimateReactionMarkLen) materialMarks.estimate_reaction = estimateReactionMarkLen; // 2026-11-28 作業員L（BRAIN_ESTIMATE_REACTION=on の番だけ・off は付かない）
   if (karteMarkLen) materialMarks.customer_karte = karteMarkLen; // 2026-11-27 作業員L（#806・CUSTOMER_KARTE=on の番だけ） // 2026-11-27 作業員L（MOVE_IN_LINE=on の番だけ）
   if (aixBoundaryMarkLen) materialMarks.aix_boundary = aixBoundaryMarkLen;
