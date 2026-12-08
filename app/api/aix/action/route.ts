@@ -2705,6 +2705,8 @@ async function handleAction(request: NextRequest): Promise<Response> {
         return note;
       } catch { return ""; }
     })();
+    // 2026-12-09 作業員L2（台帳 #479・PROPERTY_UNDERSTAND_CARD 既定 off）: 送る物件ごとの合う・外れ・読めていない欄（地図×資料の札・地図が無ければ条件の欄）
+    const understandingNote = await (await import("@/app/lib/property-understanding-server")).propertyUnderstandingNoteFor(supabase, { action: String(action), customerId: resolvedPCID ? String(resolvedPCID) : null, rows: pickupRowsForFacts, conditionsText: customer_conditions ? String(customer_conditions) : null, conversationId: conversationId ? String(conversationId) : null, snap: conditionsSnapshot }).catch(() => "");
     const bundleFit = action === "property_send" && pickupRowsForFacts.length > 0
       ? await import("@/app/lib/pickup-wants-fit-server")
           .then((m) => m.loadBundleWantsFit(supabase, pickupRowsForFacts.map((r) => r.id), customer_conditions ? String(customer_conditions) : null, { conversationId: conversationId ? String(conversationId) : null }))
@@ -3807,7 +3809,7 @@ ${aixTakeuchiFormOn() ? "・形・書き出し・締めはユーザーメッセ�
       const conditionsInfo = customer_conditions ? String(customer_conditions) : null;
       // 今回送る物件の事実（売上サポから来た時だけ・間取り・家賃のみ）
       // 2026-09-27: 送る物件の所在地（区）も渡す（YUMA「大阪市北区・福島区から」で西区・大正区の20件を送った）
-      const pickupFactsNote = [buildPickupFactsNote(pickupFacts, conditionsInfo), buildPickupWardNote(pickupWards, pickupWards.length), mustSendNote, searchedConditionsNote, tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, tiersReason.pref ?? "", bundleFit?.note ?? "", bundleCommonNote, unscoredWishNote].filter(Boolean).join("\n");
+      const pickupFactsNote = [buildPickupFactsNote(pickupFacts, conditionsInfo), buildPickupWardNote(pickupWards, pickupWards.length), mustSendNote, searchedConditionsNote, tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, tiersReason.pref ?? "", bundleFit?.note ?? "", bundleCommonNote, unscoredWishNote, understandingNote].filter(Boolean).join("\n");
       const conditionsRule = conditionsInfo && aixTakeuchiPickupOn()
         ? takeuchiPickupConditionsRule()
         : conditionsInfo

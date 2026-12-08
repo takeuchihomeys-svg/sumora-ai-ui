@@ -148,6 +148,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PREF_MAP_RANK", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2（pref_map ⑤'）: 🌟の DeepSeek に地図の1行（maskPII を通す）
   { name: "SEARCH_RESULT_PREF_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2（pref_map ⑥）: 送れる候補のうち地図の必須を満たす数をブレインの材料に
   { name: "PREF_MAP_EQUIP", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2（pref_map ⑦）: 設備の希望の強さ（strong/soft）を地図から読む（資料の照合は決定論のまま）
+  { name: "PROPERTY_UNDERSTAND_CARD", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2（台帳 #479）: AIX【物件ピックアップした】に送る物件ごとの合う・外れ・読めていない欄（property-understanding）
   { name: "PREF_MAP_AIX_ABOUT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2（pref_map ⑦'）: 物件について→設備について の設備の先入れを地図の必須・強く言った物から
   { name: "SEARCH_MODE_AREA_READING", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2（竹内さん「駅の人か地域の人かをちゃんと把握・ブレインと連携」）: 希望エリアの言葉の読みの1行を検索の形の材料に（SEARCH_MODE_BRAIN が on の時だけ）
   { name: "PREF_MAP_BRAIN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（竹内さんの決定 12/09・KB f77f229c）: こだわりの地図をブレインが作る。欄は会話ごとの材料に足す（読み込み時の定数ではない）＝yuma・pct で上げられる
