@@ -1,6 +1,7 @@
 ﻿import { estimateSentFlagOf } from "@/app/lib/estimate-sent-flag";
 import { NextRequest, NextResponse } from "next/server";
 import { waitUntil as vercelWaitUntil } from "@vercel/functions";
+import { ensureCustomerForSent } from "@/app/lib/auto-customer-from-sent";
 /**
  * 2026-11-26 作業員L（統括役の了承・本番の時間切れ 2時間で5回・応答の後の処理が 30秒を超えて切れ、送った物件・事実の台帳などの記録が抜けていた）:
  *   応答の後の処理（waitUntil）を1本ずつ、呼んだ順の番号とかかった ms を1行に（tag log-aix-usage:bg・記録だけ・既定 on・LOG_AIX_BG_TIMING=off で止める）。
@@ -406,6 +407,8 @@ export async function POST(req: NextRequest) {
             ...(typeof sent_at === "string" && sent_at ? { sent_at } : {}),
           });
           console.log(JSON.stringify({ tag: "recommendation-sent-record", conversation_id, inserted: !insErr, error: insErr?.message?.slice(0, 120) ?? null }));
+          // 2026-12-09 作業員D (B): 書式の無い会話で送った時、お客様の行が無ければ作って結ぶ（AUTO_CUSTOMER_FROM_SENT・既定 off）
+          if (!insErr && !(conv as { property_customer_id?: string | null } | null)?.property_customer_id) await ensureCustomerForSent(supabase, conversation_id);
         } catch (e) { console.warn("[log-aix-usage] オススメの送った記録の失敗:", e instanceof Error ? e.message : e); }
       })());
     }
@@ -585,6 +588,8 @@ export async function POST(req: NextRequest) {
             moveOutPlanned: fresh.filter((r) => r.recruitment_status === "move_out_planned").length,
             error: spErr?.message ?? null,
           }));
+          // 2026-12-09 作業員D (B): 書式の無い会話で送った時、お客様の行が無ければ作って結ぶ（AUTO_CUSTOMER_FROM_SENT・既定 off）
+          if (!spErr && !(convRow as { property_customer_id?: string | null } | null)?.property_customer_id) await ensureCustomerForSent(supabase, conversation_id);
         } catch (e) { console.error("[log-aix-usage] sent_properties record failed:", e); }
       })());
     }
