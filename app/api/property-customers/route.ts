@@ -151,7 +151,7 @@ async function listHead(n: number) {
   const cols = await listColumns();
   const focusRows = await loadFocusRows(null);
   const [{ data: top, error }, { data: pinned }] = await Promise.all([
-    supabase.from("property_customers").select(cols).order("updated_at", { ascending: false }).limit(n),
+    supabase.from("property_customers").select(cols).or("status.is.null,status.neq.merged").order("updated_at", { ascending: false }).limit(n), // 2026-12-09 作業員D（竹内さんの決め 12/09）: 写しの行（status merged・customer-merged.ts）は外す
     focusRows.length
       ? supabase.from("property_customers").select(cols).in("id", focusRows.map((f) => f.property_customer_id))
       : Promise.resolve({ data: [] as unknown[] }),
@@ -188,7 +188,7 @@ export async function GET(req: NextRequest) {
   }
   const pcQuery = singleId
     ? supabase.from("property_customers").select("*").eq("id", singleId)
-    : supabase.from("property_customers").select(listView ? await listColumns() : "*").order("updated_at", { ascending: false });
+    : supabase.from("property_customers").select(listView ? await listColumns() : "*").or("status.is.null,status.neq.merged").order("updated_at", { ascending: false }); // 2026-12-09 作業員D（竹内さんの決め 12/09）: 写しの行（status merged・customer-merged.ts）は外す
   const [{ data: rawData, error }, { data: convData }, focusRows] = await Promise.all([
     pcQuery,
     supabase

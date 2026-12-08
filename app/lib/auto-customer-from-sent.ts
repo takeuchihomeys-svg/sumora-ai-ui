@@ -12,6 +12,7 @@
 //     sync-from-screening は、この行（format_received=false）の空欄を書式の読みで埋める（route 側）
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { stagedOnGlobal } from "./staged-global";
+import { NOT_MERGED_OR } from "./customer-merged";
 import { hearingKnownFromCustomerTexts } from "./hearing-form";
 import { normalizeRentUnits } from "./rent-units";
 import { fillSentPropertiesCustomer } from "./sent-properties-link";
@@ -78,7 +79,7 @@ export async function ensureCustomerForSent(db: SupabaseClient, conversationId: 
     if (!c.line_user_id) return { action: "none", reason: "no_line_user" };
 
     // 同じ LINE の人の行（親の行だけ）
-    const { data: same } = await db.from("property_customers").select("id, account, created_at").eq("line_user_id", c.line_user_id).is("parent_customer_id", null).limit(10);
+    const { data: same } = await db.from("property_customers").select("id, account, created_at").eq("line_user_id", c.line_user_id).is("parent_customer_id", null).or(NOT_MERGED_OR).limit(10); // 2026-12-09 作業員D（竹内さんの決め 12/09）: 写しの行（status merged・customer-merged.ts）は外す
     const sameRows = (same ?? []) as Array<{ id: string; account: string | null; created_at: string | null }>;
     const cands: SameLineCandidate[] = [];
     for (const r of sameRows) {
