@@ -76,7 +76,7 @@ t("町の語: 大阪市の堀江・新町・島之内を拾い、天満・阿倍
 t("町の語: 通勤型・駅だけの書き方には付けない", storeDesiredAreaStations({ desired_area: EX }, null, idx, ON).kind === "plan" && !storeDesiredAreaStations({ desired_area: "なんば周辺" }, null, idx, ON).changed);
 // 竹内さんの決め（12/08 午後）: 町の語は近くの駅で探す（AREA_TOWN_STATIONS）・「難波」は南海の難波と地下鉄のなんばの両方
 {
-  const townSure = ["西長堀", "桜川", "ドーム前千代崎", "西大橋", "四ツ橋", "阿波座", "本町", "長堀橋", "松屋町", "日本橋", "天神橋筋六丁目", "中崎町", "中津"];
+  const townSure = ["西長堀", "桜川", "ドーム前千代崎", "西大橋", "四ツ橋", "阿波座", "本町", "長堀橋", "松屋町", "日本橋", "谷町九丁目", "天神橋筋六丁目", "中崎町", "中津"];
   const rows2: StationMapRow[] = [...rows.filter((r) => r.token !== "なんば"), ...townSure.filter((x) => !sure.includes(x)).map((token) => ({ token, confidence: 100, source: "hardcoded", realpro_lines: L })), { token: "なんば", confidence: 90, source: "drift_fix:1208", realpro_lines: L }];
   const idx2 = buildStationTokenIndex(rows2);
   const ON2 = { DESIRED_AREA_STATIONS_STORE: "on", AREA_TOWN_STATIONS: "on" };
@@ -86,6 +86,8 @@ t("町の語: 通勤型・駅だけの書き方には付けない", storeDesired
   const again = storeDesiredAreaStations({ desired_area: String(r.updates.desired_area) }, { other_requests: r.updates.other_requests }, idx2, ON2);
   t("町→駅: 二度処理しない", !again.changed, again);
   t("町→駅: 「本庄西周辺・天六・中津」は周辺の町も駅に", desiredAreaStationsOf("本庄西周辺・天六・中津", idx2, ON2)?.area === "天神橋筋六丁目・中崎町・中津", desiredAreaStationsOf("本庄西周辺・天六・中津", idx2, ON2));
+  // 竹内さん 12/09「それでよい」: 瓦屋町（実物 95d81930「瓦屋町周辺」）は 松屋町・長堀橋・谷町九丁目・日本橋（谷町六丁目は入れない）
+  { const w = storeDesiredAreaStations({ desired_area: "瓦屋町周辺" }, { other_requests: "できるだけ綺麗な築年数が浅い物件" }, idx2, ON2); t("町→駅: 瓦屋町周辺は4駅・谷町六丁目は入れない", w.kind === "concrete" && w.updates.desired_area === "松屋町・長堀橋・谷町九丁目・日本橋" && !String(w.updates.desired_area).includes("谷町六丁目"), w.updates); }
   t("町→駅: 区が混ざる時は書かない（要確認のまま）", storeDesiredAreaStations({ desired_area: "西区・新町" }, null, idx2, ON2).kind === "town_pending");
   t("町→駅: スイッチ off は今までどおり要確認", storeDesiredAreaStations({ desired_area: "南堀江・新町・桜川・西長堀" }, null, idx2, ON).kind === "town_pending");
   t("町→駅: 表の駅が確かでない（表に無い）時は読めなかった駅に出して落とさない", (() => { const x = desiredAreaStationsOf("江戸堀", idx2, ON2); return !!x && x.stations.includes("阿波座") && x.unread.includes("肥後橋"); })(), desiredAreaStationsOf("江戸堀", idx2, ON2));
@@ -143,15 +145,15 @@ t("desired_area が無い updates は何もしない", !storeDesiredAreaStations
 
 // 町の表に無い「〇〇町（周辺）」（12/08 夜 統括役の頼み・実物 95d81930「瓦屋町周辺」・AREA_TOWN_UNKNOWN_PENDING 既定 off）
 { const UN = { ...ON, AREA_TOWN_UNKNOWN_PENDING: "on" };
-  const s = storeDesiredAreaStations({ desired_area: "瓦屋町周辺" }, { other_requests: "できるだけ綺麗な築年数が浅い物件" }, idx, UN);
-  t("表に無い町: 要確認の1行を足す・desired_area はそのまま", s.changed && s.kind === "town_pending" && s.updates.desired_area === "瓦屋町周辺" && String(s.updates.other_requests) === `できるだけ綺麗な築年数が浅い物件\n${AREA_TOWN_PENDING_HEAD}瓦屋町`, s.updates);
-  t("表に無い町: スイッチ off は今までどおり何もしない", !storeDesiredAreaStations({ desired_area: "瓦屋町周辺" }, null, idx, ON).changed);
-  t("表に無い町: 駅の町（大国町・弁天町）は拾わない", JSON.stringify(unknownTownWords("大国町・弁天町周辺・瓦屋町", (w) => !!stationTokenOf(w, idx))) === JSON.stringify(["瓦屋町"]));
-  t("表に無い町: 表にある町（新町）は二重にしない", JSON.stringify(unknownTownWords("新町・瓦屋町", (w) => !!stationTokenOf(w, idx))) === JSON.stringify(["瓦屋町"]));
-  { const r = storeDesiredAreaStations({ desired_area: "堀江周辺・瓦屋町" }, null, idx, UN); t("表に無い町: 表の町と一緒は1行にまとめる", String(r.updates.other_requests) === `${AREA_TOWN_PENDING_HEAD}堀江・瓦屋町`, r.updates); }
+  const s = storeDesiredAreaStations({ desired_area: "内平野町周辺" }, { other_requests: "できるだけ綺麗な築年数が浅い物件" }, idx, UN);
+  t("表に無い町: 要確認の1行を足す・desired_area はそのまま", s.changed && s.kind === "town_pending" && s.updates.desired_area === "内平野町周辺" && String(s.updates.other_requests) === `できるだけ綺麗な築年数が浅い物件\n${AREA_TOWN_PENDING_HEAD}内平野町`, s.updates);
+  t("表に無い町: スイッチ off は今までどおり何もしない", !storeDesiredAreaStations({ desired_area: "内平野町周辺" }, null, idx, ON).changed);
+  t("表に無い町: 駅の町（大国町・弁天町）は拾わない", JSON.stringify(unknownTownWords("大国町・弁天町周辺・内平野町", (w) => !!stationTokenOf(w, idx))) === JSON.stringify(["内平野町"]));
+  t("表に無い町: 表にある町（新町）は二重にしない", JSON.stringify(unknownTownWords("新町・内平野町", (w) => !!stationTokenOf(w, idx))) === JSON.stringify(["内平野町"]));
+  { const r = storeDesiredAreaStations({ desired_area: "堀江周辺・内平野町" }, null, idx, UN); t("表に無い町: 表の町と一緒は1行にまとめる", String(r.updates.other_requests) === `${AREA_TOWN_PENDING_HEAD}堀江・内平野町`, r.updates); }
   t("表に無い町: 区・市の語は拾わない", unknownTownWords("中央区・堺市・堺市堺区北瓦町", () => false).length === 0);
   t("表に無い町: 駅だけの列挙は今までどおり書く", storeDesiredAreaStations({ desired_area: "本町・心斎橋" }, null, idx, UN).kind === "concrete" || !storeDesiredAreaStations({ desired_area: "本町・心斎橋" }, null, idx, UN).changed);
-  t("表に無い町: 同じ1行があれば変えない", !storeDesiredAreaStations({ desired_area: "瓦屋町周辺" }, { other_requests: `${AREA_TOWN_PENDING_HEAD}瓦屋町` }, idx, UN).changed);
+  t("表に無い町: 同じ1行があれば変えない", !storeDesiredAreaStations({ desired_area: "内平野町周辺" }, { other_requests: `${AREA_TOWN_PENDING_HEAD}内平野町` }, idx, UN).changed);
 }
 
 console.log(`desired-area-stations: ${pass} 通過・${fail} 失敗`);
