@@ -20,7 +20,8 @@ export type AreaReading = { kind: AreaReadingKind; stations: string[]; places: s
 
 // 「大阪 中央区」「大阪府 北区」の頭の「大阪」は駅ではなく所在地の頭（大阪駅と読まない）
 const OSAKA_HEAD_RE = /大阪府?[\s　]+(?=[^\s　、・,]{1,5}区)/g;
-// 区・市の後ろの括弧は区の中の絞り込み（「西区（阿波座・江戸堀）」「中央区（本町通りまで）」＝所在地の人）。駅と書いた括弧は残す
+// 区・市の後ろの括弧は区の中の絞り込み。括弧は外して読み、中に町の語・駅の語がある時（「西区（阿波座・江戸堀）」「中央区(堀江、桜川、大国町)」）は
+//   読みを「町の語」に寄せる（2026-12-09 統括役の決め・竹内さんの決め「町の語は近くの駅で探す」に合わせる）。中が区の言葉だけの時は所在地のまま
 const WARD_PAREN_RE = /(区|市)[（(]([^）)駅]*)[）)]/g;
 // 言い直し: 「駅じゃなくて〇〇区で」「区より駅で」「エリアではなく駅で」 等（駅↔区・市・エリア・地域・沿線の入れ替え）
 const RESTATE_RE = /(駅|区|市|エリア|地域|沿線|路線)(?:じゃ|では|で)?(?:なく|無く)(?:て)?[、,\s]?[^。\n！!？?]{0,20}?(駅|区|市|エリア|地域|沿線|路線)/;
@@ -49,17 +50,22 @@ export function readAreaWording(desiredArea: string | null | undefined, customer
     if (la && !locationAsk) locationAsk = la.slice(0, 40);
   }
   if (!raw) return { kind: "none", stations: [], places: [], unread: [], restate };
+  const parenWords: string[] = [];
+  for (const pm of raw.matchAll(WARD_PAREN_RE)) {
+    const pw = parseAreaWant(pm[2], null);
+    parenWords.push(...pw.stations.map((x) => x.station), ...pw.places.map((x) => x.name));
+  }
   const w = parseAreaWant(raw.replace(OSAKA_HEAD_RE, "大阪市").replace(WARD_PAREN_RE, "$1"), null);
   const stations = [...new Set([...w.stations.map((s) => s.station), ...w.lines.map((l) => l.word)])];
   const places = [...new Set([...w.wards, ...w.regions.filter((r) => r.kind === "osaka_city").map((r) => r.name)])];
-  const towns = w.places.map((p) => p.name);
+  const towns = [...new Set(w.places.map((p) => p.name))];
   const otherRegions = w.regions.filter((r) => r.kind !== "osaka_city").map((r) => r.name);
   const unread = [...(DIST_TIME_RE.test(raw) ? ["距離・時間の言い方"] : []), ...w.unread, ...otherRegions, ...w.directions.map((d) => d.label ?? d.anchor), ...(w.anchors.length ? ["基準の駅の言い方"] : [])];
   // 「大阪市内」は parseAreaWant が regions に入れない形もある（市内の語だけで所在地）
   if (/大阪市内/.test(raw) && !places.includes("大阪市") && !places.includes("大阪市内")) places.push("大阪市内");
   let kind: AreaReadingKind;
   if (unread.length) kind = "unread";
-  else if (towns.length) kind = "town";
+  else if (towns.length || (parenWords.length && !stations.length)) kind = "town"; // 括弧の外に駅がある時は混ざり
   else if (stations.length && places.length) kind = "mixed";
   else if (stations.length) kind = "all_station";
   else if (places.length) kind = "all_location";
@@ -67,7 +73,7 @@ export function readAreaWording(desiredArea: string | null | undefined, customer
   // 言葉と逆の頼み方が会話にある時だけ言い直しとして添える（同じ向きの頼み方は添えない）
   if (!restate && kind === "all_location" && stationAsk) restate = stationAsk;
   if (!restate && kind === "all_station" && locationAsk) restate = locationAsk;
-  return { kind, stations, places: [...places, ...towns], unread, restate };
+  return { kind, stations, places: [...new Set([...places, ...towns, ...parenWords])], unread, restate };
 }
 
 const KIND_JA: Record<AreaReadingKind, string> = {

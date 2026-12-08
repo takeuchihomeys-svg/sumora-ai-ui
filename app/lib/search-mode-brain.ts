@@ -38,8 +38,16 @@ export function searchModeCondSuffix(pc: PcLike, messages: ReadonlyArray<MsgLike
 
 /** 材料の文そのもの（スイッチを見ない・本番の searchModeCondSuffix と補充が同じ文を作る）。
  *  2026-12-09 作業員L2: 補充（入れ物の外）で stagedOn を読むと、表が読めた後は表の段（pct 等）が env の on より先に効き、材料が黙って空になった（12/09 1時の流し直しで発覚） */
+/** 材料に使う顧客の発言。今まで（読みの行 off）は頭20件。読みの行が on の時は頭20件＋直近20件（重なりは1つ）。
+ *  2026-12-09 統括役の決め: 条件は会話の途中で変わる（20461abf は頭20件の外で「難波付近で」と言い直していた＝材料が届いていない形） */
+export function searchModeCustomerMsgs<T extends { sender: string; text: string | null }>(messages: ReadonlyArray<T> | null | undefined, headAndTail: boolean): T[] {
+  const cust = (messages ?? []).filter((m) => m.sender === "customer" && m.text);
+  if (!headAndTail || cust.length <= 40) return headAndTail ? cust : cust.slice(0, 20);
+  return [...cust.slice(0, 20), ...cust.slice(-20)];
+}
+
 export function searchModeMaterialText(pc: NonNullable<PcLike>, messages: ReadonlyArray<MsgLike> | null | undefined, withReading: boolean): string {
-  const msgs = (messages ?? []).filter((m) => m.sender === "customer" && m.text).slice(0, 20)
+  const msgs = searchModeCustomerMsgs(messages, withReading)
     .map((m) => ({ ref: (m.created_at ?? "").slice(5, 16).replace("T", " "), text: m.text as string }));
   const m = readSearchModeMaterial({ desired_area: pc.desired_area, town_names: pc.town_names, messages: msgs, tiers_count: tiersCountOf(pc.condition_tiers) });
   const reading = withReading ? areaReadingLine(readAreaWording(pc.desired_area, msgs.map((x) => x.text))) : "";
@@ -97,8 +105,12 @@ export async function recordBrainSearchMode(
   let texts: string[] | null = null;
   if (searchModeAreaReadingOn(env) && conversationId) {
     meta.material_marks = { ...((meta.material_marks as Record<string, number> | undefined) ?? {}), search_mode_area_reading: 1 };
-    const { data: ms } = await db.from("messages").select("text").eq("conversation_id", conversationId).eq("sender", "customer").order("created_at", { ascending: true }).limit(20);
-    texts = ((ms ?? []) as Array<{ text: string | null }>).map((x) => x.text ?? "");
+    // 頭20件＋直近20件（材料の1行と同じ発言・重なりは id で1つに）
+    const q = () => db.from("messages").select("id, text").eq("conversation_id", conversationId).eq("sender", "customer");
+    const [{ data: head }, { data: tail }] = await Promise.all([q().order("created_at", { ascending: true }).limit(20), q().order("created_at", { ascending: false }).limit(20)]);
+    const seen = new Set<string>();
+    texts = [...((head ?? []) as Array<{ id: string; text: string | null }>), ...(((tail ?? []) as Array<{ id: string; text: string | null }>).reverse())]
+      .filter((x) => !seen.has(x.id) && !!seen.add(x.id)).map((x) => x.text ?? "");
   }
   const stored = searchModeStored(raw, r, texts, conversationId);
   if (!stored) return { saved: false, why: "形が違う" };

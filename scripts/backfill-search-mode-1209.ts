@@ -10,7 +10,7 @@
 // 使い方: npx tsx --env-file=.env.local scripts/backfill-search-mode-1209.ts [--limit=10] [--apply --out=<json>] [--concurrency=4]
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeFileSync, readFileSync } from "node:fs";
-import { SEARCH_MODE_FIELD, searchModeMaterialText, searchModeStored } from "../app/lib/search-mode-brain";
+import { SEARCH_MODE_FIELD, searchModeMaterialText, searchModeStored, searchModeCustomerMsgs } from "../app/lib/search-mode-brain";
 import { maskPII } from "../app/lib/pii-mask";
 import { readProviderTarget } from "../app/lib/llm-alt-provider";
 import { DRAFT_SKIP_STATUSES } from "../app/lib/conversation-status";
@@ -117,13 +117,13 @@ async function callDeepSeek(user: string): Promise<{ json: unknown; usage: { hit
       const { pc, conv, names } = run[i++];
       const area = String(pc.desired_area ?? "");
       try {
-        const { data: ms, error } = await db.from("messages").select("sender, text, created_at").eq("conversation_id", conv.id).order("created_at", { ascending: true }).limit(400);
+        const { data: ms, error } = await db.from("messages").select("sender, text, created_at").eq("conversation_id", conv.id).order("created_at", { ascending: true }).limit(1000);
         if (error) throw new Error(error.message);
         // 伏せる（絶対）: DeepSeek に渡る会話の文は全部ここを通す
         const masked = ((ms ?? []) as Msg[]).filter((m) => m.text).map((m) => ({ ...m, text: maskPII(String(m.text), names) }));
         // 材料は本番と同じ関数（顧客の頭20件・検索の形の材料＋希望エリアの読みの1行）
         const condLine = `顧客条件: 希望エリア=${area || "（無し）"}${pc.town_names?.length ? `・町=${pc.town_names.join("・")}` : ""}${searchModeMaterialText(pc, masked, true)}`;
-        const custTexts = masked.filter((m) => m.sender === "customer").slice(0, 20).map((m) => m.text as string);
+        const custTexts = searchModeCustomerMsgs(masked, true).map((m) => m.text as string);
         const talk = masked.slice(-60).map((m) => `[${ref(m.created_at)}] ${m.sender === "customer" ? "お客様" : "スタッフ"}: ${String(m.text).replace(/\s+/g, " ").slice(0, 300)}`).join("\n");
         const user = maskPII(`${condLine}\n\n【会話（新しい60件・古い順）】\n${talk}`, names);
         usage.calls++;
