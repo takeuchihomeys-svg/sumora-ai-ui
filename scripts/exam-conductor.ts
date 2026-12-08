@@ -82,6 +82,7 @@ import { fillProblemsFromShared, sharedProblemsEnabled } from "./lib/exam-proble
 import { bisectPlan } from "./lib/exam-bisect";
 import { checkEnvNames, formatUnread, missingPrereqs, sameAsDefault } from "./lib/exam-env-check";
 import { syncExamWorktree } from "./lib/exam-worktree-sync";
+import * as rl from "./lib/runner-lock"; // 2026-12-08 作業員C: 係の鍵（起動時刻・鼓動・レーン）
 import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, preflightGateMode } from "./lib/exam-preflight-reach";
 import { examNarrowOn, narrowProblems, baseMajorityOf } from "./lib/exam-narrow";
 import { roomOfWindows, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf, ROOM_WINDOW_DAYS } from "./lib/exam-room";
@@ -874,6 +875,63 @@ function writeBack(j: ExamJob, status: string): void {
     if (r.changed) { writeFileSync(f, r.md); log(`  入れる順番の表に書いた: ${j.switch} → ${status}`); } else log(`  入れる順番の表にスイッチ ${j.switch} の行が無い（書かない）`);
   } catch (e) { log(`  入れる順番の表に書けない: ${String(e).slice(0, 120)}`); }
 }
+// 2026-12-08 作業員C（統括役・係が16時間止まっていた）: 係の鍵の鼓動と、他の係の止まりの見張り（scripts/lib/runner-lock.ts）
+let RUN_LOCK_PATH: string | null = null;
+/** 鍵の鼓動を書く。blockMs＝これから同期で止まる長さ（その間は止まり扱いにしない） */
+function beatLock(blockMs = 0): void {
+  if (!RUN_LOCK_PATH) return;
+  try {
+    const cur = readJson<rl.RunnerLock | null>(RUN_LOCK_PATH, null);
+    if (cur?.pid !== process.pid) return;
+    const now = Date.now();
+    writeFileSync(RUN_LOCK_PATH, JSON.stringify({ ...cur, beatAt: new Date(now).toISOString(), ...(blockMs > 0 ? { blockingUntil: new Date(now + blockMs + 60_000).toISOString() } : { blockingUntil: undefined }) }));
+  } catch { /* 鼓動が書けなくても続ける */ }
+}
+/** 長く止まる同期の呼び出しの前に鼓動を書いてから呼ぶ（timeout の間は止まり扱いにしない） */
+function spawnSyncBeat(cmd: string, argv: string[], opts: import("node:child_process").SpawnSyncOptionsWithStringEncoding): import("node:child_process").SpawnSyncReturns<string> {
+  beatLock(opts?.timeout ?? 30 * 60_000);
+  try { return spawnSync(cmd, argv, opts); } finally { beatLock(); }
+}
+/** 係の鍵を全部見て、止まった・いない・使い回しの係を統括役へ知らせる（notify.jsonl・同じ状態は1回だけ）。返り値は知らせた行 */
+function watchRunners(o: { print?: boolean } = {}): string[] {
+  const out: string[] = [];
+  try {
+    const now = Date.now();
+    const names = [...rl.WATCHED_LOCKS, "run-remote.lock"].filter((n) => (n !== "run-remote-2.lock" && n !== "run-remote.lock") || existsSync(join(ROOT, n)));
+    // 前の形の係（run-remote.lock）が動いている間は run-remote-1.lock の「いない」を知らせない
+    if (existsSync(join(ROOT, "run-remote.lock")) && !existsSync(join(ROOT, "run-remote-1.lock"))) names.splice(names.indexOf("run-remote-1.lock"), 1);
+    const states = names.map((name) => {
+      const lock = readJson<rl.RunnerLock | null>(join(ROOT, name), null);
+      const state = lock?.pid === process.pid ? "alive" as const : rl.holderState(lock, { nowMs: now, isAlive: rl.pidAlive, startOf: rl.processStartMs, staleMs: rl.staleMs() });
+      if (o.print) console.log(rl.stateWhy(name, state, lock, now));
+      return { name, state, pid: lock?.pid, lock };
+    });
+    const seenFile = join(ROOT, "runner-watch.json");
+    const { send, next } = rl.alertsToSend(states, readJson<Record<string, string>>(seenFile, {}));
+    for (const s of send) {
+      const st = states.find((x) => x.name === s.name)!;
+      const msg = `係の見張り: ${rl.stateWhy(s.name, s.state, st.lock, now)}。起こし直す: npx tsx --env-file=.env.local scripts/exam-conductor.ts --run${s.name.startsWith("run-remote") ? ` --remote --lane=${s.name.match(/run-remote-(\d)/)?.[1] ?? "1"}` : ""}`;
+      appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date(now).toISOString(), to: "main", owner: "係の見張り", label: `runner-watch-${s.name}`, msg }) + "\n");
+      log(`  📣 知らせる: to=main ${msg}`);
+      out.push(msg);
+    }
+    writeFileSync(seenFile, JSON.stringify(next, null, 1));
+  } catch (e) { log(`  係の見張り: 見られない（${String(e instanceof Error ? e.message : e).slice(0, 120)}）`); }
+  return out;
+}
+/** tsc-remote の同じ作業ツリーを2つのレーンが同時に上げない（印は exam-queue/remote-busy/）。取れたら true */
+function takeCwdBusy(cwd: string): boolean {
+  const dir = join(ROOT, "remote-busy"); mkdirSync(dir, { recursive: true });
+  const f = join(dir, rl.cwdBusyName(cwd));
+  const cur = readJson<rl.RunnerLock | null>(f, null);
+  if (cur?.pid && cur.pid !== process.pid) {
+    const st = rl.holderState(cur, { nowMs: Date.now(), isAlive: rl.pidAlive, startOf: rl.processStartMs, staleMs: 120 * 60_000 });
+    if (!rl.mayTakeLock(st)) return false;
+  }
+  writeFileSync(f, JSON.stringify({ pid: process.pid, at: new Date().toISOString(), startedAt: rl.selfStartedAtIso(), cwd }));
+  return true;
+}
+function dropCwdBusy(cwd: string): void { try { const f = join(ROOT, "remote-busy", rl.cwdBusyName(cwd)); if (readJson<{ pid?: number } | null>(f, null)?.pid === process.pid) unlinkSync(f); } catch { /* */ } }
 /** 2026-11-04 依頼の取り合いを防ぐ（流す役が2つ＝試験の列と tsc-remote の列）: 依頼のファイルを .claimed に付け替えられた方だけが流す */
 function claimJob(j: ExamJob & { file: string }): boolean {
   if (j.file.endsWith(".claimed")) return true;
@@ -1123,7 +1181,10 @@ function pathCheckHook(j: ExamJob): void {
 async function runJob(j: ExamJob & { file: string }): Promise<void> {
   if (j.runner === "tsc" && process.env.EXAM_TSC_LOCAL !== "on") return runTscRemoteJob(j); // 古い依頼の tsc も手元でなく Vercel の上で（EXAM_TSC_LOCAL=on の時だけ手元）
   if (j.runner === "tsc") return runTscJob(j);
-  if (j.runner === "tsc-remote") return runTscRemoteJob(j);
+  if (j.runner === "tsc-remote") { // 2026-12-08 作業員C: 2つのレーンが同じ作業ツリーを同時に上げない（.vercelignore を置いて消すので重なると壊れる）
+    if (!takeCwdBusy(j.cwd)) { requeueJob({ ...j, notBefore: new Date(Date.now() + 2 * 60_000).toISOString() }); log(`  待つ: ${j.label}（同じ作業ツリーをもう一方のレーンが上げている）`); return; }
+    try { return await runTscRemoteJob(j); } finally { dropCwdBusy(j.cwd); }
+  }
   // 2026-11-22 作業員H（統括役・前と今のコードの版の一致）: 試験の依頼を流す前に係の試験の作業ツリーを origin/main に合わせる（scripts/lib/exam-worktree-sync.ts）。
   //   未コミットの変更があって合わせられない時は流さずに止めて知らせる（30分後に見直す）
   {
@@ -1497,15 +1558,32 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
     for (const r of rows.filter((x) => !done.has(`${x.at}|${x.label}`))) console.log(JSON.stringify({ id: `${r.at}|${r.label}`, to: r.to, owner: r.owner, msg: r.msg }));
     return;
   }
+  if (flag("watch-runners")) { const sent = watchRunners({ print: true }); console.log(sent.length ? `知らせた ${sent.length}件` : "知らせる物なし"); return; } // 2026-12-08 作業員C: 係の見張り（見回り・cron から）
   if (flag("list")) { for (const j of readJobs()) console.log(`- ${j.createdAt.slice(0, 16)} ${j.label}（${j.owner}・${j.switch}・${j.runner === "tsc-remote" ? "tsc-remote" : j.runner === "tsc" ? "tsc" : j.runner === "cmd" ? `${j.cmds?.length}本` : `${j.only || "rag"}・${j.repeat}回`}・試み ${j.tries}）`); return; }
   if (flag("run")) {
     // 流す役は PC で1つだけ（夜の予定のタスクと手で起こした物が重ならない）: run.lock に pid・生きていれば何もしない
     //   2026-11-04: --remote は tsc-remote だけを流す2つ目の流す役（鍵は run-remote.lock・試験が長く流れている間も型の確かめを待たせない）
+    //   2026-12-08 作業員C（統括役・12/07 夜〜12/08 11:27 の16時間止まり）: 鍵に起動時刻と鼓動を入れ、pid が使い回されていたら死んだ扱いで取る（scripts/lib/runner-lock.ts）。
+    //     --remote は --lane=1|2 で2本並べられる（鍵 run-remote-1.lock／run-remote-2.lock・同じ作業ツリーは同時に上げない）
     const REMOTE_ONLY = flag("remote");
-    const RUN_LOCK = join(ROOT, REMOTE_ONLY ? "run-remote.lock" : "run.lock");
-    const held = readJson<{ pid?: number } | null>(RUN_LOCK, null);
-    if (held?.pid && held.pid !== process.pid) { let alive = false; try { process.kill(held.pid, 0); alive = true; } catch { /* 止まっている */ } if (alive) { log(`別の流す役が動いている（pid ${held.pid}）→ 足した依頼はそちらが流す`); return; } }
-    ensureDirs(); writeFileSync(RUN_LOCK, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+    const RUN_LOCK = join(ROOT, rl.lockNameOf(REMOTE_ONLY, arg("lane") || undefined));
+    const held = readJson<rl.RunnerLock | null>(RUN_LOCK, null);
+    if (held?.pid && held.pid !== process.pid) {
+      const st = rl.holderState(held, { nowMs: Date.now(), isAlive: rl.pidAlive, startOf: rl.processStartMs, staleMs: rl.staleMs() });
+      if (!rl.mayTakeLock(st)) { log(`別の流す役が動いている（${rl.stateWhy(RUN_LOCK.split(/[\\/]/).pop()!, st, held, Date.now())}）→ 足した依頼はそちらが流す`); return; }
+      log(`前の鍵を取り直す: ${rl.stateWhy(RUN_LOCK.split(/[\\/]/).pop()!, st, held, Date.now())}`);
+    }
+    // 12/08 より前の形の2つ目の係（run-remote.lock）が動いている間は、1本目のレーンを起こさない（同じ作業ツリーの印を持たない古い係と重ねない）
+    if (REMOTE_ONLY && (arg("lane") || "1") === "1") {
+      const legacy = readJson<rl.RunnerLock | null>(join(ROOT, "run-remote.lock"), null);
+      if (legacy?.pid && legacy.pid !== process.pid && !rl.mayTakeLock(rl.holderState(legacy, { nowMs: Date.now(), isAlive: rl.pidAlive, startOf: rl.processStartMs, staleMs: rl.staleMs() }))) { log(`前の形の2つ目の係が動いている（run-remote.lock・pid ${legacy.pid}）→ それを止めてから --lane=1 を起こす`); return; }
+    }
+    ensureDirs();
+    RUN_LOCK_PATH = RUN_LOCK;
+    const startedAt = rl.selfStartedAtIso();
+    writeFileSync(RUN_LOCK, JSON.stringify({ pid: process.pid, at: new Date().toISOString(), startedAt, beatAt: new Date().toISOString(), lane: REMOTE_ONLY ? (arg("lane") || "1") : "exam" }));
+    setInterval(() => { beatLock(); }, 60_000).unref();
+    setInterval(() => { watchRunners(); }, 5 * 60_000).unref();
     process.on("exit", () => { try { if (readJson<{ pid?: number } | null>(RUN_LOCK, null)?.pid === process.pid) unlinkSync(RUN_LOCK); } catch { /* */ } });
     cfg();
     const tscAlerted = new Set<string>();
@@ -1544,7 +1622,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
             const pick = np.nightPlanPick(readJson<import("./lib/night-plan").NightPlan>(planF, { day: "", items: [] }), { day, done: new Set(Object.keys(done)), queued, hasCommit });
             for (const sk of pick.skip) { if (!done[sk.label]) { done[sk.label] = `飛ばした: ${sk.why}`; log(`積み計画（${day}）: ${sk.label} を飛ばした・${sk.why}`); } }
             for (const it of pick.add) {
-              const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/exam-conductor.ts", ...np.nightPlanAddArgs(it).map((x) => (/[\s"&|<>^]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x))], { /* shell で渡す＝空白のある引数は包む */ cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 5 * 60_000 });
+              const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", "scripts/exam-conductor.ts", ...np.nightPlanAddArgs(it).map((x) => (/[\s"&|<>^]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x))], { /* shell で渡す＝空白のある引数は包む */ cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 5 * 60_000 });
               done[it.label] = r.status === 0 ? `積んだ ${new Date().toISOString()}` : `積めなかった（終わりの番号 ${r.status}）: ${String(r.stderr ?? "").trim().split(/\r?\n/).pop()?.slice(0, 160) ?? ""}`;
               log(`積み計画（${day}）: ${it.label} を${r.status === 0 ? "積んだ" : `積めなかった（${done[it.label]}）`}`);
             }
@@ -1635,7 +1713,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           mkdirSync(MARKS, { recursive: true });
           writeFileSync(obFile, JSON.stringify({ day: ob.day, at: new Date().toISOString() })); // 先に印＝失敗しても同じ日に繰り返さない
           const t0 = Date.now();
-          const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/owner-base-nightly.ts"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 10 * 60_000 });
+          const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", "scripts/owner-base-nightly.ts"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 10 * 60_000 });
           const tail = String(r.stdout ?? "").trim().split(/\r?\n/).filter(Boolean).pop() ?? "";
           log(`取りこぼしの網（owner-base-nightly）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）`}・${Math.round((Date.now() - t0) / 1000)}秒・${tail.slice(0, 160)}`);
         }
@@ -1658,7 +1736,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           for (const st of nightZeroCostSteps(join(MARKS, `route-progress-60d-${nz.key}.json`))) {
             const t0 = Date.now();
             // 2026-11-25 作業員A: shell: true は空白の入った引数（置き場の道筋「竹内 悠馬」）を2つに割る＝--json= の書き先が壊れて落ちた（11/25 22:03 の2つ）。空白のある引数は引用符で包む
-            const r = spawnSync("npx", ["tsx", "--env-file=.env.local", ...st.args.map((x) => (/\s/.test(x) ? `"${x}"` : x))], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: st.timeoutMin * 60_000 });
+            const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", ...st.args.map((x) => (/\s/.test(x) ? `"${x}"` : x))], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: st.timeoutMin * 60_000 });
             const tail = String(r.stdout ?? "").trim().split(/\r?\n/).filter(Boolean).pop() ?? "";
             saveNightOut(outDir, nightOutNameOf(st.args, outUsed), nightOutBodyOf({ name: st.name, args: st.args, status: r.status, sec: Math.round((Date.now() - t0) / 1000), stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""), at: new Date().toISOString() }));
             if (r.status === 3221225794) spawnFails++; // 0xC0000142＝子の起動に失敗（係の起動し直し・資源の不足）
@@ -1681,7 +1759,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           const nm = notOnMorningDue(readJson<{ key?: string; complete?: boolean } | null>(nmFile, null), Date.now(), { queueEmpty: qEmpty, selfImproveDue: si.due }, process.env);
           if (nm.due) {
             mkdirSync(MARKS, { recursive: true }); writeFileSync(nmFile, JSON.stringify({ key: nm.key, complete: qEmpty, at: new Date().toISOString() }));
-            const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/audit-not-on-subdivide.ts", `--night=${nm.key}`, "--db", "--write"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 5 * 60_000 });
+            const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", "scripts/audit-not-on-subdivide.ts", `--night=${nm.key}`, "--db", "--write"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 5 * 60_000 });
             log(`on にならなかったスイッチの細分化（朝の回・晩 ${nm.key}・列が${qEmpty ? "空" : "まだ残る"}）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}）`}`);
           } }
         if (si.due) {
@@ -1691,14 +1769,14 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           //   夜の SumoraExamNight の checkout の後に main へ入った台本は、次の夜まで毎朝の1枚に届かなかった）。合わせられなくても毎朝の1枚は今のまま流す（止めない）
           { const sy = syncExamWorktree(process.cwd()); if (sy.line) log(`  毎朝の1枚の前: ${sy.line}`); }
           const t0 = Date.now();
-          const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/self-improve.ts", "--write"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 25 * 60_000 });
+          const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", "scripts/self-improve.ts", "--write"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 25 * 60_000 });
           const first = String(r.stdout ?? "").trim().split(/\r?\n/).find((x) => x.startsWith("書いた:")) ?? "";
           log(`毎朝の1枚（self-improve --write）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）`}・${Math.round((Date.now() - t0) / 1000)}秒・${first.slice(0, 160)}`);
         }
       }
       const isRemoteJob = (x: ExamJob) => x.runner === "tsc-remote" || (x.runner === "tsc" && process.env.EXAM_TSC_LOCAL !== "on") || (x.runner === "cmd" && !!x.readOnly);
       // 読むだけの依頼は2つ目の流す役だけが流す（試験の列を止めない・試験の列の先頭の扱いにもしない）
-      const jobs = readJobs().filter((x) => (REMOTE_ONLY ? isRemoteJob(x) : !(x.runner === "cmd" && x.readOnly)));
+      const jobs = readJobs().filter((x) => (REMOTE_ONLY ? isRemoteJob(x) && ((arg("lane") || "1") === "1" || x.runner === "tsc-remote" || x.runner === "tsc") : !(x.runner === "cmd" && x.readOnly))); // 2026-12-08 作業員C: 2本目のレーンは型の確かめだけ（読むだけの依頼は1本目）
       // 2026-11-06 作業員8（P0 8805bd74・11/05 17:16Z に「順番待ちは空」で終わり、後から積まれた依頼が 02:55 JST まで流れなかった）:
       //   列が空でも終わらず待つ（--remote と同じ形）。空になった時に1回だけ知らせる。--once の時だけ今まで通り終わる
       if (!jobs.length) {
@@ -1717,8 +1795,9 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
       for (const j of jobs) { if (j.runner !== "tsc" && j.runner !== "tsc-remote" && examBlocked) continue; const g = await gate(j); if (g.ok) { picked = j; break; } whys.push(`${j.label}: ${g.why}`); if (j.runner !== "tsc" && j.runner !== "tsc-remote" && !j.nightOnly && !j.hold && !j.notBefore && !(noHeadBlockOn(process.env) && jobSpecificWhy(g.why))) examBlocked = true; } // 2026-12-06 作業員D: 依頼だけの理由で待つ依頼は後ろを止めない（EXAM_NO_HEAD_BLOCK=off で今まで通り）
       // tsc の順番待ちが長い（既定 60分・EXAM_TSC_WAIT_ALERT_MIN）時は指揮役に知らせる（依頼ごとに1回）
       for (const j of jobs.filter((x) => x.runner === "tsc" && !tscAlerted.has(x.id))) { const min = (Date.now() - Date.parse(j.createdAt)) / 60_000; if (min >= Number(process.env.EXAM_TSC_WAIT_ALERT_MIN ?? "60")) { tscAlerted.add(j.id); const why = whys.find((w) => w.startsWith(j.label + ":")) ?? ""; appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: j.owner, label: j.label, msg: `tsc の順番待ちが ${Math.round(min)}分（${why}）` }) + "\n"); log(`  📣 知らせる: to=main tsc の順番待ちが ${Math.round(min)}分（${j.label}・${j.owner}・${why}）`); } }
-      if (!picked) { log(`待つ: ${whys.slice(0, 3).join("／")}（${jobs.length}本待ち）`); if (flag("once")) return; await new Promise((r) => setTimeout(r, (jobs.some((x) => x.runner === "tsc") ? 1 : 5) * 60_000)); continue; }
+      if (!picked) { log(`待つ: ${whys.slice(0, 3).join("／")}（${jobs.length}本待ち）`); if (flag("once")) return; await new Promise((r) => setTimeout(r, (jobs.some((x) => x.runner === "tsc" || x.runner === "tsc-remote") ? 1 : 5) * 60_000)); continue; }
       if (!claimJob(picked)) continue; // もう一方の流す役が先に取った
+      beatLock();
       // 2026-11-10 作業員8（統括役の頼み）: 試験の前と後に「鍵が要る読み」の頼みを解く（scripts/lib/exam-near-hook.ts・EXAM_NEAR_RESOLVE_HOOK=off で止める）
       nearResolveHook(picked, "before");
       pathCheckHook(picked);
