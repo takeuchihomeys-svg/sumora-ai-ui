@@ -233,14 +233,15 @@ export async function loadOverridesSafe(
   noCtxTableOn: () => boolean = () => noCtxTableOnNow(),
 ): Promise<{ rows: RolloutOverride[]; fellBack: boolean }> {
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const fallback = () => { const k = lastKnown() ?? (noCtxTableOn() ? lastKnownOverrides() : null); noteFallback(k !== null); return { rows: k ?? [], fellBack: true }; };
+  const fallback = (why: "timeout" | "error") => { const k = lastKnown() ?? (noCtxTableOn() ? lastKnownOverrides() : null); noteFallback(k !== null, why); return { rows: k ?? [], fellBack: true }; };
   // 冷えた起動（前に読めた表がまだ無い）の1回目だけ、待ちを COLD_PREPARE_TIMEOUT_MS まで延ばす（その実体の最初の1番だけ・2番目からは控えをすぐ返す）
   const waitMs = rolloutStaleOk() && lastKnownOverrides() === null && timeoutMs === PREPARE_TIMEOUT_MS ? COLD_PREPARE_TIMEOUT_MS : timeoutMs;
   try {
     const timeout = new Promise<null>((res) => { timer = setTimeout(() => res(null), waitMs); });
-    const rows = await Promise.race([load().catch(() => null), timeout]);
-    return rows ? { rows, fellBack: false } : fallback();
-  } catch { return fallback(); } finally { if (timer) clearTimeout(timer); }
+    let failed = false;
+    const rows = await Promise.race([load().catch(() => { failed = true; return null; }), timeout]);
+    return rows ? { rows, fellBack: false } : fallback(failed ? "error" : "timeout");
+  } catch { return fallback("error"); } finally { if (timer) clearTimeout(timer); }
 }
 /**
  * 冷えた起動の1回目（控えがまだ無い）の抜けを無くす先読み: サーバーでこのモジュールが読み込まれた時に表を1回読み始める（待たない）。
@@ -295,17 +296,19 @@ function noCtxTableOnNow(env: Env = typeof process !== "undefined" ? process.env
   if (typeof window !== "undefined") return false;
   return stageOn("SWITCH_NO_CTX_TABLE", null, env, lastKnownOverrides() ?? [], { kind: "off" });
 }
-/** 表の読みが時間切れ・失敗で倒れた回数（cache＝前に読めた表で読めた・empty＝表なし＝env だけ）。本番は1分に1回まで出す */
-const fallbackCount = { cache: 0, empty: 0 };
+/** 表の読みが時間切れ・失敗で倒れた回数（理由 timeout／error と、cache＝前に読めた表で読めた・empty＝表なし＝env だけ）。本番は1分に1回まで出す。
+ *  読みの中の失敗（fetch failed など・前の行を返す／冷えて空）は rollout の [switch-stage:no-ctx] read-error に出る */
+const fallbackCount = { cache: 0, empty: 0, timeout: 0, error: 0 };
 let fallbackLoggedAt = 0;
-function noteFallback(usedCache: boolean): void {
+function noteFallback(usedCache: boolean, why: "timeout" | "error" = "timeout"): void {
   if (usedCache) fallbackCount.cache++; else fallbackCount.empty++;
+  fallbackCount[why]++;
   if (!process.env.VERCEL || Date.now() - fallbackLoggedAt < 60_000) return;
   fallbackLoggedAt = Date.now();
-  try { console.warn(`[switch-stage:no-ctx] fallback cache=${fallbackCount.cache} empty=${fallbackCount.empty}`); } catch { /* 記録だけ */ }
+  try { console.warn(`[switch-stage:no-ctx] fallback timeout=${fallbackCount.timeout} error=${fallbackCount.error} cache=${fallbackCount.cache} empty=${fallbackCount.empty}`); } catch { /* 記録だけ */ }
 }
 /** 試験・点検用: 倒れた回数 */
-export function fallbackCounts(): { cache: number; empty: number } { return { ...fallbackCount }; }
+export function fallbackCounts(): { cache: number; empty: number; timeout: number; error: number } { return { ...fallbackCount }; }
 function noCtxTable(env: Env): RolloutOverride[] {
   if (typeof window !== "undefined") return [];
   const known = lastKnownOverrides();
