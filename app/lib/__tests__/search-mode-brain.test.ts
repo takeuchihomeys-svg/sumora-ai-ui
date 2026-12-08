@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns, recordBrainSearchMode } from "../search-mode-brain";
 
 const OFF = {}, ON = { SEARCH_MODE_BRAIN: "on" };
-const pc = { desired_area: "寝屋川市・門真市・四條畷市", town_names: null, condition_tiers: null };
-const msgs = [{ sender: "customer", text: "寝屋川あたりで探しています", created_at: "2026-12-08T10:15:00Z" }];
+const pc = { desired_area: "西区・港区", town_names: null, condition_tiers: null };
+const msgs = [{ sender: "customer", text: "西区あたりで探しています", created_at: "2026-12-08T10:15:00Z" }];
 
 // off: 全部空（プロンプト・列・出力は今と同じ）
 assert.equal(searchModeCondSuffix(pc, msgs, OFF), "");
@@ -36,7 +36,7 @@ function fakeDb(row: Record<string, unknown>) {
 (async () => {
   const keepTiers = { v: 1, tiers: [{ rank: 1, floor_plans: ["1K"] }] };
   const f = fakeDb({ ...pc, condition_tiers: keepTiers });
-  const meta: Record<string, unknown> = { search_mode_brain: { mode: "location", basis: [{ kind: "quote", text: "寝屋川あたりで", ref: "12-08 10:15" }], certainty: "high" } };
+  const meta: Record<string, unknown> = { search_mode_brain: { mode: "location", basis: [{ kind: "quote", text: "西区あたりで", ref: "12-08 10:15" }], certainty: "high" } };
   const r = await recordBrainSearchMode(f.db, meta, "pc-1", "abcdef1234567890", ON);
   assert.equal(r.saved, true);
   const w = f.writes[0] as { condition_tiers: Record<string, unknown> };

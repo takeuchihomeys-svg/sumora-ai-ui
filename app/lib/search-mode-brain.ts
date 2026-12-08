@@ -37,7 +37,7 @@ export function searchModeCondSuffix(pc: PcLike, messages: ReadonlyArray<MsgLike
   return ` / ${searchModeMaterialLine(m)}`;
 }
 
-export const SEARCH_MODE_FIELD = `"search_mode": "検索の形（竹内さん 12/08）。お客様が所在地（区・町）で探す人か・駅で探す人か・第一希望→第二希望と分けて探す人かを、会話と条件から決める。1回の検索は所在地か駅のどちらか一方。顧客条件の行の『検索の形の材料』は手掛かりの読みで、決めるのはあなた。形: {\\"mode\\": \\"location|station|tiered\\", \\"place\\": \\"location|station|null（tiered の時に第一希望を所在地と駅のどちらで探すか）\\", \\"basis\\": [{\\"kind\\": \\"quote|field\\", \\"text\\": \\"お客様の言葉そのまま、または欄の値（40字以内）\\", \\"ref\\": \\"発言の日時（MM-DD HH:mm）か欄の名前\\"}], \\"certainty\\": \\"high|low\\"}。根拠を1つ以上書く。区と駅が混ざる・『〇〇から車で30分』のような距離の言い方・目印だけの時は certainty を low にする（推測で埋めない）。希望エリアの話が会話にも条件にも無ければ null"`;
+export const SEARCH_MODE_FIELD = `"search_mode": "検索の形（竹内さん 12/08）。お客様が所在地（区・町）で探す人か・駅で探す人か・第一希望→第二希望と分けて探す人かを、会話と条件から決める。1回の検索は所在地か駅のどちらか一方。顧客条件の行の『検索の形の材料』は手掛かりの読みで、決めるのはあなた。形: {\\"mode\\": \\"location|station|tiered\\", \\"place\\": \\"location|station|null（tiered の時に第一希望を所在地と駅のどちらで探すか）\\", \\"basis\\": [{\\"kind\\": \\"quote|field\\", \\"text\\": \\"お客様の言葉そのまま、または欄の値（40字以内）\\", \\"ref\\": \\"発言の日時（MM-DD HH:mm）か欄の名前\\"}], \\"certainty\\": \\"high|low\\"}。根拠を1つ以上書く。竹内さんの決定（12/08）: 町の語（堀江・新町・ミナミ 等）と『〇〇周辺』は所在地ではなく近くの駅で探す（station）。市の名前（大阪市・八尾市 等）・市内は扱いが決まっていないので所在地と決めず certainty を low にする。区と駅が混ざる・『〇〇から車で30分』のような距離の言い方・目印だけの時も certainty を low にする（推測で埋めない）。希望エリアの話が会話にも条件にも無ければ null"`;
 
 /** ② 出力の欄（off の時は空＝プロンプトは今と同じ） */
 export function searchModeSchemaField(env?: Env): string {
