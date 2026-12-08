@@ -3,7 +3,7 @@
 // 実行: npx tsx app/lib/__tests__/cond-scope-brain.test.ts（全 PASS で exit 0）
 import { resolveConditionChangeScope, resolveScopeForBundle, scopeCuesOf, BUNDLE_SEP } from "../condition-change-scope";
 import {
-  condScopeMaterialText, condScopeMaterialLine, condScopeCallField, condScopeItemsOf, normalizeCondScopeItems,
+  condScopeMaterialText, condScopeMaterialLine, condScopeCallField, condScopeTurnHit, condScopeItemsOf, normalizeCondScopeItems,
   condScopeDisagreeEvidence, unrepliedCustomerTexts, condScopeBrainFirstOn,
 } from "../cond-scope-brain";
 
@@ -84,13 +84,23 @@ console.log("■ 材料の1行・欄（off は空）");
     { sender: "customer", text: "とりあえず" },
   ];
   eq("未返信だけ", unrepliedCustomerTexts(msgs), ["上本町の方もあればお願いします！", "とりあえず"]);
-  t("off は空", condScopeMaterialLine(msgs, OFF) === "" && condScopeCallField(OFF) === "");
+  t("off は空", condScopeMaterialLine(msgs, OFF) === "" && condScopeCallField(msgs, OFF) === "");
   t("off の判定", condScopeBrainFirstOn(OFF) === false && condScopeBrainFirstOn(ON) === true);
   const line = condScopeMaterialLine(msgs, ON);
   t("on は材料", line.includes("条件の言い直しの読み") && line.includes("エリアの追加の依頼") && line.includes("弱い今回だけの語「とりあえず」"), line);
   t("前の発言（返信済み）の語は入れない", !line.includes("で探して"));
   t("語が無ければ空", condScopeMaterialText(["もう少し駅から近い物件ないでしょうか"]) === "");
-  t("on は欄", condScopeCallField(ON).includes("condition_change_items") && condScopeCallField(ON).includes("op add"));
+  t("on は欄", condScopeCallField(msgs, ON).includes("condition_change_items") && condScopeCallField(msgs, ON).includes("op add"));
+  // 2026-12-09 統括役の決め: 言葉の当たらない番は on でも欄も材料も空＝off とプロンプトが1文字も変わらない（on1b の q545・q106 の実物の文）
+  for (const [id, txt] of [["q545", "ありがとうございます。\nよろしくお願い致します🙇"], ["q106", "ありがとうございます！\n他社より安いため契約させて頂きたいのですが、審査など詳細お聞きしてもよろしいでしょうか？"]] as const) {
+    const m = [{ sender: "staff", text: "ご確認ください" }, { sender: "customer", text: txt }];
+    t(`${id}: on でも当たらない`, condScopeTurnHit(m) === false);
+    t(`${id}: on でも欄と材料は off と同じ（空）`, condScopeCallField(m, ON) + condScopeMaterialLine(m, ON) === condScopeCallField(m, OFF) + condScopeMaterialLine(m, OFF) && condScopeCallField(m, ON) === "");
+  }
+  for (const txt of ["なるほど、広めのワンルームや1kとかならどうですか？", "八戸ノ里まで広げると出ますかね", "家賃7万までなら大丈夫です", "今回だけ梅田で探してください", "２ＬＤＫも見たいです"]) {
+    t(`当たる: ${txt.slice(0, 12)}`, condScopeTurnHit([{ sender: "customer", text: txt }]) && condScopeCallField([{ sender: "customer", text: txt }], ON).includes("condition_change_items"));
+  }
+  t("返信済みの発言だけ条件の語＝当たらない", condScopeTurnHit([{ sender: "customer", text: "1Kで探してます" }, { sender: "staff", text: "承知しました" }, { sender: "customer", text: "よろしくお願いします" }]) === false);
 }
 
 console.log("■ 項目の欄の受け取り");

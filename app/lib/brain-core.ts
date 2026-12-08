@@ -2678,7 +2678,7 @@ async function analyzeConversationCore(
     + searchModeCallField(STATIC_BRAIN_SYSTEM.includes(SEARCH_MODE_FIELD))
     + prefMapCondSuffix(pc as Record<string, unknown> | null, typedMessages) // 2026-12-09 作業員C: こだわりの地図（PREF_MAP_BRAIN 既定 off＝空・条件の話の番と地図の無い番だけ） // 2026-12-08 作業員C: 読み込み時の定数（STATIC_BRAIN_SYSTEM）に欄が無く、今の番で on（yuma・pct）の時だけ会話ごとの材料に欄を足す（off・all＝空）
     + prefMapMoveInCallLine(pc as Record<string, unknown> | null, typedMessages) + prefMapAreaUnreadCallLine(pc as Record<string, unknown> | null, typedMessages) // ⑨ エリアの読めない語の材料（既定 off＝空）・2026-12-09 作業員E ⑧: 地図の move_in を月の幅で（PREF_MAP_MOVE_IN×PREF_MAP_BRAIN 既定 off＝空）
-    + condScopeMaterialLine([...typedMessages].reverse()) + condScopeCallField(); // 2026-12-09 作業員E ④: 条件の言い直しの読み（材料・typedMessages は新しい順なので古い順に）と項目の欄（BRAIN_COND_SCOPE_FIRST 既定 off＝空） // 2026-12-08 作業員C: 読み込み時の定数（STATIC_BRAIN_SYSTEM）に欄が無く、今の番で on（yuma・pct）の時だけ会話ごとの材料に欄を足す（off・all＝空）
+    + condScopeMaterialLine([...typedMessages].reverse()) + condScopeCallField([...typedMessages].reverse()); // 2026-12-09 作業員E ④: 条件の言い直しの読み（材料・typedMessages は新しい順なので古い順に）と項目の欄（BRAIN_COND_SCOPE_FIRST 既定 off＝空） // 2026-12-08 作業員C: 読み込み時の定数（STATIC_BRAIN_SYSTEM）に欄が無く、今の番で on（yuma・pct）の時だけ会話ごとの材料に欄を足す（off・all＝空）
 
   // 【顧客プロファイル】ai_summary_json（emotion/urgency/style/personality_profile）由来。
   // 顧客ごとに変わるため必ず userPrompt 側に注入する（system側に入れると prompt caching が壊れる）
