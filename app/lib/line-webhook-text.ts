@@ -614,6 +614,22 @@ export async function handleTextMessage(
       }
     } catch { /* 記録の失敗で受け取りを止めない */ }
   }
+  // 2026-12-08 作業員A（案 C・SENT_PROPERTY_AREA_CUE 既定 off）: お客様が物件（資料の画像・ポータルの URL）を送ってきた時、その駅が希望エリアに無ければ候補として記録だけ
+  if (!applyFormDetected && /【物件の資料】|suumo\.jp|homes\.co\.jp|athome\.co\.jp/.test(text)) {
+    after(async () => {
+      try {
+        const sc = await import("@/app/lib/sent-property-area-cue");
+        if (!sc.sentPropertyAreaCueOn()) return;
+        const [{ loadCustomerSentPropertyBlock }, { loadStationTokenIndex }] = await Promise.all([import("@/app/lib/customer-sent-property-server"), import("@/app/lib/desired-area-stations-server")]);
+        const [r, idx, { data: cv }] = await Promise.all([loadCustomerSentPropertyBlock(db, convId), loadStationTokenIndex(db), db.from("conversations").select("property_customer_id").eq("id", convId).maybeSingle()]);
+        if (!r.items.length) return;
+        const pcId = (cv as { property_customer_id?: string | null } | null)?.property_customer_id ?? null;
+        const { data: pc } = pcId ? await db.from("property_customers").select("desired_area").eq("id", pcId).maybeSingle() : { data: null };
+        const cs = sc.sentAreaCandidates(r.items, (pc as { desired_area?: string | null } | null)?.desired_area ?? null, idx);
+        if (cs.length) console.log(JSON.stringify({ tag: "condition:sent-area-cue", conversationId: convId, messageId: insertedMsgId ?? null, candidates: cs.map((c) => ({ station: c.station, count: c.count })), line: sc.sentAreaStaffLine(cs) }));
+      } catch { /* 記録の失敗で受け取りを止めない */ }
+    });
+  }
 
   // 2026-10-06 ⑫ 竹内「一人になった場合など連動して物件検索の条件も変更されるようにする」（あかり「別れることになって」「私一人になるかもです」）:
   //   世帯の変わり目・「小さくて大丈夫」は P4（LLM の抽出・自由文は足すだけ）では条件から外せないので、決定論で外す（household-change.ts）

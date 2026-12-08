@@ -12,6 +12,7 @@ import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, writerMarkTable } from "./lib/exam-s
 export const ALLOWLIST_FILE = join(__dirname, "lib", "switch-mark-allowlist.json");
 /** 2026-11-29 作業員A（統括役の頼み）: ブレインの材料に入らない部品（記録だけ・画面・cron）は材料の印の対象外＝理由を書いて covered に数える */
 export const MARK_EXEMPT: Readonly<Record<string, string>> = {
+  SENT_PROPERTY_AREA_CUE: "お客様が送ってきた物件の駅が希望エリアに無い時の候補を記録するだけ（condition:sent-area-cue のログ・ブレインの材料にも登録の条件にも入らない・2026-12-08 作業員A 案 C）",
   MOVE_IN_WANT_KINDS_SCORE: "物件出しの採点の入居時期の札（過ぎた・幅のある・縛り無し・読めない希望・0点）だけ（売上サポの記録の reason_codes に出る・ブレインの材料に入らない・2026-12-08 作業員C）",
   COMMUTE_COLUMN_PLACE: "物件出しの採点の通勤の札（駅で読めない通勤先を COMMUTE_UNKNOWN の要確認に）だけ（reason_codes に出る・ブレインの材料に入らない・2026-12-08 作業員C）",
   MOVE_IN_VIEWING_TIME_GUARD: "LINE の条件の読み取りで内覧の日時を入居時期の欄に書かない入口の守り（条件の欄の書き込み・ブレインの材料に入らない・印はログ move_in_viewing_time_dropped・2026-12-08 作業員C）",
