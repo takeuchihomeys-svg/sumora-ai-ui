@@ -226,10 +226,18 @@ export async function GET(req: NextRequest) {
   }));
   // 2026-12-02 作業員D（竹内さん 12/02 昼・物件出しの条件の段）: 1人の時だけ condition_tiers（第一・第二の段＋エリアの駅の一覧）を足す。
   //   スイッチ PROPERTY_CONDITION_TIERS（既定 off）・今の列は変えない＝古い拡張はこの欄を読まないだけ。一覧（?view=list）では作らない（会話を読むため）
+  // 2026-12-08 作業員L 2代目（竹内さんの依頼 12/08・CONDITION_TIERS_STORE）: 列 condition_tiers（保存した段）は1人の時だけ返す（一覧・複数では今まで通り返さない）
+  if (!(singleId && result.length === 1)) for (const r of result as Array<Record<string, unknown>>) delete r.condition_tiers;
   if (singleId && result.length === 1) {
+    const storedTiers = (result[0] as Record<string, unknown>).condition_tiers ?? null;
+    delete (result[0] as Record<string, unknown>).condition_tiers;
     const ct = await loadConditionTiers(supabase as unknown as SupabaseClient, result[0] as unknown as Parameters<typeof loadConditionTiers>[1]);
     // 2026-12-05 作業員L 2代目: エリアにサイトごとの駅・区の表記（CONDITION_TIERS_SITES・既定 off＝今と同じ）
-    if (ct) (result[0] as Record<string, unknown>).condition_tiers = await (await import("@/app/lib/condition-tiers-sites")).withTiersSites(supabase as unknown as SupabaseClient, ct);
+    const liveTiers = ct ? await (await import("@/app/lib/condition-tiers-sites")).withTiersSites(supabase as unknown as SupabaseClient, ct) : null;
+    // 2026-12-08 作業員L 2代目: 保存した段があれば tiers・retry はそれ（条件を書いた後に作った段＝読みの1か所）。無い・off の時は今まで通りその場の段
+    const cst = await import("@/app/lib/condition-tiers-store");
+    const outTiers = cst.tiersForResponse(liveTiers as unknown as Record<string, unknown> | null, storedTiers, cst.conditionTiersStoreOn());
+    if (outTiers) (result[0] as Record<string, unknown>).condition_tiers = outTiers;
     // 2026-12-02 夜 作業員D: NG の欄は芯のある節だけを返す（NG_POINTS_GROUNDED・既定 off・元は ng_points_raw）
     Object.assign(result[0] as Record<string, unknown>, await ngPointsForSearch(supabase as unknown as SupabaseClient, result[0] as unknown as NgRow));
   }
