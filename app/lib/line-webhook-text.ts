@@ -625,6 +625,8 @@ export async function handleTextMessage(
   if (!applyFormDetected && /【物件の資料】|suumo\.jp|homes\.co\.jp|athome\.co\.jp/.test(text)) {
     afterConv(async () => {
       try {
+        // 2026-12-08 作業員A（案1-b・PORTAL_READ_STORE 既定 off）: SUUMO の URL は先にページを読んで customer_portal_reads に残す（返事の後・失敗しても止めない）
+        if (/suumo\.jp/.test(text)) { const prs = await import("@/app/lib/portal-read-store"); await prs.storePortalReads(db, convId, insertedMsgId ?? null, text); }
         const sc = await import("@/app/lib/sent-property-area-cue");
         if (!sc.sentPropertyAreaCueOn()) return; // 入れ物（afterConv）の中で読む
         const [{ loadCustomerSentPropertyBlock }, { loadStationTokenIndex }] = await Promise.all([import("@/app/lib/customer-sent-property-server"), import("@/app/lib/desired-area-stations-server")]);
