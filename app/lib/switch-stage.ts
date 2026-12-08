@@ -137,6 +137,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "RELATION_EFFECT_LINE", defaultStage: { kind: "off" } }, // ④ 打った手と効きを入口の統括（重点）へ
   { name: "TSUNAGI_VIEWING_LINE", defaultStage: { kind: "off" } }, // 2026-12-05 作業員C: 物件への感想の番で内覧を誘う判定の時、方向の文に「内覧の案内を一言添える場面」の事実の1行（TSUNAGI_ONE_PLACE=on の時だけ）
   { name: "CONDITION_TIERS_STORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L 2代目（竹内さんの依頼 12/08）: 条件を書いた後に第一・第二の段を property_customers.condition_tiers に保存し、GET ?id= はそれを返す
+  { name: "SEARCH_MODE_BRAIN", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・所在地／駅／段分け）: ブレインが決め、condition_tiers.search_mode に保存し GET ?id= の search_mode で返す（search-mode-brain）
   { name: "PROPERTY_CONDITION_TIERS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
   { name: "REPLY_CONDITION_TIERS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員L 2代目: 返信の下書きの材料に条件の段（第一希望・第二希望）の1行（帖数は書かない）
   { name: "CUSTOMER_KARTE", defaultStage: { kind: "off" } }, // 2026-12-03 作業員L 2代目 #806 お客様のカルテ本体（今まで env だけ・本番の env に無い＝off のまま段で入れられるように）

@@ -238,6 +238,9 @@ export async function GET(req: NextRequest) {
     const cst = await import("@/app/lib/condition-tiers-store");
     const outTiers = cst.tiersForResponse(liveTiers as unknown as Record<string, unknown> | null, storedTiers, cst.conditionTiersStoreOn());
     if (outTiers) (result[0] as Record<string, unknown>).condition_tiers = outTiers;
+    // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形）: ブレインが決めた検索の形（所在地／駅／段分け・根拠・確かさ・要確認）を保存がある時だけ返す
+    const searchMode = cst.storedSearchModeOf(storedTiers);
+    if (searchMode) (result[0] as Record<string, unknown>).search_mode = searchMode;
     // 2026-12-02 夜 作業員D: NG の欄は芯のある節だけを返す（NG_POINTS_GROUNDED・既定 off・元は ng_points_raw）
     Object.assign(result[0] as Record<string, unknown>, await ngPointsForSearch(supabase as unknown as SupabaseClient, result[0] as unknown as NgRow));
     // 2026-12-08 作業員D（竹内さんの依頼 12/08・物件検索の条件整理）: desired_area が駅の列挙の時、駅ごとの各サイトの路線（station_map のまま）を area_plan に（AREA_PLAN_SITES_API・段・既定 off）
