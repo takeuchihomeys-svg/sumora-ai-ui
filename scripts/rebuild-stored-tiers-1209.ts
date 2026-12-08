@@ -9,7 +9,8 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { loadConditionTiers } from "../app/lib/condition-tiers-server";
-import { storedConditionTiersOf, sameStoredTiers, storedSearchModeOf, TIER_COLUMNS } from "../app/lib/condition-tiers-store";
+import { storedConditionTiersOf, sameStoredTiers, TIER_COLUMNS } from "../app/lib/condition-tiers-store";
+import { keepExtrasOf } from "../app/lib/pref-map";
 
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!) as SupabaseClient;
 const arg = (k: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? "").split("=").slice(1).join("=");
@@ -33,8 +34,8 @@ async function main() {
     const rec: Record<string, unknown> = { id: row.id, before };
     if (!next) { rec.why = "段が作れない（今の保存を残す）"; result.push(rec); continue; }
     if (sameStoredTiers(before, next)) { rec.why = "同じ"; rec.after = before; result.push(rec); continue; }
-    const keep = storedSearchModeOf(before);
-    const after = keep ? { ...next, search_mode: keep } : next;
+    const keep = keepExtrasOf(before);
+    const after = { ...next, ...keep };
     rec.after = after;
     if (APPLY) {
       const { data: upd, error: e2 } = await db.from("property_customers").update({ condition_tiers: after })
