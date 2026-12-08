@@ -29,7 +29,8 @@ export type SearchModeValue = "location" | "station" | "tiered";
 export const SEARCH_MODE_CUES = {
   station_word: { ja: "〇〇駅", place: "station" },
   line_word: { ja: "〇〇線・沿線", place: "station" },
-  walk_from_station: { ja: "駅から徒歩・駅近", place: "station" },
+  // 2026-12-09 統括役の了承（B・12人を目で読んだ）: 駅近は「駅から歩ける部屋」の希望で、駅で探す人の印ではない＝票に入れない
+  walk_from_station: { ja: "駅から徒歩・駅近（部屋の希望・検索の形の印ではない）", place: null },
   ward: { ja: "〇〇区", place: "location" },
   city: { ja: "〇〇市（所在地で探す・竹内さん 12/08）", place: "location" },
   city_wide: { ja: "〇〇市内（所在地＝その市の全区・竹内さん 12/08）", place: "location" },

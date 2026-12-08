@@ -39,4 +39,19 @@ t("食い違い（記録だけ）", () => {
   assert.equal(areaReadingMismatch(readAreaWording("新大阪、東淀川区"), { place: "location", needs_check: true }), null);
   assert.equal(areaReadingMismatch(readAreaWording("堺筋本町", ["駅じゃなくて中央区で"]), { place: "location", needs_check: false }), null);
 });
+t("駅で探す頼み方（A・12/09 の実物）", () => {
+  assert.ok(readAreaWording("大阪市平野区", ["我孫子駅から天王寺駅までの間で探して頂いてもいいですか？"]).restate);
+  assert.ok(readAreaWording("浪速区", ["JR難波徒歩10分以内で探してて"]).restate);
+  assert.ok(readAreaWording("西成区", ["桜川とかも候補に入れてください 難波付近でで"]).restate);
+  assert.equal(readAreaWording("西成区", ["中央区付近でお願いします"]).restate, null, "区の付近は駅の頼みではない");
+  assert.equal(readAreaWording("堺筋本町", ["難波付近で探して"]).restate, null, "全部駅に同じ向きは添えない");
+  assert.ok(readAreaWording("堺筋本町", ["中央区で探してほしい"]).restate, "全部駅に所在地の頼み");
+  assert.equal(areaReadingMismatch(readAreaWording("浪速区", ["JR難波徒歩10分以内で探してて"]), { place: "station", needs_check: false }), null);
+});
+t("距離・時間の言い方（3）", () => {
+  for (const s of ["港区から車で30分ぐらいの距離ならどこでも", "梅田から20分以内", "なんば自転車で15分以内エリア", "なんば駅まで30分圏内"]) assert.equal(k(s), "unread", s);
+  assert.equal(k("谷町九丁目"), "all_station");
+});
+t("大阪市内は1回", () => assert.equal(areaReadingLine(readAreaWording("大阪市内")), "希望エリアの読み: 全部区・市（大阪市内）"));
+
 console.log(`search-mode-area-reading: ${n} OK`);

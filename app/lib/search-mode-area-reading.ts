@@ -24,13 +24,29 @@ const OSAKA_HEAD_RE = /大阪府?[\s　]+(?=[^\s　、・,]{1,5}区)/g;
 const WARD_PAREN_RE = /(区|市)[（(]([^）)駅]*)[）)]/g;
 // 言い直し: 「駅じゃなくて〇〇区で」「区より駅で」「エリアではなく駅で」 等（駅↔区・市・エリア・地域・沿線の入れ替え）
 const RESTATE_RE = /(駅|区|市|エリア|地域|沿線|路線)(?:じゃ|では|で)?(?:なく|無く)(?:て)?[、,\s]?[^。\n！!？?]{0,20}?(駅|区|市|エリア|地域|沿線|路線)/;
+// 2026-12-09 統括役の了承（12人の食い違いを目で読んだ A）: 会話の中の「駅で探す頼み方」も言い直しとして拾う
+//   「我孫子駅から天王寺駅までの間で」「JR難波徒歩10分以内で探して」「難波付近で」（区・市の付近は外す）。読みが「全部区」の時だけ効く
+const STATION_ASK_RES: RegExp[] = [
+  /[^\s、。,]{1,10}?駅?から[^\s、。,]{1,10}?駅?(?:まで)?の間/,
+  /[^\s、。,]{1,10}?(?:駅)?(?:から)?徒歩\s*[0-9０-９]+\s*分(?:以内|圏内)?で?(?:探|お願い|さが)/,
+  /[^\s、。,区市]{1,10}(?:駅)?(?:付近|周辺)で/,
+];
+// 所在地で探す頼み方（「中央区で探して」）。読みが「全部駅」の時だけ効く
+const LOCATION_ASK_RE = /[^\s、。,]{1,6}[区市](?:内)?で(?:探|お願い|さが)/;
+// 3: 距離・時間の言い方（「港区から車で30分」「梅田から20分以内」「自転車で15分以内」）は区が入っていても言葉だけでは決まらない
+const DIST_TIME_RE = /(?:から|まで|で).{0,8}?[0-9０-９]+\s*(?:[~〜～\-－]\s*[0-9０-９]+\s*)?分|[0-9０-９]+\s*分(?:以内|圏内)/;
 
 export function readAreaWording(desiredArea: string | null | undefined, customerTexts: ReadonlyArray<string> = []): AreaReading {
   const raw = String(desiredArea ?? "").trim();
-  let restate: string | null = null;
+  let restate: string | null = null, stationAsk: string | null = null, locationAsk: string | null = null;
   for (const t of customerTexts) {
-    const m = String(t ?? "").match(RESTATE_RE);
-    if (m && m[1] !== m[2]) { restate = m[0].slice(0, 40); break; }
+    const s = String(t ?? "");
+    const m = s.match(RESTATE_RE);
+    if (m && m[1] !== m[2] && !restate) restate = m[0].slice(0, 40);
+    const sa = STATION_ASK_RES.map((re) => s.match(re)?.[0]).find(Boolean);
+    if (sa && !stationAsk) stationAsk = sa.slice(0, 40);
+    const la = s.match(LOCATION_ASK_RE)?.[0];
+    if (la && !locationAsk) locationAsk = la.slice(0, 40);
   }
   if (!raw) return { kind: "none", stations: [], places: [], unread: [], restate };
   const w = parseAreaWant(raw.replace(OSAKA_HEAD_RE, "大阪市").replace(WARD_PAREN_RE, "$1"), null);
@@ -38,9 +54,9 @@ export function readAreaWording(desiredArea: string | null | undefined, customer
   const places = [...new Set([...w.wards, ...w.regions.filter((r) => r.kind === "osaka_city").map((r) => r.name)])];
   const towns = w.places.map((p) => p.name);
   const otherRegions = w.regions.filter((r) => r.kind !== "osaka_city").map((r) => r.name);
-  const unread = [...w.unread, ...otherRegions, ...w.directions.map((d) => d.label ?? d.anchor), ...(w.anchors.length ? ["基準の駅の言い方"] : [])];
+  const unread = [...(DIST_TIME_RE.test(raw) ? ["距離・時間の言い方"] : []), ...w.unread, ...otherRegions, ...w.directions.map((d) => d.label ?? d.anchor), ...(w.anchors.length ? ["基準の駅の言い方"] : [])];
   // 「大阪市内」は parseAreaWant が regions に入れない形もある（市内の語だけで所在地）
-  if (/大阪市内/.test(raw) && !places.includes("大阪市")) places.push("大阪市内");
+  if (/大阪市内/.test(raw) && !places.includes("大阪市") && !places.includes("大阪市内")) places.push("大阪市内");
   let kind: AreaReadingKind;
   if (unread.length) kind = "unread";
   else if (towns.length) kind = "town";
@@ -48,6 +64,9 @@ export function readAreaWording(desiredArea: string | null | undefined, customer
   else if (stations.length) kind = "all_station";
   else if (places.length) kind = "all_location";
   else kind = "unread";
+  // 言葉と逆の頼み方が会話にある時だけ言い直しとして添える（同じ向きの頼み方は添えない）
+  if (!restate && kind === "all_location" && stationAsk) restate = stationAsk;
+  if (!restate && kind === "all_station" && locationAsk) restate = locationAsk;
   return { kind, stations, places: [...places, ...towns], unread, restate };
 }
 
