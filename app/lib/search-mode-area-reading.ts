@@ -14,9 +14,11 @@
 // 会話の言い直し（「駅じゃなくて〇〇区で」）は読めた物を同じ行に添える。添えた時はブレインが会話で決める（食い違いに数えない）。
 // スイッチ SEARCH_MODE_AREA_READING（既定 off・search-mode-brain.ts で読む）。
 import { parseAreaWant } from "./area-want";
+import { throughRunNote } from "./station-direct";
 
 export type AreaReadingKind = "all_station" | "all_location" | "mixed" | "town" | "unread" | "none";
-export type AreaReading = { kind: AreaReadingKind; stations: string[]; places: string[]; unread: string[]; restate: string | null; decided?: string };
+/** throughRun: 直通の線の扱い（作業員D 12/09・竹内さんの決め「御堂筋線沿線でも北大阪急行は外す・江坂より北の手がかりがあれば入れる」・LINE_ALONG_NO_THROUGH_RUN） */
+export type AreaReading = { kind: AreaReadingKind; stations: string[]; places: string[]; unread: string[]; restate: string | null; decided?: string; throughRun?: string };
 
 /** 区・市の名前と駅の名前が同じ語（station_map × ward-codes・12/09 に並べた 25語）。
  *  竹内さんの決め（12/09）:「駅と書いてあれば駅、何も書いていなければ所在地。文で AI が理解できるように、ブレインと連携すれば理解できる」
@@ -97,7 +99,8 @@ export function readAreaWording(desiredArea: string | null | undefined, customer
   // 言葉と逆の頼み方が会話にある時だけ言い直しとして添える（同じ向きの頼み方は添えない）
   if (!restate && kind === "all_location" && stationAsk) restate = stationAsk;
   if (!restate && kind === "all_station" && locationAsk) restate = locationAsk;
-  return { kind, stations, places: [...new Set([...places, ...towns, ...parenWords])], unread, restate };
+  const throughRun = throughRunNote(raw, customerTexts);
+  return { kind, stations, places: [...new Set([...places, ...towns, ...parenWords])], unread, restate, ...(throughRun ? { throughRun } : {}) };
 }
 
 const KIND_JA: Record<AreaReadingKind, string> = {
@@ -109,7 +112,7 @@ export function areaReadingLine(r: AreaReading): string {
   if (r.kind === "none" && !r.restate) return "";
   const words = [...r.stations, ...r.places].slice(0, 8).join("・");
   const un = r.unread.length ? `・読めない語 ${r.unread.slice(0, 4).join("・")}` : "";
-  return `希望エリアの読み: ${KIND_JA[r.kind]}${words ? `（${words}）` : ""}${un}${r.decided ? `・${r.decided}` : ""}${r.restate ? `・会話の言い直し「${r.restate}」（会話で決める）` : ""}`;
+  return `希望エリアの読み: ${KIND_JA[r.kind]}${words ? `（${words}）` : ""}${un}${r.decided ? `・${r.decided}` : ""}${r.throughRun ? `・${r.throughRun}` : ""}${r.restate ? `・会話の言い直し「${r.restate}」（会話で決める）` : ""}`;
 }
 
 /** 読みが「全部駅」「全部区」で言い直しが無いのに、ブレインが要確認・逆の答えにした時の食い違い（記録だけ） */

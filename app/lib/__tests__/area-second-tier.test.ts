@@ -87,8 +87,16 @@ t("スイッチ: env on で on", areaSecondTierOn({ AREA_SECOND_TIER: "on" }) ==
   t("駅＋沿線: 書いた忍ケ丘は入れない", !!r && !r.stations.includes("忍ケ丘"), r?.stations);
   t("駅＋沿線: 京橋・直通の JR東西線の駅（北新地 等）・乗り換えの先（都島・関目高殿）は入れない", !!r && !["京橋", "北新地", "加島", "都島", "関目高殿"].some((x) => r.stations.includes(x)) && JSON.stringify(r.lines) === JSON.stringify(["片町線"]), r);
   t("駅＋沿線: 同じ線を2回書いても1本・区を並べても作る（実物 c5622599）", !!lineSecondStationsOf("忍ケ丘駅周辺(片町線沿線付近)・忍ケ丘駅周辺(片町線沿線)・都島区・大阪市旭区", idxL));
+  const prevTR = process.env.LINE_ALONG_NO_THROUGH_RUN;
+  process.env.LINE_ALONG_NO_THROUGH_RUN = "off";
   const e = lineSecondStationsOf("御堂筋線沿いの江坂駅あたり", idxL);
-  t("駅＋沿線: 御堂筋線沿いの江坂 → 御堂筋線と北大阪急行の8駅まで", !!e && e.stations.includes("本町") && !e.stations.includes("なんば") && e.stations.includes("千里中央") && !e.stations.includes("江坂"), e);
+  t("駅＋沿線（直通 off）: 御堂筋線沿いの江坂 → 御堂筋線と北大阪急行の8駅まで", !!e && e.stations.includes("本町") && !e.stations.includes("なんば") && e.stations.includes("千里中央") && !e.stations.includes("江坂"), e);
+  process.env.LINE_ALONG_NO_THROUGH_RUN = "on";
+  const e2 = lineSecondStationsOf("御堂筋線沿いの江坂駅あたり", idxL);
+  t("駅＋沿線（直通 on・竹内さん 12/09）: 北大阪急行は入れない", !!e2 && e2.stations.includes("本町") && !e2.stations.includes("千里中央") && !e2.lines.includes("北大阪急行南北線"), e2);
+  const e3 = lineSecondStationsOf("御堂筋線沿いの江坂駅、緑地公園駅周辺", idxL);
+  t("駅＋沿線（直通 on）: 北大阪急行の駅名（緑地公園）があれば北大阪急行も", !!e3 && e3.stations.includes("千里中央"), e3);
+  if (prevTR === undefined) delete process.env.LINE_ALONG_NO_THROUGH_RUN; else process.env.LINE_ALONG_NO_THROUGH_RUN = prevTR;
   t("駅＋沿線: 8駅の線", LINE_SECOND_MAX_STOPS === 8);
   // 全件の数えで目で読んで外した形（実物の言葉）
   for (const x of ["御堂筋線中津から江坂、中央線九条、西九条周辺", "南海本線石津川駅周辺・南海本線(湊～高石)周辺", "谷町線、千日前線、鶴橋駅", "阪神線 大阪環状線 御堂筋線", "JR阪和線・大阪環状線", "片町線沿線"]) t(`駅＋沿線: 作らない「${x}」`, lineSecondStationsOf(x, idxL) === null, lineSecondStationsOf(x, idxL));

@@ -26,6 +26,7 @@ import { stationAroundStations } from "./desired-area-stations";
 import { stationTokenOf, type StationTokenIndex } from "./station-token-index";
 import { WARD_CODE_MAP } from "./ward-codes";
 import { transitData } from "./transit-route";
+import { THROUGH_RUN_PARTNERS, throughRunKeepHint, lineAlongNoThroughRunOn } from "./station-direct";
 import { AREA_SECOND_RE, type ConditionTiers, type ConditionTier, type TierArea } from "./condition-tiers";
 
 type Env = Record<string, string | undefined>;
@@ -60,7 +61,10 @@ export function lineSecondStationsOf(raw: string, idx: StationTokenIndex): { sta
   if (!base.length) return null;
   const baseKeys = new Set(base.map(key));
   const out: string[] = [], used: string[] = [];
+  // 竹内さんの決め（12/09 その2・LINE_ALONG_NO_THROUGH_RUN）: 直通の別の線（御堂筋線に対する北大阪急行）は、江坂より北の手がかりが無ければ入れない
+  const noThrough = lineAlongNoThroughRunOn();
   for (const l of lineWords) for (const line of l.lines) {
+    if (noThrough && l.lines.some((x) => (THROUGH_RUN_PARTNERS[x] ?? []).includes(line)) && !throughRunKeepHint(line, t)) continue;
     const order = lineStationsOf(line, idx);
     const pos = order.map((s, i) => (baseKeys.has(key(stationTokenOf(s, idx) ?? s)) ? i : -1)).filter((i) => i >= 0);
     if (!pos.length) continue; // 書いた駅を通らない路線（直通の別の線）は入れない
