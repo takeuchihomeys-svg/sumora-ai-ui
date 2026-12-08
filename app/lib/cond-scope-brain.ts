@@ -18,6 +18,7 @@
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { scopeCuesOf, type ScopeDecision } from "./condition-change-scope";
 import type { CondItem } from "./condition-tiers";
+import { widenQuestionCue } from "./condition-intent";
 
 type Env = Record<string, string | undefined>;
 const envOf = (): Env => (typeof process !== "undefined" ? process.env : {});
@@ -44,6 +45,20 @@ export function unrepliedCustomerTexts(messages: ReadonlyArray<{ sender: string;
 
 const clip = (s: string, n = 20) => (s.length > n ? s.slice(0, n) + "…" : s);
 
+/** 条件の語（間取り・家賃・駅・広さ・築・階・入居・設備 等）。広く取りすぎない＝お礼だけ・手続きの質問には当たらない */
+export const COND_WORD_RE = /間取り|ワンルーム|[1-5１-５]\s*(?:SLDK|LDK|SDK|DK|K|R)(?![A-Za-z])|家賃|賃料|予算|万円|円以下|円以内|徒歩|駅|沿線|築|階以上|[0-9０-９]階|エリア|地域|平米|㎡|帖|畳|広さ|広め|初期費用|入居|設備|オートロック|独立洗面|バス・?トイレ|ペット|駐車場|宅配ボックス/i;
+
+/** この番に条件の言い直しの読みを頼むか（未返信のお客様の発言に、今回だけ等の語・広げる問いの形・条件の語のどれかがある） */
+export function condScopeTurnHit(messages: ReadonlyArray<{ sender: string; text: string | null }> | null | undefined): boolean {
+  for (const t of unrepliedCustomerTexts(messages)) {
+    const c = scopeCuesOf(t);
+    if (c.temporary || c.weak || c.future || c.permanent || c.areaAsk) return true;
+    if (widenQuestionCue(t)) return true;
+    if (COND_WORD_RE.test(t.normalize("NFKC"))) return true;
+  }
+  return false;
+}
+
 /** ① 材料の1行の中身（スイッチを見ない・テスト用）。どの語も当たらなければ空 */
 export function condScopeMaterialText(texts: ReadonlyArray<string>): string {
   const hits: string[] = [];
@@ -67,10 +82,13 @@ export function condScopeMaterialLine(messages: ReadonlyArray<{ sender: string; 
   return condScopeMaterialText(unrepliedCustomerTexts(messages));
 }
 
-/** ② 呼び出しごとの出力の欄（system の固定部分は変えない＝キャッシュを壊さない。off は空） */
-export function condScopeCallField(env?: Env): string {
-  if (!condScopeBrainFirstOn(env)) return "";
-  return `\n【出力に足す欄（条件の言い直しの項目）】JSON の最上位に次の欄も足す: ${COND_SCOPE_ITEMS_FIELD}`;
+/** ② 呼び出しごとの出力の欄（system の固定部分は変えない＝キャッシュを壊さない。off・当たらない番は空）
+ *  2026-12-09 統括役の決め（on1b で q545・q106 が off より悪化＝言葉の無い番にも欄が入ってプロンプトが変わった恐れ）:
+ *  未返信のお客様の発言に、今回だけ等の語・広げる問いの形・条件の語のどれかがある番だけ足す。それ以外の番は off とプロンプトが1文字も変わらない */
+export function condScopeCallField(messages: ReadonlyArray<{ sender: string; text: string | null }> | null | undefined, env?: Env): string {
+  if (!condScopeBrainFirstOn(env) || !condScopeTurnHit(messages)) return "";
+  return `
+【出力に足す欄（条件の言い直しの項目）】JSON の最上位に次の欄も足す: ${COND_SCOPE_ITEMS_FIELD}`;
 }
 
 /** ブレインの欄を読む（形が違う物は捨てる・最大6件） */
