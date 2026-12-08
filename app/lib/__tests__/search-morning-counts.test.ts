@@ -1,6 +1,6 @@
 // app/lib/__tests__/search-morning-counts.test.ts — 物件検索の毎朝の3つの数（作業員D・2026-12-08 夜）
 //   物件名は本番の拡張の物件・送った物件の実物の書き方（英字名(読み・括弧の閉じ無し・全角の空白）をそのまま使う
-import { STAFF_AREA_WIDEN_RE, auditCount, fewResultsOf, staffAreaWidenOf, auditAreaWidenPairsOf, sentOverlapOf, nameKeys, searchMorningRows, searchMorningLine, type AuditRow, type SentRow, type PickupRow } from "../search-morning-counts";
+import { STAFF_AREA_WIDEN_RE, abandonedOf, auditCount, fewResultsOf, staffAreaWidenOf, auditAreaWidenPairsOf, sentOverlapOf, nameKeys, searchMorningRows, searchMorningLine, type AuditRow, type SentRow, type PickupRow } from "../search-morning-counts";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
 
@@ -78,5 +78,19 @@ t("1行 広げ", line.includes("探し直した会話 2（検索の続きで広�
 t("1行 重なり", line.includes("拡張が出した物 50%（3/6・画像から読んだ 2/5・AIX で送った 1/1）"), line);
 t("1行 行が無い", searchMorningLine("2026-12-07", []) === null);
 
+// ④ 終わらなかった検索（12/09 未明・stalled:realpro:none で steps も filled も空＝入れる前に止まった）
+{ const ab = abandonedOf([
+    { ...au(20, "a", null), status: "abandoned", cause_key: "stalled:realpro:none", steps: null, filled: null },
+    { ...au(21, "a", null), status: "abandoned", cause_key: "stalled:realpro:none", steps: [], filled: {} },
+    { ...au(22, "a", null), status: "abandoned", cause_key: "stalled:realpro:fill_progress", steps: [{ s: 1 }], filled: { rent: 1 } },
+    au(23, "a", 10),
+  ]);
+  t("終わらなかった: 割合・数", ab.total === 4 && ab.abandoned === 3 && ab.rate === 0.75, ab);
+  t("終わらなかった: 入れる前に止まった", ab.emptyStart === 2, ab);
+  t("終わらなかった: 多い順", ab.top[0].cause === "stalled:realpro:none" && ab.top[0].n === 2, ab.top);
+  const line2 = searchMorningLine("2026-12-08", searchMorningRows({ few: f, widen: w, pairs, overlap: ov, abandoned: ab })) ?? "";
+  t("1行 終わらなかった", line2.includes("終わらなかった検索 75%（3/4・入れる前に止まった 2・多い順 realpro:none 2・realpro:fill_progress 1）"), line2);
+  t("行 morning_search:abandoned", searchMorningRows({ few: f, widen: w, pairs, overlap: ov, abandoned: ab })[0].metric === "morning_search:abandoned");
+}
 console.log(`search-morning-counts: ${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);

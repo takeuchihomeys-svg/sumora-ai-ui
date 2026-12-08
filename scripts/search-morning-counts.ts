@@ -3,7 +3,7 @@
 //   読み: 前の日（JST）の search_audits・スタッフの LINE の文・送った物件と直前14日の拡張の物件（その日の分だけ・軽い）。毎朝の1枚（scripts/self-improve.ts）が呼ぶ
 //   npx tsx --env-file=.env.local scripts/search-morning-counts.ts [--day=2026-12-07] [--write] [--json]
 import { supabase } from "../app/lib/supabase-server";
-import { fewResultsOf, staffAreaWidenOf, auditAreaWidenPairsOf, sentOverlapOf, searchMorningRows, searchMorningLine, OVERLAP_WINDOW_DAYS, type AuditRow, type SentRow, type PickupRow } from "../app/lib/search-morning-counts";
+import { abandonedOf, fewResultsOf, staffAreaWidenOf, auditAreaWidenPairsOf, sentOverlapOf, searchMorningRows, searchMorningLine, OVERLAP_WINDOW_DAYS, type AuditRow, type SentRow, type PickupRow } from "../app/lib/search-morning-counts";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? null;
 const write = process.argv.includes("--write");
@@ -20,7 +20,7 @@ async function pages<T>(q: (from: number) => PromiseLike<{ data: unknown; error:
   const from = new Date(`${day}T00:00:00+09:00`).toISOString();
   const to = new Date(Date.parse(from) + 864e5).toISOString();
   // 検索は前の日＋続きの検索を見るため翌日の朝まで（組の後ろ）
-  const audits = await pages<AuditRow>((f) => supabase.from("search_audits").select("id, created_at, status, trigger, property_customer_id, is_wide, intended, result").gte("created_at", from).lt("created_at", new Date(Date.parse(to) + 864e5).toISOString()).order("id").range(f, f + 999));
+  const audits = await pages<AuditRow>((f) => supabase.from("search_audits").select("id, created_at, status, trigger, property_customer_id, is_wide, intended, result, cause_key, steps, filled").gte("created_at", from).lt("created_at", new Date(Date.parse(to) + 864e5).toISOString()).order("id").range(f, f + 999));
   const dayAudits = audits.filter((r) => r.created_at < to);
   const msgs = await pages<{ conversation_id: string; text: string | null }>((f) => supabase.from("messages").select("conversation_id, text").eq("sender", "staff").gte("created_at", from).lt("created_at", to).not("text", "is", null).order("id").range(f, f + 999));
   const sent = await pages<SentRow>((f) => supabase.from("sent_properties").select("property_customer_id, property_name, room_no, sent_at, pickup_id, channel, delivery, source").eq("channel", "pickup").eq("delivery", "customer").gte("sent_at", from).lt("sent_at", to).range(f, f + 999));
@@ -35,7 +35,7 @@ async function pages<T>(q: (from: number) => PromiseLike<{ data: unknown; error:
   const widen = staffAreaWidenOf(msgs);
   const pairs = auditAreaWidenPairsOf(audits.filter((r) => r.created_at < to || audits.some((a) => a.created_at < to && a.property_customer_id === r.property_customer_id)));
   const overlap = sentOverlapOf(sent, pickups);
-  const rows = searchMorningRows({ few, widen, pairs, overlap });
+  const rows = searchMorningRows({ few, widen, pairs, overlap, abandoned: abandonedOf(dayAudits) });
   console.log(searchMorningLine(day, rows));
   if (process.argv.includes("--json")) console.log(JSON.stringify({ day, rows }));
   if (write) {

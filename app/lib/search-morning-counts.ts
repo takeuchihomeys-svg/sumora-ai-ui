@@ -10,7 +10,7 @@
 export const FEW_RESULTS_LINE = 5;
 export const OVERLAP_WINDOW_DAYS = 14;
 
-export type AuditRow = { id: number; created_at: string; status: string | null; trigger: string | null; property_customer_id: string | null; is_wide: boolean | null; intended: Record<string, unknown> | null; result: Record<string, unknown> | null };
+export type AuditRow = { id: number; created_at: string; status: string | null; trigger: string | null; property_customer_id: string | null; is_wide: boolean | null; intended: Record<string, unknown> | null; result: Record<string, unknown> | null; cause_key?: string | null; steps?: unknown; filled?: unknown };
 export type SentRow = { property_customer_id: string | null; property_name: string | null; room_no: string | null; sent_at: string; pickup_id: number | null; channel: string | null; delivery: string | null; source?: string | null };
 export type PickupRow = { id: number; property_customer_id: string | null; property_name: string | null; room_no: string | null; created_at: string };
 
@@ -108,10 +108,25 @@ export function sentOverlapOf(sent: ReadonlyArray<SentRow>, pickups: ReadonlyArr
   return { sent: target.length, matched, rate: target.length ? Math.round((matched / target.length) * 1000) / 1000 : null, byPickupId, byName, bySource };
 }
 
+/**
+ * ④ 終わらなかった検索（12/09 未明 統括役の頼み・30日で abandoned 70%・stalled:realpro:none の多くは steps も filled も空＝入れる前に止まった）
+ *   その日の検索のうち status abandoned の割合・入れる前に止まった数（steps も filled も空）・止まった段（cause_key）の多い順
+ */
+const emptyish = (v: unknown) => v == null || (Array.isArray(v) && v.length === 0) || (typeof v === "object" && !Array.isArray(v) && Object.keys(v as object).length === 0);
+export function abandonedOf(rows: ReadonlyArray<AuditRow>): { total: number; abandoned: number; emptyStart: number; rate: number | null; top: Array<{ cause: string; n: number }> } {
+  const ab = rows.filter((r) => r.status === "abandoned");
+  const by: Record<string, number> = {};
+  for (const r of ab) { const k = r.cause_key ?? "不明"; by[k] = (by[k] ?? 0) + 1; }
+  const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([cause, n]) => ({ cause, n }));
+  return { total: rows.length, abandoned: ab.length, emptyStart: ab.filter((r) => emptyish(r.steps) && emptyish(r.filled)).length, rate: rows.length ? Math.round((ab.length / rows.length) * 1000) / 1000 : null, top };
+}
+
 export type QdRow = { metric: string; value: number | null; n: number | null; detail: Record<string, unknown> };
 /** quality_daily の行（scope all） */
-export function searchMorningRows(i: { few: ReturnType<typeof fewResultsOf>; widen: ReturnType<typeof staffAreaWidenOf>; pairs: ReturnType<typeof auditAreaWidenPairsOf>; overlap: ReturnType<typeof sentOverlapOf> }): QdRow[] {
+export function searchMorningRows(i: { few: ReturnType<typeof fewResultsOf>; widen: ReturnType<typeof staffAreaWidenOf>; pairs: ReturnType<typeof auditAreaWidenPairsOf>; overlap: ReturnType<typeof sentOverlapOf>; abandoned?: ReturnType<typeof abandonedOf> }): QdRow[] {
+  const ab = i.abandoned ? [{ metric: "morning_search:abandoned", value: i.abandoned.rate, n: i.abandoned.total, detail: { abandoned: i.abandoned.abandoned, empty_start: i.abandoned.emptyStart, top: i.abandoned.top } }] : [];
   return [
+    ...ab,
     { metric: "morning_search:few_results", value: i.few.under, n: i.few.known, detail: { line: FEW_RESULTS_LINE, zero: i.few.zero, finished: i.few.finished, unknown_count: i.few.finished - i.few.known, no_result: i.few.noResult, zero_unverified: i.few.zeroUnverified, by_trigger: i.few.byTrigger } },
     { metric: "morning_search:zero_results", value: i.few.zero, n: i.few.known, detail: { ids: i.few.zeroIds, unverified: i.few.zeroUnverified } },
     { metric: "morning_search:staff_area_widen", value: i.widen.conversations, n: i.widen.messages, detail: { conv8: i.widen.ids, audit_pairs: i.pairs.pairs, audit_pairs_staff: i.pairs.staff, audit_ids: i.pairs.ids } },
@@ -125,7 +140,10 @@ const unv = (d: Record<string, unknown> | null | undefined): string => { const x
 export function searchMorningLine(day: string, rows: ReadonlyArray<{ metric: string; value: number | null; n: number | null; detail?: Record<string, unknown> | null }>): string | null {
   const g = (m: string) => rows.find((r) => r.metric === m);
   const few = g("morning_search:few_results"), zero = g("morning_search:zero_results"), wid = g("morning_search:staff_area_widen"), ov = g("morning_search:ext_sent_overlap");
-  if (!few && !wid && !ov) return null;
+  const ab = g("morning_search:abandoned");
+  if (!few && !wid && !ov && !ab) return null;
   const pct = ov?.value == null ? "—" : `${Math.round(Number(ov.value) * 100)}%`;
-  return `- 物件検索の数（${day}）: 5件未満で終わった検索 ${few?.value ?? "—"}/${few?.n ?? "—"}（0件 ${zero?.value ?? "—"}${unv(few?.detail)}）｜スタッフがエリアを広げて探し直した会話 ${wid?.value ?? "—"}（検索の続きで広げた組 ${(wid?.detail as { audit_pairs?: number } | undefined)?.audit_pairs ?? "—"}）｜送った物件のうち拡張が出した物 ${pct}（${(ov?.detail as { matched?: number } | undefined)?.matched ?? "—"}/${ov?.n ?? "—"}${srcPart(ov?.detail)}）`;
+  const abd = ab?.detail as { abandoned?: number; empty_start?: number; top?: Array<{ cause: string; n: number }> } | undefined;
+  const abPart = ab ? `終わらなかった検索 ${ab.value == null ? "—" : `${Math.round(Number(ab.value) * 100)}%`}（${abd?.abandoned ?? "—"}/${ab.n ?? "—"}・入れる前に止まった ${abd?.empty_start ?? "—"}${abd?.top?.length ? `・多い順 ${abd.top.slice(0, 3).map((x) => `${x.cause.replace(/^stalled:/, "")} ${x.n}`).join("・")}` : ""}）｜` : "";
+  return `- 物件検索の数（${day}）: ${abPart}5件未満で終わった検索 ${few?.value ?? "—"}/${few?.n ?? "—"}（0件 ${zero?.value ?? "—"}${unv(few?.detail)}）｜スタッフがエリアを広げて探し直した会話 ${wid?.value ?? "—"}（検索の続きで広げた組 ${(wid?.detail as { audit_pairs?: number } | undefined)?.audit_pairs ?? "—"}）｜送った物件のうち拡張が出した物 ${pct}（${(ov?.detail as { matched?: number } | undefined)?.matched ?? "—"}/${ov?.n ?? "—"}${srcPart(ov?.detail)}）`;
 }
