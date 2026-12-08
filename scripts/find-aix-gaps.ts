@@ -61,6 +61,28 @@ function jstHour(): number { return Number(new Intl.DateTimeFormat("en-US", { ti
   }
   const manualN = manual.length;
   const buckets = bucketGaps(hits);
+  // 2026-12-09 作業員D（AIX_MISSING_BRAIN・竹内さん「ブレインと連携」）: ブレインが返信を選んだ番で言った「合う AIX が無い」（brain_decision_logs.digest.am）を話題ごとに数え、
+  //   手打ちの事実の見つけ方と並べる。両方で当たった話題＝強い候補（★）。スイッチが off の間は digest.am が無い＝0（今まで通り）
+  const brainBy = new Map<string, { n: number; convs: Set<string>; wants: string[] }>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("brain_decision_logs").select("conversation_id, created_at, am:digest->am").gte("created_at", since).not("digest->am", "is", null).range(from, from + 999);
+    if (error) { console.error("digest.am を読めず:", error.message); break; }
+    for (const r of (data ?? []) as Array<{ conversation_id: string | null; am: { want?: string; topic?: string | null } | null }>) {
+      const key = r.am?.topic ?? "other";
+      const cur = brainBy.get(key) ?? { n: 0, convs: new Set<string>(), wants: [] };
+      cur.n++; if (r.conversation_id) cur.convs.add(r.conversation_id); if (r.am?.want && cur.wants.length < 3) cur.wants.push(String(r.am.want).slice(0, 30));
+      brainBy.set(key, cur);
+    }
+    if (!data || data.length < 1000) break;
+  }
+  const topics: Record<string, { label: string; manual: number; brain: number; strong: boolean; conversations: number; coveredBy: string | null; examples: string[]; wants: string[] }> = {};
+  for (const b of buckets) topics[b.topicKey] = { label: b.label, manual: b.a + b.b, brain: 0, strong: false, conversations: b.conversations, coveredBy: b.coveredBy, examples: b.examples.map((e) => e.c8), wants: [] };
+  for (const [k, v] of brainBy) {
+    const t = topics[k] ?? (topics[k] = { label: k, manual: 0, brain: 0, strong: false, conversations: 0, coveredBy: null, examples: [], wants: [] });
+    t.brain = v.n; t.wants = v.wants; t.examples = [...new Set([...t.examples, ...[...v.convs].map((c) => c.slice(0, 8))])].slice(0, 5);
+  }
+  for (const t of Object.values(topics)) t.strong = t.manual > 0 && t.brain > 0 && !t.coveredBy;
+  const strongN = Object.values(topics).filter((t) => t.strong).length;
   const props = proposableBuckets(buckets, MIN);
   const coveredManual = buckets.filter((b) => b.coveredBy).reduce((n, b) => n + b.a + b.b, 0);
 
@@ -72,12 +94,12 @@ function jstHour(): number { return Number(new Intl.DateTimeFormat("en-US", { ti
 
   // 使われ方の見張り（統括役 12/08）: AIX があるのに手打ちだった話題の上位
   const coveredTop = buckets.filter((b) => b.coveredBy).slice(0, 3).map((b) => `${b.label} ${b.a + b.b}`).join("・");
-  const line = `合う AIX が無い場面: 提案 ${props.length}（新 ${fresh.length}）・AIX があるのに手打ち ${coveredManual}番${coveredTop ? `（${coveredTop}）` : ""}（${DAYS}日・手打ちの事実 ${hits.length}番／手打ち ${manualN}通）`;
+  const line = `合う AIX が無い場面: 提案 ${props.length}（新 ${fresh.length}）・AIX があるのに手打ち ${coveredManual}番${coveredTop ? `（${coveredTop}）` : ""}（${DAYS}日・手打ちの事実 ${hits.length}番／手打ち ${manualN}通）${brainBy.size ? `・ブレインが言った番 ${[...brainBy.values()].reduce((n, v) => n + v.n, 0)}（両方で当たった強い候補 ${strongN}）` : ""}`;
   // 朝の報告（self-improve）が読む置き場（--json を付けない時は既定の所）
   const jsonOut = args.get("json") ?? join(examCacheRoot(), "aix-gaps.json");
   try {
     mkdirSync(dirname(jsonOut), { recursive: true });
-    writeFileSync(jsonOut, JSON.stringify({ at: new Date().toISOString(), days: DAYS, line, proposals: props.map((b) => b.label), fresh: fresh.map((b) => b.label), covered: buckets.filter((b) => b.coveredBy).map((b) => ({ label: b.label, n: b.a + b.b, coveredBy: b.coveredBy })) }, null, 2));
+    writeFileSync(jsonOut, JSON.stringify({ at: new Date().toISOString(), days: DAYS, line, proposals: props.map((b) => b.label), fresh: fresh.map((b) => b.label), covered: buckets.filter((b) => b.coveredBy).map((b) => ({ label: b.label, n: b.a + b.b, coveredBy: b.coveredBy })), topics }, null, 2));
   } catch (e) { console.error("json を書けず:", e instanceof Error ? e.message : e); }
   if (LINE_ONLY) { console.log(line); return; }
 
@@ -95,7 +117,10 @@ function jstHour(): number { return Number(new Intl.DateTimeFormat("en-US", { ti
   const on = (process.env.AIX_GAP_SUGGEST ?? "").trim().toLowerCase() === "on" || String((ov as { stage?: string } | null)?.stage ?? "") === "all";
   if (!on) { console.log("AIX_GAP_SUGGEST が on でないので書かない（既定 off）"); return; }
   for (const b of fresh) {
-    const { error } = await sb.from("aix_feature_suggestions").insert(suggestionRowOf(b, DAYS));
+    const row = suggestionRowOf(b, DAYS), tb = topics[b.topicKey];
+    // 2026-12-09 作業員D: ブレインも言った話題は数を足して残す（強い候補・並べる点が2倍）
+    if (tb?.brain) row.implementation_notes = JSON.stringify({ ...JSON.parse(String(row.implementation_notes)), brain: tb.brain, strong: tb.strong });
+    const { error } = await sb.from("aix_feature_suggestions").insert(row);
     console.log(error ? `書けず: ${b.label} ${error.message}` : `書いた: ${b.label}`);
   }
 })().catch((e) => { console.error(e); process.exit(1); });

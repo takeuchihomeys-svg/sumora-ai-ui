@@ -161,6 +161,7 @@ import { latentFiveOn, LATENT_FIVE_FIELD, LATENT_FIVE_RULES, normalizeLatentFive
 // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・SEARCH_MODE_BRAIN 既定 off）: 材料の1行・出力の欄・受け取り。分かれ道は search-mode-brain の中（制御の余白）
 import { sentScopeEquipmentMaterial } from "@/app/lib/sent-scope-equipment-question"; // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX 既定 off）
 import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns, searchModeCallField, SEARCH_MODE_FIELD } from "@/app/lib/search-mode-brain";
+import { withAixMissingCue, aixMissingRawOf } from "@/app/lib/aix-missing-brain"; // 2026-12-09 作業員D（AIX_MISSING_BRAIN 既定 off）
 // 2026-12-09 作業員C（竹内さんの決定 12/09・KB f77f229c・PREF_MAP_BRAIN 既定 off）: こだわりの地図の材料・出力の欄・受け取り。分かれ道は pref-map-brain の中
 import { prefMapCondSuffix, prefMapRawOf, prefMapExtraColumns } from "@/app/lib/pref-map-brain";
 import { latentRowCandidate, latentSubkindsOn } from "@/app/lib/latent-subkinds";
@@ -627,6 +628,7 @@ export type SuggestedAixMeta = {
   latent_five?: LatentFive;
   /** 2026-12-08 作業員L 2代目: 検索の形のブレインの出力そのまま（SEARCH_MODE_BRAIN=on の時だけ・受け取りと保存は analyzeConversation の後で） */
   search_mode_brain?: unknown;
+  aix_missing?: unknown;
   /** 同: 受け取って保存した検索の形（search-mode-brain.recordBrainSearchMode） */
   search_mode?: unknown;
   /** 2026-12-09 作業員C: こだわりの地図のブレインの出力そのまま（PREF_MAP_BRAIN=on の時だけ）と、受け取った結果の数（pref-map-brain.recordBrainPrefMap） */
@@ -5257,6 +5259,8 @@ ${history}`;
 
 ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
   ]));
+  // 2026-12-09 作業員D（AIX_MISSING_BRAIN・既定 off）: 人だけが知る情報の話題の番だけ、合う AIX が無い時に aix_missing を書く頼みを最後の別ブロックに（キャッシュの外・off は同じ配列）
+  userContent = withAixMissingCue(userContent, unrepliedTurn.text);
   // 2026-11-15 作業員L（統括の土台②・KB 878a2f0b q091）: 材料どうしの食い違いの見張り（記録だけ・BRAIN_MATERIAL_CLASH=shadow・既定 off）。
   //   送る文（system と user）をそのまま読むだけで、送る文は1文字も変えない。決まった形の網（LLM なし）
   let materialClashRec: import("@/app/lib/material-clash").MaterialClash | null = null;
@@ -7928,6 +7932,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       // 2026-11-13 作業員16: 潜在の5段と下の種類（LATENT_FIVE=on の時だけ・記録と文の統括の材料・判断は変えない）
       latent_five: latentFiveParsed ?? undefined,
       search_mode_brain: searchModeRawOf(parsed), // 2026-12-08 作業員L 2代目（SEARCH_MODE_BRAIN 既定 off＝undefined）
+      aix_missing: aixMissingRawOf(parsed, unrepliedTurn.text), // 2026-12-09 作業員D（AIX_MISSING_BRAIN 既定 off＝undefined・記録だけ・digest.am）
       pref_map_brain: prefMapRawOf(parsed), // 2026-12-09 作業員C（PREF_MAP_BRAIN 既定 off＝undefined）
       latent_five_sub: latentFiveSubRec ?? undefined,
       latent_subkind_record: latentSubkindRecordOnly ?? undefined,
