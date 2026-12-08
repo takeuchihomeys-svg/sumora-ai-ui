@@ -204,7 +204,7 @@ import { trackPromises, buildPromiseBrainNote } from "@/app/lib/promise-tracker"
 import { customerSceneOf } from "@/app/lib/sent-shape";
 import { isShortAckOnly as isShortAckReply } from "@/app/lib/previous-send-note";
 // 2026-09-20 竹内「ここなら申込になりそうなお客さんだと分析して、そこから申込の流れにいく形」
-import { detectApplyReadiness, buildApplyReadinessBrainNote, applyReadinessWideOn, applyReadinessMessages, APPLY_WINDOW_DAYS } from "@/app/lib/apply-readiness";
+import { detectApplyReadiness, buildApplyReadinessBrainNote, applyLevelLogField, applyReadinessWideOn, applyReadinessMessages, APPLY_WINDOW_DAYS } from "@/app/lib/apply-readiness";
 import { loadRecordedFacts } from "@/app/lib/sent-facts";
 // 2026-09-11 データ衛生: 正解例として使えるかの唯一の判定（生成失敗文・テスト送信を除外）
 // 2026-09-20 竹内: isCustomerFacingExample — 管理会社・オーナー宛ての文（AIX【確認します】の出力）をブレインの材料にしない
@@ -5050,6 +5050,7 @@ ${history}`;
       promise: promiseBrainText.length, seeMore: seeMoreBrainText.length, applyRoute: applyRouteText.length,
       applyReadiness: applyReadinessText.length, appealTiming: appealTimingText.length,
     },
+    ...applyLevelLogField(applyReadiness), // 2026-12-09 作業員D（#678・APPLY_READINESS_LEVEL_MARK 既定 off＝欄なし）: 申込の近さの段＝地図の分母
     customerStage: customerState?.stage ?? null, parallelScene: parallelSearchCtx.scene, brainScene: brainSceneOn ? brainScene : "off", ...(fastSlow ? { fs: { lv: fastSlow.level, why: fastSlow.reasons.slice(0, 3), drop: fsDroppedChars } } : {}),
     userTotal: customerSpecificText.length, staticSystem: sys.staticText.length, dynamicSystem: sys.dynamicText.length,
   }));
