@@ -6,6 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { isTestOnlyConversation } from "@/app/lib/test-conversations";
 import { normalizeRentUnits, syncScreeningPcGuardOn } from "@/app/lib/rent-units";
 import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
+import { fillSentPropertiesCustomer } from "@/app/lib/sent-properties-link";
 
 export const maxDuration = 60;
 
@@ -145,6 +146,8 @@ async function handleFormatMessage(conversationId: string, msgText: string): Pro
       if (sameId) {
         await supabase.from("conversations").update({ property_customer_id: sameId }).eq("id", conversationId).is("property_customer_id", null);
         console.log(JSON.stringify({ tag: "sync-from-screening:pc-link-existing", conversationId, pcId: sameId }));
+        // 2026-12-09 作業員D (A): 結ぶ前に送った物件の顧客の空きを埋める（SENT_PROPERTIES_LINK_FILL・既定 off）
+        await fillSentPropertiesCustomer(supabase, conversationId, sameId);
         return;
       }
     }
@@ -167,6 +170,7 @@ async function handleFormatMessage(conversationId: string, msgText: string): Pro
         .from("conversations")
         .update({ property_customer_id: (newCustomer as { id: string }).id })
         .eq("id", conversationId);
+      await fillSentPropertiesCustomer(supabase, conversationId, (newCustomer as { id: string }).id);
     }
   } else {
     // 追加フォーマット: additional_conditions に追記

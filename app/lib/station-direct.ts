@@ -15,6 +15,7 @@ import { wardOfStation, linesInText, STATION_LINES, stationPoint, insideLoop } f
 import { shortLineName, type TransitData } from "./transit-core";
 import { RELATIVE_AREA_RULE } from "./osaka-area-profile";
 import { directReach } from "./direct-reach";
+import { stagedOnGlobal } from "./staged-global";
 
 /** D の condition-tiers.ts と同じ形（D の型ができたらそちらを import する） */
 export type AreaAnchor = { station: string; mode: "direct" | "near"; maxMinutes?: number | null };
@@ -176,15 +177,36 @@ export const stationsAround = (anchor: string, opts: { prefs?: readonly string[]
  * ③ 「〇〇線沿い」＝その線の駅を全部（既定は大阪府内・分からない駅は残す）。線の名前は osaka-geo.linesInText と同じ読み（「御堂筋線」「京阪」「JR東西線」…）。
  *   読めない名前は []。会社名だけ（「京阪」）は、その会社の線を全部。
  */
-export function stationsAlongLine(name: string, opts: { prefs?: readonly string[]; data?: TransitData } = { prefs: ["大阪府"] }): AreaStation[] {
+export function stationsAlongLine(name: string, opts: { prefs?: readonly string[]; data?: TransitData; noThroughRun?: boolean } = { prefs: ["大阪府"] }): AreaStation[] {
   const d = opts.data ?? transitData();
-  const hits = linesInText(String(name ?? ""));
-  const lines = [...new Set([...(d.lines[name] ? [name] : []), ...hits.flatMap((h) => h.lines)])].filter((l) => d.lines[l]);
+  const lines = [...new Set([...(d.lines[name] ? [name] : []), ...alongLineNames(String(name ?? ""), { noThroughRun: opts.noThroughRun })])].filter((l) => d.lines[l]);
   const out: AreaStation[] = [];
   for (const line of lines) for (const s of new Set(d.lines[line])) out.push({ station: s, line: displayLine(line), minutes: null, transfers: 0, via: line, pref: prefOfStation(s) });
   const prefs = opts.prefs ?? ["大阪府"];
   const f = prefs.length ? out.filter((x) => x.pref == null || prefs.includes(x.pref)) : out;
   return mergeRows([f], new Set());
+}
+/**
+ * 2026-12-09 作業員D（竹内さんの決め 12/09・LINE_ALONG_NO_THROUGH_RUN 既定 off）: 「〇〇線沿線」はその線の全駅のまま（12/02）。
+ *   ただし直通で乗り入れている別の線の駅は入れない。osaka-geo の線の読みは「学研都市線・片町線」を片町線＋JR東西線、
+ *   「御堂筋線」を御堂筋線＋北大阪急行に読む（線の照らし合わせのため）ので、沿線を駅に広げる所だけここで直通の相手を外す。
+ *   お客様が別の線も書いていれば（「学研都市線沿線か東西線沿線」）その語は別に読まれるので両方入る。
+ *   実物: 51bdf318「学研都市線沿線」の第一の段に北新地・加島 等の JR東西線の駅が混ざっていた。
+ */
+export const THROUGH_RUN_PARTNERS: Readonly<Record<string, readonly string[]>> = {
+  片町線: ["JR東西線"],
+  // 御堂筋線→北大阪急行（千里中央 等）も直通だが、竹内さんの例は片町線と東西線だけ。全件で4人に効くので竹内さんに確かめてから足す（推測で広げない・12/09）
+};
+export const lineAlongNoThroughRunOn = (env?: Record<string, string | undefined>) => stagedOnGlobal("LINE_ALONG_NO_THROUGH_RUN", env);
+/** 沿線の語から線の名前（noThroughRun の時は、同じ語で読んだ線の直通の相手を外す・語がその相手の名前を自分で書いていれば残す） */
+export function alongLineNames(word: string, opts: { noThroughRun?: boolean } = {}): string[] {
+  const on = opts.noThroughRun ?? lineAlongNoThroughRunOn();
+  const out: string[] = [];
+  for (const h of linesInText(word)) {
+    const partners = on ? new Set(h.lines.flatMap((l) => THROUGH_RUN_PARTNERS[l] ?? [])) : new Set<string>();
+    out.push(...h.lines.filter((l) => !partners.has(l)));
+  }
+  return [...new Set(out)];
 }
 /** ③ 作業員D の呼び名（stationsAlongLine と同じ） */
 export const stationsOnLine = (line: string, opts: { prefs?: readonly string[] } = { prefs: ["大阪府"] }) => stationsAlongLine(line, opts);

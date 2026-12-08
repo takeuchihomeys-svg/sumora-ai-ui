@@ -209,6 +209,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "DESIRED_AREA_STATIONS_STORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D（竹内さんの依頼 12/08・物件検索の条件整理）: 条件を書く時に desired_area を駅の表（station_map）の token の列挙に（元の言い方は other_requests の先頭・desired-area-stations.ts・統括役が yuma→all で上げる）
   { name: "SEED_MAPS_KEEP_MARKS", defaultStage: { kind: "all" } }, // 2026-12-08 作業員D: seed-maps が手で直した station_map の行（印）を上書きしない守り（station-map-seed-guard.ts・安全側なので既定 all・止める =off）
   { name: "AREA_TOWN_STATIONS", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D（竹内さんの決め 12/08 午後）: 町の語（堀江・新町…・ミナミ）を近くの駅に（area-town-words AREA_TOWN_STATIONS・desired-area-stations.ts・竹内さんに表を見せてから yuma）
+  { name: "LINE_ALONG_NO_THROUGH_RUN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さんの決め 12/09）: 「〇〇線沿線」の全駅に直通の別の線（片町線に対する JR東西線・北大阪急行は竹内さんに確かめ中）の駅を入れない（station-direct.alongLineNames）
+  { name: "SENT_PROPERTIES_LINK_FILL", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み (A)）: 会話が物件顧客に結ばれた時、その会話で先に送った物件の property_customer_id の空きを埋める（sent-properties-link・空きだけの条件付き・消さない）
   { name: "AREA_TOWN_UNKNOWN_PENDING", defaultStage: { kind: "off" } }, // 2026-12-08 夜 作業員D（統括役の頼み・95d81930「瓦屋町周辺」が印なしで残った）: 町の表に無い「〇〇町（周辺）」も other_requests の要確認の1行に（area-town-words unknownTownWords・駅に直さない）
   { name: "STATION_AROUND_ADJ", defaultStage: { kind: "off" } }, // 2026-12-08 夕 作業員D（竹内さんの決め 12/08 夕「〇〇駅周辺は隣の駅まで広げてよい」）: 駅＋周辺をその駅と line_stations の前後1駅に（desired-area-stations.ts stationAroundStations・統括役が yuma→all で上げる）
   { name: "AREA_SPLIT_NAME_BOTH", defaultStage: { kind: "all" } }, // 2026-12-08 夕 作業員D（統括役・C の比べ dd2dab8f・竹内さんの決め「同名駅は沿線ごとにすべて」KB 385fe891）: 「今里駅周辺」は地下鉄と近鉄の両方の前後1駅（area-phrases-more dropSplitNeighbors・地下鉄の今里と書いた時だけ近鉄の側を外す・off で前の形＝正解の束 ap12）
