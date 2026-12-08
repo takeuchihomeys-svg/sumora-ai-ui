@@ -54,7 +54,7 @@ export function requirementStrengthsOfCustomer(c: { requirement_strength?: unkno
 }
 import { assumedAdAgentInLine, assumedAdAgentOf, BUILDING_AD_NAME } from "./agent-ad-assume";
 import { adUnder1Policy, adUnder1CodeFor, isAdUnder1Code, AD_UNDER1_LEGACY_CODE, type AdUnder1Input } from "./ad-under1-policy";
-import { moveInWantKindsScoreOn, moveInKindCode, MOVE_IN_KIND_LABELS } from "./move-in-want-score";
+import { moveInKindCode, MOVE_IN_KIND_LABELS } from "./move-in-want-score";
 import { roomJoWantOf, roomJoFromText, judgeRoomJo, readRoomJoItems, maxJoOfKinds, type RoomJoWant } from "./room-jo";
 
 // ─── 型 ──────────────────────────────────────────────────────────────────────
@@ -517,6 +517,7 @@ export const REASON_JA: Record<string, string> = {
   INITIAL_COST_NOT_ZERO: "敷金か礼金あり（初期費用を抑えたい希望）",
   INITIAL_COST_NOT_ZERO_SOFT: "敷金か礼金あり（初期費用は「できれば」安く・見積書で割引）",
   INITIAL_COST_OVER_LIMIT: "敷礼が初期費用の上限を超える",
+  INITIAL_COST_WITHIN_LIMIT: "敷礼が初期費用の上限内（観測・0点）",
   INITIAL_COST_UNKNOWN: "敷礼が読めない",
   FLOOR_PLAN_MATCH: "間取り一致",
   FLOOR_PLAN_NEAR: "間取りが近い（部屋数は同じ）",
@@ -844,7 +845,7 @@ export const AD_TIER_POINTS = {
 } as const;
 export const REASON_POINTS: Record<string, number> = {
   RENT_OK: 15, RENT_SLIGHTLY_OVER: 0, RENT_OVER_110: -20, RENT_OVER_130: -35, RENT_ABOVE_USUAL: -5, RENT_UNKNOWN: 0, RENT_MAX_UNRELIABLE: 0,
-  ZERO_ZERO_MATCH: 20, ZERO_ZERO: 8, INITIAL_COST_NOT_ZERO: -15, INITIAL_COST_NOT_ZERO_SOFT: -5, INITIAL_COST_OVER_LIMIT: -10, INITIAL_COST_UNKNOWN: 0,
+  ZERO_ZERO_MATCH: 20, ZERO_ZERO: 8, INITIAL_COST_NOT_ZERO: -15, INITIAL_COST_NOT_ZERO_SOFT: -5, INITIAL_COST_OVER_LIMIT: -10, INITIAL_COST_WITHIN_LIMIT: 0, INITIAL_COST_UNKNOWN: 0,
   FLOOR_PLAN_MATCH: 15, FLOOR_PLAN_NEAR: 5, FLOOR_PLAN_MISMATCH: -15, FLOOR_PLAN_TOO_SMALL: -35,
   WALK_OK: 10, WALK_SLIGHTLY_OVER: -5, WALK_OVER: -15,
   BUILDING_AGE_OK: 5, BUILDING_AGE_SLIGHTLY_OVER: -3, BUILDING_AGE_OVER: -10, BUILDING_AGE_RENOVATED: 0,
@@ -1884,14 +1885,14 @@ export function matchListingTerms(t: ListingTerms, profile: CustomerProfile, opt
 }
 
 /** 募集の条件の札（judgeProperty が足す物・点は reasonPoints） */
-export function termsReasonCodes(t: ListingTerms | null | undefined, profile: CustomerProfile, opts: { today?: Date | string; equipment?: EquipmentMatch | null } = {}): string[] {
+export function termsReasonCodes(t: ListingTerms | null | undefined, profile: CustomerProfile, opts: { today?: Date | string; equipment?: EquipmentMatch | null; moveInKinds?: boolean } = {}): string[] {
   if (!t || !t.hasText) return [];
   const out: string[] = [];
   const m = matchListingTerms(t, profile, opts);
   if (m.moveIn === "ok") out.push("MOVE_IN_OK");
   else if (m.moveIn === "late") out.push("MOVE_IN_LATE");
   else if (m.moveIn === "unknown") out.push("MOVE_IN_UNKNOWN");
-  else if (moveInWantKindsScoreOn()) { const k = moveInKindCode(profile.moveInWant?.kind, profile.moveInWant?.raw); if (k) out.push(k); }
+  else if (opts.moveInKinds === true) { const k = moveInKindCode(profile.moveInWant?.kind, profile.moveInWant?.raw); if (k) out.push(k); }
   const men = profile.mentions ?? { renewal: false, contract: false, freeRent: false };
   if (t.contract.kind === "fixed") out.push("CONTRACT_FIXED");
   else if (men.contract) out.push(t.contract.kind === "normal" ? "CONTRACT_NORMAL" : "CONTRACT_UNKNOWN");
@@ -2010,6 +2011,8 @@ export type JudgeOptions = {
    *   敷礼・築年は呼ぶ側で fillFactsFromTerms により facts を埋める（既存の INITIAL_COST_*・BUILDING_AGE_* の線のまま）
    */
   terms?: ListingTerms | null;
+  /** 2026-12-08 作業員C: 入居時期の「いつまで」で読めない希望の札（move-in-want-score.ts）。段 MOVE_IN_WANT_KINDS_SCORE はサーバーの口で読んで渡す（画面の束に switch-stage を入れない） */
+  moveInKinds?: boolean;
   /** 入居時期の照合の基準日（既定は今） */
   today?: Date | string;
   /** 2026-09-25 エリア・通勤の札（area-want.ts の locationReasonCodes。売上サポの recordPickupBatch だけが渡す） */
@@ -2142,6 +2145,9 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
   if (profile.initialCostLimit != null && facts.rentYen != null && dep != null && key != null) {
     const initial = (dep + key) * facts.rentYen;
     if (initial > profile.initialCostLimit * 1.2) add("INITIAL_COST_OVER_LIMIT", -10, "hold");
+    // 2026-12-08 作業員C（竹内さんの決定 12/08「条件の欄は全部 AIX ツールの採点・判断に届かせる」・統括役の承認「観測の札・点は動かさない」）:
+    //   上限内の時は札が無く「上限を見たか」が分からなかった（初期費用の欄の外れ 約57行）。0点の観測の札（verdict・保留・合う数は変えない）
+    else add("INITIAL_COST_WITHIN_LIMIT", 0);
   }
 
   // 間取り
@@ -2269,7 +2275,7 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
   if (profile.pet && !petDecided && /ペット不可|ペット×|ペットNG/.test(facts.rawText)) add("PET_NG", -15, "hold");
 
   // 資料の表の募集の条件（入居時期の遅れ・定期借家・入居の条件の不可は保留・記載なしは 0点の要確認）。drop には使わない
-  const termCodes = termsReasonCodes(opts.terms, profile, { today: opts.today, equipment: eq });
+  const termCodes = termsReasonCodes(opts.terms, profile, { today: opts.today, equipment: eq, moveInKinds: opts.moveInKinds });
   for (const code of termCodes) add(code, reasonPoints(code), isHoldCode(code) ? "hold" : undefined);
   // 二人入居を資料の表（terms）で決めた時は、設備の照合の「二人入居－（記載なし）」を外す（同じ希望を2つの札にしない）
   const twoDecidedByTerms = termCodes.some((c) => /^CONDITION_TWO_PERSON_(OK|NG|ASK)$/.test(c));

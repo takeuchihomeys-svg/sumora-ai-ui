@@ -183,3 +183,18 @@ export function householdChangeOf(text: string | null | undefined): HouseholdCha
 export function smallerOkOf(text: string | null | undefined): boolean {
   return /(?:小さく|ちいさく|ちっさく|ちっちゃく|狭く|せまく|コンパクト)[^。\n]{0,4}(?:て|で|ても|でも)?(?:大丈夫|いい|良い|OK|ok|構わ|問題な)/.test(nf(text));
 }
+
+/**
+ * 2026-12-08 作業員C（竹内さんの決定 12/08「お客様の条件の欄は全部 AIX ツールの採点・判断に届かせる」・統括役②「内覧の日時が入居時期の欄に入る: 出口で消さず入口を直す」）:
+ *   LINE の1通の条件の読み取り（LLM）が内覧の日時（「21日16時希望」）を入居時期として返した物を、欄に書く前に外す（入口・欄の今の値はそのまま）。
+ *   線: 時刻（N時・「時期」は除く）か 内覧／見学／内見 の語があり、入居・引越・住む の語が無い。
+ *   全件の監査（12/08 昼・軽い読み）: property_customers.move_in_time 345件で当たるのは1件（その内覧の日時）・入居の語ありで当たる物0＝誤削除0。条件の履歴 32件は当たり0
+ *   決定論の読み（moveInStatementOf）が拾った物は通さない（入居の文脈がある物だけ拾うため）。切替 MOVE_IN_VIEWING_TIME_GUARD（段・既定 off・統括役が yuma→all で上げる）
+ */
+export function viewingTimeAsMoveIn(v: unknown): boolean {
+  if (typeof v !== "string") return false;
+  const s = nf(v);
+  if (!s.trim()) return false;
+  if (/入居|引越|引っ越|住/.test(s)) return false;
+  return /[0-9]{1,2}\s*時(?!期)/.test(s) || /内覧|見学|内見/.test(s);
+}

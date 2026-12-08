@@ -31,7 +31,7 @@ export const WEAK_LINE = { minWish: 20, maxRate: 0.9 } as const;
   const ids = [...new Set(pk.map((r) => r.property_customer_id!).filter(Boolean))];
   const cust = new Map<string, CustomerCols>();
   for (let i = 0; i < ids.length; i += 200) {
-    const { data, error } = await sb.from("property_customers").select("id, rent_max, max_rent, walk_minutes, floor_plan, layout, floor_area_min, building_age, desired_area, commute_station, move_in_time, initial_cost_limit, preferences, ng_points, other_requests, additional_conditions, requirement_strength").in("id", ids.slice(i, i + 200));
+    const { data, error } = await sb.from("property_customers").select("id, rent_max, max_rent, walk_minutes, floor_plan, layout, floor_area_min, building_age, desired_area, commute_station, move_in_time, initial_cost_limit, preferences, ng_points, other_requests, additional_conditions, requirement_strength, condition_tiers").in("id", ids.slice(i, i + 200));
     if (error) throw new Error(`property_customers: ${error.message}`);
     for (const c of (data ?? []) as Array<CustomerCols & { id: string }>) cust.set(c.id, c);
   }

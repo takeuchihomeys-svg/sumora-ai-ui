@@ -3480,6 +3480,21 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   //   ※ この関数は大きすぎて分岐を足すと型の検査が止まる（12/08 tsc）→ 分岐は areaPlanForBrain の中・ここは1文だけ
   const areaPlanRes = areaPlanForBrain(pc, isPostApplyStatus(convStatus), customerStateBlockText, materialBlocks);
   customerStateBlockText = areaPlanRes.text;
+  // 2026-12-08 作業員C（竹内さんの決定 12/08「条件の欄は全部 AIX ツールの採点・判断に届かせる」・統括役①）: 入居時期の欄が過ぎた時期のままの事実と聞き直しの候補（MOVE_IN_PAST_LINE・段・既定 off）。
+  //   入居時期を書いた時は条件の履歴の最新（無ければ作った日）から読む（updated_at は他の欄の直しでも動くので使わない）。印 move_in_past_line。申込以降は出さない
+  //   外の関数は型の流れの解析の上限（TS2563）の手前なので、if・try は内側の関数に入れる（外は1文だけ・15a005ef6 と同じ形）
+  const moveInPastMarkLen = await (async (): Promise<number> => {
+    try {
+      const mil = await import("@/app/lib/move-in-line");
+      if (!mil.moveInPastLineOn() || isPostApplyStatus(convStatus) || !pc?.move_in_time) return 0;
+      let setAtIso: string | null = (pc as unknown as { created_at?: string | null }).created_at ?? null;
+      if (propertyCustomerId) { try { const { data } = await supabase.from("property_condition_history").select("created_at").eq("property_customer_id", propertyCustomerId).eq("changed_field", "move_in_time").order("created_at", { ascending: false }).limit(1).maybeSingle(); if ((data as { created_at?: string } | null)?.created_at) setAtIso = (data as { created_at: string }).created_at; } catch { /* 作った日で読む */ } }
+      const ln = mil.moveInPastLine({ registered: pc.move_in_time, setAtIso, customerMsgs: typedMessages.filter((m) => m.sender === "customer").map((m) => ({ text: m.text ?? null, created_at: m.created_at })), nowIso: (await import("@/app/lib/business-clock")).monthClockNowIso() }); // 月の言い方は試験のずらす前の時刻で読む（本番は今・4595 行と同じ）
+      if (!ln) return 0;
+      customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${ln}`; materialBlocks.push({ key: "move_in_past_line", text: ln, from: "cs" });
+      return ln.length;
+    } catch (e) { console.warn("[brain-core] move-in past line skipped:", e instanceof Error ? e.message : String(e)); return 0; }
+  })();
   // 2026-11-27 作業員L（台帳 #806 お客様のカルテ・CUSTOMER_KARTE=on の時だけ・既定 off）: 登録の条件・会話・送った物件×反応から、一人ごとの1枚（優先・譲れない線・決める人・返事の速さ・言葉づかい・費用・前に断った物件と訳）。
   //   審査の事情の欄は落とす・個人情報は伏せる（app/lib/customer-karte.ts）・申込以降は出さない。印 customer_karte
   let karteMarkLen = 0;
@@ -3951,6 +3966,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (checkFlowMarkLen) materialMarks.check_promise_flow = checkFlowMarkLen;
   if (moveInMarkLen) materialMarks.move_in_line = moveInMarkLen;
   Object.assign(materialMarks, areaPlanRes.marks); // 2026-12-08 作業員D（AREA_PLAN_LINE の番だけ area_plan_line）
+  putMarkIfAny(materialMarks, "move_in_past_line", moveInPastMarkLen); // 外に if を足さない（TS2563）
   if (estimateReactionMarkLen) materialMarks.estimate_reaction = estimateReactionMarkLen; // 2026-11-28 作業員L（BRAIN_ESTIMATE_REACTION=on の番だけ・off は付かない）
   if (karteMarkLen) materialMarks.customer_karte = karteMarkLen; // 2026-11-27 作業員L（#806・CUSTOMER_KARTE=on の番だけ） // 2026-11-27 作業員L（MOVE_IN_LINE=on の番だけ）
   if (aixBoundaryMarkLen) materialMarks.aix_boundary = aixBoundaryMarkLen;
@@ -9774,6 +9790,8 @@ async function createCalendarEventFromBrainAction(
 
 
 /** 2026-11-03 条件の入居時期を最後に直した時（CONDITION_MOVE_IN_UNIFIED=on の時だけ読む・条件の履歴の1行→updated_at→created_at） */
+/** 2026-12-08 作業員C: 字数の印を 0 より大きい時だけ置く（analyzeConversationCore に if を足さないための外の関数・TS2563） */
+function putMarkIfAny(marks: Record<string, number>, key: string, n: number): void { if (n > 0) marks[key] = n; }
 async function conditionMoveInSetAt(pcId: string, pcRow: { updated_at?: string | null; created_at?: string | null } | null): Promise<string | null> {
   const { conditionMoveInUnifiedOn } = await import("@/app/lib/contact-promise");
   if (!conditionMoveInUnifiedOn()) return null;

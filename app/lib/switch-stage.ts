@@ -196,6 +196,10 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AREA_PLAN_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D ブレインのエリアの1行（area-plan-line.ts・印 area_plan_line）
   { name: "AREA_PLAN_SITES_API", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D GET ?id= の area_plan（駅ごとの各サイトの路線・area-plan-sites.ts）
   { name: "CONDITION_TIERS_TIMEOUT", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（作業員A の調べ・試験の止まりの元）: 条件の段の DB の読みに 8秒の時間切れ（過ぎたら段なしで続ける・印 cond_tiers_timeout・止める時は off）
+  { name: "MOVE_IN_VIEWING_TIME_GUARD", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（統括役②）: LINE の条件の読み取り（LLM）が内覧の日時を入居時期として返した物を欄に書かない（入口・condition-reading.viewingTimeAsMoveIn・全件監査で誤削除0・統括役が段で上げる）
+  { name: "COMMUTE_COLUMN_PLACE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（竹内さんの決定 12/08・通勤 0.23 の原因の分け）: 通勤の欄が駅で読めない時（地名・店の名前）も COMMUTE_UNKNOWN（0点・要確認）で採点に出す・地名→駅は正本の口 opts.placeStation からだけ（area-want.ts・画面からも読まれる＝__switchStagedOn の口）
+  { name: "MOVE_IN_PAST_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（竹内さんの決定 12/08・統括役①）: 入居時期の欄が過ぎた時期のままの事実と聞き直しの候補をブレインの材料の1行に（move-in-line.ts・印 move_in_past_line）
+  { name: "MOVE_IN_WANT_KINDS_SCORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（竹内さんの決定 12/08「条件の欄は全部 AIX ツールの採点に届かせる」）: 入居時期の過ぎた・幅のある・縛り無し・読めない希望の札（move-in-want-score.ts・売上サポの記録の口 recordPickupBatch で読む）
   { name: "NEW_ARRIVAL_SENT_ROOM_ONLY", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（統括役・会話 3d2b1f6a の件）: 売上サポの🆕新着の数で、送った物件の建物に当たる行を外すのを「こちらが前に送った同じ部屋だけ外す」に（物件確認した＝お客様の持ち込みの記録は外す元にしない・new-arrivals.ts ⑤'・画面からも import される＝__switchStagedOn の口）
 ];
 
