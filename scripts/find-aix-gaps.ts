@@ -2,11 +2,14 @@
 // 2026-12-08 作業員L2（竹内さん 12/08 20:30・KB 379f3ca0 の③）。読みは scripts/lib/aix-gap-topics.ts（純関数・試験あり）。
 //   読む物: line_watch_turns（番ごとのスタッフの手打ち staff_texts・押した AIX staff_aix・AI の下書き draft_last）だけ。
 //   夜（JST 22時〜翌9時）だけ DB を読む（営業時間の重い読みはしない）。
-//   既定は --dry（表を出すだけ）。書くのは --write かつスイッチ AIX_GAP_SUGGEST=on の時だけ（既定 off）。同じ題の提案が既にあれば足さない。
+//   既定は --dry（表を出すだけ）。書くのは --write かつスイッチ AIX_GAP_SUGGEST（env の on か rollout_overrides の all・既定 off）の時だけ。同じ題の提案が既にあれば足さない。
 //   毎朝の報告の1行: --line（「合う AIX が無い場面: 提案 N（新 M）・AIX があるのに手打ち K番」）
 //
 // 実行: npx tsx --env-file=.env.local scripts/find-aix-gaps.ts [--days=30] [--dry] [--write] [--line] [--min=3]
 import { createClient } from "@supabase/supabase-js";
+import { writeFileSync, mkdirSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { examCacheRoot } from "./lib/llm-cassette";
 import { DRAFT_SKIP_STATUSES } from "../app/lib/conversation-status";
 import { readGapTurn, bucketGaps, proposableBuckets, suggestionRowOf, type GapHit } from "./lib/aix-gap-topics";
 
@@ -67,7 +70,15 @@ function jstHour(): number { return Number(new Intl.DateTimeFormat("en-US", { ti
   const existSet = new Set(((exist ?? []) as Array<{ suggested_title: string }>).map((e) => e.suggested_title));
   const fresh = props.filter((b) => !existSet.has(String(suggestionRowOf(b, DAYS).suggested_title)));
 
-  const line = `合う AIX が無い場面: 提案 ${props.length}（新 ${fresh.length}）・AIX があるのに手打ち ${coveredManual}番（${DAYS}日・手打ちの事実 ${hits.length}番／手打ち ${manualN}通）`;
+  // 使われ方の見張り（統括役 12/08）: AIX があるのに手打ちだった話題の上位
+  const coveredTop = buckets.filter((b) => b.coveredBy).slice(0, 3).map((b) => `${b.label} ${b.a + b.b}`).join("・");
+  const line = `合う AIX が無い場面: 提案 ${props.length}（新 ${fresh.length}）・AIX があるのに手打ち ${coveredManual}番${coveredTop ? `（${coveredTop}）` : ""}（${DAYS}日・手打ちの事実 ${hits.length}番／手打ち ${manualN}通）`;
+  // 朝の報告（self-improve）が読む置き場（--json を付けない時は既定の所）
+  const jsonOut = args.get("json") ?? join(examCacheRoot(), "aix-gaps.json");
+  try {
+    mkdirSync(dirname(jsonOut), { recursive: true });
+    writeFileSync(jsonOut, JSON.stringify({ at: new Date().toISOString(), days: DAYS, line, proposals: props.map((b) => b.label), fresh: fresh.map((b) => b.label), covered: buckets.filter((b) => b.coveredBy).map((b) => ({ label: b.label, n: b.a + b.b, coveredBy: b.coveredBy })) }, null, 2));
+  } catch (e) { console.error("json を書けず:", e instanceof Error ? e.message : e); }
   if (LINE_ONLY) { console.log(line); return; }
 
   console.log(`== find-aix-gaps（${DAYS}日・スタッフの手打ち ${manualN}通・事実の手打ち ${hits.length}＝型A ${hits.filter((x) => x.kind === "A").length}／型B ${hits.filter((x) => x.kind === "B").length}）`);
@@ -79,7 +90,9 @@ function jstHour(): number { return Number(new Intl.DateTimeFormat("en-US", { ti
   console.log(`\n${line}`);
 
   if (!WRITE) { console.log("（--dry: 書いていない）"); return; }
-  const on = (process.env.AIX_GAP_SUGGEST ?? "").trim().toLowerCase() === "on";
+  // スイッチ AIX_GAP_SUGGEST（既定 off）: env の on か、段の表 rollout_overrides の all（会話に付かない道具なので all だけ見る）
+  const { data: ov } = await sb.from("rollout_overrides").select("stage").eq("switch_name", "AIX_GAP_SUGGEST").maybeSingle();
+  const on = (process.env.AIX_GAP_SUGGEST ?? "").trim().toLowerCase() === "on" || String((ov as { stage?: string } | null)?.stage ?? "") === "all";
   if (!on) { console.log("AIX_GAP_SUGGEST が on でないので書かない（既定 off）"); return; }
   for (const b of fresh) {
     const { error } = await sb.from("aix_feature_suggestions").insert(suggestionRowOf(b, DAYS));
