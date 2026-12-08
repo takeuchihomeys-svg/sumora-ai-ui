@@ -12,11 +12,13 @@
 //   npx tsx --env-file=.env.local scripts/pref-map-backfill.ts            … dry-run（数えるだけ・書かない）
 //   npx tsx --env-file=.env.local scripts/pref-map-backfill.ts --apply    … 書く（統括役が決める）
 //   --limit=N（先頭 N 人だけ）・--id=<property_customer_id>（1人だけ）
-import { createClient } from "@supabase/supabase-js";
-import { mkdirSync, writeFileSync } from "node:fs";
+//   --verify [--from=<控えの JSON>]  … --apply の後の確かめ（既定は一番新しい控え）。控えの人だけ今の condition_tiers を読み、
+//     書いた人数・地図が控えどおり・段（tiers）と search_mode と前の地図の項目が残ったかを数える（書かない・控えの人数だけの軽い読み）
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { keepExtrasOf, PREF_KEY_JA } from "../app/lib/pref-map";
-import { backfillOf, type BackfillRow as Row } from "./lib/pref-map-backfill-core";
+import { backfillOf, verifyBackfillRow, type BackfillRow as Row } from "./lib/pref-map-backfill-core";
 import { examCacheRoot } from "./lib/llm-cassette";
 
 const argv = process.argv.slice(2);
@@ -25,8 +27,37 @@ const APPLY = argv.includes("--apply");
 const LIMIT = Number(arg("limit") || 0);
 const ONE = arg("id");
 const COLS = "id,status,desired_area,floor_plan,rent_max,rent_min,building_age,walk_minutes,initial_cost_limit,move_in_time,preferences,ng_points,floor_area_min,condition_tiers";
+async function verify(sb: SupabaseClient) {
+  const dir = join(examCacheRoot(), "pref-map-backfill");
+  const from = arg("from") || (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => join(dir, f)).pop() ?? "" : "");
+  if (!from || !existsSync(from)) throw new Error("控えの JSON が無い（--apply の後に流す・--from=<file> で選ぶ）");
+  const bk = JSON.parse(readFileSync(from, "utf8")) as { at: string; rows: Array<{ id: string; before: unknown; after: unknown }> };
+  const now = new Map<string, unknown>();
+  const ids = bk.rows.map((r) => r.id);
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await sb.from("property_customers").select("id,condition_tiers").in("id", ids.slice(i, i + 200));
+    if (error) throw error;
+    for (const r of (data ?? []) as Array<{ id: string; condition_tiers: unknown }>) now.set(r.id, r.condition_tiers);
+  }
+  const why: Record<string, number> = {}; const bad: string[] = [];
+  let hadTiers = 0, hadSm = 0;
+  for (const r of bk.rows) {
+    const b = (r.before && typeof r.before === "object" ? r.before : {}) as Record<string, unknown>;
+    if ("tiers" in b) hadTiers++; if ("search_mode" in b) hadSm++;
+    const v = verifyBackfillRow(r, now.has(r.id) ? now.get(r.id) : undefined);
+    for (const w of v) why[w] = (why[w] ?? 0) + 1;
+    if (v[0] !== "書けている") bad.push(`${r.id.slice(0, 8)}（${v.join("・")}）`);
+  }
+  console.log(`■ 埋め戻しの確かめ（${from}・控えの時刻 ${bk.at}）: 控えの人 ${bk.rows.length}人`);
+  console.log(`  書けている ${why["書けている"] ?? 0}人・段があった ${hadTiers}人のうち残った ${hadTiers - (why["段（tiers）が消えた・変わった"] ?? 0)}人・search_mode があった ${hadSm}人のうち残った ${hadSm - (why["search_mode が消えた・変わった"] ?? 0)}人`);
+  console.log(`  内訳: ${Object.entries(why).map(([k, n]) => `${k} ${n}`).join("・")}`);
+  if (bad.length) console.log(`  要確認（頭8字）: ${bad.slice(0, 20).join("／")}${bad.length > 20 ? ` ほか ${bad.length - 20}人` : ""}`);
+  // 書いた後に段の作り直し（saveConditionTiersAfterWrite）や地図の更新が入ると「変わった」に出る＝直後に流す
+}
+
 (async () => {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
+  if (argv.includes("--verify")) { await verify(sb); return; }
   const rows: Row[] = [];
   if (ONE) {
     const { data, error } = await sb.from("property_customers").select(COLS).eq("id", ONE).maybeSingle();

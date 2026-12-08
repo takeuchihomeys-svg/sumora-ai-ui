@@ -28,3 +28,22 @@ export function backfillOf(row: BackfillRow, at: string): { why: string; add: Pr
   return { why: prev ? "地図あり・足りない項目を足す" : "地図なし・新しく作る", add, next: mergePrefMap(prev, add, { at, conv: "backfill", full: false }), prev };
 }
 
+
+// ── 2026-12-09 作業員L2（統括役の頼み ③）: --apply の後の確かめ（純関数）。控え（前後の JSON）の1行と、今の condition_tiers を比べる ──
+export type VerifyWhy = "書けている" | "行が無い" | "地図が控えと違う" | "段（tiers）が消えた・変わった" | "search_mode が消えた・変わった" | "前の地図の項目が消えた" | "他の欄が消えた";
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+export function verifyBackfillRow(b: { before: unknown; after: unknown }, now: unknown | undefined): VerifyWhy[] {
+  if (now === undefined) return ["行が無い"];
+  const bo = (b.before && typeof b.before === "object" ? b.before : {}) as Record<string, unknown>;
+  const ao = (b.after && typeof b.after === "object" ? b.after : {}) as Record<string, unknown>;
+  const no = (now && typeof now === "object" ? now : {}) as Record<string, unknown>;
+  const out: VerifyWhy[] = [];
+  const pmNow = readPrefMap({ condition_tiers: no }), pmAfter = readPrefMap({ condition_tiers: ao });
+  if (!pmNow || !same(pmNow.items, pmAfter?.items)) out.push("地図が控えと違う");
+  if ("tiers" in bo && !same(bo.tiers, no.tiers)) out.push("段（tiers）が消えた・変わった");
+  if ("search_mode" in bo && !same(bo.search_mode, no.search_mode)) out.push("search_mode が消えた・変わった");
+  const pmBefore = readPrefMap({ condition_tiers: bo });
+  if (pmBefore && pmBefore.items.some((x) => !pmNow?.items.some((y) => y.item === x.item && y.strength === x.strength && y.quote === x.quote))) out.push("前の地図の項目が消えた");
+  if (Object.keys(bo).some((k) => k !== "pref_map" && k !== "tiers" && k !== "search_mode" && !(k in no))) out.push("他の欄が消えた");
+  return out.length ? out : ["書けている"];
+}
