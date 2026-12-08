@@ -4,6 +4,21 @@ import type { FlakeObs } from "./exam-flake";
 import { flakeVerdict } from "./exam-flake";
 import { scoredBeforeAnswerChange } from "./exam-answer-changed"; // 2026-12-02 作業員L 2代目
 
+// ─── --switch の名が --env に無い依頼を止める（2026-12-09 作業員C・統括役の頼み）────────────────
+//   12/09 に同じ付け忘れが2回続いた（PREF_MAP_BRAIN の p1・p2、昨夜の3本の積み直し）。--switch は名前だけで env を変えないので、
+//   --env に無いと「前も今も off」の比べになり、悪化・良化が揺れに化ける（結果の「スイッチの指紋: 既定」で後から気づいた）。
+//   決め: --switch の名（コンマ区切り・環境変数の形の物だけ）が --env にも cmd の --switch=NAME=値 にも無ければ積まない。
+//   わざと off だけを回す時は --env-off-ok で通す。tsc・tsc-remote は env を使わないので見ない
+export function switchEnvMissing(switchArg: string | null | undefined, env: Record<string, string> | null | undefined, runner?: string | null): string[] {
+  if (runner === "tsc" || runner === "tsc-remote" || runner === "tsc-local") return [];
+  const names = String(switchArg ?? "").split(",").map((x) => x.trim()).filter((x) => /^[A-Z][A-Z0-9_]*$/.test(x));
+  const have = new Set(Object.keys(env ?? {}));
+  return [...new Set(names)].filter((n) => !have.has(n));
+}
+export function switchEnvMissingLine(missing: readonly string[]): string {
+  return `積まない: ${missing.map((n) => `--env=${n}=on`).join("・")} が無い（off 同士の比べになる）。わざと off だけを回す時は --env-off-ok`;
+}
+
 // ─── --not-before の時刻の読み（2026-12-04 作業員L 2代目・統括役の頼み）────────────────
 //   今まで Date.parse で読めない書き方（「2026-12-04T22」）は黙って捨てられ、すぐ流れる依頼になっていた（12/02 の今夜の計画の行も同じ）。
 //   決め: 短い書き方は JST として読む（理由: 計画の行と人の書き方が「T22」の短い形で、この倉庫の時計は JST＝書いた人の意図どおりに待たせる）。

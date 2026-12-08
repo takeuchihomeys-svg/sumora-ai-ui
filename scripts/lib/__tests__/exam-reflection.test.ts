@@ -61,7 +61,7 @@ ok("1行: 問題0なら空", reflectionLine(reflectRun({ ids: [], result: {} }))
   ok("案: 同じ場面が先（夜の基準ありの s1 → 近い s2）・次に近い別の場面", ids.join() === "s1,s2,o1", ids.join());
   ok("案: 遠い別の場面は出さない", !ids.includes("o2"));
   ok("案: 3問まで", replanSuggest({ targets: ["t1"], jobIds: ["t1"], cards, verdict: v, max: 9 })!.add.length === 3);
-  ok("案: 積むコマンドは --repeat=1 で名指し", !!p!.cmd && p!.cmd.includes("--only=s1,s2,o1") && p!.cmd.includes("--switch=SW_X") && p!.cmd.includes("--label=lbl-rp"));
+  ok("案: 積むコマンドは --repeat=1 で名指し", !!p!.cmd && p!.cmd.includes("--only=s1,s2,o1") && p!.cmd.includes("--switch=SW_X") && p!.cmd.includes("--env=SW_X=on") && p!.cmd.includes("--label=lbl-rp"));
   ok("案: 重点に場面とスイッチ", p!.focus.switch === "SW_X" && p!.focus.scenes.join() === "内覧");
   ok("案の1行: 流さないと書く", replanLine(p).includes("流さない") && replanLine(null) === "");
   ok("案: 同じスイッチで外れを見つけた問題は同じ場面と同じ重さ", replanSuggest({ targets: ["t1"], jobIds: ["t1"], cards, verdict: v, hitIds: new Set(["o2"]), max: 1, nightlyIds: new Set(["o2"]) })!.add[0].id === "o2");
