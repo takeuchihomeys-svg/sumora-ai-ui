@@ -12,8 +12,11 @@ t("既定 off: 今のまま（駅で読めない欄は希望なし）", () => wi
   assert.deepEqual(parseCommuteWants({ commute_station: "ミナミ", commute_minutes: 20 }), []);
   assert.deepEqual(parseCommuteWants({ commute_station: "ガーブモナーク（店舗名）" }), []);
 }));
-t("on: 地名は推測で駅にしない（要確認）・正本の口が駅を返した時だけ駅", () => withEnv("on", () => {
-  assert.deepEqual(parseCommuteWants({ commute_station: "ミナミ", commute_minutes: 20 }).map((w) => [w.target, w.minutes, w.place ?? null]), [["ミナミ", 20, true]]);
+t("on: 地名は D の表（townWordStations）の駅で読む（竹内さんの決定 12/08）・表に無い語は要確認", () => withEnv("on", () => {
+  assert.deepEqual(parseCommuteWants({ commute_station: "ミナミ", commute_minutes: 20 }).map((w) => [w.target, w.minutes, w.place ?? null]), [["なんば", 20, null], ["難波", 20, null], ["心斎橋", 20, null]]);
+  assert.deepEqual(parseCommuteWants({ commute_station: "市内", commute_minutes: 20 }).map((w) => [w.target, w.place ?? null]), [["市内", true]]); // 広すぎる＝要確認のまま
+  const m = matchCommute(parseCommuteWants({ commute_station: "ミナミ", commute_minutes: 20 }), { stations: [{ station: "日本橋", walk: 5, known: true }] } as never);
+  assert.notEqual(m[0].code, "COMMUTE_UNKNOWN", JSON.stringify(m[0]));
   assert.deepEqual(parseCommuteWants({ commute_station: "ミナミ", commute_minutes: 20 }, { placeStation: (w) => (w === "ミナミ" ? "なんば" : null) }).map((w) => [w.target, w.place ?? null]), [["なんば", null]]);
   assert.deepEqual(parseCommuteWants({ commute_station: "ガーブモナーク（店舗名）" }, { placeStation: () => null }).map((w) => w.place ?? null), [true]);
 }));
