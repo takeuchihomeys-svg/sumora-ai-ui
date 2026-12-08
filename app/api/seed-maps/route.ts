@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/app/lib/supabase-server";
 import { ITANDI_LINE_MAP as ITANDI_LINE_MAP_FILL, REINS_LINE_MAP } from "@/app/lib/station-line-maps";
+import { guardSeedStationRows, type ExistingStationRow } from "@/app/lib/station-map-seed-guard";
 
 export const maxDuration = 60;
 
@@ -1212,6 +1213,11 @@ const LINE_STATION_ORDER: Record<string, string[]> = {
   "京阪電気鉄道中之島線": [
     "天満橋","なにわ橋","大江橋","渡辺橋","中之島",
   ],
+  // 2026-12-08 作業員D: DB の line_stations にだけあった交野線（JR 片町線の4駅を外し河内森を足した直しの後の並び）。
+  //   ここに無いと、seed-maps の「表に無い路線を消す」で DB から消える。字は DB のまま（星ヶ丘）
+  "京阪電気鉄道交野線": [
+    "枚方市","宮之阪","星ヶ丘","村野","郡津","交野市","河内森","私市",
+  ],
   // ═══ JR ═══
   "大阪環状線": [
     "大阪","福島","野田","西九条","弁天町","大正","芦原橋","今宮","新今宮",
@@ -1299,7 +1305,7 @@ export async function POST(req: NextRequest) {
       ...Object.keys(STATION_LINE_MAP),
     ]);
 
-    const stationRows = Array.from(stationTokens).map((token) => {
+    const seedStationRows = Array.from(stationTokens).map((token) => {
       const realproLines = STATION_LINE_MAP[token] ?? [];
       const itandiLines = realproLines.flatMap((line) => {
         const v = ITANDI_LINE_MAP_FILL[line];
@@ -1320,6 +1326,17 @@ export async function POST(req: NextRequest) {
         source: "hardcoded",
       };
     });
+
+    // ①-b 2026-12-08 作業員D（統括役の頼み）: 手で直した行（source の印）と、コードの表が路線を減らす行は書かない・空の欄で DB の値を消さない
+    //   （app/lib/station-map-seed-guard.ts・止める SEED_MAPS_KEEP_MARKS=off）
+    const existingStations: ExistingStationRow[] = [];
+    for (let p = 0; p < 10; p++) {
+      const { data, error } = await supabase.from("station_map").select("token, ward, realpro_lines, itandi_lines, reins_line, source").range(p * 1000, p * 1000 + 999);
+      if (error) return NextResponse.json({ ok: false, error: `station_map read failed: ${error.message}` }, { status: 500 });
+      existingStations.push(...((data ?? []) as ExistingStationRow[]));
+      if ((data ?? []).length < 1000) break;
+    }
+    const { rows: stationRows, kept: stationKept } = guardSeedStationRows(seedStationRows, existingStations);
 
     // ② region_map データ生成
     const regionRows = Object.entries(NEIGHBORHOOD_WARD_MAP).map(
@@ -1378,6 +1395,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       station: stationRows.length,
+      station_kept: stationKept.length,
+      station_kept_rows: stationKept,
       region: regionRows.length,
       line_stations: lineStationRows.length,
     });
