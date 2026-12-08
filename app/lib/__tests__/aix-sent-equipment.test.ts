@@ -78,4 +78,24 @@ t("サーバーで items を読む（壊れた値は捨てる）", () => {
   assert.deepEqual(parseSentEquipmentItems("{壊れ"), []);
   assert.deepEqual(parseSentEquipmentItems(null), []);
 });
+// 2026-12-09 作業員L2: 竹内さんの手書きの過半数の言い方に揃えた型（SENT_EQUIPMENT_TEXT_V2・既定 off）。実物の問い（3bc32fb5）・実物の物件名で
+t("v2 あり: 頭「お部屋の中で、」・結び「となります！！」・内覧の締め「お気に召されましたらご都合よろしいお日にちに」", () => {
+  const s = composeSentEquipmentText({ equipment: equipmentFromQuestion(Q), items: [{ name: A, answer: "has" }, { name: B, answer: "none" }, { name: C, answer: "has" }], guidance: "内覧", v2: true });
+  assert.equal(s, `お送りさせて頂いたお部屋の中で、温水洗浄便座付きのお部屋は\n🌟${A}\n🌟${C}\nとなります！！\n\nお気に召されましたらご都合よろしいお日にちにご案内させて頂きます！！`);
+  assert.deepEqual(aixTextPromises("property_check_result", s, "2026-12-09T10:00:00Z").map((e) => e.kind), []);
+});
+t("v2 申込の締め「お気に召されましたらお申込しお部屋抑えさせて頂きます！！」", () => {
+  const s = composeSentEquipmentText({ equipment: "温水洗浄便座", items: [{ name: A, answer: "has" }], guidance: "申込", v2: true });
+  assert.ok(s.endsWith("お気に召されましたらお申込しお部屋抑えさせて頂きます！！"), s);
+});
+t("v2 全部なし: 新たにピックアップ出来次第お送り＝行動台帳で探す約束", () => {
+  const s = composeSentEquipmentText({ equipment: "温水洗浄便座", items: [{ name: A, answer: "none" }], guidance: "内覧", v2: true });
+  assert.equal(s, "お送りさせて頂いたお部屋の中で、温水洗浄便座付きのお部屋はございませんでした🙇‍♂️\n\n温水洗浄便座付きのお部屋新たにピックアップ出来次第お送りさせて頂きます！！");
+  const ps = aixTextPromises("property_check_result", s, "2026-12-09T10:00:00Z");
+  assert.ok(ps.some((e) => e.kind === "pickup_declared" && e.status === "promised"), `台帳: ${JSON.stringify(ps)}`);
+});
+t("v2 off（既定）は今の文のまま", () => {
+  const s = composeSentEquipmentText({ equipment: "温水洗浄便座", items: [{ name: A, answer: "has" }], guidance: "内覧" });
+  assert.ok(s.startsWith(SENT_EQUIPMENT_TEXT.hasHead.replace("{equip}", "温水洗浄便座")));
+});
 console.log(`aix-sent-equipment: ok ${n}`);
