@@ -19,6 +19,19 @@ export async function loadStationTokenIndex(db: SupabaseClient): Promise<Station
     }
     const idx = buildStationTokenIndex(rows);
     if (!idx.size) return null;
+    // 沿線区間（「御堂筋線（中津〜本町）」）を駅に直すための路線の並び（line_stations・読めない時は区間を読まないだけ）
+    try {
+      const ls: Array<{ line_name: string; station_name: string; order_idx: number }> = [];
+      for (let p = 0; p < 5; p++) {
+        const { data, error } = await db.from("line_stations").select("line_name, station_name, order_idx").range(p * 1000, p * 1000 + 999);
+        if (error) break;
+        ls.push(...((data ?? []) as typeof ls));
+        if ((data ?? []).length < 1000) break;
+      }
+      const order: Record<string, string[]> = {};
+      for (const r of [...ls].sort((a, b) => a.order_idx - b.order_idx)) (order[r.line_name] ??= []).push(r.station_name);
+      if (Object.keys(order).length) idx.lineOrder = order;
+    } catch { /* 区間は読まない */ }
     cache = { at: Date.now(), idx };
     return idx;
   } catch (e) {
