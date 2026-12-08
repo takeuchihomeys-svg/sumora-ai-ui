@@ -207,6 +207,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "NEW_ARRIVAL_SENT_ROOM_ONLY", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（統括役・会話 3d2b1f6a の件）: 売上サポの🆕新着の数で、送った物件の建物に当たる行を外すのを「こちらが前に送った同じ部屋だけ外す」に（物件確認した＝お客様の持ち込みの記録は外す元にしない・new-arrivals.ts ⑤'・画面からも import される＝__switchStagedOn の口）
   { name: "SENT_PROPERTY_AREA_CUE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員A（案 C）: お客様が送ってきた物件の駅 → 希望エリアに足すかの候補（記録だけ・sent-property-area-cue）
   { name: "WORKPLACE_AREA_CUE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員A（案 B）: 職場・〇〇寄り・〇〇線も視野 → 条件の変更の案（記録だけ・workplace-area-cue）
+  { name: "SENT_PROPERTY_STATION_READ", defaultStage: { kind: "off" } }, // 2026-12-08 作業員A（統括役の決め・案2/案3）: お客様が送ってきた物件の駅が取れない時だけ「駅 間取り」の行・徒歩の数字の落ちた交通の行から、正本に完全一致する駅を読む（customer-sent-property.stationByExactCanon）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

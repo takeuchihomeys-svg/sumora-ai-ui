@@ -30,6 +30,41 @@ import { extractScreenshotProperty } from "./own-property-match";
 import { isNotPropertyName } from "./not-property-words";
 import { parseAccessLine } from "./listing-text";
 import { portalSiteOf, type PortalPage } from "./portal-page-read";
+import { stationTokenOf, type StationTokenIndex } from "./station-token-index";
+import { stagedOn } from "./switch-stage";
+
+/**
+ * 2026-12-08 作業員A（統括役の決め・監査 scripts/audit-sent-property-station.ts の「資料に駅があるのに取れていない」7件から）:
+ *   駅と徒歩の読みで駅が取れなかった時だけ、2つの形を足して読む。どちらも D の正本（station-token-index）に**完全一致**する語だけ駅にする
+ *   （正本の別名は寄せる・頭や尻の部分一致はしない・建物名から駅を推測しない＝「〇〇駅前△△」のような名前の一部は読まない）。
+ *   案2「駅 間取り 階」の形を、共有文の1行目だけでなくどの行でも読む（アプリの画面「物件情報 谷町九丁目 1LDK 3階」・共有文の2行目以降）。
+ *     語は空白で区切られた1つの切れ端まるごと（「WING TERRACE南堀江 7階」の南堀江は切れ端の一部なので読まない）。
+ *   案3 書き起こしで徒歩の数字が落ちた交通の行（「おおさか東「新加美」徒歩分」・「徒歩0分」）は駅だけ採る（徒歩は空のまま）。バスの行は読まない。
+ *   スイッチ SENT_PROPERTY_STATION_READ（STAGED・既定 off）。on の時だけサーバーが駅の表を渡す（表が無い時は今までどおり）。
+ */
+export const sentPropertyStationReadOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) =>
+  stagedOn("SENT_PROPERTY_STATION_READ", env, { kind: "off" });
+
+/** 駅と徒歩の読みで取れなかった時の駅（純関数・正本に完全一致する物だけ・無ければ null） */
+export function stationByExactCanon(text: string, idx: StationTokenIndex | null | undefined): string | null {
+  if (!idx || !idx.size) return null;
+  const lines = String(text ?? "").normalize("NFKC").split(/\n|\s\/\s|[|｜]/);
+  const canon = (w: string) => { const x = w.trim().replace(/駅$/, ""); return x.length >= 2 && stationTokenOf(x, idx) ? x : null; };
+  // 案3: 徒歩の数字が落ちた／0分の交通の行（バスは除く）。駅は「」の中か「〇〇駅 徒歩」の〇〇（切れ端まるごと）
+  for (const line of lines) {
+    if (!/(?:徒歩|歩)\s*\d{0,3}\s*分/.test(line) || /バス|停歩|バス停/.test(line)) continue;
+    for (const m of line.matchAll(/「([^」]{2,12})」/g)) { const c = canon(m[1]); if (c) return c; }
+    const e = line.match(/(?:^|[\s線])([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]{2,10}?)駅?\s*(?:徒歩|歩)\s*\d{0,3}\s*分/u);
+    if (e) { const c = canon(e[1]); if (c) return c; }
+  }
+  // 案2: 「駅 間取り」の形（空白で区切られた切れ端まるごとが駅の語）
+  for (const line of lines) {
+    for (const m of line.matchAll(/(?:^|\s)([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]{2,10})\s+[1-5]\s*(?:SLDK|LDK|SDK|DK|SK|K|R)(?![A-Za-z])/gu)) {
+      const c = canon(m[1]); if (c) return c;
+    }
+  }
+  return null;
+}
 
 export function customerSentPropertyEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return (env.CUSTOMER_SENT_PROPERTY ?? "").trim().toLowerCase() !== "off";
@@ -90,7 +125,7 @@ export function customerImagePropertyGate(text: string | null | undefined, image
 const num = (s: string) => Number(s.normalize("NFKC").replace(/[,，\s]/g, ""));
 
 /** 書き起こし・共有文から物件の値を取る（決定論。取れない値は null） */
-export function factsFromPropertyText(text: string): CustomerSentFacts {
+export function factsFromPropertyText(text: string, opts: { idx?: StationTokenIndex | null } = {}): CustomerSentFacts {
   const t = String(text ?? "").normalize("NFKC");
   const out: CustomerSentFacts = { name: null, floor: null, rentYen: null, adminYen: null, madori: null, areaSqm: null, station: null, walk: null, ageYears: null };
   const sp = extractScreenshotProperty(`[画像] ${t}`);
@@ -128,6 +163,7 @@ export function factsFromPropertyText(text: string): CustomerSentFacts {
     if (!best || a.walk < best.walk) best = { station: st, walk: a.walk };
   }
   if (best) { out.station = best.station; out.walk = best.walk; }
+  else if (opts.idx) out.station = stationByExactCanon(t, opts.idx);
   if (/新築/.test(t)) out.ageYears = 0;
   else { const ag = t.match(/築\s*(\d{1,2})\s*年/); if (ag) out.ageYears = num(ag[1]); }
   if (out.ageYears == null && propertyAgeFromYearOn()) out.ageYears = ageFromBuiltYear(t);
@@ -166,9 +202,12 @@ export function propertyUrlsIn(text: string | null | undefined): string[] {
 }
 
 /** URL の共有文（SUUMO「物件名 3階 / URL / by SUUMO」・ニフティ「路線 駅 徒歩5分 / 1R 5.2万円 / URL」）の値。URL の行は除いて読む */
-export function factsFromShareText(text: string): CustomerSentFacts {
+export function factsFromShareText(text: string, opts: { idx?: StationTokenIndex | null } = {}): CustomerSentFacts {
   const t = String(text ?? "").split("\n").filter((l) => !/https?:\/\//.test(l) && !/^\s*by\s+SUUMO\s*$/i.test(l)).join("\n");
-  const f = factsFromPropertyText(t);
+  // 2026-12-08 作業員A: URL が2つ以上の共有文（何件もまとめて送った物）は、どの行がどの URL の物件か分からないので駅の読みの足しをしない
+  //   （監査で「メゾン〇〇南堀江 7階 / 芦原橋 1K 15階 / …」の芦原橋が1件目の URL に付く形を見た）
+  const oneUrl = (String(text ?? "").match(/https?:\/\//g) ?? []).length <= 1;
+  const f = factsFromPropertyText(t, oneUrl ? opts : {});
   // 名前に間取りが入る物は建物名ではない（SUUMO の名前の無い掲載「西大橋 1LDK 4階」＝駅＋間取り＋階）→ 駅にする
   const LAYOUT_IN_NAME = /(?<![0-9A-Za-z])[1-5]?\s*(?:SLDK|LDK|SDK|DK|SK|K|R)(?![A-Za-z])|ワンルーム/;
   if (f.name && LAYOUT_IN_NAME.test(f.name.normalize("NFKC"))) f.name = null;
@@ -203,7 +242,7 @@ function isWords(m: Msg): boolean {
  */
 export function collectCustomerSentProperties(
   msgs: ReadonlyArray<Msg>,
-  opts: { limit?: number; pages?: ReadonlyMap<string, PortalPage>; mask?: (s: string) => string } = {},
+  opts: { limit?: number; pages?: ReadonlyMap<string, PortalPage>; mask?: (s: string) => string; idx?: StationTokenIndex | null } = {},
 ): { items: CustomerSentProperty[]; stats: { images: number; propertyImages: number; personal: number; notProperty: number; unread: number; urls: number } } {
   const limit = opts.limit ?? 6;
   const mask = opts.mask ?? ((s: string) => s);
@@ -232,7 +271,7 @@ export function collectCustomerSentProperties(
       const g = customerImagePropertyGate(text, m.image_type);
       if (!g.ok) { if (g.reason === "personal") stats.personal++; else if (g.reason === "unread") stats.unread++; else stats.notProperty++; continue; }
       stats.propertyImages++;
-      const f = factsFromPropertyText(g.body);
+      const f = factsFromPropertyText(g.body, { idx: opts.idx });
       if (!hasAnyFact(f)) continue;
       const key = f.name ? `n:${f.name}` : factsKey(f);
       if (seen.has(key)) continue;
@@ -243,7 +282,7 @@ export function collectCustomerSentProperties(
     const urls = propertyUrlsIn(text);
     if (!urls.length) continue;
     stats.urls += urls.length;
-    const share = factsFromShareText(text);
+    const share = factsFromShareText(text, { idx: opts.idx });
     for (const url of urls) {
       const p = opts.pages?.get(url);
       const f: CustomerSentFacts = p && p.status === "ok"

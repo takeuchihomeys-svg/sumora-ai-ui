@@ -6,7 +6,8 @@
 // 一言は maskPII（会話のお客様の名前も伏せる）。画像そのものは読まない（受け取った時点の書き起こし＝物件の値だけ）。
 // SUUMO のページ（portal-page-read）は新しい方から最大2件・1件ずつ・合わせて 3秒まで・30日以内の URL だけ（同じ URL は1時間覚える）。戻す: CUSTOMER_SENT_PORTAL_FETCH=off
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { collectCustomerSentProperties, customerSentPropertyBlock, customerSentPropertyEnabled, type CustomerSentProperty } from "./customer-sent-property";
+import { collectCustomerSentProperties, customerSentPropertyBlock, customerSentPropertyEnabled, sentPropertyStationReadOn, type CustomerSentProperty } from "./customer-sent-property";
+import { loadStationTokenIndex } from "./desired-area-stations-server";
 import { loadDeepseekCutoff, filterAfterCutoff, cutoffMs } from "./post-apply";
 import { maskPII } from "./pii-mask";
 import { readPortalPage, portalUrlsIn, type PortalPage } from "./portal-page-read";
@@ -51,7 +52,9 @@ export async function loadCustomerSentPropertyBlock(sb: SupabaseClient, conversa
         pages.set(u, await readPortalPage(u, { timeoutMs: Math.min(2500, left) }));
       }
     }
-    const r = collectCustomerSentProperties(rows, { pages, mask: (s) => maskPII(s, [name]) });
+    // SENT_PROPERTY_STATION_READ（既定 off）: 駅の表（D の正本・10分の覚え）を渡すと、駅が取れなかった物件だけ正本に完全一致する語を駅にする
+    const idx = sentPropertyStationReadOn() ? await loadStationTokenIndex(sb).catch(() => null) : null;
+    const r = collectCustomerSentProperties(rows, { pages, mask: (s) => maskPII(s, [name]), idx });
     return { block: customerSentPropertyBlock(r.items), items: r.items, reason: r.items.length ? "ok" : "none", stats: { ...r.stats, pages: pages.size } };
   } catch (e) {
     return { block: null, items: [], reason: `error:${e instanceof Error ? e.message : String(e)}` };
