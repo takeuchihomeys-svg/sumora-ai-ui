@@ -1,6 +1,6 @@
 // npx tsx scripts/lib/__tests__/pref-map-backfill.test.ts — こだわりの地図の埋め戻しの1人分（LLM も DB も使わない）
 // 2026-12-09 作業員L2（統括役の頼み）: 上書きしない・無い項目だけ足す・merged は外す・列が空は作らない
-import { backfillOf } from "../pref-map-backfill-core";
+import { backfillOf, verifyBackfillRow } from "../pref-map-backfill-core";
 
 let pass = 0, fail = 0;
 const t = (name: string, cond: boolean, extra?: unknown) => { if (cond) { pass++; console.log("  OK  " + name); } else { fail++; console.log("  NG  " + name + (extra !== undefined ? "  " + JSON.stringify(extra).slice(0, 300) : "")); } };
@@ -22,5 +22,17 @@ const base = { id: "c1", status: null, desired_area: "梅田", floor_plan: "1LDK
 }
 t("merged は外す", backfillOf({ ...base, status: "merged" }, AT).why === "merged（外す）");
 t("条件の列が空は作らない", backfillOf({ id: "c2", status: null, condition_tiers: null }, AT).why === "条件の列が空");
+// --verify（--apply の後の確かめ）
+{
+  const prevItem = { item: "rent", strength: "must", emphasis: true, relax_rank: null, quote: "絶対12万まで", src: "message", at: "2026-12-01T00:00:00.000Z" };
+  const before = { v: 1, tiers: [{ rank: 1, floor_plans: ["1LDK"] }], search_mode: { mode: "area" }, pref_map: { v: 1, at: "x", conv: "a", items: [prevItem], disagree: [] } };
+  const b = backfillOf({ ...base, condition_tiers: before }, AT);
+  const after = { ...before, pref_map: b.next };
+  t("確かめ: 書いた通り＝書けている", verifyBackfillRow({ before, after }, after).join() === "書けている");
+  t("確かめ: 行が無い", verifyBackfillRow({ before, after }, undefined).join() === "行が無い");
+  t("確かめ: 段が消えた・search_mode が消えた を数える", (() => { const v = verifyBackfillRow({ before, after }, { pref_map: b.next }); return v.includes("段（tiers）が消えた・変わった") && v.includes("search_mode が消えた・変わった"); })());
+  t("確かめ: 前の地図の項目（家賃 must）が消えた を数える", verifyBackfillRow({ before, after }, { ...after, pref_map: { ...b.next!, items: b.next!.items.filter((x) => x.item !== "rent") } }).includes("前の地図の項目が消えた"));
+  t("確かめ: 地図が控えと違う", verifyBackfillRow({ before, after }, before).includes("地図が控えと違う"));
+}
 console.log(`\n${pass} OK / ${fail} NG`);
 process.exit(fail ? 1 : 0);
