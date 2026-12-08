@@ -27,26 +27,36 @@ function jstHour(): number { return Number(new Intl.DateTimeFormat("en-US", { ti
   const sb = createClient(url, key);
   const since = new Date(Date.now() - DAYS * 86400_000).toISOString();
 
-  type Row = { id: number; conversation_id: string; created_at: string; staff_texts: Array<{ text?: string | null }> | null; staff_aix: unknown[] | null; draft_last: string | null; conv_status: string | null };
+  // 2026-12-08: line_watch_turns は見張りの抜き取り（30日 663番）で薄い＝スタッフの手打ち（messages・AIX でない通）を元にする（30日 約870通）。
+  //   型 B（下書きが約束・推測）は、その番の line_watch_turns があれば draft_last で見る。AIX が前後15分に送られていたら数えない。
+  type Msg = { id: string; conversation_id: string; created_at: string; text: string | null };
   const hits: GapHit[] = [];
-  let read = 0, manual = 0;
-  for (let from = 0; ; from += 500) {
-    const { data, error } = await sb.from("line_watch_turns")
-      .select("id, conversation_id, created_at, staff_texts, staff_aix, draft_last, conv_status")
-      .gte("created_at", since).order("id", { ascending: true }).range(from, from + 499);
+  const manual: Msg[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("messages").select("id, conversation_id, created_at, text")
+      .eq("sender", "staff").or("is_aix_generated.is.null,is_aix_generated.eq.false").gte("created_at", since)
+      .order("created_at", { ascending: true }).range(from, from + 999);
     if (error) throw error;
-    for (const r of (data ?? []) as Row[]) {
-      read++;
-      // 申込以降は対象外（project_post_apply_out_of_scope）
-      if (DRAFT_SKIP_STATUSES.has((r.conv_status ?? "").trim())) continue;
-      const staffTexts = (r.staff_texts ?? []).map((s) => String(s?.text ?? "")).filter(Boolean);
-      const aixN = (r.staff_aix ?? []).length;
-      if (staffTexts.length && !aixN) manual++;
-      const hit = readGapTurn({ id: r.id, conversationId: r.conversation_id, at: r.created_at, staffTexts, staffAixCount: aixN, draft: r.draft_last });
-      if (hit) hits.push(hit);
-    }
-    if (!data || data.length < 500) break;
+    manual.push(...((data ?? []) as Msg[]));
+    if (!data || data.length < 1000) break;
   }
+  const statusCache = new Map<string, string | null>();
+  for (const m of manual) {
+    const pre = readGapTurn({ id: m.id, conversationId: m.conversation_id, at: m.created_at, staffTexts: [m.text ?? ""], staffAixCount: 0, draft: null });
+    if (!pre) continue;
+    // 申込以降は対象外（project_post_apply_out_of_scope）
+    if (!statusCache.has(m.conversation_id)) {
+      const { data: c } = await sb.from("conversations").select("status").eq("id", m.conversation_id).maybeSingle();
+      statusCache.set(m.conversation_id, (c as { status?: string | null } | null)?.status ?? null);
+    }
+    if (DRAFT_SKIP_STATUSES.has((statusCache.get(m.conversation_id) ?? "").trim())) continue;
+    const t = Date.parse(m.created_at), lo = new Date(t - 15 * 60_000).toISOString(), hi = new Date(t + 15 * 60_000).toISOString();
+    const { count: aixN } = await sb.from("aix_usage_logs").select("id", { count: "exact", head: true }).eq("conversation_id", m.conversation_id).gte("created_at", lo).lte("created_at", hi);
+    const { data: wt } = await sb.from("line_watch_turns").select("draft_last").eq("conversation_id", m.conversation_id).lte("created_at", m.created_at).gte("created_at", new Date(t - 6 * 3600_000).toISOString()).order("created_at", { ascending: false }).limit(1);
+    const hit = readGapTurn({ id: m.id, conversationId: m.conversation_id, at: m.created_at, staffTexts: [m.text ?? ""], staffAixCount: aixN ?? 0, draft: ((wt ?? [])[0] as { draft_last?: string | null } | undefined)?.draft_last ?? null });
+    if (hit) hits.push(hit);
+  }
+  const manualN = manual.length;
   const buckets = bucketGaps(hits);
   const props = proposableBuckets(buckets, MIN);
   const coveredManual = buckets.filter((b) => b.coveredBy).reduce((n, b) => n + b.a + b.b, 0);
@@ -57,10 +67,10 @@ function jstHour(): number { return Number(new Intl.DateTimeFormat("en-US", { ti
   const existSet = new Set(((exist ?? []) as Array<{ suggested_title: string }>).map((e) => e.suggested_title));
   const fresh = props.filter((b) => !existSet.has(String(suggestionRowOf(b, DAYS).suggested_title)));
 
-  const line = `合う AIX が無い場面: 提案 ${props.length}（新 ${fresh.length}）・AIX があるのに手打ち ${coveredManual}番（${DAYS}日・手打ちの事実 ${hits.length}番／手打ち ${manual}番）`;
+  const line = `合う AIX が無い場面: 提案 ${props.length}（新 ${fresh.length}）・AIX があるのに手打ち ${coveredManual}番（${DAYS}日・手打ちの事実 ${hits.length}番／手打ち ${manualN}通）`;
   if (LINE_ONLY) { console.log(line); return; }
 
-  console.log(`== find-aix-gaps（${DAYS}日・読んだ番 ${read}・手打ちだけの番 ${manual}・事実の手打ち ${hits.length}＝型A ${hits.filter((x) => x.kind === "A").length}／型B ${hits.filter((x) => x.kind === "B").length}）`);
+  console.log(`== find-aix-gaps（${DAYS}日・スタッフの手打ち ${manualN}通・事実の手打ち ${hits.length}＝型A ${hits.filter((x) => x.kind === "A").length}／型B ${hits.filter((x) => x.kind === "B").length}）`);
   for (const b of buckets) {
     const mark = b.coveredBy ? `AIX あり(${b.coveredBy})` : b.topicKey === "other" ? "話題の語なし" : props.includes(b) ? "★提案" : `少ない(<${MIN}番か1会話)`;
     console.log(`\n■ ${b.label} — ${b.a + b.b}番（A ${b.a}・B ${b.b}・${b.conversations}会話）［${mark}］`);

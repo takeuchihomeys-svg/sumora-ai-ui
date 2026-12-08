@@ -36,4 +36,8 @@ t("伏せ方: 物件名・号室・お名前", () => {
   const m = maskGapExample("【スモラ本町】302号室の件、たろうさん管理会社に確認しましたところ");
   assert.ok(!m.includes("スモラ本町") && !m.includes("302") && !m.includes("たろう"));
 });
+
+// 2026-12-08 実物（30日の手打ち）: 事実の文で話題を決める
+t("床材の色味の確かめは内覧でなく内装の色", () => assert.equal(readGapTurn(turn({ staffTexts: ["こちら室内イメージとなります!! 管理会社に床材の色味など確認させていただきましたが、床材などの色味の正確な資料が無く色味に関しては内覧時にご確認ください。とのご返答でした!!"] }))?.topic?.key, "interior_color"));
+t("掲載されていない＝募集状況", () => assert.equal(readGapTurn(turn({ staffTexts: ["シティエール東梅田確認させていただきましたが現在募集サイトに掲載されていないお部屋となります!!"] }))?.topic?.key, "vacancy"));
 console.log(`aix-gap-topics: ok ${n}`);
