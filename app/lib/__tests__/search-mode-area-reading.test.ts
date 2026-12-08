@@ -59,4 +59,11 @@ t("区の後ろの括弧に町・駅の語（12/09 統括役の決め）", () =>
   assert.equal(k("浪速区・中央区(堀江、桜川、大国町)"), "town");
 });
 
+t("阿倍野だけ＝所在地（竹内さん 12/09）", () => {
+  assert.equal(k("阿倍野"), "all_location");
+  assert.equal(areaReadingLine(readAreaWording("阿倍野")), "希望エリアの読み: 全部区・市（大阪市阿倍野区）・阿倍野＝所在地（竹内さんの決め 12/09）");
+  assert.equal(k("阿倍野駅"), "all_station", "駅と書いた時は駅");
+  assert.notEqual(k("天王寺"), "all_location", "決めの無い語は今のまま");
+});
+
 console.log(`search-mode-area-reading: ${n} OK`);
