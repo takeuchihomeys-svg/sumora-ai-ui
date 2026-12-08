@@ -229,3 +229,4 @@
 - 補充 scripts/backfill-desired-area-stations-1208.ts（既定は書かない・--apply --out= で前後を残して書く・history に backfill_area_stations_1208）。12/08 夜の数え: 402行のうち駅の列挙に変わる 100
 - 瓦屋町の駅の案（area-town-stations-1208.ts --word=瓦屋町 --pat=中央区瓦屋町）: 松屋町・長堀橋・谷町九丁目・日本橋（表に入れるのは竹内さんに見せてから）
 - 12/09 0時すぎ 竹内さんの決め2つ: ①瓦屋町を町の表に（松屋町・長堀橋・谷町九丁目・日本橋・谷町六丁目は入れない）→ 95d81930 に補充で当てた（前後は scratchpad backfill-kawaramachi-1209.json）②2つの額のうち安い方が駐車場代込みの時は第一を下げない（c2c15bbe／会話 235f6589 は 12万のまま・第二は第一＋1万＝13万・RENT_WITH_PARKING_RE）
+- 12/09 未明 作業員D（統括役の頼み）: 「画像から読んで送った物件（source vision）が拡張の物件と0件重なる」の訳 → scripts/audit-vision-sent-vs-ext-1209.ts。vision は「会話に出た物件名（拡張の物件を含む）と照合できなかった行」の印なので、重なり0は定義でそうなる所がある（照合できた物は aix:property_send＋pickup_id 側に入る）。301件の訳: 送る前14日に検索なし 100・検索が終わっていない 61・区で検索 57・送った駅が検索の駅の外 42・お客様の行に結ばれていない 31・条件の内 7。30日の検索 607回のうち abandoned 428（stalled:realpro:none 352・うち 325 は steps も filled も空＝入力の前で止まった）
