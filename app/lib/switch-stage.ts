@@ -214,6 +214,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "WORKPLACE_AREA_CUE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員A（案 B）: 職場・〇〇寄り・〇〇線も視野 → 条件の変更の案（記録だけ・workplace-area-cue）
   { name: "SENT_PROPERTY_STATION_READ", defaultStage: { kind: "off" } }, // 2026-12-08 作業員A（統括役の決め・案2/案3）: お客様が送ってきた物件の駅が取れない時だけ「駅 間取り」の行・徒歩の数字の落ちた交通の行から、正本に完全一致する駅を読む（customer-sent-property.stationByExactCanon）
   { name: "PORTAL_READ_STORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員A（竹内さん OK 案1-b）: お客様が送ってきた SUUMO の URL を受け取った時に読み customer_portal_reads に残す・🌟 と案 C が先に使う（portal-read-store.ts）
+  { name: "SWITCH_NO_CTX_TABLE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（統括役「入れ物の外の点検」(a)）: 入れ物の外でも前に読めた表の all（と off）を効かせる（yuma・pct は効かないまま）。表のこの行を all にすると on
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
@@ -227,16 +228,20 @@ export async function loadOverridesSafe(
   timeoutMs = PREPARE_TIMEOUT_MS,
   // 2026-12-03 作業員D: 時間切れ・失敗の時、前に読めた表があればそれを使う（ROLLOUT_STALE_OK=on の時だけ渡す・既定は今まで通り空）
   lastKnown: () => RolloutOverride[] | null = () => (rolloutStaleOk() ? lastKnownOverrides() : null),
+  // 2026-12-08 作業員C（統括役「入れ物の外の点検」(a)・D の見つけ「冷えた起動の1回目は 1.5秒で時間切れ→段が off に倒れる」）:
+  //   SWITCH_NO_CTX_TABLE の時は ROLLOUT_STALE_OK が無くても、時間切れ・失敗で前に読めた表（lastKnownOverrides・5分以内）に倒す。倒れた回数は [switch-stage:no-ctx] fallback に出す
+  noCtxTableOn: () => boolean = () => noCtxTableOnNow(),
 ): Promise<{ rows: RolloutOverride[]; fellBack: boolean }> {
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const fallback = () => { const k = lastKnown(); return { rows: k ?? [], fellBack: true }; };
+  const fallback = (why: "timeout" | "error") => { const k = lastKnown() ?? (noCtxTableOn() ? lastKnownOverrides() : null); noteFallback(k !== null, why); return { rows: k ?? [], fellBack: true }; };
   // 冷えた起動（前に読めた表がまだ無い）の1回目だけ、待ちを COLD_PREPARE_TIMEOUT_MS まで延ばす（その実体の最初の1番だけ・2番目からは控えをすぐ返す）
   const waitMs = rolloutStaleOk() && lastKnownOverrides() === null && timeoutMs === PREPARE_TIMEOUT_MS ? COLD_PREPARE_TIMEOUT_MS : timeoutMs;
   try {
     const timeout = new Promise<null>((res) => { timer = setTimeout(() => res(null), waitMs); });
-    const rows = await Promise.race([load().catch(() => null), timeout]);
-    return rows ? { rows, fellBack: false } : fallback();
-  } catch { return fallback(); } finally { if (timer) clearTimeout(timer); }
+    let failed = false;
+    const rows = await Promise.race([load().catch(() => { failed = true; return null; }), timeout]);
+    return rows ? { rows, fellBack: false } : fallback(failed ? "error" : "timeout");
+  } catch { return fallback("error"); } finally { if (timer) clearTimeout(timer); }
 }
 /**
  * 冷えた起動の1回目（控えがまだ無い）の抜けを無くす先読み: サーバーでこのモジュールが読み込まれた時に表を1回読み始める（待たない）。
@@ -265,8 +270,58 @@ export function currentSwitchStage(): SwitchStageCtx | null { return als.getStor
 /** 段階で読む（同期）。入れ物が無い所（テスト・台本・画面）は会話 id 無し・表は空＝env だけの答え（今と同じ） */
 export function stagedOn(name: string, env: Env = typeof process !== "undefined" ? process.env : {}, defaultStage: Stage = { kind: "off" }): boolean {
   const ctx = als.getStore();
-  return stageOn(name, ctx?.conversationId ?? null, env, ctx?.overrides ?? [], defaultStage);
+  if (!ctx) { noteNoCtxRead(name); return stageOn(name, null, env, noCtxTable(env), defaultStage); }
+  return stageOn(name, ctx.conversationId ?? null, env, ctx.overrides ?? [], defaultStage);
 }
+
+// 2026-12-08 作業員C（統括役「入れ物の外の点検」・竹内さん「完了して反映できていないのもあるのでは」）:
+//   入れ物（ALS）の外で名簿の名前を読むと、表（rollout_overrides）の段は all も含めて効かない（overrides=[]＝env だけ）。
+//   その読みを名前ごとに覚え、本番（Vercel）は1つの実体につき名前ごとに1回だけ [switch-stage:no-ctx] を出す（記録だけ・答えは変えない）。
+//   table= は前に読めた表のその名前の段（表を一度も読んでいない実体は unknown）。名前ごとに1回なので止める口は置かない（env だけの新しい名前を増やさない・stage-coverage）
+const noCtxSeen = new Set<string>();
+function noteNoCtxRead(name: string): void {
+  if (typeof window !== "undefined" || noCtxSeen.has(name) || !STAGED_SWITCHES.some((s) => s.name === name)) return;
+  noCtxSeen.add(name);
+  if (!process.env.VERCEL) return; // 本番（Vercel）だけ出す＝試験・台本の出力は汚さない
+  const known = lastKnownOverrides();
+  const row = known?.find((o) => o.switch_name === name);
+  try { console.warn(`[switch-stage:no-ctx] ${name} table=${known === null ? "unknown" : row ? row.stage : "none"}`); } catch { /* 記録だけ */ }
+}
+// 2026-12-08 作業員C（統括役「入れ物の外の点検」(a)・根の直し）: 入れ物の外でも、前に読めた表（rollout_overrides・5分以内）で読む。
+//   会話 id は無い＝効くのは表の all（と off）だけ。yuma・pct は今と同じく効かない（安全側）。表が冷えている時は今まで通り空＝env だけで、裏で1回読み始める。
+//   SWITCH_NO_CTX_TABLE（既定 off）: env の =on か、表のその行が all の時だけ（表の行も同じ控えから読む）。自動返信の関所 AUTO_GATE_* は stageOn に空の表を渡す形なので変わらない
+let noCtxWarmAt = 0;
+/** SWITCH_NO_CTX_TABLE が今 on か（env の =on か、前に読めた表のこの行が all） */
+function noCtxTableOnNow(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
+  if (typeof window !== "undefined") return false;
+  return stageOn("SWITCH_NO_CTX_TABLE", null, env, lastKnownOverrides() ?? [], { kind: "off" });
+}
+/** 表の読みが時間切れ・失敗で倒れた回数（理由 timeout／error と、cache＝前に読めた表で読めた・empty＝表なし＝env だけ）。本番は1分に1回まで出す。
+ *  読みの中の失敗（fetch failed など・前の行を返す／冷えて空）は rollout の [switch-stage:no-ctx] read-error に出る */
+const fallbackCount = { cache: 0, empty: 0, timeout: 0, error: 0 };
+let fallbackLoggedAt = 0;
+function noteFallback(usedCache: boolean, why: "timeout" | "error" = "timeout"): void {
+  if (usedCache) fallbackCount.cache++; else fallbackCount.empty++;
+  fallbackCount[why]++;
+  if (!process.env.VERCEL || Date.now() - fallbackLoggedAt < 60_000) return;
+  fallbackLoggedAt = Date.now();
+  try { console.warn(`[switch-stage:no-ctx] fallback timeout=${fallbackCount.timeout} error=${fallbackCount.error} cache=${fallbackCount.cache} empty=${fallbackCount.empty}`); } catch { /* 記録だけ */ }
+}
+/** 試験・点検用: 倒れた回数 */
+export function fallbackCounts(): { cache: number; empty: number; timeout: number; error: number } { return { ...fallbackCount }; }
+function noCtxTable(env: Env): RolloutOverride[] {
+  if (typeof window !== "undefined") return [];
+  const known = lastKnownOverrides();
+  if (known === null && Date.now() - noCtxWarmAt > 60_000) { noCtxWarmAt = Date.now(); void loadRolloutOverrides().catch(() => undefined); }
+  if (!stageOn("SWITCH_NO_CTX_TABLE", null, env, known ?? [], { kind: "off" })) return [];
+  return known ?? [];
+}
+/** 試験用: 入れ物の外の表の読み（SWITCH_NO_CTX_TABLE の時だけ表の行・それ以外は空） */
+export function __noCtxTableForTest(env: Env): RolloutOverride[] { return noCtxTable(env); }
+/** 入れ物の外で読まれた名簿の名前（この実体で・試験と点検用） */
+export function noCtxReads(): string[] { return [...noCtxSeen].sort(); }
+/** 試験用 */
+export function __resetNoCtxReadsForTest(): void { noCtxSeen.clear(); }
 export const STAGE_ALL: Stage = { kind: "all" };
 export const STAGE_OFF: Stage = { kind: "off" };
 
