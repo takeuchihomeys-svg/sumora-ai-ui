@@ -5,7 +5,8 @@
 //   ② コードの表が DB の行の路線を減らす時は書かない（難波・岸里・帝塚山 等の食い違いは人の決め待ち＝コードで黙って消さない）
 //   ③ 書く行も、コードの値が空の欄（ward・reins_line・itandi_lines）は DB の値を残す（消さない）
 //   路線が空の行（deepseek_nearby・unknown の 80 等）や、コードが路線を足すだけの行は、今までどおりコードの値で書く
-// 止める: SEED_MAPS_KEEP_MARKS=off（全部コードの値で上書き＝前の動き）
+// 止める: SEED_MAPS_KEEP_MARKS=off（全部コードの値で上書き＝前の動き）。段で読む・既定 all（安全側の守り・名簿 switch-stage）
+import { stagedOn, STAGE_ALL } from "./switch-stage";
 type Env = Record<string, string | undefined>;
 
 export type SeedStationRow = { token: string; ward: string | null; realpro_lines: string[]; itandi_lines: string[]; reins_line: string | null; confidence: number; source: string };
@@ -16,7 +17,7 @@ export const isMarkedStationSource = (source: string | null | undefined) => type
 const arr = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 export function guardSeedStationRows(seed: readonly SeedStationRow[], existing: readonly ExistingStationRow[], env: Env = process.env): { rows: SeedStationRow[]; kept: SeedKept[] } {
-  if (String(env.SEED_MAPS_KEEP_MARKS ?? "").toLowerCase() === "off") return { rows: [...seed], kept: [] };
+  if (!stagedOn("SEED_MAPS_KEEP_MARKS", env, STAGE_ALL)) return { rows: [...seed], kept: [] };
   const ex = new Map(existing.map((r) => [r.token, r]));
   const rows: SeedStationRow[] = [], kept: SeedKept[] = [];
   for (const s of seed) {
