@@ -45,3 +45,10 @@
 - スイッチ `SEARCH_MISS_DAILY`（`app/lib/switch-stage.ts`・既定 off・段の表で読む）
 - `/api/cron/search-audit-daily`（毎日 JST 19:40）の終わりで、段の入れ物（loadSwitchStageCtx(null)）の中で読み、on の時だけ前の日（JST）の分を数えて quality_daily に書く（`app/lib/search-miss-daily-server.ts` runMissDailyForCron・20秒の上限・失敗しても例外を投げない＝cron の他の仕事は止めない・結果は cron_run_logs の search_miss_daily）。?dry=1 の時は呼ばない
 - 毎朝の1枚（`scripts/self-improve.ts` の統括Pro の1行の下）: `pro_search_miss_weakest:*` の最新の日を前の日と比べる1行（missWeakestMorningLine）。行は on の時しか書かれない＝off の間は出ない。増えた日は直しの候補（作業員L2・#474）
+
+## 5. 統括Pro と段A へ（案3・案4・12/09 昼）
+
+- 案3 スイッチ `PRO_SEARCH_MISS_CAUSE`（既定 off）: `learn-supervisor-pro.enrichSupervisorWithPro` が原因の再学習の前に `search-miss-daily-server.withSearchMissEvidence` を呼び、quality_daily の最新の一番弱い外れを根拠の先頭に1行「物件検索の外れ（一番弱い所）」（型=… 項目=… サイト=… 回=… 判定=… 日=…）。3秒の上限・読めなければ何もしない
+  - `causeRelearnFromEvidence` がその行を読み直し（parseMissEvidence）、`pro-cause-relearn` が原子 `c_search_miss_<型>` を足す（zero・cond＝自動の層／pref_must・pref_soft_zero＝連携の層）。**並びは変えない**（今の先頭の原子のまま・外れは後ろに並ぶ）。凍結した問題集の再生でも同じ行から同じ原子が出る
+- 案4 台本 `scripts/search-miss-exam-candidates.ts`（dry が既定）: 一番弱い外れに当たった回（search_audits の id）と、同じ外れの行を根拠に持つ統括Pro の行（log_id）を、段A の候補の形（atoms_all: c_search_miss_<型>）で出す。`--write` で exam-cache/search-pro-exam/miss-candidates-<日>.json。truth.json には人が選んで足す
+- 順番: SEARCH_MISS_DAILY（all・12/09）で行が入る → PRO_SEARCH_MISS_CAUSE を on → 統括Pro の行に外れの行が入る → 候補の log_id が埋まる → truth.json へ

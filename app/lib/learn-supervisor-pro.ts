@@ -23,6 +23,7 @@ import { buildProThinkCapability } from "./pro-think-capability";
 import { buildAcquireGraspReport } from "./property-acquire-grasp";
 import { buildImproveConstruct } from "./pro-improve-construct";
 import { buildCauseRelearn, proCauseNullStrictOn } from "./pro-cause-relearn";
+import { parseMissEvidence } from "./search-miss-daily";
 import { buildKbProLink } from "./kb-pro-link";
 import { buildLearnCompleteChain } from "./learn-complete-chain";
 import { materialsDays, logMemoryDays, LEARN_PERIODS, DAY_MS } from "./learn-periods";
@@ -584,6 +585,7 @@ export function causeRelearnFromEvidence(
     acquireArmed?: boolean | null;
     sentGrasped?: boolean | null;
     thinkMissingN?: number | null;
+    searchMiss?: { kind: string; item: string; site: string; n: number; judged: number | null; day: string } | null;
   } | null,
 ): ReturnType<typeof buildCauseRelearn> {
   const joined = ev.map((e) => `${e.label} ${e.value}`).join("\n");
@@ -628,6 +630,8 @@ export function causeRelearnFromEvidence(
     acquireArmed: hint?.acquireArmed ?? (acq.phases_ok.includes("armed") ? true : acq.stuck_before_acquire ? false : null),
     sentGrasped: hint?.sentGrasped ?? acq.sent_grasped,
     thinkMissingN: hint?.thinkMissingN ?? (/思考欠(\d+)/.exec(joined)?.[1] ? Number(/思考欠(\d+)/.exec(joined)![1]) : /足りない(\d+)/.exec(joined)?.[1] ? Number(/足りない(\d+)/.exec(joined)![1]) : null),
+    // 2026-12-09 作業員L2（#474 案3）: 根拠の行「物件検索の外れ（一番弱い所）」から読む（行は PRO_SEARCH_MISS_CAUSE が on の時だけ足される＝無ければ今まで通り）
+    searchMiss: hint?.searchMiss ?? parseMissEvidence(ev),
   });
 }
 
@@ -1797,6 +1801,11 @@ export async function enrichSupervisorWithPro(
       improveLine: loop?.improve_line ?? null,
     };
   })());
+  /** ★ 2026-12-09 作業員L2（#474 案3・PRO_SEARCH_MISS_CAUSE・既定 off）: 物件検索の外れの一番弱い所を根拠の1行に（on の時だけ・読めなければ何もしない） */
+  try {
+    const sm = await import("./search-miss-daily-server");
+    advReady = await sm.withSearchMissEvidence(advReady);
+  } catch { /* 材料が無いだけ（今まで通り） */ }
   /** ★ 原因思考・再学習・土台/連携抜け（録画+DB） */
   advReady = ensureCauseRelearnEvidence(advReady, {
     foundationMissingN: (() => {

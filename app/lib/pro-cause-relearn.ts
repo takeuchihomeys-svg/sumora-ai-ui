@@ -76,6 +76,19 @@ export type CauseRelearnInput = {
   sentGrasped?: boolean | null;
   /** 思考欠 */
   thinkMissingN?: number | null;
+  /**
+   * 2026-12-09 作業員L2（台帳 #474 の案3・PRO_SEARCH_MISS_CAUSE・既定 off）: 物件検索の外れの一番弱い所（型×項目×サイト・前の日）。
+   *   「機械が動いたか」でなく「答えがお客様に合っていたか」の実測。ある時だけ原子 c_search_miss_<型> を足す（並びは変えない＝今の先頭の原子はそのまま）
+   */
+  searchMiss?: { kind: string; item: string; site: string; n: number; judged: number | null; day: string } | null;
+};
+
+/** 外れの型 → 原因の層・改善の手（search-miss-daily の MissKind） */
+const SEARCH_MISS_ATOM: Record<string, { layer: CauseLayer; symptom: string; cause: string; how: string; relearn: string; foundation: string; cost: CauseAtom["cost"] }> = {
+  zero: { layer: "auto", symptom: "検索の結果が0件", cause: "条件を入れた検索が0件で終わり、ゆるめる手が打たれていない", how: "0件の回の入れた条件と地図のゆるめる順（relax_order）を並べ、最初にゆるめる項目を1手ずつ当てる", relearn: "0件は『条件が狭い』と『検索できていない』を分けて学ぶ", foundation: "search_audits ZERO_*／pref_map relax_order", cost: "ext" },
+  cond: { layer: "auto", symptom: "入れた条件がお客様の条件と違う", cause: "拡張が入れた値（読み戻し）が登録の条件と食い違う", how: "食い違った項目の欄の入れ方と読み戻しを回ごとに確かめる（search-audit-check の札）", relearn: "条件違いは項目ごとに入れ方の型を覚える", foundation: "search_audits RENT_MISMATCH・FLOOR_PLAN_DROPPED・CONDITION_*", cost: "ext" },
+  pref_must: { layer: "link", symptom: "こだわりの地図の必須・第一が検索に入っていない", cause: "地図（pref_map）が検索の条件に届いていない", how: "地図の必須・第一の項目を検索の条件（intended）へ渡す口を確かめる", relearn: "地図→検索の条件の連携を項目ごとに覚える", foundation: "condition_tiers.pref_map→intended", cost: "free" },
+  pref_soft_zero: { layer: "link", symptom: "0件なのに、地図でゆるめてよい項目を入れたまま", cause: "地図のゆるめる順が、0件の時の条件のゆるめに使われていない", how: "0件の時は地図の第二・要確認の項目から先に外す（PREF_MAP_RELAX_ORDER）", relearn: "ゆるめる順は地図から読む", foundation: "pref_map relax_order→拡張の0件の手", cost: "ext" },
 };
 
 /** 2026-11-21 作業員G: 材料に無い数を 0 と読まない。段A（scripts/search-pro-exam.ts）で 7/10→2/10・悪化0 を確かめて既定 on（戻す: PRO_CAUSE_NULL_STRICT=off） */
@@ -305,6 +318,24 @@ export function buildCauseRelearn(inp: CauseRelearnInput): CauseRelearnReport {
       foundation: "acquire_grasp／F45",
       evidence: `stuckBefore=${inp.stuckBeforeAcquire} armed=${inp.acquireArmed}`,
       cost: "ext",
+    });
+  }
+
+  // 2026-12-09 作業員L2（#474 案3）: 物件検索の外れの一番弱い所（材料にある時だけ・数の無い原因は作らない）
+  const sm = inp.searchMiss;
+  const smDef = sm ? SEARCH_MISS_ATOM[sm.kind] : undefined;
+  if (sm && smDef && Number(sm.n) > 0) {
+    const itemTxt = sm.item && sm.item !== "other" ? `（${sm.item}）` : "";
+    push({
+      id: `c_search_miss_${sm.kind}`,
+      layer: smDef.layer,
+      symptom: `${smDef.symptom}${itemTxt}が一番多い外れ（${sm.site}・${sm.n}回／判定${sm.judged ?? "?"}回・${sm.day}）`,
+      cause: smDef.cause,
+      how: smDef.how,
+      relearn: smDef.relearn,
+      foundation: smDef.foundation,
+      evidence: `search_miss kind=${sm.kind} item=${sm.item} site=${sm.site} n=${sm.n} judged=${sm.judged ?? "?"} day=${sm.day}`,
+      cost: smDef.cost,
     });
   }
 
