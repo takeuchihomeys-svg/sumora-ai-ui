@@ -5554,7 +5554,9 @@ ${pushLine ? `④誘導: 「${pushLine}」` : "④誘導: なし（省略・cta�
       const equipment = typeof body.equipment_name === "string" ? body.equipment_name : "";
       const err = sentEquipmentInputError({ equipment, items });
       if (err) throw new Error(err);
-      message_text = composeSentEquipmentText({ equipment, items, guidance: typeof body.guidance_type === "string" ? body.guidance_type : null });
+      // 2026-12-09 作業員L2: 竹内さんの手書きの過半数の言い方に揃えた型（SENT_EQUIPMENT_TEXT_V2・既定 off・会話の段で読む）
+      const sentEqV2 = (await import("@/app/lib/switch-stage")).stagedOn("SENT_EQUIPMENT_TEXT_V2");
+      message_text = composeSentEquipmentText({ equipment, items, guidance: typeof body.guidance_type === "string" ? body.guidance_type : null, v2: sentEqV2 });
 
     // ── 🏢 管理会社に確認した（退去予定日・入居可能日・初期費用・駐車場・ペット飼育・設備・募集状況）＋ 近隣月極駐車場確認 ──────────
     } else if (
