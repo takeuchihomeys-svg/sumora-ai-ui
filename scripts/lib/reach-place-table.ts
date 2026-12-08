@@ -28,6 +28,8 @@ export const REACH_PLACES: readonly ReachPlace[] = [
   { sw: "AIX_SEND_EMPTY_FALLBACK", where: "aix_writer", kind: "log", place: "ログ aix:send-empty-fallback（app/api/aix/action）", addAt: "aix_usage_logs の meta に send_empty_fallback", owner: "作業員A" },
   { sw: "AIX_ESTIMATE_IMAGE_ROLE", where: "aix_writer", kind: "log", place: "ログ aix:estimate-image-role（app/api/aix/action）", addAt: "aix_usage_logs の meta に estimate_image_role の数", owner: "作業員A" },
   { sw: "LISTING_NAME_STRIP", where: "aix_writer", kind: "log", place: "ログ aix:listing-name-stripped（app/api/aix/action・物件出しの記録の側は印なし）", addAt: "aix_usage_logs の meta に listing_name_stripped", owner: "作業員A" },
+  // 2026-12-08 作業員L2（束 all3 の比べで main の CHECK_NAME_FILL（MARK_EXEMPT・理由に「AIX」）が表に無く抜けと出た）: 物件確認した の物件名の先入れ
+  { sw: "CHECK_NAME_FILL", where: "aix_writer", kind: "log", place: "ログ aix-log:check-name-fill（app/api/log-aix-usage・filled／via）", addAt: "aix_usage_logs の meta に check_name_fill（filled・via）", owner: "作業員C" },
   // ─ AIX の書き手（DB の記録・訴求）
   { sw: "APPEAL_RECORD", where: "aix_writer", kind: "db", place: "aix_generate_log.appeal_record（app/api/aix-template-generate・shadow）", addAt: null, owner: "作業員A" },
   { sw: "APPEAL_PLAN_READ", where: "aix_writer", kind: "db", place: "aix_generate_log の appeal_plan_check・appeal_judge の欄", addAt: null, owner: "作業員A" },

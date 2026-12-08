@@ -13,6 +13,6 @@ t("効く所: 出口3種が入っている", ["final_check", "auto_gate", "reply
 t("引き: reachPlaceOf", reachPlaceOf("AIX_CHECK_TIERS")?.kind === "log" && reachPlaceOf("NO_X") === null);
 t("抜けの数え方: 頭が AIX でなくても中に字があれば拾う（前の数え方の穴）", reachPlaceGaps({ X_NEW: "場面の行（AIX の推し）" }, [], {}).includes("X_NEW"));
 t("抜けの数え方: 表の行が MARK_EXEMPT に無ければ抜け", reachPlaceGaps({}, [{ sw: "Y", where: "aix_writer", kind: "none", place: "無し…", addAt: "a", owner: "作業員A" }], {}).some((x) => x.startsWith("Y")));
-t("数: db 9・log 11・none 8（全 28）", REACH_PLACES.length === 28 && REACH_PLACES.filter((r) => r.kind === "db").length === 9 && REACH_PLACES.filter((r) => r.kind === "log").length === 11);
+t("数: db 9・log 12・none 8（全 29）", REACH_PLACES.length === 29 && REACH_PLACES.filter((r) => r.kind === "db").length === 9 && REACH_PLACES.filter((r) => r.kind === "log").length === 12);
 console.log(`reach-place-table: ${pass} 通過・${fail} 失敗`);
 if (fail) process.exitCode = 1;
