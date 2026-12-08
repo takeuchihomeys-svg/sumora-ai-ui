@@ -9703,6 +9703,8 @@ export async function runBrainAndNotify(
         })).catch(() => undefined);
       } else if (scopeDecision && msgText) {
         // 最後の発言は切り替え（か条件の話でない）。前の未返信の発言に「今回だけ」があれば、その上書きだけ残す（登録は戻さない）
+        // 2026-12-09 作業員E (b)②（統括役の決め・SCOPE_ADD_REPAIR 既定 off＝DB も読まない）: ブレインが permanent・op=add と言った番に、P4／フォームが入れ替えで書いた間取り・エリアを足した値へ直す
+        void import("@/app/lib/scope-add-repair-server").then((m) => m.applyScopeAddRepair({ conversationId, sinceIso: snapshot.meta?.analyzed_msg_ts ?? null, scope: scopeDecision.scope, items: snapshot.meta?.condition_change_items ?? null })).catch(() => undefined);
         let keptOverride: import("@/app/lib/search-override").SearchOverride | null = null;
         if (scopeBundle?.temporaryText) {
           try {
