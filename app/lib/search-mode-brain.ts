@@ -33,10 +33,16 @@ export function searchModeExtraColumns(env?: Env): string {
 /** ① 顧客条件の行の後ろに足す材料（off・条件が無い時は空） */
 export function searchModeCondSuffix(pc: PcLike, messages: ReadonlyArray<MsgLike> | null | undefined, env?: Env): string {
   if (!searchModeBrainOn(env) || !pc) return "";
+  return searchModeMaterialText(pc, messages, searchModeAreaReadingOn(env));
+}
+
+/** 材料の文そのもの（スイッチを見ない・本番の searchModeCondSuffix と補充が同じ文を作る）。
+ *  2026-12-09 作業員L2: 補充（入れ物の外）で stagedOn を読むと、表が読めた後は表の段（pct 等）が env の on より先に効き、材料が黙って空になった（12/09 1時の流し直しで発覚） */
+export function searchModeMaterialText(pc: NonNullable<PcLike>, messages: ReadonlyArray<MsgLike> | null | undefined, withReading: boolean): string {
   const msgs = (messages ?? []).filter((m) => m.sender === "customer" && m.text).slice(0, 20)
     .map((m) => ({ ref: (m.created_at ?? "").slice(5, 16).replace("T", " "), text: m.text as string }));
   const m = readSearchModeMaterial({ desired_area: pc.desired_area, town_names: pc.town_names, messages: msgs, tiers_count: tiersCountOf(pc.condition_tiers) });
-  const reading = searchModeAreaReadingOn(env) ? areaReadingLine(readAreaWording(pc.desired_area, msgs.map((x) => x.text))) : "";
+  const reading = withReading ? areaReadingLine(readAreaWording(pc.desired_area, msgs.map((x) => x.text))) : "";
   if (m.cues.length === 0 && !pc.desired_area && !reading) return "";
   return ` / ${searchModeMaterialLine(m)}${reading ? ` / ${reading}` : ""}`;
 }

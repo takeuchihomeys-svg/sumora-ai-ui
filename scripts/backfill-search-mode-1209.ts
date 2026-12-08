@@ -10,7 +10,7 @@
 // 使い方: npx tsx --env-file=.env.local scripts/backfill-search-mode-1209.ts [--limit=10] [--apply --out=<json>] [--concurrency=4]
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
-import { SEARCH_MODE_FIELD, searchModeCondSuffix, searchModeStored } from "../app/lib/search-mode-brain";
+import { SEARCH_MODE_FIELD, searchModeMaterialText, searchModeStored } from "../app/lib/search-mode-brain";
 import { maskPII } from "../app/lib/pii-mask";
 import { readProviderTarget } from "../app/lib/llm-alt-provider";
 import { DRAFT_SKIP_STATUSES } from "../app/lib/conversation-status";
@@ -20,10 +20,11 @@ const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.sp
 const apply = process.argv.includes("--apply");
 const DECIDED_BY_OLD = "brain-deepseek-backfill-1209";
 // 2026-12-09 1時 竹内さん「駅の人か地域の人かをちゃんと把握・ブレインと連携」: 本番と同じ関数（searchModeCondSuffix の材料＋希望エリアの読みの1行・searchModeStored の受け取り）を通す
-const DECIDED_BY = "brain-deepseek-backfill-1209-reading";
-const ENV = { ...process.env, SEARCH_MODE_BRAIN: "on", SEARCH_MODE_AREA_READING: "on" };
+const DECIDED_BY = "brain-deepseek-backfill-1209-reading2";
 // --redo: 先に当てた（DECIDED_BY_OLD）人も、この道で流し直す（前後を比べる）
 const redo = process.argv.includes("--redo");
+// 12/09 1時の流し直し（-reading）は材料の行が黙って空になっていた（表の段が env より先に効いた）ので、それも流し直す
+const REDO_FROM = new Set([DECIDED_BY_OLD, "brain-deepseek-backfill-1209-reading"]);
 // 料金（app/lib/llm-price.ts の deepseek-v4-pro: 一致 $0.022／不一致 $0.66／出力 $1.98 per 1M）
 const PRICE = { hit: 0.022, miss: 0.66, out: 1.98 };
 
@@ -91,7 +92,7 @@ async function callDeepSeek(user: string): Promise<{ json: unknown; usage: { hit
   for (const pc of pcs) {
     if (onlyId && !pc.id.startsWith(onlyId)) continue;
     const sm0 = (pc.condition_tiers as { search_mode?: { decided_by?: string } } | null)?.search_mode;
-    if (!onlyId && sm0 && !(redo && sm0.decided_by === DECIDED_BY_OLD)) { has++; continue; }
+    if (!onlyId && sm0 && !(redo && REDO_FROM.has(String(sm0.decided_by)))) { has++; continue; }
     if (onlyId) console.log(`本番の決定: ${JSON.stringify((pc.condition_tiers as { search_mode?: unknown } | null)?.search_mode)}`);
     const cs = (byPc.get(pc.id) ?? []).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     if (!cs.length) { noConv++; continue; }
@@ -114,7 +115,7 @@ async function callDeepSeek(user: string): Promise<{ json: unknown; usage: { hit
         // 伏せる（絶対）: DeepSeek に渡る会話の文は全部ここを通す
         const masked = ((ms ?? []) as Msg[]).filter((m) => m.text).map((m) => ({ ...m, text: maskPII(String(m.text), names) }));
         // 材料は本番と同じ関数（顧客の頭20件・検索の形の材料＋希望エリアの読みの1行）
-        const condLine = `顧客条件: 希望エリア=${area || "（無し）"}${pc.town_names?.length ? `・町=${pc.town_names.join("・")}` : ""}${searchModeCondSuffix(pc, masked, ENV)}`;
+        const condLine = `顧客条件: 希望エリア=${area || "（無し）"}${pc.town_names?.length ? `・町=${pc.town_names.join("・")}` : ""}${searchModeMaterialText(pc, masked, true)}`;
         const custTexts = masked.filter((m) => m.sender === "customer").slice(0, 20).map((m) => m.text as string);
         const talk = masked.slice(-60).map((m) => `[${ref(m.created_at)}] ${m.sender === "customer" ? "お客様" : "スタッフ"}: ${String(m.text).replace(/\s+/g, " ").slice(0, 300)}`).join("\n");
         const user = maskPII(`${condLine}\n\n【会話（新しい60件・古い順）】\n${talk}`, names);
@@ -161,6 +162,7 @@ async function callDeepSeek(user: string): Promise<{ json: unknown; usage: { hit
     console.log(`  ${r.id.slice(0, 8)}（会話 ${r.conv8}）「${r.area.slice(0, 40)}」→ ${a ? `${a.mode}/${a.place ?? "null"}/${a.certainty}/needs_check=${a.needs_check}・根拠「${(a.basis?.[0]?.text ?? "").slice(0, 30)}」` : r.why}`);
   }
   if (process.argv.includes("--list-needs")) { console.log(`要確認の全員（${needList.length}）:`); for (const x of needList) console.log(x); }
+  console.log(`材料の行が入った ${results.filter((r) => /希望エリアの読み/.test(r.line ?? "")).length}／${results.filter((r) => r.line).length}`);
   console.log(`読みの種類 ${JSON.stringify(kindCount)}・食い違い ${mism}`);
   console.log(`形ごと ${JSON.stringify(byMode)}・要確認 ${needs}・呼び出し ${usage.calls}・失敗 ${usage.fail}・トークン 一致${usage.hit}/不一致${usage.miss}/出力${usage.out}・費用 $${cost.toFixed(4)}`);
   if (!apply) { console.log("（書いていない・--apply --out= で書く）"); return; }
@@ -173,7 +175,7 @@ async function callDeepSeek(user: string): Promise<{ json: unknown; usage: { hit
     // 数えた時と同じ行だけ: updated_at が同じ・search_mode が空（その間に本番のブレインが書いた行・条件が書き換わった行は飛ばす）
     const prevAt = (prev.search_mode as { at?: string } | undefined)?.at;
     let q = db.from("property_customers").update({ condition_tiers: { ...prev, search_mode: p.after } }).eq("id", p.id).eq("updated_at", p.updated_at);
-    q = prevAt ? q.eq("condition_tiers->search_mode->>at", prevAt).eq("condition_tiers->search_mode->>decided_by", DECIDED_BY_OLD) : q.is("condition_tiers->search_mode", null);
+    q = prevAt ? q.eq("condition_tiers->search_mode->>at", prevAt).eq("condition_tiers->search_mode->>decided_by", String((prev.search_mode as { decided_by?: string }).decided_by)) : q.is("condition_tiers->search_mode", null);
     const { data, error } = await q.select("id");
     if (error) { bad++; console.warn(`  ${p.id.slice(0, 8)} 書けず: ${error.message}`); continue; }
     if (!(data ?? []).length) { skipped++; console.warn(`  ${p.id.slice(0, 8)} 数えた後に変わっていたので飛ばした`); continue; }
