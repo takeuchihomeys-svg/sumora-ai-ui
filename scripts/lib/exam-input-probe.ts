@@ -64,7 +64,7 @@ export function inputDiffMode(env: Record<string, string | undefined> = process.
 }
 /** 子の env: 試すスイッチを off にした物と on の物。LLM は呼ばない（probe）・判定なし・前の比べなし */
 export function probeEnvs(jobEnv: Record<string, string>, onSwitches: readonly string[]): { off: Record<string, string>; on: Record<string, string> } {
-  const base = { ...jobEnv, LLM_CASSETTE: "probe", EXAM_INPUT_DIFF: "off" };
+  const base: Record<string, string> = { ...jobEnv, LLM_CASSETTE: "probe", EXAM_INPUT_DIFF: "off" };
   const off = { ...base }; for (const s of onSwitches) off[s] = "off";
   return { off, on: { ...base } };
 }
