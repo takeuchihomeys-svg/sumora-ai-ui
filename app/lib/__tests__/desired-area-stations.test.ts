@@ -1,6 +1,6 @@
 // app/lib/__tests__/desired-area-stations.test.ts — desired_area を駅の表（station_map）の token の列挙に（作業員D・2026-12-08）
 import { storeDesiredAreaStations, desiredAreaStationsOf, withAreaOriginalNote, AREA_ORIGINAL_NOTE_HEAD, stationAroundStations, stationAroundText } from "../desired-area-stations";
-import { areaTownPendingWords, AREA_TOWN_PENDING_HEAD, townWordStations, AREA_TOWN_STATIONS } from "../area-town-words";
+import { areaTownPendingWords, unknownTownWords, AREA_TOWN_PENDING_HEAD, townWordStations, AREA_TOWN_STATIONS } from "../area-town-words";
 import { buildStationTokenIndex, stationTokenOf, stationTokenMerges, type StationMapRow } from "../station-token-index";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
@@ -140,6 +140,19 @@ t("AREA_TOWN_STATIONS: どの町も2〜5駅・根拠あり", Object.values(AREA_
 
 t("スイッチ off は何もしない", !storeDesiredAreaStations({ desired_area: EX }, null, idx, {}).changed);
 t("desired_area が無い updates は何もしない", !storeDesiredAreaStations({ rent_max: 1 }, null, idx, ON).changed);
+
+// 町の表に無い「〇〇町（周辺）」（12/08 夜 統括役の頼み・実物 95d81930「瓦屋町周辺」・AREA_TOWN_UNKNOWN_PENDING 既定 off）
+{ const UN = { ...ON, AREA_TOWN_UNKNOWN_PENDING: "on" };
+  const s = storeDesiredAreaStations({ desired_area: "瓦屋町周辺" }, { other_requests: "できるだけ綺麗な築年数が浅い物件" }, idx, UN);
+  t("表に無い町: 要確認の1行を足す・desired_area はそのまま", s.changed && s.kind === "town_pending" && s.updates.desired_area === "瓦屋町周辺" && String(s.updates.other_requests) === `できるだけ綺麗な築年数が浅い物件\n${AREA_TOWN_PENDING_HEAD}瓦屋町`, s.updates);
+  t("表に無い町: スイッチ off は今までどおり何もしない", !storeDesiredAreaStations({ desired_area: "瓦屋町周辺" }, null, idx, ON).changed);
+  t("表に無い町: 駅の町（大国町・弁天町）は拾わない", JSON.stringify(unknownTownWords("大国町・弁天町周辺・瓦屋町", (w) => !!stationTokenOf(w, idx))) === JSON.stringify(["瓦屋町"]));
+  t("表に無い町: 表にある町（新町）は二重にしない", JSON.stringify(unknownTownWords("新町・瓦屋町", (w) => !!stationTokenOf(w, idx))) === JSON.stringify(["瓦屋町"]));
+  { const r = storeDesiredAreaStations({ desired_area: "堀江周辺・瓦屋町" }, null, idx, UN); t("表に無い町: 表の町と一緒は1行にまとめる", String(r.updates.other_requests) === `${AREA_TOWN_PENDING_HEAD}堀江・瓦屋町`, r.updates); }
+  t("表に無い町: 区・市の語は拾わない", unknownTownWords("中央区・堺市・堺市堺区北瓦町", () => false).length === 0);
+  t("表に無い町: 駅だけの列挙は今までどおり書く", storeDesiredAreaStations({ desired_area: "本町・心斎橋" }, null, idx, UN).kind === "concrete" || !storeDesiredAreaStations({ desired_area: "本町・心斎橋" }, null, idx, UN).changed);
+  t("表に無い町: 同じ1行があれば変えない", !storeDesiredAreaStations({ desired_area: "瓦屋町周辺" }, { other_requests: `${AREA_TOWN_PENDING_HEAD}瓦屋町` }, idx, UN).changed);
+}
 
 console.log(`desired-area-stations: ${pass} 通過・${fail} 失敗`);
 if (fail) process.exitCode = 1;

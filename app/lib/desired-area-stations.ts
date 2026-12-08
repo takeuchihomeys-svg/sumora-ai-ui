@@ -22,7 +22,7 @@ import { AREA_PLAN_MAX_STATIONS } from "./osaka-area-profile";
 import { normStation } from "./osaka-geo";
 import { stagedOnGlobal } from "./staged-global";
 import { stationTokenOf, type StationTokenIndex } from "./station-token-index";
-import { areaTownPendingWords, withAreaTownPendingNote, replaceTownWordsWithStations, withoutAreaTownPendingNote } from "./area-town-words";
+import { areaTownPendingWords, unknownTownWords, withAreaTownPendingNote, replaceTownWordsWithStations, withoutAreaTownPendingNote } from "./area-town-words";
 
 type Env = Record<string, string | undefined>;
 export const DESIRED_AREA_STATIONS_SWITCH = "DESIRED_AREA_STATIONS_STORE";
@@ -31,6 +31,8 @@ export const AREA_UNREAD_NOTE_HEAD = "読めなかった駅: ";
 export const desiredAreaStationsOn = (env?: Env) => stagedOnGlobal("DESIRED_AREA_STATIONS_STORE", env);
 /** 竹内さんの決め（12/08 午後）: 町の語（堀江・新町…・ミナミ）は近くの駅で探す（area-town-words の AREA_TOWN_STATIONS）。既定 off・竹内さんに表を見せてから yuma */
 export const areaTownStationsOn = (env?: Env) => stagedOnGlobal("AREA_TOWN_STATIONS", env);
+/** 2026-12-08 夜 統括役の頼み: 町の表に無い「〇〇町（周辺）」も要確認の1行に載せる（area-town-words unknownTownWords・既定 off） */
+export const areaTownUnknownPendingOn = (env?: Env) => stagedOnGlobal("AREA_TOWN_UNKNOWN_PENDING", env);
 /** 竹内さんの決め（12/08 午後）: お客様の「難波」は地下鉄のなんばも含める＝南海の難波と地下鉄のなんばの両方の token を入れる（両方が確かな行の時だけ） */
 const STATION_TOGETHER: Readonly<Record<string, readonly string[]>> = { 難波: ["なんば", "難波"], なんば: ["なんば", "難波"] };
 
@@ -222,7 +224,9 @@ export function storeDesiredAreaStations<T extends Record<string, unknown>>(upda
   const baseOther = "other_requests" in updates ? (updates.other_requests as string | null | undefined) : (current?.other_requests as string | null | undefined);
   if (!r || r.area === from) {
     // 町か駅か決め待ちの語（堀江・新町 等）は desired_area を書き換えず、other_requests に要確認の1行だけ（統括役の頼み 12/08）
-    const words = areaTownPendingWords(from);
+    const known = areaTownPendingWords(from);
+    const unknown = idx && idx.size && areaTownUnknownPendingOn(env) ? unknownTownWords(from, (w) => !!stationTokenOf(w, idx)).filter((w) => !known.includes(w)) : [];
+    const words = [...known, ...unknown];
     const noted = withAreaTownPendingNote(baseOther, words);
     if (!words.length || noted === String(baseOther ?? "")) return same;
     return { updates: { ...updates, other_requests: noted }, changed: true, from, to: from, unread: [], kind: "town_pending" };

@@ -56,6 +56,22 @@ export function townWordStations(word: string | null | undefined): string[] | nu
   return k && AREA_TOWN_STATIONS[k] ? [...AREA_TOWN_STATIONS[k].stations] : null;
 }
 
+/**
+ * 2026-12-08 夜 作業員D（統括役の頼み・STORE の見張りで 95d81930「瓦屋町周辺」が印も付かずに残った）: 町の表に無い「〇〇町（周辺）」の語。
+ *   区切りごとに見て、語の形（townWordKey）が「町」で終わり、駅の表に無く（isStation が false）、町の表（AREA_TOWN_WORDS・AREA_TOWN_STATIONS）にも無い物だけ。
+ *   区・市を含む語は拾わない（区で探す話は別）。推測で駅に直さない＝要確認の1行に載せるだけ（AREA_TOWN_UNKNOWN_PENDING 既定 off）
+ */
+export function unknownTownWords(desiredArea: string | null | undefined, isStation: (w: string) => boolean): string[] {
+  const out: string[] = [];
+  for (const part of String(desiredArea ?? "").split(/[・、,，\/／\s()（）]+/)) {
+    const w = townWordKey(part);
+    if (!/^[^\s区市府県]{1,6}町$/.test(w)) continue;
+    if (AREA_TOWN_WORDS[w] || AREA_TOWN_STATIONS[w] || isStation(w) || out.includes(w)) continue;
+    out.push(w);
+  }
+  return out;
+}
+
 /** desired_area の中の決め待ちの語（区切りごとに見る・「〇〇周辺」「大阪市の堀江」も拾う・部分一致はしない） */
 export function areaTownPendingWords(desiredArea: string | null | undefined): string[] {
   const out: string[] = [];

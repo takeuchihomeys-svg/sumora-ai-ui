@@ -222,3 +222,9 @@
 - 台本 `scripts/search-morning-counts.ts`（前の日 JST・`--write` で quality_daily へ）・決まり `app/lib/search-morning-counts.ts`・試験 `app/lib/__tests__/search-morning-counts.test.ts`。毎朝の1枚（scripts/self-improve.ts）が呼んで1行を出す
 - metric は `morning_search:few_results`／`zero_results`／`staff_area_widen`／`ext_sent_overlap`（scope all）。`search:` にしない（統括Pro の1行が `like search_%` で読み、`_` が1字に当たって「最新の日」がずれるため）
 - 分かった事（12/02〜07）: 終わった検索の多くで result が null（件数が読めない）・property_count 0 でも count_number/count_text/zero_reason が無い「件数の字が無い0」がある→別に数えて出す。送った物件の大半は画像から読んだ物（vision）で pickup_id が無く、拡張の物件と名前でも重ならない（30日: AIX で送った 130 のうち pickup_id 57・名前 58／画像 302 のうち 0）
+
+## 12/08 夜 作業員D の追加（統括役の頼み）
+- RENT_SECOND_TIER: 額が30万を超える時は第二を作らない（RENT_SECOND_MAX_FIRST_YEN・2つの額の一方が30万超でも第一を下げない）。全件監査の変な値5人のうち4人は 11/15 より前の sync-from-screening の10倍の家賃の行（会話に結ばれていない重複の行・本物の行は正しい額）。読む穴は 11/15 の SYNC_SCREENING_PC_GUARD（normalizeRentUnits）で塞がっている
+- AREA_TOWN_UNKNOWN_PENDING（既定 off）: 町の表に無い「〇〇町（周辺）」も other_requests に「エリア要確認（所在地か駅か決め待ち）: 瓦屋町」の1行（area-town-words unknownTownWords・駅の表にある町＝大国町・弁天町は拾わない）
+- 補充 scripts/backfill-desired-area-stations-1208.ts（既定は書かない・--apply --out= で前後を残して書く・history に backfill_area_stations_1208）。12/08 夜の数え: 402行のうち駅の列挙に変わる 100
+- 瓦屋町の駅の案（area-town-stations-1208.ts --word=瓦屋町 --pat=中央区瓦屋町）: 松屋町・長堀橋・谷町九丁目・日本橋（表に入れるのは竹内さんに見せてから）

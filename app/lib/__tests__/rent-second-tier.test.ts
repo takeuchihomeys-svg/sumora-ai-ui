@@ -41,5 +41,13 @@ t("スイッチ: env on で on", rentSecondTierOn({ RENT_SECOND_TIER: "on" }) ==
 
 // ── CONDITION_TIERS_BARE_UNITS on でも同じ
 { const B = { ...ON, CONDITION_TIERS_BARE_UNITS: "on" }; for (const [r, want] of [["5.6万程希望(8万程も検討可)", "[56000,80000]"], ["〜7.5万、可能なら7.0万", "[70000,75000]"], ["〜8万", "[80000,90000]"]] as const) { const x = form(r, undefined, B); t(`BARE_UNITS on: ${r}`, JSON.stringify(rents(x)) === want, rents(x)); } }
+// ── 30万を超える額は第二を作らない（12/08 夜 全件監査の変な値5人の実物の額・第一は off と同じ）
+//   監査の5人の額は列（rent_max）から来た yenMax（フォームの字の読みは 1200000円 を 120000 に読む）なので、部分を直に作って確かめる
+const rp = (...ys: number[]) => ys.map((y) => ({ item: "rent", strength: "first", text: `${y}円`, norm: { yenMax: y } })) as unknown as Parameters<typeof rentTiersOf>[0];
+for (const y of [1_200_000, 1_000_000, 600_000, 300_001]) t(`30万超: ${y} 第二なし`, rentTiersOf(rp(y)) === null, rentTiersOf(rp(y)));
+t("30万超: 2つの額の一方が80万", rentTiersOf(rp(80_000, 800_000)) === null);
+t("30万ちょうど: 第二 31万", rentTiersOf(rp(300_000))?.second === 310_000);
+{ const on = form("300000円"); t("ちょうど30万は第二を作る", JSON.stringify(rents(on)) === "[300000,310000]", rents(on)); }
+{ const off = form("8万 / 80万", undefined, BASE), on = form("8万 / 80万"); t("2つの額で一方が30万超: 第一を下げない", JSON.stringify(on.tiers[0]) === JSON.stringify(off.tiers[0]), { on: on.tiers[0], off: off.tiers[0] }); }
 console.log(`rent-second-tier: ${pass} 通過・${fail} 失敗`);
 if (fail) process.exitCode = 1;

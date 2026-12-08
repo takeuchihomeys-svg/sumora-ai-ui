@@ -22,8 +22,12 @@ const TOWNS: Array<{ word: string; pats: string[] }> = [
   { word: "本庄西", pats: ["北区本庄西"] }, { word: "喜連西", pats: ["平野区喜連西"] }, { word: "池田市渋谷", pats: ["池田市渋谷"] },
 ];
 
+// 12/08 夜（統括役の頼み・瓦屋町）: --word=瓦屋町 --pat=中央区瓦屋町 で1語だけ（表に足す前の案・人が読んで決める）
+const cliArg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=").slice(1).join("=");
+const ONE = cliArg("word") ? [{ word: cliArg("word")!, pats: (cliArg("pat") ?? cliArg("word")!).split(",") }] : null;
+
 async function main() {
-  for (const t of TOWNS) {
+  for (const t of ONE ?? TOWNS) {
     const props = new Map<string, Array<{ station: string; walk: number | null }>>();
     for (const pat of t.pats) {
       const { data, error } = await db.from("property_pickups").select("property_name, location").ilike("pdf_text", `%${pat}%`).not("location", "is", null).limit(500);

@@ -663,6 +663,7 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
  *   家賃が必須（must）の人は第二を作らない・第一も下げない。画面からも読まれうる＝__switchStagedOn の口（sizePlanOn と同じ）
  */
 export const RENT_SECOND_STEP_YEN = 10_000;
+export const RENT_SECOND_MAX_FIRST_YEN = 300_000;
 export function rentSecondTierOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
   if (g) return g("RENT_SECOND_TIER", env, { kind: "off" });
@@ -674,6 +675,9 @@ export function rentTiersOf(parts: ReadonlyArray<CondPart>): { first: number; se
   if (rent.some((p) => p.strength === "must")) return null;
   const vals = [...new Set(rent.filter((p) => p.strength === "first" && p.norm?.yenMax != null && p.norm.yenMax > 0).map((p) => p.norm!.yenMax!))].sort((a, b) => a - b);
   if (!vals.length) return null;
+  // 2026-12-08 夜 統括役の決め（全件監査の変な値5人・1200000円 等の0の打ち間違いに見える額）: 額が30万を超える時は第二を作らない（変な額を広げない・第一は今まで通り）。
+  //   2つの額の人も、どちらかが30万を超える時は第一を下げない（「8万 / 80万」の様な打ち間違いで第一を動かさない）
+  if (vals[vals.length - 1] > RENT_SECOND_MAX_FIRST_YEN) return null;
   if (vals.length >= 2) return { first: vals[0], second: vals[vals.length - 1], two: true };
   return { first: vals[0], second: vals[0] + RENT_SECOND_STEP_YEN, two: false };
 }
