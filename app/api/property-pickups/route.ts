@@ -119,7 +119,10 @@ export async function GET(req: NextRequest) {
       const ckj = await import("@/app/lib/counter-kitchen-image-judge");
       if (rj.pickupRejudgeOn() || ckj.counterKitchenImageJudgeOn()) await rj.rejudgePendingEquipment(supabase, pcid);
     }
-    return NextResponse.json(await buildDetail(pcid, conv, nBatches, hours));
+    // 2026-12-08 作業員A（統括役・C の点検の穴）: 1人の詳細はその会話の入れ物で作る（PROPERTY_CONDITION_TIERS 等の段がその会話で効く）。
+    //   会話が分からない時（pcid だけ）は今まで通り env だけ。表の読みは 300ms で打ち切り
+    const { withConversationStage } = await import("@/app/lib/staged-conv-server");
+    return NextResponse.json(await withConversationStage(conv, () => buildDetail(pcid, conv, nBatches, hours)));
   }
 
   const [{ data, error }, notesRes] = await Promise.all([
@@ -354,8 +357,13 @@ async function buildList(since: string) {
       arr.push(r);
       rowsByKey.set(key, arr);
     }
+    // 2026-12-08 作業員A（統括役・C の点検の穴）: 一覧は会話をまたぐので入れ物の外 → 表を1回だけ読み（300ms で打ち切り・失敗は env だけ）、
+    //   お客様ごとにその会話の入れ物で数える（NEW_ARRIVAL_SENT_ROOM_ONLY の yuma・pct がその会話で効く・STAFF_TODO_SILENT_FOLLOWUP と同じ形）
+    const ss = await import("@/app/lib/switch-stage");
+    const ov = (await ss.loadOverridesSafe()).rows;
     for (const [key, rows] of rowsByKey) {
-      const sum = summarizeNewArrivals(rows, sentNamesByKey.get(key) ?? [], nowMs);
+      const cid = byKey.get(key)?.conversation_id ?? ((rows as Array<{ conversation_id?: string | null }>).find((r) => r.conversation_id)?.conversation_id ?? null);
+      const sum = ss.runWithSwitchStage({ conversationId: cid, overrides: ov, loadedAt: 0, fellBack: false }, () => summarizeNewArrivals(rows, sentNamesByKey.get(key) ?? [], nowMs));
       if (sum.count > 0) newBy.set(key, sum);
     }
   }
