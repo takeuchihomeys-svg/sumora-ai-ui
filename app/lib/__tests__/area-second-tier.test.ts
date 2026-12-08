@@ -1,6 +1,6 @@
 // app/lib/__tests__/area-second-tier.test.ts — 条件の段の第二のエリア（AREA_SECOND_TIER・竹内さんの決め 12/08 夕・案B）（作業員D・2026-12-08 夜）
 //   実物（監査 scripts/audit-area-second-tier-1208.ts）の言葉をそのまま使う。第一が変わらない事も見る
-import { areaSecondOf, withTierAreas, stationOnlyArea, secondAreaTextsOf, areaSecondTierOn } from "../area-second-tier";
+import { areaSecondOf, lineSecondStationsOf, LINE_SECOND_MAX_STOPS, withTierAreas, stationOnlyArea, secondAreaTextsOf, areaSecondTierOn } from "../area-second-tier";
 import { buildConditionTiers, type ConditionTiers } from "../condition-tiers";
 import { buildStationTokenIndex, type StationMapRow } from "../station-token-index";
 let pass = 0, fail = 0;
@@ -69,6 +69,38 @@ t("順: 「でも」だけの節は順にしない（0177e9ed）", second("大�
 delete process.env.AREA_SECOND_TIER; delete process.env.AREA_SECOND_TIER_STAGE;
 t("スイッチ: 既定 off", areaSecondTierOn({}) === false);
 t("スイッチ: env on で on", areaSecondTierOn({ AREA_SECOND_TIER: "on" }) === true);
+
+// ── 駅と沿線の両方を書いた人（竹内さん 12/09「同じ沿線まで広げてよい」・実物 51bdf318「忍ケ丘駅周辺(片町線沿線付近)」）
+{ // 本番の line_stations の並びそのまま（片町線は京橋が無く放出・鴫野の順・直通の JR東西線にも「片町線」が当たる）
+  const L2: Record<string, string[]> = { ...lines,
+    "片町線": ["放出", "鴫野", "徳庵", "鴻池新田", "住道", "野崎", "四条畷", "忍ケ丘", "星田", "河内磐船"],
+    "JR東西線": ["加島", "御幣島", "海老江", "新福島", "北新地", "大阪天満宮", "大阪城北詰", "京橋", "放出"],
+    "北大阪急行南北線": ["江坂", "緑地公園", "桃山台", "千里中央", "箕面船場阪大前", "箕面萱野"],
+    "大阪市高速軌道谷町線": ["都島", "関目高殿"] };
+  const lt = new Map<string, string[]>();
+  for (const [l, st] of Object.entries(L2)) for (const x of st) lt.set(x, [...(lt.get(x) ?? []), l]);
+  const idxL = { ...buildStationTokenIndex([...lt.entries()].map(([token, ls]) => ({ token, confidence: 100, source: "hardcoded", realpro_lines: ls }))), lineOrder: L2 };
+  const secondL = (area: string) => { const x = tiersOf(area); return x.area ? areaSecondOf(x.area.raw, secondAreaTextsOf(x), x.area, idxL) : null; };
+  // 沿線の駅の選び方（純関数）: 実物 51bdf318 の書き方
+  const r = lineSecondStationsOf("忍ケ丘駅周辺(片町線沿線付近)", idxL);
+  t("駅＋沿線: スタッフが広げた野崎・住道・放出・鴫野が入る", !!r && ["野崎", "住道", "放出", "鴫野", "四条畷", "星田"].every((x) => r.stations.includes(x)), r?.stations);
+  t("駅＋沿線: 書いた忍ケ丘は入れない", !!r && !r.stations.includes("忍ケ丘"), r?.stations);
+  t("駅＋沿線: 京橋・直通の JR東西線の駅（北新地 等）・乗り換えの先（都島・関目高殿）は入れない", !!r && !["京橋", "北新地", "加島", "都島", "関目高殿"].some((x) => r.stations.includes(x)) && JSON.stringify(r.lines) === JSON.stringify(["片町線"]), r);
+  t("駅＋沿線: 同じ線を2回書いても1本・区を並べても作る（実物 c5622599）", !!lineSecondStationsOf("忍ケ丘駅周辺(片町線沿線付近)・忍ケ丘駅周辺(片町線沿線)・都島区・大阪市旭区", idxL));
+  const e = lineSecondStationsOf("御堂筋線沿いの江坂駅あたり", idxL);
+  t("駅＋沿線: 御堂筋線沿いの江坂 → 御堂筋線と北大阪急行の8駅まで", !!e && e.stations.includes("本町") && !e.stations.includes("なんば") && e.stations.includes("千里中央") && !e.stations.includes("江坂"), e);
+  t("駅＋沿線: 8駅の線", LINE_SECOND_MAX_STOPS === 8);
+  // 全件の数えで目で読んで外した形（実物の言葉）
+  for (const x of ["御堂筋線中津から江坂、中央線九条、西九条周辺", "南海本線石津川駅周辺・南海本線(湊～高石)周辺", "谷町線、千日前線、鶴橋駅", "阪神線 大阪環状線 御堂筋線", "JR阪和線・大阪環状線", "片町線沿線"]) t(`駅＋沿線: 作らない「${x}」`, lineSecondStationsOf(x, idxL) === null, lineSecondStationsOf(x, idxL));
+  // 段で: 第一は変えない・第二の段は from line（実物 d2a6e733 の言葉）
+  const a = secondL("御堂筋線の江坂駅、東三国駅周辺");
+  t("駅＋沿線: from は line・第一の駅は外す", a?.from === "line" && !a.stations.includes("江坂") && !a.stations.includes("東三国") && a.stations.includes("本町"), a);
+  const tiers = tiersOf("御堂筋線の江坂駅、東三国駅周辺");
+  const w = withTierAreas(tiers, a);
+  t("駅＋沿線: 第一の段の駅は今のまま", JSON.stringify(w.tiers[0].area?.stations) === JSON.stringify(tiers.area?.stations), w.tiers[0].area);
+  t("駅＋沿線: 第二の段の from は line", w.tiers.some((x) => x.rank === 2 && x.area?.from === "line"), w.tiers.map((x) => x.area?.from));
+  t("駅＋沿線: 駅だけは今まで通り前後1駅", secondL("忍ケ丘")?.from === "adjacent");
+}
 
 console.log(`area-second-tier: ${pass} 通過・${fail} 失敗`);
 if (fail) process.exitCode = 1;

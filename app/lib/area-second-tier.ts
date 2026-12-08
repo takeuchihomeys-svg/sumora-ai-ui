@@ -31,7 +31,44 @@ import { AREA_SECOND_RE, type ConditionTiers, type ConditionTier, type TierArea 
 type Env = Record<string, string | undefined>;
 export const areaSecondTierOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AREA_SECOND_TIER", env, STAGE_OFF);
 
-export type AreaSecond = { stations: string[]; wards: string[]; from: "order" | "adjacent"; why: string };
+export type AreaSecond = { stations: string[]; wards: string[]; from: "order" | "adjacent" | "line"; why: string };
+
+/**
+ * 2026-12-09 1時すぎ 竹内さん「駅＋沿線で書いた人の第二のエリアを、同じ沿線まで広げてよい」（統括役経由）。
+ *   「忍ケ丘駅周辺(片町線沿線付近)」「御堂筋線沿いの江坂駅あたり」のように駅と沿線の両方を書いた人は、第二＝その沿線の駅（第一の駅は外す）。
+ *   沿線の範囲: スタッフの実物（51bdf318・件数の少ない時に忍ケ丘から片町線の野崎・住道・放出・鴫野まで広げて送った）で、書いた駅から8駅まで。
+ *   書いた駅を通る路線だけ（「片町線」が直通の JR東西線にも当たるが、忍ケ丘を通らない JR東西線の北新地 等は入れない）。
+ *   乗り換えの先（京橋から別の線・都島・関目高殿 等）へは広げない＝沿線の駅だけ。地域・読めない語・区間が混ざる時は作らない（区は第一のまま）
+ */
+export const LINE_SECOND_MAX_STOPS = 8;
+export const LINE_NEAR_RE = /周辺|付近|あたり|辺り|近く|沿い|沿線/;
+export function lineSecondStationsOf(raw: string, idx: StationTokenIndex): { stations: string[]; base: string[]; lines: string[] } | null {
+  const t = nf(raw);
+  // 区を並べて書いた人（実物 c5622599＝会話 51bdf318「忍ケ丘駅周辺(片町線沿線付近)・…・都島区・大阪市旭区」）も駅＋沿線の部分で作る（区は第一のまま）
+  if (AREA_ANYWHERE_RE.test(t)) return null;
+  // 全件の数え（12/09 未明・403行）で目で読んで絞った: 区間（「中津から江坂」「湊～高石」）は沿線の範囲を書いた人＝作らない。
+  //   駅の近さ（周辺・付近・あたり）か沿い・沿線の言葉がある時だけ（「谷町線、千日前線、鶴橋駅」「阪神線 大阪環状線 御堂筋線」の様に線を場所として並べた人は作らない）
+  if (/[〜~～]|から.*(?:まで|間)|の間/.test(t) || !LINE_NEAR_RE.test(t)) return null;
+  const w = parseAreaWant(t);
+  // 同じ線を2回書いた人（51bdf318「忍ケ丘駅周辺(片町線沿線付近)・忍ケ丘駅周辺(片町線…」）は1つに数える
+  const lineWords = w.lines.filter((x) => !COMPANY_ONLY_RE.test(x.word.trim())).filter((x, i, xs) => xs.findIndex((y) => y.lines.join() === x.lines.join()) === i);
+  if (lineWords.length !== 1) return null;
+  // 線の名前の中の駅の字（「大阪環状線」の大阪）は書いた駅にしない
+  const stWords = w.stations.filter((s) => !lineWords.some((l) => l.word.includes(s.word)));
+  if (!stWords.length || stWords.length > 3 || w.places.length || w.regions.length || w.unread.length || w.anchors.length || w.directions.length) return null;
+  const base = stWords.map((s) => stationTokenOf(s.station, idx)).filter((x): x is string => !!x);
+  if (!base.length) return null;
+  const baseKeys = new Set(base.map(key));
+  const out: string[] = [], used: string[] = [];
+  for (const l of lineWords) for (const line of l.lines) {
+    const order = lineStationsOf(line, idx);
+    const pos = order.map((s, i) => (baseKeys.has(key(stationTokenOf(s, idx) ?? s)) ? i : -1)).filter((i) => i >= 0);
+    if (!pos.length) continue; // 書いた駅を通らない路線（直通の別の線）は入れない
+    uniqPush(used, line);
+    order.forEach((s, i) => { if (pos.some((p) => Math.abs(p - i) <= LINE_SECOND_MAX_STOPS)) { const tk = stationTokenOf(s, idx); if (tk && !baseKeys.has(key(tk))) uniqPush(out, tk); } });
+  }
+  return out.length ? { stations: out, base, lines: used } : null;
+}
 
 // 「蒲生4丁目」と「蒲生四丁目」は同じ駅（監査 06db94a8）
 const KANJI_DIGIT = "〇一二三四五六七八九";
@@ -134,6 +171,15 @@ export function areaSecondOf(raw: string, secondTexts: ReadonlyArray<string>, fi
     whys.push(`「${c.slice(0, 30)}」（〜も検討可・〜でも可）`);
   }
   let from: AreaSecond["from"] = "order";
+  // 1.5 駅と沿線の両方を書いた人はその沿線の駅（12/09 竹内さん・お客様が順を書いた時はそちら）
+  if (!ordered) {
+    const ln = lineSecondStationsOf(t, idx);
+    if (ln) {
+      const firstKeys0 = new Set([...first.stations, ...ln.base].map(key));
+      const stations = ln.stations.filter((s) => !firstKeys0.has(key(s)));
+      return stations.length ? { stations, wards: [], from: "line", why: `駅と沿線で書いた希望（${ln.base.join("・")}・${ln.lines.join("・")}）の沿線の駅・書いた駅から${LINE_SECOND_MAX_STOPS}駅まで（竹内さんの決め 12/09）` } : null;
+    }
+  }
   // 2. 駅だけで書いた人は前後1駅（お客様が順を書いた時はそちら）
   if (!ordered) {
     const written = stationOnlyArea(t, kinds);

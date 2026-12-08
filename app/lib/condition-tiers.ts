@@ -93,8 +93,8 @@ export type TierArea = {
   stations: string[];
   wards: string[];
   added: { stations: string[]; wards: string[] } | null;
-  /** first＝第一のまま／order＝お客様が書いた順／adjacent＝駅で書いた希望の同じ路線の前後1駅 */
-  from: "first" | "order" | "adjacent";
+  /** first＝第一のまま／order＝お客様が書いた順／adjacent＝駅で書いた希望の同じ路線の前後1駅／line＝駅と沿線の両方を書いた希望のその沿線の駅（12/09 竹内さん） */
+  from: "first" | "order" | "adjacent" | "line";
   why: string;
   sites?: import("./condition-tiers-sites").TiersSites;
 };
