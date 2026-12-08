@@ -30,22 +30,28 @@ for (const [area, staff] of REAL) {
     if (ok === false) wrong++;
   } else assert.equal(m.needs_check, true, area);
 }
-// 竹内さん 12/08 午後の決定（町の語・周辺は近くの駅で探す・市は要確認）の後: 確か 2・要確認 7。
-//   確か 2 のうち「南堀江・新町・桜川・西長堀」はスタッフが所在地で検索していたが、決定で駅（近くの駅）が正しい＝スタッフと違うのは 1 だけ
-assert.equal(sure, 2, "確か 2・要確認 7");
+// 竹内さん 12/08 の決定（午後: 町の語・周辺は近くの駅／夕方: 市の名前・大阪市内は所在地）の後: 確か 4・要確認 5。
+//   確か 4 のうち「南堀江・新町・桜川・西長堀」はスタッフが所在地で検索していたが、決定で駅（近くの駅）が正しい＝スタッフと違うのは 1 だけ
+assert.equal(sure, 4, "確か 4・要確認 5");
 assert.equal(wrong, 1, "スタッフと違う確かは決定で駅に倒した町の語の1人だけ");
 assert.equal(read("南堀江・新町・桜川・西長堀").place, "station");
 
 // 個別
-assert.equal(read("寝屋川市・門真市・四條畷市").needs_check, true, "市の名前は決まっていない＝要確認");
-assert.equal(read("寝屋川市・門真市・四條畷市").undecided, true);
+assert.equal(read("寝屋川市・門真市・四條畷市").place, "location", "市の名前は所在地（竹内さん 12/08 夕方）");
+// 直近1日の外れ4回（駅の検索に市を混ぜた物）: 3回は所在地・近鉄八尾の混ざる1回は要確認（会話で駅が分かればブレインが駅）
+assert.equal(read("大阪市").place, "location");
+assert.equal(read("大阪市内難波より").place, "location");
+assert.equal(read("八尾市・近鉄八尾").needs_check, true);
+assert.ok(read("八尾市・近鉄八尾").cues.some((c) => c.kind === "station_word" && c.text === "近鉄八尾"), "鉄道会社の頭は駅");
 assert.equal(readSearchModeMaterial({ desired_area: "堀江周辺" }).place, "station", "町の語は既定の表で駅（近くの駅）");
 assert.equal(readSearchModeMaterial({ desired_area: "ミナミ" }).place, "station");
 assert.equal(readSearchModeMaterial({ desired_area: "本町周辺" }).cues[0].kind, "around");
 assert.equal(readSearchModeMaterial({ desired_area: "西区" }).place, "location", "区は今のまま所在地");
 assert.equal(readSearchModeMaterial({ desired_area: "堺市・商店街近く" }).cues.some((c) => c.kind === "landmark"), true);
 assert.equal(read("鶴橋駅・玉造駅・今里駅・布施駅・今里駅周辺").place, "station");
-assert.equal(read("大阪市内").needs_check, true);
+assert.equal(read("大阪市内").place, "location", "大阪市内＝大阪市の全区");
+assert.equal(read("大阪市内").cues[0].kind, "city_wide");
+assert.equal(read("どこでも").needs_check, true);
 const dist = read("港区から車で30分ぐらいの距離ならどこでも");
 assert.equal(dist.needs_check, true);
 assert.ok(dist.cues.some((c) => c.kind === "distance_from"));
@@ -70,7 +76,8 @@ assert.ok(line.startsWith("検索の形の材料: 候補 段分け（駅）"), l
 
 // ブレインの決定の受け取り
 const okd = acceptBrainSearchMode({ mode: "location", basis: [{ kind: "quote", text: "西区あたりで", ref: "ab12cd34" }], certainty: "high" }, readSearchModeMaterial({ desired_area: "西区" }));
-assert.equal(acceptBrainSearchMode({ mode: "location", basis: [{ kind: "quote", text: "寝屋川市で", ref: "x" }], certainty: "high" }, read("寝屋川市・門真市・四條畷市"))?.needs_check, true, "市を所在地と決めたら要確認");
+assert.equal(acceptBrainSearchMode({ mode: "location", basis: [{ kind: "quote", text: "寝屋川市で", ref: "x" }], certainty: "high" }, read("寝屋川市・門真市・四條畷市"))?.needs_check, false, "市は所在地で確か（竹内さん 12/08 夕方）");
+assert.equal(acceptBrainSearchMode({ mode: "station", basis: [{ kind: "quote", text: "近鉄八尾駅の近くで", ref: "x" }], certainty: "high" }, read("八尾市・近鉄八尾"))?.needs_check, false, "混ざる時は会話で駅が分かればブレインが駅と決めてよい");
 assert.equal(okd?.needs_check, false);
 assert.equal(okd?.place, "location");
 assert.equal(acceptBrainSearchMode({ mode: "location", basis: [], certainty: "high" }, null)?.needs_check, true, "根拠が無ければ要確認");
