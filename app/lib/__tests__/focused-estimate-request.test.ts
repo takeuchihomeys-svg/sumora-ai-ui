@@ -64,5 +64,45 @@ describe("今まで通り（上書きしない）", () => {
     eq(resolveFocusedEstimateRequest("初期費用を抑えたいです", OURS).reason, "not_estimate_ask"));
 });
 
+// 2026-12-09 作業員L2（台帳 #291 の ab7ea742 の型）: 依頼の形を広げる（FOCUSED_ESTIMATE_ASK_WIDE・既定 off）。本文は言い換え（会話の材料は入れない）
+describe("広げた依頼の形（wide=true だけ当たる・既定 off は今のまま）", () => {
+  const wideOnly = [
+    "そこ初期費用くらですか？",            // 打ち間違い（い が無い）
+    "それの初期費用おねがいします",        // 初期費用＋お願い
+    "この部屋の初期費用お願い致します。",
+    "初期費用ぜんぶおしえてほしいです",    // ひらがなの おしえて
+    "初期費用はどうなりますか？",
+    "総額どれぐらいになりそうですか",
+  ];
+  for (const t of wideOnly) {
+    it(`off は依頼と読まない: ${t}`, () => eq(resolveFocusedEstimateRequest(t, OURS, { wide: false }).reason, "not_estimate_ask"));
+    it(`on は見積書送る: ${t}`, () => eq(resolveFocusedEstimateRequest(t, OURS, { wide: true }).reason, "focused_estimate_request"));
+  }
+  it("既定（段の表・env 無し）は off", () => {
+    const keep = process.env.FOCUSED_ESTIMATE_ASK_WIDE; delete process.env.FOCUSED_ESTIMATE_ASK_WIDE;
+    try { eq(resolveFocusedEstimateRequest("そこ初期費用くらですか？", OURS).reason, "not_estimate_ask"); }
+    finally { if (keep !== undefined) process.env.FOCUSED_ESTIMATE_ASK_WIDE = keep; }
+  });
+  it("env=on で既定の読みも on", () => {
+    const keep = process.env.FOCUSED_ESTIMATE_ASK_WIDE; process.env.FOCUSED_ESTIMATE_ASK_WIDE = "on";
+    try { eq(resolveFocusedEstimateRequest("そこ初期費用くらですか？", OURS).reason, "focused_estimate_request"); }
+    finally { if (keep === undefined) delete process.env.FOCUSED_ESTIMATE_ASK_WIDE; else process.env.FOCUSED_ESTIMATE_ASK_WIDE = keep; }
+  });
+  const notAsk = [
+    "初期費用10万くらいに抑えたいです",     // 数の後の くらい（条件）
+    "初期費用安くなりますか？",             // 値下げの相談
+    "初期費用を抑えたいです",
+    "費用はどうなりますか？解約の時の",     // 初期費用でない費用
+    "初期費用くらいは自分で払えます",       // くらい（い あり）
+  ];
+  for (const t of notAsk) it(`on でも依頼ではない: ${t}`, () => eq(resolveFocusedEstimateRequest(t, OURS, { wide: true }).reason, "not_estimate_ask"));
+  it("on でも持ち込みのお部屋は今のまま（focus_not_ours）", () =>
+    eq(resolveFocusedEstimateRequest("それの初期費用おねがいします", BROUGHT, { wide: true }).reason, "focus_not_ours"));
+  it("on でも主のお部屋が無ければ今のまま（no_focus）", () =>
+    eq(resolveFocusedEstimateRequest("初期費用はどうなりますか？", null, { wide: true }).reason, "no_focus"));
+  it("on でも空きを聞いていればブレインに任せる", () =>
+    eq(resolveFocusedEstimateRequest("まだ空いてますか？初期費用はどうなりますか", OURS, { wide: true }).reason, "also_vacancy"));
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) { console.log(failures.join("\n")); process.exit(1); }

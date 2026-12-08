@@ -22,6 +22,7 @@
 // 実送信での線（scripts/audit-focused-estimate-request.ts・2026-09-27・直近180日・グループと YUMA を除く）は memory/dept_line_reply.md と設計知見に記録。
 
 import { FORM_LABEL_RE, isConditionFormMessage } from "./line-reply-prompts";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 /**
  * 見積もりの依頼。見積の依頼形（CUSTOMER_ESTIMATE_REQUEST_RE と同じ形から「ありがとう」「合わせて」を外した物）＋
@@ -33,6 +34,26 @@ import { FORM_LABEL_RE, isConditionFormMessage } from "./line-reply-prompts";
  */
 export const FOCUSED_ESTIMATE_ASK_RE =
   /(?:御|お)?見積(?:書|り|もり)?(?:を|も|が|は|の|だけ|の方)?[^\n。]{0,8}(?:お願い|欲しい|ほしい|ください|下さい|頂け|いただけ|出して|だして|送って|作って|貰え|もらえ|(?:いただき|頂き|もらい|貰い)たい|可能|できます|出来ます|ですか|見たい|みたい|欲しく|ほしく|依頼)|(?:初期費用|費用|総額)(?![】：:]|の限度|の上限|\s*[⇒→])(?:は|が|って|の|も|とか|面|等)?[^\n。]{0,8}(?:いくら|どのくらい|どれくらい|どれ位|教えて|知りたい|しりたい|出して|だして|出せ|見せて|計算)/;
+
+/**
+ * 2026-12-09 作業員L2（台帳 #291 の ab7ea742 の型・統括役の頼み）: 送ったお部屋に「金額を聞く」→ 竹内さんは AIX【見積書送る】なのに、
+ *   上の FOCUSED_ESTIMATE_ASK_RE が依頼と読まず決まりが効かなかった番（line_watch_turns 90日・主のお部屋＝こちらが送った物 の4番）:
+ *     ab7ea742＝初期費用＋「くら」（いくら の打ち間違い）／615499ba＝初期費用＋お願い（お願いが動詞の並びに無い）／
+ *     c024b7b9＝初期費用＋ひらがなの おしえて／fecda03f＝初期費用＋どうなり
+ *   その4つの形だけを足す（初期費用・総額に限る。「費用はどうなる」は解約・更新の費用も指すので入れない）。
+ *   「初期費用15万くらい」（数の後のくらい）・「初期費用安く」（値下げの相談）は足さない。
+ *   既定 off（FOCUSED_ESTIMATE_ASK_WIDE）。主のお部屋の決まり（resolveFocusedEstimateRequest）だけが読む。estimate-ask-signal・property-check-task は今のまま
+ */
+export const FOCUSED_ESTIMATE_ASK_WIDE_RE =
+  /(?:初期費用|総額)(?:は|って|の方|も)?\s*お?くら(?:です|でしょ|になり)|(?:初期費用|総額)(?:を|も|の方|だけ|の計算|の算出|の見積り?)?\s*(?:お願い|おねがい)|(?:初期費用|総額)(?![】：:]|の限度|の上限|\s*[⇒→])(?:は|が|って|の|も|とか)?[^\n。]{0,8}(?:おしえて|どうなり|どうなる|どうなって|どのぐらい|どれぐらい|どんくらい|どんぐらい)/;
+
+export const focusedEstimateAskWideOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) =>
+  stagedOn("FOCUSED_ESTIMATE_ASK_WIDE", env, STAGE_OFF);
+
+/** 主のお部屋への見積もりの依頼か（wide=true で FOCUSED_ESTIMATE_ASK_WIDE_RE も数える） */
+export function isFocusedEstimateAsk(body: string, wide: boolean): boolean {
+  return FOCUSED_ESTIMATE_ASK_RE.test(body) || (wide && FOCUSED_ESTIMATE_ASK_WIDE_RE.test(body));
+}
 
 /** 空き・募集状況の質問（「まだ空いてますか」「募集中ですか」「申込入ってますか」「上の階は空きないでしょうか」） */
 export const VACANCY_ASK_RE =
@@ -56,14 +77,15 @@ export type FocusedEstimate = { hit: boolean; reason: FocusedEstimateReason; foc
 /**
  * @param turnText お客様の今回の連投（最後のこちらの発言より後・未返信・古い→新しいを改行でつないだ文字。brain-aix-feedback.unrepliedCustomerTurn の text）
  * @param focus    customer-state の主のお部屋（無ければ null）
+ * @param opts.wide 依頼の形を広げる（既定は段の表の FOCUSED_ESTIMATE_ASK_WIDE・既定 off）
  */
-export function resolveFocusedEstimateRequest(turnText: string | null | undefined, focus: FocusRoomLite | null): FocusedEstimate {
+export function resolveFocusedEstimateRequest(turnText: string | null | undefined, focus: FocusRoomLite | null, opts: { wide?: boolean } = {}): FocusedEstimate {
   const raw = (turnText ?? "").trim();
   const body = raw.replace(FORM_LABEL_RE, " ");
   const alsoVacancy = VACANCY_ASK_RE.test(body);
   const out = (hit: boolean, reason: FocusedEstimateReason): FocusedEstimate => ({ hit, reason, focusName: focus?.name ?? null, alsoVacancy });
   // 条件フォーム（【初期費用の限度額】⇒…）は見積もりの依頼ではない
-  if (!raw || isConditionFormMessage(raw) || !FOCUSED_ESTIMATE_ASK_RE.test(body)) return out(false, "not_estimate_ask");
+  if (!raw || isConditionFormMessage(raw) || !isFocusedEstimateAsk(body, opts.wide ?? focusedEstimateAskWideOn())) return out(false, "not_estimate_ask");
   if (!focus) return out(false, "no_focus");
   if (focus.ended) return out(false, "focus_ended");
   if (!focus.sentByUs) return out(false, "focus_not_ours");

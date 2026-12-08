@@ -16,7 +16,8 @@ import { isPostApplyStatus } from "../app/lib/llm-alt-provider";
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
 // 2026-12-09 作業員L2（統括役の頼み・費用の細分化）: ASKS_COST_LEAF=on（既定 off）で費用の問いを葉に分けて数える（聞き返しは同じ葉だけ）
-const COST_LEAF = (process.env.ASKS_COST_LEAF ?? "").trim().toLowerCase() === "on";
+//   晩の仕事（scripts/lib/exam-night-jobs.ts）は 12/09 から --cost-leaf を付けて回す（統括役の OK・費用0・1週見る）。env の ASKS_COST_LEAF=on でも同じ
+const COST_LEAF = (process.env.ASKS_COST_LEAF ?? "").trim().toLowerCase() === "on" || process.argv.includes("--cost-leaf");
 
 (async () => {
   const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
