@@ -19,6 +19,7 @@
 //      ただし src=columns（登録の列から作った項目・埋め戻し）は数えない。登録の列から作った物はお客様の言葉より強くしない
 //      （2026-12-09 統括役の決め・作業員C: 埋め戻しで at＝埋め戻しの時刻になり、30日の自動の書き込み 187行のうち 60行を誤って止める所だった）
 //   3. 狭める・外す書き込み（間取りの集合が真に小さくなる・エリアの語が減る）で、根拠の発言にその項目の言葉が無い → 止める（送った物件の値で条件を狭めない）
+//      ただし根拠の文が読めない（空・null）時は当てない（言葉が「無い」と「分からない」を分ける・2026-12-09 案C）
 //   4. それ以外 → 書く
 
 import type { CondItem } from "./condition-tiers";
@@ -65,7 +66,10 @@ export function layoutSetOf(value: unknown): Set<string> | null {
   return out.size ? out : null;
 }
 
-const areaParts = (v: unknown) => String(v ?? "").normalize("NFKC").split(/[・、,，/／\s]+/).map((x) => x.trim()).filter(Boolean);
+// 2026-12-09 作業員C（統括役の決め・案A/B）: 「または」でも区切り、括弧の書き添え「(…)」は語から外す（378aa376「天王寺区またはその周辺」を1語と見て
+// 書き足しを狭めと誤った）。語の末尾の「沿線」「線沿い」も取って比べる（4ff6fc21 の根拠「御堂筋線」と「御堂筋線沿線」が合わなかった）
+const areaParts = (v: unknown) => String(v ?? "").normalize("NFKC").replace(/\([^()]*\)/g, "").split(/[・、,，/／\s]+|または/).map((x) => x.trim()).filter(Boolean);
+const areaCore = (x: string) => x.replace(/(駅|周辺|あたり|辺り|付近|エリア|沿線|線沿い)+$/g, "");
 
 /** 書き込みが今の値を狭める・外すか（間取りは集合・エリアは語。他の列は数字の向きを見ない＝null） */
 export function narrowsOrRemoves(field: string, current: unknown, proposed: unknown): { narrows: boolean; lost: string[] } | null {
@@ -79,7 +83,7 @@ export function narrowsOrRemoves(field: string, current: unknown, proposed: unkn
   if (field === "desired_area") {
     const a = areaParts(current), b = areaParts(proposed);
     if (!a.length) return null;
-    const core = (x: string) => x.replace(/(駅|周辺|あたり|辺り|付近|エリア)$/g, "");
+    const core = areaCore;
     const lost = a.filter((x) => !b.some((y) => core(y) === core(x) || y.includes(core(x))));
     return { narrows: lost.length > 0, lost };
   }
@@ -96,7 +100,7 @@ export function evidenceMentionsItem(field: string, proposed: unknown, evidenceT
     return [...b].some((x) => ev.includes(x)) || /間取り|部屋数|広め|狭/.test(ev);
   }
   if (field === "desired_area") {
-    return areaParts(proposed).some((x) => { const c = x.replace(/(駅|周辺|あたり|辺り|付近|エリア)$/g, ""); return c.length >= 2 && ev.includes(nfk(c)); });
+    return areaParts(proposed).some((x) => { const c = areaCore(x); return c.length >= 2 && ev.includes(nfk(c)); });
   }
   return true;
 }
@@ -137,7 +141,10 @@ export function prefMapWriteVerdict(args: {
     return { field, action: "skip", reason: `地図の${item}は根拠の発言より新しい（${e?.src_at ?? String(e?.at).slice(0, 16)}・${e?.quote ?? ""}）` };
   }
   const nr = narrowsOrRemoves(field, args.current, args.proposed);
-  if (nr?.narrows && !evidenceMentionsItem(field, args.proposed, args.evidenceText)) {
+  // 案C（2026-12-09 統括役の決め）: 根拠の文が読めない（空・null）時は決まり3を当てない。「言葉が無い」と「分からない」を分ける
+  // （c5622599・0ab610f5: 根拠の発言が messages に無く、会話ではスタッフと決めた範囲に列を合わせた正しい書き込みだった）
+  const evidenceKnown = String(args.evidenceText ?? "").trim() !== "";
+  if (evidenceKnown && nr?.narrows && !evidenceMentionsItem(field, args.proposed, args.evidenceText)) {
     return { field, action: "skip", reason: `根拠の発言に${item}の言葉が無いのに狭める（消える: ${nr.lost.slice(0, 4).join("・")}）` };
   }
   return { field, action: "write", reason: "書く" };

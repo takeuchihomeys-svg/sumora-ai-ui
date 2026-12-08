@@ -77,6 +77,29 @@ console.log("■ 埋め戻しの項目（src=columns）は決まり2で数えな
   eq("columns でも根拠なしの狭めは止める（決まり3）", nr.action, "skip");
 }
 
+console.log("■ 監査の止めた行の実物（2026-12-09・案A/B/C・30日の自動の書き込み 187行から）");
+{
+  const v = (writer: string, field: string, current: string, proposed: string, evidenceText: string | null) =>
+    prefMapWriteVerdict({ field, writer, current, proposed, messageAt: "2026-12-01T00:00:00Z", evidenceText, customer: null }).action;
+  // 案A: 根拠「御堂筋線」と書く値「御堂筋線沿線」
+  eq("4ff6fc21 沿線は根拠の線名で合う → 書く", v("format", "desired_area",
+    "難波〜本町辺り・心斎橋・難波・本町・湊・天下茶屋・堺・今宮戎・粉浜・七道・岸里玉出・新今宮・住吉大社・住ノ江・萩ノ茶屋・石津川・諏訪ノ森・浜寺公園・羽衣・高石・北助松・松ノ浜・泉大津・忠岡・大阪市浪速区",
+    "御堂筋線沿線", "１２月から１月中旬 12万位内 1LDK なるべく新しく 御堂筋線 駅から15分以内 できるだけ抑えたい 同棲可能 保証人なし 夜職でも入居可能"), "write");
+  // 案B: 「または」と括弧の書き添え
+  eq("378aa376 書き足しは狭めでない → 書く", v("condition_brain", "desired_area", "天王寺区またはその周辺", "天王寺区・その周辺(寺田町駅付近の保育園へ自転車送迎可能な範囲)", "宜しくお願い致します"), "write");
+  eq("「または」で区切る", narrowsOrRemoves("desired_area", "天王寺区またはその周辺", "天王寺区・その周辺(寺田町駅付近)")?.narrows, false);
+  // 案C: 根拠の文が読めない
+  eq("c5622599 根拠が読めない → 決まり3を当てない（書く）", v("p4", "desired_area",
+    "京橋行きやすいエリア・東淀川・大阪・福島・野田・西九条・弁天町・大正・芦原橋・今宮・新今宮・天王寺・寺田町・桃谷・鶴橋・玉造・森ノ宮・大阪城公園・京橋・桜ノ宮・天満・放出・鴫野・徳庵・鴻池新田・住道・野崎・四条畷・忍ケ丘・星田・河内磐船",
+    "忍ケ丘駅周辺(片町線沿線付近)", null), "write");
+  eq("0ab610f5 根拠が空 → 書く", v("format", "desired_area", "江坂〜西田辺・野田阪神〜小路・玉出〜西梅田・田辺〜野江内代・九条〜深江橋・大正〜京橋・動物園前〜天神橋筋六丁目・今里・鶴橋・鶴橋今里", "梅田・難波", ""), "write");
+  // 止まり続ける2行（送った物件の値で狭めた）
+  eq("62ffc5aa 送った物件の後の「このあたり」で 1DK を外す → 止める", v("brain_bridge", "floor_plan", "1LDK、1DK", "1LDK", "それともしこのあたりありましたら一緒にお願いいたします🙇"), "skip");
+  eq("e8154cab 「この物件はないですか？」で 1LDK を外す → 止める", v("brain_bridge", "floor_plan", "1DK〜1LDK", "1DK", "この物件はないですか？"), "skip");
+  // 根拠の文が読めても、エリアの言葉が無い狭めは今までどおり止める
+  eq("根拠に言葉が無いエリアの狭めは止める", v("p4", "desired_area", "難波・心斎橋・本町", "本町", "よろしくお願いします"), "skip");
+}
+
 console.log("■ 列→項目");
 eq("列", ["desired_area", "rent_min", "walk_minutes", "pet"].map(prefMapItemOfField), ["area", "rent", "walk", null]);
 
