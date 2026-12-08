@@ -664,6 +664,8 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
  */
 export const RENT_SECOND_STEP_YEN = 10_000;
 export const RENT_SECOND_MAX_FIRST_YEN = 300_000;
+/** 駐車場代込みの額（「駐車場代込で10万」「駐車場込み」「駐車場代含め」） */
+export const RENT_WITH_PARKING_RE = /駐車場(?:代|料金|料)?(?:も)?(?:込|含)/;
 export function rentSecondTierOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
   if (g) return g("RENT_SECOND_TIER", env, { kind: "off" });
@@ -678,6 +680,12 @@ export function rentTiersOf(parts: ReadonlyArray<CondPart>): { first: number; se
   // 2026-12-08 夜 統括役の決め（全件監査の変な値5人・1200000円 等の0の打ち間違いに見える額）: 額が30万を超える時は第二を作らない（変な額を広げない・第一は今まで通り）。
   //   2つの額の人も、どちらかが30万を超える時は第一を下げない（「8万 / 80万」の様な打ち間違いで第一を動かさない）
   if (vals[vals.length - 1] > RENT_SECOND_MAX_FIRST_YEN) return null;
+  // 2026-12-09 0時すぎ 竹内さん「12のまま」（統括役経由・実物 c2c15bbe「12万まで / 駐車場代込で10万円くらいであるととても良いです」）:
+  //   安い方の額が駐車場代込みの額の時は、家賃だけの理想の額ではないので第一を下げない。第二は決めの無い所＝1つだけの人と同じ形（第一＋1万）
+  if (vals.length >= 2) {
+    const cheap = rent.filter((p) => p.strength === "first" && p.norm?.yenMax === vals[0]);
+    if (cheap.some((p) => RENT_WITH_PARKING_RE.test(String(p.text ?? "")))) { const top = vals[vals.length - 1]; return { first: top, second: top + RENT_SECOND_STEP_YEN, two: false }; }
+  }
   if (vals.length >= 2) return { first: vals[0], second: vals[vals.length - 1], two: true };
   return { first: vals[0], second: vals[0] + RENT_SECOND_STEP_YEN, two: false };
 }

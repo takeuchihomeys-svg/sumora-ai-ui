@@ -228,3 +228,4 @@
 - AREA_TOWN_UNKNOWN_PENDING（既定 off）: 町の表に無い「〇〇町（周辺）」も other_requests に「エリア要確認（所在地か駅か決め待ち）: 瓦屋町」の1行（area-town-words unknownTownWords・駅の表にある町＝大国町・弁天町は拾わない）
 - 補充 scripts/backfill-desired-area-stations-1208.ts（既定は書かない・--apply --out= で前後を残して書く・history に backfill_area_stations_1208）。12/08 夜の数え: 402行のうち駅の列挙に変わる 100
 - 瓦屋町の駅の案（area-town-stations-1208.ts --word=瓦屋町 --pat=中央区瓦屋町）: 松屋町・長堀橋・谷町九丁目・日本橋（表に入れるのは竹内さんに見せてから）
+- 12/09 0時すぎ 竹内さんの決め2つ: ①瓦屋町を町の表に（松屋町・長堀橋・谷町九丁目・日本橋・谷町六丁目は入れない）→ 95d81930 に補充で当てた（前後は scratchpad backfill-kawaramachi-1209.json）②2つの額のうち安い方が駐車場代込みの時は第一を下げない（c2c15bbe／会話 235f6589 は 12万のまま・第二は第一＋1万＝13万・RENT_WITH_PARKING_RE）
