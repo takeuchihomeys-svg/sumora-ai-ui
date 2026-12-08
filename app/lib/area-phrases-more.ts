@@ -9,7 +9,7 @@
 // 純関数・DB 依存なし。area-phrases.readAreaPhrases が on の時だけ呼ぶ。
 import { stationPoint, distanceKm, STATION_LINES, WARD_COORDS, normWard, linesInText, type LatLon } from "./osaka-geo";
 import { transitData, transit } from "./transit-route";
-import { prefOfStation } from "./station-direct";
+import { prefOfStation, alongLineNames } from "./station-direct";
 import type { AreaPhraseHit } from "./area-phrases";
 
 export const WALK_KM_PER_MIN = 0.08; // Q7 徒歩1分＝80m
@@ -146,7 +146,8 @@ export function readMoreAreaPhrases(text: string, hits: ReadonlyArray<AreaPhrase
     const i = m.index ?? 0;
     if (used(i, m[0].length)) continue;
     const d = transitData();
-    const lines = linesInText(m[1]).flatMap((h) => h.lines).filter((l) => d.lines[l]);
+    // 2026-12-09 作業員D: 直通の相手の線は外す（LINE_ALONG_NO_THROUGH_RUN・station-direct.alongLineNames）
+    const lines = alongLineNames(m[1], { contextText: raw }).filter((l) => d.lines[l]);
     const st = [...new Set(lines.flatMap((l) => d.lines[l]))].filter(inOsaka);
     if (!st.length) continue;
     out.push({ kind: "line", phrase: m[0], base: [], stations: st, wards: [], why: `${m[1]}付近＝線沿いと同じ（大阪府内のその線の全駅・竹内さんの答え Q3）` });

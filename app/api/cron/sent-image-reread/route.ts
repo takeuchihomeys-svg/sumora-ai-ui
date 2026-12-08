@@ -25,7 +25,18 @@ async function handleGET(req: NextRequest) {
       await finishCronLog(id, report.ok, { ...report.counts, dry: report.dry, conversations: report.conversations });
     } catch { /* 記録だけ・失敗しても読み直しは変えない */ }
   }
-  return NextResponse.json(report, { status: report.ok ? 200 : 500 });
+  // 2026-12-09 作業員D（統括役の頼み）: 結ばれた会話の送った物件の顧客の空きを毎晩埋める（SENT_PROPERTIES_LINK_FILL・sent-properties-link.sweepSentPropertiesLink）。
+  //   読み直しとは別の1手・失敗しても読み直しの結果は変えない
+  let linkFill: unknown = null;
+  try {
+    const { sweepSentPropertiesLink } = await import("@/app/lib/sent-properties-link");
+    const { supabase } = await import("@/app/lib/supabase-server");
+    linkFill = await sweepSentPropertiesLink(supabase, { dry: sp.get("dry") === "1" });
+    const { startCronLog, finishCronLog } = await import("@/app/lib/cron-logger");
+    const id = await startCronLog("sent-properties-link:sweep");
+    await finishCronLog(id, true, linkFill as Record<string, unknown>);
+  } catch (e) { console.warn("[sent-image-reread] link sweep:", e instanceof Error ? e.message : e); }
+  return NextResponse.json({ ...report, linkFill }, { status: report.ok ? 200 : 500 });
 }
 
 // 2026-11-21 作業員N: cron_run_logs に記録を残す（記録だけ・動きは変えない・止める CRON_LOG_WRAP=off）

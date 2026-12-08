@@ -12,6 +12,7 @@
 //   ※ 片付けの判定は app/lib/aix-item-cleanup.ts（純関数）・監査 scripts/audit-aix-item-cleanup.ts
 //   定時一覧       … cron/announce-aix-actions（10:30〜20:30 の2時間ごと）
 import { supabase } from "@/app/lib/supabase-server";
+import { fillSentPropertiesCustomer } from "@/app/lib/sent-properties-link";
 import { buildAixActionNotice, isFreshAixTurn } from "@/app/lib/aix-action-text";
 import { AIX_BUTTON_LABELS } from "@/app/lib/aix-taxonomy";
 import { isSimulatedCustomerTurn } from "@/app/lib/customer-sim-guard";
@@ -270,6 +271,8 @@ async function enqueueAixPropertySearch(conversationId: string, action: string, 
     if (pcs && pcs.length === 1) {
       customerId = pcs[0].id as string;
       await supabase.from("conversations").update({ property_customer_id: customerId }).eq("id", conversationId).is("property_customer_id", null);
+      // 2026-12-09 作業員D (A): 結ぶ前に送った物件の顧客の空きを埋める（SENT_PROPERTIES_LINK_FILL・既定 off）
+      await fillSentPropertiesCustomer(supabase, conversationId, customerId);
     }
   }
   if (!customerId) return;
