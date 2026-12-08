@@ -59,11 +59,24 @@ t("区の後ろの括弧に町・駅の語（12/09 統括役の決め）", () =>
   assert.equal(k("浪速区・中央区(堀江、桜川、大国町)"), "town");
 });
 
-t("阿倍野だけ＝所在地（竹内さん 12/09）", () => {
-  assert.equal(k("阿倍野"), "all_location");
-  assert.equal(areaReadingLine(readAreaWording("阿倍野")), "希望エリアの読み: 全部区・市（大阪市阿倍野区）・阿倍野＝所在地（竹内さんの決め 12/09）");
-  assert.equal(k("阿倍野駅"), "all_station", "駅と書いた時は駅");
-  assert.notEqual(k("天王寺"), "all_location", "決めの無い語は今のまま");
+t("区と駅が同じ名前の語（竹内さんの決め 12/09: 何も付かなければ所在地・駅と書けば駅・文の手がかりで駅）", () => {
+  // 何も付かない語 → 所在地
+  for (const s of ["阿倍野", "天王寺", "大正", "藤井寺", "福島・都島"]) assert.equal(k(s), "all_location", s);
+  assert.equal(areaReadingLine(readAreaWording("天王寺")), "希望エリアの読み: 全部区・市（大阪市天王寺区）・区と駅が同じ名前・何も付いていなければ所在地（竹内さんの決め 12/09）");
+  assert.equal(areaReadingLine(readAreaWording("藤井寺")), "希望エリアの読み: 全部区・市（藤井寺市）・区と駅が同じ名前・何も付いていなければ所在地（竹内さんの決め 12/09）");
+  // 「駅」付き → 駅
+  for (const s of ["天王寺駅", "阿倍野駅"]) assert.equal(k(s), "all_station", s);
+  assert.equal(k("天王寺区"), "all_location");
+  // 文に駅の手がかり → 言い直しとして添える（ブレインが駅と読める・食い違いに数えない）
+  for (const txt of ["天王寺駅の近くがいいです", "御堂筋線の天王寺あたりで", "天王寺から徒歩で通える所"]) {
+    const r = readAreaWording("天王寺", [txt]);
+    assert.equal(r.kind, "all_location");
+    assert.ok(r.restate && /駅の手がかり/.test(r.restate), txt);
+    assert.equal(areaReadingMismatch(r, { place: "station", needs_check: false }), null, txt);
+  }
+  assert.equal(readAreaWording("天王寺", ["天王寺区で探してます"]).restate, null, "区の言い方は駅の手がかりではない");
+  // 手がかりが無いのに駅と答えたら食い違い（記録だけ）
+  assert.equal(areaReadingMismatch(readAreaWording("大正"), { place: "station", needs_check: false }), "読み location・ブレイン station");
 });
 
 console.log(`search-mode-area-reading: ${n} OK`);
