@@ -29,6 +29,9 @@ ok("大阪≠大阪梅田", !match("大阪梅田", "大阪"));
 ok("大阪≠新大阪", !match("新大阪", "大阪"));
 ok("本町＝本町", match("本町", "本町"));
 ok("本町≠堺筋本町", !match("堺筋本町", "本町"));
+ok("谷町9丁目＝谷町九丁目", match("谷町9丁目", "谷町九丁目"));
+ok("四天王寺前夕陽ヶ丘＝四天王寺前夕陽ケ丘", match("四天王寺前夕陽ヶ丘", "四天王寺前夕陽ケ丘"));
+ok("天満≠天満橋", !match("天満橋", "天満"));
 ok("popup に括弧形の乗り換えなし", /LINE_HUB_PAREN_COMMUTE_RE/.test(fs.readFileSync(path.join(ROOT, "chrome-extension/popup.js"), "utf8")));
 
 console.log("\nOK " + n + " checks\n");

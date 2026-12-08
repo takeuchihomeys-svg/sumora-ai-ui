@@ -3617,20 +3617,31 @@ function setupAreaModeSelector(c, siteKey) {
   // resolveWardLoose で解決できる区+地名複合トークン（「鶴見区槇塚」等）
   const hasWardCompoundToken = _cl.areaTokens.some(t =>
     !WARD_CODE_MAP[t] && !NEIGHBORHOOD_WARD_MAP[t] && resolveWardLoose(t));
+  // 2026-12-08 D: search_mode（needs_check=false）の place を area_mode より先に見る
+  //   location→ward / station→station。needs_check=true・欄無し・tiered は今まで通り area_mode
+  let _smMode = null;
+  try {
+    const sm = c.search_mode;
+    if (sm && typeof sm === "object" && sm.needs_check === false && String(sm.mode || "") !== "tiered") {
+      const place = sm.place != null ? String(sm.place) : String(sm.mode || "");
+      if (place === "location") _smMode = "ward";
+      else if (place === "station") _smMode = "station";
+    }
+  } catch (_) {}
   // DBのarea_modeが明示設定されている場合は分類結果より優先
   // ただし area_mode=station でもテキストが明確な地域（旧バグ誤保存）なら auto 扱いに降格
   const _isClearlyArea = _cl.hasArea && !_cl.hasStation;
   const _dbMode = (c.area_mode === 'station' && _isClearlyArea) ? null
     : (c.area_mode === 'station' || c.area_mode === 'ward') ? c.area_mode
     : null;
-  const defaultMode = _dbMode ||
+  const defaultMode = _smMode || _dbMode ||
     ((_cl.hasStation || hasResolvableRoute)
       ? ((hasSpecificWardToken || hasWardCompoundToken) ? "ward" : "station")
       : "ward");
 
   // DOM がない状態（underbarモード等）でも currentAreaMode だけはセットしておく
   // DBに area_mode が明示設定されている場合は "db" にして自動補正（③/③-pre）をスキップ
-  _areaModeSource = _dbMode ? "db" : "auto";
+  _areaModeSource = _smMode ? "search_mode" : (_dbMode ? "db" : "auto");
   currentAreaMode = defaultMode;
 
   const selectorEl = document.getElementById("area-mode-selector");
@@ -5385,25 +5396,30 @@ function openInstructions(siteKey) {
         console.log("[AX] itandi 電車1本: " + _direct_it.targets.join("・") + " に乗り換えなしの沿線 → 駅をすべて選択", itandiLines);
       }
 
-      // 2026-10-02 v2.5.66〜67 ⑯ サーバーの決定論の area_plan（「なんば・梅田に出やすい」＝電車15分・乗換なし／「梅田まで乗り換えなし」＝沿線ぜんぶ／
-      //   「梅田まで乗換なしで20分以内」＝その分の駅）がある時は、手元の語の分解（「梅田に出」「すい」）と上の「電車1本」より優先する。
-      //   路線・駅の名前はサーバーが ITANDI の表（line_maps）で直した物（area_plan.sites）。手で駅を入れた回・地域を手で選んだ回はスタッフの指定を優先
+      // 2026-12-08: サーバー area_plan の駅名・itandi_lines をそのまま使う（言い換え・isKnownStation で絞らない）。
+      //   missing.itandi の駅だけ従来どおり拡張で直す。手で駅／所在地を選んだ回はスタッフ指定を優先。
       if (apiData?.area_plan && !_adjStation_it && _lockedMode_itandi !== "ward" && !(_areaModeSource === "user" && isWardArea_itandi)) {
-        const _ps_it = apiData.area_plan.sites?.itandi || apiData.itandi || {};
-        const _planSt_it = (_ps_it.station_names || []).filter(s => isKnownStation(s));
-        const _planLines_it = _ps_it.line_names || [];
-        const _linesMode_it = apiData.area_plan.mode === "lines";
-        if (_planLines_it.length > 0 && (_planSt_it.length > 0 || _linesMode_it)) {
-          itandiLines.length = 0;
-          _planLines_it.forEach(n => { if (!itandiLines.includes(n)) itandiLines.push(n); });
-          stationNames = [...new Set(_planSt_it)];
-          _selectAllLineStations_it = _linesMode_it;
-          if (isWardArea_itandi) {
-            isWardArea_itandi = false;
-            currentAreaMode = "station";
-            updateAreaModeUI();
+        const _Rit = (typeof SUMORA_RESOLUTION !== "undefined" && SUMORA_RESOLUTION) || null;
+        const _fromPlanIt = _Rit && _Rit.conditionsFromAreaPlan
+          ? _Rit.conditionsFromAreaPlan(apiData.area_plan, "itandi")
+          : null;
+        if (_fromPlanIt && _fromPlanIt.ok) {
+          const _missIt = new Set((_fromPlanIt.missing && _fromPlanIt.missing.itandi) || []);
+          const _planSt_it = (_fromPlanIt.station_names || []).filter((s) => !_missIt.has(s));
+          const _planLines_it = _fromPlanIt.itandi_lines || [];
+          const _linesMode_it = apiData.area_plan.mode === "lines";
+          if (_planLines_it.length > 0 || _planSt_it.length > 0) {
+            itandiLines.length = 0;
+            _planLines_it.forEach((n) => { if (!itandiLines.includes(n)) itandiLines.push(n); });
+            stationNames = [...new Set(_planSt_it)];
+            _selectAllLineStations_it = _linesMode_it;
+            if (isWardArea_itandi) {
+              isWardArea_itandi = false;
+              currentAreaMode = "station";
+              updateAreaModeUI();
+            }
+            console.log("[AX] itandi area_plan そのまま: 路線 " + itandiLines.length + "・駅 " + stationNames.length + (_missIt.size ? "・missing " + [..._missIt].join("・") : ""));
           }
-          console.log("[AX] itandi area_plan（決定論）: " + apiData.area_plan.summary + " → 路線 " + itandiLines.length + "・駅 " + stationNames.length + (_linesMode_it ? "・路線ごとに全駅" : ""));
         }
       }
 
@@ -5988,26 +6004,31 @@ function openInstructions(siteKey) {
         console.log("[AX] 電車1本: " + _direct.targets.join("・") + " に乗り換えなしの沿線 → 駅をすべて選択", _direct.lines);
       }
 
-      // 2026-10-02 v2.5.66〜67 ⑯ サーバーの決定論の area_plan（「なんば・梅田に出やすい」＝電車15分・乗換なし／「梅田まで乗り換えなし」＝沿線ぜんぶ／
-      //   「梅田まで乗換なしで20分以内」＝その分の駅）がある時は、手元の語の分解（松浦さんの回で「すい所」が駅に入った）と上の「電車1本」より優先する。
-      //   駅・路線はサーバーがリアプロの表（station_map・line_maps）で直した物（area_plan.sites）。手で駅を入れた回・地域を手で選んだ回はスタッフの指定を優先
+      // 2026-12-08: サーバー area_plan の駅名・realpro_lines をそのまま使う（言い換え・isKnownStation で絞らない）。
+      //   missing の駅だけ従来どおり拡張で直す。手で駅／所在地を選んだ回はスタッフ指定を優先。
       if (apiData?.area_plan && !_adjStation_rp && _lockedMode !== "ward" && !(_areaModeSource === "user" && currentAreaMode === "ward")) {
-        const _ps = apiData.area_plan.sites?.realpro || apiData.realpro || {};
-        const _planSt = (_ps.station_names || []).filter(s => isKnownStation(s));
-        const _planRoutes = _ps.route_ids || [];
-        const _linesMode = apiData.area_plan.mode === "lines";
-        if (_planSt.length > 0 || (_linesMode && _planRoutes.length > 0)) {
-          realpro_station_names.length = 0;
-          _planSt.forEach(s => { if (!realpro_station_names.includes(s)) realpro_station_names.push(s); });
-          route_ids.length = 0;
-          _planRoutes.forEach(r => { if (!route_ids.includes(r)) route_ids.push(r); });
-          city_codes.length = 0;
-          _selectAllLineStations = _linesMode;
-          if (currentAreaMode !== "station") {
-            currentAreaMode = "station";
-            updateAreaModeUI && updateAreaModeUI();
+        const _Rrp = (typeof SUMORA_RESOLUTION !== "undefined" && SUMORA_RESOLUTION) || null;
+        const _fromPlan = _Rrp && _Rrp.conditionsFromAreaPlan
+          ? _Rrp.conditionsFromAreaPlan(apiData.area_plan, "realpro")
+          : null;
+        if (_fromPlan && _fromPlan.ok) {
+          const _missRp = new Set((_fromPlan.missing && (_fromPlan.missing.realpro || _fromPlan.missing.reins)) || []);
+          const _planSt = (_fromPlan.station_names || []).filter((s) => !_missRp.has(s));
+          const _planRoutes = _fromPlan.route_ids || [];
+          const _linesMode = apiData.area_plan.mode === "lines";
+          if (_planSt.length > 0 || (_linesMode && _planRoutes.length > 0) || (_fromPlan.realpro_lines || []).length) {
+            realpro_station_names.length = 0;
+            _planSt.forEach((s) => { if (!realpro_station_names.includes(s)) realpro_station_names.push(s); });
+            route_ids.length = 0;
+            _planRoutes.forEach((r) => { if (!route_ids.includes(r)) route_ids.push(r); });
+            city_codes.length = 0;
+            _selectAllLineStations = _linesMode;
+            if (currentAreaMode !== "station") {
+              currentAreaMode = "station";
+              updateAreaModeUI && updateAreaModeUI();
+            }
+            console.log("[AX] area_plan そのまま: 駅 " + realpro_station_names.length + "・路線 " + route_ids.length);
           }
-          console.log("[AX] area_plan（決定論）: " + apiData.area_plan.summary + " → 駅 " + realpro_station_names.length + "・路線 " + route_ids.length + (_linesMode ? "・路線ごとに全駅" : ""));
         }
       }
 

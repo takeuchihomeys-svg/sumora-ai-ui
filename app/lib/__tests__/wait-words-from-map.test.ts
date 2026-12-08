@@ -22,8 +22,9 @@ console.log("■ 今の地図の待ちは正しい");
   const bad = checkWaits();
   assert(bad.length === 0, "地図の待ちに問題: " + bad.join(" / "));
   // 2.8.333: リセット押す待ち（reset_press_wait）＋空確認（reset_empty_check）
-  assert(LOOP_WAITS.length === 11, "待ちは11つ（検索後・並べ替え2・リセット押す待ち・落ち着く・空確認・見えるまで・保険・20秒の3つ）");
-  console.log("  ✓ 11つの待ち・どの手にあるか・言葉・秒数が正しい");
+  // 2.8.338: 検索後の物件取得待ち（acquire_after_search）を追加 → 12
+  assert(LOOP_WAITS.length === 12, "待ちは12つ（検索後・取得待ち・並べ替え2・リセット押す待ち・落ち着く・空確認・見えるまで・保険・20秒の3つ）");
+  console.log("  ✓ 12つの待ち・どの手にあるか・言葉・秒数が正しい");
 }
 
 console.log("■ 拡張の WAIT_WORDS は地図と同じ（生成部分が古くない）");
@@ -50,6 +51,8 @@ console.log("■ 各待ちは拡張のコードで使われている（地図に
   const bg = read("chrome-extension/background.js");
   const used: Record<string, boolean> = {
     search_to_sort: /_setBulkWaitById\("search_to_sort", wait\)/.test(dl),
+    // 2.8.338: 検索後の物件取得待ち（60〜75秒）
+    acquire_after_search: /_setBulkWaitById\("acquire_after_search", _acquireWaitLimitMs\)/.test(dl),
     sort_lag: /_setBulkWaitById\("sort_lag", 1200 \+ _lagG\)/.test(dl),
     sort_resume_lag: /_setBulkWaitById\("sort_resume_lag", _lagR\)/.test(dl),
     // リセット後の待ちは background が id を送る（言葉は bulk-dl の WAIT_WORDS）
@@ -65,7 +68,7 @@ console.log("■ 各待ちは拡張のコードで使われている（地図に
     api_reload_gap: /_gapBeforeNext\(customer && customer\.id, null, "api_reload_gap", 20000\)/.test(bg),
   };
   for (const w of LOOP_WAITS) assert(used[w.id] === true, `待ち ${w.id} がコードで使われていない（地図に書いただけ）`);
-  console.log("  ✓ 11つとも配線されている");
+  console.log("  ✓ 12つとも配線されている");
 }
 
 console.log("■ 悪い地図を止める（自己点検）");

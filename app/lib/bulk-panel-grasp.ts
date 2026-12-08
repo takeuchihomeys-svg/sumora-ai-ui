@@ -98,6 +98,9 @@ function nm(s: string | null | undefined): string {
 
 function actionFromMove(move: string): string | null {
   const m = String(move || "");
+  // ★ 2.8.335: 押したあとの文（settle／空確認）を『押す最中』にしない
+  //   「APIから読み直して入れる」は下の /入れ/ で fill.now にする（読み直し単体は null にしない）
+  if (/リセットを押して|落ち着|空を確か|空確認/.test(m)) return null;
   if (/リセット/.test(m)) return PANEL_PHASE_WORDS.reset.now;
   if (/次ページ|送付済み/.test(m)) return PANEL_PHASE_WORDS.all_sent.now;
   if (/外す/.test(m)) return PANEL_PHASE_WORDS.reset.now;
@@ -137,7 +140,15 @@ export function formatBulkPanelGrasp(g: BulkPanelGraspInput | null | undefined):
     now = "一括 " + index + "/" + total + "（客名未把握）";
   }
 
-  const resetting = /外して/.test(act) || /外す/.test(act) || /外:/.test(act) || /間取外/.test(act) || /リセットを押/.test(act);
+  // ★ 2.8.335: 落ち着き／空確認の「いま」もリセット中（つぎ＝条件読み直し）として扱う
+  const resetting =
+    /外して/.test(act) ||
+    /外す/.test(act) ||
+    /外:/.test(act) ||
+    /間取外/.test(act) ||
+    /リセットを押/.test(act) ||
+    /リセット後/.test(act) ||
+    /空確認後/.test(act);
   const afterName = resetAfterName(cur, nxt, g.resetPos);
   let next = "";
   if (resetting && g.resetPos === "pre_fill") {

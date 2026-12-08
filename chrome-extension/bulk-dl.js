@@ -845,15 +845,27 @@
             return;
           }
         }
+        // ★ 2.8.337: 0件待ちでは armed が立たない → 沈黙保険も検索確認済なら客完了へ（約135秒無進捗×2tick）
         if (
           _pipelineSilenceTicks >= 2
           && !_autoPdfRun
           && !_adSortInFlight
-          && _autoSendArmed
+          && (_autoSendArmed || _zeroCount0CanFinish())
         ) {
           var nSilence = 0;
           try { nSilence = tracked.filter(function (t) { return t && t.btn && t.btn.isConnected; }).length; } catch (_) { nSilence = 0; }
           if (nSilence < 1) {
+            var _sil00 = false;
+            try {
+              var _evS = _localScreenEvidenceBrief();
+              var _cntS = String((_evS && _evS.count) || "").replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); });
+              _sil00 = _cntS === "0/0" && Number((_evS && _evS.pdf) || 0) === 0;
+            } catch (_) { _sil00 = false; }
+            if (_sil00 && typeof _zeroCount0Check === "function") {
+              try { _liveDlStep("silence_task_advance", "0棟0戸→zero_count0"); } catch (_) {}
+              try { _zeroCount0N = 2; } catch (_) {}
+              try { if (_zeroCount0Check("silence")) { _pipelineSilenceBusy = false; return; } } catch (_) {}
+            }
             try { _liveDlStep("silence_task_advance", "no_rows→customer_done"); } catch (_) {}
             try { _autoFinish("沈黙・押せる行無し→客完了"); } catch (_) {}
             _pipelineSilenceBusy = false;
@@ -2084,8 +2096,20 @@
     var out = { pdf: 0, count: "-", first: "", brief: "" };
     try {
       var head = _bodyHeadText(6000);
+      var normDig = function (s) {
+        return String(s || "").replace(/[,，]/g, "").replace(/[０-９]/g, function (c) {
+          return String.fromCharCode(c.charCodeAt(0) - 0xFEE0);
+        });
+      };
+      // 通常: 「36棟46戸」
       var m = head.match(/([0-9０-９,，]+)\s*棟\s*([0-9０-９,，]+)\s*戸/);
-      if (m) out.count = m[1] + "/" + m[2];
+      if (m) {
+        out.count = normDig(m[1]) + "/" + normDig(m[2]);
+      } else {
+        // ★ 2.8.338: 「大阪 0棟」だけ（戸が無い／切れている）も 0件として読む
+        var m0 = head.match(/([0-9０-９,，]+)\s*棟/);
+        if (m0 && normDig(m0[1]) === "0") out.count = "0/0";
+      }
     } catch (_) {}
     try {
       var links = document.querySelectorAll("a.print, a[href*='print'], a[href*='Print']");
@@ -2512,36 +2536,141 @@
    * ★ 2.8.298 「0件の空回り」: 結果が 0棟0戸 と読めたら、行が出るのを待ち続けず 0件で終える。
    *   実測（監査 #1654・2026-11-25）: 0棟0戸の一覧で「行 0」の待ちが 0.8秒ごとに49回回り、
    *   上限の300秒まで次の客へ進まなかった（その間 fill・並べ替えは何もしていない）。
-   *   条件（全部そろった時だけ）: 自動の回（_autoSendArmed）・件数が 0棟0戸・PDF の印が0・
-   *     3回続けて読めた（約2.4秒＝読み込み中の一瞬の 0 を取り違えない）。
-   *   終わり方は Case C の 0件と同じ（押さずに終わった合図）。次の客の入力の前のリセットは従来どおり。
+   * ★ 2.8.337 竹内さん「前客が空なのにリセットされない／把握できているはず」:
+   *   実測 #1705（Ayumi・0棟0戸のまま rows0 が続き・客完了→リセットに入らず）:
+   *   `_autoSendArmed` は「行が1件以上出てから」true になるため、0件の待ちでは永久に false →
+   *   `_zeroCount0Check` が毎回カウンタを捨てて手順書の b_zero（0件→客完了→リセット）に入れなかった。
+   *   → 検索確認済み（または armed）なら 0棟0戸×3 で終えてよい。終わり方は Case C と同じ（次客の前にリセット）。
+   * ★ 2.8.338 竹内さん「また0件把握していなかった／検索後物件取得しないタイムアウトでリセット→次客」:
+   *   旧は n&lt;1 && !armed で schedule 先頭 return → zero に届かず。件数「0棟」だけも0件。
+   *   検索後60〜75秒物件取得が無ければ 0件把握→客完了→リセット→次客。
    */
   var _zeroCount0N = 0;
-  function _zeroCount0Check(why) {
-    var ev = null;
-    try { ev = _localScreenEvidenceBrief(); } catch (_) { ev = null; }
-    var cnt = String((ev && ev.count) || "").replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); });
-    var is00 = cnt === "0/0" && Number((ev && ev.pdf) || 0) === 0;
-    if (!is00 || !_autoSendArmed) { _zeroCount0N = 0; return false; }
-    _zeroCount0N++;
-    if (_zeroCount0N < 3) return false;
-    _zeroCount0N = 0;
+  function _zeroCount0CanFinish() {
+    if (_autoSendArmed) return true;
+    if (!_autoModeOn) return false;
+    // 確認済未armed: rows0 待ちは武装前。検索確認済みなら 0件で終えてよい
+    try {
+      if (typeof _isSearchConfirmGrasp === "function" && _isSearchConfirmGrasp(_searchGraspedMem)) return true;
+    } catch (_) {}
+    try {
+      var _gsZ = sessionStorage.getItem("axlx_search_grasped_sync");
+      if (_gsZ) {
+        var _gpZ = JSON.parse(_gsZ);
+        if (typeof _isSearchConfirmGrasp === "function" && _isSearchConfirmGrasp(_gpZ)) {
+          _searchGraspedMem = _gpZ;
+          return true;
+        }
+      }
+    } catch (_) {}
+    try { if (_pressAtForPageGate()) return true; } catch (_) {}
+    return false;
+  }
+  function _graspZeroDone(why) {
+    try {
+      if (_bulkGraspState && Number(_bulkGraspState.total) > 0) {
+        // いまは0件専用（地図 b_zero の noPanel 注記）。つぎは panel.done（手書き禁止）
+        _bulkGraspState.currentAction = "検索結果0件→客完了→リセットへ";
+        _bulkGraspState.nextMove = _panelWord("done", "next") || "";
+        _bulkGraspState.taskNow = "";
+        _bulkGraspState.waitingFor = "0件終了";
+        _applyBulkGrasp(_bulkGraspState);
+        try { chrome.storage.session.set({ axlx_bulk_grasp: _bulkGraspState }); } catch (_) {}
+        try { _liveDlStep("list_flow_announce", "done " + String(why || "zero").slice(0, 40)); } catch (_) {}
+      }
+    } catch (_) {}
+  }
+  function _finishZeroOrNoAcquire(why, auditWhy) {
     var cid = _autoRunCid || (_searchGraspedMem && _searchGraspedMem.customerId) || null;
     if (!cid) {
       try { _liveDlStep("zero_count0_no_cid", String(why || "").slice(0, 24)); } catch (_) {}
       return false;
     }
-    _stampSortFlowAtom("zero_count0", true, "0棟0戸×3 " + String(why || "").slice(0, 20));
-    try { _liveDlStep("zero_count0_finish", "0棟0戸 cid=" + String(cid).slice(0, 8)); } catch (_) {}
-    try { _announcePhase("done", "zero_count0"); } catch (_) {}
+    _stampSortFlowAtom("zero_count0", true, String(why || "0").slice(0, 28));
+    try { _liveDlStep("zero_count0_finish", String(why || "0").slice(0, 24) + " cid=" + String(cid).slice(0, 8)); } catch (_) {}
+    _graspZeroDone(why);
+    try { _clearAcquireWaitAfterSearch(); } catch (_) {}
     if (_sortCursorTimer) { try { clearTimeout(_sortCursorTimer); } catch (_) {} _sortCursorTimer = null; }
     _autoSendArmed = false;
     _pendingAutoSendDispatched = true;
     try { chrome.storage.session.remove("axlx_pending_auto_send"); } catch (_) {}
-    _sendSkipDoneFor(cid, "zero_rows_count0", 0);
+    _sendSkipDoneFor(cid, auditWhy || "zero_rows_count0", 0);
     return true;
   }
+  function _zeroCount0Check(why) {
+    var ev = null;
+    try { ev = _localScreenEvidenceBrief(); } catch (_) { ev = null; }
+    var cnt = String((ev && ev.count) || "").replace(/[０-９]/g, function (c) {
+      return String.fromCharCode(c.charCodeAt(0) - 0xFEE0);
+    });
+    var is00 = cnt === "0/0" && Number((ev && ev.pdf) || 0) === 0;
+    if (!is00 || !_zeroCount0CanFinish()) { _zeroCount0N = 0; return false; }
+    _zeroCount0N++;
+    if (_zeroCount0N < 3) return false;
+    _zeroCount0N = 0;
+    return _finishZeroOrNoAcquire("0棟0戸×3 " + String(why || "").slice(0, 16), "zero_rows_count0");
+  }
+  var _acquireWaitSince = 0;
+  var _acquireWaitLimitMs = 0;
+  var _acquireWaitDone = false;
+  var ACQUIRE_WAIT_MIN_MS = 60000;
+  var ACQUIRE_WAIT_MAX_MS = 75000;
+  function _clearAcquireWaitAfterSearch() {
+    _acquireWaitSince = 0;
+    _acquireWaitLimitMs = 0;
+    _acquireWaitDone = false;
+    try {
+      if (String(_waitIdNow || "") === "acquire_after_search") {
+        _setBulkWaitById("acquire_after_search", 0);
+      }
+    } catch (_) {}
+  }
+  function _armAcquireWaitAfterSearch(why) {
+    if (!_autoModeOn) return;
+    if (_acquireWaitSince || _acquireWaitDone) return;
+    if (_autoPdfRun) return;
+    _acquireWaitSince = Date.now();
+    // ★ 地図 LOOP_WAITS acquire_after_search（60〜75秒）と同幅。コード側の秒を地図とずらさない
+    _acquireWaitLimitMs = ACQUIRE_WAIT_MIN_MS
+      + Math.floor(Math.random() * (ACQUIRE_WAIT_MAX_MS - ACQUIRE_WAIT_MIN_MS + 1));
+    try {
+      _liveDlStep("acquire_wait_arm", "ms=" + _acquireWaitLimitMs + " " + String(why || "").slice(0, 20));
+    } catch (_) {}
+    try { _setBulkWaitById("acquire_after_search", _acquireWaitLimitMs); } catch (_) {}
+    try {
+      if (_bulkGraspState && Number(_bulkGraspState.total) > 0) {
+        _bulkGraspState.currentAction = "検索後、物件取得の開始を待っている";
+        _bulkGraspState.waitingFor = "物件取得待ち";
+        _applyBulkGrasp(_bulkGraspState);
+      }
+    } catch (_) {}
+  }
+  function _checkAcquireTimeoutNoList(why) {
+    try {
+      if (_acquireWaitDone || !_acquireWaitSince) return false;
+      if (_autoPdfRun) { _clearAcquireWaitAfterSearch(); return false; }
+      var nAcq = 0;
+      try { nAcq = tracked.filter(function (t) { return t && t.btn && t.btn.isConnected; }).length; } catch (_) { nAcq = 0; }
+      if (nAcq > 0) { _clearAcquireWaitAfterSearch(); return false; }
+      if (Date.now() - _acquireWaitSince < _acquireWaitLimitMs) return false;
+      if (!_zeroCount0CanFinish()) return false;
+      _acquireWaitDone = true;
+      try {
+        _liveDlStep("acquire_timeout", "ms=" + _acquireWaitLimitMs + " no_list " + String(why || "").slice(0, 16));
+      } catch (_) {}
+      return _finishZeroOrNoAcquire(
+        "検索後" + Math.round(_acquireWaitLimitMs / 1000) + "秒物件取得なし",
+        "acquire_timeout_no_rows",
+      );
+    } catch (_) { return false; }
+  }
   var _pageWaitN = 0;
+  var _pageWaitSince = 0;
+  var _pageWaitLimitMs = 0;
+  var _pageWaitGaveUp = false;
+  /** ★ 2.8.337: 結果ページ表示待ちの打ち切りは 60〜75秒（ちょうど1分だと機械的） */
+  var PAGE_DISPLAY_WAIT_MIN_MS = 60000;
+  var PAGE_DISPLAY_WAIT_MAX_MS = 75000;
   function _scheduleSortCursorAfterSearch(why) {
     try {
       if (_sortCursorScheduled || _autoPdfRun) return false;
@@ -2556,7 +2685,26 @@
       var n = 0;
       try { n = tracked.filter(function (t) { return t && t.btn && t.btn.isConnected; }).length; } catch (_) { n = 0; }
       var sync = _hasSearchPendingSync();
-      if (n < 1 && !sync && !_autoSendArmed) return false;
+      /**
+       * ★ 2.8.338: 旧は n&lt;1 && !armed && !sync で即 return → 0件判定・取得タイムアウトに届かなかった。
+       *   検索押下／確認があれば 0件チェックと 60〜75秒の物件取得待ちを回す。
+       */
+      if (n < 1 && !sync && !_autoSendArmed) {
+        if (_zeroCount0CanFinish() || _pressAtForPageGate()) {
+          try { _armAcquireWaitAfterSearch("early_rows0"); } catch (_) {}
+          try { _armPipelineSilence("rows0_wait"); } catch (_) {}
+          if (_zeroCount0Check(why || "early_rows0")) return false;
+          if (_checkAcquireTimeoutNoList(why || "early_rows0")) return false;
+          if (!_sortCursorTimer) {
+            _sortCursorTimer = setTimeout(function () {
+              _sortCursorTimer = null;
+              try { _scheduleSortCursorAfterSearch((why || "wait") + "_early0"); } catch (_) {}
+            }, 800);
+          }
+          return false;
+        }
+        return false;
+      }
       /**
        * ★ 2.8.207: 検索「確認」が無いと並べ替えスケジュールしない。
        * ★ 2.8.263: 結果ページ表示前は並べ替えしない（先に並べ替え→検索ラグ／バグの根）。
@@ -2582,13 +2730,24 @@
           console.log("[AXLX bulk-dl][auto] 結果ページ表示前 → 並べ替え待ち (" + (pageGate.path || why) + ")");
           /**
            * ★ 2.8.264: 旧は0.9秒ごとに無限に読み直し（毎回ページ全体を走査）→ 固まりの一因。
-           *   60回（約1分）で打ち切り、後は沈黙見張り・新しいページの読み込みに任せる。
+           * ★ 2.8.337: 打ち切りは 60〜75秒（壁時計・ちょうど1分だと機械的）。後は沈黙見張り・新しいページの読み込みに任せる。
            */
           _pageWaitN++;
-          if (_pageWaitN > 60) {
-            if (_pageWaitN === 61) {
-              try { _liveDlStep("page_display_give_up", "n=60 " + String(pageGate.path || "").slice(0, 16)); } catch (_) {}
-              console.warn("[AXLX bulk-dl] 結果ページ表示待ちを打ち切り（約1分）→ 見張りに任せる");
+          if (!_pageWaitSince) {
+            _pageWaitSince = Date.now();
+            _pageWaitLimitMs = PAGE_DISPLAY_WAIT_MIN_MS
+              + Math.floor(Math.random() * (PAGE_DISPLAY_WAIT_MAX_MS - PAGE_DISPLAY_WAIT_MIN_MS + 1));
+          }
+          if (Date.now() - _pageWaitSince >= _pageWaitLimitMs) {
+            if (!_pageWaitGaveUp) {
+              _pageWaitGaveUp = true;
+              try {
+                _liveDlStep(
+                  "page_display_give_up",
+                  "ms=" + _pageWaitLimitMs + " n=" + _pageWaitN + " " + String(pageGate.path || "").slice(0, 16),
+                );
+              } catch (_) {}
+              console.warn("[AXLX bulk-dl] 結果ページ表示待ちを打ち切り（" + Math.round(_pageWaitLimitMs / 1000) + "秒）→ 見張りに任せる");
             }
             return false;
           }
@@ -2612,9 +2771,14 @@
       if (n < 1) {
         if (_sortCursorTimer) return false;
         _stampSortFlowAtom("after_search_rows", false, "rows0");
+        try { _stampListCountAudit("rows0"); } catch (_) {}
         try { _liveDlStep("sort_gate_wait_rows", "pre_schedule"); } catch (_) {}
+        // ★ 2.8.337/338: 0件待ちでも沈黙＋検索後物件取得待ち（60〜75秒）
+        try { _armPipelineSilence("rows0_wait"); } catch (_) {}
+        try { _armAcquireWaitAfterSearch("rows0"); } catch (_) {}
         // ★ 2.8.298: 0棟0戸が続けて読めたら 0件で終える（待ち続けない）
         if (_zeroCount0Check(why)) return false;
+        if (_checkAcquireTimeoutNoList(why || "rows0")) return false;
         _sortCursorTimer = setTimeout(function () {
           _sortCursorTimer = null;
           try { _scheduleSortCursorAfterSearch((why || "wait") + "_retry"); } catch (_) {}
@@ -2622,9 +2786,11 @@
         return false;
       }
       _stampSortFlowAtom("after_search_rows", true, "rows=" + n);
+      try { _stampListCountAudit("rows=" + n); } catch (_) {}
       _forceAutoForPending(why || "sort_cursor");
       if (!_autoModeOn) return false;
       _autoSendArmed = true;
+      try { _clearAcquireWaitAfterSearch(); } catch (_) {}
       try { _touchPipelineProgress("armed_sort"); _armPipelineSilence("after_search"); } catch (_) {}
       if (sync && sync.customerId) _autoRunCid = sync.customerId;
       try {
@@ -3686,6 +3852,7 @@
   /* WAIT_WORDS:BEGIN */
   var WAIT_WORDS = {
     search_to_sort: "検索の結果が画面に出きるまで待っている（並べ替えは検索確認から40〜50秒後）",
+    acquire_after_search: "検索後、物件取得の開始を待っている（60〜75秒・始まらなければ0件→客完了→リセット）",
     sort_lag: "高→低を押したあと、並べ替えの画面が追いつくまで待っている",
     sort_resume_lag: "読み直したあと、並べ替えの画面が追いつくまで待っている",
     reset_press_wait: "リセットを押すのを待っている（人の動きの列・最大120秒・見えない間は数えません）",
@@ -3706,6 +3873,7 @@
   var _waitTick = null;
   var _waitUntilMs = 0;
   var _waitLabelNow = "";
+  var _waitIdNow = "";
   function _stopWaitTick() {
     if (_waitTick) { clearInterval(_waitTick); _waitTick = null; }
     _waitUntilMs = 0;
@@ -3714,8 +3882,15 @@
     var el = document.getElementById("axlx-wait");
     var left = _waitUntilMs ? Math.ceil((_waitUntilMs - Date.now()) / 1000) : 0;
     if (left <= 0) {
+      var endedId = _waitIdNow;
       if (el) { el.style.display = "none"; el.textContent = ""; }
       _stopWaitTick();
+      // ★ 2.8.336: 待ちの秒が終わっても「いま」が done_gap のまま経過だけ伸びる型を止める
+      if (endedId === "reset_done_gap") {
+        try { _advanceNowAfterDoneGap("wait_end"); } catch (_) {}
+      } else if (endedId === "api_reload_gap") {
+        try { _syncNowFromWaitId("fill_ready", "api_gap_end"); } catch (_) {}
+      }
       return;
     }
     if (el) {
@@ -3731,10 +3906,175 @@
     _paintWait();
     if (_waitUntilMs > Date.now() && !_waitTick) _waitTick = setInterval(_paintWait, 1000);
   }
+  /**
+   * ★ 2.8.335 竹内さん「リセットを押した把握がいまに渡っていない／把握と行動の時間差／50〜90秒でいまを合わせれば」:
+   *   待ち id・押した行は進んでいるのに「いま」が「リセットを押す最中」のまま経過だけ伸びるずれを止める。
+   *   層=押す最中→落ち着く／空確認の同期（深く考える Q5）。押す処理そのものの hard 120秒は変えない（枠の文言だけ合わせる）。
+   * ★ 2.8.336 竹内さん「条件をAPIで読み直す待ちと理解しているのに来ない／200秒で入る／把握で検索APIへ」:
+   *   done_gap は設計20秒。終わってもいまが進まず経過だけ伸びる／最終客なのに「次の客のAPI」のまま止まる型を止める。
+   *   層=handoff_next。200秒硬保険で次客あり→API読込／無し→一括完了へ進める。
+   */
+  // reset_press_wait／fill_ready の文言は地図 panel の now（_panelWord）。手書き禁止（panel-from-flow-map）。
+  var _NOW_FROM_WAIT = {
+    reset_press_wait: "", // → _panelWord("reset","now")
+    reset_settle: "リセット後に落ち着かせている最中",
+    reset_empty_check: "リセット後に空を確かめている最中",
+    reset_done_gap: "空確認後、条件を読み直す待ち",
+    reset_gap: "送付後、リセットまでの待ち",
+    reset_insure: "リセット保険の待ち",
+    reset_hidden: "タブ非表示のためリセット待ち",
+    acquire_after_search: "検索後、物件取得の開始を待っている",
+    api_reload: "条件をAPIから読み直している最中",
+    api_reload_gap: "条件読み直し後、入れる待ち",
+    fill_ready: "", // → _panelWord("fill","now")
+    bulk_done: "一括完了（リセット空確認まで済）",
+  };
+  function _nowFromWaitId(id) {
+    var key = String(id || "");
+    if (key === "reset_press_wait") return _panelWord("reset", "now") || "";
+    if (key === "fill_ready") return _panelWord("fill", "now") || "";
+    return _NOW_FROM_WAIT[key] || "";
+  }
+  var _nowPressSoftTimer = null;
+  var NOW_PRESS_SOFT_MIN_MS = 50000;
+  var NOW_PRESS_SOFT_MAX_MS = 90000;
+  var _nowDoneGapHardTimer = null;
+  var NOW_DONE_GAP_HARD_MS = 200000;
+  function _syncNowFromWaitId(id, why) {
+    try {
+      var n = _nowFromWaitId(id);
+      if (!n || !_bulkGraspState || !(Number(_bulkGraspState.total) > 0)) return false;
+      // ★ 2.8.337: 非表示リセット待ちを API読込などで上書きしない（画面は0件のまま・押せていない）
+      if (String(_waitIdNow || "") === "reset_hidden" && String(id) !== "reset_hidden") return false;
+      var cur = String(_bulkGraspState.currentAction || "");
+      if (cur === n) return false;
+      _bulkGraspState.currentAction = n;
+      _bulkGraspState.taskNow = "";
+      _applyBulkGrasp(_bulkGraspState);
+      try { chrome.storage.session.set({ axlx_bulk_grasp: _bulkGraspState }); } catch (_) {}
+      try { _liveDlStep("now_wait_sync", String(id) + "→" + n.slice(0, 22) + (why ? " " + String(why).slice(0, 16) : "")); } catch (_) {}
+      return true;
+    } catch (_) { return false; }
+  }
+  function _hasNextCustomerInGrasp() {
+    try {
+      var g = _bulkGraspState;
+      if (!g || !(Number(g.total) > 0)) return false;
+      if (g.nextId && String(g.nextId).trim()) return true;
+      if (g.nextName && String(g.nextName).trim()) return true;
+      var idx = Number(g.index) || 0;
+      var tot = Number(g.total) || 0;
+      return idx > 0 && tot > 0 && idx < tot;
+    } catch (_) { return false; }
+  }
+  function _advanceNowAfterDoneGap(why) {
+    try {
+      if (!_bulkGraspState || !(Number(_bulkGraspState.total) > 0)) return false;
+      // ★ 2.8.337: タブ非表示のリセット待ち中に API読込へ進めると「把握はリセットなのにいま＝API」になる
+      if (String(_waitIdNow || "") === "reset_hidden") return false;
+      var act = String(_bulkGraspState.currentAction || _nowTextRaw || "");
+      if (!/条件を読み直す待ち|空確認後/.test(act) && why !== "api_start" && why !== "hard_200" && why !== "bg_done") return false;
+      if (_nowDoneGapHardTimer) { try { clearTimeout(_nowDoneGapHardTimer); } catch (_) {} _nowDoneGapHardTimer = null; }
+      var hasNext = _hasNextCustomerInGrasp();
+      if (hasNext) {
+        _bulkGraspState.currentAction = _nowFromWaitId("api_reload");
+        _bulkGraspState.nextMove = "次のお客さんの条件をAPIから読み直して入れる";
+        _bulkGraspState.waitingFor = "API読み直し";
+      } else {
+        _bulkGraspState.currentAction = _nowFromWaitId("bulk_done");
+        _bulkGraspState.nextMove = "一括完了";
+        _bulkGraspState.waitingFor = "一括完了";
+      }
+      _bulkGraspState.taskNow = "";
+      _applyBulkGrasp(_bulkGraspState);
+      try { chrome.storage.session.set({ axlx_bulk_grasp: _bulkGraspState }); } catch (_) {}
+      try { _liveDlStep("now_done_gap_advance", String(why || "") + "→" + (hasNext ? "api_reload" : "bulk_done")); } catch (_) {}
+      if (hasNext && why === "hard_200") {
+        try { chrome.runtime.sendMessage({ type: "axlx-bulk-kick", why: "done_gap_hard_200" }, function () { void chrome.runtime.lastError; }); } catch (_) {}
+      }
+      return true;
+    } catch (_) { return false; }
+  }
+  function _armNowDoneGapHard(why) {
+    try {
+      if (_nowDoneGapHardTimer) { clearTimeout(_nowDoneGapHardTimer); _nowDoneGapHardTimer = null; }
+      _nowDoneGapHardTimer = setTimeout(function () {
+        _nowDoneGapHardTimer = null;
+        try {
+          if (!_bulkGraspState || !(Number(_bulkGraspState.total) > 0)) return;
+          var act = String(_bulkGraspState.currentAction || _nowTextRaw || "");
+          if (!/条件を読み直す待ち|空確認後/.test(act)) return;
+          _advanceNowAfterDoneGap("hard_200");
+        } catch (_) {}
+      }, NOW_DONE_GAP_HARD_MS);
+      try { _liveDlStep("now_done_gap_hard_arm", "200秒 " + String(why || "").slice(0, 20)); } catch (_) {}
+    } catch (_) {}
+  }
+  function _pressNoteSaysResetPressed() {
+    try {
+      var el = document.getElementById("axlx-press");
+      return !!(el && /リセットを押した/.test(String(el.textContent || "")));
+    } catch (_) { return false; }
+  }
+  function _waitSaysPastPress() {
+    return /落ち着|空になったか|空を確かめ|条件を読み直|保険の待ち/.test(String(_waitLabelNow || ""));
+  }
+  function _armNowPressSoftSync(why) {
+    try {
+      if (_nowPressSoftTimer) { clearTimeout(_nowPressSoftTimer); _nowPressSoftTimer = null; }
+      var ms = NOW_PRESS_SOFT_MIN_MS + Math.floor(Math.random() * (NOW_PRESS_SOFT_MAX_MS - NOW_PRESS_SOFT_MIN_MS + 1));
+      _nowPressSoftTimer = setTimeout(function () {
+        _nowPressSoftTimer = null;
+        try {
+          if (!_bulkGraspState || !(Number(_bulkGraspState.total) > 0)) return;
+          var act = String(_bulkGraspState.currentAction || _nowTextRaw || "");
+          if (!/リセットを押す/.test(act)) return;
+          // 押した行 or 待ちが settle／空確認側＝把握あり（押してないとみなして進めない）
+          if (!_pressNoteSaysResetPressed() && !_waitSaysPastPress()) return;
+          var toId = _waitSaysPastPress() && /空になったか|空を確かめ/.test(String(_waitLabelNow || ""))
+            ? "reset_empty_check"
+            : "reset_settle";
+          _bulkGraspState.currentAction = _nowFromWaitId(toId);
+          _bulkGraspState.taskNow = "";
+          _applyBulkGrasp(_bulkGraspState);
+          try { chrome.storage.session.set({ axlx_bulk_grasp: _bulkGraspState }); } catch (_) {}
+          try { _liveDlStep("now_press_soft_sync", "押す最中のまま約" + Math.round(ms / 1000) + "秒・把握あり→" + toId + " " + String(why || "").slice(0, 16)); } catch (_) {}
+        } catch (_) {}
+      }, ms);
+    } catch (_) {}
+  }
   function _setBulkWaitById(id, ms) {
     var label = WAIT_WORDS && WAIT_WORDS[id];
-    if (!label) { try { _liveDlStep("wait_unknown_id", String(id || "").slice(0, 30)); } catch (_) {} return; }
-    _setBulkWait(label, ms);
+    if (!label && String(id) !== "api_reload" && String(id) !== "bulk_done" && String(id) !== "fill_ready") {
+      try { _liveDlStep("wait_unknown_id", String(id || "").slice(0, 30)); } catch (_) {}
+      return;
+    }
+    var waitMs = Math.max(0, Math.round(Number(ms) || 0));
+    _waitIdNow = String(id || "");
+    if (label) _setBulkWait(label, waitMs);
+    else if (waitMs <= 0) {
+      _stopWaitTick();
+      try {
+        var el = document.getElementById("axlx-wait");
+        if (el) { el.style.display = "none"; el.textContent = ""; }
+      } catch (_) {}
+    }
+    if (waitMs > 0) {
+      _syncNowFromWaitId(id, "wait");
+      if (String(id) === "reset_press_wait") _armNowPressSoftSync("press_wait");
+      else if (_nowPressSoftTimer && String(id).indexOf("reset_") === 0 && String(id) !== "reset_press_wait") {
+        try { clearTimeout(_nowPressSoftTimer); _nowPressSoftTimer = null; } catch (_) {}
+      }
+      if (String(id) === "reset_done_gap") _armNowDoneGapHard("wait");
+      else if (_nowDoneGapHardTimer && String(id) !== "reset_done_gap") {
+        try { clearTimeout(_nowDoneGapHardTimer); } catch (_) {}
+        _nowDoneGapHardTimer = null;
+      }
+    } else if (String(id) === "reset_done_gap") {
+      try { _advanceNowAfterDoneGap("cleared"); } catch (_) {}
+    } else if (String(id) === "api_reload" || String(id) === "bulk_done") {
+      try { _syncNowFromWaitId(id, "bg"); } catch (_) {}
+    }
   }
   /**
    * ★ 2.8.326 竹内さん「リセットして押したことを把握できていない」:
@@ -3791,6 +4131,17 @@
     el.textContent = t;
     el.style.color = col;
     el.style.display = "block";
+    // ★ 2.8.335: 押した把握／空確認が行に出たら、いまも押す最中から進める（待ち id が遅れる／読み直しで欠ける時の本線）
+    if (what === "reset" && (result === "pressed" || result === "pressed_late")) {
+      try {
+        if (_bulkGraspState && /リセットを押す/.test(String(_bulkGraspState.currentAction || _nowTextRaw || ""))) {
+          _syncNowFromWaitId("reset_settle", result);
+        }
+        _armNowPressSoftSync(result);
+      } catch (_) {}
+    } else if (what === "reset_check" && result === "empty") {
+      try { _syncNowFromWaitId("reset_done_gap", "empty_ok"); } catch (_) {}
+    }
   }
   /**
    * ★ 2.8.329 リセットの位置（background の axlx-bulk-reset-pos）。入れる前のリセットなら「つぎ」はいまの客の条件、
@@ -7128,7 +7479,14 @@
       }
       /** ★ 2.8.217: 一括の誰・何件・次客・把握 */
       if (msg && msg.type === "axlx-bulk-grasp") {
-        _applyBulkGrasp(msg.grasp || null);
+        // ★ 2.8.335: background の配信に currentAction が無いので、待ち／押した同期で進めた「いま」を消さない
+        var _gIn = msg.grasp || null;
+        if (_gIn && _bulkGraspState && Number(_gIn.total) > 0) {
+          if (!_gIn.currentAction && _bulkGraspState.currentAction) _gIn.currentAction = _bulkGraspState.currentAction;
+          if (!_gIn.taskNow && _bulkGraspState.taskNow) _gIn.taskNow = _bulkGraspState.taskNow;
+          if (!_gIn.lastDone && _bulkGraspState.lastDone) _gIn.lastDone = _bulkGraspState.lastDone;
+        }
+        _applyBulkGrasp(_gIn);
         return;
       }
       if (!msg || msg.type !== "axlx-pdf-captured") return;
@@ -8876,26 +9234,88 @@
 
   // ── 検索の点検（2026-09-25 竹内「0件だった場合ちゃんと検索されていない可能性がある」）──
   // axlx-batch-customer-done に「ページ数・読んだ行数・送れる行数・送った数・0件と決めた理由・件数表示の生の文字・URL」を載せる。
-  // background は、ブレインの時だけその回の記録に足す（search-audit.js の tracker）。件数表示の場所は確かめていないので、画面の文字から
-  // 「N件」の形を探して生の文字のまま残す（self.AxlxSearchAudit.readCountText）
+  // background は、ブレインの時だけその回の記録に足す（search-audit.js の tracker）。
+  // 2026-12-09 H: 件数は棟/戸も読む。pages/read_rows/property_count を必ず数で残す（undefined 禁止）。
+  function _readListCountForAudit() {
+    var out = { text: null, number: null, unread: true };
+    try {
+      var A = self.AxlxSearchAudit;
+      var body = document.body ? String(document.body.innerText || "").slice(0, 30000) : "";
+      if (A && A.readCountText) {
+        var ct = A.readCountText(body);
+        out.text = ct.text; out.number = ct.number;
+      }
+    } catch (_) {}
+    try {
+      if (out.number == null) {
+        var ev = _localScreenEvidenceBrief();
+        var cnt = String((ev && ev.count) || "");
+        if (cnt && cnt !== "-") {
+          var bn = Number(String(cnt).split("/")[0].replace(/,/g, ""));
+          if (isFinite(bn)) {
+            out.number = bn;
+            out.text = out.text || ("棟戸:" + cnt);
+          }
+        }
+      }
+    } catch (_) {}
+    out.unread = (out.text == null && out.number == null);
+    return out;
+  }
+  /** 一覧に着いたら件数を点検へ先に残す（finish 前に落ちても count が残る） */
+  var _listCountStampAt = 0;
+  function _stampListCountAudit(why) {
+    try {
+      var now = Date.now();
+      if (now - _listCountStampAt < 1500) return;
+      _listCountStampAt = now;
+      var ct = _readListCountForAudit();
+      var cid = _autoRunCid || (_searchGraspedMem && _searchGraspedMem.customerId) || null;
+      var payload = {
+        count_text: ct.text,
+        count_number: ct.number,
+        pages: typeof _autoPdfPage === "number" ? _autoPdfPage : 0,
+        read_rows: 0,
+        sent_count: 0,
+      };
+      if (ct.unread) payload.count_unread = true;
+      if (ct.number === 0) payload.zero_reason = "count_zero";
+      chrome.runtime.sendMessage({
+        type: "axlx-audit-list-count",
+        customerId: cid != null ? String(cid) : null,
+        why: String(why || "list").slice(0, 40),
+        result: payload,
+      }, function () { void chrome.runtime.lastError; });
+    } catch (_) {}
+  }
   function _auditResult(state, extra) {
+    var pages = state ? (Number(state.currentPage) || 0) : 0;
+    var readRows = state && state.readCount != null ? Number(state.readCount) : 0;
+    if (!isFinite(readRows) || readRows < 0) readRows = 0;
+    var sent = state ? (Number(state.sentCount) || 0) : 0;
     var r = {
       site: "realpro",
-      pages: state ? (state.currentPage || null) : 0,
-      read_rows: state && state.readCount != null ? state.readCount : (state ? null : 0),
-      sendable_rows: state && state.sendableCount != null ? state.sendableCount : (state ? null : 0),
-      sent_count: state ? (state.sentCount || 0) : 0,
+      pages: pages,
+      read_rows: readRows,
+      sendable_rows: state && state.sendableCount != null ? Number(state.sendableCount) || 0 : 0,
+      sent_count: sent,
+      property_count: readRows > 0 ? readRows : sent,
       zero_reason: null,
       url: String(location.href || "").slice(0, 300),
     };
     try {
-      var A = self.AxlxSearchAudit;
-      if (A && document.body) {
-        var ct = A.readCountText(String(document.body.innerText || "").slice(0, 30000));
-        r.count_text = ct.text; r.count_number = ct.number;
-      }
-    } catch (_) {}
-    if (r.read_rows === 0) r.zero_reason = "no_rows";
+      var ct = _readListCountForAudit();
+      r.count_text = ct.text;
+      r.count_number = ct.number;
+      if (ct.unread) r.count_unread = true;
+      if (ct.number === 0) r.zero_reason = "count_zero";
+      if (r.property_count === 0 && ct.number != null) r.property_count = ct.number;
+    } catch (_) {
+      r.count_text = null;
+      r.count_number = null;
+      r.count_unread = true;
+    }
+    if (r.read_rows === 0 && !r.zero_reason) r.zero_reason = "no_rows";
     // 2026-09-29 v2.5.41 送付済みで選ばなかった数・一覧の更新日の経過（点検の C2）
     if (state && state.sentSkipped) r.sent_skipped = state.sentSkipped;
     if (state && state.updateAges && state.updateAges.n > 0) r.update_ages = state.updateAges;
@@ -8905,7 +9325,12 @@
     if (state && state.updateStop) r.stopped_at_last_search = state.updateStop;
     var _tl = _ttake();
     if (_tl) r.timings = _tl;
-    return Object.assign(r, extra || {});
+    var merged = Object.assign(r, extra || {});
+    try {
+      var A2 = self.AxlxSearchAudit;
+      if (A2 && A2.ensureResultCounts) merged = A2.ensureResultCounts(merged);
+    } catch (_) {}
+    return merged;
   }
 
   // ── 全ページ自動送信: 共通の次ページ遷移 or 完了処理 ─────────────────────
@@ -9458,6 +9883,11 @@
          *   beforeunload がこの印より先に来ていれば移動中のまま（postMessage は click より後に届く事がある）。
          */
         _pageWaitN = 0;
+        _pageWaitSince = 0;
+        _pageWaitLimitMs = 0;
+        _pageWaitGaveUp = false;
+        try { _clearAcquireWaitAfterSearch(); } catch (_) {}
+        try { _armAcquireWaitAfterSearch("search_armed"); } catch (_) {}
         try {
           var _pb264 = _readSearchPressBaseline();
           var _pAt264 = Number(_pb264 && _pb264.at) || Date.now();

@@ -292,7 +292,7 @@ export const LOOP_FLOW_NODES: ReadonlyArray<FlowNode> = [
     label: "並べ替え（AD→高→低・①〜③）",
     /** ③の文の末尾に、この文をそのまま載せる（手で要約しない。checkListPlaybookStrength が見張る） */
     playbook: "押した時点で並べ替えは完了。押したあとは15〜20秒あけてから一覧を取る（並べ替えの後はラグがあるため）。ページが読み直されても、読み直した一覧ではもう一度並べ替えず、読み直しのあとも15〜20秒あけてから④物件取得へ進む。パネルは「物件取得最中」（「並べ替え最中」のままにしない）",
-    next: ["list_press", "b_zero"],
+    next: ["list_press", "b_zero", "b_zero_acquire"],
     evidence: { file: "bulk-dl.js", token: "_sortByAdLikeHuman" },
     audit: ["dl:sort_done", "dl:sort_pressed"],
     presses: [
@@ -377,15 +377,29 @@ export const LOOP_FLOW_NODES: ReadonlyArray<FlowNode> = [
   },
   {
     id: "b_zero",
-    noPanel: "客完了（done）の言葉で出す（0件でも客完了と同じ）",
+    noPanel: "客完了（done）の言葉で出す（0件でも客完了と同じ。把握のいまは「検索結果0件→客完了→リセットへ」）",
     kind: "branch",
     label: "検索結果0件→客完了",
     parent: "list_press",
-    when: "検索結果が0件（0棟0戸・印刷用PDFも0・3回続けて読めた）",
-    playbook: "検索結果が0件（0棟0戸）の時も、行が出るのを待ち続けず客完了にする（zero_count0_finish）",
+    when: "検索結果が0件として読めた（「0棟0戸」または戸の無い「0棟」だけ・印刷用PDFも0・3回続けて）。武装（armed）前でも検索確認済みなら終えてよい（確認済未armed）。行が無い待ちでも zero 判定に届く（early_rows0）",
+    playbook: "検索結果0件を把握したら、行の出るのを待ち続けず客完了にする（zero_count0_finish）。いま＝「検索結果0件→客完了→リセットへ」。あとは⑤と同じ（リセット→settle→empty→次客）。並べ替えや物件取得には進まない",
     next: ["customer_done"],
     evidence: { file: "bulk-dl.js", token: "zero_count0_finish" },
     audit: ["dl:zero_count0_finish"],
+    note: "2.8.337〜338: 武装前でも終える／「0棟」だけも0/0／early_rows0で zero に届く。行き先は客完了→リセット（次客へ飛ばない）",
+  },
+  {
+    id: "b_zero_acquire",
+    noPanel: "客完了（done）の言葉で出す。待ち中は acquire_after_search（枠の⏳＝LOOP_WAITS）",
+    kind: "branch",
+    label: "検索後物件取得なし→0件把握→客完了",
+    parent: "list_press",
+    when: "検索を押したあと、物件の行が1つも取れないまま60〜75秒たった（ちょうど1分ではない・LOOP_WAITS acquire_after_search）",
+    playbook: "検索後に物件取得が始まらない時は0件として把握し客完了にする（acquire_timeout_no_rows）。いま＝「検索結果0件→客完了→リセットへ」。待ちは acquire_after_search。あとは⑤と同じ（リセット→settle→empty→次客）",
+    next: ["customer_done"],
+    evidence: { file: "bulk-dl.js", token: "acquire_timeout_no_rows" },
+    audit: ["dl:acquire_timeout", "dl:acquire_wait_arm"],
+    note: "2.8.338 竹内さん「検索後物件取得しないタイムアウトでリセット→次客」。件数の3回読み（b_zero）と別入口。どちらも客完了に合流",
   },
   {
     id: "b_reset_late",
@@ -774,6 +788,7 @@ export type FlowWait = {
 
 export const LOOP_WAITS: ReadonlyArray<FlowWait> = [
   { id: "search_to_sort", nodeId: "sort", label: "検索の結果が画面に出きるまで待っている（並べ替えは検索確認から40〜50秒後）", minMs: 40000, maxMs: 50000 },
+  { id: "acquire_after_search", nodeId: "b_zero_acquire", label: "検索後、物件取得の開始を待っている（60〜75秒・始まらなければ0件→客完了→リセット）", minMs: 60000, maxMs: 75000 },
   { id: "sort_lag", nodeId: "sort", label: "高→低を押したあと、並べ替えの画面が追いつくまで待っている", minMs: 15000, maxMs: 20000 },
   { id: "sort_resume_lag", nodeId: "sort", label: "読み直したあと、並べ替えの画面が追いつくまで待っている", minMs: 15000, maxMs: 20000 },
   { id: "reset_press_wait", nodeId: "reset", label: "リセットを押すのを待っている（人の動きの列・最大120秒・見えない間は数えません）", minMs: 15000, maxMs: 120000 },
@@ -864,6 +879,13 @@ export function checkListPlaybookStrength(
   const blob = steps.join("\n");
   for (const w of ["並べ替えは完了", "読み直した一覧", "④物件取得", "物件取得最中", "並べ替え最中"]) {
     if (!blob.includes(w)) out.push(`手順書の一覧に「${w}」が無い`);
+  }
+  // 0件の分かれ道（把握→客完了）が手順書に載っているか（地図だけ濃くして手に出ない抜けを止める）
+  if (!/検索結果0件を把握/.test(blob) && !/検索結果が0件/.test(blob)) {
+    out.push("手順書の一覧に0件把握（④の場合分け）が無い");
+  }
+  if (!/acquire_timeout_no_rows|物件取得が始まらない/.test(blob)) {
+    out.push("手順書の一覧に検索後物件取得なし→0件（④の場合分け）が無い");
   }
   return out;
 }

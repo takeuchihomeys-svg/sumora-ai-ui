@@ -40,9 +40,10 @@ ok("「谷町9丁目」→「谷町九丁目」（旧は当たらない）", IT.
 ok("「ヶ」と「ケ」は同じ", IT.stationLabelWantedIt("四天王寺前夕陽ケ丘", ["四天王寺前夕陽ヶ丘"]));
 ok("JR の有無（名前「JR野江」↔ 画面「野江」・名前「総持寺」↔ 画面「JR総持寺」）", IT.stationLabelWantedIt("野江", ["JR野江"]) && IT.stationLabelWantedIt("JR総持寺", ["総持寺"]));
 ok("ITANDI の読み替えの表は生きている（なんば ↔ 難波）", IT.stationLabelWantedIt("難波", ["なんば"]));
-ok("旧の緩さ（含む・1字差）も残す", IT.stationLabelWantedIt("梅田駅", ["梅田"]) === oldHit("梅田駅", ["梅田"]));
+ok("駅接尾の揃え（「梅田駅」↔「梅田」）は残す", IT.stationLabelWantedIt("梅田駅", ["梅田"]));
 ok("リアプロの読み替え（我孫子⇔あびこ）は ITANDI に混ぜない（サイトごとに独立の表）", RP.matchStations(["我孫子"], ["あびこ"]).via["我孫子"] === "あびこ" && !IT.stationLabelWantedIt("あびこ", ["我孫子"]));
-ok("緩さは旧と同じ（「梅田」は 1字差の「西梅田」にも当たる・2字差の「大阪梅田駅前」には当たらない）", IT.stationLabelWantedIt("西梅田", ["梅田"]) === oldHit("西梅田", ["梅田"]) && !IT.stationLabelWantedIt("大阪梅田駅前", ["梅田"]));
+// 2.8.341 E: stationKeyIt 後の完全一致のみ（旧の1字差「梅田」→「西梅田」は止める）
+ok("完全一致（「梅田」は「西梅田」「大阪梅田駅前」に当たらない）", !IT.stationLabelWantedIt("西梅田", ["梅田"]) && !IT.stationLabelWantedIt("大阪梅田駅前", ["梅田"]));
 const mm = IT.matchStationsIt(["ＪＲ総持寺", "塚本", "姫島", "JR野江", "JR大正"], IT_LABELS);
 ok("見つからない駅: 小窓で見た文字のどれにも当たらない駅だけ（姫島・JR野江）", JSON.stringify(mm.missing) === JSON.stringify(["姫島", "JR野江"]), mm);
 ok("同じ文字（全角/半角の違いだけ含む）で当たった駅は via に入れない・JR の有無で当たった駅は via", !mm.via["塚本"] && !mm.via["ＪＲ総持寺"] && mm.via["JR大正"] === "大正", mm.via);

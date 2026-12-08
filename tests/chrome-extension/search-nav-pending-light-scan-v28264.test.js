@@ -68,7 +68,7 @@ var ev = fnBody(ps, "_screenSearchResultEvidence");
 ok("page: 証拠は文字ノードを辿る", /createTreeWalker/.test(ev));
 ok("page: 900要素の textContent 走査が無い", !/i < 900/.test(ev));
 ok("page: 大きな親は読まない", /childElementCount > 30/.test(ev) && /raw\.length > 400/.test(ev));
-ok("bulk: 待ちの読み直しは60回で打ち切り", /_pageWaitN > 60/.test(bd) && /page_display_give_up/.test(bd));
+ok("bulk: 待ちの読み直しは60〜75秒で打ち切り", /PAGE_DISPLAY_WAIT_MIN_MS = 60000/.test(bd) && /PAGE_DISPLAY_WAIT_MAX_MS = 75000/.test(bd) && /page_display_give_up/.test(bd));
 
 console.log("\n■ 押下→表示の内訳を測る");
 ok("bulk: nav_timing", /nav_timing/.test(bd) && /responseStart - nav\.requestStart/.test(bd));
