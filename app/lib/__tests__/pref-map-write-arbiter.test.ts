@@ -65,6 +65,18 @@ console.log("■ 地図の言った時刻が新しい（readPrefMap で読む）
   eq("形の違う地図は無いのと同じ", badMap.action, "write");
 }
 
+console.log("■ 埋め戻しの項目（src=columns）は決まり2で数えない（2026-12-09 統括役の決め）");
+{
+  const mk = (src: "columns" | "form" | "message") => ({ condition_tiers: { tiers: [], pref_map: { v: 1, at: "2026-12-11T00:00:00.000Z", conv: "backfill", items: [{ item: "floor_plan", strength: "first", emphasis: false, relax_rank: null, quote: "1DK〜1LDK", src, ...(src === "message" ? { src_at: "12-11 09:00" } : {}), at: "2026-12-11T00:00:00.000Z" }], disagree: [] } } });
+  const w = (customer: unknown) => prefMapWriteVerdict({ field: "floor_plan", writer: "brain_bridge", current: "1DK〜1LDK", proposed: "1LDK", messageAt: "2026-12-03T05:00:00Z", evidenceText: "1LDKがいいです", customer: customer as never });
+  eq("columns の項目は at が新しくても止めない", w(mk("columns")).action, "write");
+  eq("お客様の言葉（message）の項目は今までどおり止める", w(mk("message")).action, "skip");
+  eq("フォーム（form）の項目は今までどおり止める", w(mk("form")).action, "skip");
+  // 決まり3 は columns でもそのまま効く
+  const nr = prefMapWriteVerdict({ field: "floor_plan", writer: "brain_bridge", current: "1DK〜1LDK", proposed: "1DK", messageAt: "2026-12-03T05:42:29Z", evidenceText: "この物件はないですか？", customer: mk("columns") as never });
+  eq("columns でも根拠なしの狭めは止める（決まり3）", nr.action, "skip");
+}
+
 console.log("■ 列→項目");
 eq("列", ["desired_area", "rent_min", "walk_minutes", "pet"].map(prefMapItemOfField), ["area", "rent", "walk", null]);
 

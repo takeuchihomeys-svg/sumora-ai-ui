@@ -31,7 +31,9 @@ const r4 = arbiterReplayRow({ h: { ...h, new_value: "1DK〜2LDK" }, map: m, msg,
 ok("広げる書き込みは書く", r4.action === "write", r4);
 // 地図の時刻が新しい（決まり2）
 const newer: PrefMap = { v: 1, at: "2026-12-05T00:00:00Z", conv: "x", items: [{ item: "floor_plan", strength: "first", emphasis: false, relax_rank: null, quote: "1DK", src: "columns", at: "2026-12-05T00:00:00Z" }], disagree: [] };
-ok("地図の方が新しい → 止める（埋め戻しの時刻の恐れ）", arbiterReplayRow({ h: { ...h, new_value: "1DK〜2LDK" }, map: newer, msg, later: [], nowValue: "x" }).action === "skip");
+ok("埋め戻し（columns）の地図が新しくても止めない（12/09 の直し）", arbiterReplayRow({ h: { ...h, new_value: "1DK〜2LDK" }, map: newer, msg, later: [], nowValue: "x" }).action === "write");
+const newerMsg: PrefMap = { ...newer, items: [{ ...newer.items[0], src: "message", src_at: "12-05 09:00" }] };
+ok("お客様の言葉の地図が新しい → 止める", arbiterReplayRow({ h: { ...h, new_value: "1DK〜2LDK" }, map: newerMsg, msg, later: [], nowValue: "x" }).action === "skip");
 
 // judge
 const must: PrefMap = { v: 1, at: "x", conv: "x", items: [{ item: "building_age", strength: "must", emphasis: false, relax_rank: null, quote: "築浅は絶対", src: "message", at: "x" }, { item: "initial_cost", strength: "second", emphasis: false, relax_rank: null, quote: "", src: "form", at: "x" }], disagree: [] };

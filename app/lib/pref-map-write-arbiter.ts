@@ -16,6 +16,8 @@
 // 決まり（上から・最初に決まった物）:
 //   1. 自動の書き手でない（人の直し・決まった戻し）→ 書く
 //   2. 地図のその項目の at（お客様が言った時刻）が、書き手の根拠の発言より新しい → 止める（古い発言の読み直しで新しいこだわりを消さない）
+//      ただし src=columns（登録の列から作った項目・埋め戻し）は数えない。登録の列から作った物はお客様の言葉より強くしない
+//      （2026-12-09 統括役の決め・作業員C: 埋め戻しで at＝埋め戻しの時刻になり、30日の自動の書き込み 187行のうち 60行を誤って止める所だった）
 //   3. 狭める・外す書き込み（間取りの集合が真に小さくなる・エリアの語が減る）で、根拠の発言にその項目の言葉が無い → 止める（送った物件の値で条件を狭めない）
 //   4. それ以外 → 書く
 
@@ -131,7 +133,7 @@ export function prefMapWriteVerdict(args: {
   const e = prefItemOf(readPrefMap(args.customer), item);
   const mapAt = prefItemSaidAt(e);
   const msgAt = args.messageAt ? Date.parse(args.messageAt) : NaN;
-  if (Number.isFinite(mapAt) && Number.isFinite(msgAt) && mapAt > msgAt) {
+  if (e?.src !== "columns" && Number.isFinite(mapAt) && Number.isFinite(msgAt) && mapAt > msgAt) {
     return { field, action: "skip", reason: `地図の${item}は根拠の発言より新しい（${e?.src_at ?? String(e?.at).slice(0, 16)}・${e?.quote ?? ""}）` };
   }
   const nr = narrowsOrRemoves(field, args.current, args.proposed);
