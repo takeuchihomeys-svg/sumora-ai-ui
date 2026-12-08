@@ -10,8 +10,7 @@ import { searchRentMinOf, type CustomerLike } from "@/app/lib/property-brain";
 import { CLEAR_MANUAL_UPDATE_DAYS } from "@/app/lib/search-update-days";
 import { FOCUS_TTL_MS } from "@/app/lib/search-focus";
 import { areaModeForApi } from "@/app/lib/area-note-fresh";
-import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
-import { desiredAreaStationsOn } from "@/app/lib/desired-area-stations";
+import { storeDesiredAreaStationsFor, desiredAreaStationsOnFor } from "@/app/lib/desired-area-stations-server";
 
 // 条件変更履歴の追跡対象フィールド（condition-history.ts の TRACKED と同一）
 const CONDITION_TRACKED_FIELDS = [
@@ -330,9 +329,11 @@ export async function PATCH(req: NextRequest) {
   }
 
   // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: エリアを駅の表（station_map）の token の列挙で書く（元の言い方は other_requests の先頭・desired-area-stations.ts）
-  if (typeof fields.desired_area === "string" && desiredAreaStationsOn()) {
+  //   12/08 夕: 段は会話の入れ物の中で読む（desiredAreaStationsOnFor・外で読むと表の段が効かない）
+  const areaStage = typeof fields.desired_area === "string" ? await desiredAreaStationsOnFor(supabase as unknown as SupabaseClient, { customerId: id }) : null;
+  if (typeof fields.desired_area === "string" && areaStage?.on) {
     const { data: areaCur } = await supabase.from("property_customers").select("other_requests").eq("id", id).maybeSingle();
-    const ds = await storeDesiredAreaStationsFor(supabase as unknown as SupabaseClient, "screen_edit", fields, (areaCur ?? null) as { other_requests?: unknown } | null);
+    const ds = await storeDesiredAreaStationsFor(supabase as unknown as SupabaseClient, "screen_edit", fields, (areaCur ?? null) as { other_requests?: unknown } | null, { ctx: areaStage.ctx });
     if (ds.changed) Object.assign(fields, ds.updates);
   }
   // 条件フィールドが含まれる場合、UPDATE前に旧値を取得（変更履歴の diff 用）

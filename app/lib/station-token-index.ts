@@ -14,8 +14,14 @@ const PREFIX_RE = new RegExp(`^(${PREFIXES.map((x) => x.replace(/[.*+?^${}()|[\]
 export const STATION_TOKEN_MIN_CONFIDENCE = 90;
 export type StationMapRow = { token: string; confidence: number | null; source: string | null; realpro_lines?: unknown };
 /** lineOrder: 路線（リアプロの内部名）→ 駅の並び（line_stations・沿線区間を駅に直す時だけ使う・無ければ区間は読まない） */
-export type StationTokenIndex = { size: number; exact: Set<string>; byKey: Map<string, string>; lineOrder?: Record<string, string[]> };
+/** linesOf: token → realpro_lines（確かな行の・隣の駅を同じ路線で確かめる時だけ使う） */
+export type StationTokenIndex = { size: number; exact: Set<string>; byKey: Map<string, string>; lineOrder?: Record<string, string[]>; linesOf?: Map<string, string[]> };
 
+const linesArr = (v: unknown): string[] => {
+  if (Array.isArray(v)) return v.map(String);
+  if (typeof v === "string") { try { const a = JSON.parse(v); return Array.isArray(a) ? a.map(String) : []; } catch { return v.trim() ? [v.trim()] : []; } }
+  return [];
+};
 const hasLines = (v: unknown) => {
   if (Array.isArray(v)) return v.length > 0;
   if (typeof v === "string") { try { const a = JSON.parse(v); return Array.isArray(a) && a.length > 0; } catch { return v.trim().length > 0; } }
@@ -46,7 +52,9 @@ export function buildStationTokenIndex(rows: readonly StationMapRow[]): StationT
     const cur = best.get(key);
     if (!cur || better(r, cur, key)) best.set(key, r);
   }
-  return { size: exact.size, exact, byKey: new Map([...best].map(([k, r]) => [k, r.token.trim()])) };
+  const linesOf = new Map<string, string[]>();
+  for (const r of sure) linesOf.set(r.token.trim(), [...new Set([...(linesOf.get(r.token.trim()) ?? []), ...linesArr(r.realpro_lines)])]);
+  return { size: exact.size, exact, byKey: new Map([...best].map(([k, r]) => [k, r.token.trim()])), linesOf };
 }
 
 /** 駅名 → token（表に無い・確かでない時は null） */

@@ -8587,6 +8587,10 @@ async function analyzeAndSaveBrainMetaInner(
     console.log(JSON.stringify({ tag: "brain:night-defer", stage: "brain-core", conversationId, origin: runOpts?.origin ?? null, until: new Date(nightDefer.until!).toISOString(), reason: nightDefer.reason }));
     return false;
   }
+  // 2026-12-08 作業員C（統括役「入れ物の外の点検」(b)）: analyzeAndSaveBrainMetaInner（影の比べ・後ろの処理） は analyzeConversationCore の入れ物の外＝表（rollout_overrides）の段が効かなかった
+  //   （BRAIN_SHADOW_COMPARE pct:10 で shadow_brain_runs 0行・runConditionBrain の DESIRED_AREA_STATIONS_STORE／CONDITION_TIERS_STORE も off のまま）。
+  //   BRAIN_RUN_STAGE_ENTRY（表で段階・既定 off）の会話だけ、ここでも会話 id と表を入れ物に入れる（答えを変えるのは表の段の付いたスイッチだけ）
+  try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length && await (await import("@/app/lib/rollout")).stageOnNow("BRAIN_RUN_STAGE_ENTRY", conversationId)) ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversationId)); } catch { /* 入れ物なし＝今まで通り */ }
   const { data: conv, error: selectError } = await supabase
     .from("conversations")
     .select("id, status, updated_at, property_customer_id, auto_send_enabled, line_status, is_hot, is_flagged, conversation_direction, brain_full_analyzed_at, brain_full_msg_count, brain_deep_analyzed_at, brain_deep_msg_count, brain_analyzed_at, last_brain_meta, suggested_aix_meta, customer_name, is_post_apply, brain_strategy")
@@ -9582,6 +9586,10 @@ export async function runBrainAndNotify(
   msgText?: string,
   runOpts?: BrainRunOpts,
 ): Promise<BrainGateSnapshot | null> {
+  // 2026-12-08 作業員C（統括役「入れ物の外の点検」(b)）: runBrainAndNotify（条件ブレイン・通知） は analyzeConversationCore の入れ物の外＝表（rollout_overrides）の段が効かなかった
+  //   （BRAIN_SHADOW_COMPARE pct:10 で shadow_brain_runs 0行・runConditionBrain の DESIRED_AREA_STATIONS_STORE／CONDITION_TIERS_STORE も off のまま）。
+  //   BRAIN_RUN_STAGE_ENTRY（表で段階・既定 off）の会話だけ、ここでも会話 id と表を入れ物に入れる（答えを変えるのは表の段の付いたスイッチだけ）
+  try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length && await (await import("@/app/lib/rollout")).stageOnNow("BRAIN_RUN_STAGE_ENTRY", conversationId)) ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversationId)); } catch { /* 入れ物なし＝今まで通り */ }
   let analyzed: BrainRunResult = false;
   try {
     analyzed = await analyzeAndSaveBrainMetaCoalesced(conversationId, runOpts);

@@ -195,3 +195,12 @@
   🌟の並べ方（StarSituation.like・合い方に上限10点）と judgeProperty（opts.sentLike → SENT_LIKE_HIGH +6／_LOW +3・加点だけ）に入る。
   当て直し `scripts/audit-star-sent-like.ts --fill`: 60日 211回（像のある回 82）で🌟の並べ方の1位 37→38%・後だけ当たり3／前だけ当たり1、竹内さんの番 43→44%（前だけ 0）・従業員は変わらない。30日は後だけ1／前だけ0。
   悪化が1回あるので既定 off のまま（竹内さんの番では悪化0）
+
+### 2026-12-08 夕 作業員D: 段を会話の入れ物の中で読む・「〇〇駅周辺」→隣の駅（STATION_AROUND_ADJ 既定 off）
+- 竹内さんの決め（12/08 夕）: ①町→近くの駅の表 OK ②「〇〇駅周辺」は隣の駅まで広げてよい ③市の名前・「大阪市内」は所在地（大阪市内＝全区・会話で駅が分かる時は駅）
+- 入れ物（ALS）: desired_area を書く口は全部入れ物の外だった（外で stagedOnGlobal を読むと会話 id も rollout_overrides も無い＝env の =on だけ・yuma/pct/all の表の段が効かない）。
+  `storeDesiredAreaStationsFor` が自分で入れ物を作る（会話 id: 今の入れ物 → opts.conversationId → お客様の id（current.id・updates.id）に紐付いた会話）。画面の保存・条件ブレインは `desiredAreaStationsOnFor`。
+  bg-async・同期・2つ目の探し物は会話 id を渡す。**line-webhook-text の p4・format_casual は current に id が無い→ all だけ届く（yuma で確かめるには A/C が `{ conversationId: convId }` を渡す）**
+- 周辺: `stationAroundStations`（駅＋周辺／付近／あたり／辺り／近辺／近く／界隈・方面や沿いは入れない）→その駅と line_stations の前後1駅。
+  路線ごとに「その token の realpro_lines にその路線がある」時だけ（JR難波の隣の今宮・近鉄の今里＝表の今里は地下鉄 を入れない）。1つの駅に読めない隣（河内永和）は入れない。「堺市周辺」等の市・区（駅と書いていない）と路線は駅にしない。
+  監査 `scripts/audit-station-around-1208.ts`: 403件・周辺の区切り 68行・変わる 23行（目で読んで誤り0）・黙って落ちる0・二度処理0
