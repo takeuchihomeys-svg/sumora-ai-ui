@@ -10,6 +10,8 @@ import { fetchCalendarSlots, VIEWING_DAY_START, VIEWING_DAY_END, type CalendarDa
 import { customerViewingDateSpec, resolveViewingInvitePrefill, specExtraYmds, noSpecBehaviorFromEnv, TIME_OF_DAY_WINDOW } from "../lib/viewing-invite-prefill";
 // 2026-10-06 竹内（ゆいと・チンシャン事例）「送った物件選択してそこから おこなえるようにする（見積書作成の時のように）」: 内覧の AIX の送った物件の候補
 import SentPropertyPicker from "./SentPropertyPicker";
+import SentEquipmentRows from "./SentEquipmentRows";
+import { equipmentFromQuestion, sentEquipmentFollowups, sentEquipmentInputError, sentEquipmentPickerChoices, type SentEquipmentAnswer } from "../lib/aix-sent-equipment";
 import AixPropertyChoicePicker from "./AixPropertyChoicePicker";
 import { aixPropertyChoiceOn, type AixPropertyChoice } from "../lib/aix-property-choices";
 import { buildEstimateHref } from "../lib/estimate-handoff";
@@ -128,7 +130,7 @@ interface AixModalProps {
   initialInputText?: string;
   autoConvMatch?: boolean;
   // 2026-09-17 竹内（a🤫 事例）: interior_photo（室内写真を確認した）もブレインから初期値で渡る
-  initialCheckPattern?: "available" | "interior_photo" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_availability" | "nearby_parking" | "owner_other" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "room_vacancies";
+  initialCheckPattern?: "available" | "interior_photo" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_availability" | "nearby_parking" | "owner_other" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "room_vacancies" | "sent_equipment";
   /** 2026-10-21 竹内さん C9: AIX【審査について】で選んだ審査内容（mgmt_screening の時だけ） */
   initialScreeningTopic?: ScreeningTopic;
   templateId?: string; // テンプレートモーダル経由で開いた場合のtemplate_id（学習ループ紐付け用）
@@ -150,7 +152,7 @@ interface AixModalProps {
   onSendCallButton?: () => Promise<void>;
   // M1: propertyNames / propStatuses = 「物件確認した」で確認した物件名と各物件の状態（同一index対応）
   // M2: estimateSent / propCostNotes = 御見積書の同封有無とOCRで読み取った物件別費用情報
-  onAfterSend?: (meta?: { suggest2ndHand?: boolean; suggestViewingTemplate?: boolean; suggestViewing?: boolean; scheduled?: boolean; suggestInitialCostTemplate?: boolean; suggestAlternativeSend?: boolean; suggestPropertySend?: boolean; suggestApplicationPush?: boolean; suggestApplicationPushVacating?: boolean; checkPattern?: string; appSubMode?: string; sendMode?: string; wasEdited?: boolean; suggestTemplateCategory?: string; conversationMatch?: boolean; propertyNames?: string[]; propStatuses?: string[]; estimateSent?: boolean; propCostNotes?: string[]; sendKeyword?: string; meetingPropertyName?: string; meetingPropertyAddress?: string; meetingDate?: string; meetingTime?: string; guarantorProperties?: Array<{ name: string; company: string; type: string }>; parallelScreening?: boolean; viewingCandidateText?: string; pickerChoices?: Record<string, unknown>; prefill?: Record<string, unknown> | null; sentPropertyCount?: number; noSecondMessage?: boolean }) => void;
+  onAfterSend?: (meta?: { suggestMgmtEquipment?: string[]; suggest2ndHand?: boolean; suggestViewingTemplate?: boolean; suggestViewing?: boolean; scheduled?: boolean; suggestInitialCostTemplate?: boolean; suggestAlternativeSend?: boolean; suggestPropertySend?: boolean; suggestApplicationPush?: boolean; suggestApplicationPushVacating?: boolean; checkPattern?: string; appSubMode?: string; sendMode?: string; wasEdited?: boolean; suggestTemplateCategory?: string; conversationMatch?: boolean; propertyNames?: string[]; propStatuses?: string[]; estimateSent?: boolean; propCostNotes?: string[]; sendKeyword?: string; meetingPropertyName?: string; meetingPropertyAddress?: string; meetingDate?: string; meetingTime?: string; guarantorProperties?: Array<{ name: string; company: string; type: string }>; parallelScreening?: boolean; viewingCandidateText?: string; pickerChoices?: Record<string, unknown>; prefill?: Record<string, unknown> | null; sentPropertyCount?: number; noSecondMessage?: boolean }) => void;
   onDelayedSend?: (seconds: number, sendFn: () => Promise<void>) => void;
   onScheduled?: () => void;
   onVacatingDetected?: (date: string) => void;
@@ -762,11 +764,13 @@ export default function AixModal({
   const [topPhrases, setTopPhrases] = useState<{ phrase: string; usage_count: number }[]>([]);
   const [floorPlanTouched, setFloorPlanTouched] = useState(false);
   // 物件確認した専用（vacate_date / mgmt_move_in / mgmt_initial_cost は「管理会社に確認した」ピッカー経由の専用パターン）
-  const [checkPattern, setCheckPattern] = useState<"available" | "alternative" | "unavailable" | "exclusive" | "move_in_date" | "interior_photo" | "other_room_check" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_availability" | "nearby_parking" | "owner_other" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "room_vacancies" | null>(initialCheckPattern ?? null);
+  const [checkPattern, setCheckPattern] = useState<"available" | "alternative" | "unavailable" | "exclusive" | "move_in_date" | "interior_photo" | "other_room_check" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_availability" | "nearby_parking" | "owner_other" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "room_vacancies" | "sent_equipment" | null>(initialCheckPattern ?? null);
   // 管理会社確認パターンかどうか（テキスト入力のみで生成できる簡易フロー）
   const isMgmtCheck = checkPattern === "vacate_date" || checkPattern === "mgmt_move_in" || checkPattern === "mgmt_initial_cost" || checkPattern === "mgmt_proxy" || checkPattern === "mgmt_two_person" || checkPattern === "mgmt_occupant" || checkPattern === "mgmt_room_hold" || checkPattern === "mgmt_floor_color" || checkPattern === "mgmt_lifeline" || checkPattern === "mgmt_guarantor" || checkPattern === "mgmt_company" || checkPattern === "mgmt_parking" || checkPattern === "mgmt_pet" || checkPattern === "mgmt_equipment" || checkPattern === "mgmt_availability" || checkPattern === "nearby_parking" || checkPattern === "owner_other"
     // 2026-10-20 竹内さんの新しいピッカー（審査について・申込状況について・契約の条件・家賃の交渉・物件について→募集号室について）
-    || checkPattern === "mgmt_screening" || checkPattern === "mgmt_application_status" || checkPattern === "mgmt_contract_terms" || checkPattern === "mgmt_rent_negotiation" || checkPattern === "mgmt_surroundings" || checkPattern === "room_vacancies";
+    || checkPattern === "mgmt_screening" || checkPattern === "mgmt_application_status" || checkPattern === "mgmt_contract_terms" || checkPattern === "mgmt_rent_negotiation" || checkPattern === "mgmt_surroundings" || checkPattern === "room_vacancies"
+    // 2026-12-08 作業員L2: 物件について→設備について（送った物件ごとの あり／なし／資料に無い）
+    || checkPattern === "sent_equipment";
   // 2026-10-20 新しいピッカーの入力（事実はスタッフの選択・入力のまま）
   const [appStatusHas, setAppStatusHas] = useState<"あり" | "なし" | null>(null);
   const [appStatusAhead, setAppStatusAhead] = useState<number>(1);
@@ -781,6 +785,17 @@ export default function AixModal({
   const [rentAfter, setRentAfter] = useState("");
   const [parkingKind, setParkingKind] = useState<"car" | "bike">("car");
   const [vacancyRows, setVacancyRows] = useState("");
+  // 2026-12-08 作業員L2（竹内さん 12/08 20:30・KB 379f3ca0）物件について→設備について: 設備の名前（お客様の問いから先入れ・直せる）と送った物件ごとの答え
+  const [equipmentName, setEquipmentName] = useState("");
+  const [equipmentAnswers, setEquipmentAnswers] = useState<Record<string, { name: string; answer: SentEquipmentAnswer }>>({});
+  const equipmentItemList = useMemo(() => Object.values(equipmentAnswers), [equipmentAnswers]);
+  // 設備の名前はお客様の最新の問いから先に入れる（空の時だけ・スタッフが直せる）
+  useEffect(() => {
+    if (actionType !== "property_check_result" || checkPattern !== "sent_equipment" || equipmentName) return;
+    const g = equipmentFromQuestion(latestCustomerTurnText(recentMessages ?? []));
+    if (g) setEquipmentName(g);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actionType, checkPattern, recentMessages]);
   // 2026-10-18 竹内さんの答え④ 周辺の様子（日当たり・音・騒音・周辺の様子）／どこで確かめたか
   const [surroundingsItems, setSurroundingsItems] = useState<string[]>([]);
   const [surroundingsSource, setSurroundingsSource] = useState<"現地" | "管理会社">("現地");
@@ -1766,6 +1781,7 @@ export default function AixModal({
           app_status_first: checkPattern === "mgmt_application_status" ? appStatusFirst : null, app_status_no_second: checkPattern === "mgmt_application_status" ? appStatusNoSecond : null,
           surroundings_items: checkPattern === "mgmt_surroundings" ? surroundingsItems : null, surroundings_source: checkPattern === "mgmt_surroundings" ? surroundingsSource : null,
           interior_onsite: checkPattern === "interior_photo" ? interiorOnsite : null,
+          ...(checkPattern === "sent_equipment" ? sentEquipmentPickerChoices({ equipment: equipmentName, items: equipmentItemList }) : {}),
           contract_terms_items: checkPattern === "mgmt_contract_terms" ? contractTermsItems : null, rent_negotiation_result: checkPattern === "mgmt_rent_negotiation" ? rentNegotiationResult : null,
           parking_vacancy: mgmtParkingVacancy ?? nearbyParkingVacancy, pet_policy: mgmtPetPolicy, guarantor_type: mgmtGuarantorType,
           guidance: mgmtGuidanceType ?? mgmtGuarantorPushType, move_in_period: moveInPeriod, move_in_month: moveInMonth, vacate_date: moveInVacateDate,
@@ -3187,6 +3203,15 @@ export default function AixModal({
           body.rent_negotiation_result = rentNegotiationResult;
           if (rentAfter.trim()) body.rent_after = rentAfter.trim();
         }
+        // 2026-12-08 作業員L2: 物件について→設備について（事実はスタッフの選択だけ・文は aix/action の決まった文）
+        if (checkPattern === "sent_equipment") {
+          const eqErr = sentEquipmentInputError({ equipment: equipmentName, items: equipmentItemList });
+          if (eqErr) throw new Error(eqErr);
+          body.equipment_name = equipmentName.trim();
+          body.equipment_items = JSON.stringify(equipmentItemList);
+          // 物件確認した の記録（物件名・募集状況）は付けない（設備の答えは picker_choices に残す・前の確認の物件名を持ち越さない）
+          lastCheckPropNamesRef.current = []; lastCheckPropStatusesRef.current = [];
+        }
         if (checkPattern === "room_vacancies") {
           if (!vacancyRows.trim()) throw new Error("募集中のお部屋（1行に1部屋）を入力してください");
           body.vacancy_rows = vacancyRows.trim();
@@ -3199,7 +3224,7 @@ export default function AixModal({
           // 生成は必ず会話を合わせる（お客様の依頼の言い方に合わせた1通）
           body.conversation_match = true;
         }
-        if (isMgmtCheck && checkPattern !== "mgmt_initial_cost" && checkPattern !== "mgmt_guarantor" && checkPattern !== "mgmt_parking" && checkPattern !== "mgmt_pet" && checkPattern !== "mgmt_availability" && checkPattern !== "nearby_parking" && checkPattern !== "mgmt_move_in" && checkPattern !== "mgmt_proxy" && checkPattern !== "mgmt_two_person" && checkPattern !== "mgmt_lifeline" && checkPattern !== "mgmt_screening" && checkPattern !== "mgmt_application_status" && checkPattern !== "mgmt_rent_negotiation" && checkPattern !== "room_vacancies" && !inputText.trim()) throw new Error("管理会社に確認した内容を入力してください");
+        if (isMgmtCheck && checkPattern !== "mgmt_initial_cost" && checkPattern !== "mgmt_guarantor" && checkPattern !== "mgmt_parking" && checkPattern !== "mgmt_pet" && checkPattern !== "mgmt_availability" && checkPattern !== "nearby_parking" && checkPattern !== "mgmt_move_in" && checkPattern !== "mgmt_proxy" && checkPattern !== "mgmt_two_person" && checkPattern !== "mgmt_lifeline" && checkPattern !== "mgmt_screening" && checkPattern !== "mgmt_application_status" && checkPattern !== "mgmt_rent_negotiation" && checkPattern !== "room_vacancies" && checkPattern !== "sent_equipment" && !inputText.trim()) throw new Error("管理会社に確認した内容を入力してください");
         if (checkPattern === "move_in_date") {
           if (!moveInImageFile) throw new Error("物件資料を選択してください");
           body.image_url = await uploadImageCached(moveInImageFile);
@@ -4372,6 +4397,8 @@ export default function AixModal({
         guarantorProperties: actionType === "guarantor_info" && lastGuarantorPropsRef.current.length > 0 ? lastGuarantorPropsRef.current : undefined,
         parallelScreening: actionType === "guarantor_info" ? lastGuarantorParallelRef.current : undefined,
         pickerChoices: collectPickerChoices(), prefill: collectPrefillUse(),
+        // 2026-12-08 作業員L2（竹内さんの答え①）: 設備について で「資料に無い」を選んだ物件 → 送った後に 確認した→設備について の次の一手
+        suggestMgmtEquipment: actionType === "property_check_result" && checkPattern === "sent_equipment" && sentEquipmentFollowups(equipmentItemList).length ? sentEquipmentFollowups(equipmentItemList) : undefined,
       });
       onClose();
     } catch (err) {
@@ -4430,6 +4457,8 @@ export default function AixModal({
             ? !!rentNegotiationResult
             : checkPattern === "room_vacancies"
             ? !!vacancyRows.trim()
+            : checkPattern === "sent_equipment"
+            ? !sentEquipmentInputError({ equipment: equipmentName, items: equipmentItemList })
             : !!inputText.trim()
         )
       : !!checkPattern)
@@ -5335,12 +5364,22 @@ export default function AixModal({
                 </span>
                 <div>
                   <div className="text-[13px] font-bold text-[#111b21]">
-                    {checkPattern === "nearby_parking" ? "近隣の月極駐車場を確認した" : checkPattern === "owner_other" ? "オーナーに確認した（その他）" : checkPattern === "room_vacancies" ? "物件について：募集号室について" : checkPattern === "mgmt_screening" ? <>{SCREENING_BUTTON}：{screeningTopicLabel(screeningTopic) ?? "審査内容を選んでください"}</> : <>管理会社に確認した：{checkPattern === "mgmt_application_status" ? "申込状況について" : checkPattern === "mgmt_contract_terms" ? "契約の条件について" : checkPattern === "mgmt_rent_negotiation" ? "家賃の交渉について" : checkPattern === "mgmt_surroundings" ? "周辺の様子について" : checkPattern === "mgmt_parking" && parkingKind === "bike" ? "バイク置き場" : checkPattern === "vacate_date" ? "退去予定日" : checkPattern === "mgmt_move_in" ? "入居可能日" : checkPattern === "mgmt_proxy" ? "代理契約" : checkPattern === "mgmt_two_person" ? "二人入居" : checkPattern === "mgmt_occupant" ? "入居者の条件（お子様・年齢）" : checkPattern === "mgmt_room_hold" ? "お部屋止め" : checkPattern === "mgmt_floor_color" ? "床の色" : checkPattern === "mgmt_lifeline" ? "ライフライン" : checkPattern === "mgmt_guarantor" ? "保証会社（審査面）" : checkPattern === "mgmt_company" ? "管理会社について" : checkPattern === "mgmt_parking" ? "駐車場" : checkPattern === "mgmt_pet" ? "ペット飼育" : checkPattern === "mgmt_equipment" ? "設備" : checkPattern === "mgmt_availability" ? "募集状況" : "初期費用"}</>}
+                    {checkPattern === "nearby_parking" ? "近隣の月極駐車場を確認した" : checkPattern === "owner_other" ? "オーナーに確認した（その他）" : checkPattern === "room_vacancies" ? "物件について：募集号室について" : checkPattern === "sent_equipment" ? "物件について：設備について" : checkPattern === "mgmt_screening" ? <>{SCREENING_BUTTON}：{screeningTopicLabel(screeningTopic) ?? "審査内容を選んでください"}</> : <>管理会社に確認した：{checkPattern === "mgmt_application_status" ? "申込状況について" : checkPattern === "mgmt_contract_terms" ? "契約の条件について" : checkPattern === "mgmt_rent_negotiation" ? "家賃の交渉について" : checkPattern === "mgmt_surroundings" ? "周辺の様子について" : checkPattern === "mgmt_parking" && parkingKind === "bike" ? "バイク置き場" : checkPattern === "vacate_date" ? "退去予定日" : checkPattern === "mgmt_move_in" ? "入居可能日" : checkPattern === "mgmt_proxy" ? "代理契約" : checkPattern === "mgmt_two_person" ? "二人入居" : checkPattern === "mgmt_occupant" ? "入居者の条件（お子様・年齢）" : checkPattern === "mgmt_room_hold" ? "お部屋止め" : checkPattern === "mgmt_floor_color" ? "床の色" : checkPattern === "mgmt_lifeline" ? "ライフライン" : checkPattern === "mgmt_guarantor" ? "保証会社（審査面）" : checkPattern === "mgmt_company" ? "管理会社について" : checkPattern === "mgmt_parking" ? "駐車場" : checkPattern === "mgmt_pet" ? "ペット飼育" : checkPattern === "mgmt_equipment" ? "設備" : checkPattern === "mgmt_availability" ? "募集状況" : "初期費用"}</>}
                   </div>
                   <div className="text-[10px] text-[#8696a0]">確認内容を入力するだけでAIが報告文を作成します</div>
                 </div>
               </div>
 
+              {/* 2026-12-08 作業員L2: 物件について の中の選び肢（募集号室について／設備について）。入口は今のメニューのまま・ここで切り替える */}
+              {(checkPattern === "room_vacancies" || checkPattern === "sent_equipment") && (
+                <div className="flex gap-2">
+                  {([{ key: "room_vacancies", label: "募集号室について" }, { key: "sent_equipment", label: "設備について" }] as const).map(({ key, label }) => (
+                    <button key={key} type="button" onClick={() => { setCheckPattern(key); setPreview(""); }}
+                      className="flex-1 rounded-xl border py-2 text-xs font-bold transition"
+                      style={checkPattern === key ? { border: "2px solid #6D4C41", background: "#6D4C4114", color: "#6D4C41" } : { border: "1px solid #E5E7EB", color: "#9CA3AF" }}>{label}</button>
+                  ))}
+                </div>
+              )}
               {/* 退去予定日: 日付ピッカー */}
               {checkPattern === "vacate_date" && (
                 <div>
@@ -5766,7 +5805,7 @@ export default function AixModal({
               )}
 
               {/* テキスト入力（初期費用は見積書以外で表示、保証会社確認・駐車場・ペット・入居可能日・他パターンは条件付き表示） */}
-              {((checkPattern !== "mgmt_initial_cost" && checkPattern !== "mgmt_guarantor" && checkPattern !== "mgmt_parking" && checkPattern !== "mgmt_pet" && checkPattern !== "mgmt_availability" && checkPattern !== "nearby_parking" && checkPattern !== "mgmt_move_in" && checkPattern !== "mgmt_proxy" && checkPattern !== "mgmt_two_person" && checkPattern !== "mgmt_occupant" && checkPattern !== "mgmt_room_hold" && checkPattern !== "mgmt_floor_color" && checkPattern !== "mgmt_lifeline" && checkPattern !== "room_vacancies") || mgmtCostType === "negotiation") && (
+              {((checkPattern !== "mgmt_initial_cost" && checkPattern !== "mgmt_guarantor" && checkPattern !== "mgmt_parking" && checkPattern !== "mgmt_pet" && checkPattern !== "mgmt_availability" && checkPattern !== "nearby_parking" && checkPattern !== "mgmt_move_in" && checkPattern !== "mgmt_proxy" && checkPattern !== "mgmt_two_person" && checkPattern !== "mgmt_occupant" && checkPattern !== "mgmt_room_hold" && checkPattern !== "mgmt_floor_color" && checkPattern !== "mgmt_lifeline" && checkPattern !== "room_vacancies" && checkPattern !== "sent_equipment") || mgmtCostType === "negotiation") && (
                 <div>
                   <p className="mb-1 text-xs font-bold text-[#54656f]">
                     {checkPattern === "vacate_date" ? "または直接入力・補足" : checkPattern === "mgmt_equipment" ? "確認した設備状況" : checkPattern === "mgmt_company" ? "管理会社の名前（連絡先を伝える時は連絡先も）" : checkPattern === "mgmt_screening" ? "管理会社・保証会社に確認した結果・必要書類（空欄なら「気に入ったお部屋なら審査はかけてみることが出来ます」の基本の考え方で返します）" : checkPattern === "mgmt_contract_terms" ? "確認した契約の条件（金額・期間は聞いた文字のまま）" : checkPattern === "mgmt_surroundings" ? "確認した様子（見た・聞いたまま）" : (checkPattern === "mgmt_application_status" || checkPattern === "mgmt_rent_negotiation") ? "補足（任意）" : "確認した内容"}
@@ -5967,6 +6006,23 @@ export default function AixModal({
                         className="w-full rounded-xl border border-[#d1d7db] px-3 py-2.5 text-sm text-[#111b21] outline-none focus:border-[#2196F3] placeholder:text-[#8696a0]" />
                     </div>
                   )}
+                </div>
+              )}
+              {/* 2026-12-08 作業員L2（竹内さん 12/08 20:30・KB 379f3ca0）物件について→設備について */}
+              {checkPattern === "sent_equipment" && (
+                <div className="flex flex-col gap-3">
+                  <div>
+                    <p className="mb-1 text-xs font-bold text-[#54656f]">設備の名前 <span className="text-red-400 ml-1">*</span></p>
+                    <input type="text" value={equipmentName} onChange={(e) => { setEquipmentName(e.target.value); setPreview(""); }}
+                      placeholder="例：温水洗浄便座"
+                      className="w-full rounded-xl border border-[#d1d7db] px-3 py-2.5 text-sm text-[#111b21] outline-none focus:border-[#2196F3] placeholder:text-[#8696a0]" />
+                    <p className="mt-1 text-[10px] text-[#8696a0]">お客様の問いから先に入れています（違えば直してください）</p>
+                  </div>
+                  <SentEquipmentRows
+                    conversationId={conversationId}
+                    answers={equipmentAnswers}
+                    onChange={(key, v) => { setEquipmentAnswers((prev) => { const n = { ...prev }; if (v) n[key] = v; else delete n[key]; return n; }); setPreview(""); }}
+                  />
                 </div>
               )}
               {checkPattern === "room_vacancies" && (

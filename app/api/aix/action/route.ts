@@ -7,6 +7,7 @@ import { aixBrainEnabledFor } from "@/app/lib/aix-brain";
 import { staffInputsFromBody, pickerValueOf } from "@/app/lib/aix-brain-inputs";
 import { buildOccupantMgmtInfo, ensureOccupantCondition, isOccupantPolicy, occupantFormat, OCCUPANT_RULES } from "@/app/lib/aix-occupant-picker";
 import { buildHoldMgmtInfo, buildFloorMgmtInfo, holdFormat, floorFormat, HOLD_RULES, FLOOR_RULES, isHoldResult, ensureHoldResult, ensureFloorColor } from "@/app/lib/aix-hold-floor-picker";
+import { composeSentEquipmentText, parseSentEquipmentItems, sentEquipmentInputError } from "@/app/lib/aix-sent-equipment";
 import { aixRequestMustUseClaude, applicationStatusPosition, applicationStatusTextOk, composeApplicationStatusText, composeRoomVacanciesText, ensureScreeningSupportLine, parseVacancyRows, SCREENING_BASIC_STANCE, stripUncheckedScreeningClaims, type ApplicationStatusInput } from "@/app/lib/aix-new-pickers";
 import { NextRequest, NextResponse, after } from "next/server";
 import { buildMustSendNote, mustMoveInLabel, normalizeRequirementStrengths } from "@/app/lib/requirement-strength";
@@ -5544,6 +5545,16 @@ ${pushLine ? `④誘導: 「${pushLine}」` : "④誘導: なし（省略・cta�
         rows: vacancyRows,
         guidance: typeof body.guidance_type === "string" ? body.guidance_type : null,
       });
+
+    // ── 🛁 物件について→設備について（2026-12-08 作業員L2・竹内さん 12/08 20:30 KB 379f3ca0）──────────
+    //   送った物件（物件ピックアップした の中）でお客様が言う設備がある部屋を、スタッフが資料で選んだ通りに答える（LLM なし・文の型は aix-sent-equipment の1か所）。
+    //   資料に記載が無い物件は文に入れない（竹内さんの答え①・画面が送った後に 確認した→設備について へ案内）／全部なしは探し直す約束まで（②）
+    } else if (action === "property_check_result" && check_pattern === "sent_equipment") {
+      const items = parseSentEquipmentItems(body.equipment_items);
+      const equipment = typeof body.equipment_name === "string" ? body.equipment_name : "";
+      const err = sentEquipmentInputError({ equipment, items });
+      if (err) throw new Error(err);
+      message_text = composeSentEquipmentText({ equipment, items, guidance: typeof body.guidance_type === "string" ? body.guidance_type : null });
 
     // ── 🏢 管理会社に確認した（退去予定日・入居可能日・初期費用・駐車場・ペット飼育・設備・募集状況）＋ 近隣月極駐車場確認 ──────────
     } else if (

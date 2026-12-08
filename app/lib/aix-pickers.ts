@@ -96,6 +96,8 @@ export const CONDITION_CHECK_OPTIONS: PickerOption[] = [
 /** 2026-10-20 竹内さん（P1 398b9781）新しいボタン AIX【物件について】の中のピッカー（check_pattern に入る） */
 export const PROPERTY_INFO_OPTIONS: PickerOption[] = [
   { value: "room_vacancies", label: "募集号室について", when: "建物の募集中の号室・部屋数・間取り・家賃を一覧で返す（お客様『ここ何部屋空いてますか？』『どの部屋が空いてますか』）。号室・間取り・家賃はスタッフが募集一覧で見た文字のまま" },
+  // 2026-12-08 作業員L2（竹内さん 12/08 20:30・KB 379f3ca0）設備について: 送った物件（物件ピックアップした の中）から、お客様が言う設備がある物件をスタッフが資料で選ぶ
+  { value: "sent_equipment", label: "設備について", when: "送った物件の中で設備（温水洗浄便座 等）がある部屋を聞かれた（お客様『ピックアップされてるとこから温水洗浄便座付きの部屋ありますか？』）。管理会社に聞いた結果は 確認した→設備について（mgmt_equipment）" },
 ];
 
 export const AIX_PICKERS: Record<string, AixPickerSpec> = {
@@ -216,6 +218,11 @@ export const AIX_PICKERS: Record<string, AixPickerSpec> = {
       ] },
       // 2026-10-20 物件について→募集号室について
       { key: "vacancy_room_count", label: "募集中の部屋の数", kind: "number", onlyWhen: { key: "check_pattern", values: ["room_vacancies"] } },
+      // 2026-12-08 物件について→設備について（送った物件ごとの あり／なし／資料に無い・資料に無いは文に入れず確認した→設備についてへ）
+      { key: "equipment_name", label: "設備の名前", kind: "text", onlyWhen: { key: "check_pattern", values: ["sent_equipment"] } },
+      { key: "equipment_has", label: "設備がある物件", kind: "multi", onlyWhen: { key: "check_pattern", values: ["sent_equipment"] } },
+      { key: "equipment_none", label: "設備が無い物件", kind: "multi", onlyWhen: { key: "check_pattern", values: ["sent_equipment"] } },
+      { key: "equipment_unknown", label: "資料に無い物件（確認した→設備についてへ）", kind: "multi", onlyWhen: { key: "check_pattern", values: ["sent_equipment"] } },
       { key: "guidance", label: "誘導（申込／内覧）", kind: "choice", options: [
         { value: "申込", label: "申込", when: "" }, { value: "内覧", label: "内覧", when: "" }, { value: "apply", label: "申込", when: "" }, { value: "viewing", label: "内覧", when: "" },
       ] },

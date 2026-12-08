@@ -43,6 +43,7 @@ export const AIX_BUTTON_TAXONOMY = {
       // 2026-10-20 竹内さん（P1 398b9781）新しいボタン「物件について」→ property_check_result + check_pattern
       "物件について": [
         "room_vacancies",    // 募集号室について（建物の募集中の号室・部屋数・間取り・家賃）
+        "sent_equipment",    // 設備について（送った物件の中で設備がある部屋・2026-12-08 竹内さん KB 379f3ca0）
       ],
     },
   },
@@ -240,6 +241,11 @@ const PROPERTY_INFO_KINDS: Record<string, { topic: string; note: string }> = {
   room_vacancies: {
     topic: "建物の募集中の号室・部屋数",
     note: "AIX【物件について】→「募集号室について」を押してください: お客様が建物の空いている部屋の数・どの号室が募集中かを聞いています。募集一覧・物件ページで見た号室・間取り・家賃を入れて一覧で返す場面です（号室・家賃はスタッフの入力のまま。聞かれた1室の空き・募集状況だけなら物件確認した（募集状況））",
+  },
+  // 2026-12-08 作業員L2（竹内さん 12/08 20:30・KB 379f3ca0）
+  sent_equipment: {
+    topic: "送った物件の中の設備の有無",
+    note: "AIX【物件について】→「設備について」を押してください: お客様が送った物件（物件ピックアップした の中）から、設備（温水洗浄便座 等）がある部屋を聞いています。資料で確かめて物件ごとに あり／なし を選ぶと決まった文で答えます（資料に記載が無い物件は文に入れず、確認した→設備について で送ります）。返信で『新たに探す』とは書きません",
   },
 };
 const AVAILABILITY_CHECK_KINDS: Record<string, { topic: string; note: string }> = {

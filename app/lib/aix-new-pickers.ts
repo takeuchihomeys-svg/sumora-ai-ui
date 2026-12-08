@@ -48,6 +48,8 @@ export const PROPERTY_INFO_BUTTON = "物件について";
 /** 物件について の中のピッカー（check_pattern → 画面の文言） */
 export const PROPERTY_INFO_PICKER_LABELS: Record<string, string> = {
   room_vacancies: "募集号室について",
+  // 2026-12-08 作業員L2（竹内さん 12/08・KB 379f3ca0）: 送った物件の中の設備の有無（aix-sent-equipment.ts）
+  sent_equipment: "設備について",
 };
 export function isPropertyInfoCheckPattern(v: string | null | undefined): boolean {
   return !!v && Object.prototype.hasOwnProperty.call(PROPERTY_INFO_PICKER_LABELS, v);
