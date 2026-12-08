@@ -1332,6 +1332,40 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
         }
       }
     }
+    // 2026-12-09 作業員L2（台帳 #683・統括役の決め）: 同じ作業ツリー・同じコミットで、off と on の両方を LLM を呼ばずに流し（LLM_CASSETTE=probe・判定なし）、
+    //   要求の並びも答えの行も同じ問題を「届かない」として外す候補にする（scripts/lib/exam-input-probe.ts・3つ全部がそろった時だけ・stub は入力だけのスイッチの時だけ）。
+    //   EXAM_SELECT_INPUT_DIFF: off（既定）／shadow＝記録だけ／on＝外す。守りの問題は外さない。子は1本10分まで（超えたら全部残す）
+    {
+      const { inputDiffMode, probeEnvs, compareProbe, probeLine } = await import("./lib/exam-input-probe");
+      const pm = inputDiffMode(process.env);
+      const onSwP = Object.entries((j.env ?? {}) as Record<string, string>).filter(([k, v]) => !k.startsWith("EXAM_") && String(v).trim().toLowerCase() === "on").map(([k]) => k);
+      const guardSet = new Set(j.guards ?? []);
+      const targets = ids.filter((id) => !guardSet.has(id));
+      if (pm !== "off" && targets.length && onSwP.length && !j.dig && (!j.runner || j.runner === "brain-exam")) {
+        try {
+          const envs = probeEnvs((j.env ?? {}) as Record<string, string>, onSwP);
+          const rowsOf = async (side: "off" | "on") => {
+            const pl = `${j.label}-probe-${side}`;
+            const po = join(RES, `${pl}.out.log`);
+            const pr = runTsx(j.cwd, ["scripts/brain-exam.ts", `--label=${pl}`, "--conv=auto", "--repeat=1", `--stage=${j.stage}`, `--only=${targets.join(",")}`, "--no-judge", "--input-diff=off"], { ...jobBaseEnv(j), ...envs[side] }, po); cur = pr.child;
+            const kt = setTimeout(() => killTree(pr.child.pid), 10 * 60_000);
+            await pr.done; clearTimeout(kt);
+            const f = join(resultsDirOf(j.cwd), `${pl}.jsonl`);
+            const rows = existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : [];
+            await cleanupRun(j.cwd, pl, po);
+            return rows;
+          };
+          const r = compareProbe({ ids: targets, off: await rowsOf("off"), on: await rowsOf("on"), onSwitches: onSwP });
+          log(`  ${probeLine(r, pm, targets.length)}`);
+          (j as unknown as Record<string, unknown>).inputProbe = { mode: pm, drop: r.drop, counts: r.counts }; // 後で結果と突き合わせる（shadow の見落とし0の確かめ）
+          if (pm === "on" && r.drop.length && r.drop.length < targets.length && !process.argv.includes("--force")) {
+            const dropSet = new Set(r.drop);
+            for (let k = ids.length - 1; k >= 0; k--) if (dropSet.has(ids[k])) ids.splice(k, 1);
+            j.only = ids.join(",");
+          }
+        } catch (e) { log(`  同じコミットの on/off の入力の比べ: できない（${String(e instanceof Error ? e.message : e).slice(0, 100)}・外さない）`); }
+      }
+    }
     const rp = jobRepsPlan(j, ids);
     const maxRep = Math.max(j.repeat, ...Object.values(rp.reps));
     const repsFile = join(RES, `${j.label}.reps.json`);

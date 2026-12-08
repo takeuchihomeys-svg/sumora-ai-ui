@@ -1,0 +1,76 @@
+// scripts/lib/exam-input-probe.ts — 積む前に同じコミットで off と on の入力を比べ、「届かない」問題を外す候補にする（台帳 #683・作業員L2・2026-12-09・純関数＋小さな読み口）
+//
+// 統括役の頼み（12/09）: 覚えた表（前の on の回の inputSame）がずれたのは main が毎日変わるから。同じ作業ツリー・同じコミットで、
+//   各問題を off と on の両方で LLM を呼ばずに流し（LLM_CASSETTE=probe・brain-exam --no-judge）、要求の並びと答えの行を比べる。
+// ■ 外す（届かない）のは、次の全部がそろった時だけ（1つでも欠けたら残す＝安全側・統括役の決め）
+//   ① 2本とも行があり、失敗（error）も録音で止まった呼び出し（miss・fail）も無い＝最後まで通った
+//   ② 呼び出しの要求の鍵（pk）の並びが1字も同じ
+//   ③ 答えの行（ブレインの道の札・本質・下書きの札と本文・材料の印）が同じ
+//   ④ on のスイッチが全部「入力だけに効く」（INPUT_ONLY_SWITCHES）時だけ（stub を使ったかに関係なく・統括役 12/09 の決め: 録音で流れても、本番の LLM が別の回に
+//      答えの形を変える型がある）。stub の行の理由は「stub あり」と分けて数える（表の確かめの材料）。
+//      ブレインの答えが特定の形の時だけ動くスイッチ（BRAIN_COND_OBJECT_GUARD＝equip_add と言った時だけ外す 等）は、stub の答えがその形でないと
+//      off も on も同じ所を通り「届かない」と誤るため（統括役 12/09）。表は初め空＝作り手が付けた物だけ効く
+// ■ スイッチ EXAM_SELECT_INPUT_DIFF: off（既定）／shadow＝係の記録に1行だけ／on＝外す（--force で外さない）
+import { createHash } from "node:crypto";
+
+/** 「入力だけに効く」スイッチ（ブレインへの入力を変えるだけで、答えの後ろでは分かれない）。作り手が確かめて足す。初めは空 */
+export const INPUT_ONLY_SWITCHES: ReadonlySet<string> = new Set<string>([]);
+
+export type ProbeCall = { pk: string; src: string; action?: string | null };
+export type ProbeRow = {
+  id: string; error?: unknown;
+  llmCalls?: ProbeCall[] | null;
+  path?: { code?: string | null } | null;
+  essence?: { code?: string | null } | null;
+  draft?: { code?: string | null; text?: string | null } | null;
+  brain?: { material_marks?: Record<string, unknown> | null } | null;
+};
+export type ProbeKeepWhy = "入力だけのスイッチでない" | "行が無い" | "失敗・録音で止まった" | "要求が違う（届いた）" | "答えの行が違う" | "stub あり・入力だけのスイッチでない" | "呼び出しが無い";
+export type ProbeResult = { drop: string[]; keep: Array<{ id: string; why: ProbeKeepWhy }>; counts: Record<string, number> };
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
+/** 答えの行の指紋（道の札・本質・下書きの札と本文・材料の印の >0 の鍵と数） */
+export function outcomeFpOf(r: ProbeRow): string {
+  const marks = Object.entries(r.brain?.material_marks ?? {}).filter(([, v]) => Number(v) > 0).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${Number(v)}`);
+  return sha(JSON.stringify([r.path?.code ?? null, r.essence?.code ?? null, r.draft?.code ?? null, r.draft?.text ? sha(r.draft.text) : null, marks]));
+}
+const stopped = (r: ProbeRow) => !!r.error || (r.llmCalls ?? []).some((c) => c.src === "miss" || c.src === "fail");
+
+/** off と on の行（問題ごとに1行）を比べる（純関数） */
+export function compareProbe(o: { ids: readonly string[]; off: readonly ProbeRow[]; on: readonly ProbeRow[]; onSwitches: readonly string[]; inputOnly?: ReadonlySet<string> }): ProbeResult {
+  const inputOnly = o.inputOnly ?? INPUT_ONLY_SWITCHES;
+  const allInputOnly = o.onSwitches.length > 0 && o.onSwitches.every((s) => inputOnly.has(s));
+  const offBy = new Map(o.off.map((r) => [r.id, r])), onBy = new Map(o.on.map((r) => [r.id, r]));
+  const drop: string[] = [], keep: ProbeResult["keep"] = [];
+  for (const id of new Set(o.ids)) {
+    const a = offBy.get(id), b = onBy.get(id);
+    const why: ProbeKeepWhy | null = !a || !b ? "行が無い"
+      : stopped(a) || stopped(b) ? "失敗・録音で止まった"
+      : !(a.llmCalls ?? []).length || !(b.llmCalls ?? []).length ? "呼び出しが無い"
+      : (a.llmCalls ?? []).map((c) => c.pk).join(",") !== (b.llmCalls ?? []).map((c) => c.pk).join(",") ? "要求が違う（届いた）"
+      : outcomeFpOf(a) !== outcomeFpOf(b) ? "答えの行が違う"
+      : !allInputOnly ? ([...(a.llmCalls ?? []), ...(b.llmCalls ?? [])].some((c) => c.src === "stub") ? "stub あり・入力だけのスイッチでない" : "入力だけのスイッチでない")
+      : null;
+    if (why) keep.push({ id, why }); else drop.push(id);
+  }
+  const counts: Record<string, number> = { 外す候補: drop.length };
+  for (const k of keep) counts[k.why] = (counts[k.why] ?? 0) + 1;
+  return { drop, keep, counts };
+}
+
+export type InputDiffMode = "off" | "shadow" | "on";
+export function inputDiffMode(env: Record<string, string | undefined> = process.env): InputDiffMode {
+  const v = (env.EXAM_SELECT_INPUT_DIFF ?? "off").trim().toLowerCase();
+  return v === "on" ? "on" : v === "shadow" ? "shadow" : "off";
+}
+/** 子の env: 試すスイッチを off にした物と on の物。LLM は呼ばない（probe）・判定なし・前の比べなし */
+export function probeEnvs(jobEnv: Record<string, string>, onSwitches: readonly string[]): { off: Record<string, string>; on: Record<string, string> } {
+  const base: Record<string, string> = { ...jobEnv, LLM_CASSETTE: "probe", EXAM_INPUT_DIFF: "off" };
+  const off = { ...base }; for (const s of onSwitches) off[s] = "off";
+  return { off, on: { ...base } };
+}
+/** 1行の記録 */
+export function probeLine(r: ProbeResult, mode: InputDiffMode, n: number): string {
+  const rest = Object.entries(r.counts).filter(([k]) => k !== "外す候補").map(([k, v]) => `${k} ${v}`).join("・");
+  return `同じコミットの on/off の入力の比べ（EXAM_SELECT_INPUT_DIFF=${mode}）: ${n}問のうち外す候補 ${r.drop.length}問${r.drop.length ? `（${r.drop.join(",")}）` : ""}${rest ? `・残す ${rest}` : ""}`;
+}

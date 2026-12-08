@@ -47,7 +47,9 @@ function actionModelOverride(env: Record<string, string | undefined>, action: st
   return testDeepseekModelOverride(env, resolveRouteName(action, head.slice(0, 200)));
 }
 
-export type CassetteMode = "off" | "record" | "replay" | "strict";
+// 2026-12-09 作業員L2（EXAM_SELECT_INPUT_DIFF・統括役の決め）: probe＝積む前の同じコミットの on/off の比べ専用。同じ要求の録音があれば返す・無ければ呼ばずに
+//   同じ名札の一番近い録音（nearestEntry＝要求が同じなら同じ物）を stub として返す（無ければ strict と同じ 400）。答えは本物ではない＝比べの「同じ所を通ったか」だけに使う
+export type CassetteMode = "off" | "record" | "replay" | "strict" | "probe";
 export const CASSETTE_HEADER = "x-llm-cassette";
 /**
  * 試験の取り置きの根（録音・前の取り置き）。作業ツリー（.claude/worktrees/agent-*）ごとに分けると、他の担当が録った物・回した「前」が使えない
@@ -65,7 +67,7 @@ export const LLM_HOSTS = [/(^|\.)api\.anthropic\.com$/, /(^|\.)api\.deepseek\.co
 
 export function readCassetteMode(env: Record<string, string | undefined> = process.env): CassetteMode {
   const v = String(env.LLM_CASSETTE ?? "").trim().toLowerCase();
-  return v === "record" || v === "replay" || v === "strict" ? v : "off";
+  return v === "record" || v === "replay" || v === "strict" || v === "probe" ? v : "off";
 }
 
 // ─── 鍵 ──────────────────────────────────────────────────────────────
@@ -320,7 +322,7 @@ export function setCassetteTag(tag: Record<string, string>): void {
 //   段ごとに効く: 1段目が同じなら main の答え → それを材料にした2段目の要求も同じなら main の答え …（最初に違った段から本当に呼ぶ）。
 //   全部の呼び出しが main の答えで済んだ回＝「入力が同じ」（答え・判定も main と同じ＝悪化・改善と数えない）。
 /** 1回の呼び出しの控え（pk＝要求の印・key＝録音の置き場の鍵・sha＝返した答えの本文の印・src＝どこから） */
-export type CallRef = { pk: string; key: string; sha: string; action: string | null; src: "pin" | "replay" | "record" | "miss" | "fail";
+export type CallRef = { pk: string; key: string; sha: string; action: string | null; src: "pin" | "replay" | "record" | "miss" | "fail" | "stub";
   /** 2026-11-24 作業員L（#670・切り替えが効いたかの確かめ）: 応答のモデル名と id（読み切りの形だけ・1文字ずつの形は無い） */
   respModel?: string | null; respId?: string | null };
 const callLog = new Map<string, CallRef[]>();
@@ -468,7 +470,9 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
     // 2026-10-21 確かめる人: strict は旧の鍵（回なし）だが、回を足して録った2回目以降（record/replay で録った物）があればそちらを再生する
     //   （無いと --repeat=2 で録った回を strict で流すと2回目が「録った答えは1個」で止まる）
     let key = keyFor(o.mode);
-    if (o.mode === "strict") { const k2 = keyFor("replay"); if (k2 !== key && readEntry(o.dir, k2)) key = k2; }
+    // probe: スイッチの指紋（#env）を鍵に入れない＝off と on で要求が同じなら同じ録音を引く（片方だけ本物の答えになるのを防ぐ）
+    if (o.mode === "probe") key = cassetteKey({ host: u!.host, path: u!.pathname, action, normBody: normBody + cassetteSalt(env, u!.host, actionModel) + cassetteRunSalt({ envFp: null, host: u!.host, action, rep: tagNow().rep, mode: "strict", env }) });
+    else if (o.mode === "strict") { const k2 = keyFor("replay"); if (k2 !== key && readEntry(o.dir, k2)) key = k2; }
     const nth = seen.get(key) ?? 0; seen.set(key, nth + 1);
     const entry = readEntry(o.dir, key);
     // 2026-10-18: 録った答えのうち、この回の宛先（Claude／DeepSeek）に合う物だけを n 番目として返す（cassetteResponseFits）
@@ -479,10 +483,22 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
       logCall({ pk, key, sha: shaOfBody(hit.body), action, src: "replay" });
       return new Response(hit.body, { status: hit.status, headers: { "content-type": hit.contentType, [CASSETTE_HEADER]: "replay" } });
     }
-    if (o.mode === "strict") {
+    if (o.mode === "probe") {
+      const lim: { truncated?: boolean } = {};
+      const near0 = nearestEntry(o.dir, action, tagNow(), normBody, lim);
+      const near = lim.truncated ? null : near0; // 打ち切りで探した時は off と on で別の録音になりうる＝使わない（止める＝残す側）
+      const stub = near?.responses.filter((r) => cassetteResponseFits(env, r.usage?.model ?? null) && r.status >= 200 && r.status < 300)[0] ?? null;
+      if (stub) {
+        bump(action, (t) => t.missed++);
+        logCall({ pk, key: near!.key, sha: shaOfBody(stub.body), action, src: "stub" });
+        return new Response(stub.body, { status: stub.status, headers: { "content-type": stub.contentType, [CASSETTE_HEADER]: "replay", "x-llm-cassette-stub": "1" } });
+      }
+      // 近い録音も無い＝strict と同じに止める（下の strict の枝へ）
+    }
+    if (o.mode === "strict" || o.mode === "probe") {
       // 2026-11-27 作業員L（統括役の了承 B）: 印だけ見る回（EXAM_MARKS_PREFLIGHT=on）は近い録音を探さない（見出しは要らない・速さが要る）
       //   録った答えがある時（数が足りないだけ）も見出しに使わないので探さない
-      const skipNear = env.EXAM_MARKS_PREFLIGHT === "on";
+      const skipNear = env.EXAM_MARKS_PREFLIGHT === "on" || o.mode === "probe";
       const lim: { truncated?: boolean } = {};
       const near = entry || skipNear ? null : nearestEntry(o.dir, action, tagNow(), normBody, lim);
       const why = entry ? `録った答えは ${entry.responses.length} 個（この回 ${nth + 1} 回目）`
