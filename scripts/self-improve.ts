@@ -818,6 +818,14 @@ async function main() {
     const { data: qs } = await sb.from("quality_daily").select("day, metric, value").like("metric", "search_%").eq("scope", "all").gte("day", jstDay(now - 9 * 86_400_000)).limit(1000);
     const sp = superviseProLine((qs ?? []) as QdRow[]);
     if (sp.line) { lines.push(sp.line); growthFix.push(...sp.fixes); }
+    // 2026-12-09 作業員L2（台帳 #474・統括役の頼み）: 物件検索の外れの一番弱い所（pro_search_miss_weakest:*）を前の日と比べる1行。
+    //   行は cron/search-audit-daily が SEARCH_MISS_DAILY を段の表で on と読んだ時だけ書く＝行が無ければ出さない（同じスイッチ・記録だけ）
+    try {
+      const { data: qm } = await sb.from("quality_daily").select("day, metric, value, n, detail").like("metric", "pro_search_miss_weakest:%").eq("scope", "all").gte("day", jstDay(now - 3 * 86_400_000)).limit(50);
+      const { missWeakestMorningLine } = await import("../app/lib/search-miss-daily");
+      const mw = missWeakestMorningLine((qm ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: unknown }>);
+      if (mw.line) { lines.push(mw.line); growthFix.push(...mw.fixes); }
+    } catch { /* 記録だけ・読めなければ出さない */ }
   }
   // 画像の種類×欄の埋まり（作業員G の scripts/image-field-fill-daily.ts・台帳 #509・前の日 JST を --write で quality_daily へ・新しい cron は足さない）
   //   台本が手元に無い（main に入る前）の日は飛ばす。90% に届かない欄を直しの候補に

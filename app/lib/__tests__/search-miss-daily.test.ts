@@ -1,5 +1,5 @@
 // npx tsx app/lib/__tests__/search-miss-daily.test.ts — 物件検索の外れの1日の数え（純関数・DB/LLM なし）
-import { buildMissDaily, missOfRun, isZeroRun, condItemOf, missDailyLine, missDailyRows, type MissRun } from "../search-miss-daily";
+import { buildMissDaily, missOfRun, isZeroRun, condItemOf, missDailyLine, missDailyRows, missWeakestMorningLine, type MissRun } from "../search-miss-daily";
 import type { PrefMap } from "../pref-map";
 
 let pass = 0, fail = 0;
@@ -59,6 +59,18 @@ t("地図: 0件でない回の第二は数えない", missOfRun(run({}), map([it
   t("1行: 一番弱い所が出る", /一番弱い所 0件 2回/.test(missDailyLine(rp)), missDailyLine(rp));
   const rows = missDailyRows(rp);
   t("quality_daily の行: 型4つ＋一番弱い所", rows.length === 5 && rows.some((r) => r.metric === "pro_search_miss:zero:realpro" && r.value === 2 && r.n === 3) && rows.some((r) => r.metric === "pro_search_miss_weakest:realpro"));
+}
+
+// 毎朝の1行
+{
+  t("朝の1行: 行が無ければ出さない（off の間）", missWeakestMorningLine([]).line === null);
+  const r = missWeakestMorningLine([
+    { day: "2026-12-08", metric: "pro_search_miss_weakest:all", value: 2, n: 9, detail: { label: "0件" } },
+    { day: "2026-12-09", metric: "pro_search_miss_weakest:all", value: 4, n: 11, detail: { label: "0件" } },
+    { day: "2026-12-09", metric: "pro_search_miss:zero:all", value: 4, n: 11 },
+  ]);
+  t("朝の1行: 最新の日と前の日の差", /2026-12-09/.test(r.line ?? "") && /all 0件 4回／判定 11回（前の日 \+2）/.test(r.line ?? ""), r.line);
+  t("朝の1行: 増えたら直しの候補", r.fixes.length === 1 && /2→4/.test(r.fixes[0]), r.fixes);
 }
 
 console.log(`\n${pass} OK / ${fail} NG`);
