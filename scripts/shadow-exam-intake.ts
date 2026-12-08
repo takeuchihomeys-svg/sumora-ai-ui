@@ -1,0 +1,102 @@
+// scripts/shadow-exam-intake.ts — 影の比べで「違った番」を試験の問題にする入口（LLM を呼ばない・2026-12-07 作業員D）
+//
+// 竹内さんの追加（12/06 夕）・統括役の決め（12/06 夜）。決まりは scripts/lib/shadow-exam-intake.ts の先頭。
+//   ・使う行: shadow_brain_runs の error なし・marked・differs・question_id がまだ無い行（直近 --days 日）
+//   ・正解は竹内さんが実際に打った一手（line_watch_turns）。竹内さんでない人・申込以降・人が直した番は落とす。迷う物は足さずに作業員C へ（一覧のファイル）
+//   ・問題の写しは brain-exam-add.ts --add-batch で作る（申込の書類の手前で切る・名前と番号を伏せる・申込の門・prodBrain＝本番の判断は材料だけ）
+//   ・足した問題（もう同じ番の問題があればその id）を shadow_brain_runs.question_id に行の id で書き戻す（claudeConfirmPick が読む）
+// 使い方:
+//   見る（既定・DB に書かない・spec.json を変えない）:
+//     npx tsx --env-file=.env.local scripts/shadow-exam-intake.ts [--days=7] [--limit=500]
+//   足して書き戻す（試験の問題を置く作業ツリーで）:
+//     npx tsx --env-file=.env.local scripts/shadow-exam-intake.ts --apply [--days=7]
+//   鍵（統括役の決め 12/07）: shadow_brain_runs は RLS が有効＝service の鍵が要る。鍵は写さず、試験の係と同じ exam-night の作業ツリーの .env.local を
+//     --env-file に渡す（倉庫の根の .env.local には無い）。積む前の影の関所（exam-conductor --add）も同じ env-file で積めば読める（無ければ「読めない」の1行で積む）
+//   読みは軽い（影の行と、その会話の見張りの番だけ）。迷う物の一覧: <exam-cache>/shadow-intake/doubt-<日付>.json（会話の id と理由だけ・本文なし）
+import { createClient } from "@supabase/supabase-js";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { serviceKeyFrom } from "./lib/exam-conductor-core";
+import { spawnSync } from "node:child_process";
+import { isTestConversation } from "../app/lib/test-conversations";
+import { examCacheRoot } from "./lib/llm-cassette";
+import { groupByTurn, intakeOf, existingQuestionOf, turnKeyOf, matchWatch, type ShadowRunRow, type WatchRow, type IntakeSpec } from "./lib/shadow-exam-intake";
+
+const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
+const flag = (k: string) => process.argv.includes(`--${k}`);
+const SPEC_FILE = "scripts/brain-exam/spec.json";
+const readSpec = () => (existsSync(SPEC_FILE) ? JSON.parse(readFileSync(SPEC_FILE, "utf8")) as Array<{ id: string; conv: string; at: string }> : []);
+const id8 = (s: string) => s.slice(0, 8);
+
+async function main() {
+  // 書き戻しは service の鍵が要る（.env.local に無い時は exam-conductor と同じく .env.prod から・作業ツリーでは本体の .env.prod）
+  const readProd = () => { for (const p of [".env.prod", join(dirname(dirname(examCacheRoot())), ".env.prod")]) { try { return readFileSync(p, "utf8"); } catch { /* 次 */ } } return null; };
+  const key = serviceKeyFrom(process.env, readProd);
+  // shadow_brain_runs は RLS が有効で公開キーの道（policy）が無い＝公開キーでは 0行に見える（黙って 0 と言わない）
+  if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY が無い（.env.local か .env.prod）。shadow_brain_runs は RLS が有効で公開キーでは読めない＝鍵を置くか、読む道（policy か本番の口）を決めてから回す");
+  const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", key, { auth: { persistSession: false } });
+  const days = Math.min(30, Math.max(1, Number(arg("days", "7")) || 7)), limit = Math.min(2000, Math.max(1, Number(arg("limit", "500")) || 500));
+  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  const { data, error } = await sb.from("shadow_brain_runs")
+    .select("id, created_at, conversation_id, analyzed_msg_ts, switch_name, provider, marked, differs, error, outcome, staff_actions, question_id")
+    .gte("created_at", since).eq("marked", true).eq("differs", true).is("error", null).is("question_id", null)
+    .order("created_at", { ascending: false }).limit(limit);
+  if (error) throw new Error(error.message);
+  const groups = groupByTurn((data ?? []) as ShadowRunRow[]);
+  if (!groups.length) { console.log(`影で違った番で、まだ問題の無い物は 0（直近 ${days}日）`); return; }
+  const convs = [...new Set(groups.map((g) => g[0].conversation_id))];
+  const { data: wd, error: we } = await sb.from("line_watch_turns")
+    .select("conversation_id, customer_turn_at, customer_last_at, brain_analyzed_msg_ts, staff_aix, staff_texts, verdict_detail")
+    .in("conversation_id", convs).gte("customer_turn_at", new Date(Date.parse(since) - 2 * 86_400_000).toISOString()).limit(5000);
+  if (we) throw new Error(we.message);
+  const watches = (wd ?? []) as WatchRow[];
+
+  const spec = readSpec();
+  const reuse: Array<{ qid: string; rowIds: number[]; key: string }> = [];
+  const adds: Array<{ spec: IntakeSpec; rowIds: number[]; key: string }> = [];
+  const doubts: Array<{ conv: string; at: string; why: string; rowIds: number[] }> = [];
+  const drops = new Map<string, number>();
+  for (const g of groups) {
+    const r0 = g[0];
+    const have = existingQuestionOf(spec, r0.conversation_id, String(r0.analyzed_msg_ts));
+    if (have) { reuse.push({ qid: have, rowIds: g.map((r) => r.id), key: turnKeyOf(r0.conversation_id, r0.analyzed_msg_ts) }); continue; }
+    const res = intakeOf(g, matchWatch(r0, watches), { isTest: isTestConversation });
+    if (res.kind === "add") adds.push({ spec: res.spec, rowIds: res.rowIds, key: res.turnKey });
+    else if (res.kind === "doubt") doubts.push({ conv: res.conv, at: res.at, why: res.why, rowIds: res.rowIds });
+    else drops.set(res.why, (drops.get(res.why) ?? 0) + 1);
+  }
+  console.log(`影で違った番 ${groups.length}（直近 ${days}日）: 足す ${adds.length}・もう問題がある ${reuse.length}・迷う（C へ） ${doubts.length}・落とす ${[...drops.values()].reduce((s, n) => s + n, 0)}`);
+  for (const a of adds) console.log(`  足す: ${id8(a.spec.conv)} ${a.spec.at.slice(0, 16)} 正解=${a.spec.accept.join("|")}（${a.spec.tags.slice(1).join("・")}）`);
+  for (const r of reuse) console.log(`  もう問題がある: ${r.qid}（行 ${r.rowIds.join(",")}）`);
+  for (const d of doubts) console.log(`  迷う: ${id8(d.conv)} ${d.at.slice(0, 16)} ${d.why}`);
+  for (const [why, n] of drops) console.log(`  落とす: ${why} ${n}`);
+  if (doubts.length) {
+    const dir = join(examCacheRoot(), "shadow-intake"); mkdirSync(dir, { recursive: true });
+    const f = join(dir, `doubt-${new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10)}.json`);
+    writeFileSync(f, JSON.stringify(doubts, null, 1));
+    console.log(`  迷う物の一覧（作業員C へ）: ${f}`);
+  }
+  if (!flag("apply")) { console.log("（見るだけ。足して書き戻すのは --apply）"); return; }
+
+  if (adds.length) {
+    const dir = join(examCacheRoot(), "shadow-intake"); mkdirSync(dir, { recursive: true });
+    const batch = join(dir, `batch-${Date.now()}.json`);
+    writeFileSync(batch, JSON.stringify(adds.map((a) => a.spec), null, 1));
+    const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/brain-exam-add.ts", `--add-batch=${batch}`], { stdio: "inherit", shell: true });
+    if (r.status !== 0) throw new Error(`brain-exam-add --add-batch が失敗（${r.status}）＝書き戻さない`);
+  }
+  const after = readSpec();
+  const writes = [
+    ...reuse.map((r) => ({ qid: r.qid, rowIds: r.rowIds })),
+    ...adds.map((a) => ({ qid: existingQuestionOf(after, a.spec.conv, a.spec.at), rowIds: a.rowIds })).filter((w): w is { qid: string; rowIds: number[] } => !!w.qid),
+  ];
+  let n = 0;
+  for (const w of writes) {
+    const { data: up, error: ue } = await sb.from("shadow_brain_runs").update({ question_id: w.qid }).in("id", w.rowIds).is("question_id", null).select("id");
+    if (ue) { console.warn(`  書き戻し失敗 ${w.qid}: ${ue.message}`); continue; }
+    n += (up ?? []).length;
+  }
+  const missed = adds.length - writes.length + reuse.length;
+  console.log(`書き戻した: 問題 ${writes.length}・行 ${n}${missed > 0 ? `（問題にできなかった番 ${missed}＝brain-exam-add の飛ばした理由を見る）` : ""}`);
+}
+main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });

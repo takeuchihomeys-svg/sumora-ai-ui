@@ -56,17 +56,23 @@ export function outcomeOf(offCode: string, onCode: string, staff: ReadonlyArray<
   return { outcome: onHit && !offHit ? "closer" : offHit && !onHit ? "farther" : "same", offHit, onHit };
 }
 
-export type ShadowRunLite = { switch_name: string; differs: boolean | null; outcome: string | null; created_at: string };
-export type ShadowVerdict = { switch_name: string; n: number; differs: number; closer: number; farther: number; same: number;
+// 2026-12-06 作業員A（竹内さんの決め 12/06 21時台・BRAIN_SHADOW_PROVIDER）: 行に provider（claude＝本番の Claude の off と比べる・deepseek＝off と on の両方を DeepSeek で作り直す）。
+//   モデルの違いを差に混ぜないよう、数えは直しと provider の組ごと（provider の無い古い行は claude）
+export type ShadowProvider = "claude" | "deepseek";
+export const providerOfRow = (p: string | null | undefined): ShadowProvider => (String(p ?? "").trim().toLowerCase() === "deepseek" ? "deepseek" : "claude");
+export type ShadowRunLite = { switch_name: string; differs: boolean | null; outcome: string | null; created_at: string; provider?: string | null };
+export type ShadowVerdict = { switch_name: string; provider: ShadowProvider; n: number; differs: number; closer: number; farther: number; same: number;
   verdict: "promote" | "stop" | "split" | "few"; why: string };
 /** 数の線（直しごと・直近7日・differs かつ unknown 以外の番）。関所と朝の1枚がこの1か所を読む */
 export const SHADOW_LINES = { promoteCloserMin: 3, stopFartherMin: 2, windowDays: 7 } as const;
 export function shadowVerdictOf(rows: ReadonlyArray<ShadowRunLite>, nowMs: number = Date.now()): ShadowVerdict[] {
   const since = nowMs - SHADOW_LINES.windowDays * 86_400_000;
   const by = new Map<string, ShadowRunLite[]>();
-  for (const r of rows) { if (Date.parse(r.created_at) < since) continue; const a = by.get(r.switch_name) ?? []; a.push(r); by.set(r.switch_name, a); }
+  const keyOf = (r: ShadowRunLite) => `${r.switch_name}|${providerOfRow(r.provider)}`;
+  for (const r of rows) { if (Date.parse(r.created_at) < since) continue; const a = by.get(keyOf(r)) ?? []; a.push(r); by.set(keyOf(r), a); }
   const out: ShadowVerdict[] = [];
-  for (const [sw, rs] of by) {
+  for (const [key, rs] of by) {
+    const [sw, prov] = key.split("|") as [string, ShadowProvider];
     const d = rs.filter((r) => r.differs);
     const scored = d.filter((r) => r.outcome && r.outcome !== "unknown");
     const closer = scored.filter((r) => r.outcome === "closer").length, farther = scored.filter((r) => r.outcome === "farther").length, same = scored.filter((r) => r.outcome === "same").length;
@@ -75,9 +81,40 @@ export function shadowVerdictOf(rows: ReadonlyArray<ShadowRunLite>, nowMs: numbe
     else if (farther >= SHADOW_LINES.stopFartherMin && farther > closer) { verdict = "stop"; why = `遠のいた ${farther} ＞ 近づいた ${closer}（止める候補）`; }
     else if (closer + farther > 0) { verdict = "split"; why = `近づいた ${closer}・遠のいた ${farther}（割れ＝試験で守りを見る）`; }
     else { verdict = "few"; why = `比べられた番 ${scored.length}（少ない＝試験に回す）`; }
-    out.push({ switch_name: sw, n: rs.length, differs: d.length, closer, farther, same, verdict, why });
+    out.push({ switch_name: sw, provider: prov, n: rs.length, differs: d.length, closer, farther, same, verdict, why });
   }
-  return out.sort((a, b) => a.switch_name.localeCompare(b.switch_name));
+  return out.sort((a, b) => a.switch_name.localeCompare(b.switch_name) || a.provider.localeCompare(b.provider));
+}
+
+// ─── Claude の確かめ（竹内さんの決め 12/06 21時台 ④）────────────────────────────────────────────────
+//   DeepSeek の影で「段上げの候補」になった直しだけ、段上げの前に Claude で1〜2回確かめる（最後の Claude の1日の上限 60 の中で・exam-conductor が数える）。
+//   確かめの結果は shadow_targets.claude_check（pending＝積んだ・pass＝通った・fail＝外れた）。朝の段上げの1枚はこの答えを1行に出す
+export type ClaudeCheck = "pending" | "pass" | "fail" | null;
+export const CLAUDE_CONFIRM_MAX_QUESTIONS = 2;
+export type ClaudeConfirmState = "none" | "wait" | "queued" | "pass" | "fail";
+/** 直し1つの確かめの状態（純関数）。Claude の影（provider=claude）の段上げの候補は Claude で作った物なので確かめは要らない（none） */
+export function claudeConfirmStateOf(v: Pick<ShadowVerdict, "verdict" | "provider">, check: string | null | undefined): ClaudeConfirmState {
+  if (v.verdict !== "promote" || v.provider !== "deepseek") return "none";
+  const c = String(check ?? "").trim().toLowerCase();
+  return c === "pass" ? "pass" : c === "fail" ? "fail" : c === "pending" ? "queued" : "wait";
+}
+/** 確かめに使う番（違った番のうち試験の問題が作られた物・近づいた番を先に・最大2つ）。問題が無ければ空（D の入口待ち） */
+export function claudeConfirmPick(rows: ReadonlyArray<{ switch_name: string; provider?: string | null; differs: boolean | null; outcome: string | null; question_id?: string | null; created_at: string }>, sw: string, max: number = CLAUDE_CONFIRM_MAX_QUESTIONS): string[] {
+  const rank = (o: string | null) => (o === "closer" ? 0 : o === "same" ? 1 : o === "farther" ? 2 : 3);
+  const xs = rows.filter((r) => r.switch_name === sw && providerOfRow(r.provider) === "deepseek" && r.differs && r.question_id)
+    .sort((a, b) => rank(a.outcome) - rank(b.outcome) || b.created_at.localeCompare(a.created_at));
+  return [...new Set(xs.map((r) => String(r.question_id)))].slice(0, Math.max(0, max));
+}
+/** 朝の段上げの1枚に出す1行（直し1つ・L2 が import する）。数・判定・Claude の確かめの状態 */
+export function shadowMorningLine(v: ShadowVerdict, check: string | null | undefined): string {
+  const st = claudeConfirmStateOf(v, check);
+  const head = `- 影の比べ ${v.switch_name}（${v.provider === "deepseek" ? "DeepSeek で off と on" : "本番の Claude の off と比べ"}・7日 ${v.n}番・違った ${v.differs}）: ${v.why}`;
+  const tail = st === "wait" ? "・**Claude の確かめ待ち**（段上げはまだ）"
+    : st === "queued" ? "・Claude の確かめを積んだ（結果待ち・段上げはまだ）"
+    : st === "pass" ? "・Claude の確かめ 通過（段上げしてよい）"
+    : st === "fail" ? "・Claude の確かめで外れ（段上げしない）"
+    : "";
+  return head + tail;
 }
 
 /** 今の番に回す直し（stage=on・今日の数が上限の内・priority の小さい順・同じ priority は今日の数の少ない方）。無ければ null */

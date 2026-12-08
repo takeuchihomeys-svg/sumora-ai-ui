@@ -282,7 +282,7 @@ export const CHECK_DEPTH: Readonly<Record<string, CheckDepth>> = {
 
 export type CheckOrderMode = "off" | "shadow" | "on";
 export function checkOrderMode(): CheckOrderMode {
-  const v = String(process.env.CHECK_ORDER_TABLE ?? "").trim().toLowerCase();
+  const v = String(process.env.CHECK_ORDER_TABLE ?? "").trim().toLowerCase(); // 決め KB 7d6fe3eb
   // 2026-11-18 既定 on（k1118-bundle-b 悪化0）。=shadow で記録だけ・=off で止める
   return v === "shadow" ? "shadow" : v === "off" ? "off" : "on";
 }

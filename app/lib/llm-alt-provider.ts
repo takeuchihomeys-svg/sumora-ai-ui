@@ -34,6 +34,8 @@ import { testPiiRefusal } from "./test-pii-guard";
 import { altPiiSignal, altPiiGateEnabled, altPiiSignalReapply, altPiiSignalReapplyValues, altReapplyGateEnabled, maskAltBody, maskInsteadEnabled } from "./alt-pii-gate";
 import { screeningSensitiveSignal, screeningPiiClaudeEnabled } from "./screening-sensitive";
 import { stripScreeningStaticTexts } from "./screening-static-texts"; // 2026-11-26 作業員L: 決まりの文は system と同じく網にかけない
+import { altUsageUsd } from "./llm-price";
+import { shadowDsMaskBody } from "./brain-shadow-pii"; // 2026-12-06 作業員A（影の比べを DeepSeek で・BRAIN_SHADOW_PROVIDER 既定 off）
 
 const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 
@@ -568,6 +570,9 @@ export function willRouteAlt(
   env: EnvLike = process.env,
 ): boolean {
   if (opts.postApply) return false;
+  // 2026-12-06 作業員A（竹内さんの決め 12/06 21時台・BRAIN_SHADOW_PROVIDER 既定 off）: 影の比べの DeepSeek の流れでは全部 DeepSeek に回る
+  //   ＝brain-core が DeepSeek に回る時の名前の伏せ（当事者の別名・セーブデータ・戦略の伏せ）をそのまま通す（試験の deepseek-all と同じ道）。本番・試験では null＝今まで通り
+  if (shadowDsNote()) return true;
   const cfg = readAltConfig(env);
   if (!cfg) return false;
   if (opts.autoSend && !cfg.allowAutoSend) return false;
@@ -585,6 +590,23 @@ export function willRouteAlt(
   }
   return will;
 }
+
+/** 影の比べの DeepSeek の流れの数え（switch-stage.brainShadowDeepseekNow・globalThis 越し）。影でない時は null */
+function shadowDsNote(): { routed: number; usd: number; stops: string[]; errors: string[]; names?: string[] } | null {
+  try { return (globalThis as { __brainShadowDeepseek?: () => { routed: number; usd: number; stops: string[]; errors: string[]; names?: string[] } | null }).__brainShadowDeepseek?.() ?? null; } catch { return null; }
+}
+/** 包みが入っているか（影の DeepSeek を回す前に見る＝包みが無いと Claude に行くので回さない）。束が分かれても見えるよう globalThis に置く */
+export const ALT_INSTALLED_KEY = "__sumoraAltInstalled";
+export function altProviderInstalledAnywhere(): boolean { return (globalThis as unknown as Record<string, unknown>)[ALT_INSTALLED_KEY] === true; }
+/** 影の DeepSeek の宛先（鍵が無ければ null＝回さない）。モデルは BRAIN_SHADOW_DS_MODEL（既定は試験のブレインと同じ DeepSeek の主のモデル） */
+export function shadowDeepseekTarget(env: EnvLike = process.env): ProviderTarget | null {
+  const t = readProviderTarget(env, "deepseek");
+  if (!t) return null;
+  const m = (env.BRAIN_SHADOW_DS_MODEL ?? "").trim();
+  return m ? { ...t, model: m } : t;
+}
+/** 影の DeepSeek の費用の名札（llm_usage_logs.action）＝元の名札＋":bshadow"（影の費用だけを数える） */
+export const BRAIN_SHADOW_ACTION_SUFFIX = ":bshadow";
 
 const ALT_FETCH_MARK = "__sumoraAltProvider";
 /** 包みの内側の箱（llm-usage-recorder の開発サーバ用の包み直しが使う） */
@@ -1278,6 +1300,7 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
 
     let body: AnthropicBody | null = null;
     try { body = typeof init?.body === "string" ? JSON.parse(init.body) as AnthropicBody : null; } catch { body = null; }
+    if (!body && shadowDsNote()) { shadowDsNote()?.errors.push("body_unreadable"); throw new Error("[brain-shadow] 本文が読めない（影は Claude に回さない）"); } // 2026-12-06 作業員A
     if (!body) return original(input as RequestInfo, init);
 
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
@@ -1296,6 +1319,37 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
     // 2026-10-01 竹内「1～4すべて改善する」: テストの間（deepseek-all／final-claude）は YUMA 以外の会話の呼び出しを断る（本番は readTestRun が null＝何もしない）
     const refusal = testConversationRefusal(process.env, convForGate);
     if (refusal) blockAndThrow(refusal);
+    // 2026-12-06 作業員A（竹内さんの決め 12/06 21時台「影の比べを DeepSeek で回す」・BRAIN_SHADOW_PROVIDER 既定 off）:
+    //   影の比べの DeepSeek の流れ（off と on の両方）は、Claude 宛ての呼び出しを全部 DeepSeek に回す。伏せてから送る（brain-shadow-pii・試験と同じ伏せ方）。
+    //   伏せきれない・審査の事情・失敗は送らず例外（Claude には決して戻さない＝影で Claude を払わない）。費用は名札＋":bshadow" で残す。本番・試験では通らない
+    const sdn = cfg.testMode ? null : shadowDsNote();
+    if (sdn) {
+      const action = `${routeName ?? "unknown"}${BRAIN_SHADOW_ACTION_SUFFIX}`;
+      const t = shadowDeepseekTarget(process.env);
+      if (!t) { sdn.errors.push("no_deepseek_key"); throw new Error("[brain-shadow] DeepSeek の鍵が無い（影は Claude に回さない）"); }
+      const mk = shadowDsMaskBody(body, sdn.names ?? []);
+      const maxTok = typeof mk.body.max_tokens === "number" ? mk.body.max_tokens : null;
+      if (mk.stop) {
+        sdn.stops.push(mk.stop);
+        recordAltUsage({ model: t.model, action, conversationId: convForGate, usage: {}, status: 0, errorType: "alt_skipped_pii", durationMs: 0, sysHead: null, sysKeyFull: null, maxTokens: maxTok });
+        throw new Error(`[brain-shadow] pii_stop: ${mk.stop}`);
+      }
+      const t0s = Date.now();
+      const tcfg: AltProviderConfig = { ...cfg, ...t, routes: new Map() };
+      const writeUsage = (u: Record<string, number>, errorType: string | null = null) => { sdn.usd += altUsageUsd({ model: t.model, input_uncached: u.input_tokens ?? 0, cache_read: u.cache_read_input_tokens ?? 0, output_tokens: u.output_tokens ?? 0, created_at: new Date().toISOString() }); recordAltUsage({ model: t.model, action, conversationId: convForGate, usage: u, status: 200, errorType, durationMs: Date.now() - t0s, stream: !!mk.body.stream, sysHead: null, sysKeyFull: null, maxTokens: maxTok }); };
+      try {
+        const res = await callOpenAICompatible(tcfg, mk.body as AnthropicBody, original, (u, et) => writeUsage(u as unknown as Record<string, number>, et), readBusyGuard({ DEEPSEEK_FALLBACK_CLAUDE: "off" }), routeName);
+        if (!res) throw new Error("DeepSeek に送れない形（画像つき等）");
+        sdn.routed++;
+        if (!mk.body.stream) { try { res.clone().json().then((j: { usage?: Record<string, number> }) => writeUsage(j.usage ?? {})).catch(() => { }); } catch { /* 記録だけ */ } }
+        return res;
+      } catch (e) {
+        const msg = (e instanceof Error ? e.message : String(e)).slice(0, 160);
+        sdn.errors.push(msg);
+        recordAltUsage({ model: t.model, action, conversationId: convForGate, usage: {}, status: 0, errorType: altFailureType(e), durationMs: Date.now() - t0s, sysHead: null, sysKeyFull: null, maxTokens: maxTok });
+        throw new Error(`[brain-shadow] DeepSeek の失敗（Claude には戻さない）: ${msg}`);
+      }
+    }
     // 2026-10-01: Claude に行く所は全部ここを通す。deepseek-all の間は黙って Claude に行かせず止める（LLM_TEST_ALLOW_CLAUDE に書いた名札だけ通す）。
     //   本番・普段の手元（deepseek-all でない）は strictClaudeBlockReason が null ＝今までどおり original
     // 2026-11-29 作業員L（#670・PROVIDER_SHADOW・既定 off）: Claude に行くブレインと書き手の一部の番を、裏で OpenAI にも投げて答えを記録だけ（本番の答えは変えない・待たせない）
@@ -1607,6 +1661,7 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
   (globalThis.fetch as unknown as Record<string, unknown>)[ALT_FETCH_MARK] = true;
   (globalThis.fetch as unknown as Record<symbol, unknown>)[ALT_INNER_BOX] = box;
   installed = true;
+  (globalThis as unknown as Record<string, unknown>)[ALT_INSTALLED_KEY] = true;
   console.log("[llm-alt] installed", JSON.stringify({ provider: cfg.provider, model: cfg.model, actions: [...cfg.actions],
     ...(cfg.routes.size > 0 ? { routes: [...cfg.routes.entries()].map(([k, v]) => `${k}=${v.provider}:${v.model}`) } : {}),
     ...(cfg.testMode ? { testMode: cfg.testMode } : {}) }));

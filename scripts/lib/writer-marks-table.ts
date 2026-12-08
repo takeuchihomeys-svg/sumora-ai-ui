@@ -27,6 +27,7 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   RECOMMEND_SECOND_WISH_NG: { mark: "second_wish_ng", path: "aix", ledger: 138 },
   TWO_MESSAGE_SEND_TEMPLATE: { mark: "two_msg_tpl", path: "aix", ledger: 421 },
   RECOMMEND_APPEAL_POINTS: { mark: "appeal_points", path: "aix", ledger: 140 },
+  ESTIMATE_SIP_APPEAL: { mark: "estimate_sip_appeal", path: "aix", ledger: 417 }, // 2026-12-07 作業員C: 持ち込みの見積で刺さり具合を作れた番（決め KB 2d1826e7・既定 off のまま）
 };
 
 /** 2026-12-01 作業員A（AIX の連携の地図の土台②）: AIX の文の書き手が受け取った物の印（スイッチに付かない・記録だけ・exam-aix-text の行の writerMarks）

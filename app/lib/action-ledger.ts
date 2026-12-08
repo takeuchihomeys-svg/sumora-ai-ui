@@ -29,6 +29,7 @@ import { parseContactPromise, ymdStr as contactYmd } from './contact-promise';
 import { STAFF_VIEWING_DONE_RE } from './viewing-thread';
 import { aixMgmtLifelineEnabled, LIFELINE_PROMISE_RE } from './aix-lifeline';
 import { staffOnlyAix1020, findMgmtPendingSentence, stripPendingClause } from './staff-only-aix-1020';
+import { ledgerAwaitCustomerPromiseOn, findAwaitCustomerConfirm, materialArrivedAt, awaitCustomerNote } from './await-customer-promise';
 // 2026-10-20 竹内さんの新しいピッカー（審査について・申込状況について・バイク置き場・契約の条件・家賃の交渉）の約束の要件の網
 import { aixOccupantPickerEnabled, OCCUPANT_COND_RE, OCCUPANT_CONFIRM_TOPIC, OCCUPANT_CHECK_PATTERN } from './aix-occupant-picker';
 import { aixNewPickers1020Enabled, screeningPickerForBrain, APPLICATION_STATUS_Q_RE, CONTRACT_TERMS_RE, RENT_NEGOTIATION_RE, SURROUNDINGS_RE } from './aix-new-pickers';
@@ -124,6 +125,10 @@ export interface LedgerEntry {
     propStatuses?: string[];
     /** confirmation_promised: 管理会社の返事待ちを伝えた文から読んだ約束（STAFF_ONLY_AIX_1020 mgmt_pending・staff-only-aix-1020.ts） */
     mgmtPending?: boolean;
+    /** 2026-12-06 作業員C（台帳 #976）: confirmation_promised: お客様の材料（物件名・URL 等）待ちの約束の材料の語（LEDGER_AWAIT_CUSTOMER_PROMISE=on の時だけ） */
+    awaitingCustomer?: string;
+    /** awaitingCustomer の約束の後に、お客様が材料を送った時刻（期日はここから・無ければ null） */
+    materialAt?: string | null;
     /** 2026-11-07 弱い所 386（作業員7）: AIX【申込】の本文が申込のフォーマット（記入欄）だった＝フォーマットを送った（LEDGER_APPLY_FORM_LABEL） */
     applyForm?: boolean;
   };
@@ -896,6 +901,11 @@ function classifyStaffTextForLedgerRaw(text: string, at: string | null): LedgerE
     const mp = findMgmtPendingSentence(sentences);
     if (mp) return base('confirmation_promised', 'promised', mp.evidence, { object: confirmObjectOf(mp.sentence) ?? confirmObjectOf(t), sentence: confirmTopicSentence([mp.sentence, ...sentences], mp.sentence), mgmtPending: true, ...confirmPropertyDetail(t) });
   }
+  // 2026-12-06 作業員C（台帳 #976）: お客様の材料待ちの確認の約束（「物件名ご教授いただけましたら…お調べさせて頂きます」）。既定 off
+  if (ledgerAwaitCustomerPromiseOn()) {
+    const aw = findAwaitCustomerConfirm(sentences);
+    if (aw) return base('confirmation_promised', 'promised', aw.evidence, { object: confirmObjectOf(aw.sentence) ?? confirmObjectOf(t), sentence: promiseSentenceText(aw.sentence), awaitingCustomer: aw.what });
+  }
   if (STAFF_QUESTION_RE.test(lastLine)) return base('question_asked', 'done', lastLine.slice(-30));
   return null;
 }
@@ -1047,6 +1057,7 @@ export function buildLedgerLinesForBrain(ledger: ActionLedger, max = 8): string 
       return `結果: ${d.propertyNames.slice(0, 6).map((nm, i) => `${nm}=${REPORT_STATUS_JA[d.propStatuses![i] ?? ''] ?? d.propStatuses![i] ?? '?'}`).join('／')}`;
     }
     if (d.checkPattern) return `結果=${REPORT_STATUS_JA[d.checkPattern] ?? d.checkPattern}`;
+    if (d.awaitingCustomer) return `${d.object ? `対象=${d.object}・` : ''}${awaitCustomerNote(d.awaitingCustomer, d.materialAt, (iso) => fmtJst(iso))}`;
     if (d.object) return `対象=${d.object}`;
     return '';
   };
@@ -1209,6 +1220,8 @@ export function buildActionLedger(input: LedgerInput): ActionLedger {
     const e = entryFromRecorded(x.f);
     if (e) entries.push(e);
   }
+  // 2026-12-06 作業員C（台帳 #976）: 材料待ちの約束は、約束の後にお客様が材料を送った時刻を付ける（期日はここから）
+  for (const e of entries) if (e.detail?.awaitingCustomer && e.detail.materialAt === undefined) e.detail.materialAt = materialArrivedAt(e.at, msgs);
 
   // ③ line_tasks（confidence 2）— 宣言(pending)／履行(completed) の状態機械。completed property_send は「ご査収」キーワード由来なので見積送付 ±10分は除外
   for (const task of input.lineTasks ?? []) {

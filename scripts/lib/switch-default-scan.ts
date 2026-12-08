@@ -9,7 +9,8 @@ export type SwitchDefault = { name: string; def: string; split: boolean; files: 
 
 /** 1つの読み方の断片（env.NAME から 260字）→ 既定の値 */
 export function defaultOfSnippet(snip: string, name: string): string {
-  const after = snip.slice(snip.indexOf(name) + name.length);
+  // 2026-12-07 作業員L 2代目（束 12/07・C の 2761536ad で行の後ろに「// 決め KB …」が付き、220字の窓から return が外れて CONDUCTOR_ALLOCATION の既定 on を off と読んだ）: 行の注釈を外してから窓を取る（「://」は外さない）
+  const after = snip.slice(snip.indexOf(name) + name.length).replace(/(^|[^:"'`])\/\/[^\n]*/g, "$1");
   const dflt = after.match(/^\s*\)?\s*\?\?\s*["'`]([^"'`]*)["'`]/);
   const given = dflt ? dflt[1].trim().toLowerCase() : null;
   if (given) return given;

@@ -278,7 +278,8 @@ const decisionSourceUnlabeledOn = () => (process.env.DECISION_SOURCE_UNLABELED ?
 const BRAIN_MAIN_POINT_ON = mainPointOn();
 const BRAIN_THREE_LAYER_AFTER = threeLayerMode() === "after";
 const BRAIN_MAIN_POINT_AFTER = mainPointMode() === "after";
-const BRAIN_FLOW_SIGNALS_ON = flowSignalsOn();
+// 2026-12-07 作業員D: BRAIN_FLOW_SIGNALS は段階で読む＝読み込みの時の定数をやめ、番ごとに flowSignalsOn() で読む（会話ごとの段・答えは今と同じ）
+import { stagedOnGlobal } from "@/app/lib/staged-global";
 // 2026-11-03 統括の6つの型・① 番ごとに呼ぶ役の候補（conductor-handoff.ts・CONDUCTOR_HANDOFF=on・既定 off・記録だけ）
 const CONDUCTOR_HANDOFF_ON = conductorHandoffOn();
 // 2026-11-04 統括メタ（conductor-meta.ts・CONDUCTOR_META 既定 shadow＝記録だけ・本番の文と判断は変えない）
@@ -3142,7 +3143,7 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
     messages: [...typedMessages].reverse().map((m) => ({ sender: m.sender, text: m.text ?? "", createdAt: m.created_at, isAix: !!m.is_aix_generated, lineMessageId: m.line_message_id })),
     // 2026-11-15 作業員H（TASK_RESULT_FROM_AIX の届き先の確かめ）: 読みは result を取っているのに、ここで落としていた＝行動台帳の「確認の結果を伝えた（confirmation_reported）」が
     //   ブレインの台帳には一度も立たなかった（customer-state の台帳は result を渡している）。TASK_RESULT_TO_LEDGER=on の時だけ渡す（既定 off・台帳が変わる＝試験で確かめてから）
-    lineTasks: ((openTasksResult.data ?? []) as Array<{ task_type: string; status: string; created_at: string; resolved_at: string | null; result?: string | null }>).map((t) => ({ task_type: t.task_type, status: t.status, created_at: t.created_at, completed_at: t.resolved_at, ...((process.env.TASK_RESULT_TO_LEDGER ?? "").trim().toLowerCase() === "on" ? { result: t.result ?? null } : {}) })),
+    lineTasks: ((openTasksResult.data ?? []) as Array<{ task_type: string; status: string; created_at: string; resolved_at: string | null; result?: string | null }>).map((t) => ({ task_type: t.task_type, status: t.status, created_at: t.created_at, completed_at: t.resolved_at, ...(stagedOnGlobal("TASK_RESULT_TO_LEDGER", process.env) ? { result: t.result ?? null } : {}) })),
     lastCustomerAt: typedMessages.find((m) => m.sender === "customer")?.created_at ?? null,
     recordedFacts,
   };
@@ -4412,7 +4413,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
   }
   // 2026-11-03 ③ 会話の流れの合図（flow-signals.ts・決まった計算は候補だけ・読むのはブレイン・BRAIN_FLOW_SIGNALS=on・既定 off）
   let flowSignalsRec: FlowSignals | null = null;
-  if (BRAIN_FLOW_SIGNALS_ON && typedMessages[0]?.sender === "customer") {
+  if (flowSignalsOn() && typedMessages[0]?.sender === "customer") {
     try {
       flowSignalsRec = detectFlowSignals({ messages: typedMessages, rooms: customerState?.properties ?? [] });
       const fl = flowSignalsLine(flowSignalsRec);

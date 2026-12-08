@@ -24,6 +24,9 @@ import { CONDUCTOR_DUTY, conductorDutyOf, conductorDutySummary, conductorDutyGap
 import { checkConductor, CAUSE_JA, type Cause } from "./check-conductor";
 import { checkFoundation } from "./check-foundation";
 import { checkStale } from "./check-stale";
+import { checkDecisionsReflected, decisionsMorningLines } from "./check-decisions-reflected";
+import { maskNames } from "./lib/decisions-reflected";
+import { subdivideMorningLine, subdivideDoneWeekOf, SUBDIVIDE_TITLE_HEAD } from "./lib/subdivide-leaves"; // 2026-12-07 作業員L 2代目（細かくできる葉の朝の1行）
 import { checkWindows, isNightJst } from "./check-windows";
 import { isWindowGap } from "./lib/read-windows";
 import { checkCountVerified } from "./check-count-verified";
@@ -77,6 +80,29 @@ export function focusOf(rows: Array<{ kinds: string[]; areas: string[]; said_at:
 const famOf = (t: string | null | undefined) => (t === "property_send" || t === "property_recommendation" ? "property" : String(t ?? ""));
 /** 1日の本番の物差し: 返信の一致（line_watch_turns の verdict）と、AIX の最初の一手（scripts/audit-aix-first-move.ts と同じ数え方:
  *  押した AIX の直前24時間のブレインの判断の後に、お客様の新しい発言もスタッフの手打ちも無い番・ブレインが aix で同じ系統なら一致）。竹内さんの番は messages.staff_writer */
+/** 2026-12-07 作業員D: その日の番のうち判定が付いた数（na を除く）。主の日の判定の割合の1行に */
+async function judgedShare(d: string): Promise<{ n: number; judged: number } | null> {
+  try {
+    const s0 = new Date(`${d}T00:00:00+09:00`).toISOString(), e0 = new Date(Date.parse(s0) + 86_400_000).toISOString();
+    const { data, error } = await sb.from("line_watch_turns").select("verdict").gte("customer_turn_at", s0).lt("customer_turn_at", e0).limit(5000);
+    if (error) return null;
+    const rs = ((data ?? []) as Array<{ verdict: string | null }>).filter((r) => r.verdict !== "na");
+    return { n: rs.length, judged: rs.filter((r) => r.verdict != null).length };
+  } catch { return null; }
+}
+/** 2026-12-07 作業員D: 朝の1枚の前に見張りの判定を追いつかせる（cron line-watch-eval と同じ関数・直近2日・quality_daily の返信の一致も足し直す）。
+ *  --write の時だけ・JST 9〜22時はしない。返りは1枚に添える短い注（失敗しても1枚は出す） */
+async function catchUpWatchEval(nowMs: number): Promise<string> {
+  if (!process.argv.includes("--write") || String(process.env.SELF_IMPROVE_EVAL_FIRST ?? "").trim().toLowerCase() === "off") return "";
+  const h = new Date(nowMs + 9 * 3600e3).getUTCHours();
+  if (h >= 9 && h < 22) return "（判定の追いつきは営業時間なので飛ばした）";
+  try {
+    const { evaluateLineWatchTurns } = await import("../app/lib/line-watch-eval-server");
+    const r = await evaluateLineWatchTurns(sb as never, { days: 2 });
+    try { const q = await import("../app/lib/quality-daily-server"); if (q.qualityDailyFromEvalOn()) await q.refreshReplyMatchDays(sb as never, 3, nowMs); } catch { /* 足し直せなくても1枚は出す */ }
+    return `（朝に判定を追いつかせた: 判定 ${r.judged}・窓が開いている ${r.pending}）`;
+  } catch (e) { return `（判定の追いつきに失敗: ${String(e instanceof Error ? e.message : e).slice(0, 60)}）`; }
+}
 async function measureDay(d: string) {
   const s0 = new Date(`${d}T00:00:00+09:00`).toISOString(), e0 = new Date(Date.parse(s0) + 86_400_000).toISOString();
   const { data: wt } = await fetchAllRowsResult((f, t) => sb.from("line_watch_turns").select("verdict,vd_writer:verdict_detail->>staff_writer").gte("customer_turn_at", s0).lt("customer_turn_at", e0).not("verdict", "is", null).neq("verdict", "na").order("id").range(f, t) /* 2026-11-29 作業員L: 1回 1,000行の上限で切れない（前は .limit(3000)） */);
@@ -113,7 +139,13 @@ async function measureDay(d: string) {
 
 async function main() {
   const now = Date.now();
-  const day = arg("day", jstDay(now - 2 * 86_400_000));
+  // 2026-12-07 作業員D（竹内さんの決定 12/07「改善の循環を速く」・統括役の頼み①）: 主の日を前の前の日 → 前の日に。
+  //   2日遅れの元は、見張りの判定（cron line-watch-eval）が JST 20:40 の1日1回だけで、前の日の 20:40 より後の番と夜〜朝のスタッフの一手が
+  //   朝の1枚の時点で判定されていなかったこと（12/02〜12/05 の実測: 朝 8:43 までにスタッフの一手がある番は 74〜100%）。
+  //   直し: 朝の1枚の前に判定をもう1回（evaluateLineWatchTurns・窓の開いている番は pending のまま＝早く決め打ちしない）→ 前の日を主に・判定の割合を出す。
+  //   前の前の日は「確定の見直し」で並べる。戻す SELF_IMPROVE_MAIN_LAG=2（前の前の日を主・前の日を速報の今まで通り）
+  const mainLag = String(process.env.SELF_IMPROVE_MAIN_LAG ?? "").trim() === "2" ? 2 : 1;
+  const day = arg("day", jstDay(now - mainLag * 86_400_000));
   const dayStart = new Date(`${day}T00:00:00+09:00`).toISOString(), dayEnd = new Date(Date.parse(dayStart) + 86_400_000).toISOString();
   // 2026-11-21 竹内さん「次の朝ではなく、そのまま連携することはできないのか」: 出来事のたびに軽い所だけ回す（--only）
   //   policy … 新しい指摘を台帳に入れた時（work-items.ts --add --origin=owner_request の後）／candidates … 試験の1本が終わった時（H の recordPointerExam の後）／
@@ -125,6 +157,12 @@ async function main() {
   // 2026-11-30 作業員L（竹内さん 11/30「完全に強化されるようになるまで」・統括役の頼み）: 完成度の1行を一番上に（晩の audit-completeness の completeness.json・36時間の内だけ）
   //   2026-11-30 統括役の頼み（15:57）: 晩の置き場から作る行は morning-cache-lines に1つにまとめた（一番上＝完成度・今日いちばん弱い所 上位3／本文＝下の方の1か所）
   const cacheLines = await (async () => { try { const [{ examCacheRoot }, { morningCacheLines }] = await Promise.all([import("./lib/llm-cassette"), import("./lib/morning-cache-lines")]); return morningCacheLines(examCacheRoot()); } catch { return { top: [] as string[], body: [] as string[] }; } })();
+  // 2026-12-07 作業員C（竹内さんの決定 12/07「改善の循環を仕組みとして強化し速くする」P1・統括役の頼み）: 一番上に「off 残り N（前日 ±）・昨夜 on にした数・今夜積んだ数」の1行
+  //   作り終えて off のまま（台帳 built_off）の棚卸しは scripts/off-backlog.ts（LLM なし・軽い読み）。本文の節は下の並べ直しの前に足す。止める SELF_IMPROVE_OFF_BACKLOG=off
+  const offBl = !only && (process.env.SELF_IMPROVE_OFF_BACKLOG ?? "").trim().toLowerCase() !== "off"
+    ? await (async () => { try { const m = await import("./off-backlog"); return { m, r: await m.runOffBacklog(sb) }; } catch (e) { console.error(`off の棚卸しは読めず: ${String(e).slice(0, 120)}`); return null; } })()
+    : null;
+  if (offBl) { const { offHeadline } = await import("./lib/off-backlog"); lines.push(offHeadline(offBl.r.head), ""); }
   if (cacheLines.top.length) lines.push(...cacheLines.top, "");
 
   // 1 方針
@@ -137,10 +175,14 @@ async function main() {
     `- 新しい指摘（主の日）: ${pointers.filter((p) => p.said_at >= dayStart && p.said_at < dayEnd).map((p) => `P${p.id}「${p.quote.slice(0, 30)}」`).join(" ／ ") || "なし"}`, "");
 
   // 2 外れ: 本番の物差し。主＝前の前の日（判定がそろった日）・前の日は速報（統括役 11/21）
-  const prelimDay = jstDay(Date.parse(dayStart) + 86_400_000);
+  const prelimDay = mainLag === 2 ? jstDay(Date.parse(dayStart) + 86_400_000) : jstDay(Date.parse(dayStart) - 86_400_000);
+  // 朝の1枚の前に見張りの判定を追いつかせる（--write の時だけ・JST 9〜22時はしない＝重い読みをしない・止める SELF_IMPROVE_EVAL_FIRST=off）
+  const evalNote = doMetrics && mainLag === 1 ? await catchUpWatchEval(now) : "";
+  const mainCover = doMetrics ? await judgedShare(day) : null;
   const emptyM = { all: { n: 0, match: null }, takeuchi: { n: 0, match: null }, firstAll: { n: 0, rate: null, reply: 0, other: 0 }, firstTk: { n: 0, rate: null, reply: 0, other: 0 }, byGroup: {} as Record<string, { n: number; rate: number | null; reply: number; other: number }>, s0: dayStart, e0: dayEnd };
   const mMain = doMetrics ? await measureDay(day) : emptyM;
   const mPre = doMetrics && prelimDay < jstDay(now) ? await measureDay(prelimDay) : null;
+  const preLabel = mainLag === 2 ? `速報（${prelimDay}・判定が途中）` : `確定の見直し（${prelimDay}・判定がそろった日）`;
   const mAll = mMain.all, mTk = mMain.takeuchi;
   // 前の日・前の週の同じ物（quality_daily・主の日どうしで比べる）
   const prevDay = jstDay(Date.parse(dayStart) - 1), prevWeek = jstDay(Date.parse(dayStart) - 7 * 86_400_000 + 1);
@@ -151,12 +193,12 @@ async function main() {
     const f = (q: number | null) => (v == null || q == null ? "—" : `${v - q >= 0 ? "+" : ""}${Math.round((v - q) * 10) / 10}`);
     return `前の日 ${f(x)}・前の週 ${f(y)}`;
   };
-  if (doMetrics) lines.push("## 2. 外れ", `### 本番の物差し（主: ${day}・判定がそろった日）`,
+  if (doMetrics) lines.push("## 2. 外れ", `### 本番の物差し（主: ${day}・${mainLag === 2 ? "判定がそろった日" : `前の日・判定 ${mainCover ? `${mainCover.judged}/${mainCover.n}番（残り ${mainCover.n - mainCover.judged} は窓が開いている）` : "—"}`}）${evalNote}`,
     `- 返信の一致（竹内さんの番）: ${mTk.match ?? "—"}%（${mTk.n}番）｜${diff(mTk.match, "reply_match", "takeuchi")}`,
     `- 返信の一致（全体）: ${mAll.match ?? "—"}%（${mAll.n}番）｜${diff(mAll.match, "reply_match", "all")}`,
     `- AIX の最初の一手の一致（竹内さんの番・audit-aix-first-move と同じ数え方）: ${mMain.firstTk.rate ?? "—"}%（${mMain.firstTk.n}番・ブレインは返信 ${mMain.firstTk.reply}・別の AIX ${mMain.firstTk.other}）｜${diff(mMain.firstTk.rate, "aix_first_match", "takeuchi")}`,
     `- AIX の最初の一手の一致（全体）: ${mMain.firstAll.rate ?? "—"}%（${mMain.firstAll.n}番）｜${diff(mMain.firstAll.rate, "aix_first_match", "all")}`,
-    ...(mPre ? [`- 速報（${prelimDay}・判定が途中）: 返信の一致 竹内さん ${mPre.takeuchi.match ?? "—"}%（${mPre.takeuchi.n}番）・全体 ${mPre.all.match ?? "—"}%（${mPre.all.n}番）／AIX の最初の一手 竹内さん ${mPre.firstTk.rate ?? "—"}%（${mPre.firstTk.n}番）`] : []));
+    ...(mPre ? [`- ${preLabel}: 返信の一致 竹内さん ${mPre.takeuchi.match ?? "—"}%（${mPre.takeuchi.n}番）・全体 ${mPre.all.match ?? "—"}%（${mPre.all.n}番）／AIX の最初の一手 竹内さん ${mPre.firstTk.rate ?? "—"}%（${mPre.firstTk.n}番）`] : []));
 
   // 2 外れ: 重点の型の点検（軽い物だけ・unread は1日）
   const kinds = focus.kinds.map((x) => x.k as PointerKind);
@@ -385,6 +427,27 @@ async function main() {
       coreRows.push({ metric: "core:off_path", value: og.length, n: op.length }, ...op.map((o) => ({ metric: `core:off_path:${o.id}`, value: o.rate, n: o.n })));
       lines.push(`### 芯: 主な道の外から来る物（分野 ${op.length}・穴 ${og.length}・線 10% 以上かつ3件）`, ...op.map((o) => `- ${isOffPathGap(o) ? "穴" : "　"}｜${o.label}｜${o.off}/${o.n}＝${o.rate ?? "—"}%｜${o.owner}`));
       for (const o of og) { coreFix.push(`主な道の外から来る: ${o.label}（${o.rate}%）→ ${currentOwnerOf(o.owner)}`); ledger.push({ title: `主な道の外から来る: ${o.label}`, owner: o.owner, next: `check-off-path（穴の型⑤）: ${o.off}/${o.n}（${o.rate}%）・${o.why}${o.note ? `・${o.note}` : ""}・会話 ${o.convs.slice(0, 5).join(",")}・なぜ主な道を通らないかを実物で確かめる（台帳 #505）` }); }
+    }
+    // 2026-12-06 作業員C（竹内さん 12/06 夜「打ち合わせしたけど反映されていない土台がもっとあるはず…仕組み化する」）: 決めたのに入っていない
+    //   （check-decisions-reflected・決まった計算・LLM なし・記録だけ＝台帳は書かない）。設計知見を全部読むので夜（JST 22〜9時）の回だけ
+    if (isNightJst(now)) {
+      // 12/06 夜 統括役の決め: 迷うだけ DeepSeek に読ませる（1回 約 $0.01・「入っていない」は採らない）
+      const dr = await checkDecisionsReflected(sb, { llm: true, capUsd: 0.1 }).catch(() => null);
+      if (dr) {
+        coreRows.push({ metric: "core:decision_not_built", value: dr.byStatus.not_built, n: dr.n }, { metric: "core:decision_built_off", value: dr.byStatus.built_off, n: dr.n }, { metric: "core:decision_unsure", value: dr.byStatus.unsure, n: dr.n });
+        lines.push(...decisionsMorningLines(dr, 10));
+        for (const x of dr.notBuilt.slice(0, 3)) coreFix.push(`決めたのに入っていない: ${maskNames(x.d.title).slice(0, 50)} → 統括役が割り振る`);
+      }
+    } else lines.push("### 芯: 決めたのに入っていない（昼は回さない・夜の回で書く）");
+    // 2026-12-07 作業員L 2代目（竹内さん 12/06「細かくしていく仕組化」・統括役の頼み）: 細かくできる葉 N・今週分けた葉 M（前の晩の audit-subdivide-leaves の json と台帳の「細分化: 」の行・LLM なし）
+    {
+      const sv = (() => { try { return JSON.parse(readFileSync(join(examCacheRootTm(), "subdivide-leaves.json"), "utf8")) as { day?: string; ready?: unknown[] }; } catch { return null; } })();
+      const { data: sdr } = await sb.from("work_items").select("title, stage, updated_at").like("title", `${SUBDIVIDE_TITLE_HEAD}%`).limit(500);
+      const doneWeek = subdivideDoneWeekOf((sdr ?? []) as Array<{ title: string | null; stage: string | null; updated_at: string | null }>);
+      if (sv) {
+        coreRows.push({ metric: "core:subdivide_ready", value: (sv.ready ?? []).length, n: null }, { metric: "core:subdivide_done_week", value: doneWeek, n: null });
+        lines.push(`${subdivideMorningLine((sv.ready ?? []).length, doneWeek)}（${sv.day ?? "?"} の晩）`);
+      } else lines.push(`${subdivideMorningLine(0, doneWeek)}（葉の数え subdivide-leaves.json がまだ無い）`);
     }
     // 芯 ② 細分化が足りない（owner-feedback-check の not_subdivided・ファイルと設計知見の札だけ）: 数は穴の項目の合計（少ないほど良い）
     const sd = (await runChecks(["not_subdivided"], 1).catch(() => []))[0];
@@ -1050,6 +1113,15 @@ async function main() {
     const { data: openWi, error: owe } = await sb.from("work_items").select("id,title,owner,stage,priority,updated_at,next_step,switch_name,blocker").in("stage", ["todo", "building"]).limit(1000);
     if (owe) lines.push(`### 作業員ごとの割り振り`, `- 台帳が読めない: ${owe.message}`);
     else { const { workerPlans, workerPlanLines } = await import("./lib/worker-assign"); lines.push(...workerPlanLines(workerPlans((openWi ?? []) as import("./lib/worker-assign").AssignItem[], coreFix, now), now)); }
+  }
+
+  // 2026-12-07 作業員C: off の棚卸しの節（4つの分け・値打ちの上位・今夜の口の案）と quality_daily core:off_backlog（明日の「前日 ±」の元）
+  if (offBl) {
+    lines.push("", ...offBl.m.offBacklogLines(offBl.r, 8), "");
+    if (flag("write")) {
+      const { error } = await sb.from("quality_daily").upsert({ day: offBl.r.day, metric: "core:off_backlog", scope: "all", value: offBl.r.head.remaining, n: offBl.r.verdicts.length, source: "scripts/self-improve.ts（off の棚卸し・scripts/off-backlog.ts）", detail: offBl.r.counts }, { onConflict: "day,metric,scope" });
+      if (error) console.error(`quality_daily core:off_backlog は書けず: ${error.message}`);
+    }
   }
 
   // 2026-11-23 作業員N2（台帳 #473・統括役の頼み）: 竹内さんが朝に読む順に並べ直す（中身は変えない・止める SELF_IMPROVE_SHEET_ORDER=off）

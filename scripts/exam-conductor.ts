@@ -92,6 +92,8 @@ import { summarizeMisses, ownerOf, parseLogTags, weaknessHitsFromMisses, type Mi
 import { recordExamWeaknesses } from "../app/lib/brain-weaknesses-server";
 import { NO_LINE_TEST_CONVERSATIONS } from "../app/lib/test-conversations";
 import { worthGate, loadOffPass } from "./lib/exam-worth";
+import { shadowGate, shadowGateOn, jobSwitchesOf } from "./lib/exam-shadow-gate";
+import { shadowVerdictOf, SHADOW_LINES, type ShadowVerdict, type ShadowRunLite } from "../app/lib/brain-shadow";
 import { nightZeroCostDue, nightZeroCostSteps } from "./lib/exam-night-jobs";
 import { smokeDue, smokeProblemOf, smokeVerdictOf, smokeHoldWhy, SMOKE_MARK_FILE, type SmokeMark } from "./lib/exam-night-smoke";
 import { runReachSplit, runReachOn } from "./lib/exam-preflight-reach";
@@ -167,6 +169,7 @@ export type ExamJob = {
   /** 2026-11-04 指揮役: AI を呼ばない読むだけの依頼（cmd だけ・--read-only）。2つ目の流す役（--remote）が試験と同時に流す */ readOnly?: boolean;
   /** 2026-11-04 (a)(b): 小さいほど先（既定 5）・1本の時間の上限（分・既定 EXAM_JOB_MAX_MIN=40） */ priority?: number; maxMin?: number;
   /** 夜だけ流す（JST 22〜9・重い全件の読み等・--night） */ nightOnly?: boolean;
+  /** 2026-12-07 作業員D: --force で積んだ依頼（係が流す直前の影の関所も越える） */ shadowForce?: boolean;
   /** 2026-11-26: 昼（JST 8〜22時）でも流す DeepSeek の試験（--day-ok・統括役が付ける・examDayHoldWhy） */ dayOk?: boolean;
   /** 保留の理由（あれば流さない・手で外す） */ hold?: string;
   /** この時刻（ISO）より前は流さない（--not-before=2026-11-10T22:00+09:00） */ notBefore?: string;
@@ -209,6 +212,18 @@ function gateTsc(): { ok: boolean; why: string } {
 }
 /** 2026-12-06 作業員D: 今日（JST）の最後の Claude の回数（llm_usage_logs の env=local:final-claude・5分覚える・読めない時は null＝止めない） */
 let fcUsed: { day: string; at: number; n: number | null } | null = null;
+/** 2026-12-07 作業員D: 影の比べの判定（直近7日・marked・error なし・その直しの行だけ）。読めなければ null（関所は止めない） */
+async function loadShadowVerdicts(switches: string[]): Promise<ShadowVerdict[] | null> {
+  // shadow_brain_runs は RLS が有効＝サービスの鍵が無い（公開キーの）時は 0行に見える → 「影の行なし」と言わずに読めないとして止めない
+  if (!serviceKeyFrom(process.env, () => { try { return readFileSync(".env.prod", "utf8"); } catch { return null; } })) { log("  影の関所: サービスの鍵が無く影の行を読めない（止めない）"); return null; }
+  try {
+    const since = new Date(Date.now() - SHADOW_LINES.windowDays * 86_400_000).toISOString();
+    const { data, error } = await healthDb().from("shadow_brain_runs").select("switch_name, provider, differs, outcome, created_at")
+      .in("switch_name", switches).gte("created_at", since).eq("marked", true).is("error", null).limit(5000);
+    if (error) return null;
+    return shadowVerdictOf((data ?? []) as ShadowRunLite[]);
+  } catch { return null; }
+}
 async function finalClaudeUsedTodayCached(): Promise<number | null> {
   const day = jstDayStartIso();
   if (fcUsed && fcUsed.day === day && Date.now() - fcUsed.at < 5 * 60_000) return fcUsed.n;
@@ -644,6 +659,24 @@ async function addJob(): Promise<void> {
         if (wg.block && !flag("force")) throw new Error(`積まない（値打ち）: ${wg.line}。効く問題を --eff=q…（守りは外す）で示すか、悪化だけを見る組なら --force（止める EXAM_WORTH_GATE=off）`);
       } catch (e) { if (String(e).includes("積まない")) throw e; /* 読めない時は止めない */ }
     }
+    // 2026-12-07 作業員D（竹内さん 12/06 夕「影の比べと協力したら試験を回す速度が上がる」・統括役の決め）: 積む前の影の関所。
+    //   本番の影の比べ（shadowVerdictOf・(switch_name, provider) の組ごと）で promote／stop と決まった直しは重ねて試験しない。
+    //   DeepSeek の影の promote は Claude の確かめ（LLM_TEST_FINAL_CLAUDE=1）だけ通す。split・few・影の行なしは今までどおり積む（scripts/lib/exam-shadow-gate.ts）。
+    //   越える: --force／止める: EXAM_SHADOW_GATE=off。読めない時は止めない
+    if (job.runner === "brain-exam" && flag("force")) job.shadowForce = true;
+    if (job.runner === "brain-exam" && ids.length && !job.dig && shadowGateOn(process.env)) {
+      try {
+        const sws = jobSwitchesOf(base.switch, job.env as Record<string, string>);
+        if (sws.length) {
+          const verdicts = await loadShadowVerdicts(sws);
+          if (verdicts) {
+            const sg = shadowGate({ switches: sws, verdicts, finalClaude: isFinalClaudeEnv(job.env as Record<string, string>) });
+            log(`  ${sg.line}`);
+            if (sg.block && !flag("force")) throw new Error(`積まない（影の比べ）: ${sg.line}。それでも回す時は --force（止める EXAM_SHADOW_GATE=off）`);
+          }
+        }
+      } catch (e) { if (String(e).includes("積まない")) throw e; /* 読めない時は止めない */ }
+    }
     // 2026-11-25 作業員A（台帳 #683・竹内さん「問題の部分を限定する能力」・L の 1本の表 exam-reach-rows と同じ行を使う）: 回す問題の最小の組（scripts/lib/exam-select.ts）。
     //   EXAM_SELECT_MINIMAL: 既定 shadow＝係の記録に「回す問題の最小の組」の1行を出すだけ（問題は外さない）／on＝選ばなかった問題を外す（--force で外さない）／off。
     //   on にするのは、前の7晩の物差し（scripts/audit-exam-select.ts）で見落とし0を統括役に見せてから（統括役の決め）
@@ -873,6 +906,30 @@ function writeBack(j: ExamJob, status: string): void {
     const r = updateReleaseOrder(readFileSync(f, "utf8"), j.switch, status);
     if (r.changed) { writeFileSync(f, r.md); log(`  入れる順番の表に書いた: ${j.switch} → ${status}`); } else log(`  入れる順番の表にスイッチ ${j.switch} の行が無い（書かない）`);
   } catch (e) { log(`  入れる順番の表に書けない: ${String(e).slice(0, 120)}`); }
+}
+/**
+ * 2026-12-07 作業員D（統括役の決め）: 係が流す直前の影の関所。作業員は鍵の無い作業ツリーから --add する＝積む時の関所は「読めない」で積む。
+ *   係（exam-night の env・鍵あり）が流す直前に見直し、影で上げる・止めると決まった直しは流さず、理由を結果に残して済みへ（入れる順番の表には書かない）。
+ *   DeepSeek の上げる候補は Claude の確かめ（LLM_TEST_FINAL_CLAUDE=1）だけ流す・--force で積んだ依頼・掘り（--dig）は通す。読めない時は流す。止める EXAM_SHADOW_GATE=off
+ */
+async function shadowSkipAtRun(j: ExamJob & { file: string }): Promise<boolean> {
+  if (j.runner !== "brain-exam" || j.dig || j.shadowForce || !shadowGateOn(process.env)) return false;
+  try {
+    const sws = jobSwitchesOf(j.switch, j.env);
+    if (!sws.length) return false;
+    const verdicts = await loadShadowVerdicts(sws);
+    if (!verdicts) return false;
+    const sg = shadowGate({ switches: sws, verdicts, finalClaude: isFinalClaudeEnv(j.env) });
+    log(`  流す前の${sg.line}`);
+    if (!sg.block) return false;
+    const at = new Date().toISOString();
+    const verdict = `流さない（影の比べで決まった）: ${sg.line}`;
+    writeFileSync(join(RES, `${j.label}.json`), JSON.stringify({ label: j.label, owner: j.owner, switch: j.switch, verdict, skippedBy: "shadow-gate", at }, null, 1));
+    appendFileSync(join(RES, "results.md"), `| ${at.slice(0, 16)} | ${j.switch} | ${j.owner} | ${j.label} | ${verdict.replace(/\|/g, "／")} | - | - | 影 |\n`);
+    renameSync(j.file, join(DONE, j.file.split(/[\\/]/).pop()!.replace(/\.claimed$/, "")));
+    log(`  ⏭ ${j.label}: ${verdict}（越える時は --force で積み直す）`);
+    return true;
+  } catch { return false; }
 }
 /** 2026-11-04 依頼の取り合いを防ぐ（流す役が2つ＝試験の列と tsc-remote の列）: 依頼のファイルを .claimed に付け替えられた方だけが流す */
 function claimJob(j: ExamJob & { file: string }): boolean {
@@ -1719,6 +1776,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
       for (const j of jobs.filter((x) => x.runner === "tsc" && !tscAlerted.has(x.id))) { const min = (Date.now() - Date.parse(j.createdAt)) / 60_000; if (min >= Number(process.env.EXAM_TSC_WAIT_ALERT_MIN ?? "60")) { tscAlerted.add(j.id); const why = whys.find((w) => w.startsWith(j.label + ":")) ?? ""; appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: j.owner, label: j.label, msg: `tsc の順番待ちが ${Math.round(min)}分（${why}）` }) + "\n"); log(`  📣 知らせる: to=main tsc の順番待ちが ${Math.round(min)}分（${j.label}・${j.owner}・${why}）`); } }
       if (!picked) { log(`待つ: ${whys.slice(0, 3).join("／")}（${jobs.length}本待ち）`); if (flag("once")) return; await new Promise((r) => setTimeout(r, (jobs.some((x) => x.runner === "tsc") ? 1 : 5) * 60_000)); continue; }
       if (!claimJob(picked)) continue; // もう一方の流す役が先に取った
+      if (await shadowSkipAtRun(picked)) continue; // 2026-12-07 作業員D: 流す直前の影の関所（鍵のある係の中で見直す）
       // 2026-11-10 作業員8（統括役の頼み）: 試験の前と後に「鍵が要る読み」の頼みを解く（scripts/lib/exam-near-hook.ts・EXAM_NEAR_RESOLVE_HOOK=off で止める）
       nearResolveHook(picked, "before");
       pathCheckHook(picked);

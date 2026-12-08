@@ -219,9 +219,25 @@ export async function startAtOf(sb: SupabaseClient, it: ItemRow): Promise<number
   if (it.done_at) return Date.parse(it.done_at);
   const { data } = await sb.from("work_item_events").select("at").eq("item_id", it.id).eq("to_stage", "on").order("at", { ascending: true }).limit(1);
   const at = (data?.[0] as { at?: string } | undefined)?.at;
-  return at ? Date.parse(at) : null;
+  if (at) return Date.parse(at);
+  // 2026-12-07 作業員D（竹内さんの決定 12/07「改善の循環を速く」②）: 台帳の段の記録が無くても、段の表（rollout_overrides）で off 以外にした時を本番に入った時とみなす
+  //   （例 #641 AIX_SHOULD_BE_HAND_V2 は on なのに台帳の on の記録が無く、7日の突き合わせに一度も届いていなかった）
+  if (it.switch_name) {
+    const { data: ro } = await sb.from("rollout_overrides").select("stage,updated_at").eq("switch_name", it.switch_name).limit(1);
+    const r = (ro?.[0] ?? null) as { stage?: string | null; updated_at?: string | null } | null;
+    if (r?.updated_at && String(r.stage ?? "").trim().toLowerCase() !== "off") return Date.parse(r.updated_at);
+  }
+  return null;
+}
+/** 2026-12-07 作業員D: 見込みの幅が無い作業の「前の値」（forecast_before か、本番に入る前の日までの quality_daily の最新） */
+async function beforeValueOf(sb: SupabaseClient, it: ItemRow, scope: string, startMs: number): Promise<number | null> {
+  if (it.forecast_before != null) return it.forecast_before;
+  const { data } = await sb.from("quality_daily").select("value").eq("metric", it.forecast_metric!).eq("scope", scope).lt("day", jstDay(startMs)).order("day", { ascending: false }).limit(1);
+  return num((data?.[0] as { value?: unknown } | undefined)?.value ?? null);
 }
 
+/** 見込みの幅が無い作業の悪化の線（前の値からの下げ幅・pt） */
+export const NO_BAND_TOL = 2;
 export type ForecastCheckOut = { lines: string[]; fix: string[]; checked: number; inBand: number; due: number; misses: Array<{ id: number; title: string; owner: string | null; verdict: string; value: number | null; low: number | null; high: number | null; hint: MapCause | null }> };
 /**
  * 見込みの突き合わせ: 本番に入って 7日・14日経った作業の実測を、同じ数え方・同じ書き手の選び方で出し、幅の外なら要確認に。
@@ -235,7 +251,7 @@ export async function forecastCheck(sb: SupabaseClient, items: ItemRow[], o: { n
     const checks = it.forecast_checks ?? [];
     out.checked += checks.length ? 1 : 0;
     if (checks.length && checks[checks.length - 1].verdict === "in") out.inBand++;
-    if (!it.forecast_metric || it.forecast_low == null || it.forecast_high == null) continue;
+    if (!it.forecast_metric) continue;
     const start = await startAtOf(sb, it);
     const due = dueChecksOf(start, now, checks.map((c) => c.day));
     if (!due.length) continue;
@@ -254,12 +270,21 @@ export async function forecastCheck(sb: SupabaseClient, items: ItemRow[], o: { n
       const q = (await latestQd(sb, it.forecast_metric, def?.qdScope ?? "all", jstDay(start! + 7 * 86_400_000))) ?? (await latestQd(sb, `map:${it.forecast_metric}:value`, "all", jstDay(start! + 7 * 86_400_000)));
       value = q?.value ?? null; n = q?.n ?? null;
     }
-    const verdict = forecastVerdictOf(it.forecast_low, it.forecast_high, value, n);
+    // 2026-12-07 作業員D: 見込みの幅が無い作業は「前の値から下がらないこと」を幅にする（前の値 −${NO_BAND_TOL}pt を下回れば悪化）
+    let low = it.forecast_low, high = it.forecast_high, bandNote = "";
+    if (low == null || high == null) {
+      const before = await beforeValueOf(sb, it, def?.qdScope ?? "all", start!);
+      if (before == null) { out.lines.push(`- #${it.id}: 見込みの幅も前の値も無い（${it.forecast_metric}）→ 突き合わせない`); continue; }
+      low = Math.round((before - NO_BAND_TOL) * 10) / 10; high = Number.POSITIVE_INFINITY; bandNote = `（幅なし→前の値 ${before} から −${NO_BAND_TOL}pt まで）`;
+    }
+    const verdict = forecastVerdictOf(low, high, value, n);
     const add = due.map((d) => ({ day: d, value, n, verdict, at: new Date(now).toISOString(), cause_hint: hint }));
-    out.lines.push(`- #${it.id} ${it.title.slice(0, 40)}: ${due.join("・")}日後 ${value ?? "—"}%（n ${n ?? "—"}）・見込み ${it.forecast_low}〜${it.forecast_high} → ${verdict === "in" ? "幅の中" : verdict === "below" ? "下に外れ" : verdict === "above" ? "上に外れ" : "判断保留（n が小さい・数が無い）"}${hint && verdict !== "in" ? `・原因の候補 ${MAP_CAUSE_JA[hint]}` : ""}`);
+    out.lines.push(`- #${it.id} ${it.title.slice(0, 40)}: ${due.join("・")}日後 ${value ?? "—"}%（n ${n ?? "—"}）・見込み ${low}〜${Number.isFinite(high) ? high : ""}${bandNote} → ${verdict === "in" ? "幅の中" : verdict === "below" ? "下に外れ" : verdict === "above" ? "上に外れ" : "判断保留（n が小さい・数が無い）"}${hint && verdict !== "in" ? `・原因の候補 ${MAP_CAUSE_JA[hint]}` : ""}`);
     if (verdict === "below" || verdict === "above") {
-      out.misses.push({ id: it.id, title: it.title, owner: it.owner, verdict, value, low: it.forecast_low, high: it.forecast_high, hint });
-      out.fix.push(`見込みの外れ: #${it.id}（${value}% が ${it.forecast_low}〜${it.forecast_high} の${verdict === "below" ? "下" : "上"}）→ 原因を4つ（材料／読み違い／判断／数え方）に分けて --forecast-cause で記録（${it.owner ?? "統括役"}）`);
+      out.misses.push({ id: it.id, title: it.title, owner: it.owner, verdict, value, low, high: Number.isFinite(high) ? high : null, hint });
+      // 2026-12-07 作業員D: on の直しが下に外れた（悪化）＝統括役への戻す候補の1行
+      if (verdict === "below" && it.stage === "on") out.fix.push(`戻す候補（統括役へ）: #${it.id} ${it.switch_name ?? it.title.slice(0, 30)}（${due.join("・")}日後 ${value}% が ${low} を下回った・n ${n ?? "—"}）`);
+      out.fix.push(`見込みの外れ: #${it.id}（${value}% が ${low}〜${Number.isFinite(high) ? high : ""} の${verdict === "below" ? "下" : "上"}）→ 原因を4つ（材料／読み違い／判断／数え方）に分けて --forecast-cause で記録（${it.owner ?? "統括役"}）`);
     }
     if (o.write) {
       const { error } = await sb.from("work_items").update({ forecast_checks: [...checks, ...add], measured_after: value, measured_n: n, measured_at: new Date(now).toISOString(), forecast_verdict: verdict, updated_at: new Date(now).toISOString() }).eq("id", it.id);
