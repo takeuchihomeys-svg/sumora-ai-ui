@@ -16,7 +16,9 @@ import { conditionLeafKey } from "./condition-map";
 import { AREA_TOWN_WORDS } from "./area-town-words";
 
 // 竹内さんの決定（12/08 午後・統括役から）: 町の語（堀江・ミナミ 等）と「〇〇周辺」は所在地ではなく近くの駅で探す（地域だと絞りすぎ）。
-//   市の名前（大阪市・八尾市 等）の扱いは決まっていない＝要確認のまま（推測で所在地にしない）。町→駅の表は作業員D が作る（その口から読む）。
+//   町→駅の表は作業員D が作る（その口から読む）。
+// 竹内さんの決定（12/08 夕方・統括役から）: 市の名前（大阪市・八尾市 等）と「大阪市内」は所在地で探す（大阪市内＝大阪市の全区）。
+//   会話の流れで駅が分かる時は駅（材料では駅の手掛かりと混ざる＝ブレインが会話で決める）。
 /** 町の語の既定（作業員D の決め待ちの表＋ミナミ・キタ） */
 export const DEFAULT_TOWN_WORDS: ReadonlySet<string> = new Set([...Object.keys(AREA_TOWN_WORDS), "ミナミ", "キタ"]);
 
@@ -29,10 +31,11 @@ export const SEARCH_MODE_CUES = {
   line_word: { ja: "〇〇線・沿線", place: "station" },
   walk_from_station: { ja: "駅から徒歩・駅近", place: "station" },
   ward: { ja: "〇〇区", place: "location" },
-  city: { ja: "〇〇市（扱いは決まっていない＝要確認）", place: null },
+  city: { ja: "〇〇市（所在地で探す・竹内さん 12/08）", place: "location" },
+  city_wide: { ja: "〇〇市内（所在地＝その市の全区・竹内さん 12/08）", place: "location" },
   town: { ja: "町の語（堀江・新町・ミナミ など）＝近くの駅で探す", place: "station" },
   around: { ja: "〇〇周辺・付近・あたり＝近くの駅で探す", place: "station" },
-  wide_area: { ja: "市内・府内・どこでも（市の扱いと同じく要確認）", place: null },
+  wide_area: { ja: "府内・どこでも・全域（範囲が決まらない）", place: null },
   distance_from: { ja: "〇〇から車で／徒歩で〇分", place: null },
   landmark: { ja: "ミナミ・キタ・商店街近く などの目印", place: null },
   commute: { ja: "職場・通勤", place: null },
@@ -56,8 +59,6 @@ export type SearchModeMaterial = {
   needs_check: boolean;
   why: string[];
   unknown_tokens: string[];
-  /** 市の名前・市内（扱いが決まっていない語・竹内さん 12/08）がある＝所在地と決めたら要確認 */
-  undecided: boolean;
 };
 
 const SUFFIX_RE = /(周辺|付近|近辺|あたり|辺り|エリア|方面)$/;
@@ -78,7 +79,9 @@ export function splitAreaTokens(raw: string): string[] {
 
 function classifyToken(t: string, knownTowns: ReadonlySet<string>, knownStations: ReadonlySet<string>): SearchModeCueKind | null {
   if (DIST_RE.test(t)) return "distance_from";
+  if (/市内/.test(t)) return "city_wide";
   if (WIDE_RE.test(t)) return "wide_area";
+  if (/^(JR|阪急|阪神|南海|近鉄|京阪|大阪メトロ|地下鉄)./.test(t)) return "station_word"; // 鉄道会社の頭（近鉄八尾 等）は駅
   if (LANDMARK_RE.test(t)) return "landmark";
   if (/駅$/.test(t)) return "station_word";
   if (/線$/.test(t)) return "line_word";
@@ -152,7 +155,6 @@ export function readSearchModeMaterial(input: {
     certainty: certain ? "high" : "low",
     needs_check: !certain,
     why, unknown_tokens: unknown,
-    undecided: cues.some((c) => c.kind === "city" || c.kind === "wide_area"),
   };
 }
 
@@ -194,8 +196,6 @@ export function acceptBrainSearchMode(raw: unknown, material: SearchModeMaterial
   if (basis.length === 0) certainty = "low";
   // 材料が「所在地／駅」と確かに言っているのにブレインが逆の場所を確かと言う時は、要確認に下げる（片方の読み違い）
   if (material && material.certainty === "high" && material.place && place && material.place !== place) certainty = "low";
-  // 市の名前の扱いは決まっていない（竹内さん 12/08）: 市・市内を所在地と決めた時は要確認（推測で所在地にしない）
-  if (material?.undecided && place === "location") certainty = "low";
   return { mode, place, basis, certainty, needs_check: certainty !== "high", decided_by: "brain" };
 }
 
