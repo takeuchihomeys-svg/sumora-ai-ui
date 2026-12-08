@@ -20,11 +20,11 @@ const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.sp
 const apply = process.argv.includes("--apply");
 const DECIDED_BY_OLD = "brain-deepseek-backfill-1209";
 // 2026-12-09 1時 竹内さん「駅の人か地域の人かをちゃんと把握・ブレインと連携」: 本番と同じ関数（searchModeCondSuffix の材料＋希望エリアの読みの1行・searchModeStored の受け取り）を通す
-const DECIDED_BY = "brain-deepseek-backfill-1209-reading5";
+const DECIDED_BY = "brain-deepseek-backfill-1209-reading6";
 // --redo: 先に当てた（DECIDED_BY_OLD）人も、この道で流し直す（前後を比べる）
 const redo = process.argv.includes("--redo");
 // 12/09 1時の流し直し（-reading）は材料の行が黙って空になっていた（表の段が env より先に効いた）ので、それも流し直す
-const REDO_FROM = new Set([DECIDED_BY_OLD, "brain-deepseek-backfill-1209-reading", "brain-deepseek-backfill-1209-reading2", "brain-deepseek-backfill-1209-reading3", "brain-deepseek-backfill-1209-reading4"]);
+const REDO_FROM = new Set([DECIDED_BY_OLD, "brain-deepseek-backfill-1209-reading", "brain-deepseek-backfill-1209-reading2", "brain-deepseek-backfill-1209-reading3", "brain-deepseek-backfill-1209-reading4", "brain-deepseek-backfill-1209-reading5"]);
 // --ids-from=<前の前後の JSON>: 要確認・食い違いの人だけ流し直す（12/09 統括役: 直した読みで 12人＋45人だけ）。--skip=<id8,...> は竹内さんの答え待ちで要確認のまま残す人
 const idsFrom = arg("ids-from");
 const onlySet: Set<string> | null = idsFrom ? new Set((JSON.parse(readFileSync(idsFrom, "utf8")) as Array<{ id: string; after_search_mode?: { needs_check?: boolean; area_mismatch?: string } | null }>)
@@ -82,6 +82,7 @@ async function callDeepSeek(user: string): Promise<{ json: unknown; usage: { hit
 
 (async () => {
   if (apply && !arg("out")) throw new Error("--apply には --out=<前後の JSON> が要る");
+  // --hold-ids（12/09 の区と駅が同じ名前の3人を要確認に下げた口）は、竹内さんの決め（何も付かなければ所在地）が来たので外した（前後は exam-cache/backfill-search-mode-1209-hold.json）
   const lim = Number(arg("limit") ?? 0) || Infinity;
   const conc = Math.max(1, Number(arg("concurrency") ?? 4));
   const onlyId = arg("id"); // 比べ用: 本番で決めた人を1人だけ（--dry のみ・書かない）
