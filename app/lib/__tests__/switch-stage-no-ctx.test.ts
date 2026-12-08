@@ -19,7 +19,7 @@ t("同じ名前は1回だけ（重ねない）", () => { stagedOn(A, {}); staged
 t("答えは変えない（env の =on は今と同じ）", () => stagedOn(A, { [A]: "on" }) === true);
 t("消せる（試験用）", () => { __resetNoCtxReadsForTest(); return noCtxReads().length === 0; });
 const src = readFileSync(join(__dirname, "..", "switch-stage.ts"), "utf8");
-t("本番（Vercel）だけ出す・SWITCH_NO_CTX_LOG=off で止まる", () => src.includes("!process.env.VERCEL") && src.includes("SWITCH_NO_CTX_LOG"));
+t("本番（Vercel）だけ出す", () => src.includes("if (!process.env.VERCEL) return;"));
 t("出す札の形", () => src.includes("[switch-stage:no-ctx]") && src.includes("table="));
 
 console.log(`switch-stage-no-ctx ok ${ok}${ng ? ` ng ${ng}` : ""}`);

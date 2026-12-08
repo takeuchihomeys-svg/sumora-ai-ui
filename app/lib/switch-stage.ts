@@ -265,19 +265,19 @@ export function currentSwitchStage(): SwitchStageCtx | null { return als.getStor
 /** 段階で読む（同期）。入れ物が無い所（テスト・台本・画面）は会話 id 無し・表は空＝env だけの答え（今と同じ） */
 export function stagedOn(name: string, env: Env = typeof process !== "undefined" ? process.env : {}, defaultStage: Stage = { kind: "off" }): boolean {
   const ctx = als.getStore();
-  if (!ctx) noteNoCtxRead(name, env);
+  if (!ctx) noteNoCtxRead(name);
   return stageOn(name, ctx?.conversationId ?? null, env, ctx?.overrides ?? [], defaultStage);
 }
 
 // 2026-12-08 作業員C（統括役「入れ物の外の点検」・竹内さん「完了して反映できていないのもあるのでは」）:
 //   入れ物（ALS）の外で名簿の名前を読むと、表（rollout_overrides）の段は all も含めて効かない（overrides=[]＝env だけ）。
 //   その読みを名前ごとに覚え、本番（Vercel）は1つの実体につき名前ごとに1回だけ [switch-stage:no-ctx] を出す（記録だけ・答えは変えない）。
-//   table= は前に読めた表のその名前の段（表を一度も読んでいない実体は unknown）。SWITCH_NO_CTX_LOG=off で出さない
+//   table= は前に読めた表のその名前の段（表を一度も読んでいない実体は unknown）。名前ごとに1回なので止める口は置かない（env だけの新しい名前を増やさない・stage-coverage）
 const noCtxSeen = new Set<string>();
-function noteNoCtxRead(name: string, env: Env): void {
+function noteNoCtxRead(name: string): void {
   if (typeof window !== "undefined" || noCtxSeen.has(name) || !STAGED_SWITCHES.some((s) => s.name === name)) return;
   noCtxSeen.add(name);
-  if (String(env.SWITCH_NO_CTX_LOG ?? "").trim().toLowerCase() === "off" || !process.env.VERCEL) return; // 本番（Vercel）だけ出す＝試験・台本の出力は汚さない
+  if (!process.env.VERCEL) return; // 本番（Vercel）だけ出す＝試験・台本の出力は汚さない
   const known = lastKnownOverrides();
   const row = known?.find((o) => o.switch_name === name);
   try { console.warn(`[switch-stage:no-ctx] ${name} table=${known === null ? "unknown" : row ? row.stage : "none"}`); } catch { /* 記録だけ */ }
