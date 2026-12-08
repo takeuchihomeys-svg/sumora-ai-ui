@@ -27,8 +27,12 @@ type Db = { from: (t: string) => { select: (c: string) => { eq: (k: string, v: s
 /** webhook から呼ぶ1つの口（会話の状態を1行だけ読む・off の時は読まない）。読めない時は false（今まで通り） */
 export async function classifyOnlyForConversation(db: unknown, convId: string | null, env?: Env): Promise<boolean> {
   try {
-    if (!convId || !applicationImageClassifyOnlyOn(env)) return false;
+    if (!convId) return false;
+    // 2026-12-08 作業員A（統括役・C の点検の穴）: 画像の取り込み（fetchAndUploadLineImage）は会話の入れ物の外なので、この会話の段（yuma・pct）で読む。
+    //   表の読みは 300ms で打ち切り・失敗は env だけ（今と同じ）
+    const { withConversationStage } = await import("./staged-conv-server");
+    if (!(await withConversationStage(convId, () => applicationImageClassifyOnlyOn(env)))) return false;
     const { data } = await (db as Db).from("conversations").select("status").eq("id", convId).maybeSingle();
-    return classifyOnlyForStatus((data as { status?: string | null } | null)?.status ?? null, env);
+    return DRAFT_SKIP_STATUSES.has(String((data as { status?: string | null } | null)?.status ?? "").trim());
   } catch { return false; }
 }

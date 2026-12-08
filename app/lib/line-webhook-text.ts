@@ -10,6 +10,7 @@ import { flagOn } from "@/app/lib/brain-attention";
 
 import { applyConditionPolarity } from "@/app/lib/condition-polarity";
 import { after } from "next/server";
+import { withConversationStage } from "@/app/lib/staged-conv-server";
 import { createClient } from "@supabase/supabase-js";
 import Anthropic from "@anthropic-ai/sdk";
 // 2026-09-29 API 費用の調査: webhook の分類（Haiku 120回/7日）・条件の読み取り（Sonnet 16回）・P4 が名前なしだった → 名札だけ付ける（動きは変えない）
@@ -361,6 +362,11 @@ export async function handleTextMessage(
 
   const convId = await ensureConversation(db, userId, account, now);
   if (!convId) return false;
+  // 2026-12-08 作業員A（統括役・C の点検の穴）: webhook は会話の入れ物（ALS）の外なので、after の中で読むスイッチ（FORM_AREA_NOTE・
+  //   DESIRED_AREA_STATIONS_STORE・CONDITION_TIERS_STORE・SENT_PROPERTY_* 等）の段（yuma・pct・all の表）が効かず env だけになっていた。
+  //   条件を書く after（A フォーマット解析・C エリア・R 戻す・E P4・二人目・世帯・案 C）はこの会話の入れ物の中で回す。
+  //   表の読みは loadOverridesSafe（300ms で打ち切り・失敗は env だけ＝今と同じ）。after の中なので webhook の返事は遅れない
+  const afterConv = (fn: () => Promise<unknown>) => after(() => withConversationStage(convId, fn));
 
   // line_message_id重複チェック（sync-from-screeningとの二重保存防止）
   if (lineMessageId) {
@@ -596,7 +602,7 @@ export async function handleTextMessage(
   //   子の行（secondary-profile-server）に書き、住まいの条件（フォーマットの読み取り・経路C・P4）には書かない＝住まいの家賃・地名を上書きしない
   const secondaryNeed = !applyFormDetected ? secondaryNeedOf(text) : null;
   if (secondaryNeed) {
-    after(async () => {
+    afterConv(async () => {
       const { routeSecondaryNeed } = await import("@/app/lib/secondary-profile-server");
       await routeSecondaryNeed(db, convId, text, secondaryNeed, insertedMsgId).catch((e) => console.warn("[routeSecondaryNeed]", e));
     });
@@ -606,7 +612,8 @@ export async function handleTextMessage(
   if (!secondaryNeed && !applyFormDetected) {
     try {
       const wc = await import("@/app/lib/workplace-area-cue");
-      if (wc.workplaceAreaCueOn() && wc.mayHaveWorkplaceCue(text)) {
+      // 段（yuma・pct）はこの会話の入れ物で読む（webhook は入れ物の外のことがある・2026-12-08 C の見つけた穴）
+      if (wc.mayHaveWorkplaceCue(text) && await withConversationStage(convId, () => wc.workplaceAreaCueOn())) {
         // 駅は D の正本（station_map の確かな行・10分の手元の写し）に完全一致で寄る物だけ。読めない時は何も出さない
         const { loadStationTokenIndex } = await import("@/app/lib/desired-area-stations-server");
         const cue = wc.readWorkplaceAreaCue(text, await loadStationTokenIndex(db));
@@ -616,10 +623,10 @@ export async function handleTextMessage(
   }
   // 2026-12-08 作業員A（案 C・SENT_PROPERTY_AREA_CUE 既定 off）: お客様が物件（資料の画像・ポータルの URL）を送ってきた時、その駅が希望エリアに無ければ候補として記録だけ
   if (!applyFormDetected && /【物件の資料】|suumo\.jp|homes\.co\.jp|athome\.co\.jp/.test(text)) {
-    after(async () => {
+    afterConv(async () => {
       try {
         const sc = await import("@/app/lib/sent-property-area-cue");
-        if (!sc.sentPropertyAreaCueOn()) return;
+        if (!sc.sentPropertyAreaCueOn()) return; // 入れ物（afterConv）の中で読む
         const [{ loadCustomerSentPropertyBlock }, { loadStationTokenIndex }] = await Promise.all([import("@/app/lib/customer-sent-property-server"), import("@/app/lib/desired-area-stations-server")]);
         const [r, idx, { data: cv }] = await Promise.all([loadCustomerSentPropertyBlock(db, convId), loadStationTokenIndex(db), db.from("conversations").select("property_customer_id").eq("id", convId).maybeSingle()]);
         if (!r.items.length) return;
@@ -636,7 +643,7 @@ export async function handleTextMessage(
   if (!secondaryNeed && !applyFormDetected && !isFormatMessage(text)) {
     const { hasHouseholdSignal } = await import("@/app/lib/household-change-server");
     if (hasHouseholdSignal(text)) {
-      after(async () => {
+      afterConv(async () => {
         const { applyHouseholdChange } = await import("@/app/lib/household-change-server");
         await applyHouseholdChange(db, convId, text, insertedMsgId).catch((e) => console.warn("[applyHouseholdChange]", e));
       });
@@ -655,7 +662,7 @@ export async function handleTextMessage(
   // after() A: フォーマット解析（独立実行 — draft_pending_at更新と並列・30s Anthropicコールを含む）
   // ※申込フォームは希望条件AI解析の対象外
   if (!secondaryNeed && !applyFormDetected && isFormatMessage(text)) {
-    after(async () => {
+    afterConv(async () => {
       try {
         await autoParseFormat(db, userId, convId, text, account, insertedMsgId);
       } catch (e) { console.error("[autoParseFormat]", e); }
@@ -737,7 +744,7 @@ export async function handleTextMessage(
   //   同じ発言で経路C・P4 は動かさない（「元々の条件で」から地名や値を読み直して上書きしない）
   const revertCue = !applyFormDetected && !isFormatMessage(text) ? detectConditionRevert(text) : null;
   if (revertCue) {
-    after(async () => {
+    afterConv(async () => {
       const { restoreConditionsFromLine } = await import("@/app/lib/condition-restore-server");
       await restoreConditionsFromLine(db, convId, revertCue, insertedMsgId, (a) => inferAreaMode(db, a))
         .catch((e) => console.warn("[restoreConditionsFromLine]", e));
@@ -745,7 +752,7 @@ export async function handleTextMessage(
   }
 
   if (!secondaryNeed && !revertCue && !applyFormDetected && isAreaSpecificationMessage(text)) {
-    after(async () => {
+    afterConv(async () => {
       await detectAndAnnounceAreaChange(db, convId, text, insertedMsgId)
         .catch((e) => console.warn("[detectAndAnnounceAreaChange]", e));
     });
@@ -754,7 +761,7 @@ export async function handleTextMessage(
   // after() E: P4 — カジュアル返信から条件を自動抽出（Haiku: 明示条件を高速・安価に取得）
   // 物件検索フェーズ（hearing / property_search / hot / proposing）のみ実行し無駄なAPI消費を防止
   if (!secondaryNeed && !revertCue && !applyFormDetected && !isFormatMessage(text) && text.length >= 5) {
-    after(async () => {
+    afterConv(async () => {
       try {
         const { data: cs } = await db.from("conversations").select("status").eq("id", convId).maybeSingle();
         const status = (cs?.status as string | null) ?? "";
