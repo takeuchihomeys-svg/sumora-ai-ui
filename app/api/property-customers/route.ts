@@ -235,7 +235,9 @@ export async function GET(req: NextRequest) {
     const liveTiers = ct ? await (await import("@/app/lib/condition-tiers-sites")).withTiersSites(supabase as unknown as SupabaseClient, ct) : null;
     // 2026-12-08 作業員L 2代目: 保存した段があれば tiers・retry はそれ（条件を書いた後に作った段＝読みの1か所）。無い・off の時は今まで通りその場の段
     const cst = await import("@/app/lib/condition-tiers-store");
-    const outTiers = cst.tiersForResponse(liveTiers as unknown as Record<string, unknown> | null, storedTiers, cst.conditionTiersStoreOn());
+    const outTiers0 = cst.tiersForResponse(liveTiers as unknown as Record<string, unknown> | null, storedTiers, cst.conditionTiersStoreOn());
+    // 2026-12-08 夜 作業員D（竹内さんの決め 12/08 夕・AREA_SECOND_TIER・既定 off）: 返す段（保存した段を重ねた後）に段ごとのエリア（tiers[].area）を付ける
+    const outTiers = outTiers0 ? await (await import("@/app/lib/area-second-tier")).withAreaSecondTier(supabase as unknown as SupabaseClient, outTiers0 as unknown as import("@/app/lib/condition-tiers").ConditionTiers) : null;
     if (outTiers) (result[0] as Record<string, unknown>).condition_tiers = outTiers;
     // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形）: ブレインが決めた検索の形（所在地／駅／段分け・根拠・確かさ・要確認）を保存がある時だけ返す
     const searchMode = cst.storedSearchModeOf(storedTiers);

@@ -81,6 +81,22 @@ export type ConditionTier = {
   relax?: boolean;
   /** 画面・ブレインに出す1行（事実だけ） */
   line: string;
+  /** 2026-12-08 夜 作業員D（AREA_SECOND_TIER・既定 off・API の出口で area-second-tier が付ける）: この段で探すエリア */
+  area?: TierArea;
+};
+/**
+ * 段ごとのエリア（AREA_SECOND_TIER）。stations・wards はこの段で探す駅・区の全部。
+ *   added はこの段で第一に足した分（第一の駅・区は外す）。第一の段は added が null。
+ *   エリアだけを替えた第二の段は stations＝added（第一はもう探した）。間取り等も替えた第二の段は stations＝第一∪added（第一の場所の第二の間取りも探す）
+ */
+export type TierArea = {
+  stations: string[];
+  wards: string[];
+  added: { stations: string[]; wards: string[] } | null;
+  /** first＝第一のまま／order＝お客様が書いた順／adjacent＝駅で書いた希望の同じ路線の前後1駅 */
+  from: "first" | "order" | "adjacent";
+  why: string;
+  sites?: import("./condition-tiers-sites").TiersSites;
 };
 
 export type ConditionTiers = {
