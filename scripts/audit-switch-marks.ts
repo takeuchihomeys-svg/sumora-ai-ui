@@ -35,6 +35,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   AIX_CHECK_DIRECT_NOW: "場面の行（aix-reply-set・AIX の推しと返信の向き）の timing を変えるだけ（ブレインの材料の1行ではない・効きは道の AIX で見る・2026-12-02 作業員A）",
   AIX_PICKUP_COND_WORDS: "AIX【物件ピックアップした】の2通目の材料の1行（ブレインの材料ではない・届きは送った記録 conditions_snapshot.condition_tiers_reason.words で見る・2026-12-02 作業員A）",
   AIX_PICKUP_AREA_ANCHOR: "AIX【物件ピックアップした】の2通目の材料の1行（ブレインの材料ではない・届きは conditions_snapshot.condition_tiers_reason.anchor で見る・2026-12-02 作業員A）",
+  PREF_MAP_AIX_PICKUP: "AIX【物件ピックアップした】の材料にこだわりの地図の1行（ブレインの材料ではない・印は conditions_snapshot.pref_map_pickup）", // 2026-12-09 作業員C
   AIX_RECOMMEND_ROOMS_JO: "AIX【物件オススメ】の材料の1行（ブレインの材料ではない・届きはログ aix:recommend-size-judge で見る・2026-12-02 作業員A）",
   AIX_PICKUP_AREA_EXTRA_REASON: "AIX【物件ピックアップした】の2通目の材料の1行（ブレインの材料ではない・届きは conditions_snapshot.condition_tiers_reason.extra で見る・2026-12-02 作業員A）",
   AIX_TIER_FIT_LINE: "AIX【物件ピックアップした】【物件オススメ】の材料の1行（ブレインの材料ではない・届きは conditions_snapshot.condition_tiers_reason.fit とログ aix:recommend-size-judge の fit で見る・2026-12-02 作業員A）",

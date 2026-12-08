@@ -193,7 +193,15 @@ export async function layoutsFromImages(urls: ReadonlyArray<string>, read: (url:
   return [...new Set(got)];
 }
 
-export type TiersReason = { guidance: string; note: string; used: boolean; words: string; anchor: string; extra: string; fit: string };
+export type TiersReason = { guidance: string; note: string; used: boolean; words: string; anchor: string; extra: string; fit: string; pref?: string };
+// 2026-12-09 作業員C（竹内さんの決定 12/09・KB f77f229c「AIX のブレインとも同じこだわりの地図」・PREF_MAP_AIX_PICKUP 既定 off）:
+//   2通目の軸を、ブレインが作ったこだわりの地図（condition_tiers.pref_map）の強く言った・必須の項目にする材料の1行。地図が無い時は空（今と同じ）。
+export const prefMapAixPickupOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PREF_MAP_AIX_PICKUP", env, STAGE_OFF);
+export function prefPickupNote(map: import("./pref-map").PrefMap | null, lineOf: (m: import("./pref-map").PrefMap | null) => string): string {
+  const line = lineOf(map);
+  if (!line) return "";
+  return `【お客様のこだわり（ブレインの地図・事実だけ）】${line}\n（強く言った・必須の項目を「〇〇のお部屋でピックアップ」の軸に先に書く。要確認の項目は言い切らない。第二の項目は「〜も含めて」の書き方にだけ使う）`;
+}
 const NONE: TiersReason = { guidance: "", note: "", used: false, words: "", anchor: "", extra: "", fit: "" };
 
 /**
@@ -228,6 +236,12 @@ export async function pickupTiersReasonFor(
     const u = tierTwoUsed(t, [...o.layouts, ...extraLayouts]);
     if (extraLayouts.length && o.snap) o.snap.condition_tiers_layouts_extra = extraLayouts.slice(0, 12);
     const r: TiersReason = { guidance: tiersReasonGuidance(u), note: tiersReasonNote(u, lineOf(t)), used: !!u, words: pickupCondWordsOn() ? condWordsNote(t) : "", anchor: pickupAreaAnchorOn() ? areaAnchorNote(t) : "", extra: pickupAreaExtraReasonOn() ? areaExtraNote(t, o.wards ?? []) : "", fit: aixTierFitLineOn() ? tierFitSummary(t, o.sentLayouts ?? o.layouts) : "" };
+    if (prefMapAixPickupOn()) {
+      const pm = await import("./pref-map");
+      const { data: pcRow } = await sb.from("property_customers").select("condition_tiers").eq("id", String(o.customerId)).maybeSingle();
+      r.pref = prefPickupNote(pm.readPrefMap((pcRow ?? null) as { condition_tiers?: unknown } | null), pm.prefMapLine);
+      if (o.snap && r.pref) o.snap.pref_map_pickup = r.pref.length;
+    }
     if (t && o.snap) o.snap.condition_tiers_reason = { used: r.used, second: u?.usedPlans ?? [], words: r.words.length, anchor: r.anchor.length, extra: r.extra.length, fit: r.fit.length }; // 送った記録（conditions_snapshot）に残す・中身は間取りの字だけ
     if (t) console.log(JSON.stringify({ tag: "aix:pickup-tiers-reason", conversationId: o.conversationId ?? null, used: r.used, second: u?.usedPlans ?? [] }));
     return r;

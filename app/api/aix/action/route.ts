@@ -3807,7 +3807,7 @@ ${aixTakeuchiFormOn() ? "・形・書き出し・締めはユーザーメッセ�
       const conditionsInfo = customer_conditions ? String(customer_conditions) : null;
       // 今回送る物件の事実（売上サポから来た時だけ・間取り・家賃のみ）
       // 2026-09-27: 送る物件の所在地（区）も渡す（YUMA「大阪市北区・福島区から」で西区・大正区の20件を送った）
-      const pickupFactsNote = [buildPickupFactsNote(pickupFacts, conditionsInfo), buildPickupWardNote(pickupWards, pickupWards.length), mustSendNote, searchedConditionsNote, tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, bundleFit?.note ?? "", bundleCommonNote, unscoredWishNote].filter(Boolean).join("\n");
+      const pickupFactsNote = [buildPickupFactsNote(pickupFacts, conditionsInfo), buildPickupWardNote(pickupWards, pickupWards.length), mustSendNote, searchedConditionsNote, tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, tiersReason.pref ?? "", bundleFit?.note ?? "", bundleCommonNote, unscoredWishNote].filter(Boolean).join("\n");
       const conditionsRule = conditionsInfo && aixTakeuchiPickupOn()
         ? takeuchiPickupConditionsRule()
         : conditionsInfo
@@ -4392,7 +4392,7 @@ ${aixPropertySendRules}
         if (sj.salvaged) console.warn(JSON.stringify({ tag: "aix:json-salvaged", action: currentAction, failed: sj.failed }));
         message_text = sj.text;
         // 2026-12-03 作業員A（AIX_SEND_EMPTY_FALLBACK 既定 off・D の見つけ）: 部品が拾えず空の時は、段の材料を外して1回作り直す→駄目なら JSON の値を順に（空で返さない）
-        const sfb = !message_text.trim() ? await (await import("@/app/lib/aix-send-fallback")).sendTextFallback({ raw: rawSendText, user: sendUserFinal, order: ["intro", "pickup", "expanded", "vacating", "invite", "calendar", "closing"].filter((k) => !(skipViewingInvite && (k === "invite" || k === "calendar"))), materialLines: [tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, tiersReason.guidance], call: (u) => callClaude(sendSystemSpec, u, currentAction) }) : null;
+        const sfb = !message_text.trim() ? await (await import("@/app/lib/aix-send-fallback")).sendTextFallback({ raw: rawSendText, user: sendUserFinal, order: ["intro", "pickup", "expanded", "vacating", "invite", "calendar", "closing"].filter((k) => !(skipViewingInvite && (k === "invite" || k === "calendar"))), materialLines: [tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, tiersReason.pref ?? "", tiersReason.guidance], call: (u) => callClaude(sendSystemSpec, u, currentAction) }) : null;
         if (sfb?.text) { message_text = sfb.text; console.warn(JSON.stringify({ tag: "aix:send-empty-fallback", action: currentAction, how: sfb.how, conversationId })); }
         const propertySendComponents: Record<string, string> | null = sfb?.text ? sfb.parts : sj.salvaged ? null : sj.parts;
         // 2026-09-24: 果たす予定の無い確認の約束（駐車場・ペット・保証会社）を落とす（会話を合わせると同じ・監査で誤削除0）

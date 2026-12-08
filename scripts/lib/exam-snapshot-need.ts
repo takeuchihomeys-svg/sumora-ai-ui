@@ -37,6 +37,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   UNANSWERED_ASKS_LINE: "unanswered", // 2026-11-27 #814 まだ答えていない事
   SENT_SCOPE_EQUIPMENT_AIX: "sent_scope_equipment", // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: on で送った物件の中の設備の問いの番（材料の1行）
   SEARCH_MODE_AREA_READING: "search_mode_area_reading", // 2026-12-09 作業員L2: on で希望エリアの読みの1行が材料に入った番
+  PREF_MAP_BRAIN: "pref_map", // 2026-12-09 作業員C: on で物件出しの客がいて地図を受け取った番（recordBrainPrefMap の印）
   SEARCH_MODE_BRAIN: "search_mode", // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形）: on で物件出しの客がいる番（材料の1行と出力の欄）
   PROMISE_PICKUP_NO_CHECK_CLOSE: "overdue_pickup_strict", PROMISE_ESTIMATE_KEEP_ALT: "estimate_keep_alt", // 2026-12-02 作業員L 2代目（#78・#69）
   PROMISE_CHECK_NO_SENT_CLOSE: "overdue_check_strict", PROMISE_CALL_VIEW_FULFIL: "overdue_call_view", // 2026-11-28 作業員L（#856・#669・期日超えの約束の材料に入った番だけ）
