@@ -54,6 +54,12 @@
   - 案は 23駅（scripts/data/station-map-unread-1208.plan.json・.sql・前の値つき・まだ当てていない）。見送り: 高槻市（市と同じ字）・神戸三宮（「三宮」が JR 三ノ宮を落とす）・能勢電平野・妙見線平野（別名）。
   - seed-maps は回さない: 全部を上書きし、12/08 の印・確かさの直しを戻すうえ、コードの表の 難波（南海本線だけ）・桜井・橋本（同じ名前の別の駅）・岸里玉出 等で DB と違う 39駅がある。
   - 残りの語は市・区（神戸・名古屋）・町名・物件名・東京の駅などで、駅の表に足す物ではない。
+  - 統括役が 23駅を当て済み（seed_maps:1208）。
+- コードの表（seed-maps）と DB の食い違い（12/08 午後・`scripts/station-map-seed-drift-1208.ts`・読むだけ）: 23駅を当てた後で 20駅。
+  - 駅ごとに コード／DB／line_stations／拡張の実際の検索（search_audits のリアプロ 90日）を並べた（scripts/data/station-map-seed-drift-1208.json）。
+  - 案（scripts/data/station-map-seed-drift-1208.sql・.plan.json・まだ当てていない）: 11駅は DB をコードの値に直す（drift_fix:1208）・6駅は値を変えず印だけ（drift_hold:1208・竹内さんの決め待ち）。
+  - seed-maps の守り（`app/lib/station-map-seed-guard.ts`・既定で守る・止める SEED_MAPS_KEEP_MARKS=off）: 印のある行（source に「:」・not_station）は書かない。コードの表が DB の路線を減らす行も書かない。空の欄で DB の値を消さない。
+  - seed-maps の LINE_STATION_ORDER に京阪交野線を足した（無いと「表に無い路線を消す」で DB から消えていた）。
 - 1人の書き戻しは `scripts/desired-area-stations-backfill.ts --dry|--write`（f216afb9 だけ・本番に出た後に統括役が回す）。
 - 試験は `app/lib/__tests__/desired-area-stations.test.ts`（作り物の駅の表で22項目）。
 - 残り:

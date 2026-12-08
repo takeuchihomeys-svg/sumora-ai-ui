@@ -37,6 +37,7 @@ Chrome 拡張（chrome-extension/）で、お客様のエリアを「サーバ�
    - popup-maps.js と resolution-core.js の STATION_LINE_MAP にある「鴨野」は実在しない駅です（正しくは鴫野）。外して、osaka-transit.js を作り直してください。今は EXT_NAMES が `"鴫野":["鴫野","鴨野"]` になり、12/07 の検索（search_audits 1684）で鴨野まで押しに行っていました。
    - 同じ作りで `"香櫨園":["香花園"]` になっています（正しい名前が誤字に置き換わっている）。リアプロの画面の表記を確かめて直してください。
    - popup-maps.js の LINE_STATION_ORDER の御堂筋線が「江坂・東三国・西中島南方・新大阪・中津」になっています。実際は「江坂・東三国・新大阪・西中島南方・中津」です（サーバーの line_stations と seed-maps は 12/08 に直しました）。直したら `npx tsx scripts/build-osaka-transit-data.ts` で写しを作り直してください。
+   - popup-maps.js の LINE_STATION_ORDER に京阪交野線がありません。サーバーの seed-maps には 12/08 に足しました（無いと seed-maps を流した時に DB の line_stations から交野線が消えるため）: `"京阪電気鉄道交野線": ["枚方市","宮之阪","星ヶ丘","村野","郡津","交野市","河内森","私市"]`。同じ物を足すと tests/chrome-extension/notation-copies-sync.test.js の写しの比べが合います（今は鴨野・御堂筋線の並びと合わせて 2 NG）。
 
 ## 確かめ方
 - YUMA のお客様で条件を整理した後、`/api/property-customers?id=<YUMA の id>` に `area_plan` があり、その駅だけで検索されること。
