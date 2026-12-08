@@ -30,7 +30,7 @@
 
 import { customerAreaPlan, parseAreaWant } from "./area-want";
 import { joToFloorAreaMin } from "./rent-raise";
-import { linesInText, normWard, normStation, STATION_LINES, wardOfStation, stationsInText, wardsInText } from "./osaka-geo";
+import { linesInText, normWard, normStation, STATION_LINES, wardOfStation, stationsInText, wardsInText, stationKeyOf } from "./osaka-geo";
 import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
 import { transitData } from "./transit-route"; // 2026-12-04 作業員L 2代目（線の区間）
 import { parseListingText } from "./listing-text";
@@ -81,6 +81,22 @@ export type ConditionTier = {
   relax?: boolean;
   /** 画面・ブレインに出す1行（事実だけ） */
   line: string;
+  /** 2026-12-08 夜 作業員D（AREA_SECOND_TIER・既定 off・API の出口で area-second-tier が付ける）: この段で探すエリア */
+  area?: TierArea;
+};
+/**
+ * 段ごとのエリア（AREA_SECOND_TIER）。stations・wards はこの段で探す駅・区の全部。
+ *   added はこの段で第一に足した分（第一の駅・区は外す）。第一の段は added が null。
+ *   エリアだけを替えた第二の段は stations＝added（第一はもう探した）。間取り等も替えた第二の段は stations＝第一∪added（第一の場所の第二の間取りも探す）
+ */
+export type TierArea = {
+  stations: string[];
+  wards: string[];
+  added: { stations: string[]; wards: string[] } | null;
+  /** first＝第一のまま／order＝お客様が書いた順／adjacent＝駅で書いた希望の同じ路線の前後1駅 */
+  from: "first" | "order" | "adjacent";
+  why: string;
+  sites?: import("./condition-tiers-sites").TiersSites;
 };
 
 export type ConditionTiers = {
@@ -414,7 +430,36 @@ export function lineSectionStations(text: string): { line: string; stations: str
   return null;
 }
 
-export function readArea(text: string, env?: Record<string, string | undefined>): { parts: CondPart[]; plan: AreaPlan | null; phrases: AreaPhraseHit[] } {
+/**
+ * 2026-12-08 夕 作業員D（統括役・C の比べ 4d51caa5「本町・堺筋本町・四ツ橋（四ツ橋から徒歩5分も）」）: 言い方（周辺・徒歩N分 等）がある時、
+ *   area.stations は言い方の駅だけになり、同じ欄に並べた駅（本町・堺筋本町）が検索から落ちていた（condition-tiers-sites が stations を拡張に渡す）。
+ *   言い方の文を外した残りを区切り、駅そのものの区切りだけ（駅でない語・「以外」等は足さない）を stations に足す。既定 on（AREA_LISTED_WITH_PHRASES=off で戻す）
+ */
+export function areaListedWithPhrasesOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "all" }) => boolean }).__switchStagedOn;
+  if (g) return g("AREA_LISTED_WITH_PHRASES", env, { kind: "all" });
+  return (env.AREA_LISTED_WITH_PHRASES ?? "").trim().toLowerCase() !== "off";
+}
+/** 言い方の文を外した残りの、駅そのものの区切り（純関数） */
+export function listedStationsBesidePhrases(raw: string, phrases: ReadonlyArray<AreaPhraseHit>): string[] {
+  // 行き先の言い方（「梅田、新大阪まで車で10分」の梅田）は住む所でなく行き先＝その直前に区切りだけで並べた駅は足さない（監査 488ffa72）
+  const DEST = "\u0001";
+  const isDest = (h: AreaPhraseHit) => ["ride_minutes", "one_ride", "soft", "transfer1", "between"].includes(h.kind) || /まで|へ/.test(h.phrase);
+  let rest = nf(raw);
+  for (const h of phrases) rest = rest.split(nf(h.phrase)).join(isDest(h) ? `、${DEST}、` : "、");
+  const pieces = rest.split(/[、,，・/／\s()（）]+/).filter(Boolean);
+  const out: string[] = [];
+  for (let i = 0; i < pieces.length; i++) {
+    if (pieces[i] === DEST || pieces[i + 1] === DEST) continue;
+    const w = pieces[i].replace(/^(?:も|と|や|か|又は|または)+|(?:も|と|や|か|など|辺り|あたり)+$/g, "").replace(/駅$/, "").trim();
+    if (!w) continue;
+    const k = stationKeyOf(w);
+    if (k && !out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
+export function readArea(text: string, env?: Record<string, string | undefined>): { parts: CondPart[]; plan: AreaPlan | null; phrases: AreaPhraseHit[]; listed?: string[] } {
   const raw0 = nf(text).trim().replace(/[。．.！!]+$/, "");
   if (!raw0) return { parts: [], plan: null, phrases: [] };
   if (AREA_NONE_RE.test(raw0)) return { parts: [{ item: "area", strength: "unsure", text: raw0, why: "エリアの指定なし＝聞き直す（竹内さんの決め 12/02）" }], plan: null, phrases: [] };
@@ -445,7 +490,8 @@ export function readArea(text: string, env?: Record<string, string | undefined>)
       parts.push({ item: "area", strength: s?.strength ?? "first", text: c, why: s?.why ?? "書いてあるエリア" });
     }
   }
-  return { parts, plan, phrases };
+  const listed = !plan && phrases.length && areaListedWithPhrasesOn(env) ? listedStationsBesidePhrases(raw, phrases) : [];
+  return { parts, plan, phrases, ...(listed.length ? { listed } : {}) };
 }
 
 /** ⑧その他（「風呂トイレ別・和室NG・2階以上」）: 階・設備・NG を節ごとに */
@@ -526,6 +572,7 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
   let areaRaw = "";
   let plan: AreaPlan | null = null;
   let phrases: AreaPhraseHit[] = [];
+  let listed: string[] = [];
   const take = (r: { parts: CondPart[]; unread?: string[] }) => { parts.push(...r.parts); unread.push(...(r.unread ?? [])); };
   if (f) {
     const bare = bareUnitsOn(input.env ?? (typeof process !== "undefined" ? process.env : {}));
@@ -533,7 +580,7 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
     if (f.rent) take(readRent(f.rent, { bareUnits: bare }));
     // 家賃の欄が空（実物 ch010）＝要確認（聞き直す・推測で埋めない）。列に家賃があればそれを使う
     else if (!input.columns?.rent_max) parts.push({ item: "rent", strength: "unsure", text: "（家賃の記入なし）", why: "家賃の記入なし＝要確認" });
-    if (f.area) { areaRaw = f.area; const a = readArea(f.area, input.env); plan = a.plan; phrases = a.phrases; parts.push(...a.parts); }
+    if (f.area) { areaRaw = f.area; const a = readArea(f.area, input.env); plan = a.plan; phrases = a.phrases; listed = a.listed ?? []; parts.push(...a.parts); }
     if (f.other) take(readOther(f.other));
     // 単位の無い築年数「0〜35」「〜10」・徒歩「15」「15以内」（C の読み直し 12/03 夜の実物・CONDITION_TIERS_BARE_UNITS）＝欄の単位（年・分）。幅は上の数
     const bareNum = (t: string, max: number) => { if (!bare) return null; const u = nf(t).trim(); const m = u.match(/^(?:築)?\s*(?:\d{1,2}\s*[〜~～\-]\s*|[〜~～\-]\s*)?(\d{1,2})\s*(?:以内|以下|まで|くらい|ぐらい|程度)?$/); return m && Number(m[1]) > 0 && Number(m[1]) <= max ? Number(m[1]) : null; };
@@ -547,7 +594,7 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
   } else if (c) {
     if (c.floor_plan) take(readFloorPlan(c.floor_plan, { sizePlan: sizePlanOn(input.env ?? (typeof process !== "undefined" ? process.env : {})) }));
     if (c.rent_max) parts.push({ item: "rent", strength: "first", text: `${c.rent_max}円`, why: "登録の家賃の上限", norm: { yenMax: c.rent_max, ...(c.rent_min ? { yenMin: c.rent_min } : {}) } });
-    if (c.desired_area) { areaRaw = c.desired_area; const a = readArea(c.desired_area, input.env); plan = a.plan; phrases = a.phrases; parts.push(...a.parts); }
+    if (c.desired_area) { areaRaw = c.desired_area; const a = readArea(c.desired_area, input.env); plan = a.plan; phrases = a.phrases; listed = a.listed ?? []; parts.push(...a.parts); }
     if (c.preferences) take(readOther(c.preferences));
     if (c.ng_points) for (const p of readOther(c.ng_points).parts) {
       // NG の欄の場所（「西成区」「玉出」）はエリアの NG（実物 cr002）
@@ -598,7 +645,7 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
   for (const r of reference) for (const c of r.conflicts) parts.push({ item: c.startsWith("間取り") ? "floor_plan" : "rent", strength: "unsure", text: c, why: "気に入った物件の画像と希望が食い違う＝要確認（竹内さんの決め 12/02・第一は書き換えない）" });
   return {
     v: 1, parts, tiers,
-    area: areaRaw ? { raw: areaRaw, plan, phrases, stations: [...new Set([...(plan?.stations ?? []).map((x) => x.station), ...phrases.flatMap((h) => h.stations)])], wards: [...new Set([...(plan?.extra?.wards ?? []), ...phrases.flatMap((h) => h.wards)])] } : null,
+    area: areaRaw ? { raw: areaRaw, plan, phrases, stations: [...new Set([...(plan?.stations ?? []).map((x) => x.station), ...phrases.flatMap((h) => h.stations), ...listed])], wards: [...new Set([...(plan?.extra?.wards ?? []), ...phrases.flatMap((h) => h.wards)])] } : null,
     renovated_first: renovatedFirst,
     relax,
     reference,

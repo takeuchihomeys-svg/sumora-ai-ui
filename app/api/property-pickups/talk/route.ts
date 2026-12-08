@@ -43,7 +43,10 @@ export async function GET(req: NextRequest) {
   const [pk, au] = await Promise.all([q, auditsP]);
   if (pk.error) return NextResponse.json({ ok: false, error: pk.error.message }, { status: 500 });
   const rows = (pk.data ?? []) as Array<NacPickupRow & { property_customer_id: string | null; conversation_id: string | null }>;
-  const cards = buildNewArrivalCards(rows, (au.error ? [] : (au.data ?? [])) as NacAudit[]);
+  // 2026-12-08 作業員A: 1人の会話の画面なので、その会話の入れ物でカードを作る（段の表は 300ms で打ち切り・失敗は env だけ）
+  const cid1 = conv ?? rows.find((r) => r.conversation_id)?.conversation_id ?? null;
+  const { withConversationStage } = await import("@/app/lib/staged-conv-server");
+  const cards = await withConversationStage(cid1, () => buildNewArrivalCards(rows, (au.error ? [] : (au.data ?? [])) as NacAudit[]));
   // AIXツールの一覧の鍵（PickupReview の focusKey と同じ: お客様 ID → 無ければ conv:<会話>）
   const focus = pcid ?? rows.find((r) => r.property_customer_id)?.property_customer_id ?? (conv ? `conv:${conv}` : null);
   return NextResponse.json({ ok: true, focus, cards });
@@ -89,8 +92,11 @@ async function buildCounts() {
     }
   }
   const counts: Record<string, number> = {};
+  // 2026-12-08 作業員A（統括役・C の点検の穴）: 会話をまたぐ数なので表を1回だけ読み、会話ごとの入れ物で数える（NEW_ARRIVAL_SENT_ROOM_ONLY の段がその会話で効く）
+  const ss = await import("@/app/lib/switch-stage");
+  const ov = (await ss.loadOverridesSafe()).rows;
   for (const [cid, rs] of byConv) {
-    const n = summarizeNewArrivals(rs, sentBy.get(cid) ?? [], nowMs).count;
+    const n = ss.runWithSwitchStage({ conversationId: cid, overrides: ov, loadedAt: 0, fellBack: false }, () => summarizeNewArrivals(rs, sentBy.get(cid) ?? [], nowMs)).count;
     if (n > 0) counts[cid] = n;
   }
   return { ok: true, counts };

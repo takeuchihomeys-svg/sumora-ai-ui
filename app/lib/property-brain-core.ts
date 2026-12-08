@@ -464,11 +464,12 @@ export async function runConditionBrain(
   // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリアは駅名の列挙で書く（関所の後・元の言い方は other_requests の先頭）
   let roUpdates = ro.updates as Record<string, unknown>;
   {
-    const das = await import("@/app/lib/desired-area-stations");
-    if (typeof roUpdates.desired_area === "string" && das.desiredAreaStationsOn()) {
-      const { storeDesiredAreaStationsFor } = await import("@/app/lib/desired-area-stations-server");
+    // 12/08 夕: 段は会話の入れ物の中で読む（desiredAreaStationsOnFor・外で読むと表の段が効かない）
+    const dass = typeof roUpdates.desired_area === "string" ? await import("@/app/lib/desired-area-stations-server") : null;
+    const areaStage = dass ? await dass.desiredAreaStationsOnFor(supabase, { customerId }) : null;
+    if (dass && areaStage?.on) {
       const { data: areaCur } = await supabase.from("property_customers").select("other_requests").eq("id", customerId).maybeSingle();
-      const ds = await storeDesiredAreaStationsFor(supabase, "condition_brain", roUpdates, (areaCur ?? null) as { other_requests?: unknown } | null);
+      const ds = await dass.storeDesiredAreaStationsFor(supabase, "condition_brain", roUpdates, (areaCur ?? null) as { other_requests?: unknown } | null, { ctx: areaStage.ctx });
       if (ds.changed) { roUpdates = ds.updates; updates = { ...updates, desired_area: ds.to, other_requests: ds.updates.other_requests } as typeof updates; }
     }
   }

@@ -1,5 +1,5 @@
 // app/lib/__tests__/desired-area-stations.test.ts — desired_area を駅の表（station_map）の token の列挙に（作業員D・2026-12-08）
-import { storeDesiredAreaStations, desiredAreaStationsOf, withAreaOriginalNote, AREA_ORIGINAL_NOTE_HEAD } from "../desired-area-stations";
+import { storeDesiredAreaStations, desiredAreaStationsOf, withAreaOriginalNote, AREA_ORIGINAL_NOTE_HEAD, stationAroundStations, stationAroundText } from "../desired-area-stations";
 import { areaTownPendingWords, AREA_TOWN_PENDING_HEAD, townWordStations, AREA_TOWN_STATIONS } from "../area-town-words";
 import { buildStationTokenIndex, stationTokenOf, stationTokenMerges, type StationMapRow } from "../station-token-index";
 let pass = 0, fail = 0;
@@ -100,6 +100,44 @@ t("AREA_TOWN_STATIONS: どの町も2〜5駅・根拠あり", Object.values(AREA_
   const i3 = buildStationTokenIndex(r3);
   t("寄せ: 印の付いた難波・淡路は JR難波・JR淡路 に負けない", stationTokenOf("なんば", i3) === "難波" && stationTokenOf("淡路", i3) === "淡路" && stationTokenOf("JR難波", i3) === "JR難波", [stationTokenOf("なんば", i3), stationTokenOf("淡路", i3)]);
 }
+
+// 「〇〇駅周辺」→その駅と隣の駅（竹内さんの決め 12/08 夕・STATION_AROUND_ADJ 既定 off）
+{
+  const M = "大阪市高速軌道御堂筋線", S = "大阪市高速軌道千日前線", N = "南海電鉄南海本線", K = "近鉄難波・奈良線", J = "関西本線";
+  const aRows: StationMapRow[] = [
+    { token: "本町", confidence: 100, source: "hardcoded", realpro_lines: [M] },
+    { token: "淀屋橋", confidence: 100, source: "hardcoded", realpro_lines: [M] },
+    { token: "心斎橋", confidence: 100, source: "hardcoded", realpro_lines: [M] },
+    { token: "なんば", confidence: 90, source: "drift_fix:1208", realpro_lines: [M, S] },
+    { token: "難波", confidence: 100, source: "hardcoded", realpro_lines: [N] },
+    { token: "大国町", confidence: 100, source: "hardcoded", realpro_lines: [M] },
+    { token: "桜川", confidence: 100, source: "hardcoded", realpro_lines: [S] },
+    { token: "今宮戎", confidence: 100, source: "hardcoded", realpro_lines: [N] },
+    { token: "JR難波", confidence: 100, source: "hardcoded", realpro_lines: [J] },
+    { token: "今宮", confidence: 100, source: "hardcoded", realpro_lines: ["大阪環状線"] },
+    { token: "今里", confidence: 100, source: "hardcoded", realpro_lines: [S] },
+    { token: "布施", confidence: 100, source: "hardcoded", realpro_lines: [K] },
+    { token: "鶴橋", confidence: 100, source: "hardcoded", realpro_lines: [S, K] },
+    { token: "堺市", confidence: 100, source: "hardcoded", realpro_lines: ["阪和線"] },
+  ];
+  const ai = { ...buildStationTokenIndex(aRows), lineOrder: {
+    [M]: ["淀屋橋", "本町", "心斎橋", "なんば", "大国町"], [S]: ["桜川", "なんば", "日本橋", "鶴橋", "今里"], [N]: ["難波", "今宮戎"],
+    [K]: ["大阪難波", "鶴橋", "今里", "布施"], [J]: ["JR難波", "今宮"], ["阪和線"]: ["堺市", "三国ヶ丘"],
+  } };
+  const AON = { DESIRED_AREA_STATIONS_STORE: "on", STATION_AROUND_ADJ: "on" };
+  t("周辺: 本町駅付近 → 本町と御堂筋の前後", JSON.stringify(stationAroundStations("本町駅付近", ai)) === JSON.stringify(["本町", "淀屋橋", "心斎橋"]), stationAroundStations("本町駅付近", ai));
+  { const r = desiredAreaStationsOf("難波周辺", ai, AON); t("周辺: 難波周辺 → 南海と地下鉄の両方の前後（JR難波の隣の今宮は入れない）", !!r && ["なんば", "難波", "心斎橋", "大国町", "桜川", "日本橋", "今宮戎"].every((x) => r.stations.includes(x) || x === "日本橋") && !r.stations.includes("今宮"), r); }
+  { const r = desiredAreaStationsOf("布施周辺", ai, AON); t("周辺: 同じ名前の駅は両方の路線（布施周辺に近鉄の今里＝表の今里）", !!r && r.stations.includes("今里"), r); }
+  { const r = desiredAreaStationsOf("今里駅周辺", ai, AON); t("周辺: 今里駅周辺は地下鉄と近鉄の両方の隣（布施も・dd2dab8f）", !!r && ["今里", "鶴橋", "布施"].every((x) => r.stations.includes(x)), r); }
+  t("周辺: 堺市周辺（市）は駅にしない", stationAroundStations("堺市周辺", ai) === null);
+  t("周辺: 路線の周辺は駅にしない", stationAroundText("御堂筋線付近", ai) === null);
+  t("周辺: 駅に当たらない周辺が1つでもあれば書き換えない", stationAroundText("本町付近、ドゥーエ周辺", ai) === null);
+  t("周辺: 周辺の無い文は触らない", stationAroundText("本町、心斎橋", ai) === null);
+  t("周辺: スイッチ off は今までどおり書き換えない", desiredAreaStationsOf("本町駅付近", ai, ON) === null);
+  { const s1 = storeDesiredAreaStations({ desired_area: "本町駅付近" }, null, ai, AON); const s2 = storeDesiredAreaStations({ desired_area: s1.to ?? "" }, { other_requests: s1.updates.other_requests }, ai, AON);
+    t("周辺: 書いた後もう一度通しても同じ（元の言い方は other_requests）", s1.changed && s1.to === "本町・淀屋橋・心斎橋" && !s2.changed && String(s1.updates.other_requests).includes("本町駅付近"), { s1, s2 }); }
+}
+
 t("スイッチ off は何もしない", !storeDesiredAreaStations({ desired_area: EX }, null, idx, {}).changed);
 t("desired_area が無い updates は何もしない", !storeDesiredAreaStations({ rent_max: 1 }, null, idx, ON).changed);
 

@@ -44,6 +44,14 @@ export function searchModeSchemaField(env?: Env): string {
   return searchModeBrainOn(env) ? `, ${SEARCH_MODE_FIELD}` : "";
 }
 
+/** ②' 呼び出しごとの出力の欄（2026-12-08 作業員C・統括役の決め）: STATIC_BRAIN_SYSTEM はモジュールを読み込む時に1回だけ作る定数＝入れ物の外で読む＝
+ *   表の yuma・pct が効かず欄が足されない（効くのは all と env だけ）。読み込み時に欄が無く、今の番（入れ物の中）で on の時だけ、会話ごとの材料
+ *   （顧客条件の行の後ろ＝system の固定部分とキャッシュの区切りの外）に同じ欄を足す。読み込み時に欄がある時（all）・off の時は空＝プロンプトは1文字も変わらない */
+export function searchModeCallField(staticHasField: boolean, env?: Env): string {
+  if (staticHasField || !searchModeBrainOn(env)) return "";
+  return `\n【出力に足す欄（検索の形）】JSON の最上位に次の欄も足す: ${SEARCH_MODE_FIELD}`;
+}
+
 /** ブレインの JSON から欄を取り出す（off・無い時は undefined＝meta に何も足さない） */
 export function searchModeRawOf(parsed: unknown, env?: Env): unknown {
   if (!searchModeBrainOn(env)) return undefined;

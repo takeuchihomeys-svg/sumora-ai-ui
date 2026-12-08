@@ -195,3 +195,19 @@
   🌟の並べ方（StarSituation.like・合い方に上限10点）と judgeProperty（opts.sentLike → SENT_LIKE_HIGH +6／_LOW +3・加点だけ）に入る。
   当て直し `scripts/audit-star-sent-like.ts --fill`: 60日 211回（像のある回 82）で🌟の並べ方の1位 37→38%・後だけ当たり3／前だけ当たり1、竹内さんの番 43→44%（前だけ 0）・従業員は変わらない。30日は後だけ1／前だけ0。
   悪化が1回あるので既定 off のまま（竹内さんの番では悪化0）
+
+### 2026-12-08 夜 作業員D: エリアの第一／第二（AREA_SECOND_TIER 既定 off・竹内さんの決め 12/08 夕・案B）
+- 決まり: お客様が順を書いた時はその通り（第二希望・なければ・〜も検討可／でも可・〜でなくても可〈代わりが無ければ前後1駅〉）／駅だけで書いた人は同じ路線の前後1駅（stationAroundStations と同じ部品・同じ名前の駅は両方の路線）／第二から第一を外す／区・市・沿線・区間（〜）・車や電車の行き先・「どこでも」は作らない。「優先」「できれば」「尚良い」は残りがもう第一＝足す物なし
+- 形: `app/lib/area-second-tier.ts`。condition_tiers.tiers[].area＝{stations, wards, added, from(first|order|adjacent), why, sites}。第一の段は今の area のまま。エリアだけの第二の段は stations＝added、間取り等も替えた第二の段は stations＝第一∪added
+- 付ける所: API の出口だけ（property-customers ?id= は保存した段を重ねた後・search-params）。ブレイン・カルテ・保存した段は変わらない。sites は `condition-tiers-sites.sitesForAreas`
+- 監査 `scripts/audit-area-second-tier-1208.ts`: 403件で第一が変わらない 403・第二あり 114（前後1駅 111・順 3）・順を書いた会話 6件の発言も当てた。目で読んで直した所: 車で/〜/線は作らない・「阪急 神崎川」の阪急は前置き・堺市（駅と書かない）は作らない・蒲生4丁目＝蒲生四丁目・「でも」だけの節は順にしない・「天王寺じゃなくても御堂筋線」の天王寺は外す
+- 注意: 拡張が tiers[].area を読むまで off（今の拡張は rank 2 の間取り・広さだけ差し替える＝エリアだけの第二の段は同じ条件で探し直してしまう）
+
+### 2026-12-08 夕 作業員D: 段を会話の入れ物の中で読む・「〇〇駅周辺」→隣の駅（STATION_AROUND_ADJ 既定 off）
+- 竹内さんの決め（12/08 夕）: ①町→近くの駅の表 OK ②「〇〇駅周辺」は隣の駅まで広げてよい ③市の名前・「大阪市内」は所在地（大阪市内＝全区・会話で駅が分かる時は駅）
+- 入れ物（ALS）: desired_area を書く口は全部入れ物の外だった（外で stagedOnGlobal を読むと会話 id も rollout_overrides も無い＝env の =on だけ・yuma/pct/all の表の段が効かない）。
+  `storeDesiredAreaStationsFor` が自分で入れ物を作る（会話 id: 今の入れ物 → opts.conversationId → お客様の id（current.id・updates.id）に紐付いた会話）。画面の保存・条件ブレインは `desiredAreaStationsOnFor`。
+  bg-async・同期・2つ目の探し物は会話 id を渡す。**line-webhook-text の p4・format_casual は current に id が無い→ all だけ届く（yuma で確かめるには A/C が `{ conversationId: convId }` を渡す）**
+- 周辺: `stationAroundStations`（駅＋周辺／付近／あたり／辺り／近辺／近く／界隈・方面や沿いは入れない）→その駅と line_stations の前後1駅。
+  路線ごとに「その token の realpro_lines にその路線がある」時だけ（JR難波の隣の今宮・近鉄の今里＝表の今里は地下鉄 を入れない）。1つの駅に読めない隣（河内永和）は入れない。「堺市周辺」等の市・区（駅と書いていない）と路線は駅にしない。
+  監査 `scripts/audit-station-around-1208.ts`: 403件・周辺の区切り 68行・変わる 23行（目で読んで誤り0）・黙って落ちる0・二度処理0

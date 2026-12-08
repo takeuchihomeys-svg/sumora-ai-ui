@@ -261,6 +261,9 @@ export async function POST(req: NextRequest) {
     if (!conversation_id || !aix_type) {
       return NextResponse.json({ ok: false, error: "conversation_id and aix_type required" }, { status: 400 });
     }
+    // 2026-12-08 作業員A（統括役・C の点検の穴）: この要求の後の流れ（応答の後の処理も含む）を会話の入れ物に入れる＝CHECK_NAME_FILL・
+    //   LEDGER_APPLY_FORM_LABEL 等の段（yuma・pct・all の表）がこの会話で効く。表の読みは 300ms で打ち切り・失敗は env だけ（今と同じ）
+    try { const ss = await import("@/app/lib/switch-stage"); ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversation_id)); } catch { /* env だけ */ }
     // 2026-10-13 当たり率の直し（区切り3・記録）: 画面の物件名がどれも送った本文に出ず、本文に物件名がある時は本文の名前を正にする
     //   （未桜 10/9・dd34f5b0 9/27 の型）。戻す: AIX_NAMES_FROM_TEXT=off
     const reconciled = Array.isArray(propertyNamesFromScreen) && propertyNamesFromScreen.length > 0

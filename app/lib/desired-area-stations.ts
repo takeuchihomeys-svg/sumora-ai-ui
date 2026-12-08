@@ -93,6 +93,66 @@ export function lineSectionStations(raw: string, idx: StationTokenIndex): string
   return null;
 }
 
+/** 竹内さんの決め（12/08 夕）: 「〇〇駅周辺」は隣の駅まで広げてよい。既定 off */
+export const stationAroundAdjOn = (env?: Env) => stagedOnGlobal("STATION_AROUND_ADJ", env);
+/** 「〇〇駅周辺」の区切り（駅の語＋まわりの言葉だけ・「方面」「沿い」「圏内」は広さが決まらないので入れない） */
+const STATION_AROUND_RE = /^(.+?)駅?(周辺|付近|辺り|あたり|近辺|近く|界隈)$/;
+/**
+ * 駅＋周辺 → その駅と、路線の並び（line_stations＝idx.lineOrder）で前後1駅（どの路線でも）。純関数。
+ *   並びの照らしは normStation の鍵（会社の前置き・難波／なんば を同じに見る）。隣の駅は表の確かな token に当たる物だけ。
+ *   駅に当たらない「〇〇周辺」（町・地名・路線）が1つでもあれば null（書き換えない＝今までどおり）。並びに無い駅も null（狭めない）
+ */
+export function stationAroundStations(word: string, idx: StationTokenIndex): string[] | null {
+  const m = word.trim().match(STATION_AROUND_RE);
+  if (!m || !idx.lineOrder) return null;
+  const base = m[1].trim();
+  // 路線は駅でない・「堺市周辺」「和泉市周辺」は市（駅と書いた「高槻市駅周辺」だけ駅）。「本町」「南森町」の町は駅の表で決める
+  if (!base || /線$/.test(base) || (/(区|市)$/.test(base) && !/駅(周辺|付近|辺り|あたり|近辺|近く|界隈)$/.test(word.trim()))) return null;
+  if (AMBIGUOUS_STATION_WORDS.has(base) || AMBIGUOUS_BARE_WORDS.has(base)) return null;
+  if (/^(阪神|阪急|京阪|近鉄|南海|大阪メトロ|メトロ|地下鉄)/.test(base) && !idx.exact.has(base)) return null;
+  const tok = stationTokenOf(base, idx);
+  if (!tok) return null;
+  const key = (x: string) => normStation(x) || x, k = key(tok);
+  const out: string[] = [tok], keys = new Set([k]);
+  // 監査（12/08 夕）: 鍵で照らすと JR難波・大阪難波 も難波と同じに見え、別の駅の隣（今宮）が入る。同じ名前の別の駅（近鉄の今里＝表の今里は地下鉄）もある。
+  //   路線ごとに「その token の表の路線（realpro_lines）にその路線がある」時だけ、その路線の前後を見る（隣の駅もその路線を持つ token だけ）
+  const lineSet = (t: string) => new Set(idx.linesOf?.get(t) ?? []);
+  const bases = [tok, ...(STATION_TOGETHER[tok] ?? []).filter((x) => x !== tok && idx.exact.has(x))];
+  let onLine = false;
+  for (const [line, order] of Object.entries(idx.lineOrder)) {
+    // 12/08 夕（統括役・dd2dab8f）: 同じ名前の駅（地下鉄の今里と近鉄の今里）は、並びに同じ名前がある路線も見る（竹内さんの決め「同名駅は沿線ごとにすべて」KB 385fe891・
+    //   area-phrases-more の AREA_SPLIT_NAME_BOTH と同じ向き）。JR難波・大阪難波 のように名前の違う駅は今までどおり入れない
+    if (!bases.some((b) => lineSet(b).has(line) || order.includes(b))) continue;
+    const i = order.findIndex((x) => key(x) === k);
+    if (i < 0) continue;
+    onLine = true;
+    for (const j of [i - 1, i + 1]) {
+      if (!order[j]) continue;
+      const t = stationTokenOf(order[j], idx);
+      // 同じ駅の別の名前は1つだけ。隣の token の表の路線にこの路線が無い（同じ名前の別の駅）・1つの駅として読めない名前（河内永和＝「河内」の地域に読まれる）は入れない
+      if (!t || keys.has(key(t)) || !(lineSet(t).has(line) || order[j] === t)) continue;
+      const w = parseAreaWant(t, null);
+      if (w.stations.length !== 1 || w.lines.length || w.places.length || w.regions.length || w.unread.length || w.wards.length) continue;
+      keys.add(key(t)); uniqPush(out, t);
+    }
+  }
+  return onLine && out.length > 1 ? out : null;
+}
+/** 言い方の中の「〇〇駅周辺」の区切りを駅と隣の駅の列挙に（周辺の区切りが無い・1つでも読めない時は null） */
+export function stationAroundText(raw: string, idx: StationTokenIndex): string | null {
+  const parts = String(raw ?? "").split(/[・、,，\/／\s()（）]+/).map((p) => p.trim()).filter(Boolean);
+  let hit = false;
+  const out: string[] = [];
+  for (const p of parts) {
+    if (!STATION_AROUND_RE.test(p)) { out.push(p); continue; }
+    const st = stationAroundStations(p, idx);
+    if (!st) return null;
+    hit = true;
+    out.push(...st);
+  }
+  return hit ? out.join("、") : null;
+}
+
 /** 言い方・駅の列挙 → token の列挙（当たらない・表が無い時は null） */
 export function desiredAreaStationsOf(desiredArea: string | null | undefined, idx: StationTokenIndex | null | undefined, env?: Env): AreaStations | null {
   const raw = String(desiredArea ?? "").trim();
@@ -111,6 +171,10 @@ export function desiredAreaStationsOf(desiredArea: string | null | undefined, id
     //   区が混ざる・読めない区切りがある時は下の確かめで null（書き換えない＝今までどおり要確認の1行）
     const town = areaTownStationsOn(env) ? replaceTownWordsWithStations(raw) : null;
     if (town) return desiredAreaStationsOf(town.text, idx, { ...(env ?? process.env), AREA_TOWN_STATIONS: "off" });
+    // 竹内さんの決め（12/08 夕）: 「〇〇駅周辺」は隣の駅まで広げてよい（line_stations の前後1駅・STATION_AROUND_ADJ 既定 off）。
+    //   広げた後は同じ具体の駅の読み（区切りごとの確かめ・区の混ざり・二度処理）に通す
+    const around = stationAroundAdjOn(env) ? stationAroundText(raw, idx) : null;
+    if (around) return desiredAreaStationsOf(around, idx, { ...(env ?? process.env), AREA_TOWN_STATIONS: "off", STATION_AROUND_ADJ: "off" });
     // 竹内さん（12/08）: 「〇〇周辺／付近／あたり／近く」はまわりの駅で探す（どの駅を入れるかは元の言い方の一覧から決める・推測で広げない）。
     //   具体の駅に寄せると「なんば周辺」が「なんば」1駅に狭まるので、決まるまで書き換えない
     if (/(周辺|付近|辺り|あたり|近辺|近く|界隈|エリア|方面|沿い|沿線|圏内|以内)/.test(raw)) return null;

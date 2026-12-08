@@ -103,10 +103,31 @@ async function fetchRolloutOverrides(nowMs: number): Promise<RolloutOverride[]> 
     const { createClient } = await import("@supabase/supabase-js");
     const { data, error } = await createClient(url, key, { auth: { persistSession: false } }).from("rollout_overrides").select("switch_name, stage, reason, updated_at");
     if (error) console.warn("[rollout] rollout_overrides を読めない:", error.message);
-    cache = { at: nowMs, rows: error ? cache?.rows ?? [] : ((data ?? []) as RolloutOverride[]) };
-  } catch { cache = { at: nowMs, rows: cache?.rows ?? [] }; }
+    if (error) return readFailed(nowMs);
+    cache = { at: nowMs, rows: (data ?? []) as RolloutOverride[] };
+  } catch { return readFailed(nowMs); }
   return cache.rows;
 }
+/**
+ * 2026-12-08 作業員C（統括役・A の見つけ「本番の warn に rollout_overrides を読めない: TypeError: fetch failed」）:
+ *   読めない時（error の返り・例外）は前に読めた行をそのまま使う（今まで通り＝温まった実体は前の表で読めている）。
+ *   冷えた実体（前の行が無い）は空の表を1分覚えていたのを、COLD_RETRY_MS（5秒）で読み直す形に変える（空の1分の間は段が env だけに倒れていた）。
+ *   数を [switch-stage:no-ctx] read-error error=N cold_error=M に出す（本番だけ・1分に1回まで）
+ */
+export const COLD_RETRY_MS = 5_000;
+const readErr = { error: 0, cold_error: 0 };
+let readErrLoggedAt = 0;
+function readFailed(nowMs: number): RolloutOverride[] {
+  if (!cache?.rows.length) { readErr.cold_error++; cache = { at: nowMs - 60_000 + COLD_RETRY_MS, rows: [] }; }
+  else { readErr.error++; cache = { at: nowMs, rows: cache!.rows }; }
+  if (process.env.VERCEL && Date.now() - readErrLoggedAt >= 60_000) {
+    readErrLoggedAt = Date.now();
+    try { console.warn(`[switch-stage:no-ctx] read-error error=${readErr.error} cold_error=${readErr.cold_error}`); } catch { /* 記録だけ */ }
+  }
+  return cache!.rows;
+}
+/** 試験・点検用: 表の読みの失敗の回数（error＝前の行で読めた・cold_error＝前の行が無く空） */
+export function rolloutReadErrorCounts(): { error: number; cold_error: number } { return { ...readErr }; }
 export async function stageOnNow(name: string, conversationId: string | null | undefined, defaultStage: Stage = { kind: "off" }): Promise<boolean> {
   return stageOn(name, conversationId, process.env, await loadRolloutOverrides(), defaultStage);
 }
