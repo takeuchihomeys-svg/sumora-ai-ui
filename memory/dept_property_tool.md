@@ -49,6 +49,11 @@
   - ブレインのエリアの1行（`app/lib/area-plan-line.ts`・AREA_PLAN_LINE・段・既定 off・印 area_plan_line・持ち主の表 作業員D）。
   - GET ?id= の area_plan（`app/lib/area-plan-sites.ts`・AREA_PLAN_SITES_API・段・既定 off）。駅ごとの realpro_lines・itandi_lines・reins_line を station_map のまま返す。
   - Cursor への頼みは memory/cursor_request_1208_area_plan.md。
+- 読めなかった駅の台帳（#994・12/08 午後）: `scripts/station-map-unread-candidates-1208.ts`（読むだけ・`--plan=` で案）。
+  - 候補 66語のうち、駅として確かめられたのは、コードの駅→路線の表（seed-maps・拡張と同じ）にあるのに DB の行の路線が空の駅だけ。元は seed-maps を回し直していない事（deepseek_nearby・unknown の 80 の行が残っている）。
+  - 案は 23駅（scripts/data/station-map-unread-1208.plan.json・.sql・前の値つき・まだ当てていない）。見送り: 高槻市（市と同じ字）・神戸三宮（「三宮」が JR 三ノ宮を落とす）・能勢電平野・妙見線平野（別名）。
+  - seed-maps は回さない: 全部を上書きし、12/08 の印・確かさの直しを戻すうえ、コードの表の 難波（南海本線だけ）・桜井・橋本（同じ名前の別の駅）・岸里玉出 等で DB と違う 39駅がある。
+  - 残りの語は市・区（神戸・名古屋）・町名・物件名・東京の駅などで、駅の表に足す物ではない。
 - 1人の書き戻しは `scripts/desired-area-stations-backfill.ts --dry|--write`（f216afb9 だけ・本番に出た後に統括役が回す）。
 - 試験は `app/lib/__tests__/desired-area-stations.test.ts`（作り物の駅の表で22項目）。
 - 残り:
