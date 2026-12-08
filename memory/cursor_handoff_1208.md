@@ -1,0 +1,101 @@
+# Cursor への引き継ぎ（12/08 物件検索・まとめて1回）
+
+> 竹内さんへ: 下の「ここから」〜「ここまで」をそのまま Cursor に貼ってください。サーバー側は全部 main に入っています。
+> 元の細かい文書: memory/cursor_request_1208_area_plan.md・memory/cursor_station_match_1208.md・memory/brief_condition_tiers_store_for_cursor.md・memory/brief_search_mode_for_cursor.md
+
+---ここから---
+
+Chrome 拡張（chrome-extension/）の物件検索を、サーバーが決めた「エリア（駅）」「第一／第二希望」「検索の形」のまま使うように直してください。サーバー（app/ 以下）は触らないでください。下の A〜F を、上から順に入れてください。
+
+## 0. サーバー側の今のスイッチ（12/08 夜）
+| スイッチ | 段 | 拡張に届く物 |
+|---|---|---|
+| DESIRED_AREA_STATIONS_STORE | all | `desired_area` が駅の表（station_map）の token を「・」でつないだ列挙になる |
+| AREA_PLAN_SITES_API | all | `GET /api/property-customers?id=` に `area_plan`（駅ごとの各サイトの路線） |
+| AREA_TOWN_STATIONS・STATION_AROUND_ADJ | all | 町の語（堀江 等）と「〇〇駅周辺」は、サーバーが近くの駅・隣の駅に直して `desired_area` に入れる |
+| CONDITION_TIERS_STORE | all | `condition_tiers`（第一・第二希望の段）を保存して `?id=` で返す |
+| SEARCH_MODE_BRAIN | pct:10 | `?id=` に `search_mode`（所在地／駅／段分け） |
+| AREA_SECOND_TIER | off | `tiers[].area`（第二のエリア）。**拡張の B が入ったら上げる** |
+| RENT_SECOND_TIER | off | 第二の段の `rent_max` が第二の家賃になる。**拡張の C が入ったら上げる** |
+
+欄が無い時は、今まで通りの動きのままにしてください（どの欄も、無ければ何もしない）。
+
+## A. エリアはサーバーが書いた駅の名前と各サイトの路線のまま使う
+- `area_plan` の形:
+```json
+"area_plan": {
+  "mode": "station",
+  "stations": [{ "station": "梅田", "realpro_lines": ["大阪市高速軌道御堂筋線"], "itandi_lines": ["高速電気軌道第1号線(大阪メトロ御堂筋線)"], "reins_line": "..." }],
+  "realpro_lines": ["..."], "itandi_lines": ["..."], "reins_lines": ["..."],
+  "missing": { "itandi": [], "reins": ["高安山"] }
+}
+```
+- `area_plan` がある時は、駅の検索にその駅名と路線をそのまま使う（言い方を読み直さない・駅名を寄せ直さない・`isKnownStation` で絞らない）。リアプロは `stations[].station` と `realpro_lines`、ITANDI は `itandi_lines` を使う。`missing` の駅だけ今まで通り拡張で直す。
+- resolution-core の `_stationLines` もサーバーの `itandi_lines` を静的表より先に使う（今は realpro_lines しか読まず、一括と popup で名前が変わる）。
+- 元の言い方は `other_requests` の「エリアの元の言い方: …」の行、読めなかった駅は「読めなかった駅: …」の行にある。
+- 竹内さんの決め:
+  - 検索は所在地か駅のどちらか一方。市の名前（八尾市 等）と「大阪市内」は所在地（「大阪市内」は大阪市の全区）。
+  - 「難波」は、サーバーが「なんば・難波」の両方を書く。そのまま押し、拡張の言い換え（`"難波": ["なんば","難波","桜川"]`）を重ねない。
+  - 桜井＝箕面（阪急箕面線）、橋本＝和歌山（南海高野線）。STATION_LINE_MAP の `"桜井": [..., "近鉄大阪線"]`・`"橋本": [..., "京阪電気鉄道京阪線"]` は別の駅が混ざっているので外す。
+  - 塚口は、線の指定が無ければ阪急・JR の両方。会話で線が分かる時はその線だけ。
+  - REINS はしばらく使わない（REINS の直しは後回しでよい）。
+- 名前の表の誤り:
+  - 「鴨野」は実在しない（正しくは鴫野）。popup-maps.js と resolution-core.js の STATION_LINE_MAP から外し、osaka-transit.js を作り直す。
+  - `"香櫨園":["香花園"]` も誤字への置き換え。リアプロの画面の表記を確かめて直す。
+  - popup-maps.js の LINE_STATION_ORDER の御堂筋線は「江坂・東三国・新大阪・西中島南方・中津」の順に直す。
+  - 同じ表に京阪交野線を足す: `"京阪電気鉄道交野線": ["枚方市","宮之阪","星ヶ丘","村野","郡津","交野市","河内森","私市"]`。
+  - 直したら `npx tsx scripts/build-osaka-transit-data.ts` で写しを作り直し、tests/chrome-extension/notation-copies-sync.test.js が通ることを確かめる。
+
+## B. エリアの第一／第二（AREA_SECOND_TIER・拡張が入ったらサーバーを上げる）
+- `condition_tiers.tiers[]` の各段に `area` が付く:
+```json
+"area": { "stations": ["..."], "wards": ["..."], "added": { "stations": ["..."], "wards": [] }, "from": "first" | "order" | "adjacent", "why": "…", "sites": { … } }
+```
+- 第一の段は今のエリアのまま（`from: "first"`）。第二の段は「お客様が書いた順」（`order`）か「駅で書いた人の同じ路線の前後1駅（第一の駅は外す）」（`adjacent`）。区・市・沿線で書いた人と「どこでも」の人には第二は無い。
+- エリアだけ替えた第二の段は `stations`＝第二の分だけ（第一はもう探した）。間取り等も替えた段は第一∪第二。
+- 頼み: 件数が `retry.minResults`（既定5）未満で `apply(customer, 2)` する時、段に `area` があればその駅・区（サイトごとは `sites`）で探し直す。`area` が無ければ今まで通りエリアは触らない。
+
+## C. 第二希望で探し直す時は家賃の上限も替える（RENT_SECOND_TIER・拡張が入ったらサーバーを上げる）
+- 今の condition-tiers-ext.js の `apply(customer, rank)` は間取り・広さだけを替える。**その段の `rent_max` が数の時は、検索に使う家賃の上限をその値に替える**。null なら触らない。
+- サーバーを上げた後の値（竹内さんの決め 12/08 20時）:
+  - 家賃を2つの額で書いた人＝第一が理想の額、第二が上限の額。
+  - 1つだけの人＝第二＝第一＋1万。
+  - 家賃が必須の人と、家賃の記入が無い人には作らない。
+  - 家賃を替えた段は `changed` に `"rent"` が入る。エリアも替えた時は1つの段にまとまる（`changed: ["rent","area"]`）。
+- 広げて検索（+5千・10万超は +1万）は、今まで通り各段の `rent_max` に対して行う。
+
+## D. 検索の形（search_mode）
+```json
+"search_mode": { "mode": "location" | "station" | "tiered", "place": "location" | "station" | null, "certainty": "high" | "low", "needs_check": true | false, "basis": [...], "decided_by": "brain", "at": "...", "conv": "abcdef12" }
+```
+- `needs_check=false` の時だけ、`place`（tiered 以外は mode と同じ）で所在地／駅の切り替えを選び、今の `area_mode` より先に見る。`mode=tiered` は rank 1 → rank 2 の順。
+- `needs_check=true` か、欄が無い時は今まで通り `area_mode`。
+
+## E. 画面で駅を押す所の誤爆を止める（作業員A の調べ・search_audits 60日）
+1. ITANDI（itandi-page-script.js `tryClickStation` 689・701）:
+   - 「8字以内・含む・1字差」でも押すので、天満→天満橋、梅田→東梅田 等に当たる。stationKeyIt で読み替えた完全一致だけにする。
+   - 探す範囲は駅の小窓の中に限る。
+   - 別の駅へ飛ぶ別名（天王寺→大阪阿部野橋、大阪難波→難波・なんば）を外す。
+   - JR の一括押し（820-827）をやめる。
+   - `_selectedSt`（835）で、先の路線で押したら次を試さないのをやめる。
+   - 案内モードの keyHit（itandi-guide-plan.js 347）も同じように直す。
+2. リアプロ（page-script.js `selectStationsByName` 884-893）:
+   - 両向きの前方一致をページ全体に当てているので、天満→天満橋、大阪→大阪上本町 等に当たる。
+   - realpro-guide-plan.js の stationKey（200-218）で読み替えた完全一致にし、探す範囲を駅の小窓の station_id[] だけにする。
+   - 前の人の選択を消す所（1985-1998）と押せたかの確かめ（2006-2025）も同じに直す。
+   - 「9丁目／九丁目」「ヶ／ケ」は読み替えで吸収する。
+
+## F. 記録（search_audits）
+- 全部の回で、頼んだ名前と押した label を対にして残す: `{asked, clicked_label, how: "exact"|"alias"|"prefix"}`。押せなかった名前は、どの段でも `stations_missing` に残す。
+  - 今は押した名前がほぼ入っていない（リアプロ 331回中28回、ITANDI 93回中2回）。
+  - 黙って落ちた例: 1696（本庄西）、1704（難波）。
+- 段で探し直した時は、`intended` に `tier: 2` と、使った `rent_max`・`area` を残す。
+- 使った検索の形（所在地／駅）と `search_mode.mode`・`needs_check` を残す（サーバーで毎朝の一致率を数えるため）。
+
+## 確かめ方
+- YUMA のお客様で `GET /api/property-customers?id=<YUMA の id>` を開き、`area_plan`・`condition_tiers`・（あれば）`search_mode` を見て、その駅・段で検索されること。
+- 欄の無いお客様（区だけ 等）の検索が今と変わらないこと。
+- 件数が5未満のお客様で第二の段に進み、search_audits の tier2 の行の家賃の上限・エリアが第二の値になっていること（B・C はサーバーのスイッチを上げた後）。
+- 拡張の試験（tests/chrome-extension/）が今より赤くならないこと。
+
+---ここまで---
