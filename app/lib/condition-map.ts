@@ -16,7 +16,7 @@ import type { CondItem } from "./condition-tiers";
 /** 欄（土台）。name が正本の名前。item は condition-tiers の読みの項目（ある物だけ）。columns は property_customers の列 */
 export type ConditionFieldName =
   | "area_station" | "area_town" | "rent" | "floor_plan" | "floor_area" | "floor_level" | "building_age" | "walk"
-  | "equipment" | "move_in" | "initial_cost" | "commute" | "preference" | "ng" | "tier";
+  | "equipment" | "move_in" | "initial_cost" | "commute" | "preference" | "ng" | "tier" | "search_mode";
 export type ConditionField = { name: ConditionFieldName; ja: string; item: CondItem | null; columns: string[]; owner: string; shape: string };
 export const CONDITION_FIELDS: readonly ConditionField[] = [
   { name: "area_station", ja: "エリア（駅）", item: "area", columns: ["desired_area"], owner: "作業員D", shape: "駅名の並び（station_map の token・サイトごとの表記は condition-tiers-sites）" },
@@ -34,6 +34,8 @@ export const CONDITION_FIELDS: readonly ConditionField[] = [
   { name: "preference", ja: "こだわり", item: null, columns: ["preferences"], owner: "作業員L", shape: "お客様の言葉の節（設備に入らない物）" },
   { name: "ng", ja: "NG", item: null, columns: ["ng_points"], owner: "作業員L", shape: "芯のある節だけ（NG_POINTS_GROUNDED）" },
   { name: "tier", ja: "第一・第二の別", item: null, columns: ["condition_tiers"], owner: "作業員L", shape: "condition_tiers.tiers[].rank と changed（condition-tiers-store）" },
+  // 竹内さん 12/08: 所在地で探すお客さんか・駅で探すお客さんか・第一希望→第二希望と分けて探すお客さんかを、条件と LINE から判断（ブレイン筆頭）
+  { name: "search_mode", ja: "検索の形（所在地／駅／段分け）", item: null, columns: ["condition_tiers"], owner: "作業員L", shape: "location | station | tiered（＋place）・根拠（会話の引用・欄・id8）・確かさ・要確認（search-mode.ts の材料・決めるのはブレインの統括）" },
 ];
 
 /** 段（細分化の6段）。順に値が流れる。site を持つ段は拡張の検索のサイトごと */
