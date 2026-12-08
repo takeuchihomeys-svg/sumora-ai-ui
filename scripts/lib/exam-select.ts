@@ -27,6 +27,8 @@ export function selectMinimal(o: {
   learned?: (id: string) => "none" | "hit" | "unknown";
   /** 2026-12-09 作業員L2（#683・EXAM_SELECT_BY_MARK）: 前の on の回のどの行でもスイッチの印が0（exam-learned-reach.markZeroOf）。off で安定して合格の問題だけ落とす */
   markZero?: (id: string) => boolean;
+  /** 印0で落とす時に要る off の回の数（全部合格・既定 2）。EXAM_SELECT_BY_MARK_MIN_OFF */
+  markZeroMinOff?: number;
 }): Selection {
   const ids = [...new Set(o.ids)];
   const cost = (n: number) => Math.round(n * 2 * UNIT_USD[o.stage] * 100) / 100;
@@ -42,7 +44,7 @@ export function selectMinimal(o: {
       if (v === "none") { drop.push({ id, why: "前の on の回で入力が off と同じ（効かない）" }); continue; }
       // 印0でも off で揺れ・外れ・答えが無い問題は残す（14日のなぞりで、印0の問題の確かな悪化 11件は揺れの常連だった）
       const b = o.off.get(id);
-      if (o.markZero?.(id) && b && b.n >= 2 && b.pass === b.n) { drop.push({ id, why: "前の on の回で印が0（材料が届かない）・off で合格" }); continue; }
+      if (o.markZero?.(id) && b && b.n >= Math.max(1, o.markZeroMinOff ?? 2) && b.pass === b.n) { drop.push({ id, why: "前の on の回で印が0（材料が届かない）・off で合格" }); continue; }
       keep.push({ id, why: v === "hit" ? "前の on の回で効いた" : "効くか分からない（覚えが無い）" });
     }
     if (!keep.length) return { keep: [], drop, dropCounts: drop.reduce<Record<string, number>>((m, d) => { m[d.why] = (m[d.why] ?? 0) + 1; return m; }, {}), usdAll: cost(ids.length), usdKeep: 0, narrowed: true, reason: `覚えた表: 全部の問題で効かない（${unknown.join(",")}）＝積まない` };

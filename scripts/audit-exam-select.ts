@@ -73,7 +73,7 @@ for (const f of existsSync(join(Q, "done")) ? readdirSync(join(Q, "done")) : [])
   const resultsDir = join(j.cwd ?? ".", "scripts", "brain-exam", "results");
   const prior = readPriorLedger(resultsDir, new Set(ids), { nowMs: t });
   const off = offAt(t);
-  const sel = selectMinimal({ ids, onSwitches: onSw, prior, off, table: rowOf ? tableOf(onSw, rowOf) : SWITCH_REACH, stage: j.stage === "draft" ? "draft" : "brain", ...(rowOf ? { learned: learnedForSelect(onSw, rowOf) } : LEARN ? { learned: learnedAt(onSw, t) } : {}), ...(BY_MARK ? { markZero: markZeroAt(onSw, t) } : {}) });
+  const sel = selectMinimal({ ids, onSwitches: onSw, prior, off, table: rowOf ? tableOf(onSw, rowOf) : SWITCH_REACH, stage: j.stage === "draft" ? "draft" : "brain", ...(rowOf ? { learned: learnedForSelect(onSw, rowOf) } : LEARN ? { learned: learnedAt(onSw, t) } : {}), ...(BY_MARK ? { markZero: markZeroAt(onSw, t), markZeroMinOff: Number(arg("mark-min-off") || 2) } : {}) });
   // 全部回した時の結論
   const worse = Array.isArray(res.worseSure) ? res.worseSure.map((x) => x.id) : [];
   const onRows = existsSync(join(resultsDir, `${j.label}.jsonl`)) ? readFileSync(join(resultsDir, `${j.label}.jsonl`), "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l) as { id: string; error?: unknown; score?: { pass?: boolean } }; } catch { return null; } }).filter((x): x is { id: string; error?: unknown; score?: { pass?: boolean } } => !!x) : null;

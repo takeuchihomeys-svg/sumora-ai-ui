@@ -49,4 +49,6 @@ export function markZeroForSelect(onSwitches: readonly string[], o: { file?: Lea
   return markZeroOf(file, onSwitches);
 }
 /** EXAM_SELECT_BY_MARK（既定 off・on で印0の問題を選ばない側に＝実際に外すのは EXAM_SELECT_MINIMAL=on の時だけ） */
+/** 印0で落とす時に要る off の全部合格の回の数（既定 2・EXAM_SELECT_BY_MARK_MIN_OFF=1 でゆるめる） */
+export const selectByMarkMinOff = (env: Record<string, string | undefined> = process.env) => { const n = Number(env.EXAM_SELECT_BY_MARK_MIN_OFF ?? 2); return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 2; };
 export const selectByMarkOn = (env: Record<string, string | undefined> = process.env) => (env.EXAM_SELECT_BY_MARK ?? "off").trim().toLowerCase() === "on";

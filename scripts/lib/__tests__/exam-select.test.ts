@@ -54,6 +54,10 @@ t("覚えた表: 効かなかった問題だけ落とす", sl.narrowed && sl.dro
   t("印0・off で安定して合格（m2）だけ落とす・揺れ（m3）と off の答えが無い（m4）と印あり（m1）は残す", sel.drop.map((d) => d.id).join() === "m2" && sel.drop[0].why === "前の on の回で印が0（材料が届かない）・off で合格" && sel.keep.length === 3, sel);
   const noMark = selectMinimal({ ids: ["m1", "m2", "m3", "m4"], onSwitches: ["NEW_SW"], prior: new Map(), off: offM, table: {}, stage: "brain", learned: () => "hit" });
   t("markZero を渡さない（EXAM_SELECT_BY_MARK=off）は今まで通り落とさない", !noMark.narrowed && noMark.keep.length === 4);
+  const off1 = new Map([["m2", { pass: 1, n: 1 }], ["m3", { pass: 0, n: 1 }]]);
+  const s2 = selectMinimal({ ids: ["m2", "m3"], onSwitches: ["NEW_SW"], prior: new Map(), off: off1, table: {}, stage: "brain", learned: () => "hit", markZero: markZeroOf(file, ["NEW_SW"]) });
+  const s1 = selectMinimal({ ids: ["m2", "m3"], onSwitches: ["NEW_SW"], prior: new Map(), off: off1, table: {}, stage: "brain", learned: () => "hit", markZero: markZeroOf(file, ["NEW_SW"]), markZeroMinOff: 1 });
+  t("off の線: 既定2回では off 1回の合格は落とさない・1にゆるめると落とす（外れの m3 は残す）", !s2.narrowed && s1.drop.map((d) => d.id).join() === "m2" && s1.keep.map((k) => k.id).join() === "m3");
 }
 console.log(`\n${passed} OK / ${failed} NG`);
 process.exit(failed ? 1 : 0);
