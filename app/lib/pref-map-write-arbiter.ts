@@ -2,8 +2,8 @@
 //
 // 竹内さんの決定 12/09（設計知見 f77f229c）: 地図の正本は property_customers.condition_tiers.pref_map。項目ごとに strength・quote・src・at。
 // スイッチ PREF_MAP_WRITE_ARBITER（段階で読む・既定 off）。off の間は何も変えない（condition-write-arbiter.ts の今の決まりだけ）。
-//   今は純関数だけ（どこからも呼ばない）。地図は pref-map.ts の readPrefMap だけで読む（作業員C の約束）。地図が無い時は 2 を飛ばす（今と同じ動き）。
-//   配線（condition-write-arbiter-server.ts で PREF_MAP_WRITE_ARBITER の中だけ）は次のコミット。
+//   地図は pref-map.ts の readPrefMap だけで読む（作業員C の約束）。地図が無い時は 2 を飛ばす（今と同じ動き）。
+//   配線: condition-write-arbiter-server.ts → pref-map-write-arbiter-server.ts（PREF_MAP_WRITE_ARBITER の中だけ・off は DB も読まない）。
 //
 // 先に実物を見た（2026-12-09・property_condition_history 30日・3日以内に元の値へ戻った書き込み 7行・お客様5人）:
 //   ・6行は scope:temporary（brain）の戻し＝P4／フォームの読みが書いた値を、ブレインの「今回だけ」が37〜64秒後に戻した。

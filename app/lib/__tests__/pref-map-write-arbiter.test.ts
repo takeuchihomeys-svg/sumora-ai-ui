@@ -1,6 +1,7 @@
 // app/lib/__tests__/pref-map-write-arbiter.test.ts
 // 2026-12-09 作業員E ⑩。値と発言は本番の実物（property_condition_history 30日の「3日以内に元へ戻った」7行・名前なし）。
 // 実行: npx tsx app/lib/__tests__/pref-map-write-arbiter.test.ts（全 PASS で exit 0）
+import { filterByPrefMap, applyPrefMapWriteArbiter } from "../pref-map-write-arbiter-server";
 import { layoutSetOf, narrowsOrRemoves, evidenceMentionsItem, prefMapWriteVerdict, prefMapItemOfField, prefItemSaidAt } from "../pref-map-write-arbiter";
 
 let pass = 0, fail = 0;
@@ -67,5 +68,26 @@ console.log("■ 地図の言った時刻が新しい（readPrefMap で読む）
 console.log("■ 列→項目");
 eq("列", ["desired_area", "rent_min", "walk_minutes", "pet"].map(prefMapItemOfField), ["area", "rent", "walk", null]);
 
-console.log(`\n${pass} passed, ${fail} failed`);
-if (fail) process.exit(1);
+console.log("■ 束（配線の口）");
+{
+  const r = filterByPrefMap({ writer: "brain_bridge", current: { floor_plan: "1DK〜1LDK", rent_max: 80000 }, updates: { floor_plan: "1DK", rent_max: 85000, updated_at: "x" }, customer: null, messageAt: "2026-12-03T05:42:29Z", evidenceText: "この物件はないですか？" });
+  eq("狭めだけ外す", Object.keys(r.updates).sort(), ["rent_max", "updated_at"]);
+  eq("止めた欄", r.skipped.map((x) => x.field), ["floor_plan"]);
+}
+
+async function asyncTests() {
+  console.log("■ off は DB を読まずそのまま");
+  const boom = { from: () => { throw new Error("読んではいけない"); } } as never;
+  const prev = process.env.PREF_MAP_WRITE_ARBITER;
+  delete process.env.PREF_MAP_WRITE_ARBITER;
+  const up = { floor_plan: "1DK" };
+  const got = await applyPrefMapWriteArbiter(boom, { customerId: "x", writer: "brain_bridge", messageId: "m", current: { floor_plan: "1DK〜1LDK" }, updates: up });
+  t("off はそのまま", got === up);
+  if (prev !== undefined) process.env.PREF_MAP_WRITE_ARBITER = prev;
+}
+
+asyncTests().then(() => {
+
+  console.log(`\n${pass} passed, ${fail} failed`);
+  if (fail) process.exit(1);
+});
