@@ -4849,6 +4849,14 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
 ${vl}`; materialMarks.viewed_state = vl.length; materialBlocks.push({ key: "viewed_state", text: vl, from: "route" }); }
         }
       } catch (e) { console.warn("[brain-core] viewed-state skipped:", e instanceof Error ? e.message : String(e)); }
+      // 2026-12-09 作業員D（#739・統括役の頼み・memory/station_material_gap_1209.md）: 駅の中の状態を材料に持たない駅に事実の1行（station-gap-lines・どちらも段の表で読む・既定 off）
+      //   ① VIEWING_SCHEDULED_STATE_LINE: 内覧予定の駅＝内覧まで何日・待ち合わせの案内・今日の挨拶・案内の後のお客様の通（札 aix-state-card の viewing と同じ計算・札は AIX_STATE_CARD が shadow で入力に入らない）・印 viewing_scheduled_state
+      //   ② MOVE_IN_LATER_STATE_LINE: 入居の希望まで約110日の線の内（分かれ道 move_in_later は0日から・ほかは45日から）＝日数と線の内の事実・印 move_in_later_state（線の外は FAR_MOVE_IN_FACT が既にある）
+      try {
+        const sg = await import("@/app/lib/station-gap-lines");
+        const lines = await sg.stationGapLinesFor({ node: ar.loc?.node ?? null, branch: ar.loc?.branch ?? null, postApply: isPostApplyStatus(convStatus), messages: brainLedgerInput.messages as never, aixRows: (brainLedgerInput.recentAixRows ?? []) as never, viewingHistory: viewingHistoryRows as unknown, lineTasks: brainLedgerInput.lineTasks as unknown, turnText: unrepliedTurn.text ?? null, conditionMoveIn: (pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, nowMs: Date.now() });
+        for (const l of lines) { applyRouteText += `\n${l.text}`; materialMarks[l.key] = l.text.length; materialBlocks.push({ key: l.key, text: l.text, from: "route" }); }
+      } catch (e) { console.warn("[brain-core] station-gap-lines skipped:", e instanceof Error ? e.message : String(e)); }
       // 2026-11-25 作業員A（#745・竹内さん「2手先や最善の方法・逆算してイメージ」・APPLY_ROUTE_BACKPLAN=on の時だけ・既定 off）: 申込から逆算した計画の1行（ブレインには書かせない・材料だけ）
       try {
         const bp = await import("@/app/lib/route-backplan");
