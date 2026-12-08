@@ -122,10 +122,19 @@ Chrome 拡張（chrome-extension/）の物件検索を、サーバーが決め�
   2. `finish` の `result` に `property_count`（読んだ行）・`read_rows`・`pages` を入れる。`rows=undefined` のまま送らない。
   3. 件数の字が読めなかった時は `count_text: null` のままにして、`count_unread: true` を足す（読めなかった事を残す）。
 - サーバー側: 件数の無い回は、手順の印（`dl:flow_atom_ok/gap_after_search_rows` の rows=N・`dl:list_flow_grasp` の 行N・`dl:pager_read` の 番号[..]）を `result.count_from_steps` に残す（`SEARCH_AUDIT_COUNT_FROM_STEPS`・記録だけ）。ただし30日で拾えるのは11回だけなので、拡張の側で入れる直しが本筋。
-- 0件・少ない時のゆるめる順（`PREF_MAP_RELAX_ORDER`・サーバーの既定 off・形は作業員C の「お客様のこだわりの地図」が main に入ってから確定。下は今の案）:
-  - `GET /api/property-customers?id=..` の `condition_tiers.relax_order` に、ゆるめる順の配列が入る。例: `[{ "field": "rent_max", "to": 90000 }, { "field": "area", "to": "second" }, { "field": "walk_minutes", "to": 15 }]`。
-  - 拡張は件数（上の `count_number`）が0か5未満の時、この順に1つずつゆるめて検索し直す。1手ごとに `steps` に `relax:<field>` を1行残し、`search_audits.result.relaxed` に何をゆるめたかを入れる。
+- 0件・少ない時のゆるめる順（`PREF_MAP_RELAX_ORDER`・サーバーの既定 off・作業員C の「お客様のこだわりの地図」の relax_rank の順・`app/lib/pref-map-tiers.ts`）:
+  - `GET /api/property-customers?id=..` と `property-brain/search-params` の `condition_tiers.relax_order` に、ゆるめる順の配列が入る。形は `{ item, to, why }`:
+    - `rent` → `to` は家賃の上限の円（例 90000）
+    - `walk` → 徒歩の分（例 15）
+    - `building_age` → 築年数の年（例 30）
+    - `floor_plan` → 間取りの配列（第二の段の間取り）
+    - `floor_area` → 専有の㎡の下限
+    - `area` → `"second"`（第二の段の `tiers[1].area` を使う）
+  - 例: `[{ "item": "walk", "to": 15, "why": "…" }, { "item": "rent", "to": 90000, "why": "…" }, { "item": "area", "to": "second", "why": "…" }]`。
+  - 拡張は件数（上の `count_number`）が0か5未満の時、この順に1つずつゆるめて検索し直す（前の手はゆるめたまま重ねる）。1手ごとに `steps` に `relax:<item>` を1行残し、`search_audits.result.relaxed` に何をゆるめたかの配列を入れる。
+  - 知らない `item` は飛ばす。サイトに無い値（徒歩15分が無い 等）は、その値より広い一番近い選べる値にする。
   - `relax_order` が無い・空の時は今まで通り（B・C の第二の段だけ）。
+- 第二の段の作り方（`PREF_MAP_TIERS`・既定 off）: 地図で必須・NG の項目は第二の段で替えない（替える物が無くなれば第二の段は無い）。一番先にゆるめてよいのが家賃なら第二の家賃は+1万。理由は `tiers[].pref` に1行ずつ。拡張の読み方は今の `tiers` のまま（変える所なし）。
 
 ## 確かめ方
 - YUMA のお客様で `GET /api/property-customers?id=<YUMA の id>` を開き、`area_plan`・`condition_tiers`・（あれば）`search_mode` を見て、その駅・段で検索されること。
