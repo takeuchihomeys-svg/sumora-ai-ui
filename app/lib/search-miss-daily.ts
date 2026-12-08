@@ -188,3 +188,28 @@ export function missDailyRows(d: MissDaily): Array<{ metric: string; value: numb
   rows.push({ metric: `pro_search_miss_weakest:${d.site}`, value: w?.n ?? 0, n: d.judged, detail: { cells: w ? [w] : [], label: w ? `${MISS_KIND_JA[w.kind]}${itemJa(w.item)}` : null } as never });
   return rows;
 }
+
+/**
+ * 毎朝の1枚（scripts/self-improve.ts）の1行: quality_daily の pro_search_miss_weakest:<site> の最新の日を、前の日と比べる（記録だけ）。
+ *   行は cron（SEARCH_MISS_DAILY が on の時だけ書く）からしか来ない＝行が無ければ null（off の間は何も出さない＝同じスイッチ）。
+ *   直しの候補: 一番弱い所の回数が前の日より増えた時だけ。
+ */
+export function missWeakestMorningLine(rows: ReadonlyArray<{ day: string; metric: string; value: number | string | null; n?: number | null; detail?: unknown }>): { line: string | null; fixes: string[] } {
+  const ws = rows.filter((r) => r.metric.startsWith("pro_search_miss_weakest:"));
+  const day = [...new Set(ws.map((r) => r.day))].sort().pop();
+  if (!day) return { line: null, fixes: [] };
+  const prevDay = new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const parts: string[] = [];
+  const fixes: string[] = [];
+  for (const site of ["all", "realpro", "itandi"]) {
+    const r = ws.find((x) => x.day === day && x.metric === `pro_search_miss_weakest:${site}`);
+    if (!r) continue;
+    const label = ((r.detail as { label?: string | null } | null)?.label) ?? null;
+    const v = Number(r.value ?? 0);
+    const p = ws.find((x) => x.day === prevDay && x.metric === `pro_search_miss_weakest:${site}`);
+    const pv = p ? Number(p.value ?? 0) : null;
+    parts.push(`${site} ${label ? `${label} ${v}回` : "なし"}／判定 ${r.n ?? "—"}回${pv == null ? "" : `（前の日 ${pv >= 0 && v - pv >= 0 ? "+" : ""}${v - pv}）`}`);
+    if (pv != null && v > pv && label) fixes.push(`物件検索の外れの一番弱い所が前の日より増えた（${site}・${label} ${pv}→${v}）→ 作業員L2・台帳 #474`);
+  }
+  return { line: `- 物件検索の外れ（${day}・一番弱い所）: ${parts.join("・") || "—"}（作業員L2・台帳 #474・pro_search_miss）`, fixes };
+}

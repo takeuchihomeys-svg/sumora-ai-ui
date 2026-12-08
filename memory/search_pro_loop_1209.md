@@ -39,3 +39,9 @@
 3. SEARCH_MISS_DAILY=on で毎朝の1枚（self-improve）から呼び、`pro_search_miss_weakest` を前の日と比べて直しの候補へ（supervise-pro-line と同じ形）
 4. 統括Pro の材料へ: 一番弱い所の1行を learn-supervisor の audits の横に（「機械が動いたか」＋「答えが合っていたか」）
 5. 試験へ: 一番弱い所の回（run の頭8字）を段A の凍結問題（scripts/search-pro-exam/truth.json）に足す候補にする
+
+## 4. 毎日の cron へ（12/09 昼・統括役の頼み）
+
+- スイッチ `SEARCH_MISS_DAILY`（`app/lib/switch-stage.ts`・既定 off・段の表で読む）
+- `/api/cron/search-audit-daily`（毎日 JST 19:40）の終わりで、段の入れ物（loadSwitchStageCtx(null)）の中で読み、on の時だけ前の日（JST）の分を数えて quality_daily に書く（`app/lib/search-miss-daily-server.ts` runMissDailyForCron・20秒の上限・失敗しても例外を投げない＝cron の他の仕事は止めない・結果は cron_run_logs の search_miss_daily）。?dry=1 の時は呼ばない
+- 毎朝の1枚（`scripts/self-improve.ts` の統括Pro の1行の下）: `pro_search_miss_weakest:*` の最新の日を前の日と比べる1行（missWeakestMorningLine）。行は on の時しか書かれない＝off の間は出ない。増えた日は直しの候補（作業員L2・#474）

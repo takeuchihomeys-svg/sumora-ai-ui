@@ -10,7 +10,8 @@
 import { createClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildMissDaily, missDailyLine, missDailyRows, type MissRun } from "../app/lib/search-miss-daily";
+import { buildMissDaily, missDailyLine } from "../app/lib/search-miss-daily";
+import { loadMissDay, writeMissDaily } from "../app/lib/search-miss-daily-server";
 import { examCacheRoot } from "./lib/llm-cassette";
 
 const argv = process.argv.slice(2);
@@ -21,24 +22,8 @@ const WRITE = argv.includes("--write") && (process.env.SEARCH_MISS_DAILY ?? "").
 
 async function main() {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
-  const from = new Date(`${DATE}T00:00:00+09:00`).toISOString();
-  const to = new Date(Date.parse(from) + 86400e3).toISOString();
-  const runs: MissRun[] = [];
-  for (let i = 0; i < 5000; i += 500) {
-    const { data, error } = await sb.from("search_audits")
-      .select("run_id, created_at, site, status, error_kind, property_customer_id, checks, intended, result, steps")
-      .gte("created_at", from).lt("created_at", to).order("created_at").range(i, i + 499);
-    if (error) throw new Error(`search_audits: ${error.message}`);
-    runs.push(...((data ?? []) as MissRun[]));
-    if (!data || data.length < 500) break;
-  }
-  const ids = [...new Set(runs.map((r) => r.property_customer_id).filter((x): x is string => !!x))];
-  const customers = new Map<string, { condition_tiers?: unknown }>();
-  for (let i = 0; i < ids.length; i += 200) {
-    const { data, error } = await sb.from("property_customers").select("id, condition_tiers").in("id", ids.slice(i, i + 200));
-    if (error) throw new Error(`property_customers: ${error.message}`);
-    for (const c of (data ?? []) as Array<{ id: string; condition_tiers: unknown }>) customers.set(c.id, c);
-  }
+  const { runs, customers } = await loadMissDay(sb, DATE);
+  const ids = [...customers.keys()];
   const days = buildMissDaily(runs, customers);
   console.log(`物件検索の外れ ${DATE}（JST）: 検索 ${runs.length}回・お客様 ${ids.length}人`);
   for (const d of days) console.log(missDailyLine(d));
@@ -57,10 +42,8 @@ async function main() {
   writeFileSync(out, JSON.stringify({ date: DATE, at: new Date().toISOString(), runs: runs.length, days }, null, 1));
   console.log(`控え: ${out}`);
   if (WRITE) {
-    const payload = days.flatMap((d) => missDailyRows(d)).map((r) => ({ day: DATE, metric: r.metric, scope: "all", value: r.value, n: r.n, source: "scripts/search-miss-daily", detail: r.detail }));
-    const { error } = await sb.from("quality_daily").upsert(payload, { onConflict: "day,metric,scope" });
-    if (error) throw new Error(`quality_daily: ${error.message}`);
-    console.log(`quality_daily に ${payload.length}行を書いた`);
+    const n = await writeMissDaily(sb, DATE, days, "scripts/search-miss-daily");
+    console.log(`quality_daily に ${n}行を書いた`);
   } else if (argv.includes("--write")) {
     console.log("--write は SEARCH_MISS_DAILY=on の時だけ書く（既定 off・書いていない）");
   }
