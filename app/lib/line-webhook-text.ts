@@ -602,6 +602,19 @@ export async function handleTextMessage(
     });
   }
 
+  // 2026-12-08 作業員A（案 B・WORKPLACE_AREA_CUE 既定 off）: 職場・〇〇寄り・〇〇線も視野 → 条件の変更の案（スタッフが確かめる）。今は記録だけ（登録の条件は書き換えない）
+  if (!secondaryNeed && !applyFormDetected) {
+    try {
+      const wc = await import("@/app/lib/workplace-area-cue");
+      if (wc.workplaceAreaCueOn() && wc.mayHaveWorkplaceCue(text)) {
+        // 駅は D の正本（station_map の確かな行・10分の手元の写し）に完全一致で寄る物だけ。読めない時は何も出さない
+        const { loadStationTokenIndex } = await import("@/app/lib/desired-area-stations-server");
+        const cue = wc.readWorkplaceAreaCue(text, await loadStationTokenIndex(db));
+        if (cue) console.log(JSON.stringify({ tag: "condition:workplace-cue", conversationId: convId, messageId: insertedMsgId ?? null, kinds: cue.kinds, proposals: cue.proposals, townPending: cue.townPending, line: wc.workplaceCueStaffLine(cue) }));
+      }
+    } catch { /* 記録の失敗で受け取りを止めない */ }
+  }
+
   // 2026-10-06 ⑫ 竹内「一人になった場合など連動して物件検索の条件も変更されるようにする」（あかり「別れることになって」「私一人になるかもです」）:
   //   世帯の変わり目・「小さくて大丈夫」は P4（LLM の抽出・自由文は足すだけ）では条件から外せないので、決定論で外す（household-change.ts）
   if (!secondaryNeed && !applyFormDetected && !isFormatMessage(text)) {
