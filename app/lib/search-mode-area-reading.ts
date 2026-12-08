@@ -18,18 +18,24 @@ import { parseAreaWant } from "./area-want";
 export type AreaReadingKind = "all_station" | "all_location" | "mixed" | "town" | "unread" | "none";
 export type AreaReading = { kind: AreaReadingKind; stations: string[]; places: string[]; unread: string[]; restate: string | null; decided?: string };
 
-/** 区の名前と駅の名前が同じ語を「区」も「駅」も付けずに書いた時の、竹内さんの決め（その語だけの時は所在地＝区で探す）。
- *  決めの無い語は今のまま（parseAreaWant の読み＝駅・要確認はブレインが決める）。増やす時は竹内さんの決めの日付を添える */
-export const OWNER_WARD_WORDS: Readonly<Record<string, { ward: string; at: string }>> = {
-  阿倍野: { ward: "大阪市阿倍野区", at: "12/09" }, // 竹内さん 12/09 1時すぎ「阿倍野だけなら所在地で検索」
-};
-/** 区・市の名前と駅の名前が同じ語（station_map × ward-codes・12/09 に並べた）。その語だけで書かれ、竹内さんの決めが無い時は
- *  「区と駅が同じ名前・竹内さんの決め待ち」＝言葉だけでは決まらない（推測で駅にも区にも寄せない）。決まったら OWNER_WARD_WORDS へ移す */
-export const SAME_NAME_PENDING_WORDS: ReadonlySet<string> = new Set([
-  "都島", "福島", "大正", "天王寺", "東淀川", "住吉", "淀川", "平野",
-  "豊中", "池田", "吹田", "高槻", "守口", "茨木", "八尾", "摂津", "岸和田", "泉大津", "貝塚", "泉佐野", "河内長野", "箕面", "柏原", "藤井寺",
+/** 区・市の名前と駅の名前が同じ語（station_map × ward-codes・12/09 に並べた 25語）。
+ *  竹内さんの決め（12/09）:「駅と書いてあれば駅、何も書いていなければ所在地。文で AI が理解できるように、ブレインと連携すれば理解できる」
+ *  → 何も付かずにその語だけで書かれた時は読みを「全部区・市」にし、決めを読みの行に添える（決め打ちではなく材料・決めるのはブレイン）。
+ *  会話に駅の手がかり（「天王寺駅の近く」「〇〇線の天王寺」「天王寺駅から徒歩」等）がある時は言い直しとして添え、ブレインが駅と読める。 */
+const OSAKA_CITY_SAME = ["都島", "福島", "大正", "天王寺", "東淀川", "住吉", "淀川", "平野", "阿倍野"];
+const CITY_SAME = ["豊中", "池田", "吹田", "高槻", "守口", "茨木", "八尾", "摂津", "岸和田", "泉大津", "貝塚", "泉佐野", "河内長野", "箕面", "柏原", "藤井寺"];
+export const SAME_NAME_WARD_WORDS: Readonly<Record<string, string>> = Object.fromEntries([
+  ...OSAKA_CITY_SAME.map((w) => [w, `大阪市${w}区`]), ...CITY_SAME.map((w) => [w, `${w}市`]),
 ]);
-export const SAME_NAME_PENDING_NOTE = "区と駅が同じ名前・竹内さんの決め待ち";
+export const SAME_NAME_NOTE = "区と駅が同じ名前・何も付いていなければ所在地（竹内さんの決め 12/09）";
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** 会話の中の、その語を駅として言う手がかり（「天王寺駅」「御堂筋線の天王寺」「天王寺から徒歩」） */
+function sameNameStationHint(word: string, texts: ReadonlyArray<string>): string | null {
+  const w = escRe(word);
+  const re = new RegExp(`${w}駅|線(?:の|で)?\\s*${w}(?![区市])|${w}(?:から|まで)(?:徒歩|歩いて|電車)`);
+  for (const t of texts) { const m = String(t ?? "").match(re); if (m) return m[0].slice(0, 40); }
+  return null;
+}
 
 // 「大阪 中央区」「大阪府 北区」の頭の「大阪」は駅ではなく所在地の頭（大阪駅と読まない）
 const OSAKA_HEAD_RE = /大阪府?[\s　]+(?=[^\s　、・,]{1,5}区)/g;
@@ -63,10 +69,11 @@ export function readAreaWording(desiredArea: string | null | undefined, customer
     if (la && !locationAsk) locationAsk = la.slice(0, 40);
   }
   if (!raw) return { kind: "none", stations: [], places: [], unread: [], restate };
-  const owner = OWNER_WARD_WORDS[raw];
-  if (owner) return { kind: "all_location", stations: [], places: [owner.ward], unread: [], restate, decided: `${raw}＝所在地（竹内さんの決め ${owner.at}）` };
-  const rawParts = raw.split(/[・、,，/／s　]+/).map((x) => x.trim()).filter(Boolean);
-  if (rawParts.length && rawParts.every((x) => SAME_NAME_PENDING_WORDS.has(x))) return { kind: "unread", stations: [], places: rawParts, unread: [SAME_NAME_PENDING_NOTE], restate };
+  const rawParts = raw.split(/[・、,，\/／\s　]+/).map((x) => x.trim()).filter(Boolean);
+  if (rawParts.length && rawParts.every((x) => x in SAME_NAME_WARD_WORDS)) {
+    const hint = rawParts.map((x) => sameNameStationHint(x, customerTexts)).find(Boolean) ?? null;
+    return { kind: "all_location", stations: [], places: rawParts.map((x) => SAME_NAME_WARD_WORDS[x]), unread: [], restate: restate ?? (hint ? `${hint}（駅の手がかり）` : null), decided: SAME_NAME_NOTE };
+  }
   const parenWords: string[] = [];
   for (const pm of raw.matchAll(WARD_PAREN_RE)) {
     const pw = parseAreaWant(pm[2], null);

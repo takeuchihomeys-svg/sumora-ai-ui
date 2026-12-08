@@ -609,4 +609,6 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   {q: "物件オススメの1通目に帖数を書いてよいか",gold: ["b27467fd"],from: "decision-1203"},
   {q: "資料に無い帖数（画像の読み・推測）を外す出口はいつ on にするか",gold: ["b27467fd"],from: "decision-1203"},
   {q: "物件オススメの帖数の出口で台帳が無い時は外すか",gold: ["b27467fd"],from: "decision-1203"},
+  {q: "希望エリアに天王寺とだけ書いた人は所在地と駅のどちらで検索するか",gold: ["d0a0ef0a"],from: "decision-1209"},
+  {q: "区と駅が同じ名前の語で会話に駅の手がかりがある時はどう読むか",gold: ["d0a0ef0a"],from: "decision-1209"},
 ];
