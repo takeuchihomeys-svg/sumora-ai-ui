@@ -221,6 +221,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PREF_MAP_TIERS", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み ②・作業員C のこだわりの地図の上）: 地図の必須・NG の項目は第二の段で替えない・一番先にゆるめてよいのが家賃なら第二は+1万（pref-map-tiers・API の出口だけ・地図なしは今のまま）
   { name: "PREF_MAP_RELAX_ORDER", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み ③）: condition_tiers.relax_order に地図のゆるめる順を1手ずつの値で（拡張が0件・少ない時に当てる・Cursor H）
   { name: "APPLY_READINESS_WIDE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#678）: 申込の近さを窓20通でなく7日の通で測る（2026-11-23 作業員L・今までは env だけ）。hot の番が増える＝ブレインの入力が変わる＝試験の後に段で上げる
+  { name: "VIEWING_LAPSED_BRANCH", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み・#621）: 内覧後で実施が未確認の番に地図の分かれ道「内覧が流れた」を開く（apply-route-next.lapsedViewingBranchOn・今までは env だけ）。ブレインの入力が変わる＝試験の後に段で上げる
   { name: "APPLY_READINESS_LEVEL_MARK", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（台帳 #678）: ブレインの塊の記録 brain:blocks に申込の近さの段（applyLevel）を残し、連携の地図 read.apply_readiness を hot の番だけで割る（塊は hot の番だけ作る＝全部の番で割ると空が多く見えた・記録だけ）
   { name: "AIX_MISSING_BRAIN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さん「AIX も必要な物が見つかれば記録して、俺に確認する仕組み」）: 人だけが知る情報の話題の番だけ、返信を選んで合う AIX が無い時に aix_missing を書く頼み（user の最後の別ブロック）→ digest.am（aix-missing-brain・記録だけ）。on の前に brain-exam
   { name: "AIX_SUGGEST_TOP3", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D: 毎朝の報告に「AIX の提案 上位3つ（はい／いいえ）」と磨き・ズレの件数の1行（aix-suggestion-triage）

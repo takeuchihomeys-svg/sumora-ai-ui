@@ -105,6 +105,18 @@ console.log("■ 内覧が流れた（VIEWING_LAPSED_BRANCH・#621）");
   const LON = { VIEWING_LAPSED_BRANCH: "on" };
   const s = base({ stage: "viewed", routeType: "ack_other", viewingUnconfirmed: true });
   t("既定 off", !lapsedViewingBranchOn({}) && lapsedViewingBranchOn(LON));
+  {
+    // 2026-12-09 作業員D（#621）: 段の表の口があればそちらで読む（名前と既定 off を渡す）・口が無ければ env だけ
+    const G = globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean };
+    const prev = G.__switchStagedOn;
+    const seen: string[] = [];
+    G.__switchStagedOn = (n, _e, d) => { seen.push(`${n}:${d.kind}`); return n === "VIEWING_LAPSED_BRANCH"; };
+    t("段の表の口で読む（env が無くても段で on）", lapsedViewingBranchOn({}) && seen[0] === "VIEWING_LAPSED_BRANCH:off");
+    G.__switchStagedOn = () => false;
+    t("段の表が off なら env=on でも off", !lapsedViewingBranchOn(LON));
+    G.__switchStagedOn = prev;
+    t("口を戻すと env だけ", !lapsedViewingBranchOn({}) && lapsedViewingBranchOn(LON));
+  }
   const off = applyRouteBrainTextIfEnabled(s, {});
   t("off は内覧後のまま（申込で抑える）・文は今と同じ", off.loc?.branch === null && off.loc?.next?.aix[0] === "application_push" && off.text === applyRouteBrainTextIfEnabled({ ...s, viewingUnconfirmed: undefined }, {}).text);
   const on = applyRouteBrainTextIfEnabled(s, LON);
