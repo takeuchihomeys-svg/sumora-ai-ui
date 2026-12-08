@@ -55,6 +55,8 @@ export function requirementStrengthsOfCustomer(c: { requirement_strength?: unkno
 import { assumedAdAgentInLine, assumedAdAgentOf, BUILDING_AD_NAME } from "./agent-ad-assume";
 import { adUnder1Policy, adUnder1CodeFor, isAdUnder1Code, AD_UNDER1_LEGACY_CODE, type AdUnder1Input } from "./ad-under1-policy";
 import { moveInKindCode, MOVE_IN_KIND_LABELS } from "./move-in-want-score";
+import { prefMapJudgeAdjust, prefSoftBase, PREF_MAP_MUST_DROP } from "./pref-map-use";
+import type { PrefMap } from "./pref-map";
 import { roomJoWantOf, roomJoFromText, judgeRoomJo, readRoomJoItems, maxJoOfKinds, type RoomJoWant } from "./room-jo";
 
 // ─── 型 ──────────────────────────────────────────────────────────────────────
@@ -755,6 +757,8 @@ export function equipKeyLabel(key: string): string {
 /** 理由コードの日本語（EQUIP_* は項目名から作る・それ以外は REASON_JA）。知らないコードはそのまま */
 export function reasonJa(code: string): string {
   if (REASON_JA[code]) return REASON_JA[code];
+  if (code === PREF_MAP_MUST_DROP) return "お客様の必須の条件の外れ（こだわりの地図）";
+  { const b = prefSoftBase(code); if (b) return `${reasonJa(b)}（こだわりの地図では第二の希望・保留にしない）`; }
   if (code.endsWith(AD_HELD_SUFFIX) && REASON_JA[code.slice(0, -AD_HELD_SUFFIX.length)]) return `${REASON_JA[code.slice(0, -AD_HELD_SUFFIX.length)]}（保留の物件なので点に入れない）`;
   if (code === EQUIP_CAP_CODE) return `必須の条件が資料で×（上限${EQUIP_STRONG_NG_CAP}点）`;
   const cm = code.match(/^CONDITION_(.+?)_(OK|NG|ASK|UNLISTED)$/);
@@ -983,6 +987,8 @@ export function reasonPoints(code: string): number {
 }
 /** コードの定数の点（重みの版を見ない・学習の基準） */
 export function baseReasonPoints(code: string): number {
+  if (code === PREF_MAP_MUST_DROP) return 0;
+  { const b = prefSoftBase(code); if (b) return baseReasonPoints(b); } // 2026-12-09 地図で第二の外れ＝元の札と同じ点（保留にしないだけ）
   if (/^IMAGE_.*_OK$/.test(code)) return 5;
   if (/^IMAGE_.*_NG$/.test(code)) return -10;
   if (/^EQUIP_.*_MUST_OK$/.test(code)) return EQUIP_OK_POINTS_MUST;
@@ -1666,6 +1672,8 @@ const FIT_TABLE: Record<string, [string, FitVerdict]> = {
 };
 export function fitVerdictOf(code: string): { fam: string; v: FitVerdict } | null {
   const c = code.endsWith(AD_HELD_SUFFIX) ? code.slice(0, -AD_HELD_SUFFIX.length) : code;
+  // 2026-12-09 作業員L2（pref_map ⑤）: 地図で第二の外れ（_PREF_SOFT）は元の札の家・外れは「少し外れ」（soft_ng）
+  { const b = prefSoftBase(c); if (b) { const f = fitVerdictOf(b); return f ? { fam: f.fam, v: f.v === "ng" ? "soft_ng" : f.v } : null; } }
   const t = FIT_TABLE[c];
   if (t) return { fam: t[0], v: t[1] };
   let m = c.match(/^EQUIP_(.+?)(?:_MUST|_SOFT)?_(OK_MAX|OK|NG|NEAR|ASK|UNLISTED)$/);
@@ -2057,6 +2065,11 @@ export type JudgeOptions = {
    *   保留・外す候補には付けない。渡さなければ今まで通り（STAR_SENT_LIKE=off＝既定は呼ぶ側が null）
    */
   sentLike?: SentLikeProfile | null;
+  /**
+   * 2026-12-09 作業員L2（pref_map ⑤）: お客様のこだわりの地図（condition_tiers.pref_map を readPrefMap で読んだ物）。
+   *   渡すと保留の札を地図の強さで読み直す（prefMapJudgeAdjust）。渡さなければ今まで通り（PREF_MAP_JUDGE=off＝既定は呼ぶ側が null）
+   */
+  prefMap?: PrefMap | null;
 };
 
 /** 「送ってきた家賃帯より高め」を見るのに要る送付の件数（1〜2件の中央値は1件の家賃そのもの） */
@@ -2351,6 +2364,16 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
   if (opts.sentLike && !holds.length && !drops.length) {
     for (const c of sentLikeCodes(opts.sentLike, { floorPlan: facts.floorPlan, areaSqm: facts.areaSqm ?? null, buildingAge: facts.buildingAge, walkMinutes: facts.walkMinutes })) if (!codes.includes(c)) codes.push(c);
   }
+  // 2026-12-09 作業員L2（pref_map ⑤・PREF_MAP_JUDGE・既定 off＝呼ぶ側が null）: 保留の札をこだわりの地図で読み直す（pref-map-use.prefMapJudgeAdjust）
+  //   必須・NG の項目の外れ → 外す候補の印 PREF_MAP_MUST_DROP／第二・要確認の項目の外れ → 札を _PREF_SOFT にして保留にしない（点は同じ）／
+  //   第一・地図に無い・要確認に下げた項目 → 今まで通り
+  if (opts.prefMap) {
+    const pa = prefMapJudgeAdjust(holds, drops, opts.prefMap);
+    holds.splice(0, holds.length, ...pa.holds);
+    drops.splice(0, drops.length, ...pa.drops);
+    for (let k = 0; k < codes.length; k++) if (pa.rename[codes[k]]) codes[k] = pa.rename[codes[k]];
+    for (const m of pa.marks) if (!codes.includes(m)) codes.push(m);
+  }
   if (holds.length || drops.length) {
     const settled = settleHeldAd(codes, true);
     for (let k = 0; k < codes.length; k++) codes[k] = settled[k];
@@ -2480,7 +2503,9 @@ function isNewInfo(c: string): boolean {
 // 2026-09-30 AD_UNDER_1M_NEVER・AD_NONE: AD1未満で 1K か売上5万円未満（AD なし＝売上0）＝送らない（竹内「AD1未満は基本的に送らない・1K の AD1未満はきほんおくらない」）
 // 2026-10-01 STRUCTURE_WOOD_NG: お客様が NG と書いた木造（竹内「NG 条件の物件は送らない」）。「RC 希望」の木造（希望の強さ）は今まで通り保留（EQUIP_STRUCTURE_NG）
 // 2026-10-06 MOVE_IN_LATE_MUST・PET_NG_MUST・RENT_OVER_MUST: 絶対の要望に合わない（竹内「10月後半入居希望なのだから物件NGかどうかちゃんと見る」）
-export const DROP_REASON_CODES = new Set(["ALREADY_SENT", "RENT_OVER_130", "ROOM_JO_NG", "FLOOR_PLAN_TOO_SMALL", "AD_UNDER_1M_NEVER", "AD_NONE", "STRUCTURE_WOOD_NG", "MOVE_IN_LATE_MUST", "PET_NG_MUST", "RENT_OVER_MUST"]);
+export const DROP_REASON_CODES = new Set(["ALREADY_SENT", "RENT_OVER_130", "ROOM_JO_NG", "FLOOR_PLAN_TOO_SMALL", "AD_UNDER_1M_NEVER", "AD_NONE", "STRUCTURE_WOOD_NG", "MOVE_IN_LATE_MUST", "PET_NG_MUST", "RENT_OVER_MUST",
+  PREF_MAP_MUST_DROP, // 2026-12-09 作業員L2（pref_map ⑤・PREF_MAP_JUDGE の時だけ付く）: こだわりの地図で必須・NG の項目の外れ
+]);
 export const HOLD_REASON_CODES = new Set([
   "RENT_OVER_110", "INITIAL_COST_NOT_ZERO", "INITIAL_COST_OVER_LIMIT", "FLOOR_PLAN_MISMATCH", "WALK_OVER", "BUILDING_AGE_OVER", "PROFIT_NEGATIVE", "PET_NG",
   "MOVE_IN_LATE", "CONTRACT_FIXED", // 2026-09-25 資料の表の募集の条件
