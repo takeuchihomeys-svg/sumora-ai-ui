@@ -1,0 +1,26 @@
+// npx tsx scripts/lib/__tests__/pref-map-backfill.test.ts — こだわりの地図の埋め戻しの1人分（LLM も DB も使わない）
+// 2026-12-09 作業員L2（統括役の頼み）: 上書きしない・無い項目だけ足す・merged は外す・列が空は作らない
+import { backfillOf } from "../pref-map-backfill-core";
+
+let pass = 0, fail = 0;
+const t = (name: string, cond: boolean, extra?: unknown) => { if (cond) { pass++; console.log("  OK  " + name); } else { fail++; console.log("  NG  " + name + (extra !== undefined ? "  " + JSON.stringify(extra).slice(0, 300) : "")); } };
+const AT = "2026-12-09T00:00:00.000Z";
+const base = { id: "c1", status: null, desired_area: "梅田", floor_plan: "1LDK", rent_max: 120000, rent_min: null, building_age: 20, walk_minutes: 10, initial_cost_limit: null, move_in_time: "1月中", preferences: null, ng_points: null, floor_area_min: null, condition_tiers: null };
+
+{
+  const b = backfillOf(base, AT);
+  t("地図なし→新しく作る（家賃・間取り・築年・徒歩・エリアが入る）", b.why === "地図なし・新しく作る" && ["rent", "floor_plan", "building_age", "walk", "area"].every((k) => b.next?.items.some((x) => x.item === k)), b);
+  t("足した項目は src=columns・強く言った=false・ゆるめる順なし", !!b.next && b.add.every((x) => x.src === "columns" && x.emphasis === false && x.relax_rank === null && x.at === AT));
+}
+{
+  const prevItem = { item: "rent", strength: "must", emphasis: true, relax_rank: null, quote: "絶対12万まで", src: "message", at: "2026-12-01T00:00:00.000Z" };
+  const row = { ...base, condition_tiers: { v: 1, tiers: [{ rank: 1, floor_plans: ["1LDK"] }], search_mode: { mode: "area" }, pref_map: { v: 1, at: "2026-12-01T00:00:00.000Z", conv: "abcd1234", items: [prevItem], disagree: [] } } };
+  const b = backfillOf(row, AT);
+  const rent = b.next?.items.find((x) => x.item === "rent");
+  t("地図がある項目（家賃 must・強く言った）は上書きしない", rent?.strength === "must" && rent.emphasis === true && rent.quote === "絶対12万まで", rent);
+  t("地図に無い項目だけ足す", b.why === "地図あり・足りない項目を足す" && !b.add.some((x) => x.item === "rent") && b.add.some((x) => x.item === "floor_plan"));
+}
+t("merged は外す", backfillOf({ ...base, status: "merged" }, AT).why === "merged（外す）");
+t("条件の列が空は作らない", backfillOf({ id: "c2", status: null, condition_tiers: null }, AT).why === "条件の列が空");
+console.log(`\n${pass} OK / ${fail} NG`);
+process.exit(fail ? 1 : 0);
