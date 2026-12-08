@@ -9,9 +9,16 @@
 // 線の引き方（search_audits 直近30日・2026-12-08 昼の軽い読み）:
 //   客 約100人のうち 駅だけ 63・所在地だけ 29・両方 10。スタッフが1人の検索で形を切り替えたのは 9人。
 //   その 9人の desired_area を下の規則に当てると、確かと出る 3人は全部スタッフと同じ（誤り 0）・残り 6人は要確認。
+//   竹内さん 12/08 午後の決定（町の語・周辺は近くの駅・市は要確認）の後は 確か 2・要確認 7（町の語の1人はスタッフの所在地と違うが決定どおり駅）。
 //   今の area_mode（line-webhook-text の推定）は 9人とも外れていた（例: 「寝屋川市・門真市・四條畷市」を駅・「鶴橋駅・玉造駅…」を所在地）。
 //   → 混ざり（区と駅）・距離の言い方（「〇〇から車で30分」）・目印（「ミナミ」「商店街近く」）は決めずに要確認（スタッフも割れている）。
 import { conditionLeafKey } from "./condition-map";
+import { AREA_TOWN_WORDS } from "./area-town-words";
+
+// 竹内さんの決定（12/08 午後・統括役から）: 町の語（堀江・ミナミ 等）と「〇〇周辺」は所在地ではなく近くの駅で探す（地域だと絞りすぎ）。
+//   市の名前（大阪市・八尾市 等）の扱いは決まっていない＝要確認のまま（推測で所在地にしない）。町→駅の表は作業員D が作る（その口から読む）。
+/** 町の語の既定（作業員D の決め待ちの表＋ミナミ・キタ） */
+export const DEFAULT_TOWN_WORDS: ReadonlySet<string> = new Set([...Object.keys(AREA_TOWN_WORDS), "ミナミ", "キタ"]);
 
 export type SearchPlace = "location" | "station";
 export type SearchModeValue = "location" | "station" | "tiered";
@@ -22,9 +29,10 @@ export const SEARCH_MODE_CUES = {
   line_word: { ja: "〇〇線・沿線", place: "station" },
   walk_from_station: { ja: "駅から徒歩・駅近", place: "station" },
   ward: { ja: "〇〇区", place: "location" },
-  city: { ja: "〇〇市", place: "location" },
-  town: { ja: "町名（堀江・新町 など）", place: "location" },
-  wide_area: { ja: "市内・府内・どこでも", place: "location" },
+  city: { ja: "〇〇市（扱いは決まっていない＝要確認）", place: null },
+  town: { ja: "町の語（堀江・新町・ミナミ など）＝近くの駅で探す", place: "station" },
+  around: { ja: "〇〇周辺・付近・あたり＝近くの駅で探す", place: "station" },
+  wide_area: { ja: "市内・府内・どこでも（市の扱いと同じく要確認）", place: null },
   distance_from: { ja: "〇〇から車で／徒歩で〇分", place: null },
   landmark: { ja: "ミナミ・キタ・商店街近く などの目印", place: null },
   commute: { ja: "職場・通勤", place: null },
@@ -48,12 +56,14 @@ export type SearchModeMaterial = {
   needs_check: boolean;
   why: string[];
   unknown_tokens: string[];
+  /** 市の名前・市内（扱いが決まっていない語・竹内さん 12/08）がある＝所在地と決めたら要確認 */
+  undecided: boolean;
 };
 
 const SUFFIX_RE = /(周辺|付近|近辺|あたり|辺り|エリア|方面)$/;
 const WIDE_RE = /(市内|府内|県内|区内|どこでも|全域)/;
 const DIST_RE = /から.{0,6}?(車|徒歩|電車|自転車|バイク)?で?\s*[0-9０-９]+\s*分/;
-const LANDMARK_RE = /^(ミナミ|キタ|梅田周辺|難波周辺)$|商店街|スーパー|学校|病院|実家|公園/;
+const LANDMARK_RE = /商店街|スーパー|学校|病院|実家|公園/;
 const TIER_RE = /(第[一1１二2２]希望|第[一1１二2２]志望|できれば.{0,20}(がいい|が良い|希望|で)|(無|な)ければ.{0,15}(でも|も可|でもいい|でも大丈夫|でもOK)|無理なら|厳しければ|妥協)/;
 const WALK_RE = /駅(から|まで)?(徒歩|歩いて)|駅近|駅チカ/;
 const COMMUTE_RE = /(職場|勤務先|会社|通勤|通学)/;
@@ -91,15 +101,19 @@ export function readSearchModeMaterial(input: {
   known_towns?: ReadonlySet<string>;
   known_stations?: ReadonlySet<string>;
 }): SearchModeMaterial {
-  const towns = input.known_towns ?? new Set<string>(), stations = input.known_stations ?? new Set<string>();
+  const towns = input.known_towns ?? DEFAULT_TOWN_WORDS, stations = input.known_stations ?? new Set<string>();
   const cues: SearchModeCue[] = [], unknown: string[] = [];
   const area = (input.desired_area ?? "").trim();
   if (area) {
     // 距離の言い方は区切る前に全体で見る（「港区から車で30分」を区と読まない）
     const dist = area.match(DIST_RE);
     if (dist) cues.push({ kind: "distance_from", text: area, from: "field", ref: "desired_area" });
-    for (const t of splitAreaTokens(area)) {
-      const k = classifyToken(t, towns, stations);
+    for (const raw of area.split(/[,、・/s　（）()「」]+/)) {
+      const t = raw.trim().replace(SUFFIX_RE, "").replace(/近く$/, "");
+      if (t.length < 2) continue;
+      const around = t !== raw.trim() && !/近く$/.test(raw.trim()); // 「〇〇周辺」「〇〇あたり」（竹内さん 12/08: 近くの駅で探す）
+      const k0 = classifyToken(t, towns, stations);
+      const k: SearchModeCueKind | null = around && (k0 === null || k0 === "station_word") ? "around" : k0;
       if (k === "distance_from") continue; // 上で全体として1つ数えた
       if (dist && area.includes(`${t}から`)) continue; // 距離の起点は場所の手掛かりにしない
       if (k) cues.push({ kind: k, text: t, from: "field", ref: "desired_area" });
@@ -138,6 +152,7 @@ export function readSearchModeMaterial(input: {
     certainty: certain ? "high" : "low",
     needs_check: !certain,
     why, unknown_tokens: unknown,
+    undecided: cues.some((c) => c.kind === "city" || c.kind === "wide_area"),
   };
 }
 
@@ -179,6 +194,8 @@ export function acceptBrainSearchMode(raw: unknown, material: SearchModeMaterial
   if (basis.length === 0) certainty = "low";
   // 材料が「所在地／駅」と確かに言っているのにブレインが逆の場所を確かと言う時は、要確認に下げる（片方の読み違い）
   if (material && material.certainty === "high" && material.place && place && material.place !== place) certainty = "low";
+  // 市の名前の扱いは決まっていない（竹内さん 12/08）: 市・市内を所在地と決めた時は要確認（推測で所在地にしない）
+  if (material?.undecided && place === "location") certainty = "low";
   return { mode, place, basis, certainty, needs_check: certainty !== "high", decided_by: "brain" };
 }
 
