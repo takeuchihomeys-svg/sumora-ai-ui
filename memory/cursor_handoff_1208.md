@@ -91,6 +91,11 @@ Chrome 拡張（chrome-extension/）の物件検索を、サーバーが決め�
   - 黙って落ちた例: 1696（本庄西）、1704（難波）。
 - 段で探し直した時は、`intended` に `tier: 2` と、使った `rent_max`・`area` を残す。
 - 使った検索の形（所在地／駅）と `search_mode.mode`・`needs_check` を残す（サーバーで毎朝の一致率を数えるため）。
+- 終わった検索には必ず件数を残す（12/08 夜 作業員D・毎朝の1枚の「物件検索の数」で分かった足りなさ）。
+  - 今は `status: finished` なのに `result` が null の回が多い（12/07 は終わった6回のうち5回）。件数が読めないので、5件未満・0件の数に入らない。
+  - `property_count: 0` なのに `count_number`・`count_text`・`zero_reason` が全部 null の回がある（例: 1698・1703）。本当に0件だったのか、件数の字を読めなかったのかが分からない。
+  - 頼みたい形: 終わった回は `result` を null にしない。`count_text`（画面の件数の字のまま）と `count_number` を入れる。0件の時は `zero_reason` を入れる。読めなかった時は `property_count` に 0 を入れず null にし、`zero_reason: "count_unread"` のように読めなかった事を残す。
+  - サーバーの数え（`scripts/search-morning-counts.ts`・quality_daily の `morning_search:*`）は、件数の読めない検索と「件数の字が無い0」を別に数えて毎朝出している。記録が入れば、その数が減ったかで確かめられる。
 
 ## 確かめ方
 - YUMA のお客様で `GET /api/property-customers?id=<YUMA の id>` を開き、`area_plan`・`condition_tiers`・（あれば）`search_mode` を見て、その駅・段で検索されること。
