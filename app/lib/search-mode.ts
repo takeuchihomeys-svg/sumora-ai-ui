@@ -172,7 +172,7 @@ export function acceptBrainSearchMode(raw: unknown, material: SearchModeMaterial
     ? (r.basis as unknown[]).flatMap((b) => {
         const o = b as Record<string, unknown> | null;
         if (!o || (o.kind !== "quote" && o.kind !== "field") || typeof o.text !== "string" || !o.text.trim() || typeof o.ref !== "string") return [];
-        return [{ kind: o.kind, text: o.text.trim().slice(0, 120), ref: o.ref.slice(0, 40) }];
+        return [{ kind: o.kind as "quote" | "field", text: o.text.trim().slice(0, 120), ref: o.ref.slice(0, 40) }];
       })
     : [];
   let certainty: "high" | "low" = r.certainty === "high" ? "high" : "low";
