@@ -127,7 +127,8 @@ t("AREA_TOWN_STATIONS: どの町も2〜5駅・根拠あり", Object.values(AREA_
   const AON = { DESIRED_AREA_STATIONS_STORE: "on", STATION_AROUND_ADJ: "on" };
   t("周辺: 本町駅付近 → 本町と御堂筋の前後", JSON.stringify(stationAroundStations("本町駅付近", ai)) === JSON.stringify(["本町", "淀屋橋", "心斎橋"]), stationAroundStations("本町駅付近", ai));
   { const r = desiredAreaStationsOf("難波周辺", ai, AON); t("周辺: 難波周辺 → 南海と地下鉄の両方の前後（JR難波の隣の今宮は入れない）", !!r && ["なんば", "難波", "心斎橋", "大国町", "桜川", "日本橋", "今宮戎"].every((x) => r.stations.includes(x) || x === "日本橋") && !r.stations.includes("今宮"), r); }
-  { const r = desiredAreaStationsOf("布施周辺", ai, AON); t("周辺: 同じ名前の別の駅（近鉄の今里＝表の今里は千日前線）は入れない", r === null || !r.stations.includes("今里"), r); }
+  { const r = desiredAreaStationsOf("布施周辺", ai, AON); t("周辺: 同じ名前の駅は両方の路線（布施周辺に近鉄の今里＝表の今里）", !!r && r.stations.includes("今里"), r); }
+  { const r = desiredAreaStationsOf("今里駅周辺", ai, AON); t("周辺: 今里駅周辺は地下鉄と近鉄の両方の隣（布施も・dd2dab8f）", !!r && ["今里", "鶴橋", "布施"].every((x) => r.stations.includes(x)), r); }
   t("周辺: 堺市周辺（市）は駅にしない", stationAroundStations("堺市周辺", ai) === null);
   t("周辺: 路線の周辺は駅にしない", stationAroundText("御堂筋線付近", ai) === null);
   t("周辺: 駅に当たらない周辺が1つでもあれば書き換えない", stationAroundText("本町付近、ドゥーエ周辺", ai) === null);

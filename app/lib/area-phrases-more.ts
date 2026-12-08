@@ -217,9 +217,19 @@ function splitStations(s: string, known: KnownFn): string[] {
  * 同じ名前で場所の違う駅（大阪メトロの今里と近鉄の今里は約1km離れた別の駅・路線図では1つの名前）。
  *   「今里駅周辺」の前後1駅に、近鉄側の隣（布施）を入れない（正解の束 ap12）。お客様が「近鉄今里」と書いた時は外さない。
  */
-export const SPLIT_NAME_STATIONS: Readonly<Record<string, { lines: string[]; unless: RegExp }>> = {
-  今里: { lines: ["近鉄大阪線", "近鉄難波・奈良線"], unless: /近鉄\s*今里/ },
+export const SPLIT_NAME_STATIONS: Readonly<Record<string, { lines: string[]; unless: RegExp; only?: RegExp }>> = {
+  今里: { lines: ["近鉄大阪線", "近鉄難波・奈良線"], unless: /近鉄\s*今里/, only: /(?:地下鉄|メトロ|千日前線|今里筋線)\s*(?:の)?\s*今里/ },
 };
+/**
+ * 2026-12-08 夕 作業員D（統括役・C の比べ dd2dab8f「鶴橋駅・玉造駅・今里駅・布施駅・今里駅周辺」で布施が落ちた）: 同じ名前の駅は両方の路線の前後1駅を取る
+ *   （竹内さんの決め「同名駅は沿線ごとにすべて」KB 385fe891 と同じ向き）。近鉄の側の隣を外すのは、お客様が地下鉄の今里と書いた時だけ（only）。
+ *   既定 on（AREA_SPLIT_NAME_BOTH=off で前の形＝近鉄の側の隣をいつも外す・正解の束 ap12）
+ */
+export function splitNameBothOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "all" }) => boolean }).__switchStagedOn;
+  if (g) return g("AREA_SPLIT_NAME_BOTH", env, { kind: "all" });
+  return (env.AREA_SPLIT_NAME_BOTH ?? "").trim().toLowerCase() !== "off";
+}
 /** 周辺（前後1駅）の駅から、別の駅の側の隣だけの駅を外す */
 export function dropSplitNeighbors(bases: ReadonlyArray<string>, stations: string[], text: string): string[] {
   const d = transitData();
@@ -227,6 +237,7 @@ export function dropSplitNeighbors(bases: ReadonlyArray<string>, stations: strin
   for (const b of bases) {
     const sp = SPLIT_NAME_STATIONS[b];
     if (!sp || sp.unless.test(text)) continue;
+    if (splitNameBothOn() && !(sp.only && sp.only.test(text))) continue;
     const nb = (lines: string[]) => new Set(lines.flatMap((l) => { const seq = d.lines[l] ?? []; const i = seq.indexOf(b); return i < 0 ? [] : [seq[i - 1], seq[i + 1]].filter((x): x is string => !!x); }));
     const splitN = nb(sp.lines);
     const otherN = nb(Object.keys(d.lines).filter((l) => !sp.lines.includes(l)));

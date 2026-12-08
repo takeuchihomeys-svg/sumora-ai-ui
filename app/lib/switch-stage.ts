@@ -197,6 +197,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SEED_MAPS_KEEP_MARKS", defaultStage: { kind: "all" } }, // 2026-12-08 作業員D: seed-maps が手で直した station_map の行（印）を上書きしない守り（station-map-seed-guard.ts・安全側なので既定 all・止める =off）
   { name: "AREA_TOWN_STATIONS", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D（竹内さんの決め 12/08 午後）: 町の語（堀江・新町…・ミナミ）を近くの駅に（area-town-words AREA_TOWN_STATIONS・desired-area-stations.ts・竹内さんに表を見せてから yuma）
   { name: "STATION_AROUND_ADJ", defaultStage: { kind: "off" } }, // 2026-12-08 夕 作業員D（竹内さんの決め 12/08 夕「〇〇駅周辺は隣の駅まで広げてよい」）: 駅＋周辺をその駅と line_stations の前後1駅に（desired-area-stations.ts stationAroundStations・統括役が yuma→all で上げる）
+  { name: "AREA_SPLIT_NAME_BOTH", defaultStage: { kind: "all" } }, // 2026-12-08 夕 作業員D（統括役・C の比べ dd2dab8f・竹内さんの決め「同名駅は沿線ごとにすべて」KB 385fe891）: 「今里駅周辺」は地下鉄と近鉄の両方の前後1駅（area-phrases-more dropSplitNeighbors・地下鉄の今里と書いた時だけ近鉄の側を外す・off で前の形＝正解の束 ap12）
+  { name: "AREA_LISTED_WITH_PHRASES", defaultStage: { kind: "all" } }, // 2026-12-08 夕 作業員D（統括役・C の比べ 4d51caa5）: 言い方（周辺・徒歩N分 等）がある時も同じ欄に並べた駅を area.stations に足す（condition-tiers listedStationsBesidePhrases・行き先の直前の駅は足さない・402件監査で17行・誤り0）
   { name: "AREA_PLAN_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D ブレインのエリアの1行（area-plan-line.ts・印 area_plan_line）
   { name: "AREA_PLAN_SITES_API", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D GET ?id= の area_plan（駅ごとの各サイトの路線・area-plan-sites.ts）
   { name: "CONDITION_TIERS_TIMEOUT", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（作業員A の調べ・試験の止まりの元）: 条件の段の DB の読みに 8秒の時間切れ（過ぎたら段なしで続ける・印 cond_tiers_timeout・止める時は off）
