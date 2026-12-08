@@ -12,7 +12,7 @@ import { loadReapplyStates, type ReapplyConvRow } from "@/app/lib/reapply-custom
 import { loadParallelSecondActive } from "@/app/lib/post-apply";
 import { PARALLEL_STATUSES, parallelSecondEnabled } from "@/app/lib/parallel-second";
 import { staffTodoFormatV2On, conductorViewOf } from "@/app/lib/staff-todo-format-v2";
-import { type TodoTargetRow, type TodoDeliveryRow, type OtherConvRow, type OtherPcRow, todoTargetMergeEnabled, todoSonotaMergeEnabled, pickOtherDaily, todoCloseBySentOn } from "@/app/lib/staff-todo-list";
+import { type TodoTargetRow, type TodoDeliveryRow, type TodoConditionCue, type OtherConvRow, type OtherPcRow, todoTargetMergeEnabled, todoSonotaMergeEnabled, pickOtherDaily, todoCloseBySentOn } from "@/app/lib/staff-todo-list";
 import type { TodoConditionRow } from "@/app/lib/staff-todo-instruction";
 import type { TodoPrioritySignal } from "@/app/lib/staff-todo-priority";
 import { loadBrainTargets, loadScreeningList, type BrainTarget, type ScreeningRow } from "@/app/lib/brain-attention-server";
@@ -233,6 +233,25 @@ export async function loadStaffTodoInput(sb: SupabaseClient, atMs: number = Date
     timer?.mark("moveIn");
   }
 
+  // 2026-12-08 作業員A（案 B・WORKPLACE_AREA_CUE=on の時だけ・軽い読み）: 直近3日のお客様の通のうち、職場・寄り・沿線の語がある物だけ読んで条件の変更の案にする
+  let conditionCues: TodoConditionCue[] | undefined;
+  try {
+    const wc = await import("./workplace-area-cue");
+    if (wc.workplaceAreaCueOn()) {
+      const { data } = await sb.from("messages").select("conversation_id, text, created_at").eq("sender", "customer")
+        .gte("created_at", new Date(atMs - 3 * DAY).toISOString()).lte("created_at", atIso)
+        .or("text.ilike.%職場%,text.ilike.%勤務先%,text.ilike.%会社%,text.ilike.%学校%,text.ilike.%保育園%,text.ilike.%幼稚園%,text.ilike.%寄り%,text.ilike.%視野%,text.ilike.%線も%")
+        .order("created_at").limit(500);
+      const rows = ((data ?? []) as Array<{ conversation_id: string; text: string | null; created_at: string }>).filter((m) => wc.mayHaveWorkplaceCue(m.text));
+      if (rows.length) {
+        const { loadStationTokenIndex } = await import("./desired-area-stations-server");
+        const idx = await loadStationTokenIndex(sb);
+        conditionCues = [];
+        for (const m of rows) { const c = wc.readWorkplaceAreaCue(m.text, idx); if (c) conditionCues.push({ conversation_id: m.conversation_id, message_at: m.created_at, line: wc.workplaceCueStaffLine(c), evidence: c.evidence }); }
+      }
+    }
+  } catch (e) { console.warn("[staff-todo] condition cues:", e instanceof Error ? e.message : String(e)); conditionCues = undefined; }
+
   // 2026-11-24 #667 ①（STAFF_TODO_CLOSE_BY_SENT=on の時だけ読む）: 約束のある会話の、お客様に物件を送った時刻（sent_properties・グループへの共有と確認の結果の AIX は除く）
   let propertySends: TodoDeliveryRow[] | undefined;
   if (todoCloseBySentOn() && promiseRows.length) {
@@ -252,7 +271,7 @@ export async function loadStaffTodoInput(sb: SupabaseClient, atMs: number = Date
     } catch (e) { console.warn("[staff-todo] property sends:", e instanceof Error ? e.message : String(e)); propertySends = undefined; }
   }
   return {
-    ...(propertySends ? { propertySends } : {}),
+    ...(propertySends ? { propertySends } : {}), ...(conditionCues?.length ? { conditionCues } : {}),
     atMs, conversations, facts, customerTurns, marks, aixItems: aixRows, promises: promiseRows, viewings: viewingRows, messages: messageRows,
     everSent: [...everSent], deliveries, conditions, ...(moveInTurns ? { moveInTurns } : {}), ...(twoLine ? { nextActions } : {}),
     ...(mergeTargets || mergeSonota ? { targets, screening: mergeTargets ? screeningRows.map((r) => r.customerName) : [] } : {}),
