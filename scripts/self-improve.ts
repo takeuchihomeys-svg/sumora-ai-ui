@@ -228,6 +228,8 @@ async function main() {
   { const cc = countChangeMorningLine(jstDay(now)); if (cc) lines.push(cc); }
   // 2026-11-29 作業員L（竹内さん 11/29「スイッチも連携できる部分はちゃんと連携」）: スイッチのつながりの穴 ①作っても使われない・②読んでも届かない（コードの既定・費用0）
   try { lines.push(linkHolesMorningLine(buildSwitchLinks().holes)); } catch (e) { lines.push(`- スイッチのつながりの穴: 失敗（${String(e).slice(0, 60)}）`); }
+  // 2026-12-08 作業員L2（竹内さん KB 379f3ca0 の③・統括役の OK）: 合う AIX が無い場面＋AIX があるのに手打ち（使われ方の見張り）＝晩の find-aix-gaps が書いた aix-gaps.json を読むだけ
+  try { const ag = JSON.parse(readFileSync(join(examCacheRootTm(), "aix-gaps.json"), "utf8")) as { at?: string; line?: string }; lines.push(`- ${ag.line ?? "合う AIX が無い場面: 形が違う"}（${String(ag.at ?? "").slice(5, 16)}）`); } catch { lines.push("- 合う AIX が無い場面: 晩の結果なし（find-aix-gaps）"); }
   // 2026-11-29 作業員L: 道具の道筋の地図（晩の仕事が書いた tool-route-map.json を読むだけ）
   try { const tm = JSON.parse(readFileSync(join(examCacheRootTm(), "tool-route-map.json"), "utf8")) as { places: ToolPlace[]; mismatch: unknown[] }; lines.push(`${toolMapMorningLine(tm.places)}｜台帳の段との食い違い ${tm.mismatch.length}`); } catch { /* 晩の仕事がまだ */ }
   if (doCore) {

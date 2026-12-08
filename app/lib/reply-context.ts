@@ -13,6 +13,7 @@ import { resolveInitialCostTight, INITIAL_COST_SAVE_DECL_RE, INITIAL_COST_SAVE_L
 // 2026-09-18 竹内（𝒮❦ 事例）: 待ちが生まれた場面は「次にいつ何をご連絡するか」を約束する
 import { resolveWaitingSituation, WAITING_COMMITMENT_RE } from "./waiting-commitment";
 import { costQuestionBeforeProperty } from "./cost-question-scope";
+import { brainCondPointsAtObject, brainCondObjectGuardOn } from "./brain-cond-object-guard"; // 2026-12-08 作業員L2（BRAIN_COND_OBJECT_GUARD 既定 off）
 
 // ─────────────────────────────────────────────────────────────
 // 0. メッセージ単位（page.tsx / bg-async が未返信メッセージを結合する専用区切り）
@@ -1065,7 +1066,11 @@ export function classifyCustomerResponse(
     if (!found.has("concern") && anchoredConcern) put("concern", `brain:customer_concern=${anchoredConcern}`);
     if (!found.has("question") && (b.customer_questions?.length ?? 0) > 0) put("question", `brain:customer_questions[${b.customer_questions!.length}]`);
     // 物件の見送りだけの発言を brain が条件変更と読んでも条件変更にしない（見送りの行を除いて条件の宣言が残る時だけ）
-    if (!found.has("condition_change") && b.condition_change_type && b.condition_change_type !== "none"
+    // 2026-12-08 作業員L2（3bc32fb5・BRAIN_COND_OBJECT_GUARD 既定 off）: ブレインの値だけが根拠で、お客様が特定の物・送った範囲を指して聞いている番
+    //   （「ここは募集してますか」「ピックアップされてるとこから〇〇付きの部屋ありますか」・画像/URL の持ち込み）は条件の変更にしない（線と実物は brain-cond-object-guard.ts）
+    const condObj = b.condition_change_type && b.condition_change_type !== "none" && !found.has("condition_change") && brainCondObjectGuardOn() ? brainCondPointsAtObject(rawForCond, { sentAny }) : null;
+    if (condObj) noteWriterMark("brain_cond_object_guard");
+    if (!found.has("condition_change") && b.condition_change_type && b.condition_change_type !== "none" && !condObj
       && !(pass && !CUST_CONDITION_STATEMENT_RE.test(rawForCond))) put("condition_change", `brain:condition_change_type=${b.condition_change_type}`);
     // ④-b 旧実装の `b.hesitancy_pattern === "concern"` は HESITANCY_PATTERNS に存在しない値で**永久に false**（死んだ条件）。
     //     正しい値 thinking / callback / undecided は一切使われていなかった。thinking 側に合流させる

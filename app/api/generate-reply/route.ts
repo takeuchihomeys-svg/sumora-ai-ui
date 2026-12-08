@@ -273,6 +273,7 @@ import {
   IMAGE_TEXT_LABEL, isImageTextUnit, customerOwnWords,
   SEE_MORE_LISTINGS_PREFIX, customerAsksMoreListings,
 } from "@/app/lib/reply-context";
+import { brainCondPointsAtObject, brainCondObjectGuardOn } from "@/app/lib/brain-cond-object-guard"; // 2026-12-08 作業員L2（BRAIN_COND_OBJECT_GUARD 既定 off）
 import { insertInitialCostSave, resolveInitialCostTight } from "@/app/lib/initial-cost-tight";
 import { imageUnitLabel } from "@/app/lib/chat-screenshot-speaker";
 import { sanitizeJsonForDb } from "@/app/lib/db-json-sanitize";
@@ -1257,7 +1258,10 @@ function buildGenerationMessages(
   //   追加かどうかは決定論（condition-expansion.ts）で決める（設計知見「決定論で算出できる値は LLM に選ばせない」）。
   const expansionVerdict = detectConditionExpansion(customerMessage);
   const brainConditionChangeType = brainFreshForMessage ? (brainMeta?.condition_change_type ?? null) : null;
-  if (brainConditionChangeType) {
+  // 2026-12-08 作業員L2（3bc32fb5・BRAIN_COND_OBJECT_GUARD 既定 off）: 往復の型（reply-context ④）と同じ線で、特定の物・送った範囲を指す問いの番は
+  //   「必ずピックアップ宣言」の注記を出さない（同じ側に押す物を揃える）。ここは送った物件の数を持たないので sentAny は true（送った範囲の語そのものが送った後の言い方）
+  const condNoteObjectGuard = !!brainConditionChangeType && brainCondObjectGuardOn() && !!brainCondPointsAtObject(customerMessage, { sentAny: true });
+  if (brainConditionChangeType && !condNoteObjectGuard) {
         const changeType: string = brainConditionChangeType;
         const typeLabel: Record<string, string> = {
           area_change: "エリア変更",
