@@ -79,6 +79,15 @@ async function main() {
   t("受け取り: 根拠あり→要確認でない", !saved.items.find((x) => x.item === "floor_plan")?.needs_check);
   t("受け取り: 印", (meta.material_marks as Record<string, number>).pref_map === 1 && (meta.pref_map as { full: boolean }).full === true);
 
+  // 印（材料を足した番・試験の道でも数える）
+  const mk: Record<string, number> = {};
+  pmb.prefMapMarkInto(mk, "\n顧客条件: x" + s1);
+  t("印: 材料を足した番は字数", (mk.pref_map_material ?? 0) > 10 && (mk.pref_map_material ?? 0) < s1.length);
+  const mk2: Record<string, number> = {};
+  pmb.prefMapMarkInto(mk2, "\n顧客条件: x");
+  t("印: 足していない番は立てない", !("pref_map_material" in mk2));
+  t("見出し: 判断には使わないと書く", s1.includes("返信か AIX か・今送るかどうかの判断には使わない") && s1.includes("reply_mode・action・返信の方向の決め方は変えない"));
+  t("brain-core: 印の呼び出し", /prefMapMarkInto\(materialMarks, condText\)/.test(core));
   console.log(`pref-map-brain: ${ok} OK / ${ng} NG`);
   if (ng) process.exit(1);
 }

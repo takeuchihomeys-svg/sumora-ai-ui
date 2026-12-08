@@ -727,7 +727,7 @@ export async function POST(req: NextRequest) {
       //   （その回だけの上書きは brain-core が AIX の検索に載せる・condition-change-scope.ts）
       // 2026-09-30 判断は発言ごと（未返信の束の先の「今回だけ」で後の切り替えの発言まで止めない・橋には今回だけの発言を渡さない）
       const bridgeBundle = brainGateDirect?.meta?.condition_change_type
-        ? resolveScopeForBundle({ text: effectiveTargetMessage, brainScope: brainGateDirect.meta.condition_change_scope })
+        ? resolveScopeForBundle({ text: effectiveTargetMessage, brainScope: brainGateDirect.meta.condition_change_scope, brainFirst: (await import("@/app/lib/cond-scope-brain")).condScopeBrainFirstOn() }) // 2026-12-09 作業員E ④（BRAIN_COND_SCOPE_FIRST 既定 off）
         : null;
       const bridgeScope = bridgeBundle?.decision ?? null;
       if (bridgeScope && bridgeScope.scope !== "permanent") console.log(JSON.stringify({ tag: "bg-async:bridge-skip-scope", convId, ...bridgeScope }));
