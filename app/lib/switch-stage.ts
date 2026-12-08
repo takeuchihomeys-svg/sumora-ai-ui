@@ -225,6 +225,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SENT_PROPERTY_AREA_CUE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員A（案 C）: お客様が送ってきた物件の駅 → 希望エリアに足すかの候補（記録だけ・sent-property-area-cue）
   { name: "TODO_TWO_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（built_off の棚卸し B・統括役の頼み）: やることリストの2行（スタッフの画面だけ・env だけで読んでいた物を名簿へ・答えは今と同じ）
   { name: "TARGET_SUMOWARI", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: 注目の一覧のスモ割の印（スタッフの画面だけ）
+  { name: "BRAIN_COND_OBJECT_GUARD", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L2（3bc32fb5）: 特定の物・送った範囲を指す問いをブレインの condition_change_type だけで条件の変更にしない（reply-context ④）
   { name: "SENT_SCOPE_EQUIPMENT_AIX", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: 送った物件の中の設備の問い→材料の1行と check_pattern sent_equipment（AIX 物件について→設備について）
   { name: "CHECK_NAME_FILL", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: 物件確認した の物件名の先入れと記録（決定論）
   { name: "PROPERTY_AGE_FROM_YEAR", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: お客様が送った物件の資料の築年を「築年月」の形からも取る（決定論の読み取り）

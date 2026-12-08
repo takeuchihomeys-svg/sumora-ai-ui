@@ -8,6 +8,7 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   SCENE_SKILLS: { mark: "scene_skills", path: "draft", ledger: 117 },
   COMPOSE_LEAD_JUDGE_FIRST: { mark: "compose_lead_judge", path: "draft", ledger: 198 },
   COMPOSE_DEST_FROM_BRAIN: { mark: "compose_dest_brain", path: "draft", ledger: 199 },
+  BRAIN_COND_OBJECT_GUARD: { mark: "brain_cond_object_guard", path: "draft", ledger: 0 }, // 2026-12-08 作業員L2（3bc32fb5・ブレインの値だけで条件の変更にしない番）
   CLOSER_COMMIT_RULE_FIRST_ONLY: { mark: "closer_first_only", path: "draft", ledger: 206 },
   ASK_PARTS_MIXED_NEEDS_CHECK: { mark: "ask_parts_mixed", path: "draft", ledger: 270 },
   COMPOSE_CLOSING_TABLE: { mark: "compose_closing", path: "draft", ledger: 347 },
