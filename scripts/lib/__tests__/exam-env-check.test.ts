@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 // 試験の依頼の env の名前の突き合わせ（scripts/lib/exam-env-check.ts）
 // 実行: npx tsx scripts/lib/__tests__/exam-env-check.test.ts（全 PASS で exit 0）
-import { checkEnvNames, missingPrereqs, nearNames, sameAsDefault } from "../exam-env-check";
+import { checkEnvNames, missingPrereqs, nearNames, sameAsDefault, SWITCH_PREREQ, SWITCH_REQUIRES, prereqFixEnv, prereqBlockLine, PREREQ_PASS_FLAG } from "../exam-env-check";
 
 let pass = 0, fail = 0;
 const ok = (name: string, c: boolean, d: unknown = "") => { if (c) pass++; else { fail++; console.error(`✗ ${name}`, d); } };
@@ -19,5 +21,32 @@ ok("off で積む時は前提を見ない", missingPrereqs({ COMPOSE_LEAD_JUDGE_
 const rd = new Map([["COMPOSE_VALUE_SLOTS", { kind: "bool", lit: "off", dflt: "", lower: true }], ["INFO_FILL_MAP", { kind: "bool", lit: "on", dflt: "", lower: true }]]);
 ok("既定 on の物を on で積むと差が出ない", JSON.stringify(sameAsDefault({ COMPOSE_VALUE_SLOTS: "on", INFO_FILL_MAP: "on" }, rd)) === JSON.stringify(["COMPOSE_VALUE_SLOTS"]));
 ok("本番の .env.local で on の物も差が出ない", sameAsDefault({ INFO_FILL_MAP: "on" }, rd, { INFO_FILL_MAP: "on" }).includes("INFO_FILL_MAP"));
+// 2026-12-09 作業員C（統括役の頼み）: 親子の関所（表は SWITCH_PREREQ の1つ・--parent-off-ok だけで通す）
+ok("表は1つ（SWITCH_REQUIRES は SWITCH_PREREQ と同じ物）", SWITCH_REQUIRES === SWITCH_PREREQ);
+{ const e = { APPLY_ROUTE_ACK_SETUP_NOT_TODAY: "on", EXAM_STOP_EARLY: "off" }; const m = missingPrereqs(e);
+  ok("11/29 の実物: 子だけ on は親 APPLY_ROUTE_NEXT_BY_TURN=on が要る", m.length === 1 && m[0].need === "APPLY_ROUTE_NEXT_BY_TURN=on", m);
+  ok("足すべき --env は親が先・依頼の env はそのまま", prereqFixEnv(e, m) === "--env=APPLY_ROUTE_NEXT_BY_TURN=on,APPLY_ROUTE_ACK_SETUP_NOT_TODAY=on,EXAM_STOP_EARLY=off", prereqFixEnv(e, m));
+  ok("断る文に足すべき --env と --parent-off-ok", prereqBlockLine(e, m).includes("足す: --env=APPLY_ROUTE_NEXT_BY_TURN=on,") && prereqBlockLine(e, m).includes("--parent-off-ok")); }
+ok("GREETING_SENT_SKIP も同じ親", missingPrereqs({ APPLY_ROUTE_GREETING_SENT_SKIP: "on" })[0]?.need === "APPLY_ROUTE_NEXT_BY_TURN=on");
+ok("子が2つ・親1つ: 親が要る行は子ごと（--env には親を1回だけ）", (() => { const e = { APPLY_ROUTE_ACK_SETUP_NOT_TODAY: "on", APPLY_ROUTE_GREETING_SENT_SKIP: "on" }; const m = missingPrereqs(e); return m.length === 2 && prereqFixEnv(e, m) === "--env=APPLY_ROUTE_NEXT_BY_TURN=on,APPLY_ROUTE_ACK_SETUP_NOT_TODAY=on,APPLY_ROUTE_GREETING_SENT_SKIP=on"; })());
+ok("親も入れれば通る", missingPrereqs({ APPLY_ROUTE_NEXT_BY_TURN: "on", APPLY_ROUTE_ACK_SETUP_NOT_TODAY: "on", APPLY_ROUTE_GREETING_SENT_SKIP: "on" }).length === 0);
+ok("親だけ on は断らない", missingPrereqs({ APPLY_ROUTE_NEXT_BY_TURN: "on" }).length === 0);
+ok("CUSTOMER_KARTE_TIERS は CUSTOMER_KARTE が要る", missingPrereqs({ CUSTOMER_KARTE_TIERS: "on" })[0]?.need === "CUSTOMER_KARTE=on");
+ok("TURN_READ_FOCUS・TURN_READ_TOPICS は TURN_READ=on が要る（既定の log では効かない）", missingPrereqs({ TURN_READ_FOCUS: "on", TURN_READ_TOPICS: "on" }).every((m) => m.need === "TURN_READ=on") && missingPrereqs({ TURN_READ_FOCUS: "on", TURN_READ: "log" }).length === 1);
+ok("本番の組（下敷き）で親が on / all なら通す", missingPrereqs({ CUSTOMER_KARTE_TIERS: "on" }, {}, { CUSTOMER_KARTE: "all" }).length === 0 && missingPrereqs({ CUSTOMER_KARTE_TIERS: "on" }, {}, { CUSTOMER_KARTE: "on" }).length === 0);
+ok("子が off なら見ない", missingPrereqs({ APPLY_ROUTE_ACK_SETUP_NOT_TODAY: "off" }).length === 0);
+ok("旗の名は parent-off-ok", PREREQ_PASS_FLAG === "parent-off-ok");
+{ const src = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8");
+  const i = src.indexOf("const miss = missingPrereqs(all, dot"), seg = src.slice(i, src.indexOf("const same = sameAsDefault", i));
+  ok("conductor: 前提の関所は --parent-off-ok だけで通す（--allow-unread-env・--env-off-ok では通さない）", i > 0 && seg.includes("if (miss.length && !flag(PREREQ_PASS_FLAG)) throw new Error(prereqBlockLine(all, miss))") && !seg.includes("allow-unread-env") && !seg.includes("env-off-ok"));
+  ok("conductor: --allow-unread-env は読まれていない名前を通す働きを残す", src.includes(`if (!flag("allow-unread-env")) throw new Error(formatUnread(c, cwd))`));
+  ok("conductor: 本番の組の親も数える", src.includes("missingPrereqs(all, dot, readProdEnvCache(PROD_ENV_FILE)")); }
+// 表の行が指すコードの線が今もある（行が古くならないように）
+{ const lib = (p: string) => readFileSync(join(__dirname, "..", "..", "..", "app", "lib", p), "utf8");
+  const arn = lib("apply-route-next.ts"), wr = arn.slice(arn.indexOf("export function withRefinedNext"));
+  ok("線: withRefinedNext は親が off なら何もしない", wr.split("\n")[1]?.trim() === "if (!applyRouteNextByTurnOn(env)) return loc;");
+  const tr = lib("turn-read.ts").split("\n");
+  ok("線: turnReadFocusOn／turnReadTopicsOn は TURN_READ=on の時だけ", ["turnReadFocusOn", "turnReadTopicsOn"].every((fn) => tr.some((l) => l.includes(`export function ${fn}`) && l.includes(`turnReadMode(env) === "on" &&`))));
+  ok("線: karteTiersOn を読むのは customer-karte だけ・本番の道は customerKarteOn の中", lib("customer-karte.ts").includes("karteTiersOn(i.env)") && lib("brain-core.ts").includes("ck.customerKarteOn() && ")); }
 console.log(`exam-env-check: ${pass} PASS / ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

@@ -80,7 +80,7 @@ import { seqRegressions, examSeqScoreOn, wantSeqOf as wantSeqOfProblem } from ".
 import { planExam, kindSuggest, readExamResult, splitCmdArgs, needsBaseIds, specMissingIds, runBaseCheck, BRAIN_USD_PER_REP, DRAFT_USD_PER_REP, pathRegressions, type CmpLite, type PathRowLite } from "./lib/exam-plan";
 import { fillProblemsFromShared, sharedProblemsEnabled } from "./lib/exam-problems-store";
 import { bisectPlan } from "./lib/exam-bisect";
-import { checkEnvNames, formatUnread, missingPrereqs, sameAsDefault } from "./lib/exam-env-check";
+import { checkEnvNames, formatUnread, missingPrereqs, prereqBlockLine, PREREQ_PASS_FLAG, sameAsDefault } from "./lib/exam-env-check";
 import { syncExamWorktree } from "./lib/exam-worktree-sync";
 import * as rl from "./lib/runner-lock"; // 2026-12-08 作業員C: 係の鍵（起動時刻・鼓動・レーン）
 import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, preflightGateMode } from "./lib/exam-preflight-reach";
@@ -422,8 +422,10 @@ async function addJob(): Promise<void> {
     }
     // 前提のスイッチ（K2 の突き合わせの表 11/21）が欠けていれば積まない・本番の既定と同じ値は差が出ない（知らせるだけ）
     const all = { ...env, ...cmdSwitches }, dot = readDotenvLocal(cwd);
-    const miss = missingPrereqs(all, dot);
-    if (miss.length && !flag("allow-unread-env")) throw new Error(`前提のスイッチが無い: ${miss.map((m) => `${m.name} は ${m.need} が要る（${m.why}）`).join("／")}（どうしても積む時は --allow-unread-env）`);
+    // 2026-12-09 作業員C（統括役の頼み）: 前提の関所は --parent-off-ok だけで通す（--allow-unread-env は読まれていない名前を通す働きだけ）・本番の組の親も数える・断る文に足すべき --env
+    const miss = missingPrereqs(all, dot, readProdEnvCache(PROD_ENV_FILE)?.env ?? {});
+    if (miss.length && !flag(PREREQ_PASS_FLAG)) throw new Error(prereqBlockLine(all, miss));
+    if (miss.length) console.warn(`⚠ ${prereqBlockLine(all, miss)}（--${PREREQ_PASS_FLAG} で積む）`);
     const same = sameAsDefault(all, appReaders(cwd), dot);
     if (same.length) console.warn(`⚠ 本番の既定と同じ値＝差が出ない名前: ${same.join(",")}（外すか、off にして確かめる）`);
   }
