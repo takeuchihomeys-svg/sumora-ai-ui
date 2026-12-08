@@ -111,7 +111,8 @@ export function readSearchModeMaterial(input: {
     // 距離の言い方は区切る前に全体で見る（「港区から車で30分」を区と読まない）
     const dist = area.match(DIST_RE);
     if (dist) cues.push({ kind: "distance_from", text: area, from: "field", ref: "desired_area" });
-    for (const raw of area.split(/[,、・/s　（）()「」]+/)) {
+    // 2026-12-09 作業員L2: 区切りの書き損じ（/s ＝「s」と「/」で切っていた）を \s に直した（splitAreaTokens と同じ区切り）
+    for (const raw of area.split(/[,、・\/\s　（）()「」]+/)) {
       const t = raw.trim().replace(SUFFIX_RE, "").replace(/近く$/, "");
       if (t.length < 2) continue;
       const around = t !== raw.trim() && !/近く$/.test(raw.trim()); // 「〇〇周辺」「〇〇あたり」（竹内さん 12/08: 近くの駅で探す）
