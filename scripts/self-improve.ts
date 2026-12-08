@@ -825,6 +825,17 @@ async function main() {
     lines.push(`- 画像の欄の埋まり（${imgDay}・${(qi ?? []).length}欄）: 90% に届かない ${low.length}${low.length ? `（${low.slice(0, 6).map((r) => `${r.metric.replace("image_fill:", "")} ${Math.round(Number(r.value) * 100)}%`).join("・")}）` : ""}`);
     if (low.length) growthFix.push(`画像の欄の埋まりが 90% に届かない ${low.length}欄（${low.slice(0, 3).map((r) => `${r.metric.replace("image_fill:", "")} ${Math.round(Number(r.value) * 100)}%`).join("・")}）→ 作業員G・台帳 #509`);
   }
+  // 物件検索の数（作業員D・2026-12-08 夜・統括役の頼み「今夜は物件検索が最優先」）: 前の日 JST の 5件未満・0件の検索／スタッフがエリアを広げて探し直した会話／送った物件のうち拡張が出した物の割合
+  //   決まりは app/lib/search-morning-counts.ts（LLM なし・その日の分だけの軽い読み）。metric は morning_search:*（search_% の LIKE＝上の統括Pro の1行に当たらない頭）
+  if (doMetrics && existsSyncPU("scripts/search-morning-counts.ts")) {
+    const sDay = jstDay(now - 86_400_000);
+    let sLine: string | null = null;
+    try {
+      const out = runTsx(["scripts/search-morning-counts.ts", ...(flag("write") ? ["--write"] : []), `--day=${sDay}`], 180_000);
+      sLine = String(out ?? "").split(/\r?\n/).find((l) => l.startsWith("- 物件検索の数")) ?? null;
+    } catch { lines.push("- 物件検索の数: 台本が失敗（作業員D・scripts/search-morning-counts.ts）"); }
+    if (sLine) lines.push(sLine);
+  }
   // 土台の埋まり（竹内さん 11/21「土台足りていない部分あればちゃんといれていき、細部までもととのえていく」・土台の統括＝作業員N・scripts/foundation-fill.ts）
   const ff = doMetrics ? await foundationFill(sb).catch(() => null) : null;
   const fillRows: Array<{ metric: string; value: number | null; n: number | null; detail?: Record<string, unknown> }> = [];

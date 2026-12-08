@@ -217,3 +217,8 @@
 - 周辺: `stationAroundStations`（駅＋周辺／付近／あたり／辺り／近辺／近く／界隈・方面や沿いは入れない）→その駅と line_stations の前後1駅。
   路線ごとに「その token の realpro_lines にその路線がある」時だけ（JR難波の隣の今宮・近鉄の今里＝表の今里は地下鉄 を入れない）。1つの駅に読めない隣（河内永和）は入れない。「堺市周辺」等の市・区（駅と書いていない）と路線は駅にしない。
   監査 `scripts/audit-station-around-1208.ts`: 403件・周辺の区切り 68行・変わる 23行（目で読んで誤り0）・黙って落ちる0・二度処理0
+
+## 毎朝の物件検索の3つの数（作業員D・2026-12-08 夜・統括役の頼み）
+- 台本 `scripts/search-morning-counts.ts`（前の日 JST・`--write` で quality_daily へ）・決まり `app/lib/search-morning-counts.ts`・試験 `app/lib/__tests__/search-morning-counts.test.ts`。毎朝の1枚（scripts/self-improve.ts）が呼んで1行を出す
+- metric は `morning_search:few_results`／`zero_results`／`staff_area_widen`／`ext_sent_overlap`（scope all）。`search:` にしない（統括Pro の1行が `like search_%` で読み、`_` が1字に当たって「最新の日」がずれるため）
+- 分かった事（12/02〜07）: 終わった検索の多くで result が null（件数が読めない）・property_count 0 でも count_number/count_text/zero_reason が無い「件数の字が無い0」がある→別に数えて出す。送った物件の大半は画像から読んだ物（vision）で pickup_id が無く、拡張の物件と名前でも重ならない（30日: AIX で送った 130 のうち pickup_id 57・名前 58／画像 302 のうち 0）
