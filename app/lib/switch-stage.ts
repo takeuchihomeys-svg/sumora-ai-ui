@@ -30,7 +30,6 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AFTER_DECISION_RECORDS", defaultStage: { kind: "off" } },
   { name: "PICKUP_SPEC_SHARED", defaultStage: { kind: "off" } },
   { name: "SEARCH_CONDITION_VIEW", defaultStage: { kind: "off" } },
-  { name: "WORKPLACE_AREA_CUE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員A（案 B）: 職場・〇〇寄り・〇〇線も視野 → 条件の変更の案（記録だけ・workplace-area-cue）
   { name: "SHADOW_REACH", defaultStage: { kind: "off" } }, // #823 影の届き（記録だけ）
   { name: "CHECK_NOW_POSSIBLE_LINE", defaultStage: { kind: "off" } }, // #821 今確かめられるか
   { name: "PICKUP_FIT_NOW_LINE", defaultStage: { kind: "off" } }, // #821 送れる候補が今の条件にも合うか
@@ -206,6 +205,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "OUR_PARTS_PROMISE_WIDE", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
   { name: "ACK_CONFIRM_WAIT_LINE", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
   { name: "DESIRED_AREA_STATIONS_STORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D（竹内さんの依頼 12/08・物件検索の条件整理）: 条件を書く時に desired_area を駅の表（station_map）の token の列挙に（元の言い方は other_requests の先頭・desired-area-stations.ts・統括役が yuma→all で上げる）
+  { name: "SEED_MAPS_KEEP_MARKS", defaultStage: { kind: "all" } }, // 2026-12-08 作業員D: seed-maps が手で直した station_map の行（印）を上書きしない守り（station-map-seed-guard.ts・安全側なので既定 all・止める =off）
+  { name: "AREA_TOWN_STATIONS", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D（竹内さんの決め 12/08 午後）: 町の語（堀江・新町…・ミナミ）を近くの駅に（area-town-words AREA_TOWN_STATIONS・desired-area-stations.ts・竹内さんに表を見せてから yuma）
   { name: "AREA_PLAN_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D ブレインのエリアの1行（area-plan-line.ts・印 area_plan_line）
   { name: "AREA_PLAN_SITES_API", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D GET ?id= の area_plan（駅ごとの各サイトの路線・area-plan-sites.ts）
   { name: "CONDITION_TIERS_TIMEOUT", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（作業員A の調べ・試験の止まりの元）: 条件の段の DB の読みに 8秒の時間切れ（過ぎたら段なしで続ける・印 cond_tiers_timeout・止める時は off）
@@ -215,6 +216,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "UNSCORED_WISH_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（#790・竹内さんの決定 12/08）: 設備の鍵に当たらない希望（点に入らない）をブレインと AIX の物件を送る文の材料に1行（unscored-wish-line.ts・印 unscored_wish_line）
   { name: "MOVE_IN_WANT_KINDS_SCORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（竹内さんの決定 12/08「条件の欄は全部 AIX ツールの採点に届かせる」）: 入居時期の過ぎた・幅のある・縛り無し・読めない希望の札（move-in-want-score.ts・売上サポの記録の口 recordPickupBatch で読む）
   { name: "NEW_ARRIVAL_SENT_ROOM_ONLY", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（統括役・会話 3d2b1f6a の件）: 売上サポの🆕新着の数で、送った物件の建物に当たる行を外すのを「こちらが前に送った同じ部屋だけ外す」に（物件確認した＝お客様の持ち込みの記録は外す元にしない・new-arrivals.ts ⑤'・画面からも import される＝__switchStagedOn の口）
+  { name: "SENT_PROPERTY_AREA_CUE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員A（案 C）: お客様が送ってきた物件の駅 → 希望エリアに足すかの候補（記録だけ・sent-property-area-cue）
+  { name: "WORKPLACE_AREA_CUE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員A（案 B）: 職場・〇〇寄り・〇〇線も視野 → 条件の変更の案（記録だけ・workplace-area-cue）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

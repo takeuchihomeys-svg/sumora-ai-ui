@@ -8,7 +8,9 @@
 //     同じ駅の行が2つある時は確かな行＝confidence の高い行・hardcoded を採る。例 なんば(80)／難波(100) → 難波）
 //   - 通勤型: plan の駅（分の短い順・AREA_PLAN_MAX_STATIONS まで）＋「〜も」で足した駅・区
 //   - 具体の駅の列挙（「弁天町駅、森ノ宮駅」）: 駅と区だけの書き方の時だけ token にそろえる（路線・地名・広い範囲・方角・以外・読めない語が混ざる物は今は触らない）
-//   - 駅と区（所在地）が混ざる結果は書かない（12/08 竹内さん訂正: 検索は所在地か駅のどちらか一方。町の語＝堀江・新町・〇〇周辺も決め待ちで触らない）
+//   - 駅と区（所在地）が混ざる結果は書かない（12/08 竹内さん訂正: 検索は所在地か駅のどちらか一方）
+//   - 町の語（堀江・新町・島之内…・ミナミ）は 12/08 午後の竹内さんの決めで近くの駅に（AREA_TOWN_STATIONS・既定 off の間は今までどおり要確認の1行）
+//   - お客様の「難波」は南海の難波と地下鉄のなんばの両方（STATION_TOGETHER・12/08 午後の竹内さんの決め）
 //   - 表に無い・確かでない駅は desired_area に入れず、other_requests に「読めなかった駅: 〇〇」（拡張に推測の名前を渡さない）。駅が1つも残らなければ書き換えない
 //   - 竹内さんの決め（12/08）: 元の言い方は other_requests の先頭に「エリアの元の言い方: <元の文>」を1行（同じ行が既にあれば足さない）。
 //     履歴（property_condition_history）は書く口の recordConditionHistory が old→new を残す（直した後の updates を渡す）。新しい列は作らない
@@ -20,13 +22,17 @@ import { AREA_PLAN_MAX_STATIONS } from "./osaka-area-profile";
 import { normStation } from "./osaka-geo";
 import { stagedOnGlobal } from "./staged-global";
 import { stationTokenOf, type StationTokenIndex } from "./station-token-index";
-import { areaTownPendingWords, withAreaTownPendingNote } from "./area-town-words";
+import { areaTownPendingWords, withAreaTownPendingNote, replaceTownWordsWithStations, withoutAreaTownPendingNote } from "./area-town-words";
 
 type Env = Record<string, string | undefined>;
 export const DESIRED_AREA_STATIONS_SWITCH = "DESIRED_AREA_STATIONS_STORE";
 export const AREA_ORIGINAL_NOTE_HEAD = "エリアの元の言い方: ";
 export const AREA_UNREAD_NOTE_HEAD = "読めなかった駅: ";
 export const desiredAreaStationsOn = (env?: Env) => stagedOnGlobal("DESIRED_AREA_STATIONS_STORE", env);
+/** 竹内さんの決め（12/08 午後）: 町の語（堀江・新町…・ミナミ）は近くの駅で探す（area-town-words の AREA_TOWN_STATIONS）。既定 off・竹内さんに表を見せてから yuma */
+export const areaTownStationsOn = (env?: Env) => stagedOnGlobal("AREA_TOWN_STATIONS", env);
+/** 竹内さんの決め（12/08 午後）: お客様の「難波」は地下鉄のなんばも含める＝南海の難波と地下鉄のなんばの両方の token を入れる（両方が確かな行の時だけ） */
+const STATION_TOGETHER: Readonly<Record<string, readonly string[]>> = { 難波: ["なんば", "難波"], なんば: ["なんば", "難波"] };
 
 export type AreaStations = { area: string; kind: "plan" | "concrete"; stations: string[]; wards: string[]; unread: string[] };
 const wardName = (w: string) => w.replace(/^大阪市/, "");
@@ -34,7 +40,12 @@ const uniqPush = (xs: string[], v: string) => { const t = v.trim(); if (t && !xs
 
 function fromNames(kind: AreaStations["kind"], names: string[], wards: string[], idx: StationTokenIndex): AreaStations | null {
   const stations: string[] = [], unread: string[] = [], ws: string[] = [];
-  for (const n of names) { const t = stationTokenOf(n, idx); if (t) uniqPush(stations, t); else uniqPush(unread, n); }
+  for (const n of names) {
+    const t = stationTokenOf(n, idx);
+    if (!t) { uniqPush(unread, n); continue; }
+    const tg = STATION_TOGETHER[t];
+    if (tg && tg.every((x) => idx.exact.has(x))) for (const x of tg) uniqPush(stations, x); else uniqPush(stations, t);
+  }
   for (const w of wards) uniqPush(ws, wardName(w));
   if (!stations.length && !ws.length) return null;
   return { area: [...stations, ...ws].join("・"), kind, stations, wards: ws, unread };
@@ -42,9 +53,14 @@ function fromNames(kind: AreaStations["kind"], names: string[], wards: string[],
 
 /** どの駅か1つに決まらない語（監査で見た物だけ・推測で足さない） */
 const AMBIGUOUS_STATION_WORDS = new Set(["住之江"]);
+/** 駅が付かない時だけ決まらない語（「大阪駅」は駅・「大阪」は街かもしれない） */
+const AMBIGUOUS_BARE_WORDS = new Set(["大阪"]);
 /** 具体の駅の書き方: 区切り（、・,〜 空白）ごとの語が全部、出した駅か読めなかった駅に当たるか */
 function concreteCovers(raw: string, out: AreaStations, idx: StationTokenIndex): boolean {
-  const pieces = raw.split(/[、・,，\s　〜～]+/).map((p) => p.trim().replace(/駅$/, "")).filter(Boolean);
+  const rawPieces = raw.split(/[、・,，\s　〜～]+/).map((p) => p.trim()).filter(Boolean);
+  // 監査（12/08 午後）: 「東高麗橋周辺、大阪」の「大阪」は大阪駅でなく大阪（の街）。駅の付かない「大阪」だけの区切りは駅か所在地か決まらない → 書かない
+  if (rawPieces.some((p) => AMBIGUOUS_BARE_WORDS.has(p))) return false;
+  const pieces = rawPieces.map((p) => p.replace(/駅$/, ""));
   // 監査: 「阪神尼崎」が JR の尼崎に寄る（会社の前置きを外すと別の駅になる）・「住之江」は住之江公園か住ノ江か決まらない → 書かない
   if (pieces.some((p) => (/^(阪神|阪急|京阪|近鉄|南海|大阪メトロ|メトロ|地下鉄)/.test(p) && !idx.exact.has(p)) || AMBIGUOUS_STATION_WORDS.has(p))) return false;
   return pieces.every((p) => {
@@ -91,6 +107,10 @@ export function desiredAreaStationsOf(desiredArea: string | null | undefined, id
     // 沿線区間（統括役の頼み 12/08・line_stations の並びで両端の間の駅を全部）
     out = fromNames("concrete", lineSectionStations(raw, idx)!, [], idx);
   } else {
+    // 竹内さんの決め（12/08 午後）: 町の語は近くの駅に置き換えてから、同じ具体の駅の読み（区切りごとに必ず当たるかの確かめ）に通す。
+    //   区が混ざる・読めない区切りがある時は下の確かめで null（書き換えない＝今までどおり要確認の1行）
+    const town = areaTownStationsOn(env) ? replaceTownWordsWithStations(raw) : null;
+    if (town) return desiredAreaStationsOf(town.text, idx, { ...(env ?? process.env), AREA_TOWN_STATIONS: "off" });
     // 竹内さん（12/08）: 「〇〇周辺／付近／あたり／近く」はまわりの駅で探す（どの駅を入れるかは元の言い方の一覧から決める・推測で広げない）。
     //   具体の駅に寄せると「なんば周辺」が「なんば」1駅に狭まるので、決まるまで書き換えない
     if (/(周辺|付近|辺り|あたり|近辺|近く|界隈|エリア|方面|沿い|沿線|圏内|以内)/.test(raw)) return null;
@@ -143,7 +163,8 @@ export function storeDesiredAreaStations<T extends Record<string, unknown>>(upda
     if (!words.length || noted === String(baseOther ?? "")) return same;
     return { updates: { ...updates, other_requests: noted }, changed: true, from, to: from, unread: [], kind: "town_pending" };
   }
-  let other = withAreaOriginalNote(baseOther, from);
+  // 町の語を駅にできた時は要確認の1行は要らない（12/08 午後の竹内さんの決め）
+  let other = withAreaOriginalNote(withoutAreaTownPendingNote(baseOther), from);
   if (r.unread.length) {
     // 読めなかった駅は元の言い方の次の行（先頭は元の言い方のまま）
     const lines = other.split("\n"), line = `${AREA_UNREAD_NOTE_HEAD}${r.unread.join("・")}`;
