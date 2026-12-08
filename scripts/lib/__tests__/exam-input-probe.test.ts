@@ -15,9 +15,10 @@ const row = (id: string, pks: string[], o: Partial<ProbeRow> = {}, src = "replay
 (async () => {
   // ── 比べ（純関数）
   {
+    const IO = new Set(["SW"]);
     const off = [row("q1", ["p1", "p2"]), row("q2", ["p1", "p2"]), row("q3", ["p1"]), row("q4", ["p1"]), row("q5", ["p1"], { error: "x" }), row("q7", ["p1"])];
     const on = [row("q1", ["p1", "p2"]), row("q2", ["p1", "pX"]), row("q3", ["p1"], { path: { code: "aix:property_send" } }), row("q4", ["p1"], { brain: { material_marks: { a: 1, pref_map_material: 1 } } }), row("q5", ["p1"]), { id: "q7", llmCalls: [{ pk: "p1", src: "miss" }] }];
-    const r = compareProbe({ ids: ["q1", "q2", "q3", "q4", "q5", "q6", "q7"], off, on, onSwitches: ["SW"] });
+    const r = compareProbe({ ids: ["q1", "q2", "q3", "q4", "q5", "q6", "q7"], off, on, onSwitches: ["SW"], inputOnly: IO });
     t("3つ全部そろった問題（q1）だけ外す候補", r.drop.join() === "q1", r);
     const why = Object.fromEntries(r.keep.map((k) => [k.id, k.why]));
     t("要求が違う＝届いた（q2）", why.q2 === "要求が違う（届いた）");
@@ -34,7 +35,9 @@ const row = (id: string, pks: string[], o: Partial<ProbeRow> = {}, src = "replay
     const r3 = compareProbe({ ids: ["q565"], off, on, onSwitches: ["INPUT_SW", "BRAIN_COND_OBJECT_GUARD"], inputOnly: new Set(["INPUT_SW"]) });
     t("on のスイッチが1つでも表に無ければ残す", !r3.drop.length);
     const r4 = compareProbe({ ids: ["q1"], off: [row("q1", ["p1"])], on: [row("q1", ["p1"])], onSwitches: ["BRAIN_COND_OBJECT_GUARD"] });
-    t("stub が無い（全部本物の録音）なら表に無いスイッチでも外す候補", r4.drop.join() === "q1");
+    t("録音だけで（stub 0 で）そろっても、表に無いスイッチなら残す（統括役 12/09 の線）", !r4.drop.length && r4.keep[0]?.why === "入力だけのスイッチでない", r4);
+    const r5 = compareProbe({ ids: ["q1"], off: [row("q1", ["p1"])], on: [row("q1", ["p1"])], onSwitches: ["SW"] });
+    t("表は初め空＝どのスイッチでも外れる問題は0", !r5.drop.length);
   }
   t("下書きの本文が違えば答えの行が違う", outcomeFpOf({ id: "a", draft: { code: "x", text: "A" } }) !== outcomeFpOf({ id: "a", draft: { code: "x", text: "B" } }));
   {

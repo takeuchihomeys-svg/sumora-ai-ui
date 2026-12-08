@@ -6,7 +6,8 @@
 //   ① 2本とも行があり、失敗（error）も録音で止まった呼び出し（miss・fail）も無い＝最後まで通った
 //   ② 呼び出しの要求の鍵（pk）の並びが1字も同じ
 //   ③ 答えの行（ブレインの道の札・本質・下書きの札と本文・材料の印）が同じ
-//   ④ stub（録音に無い要求に、近い録音を返した呼び出し）が1つでもある問題は、on のスイッチが全部「入力だけに効く」（INPUT_ONLY_SWITCHES）時だけ。
+//   ④ on のスイッチが全部「入力だけに効く」（INPUT_ONLY_SWITCHES）時だけ（stub を使ったかに関係なく・統括役 12/09 の決め: 録音で流れても、本番の LLM が別の回に
+//      答えの形を変える型がある）。stub の行の理由は「stub あり」と分けて数える（表の確かめの材料）。
 //      ブレインの答えが特定の形の時だけ動くスイッチ（BRAIN_COND_OBJECT_GUARD＝equip_add と言った時だけ外す 等）は、stub の答えがその形でないと
 //      off も on も同じ所を通り「届かない」と誤るため（統括役 12/09）。表は初め空＝作り手が付けた物だけ効く
 // ■ スイッチ EXAM_SELECT_INPUT_DIFF: off（既定）／shadow＝係の記録に1行だけ／on＝外す（--force で外さない）
@@ -24,7 +25,7 @@ export type ProbeRow = {
   draft?: { code?: string | null; text?: string | null } | null;
   brain?: { material_marks?: Record<string, unknown> | null } | null;
 };
-export type ProbeKeepWhy = "行が無い" | "失敗・録音で止まった" | "要求が違う（届いた）" | "答えの行が違う" | "stub あり・入力だけのスイッチでない" | "呼び出しが無い";
+export type ProbeKeepWhy = "入力だけのスイッチでない" | "行が無い" | "失敗・録音で止まった" | "要求が違う（届いた）" | "答えの行が違う" | "stub あり・入力だけのスイッチでない" | "呼び出しが無い";
 export type ProbeResult = { drop: string[]; keep: Array<{ id: string; why: ProbeKeepWhy }>; counts: Record<string, number> };
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
@@ -48,7 +49,7 @@ export function compareProbe(o: { ids: readonly string[]; off: readonly ProbeRow
       : !(a.llmCalls ?? []).length || !(b.llmCalls ?? []).length ? "呼び出しが無い"
       : (a.llmCalls ?? []).map((c) => c.pk).join(",") !== (b.llmCalls ?? []).map((c) => c.pk).join(",") ? "要求が違う（届いた）"
       : outcomeFpOf(a) !== outcomeFpOf(b) ? "答えの行が違う"
-      : [...(a.llmCalls ?? []), ...(b.llmCalls ?? [])].some((c) => c.src === "stub") && !allInputOnly ? "stub あり・入力だけのスイッチでない"
+      : !allInputOnly ? ([...(a.llmCalls ?? []), ...(b.llmCalls ?? [])].some((c) => c.src === "stub") ? "stub あり・入力だけのスイッチでない" : "入力だけのスイッチでない")
       : null;
     if (why) keep.push({ id, why }); else drop.push(id);
   }
