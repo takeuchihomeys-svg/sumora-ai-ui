@@ -1,3 +1,23 @@
+import { stagedOn, STAGE_OFF } from "./switch-stage";
+import { layoutSetOf } from "./pref-map-write-arbiter";
+
+/**
+ * 2026-12-09 作業員E (a)（竹内さんの決定 12/09 f77f229c・統括役の決め・COND_MERGE_ADD_KEEP 既定 off）:
+ *   足す（ADD）の時の間取りは今の値を残して足す。旧は今の値に書く値の字が含まれると今の値を捨てて書く値だけにしていた
+ *   （本番 a2e259eb「ほか、西宮市の下辺りで1LDKから…」で「1LDK〜」→「1LDK」と狭まった）。分け方の材料は condition-intent.ts の同じスイッチ
+ */
+export const condMergeAddKeepOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOn("COND_MERGE_ADD_KEEP", env, STAGE_OFF);
+
+/** ADD の間取り（スイッチ on の形・純関数）: 今の値が書く値を含む（字か間取りの集合で）なら今の値のまま・含まなければ足す */
+export function addFloorPlanKeep(prev: string | null | undefined, add: string): string {
+  const p = String(prev ?? "").trim();
+  if (!p) return add;
+  if (p.includes(add)) return p;
+  const a = layoutSetOf(p), b = layoutSetOf(add);
+  if (a && b && [...b].every((x) => a.has(x))) return p;
+  return `${p}・${add}`;
+}
+
 export type ConditionFields = {
   desired_area?: string | null;
   floor_plan?: string | null;
@@ -98,7 +118,9 @@ export function mergeConditions(
           : newAreas.join("・")
         : prev || null;
     }
-    if (parsed.floor_plan) {
+    if (parsed.floor_plan && condMergeAddKeepOn()) {
+      result.floor_plan = addFloorPlanKeep(existing.floor_plan, parsed.floor_plan);
+    } else if (parsed.floor_plan) {
       const prev = existing.floor_plan ?? "";
       result.floor_plan =
         prev && !prev.includes(parsed.floor_plan)
