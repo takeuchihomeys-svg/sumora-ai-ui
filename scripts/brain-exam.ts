@@ -70,6 +70,7 @@ import { examRefusalLine, baseNowGate, nightStartMs } from "./lib/exam-cost-gate
 import { cassetteStats as cassetteStatsNow, pinsFromRows, examCacheRoot, layer1SameAnswerOn, type CallRef, type InputDiff } from "./lib/llm-cassette";
 import { examContextText, examProdLayerOk } from "./lib/exam-after-ours";
 import { examEnvFingerprintVsBase, defaultEnvOf, baseDotenvOf, underlayOf, formatEnvFp, envFpMismatchNote } from "./lib/exam-env-fp";
+import { prefMapSeedMode, seedFpText, seedConditionTiers, stripExamSeed, isExamSeeded } from "./lib/exam-pref-map-seed"; // 2026-12-09 作業員C: 試験の地図の種（EXAM_PREF_MAP_SEED=columns）
 /** 本当に呼んだ LLM の回数（判定＝名札なしの DeepSeek 直を除く＝ブレイン・下書きの分）。揺れの記録の「独立に回したか」に使う */
 function nonJudgeReal(): number { const st = cassetteStatsNow(); if (!st) return 0; return st.total.real - (st.byAction.get("(名札なし)")?.real ?? 0); }
 import { formatLinks, orderForCache, topLinks, type KbLink } from "./lib/exam-rag";
@@ -324,6 +325,7 @@ type LaneLocal = {
   curPc: Record<string, unknown> | null; held: HeldFixture | null; yumaPc: string;
   rawBrainOutputs: Array<Record<string, unknown>>; currentProblemId: string;
   /** 今の問題の元の番（近い番の読みから答えの番を外す・11/10 作業員4） */ currentProblemTurn?: { conv: string; at: string } | null;
+  /** 2026-12-09 作業員C: 地図の種の前の condition_tiers（種を外した物・undefined＝まだ読んでいない）と、今の問題に入れた項目の数 */ ctRestore?: { id: string; ct: unknown } | null; seedN?: number;
 };
 const newLaneLocal = (conv: string, tag: string, lease: TestConvLease | null, laneFiles: boolean): LaneLocal => ({
   conv, tag, lease,
@@ -471,7 +473,37 @@ async function verifyPc(yumaPc: string, want: Record<string, unknown>): Promise<
   const row = (data ?? {}) as unknown as Record<string, unknown>;
   return Object.keys(want).filter((k) => !same(row[k], want[k]) && !(/_at$/.test(k) && want[k] && row[k] && Date.parse(String(row[k])) === Date.parse(String(want[k]))));
 }
+// 2026-12-09 作業員C（統括役の頼み・memory/pref_map_consumers_plan_1209.md）: 試験の地図の種。問題の pc を写した後に呼ぶ。
+//   回の始め（このレーンで初めて）に condition_tiers を読み、前の回の種（印 conv=examseed）が残っていれば旗に関わらず外す（戻せなかった時に残さない）。
+//   旗 EXAM_PREF_MAP_SEED=columns の時だけ、埋め戻しと同じ作り（backfillOf）で pref_map を入れる。戻すのは restorePc（種を外した元の値）
+async function applyPrefMapSeed(yumaPc: string, pc: Record<string, unknown> | null, at: string): Promise<void> {
+  const L = S(); L.seedN = 0;
+  if (L.ctRestore === undefined) {
+    const { data, error } = await sb.from("property_customers").select("condition_tiers").eq("id", yumaPc).maybeSingle();
+    if (error) { console.warn(`  ⚠ 地図の種: 条件の段を読めない（${error.message}）`); if (!prefMapSeedMode()) return; throw new Error(`地図の種: 条件の段を読めない（${error.message}）`); }
+    const ct = (data as { condition_tiers?: unknown } | null)?.condition_tiers ?? null;
+    if (isExamSeeded(ct)) {
+      const r = await sb.from("property_customers").update({ condition_tiers: stripExamSeed(ct) }).eq("id", yumaPc);
+      console.warn(r.error ? `  ⚠ 前の回の地図の種が残っている・外せない（${r.error.message}）` : "  前の回の地図の種が残っていたので外した（戻せなかった回の残り）");
+      if (r.error && prefMapSeedMode()) throw new Error("地図の種: 前の回の種を外せない");
+    }
+    L.ctRestore = { id: yumaPc, ct: stripExamSeed(ct) };
+  }
+  if (!prefMapSeedMode()) return;
+  const sd = seedConditionTiers(pc, at, L.ctRestore?.ct ?? null);
+  const r = await sb.from("property_customers").update({ condition_tiers: sd.tiers }).eq("id", yumaPc);
+  if (r.error) throw new Error(`地図の種を入れられない: ${r.error.message}`);
+  L.seedN = sd.n;
+}
+async function restorePrefMapSeed(): Promise<void> {
+  const L = S(), cr = L.ctRestore;
+  L.ctRestore = undefined;
+  if (!cr || !prefMapSeedMode()) return; // 旗 off は何も書いていない（前の回の残りを外しただけ）
+  const r = await sb.from("property_customers").update({ condition_tiers: cr.ct }).eq("id", cr.id);
+  if (r.error) console.error(`⛔ 地図の種を戻せない（次の回の始めに印 examseed で外す）: ${r.error.message}`);
+}
 async function restorePc() {
+  await restorePrefMapSeed().catch((e) => console.warn("restorePrefMapSeed:", String(e)));
   const L = S(), pr = L.pcRestore;
   if (!pr) return;
   if (PC_SKIP_SAME && !(await verifyPc(pr.id, pr.row)).length) writeCount.pcSkip++;
@@ -1267,6 +1299,8 @@ async function prepareMainBaseline(): Promise<boolean> {
     ...(AFTER_AIX_DRAFT ? { afterAixDraft: AFTER_AIX_DRAFT } : {}),
     // 2026-11-21 作業員H: 回の始めに借りた会話の前の分析を空に戻す回は、戻していない前の答えと比べない（構成に足す＝前を作り直す）
     ...(process.env.EXAM_RESET_BRAIN_STATE !== "off" ? { brainState: "reset" } : {}),
+    // 2026-12-09 作業員C: 地図の種を入れた回は、種なしの前の答えと比べない（入れた時だけ構成に足す・前の子にも EXAM_PREF_MAP_SEED が渡る）
+    ...(prefMapSeedMode(mainEnv as Record<string, string | undefined>) ? { prefMapSeed: "columns" } : {}),
   });
   const ch = B.configHash(cfg);
   // 2026-11-05 作業員8（統括役の了承の 1「前の答えを本番の commit ごとに1回だけ作って使い回す（夜に1回）」・scripts/lib/exam-base-pin.ts）:
@@ -1881,9 +1915,9 @@ async function main() {
     try { prevFp = (JSON.parse(readFileSync(mf, "utf8")) as { envFp?: { hash?: string; text?: string } }).envFp ?? { hash: "" }; } catch { prevFp = null; }
     if (prevFp && readResults(LABEL).length && (prevFp.hash ?? "") !== ENV_FP.hash) throw new Error(`label ${LABEL} は別のスイッチの指紋で回した結果がある（前 ${prevFp.hash || "既定"}${prevFp.text ? `＝${prevFp.text}` : ""} ／ 今 ${formatEnvFp(ENV_FP)}）。別の --label で回す`);
   }
-  console.log(`スイッチの指紋: ${formatEnvFp(ENV_FP)}`);
+  console.log(`スイッチの指紋: ${formatEnvFp(ENV_FP)}${prefMapSeedMode() ? `・${seedFpText()}` : ""}`); // 2026-12-09 作業員C: 地図の種の有無も隣に
   // 2026-11-24 作業員L（#670 の子）: 使い方の表の版（相手が openai の時だけ・答案と結果に必ず残す）
-  writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`, JSON.stringify({ ...(layer1SameAnswerOn() ? { layer1Same: true } : {}), providerProfiles: examProfileVersions(process.env), envFp: { hash: ENV_FP.hash, text: ENV_FP.text, pairs: Object.fromEntries(ENV_FP.pairs) }, conv: LANES.length ? LANES.map((l) => l.name).join(",") : (L0.lease?.name ?? "YUMA"), ...(LANES.length ? { concurrency: LANES.length } : {}), layer: LAYER, ledger: USE_LEDGER, draft: DRAFT, stage: STAGE, cassette: CASSETTE_MODE, exhaustedRule: EXHAUSTED_RULE, model, startedAt: new Date().toISOString(), head, floorGaps: Object.keys(gaps).length ? gaps : null, inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null, basis: THINK || null,
+  writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`, JSON.stringify({ ...(layer1SameAnswerOn() ? { layer1Same: true } : {}), providerProfiles: examProfileVersions(process.env), ...(prefMapSeedMode() ? { prefMapSeed: "columns" } : {}), envFp: { hash: ENV_FP.hash, text: ENV_FP.text, pairs: Object.fromEntries(ENV_FP.pairs) }, conv: LANES.length ? LANES.map((l) => l.name).join(",") : (L0.lease?.name ?? "YUMA"), ...(LANES.length ? { concurrency: LANES.length } : {}), layer: LAYER, ledger: USE_LEDGER, draft: DRAFT, stage: STAGE, cassette: CASSETTE_MODE, exhaustedRule: EXHAUSTED_RULE, model, startedAt: new Date().toISOString(), head, floorGaps: Object.keys(gaps).length ? gaps : null, inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null, basis: THINK || null,
     // 10/14 構成のスイッチ（試験の頃の環境変数・BRAIN_*/TWO_STAGE_*/SEARCH_*/TURN_* 等）。答案の比べで「どの構成か」を残す
     switches: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:BRAIN_|TWO_STAGE_|SEARCH_|TURN_|NEXT_PUBLIC_SEARCH_|AIX_|CONFIRM_|REPEAT_|FINAL_CHECK_|PICKUP_|VIEWING_|EXHAUSTED_|ROOM_PHOTO_|CONTRACT_)/.test(k) && !/KEY|SECRET|TOKEN/.test(k)).sort()) }, null, 1));
   console.log(`問題 ${problems.length}・回 ${REPEAT}・${model}・層 ${LAYER}・台帳 ${USE_LEDGER ? "写す" : "写さない"}・下書き ${DRAFT ? `あり（--stage=${STAGE}・${problems.filter((p) => stageOf(p) === "draft").length}問）` : `なし（--stage=${STAGE}）`}・録音 ${CASSETTE_MODE}・判定 ${NO_JUDGE ? "なし" : "DeepSeek"}`);
@@ -2050,6 +2084,7 @@ async function main() {
       if (!reuse) await writePc(S().yumaPc, p.pc);
       else if ((await verifyPc(S().yumaPc, pcPatchOf(p.pc))).length) await writePc(S().yumaPc, p.pc); // 前の回のブレインの書き戻し（要約等）がある時だけ写し直す
       else writeCount.pcSkip++;
+      await applyPrefMapSeed(S().yumaPc, p.pc ?? null, String(p.at ?? "")); // 2026-12-09 作業員C: 地図の種（旗 off は前の回の残りを外すだけ）
       // 2026-11-21 作業員H（統括役の OK・回が独立していなかった）: 借りた会話の brain_strategy（【前回の全体分析】）と conversation_direction は試験が戻しておらず、
       //   前の回（前の問題の別の会話のことも）のブレインが書いた値を次の回が読んでいた（録音の比べ: 同じ問題の回で要求の頭から 4〜8% の所が違い、
       //   後ろが毎回キャッシュに当たらない・q332 は回ごとに別の戦略の文）。問題の写しにこの2つの値は無い＝回の始めに空に戻し、どの回も同じ所から始める。
@@ -2171,6 +2206,7 @@ async function main() {
       mark("brain"); // 通の写し＋ブレイン（2層なら両方）＋その間の決まった待ち
       if (!meta) throw new Error("ブレインが null");
       row.brain = planOf(meta);
+      if (S().seedN && row.brain) { const b = row.brain as Record<string, unknown>; b.material_marks = { ...((b.material_marks as Record<string, number> | null) ?? {}), pref_map_seed: S().seedN! }; } // 2026-12-09 作業員C: 地図の種を入れた番の印
       // 2026-11-21 作業員H（当たる問題だけ積む・2段目の記録の口）: 連携の地図の行のうち、この回の meta で材料が埋まった行の id（LLM なし）
       row.filled = filledRowsOf(meta);
       row.trace = { ...(row.trace ?? {}), zc: (meta.llm_raw as { zc?: unknown } | undefined)?.zc ?? null, ...Object.fromEntries(TRACE_KEYS.filter((k) => meta![k] !== undefined && meta![k] !== null).map((k) => [k, meta![k]])) };
