@@ -36,9 +36,15 @@ const d = readWorkplaceAreaCue("阪急沿線もありです");
 t("阪急沿線もあり → 足す案", !!d && d.proposals.some((p) => p.field === "area_station" && p.value.includes("阪急沿線")), d);
 
 // D の正本に無い語・町か駅か決め待ちの語
+// 竹内さん 12/08 夕: 町の語は D の表（townWordStations）の近くの駅で。堀江駅は作らない
 const e = readWorkplaceAreaCue("職場が堀江なのでその近くで探しています");
-t("堀江は駅にしない・竹内さんに確認", !!e && e.townPending.includes("堀江") && !e.proposals.some((p) => p.value.includes("堀江駅")), e);
-t("堀江の1行", !!e && workplaceCueStaffLine(e).includes("堀江 は所在地か駅か竹内さんに確認"), e && workplaceCueStaffLine(e));
+t("堀江 → 近くの駅（西長堀・桜川…）を通勤先の案に・堀江駅は作らない・要確認にしない", !!e && e.townPending.length === 0 && e.proposals.some((p) => p.field === "commute" && p.value.includes("西長堀駅") && p.value.includes("桜川駅")) && !e.proposals.some((p) => p.value.includes("堀江駅")), e);
+t("堀江の1行に「堀江は近くの駅（…）で」", !!e && workplaceCueStaffLine(e).includes("堀江は近くの駅（西長堀・桜川・西大橋・四ツ橋・心斎橋）で") && !workplaceCueStaffLine(e).includes("竹内さんに確認"), e && workplaceCueStaffLine(e));
+const e2 = readWorkplaceAreaCue("なるべくミナミ寄りが良いです");
+t("ミナミ寄り → 足す案に なんば・心斎橋（正本の別名で寄る駅は寄せて重ねない）", !!e2 && e2.proposals.some((p) => p.field === "area_station" && p.value.includes("心斎橋")) && !!e2.townStations["ミナミ"], e2);
+const e3 = readWorkplaceAreaCue("職場が新町周辺です");
+t("新町周辺 → 新町の近くの駅", !!e3 && e3.proposals.some((p) => p.field === "commute" && p.value.includes("阿波座駅")) && !!e3.townStations["新町"], e3);
+t("町の語の無い通に townStations は空", !!a && Object.keys(a.townStations).length === 0, a);
 // 天六は正本の別名（osaka-geo の normStation）で天神橋筋六丁目に寄る＝推測ではない
 const f = readWorkplaceAreaCue("職場が天六あたりです");
 t("正本の別名（天六→天神橋筋六丁目）", !!f && f.proposals.some((p) => p.value.includes("天神橋筋六丁目駅")), f);
