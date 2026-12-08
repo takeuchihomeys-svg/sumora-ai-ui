@@ -196,6 +196,12 @@
   当て直し `scripts/audit-star-sent-like.ts --fill`: 60日 211回（像のある回 82）で🌟の並べ方の1位 37→38%・後だけ当たり3／前だけ当たり1、竹内さんの番 43→44%（前だけ 0）・従業員は変わらない。30日は後だけ1／前だけ0。
   悪化が1回あるので既定 off のまま（竹内さんの番では悪化0）
 
+### 2026-12-08 夜 作業員D: 第二希望の家賃（RENT_SECOND_TIER 既定 off・竹内さんの決め 12/08 20時）
+- 決まり: 2つの額を書いた人（実物5人: 9d5c3c23・83391dda・235f6589・7beca4f5・f568a14b）は第一＝理想の額（小さい方）・第二＝上限の額。1つだけの人は第二＝第一＋1万（スタッフが件数の少ない時に上げた額で一番多い形 3/4: 37677382・206da1fa・00a98cde・10万超も +1万）。家賃が必須の人は作らない
+- 形: condition-tiers `rentTiersOf`・`tiersOf` の t2.rent_max（changed に rent）。読みの1か所なので、ブレイン・カルテ・保存した段（CONDITION_TIERS_STORE）にも同じ段が入る
+- 注意: CONDITION_TIERS_STORE が all＝GET ?id= は保存した段を返す。スイッチを上げても、条件を書き直すまで保存した段は古いまま（上げる時は保存した段を作り直すか、書き直しを待つ）
+- 試験 `rent-second-tier.test.ts`（実物の言葉・1つの額は第一が off と1字も同じ）・監査 `scripts/audit-rent-second-tier-1208.ts`（重い読み＝22時以降）
+
 ### 2026-12-08 夜 作業員D: エリアの第一／第二（AREA_SECOND_TIER 既定 off・竹内さんの決め 12/08 夕・案B）
 - 決まり: お客様が順を書いた時はその通り（第二希望・なければ・〜も検討可／でも可・〜でなくても可〈代わりが無ければ前後1駅〉）／駅だけで書いた人は同じ路線の前後1駅（stationAroundStations と同じ部品・同じ名前の駅は両方の路線）／第二から第一を外す／区・市・沿線・区間（〜）・車や電車の行き先・「どこでも」は作らない。「優先」「できれば」「尚良い」は残りがもう第一＝足す物なし
 - 形: `app/lib/area-second-tier.ts`。condition_tiers.tiers[].area＝{stations, wards, added, from(first|order|adjacent), why, sites}。第一の段は今の area のまま。エリアだけの第二の段は stations＝added、間取り等も替えた第二の段は stations＝第一∪added

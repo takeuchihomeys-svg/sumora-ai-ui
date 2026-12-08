@@ -640,7 +640,7 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
   for (const m of allText.matchAll(RELAX_RE)) relax.push({ text: m[0], why: "第二希望として別に探す（竹内さんの決め 12/02）" });
   // 広げて検索が吸収する項目の第二は第一に寄せる（段に分けない）
   for (const p of parts) if (p.strength === "second" && WIDE_ABSORBS.has(p.item)) { p.strength = "first"; p.why = `${p.why}${WIDE_ABSORB_NOTE}`; }
-  const tiers = tiersOf(parts, relax.length > 0, { sizePlan: sizePlanOn(input.env ?? (typeof process !== "undefined" ? process.env : {})) });
+  const tiers = tiersOf(parts, relax.length > 0, { sizePlan: sizePlanOn(input.env ?? (typeof process !== "undefined" ? process.env : {})), rentSecond: rentSecondTierOn(input.env ?? (typeof process !== "undefined" ? process.env : {})) });
   const reference = referencesFromImageTexts(input.imageTexts ?? [], tiers);
   for (const r of reference) for (const c of r.conflicts) parts.push({ item: c.startsWith("間取り") ? "floor_plan" : "rent", strength: "unsure", text: c, why: "気に入った物件の画像と希望が食い違う＝要確認（竹内さんの決め 12/02・第一は書き換えない）" });
   return {
@@ -656,14 +656,37 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
 }
 
 /** 段を作る: 第一の段＝第一・必須／第二の段＝第二がある項目だけ替える */
-export function tiersOf(parts: ReadonlyArray<CondPart>, relax = false, opts?: { sizePlan?: boolean }): ConditionTier[] {
+/**
+ * 2026-12-08 夜 作業員D（竹内さんの決め 12/08 20時・RENT_SECOND_TIER 既定 off）: 第二希望の家賃。
+ *   ① 家賃を2つの額で書いた人（「5.6万程希望(8万程も検討可)」「家賃10万くらい（管理費込みで12万上限）」・実物5人）: 第一＝小さい方（理想の額）・第二＝大きい方（上限の額）
+ *   ② 家賃を1つだけ書いた人: 第二＝第一＋1万（スタッフが件数の少ない時に上げた額で一番多い形 3/4・10万超も +1万）
+ *   家賃が必須（must）の人は第二を作らない・第一も下げない。画面からも読まれうる＝__switchStagedOn の口（sizePlanOn と同じ）
+ */
+export const RENT_SECOND_STEP_YEN = 10_000;
+export function rentSecondTierOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  if (g) return g("RENT_SECOND_TIER", env, { kind: "off" });
+  return (env.RENT_SECOND_TIER ?? "").trim().toLowerCase() === "on";
+}
+/** 第一・第二の家賃（純関数）。作らない時は null */
+export function rentTiersOf(parts: ReadonlyArray<CondPart>): { first: number; second: number; two: boolean } | null {
+  const rent = parts.filter((p) => p.item === "rent");
+  if (rent.some((p) => p.strength === "must")) return null;
+  const vals = [...new Set(rent.filter((p) => p.strength === "first" && p.norm?.yenMax != null && p.norm.yenMax > 0).map((p) => p.norm!.yenMax!))].sort((a, b) => a - b);
+  if (!vals.length) return null;
+  if (vals.length >= 2) return { first: vals[0], second: vals[vals.length - 1], two: true };
+  return { first: vals[0], second: vals[0] + RENT_SECOND_STEP_YEN, two: false };
+}
+export function tiersOf(parts: ReadonlyArray<CondPart>, relax = false, opts?: { sizePlan?: boolean; rentSecond?: boolean }): ConditionTier[] {
   const pick = (item: CondItem, strengths: Strength[]) => parts.filter((p) => p.item === item && strengths.includes(p.strength));
   const plansOf = (ps: CondPart[]) => [...new Set(ps.flatMap((p) => p.norm?.plans ?? []))];
   const joOf = (ps: CondPart[]) => { const v = ps.map((p) => p.norm?.jo).filter((x): x is number => x != null); return v.length ? Math.min(...v) : null; };
   const sqmOf = (ps: CondPart[]) => { const v = ps.map((p) => p.norm?.sqm).filter((x): x is number => x != null); return v.length ? Math.min(...v) : null; };
   const rentOf = (ps: CondPart[]) => { const v = ps.map((p) => p.norm?.yenMax).filter((x): x is number => x != null); return v.length ? Math.max(...v) : null; };
   const firstPlans = plansOf(pick("floor_plan", ["first", "must"]));
-  const firstRent = rentOf(pick("rent", ["first", "must"]));
+  const rentTiers = opts?.rentSecond ? rentTiersOf(parts) : null;
+  // RENT_SECOND_TIER: 2つの額を書いた人だけ第一を理想の額（小さい方）に。それ以外の第一は今まで通り
+  const firstRent = rentTiers?.two ? rentTiers.first : rentOf(pick("rent", ["first", "must"]));
   // 第一の段の広さ: 間取りと同じ節で言った帖（「1K5帖」）と、間取りの無い節の「あれば」の広さは別。
   //   「8畳あれば助かる」（あれば良い）は段の下限にしない＝第一の段の広さは必須の物だけ
   const mustJo = joOf(pick("floor_area", ["must"]));
@@ -690,7 +713,8 @@ export function tiersOf(parts: ReadonlyArray<CondPart>, relax = false, opts?: { 
   const secAreaOnly = secPlans.length ? null : (() => { const ps = parts.filter((p) => p.item === "floor_area" && p.strength === "second"); return ps.length ? { jo: joOf(ps), sqm: sqmOf(ps) } : null; })();
   // ⑩ エリアの「〜も検討可」は第二（エリアの段）
   const secArea = pick("area", ["second"]).map((p) => p.text);
-  if (secPlans.length || secAreaOnly || secArea.length || relax) {
+  const secRent = rentTiers && firstRent != null && rentTiers.second > firstRent ? rentTiers.second : null;
+  if (secPlans.length || secAreaOnly || secArea.length || relax || secRent != null) {
     const changed: CondItem[] = [];
     const t2: ConditionTier = { ...t1, rank: 2, changed, line: "" };
     if (secPlans.length) {
@@ -699,6 +723,7 @@ export function tiersOf(parts: ReadonlyArray<CondPart>, relax = false, opts?: { 
     }
     if (secArea.length) { t2.area_add = secArea; changed.push("area"); }
     if (relax) t2.relax = true;
+    if (secRent != null) { t2.rent_max = secRent; changed.push("rent"); }
     if (secAreaOnly) { t2.room_jo_min = secAreaOnly.jo; t2.floor_area_min = secAreaOnly.sqm ?? (secAreaOnly.jo != null ? joToFloorAreaMin(secAreaOnly.jo) : null); changed.push("floor_area"); }
     t2.line = tierLine(t2);
     tiers.push(t2);

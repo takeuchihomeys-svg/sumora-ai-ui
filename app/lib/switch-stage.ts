@@ -211,6 +211,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "STATION_AROUND_ADJ", defaultStage: { kind: "off" } }, // 2026-12-08 夕 作業員D（竹内さんの決め 12/08 夕「〇〇駅周辺は隣の駅まで広げてよい」）: 駅＋周辺をその駅と line_stations の前後1駅に（desired-area-stations.ts stationAroundStations・統括役が yuma→all で上げる）
   { name: "AREA_SPLIT_NAME_BOTH", defaultStage: { kind: "all" } }, // 2026-12-08 夕 作業員D（統括役・C の比べ dd2dab8f・竹内さんの決め「同名駅は沿線ごとにすべて」KB 385fe891）: 「今里駅周辺」は地下鉄と近鉄の両方の前後1駅（area-phrases-more dropSplitNeighbors・地下鉄の今里と書いた時だけ近鉄の側を外す・off で前の形＝正解の束 ap12）
   { name: "AREA_LISTED_WITH_PHRASES", defaultStage: { kind: "all" } }, // 2026-12-08 夕 作業員D（統括役・C の比べ 4d51caa5）: 言い方（周辺・徒歩N分 等）がある時も同じ欄に並べた駅を area.stations に足す（condition-tiers listedStationsBesidePhrases・行き先の直前の駅は足さない・402件監査で17行・誤り0）
+  { name: "RENT_SECOND_TIER", defaultStage: { kind: "off" } }, // 2026-12-08 夜 作業員D（竹内さんの決め 12/08 20時）: 条件の段の第二の家賃（2つの額を書いた人は第一＝理想の額・第二＝上限の額／1つだけの人は第二＝第一＋1万・必須は作らない）（condition-tiers rentTiersOf・拡張が tiers[1].rent_max を読むまで off）
   { name: "AREA_SECOND_TIER", defaultStage: { kind: "off" } }, // 2026-12-08 夜 作業員D（竹内さんの決め 12/08 夕・案B）: 条件の段の tiers[] にエリア（area）を足す。お客様が順を書いた時はその通りの第二・駅だけで書いた人は同じ路線の前後1駅を第二（area-second-tier.ts・API の出口だけ・拡張が tiers[].area を読むまで off）
   { name: "AREA_PLAN_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D ブレインのエリアの1行（area-plan-line.ts・印 area_plan_line）
   { name: "AREA_PLAN_SITES_API", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D GET ?id= の area_plan（駅ごとの各サイトの路線・area-plan-sites.ts）
