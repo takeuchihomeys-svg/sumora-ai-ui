@@ -8,7 +8,7 @@ import type { OffPass } from "./exam-worth";
 import { UNIT_USD } from "./exam-worth";
 
 export type SelectWhy = "前の on の回で効いた" | "効くか分からない（覚えが無い）" | "off で揺れ（落とさない）" | "材料あり" | "今の off で外れ（余地）" | "前の回が無い（材料が分からない）" | "守り（off で安定して合格）" | "効く欄が表に無い（絞らない）" | "off の答えが無い";
-export type DropWhy = "前の on の回で入力が off と同じ（効かない）" | "材料0・off で合格（守りは1問で足りる）" | "材料0・off で揺れ（比べにならない）";
+export type DropWhy = "前の on の回で入力が off と同じ（効かない）" | "前の on の回で印が0（材料が届かない）・off で合格" | "材料0・off で合格（守りは1問で足りる）" | "材料0・off で揺れ（比べにならない）";
 export type Selection = {
   keep: Array<{ id: string; why: SelectWhy; note?: string }>;
   drop: Array<{ id: string; why: DropWhy }>;
@@ -25,6 +25,8 @@ export function selectMinimal(o: {
   weightOf?: (id: string) => number; guards?: number;
   /** 2026-11-25 #683: 前の on の回から覚えた「効いた／効かなかった」（exam-learned-reach・効く欄が表に無いスイッチの時に使う） */
   learned?: (id: string) => "none" | "hit" | "unknown";
+  /** 2026-12-09 作業員L2（#683・EXAM_SELECT_BY_MARK）: 前の on の回のどの行でもスイッチの印が0（exam-learned-reach.markZeroOf）。off で安定して合格の問題だけ落とす */
+  markZero?: (id: string) => boolean;
 }): Selection {
   const ids = [...new Set(o.ids)];
   const cost = (n: number) => Math.round(n * 2 * UNIT_USD[o.stage] * 100) / 100;
@@ -35,8 +37,15 @@ export function selectMinimal(o: {
     if (!o.learned) return all("効く欄が表に無い（絞らない）", `効く欄が決まらないスイッチ（${unknown.join(",")}）＝全部を回す（後で DeepSeek に決めさせる所）`);
     // 覚えた表: 前の on の回で入力が off と同じだった問題だけ落とす（同じ入力＝答えも判定も同じ＝差が出ようがない）。ほかは全部残す
     const keep: Selection["keep"] = [], drop: Selection["drop"] = [];
-    for (const id of ids) { const v = o.learned(id); if (v === "none") drop.push({ id, why: "前の on の回で入力が off と同じ（効かない）" }); else keep.push({ id, why: v === "hit" ? "前の on の回で効いた" : "効くか分からない（覚えが無い）" }); }
-    if (!keep.length) return { keep: [], drop, dropCounts: { "前の on の回で入力が off と同じ（効かない）": drop.length }, usdAll: cost(ids.length), usdKeep: 0, narrowed: true, reason: `覚えた表: 全部の問題で効かない（${unknown.join(",")}）＝積まない` };
+    for (const id of ids) {
+      const v = o.learned(id);
+      if (v === "none") { drop.push({ id, why: "前の on の回で入力が off と同じ（効かない）" }); continue; }
+      // 印0でも off で揺れ・外れ・答えが無い問題は残す（14日のなぞりで、印0の問題の確かな悪化 11件は揺れの常連だった）
+      const b = o.off.get(id);
+      if (o.markZero?.(id) && b && b.n >= 2 && b.pass === b.n) { drop.push({ id, why: "前の on の回で印が0（材料が届かない）・off で合格" }); continue; }
+      keep.push({ id, why: v === "hit" ? "前の on の回で効いた" : "効くか分からない（覚えが無い）" });
+    }
+    if (!keep.length) return { keep: [], drop, dropCounts: drop.reduce<Record<string, number>>((m, d) => { m[d.why] = (m[d.why] ?? 0) + 1; return m; }, {}), usdAll: cost(ids.length), usdKeep: 0, narrowed: true, reason: `覚えた表: 全部の問題で効かない（${unknown.join(",")}）＝積まない` };
     const dc: Record<string, number> = {}; for (const d of drop) dc[d.why] = (dc[d.why] ?? 0) + 1;
     return { keep, drop, dropCounts: dc, usdAll: cost(ids.length), usdKeep: cost(keep.length), narrowed: drop.length > 0, reason: `覚えた表（${unknown.join(",")}）` };
   }

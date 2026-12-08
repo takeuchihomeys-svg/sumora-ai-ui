@@ -689,10 +689,12 @@ async function addJob(): Promise<void> {
         try {
           const onSel = Object.entries((job.env ?? {}) as Record<string, string>).filter(([, v]) => String(v).trim().toLowerCase() === "on").map(([k]) => k);
           const { selectMinimal } = await import("./lib/exam-select");
-          const { rowOfWith, tableOf, learnedForSelect } = await import("./lib/exam-reach-rows");
+          const { rowOfWith, tableOf, learnedForSelect, markZeroForSelect, selectByMarkOn } = await import("./lib/exam-reach-rows");
           const rowOf = rowOfWith({ cacheRoot: examCacheRoot() });
+          // 2026-12-09 作業員L2（#683）: EXAM_SELECT_BY_MARK=on（既定 off）の時、前の on の回で印が0・off で安定して合格の問題を選ばない（外すのは EXAM_SELECT_MINIMAL=on の時だけ）
+          const markZero = selectByMarkOn() ? markZeroForSelect(onSel, { cacheRoot: examCacheRoot() }) : undefined;
           const sel = selectMinimal({ ids, onSwitches: onSel, prior: readPriorLedger(join(cwd, "scripts", "brain-exam", "results"), new Set(ids)), off: loadOffPass(join(examCacheRoot(), "brain-exam-baseline")),
-            table: tableOf(onSel, rowOf), stage: job.stage === "draft" ? "draft" : "brain", learned: learnedForSelect(onSel, rowOf) });
+            table: tableOf(onSel, rowOf), stage: job.stage === "draft" ? "draft" : "brain", learned: learnedForSelect(onSel, rowOf), ...(markZero ? { markZero } : {}) });
           const dropN = sel.drop.length;
           log(`  回す問題の最小の組（#683・${selMode}）: ${sel.narrowed ? `${ids.length}→${sel.keep.length}問（外す ${sel.drop.map((d) => `${d.id}＝${d.why}`).join("・")}）・見込み $${sel.usdAll}→$${sel.usdKeep}` : `絞らない（${sel.reason}）`}`);
           if (selMode === "on" && dropN && sel.keep.length && !flag("force")) {

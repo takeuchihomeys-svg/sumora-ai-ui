@@ -5,7 +5,7 @@
 //   置き場に無いスイッチ・無い問題は unknown（分からない＝絞らない）。置き場が無い・壊れている時も全部 unknown
 import { join } from "node:path";
 import { reachRowOf, SWITCH_REACH, type ReachRowOf, type SwitchReachDef } from "./exam-switch-reach";
-import { loadLearnedReach, mergeLearned, type Learned, type LearnedReachFile } from "./exam-learned-reach";
+import { loadLearnedReach, mergeLearned, markZeroOf, type Learned, type LearnedReachFile } from "./exam-learned-reach";
 
 export type RowOf = (sw: string) => ReachRowOf;
 
@@ -42,3 +42,11 @@ export function tableOf(onSwitches: readonly string[], rowOf: RowOf): Record<str
   for (const s of onSwitches) { const r = rowOf(s); if (r.inTable) { const { sw: _sw, inTable: _in, learned: _l, ...def } = r; t[s] = def; } }
   return t;
 }
+
+/** 2026-12-09 作業員L2（#683・EXAM_SELECT_BY_MARK）: exam-select の markZero に渡す形（置き場を読む・無い時は全部 false＝落とさない） */
+export function markZeroForSelect(onSwitches: readonly string[], o: { file?: LearnedReachFile | null; cacheRoot?: string } = {}): (id: string) => boolean {
+  const file = o.file !== undefined ? o.file : loadLearnedReach(join(o.cacheRoot ?? "", "learned-reach.json"));
+  return markZeroOf(file, onSwitches);
+}
+/** EXAM_SELECT_BY_MARK（既定 off・on で印0の問題を選ばない側に＝実際に外すのは EXAM_SELECT_MINIMAL=on の時だけ） */
+export const selectByMarkOn = (env: Record<string, string | undefined> = process.env) => (env.EXAM_SELECT_BY_MARK ?? "off").trim().toLowerCase() === "on";
