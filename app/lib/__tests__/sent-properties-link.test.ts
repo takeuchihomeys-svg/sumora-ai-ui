@@ -1,5 +1,5 @@
 // app/lib/__tests__/sent-properties-link.test.ts — 会話が物件顧客に結ばれた時の送った物件の顧客の空き埋め（SENT_PROPERTIES_LINK_FILL・作業員D・2026-12-09）
-import { fillSentPropertiesCustomer, linkFillTargets, sentPropertiesLinkFillOn } from "../sent-properties-link";
+import { fillSentPropertiesCustomer, linkFillTargets, sentPropertiesLinkFillOn, sweepSentPropertiesLink } from "../sent-properties-link";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
 
@@ -85,6 +85,9 @@ function fakeDb(rows: Row[]) {
     const r = await fillSentPropertiesCustomer(db, "c1", null);
     t("顧客 id が無ければ何もしない", r.filled === 0 && updates.length === 0);
   }
+  // 毎晩の空き埋め: off なら DB に触らない
+  process.env.SENT_PROPERTIES_LINK_FILL = "off";
+  { let touched = false; const r = await sweepSentPropertiesLink({ from: () => { touched = true; throw new Error("x"); } } as never); t("毎晩: off は触らない", !r.on && !touched, r); }
   if (prev === undefined) delete process.env.SENT_PROPERTIES_LINK_FILL; else process.env.SENT_PROPERTIES_LINK_FILL = prev;
 
   console.log(`sent-properties-link: ${pass} pass / ${fail} fail`);
