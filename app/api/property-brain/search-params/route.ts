@@ -51,13 +51,15 @@ export async function GET(req: NextRequest) {
   let ngOut: { ng_points: string | null; ng_points_raw?: string | null } = { ng_points: c.ngPoints ?? null };
   try {
     const { data: row } = await supabase.from("property_customers")
-      .select("id, parent_customer_id, raw_format_text, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min")
+      .select("id, parent_customer_id, raw_format_text, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min, condition_tiers")
       .eq("id", customerId).maybeSingle();
     if (row) {
       // 2026-12-05 作業員L 2代目: エリアにサイトごとの駅・区の表記（CONDITION_TIERS_SITES・既定 off＝今と同じ）
       conditionTiers = await (await import("@/app/lib/condition-tiers-sites")).withTiersSites(supabase, await loadConditionTiers(supabase, row));
       // 2026-12-08 夜 作業員D（AREA_SECOND_TIER・既定 off）: 段ごとのエリア（tiers[].area・第二のエリア）
       conditionTiers = await (await import("@/app/lib/area-second-tier")).withAreaSecondTier(supabase, conditionTiers);
+      // 2026-12-09 作業員D（PREF_MAP_TIERS・PREF_MAP_RELAX_ORDER・既定 off）: こだわりの地図で第二の段・ゆるめる順（地図なし・off は今のまま）
+      conditionTiers = (await import("@/app/lib/pref-map-tiers")).withPrefMapTiers(conditionTiers, (row as { condition_tiers?: unknown }).condition_tiers ?? null);
       if (ngPointsGroundedOn()) ngOut = await ngPointsForSearch(supabase, row);
     }
   } catch { conditionTiers = null; }
