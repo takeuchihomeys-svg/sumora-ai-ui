@@ -17,6 +17,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
   return [
     { name: "駅ごとの元の数（9/1〜の照らし・竹内さん本人の番は過去の LINE を見る・11/29）", args: ["scripts/audit-route-progress-takeuchi.ts", "--since=2026-09-01", "--max-conv=400", "--first-move", `--json=${jsonPath}`], timeoutMin: 40 },
     { name: "駅ごとの物差し（quality_daily）", args: ["scripts/audit-route-station-daily.ts", `--from=${jsonPath}`, "--since=2026-09-01", "--write"], timeoutMin: 15 },
+    // 2026-12-07 作業員A（朝の自己改善・作ったのに回っていない）: 土台 route.now の物差し route:substate_mismatch_v2（同じ照らしの json・DB は書くだけ）
+    { name: "駅の中の状態の食い違い（quality_daily route:substate_mismatch_v2）", args: ["scripts/audit-substate-stations.ts", jsonPath, "--write"], timeoutMin: 5 },
     // 2026-11-30 作業員A（#657・統括役の頼み）: 試験の問題で「今どこ」の読み違いの多い組（手元の写しだけ・DB を読まない・ファイルだけ）
     { name: "試験の問題の今どこの読み違い（exam-route-misread.json）", args: ["scripts/audit-exam-route-misread.ts", "--days=14", `--json=${jsonPath}.exam-route-misread.json`], timeoutMin: 5 },
     // 2026-11-25 作業員A（#745 ③）: 逆算の計画の この先 の当たり（同じ照らしの json・DB は書くだけ）
