@@ -2432,6 +2432,9 @@ ALTER TABLE property_pickup_completions ADD COLUMN IF NOT EXISTS announce_error 
 --   condition_summary_hash＝自由文のハッシュ＋版（文が変わらない限り DeepSeek を呼ばない）
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS condition_summary JSONB;
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS condition_summary_hash TEXT;
+-- 2026-12-08 作業員L 2代目（竹内さんの依頼 12/08・OK 済み）: 条件の段（第一・第二の間取り・広さ・帖・家賃の上限・retry.minResults）。条件を書いた後に作り直す（condition-tiers-store.ts・CONDITION_TIERS_STORE）。
+--   エリアの駅は入れない（desired_area 側）。null＝まだ作っていない（GET ?id= はその場で作る）
+ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS condition_tiers JSONB;
 -- 2026-09-24 竹内「読んだ結果を物件ごとに保存し、2回目以降は画像を読み直さない（希望との照合は文字だけ）」:
 --   画像で分析の物件ごとの事実。unit_key＝文字層の 物件名＋号室＋所在地（PDF の中身は出力日で毎回変わるので鍵にしない）。
 --   fp_hash＝切り出した間取り図の画素の sha256（同じ棟・同じ型の部屋は読み直さない）。prompt_version＝固定の前置きの版（変えたら読み直す）

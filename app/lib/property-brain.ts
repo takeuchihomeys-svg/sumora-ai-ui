@@ -54,6 +54,7 @@ export function requirementStrengthsOfCustomer(c: { requirement_strength?: unkno
 }
 import { assumedAdAgentInLine, assumedAdAgentOf, BUILDING_AD_NAME } from "./agent-ad-assume";
 import { adUnder1Policy, adUnder1CodeFor, isAdUnder1Code, AD_UNDER1_LEGACY_CODE, type AdUnder1Input } from "./ad-under1-policy";
+import { moveInWantKindsScoreOn, moveInKindCode, MOVE_IN_KIND_LABELS } from "./move-in-want-score";
 import { roomJoWantOf, roomJoFromText, judgeRoomJo, readRoomJoItems, maxJoOfKinds, type RoomJoWant } from "./room-jo";
 
 // ─── 型 ──────────────────────────────────────────────────────────────────────
@@ -563,6 +564,8 @@ export const REASON_JA: Record<string, string> = {
   MOVE_IN_OK: "入居時期が希望に間に合う（資料）",
   MOVE_IN_LATE: "入居できるのが希望より2週間超遅い（資料）",
   MOVE_IN_UNKNOWN: "要確認: 入居時期（相談・居住中・記載なし）",
+  // 2026-12-08 作業員C（竹内さんの決定 12/08・move-in-want-score.ts）: いつまでで読めない希望も採点に出す（MOVE_IN_WANT_KINDS_SCORE）
+  ...MOVE_IN_KIND_LABELS,
   // 2026-10-06 ⑫ 竹内（ゆいと 10月後半入居）: 要望が「絶対」の時の札（requirement-strength.strengthCodes）
   MOVE_IN_LATE_MUST: "入居が絶対の希望の時期に間に合わない（送らない）",
   MOVE_IN_UNKNOWN_MUST: "要確認: 絶対の入居時期に間に合うか（入居可能日を確かめてから）",
@@ -858,7 +861,7 @@ export const REASON_POINTS: Record<string, number> = {
   AD_UNKNOWN: 0, PROFIT_NEGATIVE: -10, AD_COVERS_DISCOUNT: 0, ...AD_TIER_POINTS,
   PET_NG: -15,
   // 2026-09-25 資料の表の募集の条件（listing-terms.ts）
-  MOVE_IN_OK: 5, MOVE_IN_LATE: -10, MOVE_IN_UNKNOWN: 0,
+  MOVE_IN_OK: 5, MOVE_IN_LATE: -10, MOVE_IN_UNKNOWN: 0, MOVE_IN_WANT_PAST: 0, MOVE_IN_ANY: 0, MOVE_IN_WANT_VAGUE: 0, MOVE_IN_WANT_UNREAD: 0,
   // 2026-10-06 要望の強さ（requirement-strength.ts）: 絶対に合う物件を先頭に（決めきる並び）・合わない物件は送らない
   MOVE_IN_OK_MUST: 15, MOVE_IN_LATE_MUST: -30, MOVE_IN_UNKNOWN_MUST: 0, PET_NG_MUST: -20, RENT_OVER_MUST: -20, AREA_MUST_NG: -10,
   CONTRACT_FIXED: -5, CONTRACT_NORMAL: 0, CONTRACT_UNKNOWN: 0,
@@ -1657,6 +1660,7 @@ const FIT_TABLE: Record<string, [string, FitVerdict]> = {
   AREA_FAR: ["エリア", "soft_ng"], AREA_DIRECTION_NG: ["エリア", "soft_ng"], AREA_EXCLUDED: ["エリア", "ng"], AREA_UNKNOWN: ["エリア", "unread"],
   COMMUTE_OK: ["通勤", "ok"], COMMUTE_SLIGHTLY_OVER: ["通勤", "wide"], COMMUTE_OVER: ["通勤", "soft_ng"], COMMUTE_UNKNOWN: ["通勤", "unread"],
   MOVE_IN_OK: ["入居時期", "ok"], MOVE_IN_LATE: ["入居時期", "ng"], MOVE_IN_UNKNOWN: ["入居時期", "unread"],
+  MOVE_IN_WANT_PAST: ["入居時期", "unread"], MOVE_IN_ANY: ["入居時期", "ok"], MOVE_IN_WANT_VAGUE: ["入居時期", "unread"], MOVE_IN_WANT_UNREAD: ["入居時期", "unread"],
   PET_NG: ["ペット", "ng"],
 };
 export function fitVerdictOf(code: string): { fam: string; v: FitVerdict } | null {
@@ -1887,6 +1891,7 @@ export function termsReasonCodes(t: ListingTerms | null | undefined, profile: Cu
   if (m.moveIn === "ok") out.push("MOVE_IN_OK");
   else if (m.moveIn === "late") out.push("MOVE_IN_LATE");
   else if (m.moveIn === "unknown") out.push("MOVE_IN_UNKNOWN");
+  else if (moveInWantKindsScoreOn()) { const k = moveInKindCode(profile.moveInWant?.kind, profile.moveInWant?.raw); if (k) out.push(k); }
   const men = profile.mentions ?? { renewal: false, contract: false, freeRent: false };
   if (t.contract.kind === "fixed") out.push("CONTRACT_FIXED");
   else if (men.contract) out.push(t.contract.kind === "normal" ? "CONTRACT_NORMAL" : "CONTRACT_UNKNOWN");

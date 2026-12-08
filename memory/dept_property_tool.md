@@ -1,5 +1,57 @@
 # 物件出しツール（AIX ツールの物件出し・ブレイン）部署の倉庫
 
+## 2026-12-08 作業員D: desired_area を駅の表（station_map）の token の列挙で書く（スイッチ DESIRED_AREA_STATIONS_STORE・既定 off・枝 d-area-stations-1208）
+
+竹内さんの依頼（12/08・最優先）は、客の desired_area が生の「大阪駅、御堂筋線（梅田乗り換えなし）の駅（15分前後まで）」のまま残り、拡張が読み直してずれる件。
+条件を書く口で、書く直前に desired_area を駅の表の token の列挙に直す。
+- 純関数（`app/lib/desired-area-stations.ts`）:
+  - 通勤型は `customerAreaPlan` の駅を使う。分の短い順で、上限は AREA_PLAN_MAX_STATIONS。
+  - 具体の駅だけの書き方は `parseAreaWant` の駅を使う。路線・地名・方角が混ざる物は今は触らない。
+  - 駅と区（所在地）が混ざる結果は書かない。竹内さん 12/08 の訂正で、検索は所在地か駅のどちらか一方になったため。町の語（堀江・新町・〇〇周辺）も決め待ちで触らない。
+- 寄せ方の正本は `app/lib/station-token-index.ts`:
+  - 確かな行だけを使う（conf≥90 かつ realpro_lines あり）。
+  - 同じ駅の行が2つあれば、conf → hardcoded の順で選ぶ（なんば(80)→難波(100)）。
+  - 表と完全一致の語はそのまま使う（大阪梅田は梅田にしない）。
+- 表に無い駅は desired_area に入れない。other_requests に「読めなかった駅: 〇〇」を書く。
+- 竹内さんの決め 12/08:
+  - other_requests の先頭に「エリアの元の言い方: <元の文>」を1行足す（重複させない）。
+  - 履歴は各口の recordConditionHistory が old→new を残す。
+  - 新しい列は作らない。
+- 二度処理しない: 列挙をもう一度通しても同じになる形だけ書く。
+- 駅だけの列挙は area_mode=station。
+- 当てた口:
+  - 受信のフォーマット／カジュアル／P4
+  - brain_bridge（調停の後）
+  - condition_brain
+  - 画面 POST/PATCH
+  - backfill-conditions
+  - secondary-profile 作成・更新
+  - sync-from-screening の新規作成
+- 当てない口:
+  - path_c: もう token 名を混ぜる。
+  - restore/undo・scope: 元の値に戻す口。
+- 12/08 続き（全件監査・実物402件を目で読んだ）: 具体の駅の書き方は、元の文の区切りごとの語が全部「出した駅」か「読めなかった駅」に当たる時だけ書く。
+  - 監査で、黙って駅を落とす物があったため（「蒲生4丁目、鴫野、京橋」・「JR難波…なんば」・「梅田、新大阪まで車で10分」・「大阪堺市宿院駅」）。
+  - 次の書き方も書き換えない: 「周辺・付近・あたり・ら辺・まで・分」、「阪神尼崎」など会社の前置き、「住之江」、駅名に「・」がある駅。
+- 町か駅か決め待ちの語（`app/lib/area-town-words.ts`: 堀江・新町・島之内・南船場・江戸堀・東高麗橋・本庄西・喜連西）:
+  - desired_area は書き換えない。
+  - other_requests の末尾に「エリア要確認（所在地か駅か決め待ち）: 〇〇」を1行足す（条件の変更としては数えない）。
+- 駅の表の穴埋め（`scripts/station-map-fill-1208.ts`・前後は scripts/data/station-map-fill-1208*.json）:
+  - JR 11駅の reins_line＝東海道本線。
+  - 阪堺・泉北・京阪・近鉄の33駅を足した（line_stations:1208・90）。
+  - 我孫子道・住吉の路線を埋めた。
+  - 大阪府・長田区・茨城を not_station に。鴨野を typo:鴫野 に。堀江・新町を town:大阪市西区 に。
+  - line_stations で確かめた48行を confidence 90 に（同じ駅の別の書き方は上げない）。
+  - line_stations の京阪交野線に JR 片町線の駅が混ざっている（津田 等）ので、その駅は足さない。
+- 1人の書き戻しは `scripts/desired-area-stations-backfill.ts --dry|--write`（f216afb9 だけ・本番に出た後に統括役が回す）。
+- 試験は `app/lib/__tests__/desired-area-stations.test.ts`（作り物の駅の表で22項目）。
+- 残り:
+  - 沿線区間の駅（line_stations）
+  - 読めなかった駅の台帳
+  - GET の area_plan に駅ごとの各サイトの線
+  - station_map の穴埋め
+  - ブレインの1行（area_plan_line）
+
 ## 2026-12-02 作業員D: 物件出しの条件の段（第一・第二・必須・NG・要確認）とエリアの読み方（サーバーのみ・拡張の変更なし・スイッチは既定 off・枝 d-relation-1201）
 
 竹内さん（12/02 昼）「これ優先でここの部分細かく把握できるように強化していく。第２希望の部分も強化。お客さんによってちゃんと把握できるように」。

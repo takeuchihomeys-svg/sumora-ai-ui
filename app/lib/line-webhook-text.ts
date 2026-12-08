@@ -52,6 +52,7 @@ import { isSimulatedCustomerTurn } from "@/app/lib/customer-sim-guard";
 // 2026-09-21 竹内「LINEのグループでも送れるように。個人とLINEのグループ分けて認識」: 宛先と発言者を分ける
 import { lineTargetKind, groupConversationName } from "@/app/lib/line-target";
 import { RESET_ON_CONDITION_CHANGE } from "@/app/lib/search-update-days";
+import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
 import { engagementTextMaskOn, maskEngagementText } from "@/app/lib/engagement-text-mask";
 
 // ── LINE アカウント設定（スモラ・イエヤス・ギガ賃貸） ──────────────────
@@ -1306,6 +1307,8 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
   const { data: existing } = conv?.property_customer_id
     ? await db.from("property_customers").select(PC_COND_COLS).eq("id", conv.property_customer_id as string).maybeSingle()
     : await db.from("property_customers").select(PC_COND_COLS).eq("line_user_id", userId).limit(1).maybeSingle();
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリア（通勤・乗り換えなし・分圏）は駅名の列挙で書く（元の言い方は other_requests の先頭・desired-area-stations.ts）
+  { const ds = await storeDesiredAreaStationsFor(db, "format", parsedFields, (existing ?? null) as { other_requests?: unknown } | null); if (ds.changed) Object.assign(parsedFields, ds.updates); }
 
   let customerId: string;
   let isNewCustomer = false;
@@ -1360,6 +1363,8 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
       const ro = withRentOrder(existingConds as { rent_max?: number | null; rent_min?: number | null }, said);
       if (ro.note) { Object.assign(mergedConds as Record<string, unknown>, ro.updates); console.log(JSON.stringify({ tag: "autoParseFormat:rent-order", convId, note: ro.note })); }
     }
+    // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリア（通勤・乗り換えなし・分圏）は駅名の列挙で書く（元の言い方は other_requests の先頭・desired-area-stations.ts）
+    { const ds = await storeDesiredAreaStationsFor(db, "format_casual", mergedConds as unknown as Record<string, unknown>, existingConds as { other_requests?: unknown }); if (ds.changed) Object.assign(mergedConds as unknown as Record<string, unknown>, ds.updates); }
     return { mergedConds, intent: intentResult.intent };
   };
 
@@ -1784,6 +1789,8 @@ ${customerText.slice(0, 600)}
     if (ro.note) { Object.assign(updates, ro.updates); console.log(JSON.stringify({ tag: "P4:rent-order", convId, note: ro.note })); }
   }
 
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリア（通勤・乗り換えなし・分圏）は駅名の列挙で書く（元の言い方は other_requests の先頭・desired-area-stations.ts）
+  { const ds = await storeDesiredAreaStationsFor(db, "p4", updates, existingPcRec as { other_requests?: unknown } | null); if (ds.changed) { Object.assign(updates, ds.updates); if (ds.kind !== "town_pending") { changedFields.desired_area = ds.to; changedFields.other_requests = ds.updates.other_requests; } } }
   const { error: updateErr } = await db
     .from("property_customers")
     .update({ ...updates, updated_at: new Date().toISOString(), ...RESET_ON_CONDITION_CHANGE })

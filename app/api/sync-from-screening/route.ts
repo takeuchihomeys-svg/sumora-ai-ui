@@ -5,6 +5,7 @@ import webpush from "web-push";
 import Anthropic from "@anthropic-ai/sdk";
 import { isTestOnlyConversation } from "@/app/lib/test-conversations";
 import { normalizeRentUnits, syncScreeningPcGuardOn } from "@/app/lib/rent-units";
+import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
 
 export const maxDuration = 60;
 
@@ -147,6 +148,8 @@ async function handleFormatMessage(conversationId: string, msgText: string): Pro
         return;
       }
     }
+    // 2026-12-08 作業員D: desired_area を駅の表の token の列挙に（DESIRED_AREA_STATIONS_STORE・新しい行なので other_requests は conditions の物を土台に）
+    const conditionsArea = conditions ? (await storeDesiredAreaStationsFor(supabase, "sync_screening", conditions, null)).updates : conditions;
     const { data: newCustomer } = await supabase
       .from("property_customers")
       .insert({
@@ -155,7 +158,7 @@ async function handleFormatMessage(conversationId: string, msgText: string): Pro
         account: conv.account || null,
         status: "new_inquiry",
         format_received: true,
-        ...(conditions || {}),
+        ...(conditionsArea || {}),
       })
       .select()
       .maybeSingle();

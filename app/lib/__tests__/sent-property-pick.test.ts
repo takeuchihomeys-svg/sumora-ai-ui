@@ -1,6 +1,6 @@
 // app/lib/__tests__/sent-property-pick.test.ts — 竹内さん #8・#18
 //   実行: npx tsx app/lib/__tests__/sent-property-pick.test.ts
-import { viewingVacancyPickOn, aixToolPickOn, vacateDateFromLines, sameAsPreferred } from "../sent-property-pick";
+import { viewingVacancyPickOn, aixToolPickOn, attachChoicesOf, vacateDateFromLines, sameAsPreferred } from "../sent-property-pick";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
 
@@ -14,5 +14,10 @@ t("号室が片方に無ければ同じ建物で寄せる", sameAsPreferred("ロ
 t("別の建物は違う", !sameAsPreferred("シーズンフラッツ心斎橋EAST", "204", "ロンド・エーデルワイス 105号室"));
 t("ブレインの物件が無ければ選ばない", !sameAsPreferred("A", null, null));
 
+// 2026-12-08 竹内さん（スマホの添付）
+t("会話があり一覧が使える＝AIXツールから選ぶと写真・ファイル", JSON.stringify(attachChoicesOf({ conversationId: "c1", toolPickEnv: undefined, listImportEnv: undefined })) === '["tool","file"]');
+t("会話が無い＝写真・ファイルだけ", JSON.stringify(attachChoicesOf({ conversationId: "", toolPickEnv: undefined, listImportEnv: undefined })) === '["file"]');
+t("AIX ツールの選びが off＝写真・ファイルだけ", JSON.stringify(attachChoicesOf({ conversationId: "c1", toolPickEnv: "off", listImportEnv: undefined })) === '["file"]');
+t("一覧の取り込みが off＝写真・ファイルだけ", JSON.stringify(attachChoicesOf({ conversationId: "c1", toolPickEnv: "on", listImportEnv: " OFF " })) === '["file"]');
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);

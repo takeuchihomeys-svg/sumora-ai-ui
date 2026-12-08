@@ -33,6 +33,7 @@ import { detectConditionRevert } from "@/app/lib/condition-restore";
 import { secondaryNeedOf } from "@/app/lib/condition-reading";
 import { readClosingGaps } from "@/app/lib/closing-target";
 import { jstParts } from "@/app/lib/jst-date";
+import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
 
 export const maxDuration = 300;
 
@@ -257,6 +258,8 @@ async function applyBrainConditionChange(
     if (Object.keys(updates).length === 0) return;
   }
 
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリアは駅名の列挙で書く（関所 applyConditionWriteArbiter の後＝お客様の言葉との照らしは元の言い方で済ませてから）
+  { const ds = await storeDesiredAreaStationsFor(db, "brain_bridge", updates, pc as { other_requests?: unknown } | null); if (ds.changed) { Object.assign(updates, ds.updates); if (ds.kind !== "town_pending") { changedFields.desired_area = ds.to; changedFields.other_requests = ds.updates.other_requests; } } }
   const conditionActuallyChanged = Object.keys(changedFields).length > 0;
   await db.from("property_customers")
     .update({ ...updates, updated_at: new Date().toISOString(), ...(conditionActuallyChanged ? { ...RESET_ON_CONDITION_CHANGE } : {}) })

@@ -1,6 +1,6 @@
 // 2026-09-27 LINE のトーク画面の「新着物件カード」（スタッフだけ）の中身
 // 実行: npx tsx app/lib/__tests__/new-arrival-card.test.ts（自己完結ハーネス。全 PASS で exit 0）
-import { buildNewArrivalCards, conditionLine, roundConfirm, roundRecommend, roundKinds, cardsBetween, pickupReviewHref, cardHeadline, auditForRound, stampLine, roundTarget, type NacPickupRow, type NacAudit } from "../new-arrival-card";
+import { buildNewArrivalCards, conditionLine, roundConfirm, roundRecommend, roundKinds, cardsBetween, pickupReviewHref, cardHeadline, auditForRound, stampLine, roundTarget, sendablePickupIds, cardSendActions, type NacPickupRow, type NacAudit } from "../new-arrival-card";
 
 let passed = 0, failed = 0; const failures: string[] = [];
 function it(name: string, fn: () => void) {
@@ -99,5 +99,19 @@ it("送った回は送った件数で決める（1件だけ送った＝物件オ
 });
 it("通す0件の回は null", () => eq(roundRecommend([row(1, { verdict: "hold" })]), null));
 it("カードに recommend が入る", () => eq(buildNewArrivalCards([row(1, { property_name: "C" })], [audit])[0].recommend?.name, "C"));
+// 2026-12-08 竹内さん: カードから送る（1件／複数／送れない物件の除き）
+it("送れる通す: 商談中・審査中・見送った・保留は入れない", () => {
+  eq(sendablePickupIds([
+    row(1, {}), row(2, { terms: { evidence: { moveIn: "商談中" } } }), row(3, { terms: { evidence: { moveIn: "申込あり（審査中）" } } }),
+    row(4, { status: "skipped" }), row(5, { verdict: "hold" }), row(6, { status: "sent" }),
+  ]), [1, 6]);
+});
+it("1件＝物件オススメだけ", () => eq(cardSendActions([7]), [{ aix: "property_recommendation", label: "物件オススメで送る", ids: [7] }]));
+it("複数＝物件ピックアップ（全部）と物件オススメ（推す1件）", () => {
+  eq(cardSendActions([3, 4, 5], 4).map((a) => [a.aix, a.ids]), [["property_send", [3, 4, 5]], ["property_recommendation", [4]]]);
+  eq(cardSendActions([3, 4], 99)[1].ids, [3]);
+});
+it("0件・無しはボタンを出さない", () => { eq(cardSendActions([]), []); eq(cardSendActions(undefined), []); });
+it("カードに sendIds が入る（商談中は除く）", () => eq(buildNewArrivalCards([row(1, {}), row(2, { terms: { evidence: { moveIn: "商談中" } } })], [audit])[0].sendIds, [1]));
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) { console.log(failures.join("\n")); process.exit(1); }

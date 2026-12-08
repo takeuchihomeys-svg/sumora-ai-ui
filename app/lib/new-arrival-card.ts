@@ -76,7 +76,30 @@ export type NewArrivalCard = {
   stamps?: SiteStamp[];
   /** 2026-10-01 目安件数（初回＝10件・新着＝1件）と通すの数・足りない数 */
   target?: RoundTarget | null;
+  /** 2026-12-08 竹内さん（カードから送る）: 送れる「通す」の行 ID（商談中・審査中と見送った行を除く・target の数え方と同じ）。古い返しは無い */
+  sendIds?: number[];
 };
+
+// ── 2026-12-08 竹内さん「新着物件のカードから物件を送る」（統括役の頼み）────────────────────────
+//   カードの「AIXツールで開く ↗」の右に送るボタン。通す物件が1件→「物件オススメで送る」／複数→「物件ピックアップで送る」と「物件オススメで送る」。
+//   押すと今の AIX の送る画面（売上サポの handoff と同じ流れ）をその物件を入れて開くだけ＝送るのは必ずスタッフ（自動では送らない）。
+/** 送れる「通す」の行（商談中・審査中は送れない＝target の dealPass と同じ線・見送った／外した行も入れない） */
+export function sendablePickupIds(rows: ReadonlyArray<NacPickupRow>): number[] {
+  return rows.filter((r) => r.verdict === "pass" && r.status !== "skipped" && r.status !== "dropped"
+    && listingDealStatus({ evidenceMoveIn: r.terms?.evidence?.moveIn ?? null }) == null).map((r) => r.id);
+}
+export type CardSendAction = { aix: "property_send" | "property_recommendation"; label: string; ids: number[] };
+/** カードの送るボタン（0件＝出さない・1件＝物件オススメ・複数＝物件ピックアップ（全部）と物件オススメ（推す1件＝カードの物件オススメの行か先頭）） */
+export function cardSendActions(sendIds: ReadonlyArray<number> | null | undefined, recommendId?: number | null): CardSendAction[] {
+  const ids = [...new Set(sendIds ?? [])];
+  if (ids.length === 0) return [];
+  if (ids.length === 1) return [{ aix: "property_recommendation", label: "物件オススメで送る", ids }];
+  const one = recommendId != null && ids.includes(recommendId) ? recommendId : ids[0];
+  return [
+    { aix: "property_send", label: "物件ピックアップで送る", ids },
+    { aix: "property_recommendation", label: "物件オススメで送る", ids: [one] },
+  ];
+}
 
 // ── 2026-10-01 竹内（チンシャン・初回で通す1件・ITANDI 未検索）──────────────────────────
 //   「LINE に表示されるここの部分で、検索結果はリアプロ・ITANDI をやったのか出すのと、ピンポイント検索と広げて検索をそれぞれ行ったのか、
@@ -264,6 +287,7 @@ export function buildNewArrivalCards(rows: ReadonlyArray<NacPickupRow>, audits: 
       condition: conds.length ? conds.join(" ／ ") : null,
       confirm: roundConfirm(items),
       recommend: roundRecommend(items),
+      sendIds: sendablePickupIds(items),
     };
   });
 }

@@ -47,6 +47,9 @@ export async function recordConditionHistory(
     if (rows.length === 0) return;
     const { error } = await db.from("property_condition_history").insert(rows);
     if (error) console.warn("[condition-history]", error.message);
+    // 2026-12-08 作業員L 2代目（竹内さんの依頼 12/08・CONDITION_TIERS_STORE・既定 off）: 検索に効く列が変わった後に、条件の段（第一・第二）を作り直して列 condition_tiers に保存する。
+    //   ここは「UPDATE 成功後に呼ぶ」1か所＝条件を書く口（フォーム・P4・ブレイン・画面の手直し・戻し）を全部通る。失敗は飛ばす（待たない）
+    void import("./condition-tiers-store").then((m) => m.saveConditionTiersAfterWrite(db, propertyCustomerId)).catch(() => {});
   } catch (e) {
     console.warn("[condition-history]", e);
   }

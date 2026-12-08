@@ -53,7 +53,7 @@ import { detectCoResidentWithOccupants } from "../lib/co-resident";
 import { APP_FORMAT_SECTIONS } from "../lib/application-format";
 import ZumenZipImport from "./ZumenZipImport";
 import PickupListImport, { type PickedPickup } from "./PickupListImport";
-import { viewingVacancyPickOn, aixToolPickOn, vacateDateFromLines, sameAsPreferred } from "../lib/sent-property-pick";
+import { viewingVacancyPickOn, aixToolPickOn, attachChoicesOf, vacateDateFromLines, sameAsPreferred } from "../lib/sent-property-pick";
 import { isPlaceholderPropertyName, missingPropertyNameIndexes, missingPropertyNameMessage } from "../lib/property-name-required";
 import { meetingSecondLine, meetingDayWordOn } from "../lib/meeting-place-form";
 import { CHECK_RESULT_MAX_PROPS as CHECK_MAX_PROPS, circled, checkResultEstimateBundleOn, shouldUseEstimateBundle, buildCheckResultSendPlan, describeSendPlan, type BundlePropertyInput } from "../lib/check-result-estimate-bundle";
@@ -1035,6 +1035,24 @@ export default function AixModal({
   const [addedPickups, setAddedPickups] = useState<PickedPickup[]>([]);
   // 2026-10-28 竹内さん #18: 物件オススメで AIX ツールから選んだ1件（同じ File のまま送る時だけ行 ID を渡す）
   const [toolPick, setToolPick] = useState<PickedPickup | null>(null);
+  // 2026-12-08 竹内さん（スマホの添付）: 資料を付ける入口で、iOS の選び方の前に自前の選び方（AIXツールから選ぶ／写真・ファイル）を出す
+  //   rec＝物件オススメの「物件資料を選択」・send＝物件ピックアップの「物件画像を追加する」。AIX ツールの一覧が使えない時は今まで通り直接 iOS の選び方
+  const [attachAsk, setAttachAsk] = useState<null | "rec" | "send">(null);
+  const [toolOpenRec, setToolOpenRec] = useState(0);
+  const [toolOpenSend, setToolOpenSend] = useState(0);
+  const askAttach = (kind: "rec" | "send") => {
+    const choices = attachChoicesOf({ conversationId, toolPickEnv: process.env.NEXT_PUBLIC_AIX_TOOL_PICK, listImportEnv: process.env.NEXT_PUBLIC_PICKUP_LIST_IMPORT });
+    if (choices.length === 1) { (kind === "rec" ? fileInputRef : sendFileInputRef).current?.click(); return; }
+    setAttachAsk((v) => (v === kind ? null : kind));
+  };
+  const attachChooser = (kind: "rec" | "send") => attachAsk !== kind ? null : (
+    <div className="mt-2 grid grid-cols-2 gap-2">
+      <button type="button" onClick={() => { setAttachAsk(null); if (kind === "rec") setToolOpenRec((n) => n + 1); else setToolOpenSend((n) => n + 1); }}
+        className="rounded-2xl border border-[#90caf9] bg-[#e3f2fd] py-3 text-sm font-bold text-[#1565C0] active:bg-[#bbdefb]">📋 AIXツールから選ぶ</button>
+      <button type="button" onClick={() => { setAttachAsk(null); (kind === "rec" ? fileInputRef : sendFileInputRef).current?.click(); }}
+        className="rounded-2xl border border-[#d1d7db] bg-white py-3 text-sm font-bold text-[#54656f] active:bg-[#f0f2f5]">📷 写真・ファイル</button>
+    </div>
+  );
   const brainPickName = brainPickRef(brainPropertyPick ?? null)?.display ?? null;
   // 2026-10-28 #8: 退去予定物件に送った物件を当てる（物件名・資料の画像・退去予定日＝資料の読み取りの字のまま。読めなければ空のまま）
   const applyVacancyCandidate = async (c: ViewingPropertyCandidate | null) => {
@@ -4591,14 +4609,15 @@ export default function AixModal({
                 ) : null}
                 {imagePreview ? null : (
                   <button
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => askAttach("rec")}
                     className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-blue-200 py-5 text-sm font-semibold text-[#2196F3] hover:bg-blue-50"
                   >🏠 物件資料を選択</button>
                 )}
+                {imagePreview ? null : attachChooser("rec")}
                 <input ref={fileInputRef} type="file" accept="image/*" onChange={onSelectImage} className="hidden" />
                 {/* 2026-10-28 竹内さん #18: AIX ツール（売上サポの物件一覧）から1件選んで物件資料にセット（ブレインが決めた物件に先にチェック・NEXT_PUBLIC_AIX_TOOL_PICK=on） */}
                 {aixToolPickOn(process.env.NEXT_PUBLIC_AIX_TOOL_PICK) && conversationId && (
-                  <PickupListImport conversationId={conversationId} single label="📋 AIX ツールから選択" preferName={brainPickName}
+                  <PickupListImport conversationId={conversationId} single label="📋 AIX ツールから選択" preferName={brainPickName} openNonce={toolOpenRec}
                     onAdd={(picked) => { const x = picked[0]; if (!x) return; setToolPick(x); onSelectImage({ target: { files: [x.file] } } as unknown as React.ChangeEvent<HTMLInputElement>); setPreview(""); }} />
                 )}
               </div>
@@ -4693,15 +4712,16 @@ export default function AixModal({
                   </div>
                 )}
                 <button
-                  onClick={() => sendFileInputRef.current?.click()}
+                  onClick={() => askAttach("send")}
                   className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-blue-200 py-3 text-sm font-semibold text-[#2196F3] hover:bg-blue-50"
                 >
                   <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" /></svg>
                   {sendImagePreviews.length > 0 ? `追加する（現在${sendImagePreviews.length}枚）` : "物件画像を追加する（スキップ可）"}
                 </button>
+                {attachChooser("send")}
                 <input ref={sendFileInputRef} type="file" accept="image/*" multiple onChange={onSelectSendImages} className="hidden" />
                 <ZumenZipImport onAdd={addSendImageFiles} />
-                <PickupListImport conversationId={conversationId} {...(aixToolPickOn(process.env.NEXT_PUBLIC_AIX_TOOL_PICK) ? { label: "📋 AIX ツールから選択", preferName: brainPickName } : {})} onAdd={(picked) => { setAddedPickups((prev) => [...prev, ...picked]); addSendImageFiles(picked.map((x) => x.file)); }} />
+                <PickupListImport conversationId={conversationId} openNonce={toolOpenSend} {...(aixToolPickOn(process.env.NEXT_PUBLIC_AIX_TOOL_PICK) ? { label: "📋 AIX ツールから選択", preferName: brainPickName } : {})} onAdd={(picked) => { setAddedPickups((prev) => [...prev, ...picked]); addSendImageFiles(picked.map((x) => x.file)); }} />
               </div>
               {/* モード選択 */}
               <div>
