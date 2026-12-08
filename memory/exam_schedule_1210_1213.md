@@ -1,0 +1,105 @@
+# 晩の試験の予定表 12/10〜12/13（2026-12-09 作業員C・統括役の頼み）
+
+予約の台本は作っていない（統括役が見てから積む）。1晩の上限は $10（12:00 から数える）。
+
+## 費用の数え方
+
+- 見込みは係の関所と同じ数え方: **問題×回×$0.03**（ブレインの段）・$0.035（下書きの段）。
+  - 係の晩の上限は、この見込みで数える。済んだ依頼は実費に置き換わる（`exam-cost-gate.budgetUsdOf`）。
+  - 12/09 の実費は見込みより安い（2問の依頼で $0.05〜0.30）。
+- 係が狙いの近くに守りを1問・1回だけ自動で足す（`EXAM_AUTO_GUARDS`）。1本あたり +$0.03 ほど。
+- 最後の Claude の確かめは別に数える（1問1回 ≒ $0.19・`CLAUDE_BRAIN_USD_PER_REP`）。
+
+## 予定表
+
+| 晩 | 並び（上から積む） | 前提（親・地図の種） | 見込み |
+|---|---|---|---|
+| **12/10** | ① 作業員E の組1・6本（22:05 予約済み・`queue-night-1210-e.sh`） | なし（1スイッチ1本・`--env=<名>=on`） | $1.8 |
+| | ② #873 APPLY_ROUTE_BACKPLAN（9問×3） | なし | $0.81 |
+| | ③ #617 APPLY_ROUTE_NEXT_BY_TURN（12問×3） | なし | $1.08 |
+| | ④ #739 VIEWING_SCHEDULED_STATE_LINE＋MOVE_IN_LATER_STATE_LINE を1本に（3問×3） | なし（2つとも親なし） | $0.27 |
+| | 計 | | **≒ $4.0** |
+| **12/11** | ① SEARCH_RESULT_PREF_LINE（13問×2・台本は用意済み `queue-search-result-pref-line-1211.sh`） | `EXAM_PREF_MAP_SEED=columns` | $0.78 |
+| | ② PREF_MAP_MOVE_IN（11問×2） | 親 `PREF_MAP_BRAIN=on`（関所 SWITCH_PREREQ）・`EXAM_PREF_MAP_SEED=columns` | $0.66 |
+| | ③ PREF_MAP_AREA_UNREAD（11問×2） | 親 `PREF_MAP_BRAIN=on`・`EXAM_PREF_MAP_SEED=columns` | $0.66 |
+| | ④ #617＋#871＋#872 の組（6問×3） | 親 `APPLY_ROUTE_NEXT_BY_TURN=on`（関所 SWITCH_PREREQ）。12/10 の ③ が悪化0 の時だけ | $0.54 |
+| | ⑤ #621 VIEWING_LAPSED_BRANCH（作業員D が問題を足した後・今は2問） | なし（`withLapsedViewing` は `withRefinedNext` の外で効く） | $0.18〜0.6 |
+| | 計 | | **≒ $2.8〜3.3** |
+| **12/12** | ① #1024 APPLY_READINESS_WIDE（26問×3） | なし | $2.34 |
+| | ② 12/10〜11 で効いた物の最後の Claude（場面ごとに1〜2回） | 前の晩の DeepSeek で悪化0・効きあり | $1〜2 |
+| | ③ 12/10〜11 で揺れて決まらなかった問題の積み直し | — | $0.5〜1 |
+| | 計 | | **≒ $4〜5.5** |
+| **12/13** | 空き（12/12 から押し出された物・足された問題の積み直し） | — | — |
+
+- どの晩も $10 より下に置いた。他の作業員が積む分と、揺れの積み直しのための空きを残してある。
+- #1024 は 12/10 から 12/12 に回した。12/10 は ①〜④ で APPLY_ROUTE の off の回をそろえて共有させたい（下の「まとめ方」）。#1024 の26問のうち、他と重なるのは5問だけ（q161・q326＝E の組1、q414＝617、q090＝SEARCH_RESULT、q003＝AREA_UNREAD）。どの晩でも費用はほぼ変わらない。
+
+## 各本の中身
+
+| 本 | --switch / --env | --only | --eff | 回 | 出典 |
+|---|---|---|---|---|---|
+| #873 | `APPLY_ROUTE_BACKPLAN` / `APPLY_ROUTE_BACKPLAN=on` | q425,q476,q065,q057,q335,q400,q406,q341,q123 | q425,q476,q065,q057,q335 | 3 | built_off_apply_route_1209.md |
+| #617 | `APPLY_ROUTE_NEXT_BY_TURN` / `APPLY_ROUTE_NEXT_BY_TURN=on` | q335,q053,q425,q065,q057,q461,q463,q108,q414,q353,q344,q406 | q335,q053,q425,q065,q057 | 3 | 同上 |
+| #617＋871＋872 | `APPLY_ROUTE_ACK_SETUP_NOT_TODAY` / `APPLY_ROUTE_NEXT_BY_TURN=on,APPLY_ROUTE_ACK_SETUP_NOT_TODAY=on,APPLY_ROUTE_GREETING_SENT_SKIP=on` | q108,q461,q462,q463,q459,q464 | q464（守りだけだと値打ちの関所で止まる） | 3 | 同上 |
+| #739 | `VIEWING_SCHEDULED_STATE_LINE` / `VIEWING_SCHEDULED_STATE_LINE=on,MOVE_IN_LATER_STATE_LINE=on` | q335,q205,q482 | q335,q205,q482 | 3 | 統括役の頼み |
+| SEARCH_RESULT_PREF_LINE | `SEARCH_RESULT_PREF_LINE` / `SEARCH_RESULT_PREF_LINE=on,EXAM_PREF_MAP_SEED=columns` | q077,q116,q170,q393,q428,q455,q008,q009,q090,q372,q418,q546,q547 | q077,q116,q170,q393,q428,q455 | 2 | pref_map_consumers_plan_1209.md |
+| PREF_MAP_MOVE_IN | `PREF_MAP_MOVE_IN` / `PREF_MAP_BRAIN=on,PREF_MAP_MOVE_IN=on,EXAM_PREF_MAP_SEED=columns` | q071,q089,q039,q050,q072,q097,q109,q113,q091,q137,q150 | q071,q089,q039,q050 | 2 | 同上 |
+| PREF_MAP_AREA_UNREAD | `PREF_MAP_AREA_UNREAD` / `PREF_MAP_BRAIN=on,PREF_MAP_AREA_UNREAD=on,EXAM_PREF_MAP_SEED=columns` | q005,q065,q116,q204,q336,q003,q008,q091,q110,q156,q326 | q005,q065,q116,q204,q336 | 2 | 同上 |
+| #621 | `VIEWING_LAPSED_BRANCH` / `VIEWING_LAPSED_BRANCH=on` | q023,q487（＋作業員D が足す問題） | 同じ | 3 | 台帳 #621 |
+| #1024 | `APPLY_READINESS_WIDE` / `APPLY_READINESS_WIDE=on` | 台帳 #1024 の26問 | 同じ（守りは要らない: 他の419問は入力が同じ） | 3 | 台帳 #1024 |
+
+## 前提（親のスイッチ・地図の種）
+
+- **親が要る物**（`SWITCH_PREREQ` の関所が、親の抜けを積む前に止める）
+  - 871・872 → `APPLY_ROUTE_NEXT_BY_TURN=on`
+  - PREF_MAP_MOVE_IN・PREF_MAP_AREA_UNREAD → `PREF_MAP_BRAIN=on`
+- **親の結果を待つ物**
+  - 617＋871＋872: 12/10 の #617 単独が悪化0 の時だけ 12/11 に積む。悪化があれば外し、617 を直してから。
+  - MOVE_IN・AREA_UNREAD: 12/09 晩の `c-prefmap-brain-1209-on3`（PREF_MAP_BRAIN 単独）が悪化0 の時だけ。悪化があれば 12/13 以降に回す。
+- **地図の種** `EXAM_PREF_MAP_SEED=columns`
+  - SEARCH_RESULT_PREF_LINE: 必須（地図の必須を満たす数の1行なので、地図が無いと何も出ない）。
+  - MOVE_IN・AREA_UNREAD: 入れる。PREF_MAP_BRAIN の地図は、その回のブレインが書く物だけでは空のことがある。
+    - 入れると、SEARCH_RESULT と off の回を共有できる（下）。
+  - 種を入れた回は、種なしの前とは比べない（brain-exam が構成を分ける）。だから、種ありの本どうしでしか off を共有できない。
+- **#621 の #617 との関係**: 親ではない。`withLapsedViewing` は `withRefinedNext` の外で効く（apply-route-map.ts 379行）。
+
+## 同じ問題を使う物のまとめ方
+
+係は「前（main の既定）」の答えを、構成（main・問題・回・下敷きの env・種）ごとに置き場で使い回す（exam-conductor.ts 1379行）。
+だから、重なる問題は**同じ晩に続けて積めば、off の回は自動で共有される**。1本にまとめる必要はない。
+共有が効くには、その晩の間 main に push しないこと（main が動くと構成が変わる）。
+
+1本にまとめる（スイッチを同時に on にする）と、どちらの効きか分けられない。まとめてよいのは、効く場面が重ならない物だけ:
+- **#739 の2本は1本にまとめる**。VIEWING_SCHEDULED は駅 viewing_scheduled の番だけ、MOVE_IN_LATER は入居が先の番だけに効く。q335・q205 と q482 は場面が別なので、効きを問題ごとに分けて読める（印は station-gap-lines の行で確かめる）。
+- **873 と 617 はまとめない**。どちらも `applyRouteText`（地図の次の一手の文）を変え、q425・q065・q057・q335・q400・q406 が重なる。
+  - 873 は単独の確かめ直し（前の悪化0 は古い main）が目的。同じ 12/10 に続けて積み、重なる6問の off を共有させる。
+- **SEARCH_RESULT・MOVE_IN・AREA_UNREAD はまとめない**。どれもブレインへの1行を足すので、同じ問題で効きが混ざる。
+  - 12/11 に3本とも種ありで続けて積み、重なる q116・q008（SEARCH と AREA）・q091（MOVE_IN と AREA）・q065 の off を共有させる。
+
+晩ごとの重なり（off が共有される問題）:
+- **12/10**
+  - q065: E の days・depthv2 ／ 873 ／ 617
+  - q057: E の phrase・rowsv2 ／ 873 ／ 617
+  - q425・q335・q400・q406: 873 ／ 617
+  - q335: 739
+  - E の draft の段の本（days・shape1st・phrase・rowsv2）は段が違うので、ブレインの段の本とは共有されないかもしれない。brain の段の depthv2・readcand は共有される。
+- **12/11**
+  - q116・q008: SEARCH ／ AREA
+  - q091: MOVE_IN ／ AREA
+  - q065: AREA（種あり）。12/10 の種なしの q065 とは共有されない。
+
+## 予約済みの物との重なり
+
+- **作業員E の組1（12/10 22:05）**: 問題は q374,q065,q490,q094,q103,q106,q055,q161,q195,q002,q009,q010,q032,q081,q118,q057,q041,q326,q158。
+  - 873・617 と重なるのは q065・q057 だけ（上のとおり、off を共有できる）。
+  - #1024 の q161・q326 とも重なるが、#1024 は 12/12 に回したので共有されない（費用は同じ）。
+  - SEARCH_RESULT の q009 とも重なるが、12/11 の種ありとは構成が違う。
+- **12/09 晩の作業員C の予約**（on3 と env 付きの積み直し3本）は 12/09 の晩で、この期間の外。on3 の q482 は 12/10 の #739 でも使うが、晩が違うので共有されない。
+- **作業員E の `queue-night-1209-e.sh`（12/09 晩）**も期間の外。
+- 他の予約の台本は scratchpad に見当たらない（12/09 時点）。
+
+## 統括役に決めてほしい事
+
+- #1024 を 12/12 に回してよいか（12/10 に入れても計 ≒ $6.3 で上限の中）。
+- 617＋871＋872 の `--eff=q464` で良いか。または問題を足してから積むか（872 の場面「今日もうご挨拶を送った番」の問題が spec に無い）。
+- #621 は作業員D の問題の追加が 12/11 の昼までに無ければ、12/12 か 12/13 に回す。
