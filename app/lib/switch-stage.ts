@@ -143,7 +143,14 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "RELATION_EFFECT_LINE", defaultStage: { kind: "off" } }, // ④ 打った手と効きを入口の統括（重点）へ
   { name: "TSUNAGI_VIEWING_LINE", defaultStage: { kind: "off" } }, // 2026-12-05 作業員C: 物件への感想の番で内覧を誘う判定の時、方向の文に「内覧の案内を一言添える場面」の事実の1行（TSUNAGI_ONE_PLACE=on の時だけ）
   { name: "CONDITION_TIERS_STORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L 2代目（竹内さんの依頼 12/08）: 条件を書いた後に第一・第二の段を property_customers.condition_tiers に保存し、GET ?id= はそれを返す
+  { name: "PREF_MAP_JUDGE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2（pref_map ⑤）: 送る物件の判定の保留をこだわりの地図で読み直す（必須の外れ→外す候補・第二の外れ→保留にしない）
+  { name: "PREF_MAP_RANK", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2（pref_map ⑤'）: 🌟の DeepSeek に地図の1行（maskPII を通す）
+  { name: "SEARCH_RESULT_PREF_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2（pref_map ⑥）: 送れる候補のうち地図の必須を満たす数をブレインの材料に
+  { name: "PREF_MAP_EQUIP", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2（pref_map ⑦）: 設備の希望の強さ（strong/soft）を地図から読む（資料の照合は決定論のまま）
+  { name: "PREF_MAP_AIX_ABOUT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2（pref_map ⑦'）: 物件について→設備について の設備の先入れを地図の必須・強く言った物から
   { name: "SEARCH_MODE_AREA_READING", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2（竹内さん「駅の人か地域の人かをちゃんと把握・ブレインと連携」）: 希望エリアの言葉の読みの1行を検索の形の材料に（SEARCH_MODE_BRAIN が on の時だけ）
+  { name: "PREF_MAP_BRAIN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（竹内さんの決定 12/09・KB f77f229c）: こだわりの地図をブレインが作る。欄は会話ごとの材料に足す（読み込み時の定数ではない）＝yuma・pct で上げられる
+  { name: "PREF_MAP_AIX_PICKUP", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（KB f77f229c）: AIX【物件ピックアップした】の材料にこだわりの地図の1行（pickup-tiers-reason）
   { name: "SEARCH_MODE_BRAIN", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C: 出力の欄は読み込み時の定数（STATIC_BRAIN_SYSTEM）だが、yuma・pct の番は searchModeCallField が会話ごとの材料に足す＝段で上げられる。 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・所在地／駅／段分け）: ブレインが決め、condition_tiers.search_mode に保存し GET ?id= の search_mode で返す（search-mode-brain）
   { name: "PROPERTY_CONDITION_TIERS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
   { name: "REPLY_CONDITION_TIERS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員L 2代目: 返信の下書きの材料に条件の段（第一希望・第二希望）の1行（帖数は書かない）
@@ -209,6 +216,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "DESIRED_AREA_STATIONS_STORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D（竹内さんの依頼 12/08・物件検索の条件整理）: 条件を書く時に desired_area を駅の表（station_map）の token の列挙に（元の言い方は other_requests の先頭・desired-area-stations.ts・統括役が yuma→all で上げる）
   { name: "SEED_MAPS_KEEP_MARKS", defaultStage: { kind: "all" } }, // 2026-12-08 作業員D: seed-maps が手で直した station_map の行（印）を上書きしない守り（station-map-seed-guard.ts・安全側なので既定 all・止める =off）
   { name: "AREA_TOWN_STATIONS", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D（竹内さんの決め 12/08 午後）: 町の語（堀江・新町…・ミナミ）を近くの駅に（area-town-words AREA_TOWN_STATIONS・desired-area-stations.ts・竹内さんに表を見せてから yuma）
+  { name: "PREF_MAP_TIERS", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み ②・作業員C のこだわりの地図の上）: 地図の必須・NG の項目は第二の段で替えない・一番先にゆるめてよいのが家賃なら第二は+1万（pref-map-tiers・API の出口だけ・地図なしは今のまま）
+  { name: "PREF_MAP_RELAX_ORDER", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み ③）: condition_tiers.relax_order に地図のゆるめる順を1手ずつの値で（拡張が0件・少ない時に当てる・Cursor H）
   { name: "SEARCH_AUDIT_COUNT_FROM_STEPS", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み ③の土台）: 件数の無い検索の回に、手順の印（rows=N・行N・番号[..]）を result.count_from_steps として残す（search-audit-count・記録だけ）
   { name: "AUTO_CUSTOMER_FROM_SENT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さんの決め 12/09「自動で作って良い」・統括役の頼み (B)）: 書式の無い会話で物件を送った時、お客様の行が無ければ発言の読みから最小の行を作り会話と送った物件を結ぶ（同じ LINE の行があれば結ぶだけ・アカウントまたぎは結ばない・auto-customer-from-sent）
   { name: "LINE_ALONG_NO_THROUGH_RUN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さんの決め 12/09）: 「〇〇線沿線」の全駅に直通の別の線（片町線に対する JR東西線・北大阪急行は竹内さんに確かめ中）の駅を入れない（station-direct.alongLineNames）

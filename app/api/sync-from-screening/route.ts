@@ -141,7 +141,7 @@ async function handleFormatMessage(conversationId: string, msgText: string): Pro
     const conditions = guard && conditions0 ? normalizeRentUnits(conditions0) : conditions0;
     if (guard && conv.line_user_id) {
       const { data: same } = await supabase.from("property_customers").select("id")
-        .eq("line_user_id", conv.line_user_id).is("parent_customer_id", null)
+        .eq("line_user_id", conv.line_user_id).is("parent_customer_id", null).or("status.is.null,status.neq.merged") // 2026-12-09 作業員D（竹内さんの決め 12/09）: 写しの行（status merged・customer-merged.ts）は外す
         .order("created_at", { ascending: true }).limit(1);
       const sameId = (same?.[0] as { id?: string } | undefined)?.id;
       if (sameId) {

@@ -160,6 +160,8 @@ import { latentFiveOn, LATENT_FIVE_FIELD, LATENT_FIVE_RULES, normalizeLatentFive
 // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・SEARCH_MODE_BRAIN 既定 off）: 材料の1行・出力の欄・受け取り。分かれ道は search-mode-brain の中（制御の余白）
 import { sentScopeEquipmentMaterial } from "@/app/lib/sent-scope-equipment-question"; // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX 既定 off）
 import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns, searchModeCallField, SEARCH_MODE_FIELD } from "@/app/lib/search-mode-brain";
+// 2026-12-09 作業員C（竹内さんの決定 12/09・KB f77f229c・PREF_MAP_BRAIN 既定 off）: こだわりの地図の材料・出力の欄・受け取り。分かれ道は pref-map-brain の中
+import { prefMapCondSuffix, prefMapRawOf, prefMapExtraColumns } from "@/app/lib/pref-map-brain";
 import { latentRowCandidate, latentSubkindsOn } from "@/app/lib/latent-subkinds";
 import { readCandidatesOn, readCandidatesMode, READ_CANDIDATES_FIELD, READ_CANDIDATES_RULES, READ_CANDIDATES_FIELD_SHADOW, READ_CANDIDATES_RULES_SHADOW, normalizeReadCandidates, normalizeReadCandidatesFull, readingHandoff, readCandidatesDigest, chosenReading, type ReadCandidates, type ReadCandidatesFull } from "@/app/lib/brain-read-candidates";
 import { ourSendUptakeOn, OUR_SEND_UPTAKE_FIELD, OUR_SEND_UPTAKE_RULES, normalizeOurSendUptake, ourSendUptakeDigest, type OurSendUptakeRow } from "@/app/lib/our-send-uptake";
@@ -626,6 +628,9 @@ export type SuggestedAixMeta = {
   search_mode_brain?: unknown;
   /** 同: 受け取って保存した検索の形（search-mode-brain.recordBrainSearchMode） */
   search_mode?: unknown;
+  /** 2026-12-09 作業員C: こだわりの地図のブレインの出力そのまま（PREF_MAP_BRAIN=on の時だけ）と、受け取った結果の数（pref-map-brain.recordBrainPrefMap） */
+  pref_map_brain?: unknown;
+  pref_map?: unknown;
   /** 同: 潜在の下の種類（latent-subkinds・使う事実の口つき・concern が空でも立つ候補） */
   latent_five_sub?: { id: string; top: string; factSource: string | null; phraseKind: string; from: string };
   /** 2026-11-15 作業員K: 潜在の下の種類の記録だけ（LATENT_SUBKINDS=on・LATENT_FIVE が off の時）。文の統括は読まない名前（latent_five_sub と分ける＝文と判断は変えない） */
@@ -1767,6 +1772,14 @@ export async function analyzeConversation(...args: Parameters<typeof analyzeConv
       console.log(JSON.stringify({ tag: "brain:search-mode", conversationId: args[0], saved: r.saved, why: r.why, mode: r.decision?.mode ?? null, place: r.decision?.place ?? null, needs_check: r.decision?.needs_check ?? null }));
     }
   } catch (e) { console.warn(JSON.stringify({ tag: "brain:search-mode-failed", error: e instanceof Error ? e.message : String(e) })); }
+  // 2026-12-09 作業員C（竹内さんの決定 12/09・KB f77f229c・PREF_MAP_BRAIN 既定 off）: こだわりの地図を受け取り（根拠なし・決め打ちの必須/NG をゆるめた物は要確認）、condition_tiers.pref_map に保存
+  try {
+    const pmb = await import("@/app/lib/pref-map-brain");
+    if (pmb.prefMapBrainOn() && meta.pref_map_brain) {
+      const r = await pmb.recordBrainPrefMap(supabase, meta as unknown as Record<string, unknown>, args[3], args[0]);
+      console.log(JSON.stringify({ tag: "brain:pref-map", conversationId: args[0], saved: r.saved, why: r.why, items: r.items ?? null, needs_check: r.needsCheck ?? null, disagree: r.disagree ?? null }));
+    }
+  } catch (e) { console.warn(JSON.stringify({ tag: "brain:pref-map-failed", error: e instanceof Error ? e.message : String(e) })); }
   try {
     const { conductorCombineOn, combineFromMeta } = await import("@/app/lib/conductor-combine");
     if (conductorCombineOn()) {
@@ -2024,7 +2037,7 @@ async function analyzeConversationCore(
     propertyCustomerId
       ? supabase
           .from("property_customers")
-          .select("desired_area, floor_plan, rent_min, rent_max, move_in_time, preferences, ng_points, walk_minutes, last_property_sent_at, property_send_count, ai_summary, ai_summary_json, personality_profile, pet, floor_area_min, floor_area_max, commute_station, commute_minutes, area_mode, initial_cost_limit, building_age, other_requests, occupants, updated_at, created_at" + searchModeExtraColumns())
+          .select("desired_area, floor_plan, rent_min, rent_max, move_in_time, preferences, ng_points, walk_minutes, last_property_sent_at, property_send_count, ai_summary, ai_summary_json, personality_profile, pet, floor_area_min, floor_area_max, commute_station, commute_minutes, area_mode, initial_cost_limit, building_age, other_requests, occupants, updated_at, created_at" + searchModeExtraColumns() + prefMapExtraColumns())
           .eq("id", propertyCustomerId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
@@ -2662,6 +2675,7 @@ async function analyzeConversationCore(
   if (pc?.other_requests) condParts.push(`その他要望: ${pc.other_requests}`);
   const condText = (condParts.length > 0 ? `\n顧客条件: ${condParts.join(" / ")}${searchModeCondSuffix(pc, typedMessages)}` : "") // 2026-12-08 作業員L 2代目: 検索の形の材料（SEARCH_MODE_BRAIN 既定 off＝空）
     + searchModeCallField(STATIC_BRAIN_SYSTEM.includes(SEARCH_MODE_FIELD))
+    + prefMapCondSuffix(pc as Record<string, unknown> | null, typedMessages) // 2026-12-09 作業員C: こだわりの地図（PREF_MAP_BRAIN 既定 off＝空・条件の話の番と地図の無い番だけ） // 2026-12-08 作業員C: 読み込み時の定数（STATIC_BRAIN_SYSTEM）に欄が無く、今の番で on（yuma・pct）の時だけ会話ごとの材料に欄を足す（off・all＝空）
     + condScopeMaterialLine([...typedMessages].reverse()) + condScopeCallField(); // 2026-12-09 作業員E ④: 条件の言い直しの読み（材料・typedMessages は新しい順なので古い順に）と項目の欄（BRAIN_COND_SCOPE_FIRST 既定 off＝空） // 2026-12-08 作業員C: 読み込み時の定数（STATIC_BRAIN_SYSTEM）に欄が無く、今の番で on（yuma・pct）の時だけ会話ごとの材料に欄を足す（off・all＝空）
 
   // 【顧客プロファイル】ai_summary_json（emotion/urgency/style/personality_profile）由来。
@@ -3977,6 +3991,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   //   合わせ 12/02: 外の関数の型の流れの解析の上限（TS2563）に近いので、if の中の呼び出しは内側の関数に入れる（外に if を足さない）
   await (async () => { if (!brainLedger.facts.estimatePromisedUnfulfilled) return; try { const pc = await import("@/app/lib/promise-calendar"); if (pc.promiseEstimateKeepAltOn()) materialMarks.estimate_keep_alt = 1; } catch { /* 印だけ */ } })();
   propertySearchText += await (await import("@/app/lib/brain-pickup-tiers")).brainPickupTiersMaterial(supabase, propertyCustomerId, pc as Record<string, unknown> | null, markSink, conversationId); // 2026-12-02 作業員A（物件出しの条件の段・PROPERTY_CONDITION_TIERS 既定 off・印 condition_tiers）
+  propertySearchText += await (await import("@/app/lib/pref-map-use-server")).prefMustFitMaterial(supabase, propertyCustomerId, conversationId, brainLedger.facts.lastPropertiesSentAt, markSink, isPostApplyStatus(convStatus)); // 2026-12-09 作業員L2（pref_map ⑥・送れる候補のうち地図の必須を満たす数・SEARCH_RESULT_PREF_LINE 既定 off・印 search_result_pref_line）
   if (ragExamplesMark) materialMarks.rag_examples = ragExamplesMark; // 2026-12-01 作業員L（#888・BRAIN_RAG_EXAMPLES）: お手本を RAG の行に差し替えた番
   if (pickupFitNowLen > 0) materialMarks.pickup_fit_now = pickupFitNowLen; // 2026-11-27 作業員A（#821）
   if (ackPickupSearchNowRec) materialMarks.ack_pickup_search_now = 1; // 2026-12-01 作業員A（ACK_PICKUP_SEARCH_NOW）
@@ -7910,6 +7925,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       // 2026-11-13 作業員16: 潜在の5段と下の種類（LATENT_FIVE=on の時だけ・記録と文の統括の材料・判断は変えない）
       latent_five: latentFiveParsed ?? undefined,
       search_mode_brain: searchModeRawOf(parsed), // 2026-12-08 作業員L 2代目（SEARCH_MODE_BRAIN 既定 off＝undefined）
+      pref_map_brain: prefMapRawOf(parsed), // 2026-12-09 作業員C（PREF_MAP_BRAIN 既定 off＝undefined）
       latent_five_sub: latentFiveSubRec ?? undefined,
       latent_subkind_record: latentSubkindRecordOnly ?? undefined,
       our_send_uptake: uptakeParsed ?? undefined,

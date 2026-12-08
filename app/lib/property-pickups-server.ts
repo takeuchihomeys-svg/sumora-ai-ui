@@ -240,6 +240,8 @@ export async function recordPickupBatch(input: RecordPickupInput): Promise<{ row
     const reactionNegatives = (await loadReactionState(supabase, input.propertyCustomerId))?.negatives ?? null;
     // 2026-11-15 作業員K: 送ってきた・刺さった物件の像（STAR_SENT_LIKE=on の時だけ読む・既定 off は null）
     const sentLike = await (await import("@/app/lib/sent-like-server")).loadSentLikeProfile(supabase, input.propertyCustomerId ?? null);
+    // 2026-12-09 作業員L2（pref_map ⑤⑦）: こだわりの地図（PREF_MAP_JUDGE・PREF_MAP_EQUIP のどちらも off なら読まない＝null）
+    const prefMaps = await (await import("@/app/lib/pref-map-use-server")).prefMapForJudge(supabase, input.propertyCustomerId ?? null);
     const sentIdx = new Set<number>();
     if (profile && profile.history.sentCount > 0) input.summaries.forEach((s, i) => { try { if (isSentRoom(parsePropertyFacts(s), profile)) sentIdx.add(i); } catch { /* 読めない物は送付済みにしない */ } });
     const dd = dedupeSameBuilding(input.summaries, { isSent: (i) => sentIdx.has(i) });
@@ -362,7 +364,7 @@ export async function recordPickupBatch(input: RecordPickupInput): Promise<{ row
       // label は補いの根拠に出す名前（LINE の【n】と同じ番号。落とした部屋は「（省略）」付き）
       ...items.map((it, k) => ({ key: `k${k}`, pdfText: it.pdfText, label: `【${keepIdx[k] + 1}】` })),
       ...dd.dropped.map((d) => ({ key: `d${d.index}`, pdfText: droppedText.get(d.index) ?? null, label: `【${d.index + 1}】（省略した部屋）` })),
-    ], loaded?.customer ?? null);
+    ], loaded?.customer ?? null, prefMaps.equip);
     const eqOf = new Map(eqBatch.rows.map((r) => [r.key, r]));
     items.forEach((it, k) => {
       const e = eqOf.get(`k${k}`);
@@ -373,7 +375,7 @@ export async function recordPickupBatch(input: RecordPickupInput): Promise<{ row
       const lc = locOf.get(i);
       it.location = lc?.saved ?? null;
       if (profile && facts) {
-        try { it.judgment = judgeProperty(facts, profile, i, { equipment: e?.match ?? null, terms: tm?.t ?? null, moveInKinds, locationCodes: lc?.codes ?? null, searchMode, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target, equipmentText: it.pdfText ?? null } : null, proposalRange, reactionNegatives, sentLike }); } catch { it.judgment = null; }
+        try { it.judgment = judgeProperty(facts, profile, i, { equipment: e?.match ?? null, terms: tm?.t ?? null, moveInKinds, locationCodes: lc?.codes ?? null, searchMode, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target, equipmentText: it.pdfText ?? null } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }); } catch { it.judgment = null; }
       }
       if (tm && tm.t.hasText) {
         try { it.terms = buildPickupTerms(tm.t, profile, { equipment: e?.match ?? null, filled: tm.filled }); } catch { it.terms = null; }
@@ -406,7 +408,7 @@ export async function recordPickupBatch(input: RecordPickupInput): Promise<{ row
         if (facts.areaSqm == null && text) { const a = parseListingText(text).areaSqm; if (a != null) facts.areaSqm = a; }
         const dl = locateItem(input.summaries[d.index], text, loaded?.location ?? null);
         let judgment: Judgment | null = null;
-        try { judgment = judgeProperty(facts, profile, d.index, { equipment: eqOf.get(`d${d.index}`)?.match ?? null, terms: dt, moveInKinds, locationCodes: dl.codes, searchMode, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target, equipmentText: text } : null, proposalRange, reactionNegatives, sentLike }); } catch { judgment = null; }
+        try { judgment = judgeProperty(facts, profile, d.index, { equipment: eqOf.get(`d${d.index}`)?.match ?? null, terms: dt, moveInKinds, locationCodes: dl.codes, searchMode, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target, equipmentText: text } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }); } catch { judgment = null; }
         droppedAd.push({ pdfUrl, judgment });
       }
     }

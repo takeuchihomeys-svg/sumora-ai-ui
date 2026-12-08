@@ -793,7 +793,15 @@ export default function AixModal({
   useEffect(() => {
     if (actionType !== "property_check_result" || checkPattern !== "sent_equipment" || equipmentName) return;
     const g = equipmentFromQuestion(latestCustomerTurnText(recentMessages ?? []));
-    if (g) setEquipmentName(g);
+    if (g) { setEquipmentName(g); return; }
+    // 2026-12-09 作業員L2（pref_map ⑦'）: 問いに設備の語が無い時だけ、こだわりの地図の必須・強く言った設備を先入れ（サーバーの PREF_MAP_AIX_ABOUT が off なら空が返る＝今まで通り）
+    if (!conversationId) return;
+    let alive = true;
+    fetch(`/api/aix/pref-equipment?conversation_id=${encodeURIComponent(conversationId)}`, { headers: INTERNAL_AUTH_HEADER })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { equipment?: string } | null) => { if (alive && j?.equipment) setEquipmentName((cur) => cur || String(j.equipment)); })
+      .catch(() => { /* 先入れなし */ });
+    return () => { alive = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [actionType, checkPattern, recentMessages]);
   // 2026-10-18 竹内さんの答え④ 周辺の様子（日当たり・音・騒音・周辺の様子）／どこで確かめたか

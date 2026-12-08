@@ -83,6 +83,8 @@ export type ConditionTier = {
   line: string;
   /** 2026-12-08 夜 作業員D（AREA_SECOND_TIER・既定 off・API の出口で area-second-tier が付ける）: この段で探すエリア */
   area?: TierArea;
+  /** 2026-12-09 作業員D（PREF_MAP_TIERS・既定 off・API の出口で pref-map-tiers が付ける）: こだわりの地図で第二を替えた・替えなかった理由 */
+  pref?: string[];
 };
 /**
  * 段ごとのエリア（AREA_SECOND_TIER）。stations・wards はこの段で探す駅・区の全部。
@@ -109,6 +111,8 @@ export type ConditionTiers = {
   renovated_first: boolean;
   /** ⑫「それ以外でも〜も探して」「どれか1つ条件を変えた物件も」＝第二希望として別に探す（お客様の言葉） */
   relax: Array<{ text: string; why: string }>;
+  /** 2026-12-09 作業員D（PREF_MAP_RELAX_ORDER・既定 off・API の出口で pref-map-tiers が付ける）: 0件・少ない時にゆるめる順（こだわりの地図の relax_rank の順・拡張が1つずつ当てる） */
+  relax_order?: Array<{ item: string; to: number | string | string[]; why: string }>;
   /** 場面B: 気に入った物件の画像から読んだ参考（第一・第二は書き換えない・食い違いは unsure に1行・竹内さんの決め 38①） */
   reference: ConditionReference[];
   retry: { minResults: number };
@@ -743,7 +747,7 @@ export function tiersOf(parts: ReadonlyArray<CondPart>, relax = false, opts?: { 
   return tiers;
 }
 
-function tierLine(t: ConditionTier): string {
+export function tierLine(t: ConditionTier): string {
   const bits = [
     t.floor_plans.length ? t.floor_plans.join("/") : null,
     t.room_jo_min != null ? `洋室${t.room_jo_min}帖以上` : null,
