@@ -305,7 +305,9 @@ export const leafLine = (r: RankedLeaf) => `${r.rank}. ${r.key.split("/").slice(
  */
 export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: boolean; night?: boolean; force?: boolean; days?: number; roots?: string[]; env?: Record<string, string | undefined> } = {}) {
   const now = o.now ?? Date.now(), day = jstDay(now), night = o.night ?? isNightJst(now);
-  const lines: string[] = [], fix: string[] = [], qd: QdOut[] = [], holes: Array<{ title: string; owner: string; next: string; reach: "未確認" | "届いている" | "届いていない"; misses: number }> = [];
+  const lines: string[] = [], fix: string[] = [], qd: QdOut[] = [], holes: Array<{ title: string; owner: string; next: string; reach: "未確認" | "届いている" | "届いていない"; misses: number; leaf?: string }> = [],
+    // 2026-12-07 作業員L 2代目（竹内さんの決定 12/07・統括役の決め ③）: 朝の1枚で「持ち主を決める」と出た葉（作業の無い・穴の葉）＝弱い葉の台帳の候補（self-improve が weak-leaf-ledger で行にする）
+    weakLeaves: Array<{ key: string; n: number; misses: number; rootOwner: string }> = [];
   // 2026-11-23 作業員N2（KB 0f38f47f）: 統括の学びの葉の印（現行の conductor_lessons.leaf_keys・軽い読み）＝穴が統括に届いているかの元
   //   2026-11-23 作業員P の holeReachOf（学びの葉の印・葉の材料の行が連携の地図の見張りでつながっているか＝2つの道）。読みは cache に1回だけ
   const reachCache: { lessons?: string[]; linkage?: LinkageStatus | null } = {};
@@ -375,6 +377,7 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
         ...(hs.length ? [`- 作業がまだ無い所: ${hs.slice(0, 4).map((h) => `${leafJa(h.key)}（${h.misses}）`).join("・")}`] : []),
         ...(bad.length ? [`- ⚠ 数え方の点検: 子を足して親に戻らない所 ${bad.length}（数え方の誤り）`] : []));
     }
+    if (!(def.compare && !def.primary)) for (const r of ranked) if (r.hole || !r.items.length) weakLeaves.push({ key: r.key, n: r.n, misses: r.misses, rootOwner: def.owner });
     for (const b of bad) fix.push(`地図の数え方の誤り: ${b.key} の子の合計 n ${b.childN}/${b.n}・外れ ${b.childMisses}/${b.misses} → ${def.owner}`);
     // 並べて見る用の版（主でない compare 付き）の穴は台帳に足さない（主の版と重なる）
     // 2026-11-23 作業員N2（竹内さんの決定 KB 0f38f47f・統括役の頼み・作業員P と揃えた）: 上位3つの線を外し、本当の外れが3以上の穴を全部台帳へ（題で重ねない・--write の時だけ）。
@@ -397,7 +400,7 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
       const rr = await holeReachOf(sb, h.key, reachCache).catch(() => ({ reach: "未確認" as const, via: null, cutRows: [] as string[] }));
       const reach = rr.reach;
       fix.push(`地図の穴: ${h.key}（外れ ${h.misses}・作業も見込みも無い・統括に届いているか ${reach}${rr.cutRows?.length ? `・切れている材料 ${rr.cutRows.slice(0, 3).join("・")}` : ""}）→ 持ち主の案 ${own.owner}（${own.why}）`);
-      holes.push({ title: `地図の穴: ${h.key}`, owner: own.owner, reach, misses: h.misses, next: `外れ ${h.misses}/${h.n}・${h.reasons?.length ? `弱い駅（${h.reasons.join("・")}）` : "作業も見込みも無い葉"}（台帳 #610 の地図）・持ち主の案 ${own.owner}（${own.why}）・統括に届いているか ${reach} → 外れの番を実物で読み、原因の4つで直しを作る` });
+      holes.push({ title: `地図の穴: ${h.key}`, owner: own.owner, reach, misses: h.misses, leaf: h.key /* 2026-12-07 作業員L 2代目（統括役の決め ①）: 葉の鍵を forecast_leaf に＝地図の順位が行を葉に結ぶ */, next: `外れ ${h.misses}/${h.n}・${h.reasons?.length ? `弱い駅（${h.reasons.join("・")}）` : "作業も見込みも無い葉"}（台帳 #610 の地図）・持ち主の案 ${own.owner}（${own.why}）・統括に届いているか ${reach} → 外れの番を実物で読み、原因の4つで直しを作る` });
     }
     // 2026-11-25 作業員A（統括役の頼み）: 前の日の数と数え方の版が違えば印の1行（数の detail.count_version）
     try {
@@ -433,7 +436,7 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
     { day, metric: "forecast:checked", scope: "all", value: fc.checked, n: withF.length },
     { day, metric: "forecast:in_band", scope: "all", value: fc.checked ? Math.round((fc.inBand / fc.checked) * 1000) / 10 : null, n: fc.checked },
     { day, metric: "forecast:no_forecast_p01", scope: "all", value: no.length, n: no.length, detail: { ids: no.map((x) => x.id).slice(0, 50) } });
-  return { lines, fix, qd, holes };
+  return { lines, fix, qd, holes, weakLeaves };
 }
 
 export { MAP_ROOTS, rootOf, rankLeaves, sumMismatches, leavesOf, holesOf, covers };

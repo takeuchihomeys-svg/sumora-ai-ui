@@ -8,6 +8,9 @@ import { join } from "node:path";
 import { offSwitchesInDir, markCoverage } from "./lib/switch-mark-coverage";
 import { SWITCH_REACH } from "./lib/exam-switch-reach";
 import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, writerMarkTable } from "./lib/exam-snapshot-need";
+import { switchDutyGate, switchDutyLine, dutyCoverageRateLine, DUTY_BASELINE_FILE } from "./lib/switch-duty-gate";
+import { OWN_ROWS } from "../app/lib/conductor-ownership";
+import { CONDUCTOR_DUTY } from "./lib/conductor-duty";
 
 export const ALLOWLIST_FILE = join(__dirname, "lib", "switch-mark-allowlist.json");
 /** 2026-11-29 作業員A（統括役の頼み）: ブレインの材料に入らない部品（記録だけ・画面・cron）は材料の印の対象外＝理由を書いて covered に数える */
@@ -86,6 +89,17 @@ if (require.main === module) (async () => {
   const off = offSwitchesInDir(join(__dirname, "..", "app", "lib"));
   const cov = markCoverage(off, coveredSwitches(), loadAllowlist());
   console.log(`既定 off のスイッチ ${off.length}: 印・要る材料あり ${cov.covered.length}・印なし（今ある物・警告）${cov.allowed.length}・印なし（新しい・止める）${cov.fresh.length}${cov.fresh.length ? `（${cov.fresh.slice(0, 10).join(",")}）` : ""}`);
+  // 2026-12-07 作業員L 2代目（統括役の頼み 2）: 段上げの前の関所（受け持ち表に行があるか）を既定 off のスイッチ全部に当てた数（関所は audit-night-results の自動で on の判定に入る）
+  const dg = switchDutyGate(off, { targetMark: SWITCH_TARGET_MARK, ownRows: OWN_ROWS, duty: CONDUCTOR_DUTY, exempt: MARK_EXEMPT });
+  console.log(switchDutyLine(dg));
+  console.log(dutyCoverageRateLine(dg).line);
+  // 12/07 の名簿（警告だけの古いスイッチ）を書く（初回だけ・以後は足さない）
+  if (process.argv.includes("--write-duty-baseline")) {
+    const f = join(__dirname, "..", DUTY_BASELINE_FILE);
+    if (existsSync(f)) console.log("受け持ち表の名簿は既にある＝足さない（新しいスイッチは表に載せてから on）");
+    else { writeFileSync(f, JSON.stringify({ note: "2026-12-07 作業員L 2代目（統括役の決め）: この時点で受け持ち表に行の無い既定 off のスイッチ（段上げの関所は警告だけ）。ここに足さない＝12/08 以降の新しいスイッチは表に載せてから on。表に載せたら消してよい", switches: dg.stop.map((x) => x.sw).sort() }, null, 1)); console.log(`書いた: ${f}`); }
+  }
+  if (process.argv.includes("--duty")) for (const x of dg.stop) console.log(`  ・${x.sw}: ${x.why}`);
   if (process.argv.includes("--write-allowlist")) {
     if (existsSync(ALLOWLIST_FILE)) { console.log("許しの一覧は既にある＝足さない（新しいスイッチには印を付ける決まり）"); }
     else { writeFileSync(ALLOWLIST_FILE, JSON.stringify({ note: "2026-11-27 作業員L: この時点で既定 off で印の無いスイッチ（警告だけ）。ここに足さない＝新しいスイッチは material_marks の印と SWITCH_TARGET_MARK を付ける（統括役の決め）", switches: [...cov.allowed, ...cov.fresh].sort() }, null, 1)); console.log(`書いた: ${ALLOWLIST_FILE}`); }

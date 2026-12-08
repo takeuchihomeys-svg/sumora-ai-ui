@@ -12,6 +12,11 @@ import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, type NightGroup, type ProbRow } from "./lib/night-results";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
+import { switchDutyOf, dutyGateMode, dutyGateDecision, loadDutyBaseline, DUTY_BASELINE_FILE } from "./lib/switch-duty-gate";
+import { SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
+import { OWN_ROWS } from "../app/lib/conductor-ownership";
+import { CONDUCTOR_DUTY } from "./lib/conductor-duty";
+import { MARK_EXEMPT } from "./audit-switch-marks";
 import { readObs, flakeVerdict } from "./lib/exam-flake";
 import { shadowMorningSection } from "./lib/shadow-morning"; // 2026-12-06 作業員L 2代目（影の比べの朝の1行）
 import type { ShadowRunLite } from "../app/lib/brain-shadow";
@@ -101,7 +106,10 @@ const readRows = (p: string): ProbRow[] => {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "", { auth: { persistSession: false } }); // 12/06 作業員L 2代目: 手元の .env.local に service の鍵が無く落ちていた＝他の台本と同じく公開の鍵へ
   const { data: pq } = await sb.from("work_items").select("switch_name").not("switch_name", "is", null).or("owner_question_id.not.is.null,owner_question_uuid.not.is.null");
   const pending = new Set(((pq ?? []) as Array<{ switch_name: string }>).map((x) => x.switch_name));
-  const decisions = autoOnCandidates(groups, { staged: new Set(STAGED_SWITCHES.map((s) => s.name)), pending });
+  // 2026-12-07 作業員L 2代目（統括役の頼み 2・決め: 既定は警告＋12/08 以降の新しいスイッチだけ止める）: 段上げの前の関所＝受け持ち表に行があること（AUTO_ON_DUTY_GATE=off|warn|block）
+  const dutyOpt = { targetMark: SWITCH_TARGET_MARK, ownRows: OWN_ROWS, duty: CONDUCTOR_DUTY, exempt: MARK_EXEMPT };
+  const gateMode = dutyGateMode(), dutyBase = loadDutyBaseline(() => readFileSync(join(__dirname, "..", DUTY_BASELINE_FILE), "utf8"));
+  const decisions = autoOnCandidates(groups, { staged: new Set(STAGED_SWITCHES.map((s) => s.name)), pending, ...(gateMode !== "off" ? { dutyOf: (sw: string) => dutyGateDecision(switchDutyOf(sw, dutyOpt), gateMode, dutyBase) } : {}) });
   console.log(`\n### 自動で on にしてよいか（3つ: 悪化0・効いた問題・Claude の確かめ）`);
   for (const d of decisions) console.log(`- ${d.ok ? "◎" : "・"} ${d.switch}: ${d.why}（組 ${d.groups.join(",")}${d.effect.length ? `・効いた ${d.effect.join(",")}` : ""}）`);
 
