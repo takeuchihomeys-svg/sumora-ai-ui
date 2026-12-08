@@ -30,6 +30,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AFTER_DECISION_RECORDS", defaultStage: { kind: "off" } },
   { name: "PICKUP_SPEC_SHARED", defaultStage: { kind: "off" } },
   { name: "SEARCH_CONDITION_VIEW", defaultStage: { kind: "off" } },
+  { name: "WORKPLACE_AREA_CUE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員A（案 B）: 職場・〇〇寄り・〇〇線も視野 → 条件の変更の案（記録だけ・workplace-area-cue）
   { name: "SHADOW_REACH", defaultStage: { kind: "off" } }, // #823 影の届き（記録だけ）
   { name: "CHECK_NOW_POSSIBLE_LINE", defaultStage: { kind: "off" } }, // #821 今確かめられるか
   { name: "PICKUP_FIT_NOW_LINE", defaultStage: { kind: "off" } }, // #821 送れる候補が今の条件にも合うか
@@ -142,6 +143,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "RELATION_EFFECT_LINE", defaultStage: { kind: "off" } }, // ④ 打った手と効きを入口の統括（重点）へ
   { name: "TSUNAGI_VIEWING_LINE", defaultStage: { kind: "off" } }, // 2026-12-05 作業員C: 物件への感想の番で内覧を誘う判定の時、方向の文に「内覧の案内を一言添える場面」の事実の1行（TSUNAGI_ONE_PLACE=on の時だけ）
   { name: "CONDITION_TIERS_STORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L 2代目（竹内さんの依頼 12/08）: 条件を書いた後に第一・第二の段を property_customers.condition_tiers に保存し、GET ?id= はそれを返す
+  { name: "SEARCH_MODE_BRAIN", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・所在地／駅／段分け）: ブレインが決め、condition_tiers.search_mode に保存し GET ?id= の search_mode で返す（search-mode-brain）
   { name: "PROPERTY_CONDITION_TIERS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
   { name: "REPLY_CONDITION_TIERS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員L 2代目: 返信の下書きの材料に条件の段（第一希望・第二希望）の1行（帖数は書かない）
   { name: "CUSTOMER_KARTE", defaultStage: { kind: "off" } }, // 2026-12-03 作業員L 2代目 #806 お客様のカルテ本体（今まで env だけ・本番の env に無い＝off のまま段で入れられるように）
@@ -204,7 +206,14 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "OUR_PARTS_PROMISE_WIDE", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
   { name: "ACK_CONFIRM_WAIT_LINE", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
   { name: "DESIRED_AREA_STATIONS_STORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D（竹内さんの依頼 12/08・物件検索の条件整理）: 条件を書く時に desired_area を駅の表（station_map）の token の列挙に（元の言い方は other_requests の先頭・desired-area-stations.ts・統括役が yuma→all で上げる）
+  { name: "AREA_PLAN_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D ブレインのエリアの1行（area-plan-line.ts・印 area_plan_line）
+  { name: "AREA_PLAN_SITES_API", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D GET ?id= の area_plan（駅ごとの各サイトの路線・area-plan-sites.ts）
   { name: "CONDITION_TIERS_TIMEOUT", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（作業員A の調べ・試験の止まりの元）: 条件の段の DB の読みに 8秒の時間切れ（過ぎたら段なしで続ける・印 cond_tiers_timeout・止める時は off）
+  { name: "MOVE_IN_VIEWING_TIME_GUARD", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（統括役②）: LINE の条件の読み取り（LLM）が内覧の日時を入居時期として返した物を欄に書かない（入口・condition-reading.viewingTimeAsMoveIn・全件監査で誤削除0・統括役が段で上げる）
+  { name: "COMMUTE_COLUMN_PLACE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（竹内さんの決定 12/08・通勤 0.23 の原因の分け）: 通勤の欄が駅で読めない時（地名・店の名前）も COMMUTE_UNKNOWN（0点・要確認）で採点に出す・地名→駅は正本の口 opts.placeStation からだけ（area-want.ts・画面からも読まれる＝__switchStagedOn の口）
+  { name: "MOVE_IN_PAST_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（竹内さんの決定 12/08・統括役①）: 入居時期の欄が過ぎた時期のままの事実と聞き直しの候補をブレインの材料の1行に（move-in-line.ts・印 move_in_past_line）
+  { name: "UNSCORED_WISH_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（#790・竹内さんの決定 12/08）: 設備の鍵に当たらない希望（点に入らない）をブレインと AIX の物件を送る文の材料に1行（unscored-wish-line.ts・印 unscored_wish_line）
+  { name: "MOVE_IN_WANT_KINDS_SCORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（竹内さんの決定 12/08「条件の欄は全部 AIX ツールの採点に届かせる」）: 入居時期の過ぎた・幅のある・縛り無し・読めない希望の札（move-in-want-score.ts・売上サポの記録の口 recordPickupBatch で読む）
   { name: "NEW_ARRIVAL_SENT_ROOM_ONLY", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（統括役・会話 3d2b1f6a の件）: 売上サポの🆕新着の数で、送った物件の建物に当たる行を外すのを「こちらが前に送った同じ部屋だけ外す」に（物件確認した＝お客様の持ち込みの記録は外す元にしない・new-arrivals.ts ⑤'・画面からも import される＝__switchStagedOn の口）
 ];
 

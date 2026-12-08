@@ -64,7 +64,22 @@ export type AreaWant = {
   raw: string;
 };
 
-export type CommuteWant = { target: string; minutes: number | null; word: string; source: "column" | "area" | "text" };
+export type CommuteWant = { target: string; minutes: number | null; word: string; source: "column" | "area" | "text"; /** 駅で読めない通勤先（店の名前・「市内」等）。COMMUTE_COLUMN_PLACE の時だけ */ place?: true };
+/**
+ * 2026-12-08 作業員C（竹内さんの決定 12/08「お客様の条件の欄は全部 AIX ツールの採点・判断に届かせる」・通勤 0.23 の原因の分け）:
+ *   直近30日の通勤の欄ありの物件 64行のうち採点に入ったのは 15行。外れ 49行のうち 48行は通勤の欄が駅の名前でない2人
+ *   （地名「ミナミ」35行・店の名前 13行）で、stationsInText が0個＝希望ごと黙って消えていた（読みの欠け）。
+ *   on の時: 駅で読めない通勤先は全部 COMMUTE_UNKNOWN（0点・要確認「通勤先の最寄り駅を確かめる」）で採点に出す（推測で駅にしない）。
+ *   12/08 統括役: 「ミナミ→なんば」等の地名→駅の対応は推測なので入れない（竹内さんに確認中）。対応は D の正本（町の語の一覧・station_map）から
+ *   読む口 opts.placeStation だけ用意する（渡されて駅が返った時だけ駅として所要を出す・今は誰も渡さない）。
+ *   切替 COMMUTE_COLUMN_PLACE（既定 off）。画面からも読まれる＝switch-stage を import せず、サーバーで置かれる globalThis.__switchStagedOn の口（無い所は env の =on）
+ */
+export function commuteColumnPlaceOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  const name = "COMMUTE_COLUMN_PLACE";
+  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
+}
+
 
 export type PropertyLocation = {
   /** 資料・説明文の交通（徒歩の短い順・知らない駅も持つ） */
@@ -122,7 +137,7 @@ function commuteTarget(word: string): string | null {
 }
 
 /** 通勤の希望（列・エリアの文・条件欄の文）。同じ目的地は1つにまとめ、分の指定がある方を残す */
-export function parseCommuteWants(c: { commute_station?: string | null; commute_minutes?: number | null; desired_area?: string | null; preferences?: string | null; other_requests?: string | null; additional_conditions?: string | null }): CommuteWant[] {
+export function parseCommuteWants(c: { commute_station?: string | null; commute_minutes?: number | null; desired_area?: string | null; preferences?: string | null; other_requests?: string | null; additional_conditions?: string | null }, opts: { placeStation?: (word: string) => string | null } = {}): CommuteWant[] {
   const out: CommuteWant[] = [];
   const push = (w: CommuteWant) => {
     const prev = out.find((o) => o.target === w.target);
@@ -135,6 +150,11 @@ export function parseCommuteWants(c: { commute_station?: string | null; commute_
     const mins = typeof c.commute_minutes === "number" && c.commute_minutes > 0 ? c.commute_minutes : null;
     const hits = stationsInText(col);
     for (const h of hits) push({ target: h.station, minutes: mins, word: col.slice(0, 30), source: "column" });
+    if (!hits.length && commuteColumnPlaceOn()) {
+      const anchor = opts.placeStation ? opts.placeStation(col.trim()) : null; // 地名→駅は正本の口からだけ（推測の対応は持たない）
+      if (anchor) push({ target: anchor, minutes: mins, word: col.slice(0, 30), source: "column" });
+      else push({ target: col.trim().slice(0, 20), minutes: mins, word: col.slice(0, 30), source: "column", place: true });
+    }
   }
   for (const [src, raw] of [["area", c.desired_area], ["text", [c.preferences, c.other_requests, c.additional_conditions].filter(Boolean).join("\n")]] as Array<[CommuteWant["source"], string | null | undefined]>) {
     const t = toHalf(String(raw ?? ""));
@@ -740,6 +760,10 @@ export function matchCommute(wants: CommuteWant[], loc: PropertyLocation): Commu
       if (!r) continue;
       const total = r.minutes + (s.walk ?? 0);
       if (!best || total < best.minutes) best = { minutes: total, from: s.station, walk: s.walk, transfers: r.transfers, lines: r.lines.map(shortLineName) };
+    }
+    if (w.place) {
+      out.push({ code: "COMMUTE_UNKNOWN", result: "unknown", target: w.target, wantMinutes: w.minutes, minutes: null, from: null, walk: null, transfers: null, lines: [], why: `通勤先「${w.target}」が駅で読めない（通勤先の最寄り駅を確かめる）` });
+      continue;
     }
     if (!best) {
       out.push({ code: "COMMUTE_UNKNOWN", result: "unknown", target: w.target, wantMinutes: w.minutes, minutes: null, from: null, walk: null, transfers: null, lines: [], why: `${w.target}までの乗り方が分からない（最寄り駅が読めない）` });

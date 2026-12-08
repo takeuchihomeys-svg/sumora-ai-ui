@@ -49,6 +49,9 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-12-01 作業員D（統括役の頼み・輪の表の 費用④つなぎ を自動に）: 作業員A の cost-link-plan（11/30・3bbf171cc・中身は変えない・コードを読むだけ・DB/LLM なし）
     { name: "費用の見張りの届け先（cost-link-plan）", args: ["scripts/cost-link-plan.ts", `--json=${jsonPath}.cost-link-plan.json`], timeoutMin: 5 },
     { name: "AIX の外れの組ごとの数（quality_daily）", args: ["scripts/audit-aix-miss-causes.ts", "--days=30", "--write"], timeoutMin: 15 },
+    // 2026-12-08 作業員L 2代目（竹内さん 12/08 条件→物件検索→AIX ツールの地図）: 作業員C の aix の段の json を作ってから、欄×段の一致を quality_daily condition:match:* に書く（弱い葉は detail.weak）
+    { name: "条件の欄の AIX の採点への届き（condition-aix-stage.json）", args: ["scripts/audit-condition-aix-stage.ts", "--days=30", "--write"], timeoutMin: 5 },
+    { name: "条件の地図の一致（quality_daily condition:match:*）", args: ["scripts/audit-condition-map.ts", "--days=1", "--write"], timeoutMin: 5 },
     // 2026-11-25 作業員A（#683・L と表を1本に）: 前の on の回から覚えた表（exam-cache/learned-reach.json・L の reachRowOf が読む）
     { name: "覚えた表（learned-reach.json）", args: ["scripts/build-learned-reach.ts", "--days=60"], timeoutMin: 10 },
     // 2026-11-26 作業員L（#799 ③）: 本番（Claude）と試験（DeepSeek）の割れの型の表（claude-split-learned.json・Claude の確かめの関所が手の表と重ねて読む・ファイルだけ）

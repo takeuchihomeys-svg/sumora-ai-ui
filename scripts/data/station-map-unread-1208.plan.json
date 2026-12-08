@@ -1,0 +1,647 @@
+{
+ "at": "2026-12-08T03:42:58.573Z",
+ "plan": [
+  {
+   "token": "大和小泉",
+   "customers": 0,
+   "ids": [],
+   "op": "update",
+   "before": {
+    "token": "大和小泉",
+    "confidence": 80,
+    "source": "unknown",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "関西本線"
+    ],
+    "itandi_lines": [
+     "JR関西本線(加茂～ＪＲ難波)(大和路線)"
+    ],
+    "reins_line": "関西線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "法隆寺",
+   "customers": 0,
+   "ids": [],
+   "op": "update",
+   "before": {
+    "token": "法隆寺",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "関西本線"
+    ],
+    "itandi_lines": [
+     "JR関西本線(加茂～ＪＲ難波)(大和路線)"
+    ],
+    "reins_line": "関西線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "王寺",
+   "customers": 0,
+   "ids": [],
+   "op": "update",
+   "before": {
+    "token": "王寺",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "関西本線"
+    ],
+    "itandi_lines": [
+     "JR関西本線(加茂～ＪＲ難波)(大和路線)"
+    ],
+    "reins_line": "関西線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "河内堅上",
+   "customers": 0,
+   "ids": [],
+   "op": "update",
+   "before": {
+    "token": "河内堅上",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "関西本線"
+    ],
+    "itandi_lines": [
+     "JR関西本線(加茂～ＪＲ難波)(大和路線)"
+    ],
+    "reins_line": "関西線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "津田",
+   "customers": 1,
+   "ids": [
+    "1a13e22f"
+   ],
+   "op": "insert",
+   "before": null,
+   "after": {
+    "realpro_lines": [
+     "片町線"
+    ],
+    "itandi_lines": [
+     "JR片町線(学研都市線)"
+    ],
+    "reins_line": "片町線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "宝塚",
+   "customers": 1,
+   "ids": [
+    "1a13e22f"
+   ],
+   "op": "update",
+   "before": {
+    "token": "宝塚",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "福知山線",
+     "阪急電鉄宝塚線"
+    ],
+    "itandi_lines": [
+     "JR福知山線(新大阪～篠山口)(JR宝塚線)",
+     "阪急宝塚本線"
+    ],
+    "reins_line": "福知山線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "関屋",
+   "customers": 0,
+   "ids": [],
+   "op": "update",
+   "before": {
+    "token": "関屋",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "近鉄大阪線"
+    ],
+    "itandi_lines": [
+     "近鉄大阪線"
+    ],
+    "reins_line": "近鉄大阪線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "二上",
+   "customers": 0,
+   "ids": [],
+   "op": "update",
+   "before": {
+    "token": "二上",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "近鉄大阪線"
+    ],
+    "itandi_lines": [
+     "近鉄大阪線"
+    ],
+    "reins_line": "近鉄大阪線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "五位堂",
+   "customers": 0,
+   "ids": [],
+   "op": "update",
+   "before": {
+    "token": "五位堂",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "近鉄大阪線"
+    ],
+    "itandi_lines": [
+     "近鉄大阪線"
+    ],
+    "reins_line": "近鉄大阪線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "大和高田",
+   "customers": 0,
+   "ids": [],
+   "op": "update",
+   "before": {
+    "token": "大和高田",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "近鉄大阪線"
+    ],
+    "itandi_lines": [
+     "近鉄大阪線"
+    ],
+    "reins_line": "近鉄大阪線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "当麻寺",
+   "customers": 0,
+   "ids": [],
+   "op": "update",
+   "before": {
+    "token": "当麻寺",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "近鉄南大阪線"
+    ],
+    "itandi_lines": [
+     "近鉄南大阪線"
+    ],
+    "reins_line": "近鉄南大阪線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "磐城",
+   "customers": 0,
+   "ids": [],
+   "op": "update",
+   "before": {
+    "token": "磐城",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "近鉄南大阪線"
+    ],
+    "itandi_lines": [
+     "近鉄南大阪線"
+    ],
+    "reins_line": "近鉄南大阪線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "尺土",
+   "customers": 0,
+   "ids": [],
+   "op": "update",
+   "before": {
+    "token": "尺土",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "近鉄南大阪線"
+    ],
+    "itandi_lines": [
+     "近鉄南大阪線"
+    ],
+    "reins_line": "近鉄南大阪線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "浮孔",
+   "customers": 0,
+   "ids": [],
+   "op": "update",
+   "before": {
+    "token": "浮孔",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "近鉄南大阪線"
+    ],
+    "itandi_lines": [
+     "近鉄南大阪線"
+    ],
+    "reins_line": "近鉄南大阪線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "橿原神宮前",
+   "customers": 0,
+   "ids": [],
+   "op": "update",
+   "before": {
+    "token": "橿原神宮前",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "近鉄南大阪線"
+    ],
+    "itandi_lines": [
+     "近鉄南大阪線"
+    ],
+    "reins_line": "近鉄南大阪線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "長岡天神",
+   "customers": 1,
+   "ids": [
+    "1a13e22f"
+   ],
+   "op": "update",
+   "before": {
+    "token": "長岡天神",
+    "confidence": 80,
+    "source": "unknown",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "阪急電鉄京都線"
+    ],
+    "itandi_lines": [
+     "阪急京都本線"
+    ],
+    "reins_line": "阪急京都線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": "長岡京市"
+   }
+  },
+  {
+   "token": "西山天王山",
+   "customers": 1,
+   "ids": [
+    "1a13e22f"
+   ],
+   "op": "update",
+   "before": {
+    "token": "西山天王山",
+    "confidence": 80,
+    "source": "unknown",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "阪急電鉄京都線"
+    ],
+    "itandi_lines": [
+     "阪急京都本線"
+    ],
+    "reins_line": "阪急京都線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": "長岡京市"
+   }
+  },
+  {
+   "token": "水無瀬",
+   "customers": 1,
+   "ids": [
+    "1a13e22f"
+   ],
+   "op": "update",
+   "before": {
+    "token": "水無瀬",
+    "confidence": 80,
+    "source": "unknown",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "阪急電鉄京都線"
+    ],
+    "itandi_lines": [
+     "阪急京都本線"
+    ],
+    "reins_line": "阪急京都線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": "三島郡島本町"
+   }
+  },
+  {
+   "token": "上牧",
+   "customers": 1,
+   "ids": [
+    "1a13e22f"
+   ],
+   "op": "update",
+   "before": {
+    "token": "上牧",
+    "confidence": 80,
+    "source": "unknown",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "阪急電鉄京都線"
+    ],
+    "itandi_lines": [
+     "阪急京都本線"
+    ],
+    "reins_line": "阪急京都線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": "三島郡島本町"
+   }
+  },
+  {
+   "token": "西宮北口",
+   "customers": 2,
+   "ids": [
+    "1a13e22f",
+    "b5345edf"
+   ],
+   "op": "update",
+   "before": {
+    "token": "西宮北口",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "阪急電鉄神戸線"
+    ],
+    "itandi_lines": [
+     "阪急神戸本線"
+    ],
+    "reins_line": "阪急神戸線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "雲雀丘花屋敷",
+   "customers": 1,
+   "ids": [
+    "1a13e22f"
+   ],
+   "op": "update",
+   "before": {
+    "token": "雲雀丘花屋敷",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "阪急電鉄宝塚線"
+    ],
+    "itandi_lines": [
+     "阪急宝塚本線"
+    ],
+    "reins_line": "阪急宝塚線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "山本",
+   "customers": 1,
+   "ids": [
+    "1a13e22f"
+   ],
+   "op": "update",
+   "before": {
+    "token": "山本",
+    "confidence": 80,
+    "source": "deepseek_nearby",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "阪急電鉄宝塚線"
+    ],
+    "itandi_lines": [
+     "阪急宝塚本線"
+    ],
+    "reins_line": "阪急宝塚線",
+    "confidence": 90,
+    "source": "seed_maps:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "桜島",
+   "customers": 1,
+   "ids": [
+    "b5345edf"
+   ],
+   "op": "update",
+   "before": {
+    "token": "桜島",
+    "confidence": 100,
+    "source": "hardcoded",
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "ward": "大阪市此花区"
+   },
+   "after": {
+    "realpro_lines": [
+     "桜島線"
+    ],
+    "itandi_lines": [
+     "JR桜島線(JRゆめ咲線)"
+    ],
+    "reins_line": "桜島線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": "大阪市此花区"
+   }
+  }
+ ],
+ "skipped": [
+  "能勢電平野: 別名（平野 と同じ鍵）・行を足さない",
+  "妙見線平野: 会社・路線の付いた別名・行を足さない",
+  "高槻市: 市・区と同じ字（所在地の語を駅に取り違える）・足さない",
+  "神戸三宮: 「三宮」が神戸三宮だけに寄り JR 三ノ宮を落とす・三ノ宮と一緒に決める"
+ ]
+}

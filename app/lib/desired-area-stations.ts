@@ -17,6 +17,7 @@
 // スイッチ DESIRED_AREA_STATIONS_STORE（既定 off・段階で読む・統括役が yuma→all で上げる）
 import { customerAreaPlan, parseAreaWant } from "./area-want";
 import { AREA_PLAN_MAX_STATIONS } from "./osaka-area-profile";
+import { normStation } from "./osaka-geo";
 import { stagedOnGlobal } from "./staged-global";
 import { stationTokenOf, type StationTokenIndex } from "./station-token-index";
 import { areaTownPendingWords, withAreaTownPendingNote } from "./area-town-words";
@@ -53,6 +54,29 @@ function concreteCovers(raw: string, out: AreaStations, idx: StationTokenIndex):
   });
 }
 
+/**
+ * 沿線区間（1つだけの書き方）: 「御堂筋線（中津〜本町）」「御堂筋沿線（中津〜本町）」「御堂筋線の中津から本町」「谷町線 天満橋〜天王寺」
+ *   → 路線の並び（line_stations＝idx.lineOrder）で両端の間の駅を全部（両端を含む）。両端が同じ路線の並びに無い・路線が読めない時は null（推測しない）
+ */
+export function lineSectionStations(raw: string, idx: StationTokenIndex): string[] | null {
+  if (!idx.lineOrder) return null;
+  const s = raw.replace(/[（）()\s　]/g, "");
+  const m = s.match(/^(.+?(?:線|沿線))(?:沿い)?の?([^〜～\-－]+?)駅?(?:〜|～|から|－|-)(.+?)駅?(?:まで)?(?:の駅|の間|間)?$/);
+  if (!m) return null;
+  const lineWord = m[1].replace(/沿線$/, "線");
+  const lines = parseAreaWant(lineWord, null).lines.flatMap((l) => l.lines);
+  const key = (x: string) => normStation(x) || x;
+  const a = key(m[2]), b = key(m[3]);
+  for (const ln of lines) {
+    const order = idx.lineOrder[ln];
+    if (!order) continue;
+    const ia = order.findIndex((x) => key(x) === a), ib = order.findIndex((x) => key(x) === b);
+    if (ia < 0 || ib < 0 || ia === ib) continue;
+    return order.slice(Math.min(ia, ib), Math.max(ia, ib) + 1);
+  }
+  return null;
+}
+
 /** 言い方・駅の列挙 → token の列挙（当たらない・表が無い時は null） */
 export function desiredAreaStationsOf(desiredArea: string | null | undefined, idx: StationTokenIndex | null | undefined, env?: Env): AreaStations | null {
   const raw = String(desiredArea ?? "").trim();
@@ -63,6 +87,9 @@ export function desiredAreaStationsOf(desiredArea: string | null | undefined, id
     const names = plan.stations.map((s) => s.station).slice(0, AREA_PLAN_MAX_STATIONS);
     for (const s of plan.extra?.stations ?? []) names.push(s);
     out = fromNames("plan", names, plan.extra?.wards ?? [], idx);
+  } else if (lineSectionStations(raw, idx)) {
+    // 沿線区間（統括役の頼み 12/08・line_stations の並びで両端の間の駅を全部）
+    out = fromNames("concrete", lineSectionStations(raw, idx)!, [], idx);
   } else {
     // 竹内さん（12/08）: 「〇〇周辺／付近／あたり／近く」はまわりの駅で探す（どの駅を入れるかは元の言い方の一覧から決める・推測で広げない）。
     //   具体の駅に寄せると「なんば周辺」が「なんば」1駅に狭まるので、決まるまで書き換えない

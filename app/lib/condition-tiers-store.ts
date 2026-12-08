@@ -39,10 +39,16 @@ export function isStoredConditionTiers(x: unknown): x is StoredConditionTiers {
   return !!o && typeof o === "object" && o.v === 1 && Array.isArray(o.tiers) && o.tiers.length > 0 && o.tiers.every((t) => (t.rank === 1 || t.rank === 2) && Array.isArray(t.floor_plans));
 }
 
+/** 2026-12-08 作業員L 2代目: 同じ列に置いた検索の形（ブレインの決定・search-mode-brain）を取り出す（純関数） */
+export function storedSearchModeOf(x: unknown): Record<string, unknown> | null {
+  const sm = (x as { search_mode?: unknown } | null)?.search_mode;
+  return sm && typeof sm === "object" && typeof (sm as { mode?: unknown }).mode === "string" ? (sm as Record<string, unknown>) : null;
+}
+
 /** 中身が同じなら書かない（at を除いて比べる・純関数） */
 export function sameStoredTiers(a: unknown, b: StoredConditionTiers | null): boolean {
   if (!isStoredConditionTiers(a) || !b) return false;
-  const strip = (x: StoredConditionTiers) => JSON.stringify({ ...x, at: "" });
+  const strip = (x: StoredConditionTiers) => JSON.stringify({ ...x, at: "", search_mode: undefined }); // 検索の形（search_mode）は段とは別に書く
   return strip(a) === strip(b);
 }
 
@@ -73,7 +79,9 @@ export async function saveConditionTiersAfterWrite(db: SupabaseClient, pcId: str
     const next = storedConditionTiersOf(t, new Date().toISOString());
     if (!next) return { saved: false, why: "段が無い（今の保存は残す）" };
     if (sameStoredTiers((row as { condition_tiers?: unknown }).condition_tiers, next)) return { saved: false, why: "同じ" };
-    const { error } = await db.from("property_customers").update({ condition_tiers: next }).eq("id", pcId);
+    // 2026-12-08 作業員L 2代目: 同じ入れ物に置いたブレインの検索の形（search_mode）は消さずに残す
+    const keep = storedSearchModeOf((row as { condition_tiers?: unknown }).condition_tiers);
+    const { error } = await db.from("property_customers").update({ condition_tiers: keep ? { ...next, search_mode: keep } : next }).eq("id", pcId);
     if (error) return { saved: false, why: error.message };
     return { saved: true, why: "保存した" };
   } catch (e) {

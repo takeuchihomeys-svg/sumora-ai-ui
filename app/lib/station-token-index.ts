@@ -10,7 +10,8 @@ import { normStation } from "./osaka-geo";
 
 export const STATION_TOKEN_MIN_CONFIDENCE = 90;
 export type StationMapRow = { token: string; confidence: number | null; source: string | null; realpro_lines?: unknown };
-export type StationTokenIndex = { size: number; exact: Set<string>; byKey: Map<string, string> };
+/** lineOrder: 路線（リアプロの内部名）→ 駅の並び（line_stations・沿線区間を駅に直す時だけ使う・無ければ区間は読まない） */
+export type StationTokenIndex = { size: number; exact: Set<string>; byKey: Map<string, string>; lineOrder?: Record<string, string[]> };
 
 const hasLines = (v: unknown) => {
   if (Array.isArray(v)) return v.length > 0;

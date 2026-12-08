@@ -45,6 +45,14 @@ for (const raw of ["梅田、新大阪まで車で10分ほどで行ける距離"
   t(`監査: 「${raw}」は書き換えない`, desiredAreaStationsOf(raw, idx) === null, desiredAreaStationsOf(raw, idx));
 }
 t("監査: 区切りが全部駅なら書く（十三 梅田の全角空白・駅の重複）", desiredAreaStationsOf("梅田　本町", idx)?.area === "梅田・本町" && desiredAreaStationsOf("本町駅、本町駅", idx)?.area === "本町");
+// 沿線区間（line_stations の並び・12/08）
+{ const idxL = { ...idx, lineOrder: { "大阪市高速軌道御堂筋線": ["江坂", "東三国", "新大阪", "西中島南方", "中津", "梅田", "淀屋橋", "本町", "心斎橋", "なんば"] } };
+  for (const raw of ["御堂筋線（中津〜本町）", "御堂筋沿線（中津〜本町）", "御堂筋線の中津から本町", "御堂筋線 本町〜中津"]) {
+    t(`区間: 「${raw}」→ 中津・梅田・淀屋橋・本町`, desiredAreaStationsOf(raw, idxL)?.area === "中津・梅田・淀屋橋・本町", desiredAreaStationsOf(raw, idxL));
+  }
+  t("区間: 両端が同じ路線に無ければ書かない", desiredAreaStationsOf("御堂筋線 中津〜京橋", idxL) === null);
+  t("区間: 路線の並びが無い時は書かない", desiredAreaStationsOf("御堂筋線（中津〜本町）", idx) === null);
+  t("区間: 沿いだけ（両端なし）は書かない", desiredAreaStationsOf("御堂筋線沿い", idxL) === null); }
 t("表が無い時は書き換えない", desiredAreaStationsOf(EX, null) === null && desiredAreaStationsOf(EX, buildStationTokenIndex([])) === null);
 
 // 書く口の形（other_requests・二度処理・スイッチ）

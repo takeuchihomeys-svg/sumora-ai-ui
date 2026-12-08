@@ -32,7 +32,7 @@ import { classifyConditionTurn, gateExtractedConditions, decideAreaMode, isApply
 import { applyConditionGuards, detectRentRaiseRequest, roomJoMinInText, floorAreaMinFromJo, withRentOrder } from "@/app/lib/rent-raise";
 import { preBrainMayWriteRegistered } from "@/app/lib/condition-change-scope";
 import { areaMergeMode, areasBeforeNegation, describeAreaChange, detectConditionRevert } from "@/app/lib/condition-restore";
-import { moveInStatementOf, secondaryNeedOf } from "@/app/lib/condition-reading";
+import { moveInStatementOf, secondaryNeedOf, viewingTimeAsMoveIn } from "@/app/lib/condition-reading";
 import { hasStrengthSignal } from "@/app/lib/requirement-strength";
 import { walkMinutesInText } from "@/app/lib/walk-minutes-text";
 // 2026-09-18 竹内（💋chibi💋 事例）: うちのテンプレートが埋まって返ってきたかは決定論で確定させる（LLM に聞かない）
@@ -600,6 +600,19 @@ export async function handleTextMessage(
       const { routeSecondaryNeed } = await import("@/app/lib/secondary-profile-server");
       await routeSecondaryNeed(db, convId, text, secondaryNeed, insertedMsgId).catch((e) => console.warn("[routeSecondaryNeed]", e));
     });
+  }
+
+  // 2026-12-08 作業員A（案 B・WORKPLACE_AREA_CUE 既定 off）: 職場・〇〇寄り・〇〇線も視野 → 条件の変更の案（スタッフが確かめる）。今は記録だけ（登録の条件は書き換えない）
+  if (!secondaryNeed && !applyFormDetected) {
+    try {
+      const wc = await import("@/app/lib/workplace-area-cue");
+      if (wc.workplaceAreaCueOn() && wc.mayHaveWorkplaceCue(text)) {
+        // 駅は D の正本（station_map の確かな行・10分の手元の写し）に完全一致で寄る物だけ。読めない時は何も出さない
+        const { loadStationTokenIndex } = await import("@/app/lib/desired-area-stations-server");
+        const cue = wc.readWorkplaceAreaCue(text, await loadStationTokenIndex(db));
+        if (cue) console.log(JSON.stringify({ tag: "condition:workplace-cue", conversationId: convId, messageId: insertedMsgId ?? null, kinds: cue.kinds, proposals: cue.proposals, townPending: cue.townPending, line: wc.workplaceCueStaffLine(cue) }));
+      }
+    } catch { /* 記録の失敗で受け取りを止めない */ }
   }
 
   // 2026-10-06 ⑫ 竹内「一人になった場合など連動して物件検索の条件も変更されるようにする」（あかり「別れることになって」「私一人になるかもです」）:
@@ -1683,6 +1696,11 @@ ${customerText.slice(0, 600)}
   if (typeof extracted.walk_minutes !== "number" && walkDet !== null) extracted.walk_minutes = walkDet;
   // 入居時期はお客様の言った言い方のまま（LLM の言い換え・物件の入居可能日より、本人の希望の文を正にする）
   if (moveInDet) extracted.move_in_time = moveInDet;
+  // 2026-12-08 作業員C（統括役②・condition-reading.viewingTimeAsMoveIn）: LLM が内覧の日時（「21日16時希望」）を入居時期として返した物は欄に書かない（MOVE_IN_VIEWING_TIME_GUARD・段・既定 off・印 move_in_viewing_time_dropped）
+  else if (viewingTimeAsMoveIn(extracted.move_in_time) && await (async () => { try { const ss = await import("@/app/lib/switch-stage"); return ss.runWithSwitchStage(await ss.loadSwitchStageCtx(convId), () => ss.stagedOn("MOVE_IN_VIEWING_TIME_GUARD", process.env, ss.STAGE_OFF)); } catch { return false; } })()) {
+    console.log(JSON.stringify({ tag: "move_in_viewing_time_dropped", convId: String(convId).slice(0, 8), value: String(extracted.move_in_time).slice(0, 20) }));
+    delete extracted.move_in_time;
+  }
 
   // 2026-09-29 竹内「設備系は設備のところにまとめる・NG は NG・その他はその他に1つ1つ」: 読み取った自由文を節ごとに振り分ける（決定論・customer-wants）
   {

@@ -27,11 +27,15 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_CHECK_PROMISE_FLOW: "check_promise_flow", BRAIN_PICKUP_PROMISE_FLOW: "pickup_promise_flow", APPLY_ROUTE_BACKPLAN: "route_backplan",
   AIX_BOUNDARY_LINE: "aix_boundary", AIX_DICTIONARY_LINE: "aix_dictionary", CHAIN_INSIGHT_LINE: "chain_insight", AIX_STATE_CARD: "aix_state_card",
   PICKUP_WHY_TO_BRAIN: "pickup_why", PICKUP_WHY_PENDING_MATCH: "pickup_why_pending", STATION_STATE_LINE: "station_state",
+  AREA_PLAN_LINE: "area_plan_line", // 2026-12-08 作業員D（エリアの1行を足した番だけ）
+  UNSCORED_WISH_LINE: "unscored_wish_line", // 2026-12-08 作業員C（#790・点に入らない希望の1行を足した番だけ）
+  MOVE_IN_PAST_LINE: "move_in_past_line", // 2026-12-08 作業員C（過ぎた入居の希望の1行を足した番だけ）
   MOVE_IN_LINE: "move_in_line", CUSTOMER_KARTE: "customer_karte", BRAIN_ESTIMATE_REACTION: "estimate_reaction", // 2026-11-28 作業員L（見積の後の反応の型を足した番だけ）
   BRAIN_MATERIAL_PARALLEL: "material_parallel", SEARCH_CHOICE_TWO_MODE_SPLIT: "search_choice_two_mode", CONDUCTOR_INTAKE_STAFF_REFRESH: "intake_staff_refresh", BRAIN_MATERIAL_MISS_NOTE: "material_miss_note", ACK_SOFT_NEXT: "ack_soft_next", // 2026-11-27 作業員L（#818 案 A） // 2026-11-27 作業員L（材料の読みを並べる・プロンプトは同じ＝記録の印だけ）
   COND_PICKUP_SENT_FIRST: "cond_pickup_sent_first", TWO_STAGE_SCREENING_NO_REWRITE: "screening_no_rewrite_turn", // 2026-11-27 作業員L（印を足す順の1番目） // 2026-11-27 作業員L（#806 お客様のカルテ） // 2026-11-27 作業員L（入居の時期と期限の1行）
   // 2026-11-27: 印なしだった3部品に印を足した（brain-core・on の時だけ）
   UNANSWERED_ASKS_LINE: "unanswered", // 2026-11-27 #814 まだ答えていない事
+  SEARCH_MODE_BRAIN: "search_mode", // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形）: on で物件出しの客がいる番（材料の1行と出力の欄）
   PROMISE_PICKUP_NO_CHECK_CLOSE: "overdue_pickup_strict", PROMISE_ESTIMATE_KEEP_ALT: "estimate_keep_alt", // 2026-12-02 作業員L 2代目（#78・#69）
   PROMISE_CHECK_NO_SENT_CLOSE: "overdue_check_strict", PROMISE_CALL_VIEW_FULFIL: "overdue_call_view", // 2026-11-28 作業員L（#856・#669・期日超えの約束の材料に入った番だけ）
   PROMISE_DUE_BUSINESS_DAYS: "overdue_business_days", // 2026-12-02 作業員L（遅れの照らし・週末をまたいだ既定72h）: on で期日超えの約束の材料を読んだ番
