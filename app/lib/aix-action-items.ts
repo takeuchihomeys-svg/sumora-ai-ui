@@ -267,7 +267,7 @@ async function enqueueAixPropertySearch(conversationId: string, action: string, 
   //   同じ LINE ID の物件顧客がちょうど1人の時だけ紐付ける（2人以上は誰か決められないので積まない）
   if (!customerId && conv?.line_user_id) {
     const { data: pcs } = await supabase
-      .from("property_customers").select("id").eq("line_user_id", conv.line_user_id as string).limit(2);
+      .from("property_customers").select("id").eq("line_user_id", conv.line_user_id as string).or("status.is.null,status.neq.merged").limit(2); // 2026-12-09 作業員D（竹内さんの決め 12/09）: 写しの行（status merged・customer-merged.ts）は外す
     if (pcs && pcs.length === 1) {
       customerId = pcs[0].id as string;
       await supabase.from("conversations").update({ property_customer_id: customerId }).eq("id", conversationId).is("property_customer_id", null);
