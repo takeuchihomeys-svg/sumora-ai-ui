@@ -230,6 +230,8 @@ async function main() {
   try { lines.push(linkHolesMorningLine(buildSwitchLinks().holes)); } catch (e) { lines.push(`- スイッチのつながりの穴: 失敗（${String(e).slice(0, 60)}）`); }
   // 2026-12-08 作業員L2（竹内さん KB 379f3ca0 の③・統括役の OK）: 合う AIX が無い場面＋AIX があるのに手打ち（使われ方の見張り）＝晩の find-aix-gaps が書いた aix-gaps.json を読むだけ
   try { const ag = JSON.parse(readFileSync(join(examCacheRootTm(), "aix-gaps.json"), "utf8")) as { at?: string; line?: string }; lines.push(`- ${ag.line ?? "合う AIX が無い場面: 形が違う"}（${String(ag.at ?? "").slice(5, 16)}）`); } catch { lines.push("- 合う AIX が無い場面: 晩の結果なし（find-aix-gaps）"); }
+  // 2026-12-09 作業員D（竹内さん「AIX も必要な物が見つかれば記録して、俺に確認する仕組み」・AIX_SUGGEST_TOP3 既定 off）: 晩の aix-suggestion-triage が書いた上位3つ（はい／いいえ）と件数の1行。答えは scripts/aix-suggestion-answer.ts --id=<id8> --yes|--no
+  try { const st = JSON.parse(readFileSync(join(examCacheRootTm(), "aix-suggest-top3.json"), "utf8")) as { show?: boolean; counts?: string; top?: Array<{ line: string }> }; if (st.show) { lines.push(`- AIX の提案 上位3つ（答え: aix-suggestion-answer --id=<id8> --yes|--no）｜${st.counts ?? ""}`, ...(st.top ?? []).map((t) => `  - ${t.line}`)); } } catch { /* 晩の仕事がまだ・off */ }
   // 2026-11-29 作業員L: 道具の道筋の地図（晩の仕事が書いた tool-route-map.json を読むだけ）
   try { const tm = JSON.parse(readFileSync(join(examCacheRootTm(), "tool-route-map.json"), "utf8")) as { places: ToolPlace[]; mismatch: unknown[] }; lines.push(`${toolMapMorningLine(tm.places)}｜台帳の段との食い違い ${tm.mismatch.length}`); } catch { /* 晩の仕事がまだ */ }
   if (doCore) {

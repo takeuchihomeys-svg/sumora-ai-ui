@@ -62,6 +62,8 @@ export function brainDecisionDigestExtra(meta: Record<string, unknown>, env: Rec
   if (meta.priority_step && typeof meta.priority_step === "object") out.pr = meta.priority_step as Record<string, unknown>;
   // 2026-10-29 AIX の統括（AIX_DESK_COMMAND が off でない番だけ）: 候補・選んだ鍵・別の要件・差し戻し・ブレインと違ったか＝毎晩2つの統括の食い違いを数える
   if (meta.aix_desk && typeof meta.aix_desk === "object") (out as Record<string, unknown>).ad = meta.aix_desk as Record<string, unknown>;
+  // 2026-12-09 作業員D（AIX_MISSING_BRAIN）: 返信を選んだ番でブレインが言った「合う AIX が無い」（want・why・topic）。毎晩 find-aix-gaps が数える（記録だけ）
+  if (meta.aix_missing && typeof meta.aix_missing === "object") (out as Record<string, unknown>).am = meta.aix_missing as Record<string, unknown>;
   // 2026-11-03 逆向きの相談（相談した数・AIX と決めた割合・スタッフと合ったかを毎晩数える）
   if (meta.aix_consult && typeof meta.aix_consult === "object") (out as Record<string, unknown>).ac = meta.aix_consult as Record<string, unknown>;
   // 読み直しの口に渡した物の短い形（"aix:鍵" / "promise" / "not_aix" / "reread" / "keep"）
