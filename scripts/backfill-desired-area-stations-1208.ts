@@ -49,7 +49,11 @@ type Row = { id: string; desired_area: string | null; other_requests: string | n
       plan.push({ id: r.id, before: { desired_area: r.desired_area, other_requests: r.other_requests, area_mode: r.area_mode }, after: s.updates });
       continue;
     }
-    if (s.changed && s.kind === "town_pending") townNote++;
+    if (s.changed && s.kind === "town_pending") {
+      townNote++;
+      // 統括役の了承（12/08 夜）: 町の要確認の1行も一緒に足す（desired_area は変えない・other_requests だけ）
+      plan.push({ id: r.id, before: { desired_area: r.desired_area, other_requests: r.other_requests, area_mode: r.area_mode }, after: { other_requests: (s.updates as Record<string, unknown>).other_requests } });
+    }
     const why = desiredAreaStationsOf(da, idx, ENV)?.area === da ? "もう駅の列挙（変えなくてよい）" : /[区市郡]/.test(da) ? "区・市" : areaTownPendingWords(da).length ? "町（表にある・要確認）" : /町/.test(da) ? "町の字を含む（表に無い町・駅名の町）" : /(周辺|付近|辺り|あたり|近辺|近く|界隈|エリア|方面|沿い|沿線|圏内|以内)/.test(da) ? "周辺・沿線などの言い方" : "その他（読めない語・駅と区の混ざり等）";
     keep[why] = (keep[why] ?? 0) + 1;
     (keepSamples[why] ??= []).length < 3 && keepSamples[why].push(`${r.id.slice(0, 8)}「${da.slice(0, 40)}」`);
@@ -61,12 +65,17 @@ type Row = { id: string; desired_area: string | null; other_requests: string | n
   if (dropSamples.length) { console.log("落ちる駅の見本:"); for (const x of dropSamples) console.log(`  ${x}`); }
   if (!apply) { console.log("（書いていない・--apply --out= で書く）"); return; }
   writeFileSync(arg("out")!, JSON.stringify(plan, null, 1));
-  let ok = 0;
+  let ok = 0, skipped = 0;
   for (const p of plan) {
-    const { error } = await db.from("property_customers").update(p.after).eq("id", p.id).eq("desired_area", p.before.desired_area as string);
+    // 数えた時と同じ値の行だけ書く（desired_area と other_requests の両方が数えた時のまま＝その間に書き換わった行は飛ばす）
+    let q = db.from("property_customers").update(p.after).eq("id", p.id).eq("desired_area", p.before.desired_area as string);
+    q = p.before.other_requests == null ? q.is("other_requests", null) : q.eq("other_requests", p.before.other_requests);
+    const { data, error } = await q.select("id");
     if (error) { console.warn(`  ${p.id.slice(0, 8)} 書けず: ${error.message}`); continue; }
+    if (!(data ?? []).length) { skipped++; console.warn(`  ${p.id.slice(0, 8)} 数えた後に書き換わっていたので飛ばした`); continue; }
     ok++;
-    await db.from("property_condition_history").insert({ property_customer_id: p.id, changed_field: "desired_area", old_value: p.before.desired_area, new_value: String(p.after.desired_area), source_message_id: "backfill_area_stations_1208" });
+    if ("desired_area" in p.after) await db.from("property_condition_history").insert({ property_customer_id: p.id, changed_field: "desired_area", old_value: p.before.desired_area, new_value: String(p.after.desired_area), source_message_id: "backfill_area_stations_1208" });
+    await db.from("property_condition_history").insert({ property_customer_id: p.id, changed_field: "other_requests", old_value: p.before.other_requests, new_value: String(p.after.other_requests ?? ""), source_message_id: "backfill_area_stations_1208" });
   }
-  console.log(`書いた ${ok}/${plan.length}（前後は ${arg("out")}）`);
+  console.log(`書いた ${ok}/${plan.length}・飛ばした ${skipped}（前後は ${arg("out")}）`);
 })().catch((e) => { console.error(e); process.exit(1); });
