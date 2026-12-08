@@ -1,0 +1,660 @@
+{
+ "at": "2026-12-08T02:47:51.899Z",
+ "mode": "dry",
+ "counts": {
+  "updates": 16,
+  "inserts": 33,
+  "unmapped": 1,
+  "aliasSkipped": 2
+ },
+ "updates": [
+  {
+   "token": "尼崎",
+   "kind": "①サイトの路線",
+   "before": {
+    "reins_line": null
+   },
+   "after": {
+    "reins_line": "東海道本線"
+   }
+  },
+  {
+   "token": "我孫子道",
+   "kind": "②路線の空き（line_stations）",
+   "before": {
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "source": "hardcoded",
+    "confidence": 100
+   },
+   "after": {
+    "realpro_lines": [
+     "阪堺電気軌道阪堺線"
+    ],
+    "itandi_lines": [
+     "阪堺電軌阪堺線"
+    ],
+    "reins_line": "阪堺電気軌道阪堺線",
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "住吉",
+   "kind": "②路線の空き（line_stations）",
+   "before": {
+    "realpro_lines": [],
+    "itandi_lines": [],
+    "reins_line": null,
+    "source": "hardcoded",
+    "confidence": 100
+   },
+   "after": {
+    "realpro_lines": [
+     "阪堺電気軌道上町線",
+     "阪堺電気軌道阪堺線"
+    ],
+    "itandi_lines": [
+     "阪堺電軌上町線",
+     "阪堺電軌阪堺線"
+    ],
+    "reins_line": "阪堺電気軌道上町線",
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "東淀川",
+   "kind": "①サイトの路線",
+   "before": {
+    "reins_line": null
+   },
+   "after": {
+    "reins_line": "東海道本線"
+   }
+  },
+  {
+   "token": "新大阪",
+   "kind": "①サイトの路線",
+   "before": {
+    "reins_line": null
+   },
+   "after": {
+    "reins_line": "東海道本線"
+   }
+  },
+  {
+   "token": "茨城",
+   "kind": "④駅でない語",
+   "before": {
+    "source": "ai",
+    "confidence": 80
+   },
+   "after": {
+    "source": "not_station",
+    "confidence": 0
+   }
+  },
+  {
+   "token": "長田区",
+   "kind": "④駅でない語",
+   "before": {
+    "source": "ai",
+    "confidence": 80
+   },
+   "after": {
+    "source": "not_station",
+    "confidence": 0
+   }
+  },
+  {
+   "token": "JR総持寺",
+   "kind": "①サイトの路線",
+   "before": {
+    "reins_line": null
+   },
+   "after": {
+    "reins_line": "東海道本線"
+   }
+  },
+  {
+   "token": "大阪府",
+   "kind": "④駅でない語",
+   "before": {
+    "source": "ai",
+    "confidence": 80
+   },
+   "after": {
+    "source": "not_station",
+    "confidence": 0
+   }
+  },
+  {
+   "token": "塚本",
+   "kind": "①サイトの路線",
+   "before": {
+    "reins_line": null
+   },
+   "after": {
+    "reins_line": "東海道本線"
+   }
+  },
+  {
+   "token": "茨木",
+   "kind": "①サイトの路線",
+   "before": {
+    "reins_line": null
+   },
+   "after": {
+    "reins_line": "東海道本線"
+   }
+  },
+  {
+   "token": "摂津富田",
+   "kind": "①サイトの路線",
+   "before": {
+    "reins_line": null
+   },
+   "after": {
+    "reins_line": "東海道本線"
+   }
+  },
+  {
+   "token": "甲子園口",
+   "kind": "①サイトの路線",
+   "before": {
+    "reins_line": null
+   },
+   "after": {
+    "reins_line": "東海道本線"
+   }
+  },
+  {
+   "token": "立花",
+   "kind": "①サイトの路線",
+   "before": {
+    "reins_line": null
+   },
+   "after": {
+    "reins_line": "東海道本線"
+   }
+  },
+  {
+   "token": "高槻",
+   "kind": "①サイトの路線",
+   "before": {
+    "reins_line": null
+   },
+   "after": {
+    "reins_line": "東海道本線"
+   }
+  },
+  {
+   "token": "島本",
+   "kind": "①サイトの路線",
+   "before": {
+    "reins_line": null
+   },
+   "after": {
+    "reins_line": "東海道本線"
+   }
+  }
+ ],
+ "inserts": [
+  {
+   "token": "深井",
+   "ward": null,
+   "realpro_lines": [
+    "南海電鉄泉北線"
+   ],
+   "itandi_lines": [
+    "南海泉北線(泉北線)"
+   ],
+   "reins_line": "南海泉北線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "泉ケ丘",
+   "ward": null,
+   "realpro_lines": [
+    "南海電鉄泉北線"
+   ],
+   "itandi_lines": [
+    "南海泉北線(泉北線)"
+   ],
+   "reins_line": "南海泉北線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "栂・美木多",
+   "ward": null,
+   "realpro_lines": [
+    "南海電鉄泉北線"
+   ],
+   "itandi_lines": [
+    "南海泉北線(泉北線)"
+   ],
+   "reins_line": "南海泉北線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "光明池",
+   "ward": null,
+   "realpro_lines": [
+    "南海電鉄泉北線"
+   ],
+   "itandi_lines": [
+    "南海泉北線(泉北線)"
+   ],
+   "reins_line": "南海泉北線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "和泉中央",
+   "ward": null,
+   "realpro_lines": [
+    "南海電鉄泉北線"
+   ],
+   "itandi_lines": [
+    "南海泉北線(泉北線)"
+   ],
+   "reins_line": "南海泉北線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "樟葉",
+   "ward": null,
+   "realpro_lines": [
+    "京阪電気鉄道京阪線"
+   ],
+   "itandi_lines": [
+    "京阪本線"
+   ],
+   "reins_line": "京阪本線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "枚岡",
+   "ward": null,
+   "realpro_lines": [
+    "近鉄難波・奈良線"
+   ],
+   "itandi_lines": [
+    "近鉄難波線",
+    "近鉄奈良線"
+   ],
+   "reins_line": "近鉄奈良線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "額田",
+   "ward": null,
+   "realpro_lines": [
+    "近鉄難波・奈良線"
+   ],
+   "itandi_lines": [
+    "近鉄難波線",
+    "近鉄奈良線"
+   ],
+   "reins_line": "近鉄奈良線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "姫松",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道上町線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌上町線"
+   ],
+   "reins_line": "阪堺電気軌道上町線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "帝塚山三丁目",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道上町線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌上町線"
+   ],
+   "reins_line": "阪堺電気軌道上町線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "帝塚山四丁目",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道上町線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌上町線"
+   ],
+   "reins_line": "阪堺電気軌道上町線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "神ノ木",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道上町線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌上町線"
+   ],
+   "reins_line": "阪堺電気軌道上町線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "天神ノ森",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "東玉出",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "塚西",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "東粉浜",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "住吉鳥居前",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "細井川",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "安立町",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "大和川",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "高須神社",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "綾ノ町",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "神明町",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "妙国寺前",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "花田口",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "大小路",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "寺地町",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "御陵前",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "東湊",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "石津北",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "石津",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "船尾",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  },
+  {
+   "token": "浜寺駅前",
+   "ward": null,
+   "realpro_lines": [
+    "阪堺電気軌道阪堺線"
+   ],
+   "itandi_lines": [
+    "阪堺電軌阪堺線"
+   ],
+   "reins_line": "阪堺電気軌道阪堺線",
+   "source": "line_stations:1208",
+   "confidence": 90
+  }
+ ],
+ "unmapped": [
+  {
+   "token": "高安山",
+   "site": "reins",
+   "lines": [
+    "近鉄西信貴ケーブル線"
+   ]
+  }
+ ],
+ "aliasSkipped": [
+  {
+   "station": "星ヶ丘",
+   "existing": [
+    "星ケ丘"
+   ]
+  },
+  {
+   "station": "津田",
+   "existing": [
+    "line_stations が怪しい（京阪交野線に JR 片町線の駅）"
+   ]
+  }
+ ]
+}

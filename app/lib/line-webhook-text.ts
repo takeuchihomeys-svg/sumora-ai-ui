@@ -1790,7 +1790,7 @@ ${customerText.slice(0, 600)}
   }
 
   // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリア（通勤・乗り換えなし・分圏）は駅名の列挙で書く（元の言い方は other_requests の先頭・desired-area-stations.ts）
-  { const ds = await storeDesiredAreaStationsFor(db, "p4", updates, existingPcRec as { other_requests?: unknown } | null); if (ds.changed) { Object.assign(updates, ds.updates); changedFields.desired_area = ds.to; changedFields.other_requests = ds.updates.other_requests; } }
+  { const ds = await storeDesiredAreaStationsFor(db, "p4", updates, existingPcRec as { other_requests?: unknown } | null); if (ds.changed) { Object.assign(updates, ds.updates); if (ds.kind !== "town_pending") { changedFields.desired_area = ds.to; changedFields.other_requests = ds.updates.other_requests; } } }
   const { error: updateErr } = await db
     .from("property_customers")
     .update({ ...updates, updated_at: new Date().toISOString(), ...RESET_ON_CONDITION_CHANGE })
