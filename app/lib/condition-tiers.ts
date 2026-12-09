@@ -64,6 +64,8 @@ export type CondPart = {
     floorMin?: number;       // 〜階以上
     floorMax?: number;       // 〜階以下
     minutes?: number;        // 徒歩分
+    near?: boolean;          // 駅近の印（竹内さんの決め 12/09: 駅近＝徒歩10分以内・minutes に 10 を入れる・2026-12-09 CONDITION_KINDS_MORE）
+    newBuild?: boolean;      // 新築の印（築浅＝築10年以内の中の印・2026-12-09 CONDITION_KINDS_MORE）
   };
 };
 
@@ -203,8 +205,68 @@ const PLAN_NUM_RANGE_RE = /([1-4])\s*[〜~～-]\s*([1-4])\s*(S?LDK|DK|K)(?![a-z]
 const JO_RE = /(\d{1,2}(?:\.\d)?)\s*(?:畳|帖|j(?![a-z]))/gi;
 const SQM_RE = /(\d{2,3}(?:\.\d)?)\s*(?:㎡|平米|m2|m²)/gi;
 
+// ── 2026-12-09 作業員D（統括役の決め・竹内さんの決め 12/09・CONDITION_KINDS_MORE 既定 off）──────────────────────
+//   30日のお客様の通で condition-tiers の読みが拾えなかった言い方（広め・築浅・新築・駅近）を、ここ（読みの1か所）に足す。
+//   condition-reading.readConditionStatements の 広さ・築年数・階・徒歩 も、この読みを呼ぶ（別の正規表現を作らない）。
+//   竹内さんの決め 12/09: 「築浅」は築10年以内・「駅近」は徒歩10分以内で探す（検索の値に入れる）。新築は築浅の中の印（newBuild）として残す。
+//   「広め」は数を決めつけない（norm なし＝検索の値にしない・印と言葉だけ）。
+export const AGE_NEW_YEARS = 10;
+export const STATION_NEAR_MINUTES = 10;
+export function kindsMoreOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  if (g) return g("CONDITION_KINDS_MORE", env, { kind: "off" });
+  return (env.CONDITION_KINDS_MORE ?? "").trim().toLowerCase() === "on";
+}
+const SIZE_WIDE_RE = /広め|広い(?:お?部屋|所|ところ|物件|方)|広さ(?:重視|優先|が欲しい|がほしい)/;
+/** 部屋の一部（キッチン・収納 等）の広さはお部屋の広さではない（30日の監査:「キッチン広めのパントリー」「クローゼットは少し広めで」） */
+const PART_WIDE_RE = /(?:キッチン|台所|クローゼット|収納|押入|パントリー|バルコニー|ベランダ|玄関|浴室|お風呂|風呂|浴槽|トイレ|洗面|脱衣|駐車|駐輪|庭)[^、。,\n]{0,6}広/;
+/** こだわらない言い方（「新築じゃなくても」「広さは気にしません」） */
+const NOT_PARTICULAR_RE = /(?:じゃなく|でなく|ではなく)て?も|こだわ(?:らない|りません|りはない|りない|りなし)|気にしない|気にしません|問わない|問いません|不問|特になし|特に無し|どちらでも|何でも|なんでも/;
+const AGE_NEW_RE = /築浅|新築/;
+const STATION_NEAR_RE = /駅近|駅チカ|駅ちか|駅(?:から|に)(?:近|ちか)/;
+const bareNumOf = (t: string, max: number, bare: boolean) => { if (!bare) return null; const u = nf(t).trim(); const m = u.match(/^(?:築)?\s*(?:\d{1,2}\s*[〜~～\-]\s*|[〜~～\-]\s*)?(\d{1,2})\s*(?:以内|以下|まで|くらい|ぐらい|程度)?$/); return m && Number(m[1]) > 0 && Number(m[1]) <= max ? Number(m[1]) : null; };
+/** 築年数の欄の答え・築の節 → norm（数の「N年」・単位の無い数〈bare〉・more の時は築浅/新築＝10年以内） */
+export function buildingAgeNormOf(t: string, bare: boolean, more = false): CondPart["norm"] | null {
+  const m = t.match(/(\d{1,2})\s*年/); if (m) return { years: Number(m[1]) };
+  const b = bareNumOf(t, 60, bare); if (b != null) return { years: b };
+  if (more && AGE_NEW_RE.test(t) && !NOT_PARTICULAR_RE.test(t) && !OLD_OK_RE.test(t)) return { years: AGE_NEW_YEARS, ...(/新築/.test(t) ? { newBuild: true } : {}) };
+  return null;
+}
+/** 徒歩の欄の答え・徒歩の節 → norm（「N分」・単位の無い数〈bare〉・more の時は駅近＝徒歩10分以内と近めの印） */
+export function walkNormOf(t: string, bare: boolean, more = false): CondPart["norm"] | null {
+  const m = t.match(/(\d{1,2})\s*分/); if (m) return { minutes: Number(m[1]) };
+  const b = bareNumOf(t, 30, bare); if (b != null) return { minutes: b };
+  if (more && STATION_NEAR_RE.test(t) && !NOT_PARTICULAR_RE.test(t)) return { minutes: STATION_NEAR_MINUTES, near: true };
+  return null;
+}
+/** フォームでない発言の築年数（「築5年までがいい」「築浅物件をピックアップ」）。物件の話（「築20年の物件ですね」）は上限の言葉が無いので読まない */
+export function readBuildingAgeText(text: string, more: boolean): CondPart[] {
+  const out: CondPart[] = [];
+  for (const c of clausesOf(nf(text))) {
+    if (!/築/.test(c) || NOT_PARTICULAR_RE.test(c) || OLD_OK_RE.test(c)) continue;
+    const limited = /築\s*浅?\s*\d{1,2}\s*年\s*(?:以内|まで|以下|未満|くらい|ぐらい|程度)/.test(c);
+    if (!limited && !(more && AGE_NEW_RE.test(c))) continue;
+    const norm = buildingAgeNormOf(c, false, more);
+    if (!norm) continue;
+    const s = strengthOf(c);
+    out.push({ item: "building_age", strength: s?.strength ?? "first", text: c, why: s?.why ?? (limited ? "築年数の上限" : "築浅＝築10年以内（竹内さんの決め 12/09）"), norm });
+  }
+  return out;
+}
+/** フォームでない発言の駅近（「もう少し駅から近い物件」）。数のある徒歩は呼ぶ側の読み（walk-minutes-text）のまま */
+export function readStationNearText(text: string, more: boolean): CondPart[] {
+  if (!more) return [];
+  const out: CondPart[] = [];
+  for (const c of clausesOf(nf(text))) {
+    if (!STATION_NEAR_RE.test(c) || NOT_PARTICULAR_RE.test(c) || /\d{1,2}\s*分/.test(c)) continue;
+    const s = strengthOf(c);
+    out.push({ item: "walk", strength: s?.strength ?? "first", text: c, why: s?.why ?? "駅近＝徒歩10分以内（竹内さんの決め 12/09）", norm: { minutes: STATION_NEAR_MINUTES, near: true } });
+  }
+  return out;
+}
+
 /** ③広さ・間取り の答えを読む */
-export function readFloorPlan(text0: string, opts?: { bareUnits?: boolean; sizePlan?: boolean }): { parts: CondPart[]; unread: string[] } {
+export function readFloorPlan(text0: string, opts?: { bareUnits?: boolean; sizePlan?: boolean; more?: boolean }): { parts: CondPart[]; unread: string[] } {
   // 「2L D K以上」（実物 ch015）の間取りの字の間の空白を寄せる
   // 「1K（洋室5帖以上）でも可」（作業員A の場面1・12/02 夜）: 間取りの直後のかっこは、その間取りの添え書き。
   // かっこで節を切ると「でも可」が間取りから離れて第一に読まれるので、かっこを外して同じ節に戻す
@@ -264,6 +326,8 @@ export function readFloorPlan(text0: string, opts?: { bareUnits?: boolean; sizeP
         const sideSqm = [...c.matchAll(SQM_RE)].map((m) => Number(m[1])).find((v) => v >= 15 && v <= 200);
         if (sideSqm != null && !parts.some((p) => p.item === "floor_area" && p.text === c)) parts.push({ item: "floor_area", strength, text: c, why: `間取りの節に書いた広さ（${sideSqm}㎡）`, norm: { sqm: sideSqm } });
       }
+      // 2026-12-09 作業員D（CONDITION_KINDS_MORE）: 「広めの1LDK」＝間取りの節の数の無い広さ（norm なし＝検索の値にしない・印と言葉だけ）
+      if (opts?.more && SIZE_WIDE_RE.test(c) && !PART_WIDE_RE.test(c) && !NOT_PARTICULAR_RE.test(c) && !parts.some((p) => p.item === "floor_area" && p.text === c)) parts.push({ item: "floor_area", strength, text: c, why: "広め（数なし・検索の値にしない）" });
       planSeen += plans.length;
       lastPlanStrength = strength;
       continue;
@@ -274,6 +338,12 @@ export function readFloorPlan(text0: string, opts?: { bareUnits?: boolean; sizeP
       // 広さだけの節（「8畳あれば助かる」）は、言葉が無ければ第一の希望（あれば良い）
       const strength: Strength = s?.strength ?? "first";
       parts.push({ item: "floor_area", strength, text: c, why: s?.why ?? "書いてある広さ", norm: jo != null ? { jo } : { sqm: sqm! } });
+      continue;
+    }
+    // 2026-12-09 作業員D（CONDITION_KINDS_MORE の時だけ）: 数の無い「広め」「広いところ」＝広さの部品（norm なし＝検索の値は決めつけない・印と言葉だけ）。
+    //   部屋の一部（キッチン・収納 等）の広さはお部屋の広さではない
+    if (opts?.more && SIZE_WIDE_RE.test(c) && !PART_WIDE_RE.test(c) && !NOT_PARTICULAR_RE.test(c)) {
+      parts.push({ item: "floor_area", strength: s?.strength ?? "first", text: c, why: s?.why ?? "広め（数なし・検索の値にしない）" });
       continue;
     }
     // 「寝るだけなので広さにこだわりなし」（実物 4af14d77）＝指定なし（読めない字ではない）。条件の部品は作らない
@@ -580,23 +650,23 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
   const take = (r: { parts: CondPart[]; unread?: string[] }) => { parts.push(...r.parts); unread.push(...(r.unread ?? [])); };
   if (f) {
     const bare = bareUnitsOn(input.env ?? (typeof process !== "undefined" ? process.env : {}));
-    if (f.floor_plan) take(readFloorPlan(f.floor_plan, { bareUnits: bare, sizePlan: sizePlanOn(input.env ?? (typeof process !== "undefined" ? process.env : {})) }));
+    if (f.floor_plan) take(readFloorPlan(f.floor_plan, { bareUnits: bare, sizePlan: sizePlanOn(input.env ?? (typeof process !== "undefined" ? process.env : {})), more: kindsMoreOn(input.env ?? (typeof process !== "undefined" ? process.env : {})) }));
     if (f.rent) take(readRent(f.rent, { bareUnits: bare }));
     // 家賃の欄が空（実物 ch010）＝要確認（聞き直す・推測で埋めない）。列に家賃があればそれを使う
     else if (!input.columns?.rent_max) parts.push({ item: "rent", strength: "unsure", text: "（家賃の記入なし）", why: "家賃の記入なし＝要確認" });
     if (f.area) { areaRaw = f.area; const a = readArea(f.area, input.env); plan = a.plan; phrases = a.phrases; listed = a.listed ?? []; parts.push(...a.parts); }
     if (f.other) take(readOther(f.other));
     // 単位の無い築年数「0〜35」「〜10」・徒歩「15」「15以内」（C の読み直し 12/03 夜の実物・CONDITION_TIERS_BARE_UNITS）＝欄の単位（年・分）。幅は上の数
-    const bareNum = (t: string, max: number) => { if (!bare) return null; const u = nf(t).trim(); const m = u.match(/^(?:築)?\s*(?:\d{1,2}\s*[〜~～\-]\s*|[〜~～\-]\s*)?(\d{1,2})\s*(?:以内|以下|まで|くらい|ぐらい|程度)?$/); return m && Number(m[1]) > 0 && Number(m[1]) <= max ? Number(m[1]) : null; };
-    parts.push(...simplePart("building_age", f.building_age, (t) => { const m = t.match(/(\d{1,2})\s*年/); if (m) return { years: Number(m[1]) }; const b = bareNum(t, 60); return b != null ? { years: b } : null; }));
-    parts.push(...simplePart("walk", f.walk, (t) => { const m = t.match(/(\d{1,2})\s*分/); if (m) return { minutes: Number(m[1]) }; const b = bareNum(t, 30); return b != null ? { minutes: b } : null; }));
+    const more = kindsMoreOn(input.env ?? (typeof process !== "undefined" ? process.env : {}));
+    parts.push(...simplePart("building_age", f.building_age, (t) => buildingAgeNormOf(t, bare, more)));
+    parts.push(...simplePart("walk", f.walk, (t) => walkNormOf(t, bare, more)));
     parts.push(...simplePart("initial_cost", f.initial_cost, (t) => {
       // 「10〜20」「20~24」（単位なし・実物 dbe2cf9c・3623ee42）＝万円の幅（CONDITION_TIERS_BARE_UNITS）
       if (bare) { const w = withManUnit(normalizeMoneyText(t).replace(/,/g, "")).match(/(\d{1,2}(?:\.\d)?)万\s*[〜~～\-]\s*(\d{1,2}(?:\.\d)?)万/); if (w) return { yenMin: Math.round(Number(w[1]) * 10000), yenMax: Math.round(Number(w[2]) * 10000) }; }
       const u = bare ? withManUnit(normalizeMoneyText(t).replace(/,/g, "")) : t.replace(/,/g, ""); const m = u.match(/(\d{1,3}(?:\.\d)?)\s*万/); if (m) return { yenMax: Math.round(Number(m[1]) * 10000) }; const y = u.match(/(\d{5,7})\s*円?/); return y ? { yenMax: Number(y[1]) } : null; }));
     parts.push(...simplePart("move_in", f.move_in).map((p) => (p.strength === "unsure" && /早め|早く|早期|すぐ|なるべく早/.test(p.text) ? { ...p, strength: "first" as Strength, why: "未定でも早めの希望＝第一" } : p)));
   } else if (c) {
-    if (c.floor_plan) take(readFloorPlan(c.floor_plan, { sizePlan: sizePlanOn(input.env ?? (typeof process !== "undefined" ? process.env : {})) }));
+    if (c.floor_plan) take(readFloorPlan(c.floor_plan, { sizePlan: sizePlanOn(input.env ?? (typeof process !== "undefined" ? process.env : {})), more: kindsMoreOn(input.env ?? (typeof process !== "undefined" ? process.env : {})) }));
     if (c.rent_max) parts.push({ item: "rent", strength: "first", text: `${c.rent_max}円`, why: "登録の家賃の上限", norm: { yenMax: c.rent_max, ...(c.rent_min ? { yenMin: c.rent_min } : {}) } });
     if (c.desired_area) { areaRaw = c.desired_area; const a = readArea(c.desired_area, input.env); plan = a.plan; phrases = a.phrases; listed = a.listed ?? []; parts.push(...a.parts); }
     if (c.preferences) take(readOther(c.preferences));
@@ -726,7 +796,7 @@ export function tiersOf(parts: ReadonlyArray<CondPart>, relax = false, opts?: { 
   // 第二の間取りと同じ節の帖（「1k5など」の 5）は、その間取りの広さの下限
   const secJo = joOf(parts.filter((p) => p.item === "floor_area" && p.strength === "second" && secPlanParts.some((sp) => sp.text === p.text)));
   // 広さだけの第二（「狭くても20㎡なら」）も段にする（広げて検索は広さの下限を変えない）
-  const secAreaOnly = secPlans.length ? null : (() => { const ps = parts.filter((p) => p.item === "floor_area" && p.strength === "second"); return ps.length ? { jo: joOf(ps), sqm: sqmOf(ps) } : null; })();
+  const secAreaOnly = secPlans.length ? null : (() => { const ps = parts.filter((p) => p.item === "floor_area" && p.strength === "second" && (p.norm?.jo != null || p.norm?.sqm != null)); /* 2026-12-09 作業員D: 数の無い広さ（広め）は段にしない */ return ps.length ? { jo: joOf(ps), sqm: sqmOf(ps) } : null; })();
   // ⑩ エリアの「〜も検討可」は第二（エリアの段）
   const secArea = pick("area", ["second"]).map((p) => p.text);
   const secRent = rentTiers && firstRent != null && rentTiers.second > firstRent ? rentTiers.second : null;

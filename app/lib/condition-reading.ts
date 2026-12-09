@@ -12,8 +12,9 @@ import { areaAskCue, placeTokens } from "./condition-restore";
 import { detectRentRaiseRequest } from "./rent-raise";
 import { parseEquipmentWants } from "./listing-equipment";
 import { walkMinutesInText } from "./walk-minutes-text";
+import { kindsMoreOn, readFloorPlan, readOther, readBuildingAgeText, readStationNearText } from "./condition-tiers";
 
-export type ConditionStatementKind = "エリア" | "家賃" | "間取り" | "入居時期" | "設備" | "NG" | "通勤" | "ペット" | "徒歩";
+export type ConditionStatementKind = "エリア" | "家賃" | "間取り" | "入居時期" | "設備" | "NG" | "通勤" | "ペット" | "徒歩" | "広さ" | "築年数" | "階";
 export type ConditionStatement = { kind: ConditionStatementKind; value: string | null; evidence: string };
 
 const nf = (s: unknown) => String(s ?? "").normalize("NFKC");
@@ -77,6 +78,24 @@ export function conditionRentNoManOn(env: SwEnv = typeof process !== "undefined"
   const g = (globalThis as { __switchStagedOn?: (n: string, e: SwEnv, d: { kind: "off" }) => boolean }).__switchStagedOn;
   return g ? g("CONDITION_RENT_NO_MAN", env, { kind: "off" }) : (env.CONDITION_RENT_NO_MAN ?? "").trim().toLowerCase() === "on";
 }
+// ── 広さ・築年数・階・駅近（2026-12-09 作業員D・CONDITION_KINDS_MORE 既定 off）────────────────────────
+//   読みは condition-tiers の1か所（readFloorPlan・readOther・readBuildingAgeText・readStationNearText）を呼ぶ。ここで正規表現を作らない（統括役 12/09）。
+//   竹内さんの決め 12/09: 築浅＝築10年以内・駅近＝徒歩10分以内（値に書く）・広めは数を決めつけない・新築は築浅の中の印。
+//   広さは数のある言い方に希望の言葉（以上・あれば・欲しい 等）がある時だけ（物件の説明の「洋室 3.5帖」を読まない）
+const SIZE_WISH_RE = /以上|超え|あれば|あると|欲し|ほし|くらい|ぐらい|程度|希望|がいい|が良|助か|嬉し|うれし/;
+export function moreKindsOf(sentence: string): Array<{ kind: ConditionStatementKind; value: string }> {
+  const s = nf(sentence);
+  const out: Array<{ kind: ConditionStatementKind; value: string }> = [];
+  const fa = readFloorPlan(s, { more: true }).parts.find((p) => p.item === "floor_area" && (p.norm?.jo == null && p.norm?.sqm == null ? true : SIZE_WISH_RE.test(p.text)));
+  if (fa) out.push({ kind: "広さ", value: fa.norm?.jo != null ? `${fa.norm.jo}帖以上` : fa.norm?.sqm != null ? `${fa.norm.sqm}㎡以上` : "広め" });
+  const ag = readBuildingAgeText(s, true)[0];
+  if (ag?.norm?.years != null) out.push({ kind: "築年数", value: /築浅|新築/.test(ag.text) && !/\d\s*年/.test(ag.text) ? `${ag.norm.newBuild ? "新築・" : ""}築浅（${ag.norm.years}年以内）` : `${ag.norm.years}年以内` });
+  const fl = readOther(s).parts.find((p) => p.item === "floor_level" && (p.norm?.floorMin != null || p.norm?.floorMax != null) && p.strength !== "ng");
+  if (fl) out.push({ kind: "階", value: fl.norm?.floorMin != null ? `${fl.norm.floorMin}階以上` : `${fl.norm!.floorMax}階以下` });
+  const nr = readStationNearText(s, true)[0];
+  if (nr && walkMinutesInText(s) === null) out.push({ kind: "徒歩", value: `近め（${nr.norm?.minutes}分以内）` });
+  return out;
+}
 export function rentStatementOf(s: string): string | null {
   const t = nf(s);
   const raise = detectRentRaiseRequest(t);
@@ -104,6 +123,7 @@ export function readConditionStatements(text: string | null | undefined): Condit
     if (!out.some((o) => o.kind === kind)) out.push({ kind, value, evidence: evidence.slice(0, 80) });
   };
   const cond = nf(turn.conditionText);
+  const more = kindsMoreOn();
   const area = areaAskCue(cond);
   if (area) push("エリア", placeTokens(cond).join("・") || null, area);
   const mi = moveInStatementOf(cond);
@@ -120,6 +140,7 @@ export function readConditionStatements(text: string | null | undefined): Condit
     const l = layoutStatementOf(s); if (l && !aboutThisRoom) push("間取り", l, s);
     const c = s.match(COMMUTE_RE); if (c && /通勤|通学|職場|会社|学校|まで/.test(s) && !aboutThisRoom) push("通勤", `${c[1]}・${c[2]}分`, s);
     const w = walkMinutesInText(s); if (w !== null && !aboutThisRoom) push("徒歩", `${w}分`, s);
+    if (more && !aboutThisRoom) for (const k of moreKindsOf(s)) push(k.kind, k.value, s);
     if (PET_RE.test(s) && !propertyQ) push("ペット", null, s);
     const ng = s.match(NG_RE); if (ng) push("NG", ng[0], s);
     if (!propertyQ && WISH_RE.test(s)) {
