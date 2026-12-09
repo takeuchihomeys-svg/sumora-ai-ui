@@ -48,7 +48,9 @@ export function outOfScopeAtOf(msgs: ReadonlyArray<GMsg>): string | null {
 // 2026-12-09 作業員L2: 竹内さんの申込の型「お気に召されましたらお申込しお部屋抑えさせて頂きます」を申込の誘いに（前は answer に落ちていた・数え方 v4）
 export function closeKindOf(text: string): string {
   const t = text.normalize("NFKC");
-  if (/お申込み?(?:頂|いただ|下さ|ください|され)|お申込みで(?:お部屋を?)?(?:抑|押さ)え|お申し?込み?し(?:て)?(?:お部屋)?(?:を)?(?:抑|押さ)え/.test(t)) return "invite_apply";
+  // 前の数え方（v3 まで）で並べる時だけ GUIDE_CLOSE_APPLY_OLD=on（「お申込しお部屋抑え」を拾わない）
+  const applyRe = (process.env.GUIDE_CLOSE_APPLY_OLD ?? "").trim().toLowerCase() === "on" ? /お申込み?(?:頂|いただ|下さ|ください|され)|お申込みで(?:お部屋を?)?(?:抑|押さ)え/ : /お申込み?(?:頂|いただ|下さ|ください|され)|お申込みで(?:お部屋を?)?(?:抑|押さ)え|お申し?込み?し(?:て)?(?:お部屋)?(?:を)?(?:抑|押さ)え/;
+  if (applyRe.test(t)) return "invite_apply";
   if (/ご内覧|内覧(?:頂|いただ|のご案内|させて)|ご案内させて頂/.test(t)) return "invite_viewing";
   if (/御見積書|お見積/.test(t) && /(?:作成|お送り)/.test(t)) return "invite_estimate";
   if (/ご都合(?:の)?(?:よろしい|良い)|何時頃|お日にち/.test(t)) return "ask_schedule";
