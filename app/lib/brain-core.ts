@@ -5542,6 +5542,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       if (Array.isArray(v)) (parsedAny as Record<string, unknown>)[k] = v.map((x) => (typeof x === "string" ? fixChineseGlyphs(x).text : x));
     }
     (await import("@/app/lib/brain-cond-object-source")).applyCondObjectSource(parsedAny as Record<string, unknown>, { text: unrepliedTurn.text, hasPropertyImage: unrepliedTurn.hasImage && !unrepliedTurn.nonPropertyImagesOnly, sentAny: sentProps.some((p) => !p.shared_only) }, markSink, conversationId); // 2026-12-09 作業員F（BRAIN_COND_OBJECT_SOURCE 既定 off）: 送った範囲・指し示し・持ち込みの番のブレインの condition_change_type を出口で1回消す（下流の7つの道が同じ答えを読む・brain-cond-object-source.ts）
+    (await import("@/app/lib/ack-head-addon-ask")).applyAckHeadAddOnAsks(parsedAny as Record<string, unknown>, unrepliedTurn.text, markSink, conversationId); // 2026-12-09 作業員F（q567・ACK_HEAD_ADDON_ASK 既定 off）: 了承の頭＋条件の言い足しの番で asks に無い言い足しを ask に足す（道は変えない）
     const parsed = parsedAny as {
       action?: string;
       reason?: string;

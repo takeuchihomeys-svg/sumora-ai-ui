@@ -287,6 +287,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY", defaultStage: { kind: "off" } }, // 2026-12-09 竹内さんの決め（作業員F）: 設備の問いの後回しは初めての持ち込みの番だけ・送った/確かめた部屋の設備は先に答えと確認・交渉の約束→ピックアップ（two-stage planPromiseSequence）
   { name: "PROPERTY_REF_ANCHOR_HINT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（q034・58ae93f3）: 探す話の中の「この部屋みたいに」の指し先を台帳の文に「比べの元」の1行で（▶ にはしない・current_property の取り違えの材料）
   { name: "BRAIN_COND_OBJECT_SOURCE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F: BRAIN_COND_OBJECT_GUARD の当たる番（送った範囲・指し示し・持ち込み）のブレインの condition_change_type を brain-core の出口で消す（条件の橋・条件ブレイン・two-stage・現在の物件の行まで同じ答え）
+  { name: "ACK_HEAD_ADDON_ASK", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（q567）: 了承の頭＋条件の言い足しの番で、ブレインの asks に無い言い足しの行を ask として足す（道は変えない・ack-head-addon-ask.ts）
   { name: "SENT_SCOPE_EQUIPMENT_AIX", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: 送った物件の中の設備の問い→材料の1行と check_pattern sent_equipment（AIX 物件について→設備について）
   { name: "CHECK_NAME_FILL", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: 物件確認した の物件名の先入れと記録（決定論）
   { name: "PROPERTY_AGE_FROM_YEAR", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: お客様が送った物件の資料の築年を「築年月」の形からも取る（決定論の読み取り）

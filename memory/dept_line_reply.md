@@ -9649,3 +9649,9 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 - 置き場の注意: brain-core の聞かれた事の分かれ道（check-question-brain-first の if）に触ると TS2563（too large for control flow analysis）になった（二分で確かめた）。brain-core には式・引数の足しだけ。
 - 物件を指すかは決まった計算: 画像・引用・URL・指し示し（この部屋・そちら・号室・名指し・4階の・1番上のやつ）・費用の語が無い、前72時間にこちらが送っていない（「どの物件も」等の全体の言い方は送った直後でも拾う）。
 - 試験の問題で拾う物: q065・q375・q490。外す物: q491（こちらの物件）・q539（1番上のやつ・費用）・Q059（4階の物件）。テスト 9（app/lib/__tests__/general-movein-question.test.ts）。
+
+### 2026-12-09 作業員F: 了承の頭＋条件の言い足しの番が依頼の台帳に載らない（ACK_HEAD_ADDON_ASK・既定 off・q567・統括役の頼み）
+- q567（YUMA）: 探す約束の後の「お願いします🙇‍♀️\n子供が3人いるので少し広めがいいです！」。ブレインの turn_contract.asks は前の番の「粉浜駅付近とかはないですか!?」（promise・property_send）の1つだけで、今の番の言い足しが ask_ledger に無かった。スタッフは「ご入居人数はお子様含め何名様でしょうか」（試験 c-cond-kinds-more-1209d）。
+- 落ちる訳（コード）: ①ask-ledger.ts の askLedgerFromMeta/buildAskLedger はブレインの asks を写すだけで、今の番の文を読む口が無い ②checkAskLedger の dropped は「asks のうち通に載らなかった物」だけを数え、今の番の行が asks に無い事は数えない ③isAckOnlyTurn は文全体で見るので、この番は了承だけにならない（了承の頭の後ろを別に見る所も無い）。なお material_clash の turn=ack は記録だけで道には効いていない。道 2段:pickup は two-stage の pickup_unless_ack（了承だけでない番＝約束の返信）から。
+- 直し app/lib/ack-head-addon-ask.ts: 先頭の了承だけの行＋条件の言葉（広め・築浅・駅近・子供…）と希望の言い方（がいい・希望・欲しい）のある行で、その行が asks のどの quote にも無い時だけ、reply・search_condition の ask を後ろに足す（印 ack_head_addon_ask）。道と組み立ては変えない。asks が空の番には足さない（aix-follows-contract の全部返信が当たって道が変わるため）。brain-core は applyCondObjectSource の次の1行だけ。
+- テスト: app/lib/__tests__/ack-head-addon-ask.test.ts（q567 の実物・11）。試験は明日の晩（今夜の⑧ c-tiers-age-size-1209n と重なるため）。同じ形の実送信の数えは 22時より後。
