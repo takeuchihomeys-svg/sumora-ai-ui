@@ -2765,8 +2765,7 @@ ${text}
         const turn: string[] = [];
         while (i >= 0 && msgs[i].sender === "customer") { turn.unshift(msgs[i].text ?? ""); i--; }
         const prevInvite = nudge.prevSecondInviteOf(msgs.filter((m) => m.sender !== "customer" && m.isAix && m.text !== (sentMessage ?? null)).map((m) => m.text).reverse());
-        const r = nudge.applyAimNudge({ node: ar?.node ?? null, branch: ar?.branch ?? null, customerTurnText: turn.join("
-"), body: text, prevInvite });
+        const r = nudge.applyAimNudge({ node: ar?.node ?? null, branch: ar?.branch ?? null, customerTurnText: turn.join("\n"), body: text, prevInvite });
         console.log(JSON.stringify({ tag: "aix-template-generate:aim-nudge", actionType, added: r.added, reason: r.reason, node: ar?.node ?? null }));
         if (r.added) text = r.text;
       }
