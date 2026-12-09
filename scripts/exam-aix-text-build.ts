@@ -6,6 +6,7 @@
 //   ここで個人の値の関所（piiValueSignal・書類・審査の事情・お客様の名前の一覧）を通し、ボタン×ピッカーを散らして約30問を選ぶ（scripts/lib/exam-aix-text.ts の DEFAULT_QUOTA）。
 //   置き場は試験の取り置きの根（<倉庫の根>/.claude/exam-cache/aix-text-exam/questions.json・.gitignore・伏せた会話が入るので倉庫に上げない）。
 // 実行: npx tsx --env-file=.env.local scripts/exam-aix-text-build.ts [--since=2026-08-01] [--reuse-raw] [--quota=property_send:aix=6,...]
+//   2通目だけ別の型で（12/09）: … --second-types=property_send,property_check_result --raw2=raw-second-sendcheck.json --qfile=<名前>.json --quota=property_send:second=15,property_check_result:second=15
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -36,7 +37,7 @@ function pickerOf(c: RawCase, type: string, kind: AixTextKind): string | null {
 }
 function toQuestion(c: RawCase, from: "first" | "second"): AixQuestion | null {
   let type: string, kind: AixTextKind;
-  if (from === "second") { type = c.action.startsWith("estimate") ? "estimate_sheet" : "property_recommendation"; kind = "second"; }
+  if (from === "second") { type = c.action.startsWith("estimate") ? "estimate_sheet" : c.action.startsWith("property_send") ? "property_send" : c.action.startsWith("property_check_result") ? "property_check_result" : "property_recommendation"; kind = "second"; }
   // 2026-12-03 作業員C: --keep-vision＝物件オススメ（1通目・画像を読む経路）も問題にする（最後の Claude の確かめ用・DeepSeek の試験には回せない）
   else if (c.id.startsWith("rec-vision") && !process.argv.includes("--keep-vision")) return null; // 画像を読む経路（DeepSeek は文字だけ）
   else if (c.route === "aix-template-generate") { type = c.action || "property_recommendation"; kind = "tpl"; }
@@ -61,12 +62,16 @@ function piiGate(q: AixQuestion, names: string[]): string | null {
 
 (async () => {
   mkdirSync(AIX_EXAM_DIR, { recursive: true });
-  const reuse = process.argv.includes("--reuse-raw") && existsSync(RAW1) && existsSync(RAW2);
-  if (!reuse) {
+  const reuse = process.argv.includes("--reuse-raw") && (arg("second-types") ? true : existsSync(RAW1)) && existsSync(RAW2);
+  // 2026-12-09 作業員L2（#796）: --second-types=<aix_type,…>＝2通目だけを、その型で作る（1通目の番は作らない・--qfile と --raw2 を別にして使う）
+  const SECOND_TYPES = arg("second-types");
+  if (SECOND_TYPES) {
+    if (!reuse) execSync(`npx tsx --env-file=.env.local scripts/audit-r11-aix-second-cases.ts --per=${arg("per", "20")} --since=${SINCE} --types=${SECOND_TYPES} --out="${RAW2}"`, { stdio: "inherit" });
+  } else if (!reuse) {
     execSync(`npx tsx --env-file=.env.local scripts/audit-r9s2-aix-cases.ts --fixed --per=12 --since=${SINCE} --out="${RAW1}"`, { stdio: "inherit" });
     execSync(`npx tsx --env-file=.env.local scripts/audit-r11-aix-second-cases.ts --per=8 --since=${SINCE} --out="${RAW2}"`, { stdio: "inherit" });
   }
-  const raw1 = (JSON.parse(readFileSync(RAW1, "utf8")) as { cases: RawCase[] }).cases;
+  const raw1 = SECOND_TYPES ? [] : (JSON.parse(readFileSync(RAW1, "utf8")) as { cases: RawCase[] }).cases;
   const raw2 = (JSON.parse(readFileSync(RAW2, "utf8")) as { cases: RawCase[] }).cases;
   const { loadKnownCustomerNames, loadKnownCallNames } = await import("../app/lib/pii-known-names");
   const names = [...new Set([...(await loadKnownCustomerNames()), ...(await loadKnownCallNames())])].map((s) => s.trim()).filter((s) => s.length >= 2 && s !== "YUMA" && !/^(?:お客様|様|さん)$/.test(s));

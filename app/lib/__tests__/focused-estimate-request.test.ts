@@ -1,6 +1,6 @@
 // 主のお部屋（こちらが送ったお部屋）への見積もりの依頼 → 見積書送る（自己完結ハーネス・本文は実物）
 // 実行: npx tsx app/lib/__tests__/focused-estimate-request.test.ts
-import { resolveFocusedEstimateRequest, FOCUSED_ESTIMATE_ASK_RE, VACANCY_ASK_RE } from "../focused-estimate-request";
+import { resolveFocusedEstimateRequest, FOCUSED_ESTIMATE_ASK_RE, VACANCY_ASK_RE, focusRoomForEstimateAsk, lastSingleSentRoom } from "../focused-estimate-request";
 
 let passed = 0, failed = 0; const failures: string[] = []; let current = "";
 function describe(name: string, fn: () => void) { current = name; fn(); }
@@ -102,6 +102,38 @@ describe("広げた依頼の形（wide=true だけ当たる・既定 off は今�
     eq(resolveFocusedEstimateRequest("初期費用はどうなりますか？", null, { wide: true }).reason, "no_focus"));
   it("on でも空きを聞いていればブレインに任せる", () =>
     eq(resolveFocusedEstimateRequest("まだ空いてますか？初期費用はどうなりますか", OURS, { wide: true }).reason, "also_vacancy"));
+});
+
+// 2026-12-09 作業員L2（9faff2ec 10/05 の形を言い換え）: 主のお部屋が無い時の「一番新しく送った1部屋」
+describe("focusRoomForEstimateAsk（主が無い時の一番新しく送った1部屋）", () => {
+  const room = (key: string, sent: string[], status = "candidate") => ({ key, name: key, sentByUs: true, status, events: sent.map((at) => ({ kind: "sent", at })) });
+  const OLD = Array.from({ length: 30 }, (_, i) => room(`古い${i}`, ["2026-09-18T09:49:00Z"]));
+  const NEW = room("新しい603", ["2026-10-05T07:42:15Z"]);
+  const base = [
+    { sender: "customer", created_at: "2026-10-05T07:30:00Z" },
+    { sender: "staff", created_at: "2026-10-05T07:42:15Z" }, // カード
+    { sender: "staff", created_at: "2026-10-05T07:42:40Z" }, // 手打ちの誘い
+    { sender: "customer", created_at: "2026-10-05T07:44:00Z" }, // 初期費用いくらですか？
+  ];
+  const st = (props: ReturnType<typeof room>[], focusKey: string | null = null) => ({ focusKey, properties: props });
+  it("9faff2ec の形: カード1件→誘い→2分後に問い → 送った1部屋", () => eq(focusRoomForEstimateAsk(st([...OLD, NEW]), base, { lastSend: true })?.key, "新しい603"));
+  it("スイッチ off なら今のまま null", () => eq(focusRoomForEstimateAsk(st([...OLD, NEW]), base, { lastSend: false }), null));
+  it("主のお部屋がある時は主のまま（スイッチ on でも変えない）", () => eq(focusRoomForEstimateAsk(st([...OLD, NEW], "古い3"), base, { lastSend: true })?.key, "古い3"));
+  it("決まりに通すと見積書送る", () => {
+    const f = focusRoomForEstimateAsk(st([...OLD, NEW]), base, { lastSend: true });
+    eq(resolveFocusedEstimateRequest("初期費用いくらですか？", f ? { name: f.name, sentByUs: f.sentByUs, ended: f.status === "ended" } : null).hit, true);
+  });
+  it("一番新しい束が2部屋（2分おき）なら決めない", () => eq(lastSingleSentRoom([...OLD, NEW, room("同じ束", ["2026-10-05T07:40:30Z"])], base), null));
+  it("同じ束の別の部屋が終わっていても決めない", () => eq(lastSingleSentRoom([NEW, room("終わった", ["2026-10-05T07:41:00Z"], "ended")], base), null));
+  it("送付の後・こちらの最後の発言の前にお客様の発言があれば決めない", () => eq(lastSingleSentRoom([...OLD, NEW], [
+    { sender: "staff", created_at: "2026-10-05T07:42:15Z" }, { sender: "customer", created_at: "2026-10-05T07:43:00Z" },
+    { sender: "staff", created_at: "2026-10-05T07:50:00Z" }, { sender: "customer", created_at: "2026-10-05T07:55:00Z" }]), null));
+  it("今の連投が送付より前に始まっていれば決めない", () => eq(lastSingleSentRoom([NEW], [
+    { sender: "customer", created_at: "2026-10-05T07:40:00Z" }, { sender: "customer", created_at: "2026-10-05T07:44:00Z" }]), null));
+  it("送付から24時間より後の問いは決めない", () => eq(lastSingleSentRoom([NEW], [
+    { sender: "staff", created_at: "2026-10-05T07:42:15Z" }, { sender: "customer", created_at: "2026-10-06T08:00:00Z" }]), null));
+  it("未返信の連投が無ければ決めない", () => eq(lastSingleSentRoom([NEW], base.slice(0, 3)), null));
+  it("送った部屋が無ければ null", () => eq(lastSingleSentRoom([], base), null));
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
