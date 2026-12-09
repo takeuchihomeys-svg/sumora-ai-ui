@@ -33,6 +33,9 @@ import { REAPPLY_MEMO_ID, reapplyMemoText, type ReturnPattern } from "@/app/lib/
 import { PARALLEL_MEMO_ID, PARALLEL_MEMO_ON, PARALLEL_MEMO_OFF } from "@/app/lib/parallel-second";
 import { ledgerMemoSyncEnabled, ledgerMemoItems, mergeLedgerMemo, isLedgerMemoItem } from "@/app/lib/ledger-memo";
 import { sentLedgerBindEnabled, itemsFromLedger, explainedItemsOf, type LedgerLike } from "@/app/lib/sent-ledger-bind";
+// 2026-12-10 竹内さんの決定（電話の後はスタッフが内容を入れる）: 電話の内容の行（callnote:）。材料に載せるのは STAFF_CHECK_NOTE_MATERIAL（既定 off）の時だけ
+import { CALL_NOTE_ID_PREFIX, isCallNoteId, callNotesFromMemo, composeCallNoteText, normalizeCallNoteInput, type CallNoteInput, type StaffCallNote } from "@/app/lib/staff-call-note";
+import { maskedCallNoteMaterial } from "@/app/lib/staff-call-note-server";
 
 /**
  * 2026-10-08 竹内さん「メモの読み取りは影で1週間」: DeepSeek が読んだ行（origin=llm）は保存と画面だけ・ブレインと返信には渡さない。
@@ -43,7 +46,7 @@ export function memoLlmNoteEnabled(env: Record<string, string | undefined> = pro
   return (env.CUSTOMER_MEMO_LLM_NOTE ?? "").trim().toLowerCase() !== "off";
 }
 function forNote(memo: StoredMemo): StoredMemo {
-  const m = withoutReapplyItem(memo);
+  const m = withoutCallNotes(withoutReapplyItem(memo));
   return memoLlmNoteEnabled() ? m : { ...m, items: m.items.filter((x) => x.origin === "staff") };
 }
 /** 申込から戻った理由の行（スタッフが選ぶ・REAPPLY_MEMO_ID）はメモの普通の行・注記に出さない（札と申込歴ありの材料で出す＝二重にしない） */
@@ -51,6 +54,11 @@ function forNote(memo: StoredMemo): StoredMemo {
 const STATE_MEMO_IDS: ReadonlySet<string> = new Set([REAPPLY_MEMO_ID, PARALLEL_MEMO_ID]);
 function withoutReapplyItem(memo: StoredMemo): StoredMemo {
   return memo.items.some((x) => STATE_MEMO_IDS.has(x.id)) ? { ...memo, items: memo.items.filter((x) => !STATE_MEMO_IDS.has(x.id)) } : memo;
+}
+
+/** 2026-12-10 電話の内容の行（callnote:）はメモの注記・DeepSeek の読み取りに出さない（材料は STAFF_CHECK_NOTE_MATERIAL の別の段で伏せて渡す） */
+function withoutCallNotes(memo: StoredMemo): StoredMemo {
+  return memo.items.some((x) => isCallNoteId(x.id)) ? { ...memo, items: memo.items.filter((x) => !isCallNoteId(x.id)) } : memo;
 }
 
 /** 申込の書類・個人の値の通（決め手の残りを読まない） */
@@ -208,7 +216,10 @@ export async function customerMemoNoteFor(conversationId: string, o: { scene?: s
   const moveNote = mode !== "off" ? buildMoveTableNote(b.prevBrain.state) : "";
   if (moveNote) console.log(JSON.stringify({ tag: "brain:mindset-move-table", conversationId, mode, state: b.prevBrain.state, chars: moveNote.length }));
   if (gapNote) console.log(JSON.stringify({ tag: "brain:decide-gap", conversationId, gaps: b.gaps.slice(0, 3).map((g) => `${g.point}:${g.solve}${g.conditional ? ":cond" : ""}`), brainGap: b.prevBrain.gap ? `${b.prevBrain.gap.point}:${b.prevBrain.gap.solve}` : null }));
-  return { note: [memoNote, moodNote, payNote, gapNote, mode === "on" ? moveNote : "", b.prevLead ?? ""].filter(Boolean).join("\n\n"), memoChars: memoNote.length, moodChars: moodNote.length + payNote.length, items: b.memo.items.filter((x) => !x.retiredAt).length, pay };
+  // 2026-12-10（電話の内容・STAFF_CHECK_NOTE_MATERIAL 既定 off）: スタッフが入れた電話の内容（伏せて・14日・3件）
+  const callNoteNote = maskedCallNoteMaterial(callNotesFromMemo(b.memo.items), { nowMs: now, names: [o.customerName] });
+  if (callNoteNote) console.log(JSON.stringify({ tag: "brain:staff-call-note", conversationId, chars: callNoteNote.length }));
+  return { note: [callNoteNote, memoNote, moodNote, payNote, gapNote, mode === "on" ? moveNote : "", b.prevLead ?? ""].filter(Boolean).join("\n\n"), memoChars: memoNote.length, moodChars: moodNote.length + payNote.length, items: b.memo.items.filter((x) => !x.retiredAt).length, pay };
 }
 
 /** 画面用（行・気持ちの見立て） */
@@ -267,6 +278,34 @@ export async function applyStaffMemoEdit(conversationId: string, edit: { op: "ad
   return { ok: await saveCustomerMemo(conversationId, next) };
 }
 export { toldRuleId };
+
+/**
+ * 2026-12-10 竹内さんの決定（電話の後はスタッフが内容を入れる）: 画面の「📞 電話の内容を入れる」の保存。
+ *   お客様のメモの1行（id=callnote:…・kind=call・locked）。入れた人＝端末の書き手（staff_devices.writer）・時刻＝sourceAt。
+ *   メモの注記と DeepSeek の読み取りには出さない（withoutCallNotes）。材料は STAFF_CHECK_NOTE_MATERIAL（既定 off）の時だけ
+ */
+export async function addStaffCallNote(conversationId: string, input: CallNoteInput, by: string | null): Promise<{ ok: boolean; error?: string; id?: string; at?: string }> {
+  const n = normalizeCallNoteInput(input);
+  if (!n) return { ok: false, error: "結果の文が空" };
+  const memo = await loadCustomerMemo(conversationId);
+  const nowIso = new Date().toISOString();
+  const text = composeCallNoteText(n);
+  // 同じ中身を10分の中で二重に保存しない（二度押し）
+  if (memo.items.some((x) => isCallNoteId(x.id) && !x.retiredAt && x.text === text && Date.now() - Date.parse(x.sourceAt ?? x.updatedAt) < 10 * 60_000)) return { ok: false, error: "同じ中身がある" };
+  const id = `${CALL_NOTE_ID_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const items = [...memo.items, {
+    id, kind: "call" as const, text, property: n.property, sourceAt: nowIso, sourceQuote: null,
+    sourceBy: "staff" as const, certainty: "sure" as const, expiresAt: null, origin: "staff" as const, locked: true, retiredAt: null, updatedAt: nowIso,
+    object: n.object, by,
+  }];
+  const ok = await saveCustomerMemo(conversationId, { ...memo, items });
+  return ok ? { ok, id, at: nowIso } : { ok, error: "保存できない" };
+}
+
+/** 電話の内容（F の札 check-tag の LedgerInput.callNotes に渡す形 { at, text, object?, propertyName? }・新しい順）。読めない時は空 */
+export async function loadStaffCallNotes(conversationId: string): Promise<StaffCallNote[]> {
+  try { return callNotesFromMemo((await loadCustomerMemo(conversationId)).items); } catch { return []; }
+}
 
 /**
  * 2026-10-21 竹内さんの決定（c2909936）: 申込から戻った理由をスタッフが選ぶ（理由不明の時・読み違いの時）。メモの1行（id=REAPPLY_MEMO_ID・手で付けた印＝locked）に置く。
@@ -384,7 +423,7 @@ export async function refreshCustomerMemoLlm(conversationId: string): Promise<{ 
     const { callDeepSeekRead } = await import("@/app/lib/vision-alt-provider");
     // 今のメモも線より後に作った行だけ見せる（線より前＝申込中の中身から作った行は渡さない）
     // 申込から戻った理由の行（スタッフが選ぶ・審査の結果）は DeepSeek に見せない（2026-10-21 確かめ役）
-    const memoForLlm = { ...memo, items: filterAfterCutoff(withoutReapplyItem(memo).items, (x) => x.sourceAt ?? x.updatedAt, cutoff) };
+    const memoForLlm = { ...memo, items: filterAfterCutoff(withoutCallNotes(withoutReapplyItem(memo)).items, (x) => x.sourceAt ?? x.updatedAt, cutoff) };
     const user = buildMemoLlmUser({ memo: memoForLlm, nowMs: now, msgs: sendMsgs });
     const read = await callDeepSeekRead(MEMO_LLM_SYSTEM, user, { maxTokens: 900, timeoutMs: 40_000 }, (t) => parseMemoLlmOutput(t));
     for (const a of read.attempts) {
@@ -427,7 +466,10 @@ export async function customerMemoReplyNoteFor(conversationId: string, o: { scen
   const gapNote = buildDecideGapNote({ gaps: gapsAfter, brainGap: b.prevBrain.gap, hesitation: null });
   // 今の状態で竹内さんが足している1行の率（返信の番の直前のブレインの状態＝今回の判断）。既定 on・MINDSET_REPLY_LINES=off で戻す
   const linesNote = buildMindsetReplyLinesNote(b.prevBrain.state, b.prevBrain.hesitation);
-  return [memoNote, style ? `【お客様の言葉づかい（AI の要約）】\n- ${style}` : "", moodNote, payNote, gapNote, linesNote].filter(Boolean).join("\n\n");
+  // 2026-12-10（電話の内容・STAFF_CHECK_NOTE_MATERIAL 既定 off）: DeepSeek に渡してよい線より後に入れた物だけ・伏せて
+  const callNoteNote = maskedCallNoteMaterial(callNotesFromMemo(b.memo.items), { nowMs: now, after: cutoff ? String(cutoff) : null });
+  if (callNoteNote) console.log(JSON.stringify({ tag: "writer:staff-call-note", conversationId, chars: callNoteNote.length }));
+  return [callNoteNote, memoNote, style ?`【お客様の言葉づかい（AI の要約）】\n- ${style}` : "", moodNote, payNote, gapNote, linesNote].filter(Boolean).join("\n\n");
 }
 
 /** AIX【申込へ】の文に添える一文（A の時だけ・B は null）。お金の用意の時期が分かっている会話だけ */

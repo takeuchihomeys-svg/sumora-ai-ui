@@ -79,6 +79,10 @@ export type MemoItem = {
   retiredAt?: string | null;
   retiredReason?: string | null;
   updatedAt: string;
+  /** 2026-12-10 電話の内容（id が callnote: の行・staff-call-note.ts）: 何を確かめたか */
+  object?: string | null;
+  /** 2026-12-10 電話の内容: 入れた人（端末の書き手 staff_devices.writer・分からなければ null） */
+  by?: string | null;
 };
 
 export type StoredMemo = {

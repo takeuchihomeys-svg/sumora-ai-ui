@@ -1738,6 +1738,21 @@ async function handleAction(request: NextRequest): Promise<Response> {
         console.log(JSON.stringify({ tag: "deepseek-cutoff:aix-history", action: body.action ?? null, conversationId: convId, before, after: (body.recent_messages as unknown[]).length }));
       }
     }
+    // 2026-12-10 竹内さんの決定（電話の後はスタッフが内容を入れる）・STAFF_CHECK_NOTE_MATERIAL（既定 off）: AIX【物件確認した】で補足が空の時、
+    //   24時間の中にスタッフが入れた電話の内容（一番新しい1件・伏せて）を補足（staff_note）に入れる。DeepSeek に渡してよい線より前の物は入れない
+    if (convId && body.action === "property_check_result" && !(typeof body.staff_note === "string" && body.staff_note.trim())) {
+      try {
+        const { maskedCallNoteStaffNote, staffCheckNoteMaterialOn } = await import("@/app/lib/staff-call-note-server");
+        if (!staffCheckNoteMaterialOn()) throw new Error("off");
+        const { loadStaffCallNotes } = await import("@/app/lib/customer-memo-server");
+        const nowMs = Date.now();
+        const dayAgo = new Date(nowMs - 86_400_000).toISOString();
+        const cut = reqCtx?.cutoff ? String(reqCtx.cutoff) : null;
+        const after = cut && Date.parse(cut) > Date.parse(dayAgo) ? cut : dayAgo;
+        const note = maskedCallNoteStaffNote(await loadStaffCallNotes(convId), { nowMs, after, names: [typeof body.customer_name === "string" ? body.customer_name : null] });
+        if (note) { body.staff_note = note; console.log(JSON.stringify({ tag: "aix:staff-call-note", conversationId: convId, chars: note.length })); }
+      } catch { /* 読めない時は今まで通り */ }
+    }
     const { action, account, customer_name, image_url, image_urls, condition_image_url, property_image_url, customer_conditions, extra_input, parsed_estimate, recent_messages, check_pattern, vacating_note, calendar_info, vacancy_status, has_estimate, move_out_date, keyword, property_name, property_names, property_vacancy_dates, property_count, all_properties_available, prop_statuses, include_estimate_text, show_viewing_invite, app_push_type, appeal_points, other_room_status, conversation_id: conversationId } = body;
     // 2026-09-18 竹内: 見積書送る【AIX】の「🎁 キャンペーン」欄（任意）。入れると2通目（カバーレター）に1文が入る
     const estimateCampaign = typeof body.estimate_campaign === "string" ? body.estimate_campaign : "";

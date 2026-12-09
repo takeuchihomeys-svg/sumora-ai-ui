@@ -243,6 +243,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "TIME_MAP_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（#808・統括役「全部前倒し」）: 予定表の1行（入居・申込の目安・内覧・約束・管理会社の次の営業日）をブレインの材料に（time-map-record-server・印 time_map＝字数・申込以降は出さない）
   { name: "TIME_MAP_VIEWING_ALIGN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2代目（統括役「全部前倒し」・C の予定表）: 今の状況とカレンダーの内覧の日が食い違う時、会話で後に言われた方の1つにする（決まらない時は2つとも「食い違い」の注）・TIME_MAP_LINE の1行の中だけ（time-map-align.ts）
   { name: "TIME_MAP_MGMT_CLOSED_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2代目（同）: 確認の約束・物件確認の番で、今日が管理会社の休みか営業時間外の時だけ事実の1行（次の営業日・竹内さんの決め KB 9fd703f4／5fe999f8）（time-map-align.ts）
+  { name: "STAFF_CHECK_NOTE_MATERIAL", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（竹内さんの決定 KB P1「電話の後はスタッフが内容を入れる」・統括役）: 画面で入れた電話の内容（customer_memos の callnote: の行）を、伏せてブレインの注記・返信の下書きの注記・AIX【物件確認した】の補足に載せる（staff-call-note-server.ts）
   { name: "PREF_MAP_ARBITER_PATHS", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（統括役の頼み）: 関所を通らず条件を書いていた format・p4・path_c の道を、こだわりの地図の関所（PREF_MAP_WRITE_ARBITER）に通す（pref-map-arbiter-paths.ts）
   { name: "CONDITION_FLOOR_MIN_STORE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さんの許可で列 floor_min・統括役の頼み）: こだわり・NG・その他 が変わった後に「〇階以上」の下限を property_customers.floor_min に書く（floor-min-store.ts・2階以上／1階以外→2・数の無い物とできればの節は書かない・消えても列は消さず floor_min_stale を1行）
   { name: "CONDITION_FLOOR_MIN_READ", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（同）: 物件出しの点数（parseEquipmentWants）で、文に階の希望が無い時だけ列 floor_min を「〇階以上」の希望として足す（書く方を先に上げて列を目で確かめてから）

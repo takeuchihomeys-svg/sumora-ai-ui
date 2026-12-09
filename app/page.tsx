@@ -20,6 +20,7 @@ import ConditionHistoryBand from "./components/ConditionHistoryBand";
 const CONDITION_HISTORY_UI = (process.env.NEXT_PUBLIC_CONDITION_HISTORY ?? "").toLowerCase() !== "off";
 import { splitDraftBubbles, draftBubblesEnabled } from "./lib/draft-bubbles";
 import CustomerMemoBar from "./components/CustomerMemoBar";
+import StaffCallNoteBox from "./components/StaffCallNoteBox";
 import StaffDeviceWriterBar from "./components/StaffDeviceWriterBar";
 import StaffReasonTap from "./components/StaffReasonTap"; // 2026-11-03 ⑦ スタッフの理由のワンタップ（NEXT_PUBLIC_STAFF_REASON_TAP=on の時だけ）
 import { shouldAskStaffReason, staffReasonTapOn } from "./lib/staff-reason"; // 2026-10-08 決定11 端末の印（管理者／スタッフ）
@@ -9693,6 +9694,11 @@ export default function Home() {
               >
                 {activeAixFlow ? `${AIX_ACTION_META[activeAixFlow]?.label} ×` : "AIX"}
               </button>
+              )}
+
+              {/* 2026-12-10 竹内さんの決定（KB P1「電話の後はスタッフが内容を入れる」）: いつも出す。確認の札（作業員F の check-tag）が入ったら autoOpenKey で最初から開く */}
+              {!activeAixFlow && selectedConversation.id && (
+                <StaffCallNoteBox conversationId={selectedConversation.id} authHeader={INTERNAL_AUTH_HEADER} />
               )}
 
               {/* ✅ 確認したショートカットボタン（AIXフロー中・確認誘導なし時は非表示） */}
