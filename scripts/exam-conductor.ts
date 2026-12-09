@@ -31,7 +31,7 @@ import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { jobSpecificWhy, noHeadBlockOn, finalClaudeDayHoldOn, finalClaudeDayHoldWhy, smokeStoppedByClaudeCap, smokeEnvOf } from "./lib/exam-queue-flow";
 import { finalClaudeDailyMax, jstDayStartIso } from "../app/lib/llm-test-mode";
-import { examCacheRoot } from "./lib/llm-cassette";
+import { examCacheRoot, layer1NoteOf } from "./lib/llm-cassette";
 import { nightOutNameOf, nightOutBodyOf, nightOutDirOf, saveNightOut, pruneNightOut } from "./lib/night-out"; // 2026-12-02 作業員L 2代目: 晩の段の出力を残す
 import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業員L 2代目
 import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveDue } from "./lib/exam-near-hook";
@@ -1596,7 +1596,7 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
     const s = summarize(existsSync(outFile) ? readFileSync(outFile, "utf8") : "");
     const tag = early ? ((early as { stop: string }).stop === "time" ? `（${(early as { why: string }).why}）` : "（早めの打ち切り）") : "";
     // 11/04 竹内さんの決定（使い回せる物は使い回す）: 録音（前の答え）と入力が main と同じだった回の数を結果に出す
-    const reuse = (() => { try { const c = readJson<{ byTag?: Record<string, { real?: number; replayed?: number }> }>(join(resultsDirOf(j.cwd), `${j.label}.cost.json`), {}); const d = readJson<{ items?: Record<string, { same?: boolean }> }>(join(resultsDirOf(j.cwd), `${j.label}.inputdiff.json`), {}); let real = 0, rep = 0; for (const v of Object.values(c.byTag ?? {})) { real += v?.real ?? 0; rep += v?.replayed ?? 0; } const it = Object.values(d.items ?? {}); return `・使い回し: LLM ${rep}/${real + rep}回は録音・入力が main と同じ回 ${it.filter((x) => x.same).length}/${it.length}${rp.stable?.length ? `・安定で1回 ${rp.stable.length}問` : ""}`; } catch { return ""; } })();
+    const reuse = (() => { try { const c = readJson<{ byTag?: Record<string, { real?: number; replayed?: number }>; total?: { layer1Same?: number } }>(join(resultsDirOf(j.cwd), `${j.label}.cost.json`), {}); const d = readJson<{ items?: Record<string, { same?: boolean }> }>(join(resultsDirOf(j.cwd), `${j.label}.inputdiff.json`), {}); let real = 0, rep = 0; for (const v of Object.values(c.byTag ?? {})) { real += v?.real ?? 0; rep += v?.replayed ?? 0; } const it = Object.values(d.items ?? {}); return `・使い回し: LLM ${rep}/${real + rep}回は録音・入力が main と同じ回 ${it.filter((x) => x.same).length}/${it.length}${rp.stable?.length ? `・安定で1回 ${rp.stable.length}問` : ""}${layer1NoteOf(c) /* 2026-12-09 作業員L2代目: 戦略の層の1つ目に固定した要求の数（EXAM_LAYER1_SAME_ANSWER・後で brain_full の揺れの割合を見る時に） */}`; } catch { return ""; } })();
     // 11/03 指揮役: 悪化を「確かな悪化」と「揺れの範囲の差」（揺れる問題・合格の差が main の割合で2回未満）に分けて書く
     // 2026-11-06 統括役（前を作る子が試験の費用の半分）: 前を夜の基準に固定した回（brain-exam が <label>.pin.json を書く）は、この回で外れた問題だけ今の main で前を作り直し、
     //   その問題は今の main の前と比べる（他は夜の基準のまま）。結果の行に「前は夜の基準（版 xxx）」と出す。止める: EXAM_BASELINE_PIN_CONFIRM=off（brain-exam が固定しない）
