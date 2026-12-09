@@ -19,7 +19,8 @@
 | | ③ #617 APPLY_ROUTE_NEXT_BY_TURN（12問×3） | なし | $1.08 |
 | | ④ #739 VIEWING_SCHEDULED_STATE_LINE＋MOVE_IN_LATER_STATE_LINE を1本に（3問×3） | なし（2つとも親なし） | $0.27 |
 | | ⑤ #1024 APPLY_READINESS_WIDE（26問×3）（統括役の決め 12/09: 12/10 に入れる） | なし | $2.34 |
-| | 計（予約済み `queue-night-1210-c.sh`・13:15Z に ②〜⑤ を積む） | | **≒ $6.3** |
+| | ⑥ 作業員L2 l2-aim-nudge-exam-1210（AIX_BRAIN_AIM_NUDGE off/on×3・2通目 最大60問＝物件オススメ 30問＋物件ピックアップした・物件確認した 最大30問・会話 YUMA4・係の cmd・22:30 JST より後・`--cap-usd=2`）（統括役の決め 12/09・上限を $1→$2）。ブレインの試験とぶつかる時は L2 の方を後ろにずらす | なし（一言は LLM の後の決まった処理） | $0〜1（上限 $2） |
+| | 計（②〜⑤ は予約済み `queue-night-1210-c.sh`・13:15Z。⑥ は作業員L2 が積む） | | **≒ $6.8〜8.3** |
 | **12/11** | ① SEARCH_RESULT_PREF_LINE（13問×2・台本は用意済み `queue-search-result-pref-line-1211.sh`） | `EXAM_PREF_MAP_SEED=columns` | $0.78 |
 | | ② PREF_MAP_MOVE_IN（11問×2） | 親 `PREF_MAP_BRAIN=on`（関所 SWITCH_PREREQ）・`EXAM_PREF_MAP_SEED=columns` | $0.66 |
 | | ③ PREF_MAP_AREA_UNREAD（11問×2） | 親 `PREF_MAP_BRAIN=on`・`EXAM_PREF_MAP_SEED=columns` | $0.66 |
@@ -148,6 +149,7 @@
 | VIEWING_LAPSED_BRANCH（#621） | 12/11。問題が足りなければ 12/12 | 試験の翌朝 | その翌朝 | 作業員C |
 | MOVE_IN_LINE | 12/11 | 12/12 朝 | 12/13 朝 | 作業員C |
 | COMPANY_FACT_PRORATED_MGMT | 12/11 | 12/12 朝（q160 の Claude は 12/12 晩で、上げを止めない） | 12/13 朝 | 作業員L2 |
+| PREF_MAP_ARBITER_PATHS（Webhook の条件の書き込みを関所に・再生で止める行 0） | なし（再生 12/09） | main に入ったら YUMA。12/10 朝に watch-pref-map-a で誤り0 なら pct:10 | 12/11 朝 | 作業員C |
 | TIME_MAP_RECORD（記録だけ・試験なし） | — | — | 統括役が入れた時に all | 作業員C |
 
 ## 作業員C の持ちかけ（竹内さんの決め 12/09・KB 00a691b7 P1「１つ見つかればそこの改善に徹底する」）
@@ -159,7 +161,7 @@
 | #808 の次の段: TIME_MAP_LINE（ブレインへの1行）と、期限前の約束を本番で作るか | 12/10 10:00〜。1行の純関数＋既定 off。約束を作るかは、TIME_MAP_RECORD の all 後の記録で数える | 12/12 | 12/13 朝 |
 | 内覧の日が2か所（状態の upcomingViewing・暦の内覧）から別々に届き、重なりをそろえていない | 12/10 14:00〜。日で突き合わせてそろえる純関数＋印 | 12/12（TIME_MAP_LINE と1本に） | 12/13 朝 |
 | 「今日は管理会社が休み」がブレインに届かない | 12/11 10:00〜。出所を追い、届く道を作る（既定 off） | 12/12 か 12/13 | 試験の翌朝 |
-| format・p4・path_c が関所を通っていない | 12/10 16:00〜。関所に通す（記録だけなら MARK_EXEMPT で試験なし） | 要るなら 12/13 | 試験の翌朝 |
+| format・p4・path_c が関所を通っていない | **12/09 に前倒しで済み**（統括役の頼み 10:11・8882ec603・PREF_MAP_ARBITER_PATHS 既定 off）。30日の 129行の再生で止める行 0 | 晩の試験なし（ブレインの試験の道に Webhook は無い＝再生と見張りで見る） | 下の「上げるまでの道」 |
 
 ## 統括役の決め（12/09）
 
