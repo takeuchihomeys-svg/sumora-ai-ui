@@ -229,6 +229,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "VIEWING_SCHEDULED_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739・統括役の頼み）: 内覧予定の駅に、内覧まで何日・待ち合わせの案内・今日の挨拶・案内の後のお客様の通の事実の1行（station-gap-lines・ブレインの入力が変わる＝試験の後に段で上げる）
   { name: "MOVE_IN_LATER_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739）: 入居の希望まで約110日の線の内の時、日数と線の内の事実の1行（線の外は FAR_MOVE_IN_FACT が既にある・station-gap-lines）
   { name: "EXAM_UNUSABLE_LOOP", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さん 12/09「試験もやり方悪ければ改善されていく土台つける」）: 判断に使えなかった試験の訳を節約の台帳 exam_savings（unusable:<訳>）へ・2晩続いた訳は仕事の台帳へ・朝の1行（audit-exam-unusable・記録だけ）
+  { name: "EXAM_QUALITY_METRICS", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さん 12/09「試験の質も上げていくように仕組み化する」）: 試験の質の物差し7つ（使えた割合・使えなかった額・1問の秒/1回の分・入力の比べ・揺れ・効きの見え・効く問題2未満の直し）を quality_daily exam:* に書き、朝の self-improve に1行・2晩続けば台帳に1行（scripts/audit-exam-quality.ts・記録だけ）
   { name: "TIME_MAP_RECORD", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（#808・統括役の頼み）: 時間の地図（入居・内覧・約束・営業日の予定の並び）を見張りの番 materials.brain.time_map に残すだけ（記録だけ・ブレインの材料に入らない・1行 TIME_MAP_LINE は次の段）
   { name: "PREF_MAP_ARBITER_PATHS", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（統括役の頼み）: 関所を通らず条件を書いていた format・p4・path_c の道を、こだわりの地図の関所（PREF_MAP_WRITE_ARBITER）に通す（pref-map-arbiter-paths.ts）
   { name: "APPLY_READINESS_LEVEL_MARK", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（台帳 #678）: ブレインの塊の記録 brain:blocks に申込の近さの段（applyLevel）を残し、連携の地図 read.apply_readiness を hot の番だけで割る（塊は hot の番だけ作る＝全部の番で割ると空が多く見えた・記録だけ）
