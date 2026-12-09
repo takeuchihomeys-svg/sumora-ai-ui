@@ -273,6 +273,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRIEF_READ_EXTRA", defaultStage: { kind: "off" } }, // #674 統括の指示書が読んでいなかった材料を読む
   { name: "TURN_READ", defaultStage: { kind: "off" } }, // #681 3段（off／log／on）のうち「on の段」だけをこの名前で上げる（入らない番は今の既定 log・env の =off は off）
   { name: "IMAGE_READ_ROOMS", defaultStage: { kind: "off" } }, // #427 画像の読み取りに部屋ごとの帖数（画像の読みは会話の入れ物の外のことが多い＝効くのは all か env だけ）
+  { name: "PROPERTY_REF_ANCHOR_HINT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（q034・58ae93f3）: 探す話の中の「この部屋みたいに」の指し先を台帳の文に「比べの元」の1行で（▶ にはしない・current_property の取り違えの材料）
   { name: "BRAIN_COND_OBJECT_SOURCE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F: BRAIN_COND_OBJECT_GUARD の当たる番（送った範囲・指し示し・持ち込み）のブレインの condition_change_type を brain-core の出口で消す（条件の橋・条件ブレイン・two-stage・現在の物件の行まで同じ答え）
   { name: "SENT_SCOPE_EQUIPMENT_AIX", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: 送った物件の中の設備の問い→材料の1行と check_pattern sent_equipment（AIX 物件について→設備について）
   { name: "CHECK_NAME_FILL", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: 物件確認した の物件名の先入れと記録（決定論）
