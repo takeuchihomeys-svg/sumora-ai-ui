@@ -2753,6 +2753,24 @@ ${text}
       const wg = ensureWishGapOpening(text, secondWishGap);
       if (wg.applied) { console.log(JSON.stringify({ tag: "aix-template-generate:wish-gap-opening", applied: wg.applied, kind: secondWishGap.kind })); text = wg.text; }
     }
+    // 2026-12-09 作業員L2（台帳 #796・竹内さんが AIX の提案 87e7dba6 を採用）: ブレインの狙い（地図の駅 → 逆算の この先）から、締めの行の前に内覧か申込への一言を1つだけ足す。
+    //   この会話で前に送った2通目に同じ誘いがあった時だけ（竹内さん本人の文で分かれ目はそこ・aix-aim-nudge.ts の上の注）。既定 off（AIX_BRAIN_AIM_NUDGE・段の表）
+    try {
+      const nudge = await import("@/app/lib/aix-aim-nudge");
+      if (nudge.aixBrainAimNudgeOn()) {
+        const ar = (brainMeta as { apply_route?: { node?: string | null; branch?: string | null } } | null)?.apply_route ?? null;
+        const msgs = (recentMessages ?? []) as Array<{ sender: string; text: string; isAix?: boolean; rawCreatedAt?: string }>;
+        let i = msgs.length - 1;
+        while (i >= 0 && msgs[i].sender !== "customer") i--;
+        const turn: string[] = [];
+        while (i >= 0 && msgs[i].sender === "customer") { turn.unshift(msgs[i].text ?? ""); i--; }
+        // 前の2通目の後の手打ちの誘い（30分以内・間にお客様の発言なし）も前の誘いに数える（12/09 読み直し）
+        const prevInvite = nudge.prevSecondInviteFromMessages(msgs.map((m) => ({ sender: m.sender, text: m.text, isAix: m.isAix, atMs: m.rawCreatedAt ? Date.parse(m.rawCreatedAt) : null })), { excludeText: sentMessage ?? null });
+        const r = nudge.applyAimNudge({ node: ar?.node ?? null, branch: ar?.branch ?? null, customerTurnText: turn.join("\n"), body: text, prevInvite });
+        console.log(JSON.stringify({ tag: "aix-template-generate:aim-nudge", actionType, added: r.added, reason: r.reason, node: ar?.node ?? null }));
+        if (r.added) text = r.text;
+      }
+    } catch (e) { console.warn("[aix-template-generate] aim-nudge failed:", e instanceof Error ? e.message : e); }
     // 2026-09-20 竹内「生成される文が長すぎる」: 長さを**記録する**（切らない）。
     //   出口で切ると文の途中で終わって壊れるので、ここでは測ってログに残すだけ。
     //   指示（buildLengthNote）が効いているかを後から scripts/audit-template-length.ts で追える。

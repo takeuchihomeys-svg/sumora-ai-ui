@@ -614,4 +614,7 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   {q: "判断に使えなかった試験の訳はどこで毎晩数えるか",gold: ["bb4c56f9"],from: "decision-1209"},
   {q: "試験の比べが off 同士になった回や基準の回が無い回を翌晩に積み直すには",gold: ["bb4c56f9"],from: "decision-1209"},
   {q: "試験のやり方の無駄が2晩続いた時は台帳に載るか",gold: ["bb4c56f9"],from: "decision-1209"},
+  {q: "AIX の2通目の締めに内覧か申込への一言を添えるのはどんな時か",gold: ["a14ec8a1"],from: "decision-1209"},
+  {q: "AIX の2通目に見積へ誘う一言を入れてよいか",gold: ["a14ec8a1"],from: "decision-1209"},
+  {q: "AIX_BRAIN_AIM_NUDGE は前の2通目の何を見るか",gold: ["a14ec8a1"],from: "decision-1209"},
 ];
