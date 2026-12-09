@@ -865,6 +865,10 @@ export const BRAIN_FIELD_ROUTE: Readonly<Record<string, "plan" | "other" | "none
   material_priority: "none", intake_timing: "none", overdue_promises: "none", overdue_now: "none", flow_marks: "none", route_backplan: "other",
   // 2026-12-10 作業員F: 確認の札（check-tag.ts）は記録だけ（digest.ck）
   check_tag: "none",
+  // 2026-12-10 作業員F（統括役の頼み）: 12/08〜12/09 に足した欄の登録漏れ（試験の名簿だけ・本番の書き手に渡る物は変わらない）。
+  //   検索の形（search-mode-brain）・こだわりの地図（pref-map-brain・物件の判断）・AIX の欠け（aix-missing-brain）は記録と別の口が読む。
+  //   言い直した項目は scope-add-repair（条件の保存の直し）が読む。書き手の「〜も含めて」は condition_change_type／scope から今どおり出る
+  search_mode_brain: "none", search_mode: "none", pref_map_brain: "none", pref_map: "none", aix_missing: "none", condition_change_items: "none",
 };
 const nz = (t: string) => t.normalize("NFKC").replace(/\s+/g, "");
 /** ブレインに値があるのに設計図の注記に出ない欄（AIX の主の番・注記が空の番は数えない） */
