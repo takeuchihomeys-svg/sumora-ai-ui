@@ -6644,6 +6644,8 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         appeal: appealTiming ? { kind: appealTiming.verdict.kind, level: appealTiming.verdict.level } : null,
         screeningBrainReply,
         sentReactionBrainReply,
+        // 2026-12-09 作業員F（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off）: 前に送った部屋・確かめた部屋がある（設備の問いを後回しにしない番の印）
+        roomsInPlay: sentProps.some((p) => !p.shared_only) || aixLogs.some((l) => l.aix_type === "property_check_result"),
         // 2026-11-13 作業員7b（ASK_PARTS_SPLIT・既定 off）: ブレインの依頼の部分が全部 今言えるか（持ち込みの網を下げる）
         askPartsAllNow: askPartsSplitOn() ? partsAllNow((normalizeBrainTurnContract((parsed as { turn_contract?: unknown }).turn_contract)?.asks ?? []) as Array<{ parts?: AskPart[] }>) : null,
         // 2026-11-05 作業員1（8959・q212）: 開いているピックアップの約束（台帳の最後の行は物件の送付と読む事がある＝ackRightAfterPromise が false になる）
