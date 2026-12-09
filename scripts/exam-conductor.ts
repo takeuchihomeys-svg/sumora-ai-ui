@@ -167,6 +167,7 @@ export type ExamJob = {
   /** 2026-11-15 作業員I: 本番のスイッチの組を env の下敷きに入れる（--prod-env） */ prodEnv?: boolean;
   /** --pick=rag の時 brain-exam --select=rag に任せる（④） */ selectRag?: boolean;
   /** 2026-11-20: brain-exam の --after-aix-draft（none／hint・AIX の後の返信の下書き・前と今の両方に付く） */ afterAixDraft?: "none" | "hint";
+  /** 2026-12-10 作業員C: brain-exam の --reply-hint-file（✨ の固定のヒント・問題id→文の json の絶対パス・前と今の両方に付く） */ replyHintFile?: string;
   /** 2026-11-21 作業員H（1晩1本）: 下書きまで回す問題（他はブレインまで）＝文の組の問題もブレインの答えを同じ回で使い回す */ draftIds?: string;
   /** brain-exam 以外の試験（"cmd"）。cmds はそれぞれ npx tsx --env-file=.env.local の後ろに付ける */ runner?: "brain-exam" | "cmd" | "tsc" | "tsc-remote"; cmds?: string[];
   /** 2026-11-04 指揮役: AI を呼ばない読むだけの依頼（cmd だけ・--read-only）。2つ目の流す役（--remote）が試験と同時に流す */ readOnly?: boolean;
@@ -462,6 +463,7 @@ async function addJob(): Promise<void> {
   // 2026-12-09 作業員L2（統括役の決め）: --probe=force＝probe の自動の飛ばしを越えて必ず probe する（違う値は積まない）
   if (arg("probe")) { if (arg("probe") !== "force") throw new Error(`--probe は force だけ（${arg("probe")}）`); (base as Record<string, unknown>).probe = "force"; }
   // 2026-11-20 作業員H（作業員M の頼み）: --after-aix-draft=<none|hint> を brain-exam に渡す（AIX の2通目の系統の前と今を比べる）。違う値は積まない
+  if (arg("reply-hint-file")) { if (!existsSync(arg("reply-hint-file"))) throw new Error(`--reply-hint-file が無い（${arg("reply-hint-file")}）`); (base as Record<string, unknown>).replyHintFile = arg("reply-hint-file"); } // 2026-12-10 作業員C
   { const ad = parseAfterAixDraft(arg("after-aix-draft")); if ("error" in ad) throw new Error(ad.error); if (ad.value) (base as Record<string, unknown>).afterAixDraft = ad.value; }
   // 2026-11-21 作業員H（1晩1本）: --draft-ids=<id,…> 下書きまで回す問題（--only の中・他はブレインまで）
   if (arg("draft-ids")) (base as Record<string, unknown>).draftIds = arg("draft-ids").split(",").map((x) => x.trim()).filter(Boolean).join(",");
@@ -1494,6 +1496,7 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
     if (ids.length) argv.push(`--only=${j.only}`, `--reps-file=${repsFile}`);
     if (j.selectRag) argv.push("--select=rag", ...(j.selectN ? [`--select-n=${j.selectN}`] : []));
     argv.push(...afterAixDraftArgv(j));
+    if (j.replyHintFile) argv.push(`--reply-hint-file=${j.replyHintFile}`); // 2026-12-10 作業員C（✨ の固定のヒント）
     // 2026-12-02 作業員L 2代目（統括役の決め (d) 案B）: 係の env の EXAM_JUDGE_LAZY_SAFE=on の時だけ、安全な lazy（前でも全部の回で外れた問題の、道が外れた回は判定を呼ばない）。既定 off
     if ((process.env.EXAM_JUDGE_LAZY_SAFE ?? "").trim().toLowerCase() === "on") argv.push("--judge=lazy-safe");
     if (j.draftIds) { const mine = new Set(String(j.only || "").split(",").filter(Boolean)); const ids = j.draftIds.split(",").filter((x) => !mine.size || mine.has(x)); if (ids.length) argv.push(`--draft-ids=${ids.join(",")}`); }

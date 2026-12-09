@@ -141,6 +141,10 @@ const flag = (k: string) => args.includes(`--${k}`);
 // 2026-11-06 弱い所 305（作業員7・統括役の決め ②）: AIX を送った後の返信の下書きの再生。none＝今（指定なし）／hint＝自動の下書き（afterAixDraftHint）。
 //   ブレインが AIX の番でも下書きを作り、竹内さんの送った AIX（staffText の【AIX】の通）を会話の後ろに足す（本番で AIX の後に作る時と同じ並び）
 const AFTER_AIX_DRAFT = ((args.find((a) => a.startsWith("--after-aix-draft="))?.split("=")[1] ?? "") as "" | "none" | "hint");
+// 2026-12-10 作業員C（作業員D の頼み・REPLY_HINT_RESPECT_SAID の試験）: ✨（返信ヒント付き）の下書きを試すため、問題ごとの replyHint を固定で渡す。
+//   --reply-hint-file=<json: { "<問題id>": "ヒントの文", "*": "全部の問題に" }>。無い問題は渡さない（今まで通り）
+const REPLY_HINTS: Record<string, string> = (() => { const f = arg("reply-hint-file"); if (!f) return {}; const j = JSON.parse(readFileSync(f, "utf8")) as Record<string, unknown>; return Object.fromEntries(Object.entries(j).filter(([, v]) => typeof v === "string" && v.trim()).map(([k, v]) => [k, String(v)])); })();
+const replyHintFor = (id: string): string => REPLY_HINTS[id] ?? REPLY_HINTS["*"] ?? "";
 // 2026-10-21 確かめる人: 「--report」（= なし）は読まれず、結果を並べるつもりが既定の会話 YUMA で試験を流していた → --report だけなら --label の結果を並べる（label も無ければ止める）
 const REPORT = arg("report") || (flag("report") ? arg("label") : "");
 if (flag("report") && !REPORT) throw new Error("--report は --report=<label>（または --label=<label> と一緒に）で使う（試験は流さない）");
@@ -2277,6 +2281,7 @@ async function main() {
             hasViewed: false, activeTaskTypes: [], hasStaffReplied: staffEngaged,
             recentMessages: [...p.context.slice(-25).map((m, k, arr) => ({ sender: m.s, text: texts[p.context.length - arr.length + k], createdAt: times[times.length - arr.length + k], isAix: !!m.aix })), ...afterAixRecent],
             ...(afterAixHint ? { replyHint: afterAixHint } : {}),
+            ...(replyHintFor(p.id) ? { replyHint: replyHintFor(p.id) } : {}), // 2026-12-10 作業員C: --reply-hint-file（✨ の固定のヒント）
             brainMetaDirect: { meta, customerName: "YUMA", conversationDirection: (meta.conversation_direction as Record<string, unknown> | undefined) ?? null, brainAnalyzedAt: new Date().toISOString() },
             shadowNoWrite: true, testSceneMaterials: "on", testExcludeReplyText: p.staffText ?? "", examWriterMarksKey: wmKey,
             // 2026-10-15 監査の残り #7: --auto-hint で本番の bg-async と同じ自動の手がかり（replyHint＋replyHintAuto）を渡す（REPLY_HINT_BRAIN=off で旧の上書き）
