@@ -7,8 +7,11 @@
 //   BRAIN_MATERIAL_MISS_NOTE=on で: ①今の状況だけ1回読み直す（7本・失敗した時だけ）②それでも読めない材料の名前をブレインの材料に1行で渡す。既定 off。
 //   読めなかった事のログ（brain:material-miss）は off でも出す（本番で何回起きているかを数えるため・動きは変えない）
 
-export function brainMaterialMissEnabled(): boolean {
-  return (process.env.BRAIN_MATERIAL_MISS_NOTE ?? "").trim().toLowerCase() === "on";
+import { stagedOnGlobal } from "./staged-global";
+
+// 2026-12-10 作業員F（統括役の頼み）: 段の表で読む（STAGED_SWITCHES・既定 off・env の =on は今どおり all）。竹内さんの決め f181f5c3（10/28）を段で上げられるように
+export function brainMaterialMissEnabled(env?: Record<string, string | undefined>): boolean {
+  return stagedOnGlobal("BRAIN_MATERIAL_MISS_NOTE", env);
 }
 
 /** 材料の鍵 → ブレインに見せる名前 */
