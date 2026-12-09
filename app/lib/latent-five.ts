@@ -14,6 +14,7 @@
 //   作業員21 の customer_mindset: anxiety.target→1の粗い種類・state/hesitation→5の種類の一部（2・3・4 は無い）
 //   作業員7 の turn_aims はこちら側の目的なので、お客様の5段には当たらない
 // 置き方: 事実の欄（道の前に置いてよい）。次の一手・押す・誘導の言葉は入れない。スイッチ LATENT_FIVE（既定 off＝どこからも読まない）。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）
 
 export const LATENT_FIVE_STAGES = ["object", "concern", "reason", "expect", "feeling"] as const;
 export type LatentFiveStage = typeof LATENT_FIVE_STAGES[number];
@@ -61,7 +62,7 @@ export type LatentFive = {
 };
 
 export function latentFiveOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.LATENT_FIVE ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("LATENT_FIVE", env);
 }
 
 export const LATENT_FIVE_FIELD = `"latent_five": {"object": {"property": "物件名か null", "part": "物件のどの部分・どの事（例: 初期費用・審査・内覧の日）", "matter": "その中の具体（例: カード払いが使えるか）", "src": "customer_words|earlier_words|our_send|record|guess"}, "concern": {"text": "具体的に何を気にしているか（30字以内）", "src": "同上"}, "reason": {"kind": "${WHY_KINDS.join("|")}", "ref": "${WHY_REFS.join("|")}（どの発言・送信・帳面・登録の条件か・無ければ null）", "quote": "根拠の言葉そのまま（20字以内・無ければ null）", "text": "なぜそう気にしているか（40字以内）", "guess": "出所の無い推し量りなら true"}, "expect": {"outcome": "${EXPECT_OUTCOMES.join("|")}", "next_if": "お客様が条件の形で言った先の流れ（例: 無ければ内覧はやめる・5万に近づけば申込）。無ければ null", "decided_by": "${EXPECT_DECIDERS.join("|")}（事実で決まる／スタッフの確認で決まる／お客様の側で決まる）", "text": "この依頼でどうなると想定しているか（30字以内）", "src": "同上"}, "feeling": {"kind": "${FEELING_KINDS.join("|")}", "strength": "strong|mid|weak（めっちゃ・！！！＝強／💦・すいません・ちょっと＝弱めの手がかり）", "toward": "${FEELING_TOWARDS.join("|")}（物件へ／こちらへ／掲載へ／自分の事情へ）", "src": "同上"}}`;

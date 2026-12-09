@@ -389,6 +389,7 @@ const maybeStripWb = (note: string, on: boolean): string => (on ? stripWritingBl
 import { composeSlotsAndClosing } from "@/app/lib/compose-value-slots";
 import { headNote } from "@/app/lib/compose-head";
 import { phraseCatalogNote, formSlotsNote } from "@/app/lib/compose-phrase-catalog";
+import { stagedOnGlobal } from "@/app/lib/staged-global"; // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）
 import { composePlanRowsV2On, buildPlanRowsV2, planRowsV2Note, planRowsV2Digest } from "@/app/lib/compose-plan-rows-v2";
 // 2026-11-13 作業員10（COMPOSE_BRIEF_ROLES・既定 off）: 統括の指示書の役目ごとの欄（briefForRole）を書き手への注記に
 import { briefRolesNote } from "@/app/lib/compose-brief-roles";
@@ -985,7 +986,7 @@ type PromptOverrides = {
  *   2回目以降の継続の約束は REPLY_DIRECTION_KEEP（近い竹内さんの番の過半数の時だけ）に任せる
  */
 function conditionKeepShapeLine(no: string, isFirstEverReply: boolean): string {
-  const firstOnly = (process.env.CONDITION_SHAPE_KEEP_FIRST_ONLY ?? "").trim().toLowerCase() === "on";
+  const firstOnly = stagedOnGlobal("CONDITION_SHAPE_KEEP_FIRST_ONLY", process.env); // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）
   if (!firstOnly || isFirstEverReply) return no === "④" ? "サポート継続宣言 — 「〇〇さんがご満足頂くお部屋が見つかるまで全力でサポートさせて頂きます😌！！」の方向で締める".replace(/^/, "④ ") : "「〇〇さんがご満足頂くお部屋が見つかるまで全力でサポートさせて頂きます😌！！」で締める".replace(/^/, "⑤ ");
   return `${no} 締め — 行動宣言（ピックアップしてお送りする約束）で締める。継続の約束（全力でサポート）は決まりで足さない（竹内さんは2回目以降の言い直しでは6割が入れない・入れる時は上の【🧭】・方向の文に従う）`;
 }
