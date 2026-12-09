@@ -233,7 +233,7 @@ import { resolveClosedAck } from "@/app/lib/closed-ack";
 // 2026-09-16 竹内（YUYA 事例）: 内覧当日の送り出しの後のお礼は返信しない（次は内覧後の挨拶）
 import { resolveViewingDayAck } from "@/app/lib/viewing-day";
 // 10巡目（10/08 竹内さん）: 御見積書の後の「更に安く」＝AIX【確認します→代表確認】／確定した内覧の当日は AIX【内覧挨拶→内覧前】／同じ日の同じ件の2通目は AIX を直接
-import { furtherDiscountDaihyo, FURTHER_DISCOUNT_SOURCE, negotiationPromisePending, NEGOTIATION_PROMISE_SOURCE } from "@/app/lib/further-discount";
+import { furtherDiscountDaihyo, discountThanksOnly, FURTHER_DISCOUNT_SOURCE, negotiationPromisePending, NEGOTIATION_PROMISE_SOURCE } from "@/app/lib/further-discount";
 import { viewingDayGreetingDue, VIEWING_DAY_GREETING_SOURCE } from "@/app/lib/viewing-day-greeting";
 import { staffTalkedToday, greetingOncePerDayEnabled } from "@/app/lib/daily-greeting";
 import { promiseKindsToday, pickupDirectionWithBrainAsk } from "@/app/lib/two-stage";
@@ -4008,6 +4008,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   propertySearchText += await (await import("@/app/lib/pref-map-use-server")).prefMustFitMaterial(supabase, propertyCustomerId, conversationId, brainLedger.facts.lastPropertiesSentAt, markSink, isPostApplyStatus(convStatus)); // 2026-12-09 作業員L2（pref_map ⑥・送れる候補のうち地図の必須を満たす数・SEARCH_RESULT_PREF_LINE 既定 off・印 search_result_pref_line）
   if (ragExamplesMark) materialMarks.rag_examples = ragExamplesMark; // 2026-12-01 作業員L（#888・BRAIN_RAG_EXAMPLES）: お手本を RAG の行に差し替えた番
   if (pickupFitNowLen > 0) materialMarks.pickup_fit_now = pickupFitNowLen; // 2026-11-27 作業員A（#821）
+  if (discountThanksOnly(unrepliedTurn.text)) materialMarks.further_discount_thanks = 1; // 2026-12-10 作業員C（FURTHER_DISCOUNT_THANKS_SKIP・off でも付く）
   if (procedureAnswer?.stale) materialMarks.procedure_material_stale = 1; // 2026-12-10 作業員C（PROCEDURE_MATERIAL_FRESH・off でも付く）
   if (ackPickupSearchNowRec) materialMarks.ack_pickup_search_now = 1; // 2026-12-01 作業員A（ACK_PICKUP_SEARCH_NOW）
   if (ackSoftNextText) materialMarks.ack_soft_next = ackSoftNextText.length; // 2026-11-27 作業員L（#815 ACK_SOFT_NEXT の印・候補の1行を渡した番だけ）
