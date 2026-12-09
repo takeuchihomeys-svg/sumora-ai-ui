@@ -31,7 +31,7 @@ const FAM_KEY: Record<string, PrefKey> = {
 };
 /** fitVerdictOf の表に無いが項目の合い方が分かる札（お客様が書いていない時の加点の札）。実物の行（12/08 の売上サポの行）で多かった物だけ */
 const EXTRA: Record<string, [PrefKey, FitVerdict]> = {
-  ZERO_ZERO: ["initial_cost", "ok"], ZERO_ZERO_INFERRED: ["initial_cost", "ok"], INITIAL_COST_WITHIN_LIMIT: ["initial_cost", "ok"], INITIAL_COST_UNKNOWN: ["initial_cost", "unread"],
+  ZERO_ZERO: ["initial_cost", "ok"], ZERO_ZERO_INFERRED: ["initial_cost", "ok"], ZERO_ZERO_SINGLE_ROOM: ["initial_cost", "ok"], INITIAL_COST_WITHIN_LIMIT: ["initial_cost", "ok"], INITIAL_COST_UNKNOWN: ["initial_cost", "unread"],
   WALK_NEAR_N: ["walk", "ok"],
 };
 /** 設備の札のうち、地図では別の項目の物（EQUIP_PET_* はペット・EQUIP_FLOOR2_* は階） */

@@ -9684,3 +9684,7 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 - check-tag.ts は staged-global で段階を読む（switch-stage は node:async_hooks を読み、action-ledger は画面の束にも入るので、import するとビルドが落ちた）。
 - 調べ: 手打ちの結果の番は見張り v11 が既に AIX の番として数えている（aix_by_text_staff_fact・30日 20番中 18 が一致）。分母は変えない。
 - テスト: app/lib/__tests__/check-tag.test.ts（実物 f9ec0b0d 10/22・11）。
+
+## 2026-12-10 作業員F: 条件の答えから行を作る（AUTO_CUSTOMER_FROM_ANSWER）・1K/1R の敷礼0の加点（ZERO_ZERO_SINGLE_ROOM）（どちらも既定 off）
+- 見出しの無い条件の答えが届き会話に property_customers の行が無い時、generate-draft-bg-async の入口で行を作る（customer-from-answer.ts・condition-answer-read.ts・90日で誤って作る0）。行が無いと条件の脳（runConditionBrain）も物件の採点も動かないので、返信・AIX の材料が届かない穴（材料が AI に届いていない）
+- 1K/1R だけの方の敷礼0を +14（zero-zero-single-room.ts）。詳しくは memory/dept_property_tool.md 12/10

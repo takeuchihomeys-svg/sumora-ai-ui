@@ -57,6 +57,7 @@ import { adUnder1Policy, adUnder1CodeFor, isAdUnder1Code, AD_UNDER1_LEGACY_CODE,
 import { moveInKindCode, MOVE_IN_KIND_LABELS } from "./move-in-want-score";
 import { prefMapJudgeAdjust, prefSoftBase, PREF_MAP_MUST_DROP } from "./pref-map-use";
 import type { PrefMap } from "./pref-map";
+import { zeroZeroCodeFor } from "./zero-zero-single-room";
 import { roomJoWantOf, roomJoFromText, judgeRoomJo, readRoomJoItems, maxJoOfKinds, type RoomJoWant } from "./room-jo";
 
 // ─── 型 ──────────────────────────────────────────────────────────────────────
@@ -648,6 +649,7 @@ export const REASON_JA: Record<string, string> = {
   // 2026-09-25 案B（竹内「お客さんの希望に合っていたら加点する重み付け・AD のように」「お客さん毎の条件で加点も変動」）
   //   書いた条件だけ重くする札（writtenWeightCodes）。_MUST＝必須・絶対（×1.3）／_SOFT＝できれば（×0.6）
   ZERO_ZERO_INFERRED: "敷礼0（送った物件から初期費用を抑えたい方と推した）",
+  ZERO_ZERO_SINGLE_ROOM: "敷礼0（1K・ワンルームの方は初期費用を抑えたい方が多い）",
   AGE_W5: "築5年以内（築浅の希望）", AGE_W10: "築10年以内（築浅の希望）", AGE_W15: "築15年以内（築浅の希望）", AGE_W_OLD: "築15年超（築浅の希望）",
   AGE_W5_MUST: "築5年以内（築浅が必須）", AGE_W10_MUST: "築10年以内（築浅が必須）", AGE_W15_MUST: "築15年以内（築浅が必須）",
   AGE_W5_SOFT: "築5年以内（できれば築浅）", AGE_W10_SOFT: "築10年以内（できれば築浅）", AGE_W15_SOFT: "築15年以内（できれば築浅）",
@@ -922,6 +924,8 @@ export const REASON_POINTS: Record<string, number> = {
   //   倍率（築年・徒歩・家賃の安さ）: 必須 ×1.3（_MUST）・できれば ×0.6（_SOFT）を丸めた値を札ごとに持つ（札の点は固定＝付け直せる）
   // 敷礼0: 書いた人 +20（ZERO_ZERO_MATCH）・送った物件から推した人 +14・書いていない人 +8（ZERO_ZERO）
   ZERO_ZERO_INFERRED: 14,
+  // 2026-12-10 作業員F（竹内さんの決め 12/10）: 1K・ワンルームだけの方（初期費用は書いていない）の敷礼0 +14（90日: 1K/1R の方の🌟は書かなくても敷礼0が 50.9%・書いた方 42.1%）
+  ZERO_ZERO_SINGLE_ROOM: 14,
   // 築年（自由文の「築浅・新築・築N年以内」を書いた人）: 5年以内 +12／10年以内 +8／15年以内 +3／15年超 −3（BUILDING_AGE_TEXT_* は 0点の○×の札に）
   AGE_W5: 12, AGE_W10: 8, AGE_W15: 3, AGE_W_OLD: -3,
   AGE_W5_MUST: 16, AGE_W10_MUST: 10, AGE_W15_MUST: 4,
@@ -2147,7 +2151,8 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
     add("INITIAL_COST_UNKNOWN", 0); missing.push("deposit_key_money");
   } else if (dep === 0 && key === 0) {
     // 2026-09-25 案B: 書いた人 +20／送った物件から推した人 +14（ZERO_ZERO_INFERRED・全部合うの数に入れない）／書いていない人 +8
-    const zz = !profile.wantsLowInitialCost ? "ZERO_ZERO" : profile.lowInitialCostSource === "history" ? "ZERO_ZERO_INFERRED" : "ZERO_ZERO_MATCH";
+    // 2026-12-10 作業員F（竹内さんの決め 12/10）: 1K・ワンルームだけの方は書いていなくても +14（ZERO_ZERO_SINGLE_ROOM・スイッチ ZERO_ZERO_SINGLE_ROOM 既定 off・zero-zero-single-room.ts）
+    const zz = zeroZeroCodeFor(profile);
     add(zz, reasonPoints(zz));
   } else if (profile.wantsLowInitialCost && profile.lowInitialCostSoft) {
     // 2026-10-01 「初期費用は安いと嬉しい」（できれば）は減点だけ・保留にしない（detectLowInitialCostSoft）
@@ -2488,7 +2493,7 @@ function isNewPositive(c: string): boolean {
     || PROPOSAL_POSITIVE_CODES.has(c) || c === "FLOOR_PLAN_FEWER_ROOM_WIDE"
     || /^(?:RENT_WIDE|FLOOR_PLAN_WIDE|BUILDING_AGE_WIDE|AREA_STATION_WIDE|AREA_STATION_2STOPS|AREA_WARD_WIDE)$/.test(c)
     // 案B（書いた条件の重み・全部合う）
-    || /^(?:ZERO_ZERO_INFERRED|AGE_W5|AGE_W10|AGE_W15|AGE_COL_W5|AGE_COL_W10|WALK_NEAR_W5|WALK_NEAR_W7|WALK_TEXT_OK|RENT_CHEAP_W80|RENT_CHEAP_W90|RENT_CHEAP_W95)(?:_MUST|_SOFT)?$|^FIT_(?:ALL|ALL_HALF|ONE_MISS|ONE_MISS_HALF)$/.test(c);
+    || /^(?:ZERO_ZERO_INFERRED|ZERO_ZERO_SINGLE_ROOM|AGE_W5|AGE_W10|AGE_W15|AGE_COL_W5|AGE_COL_W10|WALK_NEAR_W5|WALK_NEAR_W7|WALK_TEXT_OK|RENT_CHEAP_W80|RENT_CHEAP_W90|RENT_CHEAP_W95)(?:_MUST|_SOFT)?$|^FIT_(?:ALL|ALL_HALF|ONE_MISS|ONE_MISS_HALF)$/.test(c);
 }
 /** 2026-09-25 に足した情報の札（減点するが保留にしない物・理由の日本語で保留の後に出す） */
 function isNewInfo(c: string): boolean {
