@@ -32,7 +32,7 @@ import { AIX_PICKERS } from "./aix-pickers";
 import { isTestOnlyConversation } from "./test-conversations";
 import { testPiiRefusal } from "./test-pii-guard";
 import { altPiiSignal, altPiiGateEnabled, altPiiSignalReapply, altPiiSignalReapplyValues, altReapplyGateEnabled, maskAltBody, maskInsteadEnabled } from "./alt-pii-gate";
-import { screeningSensitiveSignal, screeningPiiClaudeEnabled } from "./screening-sensitive";
+import { screeningSensitiveSignal, screeningPiiClaudeEnabled, screeningSensitiveLocate } from "./screening-sensitive";
 import { stripScreeningStaticTexts } from "./screening-static-texts"; // 2026-11-26 作業員L: 決まりの文は system と同じく網にかけない
 import { altUsageUsd } from "./llm-price";
 import { shadowDsMaskBody } from "./brain-shadow-pii"; // 2026-12-06 作業員A（影の比べを DeepSeek で・BRAIN_SHADOW_PROVIDER 既定 off）
@@ -670,6 +670,18 @@ export function flattenContent(content: string | AnthropicBlock[] | undefined): 
     if (typeof b.text === "string") parts.push(b.text);
   }
   return parts.join("\n");
+}
+
+/**
+ * 2026-12-09 作業員D（統括役の頼み）: 審査の事情の網に当たった時のログ用。どの通（何番目・role）・塊（見出し）・語かだけを返す（記録だけ・答えは変えない）。
+ *   網と同じく各通を stripScreeningStaticTexts してから見る。失敗してもログを止めない
+ */
+export function screeningLocateForLog(messages: ReadonlyArray<{ role?: string; content?: string | AnthropicBlock[] }> | undefined): ReturnType<typeof screeningSensitiveLocate> {
+  try {
+    return screeningSensitiveLocate((messages ?? []).map((m) => ({ role: m.role ?? null, text: stripScreeningStaticTexts(flattenContent(m.content) ?? "") })));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1528,7 +1540,8 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
     if (piiGate && !piiPassToOpenAI(`本文に個人の値（${piiGate}）`)) {
       recordAltUsage({ model: targetConfigFor(cfg, routeName).model, action: routeName, conversationId: convForGate, usage: {}, status: 0, errorType: "alt_skipped_pii",
         durationMs: 0, stream: !!body.stream, sysHead, sysKeyFull, maxTokens: typeof body.max_tokens === "number" ? body.max_tokens : null });
-      console.warn("[llm-alt] 本文に個人の値 → DeepSeek に出さない", JSON.stringify({ route: routeName, signal: piiGate, conversationId: convForGate }));
+      console.warn("[llm-alt] 本文に個人の値 → DeepSeek に出さない", JSON.stringify({ route: routeName, signal: piiGate, conversationId: convForGate,
+        ...(piiGate === "審査の事情" ? { at: screeningLocateForLog(body.messages) } : {}) }));
       if (routeName && NO_CLAUDE_FALLBACK_ACTIONS.has(routeName)) throw new Error(`${routeName}: 本文に個人の値（${piiGate}）があるので DeepSeek に送らない（Claude には倒さない）`);
       return toClaude(`本文に個人の値（${piiGate}）`);
     }
@@ -1557,7 +1570,8 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
         console.log(JSON.stringify({ tag: "llm-test:intake-screening", route: routeName, to: "openai", model, category: sens.category, conversationId: convForGate }));
       } else if (sens) {
         if (cfg.testMode && routeName === INTAKE_OPENAI_ACTION) console.log(JSON.stringify({ tag: "llm-test:intake-screening", route: routeName, to: "blocked", category: sens.category, conversationId: convForGate }));
-        console.warn("[llm-alt] 本文に審査の事情 → 別クラウドに出さない", JSON.stringify({ route: routeName, to: toOpenAINow ? "openai" : cfg.provider, category: sens.category, conversationId: convForGate }));
+        // 2026-12-09 作業員D: どの通・塊・語で当たったか（記録だけ・答えは変えない）。語と見出しは決まった物だけ
+        console.warn("[llm-alt] 本文に審査の事情 → 別クラウドに出さない", JSON.stringify({ route: routeName, to: toOpenAINow ? "openai" : cfg.provider, category: sens.category, conversationId: convForGate, at: screeningLocateForLog(body.messages) }));
         return toClaude(`本文に審査の事情（${sens.category}）`);
       }
     }
@@ -1567,7 +1581,7 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
     if (routeName?.startsWith("learn_") && screeningPiiClaudeEnabled() && !(budgetTarget && piiToOpenAI)) {
       const sens = screeningSensitiveSignal(stripScreeningStaticTexts((body.messages ?? []).map((m) => flattenContent(m.content) ?? "").join("\n")));
       if (sens) {
-        console.warn("[llm-alt] 学びの本文に審査の事情 → Claude のまま", JSON.stringify({ route: routeName, category: sens.category }));
+        console.warn("[llm-alt] 学びの本文に審査の事情 → Claude のまま", JSON.stringify({ route: routeName, category: sens.category, at: screeningLocateForLog(body.messages) }));
         return toClaude(`学びの本文に審査の事情（${sens.category}）`);
       }
     }

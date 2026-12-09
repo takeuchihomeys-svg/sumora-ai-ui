@@ -7,6 +7,13 @@ import { maskScreeningSensitive } from "../../app/lib/screening-sensitive";
 /** 伏せて回す問題（答えに審査の事情が関わらないと読んで確かめた物だけ） */
 export const SCREENING_MASK_PROBLEMS: ReadonlyMap<string, string> = new Map([
   ["q005", "出し切りの番（新着の退去予定2件を送った後の見送り）。お客様の職業の話は答えに関わらない"],
+  // 2026-12-09 作業員D（統括役の頼み・deepseek-all でブレインが null の8問の仕分け）: 当たりは条件の行・スタッフの通の「借入・滞納」「シングルマザー」だけ。
+  //   伏せた後の文を問題ごとに目で読み、答え（accept・asks）に関わらない事を確かめた。q116 は問いそのものが審査の不安なので伏せずに外す（gate-excluded）
+  ["q072", "内覧の日の都合（〇日以降）と埋まる見込みの問い。条件の行の借入・滞納の話は答えに関わらない"],
+  ["q097", "内覧の日の変更（AIX 待ち合わせ）。条件の行の借入・滞納の話は答えに関わらない"],
+  ["q113", "待ち合わせの後の了承＝閉じる。条件の行の借入・滞納の話は答えに関わらない"],
+  ["q137", "連投の依頼（物件の画像・洗濯置き場）を確認の約束で。家族の形の語は答えに関わらない（子どもの人数は残る）"],
+  ["q150", "子どもの入居の可否を管理会社に確かめる AIX。家族の形の語だけ伏せ、子どもの人数は残るので答えは変わらない"],
 ]);
 export const screeningMaskOn = (env: Record<string, string | undefined> = process.env) => (env.EXAM_SCREENING_MASK ?? "").trim().toLowerCase() !== "off";
 
