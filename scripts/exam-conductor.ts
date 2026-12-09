@@ -81,7 +81,7 @@ import { planExam, kindSuggest, readExamResult, splitCmdArgs, needsBaseIds, spec
 import { fillProblemsFromShared, sharedProblemsEnabled } from "./lib/exam-problems-store";
 import { bisectPlan } from "./lib/exam-bisect";
 import { checkEnvNames, formatUnread, missingPrereqs, prereqBlockLine, PREREQ_PASS_FLAG, sameAsDefault } from "./lib/exam-env-check";
-import { acquireAddLock, baseLabelOf, findDuplicateJob, duplicateJobLine, isQueuedJobFile, type QueuedJobLite } from "./lib/exam-dup-guard";
+import { acquireAddLock, baseLabelOf as dupBaseLabelOf, findDuplicateJob, duplicateJobLine, isQueuedJobFile, type QueuedJobLite } from "./lib/exam-dup-guard";
 import { syncExamWorktree } from "./lib/exam-worktree-sync";
 import * as rl from "./lib/runner-lock"; // 2026-12-08 作業員C: 係の鍵（起動時刻・鼓動・レーン）
 import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, preflightGateMode } from "./lib/exam-preflight-reach";
@@ -423,8 +423,8 @@ async function addJob(): Promise<void> {
   // 2026-12-09 作業員C（統括役の頼み・12/09 03:02Z に on3d が2つの予約から同時に積まれ2組できた）: 同じラベルの元を今ほかの --add が積んでいれば断る
   //   （scripts/lib/exam-dup-guard.ts・印は exam-queue/adding/・プロセスの終わりに消す）。書く直前にも順番待ち・流れている依頼と突き合わせる（下の dupGuardBeforeWrite）
   if (!flag("dup-ok")) {
-    const release = acquireAddLock(ROOT, baseLabelOf(label));
-    if (!release) throw new Error(`積まない（二重）: 同じラベルの元「${baseLabelOf(label)}」を今ほかの --add が積んでいる（exam-queue/adding/ の印・20分で古いとみなす）。わざとなら --dup-ok`);
+    const release = acquireAddLock(ROOT, dupBaseLabelOf(label));
+    if (!release) throw new Error(`積まない（二重）: 同じラベルの元「${dupBaseLabelOf(label)}」を今ほかの --add が積んでいる（exam-queue/adding/ の印・20分で古いとみなす）。わざとなら --dup-ok`);
     process.on("exit", release);
   }
   // 2026-11-21 作業員H（統括役）: env の名前の突き合わせ（コードが読まない名前なら積まない・scripts/lib/exam-env-check.ts）。

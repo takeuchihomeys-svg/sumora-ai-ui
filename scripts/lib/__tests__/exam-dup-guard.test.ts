@@ -77,7 +77,7 @@ console.log("■ 同じ時の --add の印");
 console.log("■ 配線");
 {
   const src = readFileSync(join(__dirname, "../../exam-conductor.ts"), "utf8");
-  t("--add の初めで印を取る", /acquireAddLock\(ROOT, baseLabelOf\(label\)\)/.test(src));
+  t("--add の初めで印を取る", /acquireAddLock\(ROOT, dupBaseLabelOf\(label\)\)/.test(src));
   t("書く直前に突き合わせる（分ける時も1本の時も）", /dupGuardBeforeWrite\(job\);\s*\n\s*if \(parts\.length > 1\)/.test(src));
 }
 
