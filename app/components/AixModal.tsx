@@ -12,6 +12,7 @@ import { customerViewingDateSpec, resolveViewingInvitePrefill, specExtraYmds, no
 import SentPropertyPicker from "./SentPropertyPicker";
 import SentEquipmentRows from "./SentEquipmentRows";
 import { equipmentFromQuestion, sentEquipmentFollowups, sentEquipmentInputError, sentEquipmentPickerChoices, type SentEquipmentAnswer } from "../lib/aix-sent-equipment";
+import { ABOUT_MAIN_CHOICES, ABOUT_OTHER_CHOICES, ABOUT_PATTERNS, ABOUT_VIA_PATTERNS, ABOUT_MOVE_IN_STATUSES, aboutLabelOf, aboutMoveInInputError, type AboutMoveInStatus, type PropertyAboutFacts } from "../lib/aix-check-about";
 import AixPropertyChoicePicker from "./AixPropertyChoicePicker";
 import { aixPropertyChoiceOn, type AixPropertyChoice } from "../lib/aix-property-choices";
 import { buildEstimateHref } from "../lib/estimate-handoff";
@@ -130,7 +131,7 @@ interface AixModalProps {
   initialInputText?: string;
   autoConvMatch?: boolean;
   // 2026-09-17 竹内（a🤫 事例）: interior_photo（室内写真を確認した）もブレインから初期値で渡る
-  initialCheckPattern?: "available" | "interior_photo" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_availability" | "nearby_parking" | "owner_other" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "room_vacancies" | "sent_equipment";
+  initialCheckPattern?: "available" | "interior_photo" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_availability" | "nearby_parking" | "owner_other" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "room_vacancies" | "sent_equipment" | "about_move_in";
   /** 2026-10-21 竹内さん C9: AIX【審査について】で選んだ審査内容（mgmt_screening の時だけ） */
   initialScreeningTopic?: ScreeningTopic;
   templateId?: string; // テンプレートモーダル経由で開いた場合のtemplate_id（学習ループ紐付け用）
@@ -764,13 +765,15 @@ export default function AixModal({
   const [topPhrases, setTopPhrases] = useState<{ phrase: string; usage_count: number }[]>([]);
   const [floorPlanTouched, setFloorPlanTouched] = useState(false);
   // 物件確認した専用（vacate_date / mgmt_move_in / mgmt_initial_cost は「管理会社に確認した」ピッカー経由の専用パターン）
-  const [checkPattern, setCheckPattern] = useState<"available" | "alternative" | "unavailable" | "exclusive" | "move_in_date" | "interior_photo" | "other_room_check" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_availability" | "nearby_parking" | "owner_other" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "room_vacancies" | "sent_equipment" | null>(initialCheckPattern ?? null);
+  const [checkPattern, setCheckPattern] = useState<"available" | "alternative" | "unavailable" | "exclusive" | "move_in_date" | "interior_photo" | "other_room_check" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_availability" | "nearby_parking" | "owner_other" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "room_vacancies" | "sent_equipment" | "about_move_in" | null>(initialCheckPattern ?? null);
   // 管理会社確認パターンかどうか（テキスト入力のみで生成できる簡易フロー）
   const isMgmtCheck = checkPattern === "vacate_date" || checkPattern === "mgmt_move_in" || checkPattern === "mgmt_initial_cost" || checkPattern === "mgmt_proxy" || checkPattern === "mgmt_two_person" || checkPattern === "mgmt_occupant" || checkPattern === "mgmt_room_hold" || checkPattern === "mgmt_floor_color" || checkPattern === "mgmt_lifeline" || checkPattern === "mgmt_guarantor" || checkPattern === "mgmt_company" || checkPattern === "mgmt_parking" || checkPattern === "mgmt_pet" || checkPattern === "mgmt_equipment" || checkPattern === "mgmt_availability" || checkPattern === "nearby_parking" || checkPattern === "owner_other"
     // 2026-10-20 竹内さんの新しいピッカー（審査について・申込状況について・契約の条件・家賃の交渉・物件について→募集号室について）
     || checkPattern === "mgmt_screening" || checkPattern === "mgmt_application_status" || checkPattern === "mgmt_contract_terms" || checkPattern === "mgmt_rent_negotiation" || checkPattern === "mgmt_surroundings" || checkPattern === "room_vacancies"
     // 2026-12-08 作業員L2: 物件について→設備について（送った物件ごとの あり／なし／資料に無い）
-    || checkPattern === "sent_equipment";
+    || checkPattern === "sent_equipment"
+    // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件について→入居日について
+    || checkPattern === "about_move_in";
   // 2026-10-20 新しいピッカーの入力（事実はスタッフの選択・入力のまま）
   const [appStatusHas, setAppStatusHas] = useState<"あり" | "なし" | null>(null);
   const [appStatusAhead, setAppStatusAhead] = useState<number>(1);
@@ -789,6 +792,24 @@ export default function AixModal({
   const [equipmentName, setEquipmentName] = useState("");
   const [equipmentAnswers, setEquipmentAnswers] = useState<Record<string, { name: string; answer: SentEquipmentAnswer }>>({});
   const equipmentItemList = useMemo(() => Object.values(equipmentAnswers), [equipmentAnswers]);
+  // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件について の選び肢を広げる（入居日について・初期費用について・退去予定日について・その他物件の事）。
+  //   どこから開いたか（about＝物件について／mgmt＝管理会社に確認した）。about の時は文に「管理会社」と言わない（サーバーの check_via=about）
+  const [checkVia, setCheckVia] = useState<"mgmt" | "about">(initialCheckPattern === "room_vacancies" || initialCheckPattern === "sent_equipment" || initialCheckPattern === "about_move_in" ? "about" : "mgmt");
+  const [aboutOtherOpen, setAboutOtherOpen] = useState(false);
+  // 物件について の外の選び肢に移ったら mgmt に戻す（同じ check_pattern を管理会社に確認した から開いた時は mgmt のまま）
+  useEffect(() => {
+    if (checkPattern === "room_vacancies" || checkPattern === "sent_equipment" || checkPattern === "about_move_in") setCheckVia("about");
+    else if (!checkPattern || !ABOUT_PATTERNS.has(checkPattern)) setCheckVia("mgmt");
+  }, [checkPattern]);
+  // 入居日について の入力（現況・退去予定日・入居可能時期。物件名・号室は欄で）
+  const [aboutPropName, setAboutPropName] = useState("");
+  const [aboutRoomNo, setAboutRoomNo] = useState("");
+  const [aboutStatus, setAboutStatus] = useState<AboutMoveInStatus | null>(null);
+  const [aboutVacateDate, setAboutVacateDate] = useState("");
+  const [aboutTiming, setAboutTiming] = useState("");
+  const aboutMoveInInput = useMemo(() => ({ propertyName: aboutPropName, roomNo: aboutRoomNo, status: aboutStatus, vacateDate: aboutVacateDate, moveInTiming: aboutTiming, guidance: null }), [aboutPropName, aboutRoomNo, aboutStatus, aboutVacateDate, aboutTiming]);
+  // 物件の資料（この会話で読んだ書き写し）から読んだ既定値（読めない欄は null・空の欄だけ埋める）
+  const [aboutFacts, setAboutFacts] = useState<PropertyAboutFacts | null>(null);
   // 設備の名前はお客様の最新の問いから先に入れる（空の時だけ・スタッフが直せる）
   useEffect(() => {
     if (actionType !== "property_check_result" || checkPattern !== "sent_equipment" || equipmentName) return;
@@ -1604,6 +1625,47 @@ export default function AixModal({
     set(p.value);
     setPrefilled((prev) => ({ ...prev, [field]: p }));
   };
+  // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件について の入力の既定値を、この会話で読んだ物件の資料から埋める（空の欄だけ・違えば直せる）
+  const aboutNameForFacts = checkPattern === "about_move_in" ? (aboutPropName || namePrefill?.value || "") : (mgmtGuarantorPropertyName || namePrefill?.value || "");
+  useEffect(() => {
+    if (actionType !== "property_check_result" || checkVia !== "about" || !checkPattern || !ABOUT_VIA_PATTERNS.has(checkPattern) || !conversationId) return;
+    let alive = true;
+    const q = new URLSearchParams({ conversation_id: conversationId, name: aboutNameForFacts, room: checkPattern === "about_move_in" ? aboutRoomNo : "" });
+    fetch(`/api/aix/property-about-facts?${q.toString()}`, { headers: INTERNAL_AUTH_HEADER })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { facts?: PropertyAboutFacts | null } | null) => { if (alive) setAboutFacts(j?.facts ?? null); })
+      .catch(() => { /* 既定値なし */ });
+    return () => { alive = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actionType, checkVia, checkPattern, conversationId, aboutNameForFacts, aboutRoomNo]);
+  useEffect(() => {
+    if (actionType !== "property_check_result" || checkVia !== "about" || !checkPattern) return;
+    const n = namePrefill;
+    const fromDoc = (value: string, reason: string): Prefilled<string> => ({ value, source: "staff_sent", reason });
+    if (checkPattern === "about_move_in") {
+      applyPrefill("aboutPropName", n, aboutPropName, setAboutPropName);
+      const f = aboutFacts;
+      if (!f) return;
+      if (f.status && !aboutStatus) { setAboutStatus(f.status); setPrefilled((prev) => ({ ...prev, aboutStatus: fromDoc(f.status!, "物件の資料の現況") })); }
+      if (f.moveInTiming) applyPrefill("aboutTiming", fromDoc(f.moveInTiming, "物件の資料の入居可能時期"), aboutTiming, setAboutTiming);
+      if (f.vacateDate) applyPrefill("aboutVacateDate", fromDoc(f.vacateDate, "物件の資料の退去予定"), aboutVacateDate, setAboutVacateDate);
+      return;
+    }
+    const f = aboutFacts;
+    if (!f) return;
+    if (checkPattern === "mgmt_pet" && f.pet && !mgmtPetPolicy) {
+      setMgmtPetPolicy(f.pet.policy);
+      if (f.pet.condition) applyPrefill("mgmtPetCondition", fromDoc(f.pet.condition, "物件の資料のペットの条件"), mgmtPetCondition, setMgmtPetCondition);
+    }
+    if (checkPattern === "mgmt_parking" && f.parking && !mgmtParkingAvailability) {
+      setMgmtParkingAvailability(f.parking.availability);
+      if (f.parking.vacancy) setMgmtParkingVacancy(f.parking.vacancy);
+      if (f.parking.fee) applyPrefill("mgmtParkingFee", fromDoc(f.parking.fee, "物件の資料の駐車場代"), mgmtParkingFee, setMgmtParkingFee);
+    }
+    if (checkPattern === "mgmt_guarantor" && f.guarantor) applyPrefill("mgmtGuarantorCompanyName", fromDoc(f.guarantor, "物件の資料の保証会社"), mgmtGuarantorCompanyName, setMgmtGuarantorCompanyName);
+    if (checkPattern === "mgmt_two_person" && f.twoPerson && !proxyResult) setProxyResult(f.twoPerson);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actionType, checkVia, checkPattern, aboutFacts, namePrefill]);
   useEffect(() => {
     const n = namePrefill;
     if (actionType === "property_check_result") {
@@ -3220,6 +3282,19 @@ export default function AixModal({
           // 物件確認した の記録（物件名・募集状況）は付けない（設備の答えは picker_choices に残す・前の確認の物件名を持ち越さない）
           lastCheckPropNamesRef.current = []; lastCheckPropStatusesRef.current = [];
         }
+        // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件について から送る確認は「管理会社」と言わない形（サーバーの check_via=about）
+        if (checkVia === "about" && ABOUT_VIA_PATTERNS.has(checkPattern ?? "")) body.check_via = "about";
+        if (checkPattern === "about_move_in") {
+          const amErr = aboutMoveInInputError(aboutMoveInInput);
+          if (amErr) throw new Error(amErr);
+          body.about_move_in_prop_name = aboutMoveInInput.propertyName.trim();
+          if (aboutMoveInInput.roomNo?.trim()) body.about_move_in_room_no = aboutMoveInInput.roomNo.trim();
+          body.about_move_in_status = aboutMoveInInput.status;
+          if (aboutMoveInInput.vacateDate?.trim()) body.about_move_in_vacate_date = aboutMoveInInput.vacateDate.trim();
+          body.about_move_in_timing = aboutMoveInInput.moveInTiming.trim();
+          if (mgmtGuidanceType) body.about_move_in_guidance = mgmtGuidanceType;
+          body.property_name = aboutMoveInInput.propertyName.trim();
+        }
         if (checkPattern === "room_vacancies") {
           if (!vacancyRows.trim()) throw new Error("募集中のお部屋（1行に1部屋）を入力してください");
           body.vacancy_rows = vacancyRows.trim();
@@ -3232,7 +3307,7 @@ export default function AixModal({
           // 生成は必ず会話を合わせる（お客様の依頼の言い方に合わせた1通）
           body.conversation_match = true;
         }
-        if (isMgmtCheck && checkPattern !== "mgmt_initial_cost" && checkPattern !== "mgmt_guarantor" && checkPattern !== "mgmt_parking" && checkPattern !== "mgmt_pet" && checkPattern !== "mgmt_availability" && checkPattern !== "nearby_parking" && checkPattern !== "mgmt_move_in" && checkPattern !== "mgmt_proxy" && checkPattern !== "mgmt_two_person" && checkPattern !== "mgmt_lifeline" && checkPattern !== "mgmt_screening" && checkPattern !== "mgmt_application_status" && checkPattern !== "mgmt_rent_negotiation" && checkPattern !== "room_vacancies" && checkPattern !== "sent_equipment" && !inputText.trim()) throw new Error("管理会社に確認した内容を入力してください");
+        if (isMgmtCheck && checkPattern !== "mgmt_initial_cost" && checkPattern !== "mgmt_guarantor" && checkPattern !== "mgmt_parking" && checkPattern !== "mgmt_pet" && checkPattern !== "mgmt_availability" && checkPattern !== "nearby_parking" && checkPattern !== "mgmt_move_in" && checkPattern !== "mgmt_proxy" && checkPattern !== "mgmt_two_person" && checkPattern !== "mgmt_lifeline" && checkPattern !== "mgmt_screening" && checkPattern !== "mgmt_application_status" && checkPattern !== "mgmt_rent_negotiation" && checkPattern !== "room_vacancies" && checkPattern !== "sent_equipment" && checkPattern !== "about_move_in" && !inputText.trim()) throw new Error("管理会社に確認した内容を入力してください");
         if (checkPattern === "move_in_date") {
           if (!moveInImageFile) throw new Error("物件資料を選択してください");
           body.image_url = await uploadImageCached(moveInImageFile);
@@ -4467,6 +4542,8 @@ export default function AixModal({
             ? !!vacancyRows.trim()
             : checkPattern === "sent_equipment"
             ? !sentEquipmentInputError({ equipment: equipmentName, items: equipmentItemList })
+            : checkPattern === "about_move_in"
+            ? !aboutMoveInInputError(aboutMoveInInput)
             : !!inputText.trim()
         )
       : !!checkPattern)
@@ -5372,20 +5449,79 @@ export default function AixModal({
                 </span>
                 <div>
                   <div className="text-[13px] font-bold text-[#111b21]">
-                    {checkPattern === "nearby_parking" ? "近隣の月極駐車場を確認した" : checkPattern === "owner_other" ? "オーナーに確認した（その他）" : checkPattern === "room_vacancies" ? "物件について：募集号室について" : checkPattern === "sent_equipment" ? "物件について：設備について" : checkPattern === "mgmt_screening" ? <>{SCREENING_BUTTON}：{screeningTopicLabel(screeningTopic) ?? "審査内容を選んでください"}</> : <>管理会社に確認した：{checkPattern === "mgmt_application_status" ? "申込状況について" : checkPattern === "mgmt_contract_terms" ? "契約の条件について" : checkPattern === "mgmt_rent_negotiation" ? "家賃の交渉について" : checkPattern === "mgmt_surroundings" ? "周辺の様子について" : checkPattern === "mgmt_parking" && parkingKind === "bike" ? "バイク置き場" : checkPattern === "vacate_date" ? "退去予定日" : checkPattern === "mgmt_move_in" ? "入居可能日" : checkPattern === "mgmt_proxy" ? "代理契約" : checkPattern === "mgmt_two_person" ? "二人入居" : checkPattern === "mgmt_occupant" ? "入居者の条件（お子様・年齢）" : checkPattern === "mgmt_room_hold" ? "お部屋止め" : checkPattern === "mgmt_floor_color" ? "床の色" : checkPattern === "mgmt_lifeline" ? "ライフライン" : checkPattern === "mgmt_guarantor" ? "保証会社（審査面）" : checkPattern === "mgmt_company" ? "管理会社について" : checkPattern === "mgmt_parking" ? "駐車場" : checkPattern === "mgmt_pet" ? "ペット飼育" : checkPattern === "mgmt_equipment" ? "設備" : checkPattern === "mgmt_availability" ? "募集状況" : "初期費用"}</>}
+                    {checkVia === "about" && aboutLabelOf(checkPattern ?? "") ? `物件について：${aboutLabelOf(checkPattern ?? "")}` : checkPattern === "nearby_parking" ? "近隣の月極駐車場を確認した" : checkPattern === "owner_other" ? "オーナーに確認した（その他）" : checkPattern === "room_vacancies" ? "物件について：募集号室について" : checkPattern === "sent_equipment" ? "物件について：設備について" : checkPattern === "mgmt_screening" ? <>{SCREENING_BUTTON}：{screeningTopicLabel(screeningTopic) ?? "審査内容を選んでください"}</> : <>管理会社に確認した：{checkPattern === "mgmt_application_status" ? "申込状況について" : checkPattern === "mgmt_contract_terms" ? "契約の条件について" : checkPattern === "mgmt_rent_negotiation" ? "家賃の交渉について" : checkPattern === "mgmt_surroundings" ? "周辺の様子について" : checkPattern === "mgmt_parking" && parkingKind === "bike" ? "バイク置き場" : checkPattern === "vacate_date" ? "退去予定日" : checkPattern === "mgmt_move_in" ? "入居可能日" : checkPattern === "mgmt_proxy" ? "代理契約" : checkPattern === "mgmt_two_person" ? "二人入居" : checkPattern === "mgmt_occupant" ? "入居者の条件（お子様・年齢）" : checkPattern === "mgmt_room_hold" ? "お部屋止め" : checkPattern === "mgmt_floor_color" ? "床の色" : checkPattern === "mgmt_lifeline" ? "ライフライン" : checkPattern === "mgmt_guarantor" ? "保証会社（審査面）" : checkPattern === "mgmt_company" ? "管理会社について" : checkPattern === "mgmt_parking" ? "駐車場" : checkPattern === "mgmt_pet" ? "ペット飼育" : checkPattern === "mgmt_equipment" ? "設備" : checkPattern === "mgmt_availability" ? "募集状況" : "初期費用"}</>}
                   </div>
                   <div className="text-[10px] text-[#8696a0]">確認内容を入力するだけでAIが報告文を作成します</div>
                 </div>
               </div>
 
               {/* 2026-12-08 作業員L2: 物件について の中の選び肢（募集号室について／設備について）。入口は今のメニューのまま・ここで切り替える */}
-              {(checkPattern === "room_vacancies" || checkPattern === "sent_equipment") && (
-                <div className="flex gap-2">
-                  {([{ key: "room_vacancies", label: "募集号室について" }, { key: "sent_equipment", label: "設備について" }] as const).map(({ key, label }) => (
-                    <button key={key} type="button" onClick={() => { setCheckPattern(key); setPreview(""); }}
-                      className="flex-1 rounded-xl border py-2 text-xs font-bold transition"
-                      style={checkPattern === key ? { border: "2px solid #6D4C41", background: "#6D4C4114", color: "#6D4C41" } : { border: "1px solid #E5E7EB", color: "#9CA3AF" }}>{label}</button>
-                  ))}
+              {checkVia === "about" && checkPattern && ABOUT_PATTERNS.has(checkPattern) && (
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    {ABOUT_MAIN_CHOICES.map(({ key, label }) => (
+                      <button key={key} type="button" onClick={() => { setCheckVia("about"); setCheckPattern(key as typeof checkPattern); setPreview(""); }}
+                        className="rounded-xl border px-3 py-2 text-xs font-bold transition"
+                        style={checkPattern === key ? { border: "2px solid #6D4C41", background: "#6D4C4114", color: "#6D4C41" } : { border: "1px solid #E5E7EB", color: "#9CA3AF" }}>{label}</button>
+                    ))}
+                    <button type="button" onClick={() => setAboutOtherOpen((v) => !v)}
+                      className="rounded-xl border px-3 py-2 text-xs font-bold transition"
+                      style={aboutOtherOpen || ABOUT_OTHER_CHOICES.some((c) => c.key === checkPattern) ? { border: "2px solid #6D4C41", background: "#6D4C4114", color: "#6D4C41" } : { border: "1px solid #E5E7EB", color: "#9CA3AF" }}>その他物件の事 {aboutOtherOpen ? "▲" : "▼"}</button>
+                  </div>
+                  {(aboutOtherOpen || ABOUT_OTHER_CHOICES.some((c) => c.key === checkPattern)) && (
+                    <div className="flex flex-wrap gap-2">
+                      {ABOUT_OTHER_CHOICES.map(({ key, label }) => (
+                        <button key={key} type="button" onClick={() => { setCheckVia("about"); setCheckPattern(key as typeof checkPattern); setPreview(""); }}
+                          className="rounded-xl border px-3 py-1.5 text-[11px] font-bold transition"
+                          style={checkPattern === key ? { border: "2px solid #6D4C41", background: "#6D4C4114", color: "#6D4C41" } : { border: "1px solid #E5E7EB", color: "#9CA3AF" }}>{label}</button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+              {/* 2026-12-10 作業員L2: 物件について：入居日について（現況・退去予定・入居可能時期。物件の資料から先入れ） */}
+              {checkPattern === "about_move_in" && (
+                <div className="flex flex-col gap-3">
+                  <div>
+                    <p className="mb-1 text-xs font-bold text-[#54656f]">物件名 <span className="text-red-400">*</span></p>
+                    {prefillTag("aboutPropName", aboutPropName)}
+                    <input type="text" value={aboutPropName} onChange={(e) => { setAboutPropName(e.target.value); setPreview(""); }}
+                      placeholder="例: レジュールアッシュ梅田AXIA"
+                      className="w-full rounded-xl border border-[#d1d7db] px-3 py-2.5 text-sm text-[#111b21] outline-none focus:border-teal-400 placeholder:text-[#8696a0]" />
+                  </div>
+                  <div>
+                    <p className="mb-1 text-xs font-bold text-[#54656f]">号室 <span className="font-normal text-[#90a4ae]">（任意）</span></p>
+                    <input type="text" value={aboutRoomNo} onChange={(e) => { setAboutRoomNo(e.target.value); setPreview(""); }}
+                      placeholder="例: 503"
+                      className="w-full rounded-xl border border-[#d1d7db] px-3 py-2.5 text-sm text-[#111b21] outline-none focus:border-teal-400 placeholder:text-[#8696a0]" />
+                  </div>
+                  <div>
+                    <p className="mb-1 text-xs font-bold text-[#54656f]">現況 <span className="text-red-400">*</span></p>
+                    {prefillTag("aboutStatus", aboutStatus ?? "")}
+                    <div className="flex gap-2">
+                      {ABOUT_MOVE_IN_STATUSES.map((st) => (
+                        <button key={st} type="button" onClick={() => { setAboutStatus(st); setPreview(""); }}
+                          className="flex-1 rounded-xl border py-2 text-xs font-bold transition"
+                          style={aboutStatus === st ? { border: "2px solid #6D4C41", background: "#6D4C4114", color: "#6D4C41" } : { border: "1px solid #E5E7EB", color: "#9CA3AF" }}>{st}</button>
+                      ))}
+                    </div>
+                  </div>
+                  {aboutStatus && aboutStatus !== "空室" && (
+                    <div>
+                      <p className="mb-1 text-xs font-bold text-[#54656f]">退去予定日 <span className="font-normal text-[#90a4ae]">（分かれば）</span></p>
+                      {prefillTag("aboutVacateDate", aboutVacateDate)}
+                      <input type="text" value={aboutVacateDate} onChange={(e) => { setAboutVacateDate(e.target.value); setPreview(""); }}
+                        placeholder="例：12月末日"
+                        className="w-full rounded-xl border border-[#d1d7db] px-3 py-2.5 text-sm text-[#111b21] outline-none focus:border-teal-400 placeholder:text-[#8696a0]" />
+                    </div>
+                  )}
+                  <div>
+                    <p className="mb-1 text-xs font-bold text-[#54656f]">入居可能時期 <span className="text-red-400">*</span></p>
+                    {prefillTag("aboutTiming", aboutTiming)}
+                    <input type="text" value={aboutTiming} onChange={(e) => { setAboutTiming(e.target.value); setPreview(""); }}
+                      placeholder="例：即入居可・2026年12月下旬・相談"
+                      className="w-full rounded-xl border border-[#d1d7db] px-3 py-2.5 text-sm text-[#111b21] outline-none focus:border-teal-400 placeholder:text-[#8696a0]" />
+                  </div>
                 </div>
               )}
               {/* 退去予定日: 日付ピッカー */}
@@ -5813,7 +5949,7 @@ export default function AixModal({
               )}
 
               {/* テキスト入力（初期費用は見積書以外で表示、保証会社確認・駐車場・ペット・入居可能日・他パターンは条件付き表示） */}
-              {((checkPattern !== "mgmt_initial_cost" && checkPattern !== "mgmt_guarantor" && checkPattern !== "mgmt_parking" && checkPattern !== "mgmt_pet" && checkPattern !== "mgmt_availability" && checkPattern !== "nearby_parking" && checkPattern !== "mgmt_move_in" && checkPattern !== "mgmt_proxy" && checkPattern !== "mgmt_two_person" && checkPattern !== "mgmt_occupant" && checkPattern !== "mgmt_room_hold" && checkPattern !== "mgmt_floor_color" && checkPattern !== "mgmt_lifeline" && checkPattern !== "room_vacancies" && checkPattern !== "sent_equipment") || mgmtCostType === "negotiation") && (
+              {((checkPattern !== "mgmt_initial_cost" && checkPattern !== "mgmt_guarantor" && checkPattern !== "mgmt_parking" && checkPattern !== "mgmt_pet" && checkPattern !== "mgmt_availability" && checkPattern !== "nearby_parking" && checkPattern !== "mgmt_move_in" && checkPattern !== "mgmt_proxy" && checkPattern !== "mgmt_two_person" && checkPattern !== "mgmt_occupant" && checkPattern !== "mgmt_room_hold" && checkPattern !== "mgmt_floor_color" && checkPattern !== "mgmt_lifeline" && checkPattern !== "room_vacancies" && checkPattern !== "sent_equipment" && checkPattern !== "about_move_in") || mgmtCostType === "negotiation") && (
                 <div>
                   <p className="mb-1 text-xs font-bold text-[#54656f]">
                     {checkPattern === "vacate_date" ? "または直接入力・補足" : checkPattern === "mgmt_equipment" ? "確認した設備状況" : checkPattern === "mgmt_company" ? "管理会社の名前（連絡先を伝える時は連絡先も）" : checkPattern === "mgmt_screening" ? "管理会社・保証会社に確認した結果・必要書類（空欄なら「気に入ったお部屋なら審査はかけてみることが出来ます」の基本の考え方で返します）" : checkPattern === "mgmt_contract_terms" ? "確認した契約の条件（金額・期間は聞いた文字のまま）" : checkPattern === "mgmt_surroundings" ? "確認した様子（見た・聞いたまま）" : (checkPattern === "mgmt_application_status" || checkPattern === "mgmt_rent_negotiation") ? "補足（任意）" : "確認した内容"}
