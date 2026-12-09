@@ -25,7 +25,31 @@ export type WatchTurn = {
   brain: { ds: string | null; rw: string | null; rc: string | null } | null;
 };
 
-export type Override = { stage: "判断" | "文" | "出口"; by: string; what: string; id: number; c8: string };
+export type Override = { stage: "判断" | "文" | "出口"; by: string; what: string; id: number; c8: string; /** 判断の段の決め打ちの細かい型（decision_source の括弧の中） */ sub?: string | null };
+
+/**
+ * 実際の一手と合っている上書き（家族×細かい型ごとの一致率）。朝の報告から外す（--exclude-matched の時だけ・既定は外さない）。
+ *   数え方: 元の答えが空の番は数えない・次の一手＝お客様の発言の後のスタッフの送信（返信が AIX の中身を手で書いた時はその AIX・約束→10分より後の AIX はルール側）
+ *   2026-12-10 作業員D（30日 241番・scripts の突き合わせ）: rule:two_stage_promise は ルール 154・ブレイン 35・外れ 34・不明 18（竹内さん 15:1）。
+ *     pickup_unless_ack 106:10・brought_both 31:16・check_question 12:1 → 外す。brought_estimate は 1:5（12番・不明5）で外さず見張る。
+ */
+export const MATCHED_OVERRIDES: ReadonlyArray<{ family: string; sub: string; rule: number; brain: number; n: number; at: string }> = [
+  { family: "rule:two_stage_promise", sub: "pickup_unless_ack", rule: 106, brain: 10, n: 137, at: "2026-12-10" },
+  { family: "rule:two_stage_promise", sub: "brought_both", rule: 31, brain: 16, n: 63, at: "2026-12-10" },
+  { family: "rule:two_stage_promise", sub: "check_question", rule: 12, brain: 1, n: 17, at: "2026-12-10" },
+];
+
+/** decision_source の括弧の中（細かい型） */
+export function dsSub(ds: string | null | undefined): string | null {
+  const m = /\(([^)]*)\)?/.exec(String(ds ?? "")); return m ? m[1] || null : null;
+}
+
+/** 実際の一手と合っている上書きか（判断の段だけ） */
+export function isMatchedOverride(o: Override, table = MATCHED_OVERRIDES): boolean {
+  if (o.stage !== "判断") return false;
+  const fam = o.by.replace(/^決め打ち:/, "");
+  return table.some((x) => x.family === fam && x.sub === (o.sub ?? ""));
+}
 
 const ECHO_FIRST = /「[^」]{1,40}」とのこと|なのですね|ということですね|とのことですね/;
 /** 挨拶の言い直しは数えない（竹内さんも毎回書く・90日 786番で 20） */
@@ -50,7 +74,7 @@ export function textOverrider(t: Pick<WatchTurn, "caller" | "tier" | "fcRevision
 export function detectOverrides(t: WatchTurn): Override[] {
   const out: Override[] = [];
   const base = { id: t.id, c8: t.c8 };
-  if (t.brain?.rw) out.push({ ...base, stage: "判断", by: `決め打ち:${dsFamily(t.brain.ds)}`, what: t.brain.rw.slice(0, 60) });
+  if (t.brain?.rw) out.push({ ...base, stage: "判断", by: `決め打ち:${dsFamily(t.brain.ds)}`, what: t.brain.rw.slice(0, 60), sub: dsSub(t.brain.ds) });
   const draft = String(t.draft ?? "");
   if (draft.trim()) {
     const by = textOverrider(t);
