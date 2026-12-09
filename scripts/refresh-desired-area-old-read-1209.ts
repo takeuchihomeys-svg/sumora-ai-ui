@@ -32,7 +32,8 @@ export function addOnlyArea(stored: string, reread: ReadonlyArray<string>, unrea
   if (apply) {
     if (!arg("out")) throw new Error("--apply には --out=<前後の JSON> が要る");
     const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hourCycle: "h23" }).format(new Date()));
-    if (h >= 8 && h < 22) throw new Error(`--apply は 22時〜8時だけ（今 ${h}時）`);
+    // 2026-12-09 統括役: 書く行が3行以下の軽い書き込みは --daytime-small で昼も可（行の数は数えた後に確かめる）
+    if (h >= 8 && h < 22 && !process.argv.includes("--daytime-small")) throw new Error(`--apply は 22時〜8時だけ（今 ${h}時・3行以下なら --daytime-small）`);
   }
   const idx = await loadStationTokenIndex(db);
   if (!idx) throw new Error("station_map が読めない");
@@ -70,6 +71,7 @@ export function addOnlyArea(stored: string, reread: ReadonlyArray<string>, unrea
   console.log("足す駅の内訳:", JSON.stringify(Object.entries(addedCount).sort((a, b) => b[1] - a[1])));
   for (const p of plan.slice(0, 15)) console.log(`  ${p.id.slice(0, 8)} 書いた ${p.wroteAt.slice(0, 16)}Z 「${p.original.slice(0, 30)}」 +${p.added.join("・")}`);
   if (!apply) { console.log("（書いていない・22時〜8時に --apply --out= で書く）"); return; }
+  if (process.argv.includes("--daytime-small") && plan.length > 3) throw new Error(`--daytime-small は3行以下だけ（今 ${plan.length}行）`);
   writeFileSync(arg("out")!, JSON.stringify(plan, null, 1));
   let ok = 0, skipped = 0;
   for (const p of plan) {
