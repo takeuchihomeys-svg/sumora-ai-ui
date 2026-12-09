@@ -69,7 +69,7 @@ export function shadowVerdictOf(rows: ReadonlyArray<ShadowRunLite>, nowMs: numbe
   const since = nowMs - SHADOW_LINES.windowDays * 86_400_000;
   const by = new Map<string, ShadowRunLite[]>();
   const keyOf = (r: ShadowRunLite) => `${r.switch_name}|${providerOfRow(r.provider)}`;
-  for (const r of rows) { if (Date.parse(r.created_at) < since) continue; const a = by.get(keyOf(r)) ?? []; a.push(r); by.set(keyOf(r), a); }
+  for (const r of rows) { if (Date.parse(r.created_at) < since || r.switch_name === SHADOW_NO_MARK_NAME) continue; const a = by.get(keyOf(r)) ?? []; a.push(r); by.set(keyOf(r), a); }
   const out: ShadowVerdict[] = [];
   for (const [key, rs] of by) {
     const [sw, prov] = key.split("|") as [string, ShadowProvider];
@@ -128,4 +128,23 @@ export function pickShadowTarget(targets: ReadonlyArray<ShadowTarget>, todayCoun
 export function shadowBudgetStop(todayUsd: number, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   const cap = Number(env.BRAIN_SHADOW_DAILY_USD ?? "") || 3;
   return todayUsd >= cap;
+}
+
+// ─── 2026-12-09 作業員D（統括役の承認「下見で候補をまとめて on にし、印の出た対象から選ぶ」・BRAIN_SHADOW_MULTI_PREFLIGHT 既定 off）───
+//   今までは番ごとに対象を1つ選んでから下見をし、その対象の印が出なければ番ごと捨てていた（対象が1つだと影がほとんど回らない）。
+//   on の時は、回してよい候補（stage on・この会話で段が off・今日の上限の内）を全部 on にして1回だけ下見し、印の出た候補から1つ選ぶ。
+//   ②（ブレインまで回す）は選んだ1つだけ on にする（ほかの候補は今のまま）＝比べの意味は今までと同じ。
+//   ⚠ 候補を全部 on にした下見の印なので、他の候補と組み合わさって初めて出る印は ② で出ないことがある（その番は on と off が同じに出るだけ・費用は ② の1回分）。
+//   印の出た候補が無い番は、どの対象の数にも入れず SHADOW_NO_MARK_NAME の行で下見の費用だけ残す（対象の1日の上限を空の番で使わない）。
+export const SHADOW_NO_MARK_NAME = "SHADOW_PREFLIGHT_NO_MARK";
+/** 回してよい候補（stage=on・段が off・今日の数が上限の内）。並びは pickShadowTarget と同じ（priority の小さい順・今日の数の少ない順） */
+export function shadowCandidates(targets: ReadonlyArray<ShadowTarget>, todayCount: ReadonlyMap<string, number>, staged: (name: string) => boolean): ShadowTarget[] {
+  const xs = targets.filter((t) => t.switch_name !== SHADOW_NO_MARK_NAME && String(t.stage).trim().toLowerCase() === "on" && staged(t.switch_name) && (todayCount.get(t.switch_name) ?? 0) < Math.max(0, t.max_per_day));
+  return xs.sort((a, b) => a.priority - b.priority || (todayCount.get(a.switch_name) ?? 0) - (todayCount.get(b.switch_name) ?? 0));
+}
+/** その候補の印が下見に出たか（target_mark が無い候補は印が1つでもあれば出た扱い＝今までと同じ） */
+export const shadowMarkedFor = (t: Pick<ShadowTarget, "target_mark">, marks: ReadonlyArray<string>): boolean => (t.target_mark ? marks.includes(t.target_mark) : marks.length > 0);
+/** 下見の印から回す1つを選ぶ（候補の並びのまま・印の出た最初の物）。無ければ null */
+export function pickShadowTargetByMarks(candidates: ReadonlyArray<ShadowTarget>, marks: ReadonlyArray<string>): ShadowTarget | null {
+  return candidates.find((t) => shadowMarkedFor(t, marks)) ?? null;
 }

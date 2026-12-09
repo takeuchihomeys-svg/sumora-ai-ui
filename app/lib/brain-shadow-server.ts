@@ -24,13 +24,15 @@ import { stagedOn, STAGE_OFF, loadSwitchStageCtx, runWithSwitchStage, BrainShado
 import { isTestOnlyConversation, YUMA_CONVERSATION_ID } from "@/app/lib/test-conversations";
 import { isPostApplyStatus, altProviderInstalledAnywhere, shadowDeepseekTarget, BRAIN_SHADOW_ACTION_SUFFIX } from "@/app/lib/llm-alt-provider";
 import { claudeUsageUsd, altUsageUsd } from "@/app/lib/llm-price";
-import { actionCodeOf, pickShadowTarget, shadowBudgetStop, type ShadowTarget, type ShadowMetaLite, type ShadowProvider } from "@/app/lib/brain-shadow";
+import { actionCodeOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, SHADOW_NO_MARK_NAME, type ShadowTarget, type ShadowMetaLite, type ShadowProvider } from "@/app/lib/brain-shadow";
 import { shadowConversationStopWhy, shadowPartyNames } from "@/app/lib/brain-shadow-pii";
 import { isKnownStation } from "@/app/lib/osaka-geo";
 
 export const brainShadowCompareOn = () => stagedOn("BRAIN_SHADOW_COMPARE", process.env, STAGE_OFF);
 /** 影を DeepSeek で回すか（段階で読む・既定 off。env の BRAIN_SHADOW_PROVIDER=deepseek も on と同じ） */
 export const brainShadowProviderDeepseekOn = () => String(process.env.BRAIN_SHADOW_PROVIDER ?? "").trim().toLowerCase() === "deepseek" || stagedOn("BRAIN_SHADOW_PROVIDER", process.env, STAGE_OFF);
+/** 2026-12-09 作業員D: 下見で候補をまとめて on にして印の出た対象を選ぶか（段階で読む・既定 off＝今までどおり対象を1つ選んでから下見） */
+export const brainShadowMultiPreflightOn = () => stagedOn("BRAIN_SHADOW_MULTI_PREFLIGHT", process.env, STAGE_OFF);
 const TOTAL_TIMEOUT_MS = 150_000;
 const TOTAL_TIMEOUT_DS_MS = 200_000;
 /** DeepSeek に1回も回らなかった時に止める（この入れ物＝実行の単位の間） */
@@ -79,19 +81,28 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
   if (shadowBudgetStop(st.usd)) { console.log(JSON.stringify({ tag: "brain-shadow:skip", why: "daily_cap", usd: st.usd })); return; }
   const base = await loadSwitchStageCtx(o.conversationId);
   // 段階で読むスイッチだけ（本番で既に on の直しは影にしない＝比べにならない）
-  const target = pickShadowTarget(targets, st.count, (name) => !runWithSwitchStage(base, () => stagedOn(name)));
+  const stagedOff = (name: string) => !runWithSwitchStage(base, () => stagedOn(name));
+  // 2026-12-09 作業員D（BRAIN_SHADOW_MULTI_PREFLIGHT）: on の時は回してよい候補を全部 on にして下見し、印の出た候補から選ぶ（決まりは brain-shadow.ts）
+  const multi = runWithSwitchStage(base, () => brainShadowMultiPreflightOn());
+  const candidates = multi ? shadowCandidates(targets, st.count, stagedOff) : [];
+  let target: ShadowTarget | null = multi ? (candidates[0] ?? null) : pickShadowTarget(targets, st.count, stagedOff);
   if (!target) return;
   const provider: ShadowProvider = runWithSwitchStage(base, () => brainShadowProviderDeepseekOn()) ? "deepseek" : "claude";
   const ds = provider === "deepseek";
   const prodOff = o.offMeta as ShadowMetaLite & { analyzed_msg_ts?: string | null };
-  const withStage = (stage: "all" | "off") => [...base.overrides.filter((r) => r.switch_name !== target.switch_name), { switch_name: target.switch_name, stage, reason: "brain-shadow" }];
+  const withStage = (stage: "all" | "off") => { const sw = (target as ShadowTarget).switch_name; return [...base.overrides.filter((r) => r.switch_name !== sw), { switch_name: sw, stage, reason: "brain-shadow" }]; };
   const ctxOf = (shadow: BrainShadowCtx, stage: "all" | "off" = "all"): SwitchStageCtx => ({ ...base, overrides: withStage(stage), shadow } as SwitchStageCtx);
+  // 下見の入れ物（multi の時は候補を全部 on・②は選んだ1つだけ on＝ほかの候補は今のまま）
+  const candNames = new Set(candidates.map((c) => c.switch_name));
+  const preCtxOf = (shadow: BrainShadowCtx): SwitchStageCtx => (multi
+    ? ({ ...base, overrides: [...base.overrides.filter((r) => !candNames.has(r.switch_name)), ...candidates.map((c) => ({ switch_name: c.switch_name, stage: "all", reason: "brain-shadow-multi" }))], shadow } as SwitchStageCtx)
+    : ctxOf(shadow));
   const { analyzeConversation } = await import("@/app/lib/brain-core");
   const [conv, urgent, status, pcId, source, opts] = o.args;
   // 並列の2本目・温めは外す（影で余計な呼び出しを作らない）
   const shadowOpts = { ...(opts ?? {}), cacheWarm: null, parallelSecond: undefined } as Parameters<typeof analyzeConversation>[5];
   const startedIso = new Date().toISOString();
-  const row: Record<string, unknown> = { conversation_id: o.conversationId, analyzed_msg_ts: prodOff?.analyzed_msg_ts ?? null, switch_name: target.switch_name, provider };
+  const row: Record<string, unknown> = { conversation_id: o.conversationId, analyzed_msg_ts: prodOff?.analyzed_msg_ts ?? null, switch_name: multi ? SHADOW_NO_MARK_NAME : target.switch_name, provider };
   const setOff = (m: ShadowMetaLite) => {
     row.off_action = String(m?.action ?? "") || null; row.off_reply_mode = String(m?.reply_mode ?? "") || null;
     row.off_check_pattern = String((m as { check_pattern?: unknown })?.check_pattern ?? "") || null;
@@ -126,7 +137,7 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
     let marks: string[] = [];
     const pre = shadowOf(true);
     try {
-      await deadline(runWithSwitchStage(ctxOf(pre), () => analyzeConversation(conv, urgent, status, pcId, source, shadowOpts)));
+      await deadline(runWithSwitchStage(preCtxOf(pre), () => analyzeConversation(conv, urgent, status, pcId, source, shadowOpts)));
     } catch (e) {
       if (e instanceof BrainShadowPreflightStop) marks = e.marks; else if (!pre.marks) throw e;
     }
@@ -134,7 +145,12 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
     if (!marks.length && pre.marks) marks = pre.marks;
     if (!pre.marks) { row.error = pre.ds?.stops.length ? `pii_stop: ${pre.ds.stops[0]}`.slice(0, 200) : "preflight_not_reached"; return; }
     row.on_marks = marks;
-    row.marked = target.target_mark ? marks.includes(target.target_mark) : marks.length > 0;
+    if (multi) {
+      // 印の出た候補が無い番は SHADOW_NO_MARK_NAME の行のまま（どの対象の1日の上限も使わない・下見の費用だけ残す）
+      const picked = pickShadowTargetByMarks(candidates, marks);
+      if (!picked) { row.marked = false; return; }
+      target = picked; row.switch_name = picked.switch_name; row.marked = true;
+    } else row.marked = target.target_mark ? marks.includes(target.target_mark) : marks.length > 0;
     if (!row.marked) return;
     // ② 材料が変わる番だけブレインまで（書き込みは送らない）
     const run = (shadow: BrainShadowCtx, stage: "all" | "off") => deadline(runWithSwitchStage(ctxOf(shadow, stage), () => analyzeConversation(conv, urgent, status, pcId, source, shadowOpts))) as Promise<ShadowMetaLite>;
@@ -167,6 +183,6 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
     else { try { row.usd = Math.round((await usdBetween(o.conversationId, startedIso, new Date().toISOString())) * 1e5) / 1e5; } catch { row.usd = 0; } }
     const { error } = await supabase.from("shadow_brain_runs").insert(row);
     if (error) console.warn("[brain-shadow] 記録に失敗:", error.message);
-    console.log(JSON.stringify({ tag: "brain-shadow", conv: o.conversationId.slice(0, 8), sw: target.switch_name, provider, marked: row.marked ?? false, differs: row.differs ?? null, usd: row.usd, ms: row.ms, error: row.error ?? null, action_suffix: ds ? BRAIN_SHADOW_ACTION_SUFFIX : null }));
+    console.log(JSON.stringify({ tag: "brain-shadow", conv: o.conversationId.slice(0, 8), sw: row.switch_name, multi: multi ? candidates.length : undefined, provider, marked: row.marked ?? false, differs: row.differs ?? null, usd: row.usd, ms: row.ms, error: row.error ?? null, action_suffix: ds ? BRAIN_SHADOW_ACTION_SUFFIX : null }));
   }
 }
