@@ -77,6 +77,15 @@ export function checkTagLine(tag: CheckTag | null | undefined, o: { isCustomerTu
     + `確認の結果はスタッフだけが知る事なので、結果を伝える番なら${aix}が候補。結果がまだ無ければ、お客様の今の発言に返すだけ（確認の約束を言い直さない）。`;
 }
 
+/**
+ * 2026-12-10 作業員F（統括役の頼み・影の比べの target_mark）: 確認の札の材料が実際に入った番だけ印 check_tag_line（字数）を立てる。
+ *   on で札の1行が出る番＝on と off で材料が変わる番。off・当たらない番は何もしない（checkTagLine と同じ分かれ道）
+ */
+export function checkTagMarkInto(marks: Record<string, number>, tag: CheckTag | null | undefined, o: { isCustomerTurn: boolean }, env?: Env): void {
+  const line = checkTagLine(tag, o, env);
+  if (line) marks.check_tag_line = line.length;
+}
+
 /** digest.ck に残す形（札が無い番は undefined＝digest を太らせない）。brain-core の digest の1項目から呼ぶ（三項を brain-core に置かない・TS2563） */
 export function checkTagDigest(tag: CheckTag | null | undefined): { s: CheckTagState; o: string | null; h: number | null; r?: string; by?: string } | undefined {
   if (!tag || tag.state === "none") return undefined;

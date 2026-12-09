@@ -4051,6 +4051,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (companyFactProactiveMark) materialMarks.company_fact_proactive = companyFactProactiveMark; // 2026-12-01 作業員A（棚卸しの作り直し）
   // 2026-12-02 作業員A（OVERDUE_NUDGE_RULE_LINE・既定 off・#64）: 確認の約束の後の催促の番に 竹内さんの決めの1行（結果あり→AIX／無し→お詫び＋新しい期限）
   { const ol = (await import("@/app/lib/overdue-nudge-line")).overdueNudgeLineFor({ text: unrepliedTurn.text ?? "", confirmOpen: brainLedger.facts.confirmationPromisedUnfulfilled, isCustomerTurn: typedMessages[0]?.sender === "customer", checkTag: brainLedger.facts.checkTag /* 2026-12-10 作業員F: 確認の札の材料（BRAIN_CHECK_RESULT_TURN・既定 off・check-tag.ts） */ }); if (ol) { customerStateBlockText += `\n\n${ol}`; materialMarks.overdue_nudge_rule = ol.length; } }
+  (await import("@/app/lib/check-tag")).checkTagMarkInto(materialMarks, brainLedger.facts.checkTag, { isCustomerTurn: typedMessages[0]?.sender === "customer" }); // 2026-12-10 作業員F（統括役の頼み）: 確認の札の材料が入った番の印 check_tag_line（BRAIN_CHECK_RESULT_TURN の時だけ・影の比べの target_mark）
   for (const id of companyFactIds) materialMarks[`company_fact:${id}`] = 1; // 2026-12-01 作業員A（D の調べ）: 会社の事実が材料に出た番（決め→会社の事実の届きを数える・記録だけ）
   if (mindsetFreshMark) materialMarks.mindset_fresh = 1; // 2026-12-01 作業員A（前回の温度感を外した番）
   if (contractPetCleaningMark) materialMarks.contract_pet_cleaning = 1; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）

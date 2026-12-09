@@ -2,7 +2,7 @@
 // 2026-12-10 作業員F（竹内さん「それでおねがい」・確認の札）。会話は本番の実物 f9ec0b0d 10/22（猫可の部屋の募集状況の確認の約束 → お礼 → 106分後に手打ちの結果）
 import assert from "node:assert/strict";
 import { buildActionLedger, type LedgerMessage } from "../action-ledger";
-import { checkTagDigest, checkTagDigestStr, checkTagLine, checkTagOf } from "../check-tag";
+import { checkTagDigest, checkTagDigestStr, checkTagLine, checkTagMarkInto, checkTagOf } from "../check-tag";
 import { brainDecisionDigestExtra } from "../brain-decision-ledger";
 import { overdueNudgeLineFor } from "../overdue-nudge-line";
 
@@ -88,5 +88,12 @@ t("digest.ck の1語: 状態|要件|時間|閉じた証拠・形の違う物は�
   assert.equal(checkTagDigestStr(null), "");
   const out = brainDecisionDigestExtra({ check_tag: checkTagDigest(buildActionLedger({ messages: base, now: nowAck }).facts.checkTag) }, {}) as Record<string, unknown>;
   assert.match(String(out.ck), /^open|/);
+});
+t("印 check_tag_line: on で材料の1行が出る番だけ字数・off とお客様の番でない時は立てない", () => {
+  const tag = buildActionLedger({ messages: base, lastCustomerAt: "2026-10-22T04:25:02Z", now: nowAck }).facts.checkTag!;
+  const off: Record<string, number> = {}; checkTagMarkInto(off, tag, { isCustomerTurn: true }, {}); assert.deepEqual(off, {});
+  const on: Record<string, number> = {}; checkTagMarkInto(on, tag, { isCustomerTurn: true }, ON); assert.equal(on.check_tag_line, checkTagLine(tag, { isCustomerTurn: true }, ON).length);
+  const staff: Record<string, number> = {}; checkTagMarkInto(staff, tag, { isCustomerTurn: false }, ON); assert.deepEqual(staff, {});
+  const none: Record<string, number> = {}; checkTagMarkInto(none, null, { isCustomerTurn: true }, ON); assert.deepEqual(none, {});
 });
 console.log(`check-tag: ${n} ok`);
