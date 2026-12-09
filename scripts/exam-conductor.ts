@@ -1613,7 +1613,19 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
       }
     }
     const blFinal = blMerged ?? baseLabelOf(j.cwd, j.label);
-    const sw = blFinal ? splitWorse(readRows(rowsFile), readRows(join(resultsDirOf(j.cwd), `${blFinal}.jsonl`)), new Set(rp.flaky.map((x) => x.id))) : null;
+    const sw0 = blFinal ? splitWorse(readRows(rowsFile), readRows(join(resultsDirOf(j.cwd), `${blFinal}.jsonl`)), new Set(rp.flaky.map((x) => x.id))) : null;
+    // 2026-12-09 作業員L2代目（統括役の頼み・EXAM_SAME_INPUT_IS_WOBBLE=on・既定 off）: スイッチの出力の印が一度も立たず材料の差も無い問題の違いは「揺れ（入力同じ）」＝悪化に数えない
+    const sameIn = await (async () => {
+      try {
+        const si = await import("./lib/exam-same-input");
+        if (!si.sameInputWobbleOn(process.env) || !blFinal) return { ids: new Set<string>(), si: null };
+        const cur = readRows(rowsFile) as unknown as Parameters<typeof si.sameInputIds>[1], base = readRows(join(resultsDirOf(j.cwd), `${blFinal}.jsonl`)) as unknown as Parameters<typeof si.sameInputIds>[2];
+        const mk = si.effectMarksOf(j.switch, j.env ?? {});
+        return { ids: si.sameInputIds(ids, cur, base, mk), si, reached: si.effectReachedIds(ids, cur, mk) };
+      } catch { return { ids: new Set<string>(), si: null }; }
+    })();
+    const wobbleSure = sameIn.si && sw0 ? sameIn.si.splitOutSame(sw0.sure, sameIn.ids) : null, wobbleFlake = sameIn.si && sw0 ? sameIn.si.splitOutSame(sw0.flake, sameIn.ids) : null;
+    const sw = sw0 && wobbleSure && wobbleFlake ? { ...sw0, sure: wobbleSure.keep, flake: wobbleFlake.keep } : sw0;
     const materialNote = sw?.material?.length ? `・材料の差 ${sw.material.length}（${sw.material.map((x) => `${x.id} ${x.why}`).join("／")}・悪化と言わない）` : ""; // 2026-12-02 作業員L 2代目（統括役の決め②）
     const flakeNote = sw?.flake.length ? `・揺れの範囲の差 ${sw.flake.length}（${sw.flake.map((x) => `${x.id} ${x.why}`).join("／")}）` : "";
     const sureN = sw ? sw.sure.length : s.worse;
@@ -1685,7 +1697,8 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
       if ((process.env.EXAM_PATH_WORSE ?? "").trim().toLowerCase() === "off" || !blFinal) return { path: [] as ReturnType<typeof pathRegressions>, ess: [] as ReturnType<typeof pathRegressions> };
       try {
         const cur = readRows(rowsFile) as unknown as PathRowLite[], base = readRows(join(resultsDirOf(j.cwd), `${blFinal}.jsonl`)) as unknown as PathRowLite[];
-        return { path: pathRegressions(cur, base, ids, "path"), ess: pathRegressions(cur, base, ids, "essence") };
+        // 12/09 EXAM_SAME_INPUT_IS_WOBBLE: 入力同じの問題の道・本質の違いも悪化に数えない（下の wobbleNote に出す）
+        return { path: pathRegressions(cur, base, ids, "path").filter((x) => !sameIn.ids.has(x.id)), ess: pathRegressions(cur, base, ids, "essence").filter((x) => !sameIn.ids.has(x.id)), pathW: pathRegressions(cur, base, ids, "path").filter((x) => sameIn.ids.has(x.id)), essW: pathRegressions(cur, base, ids, "essence").filter((x) => sameIn.ids.has(x.id)) };
       } catch { return { path: [] as ReturnType<typeof pathRegressions>, ess: [] as ReturnType<typeof pathRegressions> }; }
     })();
     const pwLine = (xs: ReturnType<typeof pathRegressions>) => xs.map((x) => `${x.id} ${x.from}→${x.to}（${x.why}）`).join("／");
@@ -1702,7 +1715,11 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
     const seqNote = seqWorse.length ? `・並びの悪化 ${seqWorse.length}（${seqWorse.map((x) => `${x.id} ${x.from}→${x.to}（正解 ${x.want}・${x.why}）`).join("／")}）` : "";
     const pathNote = (pw.path.length ? `・道の悪化 ${pw.path.length}（${pwLine(pw.path)}・既定 on の判断に使わない）` : "") + (pw.ess.length ? `・本質の悪化 ${pw.ess.length}（${pwLine(pw.ess)}）` : "");
     const verdictHead = pw.path.length ? verdictBase.replace(/^確かな悪化0（/, "合格の確かな悪化0・道の悪化あり（") : verdictBase;
-    const verdict0 = verdictHead + pathNote + seqNote + essNote + digNote + (stageNote ? `・切り分け: ${stageNote}` : "");
+    const wobbleIds = [...new Set([...(wobbleSure?.wobble ?? []), ...(wobbleFlake?.wobble ?? []), ...((pw as { pathW?: Array<{ id: string }> }).pathW ?? []), ...((pw as { essW?: Array<{ id: string }> }).essW ?? [])].map((x) => x.id))];
+    const reachedIds = (sameIn as { reached?: string[] | null }).reached ?? null;
+    const wobbleNote = (wobbleIds.length ? `・揺れ（入力同じ）${wobbleIds.length}（${wobbleIds.join(",")}・スイッチの出力の印が一度も立たず材料の差も無い＝悪化に数えない・守りなら揺れ）` : "")
+      + (reachedIds && reachedIds.length === 0 && ids.length ? `・スイッチが効いた問題 0/${ids.length}（出力の印が一度も立たない＝この回は既定 on の判断に使わない）` : "");
+    const verdict0 = verdictHead + pathNote + wobbleNote + seqNote + essNote + digNote + (stageNote ? `・切り分け: ${stageNote}` : "");
     // 2026-11-10 作業員8c（KB 7b5ef932 ⑥決め直す・⑦振り返る）: 選んだ問題が何を見つけたか（外れ・合格／道／本質の悪化・揺れ）を result.reflection に、
     //   狙いが効かず（狙いの合格・本質が前と同じ）悪化0の時は同じ重点（スイッチ・狙いの場面）で足すとよい問題 1〜3問を result.replan に（流さない・積むのは依頼者）。
     //   週の集計は scripts/exam-reflection-weekly.ts。止める: EXAM_REFLECTION=off
@@ -1736,7 +1753,7 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
         }
       } catch (e) { log(`  弱い所の台帳: ${String(e instanceof Error ? e.message : e).slice(0, 160)}`); }
     }
-    finish(j, { label: j.label, owner: j.owner, switch: j.switch, only: j.only, repeat: j.repeat, reps: rp.reps, code, early, ...s, worseSure: sw?.sure ?? null, worseFlake: sw?.flake ?? null, materialDiff: sw?.material ?? null, missStages, essence, pathWorse: pw.path, essenceWorse: pw.ess, ...(seqWorse.length ? { seqWorse } : {}), guards: j.guards ?? [], reflection: rf?.reflection ?? null, replan: rf?.replan ?? null, verdict, at: at() },
+    finish(j, { label: j.label, owner: j.owner, switch: j.switch, only: j.only, repeat: j.repeat, reps: rp.reps, code, early, ...s, worseSure: sw?.sure ?? null, worseFlake: sw?.flake ?? null, materialDiff: sw?.material ?? null, missStages, essence, pathWorse: pw.path, essenceWorse: pw.ess, ...(wobbleIds.length ? { sameInputWobble: wobbleIds } : {}), ...(seqWorse.length ? { seqWorse } : {}), guards: j.guards ?? [], reflection: rf?.reflection ?? null, replan: rf?.replan ?? null, verdict, at: at() },
       `| ${at().slice(0, 16)} | ${j.switch} | ${j.owner} | ${j.label} | ${verdict} | 合格 ${s.pass ?? "?"} | 良くなった ${s.better ?? "?"} | ${s.usd ?? "?"} |`,
       `試験 ${j.label}: ${verdict}・合格 ${s.pass ?? "?"}・良くなった ${s.better ?? "?"}・${s.usd ?? "?"}（${at().slice(5, 16).replace("T", " ")}Z）`);
     log(`  済み: ${j.label} → ${verdict}・合格 ${s.pass ?? "?"}・良くなった ${s.better ?? "?"}・費用 ${s.usd ?? "?"}`);
