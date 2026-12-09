@@ -1,0 +1,50 @@
+// app/lib/__tests__/override-watch.test.ts — 毎朝の見張り①「上書きの検出」（effba46a 22003 の実物）
+import assert from "node:assert/strict";
+import { detectOverrides, summarizeOverrides, overrideReportLine, dsFamily, textOverrider, type WatchTurn } from "../override-watch";
+
+let pass = 0, fail = 0;
+const t = (name: string, fn: () => void) => { try { fn(); pass++; console.log("  OK  " + name); } catch (e) { fail++; console.log("  NG  " + name + "\n      " + (e as Error).message); } };
+const PREV = "〇〇さん、はじめまして😊！！この度ご連絡頂きありがとうございます！！お部屋探しを担当させて頂きます鈴木と申します！！\n\n桜川・大国町・南船場・島之内・本町周辺全域から、家賃4〜8万円以内・1K・トイレとお風呂が別・2階以上で〇〇さんにオススメできるお部屋ピックアップしてお送りさせて頂きます！！";
+const DRAFT = "お願いします、承知です。「そうきゅうに」とのことで、お急ぎでご入居をお探しなのですね。\n\nはい😊！！\nお急ぎとのことですので、桜川・大国・南船場・島之内・本町周辺全域から、家賃4〜8万円以内・1K・トイレとお風呂が別・2階以上で、〇〇さんにオススメできるお部屋を急ぎピックアップしてお送りさせて頂きます！！\nピックアップ出来次第お送りさせて頂きますので、何卒よろしくお願い致します😌！！";
+const T22003: WatchTurn = {
+  id: 22003, c8: "effba46a", caller: "manual_hint", tier: "T3", draft: DRAFT, prevStaff: [PREV], fcRevisions: 1,
+  fcRemoved: [{ x: "final_check_revision", w: ["NANISOTSU_MISPLACED:warning", "FABRICATED_PROPERTY:block"], r: ["お急ぎとのことですので、桜川・大国町…"] }],
+  brain: { ds: "no_aix:rule:two_stage_promise(pickup_unless_ack)", rw: "property_send→返信@rule:two_stage_promise(pickup_unless_ack", rc: "promise" },
+};
+
+t("家族の名前", () => { assert.equal(dsFamily("no_aix:rule:two_stage_promise(pickup_unless_ack)"), "rule:two_stage_promise"); assert.equal(dsFamily(null), "?"); });
+t("文の段の上書き手の順（✨＞T3＞点検＞書き手）", () => {
+  assert.equal(textOverrider({ caller: "manual_hint", tier: "T3", fcRevisions: 1 }), "ヒントの欄（✨）");
+  assert.equal(textOverrider({ caller: "manual", tier: "T3", fcRevisions: 0 }), "ブレイン届かず（T3）");
+  assert.equal(textOverrider({ caller: "bg_async_direct", tier: "T1", fcRevisions: 2 }), "書き手＋最終の点検の直し");
+  assert.equal(textOverrider({ caller: null, tier: "T1", fcRevisions: 0 }), "書き手");
+});
+t("22003: 判断の決め打ち・言い直し・こだま・出口の直しを全部拾う", () => {
+  const o = detectOverrides(T22003);
+  assert.ok(o.some((x) => x.stage === "判断" && x.by === "決め打ち:rule:two_stage_promise"));
+  assert.ok(o.some((x) => x.stage === "文" && x.by === "ヒントの欄（✨）" && /もう言った文の言い直し/.test(x.what)));
+  assert.ok(o.some((x) => x.stage === "文" && /1行目のこだま/.test(x.what)));
+  assert.ok(o.some((x) => x.stage === "出口" && /final_check_revision/.test(x.by) && /NANISOTSU_MISPLACED・FABRICATED_PROPERTY で 1文/.test(x.what)));
+});
+t("竹内さんの実送信の形は食い違いにならない", () => {
+  const ok = "はい😊！！\n〇〇さんご希望の地域全域から、〇〇さんにオススメできるお部屋を急ぎピックアップしてお送りさせて頂きます！！\nピックアップ出来次第お送りさせて頂きますので、何卒よろしくお願い致します😌！！";
+  assert.deepEqual(detectOverrides({ ...T22003, draft: ok, fcRemoved: [], brain: { ds: "llm", rw: null, rc: "promise" } }), []);
+});
+t("ブレインが約束にしていない番の確認の約束", () => {
+  const o = detectOverrides({ ...T22003, prevStaff: [], fcRemoved: [], draft: "かしこまりました！！募集状況確認させて頂きます！！", brain: { ds: "llm", rw: null, rc: "keep" } });
+  assert.equal(o.length, 1); assert.match(o[0].what, /約束にしていない（keep）/);
+  assert.equal(detectOverrides({ ...T22003, prevStaff: [], fcRemoved: [], draft: "確認させて頂きます！！", brain: { ds: "llm", rw: null, rc: "promise" } }).length, 0);
+});
+t("挨拶の言い直しは数えない", () => {
+  assert.deepEqual(detectOverrides({ ...T22003, draft: "〇〇さんお世話になっております！！\nかしこまりました！！", prevStaff: ["〇〇さんお世話になっております！！\n本日中にお送りさせて頂きます！！"], fcRemoved: [], brain: null }), []);
+});
+t("まとめと朝の1段", () => {
+  const s = summarizeOverrides(10, detectOverrides(T22003));
+  assert.equal(s.hitTurns, 1); assert.equal(s.byStage["判断"], 1);
+  const line = overrideReportLine("2026-12-09", s);
+  assert.match(line, /^【上書きの検出 2026-12-09】下書きのある番 10 のうちブレインの答えと食い違った番 1（判断1・文\d+・出口1）。上位: /);
+  assert.match(overrideReportLine("2026-12-09", summarizeOverrides(0, [])), /数えられない/);
+});
+
+console.log(`\n${pass} pass / ${fail} fail`);
+if (fail) process.exit(1);
