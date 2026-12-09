@@ -243,7 +243,8 @@ function writeEntry(dir: string, e: CassetteEntry) {
 //   名札（action）ごとの索引ファイル <dir>/_index/<名札の hash>.jsonl に {k: 鍵, p: 問題, at: 初めて録った時} を1行ずつ足し、
 //   探す時は「同じ名札・同じ問題」の録音だけを読む（無ければ同じ名札の新しい順に NEAR_INDEX_MAX 個）。時間で打ち切らない＝off と on で同じ物を引く。
 //   索引は _index があれば録るたびに足す（重なりは読む時に外す）。今までの録音は scripts/cassette-index-build.ts で1回作る（_index/_built.txt が出来てから引く）
-export const NEAR_INDEX_DIR = "_index", NEAR_INDEX_BUILT = "_built.txt", NEAR_INDEX_MAX = 500;
+// 2026-12-09 実測（19万個）: 同じ問題が無い時に500個読むと3.6秒 → 50個で0.3秒。同じ問題がある時は0.07〜0.3秒（今までは毎回0.8秒で打ち切り・引けない）
+export const NEAR_INDEX_DIR = "_index", NEAR_INDEX_BUILT = "_built.txt", NEAR_INDEX_MAX = 50;
 export const cassetteNearIndexOn = (env: Record<string, string | undefined> = process.env): boolean => String(env.EXAM_CASSETTE_NEAR_INDEX ?? "").trim().toLowerCase() === "on";
 export function nearIndexFile(dir: string, action: string | null): string {
   return join(dir, NEAR_INDEX_DIR, `${createHash("sha256").update(action ?? "\u0000none").digest("hex").slice(0, 16)}.jsonl`);
