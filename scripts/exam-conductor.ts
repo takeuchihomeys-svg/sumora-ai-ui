@@ -793,6 +793,22 @@ async function addJob(): Promise<void> {
       try { for (const [id, why] of readGateExcluded(cwd)) if (ids.includes(id)) unsolvable[id] = `申込の門で外れた${why ? `・${String(why).slice(0, 40)}` : ""}`; } catch { /* 一覧が無ければ見ない */ }
       const neverPassed: Record<string, string> = {};
       for (const id of ids) { if (unsolvable[id]) continue; try { const u = unsolvableFromObs(readObs(id)); if (u) neverPassed[id] = u; } catch { /* 記録が無ければ見ない */ } }
+      // 2026-12-09 作業員L2代目（統括役 13:12 ③・EXAM_ADD_SKIP_BRAIN_NULL=on・既定 off）: 直近7日の結果の口で「ブレインが null で一度も解けていない」問題も外す
+      try {
+        const pfm = await import("./lib/exam-preflight");
+        if (pfm.skipBrainNullOn(process.env) && !flag("force")) {
+          const since = Date.now() - 7 * 86_400_000, want = new Set(ids), marks: import("./lib/exam-preflight").RowMark[] = [];
+          for (const f of readdirSync(RES).filter((x) => x.endsWith(".out.log") && !/-probe-(off|on)\.out\.log$/.test(x))) {
+            let st: ReturnType<typeof statSync>; try { st = statSync(join(RES, f)); } catch { continue; }
+            if (st.mtimeMs < since) continue;
+            let txt = ""; try { txt = readFileSync(join(RES, f), "utf8"); } catch { continue; }
+            for (const l of txt.split(/\r?\n/)) { const r = pfm.parseRowMark(l); if (r && want.has(r.id)) marks.push({ ...r, label: f.replace(/\.out\.log$/, ""), atMs: st.mtimeMs }); }
+          }
+          const bn = pfm.brainNullNeverSolved(marks, ids.filter((id) => !unsolvable[id]));
+          for (const [id, why] of Object.entries(bn)) unsolvable[id] = why;
+          if (Object.keys(bn).length) log(`  積む前の関所: ブレインが null で一度も解けていない問題 ${Object.keys(bn).join(",")}（EXAM_ADD_SKIP_BRAIN_NULL=on・--force で越える）`);
+        }
+      } catch { /* 読めなければ外さない */ }
       const examNight = join(cwd, "..", "exam-night");
       const pf = preflightAdd({
         runner: job.runner, cwd, hasEnvFile: existsSync(join(cwd, ".env.local")), fallbackCwd: existsSync(join(examNight, ".env.local")) && examNight !== cwd ? examNight : null,
@@ -1399,7 +1415,7 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
       let skipProbe = false;
       if (pm !== "off" && targets.length && onSwP.length && !j.dig && (!j.runner || j.runner === "brain-exam") && probeAutoSkipOn(process.env)) {
         if (j.probe === "force") log(`  probe の自動の飛ばし: 依頼が --probe=force → 必ず probe する`);
-        else { const d = probeSkipDecision(readProbeHistory(histFile), onSwP); if (d.skip) { skipProbe = true; log(`  probe の自動の飛ばし: ${d.why}`); } }
+        else { const d = probeSkipDecision(readProbeHistory(histFile), onSwP); if (d.skip) skipProbe = true; log(`  probe の自動の飛ばし: ${d.why}`); } // 12/09 13:12 ①: 飛ばさない時も判断の行を出す（流れた訳が分かるように）
       }
       if (pm !== "off" && targets.length && onSwP.length && !j.dig && (!j.runner || j.runner === "brain-exam") && !skipProbe) {
         const probeT0 = Date.now();

@@ -95,6 +95,39 @@ export function unsolvableFromObs(obs: ReadonlyArray<{ sig: string; at?: string 
   return passes === 0 ? `直近の記録 ${obs.length}回とも不合格` : null;
 }
 
+/**
+ * 2026-12-09 作業員L2代目（統括役 13:12 ③・作業員C の数え q072・q077・q097・q113・q116・q119・q137・q150）:
+ *   deepseek-all でブレインが null になり、直近の結果で一度も解けていない問題は比べに使えない（前も今も null＝「比べた問題が少ない」の回になる）。
+ *   揺れの記録（brain-exam-flake）は null の回を残さないので、結果の口（exam-queue/results/*.out.log）の行で数える。
+ *   EXAM_ADD_SKIP_BRAIN_NULL=on（既定 off）で積む前に外す（前も今も解けない問題と同じ扱い・--force で越える）
+ */
+export function skipBrainNullOn(env: Record<string, string | undefined> = process.env): boolean {
+  return String(env.EXAM_ADD_SKIP_BRAIN_NULL ?? "").trim().toLowerCase() === "on";
+}
+export type RowMark = { id: string; pass: boolean; brainNull: boolean; label: string; atMs: number };
+/** 試験の口の1行（「✕ q097#1 […] … 失敗: ブレインが null」・レーン付きは「[YUMA4] ✕ …」）を読む（純関数）。合わない行は null */
+export function parseRowMark(line: string): { id: string; pass: boolean; brainNull: boolean } | null {
+  const m = line.match(/^(?:\[[^\]]{1,20}\] )?([○✕]) (q\d+)#\d+ /);
+  if (!m) return null;
+  return { id: m[2], pass: m[1] === "○", brainNull: m[1] === "✕" && /失敗: ブレインが null/.test(line) };
+}
+/**
+ * 直近の結果で「ブレインが null で一度も解けていない」問題（純関数）。問題ごとに新しい順 last 件（既定 8）を見て、
+ *   合格 0・null が minNull 回（既定 2）以上・null が半分以上の時だけ外す。1本の依頼の中の前（main）と今の2回も数える（別のコードで2回とも null＝問題の側の欠け・12/09 movein-p1 の q097・q150）
+ */
+export function brainNullNeverSolved(marks: ReadonlyArray<RowMark>, ids: ReadonlyArray<string>, o: { last?: number; minNull?: number } = {}): Record<string, string> {
+  const last = o.last ?? 8, minNull = o.minNull ?? 2;
+  const out: Record<string, string> = {};
+  for (const id of ids) {
+    const mine = marks.filter((m) => m.id === id).slice().sort((a, b) => b.atMs - a.atMs).slice(0, last);
+    if (!mine.length || mine.some((m) => m.pass)) continue;
+    const nulls = mine.filter((m) => m.brainNull);
+    const labels = new Set(nulls.map((m) => m.label));
+    if (nulls.length >= minNull && nulls.length * 2 >= mine.length) out[id] = `直近の結果 ${mine.length}回で合格 0・ブレインが null ${nulls.length}回（${labels.size}本の依頼）`;
+  }
+  return out;
+}
+
 /** 夜の基準に入れる問題: 前を作る分で流す前に止まった依頼（直近 days 日・結果の verdict が「流す前に止めた」）の問題（穴1） */
 export function stoppedForBaseIds(results: ReadonlyArray<{ label?: string; verdict?: string; at?: string; only?: string }>, o: { nowMs: number; days?: number }): string[] {
   const since = o.nowMs - (o.days ?? 2) * 86_400_000;
