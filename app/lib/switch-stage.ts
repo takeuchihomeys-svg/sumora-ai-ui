@@ -242,6 +242,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PREF_MAP_TIERS", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み ②・作業員C のこだわりの地図の上）: 地図の必須・NG の項目は第二の段で替えない・一番先にゆるめてよいのが家賃なら第二は+1万（pref-map-tiers・API の出口だけ・地図なしは今のまま）
   { name: "PREF_MAP_RELAX_ORDER", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み ③）: condition_tiers.relax_order に地図のゆるめる順を1手ずつの値で（拡張が0件・少ない時に当てる・Cursor H）
   { name: "APPLY_READINESS_WIDE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#678）: 申込の近さを窓20通でなく7日の通で測る（2026-11-23 作業員L・今までは env だけ）。hot の番が増える＝ブレインの入力が変わる＝試験の後に段で上げる
+  { name: "MEMO_LLM_STAFF_MASK", defaultStage: { kind: "all" } }, // 2026-12-10 作業員L2: メモの読み取り（DeepSeek）の前に電話の記録・スタッフの手書きの行を伏せる（customer-memo.memoLlmStaffMaskOn・既定 all）
+  { name: "ROUTE_SUBSTATE_ALSO_AT", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（#1019）: 駅の中の状態を隣の駅でも合うと数える（route-record.substateAlsoAtOn・今までは env だけ＝表の all が届かなかった）
   { name: "VIEWING_LAPSED_BRANCH", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み・#621）: 内覧後で実施が未確認の番に地図の分かれ道「内覧が流れた」を開く（apply-route-next.lapsedViewingBranchOn・今までは env だけ）。ブレインの入力が変わる＝試験の後に段で上げる
   { name: "VIEWING_LAPSED_FROM_HISTORY", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み・#621）: 分かれ道「内覧が流れた」に渡す「実施は未確認」を viewing_history でも確かめる（その日に done の行があれば内覧した＝開かない・viewing-lapsed-signal.ts）。VIEWING_LAPSED_BRANCH と一緒に上げる
   { name: "VIEWING_SCHEDULED_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739・統括役の頼み）: 内覧予定の駅に、内覧まで何日・待ち合わせの案内・今日の挨拶・案内の後のお客様の通の事実の1行（station-gap-lines・ブレインの入力が変わる＝試験の後に段で上げる）

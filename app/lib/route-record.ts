@@ -115,7 +115,10 @@ export const SUBSTATE_ALSO_AT: Readonly<Record<string, readonly string[]>> = {
   cost_installment: ["proposing", "interested"],
 };
 export function substateAlsoAtOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.ROUTE_SUBSTATE_ALSO_AT ?? "").trim().toLowerCase() === "on";
+  // 2026-12-10 作業員L2（台帳 #1019・#619）: 表（rollout_overrides）は 12/09 に all にしたのに、env だけで読んでいて段が届かなかった（本番 7日 381番で印 substate_also_at が0回）。
+  //   サーバーでは段の表でも読む。口が無い所（試験・台本）は今まで通り env の =on だけ（apply-route-next.lapsedViewingBranchOn と同じ形）
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Env, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("ROUTE_SUBSTATE_ALSO_AT", env, { kind: "off" }) : (env.ROUTE_SUBSTATE_ALSO_AT ?? "").trim().toLowerCase() === "on";
 }
 /** 状態が地図の今の位置と合うか（at の駅か分かれ道・ROUTE_SUBSTATE_ALSO_AT=on なら隣の駅も） */
 export function substateAtMatch(sub: Pick<Substate, "id" | "at">, node: string | null, branch: string | null, env?: Env): boolean {

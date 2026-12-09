@@ -9,6 +9,8 @@
 // 並べ方: 悪い所（持ち主つき）→ 変わらない所 → 分からない所（番が少ない・記録が無い）。
 // 台帳: 悪い所だけを work_items（origin=found_gap）に積む候補にする。積むのは BRAIN_HEALTH_LEDGER=on の時だけ（既定 off・記録だけから・題で重ねない）。
 
+import { titleHeadOf, headMergeable } from "./ledger-dedup";
+
 export type HealthArea = "届き" | "効き" | "費用" | "行き止まり" | "答え漏れ";
 export type HealthStatus = "bad" | "ok" | "unknown";
 export type HealthItem = { area: HealthArea; label: string; status: HealthStatus; owner: string; why: string; next?: string };
@@ -94,7 +96,9 @@ export function brainHealthLines(items: ReadonlyArray<HealthItem>, maxBad = 8): 
 export type HealthLedgerRow = { title: string; owner: string; next: string; area: string; priority: number };
 /** 台帳に積む候補（悪い所だけ・既に開いている題は積まない）。積むかは呼ぶ側が brainHealthLedgerOn で決める */
 export function brainHealthLedger(items: ReadonlyArray<HealthItem>, openTitles: readonly string[]): HealthLedgerRow[] {
-  const have = new Set(openTitles);
+  // 2026-12-10 作業員F（二重の台帳の行の根本 その2）: 題の全文で比べていたので、ラベルの（…）が毎朝変わると同じ行をもう1行足していた → 題の頭（「（」の前）で比べる
+  const keyOf = (t: string) => { const h = titleHeadOf(t); return headMergeable(h) ? h : t.replace(/\s/g, ""); };
+  const have = new Set(openTitles.map(keyOf));
   return items.filter((x) => x.status === "bad").map((x) => ({ title: `ブレインの健康: ${x.area}: ${x.label}`, owner: x.owner, next: `${x.why}${x.next ? `／次: ${x.next}` : ""}`.slice(0, 400), area: "ブレインの健康", priority: x.area === "効き" ? 10 : 20 }))
-    .filter((r) => !have.has(r.title));
+    .filter((r) => !have.has(keyOf(r.title)));
 }
