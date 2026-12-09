@@ -22,6 +22,7 @@ import { execFileSync } from "node:child_process";
 import { resolveRouteName, testDeepseekModelOverride, isBrainRouteName, isWriterRouteName } from "../../app/lib/llm-alt-provider";
 import { examEnvFingerprint, readDotenvLocal } from "./exam-env-fp";
 import { currentLane } from "./exam-lane";
+import { pinTimeTolerantOn, sameExceptRelTime } from "./exam-pin-time-tolerant";
 
 /** 2026-10-18: LLM_TEST_DS_MODEL_BY_ACTION で替えた名札のモデル（無ければ null）。名札の無い返信生成は system の先頭で見分ける（llm-alt と同じ） */
 function actionModelOverride(env: Record<string, string | undefined>, action: string | null, body: string | null): string | null {
@@ -375,7 +376,8 @@ export function setCassetteTag(tag: Record<string, string>): void {
 /** 1回の呼び出しの控え（pk＝要求の印・key＝録音の置き場の鍵・sha＝返した答えの本文の印・src＝どこから） */
 export type CallRef = { pk: string; key: string; sha: string; action: string | null; src: "pin" | "replay" | "record" | "miss" | "fail" | "stub";
   /** 2026-11-24 作業員L（#670・切り替えが効いたかの確かめ）: 応答のモデル名と id（読み切りの形だけ・1文字ずつの形は無い） */
-  respModel?: string | null; respId?: string | null };
+  respModel?: string | null; respId?: string | null;
+  /** 2026-12-09 作業員L2代目（EXAM_PIN_TIME_TOLERANT）: main の答えを相対の時刻の小さなずれだけ違う要求に使った */ timeTolerant?: true };
 const callLog = new Map<string, CallRef[]>();
 const pinUsed = new Map<string, Set<number>>();
 let pins: Map<string, CallRef[]> | null = null;
@@ -422,7 +424,7 @@ export function pinsFromRows(rows: Array<{ id: string; rep: number; llmCalls?: C
 }
 function logCall(c: CallRef): CallRef { const k = tagKeyOf(tagNow()); if (k) { let a = callLog.get(k); if (!a) { a = []; callLog.set(k, a); } a.push(c); } return c; }
 /** 同じ pk の main の答え（まだ使っていない物）を探して返す。録音が消えている・sha が合わない時は null */
-function findPinned(dir: string, pk: string): { ref: CallRef; resp: CassetteResponse } | null {
+function findPinned(dir: string, pk: string, fuzzy?: { normBody: string; pkOf: (normBody: string) => string } | null): { ref: CallRef; resp: CassetteResponse; timeTolerant?: true } | null {
   const k = tagKeyOf(tagNow());
   const list = k ? pins?.get(k) : undefined;
   if (!k || !list?.length) return null;
@@ -434,6 +436,20 @@ function findPinned(dir: string, pk: string): { ref: CallRef; resp: CassetteResp
     if (!resp) continue;
     used.add(i);
     return { ref: list[i], resp };
+  }
+  // 2026-12-09 作業員L2代目（scripts/lib/exam-pin-time-tolerant.ts・既定 off）: 同じ鍵が無い時、まだ使っていない main の答えのうち
+  //   要求の違いが「N分前・N時間前・N日経過」の1刻みのずれだけの物を使う（塩・モデルの印が同じ＝録音の本文から作り直した鍵が main の pk と同じ物だけ）
+  if (fuzzy) {
+    for (let i = 0; i < list.length; i++) {
+      if (used.has(i)) continue;
+      const e = readEntry(dir, list[i].key);
+      if (!e || typeof e.normBody !== "string" || !sameExceptRelTime(e.normBody, fuzzy.normBody)) continue;
+      if (fuzzy.pkOf(e.normBody) !== list[i].pk) continue;
+      const resp = e.responses.find((r) => shaOfBody(r.body) === list[i].sha);
+      if (!resp) continue;
+      used.add(i);
+      return { ref: list[i], resp, timeTolerant: true };
+    }
   }
   return null;
 }
@@ -494,10 +510,11 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
     const actionModel = !/deepseek/.test(u!.host) ? actionModelOverride(env, action, body) : null;
     const pk = cassetteKey({ host: u!.host, path: u!.pathname, action, normBody: normBody + cassetteSalt(env, u!.host, actionModel) + (tfp ? `\n#transport=${tfp}` : "") });
     if (pins) {
-      const pin = findPinned(o.dir, pk);
+      const sfx = cassetteSalt(env, u!.host, actionModel) + (tfp ? `\n#transport=${tfp}` : "");
+      const pin = findPinned(o.dir, pk, pinTimeTolerantOn(env) ? { normBody, pkOf: (nb) => cassetteKey({ host: u!.host, path: u!.pathname, action, normBody: nb + sfx }) } : null);
       if (pin) {
         bump(action, (t) => { t.replayed++; t.replayUsd += pin.resp.usd; t.pinned = (t.pinned ?? 0) + 1; });
-        logCall({ pk, key: pin.ref.key, sha: pin.ref.sha, action, src: "pin" });
+        logCall({ pk, key: pin.ref.key, sha: pin.ref.sha, action, src: "pin", ...(pin.timeTolerant ? { timeTolerant: true as const } : {}) });
         return new Response(pin.resp.body, { status: pin.resp.status, headers: { "content-type": pin.resp.contentType, [CASSETTE_HEADER]: "replay", "x-llm-cassette-pin": "1" } });
       }
       if (pinOnly) {
