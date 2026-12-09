@@ -39,9 +39,7 @@ function mgmtClosedText(a: Parameters<typeof noteTimeMapTurn>[0]): string {
     if (a.marks) a.marks.mgmt_closed_line = mgmtClosedMark(st, ln);
     a.blocks?.push({ key: "mgmt_closed_line", text: ln, from: "cs" });
     console.log(JSON.stringify({ tag: "brain:mgmt-closed-line", conversationId: a.conversationId, open: st.open, hour: st.hour, scene: flow.scene }));
-    return `${a.hasPrev ? "
-
-" : ""}${ln}`;
+    return `${a.hasPrev ? "\n\n" : ""}${ln}`;
   } catch (e) {
     console.warn("[mgmt-closed-line] skipped:", e instanceof Error ? e.message : String(e));
     return "";
