@@ -150,6 +150,8 @@ import { joinAixJsonParts } from "@/app/lib/aix-json-parts";
 import { maskExampleForPrompt } from "@/app/lib/example-name-mask"; // 2026-12-03 作業員A（AIX_EXAMPLE_NAME_MASK）: 手本の他のお客様の名前・連絡先を伏せる
 // 2026-10-06 ⑰: {"message"} の JSON が読めない時に生の出力を文にしない（物件ピックアップの下書きに "} が残り名前の行が消えた・十数か所の同じ読み取りを1つに）
 import { readAixMessageJson, stripJsonEdgeResidue } from "@/app/lib/aix-message-json";
+// 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件確認した→物件について の広げ（管理会社と言わない型・入居日について）
+import { aboutizeText, aboutizeOutput, ABOUT_VIA_RULE, ABOUT_VIA_PATTERNS, aboutMoveInFromBody, aboutMoveInInputError, aboutMoveInInfo, aboutMoveInTemplate } from "@/app/lib/aix-check-about";
 import { moveInApplyInviteLine, equipmentDefaultClose, aixTakeuchiFormOn, aixTakeuchiPickupOn, takeuchiPickupSystem, takeuchiPickupConditionsRule } from "@/app/lib/aix-takeuchi-form";
 import { buildEstimateSecondNote, resolveEstimateClosing, ensureEstimateClosing, estimateClosingByAppealOn, type EstimateClosing } from "@/app/lib/estimate-second-message";
 import { loadEstimateAppeal } from "@/app/lib/estimate-appeal-server"; // 2026-10-08 11巡目 竹内さんの送信の形
@@ -1757,6 +1759,8 @@ async function handleAction(request: NextRequest): Promise<Response> {
     const { action, account, customer_name, image_url, image_urls, condition_image_url, property_image_url, customer_conditions, extra_input, parsed_estimate, recent_messages, check_pattern, vacating_note, calendar_info, vacancy_status, has_estimate, move_out_date, keyword, property_name, property_names, property_vacancy_dates, property_count, all_properties_available, prop_statuses, include_estimate_text, show_viewing_invite, app_push_type, appeal_points, other_room_status, conversation_id: conversationId } = body;
     // 2026-09-18 竹内: 見積書送る【AIX】の「🎁 キャンペーン」欄（任意）。入れると2通目（カバーレター）に1文が入る
     const estimateCampaign = typeof body.estimate_campaign === "string" ? body.estimate_campaign : "";
+    // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: AIX【物件確認した】→物件について から送った確認（管理会社と言わない形）。入居日について は常に
+    const checkViaAbout = action === "property_check_result" && (check_pattern === "about_move_in" || (body.check_via === "about" && ABOUT_VIA_PATTERNS.has(String(check_pattern ?? ""))));
 
     // #30: max_tokens 尻切れ検知ログ・max_tokens決定用のアクション名（リクエストスコープ）
     const currentAction = String(action ?? "");
@@ -2559,6 +2563,12 @@ async function handleAction(request: NextRequest): Promise<Response> {
       //   finalize の注意（お客様への返信になっていない等）と**両方**出す（片方で上書きしない）
       // 2026-09-24: 呼び出し側の注意（extra.notice）が finalize・重複の注意を上書きして消していた → 全部つなぐ
       const { notice: extraNotice, ...extraRest } = (extra ?? {}) as Record<string, unknown> & { notice?: unknown };
+      // 2026-12-10 物件について から送る確認: 文に残った「管理会社に／へ（確認・交渉）」の2〜3字だけ外す（結果・金額・日付は1字も変えない）
+      if (checkViaAbout) {
+        const ab = aboutizeOutput(message);
+        if (ab.fixed || ab.left) console.log(JSON.stringify({ tag: "aix:check-about-mgmt-word", conversationId, check_pattern, fixed: ab.fixed, left: ab.left }));
+        message = ab.text;
+      }
       const checkExit = checkResultExit(message);
       const mergedNotice = [notice, typeof extraNotice === "string" ? extraNotice : "", pickupSendExitNotice(message), checkExit.notice, duplicateNotice].filter(Boolean).join("\n");
       return NextResponse.json({ ok: true, message_text: message, ...(mergedNotice ? { notice: mergedNotice } : {}), ...(checkExit.hold ? { send_hold: checkExit.hold } : {}), ...(suggestTemplateCategory ? { suggest_template_category: suggestTemplateCategory } : {}), ...extraRest });
@@ -5584,7 +5594,7 @@ ${pushLine ? `④誘導: 「${pushLine}」` : "④誘導: なし（省略・cta�
     } else if (
       action === "property_check_result" &&
       (check_pattern === "mgmt_screening" || check_pattern === "mgmt_application_status" || check_pattern === "mgmt_contract_terms" || check_pattern === "mgmt_rent_negotiation" || check_pattern === "mgmt_surroundings" ||
-       check_pattern === "vacate_date" || check_pattern === "mgmt_move_in" || check_pattern === "mgmt_initial_cost" || check_pattern === "mgmt_proxy" || check_pattern === "mgmt_two_person" || check_pattern === "mgmt_occupant" || check_pattern === "mgmt_room_hold" || check_pattern === "mgmt_floor_color" || check_pattern === "mgmt_lifeline" || check_pattern === "mgmt_company" || check_pattern === "mgmt_parking" || check_pattern === "mgmt_pet" || check_pattern === "mgmt_equipment" || check_pattern === "mgmt_availability" || check_pattern === "nearby_parking" || check_pattern === "owner_other")
+       check_pattern === "vacate_date" || check_pattern === "mgmt_move_in" || check_pattern === "about_move_in" || check_pattern === "mgmt_initial_cost" || check_pattern === "mgmt_proxy" || check_pattern === "mgmt_two_person" || check_pattern === "mgmt_occupant" || check_pattern === "mgmt_room_hold" || check_pattern === "mgmt_floor_color" || check_pattern === "mgmt_lifeline" || check_pattern === "mgmt_company" || check_pattern === "mgmt_parking" || check_pattern === "mgmt_pet" || check_pattern === "mgmt_equipment" || check_pattern === "mgmt_availability" || check_pattern === "nearby_parking" || check_pattern === "owner_other")
     ) {
       let mgmtInfo = extra_input ? String(extra_input).trim() : "";
       // 2026-09-16 竹内（カイナ事例）: 代理契約の可否。入れるのは物件名と可能／不可だけで、あとは会話に合わせる
@@ -5722,6 +5732,12 @@ ${pushLine ? `④誘導: 「${pushLine}」` : "④誘導: なし（省略・cta�
         const roomSuffix = moveInRoomNo ? `${moveInRoomNo}号室` : "";
         const guidanceLabel = moveInGuidanceType === "申込" ? "申込誘導" : "内覧誘導";
         mgmtInfo = `物件名: ${moveInPropName}${roomSuffix}\n退去予定日: ${moveInVacateDate}\n最短入居可能時期: ${moveInMonth}${moveInPeriod}\n誘導タイプ: ${guidanceLabel}`;
+      } else if (check_pattern === "about_move_in") {
+        // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件について→入居日について（現況・退去予定・入居可能時期・誘導）。管理会社と言わない型
+        const am = aboutMoveInFromBody(body);
+        const amErr = aboutMoveInInputError(am);
+        if (amErr) throw new Error(amErr);
+        mgmtInfo = aboutMoveInInfo(am);
       } else if (check_pattern === "mgmt_availability") {
         const availabilityStatus = body.mgmt_availability_status as string | undefined;
         if (availabilityStatus !== "available" && availabilityStatus !== "ended") throw new Error("募集状況が必要です");
@@ -5750,7 +5766,7 @@ ${pushLine ? `④誘導: 「${pushLine}」` : "④誘導: なし（省略・cta�
         const label = m.sender === "staff" && m.imageUrl ? staffImageLabels.get(m.imageUrl) : undefined;
         return { sender: m.sender, text: label ? `[画像: ${label}の資料・御見積書]` : m.text };
       });
-      const mgmtTarget = check_pattern !== "mgmt_proxy" && check_pattern !== "mgmt_two_person" && check_pattern !== "mgmt_occupant" && check_pattern !== "mgmt_room_hold" && check_pattern !== "mgmt_floor_color" && check_pattern !== "mgmt_lifeline" && check_pattern !== "mgmt_move_in" && !(typeof property_name === "string" && property_name.trim())
+      const mgmtTarget = check_pattern !== "mgmt_proxy" && check_pattern !== "mgmt_two_person" && check_pattern !== "mgmt_occupant" && check_pattern !== "mgmt_room_hold" && check_pattern !== "mgmt_floor_color" && check_pattern !== "mgmt_lifeline" && check_pattern !== "mgmt_move_in" && check_pattern !== "about_move_in" && !(typeof property_name === "string" && property_name.trim())
         ? resolveConfirmTargetProperty(mgmtTargetRows, { topic: confirmTopicForCheckPattern(String(check_pattern)) })
         : null;
       if (mgmtTarget) {
@@ -5876,6 +5892,14 @@ ${guidanceRule}`,
 ・誘導タイプ「内覧誘導」の場合: [誘導文]＝「退去後のご内覧となりますが、[お客様名]ご都合よろしいお日にちにご案内させて頂きます😊！！」
 ・[誘導文]は必ず改行して最後の行に付ける`,
         },
+        // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件について→入居日について（aix-check-about.ts の型）
+        ...(check_pattern === "about_move_in" ? { about_move_in: (() => {
+          const am = aboutMoveInFromBody(body);
+          return aboutMoveInTemplate(am, {
+            apply: moveInApplyInviteLine("[お客様名]"),
+            viewing: am.status === "空室" ? "[お客様名]ご都合よろしいお日にちにご内覧のご案内させて頂きます😊！！" : "退去後のご内覧となりますが、[お客様名]ご都合よろしいお日にちにご案内させて頂きます😊！！",
+          });
+        })() } : {}),
         mgmt_initial_cost: (() => {
           const mgmtCostType = body.mgmt_cost_type as string | undefined;
           if (mgmtCostType === "estimate") {
@@ -6041,7 +6065,9 @@ ${guidanceClose}` : ""}`,
 ${guidanceRule}`,
         };
       }
-      const mgmtDef = MGMT_PATTERNS[String(check_pattern)];
+      // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件について から送る時（check_via=about）は「管理会社」と言わない型・指示にする
+      const mgmtDef0 = MGMT_PATTERNS[String(check_pattern)];
+      const mgmtDef = checkViaAbout && mgmtDef0 ? { label: mgmtDef0.label, format: aboutizeText(mgmtDef0.format), rules: mgmtDef0.rules.includes(ABOUT_VIA_RULE) ? aboutizeText(mgmtDef0.rules) : `${aboutizeText(mgmtDef0.rules)}\n${ABOUT_VIA_RULE}` } : mgmtDef0;
 
       const mgmtCostType = body.mgmt_cost_type as string | undefined;
       const isNegotiation = mgmtCostType === "negotiation";
@@ -6140,8 +6166,8 @@ ${check_pattern === "mgmt_proxy" || check_pattern === "mgmt_two_person" || check
       // ブロック: [global ルール 1h] → [固定の頭＋action 別ルール 5m] → [フォーマット・置き換えルール・厳守ルール（動的）→ 挨拶フレーズ]
       const mgmtSystemSpec: SystemSpecBlocks = {
         semiStatic: mgmtRules.global.replace(/^\n\n/, ""),
-        routeStatic: mgmtSystemHead + mgmtRules.action,
-        dynamic: mgmtSystemTail,
+        routeStatic: checkViaAbout ? aboutizeText(mgmtSystemHead + mgmtRules.action) : mgmtSystemHead + mgmtRules.action,
+        dynamic: checkViaAbout ? aboutizeText(mgmtSystemTail) : mgmtSystemTail,
       };
 
       message_text = await callClaude(
