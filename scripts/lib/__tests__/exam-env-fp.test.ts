@@ -138,5 +138,14 @@ ok("録音の印: LLM_CASSETTE_REP=off で rep の印を止める", cassetteRunS
   const { collectReaders } = require("../exam-env-fp") as typeof import("../exam-env-fp");
   const m = collectReaders(['if (stageOn("AAA_SW", null, env, [])) x();', 'await stageOnNow("BBB_SW", conversationId);']);
   if (!m.has("AAA_SW") || !m.has("BBB_SW")) throw new Error("段階で読む口が拾えない");
+  // 2026-12-09 作業員L2代目: 名前を変数に置いてから読む形（app/lib/brain-cond-object-guard.ts の実物の形）
+  const m2 = collectReaders([
+    'export function g1(env = process.env): boolean {\n  const g = (globalThis as { __switchStagedOn?: StagedFn }).__switchStagedOn;\n  const name = "CCC_GUARD";\n  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";\n}',
+    'const name = "DDD_LABEL"; console.log(name);',
+  ]);
+  if (!m2.has("CCC_GUARD")) throw new Error("名前を変数に置いて読む形が拾えない");
+  if (m2.has("DDD_LABEL")) throw new Error("env で読まない const name まで拾った");
+  const arNow = appReaders(".");
+  for (const nm of ["BRAIN_COND_OBJECT_GUARD", "ACK_OPENER_EITHER", "COMMUTE_COLUMN_PLACE", "NEW_ARRIVAL_SENT_ROOM_ONLY", "REACTION_PASS_WIDE"]) if (!arNow.has(nm)) throw new Error(`app/ の ${nm} が読む名前に入らない`);
   console.log("exam-env-fp の段階の口 ok");
 }
