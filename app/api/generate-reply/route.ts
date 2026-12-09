@@ -149,6 +149,7 @@ import {
 // 2026-09-12 竹内方針C: 呼び名のサーバー側決定（DB名・履歴・is_aix_generated）。check-reply と同じ関数
 import { resolveAddressNameForConversation } from "@/app/lib/address-name-server";
 import { createExitRecorder, withFcRemoved } from "@/app/lib/exit-edits";
+import { keepCheckPromiseAtExit, brainDecidedCheckPromise } from "@/app/lib/keep-check-promise";
 import { isEvaluativePrinciple, principleEvalFilterEnabled } from "@/app/lib/principle-eval";
 import { estimateRedeclareArmed, vacancyRedeclareArmed, brainKeepsRedeclare, logMatchesCurrent, ESTIMATE_REDECLARE_WINDOW_MS } from "@/app/lib/redeclare-gate";
 import { fcKeepsBrainSentence } from "@/app/lib/final-check-answer-keep";
@@ -7303,7 +7304,8 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                 finalCheck = loop.finalCheck;
                 // 2026-10-14 区切り1: 最終チェックの書き直し（引き金の指摘コード＋書き直しの後の applySurfaceFixes）を出口として残す（DOUBLE_DECLARATION の削除もここに出る）
                 exitRec.record(1, "final_check_revision", draftBody, loop.finalDraft, [...(loop.finalCheck.pre_revision_issues ?? []), ...(loop.finalCheck.revision_surface_fixes ?? []).map((f) => `surface:${f}`)]);
-                draftBody = loop.finalDraft; // ベスト草稿（成功時=修正版 / 修正不能時=元ドラフト）
+                // 2026-12-10 作業員D: ブレインが確認の約束を決めた番で、点検の直しが確認の約束の文を消したら戻す（keep-check-promise・既定 off FC_KEEP_CHECK_PROMISE）
+                draftBody = exitRec.record(1, "keep_check_promise", loop.finalDraft, keepCheckPromiseAtExit({ before: draftBody, after: loop.finalDraft, codes: loop.finalCheck.pre_revision_issues ?? [], brainCheck: brainDecidedCheckPromise(brainMeta, turnContract), conversationId, where: "revision1" })); // ベスト草稿（成功時=修正版 / 修正不能時=元ドラフト）
                 if (finalCheck.revision_count === undefined) finalCheck.revision_count = 0;
                 finalCheck.regen_count = 0;
                 // ─── 最終チェック問題→フィードバック再生成ループ（最大1リトライ）────
@@ -7409,7 +7411,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                       const loop2Budget = Math.max(20000, 150000 - (Date.now() - finalCheckStart));
                       const loop2 = await runFinalCheckWithRevision(gen2Body, finalCheckCtx, Math.min(60000, loop2Budget));
                       exitRec.record(2, "final_check_revision", gen2Body, loop2.finalDraft, [...(loop2.finalCheck.pre_revision_issues ?? []), ...(loop2.finalCheck.revision_surface_fixes ?? []).map((f) => `surface:${f}`)]);
-                      draftBody = loop2.finalDraft;
+                      draftBody = exitRec.record(2, "keep_check_promise", loop2.finalDraft, keepCheckPromiseAtExit({ before: draftBody, after: loop2.finalDraft, codes: [...retryIssuesDedup.map((it) => `${it.code}:${it.severity}`), ...(loop2.finalCheck.pre_revision_issues ?? [])], brainCheck: brainDecidedCheckPromise(brainMeta, turnContract), conversationId, where: "regen" }));
                       finalCheck = loop2.finalCheck;
                       // 2026-09-21 竹内: 2回目のチェックでも文体・構成は見せない（1回目と同じ絞り込み）
                       finalCheck.issues = splitFinalCheckIssues(finalCheck.issues).shown;
