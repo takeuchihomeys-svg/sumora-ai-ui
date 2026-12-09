@@ -12,6 +12,7 @@
 // スイッチ TIME_MAP_RECORD（既定 off・記録だけ）: on の時、見張りの番（line_watch_turns.materials.brain.time_map）に予定の並びを残す。ブレインへの1行（TIME_MAP_LINE）は次の段。
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { buildTimeMap, timeMapLine, isBusinessDay, type MoveInInput, type PromiseDue, type TimeEvent, type ViewingInput } from "./time-map";
+import { decideViewingAlign, alignViewings, type AlignMsg, type ViewingAlignKind } from "./time-map-align";
 
 type Env = Record<string, string | undefined>;
 export const timeMapRecordOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("TIME_MAP_RECORD", env, STAGE_OFF);
@@ -34,6 +35,10 @@ export type TimeMapSources = {
   upcomingViewing?: { ymd: string | null; time: string | null } | null;
   calendar?: ReadonlyArray<CalLite> | null;
   overdue?: ReadonlyArray<OverdueLite> | null;
+  /** 2026-12-09 作業員L2代目（TIME_MAP_VIEWING_ALIGN・既定 off）: true の時だけ、今の状況とカレンダーの内覧の日の食い違いを会話で決める（time-map-align）。読むのは呼ぶ側 */
+  alignViewings?: boolean;
+  /** 会話（どちらの日を後で言ったかを見る・古い順でも新しい順でもよい） */
+  msgs?: ReadonlyArray<AlignMsg> | null;
 };
 export type TimeEventSrc = "move_in" | "viewing_state" | "calendar" | "overdue" | "business_day";
 export type TimeMapRec = {
@@ -46,6 +51,8 @@ export type TimeMapRec = {
   n: { viewing_state: number; cal_viewing: number; cal_promise: number; overdue: number };
   /** 今日は管理会社の営業日か */
   open: boolean;
+  /** 内覧の日の食い違い（TIME_MAP_VIEWING_ALIGN の時だけ）: conversation／calendar＝新しい方の1つにした・unresolved＝2つとも注 */
+  vc?: ViewingAlignKind;
 };
 
 const jst = (ms: number) => new Date(ms + 9 * 3_600_000);
@@ -80,7 +87,10 @@ export function timeMapFromSources(s: TimeMapSources): { events: TimeEvent[]; re
     const k = `${d}|calendar`; if (seen.has(k)) continue; seen.add(k);
     pr.push({ kind: "calendar", promisedAt: "", dueAt: `${d}T00:00:00+09:00`, overdue: over, src: "calendar" });
   }
-  const events = buildTimeMap({ todayYmd: today, moveIn: s.moveIn, viewings: [...vMap.values()], promises: pr });
+  const al = s.alignViewings
+    ? decideViewingAlign({ stateYmd: uv?.ymd && uv.ymd >= today ? uv.ymd : null, calYmds: calViews.map((c) => ymdJ(c.atMs)), msgs: s.msgs ?? [] })
+    : null;
+  const events = buildTimeMap({ todayYmd: today, moveIn: s.moveIn, viewings: alignViewings([...vMap.values()] as Array<ViewingInput & { src: "viewing_state" | "calendar" }>, al), promises: pr });
   const srcOf = (e: TimeEvent): TimeEventSrc => {
     if (e.kind === "move_in" || e.kind === "apply_by") return "move_in";
     if (e.kind === "mgmt_next_open") return "business_day";
@@ -95,6 +105,7 @@ export function timeMapFromSources(s: TimeMapSources): { events: TimeEvent[]; re
       mi: { kind: s.moveIn.kind, src: s.moveIn.source ?? null },
       n: { viewing_state: uv?.ymd && uv.ymd >= today ? 1 : 0, cal_viewing: calViews.length, cal_promise: calProms.length, overdue: (s.overdue ?? []).length },
       open: isBusinessDay(today),
+      ...(al ? { vc: al.kind } : {}),
     },
   };
 }

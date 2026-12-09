@@ -4536,7 +4536,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
     }
   } catch (e) { console.warn("[brain-core] situation-timeline skipped:", e instanceof Error ? e.message : String(e)); }
   // 2026-12-09 作業員C（#808 時間の地図・TIME_MAP_RECORD 既定 off・記録だけ・ブレインの材料は変えない）: 入居・内覧・約束・営業日の予定の並びを見張りの番 materials.brain.time_map に（中身は time-map-record-server・この関数の本体が型の解析の上限なので1行）
-  customerStateBlockText += noteTimeMapTurn({ hasPrev: !!customerStateBlockText, marks: materialMarks, blocks: materialBlocks, conversationId, postApply: isPostApplyStatus(convStatus), moveInTime: (pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, msgs: typedMessages, upcomingViewing: customerState?.upcomingViewing ?? null, timeline: situationTimelineRec, overdue: overduePromisesUsed });
+  customerStateBlockText += noteTimeMapTurn({ hasPrev: !!customerStateBlockText, marks: materialMarks, blocks: materialBlocks, ledger: brainLedgerInput, conversationId, postApply: isPostApplyStatus(convStatus), moveInTime: (pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, msgs: typedMessages, upcomingViewing: customerState?.upcomingViewing ?? null, timeline: situationTimelineRec, overdue: overduePromisesUsed });
   let materialConflictsRec: MaterialConflicts | null = null;
   if (BRAIN_MATERIAL_PROVENANCE_ON && opts?.strategy) {
     try {
