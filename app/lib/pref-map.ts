@@ -139,7 +139,9 @@ export function prefMapRuleItems(parts: ReadonlyArray<Pick<CondPart, "item" | "s
     const cur = by.get(p.item);
     const t = String(p.text ?? "").slice(0, QUOTE_MAX);
     if (!cur) { by.set(p.item, { item: p.item, strength: p.strength, texts: t ? [t] : [] }); continue; }
-    if (RANK[p.strength] > RANK[cur.strength]) cur.strength = p.strength;
+    // 2026-12-10 作業員L2（本番の地図で確かめ・8b5d58d4 等）: 強さが上がった時に前の字を残すと「設備=NG「独立洗面台」」（希望の字に NG の強さ）になる
+    //   （希望の欄と NG の欄が同じ項目に入る）。強さが上がった時はその字を先頭に置く（quote＝先頭の字が強さと食い違わない・弱い字も後ろに残す）
+    if (RANK[p.strength] > RANK[cur.strength]) { cur.strength = p.strength; if (t) cur.texts = [t, ...cur.texts.filter((x) => x !== t)].slice(0, 3); continue; }
     if (t && !cur.texts.includes(t) && cur.texts.length < 3) cur.texts.push(t);
   }
   return [...by.values()].sort((a, b) => PREF_KEYS.indexOf(a.item) - PREF_KEYS.indexOf(b.item));
