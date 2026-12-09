@@ -16,6 +16,7 @@ import { USED_MARKERS } from "../../app/lib/material-priority";
 import { SWITCH_TARGET_MARK } from "./exam-snapshot-need";
 import { writeHourOk } from "./auto-forecast";
 import { REACH_PLACES, WHERE_JA } from "./reach-place-table";
+import { findOpenDuplicate, mergeNextStep, titleHeadOf, type OpenRow } from "./ledger-dedup";
 
 export const REACH_WINDOW_DAYS = 7;
 const D = 86_400_000;
@@ -104,11 +105,25 @@ export async function brainReach(sb: SupabaseClient, o: { now?: number; write?: 
       if (Number.isFinite(s) && s >= since) started.push({ it, startMs: s });
     }
   }
-  const openTitles = new Set(all.filter((x) => x.stage !== "done" && x.stage !== "dropped").map((x) => x.title.split("（")[0].trim()));
+  // 2026-12-10 作業員F（統括役の頼み・二重の台帳の行の根本）: 開いた行は switch_name の有無に関わらず読む（足す行には switch_name が無いので、
+  //   前は次の朝の重ね防止に入らず毎朝もう1行足していた）。題の頭か switch_name が同じ開いた行があれば足さずに next_step を更新（scripts/lib/ledger-dedup）
+  const { data: openAll } = await sb.from("work_items").select("id,title,stage,switch_name,next_step").not("stage", "in", "(done,dropped)").limit(5000);
+  const openRows: OpenRow[] = ((openAll ?? []) as OpenRow[]).slice();
   const canWrite = !!o.write && writeHourOk(now);
   const rows: string[] = [];
-  const addRow = async (title: string, full: string, owner: string, next: string, note: string) => {
-    if (openTitles.has(title)) return; openTitles.add(title);
+  const dayJst = new Date(now + 9 * 3600e3).toISOString().slice(5, 10).replace("-", "/");
+  const addRow = async (title: string, full: string, owner: string, next: string, note: string, sw?: string) => {
+    const dup = findOpenDuplicate(openRows, { title, switchName: sw });
+    if (dup) {
+      const merged = mergeNextStep(dup.next_step, next, dayJst);
+      if (!merged) return;
+      if (!canWrite) { rows.push(`    → 台帳の更新の候補: #${dup.id}（${titleHeadOf(dup.title)}）の next に「${next.slice(0, 40)}…」`); return; }
+      const { error: ue } = await sb.from("work_items").update({ next_step: merged, updated_at: new Date(now).toISOString() }).eq("id", dup.id);
+      if (ue) { rows.push(`    → 台帳を更新できない: #${dup.id} ${ue.message}`); return; }
+      dup.next_step = merged; rows.push(`    → 台帳を更新した（足さない）: #${dup.id} ${titleHeadOf(dup.title)}`);
+      return;
+    }
+    openRows.push({ id: -1, title: full, stage: "todo", switch_name: null, next_step: next });
     if (!canWrite) { rows.push(`    → 台帳の候補: ${full}（${owner}）`); return; }
     const { data: ins, error: e } = await sb.from("work_items").insert({ title: full, stage: "todo", owner, origin: "found_gap", next_step: next, requested_at: new Date(now).toISOString() }).select("id").single();
     if (e) { rows.push(`    → 台帳に足せない: ${e.message}`); return; }
@@ -165,7 +180,7 @@ export async function brainReach(sb: SupabaseClient, o: { now?: number; write?: 
     out.closed++;
     if (r.verdict === "届いた") { out.reached++; continue; }
     await addRow(reachTitleOf(it.switch_name), `${reachTitleOf(it.switch_name)}（本番に入って7日で印 ${r.mark} が0回・${r.turns}番・#${it.id}）`, it.owner || "統括役",
-      `#${it.id} ${it.switch_name} の印 ${r.mark} が本番のブレインの記録に出ない。材料に届かない所（入口・条件・段の表）を確かめてつなぐか、印の付け方を直す`, "ブレインへの届き（7日で印0回）");
+      `#${it.id} ${it.switch_name} の印 ${r.mark} が本番のブレインの記録に出ない。材料に届かない所（入口・条件・段の表）を確かめてつなぐか、印の付け方を直す`, "ブレインへの届き（7日で印0回）", it.switch_name);
   }
   tail();
   return out;
