@@ -16,6 +16,8 @@ assert.equal(applyInviteOf(addon, "v4"), true);
 assert.equal(applyInviteOf(addon), false);
 // 改行なしで1行に続いても文で分ける
 assert.equal(closeSentenceOf("〇〇の御見積書となります！！ お気に召されましたらお申込みしお部屋押さえさせて頂きます😌！！ お手隙の際にご査収ください😌！！"), null);
+// ら の抜け（実送信）
+assert.equal(closeSentenceOf("お気に召されましたお申込しお部屋抑えさせて頂きます！"), null);
 // 申込の手順（お客様が決めた後）
 assert.equal(closeSentenceOf("上記フォーマットご入力いただき、ご本人確認書類の写真をお送りください！！\nお送り頂き次第、お部屋お申込し抑えさせて頂きます！！"), null);
 assert.equal(applyInviteOf("ご本人確認書類の写真をお送り頂きますとお申込しお部屋抑えさせて頂きます！！"), false);
