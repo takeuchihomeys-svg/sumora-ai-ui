@@ -156,6 +156,7 @@ import { fcKeepsBrainSentence } from "@/app/lib/final-check-answer-keep";
 import { runFinalCheck, runFinalCheckWithRevision, runGroundedRevision, runDeterministicChecks, safetyLineIssues, sha1, findUnanchoredConditionEchoes, skeletonBlockCodes, cellElementGaps, type CheckResult, type CheckIssue } from "@/app/lib/final-check";
 // 2026-10-02 竹内「ファイナルチェックが必要かどうかの監査」: 要否の判定（既定は影の運用＝記録だけ・FINAL_CHECK_GATE=on で省く）
 import { runFinalCheckGated, type FinalCheckGateLog } from "@/app/lib/final-check-gated";
+import { ngForFinalCheck } from "@/app/lib/ng-mention-asked"; // 2026-12-10 作業員C（FC_NG_EXCLUDE_ASKED）
 import { putExamWriterMarks, writerMarksOf } from "@/app/lib/exam-writer-marks"; // 2026-11-29 作業員L（#884 書き手の側の印・試験の写しの時だけ）
 import { scoreDraftConfidence, draftConfidenceEnabled } from "@/app/lib/draft-confidence";
 import { sceneKeyOf } from "@/app/lib/line-watch-turn";
@@ -7185,6 +7186,8 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                       .filter((p) => p?.property_name)
                       .map((p) => `${p.property_name}${p.room_no ? ` ${p.room_no}` : ""}`)
                   : [];
+                // 2026-12-10 作業員C（ギガ 54f412ce・30日 40/450番）: 名簿は「送った物件ぜんぶ」＝お客様が今聞いている物件の名前まで削っていた。聞かれた物件を外す（FC_NG_EXCLUDE_ASKED=on・印 fc_ng_asked）
+                const ngPropertiesForCheckAsked = ngForFinalCheck(ngPropertiesForCheck, { customerText: message, quotedText: quotedContextNote, brainMeta: brainMeta as Parameters<typeof ngForFinalCheck>[1]["brainMeta"] });
                 // 1回目チェックと再生成後の2回目チェックで同一コンテキストを使う
                 const finalCheckCtx = {
                   dbRules,
@@ -7266,7 +7269,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                     : null,
                   checkpointStage: brainMeta?.checkpoint_stage ?? null, // Fix③: brain実態フェーズ（DB stateと乖離検出用）
                   tpoLabel: tpoNoteForLLM ?? undefined, // TPO場面（感謝返し/ネガ文脈/強推し直後 等）をチェック側にも共有
-                  ngProperties: ngPropertiesForCheck.length ? ngPropertiesForCheck : undefined,
+                  ngProperties: ngPropertiesForCheckAsked.length ? ngPropertiesForCheckAsked : undefined,
                   // 2026-09-08 Fable5 G10/G26/G6/G30: 生成側と同一オブジェクトを検査側に渡す（三者同名）。detCtx / postDetCtx にも同じ行を置く
                   moveOutSubject,                                                  // G10
                   confirmationContext: confirmCtxFinal, activeTaskTypes, ownPropertyReturnedAll, // G26
@@ -7742,7 +7745,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                   brainStrategy: brainLocalFresh ? brainStrategy : null, parallelSearch: parallelSearchReplyOn, cellConflicts, // 2026-09-10 この事例: 会話スコープ方針・セル衝突
                   ledger: ledgerForCtx ?? undefined, isDeliverableReply: isAixPropertySendMode, ledgerStrict: ledgerActive, // 2026-09-09 行動台帳
                   ngProperties: brainFreshForMessage
-                    ? (brainMeta?.property_search_params?.ng_properties ?? []).filter((p) => p?.property_name).map((p) => `${p.property_name}${p.room_no ? ` ${p.room_no}` : ""}`)
+                    ? ngForFinalCheck((brainMeta?.property_search_params?.ng_properties ?? []).filter((p) => p?.property_name).map((p) => `${p.property_name}${p.room_no ? ` ${p.room_no}` : ""}`), { customerText: message, quotedText: quotedContextNote, brainMeta: brainMeta as Parameters<typeof ngForFinalCheck>[1]["brainMeta"] })
                     : undefined,
                 };
                 const postDet = runDeterministicChecks(draftBody, postDetCtx);

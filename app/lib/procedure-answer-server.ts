@@ -13,6 +13,7 @@ import { supabase } from "@/app/lib/supabase-server";
 import { getCustomerState } from "@/app/lib/customer-state-server";
 import { moveInFactOfPickup } from "@/app/lib/aix-material-facts";
 import { normalizePropertyName } from "@/app/lib/property-name-match";
+import { moveInMaterialStale, procedureMaterialFreshDays, procedureMaterialFreshOn } from "@/app/lib/move-in-material-fresh";
 import {
   detectProcedureQuestion, isProcedureReplyQuestion, procedureNeedsMoveIn, resolveProcedurePlan, buildProcedureAnswerNote,
   type ProcedurePlan, type ProcedureTarget,
@@ -26,10 +27,12 @@ export type ProcedureAnswerMaterial = {
   note: string;
   /** どこから読んだか（監査・ログ用） */
   source: "pickup" | "image_details" | "check_result" | "none" | "not_needed";
+  /** 2026-12-10 作業員C: 資料の入居時期が7日より古い（off でも付く＝効く番の印 procedure_material_stale） */
+  stale?: boolean;
 };
 
 /** 対象のお部屋の資料の行（入居時期の行が入っている物を優先）。読めなければ空 */
-export async function loadRoomMaterialLines(o: { conversationId: string; name: string; roomNo: string | null; vacating?: boolean }): Promise<{ lines: string[]; source: ProcedureAnswerMaterial["source"] }> {
+export async function loadRoomMaterialLines(o: { conversationId: string; name: string; roomNo: string | null; vacating?: boolean }): Promise<{ lines: string[]; source: ProcedureAnswerMaterial["source"]; readAt?: string | null }> {
   const rn = roomNorm(o.roomNo);
   const key = normalizePropertyName(o.name);
   // ① 売上サポの行
@@ -37,12 +40,12 @@ export async function loadRoomMaterialLines(o: { conversationId: string; name: s
     .select("property_name, room_no, pdf_text, image_lines, terms, created_at")
     .eq("property_name", o.name).gte("created_at", new Date(Date.now() - PICKUP_MAX_DAYS * 86_400_000).toISOString())
     .order("created_at", { ascending: false }).limit(10);
-  const pick = ((picks ?? []) as Array<{ room_no: string | null; pdf_text: string | null; image_lines: string[] | null; terms: { moveIn?: { kind?: string | null; current?: string | null } | null } | null }>)
+  const pick = ((picks ?? []) as Array<{ room_no: string | null; created_at?: string | null; pdf_text: string | null; image_lines: string[] | null; terms: { moveIn?: { kind?: string | null; current?: string | null } | null } | null }>)
     .find((r) => !!rn && roomNorm(r.room_no) === rn);
   if (pick) {
     const fact = moveInFactOfPickup({ pdf_text: pick.pdf_text, image_lines: pick.image_lines, terms: null });
     const lines = [...(fact?.lines ?? []), ...((pick.image_lines ?? []).filter((l) => !(fact?.lines ?? []).includes(String(l).trim())))];
-    if (lines.length) return { lines, source: "pickup" };
+    if (lines.length) return { lines, source: "pickup", readAt: pick.created_at ?? null };
   }
   // ② 送った画像の読み取り（号室が分かる時は号室も合う行だけ）
   const { data: sent } = await supabase.from("sent_image_properties")
@@ -53,8 +56,8 @@ export async function loadRoomMaterialLines(o: { conversationId: string; name: s
     .map((s) => s.image_url as string);
   if (urls.length) {
     const { data: det } = await supabase.from("image_details").select("image_url, kind, lines, read_at").in("image_url", urls).order("read_at", { ascending: false });
-    const row = ((det ?? []) as Array<{ kind: string | null; lines: string[] | null }>).find((d) => d.kind === "property" && (d.lines ?? []).length > 0);
-    if (row) return { lines: (row.lines ?? []).map((l) => String(l)), source: "image_details" };
+    const row = ((det ?? []) as Array<{ kind: string | null; lines: string[] | null; read_at?: string | null }>).find((d) => d.kind === "property" && (d.lines ?? []).length > 0);
+    if (row) return { lines: (row.lines ?? []).map((l) => String(l)), source: "image_details", readAt: row.read_at ?? null };
   }
   // ③ 物件確認の結果が退去予定（日付は分からない＝確認が要る側に倒れる）
   if (o.vacating) return { lines: ["現況: 退去予定（物件確認の結果）"], source: "check_result" };
@@ -82,9 +85,16 @@ export async function loadProcedureAnswer(o: {
     target = room && room.status !== "ended" ? { name: room.building, roomNo: room.room, vacating: room.vacating } : null;
   }
   const t: ProcedureTarget = target ? { name: target.name, roomNo: target.roomNo } : null;
-  const mat = target ? await loadRoomMaterialLines({ conversationId: o.conversationId, name: target.name, roomNo: target.roomNo, vacating: target.vacating }) : { lines: [], source: "none" as const };
+  let mat: { lines: string[]; source: ProcedureAnswerMaterial["source"]; readAt?: string | null } = target ? await loadRoomMaterialLines({ conversationId: o.conversationId, name: target.name, roomNo: target.roomNo, vacating: target.vacating }) : { lines: [], source: "none" as const };
+  // 2026-12-10 作業員C（ギガ 54f412ce）: 資料の読み取りから7日を過ぎた入居時期は「分からない」扱い（PROCEDURE_MATERIAL_FRESH=on・move-in-material-fresh.ts）
+  let stale = false;
+  if (mat.lines.length && mat.source !== "check_result" && moveInMaterialStale(mat.readAt, Date.now(), procedureMaterialFreshDays())) {
+    const on = procedureMaterialFreshOn(); stale = true;
+    console.log(JSON.stringify({ tag: "procedure-answer:material-stale", conversationId: o.conversationId, on, readAt: mat.readAt, target: target?.name ?? null }));
+    if (on) mat = { lines: [], source: mat.source, readAt: mat.readAt };
+  }
   const plan = resolveProcedurePlan({ question, target: t, materialLines: mat.lines });
-  return { plan, note: buildProcedureAnswerNote(plan), source: mat.source };
+  return { plan, note: buildProcedureAnswerNote(plan), source: mat.source, ...(stale ? { stale: true } : {}) };
 }
 
 /** 時間の枠つき（返信生成・ブレインは待ちすぎない）。枠を過ぎたら null＝今まで通り */
