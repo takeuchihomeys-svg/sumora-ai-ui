@@ -611,4 +611,7 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   {q: "物件オススメの帖数の出口で台帳が無い時は外すか",gold: ["b27467fd"],from: "decision-1203"},
   {q: "希望エリアに天王寺とだけ書いた人は所在地と駅のどちらで検索するか",gold: ["d0a0ef0a"],from: "decision-1209"},
   {q: "区と駅が同じ名前の語で会話に駅の手がかりがある時はどう読むか",gold: ["d0a0ef0a"],from: "decision-1209"},
+  {q: "AIX の2通目の締めに内覧か申込への一言を添えるのはどんな時か",gold: ["a14ec8a1"],from: "decision-1209"},
+  {q: "AIX の2通目に見積へ誘う一言を入れてよいか",gold: ["a14ec8a1"],from: "decision-1209"},
+  {q: "AIX_BRAIN_AIM_NUDGE は前の2通目の何を見るか",gold: ["a14ec8a1"],from: "decision-1209"},
 ];
