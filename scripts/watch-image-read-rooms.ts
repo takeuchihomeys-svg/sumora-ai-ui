@@ -6,7 +6,7 @@
 //   DB を読むのは22時〜8時（JST）だけ（営業時間の重い読みを避ける・--force で外す）。
 //   終わりのコード: 0＝変わらない／2＝下がった欄がある（統括役へ・all にしない）／3＝数が足りず判定しない
 import { createClient } from "@supabase/supabase-js";
-import { fillRates, compareFill, type FactsRow } from "./lib/image-read-fill";
+import { fillRates, compareFill, isBackfillRow, type FactsRow } from "./lib/image-read-fill";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=").slice(1).join("=");
 const since = arg("since");
@@ -22,7 +22,7 @@ async function main() {
   const win = async (from: number, to: number): Promise<FactsRow[]> => {
     const out: FactsRow[] = [];
     for (let off = 0; ; off += 1000) {
-      const { data, error } = await sb.from("sent_image_properties").select("facts").not("facts", "is", null)
+      const { data, error } = await sb.from("sent_image_properties").select("facts, source").not("facts", "is", null)
         .gte("facts_read_at", new Date(from).toISOString()).lt("facts_read_at", new Date(to).toISOString())
         .order("facts_read_at", { ascending: true }).range(off, off + 999);
       if (error) throw new Error(error.message);
@@ -31,8 +31,13 @@ async function main() {
     }
     return out;
   };
-  const before = fillRates(await win(t0 - h, t0));
-  const after = fillRates(await win(t0, Math.min(t0 + h, Date.now())));
+  // 2026-12-10 作業員D（統括役の頼み）: 読み直しの行（source が aix_log:*・facts.backfill）は外す（--with-backfill で外さない）
+  const withBf = process.argv.includes("--with-backfill");
+  const rawB = await win(t0 - h, t0), rawA = await win(t0, Math.min(t0 + h, Date.now()));
+  const keep = (rs: FactsRow[]) => (withBf ? rs : rs.filter((r) => !isBackfillRow(r)));
+  console.log(`読み直しの行を${withBf ? "含めた" : "外した"}: 前 ${rawB.length - keep(rawB).length}行・後 ${rawA.length - keep(rawA).length}行`);
+  const before = fillRates(keep(rawB));
+  const after = fillRates(keep(rawA));
   const r = compareFill(before, after, drop, minN);
   console.log(`前の窓 n=${before.n}（rooms あり ${before.rooms}）／後の窓 n=${after.n}（rooms あり ${after.rooms}）`);
   for (const d of r.diffs) console.log(`${d.flag ? "⚠" : " "} ${d.key.padEnd(18)} ${(d.before * 100).toFixed(1).padStart(5)}% → ${(d.after * 100).toFixed(1).padStart(5)}%  (${d.diffPt >= 0 ? "+" : ""}${d.diffPt}pt)`);
