@@ -48,6 +48,29 @@ export function problemKeys(raw: unknown): Map<string, string> {
   return m;
 }
 
+// ── ⑥ 問題の置き場の食い違い（2026-12-09 作業員D・統括役の頼み・作業員C の 12/09 昼の件）────────────
+//   作業ツリー c-search-brain-1209 の problems.json（424問）に q562〜q565 が無く、共有の置き場（.claude/exam-cache/brain-exam-problems）と exam-night には有った。
+//   そのまま積むと「問題が無い」になる所だった（作業ツリー側だけ古い）。積む前に、依頼の --only・--eff の番号を作業ツリーの problems.json と置き場で突き合わせ、
+//   ・作業ツリーに無い番号（置き場にだけ有る・どちらにも無い）→ 断る（brain-exam.ts の置き場からの書き直し・brain-exam-add --rebuild --only= で載せてから積む）
+//   ・同じ番号で会話か時刻が置き場のどれとも違う → 取り違えとして断る（置き場に無い番号は比べない）。止める env: EXAM_ADD_STORE_CHECK=off
+export type StoreEntry = { conv: string | null; at: string | null };
+const atKey = (x: unknown): string | null => { if (x == null) return null; const t = Date.parse(String(x)); return Number.isFinite(t) ? String(t) : String(x); };
+/** problemKeys の値（JSON の [conv, at, …]）から会話と時刻 */
+export function keyConvAt(key: string | undefined): StoreEntry | null { if (!key) return null; try { const a = JSON.parse(key) as unknown[]; return { conv: a[0] == null ? null : String(a[0]), at: a[1] == null ? null : String(a[1]) }; } catch { return null; } }
+export function storeMismatch(ids: readonly string[], cwdProblems: ReadonlyMap<string, string>, storeOf: (id: string) => StoreEntry[] | null, env: Env = process.env): { missing: string[]; clash: string[]; inStoreOnly: string[] } {
+  const out = { missing: [] as string[], clash: [] as string[], inStoreOnly: [] as string[] };
+  if (offOf(env, "EXAM_ADD_STORE_CHECK")) return out;
+  for (const id of [...new Set(ids)]) {
+    const st = storeOf(id);
+    if (!cwdProblems.has(id)) { out.missing.push(id); if (st && st.length) out.inStoreOnly.push(id); continue; }
+    if (!st || !st.length) continue;
+    const mine = keyConvAt(cwdProblems.get(id));
+    if (!mine) continue;
+    if (!st.some((e) => e.conv === mine.conv && atKey(e.at) === atKey(mine.at))) out.clash.push(id);
+  }
+  return out;
+}
+
 // ── ④ 固まりの見張り ─────────────────────────────────────────
 export type ClaimFile = { file: string; label: string; runner?: string | null; claimedAtMs: number; maxMin: number };
 /** 取った印のまま上限時間の2倍（最低80分）を越えた試験の依頼。今この係が流している label は除く・tsc の依頼は見ない */
@@ -77,6 +100,7 @@ export function refusalLine(rows: readonly Refusal[], nowMs: number): string {
 }
 /** 断った理由の文から種類 */
 export function refusalKindOf(why: string): string {
+  if (/問題の置き場/.test(why)) return "問題の置き場";
   if (/origin\/main より/.test(why)) return "作業ツリーが古い";
   if (/届く問題|材料のある問題/.test(why)) return "届かない";
   if (/前の基準|写しが無い/.test(why)) return "前が作れない";

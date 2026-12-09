@@ -62,5 +62,6 @@ t("2晩続いた訳（上位3つの重なり）", () => {
 });
 t("$ の字を読む", () => { assert.equal(parseUsd("$0.113"), 0.113); assert.equal(parseUsd(undefined), 0); });
 
+t("断り: 問題の置き場の食い違い", () => assert.equal(classifyRefusal({ at: "2026-12-09T03:00:00Z", label: "x", kind: "問題の置き場", why: "問題の置き場の食い違い: …" }), "store_mismatch"));
 console.log(`\nexam-unusable: ${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);
