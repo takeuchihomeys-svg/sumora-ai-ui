@@ -28,7 +28,7 @@
 | 分:move_in_later | 6／6（全部外れ） | 竹内さんは約束の返信 5・見積へ 1。q482（入居まで約108日の初回→今から探す約束）✕ | 入居の希望まで何日・約110日の線の内か外か | 線の外（111日〜）は FAR_MOVE_IN_FACT（既定 on）。ROUTE_MOVE_IN_LATER_SPLIT（#737・既定 off）が次の一手を替える。**線の内の事実の1行は無い** | **作った（MOVE_IN_LATER_STATE_LINE）** |
 | 分:rank_offered | 3／0 | — | 番手・前の申込の結果待ちか | 物件確認の札 | 外れ無し（足さない） |
 | 分:rank_waiting | 0／0 | — | 番手の結果がいつ出るか | なし（管理会社に聞いて分かる＝AIX の番） | 足さない（AIX の番） |
-| 分:new_arrival_wait | 1／0 | q521（新着待ちの中で家賃の上限を言い直した→絞ってピックアップの約束）✕ | 新着待ちに入った時・その後に条件の言い直しがあったか | 条件変更の分かれ道（condition_change）・meta.property_search_params | 作れる（条件の前後の比べ）が、例が1問。次の候補 |
+| 分:new_arrival_wait | 1／0 | q521（新着待ちの中で家賃の上限を言い直した→絞ってピックアップの約束）✕ | 新着待ちに入った時・その後に条件の言い直しがあったか | 条件変更の分かれ道（condition_change）・meta.property_search_params | 作った（NEW_ARRIVAL_WAIT_STATE_LINE・既定 off・a1540228f・約束から何日＋約束の後の条件の言い直し・印 new_arrival_wait_state）。試験は q521＋竹内さんの番から足す問題で |
 | 分:silent | 0／0 | — | 最後のこちらの通からの時間 | SILENT_SINCE_OURS_LINE（#805） | 済み |
 | 分:postponed | 2／0 | q023 ○ | 延期の理由・次の時期 | 番の型 postpone_cancel | 外れ無し |
 | 分:viewing_lapsed | 0／0 | q023・q487（customer-state の「実施は未確認」） | 内覧できたか | customer-state stageDetail「実施は未確認」（VIEWING_LAPSED_BRANCH・23a0758d4 で段の表で読む） | 済み（#621・試験待ち） |
