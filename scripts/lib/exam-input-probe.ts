@@ -156,3 +156,12 @@ export function probeSkipDecision(history: readonly ProbeHistoryRow[], onSwitche
   if (rate < maxRate) return { skip: true, why: `${key} は過去 ${runs}回で ${drop}/${n} しか外せない（${Math.round(rate * 100)}%・probe ${secs}秒）→ probe を飛ばす`, ...base };
   return { skip: false, why: `${key} は過去 ${runs}回で ${drop}/${n} 外せた（${Math.round(rate * 100)}%）→ probe する`, ...base };
 }
+
+/**
+ * 2026-12-09 作業員L2（統括役の頼み・作業員C の報告 on3d-p1 で q476・q565 の材料が欠けた）: probe を流した後・本番の前に鍵が要る読みをもう一度解くか。
+ *   probe の子が残した頼み（同じ問題・同じ鍵）は、流す前の解き（before）より後にでき、本番の回の後（after）まで解かれなかった。
+ *   EXAM_PROBE_NEAR_RESOLVE=on（既定 off）で、probe を流した依頼（係が inputProbe を付けた・諦めた回も）だけ
+ */
+export function needProbeNearResolve(inputProbe: unknown, env: Record<string, string | undefined> = process.env): boolean {
+  return !!inputProbe && String(env.EXAM_PROBE_NEAR_RESOLVE ?? "").trim().toLowerCase() === "on";
+}

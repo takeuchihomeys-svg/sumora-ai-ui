@@ -79,6 +79,9 @@ const row = (id: string, pks: string[], o: Partial<ProbeRow> = {}, src = "replay
       t("記録のファイル: 読めない行は外す・無ければ空", readProbeHistory(hf).length === 2 && readProbeHistory(join(hdir, "none.jsonl")).length === 0);
       rmSync(hdir, { recursive: true, force: true });
     }
+    { const { needProbeNearResolve } = await import("../exam-input-probe");
+      t("probe の後の鍵の読み: 既定 off は解かない", !needProbeNearResolve({ mode: "on" }, {}));
+      t("probe の後の鍵の読み: on で probe を流した依頼だけ解く", needProbeNearResolve({ mode: "on" }, { EXAM_PROBE_NEAR_RESOLVE: "on" }) && !needProbeNearResolve(undefined, { EXAM_PROBE_NEAR_RESOLVE: "on" })); }
     const e = probeEnvs({ SW: "on", OTHER: "on", EXAM_X: "1" }, ["SW"]);
     t("子の env: 試すスイッチだけ off・ほかはそのまま・probe・入力の差なし", e.off.SW === "off" && e.off.OTHER === "on" && e.on.SW === "on" && e.off.LLM_CASSETTE === "probe" && e.on.EXAM_INPUT_DIFF === "off");
     t("スイッチ: 既定 off・shadow・on", inputDiffMode({}) === "off" && inputDiffMode({ EXAM_SELECT_INPUT_DIFF: "shadow" }) === "shadow" && inputDiffMode({ EXAM_SELECT_INPUT_DIFF: "on" }) === "on");
