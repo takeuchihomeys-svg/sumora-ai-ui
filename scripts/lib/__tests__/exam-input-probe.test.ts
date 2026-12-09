@@ -1,7 +1,7 @@
 // 同じコミットの on/off の入力の比べ（scripts/lib/exam-input-probe.ts）と録音の probe のモード（scripts/lib/llm-cassette.ts）
 // 実行: npx tsx scripts/lib/__tests__/exam-input-probe.test.ts（LLM も DB も使わない・全 OK で exit 0）
 // 2026-12-09 作業員L2（台帳 #683・統括役の決め）
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compareProbe, probeEnvs, inputDiffMode, outcomeFpOf, INPUT_ONLY_SWITCHES, probeGiveUp, probeRecordOffOn, type ProbeRow } from "../exam-input-probe";
@@ -57,6 +57,28 @@ const row = (id: string, pks: string[], o: Partial<ProbeRow> = {}, src = "replay
     t("片付けの同時: 同じ会話が2回出れば1つずつ", !cleanupParallelOk([{ conv: "YUMA2" }, { conv: "YUMA2" }]));
     t("片付けの同時: main の子と作業ツリーの同じ名前は別（別の作業ツリー）", cleanupParallelOk([{ conv: "YUMA2" }, { conv: "YUMA2", child: true }]));
     t("片付けの同時: 1つだけなら同時にしない", !cleanupParallelOk([{ conv: "YUMA2" }]));
+    // 2026-12-09 作業員L2（統括役の決め）: probe の自動の飛ばし
+    {
+      const { probeAutoSkipOn, probeSkipDecision, probeSwitchKey, readProbeHistory } = await import("../exam-input-probe");
+      const now = Date.parse("2026-12-09T04:00:00Z");
+      const h = (at: string, sw: string[], n: number, drop: number, secs = 270, gaveUp = false) => ({ at, switches: sw, n, drop, secs, ...(gaveUp ? { gaveUp } : {}) });
+      const pm = [h("2026-12-09T03:12:53Z", ["PREF_MAP_BRAIN"], 4, 1, 264), h("2026-12-09T03:32:52Z", ["PREF_MAP_BRAIN"], 4, 0, 282)];
+      t("自動の飛ばし: 既定 off・on で on", !probeAutoSkipOn({}) && probeAutoSkipOn({ EXAM_PROBE_AUTO_SKIP: "on" }));
+      t("自動の飛ばし: 並びが違っても同じ組", probeSwitchKey(["B", "A", "A"]) === "A+B");
+      const d1 = probeSkipDecision(pm, ["PREF_MAP_BRAIN"], now);
+      t("自動の飛ばし: 2回で 1/8 → 飛ばす・理由に数", d1.skip && d1.why.includes("1/8") && d1.why.includes("PREF_MAP_BRAIN"), d1.why);
+      t("自動の飛ばし: 1回だけなら probe する", !probeSkipDecision(pm.slice(0, 1), ["PREF_MAP_BRAIN"], now).skip);
+      t("自動の飛ばし: 外せた割合が 20% 以上なら probe する", !probeSkipDecision([h("2026-12-09T01:00:00Z", ["SW"], 5, 2), h("2026-12-09T02:00:00Z", ["SW"], 5, 0)], ["SW"], now).skip);
+      t("自動の飛ばし: 別の組の記録は使わない", !probeSkipDecision(pm, ["PREF_MAP_BRAIN", "PREF_MAP_MOVE_IN"], now).skip);
+      t("自動の飛ばし: 諦めた回（drop 0）も数える", probeSkipDecision([h("2026-12-09T01:00:00Z", ["SW"], 4, 0, 30, true), h("2026-12-09T02:00:00Z", ["SW"], 4, 0, 30, true)], ["SW"], now).skip);
+      t("自動の飛ばし: 一番新しい記録が7日より前なら学び直しに probe する", !probeSkipDecision([h("2026-11-20T01:00:00Z", ["SW"], 4, 0), h("2026-11-21T01:00:00Z", ["SW"], 4, 0)], ["SW"], now).skip);
+      t("自動の飛ばし: 直近5回だけ見る（古い良い回は効かない）", probeSkipDecision([h("2026-12-08T00:00:00Z", ["SW"], 10, 10), ...[1, 2, 3, 4, 5].map((i) => h(`2026-12-09T0${i}:00:00Z`, ["SW"], 4, 0))], ["SW"], now).skip);
+      const hdir = mkdtempSync(join(tmpdir(), "probe-hist-"));
+      const hf = join(hdir, "probe-history.jsonl");
+      writeFileSync(hf, pm.map((x) => JSON.stringify(x)).join("\n") + "\n書きかけ\n");
+      t("記録のファイル: 読めない行は外す・無ければ空", readProbeHistory(hf).length === 2 && readProbeHistory(join(hdir, "none.jsonl")).length === 0);
+      rmSync(hdir, { recursive: true, force: true });
+    }
     const e = probeEnvs({ SW: "on", OTHER: "on", EXAM_X: "1" }, ["SW"]);
     t("子の env: 試すスイッチだけ off・ほかはそのまま・probe・入力の差なし", e.off.SW === "off" && e.off.OTHER === "on" && e.on.SW === "on" && e.off.LLM_CASSETTE === "probe" && e.on.EXAM_INPUT_DIFF === "off");
     t("スイッチ: 既定 off・shadow・on", inputDiffMode({}) === "off" && inputDiffMode({ EXAM_SELECT_INPUT_DIFF: "shadow" }) === "shadow" && inputDiffMode({ EXAM_SELECT_INPUT_DIFF: "on" }) === "on");
