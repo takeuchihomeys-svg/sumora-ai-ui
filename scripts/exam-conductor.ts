@@ -84,6 +84,7 @@ import { checkEnvNames, formatUnread, missingPrereqs, prereqBlockLine, PREREQ_PA
 import { acquireAddLock, baseLabelOf as dupBaseLabelOf, findDuplicateJob, duplicateJobLine, isQueuedJobFile, type QueuedJobLite } from "./lib/exam-dup-guard";
 import { syncExamWorktree } from "./lib/exam-worktree-sync";
 import * as rl from "./lib/runner-lock"; // 2026-12-08 作業員C: 係の鍵（起動時刻・鼓動・レーン）
+import * as cl from "./lib/exam-claim-lock"; // 2026-12-09 作業員L2代目: 依頼の取り合いを排他に・済みへ移す時に元が無くても落ちない
 import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, preflightGateMode } from "./lib/exam-preflight-reach";
 import { examNarrowOn, narrowProblems, baseMajorityOf } from "./lib/exam-narrow";
 import { roomOfWindows, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf, ROOM_WINDOW_DAYS } from "./lib/exam-room";
@@ -1007,7 +1008,7 @@ async function shadowSkipAtRun(j: ExamJob & { file: string }): Promise<boolean> 
     const verdict = `流さない（影の比べで決まった）: ${sg.line}`;
     writeFileSync(join(RES, `${j.label}.json`), JSON.stringify({ label: j.label, owner: j.owner, switch: j.switch, verdict, skippedBy: "shadow-gate", at }, null, 1));
     appendFileSync(join(RES, "results.md"), `| ${at.slice(0, 16)} | ${j.switch} | ${j.owner} | ${j.label} | ${verdict.replace(/\|/g, "／")} | - | - | 影 |\n`);
-    renameSync(j.file, join(DONE, j.file.split(/[\\/]/).pop()!.replace(/\.claimed$/, "")));
+    moveJobToDone(j.file, j.label);
     log(`  ⏭ ${j.label}: ${verdict}（越える時は --force で積み直す）`);
     return true;
   } catch { return false; }
@@ -1072,7 +1073,15 @@ function dropCwdBusy(cwd: string): void { try { const f = join(ROOT, "remote-bus
 /** 2026-11-04 依頼の取り合いを防ぐ（流す役が2つ＝試験の列と tsc-remote の列）: 依頼のファイルを .claimed に付け替えられた方だけが流す */
 function claimJob(j: ExamJob & { file: string }): boolean {
   if (j.file.endsWith(".claimed")) return true;
-  try { renameSync(j.file, j.file + ".claimed"); j.file = j.file + ".claimed"; return true; } catch { return false; }
+  // 2026-12-09 作業員L2代目（統括役・リモートのレーン1と2が d-turn-age-size-1209 を 1ms 差で二重に取り、後のレーンが finish の ENOENT で落ちた）:
+  //   依頼ごと（id・tries）の鍵を O_EXCL で作れたレーンだけが取る（scripts/lib/exam-claim-lock.ts）。止める: EXAM_CLAIM_LOCK=off
+  const lockOn = cl.claimLockOn();
+  if (lockOn && !cl.acquireClaimLock(ROOT, j, `${REMOTE_ONLY ? "remote" : "exam"}-${arg("lane") || "1"}`)) { log(`  ⏭ ${j.label}: 別のレーンが先に取った（取りの鍵）→ 飛ばす`); return false; }
+  try { renameSync(j.file, j.file + ".claimed"); j.file = j.file + ".claimed"; return true; } catch { if (lockOn) cl.releaseClaimLock(ROOT, j); return false; }
+}
+/** 2026-12-09 作業員L2代目: 済みへ移す。元が無い（別のレーンが先に移した）時は落ちずに記録だけ */
+function moveJobToDone(file: string, label?: string): void {
+  if (!cl.moveToDoneSafe(file, join(DONE, file.split(/[\\/]/).pop()!.replace(/\.claimed$/, "")))) log(`  ⚠ ${label ?? file}: 済みへ移す元が無い（別のレーンが先に移した）→ 記録だけ・落ちない`);
 }
 /** 順番待ちに戻す（取った印を外して元の名前で書く） */
 /** 2026-11-04 作業員6（統括役の指示）: 立ち上がりの失敗（モジュールが無い等＝試験が流れていない）を見分ける。11/04 00:30Z の grp-reply-tag は node_modules が空で落ちたのに「確かな悪化0」で済みになった */
@@ -1102,7 +1111,7 @@ function requeueJob(j: ExamJob & { file: string }): void {
 function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, line: string, status: string): void {
   writeFileSync(join(RES, `${j.label}.json`), JSON.stringify(result, null, 1));
   appendFileSync(join(RES, "results.md"), line + "\n");
-  renameSync(j.file, join(DONE, j.file.split(/[\\/]/).pop()!.replace(/\.claimed$/, "")));
+  moveJobToDone(j.file, j.label);
   writeBack(j, status);
   /**
    * 2026-11-13 竹内さん「統括の部分もちゃんと強化されているのか」:
@@ -1820,6 +1829,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
     }
     ensureDirs();
     RUN_LOCK_PATH = RUN_LOCK;
+    try { cl.sweepClaimLocks(ROOT); } catch { /* 取りの鍵の古い物の片付け（7日より古い） */ }
     const startedAt = rl.selfStartedAtIso();
     writeFileSync(RUN_LOCK, JSON.stringify({ pid: process.pid, at: new Date().toISOString(), startedAt, beatAt: new Date().toISOString(), lane: REMOTE_ONLY ? (arg("lane") || "1") : "exam" }));
     setInterval(() => { beatLock(); }, 60_000).unref();
@@ -1842,7 +1852,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
             const mins = Math.round((Date.now() - s.claimedAtMs) / 60_000);
             const verdict = `固まり: 取った印から ${mins}分（上限の2倍を越えた）→ 係が済みに移して枠を空けた・結果は無い（積み直すなら手で）`;
             writeFileSync(join(RES, `${s.label}.json`), JSON.stringify({ label: s.label, verdict, stale: true, at: new Date().toISOString() }, null, 1));
-            renameSync(s.file, join(DONE, s.file.split(/[\\/]/).pop()!.replace(/\.claimed$/, "")));
+            moveJobToDone(s.file);
             log(`  ⏹ ${s.label}: ${verdict}`);
           }
         } catch (e) { log(`  固まりの見張り: 見られない（${String(e instanceof Error ? e.message : e).slice(0, 120)}）`); }
