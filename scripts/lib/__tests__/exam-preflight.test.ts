@@ -109,6 +109,7 @@ const base: PreflightInput = { runner: "brain-exam", cwd: "C:/w/exam-night", has
   ok("null: 行を読む（レーン無し）", JSON.stringify(parseRowMark("✕ q097#1 [AIXの種類] ブレイン=- 正解=AIX:meeting_place 失敗: ブレインが null")) === JSON.stringify({ id: "q097", pass: false, brainNull: true }));
   ok("null: 行を読む（レーン付き・合格）", JSON.stringify(parseRowMark("[YUMA4] ○ q150#2 [返信かAIXか] ブレイン=返信 正解=返信")) === JSON.stringify({ id: "q150", pass: true, brainNull: false }));
   ok("null: 外れだが null でない行", parseRowMark("✕ q071#1 [道] ブレイン=返信 正解=AIX")?.brainNull === false);
+  ok("null: 回の番号の直後に【】が付く行も読む（12/09 areaunread-p2 の q326）", parseRowMark("○ q326#1【brain_full から違う】 [一般的な事を保留しない] 本質=返信 ブレイン=返信 正解=返信")?.pass === true && parseRowMark("✕ q204#1【brain_full から違う】 [帳面] ブレイン=2段:check 正解=AIX")?.id === "q204");
   ok("null: 合わない行は読まない", parseRowMark("  違った段 判定: q137#1,q097#1") === null && parseRowMark("") === null);
   ok("null: スイッチは既定 off", !skipBrainNullOn({}) && skipBrainNullOn({ EXAM_ADD_SKIP_BRAIN_NULL: "on" }));
   const mk = (id: string, pass: boolean, brainNull: boolean, label: string, atMs: number): RowMark => ({ id, pass, brainNull, label, atMs });
