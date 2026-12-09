@@ -2834,6 +2834,8 @@ async function handleAction(request: NextRequest): Promise<Response> {
       const mi = findCheckResultMoveInClaim(text, [
         ...(Array.isArray(property_vacancy_dates) ? (property_vacancy_dates as string[]) : []),
         typeof body.staff_note === "string" ? body.staff_note : "", typeof extra_input === "string" ? extra_input : "",
+        // 2026-12-10 作業員L2（YUMA で確かめ）: 物件について：入居日について の入居可能時期（即入居可）も根拠に入れる（入れないと空室・即入居可でも注意が出る）
+        check_pattern === "about_move_in" && typeof body.about_move_in_timing === "string" ? body.about_move_in_timing : "",
       ]);
       // 2026-10-13 竹内さん（未桜）: ピッカー（申込あり・別の部屋・退去予定）が文に出ていない時も止める（足す直し ensureAppliedTalk の後でも残った物）
       const pickerMiss = !hold && check_pattern === "available" && Array.isArray(prop_statuses)
