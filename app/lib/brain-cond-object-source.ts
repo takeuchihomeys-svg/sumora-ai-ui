@@ -20,18 +20,16 @@
 //   かつ、その指し示しの行を除いたお客様の言葉に条件の言い方（readConditionStatements・「〜とこがいい」「〜で探して」）が残らない時だけ。
 //   残る時（「保証金かからないとこがいいです」＋URL 等）は今まで通り（消す方向は誤りが条件の取りこぼしになるので緩く）。
 //   スイッチ BRAIN_COND_OBJECT_SOURCE（段階で読む・既定 off）。off の時は何もしない（ログも出さない）。
-import { brainCondPointsAtObject, SENT_SCOPE_RE, type BrainCondObjectReason } from "./brain-cond-object-guard";
+import { brainCondPointsAtObject, type BrainCondObjectReason } from "./brain-cond-object-guard";
 import { readConditionStatements } from "./condition-reading";
+import { condObjectRestText, condObjectRestWish } from "./brain-cond-object-rest";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 type Env = Record<string, string | undefined>;
 export const brainCondObjectSourceOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("BRAIN_COND_OBJECT_SOURCE", env, STAGE_OFF);
 
-/** 指し示し・持ち込みの行（これを除いた残りに条件の言い方があるかを見る） */
-const POINTER_LINE_RE = /(?:^|[\s、。！!？?])(?:ここ|こちら|この(?:物件|お部屋|部屋))(?:は|って|の|なら|なんです|です|も)|^\s*(?:\[画像\]|【物件の)|https?:\/\//;
-/** お客様の希望の言い方（readConditionStatements が読まない形も拾う＝残す側に倒す） */
-//   2026-12-09 試験の問題に当てて足した: 指し示しの行と別に「〜物件ってどんな感じですか」「10月後半に入れるところとかありますか」（新しく探す問い・q183/q092）
-const WISH_LINE_RE = /(?:とこ|ところ|物件|お?部屋|家)(?:が|の方が)?(?:いい|良い|希望)|(?:で|を)(?:探して|お願い)|希望(?:です|で|は)|(?:以内|以下|まで)(?:で|が)|(?:物件|お?部屋|ところ|とこ)(?:って|とか|は)?(?:あんまり|あまり|他に|ほかに)?(?:どんな|あります|ありません|ないです|ない(?:でしょう)?か|ないですかね)/;
+// 2026-12-09 深夜 作業員L2代目: 行の網（POINTER_LINE_RE・WISH_LINE_RE）は brain-cond-object-rest.ts へ移した（守り BRAIN_COND_OBJECT_GUARD と同じ「残り」の見方にそろえる・
+//   過去120日の型 B の残り「こんなかんじがいいです」「このあたりありましたら」も WISH_EXTRA_RE で残す側に）
 
 export type CondObjectDrop = { reason: BrainCondObjectReason; kept: false } | { reason: BrainCondObjectReason; kept: true; why: string } | null;
 
@@ -46,13 +44,12 @@ export function condObjectDropOf(input: { text: string | null | undefined; hasPr
   const own = String(input.text ?? "").normalize("NFKC");
   const reason = brainCondPointsAtObject(own + (input.hasPropertyImage ? "\n[画像]" : ""), { sentAny: input.sentAny });
   if (!reason) return null;
-  const rest = own.split(/\n|(?<=[。！!？?])/).map((l) => l.trim()).filter((l) => l && !POINTER_LINE_RE.test(l) && !SENT_SCOPE_RE.test(l));
-  const restText = rest.join("\n");
+  const restText = condObjectRestText(own);
   if (restText) {
     const st = readConditionStatements(restText);
     if (st.length) return { reason, kept: true, why: `条件の言い方が残る:${st.map((s) => s.kind).join("・")}` };
-    const w = WISH_LINE_RE.exec(restText);
-    if (w) return { reason, kept: true, why: `希望の言い方が残る:${w[0]}` };
+    const w = condObjectRestWish(restText, false);
+    if (w) return { reason, kept: true, why: `希望の言い方が残る:${w}` };
   }
   return { reason, kept: false };
 }

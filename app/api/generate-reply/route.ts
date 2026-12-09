@@ -273,7 +273,7 @@ import {
   IMAGE_TEXT_LABEL, isImageTextUnit, customerOwnWords,
   SEE_MORE_LISTINGS_PREFIX, customerAsksMoreListings,
 } from "@/app/lib/reply-context";
-import { brainCondPointsAtObject, brainCondObjectGuardOn } from "@/app/lib/brain-cond-object-guard"; // 2026-12-08 作業員L2（BRAIN_COND_OBJECT_GUARD 既定 off）
+import { brainCondObjectGuardOn } from "@/app/lib/brain-cond-object-guard"; import { brainCondGuardReason } from "@/app/lib/brain-cond-object-rest"; // 2026-12-08 作業員L2（BRAIN_COND_OBJECT_GUARD 既定 off）
 import { insertInitialCostSave, resolveInitialCostTight } from "@/app/lib/initial-cost-tight";
 import { imageUnitLabel } from "@/app/lib/chat-screenshot-speaker";
 import { sanitizeJsonForDb } from "@/app/lib/db-json-sanitize";
@@ -1261,7 +1261,7 @@ function buildGenerationMessages(
   const brainConditionChangeType = brainFreshForMessage ? (brainMeta?.condition_change_type ?? null) : null;
   // 2026-12-08 作業員L2（3bc32fb5・BRAIN_COND_OBJECT_GUARD 既定 off）: 往復の型（reply-context ④）と同じ線で、特定の物・送った範囲を指す問いの番は
   //   「必ずピックアップ宣言」の注記を出さない（同じ側に押す物を揃える）。ここは送った物件の数を持たないので sentAny は true（送った範囲の語そのものが送った後の言い方）
-  const condNoteObjectGuard = !!brainConditionChangeType && brainCondObjectGuardOn() && !!brainCondPointsAtObject(customerMessage, { sentAny: true });
+  const condNoteObjectGuard = !!brainConditionChangeType && brainCondObjectGuardOn() && !!brainCondGuardReason(customerMessage, { sentAny: true });
   if (brainConditionChangeType && !condNoteObjectGuard) {
         const changeType: string = brainConditionChangeType;
         const typeLabel: Record<string, string> = {
@@ -5579,7 +5579,7 @@ async function handleGenerateReply(req: NextRequest) {
       }
       if (brainFreshForMessage && brainMeta.current_property) {
         // 2026-12-09 作業員F（BRAIN_COND_OBJECT_GUARD と同じ線）: 送った範囲・「ここは」・持ち込みの物件を指す番は、ブレインの値があっても「新たに探して」と言わない（同じ外れの別の道）
-        lines.push(brainMeta.condition_change_type && !(brainCondObjectGuardOn() && brainCondPointsAtObject(message ?? "", { sentAny: true }))
+        lines.push(brainMeta.condition_change_type && !(brainCondObjectGuardOn() && brainCondGuardReason(message ?? "", { sentAny: true }))
           ? `- 🏠 現在話している物件: ${brainMeta.current_property}（※お客様が新しい条件を追加したため、この既出物件を再提案・再アピールしない。新条件に合うお部屋を新たに探してお送りする旨のみ伝えること）`
           : `- 🏠 現在話している物件: ${brainMeta.current_property} — この物件の文脈で返信すること`);
       }
