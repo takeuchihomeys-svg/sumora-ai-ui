@@ -4008,6 +4008,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   propertySearchText += await (await import("@/app/lib/pref-map-use-server")).prefMustFitMaterial(supabase, propertyCustomerId, conversationId, brainLedger.facts.lastPropertiesSentAt, markSink, isPostApplyStatus(convStatus)); // 2026-12-09 作業員L2（pref_map ⑥・送れる候補のうち地図の必須を満たす数・SEARCH_RESULT_PREF_LINE 既定 off・印 search_result_pref_line）
   if (ragExamplesMark) materialMarks.rag_examples = ragExamplesMark; // 2026-12-01 作業員L（#888・BRAIN_RAG_EXAMPLES）: お手本を RAG の行に差し替えた番
   if (pickupFitNowLen > 0) materialMarks.pickup_fit_now = pickupFitNowLen; // 2026-11-27 作業員A（#821）
+  if (procedureAnswer?.stale) materialMarks.procedure_material_stale = 1; // 2026-12-10 作業員C（PROCEDURE_MATERIAL_FRESH・off でも付く）
   if (ackPickupSearchNowRec) materialMarks.ack_pickup_search_now = 1; // 2026-12-01 作業員A（ACK_PICKUP_SEARCH_NOW）
   if (ackSoftNextText) materialMarks.ack_soft_next = ackSoftNextText.length; // 2026-11-27 作業員L（#815 ACK_SOFT_NEXT の印・候補の1行を渡した番だけ）
   // 2026-11-27 作業員L（BRAIN_MATERIAL_MISS_NOTE の印・on で「読めなかった」を材料に足した番だけ・数＝読めなかった材料の数）
