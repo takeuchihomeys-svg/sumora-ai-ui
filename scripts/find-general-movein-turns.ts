@@ -50,8 +50,8 @@ async function main() {
     const b = (brain as Array<{ suggested_action: string | null; suggested_reply_mode: string | null; decision_source: string | null }> | null)?.[0] ?? null;
     out.push({
       conv: c.conversation_id.slice(0, 8), conversation_id: c.conversation_id, at: c.created_at,
-      customer: maskExamText(String(c.text ?? "")).slice(0, 120),
-      staff: staff.map((m) => `${m.is_aix_generated ? "【AIX】" : ""}${maskExamText(String(m.text ?? "")).slice(0, 100)}`),
+      customer: maskExamText(String(c.text ?? ""), null).slice(0, 120),
+      staff: staff.map((m) => `${m.is_aix_generated ? "【AIX】" : ""}${maskExamText(String(m.text ?? ""), null).slice(0, 100)}`),
       brain: b ? `${b.suggested_reply_mode ?? "?"}/${b.suggested_action ?? "-"}（${b.decision_source ?? "-"}）` : null,
     });
   }
