@@ -133,6 +133,21 @@ export function cassetteKey(o: { host: string; path: string; action: string | nu
 //   鍵は回（rep）とスイッチの指紋（env）を入れない＝要求の中身（伏せた本文）が同じ時だけ使い回す。中身が違えば今まで通り呼ぶ。
 //   録る側: brain_full を録った・再生した時、この鍵が無ければ1番目として書く（off の回でも書く＝on の回が off の答えを使える・答えは変えない）
 export const layer1SameAnswerOn = (env: Record<string, string | undefined> = process.env): boolean => String(env.EXAM_LAYER1_SAME_ANSWER ?? "").trim().toLowerCase() === "on";
+/**
+ * 2026-12-09 作業員L2代目（統括役の決め・全部の試験に入れる）: 係の試験は録る形（record・全部呼ぶ）で流れるので、11/30 の形（record の回は使い回さない）では
+ *   on にしても1回も効かない。on の時は録る形でも1番目を返す（1番目が無い要求は今まで通り呼んで、その答えが1番目になる）。
+ *   録る形だけ止める: EXAM_LAYER1_SAME_ANSWER_RECORD=off（11/30 の形）
+ */
+export function layer1AppliesInMode(env: Record<string, string | undefined>, mode: string): boolean {
+  if (!layer1SameAnswerOn(env)) return false;
+  if (mode !== "record") return true;
+  return String(env.EXAM_LAYER1_SAME_ANSWER_RECORD ?? "").trim().toLowerCase() !== "off";
+}
+/** 判定の文に足す「1つ目に固定 n要求」（cost.json の total.layer1Same・0 なら空）（純関数） */
+export function layer1NoteOf(cost: { total?: { layer1Same?: number } } | null | undefined): string {
+  const n = Number(cost?.total?.layer1Same ?? 0);
+  return Number.isFinite(n) && n > 0 ? `・1つ目に固定 ${n}要求（戦略の層・EXAM_LAYER1_SAME_ANSWER）` : "";
+}
 export const LAYER1_ACTION = "brain_full";
 export function layer1KeyOf(o: { host: string; path: string; action: string | null; normBody: string; salt: string }): string | null {
   if (o.action !== LAYER1_ACTION) return null;
@@ -526,7 +541,7 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
     }
     const l1Key = layer1KeyOf({ host: u!.host, path: u!.pathname, action, normBody, salt: cassetteSalt(env, u!.host, actionModel) + (tfp ? `\n#transport=${tfp}` : "") }); // off の回はこの上で返している
     const l1Save = (resp: CassetteEntry["responses"][number]) => { if (!l1Key || readEntry(o.dir, l1Key)) return; try { writeEntry(o.dir, { key: l1Key, host: u!.host, path: u!.pathname, action, reqModel: null, tag: { ...tagNow() }, firstAt: resp.at, normBody, responses: [resp] }); } catch { /* 書けなければ今まで通り */ } };
-    if (l1Key && layer1SameAnswerOn(env) && o.mode !== "record") {
+    if (l1Key && layer1AppliesInMode(env, o.mode)) {
       const h1 = readEntry(o.dir, l1Key)?.responses.filter((r) => cassetteResponseFits(env, r.usage?.model ?? null))[0] ?? null;
       if (h1) {
         bump(action, (t) => { t.replayed++; t.replayUsd += h1.usd; t.layer1Same = (t.layer1Same ?? 0) + 1; });
