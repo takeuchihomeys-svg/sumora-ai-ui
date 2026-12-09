@@ -1,6 +1,6 @@
 // 積む時点の点検（exam-preflight）と材料の欄の穴（exam-material-gaps）の単体テスト（LLM も DB も使わない）
 // 実行: npx tsx scripts/lib/__tests__/exam-preflight.test.ts（全 PASS で exit 0）
-import { preflightAdd, preflightOn, splitToCap, unsolvableFromObs, stoppedForBaseIds, type PreflightInput, parseRowMark, brainNullNeverSolved, skipBrainNullOn, type RowMark } from "../exam-preflight";
+import { preflightAdd, preflightOn, splitToCap, unsolvableFromObs, stoppedForBaseIds, type PreflightInput, parseRowMark, brainNullNeverSolved, parseRowMarksText, skipBrainNullOn, type RowMark } from "../exam-preflight";
 import { materialGapsOf } from "../exam-material-gaps";
 import { weaknessHitsFromMisses } from "../exam-miss-stage";
 import { splitWorse, samePathAll } from "../exam-conductor-core";
@@ -120,6 +120,17 @@ const base: PreflightInput = { runner: "brain-exam", cwd: "C:/w/exam-night", has
   ok("null: 1回だけ・記録なしは外さない", !r.q072 && !r.q999);
   ok("null: null が半分未満（ほかは null でない外れ）は外さない", !brainNullNeverSolved([mk("q1", false, true, "a", 1), mk("q1", false, true, "b", 2), mk("q1", false, false, "c", 3), mk("q1", false, false, "d", 4), mk("q1", false, false, "e", 5)], ["q1"]).q1);
   ok("null: 新しい順 8件だけ見る（古い合格は効かない）", !!brainNullNeverSolved([mk("q1", true, false, "z", 0), ...[1, 2, 3, 4, 5, 6, 7, 8].map((i) => mk("q1", false, true, `l${i}`, i))], ["q1"]).q1);
+  // 網で止まった null（審査の事情 → brain_full が Claude へ → deepseek-all で止まる）は数えない
+  const alt = (conv: string) => `[llm-alt] 本文に審査の事情 → 別クラウドに出さない {"route":"brain_full","to":"deepseek","category":"x","conversationId":"${conv}-0000-0000-0000-000000000000"}`;
+  const one = ["=== テスト「brain-exam-main」 ===", alt("d040f80a"), "✕ q097#1 [種類] ブレイン=- 正解=AIX 失敗: ブレインが null", "✕ q113#1 [種類] ブレイン=- 正解=返信 失敗: ブレインが null", "=== テスト「brain-exam-x」 ===", alt("d040f80a"), "✕ q097#1 [種類] ブレイン=- 正解=AIX 失敗: ブレインが null"].join("\r\n");
+  const r1 = parseRowMarksText(one);
+  ok("網: レーン1本の口で網の後の null は網の null・網の無い null はその他", r1.length === 3 && r1[0].screenStop && !r1[1].screenStop && r1[2].screenStop, JSON.stringify(r1));
+  const multi = ["レーン（EXAM_CONCURRENCY=4）: 4本 YUMA2（d040f80a・線 a）・YUMA4（40f0db25・線 b）", alt("40f0db25"), "[YUMA2] ✕ q150#1 [x] ブレイン=- 正解=y 失敗: ブレインが null", "[YUMA4] ✕ q097#1 [x] ブレイン=- 正解=y 失敗: ブレインが null", "[YUMA4] ✕ q098#1 [x] ブレイン=- 正解=y 失敗: ブレインが null"].join("\n");
+  const r2 = parseRowMarksText(multi);
+  ok("網: レーンごとに見る（別のレーンの網は付けない・付けた後は消す）", !r2[0].screenStop && r2[1].screenStop && !r2[2].screenStop, JSON.stringify(r2));
+  const sm = (id: string, screenStop: boolean, label: string, atMs: number): RowMark => ({ id, pass: false, brainNull: true, label, atMs, screenStop });
+  ok("網: 網の null だけの問題は外さない", !brainNullNeverSolved([sm("q1", true, "a", 1), sm("q1", true, "b", 2)], ["q1"]).q1);
+  ok("網: その他の null が2回あれば外す（網の null は数に入れない）", (brainNullNeverSolved([sm("q1", true, "a", 1), sm("q1", false, "b", 2), sm("q1", false, "c", 3)], ["q1"]).q1 ?? "").includes("null 2回"));
 }
 console.log(fail ? `FAIL ${fail}（PASS ${pass}）` : `ALL PASS ${pass}`);
 process.exit(fail ? 1 : 0);

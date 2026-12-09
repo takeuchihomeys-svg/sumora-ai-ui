@@ -802,11 +802,11 @@ async function addJob(): Promise<void> {
             let st: ReturnType<typeof statSync>; try { st = statSync(join(RES, f)); } catch { continue; }
             if (st.mtimeMs < since) continue;
             let txt = ""; try { txt = readFileSync(join(RES, f), "utf8"); } catch { continue; }
-            for (const l of txt.split(/\r?\n/)) { const r = pfm.parseRowMark(l); if (r && want.has(r.id)) marks.push({ ...r, label: f.replace(/\.out\.log$/, ""), atMs: st.mtimeMs }); }
+            for (const r of pfm.parseRowMarksText(txt)) if (want.has(r.id)) marks.push({ ...r, label: f.replace(/\.out\.log$/, ""), atMs: st.mtimeMs }); // 網で止まった null は印を付けて数えない
           }
           const bn = pfm.brainNullNeverSolved(marks, ids.filter((id) => !unsolvable[id]));
           for (const [id, why] of Object.entries(bn)) unsolvable[id] = why;
-          if (Object.keys(bn).length) log(`  積む前の関所: ブレインが null で一度も解けていない問題 ${Object.keys(bn).join(",")}（EXAM_ADD_SKIP_BRAIN_NULL=on・--force で越える）`);
+          if (Object.keys(bn).length) log(`  積む前の関所: ブレインが null（網で止まった null は除く）で一度も解けていない問題 ${Object.keys(bn).join(",")}（EXAM_ADD_SKIP_BRAIN_NULL=on・--force で越える）`);
         }
       } catch { /* 読めなければ外さない */ }
       const examNight = join(cwd, "..", "exam-night");
