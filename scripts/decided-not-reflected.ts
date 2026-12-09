@@ -45,6 +45,26 @@ export function switchesIn(text: string): Array<{ sw: string; offHint: boolean }
   return [...out].map(([sw, offHint]) => ({ sw, offHint }));
 }
 
+/**
+ * 名簿の外（env だけで読む）スイッチの分け（2026-12-10 作業員F・統括役の頼み）。本番の env に名前が無い時、コードの既定で分ける:
+ *   A＝既定 on（!== "off"・flagOn 等）＝決めは届いている／B＝既定 off だがコードの注記が「戻す: 名=on」＝決めが off 側（止める決め）／
+ *   C＝既定 off で戻す注記も無い＝決めが届いていない候補／V＝数や語の値（既定の値で動く）／?＝読み方が分からない（目で読む）
+ */
+export type EnvClass = "A" | "B" | "C" | "V" | "?";
+export function classifyEnvSwitch(name: string, codeLines: ReadonlyArray<string>): EnvClass {
+  const readRe = new RegExp(`env\\.${name}\\b|env\\[["']${name}["']\\]`);
+  const reads = codeLines.filter((l) => readRe.test(l));
+  const revertRe = new RegExp(`戻す[^。]{0,40}${name}=on`);
+  const revert = codeLines.some((l) => revertRe.test(l));
+  const offDefault = reads.some((l) => /[!=]==\s*"on"|isOnSwitch\(/.test(l));
+  const onDefault = reads.some((l) => /!==\s*"off"|===\s*"off"|flagOn\(/.test(l));
+  if (offDefault && !onDefault) return revert ? "B" : "C";
+  if (onDefault && !offDefault) return "A";
+  if (reads.some((l) => /Number\(|parseInt|parseFloat|===\s*"[a-z]+"/.test(l))) return "V";
+  return "?";
+}
+/** スイッチ名 → それが出るコードの行（env を読む行と注記） */
+const codeLinesBySwitch = new Map<string, string[]>();
 function codeSwitchNames(root: string): Set<string> {
   const names = new Set<string>();
   const walk = (d: string) => {
@@ -52,7 +72,12 @@ function codeSwitchNames(root: string): Set<string> {
       if (f === "node_modules" || f.startsWith(".") || f === "__tests__") continue;
       const p = join(d, f); const st = statSync(p);
       if (st.isDirectory()) walk(p);
-      else if (/\.(ts|tsx)$/.test(f)) for (const m of readFileSync(p, "utf8").matchAll(/process\.env\.([A-Z][A-Z0-9_]+)|process\.env\[["']([A-Z][A-Z0-9_]+)["']\]/g)) names.add(m[1] ?? m[2]);
+      else if (/\.(ts|tsx)$/.test(f)) {
+        const text = readFileSync(p, "utf8");
+        const found = new Set<string>();
+        for (const m of text.matchAll(/process\.env\.([A-Z][A-Z0-9_]+)|process\.env\[["']([A-Z][A-Z0-9_]+)["']\]/g)) { const n = m[1] ?? m[2]; names.add(n); found.add(n); }
+        if (found.size) for (const line of text.split(/\r?\n/)) for (const n of found) if (line.includes(n)) codeLinesBySwitch.set(n, [...(codeLinesBySwitch.get(n) ?? []), line]);
+      }
     }
   };
   walk(root);
@@ -107,9 +132,20 @@ async function main() {
     console.log(`\n■ 一部（pct）`);
     for (const h of partial.sort((a, b) => b.day.localeCompare(a.day))) console.log(`    ${h.id8} ${h.day} ${h.sw} = ${h.stage}  ${h.title}`);
   }
-  console.log(`\n■ 名簿の外（env だけで読む・本番の値は Vercel の env で確かめる）: ${[...outside.keys()].slice(0, 30).join(" ")}${outside.size > 30 ? " …" : ""}`);
+  // 名簿の外: 本番の env の名前の一覧（--env-names=<1行1名のファイル>・値は見ない＝`vercel env ls production` の名前の列）があれば、
+  //   名前のある物は「env」、無い物はコードの既定で A/B/C/V/? に分ける（一覧が無い時は全部コードの既定で分ける＝env に値があれば違う）
+  const envNamesFile = arg("env-names");
+  const envNames = envNamesFile ? new Set(readFileSync(envNamesFile, "utf8").split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) : null;
+  const outsideClass: Record<string, { cls: EnvClass | "env"; kb: string[] }> = {};
+  for (const [sw, kb] of outside) outsideClass[sw] = { cls: envNames?.has(sw) ? "env" : classifyEnvSwitch(sw, codeLinesBySwitch.get(sw) ?? []), kb };
+  const byCls = (c: string) => Object.entries(outsideClass).filter(([, v]) => v.cls === c);
+  console.log(`\n■ 名簿の外（env だけで読む）${outside.size} 個${envNames ? `・本番の env に名前あり ${byCls("env").length}（値はここでは見ない）` : "・--env-names 無し＝本番の env に値があれば下の分けと違う"}`);
+  console.log(`  A 既定 on（届いている）${byCls("A").length}／B 既定 off・戻す注記あり（決めが off 側）${byCls("B").length}／V 値 ${byCls("V").length}／? 読めない ${byCls("?").length}`);
+  console.log(`  C 既定 off・戻す注記なし＝決めが届いていない候補 ${byCls("C").length}:`);
+  for (const [sw, v] of byCls("C")) console.log(`    ${sw}  KB ${v.kb.join(",")}`);
+  for (const c of ["B", "?", "env"]) if (byCls(c).length) console.log(`  ${c}: ${byCls(c).map(([sw]) => sw).join(" ")}`);
   const json = arg("json");
-  if (json) writeFileSync(json, JSON.stringify({ at: new Date().toISOString(), decided: decided.length, notOn: sorted, partial, onCount: on.length, outside: Object.fromEntries(outside) }, null, 2));
+  if (json) writeFileSync(json, JSON.stringify({ at: new Date().toISOString(), decided: decided.length, notOn: sorted, partial, onCount: on.length, outside: outsideClass }, null, 2));
 }
 
 if (require.main === module) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
