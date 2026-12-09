@@ -676,6 +676,25 @@ export function flattenContent(content: string | AnthropicBlock[] | undefined): 
  * 2026-12-09 作業員D（統括役の頼み）: 審査の事情の網に当たった時のログ用。どの通（何番目・role）・塊（見出し）・語かだけを返す（記録だけ・答えは変えない）。
  *   網と同じく各通を stripScreeningStaticTexts してから見る。失敗してもログを止めない
  */
+/**
+ * 2026-12-10 作業員C（統括役の頼み・「前の基準なし」の根）: 試験（testMode）の時だけ、網に当たった語の前後（同じ行・最大80字）をログに出す。
+ *   こちらの決まった文（見出し・欄の名前・決まりの文）に当たったのか、お客様の文に当たったのかを口で見分けて、
+ *   screening-static-texts の取り除く表を実物から作るため。本番（testMode でない）では出さない。答えは変えない
+ */
+export function screeningHitLineForTest(messages: ReadonlyArray<{ role?: string; content?: string | AnthropicBlock[] }> | undefined, word: string): string | null {
+  try {
+    for (const m of messages ?? []) {
+      const t = stripScreeningStaticTexts(flattenContent(m.content) ?? "");
+      const pos = t.indexOf(word);
+      if (pos < 0) continue;
+      const ls = t.lastIndexOf("\n", pos) + 1, le = t.indexOf("\n", pos);
+      const line = t.slice(ls, le < 0 ? t.length : le);
+      const at = pos - ls;
+      return line.slice(Math.max(0, at - 50), at + word.length + 30);
+    }
+    return null;
+  } catch { return null; }
+}
 export function screeningLocateForLog(messages: ReadonlyArray<{ role?: string; content?: string | AnthropicBlock[] }> | undefined): ReturnType<typeof screeningSensitiveLocate> {
   try {
     return screeningSensitiveLocate((messages ?? []).map((m) => ({ role: m.role ?? null, text: stripScreeningStaticTexts(flattenContent(m.content) ?? "") })));
@@ -1571,7 +1590,7 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
       } else if (sens) {
         if (cfg.testMode && routeName === INTAKE_OPENAI_ACTION) console.log(JSON.stringify({ tag: "llm-test:intake-screening", route: routeName, to: "blocked", category: sens.category, conversationId: convForGate }));
         // 2026-12-09 作業員D: どの通・塊・語で当たったか（記録だけ・答えは変えない）。語と見出しは決まった物だけ
-        console.warn("[llm-alt] 本文に審査の事情 → 別クラウドに出さない", JSON.stringify({ route: routeName, to: toOpenAINow ? "openai" : cfg.provider, category: sens.category, conversationId: convForGate, at: screeningLocateForLog(body.messages) }));
+        console.warn("[llm-alt] 本文に審査の事情 → 別クラウドに出さない", JSON.stringify({ route: routeName, to: toOpenAINow ? "openai" : cfg.provider, category: sens.category, conversationId: convForGate, at: screeningLocateForLog(body.messages), ...(cfg.testMode ? { line: screeningHitLineForTest(body.messages, sens.word) } : {}) }));
         return toClaude(`本文に審査の事情（${sens.category}）`);
       }
     }

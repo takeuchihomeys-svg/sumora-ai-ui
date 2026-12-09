@@ -9,6 +9,23 @@
 //   前の調べ（brain-exam の BRAIN_EXAM_INJECT_FILE で判断の手本を足した試し）で 12問の道が 1→4。
 // 戻す: BRAIN_JUDGE_EXAMPLES=off（2026-10-13 v2 の絞り込みの後に既定 on）
 import { resolveReplyScene, REPLY_SCENE_JA, type ReplyScene } from "./reply-scene";
+import { screeningSensitiveSignal } from "./screening-sensitive";
+
+/**
+ * 2026-12-10 作業員C（統括役の決め・「前の基準なし」の根）: 手本の入口で、審査の事情の網に当たる手本（他の会話のお客様の事情・夜職 等）を選ばない。
+ *   ①他のお客様の個人の事情を別の会話のプロンプトに載せない ②網がその番を毎回 Claude に回す（費用・試験では毎回 null）。入口なので厳しい側。
+ *   手本のデータは書き換えない。スイッチ JUDGE_EXAMPLES_SKIP_SCREENING（既定 off・段は switch-stage の名簿・画面からも読まれ得るので globalThis.__switchStagedOn を使う）
+ */
+type JudgeStagedFn = (name: string, env: Record<string, string | undefined>, d: { kind: "off" }) => boolean;
+export function judgeExamplesSkipScreeningOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: JudgeStagedFn }).__switchStagedOn;
+  const name = "JUDGE_EXAMPLES_SKIP_SCREENING";
+  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
+}
+/** 手本が網に当たるか（純関数） */
+export function judgeExampleHitsScreening(e: Pick<JudgeExample, "customer" | "state">): boolean {
+  return !!screeningSensitiveSignal(`${e.customer ?? ""}\n${e.state ?? ""}`);
+}
 
 export type JudgeExample = {
   /** 元の番（line_watch_turns の鍵）。同じ会話の番は手本にしない */
@@ -102,6 +119,7 @@ export const JUDGE_EXAMPLE_MIN_SIM = Number((typeof process !== "undefined" ? pr
  */
 export function pickJudgeExamples(all: ReadonlyArray<JudgeExample>, ctx: {
   customerText: string; conversationId?: string | null; historyCustomerTexts?: ReadonlyArray<string>; max?: number; scene?: ReplyScene | null; excludeConversationIds?: ReadonlyArray<string>;
+  /** 網に当たる手本を外すか（無ければスイッチ JUDGE_EXAMPLES_SKIP_SCREENING） */ skipScreening?: boolean;
 }): JudgeExample[] {
   const text = String(ctx.customerText ?? "").trim();
   if (!text) return [];
@@ -116,7 +134,8 @@ export function pickJudgeExamples(all: ReadonlyArray<JudgeExample>, ctx: {
   //   竹内さんの一手が AIX（押した・手打ちの AIX の中身）の番だけ（「返信」の手本は2段の約束と食い違って AIX の番を返信に寄せた）／
   //   時刻で押す AIX（内覧後の挨拶・追客）は入れない／今の発言と近い番だけ（場面が同じでも別の依頼の番は外す）
   if (JUDGE_EXAMPLE_SKIP_SCENES.has(scene)) return [];
-  const pool = all.filter((e) => e.scene === scene && e.conv !== ctx.conversationId && !ex.has(e.conv) && !seenIn(e, hist, histFp)
+  const skipScreen = ctx.skipScreening ?? judgeExamplesSkipScreeningOn();
+  const pool = all.filter((e) => e.scene === scene && !(skipScreen && judgeExampleHitsScreening(e)) && e.conv !== ctx.conversationId && !ex.has(e.conv) && !seenIn(e, hist, histFp)
     && e.actual.startsWith("AIX") && !/greeting_viewing|followup_revive/.test(e.actual) && contentSim(text, e.customer) >= JUDGE_EXAMPLE_MIN_SIM);
   if (!pool.length) return [];
   const newest = Math.max(...pool.map((e) => Date.parse(e.at) || 0));
