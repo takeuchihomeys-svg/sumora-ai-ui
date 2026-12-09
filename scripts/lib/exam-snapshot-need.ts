@@ -54,6 +54,8 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   SENT_CONFIRMED_NOTE: "sent_confirmed", VIEWING_CONFIRMED_ACK_WAIT: "viewing_confirmed_ack", // 2026-11-29 晩 作業員L（印を足す順・#69・#88・on で1行を足した番だけ）
   BRAIN_SEVEN_FIELDS: "seven_fields", SITUATION_TIMELINE_WIDE: "timeline_wide", BRAIN_GUARANTOR_WORDING: "d1103_n20",
   TIME_MAP_LINE: "time_map", // 2026-11-27 #808（2026-12-09 作業員C: brain-core に配線・印 time_map＝1行の字数）
+  TIME_MAP_VIEWING_ALIGN: "time_map_viewing_conflict", // 2026-12-09 作業員L2代目（1=1つにそろえた・2=決まらず注・TIME_MAP_LINE と一緒に on）
+  TIME_MAP_MGMT_CLOSED_LINE: "mgmt_closed_line", // 2026-12-09 作業員L2代目（1=休みの日・2=営業時間外）
   BACKPLAN_TO_WRITER: "backplan_to_writer", BACKPLAN_NEXT_STONE: "backplan_next_stone",
   ACK_PICKUP_AIX_PATH: "ack_pickup_path", BRAIN_RULE6_OPEN_PROMISE: "rule6_open_turn", APPLY_ROUTE_NEXT_BY_TURN: "route_next_by_turn",
   // 2026-11-27 作業員A（統括役の頼み・L の switch-mark-coverage で止まった2本と、今朝「印なし」だった2本）
