@@ -332,6 +332,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, skipped: "not_found" });
   }
   if (conv.last_sender !== "customer") { logSkip("not_customer_turn"); return NextResponse.json({ ok: true, skipped: "not_customer_turn" }); }
+  // 2026-12-10 作業員F（統括役の頼み 1・line-webhook-text は触らない約束のまま webhook の外で埋める）: 見出しの無い条件の答えが届き会話に行が無い時、行を作って結ぶ
+  //   （AUTO_CUSTOMER_FROM_ANSWER・既定 off・決定論で LLM なし・夜も動く・失敗しても下書きは止めない）
+  if (!conv.property_customer_id) {
+    const made = await (await import("@/app/lib/customer-from-answer")).ensureCustomerFromAnswer(db, convId);
+    if (made.customerId) Object.assign(conv, { property_customer_id: made.customerId });
+  }
   // 2026-09-24 竹内「22時〜9時のお客さんは分析せずに9時から分析するように仕組化したら他での浪費も防げるのでは？」:
   //   夜（JST 22〜9）はお客様起点（webhook の direct）と画面の自動起動（先回り・開いた時＝source なし）の下書きを作らない（ブレインも返信生成も）。
   //   brain-core だけで止めると T3（判断なし）の下書きを夜に作って generate-reply（冷えた書き直し ≈$0.7）が走り逆効果なので、入口で止める。

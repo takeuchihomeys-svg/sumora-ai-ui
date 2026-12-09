@@ -68,7 +68,9 @@ export type EnsureResult = { action: "none" | "linked_existing" | "created"; cus
  * 会話 conversationId に物件を送った後に呼ぶ。会話にお客様の行が無ければ、同じ LINE の行に結ぶか、最小の行を作って結ぶ。
  *   スイッチが off なら何もしない（force で一回きりの台本からも呼べる）。dryRun は読むだけ。失敗しても投げない（送った記録の本体を止めない）。
  */
-export async function ensureCustomerForSent(db: SupabaseClient, conversationId: string | null | undefined, opts: { force?: boolean; dryRun?: boolean } = {}): Promise<EnsureResult> {
+export async function ensureCustomerForSent(db: SupabaseClient, conversationId: string | null | undefined, opts: { force?: boolean; dryRun?: boolean; fields?: Record<string, unknown>; source?: string } = {}): Promise<EnsureResult> {
+  // 2026-12-10 作業員F: fields・source を渡すと、発言の読みの代わりにその欄で作る（条件の答えから作る customer-from-answer.ts）。渡さなければ今まで通り
+  const source = opts.source ?? AUTO_CUSTOMER_SOURCE;
   if (!conversationId) return { action: "none", reason: "no_conversation" };
   if (!opts.force && !autoCustomerFromSentOn()) return { action: "none", reason: "off" };
   try {
@@ -100,9 +102,9 @@ export async function ensureCustomerForSent(db: SupabaseClient, conversationId: 
     // 最小の行を作る（お客様の発言の読み・読めた欄だけ）
     const { data: msgs } = await db.from("messages").select("text, created_at").eq("conversation_id", conversationId).eq("sender", "customer").order("created_at", { ascending: false }).limit(200);
     const texts = ((msgs ?? []) as Array<{ text: string | null }>).map((m) => m.text).reverse();
-    const fields0 = minimalCustomerFields(texts);
+    const fields0 = opts.fields && Object.keys(opts.fields).length ? opts.fields : minimalCustomerFields(texts);
     if (opts.dryRun) return { action: "created", reason: "dry_run", fields: fields0 };
-    const fields = fields0.desired_area ? (await storeDesiredAreaStationsFor(db, AUTO_CUSTOMER_SOURCE, fields0, null, { conversationId })).updates : fields0;
+    const fields = fields0.desired_area ? (await storeDesiredAreaStationsFor(db, source, fields0, null, { conversationId })).updates : fields0;
     // 作る直前にもう一度（同時に2回届いた時に2行作らない）
     const { data: again } = await db.from("conversations").select("property_customer_id").eq("id", conversationId).maybeSingle();
     if ((again as { property_customer_id?: string | null } | null)?.property_customer_id) return { action: "none", reason: "already_linked" };
@@ -119,7 +121,7 @@ export async function ensureCustomerForSent(db: SupabaseClient, conversationId: 
     const { data: linked } = await db.from("conversations").update({ property_customer_id: id }).eq("id", conversationId).is("property_customer_id", null).select("id");
     if (!(linked ?? []).length) console.log(JSON.stringify({ tag: "auto-customer-from-sent:link-raced", conversationId, customerId: id }));
     for (const [k, v] of Object.entries(fields)) {
-      await db.from("property_condition_history").insert({ property_customer_id: id, changed_field: k, old_value: null, new_value: String(v), source_message_id: AUTO_CUSTOMER_SOURCE });
+      await db.from("property_condition_history").insert({ property_customer_id: id, changed_field: k, old_value: null, new_value: String(v), source_message_id: source });
     }
     const f = await fillSentPropertiesCustomer(db, conversationId, id, { force: true });
     console.log(JSON.stringify({ tag: "auto-customer-from-sent:created", conversationId, customerId: id, fields: Object.keys(fields), filled: f.filled }));
