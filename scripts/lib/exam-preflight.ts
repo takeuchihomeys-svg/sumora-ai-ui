@@ -104,12 +104,34 @@ export function unsolvableFromObs(obs: ReadonlyArray<{ sig: string; at?: string 
 export function skipBrainNullOn(env: Record<string, string | undefined> = process.env): boolean {
   return String(env.EXAM_ADD_SKIP_BRAIN_NULL ?? "").trim().toLowerCase() === "on";
 }
-export type RowMark = { id: string; pass: boolean; brainNull: boolean; label: string; atMs: number };
+export type RowMark = { id: string; pass: boolean; brainNull: boolean; label: string; atMs: number; /** 網で止まった null（審査の事情で brain_full が Claude に回り deepseek-all の歯止めで止まった） */ screenStop?: boolean };
 /** 試験の口の1行（「✕ q097#1 […] … 失敗: ブレインが null」・レーン付きは「[YUMA4] ✕ …」）を読む（純関数）。合わない行は null */
 export function parseRowMark(line: string): { id: string; pass: boolean; brainNull: boolean } | null {
   const m = line.match(/^(?:\[[^\]]{1,20}\] )?([○✕]) (q\d+)#\d+ /);
   if (!m) return null;
   return { id: m[2], pass: m[1] === "○", brainNull: m[1] === "✕" && /失敗: ブレインが null/.test(line) };
+}
+/**
+ * 2026-12-09 作業員L2代目（統括役: 作業員D の見つけ・null の元は審査の事情の網 screeningSensitiveSignal で brain_full が Claude に回り deepseek-all で止まった）:
+ *   口の全文から行を読み、null の行が「網で止まった null」かを付ける（純関数）。レーンごとに「[llm-alt] 本文に審査の事情」の brain_full の行（conversationId 付き）を覚え、
+ *   そのレーンの次の行が null なら網の null。レーンは「レーン（…）: 4本 YUMA2（d040f80a・…」の行で会話の頭8文字と名を結ぶ（レーン1本の口は名なしの1本）。
+ *   「=== テスト「」の行（前〔main〕と今の区切り）でレーンを組み直す
+ */
+export function parseRowMarksText(text: string): Array<{ id: string; pass: boolean; brainNull: boolean; screenStop: boolean }> {
+  const laneOf = new Map<string, string>();
+  const pending = new Set<string>();
+  const out: Array<{ id: string; pass: boolean; brainNull: boolean; screenStop: boolean }> = [];
+  for (const l of text.split(/\r?\n/)) {
+    if (l.startsWith("=== テスト「")) { laneOf.clear(); pending.clear(); continue; }
+    if (l.startsWith("レーン（")) { for (const m of l.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]); continue; }
+    if (l.includes("本文に審査の事情") && l.includes('"route":"brain_full"')) { const c = l.match(/"conversationId":"([0-9a-f]{8})/)?.[1] ?? ""; pending.add(laneOf.size ? (laneOf.get(c) ?? "") : ""); continue; }
+    const r = parseRowMark(l);
+    if (!r) continue;
+    const lane = laneOf.size ? (l.match(/^\[([^\]]{1,20})\] /)?.[1] ?? "") : "";
+    out.push({ ...r, screenStop: r.brainNull && pending.has(lane) });
+    pending.delete(lane);
+  }
+  return out;
 }
 /**
  * 直近の結果で「ブレインが null で一度も解けていない」問題（純関数）。問題ごとに新しい順 last 件（既定 8）を見て、
@@ -119,7 +141,8 @@ export function brainNullNeverSolved(marks: ReadonlyArray<RowMark>, ids: Readonl
   const last = o.last ?? 8, minNull = o.minNull ?? 2;
   const out: Record<string, string> = {};
   for (const id of ids) {
-    const mine = marks.filter((m) => m.id === id).slice().sort((a, b) => b.atMs - a.atMs).slice(0, last);
+    // 網で止まった null は数えない（写しで伏せれば解ける・統括役 12/09）
+    const mine = marks.filter((m) => m.id === id && !m.screenStop).slice().sort((a, b) => b.atMs - a.atMs).slice(0, last);
     if (!mine.length || mine.some((m) => m.pass)) continue;
     const nulls = mine.filter((m) => m.brainNull);
     const labels = new Set(nulls.map((m) => m.label));
