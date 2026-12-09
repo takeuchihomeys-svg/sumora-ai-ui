@@ -19,7 +19,7 @@ import { MSG_SEP } from "@/app/lib/reply-context";
 // 2026-09-21 竹内「文締めることなくて完全にしまってたら返信しなくて大丈夫」
 import { shouldSkipDraftAfterClosing } from "@/app/lib/previous-send-note";
 import { decideClosedDraftSkip, type BrainDraftMeta } from "@/app/lib/brain-draft-skip";
-import { DRAFT_SENTINEL_NO_REPLY } from "@/app/lib/draft-text";
+import { DRAFT_SENTINEL_NO_REPLY, stripStreamTrailers } from "@/app/lib/draft-text";
 import { waitingOnCustomerInfo } from "@/app/lib/waiting-customer-info";
 import { applyConditionGuards, withRentOrder } from "@/app/lib/rent-raise";
 // 2026-09-30 入口の見分け（お客様の条件か・物件の問い合わせか）と、条件の履歴の根拠の発言
@@ -1109,10 +1109,9 @@ export async function POST(req: NextRequest) {
       } catch (streamErr) {
         console.error("[bg-async] stream read error:", String(streamErr), "convId:", convId, "partial text length:", fullText.length);
         // 部分テキストがあれば保存を試みる（内部タグは除去のみ。suggested_aix_meta は brain（runBrainAndNotify）が書き込み済みのため触らない）
-        const partialDraft = fullText
+        const partialDraft = stripStreamTrailers(fullText
           .replace(/\n?<<<SUGGESTED_AIX:[\s\S]*?>>>/g, "")
-          .replace(/\n?<<<STOP_REASON:[\w-]*>>>/g, "")
-          .trim();
+          .replace(/\n?<<<STOP_REASON:[\w-]*>>>/g, ""));
         if (partialDraft.length > 20 && await newerCustomerMessageAfter(convId, answeredCustomerAt)) {
           console.log(JSON.stringify({ tag: "draft:superseded", conversationId: convId, answeredAt: answeredCustomerAt, caller: "bg-async:partial" }));
           await db.from("conversations").update(SUPERSEDED_DRAFT_UPDATE).eq("id", convId);
@@ -1126,10 +1125,10 @@ export async function POST(req: NextRequest) {
       // 内部タグ（<<<SUGGESTED_AIX:{...}>>> / <<<STOP_REASON:xxx>>>）を本文から除去してから保存
       // （未除去のまま保存すると内部指示が顧客に届く事故になるため防御的に除去。
       //   suggested_aix_meta は brain（runBrainAndNotify）が draft 生成前に書き込み済みのため、ここでは書かない）
-      const finalDraft = fullText
+      // 2026-12-10 作業員D: FINAL_CHECK 等も含めて内部の印を全部外す（印だけの下書きを保存しない・draft-text.stripStreamTrailers）
+      const finalDraft = stripStreamTrailers(fullText
         .replace(/\n?<<<SUGGESTED_AIX:[\s\S]*?>>>/g, "")
-        .replace(/\n?<<<STOP_REASON:[\w-]*>>>/g, "")
-        .trim();
+        .replace(/\n?<<<STOP_REASON:[\w-]*>>>/g, ""));
       // 2026-09-13 監査 抜け2: 生成中にお客様の新しい発言が届いていたら、この（前の発言向けの）下書きは保存しない
       //   （生成中の印だけ外して draft_pending_at を残す → cron が新しい発言まで含めて作り直す。判定は draft-supersede.ts）
       const supersededBy = finalDraft ? await newerCustomerMessageAfter(convId, answeredCustomerAt) : null;

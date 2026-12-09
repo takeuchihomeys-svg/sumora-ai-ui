@@ -4,6 +4,7 @@ import { runBrainWithFollowups } from "@/app/lib/brain-attention-server";
 import { manYen } from "@/app/lib/man-yen";
 import { createClient } from "@supabase/supabase-js";
 import { detectPlaceholders } from "@/app/lib/validate-reply";
+import { stripStreamTrailers } from "@/app/lib/draft-text";
 import { startCronLog, finishCronLog } from "@/app/lib/cron-logger";
 import { runBrainAndNotify, type BrainGateSnapshot } from "@/app/lib/brain-core";
 // 2026-09-24 竹内「22時〜9時のお客さんは分析せずに9時から」: 夜の見送りの判定（純関数・入口で止める）
@@ -533,10 +534,10 @@ async function run() {
       if (trailerMatch) {
         stopReason = trailerMatch[1];
       }
-      finalDraft = finalDraft
+      // 2026-12-10 作業員D: FINAL_CHECK 等も含めて内部の印を全部外す（印だけの下書きを保存しない・draft-text.stripStreamTrailers）
+      finalDraft = stripStreamTrailers(finalDraft
         .replace(/\n?<<<STOP_REASON:[\w-]*>>>/g, "")
-        .replace(/\n?<<<SUGGESTED_AIX:[\s\S]*?>>>/g, "")
-        .trim();
+        .replace(/\n?<<<SUGGESTED_AIX:[\s\S]*?>>>/g, ""));
 
       // 品質ゲート①: max_tokens 尻切れドラフトは保存しない
       // MEDIUM-3: センチネル値 "__TRUNCATED__" を保存して尻切れドラフトの誤送信を防ぐ

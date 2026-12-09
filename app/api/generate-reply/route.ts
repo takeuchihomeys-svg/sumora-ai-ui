@@ -148,7 +148,7 @@ import {
 } from "@/app/lib/validate-reply";
 // 2026-09-12 竹内方針C: 呼び名のサーバー側決定（DB名・履歴・is_aix_generated）。check-reply と同じ関数
 import { resolveAddressNameForConversation } from "@/app/lib/address-name-server";
-import { createExitRecorder } from "@/app/lib/exit-edits";
+import { createExitRecorder, withFcRemoved } from "@/app/lib/exit-edits";
 import { isEvaluativePrinciple, principleEvalFilterEnabled } from "@/app/lib/principle-eval";
 import { estimateRedeclareArmed, vacancyRedeclareArmed, brainKeepsRedeclare, logMatchesCurrent, ESTIMATE_REDECLARE_WINDOW_MS } from "@/app/lib/redeclare-gate";
 import { fcKeepsBrainSentence } from "@/app/lib/final-check-answer-keep";
@@ -7676,6 +7676,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
             //   ⑧「状況に応じて絵文字なしで大丈夫」「スタッフのを基に構成する」→ 場面ごとにスタッフの割合で外す（emoji-situational・初回の挨拶は外さない）
             if (!isTemplateOptimize && draftBody) {
               const w: string[] = [];
+              const tailBefore = draftBody;   // 2026-12-10 作業員D: この段の出口（二重の約束を外す 等）で消えた文も出口の記録に（fc_removed・記録だけ）
               const ok1 = fixSecondPersonOkyaku(draftBody, addressName?.name || customerName || null); if (ok1.changes.length) { w.push(...ok1.changes); draftBody = ok1.text; }
               const pay = fixPaymentTimingWording(draftBody); if (pay.changes.length) { w.push(...pay.changes); draftBody = pay.text; }
               const blk = fixBulkCheckWording(draftBody); if (blk.changes.length) { w.push(...blk.changes); draftBody = blk.text; }
@@ -7711,6 +7712,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                 if (em.removed) { w.push(`絵文字を外す（${em.reason}）`); draftBody = em.text; }
               }
               if (w.length) console.log(JSON.stringify({ tag: "generate-reply:wording-1002", conversationId, changes: w }));
+              exitRec.record(0, "wording_1002", tailBefore, draftBody, w.map((x) => String(x).slice(0, 40)));
               // 2026-10-08 11巡目（r12 の調査⑩）: ブレインの今の番の質問（引きずりを外した物）を下書きが全部扱ったかの点検（ログだけ・本文は変えない）
               const brainQs = replySceneResolved?.questions ?? [];
               if (brainQs.length) {
@@ -8059,6 +8061,8 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                 console.warn("[generate-reply] draft confidence failed:", conversationId, e instanceof Error ? e.message : String(e));
               }
             }
+            // 2026-12-10 作業員D: 最終の点検の直し・その後の出口で消えた文を confidence.fc_removed に（記録だけ・exit-edits.withFcRemoved・止める EXIT_EDITS_LOG=off）
+            if (finalCheck?.confidence) finalCheck.confidence = withFcRemoved(finalCheck.confidence, exitRec.edits) ?? finalCheck.confidence;
             // 2026-11-13 作業員5（CONDUCTOR_STAFF_CHECK）: 統括が人に回した番の理由を画面の注記と影の関所に（下書きは変えない）
             if (staffCheckRec && finalCheck) finalCheck.staff_check = { reasons: staffCheckRec.reasons, note: staffCheckRec.note, gate: staffCheckRec.gate, ...(staffCheckRec.ref_detail ? { ref_detail: staffCheckRec.ref_detail } : {}) };
             if (finalDraftText) controller.enqueue(encoder.encode(finalDraftText));
