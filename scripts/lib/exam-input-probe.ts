@@ -12,6 +12,7 @@
 //      off も on も同じ所を通り「届かない」と誤るため（統括役 12/09）。表は初め空＝作り手が付けた物だけ効く
 // ■ スイッチ EXAM_SELECT_INPUT_DIFF: off（既定）／shadow＝係の記録に1行だけ／on＝外す（--force で外さない）
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 /** 「入力だけに効く」スイッチ（ブレインへの入力を変えるだけで、答えの後ろでは分かれない）。作り手が確かめて足す。
  * 2026-12-09 作業員L2（統括役の頼み・竹内さん「試験が時間かかりすぎ」）: 物件検索の試験の6本をコードで1つずつ確かめた。
@@ -120,4 +121,38 @@ export const probeCleanupParallelOn = (env: Record<string, string | undefined> =
 export function cleanupParallelOk(targets: ReadonlyArray<{ conv: string; child?: boolean }>): boolean {
   const keys = targets.map((t) => `${t.child ? "m" : "w"}:${t.conv}`);
   return targets.length > 1 && new Set(keys).size === keys.length;
+}
+
+// ─── 2026-12-09 作業員L2（統括役の決め・試験が自分で賢くなる仕組み）: probe の自動の飛ばし（EXAM_PROBE_AUTO_SKIP=on・既定 off）───
+//   係は probe のたびに <results>/probe-history.jsonl に1行（スイッチの組・probe した数・外せた数・秒・諦めたか）を残す。
+//   同じスイッチの組（on のスイッチの名前の並び）の直近 PROBE_SKIP_LAST 回で、PROBE_SKIP_MIN_RUNS 回以上あり外せた割合が PROBE_SKIP_MAX_RATE 未満なら飛ばす。
+//   飛ばし続けると記録が増えず学び直せないので、一番新しい記録が PROBE_SKIP_STALE_DAYS 日より古ければ probe し直す（コードやスイッチの中身が変われば割合も変わる）。
+//   12/09 の on3d（PREF_MAP_BRAIN）は2回で 1/8 しか外せず、1問約70秒が上乗せになった型
+export const PROBE_HISTORY_FILE = "probe-history.jsonl";
+export const PROBE_SKIP_MIN_RUNS = 2, PROBE_SKIP_MAX_RATE = 0.2, PROBE_SKIP_LAST = 5, PROBE_SKIP_STALE_DAYS = 7;
+export type ProbeHistoryRow = { at: string; label?: string; switches: string[]; n: number; drop: number; secs: number; gaveUp?: boolean };
+export const probeAutoSkipOn = (env: Record<string, string | undefined> = process.env): boolean => String(env.EXAM_PROBE_AUTO_SKIP ?? "").trim().toLowerCase() === "on";
+/** スイッチの組の名前（並びに関わらず同じ） */
+export function probeSwitchKey(switches: readonly string[]): string { return [...new Set(switches)].sort().join("+"); }
+/** 記録のファイルを読む（無ければ空・読めない行は外す） */
+export function readProbeHistory(file: string): ProbeHistoryRow[] {
+  try {
+    return readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l) as ProbeHistoryRow; } catch { return null; } })
+      .filter((r): r is ProbeHistoryRow => !!r && Array.isArray(r.switches) && Number.isFinite(r.n) && Number.isFinite(r.drop));
+  } catch { return []; }
+}
+/** probe を飛ばすか（純関数）。why は係のログの1行 */
+export function probeSkipDecision(history: readonly ProbeHistoryRow[], onSwitches: readonly string[], nowMs = Date.now(),
+  o: { minRuns?: number; maxRate?: number; last?: number; staleDays?: number } = {}): { skip: boolean; why: string; runs: number; n: number; drop: number; secs: number } {
+  const minRuns = o.minRuns ?? PROBE_SKIP_MIN_RUNS, maxRate = o.maxRate ?? PROBE_SKIP_MAX_RATE, last = o.last ?? PROBE_SKIP_LAST, staleDays = o.staleDays ?? PROBE_SKIP_STALE_DAYS;
+  const key = probeSwitchKey(onSwitches);
+  const mine = history.filter((h) => probeSwitchKey(h.switches) === key).sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-last);
+  const runs = mine.length, n = mine.reduce((s, h) => s + h.n, 0), drop = mine.reduce((s, h) => s + h.drop, 0), secs = mine.reduce((s, h) => s + (h.secs || 0), 0);
+  const base = { runs, n, drop, secs };
+  if (runs < minRuns || n <= 0) return { skip: false, why: `${key} は過去の probe が ${runs}回（${minRuns}回未満）→ probe する`, ...base };
+  const newest = Date.parse(mine[mine.length - 1].at);
+  if (!Number.isFinite(newest) || nowMs - newest > staleDays * 86_400_000) return { skip: false, why: `${key} の一番新しい probe が ${staleDays}日より前 → 学び直しに probe する`, ...base };
+  const rate = drop / n;
+  if (rate < maxRate) return { skip: true, why: `${key} は過去 ${runs}回で ${drop}/${n} しか外せない（${Math.round(rate * 100)}%・probe ${secs}秒）→ probe を飛ばす`, ...base };
+  return { skip: false, why: `${key} は過去 ${runs}回で ${drop}/${n} 外せた（${Math.round(rate * 100)}%）→ probe する`, ...base };
 }

@@ -176,6 +176,7 @@ export type ExamJob = {
   /** 保留の理由（あれば流さない・手で外す） */ hold?: string;
   /** この時刻（ISO）より前は流さない（--not-before=2026-11-10T22:00+09:00） */ notBefore?: string;
   /** 急ぎ（--urgent）: 混雑の時間（平日 JST 10〜13・15〜19）でも流す（2026-11-06） */ urgent?: boolean;
+  /** 2026-12-09 作業員L2: --probe=force＝probe の自動の飛ばし（EXAM_PROBE_AUTO_SKIP）を越えて必ず probe する */ probe?: "force";
   /** 費用の上限（--cap-usd・2026-11-06）: 流す時に EXAM_MAX_USD として渡す＝届いたら次の問題の前で止まる */ capUsd?: number;
   /** 終わったら知らせる相手（エージェントの id・--notify=）。無ければ exam-queue/config.json の notify[owner] */ notify?: string;
 };
@@ -456,6 +457,8 @@ async function addJob(): Promise<void> {
   const base = { owner: arg("owner", "?"), switch: arg("switch", ""), cwd, stage: arg("stage") || stageDefault, env, createdAt: new Date().toISOString(), tries: 0, ...(arg("notify") ? { notify: arg("notify") } : {}), ...(flag("night") ? { nightOnly: true } : {}), ...(flag("prod-env") ? { prodEnv: true } : {}), ...(flag("urgent") ? { urgent: true } : {}), ...(flag("day-ok") ? { dayOk: true } : {}), ...(Number(arg("cap-usd")) > 0 ? { capUsd: Number(arg("cap-usd")) } : {}), ...(notBeforeIso ? { notBefore: notBeforeIso } : {}) };
   // 2026-11-04 (a)(b): --priority=<小さいほど先・既定 5>・--max-min=<1本の時間の上限（分）>
   if (arg("priority")) (base as Record<string, unknown>).priority = Number(arg("priority"));
+  // 2026-12-09 作業員L2（統括役の決め）: --probe=force＝probe の自動の飛ばしを越えて必ず probe する（違う値は積まない）
+  if (arg("probe")) { if (arg("probe") !== "force") throw new Error(`--probe は force だけ（${arg("probe")}）`); (base as Record<string, unknown>).probe = "force"; }
   // 2026-11-20 作業員H（作業員M の頼み）: --after-aix-draft=<none|hint> を brain-exam に渡す（AIX の2通目の系統の前と今を比べる）。違う値は積まない
   { const ad = parseAfterAixDraft(arg("after-aix-draft")); if ("error" in ad) throw new Error(ad.error); if (ad.value) (base as Record<string, unknown>).afterAixDraft = ad.value; }
   // 2026-11-21 作業員H（1晩1本）: --draft-ids=<id,…> 下書きまで回す問題（--only の中・他はブレインまで）
@@ -1383,12 +1386,22 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
     //   要求の並びも答えの行も同じ問題を「届かない」として外す候補にする（scripts/lib/exam-input-probe.ts・3つ全部がそろった時だけ・stub は入力だけのスイッチの時だけ）。
     //   EXAM_SELECT_INPUT_DIFF: off（既定）／shadow＝記録だけ／on＝外す。守りの問題は外さない。子は1本10分まで（超えたら全部残す）
     {
-      const { inputDiffMode, probeEnvs, compareProbe, probeLine, probeGiveUp, probeRecordOffOn } = await import("./lib/exam-input-probe");
+      const { inputDiffMode, probeEnvs, compareProbe, probeLine, probeGiveUp, probeRecordOffOn, probeAutoSkipOn, probeSkipDecision, readProbeHistory, PROBE_HISTORY_FILE } = await import("./lib/exam-input-probe");
       const pm = inputDiffMode(process.env);
       const onSwP = Object.entries((j.env ?? {}) as Record<string, string>).filter(([k, v]) => !k.startsWith("EXAM_") && String(v).trim().toLowerCase() === "on").map(([k]) => k);
       const guardSet = new Set(j.guards ?? []);
       const targets = ids.filter((id) => !guardSet.has(id));
-      if (pm !== "off" && targets.length && onSwP.length && !j.dig && (!j.runner || j.runner === "brain-exam")) {
+      // 2026-12-09 作業員L2（統括役の決め・試験が自分で賢くなる仕組み）: 同じスイッチの組の過去の probe の記録（外せた数／probe した数・秒）を見て、
+      //   外せた割合が低い組は probe を飛ばす（EXAM_PROBE_AUTO_SKIP=on の時だけ・既定 off）。依頼の --probe=force は必ず probe する
+      const histFile = join(RES, PROBE_HISTORY_FILE);
+      let skipProbe = false;
+      if (pm !== "off" && targets.length && onSwP.length && !j.dig && (!j.runner || j.runner === "brain-exam") && probeAutoSkipOn(process.env)) {
+        if (j.probe === "force") log(`  probe の自動の飛ばし: 依頼が --probe=force → 必ず probe する`);
+        else { const d = probeSkipDecision(readProbeHistory(histFile), onSwP); if (d.skip) { skipProbe = true; log(`  probe の自動の飛ばし: ${d.why}`); } }
+      }
+      if (pm !== "off" && targets.length && onSwP.length && !j.dig && (!j.runner || j.runner === "brain-exam") && !skipProbe) {
+        const probeT0 = Date.now();
+        const saveHist = (drop: number, gaveUp: boolean) => { try { appendFileSync(histFile, JSON.stringify({ at: new Date().toISOString(), label: j.label, switches: onSwP, n: targets.length, drop, secs: Math.round((Date.now() - probeT0) / 1000), ...(gaveUp ? { gaveUp: true } : {}) }) + "\n"); } catch { /* 記録できなくても続ける */ } };
         try {
           const envs = probeEnvs((j.env ?? {}) as Record<string, string>, onSwP, { recordOff: probeRecordOffOn(process.env) });
           const rowsOf = async (side: "off" | "on") => {
@@ -1408,10 +1421,12 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
           if (gu.giveUp) {
             log(`  同じコミットの on/off の入力の比べ（EXAM_SELECT_INPUT_DIFF=${pm}）: off の側で ${gu.unusable}/${gu.n}問が使えない（録音が引けない・止まった）→ 絞らずに本番へ（on の側は流さない）`);
             (j as unknown as Record<string, unknown>).inputProbe = { mode: pm, drop: [], counts: { 諦めた: 1, 使えない: gu.unusable, 問題: gu.n } };
+            saveHist(0, true);
             throw new Error("__probe_give_up__");
           }
           const r = compareProbe({ ids: targets, off: offRows, on: await rowsOf("on"), onSwitches: onSwP });
           log(`  ${probeLine(r, pm, targets.length)}`);
+          saveHist(r.drop.length, false);
           (j as unknown as Record<string, unknown>).inputProbe = { mode: pm, drop: r.drop, counts: r.counts }; // 後で結果と突き合わせる（shadow の見落とし0の確かめ）
           if (pm === "on" && r.drop.length && r.drop.length < targets.length && !process.argv.includes("--force")) {
             const dropSet = new Set(r.drop);
