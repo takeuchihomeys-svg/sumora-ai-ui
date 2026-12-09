@@ -5759,6 +5759,11 @@ function _auditOnBatchDone(customerId, propertyCount, audit) {
     var res = Object.assign({}, audit || {});
     delete res.site;
     if (propertyCount != null) res.property_count = propertyCount;
+    // 2026-12-09 H: batch-done 時点でも件数欄を必ず数にする（あとで finish でも再正規化）
+    try {
+      var _Ae = self.AxlxSearchAudit;
+      if (_Ae && _Ae.ensureResultCounts) res = _Ae.ensureResultCounts(res);
+    } catch (_) {}
     _auditTracker.attachResult(run.run_id, res);
     var _hasBatchW = false;
     try {
@@ -6612,6 +6617,18 @@ async function _manualBulkRun(o) {
             }
           }
         } catch (_) { _skipPreFill = ""; }
+        // ★ 2.8.337: 前客リセット済みでも、検索結果ページ（0棟0戸含む）のままなら空フォームではない→入れる前にリセット必須
+        if (_skipPreFill) {
+          try {
+            var _tabsForce = await chrome.tabs.query({ url: ["https://www.realnetpro.com/*"] });
+            var _tabForce = _pickRealproResetTab(_tabsForce, null);
+            var _urlForce = String((_tabForce && _tabForce.url) || "");
+            if (/method=estate|display=building/i.test(_urlForce)) {
+              try { if (_bulkAudit) _auditStep(_bulkAudit.runId, "reset_before_fill", ("見送り取消=検索結果のまま→リセット必須 " + _skipPreFill + " " + _urlForce.slice(0, 40)).slice(0, 120)); } catch (_) {}
+              _skipPreFill = "";
+            }
+          } catch (_) {}
+        }
         if (_skipPreFill) {
           console.log("[manual-bulk-search] 入力前のリセットは見送り: " + _skipPreFill + "（" + (_bc.customer_name || "") + "）");
           try { if (_bulkAudit) _auditStep(_bulkAudit.runId, "reset_before_fill", ("見送り=" + _skipPreFill).slice(0, 120)); } catch (_) {}
@@ -8405,6 +8422,21 @@ chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
     } catch (_) {}
     return false;
   }
+  // 2026-12-09 H: 一覧到着時の件数を finish 前に result へ残す
+  if (msg && msg.type === "axlx-audit-list-count") {
+    try {
+      if (!_auditTracker || !msg.result) return false;
+      var _cntSite = _msgSite === "realnetpro" ? "realpro" : _msgSite;
+      var _cntRun = null;
+      if (msg.customerId != null) _cntRun = _auditTracker.findOpen(String(msg.customerId), _cntSite);
+      if (!_cntRun) _cntRun = _openHumanRun(_cntSite);
+      if (_cntRun) {
+        _auditTracker.attachResult(_cntRun.run_id || _cntRun.runId, msg.result);
+        try { _auditStep(_cntRun.run_id || _cntRun.runId, "dl:list_count", String(msg.why || "").slice(0, 40) + (msg.result.count_number != null ? " n=" + msg.result.count_number : (msg.result.count_unread ? " unread" : ""))); } catch (_) {}
+      }
+    } catch (_) {}
+    return false;
+  }
   return false;
 });
 // 合図の送り主のタブの URL → realnetpro／itandi／reins（無ければ audit.site（realpro→realnetpro）→ null）
@@ -9666,6 +9698,36 @@ async function _batchAutofill(customer, site, isWide, opts, auditRun) { // opts:
       _auditStep(auditRun.runId, "customer_api_reload", (_rl.ok ? ("API読み直しOK " + _rl.tries + "回目" + (_rl.changed ? "・条件が更新されていた" : "・更新なし")) : ("API読み直し失敗→このお客さんは飛ばす（古い条件では検索しない・" + String(_rl.why || "-").slice(0, 40) + "・" + _rl.tries + "回）")).slice(0, 120));
     }
   } catch (_) {}
+  // 2026-12-08 A: area_plan があれば駅名・路線をそのまま条件に載せる（言い換え・isKnownStation で絞らない）
+  try {
+    var _plan = customer && customer.area_plan;
+    var _Rplan = globalThis.SUMORA_RESOLUTION;
+    if (_plan && _Rplan && typeof _Rplan.conditionsFromAreaPlan === "function") {
+      var _siteKey = site === "itandi" ? "itandi" : "realpro";
+      var _fp = _Rplan.conditionsFromAreaPlan(_plan, _siteKey);
+      if (_fp && _fp.ok) {
+        var _miss = (_fp.missing && (_fp.missing[_siteKey] || _fp.missing.itandi || _fp.missing.reins)) || [];
+        var _missSet = {};
+        for (var _mi = 0; _mi < _miss.length; _mi++) _missSet[String(_miss[_mi])] = true;
+        var _stKeep = (_fp.station_names || []).filter(function (s) { return !_missSet[s]; });
+        if (_stKeep.length) conds.station_names = _stKeep;
+        if (_siteKey === "itandi" && (_fp.itandi_lines || []).length) {
+          conds.itandi_lines = _fp.itandi_lines.slice();
+          conds.ward_names = null;
+        }
+        if (_siteKey === "realpro") {
+          if ((_fp.route_ids || []).length) conds.route_ids = _fp.route_ids.slice();
+          if ((_fp.realpro_lines || []).length) conds.realpro_lines = _fp.realpro_lines.slice();
+        }
+        if (conds.area_mode !== "ward" && _stKeep.length) conds.area_mode = "station";
+        try {
+          if (auditRun && auditRun.runId) {
+            _auditStep(auditRun.runId, "area_plan_apply", ("area_planそのまま 駅" + _stKeep.length + "・missing" + _miss.length).slice(0, 80));
+          }
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
   // 2026-09-27 AIXツールのメモの検索の指示（web_brain の回だけ）。customer は呼び出し元で重ね済み（_runBatchSearch）、
   //   popup はお客様の登録の条件から欄を作り直すので、同じ上書きを searchOverride で渡して一時調整の欄に入れさせる（pass は area_mode）
   var _searchOverride = (opts && self.AxlxSearchOverride && self.AxlxSearchOverride.sourceAllows(opts.source)) ? self.AxlxSearchOverride.sanitize(opts.search_override) : null;
@@ -10232,6 +10294,25 @@ function _detectShikireiFlag(c) {
   } catch (_) { return false; }
 }
 
+/**
+ * 2026-12-08 D: search_mode（needs_check=false の時だけ place で所在地／駅を選ぶ。無ければ今まで通り area_mode）
+ *   place/mode "location" → ward、"station" → station。tiered は段の順で扱う（area_mode は触らない）。
+ */
+function _areaModeFromSearchMode(c) {
+  try {
+    var sm = c && c.search_mode;
+    if (!sm || typeof sm !== "object") return null;
+    if (sm.needs_check === true) return null;
+    if (sm.needs_check !== false) return null;
+    var mode = String(sm.mode || "");
+    if (mode === "tiered") return null;
+    var place = sm.place != null ? String(sm.place) : mode;
+    if (place === "location") return "ward";
+    if (place === "station") return "station";
+    return null;
+  } catch (_) { return null; }
+}
+
 function _buildBatchConditions(c, isWide, opts) {
   var _arOpts = (self.AxlxAutoRun && opts) ? self.AxlxAutoRun.optsFromPayload(opts) : null;
   var _rpDays = opts && opts.rp_update_days != null ? (Number(opts.rp_update_days) || null) : null;
@@ -10242,6 +10323,8 @@ function _buildBatchConditions(c, isWide, opts) {
   } else if (c.desired_area) {
     areaArr = c.desired_area.split(/[・、,]+/).map(function(s) { return s.trim(); }).filter(Boolean);
   }
+  // D: search_mode が決まっていれば area_mode より先に見る
+  var _smArea = _areaModeFromSearchMode(c);
   /**
    * ★ 2026-11-15 竹内さん「物件探しの条件を、検索の直前に読み直す件」（依頼2-3）
    *   「検索の条件に、次の2つも並べる: その他の要望（other_requests を「・」で区切った1つずつ）／必須・できれば（requirement_strength）」
@@ -10269,7 +10352,9 @@ function _buildBatchConditions(c, isWide, opts) {
     commute_station: c.commute_station || null,
     commute_minutes: c.commute_minutes || null,
     desired_area: c.desired_area || null,
-    area_mode: (c.area_mode === 'both') ? null : (c.area_mode || null), // 'both'はnull(自動判定)にフォールバック
+    area_mode: _smArea || ((c.area_mode === 'both') ? null : (c.area_mode || null)), // search_mode 優先／'both'はnull
+    area_plan: c.area_plan || null,
+    search_mode: c.search_mode || null,
     rent_max: c.rent_max || null,
     requirement_strength: c.requirement_strength || null, // v2.5.79 広げて検索でも家賃の上限を上げない「必ず」の印（resolution-core）
     /**
@@ -10379,6 +10464,8 @@ var _lastCustomerReload = null;
 async function _refreshCustomerBeforeSearch(c, site) {
   var _note = { cid: (c && c.id != null) ? String(c.id) : "", ok: false, tries: 0, changed: false, why: "", at: Date.now(), site: String(site || ""), customer: null };
   try {
+    // ★ 2.8.336: 把握の「条件を読み直す待ち」から実際のAPI読込へ「いま」を進める（画面が待ちのまま固まらない）
+    try { _bulkWaitShow("api_reload", 15000); } catch (_) {}
     if (!c || c.id == null) { _note.why = "no_customer"; _lastCustomerReload = _note; return c; }
     var id = String(c.id);
     /**
@@ -11745,7 +11832,11 @@ function _gapBeforeNext(customerId, auditRunId, waitId, ms) {
       if (_rid) _auditStep(_rid, waitId, "完了から" + Math.round(ms / 1000) + "秒あけて次へ");
     } catch (_) {}
     try { _bulkWaitShow(waitId, ms); } catch (_) {}
-    setTimeout(resolve, ms);
+    setTimeout(function () {
+      // ★ 2.8.336: 待ち秒が終わったら枠の⏳を消し、done_gap なら「いま」を次（API／一括完了）へ進める
+      try { _bulkWaitShow(waitId, 0); } catch (_) {}
+      resolve();
+    }, ms);
   });
 }
 /**
@@ -12026,7 +12117,21 @@ async function _scrapeAndSendRealpro(fillDonePromise, customerId, customerName, 
         _quietSet("reset", 330000, { cid: String(customerId), runId: _runId });
         var _psP = _postSendClearOrReset(customerId, _runId);
         if (_psIsLast) {
-          _psP.catch(function () {}).then(function () { _quietClear("reset", "last_customer_done"); });
+          // ★ 2.8.336: 最終客の裏リセットが終わったら「いま＝条件を読み直す待ち」を一括完了へ（次客なしなのにAPI待ちのまま経過が伸びる型）
+          _psP.catch(function () { return null; }).then(function (rr) {
+            try { _quietClear("reset", "last_customer_done"); } catch (_) {}
+            try { _bulkWaitShow("reset_done_gap", 0); } catch (_) {}
+            try { _bulkWaitShow("bulk_done", 0); } catch (_) {}
+            try {
+              if (_runId) {
+                _auditStep(
+                  _runId,
+                  "last_customer_reset_done",
+                  (rr && rr.ok ? "最終客リセット空確認OK→一括完了" : "最終客リセット終了→一括完了") + " " + String((rr && (rr.why || rr.skipped)) || "").slice(0, 40),
+                );
+              }
+            } catch (_) {}
+          });
           _psRes = { skipped: "last_customer_async" };
         } else {
           _psRes = await _psP;
@@ -12098,13 +12203,14 @@ async function _scrapeAndSendRealpro(fillDonePromise, customerId, customerName, 
           "いま=" + (_curNm || "-") + " 次客=" + (_nxtNm || "（末）") + " series_done",
         );
         var _resetCleared = !!(_psRes && _psRes.reset === true && _psRes.ok === true && Number(_psRes.left) === 0);
-        var _moveName = !_nxtNm && _psOk
+        // ★ 2.8.336: 最終客は非同期リセット（skipped）でも「次の客のAPI」と言わない（一括完了が正）
+        var _moveName = !_nxtNm
           ? "一括完了"
           : (_resetCleared ? "リセットで空を確認済み→次客の条件を入れる" : "リセットで空にして次のお客さんへ");
         _auditStep(
           _runId,
           "next_move_grasp",
-          "次の動き=" + _moveName + (_psOk ? " 送付後外し済" : " 送付後未完→次客で外す") + " series_done",
+          "次の動き=" + _moveName + (_psOk ? " 送付後外し済" : (_nxtNm ? " 送付後未完→次客で外す" : " 最終客・裏でリセット")) + " series_done",
         );
         if (!_psOk) {
           _auditStep(

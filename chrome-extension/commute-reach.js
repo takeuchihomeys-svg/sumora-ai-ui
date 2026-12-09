@@ -1,5 +1,5 @@
 // chrome-extension/commute-reach.js — 自動生成（scripts/build-osaka-transit-data.ts）。手で編集しない。
-// 生成: 2026-09-29
+// 生成: 2026-12-08
 // 中身: app/lib/commute-reach-core.ts（通勤の条件 → 目的の駅に N 分以内で着く駅・路線・区間。JS に変換）。
 // 使い方（拡張）: self.AxlxCommuteReach.planCommuteReach({ commute_station, commute_minutes, desired_area }, self.AxlxOsakaTransit,
 //   { extLinesOf: (駅名) => STATION_LINE_MAP[駅名] || null, lineOrderOf: (路線) => LINE_STATION_ORDER[路線] || [] })
@@ -238,6 +238,6 @@
       return `${t}（乗り換え${plan.maxTransfers === 0 ? "なし" : `${plan.maxTransfers}回まで`}）→ ${plan.extStations.length}駅・${plan.lines.length}路線${plan.capped ? `（${plan.total}駅を上限で切った）` : ""}`;
   }
 
-  exports.version = "2026-09-29";
+  exports.version = "2026-12-08";
   return exports;
 });

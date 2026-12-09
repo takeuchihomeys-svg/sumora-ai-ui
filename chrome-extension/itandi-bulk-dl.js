@@ -1003,7 +1003,19 @@
   }
   function _itAuditResult(extra) {
     var base = _itAuditRes || { pages: 0, read_rows: 0, sent_count: 0 };
-    var r = { site: "itandi", pages: base.pages, read_rows: base.read_rows, sendable_rows: null, sent_count: base.sent_count, zero_reason: null, url: String(location.href || "").slice(0, 300) };
+    var pages = Number(base.pages) || 0;
+    var readRows = Number(base.read_rows) || 0;
+    var sent = Number(base.sent_count) || 0;
+    var r = {
+      site: "itandi",
+      pages: pages,
+      read_rows: readRows,
+      sendable_rows: 0,
+      sent_count: sent,
+      property_count: readRows > 0 ? readRows : sent,
+      zero_reason: null,
+      url: String(location.href || "").slice(0, 300),
+    };
     if (base.sent_skipped) r.sent_skipped = base.sent_skipped; // 2026-09-29 v2.5.41 送付済みの部屋として選ばなかった数
     // 2026-09-30 v2.5.42 選んだ部屋（見張りが送付済みの部屋を選んでいないか確かめる）
     if (base.picked_rooms && base.picked_rooms.length) r.picked_rooms = base.picked_rooms.slice(0, 150);
@@ -1013,11 +1025,24 @@
       var A = self.AxlxSearchAudit;
       if (A && document.body) {
         var ct = A.readCountText(String(document.body.innerText || "").slice(0, 30000));
-        r.count_text = ct.text; r.count_number = ct.number;
+        r.count_text = ct.text;
+        r.count_number = ct.number;
+        if (ct.text == null && ct.number == null) r.count_unread = true;
+        if (ct.number === 0) r.zero_reason = "count_zero";
+        if (r.property_count === 0 && ct.number != null) r.property_count = ct.number;
+      } else {
+        r.count_text = null; r.count_number = null; r.count_unread = true;
       }
+    } catch (_) {
+      r.count_text = null; r.count_number = null; r.count_unread = true;
+    }
+    if (r.read_rows === 0 && !r.zero_reason) r.zero_reason = "no_rows";
+    var merged = Object.assign(r, extra || {});
+    try {
+      var A2 = self.AxlxSearchAudit;
+      if (A2 && A2.ensureResultCounts) merged = A2.ensureResultCounts(merged);
     } catch (_) {}
-    if (r.read_rows === 0) r.zero_reason = "no_rows";
-    return Object.assign(r, extra || {});
+    return merged;
   }
 
   // ── 2026-09-27 自動便（auto_schedule）の指定（background が storage に置く・chrome-extension/auto-run.js）──

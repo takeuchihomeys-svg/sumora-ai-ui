@@ -13,7 +13,7 @@
   function _itFG() { return (typeof self !== "undefined" ? self : window).AxlxItandiFormGuard; }
 
   // ★ 2026-11-27 ITANDI 専用手順書（app/lib/auto-itandi-rules.ts と id 一覧・版を揃える）
-  var _AXLX_ITANDI_PAGE_VER = "2.8.334";
+  var _AXLX_ITANDI_PAGE_VER = "2.8.341";
   try { window.__axlxItandiPageVer = _AXLX_ITANDI_PAGE_VER; } catch (_) {}
   var _AXLX_ITANDI_RULES_DONE = [
     "it_reset_before_fill",
@@ -620,12 +620,18 @@
   var ITANDI_STATION_ALIAS_MAP = {
     "難波":       ["難波", "なんば"],
     "なんば":     ["なんば", "難波"],
-    "大阪難波":   ["大阪難波", "難波", "なんば"],
-    "天王寺":     ["天王寺", "大阪阿部野橋"],
-    "大阪阿部野橋": ["大阪阿部野橋", "天王寺"],
     "北浜":       ["北浜", "大阪北浜"],
     "大阪北浜":   ["大阪北浜", "北浜"],
   };
+  function stationKeyIt(n) {
+    var t = String(n == null ? "" : n);
+    if (t.normalize) t = t.normalize("NFKC");
+    return t.replace(/[\s　]+/g, "")
+      .replace(/[（(][^）)]*[）)]/g, "")
+      .replace(/駅$/, "")
+      .replace(/[ヶヵ]/g, "ケ")
+      .replace(/(\d)(?=丁目)/g, function (d) { return "〇一二三四五六七八九".charAt(Number(d)); });
+  }
   function getStationAliases(name) {
     return ITANDI_STATION_ALIAS_MAP[name] || [name];
   }
@@ -1374,21 +1380,19 @@
     }
     // 駅ラベル検索（路線名への誤ヒット防止のため完全一致優先）
     // エイリアス全候補を試す（難波↔なんば 等の表記ゆれ対応）
-    function tryClickStation(name) {
+    function tryClickStation(name, modalRoot) {
+      var root = modalRoot
+        || document.querySelector('[role="dialog"]')
+        || document.querySelector('[class*="Modal"]')
+        || document.querySelector('[class*="modal"]');
+      if (!root) return false;
       var aliases = getStationAliases(name);
       for (var ai = 0; ai < aliases.length; ai++) {
-        var n = norm(aliases[ai]);
-        var lbl = [].slice.call(document.querySelectorAll("label")).find(function (l) {
-          return norm(l.textContent.trim()) === n;
+        var nk = stationKeyIt(aliases[ai]);
+        var lbl = [].slice.call(root.querySelectorAll("label")).find(function (l) {
+          if (!l.querySelector("input[type='checkbox']") || !isVis(l)) return false;
+          return stationKeyIt(l.textContent.trim()) === nk;
         });
-        if (!lbl) {
-          lbl = [].slice.call(document.querySelectorAll("label")).find(function (l) {
-            var inp = l.querySelector("input[type='checkbox']");
-            var txt = l.textContent.trim();
-            var nt = norm(txt), nn = norm(n);
-            return inp && nt.length <= 8 && nt.includes(nn) && (nt.length - nn.length) <= 1;
-          });
-        }
         if (lbl) {
           smoothScrollTo(lbl);
           var inp = lbl.querySelector("input[type='checkbox']");
@@ -1576,37 +1580,33 @@
           // 駅を1件ずつランダム遅延でクリック（一気押し防止）
           var _stIdx = 0;
           var _lineKey = lineNames[lineIdx - 1];
+          function _stationCheckedOnLine(sn) {
+            var root = document.querySelector('[role="dialog"]') || dlg;
+            if (!root) return false;
+            var wantKeys = getStationAliases(sn).map(function (a) { return stationKeyIt(a); });
+            return [].slice.call(root.querySelectorAll("label")).some(function (l) {
+              var inp = l.querySelector("input[type='checkbox']");
+              if (!inp || !inp.checked || !isVis(l)) return false;
+              return wantKeys.indexOf(stationKeyIt(l.textContent.trim())) >= 0;
+            });
+          }
           function clickNextStation() {
             if (_stIdx >= stNames.length) {
-              // 全駅試行後 → JR駅フォールバック
-              stNames.forEach(function(sn) {
-                if (!_selectedSt.has(norm(sn)) && sn.startsWith("JR")) {
-                  console.log("[AX] 駅未発見(JR駅): " + sn + " → JR沿線フォールバック試行");
-                  var jrLabels = [].slice.call(document.querySelectorAll("label")).filter(function(l) {
-                    var inp = l.querySelector("input[type='checkbox']");
-                    return inp && !inp.checked && norm(l.textContent).includes("JR") && isVis(l);
-                  });
-                  jrLabels.forEach(function(l) { _humanClick(l); });
-                  // 2026-11-10 v2.6.13: 押した直後に次の駅を押すとカーソルが動く前に選択されるので、少し待つ
-                  setTimeout(function () { setTimeout(clickNextLine, 500 + Math.floor(Math.random() * 700)); }, _hd(400));
-                  if (jrLabels.length && tryClickStation(sn)) { _selectedSt.add(norm(sn)); }
-                }
-              });
               setTimeout(clickNextLine, 500 + Math.floor(Math.random() * 700));
               return;
             }
             var sn = stNames[_stIdx++];
             var _clickedNow = false;
-            if (!_selectedSt.has(norm(sn))) {
-              if (tryClickStation(sn)) {
-                _selectedSt.add(norm(sn));
-                _clickedNow = true;
-              } else {
-                var _diagDlg = document.querySelector('[role="dialog"]') || document;
-                var _diagLbls = [].slice.call(_diagDlg.querySelectorAll("label")).filter(function(l) { return l.querySelector("input[type='checkbox']"); });
-                console.log("[AX] 駅未発見: " + sn + " | route=" + _lineKey + " | label数=" + _diagLbls.length + " | サンプル:", _diagLbls.slice(0,6).map(function(l){return '"'+l.textContent.replace(/\s+/g,'').slice(0,20)+'"';}).join(', '));
-                _itDiag[norm(sn)] = { line: _lineKey, label_count: _diagLbls.length, sample: _diagLbls.slice(0, 6).map(function (l) { return l.textContent.replace(/\s+/g, "").slice(0, 20); }) };
-              }
+            if (_stationCheckedOnLine(sn)) {
+              _selectedSt.add(norm(sn));
+            } else if (tryClickStation(sn, dlg)) {
+              _selectedSt.add(norm(sn));
+              _clickedNow = true;
+            } else {
+              var _diagDlg = document.querySelector('[role="dialog"]') || dlg;
+              var _diagLbls = [].slice.call(_diagDlg.querySelectorAll("label")).filter(function(l) { return l.querySelector("input[type='checkbox']"); });
+              console.log("[AX] 駅未発見: " + sn + " | route=" + _lineKey + " | label数=" + _diagLbls.length + " | サンプル:", _diagLbls.slice(0,6).map(function(l){return '"'+l.textContent.replace(/\s+/g,'').slice(0,20)+'"';}).join(', '));
+              _itDiag[norm(sn)] = { line: _lineKey, label_count: _diagLbls.length, sample: _diagLbls.slice(0, 6).map(function (l) { return l.textContent.replace(/\s+/g, "").slice(0, 20); }) };
             }
             // 実際に駅を押した時だけ 300〜800ms ランダム待機（人間らしい操作）。
             // 2026-09-14 竹内（SATOKO♪ 事例）「途中で止まって、また動き出す」: 旧は選択済みの駅・この路線に無い駅でも毎回 300〜800ms 待ち、

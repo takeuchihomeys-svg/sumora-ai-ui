@@ -49,7 +49,8 @@
   function playbookAction(a) {
     var t = String(a || "");
     if (/^[a-z][a-z_]*$/.test(t)) return RAW_PHASE_JA[t] || "";
-    if (/リセットで空を確かめ|外している最中|外し中/.test(t)) return PANEL_PHASE_WORDS.reset.now;
+    // ★ 2.8.335: 「空を確かめている最中」を『押す最中』に潰さない（正本 TS と同じ・潰すと把握といまが再ずれ）
+    if (/外している最中|外し中/.test(t)) return PANEL_PHASE_WORDS.reset.now;
     if (/新しい条件を入れている最中/.test(t)) return PANEL_PHASE_WORDS.fill.now;
     return t;
   }
@@ -62,6 +63,9 @@
   }
   function actionFromMove(move) {
     var m = String(move || "");
+    // ★ 2.8.335: 押したあとの文（settle／空確認）を『押す最中』にしない
+    //   「APIから読み直して入れる」は下の /入れ/ で fill.now にする（読み直し単体は null にしない）
+    if (/リセットを押して|落ち着|空を確か|空確認/.test(m)) return null;
     if (/リセット/.test(m)) return PANEL_PHASE_WORDS.reset.now;
     if (/次ページ|送付済み/.test(m)) return PANEL_PHASE_WORDS.all_sent.now;
     if (/外す/.test(m)) return PANEL_PHASE_WORDS.reset.now;
@@ -92,7 +96,8 @@
     else if (act) now = (cur ? cur + "／" : "") + (tier ? tier + "／" : "") + act + "（" + index + "/" + total + "）";
     else if (cur) now = cur + (tier ? "／" + tier : "") + "を検索中（" + index + "/" + total + "）";
     else now = "一括 " + index + "/" + total + "（客名未把握）";
-    var resetting = /外して/.test(act) || /外す/.test(act) || /外:/.test(act) || /間取外/.test(act) || /リセットを押/.test(act);
+    // ★ 2.8.335: 落ち着き／空確認の「いま」もリセット中（つぎ＝条件読み直し）として扱う
+    var resetting = /外して/.test(act) || /外す/.test(act) || /外:/.test(act) || /間取外/.test(act) || /リセットを押/.test(act) || /リセット後/.test(act) || /空確認後/.test(act);
     var afterName = resetAfterName(cur, nxt, g.resetPos);
     var next = "";
     if (resetting && g.resetPos === "pre_fill") {

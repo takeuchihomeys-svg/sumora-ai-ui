@@ -211,7 +211,7 @@ function rest() {
       "setTimeout 60000": [1, "この頁の最初の60秒の重さを点検へ（読むだけ・2.8.329）"],
       "setTimeout 700": [1, "自動の次頁の待ち（Case A）"],
       "setTimeout 80": [2, "印の再適用・差し込み（内部）"],
-      "setTimeout 800": [4, "popup の応答の期限・自動の読み込みの待ち・行が出るのを待つ見直しの間（resumeTries／_scheduleSortCursorAfterSearch・読むだけ）"],
+      "setTimeout 800": [5, "popup の応答の期限・自動の読み込みの待ち・行が出るのを待つ見直しの間（resumeTries／_scheduleSortCursorAfterSearch・0件／取得待ちの見直し・読むだけ）"],
     },
     "content.js": {
       "setInterval 3000": [1, "サイドバーの見張り"],

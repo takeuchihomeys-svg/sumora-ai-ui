@@ -47,7 +47,7 @@ console.log("\n■ condition-tiers-ext（第2希望のし直し）");
     condition_tiers: {
       tiers: [
         { rank: 1, floor_plans: ["1DK"], room_jo_min: null, floor_area_min: null, rent_max: 63000 },
-        { rank: 2, floor_plans: ["1K"], room_jo_min: 5, floor_area_min: 16, rent_max: 63000 },
+        { rank: 2, floor_plans: ["1K"], room_jo_min: 5, floor_area_min: 16, rent_max: 73000 },
       ],
       retry: { minResults: 5 },
     },
@@ -55,18 +55,52 @@ console.log("\n■ condition-tiers-ext（第2希望のし直し）");
   const t1 = CT.apply(cust, 1);
   eq("第1希望 pass=tier1", t1.pass, "tier1");
   eq("第1希望 間取り", t1.customer.floor_plan, "1DK");
-  eq("第1希望 家賃は変えない", t1.customer.rent_max, 63000);
-  eq("第1希望 エリアは変えない", t1.customer.desired_area, "京橋駅・桜ノ宮駅");
+  eq("第1希望 家賃は段の rent_max", t1.customer.rent_max, 63000);
+  eq("第1希望 エリアは変えない（area欄なし）", t1.customer.desired_area, "京橋駅・桜ノ宮駅");
   eq("第1希望 ラベル", t1.label, "第1希望");
   eq("minResults 既定5", t1.minResults, 5);
   ok("hasRetry", t1.hasRetry);
+  ok("第1希望 rentApplied", t1.rentApplied);
+  ok("第1希望 areaApplied=false", !t1.areaApplied);
 
   const t2 = CT.apply(cust, 2);
   eq("第2希望 pass=tier2", t2.pass, "tier2");
   eq("第2希望 間取り", t2.customer.floor_plan, "1K");
   eq("第2希望 広さ", t2.customer.floor_area_min, 16);
   ok("第2希望 帖が other_requests に入る", String(t2.customer.other_requests || "").indexOf("5帖") >= 0);
-  eq("第2希望でも家賃は元のまま", t2.customer.rent_max, 63000);
+  eq("第2希望 家賃は段の rent_max に替える", t2.customer.rent_max, 73000);
+  ok("第2希望 rentApplied", t2.rentApplied);
+
+  // rent_max: null の段は家賃を触らない
+  const t2null = CT.apply({
+    rent_max: 60000,
+    condition_tiers: {
+      tiers: [
+        { rank: 1, floor_plans: ["1DK"], rent_max: 60000 },
+        { rank: 2, floor_plans: ["1K"], rent_max: null },
+      ],
+      retry: { minResults: 5 },
+    },
+  }, 2);
+  eq("rent_max null → 家賃は元のまま", t2null.customer.rent_max, 60000);
+  ok("rent_max null → rentApplied=false", !t2null.rentApplied);
+
+  // B: 段に area があればエリアを差し替え
+  const t2area = CT.apply({
+    desired_area: "京橋",
+    rent_max: 70000,
+    condition_tiers: {
+      tiers: [
+        { rank: 1, floor_plans: ["1DK"], area: { stations: ["京橋"], wards: [], from: "first" } },
+        { rank: 2, floor_plans: ["1DK"], rent_max: 80000, area: { stations: ["桜ノ宮", "天満"], wards: [], from: "adjacent", why: "前後1駅" } },
+      ],
+      retry: { minResults: 5 },
+    },
+  }, 2);
+  eq("第2希望 area → desired_area", t2area.customer.desired_area, "桜ノ宮・天満");
+  eq("第2希望 area → area_mode station", t2area.customer.area_mode, "station");
+  ok("areaApplied", t2area.areaApplied);
+  eq("area+rent 同時", t2area.customer.rent_max, 80000);
 
   ok("4件 → し直す", CT.shouldRetry(5, 4, false));
   ok("5件 → しない", !CT.shouldRetry(5, 5, false));
@@ -92,7 +126,7 @@ console.log("\n■ parseAreaTokens／環状／配線（字面＋実物）");
   ok("pass: tier2", /pass:\s*"tier2"/.test(bg) || /pass: "tier2"/.test(bg));
   ok("心拍に lastSearchAt", /lastSearchAt:\s*_searchWatch/.test(bg));
   const man = JSON.parse(fs.readFileSync(path.join(ROOT, "chrome-extension/manifest.json"), "utf8"));
-  eq("版 2.8.334", man.version, "2.8.334");
+  ok("版 ≥2.8.330", /^2\.8\.(33\d|3[4-9]\d|[4-9]\d{2})$/.test(String(man.version || "")));
   ok("一括は ?id= 読み直しの後に段を見る", /_refreshCustomerBeforeSearch\(_bc, _bulkSite\)[\s\S]{0,900}AxlxConditionTiers\.apply\(_bcRaw/.test(bg));
   ok("autofill が tierRank で差し替え", /Number\(opts\.tierRank\)[\s\S]{0,200}AxlxConditionTiers\.apply\(customer/.test(bg));
   ok("手動一括が tierRank: 1 を渡す", /tierRank:\s*1/.test(bg) && /tierRank:\s*2/.test(bg));

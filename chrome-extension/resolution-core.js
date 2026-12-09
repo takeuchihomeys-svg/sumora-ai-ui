@@ -671,7 +671,8 @@ var STATION_LINE_MAP = {
   "荒本": ["近鉄けいはんな線"],
   "新石切": ["近鉄けいはんな線"],
   // ── 阪急箕面線 ──
-  "桜井": ["阪急電鉄箕面線", "近鉄大阪線"],
+  // 桜井＝箕面（阪急箕面線）。近鉄大阪線の桜井（奈良）は別駅 — 混ぜない（2026-12-08）
+  "桜井": ["阪急電鉄箕面線"],
   "牧落": ["阪急電鉄箕面線"],
   "箕面": ["阪急電鉄箕面線"],
   // ── 片町線（学研都市線）追加駅 ──
@@ -711,7 +712,7 @@ var STATION_LINE_MAP = {
   "四条畷": ["片町線"],
   "野崎": ["片町線"],
   "鴻池新田": ["片町線"],
-  "鴨野": ["片町線"],
+  // 「鴨野」は実在しない（正＝鴫野）。誤登録を削除（2026-12-08）
   // ── 阪和線（追加駅）──
   "東羽衣": ["阪和線"],
   "富木": ["阪和線"],
@@ -883,7 +884,8 @@ var STATION_LINE_MAP = {
   "久寿川": ["阪神電鉄本線"],
   "今津": ["阪神電鉄本線"],
   "新西宮": ["阪神電鉄本線"],
-  "香花園": ["阪神電鉄本線"],
+  // 阪神本線の正式表記は「香櫨園」（香花園は誤字・2026-12-08）
+  "香櫨園": ["阪神電鉄本線"],
   "打出": ["阪神電鉄本線"],
   "芦屋": ["阪神電鉄本線"],
   "深江": ["阪神電鉄本線"],
@@ -977,7 +979,8 @@ var STATION_LINE_MAP = {
   "紀見峠": ["南海電鉄高野線"],
   "林間田園都市": ["南海電鉄高野線"],
   "御幸辻": ["南海電鉄高野線"],
-  "橋本": ["南海電鉄高野線", "京阪電気鉄道京阪線"],
+  // 橋本＝和歌山（南海高野線）。京阪線の別駅と混ぜない（2026-12-08）
+  "橋本": ["南海電鉄高野線"],
   "紀伊清水": ["南海電鉄高野線"],
   "学文路": ["南海電鉄高野線"],
   "九度山": ["南海電鉄高野線"],
@@ -1121,7 +1124,7 @@ var STATION_LINE_MAP = {
 var LINE_STATION_ORDER = {
   // ═══ 大阪メトロ ═══
   "大阪市高速軌道御堂筋線": [
-    "江坂","東三国","西中島南方","新大阪","中津","梅田",
+    "江坂","東三国","新大阪","西中島南方","中津","梅田",
     "淀屋橋","本町","心斎橋","なんば","大国町","動物園前",
     "天王寺","昭和町","西田辺","長居","我孫子","北花田","新金岡","なかもず",
   ],
@@ -1214,6 +1217,9 @@ var LINE_STATION_ORDER = {
   ],
   "京阪電気鉄道中之島線": [
     "天満橋","なにわ橋","大江橋","渡辺橋","中之島",
+  ],
+  "京阪電気鉄道交野線": [
+    "枚方市","宮之阪","星ケ丘","村野","郡津","交野市","河内森","私市",
   ],
   // ═══ JR ═══
   "大阪環状線": [
@@ -1771,9 +1777,125 @@ function resolveStation(rawInput) {
   return null;
 }
 
-// 駅名 → リアプロ沿線名配列（ハードコード → 学習済み の順）
-function _stationLines(stationKey) {
-  return STATION_LINE_MAP[stationKey] || _LEARNED.stations[stationKey]?.realpro_lines || [];
+/**
+ * サーバー area_plan の駅→路線オーバーレイ（2026-12-08）。
+ * 静的表より先に使う。無ければ従来どおり。
+ */
+var _AREA_PLAN_BY_STATION = null;
+function setAreaPlanOverlay(plan) {
+  _AREA_PLAN_BY_STATION = null;
+  if (!plan || typeof plan !== "object") return;
+  var map = {};
+  var list = Array.isArray(plan.stations) ? plan.stations : [];
+  for (var i = 0; i < list.length; i++) {
+    var s = list[i];
+    if (!s) continue;
+    var name = String(s.station || s.token || "").trim();
+    if (!name) continue;
+    map[name] = {
+      realpro_lines: Array.isArray(s.realpro_lines) ? s.realpro_lines.slice() : [],
+      itandi_lines: Array.isArray(s.itandi_lines) ? s.itandi_lines.slice() : [],
+      reins_line: s.reins_line != null ? String(s.reins_line) : null,
+    };
+  }
+  if (Object.keys(map).length) _AREA_PLAN_BY_STATION = map;
+}
+function clearAreaPlanOverlay() { _AREA_PLAN_BY_STATION = null; }
+
+// 駅名 → 沿線名配列（area_plan → 学習 → 静的表）。site="itandi" の時は itandi_lines を先に見る
+function _stationLines(stationKey, site) {
+  var ov = _AREA_PLAN_BY_STATION && _AREA_PLAN_BY_STATION[stationKey];
+  if (ov) {
+    if (site === "itandi" && ov.itandi_lines && ov.itandi_lines.length) return ov.itandi_lines.slice();
+    if (ov.realpro_lines && ov.realpro_lines.length) return ov.realpro_lines.slice();
+    if (ov.itandi_lines && ov.itandi_lines.length) return ov.itandi_lines.slice();
+  }
+  var learned = _LEARNED.stations[stationKey];
+  if (site === "itandi" && learned && learned.itandi_lines && learned.itandi_lines.length) {
+    return learned.itandi_lines.slice();
+  }
+  return STATION_LINE_MAP[stationKey] || (learned && learned.realpro_lines) || [];
+}
+
+/**
+ * サーバー area_plan から検索条件を作る（言い換え・isKnownStation で絞らない）。
+ * 新形: stations[] + realpro_lines/itandi_lines + missing
+ * 旧形: sites.realpro / sites.itandi（後方互換）
+ * 返す: { ok, station_names, realpro_lines, route_ids, itandi_lines, missing, mode } または null
+ */
+function conditionsFromAreaPlan(plan, site) {
+  if (!plan || typeof plan !== "object") return null;
+  var mode = String(plan.mode || "");
+  var stations = [];
+  var realproLines = [];
+  var itandiLines = [];
+  var missing = (plan.missing && typeof plan.missing === "object") ? plan.missing : {};
+
+  if (Array.isArray(plan.stations) && plan.stations.length) {
+    setAreaPlanOverlay(plan);
+    plan.stations.forEach(function (s) {
+      if (!s) return;
+      var n = String(s.station || s.token || "").trim();
+      if (n && stations.indexOf(n) < 0) stations.push(n);
+      (s.realpro_lines || []).forEach(function (l) {
+        if (l && realproLines.indexOf(l) < 0) realproLines.push(l);
+      });
+      (s.itandi_lines || []).forEach(function (l) {
+        if (l && itandiLines.indexOf(l) < 0) itandiLines.push(l);
+      });
+    });
+    (plan.realpro_lines || []).forEach(function (l) {
+      if (l && realproLines.indexOf(l) < 0) realproLines.push(l);
+    });
+    (plan.itandi_lines || []).forEach(function (l) {
+      if (l && itandiLines.indexOf(l) < 0) itandiLines.push(l);
+    });
+  } else {
+    // 旧形 sites.*
+    var ps = (plan.sites && (site === "itandi" ? plan.sites.itandi : plan.sites.realpro)) || {};
+    (ps.station_names || []).forEach(function (n) {
+      n = String(n || "").trim();
+      if (n && stations.indexOf(n) < 0) stations.push(n);
+    });
+    if (site === "itandi") {
+      (ps.line_names || []).forEach(function (l) {
+        if (l && itandiLines.indexOf(l) < 0) itandiLines.push(l);
+      });
+    } else {
+      (ps.route_ids || []).forEach(function (r) { /* route ids kept below */ });
+    }
+    if (!(stations.length || itandiLines.length || (ps.route_ids && ps.route_ids.length))) return null;
+    return {
+      ok: true,
+      station_names: stations,
+      realpro_lines: [],
+      route_ids: (ps.route_ids || []).slice(),
+      itandi_lines: itandiLines,
+      missing: missing,
+      mode: mode,
+      legacy: true,
+    };
+  }
+
+  if (!stations.length && !realproLines.length && !itandiLines.length) return null;
+
+  var routeIds = [];
+  realproLines.forEach(function (l) {
+    var id = lineNameToRouteId(l);
+    if (id && routeIds.indexOf(id) < 0) routeIds.push(id);
+  });
+
+  // missing の駅は拡張で直すため、ここでは落とさず残す（呼び出し側がフォールバック）
+  return {
+    ok: true,
+    station_names: stations,
+    realpro_lines: realproLines,
+    route_ids: routeIds,
+    itandi_lines: itandiLines,
+    missing: missing,
+    mode: mode,
+    legacy: false,
+  };
 }
 
 // 路線名 → LINE_ROUTE_MAP の正規キー解決（表記ゆれ吸収）
@@ -2199,6 +2321,7 @@ globalThis.SUMORA_RESOLUTION = {
   lineNameToRouteId, lineNameToCanonical, getAdjacentStations, expandStationRange,
   lineRangeKey, expandLineRange, lineRangeSpecs, restrictRangeRoutes,
   buildAreaRouteCodes, computeUnknownTokens,
+  setAreaPlanOverlay, clearAreaPlanOverlay, conditionsFromAreaPlan, _stationLines,
   // 公開API
   resolveWardLocal, resolveStationLocal, resolveAreaLocal, resolveConditionsLocal,
 };

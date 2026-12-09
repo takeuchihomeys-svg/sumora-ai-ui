@@ -53,6 +53,16 @@ export const DEEP_CAUSE_QUESTIONS: ReadonlyArray<{ n: number; title: string; hin
     title: "本質→連鎖→全部連動",
     hint: "層と門が決まったあと、正本（地図／LOOP_WAITS／facts）を直し、コード・決まり・手順書・枠・点検・試験まで連動。表面1か所禁止。",
   },
+  {
+    n: 8,
+    title: "いまの書き手・潰し手",
+    hint: "枠の「いま」を書く経路（wait／press／empty／軟保険／grasp）と、潰す経路（playbookAction／actionFromMove／grasp上書き）を全部列挙したか。本線1本だけ直して潰し手を残すな。関所: checkPanelNowClosure（panel-now-closure.ts）",
+  },
+  {
+    n: 9,
+    title: "ボトルネックとなる前までの層",
+    hint: "症状の層だけ直さず、その前までの層（押す前→…→症状層）の bn／待ち／症状ウォッチャーを全部洗う（layersUpTo）。下流連鎖（Q7）の前に上流ウォーク。関所: planUpstreamSweep／checkUpstreamBottlenecksInCode（layer-upstream-sweep.ts）。bn を足したら BOTTLENECK_LAYER にも層を書く",
+  },
 ];
 
 /** 今日取りこぼした型（同じ型を再発させない） */
@@ -61,6 +71,9 @@ export const DEEP_CAUSE_MISS_PATTERNS = [
   "壁時計でタイムアウトし、裏タブで間引かれた待ちを『押せず』と取り消したあと遅れて押した",
   "建物ページ・hidden を『すでに空』と誤読して押さず、枠は『リセットを押す』のまま",
   "枠に押す待ち（WAIT id）が無く、経過だけ伸びて手順書の⏳とずれた",
+  "押した行／待ち id／lastDone は進んだのに「いま」が押す最中のまま（把握と行動の時間差・2.8.335）",
+  "本線1か所（待ち同期など）だけ直して、いまを潰す経路（playbookAction／actionFromMove）を列挙しなかった（2.8.335）",
+  "症状層だけ直して、ボトルネックとなる前までの層（押す前〜前段）を洗わなかった（2.8.335）",
 ] as const;
 
 /** change-premise や報告用のテキスト塊 */
@@ -75,7 +88,7 @@ export function renderDeepCauseChecklist(opts?: { area?: string }): string {
     lines.push(`    ・${L.id}（${L.label}）: ${L.ask}`);
   }
   lines.push("");
-  lines.push("  【7問】埋めてから書く（曖昧なら竹内さんに1つだけ）");
+  lines.push("  【9問】埋めてから書く（曖昧なら竹内さんに1つだけ）");
   for (const q of DEEP_CAUSE_QUESTIONS) {
     lines.push(`    ${q.n}. ${q.title}: ${q.hint}`);
   }
@@ -83,17 +96,21 @@ export function renderDeepCauseChecklist(opts?: { area?: string }): string {
   lines.push("  【取りこぼし型・再発防止】");
   for (const m of DEEP_CAUSE_MISS_PATTERNS) lines.push(`    ・${m}`);
   lines.push("");
-  lines.push("  点検の入口: 本番 search_audits（reset_before_fill／page:reset_press_*／reset_press_late_check／reset_empty_check）");
+  lines.push("  点検の入口: 本番 search_audits（reset_before_fill／page:reset_press_*／reset_press_late_check／reset_empty_check／dl:now_wait_sync／dl:now_press_soft_sync）");
   lines.push("  道具: npx tsx --env-file=.env.local scripts/change-premise.ts --area=reset|list|all");
+  lines.push("  枠のいま閉じ: app/lib/panel-now-closure.ts（書き手・潰し手・待ち表。⑧）");
+  lines.push("  前段ウォーク: app/lib/layer-upstream-sweep.ts（症状層の前までの bn／待ち／症状。⑨）");
+  lines.push("  最新改善の試験: npx tsx --env-file=.env.local scripts/ext-verify-latest-improve.ts");
+  lines.push("    （正本 app/lib/ext-latest-improve-verify.ts の LATEST_IMPROVE_GATES／evaluateLatestVerify。軟保険契約 now-wait-sync-rules。改善後は必ずここを緑）");
   lines.push("  抜けを見つける（最善）: npx tsx --env-file=.env.local scripts/ext-improve-best.ts --hours=48");
-  lines.push("    （正本 app/lib/ext-gap-discover.ts。当たったら層を上で1つ決め、直して bottlenecks に1行）");
-  lines.push('  知見: npx tsx --env-file=.env.local scripts/kb.ts --q="深く考える 本質 層 時計 見送り" --max-p=1');
+  lines.push("    （正本 app/lib/ext-gap-discover.ts。当たったら層を上で1つ決め、前段も洗い、直して bottlenecks に1行＋BOTTLENECK_LAYER）");
+  lines.push('  知見: npx tsx --env-file=.env.local scripts/kb.ts --q="深く考える 前段 ボトルネック 層" --max-p=1');
   lines.push("  【改善完了→拡張反映の鎖】");
   lines.push("    1. npx tsx --env-file=.env.local scripts/ext-release.ts（①〜⑥）");
   lines.push("    2. ⑥ NG なら git merge origin/main → 衝突を直す → 再点検");
   lines.push("    3. 竹内さん OK の後 --all（push＋手順書 DB）");
   lines.push("    4. chrome 再読込→自動2客→ check-playbook-sync ＋ ext-reflect-ready.ts --fix=<版>");
-  lines.push("    5. ext-improve-best.ts → 新しい抜け／再発が無いか。無ければ完了。あれば⑥へ戻る");
+  lines.push("    5. ext-verify-latest-improve → ext-improve-best.ts → 新しい抜け／再発が無いか。無ければ完了。あれば⑥へ戻る");
   lines.push("    ※ 再読込＝このPCのディスク版だけ。Vercelでは拡張は届かない。他PC・本番手順書は push/attach 必須。");
   lines.push("    ※ 反映済みと言う前に: 監査の ext_version＝版／昔のボトルネック（ext-reflect-ready C）が残っていないこと。");
   return lines.join("\n");

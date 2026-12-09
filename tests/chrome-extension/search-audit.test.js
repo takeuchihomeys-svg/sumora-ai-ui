@@ -49,13 +49,30 @@ function ok(name, c) { eq(name, !!c, true); }
   ok("押せなかった駅の名前は残る", clamped.stations_missing.length >= 1 && clamped.stations_missing[0].name === "駅0");
   eq("小さい物はそのまま", A.clampAudit({ v: 1, search_clicked: true }), { v: 1, search_clicked: true });
 
-  console.log("\n■ 件数表示の生の文字（画面の文字から「N件」を探す）");
+  console.log("\n■ 件数表示の生の文字（画面の文字から「N件／N棟」を探す）");
   eq("検索結果 123件（NFKC で全角の：は半角に）", A.readCountText("メニュー\n検索結果：123件\n並び替え"), { text: "検索結果:123件", number: 123 });
   eq("1,234件中", A.readCountText("1,234件中 1〜30件を表示"), { text: "1,234件中 1〜30件を表示", number: 1234 });
   eq("該当する物件はありません → 0", A.readCountText("条件\n該当する物件はありません\n"), { text: "該当する物件はありません", number: 0 });
   eq("全角の数字も読む", A.readCountText("検索結果 ５件"), { text: "検索結果 5件", number: 5 });
+  eq("リアプロ 36棟46戸", A.readCountText("大阪\n36棟46戸\n並べ替え"), { text: "36棟46戸", number: 36 });
+  eq("リアプロ 0棟", A.readCountText("大阪 0棟\n"), { text: "大阪 0棟", number: 0 });
   eq("見つからなければ null", A.readCountText("物件一覧\n並び替え"), { text: null, number: null });
   eq("空", A.readCountText(""), { text: null, number: null });
+
+  console.log("\n■ ensureResultCounts（finish の result を必ず埋める・H）");
+  {
+    const empty = A.ensureResultCounts(null);
+    eq("空→pages/read_rows/sent/property_count は 0", [empty.pages, empty.read_rows, empty.sent_count, empty.property_count], [0, 0, 0, 0]);
+    ok("空→count_unread", empty.count_unread === true && empty.count_text === null);
+    const zero = A.ensureResultCounts({ count_text: "0棟0戸", count_number: 0, read_rows: 0 });
+    eq("0件→zero_reason", zero.zero_reason, "count_zero");
+    eq("0件→property_count 0", zero.property_count, 0);
+    ok("0件→count_unread 無し", !zero.count_unread);
+    const rows = A.ensureResultCounts({ read_rows: 12, pages: 2, sent_count: 5 });
+    eq("読んだ行→property_count", rows.property_count, 12);
+    const fromText = A.ensureResultCounts({ count_text: "検索結果 8件" });
+    eq("count_text から number", fromText.count_number, 8);
+  }
 
   console.log("\n■ モードの札（ブレインの時だけ）");
   eq("ブレイン×通常", A.modeLabel(M.readState({ brainMode: true }, 0)), "brain_normal");
@@ -104,18 +121,25 @@ function ok(name, c) { eq(name, !!c, true); }
     eq("finished は1通だけ（2回呼んでも）", posts.map((p) => p.phase), ["started", "finished"]);
     const fin = posts[1];
     eq("finished に入った値と結果", [fin.filled.search_clicked, fin.filled.stations_missing[0].name, fin.result.zero_reason], [true, "東三国", "no_rows_25s"]);
+    ok("finished.result に pages/read_rows が数", fin.result.pages === 0 && fin.result.read_rows === 0 && typeof fin.result.property_count === "number");
+    // H: result 無しで finish しても undefined にしない
+    const runH = T.begin({ site: "realpro", customer_id: "cH", trigger: "bulk_manual", mode: "brain_normal", post_started: false });
+    await T.finish(runH.run_id, {});
+    const finH = posts[posts.length - 1];
+    eq("空 finish でも rows は数", [finH.result.read_rows, finH.result.pages, finH.result.sent_count, finH.result.property_count], [0, 0, 0, 0]);
+    ok("空 finish → count_unread", finH.result.count_unread === true);
     ok("page-script の段は steps に移る", fin.steps.some((s) => s.k === "page:fill_start") && !("steps" in fin.filled));
     ok("steps は120件まで", fin.steps.length <= 120);
     eq("閉じた回はもう探せない", T.findOpen("c1", "realpro"), null);
     const run2 = T.begin({ site: "itandi", customer_id: "c2", trigger: "single", run_id: "sa_given_id_1", post_started: false });
     eq("run_id を渡せばそれを使う", run2.run_id, "sa_given_id_1");
-    eq("post_started:false は送らない", posts.length, 2);
+    eq("post_started:false は送らない", posts.length, 3); // started+finished(c1)+finished(空H)
     await T.finish("sa_given_id_1", { error: "watchdog-timeout: 85秒" });
-    eq("失敗の文を載せる", posts[2].error, "watchdog-timeout: 85秒");
+    eq("失敗の文を載せる", posts[3].error, "watchdog-timeout: 85秒");
     // 2026-09-27: 個別の検索（popup が started を送った回）は is_wide を渡さない → null のまま finished（サーバーは欄を書かない＝started の広げてが残る）
-    eq("is_wide を渡さない回は null（false で上書きしない）", [run2.is_wide, posts[2].is_wide], [null, null]);
+    eq("is_wide を渡さない回は null（false で上書きしない）", [run2.is_wide, posts[3].is_wide], [null, null]);
     const r = await T.finish("sa_unknown_1", {});
-    eq("知らない回は送らない", [r.ok, posts.length], [false, 3]);
+    eq("知らない回は送らない", [r.ok, posts.length], [false, 4]);
     const run3 = T.begin({ site: "reins", trigger: "bulk_manual" });
     for (let i = 0; i < 150; i++) T.step(run3.run_id, "s" + i, null);
     await T.finish(run3.run_id, {});

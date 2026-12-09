@@ -4,6 +4,85 @@
 
 ---
 
+## 2026-12-09 **拡張 2.8.341 検索の件数を必ず残す（H）**
+
+- **事実**: search_audits 30日 realpro 561回のうち件数あり27回。finish result が空（rows=undefined）が多い。
+- **原因**: `readCountText` が「件」だけ見てリアプロの「N棟N戸」を拾えない／finish が result 無しでも閉じる。
+- **直し**: 棟/戸を読む（countNumberOf と同形）／`ensureResultCounts` で pages・read_rows・sent_count・property_count を必ず数に／読めなければ `count_unread`／0件は `count_number:0`＋`zero_reason`／一覧到着で `axlx-audit-list-count` を先に残す。版 2.8.341。
+
+## 2026-12-08 **拡張 2.8.340 サーバー area_plan／段のエリア・家賃／search_mode／駅クリック誤爆**
+
+- **A**: `area_plan` がある時は駅名・路線をそのまま使う（言い換え・`isKnownStation` で絞らない）。`conditionsFromAreaPlan`／`_stationLines(site)` が itandi_lines を先に見る。表の誤り: 鴨野削除・香櫨園・桜井＝箕面・橋本＝南海高野・御堂筋順・交野線。難波HUBから桜川を外す。`osaka-transit` 再生成。拡張内の写しは一致。**app/ seed-maps の写しはサーバー側更新待ち**（今回 app/ 非接触）。
+- **B/C**: `condition-tiers-ext.apply` が段の `area`（駅・区・sites→area_plan）と数値の `rent_max` を差し替え。欄無し／null は触らない。
+- **D**: `search_mode.needs_check===false` のとき `place` で所在地／駅を `area_mode` より先に見る（popup・background）。
+- **E**: ITANDI／リアプロの駅押しを stationKey 後の完全一致のみ・小窓内。別駅別名（天王寺→阿部野橋）HUB展開を外す。JR一括押し・先路線で次を試さない挙動を止めた状態を維持。
+- **版**: 2.8.340（manifest／page／itandi）。app の `AUTO_RULES_REVIEWED_UP_TO` は触っていない（サーバー非接触）。
+- **次（人）**: AREA_SECOND_TIER／RENT_SECOND_TIER を上げる前に拡張再読込→段付き客で確認。seed-maps 写しは Claude Code 側で揃える。
+
+## 2026-12-08 **拡張 2.8.339 0件把握の入口を地図・決まり・枠・待ちまで濃く連動**
+
+- **狙い**: 「0件の手順はあるが入口が薄い」をやめ、理解して連携できる形にする。
+- **地図**: `b_zero` を濃く（0棟だけ／確認済未armed／early_rows0）。`b_zero_acquire` を追加（検索後60〜75秒取得なし→客完了）。④の場合分けは1〜4。
+- **連動**: LOOP_WAITS `acquire_after_search`／決まり `zero_result_finish_reset`／枠 `_NOW_FROM_WAIT`＋WAIT_WORDS／手順書は地図から再生成。版 2.8.339。
+
+## 2026-12-08 **拡張 2.8.338 また0件把握せず／検索後物件取得なし→リセット→次客**
+
+- **症状**: v2.8.337でもいま＝「次客へ切り替える」経過2分超／画面は大阪0棟。0件を把握せず客完了→リセットに入れない。
+- **本質**: ①`n<1 && !armed && !sync` で schedule 先頭 return → zero 判定に届かない。②件数「0棟」だけ（戸なし）を読めない。③表示待ち打ち切りが客完了しない。
+- **直し**: early_rows0 で zero／取得待ちへ／「0棟」→0/0／検索後 **60〜75秒** 物件取得なし→いま「検索結果0件→客完了→リセットへ」→ `acquire_timeout_no_rows`。bn `zero_acquire_timeout`。版 2.8.338。
+
+## 2026-12-08 **拡張 2.8.337 前客0件なのにリセットされず・把握といまがずれる**
+
+- **症状（画面）**: 大阪 0棟0戸のまま／いま＝条件をAPIから読み直している最中・経過2分超／つぎ＝リセットを押して…／学習は「0件→検索後の読み直しでリセット」。
+- **層**: handoff_next（b_zero→customer_done→reset）。手順書の分岐には**載っている**が、コードが分岐に入れなかった。
+- **本番DB**: #1705 Ayumi `rows0` 連続・`zero_count0_finish` 無し・`now_wait_sync` が api_reload と reset_hidden を行き来。#1706 santoku `reset_hidden_wait`（タブ非表示で押せない）・`再開:batch_done_sw_wa`。
+- **本質**: ①`_zeroCount0Check` が `_autoSendArmed` 必須だが armed は行が出てから true → **0件では永久に客完了しない**。②結果ページのまま次客へ → リセット欠落。③非表示待ち中にいまが API に上書きされる。
+- **直し**: `_zeroCount0CanFinish`（検索確認済なら armed 前でも終える）／検索結果URLなら `reset_before_fill` 見送り取消／`reset_hidden` 中は API いまへ進めない／いま＝「検索結果0件→客完了→リセットへ」／rows0 で沈黙保険（~135秒・armed不要）／結果表示待ち打ち切り **60〜75秒**。bn `zero_count0_to_reset`。版 2.8.337。
+- **残る人の手**: Chrome を前に出して再読込→0件客→客完了→リセット→次客API。非表示のままでは押さない（設計どおり）。
+
+## 2026-12-08 **拡張 2.8.336 空確認後「条件を読み直す待ち」で止まってAPIに入らない**
+
+- **症状（画面）**: いま＝空確認後・条件を読み直す待ち・経過2分55秒。つぎ＝APIから読み直して入れる。把握は空確認済・**一括の最後（次の客なし）**。
+- **層**: handoff_next（reset_done_gap→api_reload）。
+- **本番DB**: #1702 reset_settled まで／`reset_done_gap` 印が無い最終客経路。#1703 は次客で `api_reload_gap` あり。
+- **本質**: ①設計の done_gap は**20秒**（200秒タイムアウトではない）。②いま同期で done_gap 文言に進めたあと、待ち終了でも**いまが進まない**→経過だけ伸びる。③**最終客はリセットを非同期**（`last_customer_async`）で、`nextMove` が「一括完了」にならず API／次客の文のまま残る。
+- **直し**: 待ち終了／クリアで `_advanceNowAfterDoneGap`（次客あり→API読込のいま／無し→一括完了）。**200秒硬保険**＋kick。API読込開始で `api_reload` いま。最終客の next_move＝一括完了。bn `now_done_gap_to_api`。版 2.8.336。
+- **残る人の手**: 再読込→2客（最終含む）→いまが done_gap で固まらない／次客は API→入れる。
+
+## 2026-12-08 **Cursor×Claude Code 改善完了線の抜け突合（improve-parity）**
+
+- **問い**: 竹内さん「これで改善の仕組みとしてクロードコードと比べて抜けている部分はないか」
+- **見つかった抜け（配線）**: F64が verify 未接続／tsc-gate 未接続／work_log・統括・Claude申し送りが案内に無い。→ 全部ゲート＋案内に足した。
+- **機械では閉じない残り**: 実機実証（再読込→2客→監査印）。API／DB／migrate は Claude Code 管轄の申し送り。
+- **正本**: `app/lib/improve-parity-with-claude.ts`／`scripts/check-improve-parity-claude.ts`。verify 15本に F64・tsc-gate・parity を含む。
+
+## 2026-12-08 **最新改善を試験で閉じる（ext-verify-latest-improve）**
+
+- **なぜ足りなかったか**: 個別試験はあるが「改善後に必ず一本で回す」入口が無く、F58 スイートにも未登録。深く考えるが 9問なのに試験が 7問のまま残る等、**試験の置き去り**が再発した。improve-best は構造点検だけで試験スイートまで繋がっていなかった。
+- **仕組み**: `app/lib/ext-latest-improve-verify.ts`（`LATEST_IMPROVE_GATES`）＋ `scripts/ext-verify-latest-improve.ts`。軟保険契約 `now-wait-sync-rules.ts`（bulk-dl と秒・表・行き先を突合）。純関数試験（悪い入力で赤）。F58 スイートへ最新ゲート追加。配線スキャンで sync／潰し手／正本欠落を検知。change-premise `--check`・improve-best **③b**・bn `latest_improve_verify`。
+- **入口**: `npx tsx --env-file=.env.local scripts/ext-verify-latest-improve.ts`
+- **完了線**: ゲート全部緑 → スタンプ `memory/ext_latest_improve_verify_last.json` → 再読込→2客→ reflect-ready。
+
+## 2026-12-08 **前段ウォーク（layer-upstream-sweep）— ボトルネックとなる前まで洗う**
+
+- **なぜ足りなかったか**: 症状層（例: いまずれ）だけ直して完了にし、押す前・押す最中など**前までの層**の bn／待ち／症状が残ったままになった。下流連鎖はあっても上流ウォークの機械関所が無かった。
+- **仕組み**: `layer-upstream-sweep.ts`（`layersUpTo`／`BOTTLENECK_LAYER`／`WAIT_LAYER`／`planUpstreamSweep`／`checkUpstreamBottlenecksInCode`）。深く考える **Q9**。change-premise ⑨／`--check`。improve-best **①c・②b**。bn `layer_upstream_sweep`。試験 `layer-upstream-sweep-v28335`。CLAUDE 8b-9。
+- **完了線**: 症状直し → 前段 bn 緑 → いま閉じ緑 → improve-best。bn 追加時は必ず `BOTTLENECK_LAYER` に層を書く。
+
+## 2026-12-08 **いまチャネル閉じの仕組み（panel-now-closure）— 抜けを見逃した型の関所**
+
+- **なぜ足りなかったか**: 待ち→いまの本線1本だけ直して完了扱いにし、`playbookAction`／`actionFromMove` が押したあとをまた『押す最中』に潰す経路を列挙しなかった。
+- **仕組み**: `app/lib/panel-now-closure.ts`（書き手・潰し手・reset_* 表）。深く考える **Q8**。change-premise ⑧／`--check`。improve-best **①b**（開いたままだと exit 2）。bn `panel_now_closure`。症状 `panel_now_stuck_pressing`。試験 `panel-now-closure-v28335`。CLAUDE 8b。
+- **完了線**: 本線直し → checkPanelNowClosure 緑 → 潰し手まで → improve-best → 再読込。
+
+## 2026-12-08 **拡張 2.8.335 リセット「押した」把握が「いま」に渡らない**
+
+- **症状（画面）**: いま＝「リセットを押す最中」のまま経過 2分超。つぎ／押した行／待ちは settle・条件読み直し側。把握と行動の時間差。
+- **層**: 押す最中→落ち着く／空確認の**枠同期**（深く考える Q5）。押す hard 120秒は変えない。
+- **本質**: `_bulkWaitShow`／`_setPressNote` は ⏳・押した行だけ更新し、`currentAction`（いま）を進めなかった。background の grasp 配信が currentAction 無しで上書きすると進めたいまも消える。
+- **直し**: 待ち id→いま同期（`_syncNowFromWaitId`）。押した把握→落ち着き待ちへ。竹内さん案どおり **50〜90秒**の軟保険（押した行 or 待ちが settle／空確認側の時だけ）。grasp 配信でいまを消さない。空確認OK→`reset_done_gap`。`playbookAction` が空確かめを押す最中に潰す抜け・`actionFromMove` が押したあと文を押す最中にする抜けも塞いだ。版 2.8.335。試験 `now-wait-sync-v28335`。bn `now_wait_sync_reset`。
+- **残る人の手**: chrome 再読込→自動2客以上→いまが settle／空確認に進むか・`now_wait_sync`／`now_press_soft_sync` 印。未コミット／未 push。
+
 ## 2026-12-07 **拡張 2.8.334 press_sum が上限で消える（press_grasp_each ng）**
 竹内さん: 「仕組みも最善の改善がこなわれるまで／ちゃんと改善されるまで徹底的に」。`ext-improve-best` が press_grasp 候補 → 本番 #1682/#1688/#1690 を読んだ。
 - **層**: 押したあと（after_press）。`fill_done` はあるが `page:press_sum` が無い。

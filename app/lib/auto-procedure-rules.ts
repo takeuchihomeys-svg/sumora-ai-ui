@@ -23,7 +23,7 @@ import { flowNode, LOOP_FLOW_NODES, pressLine } from "./loop-flow-map";
  *   拡張（manifest.json）の版を上げたら、この一覧を見直してからここも同じ版にする。
  *   上げ忘れはテスト（auto-procedure-rules.test.ts）が止める＝直したのに手順書が古いまま、を出さない。
  */
-export const AUTO_RULES_REVIEWED_UP_TO = "2.8.334";
+export const AUTO_RULES_REVIEWED_UP_TO = "2.8.341";
 
 /** 決まりが効く場面（手順書の場面＋自動だけの場面） */
 export type RuleScene = "switch" | "clear" | "area" | "cond" | "pet" | "search" | "list" | "press";
@@ -884,13 +884,13 @@ export const AUTO_RULES: AutoRule[] = [
   {
     id: "zero_result_finish_reset",
     scene: "list",
-    text: "検索結果が0件（0棟0戸・印刷用PDFも0・3回続けて読めた時）は、行が出るのを待ち続けず、押さずに客完了にする（zero_count0_finish・2.8.298）。客完了のあとは「全部送付済み」「次ページも全部送付済み」「送って終わった」客と同じ流れ：リセット→settle 30〜34秒→empty_check 20〜30秒→次客の条件をAPIから読み直して入れる→検索（2.8.319 竹内さん「検索結果0件でもリセットして次のお客さんへ・リセットからの流れは同じ」・秒数は LOOP_WAITS）。印: zero_count0_finish／post_send_clear／reset_press／reset_settled／reset_empty_check",
-    since: "2.8.319",
+    text: "検索結果0件の把握は2入口（地図 b_zero／b_zero_acquire・どちらも客完了→リセット→次客）。①件数「0棟0戸」または戸の無い「0棟」だけ・PDF0が3回続く（zero_count0_finish・武装前でも検索確認済なら可・early_rows0）。②検索後60〜75秒物件の行が取れない（acquire_timeout_no_rows・待ち acquire_after_search＝LOOP_WAITS）。いま＝「検索結果0件→客完了→リセットへ」。客完了のあとは送付済み客と同じ：リセット→settle 30〜34秒→empty_check 20〜30秒→次客API読み直し（2.8.319／2.8.338・339）。印: zero_count0_finish／acquire_timeout／acquire_wait_arm／post_send_clear／reset_press／reset_settled／reset_empty_check",
+    since: "2.8.339",
     kb: "e9bf9f5b",
     marker: "zero_count0_finish",
     file: "bulk-dl.js",
     verify: {
-      onlyIf: ["dl:zero_count0_finish"],
+      onlyIf: ["dl:zero_count0_finish", "dl:acquire_timeout"],
       mustHaveAny: ["post_send_clear", "reset_press", "reset_settled", "handoff_atom_post_send", "series_done"],
     },
   },

@@ -67,9 +67,6 @@
   var ITANDI_STATION_ALIAS_MAP = {
     "難波":       ["難波", "なんば"],
     "なんば":     ["なんば", "難波"],
-    "大阪難波":   ["大阪難波", "難波", "なんば"],
-    "天王寺":     ["天王寺", "大阪阿部野橋"],
-    "大阪阿部野橋": ["大阪阿部野橋", "天王寺"],
     "北浜":       ["北浜", "大阪北浜"],
     "大阪北浜":   ["大阪北浜", "北浜"],
   };
@@ -332,7 +329,7 @@
   // ── 駅の名前の照らし合わせ（2026-10-06 v2.5.85・リアプロ v2.5.84 と同じ直し方）──
   //   ITANDI の駅の文字はリアプロと別の表（feedback_site_naming_separation）＝読み替えは ITANDI_STATION_ALIAS_MAP だけを使う（リアプロの
   //   realpro-guide-plan.js STATION_NAME_ALIASES は混ぜない）。表に足す時は scripts/audit-guide-station-miss.ts --site=itandi の候補（ITANDI の画面の文字）を見てから。
-  //   旧（itandi-guide.js stationLabelHit）: 読み替えの表＋「含む・1字差」だけで、全角/半角・ヶ/ケ・「N丁目」・JR の有無が違うと黙って光らなかった。
+  //   旧（itandi-guide.js stationLabelHit）: 読み替えの表＋「含む・1字差」で誤ヒットもあり。2026-12-09 stationKeyIt 後の完全一致のみ。
   function stationKeyIt(n) {
     var t = String(n == null ? "" : n);
     if (t.normalize) t = t.normalize("NFKC");
@@ -343,11 +340,10 @@
       .replace(/(\d)(?=丁目)/g, function (d) { return "〇一二三四五六七八九".charAt(Number(d)); });
   }
   function stripJrIt(k) { return /^JR./.test(k) ? k.slice(2) : k; }
-  /** 画面の駅の文字 lk（key）が名前の key nk に当たるか（同じ・または短い文字の中に名前があって差が1字＝旧の stationLabelHit と同じ緩さ） */
+  /** 画面の駅の文字 lk（key）が名前の key nk に当たるか（stationKeyIt 後の完全一致のみ） */
   function keyHit(lk, nk) {
     if (!lk || !nk) return false;
-    if (lk === nk) return true;
-    return lk.length <= 8 && lk.indexOf(nk) >= 0 && (lk.length - nk.length) <= 1;
+    return lk === nk;
   }
   /** 名前 → 照らす key の並び（先頭が本来の名前・後ろが読み替え） */
   function nameKeysIt(name) {

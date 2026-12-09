@@ -4157,7 +4157,7 @@ function _guideLikeAreaSkip(why) {
     done: { now: "客完了→リセットへ", next: "リセットを押して30〜34秒落ち着かせ→20〜30秒空を確かめる（第2希望があれば同じ客でもう1回／無ければ次のお客さん）" }
   };
   /* PANEL_WORDS:END */
-  var _AXLX_PAGE_VER = "2.8.334";
+  var _AXLX_PAGE_VER = "2.8.341";
   try { window.__axlxPageVer = _AXLX_PAGE_VER; } catch (_) {}
   /**
    * ★ 2.8.274 竹内さん「重くて固まったと思う」: 一括が止まった時、PC が重かったのかを後から DB で確かめられるようにする計測。
@@ -11046,9 +11046,19 @@ function _guideLikeAreaSkip(why) {
    *   新: 駅を外したあとの**完全一致だけ**（「大阪駅」↔「大阪」）。ハブ展開（梅田→大阪梅田・大阪）は
    *     呼び出し側が駅名を列挙する側の仕事で、短い駅名の前方一致では拾わない。
    */
+  /** 駅名の照らし（realpro-guide-plan stationKey と同形・完全一致のみ。ヶ/ケ・9丁目/九丁目は吸収） */
   function _stationNameMatch(ptxt, clean) {
-    var t = String(ptxt || "").replace(/\s+/g, "").replace(/駅$/, "");
-    var c = String(clean || "").replace(/\s+/g, "").replace(/駅$/, "");
+    var key = function (n) {
+      return String(n == null ? "" : n)
+        .replace(/[\s　]+/g, "")
+        .replace(/[Ａ-Ｚａ-ｚ０-９]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); })
+        .replace(/[（(][^）)]*[）)]$/, "")
+        .replace(/駅$/, "")
+        .replace(/[ヶヵ]/g, "ケ")
+        .replace(/(\d)(?=丁目)/g, function (d) { return "〇一二三四五六七八九".charAt(Number(d)); });
+    };
+    var t = key(ptxt);
+    var c = key(clean);
     if (!t || !c) return false;
     return t === c;
   }
@@ -12113,7 +12123,7 @@ function _guideLikeAreaSkip(why) {
   var _RESET_PRESS_SOFT_MS = 15000;
   var _RESET_PRESS_HARD_MS = 120000;
   var _RESET_PRESS_POLL_MS = 2000;
-  /** ★ 2.8.334: 見えないタブではタイマーが間引かれる。押す待ちの秒数は「見えている時間」だけ数える（タイムアウトで取り消してから遅れて押す→把握ずれを止める） */
+  /** ★ 2.8.333: 見えないタブではタイマーが間引かれる。押す待ちの秒数は「見えている時間」だけ数える（タイムアウトで取り消してから遅れて押す→把握ずれを止める） */
   /**
    * ★ 2.8.320 リセット押下の途中の印（ページ側）。
    *   実測（#1666・2.8.318）: ページ側の「押せず15秒の印」が一度も残らなかった。原因は、ページの点検（_audit）が
@@ -12175,7 +12185,7 @@ function _guideLikeAreaSkip(why) {
         fin({ ok: true, pressed: true, late: true, closed: 0, via: "late", aim: "late", bootAt: window.__axlxBootAt || 0 });
         return;
       }
-      // ★ 2.8.334: 見えない間はタイムアウトに入れない（間引かれた待ちを「押せず」と誤って取り消すと、手順書の押した把握とずれる）
+      // ★ 2.8.333: 見えない間はタイムアウトに入れない（間引かれた待ちを「押せず」と誤って取り消すと、手順書の押した把握とずれる）
       if (document.hidden) {
         if (!hiddenNoted) {
           hiddenNoted = true;
@@ -14181,32 +14191,7 @@ function _guideLikeAreaSkip(why) {
       }
       if (found) { _okMark(); return; }
 
-      // STEP4: 直接テキスト 前方一致
-      for (var i = 0; i < els.length && !found; i++) {
-        if (!isVisible(els[i])) continue;
-        var dt = getDirectText(els[i]);
-        if (dt.length >= 2 && clean.length >= 2 &&
-            (dt.startsWith(clean) || clean.startsWith(dt))) {
-          if (!isElChecked(els[i])) enqueueHumanClick(els[i], _fireClickIfUnchecked, _stGapMin(), _stGapMax());
-          found = true;
-        }
-      }
-      if (found) { _okMark(); return; }
-
-      // STEP5: label 前方一致フォールバック（checked済みも処理済み扱い）
-      for (var i = 0; i < labels.length && !found; i++) {
-        if (!isVisible(labels[i])) continue;
-        var txt = labels[i].textContent.replace(/\s+/g, '').replace(/駅$/, '');
-        if ((txt.startsWith(clean) || clean.startsWith(txt)) && txt.length >= 2) {
-          var inp = labels[i].querySelector('input[type="checkbox"]');
-          if (!inp && labels[i].htmlFor) inp = document.getElementById(labels[i].htmlFor);
-          if (inp) {
-            if (!inp.checked) _toggleCheckboxLikeHuman(inp, true, _stGapMin(), _stGapMax());
-            found = true;
-          }
-        }
-      }
-      // STEP6: station_code[] を直接親テキストで検索
+      // STEP4: station_id[] を直接親テキストで検索（完全一致のみ）
       // ラベルに checkbox が紐づかない DOM 構造（for属性なし・checkbox がlabel外等）に対応
       if (!found) {
         var stAllInputs = Array.prototype.slice.call(document.querySelectorAll('input[name="station_id[]"]'));
@@ -14215,8 +14200,7 @@ function _guideLikeAreaSkip(why) {
           var sp = sinp.parentElement;
           if (!sp) continue;
           var sptxt = sp.textContent.replace(/\s+/g, '').replace(/駅$/, '');
-          if (sptxt === clean || (sptxt.length >= 2 && clean.length >= 2 &&
-              (sptxt.startsWith(clean) || clean.startsWith(sptxt)))) {
+          if (_stationNameMatch(sptxt, clean)) {
             // ★ 修正(Bug2): _clickEl → _clickIfUnchecked（実行時checkedガード）
             if (!sinp.checked) enqueueHumanClick(sinp, _clickIfUnchecked, _stGapMin(), _stGapMax());
             found = true;
@@ -18219,8 +18203,7 @@ function _guideLikeAreaSkip(why) {
                         if (lab && !isVisible(lab)) return false; // 見えない＝直接入力経路に落とさない
                         var ptxt = ((lab && lab.textContent) || '').replace(/\s+/g, '').replace(/駅$/, '');
                         return !_wantedStCleans.some(function(c) {
-                          return ptxt === c ||
-                            (ptxt.length >= 2 && c.length >= 2 && (ptxt.startsWith(c) || c.startsWith(ptxt)));
+                          return _stationNameMatch(ptxt, c);
                         });
                       });
                     if (_stResidue.length) {
@@ -18310,8 +18293,7 @@ function _guideLikeAreaSkip(why) {
                             var p = inp.parentElement;
                             var ptxt = p ? p.textContent.replace(/\s+/g, '').replace(/駅$/, '') : '';
                             if (!ptxt) return;
-                            if (ptxt === clean || (ptxt.length >= 2 && clean.length >= 2 &&
-                                (ptxt.startsWith(clean) || clean.startsWith(ptxt)))) {
+                            if (_stationNameMatch(ptxt, clean)) {
                               inModal = true;
                               if (inp.checked) isChecked = true;
                             }

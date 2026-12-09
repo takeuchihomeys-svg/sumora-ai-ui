@@ -26,10 +26,13 @@ const fnSrc = start > 0 && end > start ? bulk.slice(start, end) : "";
 function makeChecker(st) {
   const factory = new Function("st", `
     var _autoSendArmed = st.armed;
+    var _autoModeOn = st.autoMode !== false;
     var _autoRunCid = st.cid;
     var _searchGraspedMem = st.grasp || null;
     var _sortCursorTimer = null;
     var _pendingAutoSendDispatched = false;
+    var _isSearchConfirmGrasp = function (g) { return !!(g && g.ok); };
+    var sessionStorage = { getItem: function () { return null; } };
     var _localScreenEvidenceBrief = function () { return st.brief(); };
     var _liveDlStep = function () {};
     var _stampSortFlowAtom = function () {};
@@ -79,9 +82,28 @@ ok("rows0 の待ちから 0件確認を呼んでいる", /if \(_zeroCount0Check\
   ok("PDF の印があるなら 0件として終えない（件数の読みが違う疑い）", res.every((x) => x === false) && c.state().sent.length === 0, res);
 }
 {
-  const c = makeChecker({ armed: false, cid: "cid-5", brief: brief("0/0", 0) });
+  const c = makeChecker({ armed: false, cid: "cid-5", brief: brief("0/0", 0), grasp: null });
   const res = [c.check(), c.check(), c.check(), c.check()];
-  ok("自動の回でない（armed=false）時は手を出さない", res.every((x) => x === false) && c.state().sent.length === 0, res);
+  ok("armed=false かつ検索確認なしの時は手を出さない", res.every((x) => x === false) && c.state().sent.length === 0, res);
+}
+{
+  // ★ 2.8.337: rows0 待ちでは armed がまだ false。検索確認済みなら 0棟0戸×3 で終えて客完了→リセットへ
+  const c = makeChecker({
+    armed: false,
+    cid: "cid-5b",
+    grasp: { ok: true, customerId: "cid-5b", at: Date.now() },
+    brief: brief("0/0", 0),
+  });
+  c.check(); c.check();
+  const r = c.check();
+  const s = c.state();
+  ok("armed=false でも検索確認済なら 0件で終える（b_zero に入る）",
+    r === true && s.sent.length === 1 && s.sent[0].why === "zero_rows_count0", s);
+}
+{
+  const c = makeChecker({ armed: false, autoMode: false, cid: "cid-5c", grasp: { ok: true }, brief: brief("0/0", 0) });
+  const res = [c.check(), c.check(), c.check(), c.check()];
+  ok("自動モードOFFなら検索確認があっても手を出さない", res.every((x) => x === false) && c.state().sent.length === 0, res);
 }
 {
   const c = makeChecker({ armed: true, cid: null, grasp: null, brief: brief("0/0", 0) });
