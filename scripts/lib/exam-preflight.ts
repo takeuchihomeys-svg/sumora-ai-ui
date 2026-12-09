@@ -107,7 +107,8 @@ export function skipBrainNullOn(env: Record<string, string | undefined> = proces
 export type RowMark = { id: string; pass: boolean; brainNull: boolean; label: string; atMs: number; /** 網で止まった null（審査の事情で brain_full が Claude に回り deepseek-all の歯止めで止まった） */ screenStop?: boolean };
 /** 試験の口の1行（「✕ q097#1 […] … 失敗: ブレインが null」・レーン付きは「[YUMA4] ✕ …」）を読む（純関数）。合わない行は null */
 export function parseRowMark(line: string): { id: string; pass: boolean; brainNull: boolean } | null {
-  const m = line.match(/^(?:\[[^\]]{1,20}\] )?([○✕]) (q\d+)#\d+ /);
+  // 12/09: 「○ q326#1【brain_full から違う】 […]」のように回の番号の直後に【】が付く行もある（空白なし）
+  const m = line.match(/^(?:\[[^\]]{1,20}\] )?([○✕]) (q\d+)#\d+[ 【]/);
   if (!m) return null;
   return { id: m[2], pass: m[1] === "○", brainNull: m[1] === "✕" && /失敗: ブレインが null/.test(line) };
 }
