@@ -69,7 +69,14 @@ const row = (id: string, pks: string[], o: Partial<ProbeRow> = {}, src = "replay
       t("自動の飛ばし: 2回で 1/8 → 飛ばす・理由に数", d1.skip && d1.why.includes("1/8") && d1.why.includes("PREF_MAP_BRAIN"), d1.why);
       t("自動の飛ばし: 1回だけなら probe する", !probeSkipDecision(pm.slice(0, 1), ["PREF_MAP_BRAIN"], now).skip);
       t("自動の飛ばし: 外せた割合が 20% 以上なら probe する", !probeSkipDecision([h("2026-12-09T01:00:00Z", ["SW"], 5, 2), h("2026-12-09T02:00:00Z", ["SW"], 5, 0)], ["SW"], now).skip);
-      t("自動の飛ばし: 別の組の記録は使わない", !probeSkipDecision(pm, ["PREF_MAP_BRAIN", "PREF_MAP_MOVE_IN"], now).skip);
+      // 12/09 13:12 ①: movein-p1（PREF_MAP_BRAIN+PREF_MAP_MOVE_IN）は記録が PREF_MAP_BRAIN だけで 0回と見ていた → 一部の組の記録を数える
+      const dSub = probeSkipDecision(pm, ["PREF_MAP_BRAIN", "PREF_MAP_MOVE_IN"], now);
+      t("自動の飛ばし: 同じ組が足りない時は一部の組の記録を数える（理由にその組）", dSub.skip && dSub.runs === 2 && dSub.why.includes("一部の組") && dSub.why.includes("PREF_MAP_BRAIN+PREF_MAP_MOVE_IN"), dSub.why);
+      t("自動の飛ばし: 大きい組の記録は小さい組に使わない", !probeSkipDecision([h("2026-12-09T01:00:00Z", ["A", "B"], 4, 0), h("2026-12-09T02:00:00Z", ["A", "B"], 4, 0)], ["A"], now).skip);
+      t("自動の飛ばし: 重ならない組の記録は使わない", !probeSkipDecision([h("2026-12-09T01:00:00Z", ["C"], 4, 0), h("2026-12-09T02:00:00Z", ["C"], 4, 0)], ["A", "B"], now).skip);
+      t("自動の飛ばし: 同じ組が2回あれば同じ組だけで決める（一部の組の良い回は効かない）", !probeSkipDecision([h("2026-12-09T01:00:00Z", ["A"], 4, 0), h("2026-12-09T01:30:00Z", ["A"], 4, 0), h("2026-12-09T02:00:00Z", ["A", "B"], 4, 2), h("2026-12-09T03:00:00Z", ["A", "B"], 4, 2)], ["A", "B"], now).skip);
+      t("自動の飛ばし: 同じ組1回＋一部の組1回で2回とみなす", probeSkipDecision([h("2026-12-09T01:00:00Z", ["A"], 4, 0), h("2026-12-09T02:00:00Z", ["A", "B"], 4, 0)], ["A", "B"], now).skip);
+      t("自動の飛ばし: 飛ばさない時も理由の文がある（係が毎回出す）", probeSkipDecision([], ["A"], now).why.includes("probe する"));
       t("自動の飛ばし: 諦めた回（drop 0）も数える", probeSkipDecision([h("2026-12-09T01:00:00Z", ["SW"], 4, 0, 30, true), h("2026-12-09T02:00:00Z", ["SW"], 4, 0, 30, true)], ["SW"], now).skip);
       t("自動の飛ばし: 一番新しい記録が7日より前なら学び直しに probe する", !probeSkipDecision([h("2026-11-20T01:00:00Z", ["SW"], 4, 0), h("2026-11-21T01:00:00Z", ["SW"], 4, 0)], ["SW"], now).skip);
       t("自動の飛ばし: 直近5回だけ見る（古い良い回は効かない）", probeSkipDecision([h("2026-12-08T00:00:00Z", ["SW"], 10, 10), ...[1, 2, 3, 4, 5].map((i) => h(`2026-12-09T0${i}:00:00Z`, ["SW"], 4, 0))], ["SW"], now).skip);

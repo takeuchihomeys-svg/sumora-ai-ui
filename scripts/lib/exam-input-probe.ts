@@ -145,8 +145,17 @@ export function readProbeHistory(file: string): ProbeHistoryRow[] {
 export function probeSkipDecision(history: readonly ProbeHistoryRow[], onSwitches: readonly string[], nowMs = Date.now(),
   o: { minRuns?: number; maxRate?: number; last?: number; staleDays?: number } = {}): { skip: boolean; why: string; runs: number; n: number; drop: number; secs: number } {
   const minRuns = o.minRuns ?? PROBE_SKIP_MIN_RUNS, maxRate = o.maxRate ?? PROBE_SKIP_MAX_RATE, last = o.last ?? PROBE_SKIP_LAST, staleDays = o.staleDays ?? PROBE_SKIP_STALE_DAYS;
-  const key = probeSwitchKey(onSwitches);
-  const mine = history.filter((h) => probeSwitchKey(h.switches) === key).sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-last);
+  const exactKey = probeSwitchKey(onSwitches);
+  // 2026-12-09 作業員L2代目（統括役 13:12 ①・movein-p1 は PREF_MAP_BRAIN+PREF_MAP_MOVE_IN で、記録は PREF_MAP_BRAIN だけ＝0回と見て probe が流れた）:
+  //   同じ組の記録が minRuns 回に足りない時は、組が今の組の一部（部分集合）の記録も数える。スイッチを足すと出口が変わり得る所が増えるだけ＝外せる割合は一部の組より上がりにくい
+  //   （一部の組で外せない物は、足した組でもまず外せない）。逆（今の組より大きい組）は数えない
+  const cur = new Set(onSwitches.filter(Boolean));
+  const byAt = (a: ProbeHistoryRow, b: ProbeHistoryRow) => String(a.at).localeCompare(String(b.at));
+  const exact = history.filter((h) => probeSwitchKey(h.switches) === exactKey);
+  const subset = history.filter((h) => { const s = (h.switches ?? []).filter(Boolean); return s.length > 0 && s.every((x) => cur.has(x)); });
+  const useSubset = exact.length < minRuns && subset.length > exact.length;
+  const mine = (useSubset ? subset : exact).slice().sort(byAt).slice(-last);
+  const key = useSubset ? `${exactKey}（一部の組 ${[...new Set(mine.map((h) => probeSwitchKey(h.switches)))].join("・")} の記録で）` : exactKey;
   const runs = mine.length, n = mine.reduce((s, h) => s + h.n, 0), drop = mine.reduce((s, h) => s + h.drop, 0), secs = mine.reduce((s, h) => s + (h.secs || 0), 0);
   const base = { runs, n, drop, secs };
   if (runs < minRuns || n <= 0) return { skip: false, why: `${key} は過去の probe が ${runs}回（${minRuns}回未満）→ probe する`, ...base };
