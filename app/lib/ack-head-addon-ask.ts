@@ -44,6 +44,8 @@ function segmentsOf(text: string): string[] {
  * 頭が無い・言い足しが無い・残りに問い（？）がある番は null（問いの番はブレインが ask にしている）
  */
 export function ackHeadAddOnOf(text: string | null | undefined): AckHeadAddOn | null {
+  // 条件の用紙（①【ご入居の時期】…）は言い足しではない（90日の数えで当たった2番・用紙は条件の読みが別に読む）
+  if (/①|【ご入居|お部屋探しご条件/.test(String(text ?? ""))) return null;
   const segs = segmentsOf(String(text ?? ""));
   const head: string[] = [];
   let i = 0;
