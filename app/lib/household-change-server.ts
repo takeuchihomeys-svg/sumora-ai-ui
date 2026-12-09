@@ -36,7 +36,7 @@ export async function applyHouseholdChange(db: SupabaseClient, convId: string, t
   // 2026-12-09 作業員C（統括役の頼み・PREF_MAP_ARBITER_PATHS 既定 off＝そのまま）: こだわりの地図の関所に通す（書き手 p4・pref-map-arbiter-paths.ts）。
   //   止めた欄は書かない（帯の文はそのまま＝世帯の変化はスタッフに知らせる）
   const { gatePrefMapPath } = await import("./pref-map-arbiter-paths");
-  const plan = { ...plan0, updates: Object.keys(plan0.updates).length ? await gatePrefMapPath(db, { customerId: pcId, writer: "p4", messageId, current: cur as Record<string, unknown>, conds: plan0.updates, convId }) : plan0.updates };
+  const plan = { ...plan0, banner: plan0.banner, updates: Object.keys(plan0.updates).length ? await gatePrefMapPath(db, { customerId: pcId, writer: "p4", messageId, current: cur as Record<string, unknown>, conds: plan0.updates, convId }) : plan0.updates };
   const line = `[${jstStamp()}|auto] ${plan.banner}`;
   const prev = (cur.additional_conditions as string | null) ?? "";
   const changedCols = Object.keys(plan.updates).length > 0;
