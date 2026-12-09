@@ -1,0 +1,115 @@
+// scripts/decided-not-reflected.ts — 根本①「決めたのに届いていない」を毎朝見つける（スイッチの段だけを見る・DB 読みだけ）
+//
+// 2026-12-10 作業員F（統括役の頼み・見回り 04:11）: 設計知見の現行 P0/P1 の竹内さんの決め（題が【決定】／【絶対・最優先】、または
+//   題・本文・経緯に「竹内さん…決め／決定／承認」）のうち、題・本文・根拠・経緯にスイッチ名（大文字と _ の語）が出る行を拾い、
+//   段の表 rollout_overrides と段階の名簿 STAGED_SWITCHES の既定で今の段を出す。off／yuma のままの物を「届いていないかも」として並べる。
+//   ・スイッチの近くの文に「off のまま／既定 off／入れない／戻す／止める」がある物は「決めが off かも」の印を付ける（決めの中身は人が読む）
+//   ・段階の名簿に無いスイッチは env だけで読む物＝本番の env の値はここから見えないので「名簿の外」として別に数える
+//   ・広い洗い出し（台帳・記憶・コードまで比べる）は scripts/check-decisions-reflected.ts。こちらはスイッチの段に絞った速い版
+// 実行: npx tsx --env-file=.env.local scripts/decided-not-reflected.ts [--json=<出力>] [--top=40] [--all]（--all は pct も並べる）
+import { createClient } from "@supabase/supabase-js";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { STAGED_SWITCHES } from "../app/lib/switch-stage";
+import { stageOf, type RolloutOverride, type Stage } from "../app/lib/rollout";
+
+const argv = process.argv.slice(2);
+const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
+const flag = (k: string) => argv.includes(`--${k}`);
+const TOP = Number(arg("top", "40"));
+
+const DECIDED_RE = /竹内さん.{0,12}(?:決め|決定|承認)/;
+const SWITCH_RE = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
+/** スイッチ名でない大文字の語（環境・鍵・表の名前など） */
+const NOT_SWITCH = /^(?:NEXT_PUBLIC_|SUPABASE_|DEEPSEEK_API|OPENAI_API|ANTHROPIC_API|CRON_SECRET|LLM_TEST_|EXAM_|VERCEL_|LINE_CHANNEL|GOOGLE_)/;
+const OFF_HINT = /off\s*のまま|既定\s*off|=off|入れない|戻す|戻した|止める|止めた|外す/;
+
+export type Row = { id: string; title: string; insight: string | null; rationale: string | null; context: string | null; priority: number | null; created_at: string };
+export type Hit = { id8: string; sw: string; stage: string; inList: boolean; offHint: boolean; day: string; title: string };
+
+export function stageLabel(s: Stage): string { return s.kind === "pct" ? `pct:${s.pct}` : s.kind; }
+/** 決めの行か（題の札・または竹内さんの決め／決定／承認の言葉） */
+export function isDecisionRow(r: Pick<Row, "title" | "insight" | "context">): boolean {
+  const t = String(r.title ?? "");
+  return t.startsWith("【決定】") || t.startsWith("【絶対・最優先】") || DECIDED_RE.test(`${t}\n${r.insight ?? ""}\n${r.context ?? ""}`);
+}
+/** 文に出るスイッチ名（重複なし）と、その近く（前後40字）に off の手がかりがあるか */
+export function switchesIn(text: string): Array<{ sw: string; offHint: boolean }> {
+  const out = new Map<string, boolean>();
+  for (const m of String(text ?? "").matchAll(SWITCH_RE)) {
+    const sw = m[0];
+    if (NOT_SWITCH.test(sw)) continue;
+    const near = text.slice(Math.max(0, (m.index ?? 0) - 40), (m.index ?? 0) + sw.length + 40);
+    out.set(sw, (out.get(sw) ?? false) || OFF_HINT.test(near));
+  }
+  return [...out].map(([sw, offHint]) => ({ sw, offHint }));
+}
+
+function codeSwitchNames(root: string): Set<string> {
+  const names = new Set<string>();
+  const walk = (d: string) => {
+    for (const f of readdirSync(d)) {
+      if (f === "node_modules" || f.startsWith(".") || f === "__tests__") continue;
+      const p = join(d, f); const st = statSync(p);
+      if (st.isDirectory()) walk(p);
+      else if (/\.(ts|tsx)$/.test(f)) for (const m of readFileSync(p, "utf8").matchAll(/process\.env\.([A-Z][A-Z0-9_]+)|process\.env\[["']([A-Z][A-Z0-9_]+)["']\]/g)) names.add(m[1] ?? m[2]);
+    }
+  };
+  walk(root);
+  return names;
+}
+
+async function main() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) throw new Error("Supabase の環境変数がありません");
+  const sb = createClient(url, key);
+  const rows: Row[] = [];
+  for (let a = 0; ; a += 500) {
+    const { data, error } = await sb.from("system_design_thinking").select("id, title, insight, rationale, context, priority, created_at")
+      .eq("is_current", true).lte("priority", 1).order("created_at").range(a, a + 499);
+    if (error) throw new Error(error.message);
+    rows.push(...((data ?? []) as Row[]));
+    if (!data || data.length < 500) break;
+  }
+  const { data: ov, error: ovErr } = await sb.from("rollout_overrides").select("switch_name, stage, updated_at");
+  if (ovErr) throw new Error(ovErr.message);
+  const overrides = (ov ?? []) as unknown as RolloutOverride[];
+  const staged = new Map(STAGED_SWITCHES.map((s) => [s.name, s.defaultStage] as const));
+  const inCode = codeSwitchNames(join(__dirname, "..", "app"));
+
+  const decided = rows.filter(isDecisionRow);
+  const hits: Hit[] = []; const outside = new Map<string, string[]>();
+  for (const r of decided) {
+    const text = [r.title, r.insight, r.rationale, r.context].filter(Boolean).join("\n");
+    for (const { sw, offHint } of switchesIn(text)) {
+      const day = new Date(Date.parse(r.created_at) + 9 * 3600e3).toISOString().slice(5, 10);
+      if (staged.has(sw)) {
+        // env は空で読む＝段の表と名簿の既定だけ（本番の env の値はここから見えない）
+        const st = stageOf(sw, {}, overrides, staged.get(sw));
+        hits.push({ id8: r.id.slice(0, 8), sw, stage: stageLabel(st), inList: true, offHint, day, title: String(r.title ?? "").slice(0, 60) });
+      } else if (inCode.has(sw)) {
+        outside.set(sw, [...(outside.get(sw) ?? []), r.id.slice(0, 8)]);
+      }
+    }
+  }
+  const notOn = hits.filter((h) => h.stage === "off" || h.stage === "yuma");
+  const partial = hits.filter((h) => h.stage.startsWith("pct:"));
+  const on = hits.filter((h) => h.stage === "all");
+  const swNotOn = [...new Set(notOn.map((h) => h.sw))];
+
+  console.log(`決めの行（現行 P0/P1）: ${decided.length}／うちスイッチ名が出る組: ${hits.length + [...outside.values()].reduce((n, v) => n + v.length, 0)}`);
+  console.log(`段の名簿にある組: all ${on.length}・pct ${partial.length}・off/yuma ${notOn.length}（スイッチ ${swNotOn.length} 個）・名簿の外（env だけ）のスイッチ ${outside.size} 個`);
+  console.log(`\n■ off／yuma のまま（新しい決め順・★＝近くの文に off の手がかり＝決めが off かも・⚠ 段の表と名簿の既定だけで読む＝本番の env に <名>=on があれば実際は on）`);
+  const sorted = [...notOn].sort((a, b) => (a.offHint === b.offHint ? b.day.localeCompare(a.day) : a.offHint ? 1 : -1));
+  for (const h of sorted.slice(0, TOP)) console.log(`  ${h.offHint ? "★" : " "} ${h.id8} ${h.day} ${h.sw} = ${h.stage}  ${h.title}`);
+  if (sorted.length > TOP) console.log(`  …ほか ${sorted.length - TOP}`);
+  if (flag("all")) {
+    console.log(`\n■ 一部（pct）`);
+    for (const h of partial.sort((a, b) => b.day.localeCompare(a.day))) console.log(`    ${h.id8} ${h.day} ${h.sw} = ${h.stage}  ${h.title}`);
+  }
+  console.log(`\n■ 名簿の外（env だけで読む・本番の値は Vercel の env で確かめる）: ${[...outside.keys()].slice(0, 30).join(" ")}${outside.size > 30 ? " …" : ""}`);
+  const json = arg("json");
+  if (json) writeFileSync(json, JSON.stringify({ at: new Date().toISOString(), decided: decided.length, notOn: sorted, partial, onCount: on.length, outside: Object.fromEntries(outside) }, null, 2));
+}
+
+if (require.main === module) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
