@@ -50,6 +50,9 @@ const rule = prefMapRuleItems([
   { item: "rent", strength: "second", text: "8万でも可" },
 ]);
 t("決定論: 項目ごとに1つ・強い方", rule.length === 3 && rule.find((r) => r.item === "floor_plan")!.strength === "first" && rule.find((r) => r.item === "floor_plan")!.texts.length === 2);
+// 2026-12-10 作業員L2（本番 8b5d58d4）: 希望の欄の字の後に NG の欄が来ても、先頭の字（quote）は NG の字
+{ const r = prefMapRuleItems([{ item: "equipment", strength: "first", text: "独立洗面台" }, { item: "equipment", strength: "first", text: "浴室トイレ別" }, { item: "equipment", strength: "ng", text: "和室NG[必須]" }])[0];
+  t("決定論: 強さが上がった字を先頭に（NG「独立洗面台」にしない）", r.strength === "ng" && r.texts[0] === "和室NG[必須]" && r.texts.length === 3); }
 
 // acceptBrainPrefMap
 const texts = ["1DKあれば嬉しいが1K5帖など", "築浅は絶対です", "家賃8万でも可"];
