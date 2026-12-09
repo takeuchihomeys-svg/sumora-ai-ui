@@ -2766,7 +2766,9 @@ ${text}
         while (i >= 0 && msgs[i].sender === "customer") { turn.unshift(msgs[i].text ?? ""); i--; }
         // 前の2通目の後の手打ちの誘い（30分以内・間にお客様の発言なし）も前の誘いに数える（12/09 読み直し）
         const prevInvite = nudge.prevSecondInviteFromMessages(msgs.map((m) => ({ sender: m.sender, text: m.text, isAix: m.isAix, atMs: m.rawCreatedAt ? Date.parse(m.rawCreatedAt) : null })), { excludeText: sentMessage ?? null });
-        const r = nudge.applyAimNudge({ node: ar?.node ?? null, branch: ar?.branch ?? null, customerTurnText: turn.join("\n"), body: text, prevInvite });
+        // 初めての2通目の府外の外し（内覧の対象外の地域・尼崎と三ノ宮は除く）。送る文と、この AIX で送る通から読む
+        const outOfArea = (await import("@/app/lib/company-facts")).outOfAreaInTexts([text, sentMessage ?? null]);
+        const r = nudge.applyAimNudge({ node: ar?.node ?? null, branch: ar?.branch ?? null, customerTurnText: turn.join("\n"), body: text, prevInvite, nowMs: Date.now(), outOfArea });
         console.log(JSON.stringify({ tag: "aix-template-generate:aim-nudge", actionType, added: r.added, reason: r.reason, node: ar?.node ?? null }));
         if (r.added) text = r.text;
       }

@@ -71,7 +71,29 @@ export type GuideTurn = {
   /** opts.firstMoveH の時だけ: 一手の窓（firstMoveH 時間）より後・次のお客様の通より前に送った AIX の種類と、竹内さんの通からの時間（時間・小数1桁） */
   laterAix?: string;
   laterAixH?: number;
+  /** opts.handInviteWithAix の時だけ: 一手が AIX の番で、AIX を送った後 30分以内・次のお客様の通より前の手打ちの誘い（invite_viewing／invite_apply） */
+  handInvite?: "invite_viewing" | "invite_apply";
 };
+
+/**
+ * 2026-12-09 作業員L2（87e7dba6 の読み直し・統括役の頼み・KB 2a829fc2）: 竹内さんは AIX（物件の送り 等）の直後に、誘いを手打ちの別の通で送る事が多い
+ *   （AIX の2通目の初めての番で、誘いなしと数えた 35 のうち 24）。番に AIX があると一手を aix_type だけにしていたので、その誘いが一手に入らなかった。
+ *   手打ちの通の誘いは「お気に召／ご都合よろしい／お申込し」の行だけ（「退去予定のため〇月以降ご内覧可能」のお知らせは数えない）
+ */
+export const HAND_INVITE_AFTER_AIX_MS = 30 * 60_000;
+const HAND_INVITE_LINE_RE = /お気に召|ご都合よろしい|お申し?込み?し/;
+export function handInviteOf(texts: ReadonlyArray<string>): "invite_viewing" | "invite_apply" | undefined {
+  let viewing = false;
+  for (const line of texts.join("\n").split("\n")) {
+    if (!HAND_INVITE_LINE_RE.test(line)) continue;
+    // 竹内さんの申込の型「お申込しお部屋抑え」は closeKindOf の網に無い（12/09 に見つけた・closeKindOf は返信の数えにも効くのでここだけで拾う）
+    if (/お申し?込み?し(?:て)?(?:お部屋)?(?:を)?(?:抑|押さ)え/.test(line)) return "invite_apply";
+    const k = closeKindOf(line);
+    if (k === "invite_apply") return "invite_apply";
+    if (k === "invite_viewing") viewing = true;
+  }
+  return viewing ? "invite_viewing" : undefined;
+}
 
 /** 約束を果たしたと見る AIX（物件・確かめた結果・見積） */
 const FULFIL_AIX = /^(?:property_send|property_recommendation|property_check_result|estimate_sheet|mgmt_)/;
@@ -88,7 +110,7 @@ export const BROUGHT_SCENE_RE = /^返信:持ち込み物件$|^AIX:property_check
  * opts.promiseWait（2026-11-21 作業員L・台帳 #414/#102・既定 false＝今と同じ）: 約束の番（reply:promise）の直後の返事が「ありがとう」だけの時は
  *   約束を待つお礼で窓が閉じている（#414 の掘りで36番中14番）。果たした AIX（72時間以内）の後の最初のお客様の返事で駅と結果を測り直す。果たさなければ left（promiseWait=not_fulfilled）
  */
-export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: ReadonlyArray<GAix>, decisions: ReadonlyArray<GDecision>, windowH = 48, opts: { promiseWait?: boolean; viewingWait?: boolean; burstAfter?: boolean; sgOnly?: boolean; firstMoveH?: number; sceneOf?: (fromIso: string, toIso: string) => string | null } = {}): GuideTurn[] {
+export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: ReadonlyArray<GAix>, decisions: ReadonlyArray<GDecision>, windowH = 48, opts: { promiseWait?: boolean; viewingWait?: boolean; burstAfter?: boolean; sgOnly?: boolean; firstMoveH?: number; sceneOf?: (fromIso: string, toIso: string) => string | null; handInviteWithAix?: boolean } = {}): GuideTurn[] {
   // 2026-11-23 作業員L（作業員R の見つけ・台帳 #102・#414）: opts.sgOnly（既定 false＝今と同じ）の時は、cp から駅を取った判断を使わない
   //   （11/03 より前は sg が無く、cp の5段では駅の中で進んでも「止まった」に数えられる）。直前の判断が cp だけの番は数えない
   // 2026-11-23 作業員L（台帳 #102・統括役の頼み）: 返事の後の駅は「返事の始まりの後の最初の判断」で取っていた。お客様が続けて質問し同じ流れで
@@ -144,6 +166,12 @@ export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: Reado
     //   返信の締めの型も、firstMoveH の時は窓の中の手打ちの通だけで見る（何日も後の手打ちの「ご案内」の文で誘いと数えない）
     const oursFirst = opts.firstMoveH == null ? ours : ms.slice(i, k).filter((x) => !x.is_aix_generated && Date.parse(x.created_at) - Date.parse(m.created_at) <= opts.firstMoveH! * 36e5).map((x) => String(x.text ?? ""));
     const act = aixHere?.aix_type ? `aix:${aixHere.aix_type}` : `reply:${closeKindOf(oursFirst.join("\n"))}`;
+    // 2026-12-09 作業員L2: AIX の番でも、AIX の後 30分以内・次のお客様の通より前の手打ちの誘いを一手に入れる（opts.handInviteWithAix・既定 false＝今と同じ）
+    let handInvite: GuideTurn["handInvite"];
+    if (opts.handInviteWithAix && aixHere?.aix_type) {
+      const a0 = Date.parse(aixHere.sent_at ?? aixHere.created_at);
+      handInvite = handInviteOf(ms.slice(i, k).filter((x) => !x.is_aix_generated && Date.parse(x.created_at) >= a0 && Date.parse(x.created_at) - a0 <= HAND_INVITE_AFTER_AIX_MS).map((x) => String(x.text ?? "")));
+    }
     const before = stageAt(m.created_at, false);
     if (before && POST_APPLY.has(before)) continue; // 申込以降は外す
     if (opts.sgOnly && !before) continue; // sg の駅が無い番は数えない（cp の時代）
@@ -164,7 +192,7 @@ export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: Reado
     const sceneKey = opts.sceneOf && ri < i ? opts.sceneOf(ms[ri].created_at, m.created_at) : null;
     //   見張りの番が無い番（82c4d3e8 の 11/22 05:26: 見張りの番は次のお客様の通から始まっていた）は、お客様の通の物件の画面の見出し・物件サイトの URL で読む
     const station = (sceneKey && BROUGHT_SCENE_RE.test(sceneKey)) || (!sceneKey && BROUGHT_TEXT_RE.test(recentCust.join("\n"))) ? "brought_property" : before;
-    const row: GuideTurn = { conv, at: m.created_at, writer: m.staff_writer ?? null, writerSrc: m.staff_writer_source ?? null, act, actKind: aixHere ? "aix" : "reply", before, after, station, mood: classifyCustomerBurst(prevCust), reply: replyCat, hours: hours == null ? null : Math.round(hours * 10) / 10, outcome };
+    const row: GuideTurn = { conv, at: m.created_at, writer: m.staff_writer ?? null, writerSrc: m.staff_writer_source ?? null, act, actKind: aixHere ? "aix" : "reply", before, after, station, mood: classifyCustomerBurst(prevCust), reply: replyCat, hours: hours == null ? null : Math.round(hours * 10) / 10, outcome, ...(handInvite ? { handInvite } : {}) };
     if (laterAix?.aix_type) { row.laterAix = laterAix.aix_type; row.laterAixH = Math.round((Date.parse(laterAix.sent_at ?? laterAix.created_at) - Date.parse(m.created_at)) / 36e5 * 10) / 10; }
     if (opts.promiseWait && act === "reply:promise" && replied && replyCat === "thanks") {
       const t0 = Date.parse(m.created_at);

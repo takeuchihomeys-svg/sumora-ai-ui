@@ -5,13 +5,15 @@
 //   正解＝AIX の通の中の誘い、無ければ送った後30分以内・間にお客様の発言なしの手打ちの誘い（prevSecondInviteFromMessages と同じ門）。
 //   初めての番の条件（統括役 12/09 の案）: 物件1〜3件・大阪府内・深夜でない・空きあり→内覧／入居まで約7日以内か「1部屋のみ」→申込。物件の数は sent_properties（画像のカードでも数えられる）。
 //   本文はファイルに出さない（写しは scratchpad・git に入れない）。画面には id8 と数だけ。
-// 実行: npx tsx --env-file=.env.local scripts/audit-aix-aim-nudge-hand.ts --cache=<audit-aix-aim-nudge の写し> --aug=<足した写しの置き場（scratchpad）>
+// 実行: npx tsx --env-file=.env.local scripts/audit-aix-aim-nudge-hand.ts --cache=<audit-aix-aim-nudge の写し> --aug=<足した写しの置き場（scratchpad）> [--rule=v1|v2]
+//   v1＝物件1〜3件・府内・深夜でない・空きあり→内覧／入居7日以内か1部屋のみ→申込（案1）。v2＝初めては内覧・深夜だけ外す（案2）
 import { createClient } from "@supabase/supabase-js";
+import { outOfAreaInTexts } from "../app/lib/company-facts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolveAimNudgeKind, applyAimNudge, prevSecondInviteFromMessages, inviteKindOfText, HAS_VIEWING_INVITE_RE, HAS_APPLY_PUSH_RE, HAND_INVITE_WINDOW_MS, type AimNudgeKind, type NudgeMsg } from "../app/lib/aix-aim-nudge";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
-const CACHE = arg("cache"), AUG = arg("aug");
+const CACHE = arg("cache"), AUG = arg("aug"), RULE = arg("rule", "v1");
 const CLOSING = /ご査収ください|お気軽にお申し付けください|お気軽にご連絡ください/;
 type Row = { conv: string; type: string; at: string; status: string | null; texts: string[]; turn: string; node?: string | null; branch?: string | null; viewSched?: boolean };
 type Msg = { sender: string; text: string | null; created_at: string; is_aix_generated: boolean | null };
@@ -79,12 +81,12 @@ const NOT_VACANT = /2番手|お申込(?:が)?(?:は)?(?:い|入)って|募集(?:
     const strip = body.replace(HAS_APPLY_PUSH_RE, "").replace(HAS_VIEWING_INVITE_RE, "");
     if (tr.kind) {
       withN++;
-      const fin = applyAimNudge({ node: r.node, branch: r.branch, customerTurnText: r.turn, body: strip, viewingScheduled: r.viewSched, prevInvite });
+      const fin = applyAimNudge({ node: r.node, branch: r.branch, customerTurnText: r.turn, body: strip, viewingScheduled: r.viewSched, prevInvite, nowMs: Date.parse(r.at), outOfArea: outOfAreaInTexts(r.texts) });
       if (fin.added === tr.kind) same++;
       if (k.kind === tr.kind) sameOld++;
     } else {
       noN++;
-      const a = applyAimNudge({ node: r.node, branch: r.branch, customerTurnText: r.turn, body, viewingScheduled: r.viewSched, prevInvite });
+      const a = applyAimNudge({ node: r.node, branch: r.branch, customerTurnText: r.turn, body, viewingScheduled: r.viewSched, prevInvite, nowMs: Date.parse(r.at), outOfArea: outOfAreaInTexts(r.texts) });
       if (a.added) { wrong++; wrongList.push(`${r.conv.slice(0, 8)} ${r.at.slice(5, 10)} ${r.type} 駅=${r.node} 足した=${a.added}`); }
     }
     if (prevInvite === null) {
@@ -97,6 +99,14 @@ const NOT_VACANT = /2番手|お申込(?:が)?(?:は)?(?:い|入)って|募集(?:
       const hour = new Date(t0 + 9 * 3600e3).getUTCHours();
       const single = /1部屋のみ|残り1部屋|ラスト1部屋/.test(sentAll);
       let rule: AimNudgeKind | null = null, why = "";
+      if (RULE === "v2") {
+        // 統括役 12/09 の2つ目の案: 初めての2通目は内覧の一言・深夜（22〜8時）だけ外す・申込は添えない
+        if (r.node && ["applying", "won", "apply_prep", "viewing_scheduled", "viewed"].includes(r.node)) why = "対象外の駅";
+        else if (hour >= 22 || hour < 8) why = "深夜";
+        else { rule = "viewing"; why = "初めて"; }
+        first.push({ r, truth: tr.kind, rule, why });
+        continue;
+      }
       if (r.node && ["applying", "won", "apply_prep", "viewing_scheduled"].includes(r.node)) why = "対象外の駅";
       else if (OUT_OF_OSAKA.test(sentAll)) why = "府外";
       else if (NOT_VACANT.test(sentAll)) why = "空きなし";
@@ -119,5 +129,6 @@ const NOT_VACANT = /2番手|お申込(?:が)?(?:は)?(?:い|入)って|募集(?:
   const tab: Record<string, Record<string, number>> = {};
   for (const f of first) { const k = `${f.rule ?? "添えない"}:${f.why.replace(/\d+件/, (s) => (parseInt(s.slice(2)) <= 3 ? "1-3件" : "4件+"))}`; tab[k] ??= {}; const t = f.truth ?? "none"; tab[k][t] = (tab[k][t] ?? 0) + 1; }
   for (const [k, v] of Object.entries(tab).sort()) console.log(`  ${k} 竹内さん=${JSON.stringify(v)}`);
+  for (const f of first.filter((f) => f.truth === "apply")) console.log(`   申込 ${f.r.conv.slice(0, 8)} ${f.r.at.slice(5, 16)} ${f.r.type} 駅=${f.r.node}`);
   for (const f of first.filter((f) => f.rule && f.truth !== f.rule)) console.log(`   外れ ${f.r.conv.slice(0, 8)} ${f.r.at.slice(5, 10)} ${f.r.type} 条件=${f.rule}(${f.why}) 竹内さん=${f.truth ?? "なし"}`);
 })().catch((e) => { console.error(e); process.exit(1); });

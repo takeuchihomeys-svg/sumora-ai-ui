@@ -44,6 +44,8 @@ export type AimNudgeInput = {
   /** 2通目の本文 */ body: string;
   /** 内覧の日時が決まっている（customer-state の upcomingViewing 等）。駅が viewing_scheduled でなくても */ viewingScheduled?: boolean;
   /** この会話で前に送った AIX の2通目（締めの行がある通）の誘い。null＝前の2通目が無い。prevSecondInviteOf で作る */ prevInvite?: AimNudgeKind | "none" | null;
+  /** 送る時刻（初めての2通目の深夜の外し・既定 Date.now()） */ nowMs?: number;
+  /** 送る物件が内覧の対象外の地域（大阪府の外・尼崎と三ノ宮は除く。company-facts.outOfAreaInTexts） */ outOfArea?: boolean;
 };
 export type AimNudge = { kind: AimNudgeKind | null; reason: string; ahead: string[] };
 
@@ -76,7 +78,18 @@ export function applyAimNudge(x: AimNudgeInput): { text: string; added: AimNudge
   const r = resolveAimNudgeKind(x);
   if (!r.kind) return { text: x.body, added: null, reason: r.reason };
   if (HAS_VIEWING_INVITE_RE.test(x.body) || HAS_APPLY_PUSH_RE.test(x.body)) return { text: x.body, added: null, reason: "already_has_invite" };
-  if (x.prevInvite == null) return { text: x.body, added: null, reason: "no_prev_second" };
+  if (x.prevInvite == null) {
+    // 2026-12-09 統括役の決め（87e7dba6 の読み直し）: 初めての2通目は内覧の一言だけ。深夜（JST 22〜8時）と府外（内覧の対象外の地域）は外す・申込は添えない
+    //   竹内さん本人の初めての2通目 56 に当てて 同じ 40/48・誤り 4/56（手打ちの誘いも正解に入れた数え・scripts/audit-aix-aim-nudge-hand.ts --rule=v2）。
+    //   申込の4件は、送った後に竹内さんが1部屋を手打ちで選び出して勧めた番＝2通目を作る時点の材料では決まらない
+    if (r.kind !== "viewing") return { text: x.body, added: null, reason: "first_not_viewing" };
+    const h = (new Date(x.nowMs ?? Date.now()).getUTCHours() + 9) % 24;
+    if (h >= 22 || h < 8) return { text: x.body, added: null, reason: "first_late_night" };
+    if (x.outOfArea) return { text: x.body, added: null, reason: "first_out_of_area" };
+    const m0 = CLOSING_LINE_RE.exec(x.body);
+    if (!m0) return { text: x.body, added: null, reason: "no_closing_line" };
+    return { text: x.body.slice(0, m0.index) + AIM_NUDGE_LINE.viewing + "\n" + x.body.slice(m0.index), added: "viewing", reason: `first:${r.reason}` };
+  }
   if (x.prevInvite !== r.kind) return { text: x.body, added: null, reason: `prev_style:${x.prevInvite}` };
   const m = CLOSING_LINE_RE.exec(x.body);
   if (!m) return { text: x.body, added: null, reason: "no_closing_line" };

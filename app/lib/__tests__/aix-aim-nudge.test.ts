@@ -26,7 +26,12 @@ t("前の2通目の誘いを読む", prevSecondInviteOf(PREV_V) === "viewing" &&
   const r = applyAimNudge({ node: "pickup", body: BODY, prevInvite: prevSecondInviteOf(PREV_V) });
   t("前に同じ誘い → 締めの行の前に足す", r.added === "viewing" && r.text === `ご条件に近いお部屋ピックアップさせて頂きました！！\n${AIM_NUDGE_LINE.viewing}\nお手隙の際にご査収ください😌！！`);
 }
-t("前の2通目が無い → 足さない（決まらない）", applyAimNudge({ node: "pickup", body: BODY, prevInvite: null }).reason === "no_prev_second");
+// 12/09 統括役の決め: 初めての2通目は内覧の一言だけ・深夜（JST 22〜8時）と府外は外す・申込は添えない
+t("初めての2通目（昼）→ 内覧の一言", applyAimNudge({ node: "pickup", body: BODY, prevInvite: null, nowMs: Date.UTC(2026, 9, 20, 5, 0) }).added === "viewing");
+t("初めての2通目（JST 23時）→ 足さない", applyAimNudge({ node: "pickup", body: BODY, prevInvite: null, nowMs: Date.UTC(2026, 9, 20, 14, 0) }).reason === "first_late_night");
+t("初めての2通目（府外）→ 足さない", applyAimNudge({ node: "pickup", body: BODY, prevInvite: null, nowMs: Date.UTC(2026, 9, 20, 5, 0), outOfArea: true }).reason === "first_out_of_area");
+t("初めての2通目で狙いが申込（内覧済み）→ 足さない", applyAimNudge({ node: "viewed", body: BODY, prevInvite: null, nowMs: Date.UTC(2026, 9, 20, 5, 0) }).reason === "first_not_viewing");
+t("初めての2通目でも既に誘いがある → 足さない", applyAimNudge({ node: "pickup", body: PREV_V[0], prevInvite: null, nowMs: Date.UTC(2026, 9, 20, 5, 0) }).reason === "already_has_invite");
 t("前の2通目に誘いが無い → 足さない", applyAimNudge({ node: "pickup", body: BODY, prevInvite: "none" }).reason === "prev_style:none");
 t("前は内覧・今の狙いは申込 → 足さない（向きが違う）", applyAimNudge({ node: "viewed", body: BODY, prevInvite: "viewing" }).added === null);
 t("本文に既に内覧の案内 → 足さない", applyAimNudge({ node: "pickup", body: "こちらご案内可能です！！\nお手隙の際にご査収ください😌！！", prevInvite: "viewing" }).reason === "already_has_invite");
