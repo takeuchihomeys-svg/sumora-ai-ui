@@ -12,6 +12,7 @@
 import { promiseDueTextOf, ledgerPromiseDueTextEnabled } from './promise-due-text';
 import { isNotPropertyName } from "./not-property-words";
 import { stagedOnGlobal } from "./staged-global";
+import { checkTagOf, type CheckTag, type StaffCallNote } from "./check-tag";
 import {
   analyzeSubstance, classifyCustomerResponse,
   STAFF_PICKUP_DECL_RE, STAFF_PROPERTIES_DONE_RE, STAFF_ESTIMATE_WORD_RE, STAFF_ESTIMATE_DECL_RE, staffEstimateDelivered,
@@ -183,6 +184,8 @@ export interface LedgerFacts {
    *   旧: 「結果=available」だけで、4件のうち1件募集中（残りは空いていない）を報告した後に残りを「確認いたします」と約束した（7a7d6286 型）
    */
   confirmationReportDetail?: string | null;
+  /** 2026-12-10 作業員F: 確認の札（最後の確認の約束: none/open/in_hand/closed・check-tag.ts）。記録と材料（BRAIN_CHECK_RESULT_TURN）だけに使う */
+  checkTag?: CheckTag;
   viewingInvited: boolean;
   meetingPlaceSent: boolean;
   applicationGuided: boolean;
@@ -238,6 +241,8 @@ export interface LedgerInput {
   now?: number;
   /** 送信時の記録（sent_facts）。一次証拠として本文の読み直しより優先する。メッセージの取得範囲より古い記録も台帳に入る（範囲外でも忘れない） */
   recordedFacts?: RecordedFact[];
+  /** 2026-12-10 作業員F（竹内さん 12/10「電話した後は内容をいれる」）: スタッフが電話の後に入れた内容。確認の札（facts.checkTag）を in_hand にするだけで、台帳の行には足さない（お客様にはまだ伝えていない） */
+  callNotes?: StaffCallNote[];
 }
 
 // ─── 台帳固有の正規表現（往復文脈と共有する STAFF_* は reply-context.ts が定義・export する）──
@@ -1392,6 +1397,7 @@ export function buildActionLedger(input: LedgerInput): ActionLedger {
     confirmationReported: reports.length > 0,
     confirmationReportPattern: reports.at(-1)?.detail.checkPattern ?? null,
     confirmationReportDetail: reportDetailOf(reports.at(-1) ?? null),
+    checkTag: checkTagOf(merged, { nowMs: now, callNotes: input.callNotes }),
     viewingInvited: merged.some((e) => e.kind === 'viewing_invited'),
     meetingPlaceSent: merged.some((e) => e.kind === 'meeting_place_sent'),
     applicationGuided: merged.some((e) => e.kind === 'application_guided'),

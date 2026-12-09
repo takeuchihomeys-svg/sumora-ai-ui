@@ -107,6 +107,7 @@ import { rentIncludedOnlyTurn } from "@/app/lib/rent-included-question";
 import { costQuestionNotEstimate } from "@/app/lib/cost-question-kind";
 import { pickupConditionsReady } from "@/app/lib/hearing-form";
 import { staffHandMaterialOn, staffHandLine } from "@/app/lib/staff-hand-material";
+import { checkTagDigest } from "@/app/lib/check-tag";
 import { tiersKeepPropertyAix } from "@/app/lib/brain-pickup-tiers";
 import { firstContactPickupAreaAsk, firstContactTwoStageAreaAsk } from "@/app/lib/first-contact-area-wire";
 import { buildCheckResultsText } from "@/app/lib/task-result-from-aix";
@@ -543,6 +544,8 @@ export type SuggestedAixMeta = {
   overdue_promises?: { n: number; kinds: string[]; fulfil: boolean };
   /** 2026-11-25 作業員L（#664 ④・OVERDUE_NOW_CLOCK=shadow）: 渡した数（最後の通の時刻で読んだ）と本当の今で読んだ数（記録だけ・digest の odn） */
   overdue_now?: { nTurn: number | null; nNow: number; gapH: number };
+  /** 2026-12-10 作業員F: 確認の札（記録だけ・check-tag.ts の checkTagDigest・digest.ck） */
+  check_tag?: ReturnType<typeof checkTagDigest>;
   /** 2026-11-15 作業員L: 今の状況の記録（統括役 OK の欄の案・まず時系列の段）。BRAIN_SITUATION_TIMELINE=on の時だけ */
   situation_now?: import("@/app/lib/situation-now").SituationNow | { timeline: { words: Array<{ word: string; said: string; from: string | null; to: string | null; label: string }>; viewings: Array<{ at: string; type: string; done: boolean }>; promises: Array<{ at: string; type: string }> } };
   /** 2026-11-03 3段（BRAIN_THREE_LAYER=on）→ digest.tl ／一番の要点（BRAIN_MAIN_POINT=on・key_topics の1つ・作業員6の ComposeIntent.main が受ける）→ digest.mp ／流れの合図（BRAIN_FLOW_SIGNALS=on）→ digest.fs */
@@ -3189,6 +3192,8 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
     lineTasks: ((openTasksResult.data ?? []) as Array<{ task_type: string; status: string; created_at: string; resolved_at: string | null; result?: string | null }>).map((t) => ({ task_type: t.task_type, status: t.status, created_at: t.created_at, completed_at: t.resolved_at, ...(stagedOnGlobal("TASK_RESULT_TO_LEDGER", process.env) ? { result: t.result ?? null } : {}) })),
     lastCustomerAt: typedMessages.find((m) => m.sender === "customer")?.created_at ?? null,
     recordedFacts,
+    // 2026-12-10 作業員F（竹内さん 12/10「電話した後は内容をいれる」・作業員L2 ab76f5048 の入力欄）: 電話の内容を確認の札（facts.checkTag）へ。読めない時は空（loadStaffCallNotes が握る）
+    callNotes: await (await import("@/app/lib/customer-memo-server")).loadStaffCallNotes(conversationId),
   };
   const brainLedger = buildActionLedger(brainLedgerInput);
   // 2026-09-30 竹内: お客様が今回の連投で決まった内覧を取りやめた時は、カレンダーの決まった内覧の予定（と申込ツールのカレンダーの行）を消す。
@@ -4045,7 +4050,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   try { const ac = await import("@/app/lib/aix-catalog"); if (ac.aixCatalogLearnedEnabled()) materialMarks.aix_catalog_learned = 1; } catch { /* 印だけ */ } // 2026-12-01 作業員A（built_off の書き手の段の分け (B)・統括役の決め③・印だけ）（学んだ1行がブレインの一覧に入った番・全部の番に同じ形＝効きは答えの比べ）
   if (companyFactProactiveMark) materialMarks.company_fact_proactive = companyFactProactiveMark; // 2026-12-01 作業員A（棚卸しの作り直し）
   // 2026-12-02 作業員A（OVERDUE_NUDGE_RULE_LINE・既定 off・#64）: 確認の約束の後の催促の番に 竹内さんの決めの1行（結果あり→AIX／無し→お詫び＋新しい期限）
-  { const ol = (await import("@/app/lib/overdue-nudge-line")).overdueNudgeLineFor({ text: unrepliedTurn.text ?? "", confirmOpen: brainLedger.facts.confirmationPromisedUnfulfilled, isCustomerTurn: typedMessages[0]?.sender === "customer" }); if (ol) { customerStateBlockText += `\n\n${ol}`; materialMarks.overdue_nudge_rule = ol.length; } }
+  { const ol = (await import("@/app/lib/overdue-nudge-line")).overdueNudgeLineFor({ text: unrepliedTurn.text ?? "", confirmOpen: brainLedger.facts.confirmationPromisedUnfulfilled, isCustomerTurn: typedMessages[0]?.sender === "customer", checkTag: brainLedger.facts.checkTag /* 2026-12-10 作業員F: 確認の札の材料（BRAIN_CHECK_RESULT_TURN・既定 off・check-tag.ts） */ }); if (ol) { customerStateBlockText += `\n\n${ol}`; materialMarks.overdue_nudge_rule = ol.length; } }
   for (const id of companyFactIds) materialMarks[`company_fact:${id}`] = 1; // 2026-12-01 作業員A（D の調べ）: 会社の事実が材料に出た番（決め→会社の事実の届きを数える・記録だけ）
   if (mindsetFreshMark) materialMarks.mindset_fresh = 1; // 2026-12-01 作業員A（前回の温度感を外した番）
   if (contractPetCleaningMark) materialMarks.contract_pet_cleaning = 1; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）
@@ -7881,6 +7886,8 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       // 2026-11-21 作業員L（CONDUCTOR_LESSONS）: 読んだ学びの id と、最終の一手（AIX の種類か返信）が同じ場面の学びで前に外した一手と同じ時の印（記録だけ・文も道も変えない）
       // 2026-11-23 作業員L（台帳 #659）: 期日超えの約束を統括の材料に渡した番の記録（digest の op・次の番のブレインは読まない）
       overdue_now: overdueNowRec ?? undefined,
+      // 2026-12-10 作業員F（竹内さん「それでおねがい」）: 確認の札（open/in_hand/closed・要件・約束からの時間・電話の内容の頭）の記録だけ（check-tag.ts・札が無い番は残さない）
+      check_tag: checkTagDigest(brainLedger.facts.checkTag),
       overdue_promises: overduePromisesUsed ? await (async () => { const co = await import("@/app/lib/conductor-overdue-promises"); return co.overduePromisesRecOf(overduePromisesUsed, finalAix ?? null) ?? undefined; })() : undefined,
       conductor_lessons: lessonsRec ? await (async () => { const cl = await import("@/app/lib/conductor-lessons"); return { mode: cl.conductorLessonsMode(), ids: (lessonsRec ?? []).map((r) => String(r.id).slice(0, 8)), mark: cl.sameMissMark(cl.brainActCodes({ reply_mode: finalAix ? "aix" : "auto_reply", action: finalAix ?? "" }), lessonsRec ?? []) }; })() : undefined,
       // 2026-11-05 作業員5（KB P0 575a7cd5）: 入口の統括の重点（表・背景・重点・理由・近い番）を meta.conductor_focus に（CONDUCTOR_FOCUS=shadow の時だけ・記録と深い読み直しの材料・判断は変えない）

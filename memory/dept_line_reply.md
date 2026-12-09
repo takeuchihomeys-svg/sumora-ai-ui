@@ -9676,3 +9676,11 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 - 直し: app/lib/check-question-brain-first.ts の checkQuestionKeepSrc（KEEP_AIX が先・次に約束なしの降格）。brain-core は値を読むだけ（TS2563）。ログ brain:check-question-keep-aix の why=brain_no_check_promise。
 - テスト: app/lib/__tests__/check-question-demote.test.ts（実物 ac34b364・851a4789・2cc8695b）。
 - 「確認の結果を伝える番」の調べ（読むだけ）: 約束から1時間内の相槌は結果の番が 51% でブレインは既に物件確認したを選べている。見分けられないのは約束なしで電話してすぐ答える番（スタッフが今確かめている事が AI に見えない）→ 要る材料は確認の札の開け閉めの記録。
+
+### 2026-12-10 作業員F: 確認の札（check-tag.ts・記録は常に・材料は BRAIN_CHECK_RESULT_TURN 既定 off・竹内さん「それでおねがい」）
+- 行動台帳の確認の約束と閉じる物（AIX【物件確認した】・手打ちの結果の文・タスクの結果）を札1つに: none／open／in_hand（電話の内容が入った・お客様に未送信）／closed。facts.checkTag・digest.ck（状態|要件|時間|閉じた証拠）。
+- 電話の内容（作業員L2 ab76f5048 の入力欄・customer_memos の callnote: 行）は brain-core の台帳の入力 callNotes（loadStaffCallNotes）で in_hand の結果になる。closed にしないのは、台帳の「報告済み」が伝えていない結果を伝えた事にしないため（統括役が同意）。
+- 材料の1行は overdue-nudge-line の呼び口に checkTag を渡す形（brain-core に if を足さない・TS2563）。お客様の番・open/in_hand・約束から24時間以内だけ。
+- check-tag.ts は staged-global で段階を読む（switch-stage は node:async_hooks を読み、action-ledger は画面の束にも入るので、import するとビルドが落ちた）。
+- 調べ: 手打ちの結果の番は見張り v11 が既に AIX の番として数えている（aix_by_text_staff_fact・30日 20番中 18 が一致）。分母は変えない。
+- テスト: app/lib/__tests__/check-tag.test.ts（実物 f9ec0b0d 10/22・11）。

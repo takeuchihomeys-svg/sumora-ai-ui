@@ -15,6 +15,7 @@ import { materialClashDigest } from "./material-clash";
 import { situationNowDigest } from "./situation-now";
 import { routeDigestOn, routeDigestOf } from "./apply-route-next";
 import { parseActionLedgerDigest } from "./action-ledger-digest";
+import { checkTagDigestStr } from "./check-tag";
 
 /** 2026-11-11 作業員1（A1 ③）: 自己申告の鍵の印を digest に残すか（記録だけ・既定 off） */
 export function materialSideShadowOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -110,6 +111,8 @@ export function brainDecisionDigestExtra(meta: Record<string, unknown>, env: Rec
   if (overduePromisesDigestOn(env)) { const odp = overduePromisesDigest(meta.overdue_promises); if (odp) (out as Record<string, unknown>).odp = odp; }
   // 2026-11-25 作業員L（#664 ④・OVERDUE_NOW_CLOCK=shadow）: 渡した数と本当の今の数（odn＝"渡した|今|差の時間"・記録だけ）
   { const odn = overdueNowDigest(meta.overdue_now); if (odn) (out as Record<string, unknown>).odn = odn; }
+  // 2026-12-10 作業員F（竹内さん「それでおねがい」）: 確認の札（ck＝"状態|要件|約束からの時間|閉じた証拠"・記録だけ・check-tag.ts）
+  { const ck = checkTagDigestStr(meta.check_tag); if (ck) (out as Record<string, unknown>).ck = ck; }
   return out;
 }
 
