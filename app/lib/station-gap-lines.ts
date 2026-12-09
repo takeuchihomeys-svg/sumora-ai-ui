@@ -14,6 +14,8 @@ type Env = Record<string, string | undefined>;
 const ENV: Env = typeof process !== "undefined" ? process.env : {};
 export const viewingScheduledStateLineOn = (env: Env = ENV) => stagedOn("VIEWING_SCHEDULED_STATE_LINE", env, STAGE_OFF);
 export const moveInLaterStateLineOn = (env: Env = ENV) => stagedOn("MOVE_IN_LATER_STATE_LINE", env, STAGE_OFF);
+/** 2026-12-09 作業員D（#739 の残り・統括役「昼に手を止めない」）: 分かれ道 新着待ち の状態の1行（段の表で読む・既定 off） */
+export const newArrivalWaitStateLineOn = (env: Env = ENV) => stagedOn("NEW_ARRIVAL_WAIT_STATE_LINE", env, STAGE_OFF);
 
 /** 札（aix-state-card の viewing）の形のうち使う物だけ */
 export type ViewingFacts = { decided: boolean; daysTo: number | null; meetingSent: boolean; greetingToday: boolean };
@@ -53,6 +55,34 @@ export function moveInLaterStateLine(i: { start: { y: number; m: number; d: numb
   return `【入居時期の状態（事実・材料）】入居の希望${lab ? `（${lab}）` : ""}まで約${days}日＝約${MOVE_IN_SEARCH_NOW_DAYS}日の線の内（竹内さんの決め 11/28・12/07: この線の内は時期の約束にせず今から探す）。`;
 }
 
+// ③ 新着待ち（分:new_arrival_wait）: 試験 q521（新着待ちの中で「家賃は前回お伝えしてた7が限界です」→竹内さんは家賃7万円以内に絞ってピックアップの約束）✕。
+//   地図の次の一手は「新着が出たら物件オススメで1件」だけで、約束の後にお客様が条件を言い直した事がブレインに届いていない。
+//   要る状態＝新着待ちの約束から何日・約束の後に条件の言い直しがあったか（種類と言い方）。事実だけ（何をするかは書かない・決めるのはブレイン）。
+//   条件の読みは condition-reading.readConditionStatements（共通の読み）＋「万」の無い家賃の上限（「家賃は…7が限界」）だけ足す。
+const RENT_LIMIT_NO_MAN_RE = /(?:家賃|予算|賃料)[^。\n]{0,15}?([0-9]+(?:\.[0-9]+)?)\s*(?:万円?)?\s*(?:が|は)?\s*(?:限界|上限|まで|以内|以下|が?MAX|がマックス)/i;
+type TextMsg = { sender: string; text?: string | null; createdAt?: string | null };
+/** 1通の条件の言い直し（種類: 言い方）。無ければ [] */
+export function conditionRestatementsOf(text: string | null | undefined, read: (t: string) => ReadonlyArray<{ kind: string; value: string | null; evidence: string }>): string[] {
+  const t = String(text ?? "").trim();
+  if (!t) return [];
+  const out = read(t).map((c) => `${c.kind}: ${(c.value ?? c.evidence).slice(0, 20)}`);
+  if (!out.some((x) => x.startsWith("家賃"))) { const m = t.match(RENT_LIMIT_NO_MAN_RE); if (m) out.push(`家賃: ${m[0].replace(/\s+/g, "").slice(0, 20)}`); }
+  return out;
+}
+/** ③ 新着待ちの駅の状態。約束の時刻が読めない時は "" */
+export function newArrivalWaitStateLine(i: { watchSince: string | null | undefined; messages: ReadonlyArray<TextMsg>; turnText: string | null | undefined; nowMs: number; read: (t: string) => ReadonlyArray<{ kind: string; value: string | null; evidence: string }> }): string {
+  const since = Date.parse(String(i.watchSince ?? ""));
+  if (!Number.isFinite(since) || since > i.nowMs) return "";
+  const days = Math.floor((i.nowMs - since) / 86_400_000);
+  const seen = new Set<string>();
+  const texts = [...i.messages.filter((m) => m.sender === "customer" && Date.parse(String(m.createdAt ?? "")) > since).map((m) => m.text), i.turnText];
+  for (const t of texts) for (const r of conditionRestatementsOf(t, i.read)) seen.add(r);
+  const said = [...seen].slice(0, 4);
+  const head = `新着が出次第お送りする約束から${days === 0 ? "今日" : `${days}日`}`;
+  const tail = said.length ? `約束の後にお客様が条件を言い直した（${said.join("・")}）` : "約束の後の条件の言い直しは無い";
+  return `【新着待ちの駅の状態（事実・材料）】${head}・${tail}。`;
+}
+
 /**
  * brain-core から呼ぶ入口（型の推論を brain-core の中で増やさないため、組み立てをここに寄せた・2026-12-09）。
  *   返すのは足す行（key と text）の並び。どちらのスイッチも off なら空。
@@ -63,8 +93,10 @@ export async function stationGapLinesFor(i: {
   aixRows: ReadonlyArray<{ aix_type?: string | null; sent_at?: string | null; created_at?: string | null }>;
   viewingHistory: unknown; lineTasks: unknown;
   turnText: string | null; conditionMoveIn: string | null; nowMs: number;
-}): Promise<Array<{ key: "viewing_scheduled_state" | "move_in_later_state"; text: string }>> {
-  const out: Array<{ key: "viewing_scheduled_state" | "move_in_later_state"; text: string }> = [];
+  /** 新着待ちの約束の時刻（customer-state の searching.reason が watch_promised の時の since）。無ければ null */
+  watchSince?: string | null;
+}): Promise<Array<{ key: "viewing_scheduled_state" | "move_in_later_state" | "new_arrival_wait_state"; text: string }>> {
+  const out: Array<{ key: "viewing_scheduled_state" | "move_in_later_state" | "new_arrival_wait_state"; text: string }> = [];
   if (viewingScheduledStateLineOn() && i.node === "viewing_scheduled" && !i.branch) {
     const { buildAixStateCard } = await import("./aix-state-card");
     const card = buildAixStateCard({ messages: i.messages as never, aixRows: i.aixRows as never, viewingHistory: i.viewingHistory as never, lineTasks: i.lineTasks as never }, i.nowMs);
@@ -80,6 +112,11 @@ export async function stationGapLinesFor(i: {
     const mv = mvT.kind === "future" ? mvT : resolveConditionMoveIn(i.conditionMoveIn, { nowIso });
     const ln = mv.kind === "future" ? moveInLaterStateLine({ start: mv.start.ymd, label: mv.start.label, onBranch: i.branch === "move_in_later", nowMs: i.nowMs }) : "";
     if (ln) out.push({ key: "move_in_later_state", text: ln });
+  }
+  if (newArrivalWaitStateLineOn() && !i.postApply && (i.branch === "new_arrival_wait" || !!i.watchSince)) {
+    const { readConditionStatements } = await import("./condition-reading");
+    const ln = newArrivalWaitStateLine({ watchSince: i.watchSince ?? null, messages: i.messages as ReadonlyArray<TextMsg>, turnText: i.turnText, nowMs: i.nowMs, read: readConditionStatements });
+    if (ln) out.push({ key: "new_arrival_wait_state", text: ln });
   }
   return out;
 }
