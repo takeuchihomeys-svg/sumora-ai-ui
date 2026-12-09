@@ -24,6 +24,17 @@ it("「2階以上はエレベーター必須」（条件の節）→ 書かな�
 it("「できれば2階以上」→ 書かない（検索の下限で1階を落とさない）", () => expect(floorMinFromConditions({ preferences: "できれば2階以上" })).toBe(null));
 it("「なるべく2階以上」→ 書かない", () => expect(floorMinFromConditions({ preferences: "なるべく2階以上" })).toBe(null));
 it("「4階以下NG」は下限にしない（上限の読み）", () => expect(floorMinFromConditions({ preferences: "4階以下NG" })).toBe(null));
+// 2026-12-09 作業員D（backfill の目読みの誤り4行・見逃し2行の実物）
+it("05c314a6 こだわり「ペット可（7階以下のみ）」NG「8階以上」→ 上限なので書かない", () => expect(floorMinFromConditions({ preferences: "ペット可（7階以下のみ）", ng_points: "8階以上" })).toBe(null));
+it("4fe31f84 NG「4階以上NG」→ 上限なので書かない", () => expect(floorMinFromConditions({ ng_points: "4階以上NG" })).toBe(null));
+it("28ddb74e こだわり「1階以上」NG「1階未満(2階以上を希望ではなく1階以上)」→ 書かない", () => expect(floorMinFromConditions({ preferences: "1階以上", ng_points: "1階未満(2階以上を希望ではなく1階以上)" })).toBe(null));
+it("2bdae2b2 こだわり「1階またはエレベーター付き」NG「エレベーターなしの2階以上(階段での上り下りが難しい)」→ 書かない", () => expect(floorMinFromConditions({ preferences: "1階またはエレベーター付き", ng_points: "エレベーターなしの2階以上(階段での上り下りが難しい)" })).toBe(null));
+it("8ab67bba NG「3階未満NG」→ 3", () => expect(floorMinFromConditions({ ng_points: "3階未満NG" })).toBe(3));
+it("382d4296 NG「1階・2階NG[必須]」→ 3", () => expect(floorMinFromConditions({ ng_points: "1階・2階NG[必須]・環状線沿線[必須]" })).toBe(3));
+it("守り: NG「1階NG(2階以上希望)」は 2 のまま", () => expect(floorMinFromConditions({ ng_points: "1階NG(2階以上希望)" })).toBe(2));
+it("守り: こだわり「5階以上」NG「5階未満[必須]」「4階以下NG[必須]」は 5 のまま", () => expect(floorMinFromConditions({ preferences: "5階以上", ng_points: "5階未満[必須]・4階以下NG[必須]" })).toBe(5));
+it("守り: 「13階以上」は 13 のまま（1階以上と取り違えない）", () => expect(floorMinFromConditions({ preferences: "猫OKな13階以上の部屋希望" })).toBe(13));
+it("守り: NG「2階NG」だけ（1階が無い）は下限にしない", () => expect(floorMinFromConditions({ ng_points: "2階NG" })).toBe(null));
 it("階の言葉が無い → null", () => expect(floorMinFromConditions({ preferences: "バストイレ別", ng_points: "和室" })).toBe(null));
 
 it("今の列と同じ → 書かない", () => expect(planFloorMin({ preferences: "2階以上", floor_min: 2 })).toBe({ write: null, stale: false, computed: 2, current: 2 }));
