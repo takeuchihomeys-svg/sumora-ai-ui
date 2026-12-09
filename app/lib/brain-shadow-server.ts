@@ -24,7 +24,7 @@ import { stagedOn, STAGE_OFF, loadSwitchStageCtx, runWithSwitchStage, BrainShado
 import { isTestOnlyConversation, YUMA_CONVERSATION_ID } from "@/app/lib/test-conversations";
 import { isPostApplyStatus, altProviderInstalledAnywhere, shadowDeepseekTarget, BRAIN_SHADOW_ACTION_SUFFIX } from "@/app/lib/llm-alt-provider";
 import { claudeUsageUsd, altUsageUsd } from "@/app/lib/llm-price";
-import { actionCodeOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, SHADOW_NO_MARK_NAME, type ShadowTarget, type ShadowMetaLite, type ShadowProvider } from "@/app/lib/brain-shadow";
+import { actionCodeOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, SHADOW_NO_MARK_NAME, shadowOutMarksOf, type ShadowTarget, type ShadowMetaLite, type ShadowProvider } from "@/app/lib/brain-shadow";
 import { shadowConversationStopWhy, shadowPartyNames } from "@/app/lib/brain-shadow-pii";
 import { isKnownStation } from "@/app/lib/osaka-geo";
 
@@ -175,6 +175,8 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
     row.on_reply_mode = String(onMeta?.reply_mode ?? "") || null;
     row.on_check_pattern = String((onMeta as { check_pattern?: unknown })?.check_pattern ?? "") || null;
     row.differs = actionCodeOf(offMeta) !== actionCodeOf(onMeta);
+    // 2026-12-09 作業員D: ②の出口の印と condition_change_type の off／on を on_marks の後ろに足す（DDL なし・読む所は朝の数えだけ）
+    row.on_marks = shadowOutMarksOf(marks, onMeta as never, offMeta as never);
   } catch (e) {
     row.error = (e instanceof Error ? e.message : String(e)).slice(0, 200);
   } finally {

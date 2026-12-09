@@ -148,3 +148,16 @@ export const shadowMarkedFor = (t: Pick<ShadowTarget, "target_mark">, marks: Rea
 export function pickShadowTargetByMarks(candidates: ReadonlyArray<ShadowTarget>, marks: ReadonlyArray<string>): ShadowTarget | null {
   return candidates.find((t) => shadowMarkedFor(t, marks)) ?? null;
 }
+
+// ─── 2026-12-09 作業員D（統括役の決め・DDL なし）: ②の出口の印を on_marks に足す ──────────────────────────────
+//   on_marks（jsonb・読む所は無い）は下見の印の並び。②まで回した番だけ、後ろに「out:<印>」（on の判断の material_marks）と
+//   「cct_off:<値>」「cct_on:<値>」（condition_change_type・無ければ null）を足す。BRAIN_COND_OBJECT_SOURCE のように
+//   一手の符号が変わりにくい直しで、消した（off に値・on が null）／消さなかったを朝の数えで読めるようにする（作業員F の頼み）。
+export const SHADOW_OUT_PREFIX = "out:";
+type MetaWithMarks = { material_marks?: unknown; condition_change_type?: unknown } | null | undefined;
+export function shadowOutMarksOf(preMarks: ReadonlyArray<string>, onMeta: MetaWithMarks, offMeta: MetaWithMarks): string[] {
+  const mm = (onMeta?.material_marks && typeof onMeta.material_marks === "object" ? onMeta.material_marks : {}) as Record<string, unknown>;
+  const out = Object.keys(mm).filter((k) => Number(mm[k] ?? 0) > 0).sort().map((k) => `${SHADOW_OUT_PREFIX}${k}`);
+  const cct = (m: MetaWithMarks) => { const v = String(m?.condition_change_type ?? "").trim(); return v || "null"; };
+  return [...preMarks, ...out, `cct_off:${cct(offMeta)}`, `cct_on:${cct(onMeta)}`];
+}
