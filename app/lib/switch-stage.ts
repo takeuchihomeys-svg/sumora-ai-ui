@@ -224,6 +224,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "VIEWING_LAPSED_BRANCH", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み・#621）: 内覧後で実施が未確認の番に地図の分かれ道「内覧が流れた」を開く（apply-route-next.lapsedViewingBranchOn・今までは env だけ）。ブレインの入力が変わる＝試験の後に段で上げる
   { name: "VIEWING_SCHEDULED_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739・統括役の頼み）: 内覧予定の駅に、内覧まで何日・待ち合わせの案内・今日の挨拶・案内の後のお客様の通の事実の1行（station-gap-lines・ブレインの入力が変わる＝試験の後に段で上げる）
   { name: "MOVE_IN_LATER_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739）: 入居の希望まで約110日の線の内の時、日数と線の内の事実の1行（線の外は FAR_MOVE_IN_FACT が既にある・station-gap-lines）
+  { name: "EXAM_UNUSABLE_LOOP", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さん 12/09「試験もやり方悪ければ改善されていく土台つける」）: 判断に使えなかった試験の訳を節約の台帳 exam_savings（unusable:<訳>）へ・2晩続いた訳は仕事の台帳へ・朝の1行（audit-exam-unusable・記録だけ）
   { name: "TIME_MAP_RECORD", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（#808・統括役の頼み）: 時間の地図（入居・内覧・約束・営業日の予定の並び）を見張りの番 materials.brain.time_map に残すだけ（記録だけ・ブレインの材料に入らない・1行 TIME_MAP_LINE は次の段）
   { name: "APPLY_READINESS_LEVEL_MARK", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（台帳 #678）: ブレインの塊の記録 brain:blocks に申込の近さの段（applyLevel）を残し、連携の地図 read.apply_readiness を hot の番だけで割る（塊は hot の番だけ作る＝全部の番で割ると空が多く見えた・記録だけ）
   { name: "AIX_MISSING_BRAIN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さん「AIX も必要な物が見つかれば記録して、俺に確認する仕組み」）: 人だけが知る情報の話題の番だけ、返信を選んで合う AIX が無い時に aix_missing を書く頼み（user の最後の別ブロック）→ digest.am（aix-missing-brain・記録だけ）。on の前に brain-exam

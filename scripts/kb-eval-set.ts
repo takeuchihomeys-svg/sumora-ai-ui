@@ -611,4 +611,7 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   {q: "物件オススメの帖数の出口で台帳が無い時は外すか",gold: ["b27467fd"],from: "decision-1203"},
   {q: "希望エリアに天王寺とだけ書いた人は所在地と駅のどちらで検索するか",gold: ["d0a0ef0a"],from: "decision-1209"},
   {q: "区と駅が同じ名前の語で会話に駅の手がかりがある時はどう読むか",gold: ["d0a0ef0a"],from: "decision-1209"},
+  {q: "判断に使えなかった試験の訳はどこで毎晩数えるか",gold: ["bb4c56f9"],from: "decision-1209"},
+  {q: "試験の比べが off 同士になった回や基準の回が無い回を翌晩に積み直すには",gold: ["bb4c56f9"],from: "decision-1209"},
+  {q: "試験のやり方の無駄が2晩続いた時は台帳に載るか",gold: ["bb4c56f9"],from: "decision-1209"},
 ];
