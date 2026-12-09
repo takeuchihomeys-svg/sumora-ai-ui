@@ -5,6 +5,7 @@ import { followupRevive1021Enabled, hasNewArrivalFact, composeFollowupText, sani
 // 2026-10-22 竹内さんの決定（4f027a6b・721d5cf3）: AIX のブレイン（実行の指揮官＋実行役＋確かめ）。AIX_BRAIN のボタンごとの切替（既定＝内覧日調整だけ）
 import { aixBrainEnabledFor } from "@/app/lib/aix-brain";
 import { staffInputsFromBody, pickerValueOf } from "@/app/lib/aix-brain-inputs";
+import { aixReadCardFirstNote } from "@/app/lib/aix-brain-read-card";
 import { buildOccupantMgmtInfo, ensureOccupantCondition, isOccupantPolicy, occupantFormat, OCCUPANT_RULES } from "@/app/lib/aix-occupant-picker";
 import { buildHoldMgmtInfo, buildFloorMgmtInfo, holdFormat, floorFormat, HOLD_RULES, FLOOR_RULES, isHoldResult, ensureHoldResult, ensureFloorColor } from "@/app/lib/aix-hold-floor-picker";
 import { composeSentEquipmentText, parseSentEquipmentItems, sentEquipmentInputError } from "@/app/lib/aix-sent-equipment";
@@ -2039,6 +2040,9 @@ async function handleAction(request: NextRequest): Promise<Response> {
         : "",
     ].filter(Boolean).join("\n");
     if (aixContractNote) console.log(JSON.stringify({ tag: "aix:brain-contract", action, conversationId, len: aixContractNote.length }));
+    // 2026-12-10 作業員D（#827）: 物件確認した の1通目にもブレインの読みの札（AIX_READ_CARD_FIRST・既定 off・aix-brain-read-card.aixReadCardFirstNote）。確認の結果・金額は入力のまま
+    const aixReadCardFirst = aixReadCardFirstNote(aixBrainMeta, String(action ?? ""));
+    if (aixReadCardFirst) console.log(JSON.stringify({ tag: "aix:brain-read-card-first", action, conversationId, len: aixReadCardFirst.length }));
     // ブレインノートをプロンプトに注入（戦略系→制約系の順）
     const brainGuidanceNote = (() => {
       if (!aixBrainMeta) return "";
@@ -2130,6 +2134,7 @@ async function handleAction(request: NextRequest): Promise<Response> {
         lines.push(`【⚠️ 顧客の質問（全て回答すること）】${aixBrainMeta.customer_questions.join("・")}`);
       }
       if (aixContractNote) lines.push(aixContractNote);
+      if (aixReadCardFirst) lines.push(aixReadCardFirst); // 2026-12-10 #827 AIX_READ_CARD_FIRST（既定 off）
       return lines.length > 0 ? "\n\n" + lines.join("\n") : "";
     })() + aixViewingReportNote + aixApplyPeriodNote;
 

@@ -115,3 +115,17 @@ export function cardLiveAimsUsed(meta: MetaIn, opts: CardOpts, card: string): bo
   const ta = meta?.turn_aims_after ?? meta?.aix_read_src?.aims ?? null;
   return !(ta?.turnAim || ta?.midAim) && !!(opts.liveCustomerText ?? "").trim() && /この番の目的|次の2〜3番の狙い/.test(card);
 }
+
+// 2026-12-10 作業員D（台帳 #827・統括役の頼み）: 札は今 2通目（aix-template-generate）にしか届いていない。AIX【物件確認した】の1通目（aix/action）には届かず、
+//   30日の物差し（aix_generate_log の AI の文と実際に送った文を文の単位で比べた）で、物件確認した 85通のうち 82通をスタッフが直し、
+//   足した文には結果・金額（人だけが知る事＝入力のまま）のほかに「申込の誘い」10・「内覧」7・「次の一手（探す・約束）」8 があった＝札の向き（目的・次の狙い・やわらかい次の一手）の側。
+//   AIX_READ_CARD_FIRST（既定 off・段階で読む）: 物件確認した の1通目にも同じ札を渡す（札の中身・言い回しの決まりは2通目と同じ。確認の結果・金額・日程は入力と資料のまま）。
+//   電話の内容（STAFF_CHECK_NOTE_MATERIAL）は補足の欄（staff_note＝入力）に入り、確認の札（BRAIN_CHECK_RESULT_TURN）はブレインの材料の1行で札の欄（turn_aims_after・aix_read_src）とは別＝重ならない
+export const aixReadCardFirstOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_READ_CARD_FIRST", env, STAGE_OFF);
+/** 1通目に札を渡す AIX（今は物件確認しただけ・広げる時はここに足す） */
+export const AIX_READ_CARD_FIRST_ACTIONS: ReadonlySet<string> = new Set(["property_check_result"]);
+/** aix/action の口: off・対象外の AIX・材料が無い時は "" */
+export function aixReadCardFirstNote(meta: unknown, action: string, env: Env = typeof process !== "undefined" ? process.env : {}): string {
+  if (!AIX_READ_CARD_FIRST_ACTIONS.has(action) || !aixReadCardFirstOn(env)) return "";
+  return aixBrainReadCard((meta ?? null) as MetaIn).trim();
+}
