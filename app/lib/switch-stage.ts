@@ -65,6 +65,12 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "COMPOSE_DEST_FROM_BRAIN", defaultStage: { kind: "off" } }, // #199（#870）書き手の行き先をブレインの次の一手から
   { name: "COMPOSE_LEAD_JUDGE_FIRST", defaultStage: { kind: "off" } }, // #198（#870）書き手の導きは判断を先に
   { name: "SENT_HOOK_IMAGE_NAME_RENT", defaultStage: { kind: "off" } }, // #793 pickup_id の無い画像の引用を物件名・号室・家賃の代わりの文で（記録だけ）
+  { name: "BRAIN_RELATIVE_DATES", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #211 日付の距離（送った日と今日・期限まで）をブレインの材料と読み方の前置きへ（静的な前置きも段で変わる＝キャッシュの前置きが2通りになる）
+  { name: "TIME_FACTS", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #276 時間の事実（今・曜日・祝日・営業・経過・期限）をブレインの材料へ（PROMISE_DEADLINE_WORDS と同じ作業ツリー）
+  { name: "PICKUP_WHY_PENDING_MATCH", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #791 選んだのに送った印が付かない pending の行を送った AIX の物件名で読み手へ（印 pickup_why_pending）
+  { name: "PROMISE_READ_UNIFIED", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #152 約束の読みを promise-read に1つに（書き手の側6か所・印 promise_read_unified・notExam）
+  { name: "VIEWING_SAME_DAY_ADD_ON", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #224 確定した内覧の当日の追加の内見（notExam・YUMA で1回）
+  { name: "STAR_SENT_LIKE", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #379 送ってきた・刺さった物件の像で🌟の順に加点（notExam・物件出しの道は入れ物の外＝効くのは表の all か env だけ）
   { name: "MOVE_IN_GENERAL_QUESTION_LINE", defaultStage: { kind: "off" } }, // #876 物件を指していない入居時期の問いという事実の1行（竹内さんの決め 11/29）・決め KB a9f6477a
   { name: "CONTRACT_TERMS_SCREENING_GUARANTOR", defaultStage: { kind: "off" } }, // #882 ② 物件を指して審査の通りやすさを聞く問いで、資料の保証会社の行を読む
   { name: "CONTRACT_TERMS_ALL_SENT", defaultStage: { kind: "off" } }, // #882 ⑤ 送った物件の全体を指す問いで送った物件を全部見る（竹内さんの決定 311b379e ⑦）
