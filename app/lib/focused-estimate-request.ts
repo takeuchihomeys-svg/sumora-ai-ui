@@ -94,3 +94,63 @@ export function resolveFocusedEstimateRequest(turnText: string | null | undefine
   if (VIEWING_ASK_RE.test(body)) return out(false, "also_viewing");
   return out(true, "focused_estimate_request");
 }
+
+/**
+ * 2026-12-09 作業員L2（統括役の頼み・9faff2ec 10/05 の番）: 竹内さんが新しいお部屋のカードを1件だけ送り、手打ちで誘った2分後に
+ *   お客様が「初期費用いくらですか？」→ 竹内さんは 20分後に AIX【見積書送る】。決まり（resolveFocusedEstimateRequest）は
+ *   customer-state の主のお部屋が無い（送った部屋 31件・進んだ部屋なし＝主なし）ので no_focus で効かなかった。
+ *   主のお部屋が無い時だけ、次の3つがそろえば「一番新しく送った1部屋」を見積もりの相手にする:
+ *     ① 一番新しい送付の束（前の送付から 3分以内を1つに束ねる・customer-state.bundleFocusEvents と同じ幅）が1部屋だけ
+ *     ② その送付から今の連投（最後のこちらの発言より後）までの間に、お客様の発言が無い（＝送った1部屋への直後の問い）
+ *     ③ 今の連投の始まりが送付から 24時間以内
+ *   主のお部屋がある時は今のまま（この関数は主を変えない）。既定 off（FOCUSED_ESTIMATE_LAST_SEND）
+ */
+export type FocusPropLite = { key: string; name: string; sentByUs: boolean; status: string; events: ReadonlyArray<{ kind: string; at: string }> };
+export type FocusMsgLite = { sender: string; created_at: string | null };
+export const LAST_SEND_BUNDLE_GAP_MS = 3 * 60_000;
+export const LAST_SEND_MAX_AGE_MS = 24 * 3_600_000;
+
+export const focusedEstimateLastSendOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) =>
+  stagedOn("FOCUSED_ESTIMATE_LAST_SEND", env, STAGE_OFF);
+
+/** 主のお部屋が無い時の「一番新しく送った1部屋」（決まらなければ null） */
+export function lastSingleSentRoom<P extends FocusPropLite>(properties: ReadonlyArray<P>, messages: ReadonlyArray<FocusMsgLite>): P | null {
+  const sends: Array<{ t: number; p: P }> = [];
+  for (const p of properties) {
+    if (!p.sentByUs || p.status === "ended") continue;
+    for (const e of p.events) { if (e.kind !== "sent") continue; const t = Date.parse(e.at); if (Number.isFinite(t)) sends.push({ t, p }); }
+  }
+  // 終わったお部屋も束の数には入れる（同じ束で送った別の部屋が終わっていても1部屋とは言えない）
+  const allSendTimes: Array<{ t: number; key: string }> = [];
+  for (const p of properties) for (const e of p.events) { if (e.kind !== "sent") continue; const t = Date.parse(e.at); if (Number.isFinite(t)) allSendTimes.push({ t, key: p.key }); }
+  if (!sends.length || !allSendTimes.length) return null;
+  allSendTimes.sort((a, b) => b.t - a.t);
+  const lastAt = allSendTimes[0].t;
+  const keys = new Set<string>([allSendTimes[0].key]);
+  let edge = lastAt;
+  for (const s of allSendTimes.slice(1)) { if (edge - s.t > LAST_SEND_BUNDLE_GAP_MS) break; keys.add(s.key); edge = s.t; }
+  if (keys.size !== 1) return null;
+  const room = sends.find((s) => s.p.key === allSendTimes[0].key)?.p ?? null;
+  if (!room) return null;
+  const msgs = messages.map((m) => ({ sender: m.sender, t: Date.parse(m.created_at ?? "") })).filter((m) => Number.isFinite(m.t)).sort((a, b) => a.t - b.t);
+  let lastStaff = -Infinity;
+  for (const m of msgs) if (m.sender !== "customer" && m.t > lastStaff) lastStaff = m.t;
+  const turn = msgs.filter((m) => m.sender === "customer" && m.t > lastStaff);
+  if (!turn.length) return null;
+  const turnStart = turn[0].t;
+  if (turnStart < lastAt || turnStart - lastAt > LAST_SEND_MAX_AGE_MS) return null;
+  // ② 送付から今の連投までの間（送付の後・最後のこちらの発言まで）にお客様の発言があれば、送った1部屋への直後の問いとは言えない
+  if (msgs.some((m) => m.sender === "customer" && m.t > lastAt && m.t <= lastStaff)) return null;
+  return room;
+}
+
+/** 見積もりの依頼の相手のお部屋: 主のお部屋（focusKey）→ 無ければ（スイッチ on の時だけ）一番新しく送った1部屋 */
+export function focusRoomForEstimateAsk<P extends FocusPropLite>(
+  state: { focusKey: string | null; properties: ReadonlyArray<P> } | null | undefined,
+  messages: ReadonlyArray<FocusMsgLite>,
+  opts: { lastSend?: boolean } = {},
+): P | null {
+  if (!state) return null;
+  if (state.focusKey) return state.properties.find((p) => p.key === state.focusKey) ?? null;
+  return (opts.lastSend ?? focusedEstimateLastSendOn()) ? lastSingleSentRoom(state.properties, messages) : null;
+}

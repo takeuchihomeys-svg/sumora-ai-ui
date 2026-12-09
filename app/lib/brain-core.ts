@@ -308,7 +308,7 @@ import { resolveFirstContactPickup, firstContactSuggestedAction, customerOffersT
 // 2026-09-27 竹内: テスト用の会話（YUMA）は学習に入れない（一覧は test-conversations.ts の1か所）
 import { isTestConversation } from "@/app/lib/test-conversations";
 // 2026-09-27 竹内: 主のお部屋（こちらが送ったお部屋）への見積もりの依頼は 見積書送る
-import { resolveFocusedEstimateRequest } from "@/app/lib/focused-estimate-request";
+import { resolveFocusedEstimateRequest, focusRoomForEstimateAsk } from "@/app/lib/focused-estimate-request";
 import { isSimulatedCustomerTurn } from "@/app/lib/customer-sim-guard";
 // 2026-09-27 竹内「重い順から治す」①: 語のルール（信号5.5・8）はブレインの「AIX なし」を上書きしない・意味の無い語は外す（穴:G5）
 import { isExplicitNoAix, isMeaninglessRuleKeyword, humanKeywordRuleHit, summedKeywordRuleHit, adoptSignalAixOverBrainNull } from "@/app/lib/brain-keyword-rules";
@@ -6238,7 +6238,8 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     if (!promiseAix && !rentIncludedReply && (finalAix === null || finalAix === "acknowledge_check" || finalAix === "property_check_result")
       && sceneEvidence?.reasonCode !== "room_photo_request" && sceneEvidence?.reasonCode !== "guarantor_question"
       && sceneEvidence?.scene !== "S8_cost_doubt" && sceneEvidence?.scene !== "S9_cost_breakdown" && sceneEvidence?.scene !== "S2_move_in") {
-      const focusRoom = customerState?.focusKey ? customerState.properties.find((p) => p.key === customerState.focusKey) ?? null : null;
+      // 2026-12-09 作業員L2（9faff2ec）: 主が無い時は一番新しく送った1部屋（間にお客様の発言なし・既定 off FOCUSED_ESTIMATE_LAST_SEND）
+      const focusRoom = focusRoomForEstimateAsk(customerState, typedMessages);
       const fe = resolveFocusedEstimateRequest(unrepliedTurn.text,
         focusRoom ? { name: focusRoom.name, sentByUs: focusRoom.sentByUs, ended: focusRoom.status === "ended" } : null);
       // 2026-10-20 試験の道の外れ④（q182・BRAIN_ROUTE_FIX_1020 focused_estimate）: 主のお部屋への見積の依頼（本番 52件で次の AIX 見積書送る 47）は信号の家族ごと下げない
