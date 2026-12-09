@@ -588,6 +588,8 @@ export type CustomerConditionsLike = {
   preferences?: string | null; ng_points?: string | null; other_requests?: string | null; additional_conditions?: string | null; pet?: unknown;
   /** 2026-09-25 条件の構造の欄（「RC造　SRC造」「鉄骨造　RC造　SRC造」）。並んだ構造の一番軽い段以上を希望として読む */
   structure_types?: string | null;
+  /** 2026-12-09 作業員D: 列 floor_min（「〇階以上」の下限・floor-min-store.ts が書く）。CONDITION_FLOOR_MIN_READ=on の時だけ、文から階の希望が取れない時に足す */
+  floor_min?: number | null;
 };
 
 /**
@@ -804,6 +806,13 @@ function parseFloorWants(c: string, field: WantField): EquipmentWant[] {
   return [];
 }
 
+/** 2026-12-09 作業員D: CONDITION_FLOOR_MIN_READ（既定 off）。画面（property-brain）からも読まれるので switch-stage を import せず、
+ *  サーバーで置かれる globalThis.__switchStagedOn の口を使う（aix-boundary と同じ形）。口が無い所は env の =on だけ */
+function floorMinReadOnHere(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("CONDITION_FLOOR_MIN_READ", env, { kind: "off" }) : (env.CONDITION_FLOOR_MIN_READ ?? "").trim().toLowerCase() === "on";
+}
+
 /**
  * お客様の条件欄（preferences・ng_points・other_requests・additional_conditions・pet）から設備の希望を取る（決定論）。
  * 「バス・トイレ別」は「・」で割らない。ng_points の節は「無いほうがよい」向き（ただし 1階・3点ユニット・木造 は反転して must）。
@@ -912,6 +921,11 @@ export function parseEquipmentWants(customer: CustomerConditionsLike | null | un
   //   バス・トイレ別の希望は「必須」と書いていなくても必須の扱い（× なら EQUIP_MUST_NG_CAP で上限20点・保留＝一番下に回る）。
   //   「できれば」と書いた時だけ今まで通りの普通の希望。記載なし（－）は減点しない（書いていない＝一緒とは限らない）
   for (const w of res.wants) if (w.key === "bath_toilet" && w.mode === "must" && !w.soft) w.strong = true;
+  // 2026-12-09 作業員D（統括役の頼み・CONDITION_FLOOR_MIN_READ 既定 off）: 列の階の下限は、文に階の希望が無い時だけ足す（文の読みが先）
+  const fm = typeof customer.floor_min === "number" ? customer.floor_min : null;
+  if (fm != null && fm >= 2 && !res.wants.some((w) => w.key === "floor2" || w.key === "floor") && floorMinReadOnHere()) {
+    res.wants.push({ key: fm === 2 ? "floor2" : "floor", mode: "must", strong: false, soft: false, minFloor: fm, text: `${fm}階以上（条件の列）`, field: "preferences" });
+  }
   return res;
 }
 
