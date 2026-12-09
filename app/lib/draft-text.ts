@@ -55,6 +55,18 @@ export function stripOrphanClosingQuote(text: string): string {
  * 下書きから内部メタタグ（スタッフ向けの社内指示）を外す。
  * 顧客向けの返信文に絶対に混ぜてはいけない物だけを落とす。
  */
+/**
+ * 2026-12-10 作業員D（統括役）: 生成のストリームの内部の印（<<<FINAL_CHECK:…>>>・<<<SUGGESTED_AIX:…>>>・<<<STOP_REASON:…>>> 等）を
+ * 保存の前に全部外す（下書きを保存する3つの口＝cron の generate-pending-drafts・generate-draft-bg・generate-draft-bg-async が使う）。
+ * 実物: 見張りの控え 18159（d88bc551・11/26）の下書きが「<<<FINAL_CHECK:{…}>>>」だけだった（本文が空の生成で、保存の口が
+ * SUGGESTED_AIX と STOP_REASON しか外していなかった）。画面・自動返信は draftToSendableText で外すので送られてはいないが、
+ * 印だけの下書きが ai_draft に座ると作り直しの口（ai_draft IS NULL の時だけ保存）が止まる。外して空なら「空の生成」として扱う。
+ * 誤削除0: 実送信 365日 12,031通に「<<<」は 0通（stripInternalTags の 9/20 の監査）＋見張りの控え全 3,249番で「<<<」を含む下書き 9番は全部この印（12/10 の監査）。
+ */
+export function stripStreamTrailers(text: string | null | undefined): string {
+  return String(text ?? "").replace(/\n?<<<[A-Z_]{3,}:[\s\S]*?(?:>>>|$)/g, "").trim();
+}
+
 export function stripInternalTags(text: string): string {
   let t = text
     // 2026-09-20 竹内「他にも文生成の問題起きないか徹底的にテスト」:

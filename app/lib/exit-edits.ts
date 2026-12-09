@@ -83,3 +83,35 @@ export function createExitRecorder(enabled = exitEditsEnabled()): ExitRecorder {
     },
   };
 }
+
+// ─── 2026-12-10 作業員D（統括役・竹内さん「ブレインもちゃんと文に連携できるようにしていく」の点検の続き）──────────
+// 30日の点検で、最終の点検・出口の書き換えが「確認の約束」などブレインの決めた文を消す番が 21番見つかったが、
+// 見張りの控え（line_watch_turns.final_check）には直す前の文が残らず、数えられなかった（revision_count は 0 のまま・fc_revised の印だけ）。
+// 出口の記録（exitEdits）は ai_draft_check.tpo_debug にしか無く、会話の最新の1番分しか残らない。
+// → 最終の点検の直し（final_check_revision・final_check_regen）と、その後の掛け直し（gen 0）で消えた文と、理由のコードを
+//   confidence.fc_removed に小さく載せる（DB の仕掛けが confidence を丸ごと控えに写すので、列も仕掛けも足さない＝DDL なし）。
+//   記録だけ（本文は変えない）。止める: 出口の記録そのもの EXIT_EDITS_LOG=off（記録が空になり fc_removed も載らない）
+export type FcRemoved = { v: 1; n: number; e: Array<{ x: string; g: number; r: string[]; w?: string[] }> };
+const FC_MAX_EDITS = 6;
+const FC_MAX_SENT = 3;
+const FC_CUT = 50;
+/** 最終の点検の直しと、その後の出口で消えた文だけを小さくまとめる（消えた文が無ければ null） */
+export function fcRemovedOf(edits: ReadonlyArray<ExitEdit>): FcRemoved | null {
+  const hit = edits.filter((e) => e.removed.length > 0 && (e.exit.startsWith("final_check_") || e.gen === 0));
+  if (!hit.length) return null;
+  return {
+    v: 1,
+    n: hit.reduce((a, e) => a + e.removed.length, 0),
+    e: hit.slice(0, FC_MAX_EDITS).map((e) => ({
+      x: e.exit, g: e.gen,
+      r: e.removed.slice(0, FC_MAX_SENT).map((t) => t.slice(0, FC_CUT)),
+      ...(e.why && e.why.length ? { w: e.why.slice(0, 6).map((w) => String(w).slice(0, 40)) } : {}),
+    })),
+  };
+}
+/** confidence があればそこに fc_removed を足した物を返す（無ければ・消えた文が無ければ元のまま）。元の物は変えない */
+export function withFcRemoved<T extends object>(confidence: T | null | undefined, edits: ReadonlyArray<ExitEdit>): T | null | undefined {
+  if (!confidence || typeof confidence !== "object") return confidence;
+  const fr = fcRemovedOf(edits);
+  return fr ? { ...confidence, fc_removed: fr } : confidence;
+}

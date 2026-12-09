@@ -6,6 +6,7 @@ import { DRAFT_SKIP_STATUSES } from "@/app/lib/conversation-status";
 import { loadPostApplyFacts, postApplyDraftSkip, parallelSecondActive } from "@/app/lib/post-apply";
 import { PARALLEL_STATUSES, parallelSecondEnabled, effectiveStatusForParallel } from "@/app/lib/parallel-second";
 import { MSG_SEP } from "@/app/lib/reply-context";
+import { stripStreamTrailers } from "@/app/lib/draft-text";
 
 export const maxDuration = 60;
 
@@ -169,10 +170,10 @@ export async function POST(req: NextRequest) {
     // 内部タグ（<<<SUGGESTED_AIX:{...}>>> / <<<STOP_REASON:xxx>>>）を本文から除去してから保存
     // （generate-reply はストリーム末尾にトレーラーを付加するため、未除去のまま保存すると内部指示が顧客に届く事故になる。
     //   suggested_aix_meta は brain（runBrainAndNotify）が draft 生成前に書き込み済みのため、ここでは書かない）
-    const finalDraft = fullText
+    // 2026-12-10 作業員D: FINAL_CHECK 等も含めて内部の印を全部外す（draft-text.stripStreamTrailers）
+    const finalDraft = stripStreamTrailers(fullText
       .replace(/\n?<<<SUGGESTED_AIX:[\s\S]*?>>>/g, "")
-      .replace(/\n?<<<STOP_REASON:[\w-]*>>>/g, "")
-      .trim();
+      .replace(/\n?<<<STOP_REASON:[\w-]*>>>/g, ""));
     if (!finalDraft) return NextResponse.json({ ok: false });
 
     // DBに保存（Realtimeで他デバイスにも反映）
