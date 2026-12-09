@@ -18,13 +18,15 @@ export function brainAixFollowsContractOn(env: Env = typeof process !== "undefin
   return (env.BRAIN_AIX_FOLLOWS_CONTRACT ?? "on").trim().toLowerCase() !== "off";
 }
 
+import { generalMoveInAlignToReply, GENERAL_MOVEIN_REPLY_DIRECTION, type GeneralMoveInTurnInput } from "./general-movein-question"; // 2026-12-09 作業員F（#876）
+
 const PROPERTY_AIX = /^(?:property_send|property_recommendation|property_search|property_pickup)$/;
 const CHECK_AIX = /^(?:property_check_result|acknowledge_check)$/;
 const emptyAix = (v: unknown) => /^(?:|null|none|undefined)$/i.test(String(v ?? "").trim());
 const keyOf = (v: unknown) => String(v ?? "").trim().split(/[/（(]/)[0];
 
 export type ContractAskLite = { route?: unknown; about?: unknown; aix?: unknown };
-export type FollowVerdict = { to: "reply"; rule: "all_reply" } | { to: "aix"; aix: string; rule: "contract_check_aix" } | null;
+export type FollowVerdict = { to: "reply"; rule: "all_reply" | "general_movein" } | { to: "aix"; aix: string; rule: "contract_check_aix" } | null;
 
 /**
  * 決まった道の AIX（finalAix）を、ブレインの turn_contract の依頼に揃える。揃える必要が無い・分からない時は null（今のまま）。
@@ -39,7 +41,14 @@ const SEND_NOW_RE = /(?:物件|お部屋|ピックアップ)[^。]{0,24}(?:送�
 const LATER_RE = /出次第|入り次第|見つかり次第|新着が出/; // 後で送る約束（今送る向きではない）
 export type FollowReplyPlan = { direction: string; keyTopics: string[]; avoidTopics: string[]; changed: boolean };
 /** ① で返信に寄せた番の返信の方向を揃える（純関数）。今送る向きの方向・話題が無ければ changed=false（今のまま） */
-export function replyPlanAfterFollow(i: { direction: unknown; keyTopics: unknown; avoidTopics: unknown; openPickupPromise: boolean }): FollowReplyPlan {
+export function replyPlanAfterFollow(i: { direction: unknown; keyTopics: unknown; avoidTopics: unknown; openPickupPromise: boolean; /** 2026-12-09 作業員F（#876）: 返信に寄せた決まり */ rule?: string | null }): FollowReplyPlan {
+  // 2026-12-09 作業員F（台帳 #876・GENERAL_MOVEIN_ANSWER）: 入居時期の問いで返信に寄せた番は、ブレインの「管理会社に確認する」方向を目安の答えに置き換える
+  if (i.rule === "general_movein") {
+    const kt = (Array.isArray(i.keyTopics) ? i.keyTopics.map(String) : []).filter((t) => !/確認|管理会社/.test(t) && (!SEND_NOW_RE.test(t) || LATER_RE.test(t)));
+    const av = Array.isArray(i.avoidTopics) ? i.avoidTopics.map(String) : [];
+    const ng = "新しい物件を今送ったかのように書く";
+    return { direction: `${GENERAL_MOVEIN_REPLY_DIRECTION}${i.openPickupPromise ? "探す約束が開いていれば、オススメできるお部屋が出次第随時お送りする旨を一言（今物件を送ったようには書かない）。" : ""}`, keyTopics: kt, avoidTopics: av.includes(ng) ? av : [...av, ng], changed: true };
+  }
   const dir = String(i.direction ?? "").trim();
   const kt = Array.isArray(i.keyTopics) ? i.keyTopics.map(String) : [];
   const av = Array.isArray(i.avoidTopics) ? i.avoidTopics.map(String) : [];
@@ -55,8 +64,11 @@ export function replyPlanAfterFollow(i: { direction: unknown; keyTopics: unknown
   return { direction: sendNowDir ? direction : dir || direction, keyTopics, avoidTopics: av.includes(ng) ? av : [...av, ng], changed: true };
 }
 
-export function alignAixToContract(i: { finalAix: string | null | undefined; rawAix: unknown; asks: ReadonlyArray<ContractAskLite> | null | undefined; /** 2026-11-25 作業員A: ピックアップの道の1行を渡した番（repeat-brain-align.ackPickupAixPathGiven）。ブレイン自身の aix が物件の AIX なら書き換えない */ keepBrainPropertyAix?: boolean }): FollowVerdict {
+export function alignAixToContract(i: { finalAix: string | null | undefined; rawAix: unknown; asks: ReadonlyArray<ContractAskLite> | null | undefined; /** 2026-11-25 作業員A: ピックアップの道の1行を渡した番（repeat-brain-align.ackPickupAixPathGiven）。ブレイン自身の aix が物件の AIX なら書き換えない */ keepBrainPropertyAix?: boolean; /** 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off）: 物件を指さない入居時期の問いの入力 */ generalMoveIn?: GeneralMoveInTurnInput | null }): FollowVerdict {
   const fa = keyOf(i.finalAix);
+  // 2026-12-09 作業員F（台帳 #876・GENERAL_MOVEIN_ANSWER 既定 off・q065）: 物件を指さない「最短でいつ入居」の問いだけの番は、物件の AIX（ピックアップ・物件確認した）でも返信（竹内さん 11/29）。
+  //   ブレインの依頼が物件を指さない問いだけの時（探す依頼・AIX の依頼が無い）。置き場がここなのは brain-core の大きな関数に分かれ道を足せない（TS2563）ため
+  if (fa && (PROPERTY_AIX.test(fa) || CHECK_AIX.test(fa)) && generalMoveInAlignToReply(i.generalMoveIn, (i.asks ?? []).filter(Boolean))) return { to: "reply", rule: "general_movein" };
   if (!fa || !PROPERTY_AIX.test(fa)) return null;
   if (i.keepBrainPropertyAix && !emptyAix(i.rawAix) && PROPERTY_AIX.test(keyOf(i.rawAix))) return null;
   const asks = (i.asks ?? []).filter(Boolean);

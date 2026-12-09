@@ -281,6 +281,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRIEF_READ_EXTRA", defaultStage: { kind: "off" } }, // #674 統括の指示書が読んでいなかった材料を読む
   { name: "TURN_READ", defaultStage: { kind: "off" } }, // #681 3段（off／log／on）のうち「on の段」だけをこの名前で上げる（入らない番は今の既定 log・env の =off は off）
   { name: "IMAGE_READ_ROOMS", defaultStage: { kind: "off" } }, // #427 画像の読み取りに部屋ごとの帖数（画像の読みは会話の入れ物の外のことが多い＝効くのは all か env だけ）
+  { name: "GENERAL_MOVEIN_ANSWER", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（台帳 #876・竹内さん 11/29）: 物件を指さない「最短でいつ入居」はその場で目安（材料の1行＋募集状況の確認の2段に倒れた番だけ返信に）
   { name: "TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY", defaultStage: { kind: "off" } }, // 2026-12-09 竹内さんの決め（作業員F）: 設備の問いの後回しは初めての持ち込みの番だけ・送った/確かめた部屋の設備は先に答えと確認・交渉の約束→ピックアップ（two-stage planPromiseSequence）
   { name: "PROPERTY_REF_ANCHOR_HINT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（q034・58ae93f3）: 探す話の中の「この部屋みたいに」の指し先を台帳の文に「比べの元」の1行で（▶ にはしない・current_property の取り違えの材料）
   { name: "BRAIN_COND_OBJECT_SOURCE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F: BRAIN_COND_OBJECT_GUARD の当たる番（送った範囲・指し示し・持ち込み）のブレインの condition_change_type を brain-core の出口で消す（条件の橋・条件ブレイン・two-stage・現在の物件の行まで同じ答え）

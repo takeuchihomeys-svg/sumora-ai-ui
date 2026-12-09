@@ -161,6 +161,7 @@ import { turnAimsOn, normalizeTurnAims, BRAIN_TURN_AIMS_RULES, BRAIN_TURN_AIMS_F
 import { latentFiveOn, LATENT_FIVE_FIELD, LATENT_FIVE_RULES, normalizeLatentFive, type LatentFive } from "@/app/lib/latent-five";
 // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・SEARCH_MODE_BRAIN 既定 off）: 材料の1行・出力の欄・受け取り。分かれ道は search-mode-brain の中（制御の余白）
 import { sentScopeEquipmentMaterial } from "@/app/lib/sent-scope-equipment-question"; // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX 既定 off）
+import { generalMoveInFrom, generalMoveInMaterial } from "@/app/lib/general-movein-question"; // 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off）
 import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns, searchModeCallField, SEARCH_MODE_FIELD } from "@/app/lib/search-mode-brain";
 import { withAixMissingCue, aixMissingRawOf } from "@/app/lib/aix-missing-brain"; // 2026-12-09 作業員D（AIX_MISSING_BRAIN 既定 off）
 // 2026-12-09 作業員C（竹内さんの決定 12/09・KB f77f229c・PREF_MAP_BRAIN 既定 off）: こだわりの地図の材料・出力の欄・受け取り。分かれ道は pref-map-brain の中
@@ -3658,7 +3659,8 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   }
   // 2026-12-08 作業員L2（竹内さん KB 379f3ca0・SENT_SCOPE_EQUIPMENT_AIX 既定 off＝空）: 送った物件の中の設備の問い（「ピックアップされてるとこから〇〇付きの部屋ありますか」）は条件の変更でなく AIX【物件について】→設備について。分かれ道は sent-scope-equipment-question の中（ここは式だけ）
   const sentScopeEq = sentScopeEquipmentMaterial(unrepliedTurn.text, sentProps.filter((p) => !p.shared_only).length);
-  customerStateBlockText += sentScopeEq.line;
+  customerStateBlockText += sentScopeEq.line + generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).line; // 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off＝空）
+  // 2026-12-09 作業員F（台帳 #876・竹内さん 11/29・GENERAL_MOVEIN_ANSWER 既定 off＝空）: 物件を指さない「最短でいつ入居」の事実の1行（general-movein-question.ts）
   // 2026-09-30 竹内（みこと「審査通るまでどのくらいの期間見といたらいいですか？」→ 画面は AIX【物件確認した】）
   //   「この場合は AIX の確認したではない…申込から審査、入居までの期間と流れを説明する部分、返信すれば大丈夫」
   //   「物件が退去予定か即入居可能かで入居日が変わる（物件資料から）。資料を読み取って分からなかったら AIX をそのまま送れるように。資料に記載があればそこで答えて大丈夫」
@@ -4054,7 +4056,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (residentialOnlyMark) materialMarks.residential_only = residentialOnlyMark; // 2026-11-29 作業員A（#881・COMPANY_FACT_RESIDENTIAL_ONLY が on で当たった番だけ）
   if (equipInstallMarkN) materialMarks.equip_install_only = equipInstallMarkN; // 2026-11-30 作業員A（#479）
   if (equipLooseMarkN) materialMarks.equip_text_loose = equipLooseMarkN; // 2026-11-30 作業員A（#479）
-  Object.assign(materialMarks, sentScopeEq.marks); // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX の番だけ sent_scope_equipment）
+  Object.assign(materialMarks, sentScopeEq.marks, generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).marks); // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX の番だけ sent_scope_equipment）
   (await import("@/app/lib/brain-cond-object-source")).markCondObjectCandidate({ text: unrepliedTurn.text, hasPropertyImage: unrepliedTurn.hasImage && !unrepliedTurn.nonPropertyImagesOnly, sentAny: sentProps.some((p) => !p.shared_only) }, materialMarks); // 2026-12-09 作業員F（BRAIN_COND_OBJECT_SOURCE の時だけ・影の比べの target_mark cond_object_cand）
   if (equipWishMarkLen) materialMarks.equip_wish = equipWishMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   // 2026-11-27 作業員A: ⑥の差し替えが効く番（お客様の番がお礼・了承だけ）にだけ付く印 rule6_open_turn（試験の届いたかの関所用・on の時だけ・off は付かない）
@@ -6624,13 +6626,13 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         && sentReactionAsks.length > 0 && sentReactionAsks.every((a) => a.about === "reaction_to_sent" && (a.route === "reply" || a.route === "none"));
       // 2026-11-13 作業員7b（BRAIN_AIX_FOLLOWS_CONTRACT・11/14 から既定 on・=off で止まる・app/lib/aix-follows-contract.ts）: 決まった道の物件の AIX がブレインの turn_contract と食い違う番は、2段・2択の前に本質の側に寄せる
       if (brainAixFollowsContractOn() && !isPostApplyStatus(convStatus)) {
-        const fv = alignAixToContract({ keepBrainPropertyAix: tiersKeepPropertyAix({ given: ackPickupPathGiven, messagesNewestFirst: typedMessages, pickupReady: pickupReadyMaterial, conversationId }, markSink) /* 2026-12-02 夕 作業員A（q547・q549・BRAIN_TIERS_KEEP_PICKUP_AIX 既定 off） */, finalAix, rawAix: (parsed as { aix?: unknown }).aix, asks: (normalizeBrainTurnContract((parsed as { turn_contract?: unknown }).turn_contract)?.asks ?? []) as ContractAskLite[] });
+        const fv = alignAixToContract({ keepBrainPropertyAix: tiersKeepPropertyAix({ given: ackPickupPathGiven, messagesNewestFirst: typedMessages, pickupReady: pickupReadyMaterial, conversationId }, markSink) /* 2026-12-02 夕 作業員A（q547・q549・BRAIN_TIERS_KEEP_PICKUP_AIX 既定 off） */, finalAix, rawAix: (parsed as { aix?: unknown }).aix, asks: (normalizeBrainTurnContract((parsed as { turn_contract?: unknown }).turn_contract)?.asks ?? []) as ContractAskLite[], generalMoveIn: generalMoveInFrom(typedMessages, unrepliedTurn, sentProps) /* 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off） */ });
         if (fv) {
           console.log(JSON.stringify({ tag: "brain:aix-follows-contract", conversationId, from: finalAix ?? null, to: fv.to === "aix" ? fv.aix : "reply", rule: fv.rule }));
           if (fv.to === "reply") {
             finalAix = null; sceneSignalCheckPattern = null; decisionSource = "brain:aix_follows_contract(reply)";
             // 2026-11-13 作業員C（q431）: 道だけ返信にすると、方向は物件の AIX に添える「ピックアップを実行して届ける」のまま＝返信の方向も揃える
-            const rp = replyPlanAfterFollow({ direction: (parsed as { reply_direction?: unknown }).reply_direction, keyTopics: (parsed as { key_topics?: unknown }).key_topics, avoidTopics: (parsed as { avoid_topics?: unknown }).avoid_topics, openPickupPromise: promiseAix?.kind === "pickup" });
+            const rp = replyPlanAfterFollow({ direction: (parsed as { reply_direction?: unknown }).reply_direction, keyTopics: (parsed as { key_topics?: unknown }).key_topics, avoidTopics: (parsed as { avoid_topics?: unknown }).avoid_topics, openPickupPromise: promiseAix?.kind === "pickup", rule: fv.rule });
             if (rp.changed) {
               const pw = parsed as { reply_direction?: unknown; key_topics?: unknown; avoid_topics?: unknown };
               pw.reply_direction = rp.direction; pw.key_topics = rp.keyTopics; pw.avoid_topics = rp.avoidTopics;
@@ -6645,6 +6647,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         appeal: appealTiming ? { kind: appealTiming.verdict.kind, level: appealTiming.verdict.level } : null,
         screeningBrainReply,
         sentReactionBrainReply,
+        generalMoveIn: generalMoveInFrom(typedMessages, unrepliedTurn, sentProps), // 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off）: two-stage が募集状況の確認に倒れた番を返信の印に（general-movein-question.ts）
         // 2026-12-09 作業員F（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off）: 前に送った部屋・確かめた部屋がある（設備の問いを後回しにしない番の印）
         roomsInPlay: sentProps.some((p) => !p.shared_only) || aixLogs.some((l) => l.aix_type === "property_check_result"),
         // 2026-11-13 作業員7b（ASK_PARTS_SPLIT・既定 off）: ブレインの依頼の部分が全部 今言えるか（持ち込みの網を下げる）
@@ -6699,7 +6702,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       //   依頼に確認の約束が無い番には当てない＝ブレインの道（ピックアップの約束→2段:pickup／依頼が全部 reply・none→返信）を取る（app/lib/check-question-brain-first.ts）
       if (checkQuestionBrainFirstOn() && twoStage && /check_question/.test(twoStage.source) && !twoStageRes.direct && !isPostApplyStatus(convStatus)) {
         const tcCq = (parsed as { turn_contract?: unknown }).turn_contract;
-        const cqRoute = checkQuestionBrainRoute({ rawAix: (parsed as { aix?: unknown }).aix, contract: normalizeBrainTurnContract(tcCq), promisesPickup: brainContractPromisesPickup(tcCq) });
+        const cqRoute = (checkQuestionBrainRoute({ rawAix: (parsed as { aix?: unknown }).aix, contract: normalizeBrainTurnContract(tcCq), promisesPickup: brainContractPromisesPickup(tcCq) })); // 2026-12-09 作業員F: 物件を指さない入居時期の問いは返信（#876）
         if (cqRoute) {
           addDemoted(demotedOverrides, { family: "two_stage_promise", src: "rule:two_stage_promise(check_question)/brain_first", would: "check", brain: cqRoute === "pickup" ? "two_stage:pickup" : "reply" });
           console.log(JSON.stringify({ tag: "brain:check-question-brain-first", conversationId, route: cqRoute, from: finalAix }));
