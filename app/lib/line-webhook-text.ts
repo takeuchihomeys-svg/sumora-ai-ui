@@ -54,6 +54,7 @@ import { isSimulatedCustomerTurn } from "@/app/lib/customer-sim-guard";
 import { lineTargetKind, groupConversationName } from "@/app/lib/line-target";
 import { RESET_ON_CONDITION_CHANGE } from "@/app/lib/search-update-days";
 import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
+import { gatePrefMapPath } from "@/app/lib/pref-map-arbiter-paths";
 import { engagementTextMaskOn, maskEngagementText } from "@/app/lib/engagement-text-mask";
 
 // ── LINE アカウント設定（スモラ・イエヤス・ギガ賃貸） ──────────────────
@@ -1412,16 +1413,18 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
   if (existing?.id) {
     customerId = existing.id as string;
     if (isFormalFormat) {
+      // 2026-12-09 作業員C（統括役の頼み・PREF_MAP_ARBITER_PATHS 既定 off＝そのまま）: こだわりの地図の関所に通す（pref-map-arbiter-paths.ts）
+      const formalFields = await gatePrefMapPath(db, { customerId, writer: "format", messageId: sourceMsgId, current: existing as Record<string, unknown>, conds: parsedFields, convId });
       // 正式フォーマット → 全フィールド上書き（additional_conditions もリセット）
       await db.from("property_customers")
-        .update({ ...parsedFields, customer_name: resolvedName })
+        .update({ ...formalFields, customer_name: resolvedName })
         .eq("id", customerId);
       // 2026-09-30: 正式フォーマットの上書きも履歴に残す（根拠の発言＝この条件の一覧。旧は残していなかった＝希望エリアの語の根拠を辿れない）
-      void recordConditionHistory(db, customerId, existing as Record<string, unknown>, parsedFields, conditionSourceTag("format", sourceMsgId))
+      void recordConditionHistory(db, customerId, existing as Record<string, unknown>, formalFields, conditionSourceTag("format", sourceMsgId))
         .catch((e) => console.warn("[condition-history] autoParseFormat formal:", e));
       // エリア条件が含まれている場合は area_mode を即時推定・更新
-      if (parsedFields.desired_area) {
-        const _area = parsedFields.desired_area as string;
+      if (formalFields.desired_area) {
+        const _area = formalFields.desired_area as string;
         const _cid = customerId;
         after(async () => {
           const mode = await inferAreaMode(db, _area);
@@ -1436,7 +1439,8 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
       console.log(JSON.stringify({ tag: "autoParseFormat:skip-temporary-scope", convId, evidence: casualScope.evidence }));
     } else {
       // カジュアル更新 → インテント分類 → スマートマージ（「追加」「除外」「変更」を正しく処理）
-      const { mergedConds, intent } = await computeCasualUpdate(existing as Record<string, unknown>);
+      const { mergedConds: mergedRaw, intent } = await computeCasualUpdate(existing as Record<string, unknown>);
+      const mergedConds = await gatePrefMapPath(db, { customerId, writer: "format", messageId: sourceMsgId, current: existing as Record<string, unknown>, conds: mergedRaw as unknown as Record<string, unknown>, convId }); // 2026-12-09 作業員C（PREF_MAP_ARBITER_PATHS 既定 off）
       await db.from("property_customers")
         .update({ ...baseFields, ...mergedConds, customer_name: resolvedName, ...RESET_ON_CONDITION_CHANGE })
         .eq("id", customerId);
@@ -1450,8 +1454,10 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
     const linkedId = conv.property_customer_id as string;
     customerId = linkedId;
     if (isFormalFormat) {
+      // 2026-12-09 作業員C（PREF_MAP_ARBITER_PATHS 既定 off）: 紐付け済みの正式フォームも関所に通す（今の値は読まない＝地図の決まり 2 と根拠の言葉だけで決まる）
+      const formalFields = await gatePrefMapPath(db, { customerId, writer: "format", messageId: sourceMsgId, current: null, conds: parsedFields, convId });
       await db.from("property_customers")
-        .update({ ...parsedFields, line_user_id: userId, customer_name: resolvedName })
+        .update({ ...formalFields, line_user_id: userId, customer_name: resolvedName })
         .eq("id", customerId);
     } else if (!casualScope.ok) {
       console.log(JSON.stringify({ tag: "autoParseFormat:skip-temporary-scope", convId, evidence: casualScope.evidence }));
@@ -1461,7 +1467,8 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
         .select("desired_area, floor_plan, rent_min, rent_max, walk_minutes, commute_station, commute_minutes, move_in_time, building_age, floor_area_min, initial_cost_limit, preferences, ng_points, other_requests")
         .eq("id", linkedId)
         .maybeSingle();
-      const { mergedConds, intent } = await computeCasualUpdate(linkedConds as Record<string, unknown> | null);
+      const { mergedConds: mergedRaw, intent } = await computeCasualUpdate(linkedConds as Record<string, unknown> | null);
+      const mergedConds = await gatePrefMapPath(db, { customerId, writer: "format", messageId: sourceMsgId, current: (linkedConds ?? null) as Record<string, unknown> | null, conds: mergedRaw as unknown as Record<string, unknown>, convId }); // 2026-12-09 作業員C（PREF_MAP_ARBITER_PATHS 既定 off）
       await db.from("property_customers")
         .update({ ...baseFields, ...mergedConds, line_user_id: userId, customer_name: resolvedName, ...RESET_ON_CONDITION_CHANGE })
         .eq("id", customerId);
@@ -1831,6 +1838,12 @@ ${customerText.slice(0, 600)}
     const ro = withRentOrder(existingPcRec as { rent_max?: number | null; rent_min?: number | null } | null, updates);
     if (ro.note) { Object.assign(updates, ro.updates); console.log(JSON.stringify({ tag: "P4:rent-order", convId, note: ro.note })); }
   }
+  // 2026-12-09 作業員C（統括役の頼み・PREF_MAP_ARBITER_PATHS 既定 off＝そのまま）: こだわりの地図の関所に通す。止めた欄は書かず、帯にも出さない（pref-map-arbiter-paths.ts）
+  {
+    const kept = await gatePrefMapPath(db, { customerId: pcId, writer: "p4", messageId: sourceMsgId, current: existingPcRec, conds: updates, convId });
+    for (const k of Object.keys(updates)) if (!(k in kept)) { delete updates[k]; delete changedFields[k]; }
+    if (Object.keys(updates).length === 0) return;
+  }
 
   // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリア（通勤・乗り換えなし・分圏）は駅名の列挙で書く（元の言い方は other_requests の先頭・desired-area-stations.ts）
   { const ds = await storeDesiredAreaStationsFor(db, "p4", updates, existingPcRec as { other_requests?: unknown } | null, { conversationId: convId }); if (ds.changed) { Object.assign(updates, ds.updates); if (ds.kind !== "town_pending") { changedFields.desired_area = ds.to; changedFields.other_requests = ds.updates.other_requests; } } }
@@ -2105,6 +2118,8 @@ async function detectAndAnnounceAreaChange(
       ? [...new Set(replaced)].join("・")
       : [...new Set([...existing, ...extractedAreas])].join("・");
     if (merged === existing.join("・")) return; // 変化なし → 通知不要
+    // 2026-12-09 作業員C（統括役の頼み・PREF_MAP_ARBITER_PATHS 既定 off＝そのまま）: こだわりの地図の関所に通す。止めたら書かず通知もしない（pref-map-arbiter-paths.ts）
+    if (!("desired_area" in await gatePrefMapPath(db, { customerId: pc.id as string, writer: "path_c", messageId: sourceMsgId, current: { desired_area: oldArea }, conds: { desired_area: merged }, convId }))) return;
 
     // 画面の帯（ブレイン自動更新）に何が変わったかを出す: 「[10/3 13:31|auto] エリア変更: +旭区・都島区・…」（元に戻すは帯のボタン）
     const changeLine = describeAreaChange(oldArea, merged);
