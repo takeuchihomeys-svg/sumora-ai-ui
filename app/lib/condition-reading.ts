@@ -55,12 +55,34 @@ export function layoutStatementOf(s: string): string | null {
 
 // ── 家賃 ─────────────────────────────────────────────
 const RENT_AMOUNT_RE = /(?:家賃|予算|賃料|管理費込み?|共益費込み?|管理費等込み?)[^。\n]{0,12}?([0-9]+(?:\.[0-9]+)?)\s*万(?:円)?(?:\s*[~〜～\-]\s*([0-9]+(?:\.[0-9]+)?)\s*万)?|([0-9]+(?:\.[0-9]+)?)\s*万(?:円)?(?:台)?\s*(?:以内|まで|以下|くらい|ぐらい|前後)/;
+// 2026-12-09 作業員D（統括役: 30日のお客様の通で「家賃6,5以下」「家賃13以内」を家賃と読めていない 2通・CONDITION_RENT_NO_MAN 既定 off）:
+//   「万」の無い家賃の上限（家賃・予算・賃料の後 15字以内の数＋限界・上限・まで・以内・以下）。誤読の型を弾く:
+//   数の後に 日・階・分・帖・畳・号・時・月・年・歳・人・件・円・千・% が続く物（「家賃は7日までに」「予算的に7階まで」）と、万の無い 50 を超える数は読まない。
+//   小数の「,」（6,5）は「.」と読む。station-gap-lines（NEW_ARRIVAL_WAIT_STATE_LINE）も同じ物を使う（読みを1か所に）
+const RENT_LIMIT_NO_MAN_RE = /(?:家賃|予算|賃料)[^。\n]{0,15}?(?<![0-9.,])([0-9]+(?:[.,][0-9]+)?)(?![0-9.,]|\s*(?:日|階|分|帖|畳|号|時|月|年|歳|人|件|ヶ|ケ|か月|カ月|円|千|%|％|K|k))\s*(万円?)?\s*(?:が|は)?\s*(限界|上限|まで|以内|以下|が?MAX|がマックス)/i;
+/** 万の無い家賃の上限。phrase＝本文の言い方・value＝短い言い方（「6.5万以下」）。読めなければ null */
+export function rentLimitNoManOf(s: string): { phrase: string; value: string } | null {
+  const t = nf(s);
+  const m = t.match(RENT_LIMIT_NO_MAN_RE);
+  if (!m) return null;
+  const n = Number(m[1].replace(",", "."));
+  if (!m[2] && !(n > 0 && n <= 50)) return null;
+  if (/初期費用|敷金|礼金|仲介|手数料|駐車場代/.test(m[0])) return null;
+  const word = /限界|上限|MAX|マックス/i.test(m[3]) ? "まで" : m[3];
+  return { phrase: m[0].replace(/\s+/g, "").slice(0, 20), value: `${String(n)}万${word}` };
+}
+type SwEnv = Record<string, string | undefined>;
+/** 段の表で読む（condition-reading は画面の側からも読まれるので switch-stage を import せず、サーバーで置かれる入口を使う） */
+export function conditionRentNoManOn(env: SwEnv = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: SwEnv, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("CONDITION_RENT_NO_MAN", env, { kind: "off" }) : (env.CONDITION_RENT_NO_MAN ?? "").trim().toLowerCase() === "on";
+}
 export function rentStatementOf(s: string): string | null {
   const t = nf(s);
   const raise = detectRentRaiseRequest(t);
   if (raise) return "上げる";
   const m = t.match(RENT_AMOUNT_RE);
-  if (!m) return null;
+  if (!m) return conditionRentNoManOn() ? (rentLimitNoManOf(t)?.value ?? null) : null;
   if (/初期費用|敷金|礼金|仲介|手数料|駐車場代/.test(t.slice(Math.max(0, (m.index ?? 0) - 8), (m.index ?? 0) + m[0].length))) return null;
   return m[0].replace(/\s+/g, "");
 }
