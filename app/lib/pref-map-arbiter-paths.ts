@@ -1,0 +1,79 @@
+// app/lib/pref-map-arbiter-paths.ts — 関所（PREF_MAP_WRITE_ARBITER）を通らずに条件を書いていた道を、同じ判定に通す（作業員C・2026-12-09 統括役の頼み）
+//
+// 関所 applyConditionWriteArbiter → applyPrefMapWriteArbiter を通っていたのは、ブレインの橋（brain_bridge・generate-draft-bg-async）と
+// 条件ブレイン（condition_brain・property-brain-core）の2つだけだった。地図の決まり（pref-map-write-arbiter.ts）は5つの自動の書き手
+// （format・p4・brain_bridge・condition_brain・path_c）を数えているのに、次の道は判定に1度も来ていなかった:
+//   format … line-webhook-text.ts autoParseFormat の3か所（正式フォームの上書き・カジュアル更新・紐付け済みのカジュアル更新）
+//   p4     … line-webhook-text.ts の P4 条件抽出（1か所）・household-change-server.ts（世帯の変化で間取り・広さを直す）
+//   path_c … line-webhook-text.ts の経路C（希望エリアの足し・入れ替え）
+// 通さない道（訳）:
+//   secondary-profile-server（p4 の印）… 別の探し物の子の行。子の地図は親と別で、作る時は前の値が無い
+//   condition-restore（restore・undo）・condition-scope（今回だけの戻し）・scope-add-repair … 決まった戻し・直し（地図の決まり 1「自動の書き手でない」）
+//   screen_edit・backfill-conditions … 人の直し
+//   image_taste … 地図の決まりの書き手でない（写真の好みの足し）
+//   sync-from-screening … 空の時だけ埋める（狭めない）
+//
+// スイッチ PREF_MAP_ARBITER_PATHS（段の表で読む・既定 off）。off の時はお客様の行も発言も読まず、今の動きのまま（読むのは段の表だけ・控えあり）。
+//   on でも、中の判定は PREF_MAP_WRITE_ARBITER の段に従う（2つとも on の時だけ止める）。
+//   Webhook は入れ物（ALS）の外で動くので、会話の id で段の表を読んでから判定する（yuma・pct が効くように）。
+//   止めた欄は pref-map-write-arbiter-server の印（line_watch_turns.materials.brain.arbiter_skip_<書き手>）とログ condition:pref-map-arbiter:skip に残る。
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
+
+type Env = Record<string, string | undefined>;
+export const PREF_MAP_ARBITER_PATH_WRITERS = ["format", "p4", "path_c"] as const;
+export type PrefMapPathWriter = (typeof PREF_MAP_ARBITER_PATH_WRITERS)[number];
+
+export const prefMapArbiterPathsOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PREF_MAP_ARBITER_PATHS", env, STAGE_OFF);
+
+/** 純関数: 関所が残した条件の欄（kept）に合わせて、書く行から止めた欄を外す（条件の欄でない物＝名前・帯・時刻はそのまま） */
+export function withoutDropped<T extends Record<string, unknown>>(row: T, conds: Record<string, unknown>, kept: Record<string, unknown>): { row: T; dropped: string[] } {
+  const dropped = Object.keys(conds).filter((k) => !(k in kept));
+  if (!dropped.length) return { row, dropped };
+  const out = { ...row } as Record<string, unknown>;
+  for (const k of dropped) delete out[k];
+  return { row: out as T, dropped };
+}
+
+/** 欄に連れ添う列: 主の欄を止めたら一緒に外す（希望エリアを止めて、その言い方の注記・範囲の型だけ書くと食い違う） */
+export const PREF_MAP_PATH_COMPANIONS: Readonly<Record<string, readonly string[]>> = {
+  desired_area: ["desired_area_note", "desired_area_note_fp", "area_mode"],
+};
+
+/** 純関数: 関所の答え（kept）から、止めた主の欄に連れ添う列も外す */
+export function withCompanionsDropped(conds: Record<string, unknown>, kept: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...kept };
+  for (const [main, comps] of Object.entries(PREF_MAP_PATH_COMPANIONS)) {
+    if (main in conds && !(main in kept)) for (const c of comps) delete out[c];
+  }
+  return out;
+}
+
+/**
+ * 関所に通す。返すのは書いてよい条件の欄（止めた欄を外した物）。スイッチが off・判定の失敗の時は conds をそのまま返す。
+ * conds は条件の欄だけを渡す（名前・帯・リセットの列は渡さない）。
+ */
+export async function gatePrefMapPath(
+  db: SupabaseClient,
+  args: { customerId: string | null | undefined; writer: PrefMapPathWriter; messageId?: string | null; current: Record<string, unknown> | null; conds: Record<string, unknown>; convId?: string | null },
+): Promise<Record<string, unknown>> {
+  if (!args.customerId || Object.keys(args.conds).length === 0) return args.conds;
+  try {
+    const ss = await import("./switch-stage");
+    const ctx = await ss.loadSwitchStageCtx(args.convId ?? null);
+    return await ss.runWithSwitchStage(ctx, async () => {
+      if (!prefMapArbiterPathsOn()) return args.conds;
+      const { applyPrefMapWriteArbiter } = await import("./pref-map-write-arbiter-server");
+      const kept = withCompanionsDropped(args.conds, await applyPrefMapWriteArbiter(db, {
+        customerId: String(args.customerId), writer: args.writer, messageId: args.messageId ?? null,
+        current: args.current, updates: args.conds, convId: args.convId ?? null,
+      }));
+      const dropped = Object.keys(args.conds).filter((k) => !(k in kept));
+      console.log(JSON.stringify({ tag: "condition:pref-map-arbiter-paths", convId: args.convId ?? null, writer: args.writer, fields: Object.keys(args.conds).length, dropped }));
+      return kept;
+    });
+  } catch (e) {
+    console.warn("[pref-map-arbiter-paths]", e instanceof Error ? e.message : e);
+    return args.conds;
+  }
+}
