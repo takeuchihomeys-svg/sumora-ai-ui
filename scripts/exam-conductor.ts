@@ -761,10 +761,18 @@ async function addJob(): Promise<void> {
     // 2026-11-06 統括役（sce-on2 の見込み $0.24・実際 $0.35＝前を作った子 $0.17 が見込みに入っていなかった）: 今の main の版に前の答えが無い問題は「前を作る分」を見込む
     // 2026-11-07 統括役（弱い所 418・竹内さん「使い回して必要な試験を RAG で」・試験の統括ブレインの第1段）: 狙いの問題に近い守りを2問・1回だけ自動で足す。
     //   使い回せる（夜の基準あり・安定）を最優先・上限に入らなければ減らす。掘り（--dig）・狙いの無い依頼（RAG で選ぶ）には足さない。止める EXAM_AUTO_GUARDS=off
+    // 2026-12-09 作業員L2代目（統括役 14:27・EXAM_ADD_SKIP_EMPLOYEE=on・既定 off）: 正解が従業員の番の問題（brain-exam が回さない）は狙いと守りの候補から外す
+    const empSkip = (await import("./lib/exam-preflight")).skipEmployeeOn(process.env) && !flag("include-employee")
+      ? (await import("./lib/exam-preflight")).employeeIdsOf(spec as unknown as Array<{ id: string; writer?: string | null }>) : new Set<string>();
+    if (empSkip.size && job.runner === "brain-exam") {
+      const emp = ids.filter((id) => empSkip.has(id));
+      if (emp.length) { for (let k = ids.length - 1; k >= 0; k--) if (empSkip.has(ids[k])) ids.splice(k, 1); job.only = ids.join(","); log(`  積む前の関所: 正解が従業員の番の問題 ${emp.join(",")} を外した（brain-exam が回さない＝両方で解いた数の分母にだけ入る・残り ${ids.length}問）`); }
+      if (!ids.length) throw new Error("積まない: 問題が全部、正解が従業員の番（brain-exam が回さない）");
+    }
     if (job.runner === "brain-exam" && ids.length && !job.dig && autoGuards && !focusPicked) {
       try {
         const cardsRaw = readJson<{ cards?: Record<string, { id: string; stage: "brain" | "draft"; embedding?: number[] | null }> }>(join(examCacheRoot(), "brain-exam-rag", "cards.json"), {}).cards ?? {};
-        const specIds = new Set(spec.map((x) => x.id));
+        const specIds = new Set(spec.map((x) => x.id).filter((id) => !empSkip.has(id)));
         const cards = Object.values(cardsRaw).filter((c) => specIds.has(c.id));
         const B = join(examCacheRoot(), "brain-exam-baseline");
         const nightlyIds = new Set(readdirSync(B).filter((f) => /^nightly-base-.*\.json$/.test(f)).flatMap((f) => readJson<{ at?: string; problems?: string[] } | null>(join(B, f), null)?.problems ?? []));
