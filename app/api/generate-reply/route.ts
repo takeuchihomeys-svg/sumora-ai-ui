@@ -407,6 +407,7 @@ import { exemplarOn } from "@/app/lib/takeuchi-exemplar";
 import { composeSentencePlanOn, readTurnUnderstanding, readSevenFields, buildSentencePlan, sentencePlanNote, sentencePlanDigest, readComposeContext, latentKindOf } from "@/app/lib/compose-sentence-plan";
 import { writerHookedPressOn, writerLatentKindOn, writerHookedLine, writerLatentKindLine } from "@/app/lib/writer-decided-lines";
 import { replyDirectionWithKeep, replyDirectionWithNoViewing } from "@/app/lib/reply-direction-keep";
+import { buildReplyHintNote, replyHintRespectSaidOn } from "@/app/lib/reply-hint-note";
 import type { AppealDecision } from "@/app/lib/tsunagi-one-place";
 /** shadow=計算＋差分ログのみ／inject=生成注入＋検査（既定）／enforce=sentPropertiesCount・aixDone も台帳に統一。ロールバックは ACTION_LEDGER_MODE=shadow */
 const ACTION_LEDGER_MODE = (process.env.ACTION_LEDGER_MODE ?? "inject") as "shadow" | "inject" | "enforce";
@@ -1941,14 +1942,8 @@ ${conditionKeepShapeLine("⑤", isFirstEverReply)}
 
   // templateNote 指定時は指定生成モード（2〜3行制限・物件詳細禁止）を適用しない
   // — テンプレは長文（物件ピックアップ等）が正であり、行数キャップが品質を壊すため
-  const replyHintNote = (replyHint && !templateNote)
-    ? `\n\n【🔴✨ 指定生成モード（通常の生成ルールをすべて上書き）】
-以下の指定内容のみに従い返信を生成すること。フェーズ別の行動パターン・物件送る・ピックアップ・長い説明は一切不要。
-【長さ制限（絶対）】2〜3行に収めること。物件詳細・費用・比較・勧誘を書いてはいけない。
-【文脈制限（絶対）】過去の会話にある家賃・号室・費用などの数値は今回のメッセージと直接関係ない限り一切使わない。
-【本質】お客様のメッセージを一言で受け止め → 指定通りのアクションを宣言 → 完結させる（3ステップのみ）。
-指定内容: ${replyHint}`
-    : "";
+  // 2026-12-10 作業員D（effba46a）: 欄の文は app/lib/reply-hint-note.ts（REPLY_HINT_RESPECT_SAID・既定 off は今までと同じ文）
+  const replyHintNote = buildReplyHintNote(replyHint, { templateNote, respectSaid: replyHintRespectSaidOn() });
 
   // knowledge注入フォーマット統一: 空でなければ「## 参照すべき重要ルール」ヘッダーで括る（ただのテキスト連結を防止）
   // 2026-10-07 場面の整理: 申込・内見に至った会話の展開（JSON の事例・1件 約3,000字×3）は「次の一手」を決める材料＝ブレインの仕事
