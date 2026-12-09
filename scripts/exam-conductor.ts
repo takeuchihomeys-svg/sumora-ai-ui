@@ -81,6 +81,7 @@ import { planExam, kindSuggest, readExamResult, splitCmdArgs, needsBaseIds, spec
 import { fillProblemsFromShared, sharedProblemsEnabled } from "./lib/exam-problems-store";
 import { bisectPlan } from "./lib/exam-bisect";
 import { checkEnvNames, formatUnread, missingPrereqs, prereqBlockLine, PREREQ_PASS_FLAG, sameAsDefault } from "./lib/exam-env-check";
+import { acquireAddLock, baseLabelOf, findDuplicateJob, duplicateJobLine, isQueuedJobFile, type QueuedJobLite } from "./lib/exam-dup-guard";
 import { syncExamWorktree } from "./lib/exam-worktree-sync";
 import * as rl from "./lib/runner-lock"; // 2026-12-08 作業員C: 係の鍵（起動時刻・鼓動・レーン）
 import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, preflightGateMode } from "./lib/exam-preflight-reach";
@@ -405,12 +406,27 @@ ${d.diffText}`, tally, { maxTokens: 200 });
   } catch { return null; }
 }
 
+/** 2026-12-09 作業員C: 書く直前に、順番待ち・流れている依頼と二重でないかを見る（同じラベルの元／同じスイッチ・env・問題・作業ツリー）。わざとは --dup-ok */
+function dupGuardBeforeWrite(job: ExamJob): void {
+  if (flag("dup-ok")) return;
+  const queued = readdirSync(ROOT).filter(isQueuedJobFile).map((file) => ({ file, job: readJson<QueuedJobLite>(join(ROOT, file), {}) }));
+  const hit = findDuplicateJob({ label: job.label, switch: job.switch, env: job.env, only: job.only, cwd: job.cwd, runner: job.runner ?? null }, queued);
+  if (hit) throw new Error(duplicateJobLine(hit));
+}
+
 async function addJob(): Promise<void> {
   ensureDirs();
   if (flag("prod-env")) await ensureProdEnv();
   const env = Object.fromEntries(arg("env").split(",").filter(Boolean).map((kv) => { const i = kv.indexOf("="); return [kv.slice(0, i), kv.slice(i + 1)]; }));
   const cwd = arg("cwd", process.cwd());
   const label = arg("label") || `job-${Date.now()}`;
+  // 2026-12-09 作業員C（統括役の頼み・12/09 03:02Z に on3d が2つの予約から同時に積まれ2組できた）: 同じラベルの元を今ほかの --add が積んでいれば断る
+  //   （scripts/lib/exam-dup-guard.ts・印は exam-queue/adding/・プロセスの終わりに消す）。書く直前にも順番待ち・流れている依頼と突き合わせる（下の dupGuardBeforeWrite）
+  if (!flag("dup-ok")) {
+    const release = acquireAddLock(ROOT, baseLabelOf(label));
+    if (!release) throw new Error(`積まない（二重）: 同じラベルの元「${baseLabelOf(label)}」を今ほかの --add が積んでいる（exam-queue/adding/ の印・20分で古いとみなす）。わざとなら --dup-ok`);
+    process.on("exit", release);
+  }
   // 2026-11-21 作業員H（統括役）: env の名前の突き合わせ（コードが読まない名前なら積まない・scripts/lib/exam-env-check.ts）。
   //   runner=cmd の --cmd の中の --switch=NAME=値（exam-aix-text 等）も同じに見る
   const cmdSwitches = Object.fromEntries(argsOf("cmd").flatMap((c) => [...c.matchAll(/--switch=([A-Za-z_][A-Za-z0-9_]*)=(\S*)/g)].map((m) => [m[1], m[2]])));
@@ -829,6 +845,7 @@ async function addJob(): Promise<void> {
     log(`  見積もり: ${ids0.length}問・回 ${Object.values(rp0.reps).reduce((a, b) => a + b, 0)}×前と今・${lanes}レーン${g.laneOld ? "（古い作業ツリー）" : ""} → 約${est}分（上限 ${g.maxMin}分）${ps.length > 1 ? ` → ${ps.length}本に分ける（1本 約${ps.map((x) => estimateJobMin(x, rp0.reps, { lanes })).join("・")}分）` : ""}`);
     return ps;
   })();
+  dupGuardBeforeWrite(job);
   if (parts.length > 1) {
     parts.forEach((ids, k) => {
       const pj: ExamJob = { ...job, ...(partPlanUsd((job as ExamJob & { planUsd?: number }).planUsd, ids.length, parts.flat().length) != null ? { planUsd: partPlanUsd((job as ExamJob & { planUsd?: number }).planUsd, ids.length, parts.flat().length) } : {}), id: `${job.id}-${k + 1}`, label: `${job.label}-p${k + 1}`, only: ids.join(","), flaky: (job.flaky ?? []).filter((x) => ids.includes(x)), createdAt: new Date(Date.parse(job.createdAt) + k).toISOString() };

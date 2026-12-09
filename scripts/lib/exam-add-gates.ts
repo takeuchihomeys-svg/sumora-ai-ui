@@ -101,6 +101,7 @@ export function refusalLine(rows: readonly Refusal[], nowMs: number): string {
 /** 断った理由の文から種類 */
 export function refusalKindOf(why: string): string {
   if (/問題の置き場/.test(why)) return "問題の置き場";
+  if (/積まない（二重）/.test(why)) return "二重"; // 2026-12-09 作業員C（exam-dup-guard.ts）
   if (/origin\/main より/.test(why)) return "作業ツリーが古い";
   if (/届く問題|材料のある問題/.test(why)) return "届かない";
   if (/前の基準|写しが無い/.test(why)) return "前が作れない";
