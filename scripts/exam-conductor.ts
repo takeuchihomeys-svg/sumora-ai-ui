@@ -1235,7 +1235,7 @@ async function runTscJob(j: ExamJob & { file: string }): Promise<void> {
 let nearNoEnvNoted = false;
 let leakNoted = false;
 /** 試験の前（同じ日に固定した次の依頼の前）と後（新しい頼みができた直後）に exam-near-resolve を回す。読めなければ試験は止めない */
-function nearResolveHook(j: ExamJob, stage: "before" | "after"): void {
+function nearResolveHook(j: ExamJob, stage: "before" | "after" | "probe"): void {
   const snap = join(examCacheRoot(), "db-snapshot");
   const d = decideNearResolve({ job: j, counts: pendingCounts(snap), configEnv: readJson<{ nearResolveEnv?: string }>(CONFIG, {}).nearResolveEnv ?? null, env: process.env, envExists: (p) => existsSync(p) });
   if (!d.run) {
@@ -1247,7 +1247,9 @@ function nearResolveHook(j: ExamJob, stage: "before" | "after"): void {
   // 2026-11-13 作業員8b: 係の設定の examEnv（EXAM_NEAR_ORIGIN_VECTOR 等）も近い番の読みに乗せる（試験の依頼と同じ下敷き）
   const r = spawnSync("npx", ["tsx", `"--env-file=${d.envPath}"`, "scripts/exam-near-resolve.ts"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 10 * 60_000, env: { ...process.env, ...jobBaseEnv() } });
   const out = String(r.stdout ?? "");
-  const last = out.trim().split(/\r?\n/).filter((l) => l.startsWith("鍵が要る読みの控え")).pop() ?? `終わりの番号 ${r.status}${r.error ? `・${r.error.message}` : ""}`;
+  // 2026-12-09 作業員L2（統括役の頼み・on3d-p1 の after が「終わりの番号 1」だけで訳が読めなかった）: 失敗の時は stderr の最後の行も出す
+  const errTail = r.status !== 0 ? (String(r.stderr ?? "").trim().split(/\r?\n/).filter(Boolean).slice(-1)[0] ?? "").slice(0, 160) : "";
+  const last = out.trim().split(/\r?\n/).filter((l) => l.startsWith("鍵が要る読みの控え")).pop() ?? `終わりの番号 ${r.status}${r.error ? `・${r.error.message}` : ""}${errTail ? `・${errTail}` : ""}`;
   log(`  鍵が要る読みを解いた（${stage}・${j.label}・頼み ${d.total}・日 ${d.days.join(",")}・${Math.round((Date.now() - t0) / 1000)}秒）: ${last.slice(0, 200)}`);
 }
 
@@ -1436,6 +1438,11 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
         } catch (e) { if (e instanceof Error && e.message === "__probe_give_up__") { /* 上で記録した・外さない */ } else log(`  同じコミットの on/off の入力の比べ: できない（${String(e instanceof Error ? e.message : e).slice(0, 100)}・外さない）`); }
       }
     }
+    // 2026-12-09 作業員L2（統括役の頼み・作業員C の報告 on3d-p1 で q476・q565 の材料が欠けた）: 鍵が要る読み（match_conductor_focus・conductor_turn_vectors）は
+    //   流す前（before）に解き、試験の中では頼みを残すだけ。probe の子が新しく残した頼み（同じ問題・同じ鍵＝本番の回も同じ読みをする）は
+    //   本番の回の後（after）まで解かれず、本番の回で欠けた（03:09 の頼みが 03:12〜03:27 の本番で控え無し）。
+    //   EXAM_PROBE_NEAR_RESOLVE=on の時は、probe を流した後・本番の前にもう一度解く（既定 off）
+    if ((await import("./lib/exam-input-probe")).needProbeNearResolve((j as unknown as Record<string, unknown>).inputProbe, process.env)) nearResolveHook(j, "probe");
     const rp = jobRepsPlan(j, ids);
     const maxRep = Math.max(j.repeat, ...Object.values(rp.reps));
     const repsFile = join(RES, `${j.label}.reps.json`);
