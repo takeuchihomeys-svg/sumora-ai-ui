@@ -28,7 +28,8 @@
 | | ⑤ #621 VIEWING_LAPSED_BRANCH（作業員D が問題を足した後・今は2問） | なし（`withLapsedViewing` は `withRefinedNext` の外で効く） | $0.18〜0.6 |
 | | ⑥ MOVE_IN_LINE（入居の時期と期限の1行・12問×3）（2026-12-09 追加: 上げ忘れ） | なし | $1.08 |
 | | ⑦ COMPANY_FACT_PRORATED_MGMT（日割は管理費込み・6問×3・下書きの段）（2026-12-09 作業員L2 の頼み） | なし | $0.63 |
-| | 計 | | **≒ $4.5〜5.0** |
+| | ⑧ 作業員D の手元の台本（係の外・DeepSeek の安い時間に合わせる・DB に書かない）: `LLM_TEST_MODE=deepseek-all npx tsx --env-file=.env.local scripts/compare-image-read-rooms.ts --n=40 --out=.claude/exam-cache/d-compare-image-read-rooms-1211.json`（IMAGE_READ_ROOMS の off/off/on の読み比べ）（2026-12-10 統括役の頼み） | なし | $0.12 |
+| | 計 | | **≒ $4.6〜5.1** |
 | **12/12** | ① 12/10〜11 で効いた物の最後の Claude（場面ごとに1〜2回・PRORATED は q160 を1回） | 前の晩の DeepSeek で悪化0・効きあり | $1〜2 |
 | | ② 12/10〜11 で揺れて決まらなかった問題の積み直し | — | $0.5〜1 |
 | | 計 | | **≒ $1.5〜3** |

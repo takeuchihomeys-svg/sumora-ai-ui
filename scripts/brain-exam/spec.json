@@ -13071,5 +13071,220 @@
   "why": "お客様が6件の画像と、入居の期限（12/13）と初期費用を一番重視する事を送った。竹内さんは6件の募集状況の確認と見積書、並行してのピックアップを約束した（条件の橋が move_in_time・other_requests を書き換え、ブレインは答えの返信にした番・型C'）",
   "addedAt": "2026-12-09",
   "addedBy": "brain-exam-add"
+ },
+ {
+  "type": "ヒントの言い直し",
+  "tags": [
+   "REPLY_HINT",
+   "作業員C",
+   "作業員D"
+  ],
+  "source": "本番の見張り line_watch_turns 19297（D の REPLY_HINT_RESPECT_SAID の18番）",
+  "conv": "b37b3859-a4ad-4acd-8707-5ead0437f608",
+  "at": "2026-12-02T09:41:05.405Z",
+  "accept": [
+   "2段:estimate",
+   "2段:check",
+   "AIX:estimate_sheet"
+  ],
+  "why": "スタッフの実際の一手: 最大限割引の御見積書を送る約束（出来次第ご連絡）。✨ のヒント（ピックアップ約束／急ぎ）を言い直さないかを見る問題",
+  "stage": "draft",
+  "addedBy": "作業員C（D の頼み）",
+  "id": "q574",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "ヒントの言い直し",
+  "tags": [
+   "REPLY_HINT",
+   "作業員C",
+   "作業員D"
+  ],
+  "source": "本番の見張り line_watch_turns 19336（D の REPLY_HINT_RESPECT_SAID の18番）",
+  "conv": "3d2b1f6a-18ce-4595-9a73-6fa767f10d8c",
+  "at": "2026-12-02T13:41:04.718Z",
+  "accept": [
+   "2段:check",
+   "2段:estimate"
+  ],
+  "why": "スタッフの実際の一手: 交渉は保留にし、送られた物件の募集状況と初期費用を先に確かめる約束。✨ のヒント（ピックアップ約束／急ぎ）を言い直さないかを見る問題",
+  "stage": "draft",
+  "addedBy": "作業員C（D の頼み）",
+  "id": "q575",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "ヒントの言い直し",
+  "tags": [
+   "REPLY_HINT",
+   "作業員C",
+   "作業員D"
+  ],
+  "source": "本番の見張り line_watch_turns 19481（D の REPLY_HINT_RESPECT_SAID の18番）",
+  "conv": "b37b3859-a4ad-4acd-8707-5ead0437f608",
+  "at": "2026-12-03T03:32:48.154Z",
+  "accept": [
+   "返信"
+  ],
+  "why": "スタッフの実際の一手: 検討中への短い受け止め（気になる点があればいつでも）。✨ のヒント（ピックアップ約束／急ぎ）を言い直さないかを見る問題",
+  "stage": "draft",
+  "addedBy": "作業員C（D の頼み）",
+  "id": "q576",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "ヒントの言い直し",
+  "tags": [
+   "REPLY_HINT",
+   "作業員C",
+   "作業員D"
+  ],
+  "source": "本番の見張り line_watch_turns 19718（D の REPLY_HINT_RESPECT_SAID の18番）",
+  "conv": "fff5b6a3-bff2-4c95-a6d9-2893e7e4e9e0",
+  "at": "2026-12-03T09:56:52.156Z",
+  "accept": [
+   "AIX:viewing_invite"
+  ],
+  "why": "スタッフの実際の一手: 内覧の案内の AIX。✨ のヒント（ピックアップ約束／急ぎ）を言い直さないかを見る問題",
+  "stage": "draft",
+  "addedBy": "作業員C（D の頼み）",
+  "id": "q577",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "ヒントの言い直し",
+  "tags": [
+   "REPLY_HINT",
+   "作業員C",
+   "作業員D"
+  ],
+  "source": "本番の見張り line_watch_turns 19921（D の REPLY_HINT_RESPECT_SAID の18番）",
+  "conv": "3783f340-3ed7-48f6-a993-a2512260c0cf",
+  "at": "2026-12-04T04:10:32.428Z",
+  "accept": [
+   "2段:estimate",
+   "AIX:estimate_sheet"
+  ],
+  "why": "スタッフの実際の一手: 3件の御見積書を作って送る約束。✨ のヒント（ピックアップ約束／急ぎ）を言い直さないかを見る問題",
+  "stage": "draft",
+  "addedBy": "作業員C（D の頼み）",
+  "id": "q578",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "ヒントの言い直し",
+  "tags": [
+   "REPLY_HINT",
+   "作業員C",
+   "作業員D"
+  ],
+  "source": "本番の見張り line_watch_turns 20271（D の REPLY_HINT_RESPECT_SAID の18番）",
+  "conv": "b37b3859-a4ad-4acd-8707-5ead0437f608",
+  "at": "2026-12-04T11:58:30.817Z",
+  "accept": [
+   "返信",
+   "AIX:viewing_invite"
+  ],
+  "why": "スタッフの実際の一手: 内覧の日の都合を返信で伝える。✨ のヒント（ピックアップ約束／急ぎ）を言い直さないかを見る問題",
+  "stage": "draft",
+  "addedBy": "作業員C（D の頼み）",
+  "id": "q579",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "ヒントの言い直し",
+  "tags": [
+   "REPLY_HINT",
+   "作業員C",
+   "作業員D"
+  ],
+  "source": "本番の見張り line_watch_turns 20613（D の REPLY_HINT_RESPECT_SAID の18番）",
+  "conv": "af1911b6-2f65-43c7-97fb-4bc647bb77af",
+  "at": "2026-12-06T09:25:01.660Z",
+  "accept": [
+   "返信"
+  ],
+  "why": "スタッフの実際の一手: 検討中の部屋を送ってもらえれば見積書を作ると返信。✨ のヒント（ピックアップ約束／急ぎ）を言い直さないかを見る問題",
+  "stage": "draft",
+  "addedBy": "作業員C（D の頼み）",
+  "id": "q580",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "ヒントの言い直し",
+  "tags": [
+   "REPLY_HINT",
+   "作業員C",
+   "作業員D"
+  ],
+  "source": "本番の見張り line_watch_turns 20967（D の REPLY_HINT_RESPECT_SAID の18番）",
+  "conv": "4e5daff0-73a1-4999-82ce-c8bba0dc82e5",
+  "at": "2026-12-07T14:33:12.172Z",
+  "accept": [
+   "返信"
+  ],
+  "why": "スタッフの実際の一手: 検討中への受け止めと内覧の案内の一言。✨ のヒント（ピックアップ約束／急ぎ）を言い直さないかを見る問題",
+  "stage": "draft",
+  "addedBy": "作業員C（D の頼み）",
+  "id": "q581",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "ヒントの言い直し",
+  "tags": [
+   "REPLY_HINT",
+   "作業員C",
+   "作業員D"
+  ],
+  "source": "本番の見張り line_watch_turns 21317（D の REPLY_HINT_RESPECT_SAID の18番）",
+  "conv": "4e5daff0-73a1-4999-82ce-c8bba0dc82e5",
+  "at": "2026-12-08T10:33:42.203Z",
+  "accept": [
+   "AIX:property_check_result"
+  ],
+  "why": "スタッフの実際の一手: 物件確認した（募集終了）の AIX。✨ のヒント（ピックアップ約束／急ぎ）を言い直さないかを見る問題",
+  "stage": "draft",
+  "addedBy": "作業員C（D の頼み）",
+  "id": "q582",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "ヒントの言い直し",
+  "tags": [
+   "REPLY_HINT",
+   "作業員C",
+   "作業員D"
+  ],
+  "source": "本番の見張り line_watch_turns 21406（D の REPLY_HINT_RESPECT_SAID の18番）",
+  "conv": "54f412ce-9c68-4d11-9d69-a9df3f811516",
+  "at": "2026-12-08T20:17:55.125Z",
+  "accept": [
+   "2段:check",
+   "AIX:property_check_result"
+  ],
+  "why": "スタッフの実際の一手: 2件の募集状況を確かめる約束。✨ のヒント（ピックアップ約束／急ぎ）を言い直さないかを見る問題",
+  "stage": "draft",
+  "addedBy": "作業員C（D の頼み）",
+  "id": "q583",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "ヒントの言い直し",
+  "tags": [
+   "REPLY_HINT",
+   "作業員C",
+   "作業員D"
+  ],
+  "source": "本番の見張り line_watch_turns 22003（D の REPLY_HINT_RESPECT_SAID の18番）",
+  "conv": "effba46a-ac5c-466f-8e42-2a14443d1eed",
+  "at": "2026-12-09T16:30:19.134Z",
+  "accept": [
+   "2段:pickup"
+  ],
+  "why": "スタッフの実際の一手: 希望の地域全域から急ぎピックアップする約束。✨ のヒント（ピックアップ約束／急ぎ）を言い直さないかを見る問題",
+  "stage": "draft",
+  "addedBy": "作業員C（D の頼み）",
+  "id": "q584",
+  "addedAt": "2026-12-10"
  }
 ]
