@@ -29,7 +29,8 @@
 | | ⑥ MOVE_IN_LINE（入居の時期と期限の1行・12問×3）（2026-12-09 追加: 上げ忘れ） | なし | $1.08 |
 | | ⑦ COMPANY_FACT_PRORATED_MGMT（日割は管理費込み・6問×3・下書きの段）（2026-12-09 作業員L2 の頼み） | なし | $0.63 |
 | | ⑧ 作業員D の手元の台本（係の外・DeepSeek の安い時間に合わせる・DB に書かない）: `LLM_TEST_MODE=deepseek-all npx tsx --env-file=.env.local scripts/compare-image-read-rooms.ts --n=40 --out=.claude/exam-cache/d-compare-image-read-rooms-1211.json`（IMAGE_READ_ROOMS の off/off/on の読み比べ）（2026-12-10 統括役の頼み） | なし | $0.12 |
-| | 計 | | **≒ $4.6〜5.1** |
+| | ⑨ SCREENING_STATIC_TEXTS_EXTRA（網に通す前に取り除くこちらの決まった文の足し）: 12/10 22:00 に手元で6問（q083・q039・q065・q405・q393・q568）を1回ずつ流して当たった文を集めた（$0.2・12/10 の晩）→ 12/11 昼に表へ入れて tsc-remote → 12/11 晩に off/on（同じ6問＋守り・下書きでなくブレインの段）（2026-12-10 統括役の決め） | なし | $0.5 |
+| | 計 | | **≒ $5.1〜5.6** |
 | **12/12** | ① 12/10〜11 で効いた物の最後の Claude（場面ごとに1〜2回・PRORATED は q160 を1回） | 前の晩の DeepSeek で悪化0・効きあり | $1〜2 |
 | | ② 12/10〜11 で揺れて決まらなかった問題の積み直し | — | $0.5〜1 |
 | | 計 | | **≒ $1.5〜3** |
