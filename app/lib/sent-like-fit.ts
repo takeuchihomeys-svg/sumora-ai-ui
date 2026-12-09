@@ -45,7 +45,9 @@ export const SENT_LIKE_RULE = {
 } as const;
 
 export function sentLikeEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.STAR_SENT_LIKE ?? "").trim().toLowerCase() === "on";
+  // 2026-12-10 作業員D（統括役の決め）: 段階の名簿で読む（本番で pct を入れられる）。画面からも読まれ得るので switch-stage を import せず globalThis.__switchStagedOn の口（口が無い所は今までと同じ env の =on だけ・既定 off）
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("STAR_SENT_LIKE", env, { kind: "off" }) : String(env.STAR_SENT_LIKE ?? "").trim().toLowerCase() === "on";
 }
 
 const toHalf = (s: string) => s.replace(/[０-９Ａ-Ｚａ-ｚ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));

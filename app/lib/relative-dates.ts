@@ -19,7 +19,9 @@ import type { LedgerEntry } from "./action-ledger";
 const DAY_MS = 86_400_000;
 
 export function relativeDatesEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BRAIN_RELATIVE_DATES ?? "").trim().toLowerCase() === "on";
+  // 2026-12-10 作業員D（統括役の決め）: 段階の名簿で読む（本番で pct を入れられる）。画面からも読まれ得るので switch-stage を import せず globalThis.__switchStagedOn の口（口が無い所は今までと同じ env の =on だけ・既定 off）
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("BRAIN_RELATIVE_DATES", env, { kind: "off" }) : (env.BRAIN_RELATIVE_DATES ?? "").trim().toLowerCase() === "on";
 }
 export function relativeStaleDays(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): number {
   const n = Number(env.STALE_MATERIAL_DAYS ?? "");
