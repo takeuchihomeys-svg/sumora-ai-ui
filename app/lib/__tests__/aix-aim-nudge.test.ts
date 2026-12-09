@@ -1,6 +1,6 @@
 // 実行: npx tsx app/lib/__tests__/aix-aim-nudge.test.ts（決定論・LLM/DB なし・文は作った物＝竹内さんの型の言い換え）
 // 2026-12-09 作業員L2（台帳 #796・87e7dba6）: AIX の2通目に内覧か申込への一言を1つ（AIX_BRAIN_AIM_NUDGE・既定 off）
-import { resolveAimNudgeKind, applyAimNudge, prevSecondInviteOf, prevSecondInviteFromMessages, inviteKindOfText, AIM_NUDGE_LINE, aixBrainAimNudgeOn } from "../aix-aim-nudge";
+import { resolveAimNudgeKind, applyAimNudge, prevSecondInviteOf, prevSecondInviteFromMessages, inviteKindOfText, AIM_NUDGE_SKIP_ACTIONS, AIM_NUDGE_LINE, aixBrainAimNudgeOn } from "../aix-aim-nudge";
 import { STAGED_SWITCHES } from "../switch-stage";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log("  OK ", name); } else { fail++; console.log("  NG ", name); } };
@@ -57,5 +57,6 @@ t("見積の一言は無い（型は内覧と申込の2つだけ）", Object.key
   t("今送る文は前に数えない", prevSecondInviteFromMessages([{ ...aixNo, text: PREV_V[0] }], { excludeText: PREV_V[0] }) === null);
   t("文1つの種類（行の門なし）", inviteKindOfText(PREV_V[0]) === "viewing" && inviteKindOfText("資料です") === null);
 }
+t("数えた範囲の外の型（見積書 等）は添えない名簿", ["estimate_sheet", "condition_hearing", "application_push", "meeting_place"].every((a) => AIM_NUDGE_SKIP_ACTIONS.has(a)) && !AIM_NUDGE_SKIP_ACTIONS.has("property_send"));
 console.log(`aix-aim-nudge: ${pass} pass / ${fail} fail`);
 if (fail) process.exitCode = 1;

@@ -123,6 +123,9 @@ export function inviteKindOfText(text: string | null | undefined, opts?: { stric
 
 import { isAckOnlyTurn } from "./ack-topic-scope";
 
+/** 添えない AIX の型（数えた範囲の外: 見積書・聞き取り・申込の案内・集合場所。見積書の2通目は竹内さんの誘い 53/89・申込 28 で別に数える） */
+export const AIM_NUDGE_SKIP_ACTIONS: ReadonlySet<string> = new Set(["estimate_sheet", "condition_hearing", "application_push", "meeting_place"]);
+
 export type NudgeMsg = { sender: string; text?: string | null; isAix?: boolean; atMs?: number | null };
 /** 手打ちの誘いを AIX の2通目の続きと見る間（送った後30分以内・間にお客様の発言なし） */
 export const HAND_INVITE_WINDOW_MS = 30 * 60e3;

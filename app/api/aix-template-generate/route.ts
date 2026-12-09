@@ -2757,7 +2757,8 @@ ${text}
     //   この会話で前に送った2通目に同じ誘いがあった時だけ（竹内さん本人の文で分かれ目はそこ・aix-aim-nudge.ts の上の注）。既定 off（AIX_BRAIN_AIM_NUDGE・段の表）
     try {
       const nudge = await import("@/app/lib/aix-aim-nudge");
-      if (nudge.aixBrainAimNudgeOn()) {
+      // 数えた範囲（竹内さん本人の AIX の2通目 122通）の外の型（見積書・聞き取り・申込の案内・集合場所）は添えない（12/09・見積書の2通目は申込の誘いが多い＝別に数える）
+      if (nudge.aixBrainAimNudgeOn() && !nudge.AIM_NUDGE_SKIP_ACTIONS.has(String(actionType ?? ""))) {
         const ar = (brainMeta as { apply_route?: { node?: string | null; branch?: string | null } } | null)?.apply_route ?? null;
         const msgs = (recentMessages ?? []) as Array<{ sender: string; text: string; isAix?: boolean; rawCreatedAt?: string }>;
         let i = msgs.length - 1;
