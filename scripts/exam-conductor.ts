@@ -1338,14 +1338,14 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
     //   要求の並びも答えの行も同じ問題を「届かない」として外す候補にする（scripts/lib/exam-input-probe.ts・3つ全部がそろった時だけ・stub は入力だけのスイッチの時だけ）。
     //   EXAM_SELECT_INPUT_DIFF: off（既定）／shadow＝記録だけ／on＝外す。守りの問題は外さない。子は1本10分まで（超えたら全部残す）
     {
-      const { inputDiffMode, probeEnvs, compareProbe, probeLine } = await import("./lib/exam-input-probe");
+      const { inputDiffMode, probeEnvs, compareProbe, probeLine, probeGiveUp, probeRecordOffOn } = await import("./lib/exam-input-probe");
       const pm = inputDiffMode(process.env);
       const onSwP = Object.entries((j.env ?? {}) as Record<string, string>).filter(([k, v]) => !k.startsWith("EXAM_") && String(v).trim().toLowerCase() === "on").map(([k]) => k);
       const guardSet = new Set(j.guards ?? []);
       const targets = ids.filter((id) => !guardSet.has(id));
       if (pm !== "off" && targets.length && onSwP.length && !j.dig && (!j.runner || j.runner === "brain-exam")) {
         try {
-          const envs = probeEnvs((j.env ?? {}) as Record<string, string>, onSwP);
+          const envs = probeEnvs((j.env ?? {}) as Record<string, string>, onSwP, { recordOff: probeRecordOffOn(process.env) });
           const rowsOf = async (side: "off" | "on") => {
             const pl = `${j.label}-probe-${side}`;
             const po = join(RES, `${pl}.out.log`);
@@ -1357,7 +1357,15 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
             await cleanupRun(j.cwd, pl, po);
             return rows;
           };
-          const r = compareProbe({ ids: targets, off: await rowsOf("off"), on: await rowsOf("on"), onSwitches: onSwP });
+          // 2026-12-09 作業員L2（統括役の頼み）: off の側で半分以上が使えない（録音が引けない等）なら on の側を流さず、絞らずに本番へ（probe の時間を無駄にしない）
+          const offRows = await rowsOf("off");
+          const gu = probeGiveUp(targets, offRows);
+          if (gu.giveUp) {
+            log(`  同じコミットの on/off の入力の比べ（EXAM_SELECT_INPUT_DIFF=${pm}）: off の側で ${gu.unusable}/${gu.n}問が使えない（録音が引けない・止まった）→ 絞らずに本番へ（on の側は流さない）`);
+            (j as unknown as Record<string, unknown>).inputProbe = { mode: pm, drop: [], counts: { 諦めた: 1, 使えない: gu.unusable, 問題: gu.n } };
+            throw new Error("__probe_give_up__");
+          }
+          const r = compareProbe({ ids: targets, off: offRows, on: await rowsOf("on"), onSwitches: onSwP });
           log(`  ${probeLine(r, pm, targets.length)}`);
           (j as unknown as Record<string, unknown>).inputProbe = { mode: pm, drop: r.drop, counts: r.counts }; // 後で結果と突き合わせる（shadow の見落とし0の確かめ）
           if (pm === "on" && r.drop.length && r.drop.length < targets.length && !process.argv.includes("--force")) {
@@ -1365,7 +1373,7 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
             for (let k = ids.length - 1; k >= 0; k--) if (dropSet.has(ids[k])) ids.splice(k, 1);
             j.only = ids.join(",");
           }
-        } catch (e) { log(`  同じコミットの on/off の入力の比べ: できない（${String(e instanceof Error ? e.message : e).slice(0, 100)}・外さない）`); }
+        } catch (e) { if (e instanceof Error && e.message === "__probe_give_up__") { /* 上で記録した・外さない */ } else log(`  同じコミットの on/off の入力の比べ: できない（${String(e instanceof Error ? e.message : e).slice(0, 100)}・外さない）`); }
       }
     }
     const rp = jobRepsPlan(j, ids);

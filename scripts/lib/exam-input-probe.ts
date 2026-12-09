@@ -82,10 +82,31 @@ export function inputDiffMode(env: Record<string, string | undefined> = process.
   return v === "on" ? "on" : v === "shadow" ? "shadow" : "off";
 }
 /** 子の env: 試すスイッチを off にした物と on の物。LLM は呼ばない（probe）・判定なし・前の比べなし */
-export function probeEnvs(jobEnv: Record<string, string>, onSwitches: readonly string[]): { off: Record<string, string>; on: Record<string, string> } {
+/**
+ * 2026-12-09 作業員L2（統括役の頼み）: opts.recordOff（係の EXAM_PROBE_RECORD_OFF=on）の時は off の側だけ、録音が無い呼び出しを本当に呼んで録る（LLM_CASSETTE_PROBE_RECORD=on）。
+ *   on の側は録らない＝要求が off と同じなら off の録音を引き、違えば止まる（残す）。既定 off＝今まで通り（両方とも録音・stub だけ）
+ */
+export function probeEnvs(jobEnv: Record<string, string>, onSwitches: readonly string[], opts: { recordOff?: boolean } = {}): { off: Record<string, string>; on: Record<string, string> } {
   const base: Record<string, string> = { ...jobEnv, LLM_CASSETTE: "probe", EXAM_INPUT_DIFF: "off" };
-  const off = { ...base }; for (const s of onSwitches) off[s] = "off";
+  delete base.LLM_CASSETTE_PROBE_RECORD;
+  const off: Record<string, string> = { ...base, ...(opts.recordOff ? { LLM_CASSETTE_PROBE_RECORD: "on" } : {}) }; for (const s of onSwitches) off[s] = "off";
   return { off, on: { ...base } };
+}
+export const probeRecordOffOn = (env: Record<string, string | undefined> = process.env): boolean => String(env.EXAM_PROBE_RECORD_OFF ?? "").trim().toLowerCase() === "on";
+
+/** 比べに使えない行（無い・失敗・録音で止まった・呼び出しが無い）＝「null」 */
+export function probeRowUnusable(r: ProbeRow | undefined): boolean {
+  return !r || stopped(r) || !(r.llmCalls ?? []).length;
+}
+/**
+ * 2026-12-09 作業員L2（統括役の頼み・作業員C の probe で11問のほぼ全部が null・1問13〜16秒）: off の側で半分以上が使えなければ、on の側を流さずに絞りを諦める
+ *   （on を流しても残すしかない＝probe の時間の無駄）。問題が無い時も諦める
+ */
+export function probeGiveUp(ids: readonly string[], offRows: readonly ProbeRow[]): { giveUp: boolean; unusable: number; n: number } {
+  const by = new Map(offRows.map((r) => [r.id, r]));
+  const uniq = [...new Set(ids)];
+  const unusable = uniq.filter((id) => probeRowUnusable(by.get(id))).length;
+  return { giveUp: !uniq.length || unusable * 2 >= uniq.length, unusable, n: uniq.length };
 }
 /** 1行の記録 */
 export function probeLine(r: ProbeResult, mode: InputDiffMode, n: number): string {

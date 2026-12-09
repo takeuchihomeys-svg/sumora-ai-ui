@@ -483,7 +483,11 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
       logCall({ pk, key, sha: shaOfBody(hit.body), action, src: "replay" });
       return new Response(hit.body, { status: hit.status, headers: { "content-type": hit.contentType, [CASSETTE_HEADER]: "replay" } });
     }
-    if (o.mode === "probe") {
+    // 2026-12-09 作業員L2（統括役の頼み・作業員C の probe で地図の子11問がほぼ全部 null）: 新しい問題・今のコミットで要求が変わった所は録音が無く、
+    //   近い録音の探しも録音が多すぎて打ち切り（NEAREST_MAX_FILES）＝stub も引けずに止まっていた。LLM_CASSETTE_PROBE_RECORD=on（係が off の側だけに付ける）の時は、
+    //   録音が無ければ本当に呼んで probe の鍵（スイッチの指紋なし・回なし＝前（main）の1回目と同じ鍵）で録る。on の側は付けない＝要求が同じならその録音を引き、違えば今まで通り止める（残す）
+    const probeRecord = o.mode === "probe" && String(env.LLM_CASSETTE_PROBE_RECORD ?? "").trim().toLowerCase() === "on";
+    if (o.mode === "probe" && !probeRecord) {
       const lim: { truncated?: boolean } = {};
       const near0 = nearestEntry(o.dir, action, tagNow(), normBody, lim);
       const near = lim.truncated ? null : near0; // 打ち切りで探した時は off と on で別の録音になりうる＝使わない（止める＝残す側）
@@ -495,7 +499,7 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
       }
       // 近い録音も無い＝strict と同じに止める（下の strict の枝へ）
     }
-    if (o.mode === "strict" || o.mode === "probe") {
+    if (o.mode === "strict" || (o.mode === "probe" && !probeRecord)) {
       // 2026-11-27 作業員L（統括役の了承 B）: 印だけ見る回（EXAM_MARKS_PREFLIGHT=on）は近い録音を探さない（見出しは要らない・速さが要る）
       //   録った答えがある時（数が足りないだけ）も見出しに使わないので探さない
       const skipNear = env.EXAM_MARKS_PREFLIGHT === "on" || o.mode === "probe";
