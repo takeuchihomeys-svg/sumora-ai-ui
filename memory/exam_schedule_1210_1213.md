@@ -19,7 +19,8 @@
 | | ③ #617 APPLY_ROUTE_NEXT_BY_TURN（12問×3） | なし | $1.08 |
 | | ④ #739 VIEWING_SCHEDULED_STATE_LINE＋MOVE_IN_LATER_STATE_LINE を1本に（3問×3） | なし（2つとも親なし） | $0.27 |
 | | ⑤ #1024 APPLY_READINESS_WIDE（26問×3）（統括役の決め 12/09: 12/10 に入れる） | なし | $2.34 |
-| | 計（予約済み `queue-night-1210-c.sh`・13:15Z に ②〜⑤ を積む） | | **≒ $6.3** |
+| | ⑥ 作業員L2 l2-aim-nudge-exam-1210（AIX_BRAIN_AIM_NUDGE off/on×3・物件オススメの2通目 30問・会話 YUMA4・係の cmd・22:30 JST より後・`--cap-usd=1`）（統括役の決め 12/09）。ブレインの試験とぶつかる時は L2 の方を後ろにずらす | なし（一言は LLM の後の決まった処理） | $0〜0.5（上限 $1） |
+| | 計（②〜⑤ は予約済み `queue-night-1210-c.sh`・13:15Z。⑥ は作業員L2 が積む） | | **≒ $6.8〜7.3** |
 | **12/11** | ① SEARCH_RESULT_PREF_LINE（13問×2・台本は用意済み `queue-search-result-pref-line-1211.sh`） | `EXAM_PREF_MAP_SEED=columns` | $0.78 |
 | | ② PREF_MAP_MOVE_IN（11問×2） | 親 `PREF_MAP_BRAIN=on`（関所 SWITCH_PREREQ）・`EXAM_PREF_MAP_SEED=columns` | $0.66 |
 | | ③ PREF_MAP_AREA_UNREAD（11問×2） | 親 `PREF_MAP_BRAIN=on`・`EXAM_PREF_MAP_SEED=columns` | $0.66 |
