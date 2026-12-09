@@ -244,5 +244,22 @@ console.log("■ L2 の station-direct でつないだ言い方（①②③⑤�
   t("スイッチ off の築年数「0〜35」・徒歩「15以内」は数を作らない（今まで通り）", !c3off?.parts.some((p) => (p.item === "building_age" || p.item === "walk") && p.norm && Object.keys(p.norm).length));
 }
 
+// 2026-12-09 作業員D（CONDITION_KINDS_MORE 既定 off・竹内さんの決め 12/09: 築浅＝築10年以内・駅近＝徒歩10分以内・広めは数を決めつけない・新築は印）
+{
+  const MORE = { CONDITION_KINDS_MORE: "on" };
+  const F = { floor_plan: "広めの1LDK", building_age: "築浅", walk: "駅近め", rent: "10万以内" };
+  const off = buildConditionTiers({ form: F, env: {} })!;
+  const on = buildConditionTiers({ form: F, env: MORE })!;
+  const part = (c: typeof on, item: string) => c.parts.find((p) => p.item === item);
+  t("more off（既定）: 築浅・駅近は数なし・広めは部品なし（今まで通り）", part(off, "building_age")?.norm == null && part(off, "walk")?.norm == null && !part(off, "floor_area"), off.parts);
+  t("more on: 築浅 → years 10（竹内さんの決め）", part(on, "building_age")?.norm?.years === 10, part(on, "building_age"));
+  t("more on: 駅近め → minutes 10・near の印", part(on, "walk")?.norm?.minutes === 10 && part(on, "walk")?.norm?.near === true, part(on, "walk"));
+  t("more on: 広め → 広さの部品（norm なし＝検索の値にしない）・段の広さは空のまま", part(on, "floor_area") != null && part(on, "floor_area")?.norm == null && on.tiers[0].floor_area_min == null && on.tiers[0].room_jo_min == null, on.tiers[0]);
+  t("more on: 新築 → years 10・newBuild の印", buildConditionTiers({ form: { building_age: "新築希望", rent: "8万" }, env: MORE })!.parts.find((p) => p.item === "building_age")?.norm?.newBuild === true);
+  t("more on: 数のある答えは数のまま（築15年以内・徒歩7分）", buildConditionTiers({ form: { building_age: "築浅 15年以内", walk: "徒歩7分", rent: "8万" }, env: MORE })!.parts.filter((p) => p.item === "building_age" || p.item === "walk").map((p) => p.norm?.years ?? p.norm?.minutes).join(",") === "15,7");
+  t("more on: こだわらない言い方は数を作らない（新築じゃなくても・駅近じゃなくても）", buildConditionTiers({ form: { building_age: "新築じゃなくても大丈夫", walk: "駅近じゃなくても", rent: "8万" }, env: MORE })!.parts.filter((p) => p.item === "building_age" || p.item === "walk").every((p) => p.norm == null));
+  t("more on: 広めが第二でも段を増やさない", buildConditionTiers({ form: { floor_plan: "1LDK、できれば広めでも可", rent: "8万" }, env: MORE })!.tiers.length === buildConditionTiers({ form: { floor_plan: "1LDK、できれば広めでも可", rent: "8万" }, env: {} })!.tiers.length);
+}
+
 console.log(`\n結果: ${ok} OK / ${ng} NG`);
 if (ng) process.exit(1);

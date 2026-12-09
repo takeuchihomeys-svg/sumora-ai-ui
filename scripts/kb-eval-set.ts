@@ -519,6 +519,10 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   {q: "待ち合わせ場所の住所",gold: ["1290264c","0de29196"],scene: "viewing",ho: true,from: "scene-ho"},
   {q: "申込誘導を書きすぎる",gold: ["69d76722","aef0a1df"],scene: "apply",ho: true,from: "scene-ho"},
   {q: "申込後の審査の進捗を聞かれた",gold: ["06d1bef5","e52ff713"],scene: "apply",ho: true,from: "scene-ho"},
+  // 2026-12-09 作業員D 竹内さんの決め（築浅・駅近の数・KB c6937cd4）
+  {q: "築浅は何年以内で探す",gold: ["c6937cd4"],from: "owner-1209"},
+  {q: "駅近と言われたら徒歩何分で検索する",gold: ["c6937cd4"],from: "owner-1209"},
+  {q: "広めの部屋の希望を検索の値にするか",gold: ["c6937cd4"],from: "owner-1209"},
   // 2026-11-11 作業員9 竹内さんの土台（過去のセッションの指摘を掘り起こして入れた行・KB 60931c54）
   {q: "時期を聞く質問にご連絡遅くなりのお詫びを付けた",gold: ["06191a54"],scene: "question",from: "owner-base-1111"},
   {q: "退去予定の部屋の申込でキャンセル無料と言い切る",gold: ["abc56308"],scene: "apply",from: "owner-base-1111"},
