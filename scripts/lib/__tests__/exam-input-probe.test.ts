@@ -51,6 +51,12 @@ const row = (id: string, pks: string[], o: Partial<ProbeRow> = {}, src = "replay
     t("諦め: 4問中1問だけ使えない → 続ける", !probeGiveUp(["g1", "g2", "g4", "g5"], [okR, badR, row("g4", ["p1"]), row("g5", ["p1"])]).giveUp);
     t("諦め: 行が無い問題も使えないに数える（11問中10問 null）", probeGiveUp(Array.from({ length: 11 }, (_, i) => `n${i}`), [row("n0", ["p1"])]).unusable === 10);
     t("諦め: 問題が無ければ諦める", probeGiveUp([], []).giveUp);
+    const { probeCleanupParallelOn, cleanupParallelOk } = await import("../exam-input-probe");
+    t("片付けの同時: 既定 off・on で on", !probeCleanupParallelOn({}) && probeCleanupParallelOn({ EXAM_PROBE_CLEANUP_PARALLEL: "on" }));
+    t("片付けの同時: 別々の会話4つは同時でよい", cleanupParallelOk([{ conv: "YUMA2" }, { conv: "YUMA3" }, { conv: "YUMA4" }, { conv: "YUMA5" }]));
+    t("片付けの同時: 同じ会話が2回出れば1つずつ", !cleanupParallelOk([{ conv: "YUMA2" }, { conv: "YUMA2" }]));
+    t("片付けの同時: main の子と作業ツリーの同じ名前は別（別の作業ツリー）", cleanupParallelOk([{ conv: "YUMA2" }, { conv: "YUMA2", child: true }]));
+    t("片付けの同時: 1つだけなら同時にしない", !cleanupParallelOk([{ conv: "YUMA2" }]));
     const e = probeEnvs({ SW: "on", OTHER: "on", EXAM_X: "1" }, ["SW"]);
     t("子の env: 試すスイッチだけ off・ほかはそのまま・probe・入力の差なし", e.off.SW === "off" && e.off.OTHER === "on" && e.on.SW === "on" && e.off.LLM_CASSETTE === "probe" && e.on.EXAM_INPUT_DIFF === "off");
     t("スイッチ: 既定 off・shadow・on", inputDiffMode({}) === "off" && inputDiffMode({ EXAM_SELECT_INPUT_DIFF: "shadow" }) === "shadow" && inputDiffMode({ EXAM_SELECT_INPUT_DIFF: "on" }) === "on");
@@ -129,6 +135,26 @@ const row = (id: string, pks: string[], o: Partial<ProbeRow> = {}, src = "replay
     await makeCassetteFetch(inner, { mode: "record", dir, stats: stats("record"), env: {}, log: quiet })(URL_A, req("索引に足される録音"));
     await flushCassette();
     t("索引: 録るたびに足される", nearestEntryIndexed(dir, "brain_full", { problem: "p6" }, "x")?.tag.problem === "p6");
+    // 2026-12-09 作業員L2（統括役の頼み②）: 同じ鍵の書き直し（答えを足すだけ）は索引に足さない・重なりは1回で外す
+    {
+      const file = nearIndexFile(dir, "brain_full");
+      const n0 = readFileSync(file, "utf8").split("\n").filter(Boolean).length;
+      setCassetteTag({ problem: "p6", rep: "1" });
+      await makeCassetteFetch(inner, { mode: "record", dir, stats: stats("record"), env: {}, log: quiet })(URL_A, req("索引に足される録音")); // 同じ鍵に2つ目の答えを足す（ファイルの書き直し）
+      await flushCassette();
+      t("索引: 同じ鍵に答えを足す書き直しでは行が増えない", readFileSync(file, "utf8").split("\n").filter(Boolean).length === n0);
+      const { dedupeIndexText } = await import("../cassette-index");
+      const d = dedupeIndexText(`{"k":"a","p":"q1"}
+{"k":"b","p":"q2"}
+{"k":"a","p":"q1"}
+書きかけ
+
+`);
+      t("重なりを外す: 4行→2鍵・最初の行を残す・読めない行も外す", d.before === 4 && d.keys.join() === "a,b" && d.text === `{"k":"a","p":"q1"}
+{"k":"b","p":"q2"}
+`);
+      t("重なりを外す: 空は空", dedupeIndexText("").text === "" && dedupeIndexText("").before === 0);
+    }
   }
   rmSync(dir, { recursive: true, force: true });
 
