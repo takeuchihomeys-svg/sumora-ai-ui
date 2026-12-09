@@ -74,6 +74,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   VIEWED_STATE_LINE: "viewed_state", // 2026-11-28 #739 内覧後の駅の状態の1行を足した番
   VIEWING_SCHEDULED_STATE_LINE: "viewing_scheduled_state", // 2026-12-09 作業員D #739 内覧予定の駅の状態の1行を足した番
   MOVE_IN_LATER_STATE_LINE: "move_in_later_state", // 2026-12-09 作業員D #739 入居まで約110日の線の内の1行を足した番
+  NEW_ARRIVAL_WAIT_STATE_LINE: "new_arrival_wait_state", // 2026-12-09 作業員D #739 の残り 新着待ちの約束から何日・約束の後の条件の言い直しの1行を足した番
   ROUTE_ESTIMATE_NEXT_REPLY: "route_estimate_next", // 2026-11-28 #804 見積の駅の次の一手の候補を返信へ替えた番
   CHECK_ORDER_GUIDE: "check_order_guide", // 2026-11-27 #818 竹内さんの P0 7d6fe3eb（確かめる順番となぜの1行を材料に足した番）
   EQUIPMENT_WISH_LOOKUP: "equip_wish", // 2026-11-29 作業員A（試験の要る物で効く問題がある物の印・brain-core の material_marks.equip_wish＝設備の希望の1行を足した番）
