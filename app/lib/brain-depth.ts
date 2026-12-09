@@ -4,6 +4,7 @@
 // 学び（project_brain_weaknesses）: 「速く・じっくり」を全部の番に一律で試して効かなかった → 深さは場面と状態で決める。
 // 第1段（この版）: 深さと理由を毎回ログ（brain:depth）に残すだけ。判断・費用は変えない。数えてから（浅すぎ＝材料が届かない外れ／深すぎ＝読み直しの費用）
 //   軽い番の引き継ぎ（LLM を安い物にする・呼ばない）を次の段で入れる。テスト: app/lib/__tests__/brain-depth.test.ts
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 export type BrainDepth = "light" | "normal" | "deep";
 export type DepthInput = {
@@ -37,7 +38,7 @@ const DEEP_WORDS: ReadonlyArray<[string, RegExp]> = [
 
 // 2026-11-13 作業員5（統括役・竹内さん「Claude Code にあって統括に無い部分」・KB ef6626d7「状況に応じて読む深さを変える」）: 札を足す第3段（BRAIN_DEPTH_V2=on・既定 off・記録だけ）。
 //   疑い（「おとり物件てことですか」11865 は今「一般」）・指す物が2つ以上・72時間ぶりの再開・持ち込みは普通以上・お礼と了承だけは40字まで浅い（12592「こちらこそありがとうございました！分かりました！」は今「一般」）
-export const brainDepthV2On = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.BRAIN_DEPTH_V2 ?? "").trim().toLowerCase() === "on";
+export const brainDepthV2On = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("BRAIN_DEPTH_V2", env);
 const DOUBT_RE = /おとり|囮|本当(?:に|ですか)|怪し|騙|詐欺|嘘|大丈夫なんですか|信用|不安/;
 export function decideBrainDepth(i: DepthInput, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): { depth: BrainDepth; reason: string } {
   const v2 = brainDepthV2On(env);

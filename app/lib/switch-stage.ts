@@ -214,6 +214,12 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "LINE_WEBHOOK_GAPS", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 受信の知らない種類の通を1行で残す・channel secret の無い時に貯める（会話の分かる所だけ会話の段・secret の無い所は env／all だけ）
   { name: "SHARED_REF_GUARD_1121", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 「お送り頂きました物件」への置き換えの守り（返信の番の入れ物の中で読む）
   { name: "CUSTOMER_IMAGE_DEEP_READ", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: お客様の物件の画像の深い読み（読む画像の会話ごとに入れ物の中で読む）
+  { name: "BRAIN_DEPTH_V2", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）: 深さの記録（depthGateRecord）を meta に足す（brain-core が番ごとに読む）
+  { name: "BRAIN_READ_CANDIDATES", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）: brain-core が読み込み時の定数で読む（BRAIN_READ_CANDIDATES_ON）＝段の yuma・pct は効かない・上げる時は all か env
+  { name: "LATENT_FIVE", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）: brain-core が読み込み時の定数で読む（BRAIN_LATENT_FIVE_ON）＝段の yuma・pct は効かない・上げる時は all か env
+  { name: "CONDITION_SHAPE_KEEP_FIRST_ONLY", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）: 条件の番の型の注記の継続の約束を初回だけ（generate-reply）
+  { name: "COMPOSE_PHRASE_CATALOG", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）: 竹内さんの言い方の骨と割合の表（書き手の注記）
+  { name: "COMPOSE_PLAN_ROWS_V2", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）: 設計図の1行を10欄に（書き手の注記）
   { name: "BRAIN_FLOW_SIGNALS", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
   { name: "PROMISE_DEADLINE_WORDS", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
   { name: "TASK_RESULT_TO_LEDGER", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
