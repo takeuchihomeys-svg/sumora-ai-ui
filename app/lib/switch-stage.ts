@@ -301,6 +301,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "ACK_HEAD_ADDON_ASK", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（q567）: 了承の頭＋条件の言い足しの番で、ブレインの asks に無い言い足しの行を ask として足す（道は変えない・ack-head-addon-ask.ts）
   { name: "COND_TEXT_NUMERIC_FILL", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（統括役の頼み・65c2df5b 築浅）: format・p4 の書き込みで新しく足された文字（築浅・〇万以内・〇㎡以上）から数の列を一緒に書く（関所 gatePrefMapPath の入口・cond-text-numeric.ts）
   { name: "ESTIMATE_CHECK_FIRST", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さんの決め a092eb66・棚卸し）: 確認＋見積の約束の残り／7日以内にこちらが送り・確かめていない部屋の見積の依頼は【物件確認した】が先（estimate-check-first.ts）
+  { name: "BRAIN_DEMOTE_CHECK_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さん 7c426287「確認の約束はブレインにまかせてよい」）: ブレインの依頼に確認の約束が無い番は check_question で書き換えない（check-question-brain-first.checkQuestionKeepSrc）
   { name: "SENT_SCOPE_EQUIPMENT_AIX", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: 送った物件の中の設備の問い→材料の1行と check_pattern sent_equipment（AIX 物件について→設備について）
   { name: "CHECK_NAME_FILL", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: 物件確認した の物件名の先入れと記録（決定論）
   { name: "PROPERTY_AGE_FROM_YEAR", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: お客様が送った物件の資料の築年を「築年月」の形からも取る（決定論の読み取り）

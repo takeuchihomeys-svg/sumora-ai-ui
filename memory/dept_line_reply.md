@@ -9669,3 +9669,10 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 - 主のお部屋の見積の依頼（9de893ed）: 7日以内にこちらが送った部屋 → 見積書 3/3、送ってから7日より前・送っていない部屋 → 物件確認した 4/4（fecda03f・3d2b1f6a×2・288d474a）。7日は 10/16 の estimate_stale と同じ線。
 - 直し: app/lib/estimate-check-first.ts（promiseEstimateCheckFirst・focusedEstimateCheckFirst）。brain-core は値を渡す1行×2。FOCUSED_ESTIMATE_ASK_WIDE で広がった依頼も鮮度の門を通る。ログ brain:estimate-check-first。
 - テスト: app/lib/__tests__/estimate-check-first.test.ts（実物の4番・13）。
+
+### 2026-12-09 作業員F: 確認の約束の決め打ちをブレインにまかせる（BRAIN_DEMOTE_CHECK_PROMISE・既定 off・竹内さん 7c426287）
+- 竹内さん 12/09 深夜「確認の約束はブレインにまかせてよい」。two_stage_promise(check_question) は、ブレインの turn_contract の asks に確認の約束が無い時だけ材料＋ログに落とす（ブレインの aix をそのまま使う・空なら返信）。約束がある時・契約が空の時は今まで通り。
+- 効きは小さい見込み: check_question の 69 番のうち 66 はブレイン自身の契約に約束があった（「26 対 3」は空の la を返信と数えた偏り）。手打ちの結果の番（90日 59）で check_question が返信に書き換えたのは 4。
+- 直し: app/lib/check-question-brain-first.ts の checkQuestionKeepSrc（KEEP_AIX が先・次に約束なしの降格）。brain-core は値を読むだけ（TS2563）。ログ brain:check-question-keep-aix の why=brain_no_check_promise。
+- テスト: app/lib/__tests__/check-question-demote.test.ts（実物 ac34b364・851a4789・2cc8695b）。
+- 「確認の結果を伝える番」の調べ（読むだけ）: 約束から1時間内の相槌は結果の番が 51% でブレインは既に物件確認したを選べている。見分けられないのは約束なしで電話してすぐ答える番（スタッフが今確かめている事が AI に見えない）→ 要る材料は確認の札の開け閉めの記録。
