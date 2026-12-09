@@ -9631,3 +9631,14 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 - 2日の型: A 範囲（設備）1・C 持ち込みの物件に条件の変更 3会話5番（3bc32fb5 12/09 朝・af78236a 12/07 16:35・3ec3e8a4 12/08）・C' 検討中の物件への頼み（駐車場を見積に）1・D 送った中から選んだ番（内覧か見積か）1・B 逆向き 0。
 - 直し: app/lib/brain-cond-object-source.ts（brain-core の出口で1回消す・条件の言い方が残る番は消さない・印 cond_object_source／_kept）＋ route の「現在話している物件」の行を BRAIN_COND_OBJECT_GUARD の線で守る。試験 app/lib/__tests__/brain-cond-object-source.test.ts（24）。
 - 洗い出し: scripts/audit-sent-scope-similar.ts（読むだけ・昼は --days=3 まで）。属性の読み app/lib/sent-scope-attr.ts。KB は kb-insert の行（題「ブレインの condition_change_type は守りの2か所の他に7つの道で…」）。
+
+### 2026-12-09 作業員F: 探す話の中の「この部屋みたいに」の指し先（PROPERTY_REF_ANCHOR_HINT・既定 off・q034 58ae93f3）
+- 元: 作業員C の見つけ。お客様「…この部屋みたいに、…10万円くらいの1LDKあったりしますか？？」→ ブレインの current_property が最初に送った物件（13回中8回）で、直前に確かめた持ち込みの物件ではなかった。
+- 外れの元①材料: 探す話（「あったり」）なので主語の抜けの道（isHiddenSubjectTurn）に乗らず台帳の文に指し先が出ない・送った物件の一覧には最初の物件だけ。
+- 直し: turn-referent.ts の isAnchorRefSearchTurn（強い指し示し＋探す話・名指し/複数は外す）と anchorRefLines。property-thread.ts で ▶ も推定も無い時だけ同じ段で指し先を引き、「【比べの元の物件】」の1行で渡す（▶ にしない＝約束・答えは探す話のまま）。off は1字も変えない。
+- テスト: app/lib/__tests__/property-ref-anchor.test.ts（q034 の実物の文・6）。試験は q034 を --env=PROPERTY_REF_ANCHOR_HINT=on で off/on。
+
+### 2026-12-09 作業員F: 設備の問いの後回しは初めての持ち込みの番だけ（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off・竹内さんの決め 12/09 昼）
+- 10/13 の「探す約束の番では設備の問いを後で確かめる」（planPromiseSequence の later confirm）を、お客様が初めて物件を持ち込んだ番だけに絞る。
+- 持ち込みが無く、前に送った部屋・確かめた部屋（brain-core の roomsInPlay＝送った物件 or 物件確認の結果の記録）の設備を聞かれた番は、q034 の竹内さんの1通の並び: 先に設備の答えと管理会社への確認・交渉の約束→空行→ピックアップの約束。
+- 純関数 equipAnswerFirst・テスト app/lib/__tests__/two-stage-equip-defer.test.ts（q034 の実物の文・5）。off は同じ答え（テストで確かめた）。

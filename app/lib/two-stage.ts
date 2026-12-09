@@ -76,6 +76,8 @@ export type TwoStageInput = {
   screeningBrainReply?: boolean;
   /** 2026-11-06 弱い所 351（作業員7・統括役の決め a）: こちらが送った物件への反応（about=reaction_to_sent）だけで、ブレインが AIX を空にして返信／なしと決めた番 */
   sentReactionBrainReply?: boolean;
+  /** 2026-12-09 作業員F（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off）: 前にこちらが送った部屋・確かめた部屋がある（sent_properties の送付・物件確認の結果の記録） */
+  roomsInPlay?: boolean;
 };
 /**
  * 2026-11-05 弱い所 349: 審査の問い（S3）でブレインが返信と決めた番を、check_question が決まった計算で確認の約束の2段に書き換えない（ブレイン基準・4-4 と同じ型）。
@@ -164,7 +166,7 @@ export function resolveTwoStage(i: TwoStageInput): TwoStageVerdict | null {
   return {
     ...v,
     direction: `${v.direction}${plan.later.length ? "同じ発言の他のご質問のうち、会話・資料・会社の事実で答えられる物（例 敷金礼金・初期費用に含まれるか）にだけ一言で答える（下の後に回す依頼は除く）。" : twoStageAlsoAnswer(undefined, i.appeal)}${plan.direction}`,
-    keyTopic: plan.second ? (plan.second.kind === "wish" ? `${v.keyTopic}＋2通目に${plan.second.what}` : `${v.keyTopic}＋2通目にあわせまして${plan.second.what}の約束`) : v.keyTopic,
+    keyTopic: plan.second ? (plan.second.kind === "wish" ? `${v.keyTopic}＋2通目に${plan.second.what}` : `${v.keyTopic}＋2通目にあわせまして${plan.second.what}の約束`) : plan.first ? `先に${plan.first.what}→${v.keyTopic}` : v.keyTopic,
     ...(plan.second ? { extraPromises: [plan.second.kind] } : {}),
     ...(plan.later.length ? { laterPromises: plan.later.map((x) => x.kind) } : {}),
   };
@@ -266,7 +268,22 @@ export type PromiseSequencePlan = {
   second: { kind: "pickup" | "wish"; what: string } | null;
   later: Array<{ kind: "pickup_hearing" | "viewing" | "photo" | "confirm" | "check"; what: string }>;
   direction: string;
+  /** 2026-12-09 作業員F（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off）: 主の約束より先に書く物（送った・確かめた部屋の設備の答えと確認・交渉の約束） */
+  first?: { kind: "equip_answer"; what: string } | null;
 };
+/**
+ * 2026-12-09 竹内さんの決め（統括役から・12/09 昼）: 10/13「探す約束の番では設備の問いを後で確かめる（順番の後ろ）」は、お客様が初めて物件を持ち込んだ番だけに絞る。
+ *   持ち込みが無く、前に送った部屋・確かめた部屋の設備を聞かれた番は後回しにしない＝q034（58ae93f3 09/21）の竹内さんの1通と同じ並び:
+ *   「エアコンなしのお部屋は…（答え）／エアコン設置可能かは私から管理会社に交渉させて頂きます」→空行→「…1LDKをピックアップしてお送りさせて頂きます」。
+ *   既定 off（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY=on で入る・段の表）。off は1字も変えない
+ */
+export function equipDeferBringInOnlyOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOn("TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY", env, STAGE_OFF);
+}
+/** 設備の問いを先に答える番か（純関数）: 持ち込みなし・前に送った/確かめた部屋あり・設備の問い・募集状況の確認の約束でない */
+export function equipAnswerFirst(o: { on: boolean; brought: boolean; roomsInPlay: boolean; hasEquipment: boolean; kind: string }): boolean {
+  return o.on && !o.brought && o.roomsInPlay && o.hasEquipment && o.kind !== "check";
+}
 export function planPromiseSequence(v: TwoStageVerdict, i: TwoStageInput): PromiseSequencePlan | null {
   if (typeof process !== "undefined" && (process.env?.TWO_STAGE_MULTI_PROMISE ?? "").toLowerCase() === "off") return null;
   if (/work_support|room_photo_shoot|viewing_check/.test(v.source)) return null;
@@ -292,8 +309,12 @@ export function planPromiseSequence(v: TwoStageVerdict, i: TwoStageInput): Promi
   if (v.kind === "pickup" && (topics.has("vacancy") || brought)) later.push({ kind: "check", what: "送って頂いた物件の募集状況の確認" });
   if (topics.has("viewing") && !/内覧/.test(v.direction)) later.push({ kind: "viewing", what: "ご内覧の日程" });
   if (topics.has("photo") && !/写真/.test(v.direction)) later.push({ kind: "photo", what: "室内のお写真" });
-  if ((topics.has("equipment") || topics.has("contract")) && v.kind !== "check") later.push({ kind: "confirm", what: "聞かれた条件・設備" });
-  if (!second && !later.length && !brought) return null;
+  // 2026-12-09 竹内さんの決め（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off）: 送った・確かめた部屋の設備の問いは後回しにせず先に答える（上の equipAnswerFirst）
+  const first: PromiseSequencePlan["first"] = equipAnswerFirst({ on: equipDeferBringInOnlyOn(), brought, roomsInPlay: !!i.roomsInPlay, hasEquipment: topics.has("equipment"), kind: v.kind })
+    ? { kind: "equip_answer", what: "聞かれた設備への答えと管理会社への確認・交渉の約束" } : null;
+  if (first) { if (topics.has("contract") && v.kind !== "check") later.push({ kind: "confirm", what: "聞かれた条件" }); }
+  else if ((topics.has("equipment") || topics.has("contract")) && v.kind !== "check") later.push({ kind: "confirm", what: "聞かれた条件・設備" });
+  if (!second && !later.length && !brought && !first) return null;
   const parts: string[] = [];
   const n = i.brought?.count ?? 0;
   if (brought) {
@@ -306,10 +327,13 @@ export function planPromiseSequence(v: TwoStageVerdict, i: TwoStageInput): Promi
   } else if (second) {
     parts.push(`【2通に分けて書く（竹内さんの形）】1通目＝${v.kind === "estimate" ? "御見積書" : "送って頂いた物件の募集状況の確認（と最大限割引の初期費用の御見積書）"}の約束まで。空行を1つ挟み、2通目は「あわせまして」から書き出し、お客様のご希望のエリア・ご条件（お客様が書いた物だけ・具体的に）に合ったお部屋もピックアップしお送りする約束（実際の送信の形「あわせまして〈エリア〉周辺全域から、〇〇さんご希望のご条件に合ったお部屋もピックアップしてお送りさせて頂きます！！」）。`);
   }
+  if (first) {
+    parts.push(`【この順で書く（竹内さんの形・2026-12-09 の決め）】先に＝お客様が聞いた前に送った・確かめたお部屋の設備への答え（会話・資料・会社の事実で言える一般の事は一言で答える）と、資料で分からない・付いていない設備は「私から管理会社に確認・交渉させて頂きます」の約束（付く・できると断定しない）。空行を1つ挟み、次に${v.kind === "pickup" ? "お客様のご条件（お客様が書いた物だけ・具体的に）に合ったお部屋のピックアップの約束" : "主の約束"}。設備の問いを後回しにしない。`);
+  }
   if (later.length) {
     parts.push(`【この返信では約束しない（順番の後ろ・確認の結果を AIX で送った後に AIX で順に進める）】${later.map((x) => x.what).join("・")}。この返信ではこれらに触れない（「〜とのことですが」と問いを繰り返さない・「〇〇以外にも」等の探す約束を書かない）。`);
   }
-  return { second, later, direction: parts.filter(Boolean).join("") };
+  return { second, later, direction: parts.filter(Boolean).join(""), ...(first ? { first } : {}) };
 }
 
 /** 主の約束に「あわせて」で足す約束の上限（2026-10-09 竹内さん「念のため、あわせて最大5つ」・旧の形＝TWO_STAGE_PROMISE_SEQUENCE=off の時だけ） */

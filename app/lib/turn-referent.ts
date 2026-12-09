@@ -74,8 +74,10 @@ export function resolveTurnReferent(opts: {
   prevCustomerAt: string | null;
   mentions: ReadonlyArray<ReferentMention>;
   jst: (iso: string) => string;
+  /** 2026-12-09 作業員F: 番の形（主語の抜けた問い）の確かめを飛ばす（比べの元の指し先を引く時だけ・isAnchorRefSearchTurn の後） */
+  skipShape?: boolean;
 }): TurnReferent | null {
-  if (!isHiddenSubjectTurn(opts.turnText)) return null;
+  if (!opts.skipShape && !isHiddenSubjectTurn(opts.turnText)) return null;
   const t0 = ms(opts.turnStartAt);
   const before = opts.mentions.filter((m) => ms(m.at) < t0).sort((a, b) => ms(a.at) - ms(b.at));
   if (!before.length) return null;
@@ -137,5 +139,31 @@ export function turnReferentLines(r: TurnReferent, turnText: string, jst: (iso: 
   return [
     `▶ 今の番の物件（主語の無い発言「${q}」）: 決まらない（${r.why}）。候補: ${list}（送った順）`,
     "  → 1件に決めて答えない。候補の全部に触れるか、どのお部屋か分かる書き方で確かめる（推測で物件名を1つに決めない）。",
+  ];
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 2026-12-09 作業員F（統括役の振り分け・作業員C の見つけ・試験 q034 会話 58ae93f3）: 探す話の中の「この部屋みたいに」の指し先
+//   お客様「5帖の部屋にエアコンないのが気になって、この部屋みたいに…10万円くらいの1LDKあったりしますか？？」
+//   ＝探す話（HARD_SEARCH の「あったり」）なので isHiddenSubjectTurn は false＝台帳の文に ▶ が付かず、ブレインの current_property は
+//   13回書いて 8回が最初に送った物件（プレジオ本町1005）・正しい直前に確かめた持ち込みの物件（アモーレ本町ウエスト702）は 5回。
+//   材料の送った物件（sent_properties）には最初の物件だけが並ぶ（外れの元①材料が届いていない）。
+//   直し: 「この部屋・この物件・ここの」の強い指し示し＋探す話の番だけ、同じ段（直前の送信→こちらが最後に出した物件→お客様が最後に名前を出した物件）で
+//   指し先を引き、▶（今の番の物件）ではなく「比べの元」の1行で渡す（この番は探す話のまま＝約束・答えを物件1件の話にしない）。
+//   スイッチ PROPERTY_REF_ANCHOR_HINT（段の表・既定 off）。off は1字も変えない。
+// ═════════════════════════════════════════════════════════════════════════════
+/** 探す話の中で1件を強く指している（比べの元・見本）番か */
+export function isAnchorRefSearchTurn(text: string): boolean {
+  const t = String(text ?? "").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !SMALLTALK_RE.test(l)).join("\n");
+  if (!t) return false;
+  return STRONG_REF_RE.test(t) && HARD_SEARCH_RE.test(t) && !NAMED_RE.test(t) && !MULTI_RE.test(t);
+}
+/** 比べの元の1行（1件に決まった時だけ・決まらない時は出さない） */
+export function anchorRefLines(r: TurnReferent | null | undefined, turnText: string): string[] {
+  if (!r || r.kind !== "one") return [];
+  const ref = String(turnText ?? "").match(STRONG_REF_RE)?.[0] ?? "この部屋";
+  return [
+    `【比べの元の物件】お客様の「${ref}」（探す条件の見本として指している）＝${r.display}（${r.why}・推定）。`,
+    "  → この番は新しく探す話のまま（この物件への問い・約束にしない）。current_property を書く時はこの物件。",
   ];
 }
