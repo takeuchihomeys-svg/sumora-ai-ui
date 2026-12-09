@@ -3,7 +3,7 @@
 //   入居の時期の読み取りは作業員L の分（app/lib/move-in-line.ts の moveInFor・登録の条件を先・会話の言い直しで上書き）＝ここは MoveInInput を受け取るだけ。
 //   約束の期日は作業員L の約束の台帳（openPromisesWithDue・期限前も含む）を PromiseDue の形で受け取る。
 //   営業日: 土日・祝日・年末年始（12/29〜1/3）を休み。祝日は静的な表（2026〜2027・毎年足す）
-//   スイッチ TIME_MAP_LINE: 既定 off（材料に入れない）／on（予定表の1行・印 time_map）。今はどこからも呼ばない（逆算の on の後に配線）
+//   スイッチ TIME_MAP_LINE: 既定 off（材料に入れない）／on（予定表の1行・印 time_map）。2026-12-09 作業員C: brain-core に配線（time-map-record-server.noteTimeMapTurn・段の表で読むのは time-map-record.timeMapLineStagedOn・ここは env だけの読み）
 export function timeMapLineOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.TIME_MAP_LINE ?? "").trim().toLowerCase() === "on";
 }

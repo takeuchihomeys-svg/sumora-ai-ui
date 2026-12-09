@@ -1,6 +1,6 @@
 // 2026-12-09 作業員C: 時間の地図の部品つなぎ（time-map-record.ts）の試験
 // 実行: npx tsx app/lib/__tests__/time-map-record.test.ts
-import { timeMapFromSources, timeMapRecordOn } from "../time-map-record";
+import { timeMapFromSources, timeMapRecordOn, timeMapLineStagedOn, timeMapMaterialText } from "../time-map-record";
 
 let pass = 0, fail = 0;
 const ok = (n: string, c: boolean, x?: unknown) => { if (c) pass++; else { fail++; console.log("NG", n, JSON.stringify(x ?? "")); } };
@@ -63,6 +63,16 @@ ok("既定 off", timeMapRecordOn({}) === false);
     { kind: "check", promisedAt: "a", dueAt: "2026-12-08T03:00:00Z" }, { kind: "check", promisedAt: "b", dueAt: "2026-12-08T05:00:00Z" }, { kind: "pickup", promisedAt: "c", dueAt: "2026-12-08T05:00:00Z" },
   ] });
   ok("重なりを除く", rec.ev.filter((e) => e.k === "promise_due").length === 2, rec.ev);
+}
+
+// 2026-12-09 作業員C（TIME_MAP_LINE）: 材料の1行
+ok("1行は既定 off", timeMapLineStagedOn({}) === false && timeMapLineStagedOn({ TIME_MAP_LINE: "on" }) === true);
+{
+  const { events } = timeMapFromSources({ nowMs: now, moveIn: { kind: "date", startYmd: "2027-01-20", endYmd: null, source: "registered" }, upcomingViewing: { ymd: "2026-12-12", time: "14:00" }, calendar: null, overdue: null });
+  const t1 = timeMapMaterialText(events, true), t0 = timeMapMaterialText(events, false);
+  ok("前に材料があれば空行で区切る", t1.startsWith("\n\n【時間の地図") && t0.startsWith("【時間の地図"), t1);
+  ok("内覧の日と入居が入る", t0.includes("2026-12-12 内覧の日（2026-12-12 14:00）") && t0.includes("入居の希望日（2027-01-20）"), t0);
+  ok("予定が無ければ空", timeMapMaterialText([], true) === "");
 }
 
 console.log(`time-map-record: ${pass} PASS / ${fail} FAIL`);
