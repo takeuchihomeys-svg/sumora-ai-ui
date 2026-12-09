@@ -78,6 +78,10 @@ t("条件の言い直し: 万の無い家賃の上限（q521 の本文）・共�
   assert.deepEqual(conditionRestatementsOf("1LDKでお願いします", readConditionStatements), ["間取り: 1LDK"]);
   assert.deepEqual(conditionRestatementsOf("ありがとうございます、よろしくお願いします", readConditionStatements), []);
   assert.deepEqual(conditionRestatementsOf("初期費用は20万くらいまでですか", readConditionStatements), []);
+  // 誤読の恐れ（統括役 12/09）: 万の無い数の後に単位が続く物・大きすぎる数は読まない
+  for (const s of ["家賃は7日までに振り込みます", "家賃の支払いは7時までですか", "予算的に7階までが良いです", "家賃安めで駅から7分以内", "家賃より7帖以上が優先", "家賃は2ヶ月以内に", "家賃70000円まで", "家賃は100まで", "家賃の件は3人までで相談"])
+    assert.deepEqual(conditionRestatementsOf(s, () => []), [], s);
+  assert.deepEqual(conditionRestatementsOf("家賃は6.5が上限です", () => []), ["家賃: 家賃は6.5が上限"]);
 });
 const W0 = Date.parse("2026-11-04T03:00:00Z"), NOW3 = Date.parse("2026-11-07T08:02:39Z");
 t("q521 の形: 約束から3日・今回の通で家賃を言い直した", () => {
