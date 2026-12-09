@@ -104,6 +104,18 @@ export function unsolvableFromObs(obs: ReadonlyArray<{ sig: string; at?: string 
 export function skipBrainNullOn(env: Record<string, string | undefined> = process.env): boolean {
   return String(env.EXAM_ADD_SKIP_BRAIN_NULL ?? "").trim().toLowerCase() === "on";
 }
+/**
+ * 2026-12-09 作業員L2代目（統括役 14:27「比べた問題が少ない」の根の細分化）: 昼の6本のうち3本（on3d-p2b・movein-p2・areaunread-p1）で、
+ *   自動で足した守りの q187 が「正解が従業員の番（spec の writer:employee）」＝brain-exam が回さない問題だった。一度も回らず、両方で解いた数の分母にだけ入る
+ *   （areaunread-p1 は q187 を除けば 4/4＝全部比べられていた）。EXAM_ADD_SKIP_EMPLOYEE=on（既定 off）で、守りの候補と狙いから外す（積む前の関所）
+ */
+export function skipEmployeeOn(env: Record<string, string | undefined> = process.env): boolean {
+  return String(env.EXAM_ADD_SKIP_EMPLOYEE ?? "").trim().toLowerCase() === "on";
+}
+/** spec の中で正解が従業員の番の問題（brain-exam が --include-employee 無しでは回さない物・純関数） */
+export function employeeIdsOf(spec: ReadonlyArray<{ id: string; writer?: string | null }>): Set<string> {
+  return new Set(spec.filter((s) => s.writer === "employee").map((s) => String(s.id)));
+}
 export type RowMark = { id: string; pass: boolean; brainNull: boolean; label: string; atMs: number; /** 網で止まった null（審査の事情で brain_full が Claude に回り deepseek-all の歯止めで止まった） */ screenStop?: boolean };
 /** 試験の口の1行（「✕ q097#1 […] … 失敗: ブレインが null」・レーン付きは「[YUMA4] ✕ …」）を読む（純関数）。合わない行は null */
 export function parseRowMark(line: string): { id: string; pass: boolean; brainNull: boolean } | null {

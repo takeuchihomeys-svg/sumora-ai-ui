@@ -1,6 +1,6 @@
 // 積む時点の点検（exam-preflight）と材料の欄の穴（exam-material-gaps）の単体テスト（LLM も DB も使わない）
 // 実行: npx tsx scripts/lib/__tests__/exam-preflight.test.ts（全 PASS で exit 0）
-import { preflightAdd, preflightOn, splitToCap, unsolvableFromObs, stoppedForBaseIds, type PreflightInput, parseRowMark, brainNullNeverSolved, parseRowMarksText, skipBrainNullOn, type RowMark } from "../exam-preflight";
+import { preflightAdd, preflightOn, splitToCap, unsolvableFromObs, stoppedForBaseIds, type PreflightInput, parseRowMark, brainNullNeverSolved, parseRowMarksText, skipBrainNullOn, type RowMark, skipEmployeeOn, employeeIdsOf } from "../exam-preflight";
 import { materialGapsOf } from "../exam-material-gaps";
 import { weaknessHitsFromMisses } from "../exam-miss-stage";
 import { splitWorse, samePathAll } from "../exam-conductor-core";
@@ -132,6 +132,9 @@ const base: PreflightInput = { runner: "brain-exam", cwd: "C:/w/exam-night", has
   const sm = (id: string, screenStop: boolean, label: string, atMs: number): RowMark => ({ id, pass: false, brainNull: true, label, atMs, screenStop });
   ok("網: 網の null だけの問題は外さない", !brainNullNeverSolved([sm("q1", true, "a", 1), sm("q1", true, "b", 2)], ["q1"]).q1);
   ok("網: その他の null が2回あれば外す（網の null は数に入れない）", (brainNullNeverSolved([sm("q1", true, "a", 1), sm("q1", false, "b", 2), sm("q1", false, "c", 3)], ["q1"]).q1 ?? "").includes("null 2回"));
+  // 2026-12-09 作業員L2代目（統括役 14:27）: 正解が従業員の番の問題（守りの q187 が3本で回らず分母にだけ入った）
+  ok("従業員の番: スイッチは既定 off", !skipEmployeeOn({}) && skipEmployeeOn({ EXAM_ADD_SKIP_EMPLOYEE: "on" }));
+  ok("従業員の番: writer:employee だけを拾う", [...employeeIdsOf([{ id: "q187", writer: "employee" }, { id: "q188", writer: "takeuchi" }, { id: "q189" }])].join(",") === "q187");
 }
 console.log(fail ? `FAIL ${fail}（PASS ${pass}）` : `ALL PASS ${pass}`);
 process.exit(fail ? 1 : 0);

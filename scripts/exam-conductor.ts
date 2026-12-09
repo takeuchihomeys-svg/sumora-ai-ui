@@ -171,6 +171,7 @@ export type ExamJob = {
   /** 2026-11-04 指揮役: AI を呼ばない読むだけの依頼（cmd だけ・--read-only）。2つ目の流す役（--remote）が試験と同時に流す */ readOnly?: boolean;
   /** 2026-11-04 (a)(b): 小さいほど先（既定 5）・1本の時間の上限（分・既定 EXAM_JOB_MAX_MIN=40） */ priority?: number; maxMin?: number;
   /** 夜だけ流す（JST 22〜9・重い全件の読み等・--night） */ nightOnly?: boolean;
+  /** 2026-12-09 作業員L2代目: 狙いの問題（--eff・比べた問題の線 EXAM_COMPARE_LINE_EFF で使う） */ eff?: string[];
   /** 2026-12-07 作業員D: --force で積んだ依頼（係が流す直前の影の関所も越える） */ shadowForce?: boolean;
   /** 2026-11-26: 昼（JST 8〜22時）でも流す DeepSeek の試験（--day-ok・統括役が付ける・examDayHoldWhy） */ dayOk?: boolean;
   /** 保留の理由（あれば流さない・手で外す） */ hold?: string;
@@ -699,6 +700,7 @@ async function addJob(): Promise<void> {
       try {
         const effArg = arg("eff").split(",").map((x) => x.trim()).filter(Boolean);
         const eff = effArg.length ? effArg.filter((x) => ids.includes(x)) : ids.slice();
+        if (effArg.length && eff.length) job.eff = eff; // 12/09 比べた問題の線（EXAM_COMPARE_LINE_EFF）で狙いとして使う
         const wg = worthGate(eff, loadOffPass(join(examCacheRoot(), "brain-exam-baseline")));
         log(`  値打ちの関所: ${wg.line}`);
         if (wg.block && !flag("force")) throw new Error(`積まない（値打ち）: ${wg.line}。効く問題を --eff=q…（守りは外す）で示すか、悪化だけを見る組なら --force（止める EXAM_WORTH_GATE=off）`);
@@ -761,10 +763,18 @@ async function addJob(): Promise<void> {
     // 2026-11-06 統括役（sce-on2 の見込み $0.24・実際 $0.35＝前を作った子 $0.17 が見込みに入っていなかった）: 今の main の版に前の答えが無い問題は「前を作る分」を見込む
     // 2026-11-07 統括役（弱い所 418・竹内さん「使い回して必要な試験を RAG で」・試験の統括ブレインの第1段）: 狙いの問題に近い守りを2問・1回だけ自動で足す。
     //   使い回せる（夜の基準あり・安定）を最優先・上限に入らなければ減らす。掘り（--dig）・狙いの無い依頼（RAG で選ぶ）には足さない。止める EXAM_AUTO_GUARDS=off
+    // 2026-12-09 作業員L2代目（統括役 14:27・EXAM_ADD_SKIP_EMPLOYEE=on・既定 off）: 正解が従業員の番の問題（brain-exam が回さない）は狙いと守りの候補から外す
+    const empSkip = (await import("./lib/exam-preflight")).skipEmployeeOn(process.env) && !flag("include-employee")
+      ? (await import("./lib/exam-preflight")).employeeIdsOf(spec as unknown as Array<{ id: string; writer?: string | null }>) : new Set<string>();
+    if (empSkip.size && job.runner === "brain-exam") {
+      const emp = ids.filter((id) => empSkip.has(id));
+      if (emp.length) { for (let k = ids.length - 1; k >= 0; k--) if (empSkip.has(ids[k])) ids.splice(k, 1); job.only = ids.join(","); log(`  積む前の関所: 正解が従業員の番の問題 ${emp.join(",")} を外した（brain-exam が回さない＝両方で解いた数の分母にだけ入る・残り ${ids.length}問）`); }
+      if (!ids.length) throw new Error("積まない: 問題が全部、正解が従業員の番（brain-exam が回さない）");
+    }
     if (job.runner === "brain-exam" && ids.length && !job.dig && autoGuards && !focusPicked) {
       try {
         const cardsRaw = readJson<{ cards?: Record<string, { id: string; stage: "brain" | "draft"; embedding?: number[] | null }> }>(join(examCacheRoot(), "brain-exam-rag", "cards.json"), {}).cards ?? {};
-        const specIds = new Set(spec.map((x) => x.id));
+        const specIds = new Set(spec.map((x) => x.id).filter((id) => !empSkip.has(id)));
         const cards = Object.values(cardsRaw).filter((c) => specIds.has(c.id));
         const B = join(examCacheRoot(), "brain-exam-baseline");
         const nightlyIds = new Set(readdirSync(B).filter((f) => /^nightly-base-.*\.json$/.test(f)).flatMap((f) => readJson<{ at?: string; problems?: string[] } | null>(join(B, f), null)?.problems ?? []));
@@ -1610,6 +1620,30 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
     // 2026-11-04 つなぎの芯の頼み: 両方で解いた問題が0（基準の回が書かれていない・時間の上限で止まった等）は「確かな悪化0」と書かない
     const cmpN = blFinal ? comparedIds(readRows(rowsFile), readRows(join(resultsDirOf(j.cwd), `${blFinal}.jsonl`))).length : 0;
     const noCompare = ids.length > 0 && cmpN === 0;
+    // 2026-12-09 作業員L2代目（統括役の頼み・既定 on・EXAM_BASE_SNAP=off）: 使った前の行を <label>.base-snap.jsonl に写す（main-<commit>-<cfg>.jsonl は次の回が上書きする）・14日より古い写しは片付ける
+    try { const bs = await import("./lib/exam-base-snap"); if (bs.baseSnapOn(process.env) && blFinal) { const r = bs.snapshotBaseRows(resultsDirOf(j.cwd), j.label, blFinal); if (r.wrote || r.removed) log(`  前の行を残した: ${r.wrote ?? "-"}${r.removed ? `・古い写し ${r.removed}個を片付けた` : ""}`); } } catch { /* 残せなくても止めない */ }
+    // 2026-12-09 作業員L2代目（統括役の決め・EXAM_COMPARE_LINE_EFF=on・既定 off）: 狙いが全部比べられ・比べた ≥ max(3, 8割) なら判断に使う。欠けは名前と理由を出す
+    const cl = await (async () => {
+      try {
+        const L = await import("./lib/exam-compare-line");
+        if (!L.compareLineEffOn(process.env) || !blFinal || noCompare) return null;
+        const curR = readRows(rowsFile), baseR = readRows(join(resultsDirOf(j.cwd), `${blFinal}.jsonl`));
+        const compared = comparedIds(curR, baseR);
+        const pf = await import("./lib/exam-preflight");
+        let screen = new Set<string>();
+        try { screen = new Set(pf.parseRowMarksText(readFileSync(outFile, "utf8")).filter((r) => r.screenStop).map((r) => r.id)); } catch { /* 口が読めなければ網は分からない */ }
+        const emp = pf.employeeIdsOf(readJson<Array<{ id: string; writer?: string | null }>>(join(j.cwd, "scripts/brain-exam/spec.json"), []));
+        const st = (rows: RowLite[], id: string): "ok" | "null" | "網" | "err" | "なし" => {
+          const mine = rows.filter((r) => r.id === id);
+          if (!mine.length) return "なし";
+          if (mine.some((r) => !r.error)) return "ok";
+          return mine.some((r) => /ブレインが null/.test(String(r.error))) ? (screen.has(id) ? "網" : "null") : "err";
+        };
+        const reasons: Record<string, string> = {};
+        for (const id of ids) if (!compared.includes(id)) reasons[id] = L.missReasonOf({ cur: st(curR, id), base: st(baseR, id), employee: emp.has(id) });
+        return L.compareLine({ ids, compared, eff: j.eff, guards: j.guards, reasons });
+      } catch { return null; }
+    })();
     // 2026-11-04 作業員2（基準を merge-base にした時に読み違えない）: 比べた「前」の main の commit を結果の行に出す
     const baseCommit = readJson<{ commit?: string } | null>(join(resultsDirOf(j.cwd), `${j.label}.baseline.json`), null)?.commit;
     const baseNote = (baseCommit ? `・基準 ${baseCommit.slice(0, 7)}` : "") + (guard.note ? `・${guard.note}` : "");
@@ -1627,7 +1661,7 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
         return i >= 0 ? r.line.slice(i) : "";
       } catch { return ""; }
     })();
-    const verdictBase = (noCompare ? `比べられない（基準の回が無い・両方で解いた 0/${ids.length}問・既定 on の判断に使わない${blFinal ? `・基準 ${blFinal}` : ""}）` : sureN == null ? "結果を読めない" : sureN === 0 ? (cmpN < ids.length ? `比べた問題が少ない（両方で解いた ${cmpN}/${ids.length}問・悪化0とは言わない・既定 on の判断に使わない）` : `確かな悪化0（比べた ${cmpN}/${ids.length}問）`) : `確かな悪化 ${sureN}${sw ? `（${sw.sure.map((x) => `${x.id} ${x.why}`).join("／")}）` : ""}`) + flakeNote + materialNote + tag + reuse + baseNote + pinNote + (j.dig ? "・掘り（--dig: 回数は --repeat のまま・揺れの切り分けと確かめ直し無し＝既定 on の判断に使わない）" : "");
+    const verdictBase = (noCompare ? `比べられない（基準の回が無い・両方で解いた 0/${ids.length}問・既定 on の判断に使わない${blFinal ? `・基準 ${blFinal}` : ""}）` : sureN == null ? "結果を読めない" : sureN === 0 ? (cl ? (cl.usable ? `確かな悪化0（${cl.line}${cl.missNote ? `・${cl.missNote}` : ""}）` : `比べた問題が少ない（${cl.line}${cl.missNote ? `・${cl.missNote}` : ""}・悪化0とは言わない・既定 on の判断に使わない）`) : cmpN < ids.length ? `比べた問題が少ない（両方で解いた ${cmpN}/${ids.length}問・悪化0とは言わない・既定 on の判断に使わない）` : `確かな悪化0（比べた ${cmpN}/${ids.length}問）`) : `確かな悪化 ${sureN}${sw ? `（${sw.sure.map((x) => `${x.id} ${x.why}`).join("／")}）` : ""}`) + (cl && sureN && cl.missNote ? `・${cl.missNote}` : "") + flakeNote + materialNote + tag + reuse + baseNote + pinNote + (j.dig ? "・掘り（--dig: 回数は --repeat のまま・揺れの切り分けと確かめ直し無し＝既定 on の判断に使わない）" : "");
     // 2026-11-06 作業員8（竹内さんの決定「試験から改善の仕方も強化・統括同士連携」・外れの自動の切り分け）: 外れた問題ごとに、どの段で道が変わったか（ブレインの生の答え→2段→場面の網→決まった書き換え→書き手→最終チェック）を記録から出す。
     //   悪化の問題は verdict に、外れの問題は全部 result の missStages に残す（持ち主の統括は連携の表・仮の表で引く）。LLM なし。止める: EXAM_MISS_STAGE=off
     const missStages = (() => {
