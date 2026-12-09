@@ -6,7 +6,7 @@
 //   スイッチ OVERDUE_NUDGE_RULE_LINE（既定 off・段階で読む・サーバーだけ）・印 material_marks.overdue_nudge_rule（字数）
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { isPromiseNudge } from "./override-demote";
-import { checkTagLine, type CheckTag } from "./check-tag";
+import { checkTagLine, checkTagMarkInto, type CheckTag } from "./check-tag";
 
 type Env = Record<string, string | undefined>;
 export const overdueNudgeRuleLineOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("OVERDUE_NUDGE_RULE_LINE", env, STAGE_OFF);
@@ -17,7 +17,9 @@ export const OVERDUE_NUDGE_RULE_LINE = "【確認の約束の後の催促（竹�
 
 /** 1行（当たらない番・off は ""）。2026-12-10 作業員F: checkTag を渡すと確認の札の材料の1行（BRAIN_CHECK_RESULT_TURN・既定 off・check-tag.ts）も後ろに足す
  *   （brain-core の呼び口に if を足さないため・TS2563。札の行は催促の番に限らず、お客様の番で札が open/in_hand・24時間以内の時） */
-export function overdueNudgeLineFor(o: { text: string; confirmOpen: boolean; isCustomerTurn: boolean; checkTag?: CheckTag | null }, env?: Env): string {
+export function overdueNudgeLineFor(o: { text: string; confirmOpen: boolean; isCustomerTurn: boolean; checkTag?: CheckTag | null; marks?: Record<string, number> }, env?: Env): string {
+  // 2026-12-10 作業員F: 印 check_tag_line もここで立てる（brain-core に1文足すと TS2563 で本番のビルドが落ちた・11b083994）
+  if (o.marks) checkTagMarkInto(o.marks, o.checkTag, { isCustomerTurn: o.isCustomerTurn }, env);
   const ct = checkTagLine(o.checkTag, { isCustomerTurn: o.isCustomerTurn }, env);
   const od = !o.isCustomerTurn || !o.confirmOpen || !isPromiseNudge(o.text) ? "" : overdueNudgeRuleLineOn(env) ? OVERDUE_NUDGE_RULE_LINE : "";
   return [od, ct].filter(Boolean).join("\n\n");
