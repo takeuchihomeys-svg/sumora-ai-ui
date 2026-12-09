@@ -45,9 +45,10 @@ export function outOfScopeAtOf(msgs: ReadonlyArray<GMsg>): string | null {
 }
 
 /** 返信の締めの型（誘いの有無）。竹内さんの文の言葉から決まった形で（作らない・網） */
+// 2026-12-09 作業員L2: 竹内さんの申込の型「お気に召されましたらお申込しお部屋抑えさせて頂きます」を申込の誘いに（前は answer に落ちていた・数え方 v4）
 export function closeKindOf(text: string): string {
   const t = text.normalize("NFKC");
-  if (/お申込み?(?:頂|いただ|下さ|ください|され)|お申込みで(?:お部屋を?)?(?:抑|押さ)え/.test(t)) return "invite_apply";
+  if (/お申込み?(?:頂|いただ|下さ|ください|され)|お申込みで(?:お部屋を?)?(?:抑|押さ)え|お申し?込み?し(?:て)?(?:お部屋)?(?:を)?(?:抑|押さ)え/.test(t)) return "invite_apply";
   if (/ご内覧|内覧(?:頂|いただ|のご案内|させて)|ご案内させて頂/.test(t)) return "invite_viewing";
   if (/御見積書|お見積/.test(t) && /(?:作成|お送り)/.test(t)) return "invite_estimate";
   if (/ご都合(?:の)?(?:よろしい|良い)|何時頃|お日にち/.test(t)) return "ask_schedule";
@@ -86,8 +87,6 @@ export function handInviteOf(texts: ReadonlyArray<string>): "invite_viewing" | "
   let viewing = false;
   for (const line of texts.join("\n").split("\n")) {
     if (!HAND_INVITE_LINE_RE.test(line)) continue;
-    // 竹内さんの申込の型「お申込しお部屋抑え」は closeKindOf の網に無い（12/09 に見つけた・closeKindOf は返信の数えにも効くのでここだけで拾う）
-    if (/お申し?込み?し(?:て)?(?:お部屋)?(?:を)?(?:抑|押さ)え/.test(line)) return "invite_apply";
     const k = closeKindOf(line);
     if (k === "invite_apply") return "invite_apply";
     if (k === "invite_viewing") viewing = true;
