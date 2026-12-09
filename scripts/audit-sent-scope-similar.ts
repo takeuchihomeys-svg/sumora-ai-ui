@@ -138,9 +138,11 @@ function staffOf(w: Watch | null): { kind: string; detail: string } {
     else if (cond) { type = "Z 条件の変更（範囲・指し示しの語なし）"; cause = ""; }
     else continue;
     if (type.startsWith("Z") && !process.argv.includes("--with-z")) continue;
-    rows.push({ conv8: c.conv.slice(0, 8), at: jst(c.at), type, attr, reason, scopeWord: scope?.[0] ?? null, sentCount: sent, cond, shift: typeof dg.shift === "string" ? dg.shift : null, brainAix, brainMode: c.dec?.suggested_reply_mode ?? null, rdir: typeof dg.rdir === "string" ? dg.rdir : null, staff: st.kind, staffDetail: st.detail, draftNewSearch, condWrite, cause, ...(SHOW ? { text: text.slice(0, 120) } : {}) });
+    rows.push({ conv8: c.conv.slice(0, 8), at: jst(c.at), type, attr, reason, scopeWord: scope?.[0] ?? null, sentCount: sent, cond, shift: typeof dg.shift === "string" ? dg.shift : null, brainAix, brainMode: c.dec?.suggested_reply_mode ?? null, rdir: typeof dg.rdir === "string" ? dg.rdir : null, staff: st.kind, staffDetail: st.detail, draftNewSearch, condWrite, cause, text: text.slice(0, 120) });
   }
 
+  // 同じ番に判断が何本もある（作り直し・層）→ 会話×本文で1番にまとめる（見張りの一手がある方を残す）
+  { const seen = new Map<string, Row>(); for (const r of rows) { const k = `${r.conv8}|${(r.text ?? "") || r.at.slice(0, 13)}|${r.type}`; const p = seen.get(k); if (!p || (p.staff === "見張りなし" && r.staff !== "見張りなし")) seen.set(k, r); } rows.splice(0, rows.length, ...seen.values()); }
   rows.sort((a, b) => a.type.localeCompare(b.type) || a.at.localeCompare(b.at));
   console.log(`■ 送った範囲・対象の読み違いの洗い出し（${days}日・判断 ${decs.length}・範囲の語の発言 ${scopeMsgs.length}・見張り ${watches.length}）`);
   const types = [...new Set(rows.map((r) => r.type))];
@@ -153,6 +155,6 @@ function staffOf(w: Watch | null): { kind: string; detail: string } {
   console.log("\n1番ずつ（会話の頭8字・時刻・属性・守りの理由・送付数・ブレイン cond/shift/aix/mode/rdir・スタッフ・下書き・条件の書き換え・元）");
   for (const r of rows) console.log(`  [${r.type.split(" ")[0]}] ${r.conv8} ${r.at} 属性=${r.attr} 守り=${r.reason ?? "—"} 送付=${r.sentCount} cond=${r.cond ?? "—"}/${r.shift ?? "—"} aix=${r.brainAix ?? "—"}/${r.brainMode ?? "—"} rdir=${r.rdir ?? "—"} → ${r.staff}${r.draftNewSearch ? " 下書き=探し直し" : ""}${r.condWrite.length ? ` 書換=${r.condWrite.join(",")}` : ""} ${r.cause}${SHOW && r.text ? `\n      「${r.text.replace(/\n/g, " / ")}」${r.staffDetail ? `\n      staff: ${r.staffDetail.replace(/\n/g, " / ")}` : ""}` : ""}`);
   const json = arg("json");
-  if (json) { writeFileSync(json, JSON.stringify(rows, null, 1)); console.log(`\n→ ${json}`); }
+  if (json) { writeFileSync(json, JSON.stringify(SHOW ? rows : rows.map(({ text: _t, staffDetail: _s, ...r }) => r), null, 1)); console.log(`\n→ ${json}`); }
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

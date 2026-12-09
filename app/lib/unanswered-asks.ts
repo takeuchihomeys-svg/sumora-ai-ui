@@ -8,10 +8,11 @@
 // 1行【まだ答えていない事】= 答え漏れ（前の番までの問い）＋ 果たしていない約束（promise-read.openPromises）。事実の一覧・道の言葉なし・決めるのはブレイン。
 // スイッチ: UNANSWERED_ASKS_LINE=on（既定 off）。足した番だけ material_marks.unanswered（件数）。
 // 今の番（最後のお客様の塊）の問いは入れない＝ブレインが今の一通として読む（exchange-ledger と同じ線）。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む（既定 off・env の =on は今どおり）
 
 type Env = Record<string, string | undefined>;
 const envOf = (): Env => (typeof process !== "undefined" ? process.env : {});
-export const unansweredLineOn = (env: Env = envOf()) => (env.UNANSWERED_ASKS_LINE ?? "").trim().toLowerCase() === "on";
+export const unansweredLineOn = (env: Env = envOf()) => stagedOnGlobal("UNANSWERED_ASKS_LINE", env);
 
 export type AskTopic = "cost" | "when" | "availability" | "viewing" | "place" | "procedure" | "property" | "other";
 export const ASK_TOPIC_JA: Record<AskTopic, string> = { cost: "費用", when: "時期・日", availability: "空き・募集", viewing: "内覧", place: "場所", procedure: "手続き・審査", property: "物件の中身", other: "その他" };

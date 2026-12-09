@@ -9,12 +9,16 @@
 //   切替: MATERIAL_PRIORITY=off（既定）／shadow（選ぶだけ・並べ替えない・記録 meta.material_priority）／on（並べ替える・入口を最大 4秒待つ）
 // テスト: app/lib/__tests__/material-priority.test.ts
 
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: on の段を段の表で読む
 type Env = Record<string, string | undefined>;
 export type MaterialPriorityMode = "off" | "shadow" | "on";
 export function materialPriorityMode(env: Env = typeof process !== "undefined" ? process.env : {}): MaterialPriorityMode {
   const v = (env.MATERIAL_PRIORITY ?? "").trim().toLowerCase();
   // 2026-11-26 統括役の決め: 既定 shadow（記録だけ・入口の答えを待たない・材料は動かさない・digest.mpr の当たりを数える）。止める MATERIAL_PRIORITY=off
-  return v === "on" ? "on" : v === "off" ? "off" : "shadow";
+  // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む。3段の物は「on の段」だけを段の表（名前 MATERIAL_PRIORITY・既定 off）で上げ下げし、
+  //   on の段に入らない番は今の既定（shadow）・env の =off は off のまま。env の =on は表の all と同じ（stageOf が =on を all と読む）＝表が空なら今と1字も同じ
+  if (stagedOnGlobal("MATERIAL_PRIORITY", env)) return "on";
+  return v === "off" ? "off" : "shadow";
 }
 /** 選び方の版（表を変えたら上げる・記録に残る） */
 // 2026-11-26 作業員A（統括役の頼み・#744 の分かれ目で見直し）: mp-v2＝AIX の番に探す約束の後のお礼を足し、約束の番の並びを 確認の約束の流れ→探す約束の後のお礼→今果たせる物 に

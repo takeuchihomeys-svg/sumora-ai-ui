@@ -42,6 +42,7 @@ import type { InfoCell } from "./info-fill-map";
 import type { OpenItem } from "./exchange-ledger";
 import { feelingNextStrength, feelingBriefSection } from "./feeling-conductor-table";
 import { routeToBriefOn, routeBriefSection, type RouteBriefSection } from "./route-record";
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む（既定 off・env の =on は今どおり）
 
 type Env = Record<string, string | undefined>;
 /**
@@ -54,7 +55,7 @@ type Env = Record<string, string | undefined>;
  *   埋めるのは空いている欄だけ（上書きしない）。道は変えない（指示書は道を決めた後に組む）。指示書の欄は書き手に届くので既定 off で試験の後に on。
  */
 export function briefFillFromTypeOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BRIEF_FILL_FROM_TYPE ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("BRIEF_FILL_FROM_TYPE", env);
 }
 /** 型の候補が空の番の型（内覧の話だけ T7・それ以外は null） */
 export function briefTypeFallbackOf(cues: unknown): string | null {
@@ -136,7 +137,7 @@ const FACT_BASES = new Set(["conversation", "material", "company_fact", "general
 const BASIS_JA: Record<string, string> = { conversation: "会話", material: "資料", company_fact: "会社の事実", general: "一般", judgement: "判断" };
 /** 2026-11-24 作業員A（台帳 #674）: 統括の指示書が、読んでいなかった材料（判断の根拠の記録・材料の食い違い・時の言葉）を読む（既定 off・書き手には渡さない） */
 export function briefReadExtraOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BRIEF_READ_EXTRA ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("BRIEF_READ_EXTRA", env);
 }
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);

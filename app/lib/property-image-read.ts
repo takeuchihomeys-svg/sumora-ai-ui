@@ -27,6 +27,7 @@
 // 2026-10-14 P0 89bc2c3e「漢字は必ず日本語の漢字」: 読み取りの指示に JA_KANJI_INSTRUCTION を入れ、出力は jaKanji（決定論）で日本の字形に直す
 import { JA_KANJI_INSTRUCTION, jaKanji } from "./ja-kanji";
 import { canonicalRoomNo } from "./room-no";
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む（既定 off・env の =on は今どおり）
 
 export const PROPERTY_IMAGE_ENDPOINT = "https://api.deepseek.com/v1/chat/completions";
 /** DeepSeek-V4.1-Flash。DeepSeek 側で新しい名前が出たら PROPERTY_IMAGE_MODEL で差し替える */
@@ -53,7 +54,7 @@ export const PROPERTY_IMAGE_MAX_TOKENS = 8000;
 // 2026-11-19 作業員L（毎朝の穴の割り当て 11/19「402号室のリビング帖数」の土台）: 部屋ごとの帖数（LDK・洋室・和室）を読む欄。
 //   今の読みは間取りと㎡だけで、お客様の「リビング何帖ですか」に資料から答えられなかった。IMAGE_READ_ROOMS=on（既定 off）の時だけ指示に1項目足す
 //   （off の時は指示の文が1文字も変わらない＝キャッシュも今のまま）。保存先は sent_image_properties.facts.rooms（jsonb の中・列は足さない）
-export const imageReadRoomsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.IMAGE_READ_ROOMS ?? "").trim().toLowerCase() === "on";
+export const imageReadRoomsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("IMAGE_READ_ROOMS", env);
 export const PROPERTY_IMAGE_ROOMS_LINE = `\n- rooms: 間取り図に書かれた部屋ごとの帖数（例 [{"name":"LDK","jo":10.5},{"name":"洋室","jo":6}]。name は LDK・DK・K・洋室・和室・寝室のどれか、jo は帖の数字）。図に帖の数字が書かれている部屋だけ入れる（数字の無い K・玄関などは入れない・広さから推測しない）。書かれていなければ []`;
 /** 物件の画像を読む指示（IMAGE_READ_ROOMS=on の時だけ部屋ごとの帖数の1行を足す） */
 export function propertyImagePrompt(env?: Record<string, string | undefined>): string {
