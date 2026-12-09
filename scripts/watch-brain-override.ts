@@ -3,9 +3,10 @@
 //   何が上書きしたか（決め打ちの決まり・✨の欄・T3・最終の点検の直し・書き手）の上位を出す。判定は app/lib/override-watch.ts。
 //   使い方: npx tsx --env-file=.env.local scripts/watch-brain-override.ts [--date=2026-12-09] [--json=<出力>] [--list]
 //   朝の自己改善の報告には最後の1行（【上書きの検出 …】）をそのまま貼る。
+//   --exclude-matched: 実際の一手と合っている上書き（override-watch の MATCHED_OVERRIDES）を報告から外す（既定は外さない・外した数は別に出す）
 import { createClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
-import { detectOverrides, summarizeOverrides, overrideReportLine, type WatchTurn, type Override } from "../app/lib/override-watch";
+import { detectOverrides, summarizeOverrides, overrideReportLine, isMatchedOverride, type WatchTurn, type Override } from "../app/lib/override-watch";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const jstYesterday = () => new Date(Date.now() + 9 * 3600e3 - 864e5).toISOString().slice(0, 10);
@@ -41,7 +42,11 @@ const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.
     };
     all.push(...detectOverrides(t));
   }
-  const s = summarizeOverrides(rows?.length ?? 0, all);
+  const excl = process.argv.includes("--exclude-matched");
+  const matched = all.filter((o) => isMatchedOverride(o));
+  const counted = excl ? all.filter((o) => !isMatchedOverride(o)) : all;
+  const s = summarizeOverrides(rows?.length ?? 0, counted);
+  if (excl) console.log(`  （実際の一手と合っている上書き ${matched.length} を外した）`);
   console.log(`上書きの検出 ${day}（JST）: 番 ${s.turns}・食い違い ${s.hitTurns}・段 ${JSON.stringify(s.byStage)}`);
   for (const x of s.top) console.log(`  ${x.n}  ${x.by}  例 ${x.ids.join(",")}`);
   if (process.argv.includes("--list")) for (const o of all) console.log(`  - #${o.id} ${o.c8} [${o.stage}] ${o.by}: ${o.what}`);

@@ -1,6 +1,6 @@
 // app/lib/__tests__/override-watch.test.ts — 毎朝の見張り①「上書きの検出」（effba46a 22003 の実物）
 import assert from "node:assert/strict";
-import { detectOverrides, summarizeOverrides, overrideReportLine, dsFamily, textOverrider, type WatchTurn } from "../override-watch";
+import { detectOverrides, summarizeOverrides, overrideReportLine, dsFamily, dsSub, isMatchedOverride, textOverrider, type WatchTurn } from "../override-watch";
 
 let pass = 0, fail = 0;
 const t = (name: string, fn: () => void) => { try { fn(); pass++; console.log("  OK  " + name); } catch (e) { fail++; console.log("  NG  " + name + "\n      " + (e as Error).message); } };
@@ -37,6 +37,16 @@ t("ブレインが約束にしていない番の確認の約束", () => {
 });
 t("挨拶の言い直しは数えない", () => {
   assert.deepEqual(detectOverrides({ ...T22003, draft: "〇〇さんお世話になっております！！\nかしこまりました！！", prevStaff: ["〇〇さんお世話になっております！！\n本日中にお送りさせて頂きます！！"], fcRemoved: [], brain: null }), []);
+});
+t("実際の一手と合っている上書き（two_stage_promise の3型）・brought_estimate は外さない", () => {
+  assert.equal(dsSub("no_aix:rule:two_stage_promise(pickup_unless_ack)"), "pickup_unless_ack");
+  assert.equal(dsSub("rule:two_stage_promise(pickup_unless_ack"), "pickup_unless_ack");
+  assert.equal(dsSub("llm"), null);
+  const j = detectOverrides(T22003).find((x) => x.stage === "判断")!;
+  assert.equal(isMatchedOverride(j), true);
+  const est = detectOverrides({ ...T22003, brain: { ds: "rule:two_stage_promise(brought_estimate)", rw: "property_check_result→返信@rule:two_stage_promise(brought_estimate)", rc: null } }).find((x) => x.stage === "判断")!;
+  assert.equal(isMatchedOverride(est), false);
+  assert.equal(isMatchedOverride(detectOverrides(T22003).find((x) => x.stage === "文")!), false);
 });
 t("まとめと朝の1段", () => {
   const s = summarizeOverrides(10, detectOverrides(T22003));
