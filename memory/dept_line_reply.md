@@ -9655,3 +9655,10 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 - 落ちる訳（コード）: ①ask-ledger.ts の askLedgerFromMeta/buildAskLedger はブレインの asks を写すだけで、今の番の文を読む口が無い ②checkAskLedger の dropped は「asks のうち通に載らなかった物」だけを数え、今の番の行が asks に無い事は数えない ③isAckOnlyTurn は文全体で見るので、この番は了承だけにならない（了承の頭の後ろを別に見る所も無い）。なお material_clash の turn=ack は記録だけで道には効いていない。道 2段:pickup は two-stage の pickup_unless_ack（了承だけでない番＝約束の返信）から。
 - 直し app/lib/ack-head-addon-ask.ts: 先頭の了承だけの行＋条件の言葉（広め・築浅・駅近・子供…）と希望の言い方（がいい・希望・欲しい）のある行で、その行が asks のどの quote にも無い時だけ、reply・search_condition の ask を後ろに足す（印 ack_head_addon_ask）。道と組み立ては変えない。asks が空の番には足さない（aix-follows-contract の全部返信が当たって道が変わるため）。brain-core は applyCondObjectSource の次の1行だけ。
 - テスト: app/lib/__tests__/ack-head-addon-ask.test.ts（q567 の実物・11）。試験は明日の晩（今夜の⑧ c-tiers-age-size-1209n と重なるため）。同じ形の実送信の数えは 22時より後。
+
+### 2026-12-09 作業員F: 言い足しの文字が数の列に入らない（COND_TEXT_NUMERIC_FILL・既定 off・統括役の頼み「全部前倒し」）
+- 数え（scripts/count-post-form-cond-addons.ts・90日）: 用紙のある会話 103 → 用紙より後の言い足し 33会話（画像の写しを除くと 26会話・38発言）。履歴で反映なしに見えた物の多くは、文字の列（other_requests・preferences・pet）には入っていた。
+- 根: 書いたのは line-webhook-text.ts autoParseFormat（書き手 format・カジュアル更新）。LLM の読みが数にできない言い方（築浅）を other_requests に文字で入れ、数の列は空のまま（65c2df5b 11/20 の「・築浅」・building_age=20 のまま）。969f0162 の家賃は 15万が入っていて、10/06 に画面で人が 80000 に直していた（screen_edit＝誤りではない）。
+- 直し（入口）: line-webhook-text.ts は触らない約束なので、format・p4 の書き込みが必ず通る関所 pref-map-arbiter-paths.gatePrefMapPath の入口で、その書き込みで新しく足された文字から数の列を一緒に書く（app/lib/cond-text-numeric.ts）。築浅→10・築〇年以内・〇万以内/以下/まで→rent_max・〇㎡以上/(〇m2)より広い→floor_area_min。〇畳・広めは値にしない（要確認のログ condition:text-numeric-pending）。こだわらない・でも可・築〇年以上・〇万くらい（幅）は作らない（一覧を目で読んで足した）。
+- 過去分: scripts/backfill-cond-text-numeric.ts（--list／--apply・22〜8時だけ）。新しい方だけ（言い足しの時刻＞数の列の最後の変更）。12/09 夜の --list: 書く案2行（a2e259eb 築 20→10・ef13e20b 広さ 空→26）・数の列の方が新しい1・時刻不明49（書かない）・要確認（畳・広め）52。--apply は統括役の了承の後。
+- テスト: app/lib/__tests__/cond-text-numeric.test.ts（65c2df5b・969f0162・d99ab7e6 と一覧の実物・15）。

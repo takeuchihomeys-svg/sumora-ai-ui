@@ -62,6 +62,9 @@ export async function gatePrefMapPath(
     const ss = await import("./switch-stage");
     const ctx = await ss.loadSwitchStageCtx(args.convId ?? null);
     return await ss.runWithSwitchStage(ctx, async () => {
+      // 2026-12-09 作業員F（COND_TEXT_NUMERIC_FILL 既定 off）: この書き込みで新しく足された文字（築浅・〇万以内・〇㎡以上）から数の列を一緒に書く（cond-text-numeric.ts）。
+      //   format・p4 の書き込みは全部ここを通る（line-webhook-text.ts の LLM の読みが数を文字の列にだけ入れる番の入口の直し）。関所の判定より前＝作った数の列も関所に通る
+      args = { ...args, conds: (await import("./cond-text-numeric")).withTextNumericFill(args.conds, args.current, { convId: args.convId ?? null, writer: args.writer }) };
       if (!prefMapArbiterPathsOn()) return args.conds;
       const { applyPrefMapWriteArbiter } = await import("./pref-map-write-arbiter-server");
       const kept = withCompanionsDropped(args.conds, await applyPrefMapWriteArbiter(db, {
