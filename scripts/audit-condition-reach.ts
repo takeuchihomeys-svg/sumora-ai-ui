@@ -39,6 +39,7 @@ type Kind = ConditionStatementKind;
 const FIELDS: Record<Kind, string[]> = {
   エリア: ["desired_area"], 家賃: ["rent_max", "rent_min"], 間取り: ["floor_plan"], 入居時期: ["move_in_time"], NG: ["ng_points"], 設備: ["preferences", "other_requests", "ng_points"],
   通勤: ["commute_station", "commute_minutes"], ペット: ["pet", "preferences", "other_requests"], 徒歩: ["walk_minutes"],
+  広さ: ["floor_area_min", "floor_area_max"], 築年数: ["building_age"], 階: [], // 2026-12-09 作業員D（CONDITION_KINDS_MORE・階は書く列が無い）
 };
 const LAYOUT_RE = /(?:^|[^0-9０-９])[1-4１-４]\s?(?:SLDK|LDK|DK|K|R)(?![A-Za-z])|ワンルーム/;
 function kindsOf(text: string): Kind[] { return readConditionStatements(text).map((x) => x.kind); }
