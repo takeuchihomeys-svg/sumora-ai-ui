@@ -50,6 +50,10 @@ export async function recordConditionHistory(
     // 2026-12-08 作業員L 2代目（竹内さんの依頼 12/08・CONDITION_TIERS_STORE・既定 off）: 検索に効く列が変わった後に、条件の段（第一・第二）を作り直して列 condition_tiers に保存する。
     //   ここは「UPDATE 成功後に呼ぶ」1か所＝条件を書く口（フォーム・P4・ブレイン・画面の手直し・戻し）を全部通る。失敗は飛ばす（待たない）
     void import("./condition-tiers-store").then((m) => m.saveConditionTiersAfterWrite(db, propertyCustomerId)).catch(() => {});
+    // 2026-12-09 作業員D（統括役の頼み・CONDITION_FLOOR_MIN_STORE 既定 off）: こだわり・NG・その他 が変わったら「〇階以上」の下限を列 floor_min に（同じ「書いた後の1か所」）
+    if (rows.some((r) => r.changed_field === "preferences" || r.changed_field === "ng_points" || r.changed_field === "other_requests")) {
+      void import("./floor-min-store").then((m) => m.syncFloorMinColumn(db, propertyCustomerId, sourceMessageId ?? "condition_write")).catch(() => {});
+    }
   } catch (e) {
     console.warn("[condition-history]", e);
   }

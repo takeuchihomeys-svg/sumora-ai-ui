@@ -39,7 +39,7 @@ type PendRow = { id: number; batch_id: string; pdf_text: string | null; reason_c
 /** 1人のお客様の送る前の候補を付け直す（書いた行の数を返す）。失敗は飲み込んで 0 */
 export async function rejudgePendingEquipment(sb: SupabaseClient, propertyCustomerId: string, opts: { days?: number; maxRows?: number } = {}): Promise<{ checked: number; rejudged: number }> {
   try {
-    const { data: pc } = await sb.from("property_customers").select("preferences, ng_points, other_requests, additional_conditions, structure_types").eq("id", propertyCustomerId).maybeSingle();
+    const { data: pc } = await sb.from("property_customers").select("preferences, ng_points, other_requests, additional_conditions, structure_types, floor_min").eq("id", propertyCustomerId).maybeSingle();
     if (!pc) return { checked: 0, rejudged: 0 };
     const wants = parseEquipmentWants(pc as CustomerConditionsLike).wants;
     const since = new Date(Date.now() - (opts.days ?? 14) * 864e5).toISOString();
