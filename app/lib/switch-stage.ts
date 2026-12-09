@@ -44,6 +44,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_READ_CARD_NARROW", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#796 案A）: 札を目的・中期・こちら側の状態だけに絞る（AIX_SECOND_DECIDED がこちら側を渡す時は重ねない）
   { name: "AIX_READ_CARD_FIRST", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（#827）: 札を AIX【物件確認した】の1通目（aix/action）にも渡す（結果・金額は入力のまま）
   { name: "REPLY_HINT_RESPECT_SAID", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（effba46a・竹内さん）: ✨の指定生成モードの欄が「もう言った事」を上書きしない・こだまの開口にしない
+  { name: "BRAIN_BEFORE_GENERATE_GRACE", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（effba46a・竹内さん）: 画面で押した生成の前のブレインを、25秒の打ち切りの後も最大10秒待つ（T3 で材料を落とさない）
   { name: "PENDING_CHECK_ANSWERED_GUARD", defaultStage: { kind: "off" } }, // #829 文で答えた確認タスクを確認中から外す（generate-reply）
   { name: "APPLY_ROUTE_NEXT_BY_TURN", defaultStage: { kind: "off" } }, // #617（#870 で移した）番ごとに地図の次の一手を選び直す
   { name: "CHECK_ORDER_GUIDE", defaultStage: { kind: "off" } }, // #151（#870 で移した）確かめる順番となぜの1行（竹内さんの P0 7d6fe3eb）

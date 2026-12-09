@@ -407,6 +407,7 @@ import { exemplarOn } from "@/app/lib/takeuchi-exemplar";
 import { composeSentencePlanOn, readTurnUnderstanding, readSevenFields, buildSentencePlan, sentencePlanNote, sentencePlanDigest, readComposeContext, latentKindOf } from "@/app/lib/compose-sentence-plan";
 import { writerHookedPressOn, writerLatentKindOn, writerHookedLine, writerLatentKindLine } from "@/app/lib/writer-decided-lines";
 import { replyDirectionWithKeep, replyDirectionWithNoViewing } from "@/app/lib/reply-direction-keep";
+import { raceBrainWithGrace, brainBeforeGenerateGraceOn } from "@/app/lib/brain-wait-grace";
 import { buildReplyHintNote, replyHintRespectSaidOn } from "@/app/lib/reply-hint-note";
 import type { AppealDecision } from "@/app/lib/tsunagi-one-place";
 /** shadow=計算＋差分ログのみ／inject=生成注入＋検査（既定）／enforce=sentPropertiesCount・aixDone も台帳に統一。ロールバックは ACTION_LEDGER_MODE=shadow */
@@ -4186,12 +4187,12 @@ async function handleGenerateReply(req: NextRequest) {
       const hasEarlierStaff = recentMessages.some((m) => m.sender !== "customer");
       if (lastCustAtPre && !preTier.brainFreshForMessage && hasEarlierStaff && (Number.isNaN(analyzedAtMsPre) || Date.now() - analyzedAtMsPre > 60_000)) {
         const t0 = Date.now();
-        const ran = await Promise.race([
-          runBrainAndNotify(conversationId, undefined, { origin: "staff" }).then(() => true, (e) => { console.warn("[generate-reply] brain-before-generate failed:", conversationId, e instanceof Error ? e.message : e); return false; }),
-          new Promise<false>((r) => setTimeout(() => r(false), 25_000)),
-        ]);
+        // 2026-12-10 作業員D（effba46a）: 打ち切りの後も同じブレインの答えを最大10秒待つ（BRAIN_BEFORE_GENERATE_GRACE・既定 off・app/lib/brain-wait-grace.ts）
+        const brainRun = runBrainAndNotify(conversationId, undefined, { origin: "staff" }).then(() => true, (e) => { console.warn("[generate-reply] brain-before-generate failed:", conversationId, e instanceof Error ? e.message : e); return false; });
+        const brainWait = await raceBrainWithGrace(brainRun, 25_000, brainBeforeGenerateGraceOn() ? 10_000 : 0);
+        const ran = brainWait.ran;
         if (ran) brainGatePre = await fetchReplyModeGate(conversationId);
-        console.log(JSON.stringify({ tag: "brain:before-generate", conversationId, ran, ms: Date.now() - t0, fresh: ran ? detectBrainTier(brainGatePre?.meta ?? null, lastCustAtPre).brainFreshForMessage : false }));
+        console.log(JSON.stringify({ tag: "brain:before-generate", conversationId, ran, phase: brainWait.phase, ms: Date.now() - t0, fresh: ran ? detectBrainTier(brainGatePre?.meta ?? null, lastCustAtPre).brainFreshForMessage : false }));
       }
     }
     const brainGateRaw = brainGatePre;
