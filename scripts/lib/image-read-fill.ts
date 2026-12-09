@@ -2,7 +2,15 @@
 // 2026-12-09 作業員D（統括役の決め 12/09・IMAGE_READ_ROOMS の見張り）:
 //   IMAGE_READ_ROOMS は Vision の指示に1行（部屋ごとの帖数）を足す＝他の欄の読みが変わる恐れ。上げた後と前の日で、欄ごとに「値が入った割合」を比べる。
 //   rooms 自体は増えて当たり前なので比べる欄から外し、件数だけ出す。
-export type FactsRow = { facts: Record<string, unknown> | null; src?: string | null };
+export type FactsRow = { facts: Record<string, unknown> | null; src?: string | null; source?: string | null };
+
+/** 2026-12-10 作業員D（統括役の頼み）: 読み直しの行（source が aix_log:*・facts.backfill あり）か。
+ *  F の案3の読み直し（12/10 未明・46行）は敷礼・家賃の欄だけを持つ行で、そのまま数えると駅・㎡などの空き率が 28〜42pt 下がって見えた（IMAGE_READ_ROOMS とは無関係）。本番の生の読みだけを比べるため外す */
+export function isBackfillRow(r: FactsRow): boolean {
+  if (typeof r.source === "string" && r.source.startsWith("aix_log:")) return true;
+  const f = r.facts;
+  return !!f && typeof f === "object" && Object.prototype.hasOwnProperty.call(f, "backfill") && (f as Record<string, unknown>).backfill != null;
+}
 
 /** 比べる欄（rooms は外す・src/model は記録の札なので外す） */
 export const FILL_KEYS = ["rent", "admin_fee_yen", "room_no", "floor", "deposit_months", "key_money_months", "area_sqm", "station", "walk_minutes", "floor_plan", "built_ym", "status"] as const;

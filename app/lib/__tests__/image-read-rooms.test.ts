@@ -41,7 +41,8 @@ assert.equal(factsFromImageRead(r0.items[0]).rooms, undefined);
 const f = factsFromImageRead({ rent: 80000, floorPlan: "1LDK", rooms: [{ name: "LDK", jo: 10.5 }, { name: "洋室", jo: 6 }] });
 assert.deepEqual(f.rooms, [{ name: "LDK", jo: 10.5 }, { name: "洋室", jo: 6 }]);
 const line = sentImageFactsLine(f as Record<string, unknown>) ?? "";
-assert.ok(line.includes("1LDK・LDK10.5帖・洋室6帖"), line);
+// 2026-12-10 作業員D（竹内さんの決め bbab5041／bdf42e9d）: 読んだ帖数は1行に入れない（facts.rooms には残る＝判定用）
+assert.ok(line.includes("1LDK") && !/帖/.test(line), line);
 
 console.log("image-read-rooms: ok");
 }
