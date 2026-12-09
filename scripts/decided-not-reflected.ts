@@ -22,7 +22,16 @@ const DECIDED_RE = /竹内さん.{0,12}(?:決め|決定|承認)/;
 const SWITCH_RE = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
 /** スイッチ名でない大文字の語（環境・鍵・表の名前など） */
 const NOT_SWITCH = /^(?:NEXT_PUBLIC_|SUPABASE_|DEEPSEEK_API|OPENAI_API|ANTHROPIC_API|CRON_SECRET|LLM_TEST_|EXAM_|VERCEL_|LINE_CHANNEL|GOOGLE_)/;
-const OFF_HINT = /off\s*のまま|既定\s*off|=off|入れない|戻す|戻した|止める|止めた|外す/;
+/**
+ * ★（決めの向きが off かも）の手がかり。2026-12-10 作業員F（統括役の頼み）: 「既定 off」「戻す時は 名=off」「まだ off のまま」は**作りの状態**で、
+ *   決めの向きではない（12/10 朝の★10 を目で読むと全部 on 側の決めだった）。作りの状態の言い方を先に消し、残りに「off／止める／入れない…と決め」の形がある時だけ★
+ */
+export const BUILD_STATE_RE = /(?:まだ\s*)?既定\s*(?:は\s*)?off(?:\s*のまま)?|(?:戻す|止める|戻し|止め)(?:時|には|なら|方)?[はに]?\s*[:：]?\s*[A-Z][A-Z0-9_]*\s*=\s*off|[A-Z][A-Z0-9_]*\s*=\s*off\s*で(?:戻す|戻せる|止める|止まる|確かめる)|まだ\s*off\s*のまま|off\s*のまま(?:で)?(?:試験|待ち|作り)/g;
+export const OFF_DECISION_RE = /(?:off|止め|やめ|入れない|戻す|戻し|外す|使わない)[^。\n]{0,12}(?:と決め|と決定|決めた|でよい|のまま(?:にする|とする|でよい))/;
+/** スイッチの近くの文が「決めの向きが off」を言っているか（作りの状態の言い方は数えない） */
+export function offDecisionHint(near: string): boolean {
+  return OFF_DECISION_RE.test(String(near ?? "").replace(BUILD_STATE_RE, " "));
+}
 
 export type Row = { id: string; title: string; insight: string | null; rationale: string | null; context: string | null; priority: number | null; created_at: string };
 export type Hit = { id8: string; sw: string; stage: string; inList: boolean; offHint: boolean; day: string; title: string };
@@ -33,14 +42,18 @@ export function isDecisionRow(r: Pick<Row, "title" | "insight" | "context">): bo
   const t = String(r.title ?? "");
   return t.startsWith("【決定】") || t.startsWith("【絶対・最優先】") || DECIDED_RE.test(`${t}\n${r.insight ?? ""}\n${r.context ?? ""}`);
 }
-/** 文に出るスイッチ名（重複なし）と、その近く（前後40字）に off の手がかりがあるか */
+/** 文に出るスイッチ名（重複なし）と、その近く（前後60字）に「決めの向きが off」の手がかりがあるか（作りの状態の言い方は数えない） */
 export function switchesIn(text: string): Array<{ sw: string; offHint: boolean }> {
   const out = new Map<string, boolean>();
   for (const m of String(text ?? "").matchAll(SWITCH_RE)) {
     const sw = m[0];
     if (NOT_SWITCH.test(sw)) continue;
-    const near = text.slice(Math.max(0, (m.index ?? 0) - 40), (m.index ?? 0) + sw.length + 40);
-    out.set(sw, (out.get(sw) ?? false) || OFF_HINT.test(near));
+    // 同じ文（。と改行で区切る）の中だけ・前後60字まで（隣の文の決めを拾わない）
+    const at = m.index ?? 0;
+    const lo = Math.max(at - 60, text.lastIndexOf("。", at) + 1, text.lastIndexOf("\n", at) + 1);
+    const ends = [text.indexOf("。", at + sw.length), text.indexOf("\n", at + sw.length)].filter((x) => x >= 0);
+    const near = text.slice(lo, Math.min(at + sw.length + 60, ...(ends.length ? ends : [text.length])));
+    out.set(sw, (out.get(sw) ?? false) || offDecisionHint(near));
   }
   return [...out].map(([sw, offHint]) => ({ sw, offHint }));
 }
@@ -124,7 +137,7 @@ async function main() {
 
   console.log(`決めの行（現行 P0/P1）: ${decided.length}／うちスイッチ名が出る組: ${hits.length + [...outside.values()].reduce((n, v) => n + v.length, 0)}`);
   console.log(`段の名簿にある組: all ${on.length}・pct ${partial.length}・off/yuma ${notOn.length}（スイッチ ${swNotOn.length} 個）・名簿の外（env だけ）のスイッチ ${outside.size} 個`);
-  console.log(`\n■ off／yuma のまま（新しい決め順・★＝近くの文に off の手がかり＝決めが off かも・⚠ 段の表と名簿の既定だけで読む＝本番の env に <名>=on があれば実際は on）`);
+  console.log(`\n■ off／yuma のまま（新しい決め順・★＝近くの文に「off／止める…と決め」＝決めの向きが off かも（「既定 off」等の作りの状態は数えない）・⚠ 段の表と名簿の既定だけで読む＝本番の env に <名>=on があれば実際は on）`);
   const sorted = [...notOn].sort((a, b) => (a.offHint === b.offHint ? b.day.localeCompare(a.day) : a.offHint ? 1 : -1));
   for (const h of sorted.slice(0, TOP)) console.log(`  ${h.offHint ? "★" : " "} ${h.id8} ${h.day} ${h.sw} = ${h.stage}  ${h.title}`);
   if (sorted.length > TOP) console.log(`  …ほか ${sorted.length - TOP}`);
