@@ -34,4 +34,21 @@ t("「即入居可ですか、？」は読まない（物件の質問）", moveI
 t("物件の一覧の見出し「＜北摂エリア＞」はエリアにしない", !kinds("ありがとうございます。\n＜北摂エリア＞\n・サンハイツ101\n・レオパレスイルリビエル 102号室").includes("エリア"));
 t("物件の話と同居の「近大周辺でも同じ条件で探して欲しい」はエリア", kinds("この物件だと初期費用はどのくらいでしょうか？\nあと、近大周辺でも同じ条件で探して欲しいです。。").includes("エリア"));
 
+// 2026-12-09 作業員D（CONDITION_RENT_NO_MAN 既定 off）: 万の無い家賃の上限（30日の監査の実物2通＋q521）
+{
+  const rentOf = (s: string) => readConditionStatements(s).find((x) => x.kind === "家賃")?.value ?? null;
+  const A = "了解です。 家賃6,5以下で探そうと考えます。 風呂．トイレ別、二階以上";
+  const B = "できるだけ綺麗な築年数安い所で 1DK or 1LDK 内装白め 家賃13以内 （地名）らへんでお願いします";
+  delete process.env.CONDITION_RENT_NO_MAN;
+  t("off（既定）: 今までどおり読まない（実物 A・B）", rentOf(A) === null && rentOf(B) === null, `${rentOf(A)}/${rentOf(B)}`);
+  process.env.CONDITION_RENT_NO_MAN = "on";
+  t("on: 家賃6,5以下 → 6.5万以下", rentOf(A) === "6.5万以下", String(rentOf(A)));
+  t("on: 家賃13以内 → 13万以内", rentOf(B) === "13万以内", String(rentOf(B)));
+  t("on: 家賃は前回お伝えしてた7が限界 → 7万まで（q521）", rentOf("家賃は前回お伝えしてた7が限界です") === "7万まで", String(rentOf("家賃は前回お伝えしてた7が限界です")));
+  t("on: 万のある言い方は今までどおり", rentOf("7万までで") === "7万まで", String(rentOf("7万までで")));
+  for (const s of ["家賃は7日までに振り込みます", "家賃の支払いは7時までですか", "予算的に7階までが良いです", "家賃安めで駅から7分以内", "家賃より7帖以上が優先", "家賃は2ヶ月以内に", "家賃70000円まで", "家賃は100まで", "家賃の件は3人までで相談", "家賃と初期費用合わせて30まで"])
+    t(`on: 誤読しない「${s}」`, rentOf(s) === null, String(rentOf(s)));
+  delete process.env.CONDITION_RENT_NO_MAN;
+}
+
 console.log(`\n合計: ${pass}/${pass + fail}`); if (fail) process.exit(1);

@@ -9,6 +9,7 @@
 //   スイッチは段の表で読む・既定 off＝1字も変わらない。
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { MOVE_IN_SEARCH_NOW_DAYS } from "./time-map";
+import { rentLimitNoManOf } from "./condition-reading";
 
 type Env = Record<string, string | undefined>;
 const ENV: Env = typeof process !== "undefined" ? process.env : {};
@@ -59,22 +60,15 @@ export function moveInLaterStateLine(i: { start: { y: number; m: number; d: numb
 //   地図の次の一手は「新着が出たら物件オススメで1件」だけで、約束の後にお客様が条件を言い直した事がブレインに届いていない。
 //   要る状態＝新着待ちの約束から何日・約束の後に条件の言い直しがあったか（種類と言い方）。事実だけ（何をするかは書かない・決めるのはブレイン）。
 //   条件の読みは condition-reading.readConditionStatements（共通の読み）＋「万」の無い家賃の上限（「家賃は…7が限界」）だけ足す。
-//   ⚠ スイッチの中（この1行）だけで使う。共通の読みには入れない（統括役 12/09: 共通に入れると BRAIN_COND_OBJECT_SOURCE や条件の書き込みの読みまで変わる）。
-//   数の後に 日・階・分・帖・畳・号・時・月・年・歳・人・件・円・千・% が続く物（「家賃は7日までに」「予算…7階まで」）と、万の無い 50 を超える数は読まない
-const RENT_LIMIT_NO_MAN_RE = /(?:家賃|予算|賃料)[^。\n]{0,15}?(?<![0-9.])([0-9]+(?:\.[0-9]+)?)(?![0-9.]|\s*(?:日|階|分|帖|畳|号|時|月|年|歳|人|件|ヶ|ケ|か月|カ月|円|千|%|％|K|k))\s*(万円?)?\s*(?:が|は)?\s*(?:限界|上限|まで|以内|以下|が?MAX|がマックス)/i;
-const rentLimitNoManOf = (t: string): string | null => {
-  const m = t.match(RENT_LIMIT_NO_MAN_RE);
-  if (!m) return null;
-  if (!m[2] && !(Number(m[1]) > 0 && Number(m[1]) <= 50)) return null;
-  return m[0].replace(/\s+/g, "").slice(0, 20);
-};
+//   万の無い家賃の上限の読みは condition-reading.rentLimitNoManOf（共通の読みの CONDITION_RENT_NO_MAN と同じ物・12/09 統括役「読みを1か所に」）。
+//   この1行では CONDITION_RENT_NO_MAN の段に関わらず使う（スイッチ NEW_ARRIVAL_WAIT_STATE_LINE の中だけ）
 type TextMsg = { sender: string; text?: string | null; createdAt?: string | null };
 /** 1通の条件の言い直し（種類: 言い方）。無ければ [] */
 export function conditionRestatementsOf(text: string | null | undefined, read: (t: string) => ReadonlyArray<{ kind: string; value: string | null; evidence: string }>): string[] {
   const t = String(text ?? "").trim();
   if (!t) return [];
   const out = read(t).map((c) => `${c.kind}: ${(c.value ?? c.evidence).slice(0, 20)}`);
-  if (!out.some((x) => x.startsWith("家賃"))) { const r = rentLimitNoManOf(t); if (r) out.push(`家賃: ${r}`); }
+  if (!out.some((x) => x.startsWith("家賃"))) { const r = rentLimitNoManOf(t); if (r) out.push(`家賃: ${r.phrase}`); }
   return out;
 }
 /** ③ 新着待ちの駅の状態。約束の時刻が読めない時は "" */
