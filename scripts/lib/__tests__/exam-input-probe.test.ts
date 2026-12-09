@@ -105,6 +105,31 @@ const row = (id: string, pks: string[], o: Partial<ProbeRow> = {}, src = "replay
     t("probe（on・録らない）: 要求が同じなら off の録音を引く（呼ばない）", rOnSame.status === 200 && innerCalls === b0 + 1 && cOn.some((c) => c.src === "replay"));
     t("probe（on・録らない）: 要求が違えば呼ばない（stub か 400＝残す側）", innerCalls === b0 + 1 && (rOnDiff.status === 400 || cOn.some((c) => c.src === "stub")));
   }
+  // 2026-12-09 作業員L2（統括役の頼み）: 近い録音の索引（EXAM_CASSETTE_NEAR_INDEX）。索引が無ければ今までの探し・あれば同じ名札・同じ問題だけを読む
+  {
+    const { nearestEntry, nearestEntryIndexed, cassetteNearIndexOn, NEAR_INDEX_DIR, NEAR_INDEX_BUILT, appendNearIndex, nearIndexFile } = await import("../llm-cassette");
+    const { mkdirSync, writeFileSync, readdirSync, readFileSync } = await import("node:fs");
+    t("索引: 既定 off・on で on", !cassetteNearIndexOn({}) && cassetteNearIndexOn({ EXAM_CASSETTE_NEAR_INDEX: "on" }));
+    t("索引: 作っていない（_built.txt なし）時は undefined＝今までの探しに戻る", nearestEntryIndexed(dir, "brain_full", { problem: "p9" }, "x") === undefined);
+    mkdirSync(join(dir, NEAR_INDEX_DIR), { recursive: true });
+    // 今までの録音を足す（作る台本と同じ）
+    for (const sub of readdirSync(dir)) { if (sub === NEAR_INDEX_DIR) continue; let fs2: string[] = []; try { fs2 = readdirSync(join(dir, sub)).filter((x) => x.endsWith(".json")); } catch { continue; } for (const x of fs2) appendNearIndex(dir, JSON.parse(readFileSync(join(dir, sub, x), "utf8"))); }
+    writeFileSync(join(dir, NEAR_INDEX_DIR, NEAR_INDEX_BUILT), "{}");
+    const lim = { index: true, maxFiles: 0, maxMs: 0 } as { index: boolean; maxFiles: number; maxMs: number; truncated?: boolean };
+    const near = nearestEntry(dir, "brain_full", { problem: "p9" }, "x", lim);
+    t("索引: 打ち切りの上限が 0 でも同じ問題の録音を引く（打ち切らない）", !!near && near.tag.problem === "p9" && lim.truncated === false);
+    const lim0 = { maxFiles: 0, maxMs: 0 } as { maxFiles: number; maxMs: number; truncated?: boolean };
+    t("索引なし（今まで）: 上限 0 なら打ち切り", nearestEntry(dir, "brain_full", { problem: "p9" }, "x", lim0) === null && lim0.truncated === true);
+    t("索引: 同じ問題が無ければ同じ名札の新しい物から", nearestEntryIndexed(dir, "brain_full", { problem: "no_such" }, "x")?.action === "brain_full");
+    t("索引: 名札が違えば引かない", nearestEntryIndexed(dir, "no_such_action", { problem: "p9" }, "x") === null);
+    t("索引: 重なった行は1つに（同じ鍵を2回足しても同じ結果）", (() => { const e = near!; appendNearIndex(dir, e); return nearestEntryIndexed(dir, "brain_full", { problem: "p9" }, "x")?.key === e.key; })());
+    t("索引: 名札ごとのファイル", nearIndexFile(dir, "a") !== nearIndexFile(dir, "b") && nearIndexFile(dir, null).endsWith(".jsonl"));
+    // 録った時に足される（_index がある時）
+    setCassetteTag({ problem: "p6", rep: "1" });
+    await makeCassetteFetch(inner, { mode: "record", dir, stats: stats("record"), env: {}, log: quiet })(URL_A, req("索引に足される録音"));
+    await flushCassette();
+    t("索引: 録るたびに足される", nearestEntryIndexed(dir, "brain_full", { problem: "p6" }, "x")?.tag.problem === "p6");
+  }
   rmSync(dir, { recursive: true, force: true });
 
   // ── 名簿（2026-12-09 作業員L2・統括役の頼み）: 物件検索の試験の6本のうち入力だけに効く4本だけ

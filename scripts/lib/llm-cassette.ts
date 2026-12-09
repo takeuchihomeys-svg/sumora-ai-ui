@@ -16,7 +16,7 @@
 // 置く場所: 共通の入口（llm-test-harness）が一番外に入れる＝別クラウドの包み・使用量の記録より外。
 //   → 再生した呼び出しは llm_usage_logs に行が残らない（新しく呼んだ物だけが数に入る）。録った時の usage から「呼んでいたら幾ら」を出す。
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { resolveRouteName, testDeepseekModelOverride, isBrainRouteName, isWriterRouteName } from "../../app/lib/llm-alt-provider";
@@ -235,14 +235,63 @@ function writeEntry(dir: string, e: CassetteEntry) {
   const f = entryFile(dir, e.key);
   mkdirSync(join(dir, e.key.slice(0, 2)), { recursive: true });
   writeFileSync(f, JSON.stringify(e));
+  appendNearIndex(dir, e);
+}
+
+// ─── 2026-12-09 作業員L2（統括役の頼み）: 近い録音の索引（EXAM_CASSETTE_NEAR_INDEX=on の時だけ引く・既定 off）──────────
+//   近い録音の探し（nearestEntry）は全部の録音を順に読み、3,000個か0.8秒で打ち切る。録音が 17万個を超え毎回打ち切り＝stub が引けない・遅い。
+//   名札（action）ごとの索引ファイル <dir>/_index/<名札の hash>.jsonl に {k: 鍵, p: 問題, at: 初めて録った時} を1行ずつ足し、
+//   探す時は「同じ名札・同じ問題」の録音だけを読む（無ければ同じ名札の新しい順に NEAR_INDEX_MAX 個）。時間で打ち切らない＝off と on で同じ物を引く。
+//   索引は _index があれば録るたびに足す（重なりは読む時に外す）。今までの録音は scripts/cassette-index-build.ts で1回作る（_index/_built.txt が出来てから引く）
+export const NEAR_INDEX_DIR = "_index", NEAR_INDEX_BUILT = "_built.txt", NEAR_INDEX_MAX = 500;
+export const cassetteNearIndexOn = (env: Record<string, string | undefined> = process.env): boolean => String(env.EXAM_CASSETTE_NEAR_INDEX ?? "").trim().toLowerCase() === "on";
+export function nearIndexFile(dir: string, action: string | null): string {
+  return join(dir, NEAR_INDEX_DIR, `${createHash("sha256").update(action ?? "\u0000none").digest("hex").slice(0, 16)}.jsonl`);
+}
+export function appendNearIndex(dir: string, e: Pick<CassetteEntry, "key" | "action" | "tag" | "firstAt">): void {
+  try {
+    if (!existsSync(join(dir, NEAR_INDEX_DIR))) return;
+    appendFileSync(nearIndexFile(dir, e.action), JSON.stringify({ k: e.key, p: e.tag?.problem ?? null, at: e.firstAt ?? null }) + "\n");
+  } catch { /* 索引に書けなくても録音は残す */ }
+}
+type NearIdxLine = { k: string; p: string | null; at: string | null };
+const nearIdxCache = new Map<string, { size: number; lines: NearIdxLine[] }>();
+function readNearIndex(file: string): NearIdxLine[] {
+  let size = -1; try { size = statSync(file).size; } catch { return []; }
+  const c = nearIdxCache.get(file);
+  if (c && c.size === size) return c.lines;
+  const seenK = new Set<string>(); const lines: NearIdxLine[] = [];
+  for (const l of readFileSync(file, "utf8").split("\n")) {
+    if (!l) continue;
+    try { const x = JSON.parse(l) as NearIdxLine; if (x.k && !seenK.has(x.k)) { seenK.add(x.k); lines.push(x); } } catch { /* 書きかけの行 */ }
+  }
+  nearIdxCache.set(file, { size, lines });
+  return lines;
+}
+/** 索引で近い録音を探す。索引が無い（作っていない）時は undefined＝今までの探しに戻る */
+export function nearestEntryIndexed(dir: string, action: string | null, tag: Record<string, string>, normBody: string): CassetteEntry | null | undefined {
+  if (!existsSync(join(dir, NEAR_INDEX_DIR, NEAR_INDEX_BUILT))) return undefined;
+  const all = readNearIndex(nearIndexFile(dir, action));
+  const same = tag.problem ? all.filter((x) => x.p === tag.problem) : [];
+  const cands = same.length ? same : [...all].sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")) || a.k.localeCompare(b.k)).slice(0, NEAR_INDEX_MAX);
+  let best: CassetteEntry | null = null, bestScore = -1;
+  for (const c of [...cands].sort((a, b) => a.k.localeCompare(b.k))) {
+    const e = readEntry(dir, c.k);
+    if (!e || e.action !== action) continue;
+    const sameProblem = tag.problem && e.tag?.problem === tag.problem ? 1_000_000_000 : 0;
+    const score = sameProblem + commonPrefix(e.normBody, normBody) - Math.abs(e.normBody.length - normBody.length) / 1000;
+    if (score > bestScore) { bestScore = score; best = e; }
+  }
+  return best;
 }
 /** 録った物の中で、同じ名札（・同じ問題）の一番近い物（変わった所を見せる用） */
 //   2026-11-27 作業員L（統括役の了承 A）: 探す量に上限（0.8秒か 3,000 個の早い方）。録音が 17万個になり、録音なしの1回ごとに全部を同期で
 //   読み直して数分止まっていた（q472 の印だけ見る回・Promise.race の時間切れも働かない）。探した結果は見出し（表示）だけ＝打ち切っても
 //   strict の判定（呼ばない・数える）は変わらない。打ち切った時は lim.truncated を立てる。C（箱ごとの目次）は録音がさらに増えて A で足りなくなったら
 export const NEAREST_MAX_MS = 800, NEAREST_MAX_FILES = 3000; // 統括役は 2秒と決めたが、この PC で 3,000 個を読むと 2秒を超え「1秒以内」の線に入らない＝秒の上限だけ 0.8秒に
-export function nearestEntry(dir: string, action: string | null, tag: Record<string, string>, normBody: string, lim: { maxMs?: number; maxFiles?: number; truncated?: boolean } = {}): CassetteEntry | null {
+export function nearestEntry(dir: string, action: string | null, tag: Record<string, string>, normBody: string, lim: { maxMs?: number; maxFiles?: number; truncated?: boolean; index?: boolean } = {}): CassetteEntry | null {
   lim.truncated = false;
+  if (lim.index) { const r = nearestEntryIndexed(dir, action, tag, normBody); if (r !== undefined) return r; }
   if (!existsSync(dir)) return null;
   const maxMs = lim.maxMs ?? NEAREST_MAX_MS, maxFiles = lim.maxFiles ?? NEAREST_MAX_FILES, t0 = Date.now();
   let best: CassetteEntry | null = null, bestScore = -1, n = 0;
@@ -488,7 +537,7 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
     //   録音が無ければ本当に呼んで probe の鍵（スイッチの指紋なし・回なし＝前（main）の1回目と同じ鍵）で録る。on の側は付けない＝要求が同じならその録音を引き、違えば今まで通り止める（残す）
     const probeRecord = o.mode === "probe" && String(env.LLM_CASSETTE_PROBE_RECORD ?? "").trim().toLowerCase() === "on";
     if (o.mode === "probe" && !probeRecord) {
-      const lim: { truncated?: boolean } = {};
+      const lim: { truncated?: boolean; index?: boolean } = { index: cassetteNearIndexOn(env) };
       const near0 = nearestEntry(o.dir, action, tagNow(), normBody, lim);
       const near = lim.truncated ? null : near0; // 打ち切りで探した時は off と on で別の録音になりうる＝使わない（止める＝残す側）
       const stub = near?.responses.filter((r) => cassetteResponseFits(env, r.usage?.model ?? null) && r.status >= 200 && r.status < 300)[0] ?? null;
@@ -503,7 +552,7 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
       // 2026-11-27 作業員L（統括役の了承 B）: 印だけ見る回（EXAM_MARKS_PREFLIGHT=on）は近い録音を探さない（見出しは要らない・速さが要る）
       //   録った答えがある時（数が足りないだけ）も見出しに使わないので探さない
       const skipNear = env.EXAM_MARKS_PREFLIGHT === "on" || o.mode === "probe";
-      const lim: { truncated?: boolean } = {};
+      const lim: { truncated?: boolean; index?: boolean } = { index: cassetteNearIndexOn(env) };
       const near = entry || skipNear ? null : nearestEntry(o.dir, action, tagNow(), normBody, lim);
       const why = entry ? `録った答えは ${entry.responses.length} 個（この回 ${nth + 1} 回目）`
         : skipNear ? "近い録音は探していない（印だけ見る回）"
