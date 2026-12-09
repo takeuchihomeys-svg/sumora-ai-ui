@@ -11,10 +11,18 @@
 //   月の幅で読むのは PREF_MAP_MOVE_IN（pref-map-move-in.ts）の役目。予定表は「日にちで言える物」だけを並べる。
 // スイッチ TIME_MAP_RECORD（既定 off・記録だけ）: on の時、見張りの番（line_watch_turns.materials.brain.time_map）に予定の並びを残す。ブレインへの1行（TIME_MAP_LINE）は次の段。
 import { stagedOn, STAGE_OFF } from "./switch-stage";
-import { buildTimeMap, isBusinessDay, type MoveInInput, type PromiseDue, type TimeEvent, type ViewingInput } from "./time-map";
+import { buildTimeMap, timeMapLine, isBusinessDay, type MoveInInput, type PromiseDue, type TimeEvent, type ViewingInput } from "./time-map";
 
 type Env = Record<string, string | undefined>;
 export const timeMapRecordOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("TIME_MAP_RECORD", env, STAGE_OFF);
+/** 2026-12-09 作業員C（#808・統括役「全部前倒し」）: 予定表の1行をブレインの材料に入れる（既定 off・段の表で読む・印 time_map）。
+ *   time-map.timeMapLineOn は env だけの読み（純関数の試験用）。本番の配線はこちら（入れ物の段 pct/all が効く） */
+export const timeMapLineStagedOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("TIME_MAP_LINE", env, STAGE_OFF);
+/** 材料に足す文（純関数）: 予定が無ければ ""。前に材料があれば空行で区切る */
+export function timeMapMaterialText(events: readonly TimeEvent[], hasPrev: boolean): string {
+  const ln = timeMapLine(events);
+  return ln ? `${hasPrev ? "\n\n" : ""}${ln}` : "";
+}
 
 /** カレンダーの予定（situation-timeline.CalendarRead の要る所だけ） */
 export type CalLite = { kind: "viewing" | "promise" | "hold"; atMs: number; hasTime: boolean; done: boolean; type: string };
