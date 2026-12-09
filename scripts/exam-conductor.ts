@@ -1620,6 +1620,8 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
     // 2026-11-04 つなぎの芯の頼み: 両方で解いた問題が0（基準の回が書かれていない・時間の上限で止まった等）は「確かな悪化0」と書かない
     const cmpN = blFinal ? comparedIds(readRows(rowsFile), readRows(join(resultsDirOf(j.cwd), `${blFinal}.jsonl`))).length : 0;
     const noCompare = ids.length > 0 && cmpN === 0;
+    // 2026-12-09 作業員L2代目（統括役の頼み・既定 on・EXAM_BASE_SNAP=off）: 使った前の行を <label>.base-snap.jsonl に写す（main-<commit>-<cfg>.jsonl は次の回が上書きする）・14日より古い写しは片付ける
+    try { const bs = await import("./lib/exam-base-snap"); if (bs.baseSnapOn(process.env) && blFinal) { const r = bs.snapshotBaseRows(resultsDirOf(j.cwd), j.label, blFinal); if (r.wrote || r.removed) log(`  前の行を残した: ${r.wrote ?? "-"}${r.removed ? `・古い写し ${r.removed}個を片付けた` : ""}`); } } catch { /* 残せなくても止めない */ }
     // 2026-12-09 作業員L2代目（統括役の決め・EXAM_COMPARE_LINE_EFF=on・既定 off）: 狙いが全部比べられ・比べた ≥ max(3, 8割) なら判断に使う。欠けは名前と理由を出す
     const cl = await (async () => {
       try {
