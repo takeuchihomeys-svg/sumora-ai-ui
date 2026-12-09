@@ -1,6 +1,6 @@
 // 積む時点の点検（exam-preflight）と材料の欄の穴（exam-material-gaps）の単体テスト（LLM も DB も使わない）
 // 実行: npx tsx scripts/lib/__tests__/exam-preflight.test.ts（全 PASS で exit 0）
-import { preflightAdd, preflightOn, splitToCap, unsolvableFromObs, stoppedForBaseIds, type PreflightInput, parseRowMark, brainNullNeverSolved, parseRowMarksText, skipBrainNullOn, type RowMark, skipEmployeeOn, employeeIdsOf } from "../exam-preflight";
+import { preflightAdd, preflightOn, splitToCap, unsolvableFromObs, stoppedForBaseIds, type PreflightInput, parseRowMark, brainNullNeverSolved, parseRowMarksText, screenRouteOf, screenRoutes, skipBrainNullOn, type RowMark, skipEmployeeOn, employeeIdsOf } from "../exam-preflight";
 import { materialGapsOf } from "../exam-material-gaps";
 import { weaknessHitsFromMisses } from "../exam-miss-stage";
 import { splitWorse, samePathAll } from "../exam-conductor-core";
@@ -132,6 +132,12 @@ const base: PreflightInput = { runner: "brain-exam", cwd: "C:/w/exam-night", has
   const sm = (id: string, screenStop: boolean, label: string, atMs: number): RowMark => ({ id, pass: false, brainNull: true, label, atMs, screenStop });
   ok("網: 網の null だけの問題は外さない", !brainNullNeverSolved([sm("q1", true, "a", 1), sm("q1", true, "b", 2)], ["q1"]).q1);
   ok("網: その他の null が2回あれば外す（網の null は数に入れない）", (brainNullNeverSolved([sm("q1", true, "a", 1), sm("q1", false, "b", 2), sm("q1", false, "c", 3)], ["q1"]).q1 ?? "").includes("null 2回"));
+  // 2026-12-10 作業員C: brain_fresh の網（材料の欄の「出所」）も網の null。12/09 晩の c-time-map-trio p1 の口と同じ形
+  const fresh = (conv: string) => `[llm-alt] 本文に審査の事情 → 別クラウドに出さない {"route":"brain_fresh","to":"deepseek","category":"前科","conversationId":"${conv}-4fae-4fd0-abca-66eb2630906f","at":{"category":"前科","word":"出所","msgIndex":0,"role":"user","head":"【今の番（材料）】"}}`;
+  const desk = (conv: string) => `[llm-alt] 本文に審査の事情 → 別クラウドに出さない {"route":"aix_desk_consult","to":"deepseek","category":"前科","conversationId":"${conv}-4fae-4fd0-abca-66eb2630906f"}`;
+  const r3 = parseRowMarksText(["レーン（EXAM_CONCURRENCY=4）: 4本 YUMA2（d040f80a・線 a）・YUMA5（a7ac4c90・線 b）", fresh("a7ac4c90"), desk("d040f80a"), "[YUMA5] ✕ q083#1 [主語の抜け] ブレイン=- 正解=AIX:property_check_result|2段:check 失敗: ブレインが null", "[YUMA2] ✕ q039#1【brain_full から違う】 [x] ブレイン=- 正解=y 失敗: ブレインが null"].join("\n"));
+  ok("網: brain_fresh の網の後の null は網の null・aix_desk_consult は数えない", r3[0].screenStop && !r3[1].screenStop, JSON.stringify(r3));
+  ok("網: 名札の既定は brain_full と brain_fresh・EXAM_SCREEN_ROUTES で戻せる", screenRoutes({}).join(",") === "brain_full,brain_fresh" && screenRoutes({ EXAM_SCREEN_ROUTES: "brain_full" }).join(",") === "brain_full" && screenRouteOf(fresh("x"), ["brain_full"]) === null);
   // 2026-12-09 作業員L2代目（統括役 14:27）: 正解が従業員の番の問題（守りの q187 が3本で回らず分母にだけ入った）
   ok("従業員の番: スイッチは既定 off", !skipEmployeeOn({}) && skipEmployeeOn({ EXAM_ADD_SKIP_EMPLOYEE: "on" }));
   ok("従業員の番: writer:employee だけを拾う", [...employeeIdsOf([{ id: "q187", writer: "employee" }, { id: "q188", writer: "takeuchi" }, { id: "q189" }])].join(",") === "q187");
