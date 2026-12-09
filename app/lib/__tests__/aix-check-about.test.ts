@@ -63,7 +63,8 @@ ok("日付", f7.moveInTiming === "2026/12/16", f7);
 const rows = "号室: 103 / 申込: / 間取り: 1K / 現況: 空き / 備考: 即入居可\n号室: 102 / 申込: New!! / 間取り: 1DK / 現況: 空き / 備考: 12/7内装完了予定\nペット: 猫1匹のみ可（飼育時は共益費3,000円UP） 犬不可";
 const f8 = propertyAboutFacts(rows, "103");
 ok("部屋の一覧の行", f8.status === "空室" && f8.moveInTiming === "即入居可", f8);
-ok("ペット: 可（条件）", f8.pet?.policy === "可" && f8.pet?.condition === "飼育時は共益費3,000円UP", f8.pet);
+ok("ペット: 可（条件）", f8.pet?.policy === "可" && f8.pet?.condition === "猫1匹のみ可(飼育時は共益費3,000円UP) 犬不可", f8.pet);
+ok("ペット: 可 だけの値は条件なし", propertyAboutFacts("ペット: 可").pet?.condition === null, propertyAboutFacts("ペット: 可").pet);
 ok("部屋の一覧 102 の内装完了予定は入居の日にしない", propertyAboutFacts(rows, "102").moveInTiming === null, propertyAboutFacts(rows, "102"));
 ok("退去日: 空室 の行は退去予定日にしない", propertyAboutFacts("退去日: 空室\n入居日: 即入居").vacateDate === null && propertyAboutFacts("退去日: 空室\n入居日: 即入居").moveInTiming === "即入居可");
 

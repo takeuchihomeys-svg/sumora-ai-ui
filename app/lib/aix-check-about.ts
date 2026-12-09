@@ -195,7 +195,10 @@ export function propertyAboutFacts(transcript: string, room?: string | null): Pr
         : /ペット(?:飼育)?相談|ペット\s*[:：]?\s*相談/.test(s) ? "相談可" as const
         : /ペット(?:飼育)?(?:可能|可)|ペット\s*[:：]\s*.*可/.test(s) ? "可" as const : null;
       if (policy) {
-        const cond = s.match(/[（(]([^）)]{2,40})[）)]/)?.[1] ?? null;
+        // 2026-12-10 作業員L2（本番の資料で確かめ）: 「ペット: 猫1匹のみ可（飼育時は共益費3,000円UP） 犬不可」は括弧の中だけでは
+        //   「猫だけ・犬不可」が落ちて「ペット可」と読める＝「ペット:」の行は値をそのまま条件にする（可・不可・相談だけの値は条件なし）
+        const colonVal = /^ペット(?:飼育)?:/.test(s) ? val(s).trim() : "";
+        const cond = colonVal && !/^(?:可|可能|不可|相談|相談可|要相談)$/.test(colonVal) ? colonVal : (s.match(/[（(]([^）)]{2,40})[）)]/)?.[1] ?? null);
         f.pet = { policy, condition: cond ? clip(cond, 40) : null };
       }
     }
