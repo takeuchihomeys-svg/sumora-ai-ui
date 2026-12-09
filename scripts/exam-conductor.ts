@@ -1717,9 +1717,10 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
     const verdictHead = pw.path.length ? verdictBase.replace(/^確かな悪化0（/, "合格の確かな悪化0・道の悪化あり（") : verdictBase;
     const wobbleIds = [...new Set([...(wobbleSure?.wobble ?? []), ...(wobbleFlake?.wobble ?? []), ...((pw as { pathW?: Array<{ id: string }> }).pathW ?? []), ...((pw as { essW?: Array<{ id: string }> }).essW ?? [])].map((x) => x.id))];
     const reachedIds = (sameIn as { reached?: string[] | null }).reached ?? null;
-    const wobbleNote = (wobbleIds.length ? `・揺れ（入力同じ）${wobbleIds.length}（${wobbleIds.join(",")}・スイッチの出力の印が一度も立たず材料の差も無い＝悪化に数えない・守りなら揺れ）` : "")
-      + (reachedIds && reachedIds.length === 0 && ids.length ? `・スイッチが効いた問題 0/${ids.length}（出力の印が一度も立たない＝この回は既定 on の判断に使わない）` : "");
-    const verdict0 = verdictHead + pathNote + wobbleNote + seqNote + essNote + digNote + (stageNote ? `・切り分け: ${stageNote}` : "");
+    const wobbleNote = wobbleIds.length ? `・揺れ（入力同じ）${wobbleIds.length}（${wobbleIds.join(",")}・スイッチの出力の印が一度も立たず材料の差も無い＝悪化に数えない・守りなら揺れ）` : "";
+    // 12/09 統括役: 効いた問題 0 の回は先頭から「判断に使わない」（「確かな悪化0」から始めると上げてよいと読み違える）。悪化の数えは後ろに残す
+    const noEffectHead = sameIn.si && reachedIds && reachedIds.length === 0 && ids.length ? sameIn.si.noEffectHead(ids.length, verdictHead) : verdictHead;
+    const verdict0 = noEffectHead + pathNote + wobbleNote + seqNote + essNote + digNote + (stageNote ? `・切り分け: ${stageNote}` : "");
     // 2026-11-10 作業員8c（KB 7b5ef932 ⑥決め直す・⑦振り返る）: 選んだ問題が何を見つけたか（外れ・合格／道／本質の悪化・揺れ）を result.reflection に、
     //   狙いが効かず（狙いの合格・本質が前と同じ）悪化0の時は同じ重点（スイッチ・狙いの場面）で足すとよい問題 1〜3問を result.replan に（流さない・積むのは依頼者）。
     //   週の集計は scripts/exam-reflection-weekly.ts。止める: EXAM_REFLECTION=off

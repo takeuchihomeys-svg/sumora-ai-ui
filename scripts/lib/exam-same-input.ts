@@ -68,6 +68,11 @@ export function effectReachedIds(ids: readonly string[], cur: readonly Row[], ma
   return ids.filter((id) => cur.some((r) => r.id === id && !r.error && (() => { const m = marksOfRow(r); return marks.some((k) => (m[k] ?? 0) > 0); })()));
 }
 
+/** 効いた問題 0 の回の判定の先頭（純関数・12/09 統括役）: 先頭を「スイッチが効いた問題 0/n（判断に使わない）」にし、今までの判定は後ろに残す */
+export function noEffectHead(n: number, verdict: string): string {
+  return `スイッチが効いた問題 0/${n}（出力の印が一度も立たない＝届かず・既定 on の判断に使わない）・元の判定: ${verdict}`;
+}
+
 /** 悪化の一覧から入力同じの問題を抜き出す（純関数）。残りと抜いた物を返す */
 export function splitOutSame<T extends { id: string }>(xs: readonly T[] | null | undefined, same: ReadonlySet<string>): { keep: T[]; wobble: T[] } {
   const keep: T[] = [], wobble: T[] = [];

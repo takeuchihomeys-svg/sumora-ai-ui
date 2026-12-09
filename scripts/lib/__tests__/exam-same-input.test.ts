@@ -1,6 +1,6 @@
 // 入力同じの問題を揺れに分ける（scripts/lib/exam-same-input.ts）の単体テスト（LLM も DB も使わない）
 // 実行: npx tsx scripts/lib/__tests__/exam-same-input.test.ts（全 PASS で exit 0）
-import { effectReachedIds, sameInputWobbleOn, effectMarksOf, marksOfRow, sameInputIds, splitOutSame } from "../exam-same-input";
+import { noEffectHead, effectReachedIds, sameInputWobbleOn, effectMarksOf, marksOfRow, sameInputIds, splitOutSame } from "../exam-same-input";
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, detail = "") => { if (cond) pass++; else { fail++; console.error(`✗ ${name}${detail ? `\n   ${detail}` : ""}`); } };
@@ -29,5 +29,6 @@ ok("入力同じ: 1回でも印が立てば分けない", !sameInputIds(["q9"], 
 const sp = splitOutSame([{ id: "q183", why: "a" }, { id: "q565", why: "b" }], s);
 ok("抜き出し: 入力同じは揺れへ・ほかは残す", sp.wobble.map((x) => x.id).join() === "q183" && sp.keep.map((x) => x.id).join() === "q565");
 ok("効いた問題: 印が立った問題だけ・印が分からなければ null", JSON.stringify(effectReachedIds(["q183", "q565", "q400"], cur, marks)) === JSON.stringify(["q565"]) && effectReachedIds(["q1"], cur, null) === null);
+{ const h = noEffectHead(7, "確かな悪化0（比べた 7/7問）"); ok("効いた問題 0: 先頭は判断に使わない・元の判定は後ろに残す", h.startsWith("スイッチが効いた問題 0/7") && h.includes("元の判定: 確かな悪化0（比べた 7/7問）")); }
 console.log(fail ? `FAIL ${fail}（PASS ${pass}）` : `ALL PASS ${pass}`);
 process.exit(fail ? 1 : 0);
