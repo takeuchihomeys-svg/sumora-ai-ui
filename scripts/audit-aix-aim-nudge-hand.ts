@@ -9,6 +9,7 @@
 //   v1＝物件1〜3件・府内・深夜でない・空きあり→内覧／入居7日以内か1部屋のみ→申込（案1）。v2＝初めては内覧・深夜だけ外す（案2）
 import { createClient } from "@supabase/supabase-js";
 import { outOfAreaInTexts } from "../app/lib/company-facts";
+import { isAckOnlyTurn } from "../app/lib/ack-topic-scope";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolveAimNudgeKind, applyAimNudge, prevSecondInviteFromMessages, inviteKindOfText, HAS_VIEWING_INVITE_RE, HAS_APPLY_PUSH_RE, HAND_INVITE_WINDOW_MS, type AimNudgeKind, type NudgeMsg } from "../app/lib/aix-aim-nudge";
 
@@ -60,8 +61,8 @@ const NOT_VACANT = /2番手|お申込(?:が)?(?:は)?(?:い|入)って|募集(?:
     if (own) return { kind: own, hand: false };
     const t0 = Date.parse(r.at);
     for (const m of aug[r.conv].msgs.filter((m) => Date.parse(m.created_at) > t0 + 0)) {
-      if (m.sender === "customer") break;
       if (Date.parse(m.created_at) - t0 > HAND_INVITE_WINDOW_MS) break;
+      if (m.sender === "customer") { if (isAckOnlyTurn(m.text)) continue; break; } // 12/09: お礼だけの通は挟まってよい（dfca2838）
       if (m.is_aix_generated) continue;
       const k = inviteKindOfText(m.text, { strictLine: true }); if (k) return { kind: k, hand: true };
     }

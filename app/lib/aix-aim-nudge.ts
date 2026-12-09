@@ -121,6 +121,8 @@ export function inviteKindOfText(text: string | null | undefined, opts?: { stric
   return viewing ? "viewing" : null;
 }
 
+import { isAckOnlyTurn } from "./ack-topic-scope";
+
 export type NudgeMsg = { sender: string; text?: string | null; isAix?: boolean; atMs?: number | null };
 /** 手打ちの誘いを AIX の2通目の続きと見る間（送った後30分以内・間にお客様の発言なし） */
 export const HAND_INVITE_WINDOW_MS = 30 * 60e3;
@@ -128,7 +130,7 @@ export const HAND_INVITE_WINDOW_MS = 30 * 60e3;
 /**
  * 前の2通目の誘い（会話の通を古い順で渡す）。2026-12-09 作業員L2（87e7dba6 の読み直し）:
  * 竹内さんは AIX の2通目に誘いを入れず、1〜26分後に手打ちの別の通で誘う事が多い（初めての2通目で誘いなしと数えた 35 のうち 24）。
- * AIX の通の中だけを見ると「前に誘っていない」と読み違えるので、締めの行がある最後の AIX の通の後、お客様の発言が来るまで・30分以内のこちらの手打ちの通も見る。
+ * AIX の通の中だけを見ると「前に誘っていない」と読み違えるので、締めの行がある最後の AIX の通の後、お客様の発言が来るまで（お礼だけの通は挟まってよい）・30分以内のこちらの手打ちの通も見る。
  * 無ければ null（前の2通目が無い）。
  */
 export function prevSecondInviteFromMessages(msgsOldestFirst: ReadonlyArray<NudgeMsg>, opts?: { excludeText?: string | null }): AimNudgeKind | "none" | null {
@@ -146,7 +148,8 @@ export function prevSecondInviteFromMessages(msgsOldestFirst: ReadonlyArray<Nudg
   const t0 = msgsOldestFirst[j].atMs ?? null;
   for (let k = j + 1; k < msgsOldestFirst.length; k++) {
     const m = msgsOldestFirst[k];
-    if (!isStaff(m)) break;
+    // 12/09 統括役の決め（dfca2838 10/29）: 間がお客様のお礼だけの通（ありがとうございます 等・質問や条件なし）なら挟まってよい
+    if (!isStaff(m)) { if (isAckOnlyTurn(m.text)) continue; break; }
     if (m.isAix) continue;
     if (t0 != null && m.atMs != null && m.atMs - t0 > HAND_INVITE_WINDOW_MS) break;
     const kind = inviteKindOfText(m.text, { strictLine: true });
