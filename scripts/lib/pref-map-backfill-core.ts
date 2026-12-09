@@ -29,6 +29,34 @@ export function backfillOf(row: BackfillRow, at: string): { why: string; add: Pr
 }
 
 
+// ── 2026-12-10 作業員L2（統括役の決め・#地図の字）: 列から埋めた項目（src=columns）の字（quote）だけを、直した prefMapRuleItems（強さが上がった字を先頭）で作り直す ──
+//   12/09 の埋め戻しは、同じ項目に希望の欄と NG の欄が入る時、強さは NG・字は希望のまま（「設備=NG「独立洗面台」」）だった。
+//   触るのは src=columns の項目の quote だけ（強さ・強く言った・ゆるめる順・他の src の項目・地図の at は変えない）。決定論の読みに同じ項目が無い・字が同じなら触らない
+export function requoteOf(row: BackfillRow): { changed: Array<{ item: string; strength: string; from: string; to: string }>; next: PrefMap | null; prev: PrefMap | null } {
+  const prev = readPrefMap(row as { condition_tiers?: unknown });
+  if (!prev || String(row.status ?? "") === "merged") return { changed: [], next: null, prev };
+  const columns = {
+    desired_area: (row.desired_area as string | null) ?? null, floor_plan: (row.floor_plan as string | null) ?? null,
+    rent_max: (row.rent_max as number | null) ?? null, rent_min: (row.rent_min as number | null) ?? null,
+    building_age: (row.building_age as number | null) ?? null, walk_minutes: (row.walk_minutes as number | null) ?? null,
+    initial_cost_limit: (row.initial_cost_limit as number | null) ?? null, move_in_time: (row.move_in_time as string | null) ?? null,
+    preferences: (row.preferences as string | null) ?? null, ng_points: (row.ng_points as string | null) ?? null, floor_area_min: (row.floor_area_min as number | null) ?? null,
+  };
+  let t: ReturnType<typeof buildConditionTiers> = null;
+  try { t = buildConditionTiers({ columns }); } catch { return { changed: [], next: null, prev }; }
+  const rule = prefMapRuleItems(t?.parts ?? []);
+  const changed: Array<{ item: string; strength: string; from: string; to: string }> = [];
+  const items = prev.items.map((x) => {
+    if (x.src !== "columns") return x;
+    const r = rule.find((y) => y.item === x.item);
+    const to = (r?.texts[0] ?? "").slice(0, 30);
+    if (!r || !to || r.strength !== x.strength || to === (x.quote ?? "")) return x;
+    changed.push({ item: x.item, strength: x.strength, from: x.quote ?? "", to });
+    return { ...x, quote: to };
+  });
+  return changed.length ? { changed, next: { ...prev, items }, prev } : { changed, next: null, prev };
+}
+
 // ── 2026-12-09 作業員L2（統括役の頼み ③）: --apply の後の確かめ（純関数）。控え（前後の JSON）の1行と、今の condition_tiers を比べる ──
 export type VerifyWhy = "書けている" | "行が無い" | "地図が控えと違う" | "段（tiers）が消えた・変わった" | "search_mode が消えた・変わった" | "前の地図の項目が消えた" | "他の欄が消えた";
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
