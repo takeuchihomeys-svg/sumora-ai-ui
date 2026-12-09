@@ -1076,7 +1076,7 @@ function claimJob(j: ExamJob & { file: string }): boolean {
   // 2026-12-09 作業員L2代目（統括役・リモートのレーン1と2が d-turn-age-size-1209 を 1ms 差で二重に取り、後のレーンが finish の ENOENT で落ちた）:
   //   依頼ごと（id・tries）の鍵を O_EXCL で作れたレーンだけが取る（scripts/lib/exam-claim-lock.ts）。止める: EXAM_CLAIM_LOCK=off
   const lockOn = cl.claimLockOn();
-  if (lockOn && !cl.acquireClaimLock(ROOT, j, `${REMOTE_ONLY ? "remote" : "exam"}-${arg("lane") || "1"}`)) { log(`  ⏭ ${j.label}: 別のレーンが先に取った（取りの鍵）→ 飛ばす`); return false; }
+  if (lockOn && !cl.acquireClaimLock(ROOT, j, `${flag("remote") ? "remote" : "exam"}-${arg("lane") || "1"}`)) { log(`  ⏭ ${j.label}: 別のレーンが先に取った（取りの鍵）→ 飛ばす`); return false; }
   try { renameSync(j.file, j.file + ".claimed"); j.file = j.file + ".claimed"; return true; } catch { if (lockOn) cl.releaseClaimLock(ROOT, j); return false; }
 }
 /** 2026-12-09 作業員L2代目: 済みへ移す。元が無い（別のレーンが先に移した）時は落ちずに記録だけ */
