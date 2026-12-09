@@ -9642,3 +9642,10 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 - 10/13 の「探す約束の番では設備の問いを後で確かめる」（planPromiseSequence の later confirm）を、お客様が初めて物件を持ち込んだ番だけに絞る。
 - 持ち込みが無く、前に送った部屋・確かめた部屋（brain-core の roomsInPlay＝送った物件 or 物件確認の結果の記録）の設備を聞かれた番は、q034 の竹内さんの1通の並び: 先に設備の答えと管理会社への確認・交渉の約束→空行→ピックアップの約束。
 - 純関数 equipAnswerFirst・テスト app/lib/__tests__/two-stage-equip-defer.test.ts（q034 の実物の文・5）。off は同じ答え（テストで確かめた）。
+
+### 2026-12-09 作業員F: 物件を指さない「最短でいつ入居」はその場で目安（GENERAL_MOVEIN_ANSWER・既定 off・台帳 #876・竹内さん 11/29）
+- q065（cc657974）: ブレインが依頼を about=vacancy・route=promise（管理会社に確認）と書き、two-stage が募集状況の確認（check）→ A1 で AIX【物件確認した】直接（今の main で 1/4）。外れの元②場面の読み違い。
+- 直し app/lib/general-movein-question.ts: 入口＝材料の1行（物件を指していない入居時期の問い・竹内さんの目安の形）。出口＝aix-follows-contract.alignAixToContract の general_movein（ブレインの依頼が物件を指さない問いだけ＝property 空・探す依頼なし・AIX の依頼なし の時、物件の AIX を返信に・replyPlanAfterFollow で方向を目安の答えに）。two-stage では check / check_question の2段と AIX 直接を作らない（守り）。
+- 置き場の注意: brain-core の聞かれた事の分かれ道（check-question-brain-first の if）に触ると TS2563（too large for control flow analysis）になった（二分で確かめた）。brain-core には式・引数の足しだけ。
+- 物件を指すかは決まった計算: 画像・引用・URL・指し示し（この部屋・そちら・号室・名指し・4階の・1番上のやつ）・費用の語が無い、前72時間にこちらが送っていない（「どの物件も」等の全体の言い方は送った直後でも拾う）。
+- 試験の問題で拾う物: q065・q375・q490。外す物: q491（こちらの物件）・q539（1番上のやつ・費用）・Q059（4階の物件）。テスト 9（app/lib/__tests__/general-movein-question.test.ts）。

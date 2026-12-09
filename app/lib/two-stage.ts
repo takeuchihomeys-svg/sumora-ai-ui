@@ -23,6 +23,7 @@ import { MGMT_TOPIC_RE, mgmtNightNoDirectOn } from "./mgmt-hours-split";
 import { routeFix1020 } from "./brain-route-fix-1020";
 import { stagedOn, STAGE_OFF } from "./switch-stage"; // 2026-11-29 作業員L: 段階で読む（#870）
 import { brainAixFollowsContractOn } from "./aix-follows-contract";
+import { generalMoveInExit, type GeneralMoveInTurnInput } from "./general-movein-question"; // 2026-12-09 作業員F（#876）
 import { askPartsSplitOn } from "./ask-parts"; // 11/13 作業員7b: T4 は BRAIN_AIX_FOLLOWS_CONTRACT の③（古いスイッチ TWO_STAGE_KIND_FROM_ABOUT も残す）
 /** 2026-11-13 作業員7b: ブレインの約束の about が search_condition の時は、AIX の欄が物件確認したでもピックアップの約束にする（既定 off） */
 export function twoStageKindFromAboutOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -76,6 +77,8 @@ export type TwoStageInput = {
   screeningBrainReply?: boolean;
   /** 2026-11-06 弱い所 351（作業員7・統括役の決め a）: こちらが送った物件への反応（about=reaction_to_sent）だけで、ブレインが AIX を空にして返信／なしと決めた番 */
   sentReactionBrainReply?: boolean;
+  /** 2026-12-09 作業員F（台帳 #876・GENERAL_MOVEIN_ANSWER 既定 off）: 物件を指さない入居時期の問いかを見る入力（general-movein-question.generalMoveInInputOf） */
+  generalMoveIn?: GeneralMoveInTurnInput | null;
   /** 2026-12-09 作業員F（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off）: 前にこちらが送った部屋・確かめた部屋がある（sent_properties の送付・物件確認の結果の記録） */
   roomsInPlay?: boolean;
 };
@@ -214,6 +217,11 @@ export function answerableDirectAix(v: TwoStageVerdict | null, i: Pick<TwoStageI
 /** brain-core が使う形: 2段の約束の返信（verdict）か、AIX 直接（direct＝AIX のキー・coreSource＝元の2段の出所）か */
 export function resolveTwoStageOrDirect(i: TwoStageInput): { verdict: TwoStageVerdict | null; direct: string | null; coreSource: string | null } {
   const core = resolveTwoStageCore(i);
+  // 2026-12-09 作業員F（台帳 #876・GENERAL_MOVEIN_ANSWER 既定 off・q065）: 物件を指さない入居時期の問いが募集状況の確認（check）に倒れた番は、
+  //   2段も A1 の AIX 直接も外す（返信への寄せは aix-follows-contract の general_movein・ここは寄せられなかった番の守り＝2段を作らない）
+  if (i.generalMoveIn && core && generalMoveInExit({ ...i.generalMoveIn, verdictKind: core.kind, verdictSource: core.source, brought: !!i.brought?.count })) {
+    return { verdict: null, direct: null, coreSource: null };
+  }
   const direct = answerableDirectAix(core, i);
   if (direct) return { verdict: null, direct, coreSource: core?.source ?? null };
   return { verdict: pickupDirectionAdjust(nightMgmtCheckDirection(resolveTwoStage(i), i), i), direct: null, coreSource: null };
