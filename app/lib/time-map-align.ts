@@ -10,9 +10,9 @@
 //   当てるのは「今の状況の日が1つ・カレンダーの先の内覧の日が1つで、日が違う」時だけ（内覧が2件ある会話を1つにしない）。
 // ② 管理会社の休み・営業時間外をブレインへ（スイッチ TIME_MAP_MGMT_CLOSED_LINE・段階で読む・既定 off）
 //   予定表の mgmt_next_open は予定表の1行（TIME_MAP_LINE）にしか出ず、確かめる約束・物件確認の番でブレインが「今日は確かめられない」と読めない。
-//   確認の約束・お客様が送ってきた物件の確認の番（check-promise-flow と同じ見分け）で、今日が休み（土日・祝日・年末年始）か
-//   営業時間外（9時前・18時以降）の時だけ、事実の1行（今の時刻・今日の営業・次の営業日）と竹内さんの決め（KB 9fd703f4・5fe999f8）を渡す。決めるのはブレイン。
-//   夜の線: 竹内さんの決め 10/28（KB 9fd703f4）＝管理会社への確認・交渉は18時以降は翌日／11/04（KB 5fe999f8）＝募集状況の確認は21時より前ならいつでも。
+//   確認の約束・お客様が送ってきた物件の確認の番（check-promise-flow と同じ見分け）で、確かめる中身（checkKindOf）ごとの時間外の時だけ、事実の1行（今の時刻・次に確かめられる日）と竹内さんの決めを渡す。決めるのはブレイン。
+//   線（竹内さんの決め）: 管理会社への確認・交渉＝休みの日・9時前・18時以降（KB 9fd703f4・1ceffebb ①）／募集状況の確認（と分からない番）＝21時以降だけ・休みの日も時間外にしない（KB 5fe999f8・1ceffebb ②）。
+//   12/09 統括役の直し: 18〜21時の募集状況の番に「今日は確かめられない」と読める1行を出さない（5fe999f8 とぶつかるため）。
 //   営業日の表は time-map.isBusinessDay／nextBusinessDay だけを使う（2か所で持たない）。
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { isBusinessDay, nextBusinessDay, addDays, type ViewingInput } from "./time-map";
@@ -94,15 +94,49 @@ const mdw = (ymd: string) => `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 1
 export type CheckFlowLite = { scene: string | null; brought24h: boolean; checkPromised: boolean; resultSent: boolean };
 export const isCheckTurn = (f: CheckFlowLite | null | undefined): boolean => !!f && (!!f.scene || f.brought24h || (f.checkPromised && !f.resultSent));
 
-/** 材料の1行（当たらない時 ""）。事実と竹内さんの決めだけ・どう返すかはブレインが決める */
-export function mgmtClosedLine(st: MgmtState, flow: CheckFlowLite | null | undefined): string {
-  if (!isCheckTurn(flow)) return "";
-  if (st.open && !st.afterHours) return "";
-  const why = !st.open ? "今日は管理会社の休み（土日・祝日・年末年始）" : `今は管理会社の営業時間外（${st.hour < 9 ? "9時前" : "18時以降"}）`;
-  const late = st.hour >= 21 ? "・21時を過ぎている（募集状況の確認も営業時間の一言を付ける時間）" : "";
-  return `【管理会社の営業（決まった計算・事実だけ・決めるのはあなた）】今 ${mdw(st.today)} ${st.hour}時・${why}・次に管理会社へ確かめられるのは ${mdw(st.next)}${late}。`
-    + `竹内さんの決め: 管理会社への確認・交渉（設備・駐車場・鍵交換の免除 等）は18時以降と休みの日は次の営業日に確かめて「確認出来次第ご連絡」（KB 9fd703f4）／募集状況の確認は管理会社の営業に縛られず21時より前なら「確認出来次第ご連絡」（KB 5fe999f8）`;
+/** 確かめる中身の種類（純関数）: 管理会社への確認・交渉（設備・駐車場・鍵交換の免除 等）か、募集状況の確認か。
+ *  2026-12-09 統括役の直し（C の点検）: 竹内さんの決め 5fe999f8（募集状況の確認は21時より前なら営業時間の一言を付けない）とぶつからないよう、
+ *  18〜21時は「管理会社への確認・交渉」と言える番だけに1行を出す。見るのは前24時間のこちらの確認の約束の文と、今の連投のお客様の文。
+ *  両方の語があれば mgmt（交渉・設備は18時の線が要る）。どちらの語も無ければ unknown（18〜21時は出さない側） */
+export type CheckKind = "mgmt" | "vacancy" | "unknown";
+export const MGMT_CHECK_RE = /管理会社(?:様)?(?:に|へ)(?:確認|交渉|相談|問い合わせ|問合せ|聞いて)|交渉|免除|値下げ|値引き|設置(?:可能|でき|出来)|取り付け|駐車場|駐輪場|鍵交換|ペット(?:可|飼育|相談)|楽器|事務所利用|法人契約|二人入居|ルームシェア/;
+export const VACANCY_CHECK_RE = /募集状況|空き(?:状況)?(?:を|の)?確認|空いて(?:い)?(?:ます|る)|まだ(?:あり|空い|募集)|申込(?:み)?(?:が)?入っ/;
+export function checkKindOf(messages: ReadonlyArray<{ sender: string; text: string | null; createdAt: string }>, nowMs: number): CheckKind {
+  const ms = messages.filter((m) => Date.parse(m.createdAt) <= nowMs && Date.parse(m.createdAt) >= nowMs - 24 * 3_600_000)
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  let k = ms.length - 1;
+  while (k >= 0 && ms[k].sender === "customer") k--;
+  const burst = ms.slice(k + 1).map((m) => m.text ?? "").join("\n");
+  // こちらの文は「確認・交渉・相談」を言った文だけ（物件の紹介の「駐車場あり」等で mgmt にしない）
+  const staff = ms.filter((m) => m.sender !== "customer").flatMap((m) => String(m.text ?? "").split(/(?<=[。！!？?\n])/)).filter((s) => /確認|交渉|相談/.test(s)).join("\n");
+  const text = `${staff}\n${burst}`.normalize("NFKC");
+  if (MGMT_CHECK_RE.test(text)) return "mgmt";
+  if (VACANCY_CHECK_RE.test(text)) return "vacancy";
+  return "unknown";
 }
-/** 印の値（material_marks.mgmt_closed_line）: 1=休みの日／2=営業日の営業時間外 */
-export const mgmtClosedMark = (st: MgmtState, line: string): number => (!line ? 0 : !st.open ? 1 : 2);
+
+/** 時間外か（純関数・竹内さんの決め）。
+ *   管理会社への確認・交渉（mgmt）: 休みの日・9時前・18時以降（KB 9fd703f4・1ceffebb ①）
+ *   募集状況の確認（vacancy）と分からない番（unknown）: 21時以降だけ（KB 5fe999f8）。休みの日・9時前でも時間外にしない（KB 1ceffebb ②・5d9e56b5）
+ *   unknown を募集状況の側に置くのは、5fe999f8（21時より前は営業時間の一言を付けない）とぶつからない側だから（統括役 12/09 の直し） */
+export function checkOutOfHours(st: MgmtState, kind: CheckKind): boolean {
+  if (kind === "mgmt") return !st.open || st.afterHours;
+  return st.hour >= 21;
+}
+
+/** 材料の1行（当たらない時 ""）。事実と竹内さんの決めだけ・どう返すかはブレインが決める */
+export function mgmtClosedLine(st: MgmtState, flow: CheckFlowLite | null | undefined, kind: CheckKind = "unknown"): string {
+  if (!isCheckTurn(flow)) return "";
+  if (!checkOutOfHours(st, kind)) return "";
+  const head = `【確かめる時間（決まった計算・事実だけ・決めるのはあなた）】今 ${mdw(st.today)} ${st.hour}時`;
+  if (kind === "mgmt") {
+    const why = !st.open ? "今日は管理会社の休み（土日・祝日・年末年始）" : `管理会社の営業時間外（${st.hour < 9 ? "9時前" : "18時以降"}）`;
+    return `${head}・${why}・管理会社へ確かめられるのは ${mdw(st.next)}。`
+      + `竹内さんの決め: 管理会社への確認・交渉（設備・駐車場・鍵交換の免除 等）は9時前・18時以降・休みの日は次の営業日に確かめて「確認出来次第ご連絡」（KB 9fd703f4・1ceffebb）`;
+  }
+  return `${head}・21時を過ぎている・募集状況の確認は明日 ${mdw(addDays(st.today, 1))}。`
+    + `竹内さんの決め: 募集状況の確認は管理会社の営業（休みの日も）に縛られず、21時より前なら営業時間の一言を付けずに「確認出来次第ご連絡」・21時を過ぎたら付けてよい（KB 5fe999f8・1ceffebb）`;
+}
+/** 印の値（material_marks.mgmt_closed_line）: 1=管理会社の休みの日／2=管理会社の営業時間外（9時前・18時以降）／3=募集状況の確認の21時以降 */
+export const mgmtClosedMark = (st: MgmtState, line: string, kind: CheckKind = "unknown"): number => (!line ? 0 : kind !== "mgmt" ? 3 : !st.open ? 1 : 2);
 

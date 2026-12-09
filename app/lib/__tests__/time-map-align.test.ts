@@ -1,6 +1,6 @@
 // 2026-12-09 作業員L2代目: 時間の地図の2つの足し（time-map-align.ts）の試験
 // 実行: npx tsx app/lib/__tests__/time-map-align.test.ts
-import { mentionsYmd, decideViewingAlign, alignViewings, viewingAlignMark, mgmtStateAt, mgmtClosedLine, mgmtClosedMark, isCheckTurn, timeMapViewingAlignOn, timeMapMgmtClosedLineOn } from "../time-map-align";
+import { mentionsYmd, decideViewingAlign, alignViewings, viewingAlignMark, mgmtStateAt, mgmtClosedLine, mgmtClosedMark, isCheckTurn, checkKindOf, checkOutOfHours, timeMapViewingAlignOn, timeMapMgmtClosedLineOn } from "../time-map-align";
 import { timeMapFromSources } from "../time-map-record";
 
 let pass = 0, fail = 0;
@@ -101,16 +101,43 @@ ok("今の状況が無い時は当てない", decideViewingAlign({ stateYmd: nul
   const flowNone = { scene: null, brought24h: false, checkPromised: false, resultSent: false };
   const flowDone = { scene: null, brought24h: false, checkPromised: true, resultSent: true };
   ok("確認の番", isCheckTurn(flowCheck) && !isCheckTurn(flowNone) && !isCheckTurn(flowDone) && !isCheckTurn(null));
-  const l1 = mgmtClosedLine(sat, flowCheck);
-  ok("休みの日の1行", /今日は管理会社の休み/.test(l1) && /12\/14\(月\)/.test(l1) && /KB 9fd703f4/.test(l1) && /KB 5fe999f8/.test(l1), l1);
-  ok("印 1", mgmtClosedMark(sat, l1) === 1);
-  const l2 = mgmtClosedLine(wedNight, flowCheck);
-  ok("22時の1行（18時以降・21時の注）", /18時以降/.test(l2) && /21時を過ぎている/.test(l2) && /12\/10\(木\)/.test(l2), l2);
-  ok("印 2", mgmtClosedMark(wedNight, l2) === 2);
-  const l19 = mgmtClosedLine(friNight, flowCheck);
-  ok("19時は21時の注なし", /18時以降/.test(l19) && !/21時/.test(l19.split("竹内さんの決め")[0]), l19);
-  ok("営業中は出さない", mgmtClosedLine(noon, flowCheck) === "");
-  ok("確認の番でなければ出さない", mgmtClosedLine(sat, flowNone) === "" && mgmtClosedMark(sat, "") === 0);
+  // 確かめる中身の種類（実物の言い回し: KB 9fd703f4 の下書き・5d9e56b5 の下書き・竹内さん本人の「募集状況確認させて頂きます」）
+  const S = (t: string, h: number) => ({ sender: "staff", text: t, createdAt: new Date(ms("2026-12-09T09:00:00Z") - h * 3600e3).toISOString() });
+  const C = (t: string, h: number) => ({ sender: "customer", text: t, createdAt: new Date(ms("2026-12-09T09:00:00Z") - h * 3600e3).toISOString() });
+  const at = ms("2026-12-09T09:00:00Z");
+  const kMgmt = checkKindOf([C("駐車場が機械式になるかと思いますが、平置きの方にできますか？また鍵交換代はなくせますか？", 1), S("駐車場を平置きに出来るか、鍵交換代をなくせるかにつきましては、管理会社に確認させて頂きます！！確認出来次第ご連絡させて頂きます！！", 0.5)], at);
+  ok("交渉の番 → mgmt", kMgmt === "mgmt", kMgmt);
+  const kVac = checkKindOf([C("[画像] 物件情報 1K 6階", 1), C("あとこちら", 0.9), S("お送り頂きました2件、募集状況確認させて頂きます！！", 0.5)], at);
+  ok("募集状況の番 → vacancy", kVac === "vacancy", kVac);
+  const kList = checkKindOf([S("・シティハイツ 401号室 駐車場あり こちら現在も募集中となります！！", 3), C("ここはまだ空いてますか？", 0.2)], at);
+  ok("紹介の文の「駐車場あり」では mgmt にしない", kList === "vacancy", kList);
+  ok("どちらの語も無い → unknown", checkKindOf([C("ありがとうございます", 0.1)], at) === "unknown");
+  ok("24時間より前は見ない", checkKindOf([S("管理会社に確認させて頂きます", 30), C("お願いします", 0.1)], at) === "unknown");
+
+  const wed19 = mgmtStateAt(ms("2026-12-09T10:00:00Z")); // JST 12/09（水）19時
+  const wed8 = mgmtStateAt(ms("2026-12-08T23:30:00Z")); // JST 12/09（水）8:30
+  // 管理会社への確認・交渉: 休みの日・9時前・18時以降
+  const m1 = mgmtClosedLine(sat, flowCheck, "mgmt");
+  ok("交渉・休みの日 → 1行・次は月曜", /今日は管理会社の休み/.test(m1) && m1.includes("12/14(月)") && /1ceffebb/.test(m1), m1);
+  ok("印 1", mgmtClosedMark(sat, m1, "mgmt") === 1);
+  const m19 = mgmtClosedLine(wed19, flowCheck, "mgmt");
+  ok("交渉・19時 → 1行・次は木曜", /18時以降/.test(m19) && m19.includes("12/10(木)"), m19);
+  ok("印 2", mgmtClosedMark(wed19, m19, "mgmt") === 2);
+  const m8 = mgmtClosedLine(wed8, flowCheck, "mgmt");
+  ok("交渉・9時前 → 1行・今日", /9時前/.test(m8) && m8.includes("12/9(水)"), m8);
+  ok("交渉・営業中は出さない", mgmtClosedLine(noon, flowCheck, "mgmt") === "");
+  // 募集状況の確認（と分からない番）: 21時以降だけ
+  ok("募集状況・19時は出さない（5fe999f8）", mgmtClosedLine(wed19, flowCheck, "vacancy") === "" && mgmtClosedLine(friNight, flowCheck, "vacancy") === "");
+  ok("分からない番・19時も出さない", mgmtClosedLine(wed19, flowCheck, "unknown") === "" && mgmtClosedLine(wed19, flowCheck) === "");
+  ok("募集状況・休みの日の昼は出さない（1ceffebb ②）", mgmtClosedLine(sat, flowCheck, "vacancy") === "");
+  ok("募集状況・9時前は出さない", mgmtClosedLine(wed8, flowCheck, "vacancy") === "");
+  const v22 = mgmtClosedLine(wedNight, flowCheck, "vacancy");
+  ok("募集状況・22時 → 1行・明日", /21時を過ぎている/.test(v22) && v22.includes("12/10(木)") && /5fe999f8/.test(v22) && !/管理会社の営業時間外/.test(v22), v22);
+  ok("印 3", mgmtClosedMark(wedNight, v22, "vacancy") === 3);
+  const satNight = mgmtStateAt(ms("2026-12-12T13:00:00Z")); // JST 12/12（土）22時
+  ok("募集状況・土曜22時 → 明日は日曜（営業日に寄せない）", mgmtClosedLine(satNight, flowCheck, "vacancy").includes("12/13(日)"));
+  ok("確認の番でなければ出さない", mgmtClosedLine(sat, flowNone, "mgmt") === "" && mgmtClosedMark(sat, "") === 0);
+  ok("時間外の線", checkOutOfHours(wed19, "mgmt") && !checkOutOfHours(wed19, "vacancy") && checkOutOfHours(wedNight, "vacancy") && checkOutOfHours(sat, "mgmt") && !checkOutOfHours(sat, "vacancy"));
 }
 
 console.log(`time-map-align: ${pass} PASS / ${fail} FAIL`);

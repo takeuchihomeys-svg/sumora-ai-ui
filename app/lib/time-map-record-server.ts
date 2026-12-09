@@ -7,7 +7,7 @@ import { moveInFor } from "./move-in-line";
 import { noteWatchMaterials } from "./line-watch-materials-server";
 import type { MaterialBlock } from "./material-priority";
 // 2026-12-09 晩 作業員L2代目（統括役「全部前倒し」・作業員C の予定表の2件）: ① 内覧の日の食い違いのそろえ（TIME_MAP_VIEWING_ALIGN）② 管理会社の休み・営業時間外の1行（TIME_MAP_MGMT_CLOSED_LINE）。どちらも既定 off・中身は time-map-align
-import { timeMapViewingAlignOn, timeMapMgmtClosedLineOn, viewingAlignMark, mgmtStateAt, mgmtClosedLine, mgmtClosedMark } from "./time-map-align";
+import { timeMapViewingAlignOn, timeMapMgmtClosedLineOn, viewingAlignMark, mgmtStateAt, mgmtClosedLine, mgmtClosedMark, checkKindOf } from "./time-map-align";
 import { checkPromiseFlowOf } from "./check-promise-flow";
 
 export function noteTimeMapTurn(a: {
@@ -34,11 +34,12 @@ function mgmtClosedText(a: Parameters<typeof noteTimeMapTurn>[0]): string {
     const st = mgmtStateAt(nowMs);
     if (st.open && !st.afterHours) return "";
     const flow = checkPromiseFlowOf(a.ledger.messages as never, (a.ledger.recentAixRows ?? []) as never, nowMs);
-    const ln = mgmtClosedLine(st, flow);
+    const kind = checkKindOf(a.ledger.messages as never, nowMs);
+    const ln = mgmtClosedLine(st, flow, kind);
     if (!ln) return "";
-    if (a.marks) a.marks.mgmt_closed_line = mgmtClosedMark(st, ln);
+    if (a.marks) a.marks.mgmt_closed_line = mgmtClosedMark(st, ln, kind);
     a.blocks?.push({ key: "mgmt_closed_line", text: ln, from: "cs" });
-    console.log(JSON.stringify({ tag: "brain:mgmt-closed-line", conversationId: a.conversationId, open: st.open, hour: st.hour, scene: flow.scene }));
+    console.log(JSON.stringify({ tag: "brain:mgmt-closed-line", conversationId: a.conversationId, open: st.open, hour: st.hour, scene: flow.scene, kind }));
     return `${a.hasPrev ? "\n\n" : ""}${ln}`;
   } catch (e) {
     console.warn("[mgmt-closed-line] skipped:", e instanceof Error ? e.message : String(e));
