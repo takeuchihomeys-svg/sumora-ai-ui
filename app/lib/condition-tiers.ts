@@ -125,6 +125,8 @@ export type ConditionTiers = {
   source: "form" | "columns";
   /** 2026-12-05 作業員D（CONDITION_TIERS_NEWER_COLUMNS）: フォームより後に LINE で変わり、列の字に替えた項目（フォームの字は退役）。無い時は付けない */
   formRetired?: Array<{ key: "area" | "floor_plan" | "rent"; at: string }>;
+  /** 2026-12-09 作業員D（CONDITION_TIERS_TURN_AGE_SIZE・既定 off・tiers-turn-age-size.ts）: フォームより後の発言で足した築年数・数の無い広さ（1行に添えるだけ・検索の値は変えない）。無い時は付けない */
+  turn_line?: string;
 };
 
 export const RETRY_MIN_RESULTS = 5;
@@ -217,11 +219,11 @@ export function kindsMoreOn(env: Record<string, string | undefined> = typeof pro
   if (g) return g("CONDITION_KINDS_MORE", env, { kind: "off" });
   return (env.CONDITION_KINDS_MORE ?? "").trim().toLowerCase() === "on";
 }
-const SIZE_WIDE_RE = /広め|広い(?:お?部屋|所|ところ|物件|方)|広さ(?:重視|優先|が欲しい|がほしい)/;
+export const SIZE_WIDE_RE = /広め|広い(?:お?部屋|所|ところ|物件|方)|広さ(?:重視|優先|が欲しい|がほしい)/;
 /** 部屋の一部（キッチン・収納 等）の広さはお部屋の広さではない（30日の監査:「キッチン広めのパントリー」「クローゼットは少し広めで」） */
-const PART_WIDE_RE = /(?:キッチン|台所|クローゼット|収納|押入|パントリー|バルコニー|ベランダ|玄関|浴室|お風呂|風呂|浴槽|トイレ|洗面|脱衣|駐車|駐輪|庭)[^、。,\n]{0,6}広/;
+export const PART_WIDE_RE = /(?:キッチン|台所|クローゼット|収納|押入|パントリー|バルコニー|ベランダ|玄関|浴室|お風呂|風呂|浴槽|トイレ|洗面|脱衣|駐車|駐輪|庭)[^、。,\n]{0,6}広/;
 /** こだわらない言い方（「新築じゃなくても」「広さは気にしません」） */
-const NOT_PARTICULAR_RE = /(?:じゃなく|でなく|ではなく)て?も|こだわ(?:らない|りません|りはない|りない|りなし)|気にしない|気にしません|問わない|問いません|不問|特になし|特に無し|どちらでも|何でも|なんでも/;
+export const NOT_PARTICULAR_RE = /(?:じゃなく|でなく|ではなく)て?も|こだわ(?:らない|りません|りはない|りない|りなし)|気にしない|気にしません|問わない|問いません|不問|特になし|特に無し|どちらでも|何でも|なんでも/;
 const AGE_NEW_RE = /築浅|新築/;
 const STATION_NEAR_RE = /駅近|駅チカ|駅ちか|駅(?:から|に)(?:近|ちか)/;
 const bareNumOf = (t: string, max: number, bare: boolean) => { if (!bare) return null; const u = nf(t).trim(); const m = u.match(/^(?:築)?\s*(?:\d{1,2}\s*[〜~～\-]\s*|[〜~～\-]\s*)?(\d{1,2})\s*(?:以内|以下|まで|くらい|ぐらい|程度)?$/); return m && Number(m[1]) > 0 && Number(m[1]) <= max ? Number(m[1]) : null; };
@@ -834,7 +836,7 @@ export function conditionTiersLine(t: ConditionTiers | null): string {
   const head = t.tiers.map((x) => x.line).join("／");
   const area = t.area?.plan ? `エリア: ${t.area.plan.summary.split("｜")[0]}${t.area.plan.extra ? `＋${(t.area.plan.extra.wards.map((w) => w.replace(/^大阪市/, "")).join("・")) || t.area.plan.extra.stations.join("・")}` : ""}` : "";
   const unsure = t.unsure.length ? `要確認: ${t.unsure.map((u) => `${ITEM_JA[u.item]}「${u.text}」`).join("・")}` : "";
-  return [`条件の段 ${head}`, area, unsure].filter(Boolean).join("｜");
+  return [`条件の段 ${head}`, area, unsure, t.turn_line ?? ""].filter(Boolean).join("｜");
 }
 
 // ─── 2026-12-02 午後 作業員D: 物件が第何の段に合うか（tierFitOf）・間取り図を読むかの条件・届いた印の要約（竹内さんの決め 12/02 午後 memory 38）───

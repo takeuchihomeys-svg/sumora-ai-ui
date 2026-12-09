@@ -9,6 +9,7 @@ import { stagedOn, STAGE_OFF, STAGE_ALL } from "./switch-stage";
 import { analyzeSumoraForm } from "./condition-format";
 import { DRAFT_SKIP_STATUSES } from "./conversation-status";
 import { buildConditionTiers, conditionTiersSummary, formValuesForTiers, REFERENCE_IMAGE_HEAD_RE, type ConditionTiers, type TierInput } from "./condition-tiers";
+import { turnAgeSizeLine } from "./tiers-turn-age-size";
 
 type Env = Record<string, string | undefined>;
 export const conditionTiersOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROPERTY_CONDITION_TIERS", env, STAGE_OFF);
@@ -49,7 +50,7 @@ export async function latestFormValues(sb: SupabaseClient, customerId: string, p
   return (await latestCustomerMaterial(sb, customerId, parentId)).form;
 }
 /** フォームの答えと、フォームでない最近の発言（はっきりした通勤の言い方を拾う・condition-tiers TEXT_PHRASE_KINDS） */
-export async function latestCustomerMaterial(sb: SupabaseClient, customerId: string, parentId?: string | null): Promise<{ form: Record<string, string> | null; texts: string[]; imageTexts: string[]; formAt?: string | null }> {
+export async function latestCustomerMaterial(sb: SupabaseClient, customerId: string, parentId?: string | null): Promise<{ form: Record<string, string> | null; texts: string[]; imageTexts: string[]; formAt?: string | null; newerTexts?: string[] }> {
   const ids = [customerId, parentId].filter((x): x is string => !!x);
   const { data: convs } = await sb.from("conversations").select("id, status").in("property_customer_id", ids).limit(3);
   const convIds = ((convs ?? []) as Array<{ id: string }>).map((c) => c.id);
@@ -63,6 +64,8 @@ export async function latestCustomerMaterial(sb: SupabaseClient, customerId: str
   let formAt: string | null = null;
   const texts: string[] = [];
   const imageTexts: string[] = [];
+  // 2026-12-09 作業員D（CONDITION_TIERS_TURN_AGE_SIZE）: 一番新しいフォームより後（新しい順）の発言。フォームが無ければ新しい順の全部（使う側が数通に絞る）
+  const newerTexts: string[] = [];
   for (const m of (msgs ?? []) as Array<{ text: string | null; created_at?: string | null }>) {
     const isImage = /^\[画像\]/.test(String(m.text ?? ""));
     if (isImage && (inApplication || !conditionImageReadOn())) continue;
@@ -71,13 +74,24 @@ export async function latestCustomerMaterial(sb: SupabaseClient, customerId: str
     const fv = formValuesForTiers(v);
     if (fv) { if (!form) { form = fv; formAt = m.created_at ?? null; } }
     else if (isImage) { if (REFERENCE_IMAGE_HEAD_RE.test(String(m.text)) && imageTexts.length < 3) imageTexts.push(String(m.text)); }
-    else if (m.text && texts.length < 20) texts.push(m.text);
+    else if (m.text && texts.length < 20) { texts.push(m.text); if (!form) newerTexts.push(m.text); }
   }
-  return { form, texts, imageTexts, formAt };
+  return { form, texts, imageTexts, formAt, newerTexts };
 }
 
 /** 2026-12-05 作業員D: フォームより後に LINE で変わった項目は列から段を作る（CONDITION_TIERS_NEWER_COLUMNS・既定 off・段階で読む・condition-tiers-newer.ts） */
 export const tiersNewerColumnsOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("CONDITION_TIERS_NEWER_COLUMNS", env, STAGE_OFF);
+
+/**
+ * 2026-12-09 作業員D（統括役の頼み・q566・q567・CONDITION_TIERS_TURN_AGE_SIZE・既定 off・段の表で読む）:
+ *   フォームより後の発言で足した築年数（築N年以内・築浅）と数の無い広さ（広め）を、段の1行（turn_line）に添える。検索の値（parts・tiers）は変えない。
+ */
+export const tiersTurnAgeSizeOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("CONDITION_TIERS_TURN_AGE_SIZE", env, STAGE_OFF);
+export function withTurnAgeSize(t: ConditionTiers | null, newerTexts: ReadonlyArray<string>, env?: Env): ConditionTiers | null {
+  if (!t || !tiersTurnAgeSizeOn(env)) return t;
+  const line = turnAgeSizeLine(newerTexts);
+  return line ? { ...t, turn_line: line } : t;
+}
 
 /** 1人のお客様の段（スイッチ off・失敗は null） */
 /**
@@ -105,7 +119,8 @@ export async function loadConditionTiers(sb: SupabaseClient, row: { id: string; 
 }
 async function loadConditionTiersInner(sb: SupabaseClient, row: { id: string; parent_customer_id?: string | null } & NonNullable<TierInput["columns"]>, env?: Env): Promise<ConditionTiers | null> {
   try {
-    const { form, texts, imageTexts, formAt } = await latestCustomerMaterial(sb, row.id, row.parent_customer_id ?? null);
+    const { form, texts, imageTexts, formAt, newerTexts } = await latestCustomerMaterial(sb, row.id, row.parent_customer_id ?? null);
+    const done = (t: ConditionTiers | null) => withTurnAgeSize(t, newerTexts ?? [], env);
     // 2026-12-05 作業員D（竹内さん「最新の希望の条件に塗り替え・昔の条件は退役」）: フォームより後に変わった項目は列から（スイッチ on の時だけ・読み1回）
     if (form && formAt && tiersNewerColumnsOn(env)) {
       const nw = await import("./condition-tiers-newer");
@@ -114,10 +129,10 @@ async function loadConditionTiersInner(sb: SupabaseClient, row: { id: string; pa
         .in("property_customer_id", ids).in("changed_field", ["desired_area", "floor_plan", "rent_max", "rent_min"]).gt("created_at", formAt).limit(200);
       const m = nw.newerColumnsOverForm({ form, formAt, columns: row, history: (hist ?? []) as never });
       const t = buildConditionTiers({ form: m.form, columns: row, env, texts, imageTexts });
-      if (!t || (!m.retired.length && !m.added.length)) return t;
-      return { ...t, parts: nw.annotateRetired(t.parts, m.retired), formRetired: m.retired };
+      if (!t || (!m.retired.length && !m.added.length)) return done(t);
+      return done({ ...t, parts: nw.annotateRetired(t.parts, m.retired), formRetired: m.retired });
     }
-    return buildConditionTiers({ form, columns: row, env, texts, imageTexts });
+    return done(buildConditionTiers({ form, columns: row, env, texts, imageTexts }));
   } catch (e) {
     console.warn("[condition-tiers] 読めなかった（段なしで続ける）:", e instanceof Error ? e.message : e);
     return null;

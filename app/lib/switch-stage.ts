@@ -107,6 +107,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PRORATED_RENT_LINE", defaultStage: { kind: "off" } }, // #882 ③ 日割を聞いた番に（家賃＋管理費）÷その月の日数の1日あたりを1行（竹内さんの決定 955299ea）
   { name: "BRAIN_SHADOW_PROVIDER", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（竹内さんの決め 12/06 21時台「影の比べを DeepSeek で回す」）: on の会話は影の off と on の両方を DeepSeek で作り直して比べる（本番の Claude の off とは比べない・伏せてから渡す・off は今の Claude 片側の形）
   { name: "CONDITION_KINDS_MORE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役・竹内さんの決め）: 条件の段（condition-tiers）に 築浅/新築→築10年以内・駅近→徒歩10分以内・広め（数なし）を足し、共通の条件の読み（readConditionStatements）は condition-tiers を呼んで 広さ・築年数・階・駅近 の種類を出す
+  { name: "CONDITION_TIERS_TURN_AGE_SIZE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み・q566・q567）: フォームより後の発言で足した築年数（築N年以内・築浅）と数の無い広さ（広め）を、ブレインの条件の段の1行に添える（tiers-turn-age-size.ts・検索の値は変えない・材料だけ）
   { name: "CONDITION_RENT_NO_MAN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役）: 共通の条件の読み（condition-reading.rentStatementOf）で「万」の無い家賃の上限（家賃6,5以下・家賃13以内）も読む（誤読の型 日・階・分・帖 等と 50 超は弾く）
   { name: "NEW_ARRIVAL_WAIT_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739 の残り）: 分かれ道 新着待ち の状態（約束から何日・約束の後の条件の言い直し）の1行（印 new_arrival_wait_state・q521）
   { name: "BRAIN_SHADOW_MULTI_PREFLIGHT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の承認・影の比べの対象を足す）: 下見で回してよい候補を全部 on にして印の出た対象から1つ選ぶ（off は今までどおり対象を1つ選んでから下見）
