@@ -19,6 +19,9 @@ const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const SINCE = arg("since", "2026-09-01T00:00:00Z");
 const PER = Number(arg("per", "14"));
+// 2026-12-09 作業員L2（#796・統括役の決め: AIX_BRAIN_AIM_NUDGE の試験に物件ピックアップした・物件確認したの2通目も）: --types=<aix_type,…>（既定は物件オススメと見積書送る＝今と同じ）
+const TYPES = (arg("types") || "property_recommendation,estimate_sheet").split(",").map((x) => x.trim()).filter(Boolean);
+const CATEGORY: Record<string, string> = { property_recommendation: "物件オススメ【AIX】", estimate_sheet: "見積書送る【AIX】", property_send: "物件ピックアップした【AIX】", property_check_result: "物件確認した【AIX】" };
 const OUT = arg("out", "scripts/.replay-out/r11-aix-second-cases.json");
 const ms = (s: string) => Date.parse(s);
 const jstDay = (t: number) => new Date(t + 9 * 3600_000).toISOString().slice(0, 10);
@@ -29,7 +32,7 @@ type Press = { id: string; conversation_id: string; aix_type: string; send_mode:
 type Msg = { id: string; conversation_id: string; sender: string; text: string | null; image_url: string | null; created_at: string; is_aix_generated: boolean | null; staff_writer: string | null };
 
 (async () => {
-  const presses = await readAll<Press>((f, t) => sb.from("aix_usage_logs").select("id, conversation_id, aix_type, send_mode, picker_choices, created_at, generated_text").in("aix_type", ["property_recommendation", "estimate_sheet"]).gte("created_at", SINCE).order("created_at", { ascending: false }).range(f, t));
+  const presses = await readAll<Press>((f, t) => sb.from("aix_usage_logs").select("id, conversation_id, aix_type, send_mode, picker_choices, created_at, generated_text").in("aix_type", TYPES).gte("created_at", SINCE).order("created_at", { ascending: false }).range(f, t));
   const convIds = [...new Set(presses.map((p) => p.conversation_id))].filter((c) => !isTestConversation(c));
   const names = new Map<string, string>();
   for (let i = 0; i < convIds.length; i += 200) {
@@ -45,7 +48,9 @@ type Msg = { id: string; conversation_id: string; sender: string; text: string |
     const pt = ms(p.created_at);
     const all = await msgsOf(p.conversation_id);
     const block = all.filter((m) => m.sender !== "customer" && m.is_aix_generated && Math.abs(ms(m.created_at) - pt) < 15 * 60_000);
-    const card = block.filter((m) => !m.image_url && (m.text ?? "").length > 10).find((m) => p.aix_type === "estimate_sheet" ? /初期費用[：:]/.test(m.text ?? "") : REC_CARD_RE.test(m.text ?? "") && !/初期費用[：:]/.test(m.text ?? ""));
+    const texts = block.filter((m) => !m.image_url && (m.text ?? "").length > 10);
+    // 物件ピックアップした・物件確認した: 1通目＝その AIX の塊の最後の文の通（物件のカードは画像のことが多い）
+    const card = p.aix_type === "property_send" || p.aix_type === "property_check_result" ? texts[texts.length - 1] : texts.find((m) => p.aix_type === "estimate_sheet" ? /初期費用[：:]/.test(m.text ?? "") : REC_CARD_RE.test(m.text ?? "") && !/初期費用[：:]/.test(m.text ?? ""));
     if (!card) { bump(`${p.aix_type}:1通目なし`); continue; }
     if (p.aix_type === "estimate_sheet" && /^[①-⑳]/.test((card.text ?? "").trim())) { bump("estimate:複数件"); continue; }
     const lastAix = Math.max(...block.map((m) => ms(m.created_at)));
@@ -54,7 +59,7 @@ type Msg = { id: string; conversation_id: string; sender: string; text: string |
     if (all.some((m) => m.sender === "customer" && ms(m.created_at) > lastAix && ms(m.created_at) < ms(second.created_at))) { bump(`${p.aix_type}:間にお客様`); continue; }
     if (second.staff_writer !== "takeuchi") { bump(`${p.aix_type}:書き手=${second.staff_writer ?? "不明"}`); continue; }
     const key = catalogKeyOfPress({ ...p, text: card.text ?? "" }).key;
-    const k = p.aix_type === "estimate_sheet" ? "estimate-second" : `rec-second:${key.split("/")[1] ?? "-"}`;
+    const k = p.aix_type === "estimate_sheet" ? "estimate-second" : p.aix_type === "property_recommendation" ? `rec-second:${key.split("/")[1] ?? "-"}` : `${p.aix_type}-second:${key.split("/")[1] ?? "-"}`;
     if ((per[k] ?? 0) >= PER) continue;
     const firstBlock = Math.min(...block.map((m) => ms(m.created_at)), pt);
     const before = all.filter((m) => ms(m.created_at) < firstBlock - 1000);
@@ -72,7 +77,7 @@ type Msg = { id: string; conversation_id: string; sender: string; text: string |
     const pickupType = (p.picker_choices?.pickup_type as string | undefined) ?? (key.startsWith("property_recommendation/") ? key.split("/")[1] : undefined);
     const body = {
       actionType: p.aix_type,
-      actionCategory: p.aix_type === "estimate_sheet" ? "見積書送る【AIX】" : "物件オススメ【AIX】",
+      actionCategory: CATEGORY[p.aix_type] ?? "物件オススメ【AIX】",
       conversationState: "proposing",
       recentMessages: [...recent, { sender: "staff", text: cardText, createdAt: card.created_at, rawCreatedAt: card.created_at, isAix: true }],
       sentMessage: cardText,
