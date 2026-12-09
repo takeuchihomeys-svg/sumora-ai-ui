@@ -9624,3 +9624,10 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 - 1行の材料: SUBSTATE_FACT_LINE・AIMS_AFTER_AIX_TOO（8aa46ddb2）・BRANCH_SPLIT_LINE（899e583cc）・BROUGHT_CHECK_PENDING_BRANCH（18aada7b4）
 - 設備（#479）: EQUIP_TEXT_LOOSE（言い換えだけ拾う・9183cb445）・EQUIP_INSTALL_ONLY_SPLIT（「ガスコンロ設置可」を有ると答えない・ad8bec647）・晩の数え scripts/audit-equip-coverage.ts。KB fc26f0cc（決定 aa5280ce）
 - 受け持ち表のつなぎ（e0fb461e1）: UPTAKE_TO_AIX_DESK（受け取られ方を AIX の統括へ事実の1行）・今どこの使う＝conductor.brief_now・晩に audit-situation-grasp --since-hours=36 --write。KB 33eb6071
+
+## 2026-12-09 作業員F: 送った範囲・対象の読み違いの類似の洗い出し（BRAIN_COND_OBJECT_SOURCE・既定 off）
+- 元: 3bc32fb5 12/08 18:40「ピックアップされてるとこから温水洗浄便座付きの部屋ありますか？」→ equip_add →「新たにピックアップ」。
+- 分かった事: ブレインの condition_change_type は守り BRAIN_COND_OBJECT_GUARD の2か所の他に7つの道（現在の物件の行・two-stage・条件の橋・条件ブレイン・aix-action-items の検索の積み直し・2択／出し切り・中身の判定）で読まれていた。
+- 2日の型: A 範囲（設備）1・C 持ち込みの物件に条件の変更 3会話5番（3bc32fb5 12/09 朝・af78236a 12/07 16:35・3ec3e8a4 12/08）・C' 検討中の物件への頼み（駐車場を見積に）1・D 送った中から選んだ番（内覧か見積か）1・B 逆向き 0。
+- 直し: app/lib/brain-cond-object-source.ts（brain-core の出口で1回消す・条件の言い方が残る番は消さない・印 cond_object_source／_kept）＋ route の「現在話している物件」の行を BRAIN_COND_OBJECT_GUARD の線で守る。試験 app/lib/__tests__/brain-cond-object-source.test.ts（24）。
+- 洗い出し: scripts/audit-sent-scope-similar.ts（読むだけ・昼は --days=3 まで）。属性の読み app/lib/sent-scope-attr.ts。KB は kb-insert の行（題「ブレインの condition_change_type は守りの2か所の他に7つの道で…」）。
