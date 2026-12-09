@@ -12,7 +12,7 @@
 //   npx tsx --env-file=.env.local scripts/pref-map-backfill.ts            … dry-run（数えるだけ・書かない）
 //   npx tsx --env-file=.env.local scripts/pref-map-backfill.ts --apply    … 書く（統括役が決める）
 //   --limit=N（先頭 N 人だけ）・--id=<property_customer_id>（1人だけ）
-//   --requote [--apply] [--show=5] … 2026-12-10: 列から埋めた項目（src=columns）の字だけ作り直す（強さと字の食い違いの直し・控えは pref-map-requote/）
+//   --requote [--apply] [--show=5] [--ids=<id8,…>（その人だけ）] … 2026-12-10: 列から埋めた項目（src=columns）の字だけ作り直す（強さと字の食い違いの直し・控えは pref-map-requote/）
 //   --verify [--from=<控えの JSON>]  … --apply の後の確かめ（既定は一番新しい控え）。控えの人だけ今の condition_tiers を読み、
 //     書いた人数・地図が控えどおり・段（tiers）と search_mode と前の地図の項目が残ったかを数える（書かない・控えの人数だけの軽い読み）
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -68,7 +68,10 @@ async function requote(sb: SupabaseClient) {
   const SHOW = Number(arg("show") || 5);
   let people = 0, items = 0, written = 0, failed = 0; const byItem: Record<string, number> = {};
   const backup: Array<{ id: string; before: unknown; after: unknown }> = [];
+  // 2026-12-10 作業員L2（#1079）: --ids=<id8,id8,…> の時はその人だけ（「・」の切れ端の3人だけ直す・同じ強さの字の選び方の違いの7人は触らない）
+  const IDS = arg("ids").split(",").map((x) => x.trim()).filter(Boolean);
   for (const r of rows) {
+    if (IDS.length && !IDS.some((x) => r.id.startsWith(x))) continue;
     const q = requoteOf(r);
     if (!q.next) continue;
     people++; items += q.changed.length;
