@@ -12,13 +12,14 @@
 //   npx tsx --env-file=.env.local scripts/pref-map-backfill.ts            … dry-run（数えるだけ・書かない）
 //   npx tsx --env-file=.env.local scripts/pref-map-backfill.ts --apply    … 書く（統括役が決める）
 //   --limit=N（先頭 N 人だけ）・--id=<property_customer_id>（1人だけ）
+//   --requote [--apply] [--show=5] … 2026-12-10: 列から埋めた項目（src=columns）の字だけ作り直す（強さと字の食い違いの直し・控えは pref-map-requote/）
 //   --verify [--from=<控えの JSON>]  … --apply の後の確かめ（既定は一番新しい控え）。控えの人だけ今の condition_tiers を読み、
 //     書いた人数・地図が控えどおり・段（tiers）と search_mode と前の地図の項目が残ったかを数える（書かない・控えの人数だけの軽い読み）
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { keepExtrasOf, PREF_KEY_JA } from "../app/lib/pref-map";
-import { backfillOf, verifyBackfillRow, type BackfillRow as Row } from "./lib/pref-map-backfill-core";
+import { backfillOf, requoteOf, verifyBackfillRow, type BackfillRow as Row } from "./lib/pref-map-backfill-core";
 import { examCacheRoot } from "./lib/llm-cassette";
 
 const argv = process.argv.slice(2);
@@ -55,9 +56,46 @@ async function verify(sb: SupabaseClient) {
   // 書いた後に段の作り直し（saveConditionTiersAfterWrite）や地図の更新が入ると「変わった」に出る＝直後に流す
 }
 
+async function requote(sb: SupabaseClient) {
+  const rows: Row[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("property_customers").select(COLS).not("condition_tiers->pref_map", "is", null).order("id").range(from, from + 999);
+    if (error) throw error;
+    rows.push(...((data ?? []) as Row[]));
+    if (!data || data.length < 1000) break;
+  }
+  const at = new Date().toISOString();
+  const SHOW = Number(arg("show") || 5);
+  let people = 0, items = 0, written = 0, failed = 0; const byItem: Record<string, number> = {};
+  const backup: Array<{ id: string; before: unknown; after: unknown }> = [];
+  for (const r of rows) {
+    const q = requoteOf(r);
+    if (!q.next) continue;
+    people++; items += q.changed.length;
+    for (const c of q.changed) byItem[c.item] = (byItem[c.item] ?? 0) + 1;
+    if (people <= SHOW) for (const c of q.changed) console.log(`  ${r.id.slice(0, 8)} ${PREF_KEY_JA[c.item as keyof typeof PREF_KEY_JA] ?? c.item}=${c.strength}: 「${c.from}」→「${c.to}」`);
+    if (!APPLY) continue;
+    const ct = r.condition_tiers && typeof r.condition_tiers === "object" ? (r.condition_tiers as Record<string, unknown>) : {};
+    const after = { ...ct, ...keepExtrasOf(ct), pref_map: q.next };
+    backup.push({ id: r.id, before: r.condition_tiers ?? null, after });
+    const { error } = await sb.from("property_customers").update({ condition_tiers: after }).eq("id", r.id);
+    if (error) { failed++; console.warn(`  書けない ${r.id.slice(0, 8)}: ${error.message}`); } else written++;
+  }
+  if (APPLY && backup.length) {
+    const dir = join(examCacheRoot(), "pref-map-requote");
+    mkdirSync(dir, { recursive: true });
+    const f = join(dir, `${at.replace(/[:.]/g, "-")}.json`);
+    writeFileSync(f, JSON.stringify({ at, n: backup.length, rows: backup }, null, 1));
+    console.log(`前後の控え: ${f}`);
+  }
+  console.log(`■ 地図の字の作り直し（${APPLY ? "書いた" : "dry-run・書かない"}）: 地図のある ${rows.length}人のうち 直す ${people}人・${items}項目${APPLY ? `（書いた ${written}・書けない ${failed}）` : ""}`);
+  console.log(`  項目ごと: ${Object.entries(byItem).map(([k, v]) => `${k} ${v}`).join("・")}`);
+}
+
 (async () => {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
   if (argv.includes("--verify")) { await verify(sb); return; }
+  if (argv.includes("--requote")) { await requote(sb); return; }
   const rows: Row[] = [];
   if (ONE) {
     const { data, error } = await sb.from("property_customers").select(COLS).eq("id", ONE).maybeSingle();
