@@ -310,7 +310,7 @@ export function ackConfirmAixPathLine(f: AckFormFacts | null, env: Env = process
 //     全部 141 → AIX 87（62%・30分以内は 22）・返信 54
 //   既定 off（ACK_FORM_COUNT_WITH_AIX=on で入る）＝off の時は材料の行は1文字も変わらない。道の1行（ACK_PICKUP_AIX_PATH・ACK_CONFIRM_AIX_PATH）とは別のスイッチ（数だけ・答えは書かない）
 export function ackFormCountWithAixOn(env: Env = process.env): boolean {
-  return (env.ACK_FORM_COUNT_WITH_AIX ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("ACK_FORM_COUNT_WITH_AIX", env);
 }
 export function ackFormAixShareLine(f: AckFormFacts, env: Env = process.env): string {
   if (!ackFormCountWithAixOn(env)) return "";

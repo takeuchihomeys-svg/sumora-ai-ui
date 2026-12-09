@@ -11,13 +11,16 @@
 // 切替: TURN_READ = off | log（既定・11/11〜）（ブレインの今ある読み＝turn_contract の about/property・latent_intent を digest に残すだけ）| on（log ＋ ブレインに欄と【直前のこちらの誘導】を渡す）
 // テスト: app/lib/__tests__/turn-read.test.ts
 
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: on の段を段の表で読む
 type Env = Record<string, string | undefined>;
 const envOf = (env?: Env): Env => env ?? (typeof process !== "undefined" ? process.env : {});
 export type TurnReadMode = "off" | "log" | "on";
 // 2026-11-11 統括役の OK（記録だけなので判断は変えない）: 既定は log。止める TURN_READ=off・ブレインに渡す TURN_READ=on
 export function turnReadMode(env?: Env): TurnReadMode {
   const v = (envOf(env).TURN_READ ?? "").trim().toLowerCase();
-  return v === "on" ? "on" : v === "off" ? "off" : "log";
+  // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む。「on の段」だけを段の表（名前 TURN_READ・既定 off）で上げ下げし、入らない番は今の既定（log）・env の =off は off のまま
+  if (stagedOnGlobal("TURN_READ", envOf(env))) return "on";
+  return v === "off" ? "off" : "log";
 }
 
 // ─── 欄の値 ─────────────────────────────────────────────

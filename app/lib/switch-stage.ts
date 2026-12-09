@@ -260,6 +260,19 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "TODO_TWO_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（built_off の棚卸し B・統括役の頼み）: やることリストの2行（スタッフの画面だけ・env だけで読んでいた物を名簿へ・答えは今と同じ）
   { name: "TARGET_SUMOWARI", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: 注目の一覧のスモ割の印（スタッフの画面だけ）
   { name: "BRAIN_COND_OBJECT_GUARD", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L2（3bc32fb5）: 特定の物・送った範囲を指す問いをブレインの condition_change_type だけで条件の変更にしない（reply-context ④）
+  // 2026-12-09 作業員F（統括役の頼み・built_off の「段表なし」12件）: env の =on だけで読んでいた物を名簿へ（staged-global.stagedOnGlobal の口・表が空なら答えは今と1字も同じ）
+  { name: "CONDUCTOR_DEAL_FLOW_LINE", defaultStage: { kind: "off" } }, // #728 統括に成約の流れの1行
+  { name: "MATERIAL_PRIORITY", defaultStage: { kind: "off" } }, // #747 3段（off／shadow／on）のうち「on の段」だけをこの名前で上げる（入らない番は今の既定 shadow・env の =off は off）
+  { name: "ROUTE_MINDSET_LINE", defaultStage: { kind: "off" } }, // #795 気持ち×駅の次の一手の1行
+  { name: "BRIEF_FILL_FROM_TYPE", defaultStage: { kind: "off" } }, // #465 統括の指示書の空いた欄を型から埋める
+  { name: "BRAIN_AIX_CATALOG_MAP", defaultStage: { kind: "off" } }, // #614 ボタン×情報の種類の表（⚠ プロンプトの一覧の頭が変わる＝pct の間は会話ごとにキャッシュの前置きが2通り）
+  { name: "UNANSWERED_ASKS_LINE", defaultStage: { kind: "off" } }, // #814 聞かれたのに答えていない事の照らし（影の比べ shadow-reach の対象）
+  { name: "BRAIN_SCREENSHOT_SPEAKER", defaultStage: { kind: "off" } }, // #468 スクショの中の文の話し手の札
+  { name: "CHECK_RESULT_STATE", defaultStage: { kind: "off" } }, // #615 確認の結果が手元か（TASK_RESULT_FROM_AIX と組で効く）
+  { name: "ACK_FORM_COUNT_WITH_AIX", defaultStage: { kind: "off" } }, // #625 了承の番の ack_form の数に AIX を先に送った番も
+  { name: "BRIEF_READ_EXTRA", defaultStage: { kind: "off" } }, // #674 統括の指示書が読んでいなかった材料を読む
+  { name: "TURN_READ", defaultStage: { kind: "off" } }, // #681 3段（off／log／on）のうち「on の段」だけをこの名前で上げる（入らない番は今の既定 log・env の =off は off）
+  { name: "IMAGE_READ_ROOMS", defaultStage: { kind: "off" } }, // #427 画像の読み取りに部屋ごとの帖数（画像の読みは会話の入れ物の外のことが多い＝効くのは all か env だけ）
   { name: "BRAIN_COND_OBJECT_SOURCE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F: BRAIN_COND_OBJECT_GUARD の当たる番（送った範囲・指し示し・持ち込み）のブレインの condition_change_type を brain-core の出口で消す（条件の橋・条件ブレイン・two-stage・現在の物件の行まで同じ答え）
   { name: "SENT_SCOPE_EQUIPMENT_AIX", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: 送った物件の中の設備の問い→材料の1行と check_pattern sent_equipment（AIX 物件について→設備について）
   { name: "CHECK_NAME_FILL", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: 物件確認した の物件名の先入れと記録（決定論）

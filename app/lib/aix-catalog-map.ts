@@ -9,10 +9,11 @@
 //   「押さない時」は AIX_DECISION_ORDER の②③（材料で答えられる＝返信／結果がまだ無い＝約束の返信）と同じ向き。AIX_CAPABILITY_MAP の文は触らない
 //   （作業員19 の BRAIN_PROMPT_RULES_1112 が同じ文を差し替えるため・食い違わない）。
 // スイッチ: BRAIN_AIX_CATALOG_MAP（既定 off＝catalogBlockForBrain は1文字も変わらない・on の時だけ各ボタンの頭の行をこの表から作り、種類との対応の1段を足す）。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む（既定 off・env の =on は今どおり）
 
 type Env = Record<string, string | undefined>;
 export function aixCatalogMapEnabled(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.BRAIN_AIX_CATALOG_MAP ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("BRAIN_AIX_CATALOG_MAP", env);
 }
 
 /** 情報の種類 K1〜K16（試験・解剖の表と同じ名前）。staffOnly＝スタッフだけが知る情報か */
