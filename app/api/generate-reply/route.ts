@@ -5577,7 +5577,8 @@ async function handleGenerateReply(req: NextRequest) {
         lines.push(`- 💭 会話全体を通じた関心事: このお客様は会話全体で「${brainStrategy.repeated_concern}」を繰り返し確認している（※これは会話の論点であって「今回のメッセージが懸念だ」という意味ではない）。今回のメッセージがこの論点に触れている場合に**限り**事実で答える。触れていなければ一切言及しない`);
       }
       if (brainFreshForMessage && brainMeta.current_property) {
-        lines.push(brainMeta.condition_change_type
+        // 2026-12-09 作業員F（BRAIN_COND_OBJECT_GUARD と同じ線）: 送った範囲・「ここは」・持ち込みの物件を指す番は、ブレインの値があっても「新たに探して」と言わない（同じ外れの別の道）
+        lines.push(brainMeta.condition_change_type && !(brainCondObjectGuardOn() && brainCondPointsAtObject(message ?? "", { sentAny: true }))
           ? `- 🏠 現在話している物件: ${brainMeta.current_property}（※お客様が新しい条件を追加したため、この既出物件を再提案・再アピールしない。新条件に合うお部屋を新たに探してお送りする旨のみ伝えること）`
           : `- 🏠 現在話している物件: ${brainMeta.current_property} — この物件の文脈で返信すること`);
       }

@@ -4055,6 +4055,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (equipInstallMarkN) materialMarks.equip_install_only = equipInstallMarkN; // 2026-11-30 作業員A（#479）
   if (equipLooseMarkN) materialMarks.equip_text_loose = equipLooseMarkN; // 2026-11-30 作業員A（#479）
   Object.assign(materialMarks, sentScopeEq.marks); // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX の番だけ sent_scope_equipment）
+  (await import("@/app/lib/brain-cond-object-source")).markCondObjectCandidate({ text: unrepliedTurn.text, hasPropertyImage: unrepliedTurn.hasImage && !unrepliedTurn.nonPropertyImagesOnly, sentAny: sentProps.some((p) => !p.shared_only) }, materialMarks); // 2026-12-09 作業員F（BRAIN_COND_OBJECT_SOURCE の時だけ・影の比べの target_mark cond_object_cand）
   if (equipWishMarkLen) materialMarks.equip_wish = equipWishMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   // 2026-11-27 作業員A: ⑥の差し替えが効く番（お客様の番がお礼・了承だけ）にだけ付く印 rule6_open_turn（試験の届いたかの関所用・on の時だけ・off は付かない）
   if (rule6OpenPromiseOn() && !BRAIN_RULES_678_FACTS_ON && isAckOnlyTurn(String(unrepliedTurn.text ?? ""))) materialMarks.rule6_open_turn = 1;
@@ -5535,6 +5536,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       const v = (parsedAny as Record<string, unknown>)[k];
       if (Array.isArray(v)) (parsedAny as Record<string, unknown>)[k] = v.map((x) => (typeof x === "string" ? fixChineseGlyphs(x).text : x));
     }
+    (await import("@/app/lib/brain-cond-object-source")).applyCondObjectSource(parsedAny as Record<string, unknown>, { text: unrepliedTurn.text, hasPropertyImage: unrepliedTurn.hasImage && !unrepliedTurn.nonPropertyImagesOnly, sentAny: sentProps.some((p) => !p.shared_only) }, markSink, conversationId); // 2026-12-09 作業員F（BRAIN_COND_OBJECT_SOURCE 既定 off）: 送った範囲・指し示し・持ち込みの番のブレインの condition_change_type を出口で1回消す（下流の7つの道が同じ答えを読む・brain-cond-object-source.ts）
     const parsed = parsedAny as {
       action?: string;
       reason?: string;
