@@ -4,7 +4,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compareProbe, probeEnvs, inputDiffMode, outcomeFpOf, type ProbeRow } from "../exam-input-probe";
+import { compareProbe, probeEnvs, inputDiffMode, outcomeFpOf, INPUT_ONLY_SWITCHES, type ProbeRow } from "../exam-input-probe";
 import { makeCassetteFetch, setCassetteTag, flushCassette, cassetteCallsOf, type CassetteStats, type CassetteMode } from "../llm-cassette";
 
 let pass = 0, fail = 0;
@@ -80,6 +80,16 @@ const row = (id: string, pks: string[], o: Partial<ProbeRow> = {}, src = "replay
   const r3 = await makeCassetteFetch(inner, { mode: "probe", dir, stats: stats("probe"), env: {}, log: quiet })(URL_A, { ...req("x"), headers: { "content-type": "application/json", "x-sumora-llm-action": "no_such_action" } });
   t("probe: 近い録音も無ければ 400（残す側）", r3.status === 400 && innerCalls === before);
   rmSync(dir, { recursive: true, force: true });
+
+  // ── 名簿（2026-12-09 作業員L2・統括役の頼み）: 物件検索の試験の6本のうち入力だけに効く4本だけ
+  {
+    for (const n of ["PREF_MAP_BRAIN", "PREF_MAP_MOVE_IN", "PREF_MAP_AREA_UNREAD", "SEARCH_RESULT_PREF_LINE"]) t(`名簿に入る: ${n}`, INPUT_ONLY_SWITCHES.has(n));
+    for (const n of ["BRAIN_COND_OBJECT_SOURCE", "CONDITION_RENT_NO_MAN"]) t(`名簿に入らない（答えの後ろで分かれる）: ${n}`, !INPUT_ONLY_SWITCHES.has(n));
+    const same = [row("q1", ["p1"])];
+    t("既定の名簿: PREF_MAP_BRAIN＋PREF_MAP_MOVE_IN だけの on は外す候補", compareProbe({ ids: ["q1"], off: same, on: same, onSwitches: ["PREF_MAP_BRAIN", "PREF_MAP_MOVE_IN"] }).drop.join() === "q1");
+    t("既定の名簿: BRAIN_COND_OBJECT_SOURCE が混ざれば残す", compareProbe({ ids: ["q1"], off: same, on: same, onSwitches: ["PREF_MAP_BRAIN", "BRAIN_COND_OBJECT_SOURCE"] }).drop.length === 0);
+    t("既定の名簿: CONDITION_RENT_NO_MAN だけでも残す", compareProbe({ ids: ["q1"], off: same, on: same, onSwitches: ["CONDITION_RENT_NO_MAN"] }).drop.length === 0);
+  }
 
   console.log(`\n${pass} OK / ${fail} NG`);
   process.exit(fail ? 1 : 0);

@@ -13,8 +13,26 @@
 // ■ スイッチ EXAM_SELECT_INPUT_DIFF: off（既定）／shadow＝係の記録に1行だけ／on＝外す（--force で外さない）
 import { createHash } from "node:crypto";
 
-/** 「入力だけに効く」スイッチ（ブレインへの入力を変えるだけで、答えの後ろでは分かれない）。作り手が確かめて足す。初めは空 */
-export const INPUT_ONLY_SWITCHES: ReadonlySet<string> = new Set<string>([]);
+/** 「入力だけに効く」スイッチ（ブレインへの入力を変えるだけで、答えの後ろでは分かれない）。作り手が確かめて足す。
+ * 2026-12-09 作業員L2（統括役の頼み・竹内さん「試験が時間かかりすぎ」）: 物件検索の試験の6本をコードで1つずつ確かめた。
+ *   確かめ方: scripts/brain-exam.ts から import で届くファイル（動的 import も含む）で各スイッチを読む所を全部読み、
+ *   「ブレインの要求の文（プロンプト・材料）を作る所」だけか、「ブレインの答えの後ろで分かれる所」もあるかを見た。
+ *   入れた物:
+ *   - PREF_MAP_BRAIN: 読む所は brain-core の条件の材料の後ろの頼み（pref-map-brain.prefMapCondSuffix＝プロンプト）・材料に要る列（prefMapExtraColumns＝DB の読み）・
+ *       答えからの取り出し（prefMapRawOf）と保存（analyzeConversation の recordBrainPrefMap）。取り出しと保存は答えに pref_map の欄がある時だけで、
+ *       その欄は頼み（prefMapCondSuffix）を足した番にしか書かせない＝頼みが入れば要求の鍵が変わる（②で残る）。道・本質・下書きは読まない
+ *   - PREF_MAP_MOVE_IN: ブレインの側は pref-map-move-in-brain.prefMapMoveInCallLine（プロンプトの1行）だけ。もう1つの読み（property-pickups-server の入居の幅）は
+ *       brain-exam から届かない（AIX の物件出しの側）
+ *   - PREF_MAP_AREA_UNREAD: ブレインの側は prefMapAreaUnreadCallLine（プロンプトの材料）だけ。API の出口の withAreaUnreadPrefMap（search-params・property-customers）は届かない
+ *   - SEARCH_RESULT_PREF_LINE: pref-map-use-server.prefMustFitMaterial（propertySearchText＝材料の文と印）だけ。propertySearchText は要求の文にしか使わない
+ *   入れない物（答えの後ろで分かれる）:
+ *   - BRAIN_COND_OBJECT_SOURCE: brain-core の答えの後の applyCondObjectSource がブレインの答え（condition_change_type）を見て出力を書き換える
+ *   - CONDITION_RENT_NO_MAN: condition-reading.rentStatementOf → readConditionStatements。brain-exam から届く読み手は brain-cond-object-source だけで、
+ *       答えの後の applyCondObjectSource（condObjectDropOf）の決めを変える（要求の文の側の station-gap-lines はスイッチに関わらず同じ読み）
+ *   新しいスイッチを足す時も同じ確かめ（届くファイルで読む所を全部読む）をしてから足す */
+export const INPUT_ONLY_SWITCHES: ReadonlySet<string> = new Set<string>([
+  "PREF_MAP_BRAIN", "PREF_MAP_MOVE_IN", "PREF_MAP_AREA_UNREAD", "SEARCH_RESULT_PREF_LINE",
+]);
 
 export type ProbeCall = { pk: string; src: string; action?: string | null };
 export type ProbeRow = {
