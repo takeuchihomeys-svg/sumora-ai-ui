@@ -3998,6 +3998,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   //   合わせ 12/02: 外の関数の型の流れの解析の上限（TS2563）に近いので、if の中の呼び出しは内側の関数に入れる（外に if を足さない）
   await (async () => { if (!brainLedger.facts.estimatePromisedUnfulfilled) return; try { const pc = await import("@/app/lib/promise-calendar"); if (pc.promiseEstimateKeepAltOn()) materialMarks.estimate_keep_alt = 1; } catch { /* 印だけ */ } })();
   propertySearchText += await (await import("@/app/lib/brain-pickup-tiers")).brainPickupTiersMaterial(supabase, propertyCustomerId, pc as Record<string, unknown> | null, markSink, conversationId); // 2026-12-02 作業員A（物件出しの条件の段・PROPERTY_CONDITION_TIERS 既定 off・印 condition_tiers）
+  (await import("@/app/lib/aix-catalog-map")).catalogMapMarkInto(materialMarks, aixCatalogText); // 2026-12-09 作業員L2代目（#614）: ボタン×情報の種類の表が一覧に届いた番に印（分かれ道は aix-catalog-map の中）
   (await import("@/app/lib/pref-map-brain")).prefMapMarkInto(materialMarks, condText); // 2026-12-09 作業員C（統括役の頼み）: こだわりの地図の材料を足した番に印（試験の道でも数える・分かれ道は pref-map-brain の中）
   propertySearchText += await (await import("@/app/lib/pref-map-use-server")).prefMustFitMaterial(supabase, propertyCustomerId, conversationId, brainLedger.facts.lastPropertiesSentAt, markSink, isPostApplyStatus(convStatus)); // 2026-12-09 作業員L2（pref_map ⑥・送れる候補のうち地図の必須を満たす数・SEARCH_RESULT_PREF_LINE 既定 off・印 search_result_pref_line）
   if (ragExamplesMark) materialMarks.rag_examples = ragExamplesMark; // 2026-12-01 作業員L（#888・BRAIN_RAG_EXAMPLES）: お手本を RAG の行に差し替えた番

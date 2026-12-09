@@ -246,3 +246,15 @@ export function catalogMapIntro(): string {
     "- 種類が決まれば、届けるボタンは下の各行の「情報の種類」で決まる。その情報がまだ手元に無ければボタンの前の約束の返信、手元の材料だけで答えられる種類（K8・K9・K10・K11・K14・K16 の依頼）にはボタンが無い。",
   ].join("\n");
 }
+
+/**
+ * 2026-12-09 作業員L2代目（台帳 #614・統括役の頼み）: 表が材料に届いた番の印（material_marks.aix_catalog_map＝表から頭の行を作ったボタンの数）。
+ *   試験で「届いた／届かない問題」を数えるため。ブレインに渡した一覧の文（catalogBlockForBrain の出力）を見るだけ＝off の時は頭の行が無く印も立たない。
+ *   brain-core は materialMarks と一覧の文を渡すだけ（分かれ道はここ・TS2563 の手前の brain-core に if を足さない）
+ */
+export function catalogMapMarkInto(marks: Record<string, number>, catalogText: string): void {
+  const t = catalogText ?? "";
+  if (!t.includes(catalogMapIntro().split("\n")[0])) return;
+  const n = t.split("［情報の種類 ").length - 1;
+  marks.aix_catalog_map = Math.max(1, n);
+}
