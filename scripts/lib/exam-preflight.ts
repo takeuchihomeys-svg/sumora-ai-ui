@@ -130,6 +130,20 @@ export function parseRowMark(line: string): { id: string; pass: boolean; brainNu
  *   そのレーンの次の行が null なら網の null。レーンは「レーン（…）: 4本 YUMA2（d040f80a・…」の行で会話の頭8文字と名を結ぶ（レーン1本の口は名なしの1本）。
  *   「=== テスト「」の行（前〔main〕と今の区切り）でレーンを組み直す
  */
+/**
+ * 2026-12-10 作業員C（統括役の頼み・「前の基準なし」の根）: 網の null の元はブレインの主な2つの呼び出し（brain_full・brain_fresh）。
+ *   12/09 の晩は brain_fresh の網（こちらの材料の欄の「出所」に当たる）で前も今も null の17問が「前の基準なし」と出ていた（試験の無駄）。
+ *   brain_fresh も網の null に数える。戻す EXAM_SCREEN_ROUTES=brain_full（カンマ区切りで名札を並べる）
+ */
+export function screenRoutes(env: Record<string, string | undefined> = process.env): string[] {
+  const v = String(env.EXAM_SCREEN_ROUTES ?? "").trim();
+  return (v ? v.split(",") : ["brain_full", "brain_fresh"]).map((x) => x.trim()).filter(Boolean);
+}
+/** 網の行の名札が数える名札か（純関数・名札は env で決める） */
+export function screenRouteOf(line: string, routes: readonly string[] = screenRoutes()): string | null {
+  const r = line.match(/"route":"([^"]+)"/)?.[1] ?? "";
+  return routes.includes(r) ? r : null;
+}
 export function parseRowMarksText(text: string): Array<{ id: string; pass: boolean; brainNull: boolean; screenStop: boolean }> {
   const laneOf = new Map<string, string>();
   const pending = new Set<string>();
@@ -137,7 +151,7 @@ export function parseRowMarksText(text: string): Array<{ id: string; pass: boole
   for (const l of text.split(/\r?\n/)) {
     if (l.startsWith("=== テスト「")) { laneOf.clear(); pending.clear(); continue; }
     if (l.startsWith("レーン（")) { for (const m of l.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]); continue; }
-    if (l.includes("本文に審査の事情") && l.includes('"route":"brain_full"')) { const c = l.match(/"conversationId":"([0-9a-f]{8})/)?.[1] ?? ""; pending.add(laneOf.size ? (laneOf.get(c) ?? "") : ""); continue; }
+    if (l.includes("本文に審査の事情") && screenRouteOf(l)) { const c = l.match(/"conversationId":"([0-9a-f]{8})/)?.[1] ?? ""; pending.add(laneOf.size ? (laneOf.get(c) ?? "") : ""); continue; }
     const r = parseRowMark(l);
     if (!r) continue;
     const lane = laneOf.size ? (l.match(/^\[([^\]]{1,20})\] /)?.[1] ?? "") : "";
