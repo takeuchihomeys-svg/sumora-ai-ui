@@ -4,7 +4,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compareProbe, probeEnvs, inputDiffMode, outcomeFpOf, INPUT_ONLY_SWITCHES, type ProbeRow } from "../exam-input-probe";
+import { compareProbe, probeEnvs, inputDiffMode, outcomeFpOf, INPUT_ONLY_SWITCHES, probeGiveUp, probeRecordOffOn, type ProbeRow } from "../exam-input-probe";
 import { makeCassetteFetch, setCassetteTag, flushCassette, cassetteCallsOf, type CassetteStats, type CassetteMode } from "../llm-cassette";
 
 let pass = 0, fail = 0;
@@ -41,6 +41,16 @@ const row = (id: string, pks: string[], o: Partial<ProbeRow> = {}, src = "replay
   }
   t("下書きの本文が違えば答えの行が違う", outcomeFpOf({ id: "a", draft: { code: "x", text: "A" } }) !== outcomeFpOf({ id: "a", draft: { code: "x", text: "B" } }));
   {
+    const er = probeEnvs({ SW: "on", LLM_CASSETTE_PROBE_RECORD: "on" }, ["SW"], { recordOff: true });
+    t("子の env（録る）: off の側だけ LLM_CASSETTE_PROBE_RECORD=on・on の側は付けない", er.off.LLM_CASSETTE_PROBE_RECORD === "on" && er.on.LLM_CASSETTE_PROBE_RECORD === undefined);
+    const en = probeEnvs({ SW: "on" }, ["SW"]);
+    t("子の env（既定）: どちらも録らない", en.off.LLM_CASSETTE_PROBE_RECORD === undefined && en.on.LLM_CASSETTE_PROBE_RECORD === undefined);
+    t("EXAM_PROBE_RECORD_OFF: 既定 off・on で on", !probeRecordOffOn({}) && probeRecordOffOn({ EXAM_PROBE_RECORD_OFF: "on" }));
+    const okR = row("g1", ["p1"]), badR: ProbeRow = { id: "g2", llmCalls: [{ pk: "p1", src: "miss" }] }, noCall: ProbeRow = { id: "g3", llmCalls: [] };
+    t("諦め: 4問中2問が使えない（半分）→ 諦める", probeGiveUp(["g1", "g2", "g3", "g4"], [okR, badR, noCall, row("g4", ["p1"])]).giveUp);
+    t("諦め: 4問中1問だけ使えない → 続ける", !probeGiveUp(["g1", "g2", "g4", "g5"], [okR, badR, row("g4", ["p1"]), row("g5", ["p1"])]).giveUp);
+    t("諦め: 行が無い問題も使えないに数える（11問中10問 null）", probeGiveUp(Array.from({ length: 11 }, (_, i) => `n${i}`), [row("n0", ["p1"])]).unusable === 10);
+    t("諦め: 問題が無ければ諦める", probeGiveUp([], []).giveUp);
     const e = probeEnvs({ SW: "on", OTHER: "on", EXAM_X: "1" }, ["SW"]);
     t("子の env: 試すスイッチだけ off・ほかはそのまま・probe・入力の差なし", e.off.SW === "off" && e.off.OTHER === "on" && e.on.SW === "on" && e.off.LLM_CASSETTE === "probe" && e.on.EXAM_INPUT_DIFF === "off");
     t("スイッチ: 既定 off・shadow・on", inputDiffMode({}) === "off" && inputDiffMode({ EXAM_SELECT_INPUT_DIFF: "shadow" }) === "shadow" && inputDiffMode({ EXAM_SELECT_INPUT_DIFF: "on" }) === "on");
@@ -79,6 +89,22 @@ const row = (id: string, pks: string[], o: Partial<ProbeRow> = {}, src = "replay
   setCassetteTag({ problem: "p8", rep: "1" });
   const r3 = await makeCassetteFetch(inner, { mode: "probe", dir, stats: stats("probe"), env: {}, log: quiet })(URL_A, { ...req("x"), headers: { "content-type": "application/json", "x-sumora-llm-action": "no_such_action" } });
   t("probe: 近い録音も無ければ 400（残す側）", r3.status === 400 && innerCalls === before);
+  // 2026-12-09 作業員L2（統括役の頼み）: off の側だけ録る（LLM_CASSETTE_PROBE_RECORD=on）→ 録音の無い新しい問題でも off は本物の答え・on は要求が同じならそれを引く
+  {
+    setCassetteTag({ problem: "p7", rep: "1" });
+    const b0 = innerCalls;
+    const offF = makeCassetteFetch(inner, { mode: "probe", dir, stats: stats("probe"), env: { LLM_CASSETTE_PROBE_RECORD: "on" }, log: quiet, envFp: "off-fp" });
+    const ro = await offF(URL_A, { ...req("新しい問題の入力"), headers: { "content-type": "application/json", "x-sumora-llm-action": "new_action_p7" } });
+    await flushCassette();
+    t("probe（off・録る）: 録音が無ければ本当に呼んで 200", ro.status === 200 && innerCalls === b0 + 1);
+    setCassetteTag({ problem: "p7", rep: "1" });
+    const onF = makeCassetteFetch(inner, { mode: "probe", dir, stats: stats("probe"), env: {}, log: quiet, envFp: "on-fp" });
+    const rOnSame = await onF(URL_A, { ...req("新しい問題の入力"), headers: { "content-type": "application/json", "x-sumora-llm-action": "new_action_p7" } });
+    const rOnDiff = await onF(URL_A, { ...req("新しい問題の入力（on で足した材料）"), headers: { "content-type": "application/json", "x-sumora-llm-action": "new_action_p7" } });
+    const cOn = cassetteCallsOf("p7", 1);
+    t("probe（on・録らない）: 要求が同じなら off の録音を引く（呼ばない）", rOnSame.status === 200 && innerCalls === b0 + 1 && cOn.some((c) => c.src === "replay"));
+    t("probe（on・録らない）: 要求が違えば呼ばない（stub か 400＝残す側）", innerCalls === b0 + 1 && (rOnDiff.status === 400 || cOn.some((c) => c.src === "stub")));
+  }
   rmSync(dir, { recursive: true, force: true });
 
   // ── 名簿（2026-12-09 作業員L2・統括役の頼み）: 物件検索の試験の6本のうち入力だけに効く4本だけ
