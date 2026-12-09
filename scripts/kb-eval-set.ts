@@ -199,8 +199,8 @@ export const KB_EVAL: KbEvalQ[] = [
   { q: "申込の意思の番で入居希望日を先に聞くか", gold: ["2385202c"] },
   { q: "内覧挨拶を送る理由", gold: ["6c38daca"] },
   { q: "確定した内覧の当日にお客様から連絡が来た番", gold: ["6c38daca", "fca29a19"], scene: "viewing", ho: true },
-  { q: "条件を言われた番で売上サポに候補があればピックアップのAIXを出すか", gold: ["aca164df"], scene: "conditions" },
-  { q: "お礼だけの番で物件ピックアップを黙って送る", gold: ["aca164df"], scene: "ack", ho: true },
+  { q: "条件を言われた番で売上サポに候補があればピックアップのAIXを出すか", gold: ["402ff583"], scene: "conditions" },
+  { q: "お礼だけの番で物件ピックアップを黙って送る", gold: ["402ff583"], scene: "ack", ho: true },
   { q: "見積書の後にもっと安くならないかと言われた", gold: ["a1435722"], scene: "cost" },
   { q: "AIX確認しますのボタンは何に使う", gold: ["a1435722"] },
   { q: "代表に確認する約束はどのAIX", gold: ["a1435722"], ho: true },
@@ -621,4 +621,7 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   {q: "AIX の2通目の締めに内覧か申込への一言を添えるのはどんな時か",gold: ["a14ec8a1"],from: "decision-1209"},
   {q: "AIX の2通目に見積へ誘う一言を入れてよいか",gold: ["a14ec8a1"],from: "decision-1209"},
   {q: "AIX_BRAIN_AIM_NUDGE は前の2通目の何を見るか",gold: ["a14ec8a1"],from: "decision-1209"},
+  {q: "ピックアップの約束が開いている番でお客様がありがとうだけ送ってきたら返信かAIXか",gold: ["402ff583", "2d0f33cf"],from: "decision-1209"},
+  {q: "約束が何も開いていない番のお礼だけには aix を null にするか",gold: ["402ff583"],from: "decision-1209"},
+  {q: "旧ルール⑥ お礼の番は aix null の太字は今も決まりか",gold: ["402ff583"],from: "decision-1209"},
 ];
