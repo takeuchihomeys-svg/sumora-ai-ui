@@ -89,9 +89,10 @@ export function sentImageFactsLine(f: Record<string, unknown> | null | undefined
     f.deposit_months != null ? `敷金${mon(f.deposit_months)}` : yen(f.deposit_yen) ? `敷金${yen(f.deposit_yen)}` : "",
     f.key_money_months != null ? `礼金${mon(f.key_money_months)}` : f.key_money_yen != null ? `礼金${Number(f.key_money_yen) === 0 ? "0" : yen(f.key_money_yen) ?? ""}` : "",
     typeof f.floor_plan === "string" && f.floor_plan ? f.floor_plan : "",
-    // 2026-11-21 作業員L: rooms_facts（IMAGE_ROOMS_TO_FACTS）がある時は決まった並びの1行（リビング→居室の広い順→K）
-    typeof (f.rooms_facts as { label?: unknown } | undefined)?.label === "string" && (f.rooms_facts as { label: string }).label ? (f.rooms_facts as { label: string }).label
-      : Array.isArray(f.rooms) && f.rooms.length ? (f.rooms as Array<{ name?: unknown; jo?: unknown }>).map((r) => `${r.name}${r.jo}帖`).join("・") : "",
+    // 2026-12-10 作業員D（統括役の決め・竹内さんの決め bbab5041／bdf42e9d「画像で読んだ帖数は文に書かない・判定にだけ使う」）:
+    //   画像で読んだ部屋ごとの帖数（facts.rooms・rooms_facts）はこの1行に入れない。この1行はブレインと書き手の材料（sheet_facts）で、
+    //   読んだ帖数を文から外す出口の守りが無い（rec-jo-ledger は物件オススメの1通目だけ・既定 off）＝文に漏れる道になる。守りができてから渡す。
+    //   旧: rooms_facts.label か rooms を「洋室6帖・LDK10帖」で入れていた（IMAGE_READ_ROOMS が off の間は rooms が無く、今の答えは同じ）
     Number(f.area_sqm) > 0 ? `${f.area_sqm}㎡` : "",
     typeof f.building_age === "number" || typeof f.built_ym === "string" ? `築${f.built_ym ?? `${f.building_age}年`}` : "",
     typeof f.station === "string" && f.station ? `${f.station}${Number(f.walk_minutes) > 0 ? `徒歩${f.walk_minutes}分` : ""}` : "",
