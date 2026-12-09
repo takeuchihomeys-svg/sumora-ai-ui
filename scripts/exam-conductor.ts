@@ -531,6 +531,27 @@ async function addJob(): Promise<void> {
         log(`  積む前の関所: 前（main）の基準の作業ツリーに写しが無い・今と違う問題 ${noBase.join(",")} を外した（前が作れない＝比べられない・残り ${ids.length}問）`);
         if (!ids.length) throw new Error(`積まない: 問題 ${noBase.join(",")} は前（main）の基準の作業ツリーに写しが無い・今と違う（前の写しが無い・前が作れない）。brain-exam-main を載せ直してから積む`);
       }
+      // 2026-12-09 作業員D（統括役の頼み・作業員C の 12/09 昼の件）: ⑥ 問題の置き場の食い違い。--only・--eff の番号を作業ツリーの problems.json と
+      //   共有の置き場（brain-exam-problems/<id>/*.json）で突き合わせ、作業ツリーに無い番号・同じ番号で会話か時刻が違う番号（取り違え）があれば断る（EXAM_ADD_STORE_CHECK=off で止める）
+      {
+        const storeDir = join(examCacheRoot(), "brain-exam-problems");
+        const storeOf = (id: string): Array<{ conv: string | null; at: string | null }> | null => {
+          const d = join(storeDir, id);
+          if (!/^[\w-]+$/.test(id) || !existsSync(d)) return null;
+          const out: Array<{ conv: string | null; at: string | null }> = [];
+          for (const f of readdirSync(d).filter((x) => x.endsWith(".json"))) { try { const p = JSON.parse(readFileSync(join(d, f), "utf8")) as { conv?: string; at?: string }; out.push({ conv: p.conv ?? null, at: p.at ?? null }); } catch { /* 壊れた写しは比べない */ } }
+          return out;
+        };
+        const effIds = String(arg("eff") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+        const sm = ag.storeMismatch([...ids, ...effIds], cwdProblems, storeOf);
+        if (sm.missing.length || sm.clash.length) {
+          const parts = [
+            sm.missing.length ? `作業ツリーの problems.json に無い ${sm.missing.join(",")}${sm.inStoreOnly.length ? `（置き場にだけ有る ${sm.inStoreOnly.join(",")}＝作業ツリーが古い）` : ""}` : "",
+            sm.clash.length ? `同じ番号で会話か時刻が置き場と違う ${sm.clash.join(",")}（取り違え）` : "",
+          ].filter(Boolean).join("・");
+          throw new Error(`積まない: 問題の置き場の食い違い: ${parts}。作業ツリーで brain-exam.ts（置き場からの書き直し）か brain-exam-add --rebuild --only= で載せてから積む`);
+        }
+      }
     }
     // 2026-11-10 作業員8b（統括役・試験の統括ブレインの①）: 重なりの知らせ。同じ問題が他の依頼（待ち）・直近24時間に済んだ依頼にあれば1行に出し、
     //   同じスイッチ・同じ問題なら積まない（--force で積む）。弱い所にその問題があれば id と原因も出す。止める EXAM_OVERLAP=off

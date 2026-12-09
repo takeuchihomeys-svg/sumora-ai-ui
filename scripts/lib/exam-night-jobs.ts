@@ -149,6 +149,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "前の晩の結果の読み（自動で on の候補・原因を分ける組）", args: ["scripts/audit-night-results.ts", "--hours=24", "--write-candidates", "--apply", `--json=${jsonPath.replace(/\.json$/, "")}-night-results.json`, `--lessons-out=${jsonPath.replace(/\.json$/, "")}-exam-lessons.json`], timeoutMin: 5 },
     // 2026-12-09 作業員D（竹内さん 12/09「試験もやり方悪ければ改善されていく土台つける」）: 前の晩の回を判断に使えなかった訳ごとに数え、直しの候補と翌晩の積み直しの案（exam-unusable.json・DB は EXAM_UNUSABLE_LOOP の時だけ）
     { name: "判断に使えなかった試験の訳（audit-exam-unusable）", args: ["scripts/audit-exam-unusable.ts"], timeoutMin: 3 },
+    // 2026-12-09 作業員D（竹内さん 12/09「試験の質も上げていくように仕組み化する」）: 試験の質の物差し7つ（exam-quality.json・DB は EXAM_QUALITY_METRICS の時だけ quality_daily exam:* と台帳）
+    { name: "試験の質の物差し（audit-exam-quality）", args: ["scripts/audit-exam-quality.ts"], timeoutMin: 3 },
     // 2026-11-30 作業員L（竹内さん 11/30「ここの部分徹底的に強化する」・統括役の最優先）: 穴の集め口（今ある見つけ口のファイルを同じ形に・重ねない・閉じる・試験の問題の候補・記録だけ・台帳には書かない）
     // 2026-11-30 作業員L（竹内さん 11/30「仕組化して強化できるところは仕組化する」）: 輪の表（分野×輪の段の 自動／手／無い・LLM 0・DB 0）＝集め口の前に
     // 2026-11-30 作業員L（統括役の頼み）: 分野ごとの ⑤閉じる（直しの on の前後で分野の物差しが上がったか・LLM 0・読むだけ）

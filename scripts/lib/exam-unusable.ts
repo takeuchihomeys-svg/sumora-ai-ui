@@ -7,12 +7,12 @@
 
 export type UnusableReason =
   | "env_missing" | "parent_missing" | "no_reach" | "no_base" | "few_compared" | "flaky_single" | "build_fail"
-  | "stale_tree" | "night_cap" | "overlap" | "no_prev" | "check" | "other_refused";
+  | "stale_tree" | "store_mismatch" | "night_cap" | "overlap" | "no_prev" | "check" | "other_refused";
 
 export const UNUSABLE_JA: Record<UnusableReason, string> = {
   env_missing: "スイッチが届いていない（env の入れ忘れ＝off 同士）", parent_missing: "親のスイッチの抜け", no_reach: "スイッチが届いていない（印が0）",
   no_base: "基準の回が無い（比べられない）", few_compared: "両方で解いた問題が少ない", flaky_single: "揺れ（悪化が1回ずつだけ）", build_fail: "ビルド失敗",
-  stale_tree: "作業ツリーが古い", night_cap: "晩の上限", overlap: "重なり", no_prev: "前（main）が作れない", check: "点検で止めた", other_refused: "その他の断り",
+  stale_tree: "作業ツリーが古い", store_mismatch: "問題の置き場の食い違い", night_cap: "晩の上限", overlap: "重なり", no_prev: "前（main）が作れない", check: "点検で止めた", other_refused: "その他の断り",
 };
 /** 訳ごとの決まった直しの候補（一番多い訳に付ける） */
 export const UNUSABLE_FIX: Record<UnusableReason, string> = {
@@ -24,6 +24,7 @@ export const UNUSABLE_FIX: Record<UnusableReason, string> = {
   flaky_single: "悪化した問題だけ --repeat=3（--flaky）で確かめ直す。1回ずつの比べは判断に使わない",
   build_fail: "積む前に tsc-remote を通す（型以外の失敗は作業ツリーの依存を確かめる）",
   stale_tree: "積む台本の最初に origin/main を取り込む（merge→係の起動し直し）。古い作業ツリーは積まない",
+  store_mismatch: "作業ツリーの problems.json を置き場から書き直してから積む（brain-exam.ts の置き場からの書き直し・brain-exam-add は足す時に置き場にも置く）",
   night_cap: "晩の予算を組ごとに先に割り振る（効く問題の少ない組から削る）",
   overlap: "同じスイッチ・同じ問題の依頼を1つにまとめる（統括役が積む前に見る）",
   no_prev: "前（main）の基準の作業ツリーに写しを作ってから積む（brain-exam-main を新しくする）",
@@ -67,6 +68,7 @@ export function classifyRun(r: RunLite): UnusableReason | null {
 /** 断りを振り分ける（exam-refusals.jsonl の kind・why） */
 export function classifyRefusal(x: RefusalLite): UnusableReason {
   const k = x.kind ?? "", w = x.why ?? "";
+  if (/問題の置き場/.test(k) || /問題の置き場/.test(w)) return "store_mismatch";
   if (/作業ツリーが古い/.test(k)) return "stale_tree";
   if (/晩の上限/.test(k)) return "night_cap";
   if (/重なり/.test(k)) return "overlap";
