@@ -173,3 +173,41 @@ export function maskScreeningSensitive(text: string): string {
   for (const r of RULES) t = t.replace(new RegExp(r.re.source, r.re.flags.includes("g") ? r.re.flags : `${r.re.flags}g`), "［事情・伏せ］");
   return t;
 }
+
+export type ScreeningSensitiveLocation = {
+  category: ScreeningSensitiveCategory;
+  /** 当たった語（RULES の決まった語だけ・本文の前後は入れない） */
+  word: string;
+  /** messages の何番目か（0 始まり）。つなげた時だけ当たる（通の境をまたぐ）時は -1 */
+  msgIndex: number;
+  role: string | null;
+  /** 当たった所より前で一番近い見出し（【…】・## …・[…]）。24字まで。無ければ null */
+  head: string | null;
+};
+
+const HEAD_RE = /^\s*(【[^】\n]{1,30}】|#{1,4}\s*[^\n]{1,30}|\[[^\]\n]{1,30}\])/;
+
+/**
+ * 2026-12-09 作業員D（統括役の頼み・試験で q077・q119 が問題の本文に語が無いのに審査の事情の網に当たった）:
+ *   網に当たった時、どの通（messages の何番目）・どの塊（見出し）・どの語で当たったかを返す（純関数・記録だけに使う・答えは変えない）。
+ *   語と見出しは決まった表・決まった見出しだけを出し、お客様の文の前後は出さない（個人情報をログに出さない）。
+ *   各通は網と同じく stripScreeningStaticTexts を通した後の文を渡す（呼ぶ側で）
+ */
+export function screeningSensitiveLocate(msgs: ReadonlyArray<{ role?: string | null; text: string }>): ScreeningSensitiveLocation | null {
+  for (let i = 0; i < msgs.length; i++) {
+    const text = String(msgs[i].text ?? "");
+    const hit = screeningSensitiveSignal(text);
+    if (!hit) continue;
+    const pos = text.indexOf(hit.word);
+    const before = pos >= 0 ? text.slice(0, pos) : text;
+    let head: string | null = null;
+    const lines = before.split("\n");
+    for (let j = lines.length - 1; j >= 0; j--) {
+      const m = lines[j].match(HEAD_RE);
+      if (m) { head = m[1].trim().slice(0, 24); break; }
+    }
+    return { category: hit.category, word: hit.word.slice(0, 16), msgIndex: i, role: msgs[i].role ?? null, head };
+  }
+  const joined = screeningSensitiveSignal(msgs.map((m) => m.text).join("\n"));
+  return joined ? { category: joined.category, word: joined.word.slice(0, 16), msgIndex: -1, role: null, head: null } : null;
+}
