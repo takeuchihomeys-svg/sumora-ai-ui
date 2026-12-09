@@ -1,7 +1,7 @@
 // app/lib/__tests__/brain-shadow.test.ts — 影の比べの決まり（2026-12-06 作業員A）
 //   実行: npx tsx app/lib/__tests__/brain-shadow.test.ts
 import assert from "node:assert/strict";
-import { actionCodeOf, staffActionsOf, hitOf, outcomeOf, shadowVerdictOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, shadowMarkedFor, SHADOW_NO_MARK_NAME } from "../brain-shadow";
+import { actionCodeOf, staffActionsOf, hitOf, outcomeOf, shadowVerdictOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, shadowMarkedFor, SHADOW_NO_MARK_NAME, shadowOutMarksOf } from "../brain-shadow";
 import { runWithSwitchStage, brainShadowPreflightStop, BrainShadowPreflightStop, brainShadowNow, type SwitchStageCtx, type BrainShadowCtx } from "../switch-stage";
 
 let pass = 0;
@@ -109,6 +109,11 @@ const t = (name: string, fn: () => void | Promise<void>) => Promise.resolve(fn()
   });
   await t("multi: off（既定）は今までどおり pickShadowTarget の1つ（印を見ずに選ぶ）", () => {
     assert.equal(pickShadowTarget(tg7, new Map(), (n) => n !== "ON_IN_PROD")?.switch_name, "APPLY_ROUTE_BACKPLAN");
+  });
+  await t("②の出口の印: out:<印>・cct_off／cct_on を下見の印の後ろに", () => {
+    assert.deepEqual(shadowOutMarksOf(["cond_object_cand"], { material_marks: { cond_object_source: 1, z: 0, a: 2 }, condition_change_type: null }, { condition_change_type: "equip_add" }),
+      ["cond_object_cand", "out:a", "out:cond_object_source", "cct_off:equip_add", "cct_on:null"]);
+    assert.deepEqual(shadowOutMarksOf([], null, null), ["cct_off:null", "cct_on:null"]);
   });
   console.log(`brain-shadow: ${pass} pass / 0 fail`);
 })().catch((e) => { console.error("NG", e); process.exit(1); });
