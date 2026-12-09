@@ -73,6 +73,31 @@ export function propertyImagePrompt(env?: Record<string, string | undefined>): s
  *   その形だけ 0 にする1行を指示に足す。見出しの行そのものが無い資料は今まで通り null。既定 off（IMAGE_READ_BLANK_DK_ZERO）
  */
 export const imageReadBlankDkZeroOn = (env?: Record<string, string | undefined>) => stagedOnGlobal("IMAGE_READ_BLANK_DK_ZERO", env);
+/**
+ * 2026-12-10 作業員F（統括役の頼み・案3の読み直しで 292件中 225件が DeepSeek の 400「Failed to download image」）:
+ *   こちらから取ると 200 で取れる画像でも、DeepSeek が URL を取りに行けずに 400 で静かに落ちる（本番の30日: 877回中 20回＝2.3%・手元の読み直し 565回中 450回）。
+ *   400 の本文が「取りに行けない／形が合わない」の時だけ、こちらで画像を取って base64 の data URL で1回だけやり直す。成功する物は今のまま URL で渡す。
+ *   既定 off（IMAGE_READ_B64_FALLBACK）。やり直しの結果は Vercel のログに tag image-read:b64-retry で出す
+ */
+export const imageReadB64FallbackOn = (env?: Record<string, string | undefined>) => stagedOnGlobal("IMAGE_READ_B64_FALLBACK", env);
+/** 400 の本文が「画像を取りに行けない／形が合わない」か（それ以外の 400・429・5xx はやり直さない） */
+export function isImageFetch400(status: number, body: string): boolean {
+  return status === 400 && /Failed to download image|unsupported image/i.test(String(body ?? ""));
+}
+/** 8MB を超える画像・image/* でない物は data URL にしない */
+export const IMAGE_B64_MAX_BYTES = 8 * 1024 * 1024;
+/** 画像を自分で取って data URL にする。取れない・大きすぎる・画像でない時は null（投げない） */
+export async function imageDataUrl(url: string, timeoutMs = 20_000): Promise<string | null> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!type.startsWith("image/")) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf.length > IMAGE_B64_MAX_BYTES) return null;
+    return `data:${type};base64,${buf.toString("base64")}`;
+  } catch { return null; }
+}
 export const PROPERTY_IMAGE_BLANK_DK_LINE = `\n- 敷金・礼金の空白: 表に「敷金」「礼金」の見出しの欄があり、その値の所が空白（何も書いていない）なら、その項目は 0（なし）にする。` +
   `見出しの欄そのものが無い資料・画像が切れて読めない時は null のまま`;
 /**
@@ -378,9 +403,27 @@ export async function readPropertyImage(
   imageUrl: string,
   opts?: { apiKey?: string; model?: string; timeoutMs?: number; thinking?: boolean },
 ): Promise<ReadResult> {
+  const first = await readPropertyImageOnce(imageUrl, opts);
+  // 2026-12-10 作業員F: 取りに行けない 400 の時だけ base64 で1回やり直す（IMAGE_READ_B64_FALLBACK・既定 off）
+  if (!first.fetch400 || !imageReadB64FallbackOn() || imageUrl.startsWith("data:")) return first.result;
+  const dataUrl = await imageDataUrl(imageUrl);
+  if (!dataUrl) {
+    console.warn(JSON.stringify({ tag: "image-read:b64-retry", ok: false, why: "fetch_self" }));
+    return first.result;
+  }
+  const second = await readPropertyImageOnce(dataUrl, opts);
+  console.warn(JSON.stringify({ tag: "image-read:b64-retry", ok: !second.result.raw.startsWith("HTTP "), items: second.result.items.length }));
+  return second.result;
+}
+
+async function readPropertyImageOnce(
+  imageUrl: string,
+  opts?: { apiKey?: string; model?: string; timeoutMs?: number; thinking?: boolean },
+): Promise<{ result: ReadResult; fetch400: boolean }> {
+  const r = (result: ReadResult, fetch400 = false) => ({ result, fetch400 });
   const apiKey = (opts?.apiKey ?? process.env.DEEPSEEK_API_KEY ?? "").trim();
   const model = (opts?.model ?? process.env.PROPERTY_IMAGE_MODEL ?? PROPERTY_IMAGE_MODEL_DEFAULT).trim();
-  if (!apiKey || !imageUrl) return { items: [], isProperty: false, raw: "" };
+  if (!apiKey || !imageUrl) return r({ items: [], isProperty: false, raw: "" });
   const thinking = opts?.thinking ?? propertyImageReadThinking();
   const maxTokens = thinking ? PROPERTY_IMAGE_MAX_TOKENS : PROPERTY_IMAGE_READ_NO_THINKING_MAX_TOKENS;
   const startedAt = Date.now();
@@ -402,17 +445,18 @@ export async function readPropertyImage(
     });
     if (!res.ok) {
       recordImageReadUsage("property_image_read", model, undefined, res.status, startedAt, "http_error", maxTokens);
+      const rawBody = res.status === 400 ? await res.clone().text().catch(() => "") : "";
       await logReadHttpError("property_image_read", res);
-      return { items: [], isProperty: false, raw: `HTTP ${res.status}` };
+      return r({ items: [], isProperty: false, raw: `HTTP ${res.status}` }, isImageFetch400(res.status, rawBody));
     }
     const j = await res.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: DeepSeekUsage };
     const out = parseReadResult(String(j.choices?.[0]?.message?.content ?? ""));
     out.usage = { input: j.usage?.prompt_tokens ?? 0, output: j.usage?.completion_tokens ?? 0, cacheHit: j.usage?.prompt_cache_hit_tokens ?? 0 };
     recordImageReadUsage("property_image_read", model, j.usage, 200, startedAt, null, maxTokens);
-    return out;
+    return r(out);
   } catch (e) {
     recordImageReadUsage("property_image_read", model, undefined, 0, startedAt, e instanceof Error ? e.name : "error", maxTokens);
-    return { items: [], isProperty: false, raw: "" };
+    return r({ items: [], isProperty: false, raw: "" });
   }
 }
 
