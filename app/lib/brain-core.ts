@@ -5866,7 +5866,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         newArrivalReady = freshPickupReady((pendNa ?? []) as Array<{ created_at: string; expired_at: string | null }>, { lastPropertiesSentAt: sinceMs > 0 ? new Date(sinceMs).toISOString() : null, nowMs: Date.now() });
       } catch (e) { console.warn("[brain-core] new-arrival ready skipped:", e instanceof Error ? e.message : String(e)); }
     }
-    let promiseAix = resolveStaffPromiseAix(brainLedger.facts, messagesOldestFirst, {
+    let promiseAix = (await import("@/app/lib/estimate-check-first")).promiseEstimateCheckFirst(resolveStaffPromiseAix(brainLedger.facts, messagesOldestFirst, { // 2026-12-09 作業員F（竹内さんの決め a092eb66・ESTIMATE_CHECK_FIRST 既定 off）: 確認＋見積の約束なら物件確認した が先
       newArrivalReady,
       customerRequestedCheck: customerRequestedPropertyCheck({
         recentMessages: promiseBasis.map((m) => ({ sender: m.sender, text: m.text })),
@@ -5875,7 +5875,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       customerWillSend: customerWillSendFirst,
       customerAckAfter: ackAfterForPromise,
       propertyInPlay: estimatePropertyInPlay,
-    });
+    }), messagesOldestFirst, conversationId);
     // 2026-09-17 竹内（慶次事例）: 探し続ける約束（オススメできるお部屋を随時確認→出次第お送り）は
     //   物件ピックアップ（複数）と物件オススメ（1件）の2つを並べる（どちらで送るかはスタッフが決める）
     let promiseAltAction: string | null = null;
@@ -6246,14 +6246,14 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       && sceneEvidence?.scene !== "S8_cost_doubt" && sceneEvidence?.scene !== "S9_cost_breakdown" && sceneEvidence?.scene !== "S2_move_in") {
       // 2026-12-09 作業員L2（9faff2ec）: 主が無い時は一番新しく送った1部屋（間にお客様の発言なし・既定 off FOCUSED_ESTIMATE_LAST_SEND）
       const focusRoom = focusRoomForEstimateAsk(customerState, typedMessages);
-      const fe = resolveFocusedEstimateRequest(unrepliedTurn.text,
-        focusRoom ? { name: focusRoom.name, sentByUs: focusRoom.sentByUs, ended: focusRoom.status === "ended" } : null);
+      const fe = (await import("@/app/lib/estimate-check-first")).withFocusedEstimateCheckFirst(resolveFocusedEstimateRequest(unrepliedTurn.text,
+        focusRoom ? { name: focusRoom.name, sentByUs: focusRoom.sentByUs, ended: focusRoom.status === "ended" } : null), { events: focusRoom?.events ?? null, nowMs: Date.now(), convId: conversationId }); // 2026-12-09 作業員F（a092eb66・ESTIMATE_CHECK_FIRST 既定 off）: 7日以内にこちらが送り・確かめていない部屋は物件確認した が先
       // 2026-10-20 試験の道の外れ④（q182・BRAIN_ROUTE_FIX_1020 focused_estimate）: 主のお部屋への見積の依頼（本番 52件で次の AIX 見積書送る 47）は信号の家族ごと下げない
       if (fe.hit && (routeFix1020("focused_estimate") || applyOverride(demotedOverrides, "signal", "signal:focused_estimate_request", "estimate_sheet", finalAix))) {
-        finalAix = "estimate_sheet";
+        finalAix = fe.aix;
         sceneSignalCheckPattern = null;
-        decisionSource = "signal:focused_estimate_request";
-        focusedEstimateOverride = fe.focusName;
+        decisionSource = fe.source;
+        focusedEstimateOverride = fe.overrideName;
         if (focusRoom) {
           const fresh = focusRoom.events.filter((e) => e.kind === "sent" || e.kind === "customer_shared" || e.kind === "check_available" || e.kind === "check_vacating").map((e) => Date.parse(e.at)).filter((x) => Number.isFinite(x));
           if (fresh.length) focusedEstimateAgeDays = (Date.now() - Math.max(...fresh)) / 86_400_000;

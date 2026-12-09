@@ -9662,3 +9662,10 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 - 直し（入口）: line-webhook-text.ts は触らない約束なので、format・p4 の書き込みが必ず通る関所 pref-map-arbiter-paths.gatePrefMapPath の入口で、その書き込みで新しく足された文字から数の列を一緒に書く（app/lib/cond-text-numeric.ts）。築浅→10・築〇年以内・〇万以内/以下/まで→rent_max・〇㎡以上/(〇m2)より広い→floor_area_min。〇畳・広めは値にしない（要確認のログ condition:text-numeric-pending）。こだわらない・でも可・築〇年以上・〇万くらい（幅）は作らない（一覧を目で読んで足した）。
 - 過去分: scripts/backfill-cond-text-numeric.ts（--list／--apply・22〜8時だけ）。新しい方だけ（言い足しの時刻＞数の列の最後の変更）。12/09 夜の --list: 書く案2行（a2e259eb 築 20→10・ef13e20b 広さ 空→26）・数の列の方が新しい1・時刻不明49（書かない）・要確認（畳・広め）52。--apply は統括役の了承の後。
 - テスト: app/lib/__tests__/cond-text-numeric.test.ts（65c2df5b・969f0162・d99ab7e6 と一覧の実物・15）。
+
+### 2026-12-09 作業員F: 見積の決め打ち2つに竹内さんの決め a092eb66 を入れる（ESTIMATE_CHECK_FIRST・既定 off・昔の決まりの棚卸しから）
+- 棚卸し（90日・brain_decision_logs の decision_source と digest.la を line_watch_turns のスタッフの一手とつないだ）: promise:estimate 24番で合う 9・外れ 15、signal:focused_estimate_request 11番で 2・9。スタッフは【物件確認した】（御見積書同封）を先に送っていた。
+- 決め a092eb66（12/02）「確認＋見積の約束なら物件確認した が先・見積だけならすぐ見積書」が、aix-task-link の G4 では (a) お客様が空きを聞いた時だけ (b) 約束の文が「確認させて頂きます」で終わる形だけ、に絞られていた（4132bbcc「募集状況を確認させて頂き、…御見積書を作成し」・72dd34a6「募集状況確認と、小型犬の…確認させて頂きます」を拾わない）。
+- 主のお部屋の見積の依頼（9de893ed）: 7日以内にこちらが送った部屋 → 見積書 3/3、送ってから7日より前・送っていない部屋 → 物件確認した 4/4（fecda03f・3d2b1f6a×2・288d474a）。7日は 10/16 の estimate_stale と同じ線。
+- 直し: app/lib/estimate-check-first.ts（promiseEstimateCheckFirst・focusedEstimateCheckFirst）。brain-core は値を渡す1行×2。FOCUSED_ESTIMATE_ASK_WIDE で広がった依頼も鮮度の門を通る。ログ brain:estimate-check-first。
+- テスト: app/lib/__tests__/estimate-check-first.test.ts（実物の4番・13）。
