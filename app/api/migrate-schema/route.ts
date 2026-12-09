@@ -124,6 +124,8 @@ ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS walk_minutes INTEGER;
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS floor_plan TEXT;
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS initial_cost_limit INTEGER;
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS building_age INTEGER;
+-- 2026-12-09 竹内さん許可（統括役 DDL 済み）: 「〇階以上」の下限（2階以上・1階以外 → 2。高層階など数の無い物は入れない）
+ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS floor_min INTEGER;
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS other_requests TEXT;
 
 -- updated_at 自動更新トリガー
