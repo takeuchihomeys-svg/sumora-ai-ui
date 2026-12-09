@@ -226,6 +226,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PREF_MAP_RELAX_ORDER", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み ③）: condition_tiers.relax_order に地図のゆるめる順を1手ずつの値で（拡張が0件・少ない時に当てる・Cursor H）
   { name: "APPLY_READINESS_WIDE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#678）: 申込の近さを窓20通でなく7日の通で測る（2026-11-23 作業員L・今までは env だけ）。hot の番が増える＝ブレインの入力が変わる＝試験の後に段で上げる
   { name: "VIEWING_LAPSED_BRANCH", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み・#621）: 内覧後で実施が未確認の番に地図の分かれ道「内覧が流れた」を開く（apply-route-next.lapsedViewingBranchOn・今までは env だけ）。ブレインの入力が変わる＝試験の後に段で上げる
+  { name: "VIEWING_LAPSED_FROM_HISTORY", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み・#621）: 分かれ道「内覧が流れた」に渡す「実施は未確認」を viewing_history でも確かめる（その日に done の行があれば内覧した＝開かない・viewing-lapsed-signal.ts）。VIEWING_LAPSED_BRANCH と一緒に上げる
   { name: "VIEWING_SCHEDULED_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739・統括役の頼み）: 内覧予定の駅に、内覧まで何日・待ち合わせの案内・今日の挨拶・案内の後のお客様の通の事実の1行（station-gap-lines・ブレインの入力が変わる＝試験の後に段で上げる）
   { name: "MOVE_IN_LATER_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739）: 入居の希望まで約110日の線の内の時、日数と線の内の事実の1行（線の外は FAR_MOVE_IN_FACT が既にある・station-gap-lines）
   { name: "EXAM_UNUSABLE_LOOP", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さん 12/09「試験もやり方悪ければ改善されていく土台つける」）: 判断に使えなかった試験の訳を節約の台帳 exam_savings（unusable:<訳>）へ・2晩続いた訳は仕事の台帳へ・朝の1行（audit-exam-unusable・記録だけ）

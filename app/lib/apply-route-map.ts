@@ -22,6 +22,7 @@ import type { SceneId } from "./aix-scene-evidence";
 import { isOtherAgentViewingApplyQuestion, isOtherAgentViewingPlan } from "./other-agent-viewing";
 import { latestRankMention } from "./parallel-second";
 import { withRefinedNext, lapsedViewingOpens } from "./apply-route-next";
+import { viewingUnconfirmedSignal, viewingLapsedFromHistoryOn, type LapsedHistoryRow } from "./viewing-lapsed-signal";
 import { applyRoutePathLineOn, routePathBrainLine, routePathOf } from "./route-path";
 
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
@@ -244,6 +245,8 @@ export type ApplyRouteSignals = {
   greetingSentToday?: boolean | null;
   /** 2026-11-23 作業員R（#621）: 内覧後でも実施の記録が無い（customer-state の stageDetail「実施は未確認」）。VIEWING_LAPSED_BRANCH=on の時だけ使う */
   viewingUnconfirmed?: boolean | null;
+  /** 2026-12-09 作業員D（#621）: 内覧の記録（viewing_history の scheduled_date・status）。VIEWING_LAPSED_FROM_HISTORY=on の時だけ viewingUnconfirmed の確かめに使う（viewing-lapsed-signal.ts） */
+  viewingHistoryRows?: ReadonlyArray<LapsedHistoryRow> | null;
   nowMs?: number;
 };
 
@@ -376,6 +379,11 @@ export function withLapsedViewing(loc: ApplyRouteLocation, s: { viewingUnconfirm
 export function applyRouteBrainTextIfEnabled(s: ApplyRouteSignals, env?: Record<string, string | undefined>): { text: string; loc: ApplyRouteLocation | null } {
   if (!applyRouteMapEnabled(env)) return { text: "", loc: null };
   // 2026-11-23 作業員R（#608）: APPLY_ROUTE_NEXT_BY_TURN=on（既定 off）の時だけ、次の一手の候補を番の型・内覧の日で選び直す（apply-route-next.ts・off は同じ物を返す）
-  const loc = withRefinedNext(withLapsedViewing(locateApplyRoute(s), { viewingUnconfirmed: s.viewingUnconfirmed ?? null }, env), { routeType: s.routeType ?? null, upcomingViewingYmd: s.upcomingViewingYmd ?? null, greetingSentToday: s.greetingSentToday ?? null, nowMs: s.nowMs }, env);
+  // 2026-12-09 作業員D（#621・VIEWING_LAPSED_FROM_HISTORY・既定 off）: 実施は未確認を内覧の記録でも確かめる（その日に done の行があれば内覧した＝分かれ道を開かない）。off は viewingUnconfirmed のまま
+  const vu = viewingUnconfirmedSignal({ stage: s.stage, stageDetail: s.viewingUnconfirmed ? "実施は未確認" : null, rows: s.viewingHistoryRows, nowMs: s.nowMs ?? Date.now() }, viewingLapsedFromHistoryOn(env));
+  const loc0 = withLapsedViewing(locateApplyRoute(s), { viewingUnconfirmed: vu.why === "off" ? (s.viewingUnconfirmed ?? null) : vu.unconfirmed }, env);
+  //   値が変わった番は位置の根拠に残す（印 lapsed_from_history の代わり・brain-core に分かれ道を足さないため）
+  const locV = vu.marks.lapsed_from_history ? { ...loc0, evidence: [...loc0.evidence, `内覧の記録で実施を確かめた:${vu.why}`] } : loc0;
+  const loc = withRefinedNext(locV, { routeType: s.routeType ?? null, upcomingViewingYmd: s.upcomingViewingYmd ?? null, greetingSentToday: s.greetingSentToday ?? null, nowMs: s.nowMs }, env);
   return { text: buildApplyRouteBrainText(loc), loc };
 }

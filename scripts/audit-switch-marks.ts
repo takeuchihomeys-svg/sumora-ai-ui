@@ -92,6 +92,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   CONDITION_FLOOR_MIN_STORE: "「〇階以上」の下限を列 floor_min に書くだけ（条件を書いた後の1か所・印は log floor_min_store／floor_min_stale・効きは列の埋まりと文との一致を目で・2026-12-09 作業員D）",
   CONDITION_FLOOR_MIN_READ: "物件出しの点数で、文に階の希望が無い時だけ列 floor_min を階の希望として足す（印は want の text「〇階以上（条件の列）」・効きは floor の希望の付いた候補の数・2026-12-09 作業員D）",
   VIEWING_LAPSE_DONE_CHECK: "日付の過ぎた内覧の予定を、実施の手がかり（その日を言うスタッフのお礼・AIX 内覧後の挨拶）があれば lapsed でなく done にするだけ（毎日の cron・印は無い・効きは log viewing:lapse-done と viewing_history の done/lapsed の数・2026-12-09 作業員D）",
+  VIEWING_LAPSED_FROM_HISTORY: "地図の分かれ道「内覧が流れた」に渡す実施は未確認を、viewing_history の一番近い過ぎた内覧の日の行でも確かめる（done の行があれば開かない・印 lapsed_from_history＝値が変わった番・VIEWING_LAPSED_BRANCH が on の時だけ効く・2026-12-09 作業員D #621）",
   EXAM_QUALITY_METRICS: "試験の質の物差しを quality_daily（exam:*）と台帳に書くだけ（試験の係・本番の判断は変えない・印は無い・効きは毎晩の exam-quality.json・2026-12-09 作業員D）",
   CONDITION_KINDS_MORE: "条件の段と共通の条件の読みに 広さ・築年数・階・駅近 を足すだけ（築浅=築10年以内・駅近=徒歩10分以内は竹内さんの決め 12/09・広めは数なし・印は無い・効きは 30日の客の発言の監査・2026-12-09 作業員D）",
   CONDITION_RENT_NO_MAN: "共通の条件の読み（condition-reading）の家賃に万の無い上限を足すだけ（書き手・監査・ブレインの事前入力が同じ読みを使う・印は無い・効きは 30日の監査の2通・2026-12-09 作業員D）",
