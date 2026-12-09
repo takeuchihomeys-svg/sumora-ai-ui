@@ -15,7 +15,7 @@ import { POST_APPLY_RE } from "./lib/combo-daily";
 import { loadTurnApplicationRecords } from "../app/lib/turn-application-gate-server";
 import { turnApplicationReason } from "../app/lib/turn-application-gate";
 import { detectApplyReadiness } from "../app/lib/apply-readiness";
-import { CLOSE_TEXT_RE, isClosingAix, isBrainClosing, closingVerdictOf, graspGapsOf, closingSummaryOf, closingByReplySceneOf, CLOSING_GRASP_FIELDS, type ClosingRow } from "../app/lib/closing-chance";
+import { CLOSE_TEXT_RE, closeSentenceOf, isAddonAfterAix, isClosingAix, isBrainClosing, closingVerdictOf, graspGapsOf, closingSummaryOf, closingByReplySceneOf, CLOSING_GRASP_FIELDS, type ClosingRow } from "../app/lib/closing-chance";
 import { resolveReplyScene } from "../app/lib/reply-scene";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -29,7 +29,7 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
   const byConv = new Map<string, typeof turns>();
   for (const t of turns) byConv.set(t.conversation_id, [...(byConv.get(t.conversation_id) ?? []), t]);
   const rows: ClosingRow[] = [];
-  let skippedPost = 0, skippedNotTakeuchi = 0, skippedNoDec = 0;
+  let skippedPost = 0, skippedNotTakeuchi = 0, skippedNoDec = 0, addonSkipped = 0;
   for (const [c, ts] of [...byConv].slice(0, maxConv)) {
     const lo = new Date(Math.min(...ts.map((t) => Date.parse(t.customer_turn_at))) - 8 * 864e5).toISOString();
     const hi = new Date(Math.max(...ts.map((t) => Date.parse(t.customer_turn_at))) + 2 * 864e5).toISOString();
@@ -63,7 +63,11 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
       const aixClose = kinded.find((m) => m.aix && isClosingAix(m.aixKind, custText));
       // 2026-12-09 作業員L2: 前の数え方（v1）で並べる時だけ CLOSING_TEXT_OLD=on（「お申込しお部屋抑え」の型を外す）
       const closeRe = (process.env.CLOSING_TEXT_OLD ?? "").trim().toLowerCase() === "on" ? new RegExp(CLOSE_TEXT_RE.source.replace("お申し?込み?し(?:て)?(?:お部屋)?(?:を)?(?:抑|押さ)え|", "")) : CLOSE_TEXT_RE;
-      const handClose = moves.find((m) => !m.aix && closeRe.test(m.text));
+      // 2026-12-10 作業員L2（v3・統括役の頼み）: 添えの締めの一文「お気に召されましたらお申込しお部屋抑え」・申込の手順の文と、同じ書き手の AIX の後10分以内の手打ちの通は数えない。
+      //   v2 で並べる時だけ CLOSING_ADDON_OLD=on（v1 は CLOSING_TEXT_OLD=on）
+      const addonOld = (process.env.CLOSING_ADDON_OLD ?? "").trim().toLowerCase() === "on" || (process.env.CLOSING_TEXT_OLD ?? "").trim().toLowerCase() === "on";
+      const handClose = moves.find((m, i) => !m.aix && (addonOld ? closeRe.test(m.text) : !!closeSentenceOf(m.text, closeRe) && !isAddonAfterAix(m, moves.slice(0, i))));
+      if (!addonOld && !handClose && moves.some((m) => !m.aix && closeRe.test(m.text))) addonSkipped++;
       const takeuchiClose = !!aixClose || !!handClose;
       const firstAt = moves[0].at;
       const dec = [...ds].reverse().find((d) => Date.parse(d.created_at) <= firstAt + 1000 && Date.parse(d.created_at) >= at - 60_000);
@@ -84,7 +88,7 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
     }
   }
   const s = closingSummaryOf(rows);
-  console.log(`決めに行く番の見極め（${days}日・竹内さん本人の番 ${rows.length}・申込以降で外した ${skippedPost}・竹内さん以外の手 ${skippedNotTakeuchi}・直前の判断なし ${skippedNoDec}）`);
+  console.log(`決めに行く番の見極め（${days}日・竹内さん本人の番 ${rows.length}・申込以降で外した ${skippedPost}・竹内さん以外の手 ${skippedNotTakeuchi}・直前の判断なし ${skippedNoDec}・添えの締め／AIX の後10分の手打ちで数えなかった ${addonSkipped}）`);
   console.log(`  竹内さんが決めに行った ${s.takeuchiClose}・ブレインが決めに行った ${s.brainClose}・両方 ${s.both}・見逃し ${s.missed}・早すぎ ${s.early}`);
   console.log(`  主: 決めに行くべき番でブレインも決めに行った ${s.closeRate ?? "—"}%・ブレインが決めに行った番の当たり ${s.brainPrecision ?? "—"}%`);
   console.log(`  竹内さんが決めに行った後 14日で申込 ${s.afterTakeuchiClose.applied}/${s.afterTakeuchiClose.n}・早すぎの番の後 ${s.afterBrainEarly.applied}/${s.afterBrainEarly.n}`);
