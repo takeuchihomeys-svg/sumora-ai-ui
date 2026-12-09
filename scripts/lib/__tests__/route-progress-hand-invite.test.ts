@@ -1,7 +1,9 @@
 // scripts/lib/__tests__/route-progress-hand-invite.test.ts — AIX の後の手打ちの誘いを一手に入れる（2026-12-09 作業員L2・KB 2a829fc2・数え方 v3）
 //   実行: npx tsx scripts/lib/__tests__/route-progress-hand-invite.test.ts（文は作った物＝竹内さんの型の言い換え）
 import { routeAgreement, actDirection } from "../route-progress";
-import { handInviteOf, guideTurnsOf, type GMsg, type GAix } from "../guide-measure";
+import { handInviteOf, guideTurnsOf, closeKindOf, type GMsg, type GAix } from "../guide-measure";
+import { replyCloseKindOf } from "../../../app/lib/reply-direction";
+import { CLOSE_TEXT_RE } from "../../../app/lib/closing-chance";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
@@ -32,5 +34,10 @@ t("向き: 手打ちの誘いが無ければ今と同じ", actDirection("pickup"
   t("guideTurnsOf: on で手打ちの誘いが一手に入る", on.length === 1 && on[0].act === "aix:property_send" && on[0].handInvite === "invite_viewing");
   t("guideTurnsOf: 既定は今と同じ（handInvite なし）", off.length === 1 && off[0].handInvite === undefined);
 }
+// 12/09 closeKindOf の穴: 竹内さんの申込の型「お申込しお部屋抑え」
+t("closeKindOf: お申込しお部屋抑え → 申込の誘い", closeKindOf(A) === "invite_apply" && closeKindOf("お申込みでお部屋抑えさせて頂きます") === "invite_apply");
+t("closeKindOf: お申込し早くて1週間でご入居（答え）は誘いでない", closeKindOf("お申込し早くて1週間〜2週間でご入居可能となります！！") !== "invite_apply");
+t("replyCloseKindOf も同じ網", replyCloseKindOf(A) === "invite_apply");
+t("route:closing の手打ちの印も拾う", CLOSE_TEXT_RE.test(A) && !CLOSE_TEXT_RE.test("お申込し早くて1週間〜2週間でご入居可能となります！！"));
 console.log(`route-progress-hand-invite: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);

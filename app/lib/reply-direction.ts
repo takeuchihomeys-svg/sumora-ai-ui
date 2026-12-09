@@ -12,7 +12,8 @@ export function replyDirectionRecordOn(env: Record<string, string | undefined> =
 /** 返信の締めの型（guide-measure.closeKindOf と同じ網・竹内さんの文の言葉から） */
 export function replyCloseKindOf(text: string): string {
   const t = String(text ?? "").normalize("NFKC");
-  if (/お申込み?(?:頂|いただ|下さ|ください|され)|お申込みで(?:お部屋を?)?(?:抑|押さ)え/.test(t)) return "invite_apply";
+  // 2026-12-09 作業員L2: 竹内さんの申込の型「お申込しお部屋抑え」も申込の誘いに（closeKindOf と同じ網にそろえる・記録だけ）
+  if (/お申込み?(?:頂|いただ|下さ|ください|され)|お申込みで(?:お部屋を?)?(?:抑|押さ)え|お申し?込み?し(?:て)?(?:お部屋)?(?:を)?(?:抑|押さ)え/.test(t)) return "invite_apply";
   if (/ご内覧|内覧(?:頂|いただ|のご案内|させて)|ご案内させて頂/.test(t)) return "invite_viewing";
   if (/御見積書|お見積/.test(t) && /(?:作成|お送り)/.test(t)) return "invite_estimate";
   if (/ご都合(?:の)?(?:よろしい|良い)|何時頃|お日にち/.test(t)) return "ask_schedule";

@@ -44,10 +44,12 @@ t("見積の一言は無い（型は内覧と申込の2つだけ）", Object.key
   const T = 1_000_000_000_000, M = 60e3;
   const aixNo = { sender: "staff", isAix: true, text: PREV_N[0], atMs: T };
   const hand = (text: string, min: number) => ({ sender: "staff", isAix: false, text, atMs: T + min * M });
-  const cust = (min: number) => ({ sender: "customer", text: "ありがとうございます", atMs: T + min * M });
+  const cust = (min: number) => ({ sender: "customer", text: "こちら駐車場ありますか", atMs: T + min * M });
   t("手打ちの内覧の誘い（4分後）→ viewing", prevSecondInviteFromMessages([aixNo, hand("お気に召されましたらご都合よろしいお日にちにお部屋ご案内させて頂きます！！", 4)]) === "viewing");
   t("手打ちの申込の誘い → apply", prevSecondInviteFromMessages([aixNo, hand("こちら1部屋のみ募集となりますのでお気に召されましたらお申込しお部屋抑えさせて頂きます！！", 2)]) === "apply");
   t("間にお客様の発言 → 数えない", prevSecondInviteFromMessages([aixNo, cust(1), hand("お気に召されましたらご都合よろしいお日にちにご案内させて頂きます！！", 3)]) === "none");
+  t("間がお客様のお礼だけ（dfca2838 の形）→ 数える", prevSecondInviteFromMessages([aixNo, { sender: "customer", text: "ありがとうございます🙇", atMs: T + 1 * M }, hand("はい😊！！ お気に召されたお部屋ございましたらご都合よろしいお日にちにお部屋ご案内させて頂きます😌！！", 2)]) === "viewing");
+  t("間がお客様の質問 → 数えない", prevSecondInviteFromMessages([aixNo, { sender: "customer", text: "最短入居日どのくらいですか", atMs: T + 1 * M }, hand("お気に召されましたらご都合よろしいお日にちにご案内させて頂きます！！", 3)]) === "none");
   t("30分より後 → 数えない", prevSecondInviteFromMessages([aixNo, hand("お気に召されましたらご都合よろしいお日にちにご案内させて頂きます！！", 40)]) === "none");
   t("退去予定のお知らせは誘いでない", prevSecondInviteFromMessages([aixNo, hand("10月中退去予定のため、11月中以降ご内覧可能となります！！", 5)]) === "none");
   t("AIX の2通目の中の誘いはそのまま", prevSecondInviteFromMessages([{ ...aixNo, text: PREV_V[0] }]) === "viewing");

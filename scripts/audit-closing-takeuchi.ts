@@ -61,7 +61,9 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
       const kinded = assignAixKinds(moves.map((m): StaffMove => ({ at: m.at, aix: m.aix, writer: m.writer })), aixLogs)
         .map((m) => (m.aix && m.aixKind === "application_push" ? { ...m, aixKind: `application_push/${subOf(m.at) ?? "unknown"}` } : m));
       const aixClose = kinded.find((m) => m.aix && isClosingAix(m.aixKind, custText));
-      const handClose = moves.find((m) => !m.aix && CLOSE_TEXT_RE.test(m.text));
+      // 2026-12-09 作業員L2: 前の数え方（v1）で並べる時だけ CLOSING_TEXT_OLD=on（「お申込しお部屋抑え」の型を外す）
+      const closeRe = (process.env.CLOSING_TEXT_OLD ?? "").trim().toLowerCase() === "on" ? new RegExp(CLOSE_TEXT_RE.source.replace("お申し?込み?し(?:て)?(?:お部屋)?(?:を)?(?:抑|押さ)え|", "")) : CLOSE_TEXT_RE;
+      const handClose = moves.find((m) => !m.aix && closeRe.test(m.text));
       const takeuchiClose = !!aixClose || !!handClose;
       const firstAt = moves[0].at;
       const dec = [...ds].reverse().find((d) => Date.parse(d.created_at) <= firstAt + 1000 && Date.parse(d.created_at) >= at - 60_000);
