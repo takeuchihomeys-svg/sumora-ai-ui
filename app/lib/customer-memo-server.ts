@@ -19,7 +19,7 @@ import { maskPIIForAlt } from "@/app/lib/pii-mask";
 import { loadAltNameMask } from "@/app/lib/pii-known-names";
 import {
   EMPTY_MEMO, CUSTOMER_MEMO_VERSION, MEMO_LLM_SYSTEM, applyMemoOps, buildCustomerMemoNote, buildMemoLlmUser, customerMemoEnabled, memoViewRows,
-  memoLlmMessages, mdOf, parseMemoLlmOutput, resolveOpSources, summarizeTold, toldRuleId, type MemoKind, type MemoMsg, type MemoOp, type MemoViewRow, type StoredMemo,
+  memoLlmMessages, memoLlmStaffMaskOn, maskStaffItemsForLlm, mdOf, parseMemoLlmOutput, resolveOpSources, summarizeTold, toldRuleId, type MemoKind, type MemoMsg, type MemoOp, type MemoViewRow, type StoredMemo,
 } from "@/app/lib/customer-memo";
 import { buildMoodFlowNote, moodFlowEnabled, resolveMoodFlow, type MoodFlow } from "@/app/lib/customer-mood-flow";
 import { buildPrevLeadNote, turnReadMode } from "@/app/lib/turn-read";
@@ -423,7 +423,9 @@ export async function refreshCustomerMemoLlm(conversationId: string): Promise<{ 
     const { callDeepSeekRead } = await import("@/app/lib/vision-alt-provider");
     // 今のメモも線より後に作った行だけ見せる（線より前＝申込中の中身から作った行は渡さない）
     // 申込から戻った理由の行（スタッフが選ぶ・審査の結果）は DeepSeek に見せない（2026-10-21 確かめ役）
-    const memoForLlm = { ...memo, items: filterAfterCutoff(withoutCallNotes(withoutReapplyItem(memo)).items, (x) => x.sourceAt ?? x.updatedAt, cutoff) };
+    const memoForLlm0 = { ...memo, items: filterAfterCutoff(withoutCallNotes(withoutReapplyItem(memo)).items, (x) => x.sourceAt ?? x.updatedAt, cutoff) };
+    // 2026-12-10 統括役: 電話の記録（kind=call）・スタッフの手書きの行は伏せた写しを渡す（保存する行は変えない・MEMO_LLM_STAFF_MASK=off で戻す）
+    const memoForLlm = memoLlmStaffMaskOn() ? maskStaffItemsForLlm(memoForLlm0, (s) => maskPIIForAlt(s, altMask)) : memoForLlm0;
     const user = buildMemoLlmUser({ memo: memoForLlm, nowMs: now, msgs: sendMsgs });
     const read = await callDeepSeekRead(MEMO_LLM_SYSTEM, user, { maxTokens: 900, timeoutMs: 40_000 }, (t) => parseMemoLlmOutput(t));
     for (const a of read.attempts) {

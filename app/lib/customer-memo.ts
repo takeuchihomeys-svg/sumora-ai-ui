@@ -268,6 +268,25 @@ ops の形:
 - 古くなる物は ttl_days を付ける（予定・気分は 7〜30・芯や NG は null）。
 - 1回の ops は多くても8つ。大事な物から。`;
 
+/**
+ * 2026-12-10 統括役（決まり「DeepSeek に個人情報を渡さない」）: メモの読み取り（DeepSeek）の「今のメモ」に載せる前に、
+ *   電話の記録（kind=call・AIX【電話終了後】）とスタッフが手で書いた行（origin=staff）の文・物件・出所の言葉を伏せる（決定論・既定 on）。
+ *   この2つは会話の通（伏せ済み）から作った行ではなく、スタッフの自由記述（名前・電話番号が入る事がある）。
+ *   行の id・種類は変えない（DeepSeek の ops は id で返る）。保存する行は変えない（渡す写しだけ）。戻す: MEMO_LLM_STAFF_MASK=off
+ */
+export function memoLlmStaffMaskOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return (env.MEMO_LLM_STAFF_MASK ?? "").trim().toLowerCase() !== "off";
+}
+export function maskStaffItemsForLlm(memo: StoredMemo, mask: (s: string) => string): StoredMemo {
+  if (!memo.items.some((x) => x.kind === "call" || x.origin === "staff")) return memo;
+  return {
+    ...memo,
+    items: memo.items.map((x) => (x.kind === "call" || x.origin === "staff")
+      ? { ...x, text: mask(x.text), property: x.property ? mask(x.property) : x.property, sourceQuote: x.sourceQuote ? mask(x.sourceQuote) : x.sourceQuote, object: x.object ? mask(x.object) : x.object }
+      : x),
+  };
+}
+
 export function buildMemoLlmUser(i: { memo: StoredMemo; nowMs: number; msgs: ReadonlyArray<MemoMsg> }): string {
   const cur = liveItems(i.memo, i.nowMs).slice(0, 30).map((x) => `${x.id} | ${x.kind} | ${x.text}${x.property ? `（${x.property}）` : ""}${x.locked ? " | 手で付けた" : ""}`);
   // 2026-10-08 dry-run: 時刻を DeepSeek に写させると「09-18 14:32」の形で返り読めない → 通に #番号を付け、根拠は番号で返させる（時刻・送り手はこちらで引く）

@@ -2,9 +2,10 @@
 // 実行: npx tsx app/lib/__tests__/customer-memo.test.ts
 // 文は実物（11巡目の不一致 194番・scripts/audit-customer-mood-flow.ts で読んだ物・名前と物件名は伏せた）
 import {
-  toldKindsOf, summarizeTold, applyMemoOps, memoLlmMessages, resolveOpSources, liveItems, parseMemoLlmOutput, buildCustomerMemoNote, buildMemoLlmUser, memoViewRows, toldRuleId,
+  toldKindsOf, summarizeTold, applyMemoOps, memoLlmMessages, resolveOpSources, liveItems, parseMemoLlmOutput, buildCustomerMemoNote, buildMemoLlmUser, memoViewRows, toldRuleId, maskStaffItemsForLlm, memoLlmStaffMaskOn,
   EMPTY_MEMO, type StoredMemo,
 } from "../customer-memo";
+import { maskPII } from "../pii-mask";
 import { customerBursts, resolveMoodFlow, buildMoodFlowNote, proposalKindOf, moodSignals } from "../customer-mood-flow";
 
 
@@ -176,6 +177,22 @@ it("！・絵文字が無くなったは出さない（実データで下向き�
   for (let d = 1; d <= 3; d++) { base.push({ sender: "staff", text: "x", createdAt: iso(`2026-10-0${d}T10:00:00`) }); base.push({ sender: "customer", text: "ありがとうございます😊！", createdAt: iso(`2026-10-0${d}T10:05:00`) }); }
   const f = resolveMoodFlow([...base, { sender: "staff", text: "x", createdAt: iso("2026-10-05T10:00:00") }, { sender: "customer", text: "ありがとうございます", createdAt: iso("2026-10-05T10:04:00") }])!;
   eq(f.changes.some((c) => c.includes("絵文字が無くなった")), false);
+});
+
+// 2026-12-10 統括役: メモの読み取り（DeepSeek）の今のメモで、電話の記録・スタッフの手書きの行を伏せる
+it("電話の記録とスタッフの行は伏せた写しを渡す（会話から読んだ行・保存する行は変えない）", () => {
+  const at = iso("2026-12-09T10:00:00");
+  const memo: StoredMemo = { ...EMPTY_MEMO, hiddenRuleIds: [], items: [
+    { id: "s-1", kind: "call", text: "管理会社の田中さん 06-1234-5678 に確認・審査は通りそう", property: null, sourceAt: at, sourceBy: "staff", certainty: "sure", origin: "staff", locked: true, updatedAt: at },
+    { id: "s-2", kind: "people", text: "お父様（090-1111-2222）が決める", property: null, sourceAt: at, sourceBy: "staff", certainty: "sure", origin: "staff", locked: true, updatedAt: at },
+    { id: "l-9", kind: "core", text: "南向き", property: null, sourceAt: at, sourceBy: "customer", certainty: "sure", origin: "llm", updatedAt: at },
+  ] };
+  const masked = maskStaffItemsForLlm(memo, (x) => maskPII(x, []));
+  const user = buildMemoLlmUser({ memo: masked, nowMs: Date.parse(at) + 1000, msgs: [] });
+  not(user, "06-1234-5678"); not(user, "090-1111-2222"); not(user, "田中さん");
+  has(user, "s-1 | call |"); has(user, "s-2 | people |"); has(user, "l-9 | core | 南向き");
+  has(memo.items[0].text, "06-1234-5678");
+  eq(memoLlmStaffMaskOn({}), true); eq(memoLlmStaffMaskOn({ MEMO_LLM_STAFF_MASK: "off" }), false);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
