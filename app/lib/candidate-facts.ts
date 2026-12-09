@@ -14,6 +14,7 @@
 //   ・「記載なし」は null（0 にしない）。敷礼の「なし」だけが 0。
 //   ・facts_v=2 が太くした後の印（古い行は facts_v 無し）。
 import { imageRoomsToFactsOn, roomsFactsOf, type RoomsFacts } from "./image-read-rooms";
+import { fillDepositKey } from "./deposit-key-fill";
 
 export const FACTS_VERSION = 2;
 
@@ -532,6 +533,8 @@ export function enrichCandidate(raw: Record<string, unknown>, opts: { now?: Date
   // 家賃の範囲外（拡張の読み違い）は捨てる
   if (num(c.rent) != null && ((c.rent as number) < 15000 || (c.rent as number) > 1_000_000)) { c.rent = null; delete src.rent; }
   if (num(c.ad_months) != null && (c.ad_months as number) > 12) { c.ad_months = null; delete src.ad_months; }
+  // 2026-12-10 作業員F（案1・案2・DEPOSIT_KEY_FILL 既定 off）: リアプロの「敷金礼金」の列のセルを見出しの位置で読む・円だけの敷礼を月数に
+  fillDepositKey(c as Record<string, unknown> & { src?: Record<string, string> });
   // ③ 生の文字
   const cells = Array.isArray(raw.cells) ? (raw.cells as unknown[]).map((x) => String(x ?? "")).filter(Boolean) : [];
   const texts: Array<[string, string]> = [

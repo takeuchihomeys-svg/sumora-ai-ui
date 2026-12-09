@@ -64,8 +64,17 @@ export function propertyImagePrompt(env?: Record<string, string | undefined>): s
     ? PROPERTY_IMAGE_PROMPT.replace(`"vacancy_date":""}]`, `"vacancy_date":"","rooms":[]}]`).replace("\n- is_property:", `${PROPERTY_IMAGE_ROOMS_LINE}\n- is_property:`)
     : PROPERTY_IMAGE_PROMPT;
   if (imageReadStatusStrictOn(env)) p = p.replace("\n- vacancy_date:", `${PROPERTY_IMAGE_STATUS_STRICT_LINE}\n- vacancy_date:`);
+  if (imageReadBlankDkZeroOn(env)) p = p.replace("\n- floor_plan:", `${PROPERTY_IMAGE_BLANK_DK_LINE}\n- floor_plan:`);
   return p;
 }
+/**
+ * 2026-12-10 作業員F（竹内さんの決め 12/10「itandi 型の物件概要の資料で敷金・礼金の欄が空白なら、なし（0）と読む」）:
+ *   物件概要の表（物件種目・物件名・号室名…の左の見出しの列）の「敷金」「礼金」の行があり値が空白の資料を、読みは null にしていた（プラディオ徳庵セレニテ・メルベージュ難波サウスIII の実物）。
+ *   その形だけ 0 にする1行を指示に足す。見出しの行そのものが無い資料は今まで通り null。既定 off（IMAGE_READ_BLANK_DK_ZERO）
+ */
+export const imageReadBlankDkZeroOn = (env?: Record<string, string | undefined>) => stagedOnGlobal("IMAGE_READ_BLANK_DK_ZERO", env);
+export const PROPERTY_IMAGE_BLANK_DK_LINE = `\n- 敷金・礼金の空白: 表に「敷金」「礼金」の見出しの欄があり、その値の所が空白（何も書いていない）なら、その項目は 0（なし）にする。` +
+  `見出しの欄そのものが無い資料・画像が切れて読めない時は null のまま`;
 /**
  * 2026-11-21 作業員G（統括役の頼み・読みの誤り）: 記録のある送った資料 20枚を目で比べると、現況の欄が無い資料で status を「募集中（open）」と作った 2枚
  *   （入居予定日・内覧時期だけの資料／リフォーム完了の文だけの資料）と、現況が「空室・即入」なのに備考の「解約予定」の日付から「退去予定」と読んだ 1枚があった。
