@@ -9669,3 +9669,18 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 - 主のお部屋の見積の依頼（9de893ed）: 7日以内にこちらが送った部屋 → 見積書 3/3、送ってから7日より前・送っていない部屋 → 物件確認した 4/4（fecda03f・3d2b1f6a×2・288d474a）。7日は 10/16 の estimate_stale と同じ線。
 - 直し: app/lib/estimate-check-first.ts（promiseEstimateCheckFirst・focusedEstimateCheckFirst）。brain-core は値を渡す1行×2。FOCUSED_ESTIMATE_ASK_WIDE で広がった依頼も鮮度の門を通る。ログ brain:estimate-check-first。
 - テスト: app/lib/__tests__/estimate-check-first.test.ts（実物の4番・13）。
+
+### 2026-12-09 作業員F: 確認の約束の決め打ちをブレインにまかせる（BRAIN_DEMOTE_CHECK_PROMISE・既定 off・竹内さん 7c426287）
+- 竹内さん 12/09 深夜「確認の約束はブレインにまかせてよい」。two_stage_promise(check_question) は、ブレインの turn_contract の asks に確認の約束が無い時だけ材料＋ログに落とす（ブレインの aix をそのまま使う・空なら返信）。約束がある時・契約が空の時は今まで通り。
+- 効きは小さい見込み: check_question の 69 番のうち 66 はブレイン自身の契約に約束があった（「26 対 3」は空の la を返信と数えた偏り）。手打ちの結果の番（90日 59）で check_question が返信に書き換えたのは 4。
+- 直し: app/lib/check-question-brain-first.ts の checkQuestionKeepSrc（KEEP_AIX が先・次に約束なしの降格）。brain-core は値を読むだけ（TS2563）。ログ brain:check-question-keep-aix の why=brain_no_check_promise。
+- テスト: app/lib/__tests__/check-question-demote.test.ts（実物 ac34b364・851a4789・2cc8695b）。
+- 「確認の結果を伝える番」の調べ（読むだけ）: 約束から1時間内の相槌は結果の番が 51% でブレインは既に物件確認したを選べている。見分けられないのは約束なしで電話してすぐ答える番（スタッフが今確かめている事が AI に見えない）→ 要る材料は確認の札の開け閉めの記録。
+
+### 2026-12-10 作業員F: 確認の札（check-tag.ts・記録は常に・材料は BRAIN_CHECK_RESULT_TURN 既定 off・竹内さん「それでおねがい」）
+- 行動台帳の確認の約束と閉じる物（AIX【物件確認した】・手打ちの結果の文・タスクの結果）を札1つに: none／open／in_hand（電話の内容が入った・お客様に未送信）／closed。facts.checkTag・digest.ck（状態|要件|時間|閉じた証拠）。
+- 電話の内容（作業員L2 ab76f5048 の入力欄・customer_memos の callnote: 行）は brain-core の台帳の入力 callNotes（loadStaffCallNotes）で in_hand の結果になる。closed にしないのは、台帳の「報告済み」が伝えていない結果を伝えた事にしないため（統括役が同意）。
+- 材料の1行は overdue-nudge-line の呼び口に checkTag を渡す形（brain-core に if を足さない・TS2563）。お客様の番・open/in_hand・約束から24時間以内だけ。
+- check-tag.ts は staged-global で段階を読む（switch-stage は node:async_hooks を読み、action-ledger は画面の束にも入るので、import するとビルドが落ちた）。
+- 調べ: 手打ちの結果の番は見張り v11 が既に AIX の番として数えている（aix_by_text_staff_fact・30日 20番中 18 が一致）。分母は変えない。
+- テスト: app/lib/__tests__/check-tag.test.ts（実物 f9ec0b0d 10/22・11）。

@@ -863,6 +863,8 @@ export const BRAIN_FIELD_ROUTE: Readonly<Record<string, "plan" | "other" | "none
   // 2026-11-27 作業員L（台帳 #826・統括役の決め 1）: 11/22〜11/26 に足した欄の登録漏れ。この表は試験だけが読む（本番で書き手に渡る物は HANDOFF_FIELDS と各注記＝1バイトも変わらない）。
   //   今の本番の扱いのまま: 記録だけの5つは none／route_backplan は generate-reply の backplanWriterNote（BACKPLAN_TO_WRITER=on の時だけ・既定 off）が運ぶ＝other
   material_priority: "none", intake_timing: "none", overdue_promises: "none", overdue_now: "none", flow_marks: "none", route_backplan: "other",
+  // 2026-12-10 作業員F: 確認の札（check-tag.ts）は記録だけ（digest.ck）
+  check_tag: "none",
 };
 const nz = (t: string) => t.normalize("NFKC").replace(/\s+/g, "");
 /** ブレインに値があるのに設計図の注記に出ない欄（AIX の主の番・注記が空の番は数えない） */
