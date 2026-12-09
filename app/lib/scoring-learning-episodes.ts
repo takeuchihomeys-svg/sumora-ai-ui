@@ -12,6 +12,7 @@
 //             候補の値はプールの値だけ（送付記録の家賃は選んだ物にしか無いので使わない）。
 // ■ お客様の条件は property_condition_history でその時点へ戻す（その時点より後の変更は old_value）。
 
+import { fillDepositKey } from "./deposit-key-fill";
 import {
   buildCustomerProfile, judgeProperty, parsePropertyFacts, matchFloorPlan, normalizeBuildingName, baseReasonPoints,
   type CustomerLike, type SentRowLike, type PatternRowLike, type PropertyFacts, type CustomerProfile,
@@ -140,8 +141,11 @@ export function judgeCandidate(c: CandLike, i: number, ctx: JudgeContext): { cod
   f.buildingAge = num(c.building_age);
   f.areaSqm = num(c.area_sqm);
   f.roomNo = room || null;
-  if (num(c.deposit_months) != null) f.depositMonths = num(c.deposit_months);
-  if (num(c.key_money_months) != null) f.keyMoneyMonths = num(c.key_money_months);
+  // 2026-12-10 作業員F（DEPOSIT_KEY_FILL 既定 off）: 保存済みの候補にも読み直しを当てる（DB に書かない・写しに埋める）
+  const dk: Record<string, unknown> = { ...(c as Record<string, unknown>), src: {} };
+  fillDepositKey(dk);
+  if (num(dk.deposit_months) != null) f.depositMonths = num(dk.deposit_months);
+  if (num(dk.key_money_months) != null) f.keyMoneyMonths = num(dk.key_money_months);
   // エリア・通勤（候補に駅がある時だけ）
   let locationCodes: string[] = [];
   const cust = ctx.customer;
