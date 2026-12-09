@@ -2759,12 +2759,13 @@ ${text}
       const nudge = await import("@/app/lib/aix-aim-nudge");
       if (nudge.aixBrainAimNudgeOn()) {
         const ar = (brainMeta as { apply_route?: { node?: string | null; branch?: string | null } } | null)?.apply_route ?? null;
-        const msgs = (recentMessages ?? []) as Array<{ sender: string; text: string; isAix?: boolean }>;
+        const msgs = (recentMessages ?? []) as Array<{ sender: string; text: string; isAix?: boolean; rawCreatedAt?: string }>;
         let i = msgs.length - 1;
         while (i >= 0 && msgs[i].sender !== "customer") i--;
         const turn: string[] = [];
         while (i >= 0 && msgs[i].sender === "customer") { turn.unshift(msgs[i].text ?? ""); i--; }
-        const prevInvite = nudge.prevSecondInviteOf(msgs.filter((m) => m.sender !== "customer" && m.isAix && m.text !== (sentMessage ?? null)).map((m) => m.text).reverse());
+        // 前の2通目の後の手打ちの誘い（30分以内・間にお客様の発言なし）も前の誘いに数える（12/09 読み直し）
+        const prevInvite = nudge.prevSecondInviteFromMessages(msgs.map((m) => ({ sender: m.sender, text: m.text, isAix: m.isAix, atMs: m.rawCreatedAt ? Date.parse(m.rawCreatedAt) : null })), { excludeText: sentMessage ?? null });
         const r = nudge.applyAimNudge({ node: ar?.node ?? null, branch: ar?.branch ?? null, customerTurnText: turn.join("\n"), body: text, prevInvite });
         console.log(JSON.stringify({ tag: "aix-template-generate:aim-nudge", actionType, added: r.added, reason: r.reason, node: ar?.node ?? null }));
         if (r.added) text = r.text;

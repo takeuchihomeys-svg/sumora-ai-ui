@@ -1,6 +1,6 @@
 // 実行: npx tsx app/lib/__tests__/aix-aim-nudge.test.ts（決定論・LLM/DB なし・文は作った物＝竹内さんの型の言い換え）
 // 2026-12-09 作業員L2（台帳 #796・87e7dba6）: AIX の2通目に内覧か申込への一言を1つ（AIX_BRAIN_AIM_NUDGE・既定 off）
-import { resolveAimNudgeKind, applyAimNudge, prevSecondInviteOf, AIM_NUDGE_LINE, aixBrainAimNudgeOn } from "../aix-aim-nudge";
+import { resolveAimNudgeKind, applyAimNudge, prevSecondInviteOf, prevSecondInviteFromMessages, inviteKindOfText, AIM_NUDGE_LINE, aixBrainAimNudgeOn } from "../aix-aim-nudge";
 import { STAGED_SWITCHES } from "../switch-stage";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log("  OK ", name); } else { fail++; console.log("  NG ", name); } };
@@ -34,5 +34,21 @@ t("本文に既に申込で抑える → 足さない", applyAimNudge({ node: "v
 t("締めの行が無い → 足さない", applyAimNudge({ node: "pickup", body: "・駅徒歩5分\n・オートロック", prevInvite: "viewing" }).reason === "no_closing_line");
 t("内覧済み＋前に申込 → 申込の一言", applyAimNudge({ node: "viewed", body: "ご内覧ありがとうございました！！\nお気軽にお申し付けください！！".replace("ご内覧ありがとうございました", "本日はありがとうございました"), prevInvite: "apply" }).added === "apply");
 t("見積の一言は無い（型は内覧と申込の2つだけ）", Object.keys(AIM_NUDGE_LINE).sort().join(",") === "apply,viewing");
+// 手打ちの誘い（AIX の2通目の後・お客様の発言の前・30分以内）も前の誘いに数える（12/09 読み直し）
+{
+  const T = 1_000_000_000_000, M = 60e3;
+  const aixNo = { sender: "staff", isAix: true, text: PREV_N[0], atMs: T };
+  const hand = (text: string, min: number) => ({ sender: "staff", isAix: false, text, atMs: T + min * M });
+  const cust = (min: number) => ({ sender: "customer", text: "ありがとうございます", atMs: T + min * M });
+  t("手打ちの内覧の誘い（4分後）→ viewing", prevSecondInviteFromMessages([aixNo, hand("お気に召されましたらご都合よろしいお日にちにお部屋ご案内させて頂きます！！", 4)]) === "viewing");
+  t("手打ちの申込の誘い → apply", prevSecondInviteFromMessages([aixNo, hand("こちら1部屋のみ募集となりますのでお気に召されましたらお申込しお部屋抑えさせて頂きます！！", 2)]) === "apply");
+  t("間にお客様の発言 → 数えない", prevSecondInviteFromMessages([aixNo, cust(1), hand("お気に召されましたらご都合よろしいお日にちにご案内させて頂きます！！", 3)]) === "none");
+  t("30分より後 → 数えない", prevSecondInviteFromMessages([aixNo, hand("お気に召されましたらご都合よろしいお日にちにご案内させて頂きます！！", 40)]) === "none");
+  t("退去予定のお知らせは誘いでない", prevSecondInviteFromMessages([aixNo, hand("10月中退去予定のため、11月中以降ご内覧可能となります！！", 5)]) === "none");
+  t("AIX の2通目の中の誘いはそのまま", prevSecondInviteFromMessages([{ ...aixNo, text: PREV_V[0] }]) === "viewing");
+  t("前の2通目が無い → null", prevSecondInviteFromMessages([hand("お気に召されましたらご都合よろしいお日にちにご案内させて頂きます！！", 0)]) === null);
+  t("今送る文は前に数えない", prevSecondInviteFromMessages([{ ...aixNo, text: PREV_V[0] }], { excludeText: PREV_V[0] }) === null);
+  t("文1つの種類（行の門なし）", inviteKindOfText(PREV_V[0]) === "viewing" && inviteKindOfText("資料です") === null);
+}
 console.log(`aix-aim-nudge: ${pass} pass / ${fail} fail`);
 if (fail) process.exitCode = 1;

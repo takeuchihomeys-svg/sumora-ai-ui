@@ -93,3 +93,51 @@ export function prevSecondInviteOf(staffAixTextsNewestFirst: ReadonlyArray<strin
   }
   return null;
 }
+
+/** 1通の誘いの種類。手打ちの通は「お気に召／ご都合よろしい／お申込し」の行だけを誘いと見る（「退去予定のため〇月以降ご内覧可能」のお知らせを誘いと数えない） */
+const HAND_INVITE_LINE_RE = /お気に召|ご都合よろしい|お申し?込み?し/;
+export function inviteKindOfText(text: string | null | undefined, opts?: { strictLine?: boolean }): AimNudgeKind | null {
+  const s = text ?? "";
+  if (!opts?.strictLine) return HAS_APPLY_PUSH_RE.test(s) ? "apply" : HAS_VIEWING_INVITE_RE.test(s) ? "viewing" : null;
+  let viewing = false;
+  for (const line of s.split("\n")) {
+    if (!HAND_INVITE_LINE_RE.test(line)) continue;
+    if (HAS_APPLY_PUSH_RE.test(line)) return "apply";
+    if (HAS_VIEWING_INVITE_RE.test(line)) viewing = true;
+  }
+  return viewing ? "viewing" : null;
+}
+
+export type NudgeMsg = { sender: string; text?: string | null; isAix?: boolean; atMs?: number | null };
+/** 手打ちの誘いを AIX の2通目の続きと見る間（送った後30分以内・間にお客様の発言なし） */
+export const HAND_INVITE_WINDOW_MS = 30 * 60e3;
+
+/**
+ * 前の2通目の誘い（会話の通を古い順で渡す）。2026-12-09 作業員L2（87e7dba6 の読み直し）:
+ * 竹内さんは AIX の2通目に誘いを入れず、1〜26分後に手打ちの別の通で誘う事が多い（初めての2通目で誘いなしと数えた 35 のうち 24）。
+ * AIX の通の中だけを見ると「前に誘っていない」と読み違えるので、締めの行がある最後の AIX の通の後、お客様の発言が来るまで・30分以内のこちらの手打ちの通も見る。
+ * 無ければ null（前の2通目が無い）。
+ */
+export function prevSecondInviteFromMessages(msgsOldestFirst: ReadonlyArray<NudgeMsg>, opts?: { excludeText?: string | null }): AimNudgeKind | "none" | null {
+  const isStaff = (m: NudgeMsg) => m.sender !== "customer";
+  let j = -1;
+  for (let i = msgsOldestFirst.length - 1; i >= 0; i--) {
+    const m = msgsOldestFirst[i];
+    if (!isStaff(m) || !m.isAix) continue;
+    if (opts?.excludeText != null && m.text === opts.excludeText) continue;
+    if (CLOSING_LINE_RE.test(m.text ?? "")) { j = i; break; }
+  }
+  if (j < 0) return null;
+  const own = inviteKindOfText(msgsOldestFirst[j].text);
+  if (own) return own;
+  const t0 = msgsOldestFirst[j].atMs ?? null;
+  for (let k = j + 1; k < msgsOldestFirst.length; k++) {
+    const m = msgsOldestFirst[k];
+    if (!isStaff(m)) break;
+    if (m.isAix) continue;
+    if (t0 != null && m.atMs != null && m.atMs - t0 > HAND_INVITE_WINDOW_MS) break;
+    const kind = inviteKindOfText(m.text, { strictLine: true });
+    if (kind) return kind;
+  }
+  return "none";
+}

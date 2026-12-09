@@ -44,7 +44,7 @@ async function pull(): Promise<Row[]> {
       const cut = t0 - 5 * 60e3; const le = (s: string | null | undefined) => !s || Date.parse(s) <= cut;
       const st = resolveCustomerState({ ...base, now: cut, messages: base.messages.filter((m) => le(m.createdAt)), aixRows: base.aixRows.filter((x) => le(x.sent_at ?? x.created_at)),
         recordedFacts: base.recordedFacts.filter((f) => le(f.sent_at)), sentProperties: base.sentProperties.filter((p) => le(p.sent_at)), viewingHistory: base.viewingHistory.filter((v) => le(v.created_at)),
-        lineTasks: base.lineTasks.filter((x) => le(x.created_at)), brainPhase: null, brainPhaseUpdatedAt: null, brainSituation: null,
+        lineTasks: (base.lineTasks ?? []).filter((x) => le(x.created_at)), brainPhase: null, brainPhaseUpdatedAt: null, brainSituation: null,
         status: r.status ?? base.status, isPostApply: r.status === "applying" ? base.isPostApply : false, statusManualBackAt: null });
       const loc = locateApplyRoute({ stage: st.stage, searching: st.searching, ledger: { propertiesSentCount: st.properties.filter((p) => p.sentByUs).length, pickupPromisedUnfulfilled: false, estimateSent: false, conditionAsked: false }, customerTurnText: r.turn, nowMs: cut });
       r.node = loc.node; r.branch = loc.branch; r.viewSched = !!st.upcomingViewing;
