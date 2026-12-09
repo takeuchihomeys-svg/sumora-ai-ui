@@ -113,3 +113,11 @@ export function probeLine(r: ProbeResult, mode: InputDiffMode, n: number): strin
   const rest = Object.entries(r.counts).filter(([k]) => k !== "外す候補").map(([k, v]) => `${k} ${v}`).join("・");
   return `同じコミットの on/off の入力の比べ（EXAM_SELECT_INPUT_DIFF=${mode}）: ${n}問のうち外す候補 ${r.drop.length}問${r.drop.length ? `（${r.drop.join(",")}）` : ""}${rest ? `・残す ${rest}` : ""}`;
 }
+
+/** 2026-12-09 作業員L2（統括役の頼み）: probe の子の片付けを会話ごとに同時に回す（係の EXAM_PROBE_CLEANUP_PARALLEL=on・既定 off） */
+export const probeCleanupParallelOn = (env: Record<string, string | undefined> = process.env): boolean => String(env.EXAM_PROBE_CLEANUP_PARALLEL ?? "").trim().toLowerCase() === "on";
+/** 同時に片付けてよいか: 同じ会話（同じ作業ツリーの側）が2回出てこない時だけ（同じ会話を同時に消さない） */
+export function cleanupParallelOk(targets: ReadonlyArray<{ conv: string; child?: boolean }>): boolean {
+  const keys = targets.map((t) => `${t.child ? "m" : "w"}:${t.conv}`);
+  return targets.length > 1 && new Set(keys).size === keys.length;
+}

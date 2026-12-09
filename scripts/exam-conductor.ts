@@ -912,19 +912,26 @@ function runNpx(cwd: string, argv: string[], env: Record<string, string>, outFil
   return { child, done };
 }
 /** 止めた試験の片付け（テストの会話の行を id で消す・exam-brain.ts --cleanup の手順） */
-async function cleanupRun(cwd: string, label: string, outFile: string, startSize = 0): Promise<void> {
+/**
+ * 2026-12-09 作業員L2（統括役の頼み・on3d-p1 の probe で片付けが片側約40秒＝YUMA2〜5 を1つずつ約10秒）: opts.parallel の時は会話ごとの片付けを同時に回す。
+ *   会話は別々（同じ会話を2回片付けない）なので順番は要らない。止めずに片付けを飛ばす形（probe の子が DB に書かない段）は、
+ *   brain-exam が問題の会話を DB に入れてからブレインに読ませる作り＝書かない段が無いので取らない。係の EXAM_PROBE_CLEANUP_PARALLEL=on の時の probe の子だけ（既定 off・本番の回は今のまま1つずつ）
+ */
+async function cleanupRun(cwd: string, label: string, outFile: string, startSize = 0, opts: { parallel?: boolean } = {}): Promise<void> {
   // 2026-11-05 作業員1（弱い所 id 293）: この回の出力（startSize から）のレーン・main の子の会話を全部、その label で片付ける
   const all = existsSync(outFile) ? readFileSync(outFile) : Buffer.alloc(0);
   const out = all.subarray(Math.min(startSize, all.length)).toString("utf8");
   const targets = cleanupTargets(out, label);
   if (!targets.length) { log(`  片付け: テストの会話が読めない → 手で exam-brain.ts --cleanup --conv=YUMA2〜7 --label=${label} --from=${cwd} --apply`); return; }
   const mainWt = join(cwd, "..", "brain-exam-main");
-  for (const t of targets) {
+  const one = async (t: (typeof targets)[number]) => {
     const from = t.child ? mainWt : cwd;
     const r = runTsx(cwd, ["scripts/exam-brain.ts", "--cleanup", `--conv=${t.conv}`, `--label=${t.label}`, `--from=${from}`, "--apply"], {}, outFile);
     const c = await r.done;
-    log(`  片付け: ${t.conv}・label ${t.label}${t.child ? "（main の子）" : ""} → ${c === 0 ? "済み" : `失敗（終わりの番号 ${c}）→ 手で同じ片付けを`}`);
-  }
+    log(`  片付け: ${t.conv}・label ${t.label}${t.child ? "（main の子）" : ""} → ${c === 0 ? "済み" : `失敗（終わりの番号 ${c}）→ 手で同じ片付けを`}${opts.parallel ? "（同時）" : ""}`);
+  };
+  if (opts.parallel && (await import("./lib/exam-input-probe")).cleanupParallelOk(targets)) { await Promise.all(targets.map(one)); return; }
+  for (const t of targets) await one(t);
 }
 function cfg(): { releaseOrder?: string; notify?: Record<string, string> } { const c = readJson<{ releaseOrder?: string; notify?: Record<string, string> }>(CONFIG, {}); const a = arg("release-order"); if (a && a !== c.releaseOrder) { c.releaseOrder = a; writeFileSync(CONFIG, JSON.stringify(c, null, 1)); } return c; }
 function writeBack(j: ExamJob, status: string): void {
@@ -1375,7 +1382,7 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
             await pr.done; clearTimeout(kt);
             const f = join(resultsDirOf(j.cwd), `${pl}.jsonl`);
             const rows = existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : [];
-            await cleanupRun(j.cwd, pl, po);
+            await cleanupRun(j.cwd, pl, po, 0, { parallel: (await import("./lib/exam-input-probe")).probeCleanupParallelOn(process.env) });
             return rows;
           };
           // 2026-12-09 作業員L2（統括役の頼み）: off の側で半分以上が使えない（録音が引けない等）なら on の側を流さず、絞らずに本番へ（probe の時間を無駄にしない）

@@ -234,8 +234,9 @@ export function readEntry(dir: string, key: string): CassetteEntry | null {
 function writeEntry(dir: string, e: CassetteEntry) {
   const f = entryFile(dir, e.key);
   mkdirSync(join(dir, e.key.slice(0, 2)), { recursive: true });
+  const isNew = !existsSync(f); // 2026-12-09 作業員L2: 答えを足すだけの書き直し（同じ鍵）は索引に足さない（行が重ならない）
   writeFileSync(f, JSON.stringify(e));
-  appendNearIndex(dir, e);
+  if (isNew) appendNearIndex(dir, e);
 }
 
 // ─── 2026-12-09 作業員L2（統括役の頼み）: 近い録音の索引（EXAM_CASSETTE_NEAR_INDEX=on の時だけ引く・既定 off）──────────
