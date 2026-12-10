@@ -12,7 +12,7 @@
 //   npx tsx --env-file=.env.local scripts/pref-map-backfill.ts            … dry-run（数えるだけ・書かない）
 //   npx tsx --env-file=.env.local scripts/pref-map-backfill.ts --apply    … 書く（統括役が決める）
 //   --limit=N（先頭 N 人だけ）・--id=<property_customer_id>（1人だけ）
-//   --requote [--apply] [--show=5] … 2026-12-10: 列から埋めた項目（src=columns）の字だけ作り直す（強さと字の食い違いの直し・控えは pref-map-requote/）
+//   --requote [--apply] [--show=5] [--ids=<id8,…>（その人だけ）] … 2026-12-10: 列から埋めた項目（src=columns）の字だけ作り直す（強さと字の食い違いの直し・控えは pref-map-requote/）
 //   --verify [--from=<控えの JSON>]  … --apply の後の確かめ（既定は一番新しい控え）。控えの人だけ今の condition_tiers を読み、
 //     書いた人数・地図が控えどおり・段（tiers）と search_mode と前の地図の項目が残ったかを数える（書かない・控えの人数だけの軽い読み）
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -21,6 +21,8 @@ import { join } from "node:path";
 import { keepExtrasOf, PREF_KEY_JA } from "../app/lib/pref-map";
 import { backfillOf, requoteOf, verifyBackfillRow, type BackfillRow as Row } from "./lib/pref-map-backfill-core";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { enterSwitchStage } from "../app/lib/switch-stage";
+import { useProdStages } from "./lib/prod-stages";
 
 const argv = process.argv.slice(2);
 const arg = (k: string) => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? "";
@@ -68,7 +70,10 @@ async function requote(sb: SupabaseClient) {
   const SHOW = Number(arg("show") || 5);
   let people = 0, items = 0, written = 0, failed = 0; const byItem: Record<string, number> = {};
   const backup: Array<{ id: string; before: unknown; after: unknown }> = [];
+  // 2026-12-10 作業員L2（#1079）: --ids=<id8,id8,…> の時はその人だけ（「・」の切れ端の3人だけ直す・同じ強さの字の選び方の違いの7人は触らない）
+  const IDS = arg("ids").split(",").map((x) => x.trim()).filter(Boolean);
   for (const r of rows) {
+    if (IDS.length && !IDS.some((x) => r.id.startsWith(x))) continue;
     const q = requoteOf(r);
     if (!q.next) continue;
     people++; items += q.changed.length;
@@ -93,6 +98,8 @@ async function requote(sb: SupabaseClient) {
 }
 
 (async () => {
+  // 2026-12-10 作業員L2（#1080・統括役の頼み）: 本番と同じ段（rollout_overrides）で読む（埋め戻し・--requote とも）。env と表が食い違えば止める。--env-stages で前の読み（env だけ）
+  if (!argv.includes("--env-stages") && !argv.includes("--verify")) enterSwitchStage((await useProdStages({ label: "pref-map-backfill", strict: true })).ctx!);
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
   if (argv.includes("--verify")) { await verify(sb); return; }
   if (argv.includes("--requote")) { await requote(sb); return; }

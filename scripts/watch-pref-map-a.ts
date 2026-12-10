@@ -15,6 +15,8 @@ import { arbiterSkipsOf, arbiterLiveOutcome, judgeLiveOutcome, offTargets, count
 import { mapForAudit, tiersReplay, itemJa, type PcRow } from "./lib/audit-pref-map-a-core";
 import { buildConditionTiers } from "../app/lib/condition-tiers";
 import { maskPII } from "../app/lib/pii-mask";
+import { enterSwitchStage } from "../app/lib/switch-stage";
+import { useProdStages } from "./lib/prod-stages";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -89,6 +91,8 @@ async function tiers(pickups: Array<{ property_customer_id: string | null; reaso
 }
 
 (async () => {
+  // 2026-12-10 作業員L2（統括役の頼み・#1080 の根）: 本番と同じ段（rollout_overrides）で読む。表が読めない・env と表が食い違う時は止める
+  enterSwitchStage((await useProdStages({ label: "watch-pref-map-a", strict: true })).ctx!);
   console.log(`見張り こだわりの地図 (a)・窓 ${since} 〜 ${nowIso}`);
   const a = await arbiter();
   const j = await judge();

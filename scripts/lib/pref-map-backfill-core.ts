@@ -51,6 +51,10 @@ export function requoteOf(row: BackfillRow): { changed: Array<{ item: string; st
     const r = rule.find((y) => y.item === x.item);
     const to = (r?.texts[0] ?? "").slice(0, 30);
     if (!r || !to || r.strength !== x.strength || to === (x.quote ?? "")) return x;
+    // 2026-12-10 作業員L2（台帳 #1080・統括役の頼み）: 今の字が、同じ項目・同じ強さの節の字のどれかなら「字の選び方が違うだけ」＝書き換えない。
+    //   直すのは、今の字がどの同じ強さの節にも無い時だけ（弱い節の字が付いていた食い違い・「・」の切れ端のように節が変わった時）。
+    const q = (x.quote ?? "").trim();
+    if (q && (t?.parts ?? []).some((p) => p.item === x.item && p.strength === x.strength && (p.text === q || p.text.startsWith(q) || p.text.slice(0, 30) === q))) return x;
     changed.push({ item: x.item, strength: x.strength, from: x.quote ?? "", to });
     return { ...x, quote: to };
   });

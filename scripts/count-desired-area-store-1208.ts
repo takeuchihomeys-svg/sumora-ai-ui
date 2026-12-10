@@ -6,6 +6,8 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { desiredAreaStationsOf, AREA_ORIGINAL_NOTE_HEAD, AREA_UNREAD_NOTE_HEAD } from "../app/lib/desired-area-stations";
 import { loadStationTokenIndex } from "../app/lib/desired-area-stations-server";
+import { enterSwitchStage } from "../app/lib/switch-stage";
+import { useProdStages } from "./lib/prod-stages";
 
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!) as SupabaseClient;
 /** 読み（desired-area-stations）を変えた main の時刻（git log・書いた後に入った直しで増えた駅は落ちとして数えない）。直しを入れたら足す */
@@ -20,6 +22,8 @@ export function laterReadChange(wroteAtIso: string, changes = READ_CHANGES): str
 }
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=").slice(1).join("=");
 (async () => {
+  // 2026-12-10 作業員L2（統括役の頼み・#1080 の根）: 本番と同じ段（rollout_overrides）で読む。表が読めない・env と表が食い違う時は止める
+  enterSwitchStage((await useProdStages({ label: "count-desired-area-store-1208", strict: true })).ctx!);
   const since = arg("since") ?? "2026-12-08T07:08:00Z";
   const idx = await loadStationTokenIndex(db);
   if (!idx) throw new Error("station_map が読めない");

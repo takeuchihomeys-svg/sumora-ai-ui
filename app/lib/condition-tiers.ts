@@ -511,6 +511,20 @@ export function lineSectionStations(text: string): { line: string; stations: str
  *   area.stations は言い方の駅だけになり、同じ欄に並べた駅（本町・堺筋本町）が検索から落ちていた（condition-tiers-sites が stations を拡張に渡す）。
  *   言い方の文を外した残りを区切り、駅そのものの区切りだけ（駅でない語・「以外」等は足さない）を stations に足す。既定 on（AREA_LISTED_WITH_PHRASES=off で戻す）
  */
+/**
+ * 2026-12-10 作業員L2（台帳 #1079・統括役の頼み・0a4086ed の地図の要確認の字）: エリアの列の「・」の並び（「中央区（本町通りまで）・西区の出来るだけ本町に近い方・城東区の本町に近い方・大阪梅田・…」）は
+ *   括弧で切った後の残りが「・」で始まる1つの長い節になり、こだわりの地図・条件の段の字が「・西区の…・…」の切れ端になっていた（全407人のうち 9人の列が括弧の後や頭に「・」）。
+ *   on の時だけ、読めない範囲（plan なし）の節の頭・尻の「・」を落とす（並びの「北区・福島区」は1つの節のまま＝全部を分けると 173人の段が変わり、地図の字は項目ごとに3つまでなので長い並びが落ちる）。既定 off（作りの状態・試験の後に段で上げる）
+ */
+export function areaDotTrimOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  if (g) return g("CONDITION_TIERS_AREA_DOT_TRIM", env, { kind: "off" });
+  return (env.CONDITION_TIERS_AREA_DOT_TRIM ?? "").trim().toLowerCase() === "on";
+}
+/** 節の頭・尻の「・」（括弧で切った残りの切れ端）を落とす（純関数・空になった節は捨てる） */
+export function areaClausesDotTrim(clauses: ReadonlyArray<string>): string[] {
+  return clauses.map((c) => c.replace(/^[・s]+|[・s]+$/g, "")).filter(Boolean);
+}
 export function areaListedWithPhrasesOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "all" }) => boolean }).__switchStagedOn;
   if (g) return g("AREA_LISTED_WITH_PHRASES", env, { kind: "all" });
@@ -559,8 +573,8 @@ export function readArea(text: string, env?: Record<string, string | undefined>)
     // 読めない言葉（どの線か分からない「新加美〜難波路線」・区の中に別の区の地名 等）がある時は要確認（推測で範囲を作らない）
     const unread = parseAreaWant(raw).unread;
     if (!phrases.length && unread.length) parts.push({ item: "area", strength: "unsure", text: unread.join("・"), why: `エリアに読めない言葉（${unread.join("・")}）＝要確認` });
-    else { const amb = areaAmbiguity(raw); if (amb && !(exFirst && /括弧/.test(amb.why) && bracketAllStations(amb.text))) /* 括弧の中が全部「〇〇駅」の例の並び（C の #1）だけ第一の説明に・地名や駅と地名の混ざり（cr024・「西区(本町駅、堀江)」）は D の要確認のまま */ parts.push({ item: "area", strength: "unsure", text: amb.text, why: amb.why }); }
-    for (const c of clausesOf(raw)) {
+    else { const amb = areaAmbiguity(raw); if (amb && !(exFirst && /括弧/.test(amb.why) && bracketAllStations(amb.text))) /* 括弧の中が全部「〇〇駅」の例の並び（C の #1）だけ第一の説明に・地名や駅と地名の混ざり（cr024・「西区(本町駅、堀江)」）は D の要確認のまま */ parts.push({ item: "area", strength: "unsure", text: areaDotTrimOn(env) ? (areaClausesDotTrim([amb.text])[0] ?? amb.text) : amb.text, why: amb.why }); }
+    for (const c of areaDotTrimOn(env) ? areaClausesDotTrim(clausesOf(raw)) : clausesOf(raw)) {
       if (phrases.some((h) => c.includes(h.phrase) || h.phrase.includes(c))) continue;
       const s = strengthOf(exFirst ? areaClauseForStrength(c) : c);
       parts.push({ item: "area", strength: s?.strength ?? "first", text: c, why: s?.why ?? "書いてあるエリア" });

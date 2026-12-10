@@ -9,6 +9,8 @@ import { storeDesiredAreaStations, desiredAreaStationsOf, AREA_ORIGINAL_NOTE_HEA
 import { loadStationTokenIndex } from "../app/lib/desired-area-stations-server";
 import { parseAreaWant } from "../app/lib/area-want";
 import { areaTownPendingWords } from "../app/lib/area-town-words";
+import { enterSwitchStage } from "../app/lib/switch-stage";
+import { useProdStages } from "./lib/prod-stages";
 
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!) as SupabaseClient;
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=").slice(1).join("=");
@@ -17,6 +19,8 @@ const ENV = { DESIRED_AREA_STATIONS_STORE: "on", AREA_TOWN_STATIONS: "on", STATI
 type Row = { id: string; desired_area: string | null; other_requests: string | null; area_mode: string | null; updated_at: string };
 
 (async () => {
+  // 2026-12-10 作業員L2（統括役の頼み・#1080 の根）: 本番と同じ段（rollout_overrides）で読む。表が読めない・env と表が食い違う時は止める
+  enterSwitchStage((await useProdStages({ label: "backfill-desired-area-stations-1208", strict: true })).ctx!);
   if (apply && !arg("out")) throw new Error("--apply には --out=<前後の JSON> が要る");
   const idx = await loadStationTokenIndex(db);
   if (!idx) throw new Error("station_map が読めない");
