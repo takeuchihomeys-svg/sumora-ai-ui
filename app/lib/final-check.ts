@@ -98,6 +98,7 @@ import { isCustomerEchoFabrication } from "./fabricated-customer-words";
 import { isStaffSelfIntroNameFlag, STAFF_SELF_NAME } from "./final-check-staff-name";
 import { isViewingOfferFlag, photoOfferExempt } from "./final-check-viewing-offer";
 import { isMissingElementRuleFlag, isPassiveMisfire, isAllowedDiscountMisfire, staffStandardFilterEnabled } from "./final-check-staff-standard";
+import { isSnsSourceEchoMisfire, snsSourceEchoOn } from "./final-check-sns-source";
 import { issueContradictsContract, renderTurnContractNote, isConfirmPromiseAsk, type TurnContract } from "./turn-contract";
 // 2026-10-13 竹内さん「指摘のアナウンスでブレインが正しいが、実際の文が修正されていない」: 直すかどうかをブレインの判断にそろえる
 import { selectRevisionIssues, annotateUnfixed, finalCheckBrainAlignEnabled, contractConfirmMiss, type HoldReason } from "./final-check-brain-align";
@@ -3056,6 +3057,11 @@ export async function runFinalCheck(draft: string, ctx: FinalCheckContext, optsO
         console.log(JSON.stringify({ tag: "final-check:staff-standard-misfire-dropped", pass, code, message: (raw.message ?? "").slice(0, 60), evidence: evidence.slice(0, 80) }));
         continue;
       }
+      // 2026-12-10 作業員F（統括役）: SNS 言及の禁止を、お客様が送ってきた元（TikTok の URL 等）を受ける言い方に当てない（final-check-sns-source.ts・FINAL_CHECK_SNS_SOURCE_ECHO 既定 off）
+      if (snsSourceEchoOn() && isSnsSourceEchoMisfire(pass, code, raw.message ?? "", evidence, customerTextsForFabrication(ctx).join("\n"))) {
+        console.log(JSON.stringify({ tag: "final-check:sns-source-echo-dropped", pass, code, evidence: evidence.slice(0, 80) }));
+        continue;
+      }
       // 2026-10-08 竹内さん①: 来られない事情（出張・遠方・予定が詰まって）のお客様への「オンライン内見や、室内の撮影もご対応させて頂きます」は返信の番（final-check-viewing-offer.ts・FINAL_CHECK_VIEWING_OFFER=off）
       if (isViewingOfferFlag(code, evidence, draft, customerTextsForFabrication(ctx).join("\n"))) {
         console.log(JSON.stringify({ tag: "final-check:viewing-offer-dropped", pass, code, evidence: evidence.slice(0, 80) }));
@@ -3805,6 +3811,7 @@ async function runDiffRecheck(
       // 2026-10-07 「修正後ドラフト全文に〜の記述がない」も同じ（1回目と同じ・final-check-staff-standard.ts ②）
       if (staffStandardFilterEnabled() && isMissingElementRuleFlag(pass, code, evidence, draftNorm.includes(normalizeForMatch(evidence)))) continue;
       if (staffStandardFilterEnabled() && (isPassiveMisfire(pass, code, r.message ?? "", evidence) || isAllowedDiscountMisfire(pass, code, evidence, customerTextsForFabrication(ctx).join("\n")))) continue;
+      if (snsSourceEchoOn() && isSnsSourceEchoMisfire(pass, code, r.message ?? "", evidence, customerTextsForFabrication(ctx).join("\n"))) continue; // 2026-12-10 SNS の元を受ける言い方（1回目と同じ）
       // 2026-10-13 ブレイン基準: 再検査がブレインの本質と逆の事を言う指摘（閉じる番に要素を足せ・AIX/触れない項目に答えろ 等）は数えない（1回目の書き直しの選び方と同じ関数）
       if (finalCheckBrainAlignEnabled() && issueContradictsContract({ code, message: r.message ?? "", evidence, suggestion: r.suggestion ?? "" }, ctx.turnContract ?? null)) continue;
       if (applicationBoundaryKept({ code, evidence }, { contract: ctx.turnContract, draft: revised, customerText: ctx.lastCustomerMessage })) continue; // 2026-11-12 作業員20 穴1（1回目と同じ）
