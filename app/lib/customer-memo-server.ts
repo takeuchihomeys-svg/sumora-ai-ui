@@ -34,7 +34,7 @@ import { PARALLEL_MEMO_ID, PARALLEL_MEMO_ON, PARALLEL_MEMO_OFF } from "@/app/lib
 import { ledgerMemoSyncEnabled, ledgerMemoItems, mergeLedgerMemo, isLedgerMemoItem } from "@/app/lib/ledger-memo";
 import { sentLedgerBindEnabled, itemsFromLedger, explainedItemsOf, type LedgerLike } from "@/app/lib/sent-ledger-bind";
 // 2026-12-10 竹内さんの決定（電話の後はスタッフが内容を入れる）: 電話の内容の行（callnote:）。材料に載せるのは STAFF_CHECK_NOTE_MATERIAL（既定 off）の時だけ
-import { CALL_NOTE_ID_PREFIX, isCallNoteId, callNotesFromMemo, composeCallNoteText, normalizeCallNoteInput, type CallNoteInput, type StaffCallNote } from "@/app/lib/staff-call-note";
+import { CALL_NOTE_ID_PREFIX, isCallNoteId, callNotesFromMemo, staffCallNotesFromMemo, composeCallNoteText, normalizeCallNoteInput, type CallNoteInput, type StaffCallNote } from "@/app/lib/staff-call-note";
 import { maskedCallNoteMaterial } from "@/app/lib/staff-call-note-server";
 
 /**
@@ -302,9 +302,10 @@ export async function addStaffCallNote(conversationId: string, input: CallNoteIn
   return ok ? { ok, id, at: nowIso } : { ok, error: "保存できない" };
 }
 
-/** 電話の内容（F の札 check-tag の LedgerInput.callNotes に渡す形 { at, text, object?, propertyName? }・新しい順）。読めない時は空 */
+/** 電話の内容（F の札 check-tag の LedgerInput.callNotes に渡す形 { at, text, object?, propertyName? }・新しい順）。読めない時は空
+ *  12/10 昼から callnote: の行に加え、AIX【電話終了後】でスタッフが入れた kind=call の行も読む（入口を電話終了後の1つにした・staffCallNotesFromMemo） */
 export async function loadStaffCallNotes(conversationId: string): Promise<StaffCallNote[]> {
-  try { return callNotesFromMemo((await loadCustomerMemo(conversationId)).items); } catch { return []; }
+  try { return staffCallNotesFromMemo((await loadCustomerMemo(conversationId)).items); } catch { return []; }
 }
 
 /**

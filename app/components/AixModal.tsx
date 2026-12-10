@@ -62,6 +62,7 @@ import { meetingSecondLine, meetingDayWordOn } from "../lib/meeting-place-form";
 import { CHECK_RESULT_MAX_PROPS as CHECK_MAX_PROPS, circled, checkResultEstimateBundleOn, shouldUseEstimateBundle, buildCheckResultSendPlan, describeSendPlan, type BundlePropertyInput } from "../lib/check-result-estimate-bundle";
 import { canonicalRoomNo } from "../lib/room-no";
 import { alternativeCheckRecord, staffCaptureUiEnabled, CALL_RESULT_OPTIONS, composeCallReport } from "../lib/staff-capture";
+import { CALL_NOTE_OBJECT_CHOICES, CALL_NOTE_OBJECT_CHARS, CALL_NOTE_PROPERTY_CHARS, composePhoneRecordText, type StaffCallNote } from "../lib/staff-call-note";
 import { portalUrlsIn } from "../lib/portal-page-read";
 // 2026-10-13 竹内さん（くれあ）: 物件確認した（物件あった）で見積書を同封する時は物件ごとに［資料・見積書 → 費用の文］→ 最後に確認の結果の文。
 //   戻す: NEXT_PUBLIC_CHECK_RESULT_ESTIMATE_BUNDLE=off（今まで通りの並び）
@@ -1321,9 +1322,34 @@ export default function AixModal({
   const [phoneTaps, setPhoneTaps] = useState<string[]>([]);
   const [phoneSavedText, setPhoneSavedText] = useState<string | null>(null);
   const [phoneSaving, setPhoneSaving] = useState(false);
+  // 2026-12-10 昼 竹内さんの決定「電話の内容を入れるは電話完了した後に画面に表示・むきだしにしない」（統括役の頼み・作業員L2代目）:
+  //   並びの「📞 電話の内容を入れる」を外し、何を確かめたか／どの部屋をここ（電話終了後）に移した。結果＝タップ＋電話でお話しした内容。
+  //   確認の札（check-tag）が開いている会話では、電話終了後を選んだ時に札の中身が初めから入っている（勝手には開かない）。保存は今まで通り kind=call の1行
+  const [phoneObject, setPhoneObject] = useState("");
+  const [phoneProperty, setPhoneProperty] = useState("");
+  const [phoneTagHint, setPhoneTagHint] = useState<string | null>(null);
+  const [phoneCallNotes, setPhoneCallNotes] = useState<StaffCallNote[]>([]);
+  const phoneRecordText = composePhoneRecordText({ object: phoneObject, property: phoneProperty, report: composeCallReport(phoneTaps, phoneNotes) });
+  useEffect(() => {
+    if (actionType !== "phone_followup" || !conversationId) return;
+    const ac = new AbortController();
+    fetch(`/api/staff-call-note?conversation_id=${encodeURIComponent(conversationId)}`, { headers: INTERNAL_AUTH_HEADER, cache: "no-store", signal: ac.signal })
+      .then((r) => r.json() as Promise<{ ok?: boolean; notes?: StaffCallNote[]; tag?: { object: string | null; property: string | null; hint: string } | null }>)
+      .then((d) => {
+        if (!d.ok) return;
+        setPhoneCallNotes(d.notes ?? []);
+        if (d.tag) {
+          setPhoneTagHint(d.tag.hint);
+          setPhoneObject((v) => v || (d.tag?.object ?? ""));
+          setPhoneProperty((v) => v || (d.tag?.property ?? ""));
+        }
+      })
+      .catch(() => { /* 読めない時は札なし・記録なし */ });
+    return () => ac.abort();
+  }, [actionType, conversationId]);
   /** 電話の結果をお客様のメモに保存（成功・同じ中身で保存済み＝null／失敗＝エラー文） */
   const saveCallReport = async (): Promise<string | null> => {
-    const report = composeCallReport(phoneTaps, phoneNotes);
+    const report = phoneRecordText;
     if (!report.trim() || report === phoneSavedText || !conversationId) return null;
     try {
       const r = await fetch("/api/customer-memo", {
@@ -1334,6 +1360,7 @@ export default function AixModal({
       // fix(review): 同じ中身がもうある（開き直して同じ内容で作り直した等）は保存済みとして扱う
       if (!r.ok || !d.ok) { if (/同じ中身/.test(d.error ?? "")) { setPhoneSavedText(report); return null; } return d.error ?? `HTTP ${r.status}`; }
       setPhoneSavedText(report);
+      setPhoneCallNotes((prev) => [{ at: new Date().toISOString(), text: report }, ...prev].slice(0, 5));
       return null;
     } catch (e) { return e instanceof Error ? e.message : String(e); }
   };
@@ -8690,6 +8717,21 @@ export default function AixModal({
               {/* 2026-10-14（37af1885 取りこぼしの無い設計）: 電話で分かった事をタップで → お客様のメモ（ブレイン・返信の材料）。お客様には送られない */}
               {staffCaptureUiEnabled() && (
                 <div className="mb-3 rounded-2xl border border-[#b2dfdb] bg-[#f3fbfa] p-3">
+                  {phoneTagHint && (
+                    <p className="mb-2 rounded-lg bg-[#E3F2FD] px-2 py-1 text-[11px] text-[#1565C0]">確認の札: {phoneTagHint}</p>
+                  )}
+                  <p className="text-xs font-bold text-[#00796B]">何を確かめたか <span className="font-normal text-[#4b6b67]">（任意）</span></p>
+                  <div className="mb-1.5 mt-1 flex flex-wrap gap-1">
+                    {CALL_NOTE_OBJECT_CHOICES.map((c) => (
+                      <button key={c} type="button" onClick={() => setPhoneObject((v) => (v === c ? "" : c))}
+                        className={`rounded-full border px-2 py-0.5 text-[11px] ${phoneObject === c ? "border-[#00796B] bg-[#00796B] text-white" : "border-[#b2dfdb] bg-white text-[#00796B]"}`}>{c}</button>
+                    ))}
+                  </div>
+                  <input value={phoneObject} onChange={(e) => setPhoneObject(e.target.value.slice(0, CALL_NOTE_OBJECT_CHARS))} placeholder="例：募集状況"
+                    className="mb-2 w-full rounded-xl border border-[#b2dfdb] bg-white px-3 py-1.5 text-xs outline-none focus:border-[#00796B]" />
+                  <p className="text-xs font-bold text-[#00796B]">どの部屋 <span className="font-normal text-[#4b6b67]">（任意）</span></p>
+                  <input value={phoneProperty} onChange={(e) => setPhoneProperty(e.target.value.slice(0, CALL_NOTE_PROPERTY_CHARS))} placeholder="例：〇〇マンション 302号室"
+                    className="mb-2 mt-1 w-full rounded-xl border border-[#b2dfdb] bg-white px-3 py-1.5 text-xs outline-none focus:border-[#00796B]" />
                   <p className="text-xs font-bold text-[#00796B]">電話の結果（タップ・複数可）</p>
                   <p className="mb-2 text-[11px] text-[#4b6b67]">お客様には送られません。ブレインがこの後の判断・文に使います</p>
                   <div className="flex flex-wrap gap-1.5">
@@ -8706,7 +8748,15 @@ export default function AixModal({
                   <button type="button" disabled={phoneSaving || (!phoneTaps.length && !phoneNotes.trim())}
                     onClick={async () => { setPhoneSaving(true); const err = await saveCallReport(); setPhoneSaving(false); if (err) setError(`電話の結果を保存できませんでした（${err}）`); }}
                     className="mt-2 w-full rounded-xl border border-[#00796B] bg-white py-2 text-xs font-bold text-[#00796B] disabled:opacity-40"
-                  >{phoneSaving ? "保存中…" : phoneSavedText && phoneSavedText === composeCallReport(phoneTaps, phoneNotes) ? "✓ ブレインに共有済み" : "記録だけする（文は作らない）"}</button>
+                  >{phoneSaving ? "保存中…" : phoneSavedText && phoneSavedText === phoneRecordText ? "✓ ブレインに共有済み" : "記録だけする（文は作らない）"}</button>
+                  {phoneCallNotes.length > 0 && (
+                    <div className="mt-2 border-t border-[#b2dfdb] pt-1.5">
+                      <p className="mb-0.5 text-[11px] font-bold text-[#4b6b67]">この会話の電話の記録</p>
+                      {phoneCallNotes.slice(0, 3).map((n, i) => (
+                        <p key={`${n.at}-${i}`} className="text-[11px] text-[#4b6b67]">{(() => { const d = new Date(Date.parse(n.at) + 9 * 3600_000); return Number.isFinite(d.getTime()) ? `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, "0")}` : ""; })()} {n.text}</p>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
               <label className="mb-1 block text-xs font-semibold text-[#54656f]">電話でお話しした内容 <span className="text-red-400">*</span></label>

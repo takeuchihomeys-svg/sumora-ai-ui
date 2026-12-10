@@ -20,7 +20,6 @@ import ConditionHistoryBand from "./components/ConditionHistoryBand";
 const CONDITION_HISTORY_UI = (process.env.NEXT_PUBLIC_CONDITION_HISTORY ?? "").toLowerCase() !== "off";
 import { splitDraftBubbles, draftBubblesEnabled } from "./lib/draft-bubbles";
 import CustomerMemoBar from "./components/CustomerMemoBar";
-import StaffCallNoteBox from "./components/StaffCallNoteBox";
 import StaffDeviceWriterBar from "./components/StaffDeviceWriterBar";
 import StaffReasonTap from "./components/StaffReasonTap"; // 2026-11-03 ⑦ スタッフの理由のワンタップ（NEXT_PUBLIC_STAFF_REASON_TAP=on の時だけ）
 import { shouldAskStaffReason, staffReasonTapOn } from "./lib/staff-reason"; // 2026-10-08 決定11 端末の印（管理者／スタッフ）
@@ -9696,10 +9695,8 @@ export default function Home() {
               </button>
               )}
 
-              {/* 2026-12-10 竹内さんの決定（KB P1「電話の後はスタッフが内容を入れる」）: いつも出す。確認の札（作業員F の check-tag）が入ったら autoOpenKey で最初から開く */}
-              {!activeAixFlow && selectedConversation.id && (
-                <StaffCallNoteBox conversationId={selectedConversation.id} authHeader={INTERNAL_AUTH_HEADER} />
-              )}
+              {/* 2026-12-10 昼 竹内さんの決定「電話の内容を入れるは電話完了した後に画面に表示・むきだしにしない」: 並びの「📞 電話の内容を入れる」は外した。
+                  入口は AIX【電話する→電話終了後】（AixModal の phone_followup）だけ＝何を確かめたか／どの部屋／結果と、確認の札の初めの値はそちら */}
 
               {/* ✅ 確認したショートカットボタン（AIXフロー中・確認誘導なし時は非表示） */}
               {!activeAixFlow && guideToCheckResult && (
