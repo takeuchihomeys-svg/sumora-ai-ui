@@ -128,12 +128,12 @@ async function main() {
 
   // ブレインの勝った決まり（その番の前の最後の判断）・送り手（竹内さんか）
   const convs = [...new Set(turns.map((r) => r.conversation_id))];
-  const dsOf = new Map<string, Array<{ at: string; ds: string | null }>>(), writerOf = new Map<string, Array<{ at: string; w: string }>>();
+  const dsOf = new Map<string, Array<{ at: string; ds: string | null; aix?: string | null; picker?: string | null }>>(), writerOf = new Map<string, Array<{ at: string; w: string }>>();
   const fromPad = new Date(Date.parse(from) - 2 * 86_400_000).toISOString(), toPad = new Date(Date.parse(to) + 3_600_000).toISOString();
   for (let i = 0; i < convs.length; i += 40) {
     const chunk = convs.slice(i, i + 40);
-    const { data: logs } = await sb.from("brain_decision_logs").select("conversation_id, created_at, decision_source").in("conversation_id", chunk).gte("created_at", fromPad).lt("created_at", toPad).limit(20000);
-    for (const l of (logs ?? []) as Array<{ conversation_id: string; created_at: string; decision_source: string | null }>) { const a = dsOf.get(l.conversation_id) ?? []; a.push({ at: l.created_at, ds: l.decision_source }); dsOf.set(l.conversation_id, a); }
+    const { data: logs } = await sb.from("brain_decision_logs").select("conversation_id, created_at, decision_source, suggested_reply_mode, suggested_action, suggested_check_pattern").in("conversation_id", chunk).gte("created_at", fromPad).lt("created_at", toPad).limit(20000);
+    for (const l of (logs ?? []) as Array<{ conversation_id: string; created_at: string; decision_source: string | null; suggested_reply_mode: string | null; suggested_action: string | null; suggested_check_pattern: string | null }>) { const a = dsOf.get(l.conversation_id) ?? []; a.push({ at: l.created_at, ds: l.decision_source, aix: l.suggested_reply_mode === "aix" ? l.suggested_action : null, picker: l.suggested_check_pattern }); dsOf.set(l.conversation_id, a); }
     const { data: msgs } = await sb.from("messages").select("conversation_id, created_at, staff_writer").in("conversation_id", chunk).neq("sender", "customer").gte("created_at", from).lt("created_at", toPad).limit(20000);
     for (const m of (msgs ?? []) as Array<{ conversation_id: string; created_at: string; staff_writer: string | null }>) { const a = writerOf.get(m.conversation_id) ?? []; a.push({ at: m.created_at, w: String(m.staff_writer ?? "") }); writerOf.set(m.conversation_id, a); }
   }
@@ -157,6 +157,8 @@ async function main() {
       brainDir: r.bdir || r.bsd || null, noDirReason: r.bdm ?? (r.bss === "last_brain_meta" ? "last_brain_meta_only" : r.bss === "none" ? "no_brain" : r.bss ? "meta_without_direction" : "no_snapshot"), effectiveDir: r.erd, cell: r.cell, tcMisses: asArr<string>(r.misses).map(String),
       exitEdits: asArr<{ exit?: string; removed?: string[]; added?: string[] }>(r.ee).map((e) => ({ exit: String(e.exit ?? ""), removed: asArr<string>(e.removed), added: asArr<string>(e.added) })),
       ds: lastBefore(dsOf.get(r.conversation_id), r.created_at)?.ds ?? null,
+      brainAix: lastBefore(dsOf.get(r.conversation_id), r.created_at)?.aix ?? null,
+      brainPicker: lastBefore(dsOf.get(r.conversation_id), r.created_at)?.picker ?? null,
       knownText: [r.lsh, r.mats, r.scm].filter(Boolean).join("\n"),
     };
     const items = LLM_BUDGET > 0 ? await llmDiffs(t, spent) : null;

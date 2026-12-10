@@ -51,5 +51,14 @@ t("直った型", isFixedKey(0, 5) && !isFixedKey(1, 5) && !isFixedKey(0, 2));
   const T0 = { customer: "金額調整は難しいでしょうか？", draft: "確認させて頂きます！！", sent: "", rawGen: null, brainDir: "聞かれた事を確認すると約束する", effectiveDir: null, cell: null, tcMisses: [], exitEdits: [], ds: null, knownText: "" };
   for (const s of ["管理会社に家賃の減額交渉させて頂きましたが減額等は考えていないとのご返答でした。", "弊社代表に交渉させて頂き¥13,000円の割引の許可がおりましたので改めてお見積書お送りさせて頂きました！！", "これまでのお部屋のお申し込みで審査が否決となっております。", "過去お送りと重複しないお部屋が募集に出てきていない状況となります。"])
     t("人だけが知る結果は material: " + s.slice(0, 12), layerOf({ part: "answer", kind: "lost", sentText: s, draftText: "" }, T0, L0).key === "material:staff_check_result", layerOf({ part: "answer", kind: "lost", sentText: s, draftText: "" }, T0, L0)); }
+// 2026-12-11 D と揃えた鍵（竹内さん KB 207387d6）: 管理会社・代表に確認／交渉した結果を返信の欄で送った番は judge:aix_not_reply:<細分>
+{ const L0 = { ofExit: () => null, ofDs: () => null } as unknown as Parameters<typeof layerOf>[2];
+  const S = "管理会社に交渉させて頂きましたが家賃の減額等は考えていないとのご返答でした。";
+  const T1 = { customer: "金額調整は難しいでしょうか？", draft: "確認させて頂きます！！", sent: S, rawGen: null, brainDir: "確認すると約束する", effectiveDir: null, cell: null, tcMisses: [], exitEdits: [], ds: null, knownText: "" };
+  const it = { part: "answer" as const, kind: "lost" as const, sentText: S, draftText: "" };
+  t("judge: ブレインが返信 → brain_reply", layerOf(it, T1, L0).key === "judge:aix_not_reply:brain_reply" && layerOf(it, T1, L0).layer === "judge");
+  t("judge: ブレインは AIX・ピッカー無し → no_picker", layerOf(it, { ...T1, brainAix: "property_check_result" }, L0).key === "judge:aix_not_reply:no_picker");
+  t("judge: ブレインは AIX＋ピッカー → staff_typed", layerOf(it, { ...T1, brainAix: "property_check_result", brainPicker: "rent_nego" }, L0).key === "judge:aix_not_reply:staff_typed");
+  t("judge: 送った文が確認の結果でなければ当てない", !layerOf({ ...it, sentText: "12月下旬にご入居可能です" }, { ...T1, sent: "12月下旬にご入居可能です" }, L0).key.startsWith("judge")); }
 console.log(`root-cause-diff: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
