@@ -32,7 +32,8 @@ export function aixFieldPrefillOn(v: string | undefined = typeof process !== "un
 }
 
 export type FieldKey = "vacateDate" | "moveInAvailable" | "meetingDateTime" | "landlordFeeYen"
-  | "vacateDateOther" | "roomNo" | "followupPropertyName" | "viewingArea" | "appRoomChoices" | "sendKeyword";
+  | "vacateDateOther" | "roomNo" | "followupPropertyName" | "viewingArea" | "appRoomChoices" | "sendKeyword"
+  | "lifeline" | "mgmtPetParking";
 
 /** 欄の一覧（AixModal の状態の名前・記録の鍵・出どころの順）。ranking の鍵は audit の欄の名前 */
 /** wired＝AixModal につないだ（スイッチの下）／plan＝材料はあるがまだつながない */
@@ -63,6 +64,14 @@ export const FIELD_PREFILL_PLAN: ReadonlyArray<{ key: FieldKey; aix: string; fie
   { key: "sendKeyword", aix: "物件ピックアップした（キーワード）", status: "plan", fields: ["sendKeyword"], rankKeys: [] /* send_keyword は別の列 */,
     sources: ["お客様の条件の行（property_customers.preferences・こだわり）"],
     wire: "開いた時に prefillSendKeyword（条件の行の言葉をそのまま3つまで・こちらで作らない）" },
+  // 2026-12-10 作業員D（統括役の頼み・材料の側から作る）: 資料の読み（aix-check-about.propertyAboutFacts）に欄を足した物
+  { key: "lifeline", aix: "物件確認した→管理会社→ライフライン", status: "plan", fields: ["lifelineDesignation", "lifelineContacts"], rankKeys: ["property_check_result.lifeline_designation"],
+    sources: ["物件の資料（propertyAboutFacts.lifeline・「指定業者」「電気・ガスは指定」「プロパン＋会社名」の行だけ・物件名が同じ時だけ）"],
+    wire: "property-about-facts の読む条件に mgmt_lifeline を足し（スイッチの下）、prefillLifeline で 指定あり と会社名（資料の字のまま）を入れる。指定なしは資料に書いてある時だけ" },
+  { key: "mgmtPetParking", aix: "物件確認した→管理会社→ペット飼育／駐車場", status: "plan", fields: ["mgmtPetPolicy", "mgmtPetCondition", "mgmtParkingAvailability", "mgmtParkingVacancy", "mgmtParkingFee"],
+    rankKeys: ["property_check_result.pet_policy", "property_check_result.parking"],
+    sources: ["物件の資料（物件について と同じ propertyAboutFacts.pet・parking・物件名が同じ時だけ）"],
+    wire: "property-about-facts の読む条件に mgmt_pet・mgmt_parking を足し（スイッチの下）、prefillPetParking の値を about と同じ applyPrefill へ" },
 ];
 
 /** 材料が無い欄（2026-12-10 作業員D・コードで確かめた）。staff_only＝人だけが知る情報（AIX で入れるのが正しい・先入れしない）／needs_material＝材料を足せば入る */
@@ -71,13 +80,11 @@ export const AIX_FIELDS_WITHOUT_MATERIAL: ReadonlyArray<{ aix: string; field: st
   { aix: "物件確認した（お部屋止め）", field: "roomHoldReason", kind: "staff_only", why: "管理会社の答え" },
   { aix: "物件確認した（床の色）", field: "floorColor・floorColorNote", kind: "staff_only", why: "管理会社・現地で確かめた結果（資料に書かれない事が多い）" },
   { aix: "物件確認した（入居者の条件）", field: "occupantCondition", kind: "staff_only", why: "管理会社の答え" },
-  { aix: "物件確認した（ライフライン）", field: "lifelineContacts", kind: "needs_material", why: "管理会社の答えだが、資料の書き写しに電気・ガス・水道の会社の行があれば読める（propertyAboutFacts に欄が無い）" },
   { aix: "物件確認した（別の部屋が募集してた）", field: "checkEndedFloor・checkEndedUnit・checkAltUnit", kind: "staff_only", why: "募集が終わった・代わりの部屋は今確かめた結果" },
   { aix: "物件確認した（募集号室について）", field: "vacancyRows", kind: "staff_only", why: "今の募集一覧を見た結果（画面の注にも『見たとおりに入力・AI は使わない』）。資料の部屋一覧は古い事がある" },
   { aix: "物件確認した（近隣の月極駐車場）", field: "nearbyParkingName・Distance・Fee", kind: "staff_only", why: "スタッフが調べた近くの駐車場" },
   { aix: "物件確認した（室内の写真）", field: "interiorPhotoUrl", kind: "staff_only", why: "撮影した・もらった写真" },
   { aix: "物件確認した（共通）", field: "checkStaffNote・inputText", kind: "staff_only", why: "確かめた内容そのもの" },
-  { aix: "物件確認した（ペット・駐車場）", field: "mgmtPetCondition・mgmtParkingFee", kind: "needs_material", why: "物件について は資料から入る（1cff5e4f）。管理会社の確認の側（mgmt_pet・mgmt_parking）にも同じ資料を読めば入る" },
   { aix: "見積書送る", field: "estimateCampaign", kind: "needs_material", why: "資料の書き写しにフリーレント・キャンペーンの行があれば読める。ただし 9/18 の決め『中身はスタッフの言葉をそのまま』＝入れるなら資料の字のままで竹内さんに確かめる" },
   { aix: "物件ピックアップした", field: "editableCalendarSlots", kind: "staff_only", why: "スタッフの空き予定（カレンダーから入れ済み）" },
   { aix: "物件オススメ", field: "situationNote", kind: "staff_only", why: "スタッフの一言" },
@@ -224,4 +231,29 @@ export function prefillSendKeyword(preferences: ReadonlyArray<string> | string |
   const list = (Array.isArray(preferences) ? preferences : String(preferences ?? "").split(/[、,・\n]/)).map((x) => String(x).trim()).filter((x) => x && x.length <= 20);
   const uniq = [...new Set(list)].slice(0, 3);
   return uniq.length ? { value: uniq.join("・"), source: "conditions", reason: "お客様の登録の条件（こだわり）" } : null;
+}
+
+/** 資料の読みのうちライフライン・ペット・駐車場（aix-check-about.PropertyAboutFacts の一部・画面の束に関数を持ち込まない形） */
+export type DocLifePetParking = {
+  lifeline?: { designation: "指定あり" | "指定なし"; contacts: string[] } | null;
+  pet?: { policy: "可" | "不可" | "相談可"; condition: string | null } | null;
+  parking?: { availability: "あり" | "なし"; vacancy: "空きあり" | "空きなし" | null; fee: string | null } | null;
+  /** 資料の物件名が対象の物件と同じだった */
+  matchedName: boolean;
+};
+
+/** ライフライン（指定の有無・会社名は資料の字のまま）。資料の物件名が違う・読めない時は空 */
+export function prefillLifeline(doc: DocLifePetParking | null | undefined): Prefilled<{ designation: "指定あり" | "指定なし"; contacts: string }> | null {
+  const ll = doc?.matchedName ? doc.lifeline : null;
+  if (!ll) return null;
+  return { value: { designation: ll.designation, contacts: ll.contacts.join("\n") }, source: "material", reason: "物件の資料のライフライン" };
+}
+
+/** 管理会社の確認の側のペット・駐車場（物件について と同じ資料の読み）。資料の物件名が違う時は空 */
+export function prefillPetParking(doc: DocLifePetParking | null | undefined): { pet: Prefilled<{ policy: "可" | "不可" | "相談可"; condition: string | null }> | null; parking: Prefilled<{ availability: "あり" | "なし"; vacancy: "空きあり" | "空きなし" | null; fee: string | null }> | null } {
+  if (!doc?.matchedName) return { pet: null, parking: null };
+  return {
+    pet: doc.pet ? { value: doc.pet, source: "material", reason: "物件の資料のペットの条件" } : null,
+    parking: doc.parking ? { value: doc.parking, source: "material", reason: "物件の資料の駐車場" } : null,
+  };
 }
