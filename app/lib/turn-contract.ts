@@ -19,7 +19,7 @@
 import { sendSequenceRule } from "./send-sequence";
 import { askPartsSplitOn, askPartsRule, normalizeAskParts, ASK_PARTS_FIELD, type AskPart } from "./ask-parts"; // 11/13 作業員7b: 依頼を部分に分ける（ASK_PARTS_SPLIT・既定 off）
 import type { RequestItem, RequestTopic, RequestAbout } from "./request-ledger";
-import { ABOUT_VALUES, ABOUT_JA, topicOfAbout } from "./request-ledger";
+import { ABOUT_VALUES, ABOUT_JA, topicOfAbout, aboutPromptValues } from "./request-ledger";
 import { alreadySaidAllowance, ackFormBrainEnabled, normalizeAckForm, ackFormContractLine, isCompactWaitLine, ackFormFollowEnabled, ackFormDropTopic, type AckForm } from "./repeat-brain-align";
 import { promiseTopics } from "./draft-repeat";
 import { renderPrioritiesNote, type PriorityItem } from "./brain-priority";
@@ -134,7 +134,7 @@ export function turnContractFinalCheckEnabled(env: Record<string, string | undef
 
 // ── ブレインへの指示（brain-core の出力の指定に入れる文）───────────────────────
 /** 2026-10-15 軸（axis-brain-1015）: asks の1件ずつに足す欄（追加の LLM 呼び出しなし） */
-export const BRAIN_AXIS_ASK_FIELD = `"about": "${ABOUT_VALUES.join("|")}（何について）", "property": "どの物件の事か（会話・送った束に出た表記のまま。「ここ」「こちら」は引用・直前の送付の束から1件に決める。物件の話でなければ null）", "when": "now|viewing_day|after_move|future（いつの事か）", "whose": "customer|other_applicant|company（誰の事か）", "polarity": "add|relax|remove|ng|null（探す条件の変化の時だけ。add=足す・relax=ゆるめる（〜じゃなくてもいい）・remove=外す・ng=避けたい）"`;
+export const BRAIN_AXIS_ASK_FIELD = `"about": "${aboutPromptValues().join("|")}（何について${aboutPromptValues().includes("move_in") ? "・move_in＝入居の時期（最短の入居・いつから入れる・住める）。設備・間取りにしない" : ""}）", "property": "どの物件の事か（会話・送った束に出た表記のまま。「ここ」「こちら」は引用・直前の送付の束から1件に決める。物件の話でなければ null）", "when": "now|viewing_day|after_move|future（いつの事か）", "whose": "customer|other_applicant|company（誰の事か）", "polarity": "add|relax|remove|ng|null（探す条件の変化の時だけ。add=足す・relax=ゆるめる（〜じゃなくてもいい）・remove=外す・ng=避けたい）"`;
 
 /**
  * 2026-10-18 竹内さん 10/16「予算オーバーの別物件の依頼は AIX のピックアップで返す。この場面は物件オススメ／ピックアップ／全力サポートの3択で選べるように」。
