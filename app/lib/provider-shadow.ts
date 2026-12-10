@@ -26,17 +26,33 @@ export function shadowPicked(conversationId: string | null | undefined, every: n
   let h = 0; for (const c of conversationId) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return h % every === 0;
 }
-export type ShadowBudget = { todayUsd: number; monthOpenaiUsd: number };
+/** 2026-12-10 作業員F: 区切り（OPENAI_ALLOWANCE_FROM の日・毎月10日）の終わりと枠（readBudgetConfig）を持つ。無い古い返しは今まで通り（暦の月・OPENAI_MONTH_CREDIT_USD） */
+export type ShadowBudget = { todayUsd: number; monthOpenaiUsd: number; periodEndMs?: number; allowanceUsd?: number; stopShare?: number; autoCapOn?: boolean };
+/**
+ * 2026-12-10 作業員F（竹内さん 12/10「10日で500ドル使うのが理想」・統括役の決め 3）: 影の1日の上限。区切りの終わりの5日前からは、
+ *   残り（枠×止める割合−使用）÷残り日数 まで上げる（下限は PROVIDER_SHADOW_DAILY_USD・上限 $20）。PROVIDER_SHADOW_AUTO_CAP（段の口・既定 off）が on の時だけ。
+ *   影だけの額＝本番の判断・お客様の文は動かない。枠×0.95 の歯止めと MIN_LEFT は別にそのまま効く
+ */
+export const SHADOW_AUTO_CAP_MAX_USD = 20;
+export const SHADOW_AUTO_CAP_DAYS = 5;
+export function shadowDailyCap(budget: ShadowBudget, env: Env, nowMs: number): number {
+  const base = Number(env.PROVIDER_SHADOW_DAILY_USD ?? "") || 3;
+  if (!budget.autoCapOn || !budget.periodEndMs || !budget.allowanceUsd) return base;
+  const daysLeft = (budget.periodEndMs - nowMs) / 86_400_000;
+  if (!(daysLeft > 0) || daysLeft > SHADOW_AUTO_CAP_DAYS) return base;
+  const left = budget.allowanceUsd * (budget.stopShare ?? 0.95) - budget.monthOpenaiUsd;
+  return Math.min(SHADOW_AUTO_CAP_MAX_USD, Math.max(base, left / Math.max(daysLeft, 1)));
+}
 /** 投げてよいか（純関数）。理由が返れば投げない */
-export function shadowStopWhy(o: { routeName: string | null; conversationId: string | null; testMode: boolean; autoSend: boolean; on: boolean }, budget: ShadowBudget | null, env: Env = typeof process !== "undefined" ? process.env : {}): string | null {
+export function shadowStopWhy(o: { routeName: string | null; conversationId: string | null; testMode: boolean; autoSend: boolean; on: boolean }, budget: ShadowBudget | null, env: Env = typeof process !== "undefined" ? process.env : {}, nowMs: number = Date.now()): string | null {
   if (!o.on) return "off";
   if (o.testMode) return "test_mode";
   if (!o.routeName || !SHADOW_ROUTES.has(o.routeName)) return "route";
   if (!shadowPicked(o.conversationId, Number(env.PROVIDER_SHADOW_EVERY ?? "") || 5)) return "not_picked";
   if (!budget) return "budget_unknown";
-  const cap = Number(env.PROVIDER_SHADOW_DAILY_USD ?? "") || 3;
+  const cap = shadowDailyCap(budget, env, nowMs);
   if (budget.todayUsd >= cap) return "daily_cap";
-  const credit = Number(env.OPENAI_MONTH_CREDIT_USD ?? "") || 100;
+  const credit = budget.allowanceUsd ?? (Number(env.OPENAI_MONTH_CREDIT_USD ?? "") || 100);
   const minLeft = Number(env.PROVIDER_SHADOW_MIN_LEFT_USD ?? "") || 20;
   if (credit - budget.monthOpenaiUsd < minLeft) return "month_left";
   return null;

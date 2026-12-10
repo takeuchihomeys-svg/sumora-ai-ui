@@ -1284,7 +1284,10 @@ async function shadowToOpenAI(body: AnthropicBody, routeName: string | null, con
   const on = await ps.providerShadowOnNow(conversationId); // 段階で読む（rollout_overrides・1分の控え）
   if (!on) return;
   const srv = await import("./provider-shadow-server");
-  const why = ps.shadowStopWhy({ routeName, conversationId, testMode, autoSend, on }, await srv.shadowBudgetNow());
+  // 2026-12-10 作業員F: 区切りの終わりの5日前からの影の上限の自動の寄せ（PROVIDER_SHADOW_AUTO_CAP・段の口・既定 off・上限 $20）
+  const sb0 = await srv.shadowBudgetNow();
+  const autoCapOn = sb0 ? await (await import("./rollout")).stageOnNow("PROVIDER_SHADOW_AUTO_CAP", conversationId).catch(() => false) : false;
+  const why = ps.shadowStopWhy({ routeName, conversationId, testMode, autoSend, on }, sb0 ? { ...sb0, autoCapOn } : null);
   if (why) { console.log(JSON.stringify({ tag: "provider-shadow:skip", routeName, why })); return; }
   const oa = readProviderTarget(process.env, "openai");
   if (!oa) return;
