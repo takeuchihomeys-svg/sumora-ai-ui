@@ -47,7 +47,9 @@ const fromMin = (min: number) => `${pad2(Math.floor(min / 60))}:${pad2(min % 60)
 
 /** 日の印（M/D・今日/明日/明後日(D日)・D日）と時間の幅を、文の順に読む */
 const TOKEN_RE =
-  /(?<range>(?<!\d)(?<sh>\d{1,2}):(?<sm>\d{2})\s*[〜~\-－ー]\s*(?<eh>\d{1,2}):(?<em>\d{2}))|(?<md>(?<![\d:])(?<mo>\d{1,2})\s*[\/／]\s*(?<mdd>\d{1,2})(?![\d:]))|(?<rel>明後日|あさって|明日|あした|本日|今日)(?:\s*\(\s*(?<reld>\d{1,2})\s*日?\s*(?:\(?[月火水木金土日]\)?)?\s*\))?|(?<dd>(?<![\d\/:月])(?<ddn>\d{1,2})\s*日(?!間|後|前|以内|程度|ほど|中|分))/g;
+  /((?<!\d)(\d{1,2}):(\d{2})\s*[〜~\-－ー]\s*(\d{1,2}):(\d{2}))|((?<![\d:])(\d{1,2})\s*[\/／]\s*(\d{1,2})(?![\d:]))|(明後日|あさって|明日|あした|本日|今日)(?:\s*\(\s*(\d{1,2})\s*日?\s*(?:\(?[月火水木金土日]\)?)?\s*\))?|((?<![\d\/:月])(\d{1,2})\s*日(?!間|後|前|以内|程度|ほど|中|分))/g;
+/** TOKEN_RE の組の番号（名前付きの組は tsc の target の外で通らない） */
+const G = { range: 1, sh: 2, sm: 3, eh: 4, em: 5, md: 6, mo: 7, mdd: 8, rel: 9, reld: 10, dd: 11, ddn: 12 } as const;
 
 /**
  * こちらの文から出した枠を読む（「明日(11日)13:00〜15:00 12日 15:00〜17:00」「12/11(木) 13:00〜15:00」）。
@@ -72,7 +74,7 @@ export function parseOfferedSlots(staffText: string | null | undefined, baseMs: 
   const out: OfferedSlot[] = [];
   const seen = new Set<string>();
   for (const m of t.matchAll(TOKEN_RE)) {
-    const g = m.groups ?? {};
+    const g = Object.fromEntries(Object.entries(G).map(([k, n]) => [k, m[n]])) as Record<keyof typeof G, string | undefined>;
     if (g.range) {
       if (cur === null || !Number.isFinite(cur)) continue;
       const s = Number(g.sh) * 60 + Number(g.sm);
