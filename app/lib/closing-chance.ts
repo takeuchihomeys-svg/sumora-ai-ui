@@ -13,6 +13,41 @@
 /** 竹内さんの手打ちの「決めに行く」文の印（申込で抑える・申込を勧める・審査に出す）。お客様が既に決めた後の手順（申込書・フォーマット）は入れない */
 // 2026-12-09 作業員L2: 竹内さんの申込の型「お申込しお部屋抑え」（し＋お部屋）も拾う（前は落ちていた・route:closing の数え方 v2）
 export const CLOSE_TEXT_RE = /お申し?込み?し(?:て)?(?:お部屋)?(?:を)?(?:抑|押さ)え|(?:申込|申し込み|お申込み?)(?:で|を)?(?:お部屋を)?(?:抑え|押さえ|進め|されますか|いかがでしょう|どうでしょう|頂けますと|して頂けますと|いただけますと)|(?:先に|まず)(?:お部屋を)?(?:抑え|押さえ)|審査(?:に|を)?(?:出し|進め|お出し|通し)(?:て(?:み)?)?(?:ませんか|ましょう|ますか|ても)/;
+/**
+ * 2026-12-10 作業員L2（統括役の頼み・route:closing の数え方 v3・KB「添えの締めの一文は決めに行く判断ではない」）:
+ *   「お気に召されましたらお申込しお部屋抑えさせて頂きます」は物件・見積の AIX に添える締めの一文（v2 で拾った見逃し8番は全部これ・ブレインは同じ AIX を5番で選んでいた）で、決めに行く判断ではない。
+ *   「お送り頂き次第／お送り頂きますと お申込しお部屋抑え」は、お客様が決めた後の申込の手順。この2つの文は決めに行く文に数えない（問いの「？」がある文は誘いなので数える）。「お気に召されましたお申込し」（ら の抜け）も添えに入れる。
+ *   「よろしければお申込しお部屋を抑えさせて頂きます」（お客様の問いへの答えの本体で勧める）は数える。
+ */
+export const ADDON_CLOSE_SENTENCE_RE = /(?:お気に召|気に入)[^。！!？?\n]{0,20}?(?:ました|ったら|たら)|お送り(?:頂|いただ)き(?:次第|ますと)/;
+/** 返信の締めの型の「申込の誘い」（guide-measure.closeKindOf・reply-direction の網）。v3＝「お申込しお部屋抑え」なし／v4＝あり（12/09）／v5＝あり・添えの締めと申込の手順の文を除く（12/10） */
+export function applyInviteOf(text: string, ver: "v3" | "v4" | "v5" = "v5"): boolean {
+  const t = String(text ?? "").normalize("NFKC");
+  if (/お申込み?(?:頂|いただ|下さ|ください|され)|お申込みで(?:お部屋を?)?(?:抑|押さ)え/.test(t)) return true;
+  if (ver === "v3") return false;
+  const hold = /お申し?込み?し(?:て)?(?:お部屋)?(?:を)?(?:抑|押さ)え/;
+  return ver === "v4" ? hold.test(t) : closeSentencesOf(t).some((s) => hold.test(s) && !isAddonCloseSentence(s));
+}
+/** 同じ書き手の AIX の後、この時間の内の手打ちの通は AIX に添えた文（次のお客様の通より前に限る＝呼ぶ側が渡す prior で決まる） */
+export const ADDON_AFTER_AIX_MS = 10 * 60_000;
+/** 文に分ける（改行・。！？の後） */
+export function closeSentencesOf(text: string): string[] {
+  return String(text ?? "").normalize("NFKC").split(/\n|(?<=[。!?])(?![。!?])/).map((s) => s.trim()).filter(Boolean);
+}
+/** 添えの締め・申込の手順の文か（問いの文は外さない） */
+export function isAddonCloseSentence(sentence: string): boolean {
+  const s = String(sentence ?? "").normalize("NFKC");
+  return ADDON_CLOSE_SENTENCE_RE.test(s) && !/[?？]/.test(s);
+}
+/** 決めに行く文（添えの締め・申込の手順の文を除く）の最初の1文。無ければ null */
+export function closeSentenceOf(text: string, re: RegExp = CLOSE_TEXT_RE): string | null {
+  return closeSentencesOf(text).find((s) => re.test(s) && !isAddonCloseSentence(s)) ?? null;
+}
+/** 手打ちの通が、同じ書き手の AIX の後 10分以内に添えた通か（prior＝同じ番の中で前に送った通・お客様の通を挟まない物だけ渡す） */
+export function isAddonAfterAix(m: { at: number; writer: string | null; aix: boolean }, prior: ReadonlyArray<{ at: number; writer: string | null; aix: boolean }>): boolean {
+  if (m.aix) return false;
+  return prior.some((p) => p.aix && p.writer === m.writer && p.at <= m.at && m.at - p.at <= ADDON_AFTER_AIX_MS);
+}
 /** 決めに行く AIX の種類（申込の後押し・審査の相談の電話）。application_push/confirm・format はお客様が決めた後の手順＝入れない */
 export function isClosingAix(aixType: string | null | undefined, customerText = ""): boolean {
   const t = String(aixType ?? "");
