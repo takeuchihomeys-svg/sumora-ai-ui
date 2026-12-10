@@ -2,7 +2,7 @@
 // 実行: npx tsx app/lib/__tests__/await-customer-promise.test.ts
 import { findAwaitCustomerConfirm, customerMaterialArrived, materialArrivedAt, ledgerAwaitCustomerPromiseOn } from "../await-customer-promise";
 import { classifyStaffTextForLedger, buildActionLedger, buildLedgerLinesForBrain } from "../action-ledger";
-import { promiseEventRows, planPromiseCompletion } from "../promise-calendar";
+import { promiseEventRows, planPromiseCompletion, planAwaitCustomerRelease } from "../promise-calendar";
 import { isWaitPromiseNotes } from "../promise-timing";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, extra: unknown = "") => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`, extra); } };
@@ -56,6 +56,13 @@ try {
   t("カレンダー: いつもの確認の約束は今まで通り（待ちにしない）", plainRows.length === 1 && !isWaitPromiseNotes(plainRows[0].notes), plainRows);
   const done = planPromiseCompletion([{ kind: "confirmation_reported", object: null }], [{ id: 1, event_type: wait[0].event_type, notes: wait[0].notes, is_done: false }]);
   t("待ちの行も確認した AIX で完了にできる", done.includes(1), done);
+  // 材料が届いたら待ちを外して届いた時刻へ（cron の calendar-auto-complete）
+  const wrow = { id: 7, notes: wait[0].notes, start_at: wait[0].start_at, created_at: o.sentAt, is_done: false };
+  t("待ちの解き: 了承だけでは解かない", planAwaitCustomerRelease([wrow], [{ text: "はい！お願いいたします", created_at: "2026-11-09T07:52:48Z" }], customerMaterialArrived).length === 0);
+  const rel = planAwaitCustomerRelease([wrow], [{ text: "はい！お願いいたします", created_at: "2026-11-09T07:52:48Z" }, { text: "https://suumo.jp/chintai/bc_2/", created_at: "2026-11-09T09:00:00Z" }], customerMaterialArrived);
+  t("待ちの解き: URL が届いたら印を外し届いた時刻へ", rel.length === 1 && rel[0].id === 7 && !isWaitPromiseNotes(rel[0].notes) && rel[0].notes.split("\n").length === wrow.notes.split("\n").length && rel[0].start_at === "2026-11-09T09:00:00.000Z", rel);
+  t("待ちの解き: 約束の前の材料は数えない", planAwaitCustomerRelease([wrow], [{ text: "https://suumo.jp/x", created_at: "2026-11-09T03:00:00Z" }], customerMaterialArrived).length === 0);
+  t("待ちの解き: 待ちでない行は触らない", planAwaitCustomerRelease([{ ...wrow, notes: got[0].notes }], [{ text: "https://suumo.jp/x", created_at: "2026-11-09T09:00:00Z" }], customerMaterialArrived).length === 0);
 } finally { if (prev === undefined) delete process.env.LEDGER_AWAIT_CUSTOMER_PROMISE; else process.env.LEDGER_AWAIT_CUSTOMER_PROMISE = prev; }
 
 console.log(`\n${pass} OK / ${fail} NG`);
