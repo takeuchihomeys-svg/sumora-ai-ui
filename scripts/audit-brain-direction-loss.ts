@@ -154,7 +154,8 @@ async function main() {
   const days = Math.max(1, Number(arg("days", "30")) || 30);
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  const day = new Date(nowMs + 9 * 3600_000).toISOString().slice(0, 10);
+  // 晩の鍵（F の nightKeyOf と同じ・JST の日付を12時で切る: 23:30 でも翌1時でも同じ day）
+  const day = new Date(nowMs + 9 * 3600_000 - 12 * 3600_000).toISOString().slice(0, 10);
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
 
   // 直った型（台帳の行の段が on／done）
