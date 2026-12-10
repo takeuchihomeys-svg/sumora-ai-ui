@@ -264,3 +264,9 @@
 - 効き: q615（2cb0feb7 11/15 約束の直後「いつ頂けますか」→property_send）・q616（fc32c8f3 12/08 こちらの通の後 afterOurs→property_send）
 - 守り: q617（3623ee42 11/15 約束の後に条件を足した）・q618（8739fa57 11/15 ピックアップの一文の後に条件）
 - spec は main を先に（c-aya の昼の合流）・写しへの同期は合流の後
+
+## 12/11 晩 CURRENT_PROPERTY_CARRY（F・枝 f-root-cause・コミット id 待ち）
+- 束 c-propcarry-f-1211: CURRENT_PROPERTY_CARRY=on・ブレインの段・--repeat=2。物差しは spec の property（current_property）と道
+- 効き: q619（dbe2cf9c 見積→セレニテ梅田北グランデ）・q620（7f73dc32 こちらの通の後→セリーニオルニス）・q621（fff5b6a3 GrandPaseo・発言がエリアの条件なので F の線では効かない恐れ）
+- 守り: q622（51bdf318 ポリアフを聞いた→今の物件はポリアフ）・q623（51bdf318 似た物件を探す）・q624（3623ee42 新しいエリア）
+- 注: 「null のまま」は spec の property では測れない（期待が空は採点しない）。守りは道と、別の建物の名前（q622）で見る。2cc8695b（こちらの探す約束の後）は正解の手が決まらないので外した

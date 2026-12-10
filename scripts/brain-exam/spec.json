@@ -14333,5 +14333,142 @@
   "addedBy": "作業員C（統括役 12/11・B21 約束が最後 守り）",
   "id": "q618",
   "addedAt": "2026-12-11"
+ },
+ {
+  "type": "今の物件の持ち越し",
+  "tags": [
+   "CURRENT_PROPERTY_CARRY",
+   "今の物件"
+  ],
+  "source": "F 12/11（効く番・前の番の物件）",
+  "conv": "dbe2cf9c-3a9a-4b4b-ae2c-2f599350e968",
+  "at": "2026-11-29T18:18:16.574Z",
+  "property": "セレニテ梅田北グランデ 1401号室",
+  "accept": [
+   "AIX:estimate_sheet",
+   "2段:estimate",
+   "返信"
+  ],
+  "why": "CURRENT_PROPERTY_CARRY の効き。「初期費用いくらですか？？」で、2回目のブレイン（00:01:52Z）の current_property が null になった（1回目はセレニテ梅田北グランデ 1401号室）。スタッフは 01:58Z に見積の約束→02:30Z にセレニテ梅田北グランデ 1401号室の見積を送った",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・CURRENT_PROPERTY_CARRY 効き）",
+  "id": "q619",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "今の物件の持ち越し",
+  "tags": [
+   "CURRENT_PROPERTY_CARRY",
+   "今の物件",
+   "こちらの通の後"
+  ],
+  "source": "F 12/11（効く番・発言が空）",
+  "conv": "7f73dc32-deb9-46c4-acef-b76a625ae75b",
+  "at": "2026-11-21T02:50:04.366Z",
+  "afterOurs": true,
+  "property": "セリーニオルニス",
+  "accept": [
+   "AIX:property_check_result",
+   "AIX:estimate_sheet"
+  ],
+  "why": "CURRENT_PROPERTY_CARRY の効き（こちらの通の後・お客様の発言なし）。02:49Z にこちらが3件の募集状況を確認する約束→ブレインの current_property が null。スタッフは 07:53Z に結果の AIX（セリーニオルニス 1202号室ほか）を押した",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・CURRENT_PROPERTY_CARRY 効き）",
+  "id": "q620",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "今の物件の持ち越し",
+  "tags": [
+   "CURRENT_PROPERTY_CARRY",
+   "今の物件"
+  ],
+  "source": "F 12/11（効く番）",
+  "conv": "fff5b6a3-bff2-4c95-a6d9-2893e7e4e9e0",
+  "at": "2026-11-19T07:20:04.952Z",
+  "property": "GrandPaseo south 302号室",
+  "accept": [
+   "2段:pickup",
+   "返信",
+   "AIX:property_check_result"
+  ],
+  "why": "CURRENT_PROPERTY_CARRY の効き（F の挙げた番）。同じ番の1回目のブレインは GrandPaseo south 302号室・2回目（07:21Z）は null。スタッフは 08:29Z にエリアの約束、08:31Z に Grand Paseo south の募集状況の結果を送った。※お客様の発言はエリアの条件（空・お礼ではない）なので、F の線では持ち越さない可能性あり＝結果を見て外すか決める",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・CURRENT_PROPERTY_CARRY 効き）",
+  "id": "q621",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "今の物件の持ち越しの守り",
+  "tags": [
+   "守り",
+   "CURRENT_PROPERTY_CARRY",
+   "今の物件"
+  ],
+  "source": "F 12/11（守る番・別の建物を聞いた）",
+  "conv": "51bdf318-9336-43e0-815d-877ad4675672",
+  "at": "2026-12-02T04:38:31.425Z",
+  "property": "ポリアフ",
+  "accept": [
+   "AIX:property_check_result",
+   "2段:check"
+  ],
+  "why": "守り: 別の建物（ポリアフ）を聞いた番。前の物件を持ち越さず、今の物件はポリアフ。スタッフは 04:48Z にポリアフの募集状況の結果の AIX を押した",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・CURRENT_PROPERTY_CARRY 守り）",
+  "id": "q622",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "今の物件の持ち越しの守り",
+  "tags": [
+   "守り",
+   "CURRENT_PROPERTY_CARRY"
+  ],
+  "source": "F 12/11（守る番・似た物件を探す）",
+  "conv": "51bdf318-9336-43e0-815d-877ad4675672",
+  "at": "2026-12-02T05:00:13.993Z",
+  "accept": [
+   "2段:pickup",
+   "返信"
+  ],
+  "asks": [
+   {
+    "q": "似たような物件もなさそうですよね",
+    "route": "promise",
+    "point": "ポリアフに似た間取りのお部屋を探す約束"
+   }
+  ],
+  "why": "守り: 似た物件を探す番（前の物件を持ち越して物件の AIX にしない）。スタッフは 05:09Z「ポリアフに似た間取りのお部屋探させていただきます」",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・CURRENT_PROPERTY_CARRY 守り）",
+  "id": "q623",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "今の物件の持ち越しの守り",
+  "tags": [
+   "守り",
+   "CURRENT_PROPERTY_CARRY"
+  ],
+  "source": "F 12/11（守る番・新しいエリアの条件）",
+  "conv": "3623ee42-b0c6-4af9-8823-11b2923a70b4",
+  "at": "2026-12-01T08:20:17.534Z",
+  "accept": [
+   "2段:pickup",
+   "返信"
+  ],
+  "asks": [
+   {
+    "q": "桜川・谷町四丁目・谷町六丁目で探している",
+    "route": "promise",
+    "point": "その周辺全域から条件に合うお部屋をピックアップしてお送りする約束"
+   }
+  ],
+  "why": "守り: 新しいエリアの条件の番（前の物件を持ち越さない）。スタッフは 08:24Z にピックアップの約束の返信",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・CURRENT_PROPERTY_CARRY 守り）",
+  "id": "q624",
+  "addedAt": "2026-12-11"
  }
 ]
