@@ -51,6 +51,7 @@ const body = (user: string, system = "あなたは不動産の仲介のブレイ
     assert.match(shadowMorningLine(v, null), /Claude の確かめ待ち/);
     assert.match(shadowMorningLine(v, "pass"), /通過/);
     assert.match(shadowMorningLine(v, null), /DeepSeek で off と on/);
+    assert.match(shadowMorningLine(v, null), new RegExp("違った " + v.differs + "・同じ " + v.same + "）"));
   });
   await t("入れ物: provider=deepseek の影だけ DeepSeek の流れ（willRouteAlt も true）・それ以外は今まで通り", () => {
     assert.equal(brainShadowDeepseekNow(), null);

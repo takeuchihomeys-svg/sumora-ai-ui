@@ -1,7 +1,7 @@
 // app/lib/__tests__/brain-shadow.test.ts — 影の比べの決まり（2026-12-06 作業員A）
 //   実行: npx tsx app/lib/__tests__/brain-shadow.test.ts
 import assert from "node:assert/strict";
-import { actionCodeOf, staffActionsOf, hitOf, outcomeOf, shadowVerdictOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, shadowMarkedFor, SHADOW_NO_MARK_NAME, shadowOutMarksOf } from "../brain-shadow";
+import { actionCodeOf, staffActionsOf, hitOf, outcomeOf, shadowVerdictOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, pickShadowTargetsByMarks, SHADOW_PER_TURN_MAX, shadowMarkedFor, SHADOW_NO_MARK_NAME, shadowOutMarksOf } from "../brain-shadow";
 import { runWithSwitchStage, brainShadowPreflightStop, BrainShadowPreflightStop, brainShadowNow, type SwitchStageCtx, type BrainShadowCtx } from "../switch-stage";
 
 let pass = 0;
@@ -100,6 +100,21 @@ const t = (name: string, fn: () => void | Promise<void>) => Promise.resolve(fn()
     assert.equal(pickShadowTargetByMarks(c, []), null);
     assert.ok(shadowMarkedFor({ target_mark: null }, ["a"]));
     assert.ok(!shadowMarkedFor({ target_mark: null }, []));
+  });
+  await t("multi-target: 印の出た対象を最大3つ・target_mark のある物を先に・1番は pickShadowTargetByMarks と同じ", () => {
+    const c = shadowCandidates(tg7, new Map(), (n) => n !== "ON_IN_PROD");
+    const marks = ["viewed_state", "route_backplan", "move_in_later_state", "pref_map"];
+    const got = pickShadowTargetsByMarks(c, marks);
+    assert.ok(got.length <= SHADOW_PER_TURN_MAX && got.length >= 1);
+    assert.equal(got[0].switch_name, pickShadowTargetByMarks(c.filter((x) => !!x.target_mark), marks)?.switch_name);
+    assert.ok(got.every((x) => shadowMarkedFor(x, marks)));
+    assert.equal(new Set(got.map((x) => x.switch_name)).size, got.length);
+    assert.equal(pickShadowTargetsByMarks(c, marks, 1).length, 1);
+    assert.deepEqual(pickShadowTargetsByMarks(c, []), []);
+    // 印の名前の無い候補は後ろ
+    const loose = [{ ...c[0], switch_name: "LOOSE", target_mark: null }, ...c];
+    const g2 = pickShadowTargetsByMarks(loose, marks, 10);
+    assert.equal(g2[g2.length - 1].switch_name, "LOOSE");
   });
   await t("multi: 印の無い番の行は判定の数に入れない", () => {
     const now = Date.parse("2026-12-09T00:00:00Z");
