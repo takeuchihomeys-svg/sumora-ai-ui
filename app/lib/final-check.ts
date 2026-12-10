@@ -118,6 +118,7 @@ import { claudeUsageUsd, usageFromAnthropic, isDeepseekPeakAt } from "./llm-pric
 import { confirmPriorPromiseOn, priorStaffConfirmObject } from "./confirm-prior-promise";
 import { fcFactsFromCompanyOn, companyPolicyBlockForCheck, standardNoticeLinesForCheck, nightPromiseRuleForCheck, gochougoDateAlignOn, hasConcreteSlot, gochougoCondTemplateOn, stripConditionTemplate } from "./final-check-facts-source";
 import { shouldDropEmptyEvidence } from "./final-check-empty-evidence";
+import { timeWordsLedgerOn } from "./time-words-ledger";
 
 export type CheckPass = "rule_check" | "anomaly_scan" | "context_check" | "meta";
 export type CheckSeverity = "block" | "warning" | "info";
@@ -470,7 +471,9 @@ function jstTime(iso: string | undefined): string {
     const t = Date.parse(iso);
     if (!Number.isFinite(t)) return "";
     const p = jstParts(t);
-    return ` (${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")} JST)`;
+    // 2026-12-10 作業員L2（PROMPT_TIME_WORDS_LEDGER・既定 off）: 時刻だけだと 9/23 の「年明けに連絡します」を今日の発言と読める（aya ae321772）→ 日付・曜日も付ける
+    const day = timeWordsLedgerOn() ? `${p.m}/${p.d}（${WEEKDAYS_JA[p.dow]}）` : "";
+    return ` (${day}${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")} JST)`;
   } catch { return ""; }
 }
 

@@ -5,6 +5,7 @@ import { GENERATION_SYSTEM } from "@/app/lib/line-reply-prompts";
 import { isUsableExampleText, fixExampleWeekdays } from "@/app/lib/example-hygiene";
 import { normalizeBannedPhrasing } from "@/app/lib/banned-phrasing";
 import { sanOf } from "@/app/lib/call-name-pick";
+import { timeWordsLedgerOn, buildTimeWordsLedger, nowFloorLine } from "@/app/lib/time-words-ledger";
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY?.replace(/\s/g, ""), defaultHeaders: { "anthropic-beta": "prompt-caching-2024-07-31" } });
 
@@ -14,7 +15,7 @@ export async function POST(req: NextRequest) {
   let body: {
     draft: string;
     customer_name?: string;
-    recent_messages?: Array<{ sender: string; text: string }>;
+    recent_messages?: Array<{ sender: string; text: string; createdAt?: string }>;
     conversation_status?: string;
   };
   try {
@@ -97,6 +98,11 @@ export async function POST(req: NextRequest) {
     .map((m) => `${m.sender === "customer" ? "お客様" : "スモラ"}: ${m.text}`)
     .join("\n");
 
+  // 2026-12-10 作業員L2（竹内さん「日付把握していない等も含めて根本的な部分の土台」・PROMPT_TIME_WORDS_LEDGER・既定 off）: 書き直す LLM に今日が無く履歴にも日付が無い（aya ae321772 の最終チェックの書き直しと同じ穴）→ 【現在時刻】と時の言葉の発言日を足す（time-words-ledger.ts）
+  const timeFloorNote = timeWordsLedgerOn()
+    ? `\n\n${nowFloorLine(Date.now())}${buildTimeWordsLedger((recent_messages ?? []).map((m) => ({ sender: m.sender, text: m.text, createdAt: m.createdAt ?? null })), Date.now())}`
+    : "";
+
   // キャッシュ分離: styleGuide+DB静的ルール+タスク指示（全顧客共通）→ 静的ブロック
   // knowledge/examples（動的DB取得）と name（顧客固有）→ 動的ブロック or user メッセージ
   const staticSystem = [
@@ -132,7 +138,7 @@ export async function POST(req: NextRequest) {
   if (dynamicSystemParts) systemBlocks.push({ type: "text", text: dynamicSystemParts });
 
   // name はキャッシュされる static ブロックから外して user メッセージに移動
-  const userMsg = `お客様名は「${name}」を使ってください。\n\n元の文章（この情報をそのまま使って整えてください）:\n${draft}${recentHistory ? `\n\n【直近の会話履歴（流れを踏まえて整形すること）】\n${recentHistory}` : ""}`;
+  const userMsg = `お客様名は「${name}」を使ってください。\n\n元の文章（この情報をそのまま使って整えてください）:\n${draft}${recentHistory ? `\n\n【直近の会話履歴（流れを踏まえて整形すること）】\n${recentHistory}` : ""}${timeFloorNote}`;
 
   try {
     const message = await client.messages.create({

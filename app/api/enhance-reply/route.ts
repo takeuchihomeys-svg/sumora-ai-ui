@@ -5,6 +5,7 @@ import { generateEmbedding } from "@/app/lib/knowledge-utils";
 import { isUsableExampleText, fixExampleWeekdays } from "@/app/lib/example-hygiene";
 // 2026-09-12 竹内方針E: 実例の注入前と出力に、生成と同じ決定論置換を通す
 import { normalizeBannedPhrasing } from "@/app/lib/banned-phrasing";
+import { timeWordsLedgerOn, buildTimeWordsLedger, nowFloorLine } from "@/app/lib/time-words-ledger";
 import { knowledgeHeading } from "@/app/lib/ack-form-takeuchi"; // 2026-10-13 棚卸しの表 8: 学習の見出しを返信生成と同じ形に（戻す KNOWLEDGE_HEADING_FORM=off）
 
 export const maxDuration = 30;
@@ -164,12 +165,12 @@ export async function POST(req: NextRequest) {
   if (!apiKey) return NextResponse.json({ ok: false, error: "ANTHROPIC_API_KEY not set" }, { status: 500 });
 
   let currentDraft: string, conversationState: string | undefined, customerName: string | undefined,
-    recentMessages: Array<{ sender: string; text: string }> | undefined, customerConditions: string | undefined,
+    recentMessages: Array<{ sender: string; text: string; createdAt?: string }> | undefined, customerConditions: string | undefined,
     customerSummary: string | undefined, activeTasks: string[] | undefined;
   try {
     ({ currentDraft, conversationState, customerName, recentMessages, customerConditions, customerSummary, activeTasks } = await req.json() as {
       currentDraft: string; conversationState?: string; customerName?: string;
-      recentMessages?: Array<{ sender: string; text: string }>; customerConditions?: string;
+      recentMessages?: Array<{ sender: string; text: string; createdAt?: string }>; customerConditions?: string;
       customerSummary?: string; activeTasks?: string[];
     });
   } catch {
@@ -203,6 +204,11 @@ export async function POST(req: NextRequest) {
     .map((m) => `${m.sender === "customer" ? "お客様" : "スモラ"}: ${m.text}`)
     .join("\n");
 
+  // 2026-12-10 作業員L2（竹内さん「日付把握していない等も含めて根本的な部分の土台」・PROMPT_TIME_WORDS_LEDGER・既定 off）: 書き直す LLM に今日が無く履歴にも日付が無い（aya ae321772 の最終チェックの書き直しと同じ穴）→ 【現在時刻】と時の言葉の発言日を足す（time-words-ledger.ts）
+  const timeFloorNote = timeWordsLedgerOn()
+    ? `\n${nowFloorLine(Date.now())}${buildTimeWordsLedger((recentMessages || []).map((m) => ({ sender: m.sender, text: m.text, createdAt: m.createdAt ?? null })), Date.now())}`
+    : "";
+
   const TASK_LABEL: Record<string, string> = { property_check: "物件確認", property_send: "物件出し" };
   const nameNote = customerName ? `お客様名：${customerName}さん` : "";
   const conditionsNote = customerConditions ? `\n【お客様の希望条件】\n${customerConditions}` : "";
@@ -223,7 +229,7 @@ export async function POST(req: NextRequest) {
   // knowledge/examples は user メッセージ側に移動（BASE_SYSTEM だけをキャッシュ）
   const userPrompt = `
 ${nameNote}${conditionsNote}${summaryNote}${taskNote}
-${stateNote}
+${stateNote}${timeFloorNote}
 
 【直近の会話】
 ${history || "なし"}

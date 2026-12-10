@@ -4699,7 +4699,7 @@ export default function Home() {
           customerConditions: enhanceConditions,
           customerSummary: linkedCustomerForEnhance?.ai_summary ?? undefined,
           customerName: preferredCustomerName,
-          recentMessages: msgs.slice(-25).map((m) => ({ sender: m.sender, text: m.text || "", imageUrl: m.imageUrl || undefined })),
+          recentMessages: msgs.slice(-25).map((m) => ({ sender: m.sender, text: m.text || "", imageUrl: m.imageUrl || undefined, createdAt: m.rawCreatedAt || undefined })),
           activeTasks: activeTaskTypes.length > 0 ? activeTaskTypes : undefined,
         }),
       });
@@ -9738,7 +9738,7 @@ export default function Home() {
                         if (!selectedConversation?.id) return;
                         setGenerating(true);
                         try {
-                          const recentMsgs = (selectedConversation.messages || []).slice(-10).map((m) => ({ sender: m.sender, text: m.text || "" }));
+                          const recentMsgs = (selectedConversation.messages || []).slice(-10).map((m) => ({ sender: m.sender, text: m.text || "", createdAt: m.rawCreatedAt || undefined }));
                           const res = await fetch("/api/polish-draft", {
                             method: "POST",
                             headers: { "Content-Type": "application/json" },
