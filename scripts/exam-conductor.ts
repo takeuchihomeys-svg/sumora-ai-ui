@@ -1943,6 +1943,13 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           writeFileSync(nbFile, JSON.stringify({ day: nb.day, at: new Date().toISOString() }));
           writeFileSync(join(ROOT, `${String(nb.job.createdAt).replace(/[:.]/g, "-")}-${nb.job.label}.json`), JSON.stringify(nb.job, null, 1));
           log(`夜の基準の依頼を積んだ: ${nb.job.label}（夜だけ流す）`);
+          // 2026-12-10 作業員F（竹内さん 12/10「オープンAIのAPI月５００ドル」・統括役の決め (c)）: 同じ問題をブレインだけ OpenAI で1回流す2つ目の目（基準の控えは書かない・止める EXAM_NIGHT_OPENAI_EYE=off）
+          try {
+            const { nightOpenaiEyeJob } = await import("./lib/exam-night-openai-eye");
+            const oa = nightOpenaiEyeJob(nb.job, nb.day, nightOnly, process.env);
+            if (oa.job) { writeFileSync(join(ROOT, `${String(nb.job.createdAt).replace(/[:.]/g, "-")}-${String(oa.job.label)}.json`), JSON.stringify(oa.job, null, 1)); log(`夜の2つ目の目（OpenAI）を積んだ: ${String(oa.job.label)}（${oa.why}）`); }
+            else log(`夜の2つ目の目（OpenAI）は積まない: ${oa.why}`);
+          } catch (e) { log(`夜の2つ目の目（OpenAI）を飛ばした: ${e instanceof Error ? e.message : e}`); }
         }
         // 2026-12-02 作業員D（EXAM_NIGHT_BASE_FOLLOW=on の時だけ・既定 off）: まだ流れていない今夜の夜の基準に、後から積まれた依頼の問題を足し、依頼より先に流す（exam-base-pin.followNightBase）
         if (nightBaseFollowOn() && nightOnly.length) {
