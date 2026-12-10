@@ -22,7 +22,11 @@ const arg = (k: string, d: string) => (process.argv.find((a) => a.startsWith(`--
 const DAYS = Number(arg("days", "30"));
 const JSON_OUT = arg("json", "");
 
-type Row = { conversation_id: string; created_at: string; suggested_action: string | null; decision_source: string | null; actual_aix_type: string | null; actual_check_pattern: string | null; actual_at: string | null; la: string | null; tm: string | null; tc: string | null; q: string[] | null };
+type Row = { conversation_id: string; created_at: string; suggested_action: string | null; suggested_reply_mode: string | null; decision_source: string | null; actual_aix_type: string | null; actual_check_pattern: string | null; actual_at: string | null; la: string | null; tm: string | null; tc: string | null; q: string[] | null };
+
+/** 最終の AIX（返信の道の番は action が残っていても AIX ではない＝初回の guard:first_contact が auto_reply＋action の形） */
+const finalAixOf = (r: Pick<Row, "suggested_action" | "suggested_reply_mode">): string | null => (r.suggested_reply_mode === "aix" ? r.suggested_action : null);
+const POST_APPLY = new Set(["applying", "application", "screening", "contract", "approved", "closed_won", "closed_lost", "lost"]);
 
 async function main() {
   const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hour12: false }).format(new Date()));
@@ -33,7 +37,7 @@ async function main() {
   const rows: Row[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await sb.from("brain_decision_logs")
-      .select("conversation_id, created_at, suggested_action, decision_source, actual_aix_type, actual_check_pattern, actual_at, la:digest->>la, tm:digest->>tm, tc:digest->>tc, q:digest->q")
+      .select("conversation_id, created_at, suggested_action, suggested_reply_mode, decision_source, actual_aix_type, actual_check_pattern, actual_at, la:digest->>la, tm:digest->>tm, tc:digest->>tc, q:digest->q")
       .gte("created_at", since).order("created_at", { ascending: true }).range(from, from + 999);
     if (error) throw new Error(error.message);
     rows.push(...((data ?? []) as Row[]));
@@ -49,7 +53,7 @@ async function main() {
   let diff = 0;
   for (const r of live) {
     if (!r.la) continue;
-    const raw = aixKey(r.la), fin = aixKey(r.suggested_action);
+    const raw = aixKey(r.la), fin = aixKey(finalAixOf(r));
     if (raw === fin) continue;
     diff++;
     const rule = winnerRule(r.decision_source);
@@ -70,8 +74,8 @@ async function main() {
   const clashEx: string[] = [];
   for (const r of live) {
     if (r.tm) bump(orders, r.tm.split(":")[0]);
-    const c = planFinalClash(r.tm, r.suggested_action);
-    if (c) { bump(clash, c); if (clashEx.length < 4) clashEx.push(`${r.conversation_id.slice(0, 8)}:${r.tm}/${aixKey(r.suggested_action)}`); }
+    const c = planFinalClash(r.tm, finalAixOf(r));
+    if (c) { bump(clash, c); if (clashEx.length < 4) clashEx.push(`${r.conversation_id.slice(0, 8)}:${r.tm}/${aixKey(finalAixOf(r))}`); }
     const kinds = twoPurposeKinds(parseTc(r.tc));
     if (!kinds) continue;
     bump(two, kinds);
@@ -90,6 +94,21 @@ async function main() {
   const red = await countShadowRedSent(sb as never, { nowMs: Date.now(), hours: days * 24 });
   lines.push(`\n## ④ 影が赤なのにそのまま出た`, shadowRedSentLine(red, days * 24));
   out.shadow_red = red;
+  // ④の2 机 not_aix→最終 AIX の番の全部（C の試験の問題の元・id8 と時刻 UTC・申込以降は外す）
+  {
+    const deskList: string[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data } = await sb.from("brain_decision_logs").select("conversation_id, created_at, suggested_action, suggested_reply_mode, conversation_status, sb:digest->ad->>sb")
+        .gte("created_at", since).eq("digest->ad->>sb", "not_aix").order("created_at", { ascending: true }).range(from, from + 999);
+      for (const d of (data ?? []) as Array<{ conversation_id: string; created_at: string; suggested_action: string | null; suggested_reply_mode: string | null; conversation_status: string | null }>) {
+        if (isTestConversation(d.conversation_id) || POST_APPLY.has(String(d.conversation_status ?? "")) || !finalAixOf(d)) continue;
+        deskList.push(`${d.conversation_id.slice(0, 8)} ${d.created_at.slice(0, 19)}Z ${aixKey(d.suggested_action)}`);
+      }
+      if (!data || data.length < 1000) break;
+    }
+    lines.push(`- 机 not_aix→最終 AIX の番（申込以降・テストを除く）${deskList.length}番:`, ...deskList.map((x) => `  - ${x}`));
+    out.desk_red_list = deskList;
+  }
 
   // ⑤ ピッカーのおすすめ
   const { data: logs } = await sb.from("aix_usage_logs").select("conversation_id, aix_type, check_pattern, app_sub_mode, picker_choices, created_at")
