@@ -222,7 +222,7 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
     if (ds) row.usd = Math.round(notes.reduce((a, c) => a + (c.ds?.usd ?? 0), 0) * 1e5) / 1e5;
     else { try { row.usd = Math.round((await usdBetween(o.conversationId, startedIso, new Date().toISOString())) * 1e5) / 1e5; } catch { row.usd = 0; } }
     // 1本目が比べられなかった番（off が無い）は足した対象も比べない（off を共有しているため）
-    const extraOut = row.error ? [] : extraRows.map((er) => { const { __onMeta: _m, ...rest } = er; void _m; return { ...rest, ms: row.ms }; });
+    const extraOut: Array<Record<string, unknown>> = row.error ? [] : extraRows.map((er) => { const { __onMeta: _m, ...rest } = er; void _m; return { ...rest, ms: row.ms }; });
     const { error } = await supabase.from("shadow_brain_runs").insert([row, ...extraOut]);
     if (error) console.warn("[brain-shadow] 記録に失敗:", error.message);
     console.log(JSON.stringify({ tag: "brain-shadow", conv: o.conversationId.slice(0, 8), sw: row.switch_name, multi: multi ? candidates.length : undefined, extra: extraOut.length ? extraOut.map((r) => r.switch_name) : undefined, provider, marked: row.marked ?? false, differs: row.differs ?? null, usd: row.usd, ms: row.ms, error: row.error ?? null, action_suffix: ds ? BRAIN_SHADOW_ACTION_SUFFIX : null }));
