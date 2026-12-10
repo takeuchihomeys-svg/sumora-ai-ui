@@ -229,12 +229,14 @@ export async function pickupTiersReasonFor(
       }))(sb, String(o.customerId));
       extraLayouts.push(...layoutsFromIntended(rows));
     }
+    const nIntended = extraLayouts.length; // #1074: 出所を分けて数える（意図の読み／画像の読み）
     if (twoTiers && tiersImageLayoutsOn() && (o.imageUrls ?? []).length) {
       const read = deps?.readImage ?? (async (url: string) => (await import("./image-read-ledger")).loadOrReadLedger(url, { conversationId: o.conversationId ?? null }));
       extraLayouts.push(...(await layoutsFromImages(o.imageUrls ?? [], read, deps?.budgetMs ?? IMAGE_LAYOUT_BUDGET_MS)));
     }
     const u = tierTwoUsed(t, [...o.layouts, ...extraLayouts]);
     if (extraLayouts.length && o.snap) o.snap.condition_tiers_layouts_extra = extraLayouts.slice(0, 12);
+    if (extraLayouts.length && o.snap) o.snap.condition_tiers_layouts_src = { intended: nIntended, image: extraLayouts.length - nIntended };
     const r: TiersReason = { guidance: tiersReasonGuidance(u), note: tiersReasonNote(u, lineOf(t)), used: !!u, words: pickupCondWordsOn() ? condWordsNote(t) : "", anchor: pickupAreaAnchorOn() ? areaAnchorNote(t) : "", extra: pickupAreaExtraReasonOn() ? areaExtraNote(t, o.wards ?? []) : "", fit: aixTierFitLineOn() ? tierFitSummary(t, o.sentLayouts ?? o.layouts) : "" };
     if (prefMapAixPickupOn()) {
       const pm = await import("./pref-map");

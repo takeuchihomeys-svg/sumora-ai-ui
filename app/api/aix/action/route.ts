@@ -188,6 +188,8 @@ import { pickupFocusOneEnabled, pickupFocusCandidates, pickupFocusNote , pickupS
 import { equipWishPickupOn, latestEquipWishTopics, equipWishPickupNote } from "@/app/lib/equip-wish-pickup";
 import { broughtMaterialLine, checkResultFormMaterial, aixCheckFormMaterialEnabled } from "@/app/lib/aix-brought-prefill";
 import { estimateImageRoleOn, estimateRoleUrls, estimateRoleRows } from "@/app/lib/estimate-image-role";
+import { noteWriterMark } from "@/app/lib/writer-mark";
+import { ensureWriterMarks, snapWithWriterMarks } from "@/app/lib/writer-mark-server"; // 2026-12-10 作業員C（#1074）: ログだけだった AIX の印を aix_generate_log.conditions_snapshot.writer_marks に残す
 
 export const maxDuration = 300;
 
@@ -1721,6 +1723,7 @@ const AIX_SUGGEST_TEMPLATE_CATEGORY: Record<string, string> = {
 
 async function handleAction(request: NextRequest): Promise<Response> {
   try {
+    const wmStore = ensureWriterMarks(); // #1074: この AIX の1回の印の器（試験の器があればそれ）
     const body = await request.json();
     // 2026-09-17 竹内（AIX キャッシュ点検）: 会話 ID を計測用ヘッダ（x-sumora-llm-conversation）へ。POST で run() した箱に入れる
     // 2026-09-26: 歯止め（申込以降・時刻の線）は本文を読む前に決める — DeepSeek に回る時は線より前の履歴をここで落とす
@@ -1770,6 +1773,7 @@ async function handleAction(request: NextRequest): Promise<Response> {
     //   既にある行は触らない（ignoreDuplicates）。詳しくは app/lib/estimate-image-role.ts。既定 on
     if (convId && estimateImageRoleOn()) {
       const roleUrls = estimateRoleUrls(body as { estimate_image_urls?: unknown; estimate_image_url?: unknown }, convId);
+      if (roleUrls.length) noteWriterMark("estimate_image_role", roleUrls.length); // #1074: after の外で数える
       if (roleUrls.length) after(async () => {
         const { error } = await supabase.from("image_details").upsert(estimateRoleRows(roleUrls, convId), { onConflict: "image_url", ignoreDuplicates: true });
         console.log(JSON.stringify({ tag: "aix:estimate-image-role", conversationId: convId, action: currentAction, n: roleUrls.length, error: error?.message ?? null }));
@@ -2552,7 +2556,7 @@ async function handleAction(request: NextRequest): Promise<Response> {
               conversation_id: conversationId,
               check_pattern: generateLogCheckPattern,
               generated_text: safeSlice(message, 2000),
-              conditions_snapshot: conditionsSnapshot,
+              conditions_snapshot: snapWithWriterMarks(conditionsSnapshot, wmStore), // 2026-12-10 作業員C（#1074）: ログだけだった AIX の印（writer_marks）も残す
             });
           } catch (e) {
             console.error("[aix/action] aix_generate_log insert failed (after callback):", e);
@@ -3341,7 +3345,7 @@ ${SMORA_COMMON_RULES}`;
       // 行 ID が無く見出しをそろえない時も、見出しの行（🌟／【】）の付記のかっこだけは外す（本文の他の行は触らない）
       if (listingNameStripEnabled()) {
         const st = stripListingAnnotationInHeads(message_text);
-        if (st.changed) { console.log(JSON.stringify({ tag: "aix:listing-name-stripped", conversationId })); message_text = st.text; }
+        if (st.changed) { console.log(JSON.stringify({ tag: "aix:listing-name-stripped", conversationId })); noteWriterMark("listing_name_stripped"); message_text = st.text; }
       }
       // 2026-09-18 竹内（𝒮 さん事例）「状況に合わせて、物件申込誘導するのと、物件1件しか送っていない場合は
       //   お送りさせて頂いたお部屋の中でもの部分はいれない」:
@@ -3460,6 +3464,7 @@ ${SMORA_COMMON_RULES}`;
           const rjDoc = { transcript: [rjLed?.transcript ?? "", ...pickupRowsForFacts.map((r) => r.pdf_text ?? "")].join("\n"), lines: rjLed?.lines ?? [] };
           const rjRes = rj.recJoFromLedgerOnly(message_text, rjDoc, rjMode);
           console.log(JSON.stringify({ tag: "aix:rec-jo-ledger", conversationId, mode: rjMode, skipped: rjRes.skipped, claims: rjRes.claims, kept: rjRes.kept, removed: rjRes.removed, ledger: !!rjLed, pickupRows: pickupRowsForFacts.length }));
+          if (rjRes.removed.length) noteWriterMark("rec_jo_removed", rjRes.removed.length); // #1074（rec_jo は既に conditions_snapshot にある・印の表とそろえる）
           conditionsSnapshot.rec_jo = { mode: rjMode, skipped: rjRes.skipped, claims: rjRes.claims, kept: rjRes.kept, removed: rjRes.removed };
           if (rjMode === "on") message_text = rjRes.text;
         }
@@ -4427,7 +4432,7 @@ ${aixPropertySendRules}
         message_text = sj.text;
         // 2026-12-03 作業員A（AIX_SEND_EMPTY_FALLBACK 既定 off・D の見つけ）: 部品が拾えず空の時は、段の材料を外して1回作り直す→駄目なら JSON の値を順に（空で返さない）
         const sfb = !message_text.trim() ? await (await import("@/app/lib/aix-send-fallback")).sendTextFallback({ raw: rawSendText, user: sendUserFinal, order: ["intro", "pickup", "expanded", "vacating", "invite", "calendar", "closing"].filter((k) => !(skipViewingInvite && (k === "invite" || k === "calendar"))), materialLines: [tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, tiersReason.pref ?? "", tiersReason.guidance], call: (u) => callClaude(sendSystemSpec, u, currentAction) }) : null;
-        if (sfb?.text) { message_text = sfb.text; console.warn(JSON.stringify({ tag: "aix:send-empty-fallback", action: currentAction, how: sfb.how, conversationId })); }
+        if (sfb?.text) { message_text = sfb.text; noteWriterMark("send_empty_fallback"); console.warn(JSON.stringify({ tag: "aix:send-empty-fallback", action: currentAction, how: sfb.how, conversationId })); }
         const propertySendComponents: Record<string, string> | null = sfb?.text ? sfb.parts : sj.salvaged ? null : sj.parts;
         // 2026-09-24: 果たす予定の無い確認の約束（駐車場・ペット・保証会社）を落とす（会話を合わせると同じ・監査で誤削除0）
         message_text = stripUnkeptConfirmPromiseLines(message_text).text;
@@ -6701,7 +6706,7 @@ ${SMORA_COMMON_RULES}
                 conversation_id: conversationId,
                 check_pattern: generateLogCheckPattern,
                 generated_text: safeSlice(exclusiveText, 2000),
-                conditions_snapshot: conditionsSnapshot,
+                conditions_snapshot: snapWithWriterMarks(conditionsSnapshot, wmStore), // 2026-12-10 作業員C（#1074）: ログだけだった AIX の印（writer_marks）も残す
               });
             } catch (e) {
               console.error("[aix/action] aix_generate_log insert failed (exclusive):", e);
@@ -8518,7 +8523,7 @@ ${(giShape === "list" ? GUARANTOR_INFO_STAFF_EXAMPLES : GUARANTOR_ANSWER_STAFF_E
             conversation_id: conversationId,
             check_pattern: generateLogCheckPattern,
             generated_text: safeSlice(cleanedMessage, 2000),
-            conditions_snapshot: conditionsSnapshot,
+            conditions_snapshot: snapWithWriterMarks(conditionsSnapshot, wmStore), // 2026-12-10 作業員C（#1074）: ログだけだった AIX の印（writer_marks）も残す
             ...(propertyDetails ? { property_details: propertyDetails } : {}),
           });
         } catch (e) {

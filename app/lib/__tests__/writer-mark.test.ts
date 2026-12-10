@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { noteWriterMark } from "../writer-mark";
-import { withWriterMarks, writerMarksNow, enterWriterMarks } from "../writer-mark-server";
+import { withWriterMarks, writerMarksNow, enterWriterMarks, ensureWriterMarks, snapWithWriterMarks } from "../writer-mark-server";
 import { SWITCH_WRITER_MARK } from "../../../scripts/lib/writer-marks-table";
 import { closingNote } from "../compose-value-slots";
 import { composeDropsDuplicate } from "../compose-blueprint";
@@ -55,12 +55,18 @@ const read = (p: string) => readFileSync(join(__dirname, "..", "..", "..", p), "
   ];
   for (const [f, re] of wires) t(`配線 ${f} ${re.source.slice(0, 40)}`, re.test(read(f)));
   // 表と配線がそろう（表の印は全部どこかで付く）
-  const all = ["app/lib/compose-blueprint.ts", "app/api/generate-reply/route.ts", "app/lib/compose-sentence-plan.ts", "app/lib/reply-context.ts", "app/lib/compose-decided.ts", "app/lib/compose-value-slots.ts", "app/lib/compose-brief-roles.ts", "app/lib/shared-property-ref.ts", "app/api/aix-template-generate/route.ts", "app/lib/second-message-scene.ts", "app/lib/two-message-plan.ts", "app/lib/recommend-appeal-points-server.ts", "app/lib/promise-read-mark.ts", "app/lib/appeal-effect-stuck.ts"].map(read).join("\n");
+  const all = ["app/lib/compose-blueprint.ts", "app/api/generate-reply/route.ts", "app/lib/compose-sentence-plan.ts", "app/lib/reply-context.ts", "app/lib/compose-decided.ts", "app/lib/compose-value-slots.ts", "app/lib/compose-brief-roles.ts", "app/lib/shared-property-ref.ts", "app/api/aix-template-generate/route.ts", "app/lib/second-message-scene.ts", "app/lib/two-message-plan.ts", "app/lib/recommend-appeal-points-server.ts", "app/lib/promise-read-mark.ts", "app/lib/appeal-effect-stuck.ts", "app/lib/recommend-rooms-jo.ts", "app/lib/hearing-known-tiers.ts", "app/api/aix/action/route.ts"].map(read).join("\n");
   for (const [sw, v] of Object.entries(SWITCH_WRITER_MARK)) t(`表の印 ${sw}=${v.mark} が付く所がある`, all.includes(`noteWriterMark("${v.mark}"`));
   // 試験の側
   t("brain-exam は書き手の印を全部残す", /const wm = prm\.writerMarksNow\(\); if \(wm\) row\.writerMarks = \{ \.\.\.\(row\.writerMarks \?\? \{\}\), \.\.\.wm \};/.test(read("scripts/brain-exam.ts")));
   t("exam-aix-text は1問ごとに器を入れ替えて行に残す", /wmS\.enterWriterMarks\(\)/.test(read("scripts/exam-aix-text.ts")) && /const wm = wmS\.writerMarksNow\(\); if \(wm\)/.test(read("scripts/exam-aix-text.ts")));
   t("書き手の印の口は node の部品を使わない（画面からも読める）", !/node:/.test(read("app/lib/writer-mark.ts")));
+  // 2026-12-10 作業員C（#1074）: 本番の AIX の送った記録に印を残す
+  await withWriterMarks(async () => { const st = ensureWriterMarks(); noteWriterMark("size_judge"); t("ensure は既にある器をそのまま返す（試験の器を壊さない）", st === ensureWriterMarks() && st.size_judge === 1); });
+  t("印が無ければ記録はそのまま（1字も変わらない）", JSON.stringify(snapWithWriterMarks({ a: 1 }, {})) === JSON.stringify({ a: 1 }) && JSON.stringify(snapWithWriterMarks({ a: 1 }, null)) === JSON.stringify({ a: 1 }));
+  t("印があれば writer_marks に写す", JSON.stringify(snapWithWriterMarks({ a: 1 }, { check_tiers: 2 })) === JSON.stringify({ a: 1, writer_marks: { check_tiers: 2 } }));
+  t("aix/action の送った記録3か所が印を写す", read("app/api/aix/action/route.ts").split("conditions_snapshot: snapWithWriterMarks(conditionsSnapshot, wmStore)").length - 1 === 3);
+  t("aix-template-generate の送った記録も印を写す", read("app/api/aix-template-generate/route.ts").includes("...snapWithWriterMarks({}, wmStoreT)"));
   console.log(`writer-mark: ${pass} 通過 / ${fail} 失敗`);
   if (fail) process.exit(1);
 })();

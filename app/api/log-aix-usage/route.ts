@@ -371,7 +371,8 @@ export async function POST(req: NextRequest) {
       send_keyword: typeof send_keyword === "string" && send_keyword.trim() ? send_keyword.trim().slice(0, 200) : null,
       picker_choices: pickerChoices,
       // 2026-10-01 竹内「AIX 開いたら確認した要件以外は全てセット」: 欄ごとの当たり（kept）を見張りで数え、当たりの低い欄から直す
-      prefill: sanitizePrefill(prefill),
+      // 2026-12-10 作業員C（#1074）: CHECK_NAME_FILL で物件名をサーバーが埋めた番を欄 check_name_fill で残す（今まではログ aix-log:check-name-fill だけで DB で数えられなかった）
+      prefill: checkFilled.length > 0 ? { ...(sanitizePrefill(prefill) ?? {}), check_name_fill: { value: checkFilled[0].slice(0, 80), source: "customer_shared" as const, kept: true } } : sanitizePrefill(prefill),
     };
     let { data: insertedLog, error } = await supabase.from("aix_usage_logs").insert(logRowInsert).select("id, created_at").maybeSingle();
     // 列を足す前の DB（migrate-schema 未適用）でも AIX の記録そのものは落とさない（picker_choices だけ外して入れ直す）

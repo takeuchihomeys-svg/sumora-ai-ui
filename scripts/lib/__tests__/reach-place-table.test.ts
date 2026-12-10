@@ -10,9 +10,9 @@ t("場所の字: 印の場所に中身がある", REACH_PLACES.every((r) => r.pl
 const np = noPlaceByOwner();
 t("印が無い: 持ち主ごと（A 5・L 1・D 2）", np.get("作業員A")?.length === 5 && np.get("作業員L")?.length === 1 && np.get("作業員D")?.length === 2, [...np].map(([k, v]) => [k, v.length]));
 t("効く所: 出口3種が入っている", ["final_check", "auto_gate", "reply_exit"].every((w) => REACH_PLACES.some((r) => r.where === w)));
-t("引き: reachPlaceOf", reachPlaceOf("AIX_CHECK_TIERS")?.kind === "log" && reachPlaceOf("NO_X") === null);
+t("引き: reachPlaceOf", reachPlaceOf("AIX_CHECK_TIERS")?.kind === "db" && reachPlaceOf("NO_X") === null);
 t("抜けの数え方: 頭が AIX でなくても中に字があれば拾う（前の数え方の穴）", reachPlaceGaps({ X_NEW: "場面の行（AIX の推し）" }, [], {}).includes("X_NEW"));
 t("抜けの数え方: 表の行が MARK_EXEMPT に無ければ抜け", reachPlaceGaps({}, [{ sw: "Y", where: "aix_writer", kind: "none", place: "無し…", addAt: "a", owner: "作業員A" }], {}).some((x) => x.startsWith("Y")));
-t("数: db 10・log 12・none 8（全 30・12/09 作業員C PREF_MAP_AIX_PICKUP を足した）", REACH_PLACES.length === 30 && REACH_PLACES.filter((r) => r.kind === "db").length === 10 && REACH_PLACES.filter((r) => r.kind === "log").length === 12);
+t("数: db 22・log 0・none 8（全 30・12/10 作業員C #1074〜1076 でログだけの12本を DB の入れ物へ）", REACH_PLACES.length === 30 && REACH_PLACES.filter((r) => r.kind === "db").length === 22 && REACH_PLACES.filter((r) => r.kind === "log").length === 0);
 console.log(`reach-place-table: ${pass} 通過・${fail} 失敗`);
 if (fail) process.exitCode = 1;

@@ -9,6 +9,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { ITEM_JA, type ConditionTiers, type CondItem } from "./condition-tiers";
+import { noteWriterMark } from "./writer-mark"; // 2026-12-10 作業員C（#1074）: ログだけだった印を AIX の送った記録（conditions_snapshot.writer_marks）に残す
 
 type Env = Record<string, string | undefined>;
 export const hearingKnownTiersOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_HEARING_KNOWN_TIERS", env, STAGE_OFF);
@@ -34,6 +35,7 @@ export async function hearingKnownNote(db: SupabaseClient, customerId: string | 
     const tiers = await loadTiers(db, String(customerId));
     const line = hearingKnownLine(tiers);
     if (line) console.log(JSON.stringify({ tag: "aix:hearing-known-tiers", items: knownItemsOf(tiers).length }));
+    if (line) noteWriterMark("hearing_known_tiers"); // 2026-12-10 作業員C（#1074）
     return line;
   } catch (e) {
     console.warn("[hearing-known-tiers] 段を読めなかった（無しで続ける）:", e instanceof Error ? e.message : String(e));

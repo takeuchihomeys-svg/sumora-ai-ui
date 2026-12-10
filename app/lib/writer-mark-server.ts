@@ -18,3 +18,16 @@ export function writerMarksNow(): WriterMarks | null {
   const st = als.getStore();
   return st && Object.keys(st).length ? { ...st } : null;
 }
+/** 2026-12-10 作業員C（#1074・統括役「AIX・出口の印がログだけで DB に残らない」）: 本番の AIX の入口で器を置く（既に器があればそれを使う＝試験の器を壊さない）。
+ *   返すのは器そのもの（after() の中でも同じ器を読めるように参照を持つ） */
+export function ensureWriterMarks(): WriterMarks {
+  const st = als.getStore();
+  if (st) return st;
+  const n: WriterMarks = {};
+  als.enterWith(n);
+  return n;
+}
+/** 送った記録（aix_generate_log.conditions_snapshot）に印を足す形（印が無ければ元のまま＝1字も変わらない） */
+export function snapWithWriterMarks<T extends Record<string, unknown>>(snap: T, st: WriterMarks | null | undefined): T | (T & { writer_marks: WriterMarks }) {
+  return st && Object.keys(st).length ? { ...snap, writer_marks: { ...st } } : snap;
+}
