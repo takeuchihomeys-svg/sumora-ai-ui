@@ -67,6 +67,7 @@ import { portalUrlsIn } from "../lib/portal-page-read";
 // 2026-10-13 竹内さん（くれあ）: 物件確認した（物件あった）で見積書を同封する時は物件ごとに［資料・見積書 → 費用の文］→ 最後に確認の結果の文。
 //   戻す: NEXT_PUBLIC_CHECK_RESULT_ESTIMATE_BUNDLE=off（今まで通りの並び）
 const CHECK_ESTIMATE_BUNDLE_ON = checkResultEstimateBundleOn(process.env.NEXT_PUBLIC_CHECK_RESULT_ESTIMATE_BUNDLE);
+import { aixTargetProperty, aixTargetPropertyOn } from "../lib/aix-target-property";
 import { propertyNamePrefill, meetingPropertyPrefill, areaFromConditions, customerTurnOf, sendModePrefill, prefillNote, summarizePrefillUse, type Prefilled } from "../lib/aix-prefill";import {
   buildCostExplainMessage, buildCostMechanismMessage, costExplainMissing, extractEstimateAmounts, mentionsBrokerFee, parseYen, LANDLORD_FEE_MONTH_OPTIONS,
 } from "../lib/cost-explain-text";
@@ -1641,8 +1642,22 @@ export default function AixModal({
       if (m.sender === "customer") continue;
       for (const n of extractPropertyLabels(m.text)) if (!staffSent.includes(n)) staffSent.push(n);
     }
-    return propertyNamePrefill({ pickupNames: prefillPropertyNames, customerSharedThisTurn: sharedThisTurn, staffSent, customerTurnText: turn.map((m) => m.text).join("\n") });
-  }, [recentMessages, customerPropertyBaseOptions, prefillPropertyNames]);
+    const input = { pickupNames: prefillPropertyNames, customerSharedThisTurn: sharedThisTurn, staffSent, customerTurnText: turn.map((m) => m.text).join("\n") };
+    // 2026-12-10 作業員D（竹内さん 12/10 P1・実例 54f412ce）: 対象の物件を1か所で決める（今までの先入れ → 新しいブレインの今の物件で、
+    //   お客様の発言か送ってきた物件に名前がある時だけ）。全部の AIX の物件名の欄はこの namePrefill から入る。
+    //   NEXT_PUBLIC_AIX_TARGET_PROPERTY=on の時だけ（既定 off＝今まで通り）
+    if (aixTargetPropertyOn(process.env.NEXT_PUBLIC_AIX_TARGET_PROPERTY)) {
+      const latestCustomerAt = [...msgs].reverse().find((m) => m.sender === "customer")?.rawCreatedAt ?? null;
+      return aixTargetProperty({
+        ...input,
+        brain: brainPropertyPick ?? null,
+        latestCustomerAt,
+        customerTexts: msgs.filter((m) => m.sender === "customer").map((m) => m.text),
+        customerShared: customerPropertyBaseOptions.map((c) => c.name),
+      });
+    }
+    return propertyNamePrefill(input);
+  }, [recentMessages, customerPropertyBaseOptions, prefillPropertyNames, brainPropertyPick]);
   const areaPrefill = useMemo(() => areaFromConditions(linkedCustomer?.conditions ?? customerConditions), [linkedCustomer?.conditions, customerConditions]);
   /** 欄に先に入れる（1欄1回・空の時だけ） */
   const applyPrefill = (field: string, p: Prefilled<string> | null, current: string, set: (v: string) => void) => {
