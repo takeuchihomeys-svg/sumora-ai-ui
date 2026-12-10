@@ -23,6 +23,8 @@ import { readTurn, partOf, safeKey, isFixedKey, ROOT_LAYERS, PART_JA, type RootT
 import { ledgerOfDs, ledgerOfExit } from "./lib/brain-override-ledger";
 import { nightKeyOf } from "./lib/exam-night-jobs";
 import { setupLlmTest } from "./lib/llm-test-harness";
+import { reconnectRowOf, type ReconnectRow } from "../app/lib/root-cause-reconnect";
+import { resolveReplyScene } from "../app/lib/reply-scene";
 
 const arg = (k: string, d: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? "").split("=")[1] || d;
 const has = (k: string) => process.argv.includes(`--${k}`);
@@ -149,6 +151,7 @@ async function main() {
   const harness = LLM_BUDGET > 0 ? await setupLlmTest(`root-cause-diff-${BACKFILL ? "past" : "recent"}`) : null;
   const spent = { usd: 0, calls: 0, fail: 0 };
   const out: TurnOut[] = [];
+  const reconnect: ReconnectRow[] = []; // --reconnect: 読み違いの番 → exam-cache/root-cause/reconnect-<日>.json（12/11 統括役 04:20 の下書き・つなぎは別）
   const eyes: Array<{ id8: string; conv8: string; customer: string; bdir: string; erdHead: string; raw: string; draft: string; sent: string; verdicts: TurnOut["verdicts"] }> = [];
   for (const r of turns) {
     const t: RootTurn = {
@@ -166,6 +169,10 @@ async function main() {
     const o: TurnOut = { id8: r.id.slice(0, 8), conv8: r.conversation_id.slice(0, 8), at: r.created_at, cell: r.cell, takeuchi: nearest(writerOf.get(r.conversation_id), r.created_at) === "takeuchi",
       split: items ? "llm" : "rule", verdicts: res.verdicts.map(({ part, kind, layer, key, pregen, why }) => ({ part, kind, layer, key, pregen, why })), staff: res.staff, brain: res.brain, match: res.match };
     out.push(o);
+    if (has("reconnect")) {
+      const row = reconnectRowOf({ conv: r.conversation_id, at: r.created_at, scene: resolveReplyScene({ customerText: t.customer }).scene, customer: maskText(t.customer), brainDir: maskText(t.brainDir), sent: maskText(t.sent), verdicts: res.verdicts, writer: o.takeuchi ? "takeuchi" : "unknown" });
+      if (row) reconnect.push(row);
+    }
     if (eyes.length < EXAMPLES && res.verdicts.some((v) => v.layer !== "wording") && new Set(res.verdicts.map((v) => v.layer)).size >= 2)
       eyes.push({ id8: o.id8, conv8: o.conv8, customer: maskText(t.customer).slice(0, 200), bdir: maskText(t.brainDir).slice(0, 300), erdHead: maskText(t.effectiveDir).slice(0, 120), raw: maskText(t.rawGen).slice(0, 400), draft: maskText(t.draft).slice(0, 400), sent: maskText(t.sent).slice(0, 400), verdicts: o.verdicts });
   }
@@ -214,6 +221,11 @@ async function main() {
   writeFileSync(join(CACHE, `${BACKFILL ? "past" : "recent"}-${day}.json`), JSON.stringify({ day, from, to, n, nT, spent, turns: out, eyes }, null, 1));
   if (!BACKFILL) writeFileSync(recentF, JSON.stringify({ day, keys: Object.fromEntries(ranked.map(([k, c]) => [k, c.all])) }));
 
+  if (has("reconnect")) {
+    writeFileSync(join(CACHE, `reconnect-${day}.json`), JSON.stringify({ day, from, to, rows: reconnect }, null, 1));
+    const rk = new Map<string, number>(); for (const x of reconnect) rk.set(x.key, (rk.get(x.key) ?? 0) + 1);
+    console.log(`\n■ つなぎ戻しの下書き reconnect-${day}.json: ${reconnect.length}行（場面が手本の外・お客様の文が空は除く）／ ${[...rk].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・")}`);
+  }
   if (!WRITE) { console.log("\n（書かない: --write で quality_daily へ）"); return; }
   const up: Array<{ day: string; metric: string; scope: string; value: number; n: number; source: string; detail: Record<string, unknown> }> = [];
   if (!BACKFILL) {

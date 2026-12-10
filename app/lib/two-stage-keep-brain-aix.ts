@@ -20,6 +20,30 @@ export function keepBrainAixKinds(env: Env = typeof process !== "undefined" ? pr
   const raw = (env.TWO_STAGE_KEEP_BRAIN_AIX_KINDS ?? "").trim();
   return raw ? raw.split(",").map((x) => x.trim()).filter(Boolean) : [...KEEP_BRAIN_AIX_KINDS_DEFAULT];
 }
+// 2026-12-11 作業員F（統括役 04:20・B21 の「直る34番」の目読み）: 「直る」の数え直し（scripts/audit-two-stage-brain-aix.ts の「線」）。
+//   pickup_unless_ack の「直る」34番のうち14番は、スタッフが先に約束の文を打ってから AIX（今の決まりどおり・約束→AIX）。すぐ AIX は20番。
+//   線＝番の直前のこちらの文がピックアップの約束（6時間以内）で、その後にお客様の発言が無い（会話の最後がこちらの約束）:
+//     約束が最後: すぐ AIX 11・約束 0・約束→AIX 0・一手なし 36（＝悪くなる0）
+//     約束の後にお客様が条件を足した・変えた: すぐ AIX 3・約束 12・約束→AIX 2（→約束が先＝今の決まり・KB cf241dbd・No.42(c)）
+//     約束なし: すぐ AIX 6・約束 22・約束→AIX 12（→約束が先）
+//   → 「約束が最後」の番だけ、ブレインの物件の AIX を約束に書き換えない（約束はもう送ってある・次は物件を送る番）。スイッチ TWO_STAGE_KEEP_AIX_AFTER_PROMISE（既定 off）
+export const twoStageKeepAixAfterPromiseOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("TWO_STAGE_KEEP_AIX_AFTER_PROMISE", env, STAGE_OFF);
+/** 「約束が最後」で下げてよい種類（30日で約束が最後の番に悪くなるが0）。brought_both は約束が最後の番が0件のため入れない */
+export const KEEP_AIX_AFTER_PROMISE_KINDS: readonly string[] = ["pickup_unless_ack"];
+export const PICKUP_PROMISE_RE = /ピックアップ(?:して|させて)|お送りさせて頂きます|確認(?:させて頂きます|出来次第|でき次第|しご連絡)|出次第|お調べ/;
+type Msg = { sender: string; text: string | null; created_at: string; is_aix_generated?: boolean | null };
+/** 会話の最後（画像・空を除く）がこちらの手打ちのピックアップの約束で、その後にお客様の発言が無く、6時間以内か（messages は新しい順） */
+export function promiseIsLast(messagesNewestFirst: readonly Msg[] | null | undefined, nowMs: number = Date.now()): boolean {
+  for (const m of messagesNewestFirst ?? []) {
+    const tx = String(m.text ?? "").trim();
+    if (m.sender === "customer") return false;
+    if (!tx || /^\[(?:画像|動画|スタンプ|ファイル)\]/.test(tx)) continue;
+    if (m.is_aix_generated) return false;
+    return PICKUP_PROMISE_RE.test(tx) && nowMs - Date.parse(m.created_at) < 6 * 3600_000;
+  }
+  return false;
+}
+
 /** 2段の出所（rule:two_stage_promise(<kind>)…）の種類 */
 export function twoStageKindOf(source: string | null | undefined): string | null {
   return String(source ?? "").match(/two_stage_promise\(([a-z_]+)\)/)?.[1] ?? null;
@@ -32,13 +56,19 @@ export function twoStageKindOf(source: string | null | undefined): string | null
 export function twoStageUnlessBrainAix<V extends { source: string }>(i: {
   twoStage: V; llmOwnAix: string | null; finalAix: string | null; decisionSource: string | null; firstContact?: boolean; postApply?: boolean;
   demoted: DemotedOverride[]; marks?: Record<string, number>; conversationId?: string | null; env?: Env;
+  /** 会話（新しい順）。渡された時だけ「約束が最後」（TWO_STAGE_KEEP_AIX_AFTER_PROMISE）を見る */
+  messagesNewestFirst?: readonly Msg[] | null; nowMs?: number;
 }): V | null {
-  if (!twoStageKeepBrainAixOn(i.env) || !i.llmOwnAix || !i.finalAix || i.llmOwnAix !== i.finalAix) return i.twoStage;
+  const byKind = twoStageKeepBrainAixOn(i.env), afterPromise = twoStageKeepAixAfterPromiseOn(i.env);
+  if ((!byKind && !afterPromise) || !i.llmOwnAix || !i.finalAix || i.llmOwnAix !== i.finalAix) return i.twoStage;
   if (i.firstContact || i.postApply || /first_contact/.test(`${i.decisionSource ?? ""} ${i.twoStage.source}`)) return i.twoStage;
   const kind = twoStageKindOf(i.twoStage.source);
-  if (!kind || !keepBrainAixKinds(i.env).includes(kind)) return i.twoStage;
-  addDemoted(i.demoted, { family: "two_stage_promise", src: `${i.twoStage.source}(brain_aix)`, would: "promise", brain: i.finalAix });
-  if (i.marks) i.marks.two_stage_keep_brain_aix = 1;
-  console.log(JSON.stringify({ tag: "brain:two-stage-keep-brain-aix", conversationId: i.conversationId ?? null, src: i.twoStage.source, aix: i.finalAix }));
+  if (!kind) return i.twoStage;
+  const viaKind = byKind && keepBrainAixKinds(i.env).includes(kind);
+  const viaPromise = !viaKind && afterPromise && KEEP_AIX_AFTER_PROMISE_KINDS.includes(kind) && promiseIsLast(i.messagesNewestFirst, i.nowMs);
+  if (!viaKind && !viaPromise) return i.twoStage;
+  addDemoted(i.demoted, { family: "two_stage_promise", src: `${i.twoStage.source}(${viaPromise ? "after_promise" : "brain_aix"})`, would: "promise", brain: i.finalAix });
+  if (i.marks) i.marks[viaPromise ? "two_stage_keep_aix_after_promise" : "two_stage_keep_brain_aix"] = 1;
+  console.log(JSON.stringify({ tag: "brain:two-stage-keep-brain-aix", conversationId: i.conversationId ?? null, src: i.twoStage.source, aix: i.finalAix, via: viaPromise ? "after_promise" : "kind" }));
   return null;
 }

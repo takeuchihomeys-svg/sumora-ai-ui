@@ -6831,7 +6831,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
           if (cw.replyOnly) { finalAix = null; sceneSignalCheckPattern = null; decisionSource = "brain:dplan_core"; }
         }
       }
-      if (twoStage && (twoStage = (await import("@/app/lib/two-stage-keep-brain-aix")).twoStageUnlessBrainAix({ twoStage, llmOwnAix, finalAix, decisionSource, postApply: isPostApplyStatus(convStatus), demoted: demotedOverrides, marks: materialMarks, conversationId }))) { // 2026-12-11 作業員F（TWO_STAGE_KEEP_BRAIN_AIX・既定 off）: ブレインが同じ出力で選んだ AIX は約束に書き換えない種類（名簿）だけ材料に下げる
+      if (twoStage && (twoStage = (await import("@/app/lib/two-stage-keep-brain-aix")).twoStageUnlessBrainAix({ twoStage, llmOwnAix, finalAix, decisionSource, postApply: isPostApplyStatus(convStatus), demoted: demotedOverrides, marks: materialMarks, conversationId, messagesNewestFirst: typedMessages }))) { // 2026-12-11 作業員F（TWO_STAGE_KEEP_BRAIN_AIX／会話の最後が約束なら TWO_STAGE_KEEP_AIX_AFTER_PROMISE・どちらも既定 off）: ブレインが同じ出力で選んだ AIX は約束に書き換えない種類（名簿）だけ材料に下げる
         console.log(JSON.stringify({ tag: "brain:two-stage", conversationId, from: finalAix, src: decisionSource, kind: twoStage.kind }));
         finalAix = null;
         sceneSignalCheckPattern = null;

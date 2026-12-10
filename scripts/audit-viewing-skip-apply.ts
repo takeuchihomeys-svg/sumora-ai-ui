@@ -80,15 +80,15 @@ const WHICH_ROOM_RE = /どちら|どの(?:お部屋|物件|号室)|どれ(?:に|
   for (const r of rowsI.slice(0, 12)) console.log(`  ${r.conv} ${r.at.slice(0, 16)} 申込${r.applied ? "あり" : "なし"} 次=${r.next}「${r.text}」`);
 
   // ---- (ii) ----
-  const logs = await pageAll<{ conversation_id: string; created_at: string; digest: Record<string, unknown> | null }>((a, b) =>
-    sb.from("brain_decision_logs").select("conversation_id, created_at, digest").gte("created_at", since).order("created_at").range(a, b));
+  const logs = await pageAll<{ conversation_id: string; created_at: string; digest: Record<string, unknown> | null; suggested_action?: string | null; suggested_reply_mode?: string | null; decision_source?: string | null }>((a, b) =>
+    sb.from("brain_decision_logs").select("conversation_id, created_at, digest, suggested_action, suggested_reply_mode, decision_source").gte("created_at", since).order("created_at").range(a, b));
   const logsByConv = new Map<string, typeof logs>();
   for (const l of logs) logsByConv.set(l.conversation_id, [...(logsByConv.get(l.conversation_id) ?? []), l]);
   const propOf = (d: Record<string, unknown> | null) => { const p = d?.prop; return typeof p === "string" && p.trim() && p !== "null" ? p.trim() : null; };
   const bkeyOf = (p: string) => p.normalize("NFKC").replace(/\s*\d+号室?$/, "").replace(/\s+/g, "").slice(0, 10);
   const roomOf = (p: string) => p.normalize("NFKC").match(/(\d{2,4})号/)?.[1] ?? null;
   const SEND_TYPES = new Set(["property_send", "property_recommendation", "property_pickup", "station_pickup"]);
-  const rowsII: Array<{ conv: string; at: string; prev: string; assumed: boolean; how: string; cust: string }> = [];
+  const rowsII: Array<{ conv: string; at: string; prev: string; assumed: boolean; how: string; cust: string; brain: string; staff: string }> = [];
   for (const [cid, ls] of logsByConv) {
     for (let i = 1; i < ls.length; i++) {
       const prev = propOf(ls[i - 1].digest); const cur = propOf(ls[i].digest);
@@ -104,13 +104,17 @@ const WHICH_ROOM_RE = /どちら|どの(?:お部屋|物件|号室)|どれ(?:に|
       const hitTxt = after.find((m) => { const tx = String(m.text ?? "").normalize("NFKC").replace(/\s+/g, ""); return (bk.length >= 3 && tx.includes(bk)) || (!!room && tx.includes(`${room}号`)); });
       const hitAix = aixAfter.find((x) => JSON.stringify(x.property_names ?? "").normalize("NFKC").replace(/\s+/g, "").includes(bk));
       const lastCust = [...between].reverse().find(isCust);
-      rowsII.push({ conv: id8(cid), at: ls[i].created_at, prev, assumed: !!(hitTxt || hitAix), how: hitAix ? `AIX ${hitAix.aix_type}` : hitTxt ? "スタッフの文" : "-", cust: mask(lastCust?.text ?? "") });
+      rowsII.push({ conv: id8(cid), at: ls[i].created_at, prev, assumed: !!(hitTxt || hitAix), how: hitAix ? `AIX ${hitAix.aix_type}` : hitTxt ? "スタッフの文" : "-", cust: mask(lastCust?.text ?? ""),
+        brain: `${ls[i].suggested_reply_mode ?? "-"}/${String(ls[i].suggested_action ?? "").slice(0, 60)} ds=${String(ls[i].decision_source ?? "").slice(0, 40)}`, staff: mask(String(hitTxt?.text ?? "")).slice(0, 90) });
     }
   }
   const asm = rowsII.filter((r) => r.assumed);
   console.log(`\n(ii) 前の番に物件・間に別の物件なし・今の番で current_property が null（${SMALL ? 1 : DAYS}日・ブレインの判断 ${logs.length}）: ${rowsII.length}番・${new Set(rowsII.map((r) => r.conv)).size}会話`);
   console.log(`  そのうち次のこちらの文・AIX（24時間）が前の物件を前提にした: ${asm.length}番（文 ${asm.filter((r) => r.how === "スタッフの文").length}・AIX ${asm.filter((r) => r.how.startsWith("AIX")).length}）`);
-  for (const r of asm.slice(0, EXAMPLES)) console.log(`  例 ${r.conv} ${r.at.slice(0, 16)} 前=${r.prev} 前提=${r.how} お客様「${r.cust}」`);
+  for (const r of asm.slice(0, EXAMPLES)) console.log(`  例 ${r.conv} ${r.at.slice(0, 16)} 前=${r.prev} 前提=${r.how} お客様「${r.cust}」` + (process.argv.includes("--detail") ? `
+      ブレイン ${r.brain}
+      こちら「${r.staff}」` : ""));
+  if (process.argv.includes("--only-ii")) return;
 
   // ---- (iii) 同じ建物の別の部屋に当たって見失う型（統括役 12/10 夕）: current_property が null の番を台帳で off/on 2回読み、
   //   off は「決まらない」で on（PROPERTY_THREAD_SAME_BUILDING_FOCUS）は1部屋に決まる番を数える

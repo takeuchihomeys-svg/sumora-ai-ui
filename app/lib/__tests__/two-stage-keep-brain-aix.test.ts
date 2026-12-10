@@ -21,5 +21,22 @@ t("名簿は env で広げられる", keepBrainAixKinds({ TWO_STAGE_KEEP_BRAIN_A
 { const b = base("pickup", { decisionSource: "guard:first_contact" }); t("守り: 初回の挨拶の番（B22）", twoStageUnlessBrainAix(b.args) !== null); }
 { const b = base("pickup", { postApply: true }); t("守り: 申込の後", twoStageUnlessBrainAix(b.args) !== null); }
 { const b = base("brought_estimate", { env: { ...ON, TWO_STAGE_KEEP_BRAIN_AIX_KINDS: "brought_estimate" } }); t("名簿を広げた種類は下げる", twoStageUnlessBrainAix(b.args) === null); }
+// 「約束が最後」（TWO_STAGE_KEEP_AIX_AFTER_PROMISE・12/11 目読み）: 実物の文（伏せ字）
+const NOW = Date.parse("2026-11-15T03:09:00Z");
+const PROMISE = { sender: "staff", text: "〇〇さん お世話になっております！！ かしこまりました！！ 南堀江・新町・桜川・西長堀周辺全域から家賃・共益費込みのお部屋ピックアップしてお送りさせて頂きます！！", created_at: "2026-11-15T03:06:00Z", is_aix_generated: false };
+const CUST_BEFORE = { sender: "customer", text: "事前に内覧させて頂ける物件何点か送って頂ければと思います", created_at: "2026-11-15T03:00:00Z" };
+const CUST_AFTER = { sender: "customer", text: "条件少し変更してもいいですか？ 桜川駅周辺の、ペット飼育可を追加でお願いします", created_at: "2026-11-15T03:08:00Z" };
+const AP = { TWO_STAGE_KEEP_AIX_AFTER_PROMISE: "on" };
+const ap = (msgs: unknown[], extra: Record<string, unknown> = {}) => base("pickup_unless_ack", { env: AP, messagesNewestFirst: msgs, nowMs: NOW, ...extra });
+{ const b = ap([PROMISE, CUST_BEFORE]); t("約束が最後（2cb0feb7 型）は物件の AIX のまま", twoStageUnlessBrainAix(b.args as never) === null && b.marks.two_stage_keep_aix_after_promise === 1 && /after_promise/.test(b.demoted[0]?.src ?? ""), b.demoted); }
+{ const b = ap([{ sender: "staff", text: "[画像]", created_at: "2026-11-15T03:07:00Z" }, PROMISE, CUST_BEFORE]); t("約束の後の画像は飛ばす", twoStageUnlessBrainAix(b.args as never) === null); }
+{ const b = ap([CUST_AFTER, PROMISE]); t("守り: 約束の後にお客様が条件を変えた（3623ee42 型）は約束が先", twoStageUnlessBrainAix(b.args as never) !== null && b.demoted.length === 0); }
+{ const b = ap([PROMISE, CUST_BEFORE], { nowMs: NOW + 7 * 3600_000 }); t("守り: 約束から6時間を超えた", twoStageUnlessBrainAix(b.args as never) !== null); }
+{ const b = ap([{ ...PROMISE, is_aix_generated: true }, CUST_BEFORE]); t("守り: 最後が AIX の文", twoStageUnlessBrainAix(b.args as never) !== null); }
+{ const b = ap([{ ...PROMISE, text: "かしこまりました！！ 11/26（木）ご案内させて頂きます！！" }, CUST_BEFORE]); t("守り: 最後のこちらの文が約束でない", twoStageUnlessBrainAix(b.args as never) !== null); }
+{ const b = base("brought_both", { env: AP, messagesNewestFirst: [PROMISE, CUST_BEFORE], nowMs: NOW }); t("守り: brought_both は約束が最後でも下げない（30日で0件）", twoStageUnlessBrainAix(b.args as never) !== null); }
+{ const b = ap([PROMISE, CUST_BEFORE], { env: {} }); t("既定 off は約束が最後でも約束", twoStageUnlessBrainAix(b.args as never) !== null); }
+{ const b = ap(undefined as never); t("会話を渡さない時は見ない", twoStageUnlessBrainAix(b.args as never) !== null); }
+{ const b = ap([PROMISE, CUST_BEFORE], { decisionSource: "guard:first_contact" }); t("守り: 初回の挨拶の番", twoStageUnlessBrainAix(b.args as never) !== null); }
 console.log(`two-stage-keep-brain-aix: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
