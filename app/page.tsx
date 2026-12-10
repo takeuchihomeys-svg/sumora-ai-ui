@@ -67,7 +67,7 @@ import { searchSplitView } from "./lib/search-result-split";
 import { QuotedReplyBanner, useQuotedMessages } from "./components/QuotedReplyBanner";
 import { LIST_CHIP, LIST_CHIP_TONE, propertyCheckTone } from "./lib/list-row-chip";
 import { latestCustomerTurnText, requestedViewingDatesFromMessages } from "./lib/viewing-date-request";
-import { suggestViewing, suggestPropertySend, suggestEstimate, suggestApplication, suggestKoshoParent, suggestMgmtCheck, suggestCostOrOther, suggestGreeting, type PickerMaterial, type CheckTopic } from "./lib/picker-suggest";
+import { suggestViewing, suggestPropertySend, suggestEstimate, suggestApplication, suggestKoshoParent, suggestMgmtCheck, suggestCostOrOther, suggestGreeting, type PickerMaterial, type PickerMetaMaterial, type CheckTopic } from "./lib/picker-suggest";
 // 2026-09-16 竹内（𝒮 さん事例）: 1日に出す時間は1つ。お客様が日にちを指定した日だけその日の空き時間を全部
 import { limitSlotsPerDay } from "./lib/viewing-slots";
 import { CALL_BUTTON_MESSAGE_TEXT } from "./lib/phone-call";
@@ -3426,17 +3426,38 @@ export default function Home() {
     );
   }, [filteredConversations, conversations, selectedId]);
   // 2026-12-10 作業員D（竹内さん 12/10 P1・実例 54f412ce）: 返信を勧めた番は suggested_aix_meta が空でブレインの今の物件が AIX に届かなかった。
-  //   NEXT_PUBLIC_AIX_TARGET_PROPERTY=on の時だけ、AIX を開いた時に last_brain_meta の物件の3つだけを読む（一覧の列には足さない・重い列を運ばない）
-  const [aixBrainMeta, setAixBrainMeta] = useState<{ conv: string; meta: { current_property?: unknown; current_properties?: unknown; analyzed_msg_ts?: unknown } | null } | null>(null);
+  //   NEXT_PUBLIC_AIX_TARGET_PROPERTY=on の時だけ、AIX を開いた時にブレインの今の物件を読む。
+  //   2026-12-10 統括役の決め（二重に読まない）: ピッカーのおすすめの材料（/api/picker-suggest-material・last_brain_meta）と同じ1回の読みと控えを使う（loadPickerMeta）
+  const pickerMetaCacheRef = useRef<Map<string, { at: number; mat: PickerMetaMaterial }>>(new Map());
+  const pickerMetaInflightRef = useRef<Map<string, Promise<PickerMetaMaterial | null>>>(new Map());
+  /** ピッカーのおすすめの材料（60秒の控え・同じ会話の読みは1本にまとめる） */
+  const loadPickerMeta = (cid: string): Promise<PickerMetaMaterial | null> => {
+    const cached = pickerMetaCacheRef.current.get(cid);
+    if (cached && Date.now() - cached.at < 60_000) return Promise.resolve(cached.mat);
+    const running = pickerMetaInflightRef.current.get(cid);
+    if (running) return running;
+    const pr = fetch(`/api/picker-suggest-material?conversation_id=${encodeURIComponent(cid)}`, { headers: INTERNAL_AUTH_HEADER, cache: "no-store" })
+      .then((r) => r.json())
+      .then((d: { ok?: boolean; material?: PickerMetaMaterial }) => {
+        if (!d?.ok || !d.material) return null;
+        pickerMetaCacheRef.current.set(cid, { at: Date.now(), mat: d.material });
+        return d.material;
+      })
+      .catch(() => null)
+      .finally(() => { pickerMetaInflightRef.current.delete(cid); });
+    pickerMetaInflightRef.current.set(cid, pr);
+    return pr;
+  };
+  // 2026-12-10 作業員D: 今の状況の「これからの内覧」（CustomerStateBar が読んだ物を受け取るだけ・AIX【待ち合わせ】の日時の先入れ・NEXT_PUBLIC_AIX_FIELD_PREFILL）
+  const [stateViewing, setStateViewing] = useState<{ conv: string; v: { ymd: string | null; time: string | null; name: string | null; source: "viewing_history" | "meeting_place" | "customer_accepted" | "staff_meeting_text" } | null } | null>(null);
+  const [aixBrainMeta, setAixBrainMeta] = useState<{ conv: string; meta: PickerMetaMaterial["brainPick"] } | null>(null);
   useEffect(() => {
     const convId = selectedConversation.id;
     if (!aixModalType || !convId || !aixTargetPropertyOn(process.env.NEXT_PUBLIC_AIX_TARGET_PROPERTY)) return;
     let alive = true;
-    void supabase.from("conversations")
-      .select("current_property:last_brain_meta->>current_property,current_properties:last_brain_meta->current_properties,analyzed_msg_ts:last_brain_meta->>analyzed_msg_ts")
-      .eq("id", convId).maybeSingle()
-      .then(({ data }) => { if (alive) setAixBrainMeta({ conv: convId, meta: (data as { current_property?: unknown; current_properties?: unknown; analyzed_msg_ts?: unknown } | null) ?? null }); });
+    void loadPickerMeta(convId).then((mat) => { if (alive) setAixBrainMeta({ conv: convId, meta: mat?.brainPick ?? null }); });
     return () => { alive = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aixModalType, selectedConversation.id]);
   const nacTalk = useNewArrivalCards(selectedConversation.id || null);
   const nacCounts = useNewArrivalCounts();
@@ -4095,7 +4116,6 @@ export default function Home() {
   // 2026-12-10 竹内さん（54f412ce「入居日について聞かれているのに初期費用について」）: おすすめは app/lib/picker-suggest.ts の1か所で決める。
   //   元は上から ①開いている確認の約束（check_tag）②ブレインの今の番の読み（customer_questions・turn_contract）③お客様の今の番の言葉。
   //   こちらの文（見積・物件のご紹介）は材料にしない。割れた時・根拠が無い時はおすすめを付けない（旧は直近20通の両側に正規表現を上から当て、決め打ちで一番上にした）
-  const pickerMetaCacheRef = useRef<Map<string, { at: number; mat: Pick<PickerMaterial, "checkObject" | "brainTexts" | "decisionSource"> }>>(new Map());
   const runPickerSuggest = (apply: (m: PickerMaterial) => void): (() => void) => {
     const cid = selectedConversation.id;
     const msgs = (selectedConversation.messages ?? []).slice(-20).map((m) => ({ sender: m.sender, text: m.text ?? "" }));
@@ -4108,14 +4128,9 @@ export default function Home() {
     apply(base);
     if (!cid) return () => {};
     let alive = true;
-    fetch(`/api/picker-suggest-material?conversation_id=${encodeURIComponent(cid)}`, { headers: INTERNAL_AUTH_HEADER, cache: "no-store" })
-      .then((r) => r.json())
-      .then((d: { ok?: boolean; material?: Pick<PickerMaterial, "checkObject" | "brainTexts" | "decisionSource"> }) => {
-        if (!d?.ok || !d.material) return;
-        pickerMetaCacheRef.current.set(cid, { at: Date.now(), mat: d.material });
-        if (alive) apply({ ...base, ...d.material, decisionSource: base.decisionSource ?? d.material.decisionSource ?? null });
-      })
-      .catch(() => {});
+    void loadPickerMeta(cid).then((mat) => {
+      if (mat && alive) apply({ ...base, ...mat, decisionSource: base.decisionSource ?? mat.decisionSource ?? null });
+    });
     return () => { alive = false; };
   };
   // viewing picker（2026-09-15 隼斗事例: 日程の変更・内覧日指定はお客様の今の番だけで読む・退去予定もこちらの文では見ない）
@@ -8374,6 +8389,7 @@ export default function Home() {
             conversationId={selectedConversation.id}
             refreshKey={`${selectedConversation.messages[selectedConversation.messages.length - 1]?.id ?? ""}:${selectedConversation.status}`}
             authHeader={INTERNAL_AUTH_HEADER}
+            onState={(cid, st) => setStateViewing({ conv: cid, v: st?.upcomingViewing ?? null })}
           />
 
           {/* 2026-10-08 竹内さんの決定②④: 申込から30日たった案件の結果の確認（成約した／審査落ち・切り替え／キャンセル／まだ手続き中）と、
@@ -12356,6 +12372,7 @@ export default function Home() {
             // 2026-12-10 作業員D: last_brain_meta（返信を勧めた番も・NEXT_PUBLIC_AIX_TARGET_PROPERTY=on の時だけ読む）。新しい方を採る
             aixBrainMeta?.conv === selectedConversation.id ? aixBrainMeta.meta : null,
           )}
+          viewingRecord={stateViewing?.conv === selectedConversation.id ? stateViewing.v : null}
           templateId={pendingTemplateSource?.id ?? undefined}
           onClose={() => {
             setAixModalType(null);

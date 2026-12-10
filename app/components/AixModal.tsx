@@ -68,6 +68,7 @@ import { portalUrlsIn } from "../lib/portal-page-read";
 //   戻す: NEXT_PUBLIC_CHECK_RESULT_ESTIMATE_BUNDLE=off（今まで通りの並び）
 const CHECK_ESTIMATE_BUNDLE_ON = checkResultEstimateBundleOn(process.env.NEXT_PUBLIC_CHECK_RESULT_ESTIMATE_BUNDLE);
 import { aixTargetProperty, aixTargetPropertyOn } from "../lib/aix-target-property";
+import { aixFieldPrefillOn, prefillMeetingDateTime, prefillVacateDate, prefillMoveInAvailable, type ViewingRecord, type PrevAixSend } from "../lib/aix-field-prefill";
 import { propertyNamePrefill, meetingPropertyPrefill, areaFromConditions, customerTurnOf, sendModePrefill, prefillNote, summarizePrefillUse, type Prefilled } from "../lib/aix-prefill";import {
   buildCostExplainMessage, buildCostMechanismMessage, costExplainMissing, extractEstimateAmounts, mentionsBrokerFee, parseYen, LANDLORD_FEE_MONTH_OPTIONS,
 } from "../lib/cost-explain-text";
@@ -170,6 +171,8 @@ interface AixModalProps {
    * 物件名の候補の一番上に出すだけ（先入れには使わない）
    */
   brainPropertyPick?: BrainPropertyPick | null;
+  /** 2026-12-10 作業員D: 内覧の記録（今の状況の upcomingViewing・待ち合わせの日時の先入れ・NEXT_PUBLIC_AIX_FIELD_PREFILL） */
+  viewingRecord?: ViewingRecord | null;
 }
 
 /** お客様が送った物件を畳まずに出す件数（これを超えた分だけ「他N件を見る」で畳む） */
@@ -621,6 +624,7 @@ export default function AixModal({
   onOpenTemplateFiltered,
   prefillPropertyNames,
   brainPropertyPick,
+  viewingRecord,
 }: AixModalProps) {
   const config = CONFIG[actionType];
   // AIX経由の全送信に isAix=true フラグを付与（挨拶判定から除外するため）
@@ -812,6 +816,9 @@ export default function AixModal({
   const aboutMoveInInput = useMemo(() => ({ propertyName: aboutPropName, roomNo: aboutRoomNo, status: aboutStatus, vacateDate: aboutVacateDate, moveInTiming: aboutTiming, guidance: null }), [aboutPropName, aboutRoomNo, aboutStatus, aboutVacateDate, aboutTiming]);
   // 物件の資料（この会話で読んだ書き写し）から読んだ既定値（読めない欄は null・空の欄だけ埋める）
   const [aboutFacts, setAboutFacts] = useState<PropertyAboutFacts | null>(null);
+  // 2026-12-10 作業員D（NEXT_PUBLIC_AIX_FIELD_PREFILL）: 資料の物件名が対象の物件と同じだったか・前の AIX の送信（入居可能日の確認の欄の先入れ）
+  const [aboutFactsMatched, setAboutFactsMatched] = useState(false);
+  const [prevAixSends, setPrevAixSends] = useState<PrevAixSend[]>([]);
   // 設備の名前はお客様の最新の問いから先に入れる（空の時だけ・スタッフが直せる）
   useEffect(() => {
     if (actionType !== "property_check_result" || checkPattern !== "sent_equipment" || equipmentName) return;
@@ -1668,18 +1675,43 @@ export default function AixModal({
     setPrefilled((prev) => ({ ...prev, [field]: p }));
   };
   // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件について の入力の既定値を、この会話で読んだ物件の資料から埋める（空の欄だけ・違えば直せる）
-  const aboutNameForFacts = checkPattern === "about_move_in" ? (aboutPropName || namePrefill?.value || "") : (mgmtGuarantorPropertyName || namePrefill?.value || "");
+  // 2026-12-10 作業員D: 確認した→管理会社→入居可能日（mgmt_move_in）も、スイッチ NEXT_PUBLIC_AIX_FIELD_PREFILL=on の時だけ同じ資料を読む（退去予定日・入居可能月の先入れ）
+  const fieldPrefillOn = aixFieldPrefillOn(process.env.NEXT_PUBLIC_AIX_FIELD_PREFILL);
+  const moveInFieldPrefill = fieldPrefillOn && actionType === "property_check_result" && checkPattern === "mgmt_move_in";
+  const aboutNameForFacts = checkPattern === "about_move_in" ? (aboutPropName || namePrefill?.value || "")
+    : moveInFieldPrefill ? (moveInPropName || namePrefill?.value || "")
+    : (mgmtGuarantorPropertyName || namePrefill?.value || "");
   useEffect(() => {
-    if (actionType !== "property_check_result" || checkVia !== "about" || !checkPattern || !ABOUT_VIA_PATTERNS.has(checkPattern) || !conversationId) return;
+    const aboutWay = actionType === "property_check_result" && checkVia === "about" && !!checkPattern && ABOUT_VIA_PATTERNS.has(checkPattern);
+    if ((!aboutWay && !moveInFieldPrefill) || !conversationId) return;
     let alive = true;
-    const q = new URLSearchParams({ conversation_id: conversationId, name: aboutNameForFacts, room: checkPattern === "about_move_in" ? aboutRoomNo : "" });
+    const q = new URLSearchParams({ conversation_id: conversationId, name: aboutNameForFacts, room: checkPattern === "about_move_in" ? aboutRoomNo : moveInFieldPrefill ? moveInRoomNo : "" });
+    if (moveInFieldPrefill) q.set("with_prev", "1");
     fetch(`/api/aix/property-about-facts?${q.toString()}`, { headers: INTERNAL_AUTH_HEADER })
       .then((r) => (r.ok ? r.json() : null))
-      .then((j: { facts?: PropertyAboutFacts | null } | null) => { if (alive) setAboutFacts(j?.facts ?? null); })
+      .then((j: { facts?: PropertyAboutFacts | null; source?: { matchedName?: boolean } | null; prev_sends?: PrevAixSend[] } | null) => {
+        if (!alive) return;
+        setAboutFacts(j?.facts ?? null);
+        setAboutFactsMatched(!!j?.source?.matchedName);
+        if (Array.isArray(j?.prev_sends)) setPrevAixSends(j!.prev_sends!);
+      })
       .catch(() => { /* 既定値なし */ });
     return () => { alive = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [actionType, checkVia, checkPattern, conversationId, aboutNameForFacts, aboutRoomNo]);
+  }, [actionType, checkVia, checkPattern, conversationId, aboutNameForFacts, aboutRoomNo, moveInFieldPrefill, moveInRoomNo]);
+  // 退去予定日・入居可能月（mgmt_move_in）: 資料（物件名が同じ時だけ）→ 前の AIX（同じ1物件の送信）。根拠が無ければ空のまま（aix-field-prefill.ts）
+  useEffect(() => {
+    if (!moveInFieldPrefill) return;
+    const m = { target: moveInPropName || namePrefill?.value || null, doc: aboutFacts ? { vacateDate: aboutFacts.vacateDate, moveInTiming: aboutFacts.moveInTiming, matchedName: aboutFactsMatched } : null, prevSends: prevAixSends };
+    applyPrefill("moveInVacateDate", prefillVacateDate(m), moveInVacateDate, setMoveInVacateDate);
+    const a = prefillMoveInAvailable(m);
+    if (a) {
+      applyPrefill("moveInMonth", { value: a.value.month, source: a.source, reason: a.reason }, moveInMonth, setMoveInMonth);
+      if (a.value.period && !moveInPeriod) setMoveInPeriod(a.value.period);
+    }
+  // 欄の値は「空か」を見るだけ（入れた後に動かさない）
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moveInFieldPrefill, aboutFacts, aboutFactsMatched, prevAixSends, namePrefill, moveInPropName]);
   useEffect(() => {
     if (actionType !== "property_check_result" || checkVia !== "about" || !checkPattern) return;
     const n = namePrefill;
@@ -1878,6 +1910,11 @@ export default function AixModal({
     { field: "aboutVacateDate", prefilled: prefilled.aboutVacateDate, final: aboutVacateDate },
     { field: "mgmtPetCondition", prefilled: prefilled.mgmtPetCondition, final: mgmtPetCondition },
     { field: "mgmtParkingFee", prefilled: prefilled.mgmtParkingFee, final: mgmtParkingFee },
+    // 2026-12-10 作業員D（NEXT_PUBLIC_AIX_FIELD_PREFILL）: 欄の先入れの当たりを数える
+    { field: "moveInVacateDate", prefilled: prefilled.moveInVacateDate, final: moveInVacateDate },
+    { field: "moveInMonth", prefilled: prefilled.moveInMonth, final: moveInMonth },
+    { field: "meetingDate", prefilled: prefilled.meetingDate, final: meetingDate },
+    { field: "meetingTime", prefilled: prefilled.meetingTime, final: meetingTime },
   ]);
 
   // 2026-09-27 竹内「ピッカー選択した部分の記録はない状態なのか／無ければそこも作っておく」:
@@ -1903,6 +1940,8 @@ export default function AixModal({
           contract_terms_items: checkPattern === "mgmt_contract_terms" ? contractTermsItems : null, rent_negotiation_result: checkPattern === "mgmt_rent_negotiation" ? rentNegotiationResult : null,
           parking_vacancy: mgmtParkingVacancy ?? nearbyParkingVacancy, pet_policy: mgmtPetPolicy, guarantor_type: mgmtGuarantorType,
           guidance: mgmtGuidanceType ?? mgmtGuarantorPushType, move_in_period: moveInPeriod, move_in_month: moveInMonth, vacate_date: moveInVacateDate,
+          // 2026-12-10 作業員D: 入居可能日の確認で確かめた物件（記録だけ・property_names には入れない＝送った物件に数えない）。次の先入れの根拠（aix-field-prefill.ts）
+          move_in_prop_name: checkPattern === "mgmt_move_in" && moveInPropName.trim() ? `${moveInPropName.trim()}${moveInRoomNo.trim() ? ` ${moveInRoomNo.trim().replace(/号室?$/, "")}号室` : ""}` : null,
           sent_property_count: sentPropertyCount, check_property_count: checkPropertyCount, viewing_continue: checkViewingContinue,
           application_invite: checkApplicationInvite, all_available: checkAllAvailable, estimate_text: checkIncludeEstimateText,
           recommend_index: checkRecommendProp, has_estimate_image: !!checkEstimateFile || checkPropEstimates.some(Boolean),
@@ -2315,6 +2354,17 @@ export default function AixModal({
     if (actionType !== "meeting_place") return;
     if (meetingDate) return; // 既に入力済みならスキップ
     if (extractDatetimeFiredRef.current) return; // 発火済みならスキップ
+    // 2026-12-10 作業員D（統括役の決め・NEXT_PUBLIC_AIX_FIELD_PREFILL=on）: 内覧の記録（今の状況の upcomingViewing）がある時はそちらを先に入れ、LLM を呼ばない。
+    //   LLM の読み（extract_datetime）はこちらの文も含む全部の発言から読む＝こちらの文だけで日時が決まり得た
+    if (fieldPrefillOn) {
+      const rec = prefillMeetingDateTime({ target: meetingPropertyName || namePrefill?.value || null, viewing: viewingRecord ?? null });
+      if (rec) {
+        extractDatetimeFiredRef.current = true;
+        applyPrefill("meetingDate", { value: rec.value.date, source: rec.source, reason: rec.reason }, meetingDate, setMeetingDate);
+        if (rec.value.time) applyPrefill("meetingTime", { value: rec.value.time, source: rec.source, reason: rec.reason }, meetingTime, setMeetingTime);
+        return;
+      }
+    }
 
     const allMsgs = (recentMessages || []).filter(
       (m: { sender?: string; text?: string }) => m.text && m.text !== "[画像]" && m.text !== "[動画]"
@@ -2340,7 +2390,8 @@ export default function AixModal({
         console.warn("[AixModal] 待ち合わせ日時の自動抽出失敗:", e);
       });
   // recentMessages を deps に含める（メッセージ読み込み後に再実行。meetingDate 設定後は早期リターンで冪等）
-  }, [actionType, recentMessages]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actionType, recentMessages, viewingRecord]);
 
   // 初期費用を説明: 直近の AIX【見積書送る】の「🌟〇〇円割引」「より〇〇円節約」を還元額・節約額の初期値にする（書き換え可）
   const costPrefilledRef = useRef(false);
