@@ -263,6 +263,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "COMPOSE_PHRASE_CATALOG", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）: 竹内さんの言い方の骨と割合の表（書き手の注記）
   { name: "COMPOSE_PLAN_ROWS_V2", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）: 設計図の1行を10欄に（書き手の注記）
   { name: "FC_KEEP_CHECK_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の指示）: ブレインが確認の約束を決めた番で、最終の点検の直し（ESTIMATE_NO_TRIGGER・TIMING_VOCAB_MISMATCH・AIX_BOUNDARY_PROMISE・SENSITIVE_CASE・RULE_VIOLATION）が消した確認の約束の文を戻す（keep-check-promise.ts）
+  { name: "FINAL_CHECK_SNS_SOURCE_ECHO", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役）: rule_check の SNS 言及の禁止を、お客様が送ってきた元を受ける言い方（お送り頂きましたTikTokのお部屋）に当てない（final-check-sns-source.ts・4e457b81）
   { name: "BRAIN_FLOW_SIGNALS", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
   { name: "PROMISE_DEADLINE_WORDS", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
   { name: "TASK_RESULT_TO_LEDGER", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
