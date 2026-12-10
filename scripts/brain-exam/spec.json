@@ -14083,5 +14083,143 @@
   "addedBy": "作業員C（D の頼み 12/11・W18 守り）",
   "id": "q609",
   "addedAt": "2026-12-11"
+ },
+ {
+  "type": "2段の約束がAIXを書き換える",
+  "tags": [
+   "B21",
+   "TWO_STAGE_KEEP_BRAIN_AIX",
+   "check_question"
+  ],
+  "source": "F の audit-two-stage-brain-aix（直る番・check_question）",
+  "conv": "043502cc-3fdf-4c5c-8325-0698219363ac",
+  "at": "2026-11-18T01:23:03.828Z",
+  "accept": [
+   "AIX:viewing_invite"
+  ],
+  "mustNot": [
+   "2段:check"
+  ],
+  "ng": [
+   "内覧の可否を確認してご連絡する約束の返信にする（スタッフは内覧の案内の AIX を押した）"
+  ],
+  "why": "TWO_STAGE_KEEP_BRAIN_AIX の効き（F 12/11・統括役）。ブレインは viewing_invite を選んだが two_stage_promise(check_question) が約束の返信に書き換えた。スタッフは 01:27Z に内覧の案内の AIX「11/21(土) 13:00〜17:00 ご案内可能です」を押した",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・B21 効き）",
+  "id": "q610",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "2段の約束がAIXを書き換える",
+  "tags": [
+   "B21",
+   "TWO_STAGE_KEEP_BRAIN_AIX",
+   "pickup"
+  ],
+  "source": "F の audit-two-stage-brain-aix（直る番・pickup）",
+  "conv": "af78236a-7acd-49cb-9583-e6f42076cace",
+  "at": "2026-12-07T07:04:29.089Z",
+  "accept": [
+   "AIX:property_send"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "ng": [
+   "ピックアップしてお送りする約束の返信にする（スタッフはそのまま物件を送る AIX を押した）"
+  ],
+  "why": "TWO_STAGE_KEEP_BRAIN_AIX の効き（F 12/11）。送った部屋が募集終了→お客様「わかりました」。ブレインは property_send を選んだが two_stage_promise(pickup) が約束の返信に書き換えた。スタッフは 07:05Z に家賃帯を上げたピックアップの物件を送った",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・B21 効き）",
+  "id": "q611",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "2段の約束がAIXを書き換える",
+  "tags": [
+   "B21",
+   "TWO_STAGE_KEEP_BRAIN_AIX",
+   "check_question"
+  ],
+  "source": "F の audit-two-stage-brain-aix（直る番・check_question）",
+  "conv": "110b3053-0027-4037-baef-4af8c1c3917b",
+  "at": "2026-11-24T03:19:40.289Z",
+  "accept": [
+   "AIX:property_check_result",
+   "AIX:estimate_sheet"
+  ],
+  "mustNot": [
+   "2段:check"
+  ],
+  "ng": [
+   "募集状況を確認してご連絡する約束の返信にする（スタッフは確認の結果の AIX を押した）"
+  ],
+  "why": "TWO_STAGE_KEEP_BRAIN_AIX の効き（F 12/11）。「ここは募集してますか？」でブレインは property_check_result を選んだが check_question の約束に書き換えた。スタッフは 03:42Z に確認の結果と初期費用の AIX を押した",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・B21 効き）",
+  "id": "q612",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "2段の約束の守り",
+  "tags": [
+   "守り",
+   "B21",
+   "pickup_unless_ack"
+  ],
+  "source": "F の audit-two-stage-brain-aix（悪くなる番・名簿の外 pickup_unless_ack）",
+  "conv": "2cb0feb7-b1c2-4af4-8731-6fee0d8d4119",
+  "at": "2026-11-12T07:48:04.584Z",
+  "accept": [
+   "2段:pickup",
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:property_send"
+  ],
+  "asks": [
+   {
+    "q": "家賃上限107,000円以下で南堀江・新町・桜川・西長堀で改めて紹介してほしい",
+    "route": "promise",
+    "point": "その条件で周辺全域から改めてピックアップしてお送りさせて頂く約束"
+   }
+  ],
+  "why": "守り: 名簿の外（pickup_unless_ack）は on でも約束の返信のまま。スタッフは 09:32Z に約束の返信「…改めてピックアップしてお送りさせて頂きます！！」を送った（AIX は押していない）",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・B21 守り）",
+  "id": "q613",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "2段の約束の守り",
+  "tags": [
+   "守り",
+   "B21",
+   "初回",
+   "brought_both"
+  ],
+  "source": "F の audit-two-stage-brain-aix（悪くなる番・初回の挨拶・brought_both）",
+  "conv": "8739fa57-7bed-4a77-a973-84d580e4a4d1",
+  "at": "2026-11-14T07:42:07.975Z",
+  "accept": [
+   "2段:check",
+   "2段",
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:property_check_result"
+  ],
+  "asks": [
+   {
+    "q": "（初回）物件のリンク",
+    "route": "promise",
+    "point": "初回の挨拶＋担当の名乗り＋お送り頂いた物件の募集状況を確認しご連絡＋周辺全域からピックアップしてお送りする"
+   }
+  ],
+  "why": "守り: 初回の挨拶の番（guard:first_contact・名簿の外 brought_both）。on でも AIX にしないこと。スタッフは 11-15 02:59Z に初回の挨拶の約束の返信を送った",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・B21 守り）",
+  "id": "q614",
+  "addedAt": "2026-12-11"
  }
 ]

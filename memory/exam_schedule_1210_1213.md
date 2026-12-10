@@ -252,3 +252,9 @@
 - 束 c-dirfull-d-1211: BRAIN_DIR_FULL=on・下書きの段・--repeat=2。67121e2ef が main に無ければ D の写しで回す
 - 効き: q556（fd241181 11/19・消えた手＝内覧・既存）・q608（54f412ce 11/15・消えた手＝申込）
 - 守り: q609（4e5daff0 12/10・方向の後ろに「頼まれていない内覧・申込の一文は足さない」・スタッフは内覧・申込なし）
+
+## 12/11 晩 TWO_STAGE_KEEP_BRAIN_AIX（F・B21・枝 f-root-cause・統括役の決め）
+- 束 c-b21-keepaix-f-1211: TWO_STAGE_KEEP_BRAIN_AIX=on・ブレインの段・--repeat=2。F のコミット（tsc-remote 0 待ち）が main に無ければ F の写しで回す
+- 効き: q610（043502cc check_question→viewing_invite）・q611（af78236a pickup→property_send）・q612（110b3053 check_question→property_check_result）
+- 守り: q613（2cb0feb7 名簿の外 pickup_unless_ack・約束の返信）・q614（8739fa57 初回の挨拶 brought_both）
+- 30日の当て（F）: 名簿 check_question・pickup だけなら直る3・悪くなる0。brought_estimate を足すと直る+5・悪くなる+1
