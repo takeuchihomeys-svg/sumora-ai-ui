@@ -11,7 +11,7 @@ import { stagedOnGlobal } from "./staged-global";
 
 type Env = Record<string, string | undefined>;
 export const DEPOSIT_KEY_FILL = "DEPOSIT_KEY_FILL";
-export const depositKeyFillOn = (env?: Env) => stagedOnGlobal(DEPOSIT_KEY_FILL, env);
+export const depositKeyFillOn = (env?: Env) => stagedOnGlobal("DEPOSIT_KEY_FILL", env); // 名前は文字列で直書き（stage-coverage の点検が読める形・12/10 作業員F）
 
 const half = (s: string) => s.normalize("NFKC");
 export type DkValue = { months: number | null; yen: number | null };
