@@ -175,6 +175,7 @@ import { stripVagueQuantifier, VAGUE_QUANTIFIER_NOTE } from "@/app/lib/vague-qua
 // 2026-09-18 竹内（ゆうこ事例）: 「全力でサポート」は同じ会話・同じ日に1回だけ（送りまくると言葉の重みが無くなる）
 import { sentFullSupportToday, stripRepeatedFullSupport, buildFullSupportNote } from "@/app/lib/full-support-line";
 import { buildRelativeDayNote, buildConversationClockNote } from "@/app/lib/relative-date";
+import { timeWordsLedgerOn, buildTimeWordsLedger } from "@/app/lib/time-words-ledger";
 // 2026-09-08 Fable5 G10/G26/G30: 主語判定・確認約束 verdict・冒頭挨拶の決定論（route / brain-core / final-check で四者同名）
 import { MOVE_OUT_PATTERN, classifyMoveOutSubject, moveOutEvidenceText, CURRENT_HOME_MOVEOUT_CLAUSE_RE, isMoveOutReleased, moveOutViewingVerdict, moveOutMsgsFromHistory, moveOutSwitchedToOtherProperty, type MoveOutSubject } from "@/app/lib/move-out-context";
 import { resolveConfirmationContext, applyAixTiming, findConfirmObject, type ConfirmationContextVerdict } from "@/app/lib/confirmation-context";
@@ -5942,6 +5943,12 @@ ${note}` : "";
       lastCustomerMsgAt && !Number.isNaN(Date.parse(lastCustomerMsgAt)) ? Date.parse(lastCustomerMsgAt) : null,
       Date.now(),
     );
+    // 2026-12-10 作業員L2（竹内さん「日付把握していない等も含めて根本的な部分の土台」・PROMPT_TIME_WORDS_LEDGER・既定 off）:
+    //   履歴の行に日付が無いので、時の言葉（年明け・来月・明日・〇月・先日…）を含む前の日の発言だけ発言日・何日前つきで渡す（time-words-ledger.ts・aya ae321772 の型）
+    const timeWordsLedgerNote = timeWordsLedgerOn()
+      ? buildTimeWordsLedger(recentMessages.map((m) => ({ sender: m.sender, text: m.text, createdAt: m.createdAt ?? null })), Date.now())
+      : "";
+    if (timeWordsLedgerNote) console.log(JSON.stringify({ tag: "reply:time-words-ledger", conversationId, rows: (timeWordsLedgerNote.match(/・\d{1,2}\/\d{1,2}（/g) ?? []).length }));
 
     // brain誘導型フェッチ仕様（v1: baseline = 従来動作と同一。T1動的選択は次フェーズ）
     // S-2: RAG（知識・実例・フレーズ）は searchState（viewing/closed_lost は proposing に畳んだ5段階）で引く
@@ -6486,7 +6493,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
       // 2026-09-17 あや事例: この会話で既に送った言い回しを渡して同じ文を繰り返させない（コピペに見える）
       // 2026-09-17 慶次事例: 謝っている場面は受け止めから入る
       // 2026-09-17 友哉事例: 既に届いている書類（PDF・書類の画像）をもう一度お願いさせない
-      tpoGuidanceNote + autoHintMaterialNote + relativeDayNote + conversationClockNote + buildPortalPromptNote(portalVerdict) + buildAvoidRepeatNote(usedSentences) + buildApologyNote(apologyVerdict.apology)
+      tpoGuidanceNote + autoHintMaterialNote + relativeDayNote + conversationClockNote + timeWordsLedgerNote + buildPortalPromptNote(portalVerdict) + buildAvoidRepeatNote(usedSentences) + buildApologyNote(apologyVerdict.apology)
         + (receivedDocs.length > 0 ? `\n\n${buildReceivedDocumentNote(receivedDocs)}` : "")
         // 2026-09-17 a🤫 事例: お客様が物件を2件以上送ってきた場面だけ「名前を並べたら数は書かない」を渡す
         + (customerSentMultipleProperties ? `\n\n${VAGUE_QUANTIFIER_NOTE}` : "")

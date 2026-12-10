@@ -117,6 +117,7 @@ import { wardOfPickupRow, moveInFactOfPickup, buildMoveInFactNote, findMoveInCla
 import { labelHistoryTextForAix, labelsPastPickupFor, isPastPickupSend, PAST_PICKUP_HISTORY_NOTE, parsePickupFact, buildPickupFactsNote, findPickupSendConflicts, restoreConditionDots, type PickupFact } from "@/app/lib/pickup-send-facts";
 // 2026-09-16 竹内（𝒮 さん事例）: 会話の時刻（履歴の行に時刻が無い）・「先程」の直し
 import { buildConversationClockNote, fixStaleRecentReference, absolutizeRelativeDays, jstDayLabel } from "@/app/lib/relative-date";
+import { timeWordsLedgerOn, buildTimeWordsLedger } from "@/app/lib/time-words-ledger";
 // 2026-09-16 竹内（𝒮 さん事例）: 1日に出す内覧の時間は1つ（お客様が日にちを指定した日だけ空き時間を全部）
 import { limitViewingSlotsInReply, stripDayAfterTomorrowLabel } from "@/app/lib/viewing-slots";
 // 2026-10-05 竹内（ゆいと事例）「日程はお客さんから指定がなければいれない」: 日程の材料が無いのに出た日程の段を落とす（内覧へ！の出口）
@@ -1921,8 +1922,12 @@ async function handleAction(request: NextRequest): Promise<Response> {
       .slice(-20);
     const labelPastPickup = labelsPastPickupFor(action);
     const pastPickupSendTexts = labelPastPickup ? historyRowsForAix.filter((m) => isPastPickupSend(m.sender, m.text)).map((m) => m.text) : [];
+    // 2026-12-10 作業員L2（PROMPT_TIME_WORDS_LEDGER・既定 off）: 履歴の行に日付が無い → 時の言葉を含む前の日の発言だけ発言日つきで（time-words-ledger.ts・生成・最終チェックと同じ関数）
+    const aixTimeWordsLedger = timeWordsLedgerOn()
+      ? buildTimeWordsLedger(recentMsgsForHistory.map((m) => ({ sender: m.sender, text: m.text, createdAt: (m as { rawCreatedAt?: string }).rawCreatedAt ?? null })), Date.now())
+      : "";
     const recentHistory = recentMsgsForHistory.length > 0
-      ? aixClockNote + "\n\n【直近の会話履歴（この流れを踏まえて文を作ること）】\n" +
+      ? aixClockNote + aixTimeWordsLedger + "\n\n【直近の会話履歴（この流れを踏まえて文を作ること）】\n" +
         historyRowsForAix
           .map((m) => `${m.sender === "customer" ? "お客様" : "スモラ"}: ${labelHistoryTextForAix(m.sender, m.text, { labelPastPickup })}`)
           .join("\n") +
