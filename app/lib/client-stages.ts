@@ -10,7 +10,7 @@
 type Env = Record<string, string | undefined>;
 
 /** 画面で段を揃える名前（増やす時は1行。画面で読まれる段のスイッチだけ） */
-export const CLIENT_STAGE_SWITCHES: ReadonlyArray<string> = ["ZERO_INITIAL_COST_COND", "AIX_CHOICE_SENDBACK_MARK", "AIX_CHOICE_SENDBACK_PRESELECT"];
+export const CLIENT_STAGE_SWITCHES: ReadonlyArray<string> = ["ZERO_INITIAL_COST_COND", "AIX_CHOICE_SENDBACK_MARK", "AIX_CHOICE_SENDBACK_PRESELECT", "CHECK_RESULT_AIX_OFFER", "STAFF_RESULT_TYPED_NUDGE"];
 
 type StagedFn = (name: string, env: Env, d: { kind: "off" }) => boolean;
 
