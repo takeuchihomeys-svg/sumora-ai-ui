@@ -117,6 +117,7 @@ import { claudeUsageUsd, usageFromAnthropic, isDeepseekPeakAt } from "./llm-pric
 import { confirmPriorPromiseOn, priorStaffConfirmObject } from "./confirm-prior-promise";
 import { fcFactsFromCompanyOn, companyPolicyBlockForCheck, standardNoticeLinesForCheck, nightPromiseRuleForCheck, gochougoDateAlignOn, hasConcreteSlot, gochougoCondTemplateOn, stripConditionTemplate } from "./final-check-facts-source";
 import { shouldDropEmptyEvidence } from "./final-check-empty-evidence";
+import { issueHead } from "./final-check-brain-keep";
 
 export type CheckPass = "rule_check" | "anomaly_scan" | "context_check" | "meta";
 export type CheckSeverity = "block" | "warning" | "info";
@@ -152,6 +153,10 @@ export interface CheckResult {
    *  最終 CheckResult は recheck で丸ごと置換されるため、revision_count>0 で issues が空になった時に
    *  「何を直したのか」を追える唯一の記録。みく事例は「誤った direction に合わせて1回書き換えて問題解消と表示した」が追跡不能だった */
   pre_revision_issues?: string[];
+  /** 2026-12-10 作業員D: 修正前の指摘の "CODE:message の頭 20字"（final-check-brain-keep.issueHead・書き直しの後の新しい違反を code＋中身で比べる）。JSONB のキー追加のみ */
+  pre_revision_heads?: string[];
+  /** 2026-12-10 作業員D: 書き直しを戻した理由（"brain_key"＝final-check-brain-keep・FC_REVISION_KEEP_BRAIN_KEY の時だけ）。JSONB のキー追加のみ */
+  revision_reverted?: string;
   /** 2026-10-08 竹内さん「最終チェックがボトルネックにならないように」: 書き直しを採った時の書き直す前の下書き（先頭600字）。
    *  書き直しが竹内さんの実送信から遠ざけたかを後で数えるため（それまで書き直す前の文はどこにも残っていなかった）。ログ tag final-check:revised にも出す */
   pre_revision_text?: string;
@@ -3919,6 +3924,9 @@ async function runFinalCheckWithRevisionCore(
   // 2026-09-10 Fable5: 最終 CheckResult は recheck で丸ごと置換されるため、修正前の指摘をここで保存する
   const preRevisionIssues = check1.issues.map((i) => `${i.code}:${i.severity}`);
   check1.pre_revision_issues = preRevisionIssues;
+  // 2026-12-10 作業員D（C と1つにまとめた FC_REVISION_KEEP_BRAIN_KEY・記録だけ）: code が同じでも中身が違う新しい違反を数えるため message の頭も残す
+  const preRevisionHeads = check1.issues.map(issueHead);
+  check1.pre_revision_heads = preRevisionHeads;
   // 9巡目（10/08）: 1回目の RULE_VIOLATION は直した後のトレーラーに中身が残らない（codes だけ）→ 誤発火の出所（どのルールを引用したか）を見るためにログに残す
   for (const i of check1.issues) {
     if (i.code === "RULE_VIOLATION") console.log(JSON.stringify({ tag: "final-check:rule-violation-first", severity: i.severity, message: String(i.message ?? "").slice(0, 200), evidence: String(i.evidence ?? "").slice(0, 120) }));
@@ -4031,6 +4039,7 @@ async function runFinalCheckWithRevisionCore(
       recheck.revised_text = revised;
       recheck.revision_count = 1;
       recheck.pre_revision_issues = preRevisionIssues;
+      recheck.pre_revision_heads = preRevisionHeads;
       recheck.pre_revision_text = draft.slice(0, 600);
       if (sfW.applied.length) recheck.revision_surface_fixes = sfW.applied.slice(0, 8);
       console.log(JSON.stringify({ tag: "final-check:revised", path: "warning", codes: preRevisionIssues, before: draft.slice(0, 300), after: revised.slice(0, 300) }));
@@ -4123,6 +4132,7 @@ async function runFinalCheckWithRevisionCore(
 
   bestCheck.revision_count = revisionCount;
   bestCheck.pre_revision_issues = preRevisionIssues;
+  bestCheck.pre_revision_heads = preRevisionHeads;
   if (bestDraft !== draft) {
     bestCheck.pre_revision_text = draft.slice(0, 600);
     console.log(JSON.stringify({ tag: "final-check:revised", path: "block", codes: preRevisionIssues, before: draft.slice(0, 300), after: bestDraft.slice(0, 300) }));

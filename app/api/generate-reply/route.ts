@@ -150,6 +150,7 @@ import {
 import { resolveAddressNameForConversation } from "@/app/lib/address-name-server";
 import { createExitRecorder, withFcRemoved } from "@/app/lib/exit-edits";
 import { keepCheckPromiseAtExit, brainDecidedCheckPromise } from "@/app/lib/keep-check-promise";
+import { keepBrainKeyAtExit, issueHead } from "@/app/lib/final-check-brain-keep";
 import { isEvaluativePrinciple, principleEvalFilterEnabled } from "@/app/lib/principle-eval";
 import { estimateRedeclareArmed, vacancyRedeclareArmed, brainKeepsRedeclare, logMatchesCurrent, ESTIMATE_REDECLARE_WINDOW_MS } from "@/app/lib/redeclare-gate";
 import { fcKeepsBrainSentence } from "@/app/lib/final-check-answer-keep";
@@ -7312,7 +7313,10 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                 // 2026-10-14 区切り1: 最終チェックの書き直し（引き金の指摘コード＋書き直しの後の applySurfaceFixes）を出口として残す（DOUBLE_DECLARATION の削除もここに出る）
                 exitRec.record(1, "final_check_revision", draftBody, loop.finalDraft, [...(loop.finalCheck.pre_revision_issues ?? []), ...(loop.finalCheck.revision_surface_fixes ?? []).map((f) => `surface:${f}`)]);
                 // 2026-12-10 作業員D: ブレインが確認の約束を決めた番で、点検の直しが確認の約束の文を消したら戻す（keep-check-promise・既定 off FC_KEEP_CHECK_PROMISE）
-                draftBody = exitRec.record(1, "keep_check_promise", loop.finalDraft, keepCheckPromiseAtExit({ before: draftBody, after: loop.finalDraft, codes: loop.finalCheck.pre_revision_issues ?? [], brainCheck: brainDecidedCheckPromise(brainMeta, turnContract), conversationId, where: "revision1" })); // ベスト草稿（成功時=修正版 / 修正不能時=元ドラフト）
+                // 2026-12-10 作業員D（C の D 案と1つ・竹内さん 12/10 夕「最終チェックもボトルネックにならないよう仕組化」）: 書き直しがブレインの方針の要の語を消した／code＋中身で新しい block を作ったら書き直しの前に戻す（final-check-brain-keep・既定 off FC_REVISION_KEEP_BRAIN_KEY）
+                const fcAfter1 = exitRec.record(1, "keep_brain_key", loop.finalDraft, keepBrainKeyAtExit({ before: draftBody, after: loop.finalDraft, direction: brainMeta?.reply_direction ?? null, preCodes: loop.finalCheck.pre_revision_issues ?? [], preHeads: loop.finalCheck.pre_revision_heads, postHeads: loop.finalCheck.issues.map(issueHead), postBlockCodes: loop.finalCheck.issues.filter((i) => i.severity === "block").map((i) => i.code), conversationId, where: "revision1" }));
+                if (fcAfter1 !== loop.finalDraft) finalCheck.revision_reverted = "brain_key";
+                draftBody = exitRec.record(1, "keep_check_promise", fcAfter1, keepCheckPromiseAtExit({ before: draftBody, after: fcAfter1, codes: loop.finalCheck.pre_revision_issues ?? [], brainCheck: brainDecidedCheckPromise(brainMeta, turnContract), conversationId, where: "revision1" })); // ベスト草稿（成功時=修正版 / 修正不能時=元ドラフト）
                 if (finalCheck.revision_count === undefined) finalCheck.revision_count = 0;
                 finalCheck.regen_count = 0;
                 // ─── 最終チェック問題→フィードバック再生成ループ（最大1リトライ）────
@@ -7418,7 +7422,9 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                       const loop2Budget = Math.max(20000, 150000 - (Date.now() - finalCheckStart));
                       const loop2 = await runFinalCheckWithRevision(gen2Body, finalCheckCtx, Math.min(60000, loop2Budget));
                       exitRec.record(2, "final_check_revision", gen2Body, loop2.finalDraft, [...(loop2.finalCheck.pre_revision_issues ?? []), ...(loop2.finalCheck.revision_surface_fixes ?? []).map((f) => `surface:${f}`)]);
-                      draftBody = exitRec.record(2, "keep_check_promise", loop2.finalDraft, keepCheckPromiseAtExit({ before: draftBody, after: loop2.finalDraft, codes: [...retryIssuesDedup.map((it) => `${it.code}:${it.severity}`), ...(loop2.finalCheck.pre_revision_issues ?? [])], brainCheck: brainDecidedCheckPromise(brainMeta, turnContract), conversationId, where: "regen" }));
+                      const fcAfter2 = exitRec.record(2, "keep_brain_key", loop2.finalDraft, keepBrainKeyAtExit({ before: gen2Body, after: loop2.finalDraft, direction: brainMeta?.reply_direction ?? null, preCodes: loop2.finalCheck.pre_revision_issues ?? [], preHeads: loop2.finalCheck.pre_revision_heads, postHeads: loop2.finalCheck.issues.map(issueHead), postBlockCodes: loop2.finalCheck.issues.filter((i) => i.severity === "block").map((i) => i.code), conversationId, where: "regen" }));
+                      if (fcAfter2 !== loop2.finalDraft) loop2.finalCheck.revision_reverted = "brain_key";
+                      draftBody = exitRec.record(2, "keep_check_promise", fcAfter2, keepCheckPromiseAtExit({ before: draftBody, after: fcAfter2, codes: [...retryIssuesDedup.map((it) => `${it.code}:${it.severity}`), ...(loop2.finalCheck.pre_revision_issues ?? [])], brainCheck: brainDecidedCheckPromise(brainMeta, turnContract), conversationId, where: "regen" }));
                       finalCheck = loop2.finalCheck;
                       // 2026-09-21 竹内: 2回目のチェックでも文体・構成は見せない（1回目と同じ絞り込み）
                       finalCheck.issues = splitFinalCheckIssues(finalCheck.issues).shown;
@@ -7916,6 +7922,10 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
               materials: pairContext.materials,
               namedProperty: pairContext.namedProperty,
               preRevisionCodes: finalCheck.pre_revision_issues ?? [],
+              // 2026-12-10 作業員D: 書き直しの前後の指摘を code＋中身の頭で（scripts/audit-final-check-health.ts の新しい違反の数え・JSONB のキー追加のみ）
+              preRevisionHeads: finalCheck.pre_revision_heads ?? null,
+              finalCheckHeads: finalCheck.issues.map(issueHead),
+              revisionReverted: finalCheck.revision_reverted ?? null,
               finalCheckGate: finalCheckGateLog, // 2026-10-02 最終チェックの要否（影の運用の記録・scripts/audit-final-check-gate.ts ⑦）
               unanchoredConditionEchoes: finalDraftText
                 ? findUnanchoredConditionEchoes(

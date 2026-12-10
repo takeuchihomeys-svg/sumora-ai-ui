@@ -330,6 +330,29 @@ async function main() {
         if (ed) lines.push(`- 弱い駅の試験の問題（${ed}・照らしに当たった問題）: ${nodes.map((nd) => { const r = er.find((x) => x.day === ed && x.metric === `exam:scene_problems:${nd}`); return r ? `${nd} 問題 ${r.value ?? 0}（本番の番 ${r.n ?? 0}・不足 ${r.detail?.deficit_pt ?? "—"}pt）` : `${nd} 問題 —`; }).join("　")}（audit-exam-scene-coverage）`);
       }
     } catch (e) { lines.push(`- 一番弱い駅: 読めない（${String(e).slice(0, 60)}・作業員A）`); }
+    // 2026-12-10 作業員D（統括役の頼み・竹内さん 12/10 夕「最終チェックの部分もボトルネックにならないようにちゃんと改善されていくように仕組化」）:
+    //   最終チェックの健康（夜の scripts/audit-final-check-health.ts --write が quality_daily fc_health:* に書いた最新の日と、その前の日の差）。読むだけ
+    try {
+      const { data: fq } = await sb.from("quality_daily").select("day,metric,scope,value,n,detail").like("metric", "fc_health:%").order("day", { ascending: false }).limit(80);
+      const fr = (fq ?? []) as Array<{ day: string; metric: string; scope: string; value: number | null; n: number | null; detail: Record<string, unknown> | null }>;
+      const fdays = [...new Set(fr.map((x) => x.day))].slice(0, 2);
+      if (fdays.length) {
+        const g = (d: string | undefined, m: string) => fr.find((x) => x.day === d && x.metric === m && x.scope === "all");
+        const df = (m: string, pctV = false) => {
+          const a = g(fdays[0], m)?.value, b = g(fdays[1], m)?.value;
+          if (a == null) return "—";
+          const v = pctV ? `${Math.round(a * 100)}%` : String(a);
+          if (b == null) return v;
+          const dlt = pctV ? Math.round((a - b) * 100) : a - b;
+          return `${v}（前日比 ${dlt >= 0 ? "+" : ""}${dlt}${pctV ? "pt" : ""}）`;
+        };
+        const codes = ((g(fdays[0], "fc_health:over_line")?.detail as { codes?: Array<{ code: string; miss: number; judged: number }> } | null)?.codes ?? []);
+        const gs = g(fdays[0], "fc_health:gate_skip")?.detail as { usd?: number } | null;
+        const wr = g(fdays[0], "fc_health:would_revert")?.detail as { wrong?: number } | null;
+        lines.push(`- 最終チェックの健康（${fdays[0]}・audit-final-check-health）: 外れ率 ${df("fc_health:miss_rate", true)}・方針の要を消した ${df("fc_health:brain_key_lost")}・書き直し後の新しい違反 ${df("fc_health:new_violation")}・held ${df("fc_health:held")}・gate の skip ${df("fc_health:gate_skip", true)}（費用 $${gs?.usd ?? "—"}）・守りで戻す ${df("fc_health:would_revert")}（誤って戻す候補 ${wr?.wrong ?? "—"}）`);
+        if (codes.length) lines.push(`  - 線を超えた指摘 ${codes.length}: ${codes.slice(0, 6).map((c) => `${c.code} ${c.miss}/${c.judged}`).join("・")}（要確認と問いの候補は exam-cache/fc-health/・C が spec の案に）`);
+      }
+    } catch { /* 数が無い時は出さない */ }
     // 2026-11-29 作業員A（竹内さん 11/29「ブレインは実際の人間の脳のように」・統括役の決め）: ブレインの働きの表（6つの働きごとの on と切れ目の数）
     try {
       const { brainFunctionSummary } = await import("./lib/brain-function-map");
