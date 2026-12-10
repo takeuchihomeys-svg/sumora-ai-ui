@@ -179,14 +179,26 @@ async function main() {
     const by: Record<string, X> = {};
     const unknown: Tally = {};
     let examples = 0, withEdits = 0, judged = 0;
+    type C8 = { turns: number; viewBrain: number; viewDropped: number; h4: number; h4StaffNo: number; h4StaffYes: number; ex: string[] };
+    const cellTally: Record<string, C8> = {};
+    const VIEW_RE = /内覧|内見|ご案内させて/;
+    const CONF_RE = /確認(?:させて|出来次第|でき次第|しご連絡)/;
     for (let from = 0; ; from += 500) {
       const { data, error } = await sb.from("ai_reply_examples")
-        .select("conversation_id, created_at, ai_draft, sent_reply, edits:reply_context_snapshot->postprocess->exitEdits")
+        .select("conversation_id, created_at, ai_draft, sent_reply, edits:reply_context_snapshot->postprocess->exitEdits, bdir:reply_context_snapshot->>brainReplyDirection, cell:reply_context_snapshot->turnPair->>ruleId, misses:reply_context_snapshot->turnContract->misses")
         .gte("created_at", since).not("ai_draft", "is", null).not("sent_reply", "is", null).order("created_at", { ascending: true }).range(from, from + 499);
       if (error) { lines.push(`- ⑦ 読めない: ${error.message}`); break; }
-      for (const e of (data ?? []) as Array<{ conversation_id: string | null; created_at: string; ai_draft: string; sent_reply: string; edits: Array<{ exit: string; gen?: number; removed?: string[]; added?: string[] }> | null }>) {
+      for (const e of (data ?? []) as Array<{ conversation_id: string | null; created_at: string; ai_draft: string; sent_reply: string; edits: Array<{ exit: string; gen?: number; removed?: string[]; added?: string[] }> | null; bdir: string | null; cell: string | null; misses: string[] | null }>) {
         if (!e.conversation_id || isTestConversation(e.conversation_id)) continue;
         examples++;
+        // ⑧ 54f412ce の型（PAIR_MATRIX の型が方向の先頭に立ち、ブレインの方向の内覧を落とす・H4 の確認の約束が残る）を型ごとに
+        {
+          const cell = e.cell || "(型なし)";
+          const c8 = (cellTally[cell] ??= { turns: 0, viewBrain: 0, viewDropped: 0, h4: 0, h4StaffNo: 0, h4StaffYes: 0, ex: [] });
+          c8.turns++;
+          if (e.bdir && VIEW_RE.test(e.bdir)) { c8.viewBrain++; if (!VIEW_RE.test(e.ai_draft) && VIEW_RE.test(e.sent_reply)) { c8.viewDropped++; if (c8.ex.length < 4) c8.ex.push(`${e.conversation_id.slice(0, 8)} ${e.created_at.slice(5, 16)}Z`); } }
+          if (Array.isArray(e.misses) && e.misses.some((m) => String(m).startsWith("H4")) && CONF_RE.test(e.ai_draft)) { c8.h4++; if (CONF_RE.test(e.sent_reply)) c8.h4StaffYes++; else c8.h4StaffNo++; }
+        }
         if (!Array.isArray(e.edits) || !e.edits.length) continue;
         withEdits++;
         if (!draftBased(e.ai_draft, e.sent_reply)) continue; // スタッフが下書きと別の文を書いた番は判定しない
@@ -210,6 +222,11 @@ async function main() {
     for (const [k, x] of Object.entries(by).sort((a, c) => c[1].wrong - a[1].wrong || c[1].turns - a[1].turns)) lines.push(`| ${k}${OVERRIDE_LEDGER.find((r) => k.startsWith(r.id + " "))?.safety ? "（安全）" : ""} | ${x.turns} | ${x.right} | ${x.wrong} | ${x.unsure} | ${x.ex.join("・")} |`);
     lines.push(`- 台帳に無い出口（足す候補）: ${topN(unknown, 20).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
     out.override_exit = { examples, withEdits, judged, by, unknown };
+    lines.push(`
+## ⑧ 生成の前の型（PAIR_MATRIX の ruleId・台帳 P02）がブレインの方向を上書きした番（54f412ce の型・送った番 ${examples}）`);
+    lines.push(`| 型 | 番 | ブレインの方向に内覧 | うち下書きに内覧が無くスタッフは内覧を送った | H4（本質に無い確認の約束）が下書きに残った | うちスタッフは確認を送らなかった | スタッフも確認を送った | 例 |`, `|---|---|---|---|---|---|---|---|`);
+    for (const [k, c] of Object.entries(cellTally).sort((a, b) => (b[1].viewDropped + b[1].h4StaffNo) - (a[1].viewDropped + a[1].h4StaffNo) || b[1].turns - a[1].turns).slice(0, 25)) lines.push(`| ${k} | ${c.turns} | ${c.viewBrain} | ${c.viewDropped} | ${c.h4} | ${c.h4StaffNo} | ${c.h4StaffYes} | ${c.ex.join("・")} |`);
+    out.cell_override = cellTally;
   }
 
   console.log(lines.join("\n"));
