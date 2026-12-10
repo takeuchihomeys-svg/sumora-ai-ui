@@ -133,6 +133,8 @@ async function runAnalysis(limit: number): Promise<{ analyzed: number; learned: 
     .eq("was_modified_after_adapt", true)
     .eq("modification_analyzed", false)
     .not("adapted_text", "is", null)
+    // 2026-12-10 作業員D: ✨の生成から入れた【AIX】の文は template_id なしで記録する（page.tsx の aiGenPick）。この集計は今まで通りテンプレートの行だけ
+    .not("template_id", "is", null)
     .not("final_sent_text", "is", null)
     .order("created_at", { ascending: true })
     .limit(limit);

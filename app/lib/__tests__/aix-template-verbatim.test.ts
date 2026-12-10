@@ -1,6 +1,6 @@
 // AIX の続きの決まった文はテンプレートのまま（2026-12-10 作業員D・竹内さん KB 1eba4f39）
 // 実行: npx tsx app/lib/__tests__/aix-template-verbatim.test.ts
-import { verbatimTemplateText, verbatimSim, templateHead, normTemplateText, aixTemplateVerbatimOn } from "../aix-template-verbatim";
+import { verbatimTemplateText, verbatimSim, templateHead, normTemplateText, aixTemplateVerbatimOn, isApplyStep2Moment } from "../aix-template-verbatim";
 
 let passed = 0, failed = 0;
 const ok = (c: boolean, m: string) => { if (c) passed++; else { failed++; console.log(`✗ ${m}`); } };
@@ -23,5 +23,13 @@ ok(templateHead(T2) === normTemplateText("こちらお申込に必要なご情�
 ok(!normTemplateText("1203号室です😊！！").includes("1203"), "比べる形は数字・号室・絵文字を落とす");
 ok(aixTemplateVerbatimOn({}) === false && aixTemplateVerbatimOn({ AIX_TEMPLATE_VERBATIM: "on" }) === true, "スイッチは既定 off・=on で入る");
 
+// ✨の生成の側: 申込フォーマットを送った直後だけ②の文のまま
+const FMT = ["【お申込者様記入欄】", "・入居希望日", "・氏名、フリガナ"].join("\n");
+ok(isApplyStep2Moment({ category: "申込へ！【AIX】", recent: [{ sender: "customer", text: "申込みたいです" }, { sender: "staff", text: FMT }] }) === true, "スタッフの最後の文が申込フォーマット→②の場面");
+ok(isApplyStep2Moment({ category: "申込へ！【AIX】", recent: [{ sender: "staff", text: FMT }, { sender: "staff", text: "こちらお申込に必要なご情報となります" }] }) === false, "②をもう送った後は場面でない");
+ok(isApplyStep2Moment({ category: "申込へ！【AIX】", recent: [{ sender: "staff", text: FMT }, { sender: "customer", text: "入力しました" }] }) === true, "お客様が後に書いても、スタッフの最後が申込フォーマットなら②の場面");
+ok(isApplyStep2Moment({ category: "物件オススメ【AIX】", recent: [{ sender: "staff", text: FMT }] }) === false, "申込へ 以外のカテゴリは対象外");
+ok(isApplyStep2Moment({ category: "申込へ！【AIX】", recent: [{ sender: "staff", text: "お気に召されましたらお申込しお部屋抑えさせて頂きます！！" }] }) === false, "申込フォーマットの前（クロージング）は対象外");
+ok(isApplyStep2Moment({ category: "申込へ！【AIX】", sentMessage: FMT, recent: [] }) === true, "履歴が無い時は直前の AIX の1通目で見る");
 console.log(`aix-template-verbatim: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

@@ -61,3 +61,21 @@ export function verbatimSim(a: string, b: string): number {
   for (const [k, v] of A) inter += Math.min(v, B.get(k) ?? 0);
   return na + nb ? (2 * inter) / (na + nb) : 0;
 }
+
+// ─── ✨の生成（/api/aix-template-generate）の側 ─────────────────────
+// 2026-12-10 作業員D 追い調べ: 10/01 から【AIX】カテゴリの例のテンプレートは折りたたみ（✨の生成が主）。②続きを送るのバナーから開いても、
+//   画面の主は「✨この会話に合った文を生成」＝ aix-template-generate の application_push（「申込へのクロージング文」）で、②のテンプレートの文を見ずに一から書く。
+//   aix_generate_log（source=aix-template-generate・application_push・10/15〜12/10）27通のうち マスキングの一文 2・書き出し「こちらお申込に必要なご情報」1。
+//   → 申込フォーマットを送った直後の ✨ は、②のテンプレートの文のまま返す（同じスイッチ AIX_TEMPLATE_VERBATIM）。
+export const APPLY_FORMAT_MARK = "【お申込者様記入欄】";
+export const APPLY_CATEGORY = "申込へ！【AIX】";
+export const APPLY_STEP2_LABEL = "②申込時フォーマット（続き）";
+
+/** ✨の生成で②のテンプレートの文のまま返す場面か（純関数）: 申込へ のカテゴリ・スタッフの最後の文が申込フォーマット */
+export function isApplyStep2Moment(i: { category: string | null | undefined; sentMessage?: string | null; recent?: ReadonlyArray<{ sender?: string | null; text?: string | null }> | null }): boolean {
+  if (String(i.category ?? "") !== APPLY_CATEGORY) return false;
+  const staff = (i.recent ?? []).filter((m) => m && m.sender !== "customer" && String(m.text ?? "").trim());
+  const lastStaff = staff.length ? String(staff[staff.length - 1].text ?? "") : "";
+  if (lastStaff) return lastStaff.includes(APPLY_FORMAT_MARK);
+  return String(i.sentMessage ?? "").includes(APPLY_FORMAT_MARK);
+}
