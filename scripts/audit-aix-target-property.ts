@@ -26,7 +26,7 @@ if (jstHour >= 8 && jstHour < 22 && !has("force-day")) {
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
 
 type Row = { id: string; conversation_id: string; aix_type: string; check_pattern: string | null; created_at: string; property_names: string[] | null; prefill: Record<string, { value: string; source: string; kept: boolean; final?: string }> | null; picker_choices: Record<string, unknown> | null };
-const NAME_FIELDS = new Set(["interiorPropertyName", "checkUnavailablePropName", "exclusivePropName", "otherRoomPropertyName", "moveInPropName", "mgmtGuarantorPropertyName", "checkPropNames0", "viewingPropertyName", "meetingPropertyName", "appPropertyName", "giCards0"]);
+const NAME_FIELDS = new Set(["aboutPropName", "interiorPropertyName", "checkUnavailablePropName", "exclusivePropName", "otherRoomPropertyName", "moveInPropName", "mgmtGuarantorPropertyName", "checkPropNames0", "viewingPropertyName", "meetingPropertyName", "appPropertyName", "giCards0"]);
 const squash = (s: string | null | undefined) => String(s ?? "").normalize("NFKC").replace(/[　\s]+/g, "").toLowerCase();
 const sameProp = (a: string, b: string) => { const x = squash(propertyBaseName(a)); const y = squash(propertyBaseName(b)); return x.length >= 3 && y.length >= 3 && (x.includes(y) || y.includes(x)); };
 

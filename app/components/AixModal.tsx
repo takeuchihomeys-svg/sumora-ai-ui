@@ -1872,6 +1872,12 @@ export default function AixModal({
     { field: "giCompany0", prefilled: prefilled.giCompany0, final: giCards[0]?.company },
     { field: "zenryokuArea", prefilled: prefilled.zenryokuArea, final: zenryokuArea },
     { field: "sendMode", prefilled: prefilled.sendMode, final: sendMode },
+    // 2026-12-10 作業員D（竹内さん 12/10 P1「無駄に入力する部分」）: 物件について の先入れ（12/10 1cff5e4f）も記録へ（欄ごとのそのまま率を数えるため・記録だけ）
+    { field: "aboutPropName", prefilled: prefilled.aboutPropName, final: aboutPropName },
+    { field: "aboutTiming", prefilled: prefilled.aboutTiming, final: aboutTiming },
+    { field: "aboutVacateDate", prefilled: prefilled.aboutVacateDate, final: aboutVacateDate },
+    { field: "mgmtPetCondition", prefilled: prefilled.mgmtPetCondition, final: mgmtPetCondition },
+    { field: "mgmtParkingFee", prefilled: prefilled.mgmtParkingFee, final: mgmtParkingFee },
   ]);
 
   // 2026-09-27 竹内「ピッカー選択した部分の記録はない状態なのか／無ければそこも作っておく」:
