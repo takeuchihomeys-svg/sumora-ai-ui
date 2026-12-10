@@ -391,6 +391,7 @@ const maybeStripWb = (note: string, on: boolean): string => (on ? stripWritingBl
 import { composeSlotsAndClosing } from "@/app/lib/compose-value-slots";
 import { headNote } from "@/app/lib/compose-head";
 import { phraseCatalogNote, formSlotsNote } from "@/app/lib/compose-phrase-catalog";
+import { sendbackOf } from "@/app/lib/sendback-watch"; // 2026-12-10 作業員C: 送り返しの札（記録だけ）
 import { stagedOnGlobal } from "@/app/lib/staged-global"; // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）
 import { composePlanRowsV2On, buildPlanRowsV2, planRowsV2Note, planRowsV2Digest } from "@/app/lib/compose-plan-rows-v2";
 // 2026-11-13 作業員10（COMPOSE_BRIEF_ROLES・既定 off）: 統括の指示書の役目ごとの欄（briefForRole）を書き手への注記に
@@ -4761,6 +4762,13 @@ async function handleGenerateReply(req: NextRequest) {
     if (regexSentCount !== ledger.facts.propertiesSentCount) console.info("[ledger-diff]", JSON.stringify({ regexCount: regexSentCount, ledgerCount: ledger.facts.propertiesSentCount, conversationId }));
     const lastStaffIdxForEst =recentMessages.map((m, i) => (m.sender === "staff" ? i : -1)).filter((i) => i >= 0).at(-1) ?? -1;
     const unrepliedCustomerTexts = recentMessages.slice(lastStaffIdxForEst + 1).filter((m) => m.sender === "customer").map((m) => m.text ?? "");
+    // 2026-12-10 作業員C（統括役の決め・見張りの札）: こちらの資料の送り返しの番を materials.reply.sendback へ（記録だけ・既定 off・SENDBACK_WATCH_MARK）
+    if (conversationId && stagedOnGlobal("SENDBACK_WATCH_MARK", process.env)) {
+      try {
+        const sb = sendbackOf({ customerTexts: unrepliedCustomerTexts, sentNames: ledger.facts.propertiesSentNames ?? [] });
+        if (sb) noteWatchMaterials(conversationId, "reply", "sendback", sb as unknown as Record<string, unknown>);
+      } catch { /* 記録だけ: 失敗しても返信は止めない */ }
+    }
     // 2026-09-10 Fable5 あみ事例: 持込予告は customerResponse 分類より前に必要なため決定論 regex で先に判定する（reply-context と同一定数）
     const willSendObj = classifyWillSendObject(intentMessage);
     const willSendSelf = CUST_WILL_SEND_SELF_PRED(intentMessage);
