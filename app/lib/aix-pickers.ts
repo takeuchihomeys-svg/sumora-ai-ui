@@ -230,6 +230,8 @@ export const AIX_PICKERS: Record<string, AixPickerSpec> = {
         { value: "上旬", label: "上旬", when: "" }, { value: "中旬", label: "中旬", when: "" }, { value: "下旬", label: "下旬", when: "" },
       ] },
       { key: "move_in_month", label: "入居月", kind: "text", onlyWhen: { key: "check_pattern", values: ["mgmt_move_in"] } },
+      // 2026-12-10 作業員D: 確かめた物件（記録だけ・次に同じ物件を開いた時の退去予定日・入居月の先入れの根拠）
+      { key: "move_in_prop_name", label: "確かめた物件", kind: "text", onlyWhen: { key: "check_pattern", values: ["mgmt_move_in"] } },
       { key: "vacate_date", label: "退去日", kind: "text" },
       { key: "sent_property_count", label: "送った物件数", kind: "number" },
       { key: "check_property_count", label: "確認した物件数", kind: "number" },

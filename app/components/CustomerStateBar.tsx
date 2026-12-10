@@ -67,9 +67,13 @@ type Props = {
   /** 変わったら取り直す。形は「最後のメッセージのid:状態」（id が空＝まだ読み込んでいない） */
   refreshKey: string;
   authHeader: Record<string, string>;
+  /** 2026-12-10 作業員D: 読めた今の状況を親へ（AIX【待ち合わせ】の日時の先入れに内覧の記録を渡す・取り直さない） */
+  onState?: (conversationId: string, state: CustomerStateView | null) => void;
 };
 
-export default function CustomerStateBar({ conversationId, refreshKey, authHeader }: Props) {
+export default function CustomerStateBar({ conversationId, refreshKey, authHeader, onState }: Props) {
+  const onStateRef = useRef(onState);
+  onStateRef.current = onState;
   const [state, setState] = useState<CustomerStateView | null>(null);
   const [stateFor, setStateFor] = useState<string>("");
   const [open, setOpen] = useState(false);
@@ -94,9 +98,11 @@ export default function CustomerStateBar({ conversationId, refreshKey, authHeade
       if (j.ok && j.state && typeof j.state.headline === "string") {
         setState(j.state);
         setStateFor(cid);
+        onStateRef.current?.(cid, j.state);
       } else {
         setState(null);
         setStateFor(cid);
+        onStateRef.current?.(cid, null);
       }
     } catch {
       if (ac.signal.aborted) return;
