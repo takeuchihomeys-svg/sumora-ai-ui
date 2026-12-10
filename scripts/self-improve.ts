@@ -226,6 +226,8 @@ async function main() {
   const mapQd: QdOut[] = []; // 芯 ⑤ 数ごとの地図（map:* / forecast:*・detail 付きで別に書く）
   // 2026-11-29 作業員L（統括役の決め）: 数え方の変わり目の印（scripts/lib/count-change-marks.ts・3日の内）
   { const cc = countChangeMorningLine(jstDay(now)); if (cc) lines.push(cc); }
+  // 2026-12-10 作業員L2代目（統括役・KB 944f1baa の「なぜ見つからなかったか」の一番の穴）: 影（机・最終の点検の門）が赤なのにそのまま出した数（記録だけ）
+  try { const sr = await import("./lib/shadow-red-sent"); lines.push(sr.shadowRedSentLine(await sr.countShadowRedSent(sb as never, { nowMs: Date.now(), hours: 24 }), 24)); } catch (e) { lines.push(`- 影が赤なのにそのまま出した: 失敗（${String(e).slice(0, 60)}）`); }
   // 2026-11-29 作業員L（竹内さん 11/29「スイッチも連携できる部分はちゃんと連携」）: スイッチのつながりの穴 ①作っても使われない・②読んでも届かない（コードの既定・費用0）
   try { lines.push(linkHolesMorningLine(buildSwitchLinks().holes)); } catch (e) { lines.push(`- スイッチのつながりの穴: 失敗（${String(e).slice(0, 60)}）`); }
   // 2026-12-08 作業員L2（竹内さん KB 379f3ca0 の③・統括役の OK）: 合う AIX が無い場面＋AIX があるのに手打ち（使われ方の見張り）＝晩の find-aix-gaps が書いた aix-gaps.json を読むだけ
