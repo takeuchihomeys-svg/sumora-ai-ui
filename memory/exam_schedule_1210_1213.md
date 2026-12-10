@@ -265,7 +265,7 @@
 - 守り: q617（3623ee42 11/15 約束の後に条件を足した）・q618（8739fa57 11/15 ピックアップの一文の後に条件）
 - spec は main を先に（c-aya の昼の合流）・写しへの同期は合流の後
 
-## 12/11 晩 CURRENT_PROPERTY_CARRY（F・枝 f-root-cause・コミット id 待ち）
+## 12/11 晩 CURRENT_PROPERTY_CARRY（F・枝 f-root-cause）→ 積まない（統括役の決め 12/11 朝・30日で効き1番・害の恐れ3番）。問題 q619〜q624 は spec に残す
 - 束 c-propcarry-f-1211（F dace139b0・f-root-cause・tsc-remote f-carry-tsc2 0）: CURRENT_PROPERTY_CARRY=on・ブレインの段・--repeat=2。物差しは spec の property（current_property）と道
 - 効き: q620（7f73dc32 こちらの通の後→セリーニオルニス・30日で効く番はこの1番だけ・F の数え直し 12/11）。q619（dbe2cf9c）は問いの番で持ち越さない＝守りに回す（q621 は F の線で持ち越さない番なので束に入れない・F 12/11）
 - 守り: q619・q622（51bdf318 ポリアフを聞いた→今の物件はポリアフ）・q623（51bdf318 似た物件を探す）・q624（3623ee42 新しいエリア）
