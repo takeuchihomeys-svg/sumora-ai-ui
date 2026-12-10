@@ -111,4 +111,25 @@ const WHICH_ROOM_RE = /どちら|どの(?:お部屋|物件|号室)|どれ(?:に|
   console.log(`\n(ii) 前の番に物件・間に別の物件なし・今の番で current_property が null（${SMALL ? 1 : DAYS}日・ブレインの判断 ${logs.length}）: ${rowsII.length}番・${new Set(rowsII.map((r) => r.conv)).size}会話`);
   console.log(`  そのうち次のこちらの文・AIX（24時間）が前の物件を前提にした: ${asm.length}番（文 ${asm.filter((r) => r.how === "スタッフの文").length}・AIX ${asm.filter((r) => r.how.startsWith("AIX")).length}）`);
   for (const r of asm.slice(0, EXAMPLES)) console.log(`  例 ${r.conv} ${r.at.slice(0, 16)} 前=${r.prev} 前提=${r.how} お客様「${r.cust}」`);
+
+  // ---- (iii) 同じ建物の別の部屋に当たって見失う型（統括役 12/10 夕）: current_property が null の番を台帳で off/on 2回読み、
+  //   off は「決まらない」で on（PROPERTY_THREAD_SAME_BUILDING_FOCUS）は1部屋に決まる番を数える
+  const { loadPropertyThreads } = await import("../app/lib/property-thread-server");
+  const { buildPropertyThreadNote } = await import("../app/lib/property-thread");
+  const KEY = "PROPERTY_THREAD_SAME_BUILDING_FOCUS"; const saved = process.env[KEY];
+  const nullTurns = logs.filter((l) => !propOf(l.digest));
+  const rowsIII: Array<{ conv: string; at: string; on: string }> = []; let undecided = 0;
+  for (const l of nullTurns) {
+    const asOf = new Date(Date.parse(l.created_at) - 1000).toISOString();
+    process.env[KEY] = "off"; const s0 = await loadPropertyThreads(l.conversation_id, { asOf });
+    const n0 = s0 ? buildPropertyThreadNote(s0) : "";
+    if (!/決まらない/.test(n0)) continue;
+    undecided++;
+    process.env[KEY] = "on"; const s1 = await loadPropertyThreads(l.conversation_id, { asOf });
+    const n1 = s1 ? buildPropertyThreadNote(s1) : "";
+    if (!/決まらない/.test(n1) && /▶/.test(n1)) rowsIII.push({ conv: id8(l.conversation_id), at: l.created_at, on: (n1.split("\n").find((x) => x.includes("▶")) ?? "").slice(0, 90) });
+  }
+  if (saved === undefined) delete process.env[KEY]; else process.env[KEY] = saved;
+  console.log(`\n(iii) 同じ建物の別の部屋に当たって見失う型: current_property が null の番 ${nullTurns.length}・▶ が「決まらない」${undecided}・そのうち同じ建物の絞りで1部屋に決まる ${rowsIII.length}番・${new Set(rowsIII.map((r) => r.conv)).size}会話`);
+  for (const r of rowsIII.slice(0, Math.max(EXAMPLES, 5))) console.log(`  例 ${r.conv} ${r.at.slice(0, 16)} on: ${r.on}`);
 })().catch((e) => { console.error(e); process.exit(1); });
