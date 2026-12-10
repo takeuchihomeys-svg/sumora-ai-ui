@@ -53,7 +53,32 @@ export async function GET(req: NextRequest) {
         if (ids.length) { const r = await supabase.from("calendar_events").update(calendarDonePatch(true)).in("id", ids as never[]).eq("is_done", false).select("id"); dupClosed = (r.data ?? []).length; }
       } catch (e) { console.warn("[calendar-auto-complete] estimate dedupe skipped:", e instanceof Error ? e.message : String(e)); }
     }
-    const result = { updated, dupClosed, estimateGuard: guardOn, completedAt: now };
+    // ③ 2026-12-10 作業員C（台帳 #976・LEDGER_AWAIT_CUSTOMER_PROMISE の会話だけ）: 【お客様待ち】の確認の約束の行は、お客様の材料が届いたら待ちを外して届いた時刻へ
+    let awaitReleased = 0;
+    try {
+      const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
+      const { data: waits } = await supabase.from("calendar_events").select("id, conversation_id, notes, start_at, created_at, is_done").eq("is_done", false).eq("event_type", "follow_up").like("notes", "【必ず】%【お客様待ち】%").gte("created_at", since).limit(200);
+      const byConv = new Map<string, Array<{ id: number; notes: string | null; start_at: string; created_at: string | null; is_done: boolean | null }>>();
+      for (const w of (waits ?? []) as Array<{ id: number; conversation_id: string | null; notes: string | null; start_at: string; created_at: string | null; is_done: boolean | null }>) {
+        if (!w.conversation_id) continue;
+        const a = byConv.get(w.conversation_id) ?? []; a.push(w); byConv.set(w.conversation_id, a);
+      }
+      if (byConv.size) {
+        const { planAwaitCustomerRelease } = await import("@/app/lib/promise-calendar");
+        const { customerMaterialArrived, ledgerAwaitCustomerPromiseOn } = await import("@/app/lib/await-customer-promise");
+        const { withConversationStage } = await import("@/app/lib/staged-conv-server");
+        for (const [convId, rows] of byConv) {
+          if (!(await withConversationStage(convId, () => ledgerAwaitCustomerPromiseOn()))) continue;
+          const oldest = rows.map((r) => r.created_at ?? r.start_at).sort()[0];
+          const { data: msgs } = await supabase.from("messages").select("text, created_at").eq("conversation_id", convId).eq("sender", "customer").gt("created_at", oldest).order("created_at").limit(50);
+          for (const u of planAwaitCustomerRelease(rows, (msgs ?? []) as Array<{ text: string | null; created_at: string }>, customerMaterialArrived)) {
+            const r = await supabase.from("calendar_events").update({ notes: u.notes, start_at: u.start_at }).eq("id", u.id).eq("is_done", false).select("id");
+            awaitReleased += (r.data ?? []).length;
+          }
+        }
+      }
+    } catch (e) { console.warn("[calendar-auto-complete] await release skipped:", e instanceof Error ? e.message : String(e)); }
+    const result = { updated, dupClosed, estimateGuard: guardOn, awaitReleased, completedAt: now };
     await finishCronLog(runLogId, true, result);
     return NextResponse.json({ ok: true, ...result });
   } catch (e) {

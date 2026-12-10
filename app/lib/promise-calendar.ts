@@ -212,6 +212,30 @@ function headlineOf(notes: string | null | undefined): string {
   return ((notes ?? "").trimStart().split("\n")[0] ?? "").split(TODAY_MARK).join("");
 }
 
+/**
+ * 2026-12-10 作業員C（台帳 #976・統括役の頼み「材料が届いて数え直し」）: 【お客様待ち】の確認の約束の行は、お客様の材料（物件名・URL・画像 等）が
+ *   届いたら待ちの印を外し、届いた時刻に置き直す（そこから「遅れ」を数える）。届いていなければ何もしない（純関数・cron の calendar-auto-complete が呼ぶ）
+ */
+export function planAwaitCustomerRelease(
+  rows: ReadonlyArray<{ id: number; notes: string | null; start_at: string; created_at?: string | null; is_done?: boolean | null }>,
+  customerMsgs: ReadonlyArray<{ text: string | null; created_at: string }>,
+  arrived: (text: string | null | undefined) => boolean,
+): Array<{ id: number; notes: string; start_at: string }> {
+  const out: Array<{ id: number; notes: string; start_at: string }> = [];
+  for (const r of rows) {
+    if (r.is_done || !isPromiseMustNotes(r.notes)) continue;
+    const lines = (r.notes ?? "").split("\n");
+    const head = lines[0] ?? "";
+    if (!head.endsWith(AWAIT_CUSTOMER_MARK) || !head.includes("の確認→ご連絡")) continue;
+    const from = Date.parse(r.created_at ?? r.start_at);
+    const hit = [...customerMsgs].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+      .find((m) => Date.parse(m.created_at) > from && arrived(m.text));
+    if (!hit) continue;
+    out.push({ id: r.id, notes: [head.slice(0, -AWAIT_CUSTOMER_MARK.length), ...lines.slice(1)].join("\n"), start_at: new Date(Date.parse(hit.created_at)).toISOString() });
+  }
+  return out;
+}
+
 export function planPromiseInsert(
   rows: PromiseEventRow[],
   existingOpen: ReadonlyArray<{ id: number; notes: string | null; is_done?: boolean | null }>,
