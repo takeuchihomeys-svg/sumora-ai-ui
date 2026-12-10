@@ -136,7 +136,7 @@ export function unknownFacts(sentText: string, known: string): string[] {
   return [...new Set((String(sentText ?? "").normalize("NFKC").match(FACT_TOKEN_RE) ?? []))].filter((x) => !k.includes(x));
 }
 
-const CHECK_RESULT_RE = /確認(?:させて(?:頂|いただ)き|いたし|致し|し)ました(?:が|ところ)|募集(?:に出ていない|終了|しておりません|が終了)|お申込みが入|空いて(?:おります|いない)|空室(?:です|でした)|ご案内(?:出来|でき)ない/;
+const CHECK_RESULT_RE = /確認(?:させて(?:頂|いただ)き|いたし|致し|し)ました(?:が|ところ)|募集(?:に出ていない|終了|しておりません|が終了)|お申込みが入|空いて(?:おります|いない)|空室(?:です|でした)|ご案内(?:出来|でき)ない|交渉(?:させて(?:頂|いただ)き|いたし|致し|し)|許可が(?:おり|下り)|との(?:ご返答|ご回答|事|こと)でした|否決|審査(?:が)?(?:通過|承認|通り)|募集に出て(?:きて)?いない|予定が入って/; // 2026-12-10 夜 目読み: 交渉の結果・管理会社の返答・審査の結果・探した結果・スタッフの予定（人だけが知る）を読み違いに数えていた
 type LedgerHit = { id: string; layer: string } | null;
 export type LedgerLookup = { ofExit: (exit: string) => LedgerHit; ofDs: (ds: string | null) => LedgerHit };
 

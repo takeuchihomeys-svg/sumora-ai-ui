@@ -1,6 +1,6 @@
 // 差の根本の層（app/lib/root-cause-diff.ts）の試験。実物は はたけ 54f412ce 12/10 08:08Z（名前・物件名は伏せた）
 // 実行: npx tsx app/lib/__tests__/root-cause-diff.test.ts
-import { diffParts, readTurn, partOf, cellFirst, unknownFacts, moveOfDirection, moveOfText, safeKey, isFixedKey, type RootTurn, type LedgerLookup } from "../root-cause-diff";
+import { diffParts, readTurn, layerOf, partOf, cellFirst, unknownFacts, moveOfDirection, moveOfText, safeKey, isFixedKey, type RootTurn, type LedgerLookup } from "../root-cause-diff";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, d?: unknown) => { if (ok) pass++; else { fail++; console.log("  NG  " + name + (d !== undefined ? "  " + JSON.stringify(d) : "")); } };
@@ -46,5 +46,10 @@ t("方向の手: 確認・内覧", moveOfDirection(BDIR)?.mode === "promise" && 
 t("言い回しだけの差は差にしない", diffParts("かしこまりました！！\n1月ご入居ですとご入居日に間に合います！！", "かしこまりました！\n1月ご入居ですとご入居日間に合います😊！！").length === 0);
 t("鍵の文字", safeKey("reply-context:CR_ANY") === "reply-context:CR_ANY" && safeKey("a b（c）") === "a_b_c_");
 t("直った型", isFixedKey(0, 5) && !isFixedKey(1, 5) && !isFixedKey(0, 2));
+// 2026-12-10 夜の目読み（8通）: 人だけが知る結果は材料の層（読み違いにしない）
+{ const L0 = { ofExit: () => null, ofDs: () => null } as unknown as Parameters<typeof layerOf>[2];
+  const T0 = { customer: "金額調整は難しいでしょうか？", draft: "確認させて頂きます！！", sent: "", rawGen: null, brainDir: "聞かれた事を確認すると約束する", effectiveDir: null, cell: null, tcMisses: [], exitEdits: [], ds: null, knownText: "" };
+  for (const s of ["管理会社に家賃の減額交渉させて頂きましたが減額等は考えていないとのご返答でした。", "弊社代表に交渉させて頂き¥13,000円の割引の許可がおりましたので改めてお見積書お送りさせて頂きました！！", "これまでのお部屋のお申し込みで審査が否決となっております。", "過去お送りと重複しないお部屋が募集に出てきていない状況となります。"])
+    t("人だけが知る結果は material: " + s.slice(0, 12), layerOf({ part: "answer", kind: "lost", sentText: s, draftText: "" }, T0, L0).key === "material:staff_check_result", layerOf({ part: "answer", kind: "lost", sentText: s, draftText: "" }, T0, L0)); }
 console.log(`root-cause-diff: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
