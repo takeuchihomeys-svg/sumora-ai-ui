@@ -137,7 +137,7 @@ function CardButtons({ card, talk, go }: { card: NewArrivalCard; talk: NewArriva
       {acts.map((a) => (
         <button key={a.aix} type="button"
           onClick={(e) => { e.stopPropagation(); talk.onSend?.(a, card.key); }}
-          title={a.aix === "property_send" ? `通す ${a.ids.length}件を AIX【物件ピックアップした】に入れて開く（送るのはスタッフ）` : "推す1件を AIX【物件オススメ】に入れて開く（送るのはスタッフ）"}
+          title={a.aix === "property_send" ? `通す物件を点の高い順に ${a.ids.length}件（最大10件）AIX【物件ピックアップした】に入れて開く（送るのはスタッフ）` : "推す1件を AIX【物件オススメ】に入れて開く（送るのはスタッフ）"}
           className="mt-1 inline-flex min-h-[32px] items-center rounded-full bg-[#1565C0] px-3 text-[11px] font-bold text-white active:bg-[#0d47a1]">
           {a.label}{a.aix === "property_send" ? `（${a.ids.length}件）` : ""}
         </button>
