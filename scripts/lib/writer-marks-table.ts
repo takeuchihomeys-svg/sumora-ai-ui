@@ -29,6 +29,16 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   TWO_MESSAGE_SEND_TEMPLATE: { mark: "two_msg_tpl", path: "aix", ledger: 421 },
   RECOMMEND_APPEAL_POINTS: { mark: "appeal_points", path: "aix", ledger: 140 },
   ESTIMATE_SIP_APPEAL: { mark: "estimate_sip_appeal", path: "aix", ledger: 417 }, // 2026-12-07 作業員C: 持ち込みの見積で刺さり具合を作れた番（決め KB 2d1826e7・既定 off のまま）
+  // 2026-12-10 作業員C（#1074・統括役）: ログだけだった AIX の印。本番は aix/action の送った記録 aix_generate_log.conditions_snapshot.writer_marks にも残る（ensureWriterMarks・snapWithWriterMarks）
+  AIX_RECOMMEND_ROOMS_JO: { mark: "size_judge", path: "aix", ledger: 1074 },
+  AIX_HEARING_KNOWN_TIERS: { mark: "hearing_known_tiers", path: "aix", ledger: 1074 },
+  AIX_CHECK_TIERS: { mark: "check_tiers", path: "aix", ledger: 1074 },
+  AIX_REC_TIERS_MULTI: { mark: "rec_tiers_multi", path: "aix", ledger: 1074 },
+  AIX_REC_TIERS_FROM_LEDGER: { mark: "rec_tiers_ledger", path: "aix", ledger: 1074 },
+  AIX_REC_JO_FROM_LEDGER_ONLY: { mark: "rec_jo_removed", path: "aix", ledger: 1074 },
+  AIX_SEND_EMPTY_FALLBACK: { mark: "send_empty_fallback", path: "aix", ledger: 1074 },
+  AIX_ESTIMATE_IMAGE_ROLE: { mark: "estimate_image_role", path: "aix", ledger: 1074 },
+  LISTING_NAME_STRIP: { mark: "listing_name_stripped", path: "aix", ledger: 1074 },
 };
 
 /** 2026-12-01 作業員A（AIX の連携の地図の土台②）: AIX の文の書き手が受け取った物の印（スイッチに付かない・記録だけ・exam-aix-text の行の writerMarks）

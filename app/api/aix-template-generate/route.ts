@@ -1,5 +1,6 @@
 import { stagedOnGlobal } from "@/app/lib/staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { noteWriterMark } from "@/app/lib/writer-mark";
+import { ensureWriterMarks, snapWithWriterMarks } from "@/app/lib/writer-mark-server";
 import { secondVacatingAllOn } from "@/app/lib/second-vacating";
 import { manYen } from "@/app/lib/man-yen";
 // 2026-10-22 竹内さんの決定（4f027a6b・721d5cf3）: AIX のブレイン（実行の指揮官＋実行役＋確かめ）。AIX_BRAIN のボタンごとの切替（既定＝内覧日調整だけ）
@@ -505,6 +506,7 @@ export async function POST(req: NextRequest) {
   //   Next の resetFetch で包みが外れると、LLM_TEST_MODE=deepseek-all でも Claude に行き、llm_usage_logs にも残らない（10/01 の約25回が記録0）。
   //   本番（NODE_ENV=production）ではどちらも何もしない
   await (await import("@/app/lib/llm-usage-recorder")).ensureLlmFetchChainInDev().catch(() => {});
+  const wmStoreT = ensureWriterMarks(); // 2026-12-10 作業員C（#1074）: 2通目の書き手の印（second_lean 等）を aix_generate_log.conditions_snapshot.writer_marks に残す（試験の器があればそれ）
   try { (await import("@/app/lib/llm-alt-provider")).willRouteAlt("aix_template"); } catch { /* 判定だけ・失敗しても生成は続ける */ }
   let body: GenerateRequestBody;
   try {
@@ -2658,6 +2660,7 @@ ${text}
             generated_text: text.slice(0, 2000),
             conditions_snapshot: {
               source: "aix-template-generate",
+              ...snapWithWriterMarks({}, wmStoreT), // #1074
               // 2026-11-15 作業員K: 訴求の記録（appeal-record.ts・APPEAL_RECORD=shadow の時だけ・文と判断は変えない）。竹内さんの送った文と同じ欄で比べる（scripts/audit-appeal-record.ts）
               ...(appealRecordMode() === "shadow" ? { appeal_record: appealRecordFromText(text, { surface: "aix_second", writer: "ai", feeling: (() => { const fr = ((brainMeta as Record<string, unknown> | null)?.feeling_conductor as { read?: { state?: string | null; hesitation?: string | null; strength?: number | null } } | undefined)?.read; return fr?.state ? { main: fr.state, sub: fr.hesitation ?? null, strength: fr.strength ?? null } : null; })() }) } : {}),
               // 2026-11-15 作業員K: 訴求の計画を読む側の1つ目（締め・APPEAL_PLAN_READ=on の時だけ・文と判断は変えない）。締めの判断（recommend-cta）から作った計画の強さ・狙う返事と、書けた文の強さ・狙う返事が同じかを残す

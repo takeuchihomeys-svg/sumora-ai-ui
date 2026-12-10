@@ -2,7 +2,8 @@
 //   ＋材料の1行（TIME_MAP_LINE・既定 off・2026-12-09 作業員C・統括役「全部前倒し」）: on の時だけ予定表の1行を返す（呼ぶ側が材料に足す）・印 time_map＝1行の字数・申込以降は出さない
 //   brain-core の関数の本体が大きすぎて型の流れの解析が止まる（TS「too large for control flow analysis」）ので、判断と書き込みはここに置き、brain-core からは1行で呼ぶ。
 //   DB は読まない（brain-core が既に読んだ物だけを受け取る）。失敗しても投げない（本処理を止めない）。
-import { timeMapRecordOn, timeMapLineStagedOn, timeMapMaterialText, timeMapFromSources, type CalLite, type OverdueLite } from "./time-map-record";
+import { timeMapRecordOn, timeMapLineStagedOn, timeMapMaterialText, timeMapFromSources, timeMapDropFactsDup, type CalLite, type OverdueLite } from "./time-map-record";
+import { timeFactsEnabled } from "./time-facts";
 import { moveInFor } from "./move-in-line";
 import { noteWatchMaterials } from "./line-watch-materials-server";
 import type { MaterialBlock } from "./material-priority";
@@ -67,7 +68,9 @@ function timeMapText(a: Parameters<typeof noteTimeMapTurn>[0]): string {
       console.log(JSON.stringify({ tag: "brain:time-map-record", conversationId: a.conversationId, n: rec.ev.length, mi: rec.mi.kind }));
     }
     if (!lineOn) return "";
-    const text = timeMapMaterialText(events, !!a.hasPrev);
+    const dd = timeMapDropFactsDup(events, timeFactsEnabled()); // 2026-12-10 作業員C（統括役）: TIME_FACTS の1行と同じ入居の日・管理会社の次の営業日は外す（印 time_map_facts_dup＝外した数）
+    if (dd.dropped && a.marks) a.marks.time_map_facts_dup = dd.dropped;
+    const text = timeMapMaterialText(dd.events, !!a.hasPrev);
     if (text) {
       const body = text.trim();
       if (a.marks) a.marks.time_map = body.length;
