@@ -390,6 +390,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PAIR_BRAIN_FIRST", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役・54f412ce）: 往復の型（CR_ANY 等）を参考に下げ、ブレインの方向を主に（reply-context.pairBrainFirstApplies）
   { name: "PROPERTY_THREAD_SAME_BUILDING_FOCUS", defaultStage: { kind: "off" } },
   { name: "VIEWING_NO_VIEW_ONE_PROPERTY_APPLY", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（はたけ 54f412ce）: 内覧なしの迷い × お部屋が1つ → 書き手への目的を申込の意思へ（道は変えない） // 2026-12-10 作業員F（竹内さん 12/10・はたけ 54f412ce の申込の取りこぼし）: 建物の名前だけの言及を今話しているお部屋に絞る（same-building-focus.ts）
+  { name: "CHECK_ALT_TAKEUCHI_FORM", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん 12/10 19:15・提案 07f16c38/11e72a73）: 物件確認した→別の部屋（同じ間取り）を竹内さんの実物の形に（check-alt-room.ts）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
