@@ -258,3 +258,9 @@
 - 効き: q610（043502cc check_question→viewing_invite）・q611（af78236a pickup→property_send）・q612（110b3053 check_question→property_check_result）
 - 守り: q613（2cb0feb7 名簿の外 pickup_unless_ack・約束の返信）・q614（8739fa57 初回の挨拶 brought_both）
 - 30日の当て（F）: 名簿 check_question・pickup だけなら直る3・悪くなる0。brought_estimate を足すと直る+5・悪くなる+1
+
+## 12/11 晩 TWO_STAGE_KEEP_AIX_AFTER_PROMISE（F f619556d2・枝 f-root-cause・統括役 12/11 朝）
+- 束 c-b21-afterpromise-f-1211: TWO_STAGE_KEEP_AIX_AFTER_PROMISE=on・ブレインの段・--repeat=2。main に無ければ f-root-cause の写しで回す
+- 効き: q615（2cb0feb7 11/15 約束の直後「いつ頂けますか」→property_send）・q616（fc32c8f3 12/08 こちらの通の後 afterOurs→property_send）
+- 守り: q617（3623ee42 11/15 約束の後に条件を足した）・q618（8739fa57 11/15 ピックアップの一文の後に条件）
+- spec は main を先に（c-aya の昼の合流）・写しへの同期は合流の後

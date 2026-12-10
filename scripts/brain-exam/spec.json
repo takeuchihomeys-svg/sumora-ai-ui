@@ -14221,5 +14221,117 @@
   "addedBy": "作業員C（F の頼み 12/11・B21 守り）",
   "id": "q614",
   "addedAt": "2026-12-11"
+ },
+ {
+  "type": "約束が最後の後の物件送り",
+  "tags": [
+   "B21",
+   "TWO_STAGE_KEEP_AIX_AFTER_PROMISE",
+   "pickup_unless_ack"
+  ],
+  "source": "統括役 12/11（F f619556d2・直る番）",
+  "conv": "2cb0feb7-b1c2-4af4-8731-6fee0d8d4119",
+  "at": "2026-11-15T03:08:56.566Z",
+  "accept": [
+   "AIX:property_send"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "ng": [
+   "もう一度ピックアップしてお送りする約束の返信にする（約束は 03:06Z に送ってある）"
+  ],
+  "why": "TWO_STAGE_KEEP_AIX_AFTER_PROMISE の効き。03:06Z にこちらがピックアップの約束→お客様「いつ頂けますか。」。ブレインは property_send を選んだが pickup_unless_ack の約束に書き換えた。スタッフは 06:26Z に property_send の AIX を押した",
+  "stage": "brain",
+  "addedBy": "作業員C（統括役 12/11・B21 約束が最後 効き）",
+  "id": "q615",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "約束が最後の後の物件送り",
+  "tags": [
+   "B21",
+   "TWO_STAGE_KEEP_AIX_AFTER_PROMISE",
+   "pickup_unless_ack",
+   "こちらの通の後"
+  ],
+  "source": "F の audit-two-stage-brain-aix（すぐAIX|約束が最後）",
+  "conv": "fc32c8f3-a337-437a-a945-08010266f2fe",
+  "at": "2026-12-08T01:47:56.222Z",
+  "afterOurs": true,
+  "accept": [
+   "AIX:property_send"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "ng": [
+   "もう一度ピックアップの約束にする（01:47Z に約束を送った直後の番）"
+  ],
+  "why": "TWO_STAGE_KEEP_AIX_AFTER_PROMISE の効き（こちらの通の後）。01:47Z にこちらが「…新たにピックアップしてお送りさせて頂きます」→お客様の発言なし。ブレインは property_send を選んだが約束に書き換えた。スタッフは 07:34Z に property_send を押した",
+  "stage": "brain",
+  "addedBy": "作業員C（統括役 12/11・B21 約束が最後 効き）",
+  "id": "q616",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "約束の後の条件の足し",
+  "tags": [
+   "守り",
+   "B21",
+   "TWO_STAGE_KEEP_AIX_AFTER_PROMISE"
+  ],
+  "source": "統括役 12/11（守る番）",
+  "conv": "3623ee42-b0c6-4af9-8823-11b2923a70b4",
+  "at": "2026-11-15T03:50:21.738Z",
+  "accept": [
+   "2段:pickup",
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:property_send"
+  ],
+  "asks": [
+   {
+    "q": "条件を少し変更・桜川駅周辺でペット飼育可を追加",
+    "route": "promise",
+    "point": "変えた条件でピックアップしてお送りさせて頂く約束（条件が変わったので約束が先）"
+   }
+  ],
+  "why": "守り: 約束の後にお客様が条件を足した型。on でも約束のまま（物件の AIX にしない）。スタッフは約束の返信「ペット…お部屋をピックアップさせて頂きます」を送った",
+  "stage": "brain",
+  "addedBy": "作業員C（統括役 12/11・B21 約束が最後 守り）",
+  "id": "q617",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "約束の後の条件の足し",
+  "tags": [
+   "守り",
+   "B21",
+   "TWO_STAGE_KEEP_AIX_AFTER_PROMISE"
+  ],
+  "source": "F の audit（悪くなる例 8739fa57 11-15T03:10Z）",
+  "conv": "8739fa57-7bed-4a77-a973-84d580e4a4d1",
+  "at": "2026-11-15T03:09:18.651Z",
+  "accept": [
+   "2段:pickup",
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:property_send"
+  ],
+  "asks": [
+   {
+    "q": "1階かエレベーター付き・2DK・なるべく家賃の安い所・保証人は息子",
+    "route": "promise",
+    "point": "堺市堺区周辺全域から2DK・1階またはエレベーター付き・家賃を抑えた部屋をピックアップしてお送りする約束"
+   }
+  ],
+  "why": "守り: 直前のこちらの文（03:01Z フォームの案内＋ピックアップさせていただきます）の後に、お客様が条件を足した番。on でも約束のまま。スタッフは 03:19Z に約束の返信を送った",
+  "stage": "brain",
+  "addedBy": "作業員C（統括役 12/11・B21 約束が最後 守り）",
+  "id": "q618",
+  "addedAt": "2026-12-11"
  }
 ]
