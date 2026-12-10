@@ -247,3 +247,8 @@
 - 効き: q597（CR_ANY 54f412ce・確認の約束を ng に含む）・q601（ANY_QUESTION fd241181）・q602（PS_QUESTION 9faff2ec）・q603（ANY_FAREWELL a8dd6ec6）
 - 守り: q604（ANY_QUESTION af1911b6・本質に確認あり）・q605（PD_QUESTION 110b3053）・q606（PS_POSITIVE fff5b6a3）・q607（型なし 54f412ce No.113）
 - 4つの型で「スタッフも確認を送った」H4 の番は30日に無い → 守りは同じ型の本質に確認がある番1つ＋近い型3つ（F の指定どおり）
+
+## 12/11 晩 BRAIN_DIR_FULL（D・W18・枝 d-w18-1211 67121e2ef・統括役 12/11 01:11）
+- 束 c-dirfull-d-1211: BRAIN_DIR_FULL=on・下書きの段・--repeat=2。67121e2ef が main に無ければ D の写しで回す
+- 効き: q556（fd241181 11/19・消えた手＝内覧・既存）・q608（54f412ce 11/15・消えた手＝申込）
+- 守り: q609（4e5daff0 12/10・方向の後ろに「頼まれていない内覧・申込の一文は足さない」・スタッフは内覧・申込なし）
