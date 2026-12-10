@@ -338,6 +338,11 @@ export async function POST(req: NextRequest) {
     const made = await (await import("@/app/lib/customer-from-answer")).ensureCustomerFromAnswer(db, convId);
     if (made.customerId) Object.assign(conv, { property_customer_id: made.customerId });
   }
+  // 2026-12-10 作業員L2（統括役の頼み・516631e4）: 送る前の自由文で「エリアか駅」と「間取りか家賃」がお客様の言葉で揃い、まだ行が無い時に作る（AUTO_CUSTOMER_FROM_FREETEXT・既定 off・customer-from-freetext）
+  if (!conv.property_customer_id) {
+    const made = await (await import("@/app/lib/customer-from-freetext")).ensureCustomerFromFreetext(db, convId);
+    if (made.customerId) Object.assign(conv, { property_customer_id: made.customerId });
+  }
   // 2026-09-24 竹内「22時〜9時のお客さんは分析せずに9時から分析するように仕組化したら他での浪費も防げるのでは？」:
   //   夜（JST 22〜9）はお客様起点（webhook の direct）と画面の自動起動（先回り・開いた時＝source なし）の下書きを作らない（ブレインも返信生成も）。
   //   brain-core だけで止めると T3（判断なし）の下書きを夜に作って generate-reply（冷えた書き直し ≈$0.7）が走り逆効果なので、入口で止める。
