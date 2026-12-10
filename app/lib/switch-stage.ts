@@ -66,6 +66,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "COMPOSE_LEAD_JUDGE_FIRST", defaultStage: { kind: "off" } }, // #198（#870）書き手の導きは判断を先に
   { name: "SENT_HOOK_IMAGE_NAME_RENT", defaultStage: { kind: "off" } }, // #793 pickup_id の無い画像の引用を物件名・号室・家賃の代わりの文で（記録だけ）
   { name: "BRAIN_RELATIVE_DATES", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #211 日付の距離（送った日と今日・期限まで）をブレインの材料と読み方の前置きへ（静的な前置きも段で変わる＝キャッシュの前置きが2通りになる）
+  { name: "ESTIMATE_REQUEST_ITADAKITAI", defaultStage: { kind: "off" } }, // 2026-12-10 作業員C（竹内さん 12/10 aya ae321772）: 「見積もりいただきたい」も見積の依頼（entry-misread-fix.ts・入口の決定論）
+  { name: "IMAGE_READ_NOT_FORM", defaultStage: { kind: "off" } }, // 2026-12-10 作業員C（同）: 画像の読み（【物件の画面】…①②）を条件フォームと読まない（isConditionFormMessage・入口の決定論）
+  { name: "FC_REVISION_NOW", defaultStage: { kind: "off" } }, // 2026-12-10 作業員C（同）: 最終チェックの書き直しに【現在時刻】と履歴の日付を渡す（「年明けにご連絡いただき」）
   { name: "SENDBACK_WATCH_MARK", defaultStage: { kind: "off" } }, // 2026-12-10 作業員C（統括役の決め）: こちらの資料の送り返しの番の札 materials.reply.sendback {n, interest}（記録だけ・印の対象外）
   { name: "TIME_FACTS", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #276 時間の事実（今・曜日・祝日・営業・経過・期限）をブレインの材料へ（PROMISE_DEADLINE_WORDS と同じ作業ツリー）
   { name: "PICKUP_WHY_PENDING_MATCH", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #791 選んだのに送った印が付かない pending の行を送った AIX の物件名で読み手へ（印 pickup_why_pending）

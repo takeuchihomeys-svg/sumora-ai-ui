@@ -120,6 +120,7 @@ import { fcFactsFromCompanyOn, companyPolicyBlockForCheck, standardNoticeLinesFo
 import { shouldDropEmptyEvidence } from "./final-check-empty-evidence";
 import { timeWordsLedgerOn } from "./time-words-ledger";
 import { issueHead } from "./final-check-brain-keep";
+import { fcRevisionNowOn } from "./entry-misread-fix"; // 2026-12-10 作業員C（aya ae321772・FC_REVISION_NOW 既定 off）
 
 export type CheckPass = "rule_check" | "anomaly_scan" | "context_check" | "meta";
 export type CheckSeverity = "block" | "warning" | "info";
@@ -489,6 +490,21 @@ function formatHistory(msgs: FinalCheckContext["recentMessages"], limit: number)
     .map((m) => {
       const label = m.sender === "customer" ? "お客様" : (m.isAix ? "スタッフ[AIX]" : "スタッフ");
       return `${label}${jstTime(m.createdAt)}: ${(m.text || "").slice(0, 600)}`;
+    })
+    .join("\n");
+}
+
+/** 2026-12-10 作業員C（FC_REVISION_NOW）: 履歴に日付も付ける（書き直しの LLM が古い発言を今の事と読まないように） */
+function formatHistoryDated(msgs: FinalCheckContext["recentMessages"], limit: number): string {
+  if (!msgs || msgs.length === 0) return "（履歴なし）";
+  return msgs
+    .slice(-limit)
+    .map((m) => {
+      const label = m.sender === "customer" ? "お客様" : (m.isAix ? "スタッフ[AIX]" : "スタッフ");
+      const t = m.createdAt ? Date.parse(m.createdAt) : NaN;
+      const p = Number.isFinite(t) ? jstParts(t) : null;
+      const when = p ? ` (${p.y}/${p.m}/${p.d} ${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")} JST)` : "";
+      return `${label}${when}: ${(m.text || "").slice(0, 600)}`;
     })
     .join("\n");
 }
@@ -3424,9 +3440,14 @@ export function buildSonnetRevisionPrompt(draft: string, issues: CheckIssue[], c
     seenSug.add(k);
     return true;
   });
+  // 2026-12-10 作業員C（竹内さん 12/10 aya ae321772「年明けじゃないのに年明け」・FC_REVISION_NOW 既定 off）: 書き直しに今の日時と履歴の日付を渡す。
+  //   旧は履歴が時刻だけ（日付なし）で今日の日付も無く、9/23 のお客様の「年明けてご連絡させて頂きます」を今の事と読み「年明けにご連絡いただき」と書いた
+  const revNow = fcRevisionNowOn();
   const historyNote = ctx.recentMessages?.length
-    ? `\n[HISTORY]（直近会話履歴・最新5件）\n${formatHistory(ctx.recentMessages, 5)}\n[/HISTORY]\n`
-    : "";
+    ? (revNow
+      ? `\n【現在時刻】${nowJstString()}（履歴の「年明け」「来月」等はその発言の日付から数える。今の時期と合わない季節・時期の言葉を書かない）\n[HISTORY]（直近会話履歴・最新5件・日付つき）\n${formatHistoryDated(ctx.recentMessages, 5)}\n[/HISTORY]\n`
+      : `\n[HISTORY]（直近会話履歴・最新5件）\n${formatHistory(ctx.recentMessages, 5)}\n[/HISTORY]\n`)
+    : (revNow ? `\n【現在時刻】${nowJstString()}\n` : "");
   // 2026-09-09 行動台帳: 修正時に「我々が実際にしたこと」を渡し、台帳に無い行為を「再度／改めて／先ほどお送りした」の前提にさせない
   const ledgerNote = (ctx.lastCustomerMessage || ctx.ledger)
     ? `\n[ACTION_LEDGER]（我々が実際にしたこと。ここに無い行為を「再度／改めて／先ほどお送りした」等の前提にしない）\n${resolveLedger(ctx).summary}\n[/ACTION_LEDGER]\n`
