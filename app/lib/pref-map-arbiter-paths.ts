@@ -65,6 +65,8 @@ export async function gatePrefMapPath(
       // 2026-12-09 作業員F（COND_TEXT_NUMERIC_FILL 既定 off）: この書き込みで新しく足された文字（築浅・〇万以内・〇㎡以上）から数の列を一緒に書く（cond-text-numeric.ts）。
       //   format・p4 の書き込みは全部ここを通る（line-webhook-text.ts の LLM の読みが数を文字の列にだけ入れる番の入口の直し）。関所の判定より前＝作った数の列も関所に通る
       args = { ...args, conds: (await import("./cond-text-numeric")).withTextNumericFill(args.conds, args.current, { convId: args.convId ?? null, writer: args.writer }) };
+      // 2026-12-10 作業員L2（ZERO_INITIAL_COST_COND 既定 off・KB 0dfb586e）: 言い切りの「初期費用ゼロ」が新しく足されたら preferences に「敷金礼金なし（初期費用ゼロ）」を足す（拡張の敷礼なしの網に当たる形・zero-initial-cost.ts）
+      args = { ...args, conds: (await import("./zero-initial-cost")).withZeroInitialFill(args.conds, args.current, (await import("./cond-text-numeric")).addedText, { convId: args.convId ?? null, writer: args.writer }) };
       if (!prefMapArbiterPathsOn()) return args.conds;
       const { applyPrefMapWriteArbiter } = await import("./pref-map-write-arbiter-server");
       const kept = withCompanionsDropped(args.conds, await applyPrefMapWriteArbiter(db, {
