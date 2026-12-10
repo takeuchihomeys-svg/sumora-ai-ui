@@ -58,6 +58,7 @@ import { moveInKindCode, MOVE_IN_KIND_LABELS } from "./move-in-want-score";
 import { prefMapJudgeAdjust, prefSoftBase, PREF_MAP_MUST_DROP } from "./pref-map-use";
 import type { PrefMap } from "./pref-map";
 import { zeroZeroCodeFor } from "./zero-zero-single-room";
+import { hasZeroInitialCost, zeroInitAdCode, ZERO_INIT_JA, ZERO_INIT_POINTS } from "./zero-initial-cost";
 import { roomJoWantOf, roomJoFromText, judgeRoomJo, readRoomJoItems, maxJoOfKinds, type RoomJoWant } from "./room-jo";
 
 // ─── 型 ──────────────────────────────────────────────────────────────────────
@@ -192,6 +193,8 @@ export type CustomerProfile = {
   lowInitialCostSource: "form" | "history" | "none";
   /** 2026-10-01 初期費用の希望が「できれば」だけ（嬉しい・できれば…）。敷礼ありを保留にせず減点だけ（INITIAL_COST_NOT_ZERO_SOFT） */
   lowInitialCostSoft?: boolean;
+  /** 2026-12-10 言い切りの「初期費用ゼロ／0／なし／ゼロゼロ」（zero-initial-cost.hasZeroInitialCost）。AD2ヶ月以上を採点で効かせる（ZERO_INITIAL_COST_COND の時だけ札が付く） */
+  zeroInitialStrict?: boolean;
   pet: boolean;
   imageWants: ImageWantKey[];
   /** 画像の × を必須の × として上限20にする希望（バス・トイレ別は「できれば」と書いた時以外） */
@@ -679,6 +682,8 @@ export const REASON_JA: Record<string, string> = {
   ...SENT_LIKE_JA,
   // 2026-10-13 このお客様に広げて提案してよい範囲（proposal-range-codes.ts）
   ...PROPOSAL_JA,
+  // 2026-12-10 言い切りの「初期費用ゼロ」の方の AD2ヶ月以上（zero-initial-cost.ts・ZERO_INITIAL_COST_COND の時だけ付く）
+  ...ZERO_INIT_JA,
   // 2026-10-20 送った物件へのお客様の反応・メモ（reaction-negatives.ts・AIX_REACTIONS_LINK=on の時だけ付く）
   ...REACTION_JA,
 };
@@ -964,6 +969,8 @@ export const REASON_POINTS: Record<string, number> = {
   ...SENT_LIKE_POINTS,
   // 2026-10-13 このお客様に広げて提案してよい範囲（proposal-range-codes.PROPOSAL_POINTS）・部屋数が1つ少ない広い LDK（FLOOR_PLAN_LARGER と同じ +5）
   ...PROPOSAL_POINTS,
+  // 2026-12-10 初期費用ゼロの方の AD（届く 0・AD2ヶ月未満 −15 で保留・読めない 0 で保留）
+  ...ZERO_INIT_POINTS,
   // 2026-10-20 送った物件へのお客様の反応・メモ（弱い減点 −8・NG と言った物は −15 で保留・解消は +4・reaction-negatives.ts）
   ...REACTION_POINTS,
   FLOOR_PLAN_FEWER_ROOM_WIDE: 5,
@@ -1656,6 +1663,7 @@ export type FitVerdict = "ok" | "wide" | "soft_ng" | "ng" | "unread";
 const FIT_TABLE: Record<string, [string, FitVerdict]> = {
   RENT_OK: ["家賃", "ok"], RENT_UNDER_MIN: ["家賃", "ng"], RENT_WIDE: ["家賃", "wide"], RENT_SLIGHTLY_OVER: ["家賃", "soft_ng"], RENT_OVER_110: ["家賃", "ng"], RENT_OVER_130: ["家賃", "ng"], RENT_UNKNOWN: ["家賃", "unread"],
   ZERO_ZERO_MATCH: ["初期費用（敷礼0）", "ok"], INITIAL_COST_NOT_ZERO: ["初期費用（敷礼0）", "ng"], INITIAL_COST_NOT_ZERO_SOFT: ["初期費用（敷礼0）", "ng"], INITIAL_COST_OVER_LIMIT: ["初期費用の上限", "ng"],
+  ZERO_INIT_AD_OK: ["初期費用ゼロ（AD2ヶ月以上）", "ok"], ZERO_INIT_AD_UNDER_2: ["初期費用ゼロ（AD2ヶ月以上）", "ng"], ZERO_INIT_AD_UNKNOWN: ["初期費用ゼロ（AD2ヶ月以上）", "unread"],
   FLOOR_PLAN_MATCH: ["間取り", "ok"], FLOOR_PLAN_ALT_MATCH: ["間取り", "ok"], FLOOR_PLAN_WIDE: ["間取り", "wide"], FLOOR_PLAN_NEAR: ["間取り", "wide"],
   FLOOR_PLAN_SAME_CLASS: ["間取り", "wide"], FLOOR_PLAN_LARGER: ["間取り", "wide"], FLOOR_PLAN_FEWER_ROOM_WIDE: ["間取り", "wide"], FLOOR_PLAN_MISMATCH: ["間取り", "ng"], FLOOR_PLAN_TOO_SMALL: ["間取り", "ng"],
   SQM_OK: ["広さ", "ok"], SQM_SLIGHTLY_UNDER: ["広さ", "wide"], SQM_WIDE: ["広さ", "wide"], SQM_UNDER: ["広さ", "ng"], SQM_UNDER_SOFT: ["広さ", "soft_ng"], SQM_UNKNOWN: ["広さ", "unread"],
@@ -1850,6 +1858,7 @@ export function buildCustomerProfile(
     initialCostLimit: lim != null && lim > 0 ? lim : null,
     wantsLowInitialCost, lowInitialCostSource,
     lowInitialCostSoft: lowInitialCostSource === "form" && detectLowInitialCostSoft(customer),
+    zeroInitialStrict: hasZeroInitialCost(customer),
     pet: customer.pet === true,
     imageWants: detectImageWants(customer),
     imageMust: detectImageMust(customer),
@@ -2285,6 +2294,10 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
     if (am != null && am >= 2.5) add("AD_2_5M", reasonPoints("AD_2_5M"));
     if (am != null && am >= 3) add("AD_VERY_HIGH", reasonPoints("AD_VERY_HIGH"));
   }
+  // 2026-12-10 作業員L2（竹内さんの決め 12/10・KB 0dfb586e・ZERO_INITIAL_COST_COND 既定 off）: 言い切りの「初期費用ゼロ」の方は AD2ヶ月以上（前家賃以外を割り引ける）を効かせる。
+  //   AD2ヶ月未満は保留・読めない AD は外さず保留（zero-initial-cost.zeroInitAdCode）。「抑えたい」（483b3f92）の方には付かない
+  const zi = zeroInitAdCode(!!profile.zeroInitialStrict, adMonthsEff);
+  if (zi) add(zi.code, reasonPoints(zi.code), zi.hold ? "hold" : undefined);
 
   // ペット: 設備欄の照合でペットが決まった（可・相談・不可）時はそちら（EQUIP_PET_*）で数え、説明文の語は見ない（二重に数えない）。
   //   決まらない時（資料が無い・記載なし）だけ今まで通り説明文の「ペット不可」を見る
@@ -2530,6 +2543,8 @@ export const HOLD_REASON_CODES = new Set([
   ...PROPOSAL_HOLD_CODES,
   // 2026-10-20 お客様が NG と言った反応（「上の階は無理」等・reaction-negatives）
   ...REACTION_HOLD_CODES,
+  // 2026-12-10 作業員L2（KB 0dfb586e）: 言い切りの「初期費用ゼロ」の方で AD2ヶ月未満・AD が読めない（外さず保留）
+  "ZERO_INIT_AD_UNDER_2", "ZERO_INIT_AD_UNKNOWN",
 ]);
 const isHoldCode = (c: string) => HOLD_REASON_CODES.has(c) || /^(?:IMAGE|EQUIP|CONDITION)_.*_NG$/.test(c);
 
@@ -2545,6 +2560,8 @@ export function ngHitCodes(codes: ReadonlyArray<string> | null | undefined): str
     const c = raw.endsWith(AD_HELD_SUFFIX) ? raw.slice(0, -AD_HELD_SUFFIX.length) : raw;
     // AD の低さ（AD_UNDER_1M・AD_NONE）は保留だがお客様の NG 条件ではない（質の高い10件は判定の保留で別に外す）
     if (isAdUnder1Code(c)) continue;
+    // 2026-12-10 初期費用ゼロの方の AD が読めない（要確認の保留）はお客様の NG ではない
+    if (c === "ZERO_INIT_AD_UNKNOWN") continue;
     if (DROP_REASON_CODES.has(c) || isHoldCode(c) || c === EQUIP_CAP_CODE || fitVerdictOf(c)?.v === "ng") { if (!out.includes(c)) out.push(c); }
   }
   return out;

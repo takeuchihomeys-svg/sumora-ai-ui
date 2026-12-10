@@ -8,9 +8,10 @@
 import { createClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { brainOpenaiForecastLine, BRAIN_OPENAI_MODEL_DEFAULT } from "../app/lib/brain-provider-switch";
+import { brainOpenaiForecastLine, BRAIN_OPENAI_MODEL_DEFAULT, claudeLineMorning, openaiPaceMorning, brainBudgetLineUsd } from "../app/lib/brain-provider-switch";
 import { altUsageUsd, ALT_PRICES } from "../app/lib/llm-price";
-import { readBudgetConfig } from "../app/lib/llm-budget-route";
+import { readBudgetConfig, creditPeriodStartMs, claudeMonthSpendUsd, spendWindowStart } from "../app/lib/llm-budget-route";
+import { monthSums } from "../app/lib/llm-budget-route-server";
 import { examCacheRoot } from "./lib/llm-cassette";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=")[1];
@@ -54,12 +55,30 @@ type Row = { id: number; model: string | null; action: string | null; created_at
   // 2026-12-02 竹内さんの決め「12/4 から $200」: 本番の env（OPENAI_ALLOWANCE_FROM=2026-12-04）は手元の .env.local に無い＝手元の今の読みは $100。
   //   見込みは月の枠に収まるかを見る物なので、決まった月の枠（--allowance・無ければ OPENAI_ALLOWANCE_FROM_USD・既定 200）と比べる。今の読みの枠は allowanceNowUsd に残す
   const allowanceNowUsd = readBudgetConfig(process.env).openaiAllowanceUsd;
-  const allowanceUsd = Number(arg("allowance")) > 0 ? Number(arg("allowance")) : Number(process.env.OPENAI_ALLOWANCE_FROM_USD) > 0 ? Number(process.env.OPENAI_ALLOWANCE_FROM_USD) : 200;
+  const allowanceUsd = Number(arg("allowance")) > 0 ? Number(arg("allowance")) : Number(process.env.OPENAI_ALLOWANCE_FROM_USD) > 0 ? Number(process.env.OPENAI_ALLOWANCE_FROM_USD) : 500; // 2026-12-10 竹内さんの決め（OpenAI の枠 $500・区切り 10日）
   const f = brainOpenaiForecastLine({ brainCallsPerDay: n / DAYS, avgIn, avgCacheRead, avgOut, price, otherOpenaiMonthUsd, allowanceUsd });
-  const morning = `${f.line}（直近${DAYS}日の本番から・${model}・読み直しの割合は今の Claude と同じと仮定）`;
+  const morning0 = `${f.line}（直近${DAYS}日の本番から・${model}・読み直しの割合は今の Claude と同じと仮定）`;
+  // 2026-12-10 作業員F（竹内さん 12/10「特典で毎月おさえれるように」「10日で500ドル使うのが理想」）: Claude の区切りの線と、OpenAI の区切りの残り・1日あたり使ってよい額
+  //   本番の env（OPENAI_ALLOWANCE_FROM=2026-12-10・枠 $500）は手元の .env.local に無い＝手元に無い時は統括役の 12/10 の値（--openai-from / --openai-usd で替える）
+  const envB: Record<string, string | undefined> = { ...process.env, OPENAI_ALLOWANCE_FROM: process.env.OPENAI_ALLOWANCE_FROM || arg("openai-from") || "2026-12-10", OPENAI_ALLOWANCE_FROM_USD: process.env.OPENAI_ALLOWANCE_FROM_USD || arg("openai-usd") || "500" };
+  const nowMs = Date.now(); const bcfg = readBudgetConfig(envB, nowMs);
+  const lines: string[] = [morning0]; let claudeLine: ReturnType<typeof claudeLineMorning> | null = null; let openaiLine: ReturnType<typeof openaiPaceMorning> | null = null;
+  try {
+    const ms = await monthSums(sb, nowMs, envB, { maxPages: 300 });
+    const { data: ov } = await sb.from("rollout_overrides").select("stage").eq("switch_name", "BRAIN_BUDGET_AUTO_OPENAI").maybeSingle();
+    const autoStage = String((ov as { stage?: string } | null)?.stage ?? "off");
+    if (ms) {
+      const cs = claudeMonthSpendUsd(bcfg, { useBase: spendWindowStart(bcfg, nowMs).useBase, sinceUsd: ms.claudeUsd });
+      claudeLine = claudeLineMorning({ spendUsd: cs, periodStartMs: creditPeriodStartMs(bcfg.resetDay, nowMs), nowMs, lineUsd: brainBudgetLineUsd(envB), creditUsd: bcfg.claudeCreditUsd, autoOn: autoStage !== "off" });
+      const oStart = creditPeriodStartMs(bcfg.openaiResetDay, nowMs), oEnd = creditPeriodStartMs(bcfg.openaiResetDay, oStart + 35 * 86_400_000);
+      openaiLine = openaiPaceMorning({ spendUsd: ms.openaiUsd, allowanceUsd: bcfg.openaiAllowanceUsd, stopShare: bcfg.openaiStopShare, periodEndMs: oEnd, nowMs, recentPerDay: openaiUsdDays / DAYS });
+      lines.push(claudeLine.line + (autoStage !== "off" ? `（段 ${autoStage}）` : "") + (ms.partial ? "（読み切れていない＝下限）" : ""), openaiLine.line + `（ペースは直近${DAYS}日の本番）`);
+    }
+  } catch (e) { lines.push(`- Claude／OpenAI の区切りの使用額を読めなかった: ${e instanceof Error ? e.message : String(e)}`); }
+  const morning = lines.join("\n");
   const out = { at: new Date().toISOString(), days: DAYS, model, brainCalls: n, brainCallsPerDay: Math.round(n / DAYS * 10) / 10, avgIn: Math.round(avgIn), avgCacheRead: Math.round(avgCacheRead), avgOut: Math.round(avgOut), price,
     openaiUsdDays: Math.round(openaiUsdDays * 100) / 100, otherOpenaiMonthUsd, openaiByAction: Object.fromEntries([...byAction].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, v]) => [k, Math.round(v * 100) / 100])),
-    allowanceUsd, allowanceNowUsd, ...f, morning };
+    allowanceUsd, allowanceNowUsd, ...f, claudeLine, openaiLine, morning };
   console.log(JSON.stringify(out, null, 2));
   if (WRITE) {
     const dir = examCacheRoot();

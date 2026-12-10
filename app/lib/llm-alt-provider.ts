@@ -1284,7 +1284,10 @@ async function shadowToOpenAI(body: AnthropicBody, routeName: string | null, con
   const on = await ps.providerShadowOnNow(conversationId); // 段階で読む（rollout_overrides・1分の控え）
   if (!on) return;
   const srv = await import("./provider-shadow-server");
-  const why = ps.shadowStopWhy({ routeName, conversationId, testMode, autoSend, on }, await srv.shadowBudgetNow());
+  // 2026-12-10 作業員F: 区切りの終わりの5日前からの影の上限の自動の寄せ（PROVIDER_SHADOW_AUTO_CAP・段の口・既定 off・上限 $20）
+  const sb0 = await srv.shadowBudgetNow();
+  const autoCapOn = sb0 ? await (await import("./rollout")).stageOnNow("PROVIDER_SHADOW_AUTO_CAP", conversationId).catch(() => false) : false;
+  const why = ps.shadowStopWhy({ routeName, conversationId, testMode, autoSend, on }, sb0 ? { ...sb0, autoCapOn } : null);
   if (why) { console.log(JSON.stringify({ tag: "provider-shadow:skip", routeName, why })); return; }
   const oa = readProviderTarget(process.env, "openai");
   if (!oa) return;
@@ -1405,7 +1408,20 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
         if (bp.isBrainRouteName(routeName)) {
           const { stageOnNow } = await import("./rollout");
           const autoSend = isAutoSendCall(headers);
-          const on = await stageOnNow("BRAIN_PROVIDER_OPENAI", convForGate);
+          const manualOn = await stageOnNow("BRAIN_PROVIDER_OPENAI", convForGate);
+          // 2026-12-10 作業員F（竹内さん 12/10「アンソロピックのAPIつかったらスイッチできるように。特典で毎月おさえれるように」）: BRAIN_BUDGET_AUTO_OPENAI（既定 off）。
+          //   手のスイッチが off の番だけ、Claude の区切り（10日〜）の使用額が線（既定 $190）に届いたら OpenAI へ（場面は BRAIN_BUDGET_AUTO_SCENES で絞れる）。
+          //   枠×0.95・自動返信・失敗の戻しは下の brainProviderPick のまま。使用額が読めない時は Claude
+          let autoGo = false;
+          if (!manualOn && await stageOnNow("BRAIN_BUDGET_AUTO_OPENAI", convForGate)) {
+            const [{ readBudgetConfig: rb0, claudeMonthSpendUsd: cms0, spendWindowStart: sws0 }, { budgetSumsNoWait: bs0 }, { supabase: sb0 }] = await Promise.all([import("./llm-budget-route"), import("./llm-budget-route-server"), import("./supabase-server")]);
+            const c0 = rb0(process.env); const now0 = Date.now(); const s0 = bs0(sb0, now0, process.env);
+            const spend0 = s0 ? cms0(c0, { useBase: sws0(c0, now0).useBase, sinceUsd: s0.claudeUsd }) : null;
+            const ap = bp.brainBudgetAutoPick({ routeName, on: true, claudeSpendUsd: spend0, lineUsd: bp.brainBudgetLineUsd(process.env), scene: headers.get("x-sumora-scene"), scenes: bp.brainBudgetScenes(process.env) });
+            autoGo = ap.go;
+            console.log(JSON.stringify({ tag: "brain-budget-auto", route: routeName, go: ap.go, why: ap.why, conversationId: convForGate }));
+          }
+          const on = manualOn || autoGo;
           if (on) {
             const [{ readBudgetConfig }, { budgetSumsNoWait }, { supabase: sbBp }] = await Promise.all([import("./llm-budget-route"), import("./llm-budget-route-server"), import("./supabase-server")]);
             const bcfg = readBudgetConfig(process.env);

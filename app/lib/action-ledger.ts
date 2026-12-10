@@ -696,7 +696,8 @@ function findConfirmPromiseSentence(sentences: string[]): { sentence: string; ev
 /** 手打ち送付の成果物マーカー（物件 URL・複数号室）。countSentProperties（estimate-context）と同じ一次証拠を採る */
 const STAFF_URL_SEND_RE = /https?:\/\//;
 
-const AIX_KIND: Record<string, { kind: LedgerKind; status: LedgerStatus }> = {
+/** 2026-12-10 作業員D: export（aix-map.ts の AIX_RECORDS.ledger の写しを試験で照らすため・中身は変えない） */
+export const AIX_KIND: Record<string, { kind: LedgerKind; status: LedgerStatus }> = {
   property_send: { kind: 'properties_sent', status: 'done' },
   property_recommendation: { kind: 'properties_sent', status: 'done' },
   property_send_new_arrival: { kind: 'properties_sent', status: 'done' },
