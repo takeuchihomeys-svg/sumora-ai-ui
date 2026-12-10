@@ -140,3 +140,26 @@ export function lengthMax(length: string | null | undefined): number | null {
   return ns.length ? Math.max(...ns) : null;
 }
 export const ONE_ONLY_RE = /1つだけ|一つだけ|1文だけ|1つのみ|1文のみ/;
+
+// ─── 台帳の足し・状態（audit-brain-direction-loss と self-improve の brain-loss-block が使う・純関数）──────────
+export const LEDGER_MIN = 5;
+export const LEDGER_TITLE_HEAD = "材料に下げる: ";
+/** 台帳に足す候補（件数の線以上・brain/none は除く・直った型は除く） */
+export function ledgerCandidates(groups: ReadonlyArray<{ key: string; n: number; examples: string }>, min = LEDGER_MIN, fixed: ReadonlySet<string> = new Set()): Array<{ key: string; n: number; examples: string; title: string; next: string }> {
+  return groups.filter((g) => g.n >= min && !/^(?:brain|none)(?::|$)/.test(g.key) && !fixed.has(g.key)).map((g) => {
+    const w = WEAKENERS.find((x) => x.id === g.key.split(":")[0]);
+    return { ...g, title: `${LEDGER_TITLE_HEAD}${g.key}${w ? `（${w.name.slice(0, 40)}）` : ""}`,
+      next: `ブレインの方向の手を消す型（30日 ${g.n}件・例 ${g.examples}）。${w?.safety ? "安全の禁止を含む＝安全の部分は残す。" : ""}型を材料に下げる直し（既定 off）→夜の試験→悪化0で段上げ` };
+  });
+}
+/** 題の頭「材料に下げる: <鍵>」から鍵を取る */
+export const keyOfLedgerTitle = (t: string) => (t.startsWith(LEDGER_TITLE_HEAD) ? t.slice(LEDGER_TITLE_HEAD.length).replace(/（.*$/, "").trim() : null);
+/** 台帳の段 → 状態（self-improve と同じ言い方） */
+export function stateOfStage(stage: string | null | undefined): "未登録" | "材料に下げる案あり" | "試験待ち" | "段上げ済み" | "やめた" {
+  if (!stage) return "未登録";
+  if (stage === "on" || stage === "done") return "段上げ済み";
+  if (stage === "built_off" || stage === "testing" || stage === "passed") return "試験待ち";
+  if (stage === "dropped") return "やめた";
+  return "材料に下げる案あり";
+}
+
