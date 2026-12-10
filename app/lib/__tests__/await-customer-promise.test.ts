@@ -2,6 +2,8 @@
 // 実行: npx tsx app/lib/__tests__/await-customer-promise.test.ts
 import { findAwaitCustomerConfirm, customerMaterialArrived, materialArrivedAt, ledgerAwaitCustomerPromiseOn } from "../await-customer-promise";
 import { classifyStaffTextForLedger, buildActionLedger, buildLedgerLinesForBrain } from "../action-ledger";
+import { promiseEventRows, planPromiseCompletion } from "../promise-calendar";
+import { isWaitPromiseNotes } from "../promise-timing";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, extra: unknown = "") => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`, extra); } };
 const sp = (s: string) => s.split(/\n|(?<=[。！!？?])/).map((x) => x.trim()).filter(Boolean);
@@ -44,6 +46,16 @@ try {
   // 材料と無関係のいつもの確認の約束は今まで通り（材料待ちを付けない）
   const plain = classifyStaffTextForLedger("Nicher'a 加美の募集状況確認させていただきます！！", "2026-11-09T03:56:00Z");
   t("いつもの確認の約束は材料待ちにしない", plain?.kind === "confirmation_promised" && !plain.detail.awaitingCustomer, plain);
+  // 2026-12-10 統括役の決め（#976 の続き）: 材料が届くまでカレンダーの行は【お客様待ち】（赤帯・やることリストの「遅れ」にしない）
+  const o = { customerName: "A", conversationId: "c", sentAt: "2026-11-09T03:56:00Z" };
+  const wait = promiseEventRows([{ ...e!, detail: { ...e!.detail, materialAt: null } }], o);
+  t("カレンダー: 材料前は【お客様待ち】・今日中なし・待ちの行", wait.length === 1 && wait[0].notes.split("\n")[0].endsWith("【お客様待ち】") && !wait[0].title.includes("今日中") && isWaitPromiseNotes(wait[0].notes) && wait[0].start_at === o.sentAt, wait);
+  const got = promiseEventRows([{ ...e!, detail: { ...e!.detail, materialAt: "2026-11-09T09:00:00Z" } }], o);
+  t("カレンダー: 材料が届いた後は待ちでない・届いた時刻から", got.length === 1 && !isWaitPromiseNotes(got[0].notes) && got[0].start_at === "2026-11-09T09:00:00Z", got);
+  const plainRows = promiseEventRows([plain!], o);
+  t("カレンダー: いつもの確認の約束は今まで通り（待ちにしない）", plainRows.length === 1 && !isWaitPromiseNotes(plainRows[0].notes), plainRows);
+  const done = planPromiseCompletion([{ kind: "confirmation_reported", object: null }], [{ id: 1, event_type: wait[0].event_type, notes: wait[0].notes, is_done: false }]);
+  t("待ちの行も確認した AIX で完了にできる", done.includes(1), done);
 } finally { if (prev === undefined) delete process.env.LEDGER_AWAIT_CUSTOMER_PROMISE; else process.env.LEDGER_AWAIT_CUSTOMER_PROMISE = prev; }
 
 console.log(`\n${pass} OK / ${fail} NG`);
