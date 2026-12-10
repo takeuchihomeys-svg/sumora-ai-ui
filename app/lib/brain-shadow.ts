@@ -108,7 +108,7 @@ export function claudeConfirmPick(rows: ReadonlyArray<{ switch_name: string; pro
 /** 朝の段上げの1枚に出す1行（直し1つ・L2 が import する）。数・判定・Claude の確かめの状態 */
 export function shadowMorningLine(v: ShadowVerdict, check: string | null | undefined): string {
   const st = claudeConfirmStateOf(v, check);
-  const head = `- 影の比べ ${v.switch_name}（${v.provider === "deepseek" ? "DeepSeek で off と on" : "本番の Claude の off と比べ"}・7日 ${v.n}番・違った ${v.differs}）: ${v.why}`;
+  const head = `- 影の比べ ${v.switch_name}（${v.provider === "deepseek" ? "DeepSeek で off と on" : "本番の Claude の off と比べ"}・7日 ${v.n}番・違った ${v.differs}・同じ ${v.same}）: ${v.why}`; // 2026-12-10 作業員D（統括役の決め）: 「同じ」の数も出す
   const tail = st === "wait" ? "・**Claude の確かめ待ち**（段上げはまだ）"
     : st === "queued" ? "・Claude の確かめを積んだ（結果待ち・段上げはまだ）"
     : st === "pass" ? "・Claude の確かめ 通過（段上げしてよい）"
@@ -147,6 +147,16 @@ export const shadowMarkedFor = (t: Pick<ShadowTarget, "target_mark">, marks: Rea
 /** 下見の印から回す1つを選ぶ（候補の並びのまま・印の出た最初の物）。無ければ null */
 export function pickShadowTargetByMarks(candidates: ReadonlyArray<ShadowTarget>, marks: ReadonlyArray<string>): ShadowTarget | null {
   return candidates.find((t) => shadowMarkedFor(t, marks)) ?? null;
+}
+// 2026-12-10 作業員D（竹内さん「deepseek で大量に」・統括役の決め）: 1つの番で影を2〜3の対象に回す（BRAIN_SHADOW_MULTI_TARGET・段階で読む・既定 off）。
+//   1番の対象を1つにしていると、1日のお客様の番（30〜50）で頭打ちになる。off の判断は対象に関係なく同じ（ほかの候補は今のまま）なので、
+//   DeepSeek の影は off を1回だけ作り、on を対象ごとに作る（1対象足すごとにブレイン1回）。選び方は pickShadowTargetByMarks と同じ並び（印の当たる物を先に）。
+export const SHADOW_PER_TURN_MAX = 3;
+/** 下見の印から回す対象を最大 max 個選ぶ（候補の並びのまま・印の出た物だけ）。target_mark のある候補を先に（印の名前の無い候補は「印が1つでもあれば」なので後ろ） */
+export function pickShadowTargetsByMarks(candidates: ReadonlyArray<ShadowTarget>, marks: ReadonlyArray<string>, max: number = SHADOW_PER_TURN_MAX): ShadowTarget[] {
+  const hit = candidates.filter((t) => shadowMarkedFor(t, marks));
+  const named = hit.filter((t) => !!t.target_mark), loose = hit.filter((t) => !t.target_mark);
+  return [...named, ...loose].slice(0, Math.max(1, Math.floor(max)));
 }
 
 // ─── 2026-12-09 作業員D（統括役の決め・DDL なし）: ②の出口の印を on_marks に足す ──────────────────────────────

@@ -97,6 +97,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   EXAM_QUALITY_METRICS: "試験の質の物差しを quality_daily（exam:*）と台帳に書くだけ（試験の係・本番の判断は変えない・印は無い・効きは毎晩の exam-quality.json・2026-12-09 作業員D）",
   CONDITION_KINDS_MORE: "条件の段と共通の条件の読みに 広さ・築年数・階・駅近 を足すだけ（築浅=築10年以内・駅近=徒歩10分以内は竹内さんの決め 12/09・広めは数なし・印は無い・効きは 30日の客の発言の監査・2026-12-09 作業員D）",
   CONDITION_RENT_NO_MAN: "共通の条件の読み（condition-reading）の家賃に万の無い上限を足すだけ（書き手・監査・ブレインの事前入力が同じ読みを使う・印は無い・効きは 30日の監査の2通・2026-12-09 作業員D）",
+  BRAIN_SHADOW_MULTI_TARGET: "影の比べで1つの番に回す対象の数だけ（印の出た対象を最大3つ・off は共有・本番の答え・材料は変えない・2026-12-10 作業員D）",
   BRAIN_SHADOW_MULTI_PREFLIGHT: "影の比べの対象の選び方だけ（下見で候補をまとめて on にして印の出た対象を選ぶ・本番の答え・材料は変えない・2026-12-09 作業員D）",
   BRAIN_SHADOW_PROVIDER: "影の比べを DeepSeek で回すかの入り切りだけ（本番の答え・材料は変えない・off と on の両方を影の中で DeepSeek・2026-12-06 作業員A）",
   NEW_ARRIVAL_SENT_ROOM_ONLY: "売上サポの🆕新着の数え方だけ（スタッフの画面の数・ブレインの材料に入らない・効きは scripts/audit-new-arrival-room-only.ts・2026-12-06 作業員A）",
