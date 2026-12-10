@@ -81,3 +81,35 @@ t("順位で並べ替える（明朝に上から繋ぐ）", () => {
 });
 
 console.log(`${n} pass`);
+
+// 2026-12-10 作業員D: ほかの AIX へ広げた欄（まだつながない）
+import { prefillRoomNo, prefillViewingArea, prefillRoomChoices, prefillSendKeyword, AIX_FIELDS_WITHOUT_MATERIAL } from "../aix-field-prefill";
+let n2 = 0;
+const t2 = (name: string, f: () => void) => { f(); n2++; console.log("ok", name); };
+t2("号室: 対象の物件の号室・出どころは物件名と同じ・号室が無ければ空", () => {
+  assert.equal(prefillRoomNo({ value: "見本館 902号室", source: "brain", reason: "ブレインの今の物件" })?.value, "902");
+  assert.equal(prefillRoomNo({ value: "見本館 902号室", source: "pickup", reason: "売上サポ" })?.source, "pickup");
+  assert.equal(prefillRoomNo({ value: "見本館", source: "brain", reason: "x" }), null);
+  assert.equal(prefillRoomNo(null), null);
+});
+t2("内覧のエリア: 同じ建物の最寄り駅→区・割れたら空", () => {
+  assert.equal(prefillViewingArea("見本館 902号室", [{ name: "見本館 902号室", station: "難波", ward: "浪速区" }])?.value, "難波");
+  assert.equal(prefillViewingArea("見本館", [{ name: "見本館 902号室", station: null, ward: "浪速区" }])?.value, "浪速区");
+  assert.equal(prefillViewingArea("見本館", [{ name: "見本館 902号室", station: "難波" }, { name: "見本館 1003号室", station: "大国町" }]), null);
+  assert.equal(prefillViewingArea("別館", [{ name: "見本館 902号室", station: "難波" }]), null);
+});
+t2("申込の候補の号室: 号室が決まっていない時・同じ建物で2部屋以上", () => {
+  assert.equal(prefillRoomChoices("見本館", ["見本館 902号室", "見本館 1003号室", "別館 101号室"])?.value, "902・1003");
+  assert.equal(prefillRoomChoices("見本館 902号室", ["見本館 902号室", "見本館 1003号室"]), null);
+  assert.equal(prefillRoomChoices("見本館", ["見本館 902号室"]), null);
+});
+t2("キーワード: 条件の行のこだわりをそのまま3つまで", () => {
+  assert.equal(prefillSendKeyword(["築浅", "南向き", "ペット可", "2階以上"])?.value, "築浅・南向き・ペット可");
+  assert.equal(prefillSendKeyword("築浅、独立洗面台")?.value, "築浅・独立洗面台");
+  assert.equal(prefillSendKeyword(null), null);
+});
+t2("材料が無い欄の一覧: 2つの分けだけ・空でない", () => {
+  assert.ok(AIX_FIELDS_WITHOUT_MATERIAL.length >= 10);
+  assert.ok(AIX_FIELDS_WITHOUT_MATERIAL.every((r) => r.kind === "staff_only" || r.kind === "needs_material"));
+});
+console.log(`${n2} pass（広げた欄）`);
