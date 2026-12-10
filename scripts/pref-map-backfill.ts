@@ -21,6 +21,8 @@ import { join } from "node:path";
 import { keepExtrasOf, PREF_KEY_JA } from "../app/lib/pref-map";
 import { backfillOf, requoteOf, verifyBackfillRow, type BackfillRow as Row } from "./lib/pref-map-backfill-core";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { enterSwitchStage, loadSwitchStageCtx } from "../app/lib/switch-stage";
+import type { RolloutOverride } from "../app/lib/rollout";
 
 const argv = process.argv.slice(2);
 const arg = (k: string) => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? "";
@@ -57,6 +59,15 @@ async function verify(sb: SupabaseClient) {
 }
 
 async function requote(sb: SupabaseClient) {
+  // 2026-12-10 作業員L2（台帳 #1080）: 段の表（rollout_overrides）を読み、本番と同じ段で条件を読み直す。
+  //   入れ物の外の台本は表が効かず env だけ（CONDITION_TIERS_AREA_EXAMPLES・TIERS_AREA_PLAN 等が off）＝本番が作った地図の字と違う字になり、
+  //   字の選び方が違うだけの人（「ミナミから徒歩20分」→「ミナミ」等の7人）まで直そうとしていた。--env-stages で前の読み（env だけ）
+  if (!argv.includes("--env-stages")) {
+    const { data: ov, error: oe } = await sb.from("rollout_overrides").select("switch_name, stage");
+    if (oe || !ov?.length) throw new Error(`段の表が読めない（${oe?.message ?? "0行"}）＝本番と同じ段で読めないので止めた（env だけで読むなら --env-stages）`);
+    enterSwitchStage(await loadSwitchStageCtx(null, async () => ov as RolloutOverride[]));
+    console.log(`段の表 ${ov.length}行で読む（会話 id なし＝all の段だけ効く）`);
+  }
   const rows: Row[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await sb.from("property_customers").select(COLS).not("condition_tiers->pref_map", "is", null).order("id").range(from, from + 999);

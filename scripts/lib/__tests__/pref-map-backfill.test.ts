@@ -1,6 +1,6 @@
 // npx tsx scripts/lib/__tests__/pref-map-backfill.test.ts — こだわりの地図の埋め戻しの1人分（LLM も DB も使わない）
 // 2026-12-09 作業員L2（統括役の頼み）: 上書きしない・無い項目だけ足す・merged は外す・列が空は作らない
-import { backfillOf, verifyBackfillRow } from "../pref-map-backfill-core";
+import { backfillOf, requoteOf, verifyBackfillRow } from "../pref-map-backfill-core";
 
 let pass = 0, fail = 0;
 const t = (name: string, cond: boolean, extra?: unknown) => { if (cond) { pass++; console.log("  OK  " + name); } else { fail++; console.log("  NG  " + name + (extra !== undefined ? "  " + JSON.stringify(extra).slice(0, 300) : "")); } };
@@ -33,6 +33,13 @@ t("条件の列が空は作らない", backfillOf({ id: "c2", status: null, cond
   t("確かめ: 段が消えた・search_mode が消えた を数える", (() => { const v = verifyBackfillRow({ before, after }, { pref_map: b.next }); return v.includes("段（tiers）が消えた・変わった") && v.includes("search_mode が消えた・変わった"); })());
   t("確かめ: 前の地図の項目（家賃 must）が消えた を数える", verifyBackfillRow({ before, after }, { ...after, pref_map: { ...b.next!, items: b.next!.items.filter((x) => x.item !== "rent") } }).includes("前の地図の項目が消えた"));
   t("確かめ: 地図が控えと違う", verifyBackfillRow({ before, after }, before).includes("地図が控えと違う"));
+}
+// 2026-12-10 作業員L2（台帳 #1080）: --requote は、今の字が同じ項目・同じ強さの節の字のどれかなら書き換えない（字の選び方が違うだけ）
+{
+  const mk = (quote: string, strength = "first") => ({ ...base, desired_area: "梅田・難波", floor_plan: null, rent_max: null, building_age: null, walk_minutes: null, move_in_time: null, condition_tiers: { pref_map: { v: 1, at: AT, conv: "backfill", items: [{ item: "area", strength, emphasis: false, relax_rank: null, quote, src: "columns", at: AT }] } } });
+  t("requote: 同じ強さの節の字そのままなら書き換えない", requoteOf(mk("梅田・難波")).next === null);
+  t("requote: 節の字の頭と同じでも書き換えない", requoteOf(mk("梅田")).next === null);
+  t("requote: どの節にも無い字（「・」の切れ端）は直す", requoteOf(mk("・梅田・難波")).changed.length === 1);
 }
 console.log(`\n${pass} OK / ${fail} NG`);
 process.exit(fail ? 1 : 0);
