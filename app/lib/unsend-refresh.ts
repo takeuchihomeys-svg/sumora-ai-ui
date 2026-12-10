@@ -7,8 +7,11 @@
 //   竹内さん「削除された部分に対しての返信が出ないように気を付ける」。
 // 決め方: 取り消したのがお客様の通で、今の判断（suggested_aix_meta／last_brain_meta）がその通の時刻以降の発言を見ている時は、その判断と下書きを外して分析し直す。
 //   スタッフの通の取り消し・判断より後の取り消しは触らない。入れる UNSEND_REFRESH=on（既定 off）
+import { stagedOnGlobal } from "./staged-global";
+
 export function unsendRefreshOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.UNSEND_REFRESH ?? "").trim().toLowerCase() === "on";
+  // 2026-12-11 作業員D（統括役・台帳 on と本番 off の照らし (b)）: 段の表（rollout_overrides）は 12/09 から all なのに env だけで読んでいて効いていなかった（根本①）→段階で読む
+  return stagedOnGlobal("UNSEND_REFRESH", env);
 }
 
 export type UnsendRefreshPlan = { clearSuggested: boolean; clearLast: boolean; clearDraft: boolean; rerun: boolean; reason: string };

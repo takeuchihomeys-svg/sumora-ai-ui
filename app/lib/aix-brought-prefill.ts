@@ -10,6 +10,7 @@
 //   物件名が読めない（物件①・空）物は名前を null のまま数にだけ入れる（推測で入れない・設計知見 8094f9ed）。
 // 入れる: 画面 NEXT_PUBLIC_AIX_BROUGHT_PREFILL=on（既定 off）
 import type { PropertyThreadState } from "@/app/lib/property-thread";
+import { stagedOnGlobal } from "@/app/lib/staged-global";
 
 export type BroughtRoom = { name: string | null; at: string; source: string | null };
 export type BroughtPrefill = { rooms: BroughtRoom[]; count: number; lastCheckAt: string | null };
@@ -140,7 +141,8 @@ export function checkResultFormMaterial(o: { pattern: string | null | undefined;
 /** 物件確認した の文の型の 10/28 の追加（空室は内覧のご案内で締める・結果の文を受け止めで始めない・最大限割引・物件なかったは物件名だけで付随の確認を書かない）。既定 off */
 /** 2026-11-03 竹内さんの決定 No.16: 退去予定の締めの「お部屋抑え」は申込が入りそうな時だけ（既定 off） */
 export function checkFormVacatingHoldOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.CHECK_FORM_VACATING_HOLD ?? "").trim().toLowerCase() === "on";
+  // 2026-12-11 作業員D（統括役・(b)）: 段の表は 12/09 から all なのに env だけで読んでいて効いていなかった（根本①）→段階で読む（画面では口が無く env の =on だけ＝今と同じ）
+  return stagedOnGlobal("CHECK_FORM_VACATING_HOLD", env);
 }
 export function checkForm1028On(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.CHECK_FORM_1028 ?? "").trim().toLowerCase() !== "off";

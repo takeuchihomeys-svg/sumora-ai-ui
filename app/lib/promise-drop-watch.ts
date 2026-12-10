@@ -65,7 +65,8 @@ export function promiseClausesOf(text: string): string {
 //   探すの候補は記録（sent_facts）もカレンダーも無く、331b0338 は 11/10 の約束のあと13日物件が出ていない（見張りにも統括の材料にも出ない本当の抜け）。
 //   PROMISE_KIND_WIDE（既定 off・=on で使う）: 見張り（promiseDropOf・overduePromisesOf＝統括の材料）と B1 の種類の網にこの型を足す。
 //   行動台帳・カレンダーの【必ず】（スタッフの画面）には足さない（竹内さんに確認する案）。テスト: app/lib/__tests__/promise-kind-wide.test.ts
-export const promiseKindWideOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.PROMISE_KIND_WIDE ?? "").trim().toLowerCase() === "on";
+//   2026-12-11 作業員D（統括役・(b)）: 段の表は 12/09 から all なのに env だけで読んでいて効いていなかった（根本①）→段階で読む
+export const promiseKindWideOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROMISE_KIND_WIDE", env, STAGE_OFF);
 export type PromiseWideKind = "pickup" | "check" | "callback" | "viewing_slot";
 /** 種類の網の候補（今の網が拾わない言い回し）。節（promiseClausesOf の後）で読む。null は候補なし */
 export function promiseWideKindOf(clause: string): PromiseWideKind | null {
