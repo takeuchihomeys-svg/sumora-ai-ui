@@ -227,7 +227,7 @@
   - FC_REVISION_NOW（C・f2900573f・既定 off）: 書き直しに【現在時刻】と日付つきの履歴を渡す。
 - 重なり: どちらも final-check の履歴に日付を足す。FC_REVISION_NOW の formatHistoryDated と、L2 の formatHistory の日付を、取り込みの時に1つにまとめる（どちらが先に main に入るかで C が直す）。
 - 12/11 晩に積む。下書きの段・--repeat=2・≒$1.5。
-  - 両方 off（baseline）／両方 on。
+  - 両方 off（baseline）／両方 on（env PROMPT_TIME_WORDS_LEDGER=on,FC_REVISION_NOW=on）。2d09da0b2 は main にある（L2 12/10 夜）。12/11 昼に formatHistoryDated を L2 の jstTime に1つにまとめてから積む。
   - 悪化が出たら、片方ずつの on を 12/13 の空きに積み直す。
 - 問題:
   - ① aya の型: L2 の数え直し（audit-draft-time-words.ts --exam・1f20fa718・60日）で使える番は aya 以外に無し（3d2b1f6a は申込・7ec16043/c40e1625 はずれでない・ae321772 は申込の門）。効きの問題は作らない。効きは本番の影の比べか、段を上げる前後の30日の数え（audit-draft-time-words.ts）で見る（L2 と C の合意 12/10 夜）。12/11 晩の束は守りだけの悪化0の確かめ。
