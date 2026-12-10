@@ -33,7 +33,7 @@ export function aixFieldPrefillOn(v: string | undefined = typeof process !== "un
 
 export type FieldKey = "vacateDate" | "moveInAvailable" | "meetingDateTime" | "landlordFeeYen"
   | "vacateDateOther" | "roomNo" | "followupPropertyName" | "viewingArea" | "appRoomChoices" | "sendKeyword"
-  | "lifeline" | "mgmtPetParking";
+  | "lifeline" | "mgmtPetParking" | "checkEndedRoom";
 
 /** 欄の一覧（AixModal の状態の名前・記録の鍵・出どころの順）。ranking の鍵は audit の欄の名前 */
 /** wired＝AixModal につないだ（スイッチの下）／plan＝材料はあるがまだつながない */
@@ -72,6 +72,9 @@ export const FIELD_PREFILL_PLAN: ReadonlyArray<{ key: FieldKey; aix: string; fie
     rankKeys: ["property_check_result.pet_policy", "property_check_result.parking"],
     sources: ["物件の資料（物件について と同じ propertyAboutFacts.pet・parking・物件名が同じ時だけ）"],
     wire: "property-about-facts の読む条件に mgmt_pet・mgmt_parking を足し（スイッチの下）、prefillPetParking の値を about と同じ applyPrefill へ" },
+  // 2026-12-10 作業員D（竹内さん 12/10 19:15・提案 07f16c38）: 別の部屋が募集してた の募集終了だったお部屋（NEXT_PUBLIC_CHECK_ALT_ASSIST 既定 off）
+  { key: "checkEndedRoom", aix: "物件確認した→別の部屋が募集してた", status: "wired", fields: ["checkEndedFloor", "checkEndedUnit"], rankKeys: ["property_check_result.ended_floor"],
+    sources: ["会話（直近12通・お客様が送った物件の号室／スタッフの確認の約束の文・結果を送った後は読まない）"], wire: "AixModal の useEffect で欄が空の時だけ endedRoomFromConversation（check-alt-room.ts）。生成の側も欄が空なら同じ読みを使う" },
 ];
 
 /** 材料が無い欄（2026-12-10 作業員D・コードで確かめた）。staff_only＝人だけが知る情報（AIX で入れるのが正しい・先入れしない）／needs_material＝材料を足せば入る */
@@ -80,7 +83,9 @@ export const AIX_FIELDS_WITHOUT_MATERIAL: ReadonlyArray<{ aix: string; field: st
   { aix: "物件確認した（お部屋止め）", field: "roomHoldReason", kind: "staff_only", why: "管理会社の答え" },
   { aix: "物件確認した（床の色）", field: "floorColor・floorColorNote", kind: "staff_only", why: "管理会社・現地で確かめた結果（資料に書かれない事が多い）" },
   { aix: "物件確認した（入居者の条件）", field: "occupantCondition", kind: "staff_only", why: "管理会社の答え" },
-  { aix: "物件確認した（別の部屋が募集してた）", field: "checkEndedFloor・checkEndedUnit・checkAltUnit", kind: "staff_only", why: "募集が終わった・代わりの部屋は今確かめた結果" },
+  // 2026-12-10 作業員D（竹内さん 12/10 19:15）: 募集終了だったお部屋は会話（お客様が送った物件・確認の約束）から読める → FIELD_PREFILL_PLAN の checkEndedRoom へ移した。
+  //   代わりの部屋は欄が空なら生成の側が資料の画像から階を読む（CHECK_ALT_TAKEUCHI_FORM）。欄は読めない時の為に残す
+  { aix: "物件確認した（別の部屋が募集してた）", field: "checkAltUnit", kind: "needs_material", why: "代わりの部屋は今確かめた結果。資料の画像に階・号室があれば生成の側で読む（check-alt-room.ts・読めない時は入力）" },
   { aix: "物件確認した（募集号室について）", field: "vacancyRows", kind: "staff_only", why: "今の募集一覧を見た結果（画面の注にも『見たとおりに入力・AI は使わない』）。資料の部屋一覧は古い事がある" },
   { aix: "物件確認した（近隣の月極駐車場）", field: "nearbyParkingName・Distance・Fee", kind: "staff_only", why: "スタッフが調べた近くの駐車場" },
   { aix: "物件確認した（室内の写真）", field: "interiorPhotoUrl", kind: "staff_only", why: "撮影した・もらった写真" },

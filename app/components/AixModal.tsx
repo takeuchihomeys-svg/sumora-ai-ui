@@ -62,6 +62,9 @@ import { meetingSecondLine, meetingDayWordOn } from "../lib/meeting-place-form";
 import { CHECK_RESULT_MAX_PROPS as CHECK_MAX_PROPS, circled, checkResultEstimateBundleOn, shouldUseEstimateBundle, buildCheckResultSendPlan, describeSendPlan, type BundlePropertyInput } from "../lib/check-result-estimate-bundle";
 import { canonicalRoomNo } from "../lib/room-no";
 import { alternativeCheckRecord, staffCaptureUiEnabled, CALL_RESULT_OPTIONS, composeCallReport } from "../lib/staff-capture";
+// 2026-12-10 作業員D（竹内さん 12/10 19:15・提案 07f16c38/11e72a73・NEXT_PUBLIC_CHECK_ALT_ASSIST 既定 off）: 別の部屋が募集してた の部屋の読み取り＋残り1部屋
+import { checkAltAssistOn, endedRoomFromConversation } from "../lib/check-alt-room";
+const CHECK_ALT_ASSIST_ON = checkAltAssistOn();
 import { CALL_NOTE_OBJECT_CHOICES, CALL_NOTE_OBJECT_CHARS, CALL_NOTE_PROPERTY_CHARS, composePhoneRecordText, type StaffCallNote } from "../lib/staff-call-note";
 import { portalUrlsIn } from "../lib/portal-page-read";
 // 2026-10-13 竹内さん（くれあ）: 物件確認した（物件あった）で見積書を同封する時は物件ごとに［資料・見積書 → 費用の文］→ 最後に確認の結果の文。
@@ -916,6 +919,19 @@ export default function AixModal({
   //   台帳・お客様の状況・ブレインの今の物件の材料に届く（旧は上の「別の部屋が募集してた」は物件名を何も記録しなかった＝120日で9番中0）
   const [checkAltUnit, setCheckAltUnit] = useState<string>("");
   const [checkFloorPlan, setCheckFloorPlan] = useState<"same" | "different" | null>(null);
+  // 2026-12-10 作業員D: 「残り1部屋」を押した時だけ文に申込で抑える一文が入る／募集終了だったお部屋を会話から読んだ印
+  const [checkOnlyOneRoom, setCheckOnlyOneRoom] = useState(false);
+  const [checkEndedFromConv, setCheckEndedFromConv] = useState(false);
+  useEffect(() => {
+    if (!CHECK_ALT_ASSIST_ON || actionType !== "property_check_result" || checkPattern !== "alternative") return;
+    if (checkEndedFloor !== null || checkEndedUnit.trim()) return;
+    const r = endedRoomFromConversation(recentMessages ?? [], null);
+    if (!r) return;
+    if (r.floor != null) setCheckEndedFloor(r.floor);
+    if (r.unit) setCheckEndedUnit(r.unit);
+    setCheckEndedFromConv(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actionType, checkPattern, recentMessages]);
   // 専任物件だった専用: スクショOCR + 物件名・号室
   const [exclusiveImageFile, setExclusiveImageFile] = useState<File | null>(null);
   const [exclusivePropName, setExclusivePropName] = useState("");
@@ -3415,6 +3431,10 @@ export default function AixModal({
           if (checkEndedFloor !== null) body.ended_floor = checkEndedFloor;
           if (checkEndedUnit.trim()) body.ended_unit = checkEndedUnit.trim();
           body.floor_plan_match = checkFloorPlan;
+          if (CHECK_ALT_ASSIST_ON) {
+            if (checkAltUnit.trim()) body.alt_unit = checkAltUnit.trim();
+            if (checkOnlyOneRoom) body.only_one_room = true;
+          }
         }
         if (checkPattern === "available") {
           // 全件数（1件含む）: 物件カードから画像・名前を取得
@@ -7251,11 +7271,11 @@ export default function AixModal({
                 <div className="flex flex-col gap-3">
                   {/* 募集終了だったお部屋 */}
                   <div>
-                    <p className="mb-1.5 text-xs font-bold text-[#54656f]">募集終了だったお部屋</p>
+                    <p className="mb-1.5 text-xs font-bold text-[#54656f]">募集終了だったお部屋{CHECK_ALT_ASSIST_ON && checkEndedFromConv && <span className="ml-1 font-normal text-[#90a4ae]">（会話から読み取りました・違えば直してください）</span>}</p>
                     <div className="flex items-center gap-2">
                       <select
                         value={checkEndedFloor ?? ""}
-                        onChange={(e) => setCheckEndedFloor(e.target.value === "" ? null : parseInt(e.target.value))}
+                        onChange={(e) => { setCheckEndedFloor(e.target.value === "" ? null : parseInt(e.target.value)); setCheckEndedFromConv(false); }}
                         className="rounded-xl border border-[#d1d7db] px-3 py-2 text-sm font-bold text-[#111b21] outline-none focus:border-[#2196F3] bg-white"
                       >
                         <option value="">階数（任意）</option>
@@ -7266,14 +7286,14 @@ export default function AixModal({
                       <input
                         type="text"
                         value={checkEndedUnit}
-                        onChange={(e) => setCheckEndedUnit(e.target.value)}
+                        onChange={(e) => { setCheckEndedUnit(e.target.value); setCheckEndedFromConv(false); }}
                         placeholder="号室（任意）"
                         className="flex-1 rounded-xl border border-[#d1d7db] px-3 py-2 text-sm outline-none focus:border-[#2196F3] placeholder:text-[#90a4ae]"
                       />
                     </div>
                   </div>
                   {/* 2026-10-14（37af1885）: 代わりに案内するお部屋の号室 → ブレインの今の物件の材料（お客様には送らない・本文は変えない） */}
-                  {staffCaptureUiEnabled() && (
+                  {(staffCaptureUiEnabled() || CHECK_ALT_ASSIST_ON) && (
                     <div>
                       <p className="mb-1.5 text-xs font-bold text-[#54656f]">代わりに案内するお部屋 <span className="font-normal text-[#90a4ae]">（任意・入れるとブレインがこの部屋を把握します）</span></p>
                       <input
@@ -7299,6 +7319,14 @@ export default function AixModal({
                       ))}
                     </div>
                   </div>
+                  {/* 2026-12-10 作業員D（竹内さん 12/10 19:15）: 押した時だけ「1部屋のみの募集となりますので…お部屋抑えさせて頂きます！！」が文に入る */}
+                  {CHECK_ALT_ASSIST_ON && (
+                    <button
+                      type="button"
+                      onClick={() => setCheckOnlyOneRoom((v) => !v)}
+                      className={`rounded-xl border py-2 text-sm font-bold transition ${checkOnlyOneRoom ? "border-[#1565C0] bg-[#e3f0ff] text-[#1565C0]" : "border-[#d1d7db] bg-white text-[#54656f]"}`}
+                    >{checkOnlyOneRoom ? "✓ 残り1部屋（申込で抑える一文を入れる）" : "残り1部屋"}</button>
+                  )}
                 </div>
               )}
 
