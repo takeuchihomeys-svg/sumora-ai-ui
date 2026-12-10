@@ -380,6 +380,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SWITCH_NO_CTX_TABLE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（統括役「入れ物の外の点検」(a)）: 入れ物の外でも前に読めた表の all（と off）を効かせる（yuma・pct は効かないまま）。表のこの行を all にすると on
   { name: "PROPERTY_THREAD_SAME_BUILDING_FOCUS", defaultStage: { kind: "off" } },
   { name: "VIEWING_NO_VIEW_ONE_PROPERTY_APPLY", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（はたけ 54f412ce）: 内覧なしの迷い × お部屋が1つ → 書き手への目的を申込の意思へ（道は変えない） // 2026-12-10 作業員F（竹内さん 12/10・はたけ 54f412ce の申込の取りこぼし）: 建物の名前だけの言及を今話しているお部屋に絞る（same-building-focus.ts）
+  { name: "H4_CELL_STRIP", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（read-to-use ⑧）: 往復の型が方向を上書きした4型だけ本質に無い確認の約束を出口で消す
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
