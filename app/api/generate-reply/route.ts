@@ -1,4 +1,5 @@
 import { noteWriterMark } from "@/app/lib/writer-mark";
+import { brainDirFullOn, brainDirForWriter, BRAIN_DIR_OLD_CUT } from "@/app/lib/brain-dir-full";
 import { situationWriterNote, situationWriterNoteOn } from "@/app/lib/situation-now";
 import { ourItemsWriterNoteOn, ourItemsReplyNote } from "@/app/lib/situation-writer-aix";
 import { promiseRestateMarkOn, promiseRestatePreNote } from "@/app/lib/promise-restate";
@@ -5843,7 +5844,8 @@ ${note}` : "";
         staffToday: recentMessages.filter((m) => m.sender === "staff" && m.createdAt && jstParts(m.createdAt).d === jstParts().d && jstParts(m.createdAt).m === jstParts().m).map((m) => m.text ?? ""),
         firstContact: isFirstEverReplyFromMsgs === true, nearKeepShare: composeNearKeepShare,
       }) }) : null;
-      if (brainDirTop) lines.push(`- 🧠 ブレインの返信の方向（中身・上の本質と同じ側）: ${brainDirTop.slice(0, 160)}`);
+      // 2026-12-11 作業員D（W18・竹内さん 12/11「ブレイン基準で連携」・BRAIN_DIR_FULL 既定 off）: 160字で切ると後半の手（内覧の段取り等）が書き手に届かない → 600字まで全文・超える時は要の文を残す（app/lib/brain-dir-full.ts）
+      if (brainDirTop) { const bdOn = brainDirFullOn(); lines.push(`- 🧠 ブレインの返信の方向（中身・上の本質と同じ側）: ${brainDirForWriter(brainDirTop, bdOn)}`); if (bdOn && brainDirTop.length > BRAIN_DIR_OLD_CUT) console.info("[brain-dir-full]", JSON.stringify({ conversationId, len: brainDirTop.length })); }
       // 2026-11-07 作業員9（竹内さん「下書きを通ごとに分けて出す」・REPLY_SPLIT_WRITER 既定 off）: ブレインが返信を2〜3通に分けると決めた番
       //   （作業員7の meta.send_sequence_reply_count）だけ、通ごとの役目と分け目の印「---」を1行（app/lib/reply-split.ts）
       const splitCount = replyCountOf(brainMeta as { send_sequence_reply_count?: unknown } | null);
