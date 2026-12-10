@@ -6,6 +6,8 @@
 //     in          入っている: 名前の出たスイッチのどれかが本番で on（上書き all/pct・本番の env・段階の既定・コードの既定 on）／
 //                 台帳の行が on・done／コードが設計知見の id（頭8字）を引いている／applied_to のコードのファイルがある
 //     built_off   作ったが止めたまま: 名前の出たスイッチが全部 off／台帳の行が built_off・testing・passed
+//     partial     一部だけ: 名前の出たスイッチに all の物が無く、pct:N の物がある（12/11 作業員D・統括役の頼み b: 前は pct も「入っている」に数えた）。
+//                 決めの本文が「一部でよい」と言う物は印 partialOk で分ける（12/11 の目読み: pct の決め 20件に 0件・全部 all にする側の決め）
 //     in_ledger   台帳に行はあるが作りかけ（todo・building・blocked・waiting_owner）
 //     principle   考え方・運用（札「絶対・最優先」・考え方の言葉だけで、作る物を名指ししていない）＝作る物の数には入れない
 //     unsure      指示文・材料の文で入っているかもしれない（決まった計算では確かめられない）＝ --llm で迷う物だけ DeepSeek に聞く
@@ -14,7 +16,7 @@ export type Decision = {
   key: string; src: "kb" | "memory" | "question"; title: string; text: string; appliedTo?: string | null;
   priority?: number | null; tags?: string[]; createdAt?: string | null; kbId?: string | null;
 };
-export type SwitchState = "on" | "off" | "absent";
+export type SwitchState = "on" | "partial" | "off" | "absent";
 export type LedgerRow = { id: number; title: string; stage: string; switch_name: string | null; kb_ids: string[] | null };
 export type Ctx = {
   switchState: (name: string) => SwitchState;
@@ -27,12 +29,17 @@ export type Ctx = {
   termsInCode?: (terms: string[]) => string | null;
   /** 題の語が switch-stage.ts の登録の行の説明にそろうスイッチ（決めの本文がスイッチ名を書いていない時の道・12/06 夜 PROMISE_ESTIMATE_KEEP_ALT） */
   switchesByTerms?: (terms: string[]) => string[];
+  /** 段の言い方（pct:50 等・一部だけの理由に出す） */
+  stageLabel?: (name: string) => string;
+  /** 名簿の外（env だけ）のスイッチの分け（classifyEnvSwitch・B＝決めが off 側） */
+  envClass?: (name: string) => EnvClass;
 };
-export type Status = "in" | "built_off" | "in_ledger" | "principle" | "unsure" | "not_built";
-export type Verdict = { key: string; status: Status; why: string; switches: string[]; ledger: number[] };
+export type Status = "in" | "partial" | "built_off" | "in_ledger" | "principle" | "unsure" | "not_built";
+/** offHint＝スイッチの近くの文が「off／止める…と決め」等（決めの向きが off かも・止めたままの日数の数から外す）／partialOk＝「一部でよい」の決め */
+export type Verdict = { key: string; status: Status; why: string; switches: string[]; ledger: number[]; offHint?: boolean; partialOk?: boolean };
 
 export const STATUS_JA: Record<Status, string> = {
-  in: "入っている", built_off: "作ったが止めたまま", in_ledger: "台帳にあるが作りかけ", principle: "考え方・運用", unsure: "迷う（指示文の中かも）", not_built: "作っていない",
+  in: "入っている", partial: "一部だけ（pct）", built_off: "作ったが止めたまま", in_ledger: "台帳にあるが作りかけ", principle: "考え方・運用", unsure: "迷う（指示文の中かも）", not_built: "作っていない",
 };
 const SWITCH_TOKEN_RE = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
 const FILE_RE = /(?:app|scripts|chrome-extension|lib)\/[A-Za-z0-9_\-./\[\]]+\.(?:ts|tsx|js|json)/g;
@@ -62,11 +69,14 @@ export function classifyDecision(d: Decision, ctx: Ctx): Verdict {
   const v = (status: Status, why: string): Verdict => ({ key: d.key, status, why, switches, ledger: rows.map((r) => r.id) });
   const negative = NEGATIVE_DECISION_RE.test(d.title);
   const on = switches.filter((s) => ctx.switchState(s) === "on");
-  if (negative && !on.length && switches.length) return v("in", `作らない・入れないの決めでスイッチが off＝決めどおり: ${switches.slice(0, 3).join("・")}`);
-  if (negative && on.length) return v("unsure", `作らない・入れないの決めなのにスイッチ on（食い違いかも）: ${on.slice(0, 3).join("・")}`);
+  const part = switches.filter((s) => ctx.switchState(s) === "partial");
+  const lab = (s: string) => ctx.stageLabel?.(s) ?? "pct";
+  if (negative && !on.length && !part.length && switches.length) return v("in", `作らない・入れないの決めでスイッチが off＝決めどおり: ${switches.slice(0, 3).join("・")}`);
+  if (negative && (on.length || part.length)) return v("unsure", `作らない・入れないの決めなのにスイッチ on（食い違いかも）: ${[...on, ...part].slice(0, 3).join("・")}`);
   if (on.length) return v("in", `スイッチ on: ${on.slice(0, 3).join("・")}`);
+  if (part.length) return { ...v("partial", `一部だけ（${part.slice(0, 3).map((s) => `${s}=${lab(s)}`).join("・")}）`), partialOk: partialOkHint(all) };
   const done = rows.filter((r) => r.stage === "on" || r.stage === "done");
-  if (switches.length) return v("built_off", `スイッチが全部 off: ${switches.slice(0, 3).join("・")}${done.length ? `（台帳 #${done[0].id} は ${done[0].stage}＝台帳とスイッチが食い違う）` : ""}`);
+  if (switches.length) return { ...v("built_off", `スイッチが全部 off: ${switches.slice(0, 3).join("・")}${done.length ? `（台帳 #${done[0].id} は ${done[0].stage}＝台帳とスイッチが食い違う）` : ""}`), offHint: offSideOf(all, switches, ctx) };
   if (done.length) return v("in", `台帳 #${done[0].id} が ${done[0].stage}`);
   const off = rows.filter((r) => ["built_off", "testing", "passed"].includes(r.stage));
   if (off.length) return v("built_off", `台帳 #${off[0].id} が ${off[0].stage}`);
@@ -88,12 +98,89 @@ export function classifyDecision(d: Decision, ctx: Ctx): Verdict {
   if (linked.length) {
     const lon = linked.filter((s) => ctx.switchState(s) === "on");
     if (lon.length) return { ...v("in", `登録の説明でつないだスイッチが on: ${lon.slice(0, 3).join("・")}`), switches: linked };
+    const lpart = linked.filter((s) => ctx.switchState(s) === "partial");
+    if (lpart.length) return { ...v("partial", `登録の説明でつないだスイッチが一部だけ（${lpart.slice(0, 3).map((s) => `${s}=${lab(s)}`).join("・")}）`), switches: linked, partialOk: partialOkHint(all) };
     return { ...v("built_off", `登録の説明でつないだスイッチが off: ${linked.slice(0, 3).join("・")}`), switches: linked };
   }
   const hit = ctx.termsInCode?.(keyTerms(d.title));
   if (hit) return v("unsure", `題の語がコードの1つのファイルにそろう（${hit}）＝地の文で入っているかも`);
   if (PROMPT_WORDS_RE.test(all)) return v("unsure", "指示文・材料の文の中かもしれない（決まった計算では確かめられない）");
   return v("not_built", "スイッチ・台帳・コードの引用・ファイルのどれも無い");
+}
+
+/** 決めの日からの日数（JST の日付の差・作った日が分からなければ null） */
+export function daysSince(createdAt: string | null | undefined, now: number = Date.now()): number | null {
+  const t = Date.parse(String(createdAt ?? ""));
+  if (!Number.isFinite(t)) return null;
+  const day = (ms: number) => Math.floor((ms + 9 * 3600e3) / 86_400_000);
+  return Math.max(0, day(now) - day(t));
+}
+
+/**
+ * 決めの向きが off かも（★）。2026-12-10 作業員F（scripts/decided-not-reflected.ts から 12/11 作業員D が寄せた）:
+ *   「既定 off」「戻す時は 名=off」「まだ off のまま」は**作りの状態**で、決めの向きではない（12/10 朝の★10 を目で読むと全部 on 側の決めだった）。
+ *   作りの状態の言い方を先に消し、残りに「off／止める／入れない…と決め」の形がある時だけ★
+ */
+export const BUILD_STATE_RE = /(?:まだ\s*)?既定\s*(?:は\s*)?off(?:\s*のまま)?|(?:戻す|止める|戻し|止め)(?:時|には|なら|方)?[はに]?\s*[:：]?\s*[A-Z][A-Z0-9_]*\s*=\s*off|[A-Z][A-Z0-9_]*\s*=\s*off\s*で(?:戻す|戻せる|止める|止まる|確かめる)|まだ\s*off\s*のまま|off\s*のまま(?:で)?(?:試験|待ち|作り)/g;
+export const OFF_DECISION_RE = /(?:off|止め|やめ|入れない|戻す|戻し|外す|使わない)[^。\n]{0,12}(?:と決め|と決定|決めた|でよい|のまま(?:にする|とする|でよい))/;
+/** スイッチの近くの文が「決めの向きが off」を言っているか（作りの状態の言い方は数えない） */
+export function offDecisionHint(near: string): boolean {
+  return OFF_DECISION_RE.test(String(near ?? "").replace(BUILD_STATE_RE, " "));
+}
+/** 「一部でよい」の決め（pct のままで決めどおり）。12/11 作業員D の目読み: pct のスイッチを名指す決め 20件に当たる物 0件（全部 all 側の決め） */
+export const PARTIAL_OK_RE = /(?:一部|pct\s*:?\s*\d*|半分|一部の会話|段階)[^。\n]{0,16}(?:でよい|で十分|のままでよい|のままにする|に留める|にとどめる)/;
+export function partialOkHint(text: string): boolean {
+  return PARTIAL_OK_RE.test(String(text ?? "").replace(BUILD_STATE_RE, " "));
+}
+/** スイッチ名でない大文字の語（環境・鍵・表の名前など・decided-not-reflected から） */
+export const NOT_SWITCH_PREFIX_RE = /^(?:NEXT_PUBLIC_|SUPABASE_|DEEPSEEK_API|OPENAI_API|ANTHROPIC_API|CRON_SECRET|LLM_TEST_|EXAM_|VERCEL_|LINE_CHANNEL|GOOGLE_)/;
+/** 文に出るスイッチ名（重複なし）と、その近く（同じ文の中・前後60字）に「決めの向きが off」の手がかりがあるか */
+export function switchesNear(text: string): Array<{ sw: string; offHint: boolean }> {
+  const out = new Map<string, boolean>();
+  const t = String(text ?? "");
+  for (const m of t.matchAll(SWITCH_TOKEN_RE)) {
+    const sw = m[0];
+    if (NOT_SWITCH_PREFIX_RE.test(sw)) continue;
+    // 同じ文（。と改行で区切る）の中だけ・前後60字まで（隣の文の決めを拾わない）
+    const at = m.index ?? 0;
+    const lo = Math.max(at - 60, t.lastIndexOf("。", at) + 1, t.lastIndexOf("\n", at) + 1);
+    const ends = [t.indexOf("。", at + sw.length), t.indexOf("\n", at + sw.length)].filter((x) => x >= 0);
+    const near = t.slice(lo, Math.min(at + sw.length + 60, ...(ends.length ? ends : [t.length])));
+    out.set(sw, (out.get(sw) ?? false) || offDecisionHint(near));
+  }
+  return [...out].map(([sw, offHint]) => ({ sw, offHint }));
+}
+/** 止めたままの決めが「決めが off 側」か: 近くの文の★、または名簿の外のスイッチが全部 B（既定 off・戻す注記あり） */
+function offSideOf(all: string, switches: string[], ctx: Ctx): boolean {
+  const hints = new Map(switchesNear(all).map((x) => [x.sw, x.offHint]));
+  if (switches.some((s) => hints.get(s))) return true;
+  return !!ctx.envClass && switches.length > 0 && switches.every((s) => ctx.envClass!(s) === "B");
+}
+
+/**
+ * 名簿の外（env だけで読む）スイッチの分け（2026-12-10 作業員F・12/11 作業員D が寄せた）。本番の env に名前が無い時、コードの既定で分ける:
+ *   A＝既定 on（!== "off"・flagOn 等）＝決めは届いている／B＝既定 off だがコードの注記が「戻す: 名=on」＝決めが off 側（止める決め）／
+ *   C＝既定 off で戻す注記も無い＝決めが届いていない候補／V＝数や語の値（既定の値で動く）／?＝読み方が分からない（目で読む）
+ */
+export type EnvClass = "A" | "B" | "C" | "V" | "?";
+export function classifyEnvSwitch(name: string, codeLines: ReadonlyArray<string>): EnvClass {
+  const readRe = new RegExp(`env\\.${name}\\b|env\\[["']${name}["']\\]`);
+  const reads = codeLines.filter((l) => readRe.test(l));
+  const revertRe = new RegExp(`戻す[^。]{0,40}${name}=on`);
+  const revert = codeLines.some((l) => revertRe.test(l));
+  const offDefault = reads.some((l) => /[!=]==\s*"on"|isOnSwitch\(/.test(l));
+  const onDefault = reads.some((l) => /!==\s*"off"|===\s*"off"|flagOn\(/.test(l));
+  if (offDefault && !onDefault) return revert ? "B" : "C";
+  if (onDefault && !offDefault) return "A";
+  if (reads.some((l) => /Number\(|parseInt|parseFloat|===\s*"[a-z]+"/.test(l))) return "V";
+  return "?";
+}
+
+const DECIDED_RE = /竹内さん.{0,12}(?:決め|決定|承認)/;
+/** 決めの行か（題の札・または竹内さんの決め／決定／承認の言葉）・decided-not-reflected から寄せた */
+export function isDecisionRow(r: { title: string | null; insight?: string | null; context?: string | null }): boolean {
+  const t = String(r.title ?? "");
+  return t.startsWith("【決定】") || t.startsWith("【絶対・最優先】") || DECIDED_RE.test(`${t}\n${r.insight ?? ""}\n${r.context ?? ""}`);
 }
 
 /** 「」『』の中の言い回し（8〜40字・コードの中を探す手がかり） */

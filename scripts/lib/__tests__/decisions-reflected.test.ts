@@ -1,6 +1,6 @@
 // 竹内さんの決めが本番に入っているかの分け方（2026-12-06 作業員C）
 // 実行: npx tsx scripts/lib/__tests__/decisions-reflected.test.ts
-import { classifyDecision, switchesIn, maskNames, quotedPhrases, defaultOnInCode, worthOrder, type Ctx, type Decision, keyTerms, termsCoOccur, switchesByComment, switchStageEntries } from "../decisions-reflected";
+import { classifyDecision, switchesIn, maskNames, quotedPhrases, defaultOnInCode, worthOrder, type Ctx, type Decision, keyTerms, termsCoOccur, switchesByComment, switchStageEntries, daysSince, partialOkHint, classifyEnvSwitch, isDecisionRow, switchesNear, type SwitchState } from "../decisions-reflected";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, extra: unknown = "") => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`, extra); } };
 const base = (over: Partial<Ctx> = {}): Ctx => ({ switchState: () => "absent", ledgerOf: () => [], kbIdCitedInCode: () => false, fileExists: () => false, phraseInCode: () => false, ...over });
@@ -46,6 +46,23 @@ t("語がばらばらのファイル → 作っていない", classifyDecision(d
   t("登録の説明でつなぐ: 言い回しがコードにある → 入っている（つなぎより先）", classifyDecision(d({ title, text: "「御見積書を別のお部屋でお送りします」" }), base({ switchesByTerms: () => ["PROMISE_ESTIMATE_KEEP_ALT"], switchState: () => "off", phraseInCode: () => true })).status === "in");
 }
 t("既定 on の形（三項で off だけ止める）", defaultOnInCode("CHECK_ORDER_TABLE", 'const v = String(process.env.CHECK_ORDER_TABLE ?? "").trim().toLowerCase();\n  // 既定 on\n  return v === "shadow" ? "shadow" : v === "off" ? "off" : "on";') && !defaultOnInCode("FOO_X", 'const v = String(env.FOO_X ?? "").trim(); return v === "on" ? "on" : "off";'));
+// 12/11 作業員D（統括役の頼み a・b）: pct は一部だけ・日数・★（決めの向きが off かも）・一部でよい の印
+{
+  const st = (m: Record<string, SwitchState>) => (n: string): SwitchState => m[n] ?? "absent";
+  t("pct だけ → 一部だけ（pct:N を理由に）", (() => { const v = classifyDecision(d({ text: "FOO_ONE_X と FOO_TWO_X" }), base({ switchState: st({ FOO_ONE_X: "partial", FOO_TWO_X: "off" }), stageLabel: () => "pct:50" })); return v.status === "partial" && /FOO_ONE_X=pct:50/.test(v.why) && !v.partialOk; })());
+  t("all と pct が混ざる → 入っている", classifyDecision(d({ text: "FOO_ONE_X と FOO_TWO_X" }), base({ switchState: st({ FOO_ONE_X: "partial", FOO_TWO_X: "on" }) })).status === "in");
+  t("入れないの決め＋pct → 迷う（食い違いかも）", classifyDecision(d({ title: "【決定】〇〇は入れない", text: "FOO_ONE_X" }), base({ switchState: st({ FOO_ONE_X: "partial" }) })).status === "unsure");
+  t("「一部でよい」の決め → 印 partialOk", classifyDecision(d({ text: "FOO_ONE_X は一部の会話のままでよいと決めた" }), base({ switchState: st({ FOO_ONE_X: "partial" }) })).partialOk === true);
+  t("「既定 off」の作りの状態だけなら一部でよいにしない", !partialOkHint("FOO_ONE_X（既定 off）を pct:50 から all へ上げる"));
+  t("登録の説明でつないだスイッチが pct → 一部だけ", classifyDecision(d({ title: "【決定】見積書を約束した後に募集終了なら見積の約束を残す" }), base({ switchesByTerms: () => ["PROMISE_ESTIMATE_KEEP_ALT"], switchState: st({ PROMISE_ESTIMATE_KEEP_ALT: "partial" }) })).status === "partial");
+  t("止めたまま＋近くに「off のままでよいと決めた」→ ★", classifyDecision(d({ text: "FOO_ONE_X は off のままでよいと決めた" }), base({ switchState: st({ FOO_ONE_X: "off" }) })).offHint === true);
+  t("止めたまま＋「既定 off」だけ → ★にしない", classifyDecision(d({ text: "FOO_ONE_X（既定 off）で作った" }), base({ switchState: st({ FOO_ONE_X: "off" }) })).offHint === false);
+  t("止めたまま＋名簿の外のスイッチが全部 B → ★", classifyDecision(d({ text: "FOO_ONE_X で作った" }), base({ switchState: st({ FOO_ONE_X: "off" }), envClass: () => "B" })).offHint === true);
+  t("日数: JST の日付の差", daysSince("2026-11-30T15:30:00Z", Date.parse("2026-12-11T00:00:00Z")) === 10 && daysSince(null) === null && daysSince("2026-12-11T00:00:00Z", Date.parse("2026-12-10T00:00:00Z")) === 0);
+  t("名簿の外の分け: 既定 off＋戻す注記 → B／注記なし → C／既定 on → A", classifyEnvSwitch("FOO_ONE_X", ['if (process.env.FOO_ONE_X === "on") {', "// 戻す: FOO_ONE_X=on"]) === "B" && classifyEnvSwitch("FOO_ONE_X", ['if (process.env.FOO_ONE_X === "on") {']) === "C" && classifyEnvSwitch("FOO_ONE_X", ['(process.env.FOO_ONE_X ?? "") !== "off"']) === "A");
+  t("決めの行: 【決定】・竹内さんの承認", isDecisionRow({ title: "【決定】x" }) && isDecisionRow({ title: "x", insight: "竹内さんが承認" }) && !isDecisionRow({ title: "x", insight: "実装の知見" }));
+  t("近くの★は同じ文の中だけ", (() => { const r = switchesNear("FOO_ONE_X を足した。別の物は止めると決めた"); return r.length === 1 && r[0].offHint === false; })());
+}
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);
 
