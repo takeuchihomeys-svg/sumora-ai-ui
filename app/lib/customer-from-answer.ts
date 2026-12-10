@@ -11,7 +11,7 @@ import { readConditionAnswer, conditionAnswerFields } from "./condition-answer-r
 
 type Env = Record<string, string | undefined>;
 export const AUTO_CUSTOMER_FROM_ANSWER = "AUTO_CUSTOMER_FROM_ANSWER";
-export const autoCustomerFromAnswerOn = (env?: Env) => stagedOnGlobal(AUTO_CUSTOMER_FROM_ANSWER, env);
+export const autoCustomerFromAnswerOn = (env?: Env) => stagedOnGlobal("AUTO_CUSTOMER_FROM_ANSWER", env); // 名前は文字列で直書き（stage-coverage の点検が読める形・12/10 作業員F）
 /** 作った行の印（property_condition_history.source_message_id） */
 export const AUTO_CUSTOMER_ANSWER_SOURCE = "auto_customer_from_answer";
 /** 条件の答えを探す範囲（今の番のお客様の通・新しい順） */

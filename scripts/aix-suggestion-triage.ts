@@ -55,8 +55,9 @@ const jstHour = () => Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/
   if (process.argv.includes("--list")) for (const d of dismiss) console.log(`   ${d.row.id.slice(0, 8)} ${String(d.row.suggested_title ?? "").slice(0, 40)} … ${d.reason}`);
 
   // 朝の報告の置き場（AIX_SUGGEST_TOP3 が on の時だけ self-improve が出す）
-  const { data: ov } = await sb.from("rollout_overrides").select("stage").eq("switch_name", "AIX_SUGGEST_TOP3").maybeSingle();
-  const show = (process.env.AIX_SUGGEST_TOP3 ?? "").trim().toLowerCase() === "on" || String((ov as { stage?: string } | null)?.stage ?? "") === "all";
+  // 2026-12-10 作業員F: 段の口で読む（前は env の on か表の all だけを見ていた＝段の他の形を読めず stage-coverage にも見えなかった。all の間は中身は同じ）
+  const ss = await import("../app/lib/switch-stage");
+  const show = ss.runWithSwitchStage(await ss.loadSwitchStageCtx(null), () => ss.stagedOn("AIX_SUGGEST_TOP3"));
   const jsonOut = join(examCacheRoot(), "aix-suggest-top3.json");
   try { mkdirSync(dirname(jsonOut), { recursive: true }); writeFileSync(jsonOut, JSON.stringify({ at: new Date().toISOString(), show, counts, top, dismiss: dismiss.map((d) => ({ id: d.row.id, title: d.row.suggested_title, reason: d.reason })) }, null, 1)); } catch (e) { console.error("json を書けず:", e instanceof Error ? e.message : e); }
 
