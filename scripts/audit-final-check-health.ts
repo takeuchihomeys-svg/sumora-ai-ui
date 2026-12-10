@@ -13,7 +13,7 @@
 //   ⑤ gate の省いた率（run=skip の割合・実際に省いた applied）と最終チェックの費用（llm_usage_logs・本番）
 //   ⑥ 出口の守り FC_REVISION_KEEP_BRAIN_KEY を当てたら戻す番と、そのうちスタッフの送った文が書き直しの後に近い番（＝誤って戻す候補・目で読む）
 //   ⑦ 外れ率が線（--miss-line=0.30・指摘 5件以上）を超えた指摘 → 要確認の一覧と試験の問いの候補（C の spec の案）を exam-cache/fc-health/ に書く
-// 出す: 画面・--write で quality_daily（metric fc_health:*・day＝JST の日）・毎朝の self-improve が前の日との差を出す
+// 出す: 画面・--write で quality_daily（metric fc_health:*・day＝JST の日・scope は CHECK で all だけ＝指摘の種類は metric fc_health:code_miss:<CODE>）・毎朝の self-improve が前の日との差を出す
 // 実行（夜 22〜8時 JST だけ・--force で外す）:
 //   npx tsx --env-file=.env.local scripts/audit-final-check-health.ts [--day=2026-12-10] [--days=7] [--write] [--list] [--miss-line=0.30]
 import { createClient } from "@supabase/supabase-js";
@@ -232,7 +232,7 @@ async function main() {
       { metric: "fc_health:gate_skip", scope: "all", value: d1.gateRows ? d1.gateSkip / d1.gateRows : null, n: d1.gateRows, detail: { applied: d1.gateApplied, usd: Math.round(usd * 100) / 100, calls } },
       { metric: "fc_health:would_revert", scope: "all", value: d1.wouldRevert, n: d1.revised, detail: { wrong: d1.revertWrong, days, n: dN.wouldRevert, wrong_n: dN.revertWrong } },
       { metric: "fc_health:over_line", scope: "all", value: over.length, n: stats.length, detail: { line, codes: over.map((s) => ({ code: s.code, miss: s.miss, judged: s.miss + s.hit })) } },
-      ...stats.filter((s) => s.miss + s.hit >= 5).slice(0, 20).map((s) => ({ metric: "fc_health:code_miss", scope: s.code, value: s.rate, n: s.miss + s.hit, detail: { miss: s.miss, ids: s.missIds.slice(0, 6) } })),
+      ...stats.filter((s) => s.miss + s.hit >= 5).slice(0, 20).map((s) => ({ metric: `fc_health:code_miss:${s.code}`.slice(0, 120), scope: "all", value: s.rate, n: s.miss + s.hit, detail: { miss: s.miss, ids: s.missIds.slice(0, 6) } })),
     ].map((r) => ({ day, source: src, ...r }));
     const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
     console.log(error ? `quality_daily: ${error.message}` : `quality_daily に ${q.length}行（${day}）`);
