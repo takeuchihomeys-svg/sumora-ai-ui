@@ -25,7 +25,7 @@ import StaffReasonTap from "./components/StaffReasonTap"; // 2026-11-03 ⑦ ス�
 import { shouldAskStaffReason, staffReasonTapOn } from "./lib/staff-reason"; // 2026-10-08 決定11 端末の印（管理者／スタッフ）
 import TemplateModal, { type Template as CachedTemplate } from "./components/TemplateModal";
 import { supabase } from "./lib/supabase";
-import { isApplicationFormMessage, PRE_APPLY_STATUSES } from "./lib/application-form-detect";
+import { isApplicationFormMessage, applyFormJoinText, PRE_APPLY_STATUSES } from "./lib/application-form-detect";
 import { aixApplyStatusOn, shouldPromoteOnApplyAix } from "./lib/apply-status-aix";
 import { holdFloorPickerUiOn } from "./lib/aix-hold-floor-picker";
 import { detectPlaceholders, canonOf } from "./lib/validate-reply";
@@ -4190,11 +4190,11 @@ export default function Home() {
   const isApplyFormDetected = useMemo(() => {
     const ns = STATUS_ALIAS[selectedConversation.status] ?? selectedConversation.status;
     if (ns === "applying" || ns === "closed_won") return false;
-    const recentCustomerText = selectedConversation.messages
+    // 2026-12-10（KB 944f1baa・effba46a）: 送り返した物件の資料の書き起こし（[画像] 【物件の資料】）はつながない（保証会社名・法人契約対象で法人のフォームと誤検知した）
+    const recentCustomerText = applyFormJoinText(selectedConversation.messages
       .filter((m) => m.sender === "customer")
       .slice(-10)
-      .map((m) => m.text ?? "")
-      .join("\n");
+      .map((m) => m.text ?? ""));
     return isApplicationFormMessage(recentCustomerText).detected;
   }, [selectedConversation]);
 
