@@ -18,6 +18,8 @@ import { isConfirmPartyObject, confirmTopicsForCheckPattern, checkPatternForConf
 import { classifyPickupPromiseTiming, isWaitPromiseNotes, PICKUP_TIMING_LABEL, WAIT_TIMINGS, type PickupPromiseTiming } from "./promise-timing";
 // 2026-10-08 竹内さん「連絡する期間を約束したらカレンダーに入れる」: 「7月1日に…ピックアップしお送り」の様に日付つきの約束は連絡の日の行（contact-promise.ts）が持つ
 import { parseContactPromise, isContactPromiseNotes } from "./contact-promise";
+/** 2026-12-10 作業員C（#976）: お客様の材料待ちの確認の約束の印（ピックアップの【お客様待ち】と同じ印＝赤帯・やることリストは待ちとして扱う） */
+const AWAIT_CUSTOMER_MARK = PICKUP_TIMING_LABEL.after_customer.mark;
 
 /** お客様への約束の印（notes の先頭）。この印がある行＝履行するまで消えない */
 export const PROMISE_MUST_MARK = "【必ず】";
@@ -164,18 +166,23 @@ export function promiseEventRows(
     // 2026-10-08: 2日以上先の日付つきのピックアップの約束は、今日の【必ず】（【今日中】・【時期待ち】）にしない（連絡の日の行が持つ・contact-promise.ts）
     if (e.kind === "pickup_declared" && parseContactPromise(sentence, o.sentAt)) continue;
     const timing: PickupPromiseTiming | undefined = e.kind === "pickup_declared" ? classifyPickupPromiseTiming(sentence).timing : undefined;
-    const waiting = !!timing && WAIT_TIMINGS.has(timing);
+    // 2026-12-10 作業員C（台帳 #976・統括役の決め）: お客様の材料（物件名・URL 等）待ちの確認の約束は、材料が届くまで【お客様待ち】の行にする
+    //   （LEDGER_AWAIT_CUSTOMER_PROMISE=on の時だけ awaitingCustomer が付く）。旧: 約束の時刻で【必ず】の行になり、
+    //   物件名が届く前からやることリストと赤帯に「遅れ」と出る恐れがあった。届いた後（materialAt あり）は届いた時刻から数える
+    const awaitCust = !!e.detail?.awaitingCustomer && !e.detail?.materialAt;
+    const waiting = (!!timing && WAIT_TIMINGS.has(timing)) || awaitCust;
     const detail: PromiseDetail = { object: e.detail?.object ?? null, estimateFor: e.detail?.estimateFor ?? [], timing, propertyName: e.detail?.propertyName ?? null };
-    const head = promiseHeadline(e.kind, detail);
+    const head = `${promiseHeadline(e.kind, detail)}${awaitCust ? AWAIT_CUSTOMER_MARK : ""}`;
+    const baseAt = e.detail?.awaitingCustomer && e.detail?.materialAt ? e.detail.materialAt : o.sentAt;
     if (out.some((r) => r.notes.split("\n")[0] === head)) continue;
     // 件名（title）には待ちの印を入れない（「和樹 新着が出たら物件送付」）
     const label = head.slice(PROMISE_MUST_MARK.length).replace(/【[^】]*待ち】$/, "");
     // 物件を送れば決まる約束（ピックアップ・御見積書）は今日中のタスク。カレンダーで一目で分かるよう頭に印を付ける
     //   2026-10-01: 待ちの約束と、日付の語（明日・週明け）がある約束には付けない（明日の約束に【今日中】が付いていた 𝑛𝑎 id 919）
-    const laterDue = dueTextOn && !waiting ? promiseLaterDueStartAt(o.sentAt, e.detail?.dueText) : null;
+    const laterDue = dueTextOn && !waiting ? promiseLaterDueStartAt(baseAt, e.detail?.dueText) : null;
     const today = TODAY_KINDS.has(e.kind) && !waiting && timing !== "date" && !laterDue ? TODAY_MARK : "";
     // 「明日確認してご連絡」と約束した分は翌日の午前中に置く（営業時間外の約束が当日の夜に埋もれない）。待ちの約束は約束した時のまま
-    const startAt = waiting ? o.sentAt : laterDue ?? promiseStartAt(o.sentAt, sentence);
+    const startAt = waiting ? o.sentAt : laterDue ?? promiseStartAt(baseAt, sentence);
     out.push({
       title: `${today}${name ? `${name} ${label}` : label}`,
       event_type: PROMISE_SPEC[e.kind].eventType,
@@ -285,7 +292,7 @@ export function splitPromisesForFreshInquiry<T extends { event_type: string | nu
 
 /** 確認の約束の要件（notes 1行目「【必ず】保証会社の確認→ご連絡」→「保証会社」） */
 function confirmObjectOfNotes(notes: string | null | undefined): string | null {
-  const head = headlineOf(notes);
+  const head = headlineOf(notes).replace(AWAIT_CUSTOMER_MARK, ""); // #976: 材料待ちの印を外して読む
   const m = head.match(new RegExp(`^${PROMISE_MUST_MARK}(.+?)の確認→ご連絡(?:（[^）]*）)?$`));
   return m ? m[1] : null;
 }
@@ -360,7 +367,7 @@ export function confirmReportAnswers(promiseObj: string | null | undefined, repo
 }
 /** 行の見出しの（物件名） */
 function propertyOfHeadline(notes: string | null | undefined): string | null {
-  const m = headlineOf(notes).match(/（([^）]+)）s*$/);
+  const m = headlineOf(notes).replace(AWAIT_CUSTOMER_MARK, "").match(/（([^）]+)）s*$/);
   return m ? m[1].trim() : null;
 }
 const normName = (s: string) => s.normalize("NFKC").replace(/s+/g, "").toLowerCase();
