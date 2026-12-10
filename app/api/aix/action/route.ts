@@ -28,6 +28,7 @@ import { stripPreStarMemo, preStarMemoStripOn } from "@/app/lib/pre-star-memo";
 import { buildEstimateItem, calcSavings, DAY_RENT_NOTE, NO_AMOUNT_FALLBACK } from "@/app/lib/estimate-body";
 // 2026-10-01: 物件確認した（御見積書同封）の締め（scripts/audit-check-result-lines.ts）
 import { appendCheckResultReceipt } from "@/app/lib/check-result-closing";
+import { ALT_FLOOR_SLOT, checkAltTakeuchiFormOn, dropAltSlot, endedRoomFromConversation, roomOfText, takeuchiAltSameText } from "@/app/lib/check-alt-room";
 import { customerAskedEstimate, decideGapHoldClose, readDecideGaps, type BrainGap } from "@/app/lib/customer-mindset";
 import { fixSecondPersonOkyaku } from "@/app/lib/okyaku-address";
 import { fixBulkCheckWording } from "@/app/lib/bulk-check-wording";
@@ -7155,7 +7156,31 @@ ${availableTemplate}`;
 
       // 「同じ間取り」「違う間取り」は固定テンプレートを完全に守らせる専用フロー
       } else if (pattern === "alternative" && (floor_plan_match === "same" || floor_plan_match === "different")) {
-        if (floor_plan_match === "same") {
+        // 2026-12-10 作業員D（竹内さん 12/10 19:15・AI 提案タブ 07f16c38／11e72a73・CHECK_ALT_TAKEUCHI_FORM 既定 off）: 同じ間取りは竹内さんの実物の形
+        //   （確かめた事実→同じ間取りの何階が募集中→（残り1部屋を押した時だけ）申込で抑える→ご査収）。見積書の文は同封した時だけ。
+        //   部屋は欄が空なら会話（お客様が送った物件・確認の約束の文）と資料の画像から読む（app/lib/check-alt-room.ts）
+        if (floor_plan_match === "same" && checkAltTakeuchiFormOn()) {
+          const altIn = String((body.alt_unit as string | undefined) ?? "").trim();
+          const altFloorIn = typeof body.alt_floor === "number" ? (body.alt_floor as number) : null;
+          const ended = ended_floor != null ? { floor: ended_floor, unit: (ended_unit ?? "").trim() || null }
+            : endedRoomFromConversation(recentMsgsForHistory, typeof property_name === "string" ? property_name : null);
+          const alt = altFloorIn != null ? { floor: altFloorIn, unit: altIn || null } : altIn ? roomOfText(/号/.test(altIn) ? altIn : `${altIn}号室`) : null;
+          const estEnclosed = !!estimate_image_url || (Array.isArray(body.estimate_image_urls) && (body.estimate_image_urls as unknown[]).some(Boolean));
+          const tk = takeuchiAltSameText({ greeting: greetingPhrase, ended, alt, altPlaceholder: !alt && !!image_url, oneRoom: body.only_one_room === true, estimateEnclosed: estEnclosed });
+          const fixedSystem = `あなたはテキスト置換エンジンです。
+以下のテンプレートを一字一句そのまま出力してください。
+[物件名]の部分のみ、会話履歴から特定した物件名に置き換えること。
+${tk.includes(ALT_FLOOR_SLOT) ? `${ALT_FLOOR_SLOT}の部分のみ、添付画像（物件資料）から読み取った募集中のお部屋の所在階（例: 4階部分）に置き換えること（読み取れない場合は ${ALT_FLOOR_SLOT} をそのまま残すこと）。\n` : ""}それ以外の文字・絵文字・改行は一切変更・追加・削除しないこと。`;
+          const fixedDynamic = `テンプレート:\n${tk}`;
+          console.log(JSON.stringify({ tag: "aix:check-alt-takeuchi-form", ended: !!ended, endedFrom: ended_floor != null ? "input" : ended ? "conversation" : null, alt: alt ? "input" : tk.includes(ALT_FLOOR_SLOT) ? "image" : null, oneRoom: body.only_one_room === true, estimate: estEnclosed }));
+          message_text = tk.includes(ALT_FLOOR_SLOT) && image_url
+            ? await callClaudeVision(fixedSystem, [
+                { type: "text", text: `以下の会話から物件名を特定して[物件名]を置き換え、添付画像から募集中のお部屋の所在階を読み取って${ALT_FLOOR_SLOT}を置き換えてください。${recentHistory}` },
+                { type: "image", source: { type: "url", url: image_url } },
+              ], currentAction, fixedDynamic)
+            : await callClaude(fixedSystem, `以下の会話から物件名を特定して[物件名]を置き換えてください。${recentHistory}`, currentAction, fixedDynamic);
+          message_text = dropAltSlot(message_text);
+        } else if (floor_plan_match === "same") {
           // G32: 冒頭は buildGreeting（当日送信済みなら空＝本題から）。「お待たせいたしました」は禁止語
           const templateText = `${greetingPhrase ? `${greetingPhrase}\n\n` : ""}お送り頂きました[物件名]${endedRoomStr}ですが確認しましたところ募集終了しておりました！！
 
