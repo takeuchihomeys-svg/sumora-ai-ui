@@ -107,6 +107,7 @@ const PC_LINK_COLUMNS = "id,customer_name,status,last_property_sent_at,property_
   // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: エリアの意味の欄は列ができてから読む（NEXT_PUBLIC_FORM_AREA_NOTE=on・無い列を選ぶと読みが全部失敗するため）
   + (process.env.NEXT_PUBLIC_FORM_AREA_NOTE === "on" ? ",desired_area_note,desired_area_note_fp" : "");
 import { brainPickFromMetas } from "./lib/brain-property-display";
+import { aixTargetPropertyOn } from "./lib/aix-target-property";
 import { calendarDonePatch } from "./lib/calendar-done-at";
 import { VIEWING_MOOD_OPTIONS, VIEWING_LIKE_OPTIONS, VIEWING_CONCERN_OPTIONS, VIEWING_NEXT_OPTIONS, composeViewingReport, parseViewingReport, staffCaptureUiEnabled, type ViewingTaps } from "./lib/staff-capture";
 
@@ -3424,6 +3425,19 @@ export default function Home() {
       filteredConversations[0]
     );
   }, [filteredConversations, conversations, selectedId]);
+  // 2026-12-10 作業員D（竹内さん 12/10 P1・実例 54f412ce）: 返信を勧めた番は suggested_aix_meta が空でブレインの今の物件が AIX に届かなかった。
+  //   NEXT_PUBLIC_AIX_TARGET_PROPERTY=on の時だけ、AIX を開いた時に last_brain_meta の物件の3つだけを読む（一覧の列には足さない・重い列を運ばない）
+  const [aixBrainMeta, setAixBrainMeta] = useState<{ conv: string; meta: { current_property?: unknown; current_properties?: unknown; analyzed_msg_ts?: unknown } | null } | null>(null);
+  useEffect(() => {
+    const convId = selectedConversation.id;
+    if (!aixModalType || !convId || !aixTargetPropertyOn(process.env.NEXT_PUBLIC_AIX_TARGET_PROPERTY)) return;
+    let alive = true;
+    void supabase.from("conversations")
+      .select("current_property:last_brain_meta->>current_property,current_properties:last_brain_meta->current_properties,analyzed_msg_ts:last_brain_meta->>analyzed_msg_ts")
+      .eq("id", convId).maybeSingle()
+      .then(({ data }) => { if (alive) setAixBrainMeta({ conv: convId, meta: (data as { current_property?: unknown; current_properties?: unknown; analyzed_msg_ts?: unknown } | null) ?? null }); });
+    return () => { alive = false; };
+  }, [aixModalType, selectedConversation.id]);
   const nacTalk = useNewArrivalCards(selectedConversation.id || null);
   const nacCounts = useNewArrivalCounts();
   const requestLedgerCounts = useRequestLedgerCounts(); // 2026-10-08 一覧の「確認事項 未対応 N」（NEXT_PUBLIC_REQUEST_LEDGER_BADGE=off）
@@ -12339,6 +12353,8 @@ export default function Home() {
           brainPropertyPick={brainPickFromMetas(
             selectedConversation.suggestedAixMeta as { current_property?: unknown; analyzed_msg_ts?: unknown } | null,
             suggestedAix as { current_property?: unknown; analyzed_msg_ts?: unknown } | null,
+            // 2026-12-10 作業員D: last_brain_meta（返信を勧めた番も・NEXT_PUBLIC_AIX_TARGET_PROPERTY=on の時だけ読む）。新しい方を採る
+            aixBrainMeta?.conv === selectedConversation.id ? aixBrainMeta.meta : null,
           )}
           templateId={pendingTemplateSource?.id ?? undefined}
           onClose={() => {
