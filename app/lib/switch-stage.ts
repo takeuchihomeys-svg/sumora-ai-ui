@@ -70,6 +70,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "IMAGE_READ_NOT_FORM", defaultStage: { kind: "off" } }, // 2026-12-10 作業員C（同）: 画像の読み（【物件の画面】…①②）を条件フォームと読まない（isConditionFormMessage・入口の決定論）
   { name: "FC_REVISION_NOW", defaultStage: { kind: "off" } }, // 2026-12-10 作業員C（同）: 最終チェックの書き直しに【現在時刻】と履歴の日付を渡す（「年明けにご連絡いただき」）
   { name: "SENDBACK_WATCH_MARK", defaultStage: { kind: "off" } }, // 2026-12-10 作業員C（統括役の決め）: こちらの資料の送り返しの番の札 materials.reply.sendback {n, interest}（記録だけ・印の対象外）
+  { name: "MEET_START_RECORD", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（KB 944f1baa・統括役の決め）: こちらが出した枠に当てた待ち合わせの開始時刻を materials.reply.meet_start {mark, ymd, start, reason}（記録だけ・60日の監査 読めた31・食い違い0）。meet-start-from-offer.meetStartWatchOf
   { name: "TIME_FACTS", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #276 時間の事実（今・曜日・祝日・営業・経過・期限）をブレインの材料へ（PROMISE_DEADLINE_WORDS と同じ作業ツリー）
   { name: "PICKUP_WHY_PENDING_MATCH", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #791 選んだのに送った印が付かない pending の行を送った AIX の物件名で読み手へ（印 pickup_why_pending）
   { name: "PROMISE_READ_UNIFIED", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #152 約束の読みを promise-read に1つに（書き手の側6か所・印 promise_read_unified・notExam）
