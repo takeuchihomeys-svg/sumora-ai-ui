@@ -11,7 +11,7 @@ import { stagedOnGlobal } from "./staged-global";
 
 type Env = Record<string, string | undefined>;
 export const ZERO_ZERO_SINGLE_ROOM = "ZERO_ZERO_SINGLE_ROOM";
-export const zeroZeroSingleRoomOn = (env?: Env) => stagedOnGlobal(ZERO_ZERO_SINGLE_ROOM, env);
+export const zeroZeroSingleRoomOn = (env?: Env) => stagedOnGlobal("ZERO_ZERO_SINGLE_ROOM", env); // 名前は文字列で直書き（stage-coverage の点検が読める形・12/10 作業員F）
 
 const SINGLE_ROOM_PLANS = new Set(["1R", "1K"]);
 

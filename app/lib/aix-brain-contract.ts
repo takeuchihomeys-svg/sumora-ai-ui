@@ -14,6 +14,7 @@
 //   古い判断（最後のお客様の発言より前の分析）は渡さない（返信生成の鮮度の線と同じ）。
 // 戻す: AIX_BRAIN_CONTRACT=off（呼ぶ時に読む＝同じプロセスで前後を作り直せる）
 // テスト: app/lib/__tests__/aix-brain-contract.test.ts
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { normalizeBrainTurnContract, type BrainTurnContractRaw } from "./turn-contract";
 import { BRAIN_FRESHNESS_TOLERANCE_MS } from "./brain-meta-restore";
 
@@ -125,7 +126,7 @@ export function buildAixContractNote(o: { meta: AixContractMeta; action: string;
 }
 
 export function aixContractSituationOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.AIX_CONTRACT_SITUATION ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("AIX_CONTRACT_SITUATION", env);
 }
 /** ブレインの今の状況の行（申込へ で2番手＋並行して探す時は竹内さんの文の形も） */
 export function situationLines(situation: string | null | undefined, action: string): string[] {

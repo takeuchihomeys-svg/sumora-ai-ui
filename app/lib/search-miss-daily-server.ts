@@ -88,7 +88,7 @@ export async function withSearchMissEvidence<T extends AdvLike>(adv: T, opts: { 
     let on = opts.on;
     if (on == null) {
       const ss = await import("./switch-stage");
-      on = ss.runWithSwitchStage(await ss.loadSwitchStageCtx(null), () => ss.stagedOn(PRO_SEARCH_MISS_CAUSE));
+      on = ss.runWithSwitchStage(await ss.loadSwitchStageCtx(null), () => ss.stagedOn("PRO_SEARCH_MISS_CAUSE"));
     }
     if (!on) return adv;
     const load = opts.load ?? (async () => {

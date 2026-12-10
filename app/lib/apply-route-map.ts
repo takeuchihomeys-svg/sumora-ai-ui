@@ -22,6 +22,7 @@ import type { SceneId } from "./aix-scene-evidence";
 import { isOtherAgentViewingApplyQuestion, isOtherAgentViewingPlan } from "./other-agent-viewing";
 import { latestRankMention } from "./parallel-second";
 import { withRefinedNext, lapsedViewingOpens } from "./apply-route-next";
+import { withInterestLeaf } from "./interest-leaf";
 import { viewingUnconfirmedSignal, viewingLapsedFromHistoryOn, type LapsedHistoryRow } from "./viewing-lapsed-signal";
 import { applyRoutePathLineOn, routePathBrainLine, routePathOf } from "./route-path";
 
@@ -384,6 +385,8 @@ export function applyRouteBrainTextIfEnabled(s: ApplyRouteSignals, env?: Record<
   const loc0 = withLapsedViewing(locateApplyRoute(s), { viewingUnconfirmed: vu.why === "off" ? (s.viewingUnconfirmed ?? null) : vu.unconfirmed }, env);
   //   値が変わった番は位置の根拠に残す（印 lapsed_from_history の代わり・brain-core に分かれ道を足さないため）
   const locV = vu.marks.lapsed_from_history ? { ...loc0, evidence: [...loc0.evidence, `内覧の記録で実施を確かめた:${vu.why}`] } : loc0;
-  const loc = withRefinedNext(locV, { routeType: s.routeType ?? null, upcomingViewingYmd: s.upcomingViewingYmd ?? null, greetingSentToday: s.greetingSentToday ?? null, nowMs: s.nowMs }, env);
+  const locR = withRefinedNext(locV, { routeType: s.routeType ?? null, upcomingViewingYmd: s.upcomingViewingYmd ?? null, greetingSentToday: s.greetingSentToday ?? null, nowMs: s.nowMs }, env);
+  // 2026-12-10 作業員L2代目（KB 944f1baa・a8af7479・APPLY_ROUTE_INTEREST_LEAF・既定 off）: 提案中・気に入ったの駅の次の一手を葉（関心の示し方・費用の気配・申込の意思・内覧できるか）で選ぶ（interest-leaf.ts）
+  const loc = withInterestLeaf(locR, { turnText: s.customerTurnText ?? null, routeType: s.routeType ?? null, farMoveIn: s.farMoveIn ?? null, holdReason: s.holdReason ?? null }, env);
   return { text: buildApplyRouteBrainText(loc), loc };
 }

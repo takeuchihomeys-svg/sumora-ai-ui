@@ -9,6 +9,7 @@
 // ② 型の表（guideTable）: 駅 × 一手 × 気持ちの状態（今は返事の前のお客様の束の型＝数えられる物だけ）→ 次の駅に進んだ割合。数の少ない組は「少ない」。
 // ③ 先読みの数え表（reactionTable）: 一手 → 次の返事の型の割合（customer-reaction-table-data.ts を置き換える案の元）。
 import { classifyCustomerBurst, type ReactionCat } from "../../app/lib/customer-reaction-predict";
+import { applyInviteOf, closeSentencesOf, isAddonCloseSentence, isAddonAfterAix } from "../../app/lib/closing-chance";
 import { MAIN_ROUTE, type RouteNodeId } from "../../app/lib/apply-route-map";
 
 export type GMsg = { sender: string; text: string | null; created_at: string; staff_writer?: string | null; is_aix_generated?: boolean | null; /** 2026-12-02 作業員A（統括役の決め・L の調べ: 文の癖で「竹内さん」と付いた番に従業員の番が混ざる。直近8日の11件は端末で全部従業員）: 書き手の出所（device・group_speaker・style …） */ staff_writer_source?: string | null };
@@ -49,8 +50,8 @@ export function outOfScopeAtOf(msgs: ReadonlyArray<GMsg>): string | null {
 export function closeKindOf(text: string): string {
   const t = text.normalize("NFKC");
   // 前の数え方（v3 まで）で並べる時だけ GUIDE_CLOSE_APPLY_OLD=on（「お申込しお部屋抑え」を拾わない）
-  const applyRe = (process.env.GUIDE_CLOSE_APPLY_OLD ?? "").trim().toLowerCase() === "on" ? /お申込み?(?:頂|いただ|下さ|ください|され)|お申込みで(?:お部屋を?)?(?:抑|押さ)え/ : /お申込み?(?:頂|いただ|下さ|ください|され)|お申込みで(?:お部屋を?)?(?:抑|押さ)え|お申し?込み?し(?:て)?(?:お部屋)?(?:を)?(?:抑|押さ)え/;
-  if (applyRe.test(t)) return "invite_apply";
+  // 2026-12-10 作業員L2（v5・統括役の頼み）: 「お申込しお部屋抑え」は添えの締め（お気に召されましたら…）・申込の手順（お送り頂き次第…）の文では申込の誘いにしない。v4 で並べる時だけ GUIDE_CLOSE_ADDON_OLD=on
+  if (applyInviteOf(t, (process.env.GUIDE_CLOSE_APPLY_OLD ?? "").trim().toLowerCase() === "on" ? "v3" : (process.env.GUIDE_CLOSE_ADDON_OLD ?? "").trim().toLowerCase() === "on" ? "v4" : "v5")) return "invite_apply";
   if (/ご内覧|内覧(?:頂|いただ|のご案内|させて)|ご案内させて頂/.test(t)) return "invite_viewing";
   if (/御見積書|お見積/.test(t) && /(?:作成|お送り)/.test(t)) return "invite_estimate";
   if (/ご都合(?:の)?(?:よろしい|良い)|何時頃|お日にち/.test(t)) return "ask_schedule";
@@ -85,11 +86,18 @@ export type GuideTurn = {
  */
 export const HAND_INVITE_AFTER_AIX_MS = 30 * 60_000;
 const HAND_INVITE_LINE_RE = /お気に召|ご都合よろしい|お申し?込み?し/;
-export function handInviteOf(texts: ReadonlyArray<string>): "invite_viewing" | "invite_apply" | undefined {
+// 2026-12-10 作業員L2（統括役の決め・数え方 v6）: 同じ書き手の AIX の後10分以内の通の、添えの条件付きの文（「お気に召されましたら…ご案内させて頂きます」）は内覧の誘いに数えない。
+//   AIX の2通目の狙いの一言（AIX_BRAIN_AIM_NUDGE・87e7dba6）が受け持つ物で、別の一手として数えると二度数える。条件の無い誘い・問いの文は数える。v5 で並べる時だけ GUIDE_HAND_VIEW_ADDON_OLD=on
+export type HandInviteText = string | { text: string; afterAix10?: boolean };
+export function handInviteOf(texts: ReadonlyArray<HandInviteText>): "invite_viewing" | "invite_apply" | undefined {
   let viewing = false;
-  for (const line of texts.join("\n").split("\n")) {
+  const viewAddonOld = (process.env.GUIDE_HAND_VIEW_ADDON_OLD ?? "").trim().toLowerCase() === "on";
+  const items = texts.map((x) => (typeof x === "string" ? { text: x, afterAix10: false } : { text: x.text, afterAix10: !!x.afterAix10 }));
+  for (const it of items) for (const line of it.text.split("\n")) {
     if (!HAND_INVITE_LINE_RE.test(line)) continue;
-    const k = closeKindOf(line);
+    const k0 = closeKindOf(line);
+    // 行の中の内覧の誘いの文が全部「添えの条件付き」なら誘いにしない（問いの文は isAddonCloseSentence が外さない）
+    const k = k0 === "invite_viewing" && !viewAddonOld && it.afterAix10 && closeSentencesOf(line).every((s) => isAddonCloseSentence(s) || closeKindOf(s) !== "invite_viewing") ? "answer" : k0;
     if (k === "invite_apply") return "invite_apply";
     if (k === "invite_viewing") viewing = true;
   }
@@ -171,7 +179,8 @@ export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: Reado
     let handInvite: GuideTurn["handInvite"];
     if (opts.handInviteWithAix && aixHere?.aix_type) {
       const a0 = Date.parse(aixHere.sent_at ?? aixHere.created_at);
-      handInvite = handInviteOf(ms.slice(i, k).filter((x) => !x.is_aix_generated && Date.parse(x.created_at) >= a0 && Date.parse(x.created_at) - a0 <= HAND_INVITE_AFTER_AIX_MS).map((x) => String(x.text ?? "")));
+      const aixMsgs = ms.slice(i, k).filter((x) => x.is_aix_generated).map((x) => ({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: true }));
+      handInvite = handInviteOf(ms.slice(i, k).filter((x) => !x.is_aix_generated && Date.parse(x.created_at) >= a0 && Date.parse(x.created_at) - a0 <= HAND_INVITE_AFTER_AIX_MS).map((x) => ({ text: String(x.text ?? ""), afterAix10: isAddonAfterAix({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: false }, aixMsgs) })));
     }
     const before = stageAt(m.created_at, false);
     if (before && POST_APPLY.has(before)) continue; // 申込以降は外す

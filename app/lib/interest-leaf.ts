@@ -1,0 +1,132 @@
+// app/lib/interest-leaf.ts — 申込までの地図の「気に入った物件あり（interested）」の次の一手を葉に分ける（純関数・DB/LLM なし）
+//
+// 2026-12-10 竹内さんの決定（KB 944f1baa・a8af7479・統括役の頼み・作業員L2代目）:
+//   「送っている物件をお客さん送り返してくれて気になっているといっているので、返信で内覧について誘導するようにする」
+//   「内覧か見積かは状況によってちゃんとブレイン判断できるように 内覧にもっていった方が契約の確立もあがる」
+//   「見積おくるときは基本的に会話の流れでわかる 見積作ってほしいのかどうか」
+//   「１の部分や２の部分細分化して把握出来たらより質が上がる」
+// 見つけた根（effba46a 12:14）: 地図（apply-route-map）の interested の次の一手が「最大限割引の御見積書」1本＝関心だけの番も見積書に寄った（根本③・決め打ち）。
+//   成約データ（apply-route-map の注記・deal_outcomes 518件）: 内覧に入った件の申込到達は約2倍（内覧予定 61.5%・内覧後 65.2%／物件提案 31.1%・見積 35.9%）。
+// 葉の軸（実データで要る軸だけ・F の過去 LINE の洗い出しで葉ごとのスタッフの一手と率を埋める）:
+//   show（関心の示し方）: resend 送り返し／word 気になるの言葉／chose 複数から選んだ／compare 比べている／detail 設備・条件を確かめている／none
+//   cost（費用の気配）: 費用・見積・初期費用の語あり／なし
+//   apply（申込の意思）: 決めたい・押さえたい
+//   view（内覧できるか）: vacant 空室／vacating 退去予定／far 遠方・入居が先／unknown
+// 葉 → 次の一手:
+//   apply                       → 地図の申込の道に任せる（ここでは選ばない）
+//   cost ＋ 関心                 → AIX【見積書送る】→ 返信で内覧のご案内（両方の順）
+//   cost だけ                    → AIX【見積書送る】
+//   関心 ＋ vacant/unknown       → 返信で内覧のご案内（候補日）
+//   関心 ＋ vacating/far         → AIX【見積書送る】（まだ内覧できない・来られない＝費用で比べて頂く）
+//   関心なし                     → 選ばない（今の地図の一手のまま）
+// どの葉の一手も地図の本線（estimate→viewing_arrange→…→apply_prep）へ合流する（試験 interest-leaf.test.ts が止める）。
+// スイッチ APPLY_ROUTE_INTEREST_LEAF（段で読む・既定 off）。off は地図の一手を1バイトも変えない。
+import type { RouteNodeId, RouteStep } from "./apply-route-map";
+
+type Env = Record<string, string | undefined>;
+
+export function interestLeafOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Env, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("APPLY_ROUTE_INTEREST_LEAF", env, { kind: "off" }) : (env.APPLY_ROUTE_INTEREST_LEAF ?? "").trim().toLowerCase() === "on";
+}
+
+export type InterestShow = "resend" | "word" | "chose" | "compare" | "detail" | "none";
+export type InterestView = "vacant" | "vacating" | "far" | "unknown";
+export type InterestLeaf = { show: InterestShow; cost: boolean; apply: boolean; view: InterestView };
+export type InterestMove = "reply_viewing" | "estimate_then_viewing" | "estimate" | "leave";
+
+/** 送り返した物件の資料の書き起こし（image-label の見出し） */
+const SHEET_RE = /\[画像\]\s*【物件の資料】/;
+const WORD_RE = /気にな(?:る|って|り)|良さそう|よさそう|いいな|いいです|惹かれ|興味|好き|これがいい|ここがいい|こちらがいい|魅力/;
+const CHOSE_RE = /(?:この|ここの|こちらの|その)?\s*[0-9０-９一二三四五六七八九]+\s*(?:つ|件|個|部屋)(?!目)|[0-9０-９一二三四五]\s*(?:枚目|番目|件目)|(?:1|一)番(?:上|下|目)/;
+const COMPARE_RE = /どっち|どちら|比べ|迷って|迷う|悩んで|悩む/;
+const DETAIL_RE = /設備|駐車場|ペット|日当たり|向き|オートロック|宅配|ネット|wi-?fi|エアコン|洗濯|バス|トイレ|独立洗面|収納|何階|階数|騒音|周り|周辺/i;
+const COST_RE = /初期費用|見積|お見積|諸費用|費用|いくら|金額|お金|家賃.{0,6}(?:下が|交渉|安く)|敷金|礼金|仲介手数料|こんな感じ.{0,6}(?:行け|いけ)/;
+const APPLY_RE = /申し?込(?:み|む|みたい|みます|めます)|押さえ(?:たい|て)|抑え(?:たい|て)|決め(?:たい|ます|ました)|契約したい|ここにします/;
+const VACATING_RE = /退去予定|居住中|退去日|入居中/;
+const VACANT_RE = /空室|即入/;
+
+/**
+ * 今の番の連投を「画像の書き起こし（資料の字）」と「お客様の言葉」に分ける。連投は "\n" でつながっていて、書き起こしは複数行なので、
+ * 画像の通の後ろに付いた言葉は「最後の『：』『【』の行より後の行」として取り出す（資料の行は「項目：値」か見出し）
+ */
+export function splitSheetSpoken(turnText: string | null | undefined): { sheet: string; spoken: string } {
+  const parts = String(turnText ?? "").split(/\n(?=\s*\[(?:画像|ファイル)\])/);
+  const sheet: string[] = [], spoken: string[] = [];
+  for (const p of parts) {
+    if (!/^\s*\[(?:画像|ファイル)\]/.test(p)) { spoken.push(p); continue; }
+    const lines = p.split("\n");
+    let last = 0;
+    lines.forEach((l, i) => { if (/[：:]|【|^\s*\[(?:画像|ファイル)\]/.test(l)) last = i; });
+    sheet.push(lines.slice(0, last + 1).join("\n"));
+    const tail = lines.slice(last + 1).join("\n").trim();
+    if (tail) spoken.push(tail);
+  }
+  return { sheet: sheet.join("\n"), spoken: spoken.join("\n") };
+}
+
+/** 葉を読む（今の番のお客様の連投＝画像の書き起こしを含む） */
+export function interestLeafOf(i: { turnText: string | null | undefined; routeType?: string | null; farMoveIn?: boolean | null; holdReason?: string | null }): InterestLeaf {
+  const t = String(i.turnText ?? "");
+  const spoken = splitSheetSpoken(t).spoken;
+  const rt = i.routeType ?? null;
+  const show: InterestShow = SHEET_RE.test(t) ? "resend"
+    : WORD_RE.test(spoken) ? "word"
+    : CHOSE_RE.test(spoken) ? "chose"
+    : COMPARE_RE.test(spoken) ? "compare"
+    : rt === "equipment_question" || rt === "vacancy_question" || DETAIL_RE.test(spoken) && /[？?]|ますか|ですか/.test(spoken) ? "detail"
+    : "none";
+  const cost = rt === "cost_question" || rt === "estimate_request" || COST_RE.test(spoken);
+  const apply = rt === "apply_intent" || APPLY_RE.test(spoken);
+  const view: InterestView = i.farMoveIn || (i.holdReason ?? "").trim() ? "far"
+    : SHEET_RE.test(t) && VACATING_RE.test(t) && !VACANT_RE.test(t) ? "vacating"
+    : VACATING_RE.test(spoken) ? "vacating"
+    : SHEET_RE.test(t) && VACANT_RE.test(t) ? "vacant"
+    : "unknown";
+  return { show, cost, apply, view };
+}
+
+export const INTEREST_VIEWING_WEIGHT = "内覧に入った件は申込が約2倍（成約データ: 内覧予定 61.5%・内覧後 65.2%／物件提案 31.1%・見積 35.9%）";
+
+/** 葉 → 次の一手（選ばない葉は null） */
+export function interestMoveOf(l: InterestLeaf): { move: InterestMove; next: RouteStep; nextNode: RouteNodeId } | null {
+  const shown = l.show !== "none";
+  if (l.apply) return null;
+  if (l.cost && shown && (l.view === "vacant" || l.view === "unknown")) {
+    return { move: "estimate_then_viewing", nextNode: "estimate", next: { label: `費用の気配と関心: AIX【見積書送る】で最大限割引の御見積書→その後の返信で内覧のご案内（候補日）。${INTEREST_VIEWING_WEIGHT}`, aix: ["estimate_sheet"] } };
+  }
+  if (l.cost) return { move: "estimate", nextNode: "estimate", next: { label: "費用を聞かれた・見積の依頼: AIX【見積書送る】で最大限割引の御見積書（見積から内覧・申込へ）", aix: ["estimate_sheet"] } };
+  if (!shown) return null;
+  if (l.view === "vacating" || l.view === "far") {
+    return { move: "estimate", nextNode: "estimate", next: { label: `関心はあるがまだ内覧できない（${l.view === "vacating" ? "退去予定" : "来られない・入居が先"}）: AIX【見積書送る】で費用で比べて頂く`, aix: ["estimate_sheet"] } };
+  }
+  return { move: "reply_viewing", nextNode: "viewing_arrange", next: { label: `関心だけ（費用・見積・申込の言葉なし）: 返信で内覧のご案内（候補日）。見積書・申込の扱いにしない。${INTEREST_VIEWING_WEIGHT}`, aix: [] } };
+}
+
+/** 印の1語（meta.flow_marks.il）: show.cost.apply.view>move */
+export function interestLeafCode(l: InterestLeaf, move: InterestMove | null): string {
+  return `${l.show}.${l.cost ? "c" : "-"}${l.apply ? "a" : "-"}.${l.view}>${move ?? "leave"}`;
+}
+
+/** 葉で次の一手を選ぶ駅（関心の番が来る所） */
+export const INTEREST_LEAF_NODES: ReadonlySet<RouteNodeId> = new Set<RouteNodeId>(["proposing", "interested"]);
+
+/** 位置の次の一手を葉で選び直す（off・駅が違う・分かれ道がある時はそのまま返す）。葉は根拠（evidence）に「葉:…」で残す＝brain-core の印 flow_marks.il */
+export function withInterestLeaf<L extends { node: RouteNodeId | null; branch: string | null; next: RouteStep | null; evidence: string[] }>(
+  loc: L, s: { turnText: string | null | undefined; routeType?: string | null; farMoveIn?: boolean | null; holdReason?: string | null }, env?: Env,
+): L {
+  if (!interestLeafOn(env) || loc.branch || !loc.node || !INTEREST_LEAF_NODES.has(loc.node)) return loc;
+  const leaf = interestLeafOf(s);
+  if (leaf.show === "none" && !leaf.cost) return loc;
+  const m = interestMoveOf(leaf);
+  const ev = [...loc.evidence, `葉:${interestLeafCode(leaf, m?.move ?? null)}`];
+  return m ? { ...loc, next: m.next, evidence: ev } : { ...loc, evidence: ev };
+}
+
+/** brain-core の印（文を増やさないため外に置く）: 次の一手を番で選び直した＝materialMarks.route_next_by_turn・関心の葉＝flowMarks.il */
+export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | undefined, materialMarks: Record<string, number>, flowMarks: { il?: string }): void {
+  const ev = evidence ?? [];
+  if (ev.some((e) => e.startsWith("次の一手を番で選び直し:"))) materialMarks.route_next_by_turn = 1;
+  const il = ev.find((e) => e.startsWith("葉:"));
+  if (il) flowMarks.il = il.slice(2, 40);
+}

@@ -72,6 +72,34 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PROMISE_READ_UNIFIED", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #152 約束の読みを promise-read に1つに（書き手の側6か所・印 promise_read_unified・notExam）
   { name: "VIEWING_SAME_DAY_ADD_ON", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #224 確定した内覧の当日の追加の内見（notExam・YUMA で1回）
   { name: "STAR_SENT_LIKE", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #379 送ってきた・刺さった物件の像で🌟の順に加点（notExam・物件出しの道は入れ物の外＝効くのは表の all か env だけ）
+  // 2026-12-10 昼 作業員D（統括役の決め・built_off の (b) で名簿なしだった物を既定 off で名簿へ）: 読む所は stagedOnGlobal／stagedOn（env の =on は今どおり）
+  { name: "ACK_SOFT_NEXT", defaultStage: { kind: "off" } }, // #815 お礼の番の柔らかい次の一手（rollout.stageOn で読んでいた・名簿だけ足す）
+  { name: "AIX_BRAIN_CONTRACT_TEMPLATE", defaultStage: { kind: "off" } }, // AIX の2通目にブレインの本質（aix-template-generate）
+  { name: "AIX_CATALOG_LEARNED", defaultStage: { kind: "off" } }, // #36 一覧のピッカーに学んだ1行
+  { name: "AIX_CHECK_VALUE_PREFILL", defaultStage: { kind: "off" } }, // 2通目に確認の結果の値
+  { name: "AIX_CONTRACT_SITUATION", defaultStage: { kind: "off" } }, // aix-brain-contract の今の状況
+  { name: "AIX_SECOND_APPEAL_POINTS", defaultStage: { kind: "off" } }, // 2通目の推しの要点
+  { name: "AIX_SECOND_KNOWLEDGE", defaultStage: { kind: "off" } }, // 2通目の判断に知見
+  { name: "AIX_SECOND_LEAN", defaultStage: { kind: "off" } }, // 2通目を軽く
+  { name: "AIX_SECOND_LINK", defaultStage: { kind: "off" } }, // 2通目に決め手の残り
+  { name: "AIX_SECOND_REREAD", defaultStage: { kind: "off" } }, // 2通目の読み直し（段は on だけ・b は env だけ）
+  { name: "BRAIN_DEMOTE_SEARCH_EXHAUSTED", defaultStage: { kind: "off" } }, // 弱い印の出し切りを材料に（override-demote の家族と search-exhausted の2か所）
+  { name: "BRAIN_GUARANTOR_WORDING", defaultStage: { kind: "off" } }, // 11/03 No.20 保証会社の言い方の1行
+  { name: "BRAIN_OWNER_BOOK_ONLY_BASE", defaultStage: { kind: "off" } }, // 竹内さんの土台の行だけ
+  { name: "BRAIN_RULES_678_FACTS", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 読み込み時の定数（brain-core の BRAIN_RULES_678_FACTS_ON・プロンプトの固定部分）＝上げるのは all か env だけ
+  { name: "BRIEF_CARRY_TO_WRITER", defaultStage: { kind: "off" } }, // 指示書の頭とつなぎを書き手へ
+  { name: "BROUGHT_SCREENING_NO_PROMISE", defaultStage: { kind: "off" } }, // 持ち込みの審査で約束を作らない（two-stage）
+  { name: "COMPANY_FACT_SCREENING_DAYS_UNIFY", defaultStage: { kind: "off" } }, // 審査の日数を会社の事実に1つ
+  { name: "COST_Q_OTHER_UNSENT", defaultStage: { kind: "off" } }, // 費用の問い・送っていない物件
+  { name: "PICKUP_FOCUS_ONE", defaultStage: { kind: "off" } }, // ピックアップで1件に絞る
+  { name: "SENT_CONFIRMED_NOTE", defaultStage: { kind: "off" } }, // 送った事を確かめた1行
+  { name: "SITUATION_WRITER_TIMELINE_PROMISES", defaultStage: { kind: "off" } }, // 書き手の今の状況に帳面の約束
+  { name: "TIMELINE_VIEWING_HOLD", defaultStage: { kind: "off" } }, // 決まっていない内覧を帳面の予定にしない
+  { name: "TWO_MESSAGE_SEND_TEMPLATE", defaultStage: { kind: "off" } }, // 物件を送る AIX の続きの通（画面は NEXT_PUBLIC_ のまま）
+  { name: "TWO_STAGE_ACK_NO_CHECK", defaultStage: { kind: "off" } }, // 了承の番を2段の確認にしない
+  { name: "TWO_STAGE_STAMP_ACK", defaultStage: { kind: "off" } }, // ピックアップの約束の直後のお礼（ack-topic-scope と two-stage の2か所）
+  { name: "VIEWING_CONFIRMED_ACK_WAIT", defaultStage: { kind: "off" } }, // 内覧が決まった後の了承だけの1行
+  { name: "VIEWING_CONFIRMED_ONLY", defaultStage: { kind: "off" } }, // 決まった内覧だけを数える
   { name: "MOVE_IN_GENERAL_QUESTION_LINE", defaultStage: { kind: "off" } }, // #876 物件を指していない入居時期の問いという事実の1行（竹内さんの決め 11/29）・決め KB a9f6477a
   { name: "CONTRACT_TERMS_SCREENING_GUARANTOR", defaultStage: { kind: "off" } }, // #882 ② 物件を指して審査の通りやすさを聞く問いで、資料の保証会社の行を読む
   { name: "CONTRACT_TERMS_ALL_SENT", defaultStage: { kind: "off" } }, // #882 ⑤ 送った物件の全体を指す問いで送った物件を全部見る（竹内さんの決定 311b379e ⑦）
@@ -120,6 +148,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONDITION_TIERS_TURN_AGE_SIZE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み・q566・q567）: フォームより後の発言で足した築年数（築N年以内・築浅）と数の無い広さ（広め）を、ブレインの条件の段の1行に添える（tiers-turn-age-size.ts・検索の値は変えない・材料だけ）
   { name: "CONDITION_RENT_NO_MAN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役）: 共通の条件の読み（condition-reading.rentStatementOf）で「万」の無い家賃の上限（家賃6,5以下・家賃13以内）も読む（誤読の型 日・階・分・帖 等と 50 超は弾く）
   { name: "NEW_ARRIVAL_WAIT_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739 の残り）: 分かれ道 新着待ち の状態（約束から何日・約束の後の条件の言い直し）の1行（印 new_arrival_wait_state・q521）
+  { name: "BRAIN_SHADOW_MULTI_TARGET", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん「deepseek で大量に」・統括役の決め）: DeepSeek の影で1つの番に印の出た対象を最大3つ回す（off は共有・on を対象ごと・$3 の上限はそのまま・本番の答え・材料は変えない）
   { name: "BRAIN_SHADOW_MULTI_PREFLIGHT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の承認・影の比べの対象を足す）: 下見で回してよい候補を全部 on にして印の出た対象から1つ選ぶ（off は今までどおり対象を1つ選んでから下見）
   { name: "BRAIN_SHADOW_COMPARE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（竹内さんの決め「本番の会話で影の比べ」）: 本番の判断の後ろで shadow_targets の直し1つを on にした判断を裏で作り記録だけ（書き込まない・1日 $3）
   { name: "PRORATED_TARGET_WIDE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（統括役の頼み・#882 ③ の届き・本番の日割の問い 18通で1行 0）: 部屋が決まらない時は直前の送付の1部屋・月が無い時は登録の入居時期（決まった計算）
@@ -208,6 +237,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONDITION_TIERS_IMAGE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 条件の段にお客様の画像の書き起こし（場面A ヒアリングのスクショ・場面B 気に入った物件の参考）・申込の間は読まない // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
   { name: "NG_POINTS_GROUNDED", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員D 拡張に返す NG の欄（ng_points）をお客様の言葉に芯のある節だけに（property-customers ?id=・property-conditions・search-params）
   { name: "CONDITION_TIERS_BARE_UNITS", defaultStage: { kind: "off" } }, // 2026-12-03 作業員D（C の読み直しの穴）: フォームの家賃・初期費用・広さの欄の単位の無い数を欄の単位で読む（15〜17＝万円・45以上＝㎡）
+  { name: "CONDITION_TIERS_AREA_DOT_TRIM", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（台帳 #1079）: エリアの節の頭・尻の「・」を落とす（地図・段の字が「・西区の…」の切れ端にならない・読めない範囲の時だけ）
   { name: "CONDITION_TIERS_AREA_EXAMPLES", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（C の新しい34件 #1 #2）: エリアの例の並びの「など」・範囲の「どこでも」を第一に・括弧の中が全部「〇〇駅」の例は要確認にしない・線の区間（地域の読み）
   { name: "CONDITION_TIERS_SIZE_PLAN", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（C の新しい34件 #4 #5・D の読み合わせ）: 頭に「〜」の間取り・言い切った㎡の下限（間取りと同じ節の㎡は外す）
   { name: "CONDITION_TIERS_NEWER_COLUMNS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員D（竹内さん「最新の希望の条件に塗り替え」）: フォームより後に LINE で変わったエリア・間取り・家賃は列から段を作る（フォームの字は退役）
@@ -260,6 +290,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "TIME_MAP_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（#808・統括役「全部前倒し」）: 予定表の1行（入居・申込の目安・内覧・約束・管理会社の次の営業日）をブレインの材料に（time-map-record-server・印 time_map＝字数・申込以降は出さない）
   { name: "TIME_MAP_VIEWING_ALIGN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2代目（統括役「全部前倒し」・C の予定表）: 今の状況とカレンダーの内覧の日が食い違う時、会話で後に言われた方の1つにする（決まらない時は2つとも「食い違い」の注）・TIME_MAP_LINE の1行の中だけ（time-map-align.ts）
   { name: "TIME_MAP_MGMT_CLOSED_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2代目（同）: 確認の約束・物件確認の番で、今日が管理会社の休みか営業時間外の時だけ事実の1行（次の営業日・竹内さんの決め KB 9fd703f4／5fe999f8）（time-map-align.ts）
+  { name: "APPLY_ROUTE_INTEREST_LEAF", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（KB 944f1baa・a8af7479）: 地図の提案中・気に入ったの次の一手を関心の葉で選ぶ（関心だけ→返信で内覧・費用の気配→見積書）（interest-leaf.ts）
+  { name: "MINDSET_GAP_NEAR_ONLY", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（KB 944f1baa）: 心の読みの決め手の残り（decide_gap）は今の番の言葉だけ・ヒアリングの一覧の一語や資料の字は候補に入れない（customer-mindset.ts）
   { name: "STAFF_CHECK_NOTE_MATERIAL", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（竹内さんの決定 KB P1「電話の後はスタッフが内容を入れる」・統括役）: 画面で入れた電話の内容（customer_memos の callnote: の行）を、伏せてブレインの注記・返信の下書きの注記・AIX【物件確認した】の補足に載せる（staff-call-note-server.ts）
   { name: "PREF_MAP_ARBITER_PATHS", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（統括役の頼み）: 関所を通らず条件を書いていた format・p4・path_c の道を、こだわりの地図の関所（PREF_MAP_WRITE_ARBITER）に通す（pref-map-arbiter-paths.ts）
   { name: "CONDITION_FLOOR_MIN_STORE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さんの許可で列 floor_min・統括役の頼み）: こだわり・NG・その他 が変わった後に「〇階以上」の下限を property_customers.floor_min に書く（floor-min-store.ts・2階以上／1階以外→2・数の無い物とできればの節は書かない・消えても列は消さず floor_min_stale を1行）
@@ -280,6 +312,12 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "DEPOSIT_KEY_FILL", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役の頼み 案1・案2）: 候補の敷金・礼金の空きを決定論で埋める（リアプロの「敷金礼金」の列のセルを見出しの位置で読む・保証金がある時は敷金を 0 にしない・円だけの敷礼を家賃で月数に）・deposit-key-fill.ts
   { name: "BRAIN_MATERIAL_MISS_NOTE", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役の頼み・竹内さんの決め f181f5c3「拾えなかった物は黙って空にせず拾えなかった印をブレインに渡す」）: env だけの読みから段の表へ（brain-material-miss・台帳 #209 は頻度で dropped＝決めを上書きする後の決めは無い）
   { name: "IMAGE_READ_B64_FALLBACK", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役の頼み）: 資料の画像の読みで DeepSeek が 400「Failed to download image／unsupported image」を返した時だけ、こちらで取った画像を base64 で1回やり直す（property-image-read・本番30日 877回中 20回が 400）
+  { name: "BRAIN_COND_SCOPE_FIRST", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役の頼み・stage-coverage）: stagedOn で読んでいたのに名簿に無かった（表の段は今も効く・見張り rollout-watch と入れ物の外の印だけが届いていなかった）。既定 off＝中身は同じ
+  { name: "COND_MERGE_ADD_KEEP", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役の頼み・stage-coverage）: stagedOn で読んでいたのに名簿に無かった（表の段は今も効く・見張り rollout-watch と入れ物の外の印だけが届いていなかった）。既定 off＝中身は同じ
+  { name: "PREF_MAP_AREA_UNREAD", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役の頼み・stage-coverage）: stagedOn で読んでいたのに名簿に無かった（表の段は今も効く・見張り rollout-watch と入れ物の外の印だけが届いていなかった）。既定 off＝中身は同じ
+  { name: "PREF_MAP_MOVE_IN", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役の頼み・stage-coverage）: stagedOn で読んでいたのに名簿に無かった（表の段は今も効く・見張り rollout-watch と入れ物の外の印だけが届いていなかった）。既定 off＝中身は同じ
+  { name: "PREF_MAP_WRITE_ARBITER", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役の頼み・stage-coverage）: stagedOn で読んでいたのに名簿に無かった（表の段は今も効く・見張り rollout-watch と入れ物の外の印だけが届いていなかった）。既定 off＝中身は同じ
+  { name: "SCOPE_ADD_REPAIR", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役の頼み・stage-coverage）: stagedOn で読んでいたのに名簿に無かった（表の段は今も効く・見張り rollout-watch と入れ物の外の印だけが届いていなかった）。既定 off＝中身は同じ
   { name: "IMAGE_READ_BLANK_DK_ZERO", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（竹内さんの決め 12/10「itandi 型の物件概要の資料で敷金・礼金の欄が空白なら、なし（0）と読む」）: 資料の画像の読みの指示に1行足す（property-image-read）
   { name: "ZERO_ZERO_SINGLE_ROOM", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（竹内さんの決め 12/10「敷金礼金0なら点数を高くする・AIX ツールで判断・拡張は今まで通り」）: 1K・ワンルームだけの方（初期費用は書いていない）の敷礼0を +8 → +14（ZERO_ZERO_SINGLE_ROOM・加点だけ・zero-zero-single-room.ts・90日: 1K/1R の方の🌟は書かなくても敷礼0 50.9%）
   { name: "LINE_ALONG_NO_THROUGH_RUN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さんの決め 12/09）: 「〇〇線沿線」の全駅に直通の別の線（片町線に対する JR東西線・北大阪急行は竹内さんに確かめ中）の駅を入れない（station-direct.alongLineNames）

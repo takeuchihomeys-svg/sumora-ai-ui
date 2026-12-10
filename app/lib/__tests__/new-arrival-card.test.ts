@@ -1,6 +1,6 @@
 // 2026-09-27 LINE のトーク画面の「新着物件カード」（スタッフだけ）の中身
 // 実行: npx tsx app/lib/__tests__/new-arrival-card.test.ts（自己完結ハーネス。全 PASS で exit 0）
-import { buildNewArrivalCards, conditionLine, roundConfirm, roundRecommend, roundKinds, cardsBetween, pickupReviewHref, cardHeadline, auditForRound, stampLine, roundTarget, sendablePickupIds, cardSendActions, type NacPickupRow, type NacAudit } from "../new-arrival-card";
+import { buildNewArrivalCards, conditionLine, roundConfirm, roundRecommend, roundKinds, cardsBetween, pickupReviewHref, cardHeadline, auditForRound, stampLine, roundTarget, sendablePickupIds, cardSendActions, pickupSendScore, PICKUP_SEND_MAX, type NacPickupRow, type NacAudit } from "../new-arrival-card";
 
 let passed = 0, failed = 0; const failures: string[] = [];
 function it(name: string, fn: () => void) {
@@ -113,5 +113,35 @@ it("複数＝物件ピックアップ（全部）と物件オススメ（推す1
 });
 it("0件・無しはボタンを出さない", () => { eq(cardSendActions([]), []); eq(cardSendActions(undefined), []); });
 it("カードに sendIds が入る（商談中は除く）", () => eq(buildNewArrivalCards([row(1, {}), row(2, { terms: { evidence: { moveIn: "商談中" } } })], [audit])[0].sendIds, [1]));
+// 2026-12-10 竹内さん「物件ピックアップで送るは点数高い順にセット・通過したののみ・上位１０件」
+it("送る順は点の高い順（行の順ではない）", () => eq(sendablePickupIds([row(1, { score: 120 }), row(2, { score: 180 }), row(3, { score: 150 })]), [2, 3, 1]));
+it("保留・外す候補・見送り・外した・商談中は点が高くても入らない", () => eq(sendablePickupIds([
+  row(1, { score: 100 }), row(2, { score: 300, verdict: "hold" }), row(3, { score: 290, status: "skipped" }), row(4, { score: 280, status: "dropped" }),
+  row(5, { score: 270, terms: { evidence: { moveIn: "商談中" } } }), row(6, { score: 200 }), row(7, { score: 260, verdict: "drop" }),
+]), [6, 1]));
+it("上限は画像まとめ送りと同じ10件", () => eq(PICKUP_SEND_MAX, 10));
+it("11件以上の通すは点の上位10件だけ（落ちた物は入った物より点が高くない）", () => {
+  const rows = Array.from({ length: 13 }, (_, i) => row(i + 1, { score: 100 + ((i * 7) % 13) }));
+  const ids = sendablePickupIds(rows);
+  eq(ids.length, 10);
+  const sc = new Map(rows.map((r) => [r.id, r.score as number]));
+  const kept = ids.map((id) => sc.get(id) as number);
+  eq(kept, [...kept].sort((a, b) => b - a));
+  const cut = rows.filter((r) => !ids.includes(r.id)).map((r) => r.score as number);
+  eq(Math.max(...cut) <= Math.min(...kept), true);
+});
+it("同点と点なしは今の行の順のまま（点なしは後ろ）", () => eq(sendablePickupIds([row(1, {}), row(2, { score: 150 }), row(3, { score: 150 }), row(4, { score: null }), row(5, { score: 160 })]), [5, 2, 3, 1, 4]));
+it("点が無い返し（古い形）は今の行の順のまま", () => eq(sendablePickupIds([row(3, {}), row(1, {}), row(2, {})]), [3, 1, 2]));
+it("点は AIXツールの合計＝判定の点＋画像の加点（要確認は足さない）", () => {
+  const ia = { review: { status: "ok" }, wants: [{ id: "W1", text: "WIC", ng: false, must: false }], checks: [{ id: "W1", result: "ok" }] };
+  eq(pickupSendScore({ score: 150, reason_codes: [], image_analysis: ia }), 153);
+  eq(pickupSendScore({ score: 150, reason_codes: [], image_analysis: { ...ia, review: { status: "要確認" } } }), 150);
+  eq(sendablePickupIds([row(1, { score: 152 }), row(2, { score: 150, reason_codes: [], image_analysis: ia })]), [2, 1]);
+});
+it("ボタンの件数は入れる件数（最大10）・推す1件は点の1位（カードの推す行が無い時）", () => {
+  const acts = cardSendActions(sendablePickupIds(Array.from({ length: 12 }, (_, i) => row(i + 1, { score: 100 + i }))));
+  eq(acts[0].ids.length, 10); eq(acts[0].ids[0], 12); eq(acts[1].ids, [12]);
+});
+it("カードの sendIds も点の順・10件まで", () => eq(buildNewArrivalCards(Array.from({ length: 12 }, (_, i) => row(i + 1, { score: 100 + i })), [audit])[0].sendIds, [12, 11, 10, 9, 8, 7, 6, 5, 4, 3]));
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) { console.log(failures.join("\n")); process.exit(1); }

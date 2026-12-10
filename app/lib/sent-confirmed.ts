@@ -9,8 +9,9 @@
 // 形: 送った物件ごとに「何日前に送った・送った時点で募集中を確認済み（7日を超えたら念のための確認）」の事実と、持ち込み物件との違いの1行。
 //   どう返すか（見積書の AIX・約束の返信・答え）はブレインと書く役が決める（P0）。決定論で文を書き換えない。
 // 切替: SENT_CONFIRMED_NOTE=on の時だけ（既定 off）。テスト: app/lib/__tests__/sent-confirmed.test.ts
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 export function sentConfirmedNoteEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.SENT_CONFIRMED_NOTE ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("SENT_CONFIRMED_NOTE", env);
 }
 
 const DAY = 86_400_000;

@@ -9,7 +9,7 @@ import { stagedOnGlobal } from "./staged-global";
 
 type Env = Record<string, string | undefined>;
 export const SENT_PROPERTIES_LINK_FILL = "SENT_PROPERTIES_LINK_FILL";
-export const sentPropertiesLinkFillOn = (env?: Env) => stagedOnGlobal(SENT_PROPERTIES_LINK_FILL, env);
+export const sentPropertiesLinkFillOn = (env?: Env) => stagedOnGlobal("SENT_PROPERTIES_LINK_FILL", env); // 名前は文字列で直書き（stage-coverage の点検が読める形・12/10 作業員F）
 
 export type LinkFillResult = { filled: number; ids: string[]; error?: string };
 

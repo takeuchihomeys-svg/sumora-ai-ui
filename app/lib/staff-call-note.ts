@@ -1,14 +1,17 @@
 // app/lib/staff-call-note.ts — 電話の後にスタッフが入れる「電話の内容」（何を確かめたか／どの部屋／結果）の形（純関数・DB/LLM なし・画面とサーバーの両方から使う）
 //
 // 2026-12-10 竹内さんの決定（KB P1「電話の後はスタッフが内容を入れる」）・統括役の頼み（作業員L2代目）:
-//   ① LINE 返信の画面の AIX のボタンの並びに、いつも「📞 電話の内容を入れる」→ テキストボックス
-//   ② 作業員F の確認の札（check-tag・開いている確認）がある会話では、ボックスを最初から開いて目立たせる
+//   ① （12/10 昼 竹内さんの決定で取り下げ）AIX のボタンの並びにいつも出す形はやめた＝「電話の内容を入れるは電話完了した後に画面に表示・むきだしにしない」
+//      入口は AIX【電話する→電話終了後】（AixModal の phone_followup）の1つだけ。何を確かめたか／どの部屋／結果（タップ＋電話でお話しした内容）をそこで入れる
+//   ② 確認の札（作業員F の check-tag）が開いている会話では、「電話終了後」を選んだ時に札の中身（何を／どの部屋）が初めから入っている（勝手には開かない）
+//   保存の今（12/10 昼から）: 電話終了後の記録は1行＝お客様のメモの kind=call（/api/customer-memo・スタッフの行）。何を／どの部屋は本文の頭（composePhoneRecordText）。
+//     確認の札（check-tag の callNotes）は callnote: の行と、スタッフが入れた kind=call の行の両方を読む（staffCallNotesFromMemo）
 //   保存は DDL なし: お客様のメモ（customer_memos.items）の1行（id が callnote: で始まる・kind=call・スタッフの手の印 locked）
 //     入れた人（端末の書き手 staff_devices.writer）・時刻（sourceAt）・何を確かめたか（object）・どの部屋（property）・結果の文（text）
 //   F の札に渡す形は StaffCallNote { at, text, object?, propertyName? }（F の LedgerInput.callNotes と同じ）
 //   材料（ブレイン・返信の下書き・AIX【物件確認した】）に載せるのは STAFF_CHECK_NOTE_MATERIAL（既定 off・staff-call-note-server.ts）。
 //   off の間は、この行はメモの注記（customerMemoNoteFor / customerMemoReplyNoteFor）にも出ない＝今までと同じ材料（画面のメモには出る）
-// 戻す: NEXT_PUBLIC_STAFF_CALL_NOTE_UI=off（画面のボタンとボックス）。テスト: app/lib/__tests__/staff-call-note.test.ts
+// テスト: app/lib/__tests__/staff-call-note.test.ts（NEXT_PUBLIC_STAFF_CALL_NOTE_UI は並びのボタンと一緒に外した・電話終了後の欄は NEXT_PUBLIC_STAFF_CAPTURE_UI に従う）
 
 /** メモの行の id の頭（この頭の行だけがこの入力欄の記録） */
 export const CALL_NOTE_ID_PREFIX = "callnote:";
@@ -51,6 +54,7 @@ export function composeCallNoteText(n: { object: string | null; property: string
 export type CallNoteMemoLike = {
   id: string; text: string; property?: string | null; sourceAt: string | null; updatedAt: string;
   object?: string | null; by?: string | null; retiredAt?: string | null;
+  kind?: string | null; origin?: string | null;
 };
 
 /** メモの行 → F の札に渡す形（新しい順・外した行は除く） */
@@ -59,6 +63,33 @@ export function callNotesFromMemo(items: ReadonlyArray<CallNoteMemoLike>): Staff
     .filter((x) => isCallNoteId(x.id) && !x.retiredAt && x.text)
     .map((x) => ({ at: x.sourceAt ?? x.updatedAt, text: x.text, object: x.object ?? null, propertyName: x.property ?? null }))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** 確認の札が読む電話の内容: callnote: の行と、スタッフが入れた kind=call の行（AIX【電話終了後】の記録）。新しい順・外した行は除く */
+export function staffCallNotesFromMemo(items: ReadonlyArray<CallNoteMemoLike>): StaffCallNote[] {
+  return items
+    .filter((x) => (isCallNoteId(x.id) || (x.kind === "call" && x.origin === "staff")) && !x.retiredAt && x.text)
+    .map((x) => ({ at: x.sourceAt ?? x.updatedAt, text: x.text, object: x.object ?? null, propertyName: x.property ?? null }))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** AIX【電話終了後】の記録の1行: 何を確かめたか／どの部屋があれば頭に付ける（「募集状況を確認（〇〇 302）: 【募集中】…」・200字まで）。結果が空なら "" */
+export function composePhoneRecordText(i: { object?: string | null; property?: string | null; report: string }): string {
+  const report = String(i.report ?? "").trim();
+  if (!report) return "";
+  const object = clip(i.object, CALL_NOTE_OBJECT_CHARS) || null, property = clip(i.property, CALL_NOTE_PROPERTY_CHARS) || null;
+  return object || property ? composeCallNoteText({ object, property, result: report }) : clip(report, CALL_NOTE_TEXT_CHARS);
+}
+
+/** 確認の札（conversations.last_brain_meta.check_tag＝checkTagDigest の形）→ 電話終了後の欄の初めの値。開いている札（24時間以内）だけ・それ以外は null */
+export function callTagPrefillOf(v: unknown, maxHours = 24): { object: string | null; property: string | null; hint: string } | null {
+  const d = v as { s?: unknown; o?: unknown; p?: unknown; h?: unknown } | null | undefined;
+  if (!d || d.s !== "open") return null;
+  if (typeof d.h === "number" && d.h > maxHours) return null;
+  const object = typeof d.o === "string" && d.o.trim() ? clip(d.o, CALL_NOTE_OBJECT_CHARS) : null;
+  const property = typeof d.p === "string" && d.p.trim() ? clip(d.p, CALL_NOTE_PROPERTY_CHARS) : null;
+  if (!object && !property) return null;
+  return { object, property, hint: `${[property, object].filter(Boolean).join("の")}の確認を約束しています（まだ結果を伝えていない）` };
 }
 
 const JST = 9 * 3600_000;
@@ -96,7 +127,3 @@ export function callNoteStaffNoteText(notes: ReadonlyArray<StaffCallNote>, o: { 
   return n ? `電話で確認した結果: ${n.text}` : "";
 }
 
-/** 画面のボタンとボックス（NEXT_PUBLIC_STAFF_CALL_NOTE_UI=off で出さない・既定 on） */
-export function staffCallNoteUiEnabled(): boolean {
-  return (process.env.NEXT_PUBLIC_STAFF_CALL_NOTE_UI ?? "").trim().toLowerCase() !== "off";
-}

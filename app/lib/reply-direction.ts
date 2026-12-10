@@ -4,6 +4,7 @@
 //   判断の記録の駅（digest.ar の node）から、次の石の表（route-next-stone）の語で1つ付けて判断の記録に残す（digest.rdir＝締めの型・digest.rst＝石の向き）。
 //   スイッチ REPLY_DIRECTION_RECORD: 既定 on（記録だけ・動きは変えない）／off
 import { stoneMoveOf, type StoneMove } from "./route-next-stone";
+import { applyInviteOf } from "./closing-chance";
 import type { RouteNodeId } from "./apply-route-map";
 
 export function replyDirectionRecordOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -13,7 +14,8 @@ export function replyDirectionRecordOn(env: Record<string, string | undefined> =
 export function replyCloseKindOf(text: string): string {
   const t = String(text ?? "").normalize("NFKC");
   // 2026-12-09 作業員L2: 竹内さんの申込の型「お申込しお部屋抑え」も申込の誘いに（closeKindOf と同じ網にそろえる・記録だけ）
-  if (/お申込み?(?:頂|いただ|下さ|ください|され)|お申込みで(?:お部屋を?)?(?:抑|押さ)え|お申し?込み?し(?:て)?(?:お部屋)?(?:を)?(?:抑|押さ)え/.test(t)) return "invite_apply";
+  // 2026-12-10 作業員L2: 添えの締め「お気に召されましたらお申込しお部屋抑え」・申込の手順の文は誘いにしない（closeKindOf v5 と同じ網）
+  if (applyInviteOf(t)) return "invite_apply";
   if (/ご内覧|内覧(?:頂|いただ|のご案内|させて)|ご案内させて頂/.test(t)) return "invite_viewing";
   if (/御見積書|お見積/.test(t) && /(?:作成|お送り)/.test(t)) return "invite_estimate";
   if (/ご都合(?:の)?(?:よろしい|良い)|何時頃|お日にち/.test(t)) return "ask_schedule";

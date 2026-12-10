@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
   }
   const since = new Date(Date.now() - TALK_DAYS * 86400_000).toISOString();
   let q = supabase.from("property_pickups")
-    .select("id, created_at, batch_id, site, verdict, status, seen_at, sent_at, search_mode, search_override, complete_group_id, property_customer_id, conversation_id, property_name, room_no, trim_image_url, terms")
+    .select("id, created_at, batch_id, site, verdict, status, seen_at, sent_at, search_mode, search_override, complete_group_id, property_customer_id, conversation_id, property_name, room_no, trim_image_url, terms, score, reason_codes, ia_wants:image_analysis->wants, ia_checks:image_analysis->checks, ia_review:image_analysis->review")
     .gte("created_at", since).order("created_at", { ascending: false }).limit(600);
   q = pcid && conv ? q.or(`property_customer_id.eq.${pcid},conversation_id.eq.${conv}`) : pcid ? q.eq("property_customer_id", pcid) : q.eq("conversation_id", conv as string);
   const auditsP = pcid
@@ -42,7 +42,9 @@ export async function GET(req: NextRequest) {
     : Promise.resolve({ data: [], error: null });
   const [pk, au] = await Promise.all([q, auditsP]);
   if (pk.error) return NextResponse.json({ ok: false, error: pk.error.message }, { status: 500 });
-  const rows = (pk.data ?? []) as Array<NacPickupRow & { property_customer_id: string | null; conversation_id: string | null }>;
+  // 2026-12-10 竹内さん（送る順＝点の高い順・上位10件）: 画像の分析は加点に要る3つだけ読む（AIXツールの合計と同じ材料）→ image_analysis の形に戻す
+  type TalkRow = NacPickupRow & { property_customer_id: string | null; conversation_id: string | null; ia_wants?: unknown; ia_checks?: unknown; ia_review?: unknown };
+  const rows = ((pk.data ?? []) as TalkRow[]).map(({ ia_wants, ia_checks, ia_review, ...r }) => ({ ...r, image_analysis: ia_wants != null || ia_checks != null ? { wants: ia_wants, checks: ia_checks, review: ia_review } : null }));
   // 2026-12-08 作業員A: 1人の会話の画面なので、その会話の入れ物でカードを作る（段の表は 300ms で打ち切り・失敗は env だけ）
   const cid1 = conv ?? rows.find((r) => r.conversation_id)?.conversation_id ?? null;
   const { withConversationStage } = await import("@/app/lib/staged-conv-server");

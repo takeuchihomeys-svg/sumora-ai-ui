@@ -6,6 +6,7 @@
 //   試験（exam-aix-text --snap・物件オススメの2通目6問×2巡・DeepSeek）: 合格 3→3・3→3、平均 79.8→76.8・74.8→79.2（揺れの内）。
 //   【過去の成約パターン】も外す案は2巡とも合格 3→2（物件名を書かない形に寄った）＝残す。
 //   入れる AIX_SECOND_LEAN=on（既定 off）。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 export function aixSecondLeanOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.AIX_SECOND_LEAN ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("AIX_SECOND_LEAN", env);
 }

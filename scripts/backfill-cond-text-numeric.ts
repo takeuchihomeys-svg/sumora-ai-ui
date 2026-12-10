@@ -7,6 +7,8 @@
 import { createClient } from "@supabase/supabase-js";
 import { numericFromText } from "../app/lib/cond-text-numeric";
 import { recordConditionHistory } from "../app/lib/condition-history";
+import { enterSwitchStage } from "../app/lib/switch-stage";
+import { useProdStages } from "./lib/prod-stages";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const APPLY = process.argv.includes("--apply");
@@ -18,6 +20,8 @@ type Pc = { id: string; customer_name: string | null; other_requests: string | n
 type Hist = { changed_field: string; old_value: string | null; new_value: string | null; created_at: string; source_message_id: string | null };
 
 async function main() {
+  // 2026-12-10 作業員L2（統括役の頼み・#1080 の根）: 本番と同じ段（rollout_overrides）で読む。表が読めない・env と表が食い違う時は止める
+  enterSwitchStage((await useProdStages({ label: "backfill-cond-text-numeric", strict: true })).ctx!);
   const since = new Date(Date.now() - days * 86400_000).toISOString();
   const rows: Pc[] = [];
   const seen = new Set<string>();

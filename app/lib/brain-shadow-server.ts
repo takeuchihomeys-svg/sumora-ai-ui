@@ -24,7 +24,7 @@ import { stagedOn, STAGE_OFF, loadSwitchStageCtx, runWithSwitchStage, BrainShado
 import { isTestOnlyConversation, YUMA_CONVERSATION_ID } from "@/app/lib/test-conversations";
 import { isPostApplyStatus, altProviderInstalledAnywhere, shadowDeepseekTarget, BRAIN_SHADOW_ACTION_SUFFIX } from "@/app/lib/llm-alt-provider";
 import { claudeUsageUsd, altUsageUsd } from "@/app/lib/llm-price";
-import { actionCodeOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, SHADOW_NO_MARK_NAME, shadowOutMarksOf, type ShadowTarget, type ShadowMetaLite, type ShadowProvider } from "@/app/lib/brain-shadow";
+import { actionCodeOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, pickShadowTargetsByMarks, SHADOW_PER_TURN_MAX, SHADOW_NO_MARK_NAME, shadowOutMarksOf, type ShadowTarget, type ShadowMetaLite, type ShadowProvider } from "@/app/lib/brain-shadow";
 import { shadowConversationStopWhy, shadowPartyNames } from "@/app/lib/brain-shadow-pii";
 import { isKnownStation } from "@/app/lib/osaka-geo";
 
@@ -33,6 +33,9 @@ export const brainShadowCompareOn = () => stagedOn("BRAIN_SHADOW_COMPARE", proce
 export const brainShadowProviderDeepseekOn = () => String(process.env.BRAIN_SHADOW_PROVIDER ?? "").trim().toLowerCase() === "deepseek" || stagedOn("BRAIN_SHADOW_PROVIDER", process.env, STAGE_OFF);
 /** 2026-12-09 作業員D: 下見で候補をまとめて on にして印の出た対象を選ぶか（段階で読む・既定 off＝今までどおり対象を1つ選んでから下見） */
 export const brainShadowMultiPreflightOn = () => stagedOn("BRAIN_SHADOW_MULTI_PREFLIGHT", process.env, STAGE_OFF);
+// 2026-12-10 作業員D（竹内さん「deepseek で大量に」・統括役の決め）: 1つの番で印の出た対象を最大 SHADOW_PER_TURN_MAX(3) まで回す（DeepSeek の影・MULTI_PREFLIGHT の時だけ）。
+//   off は1回だけ作って共有し（候補は全部本番で off なので、どの対象の off も同じ入れ物）、on を対象ごとに作る。1日の上限 $3 はそのまま（足す前に見る）
+export const brainShadowMultiTargetOn = () => stagedOn("BRAIN_SHADOW_MULTI_TARGET", process.env, STAGE_OFF);
 const TOTAL_TIMEOUT_MS = 150_000;
 const TOTAL_TIMEOUT_DS_MS = 200_000;
 /** DeepSeek に1回も回らなかった時に止める（この入れ物＝実行の単位の間） */
@@ -90,8 +93,12 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
   const provider: ShadowProvider = runWithSwitchStage(base, () => brainShadowProviderDeepseekOn()) ? "deepseek" : "claude";
   const ds = provider === "deepseek";
   const prodOff = o.offMeta as ShadowMetaLite & { analyzed_msg_ts?: string | null };
-  const withStage = (stage: "all" | "off") => { const sw = (target as ShadowTarget).switch_name; return [...base.overrides.filter((r) => r.switch_name !== sw), { switch_name: sw, stage, reason: "brain-shadow" }]; };
-  const ctxOf = (shadow: BrainShadowCtx, stage: "all" | "off" = "all"): SwitchStageCtx => ({ ...base, overrides: withStage(stage), shadow } as SwitchStageCtx);
+  const withStage = (stage: "all" | "off", swName?: string) => { const sw = swName ?? (target as ShadowTarget).switch_name; return [...base.overrides.filter((r) => r.switch_name !== sw), { switch_name: sw, stage, reason: "brain-shadow" }]; };
+  const ctxOf = (shadow: BrainShadowCtx, stage: "all" | "off" = "all", swName?: string): SwitchStageCtx => ({ ...base, overrides: withStage(stage, swName), shadow } as SwitchStageCtx);
+  const multiTarget = multi && ds && runWithSwitchStage(base, () => brainShadowMultiTargetOn());
+  // 2つ目以降の対象（on だけ別に回す）。行は finally で1行ずつ書く
+  let extras: ShadowTarget[] = [];
+  const extraRows: Array<Record<string, unknown>> = [];
   // 下見の入れ物（multi の時は候補を全部 on・②は選んだ1つだけ on＝ほかの候補は今のまま）
   const candNames = new Set(candidates.map((c) => c.switch_name));
   const preCtxOf = (shadow: BrainShadowCtx): SwitchStageCtx => (multi
@@ -150,14 +157,37 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
       const picked = pickShadowTargetByMarks(candidates, marks);
       if (!picked) { row.marked = false; return; }
       target = picked; row.switch_name = picked.switch_name; row.marked = true;
+      if (multiTarget) {
+        extras = pickShadowTargetsByMarks(candidates, marks, SHADOW_PER_TURN_MAX).filter((t) => t.switch_name !== picked.switch_name);
+        // 1日の上限: 今日の額＋下見＋（off と on の2本＋足す on）を下見の額で見積もって、超えるなら足さない
+        const preUsd = pre.ds?.usd ?? 0;
+        while (extras.length && shadowBudgetStop(st.usd + preUsd * (3 + extras.length))) extras = extras.slice(0, -1);
+      }
     } else row.marked = target.target_mark ? marks.includes(target.target_mark) : marks.length > 0;
     if (!row.marked) return;
     // ② 材料が変わる番だけブレインまで（書き込みは送らない）
-    const run = (shadow: BrainShadowCtx, stage: "all" | "off") => deadline(runWithSwitchStage(ctxOf(shadow, stage), () => analyzeConversation(conv, urgent, status, pcId, source, shadowOpts))) as Promise<ShadowMetaLite>;
+    const run = (shadow: BrainShadowCtx, stage: "all" | "off", swName?: string) => deadline(runWithSwitchStage(ctxOf(shadow, stage, swName), () => analyzeConversation(conv, urgent, status, pcId, source, shadowOpts))) as Promise<ShadowMetaLite>;
     let onMeta: ShadowMetaLite, offMeta: ShadowMetaLite;
     if (ds) {
       const onC = shadowOf(false), offC = shadowOf(false);
+      // 足す対象の on は notes に入れない（費用はその対象の行に付ける）
+      const exC = extras.map((): BrainShadowCtx => ({ readOnly: true, preflight: false, provider: "deepseek", names }));
+      const exP = extras.map((t, i) => run(exC[i], "all", t.switch_name).then((m) => ({ m, e: null as string | null }), (e: unknown) => ({ m: null as ShadowMetaLite | null, e: (e instanceof Error ? e.message : String(e)).slice(0, 200) })));
+      const exDone = Promise.all(exP);
       [onMeta, offMeta] = await Promise.all([run(onC, "all"), run(offC, "off")]);
+      const exRes = await exDone;
+      extras.forEach((t, i) => {
+        const c = exC[i], r = exRes[i];
+        const er: Record<string, unknown> = { conversation_id: o.conversationId, analyzed_msg_ts: prodOff?.analyzed_msg_ts ?? null, switch_name: t.switch_name, provider, marked: true, on_marks: marks, usd: Math.round((c.ds?.usd ?? 0) * 1e5) / 1e5 };
+        const bad = [...(c.ds?.stops ?? []).map((s) => `pii_stop: ${s}`), ...(c.ds?.errors ?? []).map((s) => `ds_error: ${s}`)];
+        if (r.e) er.error = r.e; else if (bad.length) er.error = bad[0].slice(0, 200); else if (!(c.ds?.routed ?? 0)) er.error = "ds_not_routed";
+        else {
+          er.on_action = String(r.m?.action ?? "") || null; er.on_reply_mode = String(r.m?.reply_mode ?? "") || null;
+          er.on_check_pattern = String((r.m as { check_pattern?: unknown })?.check_pattern ?? "") || null;
+          er.__onMeta = r.m;
+        }
+        extraRows.push(er);
+      });
       // 伏せきれず止めた・DeepSeek が失敗した呼び出しがあれば、その番は比べない（ブレインが失敗を握って既定の答えを返すことがある）
       const bad = [onC, offC].flatMap((c) => [...(c.ds?.stops ?? []).map((s) => `pii_stop: ${s}`), ...(c.ds?.errors ?? []).map((s) => `ds_error: ${s}`)]);
       if (bad.length) { row.error = bad[0].slice(0, 200); return; }
@@ -177,14 +207,24 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
     row.differs = actionCodeOf(offMeta) !== actionCodeOf(onMeta);
     // 2026-12-09 作業員D: ②の出口の印と condition_change_type の off／on を on_marks の後ろに足す（DDL なし・読む所は朝の数えだけ）
     row.on_marks = shadowOutMarksOf(marks, onMeta as never, offMeta as never);
+    // 足した対象の行: off は共有（同じ番・同じ off）
+    for (const er of extraRows) {
+      const m = er.__onMeta as ShadowMetaLite | undefined;
+      if (!m) continue;
+      er.off_action = row.off_action; er.off_reply_mode = row.off_reply_mode; er.off_check_pattern = row.off_check_pattern;
+      er.differs = actionCodeOf(offMeta) !== actionCodeOf(m);
+      er.on_marks = shadowOutMarksOf(marks, m as never, offMeta as never);
+    }
   } catch (e) {
     row.error = (e instanceof Error ? e.message : String(e)).slice(0, 200);
   } finally {
     row.ms = Date.now() - t0;
     if (ds) row.usd = Math.round(notes.reduce((a, c) => a + (c.ds?.usd ?? 0), 0) * 1e5) / 1e5;
     else { try { row.usd = Math.round((await usdBetween(o.conversationId, startedIso, new Date().toISOString())) * 1e5) / 1e5; } catch { row.usd = 0; } }
-    const { error } = await supabase.from("shadow_brain_runs").insert(row);
+    // 1本目が比べられなかった番（off が無い）は足した対象も比べない（off を共有しているため）
+    const extraOut: Array<Record<string, unknown>> = row.error ? [] : extraRows.map((er) => { const { __onMeta: _m, ...rest } = er; void _m; return { ...rest, ms: row.ms }; });
+    const { error } = await supabase.from("shadow_brain_runs").insert([row, ...extraOut]);
     if (error) console.warn("[brain-shadow] 記録に失敗:", error.message);
-    console.log(JSON.stringify({ tag: "brain-shadow", conv: o.conversationId.slice(0, 8), sw: row.switch_name, multi: multi ? candidates.length : undefined, provider, marked: row.marked ?? false, differs: row.differs ?? null, usd: row.usd, ms: row.ms, error: row.error ?? null, action_suffix: ds ? BRAIN_SHADOW_ACTION_SUFFIX : null }));
+    console.log(JSON.stringify({ tag: "brain-shadow", conv: o.conversationId.slice(0, 8), sw: row.switch_name, multi: multi ? candidates.length : undefined, extra: extraOut.length ? extraOut.map((r) => r.switch_name) : undefined, provider, marked: row.marked ?? false, differs: row.differs ?? null, usd: row.usd, ms: row.ms, error: row.error ?? null, action_suffix: ds ? BRAIN_SHADOW_ACTION_SUFFIX : null }));
   }
 }

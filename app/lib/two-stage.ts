@@ -15,6 +15,7 @@
 //   確認: 「お部屋の募集状況確認させていただきます！！」33・「確認出来次第ご連絡させて頂きます！！」25
 //   ピックアップ: 「〇〇さんご希望のご条件に合ったお部屋ピックアップしお送りさせて頂きます！！」・「〇〇さんにオススメできるお部屋ピックアップさせていただきます！！」
 //   見積書: 「最大限割引させていただいた御見積書を作成しお送りさせて頂きます！！」・「お部屋の募集状況と最大限割引させて頂いたお見積書お送りさせていただきます！！」
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { splitRequests } from "./request-ledger";
 import { jstParts } from "./jst-date";
 import { noViewingNoteAllowed } from "./look-hesitation";
@@ -31,7 +32,7 @@ export function twoStageKindFromAboutOn(env: Record<string, string | undefined> 
 }
 export type TwoStageKind = "pickup" | "check" | "estimate";
 /** 2026-11-05 ピックアップの約束の直後のお礼・了承（スタンプも）を2段にしない（ack-topic-scope.twoStageStampAckEnabled と同じスイッチ・既定 off） */
-function twoStageStampAckOn(): boolean { return typeof process !== "undefined" && (process.env?.TWO_STAGE_STAMP_ACK ?? "").trim().toLowerCase() === "on"; }
+function twoStageStampAckOn(): boolean { return stagedOnGlobal("TWO_STAGE_STAMP_ACK", typeof process !== "undefined" ? process.env : {}); } // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 export type TwoStageInput = {
   /** 2026-11-15 作業員H（TSUNAGI_ONE_PLACE）: appeal-timing の判定（meta.appeal_timing と同じ物）。NO_VIEWING が網でなくこれを読む */
   appeal?: AppealDecision;
@@ -88,7 +89,7 @@ export type TwoStageInput = {
  */
 /** 2026-11-13 作業員7b: 審査の事情の番（S3・ブレインが返信）には持ち込みの約束を当てない（既定 off） */
 export function broughtScreeningNoPromiseOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BROUGHT_SCREENING_NO_PROMISE ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("BROUGHT_SCREENING_NO_PROMISE", env);
 }
 export function screeningNoRewriteEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   // 2026-11-29 作業員L（台帳 #870・竹内さんの決め 11/27「on の部品は段階で読む」）: 今の読み（=== "on"＝既定 off）と同じ答えを段階で読む
@@ -433,7 +434,7 @@ const ESTIMATE_DELIVERED_RE = /初期費用[:：]\s*[0-9０-９][0-9０-９,，]
 /** 確認の結果を伝えた（「確認しましたところ」「確認が取れました」「募集中です／募集終了となって」） */
 const CHECK_REPORTED_RE = /確認(?:致し|いたし|させて(?:頂|いただ)き)?ましたところ|確認(?:が)?取れました|(?:募集中|空室|募集終了|募集が終了)(?:です|でした|となって|との事|とのこと)/;
 export function twoStageAckNoCheckEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.TWO_STAGE_ACK_NO_CHECK ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("TWO_STAGE_ACK_NO_CHECK", env);
 }
 function resolveTwoStageCore(i: TwoStageInput): TwoStageVerdict | null {
   const a = (i.finalAix ?? "").trim();

@@ -10,9 +10,10 @@
 //     または「〇〇さんのご条件に近いお部屋全てピックアップ」。家賃・駅徒歩・築年数は並べない。
 // → 足りないのは軸の一言ではなく「1つに絞る」こと。候補（強い順）を渡し、書くのは1つまで（決めるのは書く役）。
 // 入れる: PICKUP_FOCUS_ONE=on（既定 off）
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 
 export function pickupFocusOneEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.PICKUP_FOCUS_ONE ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("PICKUP_FOCUS_ONE", env);
 }
 
 const AXES: Array<{ key: string; label: string; re: RegExp }> = [

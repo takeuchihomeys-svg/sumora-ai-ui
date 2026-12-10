@@ -5,12 +5,14 @@
 //   書き込みは条件付き: 読んだ時の condition_tiers.at と同じ行だけ更新する（その間に本番が書き直していたら触らない）。
 //   search_mode（ブレインの検索の形）は残す。前後は --out の JSON に残す（名前は入れない・id と段だけ）。
 //   重い読み（お客様ごとに発言を読む）＝22時〜翌8時だけ。
-// 使い方: npx tsx --env-file=.env.local scripts/rebuild-stored-tiers-1209.ts --out=<json> [--apply]
+// 使い方: npx tsx --env-file=<サーバーの鍵のある .env.local> scripts/rebuild-stored-tiers-1209.ts --out=<json> [--apply] [--on=A,B（確かめだけ）]
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { loadConditionTiers } from "../app/lib/condition-tiers-server";
 import { storedConditionTiersOf, sameStoredTiers, TIER_COLUMNS } from "../app/lib/condition-tiers-store";
 import { keepExtrasOf } from "../app/lib/pref-map";
+import { enterSwitchStage } from "../app/lib/switch-stage";
+import { useProdStages } from "./lib/prod-stages";
 
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!) as SupabaseClient;
 const arg = (k: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? "").split("=").slice(1).join("=");
@@ -19,11 +21,15 @@ const APPLY = process.argv.includes("--apply");
 async function main() {
   const out = arg("out");
   if (!out) throw new Error("--out=<json> が要る");
-  // rollout_overrides は公開の鍵で読めないので、all の物を --on=A,B,… で渡す（統括役・MCP で読んだ表のまま）
+  // 12/09: rollout_overrides は公開の鍵で読めないので all の物を --on=A,B,… で渡していた（12/10 から段の表をサーバーの鍵で読む・--on= は確かめだけ）
   const env: Record<string, string> = {};
   for (const k of arg("on").split(",").map((s) => s.trim()).filter(Boolean)) env[k] = "on";
-  if (!Object.keys(env).length) throw new Error("--on=<all のスイッチ,…> が要る");
+  // 2026-12-10 作業員L2（統括役の頼み・#1080 の根）: 段の表を読んで本番と同じ段で読む（--on= は無くてよい）。手で渡した --on= が表の all と食い違えば止める
   Object.assign(process.env, env);
+  const stages = await useProdStages({ label: "rebuild-stored-tiers-1209", strict: true });
+  enterSwitchStage(stages.ctx!);
+  const notAll = Object.keys(env).filter((k) => stages.rows.find((r) => r.switch_name === k)?.stage !== "all");
+  if (notAll.length) throw new Error(`--on= で渡した物が段の表の all と食い違う（${notAll.map((k) => `${k}=${stages.rows.find((r) => r.switch_name === k)?.stage ?? "表に無い"}`).join("・")}）＝止めた`);
   const { data: rows, error } = await db.from("property_customers").select(TIER_COLUMNS).not("condition_tiers->tiers", "is", null);
   if (error) throw new Error(error.message);
   const result: unknown[] = [];

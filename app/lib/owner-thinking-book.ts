@@ -8,6 +8,7 @@
 //   ② 理由を切らない: 1枚ごとに決まり・なぜ・しないを別々に切り詰める（頭の160字だけだと「AIX で送る物」の一覧だけが残った）
 //   ③ 決め打ちにしない: 「当てはまる時だけ参考にする材料・状況が違えば使わない」と見出しに書く（P0 9eb6aa9c 判断はブレイン基準）
 // 答えの漏れ: 今の番のお客様の文と長く重なる行（その番そのものが例として本文に入っている行）は外す（leakOverlap）。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { rowInScene, type KbScene, KB_SCENES } from "./design-knowledge-rag";
 
 export type BookRow = { id: string; title: string; insight: string | null; rationale: string | null; tags: string[] | null; priority: number | null; created_at: string; embedding?: number[] | null };
@@ -176,7 +177,7 @@ export function ownerBookWriterOn(scene: string | null, env: Env = typeof proces
   const list = (env.WRITER_OWNER_BOOK_SCENES ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   return !list.length || (!!scene && list.includes(scene));
 }
-export const ownerBookOnlyBase = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean => (env.BRAIN_OWNER_BOOK_ONLY_BASE ?? "").trim().toLowerCase() === "on";
+export const ownerBookOnlyBase = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean => stagedOnGlobal("BRAIN_OWNER_BOOK_ONLY_BASE", env);
 /** 埋め込む文（お客様の今の文＋直前のこちら）— 解き直しと同じ作り */
 export function bookAskText(customerTurn: string, lastStaff: string | null): string {
   return `お客様: ${squash(customerTurn).slice(0, 400)}\n直前のこちら: ${squash(lastStaff).slice(0, 120)}`;

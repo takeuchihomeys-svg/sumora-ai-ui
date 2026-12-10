@@ -20,7 +20,7 @@ import { storeDesiredAreaStationsFor } from "./desired-area-stations-server";
 
 type Env = Record<string, string | undefined>;
 export const AUTO_CUSTOMER_FROM_SENT = "AUTO_CUSTOMER_FROM_SENT";
-export const autoCustomerFromSentOn = (env?: Env) => stagedOnGlobal(AUTO_CUSTOMER_FROM_SENT, env);
+export const autoCustomerFromSentOn = (env?: Env) => stagedOnGlobal("AUTO_CUSTOMER_FROM_SENT", env); // 名前は文字列で直書き（stage-coverage の点検が読める形・12/10 作業員F）
 /** 作った行の印（property_condition_history.source_message_id） */
 export const AUTO_CUSTOMER_SOURCE = "auto_customer_from_sent";
 
