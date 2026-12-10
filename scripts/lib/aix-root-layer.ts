@@ -40,6 +40,8 @@ export type AixTurn = {
   /** 番の前に送った最後の AIX（生の鍵） */ prevAix: string | null;
   /** 場面の証拠の場面（S1_vacancy 等） */ scene: string | null;
   picked: PickedExample[];
+  /** 送った時のピッカーのおすすめと実際（aix_usage_logs.prefill.picker_suggest・F の PICKER_SUGGEST_LOG・12/10 15:10 から all）。あれば hit を優先 */
+  pickerLog?: Array<{ picker: string; key: string | null; chosen: string | null; hit: boolean | null }>;
 };
 export type OldCtx = { feedback: ReadonlyArray<FeedbackRow>; transTop: ReadonlyMap<string, { to: string; count: number; total: number }> };
 export type AixVerdict = { inScope: boolean; match: boolean | null; pickerMatch: boolean | null; layer: AixLayer | null; key: string | null; old: string[] };
@@ -78,8 +80,9 @@ export function judgeAixTurn(t: AixTurn, ctx: OldCtx): AixVerdict {
   if (!via && !MATCH_AV.has(String(t.av)) && !MISS_AV.has(String(t.av))) return none;
   const match = via || MATCH_AV.has(String(t.av));
   // ピッカー（物件確認した だけ・押した時の値とブレインの check_pattern を話題で比べる）
-  const pickerMatch = match && t.staffRaw === "property_check_result" && t.staffSub
-    ? (t.brainCp ? checkPatternTopic(t.brainCp) === checkPatternTopic(t.staffSub) : false) : null;
+  const logged = (t.pickerLog ?? []).filter((x) => x.hit != null);
+  const pickerMatch = !match ? null : logged.length ? logged.every((x) => x.hit === true)
+    : t.staffRaw === "property_check_result" && t.staffSub ? (t.brainCp ? checkPatternTopic(t.brainCp) === checkPatternTopic(t.staffSub) : false) : null;
   const old = oldRefsOf(t, ctx);
   if (match && pickerMatch !== false) return { inScope: true, match: true, pickerMatch, layer: null, key: null, old };
   const r = (layer: AixLayer, key: string): AixVerdict => ({ inScope: true, match, pickerMatch, layer, key, old });
@@ -89,6 +92,7 @@ export function judgeAixTurn(t: AixTurn, ctx: OldCtx): AixVerdict {
   if (seg !== "llm") { const L = ledgerOfDs(t.ds); return r("override", L ? L.id : `brain-core:${SAFE(seg)}`); }
   if (old.length) return r("old_data", `old:${old[0]}`);
   if (match) { // ボタンは合った・ピッカーだけ違う
+    if (logged.length) { const x = logged.find((y) => y.hit === false)!; return r("read", `read:picker:${SAFE(x.picker)}`); } // 値は日本語もある＝鍵はピッカーの名前まで（値は --list で見る）
     if (!t.brainCp) return r("screen", `screen:${SAFE(String(t.staffRaw))}:${SAFE(String(t.staffSub))}`);
     return r("read", `read:picker:${SAFE(checkPatternTopic(t.brainCp))}-to-${SAFE(checkPatternTopic(t.staffSub))}`);
   }
@@ -133,8 +137,9 @@ export function groupsOf(rows: ReadonlyArray<{ t: AixTurn; v: AixVerdict }>, wri
 }
 
 /** ① 読み違いの番から、竹内さんの押し方をブレインの手本へつなぎ戻す候補（JudgeExample に近い形・お客様の文は入れない＝夜の build で伏せて足す） */
-export function reconnectCandidates(rows: ReadonlyArray<{ t: AixTurn; v: AixVerdict }>): Array<{ key: string; conv: string; at: string; scene: string | null; brain: string; actual: string; sub: string | null }> {
+export function reconnectCandidates(rows: ReadonlyArray<{ t: AixTurn; v: AixVerdict }>): Array<{ key: string; conv: string; at: string; scene: string | null; brain: string; actual: string; part: "button" | "picker"; sub: string | null; layer: "read" }> {
   return rows.filter(({ t, v }) => t.writer === "takeuchi" && v.layer === "read").map(({ t, v }) => ({
-    key: String(v.key), conv: t.conv, at: t.at, scene: t.scene, brain: t.brainRaw ? `AIX【${t.brainRaw}】` : "返信", actual: t.staffRaw ? `AIX【${t.staffRaw}】` : "返信", sub: t.staffSub,
+    key: String(v.key), conv: t.conv.slice(0, 8), at: t.at, scene: t.scene, brain: t.brainRaw ? `AIX【${t.brainRaw}】${t.brainCp ? `/${t.brainCp}` : ""}` : "返信", actual: t.staffRaw ? `AIX【${t.staffRaw}】` : "返信",
+    part: v.match ? "picker" as const : "button" as const, sub: t.staffSub, layer: "read" as const,
   }));
 }

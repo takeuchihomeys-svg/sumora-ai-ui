@@ -67,14 +67,14 @@ async function judgeWindow(sb: SupabaseClient, fromIso: string, toIso: string, c
   const convs = [...new Set(rows.map((r) => r.conversation_id))];
   const lo = new Date(Date.parse(fromIso) - 30 * DAY_MS).toISOString();
   const cust = new Map<string, Array<{ at: number; text: string }>>();
-  const aixs = new Map<string, Array<{ at: number; type: string }>>();
+  const aixs = new Map<string, Array<{ at: number; type: string; ps: unknown }>>();
   for (const cs of chunks(convs, 40)) {
     const [m, a] = await Promise.all([
       paged<{ conversation_id: string; created_at: string; text: string | null }>((x, y) => sb.from("messages").select("conversation_id, created_at, text").in("conversation_id", cs).eq("sender", "customer").gte("created_at", lo).lt("created_at", toIso).order("created_at").range(x, y), 20),
-      paged<{ conversation_id: string; aix_type: string | null; sent_at: string | null; created_at: string }>((x, y) => sb.from("aix_usage_logs").select("conversation_id, aix_type, sent_at, created_at").in("conversation_id", cs).gte("created_at", lo).lt("created_at", toIso).order("created_at").range(x, y), 20),
+      paged<{ conversation_id: string; aix_type: string | null; sent_at: string | null; created_at: string; ps: unknown }>((x, y) => sb.from("aix_usage_logs").select("conversation_id, aix_type, sent_at, created_at, ps:prefill->picker_suggest").in("conversation_id", cs).gte("created_at", lo).lt("created_at", toIso).order("created_at").range(x, y), 20),
     ]);
     for (const r of m) cust.set(r.conversation_id, [...(cust.get(r.conversation_id) ?? []), { at: Date.parse(r.created_at), text: r.text ?? "" }]);
-    for (const r of a) if (r.aix_type) aixs.set(r.conversation_id, [...(aixs.get(r.conversation_id) ?? []), { at: Date.parse(r.sent_at ?? r.created_at), type: r.aix_type }]);
+    for (const r of a) if (r.aix_type) aixs.set(r.conversation_id, [...(aixs.get(r.conversation_id) ?? []), { at: Date.parse(r.sent_at ?? r.created_at), type: r.aix_type, ps: r.ps }]);
   }
   const jeOn = judgeExamplesEnabled();
   const jeFrom = Date.parse(JUDGE_EXAMPLES_BUILT_AT);
@@ -94,12 +94,15 @@ async function judgeWindow(sb: SupabaseClient, fromIso: string, toIso: string, c
     const picked = jeOn && turnAt >= jeFrom && turnText.trim()
       ? pickJudgeExamples(JUDGE_EXAMPLES, { customerText: turnText, conversationId: r.conversation_id, historyCustomerTexts: cs.filter((m) => m.at < turnAt).map((m) => m.text) }).map((e) => ({ conv: e.conv, at: e.at, writer: e.writer, actual: e.actual }))
       : [];
+    const pressAt = press ? Date.parse(press.at) : NaN;
+    const sentLog = press ? (aixs.get(r.conversation_id) ?? []).filter((x) => x.type === press.aix_type && Math.abs(x.at - pressAt) <= 3 * 60000).sort((a, b) => Math.abs(a.at - pressAt) - Math.abs(b.at - pressAt))[0] : undefined;
+    const pickerLog = Array.isArray(sentLog?.ps) ? (sentLog!.ps as Array<{ picker: string; key: string | null; chosen: string | null; hit: boolean | null }>) : undefined;
     const t: AixTurn = {
       id: r.id, conv: r.conversation_id, at: r.customer_turn_at, writer, av: (vd.aix_verdict as string | undefined) ?? null, reason: (vd.reason as string | undefined) ?? null,
       staffRaw: press?.aix_type ?? null, staffSub: press?.sub ?? null,
       brainRaw: r.brain_reply_mode === "aix" ? r.brain_action : null, brainCp: r.brain_check_pattern,
       read: !!r.brain_reply_mode && read, ds: d?.ds ?? null, mx: d?.mx ?? [],
-      ackLate: ACK_ONLY.test(turnText.trim() || "x") && lagMin >= 20, prevAix: prev, scene: r.scene_evidence?.scene ?? null, picked,
+      ackLate: ACK_ONLY.test(turnText.trim() || "x") && lagMin >= 20, prevAix: prev, scene: r.scene_evidence?.scene ?? null, picked, pickerLog,
     };
     out.push({ t, v: judgeAixTurn(t, ctx) });
   }
@@ -148,7 +151,11 @@ function selfTest() {
   ok(mr.n === 3 && mr.hit === 1 && mr.rate === 33.3, `竹内さんの一致率 1/3（${JSON.stringify(mr)}）`);
   ok(groupsOf(rows, "takeuchi")[0]?.n === 2 && groupsOf(rows, "all")[0]?.n === 3, "層・鍵の数は書き手で分ける");
   ok(rows.every(({ v }) => !v.key || /^[A-Za-z0-9:_-]+$/.test(v.key)), "鍵は英数字と : _ - だけ");
-  ok(reconnectCandidates([{ t: base, v: j({}) }])[0]?.actual === "AIX【property_check_result】", "① の竹内さんの番はつなぎ戻しの候補");
+  const rc0 = reconnectCandidates([{ t: base, v: j({}) }])[0];
+  ok(rc0?.actual === "AIX【property_check_result】" && rc0.conv === "54f412ce" && rc0.part === "button" && rc0.layer === "read", "① の竹内さんの番はつなぎ戻しの候補（F と同じ形・conv は id8）");
+  const pl = j({ av: "same", reason: "aix_same", staffRaw: "viewing_invite", brainRaw: "viewing_invite", pickerLog: [{ picker: "viewing", key: "通常", chosen: "日程変更", hit: false }] });
+  ok(pl.pickerMatch === false && pl.key === "read:picker:viewing", `おすすめの記録があれば hit を優先（${pl.key}）`);
+  ok(j({ av: "same", reason: "aix_same", staffRaw: "estimate_sheet", brainRaw: "estimate_sheet", pickerLog: [{ picker: "estimate", key: "single", chosen: "single", hit: true }] }).pickerMatch === true, "hit=true はピッカーも合う");
   ok(OVERRIDE_LEDGER.some((x) => x.id === "B07"), "F の台帳を読める");
   console.log(bad ? `✗ ${bad}件` : "✓ 全部");
   if (bad) process.exit(1);
