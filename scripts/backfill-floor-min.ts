@@ -6,6 +6,8 @@
 import { createClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { planFloorMin, type FloorMinCols } from "../app/lib/floor-min-store";
+import { enterSwitchStage } from "../app/lib/switch-stage";
+import { useProdStages } from "./lib/prod-stages";
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "");
 const arg = (k: string, d = "") => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? `--${k}=${d}`).split("=").slice(1).join("=");
@@ -20,6 +22,8 @@ function jstHour(): number { return Number(new Intl.DateTimeFormat("en-US", { ti
 type Row = FloorMinCols & { id: string; customer_name?: string | null };
 
 async function main() {
+  // 2026-12-10 作業員L2（統括役の頼み・#1080 の根）: 本番と同じ段（rollout_overrides）で読む。表が読めない・env と表が食い違う時は止める
+  enterSwitchStage((await useProdStages({ label: "backfill-floor-min", strict: true })).ctx!);
   const h = jstHour();
   if (h >= 8 && h < 22) throw new Error(`全件読みは 22時〜8時だけ（今 JST ${h}時）`);
   if (APPLY && !OUT) throw new Error("--apply には --out=<前後を残す json> が要る");

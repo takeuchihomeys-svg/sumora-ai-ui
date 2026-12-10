@@ -109,6 +109,14 @@ export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
     env.ANTHROPIC_API_KEY = rec.TEST_API_KEY_SENTINEL;
   }
 
+  // 2026-12-10 作業員L2（統括役の頼み・#1080 の根）: 試験の台本も本番と同じ段（rollout_overrides）で読む（入れ物の外の読みが表で効くように控えを置く）。
+  //   env で入れた名前が表と食い違う時は警告して env の方を使う（その試験の狙い）。表が読めない（サーバーの鍵が無い）時は警告して env だけで続ける。
+  //   brain-exam は試験の土台（examEnv）ごと変わるので今は入れない（統括役の決め待ち）。LLM_TEST_PROD_STAGES=off で前と同じ（env だけ）
+  if (!/^brain-exam/.test(name) && String(env.LLM_TEST_PROD_STAGES ?? "").trim().toLowerCase() !== "off") {
+    const { useProdStages } = await import("./prod-stages");
+    await useProdStages({ label: `llm-test ${name}`, strict: false, requireTable: false });
+  }
+
   const t0 = new Date().toISOString();
   const { usageEnvLabel } = await import("../../app/lib/llm-test-mode");
   const envLabel = usageEnvLabel(env);

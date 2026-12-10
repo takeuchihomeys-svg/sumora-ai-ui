@@ -14,6 +14,8 @@ import { SEARCH_MODE_FIELD, searchModeMaterialText, searchModeStored, searchMode
 import { maskPII } from "../app/lib/pii-mask";
 import { readProviderTarget } from "../app/lib/llm-alt-provider";
 import { DRAFT_SKIP_STATUSES } from "../app/lib/conversation-status";
+import { enterSwitchStage } from "../app/lib/switch-stage";
+import { useProdStages } from "./lib/prod-stages";
 
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!) as SupabaseClient;
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=").slice(1).join("=");
@@ -81,6 +83,8 @@ async function callDeepSeek(user: string): Promise<{ json: unknown; usage: { hit
 }
 
 (async () => {
+  // 2026-12-10 作業員L2（統括役の頼み・#1080 の根）: 本番と同じ段（rollout_overrides）で読む。表が読めない・env と表が食い違う時は止める
+  enterSwitchStage((await useProdStages({ label: "backfill-search-mode-1209", strict: true })).ctx!);
   if (apply && !arg("out")) throw new Error("--apply には --out=<前後の JSON> が要る");
   // --hold-ids（12/09 の区と駅が同じ名前の3人を要確認に下げた口）は、竹内さんの決め（何も付かなければ所在地）が来たので外した（前後は exam-cache/backfill-search-mode-1209-hold.json）
   const lim = Number(arg("limit") ?? 0) || Infinity;
