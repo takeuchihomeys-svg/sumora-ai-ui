@@ -11,7 +11,7 @@
 import { useMemo, useState } from "react";
 import { customerConditionItems, conditionHeadlineLines, type ConditionCustomerLike } from "@/app/lib/customer-condition-view";
 import { itemizeWants, type WantsCustomerLike } from "@/app/lib/customer-wants";
-import WantChips from "@/app/components/WantChips";
+import WantChips, { useClientStagesVersion } from "@/app/components/WantChips";
 
 export default function PickupConditionsBar({ conditions, pcid, overrideLabel, summary, onEdit }: {
   /** property_customers の列（詳細 API の customer_conditions）。null＝お客様の条件と紐付いていない */
@@ -27,7 +27,8 @@ export default function PickupConditionsBar({ conditions, pcid, overrideLabel, s
   const [open, setOpen] = useState(false);
   const rows = useMemo(() => customerConditionItems(conditions as ConditionCustomerLike | null), [conditions]);
   const head = useMemo(() => conditionHeadlineLines(rows), [rows]);
-  const wants = useMemo(() => (conditions ? itemizeWants(conditions as unknown as WantsCustomerLike) : []), [conditions]);
+  const stagesV = useClientStagesVersion(); // 2026-12-10 作業員L2: 画面の段をサーバーに揃えたら作り直す（初期費用ゼロの札・client-stages.ts）
+  const wants = useMemo(() => (conditions ? itemizeWants(conditions as unknown as WantsCustomerLike) : []), [conditions, stagesV]);
   const ngCount = wants.filter((w) => w.kind === "NG").length;
   // 畳んだ時は3行まで: 要点が3行ある時は要望は件数だけ3行目の後ろに・少ない時は要望の名前を1行で
   const wantCount = wants.length ? `要望 ${wants.length}件${ngCount ? `（NG ${ngCount}）` : ""}` : "";
