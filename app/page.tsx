@@ -67,6 +67,7 @@ import { searchSplitView } from "./lib/search-result-split";
 import { QuotedReplyBanner, useQuotedMessages } from "./components/QuotedReplyBanner";
 import { LIST_CHIP, LIST_CHIP_TONE, propertyCheckTone } from "./lib/list-row-chip";
 import { latestCustomerTurnText, requestedViewingDatesFromMessages } from "./lib/viewing-date-request";
+import { suggestViewing, suggestPropertySend, suggestEstimate, suggestApplication, suggestKoshoParent, suggestMgmtCheck, suggestCostOrOther, suggestGreeting, type PickerMaterial, type CheckTopic } from "./lib/picker-suggest";
 // 2026-09-16 竹内（𝒮 さん事例）: 1日に出す時間は1つ。お客様が日にちを指定した日だけその日の空き時間を全部
 import { limitSlotsPerDay } from "./lib/viewing-slots";
 import { CALL_BUTTON_MESSAGE_TEXT } from "./lib/phone-call";
@@ -1124,11 +1125,11 @@ export default function Home() {
   const [suggestedEstimateMode, setSuggestedEstimateMode] = useState<"single" | "multi" | null>(null);
   const [aixInitEstimateMulti, setAixInitEstimateMulti] = useState(false);
   const [showApplicationPicker, setShowApplicationPicker] = useState(false);
-  const [suggestedAppMode, setSuggestedAppMode] = useState<"push" | "confirm" | null>(null);
+  const [suggestedAppMode, setSuggestedAppMode] = useState<"push" | "confirm" | "format" | null>(null);
   const [aixInitAppSubMode, setAixInitAppSubMode] = useState<"push" | "confirm" | "format" | "docs_request" | null>(null);
   const [aixInitAutoConvMatch, setAixInitAutoConvMatch] = useState(false);
   const [showPropertyCheckPicker, setShowPropertyCheckPicker] = useState(false);
-  const [suggestedPropertyCheckMode, setSuggestedPropertyCheckMode] = useState<"vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_guarantor" | "mgmt_parking" | "mgmt_pet" | null>(null);
+  const [suggestedPropertyCheckMode, setSuggestedPropertyCheckMode] = useState<CheckTopic | null>(null);
   const [showDaihyoCheckPicker, setShowDaihyoCheckPicker] = useState(false);
   const [suggestedDaihyoCostMode, setSuggestedDaihyoCostMode] = useState<"initial_cost" | "other" | null>(null);
   const [showKoshoParentPicker, setShowKoshoParentPicker] = useState(false);
@@ -4077,110 +4078,92 @@ export default function Home() {
   };
 
   // ===== 各picker開く時の推奨サブモード自動検知 =====
-  // viewing picker
+  // 2026-12-10 竹内さん（54f412ce「入居日について聞かれているのに初期費用について」）: おすすめは app/lib/picker-suggest.ts の1か所で決める。
+  //   元は上から ①開いている確認の約束（check_tag）②ブレインの今の番の読み（customer_questions・turn_contract）③お客様の今の番の言葉。
+  //   こちらの文（見積・物件のご紹介）は材料にしない。割れた時・根拠が無い時はおすすめを付けない（旧は直近20通の両側に正規表現を上から当て、決め打ちで一番上にした）
+  const pickerMetaCacheRef = useRef<Map<string, { at: number; mat: Pick<PickerMaterial, "checkObject" | "brainTexts" | "decisionSource"> }>>(new Map());
+  const runPickerSuggest = (apply: (m: PickerMaterial) => void): (() => void) => {
+    const cid = selectedConversation.id;
+    const msgs = (selectedConversation.messages ?? []).slice(-20).map((m) => ({ sender: m.sender, text: m.text ?? "" }));
+    const base: PickerMaterial = {
+      customerTurn: latestCustomerTurnText(msgs), messages: msgs,
+      decisionSource: (selectedConversation.suggestedAixMeta as { decision_source?: string } | null | undefined)?.decision_source ?? null,
+    };
+    const cached = cid ? pickerMetaCacheRef.current.get(cid) : undefined;
+    if (cached && Date.now() - cached.at < 60_000) { apply({ ...base, ...cached.mat, decisionSource: base.decisionSource ?? cached.mat.decisionSource }); return () => {}; }
+    apply(base);
+    if (!cid) return () => {};
+    let alive = true;
+    fetch(`/api/picker-suggest-material?conversation_id=${encodeURIComponent(cid)}`, { headers: INTERNAL_AUTH_HEADER, cache: "no-store" })
+      .then((r) => r.json())
+      .then((d: { ok?: boolean; material?: Pick<PickerMaterial, "checkObject" | "brainTexts" | "decisionSource"> }) => {
+        if (!d?.ok || !d.material) return;
+        pickerMetaCacheRef.current.set(cid, { at: Date.now(), mat: d.material });
+        if (alive) apply({ ...base, ...d.material, decisionSource: base.decisionSource ?? d.material.decisionSource ?? null });
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  };
+  // viewing picker（2026-09-15 隼斗事例: 日程の変更・内覧日指定はお客様の今の番だけで読む・退去予定もこちらの文では見ない）
   useEffect(() => {
     if (!showViewingPicker) { setSuggestedViewingMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    // 2026-09-15 竹内（隼斗事例）: お客様の最新の発言だけで見る。旧は直近20件（スタッフ文・古い発言込み）の「キャンセル」で日程変更を勧め、
-    //   「本日は厳しいので18日はどうでしょうか？」（月なしの 18日）を内覧日指定ありにできなかった（希望日の読み方は AixModal と同じ関数）
-    const latestTurn = latestCustomerTurnText(msgs.map((m) => ({ sender: m.sender, text: m.text })));
-    if (/変更|ずら|別の日|日程.*変え/.test(latestTurn)) { setSuggestedViewingMode("日程変更"); return; }
-    if (requestedViewingDatesFromMessages(msgs.map((m) => ({ sender: m.sender, text: m.text }))).length > 0) { setSuggestedViewingMode("内覧日指定あり"); return; }
-    if (/キャンセル|予定.*合わな|都合.*悪|厳しい.*日程|日程.*厳しい/.test(latestTurn)) { setSuggestedViewingMode("日程変更"); return; }
-    if (/退去予定|退去日|退去後|退去済|退去月|月末退去/.test(allText)) { setSuggestedViewingMode("退去予定物件"); return; }
-    setSuggestedViewingMode("通常");
+    return runPickerSuggest((m) => setSuggestedViewingMode(suggestViewing(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showViewingPicker]);
 
   // 物件ピックアップした picker
   useEffect(() => {
     if (!showPropertySendPicker) { setSuggestedPropertySendMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/代替|別の物件|空室なし|空きなし|募集終了/.test(allText)) { setSuggestedPropertySendMode("alternative"); return; }
-    if (/条件広げ|エリア広げ|家賃.*上げ|家賃.*上限|築年数.*広げ|条件.*変更|少し広げ/.test(allText)) { setSuggestedPropertySendMode("widen"); return; }
-    if (/新着|新しく出た|新しいお部屋|新規募集|新しい物件|さっき出た/.test(allText)) { setSuggestedPropertySendMode("new_arrival"); return; }
-    setSuggestedPropertySendMode("normal");
+    return runPickerSuggest((m) => setSuggestedPropertySendMode(suggestPropertySend(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showPropertySendPicker]);
 
   // 見積書 picker
   useEffect(() => {
     if (!showEstimatePicker) { setSuggestedEstimateMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/複数|2件|3件|両方|①.*②|複数の物件|まとめて/.test(allText)) { setSuggestedEstimateMode("multi"); return; }
-    setSuggestedEstimateMode("single");
+    return runPickerSuggest((m) => setSuggestedEstimateMode(suggestEstimate(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showEstimatePicker]);
 
-  // 申込へ！ picker
+  // 申込へ！ picker（「お願いします」だけでは confirm にしない）
   useEffect(() => {
     if (!showApplicationPicker) { setSuggestedAppMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const customerMsgs = msgs.filter((m) => m.sender === "customer");
-    const customerText = customerMsgs.map((m) => m.text || "").join(" ");
-    if (/申込します|申し込みます|申込みます|お申込みします|決めます|決めました|申し込みたい|お願いします/.test(customerText)) { setSuggestedAppMode("confirm"); return; }
-    setSuggestedAppMode("push");
+    return runPickerSuggest((m) => setSuggestedAppMode(suggestApplication(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showApplicationPicker]);
 
   // 確認した（条件・交渉）親picker
   useEffect(() => {
     if (!showKoshoParentPicker) { setSuggestedKoshoMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/オーナー|大家/.test(allText)) { setSuggestedKoshoMode("owner"); return; }
-    if (/代表/.test(allText)) { setSuggestedKoshoMode("daihyo"); return; }
-    setSuggestedKoshoMode("mgmt");
+    return runPickerSuggest((m) => setSuggestedKoshoMode(suggestKoshoParent(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showKoshoParentPicker]);
 
   // 管理会社に確認した picker
   useEffect(() => {
     if (!showPropertyCheckPicker) { setSuggestedPropertyCheckMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/初期費用|礼金|敷金|仲介|費用/.test(allText)) { setSuggestedPropertyCheckMode("mgmt_initial_cost"); return; }
-    if (/入居日|入居可能|いつから|入居時期/.test(allText)) { setSuggestedPropertyCheckMode("mgmt_move_in"); return; }
-    if (/駐車場|パーキング|駐輪/.test(allText)) { setSuggestedPropertyCheckMode("mgmt_parking"); return; }
-    if (/ペット|飼育|犬|猫/.test(allText)) { setSuggestedPropertyCheckMode("mgmt_pet"); return; }
-    if (/退去予定|退去日|退去月|いつ退去|退去/.test(allText)) { setSuggestedPropertyCheckMode("vacate_date"); return; }
-    setSuggestedPropertyCheckMode(null);
+    return runPickerSuggest((m) => setSuggestedPropertyCheckMode(suggestMgmtCheck(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showPropertyCheckPicker]);
 
   // 代表に確認した picker
   useEffect(() => {
     if (!showDaihyoCheckPicker) { setSuggestedDaihyoCostMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/初期費用|礼金|敷金|仲介|費用/.test(allText)) { setSuggestedDaihyoCostMode("initial_cost"); return; }
-    setSuggestedDaihyoCostMode("other");
+    return runPickerSuggest((m) => setSuggestedDaihyoCostMode(suggestCostOrOther(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showDaihyoCheckPicker]);
 
   // オーナーに確認した picker
   useEffect(() => {
     if (!showOwnerCheckPicker) { setSuggestedOwnerCostMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/初期費用|礼金|敷金|仲介|費用/.test(allText)) { setSuggestedOwnerCostMode("initial_cost"); return; }
-    setSuggestedOwnerCostMode("other");
+    return runPickerSuggest((m) => setSuggestedOwnerCostMode(suggestCostOrOther(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showOwnerCheckPicker]);
 
-  // 挨拶（内覧前後）picker - Step1の前後判定
+  // 挨拶（内覧前後）picker - Step1の前後判定（2026-09-16 YUYA 事例: ブレインの rule:viewing_day_ack は内覧後）
   useEffect(() => {
     if (!showGreetingViewingPicker) { setSuggestedGreetingMode(null); return; }
-    // 2026-09-16 竹内（YUYA 事例）: ブレインが「本日の内覧の送り出し済み・お客様のお礼だけ」で挨拶をセットした時は
-    //   次の一手が内覧後の挨拶（返信はしない）→ おすすめを「内覧後」にする
-    if (selectedConversation.suggestedAixMeta?.decision_source === "rule:viewing_day_ack") { setSuggestedGreetingMode("after"); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/ありがとうございました|いかがでしたか|お申込|申込.*ご検討|内覧.*終わ|終わりました|いかがでしょう.*内覧/.test(allText)) { setSuggestedGreetingMode("after"); return; }
-    setSuggestedGreetingMode("before");
+    return runPickerSuggest((m) => setSuggestedGreetingMode(suggestGreeting(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showGreetingViewingPicker]);
 

@@ -325,6 +325,15 @@ export async function POST(req: NextRequest) {
         } catch (e) { console.warn("[log-aix-usage] check-name-fill:", e instanceof Error ? e.message : String(e)); }
       }
     }
+    // 2026-12-10 作業員F（統括役の決め①・記録だけ）: 開き方を問わず、その時に開いていたらのピッカーのおすすめと実際の選び（prefill.picker_suggest・PICKER_SUGGEST_LOG 既定 off）
+    let pickerSuggest: unknown[] = [];
+    if (conversation_id && aix_type) {
+      try {
+        const ps = await import("@/app/lib/picker-suggest-log-server");
+        pickerSuggest = await ps.loadPickerSuggestLog(supabase, { conversationId: conversation_id, aixType: aix_type, atIso: sent_at ?? new Date().toISOString(), sent: { checkPattern: check_pattern ?? null, appSubMode: app_sub_mode ?? null, sendMode: send_mode ?? null, pickerChoices: pickerChoices } });
+      } catch (e) { console.warn("[log-aix-usage] picker-suggest-log:", e instanceof Error ? e.message : String(e)); }
+    }
+    const prefill0: Record<string, unknown> | null = checkFilled.length > 0 ? { ...(sanitizePrefill(prefill) ?? {}), check_name_fill: { value: checkFilled[0].slice(0, 80), source: "customer_shared" as const, kept: true } } : sanitizePrefill(prefill);
     const logRowInsert = {
       conversation_id,
       aix_type,
@@ -372,7 +381,7 @@ export async function POST(req: NextRequest) {
       picker_choices: pickerChoices,
       // 2026-10-01 竹内「AIX 開いたら確認した要件以外は全てセット」: 欄ごとの当たり（kept）を見張りで数え、当たりの低い欄から直す
       // 2026-12-10 作業員C（#1074）: CHECK_NAME_FILL で物件名をサーバーが埋めた番を欄 check_name_fill で残す（今まではログ aix-log:check-name-fill だけで DB で数えられなかった）
-      prefill: checkFilled.length > 0 ? { ...(sanitizePrefill(prefill) ?? {}), check_name_fill: { value: checkFilled[0].slice(0, 80), source: "customer_shared" as const, kept: true } } : sanitizePrefill(prefill),
+      prefill: pickerSuggest.length ? { ...(prefill0 ?? {}), picker_suggest: pickerSuggest } : prefill0,
     };
     let { data: insertedLog, error } = await supabase.from("aix_usage_logs").insert(logRowInsert).select("id, created_at").maybeSingle();
     // 列を足す前の DB（migrate-schema 未適用）でも AIX の記録そのものは落とさない（picker_choices だけ外して入れ直す）
