@@ -557,6 +557,10 @@ export async function POST(req: NextRequest) {
 
   // 2026-12-10 作業員D（竹内さん KB 1eba4f39・申込②のニュアンス）: 申込フォーマットを送った直後の ✨ は、②申込時フォーマット（続き）のテンプレートの文のまま返す
   //   （竹内さんは 10/20〜12/10 の9通中8通がテンプレートの文のまま・✨は 27通中マスキングの一文 2）。LLM を呼ばない。スイッチ AIX_TEMPLATE_VERBATIM（既定 off・app/lib/aix-template-verbatim.ts）
+  //   段（yuma・pct・all）は会話の入れ物の中で読む。この経路は物件の種類の時しか入れ物に入らない（下の PICKUP_SPEC_SHARED）ので、申込へ の時はここで入る（表が読めない時は env だけ）
+  if (conversationId && actionCategory === APPLY_CATEGORY) {
+    try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length) ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversationId)); } catch { /* env だけ */ }
+  }
   if (aixTemplateVerbatimOn() && isApplyStep2Moment({ category: actionCategory, sentMessage, recent: (recentMessages ?? []) as Array<{ sender?: string; text?: string | null }> })) {
     try {
       const { data: rows } = await supabase.from("templates").select("id, category, label, text").eq("category", APPLY_CATEGORY).eq("label", APPLY_STEP2_LABEL).limit(5);
