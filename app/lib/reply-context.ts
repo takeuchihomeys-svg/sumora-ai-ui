@@ -14,7 +14,8 @@ import { resolveInitialCostTight, INITIAL_COST_SAVE_DECL_RE, INITIAL_COST_SAVE_L
 import { resolveWaitingSituation, WAITING_COMMITMENT_RE } from "./waiting-commitment";
 import { costQuestionBeforeProperty } from "./cost-question-scope";
 import { brainCondObjectGuardOn } from "./brain-cond-object-guard"; // 2026-12-08 作業員L2（BRAIN_COND_OBJECT_GUARD 既定 off）
-import { brainCondGuardReason } from "./brain-cond-object-rest"; // 2026-12-09 作業員L2代目: 守りは残りに条件・希望の言い方が無い番だけ（過去120日の型 B 12番）
+import { brainCondGuardReason } from "./brain-cond-object-rest";
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員F: PAIR_BRAIN_FIRST（既定 off） // 2026-12-09 作業員L2代目: 守りは残りに条件・希望の言い方が無い番だけ（過去120日の型 B 12番）
 
 // ─────────────────────────────────────────────────────────────
 // 0. メッセージ単位（page.tsx / bg-async が未返信メッセージを結合する専用区切り）
@@ -2401,13 +2402,31 @@ function assertPlaceholder(tpl: string, token: string, value: string, pair: Pair
   console.error(msg);
 }
 
+// ─── 2026-12-10 作業員F（統括役の最優先・竹内さん 12/10 夕 はたけ 54f412ce「内覧進めるときの質が悪くて…変な昔のルールがボトルネック」）──
+// 往復の型（PAIR_MATRIX のセル・例 CR_ANY「次の一手を1つだけ宣言する・60〜130字」）が方向の先頭に立ち、ブレインの方向は末尾の「参考」に下がっていた。
+//   54f412ce: ブレイン「1月入居を受け止め…管理会社へ確認し、ご都合に合わせて内覧の段取りをご案内」→ 書き手は先頭の「1つだけ」に従い内覧を落とした
+//   （竹内さんの送った文は「よろしければ一度お部屋ご内覧如何でしょうか！ご都合よろしいお日にちに…ご案内」）。
+// PAIR_BRAIN_FIRST（段の表・既定 off）が on で、セルが PAIR_BRAIN_FIRST_CELLS（既定 CR_ANY）に入り、ブレインの方向が新しい番は、
+//   ブレインの方向を主（先頭）にし、セルの型は参考に下げる（ブレインの方向にある手は1つに絞らない）。セルの禁止（具体的な候補日時を出さない 等）は残す。
+export const PAIR_BRAIN_FIRST_CELLS_DEFAULT = "CR_ANY";
+export function pairBrainFirstApplies(ruleId: string | null | undefined, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  if (!ruleId || !stagedOnGlobal("PAIR_BRAIN_FIRST", env)) return false;
+  const cells = (env.PAIR_BRAIN_FIRST_CELLS ?? PAIR_BRAIN_FIRST_CELLS_DEFAULT).split(",").map((x) => x.trim()).filter(Boolean);
+  return cells.includes(ruleId);
+}
+const BRAIN_FIRST_ALL_STEPS = "ブレインの方向にある手（内覧のご案内・確認・お送り 等）は1つに絞らず、書いてある順に全部書く";
+
 /** 方向指示文（決定論リテラル）。{object}/{fix}/{redo}/{ledger} を実値に置換し、fresh brain の reply_direction は末尾に「参考」で添える */
 export function buildPairDirection(
   pair: PairContext,
-  opts: { brainReplyDirection?: string | null; brainFresh: boolean; strategy?: BrainConversationScope | null },
+  opts: { brainReplyDirection?: string | null; brainFresh: boolean; strategy?: BrainConversationScope | null; /** PAIR_BRAIN_FIRST（pairBrainFirstApplies）の答え */ brainFirst?: boolean },
 ): string | null {
   if (!pair.rule) return null;
   const dir = fillPairPlaceholders(pair.rule.direction, pair);
+  if (opts.brainFirst && opts.brainFresh && opts.brainReplyDirection) {
+    noteWriterMark("pair_brain_first");
+    return `ブレインの方向（主・この番の本質）:「${opts.brainReplyDirection}」。${BRAIN_FIRST_ALL_STEPS}。場面の型（参考・ブレインの方向と食い違う所はブレインの方向を採る）: ${dir}。禁止: ${pair.rule.mustNot.map((x) => fillPairTokens(x, pair)).join("／")}`;
+  }
   // 2026-09-10 Fable5: when が false の要素（この場面に無い要素）は direction にも出さない
   const avoids = opts.brainFresh ? (opts.strategy?.avoid_topics ?? []) : [];
   // 2026-09-21 竹内「ブレインが勝つようにする」（buildTurnPairNote と同じ関数を見る＝四者同名）
@@ -2422,7 +2441,7 @@ export function buildPairDirection(
 /** dynamicBlock に注入する【往復文脈】ブロック（tpoGuidanceNote より上位・ハードゲートの次） */
 export function buildTurnPairNote(
   pair: PairContext, customerMessage: string, customerName: string,
-  opts: { strategy?: BrainConversationScope | null; brainFresh?: boolean; /** 2026-10-15 ブレインが了承の返事の形（ack_form）を決めた番の形の1行（repeat-brain-align.ackFormShapeLine） */ ackShape?: string | null } = {},
+  opts: { strategy?: BrainConversationScope | null; brainFresh?: boolean; /** 2026-10-15 ブレインが了承の返事の形（ack_form）を決めた番の形の1行（repeat-brain-align.ackFormShapeLine） */ ackShape?: string | null; /** 2026-12-10 PAIR_BRAIN_FIRST（pairBrainFirstApplies）の答えとブレインの方向 */ brainFirst?: boolean; brainDir?: string | null } = {},
 ): string {
   const staffJa = STAFF_KIND_JA[pair.staff.kind];
   const custJa = CUSTOMER_KIND_JA[pair.customer.kind];
@@ -2440,6 +2459,15 @@ export function buildTurnPairNote(
     // 2026-10-15: ブレインが了承の返事の形を決めた番は、往復のセルの役割・必須要素・型（行動宣言で終える骨格）を渡さず、その1つの値だけ（書けと書くなを並べない）
     lines.push(`- → この返信の役割: ${opts.ackShape}`);
     lines.push("- 構成規則: 開口語は1つ。了承の返事は上の形だけ（行動宣言・サポート継続宣言・条件の並べ直しを足さない）");
+    return lines.join("\n") + "\n\n";
+  }
+  const brainFirst = !!(opts.brainFirst && opts.brainFresh !== false && opts.brainDir);
+  if (pair.rule && brainFirst) {
+    // 2026-12-10 PAIR_BRAIN_FIRST: ブレインの方向を役割の主にし、セルの役割・必須要素は参考（1つに絞らせない）。禁止は残す
+    lines.push(`- → この返信の役割（ブレインの方向が主）: 「${opts.brainDir}」。${BRAIN_FIRST_ALL_STEPS}`);
+    lines.push(`- 場面の型（参考・ブレインの方向と食い違う所はブレインを採る）: ${fillPairPlaceholders(pair.rule.direction, pair)}`);
+    lines.push(`- 禁止: ${pair.rule.mustNot.map((x) => fillPairTokens(x, pair)).join(" / ")}`);
+    lines.push("- 構成規則: お客様の返答が複数行・複数通でも【1つの流れ】として扱う。開口語は1つ。本文は「受け止め1文→お答え→ブレインの方向にある手（全部）→締め」。最後は「かしこまりました！！」で終えない。");
     return lines.join("\n") + "\n\n";
   }
   if (pair.rule) {

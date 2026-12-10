@@ -249,7 +249,7 @@ import { unavailableAckAxisEnabled, checkResultAllUnavailable, lastPropertyMoveA
 import {
   MSG_SEP, splitMessageUnits, analyzeSubstance, mergeBrainEvidence,
   classifyLastStaffTurn, classifyCustomerResponse, resolveTurnPair,
-  buildPairDirection, buildTurnPairNote, fillPairPlaceholders, type PairContext, type SubstanceVerdict,
+  buildPairDirection, buildTurnPairNote, fillPairPlaceholders, pairBrainFirstApplies, type PairContext, type SubstanceVerdict,
   // 2026-09-10 Fable5 あみ事例: 持込予告（(A)顧客が送る／(B)我々に送って の分離）と顧客アンカー語彙（生成・検査・修正が同一定数）
   classifyWillSendObject, CUST_WILL_SEND_SELF_PRED, buildVocabAnchorNote,
   // 2026-09-09 Fable5 みく事例: ヘッジゲート・締めポリシー・姿勢（生成・検査・tpo_debug が同一 verdict を参照）
@@ -5074,8 +5074,10 @@ async function handleGenerateReply(req: NextRequest) {
     //   2026-09-30（続き）: 確定の線は内覧の流れの1関数（viewing-flow の confirmed＝待ち合わせ場所の送信か確定の宣言）。出口 viewing_presumed と同じ値
     const viewingConfirmedForGen = ledger.facts.viewingFlow ? ledger.facts.viewingFlow.confirmed : (!!ledger.facts.viewingAppointment || !!ledger.facts.viewingDeclared);
     const brainDirForGen = (d: string | null | undefined): string | null => annotateUnconfirmedViewing(d ?? null, viewingConfirmedForGen);
+    // 2026-12-10 作業員F（54f412ce）: PAIR_BRAIN_FIRST（既定 off）が on でセルが名簿にある時は、ブレインの方向を主・セルの型を参考に
+    const pairBrainFirst = pairBrainFirstApplies(pairContext.ruleId);
     const pairDirection = buildPairDirection(pairContext, {
-      brainReplyDirection: brainDirForGen(brainStrategy?.reply_direction), brainFresh: brainLocalFresh, strategy: brainStrategy,
+      brainReplyDirection: brainDirForGen(brainStrategy?.reply_direction), brainFresh: brainLocalFresh, strategy: brainStrategy, brainFirst: pairBrainFirst,
     });
     // ラベル: tpoNoteForLLM ↔ prompts「■ 場面【…】」↔ final-check WAIT_TPO_RE（after_wait の検討中セルは「検討中フォロー」を含めて WE DO 免除を維持）
     const pairTpoLabel = pairContext.rule ? `${pairContext.rule.tpoLabel}（往復: ${pairContext.summary}。${pairContext.rule.length}）` : null;
@@ -5730,7 +5732,7 @@ async function handleGenerateReply(req: NextRequest) {
     // 2026-10-08 入居の時期が先（ブレインの far_move_in）: 条件の受け取りのセル（ANY_CONDITION_CHANGE の「再ピックアップ宣言」）を入れない。
     //   この番の約束は連絡の日の1つだけ（YUMA の Claude の確かめで「2028年3月以降入居・…のご条件でピックアップ」の今の宣言が足されていた）
     const farMoveInFresh = !!(brainFreshForMessage && brainMeta && (brainMeta as { far_move_in?: unknown }).far_move_in);
-    const turnPairNote = (isFollowUp || isTemplateOptimize || farMoveInFresh ? "" : buildTurnPairNote(pairContext, message ?? "", customerName ?? "", { strategy: brainStrategy, brainFresh: brainLocalFresh, ackShape })) + vocabAnchorNote;
+    const turnPairNote = (isFollowUp || isTemplateOptimize || farMoveInFresh ? "" : buildTurnPairNote(pairContext, message ?? "", customerName ?? "", { strategy: brainStrategy, brainFresh: brainLocalFresh, ackShape, brainFirst: pairBrainFirst, brainDir: brainDirForGen(brainStrategy?.reply_direction) })) + vocabAnchorNote;
     // 2026-09-09 Fable5 行動台帳: 【📒 我々の行動台帳】（往復文脈の直前）＋ 直前発言の宣言／実行注記（staffContextNote）。shadow では注入しない
     // 2026-09-15 竹内（yasuki 事例）: 内覧に行ったスタッフが分かったこと（台帳と同じ「こちらが知っている事実」の位置・往復文脈の前提）
     const viewingReportNote = viewingReportNoteForReply(viewingReports);
