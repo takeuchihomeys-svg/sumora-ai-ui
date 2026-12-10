@@ -21,6 +21,7 @@ import {
   detectWantsLowInitialCost, detectAgeText, detectConditionWants, sqmFromText, WALK_TEXT_RE, isRentCheapClause, type CustomerLike,
 } from "./property-brain";
 import { CONDITION_LABELS } from "./listing-terms";
+import { zeroInitialPhrase, zeroInitialCostOn, ZERO_INIT_WANT_LABEL } from "./zero-initial-cost";
 
 export type WantKind = "設備" | "NG" | "その他";
 export type WantItem = {
@@ -159,7 +160,13 @@ export function itemizeWants(c: WantsCustomerLike | null | undefined): WantItem[
     push({ kind: "その他", key: "other:initial_cost_text", label: `初期費用${m[1]}万円以内`, ...strengthOf(cl), source: cl, field: "other_requests", scoring: lim != null ? "INITIAL_COST" : null, image: false, search: false });
     cover(cl);
   }
-  if (detectWantsLowInitialCost({ ...c, initial_cost_limit: null })) {
+  // 2026-12-10 作業員L2（KB 0dfb586e・ZERO_INITIAL_COST_COND）: 言い切りの「初期費用ゼロ」は「敷金礼金なし・AD2ヶ月以上」の項目（採点 ZERO_INIT_AD_*）。「抑えたい」は下の今まで通り
+  const zeroCl = zeroInitialCostOn() ? clauses.find((x) => zeroInitialPhrase(x) != null) : undefined;
+  if (zeroCl) {
+    push({ kind: "その他", key: "other:zero_initial_cost", label: ZERO_INIT_WANT_LABEL, ...strengthOf(zeroCl), source: zeroCl, field: "other_requests", scoring: "ZERO_INIT_AD", image: false, search: SHIKIREI_SEARCH_RE.test(`${c.preferences ?? ""} ${c.ng_points ?? ""} ${c.other_requests ?? ""}`) });
+    cover(zeroCl);
+  }
+  if (!zeroCl && detectWantsLowInitialCost({ ...c, initial_cost_limit: null })) {
     const cl = clauses.find((x) => /敷|礼|初期費用|ゼロゼロ|フリーレント/.test(x)) ?? "初期費用を抑えたい";
     push({ kind: "その他", key: "other:low_initial_cost", label: /敷|礼|ゼロゼロ/.test(cl) ? "敷礼0（初期費用を抑えたい）" : "初期費用を抑えたい", ...strengthOf(cl), source: cl, field: "other_requests", scoring: "ZERO_ZERO", image: false, search: SHIKIREI_SEARCH_RE.test(`${c.preferences ?? ""} ${c.ng_points ?? ""} ${c.other_requests ?? ""}`) });
     cover(cl);
