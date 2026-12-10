@@ -25,6 +25,16 @@ export function timeMapMaterialText(events: readonly TimeEvent[], hasPrev: boole
   return ln ? `${hasPrev ? "\n\n" : ""}${ln}` : "";
 }
 
+/** 2026-12-10 作業員C（統括役の決め・TIME_FACTS を pct:50 にした時）: 時間の事実の1行（TIME_FACTS・brain-core）と同じ事を予定表の1行から外す（純関数）。
+ *   外すのは2つ: 入居の希望日（日にち1つ＝soft でない move_in。TIME_FACTS は「入居希望日まで あと〇日」を出す・幅の入居は TIME_FACTS に幅が無いので残す）と
+ *   管理会社の次の営業日（TIME_FACTS は営業時間外の時に「次に開くのは」を出す）。約束の期限は残す（brain-core の TIME_FACTS は promises を渡していない＝重ならない）。
+ *   申込の目安・内覧の日も残す（TIME_FACTS に無い）。factsOn が false なら何も外さない＝今と1字も変わらない */
+export function timeMapDropFactsDup(events: readonly TimeEvent[], factsOn: boolean): { events: TimeEvent[]; dropped: number } {
+  if (!factsOn) return { events: [...events], dropped: 0 };
+  const kept = events.filter((e) => !(e.kind === "mgmt_next_open" || (e.kind === "move_in" && !e.soft)));
+  return { events: kept, dropped: events.length - kept.length };
+}
+
 /** カレンダーの予定（situation-timeline.CalendarRead の要る所だけ） */
 export type CalLite = { kind: "viewing" | "promise" | "hold"; atMs: number; hasTime: boolean; done: boolean; type: string };
 /** 期日超えの約束（promise-drop-watch.OverduePromise の要る所だけ） */

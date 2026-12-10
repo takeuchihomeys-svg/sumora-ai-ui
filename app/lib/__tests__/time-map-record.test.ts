@@ -1,6 +1,6 @@
 // 2026-12-09 作業員C: 時間の地図の部品つなぎ（time-map-record.ts）の試験
 // 実行: npx tsx app/lib/__tests__/time-map-record.test.ts
-import { timeMapFromSources, timeMapRecordOn, timeMapLineStagedOn, timeMapMaterialText } from "../time-map-record";
+import { timeMapFromSources, timeMapRecordOn, timeMapLineStagedOn, timeMapMaterialText, timeMapDropFactsDup } from "../time-map-record";
 
 let pass = 0, fail = 0;
 const ok = (n: string, c: boolean, x?: unknown) => { if (c) pass++; else { fail++; console.log("NG", n, JSON.stringify(x ?? "")); } };
@@ -73,6 +73,23 @@ ok("1行は既定 off", timeMapLineStagedOn({}) === false && timeMapLineStagedOn
   ok("前に材料があれば空行で区切る", t1.startsWith("\n\n【時間の地図") && t0.startsWith("【時間の地図"), t1);
   ok("内覧の日と入居が入る", t0.includes("2026-12-12 内覧の日（2026-12-12 14:00）") && t0.includes("入居の希望日（2027-01-20）"), t0);
   ok("予定が無ければ空", timeMapMaterialText([], true) === "");
+}
+
+{
+  // 2026-12-10 作業員C: TIME_FACTS と重なる2つを外す（約束・申込の目安・内覧・幅の入居は残す）
+  const ev = [
+    { ymd: "2027-01-10", kind: "move_in" as const, label: "入居の希望日（2027-01-10）", soft: false },
+    { ymd: "2026-12-11", kind: "apply_by" as const, label: "申込の目安", soft: true },
+    { ymd: "2026-12-12", kind: "viewing" as const, label: "内覧の日", soft: false },
+    { ymd: "2026-12-11", kind: "promise_due" as const, label: "約束した連絡", soft: false },
+    { ymd: "2026-12-14", kind: "mgmt_next_open" as const, label: "管理会社の次の営業日", soft: false },
+  ];
+  const off = timeMapDropFactsDup(ev, false);
+  ok("TIME_FACTS off なら何も外さない", off.dropped === 0 && off.events.length === 5);
+  const on = timeMapDropFactsDup(ev, true);
+  ok("on なら入居の日と管理会社の次の営業日の2つを外す", on.dropped === 2 && on.events.map((e) => e.kind).join(",") === "apply_by,viewing,promise_due");
+  const range = timeMapDropFactsDup([{ ymd: "2027-01-01", kind: "move_in" as const, label: "入居の時期（幅）", soft: true }], true);
+  ok("幅の入居は残す", range.dropped === 0);
 }
 
 console.log(`time-map-record: ${pass} PASS / ${fail} FAIL`);
