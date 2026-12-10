@@ -54,6 +54,13 @@ export function freetextCustomerFields(customerTexts: ReadonlyArray<string | nul
 
 /** 会話に行が無く、お客様の自由文で条件が揃っていれば行を作る（off は何もしない・失敗しても投げない） */
 export async function ensureCustomerFromFreetext(db: SupabaseClient, conversationId: string, opts: { dryRun?: boolean; force?: boolean } = {}): Promise<EnsureResult> {
+  // 呼ぶ所（generate-draft-bg-async の入口）は段の入れ物の外なので、この会話の段の表を読んでから決める（冷えた実体で表の all が効かず、ZERO_INITIAL_COST_COND の preferences が抜けるのを防ぐ）
+  const ss = await import("./switch-stage");
+  const ctx = await ss.loadSwitchStageCtx(conversationId);
+  return ss.runWithSwitchStage(ctx, () => ensureInCtx(db, conversationId, opts));
+}
+
+async function ensureInCtx(db: SupabaseClient, conversationId: string, opts: { dryRun?: boolean; force?: boolean }): Promise<EnsureResult> {
   if (!opts.force && !autoCustomerFromFreetextOn()) return { action: "none", reason: "off" };
   try {
     const { data: conv } = await db.from("conversations").select("property_customer_id").eq("id", conversationId).maybeSingle();
