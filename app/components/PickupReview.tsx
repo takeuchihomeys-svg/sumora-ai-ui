@@ -39,6 +39,7 @@ import { normalizeSearchMode, roundSearchModeLine, type ChainNote } from "@/app/
 // 2026-09-30 竹内「ここにも分かりやすいようにお客さんの条件を入れておく」: 会話の一番上に常に出す「🔎 お客様の条件」（純関数と画面の部品だけ）
 import PickupConditionsBar from "@/app/components/PickupConditionsBar";
 import PickupEstimateButton from "@/app/components/PickupEstimateButton";
+import SendbackRoomsBar from "@/app/components/SendbackRoomsBar";
 import { latestOverrideLabel } from "@/app/lib/customer-condition-view";
 // 2026-10-06 ⑰: 物件オススメ＝送った束の中から1件（AIX の判定と同じ時間の線・recommendation-frame は純関数で画面から読める）
 import { BUNDLE_COMPARE_WINDOW_HOURS } from "@/app/lib/recommendation-frame";
@@ -754,6 +755,8 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
   }, [focusKey, list]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const open = detail;
+  // 2026-12-10 作業員L2（竹内さん 19:40・提案 96dcbb67・AIX_CHOICE_SENDBACK_MARK 既定 off）: お客様が送り返した部屋の売上サポの行（札をピンクの枠で囲む）
+  const [sendbackIds, setSendbackIds] = useState<ReadonlySet<number>>(new Set());
   // 新着物件のタブは新着のあるお客様を新着の新しい順に上（new-arrivals.sortByNewArrivals）。ピックアップのタブは LINE の順のまま
   const filtered = useMemo(() => {
     const hit = list.filter((c) => !q || (c.customer_name ?? "").includes(q));
@@ -1293,7 +1296,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
       </>
     );
     return (
-      <div key={it.id} className="rounded-xl overflow-hidden bg-white" style={{ border: crown ? "2px solid #f9a825" : "1px solid #d7ccc8", opacity: pending ? 1 : it.status === "sent" ? 0.9 : 0.6 }}>
+      <div key={it.id} className="rounded-xl overflow-hidden bg-white" data-sendback={sendbackIds.has(it.id) ? "1" : undefined} style={{ border: sendbackIds.has(it.id) ? "3px solid #e91e63" : crown ? "2px solid #f9a825" : "1px solid #d7ccc8", opacity: pending || sendbackIds.has(it.id) ? 1 : it.status === "sent" ? 0.9 : 0.6 }}>
         {/* 建物の段（リアプロの写真の位置に図面） */}
         <div className="flex gap-2 p-2 items-start" style={{ background: crown ? "#fff8e1" : "#fffdfb" }}>
           <label className="shrink-0 -m-1.5 p-1.5 flex items-start" aria-label={`【${it.rank}】を選ぶ`}>
@@ -1489,6 +1492,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
         <PickupConditionsBar conditions={open.customer_conditions ?? null} pcid={open.property_customer_id}
           overrideLabel={latestOverrideLabel(open.batches.length ? open.batches[open.batches.length - 1].items : [])}
           summary={open.condition_summary ?? null} onEdit={onEditConditions} />
+        <SendbackRoomsBar key={open.conversation_id ?? "none"} conversationId={open.conversation_id} onIds={setSendbackIds} onGo={leaveTo} />
         {msg && <div className="mx-3 mt-2 text-xs px-3 py-2 rounded-lg shrink-0" style={{ background: "#e3f2fd", color: "#0d47a1" }}>{msg}</div>}
         <div ref={scrollBoxRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-4 md:py-3">
           <div className="mx-auto flex w-full max-w-4xl flex-col gap-3.5">

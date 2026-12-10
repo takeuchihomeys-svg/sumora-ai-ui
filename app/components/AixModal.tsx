@@ -7864,6 +7864,7 @@ export default function AixModal({
                   title="🏠 AIX ツールの物件から選ぶ（複数選べます・①②③に順に入ります）"
                   note="「見積書あり」は送った見積書が入ります。無い部屋は右の「見積書ツールで作る」から"
                   extra={estimateToolLink}
+                  sendback={{}} /* 2026-12-10 作業員L2（竹内さん 19:40・提案 96dcbb67・AIX_CHOICE_SENDBACK_MARK 既定 off）: お客様が送り返した部屋をピンクの枠で上に。複数の枠は先に選ばない */
                 />
               )}
               <label className="mb-2 block text-xs font-semibold text-[#54656f]">見積書（①〜③枚）</label>
@@ -7966,6 +7967,7 @@ export default function AixModal({
                   title="🏠 AIX ツールの物件から選ぶ（押すと見積書・物件資料が入ります）"
                   note="「見積書あり」は送った見積書が入ります。無い部屋は右の「見積書ツールで作る」から"
                   extra={estimateToolLink}
+                  sendback={{ preselectMax: 1 }} /* 2026-12-10 作業員L2: 送り返しが1部屋で確かな時は先に選ぶ（AIX_CHOICE_SENDBACK_PRESELECT 既定 off） */
                 />
               )}
               {/* 見積書送る: 物件資料（任意）ピッカー */}
