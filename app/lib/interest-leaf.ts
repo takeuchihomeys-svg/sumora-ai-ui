@@ -122,3 +122,11 @@ export function withInterestLeaf<L extends { node: RouteNodeId | null; branch: s
   const ev = [...loc.evidence, `葉:${interestLeafCode(leaf, m?.move ?? null)}`];
   return m ? { ...loc, next: m.next, evidence: ev } : { ...loc, evidence: ev };
 }
+
+/** brain-core の印（文を増やさないため外に置く）: 次の一手を番で選び直した＝materialMarks.route_next_by_turn・関心の葉＝flowMarks.il */
+export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | undefined, materialMarks: Record<string, number>, flowMarks: { il?: string }): void {
+  const ev = evidence ?? [];
+  if (ev.some((e) => e.startsWith("次の一手を番で選び直し:"))) materialMarks.route_next_by_turn = 1;
+  const il = ev.find((e) => e.startsWith("葉:"));
+  if (il) flowMarks.il = il.slice(2, 40);
+}
