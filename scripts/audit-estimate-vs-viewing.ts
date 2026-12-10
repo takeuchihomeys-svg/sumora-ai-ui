@@ -18,7 +18,7 @@ import { createClient } from "@supabase/supabase-js";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { applicationMaterialReason } from "../app/lib/test-pii-guard";
 import { maskPII } from "../app/lib/pii-mask";
-import { cueOf, CUE_JA, VIEW_INVITE_TEXT_RE, dealAt, afterApply, episodeOutcomes, groupRates, cueTable, boundaryRows, interestLeafOf, leafKey, cueWords, type InterestLeaf, type SplitEvent, type SplitAction, type DealLite, type CueType } from "./lib/estimate-viewing-split";
+import { cueOf, CUE_JA, VIEW_INVITE_TEXT_RE, dealAt, afterApply, episodeOutcomes, groupRates, cueTable, boundaryRows, interestLeafOf, leafKey, cueWords, stripMaterial, l2LeafOf, l2LeafKey, type InterestLeaf, type SplitEvent, type SplitAction, type DealLite, type CueType } from "./lib/estimate-viewing-split";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const DAYS = Math.max(7, Math.min(365, Number(arg("days", "120")) || 120));
@@ -27,7 +27,7 @@ const JSON_OUT = arg("json", `scripts/.replay-out/estview-${new Date().toISOStri
 const H = 3_600_000, DAY = 24 * H;
 const PROPERTY_AIX = /^(?:property_send|property_recommendation|property_check_result|new_arrival)/;
 
-type Msg = { id: string; conversation_id: string; sender: string; created_at: string; text: string | null; is_aix_generated: boolean | null };
+type Msg = { id: string; conversation_id: string; sender: string; created_at: string; text: string | null; is_aix_generated: boolean | null; staff_writer: string | null };
 type Press = { conversation_id: string; aix_type: string; created_at: string };
 type Deal = DealLite & { conversation_id: string; property_sent_at?: string | null };
 
@@ -57,7 +57,7 @@ const pct = (a: number, n: number) => (n ? `${Math.round((a / n) * 100)}%` : "�
   const pressBy = new Map<string, Press[]>();
   for (const p of presses) pressBy.set(p.conversation_id, [...(pressBy.get(p.conversation_id) ?? []), p]);
   // ② 文（お客様の言葉・こちらの内覧の誘いの文）
-  const msgs = await readAll<Msg>((f, t) => sb.from("messages").select("id, conversation_id, sender, created_at, text, is_aix_generated").gte("created_at", new Date(sinceMs - 3 * DAY).toISOString()).order("created_at").order("id").range(f, t));
+  const msgs = await readAll<Msg>((f, t) => sb.from("messages").select("id, conversation_id, sender, created_at, text, is_aix_generated, staff_writer").gte("created_at", new Date(sinceMs - 3 * DAY).toISOString()).order("created_at").order("id").range(f, t));
   const msgBy = new Map<string, Msg[]>();
   for (const m of msgs) msgBy.set(m.conversation_id, [...(msgBy.get(m.conversation_id) ?? []), m]);
 
@@ -100,7 +100,7 @@ const pct = (a: number, n: number) => (n ? `${Math.round((a / n) * 100)}%` : "�
 
   // 番ごとの手前の流れ
   const skip: Record<string, number> = {}; const sk = (k: string) => { skip[k] = (skip[k] ?? 0) + 1; };
-  type Ev = SplitEvent & { cust: string; prevAix: string; moveIn: string; leaf: InterestLeaf; words: string[] };
+  type Ev = SplitEvent & { cust: string; prevAix: string; prevAt: number | null; moveIn: string; leaf: InterestLeaf; words: string[]; l2: ReturnType<typeof l2LeafOf>; writer: string | null };
   const events: Ev[] = [];
   const seen = new Map<string, number>();
   for (const r of raws.sort((a, b) => a.atMs - b.atMs)) {
@@ -121,9 +121,13 @@ const pct = (a: number, n: number) => (n ? `${Math.round((a / n) * 100)}%` : "�
     const custRaw = burst.map((m) => m.text ?? "").join(" ／ ");
     if (!custRaw.trim()) { sk("お客様の言葉が72時間内に無い"); continue; }
     if (applicationMaterialReason(custRaw)) { sk("申込の書類・個人の値"); continue; }
-    const c = cueOf(custRaw);
+    // 資料の字（保証会社名・初期費用の欄）は言葉の型に数えない（L2 と同じ線）
+    const c = cueOf(stripMaterial(custRaw));
+    const near = mm.map((m) => m.text ?? "").join(" ");
+    // 書き手: 番の前後2分のこちらの文の staff_writer（AIX の文も含む）
+    const wm = (msgBy.get(r.conv) ?? []).find((m) => m.sender !== "customer" && Math.abs(ms(m.created_at) - r.atMs) <= 2 * 60_000 && m.staff_writer);
     const prev = ps.length ? ps[ps.length - 1].aix_type : "なし";
-    events.push({ conv: r.conv, atMs: r.atMs, action: r.action, via: r.via, cue: c.cue, hits: c.hits, episode: d?.episode_no ?? null, cust: custRaw, prevAix: prev, moveIn: moveIn.get(r.conv) ?? "", leaf: interestLeafOf(custRaw, moveIn.get(r.conv) ?? ""), words: cueWords(custRaw) });
+    events.push({ conv: r.conv, atMs: r.atMs, action: r.action, via: r.via, cue: c.cue, hits: c.hits, episode: d?.episode_no ?? null, cust: custRaw, prevAix: prev, prevAt: ps.length ? ms(ps[ps.length - 1].created_at) : null, moveIn: moveIn.get(r.conv) ?? "", leaf: interestLeafOf(stripMaterial(custRaw), moveIn.get(r.conv) ?? ""), words: cueWords(stripMaterial(custRaw)), l2: l2LeafOf(custRaw, near), writer: wm?.staff_writer ?? null });
   }
 
   console.log(`見積書送る か 内覧へ誘う か（本番の実送信・${DAYS}日・申込以降とテスト会話を除く・物件を送った後の番だけ）`);
@@ -146,6 +150,10 @@ const pct = (a: number, n: number) => (n ? `${Math.round((a / n) * 100)}%` : "�
   cross("型 × 直前の AIX", (e) => `${e.cue}｜${e.prevAix}`);
   // 2026-12-10 統括役: L2 の地図の「関心」の葉（示し方×費用の気配×申込の意思×内覧できるか×入居時期）ごとに数える
   cross("関心の葉（示し方｜費用｜申込｜内覧｜入居）", (e) => leafKey(e.leaf));
+  cross("L2 の葉（show|cost|apply|view）", (e) => l2LeafKey(e.l2));
+  cross("L2 の軸: show", (e) => e.l2.show);
+  cross("L2 の軸: view", (e) => e.l2.view);
+  cross("書き手", (e) => e.writer ?? "（不明）");
   cross("葉の軸: 示し方", (e) => e.leaf.show);
   cross("葉の軸: 内覧できるか", (e) => e.leaf.viewable);
   cross("葉の軸: 入居時期", (e) => e.leaf.moveIn);
@@ -184,10 +192,19 @@ const pct = (a: number, n: number) => (n ? `${Math.round((a / n) * 100)}%` : "�
     mkdirSync(dirname(JSON_OUT), { recursive: true });
     // 番ごとの行（L2 から受けたい形: conv8・at・直前の送った物・お客様の言葉の費用・見積・申込の語・スタッフの一手・その後の内覧・申込）＋関心の葉
     const epOf = new Map(eps.map((e) => [e.key, e] as const));
-    const turns = events.map((e) => { const o = epOf.get(`${e.conv}|${e.episode ?? "-"}`); return { conv8: e.conv.slice(0, 8), at: new Date(e.atMs).toISOString(), prev_sent: e.prevAix, cue_words: e.words, cue: e.cue, staff_action: e.action === "estimate" ? "AIX【見積書送る】" : e.via === "aix" ? "AIX【内覧調整】" : "内覧の日程を聞く文", after: o ? { viewed: o.viewed, applied: o.applied, won: o.won, censored: o.censored } : null, leaf: e.leaf, leaf_key: leafKey(e.leaf) }; });
+    const turns = events.map((e) => { const o = epOf.get(`${e.conv}|${e.episode ?? "-"}`); return { conv8: e.conv.slice(0, 8), at: new Date(e.atMs).toISOString(),
+        // L2 の形
+        before_sent: { type: e.prevAix, at: e.prevAt != null ? new Date(e.prevAt).toISOString() : null }, cust_words: Array.from(mask(e.cust)).slice(0, 30).join(""),
+        cost_word: e.l2.cost_word, estimate_word: e.l2.estimate_word, apply_word: e.l2.apply_word, resend: e.l2.resend,
+        staff_move: e.action === "estimate" ? "estimate_sheet" : e.via === "aix" ? "viewing_invite" : "reply_viewing", writer: e.writer,
+        later: o ? { viewed: o.viewed, applied: o.applied } : null, l2_leaf: { show: e.l2.show, cost: e.l2.cost, apply: e.l2.apply, view: e.l2.view }, l2_leaf_key: l2LeafKey(e.l2),
+        // F の欄（前からの物）
+        prev_sent: e.prevAix, cue_words: e.words, cue: e.cue, staff_action: e.action === "estimate" ? "AIX【見積書送る】" : e.via === "aix" ? "AIX【内覧調整】" : "内覧の日程を聞く文", after: o ? { viewed: o.viewed, applied: o.applied, won: o.won, censored: o.censored } : null, leaf: e.leaf, leaf_key: leafKey(e.leaf) }; });
     const leafCounts: Record<string, { n: number; estimate: number; viewing: number }> = {};
     for (const e of events) { const k = leafKey(e.leaf); const v = (leafCounts[k] ??= { n: 0, estimate: 0, viewing: 0 }); v.n++; v[e.action]++; }
-    writeFileSync(JSON_OUT, JSON.stringify({ builtAt: new Date().toISOString(), days: DAYS, n: events.length, skip, table, rates, boundaries: rows, leafCounts, turns }, null, 1));
+    const l2LeafCounts: Record<string, { n: number; estimate: number; viewing: number }> = {};
+    for (const e of events) { const k = l2LeafKey(e.l2); const v = (l2LeafCounts[k] ??= { n: 0, estimate: 0, viewing: 0 }); v.n++; v[e.action]++; }
+    writeFileSync(JSON_OUT, JSON.stringify({ builtAt: new Date().toISOString(), days: DAYS, n: events.length, skip, table, rates, boundaries: rows, leafCounts, l2LeafCounts, turns }, null, 1));
     console.log(`書いた: ${JSON_OUT}`);
   }
 })().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

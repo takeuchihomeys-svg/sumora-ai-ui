@@ -49,3 +49,17 @@ console.log("estimate-viewing-split ok");
   assert.deepEqual(cueWords("この部屋で進めたいです。初期費用はいくら"), ["この部屋で", "進めたい", "初期費用", "いくら"]);
   console.log("estimate-viewing-split leaf ok");
 }
+// L2 の形（資料の字は費用に数えない）
+{
+  const { l2LeafOf, l2LeafKey, stripMaterial } = require("../estimate-viewing-split") as typeof import("../estimate-viewing-split");
+  const mat = "保証会社 日本セーフティー 初期費用 85,000円 敷金 0ヶ月 礼金 1ヶ月";
+  assert.ok(!/初期費用|敷金|保証会社/.test(stripMaterial(mat)));
+  const a = l2LeafOf(mat, "");
+  assert.equal(a.resend, true); assert.equal(a.cost, false); assert.equal(l2LeafKey(a), "resend|cost:0|apply:0|view:unknown");
+  assert.equal(l2LeafKey(l2LeafOf("2件目の初期費用はいくらですか", "")), "chose|cost:1|apply:0|view:unknown");
+  assert.equal(l2LeafKey(l2LeafOf("見積もりお願いします", "居住中のため")), "none|cost:1|apply:0|view:vacating");
+  assert.equal(l2LeafOf("見積もりお願いします", "").estimate_word, true);
+  assert.equal(l2LeafKey(l2LeafOf("AとBどちらがいいですかね", "空室です")), "compare|cost:0|apply:0|view:vacant");
+  assert.equal(l2LeafKey(l2LeafOf("良さそうです！県外なので行けないです", "")), "word|cost:0|apply:0|view:far");
+  console.log("estimate-viewing-split l2 ok");
+}
