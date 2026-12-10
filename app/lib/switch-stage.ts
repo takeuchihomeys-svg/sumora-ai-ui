@@ -383,6 +383,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "H4_CELL_STRIP", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（read-to-use ⑧）: 往復の型が方向を上書きした4型だけ本質に無い確認の約束を出口で消す
   { name: "TWO_STAGE_KEEP_BRAIN_AIX", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（B21・竹内さん「ブレイン基準で連携」）: ブレインの AIX を2段の約束に書き換えない種類だけ材料に下げる
   { name: "TWO_STAGE_KEEP_AIX_AFTER_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（B21 の目読み）: 会話の最後がこちらのピックアップの約束（後にお客様の発言なし）の番は、ブレインの物件の AIX を約束に書き換えない
+  { name: "CURRENT_PROPERTY_CARRY", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（鮮度で戻る17番）: お客様の発言が空・お礼だけで間に別の物件が無い番は current_property に前の番の物件を持ち越す
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

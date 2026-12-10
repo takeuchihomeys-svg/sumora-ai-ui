@@ -7235,7 +7235,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     });
     if (refinedCp.reason !== "kept") console.log(JSON.stringify({ tag: "brain:current_property_refined", conversationId, from: gatedCurrentProperty, to: refinedCp.value, reason: refinedCp.reason }));
     // 2026-12-02 作業員A（CURRENT_PROPERTY_NAME_REPAIR・既定 off・C の見積書の取り違え B 型）: 読み違いの名前（西橘田⇔西梅田・イースト⇔EAST）を、号室が同じ台帳の物件が1つだけの時にその表記へ
-    const currentProperty = (await import("@/app/lib/current-property-name-repair")).repairCurrentPropertyFor(refinedCp.value, [...sentProps.map((p) => `${p.property_name}${p.room_no ? ` ${p.room_no}` : ""}`), ...aixLogs.flatMap((l) => l.property_names ?? [])], markSink, conversationId);
+    const currentProperty = (await import("@/app/lib/current-property-carry")).carryCurrentProperty((await import("@/app/lib/current-property-name-repair")).repairCurrentPropertyFor(refinedCp.value, [...sentProps.map((p) => `${p.property_name}${p.room_no ? ` ${p.room_no}` : ""}`), ...aixLogs.flatMap((l) => l.property_names ?? [])], markSink, conversationId), { prevProp: (opts?.prevMeta as { current_property?: string | null } | undefined)?.current_property ?? null, customerText: unrepliedTurn.text ?? "", hasImage: !!unrepliedTurn.hasImage, messagesNewestFirst: typedMessages, aixLogs, knownNames: [...sentProps.map((p) => p.property_name), ...aixLogs.flatMap((l) => l.property_names ?? [])], propertyPass: !!latestPropertyPass, marks: markSink, conversationId }); // 2026-12-11 作業員F（CURRENT_PROPERTY_CARRY・既定 off）: お客様の発言が空・お礼だけで間に別の物件が無い番は前の番の物件を持ち越す
 
     // enum ゲート（許可リスト不一致は null フェイルクローズ — template_hintゲートと同型）
     const conditionChangeType = (typeof parsed.condition_change_type === "string" && CONDITION_CHANGE_TYPES.has(parsed.condition_change_type))
