@@ -56,6 +56,7 @@ import { orderSheetLines } from "./lib/sheet-order";
 import { isHoleReachDay, holesNotReached, holesMaxNew, type HoleRow } from "./lib/hole-reach-weekly";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { brainLossBlock } from "./lib/brain-loss-block"; // 2026-12-10 作業員D: ブレインの手が文で消える型の上位5（読むだけ）
+import { aixRootBlock } from "./lib/aix-root-block"; // 2026-12-10 作業員D: AIX のボタン・ピッカー 竹内さんの押した物 vs ブレインの予測（読むだけ・KB 8f01c623）
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -340,6 +341,7 @@ async function main() {
     //   ブレインの読み・手が文で消える型の上位5（読むだけ・数えは夜の scripts/audit-brain-direction-loss.ts＝D の brain_dir_loss と F の root-cause-diff＝root_layer:*）。
     //   直近30日と全期間（遡りの印）・前日比・実例・台帳の状態（材料に下げる案あり／試験待ち／段上げ済み）・どちらの台帳にも無い鍵は「台帳の行の案」
     try { lines.push(...(await brainLossBlock(sb as never))); } catch (e) { lines.push(`- ブレインの手が文で消える型: 読めない（${String(e).slice(0, 60)}・作業員D）`); }
+    try { lines.push(...(await aixRootBlock(sb as never))); } catch (e) { lines.push(`- AIX のボタン・ピッカー（竹内さん vs ブレイン）: 読めない（${String(e).slice(0, 60)}・作業員D）`); }
     // 2026-11-29 作業員A（台帳 #883・統括役「shadow の数を朝の1枚に・見てから on を決める」）: 内覧の記録を会話にそろえる計画（書いていない）
     try {
       const { data: vq } = await sb.from("quality_daily").select("day,metric,value,n,detail").like("metric", "viewing_sync:%").order("day", { ascending: false }).limit(12);
