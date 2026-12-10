@@ -17,7 +17,7 @@ export const layoutAskTemporaryOn = (env: Env = envOf()) => stagedOn("BRAIN_LAYO
 export const farOtherFirstOn = (env: Env = envOf()) => stagedOn("BRAIN_FAR_OTHER_FIRST", env, STAGE_OFF);
 // 2026-11-06 作業員4（弱い所 112）: 試験 ack-apply-on2（4問・悪化0・$0.177）で既定 on（竹内さんの決定 No.21・KB 3f67fd3f）。止める BRAIN_ACK_POSITIVE_APPLY=off
 export const ackPositiveApplyOn = (env: Env = envOf()) => (env.BRAIN_ACK_POSITIVE_APPLY ?? "").trim().toLowerCase() !== "off";
-export const guarantorWordingOn = (env: Env = envOf()) => on(env.BRAIN_GUARANTOR_WORDING);
+export const guarantorWordingOn = (env: Env = envOf()) => stagedOn("BRAIN_GUARANTOR_WORDING", env, STAGE_OFF);
 
 const flat = (s: string | null | undefined) => String(s ?? "").normalize("NFKC").replace(/\s+/g, "");
 const THANKS_ONLY = /^(?:(?:はい|了解(?:しました|です)?|承知(?:しました|致しました)?|わかりました|かしこまりました)[、。!！]*)?(?:(?:何卒|どうぞ|引き続き)?よろしく(?:お願い(?:します|いたします|致します|しますm)?)?|ありがとうございます|ありがとうございました)[!！。〜ー🙇‍♀️🙇😊✨🙏]*$/u;

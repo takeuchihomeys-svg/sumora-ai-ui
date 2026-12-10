@@ -7,11 +7,12 @@
 // #579 の8会話はどれもこの2つだけで、内覧は無かった。今の読み手のうち、申込ツールへの同期（shouldSyncViewingToScreening）・見張り（line-watch-turn）・
 //   空き枠（isOutingViewingNotes）は既に分けているが、今日の内覧の読み（brain-core の is_hot・customer-hub の予定と食い違い）は分けていなかった。
 // 時刻のある未確定（スタッフの返信の約束から「14時にご案内」を読んだ物など）は、日時が決まった内覧として残す（物件だけ未定）。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { isViewingHoldNotes } from "./viewing-hold";
 
 type Env = Record<string, string | undefined>;
 /** 今日の内覧などの読みで「決まった内覧」だけを数える（既定 off・入れる VIEWING_CONFIRMED_ONLY=on） */
-export const viewingConfirmedOnlyOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.VIEWING_CONFIRMED_ONLY ?? "").trim().toLowerCase() === "on";
+export const viewingConfirmedOnlyOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("VIEWING_CONFIRMED_ONLY", env);
 
 const UNDECIDED_RE = /物件:\s*（未確定）/;
 

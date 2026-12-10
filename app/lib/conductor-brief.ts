@@ -340,7 +340,7 @@ export const BRIEF_SECTION_SUBS: Readonly<Record<string, readonly string[]>> = {
  *   BRIEF_CARRY_TO_WRITER=on の時だけ（既定 off）。渡す役目は 頭（主の要件の先）と つなぎ（約束の続き）＝our.open_promise と同じ役目
  */
 export function briefCarryToWriterOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BRIEF_CARRY_TO_WRITER ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("BRIEF_CARRY_TO_WRITER", env);
 }
 const CARRY_SUBS: readonly string[] = ["our.open_promise"];
 export function briefSectionsForRole(role: SubRole, env?: Env): string[] {
