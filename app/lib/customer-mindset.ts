@@ -26,6 +26,7 @@
 //       DECIDE_GAP_HOLD_CLOSE=off（確認の結果の締め）／HESITATION_NOTE=off（迷いの中身の注記）／MINDSET_REPLY_LINES=off（返信の任意の1行の材料）
 // テスト: app/lib/__tests__/customer-mindset.test.ts（実物の発言・伏せ字）
 import { withLatinHead } from "./latin-name-head";
+import { splitSheetSpoken } from "./interest-leaf";
 import { holdSoftNextEnabled, holdSoft1015Enabled } from "./hold-soft-next";
 import { familyConsultSimpleEnabled, familyConsultSimpleNote, familyConsultSupportEnabled } from "./takeuchi-reply-form-r13";
 
@@ -380,14 +381,36 @@ export function emotionChoicesText(env?: Record<string, string | undefined>): st
 /** 今回の発言の層の「追加で出力する項目」の1つ目（mindset／旧 emotion） */
 export function mindsetFreshOutputItem(env?: Record<string, string | undefined>): string {
   return customerMindsetEnabled(env)
-    ? `${holdSoftNextEnabled(env ?? (typeof process !== "undefined" ? process.env : {})) ? MINDSET_BRAIN_FIELD.replace("急がない・保留と家族・同居人に相談→押さずに扉を開けて待つ", "急がない・保留と家族・同居人に相談→押さずに扉を開けて待つ（物件をお送りした後は扉の文に柔らかい次の一手を1文添えるかを【保留の番の柔らかい次の一手】で決める）") : MINDSET_BRAIN_FIELD}（"emotion" は出さない＝コードが mindset から作る）`
+    ? `${mindsetGapNearOn(env) ? MINDSET_GAP_NEAR_RULE : ""}${holdSoftNextEnabled(env ?? (typeof process !== "undefined" ? process.env : {})) ? MINDSET_BRAIN_FIELD.replace("急がない・保留と家族・同居人に相談→押さずに扉を開けて待つ", "急がない・保留と家族・同居人に相談→押さずに扉を開けて待つ（物件をお送りした後は扉の文に柔らかい次の一手を1文添えるかを【保留の番の柔らかい次の一手】で決める）") : MINDSET_BRAIN_FIELD}（"emotion" は出さない＝コードが mindset から作る）`
     : `"emotion"（${LEGACY_EMOTION_CHOICES} のいずれか。今回の発言の感情。【気持ちの流れ】があれば言葉だけでなく前回からの変化も見て決める）`;
 }
 
-export type CustomerMindset = { state: MindsetState; anxiety: Anxiety | null; hesitation: HesitationKind | null; decideGap: Omit<DecideGap, "conditional" | "forward" | "at"> | null };
+export type CustomerMindset = { state: MindsetState; anxiety: Anxiety | null; hesitation: HesitationKind | null; decideGap: Omit<DecideGap, "conditional" | "forward" | "at"> | null; gapLeaf?: string };
+
+// 2026-12-10 作業員L2代目（KB 944f1baa・統括役「心の読みの葉」・MINDSET_GAP_NEAR_ONLY・段で読む・既定 off）:
+//   effba46a 12:14: 前日のヒアリングの一覧の答え「（家賃は）安ければ安いほど助かる」から、送り返し＋気になるの番の決め手の残りを「初期費用」と読み、見積書に寄せた。
+//   葉: 出所（now 今の番の言葉／sheet 資料の字／far 前の番・ヒアリングの一覧）× 強さ（firm 言い切り／wish 希望／aside ついで）。on は now だけを決め手の候補に残す（他は null・葉は印に残す）
+export function mindsetGapNearOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("MINDSET_GAP_NEAR_ONLY", env, { kind: "off" }) : (env.MINDSET_GAP_NEAR_ONLY ?? "").trim().toLowerCase() === "on";
+}
+export const MINDSET_GAP_NEAR_RULE = "（decide_gap は今回のお客様の発言の言葉からだけ作る。quote は今回の発言からそのまま抜く。前の番の条件・ヒアリングの一覧の一語・物件の資料の字からは作らない。家賃の話を初期費用にしない。今回の発言に無ければ decide_gap は null）";
+const squash = (x: string) => x.replace(/[\s　、。,.!！?？・「」『』（）()]/g, "");
+/** 決め手の残りの引用の葉（純関数）: 出所 now/sheet/far × 強さ firm/wish/aside */
+export function gapLeafOf(quote: string | null | undefined, turnText: string | null | undefined): { src: "now" | "sheet" | "far"; strength: "firm" | "wish" | "aside" } {
+  const q = squash(String(quote ?? ""));
+  const t = String(turnText ?? "");
+  const sp = splitSheetSpoken(t);
+  const sheet = squash(sp.sheet);
+  const spoken = squash(sp.spoken);
+  const src = q && spoken.includes(q) ? "now" : q && sheet.includes(q) ? "sheet" : "far";
+  const raw = String(quote ?? "");
+  const strength = /たい|ほしい|欲しい|希望|助かる|いいな|できれば|出来れば/.test(raw) ? "wish" : /ついでに|ちなみに|あと|一応|もし/.test(raw) ? "aside" : "firm";
+  return { src, strength };
+}
 
 /** ブレインの出力を形にそろえる（読めなければ null） */
-export function normalizeMindset(raw: unknown): CustomerMindset | null {
+export function normalizeMindset(raw: unknown, ctx?: { turnText?: string | null; env?: Record<string, string | undefined> }): CustomerMindset | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   const st = typeof r.state === "string" ? r.state.trim() : "";
@@ -400,6 +423,11 @@ export function normalizeMindset(raw: unknown): CustomerMindset | null {
   const decideGap = dg && (DECIDE_GAP_POINTS as readonly string[]).includes(String(dg.point)) && (dg.solve === "a" || dg.solve === "b" || dg.solve === "c")
     ? { point: dg.point as DecideGapPoint, solve: dg.solve as DecideGapSolve, property: typeof dg.property === "string" && dg.property.trim() && dg.property !== "null" ? dg.property.trim().slice(0, 40) : null, quote: typeof dg.quote === "string" ? dg.quote.slice(0, 30) : "" }
     : null;
+  if (decideGap && ctx && mindsetGapNearOn(ctx.env)) {
+    const lf = gapLeafOf(decideGap.quote, ctx.turnText);
+    const gapLeaf = `${lf.src}.${lf.strength}`;
+    return { state: st as MindsetState, anxiety, hesitation: hes, decideGap: lf.src === "now" ? decideGap : null, gapLeaf };
+  }
   return { state: st as MindsetState, anxiety, hesitation: hes, decideGap };
 }
 
@@ -413,7 +441,7 @@ export function mindsetEmotionLabel(m: CustomerMindset | null): string | null {
 /** 記録（brain_decision_logs.digest.ms）に残す短い形: 状態|不安の向き|迷い|決め手の残り */
 export function mindsetDigest(m: CustomerMindset | null): string | null {
   if (!m) return null;
-  return [m.state, m.anxiety ? `${m.anxiety.target}:${m.anxiety.direction}` : "", m.hesitation ?? "", m.decideGap ? `${m.decideGap.point}:${m.decideGap.solve}` : ""].join("|").slice(0, 80);
+  return [m.state, m.anxiety ? `${m.anxiety.target}:${m.anxiety.direction}` : "", m.hesitation ?? "", m.decideGap ? `${m.decideGap.point}:${m.decideGap.solve}` : "", ...(m.gapLeaf ? [`gl:${m.gapLeaf}`] : [])].join("|").slice(0, 80);
 }
 
 // ─── 確認の結果が問題無しの時の締め（AIX 物件確認した／確認した）─────────────────

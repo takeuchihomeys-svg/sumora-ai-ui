@@ -3566,7 +3566,7 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
       if (kb) { customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${kb}`; karteMarkLen = kb.length; materialBlocks.push({ key: "customer_karte", text: kb, from: "cs" }); }
     }
   } catch (e) { console.warn("[brain-core] customer karte skipped:", e instanceof Error ? e.message : String(e)); }
-  const flowMarks: { cpf?: string; ppf?: string; bpn?: string; abd?: string; dct?: string; msm?: string } = {}; // 2026-11-26 作業員A（#747 の使った目印・材料に入った番だけ）
+  const flowMarks: { cpf?: string; ppf?: string; bpn?: string; abd?: string; dct?: string; msm?: string; il?: string } = {}; // 2026-11-26 作業員A（#747 の使った目印・材料に入った番だけ）
   try {
     const cpf = await import("@/app/lib/check-promise-flow");
     if (cpf.brainCheckPromiseFlowOn() && !isPostApplyStatus(convStatus)) {
@@ -4925,6 +4925,7 @@ ${vl}`; materialMarks.viewed_state = vl.length; materialBlocks.push({ key: "view
       } catch (e) { console.warn("[brain-core] mindset-station skipped:", e instanceof Error ? e.message : String(e)); }
       // 2026-11-27 作業員A: 次の一手を番で選び直した番の印（APPLY_ROUTE_NEXT_BY_TURN=on の時だけ evidence に出る＝off は付かない）
       if (ar.loc?.evidence?.some((e: string) => e.startsWith("次の一手を番で選び直し:"))) materialMarks.route_next_by_turn = 1;
+      { const ilE = ar.loc?.evidence?.find((e: string) => e.startsWith("葉:")); if (ilE) flowMarks.il = ilE.slice(2, 40); } // 2026-12-10 作業員L2代目（APPLY_ROUTE_INTEREST_LEAF）: 関心の葉の印（interest-leaf.ts）
       if (ar.loc) console.log(JSON.stringify({ tag: "brain:apply-route", conversationId, node: ar.loc.node, branch: ar.loc.branch, evidence: ar.loc.evidence, chars: ar.text.length }));
       shadowLoc = ar.loc ? { node: ar.loc.node, branch: ar.loc.branch, next: ar.loc.next ? { aix: ar.loc.next.aix ?? [] } : null } : null;
       if (ar.loc && applyRouteRecordOn()) applyRouteLocRec = { node: ar.loc.node, branch: ar.loc.branch, next: ar.loc.next?.label?.slice(0, 40) ?? null, next_aix: (ar.loc.next?.aix ?? []).slice(0, 3) };
@@ -8017,7 +8018,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         ? ((customerMindsetEnabled() ? mindsetEmotionLabel(normalizeMindset((parsed as Record<string, unknown>).mindset)) : null)
           ?? (typeof (parsed as Record<string, unknown>).emotion === "string" ? ((parsed as Record<string, unknown>).emotion as string).slice(0, 10) : null))
         : ((brainSummaryJson as Record<string, unknown> | null)?.emotion as string) ?? null,
-      customer_mindset: isFreshLayer && customerMindsetEnabled() ? normalizeMindset((parsed as Record<string, unknown>).mindset) : undefined,
+      customer_mindset: isFreshLayer && customerMindsetEnabled() ? normalizeMindset((parsed as Record<string, unknown>).mindset, { turnText: unrepliedTurn.text ?? "" } /* 2026-12-10 作業員L2代目（MINDSET_GAP_NEAR_ONLY・既定 off）: 決め手の残りの葉 */) : undefined,
       purchase_signal_level: isFreshLayer
         ? ((): "none" | "soft" | "strong" | "peak" | null => {
             const v = (parsed as Record<string, unknown>).purchase_signal_event;
