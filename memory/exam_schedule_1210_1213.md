@@ -202,3 +202,34 @@
 - ⑤ の文が変わる物は、試験の後に提案タブを通す。
 - 2026-12-10 統括役の決め: #53 COST_Q_OTHER_UNSENT は予定表から外した。本番30日でお客様の通の当たりが0（同じ正規表現で数えた）。判断に効く物なので、番が出るまで built_off に置く。
 - 組4のうち、#578 SITUATION_TIMELINE_WIDE（18問）と #595 BRIEF_CARRY_TO_WRITER（13問）は、exam-switch-reach に効く問題の名簿がある。#625 は #612 の組の問題で積む。
+
+## 印を足して試験をし直す5本（2026-12-10 作業員D 経由の統括役の決め・作業員C が入れた）
+
+- 対象: #175 BRAIN_READ_CANDIDATES／#304 COMPANY_FACT_SCREENING_DAYS_UNIFY／#195 COMPOSE_PHRASE_CATALOG／#271 COMPOSE_PLAN_ROWS_V2／#179 CONDITION_SHAPE_KEEP_FIRST_ONLY。
+- なぜやり直すか:
+  - 台帳には「既定 on のコミット（悪化0 済み）」とあるが、その根拠は 11/03〜11/17 の古い試験。
+  - 11/29 に「印が無い＝届いたか判定できない」で段が下がった。
+  - stage は built_off のまま。
+- 順番:
+  1. 積む前の日の昼に、届いたかが分かる印（facts の印・`noteWriterMark` か marks）を足す。印の名前は `conductor-ownership.ts` の名簿にも足す。
+  2. tsc-remote 0 を確かめる。
+  3. off/on の試験をやり直す。
+  4. 印の無い本は積まない（関所が「届きを判定できない」で止めるため）。
+- 晩の割り振り（上の built_off の表の晩を使う・二重に積まない）:
+  - 12/11 昼: #304・#175・#179 に印を足す → 12/11 晩に積む（表の ⑥ の3本・+$1.5）。
+  - 12/12 昼: #195・#271 に印を足す → 12/14 晩に積む（表の ⑥ の後ろ2本）。
+- 1晩の上限 $10 の内に収める。
+
+## 日付の土台 PROMPT_TIME_WORDS_LEDGER × FC_REVISION_NOW（2026-12-10 作業員L2 経由の統括役の決め・作業員C が入れた）
+
+- 中身:
+  - PROMPT_TIME_WORDS_LEDGER（L2・2d09da0b2・既定 off）: 前の日の時の語を含む発言を、発言日と何日前を付けて生成・AIX の文に渡す。最終チェックの formatHistory に月日と曜日を付ける。
+  - FC_REVISION_NOW（C・f2900573f・既定 off）: 書き直しに【現在時刻】と日付つきの履歴を渡す。
+- 重なり: どちらも final-check の履歴に日付を足す。FC_REVISION_NOW の formatHistoryDated と、L2 の formatHistory の日付を、取り込みの時に1つにまとめる（どちらが先に main に入るかで C が直す）。
+- 12/11 晩に積む。下書きの段・--repeat=2・≒$1.5。
+  - 両方 off（baseline）／両方 on。
+  - 悪化が出たら、片方ずつの on を 12/13 の空きに積み直す。
+- 問題:
+  - ① aya の型（前の日のお客様の時の語を今日の事として写しそうな番）: L2 の 30日の数え（scripts/audit-draft-time-words.ts・12/10 22:25）の候補 id8 を明朝受け取り、12/11 昼に選んで足す。aya ae321772 そのものは申込の門で外れるので使えない。
+  - ② 守り（今日の話だけで、前の日の時の語が無い番）: 今夜の c-fc-revnow-1210 の守り 10問から選ぶ。
+- 前の晩（12/10）の c-fc-revnow-1210（FC_REVISION_NOW 単独・守りだけ）が悪化0 であることを前提にする。

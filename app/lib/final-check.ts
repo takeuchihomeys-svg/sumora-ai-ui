@@ -503,7 +503,8 @@ function formatHistoryDated(msgs: FinalCheckContext["recentMessages"], limit: nu
       const label = m.sender === "customer" ? "お客様" : (m.isAix ? "スタッフ[AIX]" : "スタッフ");
       const t = m.createdAt ? Date.parse(m.createdAt) : NaN;
       const p = Number.isFinite(t) ? jstParts(t) : null;
-      const when = p ? ` (${p.y}/${p.m}/${p.d} ${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")} JST)` : "";
+      // 2026-12-10 L2 の PROMPT_TIME_WORDS_LEDGER（jstTime）と同じ形: (9/23（水）20:10 JST)
+      const when = p ? ` (${p.m}/${p.d}（${WEEKDAYS_JA[p.dow]}）${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")} JST)` : "";
       return `${label}${when}: ${(m.text || "").slice(0, 600)}`;
     })
     .join("\n");
