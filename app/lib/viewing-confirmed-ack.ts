@@ -7,8 +7,9 @@
 //   既にある「締めの後のお礼」（closed-ack・BRAIN_DEMOTE_CLOSED_ACK）は「何時でもお気軽に」の締めと物件の提案中だけで、内覧が決まった締めは対象外だった。
 // 形: 材料の1行（決めるのはブレイン＝P0）。返さない時は aix null・reply_mode=aix（下書きを作らない）
 // 切替: VIEWING_CONFIRMED_ACK_WAIT=on の時だけ（既定 off）。テスト: app/lib/__tests__/viewing-confirmed-ack.test.ts
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 export function viewingConfirmedAckWaitEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.VIEWING_CONFIRMED_ACK_WAIT ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("VIEWING_CONFIRMED_ACK_WAIT", env);
 }
 
 const STAMP_ONLY_RE = /^(?:\s*\[スタンプ\]\s*)+$/;

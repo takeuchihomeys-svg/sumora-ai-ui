@@ -15,6 +15,7 @@
 //     when の数字は scripts/audit-r10-path-truth.ts（5/30〜の全部の番・押下の記録は 6/26〜）で数えた物
 //
 // 使う所: ①正解の表と一致率（scripts/audit-r10-path-truth.ts の catalogKeyOfPress）②ブレイン（brain-core が場面に関係するボタン・ピッカーだけを渡す＝catalogBlockForBrain）
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { AIX_PICKERS, type PickerOption } from "./aix-pickers";
 import { AIX_BUTTON_LABELS } from "./aix-taxonomy";
 import { aixNewPickers1020Enabled, screeningPickerForBrain, isPropertyInfoCheckPattern, NEW_CHECK_PATTERNS_1020, PROPERTY_INFO_BUTTON } from "./aix-new-pickers";
@@ -420,7 +421,7 @@ export function catalogAllButtonsEnabled(env: Record<string, string | undefined>
 //   切替（どれも既定 off＝今まで通り）: AIX_CATALOG_LEARNED=on … ブレインの一覧のピッカーの行に学んだ1行を添える
 //                                       AIX_CATALOG_UNCERTAIN_FULL=on … 場面の読みが弱い番（evidence が none 等）は全部のボタンのピッカーの細目を出す
 export function aixCatalogLearnedEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.AIX_CATALOG_LEARNED ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("AIX_CATALOG_LEARNED", env);
 }
 export function catalogUncertainFullEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   // 2026-10-22 試験 aixunc-on（60問）: 道 44→47・合格 34→38・本当の悪化 0 → 既定 on（止める AIX_CATALOG_UNCERTAIN_FULL=off）

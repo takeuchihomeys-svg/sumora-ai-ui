@@ -6,6 +6,7 @@
 //       → ③書き手は判断に従い、竹内さんの型の要約（場面ごとの数と言い回し・second_takeuchi_forms）と近い手本（second_takeuchi_examples から場面と訴求の近さで3通）で書く。
 //   判断の材料: 状況のまとめ（ブレインの latent_intent・不安・こだわり・状況・希望の条件）と物件の事実（1通目・資料）。お客様の判断はブレインの番の物（last_brain_meta）。
 //   スイッチ AIX_SECOND_APPEAL_JUDGE（10/29 既定 on・戻す: off。同じ30番2回: 締めが同じ 10→21・一番の訴求 6→11・合格 18→17.5・申込の締め 2/4→0/4 は次の改善）。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import type { SecondFormData } from "./second-takeuchi-build";
 /** 手本・型の要約（DB の second_takeuchi_examples・second_takeuchi_forms を second-takeuchi-data-server.ts が読む。会話由来の文は倉庫に置かない） */
 export type SecondTakeuchiInput = { forms: Record<string, SecondFormData>; examples: Array<{ scene: string; els: string[]; body: string; sent_on: string }> };
@@ -210,7 +211,7 @@ export function closingCandidatesOf(i: { newListing: boolean; estimateSent: bool
 // 2026-11-03 作業員6（竹内さんの決定 No.32・竹内さんの送信が根拠）: 2通目の文の知識。人気シリーズ（プレジオ等）は「人気マンション」と言う／
 //   お客様の暮らし方（同棲・ご家族・ペット 等）に合う間取りはそう言う（「〇〇さん達の暮らしに最適な間取り」）。スイッチ AIX_SECOND_KNOWLEDGE=on（既定 off）。
 export function secondKnowledgeOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.AIX_SECOND_KNOWLEDGE ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("AIX_SECOND_KNOWLEDGE", env);
 }
 export const POPULAR_SERIES_RE = /プレジオ|プレサンス|エステムコート|アドバンス|セレニテ|ワールドアイ|ラグゼ|スプランディッド|ファーストフィオーレ|エスリード/;
 /** 物件名と暮らし方の材料から、2通目の知識の行（当てはまる物だけ） */

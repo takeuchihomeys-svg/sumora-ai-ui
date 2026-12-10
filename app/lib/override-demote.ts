@@ -65,6 +65,7 @@ export function overrideDemoted(f: OverrideFamily, env: Env = process.env): bool
   // 名前は直書き（stage-coverage が stagedOn の直書きで名簿と突き合わせる）
   if (f === "answerable_direct") return stagedOn("BRAIN_DEMOTE_ANSWERABLE_DIRECT", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF);
   if (f === "signal_date_wish_s3") return stagedOn("BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF);
+  if (f === "search_exhausted") return stagedOn("BRAIN_DEMOTE_SEARCH_EXHAUSTED", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
   const v = (env[DEMOTE_ENV[f]] ?? "").trim().toLowerCase();
   if (v === "off") return false;
   if (v === "on") return true;

@@ -71,6 +71,34 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PROMISE_READ_UNIFIED", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #152 約束の読みを promise-read に1つに（書き手の側6か所・印 promise_read_unified・notExam）
   { name: "VIEWING_SAME_DAY_ADD_ON", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #224 確定した内覧の当日の追加の内見（notExam・YUMA で1回）
   { name: "STAR_SENT_LIKE", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #379 送ってきた・刺さった物件の像で🌟の順に加点（notExam・物件出しの道は入れ物の外＝効くのは表の all か env だけ）
+  // 2026-12-10 昼 作業員D（統括役の決め・built_off の (b) で名簿なしだった物を既定 off で名簿へ）: 読む所は stagedOnGlobal／stagedOn（env の =on は今どおり）
+  { name: "ACK_SOFT_NEXT", defaultStage: { kind: "off" } }, // #815 お礼の番の柔らかい次の一手（rollout.stageOn で読んでいた・名簿だけ足す）
+  { name: "AIX_BRAIN_CONTRACT_TEMPLATE", defaultStage: { kind: "off" } }, // AIX の2通目にブレインの本質（aix-template-generate）
+  { name: "AIX_CATALOG_LEARNED", defaultStage: { kind: "off" } }, // #36 一覧のピッカーに学んだ1行
+  { name: "AIX_CHECK_VALUE_PREFILL", defaultStage: { kind: "off" } }, // 2通目に確認の結果の値
+  { name: "AIX_CONTRACT_SITUATION", defaultStage: { kind: "off" } }, // aix-brain-contract の今の状況
+  { name: "AIX_SECOND_APPEAL_POINTS", defaultStage: { kind: "off" } }, // 2通目の推しの要点
+  { name: "AIX_SECOND_KNOWLEDGE", defaultStage: { kind: "off" } }, // 2通目の判断に知見
+  { name: "AIX_SECOND_LEAN", defaultStage: { kind: "off" } }, // 2通目を軽く
+  { name: "AIX_SECOND_LINK", defaultStage: { kind: "off" } }, // 2通目に決め手の残り
+  { name: "AIX_SECOND_REREAD", defaultStage: { kind: "off" } }, // 2通目の読み直し（段は on だけ・b は env だけ）
+  { name: "BRAIN_DEMOTE_SEARCH_EXHAUSTED", defaultStage: { kind: "off" } }, // 弱い印の出し切りを材料に（override-demote の家族と search-exhausted の2か所）
+  { name: "BRAIN_GUARANTOR_WORDING", defaultStage: { kind: "off" } }, // 11/03 No.20 保証会社の言い方の1行
+  { name: "BRAIN_OWNER_BOOK_ONLY_BASE", defaultStage: { kind: "off" } }, // 竹内さんの土台の行だけ
+  { name: "BRAIN_RULES_678_FACTS", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 読み込み時の定数（brain-core の BRAIN_RULES_678_FACTS_ON・プロンプトの固定部分）＝上げるのは all か env だけ
+  { name: "BRIEF_CARRY_TO_WRITER", defaultStage: { kind: "off" } }, // 指示書の頭とつなぎを書き手へ
+  { name: "BROUGHT_SCREENING_NO_PROMISE", defaultStage: { kind: "off" } }, // 持ち込みの審査で約束を作らない（two-stage）
+  { name: "COMPANY_FACT_SCREENING_DAYS_UNIFY", defaultStage: { kind: "off" } }, // 審査の日数を会社の事実に1つ
+  { name: "COST_Q_OTHER_UNSENT", defaultStage: { kind: "off" } }, // 費用の問い・送っていない物件
+  { name: "PICKUP_FOCUS_ONE", defaultStage: { kind: "off" } }, // ピックアップで1件に絞る
+  { name: "SENT_CONFIRMED_NOTE", defaultStage: { kind: "off" } }, // 送った事を確かめた1行
+  { name: "SITUATION_WRITER_TIMELINE_PROMISES", defaultStage: { kind: "off" } }, // 書き手の今の状況に帳面の約束
+  { name: "TIMELINE_VIEWING_HOLD", defaultStage: { kind: "off" } }, // 決まっていない内覧を帳面の予定にしない
+  { name: "TWO_MESSAGE_SEND_TEMPLATE", defaultStage: { kind: "off" } }, // 物件を送る AIX の続きの通（画面は NEXT_PUBLIC_ のまま）
+  { name: "TWO_STAGE_ACK_NO_CHECK", defaultStage: { kind: "off" } }, // 了承の番を2段の確認にしない
+  { name: "TWO_STAGE_STAMP_ACK", defaultStage: { kind: "off" } }, // ピックアップの約束の直後のお礼（ack-topic-scope と two-stage の2か所）
+  { name: "VIEWING_CONFIRMED_ACK_WAIT", defaultStage: { kind: "off" } }, // 内覧が決まった後の了承だけの1行
+  { name: "VIEWING_CONFIRMED_ONLY", defaultStage: { kind: "off" } }, // 決まった内覧だけを数える
   { name: "MOVE_IN_GENERAL_QUESTION_LINE", defaultStage: { kind: "off" } }, // #876 物件を指していない入居時期の問いという事実の1行（竹内さんの決め 11/29）・決め KB a9f6477a
   { name: "CONTRACT_TERMS_SCREENING_GUARANTOR", defaultStage: { kind: "off" } }, // #882 ② 物件を指して審査の通りやすさを聞く問いで、資料の保証会社の行を読む
   { name: "CONTRACT_TERMS_ALL_SENT", defaultStage: { kind: "off" } }, // #882 ⑤ 送った物件の全体を指す問いで送った物件を全部見る（竹内さんの決定 311b379e ⑦）

@@ -9,9 +9,10 @@
 //     竹内さんは状況に合わせた一言（独立系の保証会社＝審査が通りやすい・フリーレント・ご条件ギリギリだが…）を使う。締めは内覧 55%（AI 21%）。
 //   形: 1通目のオススメポイントの行と、ブレインのお客様の要点（不安・こだわり・状況・希望の条件・通勤先）を突き合わせ、刺さる順に最大3つの候補を渡す。
 //   2通目はそのうち1〜2個を強く言い、駅徒歩・築年・帖数・設備の一般の羅列にしない。文は決定論で書かない（材料と順だけ・書くのは LLM）。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 
 export function secondAppealPointsOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.AIX_SECOND_APPEAL_POINTS ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("AIX_SECOND_APPEAL_POINTS", env);
 }
 
 /** 訴求の要素（2通目の監査 audit-second-appeal-takeuchi.ts と同じ網） */
