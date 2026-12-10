@@ -1405,7 +1405,20 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
         if (bp.isBrainRouteName(routeName)) {
           const { stageOnNow } = await import("./rollout");
           const autoSend = isAutoSendCall(headers);
-          const on = await stageOnNow("BRAIN_PROVIDER_OPENAI", convForGate);
+          const manualOn = await stageOnNow("BRAIN_PROVIDER_OPENAI", convForGate);
+          // 2026-12-10 作業員F（竹内さん 12/10「アンソロピックのAPIつかったらスイッチできるように。特典で毎月おさえれるように」）: BRAIN_BUDGET_AUTO_OPENAI（既定 off）。
+          //   手のスイッチが off の番だけ、Claude の区切り（10日〜）の使用額が線（既定 $190）に届いたら OpenAI へ（場面は BRAIN_BUDGET_AUTO_SCENES で絞れる）。
+          //   枠×0.95・自動返信・失敗の戻しは下の brainProviderPick のまま。使用額が読めない時は Claude
+          let autoGo = false;
+          if (!manualOn && await stageOnNow("BRAIN_BUDGET_AUTO_OPENAI", convForGate)) {
+            const [{ readBudgetConfig: rb0, claudeMonthSpendUsd: cms0, spendWindowStart: sws0 }, { budgetSumsNoWait: bs0 }, { supabase: sb0 }] = await Promise.all([import("./llm-budget-route"), import("./llm-budget-route-server"), import("./supabase-server")]);
+            const c0 = rb0(process.env); const now0 = Date.now(); const s0 = bs0(sb0, now0, process.env);
+            const spend0 = s0 ? cms0(c0, { useBase: sws0(c0, now0).useBase, sinceUsd: s0.claudeUsd }) : null;
+            const ap = bp.brainBudgetAutoPick({ routeName, on: true, claudeSpendUsd: spend0, lineUsd: bp.brainBudgetLineUsd(process.env), scene: headers.get("x-sumora-scene"), scenes: bp.brainBudgetScenes(process.env) });
+            autoGo = ap.go;
+            console.log(JSON.stringify({ tag: "brain-budget-auto", route: routeName, go: ap.go, why: ap.why, conversationId: convForGate }));
+          }
+          const on = manualOn || autoGo;
           if (on) {
             const [{ readBudgetConfig }, { budgetSumsNoWait }, { supabase: sbBp }] = await Promise.all([import("./llm-budget-route"), import("./llm-budget-route-server"), import("./supabase-server")]);
             const bcfg = readBudgetConfig(process.env);
