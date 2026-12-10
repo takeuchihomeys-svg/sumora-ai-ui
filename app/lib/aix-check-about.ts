@@ -126,6 +126,10 @@ export type PropertyAboutFacts = {
   parking: { availability: "あり" | "なし"; vacancy: "空きあり" | "空きなし" | null; fee: string | null } | null;
   guarantor: string | null;
   twoPerson: "可能" | "不可" | null;
+  /** 2026-12-10 作業員D（統括役の頼み・材料を足せば入る欄）: ライフラインの指定（資料に「指定業者」「電気・ガスは指定」「プロパンガス＋会社名」がある時だけ「指定あり」）。
+   *  contacts は資料の字のまま（会社名＋電話番号があれば電話も）。「指定なし」は資料に書いてある時だけ。都市ガス・公営水道の字だけでは決めない。
+   *  「水道局指定業者」（工事の業者）はライフラインの指定ではないので読まない */
+  lifeline: { designation: "指定あり" | "指定なし"; contacts: string[] } | null;
 };
 
 const EMPTY_VALUE_RE = /^[\s\-－—ー―‐・:：]*$/;
@@ -154,7 +158,7 @@ const timingOf = (v: string): string | null => {
  */
 export function propertyAboutFacts(transcript: string, room?: string | null): PropertyAboutFacts {
   const lines = String(transcript ?? "").normalize("NFKC").split(/\n+/).map((l) => l.trim()).filter(Boolean);
-  const f: PropertyAboutFacts = { status: null, moveInTiming: null, vacateDate: null, pet: null, parking: null, guarantor: null, twoPerson: null };
+  const f: PropertyAboutFacts = { status: null, moveInTiming: null, vacateDate: null, pet: null, parking: null, guarantor: null, twoPerson: null, lifeline: null };
   const val = (l: string) => l.replace(/^[^:]{1,14}:\s*/, "");
   const roomKey = String(room ?? "").replace(/号室?$/, "").replace(/^0+/, "").trim();
   // 部屋の一覧の行（その部屋）
@@ -223,6 +227,13 @@ export function propertyAboutFacts(transcript: string, room?: string | null): Pr
       const m = l.match(/(全保連|エポス|アーク|GTN|日本セーフティー|ジェイリース|フォーシーズ|カーサ|Casa|オリコ|ニッポンインシュア|スマートクレジット|日本トラストコーポレーション|西日本賃貸保証サービス|いえらぶパートナーズ|ホームネット|ナップ|JID|日本賃貸保証|あんしん保証|ジャックス|セゾン|アプラス|ライフ|SBI)/);
       if (m) f.guarantor = m[1];
     }
+    // ライフライン（指定の業者）
+    const ll = lifelineOfLine(l);
+    if (ll) {
+      if (!f.lifeline) f.lifeline = { designation: ll.designation, contacts: [] };
+      else if (ll.designation === "指定あり") f.lifeline.designation = "指定あり";
+      for (const c of ll.contacts) if (!f.lifeline.contacts.includes(c) && f.lifeline.contacts.length < 3) f.lifeline.contacts.push(c);
+    }
     // 二人入居
     if (!f.twoPerson) {
       if (/(?:二人|2人|２人)入居\s*(?:可能|可|OK)|ルームシェア可/.test(l)) f.twoPerson = "可能";
@@ -230,6 +241,26 @@ export function propertyAboutFacts(transcript: string, room?: string | null): Pr
     }
   }
   return f;
+}
+
+const GENERIC_LIFELINE = /^(?:都市ガス|プロパンガス|LPガス|ガス|電気|電力|オール電化)$/;
+/** 1行からライフラインの指定を読む（無ければ null） */
+export function lifelineOfLine(line: string): { designation: "指定あり" | "指定なし"; contacts: string[] } | null {
+  const l = String(line ?? "").normalize("NFKC");
+  if (/水道局指定|指定工事/.test(l)) return null;
+  if (/(?:電気|電力|ガス|ライフライン)[^。]{0,8}指定\s*(?:なし|無し|無)/.test(l)) return { designation: "指定なし", contacts: [] };
+  const designated = /(?:電気|電力|ガス|ライフライン)[^。]{0,10}指定(?!\s*(?:なし|無))/.test(l) || /一括受電/.test(l)
+    || (/プロパン|LPガス/.test(l) && /(?:株式会社|\(株\)|有限会社)/.test(l));
+  if (!designated) return null;
+  const contacts: string[] = [];
+  const phone = l.match(/0\d{1,4}-\d{1,4}-\d{3,4}/)?.[0] ?? null;
+  for (const m of l.matchAll(/((?:株式会社|\(株\)|有限会社)\s*[^\s、。:<>()「」]{2,20}|[^\s、。:<>()「」・]{2,12}(?:ガス|エナジー|エネルギー|電力|でんき))/g)) {
+    const name = m[1].trim();
+    if (GENERIC_LIFELINE.test(name) || /指定|業者|会社$|契約/.test(name)) continue;
+    contacts.push(phone ? `${name} ${phone}` : name);
+    break;
+  }
+  return { designation: "指定あり", contacts };
 }
 
 /** 入居可能時期の字から【管理会社に確認した】入居可能日の欄（月・上中下旬）へ分ける（分けられない時は null） */

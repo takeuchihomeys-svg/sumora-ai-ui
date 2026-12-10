@@ -113,3 +113,19 @@ t2("材料が無い欄の一覧: 2つの分けだけ・空でない", () => {
   assert.ok(AIX_FIELDS_WITHOUT_MATERIAL.every((r) => r.kind === "staff_only" || r.kind === "needs_material"));
 });
 console.log(`${n2} pass（広げた欄）`);
+
+// 2026-12-10 作業員D: 材料の側から作った欄（ライフライン・管理会社の確認の側のペット・駐車場）
+import { prefillLifeline, prefillPetParking } from "../aix-field-prefill";
+import { propertyAboutFacts } from "../aix-check-about";
+{
+  const f = propertyAboutFacts("ガス会社指定業者（株）見本ガス\nペット: 猫1匹のみ可\n駐車場: 敷地内駐車場／空き1台／11,000円");
+  const l = prefillLifeline({ ...f, matchedName: true });
+  assert.deepEqual(l?.value, { designation: "指定あり", contacts: "(株)見本ガス" });
+  assert.equal(prefillLifeline({ ...f, matchedName: false }), null); // 違う物件の資料
+  assert.equal(prefillLifeline({ ...propertyAboutFacts("共用部: 都市ガス"), matchedName: true }), null); // 読めない→空
+  const pp = prefillPetParking({ ...f, matchedName: true });
+  assert.equal(pp.pet?.value.policy, "可");
+  assert.equal(pp.parking?.value.fee, "11,000円");
+  assert.deepEqual(prefillPetParking({ ...f, matchedName: false }), { pet: null, parking: null });
+  console.log("ok 材料の側から作った欄（3）");
+}

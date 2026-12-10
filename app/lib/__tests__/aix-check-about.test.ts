@@ -84,5 +84,13 @@ ok("型の指示に管理会社と書かない決まり", tp2.rules.includes("�
 ok("入力の誤り", aboutMoveInInputError({ propertyName: "A", status: null, moveInTiming: "相談" }) !== null && aboutMoveInInputError({ propertyName: "A", status: "空室", moveInTiming: "即入居可" }) === null);
 ok("材料の文", aboutMoveInInfo({ propertyName: "メゾン北", roomNo: "302", status: "居住中", vacateDate: "12月20日", moveInTiming: "2026年12月下旬", guidance: "内覧" }) === "物件名: メゾン北302号室\n現況: 居住中\n退去予定日: 12月20日\n入居可能時期: 2026年12月下旬\n誘導タイプ: 内覧誘導");
 
+// 2026-12-10 作業員D: ライフラインの指定（本番の資料の行の形・水道局指定業者は工事の業者なので読まない・都市ガスの字だけでは決めない）
+ok("ライフライン: ガス会社指定業者＋会社名", JSON.stringify(propertyAboutFacts("ガス会社指定業者（株）見本ガス").lifeline) === JSON.stringify({ designation: "指定あり", contacts: ["(株)見本ガス"] }), propertyAboutFacts("ガス会社指定業者（株）見本ガス").lifeline);
+ok("ライフライン: プロパン＋会社名＋電話", propertyAboutFacts("備考: <プロパンガス> 株式会社見本エナジー:06-0000-0000").lifeline?.contacts[0] === "株式会社見本エナジー 06-0000-0000");
+ok("ライフライン: 指定業者と契約（会社名なし）", JSON.stringify(propertyAboutFacts("備考: 電気・ガスは指定業者と契約いただきます").lifeline) === JSON.stringify({ designation: "指定あり", contacts: [] }));
+ok("ライフライン: 水道局指定業者は読まない", propertyAboutFacts("水道局指定業者（株）見本").lifeline === null);
+ok("ライフライン: 都市ガス・公営水道の字だけ→空", propertyAboutFacts("共用部: 公営水道・公共下水・都市ガス\n設備: 2口ガスコンロ").lifeline === null);
+ok("ライフライン: 指定なしと書いてある時だけ指定なし", propertyAboutFacts("ライフライン: 指定なし").lifeline?.designation === "指定なし");
+
 console.log(`aix-check-about: ${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);
