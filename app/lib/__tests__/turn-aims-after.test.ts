@@ -39,5 +39,20 @@ const form = "▶︎【お部屋お探し中！】 （ご希望のお部屋探�
 t("網の2版は既定 off（1版のまま）", !substateNetV2On({}) && matchSubstateOf(form)?.id !== "hearing_many_conditions");
 t("2版: 条件のフォームは条件が多い・審査の語だけでは審査の不安にしない・内覧の日時", matchSubstateOf(form, { ROUTE_SUBSTATE_NET_V2: "on" })?.id === "hearing_many_conditions" && matchSubstateOf("江坂の方よろしくお願いします 審査一旦通してもらって行けそうでしたら", { ROUTE_SUBSTATE_NET_V2: "on" })?.id === "apply_intent" && matchSubstateOf("日曜日の17時でお願いします", { ROUTE_SUBSTATE_NET_V2: "on" })?.id === "viewing_dates");
 t("2版でも最短の入居は作らない（q065）", matchSubstateOf("最短でいつ頃入居できますか", { ROUTE_SUBSTATE_NET_V2: "on" }) === null);
+// 2026-12-10 作業員F（はたけ 54f412ce 12/10 17:27 の形・VIEWING_NO_VIEW_ONE_PROPERTY_APPLY 既定 off）
+{ const T = "内覧なしで進めたいです。最短で入居したいので"; const ON = { VIEWING_NO_VIEW_ONE_PROPERTY_APPLY: "on" };
+  const off = deriveTurnAimsAfter({ customerText: "内覧なしでも大丈夫です", route: "reply", env: {}, currentProperty: "スプランディッド大阪EAST 902号室" });
+  t("B 既定 off: 内覧なしの迷いのまま（内覧を伝える）", off?.state === "内覧なしで決める迷い", off);
+  const on1 = deriveTurnAimsAfter({ customerText: "内覧なしでも大丈夫です", route: "reply", env: ON, currentProperty: "スプランディッド大阪EAST 902号室" });
+  t("B on × お部屋1つ → 申込の意思の目的", on1?.state === "申込の意思・抑えたい" && !/内覧/.test(on1?.turnAim ?? ""), on1);
+  const on0 = deriveTurnAimsAfter({ customerText: "内覧なしでも大丈夫です", route: "reply", env: ON, currentProperty: null });
+  t("守り: お部屋が決まっていない → 迷いのまま", on0?.state === "内覧なしで決める迷い", on0);
+  const on2 = deriveTurnAimsAfter({ customerText: "内覧なしでも大丈夫です", route: "reply", env: ON, currentProperty: "スプランディッド大阪EAST 902号室、202号室" });
+  t("守り: お部屋が2つ → 迷いのまま", on2?.state === "内覧なしで決める迷い", on2);
+  const other = deriveTurnAimsAfter({ customerText: "検討します", route: "reply", env: ON, currentProperty: "スプランディッド大阪EAST 902号室" });
+  t("守り: 他の状態は変えない", other?.state !== "申込の意思・抑えたい", other);
+  const m = metaWithTurnAimsAfter({ reply_mode: "auto_reply", current_property: "スプランディッド大阪EAST 902号室" }, "内覧なしでも大丈夫です", ON) as { turn_aims?: { state?: string } };
+  t("受け渡し: meta の current_property を読む", m.turn_aims?.state === "申込の意思・抑えたい", m.turn_aims);
+  void T; }
 console.log(`turn-aims-after: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
