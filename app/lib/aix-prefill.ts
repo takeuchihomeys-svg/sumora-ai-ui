@@ -14,7 +14,7 @@
 //   見張りで欄ごとの当たり率を数え、当たりの低い欄から直す。
 import { withLatinHead } from "./latin-name-head";
 
-export type PrefillSource = "pickup" | "customer_shared" | "staff_sent" | "conversation" | "conditions" | "aix_history" | "material" | "brain";
+export type PrefillSource = "pickup" | "customer_shared" | "staff_sent" | "conversation" | "conditions" | "aix_history" | "material" | "brain" | "viewing_record" | "sent_ledger";
 
 export const PREFILL_SOURCE_LABEL: Record<PrefillSource, string> = {
   pickup: "売上サポ",
@@ -25,6 +25,8 @@ export const PREFILL_SOURCE_LABEL: Record<PrefillSource, string> = {
   aix_history: "これまでの送付",
   material: "物件の資料",   // 2026-10-06 保証会社について: 資料の「保証会社」の見出しから（guarantor-material.ts）
   brain: "ブレインの読み",  // 2026-12-10 作業員D: 対象の物件（aix-target-property.ts・NEXT_PUBLIC_AIX_TARGET_PROPERTY）
+  viewing_record: "内覧の記録",   // 2026-12-10 作業員D: 欄の先入れ（aix-field-prefill.ts・NEXT_PUBLIC_AIX_FIELD_PREFILL）
+  sent_ledger: "送った物件の台帳", // 同上（家賃×月数の報酬）
 };
 
 export type Prefilled<T> = { value: T; source: PrefillSource; reason: string };
