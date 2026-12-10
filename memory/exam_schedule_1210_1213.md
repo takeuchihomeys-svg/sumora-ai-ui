@@ -183,7 +183,7 @@
   - #621: 12/11 ⑤。
   - #573: 統括役が pct:50 にしたので外した。
 - **効く問題が台帳の辞書に無い物（triage の組4）**: 積む前の日の昼に、効く問題（`--eff`）を決める。決めないと、関所で「余地0」で止まる。
-  - 該当: #625・#614・#747・#229・#578・#855・#590・#589・#595・#465・#674・#681・#211・#15・#53・#307・#367。
+  - 該当: #625・#614・#747・#229・#578・#855・#590・#589・#595・#465・#674・#681・#211・#15・#307・#367。
   - #575 は D の q045・q174・q418・q435 を使う。#576 は D の18問を使う。
 - 名簿に無かった27本は、10105a177（D）で段の名簿に足した。積むのは、それが main に入ってから（env の =on で積める）。
 
@@ -194,9 +194,11 @@
 | 12/13 | ③ #40 BRAIN_DEMOTE_SEARCH_EXHAUSTED（出し切り7問）→ #97 TWO_STAGE_STAMP_ACK → #229 TWO_STAGE_ACK_NO_CHECK → #574 BRAIN_LAYOUT_ASK_TEMPORARY（q077）→ #575 BRAIN_FAR_OTHER_FIRST → #576 BRAIN_GUARANTOR_WORDING（18問）／① #614 BRAIN_AIX_CATALOG_MAP → #439 INFO_FILL_MAP | ≒ $6.4 |
 | 12/14 | ② #875 BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3（q045・repeat 3）／① #747 MATERIAL_PRIORITY／⑥ #246 LATENT_FIVE（loadTimeOnly）→ #195 COMPOSE_PHRASE_CATALOG → #271 COMPOSE_PLAN_ROWS_V2／⑦ #69 SENT_CONFIRMED_NOTE・#88 VIEWING_CONFIRMED_ACK_WAIT（`--flaky=q015`） | ≒ $7.1 |
 | 12/15 | ④ #578 SITUATION_TIMELINE_WIDE＋#855 SITUATION_WRITER_TIMELINE_PROMISES（組）→ #590 TIMELINE_VIEWING_HOLD → #589 VIEWING_CONFIRMED_ONLY → #595 BRIEF_CARRY_TO_WRITER → #465 BRIEF_FILL_FROM_TYPE → #674 BRIEF_READ_EXTRA | ≒ $5.8 |
-| 12/16 | ④ #681 TURN_READ → #211 BRAIN_RELATIVE_DATES（束で試験してから all）／⑨ #15 TURN_ELAPSED_TWO_CHOICE → #53 COST_Q_OTHER_UNSENT → #307 BRAIN_OWNER_BOOK_ONLY_BASE → #815 ACK_SOFT_NEXT | ≒ $6.1 |
+| 12/16 | ④ #681 TURN_READ → #211 BRAIN_RELATIVE_DATES（束で試験してから all）／⑨ #15 TURN_ELAPSED_TWO_CHOICE → #307 BRAIN_OWNER_BOOK_ONLY_BASE → #815 ACK_SOFT_NEXT | ≒ $5.1 |
 | 12/17 | ⑤ AIX の文（exam-aix-text・1本 ≒$0.30）: #421 → #438 → #38 → #51 → #75 → #94 → #283 → #329 → #135 → #367（≒$0.96）。⑨ #330 PICKUP_FOCUS_ONE（AIX の文）。#827 AIX_BRAIN_READ_CARD は d-card-first-1210 の結果次第 | ≒ $4.3 |
 
 - 悪化が出た物は、次の空いた晩に `--repeat=3` で1回だけ積み直す。
 - 12/12 の Claude の確かめが膨らんだ時は、12/12 の① の後ろ2本（#167・#113）を 12/13 に回す。
 - ⑤ の文が変わる物は、試験の後に提案タブを通す。
+- 2026-12-10 統括役の決め: #53 COST_Q_OTHER_UNSENT は予定表から外した。本番30日でお客様の通の当たりが0（同じ正規表現で数えた）。判断に効く物なので、番が出るまで built_off に置く。
+- 組4のうち、#578 SITUATION_TIMELINE_WIDE（18問）と #595 BRIEF_CARRY_TO_WRITER（13問）は、exam-switch-reach に効く問題の名簿がある。#625 は #612 の組の問題で積む。
