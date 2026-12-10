@@ -243,7 +243,7 @@
 - 問題のコミットは 550c1dbcb。統括役の了承済み。
 
 ## 12/11 晩 H4_CELL_STRIP（F・枝 f-root-cause・統括役の決め 12/10）
-- 束 c-h4strip-f-1211: H4_CELL_STRIP=on。F のコミット（tsc-remote 0）が届いたら 12/11 昼に台本へ足す（走っている queue-night-1211-c.sh は書き換えず、別の台本で足す）
+- 束 c-h4strip-f-1211: H4_CELL_STRIP=on。F のコミット f5ebd5196（f-root-cause・tsc-remote 0）を 12/11 昼に台本へ足す（走っている queue-night-1211-c.sh は書き換えず、別の台本で足す）
 - 効き: q597（CR_ANY 54f412ce・確認の約束を ng に含む）・q601（ANY_QUESTION fd241181）・q602（PS_QUESTION 9faff2ec）・q603（ANY_FAREWELL a8dd6ec6）
 - 守り: q604（ANY_QUESTION af1911b6・本質に確認あり）・q605（PD_QUESTION 110b3053）・q606（PS_POSITIVE fff5b6a3）・q607（型なし 54f412ce No.113）
 - 4つの型で「スタッフも確認を送った」H4 の番は30日に無い → 守りは同じ型の本質に確認がある番1つ＋近い型3つ（F の指定どおり）
