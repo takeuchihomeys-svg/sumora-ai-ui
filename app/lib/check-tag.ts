@@ -87,9 +87,10 @@ export function checkTagMarkInto(marks: Record<string, number>, tag: CheckTag | 
 }
 
 /** digest.ck に残す形（札が無い番は undefined＝digest を太らせない）。brain-core の digest の1項目から呼ぶ（三項を brain-core に置かない・TS2563） */
-export function checkTagDigest(tag: CheckTag | null | undefined): { s: CheckTagState; o: string | null; h: number | null; r?: string; by?: string } | undefined {
+// 2026-12-10 作業員L2代目（竹内さんの決定「電話の内容を入れるは電話完了した後に画面に表示・むきだしにしない」）: どの部屋（p）も残す＝AIX【電話する→電話終了後】の欄の初めの値に使う（記録だけ・digest.ck の1語は変えない）
+export function checkTagDigest(tag: CheckTag | null | undefined): { s: CheckTagState; o: string | null; p?: string; h: number | null; r?: string; by?: string } | undefined {
   if (!tag || tag.state === "none") return undefined;
-  return { s: tag.state, o: tag.object, h: tag.hours, ...(tag.result ? { r: tag.result.slice(0, 80) } : {}), ...(tag.closedBy ? { by: tag.closedBy } : {}) };
+  return { s: tag.state, o: tag.object, ...(tag.propertyName ? { p: tag.propertyName.slice(0, 40) } : {}), h: tag.hours, ...(tag.result ? { r: tag.result.slice(0, 80) } : {}), ...(tag.closedBy ? { by: tag.closedBy } : {}) };
 }
 
 /** brain_decision_logs.digest.ck の1語（"状態|要件|時間|閉じた証拠"）。meta.check_tag（checkTagDigest の形）から作る。形の違う物は "" */

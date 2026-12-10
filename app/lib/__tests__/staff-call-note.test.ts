@@ -1,7 +1,7 @@
 // 2026-12-10 作業員L2代目: 電話の内容（staff-call-note.ts）の試験
 // 実行: npx tsx app/lib/__tests__/staff-call-note.test.ts
 import {
-  normalizeCallNoteInput, composeCallNoteText, callNotesFromMemo, callNoteMaterialText, callNoteStaffNoteText, isCallNoteId,
+  normalizeCallNoteInput, composeCallNoteText, callNotesFromMemo, callNoteMaterialText, callNoteStaffNoteText, isCallNoteId, staffCallNotesFromMemo, composePhoneRecordText, callTagPrefillOf,
   CALL_NOTE_MATERIAL_HEAD, CALL_NOTE_TEXT_CHARS,
 } from "../staff-call-note";
 
@@ -45,5 +45,17 @@ ok("3件まで", callNoteMaterialText([1, 2, 3, 4, 5].map((i) => ({ at: `2026-12
 ok("補足は一番新しい1件", callNoteStaffNoteText(notes, { nowMs: now }) === "電話で確認した結果: 新しい");
 ok("補足も after より後だけ", callNoteStaffNoteText(notes, { nowMs: now, after: "2026-12-10T02:00:00Z" }) === "");
 
+// 12/10 昼（竹内さんの決定「電話の内容を入れるは電話完了した後に画面に表示」）: 入口を AIX【電話終了後】の1つに
+const items2 = [...items, { id: "s-call", kind: "call", origin: "staff", text: "【募集中】 2月から可", sourceAt: "2026-12-10T04:00:00Z", updatedAt: "2026-12-10T04:00:00Z" },
+  { id: "s-llm", kind: "call", origin: "llm", text: "読み取りの行", sourceAt: "2026-12-10T05:00:00Z", updatedAt: "2026-12-10T05:00:00Z" }];
+const tagNotes = staffCallNotesFromMemo(items2);
+ok("札は callnote: とスタッフの kind=call の両方を読む（LLM の行は読まない）", tagNotes.length === 3 && tagNotes[0].text === "【募集中】 2月から可");
+ok("材料の callnote: の読みは今まで通り", callNotesFromMemo(items2).length === 2);
+ok("記録の1行: 何を／どの部屋が頭に付く", composePhoneRecordText({ object: "募集状況", property: "メゾン北 302", report: "【募集中】" }) === "募集状況を確認（メゾン北 302）: 【募集中】");
+ok("記録の1行: 何も無ければ今まで通り（結果だけ）", composePhoneRecordText({ object: " ", property: null, report: "【不在】" }) === "【不在】");
+ok("記録の1行: 結果が空なら空", composePhoneRecordText({ object: "募集状況", property: "A", report: " " }) === "");
+ok("札の初めの値: open だけ", callTagPrefillOf({ s: "open", o: "募集状況", p: "メゾン北 302", h: 3 })?.property === "メゾン北 302" && callTagPrefillOf({ s: "in_hand", o: "募集状況", h: 3 }) === null && callTagPrefillOf({ s: "closed", o: "募集状況" }) === null);
+ok("札の初めの値: 24時間を過ぎた・中身なし・形違いは null", callTagPrefillOf({ s: "open", o: "募集状況", h: 30 }) === null && callTagPrefillOf({ s: "open", o: null, h: 1 }) === null && callTagPrefillOf(null) === null && callTagPrefillOf("x") === null);
+ok("札の初めの値: 部屋が無くても何をだけで出す", callTagPrefillOf({ s: "open", o: "入居時期", h: 1 })?.object === "入居時期");
 console.log(`staff-call-note: ${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);
