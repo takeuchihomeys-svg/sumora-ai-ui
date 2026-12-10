@@ -57,6 +57,8 @@ export type ExamSpec = {
   id: string; type: string; tags?: string[]; source: string; conv: string; at: string;
   /** 2026-11-28 作業員L（台帳 #861）: 「こちらの通の後」の番（最後のお客様の通の後にこちらの通があり、お客様の返事が無いまま at になった番）。true の時だけ後ろのこちらの通も場面に残す */
   afterOurs?: boolean;
+  /** 2026-12-10 作業員C（L2 の TIERS_READY_INITIAL_COST_NO_RENT・竹内さんの決め 12/10）: その番の時点で行が無かったが、入口を直せば行がある番の条件（PC_FIELDS の一部・伏せる）。有れば巻き戻しの代わりに使う（pcAsOf.note=assumed） */
+  pcAssume?: Record<string, unknown>;
   accept: string[]; mustNot?: string[]; asks?: ExamAsk[]; ng?: string[]; why: string; addedAt?: string; addedBy?: string;
   /** 決まりが入ったら正解が変わる番（10/08: 出し切り＝search-exhausted が入ったら全力サポートだけ。brain-exam.ts の acceptOf） */
   acceptWhen?: { searchExhausted?: string[]; /** 10/09: 全力サポートが正解の時の依頼（答え方は aix＝AIX の文で応える） */ searchExhaustedAsks?: ExamAsk[]; note?: string };
@@ -255,6 +257,10 @@ export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string
       pcAsOf = r.asOf;
       if (r.pc) pc = Object.fromEntries(PC_FIELDS.map((k) => { const v = r.pc![k]; return [k, PC_BLANK.has(k) ? null : typeof v === "string" ? mask(v) : v ?? null]; }));
     }
+  }
+  if (spec.pcAssume) { // 仮の条件の行（入口の直しの後の形）。巻き戻しの結果より優先
+    pc = Object.fromEntries(PC_FIELDS.map((k) => { const v = spec.pcAssume![k]; return [k, typeof v === "string" ? mask(v) : v ?? null]; }));
+    pcAsOf = { createdAfter: false, rolledBack: [], sentAt: "none", sendCount: "kept", note: "assumed" };
   }
   const custText = cust.map((m) => m.text ?? "").join("\n");
   const prevStaff = [...ctx].reverse().find((m) => m.sender !== "customer");
@@ -455,7 +461,7 @@ async function addBatch() {
   const skipped: string[] = [];
   for (const it of items) {
     if (!it.conv || !it.at || !it.type || !it.accept?.length || !it.why) { skipped.push(`${it.conv}: 必須が無い`); continue; }
-    if (spec.some((s) => s.conv === it.conv && Math.abs(ms(s.at) - ms(it.at)) < 60_000)) { skipped.push(`${it.conv} ${it.at}: もう入っている`); continue; }
+    if (spec.some((s) => s.conv === it.conv && Math.abs(ms(s.at) - ms(it.at)) < 60_000 && !!s.pcAssume === !!it.pcAssume)) { skipped.push(`${it.conv} ${it.at}: もう入っている`); continue; }
     const s: ExamSpec = { ...it, id: `q${String(n + 1).padStart(3, "0")}`, addedAt: new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10), addedBy: it.addedBy ?? "brain-exam-add --add-batch" } as ExamSpec;
     const built = await buildProblem(s);
     if (typeof built === "string") { skipped.push(`${it.conv} ${it.at}（${it.type}）: ${built}`); continue; }
