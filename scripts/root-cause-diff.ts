@@ -9,6 +9,7 @@
 //       過去の型は root_layer_past:<層>:<型の鍵>（今も直近に出る型）か root_layer_fixed:…（直近に出ない＝直った）に積む。全部読み切れば止まる
 //   DeepSeek（--llm-budget=<ドル>・既定 0＝決定論だけ）: 差を部分に分ける所だけ（名前・電話・住所を伏せた文だけ渡す）。上限を超えたら決定論の分け方で続ける
 //   生成の前の往復の型（pregen）の型ごとの行は作業員D（brain_dir_loss:by）が書く。F は層の合計の detail.pregen_by_D に件数だけ
+//   返信の番だけ（entry_source が aix_* の AIX の文は除く＝控えに生成の記録が無い・言い回しの学びは cron/aix-analyze-diffs の受け持ち。12/10 の 7日で aix_action 131・aix_property 15 が控え無し、line_reply 88 は全部控えあり）
 //   day＝晩の鍵（JST の日付を12時で切った日＝22時と翌2時は同じ日）。会話 id は頭8字だけ。本文は出力の json（exam-cache・リポジトリの外）に伏せて短く
 // 実行（重い読み＝夜 22時〜8時だけ）:
 //   npx tsx --env-file=.env.local scripts/root-cause-diff.ts [--days=30] [--write] [--llm-budget=0] [--examples=5]
@@ -40,7 +41,7 @@ const L: LedgerLookup = {
 };
 
 type Ex = { id: string; conversation_id: string; created_at: string; customer_message: string | null; ai_draft: string; sent_reply: string;
-  raw: string | null; ee: unknown; bdir: string | null; erd: string | null; cell: string | null; misses: unknown; lsh: string | null; mats: string | null; scm: string | null };
+  raw: string | null; ee: unknown; bdir: string | null; erd: string | null; cell: string | null; misses: unknown; lsh: string | null; mats: string | null; scm: string | null; bsd: string | null; bdm: string | null; bss: string | null };
 
 /** 名前（〇〇さん・様）・電話・住所を伏せる */
 const NAME_HON_RE = /[一-龥ぁ-んァ-ヶーA-Za-zＡ-Ｚａ-ｚ]{1,12}(?=さん|様|ちゃん|くん)/g;
@@ -115,8 +116,8 @@ async function main() {
   const rows: Ex[] = [];
   for (let off = 0; ; off += 200) {
     const { data, error } = await sb.from("ai_reply_examples")
-      .select("id, conversation_id, created_at, customer_message, ai_draft, sent_reply, raw:reply_context_snapshot->postprocess->>rawGen, ee:reply_context_snapshot->postprocess->exitEdits, bdir:reply_context_snapshot->>brainReplyDirection, erd:reply_context_snapshot->>effectiveReplyDirection, cell:reply_context_snapshot->turnPair->>ruleId, misses:reply_context_snapshot->turnContract->misses, lsh:reply_context_snapshot->>lastStaffMsgHead, mats:reply_context_snapshot->>materials, scm:reply_context_snapshot->>sceneMaterials")
-      .gte("created_at", from).lt("created_at", to).eq("was_ai_modified", true).not("ai_draft", "is", null).not("sent_reply", "is", null)
+      .select("id, conversation_id, created_at, customer_message, ai_draft, sent_reply, raw:reply_context_snapshot->postprocess->>rawGen, ee:reply_context_snapshot->postprocess->exitEdits, bdir:reply_context_snapshot->>brainReplyDirection, erd:reply_context_snapshot->>effectiveReplyDirection, cell:reply_context_snapshot->turnPair->>ruleId, misses:reply_context_snapshot->turnContract->misses, lsh:reply_context_snapshot->>lastStaffMsgHead, mats:reply_context_snapshot->>materials, scm:reply_context_snapshot->>sceneMaterials, bsd:reply_context_snapshot->>brainStrategyDirection, bdm:reply_context_snapshot->>brainDirMissing, bss:reply_context_snapshot->>brainStrategySource")
+      .gte("created_at", from).lt("created_at", to).eq("was_ai_modified", true).not("entry_source", "like", "aix%").not("ai_draft", "is", null).not("sent_reply", "is", null)
       .order("created_at", { ascending: true }).range(off, off + 199);
     if (error) { console.error("読めない:", error.message); process.exit(1); }
     rows.push(...((data ?? []) as Ex[]));
@@ -152,7 +153,8 @@ async function main() {
   for (const r of turns) {
     const t: RootTurn = {
       customer: String(r.customer_message ?? ""), draft: String(r.ai_draft), sent: String(r.sent_reply), rawGen: firstRaw(r.raw),
-      brainDir: r.bdir, effectiveDir: r.erd, cell: r.cell, tcMisses: asArr<string>(r.misses).map(String),
+      // 12/10: last_brain_meta の方針で生成した番は brainStrategyDirection に残る（それより前の番は理由だけ brainStrategySource で分ける）
+      brainDir: r.bdir || r.bsd || null, noDirReason: r.bdm ?? (r.bss === "last_brain_meta" ? "last_brain_meta_only" : r.bss === "none" ? "no_brain" : r.bss ? "meta_without_direction" : "no_snapshot"), effectiveDir: r.erd, cell: r.cell, tcMisses: asArr<string>(r.misses).map(String),
       exitEdits: asArr<{ exit?: string; removed?: string[]; added?: string[] }>(r.ee).map((e) => ({ exit: String(e.exit ?? ""), removed: asArr<string>(e.removed), added: asArr<string>(e.added) })),
       ds: lastBefore(dsOf.get(r.conversation_id), r.created_at)?.ds ?? null,
       knownText: [r.lsh, r.mats, r.scm].filter(Boolean).join("\n"),
