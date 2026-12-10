@@ -199,7 +199,8 @@ async function prodHealthy(): Promise<{ ok: boolean; why: string }> {
     const max = Number(process.env.EXAM_PROD_FAIL_MAX ?? "5");
     const cap = prodHealthCap(max);
     const [llm, cron] = await Promise.all([
-      healthDb().from("llm_usage_logs").select("id").gte("created_at", since).not("env", "like", "%test%").not("route", "like", "script:%").or("status.gte.500,status.eq.0").limit(cap),
+    // 12/11: 手元の実行（env local・local:*）が Claude を止めた記録（model test-blocked・status 0）は本番の失敗ではない。数えると試験が自分を止める（12/11 03:29〜 392件で係が止まった）
+      healthDb().from("llm_usage_logs").select("id").gte("created_at", since).not("env", "like", "%test%").not("env", "like", "local%").not("route", "like", "script:%").or("status.gte.500,status.eq.0").limit(cap),
       healthDb().from("cron_run_logs").select("id").gte("started_at", since).eq("ok", false).limit(cap),
     ]);
     // 読めない時の扱いは前と同じ（どちらも 0 として数える）
