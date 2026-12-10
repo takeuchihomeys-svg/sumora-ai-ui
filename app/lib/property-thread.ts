@@ -32,7 +32,8 @@ import { customerSharedPropertyNames, customerNamedAfterShare, type NamedAfterSh
 import { collectStaffFreeRent, staffFreeRentFor, type StaffFreeRentFact } from "./staff-free-rent";
 // 2026-10-09 主語の抜けた発言の物件の候補（turn-referent.ts・既定 on・PROPERTY_REFERENT_FALLBACK=off で止まる）
 import { resolveTurnReferent, turnReferentEnabled, turnReferentLines, isAnchorRefSearchTurn, anchorRefLines, type ReferentMention, type TurnReferent } from "./turn-referent";
-import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（PROPERTY_REF_ANCHOR_HINT・既定 off）
+import { stagedOnGlobal } from "./staged-global";
+import { narrowSameBuilding } from "./same-building-focus"; // 2026-12-10 作業員F（PROPERTY_THREAD_SAME_BUILDING_FOCUS・既定 off・はたけ 54f412ce） // 2026-12-09 作業員F（PROPERTY_REF_ANCHOR_HINT・既定 off）
 // 2026-10-16 このお部屋でもう伝えた事・募集状況の鮮度・目安（property-told.ts・PROPERTY_TOLD_NOTE=off）
 import { roomToldOf, roomToldLines, propertyToldEnabled, type RoomTold } from "./property-told";
 
@@ -407,7 +408,7 @@ export function resolvePropertyThreads(input: PtInput): PropertyThreadState {
         }
         if (!target && q.text) target = roomsNamedIn(q.text)[0] ?? null;
       }
-      if (!target) { const named = roomsNamedIn(text); if (named.length === 1) { target = named[0]; by = "named"; } }
+      if (!target) { const named0 = roomsNamedIn(text); const named = named0.length > 1 && stagedOnGlobal("PROPERTY_THREAD_SAME_BUILDING_FOCUS") ? narrowSameBuilding(named0, text, m.created_at) : named0; if (named.length === 1) { target = named[0]; by = "named"; } }
       // 2026-10-08 お客様が送ってきた物件（SUUMO 等の画面・資料の画像の書き起こし）: 知らない物件でも1件の物件として残す（持ち込み）
       if (!target && originOn && /^\s*\[画像\]/.test(text)) {
         const sp = extractScreenshotProperty(text);
@@ -430,7 +431,9 @@ export function resolvePropertyThreads(input: PtInput): PropertyThreadState {
       push(target, { at: m.created_at, kind: "customer_ask", topic, by, text: Array.from(text.replace(/\s+/g, " ")).slice(0, 40).join("") });
       customerAsks.push({ r: target, at: m.created_at, topic });
     } else if (m.sender === "staff" && m.text && !isImage(m)) {
-      const named = roomsNamedIn(m.text);
+      const named0 = roomsNamedIn(m.text);
+      // 2026-12-10 作業員F: 建物の名前だけで同じ建物の複数のお部屋に当たった時は、今話しているお部屋に絞る（same-building-focus.ts・既定 off）
+      const named = stagedOnGlobal("PROPERTY_THREAD_SAME_BUILDING_FOCUS") ? narrowSameBuilding(named0, m.text, m.created_at) : named0;
       for (const r of named) staffTextMentions.push({ at: m.created_at, roomKey: r.key, display: r.ref.display, by: "ours" });
       if (named.length !== 1) continue;
       const r = named[0];
