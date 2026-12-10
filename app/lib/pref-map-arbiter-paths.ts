@@ -67,6 +67,8 @@ export async function gatePrefMapPath(
       args = { ...args, conds: (await import("./cond-text-numeric")).withTextNumericFill(args.conds, args.current, { convId: args.convId ?? null, writer: args.writer }) };
       // 2026-12-10 作業員L2（ZERO_INITIAL_COST_COND 既定 off・KB 0dfb586e）: 言い切りの「初期費用ゼロ」が新しく足されたら preferences に「敷金礼金なし（初期費用ゼロ）」を足す（拡張の敷礼なしの網に当たる形・zero-initial-cost.ts）
       args = { ...args, conds: (await import("./zero-initial-cost")).withZeroInitialFill(args.conds, args.current, (await import("./cond-text-numeric")).addedText, { convId: args.convId ?? null, writer: args.writer }) };
+      // 2026-12-10 作業員L2（EXT_COND_WORDS_FILL 既定 off）: 拡張の網に当たらない言い方（敷金礼金無し・トイレ風呂別・ペット可の文で列 pet が false）を網の語・列に寄せる（ext-cond-words.ts）
+      args = { ...args, conds: (await import("./ext-cond-words")).withExtCondFill(args.conds, args.current, (await import("./cond-text-numeric")).addedText, { convId: args.convId ?? null, writer: args.writer }) };
       if (!prefMapArbiterPathsOn()) return args.conds;
       const { applyPrefMapWriteArbiter } = await import("./pref-map-write-arbiter-server");
       const kept = withCompanionsDropped(args.conds, await applyPrefMapWriteArbiter(db, {
