@@ -69,6 +69,8 @@ export async function gatePrefMapPath(
       args = { ...args, conds: (await import("./zero-initial-cost")).withZeroInitialFill(args.conds, args.current, (await import("./cond-text-numeric")).addedText, { convId: args.convId ?? null, writer: args.writer }) };
       // 2026-12-10 作業員L2（EXT_COND_WORDS_FILL 既定 off）: 拡張の網に当たらない言い方（敷金礼金無し・トイレ風呂別・ペット可の文で列 pet が false）を網の語・列に寄せる（ext-cond-words.ts）
       args = { ...args, conds: (await import("./ext-cond-words")).withExtCondFill(args.conds, args.current, (await import("./cond-text-numeric")).addedText, { convId: args.convId ?? null, writer: args.writer }) };
+      // 2026-12-10 作業員L2（EXT_COND_COLUMN_FILL 既定 off）: 文にだけある構造（鉄骨造・鉄筋造・木造NG）を列 structure_types へ（自動・一括の検索は列だけ読む・ext-cond-columns.ts）。広さは F の COND_TEXT_NUMERIC_FILL が上で書く
+      args = { ...args, conds: (await import("./ext-cond-columns")).withExtCondColumnFill(args.conds, args.current, (await import("./cond-text-numeric")).addedText, { convId: args.convId ?? null, writer: args.writer }) };
       if (!prefMapArbiterPathsOn()) return args.conds;
       const { applyPrefMapWriteArbiter } = await import("./pref-map-write-arbiter-server");
       const kept = withCompanionsDropped(args.conds, await applyPrefMapWriteArbiter(db, {
