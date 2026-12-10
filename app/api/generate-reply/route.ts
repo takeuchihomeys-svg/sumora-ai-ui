@@ -395,6 +395,7 @@ import { headNote } from "@/app/lib/compose-head";
 import { phraseCatalogNote, formSlotsNote } from "@/app/lib/compose-phrase-catalog";
 import { sendbackOf } from "@/app/lib/sendback-watch"; // 2026-12-10 作業員C: 送り返しの札（記録だけ）
 import { stagedOnGlobal } from "@/app/lib/staged-global"; // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）
+import { aixTemplateVerbatimOn, verbatimTemplateText } from "@/app/lib/aix-template-verbatim"; // 2026-12-10 作業員D（KB 1eba4f39）: AIX の続きの決まった文はテンプレートのまま（AIX_TEMPLATE_VERBATIM・既定 off）
 import { composePlanRowsV2On, buildPlanRowsV2, planRowsV2Note, planRowsV2Digest } from "@/app/lib/compose-plan-rows-v2";
 // 2026-11-13 作業員10（COMPOSE_BRIEF_ROLES・既定 off）: 統括の指示書の役目ごとの欄（briefForRole）を書き手への注記に
 import { briefRolesNote } from "@/app/lib/compose-brief-roles";
@@ -3479,6 +3480,16 @@ async function handleGenerateReply(req: NextRequest) {
     if (aixSourceMessage) preprocessedTemplate = applyPickerToTemplate(preprocessedTemplate, aixPickerMode);
     // 2026-09-27 検証の指摘: テンプレ原文の崩れた締め（お気に召されたお部屋ご都合）を、スタッフの多数派の形にして見せる（入口だけ・出口は書き換えない）
     if (aixSourceMessage) preprocessedTemplate = fixTemplateClosing(preprocessedTemplate);
+  }
+  // 2026-12-10 作業員D（統括役の最優先・竹内さん 12/10 18:05 KB 1eba4f39「申込への次におくるAIXテンプレート…毎回この文のニュアンスの部分が選ばれていない」）:
+  //   竹内さんがテンプレートの文のまま送っている決まった文（②申込時フォーマット（続き）等・app/lib/aix-template-verbatim.ts）は LLM で書き直さずテンプレートの文のまま返す。
+  //   書き直しでマスキングの一文が消え・締めが他のスタッフの「お申込み可能です」に変わっていた。穴のある文は対象外。AIX_TEMPLATE_VERBATIM（段階・既定 off）
+  if (isTemplateOptimize && aixTemplateVerbatimOn()) {
+    const vt = verbatimTemplateText({ category: templateCategory, label: templateLabel, text: templateText });
+    if (vt) {
+      console.log(JSON.stringify({ tag: "generate-reply:template-verbatim", conversationId: conversationId ?? null, label: templateLabel.slice(0, 40) }));
+      return new Response(vt, { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    }
   }
 
   // 初回例外（first_reply exemption）: 真の初回（スタッフの非AIXテキスト返信ゼロ）は

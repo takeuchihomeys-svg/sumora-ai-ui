@@ -56,6 +56,7 @@ import { orderSheetLines } from "./lib/sheet-order";
 import { isHoleReachDay, holesNotReached, holesMaxNew, type HoleRow } from "./lib/hole-reach-weekly";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { brainLossBlock } from "./lib/brain-loss-block"; // 2026-12-10 作業員D: ブレインの手が文で消える型の上位5（読むだけ）
+import { aixRootBlock } from "./lib/aix-root-block"; // 2026-12-10 作業員D: AIX のボタン・ピッカー 竹内さんの押した物 vs ブレインの予測（読むだけ・KB 8f01c623）
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -166,6 +167,10 @@ async function main() {
     : null;
   if (offBl) { const { offHeadline } = await import("./lib/off-backlog"); lines.push(offHeadline(offBl.r.head), ""); }
   if (cacheLines.top.length) lines.push(...cacheLines.top, "");
+  // 2026-12-10 作業員D（統括役・竹内さん 12/10 夕「仕組みちゃんとして強化していくようにする」）: 質の仕組みが静かに止まっていないか（昨夜の書き・遡りの進み・台帳の行と段・直した型の効き目）。
+  //   赤は一番上（統括役の朝の見回りが最初に拾う所）・1行は質のブロックの先頭。読むだけ・費用0（scripts/lib/quality-chain-health.ts）
+  const qHealth = !only ? await (async () => { try { const m = await import("./lib/quality-chain-health"); return await m.qualityChainHealth(sb as never); } catch (e) { return { line: `- 質の仕組みが回ったか: 読めない（${String(e).slice(0, 60)}・作業員D）`, reds: [`🔴 質の仕組みの点検が読めない（${String(e).slice(0, 60)}）`] }; } })() : null;
+  if (qHealth?.reds.length) lines.push(`## 🔴 質の仕組みが止まった・効いていない（${qHealth.reds.length}件・quality-chain-health）`, ...qHealth.reds.map((x) => `- ${x}`), "");
 
   // 1 方針
   const { data: ptr } = await sb.from("owner_pointers").select("id,kinds,areas,said_at,state,quote,kb_draft,source").neq("state", "closed").limit(2000);
@@ -362,7 +367,9 @@ async function main() {
     // 2026-12-10 作業員D（統括役の最優先・竹内さん 12/10 17:13 KB 5c6adef9／17:20 KB 9ae2c7ec／17:35「過去３０位置よりもさかのぼって質上げていく」）:
     //   ブレインの読み・手が文で消える型の上位5（読むだけ・数えは夜の scripts/audit-brain-direction-loss.ts＝D の brain_dir_loss と F の root-cause-diff＝root_layer:*）。
     //   直近30日と全期間（遡りの印）・前日比・実例・台帳の状態（材料に下げる案あり／試験待ち／段上げ済み）・どちらの台帳にも無い鍵は「台帳の行の案」
+    if (qHealth) lines.push(qHealth.line);
     try { lines.push(...(await brainLossBlock(sb as never))); } catch (e) { lines.push(`- ブレインの手が文で消える型: 読めない（${String(e).slice(0, 60)}・作業員D）`); }
+    try { lines.push(...(await aixRootBlock(sb as never))); } catch (e) { lines.push(`- AIX のボタン・ピッカー（竹内さん vs ブレイン）: 読めない（${String(e).slice(0, 60)}・作業員D）`); }
     // 2026-11-29 作業員A（台帳 #883・統括役「shadow の数を朝の1枚に・見てから on を決める」）: 内覧の記録を会話にそろえる計画（書いていない）
     try {
       const { data: vq } = await sb.from("quality_daily").select("day,metric,value,n,detail").like("metric", "viewing_sync:%").order("day", { ascending: false }).limit(12);

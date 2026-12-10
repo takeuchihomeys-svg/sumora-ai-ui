@@ -139,6 +139,7 @@ import { aixSecondFocusOn, aixSecondFocusLine } from "@/app/lib/aix-second-focus
 import { aixSecondDecidedOn, aixSecondDecidedNote } from "@/app/lib/writer-decided-lines";
 import { routeAimNoteForWriter } from "@/app/lib/route-record";
 import { secondAppealJudgeOn, secondFormScene, appealJudgePrompt, parseAppealJudge, judgedAppealNote, appealJudgeSystem, secondAppealCountBySceneOn, equipmentRichOf, countAppeals, overAppealCount, closingCandidatesOf, type AppealJudge } from "@/app/lib/second-appeal-judge";
+import { aixTemplateVerbatimOn, isApplyStep2Moment, verbatimTemplateText, APPLY_CATEGORY, APPLY_STEP2_LABEL } from "@/app/lib/aix-template-verbatim";
 import { secondWishGapEnabled, resolveWishAreaGap, rentTotalOfFirst, planOfFirst, cheapVsMarket, buildSecondWishGapNote, planGroupOf, ensureWishGapOpening, type WishGap } from "@/app/lib/recommend-second-wish-gap";
 
 export const maxDuration = 60;
@@ -552,6 +553,27 @@ export async function POST(req: NextRequest) {
 
   if (!actionType && !actionCategory) {
     return NextResponse.json({ ok: false, error: "actionType or actionCategory is required" }, { status: 400 });
+  }
+
+  // 2026-12-10 作業員D（竹内さん KB 1eba4f39・申込②のニュアンス）: 申込フォーマットを送った直後の ✨ は、②申込時フォーマット（続き）のテンプレートの文のまま返す
+  //   （竹内さんは 10/20〜12/10 の9通中8通がテンプレートの文のまま・✨は 27通中マスキングの一文 2）。LLM を呼ばない。スイッチ AIX_TEMPLATE_VERBATIM（既定 off・app/lib/aix-template-verbatim.ts）
+  if (aixTemplateVerbatimOn() && isApplyStep2Moment({ category: actionCategory, sentMessage, recent: (recentMessages ?? []) as Array<{ sender?: string; text?: string | null }> })) {
+    try {
+      const { data: rows } = await supabase.from("templates").select("id, category, label, text").eq("category", APPLY_CATEGORY).eq("label", APPLY_STEP2_LABEL).limit(5);
+      const hit = ((rows ?? []) as Array<{ id: string; category: string; label: string; text: string }>).map((r) => ({ id: r.id, text: verbatimTemplateText(r) })).find((r) => r.text);
+      if (hit?.text) {
+        console.log(JSON.stringify({ tag: "aix-template-generate:template-verbatim", conversationId: conversationId ?? null, template: String(hit.id).slice(0, 8) }));
+        if (conversationId) {
+          const vtext = hit.text;
+          after(async () => {
+            try {
+              await supabase.from("aix_generate_log").insert({ action_type: actionType ?? actionCategory ?? null, conversation_id: conversationId, status: "generated", generated_text: vtext.slice(0, 2000), conditions_snapshot: { source: "aix-template-generate", verbatim_template: hit.id } });
+            } catch { /* 記録だけ */ }
+          });
+        }
+        return NextResponse.json({ ok: true, text: hit.text });
+      }
+    } catch { /* テンプレートが読めない時はいつもの生成に進む */ }
   }
 
   // ── 顧客名の確定（generate-reply と同一の妥当性ゲート + DBフォールバック）──────

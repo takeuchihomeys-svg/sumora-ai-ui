@@ -12159,7 +12159,12 @@ export default function Home() {
             // テンプレート選択ログ（phase=select）を記録。送信時に修正有無を追記
             // CRIT-01修正: 先に PENDING 状態をセットして race condition を防ぐ
             // (fetch の .then() より executeSend が先に動くと null のまま phase=sent が消滅する問題)
-            if (templateId) {
+            // 2026-12-10 作業員D（竹内さん KB 1eba4f39・申込②のニュアンス）: 10/01 から【AIX】カテゴリの例のテンプレートは折りたたみ・✨の生成が主になったが、
+            //   ✨の「この文を使う」は templateId を渡さない（TemplateModal の onSelect(…, undefined, true)）ので、この記録が 10/08 から実質止まり、
+            //   テンプレート最適化の手本（template-optimize-examples-server）と週の学習に竹内さんの実送信が1件も届かなくなった。
+            //   ✨で入れた【AIX】の文も template_id なし（＝✨の印）で記録する。template_id を見る集計は null を外す（記録だけ・判断と文は変えない）
+            const aiGenPick = !templateId && !!category?.includes("AIX") && !!label?.startsWith("【AI生成】");
+            if (templateId || aiGenPick) {
               // CHAIN-2: チェーンセッションを取得（AIX未経由の連続テンプレ送信もここで自動発行して束ねる）
               const chainSession = getOrCreateAixSession(selectedConversation.id);
               templateSelectionMetaRef.current = {
@@ -12168,7 +12173,7 @@ export default function Home() {
                 wasAdapted: wasAdapted ?? false,
                 conversationStatus: selectedConversation.status ?? "unknown",
                 convId: selectedConversation.id,
-                templateId,
+                templateId: templateId ?? "",
               };
               fetch("/api/learn-template-selection", {
                 method: "POST",
@@ -12177,7 +12182,7 @@ export default function Home() {
                   phase: "select",
                   conversation_id: selectedConversation.id,
                   conversation_status: selectedConversation.status ?? "unknown",
-                  template_id: templateId,
+                  template_id: templateId ?? null,
                   template_category: category ?? null,
                   recommended_rank: recommendedRank ?? null,
                   was_recommended: (recommendedRank ?? null) !== null,
