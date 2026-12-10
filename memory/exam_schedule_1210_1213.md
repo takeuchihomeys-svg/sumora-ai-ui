@@ -171,3 +171,32 @@
 - 617＋871＋872 の `--eff=q464` でよい。872 の効きは本番の影の比べで見る。悪化0 の確かめを優先する。
 - #621 は、作業員D の問題の追加が 12/11 の昼までに無ければ、12/12 か 12/13 に回す。
 - 12/11 の台本は、12/10 の朝の結果を見てから作る。
+
+## built_off (b) の束の晩（2026-12-10 作業員D 経由の統括役の決め・作業員C が入れた）
+
+- 束①〜⑦と⑨を、12/11 から順に入れる。⑧（#829・#379・#468）は、確かめ方が決まるまで入れない。
+- 1晩の上限は $10。この束には1晩 ≒$6 まで使う（他の作業員と揺れの積み直しの空きを残す）。`--force` は使わない。
+- 見込みは built_off_triage_1209.md の額（1問 ≒$0.12・悪化ありは ×1.5）。
+- すでに予定にある物は二重に積まない。
+  - #617・#873・#1024: 12/10。
+  - #871・#872（#617 と組）: 12/11 ④。
+  - #621: 12/11 ⑤。
+  - #573: 統括役が pct:50 にしたので外した。
+- **効く問題が台帳の辞書に無い物（triage の組4）**: 積む前の日の昼に、効く問題（`--eff`）を決める。決めないと、関所で「余地0」で止まる。
+  - 該当: #625・#614・#747・#229・#578・#855・#590・#589・#595・#465・#674・#681・#211・#15・#53・#307・#367。
+  - #575 は D の q045・q174・q418・q435 を使う。#576 は D の18問を使う。
+- 名簿に無かった27本は、10105a177（D）で段の名簿に足した。積むのは、それが main に入ってから（env の =on で積める）。
+
+| 晩 | 並び（上から・係の上限に入る物から） | 見込み |
+|---|---|---|
+| 12/11（既存 ≒$5.1〜5.6 の後ろ） | ⑥ #304 COMPANY_FACT_SCREENING_DAYS_UNIFY（道の悪化あり・repeat 3）→ #175 BRAIN_READ_CANDIDATES（loadTimeOnly）→ #179 CONDITION_SHAPE_KEEP_FIRST_ONLY | +$1.5 ≒ 計 $7.1 |
+| 12/12（既存 ≒$1.5〜3 の後ろ） | ① #612 ACK_PICKUP_AIX_PATH＋#625 ACK_FORM_COUNT_WITH_AIX（組・効く8／守り11）→ #626 BRAIN_RULE6_OPEN_PROMISE（loadTimeOnly・q559 込み）→ #737 ROUTE_MOVE_IN_LATER_SPLIT → #167 BRAIN_RULES_678_FACTS（q024・loadTimeOnly）→ #113 BROUGHT_SCREENING_NO_PROMISE | +$4.5 ≒ 計 $6〜7.5 |
+| 12/13 | ③ #40 BRAIN_DEMOTE_SEARCH_EXHAUSTED（出し切り7問）→ #97 TWO_STAGE_STAMP_ACK → #229 TWO_STAGE_ACK_NO_CHECK → #574 BRAIN_LAYOUT_ASK_TEMPORARY（q077）→ #575 BRAIN_FAR_OTHER_FIRST → #576 BRAIN_GUARANTOR_WORDING（18問）／① #614 BRAIN_AIX_CATALOG_MAP → #439 INFO_FILL_MAP | ≒ $6.4 |
+| 12/14 | ② #875 BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3（q045・repeat 3）／① #747 MATERIAL_PRIORITY／⑥ #246 LATENT_FIVE（loadTimeOnly）→ #195 COMPOSE_PHRASE_CATALOG → #271 COMPOSE_PLAN_ROWS_V2／⑦ #69 SENT_CONFIRMED_NOTE・#88 VIEWING_CONFIRMED_ACK_WAIT（`--flaky=q015`） | ≒ $7.1 |
+| 12/15 | ④ #578 SITUATION_TIMELINE_WIDE＋#855 SITUATION_WRITER_TIMELINE_PROMISES（組）→ #590 TIMELINE_VIEWING_HOLD → #589 VIEWING_CONFIRMED_ONLY → #595 BRIEF_CARRY_TO_WRITER → #465 BRIEF_FILL_FROM_TYPE → #674 BRIEF_READ_EXTRA | ≒ $5.8 |
+| 12/16 | ④ #681 TURN_READ → #211 BRAIN_RELATIVE_DATES（束で試験してから all）／⑨ #15 TURN_ELAPSED_TWO_CHOICE → #53 COST_Q_OTHER_UNSENT → #307 BRAIN_OWNER_BOOK_ONLY_BASE → #815 ACK_SOFT_NEXT | ≒ $6.1 |
+| 12/17 | ⑤ AIX の文（exam-aix-text・1本 ≒$0.30）: #421 → #438 → #38 → #51 → #75 → #94 → #283 → #329 → #135 → #367（≒$0.96）。⑨ #330 PICKUP_FOCUS_ONE（AIX の文）。#827 AIX_BRAIN_READ_CARD は d-card-first-1210 の結果次第 | ≒ $4.3 |
+
+- 悪化が出た物は、次の空いた晩に `--repeat=3` で1回だけ積み直す。
+- 12/12 の Claude の確かめが膨らんだ時は、12/12 の① の後ろ2本（#167・#113）を 12/13 に回す。
+- ⑤ の文が変わる物は、試験の後に提案タブを通す。
