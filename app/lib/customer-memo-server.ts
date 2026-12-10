@@ -34,7 +34,7 @@ import { PARALLEL_MEMO_ID, PARALLEL_MEMO_ON, PARALLEL_MEMO_OFF } from "@/app/lib
 import { ledgerMemoSyncEnabled, ledgerMemoItems, mergeLedgerMemo, isLedgerMemoItem } from "@/app/lib/ledger-memo";
 import { sentLedgerBindEnabled, itemsFromLedger, explainedItemsOf, type LedgerLike } from "@/app/lib/sent-ledger-bind";
 // 2026-12-10 竹内さんの決定（電話の後はスタッフが内容を入れる）: 電話の内容の行（callnote:）。材料に載せるのは STAFF_CHECK_NOTE_MATERIAL（既定 off）の時だけ
-import { CALL_NOTE_ID_PREFIX, isCallNoteId, callNotesFromMemo, staffCallNotesFromMemo, composeCallNoteText, normalizeCallNoteInput, type CallNoteInput, type StaffCallNote } from "@/app/lib/staff-call-note";
+import { isCallNoteId, callNotesFromMemo, staffCallNotesFromMemo, type StaffCallNote } from "@/app/lib/staff-call-note";
 import { maskedCallNoteMaterial } from "@/app/lib/staff-call-note-server";
 
 /**
@@ -279,29 +279,7 @@ export async function applyStaffMemoEdit(conversationId: string, edit: { op: "ad
 }
 export { toldRuleId };
 
-/**
- * 2026-12-10 竹内さんの決定（電話の後はスタッフが内容を入れる）: 画面の「📞 電話の内容を入れる」の保存。
- *   お客様のメモの1行（id=callnote:…・kind=call・locked）。入れた人＝端末の書き手（staff_devices.writer）・時刻＝sourceAt。
- *   メモの注記と DeepSeek の読み取りには出さない（withoutCallNotes）。材料は STAFF_CHECK_NOTE_MATERIAL（既定 off）の時だけ
- */
-export async function addStaffCallNote(conversationId: string, input: CallNoteInput, by: string | null): Promise<{ ok: boolean; error?: string; id?: string; at?: string }> {
-  const n = normalizeCallNoteInput(input);
-  if (!n) return { ok: false, error: "結果の文が空" };
-  const memo = await loadCustomerMemo(conversationId);
-  const nowIso = new Date().toISOString();
-  const text = composeCallNoteText(n);
-  // 同じ中身を10分の中で二重に保存しない（二度押し）
-  if (memo.items.some((x) => isCallNoteId(x.id) && !x.retiredAt && x.text === text && Date.now() - Date.parse(x.sourceAt ?? x.updatedAt) < 10 * 60_000)) return { ok: false, error: "同じ中身がある" };
-  const id = `${CALL_NOTE_ID_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const items = [...memo.items, {
-    id, kind: "call" as const, text, property: n.property, sourceAt: nowIso, sourceQuote: null,
-    sourceBy: "staff" as const, certainty: "sure" as const, expiresAt: null, origin: "staff" as const, locked: true, retiredAt: null, updatedAt: nowIso,
-    object: n.object, by,
-  }];
-  const ok = await saveCustomerMemo(conversationId, { ...memo, items });
-  return ok ? { ok, id, at: nowIso } : { ok, error: "保存できない" };
-}
-
+// 2026-12-10 昼 統括役の決め（保存先を kind=call の1つにそろえる）: callnote: の行を書く addStaffCallNote は外した（読みは残す・本番は0行）
 /** 電話の内容（F の札 check-tag の LedgerInput.callNotes に渡す形 { at, text, object?, propertyName? }・新しい順）。読めない時は空
  *  12/10 昼から callnote: の行に加え、AIX【電話終了後】でスタッフが入れた kind=call の行も読む（入口を電話終了後の1つにした・staffCallNotesFromMemo） */
 export async function loadStaffCallNotes(conversationId: string): Promise<StaffCallNote[]> {
