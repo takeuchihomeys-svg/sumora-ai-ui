@@ -42,7 +42,26 @@ const t = (name: string, ok: boolean, extra?: unknown) => { if (ok) { pass++; co
   // 非 strict の食い違いは env の方（その行を控えから外す）
   const env2: Record<string, string | undefined> = { TEST_PS_OFF: "on" };
   const r2 = await useProdStages({ label: "t", load: async () => table, env: env2, refreshMs: 0 });
-  t("非 strict: 食い違いは env の方で読む", r2.envConflicts.length === 1 && stagedOn("TEST_PS_OFF", env2, { kind: "off" }) === true && !r2.rows.some((x) => x.switch_name === "TEST_PS_OFF"));
+  t("非 strict: 食い違いは env の方で読む（起動の前に入れた env）", r2.envConflicts.length === 1 && stagedOn("TEST_PS_OFF", env2, { kind: "off" }) === true);
+  // 12/10 統括役: 表で off の物を、起動の後に台本が env=on にした時も on で読む（off/on を比べる台本の on の回）
+  const env3: Record<string, string | undefined> = {};
+  const r3 = await useProdStages({ label: "t", load: async () => table, env: env3, refreshMs: 0 });
+  t("起動の後: env なしは表の off", stagedOn("TEST_PS_OFF", env3, { kind: "all" }) === false);
+  env3.TEST_PS_OFF = "on";
+  t("起動の後に env=on → on（表 off より env）", stagedOn("TEST_PS_OFF", env3, { kind: "off" }) === true);
+  env3.TEST_PS_OFF = "off";
+  env3.TEST_PS_ALL_STAGE = "off";
+  t("起動の後に env=off／_STAGE=off → off（表 all より env）", stagedOn("TEST_PS_OFF", env3, { kind: "all" }) === false && stagedOn("TEST_PS_ALL", env3, { kind: "off" }) === false);
+  delete env3.TEST_PS_ALL_STAGE;
+  t("env を外せば表に戻る", stagedOn("TEST_PS_ALL", env3, { kind: "off" }) === true);
+  const { runWithSwitchStage } = await import("../../../app/lib/switch-stage");
+  env3.TEST_PS_OFF = "on";
+  t("入れ物の中（ctx）でも env が勝つ", runWithSwitchStage(r3.ctx!, () => stagedOn("TEST_PS_OFF", env3, { kind: "off" })) === true);
+  // strict（書き込みの台本）は表のまま: 起動の後の env は効かない
+  const env4: Record<string, string | undefined> = {};
+  await useProdStages({ label: "t", load: async () => table, env: env4, strict: true, refreshMs: 0 });
+  env4.TEST_PS_OFF = "on";
+  t("strict: 起動の後の env は表に負ける（今まで通り）", stagedOn("TEST_PS_OFF", env4, { kind: "off" }) === false);
   stopProdStagesRefresh();
   __setRolloutCacheForTest(null);
 

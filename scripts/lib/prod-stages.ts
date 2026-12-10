@@ -10,7 +10,9 @@
 //   ② 入れ物の外の読み（stagedOn の no-ctx の道＝SWITCH_NO_CTX_TABLE が all の時は前に読めた表で読む）が、この表で読むように控えを置き、30秒ごとに読み直す
 //      （控えは 5分で切れて、切れた間は env だけに戻るため。読み直しの timer は unref＝台本の終わりを止めない）
 //   ③ 会話 id が無いので、効くのは表の all と off だけ。pct の名前は off 側で読む＝この台本が import で届く pct の名前を起動時に1行で警告する
-//   ④ env で名前（NAME=on/off・NAME_STAGE）を入れていて表と食い違う時: strict は止める／それ以外は警告して env の方を使う（その名前の行を控えから外す）
+//   ④ env で名前（NAME=on/off・NAME_STAGE）を入れていて表と食い違う時: strict は止める（起動の時に見る）
+//      それ以外（setupLlmTest の道）は env を勝たせて警告だけ。起動の後に台本が env を入れた名前も、読む時に env を見て表の行を飛ばす
+//      （12/10 統括役: 表で off の物を env=on にして off/on を比べる台本が、表が勝つと on の回も off で回り「悪化0・効き0」の偽りになる）
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -47,6 +49,33 @@ export function envConflictsOf(rows: ReadonlyArray<RolloutOverride>, env: Record
     if (!same) out.push({ name: r.switch_name, env: String(raw).trim(), table: r.stage });
   }
   return out;
+}
+
+/** env がその名前を明示しているか（NAME_STAGE が段の字・NAME が on/off） */
+export function envExplicitStage(name: string, env: Record<string, string | undefined>): string | null {
+  const st = env[`${name}_STAGE`];
+  if (st != null && parseStage(String(st))) return String(st).trim();
+  const v = String(env[name] ?? "").trim().toLowerCase();
+  return v === "on" || v === "off" ? v : null;
+}
+/** 読む時に env が勝つ表（rollout の stageOf は overrides.find で行を探す＝env が明示した名前の行は見つからない扱いにする）。
+ *  同じ配列が入れ物の外の控え（lastKnownOverrides）と ctx.overrides の両方に入る。食い違いは名前ごとに1回だけ警告 */
+export function envYieldingRows(rows: RolloutOverride[], env: Record<string, string | undefined>, warn: (msg: string) => void = (m) => console.warn(m)): RolloutOverride[] {
+  const a = rows.slice();
+  const warned = new Set<string>();
+  Object.defineProperty(a, "find", {
+    enumerable: false,
+    value(this: RolloutOverride[], pred: (r: RolloutOverride, i: number, arr: RolloutOverride[]) => unknown, thisArg?: unknown) {
+      return Array.prototype.find.call(this, (r: RolloutOverride, i: number, arr: RolloutOverride[]) => {
+        if (!pred.call(thisArg, r, i, arr)) return false;
+        const e = envExplicitStage(r.switch_name, env);
+        if (e == null) return true;
+        if (envConflictsOf([r], env).length && !warned.has(r.switch_name)) { warned.add(r.switch_name); warn(`⚠ env と段の表が食い違う（${r.switch_name}: env=${e}・表=${r.stage}）＝env の方で読む`); }
+        return false;
+      });
+    },
+  });
+  return a;
 }
 
 /** 入口のファイルから import で届くファイルの中の、段で読む名前（stagedOn("X")・__switchStagedOn("X")・g("X")）を集める（DB なし・fs だけ） */
@@ -109,15 +138,16 @@ export async function useProdStages(opts: ProdStagesOpts = {}): Promise<ProdStag
     if (opts.strict) throw new Error(`${label} env と段の表が食い違う（${txt}）＝本番の保存物を書く台本なので止めた（env を外すか、表を直してから）`);
     console.warn(`${label} ⚠ env と段の表が食い違う（${txt}）＝この台本では env の方で読む`);
   }
-  const drop = new Set(conflicts.map((c) => c.name));
-  const used = rows.filter((r) => !drop.has(r.switch_name));
+  // strict は食い違いで止めた後なので表のまま。それ以外は読む時に env を勝たせる（起動の後に入れた env も）
+  const wrap = (r: RolloutOverride[]) => (opts.strict ? r : envYieldingRows(r, env, (m) => console.warn(`${label} ${m}`)));
+  const used = wrap(rows);
   // ② 入れ物の外の読みの控え（30秒ごとに読み直し・控えは5分で切れるため）
   __setRolloutCacheForTest({ at: Date.now(), rows: used });
   if (refreshTimer) clearInterval(refreshTimer);
   const ms = opts.refreshMs ?? 30_000;
   if (ms > 0) {
     refreshTimer = setInterval(() => {
-      void load().then((r) => { if (r.length) __setRolloutCacheForTest({ at: Date.now(), rows: r.filter((x) => !drop.has(x.switch_name)) }); }).catch(() => undefined);
+      void load().then((r) => { if (r.length) __setRolloutCacheForTest({ at: Date.now(), rows: wrap(r) }); }).catch(() => undefined);
     }, ms);
     (refreshTimer as { unref?: () => void }).unref?.();
   }
@@ -126,7 +156,7 @@ export async function useProdStages(opts: ProdStagesOpts = {}): Promise<ProdStag
   let pctReached: string[] = [];
   try {
     const reached = entry ? reachedSwitchNames(entry) : new Set<string>();
-    pctReached = used.filter((r) => /^pct:/i.test(r.stage) && reached.has(r.switch_name)).map((r) => `${r.switch_name}(${r.stage})`);
+    pctReached = used.filter((r) => /^pct:/i.test(r.stage) && reached.has(r.switch_name) && (opts.strict || envExplicitStage(r.switch_name, env) == null)).map((r) => `${r.switch_name}(${r.stage})`);
   } catch { /* 警告だけ */ }
   const allN = used.filter((r) => parseStage(r.stage)?.kind === "all").length;
   console.log(`${label} 段の表 ${rows.length}行で読む（all ${allN}・会話 id なし）${pctReached.length ? `／⚠ pct の物は off 側で読む: ${pctReached.join("・")}` : ""}`);
