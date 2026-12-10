@@ -7,6 +7,7 @@
 //   ② 組み立て（digest.tm）と最終の AIX の食い違い（組み立ては返信1通なのに最終は AIX・その逆）
 //   ③ 2つの用の番（digest.tc に返信・約束・AIX のうち2種以上）を1通（single）にした番と、その中でスタッフが AIX を送った番
 //   ④ 影が赤なのにそのまま出た（机 not_aix→最終 AIX・門 unsafe→そのまま）＝ scripts/lib/shadow-red-sent.ts を期間だけ延ばして
+//   ⑥⑦ 2026-12-10 統括役の最優先: ブレインの後ろの書き換えの台帳（scripts/lib/brain-override-ledger.ts）ごとに、書き換えた番と実送信での正誤（⑥ ブレイン側・⑦ 文の出口と最終チェック）
 //   ⑤ 画面のピッカーのおすすめ（page.tsx の20通の語の写し）と、スタッフの実際の選び・ブレインの読んだ質問（digest.q）の食い違い
 //   会話 id は頭8字だけ。文は出さない（質問の話題の語だけ）。テストの会話は除く。
 // 実行（重い読み＝夜 22時〜8時だけ）:
@@ -16,6 +17,7 @@ import { dirname } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { countShadowRedSent, shadowRedSentLine } from "./lib/shadow-red-sent";
+import { OVERRIDE_LEDGER, ledgerOfDs, ledgerOfExit, winnerSeg, judgeEdit, draftBased, KEPT_LINE, DROPPED_LINE } from "./lib/brain-override-ledger";
 import { aixKey, winnerRule, parseTc, twoPurposeKinds, planFinalClash, pickerPropertyCheck, pickerEstimate, pickerApplication, pickerPropertySend, pickerGreeting, questionTopic, bump, topN, type Tally, type Msg } from "./lib/read-to-use";
 
 const arg = (k: string, d: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? "").split("=")[1] || d;
@@ -139,6 +141,76 @@ async function main() {
   const { data: apl } = await sb.from("action_pattern_logs").select("action_type, source").gte("created_at", since).like("action_type", "%submode%").limit(2000);
   lines.push(`- ピッカーの予測の記録（action_pattern_logs の *submode）: ${(apl ?? []).length} 行（AIX の送信 ${(logs ?? []).length} 通に対して）`);
   out.picker = { pk, pcMiss, aplRows: (apl ?? []).length };
+
+  // ⑥ ブレインの後ろの書き換えの台帳（ブレイン側）: decision_source の勝った決まりごとに、書き換えた番と実送信での正誤
+  //   2026-12-10 統括役の最優先（竹内さん「変なルールとぶつかっておかしくなっているのか？」）。台帳は scripts/lib/brain-override-ledger.ts
+  {
+    type B = { fired: number; changed: number; right: number; wrong: number; other: number; open: number; ex: string[] };
+    const by: Record<string, B> = {};
+    const unknown: Tally = {};
+    const z = (): B => ({ fired: 0, changed: 0, right: 0, wrong: 0, other: 0, open: 0, ex: [] });
+    for (const r of live) {
+      const row = ledgerOfDs(r.decision_source);
+      const raw = r.la ? aixKey(r.la) : null, fin = aixKey(finalAixOf(r));
+      // ds が llm のままで素の読みと最終が違う番＝tcLeadAix・aix_follows_contract（AIX→AIX）の跡（rw@llm）
+      const key = row ? `${row.id} ${row.name}` : (raw && raw !== fin ? "B01/B20 rw@llm（tcLeadAix・aix_follows_contract AIX→AIX）" : null);
+      if (!key) { const seg = winnerSeg(r.decision_source); if (seg !== "llm") bump(unknown, seg); continue; }
+      const b = (by[key] ??= z());
+      b.fired++;
+      if (raw === null || raw === fin) continue; // 素の読みが無い・同じ＝書き換えていない
+      b.changed++;
+      if (!r.actual_at) { b.open++; continue; }
+      const act = aixKey(r.actual_aix_type);
+      if (act === fin) b.right++;
+      else if (act === raw) { b.wrong++; if (b.ex.length < 4) b.ex.push(`${r.conversation_id.slice(0, 8)} ${r.created_at.slice(5, 16)}Z ${raw}→${fin}`); }
+      else b.other++;
+    }
+    lines.push(`\n## ⑥ ブレインの後ろの書き換え（ブレイン側・台帳 ${OVERRIDE_LEDGER.filter((x) => x.layer === "brain").length} 行）: 当たった番・書き換えた番（素の読み≠最終）と実送信での正誤`);
+    lines.push(`| 台帳 | 当たった | 書き換えた | 正しかった（実際＝最終） | 外れ（実際＝素の読み） | どちらでもない | 実際まだ | 外れの例 |`, `|---|---|---|---|---|---|---|---|`);
+    for (const [k, b] of Object.entries(by).sort((a, c) => c[1].wrong - a[1].wrong || c[1].changed - a[1].changed)) lines.push(`| ${k} | ${b.fired} | ${b.changed} | ${b.right} | ${b.wrong} | ${b.other} | ${b.open} | ${b.ex.join("・")} |`);
+    lines.push(`- 台帳に無い勝った決まり（足す候補）: ${topN(unknown, 20).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
+    lines.push(`- 跡が DB に無い行（数えられない）: ${OVERRIDE_LEDGER.filter((x) => x.trace === "none" || x.trace === "log").map((x) => x.id).join("・")}`);
+    out.override_brain = { by, unknown };
+  }
+
+  // ⑦ ブレインの後ろの書き換え（文の出口・最終チェック）: 送った番の控え（ai_reply_examples の exitEdits）で、消した文・足した文をスタッフの送った文と比べる
+  {
+    type X = { turns: number; right: number; wrong: number; unsure: number; ex: string[] };
+    const by: Record<string, X> = {};
+    const unknown: Tally = {};
+    let examples = 0, withEdits = 0, judged = 0;
+    for (let from = 0; ; from += 500) {
+      const { data, error } = await sb.from("ai_reply_examples")
+        .select("conversation_id, created_at, ai_draft, sent_reply, edits:reply_context_snapshot->postprocess->exitEdits")
+        .gte("created_at", since).not("ai_draft", "is", null).not("sent_reply", "is", null).order("created_at", { ascending: true }).range(from, from + 499);
+      if (error) { lines.push(`- ⑦ 読めない: ${error.message}`); break; }
+      for (const e of (data ?? []) as Array<{ conversation_id: string | null; created_at: string; ai_draft: string; sent_reply: string; edits: Array<{ exit: string; gen?: number; removed?: string[]; added?: string[] }> | null }>) {
+        if (!e.conversation_id || isTestConversation(e.conversation_id)) continue;
+        examples++;
+        if (!Array.isArray(e.edits) || !e.edits.length) continue;
+        withEdits++;
+        if (!draftBased(e.ai_draft, e.sent_reply)) continue; // スタッフが下書きと別の文を書いた番は判定しない
+        judged++;
+        for (const ed of e.edits) {
+          const row = ledgerOfExit(ed.exit);
+          if (!row) bump(unknown, ed.exit);
+          const key = row ? `${row.id} ${row.name}` : `? ${ed.exit}`;
+          const x = (by[key] ??= { turns: 0, right: 0, wrong: 0, unsure: 0, ex: [] });
+          x.turns++;
+          const j = judgeEdit(ed.removed ?? [], ed.added ?? [], e.sent_reply);
+          x.right += j.right; x.wrong += j.wrong; x.unsure += j.unsure;
+          if (j.wrong && x.ex.length < 4) x.ex.push(`${e.conversation_id.slice(0, 8)} ${e.created_at.slice(5, 16)}Z`);
+        }
+      }
+      if (!data || data.length < 500) break;
+    }
+    lines.push(`\n## ⑦ ブレインの後ろの書き換え（文の出口・最終チェック）: 送った番 ${examples}・書き換えあり ${withEdits}・下書きを元に送った番で判定 ${judged}`);
+    lines.push(`- 判定: 消した文をスタッフも送らなかった・足した文をスタッフも送った＝正しい／逆＝外れ（文の2字の組の含まれ ${KEPT_LINE} 以上で残った・${DROPPED_LINE} 以下で無い・間は不明）`);
+    lines.push(`| 台帳 | 番 | 正しかった文 | 外れた文 | 不明 | 外れの例 |`, `|---|---|---|---|---|---|`);
+    for (const [k, x] of Object.entries(by).sort((a, c) => c[1].wrong - a[1].wrong || c[1].turns - a[1].turns)) lines.push(`| ${k}${OVERRIDE_LEDGER.find((r) => k.startsWith(r.id + " "))?.safety ? "（安全）" : ""} | ${x.turns} | ${x.right} | ${x.wrong} | ${x.unsure} | ${x.ex.join("・")} |`);
+    lines.push(`- 台帳に無い出口（足す候補）: ${topN(unknown, 20).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
+    out.override_exit = { examples, withEdits, judged, by, unknown };
+  }
 
   console.log(lines.join("\n"));
   if (JSON_OUT) { mkdirSync(dirname(JSON_OUT), { recursive: true }); writeFileSync(JSON_OUT, JSON.stringify(out, null, 2)); }
