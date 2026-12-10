@@ -81,4 +81,25 @@ t("㎡以上・築〇年以内は値にする", () => {
 t("今の値と同じなら作らない", () => {
   assert.deepEqual(textNumericFill({ other_requests: "築浅" }, { other_requests: "", building_age: 10 }).updates, {});
 });
+// 2026-12-10 L2 の過去分の一覧（統括役の中継）: 望みの言い方は線ではない
+t("理想は2LDK45平米以上 → floor_area_min を作らない（望みの印だけ）", () => {
+  const r = numericFromText("理想は2LDK45平米以上");
+  assert.deepEqual(r.updates, {});
+  assert.deepEqual(r.pending.map((p) => p.kind), ["wish"]);
+});
+t("なるべく8万以内 → 家賃は作らない／なるべく築浅 → 築10年は残す（竹内さん 12/09 築浅＝10年以内）", () => {
+  assert.deepEqual(numericFromText("なるべく8万以内").updates, {});
+  assert.deepEqual(numericFromText("なるべく築浅・できれば築15年以内").updates, { building_age: 10 });
+  assert.deepEqual(numericFromText("なるべく新しめの築年数を希望").updates, { building_age: 10 });
+});
+t("望みの文と線の文が並ぶ時は線の文だけ値にする", () => {
+  assert.deepEqual(numericFromText("家賃8万以内・理想は30㎡以上").updates, { rent_max: 80000 });
+});
+t("「希望」は線の言い方のまま（8万以内を希望 → 値にする）", () => {
+  assert.deepEqual(numericFromText("家賃は8万以内を希望").updates, { rent_max: 80000 });
+});
+t("関所の入口（on）でも望みの文は数の列を足さない", () => {
+  const conds = { preferences: "理想は2LDK45平米以上" };
+  assert.equal(withTextNumericFill(conds, { preferences: "" }, { env: ON }), conds);
+});
 console.log(`cond-text-numeric: ${n} ok`);

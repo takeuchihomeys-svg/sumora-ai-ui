@@ -29,7 +29,7 @@ export const SHINCHIKU_AGE = 10; // 築浅＝10年以内（竹内さんの決め
 /** 1畳の目安（㎡）。候補の表示だけに使う（値にしない） */
 const JO_M2 = 1.62;
 
-export type NumericPending = { kind: "size_jo" | "size_vague"; quote: string; candidateM2?: number };
+export type NumericPending = { kind: "size_jo" | "size_vague" | "wish"; quote: string; candidateM2?: number };
 export type NumericFill = { updates: Record<string, number>; pending: NumericPending[]; evidence: Record<string, string> };
 
 const KANJI: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
@@ -55,7 +55,9 @@ export function addedText(prev: unknown, next: unknown): string {
   return b.split(/[・、,\n]/).map((x) => x.trim()).filter((x) => x && !old.has(x)).join("・");
 }
 
-const NOT_RENT_RE = /初期費用|敷金|礼金|保証金|管理費|共益費のみ|仲介手数料|見積|年収|月収|給料|貯金/;
+/** 望みの言い方（線ではない）。「希望」だけは条件の言い方（家賃の希望は8万以内）でも使うので入れない */
+export const WISH_RE = /理想|できれば|出来れば|できたら|出来たら|なるべく|なるだけ|欲を言えば|欲を言うと|叶うなら|かなうなら|贅沢を言えば|あれば(?:嬉しい|うれしい|いい|良い|ありがたい)|だと(?:嬉しい|うれしい|ありがたい)/;
+const NOT_RENT_RE =/初期費用|敷金|礼金|保証金|管理費|共益費のみ|仲介手数料|見積|年収|月収|給料|貯金/;
 /** 新しく足された文字から数の列を作る（純関数） */
 export function numericFromText(text: string): NumericFill {
   const out: NumericFill = { updates: {}, pending: [], evidence: {} };
@@ -63,6 +65,9 @@ export function numericFromText(text: string): NumericFill {
   for (const seg of t.split(/[・、,\n。]/).map((x) => x.trim()).filter(Boolean)) {
     // 2026-12-09 過去分の一覧（backfill --list）を目で読んで足した: 「築浅にはこだわらない・築30年程度以上の物件でも可」（0a4086ed）を 10年／30年にしていた。
     //   こだわらない・でも可・以上（古くてよい）の文は築を作らない。「〇年くらい・程度」は幅なので作らない（以内・まで・未満・以下だけ）
+    // 2026-12-10 作業員F（L2 の過去分の一覧・統括役の中継）: 「理想は2LDK45平米以上」を 45 として floor_area_min に書いていた。
+    //   望みの言い方（理想・できれば・なるべく・欲を言えば・叶うなら・あれば嬉しい）は条件の線ではないので、その文の家賃（〇万）・広さ（〇㎡）は数の列にしない（印だけ残す）。築浅・築〇年は外さない（竹内さん 12/09「築浅＝10年以内」・統括役 12/10）
+    const wish = WISH_RE.test(seg);
     const relaxed = /こだわらない|こだわりはない|気にしない|問わない|でも(?:可|いい|良い|大丈夫|OK|ok)|なくても|不要|築[^・]{0,10}以上/.test(seg);
     // 築
     const age = relaxed ? null : /築\s*([0-9一二三四五六七八九十]+)\s*年\s*(?:以内|まで|未満|以下)/.exec(seg);
@@ -71,11 +76,13 @@ export function numericFromText(text: string): NumericFill {
     // 家賃（「7万円くらい」は幅＝上限にしない。d649b9cf の一覧で 85000→70000 に狭める案が出た・以内・以下・まで だけ）
     if (!NOT_RENT_RE.test(seg) && !("rent_max" in out.updates)) {
       const r = /([0-9一二三四五六七八九十]+(?:\.[0-9]+)?)\s*万\s*(?:円)?\s*(?:以内|以下|まで)/.exec(seg);
-      if (r) { const n = numOf(r[1]); if (Number.isFinite(n) && n >= 2 && n <= 50) { out.updates.rent_max = Math.round(n * 10000); out.evidence.rent_max = seg; } }
+      if (r && wish) out.pending.push({ kind: "wish", quote: seg });
+      else if (r) { const n = numOf(r[1]); if (Number.isFinite(n) && n >= 2 && n <= 50) { out.updates.rent_max = Math.round(n * 10000); out.evidence.rent_max = seg; } }
     }
     // 広さ（「〇㎡以上」「(〇m2)より広い」だけ。㎡だけの文は送った部屋の説明の事がある）
     const m2 = /([0-9]+(?:\.[0-9]+)?)\s*(?:㎡|m2|平米)\s*\)?\s*(?:以上|より広|は欲しい|はほしい)/.exec(seg);
-    if (m2 && !("floor_area_min" in out.updates)) { const n = Number(m2[1]); if (n >= 10 && n <= 150) { out.updates.floor_area_min = Math.round(n); out.evidence.floor_area_min = seg; } }
+    if (m2 && wish) out.pending.push({ kind: "wish", quote: seg });
+    else if (m2 && !("floor_area_min" in out.updates)) { const n = Number(m2[1]); if (n >= 10 && n <= 150) { out.updates.floor_area_min = Math.round(n); out.evidence.floor_area_min = seg; } }
     const jo = /([0-9一二三四五六七八九十]+(?:\.[0-9]+)?)\s*(?:畳|帖)/.exec(seg);
     if (jo) { const n = numOf(jo[1]); if (Number.isFinite(n)) out.pending.push({ kind: "size_jo", quote: seg, candidateM2: Math.round(n * JO_M2 * 10) / 10 }); }
     else if (/広め|広い|広く/.test(seg) && !m2) out.pending.push({ kind: "size_vague", quote: seg });
