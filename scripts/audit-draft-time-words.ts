@@ -17,6 +17,10 @@ const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const DAYS = Number(arg("days", "30"));
 const SHOW = Number(arg("show", "0"));
+// 2026-12-11 作業員L2（C の頼み）: --exam＝試験で再現できる番だけ。試験の「今」はその番のお客様の発言の時刻（brain-exam の at）なので、
+//   何日前かはお客様の今の発言の日から数え、写した語は「その日より前のお客様の発言」にだけある物・申込以降（申込の言葉がある会話）は外す
+const EXAM = process.argv.includes("--exam");
+const APPLY_RE = /申し?込み?(?:たい|ます|します|させて|致します|いたします|をお願い)|申込書|申込者|記入欄|審査に(?:通|出)|入居申込/;
 
 /** 下書きで数える時の語（季節・月・週・日・先日／先程） */
 const WORDS = ["年明け", "年始", "年末", "年内", "来年", "再来月", "来月", "今月", "月末", "月初", "上旬", "中旬", "下旬", "再来週", "来週", "今週", "週末", "週明け",
@@ -47,9 +51,13 @@ const mask = (t: string) => maskPII(t).replace(/\s+/g, " ").replace(/[^\s！!、
     const t = Date.parse(e.sent_at);
     const { data } = await sb.from("messages").select("sender, text, created_at").eq("conversation_id", e.conversation_id).lt("created_at", e.sent_at).order("created_at", { ascending: false }).limit(30);
     const ms = ((data ?? []) as Array<{ sender: string; text: string | null; created_at: string }>).filter((m) => m.text);
-    const today = jstDayStartMs(t);
+    const lastCust = ms.find((m) => m.sender === "customer");
+    if (EXAM) {
+      if (!lastCust || ms.some((m) => m.sender === "customer" && APPLY_RE.test(m.text ?? ""))) continue;
+    }
+    const today = jstDayStartMs(EXAM ? Date.parse(lastCust!.created_at) : t);
     const todayText = ms.filter((m) => Date.parse(m.created_at) >= today).map((m) => m.text).join("\n");
-    const oldMsgs = ms.filter((m) => Date.parse(m.created_at) < today);
+    const oldMsgs = ms.filter((m) => Date.parse(m.created_at) < today && (!EXAM || m.sender === "customer"));
     let echoHere = false;
     for (const w of dropped) {
       byWord[w] = byWord[w] ?? { cand: 0, oldEcho: 0 };
@@ -60,7 +68,7 @@ const mask = (t: string) => maskPII(t).replace(/\s+/g, " ").replace(/[^\s！!、
         byWord[w].oldEcho++; echoHere = true;
         if (shows.length < SHOW) {
           const days = Math.round((today - jstDayStartMs(Date.parse(old.created_at))) / 86400e3);
-          shows.push(`${e.conversation_id.slice(0, 8)} ${e.sent_at.slice(0, 16)}｜語「${w}」← ${days}日前の${old.sender === "customer" ? "お客様" : "こちら"}「${mask(old.text ?? "").slice(0, 50)}」｜下書き: ${mask(e.ai_draft).slice(0, 90)}｜送った: ${mask(e.sent_reply ?? "").slice(0, 60)}`);
+          shows.push(`${e.conversation_id.slice(0, 8)} ${e.sent_at.slice(0, 16)}${EXAM ? ` at=${lastCust!.created_at.slice(0, 16)}` : ""}｜語「${w}」← ${days}日前の${old.sender === "customer" ? "お客様" : "こちら"}「${mask(old.text ?? "").slice(0, 50)}」｜下書き: ${mask(e.ai_draft).slice(0, 90)}｜送った: ${mask(e.sent_reply ?? "").slice(0, 60)}`);
         }
       }
     }
@@ -70,7 +78,7 @@ const mask = (t: string) => maskPII(t).replace(/\s+/g, " ").replace(/[^\s！!、
       if (lastStaff && t - Date.parse(lastStaff.created_at) > 3 * 3600e3) staleRecent++;
     }
   }
-  console.log(`=== ${DAYS}日・AI の下書き ${real.length}（テスト会話を除く）`);
+  console.log(`=== ${DAYS}日・AI の下書き ${real.length}（テスト会話を除く）${EXAM ? "・--exam（お客様の今の発言の日から・お客様の発言だけ・申込の言葉のある会話を外す）" : ""}`);
   console.log(`① 下書きに時の語があり送った文に無い番: ${cand.length}`);
   console.log(`② うち前の日の発言の時の語を写した番（aya の型）: ${oldEchoTurns}`);
   console.log(`③ 「先程」でこちらの最後の発言が3時間より前: ${staleRecent}`);
