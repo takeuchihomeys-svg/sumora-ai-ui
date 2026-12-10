@@ -31,18 +31,56 @@ export function aixFieldPrefillOn(v: string | undefined = typeof process !== "un
   return (v ?? "").trim().toLowerCase() === "on";
 }
 
-export type FieldKey = "vacateDate" | "moveInAvailable" | "meetingDateTime" | "landlordFeeYen";
+export type FieldKey = "vacateDate" | "moveInAvailable" | "meetingDateTime" | "landlordFeeYen"
+  | "vacateDateOther" | "roomNo" | "followupPropertyName" | "viewingArea" | "appRoomChoices" | "sendKeyword";
 
 /** 欄の一覧（AixModal の状態の名前・記録の鍵・出どころの順）。ranking の鍵は audit の欄の名前 */
-export const FIELD_PREFILL_PLAN: ReadonlyArray<{ key: FieldKey; fields: string[]; rankKeys: string[]; sources: string[]; wire: string }> = [
-  { key: "vacateDate", fields: ["moveInVacateDate", "checkPropVacancyDates[i]", "appMoveOutDate"], rankKeys: ["property_check_result.vacate_date"],
+/** wired＝AixModal につないだ（スイッチの下）／plan＝材料はあるがまだつながない */
+export const FIELD_PREFILL_PLAN: ReadonlyArray<{ key: FieldKey; aix: string; fields: string[]; rankKeys: string[]; sources: string[]; wire: string; status: "wired" | "plan" }> = [
+  { key: "vacateDate", aix: "物件確認した→管理会社→入居可能日", status: "wired", fields: ["moveInVacateDate"], rankKeys: ["property_check_result.vacate_date"],
     sources: ["物件の資料（property-about-facts・物件名が同じ時だけ）", "前の AIX の送信（picker_choices.vacate_date）"], wire: "AixModal の about の useEffect と同じ所で mgmt_move_in にも property-about-facts を読み、applyPrefill(\"moveInVacateDate\")" },
-  { key: "moveInAvailable", fields: ["moveInMonth", "moveInPeriod"], rankKeys: ["property_check_result.move_in_month", "property_check_result.move_in_period"],
+  { key: "moveInAvailable", aix: "物件確認した→管理会社→入居可能日", status: "wired", fields: ["moveInMonth", "moveInPeriod"], rankKeys: ["property_check_result.move_in_month", "property_check_result.move_in_period"],
     sources: ["物件の資料（moveInTiming）", "前の AIX の送信（picker_choices.move_in_month・move_in_period）"], wire: "同上・applyPrefill(\"moveInMonth\")＋旬は空の時だけ setMoveInPeriod" },
-  { key: "meetingDateTime", fields: ["meetingDate", "meetingTime"], rankKeys: ["meeting_place.meeting_date"],
+  { key: "meetingDateTime", aix: "待ち合わせ場所", status: "wired", fields: ["meetingDate", "meetingTime"], rankKeys: ["meeting_place.meeting_date"],
     sources: ["内覧の記録（upcomingViewing）"], wire: "extract_datetime の fetch の前に記録を見る（入ったら LLM を呼ばない）" },
-  { key: "landlordFeeYen", fields: ["costFeeYen"], rankKeys: ["cost_explain.fee_label"] /* 円は記録に無い（landlord_fee_yen は本文の側）＝報酬の形で送った数で代える */,
+  { key: "landlordFeeYen", aix: "初期費用を説明", status: "plan", fields: ["costFeeYen"], rankKeys: ["cost_explain.fee_label"] /* 円は記録に無い（landlord_fee_yen は本文の側）＝報酬の形で送った数で代える */,
     sources: ["送った物件の台帳の家賃 × 月数"], wire: "costFeeLabel が決まった時に applyPrefill(\"costFeeYen\")（月数を変えたら空の時だけ入れ直す）" },
+  // 2026-12-10 作業員D（統括役の頼み・ほかの AIX へ広げる）: 材料がコードの中にある欄（まだつながない）
+  { key: "vacateDateOther", aix: "物件確認した（退去予定）／申込へ（退去予定）", status: "plan", fields: ["checkPropVacancyDates[i]", "appMoveOutDate"], rankKeys: [] /* 記録に無い */,
+    sources: ["物件の資料（property-about-facts・その欄の物件名で・名前が同じ時だけ）", "前の AIX の送信（同じ1物件の vacate_date）"],
+    wire: "checkPropNames[i]／appPropertyName が入った時にその名前で property-about-facts を読み prefillVacateDate（target をその欄の物件名に）。物件確認した は今『送信時に画像から自動読み取り』＝空で開く" },
+  { key: "roomNo", aix: "物件について／物件確認した（他社独占・入居可能日）", status: "plan", fields: ["aboutRoomNo", "exclusiveRoomNo", "moveInRoomNo"], rankKeys: [],
+    sources: ["対象の物件の号室（aix-target-property の値の「〇号室」・ブレインの今の物件の roomNo）"],
+    wire: "物件名の欄に入れた時に、同じ値の号室を号室の欄へ（prefillRoomNo）。今は物件名の欄に号室ごと入る／資料の画像の読みでだけ号室が入る" },
+  { key: "followupPropertyName", aix: "見積書送る（物件探し継続確認）", status: "plan", fields: ["followupPropertyName"], rankKeys: [],
+    sources: ["対象の物件（aix-target-property）"], wire: "namePrefill の applyPrefill の並びに estimate_sheet を足す" },
+  { key: "viewingArea", aix: "内覧調整", status: "plan", fields: ["viewingInviteArea"], rankKeys: [],
+    sources: ["送った物件の台帳の最寄り駅・区（candidate-facts の station／ward・対象の物件と同じ1件）"],
+    wire: "viewingPropertyName が入った時に prefillViewingArea（移動時間の枠の計算にも効く）" },
+  { key: "appRoomChoices", aix: "申込へ（候補の号室）", status: "plan", fields: ["appRoomChoices"], rankKeys: [],
+    sources: ["送った物件の台帳（同じ建物で送った号室・2部屋以上の時だけ）"],
+    wire: "appPropertyName に号室が無い時だけ prefillRoomChoices" },
+  { key: "sendKeyword", aix: "物件ピックアップした（キーワード）", status: "plan", fields: ["sendKeyword"], rankKeys: [] /* send_keyword は別の列 */,
+    sources: ["お客様の条件の行（property_customers.preferences・こだわり）"],
+    wire: "開いた時に prefillSendKeyword（条件の行の言葉をそのまま3つまで・こちらで作らない）" },
+];
+
+/** 材料が無い欄（2026-12-10 作業員D・コードで確かめた）。staff_only＝人だけが知る情報（AIX で入れるのが正しい・先入れしない）／needs_material＝材料を足せば入る */
+export const AIX_FIELDS_WITHOUT_MATERIAL: ReadonlyArray<{ aix: string; field: string; kind: "staff_only" | "needs_material"; why: string }> = [
+  { aix: "物件確認した（家賃の交渉）", field: "rentAfter", kind: "staff_only", why: "交渉の結果は管理会社に聞いた人だけが知る" },
+  { aix: "物件確認した（お部屋止め）", field: "roomHoldReason", kind: "staff_only", why: "管理会社の答え" },
+  { aix: "物件確認した（床の色）", field: "floorColor・floorColorNote", kind: "staff_only", why: "管理会社・現地で確かめた結果（資料に書かれない事が多い）" },
+  { aix: "物件確認した（入居者の条件）", field: "occupantCondition", kind: "staff_only", why: "管理会社の答え" },
+  { aix: "物件確認した（ライフライン）", field: "lifelineContacts", kind: "needs_material", why: "管理会社の答えだが、資料の書き写しに電気・ガス・水道の会社の行があれば読める（propertyAboutFacts に欄が無い）" },
+  { aix: "物件確認した（別の部屋が募集してた）", field: "checkEndedFloor・checkEndedUnit・checkAltUnit", kind: "staff_only", why: "募集が終わった・代わりの部屋は今確かめた結果" },
+  { aix: "物件確認した（募集号室について）", field: "vacancyRows", kind: "staff_only", why: "今の募集一覧を見た結果（画面の注にも『見たとおりに入力・AI は使わない』）。資料の部屋一覧は古い事がある" },
+  { aix: "物件確認した（近隣の月極駐車場）", field: "nearbyParkingName・Distance・Fee", kind: "staff_only", why: "スタッフが調べた近くの駐車場" },
+  { aix: "物件確認した（室内の写真）", field: "interiorPhotoUrl", kind: "staff_only", why: "撮影した・もらった写真" },
+  { aix: "物件確認した（共通）", field: "checkStaffNote・inputText", kind: "staff_only", why: "確かめた内容そのもの" },
+  { aix: "物件確認した（ペット・駐車場）", field: "mgmtPetCondition・mgmtParkingFee", kind: "needs_material", why: "物件について は資料から入る（1cff5e4f）。管理会社の確認の側（mgmt_pet・mgmt_parking）にも同じ資料を読めば入る" },
+  { aix: "見積書送る", field: "estimateCampaign", kind: "needs_material", why: "資料の書き写しにフリーレント・キャンペーンの行があれば読める。ただし 9/18 の決め『中身はスタッフの言葉をそのまま』＝入れるなら資料の字のままで竹内さんに確かめる" },
+  { aix: "物件ピックアップした", field: "editableCalendarSlots", kind: "staff_only", why: "スタッフの空き予定（カレンダーから入れ済み）" },
+  { aix: "物件オススメ", field: "situationNote", kind: "staff_only", why: "スタッフの一言" },
 ];
 
 /** 今夜の欄の順位（鍵→空で開いて人が入れた数）で並べ替える。順位に無い欄は後ろ（元の順） */
@@ -156,4 +194,34 @@ export function prefillLandlordFeeYen(m: FieldMaterial, feeLabel: string | null 
   if (rents.length !== 1) return null; // 無い・割れる時は入れない
   const yen = Math.round(rents[0] * months);
   return { value: yen.toLocaleString("ja-JP"), source: "sent_ledger", reason: `送った物件の家賃 ${rents[0].toLocaleString("ja-JP")}円 × ${months}ヶ月` };
+}
+
+/** 物件名の「〇号室」から号室（無ければ null） */
+/** 号室の欄（物件名の欄に入れた対象の物件の「〇号室」・出どころは物件名と同じ） */
+export function prefillRoomNo(target: Prefilled<string> | null | undefined): Prefilled<string> | null {
+  const r = roomOf(target?.value);
+  return target && r ? { value: r, source: target.source, reason: `${target.reason}の号室` } : null;
+}
+
+export type LedgerPlace = { name: string; station?: string | null; ward?: string | null };
+/** 内覧のエリア（送った物件の台帳の最寄り駅→区・対象の物件と同じ1件だけ） */
+export function prefillViewingArea(target: string | null | undefined, ledger: ReadonlyArray<LedgerPlace>): Prefilled<string> | null {
+  if (!target) return null;
+  const hits = ledger.filter((r) => sameBuilding(r.name, target));
+  const vals = [...new Set(hits.map((r) => (r.station ?? "").trim() || (r.ward ?? "").trim()).filter(Boolean))];
+  return vals.length === 1 ? { value: vals[0], source: "sent_ledger", reason: "送った物件の最寄り駅・区" } : null;
+}
+
+/** 申込の候補の号室（同じ建物で送った号室・2部屋以上の時だけ「・」で） */
+export function prefillRoomChoices(target: string | null | undefined, sentNames: ReadonlyArray<string>): Prefilled<string> | null {
+  if (!target || roomOf(target)) return null;
+  const rooms = [...new Set(sentNames.filter((n) => sameBuilding(n, target)).map(roomOf).filter((x): x is string => !!x))];
+  return rooms.length >= 2 ? { value: rooms.slice(0, 6).join("・"), source: "sent_ledger", reason: "同じ建物で送った号室" } : null;
+}
+
+/** 物件ピックアップした のキーワード（お客様の条件の行のこだわりをそのまま3つまで） */
+export function prefillSendKeyword(preferences: ReadonlyArray<string> | string | null | undefined): Prefilled<string> | null {
+  const list = (Array.isArray(preferences) ? preferences : String(preferences ?? "").split(/[、,・\n]/)).map((x) => String(x).trim()).filter((x) => x && x.length <= 20);
+  const uniq = [...new Set(list)].slice(0, 3);
+  return uniq.length ? { value: uniq.join("・"), source: "conditions", reason: "お客様の登録の条件（こだわり）" } : null;
 }
