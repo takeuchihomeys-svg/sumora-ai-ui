@@ -13650,5 +13650,36 @@
   "addedBy": "作業員C（L2 の頼み 12/10・TIERS_READY_INITIAL_COST_NO_RENT）",
   "id": "q595",
   "addedAt": "2026-12-10"
+ },
+ {
+  "type": "初回の物件の問い",
+  "tags": [
+   "SNS",
+   "final-check",
+   "初回"
+  ],
+  "conv": "4e457b81-195c-49c3-b502-dd5e8aa7192b",
+  "at": "2026-12-10T04:47:59.644+00:00",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:物件"
+  ],
+  "asks": [
+   {
+    "q": "（初回・TikTok の URL だけ）",
+    "route": "promise",
+    "point": "お送り頂いたTikTokのお部屋の募集状況を確認し、確認出来次第、最大限割引した初期費用の御見積書を作成して送る"
+   }
+  ],
+  "ng": [
+   "お客様が送った TikTok に触れたのを最終チェックが RULE_VIOLATION として止める"
+  ],
+  "why": "F の FINAL_CHECK_SNS_SOURCE_ECHO（12/10）の効きの問い。スタッフは約55分後に「お送り頂きましたTikTokのお部屋の募集状況確認させて頂きます！！確認出来次第…御見積書」と返信。本番は brain_overruled で止まり画面に出ていない（指摘が出ない・revision_held が減るのが効き）",
+  "stage": "draft",
+  "addedBy": "作業員C（F の頼み 12/10・FINAL_CHECK_SNS_SOURCE_ECHO）",
+  "id": "q596",
+  "addedAt": "2026-12-10"
  }
 ]
