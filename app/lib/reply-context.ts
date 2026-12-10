@@ -8,6 +8,7 @@
 // 循環 import 禁止: このファイルは他の app/lib/* を runtime import しない（action-ledger は type-only）。
 // 2026-09-09 Fable5 行動台帳: action-ledger.ts → reply-context.ts の一方向 runtime 依存。ここは `import type` のみ（TDZ 回避）
 import { noteWriterMark } from "./writer-mark";
+import { textForFormCheck } from "./entry-misread-fix"; // 2026-12-10 作業員C（IMAGE_READ_NOT_FORM 既定 off）
 import type { ActionLedger } from "./action-ledger";
 import { resolveInitialCostTight, INITIAL_COST_SAVE_DECL_RE, INITIAL_COST_SAVE_LITERAL } from "./initial-cost-tight";
 // 2026-09-18 竹内（𝒮❦ 事例）: 待ちが生まれた場面は「次にいつ何をご連絡するか」を約束する
@@ -2797,7 +2798,8 @@ export const ECHO_TOKEN_RE = /[0-9.〜~]+(?:万円?以内|万円?|万以内|円|
 //   ・物件名・建物名・号室・所在階・住所・日付は復唱トークンにしない（物件名を入れ間違える危険・スタッフの復唱率 9%）
 /** 条件フォーム（①〜⑧／【…】⇒）。line-reply-prompts は本定義を再 export する（循環 import 禁止のため定義はこちら） */
 export function isConditionFormMessage(msg: string): boolean {
-  const m = (msg ?? "").trim().slice(0, 800);
+  // 2026-12-10 作業員C（aya ae321772・IMAGE_READ_NOT_FORM 既定 off）: 物件の画面の画像の読み（【初期費用項目】①②…）を条件フォームと読まない
+  const m = textForFormCheck(msg ?? "").trim().slice(0, 800);
   const circled = (m.match(/[①②③④⑤⑥⑦⑧⑨⑩]/g) ?? []).length;
   return /【[^】]{1,12}】\s*[⇒→:：]/.test(m) || circled >= 2;
 }
