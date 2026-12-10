@@ -141,3 +141,39 @@ export function cueWords(text: string): string[] {
   for (const k of ["apply", "cost"] as const) for (const m of String(text ?? "").matchAll(new RegExp(CUE_RE[k].source, "g"))) out.add(m[0]);
   return [...out];
 }
+
+// ── 2026-12-10 統括役（L2 の受けたい形・葉の軸 show × cost × apply × view に合わせる）──
+/** 資料の字（保証会社名・初期費用の欄・敷礼の数字の並び）は費用の気配に数えない（L2 と同じ線）＝言葉の型を見る前に落とす */
+const MATERIAL_SEG_RE = [
+  /保証会社[^。\n！!？?]{0,60}/g,
+  /(?:初期費用|敷金|礼金|仲介手数料|保証金|管理費|共益費|家賃|賃料)\s*[:：]?\s*[\d,.０-９]+\s*(?:円|万円?|ヶ月|か月|カ月)?/g,
+  /[\d,]+\s*円[^。\n]{0,6}[\d,]+\s*円/g,
+];
+export function stripMaterial(text: string): string {
+  let t = String(text ?? "");
+  for (const re of MATERIAL_SEG_RE) t = t.replace(re, " ");
+  return t;
+}
+/** 送り返し（お客様が物件の URL・資料の字を送ってきた） */
+export function isResend(text: string): boolean {
+  const t = String(text ?? "");
+  return /https?:\/\/|suumo|SUUMO|athome|アットホーム|HOME'?S|ホームズ/.test(t) || MATERIAL_SEG_RE.some((re) => new RegExp(re.source).test(t));
+}
+export const ESTIMATE_WORD_RE = /見積|計算|総額|全部でいくら|トータル/;
+export const COST_WORD_RE = /初期費用|費用|いくら|おいくら|金額|安く|値引|割引|フリーレント|敷金|礼金|仲介手数料/;
+export type L2Show = "resend" | "word" | "chose" | "compare" | "detail" | "none";
+export type L2View = "vacant" | "vacating" | "far" | "unknown";
+export type L2Leaf = { show: L2Show; cost: boolean; apply: boolean; view: L2View };
+export function l2LeafOf(custText: string, nearText: string): L2Leaf & { cost_word: boolean; estimate_word: boolean; apply_word: boolean; resend: boolean } {
+  const raw = String(custText ?? ""), t = stripMaterial(raw), near = String(nearText ?? "");
+  const resend = isResend(raw);
+  const estimate_word = ESTIMATE_WORD_RE.test(t), cost_word = COST_WORD_RE.test(t), apply_word = CUE_RE.apply.test(t);
+  const show: L2Show = resend ? "resend"
+    : /どちら|どっち|比べ|比較|違い|迷って/.test(t) ? "compare"
+    : /\d+\s*(?:件目|番目)|この(?:部屋|物件|お部屋)(?:で|に|が)|にします|に決め|がいい|が良い/.test(t) ? "chose"
+    : /[?？]|ですか|ますか|でしょうか|ペット|駐車|設備|日当たり|階|広さ|築/.test(t) ? "detail"
+    : CUE_RE.interest.test(t) ? "word" : "none";
+  const view: L2View = HARD_VIEW_RE.test(t) ? "far" : /居住中|退去予定|退去後|空き予定/.test(near) ? "vacating" : /空室|即入居可|すぐ(?:に)?(?:内覧|内見)/.test(near) ? "vacant" : "unknown";
+  return { show, cost: cost_word || estimate_word, apply: apply_word, view, cost_word, estimate_word, apply_word, resend };
+}
+export const l2LeafKey = (l: L2Leaf) => `${l.show}|cost:${l.cost ? 1 : 0}|apply:${l.apply ? 1 : 0}|view:${l.view}`;
