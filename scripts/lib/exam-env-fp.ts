@@ -65,7 +65,9 @@ export function collectReaders(sources: string[]): Map<string, EnvReader> {
   const docSwitch = /\b([A-Z][A-Z0-9_]{3,})\s*=\s*(?:on|off)\b/g;
   // 2026-11-29 作業員L（統括役: A の l-sct-1129・l-asn-1129 が「コードが読まない env の名前」で止まった）: 段階で読む口
   //   stageOn("X", null, env)・stageOnNow("X", conversationId) は2つ目が env でなく、上の手伝いの網に当たらなかった＝読む名前に入れる（raw）
-  const viaStage = /\bstage(?:d)?On(?:Now)?\(\s*["'`]([A-Z][A-Z0-9_]{3,})["'`]/g;
+  // 2026-12-10 作業員C（12/10 晩 c-ref-anchor・c-rootcause-f が「コードが読まない env の名前」で断られた）: stagedOnGlobal("X")（env を渡さない段階の口・
+  //   property-thread.ts の PROPERTY_REF_ANCHOR_HINT・PROPERTY_THREAD_SAME_BUILDING_FOCUS）も網に入れる（Global を足した）
+  const viaStage = /\bstage(?:d)?On(?:Now|Global)?\(\s*["'`]([A-Z][A-Z0-9_]{3,})["'`]/g;
   // 2026-12-09 作業員L2代目（統括役: l2-q565-guard が「コードが読まない env の名前 BRAIN_COND_OBJECT_GUARD」で断られた）: 名前を変数に置いてから
   //   env[name]・g(name, env, …)（段階で読む口 __switchStagedOn）で読む形（const name = "X"）が網に当たらなかった（app/ に5か所）＝読む名前に入れる（raw）
   const viaNameVar = /\bconst\s+name\s*=\s*["'`]([A-Z][A-Z0-9_]{3,})["'`]\s*;[\s\S]{0,400}?(?:\benv\s*\[\s*name\s*\]|\(\s*name\s*,\s*[\w$.?]*\benv\b)/g;
