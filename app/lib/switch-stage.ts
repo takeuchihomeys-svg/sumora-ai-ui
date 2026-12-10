@@ -379,6 +379,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SENT_PROPERTY_STATION_READ", defaultStage: { kind: "off" } }, // 2026-12-08 作業員A（統括役の決め・案2/案3）: お客様が送ってきた物件の駅が取れない時だけ「駅 間取り」の行・徒歩の数字の落ちた交通の行から、正本に完全一致する駅を読む（customer-sent-property.stationByExactCanon）
   { name: "PORTAL_READ_STORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員A（竹内さん OK 案1-b）: お客様が送ってきた SUUMO の URL を受け取った時に読み customer_portal_reads に残す・🌟 と案 C が先に使う（portal-read-store.ts）
   { name: "SWITCH_NO_CTX_TABLE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（統括役「入れ物の外の点検」(a)）: 入れ物の外でも前に読めた表の all（と off）を効かせる（yuma・pct は効かないまま）。表のこの行を all にすると on
+  { name: "PAIR_BRAIN_FIRST", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役・54f412ce）: 往復の型（CR_ANY 等）を参考に下げ、ブレインの方向を主に（reply-context.pairBrainFirstApplies）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
