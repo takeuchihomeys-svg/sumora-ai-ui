@@ -55,5 +55,14 @@ ok("挨拶: ブレインの rule:viewing_day_ack→after", suggestGreeting(M("",
 ok("挨拶: 内覧の後のお礼→after", suggestGreeting(M("本日はありがとうございました")).key === "after");
 ok("挨拶: 根拠なし→付けない", suggestGreeting(M("了解です")).key === null);
 
+// 2026-12-10 作業員D: 同じ1回の読みからブレインの今の物件も返す（AIX の対象の物件・二重に読まない）
+{
+  const bp = pickerMaterialFromMeta({ current_property: "見本館 902号室", current_properties: ["見本館 902号室", 3, ""], analyzed_msg_ts: "2026-12-09T09:54:00Z" }).brainPick;
+  ok("今の物件: 3つを DB の鍵のまま返す", JSON.stringify(bp) === JSON.stringify({ current_property: "見本館 902号室", current_properties: ["見本館 902号室"], analyzed_msg_ts: "2026-12-09T09:54:00Z" }), bp);
+  ok("今の物件: 判断の時刻が無い物は返さない", pickerMaterialFromMeta({ current_property: "見本館" }).brainPick === null);
+  ok("今の物件: meta が無い→null", pickerMaterialFromMeta(null).brainPick === null);
+}
+
 console.log(`picker-suggest: ${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);
+

@@ -234,6 +234,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "IMAGE_LEDGER_ROOM_JO", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（案A の土台）: 台帳の書き起こしに間取り図の部屋の名前と帖を字のまま1行で写す（読めない・字の無い部屋は写さない）
   { name: "AIX_REC_JO_FROM_LEDGER_ONLY", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（竹内さん決め 案A）: 物件オススメの1通目の帖数は資料（台帳の書き起こし・売上サポの資料）に字で有る時だけ（=shadow でログだけ・台帳が無い時は外さない）
   { name: "BRAIN_TIERS_KEEP_PICKUP_AIX", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q547・q549）: 条件の段で探せる条件が揃い・探す約束への了承だけの番は、ブレインの物件の AIX を最後の書き換え（all_reply）から守る（送れる候補の記録が無くても守る＝竹内さんの決め 12/02 19時台）
+  { name: "TIERS_READY_INITIAL_COST_NO_RENT", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（竹内さんの決め 12/10「エリアと間取りと初期費用で揃っている扱い・家賃が無いことは止める理由にしない」・516631e4）: BRAIN_TIERS_KEEP_PICKUP_AIX の「探せる」に、家賃が無くてもエリア・間取り・初期費用の条件が揃えば数える（tiers-ready-initial-cost.ts・tiersSearchReady 自体は変えない）
   { name: "PICKUP_AREA_UNSPECIFIED", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q481・決め⑨）: 「駅チカであれば問わない」等のエリアの指定なしを、物件ピックアップの条件のエリアありと数えない
   { name: "FIRST_CONTACT_AREA_ASK", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（q481・D の firstContactAreaAsk）: 初回にフォームが来てもエリアの指定なしなら物件ピックアップの道を出さず、エリアを聞き直す返信に
   { name: "FORM_AREA_RAW_KEEP", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
@@ -327,6 +328,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "IMAGE_READ_BLANK_DK_ZERO", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（竹内さんの決め 12/10「itandi 型の物件概要の資料で敷金・礼金の欄が空白なら、なし（0）と読む」）: 資料の画像の読みの指示に1行足す（property-image-read）
   { name: "ZERO_ZERO_SINGLE_ROOM", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（竹内さんの決め 12/10「敷金礼金0なら点数を高くする・AIX ツールで判断・拡張は今まで通り」）: 1K・ワンルームだけの方（初期費用は書いていない）の敷礼0を +8 → +14（ZERO_ZERO_SINGLE_ROOM・加点だけ・zero-zero-single-room.ts・90日: 1K/1R の方の🌟は書かなくても敷礼0 50.9%）
   { name: "ZERO_INITIAL_COST_COND", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（竹内さんの決め 12/10・KB 0dfb586e）: 言い切りの「初期費用ゼロ／0／なし／ゼロゼロ」を条件に（preferences に「敷金礼金なし（初期費用ゼロ）」＝拡張の敷礼なしの網・採点で AD2ヶ月未満は保留 ZERO_INIT_AD_UNDER_2・読めない AD は保留 ZERO_INIT_AD_UNKNOWN）。「抑えたい」（P1 483b3f92）は触らない・zero-initial-cost.ts
+  { name: "EXT_COND_WORDS_FILL", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（統括役の頼み・初期費用ゼロと同じ型の洗い出し）: 拡張の網に当たらない言い方を関所の入口で寄せる（敷金礼金無し/ゼロ→preferences「敷金礼金なし」・トイレ風呂別→preferences「バストイレ別」・ペット可の文→列 pet=true）。ext-cond-words.ts
   { name: "LINE_ALONG_NO_THROUGH_RUN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さんの決め 12/09）: 「〇〇線沿線」の全駅に直通の別の線（片町線に対する JR東西線・北大阪急行は竹内さんに確かめ中）の駅を入れない（station-direct.alongLineNames）
   { name: "SENT_PROPERTIES_LINK_FILL", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み (A)）: 会話が物件顧客に結ばれた時、その会話で先に送った物件の property_customer_id の空きを埋める（sent-properties-link・空きだけの条件付き・消さない）
   { name: "AREA_TOWN_UNKNOWN_PENDING", defaultStage: { kind: "off" } }, // 2026-12-08 夜 作業員D（統括役の頼み・95d81930「瓦屋町周辺」が印なしで残った）: 町の表に無い「〇〇町（周辺）」も other_requests の要確認の1行に（area-town-words unknownTownWords・駅に直さない）

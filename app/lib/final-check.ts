@@ -98,11 +98,11 @@ import { isCustomerEchoFabrication } from "./fabricated-customer-words";
 import { isStaffSelfIntroNameFlag, STAFF_SELF_NAME } from "./final-check-staff-name";
 import { isViewingOfferFlag, photoOfferExempt } from "./final-check-viewing-offer";
 import { isMissingElementRuleFlag, isPassiveMisfire, isAllowedDiscountMisfire, staffStandardFilterEnabled } from "./final-check-staff-standard";
-import { issueContradictsContract, renderTurnContractNote, isConfirmPromiseAsk, type TurnContract } from "./turn-contract";
+import { issueContradictsContract, contractContradictBranch, renderTurnContractNote, isConfirmPromiseAsk, type TurnContract } from "./turn-contract";
 // 2026-10-13 竹内さん「指摘のアナウンスでブレインが正しいが、実際の文が修正されていない」: 直すかどうかをブレインの判断にそろえる
 import { selectRevisionIssues, annotateUnfixed, finalCheckBrainAlignEnabled, contractConfirmMiss, type HoldReason } from "./final-check-brain-align";
 import { contractAlreadySaidRepeat } from "./repeat-brain-align";
-import { fcKeepsBrainSentence, revisionAddedFactContradiction, propertyNameVariantGrounded } from "./final-check-answer-keep";
+import { fcKeepsBrainSentence, fcKeepsBrainSentenceWhy, revisionAddedFactContradiction, propertyNameVariantGrounded } from "./final-check-answer-keep";
 // 2026-11-12 作業員20（根の直し・各スイッチ既定 off）: 穴1 FC_APPLICATION_ANSWER／穴2 FC_REVISION_PASSIVE_STAFF／穴4 FC_SUGGESTION_ALIGN（final-check-roots.ts）
 import { applicationBoundaryKept, revisionStaticFor, fcSuggestionAlignEnabled, guidePossibleIsAnswer } from "./final-check-roots";
 // 2026-11-12 作業員20（残りの穴・各スイッチ既定 off）: FC_TIME_INVALID_TARGET／FC_BANNED_MATERIAL／FC_RULES_SLICE_ALIGN（final-check-roots2.ts）
@@ -3872,7 +3872,7 @@ async function runDiffRecheck(
 }
 
 /** 2026-10-13 ブレイン基準: 書き直しの選び方の記録（selectRevisionIssues の held と、ブレインの裏付けで渡した指摘） */
-type AlignLog = { held: Array<{ issue: CheckIssue; reason: HoldReason }>; brainBacked: string[]; flash?: FinalCheckFlashLog };
+type AlignLog = { held: Array<{ issue: CheckIssue; reason: HoldReason }>; brainBacked: string[]; flash?: FinalCheckFlashLog; /** 2026-12-10 作業員F: contradicts_brain の枝（記録だけ） */ heldWhy?: Map<CheckIssue, string> };
 /** 書き直しに渡す指摘を選ぶ（warning・block の道で同じ関数）。旧の条件（isRevisable・本質とぶつからない・引用が本文にそのまま）は FINAL_CHECK_BRAIN_ALIGN=off で戻る */
 function pickRevisionIssues(issues: CheckIssue[], draft: string, ctx: FinalCheckContext, log: AlignLog, path: "warning" | "block"): CheckIssue[] {
   const draftNorm = normalizeForMatch(draft);
@@ -3885,8 +3885,12 @@ function pickRevisionIssues(issues: CheckIssue[], draft: string, ctx: FinalCheck
     isRevisable,
     // 2026-10-08 竹内さん Q1「本質を勝たせる」: 本質に反する中身を足させる指摘（閉じる番に要素・本質に無い確認の約束・AIX／触れない項目への答え）は書き直しに渡さない
     // 2026-11-12 作業員15: 段階の語の網（審査・契約・鍵）が今の質問・ブレインの答え／約束の文を書き直しに渡さない（既定 on・FC_ANSWER_KEEP=off で止める・承り FC_UKETAMAWARI_BRAIN は既定 off・final-check-answer-keep.ts）
-    contradicts: (i) => issueContradictsContract(i, ctx.turnContract ?? null)
-      || fcKeepsBrainSentence(i, { contract: ctx.turnContract ?? null, draft, customerText: ctx.lastCustomerMessage }),
+    // 2026-12-10 作業員F（統括役の決め）: どの枝でぶつかると見たかを log.heldWhy に残す（判断は前と同じ・revision_held の3つ目の欄に出る）
+    contradicts: (i) => {
+      const why = contractContradictBranch(i, ctx.turnContract ?? null) ?? fcKeepsBrainSentenceWhy(i, { contract: ctx.turnContract ?? null, draft, customerText: ctx.lastCustomerMessage });
+      if (why) (log.heldWhy ??= new Map()).set(i, why);
+      return why !== null;
+    },
     legacyAnchored,
   });
   log.held = held;
@@ -3910,7 +3914,7 @@ export async function runFinalCheckWithRevision(
     fc.issues = shown;
     if (overruled.length) fc.brain_overruled = overruled;
     fc.ok = !fc.issues.some((i) => i.severity === "block");
-    if (log.held.length) fc.revision_held = log.held.map((h) => `${h.issue.code}:${h.reason}`);
+    if (log.held.length) fc.revision_held = log.held.map((h) => { const w = h.reason === "contradicts_brain" ? log.heldWhy?.get(h.issue) : undefined; return `${h.issue.code}:${h.reason}${w ? `:${w}` : ""}`; });
     if (log.brainBacked.length) fc.revision_brain_backed = log.brainBacked;
   }
   return r;

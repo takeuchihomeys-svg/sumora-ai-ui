@@ -22,6 +22,9 @@ export type PickerMaterial = {
   brainTexts?: ReadonlyArray<string>;
   /** ブレインの決定の出所（greeting の rule:viewing_day_ack 等） */
   decisionSource?: string | null;
+  /** 2026-12-10 作業員D（統括役の決め・二重に読まない）: ブレインの今の物件（last_brain_meta の current_property・current_properties・analyzed_msg_ts）。
+   *  おすすめの決め方には使わない。AIX の対象の物件（aix-target-property.ts）が同じ1回の読みから受け取る */
+  brainPick?: PickerBrainPickMeta | null;
   /** お客様の今の番の文 */
   customerTurn: string;
   /** 内覧日の読み（viewing ピッカー）に使う会話（古い順・お客様の文だけで読む） */
@@ -164,10 +167,14 @@ type AnyObj = Record<string, unknown>;
 const asObj = (v: unknown): AnyObj | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as AnyObj) : null);
 const asStr = (v: unknown): string => (typeof v === "string" ? v : "");
 
-/** last_brain_meta（DB の形）から、約束の中身とブレインの今の番の読みを取り出す */
-export function pickerMaterialFromMeta(meta: unknown): Pick<PickerMaterial, "checkObject" | "brainTexts" | "decisionSource"> {
+/** brainPickFromMetas に渡す形（DB の鍵のまま） */
+export type PickerBrainPickMeta = { current_property: string | null; current_properties: string[]; analyzed_msg_ts: string | null };
+export type PickerMetaMaterial = Pick<PickerMaterial, "checkObject" | "brainTexts" | "decisionSource" | "brainPick">;
+
+/** last_brain_meta（DB の形）から、約束の中身とブレインの今の番の読み（と今の物件）を取り出す */
+export function pickerMaterialFromMeta(meta: unknown): PickerMetaMaterial {
   const m = asObj(meta);
-  if (!m) return { checkObject: null, brainTexts: [], decisionSource: null };
+  if (!m) return { checkObject: null, brainTexts: [], decisionSource: null, brainPick: null };
   const ct = asObj(m.check_tag);
   const checkObject = ct && (ct.s === "open" || ct.s === "in_hand") ? asStr(ct.o) || null : null;
   const texts: string[] = [];
@@ -179,5 +186,11 @@ export function pickerMaterialFromMeta(meta: unknown): Pick<PickerMaterial, "che
     for (const p of Array.isArray(ao.parts) ? (ao.parts as unknown[]) : []) { const po = asObj(p); if (po && asStr(po.part)) texts.push(asStr(po.part)); }
     if (asStr(ao.quote)) texts.push(asStr(ao.quote));
   }
-  return { checkObject, brainTexts: texts, decisionSource: asStr(m.decision_source) || null };
+  const ts = asStr(m.analyzed_msg_ts) || null;
+  const brainPick: PickerBrainPickMeta | null = ts ? {
+    current_property: asStr(m.current_property).trim() || null,
+    current_properties: (Array.isArray(m.current_properties) ? m.current_properties : []).map(asStr).filter((x) => x.trim()).slice(0, 8),
+    analyzed_msg_ts: ts,
+  } : null;
+  return { checkObject, brainTexts: texts, decisionSource: asStr(m.decision_source) || null, brainPick };
 }
