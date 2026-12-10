@@ -7937,6 +7937,14 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
               stance_draft: finalDraftText ? computeStanceFlags(finalDraftText, pairContext, hedge, { customerName: customerName ?? "", customerText: message ?? "", isFirstContact: isFirstEverReplyFromMsgs }) : null,
               effectiveReplyDirection: (effectiveReplyDirection ?? "").slice(0, 300),
               brainReplyDirection: brainMeta?.reply_direction ?? null,
+              // 2026-12-10 作業員F（竹内さん 12/10 18:00「全部ブレインを通すように」・統括役・記録だけ）: suggested_aix_meta が消えて last_brain_meta の方針で生成した番は、
+              //   生成は last_brain_meta の方向を使っていた（上の effectiveReplyDirection）のに、控えの brainReplyDirection は null だった（30日の返信 310番のうち 13番）。
+              //   使った方向とブレインの方向が控えに無い理由を残す（差の根本の層の読み scripts/root-cause-diff.ts が読む）
+              brainStrategyDirection: brainStrategySource === "last_brain_meta" ? (brainStrategy?.reply_direction ?? null) : null,
+              brainDirMissing: brainMeta?.reply_direction ? null
+                : brainStrategySource === "last_brain_meta" ? "last_brain_meta_only"
+                : brainStrategySource === "none" ? "no_brain"
+                : isCachedMeta ? "cached_meta" : "meta_without_direction",
               brainClosingStrategy: (brainMeta?.closing_strategy ?? "").slice(0, 200) || null,
               brainCustomerQuestions: brainMeta?.customer_questions ?? [],
               lastStaffMsgHead: (lastStaffMsgForSearch ?? "").slice(0, 80),

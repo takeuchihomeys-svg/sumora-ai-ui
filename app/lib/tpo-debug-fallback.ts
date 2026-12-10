@@ -37,3 +37,24 @@ export function pickServerTpoDebug(
   }
   return null;
 }
+
+/**
+ * 2026-12-10 作業員F（竹内さん 12/10 18:00「全部ブレインを通すように」・統括役・記録だけ）: AIX の文の番（entry_source=aix_action）は
+ *   画面の tpo_debug（返信の生成の控え）が無く、補いも返信の番だけなので、送った例の控えにブレインの読みが1行も無かった（30日 446番のうち 431）。
+ *   AIX の文の道（/api/aix/action）は suggested_aix_meta か last_brain_meta（表示で消えた時の戻し）の方向を使っているので、送った時点のブレインの判断を
+ *   軽く残す（方向・AIX・返信の形・どの発言を見た判断か）。生成は変えない。差の根本の層の読み（scripts/root-cause-diff.ts）が読む。戻す AIX_EXAMPLE_BRAIN_SNAPSHOT=off
+ */
+export function aixExampleBrainSnapshotEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.AIX_EXAMPLE_BRAIN_SNAPSHOT !== "off";
+}
+export type AixBrainSnapshot = { source: "suggested_aix_meta" | "last_brain_meta"; reply_direction: string | null; suggested_action: string | null; reply_mode: string | null; analyzed_msg_ts: string | null };
+export function pickAixBrainSnapshot(suggested: unknown, last: unknown): AixBrainSnapshot | null {
+  const pick = (m: unknown, source: AixBrainSnapshot["source"]): AixBrainSnapshot | null => {
+    if (!m || typeof m !== "object" || Array.isArray(m)) return null;
+    const o = m as Record<string, unknown>;
+    const s = (k: string, n: number) => (typeof o[k] === "string" && (o[k] as string).trim() ? (o[k] as string).trim().slice(0, n) : null);
+    const snap: AixBrainSnapshot = { source, reply_direction: s("reply_direction", 400), suggested_action: s("suggested_action", 60), reply_mode: s("suggested_reply_mode", 20), analyzed_msg_ts: s("analyzed_msg_ts", 40) };
+    return snap.reply_direction || snap.suggested_action ? snap : null;
+  };
+  return pick(suggested, "suggested_aix_meta") ?? pick(last, "last_brain_meta");
+}

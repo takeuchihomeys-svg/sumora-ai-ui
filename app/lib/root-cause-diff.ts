@@ -34,6 +34,8 @@ export type RootTurn = {
   ds: string | null;
   /** 直前のスタッフの文（頭だけでも可）・番の材料の文（数・日付を探す） */
   knownText: string;
+  /** ブレインの方向が無い理由（generate-reply の控え brainDirMissing・無ければ brainStrategySource）。read:no_brain_direction:<理由> の鍵に */
+  noDirReason?: string | null;
 };
 export type DiffItem = { part: Part; kind: "lost" | "extra" | "changed"; sentText: string; draftText: string };
 export type Verdict = DiffItem & { layer: RootLayer; key: string; pregen: boolean; why: string };
@@ -191,7 +193,7 @@ export function layerOf(item: DiffItem, t: RootTurn, L: LedgerLookup): Verdict {
   // lost / changed: スタッフが書いた手が下書きに無い（違う）
   if (brainHas === false || brainHas === null) {
     if (item.part === "answer" && item.kind === "changed") return v("wording", "wording:-", "答えの中身は近い所にある（言い方の差）");
-    if (!t.brainDir) return brainRule ? v("override", brainRule.id, `ブレインの後ろの決まり ${brainRule.id} が手を変えた`) : v("read", "read:no_brain_direction", "番の控えにブレインの方向が無い");
+    if (!t.brainDir) return brainRule ? v("override", brainRule.id, `ブレインの後ろの決まり ${brainRule.id} が手を変えた`) : v("read", `read:no_brain_direction:${t.noDirReason || "unknown"}`, `番の控えにブレインの方向が無い（${t.noDirReason || "理由の記録なし"}）`);
     return brainRule ? v("override", brainRule.id, `ブレインの後ろの決まり ${brainRule.id} が手を変えた`) : v("read", `read:missing_${item.part}`, `ブレインの方向に${PART_JA[item.part]}が無い`);
   }
   if (cellFirst(t.effectiveDir)) return v("override", cellKey, "ブレインの方向にある手を、往復の型が先頭で弱めた", true);
