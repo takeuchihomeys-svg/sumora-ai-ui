@@ -52,6 +52,10 @@ for (const s of ["希望なし", "特になし", "特にこだわりなし", "�
 { const u: Record<string, unknown> = { floor_plan: "特になし" }; const r = applyFloorPlanColumn(u, { other_requests: "駅近" }, true); ok(r.changed && !("floor_plan" in u) && !("other_requests" in u), "希望なし: 欄を外し other_requests に足さない"); }
 { const u: Record<string, unknown> = { floor_plan: "特になし" }; ok(!applyFloorPlanColumn(u, null, false).changed && u.floor_plan === "特になし", "希望なし: off は変えない"); }
 ok(n("1LD以上").note === "1LD以上", "1LD以上 は推測で直さず文を回す");
+// F の目読み 12/11 の実物の2行（29a3534b・d3245ba7）
+{ const u1: Record<string, unknown> = { floor_plan: "特にこだわりなし" }; const r = applyFloorPlanColumn(u1, { other_requests: "x" }, true); ok(r.kind === "no_preference" && r.changed && !("floor_plan" in u1) && !("other_requests" in u1), "29a3534b 特にこだわりなし: 捨てる（欄は前の値・文も回さない）"); }
+{ const u2: Record<string, unknown> = { floor_plan: "リビング22.1帖" }; const r = applyFloorPlanColumn(u2, { other_requests: "駅近" }, true); ok(r.kind === "no_symbol" && r.changed && !("floor_plan" in u2) && u2.other_requests === `${FLOOR_PLAN_ORIGINAL_NOTE_HEAD}リビング22.1帖
+駅近`, `d3245ba7 リビング22.1帖: 記号なし・文を回す ${JSON.stringify(u2)}`); }
 // 5. 悪い入力
 for (const s of ["", "   ", null, undefined]) ok(n(s as string).kind === "empty", `空: ${JSON.stringify(s)}`);
 ok(n("1K".repeat(200)).kind !== "empty", "長い文でも落ちない");
