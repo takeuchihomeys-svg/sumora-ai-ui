@@ -394,6 +394,7 @@ import { composeSlotsAndClosing } from "@/app/lib/compose-value-slots";
 import { headNote } from "@/app/lib/compose-head";
 import { phraseCatalogNote, formSlotsNote } from "@/app/lib/compose-phrase-catalog";
 import { sendbackOf } from "@/app/lib/sendback-watch"; // 2026-12-10 作業員C: 送り返しの札（記録だけ）
+import { meetStartWatchOf } from "@/app/lib/meet-start-from-offer"; // 2026-12-10 作業員L2: 待ち合わせの開始時刻の読み（記録だけ・MEET_START_RECORD）
 import { stagedOnGlobal } from "@/app/lib/staged-global"; // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）
 import { aixTemplateVerbatimOn, verbatimTemplateText } from "@/app/lib/aix-template-verbatim"; // 2026-12-10 作業員D（KB 1eba4f39）: AIX の続きの決まった文はテンプレートのまま（AIX_TEMPLATE_VERBATIM・既定 off）
 import { composePlanRowsV2On, buildPlanRowsV2, planRowsV2Note, planRowsV2Digest } from "@/app/lib/compose-plan-rows-v2";
@@ -4781,6 +4782,14 @@ async function handleGenerateReply(req: NextRequest) {
         const sb = sendbackOf({ customerTexts: unrepliedCustomerTexts, sentNames: ledger.facts.propertiesSentNames ?? [] });
         if (sb) noteWatchMaterials(conversationId, "reply", "sendback", sb as unknown as Record<string, unknown>);
       } catch { /* 記録だけ: 失敗しても返信は止めない */ }
+    }
+    // 2026-12-10 作業員L2（KB 944f1baa・統括役の決め「22時以降の監査で誤り0なら記録の段」・60日 読めた31・食い違い0）:
+    //   こちらが出した枠に当てた待ち合わせの開始時刻を materials.reply.meet_start へ（記録だけ・判断は変えない・MEET_START_RECORD 既定 off）
+    if (conversationId && stagedOnGlobal("MEET_START_RECORD", process.env)) {
+      try {
+        const ms = meetStartWatchOf(recentMessages.map((m) => ({ sender: m.sender, text: m.text ?? null, createdAt: m.createdAt ?? null })));
+        if (ms) noteWatchMaterials(conversationId, "reply", "meet_start", { mark: ms.mark, ymd: ms.reading.ymd, start: ms.reading.start, reason: ms.reading.reason });
+      } catch { /* 記録だけ */ }
     }
     // 2026-09-10 Fable5 あみ事例: 持込予告は customerResponse 分類より前に必要なため決定論 regex で先に判定する（reply-context と同一定数）
     const willSendObj = classifyWillSendObject(intentMessage);

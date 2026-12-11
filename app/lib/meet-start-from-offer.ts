@@ -213,3 +213,26 @@ export function meetStartMark(r: MeetStartReading): string {
   if (r.reason !== "ok" || !r.ymd || !r.start) return r.reason;
   return `ok:${r.ymd.slice(5)}T${r.start}/${r.timeHow}.${r.dayHow}`;
 }
+
+/**
+ * 2026-12-10 作業員L2（統括役の決め・22時後の監査 60日 読めた31・食い違い0）: 記録の段（MEET_START_RECORD）の入口。
+ * 番の履歴（古い→新しい）から「こちらの直前の文字の発言（枠）」と「その後のお客様の発言」を取り出して読む。
+ * 枠が無い番（no_offer）・お客様の発言が無い番は null（記録しない＝見張りを汚さない）
+ */
+export function meetStartWatchOf(msgs: ReadonlyArray<{ sender: string; text?: string | null; createdAt?: string | null }>): { mark: string; reading: MeetStartReading } | null {
+  let li = -1;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m.sender === "staff" && m.text && !/^\s*\[(?:画像|動画|スタンプ|ファイル)\]\s*$/.test(m.text)) { li = i; break; }
+  }
+  if (li < 0) return null;
+  const staff = msgs[li];
+  const cust = msgs.slice(li + 1).filter((m) => m.sender === "customer" && m.text);
+  if (!cust.length) return null;
+  const staffAtMs = Date.parse(String(staff.createdAt ?? ""));
+  const customerAtMs = Date.parse(String(cust[cust.length - 1].createdAt ?? ""));
+  if (!Number.isFinite(staffAtMs) || !Number.isFinite(customerAtMs)) return null;
+  const reading = meetStartFromTurn({ staffText: staff.text, staffAtMs, customerText: cust.map((m) => m.text).join("\n"), customerAtMs });
+  if (reading.reason === "no_offer") return null;
+  return { mark: meetStartMark(reading), reading };
+}
