@@ -1907,6 +1907,8 @@ ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS commute_station TEXT;
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS commute_minutes INTEGER;
 -- 通勤の手段（train/bike/walk/car/motorbike/bus・null＝書いていない）。手段の無い「まで／から N分」は train・同じ文の手段の語で決める（2026-12-11 竹内さん承認・commute-mode-brain.ts・AREA_MODE_DIST）
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS commute_mode TEXT;
+-- 家賃の上限が管理費込みか（null＝言い方が無い・今まで通り／true＝管理費込み／false＝家賃だけ）（2026-12-11 竹内さん承認 Q5・KB 8f6b32df・rent-mgmt-flag.ts）
+ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS rent_max_includes_mgmt BOOLEAN;
 
 -- ── conversation_checkpoints: 会話チェックポイント（15件ごとのAI要約）（2026-08-13）──
 -- 15件ごとのメッセージブロックをHaikuが要約・重要事実を抽出して保存する。

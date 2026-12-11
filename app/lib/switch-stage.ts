@@ -343,6 +343,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_PET_FALSE_WORDING", defaultStage: { kind: "off" } }, // 2026-12-11 作業員D（統括役の頼み・F の調べ）: ブレインの材料の pet=false を「ペット: 不可」と書かない（顧客条件は書かない・検索条件は「希望なし」・true は「可（必須）」・brain-pet-wording.ts）
   { name: "BRAIN_SEARCH_COND_EXTRA", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（条件の層の数え）: ブレインの材料に NG（検索条件の欄）と階の下限 floor_min を渡す
   { name: "BRAIN_COND_ORIGINAL_SIDE", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（竹内さん 12/11 昼「細部にこだわって強化」）: ブレインの顧客条件の列の値の横に元の言い方（エリア・間取り）
+  { name: "INITIAL_COST_TOTAL", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（竹内さんの答え Q10・KB e7e50939）: 初期費用の上限を 敷金・礼金・前家賃・仲介手数料・保証料・鍵交換・火災保険 の合計 − AD の割引（最大）で比べる。確かに超える時だけ保留・全部読めた時だけ上限内・それ以外は0点の INITIAL_COST_PARTIAL（initial-cost-total.ts）
+  { name: "RENT_MAX_MGMT_FLAG_STORE", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（竹内さんの答え Q5・KB 8f6b32df）: 関所の入口で「管理費込み／管理費別・家賃だけ」を列 rent_max_includes_mgmt へ（rent-mgmt-flag.ts）
+  { name: "RENT_MAX_MGMT_FLAG_READ", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（同上）: 採点の家賃の比べで列が false（家賃だけ）の時だけ家賃で比べる（null・true は今まで通り 家賃＋管理費）
   { name: "COND_UNREAD_DAILY", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（竹内さん 12/11 昼）: 毎朝の self-improve に条件の読み残しの言い方 上位10と人数（記録だけ・quality_daily cond_unread_top）
   { name: "FLOOR_PLAN_COLUMN_SYMBOLS", defaultStage: { kind: "off" } }, // 2026-12-11 作業員D（統括役・条件の読みの続き「③間取りの欄に文」）: 書く口で間取りの欄を記号にそろえる（文は other_requests の先頭「間取りの元の言い方: 」・記号の無い文は欄に書かない・否定／上限の言い方は書き換えない・floor-plan-column.ts）
   { name: "FLOOR_PLAN_COLUMN_NEG_UPPER", defaultStage: { kind: "off" } }, // 2026-12-11 作業員D（竹内さんの答え 12/11 Q6〜Q9・KB 1867335e・4e1a3511）: 間取りの欄の「1K以外」「最大1LDK」「〜2LDK」「1〜2LDK」を並べて保存（floor-plan-column.ts expandFloorPlanWords・FLOOR_PLAN_COLUMN_SYMBOLS が on の時だけ）
