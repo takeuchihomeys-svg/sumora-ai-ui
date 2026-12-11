@@ -153,7 +153,7 @@ import { maskExampleForPrompt } from "@/app/lib/example-name-mask"; // 2026-12-0
 // 2026-10-06 ⑰: {"message"} の JSON が読めない時に生の出力を文にしない（物件ピックアップの下書きに "} が残り名前の行が消えた・十数か所の同じ読み取りを1つに）
 import { readAixMessageJson, stripJsonEdgeResidue } from "@/app/lib/aix-message-json";
 // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件確認した→物件について の広げ（管理会社と言わない型・入居日について）
-import { aboutizeText, aboutizeOutput, ABOUT_VIA_RULE, ABOUT_VIA_PATTERNS, aboutMoveInFromBody, aboutMoveInInputError, aboutMoveInInfo, aboutMoveInTemplate } from "@/app/lib/aix-check-about";
+import { aboutizeText, aboutizeOutput, ABOUT_VIA_RULE, ABOUT_VIA_PATTERNS, aboutMoveInFromBody, aboutMoveInInputError, aboutMoveInInfo, aboutMoveInTemplate } from "@/app/lib/aix-check-about"; import { aixMoveInAboutOn, aboutMoveInTakeuchiTemplate } from "@/app/lib/aix-movein-about"; // 2026-12-11 竹内さん（KB b2bcbbe4）
 import { moveInApplyInviteLine, equipmentDefaultClose, aixTakeuchiFormOn, aixTakeuchiPickupOn, takeuchiPickupSystem, takeuchiPickupConditionsRule } from "@/app/lib/aix-takeuchi-form";
 import { buildEstimateSecondNote, resolveEstimateClosing, ensureEstimateClosing, estimateClosingByAppealOn, type EstimateClosing } from "@/app/lib/estimate-second-message";
 import { loadEstimateAppeal } from "@/app/lib/estimate-appeal-server"; // 2026-10-08 11巡目 竹内さんの送信の形
@@ -5908,6 +5908,17 @@ ${guidanceRule}`,
         // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件について→入居日について（aix-check-about.ts の型）
         ...(check_pattern === "about_move_in" ? { about_move_in: (() => {
           const am = aboutMoveInFromBody(body);
+          // 2026-12-11 竹内さん（16:20・KB b2bcbbe4・AIX_MOVEIN_ABOUT_PICKER の中）: 空室の物件は竹内さんの型（はい！！／物件名＋号室＋時期でのご入居可能です😊！！／申込の1行）
+          if (aixMoveInAboutOn()) {
+            const tk = aboutMoveInTakeuchiTemplate(am, {
+              customerText: latestCustomerMsg, nowMonth: new Date(Date.now() + 9 * 3600_000).getUTCMonth() + 1, aboutViaRule: ABOUT_VIA_RULE,
+              viewingLine: "[お客様名]ご都合よろしいお日にちにご内覧のご案内させて頂きます😊！！",
+            });
+            if (tk) {
+              console.log(JSON.stringify({ tag: "aix:movein-about-form", yes: tk.yes, fit: tk.fit }));
+              return { label: tk.label, format: tk.format, rules: tk.rules };
+            }
+          }
           return aboutMoveInTemplate(am, {
             apply: moveInApplyInviteLine("[お客様名]"),
             viewing: am.status === "空室" ? "[お客様名]ご都合よろしいお日にちにご内覧のご案内させて頂きます😊！！" : "退去後のご内覧となりますが、[お客様名]ご都合よろしいお日にちにご案内させて頂きます😊！！",
