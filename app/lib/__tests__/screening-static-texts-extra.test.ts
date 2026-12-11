@@ -50,6 +50,14 @@ ok(screeningSensitiveSignal(stripScreeningStaticExtra(`${lines[4]}\nお客様: �
 ok(screeningSensitiveSignal(stripScreeningStaticExtra(t2Missing.replace("会話", "かいわ"), true)) !== null, "一字違いは残る");
 ok(screeningSensitiveSignal(stripScreeningStaticExtra(allowNote.slice(1), true)) !== null, "頭が欠けると残る");
 
+// ⑤ 確かめる順番の材料（check-order-guide の型ごとの「なぜ＋足りない情報」）は、12型とも on で網に当たらない（T2・T8 が「出所」で止めていた＝試験の null の主因）
+import { TYPE_INTENT } from "../check-order";
+for (const [id, g] of Object.entries(GUIDE_WHY)) {
+  const t = `【確かめる順番（材料・竹内さんの型「${g.label}」）】なぜ: ${g.why}${TYPE_INTENT[id]?.missing.length ? `。足りない情報（確かめる事）: ${TYPE_INTENT[id].missing.join("／")}` : ""}`;
+  ok(screeningSensitiveSignal(stripScreeningStaticExtra(t, true)) === null, `${id} は on で当たらない`);
+}
+ok(screeningSensitiveSignal(`なぜ: ${GUIDE_WHY.T2_question_fact.why}。足りない情報（確かめる事）: ${TYPE_INTENT.T2_question_fact.missing.join("／")}`) !== null, "T2 は off で当たる（今の止まり）");
+
 // 8字未満は置かない
 ok(SCREENING_STATIC_TEXTS_EXTRA.every((s) => s.length >= 8), "全部 8字以上");
 console.log(`screening-static-texts-extra ok ${n}`);
