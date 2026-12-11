@@ -814,6 +814,25 @@ function floorMinReadOnHere(env: Record<string, string | undefined> = typeof pro
 }
 
 /**
+ * 2026-12-11 作業員D（竹内さんの決め 12/11「広さ以外は AIX ツールで分析した方が正確」・統括役・EQUIP_WANT_ALIAS_WIDE 既定 off）:
+ *   お客様の言い方の言い換え（資料の側は listing-equipment-loose の LOOSE_FILL と同じ物）。本番 435人の条件欄で uncovered に残っていた節から:
+ *   「洗面所とトイレ別（希望）」2＝独立洗面台（竹内さん 11/30 の訂正「洗面台とトイレが分かれていて…独立洗面台」の言い方そのもの）／
+ *   「屋内洗濯機置き場」2／「アイランドキッチン」1（資料の側は LOOSE_FILL で対面の台所）／「キッチンはガス」1／「トイレシャワー付」1。
+ *   足すのはキーだけ（照らす資料の読み・unlisted の扱いは変えない＝書いていない物は ng にしない）
+ */
+export const WANT_ALIAS_WIDE: Partial<Record<EquipKey, RegExp>> = {
+  washbasin: /洗面(?:所|台)?(?:と|・)トイレ(?:が|は)?(?:別|分かれ)/,
+  laundry_in: /屋内洗濯/,
+  counter_kitchen: /アイランド(?:型)?キッチン|ペニンシュラ(?:型)?キッチン|対面型キッチン/,
+  gas_stove: /キッチン(?:は|が)?ガス(?![代料])|ガスキッチン/,
+  washlet: /トイレシャワー|洗浄便座/,
+};
+function equipWantAliasWideOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("EQUIP_WANT_ALIAS_WIDE", env, { kind: "off" }) : (env.EQUIP_WANT_ALIAS_WIDE ?? "").trim().toLowerCase() === "on";
+}
+
+/**
  * お客様の条件欄（preferences・ng_points・other_requests・additional_conditions・pet）から設備の希望を取る（決定論）。
  * 「バス・トイレ別」は「・」で割らない。ng_points の節は「無いほうがよい」向き（ただし 1階・3点ユニット・木造 は反転して must）。
  * どのキーにも当たらない節は、別の所で見る条件（家賃・築年・駅…）なら handledElsewhere、部屋・建物の条件なら uncovered、それ以外は other。
@@ -823,6 +842,7 @@ function floorMinReadOnHere(env: Record<string, string | undefined> = typeof pro
 export function parseEquipmentWants(customer: CustomerConditionsLike | null | undefined): EquipmentWants {
   const res: EquipmentWants = { wants: [], uncovered: [], handledElsewhere: [], other: [] };
   if (!customer) return res;
+  const aliasWide = equipWantAliasWideOn();
   const fields: Array<[WantField, string]> = [
     ["preferences", String(customer.preferences ?? "")],
     ["other_requests", String(customer.other_requests ?? "")],
@@ -880,7 +900,8 @@ export function parseEquipmentWants(customer: CustomerConditionsLike | null | un
         if (key === "burner2" && equipBurner3On() && /(?:3|３|三)口/.test(c)) continue;
         const petOv = key === "pet" ? petWantOverride(c, field) : null;
         if (petOv === "skip") { hit = true; continue; }
-        const m = c.match(re);
+        const aliasRe = aliasWide ? WANT_ALIAS_WIDE[key] : undefined;
+        const m = c.match(re) ?? (aliasRe ? c.match(aliasRe) : null);
         if (!m) continue;
         // 「オール電化orガス」「IHコンロ(ガスもOK)」のような選択は両方 soft にはせずそのまま
         const after = c.slice((m.index ?? 0) + m[0].length);
