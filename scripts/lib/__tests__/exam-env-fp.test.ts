@@ -138,6 +138,9 @@ ok("録音の印: LLM_CASSETTE_REP=off で rep の印を止める", cassetteRunS
   const { collectReaders } = require("../exam-env-fp") as typeof import("../exam-env-fp");
   const m = collectReaders(['if (stageOn("AAA_SW", null, env, [])) x();', 'await stageOnNow("BBB_SW", conversationId);']);
   if (!m.has("AAA_SW") || !m.has("BBB_SW")) throw new Error("段階で読む口が拾えない");
+  // 2026-12-10 作業員C: stagedOnGlobal("X")（env 無し・property-thread.ts の実物の形）も拾う
+  const mg = collectReaders(['const named = stagedOnGlobal("EEE_GLOBAL") ? a : b;']);
+  if (!mg.has("EEE_GLOBAL")) throw new Error("stagedOnGlobal の段階の口が拾えない");
   // 2026-12-09 作業員L2代目: 名前を変数に置いてから読む形（app/lib/brain-cond-object-guard.ts の実物の形）
   const m2 = collectReaders([
     'export function g1(env = process.env): boolean {\n  const g = (globalThis as { __switchStagedOn?: StagedFn }).__switchStagedOn;\n  const name = "CCC_GUARD";\n  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";\n}',

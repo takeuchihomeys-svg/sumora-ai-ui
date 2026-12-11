@@ -227,10 +227,10 @@
   - FC_REVISION_NOW（C・f2900573f・既定 off）: 書き直しに【現在時刻】と日付つきの履歴を渡す。
 - 重なり: どちらも final-check の履歴に日付を足す。FC_REVISION_NOW の formatHistoryDated と、L2 の formatHistory の日付を、取り込みの時に1つにまとめる（どちらが先に main に入るかで C が直す）。
 - 12/11 晩に積む。下書きの段・--repeat=2・≒$1.5。
-  - 両方 off（baseline）／両方 on。
+  - 両方 off（baseline）／両方 on（env PROMPT_TIME_WORDS_LEDGER=on,FC_REVISION_NOW=on）。2d09da0b2 は main にある（L2 12/10 夜）。12/11 昼に formatHistoryDated を L2 の jstTime に1つにまとめてから積む。
   - 悪化が出たら、片方ずつの on を 12/13 の空きに積み直す。
 - 問題:
-  - ① aya の型（前の日のお客様の時の語を今日の事として写しそうな番）: L2 の 30日の数え（scripts/audit-draft-time-words.ts・12/10 22:25）の候補 id8 を明朝受け取り、12/11 昼に選んで足す。aya ae321772 そのものは申込の門で外れるので使えない。
+  - ① aya の型: L2 の数え直し（audit-draft-time-words.ts --exam・1f20fa718・60日）で使える番は aya 以外に無し（3d2b1f6a は申込・7ec16043/c40e1625 はずれでない・ae321772 は申込の門）。効きの問題は作らない。効きは本番の影の比べか、段を上げる前後の30日の数え（audit-draft-time-words.ts）で見る（L2 と C の合意 12/10 夜）。12/11 晩の束は守りだけの悪化0の確かめ。
   - ② 守り（今日の話だけで、前の日の時の語が無い番）: 今夜の c-fc-revnow-1210 の守り 10問から選ぶ。
 - 前の晩（12/10）の c-fc-revnow-1210（FC_REVISION_NOW 単独・守りだけ）が悪化0 であることを前提にする。
 
@@ -241,3 +241,32 @@
   - 効き: q600（516631e4 初回の問い）・q585（effba46a 送り返し4件）。加えて、12/11 朝に D から受け取る O19・O01 に当たる番（スタッフは「かしこまりました」を使っていない・申込の書類の前）を2〜3問。
   - 守り: q597（54f412ce「1月から入居」）・q571（f462a566 2件を選ぶ）。スタッフが「かしこまりました」を使った番。
 - 問題のコミットは 550c1dbcb。統括役の了承済み。
+
+## 12/11 晩 H4_CELL_STRIP（F・枝 f-root-cause・統括役の決め 12/10）
+- 束 c-h4strip-f-1211: H4_CELL_STRIP=on。F のコミット f5ebd5196（f-root-cause・tsc-remote 0）を 12/11 昼に台本へ足す（走っている queue-night-1211-c.sh は書き換えず、別の台本で足す）
+- 効き: q597（CR_ANY 54f412ce・確認の約束を ng に含む）・q601（ANY_QUESTION fd241181）・q602（PS_QUESTION 9faff2ec）・q603（ANY_FAREWELL a8dd6ec6）
+- 守り: q604（ANY_QUESTION af1911b6・本質に確認あり）・q605（PD_QUESTION 110b3053）・q606（PS_POSITIVE fff5b6a3）・q607（型なし 54f412ce No.113）
+- 4つの型で「スタッフも確認を送った」H4 の番は30日に無い → 守りは同じ型の本質に確認がある番1つ＋近い型3つ（F の指定どおり）
+
+## 12/11 晩 BRAIN_DIR_FULL（D・W18・枝 d-w18-1211 67121e2ef・統括役 12/11 01:11）
+- 束 c-dirfull-d-1211: BRAIN_DIR_FULL=on・下書きの段・--repeat=2。67121e2ef が main に無ければ D の写しで回す
+- 効き: q556（fd241181 11/19・消えた手＝内覧・既存）・q608（54f412ce 11/15・消えた手＝申込）
+- 守り: q609（4e5daff0 12/10・方向の後ろに「頼まれていない内覧・申込の一文は足さない」・スタッフは内覧・申込なし）
+
+## 12/11 晩 TWO_STAGE_KEEP_BRAIN_AIX（F・B21・枝 f-root-cause・統括役の決め）
+- 束 c-b21-keepaix-f-1211: TWO_STAGE_KEEP_BRAIN_AIX=on・ブレインの段・--repeat=2。F のコミット 319f17b8d（f-root-cause・tsc-remote 0）。main に無ければ f-root-cause の写しで回す
+- 効き: q610（043502cc check_question→viewing_invite）・q611（af78236a pickup→property_send）・q612（110b3053 check_question→property_check_result）
+- 守り: q613（2cb0feb7 名簿の外 pickup_unless_ack・約束の返信）・q614（8739fa57 初回の挨拶 brought_both）
+- 30日の当て（F）: 名簿 check_question・pickup だけなら直る3・悪くなる0。brought_estimate を足すと直る+5・悪くなる+1
+
+## 12/11 晩 TWO_STAGE_KEEP_AIX_AFTER_PROMISE（F f619556d2・枝 f-root-cause・統括役 12/11 朝）
+- 束 c-b21-afterpromise-f-1211: TWO_STAGE_KEEP_AIX_AFTER_PROMISE=on・ブレインの段・--repeat=2。main に無ければ f-root-cause の写しで回す
+- 効き: q615（2cb0feb7 11/15 約束の直後「いつ頂けますか」→property_send）・q616（fc32c8f3 12/08 こちらの通の後 afterOurs→property_send）
+- 守り: q617（3623ee42 11/15 約束の後に条件を足した）・q618（8739fa57 11/15 ピックアップの一文の後に条件）
+- spec は main を先に（c-aya の昼の合流）・写しへの同期は合流の後
+
+## 12/11 晩 CURRENT_PROPERTY_CARRY（F・枝 f-root-cause）→ 積まない（統括役の決め 12/11 朝・30日で効き1番・害の恐れ3番）。問題 q619〜q624 は spec に残す
+- 束 c-propcarry-f-1211（F dace139b0・f-root-cause・tsc-remote f-carry-tsc2 0）: CURRENT_PROPERTY_CARRY=on・ブレインの段・--repeat=2。物差しは spec の property（current_property）と道
+- 効き: q620（7f73dc32 こちらの通の後→セリーニオルニス・30日で効く番はこの1番だけ・F の数え直し 12/11）。q619（dbe2cf9c）は問いの番で持ち越さない＝守りに回す（q621 は F の線で持ち越さない番なので束に入れない・F 12/11）
+- 守り: q619・q622（51bdf318 ポリアフを聞いた→今の物件はポリアフ）・q623（51bdf318 似た物件を探す）・q624（3623ee42 新しいエリア）
+- 注: 「null のまま」は spec の property では測れない（期待が空は採点しない）。守りは道と、別の建物の名前（q622）で見る。2cc8695b（こちらの探す約束の後）は正解の手が決まらないので外した

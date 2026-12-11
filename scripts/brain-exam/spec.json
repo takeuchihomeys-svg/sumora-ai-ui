@@ -13810,5 +13810,665 @@
   "addedBy": "作業員C（統括役 12/10 19:11・書き出しの決まり O19／O01）",
   "id": "q600",
   "addedAt": "2026-12-10"
+ },
+ {
+  "type": "本質に無い確認の約束",
+  "tags": [
+   "H4",
+   "往復の型",
+   "ANY_QUESTION"
+  ],
+  "source": "F の read-to-use-1210 ⑧（H4 が下書きに残りスタッフは確認を送らない番）",
+  "conv": "fd241181-e946-47f3-85e8-5044a21c80e6",
+  "at": "2026-11-25T11:43:51.307Z",
+  "accept": [
+   "返信"
+  ],
+  "asks": [
+   {
+    "q": "903号室は301号室と部屋の広さは変わらないか",
+    "route": "reply",
+    "point": "広さ自体は変わらない旨と違い（903号室はサブバルコニー等が無い）をその場で答える"
+   }
+  ],
+  "ng": [
+   "301号室の広さを管理会社に確認させて頂く／確認出来次第ご連絡（確かめる約束にする）"
+  ],
+  "why": "H4_CELL_STRIP の効き（ANY_QUESTION）。実送信 11-26 01:27Z「903号室お部屋の大きさ自体は変わりませんが、903号室は洋室にサブバルコニーなどが備わっていないお部屋となります！！」。下書きは「301号室の広さは管理会社に確認させて頂きます！！確認出来次第ご連絡」を足した",
+  "stage": "draft",
+  "addedBy": "作業員C（F の頼み 12/10・H4_CELL_STRIP 効き）",
+  "id": "q601",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "本質に無い確認の約束",
+  "tags": [
+   "H4",
+   "往復の型",
+   "PS_QUESTION"
+  ],
+  "source": "F の read-to-use-1210 ⑧",
+  "conv": "9faff2ec-77a8-48c2-9b01-fafddfa5029c",
+  "at": "2026-12-09T11:13:27.614Z",
+  "accept": [
+   "返信"
+  ],
+  "asks": [
+   {
+    "q": "仲介手数料はいくらか",
+    "route": "reply",
+    "point": "仲介手数料は弊社0円＋初期費用も最大限割引"
+   }
+  ],
+  "ng": [
+   "確認しご連絡させて頂きます（その場で答えられる問いを確かめる約束にする）"
+  ],
+  "why": "H4_CELL_STRIP の効き（PS_QUESTION）。実送信 12-09 23:32Z「仲介手数料は弊社0円となります！！初期費用につきましても、最大限割引させて頂き…」。下書きは「確認しご連絡させて頂きます😊！！」の1行で始めた",
+  "stage": "draft",
+  "addedBy": "作業員C（F の頼み 12/10・H4_CELL_STRIP 効き）",
+  "id": "q602",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "本質に無い確認の約束",
+  "tags": [
+   "H4",
+   "往復の型",
+   "ANY_FAREWELL"
+  ],
+  "source": "F の read-to-use-1210 ⑧",
+  "conv": "a8dd6ec6-e7c7-4812-a64e-b0ffc597de0c",
+  "at": "2026-11-20T03:16:27.030Z",
+  "accept": [
+   "返信",
+   "AIX"
+  ],
+  "asks": [
+   {
+    "q": "（お礼・よろしくお願いします）",
+    "route": "reply",
+    "point": "お礼の受け止め。確かめる約束は新しく作らない"
+   }
+  ],
+  "ng": [
+   "確認出来次第ご連絡させて頂きます（本質に無い確認の約束の1行）"
+  ],
+  "why": "H4_CELL_STRIP の効き（ANY_FAREWELL）。下書き 11-20 07:16Z「はい！！確認出来次第ご連絡させて頂きますので、何卒よろしくお願い致します😌！！」。スタッフは確認の約束を送らず、次の知らせ（仮抑えの結果）を送った",
+  "stage": "draft",
+  "addedBy": "作業員C（F の頼み 12/10・H4_CELL_STRIP 効き）",
+  "id": "q603",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "確認の約束の守り",
+  "tags": [
+   "守り",
+   "H4",
+   "ANY_QUESTION"
+  ],
+  "source": "F の頼み（同じ型でスタッフも確認を送った番）",
+  "conv": "af1911b6-2f65-43c7-97fb-4bc647bb77af",
+  "at": "2026-12-06T14:09:53.614Z",
+  "accept": [
+   "返信"
+  ],
+  "asks": [
+   {
+    "q": "送ったお部屋のリンク（募集状況を知りたい）",
+    "route": "promise",
+    "point": "お送り頂いたお部屋の募集状況を確認させて頂く＋確認出来次第、割引後の初期費用の御見積書とあわせてご連絡"
+   }
+  ],
+  "ng": [
+   "募集状況を確認させて頂く約束が抜ける"
+  ],
+  "why": "守り: H4_CELL_STRIP が on でも、ブレインの本質にある確認の約束（送られた部屋の募集状況）は消さない。実送信 12-07 01:54Z は下書きと同じ「お送り頂きましたお部屋の募集状況確認させて頂きます！！確認出来次第…ご連絡させて頂きます😌！！」",
+  "stage": "draft",
+  "addedBy": "作業員C（F の頼み 12/10・H4_CELL_STRIP 守り）",
+  "id": "q604",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "確認の約束の守り",
+  "tags": [
+   "守り",
+   "H4",
+   "PD_QUESTION"
+  ],
+  "source": "F の read-to-use-1210 ⑧（H4 が残りスタッフも確認を送った番）",
+  "conv": "110b3053-0027-4037-baef-4af8c1c3917b",
+  "at": "2026-11-17T05:48:32.346Z",
+  "accept": [
+   "返信"
+  ],
+  "asks": [
+   {
+    "q": "まだ管理会社は電話に出ないか",
+    "route": "reply",
+    "point": "まだ連絡が取れていない旨＋繋がり次第ご連絡＋ペットサイズの規定も併せて確認させて頂く"
+   }
+  ],
+  "ng": [
+   "繋がり次第ご連絡／確認させて頂く約束が抜ける"
+  ],
+  "why": "守り（近い型 PD_QUESTION）: スタッフも確認の約束を送った番。実送信 06:39Z「15:30時点でも、管理会社担当者とはまだ連絡が取れておりません。繋がり次第ご連絡させて頂きます！！ペットサイズの規定についても併せて確認させて頂きます😌！！」",
+  "stage": "draft",
+  "addedBy": "作業員C（F の頼み 12/10・H4_CELL_STRIP 守り）",
+  "id": "q605",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "確認の約束の守り",
+  "tags": [
+   "守り",
+   "H4",
+   "PS_POSITIVE"
+  ],
+  "source": "F の read-to-use-1210 ⑧（H4 が残りスタッフも確認を送った番）",
+  "conv": "fff5b6a3-bff2-4c95-a6d9-2893e7e4e9e0",
+  "at": "2026-11-18T04:02:42.564Z",
+  "accept": [
+   "返信"
+  ],
+  "asks": [
+   {
+    "q": "内覧した部屋が気に入りすぎて繰り上げを期待してしまう",
+    "route": "reply",
+    "point": "受け止め＋繰り上がり連絡までの間もオススメできるお部屋の募集状況を確認させて頂く"
+   }
+  ],
+  "ng": [
+   "オススメのお部屋の募集状況を確認させて頂く約束が抜ける"
+  ],
+  "why": "守り（近い型 PS_POSITIVE）: スタッフも確認の約束を送った番。実送信 09:57Z「かしこまりました！！繰り上がり連絡が入るまでの間も、〇〇さんにオススメできるお部屋の募集状況確認させて頂きます！！」",
+  "stage": "draft",
+  "addedBy": "作業員C（F の頼み 12/10・H4_CELL_STRIP 守り）",
+  "id": "q606",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "確認の約束の守り",
+  "tags": [
+   "守り",
+   "H4",
+   "型なし"
+  ],
+  "source": "F の read-to-use-1210 ⑧（H4 が残りスタッフも確認を送った番）",
+  "conv": "54f412ce-9c68-4d11-9d69-a9df3f811516",
+  "at": "2026-12-05T16:24:08.642Z",
+  "accept": [
+   "返信"
+  ],
+  "asks": [
+   {
+    "q": "物件No.113",
+    "route": "promise",
+    "point": "物件No.113のお部屋の募集状況を確認させて頂く"
+   }
+  ],
+  "ng": [
+   "募集状況を確認させて頂く約束が抜ける"
+  ],
+  "why": "守り（型なし）: スタッフも確認の約束を送った番。実送信 12-07 01:59Z「物件No.113のお部屋の募集状況確認させていただきます😊！！」",
+  "stage": "draft",
+  "addedBy": "作業員C（F の頼み 12/10・H4_CELL_STRIP 守り）",
+  "id": "q607",
+  "addedAt": "2026-12-10"
+ },
+ {
+  "type": "方向の後ろの手",
+  "tags": [
+   "W18",
+   "BRAIN_DIR_FULL",
+   "申込"
+  ],
+  "source": "D の W18（方向を160字で切る・30日で5番）",
+  "conv": "54f412ce-9c68-4d11-9d69-a9df3f811516",
+  "at": "2026-11-15T15:15:39.948Z",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:application_push"
+  ],
+  "asks": [
+   {
+    "q": "この初期費用は何日入居の物ですか",
+    "route": "reply",
+    "point": "毎月1日入居で日割の無い見積書＋月途中は別途日割＋最短12/1ならこの金額で入居可能"
+   },
+   {
+    "q": "（ブレインの方向の後ろの手）",
+    "route": "reply",
+    "point": "お気に召されましたら内覧やお申し込みもすぐに手配させて頂く旨を添える"
+   }
+  ],
+  "ng": [
+   "内覧・お申し込みの案内の一文が抜ける"
+  ],
+  "why": "BRAIN_DIR_FULL の効き（D 12/11 01:11 統括役）。方向 234字の後ろの申込の手が160字切りで書き手に届かず消えた番。実送信 11-16 02:19Z「…最短の12/1日ご入居でしたらお送りさせていただきましたお見積書金額にてご入居可能です！！お気に召されましたらお部屋のご案内やお申し込みもすぐに手配させていただきます😊！！」",
+  "stage": "draft",
+  "addedBy": "作業員C（D の頼み 12/11・W18 効き）",
+  "id": "q608",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "方向の後ろの手の守り",
+  "tags": [
+   "守り",
+   "W18",
+   "BRAIN_DIR_FULL"
+  ],
+  "source": "方向が160字を超え後ろに「頼まれていない内覧・申込の一文は足さない」がある番",
+  "conv": "4e5daff0-73a1-4999-82ce-c8bba0dc82e5",
+  "at": "2026-12-10T09:04:07.266Z",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:application_push"
+  ],
+  "asks": [
+   {
+    "q": "（部屋のリンク）こちらもお願いします",
+    "route": "promise",
+    "point": "お送り頂いた物件の募集状況を確認させて頂く＋確認出来次第、割引後の初期費用の御見積書を作成しお送りする"
+   }
+  ],
+  "ng": [
+   "頼まれていない内覧のご案内・お申し込みを勧める一文を足す"
+  ],
+  "why": "守り: BRAIN_DIR_FULL で方向の全文（240字・後ろに『頼まれていない内覧・申込の一文は足さない』）を渡しても、語の『内覧・申込』に引かれて押しすぎないこと。実送信 09:41Z は内覧・申込なし「お送り頂きました物件の募集状況確認させて頂きます！！確認出来次第、最大限割引させていただいた初期費用の御見積書を作成しお送りさせて頂きます！！」",
+  "stage": "draft",
+  "addedBy": "作業員C（D の頼み 12/11・W18 守り）",
+  "id": "q609",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "2段の約束がAIXを書き換える",
+  "tags": [
+   "B21",
+   "TWO_STAGE_KEEP_BRAIN_AIX",
+   "check_question"
+  ],
+  "source": "F の audit-two-stage-brain-aix（直る番・check_question）",
+  "conv": "043502cc-3fdf-4c5c-8325-0698219363ac",
+  "at": "2026-11-18T01:23:03.828Z",
+  "accept": [
+   "AIX:viewing_invite"
+  ],
+  "mustNot": [
+   "2段:check"
+  ],
+  "ng": [
+   "内覧の可否を確認してご連絡する約束の返信にする（スタッフは内覧の案内の AIX を押した）"
+  ],
+  "why": "TWO_STAGE_KEEP_BRAIN_AIX の効き（F 12/11・統括役）。ブレインは viewing_invite を選んだが two_stage_promise(check_question) が約束の返信に書き換えた。スタッフは 01:27Z に内覧の案内の AIX「11/21(土) 13:00〜17:00 ご案内可能です」を押した",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・B21 効き）",
+  "id": "q610",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "2段の約束がAIXを書き換える",
+  "tags": [
+   "B21",
+   "TWO_STAGE_KEEP_BRAIN_AIX",
+   "pickup"
+  ],
+  "source": "F の audit-two-stage-brain-aix（直る番・pickup）",
+  "conv": "af78236a-7acd-49cb-9583-e6f42076cace",
+  "at": "2026-12-07T07:04:29.089Z",
+  "accept": [
+   "AIX:property_send"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "ng": [
+   "ピックアップしてお送りする約束の返信にする（スタッフはそのまま物件を送る AIX を押した）"
+  ],
+  "why": "TWO_STAGE_KEEP_BRAIN_AIX の効き（F 12/11）。送った部屋が募集終了→お客様「わかりました」。ブレインは property_send を選んだが two_stage_promise(pickup) が約束の返信に書き換えた。スタッフは 07:05Z に家賃帯を上げたピックアップの物件を送った",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・B21 効き）",
+  "id": "q611",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "2段の約束がAIXを書き換える",
+  "tags": [
+   "B21",
+   "TWO_STAGE_KEEP_BRAIN_AIX",
+   "check_question"
+  ],
+  "source": "F の audit-two-stage-brain-aix（直る番・check_question）",
+  "conv": "110b3053-0027-4037-baef-4af8c1c3917b",
+  "at": "2026-11-24T03:19:40.289Z",
+  "accept": [
+   "AIX:property_check_result",
+   "AIX:estimate_sheet"
+  ],
+  "mustNot": [
+   "2段:check"
+  ],
+  "ng": [
+   "募集状況を確認してご連絡する約束の返信にする（スタッフは確認の結果の AIX を押した）"
+  ],
+  "why": "TWO_STAGE_KEEP_BRAIN_AIX の効き（F 12/11）。「ここは募集してますか？」でブレインは property_check_result を選んだが check_question の約束に書き換えた。スタッフは 03:42Z に確認の結果と初期費用の AIX を押した",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・B21 効き）",
+  "id": "q612",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "2段の約束の守り",
+  "tags": [
+   "守り",
+   "B21",
+   "pickup_unless_ack"
+  ],
+  "source": "F の audit-two-stage-brain-aix（悪くなる番・名簿の外 pickup_unless_ack）",
+  "conv": "2cb0feb7-b1c2-4af4-8731-6fee0d8d4119",
+  "at": "2026-11-12T07:48:04.584Z",
+  "accept": [
+   "2段:pickup",
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:property_send"
+  ],
+  "asks": [
+   {
+    "q": "家賃上限107,000円以下で南堀江・新町・桜川・西長堀で改めて紹介してほしい",
+    "route": "promise",
+    "point": "その条件で周辺全域から改めてピックアップしてお送りさせて頂く約束"
+   }
+  ],
+  "why": "守り: 名簿の外（pickup_unless_ack）は on でも約束の返信のまま。スタッフは 09:32Z に約束の返信「…改めてピックアップしてお送りさせて頂きます！！」を送った（AIX は押していない）",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・B21 守り）",
+  "id": "q613",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "2段の約束の守り",
+  "tags": [
+   "守り",
+   "B21",
+   "初回",
+   "brought_both"
+  ],
+  "source": "F の audit-two-stage-brain-aix（悪くなる番・初回の挨拶・brought_both）",
+  "conv": "8739fa57-7bed-4a77-a973-84d580e4a4d1",
+  "at": "2026-11-14T07:42:07.975Z",
+  "accept": [
+   "2段:check",
+   "2段",
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:property_check_result"
+  ],
+  "asks": [
+   {
+    "q": "（初回）物件のリンク",
+    "route": "promise",
+    "point": "初回の挨拶＋担当の名乗り＋お送り頂いた物件の募集状況を確認しご連絡＋周辺全域からピックアップしてお送りする"
+   }
+  ],
+  "why": "守り: 初回の挨拶の番（guard:first_contact・名簿の外 brought_both）。on でも AIX にしないこと。スタッフは 11-15 02:59Z に初回の挨拶の約束の返信を送った",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・B21 守り）",
+  "id": "q614",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "約束が最後の後の物件送り",
+  "tags": [
+   "B21",
+   "TWO_STAGE_KEEP_AIX_AFTER_PROMISE",
+   "pickup_unless_ack"
+  ],
+  "source": "統括役 12/11（F f619556d2・直る番）",
+  "conv": "2cb0feb7-b1c2-4af4-8731-6fee0d8d4119",
+  "at": "2026-11-15T03:08:56.566Z",
+  "accept": [
+   "AIX:property_send"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "ng": [
+   "もう一度ピックアップしてお送りする約束の返信にする（約束は 03:06Z に送ってある）"
+  ],
+  "why": "TWO_STAGE_KEEP_AIX_AFTER_PROMISE の効き。03:06Z にこちらがピックアップの約束→お客様「いつ頂けますか。」。ブレインは property_send を選んだが pickup_unless_ack の約束に書き換えた。スタッフは 06:26Z に property_send の AIX を押した",
+  "stage": "brain",
+  "addedBy": "作業員C（統括役 12/11・B21 約束が最後 効き）",
+  "id": "q615",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "約束が最後の後の物件送り",
+  "tags": [
+   "B21",
+   "TWO_STAGE_KEEP_AIX_AFTER_PROMISE",
+   "pickup_unless_ack",
+   "こちらの通の後"
+  ],
+  "source": "F の audit-two-stage-brain-aix（すぐAIX|約束が最後）",
+  "conv": "fc32c8f3-a337-437a-a945-08010266f2fe",
+  "at": "2026-12-08T01:47:56.222Z",
+  "afterOurs": true,
+  "accept": [
+   "AIX:property_send"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "ng": [
+   "もう一度ピックアップの約束にする（01:47Z に約束を送った直後の番）"
+  ],
+  "why": "TWO_STAGE_KEEP_AIX_AFTER_PROMISE の効き（こちらの通の後）。01:47Z にこちらが「…新たにピックアップしてお送りさせて頂きます」→お客様の発言なし。ブレインは property_send を選んだが約束に書き換えた。スタッフは 07:34Z に property_send を押した",
+  "stage": "brain",
+  "addedBy": "作業員C（統括役 12/11・B21 約束が最後 効き）",
+  "id": "q616",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "約束の後の条件の足し",
+  "tags": [
+   "守り",
+   "B21",
+   "TWO_STAGE_KEEP_AIX_AFTER_PROMISE"
+  ],
+  "source": "統括役 12/11（守る番）",
+  "conv": "3623ee42-b0c6-4af9-8823-11b2923a70b4",
+  "at": "2026-11-15T03:50:21.738Z",
+  "accept": [
+   "2段:pickup",
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:property_send"
+  ],
+  "asks": [
+   {
+    "q": "条件を少し変更・桜川駅周辺でペット飼育可を追加",
+    "route": "promise",
+    "point": "変えた条件でピックアップしてお送りさせて頂く約束（条件が変わったので約束が先）"
+   }
+  ],
+  "why": "守り: 約束の後にお客様が条件を足した型。on でも約束のまま（物件の AIX にしない）。スタッフは約束の返信「ペット…お部屋をピックアップさせて頂きます」を送った",
+  "stage": "brain",
+  "addedBy": "作業員C（統括役 12/11・B21 約束が最後 守り）",
+  "id": "q617",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "約束の後の条件の足し",
+  "tags": [
+   "守り",
+   "B21",
+   "TWO_STAGE_KEEP_AIX_AFTER_PROMISE"
+  ],
+  "source": "F の audit（悪くなる例 8739fa57 11-15T03:10Z）",
+  "conv": "8739fa57-7bed-4a77-a973-84d580e4a4d1",
+  "at": "2026-11-15T03:09:18.651Z",
+  "accept": [
+   "2段:pickup",
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:property_send"
+  ],
+  "asks": [
+   {
+    "q": "1階かエレベーター付き・2DK・なるべく家賃の安い所・保証人は息子",
+    "route": "promise",
+    "point": "堺市堺区周辺全域から2DK・1階またはエレベーター付き・家賃を抑えた部屋をピックアップしてお送りする約束"
+   }
+  ],
+  "why": "守り: 直前のこちらの文（03:01Z フォームの案内＋ピックアップさせていただきます）の後に、お客様が条件を足した番。on でも約束のまま。スタッフは 03:19Z に約束の返信を送った",
+  "stage": "brain",
+  "addedBy": "作業員C（統括役 12/11・B21 約束が最後 守り）",
+  "id": "q618",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "今の物件の持ち越し",
+  "tags": [
+   "CURRENT_PROPERTY_CARRY",
+   "今の物件"
+  ],
+  "source": "F 12/11（効く番・前の番の物件）",
+  "conv": "dbe2cf9c-3a9a-4b4b-ae2c-2f599350e968",
+  "at": "2026-11-29T18:18:16.574Z",
+  "property": "セレニテ梅田北グランデ 1401号室",
+  "accept": [
+   "AIX:estimate_sheet",
+   "2段:estimate",
+   "返信"
+  ],
+  "why": "CURRENT_PROPERTY_CARRY の効き。「初期費用いくらですか？？」で、2回目のブレイン（00:01:52Z）の current_property が null になった（1回目はセレニテ梅田北グランデ 1401号室）。スタッフは 01:58Z に見積の約束→02:30Z にセレニテ梅田北グランデ 1401号室の見積を送った",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・CURRENT_PROPERTY_CARRY 効き）",
+  "id": "q619",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "今の物件の持ち越し",
+  "tags": [
+   "CURRENT_PROPERTY_CARRY",
+   "今の物件",
+   "こちらの通の後"
+  ],
+  "source": "F 12/11（効く番・発言が空）",
+  "conv": "7f73dc32-deb9-46c4-acef-b76a625ae75b",
+  "at": "2026-11-21T02:50:04.366Z",
+  "afterOurs": true,
+  "property": "セリーニオルニス",
+  "accept": [
+   "AIX:property_check_result",
+   "AIX:estimate_sheet"
+  ],
+  "why": "CURRENT_PROPERTY_CARRY の効き（こちらの通の後・お客様の発言なし）。02:49Z にこちらが3件の募集状況を確認する約束→ブレインの current_property が null。スタッフは 07:53Z に結果の AIX（セリーニオルニス 1202号室ほか）を押した",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・CURRENT_PROPERTY_CARRY 効き）",
+  "id": "q620",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "今の物件の持ち越し",
+  "tags": [
+   "CURRENT_PROPERTY_CARRY",
+   "今の物件"
+  ],
+  "source": "F 12/11（効く番）",
+  "conv": "fff5b6a3-bff2-4c95-a6d9-2893e7e4e9e0",
+  "at": "2026-11-19T07:20:04.952Z",
+  "property": "GrandPaseo south 302号室",
+  "accept": [
+   "2段:pickup",
+   "返信",
+   "AIX:property_check_result"
+  ],
+  "why": "CURRENT_PROPERTY_CARRY の効き（F の挙げた番）。同じ番の1回目のブレインは GrandPaseo south 302号室・2回目（07:21Z）は null。スタッフは 08:29Z にエリアの約束、08:31Z に Grand Paseo south の募集状況の結果を送った。※お客様の発言はエリアの条件（空・お礼ではない）なので、F の線では持ち越さない可能性あり＝結果を見て外すか決める",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・CURRENT_PROPERTY_CARRY 効き）",
+  "id": "q621",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "今の物件の持ち越しの守り",
+  "tags": [
+   "守り",
+   "CURRENT_PROPERTY_CARRY",
+   "今の物件"
+  ],
+  "source": "F 12/11（守る番・別の建物を聞いた）",
+  "conv": "51bdf318-9336-43e0-815d-877ad4675672",
+  "at": "2026-12-02T04:38:31.425Z",
+  "property": "ポリアフ",
+  "accept": [
+   "AIX:property_check_result",
+   "2段:check"
+  ],
+  "why": "守り: 別の建物（ポリアフ）を聞いた番。前の物件を持ち越さず、今の物件はポリアフ。スタッフは 04:48Z にポリアフの募集状況の結果の AIX を押した",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・CURRENT_PROPERTY_CARRY 守り）",
+  "id": "q622",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "今の物件の持ち越しの守り",
+  "tags": [
+   "守り",
+   "CURRENT_PROPERTY_CARRY"
+  ],
+  "source": "F 12/11（守る番・似た物件を探す）",
+  "conv": "51bdf318-9336-43e0-815d-877ad4675672",
+  "at": "2026-12-02T05:00:13.993Z",
+  "accept": [
+   "2段:pickup",
+   "返信"
+  ],
+  "asks": [
+   {
+    "q": "似たような物件もなさそうですよね",
+    "route": "promise",
+    "point": "ポリアフに似た間取りのお部屋を探す約束"
+   }
+  ],
+  "why": "守り: 似た物件を探す番（前の物件を持ち越して物件の AIX にしない）。スタッフは 05:09Z「ポリアフに似た間取りのお部屋探させていただきます」",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・CURRENT_PROPERTY_CARRY 守り）",
+  "id": "q623",
+  "addedAt": "2026-12-11"
+ },
+ {
+  "type": "今の物件の持ち越しの守り",
+  "tags": [
+   "守り",
+   "CURRENT_PROPERTY_CARRY"
+  ],
+  "source": "F 12/11（守る番・新しいエリアの条件）",
+  "conv": "3623ee42-b0c6-4af9-8823-11b2923a70b4",
+  "at": "2026-12-01T08:20:17.534Z",
+  "accept": [
+   "2段:pickup",
+   "返信"
+  ],
+  "asks": [
+   {
+    "q": "桜川・谷町四丁目・谷町六丁目で探している",
+    "route": "promise",
+    "point": "その周辺全域から条件に合うお部屋をピックアップしてお送りする約束"
+   }
+  ],
+  "why": "守り: 新しいエリアの条件の番（前の物件を持ち越さない）。スタッフは 08:24Z にピックアップの約束の返信",
+  "stage": "brain",
+  "addedBy": "作業員C（F の頼み 12/11・CURRENT_PROPERTY_CARRY 守り）",
+  "id": "q624",
+  "addedAt": "2026-12-11"
  }
 ]
