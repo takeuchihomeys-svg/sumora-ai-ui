@@ -64,6 +64,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   ACK_PICKUP_AIX_PATH: "ack_pickup_path", BRAIN_RULE6_OPEN_PROMISE: "rule6_open_turn", APPLY_ROUTE_NEXT_BY_TURN: "route_next_by_turn",
   MINDSET_GAP_NEAR_ONLY: "mindset_gap_leaf", // 2026-12-11 作業員C（作業員L2代目 65abf7ecc の心の読みの葉・葉を作った番だけ・customer-mindset.normalizeMindset の ctx.marks）
   APPLY_ROUTE_INTEREST_LEAF: "interest_leaf", // 2026-12-11 作業員C（作業員L2代目 65abf7ecc の関心の葉・葉で次の一手を選び直した番だけ・interest-leaf.routeEvidenceMarks）
+  BRAIN_AIX_PICKER_MAP: "aix_picker_map", // 2026-12-11 作業員G（子のピッカーの1行が AIX の一覧に届いた番・aix-picker-map-mark.pickerMapMarkInto）
   // 2026-11-27 作業員A（統括役の頼み・L の switch-mark-coverage で止まった2本と、今朝「印なし」だった2本）
   SUBSTATE_CONTEXT: "substate_context", // 細かい状態を前提つきで読んだ番（外した番は substate_context_dropped も）
   ROUTE_STATION_FROM_RECORD: "route_station_unify", // まだ配線していない（route-station-unify.ts）。配線する時に同じ名前の印を付ける

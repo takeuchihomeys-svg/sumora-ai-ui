@@ -16,6 +16,7 @@ export const SWITCH_EFFECT_MARKS: Readonly<Record<string, readonly string[]>> = 
   SEARCH_RESULT_PREF_LINE: ["search_result_pref_line"], // app/lib/pref-map-use-server.ts
   PREF_MAP_BRAIN: ["pref_map_material"], // app/lib/pref-map-brain.ts
   BRAIN_AIX_CATALOG_MAP: ["aix_catalog_map"], // app/lib/aix-catalog-map.ts（#614）
+  BRAIN_AIX_PICKER_MAP: ["aix_picker_map"], // app/lib/aix-picker-map-brain.ts（2026-12-11 作業員G）
 };
 
 /** 依頼の on のスイッチ（--switch と env の on/all/shadow 以外の段）から、印の分かるスイッチの印を集める（純関数）。印が1つも分からなければ null */

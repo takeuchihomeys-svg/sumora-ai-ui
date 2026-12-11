@@ -17,6 +17,9 @@ import { AIX_PICKERS, type PickerDef } from "./aix-pickers";
 import { AIX_CATALOG, MAIN_PICKER_FIELD } from "./aix-catalog";
 import { AIX_BUTTON_LABELS } from "./aix-taxonomy";
 import { stagedOnGlobal } from "./staged-global";
+import { ABOUT_MAIN_CHOICES, ABOUT_OTHER_CHOICES, ABOUT_MOVE_IN_STATUSES } from "./aix-check-about"; // 2026-12-11 作業員G: 物件について の選び肢を地図に
+import { MOVEIN_ABOUT_CHECK_PATTERN } from "./aix-movein-about";
+import { AIX_PICKER_MAP_HEAD } from "./aix-picker-map-mark";
 
 /** おすすめ・初期値の決め方。brain＝ブレインの判断を使う／brain_card_only＝ブレインのカードから開いた時だけブレイン・メニューからは regex／regex＝会話の文に正規表現／deterministic＝記録・資料から決定論（会話の読みではない）／none＝おすすめ無し */
 export type RecommendSource = "brain" | "brain_card_only" | "regex" | "deterministic" | "none";
@@ -138,6 +141,14 @@ export function aixMapRows(): AixMapRow[] {
         brainKnows: valuesKnown ? "catalog" : catalogButtons.has(t) ? "button" : "no",
       });
     }
+    // 2026-12-11 作業員G: 【物件確認した→物件について】の中の選び肢（aix-check-about・画面 AixModal の実物・12/10 竹内さん）は AIX_PICKERS に無く地図に出なかった
+    //   （入居日について about_move_in も）。check_pattern の値として選ぶ物と、入居日について の現況を行にする（ブレインは場面の証拠か on の時だけ値を知る＝button）
+    if (t === "property_check_result") {
+      out.push({ ...base, tier: "物件について › about_choice（物件について の中の選び肢＝check_pattern の値・画面）", pickerKey: "about_choice", kind: "choice",
+        options: [...ABOUT_MAIN_CHOICES, ...ABOUT_OTHER_CHOICES].map((c) => c.key), recommend: NONE, brainKnows: "button" });
+      out.push({ ...base, tier: `check_pattern=${MOVEIN_ABOUT_CHECK_PATTERN} › about_move_in_status（入居日について の現況）`, pickerKey: "about_move_in_status", kind: "choice",
+        options: [...ABOUT_MOVE_IN_STATUSES], recommend: NONE, brainKnows: "button" });
+    }
   }
   for (const [k, r] of Object.entries(PICKER_RECOMMEND)) {
     if (!k.startsWith("ui:")) continue;
@@ -159,7 +170,8 @@ export function aixMapGaps(rows: ReadonlyArray<AixMapRow> = aixMapRows()): { bra
   };
 }
 
-// ─── 3. 地図をブレインの材料に1行で渡す形の案（BRAIN_AIX_PICKER_MAP・既定 off・brain-core に行は足さない＝呼ぶ所はまだ無い）───
+// ─── 3. 地図をブレインの材料に1行で渡す形の案（BRAIN_AIX_PICKER_MAP・既定 off・brain-core に行は足さない）───
+//   2026-12-11 作業員G: 呼ぶ所を配線した＝aix-picker-map-brain.catalogBlockWithPickerMap（brain-core の一覧の呼び出しの差し替え・一覧の場面のボタンごとに1行・印 aix_picker_map）
 //   案: 統括の指示書か catalogBlockForBrain の後ろに、そのボタンについて「子のピッカー（選ぶ値）と、おすすめが今どう決まっているか」を1行。
 //   ブレインが check_pattern を出す時に子のピッカー（mgmt_cost_type 等）まで決められるようにし、画面の regex のおすすめを置き換える材料にする（L2 の直しの受け口）。
 export function aixPickerMapOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -168,8 +180,10 @@ export function aixPickerMapOn(env: Record<string, string | undefined> = typeof 
 /** 1つのボタンの1行（子のピッカーの値の並び・おすすめの元）。off・行が無い時は "" */
 export function aixPickerMapLine(aixType: string, env?: Record<string, string | undefined>): string {
   if (!aixPickerMapOn(env)) return "";
-  const rows = aixMapRows().filter((r) => r.aixType === aixType && r.pickerKey && !r.pickerKey.startsWith("ui:") && r.options.length && r.brainKnows !== "catalog");
+  const rows0 = aixMapRows().filter((r) => r.aixType === aixType && r.pickerKey && !r.pickerKey.startsWith("ui:") && r.options.length && r.brainKnows !== "catalog");
+  // 2026-12-11 作業員G: 物件について の選び肢（入居日について 等）を先頭に（8行で切れても届くように・12/10 の外れ＝入居日を聞かれて初期費用）
+  const rows = [...rows0.filter((r) => r.pickerKey!.startsWith("about_")), ...rows0.filter((r) => !r.pickerKey!.startsWith("about_"))];
   if (!rows.length) return "";
-  const subs = rows.slice(0, 8).map((r) => `${r.tier.replace(/（[^）]*）$/, "")}=${r.options.slice(0, 6).join("/")}`);
-  return `【AIX の子のピッカー ${aixType}】${subs.join("｜")}（画面のおすすめは会話の正規表現＝あなたの読みを優先させるため、分かる時は値まで書く）`.slice(0, 600);
+  const subs = rows.slice(0, 8).map((r) => `${r.tier.replace(/（[^）]*）$/, "")}=${r.options.slice(0, r.pickerKey === "about_choice" ? 13 : 6).join("/")}`);
+  return `${AIX_PICKER_MAP_HEAD}${aixType}】${subs.join("｜")}（画面のおすすめは会話の正規表現＝あなたの読みを優先させるため、分かる時は値まで書く）`.slice(0, 600);
 }
