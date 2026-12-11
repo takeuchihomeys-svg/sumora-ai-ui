@@ -71,6 +71,17 @@ import { gapDomainOf, rankByWeakness, weakOfCompleteness, weakTopLine } from "..
   assert.equal(gapDomainOf(mk("b", { source: "conductor_miss" })), "統括");
   assert.equal(gapDomainOf(mk("c", { source: "exam_miss", scene: "ack" })), "返信");
   assert.equal(gapDomainOf(mk("d", {})), null);
+  // 2026-12-12 作業員R1（GAP_DOMAIN_COST_SPLIT・既定 off）: お客様の費用の問いの穴は「見積」・API の費用の穴は「費用」のまま
+  const ON = { GAP_DOMAIN_COST_SPLIT: "on" };
+  assert.equal(gapDomainOf(mk("e", { what: "頼み事の聞き返し: 費用・金額を聞く（初期費用・見積）" }), { GAP_DOMAIN_COST_SPLIT: "off" }), "費用", "=off で止めると今まで通り");
+  assert.equal(gapDomainOf(mk("e", { what: "頼み事の聞き返し: 費用・金額を聞く（初期費用・見積）" }), {}), "見積", "既定 on（12/12 統括役の決め）");
+  assert.equal(gapDomainOf(mk("e", { what: "頼み事の聞き返し: 費用・金額を聞く（初期費用・見積）" }), ON), "見積");
+  assert.equal(gapDomainOf(mk("f", { what: "11/14 朝の穴: 費用の問い1つで見積の向きにする（細分" }), ON), "見積");
+  assert.equal(gapDomainOf(mk("g", { what: "ブレインの健康: 費用: Claude の月" }), ON), "費用");
+  assert.equal(gapDomainOf(mk("h", { what: "費用の記録の穴: DeepSeek を直に呼んで llm_u" }), ON), "費用");
+  assert.equal(gapDomainOf(mk("i", { what: "付け忘れ: 試験の費用を抑える4つ" }), ON), "費用");
+  assert.equal(gapDomainOf(mk("a", { what: "輪の段が無い: 費用④つなぎ" }), ON), "費用");
+  assert.equal(gapDomainOf(mk("j", { what: "ブレインの健康: 費用: 試験の確かな悪化" }), ON), "費用");
   const weak = weakOfCompleteness({ reached: ["返信"], notReached: [{ domain: "統括", gap: 0.3 }, { domain: "AIX", gap: 0.1 }] });
   assert.deepEqual(weak, { 返信: 0, 統括: 0.3, AIX: 0.1 });
   const gs = [mk("r", { source: "exam_miss", scene: "ack", count: 9 }), mk("c1", { source: "conductor_miss", count: 2 }), mk("c2", { source: "conductor_miss", count: 5 }), mk("n", { count: 50 })];
