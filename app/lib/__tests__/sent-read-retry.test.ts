@@ -6,9 +6,10 @@ let failed = 0;
 function ok(name: string, cond: boolean) { if (!cond) { failed++; console.log("  ✗", name); } else console.log("  ✓", name); }
 
 // 本番で抜けた時: 駅・面積だけ（家賃・間取り・築年・号室が空）
-const thin = { station: "〇〇", areaSqm: 22.43, rent: null, floorPlan: null, built: null, roomNumber: "" };
+type Item = { station: string; areaSqm: number; rent: number | null; floorPlan: string | null; built: string | null; roomNumber: string; status?: string };
+const thin: Item = { station: "〇〇", areaSqm: 22.43, rent: null, floorPlan: null, built: null, roomNumber: "" };
 // 読み直した時: 全部
-const full = { station: "〇〇", areaSqm: 22.43, rent: 67000, floorPlan: "1K", built: "2013年9月", roomNumber: "1403", status: "open" };
+const full: Item = { station: "〇〇", areaSqm: 22.43, rent: 67000, floorPlan: "1K", built: "2013年9月", roomNumber: "1403", status: "open" };
 ok("家賃・間取り・築年が空 → 読み直す", isThinRead(thin) === true);
 ok("全部ある → 読み直さない", isThinRead(full) === false);
 ok("1つだけ空 → 読み直さない", isThinRead({ ...full, built: null }) === false);

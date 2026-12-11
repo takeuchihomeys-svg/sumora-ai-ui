@@ -39,7 +39,8 @@ ok("既定 off", timeMapRecordOn({}) === false);
 
 // 入居が月の幅（「冬」）＝日にちで言えない → move_in は unknown のまま（月の幅は PREF_MAP_MOVE_IN の役目）
 {
-  const { events, rec } = timeMapFromSources({ nowMs: now, moveIn: { kind: "unknown", startYmd: null, endYmd: null, source: "registered", label: "冬" } });
+  const winter = { kind: "unknown" as const, startYmd: null, endYmd: null, source: "registered" as const, label: "冬" }; // label は記録に漏れないかを見るための余分な欄
+  const { events, rec } = timeMapFromSources({ nowMs: now, moveIn: winter });
   ok("入居が読めない時は入居の行なし", !events.some((e) => e.kind === "move_in" || e.kind === "apply_by") && rec.mi.kind === "unknown" && rec.mi.src === "registered", rec);
   ok("部品が無い番は 0", rec.n.viewing_state + rec.n.cal_viewing + rec.n.cal_promise + rec.n.overdue === 0);
 }

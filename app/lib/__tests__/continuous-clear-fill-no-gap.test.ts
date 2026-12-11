@@ -225,7 +225,7 @@ console.log("■ 擬似連続2客: 外す→入れ 印に抜け・逆順なし")
     !ng.some((s) => /clear_then_fill_ok|guide_fill_gate|guide_phase_after_confirm/.test(String(s.k))),
     "NG検出用: 入れ印なし",
   );
-  const j = judgeFlowSeriesProgress(steps);
+  const j = judgeFlowSeriesProgress(steps.map((s) => ({ k: s.k ?? undefined })));
   assert(j.reached.includes("before_clear"), "到達 before_clear");
   assert(j.reached.includes("after_clear"), "到達 after_clear");
   assert(j.reached.includes("after_search") || j.ok, "到達 after_search: " + j.why);

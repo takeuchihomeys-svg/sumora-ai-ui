@@ -8,7 +8,7 @@ function t(name: string, cond: boolean, extra?: unknown) {
   if (cond) { passed++; console.log("  OK  " + name); } else { failed++; console.log("  NG  " + name + (extra !== undefined ? "  " + JSON.stringify(extra).slice(0, 300) : "")); }
 }
 const table = { SW: { needs: ["line_tasks"] }, ALL: { needs: ["x"], promptAll: true } };
-const prior = new Map([["q1", { line_tasks: 2 }], ["q2", { line_tasks: 0 }], ["q3", {}], ["q4", {}], ["q5", {}]]);
+const prior = new Map<string, Record<string, number>>([["q1", { line_tasks: 2 }], ["q2", { line_tasks: 0 }], ["q3", {}], ["q4", {}], ["q5", {}]]);
 const off = new Map([["q2", { pass: 0, n: 3 }], ["q3", { pass: 3, n: 3 }], ["q4", { pass: 4, n: 4 }], ["q5", { pass: 2, n: 3 }]]);
 const s = selectMinimal({ ids: ["q1", "q2", "q3", "q4", "q5", "q6"], onSwitches: ["SW"], prior, off, table, stage: "brain" });
 const why = Object.fromEntries(s.keep.map((k) => [k.id, k.why]));
@@ -41,7 +41,7 @@ const sl = selectMinimal({ ids: ["a", "b", "c"], onSwitches: ["NOPE"], prior, of
 t("覚えた表: 効かなかった問題だけ落とす", sl.narrowed && sl.drop.map((d) => d.id).join() === "a" && sl.keep.length === 2);
 // 2026-12-09 作業員L2（#683・EXAM_SELECT_BY_MARK）: 前の on の回で印が0・off で安定して合格の問題だけ落とす
 {
-  const runs = [{ t: 1, rows: [{ id: "m1", brain: { material_marks: { pref_map_material: 1 } } }, { id: "m2", brain: { material_marks: {} } }, { id: "m3", brain: { material_marks: {} } }, { id: "m4", brain: { material_marks: {} } }] }, { t: 2, rows: [{ id: "m2", brain: { material_marks: { other: 2 } } }] }];
+  const runs: Parameters<typeof learnedSwitchRow>[0] = [{ t: 1, rows: [{ id: "m1", brain: { material_marks: { pref_map_material: 1 } } }, { id: "m2", brain: { material_marks: {} } }, { id: "m3", brain: { material_marks: {} } }, { id: "m4", brain: { material_marks: {} } }] }, { t: 2, rows: [{ id: "m2", brain: { material_marks: { other: 2 } } }] }];
   const row = learnedSwitchRow(runs, ["pref_map_material"]);
   t("印の欄を覚えた表に残す", JSON.stringify(row.marks) === JSON.stringify(["pref_map_material"]));
   t("印が立った問題は印0でない・どの行でも0の問題は印0", !isMarkZero(row, "m1") && isMarkZero(row, "m2") && isMarkZero(row, "m3"));
