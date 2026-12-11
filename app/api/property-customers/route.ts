@@ -10,7 +10,7 @@ import { searchRentMinOf, type CustomerLike } from "@/app/lib/property-brain";
 import { CLEAR_MANUAL_UPDATE_DAYS } from "@/app/lib/search-update-days";
 import { FOCUS_TTL_MS } from "@/app/lib/search-focus";
 import { areaModeForApi } from "@/app/lib/area-note-fresh";
-import { storeDesiredAreaStationsFor, desiredAreaStationsOnFor } from "@/app/lib/desired-area-stations-server";
+import { storeDesiredAreaStationsFor, desiredAreaStationsOnFor, storeFloorPlanColumnFor } from "@/app/lib/desired-area-stations-server";
 
 // 条件変更履歴の追跡対象フィールド（condition-history.ts の TRACKED と同一）
 const CONDITION_TRACKED_FIELDS = [
@@ -342,6 +342,8 @@ export async function PATCH(req: NextRequest) {
     const ds = await storeDesiredAreaStationsFor(supabase as unknown as SupabaseClient, "screen_edit", fields, (areaCur ?? null) as { other_requests?: unknown } | null, { ctx: areaStage.ctx });
     if (ds.changed) Object.assign(fields, ds.updates);
   }
+  // 2026-12-11 作業員D（統括役・FLOOR_PLAN_COLUMN_SYMBOLS 既定 off）: 画面の保存でも間取りの欄を記号にそろえる（文の部分は other_requests の先頭・否定の言い方は書き換えない）
+  if (typeof fields.floor_plan === "string") await storeFloorPlanColumnFor(supabase as unknown as SupabaseClient, "screen_edit", fields, null, { customerId: id });
   // 条件フィールドが含まれる場合、UPDATE前に旧値を取得（変更履歴の diff 用）
   const trackedInPatch = CONDITION_TRACKED_FIELDS.filter((f) => f in fields);
   let oldConditionRow: Record<string, unknown> | null = null;

@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { storeDesiredAreaStations, desiredAreaStationsOn, areaStoreLog, type AreaStoreResult } from "./desired-area-stations";
 import { buildStationTokenIndex, type StationMapRow, type StationTokenIndex } from "./station-token-index";
 import { currentSwitchStage, loadSwitchStageCtx, runWithSwitchStage, type SwitchStageCtx } from "./switch-stage";
+import { applyFloorPlanColumn, floorPlanColumnOn, floorPlanStoreLog } from "./floor-plan-column";
 
 const TTL_MS = 10 * 60_000;
 let cache: { at: number; idx: StationTokenIndex } | null = null;
@@ -68,6 +69,25 @@ export async function areaStageCtx(db: SupabaseClient, opts: AreaStageOpts = {},
 const inCtx = <R,>(ctx: SwitchStageCtx | null, fn: () => R): R => (ctx ? runWithSwitchStage(ctx, fn) : fn());
 
 /** 入れ物の中で DESIRED_AREA_STATIONS_STORE を読む（書く前に other_requests を読むか決める口・画面の保存と条件ブレイン） */
+/** 2026-12-11 作業員D: 間取りの欄を記号にそろえる口（エリアを書かない書き口用・条件ブレイン・画面の保存）。updates をその場で書き換える */
+export async function storeFloorPlanColumnFor(db: SupabaseClient, writer: string, updates: Record<string, unknown>, current?: { other_requests?: unknown } | null, opts: AreaStageOpts & { ctx?: SwitchStageCtx | null } = {}): Promise<boolean> {
+  if (!updates || typeof updates.floor_plan !== "string" || !updates.floor_plan.trim()) return false;
+  try {
+    const ctx = opts.ctx !== undefined ? opts.ctx : await areaStageCtx(db, opts, current as Record<string, unknown> | null, updates);
+    const on = inCtx(ctx, () => floorPlanColumnOn());
+    // 今の other_requests を引き継ぐ（渡されていない時は1行だけ読む・on で文を回す時だけ）
+    let cur = current ?? null;
+    const pcId = opts.customerId ?? null;
+    if (on && !cur && !("other_requests" in updates) && pcId) {
+      const { data } = await db.from("property_customers").select("other_requests").eq("id", pcId).maybeSingle();
+      cur = (data ?? null) as { other_requests?: unknown } | null;
+    }
+    const fr = applyFloorPlanColumn(updates, cur, on);
+    if (fr.kind && fr.kind !== "clean" && fr.kind !== "empty") console.log(floorPlanStoreLog(writer, fr, on));
+    return fr.changed;
+  } catch { return false; }
+}
+
 export async function desiredAreaStationsOnFor(db: SupabaseClient, opts: AreaStageOpts = {}): Promise<{ on: boolean; ctx: SwitchStageCtx | null }> {
   const ctx = await areaStageCtx(db, opts);
   return { on: inCtx(ctx, () => desiredAreaStationsOn()), ctx };
@@ -76,8 +96,21 @@ export async function desiredAreaStationsOnFor(db: SupabaseClient, opts: AreaSta
 /** 書く直前に当てる（スイッチ off・desired_area が無い時は表を読まない）。直したらログを1行 */
 export async function storeDesiredAreaStationsFor<T extends Record<string, unknown>>(db: SupabaseClient, writer: string, updates: T, current?: { other_requests?: unknown } | null, opts: AreaStageOpts & { ctx?: SwitchStageCtx | null } = {}): Promise<AreaStoreResult<T>> {
   const same: AreaStoreResult<T> = { updates, changed: false, from: null, to: null, unread: [], kind: null };
+  // 2026-12-11 作業員D（統括役・条件の読みの続き「③間取りの欄に文」・FLOOR_PLAN_COLUMN_SYMBOLS 既定 off）: 間取りの欄を記号にそろえる（floor-plan-column.ts）。
+  //   書く口（format・format_casual・p4・brain_bridge・補充・同期・2人目の条件）は皆ここを通るので、エリアより先にここで当てる。
+  //   updates をその場で書き換える（呼ぶ側は changed の時だけ Object.assign するが、エリアの答え〔changed・to・kind〕は今まで通りエリアだけを指す）
+  let ctxMemo: SwitchStageCtx | null | undefined = opts.ctx;
+  const ctxOf = async () => (ctxMemo !== undefined ? ctxMemo : (ctxMemo = await areaStageCtx(db, opts, current as Record<string, unknown> | null, updates)));
+  if (updates && typeof updates.floor_plan === "string" && updates.floor_plan.trim()) {
+    try {
+      const fctx = await ctxOf();
+      const on = inCtx(fctx, () => floorPlanColumnOn());
+      const fr = applyFloorPlanColumn(updates, current ?? null, on);
+      if (fr.kind && fr.kind !== "clean" && fr.kind !== "empty") console.log(floorPlanStoreLog(writer, fr, on));
+    } catch { /* 間取りの直しの失敗で書き込みを止めない */ }
+  }
   if (!updates || typeof updates.desired_area !== "string" || !updates.desired_area.trim()) return same;
-  const ctx = opts.ctx !== undefined ? opts.ctx : await areaStageCtx(db, opts, current as Record<string, unknown> | null, updates);
+  const ctx = await ctxOf();
   if (!inCtx(ctx, () => desiredAreaStationsOn())) return same;
   const idx = await loadStationTokenIndex(db);
   const r = inCtx(ctx, () => storeDesiredAreaStations(updates, current ?? null, idx));
