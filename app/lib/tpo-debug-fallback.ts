@@ -45,7 +45,9 @@ export function pickServerTpoDebug(
  *   軽く残す（方向・AIX・返信の形・どの発言を見た判断か）。生成は変えない。差の根本の層の読み（scripts/root-cause-diff.ts）が読む。戻す AIX_EXAMPLE_BRAIN_SNAPSHOT=off
  */
 export function aixExampleBrainSnapshotEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env.AIX_EXAMPLE_BRAIN_SNAPSHOT !== "off";
+  // 2026-12-11 作業員C（stage-coverage の決まり 11/27・統括役）: サーバーでは段の表でも読む（既定 all・夜の見張りが戻せる）。口が無い所は env の =off だけ
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "all" }) => boolean }).__switchStagedOn;
+  return g ? g("AIX_EXAMPLE_BRAIN_SNAPSHOT", env, { kind: "all" }) : env.AIX_EXAMPLE_BRAIN_SNAPSHOT !== "off";
 }
 export type AixBrainSnapshot = { source: "suggested_aix_meta" | "last_brain_meta"; reply_direction: string | null; suggested_action: string | null; reply_mode: string | null; analyzed_msg_ts: string | null };
 export function pickAixBrainSnapshot(suggested: unknown, last: unknown): AixBrainSnapshot | null {

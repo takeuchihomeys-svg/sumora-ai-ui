@@ -9,8 +9,11 @@ import { readAreaPhrases, areaBasesOf, areaModeDistOn } from "./area-phrases";
 import { stationKeyOf } from "./osaka-geo";
 
 type Env = Record<string, string | undefined>;
-export const commuteModeGuardOn = (env: Env = typeof process !== "undefined" ? process.env : {}) =>
-  (env.COMMUTE_MODE_GUARD ?? "").trim().toLowerCase() !== "off";
+export const commuteModeGuardOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean => {
+  // 2026-12-11 作業員C（stage-coverage の決まり 11/27・統括役）: サーバーでは段の表でも読む（既定 all・夜の見張りが戻せる）。口が無い所は env の =off だけ
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "all" }) => boolean }).__switchStagedOn;
+  return g ? g("COMMUTE_MODE_GUARD", env, { kind: "all" }) : (env.COMMUTE_MODE_GUARD ?? "").trim().toLowerCase() !== "off";
+};
 
 const nf = (s: string) => String(s ?? "").normalize("NFKC");
 const keyOf = (s: string | null | undefined) => { const t = nf(String(s ?? "")).trim().replace(/駅$/, ""); return t ? (stationKeyOf(t) ?? t) : null; };
