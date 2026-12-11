@@ -40,6 +40,8 @@ ok("型エラーの文は tsc-remote と同じ形（頭3つ＋ほか）", v.star
 ok("先頭20行まで", parseTscResult(["ng", ...Array.from({ length: 30 }, (_, i) => `x.ts(${i},1): error TS1: e`)].join("\n")).errors.length === 20);
 const other = parseTscResult("ng\n準備で落ちた（npm ci: failure）\n");
 ok("型以外の失敗は分ける", other.kind === "other" && tscGhVerdict(other).startsWith("点検の失敗（GitHub・型以外の可能性）: 準備で落ちた"));
+ok("メモリ不足は型の結果と分けて言う", tscGhVerdict(parseTscResult("ng\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n")).includes("メモリ不足") && !tscGhVerdict(parseTscResult("ng\nFATAL ERROR: x heap out of memory\n")).startsWith("tsc 0"));
+ok("workflow は tsc に大きいヒープを渡す", /max-old-space-size=12288/.test(TSC_WORKFLOW_YML));
 ok("空・変な中身は読めない（0 にしない）", parseTscResult("").kind === "unreadable" && parseTscResult(null).kind === "unreadable" && parseTscResult("okay").kind === "unreadable" && !tscGhVerdict(parseTscResult("")).startsWith("tsc 0"));
 
 // ── 未コミットの変更 ──

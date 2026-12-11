@@ -59,6 +59,7 @@ export function parseTscResult(text: string | null | undefined): TscGhResult {
 export function tscGhVerdict(r: TscGhResult): string {
   if (r.kind === "ok") return "tsc 0（GitHub）";
   if (r.kind === "type") return `tsc 型エラー（GitHub）: ${r.errors.slice(0, 3).join(" ／ ")}${r.errors.length > 3 ? ` ほか${r.errors.length - 3}行` : ""}`;
+  if (r.kind === "other" && r.lines.some((l) => /heap out of memory/i.test(l))) return "点検の失敗（GitHub・tsc のメモリ不足 heap out of memory・型の結果は出ていない）";
   if (r.kind === "other") return `点検の失敗（GitHub・型以外の可能性）: ${r.lines.slice(0, 2).join(" ／ ").slice(0, 200) || "理由の行なし"}`;
   return `結果が読めない（GitHub）: ${r.lines.slice(0, 1).join("").slice(0, 120)}`;
 }
@@ -158,6 +159,9 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: tsc
         id: tsc
+        env:
+          # 12/11 初回は既定（約4GB）で heap out of memory。手元の係も 8GB（EXAM_TSC_HEAP_MB）。公開の倉庫の標準の機械は 16GB
+          NODE_OPTIONS: --max-old-space-size=12288
         run: |
           set +e
           npx tsc --noEmit > "$RUNNER_TEMP/tsc.out" 2>&1
@@ -179,7 +183,7 @@ jobs:
           if [ "$CODE" = "0" ]; then
             echo ok > "$D/result.txt"
           elif [ -f "$RUNNER_TEMP/tsc.out" ]; then
-            { echo ng; (grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" || cat "$RUNNER_TEMP/tsc.out") | head -n 20; } > "$D/result.txt"
+            { echo ng; if grep -qE 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out"; then grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" | head -n 20; else grep -E 'FATAL ERROR|heap out of memory' "$RUNNER_TEMP/tsc.out" | head -n 3; tail -n 17 "$RUNNER_TEMP/tsc.out"; fi; } > "$D/result.txt"
           else
             printf 'ng\\n準備で落ちた（npm ci: %s）\\n' "$INSTALL" > "$D/result.txt"
           fi

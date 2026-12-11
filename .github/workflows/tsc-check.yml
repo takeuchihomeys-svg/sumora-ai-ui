@@ -27,6 +27,9 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: tsc
         id: tsc
+        env:
+          # 12/11 初回は既定（約4GB）で heap out of memory。手元の係も 8GB（EXAM_TSC_HEAP_MB）。公開の倉庫の標準の機械は 16GB
+          NODE_OPTIONS: --max-old-space-size=12288
         run: |
           set +e
           npx tsc --noEmit > "$RUNNER_TEMP/tsc.out" 2>&1
@@ -48,7 +51,7 @@ jobs:
           if [ "$CODE" = "0" ]; then
             echo ok > "$D/result.txt"
           elif [ -f "$RUNNER_TEMP/tsc.out" ]; then
-            { echo ng; (grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" || cat "$RUNNER_TEMP/tsc.out") | head -n 20; } > "$D/result.txt"
+            { echo ng; if grep -qE 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out"; then grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" | head -n 20; else grep -E 'FATAL ERROR|heap out of memory' "$RUNNER_TEMP/tsc.out" | head -n 3; tail -n 17 "$RUNNER_TEMP/tsc.out"; fi; } > "$D/result.txt"
           else
             printf 'ng\n準備で落ちた（npm ci: %s）\n' "$INSTALL" > "$D/result.txt"
           fi
