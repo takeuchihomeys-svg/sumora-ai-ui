@@ -35,6 +35,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   COND_PICKUP_SENT_FIRST: "cond_pickup_sent_first", TWO_STAGE_SCREENING_NO_REWRITE: "screening_no_rewrite_turn", // 2026-11-27 作業員L（印を足す順の1番目） // 2026-11-27 作業員L（#806 お客様のカルテ） // 2026-11-27 作業員L（入居の時期と期限の1行）
   // 2026-11-27: 印なしだった3部品に印を足した（brain-core・on の時だけ）
   UNANSWERED_ASKS_LINE: "unanswered", // 2026-11-27 #814 まだ答えていない事
+  AIX_MOVEIN_ABOUT_PICKER: "movein_about", // 2026-12-11 作業員C（竹内さん 58ae93f3）: on で退去予定でない物件の入居日の問いの番（場面の証拠 about_move_in）
   SENT_SCOPE_EQUIPMENT_AIX: "sent_scope_equipment", // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: on で送った物件の中の設備の問いの番（材料の1行）
   SEARCH_MODE_AREA_READING: "search_mode_area_reading", // 2026-12-09 作業員L2: on で希望エリアの読みの1行が材料に入った番
   PREF_MAP_BRAIN: "pref_map_material", // 2026-12-09 作業員C: on で地図の材料を足した番（prefMapMarkInto の印・試験の道でも立つ。保存の印 pref_map は試験では立たない）

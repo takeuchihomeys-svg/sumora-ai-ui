@@ -398,6 +398,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "ESTIMATE_CHECK_FIRST", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さんの決め a092eb66・棚卸し）: 確認＋見積の約束の残り／7日以内にこちらが送り・確かめていない部屋の見積の依頼は【物件確認した】が先（estimate-check-first.ts）
   { name: "BRAIN_DEMOTE_CHECK_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さん 7c426287「確認の約束はブレインにまかせてよい」）: ブレインの依頼に確認の約束が無い番は check_question で書き換えない（check-question-brain-first.checkQuestionKeepSrc）
   { name: "BRAIN_CHECK_RESULT_TURN", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（確認の札の材料の1行・check-tag.ts・記録 facts.checkTag/digest.ck は常に）
+  { name: "AIX_MOVEIN_ABOUT_PICKER", defaultStage: { kind: "off" } }, // 2026-12-11 作業員C（竹内さん 58ae93f3・KB【決定】P1）: 退去予定でない物件の入居日の問い→場面の証拠 about_move_in・now（AIX 物件について→入居日について を直接・確認の約束を挟まない）・退去予定は今まで通り（aix-movein-about.ts）
   { name: "SENT_SCOPE_EQUIPMENT_AIX", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: 送った物件の中の設備の問い→材料の1行と check_pattern sent_equipment（AIX 物件について→設備について）
   { name: "AIX_TEMPLATE_VERBATIM", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん KB 1eba4f39）: AIX の続きの決まった文（②申込時フォーマット（続き）等）は AI 最適化で書き直さずテンプレートの文のまま（aix-template-verbatim.ts）
   { name: "PICKER_SUGGEST_LOG", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役の決め①）: AIX を送った時のピッカーのおすすめと実際の選びを prefill.picker_suggest に（記録だけ・段を all に上げて使う）

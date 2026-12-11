@@ -85,6 +85,7 @@ function labelFor(action: string, checkPattern: string | null): string {
   const avail = action === "property_check_result" ? availabilityCheckButtonLabel(checkPattern) : null;
   if (avail) return avail;
   if (checkPattern === "mgmt_move_in") return "確認した（条件・交渉）→入居可能日";
+  if (checkPattern === "about_move_in") return "物件確認した→物件について→入居日について";
   if (checkPattern === "vacate_date") return "確認した（条件・交渉）→退去予定日";
   if (checkPattern === "mgmt_guarantor") return "確認した（条件・交渉）→保証会社（審査面）";
   if (checkPattern === "mgmt_company") return "確認した（条件・交渉）→管理会社について";
@@ -109,6 +110,12 @@ function sceneS1(o: SceneEvidenceInput, msg: string, chained: string | null, rea
 }
 
 function sceneS2(cp: string, chained: string | null, reason: string): SceneHit {
+  // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off＝about_move_in は来ない）: 退去予定でない物件の入居日は AIX【物件について→入居日について】が返事（約束の橋渡しなし）
+  if (cp === "about_move_in") return {
+    action: "property_check_result", check_pattern: cp, label: labelFor("property_check_result", cp), timing: "now", bridge: null,
+    forbidden: ["MOVEIN_DATE_ASSERTION"], forbiddenText: "この物件の入居可能日を返信の本文で言い切ること（空室でも即入居でない物件はクリーニング中の事がある・答えは AIX【物件確認した→物件について→入居日について】で送る）。物件を特定しない一般論（お申込から最短2週間程）は可",
+    scene: "S2_move_in", reason_code: reason, chained, urgency: "顧客発言の直後に AIX（資料と物件の状況で答える）", highlight: false, extra: "",
+  };
   return {
     action: "property_check_result", check_pattern: cp, label: labelFor("property_check_result", cp),
     timing: "after_confirm",
@@ -321,7 +328,7 @@ export function sceneSafetyRow(action: string, checkPattern: string | null, o: S
   if (evidence && evidence.candidateAction === action && (action !== "property_check_result" || !checkPattern || checkPattern === evidence.checkPattern)) {
     row = rowForEvidence(evidence, o);
   } else if (action === "property_check_result") {
-    row = checkPattern === "mgmt_move_in" || checkPattern === "vacate_date" ? sceneS2(checkPattern, null, `brain:${action}`)
+    row = checkPattern === "mgmt_move_in" || checkPattern === "vacate_date" || checkPattern === "about_move_in" ? sceneS2(checkPattern, null, `brain:${action}`)
       : checkPattern === "mgmt_guarantor" ? sceneS3(`brain:${action}`)
       : checkPattern === "interior_photo" ? sceneS11(`brain:${action}`)
       : genericRow(action, checkPattern, `brain:${action}`);

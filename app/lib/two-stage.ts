@@ -26,6 +26,7 @@ import { stagedOn, STAGE_OFF } from "./switch-stage"; // 2026-11-29 作業員L: 
 import { brainAixFollowsContractOn } from "./aix-follows-contract";
 import { generalMoveInExit, type GeneralMoveInTurnInput } from "./general-movein-question"; // 2026-12-09 作業員F（#876）
 import { askPartsSplitOn } from "./ask-parts"; // 11/13 作業員7b: T4 は BRAIN_AIX_FOLLOWS_CONTRACT の③（古いスイッチ TWO_STAGE_KIND_FROM_ABOUT も残す）
+import { moveInAboutDirect } from "./aix-movein-about";
 /** 2026-11-13 作業員7b: ブレインの約束の about が search_condition の時は、AIX の欄が物件確認したでもピックアップの約束にする（既定 off） */
 export function twoStageKindFromAboutOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.TWO_STAGE_KIND_FROM_ABOUT ?? "").trim().toLowerCase() === "on";
@@ -82,6 +83,8 @@ export type TwoStageInput = {
   generalMoveIn?: GeneralMoveInTurnInput | null;
   /** 2026-12-09 作業員F（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off）: 前にこちらが送った部屋・確かめた部屋がある（sent_properties の送付・物件確認の結果の記録） */
   roomsInPlay?: boolean;
+  /** 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）: 場面の証拠が about_move_in（退去予定でない物件の入居日の問い） */
+  moveInAbout?: boolean;
 };
 /**
  * 2026-11-05 弱い所 349: 審査の問い（S3）でブレインが返信と決めた番を、check_question が決まった計算で確認の約束の2段に書き換えない（ブレイン基準・4-4 と同じ型）。
@@ -222,6 +225,11 @@ export function resolveTwoStageOrDirect(i: TwoStageInput): { verdict: TwoStageVe
   //   2段も A1 の AIX 直接も外す（返信への寄せは aix-follows-contract の general_movein・ここは寄せられなかった番の守り＝2段を作らない）
   if (i.generalMoveIn && core && generalMoveInExit({ ...i.generalMoveIn, verdictKind: core.kind, verdictSource: core.source, brought: !!i.brought?.count })) {
     return { verdict: null, direct: null, coreSource: null };
+  }
+  // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）: 退去予定でない物件の入居日の問いが確認の約束（check）に倒れた番は、約束を挟まず
+  //   AIX【物件確認した→物件について→入居日について】を直接（管理会社に聞く事ではない＝夜の守り・A1 の出所の網は通さない）
+  if (core && moveInAboutDirect({ moveInAbout: i.moveInAbout, coreSource: core.source, firstContact: i.firstContact || /^guard:first_contact/.test(i.decisionSource ?? ""), postApply: i.postApply, broughtCount: i.brought?.count })) {
+    return { verdict: null, direct: "property_check_result", coreSource: core.source };
   }
   const direct = answerableDirectAix(core, i);
   if (direct) return { verdict: null, direct, coreSource: core?.source ?? null };

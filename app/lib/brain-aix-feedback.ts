@@ -8,6 +8,7 @@
 import { AVAILABILITY_EXPLICIT_RE, AVAILABILITY_URL_RE, detectAixSceneEvidence, isPropertyCandidateImage, type AixSceneEvidence } from "./aix-scene-evidence";
 import { availabilityFirstKind, availabilityKind, detectPropertyCheckPattern, propertyCheckKindFor, type PropertyCheckKind } from "./aix-taxonomy";
 import { allVacancyWordsAreSlots } from "./scene-patterns";
+import { moveInAboutPromptNote } from "./aix-movein-about";
 
 /** 対にする窓（次の判断が来なければ24時間まで） */
 export const PAIR_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -379,7 +380,7 @@ export function buildSceneEvidencePromptText(
     const cp = e.checkPattern ? `（check_pattern 候補: ${e.checkPattern}）` : "";
     const by = e.propertySpecifiedBy === "context" ? "／物件を特定した根拠: 直前にこちらが送った1件の物件（見積書・確認結果）についての質問"
       : e.propertySpecifiedBy ? `／物件を特定した根拠: ${e.propertySpecifiedBy}` : "";
-    lines.push(`\n【今回の顧客発言の場面（決定論の証拠。AIX を決めるのはあなた）】${SCENE_LABEL[e.scene] ?? e.scene}／候補の AIX: ${e.candidateAction}${cp}${by}`);
+    lines.push(`\n【今回の顧客発言の場面（決定論の証拠。AIX を決めるのはあなた）】${SCENE_LABEL[e.scene] ?? e.scene}／候補の AIX: ${e.candidateAction}${cp}${by}${moveInAboutPromptNote(e.checkPattern)}`); // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off＝空）
     const sc = feedback.find((f) => f.kind === "scene_staff" && f.scene === e.scene);
     if (sc && sc.alt_top.length > 0) {
       lines.push(`【この場面でスタッフが実際に押した AIX の実績（事実・直近${sc.n}件）】${altTopOrdered(sc.alt_top, ordered).map((a) => `${a.aix} ${a.n}件`).join("・")}`);
