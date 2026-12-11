@@ -40,7 +40,8 @@ export function scanDir(dir: string): { env: string[]; staged: string[] } {
  */
 export function stagedOnNamesInCode(code: string): string[] {
   // 2026-12-06 作業員L 2代目（束・D の staged-global）: stagedOnGlobal("X", env)（画面からも読まれる部品の段階の口）も段階で読む物に数える
-  const out = new Set([...code.matchAll(/\bstagedOn(?:Global)?\(\s*["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]/g)].map((m) => m[1]));
+  // 2026-12-11 作業員D: 画面の会話つきの口 clientStagedOnFor("X", 会話 id)（client-stages.ts・表の yuma が画面で効く）も段階で読む物に数える
+  const out = new Set([...code.matchAll(/\b(?:stagedOn(?:Global)?|clientStagedOnFor)\(\s*["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]/g)].map((m) => m[1]));
   // 2026-11-30 作業員L（merge-1130・L と A の合わせ）: 画面からも読まれる表は switch-stage を読まず、サーバーで置かれる globalThis.__switchStagedOn で段階を読む
   //   （company-facts・reply-context・action-ledger・promise-reminders 等）。その形の名前（name = "X"／staged: "X"／xxxStaged("X")）も段階で読む物として数える
   if (code.includes("__switchStagedOn") && !code.includes("export const STAGED_SWITCHES")) {

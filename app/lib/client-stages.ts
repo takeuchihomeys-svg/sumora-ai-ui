@@ -11,6 +11,8 @@ type Env = Record<string, string | undefined>;
 
 /** 画面で段を揃える名前（増やす時は1行。画面で読まれる段のスイッチだけ） */
 export const CLIENT_STAGE_SWITCHES: ReadonlyArray<string> = ["ZERO_INITIAL_COST_COND", "AIX_CHOICE_SENDBACK_MARK", "AIX_CHOICE_SENDBACK_PRESELECT", "CHECK_RESULT_AIX_OFFER", "STAFF_RESULT_TYPED_NUDGE"];
+import { stageOn, stageOf, stageText, parseStage, type RolloutOverride, type Stage } from "./rollout";
+import { stagedOnGlobal } from "./staged-global";
 
 type StagedFn = (name: string, env: Env, d: { kind: "off" }) => boolean;
 
@@ -33,8 +35,40 @@ export function loadClientStagesOnce(fetchFn: typeof fetch = (typeof fetch !== "
   if (!loading) {
     loading = fetchFn("/api/client-stages", { headers: { Authorization: `Bearer ${process.env.NEXT_PUBLIC_INTERNAL_API_SECRET ?? ""}` }, cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((j: { stages?: Record<string, boolean> } | null) => installClientStages(j?.stages ?? {}))
+      .then((j: { stages?: Record<string, boolean>; levels?: Record<string, string> } | null) => {
+        installClientStageLevels(j?.levels ?? {});
+        return installClientStages(j?.stages ?? {});
+      })
       .catch(() => false);
   }
   return loading;
+}
+
+// 2026-12-11 作業員D（統括役・竹内さんの決め 12/11「どちらもそれでよい」: 確かめた結果を AIX で送るボタン2つは YUMA の会話だけで出して画面で確かめる）:
+//   上の stages は会話なしの答え（yuma・pct は off）なので、表を yuma にしても画面では出なかった。
+//   /api/client-stages は段の文字（all/off/yuma/pct:N）も levels で返し、ここに控える。会話のある画面の部品は clientStagedOnFor(名前, 今の会話 id) で読む
+//   ＝サーバーと同じ rollout.stageOn（yuma＝テスト用の会話〔YUMA 等・test-conversations の一覧〕だけ on・pct＝会話の指紋）。levels に無い名前は今まで通り（stagedOnGlobal）。
+type LevelsG = { __clientStageLevels?: Record<string, string> };
+
+/** 受け取った段の文字（名簿の名前だけ）を控える。置いたら true。サーバーの本物の口がある所では置かない（installClientStages と同じ） */
+export function installClientStageLevels(levels: Readonly<Record<string, string>>, g: LevelsG & { __switchStagedOn?: StagedFn; __clientStages?: Record<string, boolean> } = globalThis as never): boolean {
+  if (g.__switchStagedOn && !g.__clientStages) return false;
+  const names = Object.keys(levels).filter((k) => CLIENT_STAGE_SWITCHES.includes(k) && typeof levels[k] === "string" && parseStage(levels[k]));
+  if (names.length === 0) return false;
+  const store: Record<string, string> = { ...(g.__clientStageLevels ?? {}) };
+  for (const k of names) store[k] = levels[k];
+  g.__clientStageLevels = store;
+  return true;
+}
+
+/** サーバー（/api/client-stages）が返す段の文字。順は stagedOn と同じ（表 → <NAME>_STAGE → env の =on/off → コードの既定） */
+export function clientStageLevels(names: ReadonlyArray<string>, env: Env, overrides: ReadonlyArray<RolloutOverride>, defaultOf: (name: string) => Stage | undefined = () => undefined): Record<string, string> {
+  return Object.fromEntries(names.map((n) => [n, stageText(stageOf(n, env, overrides, defaultOf(n) ?? { kind: "off" }))]));
+}
+
+/** 画面で会話つきに段を読む。控えた段の文字があればサーバーと同じ stageOn（yuma＝YUMA 等だけ）、無ければ今まで通り stagedOnGlobal */
+export function clientStagedOnFor(name: string, conversationId: string | null | undefined, env?: Env, g: LevelsG = globalThis as never): boolean {
+  const lv = g.__clientStageLevels?.[name];
+  if (lv && parseStage(lv)) return stageOn(name, conversationId ?? null, {}, [{ switch_name: name, stage: lv }], { kind: "off" });
+  return stagedOnGlobal(name, env);
 }
