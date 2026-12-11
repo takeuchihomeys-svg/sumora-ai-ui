@@ -7815,6 +7815,8 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
             // f-8: センシティブ検知時の警告は下書き本文に入れず、最終チェックの「要修正」（block）に入れる（2026-09-12 竹内・Aoi 事例）。
             //   旧: 【⚠️センシティブ案件: …】を本文の冒頭に付けていた → テキストボックスに警告文が入り、消し忘れるとお客様に送られる。
             //   block なので、未編集の AI 下書きのまま送る時は送信確認が出る（手動確認必須は維持）
+            // 2026-12-10 作業員F（統括役・read-to-use ⑧・H4_CELL_STRIP 既定 off）: 往復の型が方向の先頭に立った4型（CR_ANY・ANY_QUESTION・PS_QUESTION・ANY_FAREWELL）だけ、本質に無い確認の約束の1行を消す（30日 5/5・誤り0）
+            if (!isTemplateOptimize && draftBody) { try { const hs = (await import("@/app/lib/h4-cell-strip")).h4CellStrip({ draft: draftBody, contract: turnContract, cellId: pairContext.ruleId ?? null, effectiveDir: effectiveReplyDirection, lastStaffTexts: lastTwoStaffForContract }); if (hs) draftBody = exitRec.record(1, "h4_cell_strip", draftBody, hs.text, [hs.removed]); } catch { /* 今まで通り */ } }
             finalDraftText = draftBody;
             // 2026-10-08 本質の確かめ（記録だけ・本文は変えない）: 本質に無い確認の約束（H4）・閉じる番の長さ（H5）・もう言った文（H1）／
             //   AIX の中身の言い切り（aix-content-gate・どのボタン×ピッカーの中身か）。止める（自動送信）のは auto-reply-policy の ⑥-2b

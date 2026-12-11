@@ -393,6 +393,10 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PROPERTY_THREAD_SAME_BUILDING_FOCUS", defaultStage: { kind: "off" } },
   { name: "VIEWING_NO_VIEW_ONE_PROPERTY_APPLY", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（はたけ 54f412ce）: 内覧なしの迷い × お部屋が1つ → 書き手への目的を申込の意思へ（道は変えない） // 2026-12-10 作業員F（竹内さん 12/10・はたけ 54f412ce の申込の取りこぼし）: 建物の名前だけの言及を今話しているお部屋に絞る（same-building-focus.ts）
   { name: "CHECK_ALT_TAKEUCHI_FORM", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん 12/10 19:15・提案 07f16c38/11e72a73）: 物件確認した→別の部屋（同じ間取り）を竹内さんの実物の形に（check-alt-room.ts）
+  { name: "H4_CELL_STRIP", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（read-to-use ⑧）: 往復の型が方向を上書きした4型だけ本質に無い確認の約束を出口で消す
+  { name: "TWO_STAGE_KEEP_BRAIN_AIX", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（B21・竹内さん「ブレイン基準で連携」）: ブレインの AIX を2段の約束に書き換えない種類だけ材料に下げる
+  { name: "TWO_STAGE_KEEP_AIX_AFTER_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（B21 の目読み）: 会話の最後がこちらのピックアップの約束（後にお客様の発言なし）の番は、ブレインの物件の AIX を約束に書き換えない
+  { name: "CURRENT_PROPERTY_CARRY", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（鮮度で戻る17番）: お客様の発言が空・お礼だけで間に別の物件が無い番は current_property に前の番の物件を持ち越す
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
