@@ -58,8 +58,13 @@ export function addedText(prev: unknown, next: unknown): string {
 /** 望みの言い方（線ではない）。「希望」だけは条件の言い方（家賃の希望は8万以内）でも使うので入れない */
 export const WISH_RE = /理想|できれば|出来れば|できたら|出来たら|なるべく|なるだけ|欲を言えば|欲を言うと|叶うなら|かなうなら|贅沢を言えば|あれば(?:嬉しい|うれしい|いい|良い|ありがたい)|だと(?:嬉しい|うれしい|ありがたい)/;
 const NOT_RENT_RE =/初期費用|敷金|礼金|保証金|管理費|共益費のみ|仲介手数料|見積|年収|月収|給料|貯金/;
+// 2026-12-11 作業員F（統括役・条件の層の直す順5の目読み）: 築の言い方で築浅（10年）に入らなかった物（45日で 8人中 3人・building_age が空のまま）
+//   13f37ce2「なるべく新築」／eb4e5d3b「築年数は浅いほど良い」「浅ければ浅い方がいい」／58e0e507「築年数はできるだけ新しい」。
+//   新築は築10年以内に含まれる（広く探すだけで外さない）。スイッチ COND_TEXT_NUMERIC_AGE_MORE（段の表で読む・既定 off）。off は今のまま。
+export const condTextNumericAgeMoreOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("COND_TEXT_NUMERIC_AGE_MORE", env, STAGE_OFF);
+export const AGE_MORE_RE = /新築|築[^・]{0,6}浅い|浅(?:い|ければ)[^・]{0,6}(?:ほど|方)|築年数?[^・]{0,8}新し/;
 /** 新しく足された文字から数の列を作る（純関数） */
-export function numericFromText(text: string): NumericFill {
+export function numericFromText(text: string, ageMore: boolean = condTextNumericAgeMoreOn()): NumericFill {
   const out: NumericFill = { updates: {}, pending: [], evidence: {} };
   const t = text.normalize("NFKC");
   for (const seg of t.split(/[・、,\n。]/).map((x) => x.trim()).filter(Boolean)) {
@@ -72,7 +77,7 @@ export function numericFromText(text: string): NumericFill {
     // 築
     const age = relaxed ? null : /築\s*([0-9一二三四五六七八九十]+)\s*年\s*(?:以内|まで|未満|以下)/.exec(seg);
     if (age && !("building_age" in out.updates)) { const n = numOf(age[1]); if (Number.isFinite(n) && n > 0 && n <= 60) { out.updates.building_age = n; out.evidence.building_age = seg; } }
-    else if (!relaxed && /築浅|新しめ|新しい(?:物件|お部屋|部屋|とこ|ところ)|新築(?:か|や|に近い)/.test(seg) && !("building_age" in out.updates)) { out.updates.building_age = SHINCHIKU_AGE; out.evidence.building_age = seg; }
+    else if (!relaxed && (/築浅|新しめ|新しい(?:物件|お部屋|部屋|とこ|ところ)|新築(?:か|や|に近い)/.test(seg) || (ageMore && AGE_MORE_RE.test(seg))) && !("building_age" in out.updates)) { out.updates.building_age = SHINCHIKU_AGE; out.evidence.building_age = seg; }
     // 家賃（「7万円くらい」は幅＝上限にしない。d649b9cf の一覧で 85000→70000 に狭める案が出た・以内・以下・まで だけ）
     if (!NOT_RENT_RE.test(seg) && !("rent_max" in out.updates)) {
       const r = /([0-9一二三四五六七八九十]+(?:\.[0-9]+)?)\s*万\s*(?:円)?\s*(?:以内|以下|まで)/.exec(seg);
