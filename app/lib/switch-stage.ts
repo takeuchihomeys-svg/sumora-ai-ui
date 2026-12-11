@@ -276,6 +276,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PROMISE_DEADLINE_WORDS", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
   { name: "TASK_RESULT_TO_LEDGER", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
   { name: "TURN_ELAPSED_TWO_CHOICE", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
+  { name: "BROUGHT_ESTIMATE_KEEP_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R2（台帳 #598・竹内さんの決め 0f475703・9de893ed）: 持ち込みの物件で費用だけ聞かれた番（2段 brought_estimate）を、2択の絞りの見積の決め切りで AIX【見積書送る】にせず約束のまま（two-choice.ts narrowPromiseOrNow）
   { name: "OUR_PARTS_PROMISE_WIDE", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
   { name: "ACK_CONFIRM_WAIT_LINE", defaultStage: { kind: "off" } }, // 2026-12-07 作業員D（統括役の決め 12/06: 本番の届く数の上位・env だけで読んでいた物を名簿へ・答えは今と同じ・出したら yuma だけ）
   { name: "DESIRED_AREA_STATIONS_STORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D（竹内さんの依頼 12/08・物件検索の条件整理）: 条件を書く時に desired_area を駅の表（station_map）の token の列挙に（元の言い方は other_requests の先頭・desired-area-stations.ts・統括役が yuma→all で上げる）

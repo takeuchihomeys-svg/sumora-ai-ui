@@ -258,8 +258,24 @@ export function hasNonCostPromise(asks: ReadonlyArray<{ route?: unknown; about?:
 export function twoChoiceNarrowCheckPromiseOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.TWO_CHOICE_NARROW_CHECK_PROMISE ?? "").trim().toLowerCase() === "on";
 }
-export function narrowPromiseOrNow(p: NonNullable<PromiseOrNow>, ackOnly = false, o: { checkPromise?: boolean } = {}): NarrowPromiseOrNow {
+/**
+ * 2026-12-12 作業員R2（台帳 #598・AIX の番の一致・既定 off・BROUGHT_ESTIMATE_KEEP_PROMISE=on）:
+ *   持ち込みの物件で費用だけ聞かれた番（2段 brought_estimate＝「募集状況確認と御見積書」の約束）を、上の見積の決め切り（aix_estimate）で AIX【見積書送る】にしない。
+ *   募集状況が分かっていない持ち込みは約束が先（竹内さんの決め KB 0f475703・9de893ed「費用を聞かれたら先に募集状況の確認は持ち込みだけ」・結果は AIX【物件確認した】見積書同封 a685c629）。
+ *   30日の本番（全スタッフ）: two_choice_narrow(estimate) が brought_estimate を見積書にした 10番で、スタッフが見積書を送ったのは 0。
+ *   約束の文を手打ち 5（下書きの約束と同じ文）・物件確認した 4・送信なし 2。見積の決め切りは、こちらが送った物件・見積の後の費用の質問では今まで通り
+ */
+export function broughtEstimateKeepPromiseOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("BROUGHT_ESTIMATE_KEEP_PROMISE", env, { kind: "off" }) : (env.BROUGHT_ESTIMATE_KEEP_PROMISE ?? "").trim().toLowerCase() === "on";
+}
+/** 決定の出どころが持ち込みの見積の2段の約束か（brain-core の decisionSource） */
+export function isBroughtEstimatePromiseSource(decisionSource: string | null | undefined): boolean {
+  return /(?:^|\+)rule:two_stage_promise\(brought_estimate\)(?:\+|$)/.test(String(decisionSource ?? ""));
+}
+export function narrowPromiseOrNow(p: NonNullable<PromiseOrNow>, ackOnly = false, o: { checkPromise?: boolean; decisionSource?: string | null; broughtEstimateKeep?: boolean } = {}): NarrowPromiseOrNow {
   if (p.kind === "check" && p.side === "promise" && (o.checkPromise ?? twoChoiceNarrowCheckPromiseOn())) return { keep: false, decide: "keep_final" };
+  if (p.kind === "estimate" && p.side === "promise" && isBroughtEstimatePromiseSource(o.decisionSource) && (o.broughtEstimateKeep ?? broughtEstimateKeepPromiseOn())) return { keep: false, decide: "keep_final" };
   if (p.kind === "check") return { keep: true, preferred: "reply" };
   if (p.kind === "estimate") return p.side === "promise" ? { keep: false, decide: "aix_estimate" } : { keep: false, decide: "keep_final" };
   // pickup のその場の側: お礼・了承の番は AIX のまま（KB 2d0f33cf）。お礼でない番（条件の言い直し・探し直し）は決定では約束の返信だが、
