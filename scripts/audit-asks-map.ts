@@ -17,8 +17,9 @@ const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}
 const flag = (k: string) => process.argv.includes(`--${k}`);
 // 2026-12-09 作業員L2（統括役の頼み・費用の細分化）: ASKS_COST_LEAF=on（既定 off）で費用の問いを葉に分けて数える（聞き返しは同じ葉だけ）
 //   晩の仕事（scripts/lib/exam-night-jobs.ts）は 12/09 から --cost-leaf を付けて回す（統括役の OK・費用0・1週見る）。env の ASKS_COST_LEAF=on でも同じ
-// 2026-12-12 作業員R1: ASKS_REASK_STRICT=on か --reask-strict（既定 off）で聞き返しを厳しく照らす（scripts/lib/asks-map.ts の sameThingStrict・14日）
-const REASK_STRICT = (process.env.ASKS_REASK_STRICT ?? "").trim().toLowerCase() === "on" || process.argv.includes("--reask-strict");
+// 2026-12-12 作業員R1: 聞き返しを厳しく照らす（scripts/lib/asks-map.ts の sameThingStrict・14日）。
+//   12/12 統括役の決め: 晩の仕事で既定 on（30日で減るのは数え違いの3だけ・足す番0）。止める: ASKS_REASK_STRICT=off か --reask-loose
+const REASK_STRICT = (process.env.ASKS_REASK_STRICT ?? "").trim().toLowerCase() !== "off" && !process.argv.includes("--reask-loose");
 const COST_LEAF = (process.env.ASKS_COST_LEAF ?? "").trim().toLowerCase() === "on" || process.argv.includes("--cost-leaf");
 
 (async () => {

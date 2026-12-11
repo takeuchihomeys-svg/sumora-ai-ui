@@ -73,7 +73,8 @@ import { gapDomainOf, rankByWeakness, weakOfCompleteness, weakTopLine } from "..
   assert.equal(gapDomainOf(mk("d", {})), null);
   // 2026-12-12 作業員R1（GAP_DOMAIN_COST_SPLIT・既定 off）: お客様の費用の問いの穴は「見積」・API の費用の穴は「費用」のまま
   const ON = { GAP_DOMAIN_COST_SPLIT: "on" };
-  assert.equal(gapDomainOf(mk("e", { what: "頼み事の聞き返し: 費用・金額を聞く（初期費用・見積）" })), "費用", "既定 off は今まで通り");
+  assert.equal(gapDomainOf(mk("e", { what: "頼み事の聞き返し: 費用・金額を聞く（初期費用・見積）" }), { GAP_DOMAIN_COST_SPLIT: "off" }), "費用", "=off で止めると今まで通り");
+  assert.equal(gapDomainOf(mk("e", { what: "頼み事の聞き返し: 費用・金額を聞く（初期費用・見積）" }), {}), "見積", "既定 on（12/12 統括役の決め）");
   assert.equal(gapDomainOf(mk("e", { what: "頼み事の聞き返し: 費用・金額を聞く（初期費用・見積）" }), ON), "見積");
   assert.equal(gapDomainOf(mk("f", { what: "11/14 朝の穴: 費用の問い1つで見積の向きにする（細分" }), ON), "見積");
   assert.equal(gapDomainOf(mk("g", { what: "ブレインの健康: 費用: Claude の月" }), ON), "費用");

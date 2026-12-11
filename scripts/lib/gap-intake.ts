@@ -162,8 +162,8 @@ const DOMAINS = ["返信", "AIX", "統括", "連鎖", "書き手", "関係の地
 //   なのに、お客様の費用の問いの穴（「頼み事の聞き返し: 費用・金額を聞く」「費用の問い1つで見積の向き」）が名前の「: 費用」で同じ分野に入り、
 //   API の使い過ぎ（$209.94）の弱さで上位1〜2に並んでいた（本番では #291 の2本は on 後に効いていた・聞き返し3は数え違い）。
 //   → お客様の費用の問い（初期費用・見積・金額・費用の問い）で、API の費用の印（USD・$・Claude・DeepSeek・OpenAI・API・試験の費用・記録・usage）が無い穴は分野「見積」へ。
-//   スイッチ GAP_DOMAIN_COST_SPLIT（既定 off・晩の gap-intake が読む）
-export const gapDomainCostSplitOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.GAP_DOMAIN_COST_SPLIT ?? "").trim().toLowerCase() === "on";
+//   スイッチ GAP_DOMAIN_COST_SPLIT（晩の gap-intake が読む）。12/12 統括役の決め: 記録だけの物差し・off と on の比べ済み（動くのは2つだけ）→ 既定 on（=off で止まる）
+export const gapDomainCostSplitOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.GAP_DOMAIN_COST_SPLIT ?? "").trim().toLowerCase() !== "off";
 const CUSTOMER_COST_RE = /初期費用|見積|金額|費用の問い|費用の不安|費用の条件/;
 const API_COST_RE = /USD|\$|Claude|DeepSeek|OpenAI|API|試験の費用|費用の記録|usage|llm_u|月の見込み|ブレインの健康/i;
 /** お客様の費用の問いの穴か（API の費用の穴でない）（純関数） */
