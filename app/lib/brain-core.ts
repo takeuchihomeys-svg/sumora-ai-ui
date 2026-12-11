@@ -166,7 +166,7 @@ import { generalMoveInFrom, generalMoveInMaterial } from "@/app/lib/general-move
 import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns, searchModeCallField, SEARCH_MODE_FIELD } from "@/app/lib/search-mode-brain";
 import { withAixMissingCue, aixMissingRawOf } from "@/app/lib/aix-missing-brain"; // 2026-12-09 作業員D（AIX_MISSING_BRAIN 既定 off）
 // 2026-12-09 作業員C（竹内さんの決定 12/09・KB f77f229c・PREF_MAP_BRAIN 既定 off）: こだわりの地図の材料・出力の欄・受け取り。分かれ道は pref-map-brain の中
-import { prefMapCondSuffix, prefMapRawOf, prefMapExtraColumns } from "@/app/lib/pref-map-brain";
+import { prefMapCondSuffix, prefMapRawOf, prefMapExtraColumns } from "@/app/lib/pref-map-brain"; import { commuteModeExtraColumns, commuteCondLine, commuteBrainField } from "@/app/lib/commute-mode-brain"; // 2026-12-11 作業員C（commute_mode・AREA_MODE_DIST・同じ行に）
 import { latentRowCandidate, latentSubkindsOn } from "@/app/lib/latent-subkinds";
 import { readCandidatesOn, readCandidatesMode, READ_CANDIDATES_FIELD, READ_CANDIDATES_RULES, READ_CANDIDATES_FIELD_SHADOW, READ_CANDIDATES_RULES_SHADOW, normalizeReadCandidates, normalizeReadCandidatesFull, readingHandoff, readCandidatesDigest, chosenReading, type ReadCandidates, type ReadCandidatesFull } from "@/app/lib/brain-read-candidates";
 import { ourSendUptakeOn, OUR_SEND_UPTAKE_FIELD, OUR_SEND_UPTAKE_RULES, normalizeOurSendUptake, ourSendUptakeDigest, type OurSendUptakeRow } from "@/app/lib/our-send-uptake";
@@ -2046,7 +2046,7 @@ async function analyzeConversationCore(
     propertyCustomerId
       ? supabase
           .from("property_customers")
-          .select("desired_area, floor_plan, rent_min, rent_max, move_in_time, preferences, ng_points, walk_minutes, last_property_sent_at, property_send_count, ai_summary, ai_summary_json, personality_profile, pet, floor_area_min, floor_area_max, commute_station, commute_minutes, area_mode, initial_cost_limit, building_age, other_requests, occupants, floor_min, updated_at, created_at" + searchModeExtraColumns() + prefMapExtraColumns())
+          .select("desired_area, floor_plan, rent_min, rent_max, move_in_time, preferences, ng_points, walk_minutes, last_property_sent_at, property_send_count, ai_summary, ai_summary_json, personality_profile, pet, floor_area_min, floor_area_max, commute_station, commute_minutes, area_mode, initial_cost_limit, building_age, other_requests, occupants, floor_min, updated_at, created_at" + searchModeExtraColumns() + prefMapExtraColumns() + commuteModeExtraColumns())
           .eq("id", propertyCustomerId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
@@ -2659,7 +2659,7 @@ async function analyzeConversationCore(
   });
 
   // Build customer conditions context
-  type PC = { desired_area?: string | null; floor_plan?: string | null; rent_min?: number | null; rent_max?: number | null; move_in_time?: string | null; preferences?: string | null; ng_points?: string | null; walk_minutes?: number | null; last_property_sent_at?: string | null; property_send_count?: number | null; ai_summary?: string | null; ai_summary_json?: Record<string, unknown> | null; personality_profile?: string | null; pet?: boolean | null; floor_area_min?: number | null; floor_area_max?: number | null; commute_station?: string | null; commute_minutes?: number | null; area_mode?: string | null; initial_cost_limit?: number | null; building_age?: number | null; other_requests?: string | null; occupants?: number | null; floor_min?: number | null } | null;
+  type PC = { desired_area?: string | null; floor_plan?: string | null; rent_min?: number | null; rent_max?: number | null; move_in_time?: string | null; preferences?: string | null; ng_points?: string | null; walk_minutes?: number | null; last_property_sent_at?: string | null; property_send_count?: number | null; ai_summary?: string | null; ai_summary_json?: Record<string, unknown> | null; personality_profile?: string | null; pet?: boolean | null; floor_area_min?: number | null; floor_area_max?: number | null; commute_station?: string | null; commute_minutes?: number | null; commute_mode?: string | null; area_mode?: string | null; initial_cost_limit?: number | null; building_age?: number | null; other_requests?: string | null; occupants?: number | null; floor_min?: number | null } | null;
   const pc = (pcResult.data ?? null) as PC;
   const condParts: string[] = [];
   if (pc?.desired_area) condParts.push(`エリア: ${pc.desired_area}`);
@@ -2673,7 +2673,7 @@ async function analyzeConversationCore(
     condParts.push(`広さ: ${[areaMin, areaMax].filter(Boolean).join("〜")}`);
   }
   if (pc?.walk_minutes) condParts.push(`駅徒歩: ${pc.walk_minutes}分以内`);
-  if (pc?.commute_station) condParts.push(`通勤先: ${pc.commute_station}${pc.commute_minutes ? `（${pc.commute_minutes}分以内）` : ""}`);
+  { const cl = commuteCondLine(pc); if (cl) condParts.push(cl); } // 2026-12-11 作業員C: off は今と同じ文（commute-mode-brain）・on で電車でない手段は手段を書く
   if (pc?.move_in_time) condParts.push(`入居: ${pc.move_in_time}`);
   { const petPart = petCondPart(pc?.pet as boolean | null | undefined); if (petPart) condParts.push(petPart); } // 2026-12-11 作業員D: BRAIN_PET_FALSE_WORDING（brain-pet-wording.ts・false＝希望なしを「不可」と書かない）
   if (pc?.initial_cost_limit) condParts.push(`初期費用上限: ${manYen(pc.initial_cost_limit as number)}万`);
@@ -2954,7 +2954,7 @@ async function analyzeConversationCore(
   家賃上限: ${pc.rent_max ? `${manYen(pc.rent_max as number)}万円` : "未設定"}${pc.rent_min ? `（下限: ${manYen(pc.rent_min as number)}万円）` : ""}
   広さ: ${pc.floor_area_min || pc.floor_area_max ? `${pc.floor_area_min ? `${pc.floor_area_min}㎡以上` : ""}${pc.floor_area_max ? `〜${pc.floor_area_max}㎡` : ""}` : "未設定"}
   駅徒歩: ${pc.walk_minutes ? `${pc.walk_minutes}分以内` : "未設定"}
-  通勤先: ${pc.commute_station ? `${pc.commute_station}${pc.commute_minutes ? `（${pc.commute_minutes}分以内）` : ""}` : "未設定"}
+  通勤先: ${commuteBrainField(pc)}
   入居時期: ${pc.move_in_time ?? "未設定"}
   ペット: ${petSearchValue(pc.pet as boolean | null | undefined)}
   初期費用上限: ${pc.initial_cost_limit ? `${manYen(pc.initial_cost_limit as number)}万円` : "未設定"}

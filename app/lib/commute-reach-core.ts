@@ -24,6 +24,7 @@
 //   - 駅の数の上限 maxStations（既定 240）。超える時は所要時間の短い順に切る（capped=true）。
 //   - 路線は駅から引く（deps.extLinesOf）＝乗り換え1回で着く別の沿線も入る。区間は路線の駅の並び（deps.lineOrderOf）の中の
 //     「入れる駅の一番端から端まで」（レインズの沿線×駅 from/to に使う）。
+import { commuteColumnIsTrain } from "./commute-mode-brain"; // 2026-12-11 作業員C
 
 export type ReachAsk = { target: string; word: string; oneRide: boolean; minutes: number | null; source: string; index: number };
 export type ReachGroup = { key: string; members: string[] };
@@ -43,7 +44,7 @@ export type ReachDeps = {
   /** 路線（リアプロ内部名）→ 駅の並び。無ければ [] */
   lineOrderOf?(line: string): string[];
 };
-export type ReachInput = { commute_station?: string | null; commute_minutes?: number | null; desired_area?: string | null };
+export type ReachInput = { commute_station?: string | null; commute_minutes?: number | null; commute_mode?: string | null; desired_area?: string | null };
 export type ReachOpts = { maxTransfers?: number; maxStations?: number };
 export type ReachTarget = { target: string; word: string; minutes: number; source: "column" | "text" };
 export type ReachStation = { station: string; ext: string[]; minutes: number; transfers: number; lines: string[]; targets: string[] };
@@ -94,6 +95,7 @@ export function columnPhrase(input: ReachInput): string {
   const st = nfkc(input.commute_station).trim();
   const mins = Number(input.commute_minutes);
   if (!st || !(mins > 0)) return "";
+  if (!commuteColumnIsTrain(input)) return ""; // 2026-12-11 作業員C（AREA_MODE_DIST 既定 off）: 電車でない手段の通勤の列は電車の到達に広げない
   return `${st}まで${Math.round(mins)}分`;
 }
 

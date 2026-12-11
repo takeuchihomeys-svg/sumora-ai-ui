@@ -5,6 +5,7 @@ import { storeDesiredAreaStations, desiredAreaStationsOn, areaStoreLog, type Are
 import { buildStationTokenIndex, type StationMapRow, type StationTokenIndex } from "./station-token-index";
 import { currentSwitchStage, loadSwitchStageCtx, runWithSwitchStage, type SwitchStageCtx } from "./switch-stage";
 import { applyFloorPlanColumn, floorPlanColumnOn, floorPlanStoreLog } from "./floor-plan-column";
+import { applyCommuteMode } from "./commute-mode-brain";
 
 const TTL_MS = 10 * 60_000;
 let cache: { at: number; idx: StationTokenIndex } | null = null;
@@ -108,6 +109,15 @@ export async function storeDesiredAreaStationsFor<T extends Record<string, unkno
       const fr = applyFloorPlanColumn(updates, current ?? null, on);
       if (fr.kind && fr.kind !== "clean" && fr.kind !== "empty") console.log(floorPlanStoreLog(writer, fr, on));
     } catch { /* 間取りの直しの失敗で書き込みを止めない */ }
+  }
+  // 2026-12-11 作業員C（竹内さん Q1・承認の DDL commute_mode・AREA_MODE_DIST 既定 off）: エリアの文から通勤の手段を読めた時だけ commute_mode を書く。
+  //   書く口（format・format_casual・p4・brain_bridge・PATCH・condition_brain）は皆ここを通る。電車の欄を出口が消した時（自転車・徒歩）も手段は残す
+  if (updates && typeof updates.desired_area === "string" && updates.desired_area.trim()) {
+    try {
+      const cctx = await ctxOf();
+      const md = inCtx(cctx, () => applyCommuteMode(updates as Record<string, unknown>));
+      if (md) console.log(`[commute-mode] writer=${writer} mode=${md}`);
+    } catch { /* 手段の読みの失敗で書き込みを止めない */ }
   }
   if (!updates || typeof updates.desired_area !== "string" || !updates.desired_area.trim()) return same;
   const ctx = await ctxOf();
