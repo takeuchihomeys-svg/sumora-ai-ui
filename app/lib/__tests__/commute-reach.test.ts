@@ -11,6 +11,8 @@ let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
 const T = serverTransit();
 const has = (plan: ReturnType<typeof commuteReachPlan>, s: string) => !!plan && plan.extStations.includes(s);
+// AREA_MODE_DIST_MORE（竹内さん 12/11）の off と on を両方決めて試す（段上げで env が変わっても赤くならない）
+const withMore = <R,>(on: boolean, f: () => R): R => { const was = process.env.AREA_MODE_DIST_MORE; process.env.AREA_MODE_DIST_MORE = on ? "on" : ""; try { return f(); } finally { if (was === undefined) delete process.env.AREA_MODE_DIST_MORE; else process.env.AREA_MODE_DIST_MORE = was; } };
 
 console.log("■ 到達時間の表（決定論・その場の計算と同じ）");
 {
@@ -47,7 +49,10 @@ console.log("■ 目的の駅と分の読み（実物の言い回し）");
   t("列と文が同じ目的なら短い方（列40・文30 → 30）", JSON.stringify(tg({ commute_station: "梅田", commute_minutes: 40, desired_area: "梅田まで電車で30分" })) === JSON.stringify(["梅田:30:text"]));
   t("列「市内」・分なし・「梅田まで電車1本」・「天王寺へ通勤」は目的にしない", tg({ commute_station: "市内", commute_minutes: 30 }).length === 0 && tg({ commute_station: "天王寺駅", desired_area: "御堂筋線" }).length === 0 && tg({ desired_area: "梅田まで電車1本" }).length === 0 && tg({ desired_area: "天王寺へ通勤" }).length === 0);
   t("徒歩・自転車・車の「◯分」は読まない", tg({ desired_area: "梅田まで徒歩20分" }).length === 0 && tg({ desired_area: "堺筋本町駅から車で15分圏内" }).length === 0 && tg({ desired_area: "難波から自転車15分以内" }).length === 0);
-  t("precedingTargets: 「難波駅・」→ なんば／「東大阪、太子橋、清水、」→ 太子橋・清水（東大阪は駅でない）", JSON.stringify(precedingTargets("難波駅・梅田駅まで30分", 4, T)) === JSON.stringify(["なんば"]) && JSON.stringify(precedingTargets("東大阪、太子橋、清水、梅田まで電車30分", 11, T)) === JSON.stringify(["太子橋今市", "清水"]));
+  t("MORE off: precedingTargets: 「難波駅・」→ なんば／「東大阪、太子橋、清水、」→ 太子橋・清水（東大阪は駅でない）", withMore(false, () => JSON.stringify(precedingTargets("難波駅・梅田駅まで30分", 4, T)) === JSON.stringify(["なんば"]) && JSON.stringify(precedingTargets("東大阪、太子橋、清水、梅田まで電車30分", 11, T)) === JSON.stringify(["太子橋今市", "清水"])));
+  // 竹内さん 12/11 Q2（KB 00a8908c）: 「、」で並べた駅を機械的に起点にしない＝「梅田まで」の起点は梅田だけ・前の駅は希望の駅。「・」の並びは今まで通り両方
+  t("MORE on: precedingTargets: 「難波駅・」→ なんば（今まで通り）／「東大阪、太子橋、清水、」→ 起点にしない", withMore(true, () => JSON.stringify(precedingTargets("難波駅・梅田駅まで30分", 4, T)) === JSON.stringify(["なんば"]) && JSON.stringify(precedingTargets("東大阪、太子橋、清水、梅田まで電車30分", 11, T)) === JSON.stringify([])));
+  t("MORE on: 「、」の前の駅は列（スタッフの通勤駅）なら今まで通り起点（precedingTargets の column）", withMore(true, () => JSON.stringify(precedingTargets("東大阪、太子橋、清水、梅田まで電車30分", 11, T, true)) === JSON.stringify(["太子橋今市", "清水"])));
 }
 
 console.log("■ 希望エリアが具体的か（列だけの時に広げるか）");
@@ -78,8 +83,11 @@ console.log("■ 検索に入れる駅（planCommuteReach）");
   const p3 = commuteReachPlan({ commute_station: "大阪駅・梅田エリア", commute_minutes: 40, desired_area: "大日駅" });
   t("dbb17e27 の実物（列 梅田40・「大日駅」）: 希望エリアが具体的なので広げない（skipped=concrete_area・記録には残る）", !!p3 && p3.skipped === "concrete_area" && p3.extStations.length === 0 && reachAudit(p3)!.skipped === "concrete_area" && /広げない/.test(reachSummary(p3)));
 
-  const p4 = commuteReachPlan({ desired_area: "東大阪、太子橋、清水、梅田まで電車30分" });
-  t("希望エリアの文に通勤の言い方がある時は具体的な地名があっても広げる（今まで通り）", !!p4 && !p4.skipped && p4.extStations.length > 100 && JSON.stringify(p4.concrete) === JSON.stringify(["東大阪"]));
+  const p4 = withMore(false, () => commuteReachPlan({ desired_area: "東大阪、太子橋、清水、梅田まで電車30分" }));
+  t("MORE off: 希望エリアの文に通勤の言い方がある時は具体的な地名があっても広げる（今まで通り）", !!p4 && !p4.skipped && p4.extStations.length > 100 && JSON.stringify(p4.concrete) === JSON.stringify(["東大阪"]));
+  // 竹内さん 12/11 Q2 の例そのもの（本番 3c84d5bb の形）: 梅田まで電車30分が起点・東大阪・太子橋・清水は希望の場所
+  const p4m = withMore(true, () => commuteReachPlan({ desired_area: "東大阪、太子橋、清水、梅田まで電車30分" }));
+  t("MORE on: 起点は梅田30だけ・東大阪・太子橋・清水は具体的な希望の場所・広げるのは今まで通り", !!p4m && !p4m.skipped && p4m.extStations.length > 100 && JSON.stringify(p4m.targets.map((x) => `${x.target}:${x.minutes}`)) === JSON.stringify(["梅田:30"]) && JSON.stringify(p4m.concrete) === JSON.stringify(["東大阪", "太子橋", "清水"]));
 
   const p5 = commuteReachPlan({ desired_area: "梅田から20分以内" }, { maxTransfers: 0 });
   t("乗り換えなし（maxTransfers 0）は同じ沿線だけ", !!p5 && has(p5, "十三") && !has(p5, "野田阪神") && p5.maxTransfers === 0);

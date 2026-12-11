@@ -49,7 +49,12 @@ console.log("■ Q1 同じ文の手段の語（語の並びに関わらず・竹
   t("「梅田まで20分（徒歩）」→ 徒歩の円（near・電車にしない）", (() => { const h = read("梅田まで20分(徒歩)", true); return h.length === 1 && h[0].kind === "near" && /徒歩/.test(h[0].why); })(), k("梅田まで20分(徒歩)"));
   t("「本町から15分、チャリで通います」→ 自転車", k("本町から15分、チャリで通います").join() === "bike");
   t("「梅田まで30分くらい、車で」→ 車の区", k("梅田まで30分くらい、車で").join() === "car");
-  t("バス・バイクは速さが決まっていない（Q3）→ 当たりを作らず電車にもしない", !read("梅田まで30分、バスで通勤", true).length && !read("梅田まで30分、バイク通勤", true).length);
+  // AREA_MODE_DIST_MORE（竹内さん 12/11 Q3・KB c60a1370）の off と on を両方決めて試す（段上げで env が変わっても赤くならない）
+  const withMore = <R,>(on: boolean, f: () => R): R => { const was = process.env.AREA_MODE_DIST_MORE; process.env.AREA_MODE_DIST_MORE = on ? "on" : ""; try { return f(); } finally { if (was === undefined) delete process.env.AREA_MODE_DIST_MORE; else process.env.AREA_MODE_DIST_MORE = was; } };
+  t("MORE off: バス・バイクは速さが決まっていない（Q3）→ 当たりを作らず電車にもしない", withMore(false, () => !read("梅田まで30分、バスで通勤", true).length && !read("梅田まで30分、バイク通勤", true).length));
+  const bikeOn = withMore(true, () => read("梅田まで30分、バイク通勤", true));
+  t("MORE on: バスは答えが無いので今のまま（当たりなし）", withMore(true, () => !read("梅田まで30分、バスで通勤", true).length));
+  t("MORE on: バイクは車より少し遅い（1分0.35km）→ 梅田から約10.5km の区・電車にはしない", bikeOn.length === 1 && bikeOn[0].kind === "car" && bikeOn[0].base.includes("梅田") && /バイク/.test(bikeOn[0].why) && /10\.5km/.test(bikeOn[0].why) && !bikeOn.some((h) => h.kind === "ride_minutes"), bikeOn.map((h) => [h.kind, h.why]));
   t("構造: 自転車の範囲は円（電車の到達より狭い）", (() => { const b = read("大阪駅まで20分ぐらい、自転車で", true)[0], tr = read("大阪駅まで20分ぐらい", true)[0]; return !!b && !!tr && b.stations.length < tr.stations.length; })());
   t("off は今と同じ（電車）", sig("大阪駅まで20分ぐらい、自転車で", false) === sig("大阪駅まで20分ぐらい", false));
   t("文が別（。で区切る）なら手段は移らない", k("梅田まで20分。自転車も持っています").join() === "ride_minutes");
