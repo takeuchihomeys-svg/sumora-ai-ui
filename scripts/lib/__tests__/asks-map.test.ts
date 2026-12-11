@@ -1,7 +1,7 @@
 // 2026-12-01 作業員D: お客様の頼み事の地図（葉の一生・聞き返し・穴）
 // 実行: npx tsx scripts/lib/__tests__/asks-map.test.ts
 import assert from "node:assert/strict";
-import { asksMapOf, asksMapTally, asksMapGaps, asksMapLines, sameThing, otherSubOf, topicJa, extraAnswered, applyCutOf, aixFitsAsk, TOPIC_AIX, isConditionStatement } from "../asks-map";
+import { asksMapOf, asksMapTally, asksMapGaps, asksMapLines, sameThing, otherSubOf, topicJa, extraAnswered, applyCutOf, aixFitsAsk, TOPIC_AIX, isConditionStatement, sameThingStrict, REASK_WINDOW_MS } from "../asks-map";
 
 const D = (d: number, h: number) => new Date(Date.UTC(2026, 10, d, h)).toISOString();
 const msgs = [
@@ -98,4 +98,26 @@ assert.equal(isConditionStatement("どこの不動産にいけばいいのです
 assert.equal(isConditionStatement("内覧お願いできますか？"), false);
 assert.equal(extraAnswered("を月ごとに教えてください。", [{ text: "11月1日ご入居の場合11月分、12月分の2ヶ月分がフリーレントとなり、1月分の前家賃を初期費用でのお支払いとなります" }]), true);
 assert.equal(extraAnswered("費用を教えてください", [{ text: "かしこまりました！！" }]), false); // 短い受けは答えではない
+
+// 2026-12-12 作業員R1（ASKS_REASK_STRICT・既定 off）: 費用の聞き返し3の目読み（実物の問い・伏せ字）
+assert.equal(sameThing("ここも初期費用知りたいです!", "届いた2件の初期費用知りたいです!"), true); // 今までの読み違い（「初期費用知」が1語）
+assert.equal(sameThingStrict("ここも初期費用知りたいです!", "届いた2件の初期費用知りたいです!"), false); // ad97cd40: 別の物件
+assert.equal(sameThingStrict("ここの初期費用教えて下さい🙇‍♀️", "ここの、初期費用教えてください。 西区 1LDK 5階"), false); // 110b3053: 別の物件
+assert.equal(sameThingStrict("アベニール 101号室の初期費用はいくらですか", "アベニールの初期費用もう一度教えてください"), true); // 同じ物件名は残る
+assert.equal(sameThingStrict("1006号室の見積まだですか", "1006号室の見積いつ頃になりますか"), true); // 号室の数字は残る
+{
+  const R = (d: number, h: number) => new Date(Date.UTC(2026, 9, d, h)).toISOString();
+  const m2 = [
+    { sender: "customer", text: "アベニールの初期費用はいくらですか？", at: R(1, 1) },
+    { sender: "staff", text: "アベニールの初期費用は約15万円です！！", at: R(1, 2) },
+    { sender: "customer", text: "アベニールの初期費用もう一度教えてください？", at: R(20, 1) },
+    { sender: "staff", text: "かしこまりました！！", at: R(20, 2) },
+  ];
+  const loose = asksMapOf({ msgs: m2, aix: [], nowMs: Date.parse(R(20, 3)) });
+  const strict = asksMapOf({ msgs: m2, aix: [], nowMs: Date.parse(R(20, 3)), reaskStrict: true });
+  assert.equal(loose[1]?.reAsked, true); assert.equal(strict[1]?.reAsked, false); // 19日空いた問いは聞き返しにしない（14日まで）
+  const m3 = m2.map((x, i) => (i >= 2 ? { ...x, at: R(5, i) } : x));
+  assert.equal(asksMapOf({ msgs: m3, aix: [], nowMs: Date.parse(R(5, 9)), reaskStrict: true })[1]?.reAsked, true); // 4日後の同じ物件の聞き直しは聞き返し
+  assert.ok(REASK_WINDOW_MS === 14 * 86_400_000);
+}
 console.log("asks-map: ok");
