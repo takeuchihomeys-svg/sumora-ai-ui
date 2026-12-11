@@ -35,6 +35,27 @@ export type MoveInRange = {
 
 /** parseMoveInWant が拾わない急ぎの言い方（本番の値 12/11: 「即時」「早期」） */
 const EXTRA_URGENT_RE = /即時|早期/;
+/**
+ * 終わりの月の細かい言い方（統括役 12/11: 月初＝〜10日・中旬＝〜20日・下旬＝月末・N週目＝N×7日）。
+ * parseMoveInWant は「月初」「N週目」を知らず月末にする（元の関数は変えない＝ここで終わりの月に当たる言い方だけ直す）
+ */
+const FINER_PART_RE = /(\d{1,2})\s*月\s*の?\s*(月初め?|月頭|初旬|上旬|頭|初め|中旬|半ば|下旬|末|([1-5])\s*週目)/g;
+export function toWithFinerPart(s: string, to: string | null): string | null {
+  if (!to) return to;
+  const hits = [...s.normalize("NFKC").matchAll(FINER_PART_RE)];
+  if (!hits.length) return to;
+  const last = hits[hits.length - 1];
+  const m = Number(last[1]);
+  if (m !== Number(to.slice(5, 7))) return to; // 終わりの月の言い方でなければ触らない
+  const y = Number(to.slice(0, 4));
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const part = last[2];
+  const day = last[3] ? Math.min(Number(last[3]) * 7, lastDay)
+    : /月初|月頭|初旬|上旬|頭|初め/.test(part) ? 10
+    : /中旬|半ば/.test(part) ? 20
+    : lastDay;
+  return `${to.slice(0, 8)}${pad(day)}`;
+}
 const pad = (n: number) => String(n).padStart(2, "0");
 const jstYmd = (iso: string): string => {
   const t = Date.parse(iso);
@@ -79,8 +100,8 @@ export function moveInRangeOf(raw: string | null | undefined, o: { nowIso: strin
   // 季節・目安（「冬」「2ヶ月後くらい」）・過ぎた月は日付にしない
   if (w.kind === "vague" || w.kind === "past") return out({});
 
-  // 「2月3月」を2月3日と読まない（月の並び）
-  const start = resolveMoveInStart(src.normalize("NFKC").replace(/(\d{1,2})\s*月\s*(\d{1,2})\s*月/g, "$1月・$2月"), setAt);
+  // 「2月3月」を2月3日と読まない（月の並び）・「2月5週目」を2月5日と読まない（始まりはその月の頭＝広い側）
+  const start = resolveMoveInStart(src.normalize("NFKC").replace(/(\d{1,2})\s*月\s*(\d{1,2})\s*月/g, "$1月・$2月").replace(/(\d{1,2})\s*月\s*の?\s*[1-5]\s*週目/g, "$1月"), setAt);
   let startYmd = start ? `${start.ymd.y}-${pad(start.ymd.m)}-${pad(start.ymd.d)}` : null;
   if (w.kind === "after") {
     // 始まりだけ（「5月以降」）。始まりが読めない時は日付にしない。
@@ -93,7 +114,9 @@ export function moveInRangeOf(raw: string | null | undefined, o: { nowIso: strin
     return out({ from: startYmd, to: null });
   }
   // by: 終わりは parseMoveInWant。始まりは resolveMoveInStart（期限の言い方・年内・今月/来月は今から）
-  const to = w.wantBy;
+  const to = toWithFinerPart(s, w.wantBy);
+  // 細かい終わりで過ぎた（「12月月初まで」を 12/11 に読む）＝過ぎた月と同じ扱い（日付にしない）
+  if (to && to < today) return out({ kind: "past" });
   // 期限＝「〇月まで(に)」「年内」。始まりが読めても、それが終わりと同じ月なら期限（「年末から来年3月辺りまで」の 3月は始まりでない）
   const sameMonthAsTo = !!(startYmd && to && startYmd.slice(0, 7) === to.slice(0, 7));
   const deadline = (!start || sameMonthAsTo) && /まで|迄|以内|年内|今年中|今年いっぱい/.test(s);
