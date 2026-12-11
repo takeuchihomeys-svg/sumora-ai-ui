@@ -11,7 +11,7 @@ import { fetchWinningPatterns } from "@/app/lib/summary-winning-patterns";
 import { isTestConversation } from "@/app/lib/test-conversations";
 import { applyGroundedRequirements } from "@/app/lib/summary-requirements-ground";
 import { stagedOn } from "@/app/lib/switch-stage";
-import { loadCustomerTextsForGround } from "@/app/lib/brain-only-summary-save";
+import { loadGroundMaterials } from "@/app/lib/brain-only-summary-save";
 import { buildCustomerSummarySystemBlocks } from "@/app/lib/customer-summary-prompt";
 import { loadCustomerSummaryPrefixInputs } from "@/app/lib/customer-summary-prompt-server";
 
@@ -355,8 +355,8 @@ export async function POST(req: NextRequest) {
 
     // 2026-12-11 SUMMARY_REQ_GROUNDED（既定 off）: 物件への質問と根の無い条件を要望から外す（文は JSON から作るので文にも届く）
     if (stagedOn("SUMMARY_REQ_GROUNDED") && c.conversation_id) {
-      const texts = await loadCustomerTextsForGround(c.conversation_id).catch(() => [] as string[]);
-      const g = applyGroundedRequirements(summaryJson as Record<string, unknown>, texts);
+      const m = await loadGroundMaterials(c.conversation_id, c.customer_id ?? null).catch(() => null);
+      const g = m ? applyGroundedRequirements(summaryJson as Record<string, unknown>, m.texts, { rootTexts: m.rootTexts, windowTruncated: m.windowTruncated, staffTexts: m.staffTexts }) : { json: summaryJson, result: null };
       if (g.result?.changed) {
         summaryJson = g.json as SummaryJson;
         console.log(JSON.stringify({ tag: "summary:req-grounded", route: "customer-summary", conversationId: c.conversation_id, questions: g.result.propertyQuestions, dropped: g.result.dropped }));

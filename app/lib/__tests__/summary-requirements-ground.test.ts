@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { groundSummaryRequirements, applyGroundedRequirements, judgeReqPart, annotateSummaryText, SUMMARY_GROUND_NOTE_HEAD } from "../summary-requirements-ground";
+import { groundSummaryRequirements, applyGroundedRequirements, judgeReqPart, annotateSummaryText, SUMMARY_GROUND_NOTE_HEAD, rootTextsFromCustomerRow } from "../summary-requirements-ground";
 import { STAGED_SWITCHES } from "../switch-stage";
 
 let n = 0; const ok = (c: unknown, m: string) => { assert.ok(c, m); n++; };
@@ -19,11 +19,28 @@ const eq = (a: unknown, b: unknown, m: string) => { assert.deepEqual(a, b, m); n
   eq(r.dropped, [], "落とす物は無い");
   ok(r.changed, "変わった");
 }
-// ── 型1: 反応の言い方（オートロックはないんですね）
+// ── 無いことへの残念は条件の芽（統括役 12/11 の目読み・実物 0330a81a の形「オートロックはないんですね…。管理費込10万でもこれ以上は…」）→ 残す
 {
-  const r = groundSummaryRequirements(["オートロックを気にしている・家賃7万まで"], ["そこはオートロックはないんですね", "家賃は7万までで"]);
-  eq(r.requirements, ["家賃7万まで"], "残る部分だけをつなぎ直す");
-  eq(r.propertyQuestions, ["オートロックを気にしている"], "反応の文だけ→物件への質問");
+  const r = groundSummaryRequirements(["オートロックを気にしている・家賃7万まで"], ["オートロックはないんですね…。", "管理費込10万でもこれ以上の物件はなさそうですか？"]);
+  eq(r.requirements, ["オートロックを気にしている・家賃7万まで"], "ないんですね…は残す");
+  ok(!r.changed, "変わらない");
+  // 質問だけの文で、他に根が無い時は物件への質問（残す部分だけつなぎ直す）
+  const q = groundSummaryRequirements(["オートロック付き・家賃7万まで"], ["その部屋オートロックありますか？", "家賃は7万までで"]);
+  eq(q.requirements, ["家賃7万まで"], "残る部分だけをつなぎ直す");
+  eq(q.propertyQuestions, ["オートロック付き"], "質問だけ→物件への質問");
+}
+// ── スタッフが条件として受けた物は落とさない・移さない（実物 a8c55dde・0f983e90 の形）
+{
+  const cust = ["明後日の内見の部屋にはエアコンは付いておりますでしょうか？"];
+  const staff = ["エアコン付のお部屋でオススメ出来るお部屋をピックアップさせて頂きました！！"];
+  const r = groundSummaryRequirements(["エアコン付き"], cust, { staffTexts: staff });
+  eq(r.requirements, ["エアコン付き"], "スタッフが条件として受けた→残す");
+  eq(r.parts[0].verdict, "staff_adopted", "staff_adopted");
+  const r2 = groundSummaryRequirements(["2口ガスコンロ"], ["キッチンが広めがいい"], { staffTexts: ["かしこまりました！！ 2口ガスコンロとキッチンスペース備わった洋室8畳以上のお部屋も候補に加えさせていただきます"] });
+  eq(r2.requirements, ["2口ガスコンロ"], "候補に加え→残す");
+  // 物件の紹介文の設備の並びは受けた扱いにしない
+  const r3 = groundSummaryRequirements(["カウンターキッチン"], ["家賃7万で"], { staffTexts: ["🌟〇〇 710 駅徒歩5分・敷金礼金なしの好条件で、かなりオススメ出来るお部屋となります！！洋室6.2帖で、カウンターキッチン付き"] });
+  eq(r3.dropped, ["カウンターキッチン"], "紹介文だけ→根が無い");
 }
 // ── 型2: 言っていない条件の作り足し（2口ガスコンロ・実物 0f983e90 の形）
 {
@@ -86,7 +103,23 @@ const eq = (a: unknown, b: unknown, m: string) => { assert.deepEqual(a, b, m); n
   eq(annotateSummaryText(a, { ...r, changed: false, propertyQuestions: [], dropped: [] }), text, "変わりが無い時は前の点検の行を外す");
   eq(annotateSummaryText(null, r), null, "null はそのまま");
 }
-// ── 配線: スイッチの行（既定 off）・書く口2か所が段で読む・brain-core には足さない
+// ── 統括役 12/11: 誤って落とす0。書式のひらがな（ねこ可能・実物 5f0befb7 の形）・条件の列・窓の切れ
+{
+  const form = "（ご希望のお部屋探しご条件）\n③【希望の広さ・間取り】⇒40平米\n⑧【その他ご要望あれば】⇒ねこ可能、審査夜職です";
+  eq(groundSummaryRequirements(["猫可", "40㎡"], [form]).requirements, ["猫可", "40㎡"], "ねこ＝猫の組（書式の発言に根）");
+  const r1 = groundSummaryRequirements(["猫可"], ["家賃10万前後で"], { rootTexts: rootTextsFromCustomerRow({ pet: true }) });
+  eq(r1.requirements, ["猫可"], "pet=true の列に根→残す");
+  const r2 = groundSummaryRequirements(["床は白っぽいフローリング希望"], ["家賃7万で"], { rootTexts: rootTextsFromCustomerRow({ preferences: "白いフローリング" }) });
+  eq(r2.requirements, ["床は白っぽいフローリング希望"], "preferences の列に根→残す");
+  const r3 = groundSummaryRequirements(["エアコン付き"], ["その部屋エアコンありますか？"], { rootTexts: rootTextsFromCustomerRow({ raw_format_text: "⑧【その他ご要望あれば】⇒エアコン" }) });
+  eq(r3.requirements, ["エアコン付き"], "書式（raw_format_text）に根→質問でも残す");
+  const r4 = groundSummaryRequirements(["2口ガスコンロ", "エアコン付き"], ["その部屋エアコンありますか？"], { windowTruncated: true });
+  eq(r4.requirements, ["2口ガスコンロ", "エアコン付き"], "窓が切れている時は落とさない・移さない（確かめられない）");
+  ok(!r4.changed && r4.parts.every((p) => p.verdict === "unverified"), "unverified");
+  eq(rootTextsFromCustomerRow({ pet: false, preferences: " ", ng_points: "1階NG" }), ["1階NG"], "空の列・pet=false は根にしない");
+  eq(rootTextsFromCustomerRow(null), [], "行が無い");
+}
+// ── 配線:スイッチの行（既定 off）・書く口2か所が段で読む・brain-core には足さない
 {
   const row = STAGED_SWITCHES.find((s) => s.name === "SUMMARY_REQ_GROUNDED");
   ok(row && row.defaultStage.kind === "off", "SUMMARY_REQ_GROUNDED は既定 off");
