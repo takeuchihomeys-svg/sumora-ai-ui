@@ -172,7 +172,7 @@ export type ExamJob = {
   /** 2026-11-20: brain-exam の --after-aix-draft（none／hint・AIX の後の返信の下書き・前と今の両方に付く） */ afterAixDraft?: "none" | "hint";
   /** 2026-12-10 作業員C: brain-exam の --reply-hint-file（✨ の固定のヒント・問題id→文の json の絶対パス・前と今の両方に付く） */ replyHintFile?: string;
   /** 2026-11-21 作業員H（1晩1本）: 下書きまで回す問題（他はブレインまで）＝文の組の問題もブレインの答えを同じ回で使い回す */ draftIds?: string;
-  /** brain-exam 以外の試験（"cmd"）。cmds はそれぞれ npx tsx --env-file=.env.local の後ろに付ける */ runner?: "brain-exam" | "cmd" | "tsc" | "tsc-remote"; cmds?: string[];
+  /** brain-exam 以外の試験（"cmd"）。cmds はそれぞれ npx tsx --env-file=.env.local の後ろに付ける */ runner?: "brain-exam" | "cmd" | "tsc" | "tsc-remote"; /** tsc-gh: 作業ツリーの HEAD でなくこのコミットを点検（--rev・2026-12-11 作業員G） */ rev?: string; cmds?: string[];
   /** 2026-11-04 指揮役: AI を呼ばない読むだけの依頼（cmd だけ・--read-only）。2つ目の流す役（--remote）が試験と同時に流す */ readOnly?: boolean;
   /** 2026-11-04 (a)(b): 小さいほど先（既定 5）・1本の時間の上限（分・既定 EXAM_JOB_MAX_MIN=40） */ priority?: number; maxMin?: number;
   /** 夜だけ流す（JST 22〜9・重い全件の読み等・--night） */ nightOnly?: boolean;
@@ -475,7 +475,7 @@ async function addJob(): Promise<void> {
   let job: ExamJob;
   // 11/03 指揮役: 手元の tsc は使わない＝--runner=tsc も tsc-remote として足す（手元の tsc は --runner=tsc-local の時だけ）
   if (arg("runner") === "tsc-remote" || arg("runner") === "tsc") {
-    job = { ...base, id: `${Date.now()}`, label, only: "", repeat: 1, runner: "tsc-remote" };
+    job = { ...base, id: `${Date.now()}`, label, only: "", repeat: 1, runner: "tsc-remote", ...(arg("rev") ? { rev: arg("rev") } : {}) }; // --rev=<sha>: 作業ツリーでなくそのコミットを点検（tsc-gh だけ・2026-12-11 作業員G）
   } else if (arg("runner") === "tsc-local") {
     job = { ...base, id: `${Date.now()}`, label, only: "", repeat: 1, runner: "tsc" };
   } else if (arg("runner") === "cmd") {
@@ -1217,8 +1217,9 @@ async function runTscGhJob(j: ExamJob & { file: string }): Promise<void> {
   const note = (s: string) => appendFileSync(outFile, s + "\n");
   log(`流す: ${j.label}（${j.owner}・tsc-gh・${j.cwd}・枝 tsc/${key}）`);
   writeFileSync(outFile, `=== ${at()} tsc-gh（GitHub Actions・${j.cwd}）===\n`);
-  let dirty: { tracked: string[]; untrackedTs: string[] };
-  try { dirty = tg.worktreeDirty(j.cwd); } catch (e) { finishStop(j, `点検していない（git status が読めない: ${String(e).slice(0, 100)}）`); return; }
+  const rev = j.rev || "HEAD"; // --rev=<sha> の時は作業ツリーでなくそのコミット（未コミットの変更は関係ない）
+  let dirty: { tracked: string[]; untrackedTs: string[] } = { tracked: [], untrackedTs: [] };
+  if (rev === "HEAD") try { dirty = tg.worktreeDirty(j.cwd); } catch (e) { finishStop(j, `点検していない（git status が読めない: ${String(e).slice(0, 100)}）`); return; }
   if (dirty.tracked.length || dirty.untrackedTs.length) {
     const what = [...dirty.tracked.map((p) => `変更 ${p}`), ...dirty.untrackedTs.map((p) => `未追跡 ${p}`)];
     note(`未コミットの変更: ${what.join("・")}`);
@@ -1226,29 +1227,38 @@ async function runTscGhJob(j: ExamJob & { file: string }): Promise<void> {
     finishStop(j, `点検していない（未コミットの変更がある: ${what.slice(0, 3).join("・")}${what.length > 3 ? ` ほか${what.length - 3}件` : ""}）→ コミットしてから足し直す`);
     return;
   }
-  let sha = "", head = "";
-  try { ({ sha, head } = tg.makeTscCheckCommit(j.cwd, j.label)); } catch (e) { finishStop(j, `点検していない（点検用のコミットが作れない: ${String(e).slice(0, 120)}）`); return; }
-  note(`HEAD ${head}・点検用のコミット ${sha}`);
-  tg.deleteTscBranches(j.cwd, key).forEach((x) => note(`前の残り: ${x}`));
-  const p = tg.pushCheck(j.cwd, sha, key);
-  note(`push tsc/${key}: ${p.ok ? "ok" : p.out.trim().slice(0, 300)}`);
-  if (!p.ok) { finishStop(j, `点検していない（push できない: ${p.out.trim().slice(0, 120)}）`); return; }
-  tscDailyBump("gh");
+  // 2026-12-11 作業員G（統括役の案(b)・竹内さん承認）: main には tsc --noEmit の型エラーが元から76件ある → main（merge-base）の一覧と比べ、増えた分だけで判定する。
+  //   main の一覧は exam-queue/tsc-base/<sha>.txt に覚える（無ければ同じ時に main も GitHub で点検する）。止める（今まで通りの全部で判定）: EXAM_TSC_BASELINE=off
   const waitMin = tg.ghWaitMinutes(process.env);
-  const until = Date.now() + waitMin * 60_000;
-  let res: ReturnType<typeof tg.readRemoteResult> | null = null;
-  while (Date.now() < until) {
-    await new Promise((r) => setTimeout(r, 20_000));
-    if (!tg.remoteRefExists(j.cwd, tg.tscRefsOf(key).result)) continue;
-    const r = tg.readRemoteResult(j.cwd, key);
-    if (r.ok && r.subject.includes(sha)) { res = r; break; }
-    note(`結果の枝はあるが読めない／別のコミットの結果（${r.why || r.subject}）→ 待つ`);
-  }
-  tg.deleteTscBranches(j.cwd, key).forEach((x) => note(`後片付け: ${x}`));
-  let verdict: string, errors: string[] = [];
+  const useBase = (process.env.EXAM_TSC_BASELINE ?? "").trim().toLowerCase() !== "off";
+  const baseSha = useBase ? tg.mainBaseOf(j.cwd, rev) : null;
+  const baseDir = join(ROOT, "tsc-base");
+  let baseList = baseSha ? tg.readBaseList(baseDir, baseSha) : null;
+  note(`比べる main: ${baseSha ?? "なし（比べない）"}${baseSha ? (baseList ? `（覚えている一覧 ${baseList.length}件）` : "（一覧が無い→同じ時に点検）") : ""}`);
+  let target: Awaited<ReturnType<typeof tg.ghCheckOnce>>;
+  try {
+    const headSha = tg.revSha(j.cwd, rev);
+    const needBase = !!baseSha && !baseList && baseSha !== headSha; // main そのものを点検する時は1回で済ませる（その結果を main の一覧として覚える）
+    const [t0, b0] = await Promise.all([
+      tg.ghCheckOnce(j.cwd, rev, j.label, key, waitMin, note),
+      needBase ? (async () => { await new Promise((r) => setTimeout(r, 15_000)); return tg.ghCheckOnce(j.cwd, baseSha!, `main-${baseSha!.slice(0, 9)}`, `main-${baseSha!.slice(0, 9)}-${key.slice(-6)}`, waitMin, (s) => note(`[main] ${s}`)); })() : Promise.resolve(null),
+    ]);
+    target = t0;
+    tscDailyBump("gh"); if (needBase) tscDailyBump("gh");
+    if (!baseList && baseSha && baseSha === headSha) { const bl = tg.listOfResult(t0.res); if (bl) { tg.writeBaseList(baseDir, baseSha, bl); baseList = bl; note(`main の一覧を覚えた（${bl.length}件・点検した物が main そのもの）`); } }
+    if (b0) { const bl = tg.listOfResult(b0.res); if (bl) { tg.writeBaseList(baseDir, baseSha!, bl); baseList = bl; note(`main の一覧を覚えた（${bl.length}件）`); } else note("main の点検が読めない→比べずに判定"); }
+  } catch (e) { finishStop(j, `点検していない（点検用のコミットが作れない・push できない: ${String(e).slice(0, 120)}）`); return; }
+  const { sha, head, res } = target;
+  if (target.pushErr) { finishStop(j, `点検していない（push できない: ${target.pushErr}）`); return; }
+  let verdict: string, errors: string[] = [], added: string[] | null = null;
   if (!res) verdict = `GitHub の結果が ${waitMin}分で来ない（Actions の tsc-check を確かめて・EXAM_TSC_GH_WAIT_MIN）`;
-  else { note(`result.txt:\n${res.text}`); const pr = tg.parseTscResult(res.text); errors = pr.errors; verdict = tg.tscGhVerdict(pr); }
-  finish(j, { label: j.label, owner: j.owner, runner: "tsc-gh", cwd: j.cwd, head, sha, branch: `tsc/${key}`, errors, verdict, at: at() },
+  else {
+    note(`result.txt:\n${res.text}`);
+    const pr = tg.parseTscResult(res.text); errors = pr.errors; verdict = tg.tscGhVerdict(pr);
+    const tl = tg.listOfResult(res);
+    if (pr.kind === "type" && tl && baseList && baseSha) { const bv = tg.tscBaselineVerdict(tl, baseList, baseSha); added = bv.added; verdict = bv.verdict; errors = bv.added.slice(0, 20); note(`main より増えた ${bv.added.length}件:\n${bv.added.join("\n")}`); }
+  }
+  finish(j, { label: j.label, owner: j.owner, runner: "tsc-gh", cwd: j.cwd, rev, head, sha, base: baseSha, added, branch: `tsc/${key}`, errors, verdict, at: at() },
     `| ${at().slice(0, 16)} | tsc-gh | ${j.owner} | ${j.label} | ${verdict.slice(0, 80)} | - | - | $0 |`, `${verdict}（HEAD ${head.slice(0, 9)}）`);
   log(`  済み: ${j.label} → ${verdict}`);
 }

@@ -55,12 +55,14 @@ jobs:
           else
             printf 'ng\n準備で落ちた（npm ci: %s）\n' "$INSTALL" > "$D/result.txt"
           fi
+          # 型エラーの全部の行（main の一覧と比べて増えた分だけを判定にするため・係の baselineCompare）
+          grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" > "$D/errors.txt" 2>/dev/null || true
           printf '{"git":{"deploymentEnabled":false}}\n' > "$D/vercel.json"
           cd "$D"
           git init -q
           git config user.name "tsc-check"
           git config user.email "tsc-check@users.noreply.github.com"
-          git add result.txt vercel.json
+          git add result.txt errors.txt vercel.json
           git commit -q -m "tsc $GITHUB_SHA"
           git push -q --force "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/tsc-result/${KEY}"
           cat result.txt

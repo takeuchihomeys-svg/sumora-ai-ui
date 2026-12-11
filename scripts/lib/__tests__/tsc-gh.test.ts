@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   tscRunnerChoice, ghWaitMinutes, tscDailyCap, tscKeyOf, tscRefsOf, parseTscResult, tscGhVerdict, dirtyFromPorcelain,
-  patchVercelJsonForTsc, vercelJsonBlocksTsc, tscCapCheck, tscCapBump, jstDayOf, nextJstMidnightIso, TSC_WORKFLOW_YML, TSC_WORKFLOW_PATH,
+  tscErrorKey, tscErrorLines, newTscErrors, tscBaselineVerdict, listOfResult,
+  patchVercelJsonForTsc, vercelJsonBlocksTsc, vercelJsonMainOnly, tscCapCheck, tscCapBump, jstDayOf, nextJstMidnightIso, TSC_WORKFLOW_YML, TSC_WORKFLOW_PATH,
 } from "../tsc-gh";
 
 let pass = 0, fail = 0;
@@ -46,6 +47,36 @@ ok("メモリ不足は型の結果と分けて言う", tscGhVerdict(parseTscResu
 ok("workflow は tsc に大きいヒープを渡す", /max-old-space-size=12288/.test(TSC_WORKFLOW_YML));
 ok("空・変な中身は読めない（0 にしない）", parseTscResult("").kind === "unreadable" && parseTscResult(null).kind === "unreadable" && parseTscResult("okay").kind === "unreadable" && !tscGhVerdict(parseTscResult("")).startsWith("tsc 0"));
 
+// ── main の一覧と比べる（案(b)）──
+const base = [
+  "app/lib/__tests__/aix-check-direct.test.ts(14,35): error TS2367: This comparison appears to be unintentional because the types '\"after_confirm\"' and '\"now\"' have no overlap.",
+  "app/lib/__tests__/condition-tiers.test.ts(178,104): error TS18048: 'p.norm' is possibly 'undefined'.",
+  "app/lib/__tests__/condition-tiers.test.ts(179,90): error TS18048: 'p.norm' is possibly 'undefined'.",
+];
+ok("鍵はファイル＋コード＋文（行と列は外す）", tscErrorKey(base[1]) === tscErrorKey("app/lib/__tests__/condition-tiers.test.ts(300,1): error TS18048: 'p.norm'   is possibly 'undefined'."));
+ok("鍵は別のコードなら別", tscErrorKey(base[1]) !== tscErrorKey("app/lib/__tests__/condition-tiers.test.ts(178,104): error TS2532: 'p.norm' is possibly 'undefined'."));
+ok("型エラーでない行は鍵なし", tscErrorKey("FATAL ERROR: x") === null);
+ok("一覧の読み（CRLF・空行・他の行を外す）", tscErrorLines(base.join("\r\n") + "\r\n\r\nFound 3 errors.\r\n").length === 3);
+// 行がずれただけ（上に行を足した）＝増えていない
+const shifted = base.map((l) => l.replace(/\((\d+),/, (_m, n) => `(${Number(n) + 7},`));
+ok("行がずれただけは増えていない", newTscErrors(shifted, base).length === 0);
+const v0 = tscBaselineVerdict(shifted, base, "ecb04cc319e915e386331ef102a7968051607fb9");
+ok("増えた分0は「tsc 0（GitHub・…）」で始める", v0.added.length === 0 && v0.verdict.startsWith("tsc 0（GitHub・main ecb04cc31 と比べて新しい型エラー 0・元からある 3件は除く）"), v0.verdict);
+// 同じ鍵が1件増えた・新しいファイルに1件
+const head2 = [...base, "app/lib/__tests__/condition-tiers.test.ts(400,1): error TS18048: 'p.norm' is possibly 'undefined'.", "app/lib/new.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'."];
+const v1 = tscBaselineVerdict(head2, base, "ecb04cc31");
+ok("同じ鍵の数が増えた分と新しい物を拾う", v1.added.length === 2 && v1.added[1].startsWith("app/lib/new.ts"), JSON.stringify(v1.added));
+ok("増えた分の文に件数とファイル数", v1.verdict.startsWith("tsc 型エラー（GitHub・main ecb04cc31 より増えた 2件・2ファイル）: app/lib/__tests__/condition-tiers.test.ts(400,1)"), v1.verdict);
+ok("直って減った物は増えた分に入れない", newTscErrors(base.slice(1), base).length === 0 && tscBaselineVerdict(base.slice(1), base, "x").verdict.startsWith("tsc 0"));
+ok("main が0件で枝に1件＝1件", tscBaselineVerdict([head2[4]], [], "x").added.length === 1);
+ok("Windows の区切りでも同じ鍵", tscErrorKey("app\\lib\\a.ts(1,1): error TS1: x") === tscErrorKey("app/lib/a.ts(9,9): error TS1: x"));
+ok("結果から一覧: ok は空・type は errors.txt・読めない時は null", JSON.stringify(listOfResult({ ok: true, text: "ok\n", errorsText: "", subject: "", why: "" })) === "[]"
+  && listOfResult({ ok: true, text: "ng\n" + base[0], errorsText: base.join("\n"), subject: "", why: "" })!.length === 3
+  && listOfResult({ ok: true, text: "ng\n" + base[0], errorsText: null, subject: "", why: "" }) === null
+  && listOfResult({ ok: true, text: "ng\nFATAL ERROR: heap out of memory", errorsText: "", subject: "", why: "" }) === null
+  && listOfResult(null) === null);
+ok("workflow は errors.txt（全部の行）も結果に入れる", TSC_WORKFLOW_YML.includes("git add result.txt errors.txt vercel.json") && TSC_WORKFLOW_YML.includes(`grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" > "$D/errors.txt"`));
+
 // ── 未コミットの変更 ──
 const por = [
   " M scripts/exam-conductor.ts",
@@ -66,6 +97,8 @@ ok("きれいな作業ツリーは空", dirtyFromPorcelain("").tracked.length ==
 // ── vercel.json（点検の枝で Vercel が組み立てない印）──
 const real = readFileSync(join(__dirname, "..", "..", "..", "vercel.json"), "utf8");
 ok("倉庫の vercel.json は tsc の枝を組み立てない", vercelJsonBlocksTsc(real));
+ok("倉庫の vercel.json は main だけ組み立てる（他の枝は false・true は main だけ）", vercelJsonMainOnly(real));
+ok("main 以外に true があれば守れていない", !vercelJsonMainOnly(JSON.stringify({ git: { deploymentEnabled: { main: true, "**": false, "cursor-ext": true } } })) && !vercelJsonMainOnly(JSON.stringify({ git: { deploymentEnabled: { main: true } } })) && !vercelJsonMainOnly("{}"));
 const patched = patchVercelJsonForTsc('{"crons":[{"path":"/a","schedule":"* * * * *"}]}');
 ok("印の無い vercel.json に足す（他はそのまま）", vercelJsonBlocksTsc(patched) && (JSON.parse(patched) as { crons: unknown[] }).crons.length === 1);
 ok("既にある枝の設定は残す", (JSON.parse(patchVercelJsonForTsc('{"git":{"deploymentEnabled":{"dev":false}}}')) as { git: { deploymentEnabled: Record<string, boolean> } }).git.deploymentEnabled.dev === false);
