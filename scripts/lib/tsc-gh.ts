@@ -231,7 +231,14 @@ export function makeTscCheckCommit(cwd: string, label: string): { sha: string; h
 }
 
 export function pushCheck(cwd: string, sha: string, key: string): { ok: boolean; out: string } {
-  return gitTry(cwd, ["push", "--force", "origin", `${sha}:${tscRefsOf(key).check}`]);
+  // 12/11 確かめ: 同じ倉庫から2本を同時に push すると片方が「remote rejected」になった → 10秒あけて3回まで
+  let r = { ok: false, out: "" };
+  for (let i = 0; i < 3; i++) {
+    r = gitTry(cwd, ["push", "--force", "origin", `${sha}:${tscRefsOf(key).check}`]);
+    if (r.ok) return r;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
+  }
+  return r;
 }
 export function remoteRefExists(cwd: string, ref: string): boolean {
   const r = gitTry(cwd, ["ls-remote", "origin", ref]);
