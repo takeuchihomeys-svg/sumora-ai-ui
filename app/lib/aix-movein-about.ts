@@ -64,3 +64,90 @@ export function moveInAboutPromptNote(checkPattern: string | null | undefined, e
 export function moveInAboutMarks(e: { checkPattern?: string | null } | null | undefined): Record<string, number> {
   return e?.checkPattern === MOVEIN_ABOUT_CHECK_PATTERN ? { movein_about: 1 } : {};
 }
+
+// ─── 文の型（2026-12-11 16:20 竹内さん・KB【決定】P1 b2bcbbe4・AIX_MOVEIN_ABOUT_PICKER の中） ───
+//   「AIXの物件についての入居日についてのピッカーはこのような返信にするようにするように こうすればちゃんと質高いので」
+//   手本（実送信 12/11・お客様「12/30に入居することは可能でしょうか？」）:
+//     〇〇さん／お世話になっております！！／（空行）／はい！！／KSレジデンス上新庄303号室12月下旬でのご入居可能です😊！！／（空行）／お気に召されましたらお部屋お申込みさせていただきます！！
+//   分かれ道（決定論）:
+//     ①「はい！！」は、お客様の問いが「〇日（〇月〇旬）に入れますか」の形で、入居可能時期がその日に間に合う時だけ（「いつ頃入居になりますか」には付けない）
+//     ② 時期はスタッフがピッカーに入れた値（画面は資料の値を先に入れる＝propertyAboutFacts）。字のまま使う
+//     ③ 希望日より入居可能が遅い時は「はい！！」を付けない（その時の文は統括役に確認中＝決まるまで今の型の「最短で〜」の行）
+//   現況が 居住中・退去予定 の時は今の型のまま（手本は空室の物件・退去予定の行を落とさない）
+
+/** お客様の希望の日（問いが「〇日に入れますか」の形の時だけ）。月・日（旬は上旬1・中旬11・下旬21・末/月末 28・頭/初め 1） */
+export type MoveInWish = { month: number; day: number; word: string };
+const WISH_RE = /(\d{1,2})\s*[\/月]\s*(\d{1,2}日?|上旬|中旬|下旬|末|頭|初め|はじめ)?/;
+const ASK_IN_RE = /入居(?:する|すること|出来|でき|可能|って|は)|入れ(?:ます|る)|住め(?:ます|る)|引っ?越(?:せ|し)/;
+const QUESTION_RE = /[?？]|ですか|ますか|でしょうか|かな|可能か|できるか/;
+export function moveInWishOf(text: string | null | undefined): MoveInWish | null {
+  const t = String(text ?? "").normalize("NFKC");
+  if (/いつ|何日|何月|どのくらい|どれくらい|最短/.test(t)) return null;
+  if (!ASK_IN_RE.test(t) || !QUESTION_RE.test(t)) return null;
+  const m = t.match(WISH_RE);
+  if (!m) return null;
+  const month = Number(m[1]);
+  if (!(month >= 1 && month <= 12)) return null;
+  const d = m[2] ?? "";
+  const day = /^\d/.test(d) ? Number(d.replace(/日$/, "")) : /中旬/.test(d) ? 11 : /下旬/.test(d) ? 21 : /末/.test(d) ? 28 : 1;
+  if (!(day >= 1 && day <= 31)) return null;
+  return { month, day, word: m[0] };
+}
+
+/** 入居可能時期の始まり（「12月下旬」→12/21・「即入居」→今）。読めなければ null */
+export function moveInTimingStart(timing: string | null | undefined): { month: number; day: number } | "now" | null {
+  const s = String(timing ?? "").normalize("NFKC");
+  if (/即|すぐ|今すぐ|即日/.test(s)) return "now";
+  const m = s.match(/(\d{1,2})\s*[\/月]\s*(\d{1,2}日?|上旬|中旬|下旬|末|頭|初め|はじめ)?/);
+  if (!m) return null;
+  const month = Number(m[1]);
+  if (!(month >= 1 && month <= 12)) return null;
+  const d = m[2] ?? "";
+  const day = /^\d/.test(d) ? Number(d.replace(/日$/, "")) : /中旬/.test(d) ? 11 : /下旬/.test(d) ? 21 : /末/.test(d) ? 28 : 1;
+  return { month, day };
+}
+
+/** 希望日に間に合うか（fits＝入居可能の始まり ≦ 希望日・late＝遅い・unknown＝読めない）。月は今の月から先の12か月で並べる */
+export function moveInWishFit(wish: MoveInWish | null, timing: string | null | undefined, nowMonth: number): "fits" | "late" | "unknown" {
+  if (!wish) return "unknown";
+  const st = moveInTimingStart(timing);
+  if (!st) return "unknown";
+  if (st === "now") return "fits";
+  const ord = (m: number, d: number) => (((m - nowMonth) % 12) + 12) % 12 * 40 + d;
+  return ord(st.month, st.day) <= ord(wish.month, wish.day) ? "fits" : "late";
+}
+
+export const MOVEIN_ABOUT_APPLY_LINE = "お気に召されましたらお部屋お申込みさせていただきます！！";
+
+/**
+ * 竹内さんの型（on の時だけ route が使う）。現況が空室でない時は null（今の型＝aboutMoveInTemplate のまま）。
+ *   format の行: （時候の挨拶）／空行／［はい！！］／[物件名][号室]〜／空行／[誘導文]
+ */
+export function aboutMoveInTakeuchiTemplate(
+  i: { status: string | null; moveInTiming: string; guidance?: "申込" | "内覧" | null },
+  o: { customerText?: string | null; nowMonth: number; viewingLine: string; aboutViaRule: string },
+): { label: string; format: string; rules: string; yes: boolean; fit: "fits" | "late" | "unknown" } | null {
+  if (i.status !== "空室") return null;
+  const wish = moveInWishOf(o.customerText);
+  const fit = moveInWishFit(wish, i.moveInTiming, o.nowMonth);
+  const yes = !!wish && fit === "fits";
+  const now = moveInTimingStart(i.moveInTiming) === "now";
+  const consult = /相談|応相談|未定|調整/.test(String(i.moveInTiming ?? "").normalize("NFKC"));
+  const main = fit === "late"
+    ? "[物件名][号室]は最短で[入居可能時期]からのご入居となります！！"
+    : now ? "[物件名][号室]すぐにご入居可能です😊！！"
+    : consult ? "[物件名][号室]のご入居日はご相談頂ける形となります！！"
+    : "[物件名][号室][入居可能時期]でのご入居可能です😊！！";
+  const lead = i.guidance === "内覧" ? o.viewingLine : MOVEIN_ABOUT_APPLY_LINE;
+  return {
+    label: "入居日",
+    format: `（時候の挨拶）\n\n${yes ? "はい！！\n" : ""}${main}\n\n${lead}`,
+    rules: `・この型の行・空行・記号（！！・😊）をそのまま使う。「確認させて頂きました」「現在空室となっております」の行は書かない
+・[物件名]はスタッフ入力の「物件名」をそのまま使う（号室はスタッフ入力にある時だけ「○○号室」・物件名と号室の間に空白を入れない）
+・[入居可能時期]はスタッフ入力の字のまま使う（日付・時期を作らない・言い換えない・「12月下旬」等）
+・「はい！！」の行は型にある時だけ書く（足さない・消さない）
+${o.aboutViaRule}`,
+    yes,
+    fit,
+  };
+}
