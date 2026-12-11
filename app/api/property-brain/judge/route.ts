@@ -31,6 +31,8 @@ import { parseEquipmentWants } from "@/app/lib/listing-equipment";
 import { matchFromSummary } from "@/app/lib/pickup-equipment";
 // 2026-09-24 竹内「AD − 見積書の割引金額が利益。連動する」: 見積書の記録（estimate_records）から割引・利益の中央値
 import { loadCustomerProfit } from "@/app/lib/estimate-profit-server";
+import { rentMgmtExtraColumns } from "@/app/lib/rent-mgmt-flag";
+import { costBrandOf } from "@/app/lib/initial-cost-total";
 
 export const maxDuration = 30;
 
@@ -86,12 +88,12 @@ export async function POST(req: NextRequest) {
     const [custRes, sentRes, patRes, convsRes] = await Promise.all([
       supabase.from("property_customers")
         // structure_types: 条件の構造の欄（売上サポ recordPickupBatch と同じ読み・2026-09-25 反証レビュー）
-        .select("rent_max, max_rent, rent_min, floor_plan, layout, walk_minutes, building_age, initial_cost_limit, preferences, ng_points, other_requests, additional_conditions, pet, structure_types, move_in_time, created_at, requirement_strength, floor_min")
+        .select("rent_max, max_rent, rent_min, floor_plan, layout, walk_minutes, building_age, initial_cost_limit, preferences, ng_points, other_requests, additional_conditions, pet, structure_types, move_in_time, created_at, requirement_strength, floor_min" + rentMgmtExtraColumns())
         .eq("id", customerId).maybeSingle(),
       // room_no: 送付済みの照合を号室で見る（同じ建物の別の部屋は外す候補にしない・2026-09-25）
       supabase.from("sent_properties").select("property_name, rent, delivery, source, room_no").eq("property_customer_id", customerId).gte("sent_at", since).limit(500),
       supabase.from("property_selection_patterns").select("selling_points, selection_label").eq("property_customer_id", customerId).order("created_at", { ascending: false }).limit(60),
-      supabase.from("conversations").select("id").eq("property_customer_id", customerId).limit(10),
+      supabase.from("conversations").select("id, account").eq("property_customer_id", customerId).limit(10),
     ]);
     const customer = custRes.data as CustomerLike | null;
     if (!customer) {
@@ -116,6 +118,8 @@ export async function POST(req: NextRequest) {
     }
 
     const profile = buildCustomerProfile(customer, (sentRes.data ?? []) as SentRowLike[], (patRes.data ?? []) as PatternRowLike[], discountYen);
+    // 2026-12-11 作業員F（Q10・INITIAL_COST_TOTAL 既定 off）: 仲介手数料・スモ割の床はブランドで違う。会話の account から（拡張の判定は資料の文字層が無い＝保証料等は説明文から読めた分だけ）
+    const icBrand = costBrandOf(((convsRes.data ?? []) as Array<{ account?: string | null }>).map((c) => c.account).find(Boolean) ?? null);
 
     // ── 決定論の判定 ──
     // 2026-09-24 竹内「設備面も見るように」「202号室なら2階」: ここ（拡張の判定）は PDF が無いので、説明文から読めた分だけ
@@ -144,7 +148,7 @@ export async function POST(req: NextRequest) {
     // 2026-12-09 作業員L2（pref_map ⑤⑦・売上サポと同じ地図・PREF_MAP_JUDGE／PREF_MAP_EQUIP のどちらも off なら読まない）
     const prefMaps = await (await import("@/app/lib/pref-map-use-server")).prefMapForJudge(supabase, customerId ?? null);
     const equipWantsJ = prefMaps.equip ? { ...equipWants, wants: (await import("@/app/lib/pref-map-use")).prefMapEquipWants(equipWants.wants, prefMaps.equip, (await import("@/app/lib/listing-equipment")).wantLabel) } : equipWants;
-    let judgments: Judgment[] = items.map((it, i) => judgeProperty(parsePropertyFacts(it.summary, it.data ?? null), profile, i, { equipment: matchFromSummary(it.summary, equipWantsJ), prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }));
+    let judgments: Judgment[] = items.map((it, i) => judgeProperty(parsePropertyFacts(it.summary, it.data ?? null), profile, i, { equipment: matchFromSummary(it.summary, equipWantsJ), initialCost: { brand: icBrand }, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }));
 
     // ── 画像でしか分からない有無（要る時だけ・5枚まで・時間で切る） ──
     let imageRead = 0, imageOk = 0, imageFailed = 0;

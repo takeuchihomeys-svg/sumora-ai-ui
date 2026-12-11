@@ -15,6 +15,7 @@ import { assumedAdAgentOf, BUILDING_AD_NAME } from "@/app/lib/agent-ad-assume";
 // 2026-10-06 竹内「だいじょうぶ」: 元付の決まりの次に、同じ建物の別の部屋の AD でみなす（純関数）
 import { sameBuildingAdOf, buildingAdKey, agentLicenseOf, adMonthsOfFacts, buildingAdSourceOfPickupRow, BUILDING_AD_RULE, type BuildingAdSource } from "@/app/lib/building-ad-assume";
 import { parseSummaryHead } from "@/app/lib/sent-property-filter";
+import { rentMgmtExtraColumns } from "@/app/lib/rent-mgmt-flag";
 import { judgeProperty, parsePropertyFacts, applyImageFacts, applyRoomJoToJudgment, fillFactsFromTerms, isSentRoom, ldkJoFromText, type CustomerLike, type CustomerProfile, type PropertyFacts, type SentRowLike, type PatternRowLike, type Judgment } from "@/app/lib/property-brain";
 import { buildBatchEquipment } from "@/app/lib/pickup-equipment";
 import { parseListingTerms, type ListingTerms } from "@/app/lib/listing-terms";
@@ -117,7 +118,7 @@ async function loadProfile(propertyCustomerId: string | null, searchOverride: Pi
   const since = new Date(Date.now() - 180 * 86400_000).toISOString();
   const [custRes, sentRes, patRes, convsRes] = await Promise.all([
     // 2026-09-25: 広さ・条件フォームの原文（間取りの「も可」）・エリア・通勤も引く
-    supabase.from("property_customers").select("rent_max, max_rent, rent_min, floor_plan, layout, walk_minutes, building_age, initial_cost_limit, preferences, ng_points, other_requests, additional_conditions, pet, move_in_time, created_at, floor_area_min, raw_format_text, desired_area, commute_station, commute_minutes, structure_types, requirement_strength, floor_min").eq("id", propertyCustomerId).maybeSingle(),
+    supabase.from("property_customers").select("rent_max, max_rent, rent_min, floor_plan, layout, walk_minutes, building_age, initial_cost_limit, preferences, ng_points, other_requests, additional_conditions, pet, move_in_time, created_at, floor_area_min, raw_format_text, desired_area, commute_station, commute_minutes, structure_types, requirement_strength, floor_min" + rentMgmtExtraColumns()).eq("id", propertyCustomerId).maybeSingle(),
     // room_no: 送付済みの照合を号室で見る（同じ建物の別の部屋は外す候補にしない・2026-09-25）
     supabase.from("sent_properties").select("property_name, rent, delivery, source, room_no").eq("property_customer_id", propertyCustomerId).gte("sent_at", since).limit(500),
     supabase.from("property_selection_patterns").select("selling_points, selection_label").eq("property_customer_id", propertyCustomerId).order("created_at", { ascending: false }).limit(60),
@@ -230,6 +231,8 @@ export async function recordPickupBatch(input: RecordPickupInput): Promise<{ row
     // 2026-12-11 作業員D（統括役 B・C・竹内さん 12/11「広さ以外は AIX ツールで分析した方が正確」）: 3本とも既定 off・会話の入れ物の中で段を読む（moveInKinds と同じ形）
     const [scoreTextLoose, moveInSetAt, moveInRentEarly] = await (async () => { try { const ss = await import("@/app/lib/switch-stage"); return ss.runWithSwitchStage(await ss.loadSwitchStageCtx(conversationId), () => [ss.stagedOn("EQUIP_SCORE_TEXT_LOOSE", process.env, ss.STAGE_OFF), ss.stagedOn("MOVE_IN_SET_AT_HISTORY", process.env, ss.STAGE_OFF), ss.stagedOn("MOVE_IN_RENT_EARLY_NOTE", process.env, ss.STAGE_OFF)] as const); } catch { return [false, false, false] as const; } })();
     const loaded = await loadProfile(input.propertyCustomerId, searchOverride, { moveInSetAt });
+    // 2026-12-11 作業員F（竹内さんの答え Q10・KB e7e50939・INITIAL_COST_TOTAL 既定 off）: 初期費用の合計（資料の文字層の保証料・鍵交換・火災保険＋ブランドの仲介手数料）。会話の入れ物の中で段を読み、on の時だけブランドを読む
+    const initialCostBase = await (async () => { try { const ss = await import("@/app/lib/switch-stage"); const on = await ss.runWithSwitchStage(await ss.loadSwitchStageCtx(conversationId), () => ss.stagedOn("INITIAL_COST_TOTAL", process.env, ss.STAGE_OFF)); if (!on) return { on: false as const }; const acc = conversationId ? ((await supabase.from("conversations").select("account").eq("id", conversationId).maybeSingle()).data as { account?: string | null } | null)?.account ?? null : null; return { on: true as const, brand: (await import("@/app/lib/initial-cost-total")).costBrandOf(acc) }; } catch { return { on: false as const }; } })();
     // C(2): お客様の入居の始まり（move-in-range の from）。資料の入居できる日がこれより30日以上早い物件に「家賃が先に発生」の印（0点）
     const moveInRangeFrom = moveInRentEarly && loaded ? await (async () => { try { const { moveInRangeOf } = await import("@/app/lib/move-in-range"); const c = loaded.customer as CustomerLike; return moveInRangeOf(c.move_in_time ?? null, { nowIso: new Date().toISOString(), setAtIso: loaded.moveInSetAtIso ?? c.created_at ?? null }).from; } catch { return null; } })() : null;
     // B: 資料の言い換え（listing-equipment-loose の LOOSE_FILL・独立洗面台は洗面台とトイレが分かれているの両方が読める時だけ）を採点の設備にも。ok に上げるだけ・ng と設置可は触らない
@@ -404,7 +407,7 @@ export async function recordPickupBatch(input: RecordPickupInput): Promise<{ row
       const lc = locOf.get(i);
       it.location = lc?.saved ?? null;
       if (profile && facts) {
-        try { it.judgment = judgeProperty(facts, profile, i, { equipment: e?.match ?? null, terms: tm?.t ?? null, moveInKinds, moveInRangeFrom, locationCodes: lc?.codes ?? null, searchMode, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target, equipmentText: it.pdfText ?? null } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }); } catch { it.judgment = null; }
+        try { it.judgment = judgeProperty(facts, profile, i, { equipment: e?.match ?? null, terms: tm?.t ?? null, initialCost: { ...initialCostBase, text: it.pdfText ?? null }, moveInKinds, moveInRangeFrom, locationCodes: lc?.codes ?? null, searchMode, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target, equipmentText: it.pdfText ?? null } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }); } catch { it.judgment = null; }
       }
       if (tm && tm.t.hasText) {
         try { it.terms = buildPickupTerms(tm.t, profile, { equipment: e?.match ?? null, filled: tm.filled }); } catch { it.terms = null; }
@@ -437,7 +440,7 @@ export async function recordPickupBatch(input: RecordPickupInput): Promise<{ row
         if (facts.areaSqm == null && text) { const a = parseListingText(text).areaSqm; if (a != null) facts.areaSqm = a; }
         const dl = locateItem(input.summaries[d.index], text, loaded?.location ?? null);
         let judgment: Judgment | null = null;
-        try { judgment = judgeProperty(facts, profile, d.index, { equipment: eqOf.get(`d${d.index}`)?.match ?? null, terms: dt, moveInKinds, moveInRangeFrom, locationCodes: dl.codes, searchMode, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target, equipmentText: text } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }); } catch { judgment = null; }
+        try { judgment = judgeProperty(facts, profile, d.index, { equipment: eqOf.get(`d${d.index}`)?.match ?? null, terms: dt, initialCost: { ...initialCostBase, text: text ?? null }, moveInKinds, moveInRangeFrom, locationCodes: dl.codes, searchMode, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target, equipmentText: text } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }); } catch { judgment = null; }
         droppedAd.push({ pdfUrl, judgment });
       }
     }

@@ -58,6 +58,8 @@ import { moveInKindCode, MOVE_IN_KIND_LABELS } from "./move-in-want-score";
 import { prefMapJudgeAdjust, prefSoftBase, PREF_MAP_MUST_DROP } from "./pref-map-use";
 import type { PrefMap } from "./pref-map";
 import { zeroZeroCodeFor } from "./zero-zero-single-room";
+import { initialCostTotalOn, initialCostTotal, initialCostVerdict, parseCostExtras, type CostBrand } from "./initial-cost-total";
+import { rentMgmtFlagReadOn, rentForMaxCompare } from "./rent-mgmt-flag";
 import { hasZeroInitialCost, zeroInitAdCode, ZERO_INIT_JA, ZERO_INIT_POINTS } from "./zero-initial-cost";
 import { roomJoWantOf, roomJoFromText, judgeRoomJo, readRoomJoItems, maxJoOfKinds, type RoomJoWant } from "./room-jo";
 
@@ -145,6 +147,8 @@ export type CustomerLike = {
   walk_minutes?: number | null;
   building_age?: number | null;
   initial_cost_limit?: number | null;
+  /** 2026-12-11 作業員F（Q5・KB 8f6b32df）: 家賃の上限が管理費込みか（null＝言い方が無い／true＝込み／false＝家賃だけ）。読む口 RENT_MAX_MGMT_FLAG_READ（既定 off） */
+  rent_max_includes_mgmt?: boolean | null;
   preferences?: string | null;
   ng_points?: string | null;
   other_requests?: string | null;
@@ -190,6 +194,8 @@ export type CustomerProfile = {
   walkMax: number | null;
   buildingAgeMax: number | null;
   initialCostLimit: number | null;
+  /** 2026-12-11 作業員F（Q5）: 家賃の上限が管理費込みか（列 rent_max_includes_mgmt・無ければ null＝今まで通り） */
+  rentMaxIncludesMgmt?: boolean | null;
   wantsLowInitialCost: boolean;
   /** wantsLowInitialCost の出所（form / history / none） */
   lowInitialCostSource: "form" | "history" | "none";
@@ -527,6 +533,7 @@ export const REASON_JA: Record<string, string> = {
   INITIAL_COST_OVER_LIMIT: "敷礼が初期費用の上限を超える",
   INITIAL_COST_WITHIN_LIMIT: "敷礼が初期費用の上限内（観測・0点）",
   INITIAL_COST_UNKNOWN: "敷礼が読めない",
+  INITIAL_COST_PARTIAL: "初期費用の合計に読めない項目がある（割引を最大にすれば上限内の見込み・観測・0点）",
   FLOOR_PLAN_MATCH: "間取り一致",
   FLOOR_PLAN_NEAR: "間取りが近い（部屋数は同じ）",
   FLOOR_PLAN_WIDE: "間取りが広げた検索の型（LDK の希望に同じ部屋数の DK）",
@@ -862,7 +869,7 @@ export const AD_TIER_POINTS = {
 } as const;
 export const REASON_POINTS: Record<string, number> = {
   RENT_OK: 15, RENT_SLIGHTLY_OVER: 0, RENT_OVER_110: -20, RENT_OVER_130: -35, RENT_ABOVE_USUAL: -5, RENT_UNKNOWN: 0, RENT_MAX_UNRELIABLE: 0,
-  ZERO_ZERO_MATCH: 20, ZERO_ZERO: 8, INITIAL_COST_NOT_ZERO: -15, INITIAL_COST_NOT_ZERO_SOFT: -5, INITIAL_COST_OVER_LIMIT: -10, INITIAL_COST_WITHIN_LIMIT: 0, INITIAL_COST_UNKNOWN: 0,
+  ZERO_ZERO_MATCH: 20, ZERO_ZERO: 8, INITIAL_COST_NOT_ZERO: -15, INITIAL_COST_NOT_ZERO_SOFT: -5, INITIAL_COST_OVER_LIMIT: -10, INITIAL_COST_WITHIN_LIMIT: 0, INITIAL_COST_PARTIAL: 0, INITIAL_COST_UNKNOWN: 0,
   FLOOR_PLAN_MATCH: 15, FLOOR_PLAN_NEAR: 5, FLOOR_PLAN_MISMATCH: -15, FLOOR_PLAN_TOO_SMALL: -35,
   WALK_OK: 10, WALK_SLIGHTLY_OVER: -5, WALK_OVER: -15,
   BUILDING_AGE_OK: 5, BUILDING_AGE_SLIGHTLY_OVER: -3, BUILDING_AGE_OVER: -10, BUILDING_AGE_RENOVATED: 0,
@@ -1862,6 +1869,7 @@ export function buildCustomerProfile(
     walkMax: walkMaxUse,
     buildingAgeMax: ageMaxUse,
     initialCostLimit: lim != null && lim > 0 ? lim : null,
+    rentMaxIncludesMgmt: typeof customer.rent_max_includes_mgmt === "boolean" ? customer.rent_max_includes_mgmt : null,
     wantsLowInitialCost, lowInitialCostSource,
     lowInitialCostSoft: lowInitialCostSource === "form" && detectLowInitialCostSoft(customer),
     zeroInitialStrict: hasZeroInitialCost(customer),
@@ -2049,6 +2057,11 @@ export type JudgeOptions = {
   moveInRangeFrom?: string | null;
   /** 入居時期の照合の基準日（既定は今） */
   today?: Date | string;
+  /**
+   * 2026-12-11 作業員F（Q10・KB e7e50939・INITIAL_COST_TOTAL 既定 off）: 初期費用の合計を読む材料。text＝資料の文字層（保証料・鍵交換・火災保険）・brand＝会話のブランド（仲介手数料・スモ割の床）。
+   *   on＝段をサーバーの口で読んで渡す（無ければ initialCostTotalOn）。渡さなければ説明文（facts.rawText）だけで読み、ブランドは分からない扱い（仲介手数料は読めない項目）
+   */
+  initialCost?: { on?: boolean; text?: string | null; brand?: CostBrand | null } | null;
   /** 2026-09-25 エリア・通勤の札（area-want.ts の locationReasonCodes。売上サポの recordPickupBatch だけが渡す） */
   locationCodes?: string[] | null;
   /**
@@ -2136,7 +2149,8 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
   } else if (facts.rentYen == null) {
     add("RENT_UNKNOWN", 0); missing.push("rent");
   } else {
-    const total = facts.rentYen + (facts.adminFeeYen ?? 0);
+    // 2026-12-11 作業員F（Q5・RENT_MAX_MGMT_FLAG_READ 既定 off）: 上限が「家賃だけ」（列 rent_max_includes_mgmt=false）の方だけ家賃で比べる。null・true は今まで通り 家賃＋管理費
+    const total = rentForMaxCompare(facts.rentYen, facts.adminFeeYen ?? null, profile.rentMaxIncludesMgmt, rentMgmtFlagReadOn());
     const ratio = total / profile.rentMax;
     // 広げた検索の幅: 管理費込みで 上限＋幅 以内、または家賃だけなら 上限＋幅 以内（＝拡張の広げた検索が拾う物・サイトの賃料の欄は管理費を含まない）で管理費込み1割以内。
     //   反証レビュー 2026-09-25: 旧は2つ目を「家賃だけ上限内」にしていたので、83,000円＋管理費3,000円（計86,000・広げた検索で拾う）が 0点、
@@ -2182,7 +2196,17 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
   } else if (profile.wantsLowInitialCost) {
     add("INITIAL_COST_NOT_ZERO", -15, "hold");
   }
-  if (profile.initialCostLimit != null && facts.rentYen != null && dep != null && key != null) {
+  if ((opts.initialCost?.on ?? initialCostTotalOn()) && profile.initialCostLimit != null && facts.rentYen != null) {
+    // 2026-12-11 作業員F（竹内さんの答え Q10「全部足して AD の割引も引く」・KB e7e50939・INITIAL_COST_TOTAL 既定 off）:
+    //   敷金・礼金・前家賃・仲介手数料・保証料・鍵交換・火災保険 − AD の割引（最大）の下の線で比べる。読めない項目は推測で埋めない（initial-cost-total.ts）
+    //   確かに超える時だけ保留（今と同じ −10）・全部読めて上限内は 0点の WITHIN・それ以外は 0点の PARTIAL
+    const tot = initialCostTotal({
+      rentYen: facts.rentYen, adminFeeYen: facts.adminFeeYen ?? null, depositMonths: dep, keyMoneyMonths: key, adYen: computeAdYen(facts), brand: opts.initialCost?.brand ?? null,
+      extras: parseCostExtras([facts.rawText, opts.initialCost?.text].filter(Boolean).join("\n"), facts.rentYen, facts.rentYen + (facts.adminFeeYen ?? 0)),
+    });
+    const v = tot ? initialCostVerdict(tot, profile.initialCostLimit) : "INITIAL_COST_PARTIAL";
+    add(v, v === "INITIAL_COST_OVER_LIMIT" ? -10 : 0, v === "INITIAL_COST_OVER_LIMIT" ? "hold" : undefined);
+  } else if (profile.initialCostLimit != null && facts.rentYen != null && dep != null && key != null) {
     const initial = (dep + key) * facts.rentYen;
     if (initial > profile.initialCostLimit * 1.2) add("INITIAL_COST_OVER_LIMIT", -10, "hold");
     // 2026-12-08 作業員C（竹内さんの決定 12/08「条件の欄は全部 AIX ツールの採点・判断に届かせる」・統括役の承認「観測の札・点は動かさない」）:

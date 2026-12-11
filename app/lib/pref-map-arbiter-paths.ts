@@ -38,6 +38,8 @@ export function withoutDropped<T extends Record<string, unknown>>(row: T, conds:
 /** 欄に連れ添う列: 主の欄を止めたら一緒に外す（希望エリアを止めて、その言い方の注記・範囲の型だけ書くと食い違う） */
 export const PREF_MAP_PATH_COMPANIONS: Readonly<Record<string, readonly string[]>> = {
   desired_area: ["desired_area_note", "desired_area_note_fp", "area_mode"],
+  // 2026-12-11 作業員F（Q5）: 家賃の上限を止めたら、その言い方（管理費込みか）も書かない
+  rent_max: ["rent_max_includes_mgmt"],
 };
 
 /** 純関数: 関所の答え（kept）から、止めた主の欄に連れ添う列も外す */
@@ -71,6 +73,8 @@ export async function gatePrefMapPath(
       args = { ...args, conds: (await import("./ext-cond-words")).withExtCondFill(args.conds, args.current, (await import("./cond-text-numeric")).addedText, { convId: args.convId ?? null, writer: args.writer }) };
       // 2026-12-10 作業員L2（EXT_COND_COLUMN_FILL 既定 off）: 文にだけある構造（鉄骨造・鉄筋造・木造NG）を列 structure_types へ（自動・一括の検索は列だけ読む・ext-cond-columns.ts）。広さは F の COND_TEXT_NUMERIC_FILL が上で書く
       args = { ...args, conds: (await import("./ext-cond-columns")).withExtCondColumnFill(args.conds, args.current, (await import("./cond-text-numeric")).addedText, { convId: args.convId ?? null, writer: args.writer }) };
+      // 2026-12-11 作業員F（RENT_MAX_MGMT_FLAG_STORE 既定 off・竹内さんの答え Q5・KB 8f6b32df）: 「管理費込みで〇万／管理費別」を列 rent_max_includes_mgmt へ（rent-mgmt-flag.ts）
+      args = { ...args, conds: (await import("./rent-mgmt-flag")).withRentMgmtFlagFill(args.conds, args.current, (await import("./cond-text-numeric")).addedText, { convId: args.convId ?? null, writer: args.writer }) };
       if (!prefMapArbiterPathsOn()) return args.conds;
       const { applyPrefMapWriteArbiter } = await import("./pref-map-write-arbiter-server");
       const kept = withCompanionsDropped(args.conds, await applyPrefMapWriteArbiter(db, {
