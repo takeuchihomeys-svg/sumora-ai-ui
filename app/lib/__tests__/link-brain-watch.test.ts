@@ -48,6 +48,42 @@ it("72時間果たしていない・要対応も無い＝unsent_not_queued（や
   const v = of(watchConversation(base({ messages: [{ sender: "staff", text: PARKING_PROMISE, created_at: iso(0) }] }), W), "promise_picker");
   eq(v[0]?.breakType, "unsent_not_queued"); eq(v[0]?.todo?.action, "property_check_result");
 });
+// 2026-12-12 作業員R3（#478・本番30日の候補2件が2件とも誤り）: 申込より後の番・約束の後に別の一手の AIX を送った番は、やることに足さない（切れの数は変えない）
+it("申込より後（段階が成約）の約束はやることに足さない・切れには数える", () => {
+  const v = of(watchConversation(base({ conv: { id: "abcdef12-0000-0000-0000-000000000000", customer_name: "山田 花子", status: "closed_won", status_manual_back_at: null }, messages: [{ sender: "staff", text: PARKING_PROMISE, created_at: iso(0) }] }), W), "promise_picker");
+  eq(v[0]?.breakType, "unsent_not_queued"); eq(v[0]?.todo, undefined);
+});
+it("段階が提案中でも、約束の前に審査の形跡（現在審査中）があればやることに足さない", () => {
+  const v = of(watchConversation(base({ messages: [
+    { sender: "staff", text: "現在保証会社の審査中となります！！", created_at: iso(-5) },
+    { sender: "staff", text: PARKING_PROMISE, created_at: iso(0) },
+  ] }), W), "promise_picker");
+  eq(v[0]?.todo, undefined);
+});
+it("申込から戻した会話は、戻す前の審査の形跡では外さない（再探しの約束は足す）", () => {
+  const v = of(watchConversation(base({ conv: { id: "abcdef12-0000-0000-0000-000000000000", customer_name: "山田 花子", status: "proposing", status_manual_back_at: iso(-2) }, messages: [
+    { sender: "staff", text: "現在保証会社の審査中となります！！", created_at: iso(-5) },
+    { sender: "staff", text: PARKING_PROMISE, created_at: iso(0) },
+  ] }), W), "promise_picker");
+  eq(v[0]?.todo?.action, "property_check_result");
+});
+it("約束の後にスタッフが別の一手の AIX（条件ヒアリング）を送った＝流れが変わった・やることに足さない", () => {
+  const v = of(watchConversation(base({
+    messages: [{ sender: "staff", text: PARKING_PROMISE, created_at: iso(0) }],
+    aixLogs: [{ aix_type: "condition_hearing", check_pattern: null, sent_at: iso(20), created_at: iso(20) }],
+  }), W), "promise_picker");
+  eq(v[0]?.breakType, "unsent_not_queued"); eq(v[0]?.todo, undefined);
+});
+it("約束より前の別の AIX・送っていない AIX では外さない", () => {
+  const v = of(watchConversation(base({
+    messages: [{ sender: "staff", text: PARKING_PROMISE, created_at: iso(0) }],
+    aixLogs: [
+      { aix_type: "condition_hearing", check_pattern: null, sent_at: iso(-3), created_at: iso(-3) },
+      { aix_type: "property_send", check_pattern: null, sent_at: null, created_at: iso(10) },
+    ],
+  }), W), "promise_picker");
+  eq(v[0]?.todo?.action, "property_check_result");
+});
 it("要対応（約束の続き）が立っていれば unsent_queued・候補にしない", () => {
   const v = of(watchConversation(base({
     messages: [{ sender: "staff", text: PARKING_PROMISE, created_at: iso(0) }],
