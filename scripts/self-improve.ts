@@ -234,6 +234,8 @@ async function main() {
   // 2026-11-29 作業員L（統括役の決め）: 数え方の変わり目の印（scripts/lib/count-change-marks.ts・3日の内）
   { const cc = countChangeMorningLine(jstDay(now)); if (cc) lines.push(cc); }
   // 2026-12-10 作業員L2代目（統括役・KB 944f1baa の「なぜ見つからなかったか」の一番の穴）: 影（机・最終の点検の門）が赤なのにそのまま出した数（記録だけ）
+  // 2026-12-11 作業員F（竹内さん 12/11 昼「何でこれ読みとるの弱いのか…細部にこだわって強化する」）: 条件の読み残しの言い方 上位10と人数（記録だけ・COND_UNREAD_DAILY）
+  try { const { stagedOn: so, STAGE_OFF: SO } = await import("../app/lib/switch-stage"); if (so("COND_UNREAD_DAILY", process.env, SO)) { const cu = await import("./lib/cond-unread-daily"); lines.push((await cu.runCondUnread(sb as never, { days: 7, write: process.argv.includes("--write"), day: jstDay(now) })).line); } } catch (e) { lines.push(`- 条件の読み残し: 失敗（${String(e).slice(0, 60)}）`); }
   try { const sr = await import("./lib/shadow-red-sent"); lines.push(sr.shadowRedSentLine(await sr.countShadowRedSent(sb as never, { nowMs: Date.now(), hours: 24 }), 24)); } catch (e) { lines.push(`- 影が赤なのにそのまま出した: 失敗（${String(e).slice(0, 60)}）`); }
   // 2026-11-29 作業員L（竹内さん 11/29「スイッチも連携できる部分はちゃんと連携」）: スイッチのつながりの穴 ①作っても使われない・②読んでも届かない（コードの既定・費用0）
   try { lines.push(linkHolesMorningLine(buildSwitchLinks().holes)); } catch (e) { lines.push(`- スイッチのつながりの穴: 失敗（${String(e).slice(0, 60)}）`); }

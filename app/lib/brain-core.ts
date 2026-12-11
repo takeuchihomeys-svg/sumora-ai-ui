@@ -7,7 +7,7 @@ import { createClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
 import { sanitizeJsonForDb } from "@/app/lib/db-json-sanitize";
 import { maskPII, maskHonorificNames, maskPIIForAlt } from "@/app/lib/pii-mask";
-import { resolveScopeForBundle, normalizeBrainScope, petCondPart, petSearchValue, condNgFloorParts, searchCondExtraLines } from "@/app/lib/condition-change-scope";
+import { resolveScopeForBundle, normalizeBrainScope, petCondPart, petSearchValue, condNgFloorParts, searchCondExtraLines, condOriginalSuffix } from "@/app/lib/condition-change-scope";
 // 2026-12-09 作業員E ④（竹内さんの決定 12/09 f77f229c・BRAIN_COND_SCOPE_FIRST 既定 off）: 条件の言い直しの範囲はブレインが決める・文の語は材料の1行
 import { prefMapMoveInCallLine, prefMapAreaUnreadCallLine } from "@/app/lib/pref-map-move-in-brain"; // 2026-12-09 作業員E ⑧⑨（PREF_MAP_MOVE_IN・PREF_MAP_AREA_UNREAD 既定 off）
 import { condScopeBrainFirstOn, condScopeMaterialLine, condScopeCallField, condScopeItemsOf, condScopeDisagreeEvidence, type CondScopeItem } from "@/app/lib/cond-scope-brain";
@@ -2046,7 +2046,7 @@ async function analyzeConversationCore(
     propertyCustomerId
       ? supabase
           .from("property_customers")
-          .select("desired_area, floor_plan, rent_min, rent_max, move_in_time, preferences, ng_points, walk_minutes, last_property_sent_at, property_send_count, ai_summary, ai_summary_json, personality_profile, pet, floor_area_min, floor_area_max, commute_station, commute_minutes, area_mode, initial_cost_limit, building_age, other_requests, occupants, floor_min, updated_at, created_at" + searchModeExtraColumns() + prefMapExtraColumns() + commuteModeExtraColumns())
+          .select("desired_area, floor_plan, rent_min, rent_max, move_in_time, preferences, ng_points, walk_minutes, last_property_sent_at, property_send_count, ai_summary, ai_summary_json, personality_profile, pet, floor_area_min, floor_area_max, commute_station, commute_minutes, area_mode, initial_cost_limit, building_age, other_requests, occupants, floor_min, desired_area_note, desired_area_note_fp, updated_at, created_at" + searchModeExtraColumns() + prefMapExtraColumns() + commuteModeExtraColumns())
           .eq("id", propertyCustomerId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
@@ -2659,12 +2659,12 @@ async function analyzeConversationCore(
   });
 
   // Build customer conditions context
-  type PC = { desired_area?: string | null; floor_plan?: string | null; rent_min?: number | null; rent_max?: number | null; move_in_time?: string | null; preferences?: string | null; ng_points?: string | null; walk_minutes?: number | null; last_property_sent_at?: string | null; property_send_count?: number | null; ai_summary?: string | null; ai_summary_json?: Record<string, unknown> | null; personality_profile?: string | null; pet?: boolean | null; floor_area_min?: number | null; floor_area_max?: number | null; commute_station?: string | null; commute_minutes?: number | null; commute_mode?: string | null; area_mode?: string | null; initial_cost_limit?: number | null; building_age?: number | null; other_requests?: string | null; occupants?: number | null; floor_min?: number | null } | null;
+  type PC = { desired_area?: string | null; floor_plan?: string | null; rent_min?: number | null; rent_max?: number | null; move_in_time?: string | null; preferences?: string | null; ng_points?: string | null; walk_minutes?: number | null; last_property_sent_at?: string | null; property_send_count?: number | null; ai_summary?: string | null; ai_summary_json?: Record<string, unknown> | null; personality_profile?: string | null; pet?: boolean | null; floor_area_min?: number | null; floor_area_max?: number | null; commute_station?: string | null; commute_minutes?: number | null; commute_mode?: string | null; area_mode?: string | null; initial_cost_limit?: number | null; building_age?: number | null; other_requests?: string | null; occupants?: number | null; floor_min?: number | null; desired_area_note?: string | null; desired_area_note_fp?: string | null } | null;
   const pc = (pcResult.data ?? null) as PC;
   const condParts: string[] = [];
-  if (pc?.desired_area) condParts.push(`エリア: ${pc.desired_area}`);
+  if (pc?.desired_area) condParts.push(`エリア: ${pc.desired_area}${condOriginalSuffix(pc, "area")}`); // 2026-12-11 作業員F: BRAIN_COND_ORIGINAL_SIDE（off は今と同じ）
   if (pc?.area_mode && pc.area_mode !== "auto") condParts.push(`エリアモード: ${pc.area_mode === "ward" ? "市区町村優先" : pc.area_mode === "station" ? "駅・路線優先" : pc.area_mode === "both" ? "市区町村+駅両方" : pc.area_mode}`);
-  if (pc?.floor_plan) condParts.push(`間取り: ${pc.floor_plan}`);
+  if (pc?.floor_plan) condParts.push(`間取り: ${pc.floor_plan}${condOriginalSuffix(pc, "floor_plan")}`); // 2026-12-11 作業員F: BRAIN_COND_ORIGINAL_SIDE
   if (pc?.rent_min) condParts.push(`家賃下限: ${manYen(pc.rent_min as number)}万`);
   if (pc?.rent_max) condParts.push(`家賃上限: ${manYen(pc.rent_max as number)}万`);
   if (pc?.floor_area_min || pc?.floor_area_max) {

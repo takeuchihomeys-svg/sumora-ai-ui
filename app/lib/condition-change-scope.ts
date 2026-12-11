@@ -50,6 +50,7 @@ import { areaAskCue } from "@/app/lib/condition-restore";
 // 2026-12-11 作業員D: brain-core が既存の import の行で読むための再輸出（brain-core に行を足さない・中身は brain-pet-wording.ts）
 export { petCondPart, petSearchValue } from "@/app/lib/brain-pet-wording";
 export { condNgFloorParts, searchCondExtraLines } from "@/app/lib/brain-search-cond-extra"; // 2026-12-11 作業員F: BRAIN_SEARCH_COND_EXTRA（brain-core の既存の import の行で読む）
+export { condOriginalSuffix } from "@/app/lib/brain-cond-original"; // 2026-12-11 作業員F: BRAIN_COND_ORIGINAL_SIDE（列の値の横に元の言い方・brain-core の既存の import の行で読む）
 
 const norm = (s: string | null | undefined) => String(s ?? "").normalize("NFKC").replace(/\s+/g, " ");
 
