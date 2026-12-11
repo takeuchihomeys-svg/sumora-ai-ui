@@ -422,6 +422,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "H4_CELL_STRIP", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（read-to-use ⑧）: 往復の型が方向を上書きした4型だけ本質に無い確認の約束を出口で消す
   { name: "TWO_STAGE_KEEP_BRAIN_AIX", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（B21・竹内さん「ブレイン基準で連携」）: ブレインの AIX を2段の約束に書き換えない種類だけ材料に下げる
   { name: "TWO_STAGE_KEEP_AIX_AFTER_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（B21 の目読み）: 会話の最後がこちらのピックアップの約束（後にお客様の発言なし）の番は、ブレインの物件の AIX を約束に書き換えない
+  { name: "TWO_STAGE_KEEP_AIX_NO_CUSTOMER_TURN", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（B21 の悪くなる51番の目読み）: 最後のこちらの発言の後にお客様の発言が無い番は、ブレインの AIX を2段の約束に書き換えない（30日 すぐAIX 5・約束 0）
   { name: "CURRENT_PROPERTY_CARRY", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（鮮度で戻る17番）: お客様の発言が空・お礼だけで間に別の物件が無い番は current_property に前の番の物件を持ち越す
   // 2026-12-11 作業員D（統括役・台帳 on と本番 off の照らし (b)）: 段の表は 12/09 の振り分け (a) から all なのに env だけで読んでいて効いていなかった5本（根本①）
   { name: "BRAIN_INPUT_KEY_STRICT", defaultStage: { kind: "off" } }, // #115 同じ入力の番はブレインの判断を使い回す（強制の読み直しでも鍵が同じなら）
