@@ -24,7 +24,8 @@ import { CONDUCTOR_DUTY, conductorDutyOf, conductorDutySummary, conductorDutyGap
 import { checkConductor, CAUSE_JA, type Cause } from "./check-conductor";
 import { checkFoundation } from "./check-foundation";
 import { checkStale } from "./check-stale";
-import { checkDecisionsReflected, decisionsMorningLines } from "./check-decisions-reflected";
+import { checkDecisionsReflected, decisionsMorningLines, offFixTop } from "./check-decisions-reflected";
+import { scanStageReach, overrideEnvOnly, overrideEnvOnlyLines } from "./lib/stage-coverage";
 import { maskNames } from "./lib/decisions-reflected";
 import { subdivideMorningLine, subdivideDoneWeekOf, SUBDIVIDE_TITLE_HEAD } from "./lib/subdivide-leaves"; // 2026-12-07 作業員L 2代目（細かくできる葉の朝の1行）
 import { checkWindows, isNightJst } from "./check-windows";
@@ -488,11 +489,24 @@ async function main() {
       // 12/06 夜 統括役の決め: 迷うだけ DeepSeek に読ませる（1回 約 $0.01・「入っていない」は採らない）
       const dr = await checkDecisionsReflected(sb, { llm: true, capUsd: 0.1 }).catch(() => null);
       if (dr) {
-        coreRows.push({ metric: "core:decision_not_built", value: dr.byStatus.not_built, n: dr.n }, { metric: "core:decision_built_off", value: dr.byStatus.built_off, n: dr.n }, { metric: "core:decision_unsure", value: dr.byStatus.unsure, n: dr.n });
+        coreRows.push({ metric: "core:decision_not_built", value: dr.byStatus.not_built, n: dr.n }, { metric: "core:decision_built_off", value: dr.byStatus.built_off, n: dr.n }, { metric: "core:decision_unsure", value: dr.byStatus.unsure, n: dr.n },
+          // 12/11 作業員D（統括役の頼み a・b）: 止めたまま3日超（★＝決めの向きが off かも を除く）・一部だけ（pct）
+          { metric: "core:decision_off_days_gt3", value: dr.offDaysGt3, n: dr.byStatus.built_off }, { metric: "core:decision_partial", value: dr.byStatus.partial, n: dr.n });
         lines.push(...decisionsMorningLines(dr, 10));
         for (const x of dr.notBuilt.slice(0, 3)) coreFix.push(`決めたのに入っていない: ${maskNames(x.d.title).slice(0, 50)} → 統括役が割り振る`);
+        coreFix.push(...offFixTop(dr, 3));
       }
     } else lines.push("### 芯: 決めたのに入っていない（昼は回さない・夜の回で書く）");
+    // 2026-12-11 作業員D（統括役の頼み・静かな網）: 段の表（rollout_overrides）にあるのに、コードが env だけで読む・空の表で読む＝表の段が本番に届かない名前。
+    //   12/11 朝の台帳 on・本番 off の照らしで6本（表は all・本番は off）。読むのは表の名前と段・コード（app/lib・app/api）だけ（軽い）
+    {
+      const { data: ovr } = await sb.from("rollout_overrides").select("switch_name, stage");
+      const eo = overrideEnvOnly((ovr ?? []) as Array<{ switch_name: string; stage: string }>, scanStageReach(["app/lib", "app/api"]));
+      const live = eo.filter((r) => !/^off$/i.test(r.stage));
+      coreRows.push({ metric: "core:override_env_only", value: live.length, n: (ovr ?? []).length });
+      lines.push(...overrideEnvOnlyLines(eo, 10));
+      for (const r of live.slice(0, 3)) coreFix.push(`段の表が届かない: ${r.name}=${r.stage}（${r.how === "empty_table" ? "空の表" : "env だけ"}）→ 段階で読む口に直す`);
+    }
     // 2026-12-07 作業員L 2代目（竹内さん 12/06「細かくしていく仕組化」・統括役の頼み）: 細かくできる葉 N・今週分けた葉 M（前の晩の audit-subdivide-leaves の json と台帳の「細分化: 」の行・LLM なし）
     {
       const sv = (() => { try { return JSON.parse(readFileSync(join(examCacheRootTm(), "subdivide-leaves.json"), "utf8")) as { day?: string; ready?: unknown[] }; } catch { return null; } })();

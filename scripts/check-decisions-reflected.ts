@@ -3,7 +3,10 @@
 // 2026-12-06 作業員C（竹内さん 12/06 夜「打ち合わせしたけど反映されていない土台がもっとあるはず。その点も改善して、ひたすら回し、質が上がるよう仕組み化する」）
 //   読む物: 設計知見（現行・P0/P1・札「竹内さんの決定」）／記憶の fact_*.md・feedback_*.md／owner_questions の答え済み（kb_id の無い物）
 //   比べる物: 台帳 work_items・rollout_overrides・本番の env の写し（exam-queue/prod-env.json）・段階の名簿の既定・コード（app/ scripts/lib）
-//   分け方は scripts/lib/decisions-reflected.ts（入っている／止めたまま／台帳にあるが作りかけ／考え方・運用／迷う／作っていない）
+//   分け方は scripts/lib/decisions-reflected.ts（入っている／一部だけ（pct）／止めたまま／台帳にあるが作りかけ／考え方・運用／迷う／作っていない）
+//   12/11 作業員D（統括役の頼み a・b）: 止めたまま・一部だけを決めの日からの日数つきで毎朝に（古い順）／pct は「入っている」でなく「一部だけ」／
+//     止めたまま3日を超える数を quality_daily core:decision_off_days_gt3 に（self-improve）。scripts/decided-not-reflected.ts（F・12/10）の★と
+//     名簿の外の A/B/C 分けはここへ寄せた（あちらは退役）
 //   食い違い: 札「竹内さんの決定」・P0 の行どうしで embedding が近い組（--conflicts・夜だけ）を候補に。--llm で DeepSeek に「食い違う／同じ／別」を聞く
 //   --write: 作っていない物を台帳に1行ずつ（origin=meeting・持ち主なし＝統括役が割り振る・同じ設計知見の行があれば足さない）
 //   毎朝の1枚（self-improve）は checkDecisionsReflected() を呼び、数と上位だけ出す（記録だけ・台帳は書かない）
@@ -12,7 +15,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
-import { defaultOnInCode, termsCoOccur, keyTerms, switchesByComment, switchStageEntries, classifyDecision, worthOrder, maskNames, id8sIn, cosine, STATUS_JA, type Decision, type LedgerRow, type SwitchState, type Verdict, type Status } from "./lib/decisions-reflected";
+import { daysSince, classifyEnvSwitch, type EnvClass, defaultOnInCode, termsCoOccur, keyTerms, switchesByComment, switchStageEntries, classifyDecision, worthOrder, maskNames, id8sIn, cosine, STATUS_JA, type Decision, type LedgerRow, type SwitchState, type Verdict, type Status } from "./lib/decisions-reflected";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -64,13 +67,21 @@ function memoryDecisions(kbIds: Set<string>): Decision[] {
 export type DecisionsReflected = {
   n: number; byStatus: Record<Status, number>; bySrc: Record<string, Record<Status, number>>;
   notBuilt: Array<{ d: Decision; v: Verdict }>; builtOff: Array<{ d: Decision; v: Verdict }>; unsure: Array<{ d: Decision; v: Verdict }>;
+  /** 一部だけ（pct）の決め（古い順） */
+  partial: Array<{ d: Decision; v: Verdict; days: number | null }>;
+  /** 止めたままの決め（古い順・★＝決めの向きが off かも は後ろ） */
+  offByAge: Array<{ d: Decision; v: Verdict; days: number | null }>;
+  /** 止めたまま3日を超える数（★を除く） */
+  offDaysGt3: number;
+  /** 名簿の外（env だけ）のスイッチの A/B/C/V/? の数（決めに出た物だけ） */
+  envClasses: Record<string, number>;
   conflicts: Array<{ a: string; b: string; ta: string; tb: string; cos: number; llm?: string }>;
   usage: { calls: number; usd: number };
 };
 
 export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts?: boolean; llm?: boolean; capUsd?: number } = {}): Promise<DecisionsReflected> {
-  type KbR = { id: string; title: string; insight: string | null; rationale: string | null; applied_to: string | null; tags: string[] | null; priority: number | null; created_at: string };
-  const kb = (await pageAll<KbR>((from) => sb.from("system_design_thinking").select("id,title,insight,rationale,applied_to,tags,priority,created_at")
+  type KbR = { id: string; title: string; insight: string | null; rationale: string | null; context: string | null; applied_to: string | null; tags: string[] | null; priority: number | null; created_at: string };
+  const kb = (await pageAll<KbR>((from) => sb.from("system_design_thinking").select("id,title,insight,rationale,context,applied_to,tags,priority,created_at")
     .eq("is_current", true).order("created_at").range(from, from + 999)))
     .filter((r) => (r.priority ?? 9) <= 1 || (r.tags ?? []).includes("竹内さんの決定"));
   const kbId8 = new Set(kb.map((r) => r.id.slice(0, 8)));
@@ -81,7 +92,7 @@ export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts
   const prodEnv: Record<string, string> = existsSync(PROD_ENV) ? (JSON.parse(readFileSync(PROD_ENV, "utf8")).env ?? {}) : {};
 
   const decisions: Decision[] = [
-    ...kb.map((r) => ({ key: `kb:${r.id}`, src: "kb" as const, kbId: r.id, title: r.title, text: `${r.insight ?? ""}\n${r.rationale ?? ""}`, appliedTo: r.applied_to, priority: r.priority, tags: r.tags ?? [], createdAt: r.created_at })),
+    ...kb.map((r) => ({ key: `kb:${r.id}`, src: "kb" as const, kbId: r.id, title: r.title, text: `${r.insight ?? ""}\n${r.rationale ?? ""}\n${r.context ?? ""}`, appliedTo: r.applied_to, priority: r.priority, tags: r.tags ?? [], createdAt: r.created_at })),
     ...memoryDecisions(kbId8),
     ...qs.filter((q) => !q.kb_id && (q.answer ?? "").trim()).map((q) => ({ key: `question:${q.id}`, src: "question" as const, title: `${q.topic ?? ""}: ${(q.question ?? "").slice(0, 60)}`, text: `${q.question ?? ""}\n答え: ${q.answer ?? ""}`, priority: 1, tags: [], createdAt: q.answered_at })),
   ];
@@ -91,15 +102,26 @@ export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts
   const staged = new Map(STAGED_SWITCHES.map((s) => [s.name, s.defaultStage.kind]));
   const ovMap = new Map((ov ?? []).map((r: { switch_name: string; stage: string }) => [r.switch_name, String(r.stage)]));
   const stateCache = new Map<string, SwitchState>();
+  const labelOf = new Map<string, string>();
+  const isPct = (x: string) => /^pct:\d+$/i.test(String(x).trim());
+  // 名簿の外（env だけ）のスイッチの読み方（decided-not-reflected の classifyEnvSwitch・B＝既定 off・戻す注記あり＝決めが off 側）
+  const codeLines = code.split(/\r?\n/);
+  const envClassCache = new Map<string, EnvClass>();
+  const envClassOf = (name: string): EnvClass => {
+    if (!envClassCache.has(name)) envClassCache.set(name, classifyEnvSwitch(name, codeLines.filter((l) => l.includes(name))));
+    return envClassCache.get(name)!;
+  };
+  const envOnly = new Set<string>();
   const switchState = (name: string): SwitchState => {
     if (stateCache.has(name)) return stateCache.get(name)!;
     let s: SwitchState;
     // 環境の名前として読まれている物だけ（env.X・"X"）。12/06 夜: 定数の LEARN_MECHANISMS・DETAIL_DEGREE をスイッチ off と数えた
     if (!code.includes(`env.${name}`) && !code.includes(`"${name}"`)) s = "absent";
-    else if (ovMap.has(name)) s = /^off$/i.test(ovMap.get(name)!) ? "off" : "on";
+    // 12/11 作業員D（b）: pct:N は「一部だけ」（前は on に数えた）。yuma は off と同じ（本番のお客様には出ない）
+    else if (ovMap.has(name)) { const st = ovMap.get(name)!; s = /^(?:off|yuma)$/i.test(st) ? "off" : isPct(st) ? "partial" : "on"; labelOf.set(name, st); }
     else if (prodEnv[name] != null) s = ["off", "0", "false", ""].includes(String(prodEnv[name]).trim().toLowerCase()) ? "off" : "on";
-    else if (staged.has(name)) s = staged.get(name) === "off" ? (defaultOnInCode(name, code) ? "on" : "off") : "on";
-    else s = defaultOnInCode(name, code) || new RegExp(`${name}\\s*\\?\\?\\s*"on"`).test(code) ? "on" : "off";
+    else if (staged.has(name)) { const k = staged.get(name); s = k === "off" ? (defaultOnInCode(name, code) ? "on" : "off") : k === "pct" ? "partial" : k === "yuma" ? "off" : "on"; if (k === "pct") labelOf.set(name, "pct（既定）"); }
+    else { envOnly.add(name); s = defaultOnInCode(name, code) || new RegExp(`${name}\\s*\\?\\?\\s*"on"`).test(code) ? "on" : "off"; }
     stateCache.set(name, s);
     return s;
   };
@@ -113,7 +135,7 @@ export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts
   const normCode = code.normalize("NFKC");
   const codeFiles = normCode.split("␞");
   const stageEntries = existsSync("app/lib/switch-stage.ts") ? switchStageEntries(readFileSync("app/lib/switch-stage.ts", "utf8")) : [];
-  const ctx = { switchState, ledgerOf, kbIdCitedInCode: (id8: string) => ids.has(id8), fileExists: (p: string) => existsSync(p), phraseInCode: (ph: string) => ph.length >= 8 && normCode.includes(ph), termsInCode: (t: string[]) => termsCoOccur(t, codeFiles), switchesByTerms: (t: string[]) => switchesByComment(t, stageEntries) };
+  const ctx = { switchState, ledgerOf, kbIdCitedInCode: (id8: string) => ids.has(id8), fileExists: (p: string) => existsSync(p), phraseInCode: (ph: string) => ph.length >= 8 && normCode.includes(ph), termsInCode: (t: string[]) => termsCoOccur(t, codeFiles), switchesByTerms: (t: string[]) => switchesByComment(t, stageEntries), stageLabel: (n: string) => labelOf.get(n) ?? "pct", envClass: (n: string) => (envOnly.has(n) ? envClassOf(n) : "?") };
 
   const res = decisions.map((d) => ({ d, v: classifyDecision(d, ctx) }));
   const usage = { calls: 0, usd: 0 };
@@ -154,7 +176,7 @@ export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts
       else if (/^(?:食い違う|入っていない)/.test(a)) x.v = { ...x.v, why: `DeepSeek: ${a.slice(0, 70)}（${where}）` };
     }
   }
-  const zero = (): Record<Status, number> => ({ in: 0, built_off: 0, in_ledger: 0, principle: 0, unsure: 0, not_built: 0 });
+  const zero = (): Record<Status, number> => ({ in: 0, partial: 0, built_off: 0, in_ledger: 0, principle: 0, unsure: 0, not_built: 0 });
   const byStatus = zero(); const bySrc: Record<string, Record<Status, number>> = {};
   for (const { d, v } of res) { byStatus[v.status]++; (bySrc[d.src] ??= zero())[v.status]++; }
   const pick = (s: Status) => res.filter((x) => x.v.status === s).sort((a, b) => worthOrder(a.d, b.d));
@@ -184,7 +206,14 @@ export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts
       }
     }
   }
-  return { n: res.length, byStatus, bySrc, notBuilt: pick("not_built"), builtOff: pick("built_off"), unsure: pick("unsure"), conflicts, usage };
+  const now = Date.now();
+  const aged = (s: Status) => res.filter((x) => x.v.status === s).map((x) => ({ ...x, days: daysSince(x.d.createdAt, now) }))
+    .sort((a, b) => Number(!!a.v.offHint) - Number(!!b.v.offHint) || Number(!!a.v.partialOk) - Number(!!b.v.partialOk) || (b.days ?? -1) - (a.days ?? -1) || worthOrder(a.d, b.d));
+  const offByAge = aged("built_off");
+  const envClasses: Record<string, number> = {};
+  for (const n of envOnly) envClasses[envClassOf(n)] = (envClasses[envClassOf(n)] ?? 0) + 1;
+  return { n: res.length, byStatus, bySrc, notBuilt: pick("not_built"), builtOff: pick("built_off"), unsure: pick("unsure"), partial: aged("partial"), offByAge,
+    offDaysGt3: offByAge.filter((x) => !x.v.offHint && (x.days ?? 0) > 3).length, envClasses, conflicts, usage };
 }
 
 /** 毎朝の1枚の見出しと上位（名前は伏せる） */
@@ -192,9 +221,25 @@ export function decisionsMorningLines(r: DecisionsReflected, top = 10): string[]
   const b = r.byStatus;
   const conf = r.conflicts.filter((c) => !c.llm || /食い違/.test(c.llm));
   return [
-    `### 芯: 決めたのに入っていない（決め ${r.n}・作っていない ${b.not_built}・止めたまま ${b.built_off}・台帳で作りかけ ${b.in_ledger}・迷う ${b.unsure}・入っている ${b.in}・考え方 ${b.principle}${r.conflicts.length ? `・食い違いの候補 ${conf.length}` : ""}）`,
+    `### 芯: 決めたのに入っていない（決め ${r.n}・作っていない ${b.not_built}・止めたまま ${b.built_off}（3日超 ${r.offDaysGt3}）・一部だけ ${b.partial}${r.partial.some((x) => x.v.partialOk) ? `（うち一部でよい ${r.partial.filter((x) => x.v.partialOk).length}）` : ""}・台帳で作りかけ ${b.in_ledger}・迷う ${b.unsure}・入っている ${b.in}・考え方 ${b.principle}${r.conflicts.length ? `・食い違いの候補 ${conf.length}` : ""}）`,
     ...r.notBuilt.slice(0, top).map(({ d, v }) => `- 作っていない｜P${d.priority ?? "-"}｜${maskNames(d.title).slice(0, 70)}｜${d.src === "kb" ? `KB ${d.kbId!.slice(0, 8)}` : d.src}｜${v.why}`),
+    ...offLines(r, top),
   ];
+}
+
+/** 止めたまま・一部だけを決めの日からの日数つきで（古い順・★＝決めの向きが off かも・◎＝一部でよいの決め）。12/11 作業員D（統括役の頼み a・b） */
+export function offLines(r: Pick<DecisionsReflected, "offByAge" | "partial">, top = 10): string[] {
+  const src = (d: Decision) => (d.src === "kb" ? `KB ${d.kbId!.slice(0, 8)}` : d.src);
+  const days = (n: number | null) => (n == null ? "?日" : `${n}日`);
+  return [
+    ...r.offByAge.slice(0, top).map(({ d, v, days: n }) => `- 止めたまま${v.offHint ? "★" : ""}｜P${d.priority ?? "-"}｜${days(n)}｜${maskNames(d.title).slice(0, 60)}｜${src(d)}｜${v.why}`),
+    ...r.partial.slice(0, top).map(({ d, v, days: n }) => `- 一部だけ${v.partialOk ? "◎" : ""}｜P${d.priority ?? "-"}｜${days(n)}｜${maskNames(d.title).slice(0, 60)}｜${src(d)}｜${v.why}`),
+  ];
+}
+/** self-improve の coreFix に出す止めたままの上位（★を除く・3日超・古い順） */
+export function offFixTop(r: Pick<DecisionsReflected, "offByAge">, n = 3): string[] {
+  return r.offByAge.filter((x) => !x.v.offHint && (x.days ?? 0) > 3).slice(0, n)
+    .map(({ d, v, days }) => `止めたまま ${days}日: ${maskNames(d.title).slice(0, 50)}（${d.src === "kb" ? `KB ${d.kbId!.slice(0, 8)}` : d.src}・${v.switches.slice(0, 2).join("・") || v.why.slice(0, 30)}）→ 段上げか影の比べ`);
 }
 
 async function main() {
@@ -203,7 +248,7 @@ async function main() {
   const r = await checkDecisionsReflected(sb, { conflicts: flag("conflicts"), llm: flag("llm"), capUsd: Number(arg("cap-usd", "0.3")) });
   console.log(decisionsMorningLines(r, top).join("\n"));
   console.log(`\n出どころ別: ${Object.entries(r.bySrc).map(([k, v]) => `${k} ${Object.entries(v).filter(([, n]) => n).map(([s, n]) => `${STATUS_JA[s as Status]} ${n}`).join("・")}`).join("／")}`);
-  console.log(`\n止めたまま（影の比べ・段上げの候補・上位 ${top}）:\n${r.builtOff.slice(0, top).map(({ d, v }) => `- P${d.priority ?? "-"}｜${maskNames(d.title).slice(0, 60)}｜${v.why}`).join("\n")}`);
+  console.log(`\n名簿の外（env だけ）のスイッチ: ${Object.entries(r.envClasses).map(([k, n]) => `${k} ${n}`).join("・") || "なし"}（A 既定 on／B 既定 off・戻す注記あり＝決めが off 側／C 既定 off・注記なし／V 値／? 読めない）`);
   if (r.conflicts.length) console.log(`\n食い違いの候補（近さ 0.90 以上・${r.conflicts.length}組${flag("llm") ? `・DeepSeek ${r.usage.calls}回 $${r.usage.usd.toFixed(4)}` : ""}）:\n${r.conflicts.filter((c) => !c.llm || /食い違/.test(c.llm)).slice(0, top).map((c) => `- ${c.cos}｜${c.a}「${maskNames(c.ta).slice(0, 40)}」×${c.b}「${maskNames(c.tb).slice(0, 40)}」${c.llm ? `→ ${c.llm}` : ""}`).join("\n")}`);
   if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ ...r, notBuilt: r.notBuilt.map((x) => ({ key: x.d.key, title: maskNames(x.d.title), p: x.d.priority, why: x.v.why })), builtOff: r.builtOff.map((x) => ({ key: x.d.key, title: maskNames(x.d.title), p: x.d.priority, why: x.v.why, switches: x.v.switches, ledger: x.v.ledger })), unsure: r.unsure.map((x) => ({ key: x.d.key, title: maskNames(x.d.title), p: x.d.priority, why: x.v.why })) }, null, 1));
   if (arg("md")) writeFileSync(arg("md"), [`# 決めたのに入っていない（${new Date().toISOString().slice(0, 16)}）`, ...decisionsMorningLines(r, 1000), "", "## 止めたまま（影の比べ・段上げの候補）", ...r.builtOff.map(({ d, v }) => `- P${d.priority ?? "-"}｜${maskNames(d.title).slice(0, 80)}｜${v.why}${v.ledger.length ? `｜台帳 #${v.ledger.join(",#")}` : ""}`)].join("\n"));

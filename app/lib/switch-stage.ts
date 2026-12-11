@@ -401,6 +401,12 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "TWO_STAGE_KEEP_BRAIN_AIX", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（B21・竹内さん「ブレイン基準で連携」）: ブレインの AIX を2段の約束に書き換えない種類だけ材料に下げる
   { name: "TWO_STAGE_KEEP_AIX_AFTER_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（B21 の目読み）: 会話の最後がこちらのピックアップの約束（後にお客様の発言なし）の番は、ブレインの物件の AIX を約束に書き換えない
   { name: "CURRENT_PROPERTY_CARRY", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（鮮度で戻る17番）: お客様の発言が空・お礼だけで間に別の物件が無い番は current_property に前の番の物件を持ち越す
+  // 2026-12-11 作業員D（統括役・台帳 on と本番 off の照らし (b)）: 段の表は 12/09 の振り分け (a) から all なのに env だけで読んでいて効いていなかった5本（根本①）
+  { name: "BRAIN_INPUT_KEY_STRICT", defaultStage: { kind: "off" } }, // #115 同じ入力の番はブレインの判断を使い回す（強制の読み直しでも鍵が同じなら）
+  { name: "UNSEND_REFRESH", defaultStage: { kind: "off" } }, // #118 お客様の送信の取り消しで判断と下書きを片付けて分析し直す
+  { name: "CHECK_FORM_VACATING_HOLD", defaultStage: { kind: "off" } }, // #207 退去予定の締めのお部屋抑えは申込が入りそうな時だけ（竹内さんの決定 No.16）
+  { name: "PROMISE_RESTATE_MARK", defaultStage: { kind: "off" } }, // #442 同じ約束を何度も言う下書きに印（書き手の注記）
+  { name: "PROMISE_KIND_WIDE", defaultStage: { kind: "off" } }, // #665 約束の種類の網の穴（見張りと B1）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

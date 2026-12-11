@@ -78,3 +78,64 @@ export function stageCoverage(envSwitches: readonly string[], staged: ReadonlySe
   for (const x of envSwitches) { if (NOT_PART_SWITCH_RE.test(x)) continue; (staged.has(x) ? s : allow.has(x) ? a : f).push(x); }
   return { staged: s, allowed: a, fresh: f };
 }
+
+// ── 段の表にあるのに env だけで読む（静かな網・2026-12-11 作業員D・統括役の頼み）
+//   12/11 朝: 台帳 on・本番 off の30行を照らすと、段の表（rollout_overrides）は 12/09 から all なのにコードが env の =on だけで読んでいて
+//   本番で効いていない物が6本あった（#115・#118・#207・#442・#665・#812）。表に段を書いても届かない＝根本①「決めたのに届いていない」の同じ根。
+//   表にある名前のうち、コードが env だけで読む物（段階の読みが1つも無い）と、stageOn に空の表 [] を渡す物（表を読まない）を数えて朝の1枚に出す。
+//   読むのはコード（app/lib・app/api）と表の名前・段だけ（DB の重い読みなし・LLM なし）。
+/** 1つのファイルの中で env から読むスイッチの名前（形を問わない: env.X・env["X"]） */
+export function envReadNamesInCode(code: string): string[] {
+  const out = new Set<string>();
+  for (const m of code.matchAll(/\benv\.([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b|\benv\[\s*["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]\s*\]/g)) out.add(m[1] ?? m[2]);
+  return [...out].sort();
+}
+/** stageOn("X", 会話, env, []) の形＝表を渡していない（表の段が届かない・自動返信の関所 AUTO_GATE_* の形） */
+export function emptyTableStageOnNames(code: string): string[] {
+  return [...new Set([...code.matchAll(/\bstageOn\(\s*["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`][^()]*?,\s*\[\s*\]\s*\)/g)].map((m) => m[1]))].sort();
+}
+export type StageReach = { envRead: Set<string>; stagedRead: Set<string>; emptyTable: Set<string> };
+/** 1つのファイルの本文から段の届き方を足す（純関数・scanStageReach と試験が使う） */
+export function addStageReach(r: StageReach, code: string): StageReach {
+  for (const s of envReadNamesInCode(code)) r.envRead.add(s);
+  for (const s of stagedSwitchesInCode(code)) r.stagedRead.add(s);
+  for (const s of stagedOnNamesInCode(code)) r.stagedRead.add(s);
+  for (const s of emptyTableStageOnNames(code)) r.emptyTable.add(s);
+  return r;
+}
+export function scanStageReach(dirs: readonly string[]): StageReach {
+  const r: StageReach = { envRead: new Set(), stagedRead: new Set(), emptyTable: new Set() };
+  const walk = (d: string) => {
+    let names: string[] = []; try { names = readdirSync(d); } catch { return; }
+    for (const f of names) {
+      if (f === "__tests__" || f === "node_modules") continue;
+      const p = join(d, f); let st; try { st = statSync(p); } catch { continue; }
+      if (st.isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) { try { addStageReach(r, readFileSync(p, "utf8")); } catch { /* 読めない物は飛ばす */ } }
+    }
+  };
+  for (const d of dirs) walk(d);
+  return r;
+}
+/** 表で段が読まれる名前か（段階の読みがあり、空の表で読む形ではない）。switch-life が表の段を重ねてよい名前 */
+export function tableReaches(name: string, reach: StageReach): boolean {
+  return reach.stagedRead.has(name) && !reach.emptyTable.has(name);
+}
+export type OverrideEnvOnly = { name: string; stage: string; how: "env_only" | "empty_table" };
+/** 段の表にあるのに表が届かない名前（純関数）。コードに出ない名前（消した部品）は数えない */
+export function overrideEnvOnly(table: ReadonlyArray<{ switch_name: string; stage: string }>, reach: StageReach): OverrideEnvOnly[] {
+  const out: OverrideEnvOnly[] = [];
+  for (const t of table) {
+    const n = t.switch_name;
+    if (reach.emptyTable.has(n)) out.push({ name: n, stage: String(t.stage), how: "empty_table" });
+    else if (reach.envRead.has(n) && !reach.stagedRead.has(n)) out.push({ name: n, stage: String(t.stage), how: "env_only" });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+/** 朝の1枚の行（表で off の物は効かなくても害が無いので、on 側の段＝all・pct・yuma を先に数える） */
+export function overrideEnvOnlyLines(rows: readonly OverrideEnvOnly[], top = 10): string[] {
+  const live = rows.filter((r) => !/^off$/i.test(r.stage));
+  return [
+    `### 芯: 段の表にあるのに env だけで読む（表が届かない ${live.length}・表で off ${rows.length - live.length}）`,
+    ...live.slice(0, top).map((r) => `- ${r.name}=${r.stage}｜${r.how === "empty_table" ? "stageOn に空の表 [] を渡している" : "env の値だけで読む（stagedOn／stagedOnGlobal が無い）"}→ 段階で読む口に直す`),
+  ];
+}

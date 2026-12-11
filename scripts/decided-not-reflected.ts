@@ -1,3 +1,8 @@
+// 退役・check-decisions-reflected へ寄せた（12/11）
+//   2026-12-11 作業員D（統括役の頼み）: ★（決めの向きが off かも・offDecisionHint）・名簿の外の A/B/C 分け（classifyEnvSwitch）・決めの行（isDecisionRow）・
+//   pct を一部だけに分ける見方は scripts/lib/decisions-reflected.ts と scripts/check-decisions-reflected.ts（毎朝 self-improve）へ寄せた。
+//   このファイルはどこからも呼ばれない。消さずに残す（関数は lib から読み直すだけ・手で回すことはできる）。
+//
 // scripts/decided-not-reflected.ts — 根本①「決めたのに届いていない」を毎朝見つける（スイッチの段だけを見る・DB 読みだけ）
 //
 // 2026-12-10 作業員F（統括役の頼み・見回り 04:11）: 設計知見の現行 P0/P1 の竹内さんの決め（題が【決定】／【絶対・最優先】、または
@@ -12,70 +17,23 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageOf, type RolloutOverride, type Stage } from "../app/lib/rollout";
+import { offDecisionHint, switchesNear, classifyEnvSwitch, isDecisionRow as isDecisionRowLib, BUILD_STATE_RE, OFF_DECISION_RE, type EnvClass } from "./lib/decisions-reflected";
+export { offDecisionHint, classifyEnvSwitch, BUILD_STATE_RE, OFF_DECISION_RE, type EnvClass };
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => argv.includes(`--${k}`);
 const TOP = Number(arg("top", "40"));
 
-const DECIDED_RE = /竹内さん.{0,12}(?:決め|決定|承認)/;
-const SWITCH_RE = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
-/** スイッチ名でない大文字の語（環境・鍵・表の名前など） */
-const NOT_SWITCH = /^(?:NEXT_PUBLIC_|SUPABASE_|DEEPSEEK_API|OPENAI_API|ANTHROPIC_API|CRON_SECRET|LLM_TEST_|EXAM_|VERCEL_|LINE_CHANNEL|GOOGLE_)/;
-/**
- * ★（決めの向きが off かも）の手がかり。2026-12-10 作業員F（統括役の頼み）: 「既定 off」「戻す時は 名=off」「まだ off のまま」は**作りの状態**で、
- *   決めの向きではない（12/10 朝の★10 を目で読むと全部 on 側の決めだった）。作りの状態の言い方を先に消し、残りに「off／止める／入れない…と決め」の形がある時だけ★
- */
-export const BUILD_STATE_RE = /(?:まだ\s*)?既定\s*(?:は\s*)?off(?:\s*のまま)?|(?:戻す|止める|戻し|止め)(?:時|には|なら|方)?[はに]?\s*[:：]?\s*[A-Z][A-Z0-9_]*\s*=\s*off|[A-Z][A-Z0-9_]*\s*=\s*off\s*で(?:戻す|戻せる|止める|止まる|確かめる)|まだ\s*off\s*のまま|off\s*のまま(?:で)?(?:試験|待ち|作り)/g;
-export const OFF_DECISION_RE = /(?:off|止め|やめ|入れない|戻す|戻し|外す|使わない)[^。\n]{0,12}(?:と決め|と決定|決めた|でよい|のまま(?:にする|とする|でよい))/;
-/** スイッチの近くの文が「決めの向きが off」を言っているか（作りの状態の言い方は数えない） */
-export function offDecisionHint(near: string): boolean {
-  return OFF_DECISION_RE.test(String(near ?? "").replace(BUILD_STATE_RE, " "));
-}
-
 export type Row = { id: string; title: string; insight: string | null; rationale: string | null; context: string | null; priority: number | null; created_at: string };
 export type Hit = { id8: string; sw: string; stage: string; inList: boolean; offHint: boolean; day: string; title: string };
 
 export function stageLabel(s: Stage): string { return s.kind === "pct" ? `pct:${s.pct}` : s.kind; }
-/** 決めの行か（題の札・または竹内さんの決め／決定／承認の言葉） */
-export function isDecisionRow(r: Pick<Row, "title" | "insight" | "context">): boolean {
-  const t = String(r.title ?? "");
-  return t.startsWith("【決定】") || t.startsWith("【絶対・最優先】") || DECIDED_RE.test(`${t}\n${r.insight ?? ""}\n${r.context ?? ""}`);
-}
-/** 文に出るスイッチ名（重複なし）と、その近く（前後60字）に「決めの向きが off」の手がかりがあるか（作りの状態の言い方は数えない） */
-export function switchesIn(text: string): Array<{ sw: string; offHint: boolean }> {
-  const out = new Map<string, boolean>();
-  for (const m of String(text ?? "").matchAll(SWITCH_RE)) {
-    const sw = m[0];
-    if (NOT_SWITCH.test(sw)) continue;
-    // 同じ文（。と改行で区切る）の中だけ・前後60字まで（隣の文の決めを拾わない）
-    const at = m.index ?? 0;
-    const lo = Math.max(at - 60, text.lastIndexOf("。", at) + 1, text.lastIndexOf("\n", at) + 1);
-    const ends = [text.indexOf("。", at + sw.length), text.indexOf("\n", at + sw.length)].filter((x) => x >= 0);
-    const near = text.slice(lo, Math.min(at + sw.length + 60, ...(ends.length ? ends : [text.length])));
-    out.set(sw, (out.get(sw) ?? false) || offDecisionHint(near));
-  }
-  return [...out].map(([sw, offHint]) => ({ sw, offHint }));
-}
+/** 決めの行か（lib に寄せた） */
+export function isDecisionRow(r: Pick<Row, "title" | "insight" | "context">): boolean { return isDecisionRowLib(r); }
+/** 文に出るスイッチ名と近くの★（lib の switchesNear に寄せた） */
+export function switchesIn(text: string): Array<{ sw: string; offHint: boolean }> { return switchesNear(text); }
 
-/**
- * 名簿の外（env だけで読む）スイッチの分け（2026-12-10 作業員F・統括役の頼み）。本番の env に名前が無い時、コードの既定で分ける:
- *   A＝既定 on（!== "off"・flagOn 等）＝決めは届いている／B＝既定 off だがコードの注記が「戻す: 名=on」＝決めが off 側（止める決め）／
- *   C＝既定 off で戻す注記も無い＝決めが届いていない候補／V＝数や語の値（既定の値で動く）／?＝読み方が分からない（目で読む）
- */
-export type EnvClass = "A" | "B" | "C" | "V" | "?";
-export function classifyEnvSwitch(name: string, codeLines: ReadonlyArray<string>): EnvClass {
-  const readRe = new RegExp(`env\\.${name}\\b|env\\[["']${name}["']\\]`);
-  const reads = codeLines.filter((l) => readRe.test(l));
-  const revertRe = new RegExp(`戻す[^。]{0,40}${name}=on`);
-  const revert = codeLines.some((l) => revertRe.test(l));
-  const offDefault = reads.some((l) => /[!=]==\s*"on"|isOnSwitch\(/.test(l));
-  const onDefault = reads.some((l) => /!==\s*"off"|===\s*"off"|flagOn\(/.test(l));
-  if (offDefault && !onDefault) return revert ? "B" : "C";
-  if (onDefault && !offDefault) return "A";
-  if (reads.some((l) => /Number\(|parseInt|parseFloat|===\s*"[a-z]+"/.test(l))) return "V";
-  return "?";
-}
 /** スイッチ名 → それが出るコードの行（env を読む行と注記） */
 const codeLinesBySwitch = new Map<string, string[]>();
 function codeSwitchNames(root: string): Set<string> {
