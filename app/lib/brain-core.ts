@@ -3130,7 +3130,7 @@ ${catalogBlockWithPickerMap(brainScene, { sceneUncertain: brainSceneUncertain })
   ]);
   const isAixStateMatch = (state: string | null): boolean =>
     !!state && actionCandidates.some((c) => state === c || state.startsWith(c + "_"));
-  const ragKnowledge = ragKnowledgeRaw
+  const ragKnowledge = (await (async () => { try { const m = await import("@/app/lib/rag-knowledge-screening"); return m.dropScreeningKnowledge(ragKnowledgeRaw, typedMessages.filter((x) => x.sender === "customer").map((x) => x.text), m.ragKnowledgeSkipScreeningOn()); } catch { return ragKnowledgeRaw; } })()) // 2026-12-12 作業員R3（q175・RAG_KNOWLEDGE_SKIP_SCREENING 既定 off）: お客様が審査の事情を書いていない会話は網に当たるナレッジの行を外す
     .filter((k) => k.similarity >= 0.55 && !!k.content && !ragAlreadyInjected.has(k.content as string))
     .sort((a, b) => {
       const aAix = isAixStateMatch(a.conversation_state) ? 1 : 0;
