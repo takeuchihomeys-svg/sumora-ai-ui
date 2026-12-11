@@ -14,7 +14,20 @@ export function screeningStaticExtraOn(env: Record<string, string | undefined> =
 }
 
 /** 取り除く決まった文（testMode のログで当たった文だけ・出どころのファイルを添える）。8字未満は置かない（お客様の文と重なり得る） */
+// 2026-12-12 作業員R3（統括役の頼み・W18 の夜の試験で brain_fresh が止まる根）: 12/10 20時〜12/12 0時の試験の出力 117本（exam-queue/results/*.out.log の
+//   llm-alt「本文に審査の事情」の line）で、こちらの決まった文に当たった物だけ。お客様の値・他の会話の事情（RAG・Brain戦略・DB のナレッジの文）は入れない。
+//   回数はその出力での当たり（重なりあり）。12/11 晩の c-dirfull-d-1211（W18 の確かめ）も brain_fresh が「出所」で 58回止まっていた
 const EXTRA_RAW: string[] = [
+  // app/lib/check-order.ts T2_question_fact の missing（確かめる順番・今の番の材料）。brain_fresh／brain_full が「出所」で前科に当たる（約230回）
+  "答えの出所（会話・資料・会社の事実のどれにあるか）",
+  // app/lib/check-order-guide.ts GUIDE_WHY.T8_cost の why（確かめる順番の「なぜ」）。brain_fresh が「出所」で前科に当たる（約110回）
+  "対象の物件が決まっているか・会社の事実で答えられるかで、答えの出所が変わる",
+  // app/lib/line-reply-prompts.ts SCREENING_BAN の allowNote（🚫 proposing／viewing フェーズ 絶対禁止ルール）。reply_generate が「滞納」で当たる（約140回）
+  "お客様が審査・保証会社・滞納歴・職業・収入の不安を自ら発言した場合のみ可",
+  // app/lib/line-reply-prompts.ts パターンK1 の1行。reply_generate が「夜職」で当たる（14回）
+  "審査ハードル高い顧客（夜職・過去滞納歴・保証人なし）には STEP 2 と STEP 3 の間に「独立系保証会社でのご審査が可能です」を挟む",
+  // aix_desk_cards（KB 72b25e63 の題＝竹内さんの決定の札・DB）。aix_desk_consult が「名義貸し」で当たる（約85回）。札は DB なのでログに出た所まで
+  "竹内さんの決定: 名義貸し・審査面で怪しい話は AIX【電話をかける】で電話して状況と",
 ];
 export const SCREENING_STATIC_TEXTS_EXTRA: readonly string[] = EXTRA_RAW.filter((s) => typeof s === "string" && s.length >= 8);
 
