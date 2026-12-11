@@ -34,6 +34,7 @@ import { secondaryNeedOf } from "@/app/lib/condition-reading";
 import { readClosingGaps } from "@/app/lib/closing-target";
 import { jstParts } from "@/app/lib/jst-date";
 import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
+import { guardCommuteMode } from "@/app/lib/commute-mode-guard"; // 2026-12-11 作業員C（自転車・徒歩の分を通勤の欄に入れない）
 
 export const maxDuration = 300;
 
@@ -208,6 +209,14 @@ async function applyBrainConditionChange(
     if (g.notes.length) console.log(JSON.stringify({ tag: "bg-async:condition-guards", convId, notes: g.notes }));
   }
 
+  // 2026-12-11 作業員C（COMMUTE_MODE_GUARD・既定 on）: 発言の自転車・徒歩の起点と同じ駅は、通勤の欄（電車の分）に書かない（app/lib/commute-mode-guard.ts）
+  {
+    const cmg = guardCommuteMode(extracted, targetMessage);
+    if (cmg.dropped) {
+      delete extracted.commute_station; delete extracted.commute_minutes;
+      console.log(JSON.stringify({ tag: "commute_mode_dropped", path: "bg-async", convId, mode: cmg.mode, station: cmg.station }));
+    }
+  }
   // 2026-09-30 入口の関所: 新しく足す値のうち地名でない語・条件の部分に根拠の無い語・物件の話にだけある値を落とす（今ある値は消さない）
   {
     const gg = gateExtractedConditions(extracted, turn, pc as Record<string, unknown> | null);
