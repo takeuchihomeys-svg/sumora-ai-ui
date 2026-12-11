@@ -7,7 +7,7 @@
 import { useMemo, useState } from "react";
 import { useClientStagesVersion } from "@/app/components/WantChips";
 import {
-  checkResultAixOfferOn, staffResultTypedNudgeOn, checkResultOfferOf, staffResultTypedNudgeOf, checkResultOfferLabel, type OfferMsg,
+  checkResultAixOfferOn, staffResultTypedNudgeOn, checkResultPickFromResultOn, checkResultOfferOf, staffResultTypedNudgeOf, checkResultOfferLabel, type OfferMsg,
 } from "@/app/lib/check-result-offer";
 
 export default function CheckResultAixOffer({ conversationId, messages, replyDraft, draftIsAi, onOpen }: {
@@ -22,7 +22,9 @@ export default function CheckResultAixOffer({ conversationId, messages, replyDra
   const nudgeOn = stagesV >= 0 && staffResultTypedNudgeOn(undefined, conversationId);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const recent = useMemo(() => messages.slice(-12), [messages]);
-  const nudge = useMemo(() => (nudgeOn && replyDraft.trim().length >= 8 ? staffResultTypedNudgeOf(recent, replyDraft, draftIsAi) : null), [nudgeOn, recent, replyDraft, draftIsAi]);
+  // 2026-12-12 作業員R2（CHECK_RESULT_PICK_FROM_RESULT・既定 off）: ピッカーを結果の文から読む
+  const fromResult = stagesV >= 0 && checkResultPickFromResultOn(undefined, conversationId);
+  const nudge = useMemo(() => (nudgeOn && replyDraft.trim().length >= 8 ? staffResultTypedNudgeOf(recent, replyDraft, draftIsAi, { fromResult }) : null), [nudgeOn, recent, replyDraft, draftIsAi, fromResult]);
   const offer = useMemo(() => (offerOn && !nudge ? checkResultOfferOf(recent, { text: replyDraft, isAi: draftIsAi }) : null), [offerOn, nudge, recent, replyDraft, draftIsAi]);
   const o = nudge ?? offer;
   const key = `${conversationId ?? ""}:${recent.length}:${o?.kind ?? ""}`;
