@@ -14,8 +14,26 @@ import { addDemoted, type DemotedOverride } from "./override-demote";
 
 type Env = Record<string, string | undefined>;
 export const twoStageKeepBrainAixOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("TWO_STAGE_KEEP_BRAIN_AIX", env, STAGE_OFF);
-/** 下げてよい2段の種類（30日で悪くなる番が0の種類）。env TWO_STAGE_KEEP_BRAIN_AIX_KINDS=a,b で上書き（試験で広げる） */
-export const KEEP_BRAIN_AIX_KINDS_DEFAULT: readonly string[] = ["check_question", "pickup"];
+/** 下げてよい2段の種類（30日で悪くなる番が0の種類）。env TWO_STAGE_KEEP_BRAIN_AIX_KINDS=a,b で上書き（試験で広げる）
+ * 2026-12-12 作業員R1（統括役・悪くなる51番の目読み）: check_question を既定から外した。
+ *   数え直し（同じ番の判断の行を1つに・約束→AIX は「直る」でなく約束が要った番・手打ちの返信だけ＝道は返信）で check_question は
+ *   すぐ AIX 2（うち1は お客様の新しい発言の無い番＝下の「お客様の新しい発言なし」で拾う）／手打ちの返信だけ 2（110b3053 11-17「そうなんですか💦 わかりました😢」・
+ *   5760594f 12-01 家賃の引き落としの問い）＝AIX のままにすると道が外れる番が0でない。pickup は すぐ AIX 1・返信 0 のまま。 */
+export const KEEP_BRAIN_AIX_KINDS_DEFAULT: readonly string[] = ["pickup"];
+// 2026-12-12 作業員R1: 「お客様の新しい発言なし」の線（TWO_STAGE_KEEP_AIX_NO_CUSTOMER_TURN・既定 off・種類を問わない）。
+//   悪くなる51番（重複を除き46番）は全部、お客様の発言にスタッフが約束の返信を手で打った番（竹内さんの決め d9dbb756・dbc0038a どおり＝本当に悪くなる）。
+//   お客様の発言の特徴（連投・URL・問い・時刻・直前の約束・同じ AIX からの間）では pickup_unless_ack・brought_both の直る／悪くなるは分けられなかった。
+//   分けられたのは「最後のこちらの発言の後にお客様の新しい発言が無い番」（朝の見直し・こちらの送信の後の判断）だけ: すぐ AIX 5・約束の返信 0・手打ち 0・一手なし 20。
+//   約束の返信は「お客様の発言への返事」なので、返す発言が無い番に約束を作るのは前提が無い。「約束が最後」（after_promise）はこの線の一部。
+export const twoStageKeepAixNoCustomerTurnOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("TWO_STAGE_KEEP_AIX_NO_CUSTOMER_TURN", env, STAGE_OFF);
+/** 最後のこちらの発言（AIX の文・画像を含む）の後にお客様の発言が無いか（messages は新しい順・空の文は飛ばす・会話が空なら false） */
+export function noCustomerTurnSinceOurs(messagesNewestFirst: readonly { sender: string; text: string | null }[] | null | undefined): boolean {
+  for (const m of messagesNewestFirst ?? []) {
+    if (!String(m.text ?? "").trim()) continue;
+    return m.sender !== "customer";
+  }
+  return false;
+}
 export function keepBrainAixKinds(env: Env = typeof process !== "undefined" ? process.env : {}): string[] {
   const raw = (env.TWO_STAGE_KEEP_BRAIN_AIX_KINDS ?? "").trim();
   return raw ? raw.split(",").map((x) => x.trim()).filter(Boolean) : [...KEEP_BRAIN_AIX_KINDS_DEFAULT];
@@ -56,19 +74,21 @@ export function twoStageKindOf(source: string | null | undefined): string | null
 export function twoStageUnlessBrainAix<V extends { source: string }>(i: {
   twoStage: V; llmOwnAix: string | null; finalAix: string | null; decisionSource: string | null; firstContact?: boolean; postApply?: boolean;
   demoted: DemotedOverride[]; marks?: Record<string, number>; conversationId?: string | null; env?: Env;
-  /** 会話（新しい順）。渡された時だけ「約束が最後」（TWO_STAGE_KEEP_AIX_AFTER_PROMISE）を見る */
+  /** 会話（新しい順）。渡された時だけ「約束が最後」（TWO_STAGE_KEEP_AIX_AFTER_PROMISE）・「お客様の新しい発言なし」（TWO_STAGE_KEEP_AIX_NO_CUSTOMER_TURN）を見る */
   messagesNewestFirst?: readonly Msg[] | null; nowMs?: number;
 }): V | null {
-  const byKind = twoStageKeepBrainAixOn(i.env), afterPromise = twoStageKeepAixAfterPromiseOn(i.env);
-  if ((!byKind && !afterPromise) || !i.llmOwnAix || !i.finalAix || i.llmOwnAix !== i.finalAix) return i.twoStage;
+  const byKind = twoStageKeepBrainAixOn(i.env), afterPromise = twoStageKeepAixAfterPromiseOn(i.env), noCust = twoStageKeepAixNoCustomerTurnOn(i.env);
+  if ((!byKind && !afterPromise && !noCust) || !i.llmOwnAix || !i.finalAix || i.llmOwnAix !== i.finalAix) return i.twoStage;
   if (i.firstContact || i.postApply || /first_contact/.test(`${i.decisionSource ?? ""} ${i.twoStage.source}`)) return i.twoStage;
   const kind = twoStageKindOf(i.twoStage.source);
   if (!kind) return i.twoStage;
   const viaKind = byKind && keepBrainAixKinds(i.env).includes(kind);
   const viaPromise = !viaKind && afterPromise && KEEP_AIX_AFTER_PROMISE_KINDS.includes(kind) && promiseIsLast(i.messagesNewestFirst, i.nowMs);
-  if (!viaKind && !viaPromise) return i.twoStage;
-  addDemoted(i.demoted, { family: "two_stage_promise", src: `${i.twoStage.source}(${viaPromise ? "after_promise" : "brain_aix"})`, would: "promise", brain: i.finalAix });
-  if (i.marks) i.marks[viaPromise ? "two_stage_keep_aix_after_promise" : "two_stage_keep_brain_aix"] = 1;
-  console.log(JSON.stringify({ tag: "brain:two-stage-keep-brain-aix", conversationId: i.conversationId ?? null, src: i.twoStage.source, aix: i.finalAix, via: viaPromise ? "after_promise" : "kind" }));
+  const viaNoCust = !viaKind && !viaPromise && noCust && noCustomerTurnSinceOurs(i.messagesNewestFirst);
+  if (!viaKind && !viaPromise && !viaNoCust) return i.twoStage;
+  const via = viaPromise ? "after_promise" : viaNoCust ? "no_customer_turn" : "brain_aix";
+  addDemoted(i.demoted, { family: "two_stage_promise", src: `${i.twoStage.source}(${via})`, would: "promise", brain: i.finalAix });
+  if (i.marks) i.marks[viaPromise ? "two_stage_keep_aix_after_promise" : viaNoCust ? "two_stage_keep_aix_no_customer_turn" : "two_stage_keep_brain_aix"] = 1;
+  console.log(JSON.stringify({ tag: "brain:two-stage-keep-brain-aix", conversationId: i.conversationId ?? null, src: i.twoStage.source, aix: i.finalAix, via: viaPromise ? "after_promise" : viaNoCust ? "no_customer_turn" : "kind" }));
   return null;
 }

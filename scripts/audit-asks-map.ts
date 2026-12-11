@@ -17,6 +17,8 @@ const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}
 const flag = (k: string) => process.argv.includes(`--${k}`);
 // 2026-12-09 作業員L2（統括役の頼み・費用の細分化）: ASKS_COST_LEAF=on（既定 off）で費用の問いを葉に分けて数える（聞き返しは同じ葉だけ）
 //   晩の仕事（scripts/lib/exam-night-jobs.ts）は 12/09 から --cost-leaf を付けて回す（統括役の OK・費用0・1週見る）。env の ASKS_COST_LEAF=on でも同じ
+// 2026-12-12 作業員R1: ASKS_REASK_STRICT=on か --reask-strict（既定 off）で聞き返しを厳しく照らす（scripts/lib/asks-map.ts の sameThingStrict・14日）
+const REASK_STRICT = (process.env.ASKS_REASK_STRICT ?? "").trim().toLowerCase() === "on" || process.argv.includes("--reask-strict");
 const COST_LEAF = (process.env.ASKS_COST_LEAF ?? "").trim().toLowerCase() === "on" || process.argv.includes("--cost-leaf");
 
 (async () => {
@@ -38,7 +40,7 @@ const COST_LEAF = (process.env.ASKS_COST_LEAF ?? "").trim().toLowerCase() === "o
       const aix = ((ax ?? []) as Array<{ aix_type: string | null; created_at: string; sent_at: string | null }>).filter((a) => a.aix_type).map((a) => ({ aix_type: String(a.aix_type), at: a.sent_at ?? a.created_at }));
       const { data: dov } = await sb.from("deal_outcomes").select("applied_at").eq("conversation_id", c.id).not("applied_at", "is", null).order("applied_at", { ascending: true }).limit(1);
       const appliedAt = ((dov ?? [])[0] as { applied_at?: string } | undefined)?.applied_at ?? null; // 2026-12-02 未明: 申込の後の区間の切れ目（成約の記録）
-      maps.push(asksMapOf({ costLeaf: COST_LEAF, msgs, aix, nowMs: Date.parse(msgs[msgs.length - 1].at), appliedAt }));
+      maps.push(asksMapOf({ costLeaf: COST_LEAF, reaskStrict: REASK_STRICT, msgs, aix, nowMs: Date.parse(msgs[msgs.length - 1].at), appliedAt }));
     }
   } else {
     const cwd = arg("cwd", process.cwd());
@@ -48,7 +50,7 @@ const COST_LEAF = (process.env.ASKS_COST_LEAF ?? "").trim().toLowerCase() === "o
       const atMs = Date.parse(p.at); if (!Number.isFinite(atMs)) continue;
       const msgs = (p.context ?? []).map((m) => ({ sender: m.s, text: m.t, at: new Date(atMs - m.ago * 60_000).toISOString(), isAix: !!m.aix }));
       const aix = (p.ledger?.aix_usage_logs ?? []).map((x) => x.row).filter((r): r is { aix_type: string; created_at: string; sent_at?: string | null } => !!r?.aix_type && !!r.created_at).map((r) => ({ aix_type: r.aix_type, at: r.sent_at ?? r.created_at }));
-      maps.push(asksMapOf({ costLeaf: COST_LEAF, msgs, aix, nowMs: atMs }));
+      maps.push(asksMapOf({ costLeaf: COST_LEAF, reaskStrict: REASK_STRICT, msgs, aix, nowMs: atMs }));
     }
   }
   const t = asksMapTally(maps);

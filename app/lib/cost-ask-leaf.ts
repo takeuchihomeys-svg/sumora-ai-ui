@@ -33,9 +33,13 @@ const LEAVES: ReadonlyArray<{ leaf: CostLeaf; re: RegExp }> = [
   { leaf: "費用の不安・高い", re: /高(?:い|く|め|すぎ)|かかり(?:ます|そう)ね|厳し(?:い|そう)|予算オーバー|足りな/ },
 ];
 
-/** 費用の問いの葉（純関数）。quote はお客様の字のまま */
-export function costLeafOf(quote: string | null | undefined): CostLeaf {
+// 2026-12-12 作業員R1（ASKS_REASK_STRICT の時だけ）: 「すぐ入居ができて初期費用無料で家賃は8.5までで1DK…の物件など」（6b7d6536 11/06）・
+//   「初期費用無料のところもあると見たのですが、そんな物件あるんですか」は金額を聞く問いでなく、費用の条件で探す頼み
+const SEARCH_FREE_RE = /(?:無料|0円|ゼロ|かからない|かからず)[^。？?]{0,40}(?:物件|お部屋|部屋|ところ|とこ)|(?:物件|お部屋|部屋|ところ|とこ)[^。？?]{0,6}(?:など|とか)(?:は|って)?(?:ない|あり|ござい)/;
+/** 費用の問いの葉（純関数）。quote はお客様の字のまま。o.strict（ASKS_REASK_STRICT）で無料・条件の探す頼みを先に当てる（他社・交渉が当たる時は今まで通り） */
+export function costLeafOf(quote: string | null | undefined, o: { strict?: boolean } = {}): CostLeaf {
   const q = String(quote ?? "").normalize("NFKC");
+  if (o.strict && SEARCH_FREE_RE.test(q) && !LEAVES.slice(0, 2).some((x) => x.re.test(q))) return "費用の条件で探す";
   return LEAVES.find((x) => x.re.test(q))?.leaf ?? "金額を聞く（初期費用・見積）";
 }
 
@@ -58,6 +62,6 @@ export const COST_LEAF_MOVE: Readonly<Record<CostLeaf, { aix: string | null; sta
 };
 
 /** 頼み事の地図の数え（ASKS_COST_LEAF）: 費用の問い2つが同じ葉か（違う葉なら聞き返しに数えない） */
-export function sameCostLeaf(a: string | null | undefined, b: string | null | undefined): boolean {
-  return costLeafOf(a) === costLeafOf(b);
+export function sameCostLeaf(a: string | null | undefined, b: string | null | undefined, o: { strict?: boolean } = {}): boolean {
+  return costLeafOf(a, o) === costLeafOf(b, o);
 }

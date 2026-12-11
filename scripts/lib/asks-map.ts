@@ -28,6 +28,20 @@ export function sameThing(a: string, b: string): boolean {
   for (const w of A) if (B.has(w)) return true;
   return false;
 }
+// 2026-12-12 作業員R1（統括役・今日いちばん弱い所「費用」の聞き返し3を目読み）: 3つとも物差しの読み違い（ブレインの外れではない）。
+//   ① 漢字の続きで一般の語と動詞が1語になる（「初期費用教えて」→「初期費用教」・「初期費用知りたい」→「初期費用知」）＝別の物件の「ここの初期費用は」がどれも同じ事に見えた（110b3053・ad97cd40）。
+//   ② 何か月も前の問いと重なった（110b3053 は 05〜07月・6b7d6536 は 10/14 と 11/06）＝答えに満足しなかった聞き返しではなく、新しい頼み。
+//   → sameThingStrict（一般の語を先に除いてから語を切る）＋聞き返しは前の問いから REASK_WINDOW_MS 以内だけ（asksMapOf の reaskStrict・env ASKS_REASK_STRICT・既定 off）。
+const GENERIC_STEM_RE = /初期費用|費用|御?見積書?|お見積|金額|総額|家賃|賃料|管理費|共益費|内覧|内見|見学|空室|空き|募集|物件|お部屋|部屋|入居日|入居|審査|保証会社|保証|契約|手続/g;
+export const REASK_WINDOW_MS = 14 * 86_400_000;
+/** 同じ物件か同じ言葉か（厳しい版・純関数）: 一般の語を先に空白にしてから語を切る（「初期費用教えて」の「教」1字は語にならない）。
+ *  asksMapOf では今までの sameThing と両方当たる時だけ聞き返し（厳しい版だけで増える組＝「物件更新日」→「更新日」の f6e1d308 型の取り違えを足さない・30日で減るだけ） */
+export function sameThingStrict(a: string, b: string): boolean {
+  const cut = (t: string) => t.normalize("NFKC").replace(GENERIC_STEM_RE, " ");
+  return sameThing(cut(a), cut(b));
+}
+/** 聞き返しの照らしを厳しくするか（2026-12-12 作業員R1・既定 off） */
+export const asksReaskStrictOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.ASKS_REASK_STRICT ?? "").trim().toLowerCase() === "on";
 /** 2026-12-01 夜（統括役の頼み・数え方の 37 を減らす）: 「その他」の問いを細かい種類に分ける。種類ごとに答えになる AIX・こちらの文の印を持つ
  *  （A の unanswered-asks の種類はそのまま・その他だけここで分ける＝葉の sub に入れる） */
 export type OtherSub = "探す" | "物件の見立て" | "押さえ・申込" | "意味・言葉" | "更新・契約の中身";
@@ -95,7 +109,7 @@ export function applyCutOf(msgs: readonly MapMsg[], aix: readonly MapAix[]): str
 }
 /** 会話1本の葉（純関数）。今の番（最後のこちらの通より後のお客様の問い）は葉にしない。申込の後の区間（applyCutOf）の問いも葉にしない */
 /** o.costLeaf（2026-12-09 作業員L2・ASKS_COST_LEAF・既定 off）: 費用の問いを葉（金額・交渉・条件で探す…）に分け、聞き返しは同じ葉の時だけ数える・数えも費用・<葉> で分ける */
-export function asksMapOf(o: { msgs: readonly MapMsg[]; aix: readonly MapAix[]; nowMs: number; appliedAt?: string | null; costLeaf?: boolean }): AskLeaf[] {
+export function asksMapOf(o: { msgs: readonly MapMsg[]; aix: readonly MapAix[]; nowMs: number; appliedAt?: string | null; costLeaf?: boolean; /** 2026-12-12 作業員R1（ASKS_REASK_STRICT・既定 off）: 聞き返しは一般の語を除いて重なり・前の問いから14日以内だけ・費用の葉は無料の条件を「条件で探す」に */ reaskStrict?: boolean }): AskLeaf[] {
   const asc = [...o.msgs].filter((m) => Date.parse(m.at) <= o.nowMs).sort((a, b) => a.at.localeCompare(b.at));
   const lastOurAt = [...asc].reverse().find((m) => m.sender !== "customer")?.at ?? "";
   // 成約の記録（deal_outcomes.applied_at）があればそれも切れ目に（申込へ の AIX も記入欄も無い会話＝手続きを文で進めた会話に効く）
@@ -108,8 +122,9 @@ export function asksMapOf(o: { msgs: readonly MapMsg[]; aix: readonly MapAix[]; 
       // 聞き返し（2026-12-01 夜 統括役の条件で直した・前は同じ種類の問いが2回あれば数えて本番 266＝数え過ぎ）:
       //   前の同じ種類の問いに こちらが答えた（answered・kept）後に、同じ物件か同じ言葉（種類の一般の語を除いた語が重なる）でまた聞いた
       const reAsked = a.topic !== "other" && leaves.some((p) => p.topic === a.topic && (p.state === "answered" || p.state === "kept")
-        && asc.some((x) => x.sender !== "customer" && x.at > p.at && x.at < a.at) && sameThing(p.quote, a.quote)
-        && (!o.costLeaf || a.topic !== "cost" || sameCostLeaf(p.quote, a.quote)));
+        && asc.some((x) => x.sender !== "customer" && x.at > p.at && x.at < a.at) && sameThing(p.quote, a.quote) && (!o.reaskStrict || sameThingStrict(p.quote, a.quote))
+        && (!o.reaskStrict || Date.parse(a.at) - Date.parse(p.at) <= REASK_WINDOW_MS)
+        && (!o.costLeaf || a.topic !== "cost" || sameCostLeaf(p.quote, a.quote, { strict: o.reaskStrict })));
       const laterOurs = asc.filter((x) => x.sender !== "customer" && x.at > a.at);
       const laterAix = o.aix.filter((x) => x.at > a.at && Date.parse(x.at) <= o.nowMs);
       const txt = (xs: readonly MapMsg[]) => xs.map((x) => ({ text: String(x.text ?? "") }));
@@ -139,7 +154,7 @@ export function asksMapOf(o: { msgs: readonly MapMsg[]; aix: readonly MapAix[]; 
         const laterBlocks = asc.filter((x, i) => x.sender === "customer" && x.at > a.at && (i === 0 || asc[i - 1].sender !== "customer")).length;
         state = withdrawn ? "withdrawn" : laterBlocks >= 2 || laterOurs.length >= 4 ? "stale" : "open";
       }
-      leaves.push({ ...a, state, reAsked, ...(sub ? { sub } : {}), ...(o.costLeaf && a.topic === "cost" ? { costLeaf: costLeafOf(a.quote) } : {}) });
+      leaves.push({ ...a, state, reAsked, ...(sub ? { sub } : {}), ...(o.costLeaf && a.topic === "cost" ? { costLeaf: costLeafOf(a.quote, { strict: o.reaskStrict }) } : {}) });
     }
   }
   return leaves;
