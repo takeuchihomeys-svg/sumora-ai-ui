@@ -248,6 +248,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONDITION_TIERS_SIZE_PLAN", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（C の新しい34件 #4 #5・D の読み合わせ）: 頭に「〜」の間取り・言い切った㎡の下限（間取りと同じ節の㎡は外す）
   { name: "CONDITION_TIERS_NEWER_COLUMNS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員D（竹内さん「最新の希望の条件に塗り替え」）: フォームより後に LINE で変わったエリア・間取り・家賃は列から段を作る（フォームの字は退役）
   { name: "AREA_MODE_DIST", defaultStage: { kind: "off" } }, // 2026-12-11 作業員C（竹内さん 12/11「駅の距離の電車と自転車とかの判断の強化・他のパターンも」）: 「Xから電車でN分」・「…か3キロ以内」の起点の引き継ぎ・並べた駅の名の周辺・徒歩＋地名（ミナミ）の通勤の欄のガード（area-phrases.readModeDistMore・commute-mode-guard）
+  { name: "AREA_MODE_DIST_MORE", defaultStage: { kind: "off" } }, // 2026-12-11 作業員C（竹内さんの答え 12/11 16時台・KB 00a8908c・c60a1370・490a34f7・7fa55f8e）: 「、」で並べた駅は起点にしない（希望の駅）・バイク 1分0.35km（車より少し遅い）・「自転車か電車で N分」は両方の範囲・数の無い「徒歩圏内」は徒歩20分（walk-zone.ts）
   { name: "AREA_PLAN_MORE_FORMS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員D（竹内さんの答え Q9・C の正解の束 ap05/ap27/ap28）: 「梅田乗り換えなし（の駅15分前後まで）」を基準の駅の範囲に・「〜にアクセスがいい（出来ればミナミも）」の地名を足す（osaka-area-profile・area-want＝条件の段と resolve-area の読み）
   { name: "TIERS_AREA_PLAN", defaultStage: { kind: "off" } }, // 2026-12-05 作業員D（竹内さん「行きやすい等は条件で読んで拡張に渡す」）: 列の言葉で area_plan が作れない時、条件の段の area.plan を search-params の area_plan に（resolve-area で各サイトの駅の名前に直す）
   { name: "CONDITION_TIERS_SITES", defaultStage: { kind: "off" } }, // 2026-12-05 作業員L 2代目（統括役の頼み・物件検索の優先）: 条件の段のエリアにサイトごとの駅・区の表記（area.sites・API に出すだけ）

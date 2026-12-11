@@ -16,6 +16,7 @@ import {
   parseEquipmentWants, wantLabel, type WantField, type CustomerConditionsLike,
 } from "./listing-equipment";
 import { topicsOf, wantFeatures } from "./image-wants";
+import { WALK_ZONE_MINUTES, walkZoneMinutesOf } from "./walk-zone"; // 2026-12-11 作業員C（AREA_MODE_DIST_MORE）
 import { roomJoWantOf } from "./room-jo";
 import {
   detectWantsLowInitialCost, detectAgeText, detectConditionWants, sqmFromText, WALK_TEXT_RE, isRentCheapClause, type CustomerLike,
@@ -180,9 +181,11 @@ export function itemizeWants(c: WantsCustomerLike | null | undefined): WantItem[
     cover(cl);
   }
   // 駅近・徒歩N分以内（文）
-  const walkCl = clauses.find((x) => WALK_TEXT_RE.test(x));
+  // 2026-12-11 作業員C（竹内さん Q4・KB 7fa55f8e・AREA_MODE_DIST_MORE 既定 off）: 数の無い「徒歩圏内」は徒歩20分（駅近とは別）
+  const zoneCl = clauses.some((x) => WALK_TEXT_RE.test(x)) ? undefined : clauses.find((x) => walkZoneMinutesOf(x) != null);
+  const walkCl = clauses.find((x) => WALK_TEXT_RE.test(x)) ?? zoneCl;
   if (walkCl) {
-    const n = walkCl.match(/徒歩\s*(\d{1,2})\s*分/);
+    const n = walkCl.match(/徒歩\s*(\d{1,2})\s*分/) ?? (zoneCl ? ["", String(WALK_ZONE_MINUTES)] : null);
     const col = typeof c.walk_minutes === "number" && c.walk_minutes > 0;
     push({ kind: "その他", key: "other:walk_text", label: n ? `駅徒歩${n[1]}分以内` : "駅近", ...strengthOf(walkCl), source: walkCl, field: "other_requests", scoring: col ? "WALK（列）" : "WALK_TEXT", image: false, search: col });
     cover(walkCl);

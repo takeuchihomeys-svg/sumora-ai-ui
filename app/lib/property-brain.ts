@@ -34,6 +34,7 @@
 
 import { parseRentFromSummary, parseWalkMinutesFromSummary } from "./property-summary-parse";
 import { unifiedRoomOr } from "./property-key";
+import { WALK_ZONE_RE, walkZoneMinutesOf } from "./walk-zone"; // 2026-12-11 作業員C（AREA_MODE_DIST_MORE）
 import { renovationOfText } from "./listing-renovation";
 import { isGenericBuildingName } from "./generic-building-name";
 import { EQUIP_LABELS, conditionalFloorOf, floorFromRoom, parseEquipmentWants, BATH_TOILET_WANT_RE, BATH_TOILET_NOT_REQUIRED_RE, type EquipmentMatch, type EquipKey } from "./listing-equipment";
@@ -1602,13 +1603,16 @@ const strengthOfClause = (cl: string | null): WantStrength => (!cl ? "normal" : 
 export function readWrittenWants(c: CustomerLike, p: { rentMax: number | null; walkMax: number | null; buildingAgeMax: number | null; ageTextMax?: { years: number; word: string } | null }): WrittenWants {
   const t = [c.preferences, c.other_requests, c.additional_conditions].filter(Boolean).map((s) => String(s).normalize("NFKC")).join("\n");
   const ageCl = wantClauseOf(t, /新築|築浅|新しめ|新しい|築\s*\d{1,2}\s*年/);
-  const walkCl = wantClauseOf(t, WALK_TEXT_RE);
+  // 2026-12-11 作業員C（竹内さん Q4・KB 7fa55f8e・AREA_MODE_DIST_MORE 既定 off）: 数の無い「徒歩圏内」は徒歩20分（駅近の10分とは別）
+  const zoneCl = WALK_TEXT_RE.test(t) ? null : wantClauseOf(t, WALK_ZONE_RE);
+  const zoneMin = walkZoneMinutesOf(zoneCl);
+  const walkCl = wantClauseOf(t, WALK_TEXT_RE) ?? (zoneMin ? zoneCl : null);
   const walkN = walkCl?.match(/徒歩\s*(\d{1,2})\s*分/);
   const cheapCl = t.split(/[、。,，\n／/]/).find(isRentCheapClause) ?? null;
   return {
     ageText: p.buildingAgeMax == null && p.ageTextMax ? { strength: strengthOfClause(ageCl) } : null,
     ageColumn: p.buildingAgeMax != null,
-    walkText: walkCl ? { max: p.walkMax ?? (walkN ? parseInt(walkN[1], 10) : 10), strength: strengthOfClause(walkCl) } : null,
+    walkText: walkCl ? { max: p.walkMax ?? (walkN ? parseInt(walkN[1], 10) : zoneMin ?? 10), strength: strengthOfClause(walkCl) } : null,
     walkColumn: p.walkMax != null,
     rentCheap: cheapCl && p.rentMax != null ? { strength: strengthOfClause(cheapCl) } : null,
   };

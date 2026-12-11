@@ -24,7 +24,7 @@
 //   - 駅の数の上限 maxStations（既定 240）。超える時は所要時間の短い順に切る（capped=true）。
 //   - 路線は駅から引く（deps.extLinesOf）＝乗り換え1回で着く別の沿線も入る。区間は路線の駅の並び（deps.lineOrderOf）の中の
 //     「入れる駅の一番端から端まで」（レインズの沿線×駅 from/to に使う）。
-import { commuteColumnIsTrain } from "./commute-mode-brain"; // 2026-12-11 作業員C
+import { commuteColumnIsTrain } from "./commute-mode-brain"; import { areaModeDistMoreOn } from "./walk-zone"; // 2026-12-11 作業員C
 
 export type ReachAsk = { target: string; word: string; oneRide: boolean; minutes: number | null; source: string; index: number };
 export type ReachGroup = { key: string; members: string[] };
@@ -100,8 +100,12 @@ export function columnPhrase(input: ReachInput): string {
 }
 
 /** 「A・Bまで30分」「日本橋又は谷町九丁目通勤20分」の A（前に並んだ駅）を目的に足す。index は通勤の言い方の始まり */
-export function precedingTargets(text: string, index: number, T: ReachTransit): string[] {
-  const head = text.slice(0, index);
+/** column＝通勤の列（スタッフが目的の駅を「、」で並べて入れた物）は「、」でも目的（文の読みの Q2 は希望エリアの文だけ） */
+export function precedingTargets(text: string, index: number, T: ReachTransit, column = false): string[] {
+  // 2026-12-11 作業員C（竹内さん Q2・KB 00a8908c・AREA_MODE_DIST_MORE 既定 off）: 「東大阪、太子橋、清水、梅田まで電車30分」の「、」の前は希望の駅
+  //   （梅田まで電車30分が起点の条件・前の駅は希望の駅として入れているパターン）＝「、」で並べた駅は起点（目的）にしない。「・」「又は」で並べた駅は今まで通り起点
+  const head0 = text.slice(0, index);
+  const head = areaModeDistMoreOn() && !column ? head0.slice(Math.max(head0.lastIndexOf("、"), head0.lastIndexOf(","), head0.lastIndexOf("，")) + 1) : head0;
   if (!head) return [];
   const parts = head.split(/(?:又は|または|もしくは|or|OR)|[・、,，/／]/).map((x) => x.trim());
   if (parts.length && parts[parts.length - 1] === "") parts.pop(); // 「難波駅・」で終わる
@@ -132,7 +136,7 @@ export function readTargets(input: ReachInput, T: ReachTransit): ReachTarget[] {
       push({ target: a.target, word: a.word, minutes: a.minutes, source });
       // 「日本橋又は谷町九丁目通勤20分」: 目的の語の前（同じ言い方の中も）に並んだ駅も目的
       const wordAt = Math.max(0, String(a.source ?? "").indexOf(a.word));
-      for (const p of precedingTargets(t, a.index + wordAt, T)) push({ target: p, word: p, minutes: a.minutes, source });
+      for (const p of precedingTargets(t, a.index + wordAt, T, source === "column")) push({ target: p, word: p, minutes: a.minutes, source });
     }
   };
   read(input.desired_area ?? "", "text");
