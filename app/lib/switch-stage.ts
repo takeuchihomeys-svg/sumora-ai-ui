@@ -357,6 +357,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AREA_SECOND_TIER", defaultStage: { kind: "off" } }, // 2026-12-08 夜 作業員D（竹内さんの決め 12/08 夕・案B）: 条件の段の tiers[] にエリア（area）を足す。お客様が順を書いた時はその通りの第二・駅だけで書いた人は同じ路線の前後1駅を第二（area-second-tier.ts・API の出口だけ・拡張が tiers[].area を読むまで off）
   { name: "AREA_PLAN_LINE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D ブレインのエリアの1行（area-plan-line.ts・印 area_plan_line）
   { name: "AREA_PLAN_SITES_API", defaultStage: { kind: "off" } }, // 2026-12-08 作業員D GET ?id= の area_plan（駅ごとの各サイトの路線・area-plan-sites.ts）
+  { name: "MOVE_IN_RANGE_API", defaultStage: { kind: "off" } }, // 2026-12-11 作業員D（統括役・Cursor 渡し書きの 5）GET ?id= の move_in_range（入居時期の文→from/to・急ぎ／未定・move-in-range.ts）。拡張はまだ読まない
   { name: "CONDITION_TIERS_TIMEOUT", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（作業員A の調べ・試験の止まりの元）: 条件の段の DB の読みに 8秒の時間切れ（過ぎたら段なしで続ける・印 cond_tiers_timeout・止める時は off）
   { name: "MOVE_IN_VIEWING_TIME_GUARD", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（統括役②）: LINE の条件の読み取り（LLM）が内覧の日時を入居時期として返した物を欄に書かない（入口・condition-reading.viewingTimeAsMoveIn・全件監査で誤削除0・統括役が段で上げる）
   { name: "COMMUTE_COLUMN_PLACE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（竹内さんの決定 12/08・通勤 0.23 の原因の分け）: 通勤の欄が駅で読めない時（地名・店の名前）も COMMUTE_UNKNOWN（0点・要確認）で採点に出す・地名→駅は正本の口 opts.placeStation からだけ（area-want.ts・画面からも読まれる＝__switchStagedOn の口）

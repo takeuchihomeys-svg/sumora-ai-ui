@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { loadConditionTiers, switchStageCtxForCustomer } from "@/app/lib/condition-tiers-server";
-import { enterSwitchStage } from "@/app/lib/switch-stage";
+import { enterSwitchStage, stagedOn } from "@/app/lib/switch-stage";
 import { ngPointsForSearch, type NgRow } from "@/app/lib/ng-points-grounding-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
@@ -258,6 +258,18 @@ export async function GET(req: NextRequest) {
         if (plan) (result[0] as Record<string, unknown>).area_plan = plan;
       }
     } catch (e) { console.warn("[property-customers] area_plan skipped:", e instanceof Error ? e.message : String(e)); }
+    // 2026-12-11 作業員D（統括役・Cursor 渡し書きの 5・竹内さん 12/05「読みはサーバーの1か所に」・MOVE_IN_RANGE_API 既定 off）:
+    //   入居時期の文を日付の範囲（from/to）と急ぎ／未定に（move-in-range.ts）。年の無い月は入居時期を最後に直した日（条件の履歴→作った日）から読む。読めない文は from/to null・kind unread・raw
+    if (stagedOn("MOVE_IN_RANGE_API")) {
+      try {
+        const row = result[0] as { id: string; move_in_time?: string | null; created_at?: string | null };
+        let setAtIso: string | null = row.created_at ?? null;
+        const { data: h } = await supabase.from("property_condition_history").select("created_at").eq("property_customer_id", row.id).eq("changed_field", "move_in_time").order("created_at", { ascending: false }).limit(1).maybeSingle();
+        if ((h as { created_at?: string } | null)?.created_at) setAtIso = (h as { created_at: string }).created_at;
+        const { moveInRangeOf } = await import("@/app/lib/move-in-range");
+        (result[0] as Record<string, unknown>).move_in_range = moveInRangeOf(row.move_in_time ?? null, { nowIso: new Date().toISOString(), setAtIso });
+      } catch (e) { console.warn("[property-customers] move_in_range skipped:", e instanceof Error ? e.message : String(e)); }
+    }
   }
   return NextResponse.json(result, {
     headers: { "Cache-Control": "no-store, must-revalidate" },
