@@ -18,6 +18,8 @@
 //   ＋ tsc の依頼: --runner=tsc --cwd=<作業ツリー>（試験と同時に流さない・1本ずつ・空きメモリ 4500MB 以上（試験も裏の重い作業も動いていない時・空かなければ夜まで待つ）・%TEMP%/tsc.lock を取る・heap は EXAM_TSC_HEAP_MB 既定 8192（4096 では 134 で落ちる）・60分を超えて待つ tsc は指揮役に知らせる）→ 0 か落ちた理由を知らせる
 //   ＋ --night: 夜だけ流す依頼（JST 22〜9・営業時間に大きな表を全部読まない決まり）
 //   ＋ tsc-remote: --runner=tsc-remote --cwd=<作業ツリー>（Vercel のお試しの場所で next build＝型の確かめ・--prod は付けない・PC のメモリを使わない・11/03 竹内さん了承の案A）
+//     → 2026-12-11 作業員G: 既定は GitHub Actions で tsc --noEmit だけ（tsc-gh・scripts/lib/tsc-gh.ts）。Vercel の組み立て代が月 $337 になったため。
+//       コミットされた HEAD だけを点検する（未コミットの変更があれば止める）。戻す: EXAM_TSC_RUNNER=vercel。1日（JST）の上限 EXAM_TSC_DAILY_CAP（既定30）
 //   ＋ brain-exam 以外の試験の口: --runner=cmd --cmd="scripts/x.ts --a=1" [--cmd=...]（順に流す・関所と本番の見張りは同じ・採点は依頼者）
 //   ＋ 掘り（2026-11-06）: --dig を付けると回数は --repeat のまま（揺れる問題も増やさない）・外れた問題の確かめ直しもしない＝同じ問題を何本も流して原因を掘る時の安い口（既定 on の判断には使わない）
 // 実行:
@@ -84,6 +86,7 @@ import { checkEnvNames, formatUnread, missingPrereqs, prereqBlockLine, PREREQ_PA
 import { acquireAddLock, baseLabelOf as dupBaseLabelOf, findDuplicateJob, duplicateJobLine, isQueuedJobFile, type QueuedJobLite } from "./lib/exam-dup-guard";
 import { syncExamWorktree } from "./lib/exam-worktree-sync";
 import * as rl from "./lib/runner-lock"; // 2026-12-08 作業員C: 係の鍵（起動時刻・鼓動・レーン）
+import * as tg from "./lib/tsc-gh"; // 2026-12-11 作業員G: 型の点検を GitHub Actions へ（Vercel の組み立て代 $337/月の止め）・1日の上限
 import * as cl from "./lib/exam-claim-lock"; // 2026-12-09 作業員L2代目: 依頼の取り合いを排他に・済みへ移す時に元が無くても落ちない
 import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, preflightGateMode } from "./lib/exam-preflight-reach";
 import { examNarrowOn, narrowProblems, baseMajorityOf } from "./lib/exam-narrow";
@@ -246,9 +249,9 @@ async function finalClaudeUsedTodayCached(): Promise<number | null> {
 async function gate(j?: ExamJob): Promise<{ ok: boolean; why: string }> {
   if (j?.hold) return { ok: false, why: `保留（${j.hold}）` };
   if (j?.notBefore && Date.now() < Date.parse(j.notBefore)) return { ok: false, why: `${j.notBefore} から` };
-  if (j?.runner === "tsc") return process.env.EXAM_TSC_LOCAL === "on" ? gateTsc() : { ok: true, why: "リモート（Vercel のお試しの場所）" };
-  // tsc-remote: PC のメモリは使わない（Vercel のお試しの場所で next build）＝門は「流す役が1本ずつ」だけ
-  if (j?.runner === "tsc-remote") return { ok: true, why: "リモート（Vercel のお試しの場所）" };
+  if (j?.runner === "tsc" && process.env.EXAM_TSC_LOCAL === "on") return gateTsc();
+  // tsc-remote: PC のメモリは使わない（GitHub Actions か Vercel のお試しの場所）＝門は「流す役が1本ずつ」と1日の上限だけ（2026-12-11 作業員G）
+  if (j?.runner === "tsc-remote" || j?.runner === "tsc") return tscDailyGate(j);
   // 2026-11-04 指揮役: AI を呼ばない読むだけの依頼は試験の本数の門に入れない（夜だけの印は守る・DB の窓と上限は依頼の引数のまま）
   if (j?.runner === "cmd" && j.readOnly) { if (j.nightOnly) { const h = new Date(Date.now() + 9 * 3600_000).getUTCHours(); if (h >= 9 && h < 22) return { ok: false, why: "夜だけの依頼（JST 22〜9）" }; } return { ok: true, why: "読むだけ（AI を呼ばない・試験の門の外）" }; }
   if (j?.nightOnly) { const h = new Date(Date.now() + 9 * 3600_000).getUTCHours(); if (h >= 9 && h < 22) return { ok: false, why: "夜だけの依頼（JST 22〜9）" }; }
@@ -1188,7 +1191,69 @@ function finishStop(j: ExamJob & { file: string }, verdict: string): void {
   const at = new Date().toISOString();
   finish(j, { label: j.label, owner: j.owner, runner: j.runner, cwd: j.cwd, verdict, at, only: j.only }, `| ${at.slice(0, 16)} | ${j.runner} | ${j.owner} | ${j.label} | ${verdict.slice(0, 80)} | - | - | $0 |`, verdict);
 }
+/** 2026-12-11 作業員G: 型の点検（Vercel でも GitHub でも）の1日（JST）の回数の上限（EXAM_TSC_DAILY_CAP・既定30）。数は exam-queue/tsc-daily.json */
+const TSC_DAILY_FILE = () => join(ROOT, "tsc-daily.json");
+function tscDailyGate(j: ExamJob): { ok: boolean; why: string } {
+  const where = tg.tscRunnerChoice(process.env) === "gh" ? "GitHub Actions" : "Vercel のお試しの場所";
+  const st = readJson<tg.TscDailyState | null>(TSC_DAILY_FILE(), null);
+  const c = tg.tscCapCheck(st, Date.now(), tg.tscDailyCap(process.env));
+  if (c.ok) return { ok: true, why: `リモート（${where}・${c.why}）` };
+  if (st?.notifiedDay !== c.day) {
+    const msg = `${c.why}。${j.label} ほかの型の点検は流さずに待っている（上げる時は EXAM_TSC_DAILY_CAP）`;
+    appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: "型の点検の上限", label: `tsc-daily-cap-${c.day}`, msg }) + "\n");
+    log(`  📣 知らせる: to=main ${msg}`);
+    writeFileSync(TSC_DAILY_FILE(), JSON.stringify({ ...(st ?? { day: c.day, n: c.n }), notifiedDay: c.day }, null, 1));
+  }
+  return { ok: false, why: c.why };
+}
+function tscDailyBump(runner: string): void {
+  try { writeFileSync(TSC_DAILY_FILE(), JSON.stringify(tg.tscCapBump(readJson<tg.TscDailyState | null>(TSC_DAILY_FILE(), null), Date.now(), runner), null, 1)); } catch (e) { log(`  型の点検の回数を数えられない（${String(e).slice(0, 80)}）`); }
+}
+/** 2026-12-11 作業員G: 型の点検を GitHub Actions で（scripts/lib/tsc-gh.ts の頭の説明）。HEAD の上の点検用の1コミットを tsc/<key> に push → tsc-result/<key> を待って読む → 2つの枝を消す */
+async function runTscGhJob(j: ExamJob & { file: string }): Promise<void> {
+  const outFile = join(RES, `${j.label}.out.log`);
+  const at = () => new Date().toISOString();
+  const key = tg.tscKeyOf(j.label, j.id);
+  const note = (s: string) => appendFileSync(outFile, s + "\n");
+  log(`流す: ${j.label}（${j.owner}・tsc-gh・${j.cwd}・枝 tsc/${key}）`);
+  writeFileSync(outFile, `=== ${at()} tsc-gh（GitHub Actions・${j.cwd}）===\n`);
+  let dirty: { tracked: string[]; untrackedTs: string[] };
+  try { dirty = tg.worktreeDirty(j.cwd); } catch (e) { finishStop(j, `点検していない（git status が読めない: ${String(e).slice(0, 100)}）`); return; }
+  if (dirty.tracked.length || dirty.untrackedTs.length) {
+    const what = [...dirty.tracked.map((p) => `変更 ${p}`), ...dirty.untrackedTs.map((p) => `未追跡 ${p}`)];
+    note(`未コミットの変更: ${what.join("・")}`);
+    log(`  ⛔ 点検しない: 未コミットの変更がある（${what.slice(0, 5).join("・")}${what.length > 5 ? ` ほか${what.length - 5}件` : ""}）`);
+    finishStop(j, `点検していない（未コミットの変更がある: ${what.slice(0, 3).join("・")}${what.length > 3 ? ` ほか${what.length - 3}件` : ""}）→ コミットしてから足し直す`);
+    return;
+  }
+  let sha = "", head = "";
+  try { ({ sha, head } = tg.makeTscCheckCommit(j.cwd, j.label)); } catch (e) { finishStop(j, `点検していない（点検用のコミットが作れない: ${String(e).slice(0, 120)}）`); return; }
+  note(`HEAD ${head}・点検用のコミット ${sha}`);
+  tg.deleteTscBranches(j.cwd, key).forEach((x) => note(`前の残り: ${x}`));
+  const p = tg.pushCheck(j.cwd, sha, key);
+  note(`push tsc/${key}: ${p.ok ? "ok" : p.out.trim().slice(0, 300)}`);
+  if (!p.ok) { finishStop(j, `点検していない（push できない: ${p.out.trim().slice(0, 120)}）`); return; }
+  tscDailyBump("gh");
+  const waitMin = tg.ghWaitMinutes(process.env);
+  const until = Date.now() + waitMin * 60_000;
+  let res: ReturnType<typeof tg.readRemoteResult> | null = null;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 20_000));
+    if (!tg.remoteRefExists(j.cwd, tg.tscRefsOf(key).result)) continue;
+    const r = tg.readRemoteResult(j.cwd, key);
+    if (r.ok && r.subject.includes(sha)) { res = r; break; }
+    note(`結果の枝はあるが読めない／別のコミットの結果（${r.why || r.subject}）→ 待つ`);
+  }
+  tg.deleteTscBranches(j.cwd, key).forEach((x) => note(`後片付け: ${x}`));
+  let verdict: string, errors: string[] = [];
+  if (!res) verdict = `GitHub の結果が ${waitMin}分で来ない（Actions の tsc-check を確かめて・EXAM_TSC_GH_WAIT_MIN）`;
+  else { note(`result.txt:\n${res.text}`); const pr = tg.parseTscResult(res.text); errors = pr.errors; verdict = tg.tscGhVerdict(pr); }
+  finish(j, { label: j.label, owner: j.owner, runner: "tsc-gh", cwd: j.cwd, head, sha, branch: `tsc/${key}`, errors, verdict, at: at() },
+    `| ${at().slice(0, 16)} | tsc-gh | ${j.owner} | ${j.label} | ${verdict.slice(0, 80)} | - | - | $0 |`, `${verdict}（HEAD ${head.slice(0, 9)}）`);
+  log(`  済み: ${j.label} → ${verdict}`);
+}
 async function runTscRemoteJob(j: ExamJob & { file: string }): Promise<void> {
+  tscDailyBump("vercel");
   const outFile = join(RES, `${j.label}.out.log`);
   const at = () => new Date().toISOString();
   log(`流す: ${j.label}（${j.owner}・tsc-remote・${j.cwd}）`);
@@ -1330,11 +1395,11 @@ function pathCheckHook(j: ExamJob): void {
 }
 
 async function runJob(j: ExamJob & { file: string }): Promise<void> {
-  if (j.runner === "tsc" && process.env.EXAM_TSC_LOCAL !== "on") return runTscRemoteJob(j); // 古い依頼の tsc も手元でなく Vercel の上で（EXAM_TSC_LOCAL=on の時だけ手元）
-  if (j.runner === "tsc") return runTscJob(j);
-  if (j.runner === "tsc-remote") { // 2026-12-08 作業員C: 2つのレーンが同じ作業ツリーを同時に上げない（.vercelignore を置いて消すので重なると壊れる）
+  if (j.runner === "tsc" && process.env.EXAM_TSC_LOCAL === "on") return runTscJob(j);
+  if (j.runner === "tsc-remote" || j.runner === "tsc") { // 古い依頼の tsc も手元でなくリモートで（EXAM_TSC_LOCAL=on の時だけ手元） // 2026-12-08 作業員C: 2つのレーンが同じ作業ツリーを同時に上げない（.vercelignore を置いて消すので重なると壊れる）
     if (!takeCwdBusy(j.cwd)) { requeueJob({ ...j, notBefore: new Date(Date.now() + 2 * 60_000).toISOString() }); log(`  待つ: ${j.label}（同じ作業ツリーをもう一方のレーンが上げている）`); return; }
-    try { return await runTscRemoteJob(j); } finally { dropCwdBusy(j.cwd); }
+    // 2026-12-11 作業員G: 既定は GitHub Actions（tsc-gh）。戻す: EXAM_TSC_RUNNER=vercel
+    try { return await (tg.tscRunnerChoice(process.env) === "gh" ? runTscGhJob(j) : runTscRemoteJob(j)); } finally { dropCwdBusy(j.cwd); }
   }
   // 2026-11-22 作業員H（統括役・前と今のコードの版の一致）: 試験の依頼を流す前に係の試験の作業ツリーを origin/main に合わせる（scripts/lib/exam-worktree-sync.ts）。
   //   未コミットの変更があって合わせられない時は流さずに止めて知らせる（30分後に見直す）

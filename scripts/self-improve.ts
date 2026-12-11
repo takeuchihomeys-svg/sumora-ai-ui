@@ -172,6 +172,12 @@ async function main() {
   //   赤は一番上（統括役の朝の見回りが最初に拾う所）・1行は質のブロックの先頭。読むだけ・費用0（scripts/lib/quality-chain-health.ts）
   const qHealth = !only ? await (async () => { try { const m = await import("./lib/quality-chain-health"); return await m.qualityChainHealth(sb as never); } catch (e) { return { line: `- 質の仕組みが回ったか: 読めない（${String(e).slice(0, 60)}・作業員D）`, reds: [`🔴 質の仕組みの点検が読めない（${String(e).slice(0, 60)}）`] }; } })() : null;
   if (qHealth?.reds.length) lines.push(`## 🔴 質の仕組みが止まった・効いていない（${qHealth.reds.length}件・quality-chain-health）`, ...qHealth.reds.map((x) => `- ${x}`), "");
+  // 2026-12-11 作業員G（竹内さん「お金ちゃんと使う必要あるからこんなこと起きないようにしなければいけない」・Vercel の組み立て代 $337/月に1か月気づかなかった）:
+  //   昨日（LA の日）の Vercel の費用を vercel usage で読み quality_daily（vercel_cost:*）に1行残し、ここに1行（上限 $5 を超えたら 🔴）。止める SELF_IMPROVE_VERCEL_COST=off
+  if (!only && (process.env.SELF_IMPROVE_VERCEL_COST ?? "").trim().toLowerCase() !== "off") {
+    try { const m = await import("./vercel-cost-daily"); lines.push((await m.runVercelCostDaily({ write: true, sb: sb as never })).line, ""); }
+    catch (e) { lines.push(`- 🔴 Vercel の昨日の費用: 読めない（${String(e).slice(0, 80)}）`, ""); }
+  }
 
   // 1 方針
   const { data: ptr } = await sb.from("owner_pointers").select("id,kinds,areas,said_at,state,quote,kb_draft,source").neq("state", "closed").limit(2000);
