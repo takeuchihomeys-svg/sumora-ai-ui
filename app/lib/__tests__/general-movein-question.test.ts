@@ -101,7 +101,8 @@ it("aix-follows-contract: q065 のブレインの依頼（about=vacancy・route=
     eq(JSON.stringify(alignAixToContract({ finalAix: "property_send", rawAix: "property_send", asks, generalMoveIn: base })), JSON.stringify({ to: "reply", rule: "general_movein" }));
     eq(JSON.stringify(alignAixToContract({ finalAix: "property_check_result", rawAix: "property_check_result", asks, generalMoveIn: base })), JSON.stringify({ to: "reply", rule: "general_movein" }));
     eq(alignAixToContract({ finalAix: "property_send", rawAix: "property_send", asks: [...asks, { route: "promise", about: "search_condition", aix: null, property: null }], generalMoveIn: base }), null, "探す依頼がある番は変えない");
-    eq(alignAixToContract({ finalAix: "property_check_result", rawAix: "property_check_result", asks: [{ route: "promise", about: "vacancy", aix: null, property: "プレジオ本町 1005号室" }], generalMoveIn: base }), null, "物件を指す依頼");
+    const askProperty = { route: "promise", about: "vacancy", aix: null, property: "プレジオ本町 1005号室" };
+    eq(alignAixToContract({ finalAix: "property_check_result", rawAix: "property_check_result", asks: [askProperty], generalMoveIn: base }), null, "物件を指す依頼");
     eq(generalMoveInAlignToReply({ ...base, hasImage: true }, asks), false);
     const rp = replyPlanAfterFollow({ direction: "最速入居時期は管理会社に確認して分かり次第連絡すると約束する", keyTopics: ["ピックアップした物件の送付", "最速入居時期は管理会社へ確認する旨"], avoidTopics: [], openPickupPromise: true, rule: "general_movein" });
     eq(rp.direction.includes("お申込日から10日程"), true); eq(rp.keyTopics.length, 0); eq(rp.changed, true);

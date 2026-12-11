@@ -8,7 +8,7 @@ const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log("  OK "
 const ON = { AIX_CHECK_DIRECT_NOW: "on" };
 t("既定 off", !aixCheckDirectNowOn({}) && aixCheckDirectNowOn(ON));
 t("当てるのは 二人入居・ライフライン・入居者の条件（代理契約・保証会社・申込の状況は今まで通り）", ["mgmt_two_person", "mgmt_lifeline", "mgmt_occupant"].every((p) => CHECK_DIRECT_PATTERNS.has(p)) && !CHECK_DIRECT_PATTERNS.has("mgmt_proxy") && !CHECK_DIRECT_PATTERNS.has("mgmt_guarantor") && !CHECK_DIRECT_PATTERNS.has("mgmt_application_status"));
-const row = { timing: "after_confirm" as const, bridge: "確認させて頂きます！！", urgency: "15分以内に橋渡し" };
+const row: { timing: "now" | "after_confirm"; bridge: string | null; urgency: string } = { timing: "after_confirm", bridge: "確認させて頂きます！！", urgency: "15分以内に橋渡し" };
 t("off は同じ行", checkDirectRow(row, "mgmt_two_person", {}) === row);
 const r2 = checkDirectRow(row, "mgmt_two_person", ON);
 t("on: 二人入居は timing now・橋渡しの文なし", r2.timing === "now" && r2.bridge === null && /返信を挟まず/.test(r2.urgency));

@@ -5,7 +5,7 @@ import { deriveTurnAimsAfter, metaWithTurnAimsAfter, turnAimsAfterOn, matchSubst
 import { buildHandoff, handoffNote } from "../conductor-handoff";
 
 let pass = 0, fail = 0;
-const t = (name: string, ok: boolean) => { if (ok) pass++; else { fail++; console.error(`NG ${name}`); } };
+const t = (name: string, ok: boolean, _detail?: unknown) => { if (ok) pass++; else { fail++; console.error(`NG ${name}`); } };
 const ON = { TURN_AIMS_AFTER: "on" };
 const d = (customerText: string, route: "reply" | "aix" = "reply") => deriveTurnAimsAfter({ customerText, route, env: ON });
 

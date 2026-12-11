@@ -10,7 +10,7 @@ const t = (name: string, f: () => unknown) => { try { if (f() === false) throw n
 const row = (id: number, o: Partial<AutoRow> = {}): AutoRow => ({ id, rank: id, site: "realpro", pdf_url: null, pdf_blob_url: "blob://x", pdf_text: "", pdf_has_text: false, summary_text: "", trim_image_url: null, page_image_url: null, image_analysis: null, verdict: "keep", equipment: null, ...o } as unknown as AutoRow);
 const eq = (keys: string[]) => ({ facts: Object.fromEntries(keys.map((k) => [k, { s: "ok", ev: null }])) }) as never;
 
-t("既定 off（段の名簿の既定）・名札は今の auto と分ける", () => !stageOn("PICKUP_AUTO_ANALYZE_ALL", "c", {}) && AUTO_ACTION_WIDE !== AUTO_ACTION && AUTO_ACTION_WIDE === "pickup_image_analysis_auto_wide");
+t("既定 off（段の名簿の既定）・名札は今の auto と分ける", () => !stageOn("PICKUP_AUTO_ANALYZE_ALL", "c", {}) && String(AUTO_ACTION_WIDE) !== String(AUTO_ACTION) && AUTO_ACTION_WIDE === "pickup_image_analysis_auto_wide");
 t("1日の上限: 既定 60・env で替える・空や不正は既定", () => autoWideDailyMax({}) === AUTO_WIDE_DAILY_MAX_DEFAULT && AUTO_WIDE_DAILY_MAX_DEFAULT === 60 && autoWideDailyMax({ PICKUP_AUTO_ANALYZE_ALL_DAILY_MAX: "10" }) === 10 && autoWideDailyMax({ PICKUP_AUTO_ANALYZE_ALL_DAILY_MAX: "x" }) === 60 && autoWideDailyMax({ PICKUP_AUTO_ANALYZE_ALL_DAILY_MAX: "0" }) === 0);
 t("台所が資料の字で決まっていない行だけ読む（カウンターキッチンの有無とコンロの両方が有れば読まない）", () =>
   rowNeedsKitchenRead(null) && rowNeedsKitchenRead(eq(["counter_kitchen"])) && rowNeedsKitchenRead(eq(["gas_stove"])) && !rowNeedsKitchenRead(eq(["counter_kitchen", "ih"])) && !rowNeedsKitchenRead(eq(["counter_kitchen", "burner2"])));

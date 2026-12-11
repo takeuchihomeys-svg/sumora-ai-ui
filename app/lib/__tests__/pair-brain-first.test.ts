@@ -16,7 +16,7 @@ const BM: Record<string, unknown> = { reply_direction: BRAIN_DIR, avoid_topics: 
 
 const build = () => {
   // 本番の番は check_result（LLM の分け）。正規表現だと申込打診に寄るので、ここは本番と同じ分けを渡す
-  const staff = { ...classifyLastStaffTurn(STAFF, {}), kind: "check_result" as const, evidence: "確認しましたところ" };
+  const staff = { ...classifyLastStaffTurn(STAFF, {}), kind: "check_result" as ReturnType<typeof classifyLastStaffTurn>["kind"], evidence: "確認しましたところ" };
   const local = toBrainMessageLocal(BM), strategy = toBrainConversationScope(BM);
   const sub = mergeBrainEvidence(analyzeSubstance(CUST, undefined, { staffAskedQuestion: staff.kind === "question_to_customer" }), local, true);
   const customer = classifyCustomerResponse(sub, staff, { brain: local });

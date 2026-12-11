@@ -18,7 +18,7 @@ const turns: NodeTurn[] = [
 const exam: NodeTurn[] = [tu("q1", "proposing", "AIX:estimate_sheet", "費用", true), tu("q2", "proposing", "AIX:estimate_sheet", "費用", true), tu("q3", "proposing", "返信", "検討", true), tu("q4", "estimate", "返信", "お礼", true)];
 const ds = backplanDraftsOf(nodes, turns, exam);
 const cost = ds.find((d) => d.value === "費用")!, kentou = ds.find((d) => d.value === "検討")!, orei = ds.find((d) => d.value === "お礼")!;
-t("7割以上・5番以上で決まる → 表の行", cost.decided && cost.move === "estimate_sheet" && cost.share === 0.88 && cost.n === 8 && cost.row?.why.includes("88%"), cost);
+t("7割以上・5番以上で決まる → 表の行", cost.decided && cost.move === "estimate_sheet" && cost.share === 0.88 && cost.n === 8 && !!cost.row?.why.includes("88%"), cost);
 t("効く＝同じ駅・同じ値・正解がその一手／守り＝同じ駅で値が違う", JSON.stringify(cost.eff) === JSON.stringify(["q1", "q2"]) && JSON.stringify(cost.guard) === JSON.stringify(["q3"]), cost);
 t("一手が割れる → 質問の下書き", !kentou.decided && !!kentou.question && kentou.question.includes("返信 3") && kentou.row === null, kentou);
 t("5番未満 → 数を集める（質問にしない）", !orei.decided && orei.question === null && orei.n === 2, orei);

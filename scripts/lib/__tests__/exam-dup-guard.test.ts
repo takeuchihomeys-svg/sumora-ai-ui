@@ -3,7 +3,7 @@
 import { mkdtempSync, existsSync, readdirSync, utimesSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { findDuplicateJob, duplicateJobLine, baseLabelOf, isQueuedJobFile, acquireAddLock, ADD_LOCK_MAX_AGE_MS } from "../exam-dup-guard";
+import { type QueuedJobLite, findDuplicateJob, duplicateJobLine, baseLabelOf, isQueuedJobFile, acquireAddLock, ADD_LOCK_MAX_AGE_MS } from "../exam-dup-guard";
 import { refusalKindOf } from "../exam-add-gates";
 
 let pass = 0, fail = 0;
@@ -11,7 +11,7 @@ const t = (name: string, ok: boolean, extra = "") => { if (ok) { pass++; console
 
 const CWD = "C:/Users/x/sumora-ai-ui/.claude/worktrees/c-search-brain-1209";
 // 12/09 03:02Z の実物: on3d が p1（4問）・p2（5問）に分かれて順番待ち
-const queued = [
+const queued: { file: string; job: QueuedJobLite }[] = [
   { file: "2026-12-09T03-00-46-557Z-c-prefmap-brain-1209-on3d-p1.json", job: { label: "c-prefmap-brain-1209-on3d-p1", switch: "PREF_MAP_BRAIN", env: { PREF_MAP_BRAIN: "on" }, only: "q476,q035,q434,q565", cwd: CWD, runner: "brain-exam" } },
   { file: "2026-12-09T03-00-46-558Z-c-prefmap-brain-1209-on3d-p2.json.claimed", job: { label: "c-prefmap-brain-1209-on3d-p2", switch: "PREF_MAP_BRAIN", env: { PREF_MAP_BRAIN: "on" }, only: "q482,q521,q034,q547,q187", cwd: CWD, runner: "brain-exam" } },
   { file: "2026-12-09T01-02-04-993Z-l2-aim-nudge-exam-1210.json", job: { label: "l2-aim-nudge-exam-1210", switch: "AIX_BRAIN_AIM_NUDGE", env: {}, only: "", cwd: "C:/x/l2", runner: "cmd" } },

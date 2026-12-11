@@ -57,7 +57,8 @@ if (fail) process.exit(1);
 // 2026-11-29 作業員A（#882）: 毎晩の数（cron の記録に残す）
 import { rereadCountsOf } from "../sent-image-reread";
 {
-  const c = rereadCountsOf(10, 3, [{ conversationId: "a", source: "s", sentAt: "t", read: "deepseek", sentProperties: "inserted" }, { conversationId: "a", source: "s", sentAt: "t", read: "not_property", sentProperties: "skipped" }, { conversationId: "b", source: "s", sentAt: "t", read: "failed" }]);
+  const rows = [{ conversationId: "a", source: "s", sentAt: "t", read: "deepseek", sentProperties: "inserted" }, { conversationId: "a", source: "s", sentAt: "t", read: "not_property", sentProperties: "skipped" }, { conversationId: "b", source: "s", sentAt: "t", read: "failed" }];
+  const c = rereadCountsOf(10, 3, rows);
   if (c.picked !== 10 || c.cutSkipped !== 3 || c.targets !== 3 || c.inserted !== 1 || c.read.deepseek !== 1 || c.read.not_property !== 1 || c.read.failed !== 1) { console.error("rereadCountsOf NG", c); process.exit(1); }
   console.log("rereadCountsOf: PASS");
 }
