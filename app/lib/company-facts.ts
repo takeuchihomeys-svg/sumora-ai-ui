@@ -28,6 +28,7 @@ const stagedOn: StagedFn = (name, env, d) => { const g = (globalThis as { __swit
 import { detectProcedureQuestion, isProcedureReplyQuestion, PROCEDURE_FACTS, procedureMoveInWideOn } from "./procedure-question";
 import { isRentIncludedQuestion, RENT_INCLUDED_FACT } from "./rent-included-question";
 import { customerAsksStaffCallTime } from "./phone-call";
+import { mgmtFactAskOf, MGMT_FACT_CHECK_DIRECT_FACT } from "./mgmt-fact-check-direct"; // 2026-12-12 作業員R2（MGMT_FACT_CHECK_DIRECT）
 import { isOtherAgentViewingApplyQuestion, isOtherAgentViewingPlan } from "./other-agent-viewing";
 
 export type CompanyFact = {
@@ -282,6 +283,16 @@ export const COMPANY_FACTS: CompanyFact[] = [
     n: 1,
     fact: "**他社で申込中のお部屋でも、弊社への乗り換えは可能**。本文では乗り換えできる事を伝え、「乗り換えできるよう管理会社に交渉させて頂きます！！」と交渉を約束する（結果を本文で作らない）。"
       + "交渉の結果はスタッフが AIX【確認した（条件・交渉）】で送る。",
+  },
+  {
+    id: "mgmt_fact_check_direct",
+    // 2026-12-12 作業員R2（竹内さんの決め 12/02 昼 KB 9c749549・1efe7623・夜は 10/28 の 9fd703f4）: ペット・駐車場・床の色・契約の条件・火災保険を聞かれた番は、
+    //   資料にあれば即答・無ければ約束を挟まずすぐ AIX【確認した（条件・交渉）→管理会社に確認した】（二人入居・ライフラインの proxy_two_person_check・utilities_procedure と同じ線）。
+    //   当て方は mgmt-fact-check-direct.ts（探す条件・交渉・申込の書類の番は外す）。段階で読む（MGMT_FACT_CHECK_DIRECT・既定 off）
+    staged: "MGMT_FACT_CHECK_DIRECT",
+    ask: (t) => !!mgmtFactAskOf(t),
+    n: 5, // 30日の昼の番で、約束を挟まず結果を手打ち 3・約束の後に結果 2（scripts/audit-mgmt-fact-check-direct.ts）
+    fact: MGMT_FACT_CHECK_DIRECT_FACT,
   },
   {
     id: "max_discount_ieyasu_giga", brand: ["ieyasu", "giga"],

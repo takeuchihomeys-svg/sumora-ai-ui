@@ -133,6 +133,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "COMPANY_FACT_CHECK_DIRECT", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: 二人入居・ライフラインは 資料にあれば即答・無ければ約束を挟まず AIX【確認した（条件・交渉）】
   { name: "COMPANY_FACT_BROKERAGE_FEE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: スモラの仲介手数料 2,980円（スモ割の最大とは別の事実）・決め KB 89182cde
   { name: "COMPANY_FACT_SWITCH_AGENCY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: 他社で申込中の乗り換えは可能・交渉の約束・結果は AIX
+  { name: "MGMT_FACT_CHECK_DIRECT", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R2（竹内さんの決め 12/02 昼 9c749549 を広げる）: ペット・駐車場・床の色・契約の条件・火災保険を聞かれた番に会社の事実（資料にあれば即答・無ければ約束を挟まず AIX【確認した→管理会社に確認した】・夜は明日確認の約束）＋昼はその AIX の行を timing now（mgmt-fact-check-direct.ts・aix-check-direct.ts）
   { name: "APPLICATION_IMAGE_CLASSIFY_ONLY", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め・個人の情報の守り）: 申込以降のお客様の画像は種類だけ・書き起こしをしない（YUMA の確かめの後に既定 on）
   { name: "LIFELINE_RULE_V2", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-08 作業員C（統括役の決め）: 読み込み時の定数（プロンプトの固定部分に入る）＝段（yuma・pct）では上げられない（効くのは all か env だけ・入れ物の中で読み込まれるとその会話の段が起動の全員に固まる恐れ）。 2026-12-02 作業員A（竹内さんの決め）: 返信の決まりのライフラインを 資料にあれば即答・無ければ AIX 直接 に（読み込みの時に1回だけ決まる＝前置きのキャッシュを崩さない）
   { name: "AIX_CHECK_DIRECT_NOW", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/02 昼）: 二人入居・ライフライン・入居者の条件の場面の行を 約束を挟まずすぐ AIX（timing now）に
