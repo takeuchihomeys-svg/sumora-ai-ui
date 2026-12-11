@@ -19,7 +19,7 @@ const mask = (s: string | null | undefined) => maskPII(String(s ?? "").replace(/
 // 条件の手がかりのある文だけ（目読みの量を絞る）
 const HINT_RE = /駅|線|区|市|町|万|円|LDK|DK|[0-9]K|ワンルーム|㎡|平米|帖|畳|築|徒歩|分|階|ペット|犬|猫|初期|敷|礼|入居|引越|引っ越|月|自転車|車|通勤|乗り換|駐車|バス|トイレ|洗面|オートロック|宅配|ネット|日当|南向|角部屋|NG|嫌|避け/;
 
-const COLS = "id, desired_area, area_mode, commute_station, commute_minutes, rent_min, rent_max, floor_plan, floor_area_min, floor_area_max, building_age, walk_minutes, floor_min, pet, initial_cost_limit, preferences, move_in_time, other_requests, ng_points, ai_summary_json, condition_tiers, updated_at";
+const COLS = "id, desired_area, area_mode, commute_station, commute_minutes, rent_min, rent_max, floor_plan, floor_area_min, floor_area_max, building_age, walk_minutes, floor_min, pet, initial_cost_limit, preferences, move_in_time, other_requests, ng_points, ai_summary_json, condition_tiers, updated_at, created_at";
 
 // ---- --count（夜だけ）: 欄×層の切れ目を全件で数える ----
 const POST_APPLY = new Set(["applying", "application", "screening", "contract", "closed_won", "closed_lost", "moved_in"]);
@@ -27,6 +27,10 @@ const LAYOUT_OK_RE = /^[\s0-9０-９LDKSRＬＤＫＳワンルーム、・,，/�
 const AREA_PHRASE_RE = /\d+\s*分|km|ｋｍ|圏内|出やすい|行きやすい|通いやすい|方面|まで|あたり|付近|周辺|エリア|沿い/;
 const EQUIP_WORDS = ["バストイレ別", "風呂トイレ別", "独立洗面", "オートロック", "2口", "二口", "宅配", "室内洗濯", "エアコン", "駐車場", "駐輪", "インターネット", "ネット無料", "浴室乾燥", "追い焚き", "WIC", "ウォークイン", "対面キッチン"];
 const nrm = (s: unknown) => String(s ?? "").normalize("NFKC");
+// 2026-12-11 作業員F（直す順5の目読みで誤検知を割った後）: 設備は言い換えをそろえて比べる（バス・トイレ別＝バストイレ別・浴乾＝浴室乾燥・二口ガスコンロ＝2口 ほか）
+const eqn = (s: unknown) => nrm(s).replace(/[\s・、,()（）]/g, "").replace(/お?風呂/g, "バス").replace(/バスと/g, "バス").replace(/浴乾/g, "浴室乾燥").replace(/二口/g, "2口").replace(/ガスコンロ|IHコンロ|コンロ/g, "").replace(/洗面所|洗面台/g, "洗面").replace(/追焚き?|追い炊き|追炊き/g, "追い焚き").replace(/ウォークインクローゼット|ウォークイン/g, "WIC");
+// 古い恐れの数えから外す発言: 画像の読み・申込の書類・特定の物件への質問（号室・この部屋・？・ですか）
+const NOT_COND_MSG_RE = /^\[(画像|スタンプ|動画|ファイル)\]|記入欄|緊急連絡|生年月日|号室|この(お)?部屋|その(お)?部屋|[?？]|ですか|ますか|でしょうか/;
 type Cnt = { n: number; ex: string[] };
 const STEP = Number(arg("step", "25")); const PAUSE_MS = Number(arg("pause", "3000"));
 async function countMode(since: string, until: string, histSince: string) {
@@ -64,11 +68,12 @@ async function countMode(since: string, until: string, histSince: string) {
       if (/ペット|犬|猫/.test(req) && !/不可|なし|無し/.test(req) && p.pet !== true) tag("ペット:②あり③pet列が true でない（一括の検索に効かない）");
       if (/初期費用.{0,8}\d+万/.test(req) && p.initial_cost_limit == null) tag("初期費用:②あり③空");
       if (/(\d+月|年内|すぐ|即|来月|今月)/.test(req) && /入居|引越|引っ越/.test(req) && !p.move_in_time) tag("入居時期:②あり③空");
-      for (const w of EQUIP_WORDS) if (req.includes(w) && !prefs.includes(w)) { tag("設備:②あり③（希望・その他）に無い"); break; }
+      for (const w of EQUIP_WORDS) if (eqn(w) && eqn(req).includes(eqn(w)) && !eqn(prefs + " " + nrm(p.ng_points)).includes(eqn(w))) { tag("設備:②あり③（希望・その他）に無い"); break; }
       if (/(駅|区|市|町)/.test(req) && !p.desired_area) tag("地域:②あり③空");
       // ③の値の形
       if (p.floor_plan && !LAYOUT_OK_RE.test(nrm(p.floor_plan))) tag("間取り:③に文（検索の値にならない恐れ）");
       if (p.desired_area && AREA_PHRASE_RE.test(nrm(p.desired_area))) tag("地域:③に駅に展開していない言い方");
+      if (p.desired_area && /\d+\s*階|階の(お)?部屋|号室/.test(nrm(p.desired_area))) tag("地域:③に階・部屋の情報が混ざる"); // 2026-12-11 8590144d「4階のお部屋・11階のお部屋」
       // 通勤の手段（列なし）
       const means = custText.match(/(自転車|チャリ|バイク|原付|車で|徒歩で|歩いて)[^\n]{0,15}\d+\s*分|\d+\s*分[^\n]{0,10}(自転車|チャリ|バイク|原付|車|歩いて)/);
       if (means) { tag("通勤:①に電車以外の手段の分（手段を持つ列が無い）"); if (p.commute_station && p.commute_minutes) tag("通勤:①が電車以外なのに③ commute_* に分（電車の分として広げる恐れ）"); }
@@ -86,8 +91,8 @@ async function countMode(since: string, until: string, histSince: string) {
         else if (/ペット可|ペット飼|犬|猫|飼って|飼い/.test(custText + req) && !/ペット(は)?(不可|なし|無し|いない|飼ってない|飼っていない)/.test(custText + req)) tag("ペット:③ false だがお客様はペットを言った（誤りの恐れ）");
       }
       // 古い: 最後の条件の書き込みより後（1時間超）に条件の言葉の発言がある
-      const lw = lastWrite.get(c.property_customer_id) ?? 0;
-      const late = cust.find((m) => Date.parse(m.created_at) > lw + 3600_000 && /\d+(\.\d+)?万|[1-4]\s*(LDK|DK|K)|ワンルーム|築|\d+階|ペット|駅|区で|エリア|徒歩\d+分/.test(nrm(m.text)) && !/https?:\/\//.test(m.text ?? ""));
+      const lw = Math.max(lastWrite.get(c.property_customer_id) ?? 0, Date.parse(String(p.created_at ?? "")) || 0); // 作った時の書式の書き込みは履歴に残らない＝行の作成を下限に
+      const late = cust.find((m) => Date.parse(m.created_at) > lw + 3600_000 && /\d+(\.\d+)?万|[1-4]\s*(LDK|DK|K)|ワンルーム|築|\d+階|ペット|駅|区で|エリア|徒歩\d+分/.test(nrm(m.text)) && !/https?:\/\//.test(m.text ?? "") && !NOT_COND_MSG_RE.test(nrm(m.text)));
       if (late) tag("古い恐れ:最後の条件の書き込みの後に条件の言葉の発言");
     }
     if (Date.now() - t0q > 20000) { console.error(`DB が重い（1塊 ${Date.now() - t0q}ms）→ 止めて夜に回す（${i + STEP}/${convs.length}）`); break; }
