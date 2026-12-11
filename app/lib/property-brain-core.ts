@@ -463,6 +463,17 @@ export async function runConditionBrain(
   if (ro.note) console.log(JSON.stringify({ tag: "property-brain:rent-order", customerId, note: ro.note }));
   // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリアは駅名の列挙で書く（関所の後・元の言い方は other_requests の先頭）
   let roUpdates = ro.updates as Record<string, unknown>;
+  // 2026-12-11 作業員D（統括役・FLOOR_PLAN_COLUMN_SYMBOLS 既定 off）: 間取りの欄を記号にそろえる（文の部分は other_requests の先頭・否定の言い方は書き換えない・floor-plan-column.ts）
+  if (typeof roUpdates.floor_plan === "string") {
+    const fpc = await import("@/app/lib/desired-area-stations-server");
+    roUpdates = { ...roUpdates };
+    if (await fpc.storeFloorPlanColumnFor(supabase, "condition_brain", roUpdates, null, { customerId })) {
+      const u = { ...updates } as Record<string, unknown>;
+      if ("floor_plan" in roUpdates) u.floor_plan = roUpdates.floor_plan; else delete u.floor_plan;
+      if ("other_requests" in roUpdates) u.other_requests = roUpdates.other_requests;
+      updates = u as typeof updates;
+    }
+  }
   {
     // 12/08 夕: 段は会話の入れ物の中で読む（desiredAreaStationsOnFor・外で読むと表の段が効かない）
     const dass = typeof roUpdates.desired_area === "string" ? await import("@/app/lib/desired-area-stations-server") : null;
