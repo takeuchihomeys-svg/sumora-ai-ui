@@ -158,8 +158,21 @@ export function unplacedMorningLine(u: UnplacedResult): string {
 //   同じ弱さなら番の数が多い方。朝の1枚に「今日いちばん弱い所 上位3（分野・穴・細分化の案があるか）」。朝の自己改善の渡しはこの上位から1件ずつ（weakTop[0]）。
 export const WEAK_UNKNOWN = 0.1;
 const DOMAINS = ["返信", "AIX", "統括", "連鎖", "書き手", "関係の地図", "費用", "見積", "内覧", "物件出し", "学び", "本番の健康", "設計知見", "竹内さんへの質問", "申込までの地図", "関係の地図", "道具の地図", "自動返信の地図", "AIXの連携の地図"] as const; // 2026-12-01: 輪の表の7分野も
+// 2026-12-12 作業員R1（統括役・今日いちばん弱い所「費用」差 9.94 を確かめた）: 分野「費用」の物差しは Claude の月の見込み額（domain-close cost:claude_month_forecast_usd・目標 $200）。
+//   なのに、お客様の費用の問いの穴（「頼み事の聞き返し: 費用・金額を聞く」「費用の問い1つで見積の向き」）が名前の「: 費用」で同じ分野に入り、
+//   API の使い過ぎ（$209.94）の弱さで上位1〜2に並んでいた（本番では #291 の2本は on 後に効いていた・聞き返し3は数え違い）。
+//   → お客様の費用の問い（初期費用・見積・金額・費用の問い）で、API の費用の印（USD・$・Claude・DeepSeek・OpenAI・API・試験の費用・記録・usage）が無い穴は分野「見積」へ。
+//   スイッチ GAP_DOMAIN_COST_SPLIT（既定 off・晩の gap-intake が読む）
+export const gapDomainCostSplitOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.GAP_DOMAIN_COST_SPLIT ?? "").trim().toLowerCase() === "on";
+const CUSTOMER_COST_RE = /初期費用|見積|金額|費用の問い|費用の不安|費用の条件/;
+const API_COST_RE = /USD|\$|Claude|DeepSeek|OpenAI|API|試験の費用|費用の記録|usage|llm_u|月の見込み|ブレインの健康/i;
+/** お客様の費用の問いの穴か（API の費用の穴でない）（純関数） */
+export function isCustomerCostGap(what: string | null | undefined): boolean {
+  const w = String(what ?? "");
+  return /費用/.test(w) && CUSTOMER_COST_RE.test(w) && !API_COST_RE.test(w);
+}
 /** 穴 → 分野（見つけ口・土台・言葉で決める。決まらなければ null＝弱さ WEAK_UNKNOWN） */
-export function gapDomainOf(g: Pick<Gap, "source" | "foundation" | "what" | "scene" | "station" | "cause">): string | null {
+export function gapDomainOf(g: Pick<Gap, "source" | "foundation" | "what" | "scene" | "station" | "cause">, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): string | null {
   const w = g.what ?? "";
   // 2026-12-01 作業員L（統括役の決め）: 見つけ口（source）を語より先に見る（名前に「AIX」が入った返信の穴を AIX にしない）
   if (g.source === "conductor_miss") return "統括";
@@ -167,6 +180,7 @@ export function gapDomainOf(g: Pick<Gap, "source" | "foundation" | "what" | "sce
   if (g.source === "promise_life") return "関係の地図";
   if (g.source === "route_misread" || g.cause === "aix_turn_as_reply") return "AIX";
   if (g.source === "exam_miss" || g.source === "reply_miss") return "返信";
+  if (gapDomainCostSplitOn(env) && isCustomerCostGap(w)) return "見積";
   for (const d of DOMAINS) if (w.includes(`: ${d}`) || w.startsWith(`${d}`)) return d; // 輪の表・分野ごとの閉じるの穴は「…: <分野>…」
   if (/統括/.test(w)) return "統括";
   if (/連鎖/.test(w)) return "連鎖";
