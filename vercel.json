@@ -1,4 +1,12 @@
 {
+  "git": {
+    "deploymentEnabled": {
+      "main": true,
+      "**": false,
+      "tsc/**": false,
+      "tsc-result/**": false
+    }
+  },
   "rewrites": [
     {
       "source": "/",

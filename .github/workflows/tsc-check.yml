@@ -1,0 +1,68 @@
+# 型の点検（tsc --noEmit）だけを流す。scripts/lib/tsc-gh.ts の TSC_WORKFLOW_YML が正本（試験で同じ中身か見る）
+# 2026-12-11 作業員G: Vercel のお試しの組み立てで型を確かめていた（Build CPU $337/月）のを GitHub Actions に移した。
+# 秘密の値は使わない（GITHUB_TOKEN は GitHub が自動で渡す物・結果の枝を push するだけ）。
+name: tsc-check
+on:
+  push:
+    branches: ['tsc/**']
+permissions:
+  contents: write
+concurrency:
+  group: tsc-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tsc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: npm ci
+        id: install
+        run: npm ci --no-audit --no-fund
+      - name: tsc
+        id: tsc
+        env:
+          # 12/11 初回は既定（約4GB）で heap out of memory。手元の係も 8GB（EXAM_TSC_HEAP_MB）。公開の倉庫の標準の機械は 16GB
+          NODE_OPTIONS: --max-old-space-size=12288
+        run: |
+          set +e
+          npx tsc --noEmit > "$RUNNER_TEMP/tsc.out" 2>&1
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          tail -n 40 "$RUNNER_TEMP/tsc.out"
+          exit 0
+      - name: result
+        if: always()
+        env:
+          PUSH_TOKEN: ${{ github.token }}
+          INSTALL: ${{ steps.install.outcome }}
+          CODE: ${{ steps.tsc.outputs.code }}
+        run: |
+          set -e
+          KEY="${GITHUB_REF_NAME#tsc/}"
+          D="$RUNNER_TEMP/result"
+          mkdir -p "$D"
+          if [ "$CODE" = "0" ]; then
+            echo ok > "$D/result.txt"
+          elif [ -f "$RUNNER_TEMP/tsc.out" ]; then
+            { echo ng; if grep -qE 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out"; then echo "# 型エラー $(grep -cE 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out")件・$(grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" | sed -E 's/[(].*//' | sort -u | wc -l)ファイル"; grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" | head -n 20; else grep -E 'FATAL ERROR|heap out of memory' "$RUNNER_TEMP/tsc.out" | head -n 3; tail -n 17 "$RUNNER_TEMP/tsc.out"; fi; } > "$D/result.txt"
+          else
+            printf 'ng\n準備で落ちた（npm ci: %s）\n' "$INSTALL" > "$D/result.txt"
+          fi
+          # 型エラーの全部の行（main の一覧と比べて増えた分だけを判定にするため・係の baselineCompare）
+          grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" > "$D/errors.txt" 2>/dev/null || true
+          printf '{"git":{"deploymentEnabled":false}}\n' > "$D/vercel.json"
+          cd "$D"
+          git init -q
+          git config user.name "tsc-check"
+          git config user.email "tsc-check@users.noreply.github.com"
+          git add result.txt errors.txt vercel.json
+          git commit -q -m "tsc $GITHUB_SHA"
+          git push -q --force "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/tsc-result/${KEY}"
+          cat result.txt
