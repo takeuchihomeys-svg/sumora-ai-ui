@@ -9,6 +9,7 @@ import SentPropertyPicker from "./components/SentPropertyPicker";
 import { preselectViewingCandidates, toggleCandidateInSlots, latestCustomerTurnStartAt } from "./lib/viewing-property-candidates";
 import BottomNav from "./components/BottomNav";
 import CustomerStateBar from "./components/CustomerStateBar";
+import CheckResultAixOffer from "./components/CheckResultAixOffer"; // 2026-12-11 作業員D（提案 86f45e86・既定 off）
 import ConditionTiersPanel from "./components/ConditionTiersPanel";
 import { areaNoteFresh } from "./lib/area-note-fresh"; // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE） // 2026-12-05 作業員L 2代目（条件の段・既定 off）
 import OutcomeConfirmBar from "./components/OutcomeConfirmBar";
@@ -11005,6 +11006,16 @@ export default function Home() {
               </details>
             )}
 
+            {/* 2026-12-11 作業員D（竹内さん「交渉の結果とかはAIXから送る部分なぜAIXで送るようになっていないのか 管理会社確認したから」・提案 86f45e86）:
+                確認の約束が開いている間の「確かめたらこちら」／返信の欄に結果を打ち始めた時の「AIX で送る」（CHECK_RESULT_AIX_OFFER・STAFF_RESULT_TYPED_NUDGE・既定 off） */}
+            <CheckResultAixOffer conversationId={selectedConversation.id} messages={selectedConversation.messages || []} replyDraft={replyDraft} draftIsAi={draftIsAi}
+              onOpen={(cp) => {
+                setShowAixMenu(false);
+                setAixInspectLabel(null);
+                if (cp) setAixInitCheckPattern(cp as NonNullable<typeof aixInitCheckPattern>);
+                setActiveAixFlow("property_check_result" as AixActionType);
+                openAixDirect("property_check_result" as AixActionType);
+              }} />
             {/* テキスト入力 */}
             <div className={`flex items-center gap-2 rounded-[24px] px-4 py-2 transition-all ${inputFocused ? "rounded-[16px]" : ""} ${draftIsAi && replyDraft ? "bg-[#e8f4ff] border border-blue-200" : "bg-[#f0f2f5]"}`}>
               <div className="flex flex-1 flex-col gap-0.5 min-w-0">
