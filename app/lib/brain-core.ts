@@ -82,7 +82,7 @@ import { propertyThreadEnabled } from "@/app/lib/property-thread";
 import { isAckOnlyTurn, isAckOnlyForTwoStage } from "@/app/lib/ack-topic-scope";
 import { brainSceneMaterialsEnabled, sceneActionRules, keepBrainMaterial } from "@/app/lib/brain-scene";
 // 10巡目（10/08 竹内「AIXのボタンの種類・ピッカーの種類を分かっていたら簡単に完全にすることできる」）: AIX の全ボタン×主のピッカーの一覧と判断の順番を場面で絞って渡す（BRAIN_AIX_CATALOG=off で外す）
-import { catalogBlockForBrain, isSceneUncertain } from "@/app/lib/aix-catalog";
+import { isSceneUncertain } from "@/app/lib/aix-catalog"; import { catalogBlockWithPickerMap } from "@/app/lib/aix-picker-map-brain"; // 2026-12-11 作業員G: 一覧＋子のピッカーの1行（BRAIN_AIX_PICKER_MAP・既定 off は catalogBlockForBrain と同じ）
 import { resolveReplyScene, type ReplyScene } from "@/app/lib/reply-scene";
 import { checkOrderMode } from "@/app/lib/check-order";
 import { conductorBriefMode } from "@/app/lib/conductor-brief";
@@ -3034,7 +3034,7 @@ async function analyzeConversationCore(
 
   // 10巡目（10/08）: 返信か AIX かの判断の土台＝AIX のボタン×ピッカーの一覧（場面に関係する物だけ・feedback_scene_first）。戻す BRAIN_AIX_CATALOG=off
   const aixCatalogText = process.env.BRAIN_AIX_CATALOG === "off" ? "" : `
-${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
+${catalogBlockWithPickerMap(brainScene, { sceneUncertain: brainSceneUncertain })}
 `;
 
   const knowledgePrinciples = systemInputs.knowledgePrinciples;
