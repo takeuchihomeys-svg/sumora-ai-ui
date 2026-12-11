@@ -8018,7 +8018,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         ? ((customerMindsetEnabled() ? mindsetEmotionLabel(normalizeMindset((parsed as Record<string, unknown>).mindset)) : null)
           ?? (typeof (parsed as Record<string, unknown>).emotion === "string" ? ((parsed as Record<string, unknown>).emotion as string).slice(0, 10) : null))
         : ((brainSummaryJson as Record<string, unknown> | null)?.emotion as string) ?? null,
-      customer_mindset: isFreshLayer && customerMindsetEnabled() ? normalizeMindset((parsed as Record<string, unknown>).mindset, { turnText: unrepliedTurn.text ?? "" } /* 2026-12-10 作業員L2代目（MINDSET_GAP_NEAR_ONLY・既定 off）: 決め手の残りの葉 */) : undefined,
+      customer_mindset: isFreshLayer && customerMindsetEnabled() ? normalizeMindset((parsed as Record<string, unknown>).mindset, { turnText: unrepliedTurn.text ?? "", marks: materialMarks } /* 2026-12-10 作業員L2代目（MINDSET_GAP_NEAR_ONLY・既定 off）: 決め手の残りの葉／12-11 作業員C: 葉を作った番に印 mindset_gap_leaf（同じ行の中・下の material_marks より先に評価） */) : undefined,
       purchase_signal_level: isFreshLayer
         ? ((): "none" | "soft" | "strong" | "peak" | null => {
             const v = (parsed as Record<string, unknown>).purchase_signal_event;

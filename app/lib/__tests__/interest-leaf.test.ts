@@ -72,5 +72,9 @@ ok("ctx なし（今まで通りの呼び方）は変わらない", normalizeMin
 { const mm: Record<string, number> = {}; const fm: { il?: string } = {}; routeEvidenceMarks(["葉:show.cost"], mm, fm); ok("印: 葉の根拠で interest_leaf と il", mm.interest_leaf === 1 && fm.il === "show.cost", { mm, fm }); }
 { const mm: Record<string, number> = {}; const fm: { il?: string } = {}; routeEvidenceMarks(["次の一手を番で選び直し: x"], mm, fm); ok("印: 葉の根拠が無ければ interest_leaf は付かない", !("interest_leaf" in mm) && mm.route_next_by_turn === 1 && fm.il === undefined, { mm, fm }); }
 
+// 2026-12-11 作業員C: 心の読みの葉の印（on で葉を作った番だけ mindset_gap_leaf・off は付かない）
+{ const mm: Record<string, number> = {}; normalizeMindset(raw, { turnText: "x", env: { MINDSET_GAP_NEAR_ONLY: "on" }, marks: mm }); ok("印: on は mindset_gap_leaf", mm.mindset_gap_leaf === 1, mm); }
+{ const mm: Record<string, number> = {}; normalizeMindset(raw, { turnText: "x", env: { MINDSET_GAP_NEAR_ONLY: "off" }, marks: mm }); ok("印: off は付かない", !("mindset_gap_leaf" in mm), mm); }
+
 console.log(`interest-leaf: ${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);
