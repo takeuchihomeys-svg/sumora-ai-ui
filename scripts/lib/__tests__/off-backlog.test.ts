@@ -18,6 +18,8 @@ t("shadow＝記録だけ は記録だけではない", () => {
   assert.equal(shadowStageLine("// 要否の判定（既定は影の運用＝記録だけ・FINAL_CHECK_GATE=on で省く）"), true);
   assert.equal(shadowStageLine("//   記録だけ（判断は変えない）。TURN_READ=log|on（既定 off）"), true);
   assert.equal(recordOnlyLine("/** ブレインに渡した確かめる順番の型（CHECK_ORDER_GUIDE=on の時だけ・記録だけ） */"), true);
+  // 12/11: 12/10 夜の一括の台帳の行の次の一手（問いの形）は記録だけではない（97件の取り違え）
+  assert.equal(recordOnlyLine("UNSCORED_WISH_LINE: … 【12/10 夜の一括で足した・振り分け前（試験が要るか・記録だけかを持ち主が決める）】"), false);
 });
 t("止める理由", () => {
   assert.equal(stopReasonOf({ stage: "built_off", exam_result: "悪化 2・効いた 1", blocker: null, next_step: null }), "試験で悪化あり");

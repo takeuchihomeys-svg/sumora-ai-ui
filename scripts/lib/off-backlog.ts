@@ -46,7 +46,9 @@ export type OffVerdict = { row: OffRow; kind: OffKind; why: string; mark: string
 
 // 「shadow＝記録だけ」は shadow の段の説明で、on が記録だけという意味ではない（12/07 初回の棚卸しで BRAIN_RECHECK 等を取り違えた）→ shadow の語がある行は数えない
 const RECORD_ONLY_RE = /記録だけ|記録のみ|ログだけ/;
-export const recordOnlyLine = (line: string) => RECORD_ONLY_RE.test(line) && !/shadow|影の|\blog\b|記録だけでなく|記録だけで終わらせ/i.test(line);
+// 2026-12-11 作業員D（統括役の頼み・記録だけ 97 の振り分け）: 12/10 夜の一括で足した台帳の行の次の一手「振り分け前（試験が要るか・記録だけかを持ち主が決める）」を
+//   記録だけと読み、97件中 97件が誤り（ブレインの材料・書き手・AIX の文・検索の条件を変える物）だった → 「記録だけか」（問い）と「振り分け前」の行は数えない
+export const recordOnlyLine = (line: string) => RECORD_ONLY_RE.test(line) && !/shadow|影の|\blog\b|記録だけでなく|記録だけで終わらせ|記録だけか|振り分け前/i.test(line);
 /** 名前の境目（PROMISE_KIND_WIDE が PROMISE_KIND_WIDE2 に当たらない） */
 export const hasName = (line: string, sw: string) => new RegExp(`(?<![A-Z0-9_])${sw}(?![A-Z0-9_])`).test(line);
 /** スイッチの段の説明に shadow がある行（off／shadow／on・=shadow・"shadow"） */
