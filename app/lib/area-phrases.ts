@@ -138,13 +138,17 @@ export function splitListedStations(word: string): string[] {
 function readModeDistMore(raw: string, hits: ReadonlyArray<AreaPhraseHit>, used: (i: number, len: number) => boolean): AreaPhraseHit[] {
   const out: AreaPhraseHit[] = [];
   const names = (xs: AreaStation[]) => [...new Set(xs.map((x) => x.station))];
-  // D 「X(駅)から電車で N分」（手段が電車と書いてある時だけ・手段なしの「から」は読まない＝竹内さんに聞く）
-  for (const m of raw.matchAll(new RegExp(`${WORD}(?:駅)?\\s*から\\s*[、,]?\\s*(?:電車|地下鉄|JR)\\s*(?:で)?\\s*(?:約)?\\s*(\\d{1,2})\\s*分\\s*(?:程度|以内|圏内|くらい|ぐらい|ほど|位)?`, "g"))) {
+  // D 「X(駅)から電車で N分」／Q1 手段なしの「X(駅)から N分」も「Xまで N分」と同じ電車の読み（2026-12-11 統括役「まで は読めて から は読めない食い違いを直す」・竹内さんの答えが別なら直す）
+  //   自転車・車・徒歩・バスの語が入る言い方はここで取らない（上の自転車・車の網と徒歩の網が読む）
+  for (const m of raw.matchAll(KARA_MIN_RE())) {
     const i = m.index ?? 0;
-    if (used(i, m[0].length)) continue;
+    if (used(i, m[0].length) || NEAR_MODE_WORD.test(m[0])) continue;
     const bases = basesOf(m[1]);
     if (!bases.length) continue;
     const n = Number(m[2]);
+    // 同じ文に電車以外の手段の語があればその手段で読む（電車と書いた句は電車のまま）
+    const md = TRAIN_WORD.test(m[0]) ? null : sentenceModeAt(raw, i, m[0].length);
+    if (md) { const h = sentenceModeHit(md, bases, n, m[0]); if (h) out.push(h); continue; }
     const st = bases.flatMap((b) => names(stationsDirectTo({ station: b, mode: "direct", maxMinutes: n }, { maxMinutes: n })));
     out.push({ kind: "ride_minutes", phrase: m[0], base: bases, stations: [...new Set([...bases, ...st])], wards: [], why: `${bases.join("・")}から電車で${n}分＝乗り換え無しで${n}分の駅` });
   }
@@ -159,13 +163,66 @@ function readModeDistMore(raw: string, hits: ReadonlyArray<AreaPhraseHit>, used:
     out.push({ kind: "near", phrase: m[0], base: prev.h.base, stations: [...new Set([...prev.h.base, ...st])], wards: [], why: `${prev.h.base.join("・")}から${km}kmの内の駅（前の言い方「${prev.h.phrase}」の起点）` });
   }
   // J 並べた駅の名の周辺（「長堀橋心斎橋周辺」「近鉄八尾や久宝寺付近」）
-  for (const m of raw.matchAll(/([^\s、,・/／()（）]{3,24}?)\s*の?\s*(?:辺り|あたり|付近|周辺|近辺)/g)) {
+  //   2026-12-11 作業員C（本番の差の目読み fe0cc81a「本町通り北側（中之島の川まで）西は阿波座、東は天満橋…本町や淀屋橋周辺ベスト」）:
+  //   境の言い方（北側・西は・川まで）で範囲を区切った文は、前後1駅に広げると境の外（心斎橋・梅田）が入るので J では広げない
+  if (!/[東西南北]側|[東西南北]は|まで\s*[)）]/.test(raw)) for (const m of raw.matchAll(/([^\s、,・/／()（）]{3,24}?)\s*の?\s*(?:辺り|あたり|付近|周辺|近辺)/g)) {
     const i = m.index ?? 0;
     if (used(i, m[0].length) || [...hits, ...out].some((h) => h.phrase === m[0])) continue;
     const bases = splitListedStations(m[1]);
     if (!bases.length) continue;
     const st = bases.flatMap((b) => names(stationsAround(b)));
     out.push({ kind: "near", phrase: m[0], base: bases, stations: [...new Set([...bases, ...st])], wards: [], why: `${bases.join("・")}の周辺＝それぞれと前後1駅（並べた駅の名を分けた）` });
+  }
+  return out;
+}
+// 2026-12-11 作業員C（竹内さんの答え Q1 12/11「までは基本的に電車 文読めば徒歩か自転車の場合も判断できる」・統括役・AREA_MODE_DIST の中）:
+//   手段の書いていない「Xまで／から N分」は電車。ただし同じ文（。！？・改行で区切る1まとまり）のどこかに徒歩・自転車・車・バイク・バスの語があれば、
+//   語の並びに関わらずその手段で読む（「大阪駅まで20分ぐらい、自転車で」「梅田まで20分（徒歩）」）。電車の通勤としては数えない。
+//   守り: 手段の語が別の意味で出る言い方（自転車置き場・駐輪場・駐車場・バス・トイレ別・駅徒歩10分以内・徒歩圏）と、
+//   自分の分を持つ手段の句（「天満橋から自転車で10分」＝その句は上の網が読む）は手段の判断から外す。
+export type SentenceMode = "bike" | "walk" | "car" | "bus" | "motorbike";
+const MODE_NOISE = /自転車\s*置き?\s*場|駐輪場?|バイク\s*置き?\s*場|駐車場?|車庫|ユニットバス|バス\s*[・･/／と]?\s*トイレ|トイレ\s*[・･/／と]?\s*バス|バストイレ|バス付き?|バスタブ|駅\s*(?:から)?\s*徒歩|徒歩\s*圏|(?:徒歩|歩いて|自転車|チャリ|(?<!電)車|バイク|原付|バス|タクシー)\s*で?\s*(?:約)?\s*\d{1,2}\s*分/g;
+const SENTENCE_END = /[。．！!？?\n]/;
+/** 句（raw の i から len 字）の入った文の手段の語（純関数・句の中の字は見ない・別の意味の語は外す） */
+export function sentenceModeAt(raw: string, i: number, len: number): SentenceMode | null {
+  let s = i; while (s > 0 && !SENTENCE_END.test(raw[s - 1])) s--;
+  let e = i + len; while (e < raw.length && !SENTENCE_END.test(raw[e])) e++;
+  const rest = `${raw.slice(s, i)} ${raw.slice(i + len, e)}`.replace(MODE_NOISE, " ");
+  if (/自転車|チャリ/.test(rest)) return "bike";
+  if (/徒歩|歩いて|歩き|歩ける/.test(rest)) return "walk";
+  if (/バイク|原付/.test(rest)) return "motorbike";
+  if (/(?<![電駐列下乗発停降])車(?![庫両窓])|タクシー/.test(rest)) return "car";
+  if (/バス/.test(rest)) return "bus";
+  return null;
+}
+/** 文の手段で読んだ当たり（バス・バイクは速さが決まっていない＝竹内さんに聞く Q3 → 当たりを作らない・電車としても数えない） */
+function sentenceModeHit(mode: SentenceMode, bases: string[], n: number, phrase: string): AreaPhraseHit | null {
+  const b = bases.join("・");
+  if (mode === "bike") { const km = +(n * BIKE_KM_PER_MIN).toFixed(1); return { kind: "bike", phrase, base: bases, stations: stationsWithinKm(bases, km), wards: [], why: `${b}まで${n}分（同じ文に自転車）＝自転車で約${km}km（1分0.2km）の内の駅` }; }
+  if (mode === "walk") { const km = +(n * 0.08).toFixed(2); return { kind: "near", phrase, base: bases, stations: [...new Set([...bases, ...stationsWithinKm(bases, km).filter(inOsaka)])], wards: [], why: `${b}まで${n}分（同じ文に徒歩）＝徒歩で約${km}km（1分80m）の内の駅` }; }
+  if (mode === "car") { const km = +(n * CAR_KM_PER_MIN).toFixed(1); return { kind: "car", phrase, base: bases, stations: [], wards: wardsWithinKm(bases, km), why: `${b}まで${n}分（同じ文に車）＝車で約${km}km（1分0.4km）の内に中心がある区・市` }; }
+  return null;
+}
+const MADE_MIN_RE = () => new RegExp(`${WORD}(?:駅)?\\s*(?:まで|へ|に)\\s*[、,]?\\s*(?:電車|地下鉄|JR)?\\s*(?:で)?\\s*(?:の)?\\s*(?:アクセス|通勤|通学)?\\s*(?:約)?\\s*(\\d{1,2})\\s*分\\s*(?:程度|以内|圏内|くらい|ぐらい|ほど|位)?`, "g");
+const KARA_MIN_RE = () => new RegExp(`${WORD}(?:駅)?\\s*から\\s*[、,]?\\s*(?:(?:電車|地下鉄|JR)\\s*(?:で)?)?\\s*(?:の)?\\s*(?:アクセス|通勤|通学)?\\s*(?:約)?\\s*(\\d{1,2})\\s*分\\s*(?:程度|以内|圏内|くらい|ぐらい|ほど|位)?`, "g");
+const NEAR_MODE_WORD = /自転車|チャリ|(?<!電)車|タクシー|徒歩|歩いて|バス/;
+const TRAIN_WORD = /電車|地下鉄|JR/;
+/** 通勤の欄の出口が使う: 手段の書いていない「Xまで／から N分」のうち、同じ文に電車以外の手段がある句の起点（純関数・AREA_MODE_DIST の時だけ呼ばれる） */
+export function sentenceModeBases(text: string | null | undefined): Array<{ bases: string[]; mode: SentenceMode }>;
+export function sentenceModeBases(text: string | null | undefined, withTrain: true): Array<{ bases: string[]; mode: SentenceMode | "train" }>;
+/** withTrain: 手段の無い句（電車と書いた句も）は train として返す（commute_mode の書き手が使う） */
+export function sentenceModeBases(text: string | null | undefined, withTrain = false): Array<{ bases: string[]; mode: SentenceMode | "train" }> {
+  const raw = nf(String(text ?? ""));
+  const out: Array<{ bases: string[]; mode: SentenceMode | "train" }> = [];
+  for (const re of [MADE_MIN_RE(), KARA_MIN_RE()]) for (const m of raw.matchAll(re)) {
+    if (NEAR_MODE_WORD.test(m[0])) continue;
+    const train = TRAIN_WORD.test(m[0]);
+    if (train && !withTrain) continue;
+    const mode = train ? null : sentenceModeAt(raw, m.index ?? 0, m[0].length);
+    const bases = basesOf(m[1]);
+    if (!bases.length) continue;
+    if (mode) out.push({ bases, mode });
+    else if (withTrain) out.push({ bases, mode: "train" });
   }
   return out;
 }
@@ -220,6 +277,9 @@ export function readAreaPhrases(text: string | null | undefined): AreaPhraseHit[
     const prev = listedBefore(raw, i);
     const bases = [...new Set([...prev.bases, ...own])];
     const n = Number(m[2]);
+    // 2026-12-11 作業員C（竹内さん Q1・AREA_MODE_DIST）: 同じ文に電車以外の手段の語があればその手段で読む（電車と書いた句は電車のまま・off は今と同じ）
+    const md = areaModeDistOn() && !TRAIN_WORD.test(m[0]) ? sentenceModeAt(raw, i, m[0].length) : null;
+    if (md) { const h = sentenceModeHit(md, bases, n, raw.slice(prev.start, i + m[0].length)); if (h) hits.push(h); continue; }
     const st = bases.flatMap((b) => names(stationsDirectTo({ station: b, mode: "direct", maxMinutes: n }, { maxMinutes: n })));
     hits.push({ kind: "ride_minutes", phrase: raw.slice(prev.start, i + m[0].length), base: bases, stations: [...new Set([...bases, ...st])], wards: [], why: `${bases.join("・")}まで電車で${n}分＝乗り換え無しで${n}分の駅` });
   }

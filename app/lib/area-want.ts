@@ -31,6 +31,7 @@ import { shortestRoute, shortLineName } from "./transit-route";
 // 2026-10-02 ⑯「なんば・梅田に出やすい」「タクシーでそこまでかからない」（竹内さんの決定: 電車15分・乗り換えなし／直線5km）
 import { readRelativeArea, readRideAsks, anchorReach, kmToAnchor, buildAreaPlan, RELATIVE_AREA_RULE, areaPlanMoreFormsOn, type RelativeAnchor, type AreaPlan } from "./osaka-area-profile";
 import { transit } from "./transit-route";
+import { commuteColumnIsTrain } from "./commute-mode-brain"; // 2026-12-11 作業員C（commute_mode・AREA_MODE_DIST）
 import { townWordStations } from "./area-town-words"; // 2026-12-08 作業員C（竹内さんの決定 12/08: 町や地域の語は近くの駅で探す・D の正本の表）
 import { normalizeListingText, parseListingText, parseAccessLine } from "./listing-text";
 
@@ -138,7 +139,7 @@ function commuteTarget(word: string): string | null {
 }
 
 /** 通勤の希望（列・エリアの文・条件欄の文）。同じ目的地は1つにまとめ、分の指定がある方を残す */
-export function parseCommuteWants(c: { commute_station?: string | null; commute_minutes?: number | null; desired_area?: string | null; preferences?: string | null; other_requests?: string | null; additional_conditions?: string | null }, opts: { placeStation?: (word: string) => string | readonly string[] | null } = {}): CommuteWant[] {
+export function parseCommuteWants(c: { commute_station?: string | null; commute_minutes?: number | null; commute_mode?: string | null; desired_area?: string | null; preferences?: string | null; other_requests?: string | null; additional_conditions?: string | null }, opts: { placeStation?: (word: string) => string | readonly string[] | null } = {}): CommuteWant[] {
   const out: CommuteWant[] = [];
   const push = (w: CommuteWant) => {
     const prev = out.find((o) => o.target === w.target);
@@ -146,7 +147,8 @@ export function parseCommuteWants(c: { commute_station?: string | null; commute_
     out.push(w);
   };
   // 列: 「難波駅・梅田駅」「淀川区（柴島駅、新大阪駅、三国駅）、天六駅」→ 駅ごと
-  const col = toHalf(String(c.commute_station ?? ""));
+  // 2026-12-11 作業員C（AREA_MODE_DIST 既定 off）: 通勤の手段の列が電車でない（自転車・徒歩・車・バイク・バス）時は、通勤の列を電車の到達の目的にしない
+  const col = commuteColumnIsTrain(c) ? toHalf(String(c.commute_station ?? "")) : "";
   if (col.trim()) {
     const mins = typeof c.commute_minutes === "number" && c.commute_minutes > 0 ? c.commute_minutes : null;
     const hits = stationsInText(col);

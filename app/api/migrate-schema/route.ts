@@ -1905,6 +1905,8 @@ ALTER TABLE ai_reply_knowledge ADD COLUMN IF NOT EXISTS last_judged_at TIMESTAMP
 -- 通勤先駅・通勤時間（指定ある顧客用。徒歩分とは別バッジで表示）（2026-08-12）
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS commute_station TEXT;
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS commute_minutes INTEGER;
+-- 通勤の手段（train/bike/walk/car/motorbike/bus・null＝書いていない）。手段の無い「まで／から N分」は train・同じ文の手段の語で決める（2026-12-11 竹内さん承認・commute-mode-brain.ts・AREA_MODE_DIST）
+ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS commute_mode TEXT;
 
 -- ── conversation_checkpoints: 会話チェックポイント（15件ごとのAI要約）（2026-08-13）──
 -- 15件ごとのメッセージブロックをHaikuが要約・重要事実を抽出して保存する。
