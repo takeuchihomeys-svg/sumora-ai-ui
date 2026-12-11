@@ -7,7 +7,7 @@ import { createClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
 import { sanitizeJsonForDb } from "@/app/lib/db-json-sanitize";
 import { maskPII, maskHonorificNames, maskPIIForAlt } from "@/app/lib/pii-mask";
-import { resolveScopeForBundle, normalizeBrainScope } from "@/app/lib/condition-change-scope";
+import { resolveScopeForBundle, normalizeBrainScope, petCondPart, petSearchValue, condNgFloorParts, searchCondExtraLines } from "@/app/lib/condition-change-scope";
 // 2026-12-09 作業員E ④（竹内さんの決定 12/09 f77f229c・BRAIN_COND_SCOPE_FIRST 既定 off）: 条件の言い直しの範囲はブレインが決める・文の語は材料の1行
 import { prefMapMoveInCallLine, prefMapAreaUnreadCallLine } from "@/app/lib/pref-map-move-in-brain"; // 2026-12-09 作業員E ⑧⑨（PREF_MAP_MOVE_IN・PREF_MAP_AREA_UNREAD 既定 off）
 import { condScopeBrainFirstOn, condScopeMaterialLine, condScopeCallField, condScopeItemsOf, condScopeDisagreeEvidence, type CondScopeItem } from "@/app/lib/cond-scope-brain";
@@ -2046,7 +2046,7 @@ async function analyzeConversationCore(
     propertyCustomerId
       ? supabase
           .from("property_customers")
-          .select("desired_area, floor_plan, rent_min, rent_max, move_in_time, preferences, ng_points, walk_minutes, last_property_sent_at, property_send_count, ai_summary, ai_summary_json, personality_profile, pet, floor_area_min, floor_area_max, commute_station, commute_minutes, area_mode, initial_cost_limit, building_age, other_requests, occupants, updated_at, created_at" + searchModeExtraColumns() + prefMapExtraColumns())
+          .select("desired_area, floor_plan, rent_min, rent_max, move_in_time, preferences, ng_points, walk_minutes, last_property_sent_at, property_send_count, ai_summary, ai_summary_json, personality_profile, pet, floor_area_min, floor_area_max, commute_station, commute_minutes, area_mode, initial_cost_limit, building_age, other_requests, occupants, floor_min, updated_at, created_at" + searchModeExtraColumns() + prefMapExtraColumns())
           .eq("id", propertyCustomerId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
@@ -2659,7 +2659,7 @@ async function analyzeConversationCore(
   });
 
   // Build customer conditions context
-  type PC = { desired_area?: string | null; floor_plan?: string | null; rent_min?: number | null; rent_max?: number | null; move_in_time?: string | null; preferences?: string | null; ng_points?: string | null; walk_minutes?: number | null; last_property_sent_at?: string | null; property_send_count?: number | null; ai_summary?: string | null; ai_summary_json?: Record<string, unknown> | null; personality_profile?: string | null; pet?: boolean | null; floor_area_min?: number | null; floor_area_max?: number | null; commute_station?: string | null; commute_minutes?: number | null; area_mode?: string | null; initial_cost_limit?: number | null; building_age?: number | null; other_requests?: string | null; occupants?: number | null } | null;
+  type PC = { desired_area?: string | null; floor_plan?: string | null; rent_min?: number | null; rent_max?: number | null; move_in_time?: string | null; preferences?: string | null; ng_points?: string | null; walk_minutes?: number | null; last_property_sent_at?: string | null; property_send_count?: number | null; ai_summary?: string | null; ai_summary_json?: Record<string, unknown> | null; personality_profile?: string | null; pet?: boolean | null; floor_area_min?: number | null; floor_area_max?: number | null; commute_station?: string | null; commute_minutes?: number | null; area_mode?: string | null; initial_cost_limit?: number | null; building_age?: number | null; other_requests?: string | null; occupants?: number | null; floor_min?: number | null } | null;
   const pc = (pcResult.data ?? null) as PC;
   const condParts: string[] = [];
   if (pc?.desired_area) condParts.push(`エリア: ${pc.desired_area}`);
@@ -2675,12 +2675,12 @@ async function analyzeConversationCore(
   if (pc?.walk_minutes) condParts.push(`駅徒歩: ${pc.walk_minutes}分以内`);
   if (pc?.commute_station) condParts.push(`通勤先: ${pc.commute_station}${pc.commute_minutes ? `（${pc.commute_minutes}分以内）` : ""}`);
   if (pc?.move_in_time) condParts.push(`入居: ${pc.move_in_time}`);
-  if (pc?.pet != null) condParts.push(`ペット: ${pc.pet ? "可" : "不可"}`);
+  { const petPart = petCondPart(pc?.pet as boolean | null | undefined); if (petPart) condParts.push(petPart); } // 2026-12-11 作業員D: BRAIN_PET_FALSE_WORDING（brain-pet-wording.ts・false＝希望なしを「不可」と書かない）
   if (pc?.initial_cost_limit) condParts.push(`初期費用上限: ${manYen(pc.initial_cost_limit as number)}万`);
   if (pc?.building_age) condParts.push(`築年数: ${pc.building_age}年以内`);
   if (pc?.occupants) condParts.push(`入居人数: ${pc.occupants}名`); // 2026-10-02 条件ヒアリング ⑨ご入居人数
   if (pc?.preferences) condParts.push(`希望: ${pc.preferences}`);
-  if (pc?.ng_points) condParts.push(`NG条件: ${pc.ng_points}`);
+  condParts.push(...condNgFloorParts(pc)); // 2026-12-11 作業員F: BRAIN_SEARCH_COND_EXTRA（off は NG だけ＝今と同じ・on で階の下限も）
   if (pc?.other_requests) condParts.push(`その他要望: ${pc.other_requests}`);
   const condText = (condParts.length > 0 ? `\n顧客条件: ${condParts.join(" / ")}${searchModeCondSuffix(pc, typedMessages)}` : "") // 2026-12-08 作業員L 2代目: 検索の形の材料（SEARCH_MODE_BRAIN 既定 off＝空）
     + searchModeCallField(STATIC_BRAIN_SYSTEM.includes(SEARCH_MODE_FIELD))
@@ -2956,11 +2956,11 @@ async function analyzeConversationCore(
   駅徒歩: ${pc.walk_minutes ? `${pc.walk_minutes}分以内` : "未設定"}
   通勤先: ${pc.commute_station ? `${pc.commute_station}${pc.commute_minutes ? `（${pc.commute_minutes}分以内）` : ""}` : "未設定"}
   入居時期: ${pc.move_in_time ?? "未設定"}
-  ペット: ${pc.pet != null ? (pc.pet ? "可" : "不可") : "未設定"}
+  ペット: ${petSearchValue(pc.pet as boolean | null | undefined)}
   初期費用上限: ${pc.initial_cost_limit ? `${manYen(pc.initial_cost_limit as number)}万円` : "未設定"}
   築年数: ${pc.building_age ? `${pc.building_age}年以内` : "未設定"}
   希望条件: ${pc.preferences ?? "未設定"}
-  その他要望: ${pc.other_requests ?? "未設定"}
+  その他要望: ${pc.other_requests ?? "未設定"}${searchCondExtraLines(pc as { ng_points?: string | null; floor_min?: number | null })}
 物件検索推奨度: ${searchPriority}`;
     // 2026-10-07 竹内（H0N0KA.「家賃が更に5,000円程低いお部屋が見つかれば決まるって考えにする」・ゆいと「次カウンターキッチンで条件にあった物件があれば決まる」）:
     //   気に入った部屋（直前の🌟）＋お客様の「あと一つ」から作った決め手の条件（closing-target・決定論）を物件検索統括の下に足す。
