@@ -556,6 +556,10 @@ export type EquipmentWant = {
   soft: boolean;
   minFloor?: number;
   maxFloor?: number;
+  /** 2026-12-11 作業員D（FLOOR_NG_SECOND_READ）: 外す階だけ（「2階NG」＝2階の部屋だけ ×・他の階は決め打ちしない） */
+  notFloors?: number[];
+  /** notFloors の読み: first＝文に1階の希望もある／first_likely＝基本は1階希望（3階以上の希望の可能性もある・竹内さん 12/11） */
+  floorIntent?: "first" | "first_likely";
   /**
    * 2026-09-25 監査 E3: 「2階以上はエレベーター必須」＝その階以上の部屋の時だけの希望（N）。部屋の階が N 未満なら照らさない。
    *   階の希望（floor2）そのものではない（旧は「2階以上が必須」と読み、1階の部屋を ×・必須の上限20点にしていた＝🌟★の物件だった）
@@ -806,6 +810,46 @@ function parseFloorWants(c: string, field: WantField): EquipmentWant[] {
   return [];
 }
 
+/**
+ * 2026-12-11 作業員D（竹内さん 12/11「１階がいいが　文によって３階以上希望している場合の可能性もあるのでそこちゃんと把握できるようにする」・KB 938a4611）:
+ *   uncovered に落ちた「N階NG」「N階」（NG 欄）を読む（FLOOR_NG_SECOND_READ 既定 off）。
+ *   ① 1階NG（floor2 の希望）から続く NG（「1階・2階NG」）＝続いた次の階以上（3階以上）。floor-min-store の ⑤ と同じ読み
+ *   ② 1階を含まない「2階NG」＝2階の部屋だけ ×（notFloors）。他の階は決め打ちしない。文に3階以上の下限（N階以上・N階未満NG 等）が
+ *      もう読めていれば、それが勝つ（足さない）。1階の希望の言い方（1階希望・1階がいい・1階のみ）があれば floorIntent=first、無ければ first_likely
+ */
+const FLOOR_NG_N_RE = /^([0-9０-９]{1,2}|[一二三四五六七八九十]{1,2})階(?:は|が)?(NG|ng|不可|ダメ|だめ|嫌|×)?\s*(?:\[必須\]|（必須）|\(必須\))?$/;
+const FIRST_FLOOR_WANT_RE = /^(?:1|１|一)階(?:を?希望|がいい|が良い|がよい|のみ|だけ|限定)?(?:です)?$/;
+function applyFloorNgSecond(res: EquipmentWants): void {
+  const picked: Array<{ n: number; text: string; field: WantField; strong: boolean }> = [];
+  res.uncovered = res.uncovered.filter((u) => {
+    const m = u.text.trim().match(FLOOR_NG_N_RE);
+    const n = m ? toNum(m[1]) : null;
+    if (!m || n == null || n < 2 || (u.field !== "ng_points" && !m[2])) return true;
+    picked.push({ n, text: u.text, field: u.field, strong: STRONG_RE.test(u.text) });
+    return false;
+  });
+  if (!picked.length) return;
+  const ngs = new Set(picked.map((p) => p.n));
+  const text = picked.map((p) => p.text).join(" ／ ");
+  const strong = picked.some((p) => p.strong);
+  const first = res.wants.find((w) => w.key === "floor2" && w.mode === "must" && w.minFloor === 2 && /(?:1|１|一)階/.test(w.text));
+  if (first) {
+    let k = 2;
+    while (ngs.has(k)) { ngs.delete(k); k++; }
+    if (k > 2) { first.key = "floor"; first.minFloor = k; first.text = `${first.text} ／ ${text}`; if (strong) first.strong = true; }
+    if (!ngs.size) return;
+  }
+  const rest = [...ngs].sort((a, b) => a - b);
+  const lowest = rest[0];
+  if (res.wants.some((w) => (w.key === "floor" || w.key === "floor2") && w.mode === "must" && w.ifFloorAtLeast == null && (w.minFloor ?? 0) > lowest)) return; // 文の「3階以上」が勝つ
+  const firstLike = !first && [...res.uncovered, ...res.other].some((u) => u.field !== "ng_points" && FIRST_FLOOR_WANT_RE.test(u.text.trim()));
+  res.wants.push({ key: "floor", mode: "must", strong, soft: false, notFloors: rest, ...(first ? {} : { floorIntent: firstLike ? "first" as const : "first_likely" as const }), text, field: picked[0].field });
+}
+function floorNgSecondReadOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("FLOOR_NG_SECOND_READ", env, { kind: "off" }) : (env.FLOOR_NG_SECOND_READ ?? "").trim().toLowerCase() === "on";
+}
+
 /** 2026-12-09 作業員D: CONDITION_FLOOR_MIN_READ（既定 off）。画面（property-brain）からも読まれるので switch-stage を import せず、
  *  サーバーで置かれる globalThis.__switchStagedOn の口を使う（aix-boundary と同じ形）。口が無い所は env の =on だけ */
 function floorMinReadOnHere(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -942,6 +986,8 @@ export function parseEquipmentWants(customer: CustomerConditionsLike | null | un
   //   バス・トイレ別の希望は「必須」と書いていなくても必須の扱い（× なら EQUIP_MUST_NG_CAP で上限20点・保留＝一番下に回る）。
   //   「できれば」と書いた時だけ今まで通りの普通の希望。記載なし（－）は減点しない（書いていない＝一緒とは限らない）
   for (const w of res.wants) if (w.key === "bath_toilet" && w.mode === "must" && !w.soft) w.strong = true;
+  // 2026-12-11 作業員D（竹内さんの答え 12/11 Q11・KB 938a4611・FLOOR_NG_SECOND_READ 既定 off）: 「N階NG」（N≥2）の節は今まで uncovered に落ちていた
+  if (floorNgSecondReadOn()) applyFloorNgSecond(res);
   // 2026-12-09 作業員D（統括役の頼み・CONDITION_FLOOR_MIN_READ 既定 off）: 列の階の下限は、文に階の希望が無い時だけ足す（文の読みが先）
   const fm = typeof customer.floor_min === "number" ? customer.floor_min : null;
   if (fm != null && fm >= 2 && !res.wants.some((w) => w.key === "floor2" || w.key === "floor") && floorMinReadOnHere()) {
@@ -968,7 +1014,9 @@ export type EquipmentMatch = { rows: EquipmentMatchRow[]; ok: number; ng: number
 export function wantLabel(w: EquipmentWant): string {
   if (w.key === "structure" && w.structureMin != null) return w.woodNgOnly ? "木造NG" : `${STRUCTURE_TIER_NAMES[w.structureMin] ?? "構造"}以上`;
   if (w.key === "bldg_type") return w.bldgType === "apartment" ? "アパート（マンションも可）" : "マンション";
-  const base = w.key === "floor"
+  const base = w.key === "floor" && w.notFloors?.length && w.minFloor == null && w.maxFloor == null
+    ? `${w.notFloors.join("・")}階NG（${w.floorIntent === "first" ? "1階希望" : w.floorIntent === "first_likely" ? "基本は1階希望・3階以上の希望の可能性あり" : "その階だけ外す"}）`
+    : w.key === "floor"
     ? (w.minFloor != null && w.maxFloor != null ? `${w.minFloor}〜${w.maxFloor}階` : w.minFloor != null ? `${w.minFloor}階以上` : `${w.maxFloor}階以下`)
     : w.key === "floor2" && w.minFloor && w.minFloor > 2 ? `${w.minFloor}階以上` : EQUIP_LABELS[w.key];
   const label = w.mode === "ng" ? `${base}NG` : base;
@@ -1007,7 +1055,7 @@ export function matchEquipment(wants: EquipmentWants | EquipmentWant[], facts: L
       if (facts.basement) { result = "ng"; why = "地下"; }
       else if (facts.floor != null) {
         const f = facts.floor;
-        const inRange = (w.minFloor == null || f >= w.minFloor) && (w.maxFloor == null || f <= w.maxFloor);
+        const inRange = (w.minFloor == null || f >= w.minFloor) && (w.maxFloor == null || f <= w.maxFloor) && !(w.notFloors ?? []).includes(f);
         result = inRange ? "ok" : "ng";
         why = facts.items.floor2.evidence ?? `${f}階`;
       }

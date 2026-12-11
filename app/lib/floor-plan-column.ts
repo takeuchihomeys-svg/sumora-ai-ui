@@ -82,6 +82,14 @@ export function applyFloorPlanColumn(updates: Record<string, unknown>, current: 
   if (!updates || typeof updates.floor_plan !== "string" || !updates.floor_plan.trim()) return none;
   const r = normalizeFloorPlanColumn(updates.floor_plan);
   const res: FloorPlanStore = { changed: false, kind: r.kind, from: r.original, to: r.floorPlan };
+  // 2026-12-11 作業員D（FLOOR_PLAN_COLUMN_NEG_UPPER 既定 off）: 否定・上限・片側の範囲は竹内さんの決めで並べる（expandFloorPlanWords・元の文は other_requests へ）
+  const ex = on && (r.kind === "negation" || r.kind === "upper" || r.kind === "unsure") && floorPlanNegUpperOn() ? expandFloorPlanWords(r.original) : null;
+  if (ex) {
+    const baseOther0 = "other_requests" in updates ? (updates.other_requests as string | null | undefined) : (current?.other_requests as string | null | undefined);
+    updates.floor_plan = ex.plans.join("・");
+    updates.other_requests = withFloorPlanOriginalNote(baseOther0, r.original);
+    return { changed: true, kind: r.kind, from: r.original, to: ex.plans.join("・") };
+  }
   if (!on || (r.kind !== "symbols" && r.kind !== "no_symbol" && r.kind !== "no_preference")) return res;
   const baseOther = "other_requests" in updates ? (updates.other_requests as string | null | undefined) : (current?.other_requests as string | null | undefined);
   if (r.kind === "no_symbol" || r.kind === "no_preference") delete updates.floor_plan;
@@ -92,4 +100,42 @@ export function applyFloorPlanColumn(updates: Record<string, unknown>, current: 
 
 export function floorPlanStoreLog(writer: string, r: FloorPlanStore, on: boolean): string {
   return JSON.stringify({ tag: "condition:floor-plan-column", writer, on, kind: r.kind, changed: r.changed, from: r.from?.slice(0, 60) ?? null, to: r.to });
+}
+
+// ───────── 2026-12-11 作業員D（竹内さんの答え 12/11 16時台・統括役・FLOOR_PLAN_COLUMN_NEG_UPPER 既定 off）─────────
+//   上の否定・上限・片側の範囲（kind negation/upper/unsure）は今まで「推測しない」で止めていた。竹内さんの決め（KB【決定】P1）で並べて保存する:
+//   Q6 1867335e「1K以外」→ 1K を除いた間取りを並べる（1DK・1LDK…）。1K を除く時は、1K より狭い 1R も並べない（KB の例が 1DK から）
+//   Q7 4e1a3511「最大1LDK」「〜2LDK」「2LDKまで」「2LDK以下」→ その間取り以下（1R〜X）を並べる（12/08 の 5922d33c「1K〜」より新しい決め）
+//   Q8「1〜2LDK」→ 1LDK〜2LDK（1LDK・2K・2DK・2LDK）。1K からとは読まない
+//   Q9「2LDK〜」→ 2LDK以上（今の読みのまま・IJOU_RE）
+//   並べるのは文が記号と否定・上限の語だけの時（「1DK希望（1Kは不可）」のような混ざった文は今まで通り止める）。元の文は other_requests の先頭に残す
+export const FLOOR_PLAN_LADDER = ["1R", "1K", "1DK", "1LDK", "2K", "2DK", "2LDK", "3K", "3DK", "3LDK", "4K", "4DK", "4LDK"] as const;
+export const floorPlanNegUpperOn = (env?: Env) => stagedOnGlobal("FLOOR_PLAN_COLUMN_NEG_UPPER", env);
+const PLAN1 = "[1-9](?:LDK|DK|K|R)";
+const NEG_ONLY_RE = new RegExp(`^((?:${PLAN1})(?:${SEP}(?:${PLAN1}))*)\s*(?:は|が)?\s*(?:以外|除く|NG|不可|ダメ|だめ|無理)\s*(?:で|です|希望|でお願いします)?[。.]?$`);
+const UPPER_ONLY_RE = new RegExp(`^(?:最大\s*(${PLAN1})|[〜～~]\s*(${PLAN1})|(${PLAN1})\s*(?:まで|以下))\s*(?:で|です|希望|でお願いします)?[。.]?$`);
+const BARE_RANGE_ONLY_RE = /^([1-9])\s*[〜～~]\s*([1-9])\s*(LDK|DK|K|R)\s*(?:で|です|希望)?[。.]?$/;
+const ladderIdx = (p: string) => (FLOOR_PLAN_LADDER as ReadonlyArray<string>).indexOf(p);
+
+/** 否定・上限・片側の範囲を間取りの並びにする（読めない形は null＝今まで通り止める・純関数） */
+export function expandFloorPlanWords(raw: string | null | undefined): { kind: "negation" | "upper" | "bare_range"; plans: string[] } | null {
+  const s = canon(String(raw ?? "")).trim();
+  if (!s) return null;
+  let m: RegExpMatchArray | null;
+  if ((m = s.match(NEG_ONLY_RE))) {
+    const neg = new Set(m[1].match(new RegExp(PLAN1, "g")) ?? []);
+    if (![...neg].every((p) => ladderIdx(p) >= 0)) return null;
+    if (neg.has("1K")) neg.add("1R");
+    const plans = FLOOR_PLAN_LADDER.filter((p) => !neg.has(p));
+    return plans.length ? { kind: "negation", plans } : null;
+  }
+  if ((m = s.match(UPPER_ONLY_RE))) {
+    const i = ladderIdx(m[1] ?? m[2] ?? m[3]);
+    return i >= 0 ? { kind: "upper", plans: FLOOR_PLAN_LADDER.slice(0, i + 1) } : null;
+  }
+  if ((m = s.match(BARE_RANGE_ONLY_RE))) {
+    const a = ladderIdx(`${m[1]}${m[3]}`), b = ladderIdx(`${m[2]}${m[3]}`);
+    return a >= 0 && b >= a ? { kind: "bare_range", plans: FLOOR_PLAN_LADDER.slice(a, b + 1) } : null;
+  }
+  return null;
 }
