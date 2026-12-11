@@ -512,6 +512,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SUPERVISOR_PRO_REUSE_SAME", defaultStage: { kind: "off" } }, // 2026-12-20 W2: 統括 Pro の材料の hash が12時間以内の前回と同じなら呼ばずに前の答え（meeting.pro_cache）を使う
   { name: "JUDGE_PARALLEL_LOAD", defaultStage: { kind: "off" } }, // 2026-12-20 W2（統括役の頼み）: /api/property-brain/judge のお客様ごとの材料（約10本・順番で 4.4〜8.9秒）を同時に読み・同じお客様は60秒控え（送った物件と条件の行は毎回・judge-parallel-load.ts）
   { name: "AUTOMATION_PENDING_LIGHT", defaultStage: { kind: "off" } }, // 2026-12-20 W2: /api/automation/pending の候補を選ぶ列だけ読む・戻しと期限切れの片付けを1分に1回（automation-pending-light.ts）
+  { name: "SUMMARY_REQ_GROUNDED", defaultStage: { kind: "off" } }, // 2026-12-11 要約の要望をお客様の発言の根で分ける（物件への質問・根の無い条件）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
