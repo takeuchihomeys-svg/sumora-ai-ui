@@ -13,11 +13,14 @@
 import { confirmObjectFromCustomerTurn, checkPatternForConfirmTopic, isConfirmPartyObject } from "./action-ledger";
 import { AIX_PICKERS } from "./aix-pickers";
 import { clientStagedOnFor } from "./client-stages";
+import { resultTopicPickOf } from "./check-result-topic"; // 2026-12-12 作業員R2（CHECK_RESULT_PICK_FROM_RESULT）
 
 type Env = Record<string, string | undefined>;
 // 2026-12-11 作業員D（竹内さんの決め 12/11: YUMA の会話だけで出して画面で確かめる）: 今の会話 id も渡す＝表の yuma が画面で効く（client-stages.clientStagedOnFor）
 export const checkResultAixOfferOn = (env?: Env, conversationId?: string | null) => clientStagedOnFor("CHECK_RESULT_AIX_OFFER", conversationId, env);
 export const staffResultTypedNudgeOn = (env?: Env, conversationId?: string | null) => clientStagedOnFor("STAFF_RESULT_TYPED_NUDGE", conversationId, env);
+// 2026-12-12 作業員R2（型0 の続き・既定 off）: (b) の話題を「結果の文」から先に読む（check-result-topic.ts）。off は今まで通り（お客様の問いの語彙で読む）
+export const checkResultPickFromResultOn = (env?: Env, conversationId?: string | null) => clientStagedOnFor("CHECK_RESULT_PICK_FROM_RESULT", conversationId, env);
 
 /** 確認・交渉を終えた（過去・完了）の言い方。30日の実送信の文で当てた形 */
 const RESULT_RES: ReadonlyArray<RegExp> = [
@@ -59,8 +62,9 @@ const CHECK_PATTERN_VALUES: ReadonlySet<string> = new Set(
 const VACANCY_TOPIC_PATTERN: Readonly<Record<string, string>> = { 募集状況: "mgmt_availability", 空室: "mgmt_availability", 番手: "mgmt_application_status" };
 
 /** 画面の aixInitCheckPattern（page.tsx の useState の型）が受け取れる値。ここに無い値は渡さない（ピッカー無しで開く） */
+// 2026-12-12 作業員R2: "unavailable"（物件なかった）を足した（AixModal の checkPattern は元から受け取れる・画面の useState の型にも足した）
 export const PAGE_INIT_CHECK_PATTERNS: ReadonlySet<string> = new Set([
-  "available", "interior_photo", "vacate_date", "mgmt_move_in", "mgmt_initial_cost", "mgmt_proxy", "mgmt_two_person", "mgmt_occupant", "mgmt_room_hold", "mgmt_floor_color",
+  "available", "unavailable", "interior_photo", "vacate_date", "mgmt_move_in", "mgmt_initial_cost", "mgmt_proxy", "mgmt_two_person", "mgmt_occupant", "mgmt_room_hold", "mgmt_floor_color",
   "mgmt_lifeline", "mgmt_guarantor", "mgmt_company", "mgmt_parking", "mgmt_pet", "mgmt_equipment", "mgmt_availability", "nearby_parking", "owner_other", "mgmt_screening",
   "mgmt_application_status", "mgmt_contract_terms", "mgmt_rent_negotiation", "mgmt_surroundings", "room_vacancies", "sent_equipment",
 ]);
@@ -128,11 +132,25 @@ export function checkResultOfferOf(msgs: ReadonlyArray<OfferMsg>, draft: { text:
 }
 
 /** (b) 返信の欄に打った文が結果の時の誘い（話題は結果の文→打った文の全体→お客様の連投の順で読む・読めなくても出す＝ピッカー無しで開く） */
-export function staffResultTypedNudgeOf(msgs: ReadonlyArray<OfferMsg>, typed: string, isAi: boolean): CheckResultOffer | null {
+export function staffResultTypedNudgeOf(msgs: ReadonlyArray<OfferMsg>, typed: string, isAi: boolean, opts?: { fromResult?: boolean }): CheckResultOffer | null {
   if (isAi || !looksLikeCheckResultText(typed)) return null;
+  // 2026-12-12 作業員R2（CHECK_RESULT_PICK_FROM_RESULT・既定 off）: 結果の文→打った文の全体の順に、結果の話題で読む（読めない時だけ今まで通り）
+  //   結果の文に項目の語が無い（「どちらもご契約時に必須のもの」）時は、お客様の連投を同じ結果の表で読む（「鍵交換と消毒はぬけないですか」＝初期費用の交渉）
   const b = lastCustomerBlock(msgs);
+  const fromResult = opts?.fromResult ? (resultPickOfTyped(typed) ?? resultPickOfTyped(b.customer.join("\n"))) : null;
+  if (fromResult) return { kind: "nudge", topic: fromResult.topic, checkPattern: fromResult.checkPattern, reason: "typed_result" };
   const pick = checkResultPickOf([checkResultSentences(typed).join("\n"), typed, b.customer.join("\n")]);
   return { kind: "nudge", topic: pick?.topic ?? null, checkPattern: pick?.checkPattern ?? null, reason: "typed_result" };
+}
+
+/** 打った結果の文から話題とピッカーを読む（画面が受け取れない値・AIX_PICKERS に無い値は null＝ピッカー無しで開く）。話題が読めなければ null */
+export function resultPickOfTyped(typed: string): CheckResultPick | null {
+  const p = resultTopicPickOf(checkResultSentences(typed).join("\n")) ?? resultTopicPickOf(typed);
+  // 読めた話題が「募集状況」だけでピッカーが決まらない時は話題なしと同じ（呼び出し側の次の読みへ）
+  if (p && !p.checkPattern) return null;
+  if (!p) return null;
+  const ok = !!p.checkPattern && CHECK_PATTERN_VALUES.has(p.checkPattern) && PAGE_INIT_CHECK_PATTERNS.has(p.checkPattern);
+  return { topic: p.topic, checkPattern: ok ? p.checkPattern : null };
 }
 
 /** 画面の文言の話題（ピッカーの名前） */
