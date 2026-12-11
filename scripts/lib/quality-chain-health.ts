@@ -37,7 +37,9 @@ export function chainHealth(rows: ReadonlyArray<QRow>, led: ReadonlyArray<LedRow
   for (const w of wrote) if (!w.n) reds.push(`🔴 ${w.j.name}（${w.j.owner}）が昨夜（${night}）quality_daily に書いていない`);
   parts.push(`昨夜の書き ${wrote.filter((w) => w.n).length}/${wrote.length}`);
   // ② 遡り
-  const latestTwo = (metric: string) => rows.filter((r) => r.metric === metric && r.scope === "all").sort((a, b) => b.day.localeCompare(a.day)).slice(0, 2);
+  // 2026-12-11 作業員C（12/11 朝の 🔴「遡り D 返信…前の晩（2026-12-10）から進んでいない」は数え違い）: 読みの b（brain_dir_loss:%）・a（root_layer:%）と
+  //   f（印3つ）が同じ行を2回取り、[a, a] を比べて「進んでいない」と出ていた。日ごとに1行へ重ねを消してから新しい2つを取る
+  const latestTwo = (metric: string) => [...new Map(rows.filter((r) => r.metric === metric && r.scope === "all").map((r) => [r.day, r] as const)).values()].sort((a, b) => b.day.localeCompare(a.day)).slice(0, 2);
   const back: string[] = [];
   for (const [metric, name] of [["root_layer:progress", "F"], ["brain_dir_loss:cursor", "D 返信"], ["aix_root:progress", "D AIX"]] as const) {
     const [a, b] = latestTwo(metric);
