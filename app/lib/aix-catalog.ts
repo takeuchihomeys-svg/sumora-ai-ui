@@ -15,7 +15,8 @@
 //     when の数字は scripts/audit-r10-path-truth.ts（5/30〜の全部の番・押下の記録は 6/26〜）で数えた物
 //
 // 使う所: ①正解の表と一致率（scripts/audit-r10-path-truth.ts の catalogKeyOfPress）②ブレイン（brain-core が場面に関係するボタン・ピッカーだけを渡す＝catalogBlockForBrain）
-import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
+import { stagedOnGlobal } from "./staged-global";
+import { boundaryNoteFor } from "./aix-catalog-boundary-notes"; // 2026-12-12 作業員R1（#688・AIX_CATALOG_BOUNDARY_NOTES 既定 off） // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { AIX_PICKERS, type PickerOption } from "./aix-pickers";
 import { AIX_BUTTON_LABELS } from "./aix-taxonomy";
 import { aixNewPickers1020Enabled, screeningPickerForBrain, isPropertyInfoCheckPattern, NEW_CHECK_PATTERNS_1020, PROPERTY_INFO_BUTTON } from "./aix-new-pickers";
@@ -501,10 +502,15 @@ export function catalogBlockForBrain(scene: ReplyScene | null | undefined, o: { 
     lines.push(`- ${t}【${btn}】 送る情報: ${btnInfo || "（定型の文・フォーム。スタッフだけが知る情報なし）"}${bk?.lines && !es[0].picker ? `｜線: ${bk.lines}` : ""}${!es[0].picker ? `｜使う時: ${es[0].when}` : ""}`);
     const low = lowPressNote(t);
     if (low) lines.push(`    ・${low}`);
+    // 2026-12-12 作業員R1（#688・AIX_CATALOG_BOUNDARY_NOTES 既定 off）: 隣の AIX との境目の1行（物件確認した は結果のピッカーの行の下）
+    const bnote = t === "property_check_result" ? "" : boundaryNoteFor(t, envNow);
+    if (bnote) lines.push(`    ・境目: ${bnote}`);
     if (!es[0].picker) { const ll = learnedOn ? learnedLine(AIX_LEARNED[t]) : ""; if (ll) lines.push(`    ・${ll}`); continue; }
     if (t === "property_check_result" && btn.startsWith("物件確認した")) {
       const res = es.filter((e) => RESULT_PICKERS.has(e.picker!.value)).map((e) => e.picker!.label);
       if (res.length) lines.push(`    ・結果のピッカー（${res.join("／")}）: 確認の約束の後、スタッフが確認してから選ぶ（ブレインは check_pattern を空にする）。${bk?.lines ?? ""}`);
+      const rnote = res.length ? boundaryNoteFor(t, envNow) : "";
+      if (rnote) lines.push(`    ・境目: ${rnote}`);
     }
     if (t === "property_check_result" && btn.startsWith("確認した")) {
       // 誰に確認したか（画面の check_who の実物から作る・ブレインが代表／オーナーを知らなかった穴）
