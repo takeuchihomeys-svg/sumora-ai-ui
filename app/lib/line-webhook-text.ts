@@ -39,6 +39,7 @@ import { walkMinutesInText } from "@/app/lib/walk-minutes-text";
 // 2026-09-18 竹内（💋chibi💋 事例）: うちのテンプレートが埋まって返ってきたかは決定論で確定させる（LLM に聞かない）
 import { isFilledSumoraForm, CONDITION_FORMAT_TEMPLATE } from "@/app/lib/condition-format";
 import { keepFormAreaRaw, keepFormAreaNote } from "@/app/lib/form-area-raw";
+import { guardCommuteMode } from "@/app/lib/commute-mode-guard"; // 2026-12-11 作業員C（自転車・徒歩の分を通勤の欄に入れない）
 import { analyzeSumoraForm as analyzeSumoraFormForArea } from "@/app/lib/condition-format";
 import { areaRangeForWrite } from "@/app/lib/form-area-raw";
 import { occupantsFromText } from "@/app/lib/co-resident";
@@ -1301,6 +1302,15 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
   for (const f of ["move_in_time", "rent_min", "rent_max", "desired_area", "desired_area_note", "desired_area_note_fp", "walk_minutes", "commute_station", "commute_minutes", "floor_plan", "initial_cost_limit", "building_age", "floor_area_min", "preferences", "ng_points", "other_requests"]) {
     if (parsed[f] !== null && parsed[f] !== undefined) parsedFields[f] = parsed[f];
   }
+  // 2026-12-11 作業員C（竹内さん 12/11・実物 38ca976f「大阪駅まで20分ぐらいで自転車で行ける距離」→ 通勤の欄に電車の20分）: 文の自転車・徒歩の起点と
+  //   同じ駅の通勤の欄は電車として残さない（前の値も null で消す）。範囲は area-phrases の自転車の読み（desired_area）が受け持つ。止める: COMMUTE_MODE_GUARD=off
+  {
+    const cmg = guardCommuteMode(parsed, text);
+    if (cmg.dropped) {
+      parsedFields.commute_station = null; parsedFields.commute_minutes = null;
+      console.log(JSON.stringify({ tag: "commute_mode_dropped", path: "format", mode: cmg.mode, station: cmg.station }));
+    }
+  }
   // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: 範囲を書いた時だけ、拡張が先に使う area_mode を範囲に合わせる（駅の範囲は station・区だけは ward）
   if (areaNoteKept && (parsed.area_mode === "station" || parsed.area_mode === "ward")) parsedFields.area_mode = parsed.area_mode;
   // 正式フォーマット受信時は新着要望バナーに通知エントリを追加（スタッフへの物件検索通知）
@@ -1715,6 +1725,14 @@ ${customerText.slice(0, 600)}
     if (extracted[f] !== undefined && typeof extracted[f] !== "number") delete extracted[f];
   }
 
+  // 2026-12-11 作業員C（COMMUTE_MODE_GUARD・既定 on）: 発言の自転車・徒歩の起点と同じ駅は、通勤の欄（電車の分）に書かない
+  {
+    const cmg = guardCommuteMode(extracted, customerText);
+    if (cmg.dropped) {
+      delete extracted.commute_station; delete extracted.commute_minutes;
+      console.log(JSON.stringify({ tag: "commute_mode_dropped", path: "chat", mode: cmg.mode, station: cmg.station }));
+    }
+  }
   // after() C（resolve-area正規化）と競合するため、エリア指定メッセージでは desired_area を書かない
   if (isAreaSpecificationMessage(fullCustomerText)) delete extracted.desired_area;
 

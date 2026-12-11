@@ -88,6 +88,22 @@ export function listedBefore(raw: string, i: number): { bases: string[]; start: 
   if (!bases.length || bases.length < words.length) return { bases: [], start: i };
   return { bases, start: i - m[1].length };
 }
+/** 2026-12-11 作業員C: 分が自転車より前・自転車が駅より前の語順の自転車（既定 on・竹内さんの決め 12/11・止める時だけ =off） */
+export const areaBikeMinutesFirstOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) =>
+  (env.AREA_BIKE_MINUTES_FIRST ?? "").trim().toLowerCase() !== "off";
+const BIKE_RANGE = `(?:約)?\\s*(\\d{1,2})\\s*(?:分)?\\s*(?:[〜~～-]\\s*(\\d{1,2}))?\\s*分\\s*(?:程度|以内|圏内|くらい|ぐらい|ほど|位)?`;
+/**
+ * 自転車の語順2つ（純関数）: ①「X駅まで N分(ぐらい)で自転車」 ②「自転車で X駅まで N分」。
+ *   ① は分と自転車の間に「で・の・は」と空白だけ（間に別の句があれば読まない＝「梅田まで20分、自転車置き場あり」は拾わない）
+ */
+export function bikeMinutesOrderMatches(raw: string): Array<{ 0: string; index: number; word: string; mins: number }> {
+  const out: Array<{ 0: string; index: number; word: string; mins: number }> = [];
+  const re1 = new RegExp(`${WORD}(?:駅)?\\s*(?:まで|から|へ)\\s*[、,]?\\s*${BIKE_RANGE}\\s*(?:で|の|は)?\\s*(?:自転車|チャリ)`, "g");
+  const re2 = new RegExp(`(?:自転車|チャリ)\\s*で?\\s*${WORD}(?:駅)?\\s*(?:まで|から|へ)\\s*[、,]?\\s*${BIKE_RANGE}`, "g");
+  for (const m of raw.matchAll(re1)) out.push({ 0: m[0], index: m.index ?? 0, word: m[1], mins: Number(m[3] ?? m[2]) });
+  for (const m of raw.matchAll(re2)) out.push({ 0: m[0], index: m.index ?? 0, word: m[1], mins: Number(m[3] ?? m[2]) });
+  return out.filter((x) => x.mins > 0 && x.mins <= 60);
+}
 /** エリアの文の言い方を読む */
 export function readAreaPhrases(text: string | null | undefined): AreaPhraseHit[] {
   const raw = nf(String(text ?? ""));
@@ -108,6 +124,17 @@ export function readAreaPhrases(text: string | null | undefined): AreaPhraseHit[
     }
   }
   const used = (i: number, len: number) => hits.some((h) => { const j = raw.indexOf(h.phrase); return j >= 0 && i < j + h.phrase.length && i + len > j; });
+  // 2026-12-11 作業員C（竹内さん 12/11「〇〇駅まで N分ぐらいで自転車で行ける距離」は自転車の距離・KB P1・実物 38ca976f）:
+  //   上の網は「X(駅)(から|まで) 自転車で N分」の語順だけ。分が自転車の前に来る「X駅まで N分ぐらいで自転車で行ける」・
+  //   「自転車で X駅まで N分」は拾えず、下の電車の分（ride_minutes）が「X駅まで N分」を取って乗り換え無し N分の駅に広げていた。
+  //   電車の網より先に、この2つの語順も自転車として読む（範囲は上と同じ 1分0.2km・分は範囲の上の方）。止める: AREA_BIKE_MINUTES_FIRST=off
+  if (areaBikeMinutesFirstOn()) for (const m of bikeMinutesOrderMatches(raw)) {
+    if (used(m.index, m[0].length)) continue;
+    const bases = basesOf(m.word);
+    if (!bases.length) continue;
+    const km = +(m.mins * BIKE_KM_PER_MIN).toFixed(1);
+    hits.push({ kind: "bike", phrase: m[0], base: bases, stations: stationsWithinKm(bases, km), wards: [], why: `${m.word}まで自転車で${m.mins}分＝約${km}km（1分0.2km）の内の駅` });
+  }
   // 分の無い自転車（「寺田町辺りなので、自転車送迎可能な範囲」・実物 cr032 の⑧）＝15分（約3km）として、起点は前の節の駅
   for (const m of raw.matchAll(/(自転車|チャリ)\s*(?:で|の)?\s*(?:送迎|通える|通勤|通学|行ける|圏内|範囲|移動)/g)) {
     const i = m.index ?? 0;
