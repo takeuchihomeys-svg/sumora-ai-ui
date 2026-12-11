@@ -119,7 +119,7 @@ export function buildConditionSummary(c: SummaryCustomer, opts: { today?: Date |
   // 設備（must / ng / できれば）
   for (const w of eq.wants) {
     const label = EQUIP_LABELS[w.key as EquipKey] ?? String(w.key);
-    const floor = w.key === "floor" ? (w.minFloor != null ? `${w.minFloor}階以上` : w.maxFloor != null ? `${w.maxFloor}階以下` : "階") : null;
+    const floor = w.key === "floor" ? (w.minFloor != null ? `${w.minFloor}階以上` : w.maxFloor != null ? `${w.maxFloor}階以下` : w.notFloors?.length ? `${w.notFloors.join("・")}階NG` : "階") : null; // notFloors は 2026-12-11 FLOOR_NG_SECOND_READ
     push("設備", w.mode === "ng" ? "ng" : w.soft ? "soft" : "must", (floor ?? label) + (w.strong ? "［必須］" : ""));
   }
   for (const k of profile.conditionWants ?? []) push("入居者", "info", CONDITION_LABELS[k]);
