@@ -161,7 +161,7 @@ import { turnAimsOn, normalizeTurnAims, BRAIN_TURN_AIMS_RULES, BRAIN_TURN_AIMS_F
 // 2026-11-12 作業員16（案1・KB P1 d030d496）: 今の番と後の番を分ける欄を JSON の最初に（BRAIN_NOW_LATER_FIRST=on の時だけ・既定 off）
 import { latentFiveOn, LATENT_FIVE_FIELD, LATENT_FIVE_RULES, normalizeLatentFive, type LatentFive } from "@/app/lib/latent-five";
 // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・SEARCH_MODE_BRAIN 既定 off）: 材料の1行・出力の欄・受け取り。分かれ道は search-mode-brain の中（制御の余白）
-import { sentScopeEquipmentMaterial } from "@/app/lib/sent-scope-equipment-question"; // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX 既定 off）
+import { sentScopeEquipmentMaterial } from "@/app/lib/sent-scope-equipment-question"; import { moveInAboutMarks } from "@/app/lib/aix-movein-about"; // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX 既定 off）
 import { generalMoveInFrom, generalMoveInMaterial } from "@/app/lib/general-movein-question"; // 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off）
 import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns, searchModeCallField, SEARCH_MODE_FIELD } from "@/app/lib/search-mode-brain";
 import { withAixMissingCue, aixMissingRawOf } from "@/app/lib/aix-missing-brain"; // 2026-12-09 作業員D（AIX_MISSING_BRAIN 既定 off）
@@ -4065,7 +4065,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (residentialOnlyMark) materialMarks.residential_only = residentialOnlyMark; // 2026-11-29 作業員A（#881・COMPANY_FACT_RESIDENTIAL_ONLY が on で当たった番だけ）
   if (equipInstallMarkN) materialMarks.equip_install_only = equipInstallMarkN; // 2026-11-30 作業員A（#479）
   if (equipLooseMarkN) materialMarks.equip_text_loose = equipLooseMarkN; // 2026-11-30 作業員A（#479）
-  Object.assign(materialMarks, sentScopeEq.marks, generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).marks); // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX の番だけ sent_scope_equipment）
+  Object.assign(materialMarks, sentScopeEq.marks, generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).marks, moveInAboutMarks(sceneEvidence)); // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX の番だけ sent_scope_equipment）
   (await import("@/app/lib/brain-cond-object-source")).markCondObjectCandidate({ text: unrepliedTurn.text, hasPropertyImage: unrepliedTurn.hasImage && !unrepliedTurn.nonPropertyImagesOnly, sentAny: sentProps.some((p) => !p.shared_only) }, materialMarks); // 2026-12-09 作業員F（BRAIN_COND_OBJECT_SOURCE の時だけ・影の比べの target_mark cond_object_cand）
   if (equipWishMarkLen) materialMarks.equip_wish = equipWishMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   // 2026-11-27 作業員A: ⑥の差し替えが効く番（お客様の番がお礼・了承だけ）にだけ付く印 rule6_open_turn（試験の届いたかの関所用・on の時だけ・off は付かない）
@@ -6687,7 +6687,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         })(),
         estimateTarget: focusedEstimateOverride,
         estimateMaterialAgeDays: focusedEstimateAgeDays,
-        customerText: unrepliedTurn.text ?? "",
+        customerText: unrepliedTurn.text ?? "", moveInAbout: sceneEvidence?.checkPattern === "about_move_in", // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）
         // 3巡目（10/07）: 約束の直後のお礼・了承だけ（ZWJ の絵文字 🙇🏻‍♀️ もお礼と読む isAckOnlyTurn）
         ackRightAfterPromise: (customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyForTwoStage(unrepliedTurn.text ?? ""))) && brainLedger.facts.lastStaffEntry?.status === "promised",
         // 10巡目（10/08）: お礼・了承だけでない番の物件の AIX は約束の返信（two-stage pickup_unless_ack・TWO_STAGE_PICKUP_UNLESS_ACK=off）

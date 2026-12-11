@@ -14,6 +14,7 @@ import { screeningBrainEnabled } from "./aix-owner-answers-1021";
 import { aixOccupantPickerEnabled } from "./aix-occupant-picker";
 import { sentScopeEquipmentAixOn } from "./sent-scope-equipment-question";
 import { SENT_EQUIPMENT_CHECK_PATTERN } from "./aix-sent-equipment";
+import { aixMoveInAboutOn, keepMoveInAboutOverBrain, MOVEIN_ABOUT_CHECK_PATTERN } from "./aix-movein-about";
 
 type Env = Record<string, string | undefined>;
 export function brainCheckPatternEnabled(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -31,7 +32,7 @@ export const BRAIN_CHECK_PATTERN_VALUES = [
 ] as const;
 export type BrainCheckPattern = typeof BRAIN_CHECK_PATTERN_VALUES[number];
 
-export function normalizeBrainCheckPattern(v: unknown): BrainCheckPattern | typeof SENT_EQUIPMENT_CHECK_PATTERN | null {
+export function normalizeBrainCheckPattern(v: unknown): BrainCheckPattern | typeof SENT_EQUIPMENT_CHECK_PATTERN | typeof MOVEIN_ABOUT_CHECK_PATTERN | null {
   const s = typeof v === "string" ? v.trim() : "";
   if (!s || s === "null") return null;
   if (s === "募集状況" || s === "available" || s === "unavailable" || s === "alternative") return "availability";
@@ -43,6 +44,8 @@ export function normalizeBrainCheckPattern(v: unknown): BrainCheckPattern | type
   // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: 物件について→設備について（送った物件の中の設備の問い）は SENT_SCOPE_EQUIPMENT_AIX の時だけ読む
   //   （出力の欄の文＝読み込み時の定数には足さない＝off の時はプロンプトが1文字も変わらない。値は sent-scope-equipment-question の材料の1行が伝える）
   if (s === SENT_EQUIPMENT_CHECK_PATTERN) return sentScopeEquipmentAixOn() ? SENT_EQUIPMENT_CHECK_PATTERN : null;
+  // 2026-12-11 竹内さん（58ae93f3）: 物件について→入居日について は AIX_MOVEIN_ABOUT_PICKER の時だけ読む（出力の欄の文には足さない＝off はプロンプトが同じ・値は場面の証拠の1文が伝える）
+  if (s === MOVEIN_ABOUT_CHECK_PATTERN) return aixMoveInAboutOn() ? MOVEIN_ABOUT_CHECK_PATTERN : null;
   return (BRAIN_CHECK_PATTERN_VALUES as readonly string[]).includes(s) ? (s as BrainCheckPattern) : null;
 }
 
@@ -58,6 +61,8 @@ export function brainCheckPatternSchemaField(env?: Env): string {
  */
 export function resolveCheckKindWithBrain(i: { finalAix: string | null; brainValue: unknown; ruleKind: PropertyCheckKind | null; ruleDecided: boolean; env?: Env }): { kind: PropertyCheckKind | null; source: "brain" | "rule" } {
   if (i.finalAix !== "property_check_result" || !brainCheckPatternEnabled(i.env) || i.ruleDecided) return { kind: i.ruleKind, source: "rule" };
+  // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）: 場面の証拠が about_move_in（退去予定でない物件の入居日）で、ブレインが入居日の確認（mgmt_move_in）・値なしの時は証拠の値
+  if (keepMoveInAboutOverBrain(i.ruleKind?.check_pattern, i.brainValue, i.env)) return { kind: i.ruleKind, source: "rule" };
   const v = normalizeBrainCheckPattern(i.brainValue);
   if (!v) return { kind: i.ruleKind, source: "rule" };
   if (v === "availability") {
