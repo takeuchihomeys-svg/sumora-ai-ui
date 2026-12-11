@@ -13,6 +13,7 @@ import { isTestConversation } from "../app/lib/test-conversations";
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const DAYS = Number(arg("days", "14"));
 const LIMIT = Number(arg("limit", "25"));
+const ALL_IDS = arg("all-ids", "").split(",").filter(Boolean);
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 const mask = (s: string | null | undefined) => maskPII(String(s ?? "").replace(/[^\s、。！!？?]{1,8}(さん|様|くん|ちゃん)/g, "〇〇$1"));
 // 条件の手がかりのある文だけ（目読みの量を絞る）
@@ -35,7 +36,7 @@ async function countMode(since: string, until: string, histSince: string) {
   const convs = (await pageAll<{ id: string; property_customer_id: string; status: string | null }>((a, b) => sb.from("conversations").select("id, property_customer_id, status").not("property_customer_id", "is", null).gte("updated_at", since).lt("updated_at", until).order("id").range(a, b)))
     .filter((c) => !isTestConversation(c.id));
   const C: Record<string, Cnt> = {};
-  const hit = (k: string, conv: string) => { const c = (C[k] ??= { n: 0, ex: [] }); c.n++; if (c.ex.length < 3) c.ex.push(conv.slice(0, 8)); };
+  const hit = (k: string, conv: string) => { const c = (C[k] ??= { n: 0, ex: [] }); c.n++; c.ex.push(conv.slice(0, 8)); };
   let people = 0, pre = 0;
   for (let i = 0; i < convs.length; i += STEP) {
     const chunk = convs.slice(i, i + STEP);
@@ -93,7 +94,7 @@ async function countMode(since: string, until: string, histSince: string) {
   }
   console.log(`条件の層の数え（窓 ${since.slice(5, 10)}〜${until.slice(5, 10)}（会話の更新）・物件の客に紐付く会話 ${people}・うち申込の前 ${pre}）`);
   const keys = Object.keys(C).sort((a, b) => a.slice(2).localeCompare(b.slice(2)) || a.localeCompare(b));
-  for (const k of keys) console.log(`  ${k.padEnd(48)} ${String(C[k].n).padStart(4)}  例 ${C[k].ex.join(" ")}`);
+  for (const k of keys) console.log(`  ${k.padEnd(48)} ${String(C[k].n).padStart(4)}  例 ${(ALL_IDS.some((s) => k.includes(s)) ? C[k].ex : C[k].ex.slice(0, 3)).join(" ")}`); // --all-ids=古い恐れ,設備 で型の全員の id（目読みの対象を1人ずつ選ぶ）
 }
 
 (async () => {
