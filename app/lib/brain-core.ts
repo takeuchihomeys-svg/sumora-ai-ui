@@ -7619,7 +7619,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     // 2026-11-05 遅れの転機（TURN_ELAPSED_TWO_CHOICE）: 確認・見積の2択の先の側を経過時間と確かめの準備で決める（2択を作る所の直前・決め直しはしない）
     if (promiseOrNow && turnElapsedOn() && (promiseOrNow.kind === "check" || promiseOrNow.kind === "estimate")) twoChoicePreferred = elapsedPreferredSide(turnElapsedNow);
     if (promiseOrNow && twoChoiceNarrowOn()) {
-      const nv = narrowPromiseOrNow(promiseOrNow, customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyTurn(unrepliedTurn.text ?? "")));
+      const nv = narrowPromiseOrNow(promiseOrNow, customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyTurn(unrepliedTurn.text ?? "")), { decisionSource }); // 2026-12-12 作業員R2（#598・BROUGHT_ESTIMATE_KEEP_PROMISE 既定 off）: 持ち込みの見積の約束は見積書で決め切らない
       console.log(JSON.stringify({ tag: "brain:two-choice-narrow", conversationId, promiseOrNow: promiseOrNow.reason, keep: nv.keep, ...(nv.keep ? { preferred: nv.preferred } : { decide: nv.decide }) }));
       if (nv.keep) twoChoicePreferred = twoChoicePreferred ?? nv.preferred;
       else {
@@ -7628,7 +7628,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         if (narrowEstimateBlocked) console.log(JSON.stringify({ tag: "brain:two-choice-narrow-estimate-blocked", conversationId }));
         if (nv.decide === "aix_estimate" && !narrowEstimateBlocked) { finalAix = "estimate_sheet"; replyMode = "aix"; twoStage = null; decisionSource = `${decisionSource ?? "llm"}+two_choice_narrow(estimate)`; }
         // 2026-11-13 作業員16（TWO_CHOICE_NARROW_CHECK_PROMISE・既定 off・KB 0f475703）: 持ち込みの未確認の確認の約束は2択にせず 2段:check のまま（道は変えない・印だけ）
-        if (nv.decide === "keep_final" && promiseOrNow.kind === "check" && promiseOrNow.side === "promise") decisionSource = `${decisionSource ?? "llm"}+two_choice_narrow(check_promise)`;
+        if (nv.decide === "keep_final" && (promiseOrNow.kind === "check" || promiseOrNow.kind === "estimate") && promiseOrNow.side === "promise") decisionSource = `${decisionSource ?? "llm"}+two_choice_narrow(${promiseOrNow.kind === "check" ? "check_promise" : "brought_estimate_promise"})`;
         promiseOrNow = null;
       }
     }
