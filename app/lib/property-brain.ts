@@ -37,7 +37,7 @@ import { unifiedRoomOr } from "./property-key";
 import { renovationOfText } from "./listing-renovation";
 import { isGenericBuildingName } from "./generic-building-name";
 import { EQUIP_LABELS, conditionalFloorOf, floorFromRoom, parseEquipmentWants, BATH_TOILET_WANT_RE, BATH_TOILET_NOT_REQUIRED_RE, type EquipmentMatch, type EquipKey } from "./listing-equipment";
-import { compareMoveIn, CONDITION_KEYS, CONDITION_LABELS, type ConditionKey, type ListingTerms } from "./listing-terms";
+import { compareMoveIn, moveInAvailableFrom, CONDITION_KEYS, CONDITION_LABELS, type ConditionKey, type ListingTerms } from "./listing-terms";
 import { parseMoveInWant, type MoveInWant } from "./move-in-want";
 import { strengthCodes, readRequirementStrengths, normalizeRequirementStrengths, requirementSizeJudgeOn, type RequirementStrengths } from "./requirement-strength";
 // 2026-10-07 決め手の条件（気に入った部屋＋あと一つの不満から作る次の物件の像・closing-target.ts）
@@ -156,6 +156,8 @@ export type CustomerLike = {
   requirement_strength?: unknown;
   /** 登録日（年の無い「7月」を何年と読むかの基準） */
   created_at?: string | null;
+  /** 2026-12-11 作業員D（統括役 C(1)・MOVE_IN_SET_AT_HISTORY 既定 off）: 入居時期を最後に直した日（条件の履歴）。あれば年の基準は created_at よりこちら（サーバーの口が on の時だけ入れる） */
+  move_in_set_at?: string | null;
   /** 2026-09-25: 広さの下限（㎡）・条件フォームの原文（「1DKも可」が列に入っていない人がいる） */
   floor_area_min?: number | null;
   raw_format_text?: string | null;
@@ -571,6 +573,8 @@ export const REASON_JA: Record<string, string> = {
   MOVE_IN_OK: "入居時期が希望に間に合う（資料）",
   MOVE_IN_LATE: "入居できるのが希望より2週間超遅い（資料）",
   MOVE_IN_UNKNOWN: "要確認: 入居時期（相談・居住中・記載なし）",
+  // 2026-12-11 作業員D（統括役 C(2)・MOVE_IN_RENT_EARLY_NOTE 既定 off）: 入居できる日がお客様の入居の始まりより30日以上早い＝家賃が先に発生する（印だけ・0点）
+  MOVE_IN_RENT_EARLY: "印: 入居できる日が希望の始まりより30日以上早い（家賃が先に発生）",
   // 2026-12-08 作業員C（竹内さんの決定 12/08・move-in-want-score.ts）: いつまでで読めない希望も採点に出す（MOVE_IN_WANT_KINDS_SCORE）
   ...MOVE_IN_KIND_LABELS,
   // 2026-10-06 ⑫ 竹内（ゆいと 10月後半入居）: 要望が「絶対」の時の札（requirement-strength.strengthCodes）
@@ -749,6 +753,8 @@ export const EQUIP_OK_MAX_TOTAL = 15;
 export const EQUIP_NG_POINTS = -10;
 export const EQUIP_STRONG_NG_CAP = 20;
 export const EQUIP_CAP_CODE = "EQUIP_MUST_NG_CAP";
+/** 入居できる日が入居の始まりよりこの日数以上早い時に「家賃が先に発生」の印（統括役 12/11・30日） */
+export const MOVE_IN_RENT_EARLY_DAYS = 30;
 
 export function equipKeyLabel(key: string): string {
   // 2026-09-25 案B: 強さの付いた ○ の札（EQUIP_<KEY>_MUST_OK・_SOFT_OK）は KEY の後ろに _MUST／_SOFT が付く
@@ -873,7 +879,7 @@ export const REASON_POINTS: Record<string, number> = {
   AD_UNKNOWN: 0, PROFIT_NEGATIVE: -10, AD_COVERS_DISCOUNT: 0, ...AD_TIER_POINTS,
   PET_NG: -15,
   // 2026-09-25 資料の表の募集の条件（listing-terms.ts）
-  MOVE_IN_OK: 5, MOVE_IN_LATE: -10, MOVE_IN_UNKNOWN: 0, MOVE_IN_WANT_PAST: 0, MOVE_IN_ANY: 0, MOVE_IN_WANT_VAGUE: 0, MOVE_IN_WANT_UNREAD: 0,
+  MOVE_IN_OK: 5, MOVE_IN_LATE: -10, MOVE_IN_UNKNOWN: 0, MOVE_IN_RENT_EARLY: 0, MOVE_IN_WANT_PAST: 0, MOVE_IN_ANY: 0, MOVE_IN_WANT_VAGUE: 0, MOVE_IN_WANT_UNREAD: 0,
   // 2026-10-06 要望の強さ（requirement-strength.ts）: 絶対に合う物件を先頭に（決めきる並び）・合わない物件は送らない
   MOVE_IN_OK_MUST: 15, MOVE_IN_LATE_MUST: -30, MOVE_IN_UNKNOWN_MUST: 0, PET_NG_MUST: -20, RENT_OVER_MUST: -20, AREA_MUST_NG: -10,
   CONTRACT_FIXED: -5, CONTRACT_NORMAL: 0, CONTRACT_UNKNOWN: 0,
@@ -1865,7 +1871,7 @@ export function buildCustomerProfile(
     history: { sentCount: sentRows.length, sentBuildings, sentRooms, rentRatioMedian: median(ratios), rentRatioN: ratios.length, sellingPointsSelected },
     discountYen: discountYen != null && discountYen > 0 ? discountYen : DEFAULT_DISCOUNT_YEN,
     confidence,
-    moveInWant: parseMoveInWant(customer.move_in_time, { registeredAt: customer.created_at ?? null, today: opts.today }),
+    moveInWant: parseMoveInWant(customer.move_in_time, { registeredAt: customer.move_in_set_at ?? customer.created_at ?? null, today: opts.today }),
     requirementStrengths: requirementStrengthsOfCustomer(customer),
     conditionWants: detectConditionWants(customer),
     mentions: detectTermMentions(customer),
@@ -1906,7 +1912,7 @@ export function matchListingTerms(t: ListingTerms, profile: CustomerProfile, opt
 }
 
 /** 募集の条件の札（judgeProperty が足す物・点は reasonPoints） */
-export function termsReasonCodes(t: ListingTerms | null | undefined, profile: CustomerProfile, opts: { today?: Date | string; equipment?: EquipmentMatch | null; moveInKinds?: boolean } = {}): string[] {
+export function termsReasonCodes(t: ListingTerms | null | undefined, profile: CustomerProfile, opts: { today?: Date | string; equipment?: EquipmentMatch | null; moveInKinds?: boolean; moveInRangeFrom?: string | null } = {}): string[] {
   if (!t || !t.hasText) return [];
   const out: string[] = [];
   const m = matchListingTerms(t, profile, opts);
@@ -1914,6 +1920,11 @@ export function termsReasonCodes(t: ListingTerms | null | undefined, profile: Cu
   else if (m.moveIn === "late") out.push("MOVE_IN_LATE");
   else if (m.moveIn === "unknown") out.push("MOVE_IN_UNKNOWN");
   else if (opts.moveInKinds === true) { const k = moveInKindCode(profile.moveInWant?.kind, profile.moveInWant?.raw); if (k) out.push(k); }
+  // 2026-12-11 作業員D（統括役 C(2)）: 資料の入居できる日が、お客様の入居の始まり（move-in-range の from・サーバーの口が on の時だけ渡す）より30日以上早い → 家賃が先に発生の印（0点・verdict は変えない）
+  if (opts.moveInRangeFrom) {
+    const avail = moveInAvailableFrom(t.moveIn, { today: opts.today });
+    if (avail && Date.parse(`${opts.moveInRangeFrom}T00:00:00Z`) - Date.parse(`${avail}T00:00:00Z`) >= MOVE_IN_RENT_EARLY_DAYS * 86_400_000) out.push("MOVE_IN_RENT_EARLY");
+  }
   const men = profile.mentions ?? { renewal: false, contract: false, freeRent: false };
   if (t.contract.kind === "fixed") out.push("CONTRACT_FIXED");
   else if (men.contract) out.push(t.contract.kind === "normal" ? "CONTRACT_NORMAL" : "CONTRACT_UNKNOWN");
@@ -2034,6 +2045,8 @@ export type JudgeOptions = {
   terms?: ListingTerms | null;
   /** 2026-12-08 作業員C: 入居時期の「いつまで」で読めない希望の札（move-in-want-score.ts）。段 MOVE_IN_WANT_KINDS_SCORE はサーバーの口で読んで渡す（画面の束に switch-stage を入れない） */
   moveInKinds?: boolean;
+  /** 2026-12-11 作業員D（統括役 C(2)・MOVE_IN_RENT_EARLY_NOTE 既定 off）: お客様の入居の始まり（move-in-range の from）。サーバーの口が on の時だけ渡す */
+  moveInRangeFrom?: string | null;
   /** 入居時期の照合の基準日（既定は今） */
   today?: Date | string;
   /** 2026-09-25 エリア・通勤の札（area-want.ts の locationReasonCodes。売上サポの recordPickupBatch だけが渡す） */
@@ -2306,7 +2319,7 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
   if (profile.pet && !petDecided && /ペット不可|ペット×|ペットNG/.test(facts.rawText)) add("PET_NG", -15, "hold");
 
   // 資料の表の募集の条件（入居時期の遅れ・定期借家・入居の条件の不可は保留・記載なしは 0点の要確認）。drop には使わない
-  const termCodes = termsReasonCodes(opts.terms, profile, { today: opts.today, equipment: eq, moveInKinds: opts.moveInKinds });
+  const termCodes = termsReasonCodes(opts.terms, profile, { today: opts.today, equipment: eq, moveInKinds: opts.moveInKinds, moveInRangeFrom: opts.moveInRangeFrom ?? null });
   for (const code of termCodes) add(code, reasonPoints(code), isHoldCode(code) ? "hold" : undefined);
   // 二人入居を資料の表（terms）で決めた時は、設備の照合の「二人入居－（記載なし）」を外す（同じ希望を2つの札にしない）
   const twoDecidedByTerms = termCodes.some((c) => /^CONDITION_TWO_PERSON_(OK|NG|ASK)$/.test(c));

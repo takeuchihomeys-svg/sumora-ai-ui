@@ -112,7 +112,7 @@ async function resolveConversationId(propertyCustomerId: string | null, conversa
 }
 
 /** 判定のプロフィール（judge API と同じ材料）と、設備の希望を読む条件欄（customer） */
-async function loadProfile(propertyCustomerId: string | null, searchOverride: PickupSearchOverride | null = null): Promise<{ profile: CustomerProfile; customer: CustomerLike; location: LocationWants | null } | null> {
+async function loadProfile(propertyCustomerId: string | null, searchOverride: PickupSearchOverride | null = null, o: { moveInSetAt?: boolean } = {}): Promise<{ profile: CustomerProfile; customer: CustomerLike; location: LocationWants | null; moveInSetAtIso: string | null } | null> {
   if (!propertyCustomerId) return null;
   const since = new Date(Date.now() - 180 * 86400_000).toISOString();
   const [custRes, sentRes, patRes, convsRes] = await Promise.all([
@@ -125,6 +125,15 @@ async function loadProfile(propertyCustomerId: string | null, searchOverride: Pi
   ]);
   const registered = custRes.data as (CustomerLike & { desired_area?: string | null; commute_station?: string | null; commute_minutes?: number | null }) | null;
   if (!registered) return null;
+  // 2026-12-11 作業員D（統括役 C(1)・MOVE_IN_SET_AT_HISTORY 既定 off）: 入居時期の年の基準を「条件を直した日」（property_condition_history の move_in_time の最後）に。無ければ作った日
+  let moveInSetAtIso: string | null = null;
+  if (o.moveInSetAt) {
+    try {
+      const { data: h } = await supabase.from("property_condition_history").select("created_at").eq("property_customer_id", propertyCustomerId).eq("changed_field", "move_in_time").order("created_at", { ascending: false }).limit(1).maybeSingle();
+      moveInSetAtIso = (h as { created_at?: string } | null)?.created_at ?? null;
+      if (moveInSetAtIso) (registered as CustomerLike).move_in_set_at = moveInSetAtIso;
+    } catch { /* 作った日で読む（今まで通り） */ }
+  }
   const convIds = ((convsRes.data ?? []) as Array<{ id: string }>).map((c) => c.id);
   const profit = await loadCustomerProfit({ propertyCustomerId, conversationIds: convIds });
   // 2026-09-27 案A: その回の上書きを条件欄に重ねる（上書きした項目だけ・書いていない項目は登録のまま）。
@@ -137,6 +146,7 @@ async function loadProfile(propertyCustomerId: string | null, searchOverride: Pi
   return {
     profile: built.profile,
     customer,
+    moveInSetAtIso,
     location: area.any || commute.length ? { area, commute } : null,
   };
 }
@@ -217,7 +227,13 @@ export async function recordPickupBatch(input: RecordPickupInput): Promise<{ row
     const moveInKinds = await (async () => { try { const ss = await import("@/app/lib/switch-stage"); return ss.runWithSwitchStage(await ss.loadSwitchStageCtx(conversationId), () => ss.stagedOn("MOVE_IN_WANT_KINDS_SCORE", process.env, ss.STAGE_OFF)); } catch { return false; } })();
     const searchOverride = input.propertyCustomerId ? (input.searchOverride ?? null) : null;
     const searchMode = input.searchMode === "pinpoint" || input.searchMode === "widen" ? input.searchMode : null;
-    const loaded = await loadProfile(input.propertyCustomerId, searchOverride);
+    // 2026-12-11 作業員D（統括役 B・C・竹内さん 12/11「広さ以外は AIX ツールで分析した方が正確」）: 3本とも既定 off・会話の入れ物の中で段を読む（moveInKinds と同じ形）
+    const [scoreTextLoose, moveInSetAt, moveInRentEarly] = await (async () => { try { const ss = await import("@/app/lib/switch-stage"); return ss.runWithSwitchStage(await ss.loadSwitchStageCtx(conversationId), () => [ss.stagedOn("EQUIP_SCORE_TEXT_LOOSE", process.env, ss.STAGE_OFF), ss.stagedOn("MOVE_IN_SET_AT_HISTORY", process.env, ss.STAGE_OFF), ss.stagedOn("MOVE_IN_RENT_EARLY_NOTE", process.env, ss.STAGE_OFF)] as const); } catch { return [false, false, false] as const; } })();
+    const loaded = await loadProfile(input.propertyCustomerId, searchOverride, { moveInSetAt });
+    // C(2): お客様の入居の始まり（move-in-range の from）。資料の入居できる日がこれより30日以上早い物件に「家賃が先に発生」の印（0点）
+    const moveInRangeFrom = moveInRentEarly && loaded ? await (async () => { try { const { moveInRangeOf } = await import("@/app/lib/move-in-range"); const c = loaded.customer as CustomerLike; return moveInRangeOf(c.move_in_time ?? null, { nowIso: new Date().toISOString(), setAtIso: loaded.moveInSetAtIso ?? c.created_at ?? null }).from; } catch { return null; } })() : null;
+    // B: 資料の言い換え（listing-equipment-loose の LOOSE_FILL・独立洗面台は洗面台とトイレが分かれているの両方が読める時だけ）を採点の設備にも。ok に上げるだけ・ng と設置可は触らない
+    const fillFacts = scoreTextLoose ? await (async () => { try { const lo = await import("@/app/lib/listing-equipment-loose"); return (f: import("@/app/lib/listing-equipment").ListingEquipment, t: string | null) => ({ ...f, items: lo.fillLooseEquipment(f.items, t).items }); } catch { return null; } })() : null;
     const profile = loaded?.profile ?? null;
     // 2026-12-09 作業員E ⑧（竹内さんの決定 12/09 f77f229c・PREF_MAP_MOVE_IN 既定 off＝DB も読まない）: 入居時期の決定論の読みが by・asap で無い時だけ、
     //   こだわりの地図の move_in の月の幅の終わりを「いつまで」にする（pref-map-move-in.ts）。決定論と地図の幅の違いはログ pref-map:move-in
@@ -377,7 +393,7 @@ export async function recordPickupBatch(input: RecordPickupInput): Promise<{ row
       // label は補いの根拠に出す名前（LINE の【n】と同じ番号。落とした部屋は「（省略）」付き）
       ...items.map((it, k) => ({ key: `k${k}`, pdfText: it.pdfText, label: `【${keepIdx[k] + 1}】` })),
       ...dd.dropped.map((d) => ({ key: `d${d.index}`, pdfText: droppedText.get(d.index) ?? null, label: `【${d.index + 1}】（省略した部屋）` })),
-    ], loaded?.customer ?? null, prefMaps.equip);
+    ], loaded?.customer ?? null, prefMaps.equip, fillFacts);
     const eqOf = new Map(eqBatch.rows.map((r) => [r.key, r]));
     items.forEach((it, k) => {
       const e = eqOf.get(`k${k}`);
@@ -388,7 +404,7 @@ export async function recordPickupBatch(input: RecordPickupInput): Promise<{ row
       const lc = locOf.get(i);
       it.location = lc?.saved ?? null;
       if (profile && facts) {
-        try { it.judgment = judgeProperty(facts, profile, i, { equipment: e?.match ?? null, terms: tm?.t ?? null, moveInKinds, locationCodes: lc?.codes ?? null, searchMode, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target, equipmentText: it.pdfText ?? null } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }); } catch { it.judgment = null; }
+        try { it.judgment = judgeProperty(facts, profile, i, { equipment: e?.match ?? null, terms: tm?.t ?? null, moveInKinds, moveInRangeFrom, locationCodes: lc?.codes ?? null, searchMode, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target, equipmentText: it.pdfText ?? null } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }); } catch { it.judgment = null; }
       }
       if (tm && tm.t.hasText) {
         try { it.terms = buildPickupTerms(tm.t, profile, { equipment: e?.match ?? null, filled: tm.filled }); } catch { it.terms = null; }
@@ -421,7 +437,7 @@ export async function recordPickupBatch(input: RecordPickupInput): Promise<{ row
         if (facts.areaSqm == null && text) { const a = parseListingText(text).areaSqm; if (a != null) facts.areaSqm = a; }
         const dl = locateItem(input.summaries[d.index], text, loaded?.location ?? null);
         let judgment: Judgment | null = null;
-        try { judgment = judgeProperty(facts, profile, d.index, { equipment: eqOf.get(`d${d.index}`)?.match ?? null, terms: dt, moveInKinds, locationCodes: dl.codes, searchMode, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target, equipmentText: text } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }); } catch { judgment = null; }
+        try { judgment = judgeProperty(facts, profile, d.index, { equipment: eqOf.get(`d${d.index}`)?.match ?? null, terms: dt, moveInKinds, moveInRangeFrom, locationCodes: dl.codes, searchMode, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target, equipmentText: text } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }); } catch { judgment = null; }
         droppedAd.push({ pdfUrl, judgment });
       }
     }
