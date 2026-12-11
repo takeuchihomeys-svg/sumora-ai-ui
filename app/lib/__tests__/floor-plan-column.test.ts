@@ -46,7 +46,12 @@ ok(n("1SLDK.1LDK.2LDK（1LDKの場合は、洋室が5~6帖以上）").kind === "
 for (const [s, fp, note] of [["1LDK+S 2LDK", "1LDK・2LDK", true], ["1LDKS〜2DK", "1LDK・2DK", true], ["1K(7畳)以上", "1K", true], ["1LDK以上、33平米以上", "1LDK以上", true], ["1ルーム", "ワンルーム", false], ["2DKくらい", "2DK", false]] as const) {
   const r = n(s); ok(r.floorPlan === fp && (r.note === s) === note, `実物: ${s} → ${JSON.stringify(r)}`);
 }
-for (const s of ["希望なし", "特になし", "なんでも可", "30平米以上", "32-45㎡", "寝室とリビング"]) ok(n(s).kind === "no_symbol", `記号なし: ${s}`);
+for (const s of ["30平米以上", "32-45㎡", "寝室とリビング", "広さにこだわりなし（寝るだけ）", "1LD以上"]) ok(n(s).kind === "no_symbol", `記号なし: ${s}`);
+// 統括役 12/11: 希望なしの言い方は捨てる（欄は前の値のまま・other_requests に回さない）
+for (const s of ["希望なし", "特になし", "特にこだわりなし", "なんでも可", "こだわりなし", "何でもOK", "特に希望なし。"]) ok(n(s).kind === "no_preference" && n(s).note === null, `希望なし: ${s}`);
+{ const u: Record<string, unknown> = { floor_plan: "特になし" }; const r = applyFloorPlanColumn(u, { other_requests: "駅近" }, true); ok(r.changed && !("floor_plan" in u) && !("other_requests" in u), "希望なし: 欄を外し other_requests に足さない"); }
+{ const u: Record<string, unknown> = { floor_plan: "特になし" }; ok(!applyFloorPlanColumn(u, null, false).changed && u.floor_plan === "特になし", "希望なし: off は変えない"); }
+ok(n("1LD以上").note === "1LD以上", "1LD以上 は推測で直さず文を回す");
 // 5. 悪い入力
 for (const s of ["", "   ", null, undefined]) ok(n(s as string).kind === "empty", `空: ${JSON.stringify(s)}`);
 ok(n("1K".repeat(200)).kind !== "empty", "長い文でも落ちない");

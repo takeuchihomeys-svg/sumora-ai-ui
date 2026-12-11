@@ -32,7 +32,9 @@ export const FLOOR_BARE_RANGE_RE = /(?:^|[^0-9A-Z])[1-9]\s*[〜～~]\s*[1-9]\s*(
 // 記号のほかに「意味の無い」つなぎの語（これだけなら元の文を other_requests に回さない）
 const FILLER_RE = /または|もしくは|もしくわ|あるいは|か|や|と|で|の|が|も|を|は|希望|がいい|が良い|がよい|いい|良い|よい|お願いします|くらい|ぐらい|程度|など|等|[・,、/／\s。．.()（）「」!！?？〜～~]|以上/g;
 
-export type FloorPlanColumnKind = "empty" | "clean" | "symbols" | "no_symbol" | "negation" | "upper" | "unsure";
+// 2026-12-11 統括役: 「希望なし・特になし・特にこだわりなし・なんでも可」は other_requests に回さず捨てる（欄は前の値のまま）
+export const FLOOR_NO_PREFERENCE_RE = /^(?:特に)?(?:希望|こだわり)?(?:は)?(?:なし|無し|ない|ありません)$|^(?:なんでも|何でも)(?:可|OK|ok|いい|良い|大丈夫)$/;
+export type FloorPlanColumnKind = "empty" | "clean" | "symbols" | "no_symbol" | "no_preference" | "negation" | "upper" | "unsure";
 export type FloorPlanColumn = { kind: FloorPlanColumnKind; floorPlan: string | null; note: string | null; original: string };
 
 const z2h = (s: string) => s.replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
@@ -48,6 +50,7 @@ export function normalizeFloorPlanColumn(raw: string | null | undefined): FloorP
   if (FLOOR_NEGATION_RE.test(s)) return { kind: "negation", floorPlan: original, note: null, original };
   if (FLOOR_UPPER_RE.test(s)) return { kind: "upper", floorPlan: original, note: null, original };
   if (FLOOR_BARE_RANGE_RE.test(s)) return { kind: "unsure", floorPlan: original, note: null, original };
+  if (FLOOR_NO_PREFERENCE_RE.test(s.replace(/[s。．.!！]/g, ""))) return { kind: "no_preference", floorPlan: null, note: null, original };
   const syms = [...new Set(s.match(SYM_G) ?? [])];
   if (!syms.length) return { kind: "no_symbol", floorPlan: null, note: original, original };
   let floorPlan: string;
@@ -79,9 +82,9 @@ export function applyFloorPlanColumn(updates: Record<string, unknown>, current: 
   if (!updates || typeof updates.floor_plan !== "string" || !updates.floor_plan.trim()) return none;
   const r = normalizeFloorPlanColumn(updates.floor_plan);
   const res: FloorPlanStore = { changed: false, kind: r.kind, from: r.original, to: r.floorPlan };
-  if (!on || (r.kind !== "symbols" && r.kind !== "no_symbol")) return res;
+  if (!on || (r.kind !== "symbols" && r.kind !== "no_symbol" && r.kind !== "no_preference")) return res;
   const baseOther = "other_requests" in updates ? (updates.other_requests as string | null | undefined) : (current?.other_requests as string | null | undefined);
-  if (r.kind === "no_symbol") delete updates.floor_plan;
+  if (r.kind === "no_symbol" || r.kind === "no_preference") delete updates.floor_plan;
   else updates.floor_plan = r.floorPlan;
   if (r.note) updates.other_requests = withFloorPlanOriginalNote(baseOther, r.note);
   return { ...res, changed: true };
