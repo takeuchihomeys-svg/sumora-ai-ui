@@ -9,6 +9,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { maskPII } from "../app/lib/pii-mask";
 import { isTestConversation } from "../app/lib/test-conversations";
+import { readAreaPhrases } from "../app/lib/area-phrases";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const DAYS = Number(arg("days", "14"));
@@ -29,6 +30,44 @@ const EQUIP_WORDS = ["バストイレ別", "風呂トイレ別", "独立洗面",
 const nrm = (s: unknown) => String(s ?? "").normalize("NFKC");
 // 2026-12-11 作業員F（直す順5の目読みで誤検知を割った後）: 設備は言い換えをそろえて比べる（バス・トイレ別＝バストイレ別・浴乾＝浴室乾燥・二口ガスコンロ＝2口 ほか）
 const eqn = (s: unknown) => nrm(s).replace(/[\s・、,()（）]/g, "").replace(/お?風呂/g, "バス").replace(/バスと/g, "バス").replace(/浴乾/g, "浴室乾燥").replace(/二口/g, "2口").replace(/ガスコンロ|IHコンロ|コンロ/g, "").replace(/洗面所|洗面台/g, "洗面").replace(/追焚き?|追い炊き|追炊き/g, "追い焚き").replace(/ウォークインクローゼット|ウォークイン/g, "WIC");
+// ---- 別の角度で照らす（純関数・2026-12-11 作業員F）: (a) 列 (b) お客様の生の言葉 (c) スタッフが条件として受けた言い方 ----
+const RENT_UP_RE = /([0-9]+(?:\.[0-9]+)?)\s*万\s*円?\s*(?:以内|まで|以下)/;
+const NOT_RENT_CTX_RE = /初期費用|敷金|礼金|保証金|仲介|見積|年収|月収|貯金|駐車場代|共益費のみ/;
+const LAYOUT_SYM_G = /[1-5]\s*(?:SLDK|SDK|LDK|DK|K|R)|ワンルーム/gi;
+const STAFF_COND_CTX_RE = /条件|お探し|探して|探させ|承知|かしこまり|了解|でお探し/;
+const TRAIN_KINDS = new Set(["ride_minutes", "one_ride", "transfer1", "stops", "line", "loop", "between"]);
+const symsOf = (s: string) => [...new Set((nrm(s).match(LAYOUT_SYM_G) ?? []).map((x) => x.replace(/\s+/g, "").toUpperCase()))];
+type Msg = { text: string | null; created_at: string };
+/** 割れた所の型（同じ人に複数あり得る）。(b) は最後に言った値・(c) は条件の文脈の最後の値 */
+export function angleSplits(p: Record<string, unknown>, cust: ReadonlyArray<Msg>, staff: ReadonlyArray<Msg>): string[] {
+  const out: string[] = [];
+  const newest = (ms: ReadonlyArray<Msg>, ok: (t: string) => boolean) => [...ms].filter((m) => ok(nrm(m.text))).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+  const condMsg = (t: string) => !NOT_COND_MSG_RE.test(t) && !/https?:\/\//.test(t);
+  // 通勤の手段: (b) は自転車・車・徒歩の分なのに (a) の読みは電車（電車の型の読みがあり、自転車・車の読みが無い）か commute_minutes
+  const custText = cust.map((m) => nrm(m.text)).filter(condMsg).join("\n");
+  const means = /(自転車|チャリ|バイク|原付|車で|徒歩で|歩いて)[^\n]{0,15}\d+\s*分|\d+\s*分[^\n]{0,10}(自転車|チャリ|バイク|原付|車|歩いて)/.test(custText);
+  if (means) {
+    const other = String(p.other_requests ?? "").split(/\r?\n/).find((l) => l.startsWith("エリアの元の言い方: "))?.slice("エリアの元の言い方: ".length) ?? String(p.desired_area ?? "");
+    const hits = readAreaPhrases(other);
+    if ((hits.some((h) => TRAIN_KINDS.has(h.kind)) || p.commute_minutes) && !hits.some((h) => h.kind === "bike" || h.kind === "car")) out.push("通勤の手段: (b)は自転車・車・徒歩の分／(a)は電車の読み・通勤の分");
+  }
+  // 家賃の上限
+  const rentOf = (t: string) => { const m = RENT_UP_RE.exec(t); return m && !NOT_RENT_CTX_RE.test(t) ? Math.round(Number(m[1]) * 10000) : null; };
+  const rentMax = Number(p.rent_max ?? 0) || null;
+  const bRent = newest(cust, (t) => condMsg(t) && rentOf(t) != null);
+  if (bRent && rentMax && Math.abs((rentOf(nrm(bRent.text)) ?? 0) - rentMax) >= 5000) out.push("家賃の上限: (b)の最後の言い方≠(a)rent_max");
+  const cRent = newest(staff, (t) => STAFF_COND_CTX_RE.test(t) && rentOf(t) != null);
+  if (cRent && rentMax && Math.abs((rentOf(nrm(cRent.text)) ?? 0) - rentMax) >= 5000) out.push("家賃の上限: (c)スタッフが受けた言い方≠(a)rent_max");
+  // 間取りの記号: (b)/(c) に出た記号が (a) floor_plan に無い（(a) が空の時は ②→③ の型で数えるので見ない）
+  const fp = symsOf(String(p.floor_plan ?? ""));
+  if (fp.length) {
+    const bLay = newest(cust, (t) => condMsg(t) && /間取り|希望|がいい|が良い|以上|探して/.test(t) && symsOf(t).length > 0);
+    if (bLay && symsOf(nrm(bLay.text)).some((s) => !fp.includes(s))) out.push("間取り: (b)の記号が(a)floor_plan に無い");
+    const cLay = newest(staff, (t) => STAFF_COND_CTX_RE.test(t) && symsOf(t).length > 0);
+    if (cLay && symsOf(nrm(cLay.text)).some((s) => !fp.includes(s))) out.push("間取り: (c)スタッフが受けた記号が(a)floor_plan に無い");
+  }
+  return out;
+}
 // 古い恐れの数えから外す発言: 画像の読み・申込の書類・特定の物件への質問（号室・この部屋・？・ですか）
 const NOT_COND_MSG_RE = /^\[(画像|スタンプ|動画|ファイル)\]|記入欄|緊急連絡|生年月日|号室|この(お)?部屋|その(お)?部屋|[?？]|ですか|ますか|でしょうか/;
 type Cnt = { n: number; ex: string[] };
@@ -51,6 +90,9 @@ async function countMode(since: string, until: string, histSince: string) {
     const lastWrite = new Map<string, number>(); for (const h0 of hist ?? []) { const t = Date.parse(h0.created_at); if (t > (lastWrite.get(h0.property_customer_id) ?? 0)) lastWrite.set(h0.property_customer_id, t); }
     const { data: msgs } = await sb.from("messages").select("conversation_id, text, created_at").in("conversation_id", chunk.map((c) => c.id)).eq("sender", "customer").gte("created_at", histSince).order("created_at", { ascending: false }).limit(800);
     const msgBy = new Map<string, Array<{ text: string | null; created_at: string }>>(); for (const m of msgs ?? []) msgBy.set(m.conversation_id, [...(msgBy.get(m.conversation_id) ?? []), m]);
+    // (c) スタッフが条件として受けた言い方（2026-12-11 作業員F・別の角度で照らす）
+    const { data: smsgs } = await sb.from("messages").select("conversation_id, text, created_at").in("conversation_id", chunk.map((c) => c.id)).eq("sender", "staff").gte("created_at", histSince).order("created_at", { ascending: false }).limit(800);
+    const staffBy = new Map<string, Array<{ text: string | null; created_at: string }>>(); for (const m of smsgs ?? []) staffBy.set(m.conversation_id, [...(staffBy.get(m.conversation_id) ?? []), m]);
     for (const c of chunk) {
       const p = byId.get(c.property_customer_id); if (!p) continue;
       people++; const isPre = !POST_APPLY.has(String(c.status ?? "")); if (isPre) pre++;
@@ -77,6 +119,12 @@ async function countMode(since: string, until: string, histSince: string) {
       // 通勤の手段（列なし）
       const means = custText.match(/(自転車|チャリ|バイク|原付|車で|徒歩で|歩いて)[^\n]{0,15}\d+\s*分|\d+\s*分[^\n]{0,10}(自転車|チャリ|バイク|原付|車|歩いて)/);
       if (means) { tag("通勤:①に電車以外の手段の分（手段を持つ列が無い）"); if (p.commute_station && p.commute_minutes) tag("通勤:①が電車以外なのに③ commute_* に分（電車の分として広げる恐れ）"); }
+      // ---- 別の角度で照らす（2026-12-11 作業員F・竹内さん 12/11 昼「いろんな角度でりかいできていないのか」）----
+      //   (a) 決定論の読み（列）／(b) お客様の生の言葉／(c) スタッフが条件として受けた言い方 を並べ、割れた所を型にする
+      {
+        const angles = angleSplits(p, cust, staffBy.get(c.id) ?? []);
+        for (const k of angles) tag(`角度:${k}`);
+      }
       // ⑤一括の鍵に無い欄（③に値がある人数）
       for (const [k, v] of [["広さ", p.floor_area_min ?? p.floor_area_max], ["階(floor_min)", p.floor_min], ["初期費用", p.initial_cost_limit], ["入居時期", p.move_in_time], ["希望(preferences)", p.preferences], ["NG", p.ng_points]] as const)
         if (v != null && String(v).trim()) tag(`⑤一括の鍵に無い:${k}`);
