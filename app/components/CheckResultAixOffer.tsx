@@ -18,8 +18,8 @@ export default function CheckResultAixOffer({ conversationId, messages, replyDra
   onOpen: (checkPattern: string | null, kind: "offer" | "nudge") => void;
 }) {
   const stagesV = useClientStagesVersion();
-  const offerOn = stagesV >= 0 && checkResultAixOfferOn();
-  const nudgeOn = stagesV >= 0 && staffResultTypedNudgeOn();
+  const offerOn = stagesV >= 0 && checkResultAixOfferOn(undefined, conversationId);
+  const nudgeOn = stagesV >= 0 && staffResultTypedNudgeOn(undefined, conversationId);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const recent = useMemo(() => messages.slice(-12), [messages]);
   const nudge = useMemo(() => (nudgeOn && replyDraft.trim().length >= 8 ? staffResultTypedNudgeOf(recent, replyDraft, draftIsAi) : null), [nudgeOn, recent, replyDraft, draftIsAi]);

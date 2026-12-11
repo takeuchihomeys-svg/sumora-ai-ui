@@ -12,11 +12,12 @@
 //   AIX_PICKERS の check_pattern の選び肢（aix-map の地図の元＝BRAIN_AIX_PICKER_MAP が見せる値）にある物だけを渡す。無い時はピッカー無しで開く。
 import { confirmObjectFromCustomerTurn, checkPatternForConfirmTopic, isConfirmPartyObject } from "./action-ledger";
 import { AIX_PICKERS } from "./aix-pickers";
-import { stagedOnGlobal } from "./staged-global";
+import { clientStagedOnFor } from "./client-stages";
 
 type Env = Record<string, string | undefined>;
-export const checkResultAixOfferOn = (env?: Env) => stagedOnGlobal("CHECK_RESULT_AIX_OFFER", env);
-export const staffResultTypedNudgeOn = (env?: Env) => stagedOnGlobal("STAFF_RESULT_TYPED_NUDGE", env);
+// 2026-12-11 作業員D（竹内さんの決め 12/11: YUMA の会話だけで出して画面で確かめる）: 今の会話 id も渡す＝表の yuma が画面で効く（client-stages.clientStagedOnFor）
+export const checkResultAixOfferOn = (env?: Env, conversationId?: string | null) => clientStagedOnFor("CHECK_RESULT_AIX_OFFER", conversationId, env);
+export const staffResultTypedNudgeOn = (env?: Env, conversationId?: string | null) => clientStagedOnFor("STAFF_RESULT_TYPED_NUDGE", conversationId, env);
 
 /** 確認・交渉を終えた（過去・完了）の言い方。30日の実送信の文で当てた形 */
 const RESULT_RES: ReadonlyArray<RegExp> = [
