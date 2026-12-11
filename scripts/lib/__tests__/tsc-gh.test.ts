@@ -36,7 +36,9 @@ const ng = parseTscResult([
 ].join("\n"));
 ok("ng の型エラーを拾う", ng.kind === "type" && ng.errors.length === 4);
 const v = tscGhVerdict(ng);
-ok("型エラーの文は tsc-remote と同じ形（頭3つ＋ほか）", v.startsWith("tsc 型エラー（GitHub）: app/lib/a.ts(3,5): error TS2322") && v.includes(" ／ scripts/b.ts") && v.endsWith("ほか1行"), v);
+ok("型エラーの文は tsc-remote と同じ形（頭3つ＋ほか）", v.startsWith("tsc 型エラー（GitHub）: app/lib/a.ts(3,5): error TS2322") && v.includes(" ／ scripts/b.ts") && v.endsWith("ほか1件"), v);
+const ng2 = parseTscResult("ng\n# 型エラー 57件・12ファイル\napp/a.ts(1,1): error TS2322: x\n");
+ok("件数の行を読み、文に出す", ng2.total === 57 && ng2.files === 12 && ng2.errors.length === 1 && tscGhVerdict(ng2).startsWith("tsc 型エラー（GitHub）57件・12ファイル: app/a.ts") && tscGhVerdict(ng2).endsWith("ほか56件"), tscGhVerdict(ng2));
 ok("先頭20行まで", parseTscResult(["ng", ...Array.from({ length: 30 }, (_, i) => `x.ts(${i},1): error TS1: e`)].join("\n")).errors.length === 20);
 const other = parseTscResult("ng\n準備で落ちた（npm ci: failure）\n");
 ok("型以外の失敗は分ける", other.kind === "other" && tscGhVerdict(other).startsWith("点検の失敗（GitHub・型以外の可能性）: 準備で落ちた"));

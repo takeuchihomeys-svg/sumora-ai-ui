@@ -45,20 +45,21 @@ export function tscRefsOf(key: string): { check: string; result: string } {
 }
 
 /** result.txt を読む。1行目 ok か ng、ng なら2行目からが型エラー（先頭20行） */
-export type TscGhResult = { kind: "ok" | "type" | "other" | "unreadable"; errors: string[]; lines: string[] };
+export type TscGhResult = { kind: "ok" | "type" | "other" | "unreadable"; errors: string[]; lines: string[]; total?: number; files?: number };
 export function parseTscResult(text: string | null | undefined): TscGhResult {
   const lines = String(text ?? "").replace(/\r/g, "").split("\n").map((l) => l.trimEnd());
   const head = (lines[0] ?? "").trim().toLowerCase();
   const rest = lines.slice(1).filter((l) => l.trim()).slice(0, 20);
   if (head === "ok") return { kind: "ok", errors: [], lines: [] };
   if (head !== "ng") return { kind: "unreadable", errors: [], lines: rest };
+  const total = rest.map((l) => l.match(/^# 型エラー (\d+)件・(\d+)ファイル/)).find(Boolean);
   const errors = rest.filter((l) => /error TS\d+/.test(l)).map((l) => l.trim().replace(/\s+/g, " ").slice(0, 200));
-  return { kind: errors.length ? "type" : "other", errors, lines: rest };
+  return { kind: errors.length ? "type" : "other", errors, lines: rest.filter((l) => !/^# 型エラー/.test(l)), ...(total ? { total: Number(total[1]), files: Number(total[2]) } : {}) };
 }
 /** 今の tsc-remote と同じ形の判定の文（「tsc 0（GitHub）」／「tsc 型エラー（GitHub）: …」） */
 export function tscGhVerdict(r: TscGhResult): string {
   if (r.kind === "ok") return "tsc 0（GitHub）";
-  if (r.kind === "type") return `tsc 型エラー（GitHub）: ${r.errors.slice(0, 3).join(" ／ ")}${r.errors.length > 3 ? ` ほか${r.errors.length - 3}行` : ""}`;
+  if (r.kind === "type") { const shown = Math.min(3, r.errors.length), rest = (r.total ?? r.errors.length) - shown; return `tsc 型エラー（GitHub）${r.total ? `${r.total}件・${r.files}ファイル` : ""}: ${r.errors.slice(0, 3).join(" ／ ")}${rest > 0 ? ` ほか${rest}件` : ""}`; }
   if (r.kind === "other" && r.lines.some((l) => /heap out of memory/i.test(l))) return "点検の失敗（GitHub・tsc のメモリ不足 heap out of memory・型の結果は出ていない）";
   if (r.kind === "other") return `点検の失敗（GitHub・型以外の可能性）: ${r.lines.slice(0, 2).join(" ／ ").slice(0, 200) || "理由の行なし"}`;
   return `結果が読めない（GitHub）: ${r.lines.slice(0, 1).join("").slice(0, 120)}`;
@@ -183,7 +184,7 @@ jobs:
           if [ "$CODE" = "0" ]; then
             echo ok > "$D/result.txt"
           elif [ -f "$RUNNER_TEMP/tsc.out" ]; then
-            { echo ng; if grep -qE 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out"; then grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" | head -n 20; else grep -E 'FATAL ERROR|heap out of memory' "$RUNNER_TEMP/tsc.out" | head -n 3; tail -n 17 "$RUNNER_TEMP/tsc.out"; fi; } > "$D/result.txt"
+            { echo ng; if grep -qE 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out"; then echo "# 型エラー $(grep -cE 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out")件・$(grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" | sed -E 's/[(].*//' | sort -u | wc -l)ファイル"; grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" | head -n 20; else grep -E 'FATAL ERROR|heap out of memory' "$RUNNER_TEMP/tsc.out" | head -n 3; tail -n 17 "$RUNNER_TEMP/tsc.out"; fi; } > "$D/result.txt"
           else
             printf 'ng\\n準備で落ちた（npm ci: %s）\\n' "$INSTALL" > "$D/result.txt"
           fi

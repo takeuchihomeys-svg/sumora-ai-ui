@@ -51,7 +51,7 @@ jobs:
           if [ "$CODE" = "0" ]; then
             echo ok > "$D/result.txt"
           elif [ -f "$RUNNER_TEMP/tsc.out" ]; then
-            { echo ng; if grep -qE 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out"; then grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" | head -n 20; else grep -E 'FATAL ERROR|heap out of memory' "$RUNNER_TEMP/tsc.out" | head -n 3; tail -n 17 "$RUNNER_TEMP/tsc.out"; fi; } > "$D/result.txt"
+            { echo ng; if grep -qE 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out"; then echo "# 型エラー $(grep -cE 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out")件・$(grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" | sed -E 's/[(].*//' | sort -u | wc -l)ファイル"; grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" | head -n 20; else grep -E 'FATAL ERROR|heap out of memory' "$RUNNER_TEMP/tsc.out" | head -n 3; tail -n 17 "$RUNNER_TEMP/tsc.out"; fi; } > "$D/result.txt"
           else
             printf 'ng\n準備で落ちた（npm ci: %s）\n' "$INSTALL" > "$D/result.txt"
           fi
