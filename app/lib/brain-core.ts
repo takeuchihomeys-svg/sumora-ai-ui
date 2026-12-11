@@ -7,7 +7,7 @@ import { createClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
 import { sanitizeJsonForDb } from "@/app/lib/db-json-sanitize";
 import { maskPII, maskHonorificNames, maskPIIForAlt } from "@/app/lib/pii-mask";
-import { resolveScopeForBundle, normalizeBrainScope } from "@/app/lib/condition-change-scope";
+import { resolveScopeForBundle, normalizeBrainScope, petCondPart, petSearchValue } from "@/app/lib/condition-change-scope";
 // 2026-12-09 作業員E ④（竹内さんの決定 12/09 f77f229c・BRAIN_COND_SCOPE_FIRST 既定 off）: 条件の言い直しの範囲はブレインが決める・文の語は材料の1行
 import { prefMapMoveInCallLine, prefMapAreaUnreadCallLine } from "@/app/lib/pref-map-move-in-brain"; // 2026-12-09 作業員E ⑧⑨（PREF_MAP_MOVE_IN・PREF_MAP_AREA_UNREAD 既定 off）
 import { condScopeBrainFirstOn, condScopeMaterialLine, condScopeCallField, condScopeItemsOf, condScopeDisagreeEvidence, type CondScopeItem } from "@/app/lib/cond-scope-brain";
@@ -2675,7 +2675,7 @@ async function analyzeConversationCore(
   if (pc?.walk_minutes) condParts.push(`駅徒歩: ${pc.walk_minutes}分以内`);
   if (pc?.commute_station) condParts.push(`通勤先: ${pc.commute_station}${pc.commute_minutes ? `（${pc.commute_minutes}分以内）` : ""}`);
   if (pc?.move_in_time) condParts.push(`入居: ${pc.move_in_time}`);
-  if (pc?.pet != null) condParts.push(`ペット: ${pc.pet ? "可" : "不可"}`);
+  { const petPart = petCondPart(pc?.pet as boolean | null | undefined); if (petPart) condParts.push(petPart); } // 2026-12-11 作業員D: BRAIN_PET_FALSE_WORDING（brain-pet-wording.ts・false＝希望なしを「不可」と書かない）
   if (pc?.initial_cost_limit) condParts.push(`初期費用上限: ${manYen(pc.initial_cost_limit as number)}万`);
   if (pc?.building_age) condParts.push(`築年数: ${pc.building_age}年以内`);
   if (pc?.occupants) condParts.push(`入居人数: ${pc.occupants}名`); // 2026-10-02 条件ヒアリング ⑨ご入居人数
@@ -2956,7 +2956,7 @@ async function analyzeConversationCore(
   駅徒歩: ${pc.walk_minutes ? `${pc.walk_minutes}分以内` : "未設定"}
   通勤先: ${pc.commute_station ? `${pc.commute_station}${pc.commute_minutes ? `（${pc.commute_minutes}分以内）` : ""}` : "未設定"}
   入居時期: ${pc.move_in_time ?? "未設定"}
-  ペット: ${pc.pet != null ? (pc.pet ? "可" : "不可") : "未設定"}
+  ペット: ${petSearchValue(pc.pet as boolean | null | undefined)}
   初期費用上限: ${pc.initial_cost_limit ? `${manYen(pc.initial_cost_limit as number)}万円` : "未設定"}
   築年数: ${pc.building_age ? `${pc.building_age}年以内` : "未設定"}
   希望条件: ${pc.preferences ?? "未設定"}
