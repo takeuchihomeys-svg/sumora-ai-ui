@@ -383,6 +383,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_COND_OBJECT_SOURCE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F: BRAIN_COND_OBJECT_GUARD の当たる番（送った範囲・指し示し・持ち込み）のブレインの condition_change_type を brain-core の出口で消す（条件の橋・条件ブレイン・two-stage・現在の物件の行まで同じ答え）
   { name: "ACK_HEAD_ADDON_ASK", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（q567）: 了承の頭＋条件の言い足しの番で、ブレインの asks に無い言い足しの行を ask として足す（道は変えない・ack-head-addon-ask.ts）
   { name: "COND_TEXT_NUMERIC_FILL", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（統括役の頼み・65c2df5b 築浅）: format・p4 の書き込みで新しく足された文字（築浅・〇万以内・〇㎡以上）から数の列を一緒に書く（関所 gatePrefMapPath の入口・cond-text-numeric.ts）
+  { name: "COND_TEXT_NUMERIC_AGE_MORE", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（条件の層の直す順5）: 新築・浅いほど・築年数はできるだけ新しい も築浅（10年）に
   { name: "ESTIMATE_CHECK_FIRST", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さんの決め a092eb66・棚卸し）: 確認＋見積の約束の残り／7日以内にこちらが送り・確かめていない部屋の見積の依頼は【物件確認した】が先（estimate-check-first.ts）
   { name: "BRAIN_DEMOTE_CHECK_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さん 7c426287「確認の約束はブレインにまかせてよい」）: ブレインの依頼に確認の約束が無い番は check_question で書き換えない（check-question-brain-first.checkQuestionKeepSrc）
   { name: "BRAIN_CHECK_RESULT_TURN", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（確認の札の材料の1行・check-tag.ts・記録 facts.checkTag/digest.ck は常に）
