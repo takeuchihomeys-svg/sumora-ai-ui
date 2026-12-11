@@ -90,8 +90,11 @@ export function listedBefore(raw: string, i: number): { bases: string[]; start: 
   return { bases, start: i - m[1].length };
 }
 /** 2026-12-11 作業員C: 分が自転車より前・自転車が駅より前の語順の自転車（既定 on・竹内さんの決め 12/11・止める時だけ =off） */
-export const areaBikeMinutesFirstOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) =>
-  (env.AREA_BIKE_MINUTES_FIRST ?? "").trim().toLowerCase() !== "off";
+export const areaBikeMinutesFirstOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean => {
+  // 2026-12-11 作業員C（stage-coverage の決まり 11/27・統括役）: サーバーでは段の表でも読む（既定 all・夜の見張りが戻せる）。口が無い所は env の =off だけ
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "all" }) => boolean }).__switchStagedOn;
+  return g ? g("AREA_BIKE_MINUTES_FIRST", env, { kind: "all" }) : (env.AREA_BIKE_MINUTES_FIRST ?? "").trim().toLowerCase() !== "off";
+};
 const BIKE_RANGE = `(?:約)?\\s*(\\d{1,2})\\s*(?:分)?\\s*(?:[〜~～-]\\s*(\\d{1,2}))?\\s*分\\s*(?:程度|以内|圏内|くらい|ぐらい|ほど|位)?`;
 /**
  * 自転車の語順2つ（純関数）: ①「X駅まで N分(ぐらい)で自転車」 ②「自転車で X駅まで N分」。
