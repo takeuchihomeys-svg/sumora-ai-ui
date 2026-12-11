@@ -28,7 +28,7 @@ export function commuteModeOf(text: string | null | undefined, commuteStation?: 
   for (const m of bikeMinutesOrderMatches(raw)) ents.push({ keys: keysOf([m.word]), mode: "bike" });
   for (const h of readAreaPhrases(raw)) {
     if (h.kind === "bike") ents.push({ keys: keysOf(h.base), mode: "bike" });
-    else if (h.kind === "car") ents.push({ keys: keysOf(h.base), mode: "car" });
+    else if (h.kind === "car") ents.push({ keys: keysOf(h.base), mode: /バイク/.test(h.why) ? "motorbike" : "car" }); // 2026-12-11 作業員C（AREA_MODE_DIST_MORE のバイクの当たりは kind car・why にバイク）
     else if (h.kind === "near" && /徒歩/.test(h.why)) ents.push({ keys: keysOf(h.base), mode: "walk" });
   }
   for (const m of raw.matchAll(/([^\s、,・/／()（）]{1,12}?)(?:駅)?\s*(?:まで|から|へ)\s*[、,]?\s*(?:徒歩|歩いて|歩き)\s*で?\s*(?:約)?\s*\d{1,2}\s*分/g)) ents.push({ keys: keysOf([m[1]]), mode: "walk" });
