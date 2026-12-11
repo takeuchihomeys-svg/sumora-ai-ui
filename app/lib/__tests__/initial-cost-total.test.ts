@@ -89,7 +89,9 @@ eq(off.reasonCodes.includes("INITIAL_COST_WITHIN_LIMIT"), true, "off は今ま�
 const on = judgeProperty(facts, prof, 0, { initialCost: { on: true, text: doc, brand: "sumora" } });
 eq(on.reasonCodes.includes("INITIAL_COST_WITHIN_LIMIT"), true, "on: 227,480 − AD 140,000 ＝ 87,480 ≦ 100,000");
 const tight = judgeProperty(facts, buildCustomerProfile({ ...cust, initial_cost_limit: 60_000 }), 0, { initialCost: { on: true, text: doc, brand: "sumora" } });
-eq(tight.reasonCodes.includes("INITIAL_COST_OVER_LIMIT"), true, "on: 87,480 ＞ 60,000＝確かに超える");
+eq(tight.reasonCodes.includes("INITIAL_COST_OVER_LIMIT"), true, "on: 87,480 ＞ 60,000×1.2＝確かに超える");
+const margin = judgeProperty(facts, buildCustomerProfile({ ...cust, initial_cost_limit: 75_000 }), 0, { initialCost: { on: true, text: doc, brand: "sumora" } });
+eq(margin.reasonCodes.includes("INITIAL_COST_WITHIN_LIMIT"), true, "竹内さんの答え①: 87,480 ≦ 75,000×1.2＝保留にしない");
 eq(tight.flagCodes.includes("INITIAL_COST_OVER_LIMIT"), true, "超える時は今と同じ保留");
 const offTight = judgeProperty(facts, buildCustomerProfile({ ...cust, initial_cost_limit: 60_000 }), 0, { initialCost: { on: false, text: doc, brand: "sumora" } });
 eq(offTight.reasonCodes.includes("INITIAL_COST_WITHIN_LIMIT"), true, "off: 敷礼 70,000 ≦ 60,000×1.2（今の線）");

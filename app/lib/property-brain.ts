@@ -59,7 +59,7 @@ import { moveInKindCode, MOVE_IN_KIND_LABELS } from "./move-in-want-score";
 import { prefMapJudgeAdjust, prefSoftBase, PREF_MAP_MUST_DROP } from "./pref-map-use";
 import type { PrefMap } from "./pref-map";
 import { zeroZeroCodeFor } from "./zero-zero-single-room";
-import { initialCostTotalOn, initialCostTotal, initialCostVerdict, parseCostExtras, type CostBrand } from "./initial-cost-total";
+import { initialCostTotalOn, initialCostTotal, initialCostVerdict, parseCostExtras, INITIAL_COST_LIMIT_MARGIN, type CostBrand } from "./initial-cost-total";
 import { rentMgmtFlagReadOn, rentForMaxCompare } from "./rent-mgmt-flag";
 import { hasZeroInitialCost, zeroInitAdCode, ZERO_INIT_JA, ZERO_INIT_POINTS } from "./zero-initial-cost";
 import { roomJoWantOf, roomJoFromText, judgeRoomJo, readRoomJoItems, maxJoOfKinds, type RoomJoWant } from "./room-jo";
@@ -2208,7 +2208,8 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
       rentYen: facts.rentYen, adminFeeYen: facts.adminFeeYen ?? null, depositMonths: dep, keyMoneyMonths: key, adYen: computeAdYen(facts), brand: opts.initialCost?.brand ?? null,
       extras: parseCostExtras([facts.rawText, opts.initialCost?.text].filter(Boolean).join("\n"), facts.rentYen, facts.rentYen + (facts.adminFeeYen ?? 0)),
     });
-    const v = tot ? initialCostVerdict(tot, profile.initialCostLimit) : "INITIAL_COST_PARTIAL";
+    // 2026-12-11 竹内さんの答え①: AD の全額を引いても上限の1.2倍を超える時だけ保留（今の比べと同じ余裕・INITIAL_COST_LIMIT_MARGIN）
+    const v = tot ? initialCostVerdict(tot, profile.initialCostLimit * INITIAL_COST_LIMIT_MARGIN) : "INITIAL_COST_PARTIAL";
     add(v, v === "INITIAL_COST_OVER_LIMIT" ? -10 : 0, v === "INITIAL_COST_OVER_LIMIT" ? "hold" : undefined);
   } else if (profile.initialCostLimit != null && facts.rentYen != null && dep != null && key != null) {
     const initial = (dep + key) * facts.rentYen;

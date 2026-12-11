@@ -7,9 +7,10 @@
 //     下の線（lowerYen）＝ 読めた項目だけを足し、割引は最大（AD の全額）を引いた額。読めない項目は 0 として足す。
 //       割引はこちらが AD の中で決める物（竹内さん 09/27）なので、割引を最大にしても上限を超えるなら「確かに超える」。
 //       スモラは割引しても「2,980円＋前家賃」より下にはならない（company-facts max_discount_sumora）＝その額を下の線の床にする。
-//     超える（OVER）     … 下の線 > 上限。読めない項目は足すほど増えるだけなので、確かに超える
-//     上限内（WITHIN）   … 下の線 ≦ 上限 かつ 全部の項目が読めた（割引を最大にすれば上限内に収まる）
-//     読めない（PARTIAL）… 下の線 ≦ 上限 だが読めない項目がある（言い切れない・0点の観測の札）
+//     比べる線＝上限×1.2（INITIAL_COST_LIMIT_MARGIN・竹内さんの答え 12/11「AD の全額・上限×1.2」）
+//     超える（OVER）     … 下の線 > 上限×1.2。読めない項目は足すほど増えるだけなので、確かに超える
+//     上限内（WITHIN）   … 下の線 ≦ 上限×1.2 かつ 全部の項目が読めた（割引を最大にすれば上限内に収まる）
+//     読めない（PARTIAL）… 下の線 ≦ 上限×1.2 だが読めない項目がある（言い切れない・0点の観測の札）
 //   仲介手数料: スモラ 2,980円（一律）／イエヤス・ギガ 0円（AD が出る物件）・AD が出ない物件は頂く（額は資料に無い＝読めない）／ブランドが分からない時は読めない
 //   前家賃: 家賃＋管理費の1ヶ月分（日割は入れない＝入居日で変わる）
 //   スイッチ INITIAL_COST_TOTAL（段の表で読む・既定 off）。off は今まで通り (敷金＋礼金)×家賃 と 上限×1.2 を比べる
@@ -138,6 +139,8 @@ export function initialCostTotal(x: InitialCostInput): InitialCostTotal | null {
   return { sumKnownYen: sum, discountMaxYen, floorYen, lowerYen, unknown };
 }
 
+/** 2026-12-11 竹内さんの答え①（Q10 の続き）: 割引は AD の全額・比べる線は上限×1.2（今の敷礼の比べと同じ余裕）。呼ぶ側が上限に掛けて initialCostVerdict に渡す */
+export const INITIAL_COST_LIMIT_MARGIN = 1.2;
 export type InitialCostVerdict = "INITIAL_COST_OVER_LIMIT" | "INITIAL_COST_WITHIN_LIMIT" | "INITIAL_COST_PARTIAL";
 /** 上限との比べ（純関数）。超える＝確かに超える時だけ・上限内＝全部読めた時だけ・それ以外は PARTIAL */
 export function initialCostVerdict(total: InitialCostTotal, limitYen: number): InitialCostVerdict {
