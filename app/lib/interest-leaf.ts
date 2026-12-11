@@ -129,4 +129,6 @@ export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | unde
   if (ev.some((e) => e.startsWith("次の一手を番で選び直し:"))) materialMarks.route_next_by_turn = 1;
   const il = ev.find((e) => e.startsWith("葉:"));
   if (il) flowMarks.il = il.slice(2, 40);
+  // 2026-12-11 作業員C（統括役・switch-mark-coverage）: 葉で選び直した番に材料の印 interest_leaf（APPLY_ROUTE_INTEREST_LEAF=on の時だけ「葉:」の根拠が付く・記録だけ・答えは変えない）
+  if (il) materialMarks.interest_leaf = 1;
 }

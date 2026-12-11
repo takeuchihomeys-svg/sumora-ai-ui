@@ -1,6 +1,6 @@
 // 2026-12-10 作業員L2代目（KB 944f1baa・a8af7479）: 関心の葉（interest-leaf.ts）と心の読みの決め手の葉（customer-mindset gapLeafOf）の試験（作った文だけ・実物の会話は入れない）
 // 実行: npx tsx app/lib/__tests__/interest-leaf.test.ts
-import { interestLeafOf, interestMoveOf, withInterestLeaf, interestLeafCode, INTEREST_LEAF_NODES, type InterestLeaf } from "../interest-leaf";
+import { interestLeafOf, interestMoveOf, withInterestLeaf, interestLeafCode, INTEREST_LEAF_NODES, routeEvidenceMarks, type InterestLeaf } from "../interest-leaf";
 import { MAIN_ROUTE, ROUTE_NODES, applyRouteBrainTextIfEnabled } from "../apply-route-map";
 import { gapLeafOf, normalizeMindset } from "../customer-mindset";
 
@@ -67,6 +67,14 @@ const onM = normalizeMindset(raw, { turnText: turn, env: { MINDSET_GAP_NEAR_ONLY
 ok("on: 遠い一語は決め手の候補から外す・葉は残す", onM?.decideGap === null && onM?.gapLeaf === "far.wish", onM);
 ok("on: 今の番の言葉なら残す", normalizeMindset({ ...raw, decide_gap: { ...raw.decide_gap, quote: "4つ気になってます" } }, { turnText: turn, env: { MINDSET_GAP_NEAR_ONLY: "on" } })?.decideGap !== null);
 ok("ctx なし（今まで通りの呼び方）は変わらない", normalizeMindset(raw)?.decideGap?.point === "初期費用");
+
+// 2026-12-11 作業員C: 材料の印（葉の根拠がある番だけ interest_leaf・無ければ付かない）
+{ const mm: Record<string, number> = {}; const fm: { il?: string } = {}; routeEvidenceMarks(["葉:show.cost"], mm, fm); ok("印: 葉の根拠で interest_leaf と il", mm.interest_leaf === 1 && fm.il === "show.cost", { mm, fm }); }
+{ const mm: Record<string, number> = {}; const fm: { il?: string } = {}; routeEvidenceMarks(["次の一手を番で選び直し: x"], mm, fm); ok("印: 葉の根拠が無ければ interest_leaf は付かない", !("interest_leaf" in mm) && mm.route_next_by_turn === 1 && fm.il === undefined, { mm, fm }); }
+
+// 2026-12-11 作業員C: 心の読みの葉の印（on で葉を作った番だけ mindset_gap_leaf・off は付かない）
+{ const mm: Record<string, number> = {}; normalizeMindset(raw, { turnText: "x", env: { MINDSET_GAP_NEAR_ONLY: "on" }, marks: mm }); ok("印: on は mindset_gap_leaf", mm.mindset_gap_leaf === 1, mm); }
+{ const mm: Record<string, number> = {}; normalizeMindset(raw, { turnText: "x", env: { MINDSET_GAP_NEAR_ONLY: "off" }, marks: mm }); ok("印: off は付かない", !("mindset_gap_leaf" in mm), mm); }
 
 console.log(`interest-leaf: ${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);

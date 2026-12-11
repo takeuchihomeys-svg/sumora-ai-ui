@@ -410,7 +410,7 @@ export function gapLeafOf(quote: string | null | undefined, turnText: string | n
 }
 
 /** ブレインの出力を形にそろえる（読めなければ null） */
-export function normalizeMindset(raw: unknown, ctx?: { turnText?: string | null; env?: Record<string, string | undefined> }): CustomerMindset | null {
+export function normalizeMindset(raw: unknown, ctx?: { turnText?: string | null; env?: Record<string, string | undefined>; marks?: Record<string, number> }): CustomerMindset | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   const st = typeof r.state === "string" ? r.state.trim() : "";
@@ -426,6 +426,7 @@ export function normalizeMindset(raw: unknown, ctx?: { turnText?: string | null;
   if (decideGap && ctx && mindsetGapNearOn(ctx.env)) {
     const lf = gapLeafOf(decideGap.quote, ctx.turnText);
     const gapLeaf = `${lf.src}.${lf.strength}`;
+    if (ctx.marks) ctx.marks.mindset_gap_leaf = 1; // 2026-12-11 作業員C（switch-mark-coverage）: 葉を作った番に材料の印（MINDSET_GAP_NEAR_ONLY=on の時だけ・記録だけ）
     return { state: st as MindsetState, anxiety, hesitation: hes, decideGap: lf.src === "now" ? decideGap : null, gapLeaf };
   }
   return { state: st as MindsetState, anxiety, hesitation: hes, decideGap };
