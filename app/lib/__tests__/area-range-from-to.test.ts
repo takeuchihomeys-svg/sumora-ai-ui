@@ -1,7 +1,7 @@
 // app/lib/__tests__/area-range-from-to.test.ts — 「AからBまで」「A〜B」の範囲を駅に読む（作業員S・2026-12-12・竹内さんの答え 案A）
 // npx tsx app/lib/__tests__/area-range-from-to.test.ts
 // 実物: b375bb14 12/11 20:15（ラベル無しの1行1項目・「入居時期　急ぎ」がエリアに入り「梅田から堀江ぐらいまで」が捨てられた）
-import { readAreaFromTo, readAreaRanges, readAreaWardRange, rangeEndOf, transferOneRoute } from "../area-range-from-to";
+import { readAreaFromTo, readAreaRanges, readAreaWardRange, rangeEndOf, transferOneRoute, parallelSections } from "../area-range-from-to";
 import { readAreaPhrases } from "../area-phrases";
 import { readConditionAnswer, conditionAnswerFields } from "../condition-answer-read";
 import { desiredAreaStationsOf, storeDesiredAreaStations } from "../desired-area-stations";
@@ -27,8 +27,8 @@ process.env.AREA_RANGE_FROM_TO = "on";
 {
   const h = readAreaFromTo("梅田から堀江ぐらいまでならどこでも");
   t("実物: 範囲が読める", !!h, h);
-  // 竹内さんの答え 12/12 Q1 で「線が複数の時は全部の和にしない・会話から決まらなければ駅の少ない1本」→ 御堂筋と四つ橋は同じ4駅で先の御堂筋
-  t("実物: 案A の駅（線は1本＋梅田のまとまり＋堀江の町の表）", has(h?.stations, "梅田", "大阪", "西梅田", "北新地", "淀屋橋", "本町", "心斎橋", "四ツ橋", "西長堀", "桜川", "西大橋") && h?.sections.length === 1 && h?.lineChoice === "shortest", [h?.stations, h?.sections.map((x) => x.line)]);
+  // 竹内さんの答え 12/12「並走する線は両方」: 会話から線が決まらなくても、並んで走る御堂筋と四つ橋は両方（肥後橋も入る）
+  t("実物: 案A の駅（御堂筋＋四つ橋＋梅田のまとまり＋堀江の町の表）", has(h?.stations, "梅田", "大阪", "西梅田", "北新地", "淀屋橋", "本町", "心斎橋", "肥後橋", "四ツ橋", "西長堀", "桜川", "西大橋") && h?.sections.length === 2 && h?.lineChoice === "shortest", [h?.stations, h?.sections.map((x) => x.line)]);
   t("実物: 間に無い駅は入れない", none(h?.stations, "なんば", "天王寺", "中津", "京橋", "福島"), h?.stations);
   const a = readConditionAnswer(REAL_B375);
   const f = a ? conditionAnswerFields(a) : null;
@@ -83,7 +83,7 @@ t("同じ語の両端は読まない", readAreaFromTo("梅田〜梅田") === nul
   const idx = buildStationTokenIndex(rows);
   const env = { DESIRED_AREA_STATIONS_STORE: "on", AREA_RANGE_FROM_TO: "on" };
   const r = desiredAreaStationsOf("梅田から堀江ぐらいまでならどこでも", idx, env);
-  t("書く口: 駅の token の列挙", !!r && has(r.stations, ...sure.filter((x) => x !== "肥後橋")) && r.wards.length === 0, r);
+  t("書く口: 駅の token の列挙", !!r && has(r.stations, ...sure) && r.wards.length === 0, r);
   const r2 = desiredAreaStationsOf("梅田〜堀江エリア", idx, env);
   t("書く口: LLM の「梅田〜堀江エリア」も同じ駅", !!r2 && r2.stations.length === r?.stations.length, r2);
   const s = storeDesiredAreaStations({ desired_area: "梅田から堀江ぐらいまでならどこでも" } as Record<string, unknown>, null, idx, env);
@@ -170,6 +170,18 @@ t("同じ語の両端は読まない", readAreaFromTo("梅田〜梅田") === nul
   t("Q3 書く口: 北区・中央区・area_mode＝ward・元の言い方は note", s.updates.desired_area === "北区・中央区" && s.updates.area_mode === "ward" && s.updates.desired_area_note === "北区から中央区までならどこでも", s.updates);
   const off = storeDesiredAreaStations({ desired_area: "北区から中央区まで" } as Record<string, unknown>, null, idx, { DESIRED_AREA_STATIONS_STORE: "on", AREA_RANGE_FROM_TO: "off" });
   t("Q3 off は今まで通り（書き換えない）", off.updates.desired_area === "北区から中央区まで", off.updates);
+}
+
+// ── 11. 竹内さんの答え 12/12「並走する線は両方」（決定論・駅どうし PARALLEL_KM 以内）
+{
+  t("並走: 御堂筋 梅田〜心斎橋 と 四つ橋 西梅田〜四ツ橋", parallelSections(["梅田", "淀屋橋", "本町", "心斎橋"], ["西梅田", "肥後橋", "本町", "四ツ橋"]));
+  t("並走でない: 御堂筋 と 谷町（梅田〜天王寺）", !parallelSections(["梅田", "淀屋橋", "本町", "心斎橋", "なんば", "大国町", "動物園前", "天王寺"], ["東梅田", "南森町", "天満橋", "谷町四丁目", "谷町六丁目", "谷町九丁目", "四天王寺前夕陽ケ丘", "天王寺"]));
+  const u = readAreaFromTo("梅田から天王寺まで");
+  t("梅田〜天王寺は1本のまま", u?.sections.length === 1, u?.sections.map((x) => x.line));
+  const n = readAreaFromTo("難波〜本町辺り");
+  t("難波〜本町: 御堂筋と四つ橋が並走なら両方（四ツ橋も）", n?.sections.length === 2 && has(n?.stations, "なんば", "心斎橋", "本町", "四ツ橋"), [n?.sections.map((x) => x.line), n?.stations]);
+  const w = readAreaFromTo("四つ橋線で梅田から本町まで");
+  t("書いた線がある時は並走を足さない", w?.sections.length === 1 && /四つ橋/.test(w.sections[0].line), w?.sections.map((x) => x.line));
 }
 
 console.log(`area-range-from-to: ${pass} ok / ${fail} ng`);
