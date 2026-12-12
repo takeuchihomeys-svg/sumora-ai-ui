@@ -126,6 +126,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "ESTIMATE_MULTI_PROPS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（C の見積書の取り違え A 型・竹内さんの確認⑤）: 複数の物件の見積を頼まれた番は頼まれたまとまりを今の番の物件の先頭に
   { name: "CURRENT_PROPERTY_NAME_REPAIR", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（C の見積書の取り違え B 型）: 今の番の物件名の読み違いを号室が同じ台帳の物件の表記へ
   { name: "AIX_BOUNDARY_PREVAIX", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（夜の読み）: AIX の境目 見積書⇄物件確認した を直前の AIX で分ける3行（AIX_BOUNDARY_LINE の中）
+  { name: "PREVAIX_BOUNDARY_V2", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W1（R2 の見直しの案）: aix-boundary の旧3行（prev_none・prev_check・pickup_ack_not_ready）を a092eb66・1f03674d・d9dbb756・9de893ed に合わせた V2 の3行に（AIX_BOUNDARY_LINE の中）
   { name: "BRANCH_SPLIT_PREVAIX", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（夜の読み）: 分かれ道 条件変更 を直前の AIX で分ける2行（BRANCH_SPLIT_LINE の中）
   { name: "AIX_LINK_TO_INTAKE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（AIX の連携の地図の⑤-1）: 入口の統括に この場面で竹内さんが AIX で動いた割合と外れやすい段の1行（静的な表）
   { name: "BRAIN_FRESH_VOLATILE_LAST", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（試験の費用の見直し・brain_fresh の入力の外れ 19%）: 今回の層の材料を 変わりにくい物（区切り）→ A → B → 毎回変わる物 の並びに
@@ -257,6 +258,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "RESOLVE_AREA_KNOWN_FIRST", defaultStage: { kind: "all" } }, // 2026-12-05 作業員D（L2 の YUMA の確かめ・駅を58個以上並べた desired_area で realpro の駅が0個）: resolve-area は名簿に当たる駅を LLM の前に決まった計算で駅に直し、直らない語だけ LLM に（止める時は off＝今まで通り全文を LLM に）
   { name: "KEEP_WARM_BUSY", defaultStage: { kind: "off" } }, // 2026-12-05 作業員D（竹内さんの決め 12/05 朝・KB d6391352）: 返信の生成のキャッシュの温め（cron keep-warm）を、書き手の呼び出しが1時間に1回以上ある込む時間帯だけ（直近7日の同じ時の数）
   { name: "ACK_OPENER_EITHER", defaultStage: { kind: "off" } }, // 2026-12-04 作業員D（竹内さん「了承だけへの返しの開口はどちらでもよい」）: 型の文の開口「はい😊！！」の決め打ちを「はい😊！！」か「はい！！」に緩める
+  { name: "VIEWING_ACK_DATE_CLOSE", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W1（竹内さんの決め b9c483c5・②c）: 決まった内覧がこれからの了承だけの番の締めを「本日／明日／M/Dは何卒…」に（本質の closeOnlyShape と場面の札・viewing-ack-date-close.ts）
   { name: "STALE_DAY_DRAFT_CLEAR", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 日をまたいだ古い下書きを出さない（cron generate-pending-drafts は会話ごとに入れ物の中で読む）
   { name: "LEDGER_APPLY_FORM_LABEL", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 行動台帳の申込のフォーマット送付の名前（画面からも読まれる＝globalThis.__switchStagedOn の口）
   { name: "SENT_IMAGE_FACT", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 手の画像の送付を行動台帳の物件の送付に（送信の口は会話の入れ物の中で読む）

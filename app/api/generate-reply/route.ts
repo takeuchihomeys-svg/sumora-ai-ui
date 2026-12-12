@@ -298,6 +298,7 @@ import { daySubjectNoteIfEnabled, daySubjectReaderEnabled } from "@/app/lib/day-
 // 2026-09-26 竹内「ここの部分改善する根本的に」: 済んだ事・もう言った約束・決まった内覧を入口で1回だけ決める（純関数・done-state.ts の冒頭を見る）
 import { annotateUnconfirmedViewing, isViewingFixTopic } from "@/app/lib/viewing-premature";
 import { latestStaffBlock, withoutWaitFormPromises, findWaitFormPromises, WAIT_FORM_ACK_HINT, resolveViewingScheduled, buildViewingScheduledNote, isWholeShortAck, buildFollowUpDoneNote, customerAnsweredByAix, viewingHoursOf, viewingAckLine, viewingWaitAckAllowed, type ViewingScheduled } from "@/app/lib/done-state";
+import { viewingAckDateCloseOn, viewingAckDateCloseOf, viewingAckTpoLabel } from "@/app/lib/viewing-ack-date-close"; // 2026-12-13 作業員W1（VIEWING_ACK_DATE_CLOSE）
 import { resolveViewingThread } from "@/app/lib/viewing-thread";
 import { loadRecordedFacts } from "@/app/lib/sent-facts";
 import { viewingReportNoteForReply, type ViewingReport } from "@/app/lib/viewing-report";
@@ -4326,6 +4327,10 @@ async function handleGenerateReply(req: NextRequest) {
     const viewingScheduled: ViewingScheduled = viewingScheduledRaw.scheduled && effectiveAction === "viewing_invite"
       ? { scheduled: false, source: null, label: null }
       : viewingScheduledRaw;
+    // 2026-12-13 作業員W1（VIEWING_ACK_DATE_CLOSE・既定 off・竹内さんの決め b9c483c5・②c）: 決まった内覧がこれからの了承だけの番の日付つきの締め。
+    //   本質の返事の要らない番の形（turn-contract の closeOnlyShape）と場面の札（感謝返しより先）に同じ値を渡す。過ぎた後・日付が読めない・待ち合わせ前は null＝今の締め
+    const viewingAckDateClose: string | null = isTemplateOptimize || !viewingAckDateCloseOn() ? null
+      : viewingAckDateCloseOf({ appointment: ledger.facts.viewingAppointment, scheduled: viewingScheduled, customerText: intentMessage });
     // 出口（validate-reply の待ち合わせの置換の免除）は決まっている時刻だけ（label）。提案文の全候補の時刻は入れない
     //   （2026-09-26 反証レビュー: 旧は viewing-thread の提案文の時刻も足していて、台帳の待ち合わせと別の古い提案の時刻でも置換を外していた）
     //   2026-09-26 YUMA の前後比較（S5）: 待ち合わせをまだ案内していない「お客様が提案日時を受けた」（customer_accepted）で免除すると、
@@ -4540,6 +4545,7 @@ async function handleGenerateReply(req: NextRequest) {
             if (mp) tcBuilt.messagePlan = mp;
           }
         }
+        if (viewingAckDateClose) tcBuilt.viewingClose = viewingAckDateClose; // 2026-12-13 作業員W1（VIEWING_ACK_DATE_CLOSE）
         return tcBuilt;
       } catch (e) { console.warn("[turn-contract] skipped:", e instanceof Error ? e.message : String(e)); return null; }
     })();
@@ -5326,6 +5332,8 @@ async function handleGenerateReply(req: NextRequest) {
       //（buildGenerationMessages の promiseEchoNote / final-check の WAIT_TPO_RE・GRATITUDE_OPENING と同名）
       // A-6（G-5）: ラベル条件と promiseEchoNote の条件を同一述語 shortAckPromise に統一。
       //   pickupPromiseAckNote / estimatePromiseAckNote が出る場面（ピックアップ約束済み・見積約束済み）は promiseEchoNote が出ないためラベルを「感謝返し」に落とす
+      // 2026-12-13 作業員W1（VIEWING_ACK_DATE_CLOSE・既定 off）: 決まった内覧がこれからの了承は、短い了承・感謝返しより先（旧は「感謝返し・はい😊！！一択」が先に決まり日付が落ちた）
+      if (viewingAckDateClose) return viewingAckTpoLabel(viewingAckDateClose);
       if (shortAckPromise && !staffPromisedPickupForLabel && !estimatePromised) return "短い了承（直前スタッフ約束への了承。開口語「はい😊！！」→直前約束の復唱WE DO 1文→締め。約束に無い業務語彙（撮影・ご査収・内覧日程）を持ち出さない。40〜90字）";
       if (isGratitudeReplyTPO) return "感謝返し（短い了承・感謝メッセージ。開口語「はい😊！！」一択）";
       // A-13（B-6）: 不安対応は applying / brain action ラベルより先に評価（applying 中の「審査落ちたら…」が「申込後説明」に落ちていた）
