@@ -8123,6 +8123,8 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
             }
             // 2026-12-10 作業員D: 最終の点検の直し・その後の出口で消えた文を confidence.fc_removed に（記録だけ・exit-edits.withFcRemoved・止める EXIT_EDITS_LOG=off）
             if (finalCheck?.confidence) finalCheck.confidence = withFcRemoved(finalCheck.confidence, exitRec.edits) ?? finalCheck.confidence;
+            // 2026-12-12 作業員C2（竹内さん 12/12 ③）: RULE_VIOLATION の当たった学習ルールを confidence.rule_cites に（列を足さない・記録だけ・FC_RULE_CITE_RECORD=off で止まる）
+            if (finalCheck?.confidence && finalCheck.rule_cites?.length) finalCheck.confidence = { ...finalCheck.confidence, rule_cites: finalCheck.rule_cites } as typeof finalCheck.confidence;
             // 2026-11-13 作業員5（CONDUCTOR_STAFF_CHECK）: 統括が人に回した番の理由を画面の注記と影の関所に（下書きは変えない）
             if (staffCheckRec && finalCheck) finalCheck.staff_check = { reasons: staffCheckRec.reasons, note: staffCheckRec.note, gate: staffCheckRec.gate, ...(staffCheckRec.ref_detail ? { ref_detail: staffCheckRec.ref_detail } : {}) };
             if (finalDraftText) controller.enqueue(encoder.encode(finalDraftText));

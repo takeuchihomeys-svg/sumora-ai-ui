@@ -121,6 +121,7 @@ import { shouldDropEmptyEvidence } from "./final-check-empty-evidence";
 import { timeWordsLedgerOn } from "./time-words-ledger";
 import { issueHead } from "./final-check-brain-keep";
 import { fcRevisionNowOn } from "./entry-misread-fix"; // 2026-12-10 作業員C（aya ae321772・FC_REVISION_NOW 既定 off）
+import { ruleCitesOf, type RuleCite } from "./fc-rule-cite"; // 2026-12-12 作業員C2（竹内さん 12/12 ③・FC_RULE_CITE_RECORD 既定 on・記録だけ）
 
 export type CheckPass = "rule_check" | "anomaly_scan" | "context_check" | "meta";
 export type CheckSeverity = "block" | "warning" | "info";
@@ -158,6 +159,8 @@ export interface CheckResult {
   pre_revision_issues?: string[];
   /** 2026-12-10 作業員D: 修正前の指摘の "CODE:message の頭 20字"（final-check-brain-keep.issueHead・書き直しの後の新しい違反を code＋中身で比べる）。JSONB のキー追加のみ */
   pre_revision_heads?: string[];
+  /** 2026-12-12 作業員C2（竹内さん 12/12 ③）: 修正前の RULE_VIOLATION が当たった学習ルール（rule_key・本文の頭・近さ）。route が confidence.rule_cites に写す（記録だけ・FC_RULE_CITE_RECORD=off で止まる） */
+  rule_cites?: RuleCite[];
   /** 2026-12-10 作業員D: 書き直しを戻した理由（"brain_key"＝final-check-brain-keep・FC_REVISION_KEEP_BRAIN_KEY の時だけ）。JSONB のキー追加のみ */
   revision_reverted?: string;
   /** 2026-10-08 竹内さん「最終チェックがボトルネックにならないように」: 書き直しを採った時の書き直す前の下書き（先頭600字）。
@@ -3959,6 +3962,10 @@ async function runFinalCheckWithRevisionCore(
   // 2026-12-10 作業員D（C と1つにまとめた FC_REVISION_KEEP_BRAIN_KEY・記録だけ）: code が同じでも中身が違う新しい違反を数えるため message の頭も残す
   const preRevisionHeads = check1.issues.map(issueHead);
   check1.pre_revision_heads = preRevisionHeads;
+  // 2026-12-12 作業員C2（竹内さん 12/12 ③）: RULE_VIOLATION の当たった学習ルールを残す（記録だけ・文は変えない・失敗しても止めない）
+  let ruleCites: RuleCite[] = [];
+  try { ruleCites = ruleCitesOf(check1.issues, [ctx.dbRules ? selectRulesForCheckCached(ctx.dbRules).text : "", ctx.finalCheckRules ?? ""].filter(Boolean).join("\n\n")); } catch { ruleCites = []; }
+  if (ruleCites.length) check1.rule_cites = ruleCites;
   // 9巡目（10/08）: 1回目の RULE_VIOLATION は直した後のトレーラーに中身が残らない（codes だけ）→ 誤発火の出所（どのルールを引用したか）を見るためにログに残す
   for (const i of check1.issues) {
     if (i.code === "RULE_VIOLATION") console.log(JSON.stringify({ tag: "final-check:rule-violation-first", severity: i.severity, message: String(i.message ?? "").slice(0, 200), evidence: String(i.evidence ?? "").slice(0, 120) }));
@@ -4072,6 +4079,7 @@ async function runFinalCheckWithRevisionCore(
       recheck.revision_count = 1;
       recheck.pre_revision_issues = preRevisionIssues;
       recheck.pre_revision_heads = preRevisionHeads;
+      if (ruleCites.length) recheck.rule_cites = ruleCites;
       recheck.pre_revision_text = draft.slice(0, 600);
       if (sfW.applied.length) recheck.revision_surface_fixes = sfW.applied.slice(0, 8);
       console.log(JSON.stringify({ tag: "final-check:revised", path: "warning", codes: preRevisionIssues, before: draft.slice(0, 300), after: revised.slice(0, 300) }));
@@ -4165,6 +4173,7 @@ async function runFinalCheckWithRevisionCore(
   bestCheck.revision_count = revisionCount;
   bestCheck.pre_revision_issues = preRevisionIssues;
   bestCheck.pre_revision_heads = preRevisionHeads;
+  if (ruleCites.length) bestCheck.rule_cites = ruleCites;
   if (bestDraft !== draft) {
     bestCheck.pre_revision_text = draft.slice(0, 600);
     console.log(JSON.stringify({ tag: "final-check:revised", path: "block", codes: preRevisionIssues, before: draft.slice(0, 300), after: bestDraft.slice(0, 300) }));

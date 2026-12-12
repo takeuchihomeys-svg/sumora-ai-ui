@@ -9,6 +9,7 @@ export type { PromptRuleRow, PromptRuleConditions } from "@/app/lib/prompt-rules
 import { PROMPT_RULE_LIMIT_HIGH, PROMPT_RULE_LIMIT_PERMANENT, PROMPT_RULE_MIN_PRIORITY } from "@/app/lib/prompt-rule-registry";
 // 9巡目（10/08）: テストの会話だけ、学習ルールの見直し（rules-review-r9）を DB を変えずに重ねる箱（rules-overlay.ts）。箱が無い／重ねが null なら何もしない
 import { currentRulesOverlay, applyRulesOverlay, overlayExtraLimit } from "@/app/lib/rules-overlay";
+import { noteRuleKeys } from "@/app/lib/fc-rule-cite";
 
 // 2026-09-16 竹内（カイナ事例）: 経路ごとに材料を分ける。会話を合わせる（物件確認した）には、通常返信用の「物件画像→見積書作成宣言」
 //   「内覧案内を混ぜるな」（PROP-URL-REPLY-001・FEEDBACK-d6f30f25）や構成を足す DIFF-POLICY-* を渡さない
@@ -112,6 +113,8 @@ async function queryRuleRows(actionType: string | null, includeGlobal: boolean, 
       note: "上限に達しました。これより priority の低い（同値なら更新の古い）ルールは注入されていません",
     }));
   }
+  // 2026-12-12 作業員C2（竹内さん 12/12 ③）: 最終の点検の RULE_VIOLATION の当たったルールの rule_key を引くための控え（本文の頭 → rule_key・記録だけ）
+  noteRuleKeys(permanent); noteRuleKeys(high);
   return { permanent, high };
 }
 
