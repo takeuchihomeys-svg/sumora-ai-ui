@@ -64,11 +64,15 @@ function rentBasisBare(t: string): RentBasis | null {
   return null;
 }
 
+/** 画像・動画・ファイルの書き起こしの通（受信の所が「[画像] …」の形で text に入れる） */
+export const MEDIA_TRANSCRIPT_RE = /^\s*\[(?:画像|動画|ファイル|スタンプ)\]/;
 /** ① 家賃の上限の含む物（新しい通ほど優先・最後に言った物）。opts.bareUnits は CONDITION_TIERS_BARE_UNITS と同じ読み（上の説明） */
 export function rentBasisOf(texts: readonly string[], opts?: { bareUnits?: boolean }): RentBasis | null {
   if (opts?.bareUnits) {
     let o: RentBasis | null = null;
-    for (const raw of texts) { const r = rentBasisBare(normalizeMoneyText(N(raw))); if (r) o = r; }
+    // 2026-12-12 作業員N（夜の当て直し・統括役）: お客様が送った画像の書き起こし（「[画像] 【物件の画面…】…家賃管理費込み96,000円」・7822e109 11/17）は
+    //   こちらの文や物件の値段を写した物＝お客様の家賃の上限ではない。単位の無い数も読む bareUnits の時だけ外す（off の読みは変えない）
+    for (const raw of texts) { if (MEDIA_TRANSCRIPT_RE.test(raw)) continue; const r = rentBasisBare(normalizeMoneyText(N(raw))); if (r) o = r; }
     return o;
   }
   let out: RentBasis | null = null;

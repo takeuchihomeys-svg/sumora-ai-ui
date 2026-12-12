@@ -27,6 +27,25 @@ t("ch021「敷礼なし」は希望（向きが逆）", g1("敷礼なし", "礼�
 t("ch006「ペットなし」（飼っていない）→ ペット不可は向きが逆", g1("ペット不可", "礼金なし 1Dk、1LDK ペットなし")[0].via === "wish_polarity");
 t("ch028「出来れば1階以外」は soft", g1("1階以外が希望(1階NG)", "オートロック、エレベーター、出来れば１階以外が希望")[0].via === "soft");
 
+// 2026-12-12 作業員N（夜の当て直し・本番30日の実物の形・名前は無い）: 本当の NG を落とさない
+t("和室のないお部屋希望（「希望」は和らげにしない）", g1("和室のないお部屋希望", "⑧【その他ご要望あれば】⇒トイレ風呂別、和室のないお部屋希望です。")[0].grounded === true);
+t("和室NG ⇔「和室が必要なくて」", g1("和室NG[必須]", "オススメありがとうございます！ ですが和室が必要なくて")[0].grounded === true);
+t("堺エリアNG ⇔「堺はなしですね」（1字の地名）", g1("堺エリアNG[必須]", "堺はなしですね😅")[0].grounded === true);
+t("西成区（抵抗がある）⇔「西成区ってのが引っかかって」", g1("西成区（抵抗がある）", "すごくいいんですけどやっぱり西成区ってのが引っかかって、、")[0].grounded === true);
+t("バストイレ同室 ⇔ バストイレ別", g1("バストイレ同室", "8万以下で1ldk以上で徒歩10分圏内でバストイレ別中型バイク置き場ある部屋ってありますか？")[0].via === "bath_separate");
+t("3階未満NG ⇔ 3階以上", g1("3階未満NG", "トイレ風呂別 カウンターキッチン 3階以上 入居時期は今年中")[0].via === "floor_min");
+t("4階以下NG ⇔ 5階以上（希望 は和らげにしない）", g1("4階以下NG[必須]", "南向きで5階以上希望です")[0].grounded === true);
+t("5階未満 ⇔「できたら最低5階」は和らげ", g1("5階未満[必須]", "できたら最低5階はほしいです")[0].via === "soft");
+t("1階NG ⇔「一階❌」", g1("1階NG", "あと一階❌でお願いします。")[0].grounded === true);
+t("1階NG ⇔「2階から上が希望」", g1("1階", "ちなみに2階から上が希望です💦")[0].grounded === true);
+t("エレベーターなし ⇔「エレベーターないのできつい」", g1("エレベーターなし[必須]", "画像見たのですが広くて綺麗そうなのですがエレベーターないのできついです😭")[0].grounded === true);
+t("西天満より北 ⇔「西天満より上に住む気はない」", g1("西天満より北のエリア", "前にお伝えしたように西天満より上に住む気はないので把握お願いします")[0].grounded === true);
+t("改行で切れた続き「神崎川はすんでましたが／不便だった」", g1("神崎川エリア[必須]", "神崎川はすんでましたが\n不便だったので汗")[0].grounded === true);
+// 受け入れの言い方・逆の向きは今まで通り落とす
+t("「カウンターキッチンじゃなくて壁式のカウンターでもいい」は NG でない", g1("カウンターキッチン不可（壁式カウンターなら可）", "カウンターキッチンじゃなくて壁式のカウンターでもいいのでもう少し見たいです")[0].grounded === false);
+t("「独立洗面がなくても」は NG にしない", g1("独立洗面なし", "独立洗面がなくてもお風呂トイレ別は可能ですか？")[0].grounded === false);
+t("「ペット可じゃなくてもいい」→ ペット可NG は落とす", g1("ペット可NG[必須]", "ペット可じゃなくてもいいので紹介していただきたいです！")[0].grounded === false);
+
 // 文が無い時は判断しない・まとめ
 t("文が無い時は判断しない（元のまま）", groundedNgPoints("ワンルーム", []) === "ワンルーム");
 t("芯ありだけ残す", groundedNgPoints("1階NG、ワンルーム、木造NG(アパート指定)", ["アパートで2階以上"]) === "1階NG");
@@ -47,6 +66,17 @@ t("全部芯なしなら null", groundedNgPoints("ワンルーム", ["阪急京�
   t("スイッチ on は芯のある節だけ・元は ng_points_raw", on.ng_points === "1階NG" && on.ng_points_raw === "1階NG、ワンルーム", on);
   const empty = await ngPointsForSearch(sb, { id: "y", ng_points: "ワンルーム" }, { NG_POINTS_GROUNDED: "on" });
   t("文が1つも無い時は元のまま", empty.ng_points === "ワンルーム", empty);
+  // 2026-12-12 作業員N: 材料は会話のお客様の文を全部（新しい20通の外の「2階以上」も読む）・画像の書き起こしは読まない
+  {
+    const msgs = [{ text: "[画像] 【物件の画面】 1階 和室あり" }, ...Array.from({ length: 30 }, (_, i) => ({ text: `雑談${i}` })), { text: "⑤2階以上 ⑥礼金はなし" }];
+    const mk = (rows: unknown[]) => { const c: Record<string, unknown> = {}; for (const k of ["select", "in", "eq", "not", "order"]) c[k] = () => c; c.limit = async () => ({ data: rows }); return c; };
+    const sb2 = { from: (tb: string) => mk(tb === "conversations" ? [{ id: "c1" }] : msgs) } as never;
+    const { customerTextsForGrounding } = await import("../ng-points-grounding-server");
+    const tx = await customerTextsForGrounding(sb2, "x", null);
+    t("材料: 画像の書き起こしは読まない", !tx.some((x) => x.startsWith("[画像]")), tx.slice(0, 2));
+    const on2 = await ngPointsForSearch(sb2, { id: "x", ng_points: "1階NG" }, { NG_POINTS_GROUNDED: "on" });
+    t("材料: 古い「2階以上」で 1階NG を残す", on2.ng_points === "1階NG", on2);
+  }
   console.log(`\n結果: ${ok} OK / ${ng} NG`);
   if (ng) process.exit(1);
 })();

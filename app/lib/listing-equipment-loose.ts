@@ -69,7 +69,9 @@ function scopeOf(raw: string | null | undefined): string {
   return String(raw ?? "").normalize("NFKC").replace(/[⺀-⻿]/g, (c) => RADICAL[c] ?? c).replace(/[‧･]/g, "・").replace(/\s+/g, "");
 }
 /** 直後の打ち消し・「設置可／対応」（器具が付いていない） */
-const NOT_THERE_AFTER = /^[:：・]?[（(]?(?:なし|無し|無(?!料)|ナシ|不可|残置|設置可|設置可能|対応|取付可|持込)/;
+// 2026-12-12 作業員N（夜の当て直し・統括役）: 「自転車の駐輪スペースはありません」（#169764）が 駐輪場あり に上がっていた。
+//   文の形の打ち消し（は／が／も ＋ ありません・ございません・出来ません・できません・ない・無い）も拾わない。見る幅は 6→9 字（「はございません」7字）
+const NOT_THERE_AFTER = /^[:：・]?[（(]?(?:なし|無し|無(?!料)|ナシ|不可|残置|設置可|設置可能|対応|取付可|持込|(?:は|が|も)?(?:(?:あり|有り|ござい|御座い|出来|でき)ません|ない|無い))/;
 
 /** 当たった所のうち、直後が打ち消しでない最初の物 */
 export function firstPlainHit(scope: string, res: RegExp[] | undefined): string | null {
@@ -78,7 +80,7 @@ export function firstPlainHit(scope: string, res: RegExp[] | undefined): string 
     for (const m of scope.matchAll(g)) {
       if (!m[0]) continue;
       const end = (m.index ?? 0) + m[0].length;
-      if (NOT_THERE_AFTER.test(scope.slice(end, end + 6))) continue;
+      if (NOT_THERE_AFTER.test(scope.slice(end, end + 9))) continue;
       return m[0];
     }
   }

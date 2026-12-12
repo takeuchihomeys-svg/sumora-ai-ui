@@ -25,13 +25,30 @@ export type NgClauseGrounding = {
   core: string;
   /** true＝芯あり（効かせる）／false＝芯なし（効かせない）／null＝文が無く判断しない */
   grounded: boolean | null;
-  via: "customer_ng" | "floor_min" | "floor_max" | "soft" | "wish_polarity" | "no_root" | "no_text";
+  via: "customer_ng" | "floor_min" | "floor_max" | "bath_separate" | "soft" | "wish_polarity" | "no_root" | "no_text";
   /** 芯にしたお客様の節 */
   evidence?: string;
 };
 
 const nf = (s: string) => String(s ?? "").normalize("NFKC");
-const NG_MARK_RE = /NG|不可(?!能)|嫌|いや|避け|以外|ダメ|だめ|無理|除外|×|❌|(?:は|が)?(?:なし|無し|ない)/;
+// 2026-12-12 作業員N（夜の当て直し・統括役）: 「和室が必要なくて」「西成区ってのが引っかかって」も NG の言い方（「なくても」は和らげ＝入れない）
+const NG_MARK_RE = /NG|不可(?!能)|嫌|いや|避け|以外|ダメ|だめ|無理|除外|×|❌|(?:は|が)?(?:なし|無し|ない)|なく(?!て?も)|不要|いらない|要らない|引っかか|抵抗|不便/;
+/** 「じゃなくて壁式のカウンターでもいい」は受け入れ（NG ではない） */
+const ACCEPT_RE = /でも(?:いい|良い|大丈夫|可|OK|構わ)/i;
+/** 階の芯の和らげ（「希望」は和らげにしない＝1階NG ⇔ 2階以上 と同じ） */
+const FLOOR_SOFT_RE = /できれば|出来れば|なるべく|できたら|出来たら/;
+/** 漢数字の階（「二階以上」）を数字に */
+const KANJI_NUM: Record<string, string> = { 一: "1", 二: "2", 三: "3", 四: "4", 五: "5", 六: "6", 七: "7", 八: "8", 九: "9" };
+const digitsOf = (s: string) => s.replace(/[一二三四五六七八九](?=\s*(?:階|F))/g, (c) => KANJI_NUM[c] ?? c);
+/** お客様の節の「N階以上」「N階から上」「最低N階」の N（無ければ null） */
+export function floorMinOf(c: string): number | null {
+  const t = digitsOf(nf(c));
+  const m = t.match(/(\d{1,2})\s*(?:階|F)\s*(?:以上|から上|より上)/i) ?? t.match(/最低\s*(\d{1,2})\s*(?:階|F)/i);
+  return m ? Number(m[1]) : null;
+}
+/** バス・トイレ同室（ユニットバス・3点ユニット）の NG ⇔ お客様の「バストイレ別」「ユニットバスではなく」 */
+const BATH_SAME_CORE_RE = /(?:バス|風呂)・?トイレ(?:同室|一緒)|ユニットバス|[3三]点ユニット/;
+const BATH_SEPARATE_RE = /(?:バス|お?風呂)・?(?:と)?トイレ(?:が)?(?:別|セパレート)|トイレ(?:と)?(?:お?風呂|バス)(?:が)?別|ユニットバス(?:では|じゃ)?(?:なく|ない|NG|嫌|不可|❌)/;
 const SOFT_RE = /できれば|出来れば|なるべく|あれば|なら(?:嬉しい|うれしい)|希望/;
 
 /** NG の欄を節に分ける（かっこの中は添え書き＝節を切らない） */
@@ -57,6 +74,8 @@ export function ngCore(clause: string): string {
     .replace(/(?:の物件|の部屋)$/, "")
     // 「堺東など治安面で避けたいエリアは除外」→「堺東」
     .replace(/など.*$/, "")
+    // 2026-12-12 作業員N: 「堺エリアNG」→「堺」（お客様は「堺はなしですね」）
+    .replace(/(?:エリア|方面|地域|周辺|沿線|沿い)$/, "")
     .trim();
 }
 
@@ -91,7 +110,7 @@ export function groundNgPoints(ngPoints: string | null | undefined, customerText
     if (/^1\s*階/.test(core) || /^一階/.test(core)) {
       const f1 = cc.find((c) => /(?:1|１|一)\s*階/.test(c) && NG_MARK_RE.test(c.replace(/(?:1|１|一)\s*階/, "")));
       if (f1) return SOFT_RE.test(f1) ? { clause, core, grounded: false, via: "soft", evidence: f1 } : { clause, core, grounded: true, via: "customer_ng", evidence: f1 };
-      const f2 = cc.find((c) => /(?:2|２|二)\s*(?:階|F)以上/i.test(c));
+      const f2 = cc.find((c) => (floorMinOf(c) ?? 0) >= 2); // 2026-12-12 作業員N: 「3階以上」「2階から上」「最低5階」も 1階NG の芯
       if (f2) return { clause, core, grounded: true, via: "floor_min", evidence: f2 };
       return { clause, core, grounded: false, via: "no_root" };
     }
@@ -102,9 +121,43 @@ export function groundNgPoints(ngPoints: string | null | undefined, customerText
       const lo = cc.find((c) => new RegExp(`${n}\\s*階(?:以下|まで)`).test(c));
       if (lo) return { clause, core, grounded: true, via: "floor_max", evidence: lo };
     }
-    if (core.length < 2) return { clause, core, grounded: false, via: "no_root" };
-    const isNg = (c: string) => strengthOf(c)?.strength === "ng" || NG_MARK_RE.test(c.replace(core, ""));
-    const hit = cc.find((c) => hasAll(c, core) && isNg(c)) ?? customerSentences(texts).find((c) => hasAll(c, core) && isNg(c));
+    // 2026-12-12 作業員N: 「3階未満NG」「5階未満」⇔「3階以上」「最低5階」・「4階以下NG」⇔「5階以上」
+    const below = digitsOf(core).match(/^(\d{1,2})\s*階(未満|以下)$/);
+    if (below) {
+      const need = Number(below[1]) + (below[2] === "以下" ? 1 : 0);
+      const fms = cc.filter((c) => (floorMinOf(c) ?? 0) >= need);
+      const hard = fms.find((c) => !FLOOR_SOFT_RE.test(c));
+      if (hard) return { clause, core, grounded: true, via: "floor_min", evidence: hard };
+      if (fms.length) return { clause, core, grounded: false, via: "soft", evidence: fms[0] };
+    }
+    // 2026-12-12 作業員N: バス・トイレ同室の NG ⇔ バストイレ別（1階NG ⇔ 2階以上 と同じ言い換え）
+    if (BATH_SAME_CORE_RE.test(core)) {
+      const bs = cc.find((c) => BATH_SEPARATE_RE.test(c));
+      if (bs) return { clause, core, grounded: true, via: "bath_separate", evidence: bs };
+    }
+    // 2026-12-12 作業員N: 「エレベーターなし」の NG ⇔「エレベーターないのできつい」（核の「なし」と文の「ない」）
+    const baseNashi = core.match(/^(.{2,})(?:なし|無し)$/)?.[1];
+    if (baseNashi && !/^(?:敷|礼|保証人|初期費用|仲介|手数料|ペット)/.test(baseNashi)) {
+      const bn = cc.find((c) => c.includes(baseNashi) && /ない|無い|なし|無し|NG|嫌|きつ|❌|×/.test(c.replace(baseNashi, "")) && !/なくても|無くても/.test(c));
+      if (bn) return SOFT_RE.test(bn) && !/絶対|必須|必ず/.test(bn) ? { clause, core, grounded: false, via: "soft", evidence: bn } : { clause, core, grounded: true, via: "customer_ng", evidence: bn };
+    }
+    // 2026-12-12 作業員N: 和室NG ⇔「和室のないお部屋希望」「和室が必要なくて」（「希望」は和らげにしない）
+    if (/^和室/.test(core)) {
+      const was = cc.filter((c) => /和室/.test(c) && /(?:なし|無し|ない|なく(?!て?も)|不要|いらな|要らな|NG|❌|×|嫌|避け)/.test(c.replace(/和室/, "")) && !ACCEPT_RE.test(c));
+      const wa = was.find((c) => !FLOOR_SOFT_RE.test(c));
+      if (wa) return { clause, core, grounded: true, via: "customer_ng", evidence: wa };
+      if (was.length) return { clause, core, grounded: false, via: "soft", evidence: was[0] };
+    }
+    // 2026-12-12 作業員N: 1字の地名（「堺エリアNG」→「堺」・お客様「堺はなしですね」）は漢字1字だけ通す
+    if (core.length < 2 && !/^[一-龯]$/.test(core)) return { clause, core, grounded: false, via: "no_root" };
+    const isNg = (c: string) => !ACCEPT_RE.test(c) && (strengthOf(c)?.strength === "ng" || NG_MARK_RE.test(c.replace(core, "")));
+    // 2026-12-12 作業員N:「西天満より北」⇔「西天満より上」（地図の北＝上・南＝下の言い方）
+    const cores = [core, ...(/より[北南]/.test(core) ? [core.replace(/より北/, "より上").replace(/より南/, "より下")] : [])].map((x) => x.replace(/の$/, ""));
+    const has = (c: string) => cores.some((k) => hasAll(c, k));
+    const isNgAny = (c: string) => !ACCEPT_RE.test(c) && (strengthOf(c)?.strength === "ng" || cores.some((k) => c.includes(k) && NG_MARK_RE.test(c.replace(k, ""))) || isNg(c));
+    // 2026-12-12 作業員N: 改行で切れた続き（「神崎川はすんでましたが\n不便だったので」）は、1通の中の隣り合う2行を1つにして見る
+    const linePairs = texts.flatMap((x) => { const ls = nf(x).split(/\n/).map((l) => stripLabel(l.trim()).trim()).filter(Boolean); return ls.slice(1).map((l, i) => `${ls[i]} ${l}`); });
+    const hit = cc.find((c) => has(c) && isNgAny(c)) ?? customerSentences(texts).find((c) => has(c) && isNgAny(c)) ?? linePairs.find((c) => has(c) && isNgAny(c));
     if (!hit) return { clause, core, grounded: false, via: "no_root" };
     if (SOFT_RE.test(hit) && !/絶対|必須|必ず/.test(hit)) return { clause, core, grounded: false, via: "soft", evidence: hit };
     return { clause, core, grounded: true, via: "customer_ng", evidence: hit };
