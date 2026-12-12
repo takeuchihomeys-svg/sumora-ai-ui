@@ -110,37 +110,100 @@ export function overrideReportLine(day: string, s: WatchSummary): string {
 }
 
 // ── 朝の1行（2026-12-12 作業員C2・竹内さん 12/12「最終チェックの部分もボトルネックになっていないか連動して確認するようにする」）──
-//   前日の上書きの検出を毎朝の自己改善に1行で出す。出口（最終の点検の直し・wording_1002・regen）が判断の決め打ちより多い、
-//   または出口の上書きがあった番が下書きのある番の半分を超えたら 🔴。記録だけ（本文・判断は変えない）。
-//   スイッチ: OVERRIDE_WATCH_MORNING（既定 on・=off で止まる）
+//   前日の上書きの検出を毎朝の自己改善に1行で出す。出口・判断・文の数はそのまま出し、
+//   🔴 は「実際に送った文から離れた出口の数」で付ける（竹内さん 12/12 の答え①: 出口の数だけで赤にすると正しい直しでも赤になる）。
+//   離れたの判定は決定論（exitDrift）: 最終の点検・出口が消した文の要の語句が、その番の実送信にあるのに、点検後の下書きから消えた／
+//   絵文字を外した文に一番近い実送信の文に絵文字がある。実送信がまだ無い番は「数えられない」に分ける（前日分は翌朝に数える）。
+//   線の合わせ（12/09〜12/11 の出口25件・作業員C2 の目の判定 正しく13・悪く5・変わらない7）:
+//     離れた＝3件（#22230 見積の「最大限割引・作成」・#22321 「申込」×2）。どれも目の判定で悪く。正しく・変わらないに当たった物は0。
+//     目で悪くとした残り2件は決定論では拾わない: #22003（地名「大国町」→「大国」。実送信は条件を言い直していない）・#21886（絵文字。近い実送信の文が無い）
+//   記録だけ（本文・判断は変えない）。スイッチ: OVERRIDE_WATCH_MORNING（既定 on・=off で止まる）
 type Env = Record<string, string | undefined>;
 export function overrideWatchMorningOn(env: Env = process.env): boolean {
   return String(env.OVERRIDE_WATCH_MORNING ?? "").trim().toLowerCase() !== "off";
 }
-/** 出口の上書きの番がこの割合を超えたら 🔴 */
-export const OVERRIDE_EXIT_RED_RATIO = 0.5;
+/** 離れた出口がこの数以上で 🔴 */
+export const OVERRIDE_DRIFT_RED_MIN = 1;
 
-export type OverrideMorningVerdict = { red: boolean; why: string[]; exitTurns: number; exitTop: Array<{ by: string; n: number; ids: number[] }> };
+/** 1番の出口の材料（点検後の下書き・その番の実送信・出口が消した文） */
+export type ExitDriftInput = { id: number; draft: string; staff: string[]; entries: Array<{ x: string; r: string[] }> };
+export type ExitDrift = { id: number; judged: boolean; drifted: Array<{ x: string; why: string }> };
 
-export function overrideMorningVerdict(turns: number, all: Override[], ratio = OVERRIDE_EXIT_RED_RATIO): OverrideMorningVerdict {
+const EMOJI_RE = /\p{Extended_Pictographic}/u;
+const nz = (s: string) => String(s ?? "").normalize("NFKC");
+/** どの番にも出る語（要の語にしない） */
+export const DRIFT_GENERIC = new Set(["本日", "明日", "何卒", "確認", "連絡", "確認出来次第", "出来次第", "宜", "願", "致", "頂", "送", "部屋", "様"]);
+/** 要の語句: 漢字・カタカナ・英数の並び（2字以上）。数字だけ・英字だけで3字未満・一般の語は外す */
+export function driftKeyPhrases(s: string): string[] {
+  const runs = nz(s).match(/[一-鿿々ァ-ヺー0-9A-Za-z]+/g) ?? [];
+  const out = new Set<string>();
+  for (const w of runs) {
+    if (w.length < 2 || DRIFT_GENERIC.has(w) || /^[0-9]+$/.test(w)) continue;
+    if (/^[0-9A-Za-z]+$/.test(w) && w.length < 3) continue;
+    out.add(w);
+  }
+  return [...out];
+}
+const sentencesOf = (s: string) => nz(s).split(/[\n。]|(?<=！！)|(?<=!!)/).map((x) => x.trim()).filter(Boolean);
+const bareOf = (s: string) => nz(s).replace(/\p{Extended_Pictographic}|️|[\s！!？?、。・〜～]/gu, "");
+function dice(a: string, b: string): number {
+  const bg = (s: string) => { const m = new Map<string, number>(); for (let i = 0; i < s.length - 1; i++) { const k = s.slice(i, i + 2); m.set(k, (m.get(k) ?? 0) + 1); } return m; };
+  const A = bg(a), B = bg(b); let inter = 0, na = 0, nb = 0;
+  for (const v of A.values()) na += v; for (const v of B.values()) nb += v;
+  for (const [k, v] of A) inter += Math.min(v, B.get(k) ?? 0);
+  return na + nb ? (2 * inter) / (na + nb) : 0;
+}
+/** 一番近い文（近さ 0.5 以上だけ） */
+function nearest(target: string, sents: string[]): string | null {
+  const t = bareOf(target); let best: string | null = null, bs = 0.5;
+  for (const s of sents) { const d = dice(t, bareOf(s)); if (d >= bs) { bs = d; best = s; } }
+  return best;
+}
+
+/** 1番の出口が実送信から離れたか（決定論） */
+export function exitDrift(t: ExitDriftInput): ExitDrift {
+  const staffAll = t.staff.map(nz).join("\n");
+  if (!staffAll.trim()) return { id: t.id, judged: false, drifted: [] };
+  const draft = nz(t.draft);
+  const staffSents = t.staff.flatMap(sentencesOf);
+  const draftSents = sentencesOf(t.draft);
+  const drifted: ExitDrift["drifted"] = [];
+  for (const e of t.entries) {
+    const why: string[] = [];
+    for (const r of e.r) {
+      for (const p of driftKeyPhrases(r)) if (staffAll.includes(p) && !draft.includes(p) && !why.includes(`語「${p}」`)) why.push(`語「${p}」`);
+      if (EMOJI_RE.test(r)) {
+        const st = nearest(r, staffSents); const dr = nearest(r, draftSents);
+        if (st && EMOJI_RE.test(st) && !(dr && EMOJI_RE.test(dr)) && !why.includes("絵文字")) why.push("絵文字");
+      }
+    }
+    if (why.length) drifted.push({ x: e.x, why: why.slice(0, 3).join("・") });
+  }
+  return { id: t.id, judged: true, drifted };
+}
+
+export type OverrideMorningVerdict = { red: boolean; drifted: number; driftTurns: number[]; unjudged: number; exitTurns: number; exitTop: Array<{ by: string; n: number; ids: number[] }>; why: string[] };
+
+export function overrideMorningVerdict(all: Override[], exits: ExitDriftInput[] = [], redMin = OVERRIDE_DRIFT_RED_MIN): OverrideMorningVerdict {
   const exit = all.filter((o) => o.stage === "出口");
-  const judge = all.filter((o) => o.stage === "判断").length;
   const exitTurns = new Set(exit.map((o) => o.id)).size;
-  const why: string[] = [];
-  if (exit.length > judge) why.push(`出口 ${exit.length} が判断 ${judge} より多い`);
-  if (turns > 0 && exitTurns > turns * ratio) why.push(`出口の番 ${exitTurns} が下書きのある番 ${turns} の半分を超えた`);
   const m = new Map<string, { n: number; ids: number[] }>();
   for (const o of exit) { const k = o.by.replace(/^最終の点検の直し（(.*)）$/, "$1"); const v = m.get(k) ?? { n: 0, ids: [] }; v.n++; if (!v.ids.includes(o.id)) v.ids.push(o.id); m.set(k, v); }
   const exitTop = [...m.entries()].map(([by, v]) => ({ by, n: v.n, ids: v.ids.slice(0, 3) })).sort((a, b) => b.n - a.n).slice(0, 3);
-  return { red: why.length > 0, why, exitTurns, exitTop };
+  const ds = exits.filter((e) => e.entries.some((x) => x.r.length)).map(exitDrift);
+  const why: string[] = [];
+  let drifted = 0;
+  for (const d of ds) for (const x of d.drifted) { drifted++; if (why.length < 3) why.push(`#${d.id} ${x.x} ${x.why}`); }
+  const driftTurns = ds.filter((d) => d.drifted.length).map((d) => d.id);
+  return { red: drifted >= redMin, drifted, driftTurns, unjudged: ds.filter((d) => !d.judged).length, exitTurns, exitTop, why };
 }
 
 /** 毎朝の自己改善の1行 */
-export function overrideMorningLine(day: string, turns: number, all: Override[]): string {
+export function overrideMorningLine(day: string, turns: number, all: Override[], exits: ExitDriftInput[] = []): string {
   if (!turns) return `- 上書きの検出（${day}）: 下書きのある番 0（数えられない）`;
   const s = summarizeOverrides(turns, all);
-  const v = overrideMorningVerdict(turns, all);
+  const v = overrideMorningVerdict(all, exits);
   const st = ["判断", "文", "出口"].map((k) => `${k}${s.byStage[k] ?? 0}`).join("・");
   const top = v.exitTop.map((x) => `${x.by} ${x.n}（例 ${x.ids.slice(0, 2).join(",")}）`).join("／") || "なし";
-  return `- ${v.red ? "🔴 " : ""}上書きの検出（${day}）: 下書きのある番 ${turns} のうち食い違い ${s.hitTurns}（${st}）・出口の上位3: ${top}${v.red ? `｜${v.why.join("・")}` : ""}（watch-brain-override --list）`;
+  return `- ${v.red ? "🔴 " : ""}上書きの検出（${day}）: 下書きのある番 ${turns} のうち食い違い ${s.hitTurns}（${st}）・出口の上位3: ${top}｜実際に送った文から離れた出口 ${v.drifted}${v.unjudged ? `（実送信なしで数えられない番 ${v.unjudged}）` : ""}${v.why.length ? `: ${v.why.join("／")}` : ""}（watch-brain-override --list）`;
 }
