@@ -191,6 +191,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "RELATION_REPLY_SPEED_LINE", defaultStage: { kind: "off" } }, // ② 返事の速さを入口の統括（重点）へ
   { name: "RELATION_DEEP_LINE", defaultStage: { kind: "off" } }, // ③ 深い質問の話題＋催促を入口の統括（重点）へ
   { name: "RELATION_EFFECT_LINE", defaultStage: { kind: "off" } }, // ④ 打った手と効きを入口の統括（重点）へ
+  { name: "APPLY_INTENT_CHECK_FIRST", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W3（竹内さんの決め a2b2056b）: 申込の意思の番で退去予定の部屋の入居可能時期が未確定なら「申込の前の確かめ」の分かれ道（apply-route-map・apply-check-first.ts）
   { name: "TSUNAGI_VIEWING_LINE", defaultStage: { kind: "off" } }, // 2026-12-05 作業員C: 物件への感想の番で内覧を誘う判定の時、方向の文に「内覧の案内を一言添える場面」の事実の1行（TSUNAGI_ONE_PLACE=on の時だけ）
   { name: "CONDITION_TIERS_STORE", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L 2代目（竹内さんの依頼 12/08）: 条件を書いた後に第一・第二の段を property_customers.condition_tiers に保存し、GET ?id= はそれを返す
   { name: "SENT_EQUIPMENT_TEXT_V2", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2: 物件について→設備について の文の型を竹内さんの手書きの過半数の言い方に（aix-sent-equipment.SENT_EQUIPMENT_TEXT_V2）
