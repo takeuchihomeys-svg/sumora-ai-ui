@@ -47,10 +47,13 @@ export function missingBaseCopies(ids: readonly string[], cwdProblems: ReadonlyM
  *   本当は 655683ed9（作業員H・従業員の番の問題13問を外す）で main の spec から外れていた＝依頼の名簿が古い。
  *   退いた問題は依頼から外して残りで積み、古い作業ツリーは今まで通り断る。origin/main の spec が読めない時は全部「古い」（今まで通り）
  */
-export function splitSpecMissing(missing: readonly string[], mainSpecIds: ReadonlySet<string> | null): { retired: string[]; stale: string[] } {
-  if (!mainSpecIds || !mainSpecIds.size) return { retired: [], stale: [...missing] };
-  return { retired: missing.filter((id) => !mainSpecIds.has(id)), stale: missing.filter((id) => mainSpecIds.has(id)) };
+export function splitSpecMissing(missing: readonly string[], mainSpecIds: ReadonlySet<string> | null, everInMain: (id: string) => boolean = () => true): { retired: string[]; stale: string[]; notMerged: string[] } {
+  // 2026-12-12 作業員C（統括役の 12/12 晩: R2 の q627・q628 は exam-night の spec.json にだけ足され main に未コミット）: main に一度も無い問題は「退いた」でなく「まだ main に入っていない」＝断る（黙って外さない）
+  if (!mainSpecIds || !mainSpecIds.size) return { retired: [], stale: [...missing], notMerged: [] };
+  const gone = missing.filter((id) => !mainSpecIds.has(id));
+  return { retired: gone.filter((id) => everInMain(id)), stale: missing.filter((id) => mainSpecIds.has(id)), notMerged: gone.filter((id) => !everInMain(id)) };
 }
+
 
 /** problems.json の中身から、問題ごとの比べる鍵（会話・時刻・正解）を作る（builtAt など作った時刻は比べない） */
 export function problemKeys(raw: unknown): Map<string, string> {

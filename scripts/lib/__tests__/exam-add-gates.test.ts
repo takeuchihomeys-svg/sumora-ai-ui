@@ -70,8 +70,10 @@ t("⑤ 理由の種類", refusalKindOf("積まない: 作業ツリーが origin/
 // 2026-12-12 作業員C: spec に無い問題を「main でも外された」と「作業ツリーが古い」に分ける（12/11 晩 q435・q147）
 {
   const r = splitSpecMissing(["q435", "q147", "q630"], new Set(["q001", "q630"]));
-  t("⑦ main の spec に無い q435・q147 は退いた・main に有る q630 は作業ツリーが古い", JSON.stringify(r) === JSON.stringify({ retired: ["q435", "q147"], stale: ["q630"] }), r);
-  t("⑦ main の spec が読めない時は全部「古い」（今まで通り断る）", JSON.stringify(splitSpecMissing(["q435"], null)) === JSON.stringify({ retired: [], stale: ["q435"] }) && splitSpecMissing(["q435"], new Set()).stale.length === 1);
+  t("⑦ main の spec に無い q435・q147 は退いた・main に有る q630 は作業ツリーが古い", JSON.stringify(r) === JSON.stringify({ retired: ["q435", "q147"], stale: ["q630"], notMerged: [] }), r);
+  t("⑦ main の spec が読めない時は全部「古い」（今まで通り断る）", JSON.stringify(splitSpecMissing(["q435"], null)) === JSON.stringify({ retired: [], stale: ["q435"], notMerged: [] }) && splitSpecMissing(["q435"], new Set()).stale.length === 1);
+  const r2 = splitSpecMissing(["q435", "q627", "q628"], new Set(["q001"]), (id) => id === "q435");
+  t("⑦ main に一度も無い q627・q628（exam-night の spec にだけ足した）は退いたにしない＝まだ main に入っていない（断る）", JSON.stringify(r2) === JSON.stringify({ retired: ["q435"], stale: [], notMerged: ["q627", "q628"] }), r2);
   t("⑦ 無ければ空", splitSpecMissing([], new Set(["q1"])).retired.length === 0);
 }
 console.log(`\nexam-add-gates: ${pass} pass / ${fail} fail`);

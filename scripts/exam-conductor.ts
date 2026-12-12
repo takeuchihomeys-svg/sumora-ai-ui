@@ -539,7 +539,10 @@ async function addJob(): Promise<void> {
       // 2026-12-12 作業員C（12/11 晩 q435・q147 が「作業ツリーが古い」で断られたが、本当は main の spec から外された問題）: origin/main の spec にも無い問題は依頼から外して残りで積む
       if (notInSpec.length) {
         const mainSpec = (() => { try { return new Set((JSON.parse(execFileSync("git", ["-C", cwd, "show", "origin/main:scripts/brain-exam/spec.json"], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 256 * 1024 * 1024 }).toString()) as Array<{ id: string }>).map((x) => x.id)); } catch { return null; } })();
-        const sp = (await import("./lib/exam-add-gates")).splitSpecMissing(notInSpec, mainSpec);
+        // main の spec の歴史に一度でも有った問題だけ「退いた」（git log -S・1問 数秒）。一度も無い問題は「まだ main に入っていない」
+        const everInMain = (id: string) => { try { return !!execFileSync("git", ["-C", cwd, "log", "-1", "--format=%h", `-S"${id}"`, "origin/main", "--", "scripts/brain-exam/spec.json"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { return false; } };
+        const sp = (await import("./lib/exam-add-gates")).splitSpecMissing(notInSpec, mainSpec, everInMain);
+        if (sp.notMerged.length) throw new Error(`積まない: 問題 ${sp.notMerged.join(",")} は main の spec.json にまだ入っていない（足した作業ツリーの spec.json が未コミット・未合流）。足した人が spec.json をコミットして main に合流→依頼の作業ツリーを origin/main に早送り→brain-exam-add --rebuild --only=${sp.notMerged.join(",")} で problems.json を載せてから積む`);
         if (sp.retired.length) {
           retiredSpecIds = sp.retired;
           for (let i = ids.length - 1; i >= 0; i--) if (sp.retired.includes(ids[i])) ids.splice(i, 1);
