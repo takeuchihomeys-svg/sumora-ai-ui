@@ -35,6 +35,7 @@ import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
 import { transitData } from "./transit-route"; // 2026-12-04 作業員L 2代目（線の区間）
 import { parseListingText } from "./listing-text";
 import type { AreaPlan } from "./osaka-area-profile";
+import { rangeLineSecondOf } from "./area-range-line-second"; // 2026-12-12 作業員S2（AREA_RANGE_LINE_SECOND）
 
 export type CondItem = "floor_plan" | "floor_area" | "area" | "rent" | "building_age" | "floor_level" | "equipment" | "move_in" | "walk" | "initial_cost";
 export type Strength = "first" | "second" | "must" | "ng" | "unsure";
@@ -553,6 +554,19 @@ export function readArea(text: string, env?: Record<string, string | undefined>)
   const raw0 = nf(text).trim().replace(/[。．.！!]+$/, "");
   if (!raw0) return { parts: [], plan: null, phrases: [] };
   if (AREA_NONE_RE.test(raw0)) return { parts: [{ item: "area", strength: "unsure", text: raw0, why: "エリアの指定なし＝聞き直す（竹内さんの決め 12/02）" }], plan: null, phrases: [] };
+  // 2026-12-12 作業員S2（竹内さんの答え 12/12「範囲が第一・沿線は第二」・AREA_RANGE_LINE_SECOND 既定 off・実物 79f97cea）:
+  //   「御堂筋線梅田～大国町までの間 御堂筋線が繋がってれば他の駅でも」＝範囲の駅が第一・書き添えは第二（第二の駅は area-second-tier が沿線から作る）
+  {
+    const rls = rangeLineSecondOf(raw0, {}, env);
+    if (rls) {
+      const why = `${rls.rangePhrase}＝範囲の駅が第一（${rls.first.length}駅・竹内さんの答え 12/12「範囲が第一・沿線は第二」）`;
+      return {
+        parts: [{ item: "area", strength: "first", text: rls.rangePhrase, why }, { item: "area", strength: "second", text: rls.qualifier, why: `「${rls.qualifier}」＝沿線の他の駅は第二（竹内さんの答え 12/12）` }],
+        plan: null,
+        phrases: [{ kind: "line", phrase: rls.rangePhrase, base: [rls.first[0], rls.first[rls.first.length - 1]], stations: rls.first, wards: [], why }],
+      };
+    }
+  }
   // ⑩ 「〜も検討可」の節は第二（エリアの段）。範囲（area_plan）は第一の節だけで作る
   const cls = clausesOf(raw0);
   const secondCls = cls.filter((c) => AREA_SECOND_RE.test(c));

@@ -24,6 +24,7 @@ import { stagedOnGlobal } from "./staged-global";
 import { stationTokenOf, type StationTokenIndex } from "./station-token-index";
 import { readAreaFromTo, readAreaRanges, readAreaWardRange, areaRangeFromToOn, type AreaRangeOpts } from "./area-range-from-to";
 import { STATION_LINES, linesInText as linesInTextGeo } from "./osaka-geo";
+import { rangeLineSecondOf, LINE_ANY_QUALIFIER_RE } from "./area-range-line-second";
 import { areaTownPendingWords, unknownTownWords, withAreaTownPendingNote, replaceTownWordsWithStations, withoutAreaTownPendingNote } from "./area-town-words";
 
 type Env = Record<string, string | undefined>;
@@ -168,8 +169,14 @@ export function desiredAreaStationsOf(desiredArea: string | null | undefined, id
   //   同じ具体の駅の読み（区切りごとの確かめ）に通す。読めない語が残れば書かない（今までどおり）
   const ranges = areaRangeFromToOn(env) && !lineSectionStations(raw, idx) ? readAreaRanges(raw, 12, rangeOpts) : []; // 沿線区間（12/08）の書き方は今のまま
   if (ranges.length) {
-    let rest = raw;
+    // 2026-12-12 作業員S2（AREA_RANGE_REST_NFKC 既定 off）: 範囲の言い方（phrase）は NFKC で読んだ字（全角の「～」→「~」）なので、元の字のままでは外せず
+    //   「松屋町～南堀江」（f786388b）が範囲の外の語に残って書けなかった。字をそろえてから外す
+    // 2026-12-12 作業員S2（竹内さんの答え 12/12「範囲が第一・沿線は第二」・AREA_RANGE_LINE_SECOND 既定 off）: 「御堂筋線が繋がってれば他の駅でも」の書き添えは
+    //   第二（条件の段の area-second-tier が沿線の駅を作る）。希望エリアの欄は第一＝範囲の駅だけを書く（元の言い方は other_requests の先頭に残る）
+    const lineSecond = rangeLineSecondOf(raw, rangeOpts, env);
+    let rest = stagedOnGlobal("AREA_RANGE_REST_NFKC", env) || lineSecond ? raw.normalize("NFKC") : raw;
     for (const h of ranges) rest = rest.replace(h.phrase, "、");
+    if (lineSecond) rest =rest.replace(LINE_ANY_QUALIFIER_RE, "、").replace(/[()（）]/g, "、").replace(/(?:^|[、\s])\s*(?:の)?\s*(?:間|あいだ)(?=[、\s]|$)/g, "、");
     rest = rest.replace(/(?:なら|であれば|でしたら)?\s*(?:どこでも|どこでもいい|どこでも良い|どこでも大丈夫|OK|ok|可)(?:です)?/g, "、").replace(/^[、,，・\s　。]+|[、,，・\s　。]+$/g, "");
     const names: string[] = [];
     for (const h of ranges) for (const s of h.stations) uniqPush(names, s);

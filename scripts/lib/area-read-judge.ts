@@ -33,15 +33,35 @@ const STATION_NAMES = [...STATION_LINES.keys()].filter((s) => s.length >= 2 && !
 const WARD_NAMES = [...WARD_COORDS.keys()].map((w) => w.replace(/^大阪市/, "")).filter((w) => /区$/.test(w) && w.length >= 2);
 
 /**
+ * 送った物件・建物を指す行（2026-12-12 作業員S2・物差しの雑音）: 「送っていただいた、千船・武庫川・…・塚本の物件の内装写真送ってほしいです」（e8154cab）の駅は
+ *   物件の所在の駅で、地域の希望ではない。送った・頂いた物件／部屋の行と、物件・部屋の内装・写真・見積・号室・空室状況の行は外す（フォームの⑤は外さない）
+ */
+export const SENT_PROPERTY_LINE_RE = /(?:送って(?:いただ|頂|もら|くれ|くださ)|送られ|送った|頂いた|いただいた|もらった)[^\n]{0,60}(?:物件|お部屋|部屋)|(?:物件|お部屋|部屋)[^\n]{0,20}(?:内装|写真|見積|号室|空室状況|空き状況|募集状況)|号室/;
+/**
  * 地域を書いた所だけを残す: ①フォームの⑤（エリア・駅名）の行があればその値だけ ②画像の文字起こし・物件の画面（[画像]・【物件の…】で始まる通）は外す
- *   ③「〇〇はNG・以外・避けたい」の語は外す（希望ではない）
+ *   ③「〇〇はNG・以外・避けたい」の語は外す（希望ではない）④送った物件を指す行は外す（SENT_PROPERTY_LINE_RE）
  */
 export function areaSectionOf(text: string | null | undefined): string {
   const msgs = nf(text).replace(/https?:\/\/\S+/g, " ").split(/\n(?=\[画像\]|【物件)/);
   const kept = msgs.filter((m) => !/^\s*(?:\[画像\]|【物件)/.test(m)).join("\n");
   const form = kept.match(/(?:^|\n|\s)5\s*[.．、)）]?\s*【?[^】\n]*(?:エリア|地域|駅名|場所)[^】\n]*】?\s*[⇒→:：]?\s*([\s\S]*?)(?=\n?\s*6\s*(?:[.．、)）]\s*)?【|\n\s*6\s*[.．、)）]|$)/); // NFKC で ⑤ は 5 になる
-  const sec = form && form[1].trim() ? form[1] : kept;
+  const sec = form && form[1].trim() ? form[1] : kept.split("\n").filter((l) => !SENT_PROPERTY_LINE_RE.test(l)).join("\n");
   return sec.replace(/[^\s、,。]{1,12}?\s*(?:方面|方向|側)?\s*(?:は|も)?\s*(?:NG|ng|以外|避け|無理|嫌|いや)/g, " ");
+}
+
+/**
+ * 駅の名が物件名（建物の名）の一部か（2026-12-12 作業員S2・物差しの偽陽性）: 「ボヌール尼崎」「MAXIV尼崎」「H-maison千船」「シーズンフラッツ心斎橋イースト」の
+ *   ように、カタカナ・英字の語が間を空けずに前か後ろに付く駅の名は建物の名＝地域の希望として数えない。
+ *   ただし「JR尼崎」「メトロ心斎橋」（前の線の名）と「梅田エリア」「梅田アクセス」「難波方面」（後ろの地域の語）は駅のまま
+ */
+const NAME_PRE_OK = /^(?:JR|メトロ|Metro|METRO|OsakaMetro|or|OR|Or|and|AND|And)$/i; // 「御堂筋線or四ツ橋」（959bfb80）の or は並べる語
+const NAME_POST_OK = /^(?:エリア|アクセス|ライン|ルート|メイン|オンリー)/;
+export function inPropertyName(raw: string, i: number, s: string): boolean {
+  const pre = raw.slice(Math.max(0, i - 12), i).match(/([ァ-ヶーA-Za-z][ァ-ヶーA-Za-z\-]*)$/)?.[1] ?? "";
+  if (pre && !NAME_PRE_OK.test(pre)) return true;
+  const post = raw.slice(i + s.length, i + s.length + 12).match(/^(?:駅)?([ァ-ヶA-Za-z][ァ-ヶーA-Za-z]*)/)?.[1] ?? "";
+  if (post && !NAME_POST_OK.test(post)) return true;
+  return false;
 }
 
 /** 文から地域の言い方を拾う（範囲 → 町 → 区 → 路線 → 駅の順・先に拾った字は後で拾わない） */
@@ -80,7 +100,7 @@ export function areaMentionsOf(text: string | null | undefined): AreaMention[] {
     while (i >= 0) {
       const after = raw.slice(i + s.length, i + s.length + 1);
       // 「大阪市」「本町通り」等の語の一部・「〇〇町」の一部は駅にしない（駅と書いた時は駅）
-      const okEdge = !/[市府県]/.test(after);
+      const okEdge = !/[市府県]/.test(after) && !inPropertyName(raw, i, s);
       if (okEdge) {
         const tail = raw.slice(i + s.length, i + s.length + 12);
         const commute = /^\s*駅?\s*(?:まで|から|へ|に)\s*(?:電車|地下鉄|JR|自転車|車|バス|徒歩)?\s*で?\s*(?:約)?\s*\d{1,3}\s*分/.test(tail) || /^\s*駅?\s*(?:に|へ|まで)?\s*(?:の)?\s*(?:行き|通い|通勤|通学|アクセス|出)\s*(?:し)?\s*やす/.test(tail);
@@ -107,12 +127,16 @@ export function judgeAreaRead(text: string | null | undefined, saved: { desired_
   if (wrong) misses.push("wrong_field");
   if (!mentions.length) return { mentions, noArea: true, ok: !wrong, misses, missedWords };
   const hit = (xs: string[], h: string) => xs.some((x) => x && x !== "|" && kata(h).includes(kata(x)));
+  // 範囲の間の駅は語で照らす（2026-12-12 作業員S2: 字の一部で当てると、元の言い方のまま「玉出〜西梅田」を保存した物でも「梅田」が「西梅田」に当たり読めた扱いになった・cd0503c7）
+  const tokens = (h: string) => new Set(kata(h).split(/[・、,，/／\s()（）〜~～]+/).filter(Boolean).flatMap((w) => [w, kata(normStation(w) || w)]));
+  // 間の駅の半分以上が保存に入っていれば開いた（他の区間の端の駅が偶然この区間の間の駅に当たる物を数えない・cd0503c7 の御堂筋の動物園前）
+  const hitToken = (xs: string[], h: string) => { const ts = tokens(h); const inner = xs.filter((x) => x && x !== "|"); const n = inner.filter((x) => ts.has(kata(x)) || ts.has(kata(normStation(x) || x))).length; return n > 0 && n * 2 >= inner.length; };
   if (!da.trim() && !nf(saved.commute_station).trim()) misses.push("empty");
   for (const m of mentions) {
     let got: boolean;
     if (m.kind === "range") {
       const k = m.accept.indexOf("|");
-      got = k < 0 ? hit(m.accept, hay) : hit(m.accept.slice(0, k), hay) && hit(m.accept.slice(k + 1), hay);
+      got = k < 0 ? hitToken(m.accept, hay) : hit(m.accept.slice(0, k), hay) && hit(m.accept.slice(k + 1), hay);
     } else got = hit(m.accept, m.kind === "commute" ? hayCommute : hay);
     if (!got) { if (!misses.includes(m.kind)) misses.push(m.kind); missedWords.push(m.word); }
   }
