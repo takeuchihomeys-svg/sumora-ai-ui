@@ -6021,7 +6021,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       //     （日にちが決まった後の日＋時刻は上の①の逆で待ち合わせ。取りやめ・保留は触らない）
       if (vf && !promiseAix && (process.env.VIEWING_FLOW_GATE ?? "").toLowerCase() !== "off") {
         const dateReply = vf.currentReply === "date_time" || vf.currentReply === "day_pick" || vf.currentReply === "day_only" || vf.currentReply === "ask_back";
-        if (finalAix === "meeting_place" && (vf.stage === "none" || vf.stage === "wished" || vf.stage === "proposing") && decisionSource !== "promise:meeting"
+        if (finalAix === "meeting_place" && (vf.stage === "none" || vf.stage === "wished" || vf.stage === "proposing") && decisionSource !== "promise:meeting" && !(await import("@/app/lib/viewing-range-pick")).keepMeetingOnRangePick(messagesOldestFirst) /* 2026-12-12 作業員R1（VIEWING_MEETING_RANGE_PICK 既定 off）: 幅の候補日の中の時刻を選んだ番は戻さない */
           && applyOverride(demotedOverrides, "signal_decided", "signal:viewing_flow_meeting_too_early", "viewing_invite", finalAix)) {
           finalAix = "viewing_invite";
           decisionSource = "signal:viewing_flow_meeting_too_early";

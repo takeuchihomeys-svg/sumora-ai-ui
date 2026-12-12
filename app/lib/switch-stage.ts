@@ -405,6 +405,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "ACK_HEAD_ADDON_ASK", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（q567）: 了承の頭＋条件の言い足しの番で、ブレインの asks に無い言い足しの行を ask として足す（道は変えない・ack-head-addon-ask.ts）
   { name: "COND_TEXT_NUMERIC_FILL", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（統括役の頼み・65c2df5b 築浅）: format・p4 の書き込みで新しく足された文字（築浅・〇万以内・〇㎡以上）から数の列を一緒に書く（関所 gatePrefMapPath の入口・cond-text-numeric.ts）
   { name: "COND_TEXT_NUMERIC_AGE_MORE", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（条件の層の直す順5）: 新築・浅いほど・築年数はできるだけ新しい も築浅（10年）に
+  { name: "AIX_CATALOG_BOUNDARY_NOTES", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（#688・竹内さん 11/25「ここ大切に」）: AIX の一覧に隣の AIX との境目の1行（物件あった＝御見積書同封・確認の結果の後の探す約束・幅の候補日から時刻を選んだ＝待ち合わせ）。⚠ 一覧の文が変わる＝pct の間はキャッシュの前置きが2通り
+  { name: "PROMISE_STALE_CHECK_SKIP", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（#688 根本③・統括役の決め）: 確認（＋見積）の約束を 物件確認した の結果で返した後の探す約束の番は、古い確認・見積の約束を先にしない（aix-task-link・pickupAfterCheckResult）
+  { name: "VIEWING_MEETING_RANGE_PICK", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（#688 根本③・統括役の決め）: 幅の候補日の中の時刻・「その時間帯で」を選んだ番は signal:viewing_flow_meeting_too_early で内覧調整に戻さない（viewing-range-pick.ts）
   { name: "ESTIMATE_CHECK_FIRST", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さんの決め a092eb66・棚卸し）: 確認＋見積の約束の残り／7日以内にこちらが送り・確かめていない部屋の見積の依頼は【物件確認した】が先（estimate-check-first.ts）
   { name: "BRAIN_DEMOTE_CHECK_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さん 7c426287「確認の約束はブレインにまかせてよい」）: ブレインの依頼に確認の約束が無い番は check_question で書き換えない（check-question-brain-first.checkQuestionKeepSrc）
   { name: "BRAIN_CHECK_RESULT_TURN", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（確認の札の材料の1行・check-tag.ts・記録 facts.checkTag/digest.ck は常に）

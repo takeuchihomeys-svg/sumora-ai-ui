@@ -21,6 +21,12 @@ export function newArrivalPickByBrain(promise: { action: string; alt?: string | 
 /** ブレインの材料の1行（新着の約束が残っている時だけ・切替の中だけ） */
 export const NEW_ARRIVAL_PROMISE_MATERIAL_LINE = "【新着の約束（材料）】まだ果たしていない約束は「新着が出次第お送り」（ピックアップの約束とは別）。果たす番は、届ける新着が1件なら AIX【物件オススメ】・複数なら AIX【物件ピックアップした】を状況で選ぶ（竹内さんの決定）";
 import { OWN_APPLICATION_PROGRESS_RE } from "./aix-new-pickers";
+import { pickupAfterCheckResult } from "./aix-catalog-boundary-notes"; // 2026-12-12 作業員R1（#688 根本③・PROMISE_STALE_CHECK_SKIP 既定 off）
+import { stagedOnGlobal } from "./staged-global";
+/** 結果を返した後の古い確認・見積の約束を、探す約束より先にしないか（段の表で読む・既定 off） */
+export function promiseStaleCheckSkipOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOnGlobal("PROMISE_STALE_CHECK_SKIP", env);
+}
 // app/lib/aix-task-link.ts
 // AIX の送信と「やること（line_tasks）」・物件出しの完了（✅）の対応表（2026-09-12 竹内方針）。
 //   「AIX 物件オススメ・物件ピックアップで送ったときに物件出し完了となる。ここちゃんとリンクさせる」
@@ -142,7 +148,13 @@ export function resolveStaffPromiseAix(
   // 3巡目（10/07・竹内さん「５それで大丈夫」＝約束が複数残る時は確認・見積を先に果たす・AIX の判断のずれ O2/R2）:
   //   こちらの最後の約束がピックアップでも、まだ果たしていない見積書（見積る物件がある）・確認の約束が残っていれば、そちらの AIX を先に。
   //   スタッフは確認・見積を先に果たしていた（ブレインはピックアップ）。戻す: PROMISE_ORDER_CHECK_FIRST=off
-  if (e.kind === "pickup_declared" && facts.pickupPromisedUnfulfilled && (typeof process === "undefined" || (process.env?.PROMISE_ORDER_CHECK_FIRST ?? "").toLowerCase() !== "off")) {
+  // 2026-12-12 作業員R1（#688 根本③・統括役の決め・PROMISE_STALE_CHECK_SKIP 既定 off）: 確認（＋見積）の約束を 物件確認した の結果の文で返した後に
+  //   「ピックアップしてお送り」と約束した番は、古い確認・見積の約束を先にしない（もう果たした・物件なかったなら見積る物件が無い）＝下の探す約束の AIX へ。
+  //   30日の本番: dbe2cf9c 11/28・af1911b6 12/08・fff5b6a3 12/09 で promise:estimate／check が立ち、スタッフは 物件ピックアップした。竹内さん 10/20（KB 29807264）。
+  //   結果をまだ返していない（3783f340: 確認と探すを同時に約束）は当たらない＝物件確認した が先のまま
+  const staleCheckSkip = e.kind === "pickup_declared" && promiseStaleCheckSkipOn()
+    && pickupAfterCheckResult(messages.filter((m) => m.sender !== "customer").map((m) => m.text ?? ""));
+  if (!staleCheckSkip && e.kind === "pickup_declared" && facts.pickupPromisedUnfulfilled && (typeof process === "undefined" || (process.env?.PROMISE_ORDER_CHECK_FIRST ?? "").toLowerCase() !== "off")) {
     if (facts.estimatePromisedUnfulfilled && opts.propertyInPlay !== false && !opts.customerWillSend) return { action: "estimate_sheet", kind: "estimate" };
     if (facts.confirmationPromisedUnfulfilled && (opts.customerRequestedCheck || opts.customerAckAfter)) return { action: "property_check_result", kind: "check" };
   }
