@@ -902,6 +902,26 @@ async function addJob(): Promise<void> {
     log(`  見積もり: ${ids0.length}問・回 ${Object.values(rp0.reps).reduce((a, b) => a + b, 0)}×前と今・${lanes}レーン${g.laneOld ? "（古い作業ツリー）" : ""} → 約${est}分（上限 ${g.maxMin}分）${ps.length > 1 ? ` → ${ps.length}本に分ける（1本 約${ps.map((x) => estimateJobMin(x, rp0.reps, { lanes })).join("・")}分）` : ""}`);
     return ps;
   })();
+  // 2026-12-12 晩 作業員R4（統括役 (E) 優先1）: 分けた後の依頼ごとに「全部の問題が両方で解けても比べた問題の線に届かない」物を出す
+  //   （問題 1〜2問・分けた側に狙い --eff が0）。既定は記録だけ（EXAM_ADD_COMPARE_GATE=on で断る・--force で越える・=off で止める）。scripts/lib/exam-compare-gate.ts
+  if (job.runner === "brain-exam" && job.only) {
+    try {
+      const G = await import("./lib/exam-compare-gate");
+      const mode = G.compareGateMode(process.env);
+      if (mode !== "off") {
+        const L = await import("./lib/exam-compare-line");
+        const fileOn = (() => { try { return /^\s*EXAM_COMPARE_LINE_EFF\s*=\s*["']?on["']?\s*$/im.test(readFileSync(join(job.cwd, ".env.local"), "utf8")); } catch { return false; } })();
+        const ps = parts.length > 1 ? parts.map((ids, k) => ({ label: `${job.label}-p${k + 1}`, ids })) : [{ label: job.label, ids: job.only.split(",").filter(Boolean) }];
+        const g = G.compareGate(ps, { eff: job.eff, guards: job.guards, compareLineOn: L.compareLineEffOn(process.env) || fileOn, dig: !!job.dig });
+        if (g.hits.length) {
+          const block = mode === "on" && !flag("force");
+          try { appendFileSync(join(examCacheRoot(), "compare-gate.jsonl"), JSON.stringify({ at: new Date().toISOString(), label: job.label, mode, blocked: block, planUsd: (job as ExamJob & { planUsd?: number }).planUsd ?? null, hits: g.hits }) + "\n"); } catch { /* 記録できなくても積むのは止めない */ }
+          if (block) throw new Error(`積まない（比べた問題の線）: ${g.line}。問題を3問以上にまとめる・分けた側に狙いを入れる（--eff）か、--force（止める EXAM_ADD_COMPARE_GATE=off）`);
+          log(`  ⚠ 比べた問題の線（${mode === "on" ? "--force で越えて積む" : "記録だけ・EXAM_ADD_COMPARE_GATE=on で断る"}）: ${g.line}`);
+        }
+      }
+    } catch (e) { if (String(e).includes("積まない")) throw e; /* 読めない時は止めない */ }
+  }
   dupGuardBeforeWrite(job);
   if (parts.length > 1) {
     parts.forEach((ids, k) => {
