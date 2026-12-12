@@ -108,3 +108,39 @@ export function overrideReportLine(day: string, s: WatchSummary): string {
   const top = s.top.slice(0, 3).map((x) => `${x.by} ${x.n}（例 ${x.ids.slice(0, 2).join(",")}）`).join("／");
   return `【上書きの検出 ${day}】下書きのある番 ${s.turns} のうちブレインの答えと食い違った番 ${s.hitTurns}（${st}）。上位: ${top || "なし"}`;
 }
+
+// ── 朝の1行（2026-12-12 作業員C2・竹内さん 12/12「最終チェックの部分もボトルネックになっていないか連動して確認するようにする」）──
+//   前日の上書きの検出を毎朝の自己改善に1行で出す。出口（最終の点検の直し・wording_1002・regen）が判断の決め打ちより多い、
+//   または出口の上書きがあった番が下書きのある番の半分を超えたら 🔴。記録だけ（本文・判断は変えない）。
+//   スイッチ: OVERRIDE_WATCH_MORNING（既定 on・=off で止まる）
+type Env = Record<string, string | undefined>;
+export function overrideWatchMorningOn(env: Env = process.env): boolean {
+  return String(env.OVERRIDE_WATCH_MORNING ?? "").trim().toLowerCase() !== "off";
+}
+/** 出口の上書きの番がこの割合を超えたら 🔴 */
+export const OVERRIDE_EXIT_RED_RATIO = 0.5;
+
+export type OverrideMorningVerdict = { red: boolean; why: string[]; exitTurns: number; exitTop: Array<{ by: string; n: number; ids: number[] }> };
+
+export function overrideMorningVerdict(turns: number, all: Override[], ratio = OVERRIDE_EXIT_RED_RATIO): OverrideMorningVerdict {
+  const exit = all.filter((o) => o.stage === "出口");
+  const judge = all.filter((o) => o.stage === "判断").length;
+  const exitTurns = new Set(exit.map((o) => o.id)).size;
+  const why: string[] = [];
+  if (exit.length > judge) why.push(`出口 ${exit.length} が判断 ${judge} より多い`);
+  if (turns > 0 && exitTurns > turns * ratio) why.push(`出口の番 ${exitTurns} が下書きのある番 ${turns} の半分を超えた`);
+  const m = new Map<string, { n: number; ids: number[] }>();
+  for (const o of exit) { const k = o.by.replace(/^最終の点検の直し（(.*)）$/, "$1"); const v = m.get(k) ?? { n: 0, ids: [] }; v.n++; if (!v.ids.includes(o.id)) v.ids.push(o.id); m.set(k, v); }
+  const exitTop = [...m.entries()].map(([by, v]) => ({ by, n: v.n, ids: v.ids.slice(0, 3) })).sort((a, b) => b.n - a.n).slice(0, 3);
+  return { red: why.length > 0, why, exitTurns, exitTop };
+}
+
+/** 毎朝の自己改善の1行 */
+export function overrideMorningLine(day: string, turns: number, all: Override[]): string {
+  if (!turns) return `- 上書きの検出（${day}）: 下書きのある番 0（数えられない）`;
+  const s = summarizeOverrides(turns, all);
+  const v = overrideMorningVerdict(turns, all);
+  const st = ["判断", "文", "出口"].map((k) => `${k}${s.byStage[k] ?? 0}`).join("・");
+  const top = v.exitTop.map((x) => `${x.by} ${x.n}（例 ${x.ids.slice(0, 2).join(",")}）`).join("／") || "なし";
+  return `- ${v.red ? "🔴 " : ""}上書きの検出（${day}）: 下書きのある番 ${turns} のうち食い違い ${s.hitTurns}（${st}）・出口の上位3: ${top}${v.red ? `｜${v.why.join("・")}` : ""}（watch-brain-override --list）`;
+}
