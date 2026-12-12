@@ -175,7 +175,10 @@ async function main() {
   // 2026-12-11 作業員G（竹内さん「お金ちゃんと使う必要あるからこんなこと起きないようにしなければいけない」・Vercel の組み立て代 $337/月に1か月気づかなかった）:
   //   昨日（LA の日）の Vercel の費用を vercel usage で読み quality_daily（vercel_cost:*）に1行残し、ここに1行（上限 $5 を超えたら 🔴）。止める SELF_IMPROVE_VERCEL_COST=off
   if (!only && (process.env.SELF_IMPROVE_VERCEL_COST ?? "").trim().toLowerCase() !== "off") {
-    try { const m = await import("./vercel-cost-daily"); lines.push((await m.runVercelCostDaily({ write: true, sb: sb as never })).line, ""); }
+    try { const m = await import("./vercel-cost-daily"); lines.push((await m.runVercelCostDaily({ write: true, sb: sb as never })).line);
+      // 2026-12-12 作業員R4（竹内さん 12/12 晩「今月は今から１００ドルで来月から毎月１００ドルにする」）: 月の合計・上限・残り・月末の見込み（8割 🟡・超え 🔴・止める SELF_IMPROVE_VERCEL_MONTHLY=off）
+      if ((process.env.SELF_IMPROVE_VERCEL_MONTHLY ?? "").trim().toLowerCase() !== "off") { try { lines.push(m.runVercelMonthly().line); } catch (e) { lines.push(`- 🔴 Vercel の今月: 読めない（${String(e).slice(0, 80)}）`); } }
+      lines.push(""); }
     catch (e) { lines.push(`- 🔴 Vercel の昨日の費用: 読めない（${String(e).slice(0, 80)}）`, ""); }
   }
 

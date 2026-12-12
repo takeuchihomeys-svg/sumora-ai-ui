@@ -1,6 +1,6 @@
 // Vercel の1日の費用の見張り（scripts/lib/vercel-cost.ts）の純な部品の試験（CLI も DB も使わない）
 // 実行: npx tsx scripts/lib/__tests__/vercel-cost.test.ts（全 PASS で exit 0）
-import { parseVercelUsage, vercelCostRows, vercelMorningLine, laDayOf, yesterdayLa, addDays, vercelDailyCap } from "../vercel-cost";
+import { parseVercelUsage, vercelCostRows, vercelMorningLine, laDayOf, yesterdayLa, addDays, vercelDailyCap, vercelMonthCap, vercelMonthlyCapBase, vercelMonthlyView, vercelMonthlyLine, daysInMonth, MONTH_BASELINES } from "../vercel-cost";
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, detail = "") => { if (cond) pass++; else { fail++; console.error(`✗ ${name}${detail ? `\n   ${detail}` : ""}`); } };
@@ -42,6 +42,28 @@ ok("LA の今日", laDayOf(jst7) === "2026-12-11");
 ok("LA の昨日＝終わった日", yesterdayLa(jst7) === "2026-12-10");
 ok("月をまたぐ", addDays("2026-12-01", -1) === "2026-11-30");
 ok("上限の env", vercelDailyCap({}) === 5 && vercelDailyCap({ VERCEL_DAILY_CAP_USD: "8" }) === 8 && vercelDailyCap({ VERCEL_DAILY_CAP_USD: "x" }) === 5);
+
+// ─── 月の上限（2026-12-12 作業員R4・竹内さん 12/12 晩「今月は今から１００ドルで来月から毎月１００ドル」）
+ok("月の上限: 既定 $100・env で変わる", vercelMonthlyCapBase({}) === 100 && vercelMonthlyCapBase({ VERCEL_MONTHLY_CAP_USD: "150" }) === 150 && vercelMonthlyCapBase({ VERCEL_MONTHLY_CAP_USD: "x" }) === 100);
+ok("12月の上限＝12/12 晩の合計＋$100（約 $281）", vercelMonthCap("2026-12", {}) === 281.12, String(vercelMonthCap("2026-12", {})));
+ok("1月は $100・env の $150 なら $150", vercelMonthCap("2027-01", {}) === 100 && vercelMonthCap("2027-01", { VERCEL_MONTHLY_CAP_USD: "150" }) === 150);
+ok("月の日数", daysInMonth("2026-12") === 31 && daysInMonth("2027-02") === 28 && daysInMonth("2028-02") === 29);
+{
+  const b = MONTH_BASELINES["2026-12"];
+  const v0 = vercelMonthlyView({ throughDay: "2026-12-12", total: 181.12, cap: 281.12, baseline: b });
+  ok("決めた日の当日: 見込みはまだ・決める前の使い方で赤にしない", v0.projected === null && v0.mark === "", JSON.stringify(v0));
+  ok("決めた日の当日の行", vercelMonthlyLine(v0).includes("月末の見込みはまだ") && vercelMonthlyLine(v0).includes("残り $100.00"), vercelMonthlyLine(v0));
+  const v1 = vercelMonthlyView({ throughDay: "2026-12-14", total: 191.12, cap: 281.12, baseline: b }); // 2日で $10 → 1日 $5・残り17日 → 191.12+85=276.12（98%）
+  ok("決めた日から後のペース・8割以上で 🟡", v1.pace === 5 && v1.projected === 276.12 && v1.mark === "🟡", JSON.stringify(v1));
+  const v2 = vercelMonthlyView({ throughDay: "2026-12-14", total: 201.12, cap: 281.12, baseline: b }); // 1日 $10 → 201.12+170 > 上限
+  ok("見込みが上限を超えたら 🔴", v2.mark === "🔴" && vercelMonthlyLine(v2).startsWith("- 🔴 Vercel の今月"), vercelMonthlyLine(v2));
+  const v3 = vercelMonthlyView({ throughDay: "2026-12-14", total: 182.12, cap: 281.12, baseline: b }); // 1日 $0.5 → 190.62（68%）
+  ok("8割未満は印なし", v3.mark === "", JSON.stringify(v3));
+  const j1 = vercelMonthlyView({ throughDay: "2027-01-10", total: 20, cap: 100 }); // 1日 $2 → 62
+  ok("決めた時点の無い月は1日からの日割り", j1.pace === 2 && j1.projected === 62 && j1.mark === "" && j1.paceFrom === "2027-01-01", JSON.stringify(j1));
+  const j2 = vercelMonthlyView({ throughDay: "2027-01-31", total: 105, cap: 100 });
+  ok("合計が上限を超えたら 🔴・超えた額", j2.mark === "🔴" && vercelMonthlyLine(j2).includes("$5.00 超えた"), vercelMonthlyLine(j2));
+}
 
 console.log(`vercel-cost: ${pass} PASS / ${fail} FAIL`);
 process.exit(fail ? 1 : 0);
