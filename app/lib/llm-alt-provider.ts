@@ -734,7 +734,9 @@ export function toOpenAIBody(
       examplesFirst?: boolean;
       verbosity?: string | null;
       shapeHint?: boolean;
-      charsHint?: boolean } } = {},
+      charsHint?: boolean;
+      /** 2026-12-12 作業員R4（OPENAI_PROMPT_CACHE_RETENTION・既定なし）: prompt_cache_retention（"24h" 等）。文は変えない */
+      cacheRetention?: string | null } } = {},
 ): Record<string, unknown> | null {
   // 2026-09-19 竹内「返信の部分も deepseek に切り替えよかな」: 変換（createSseConverter）を
   //   用意した相手だけ 1文字ずつの形を通す。用意していない相手（Bedrock 等）は今までどおり対象外。
@@ -783,6 +785,7 @@ export function toOpenAIBody(
       ...(opts.openai.reasoningEffort ? { reasoning_effort: opts.openai.reasoningEffort } : {}),
       ...(schemaNote || keys ? { response_format: { type: "json_object" } } : {}),
       ...(opts.openai.cacheKey ? { prompt_cache_key: opts.openai.cacheKey } : {}),
+      ...(opts.openai.cacheKey && opts.openai.cacheRetention ? { prompt_cache_retention: opts.openai.cacheRetention } : {}),
       ...(opts.openai.verbosity ? { verbosity: opts.openai.verbosity } : {}),
       ...(body.stream && opts.allowStream ? { stream: true, stream_options: { include_usage: true } } : {}),
     };
@@ -1135,6 +1138,7 @@ async function callOpenAICompatible(
       verbosity: parts.verbosity,
       shapeHint: parts.shapeHint,
       charsHint: parts.charsHint,
+      cacheRetention: parts.promptCacheRetention ?? null,
     } } : {}),
   });
   if (!payload) return null;
