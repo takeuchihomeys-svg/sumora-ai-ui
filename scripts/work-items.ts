@@ -142,6 +142,13 @@ async function cmdDoneCheck() {
   let n = 0;
   for (const r of data ?? []) { const w = doneCheckOf(r); if (w) { n++; console.log(`- #${r.id} [${r.stage}] ${String(r.title).slice(0, 70)}: ${w}`); } }
   console.log(`見張り: ${n}件`);
+  // 2026-12-12 作業員R3（統括役・R2 の棚卸しで台帳だけ止まった行7件）: 本番の段 all／pct かコードの既定 on なのに台帳が building／testing／built_off の行（app/lib/ledger-lag.ts・自動では書かない）
+  try {
+    const { runLedgerLag } = await import("./lib/ledger-lag-load");
+    const lag = await runLedgerLag(sb() as never);
+    console.log(`\n台帳だけ遅れ: ${lag.length}件（確かな物 ${lag.filter((r) => r.sure).length}＝本番 all かつコードの既定 on）`);
+    for (const r of lag) console.log(`- #${r.id} [${r.stage}] ${String(r.title).slice(0, 60)}: ${r.why}${r.cmd ? `\n    案: ${r.cmd}` : "（確かめてから段を進める）"}`);
+  } catch (e) { console.log(`台帳だけ遅れ: 読めない（${String(e).slice(0, 80)}）`); }
 }
 
 async function cmdImport() {

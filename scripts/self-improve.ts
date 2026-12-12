@@ -252,6 +252,8 @@ async function main() {
   // 2026-12-09 作業員D（竹内さん 12/09「試験もやり方悪ければ改善されていく土台つける」・EXAM_UNUSABLE_LOOP 既定 off）: 晩の audit-exam-unusable が書いた「判断に使えなかった試験」の1行（訳ごとの数・使えなかった額・一番多い訳の直し・翌晩の積み直しの案）
   try { const { stagedOn: so, STAGE_OFF: SO } = await import("../app/lib/switch-stage"); if (so("EXAM_UNUSABLE_LOOP", process.env, SO)) { const { runExamUnusable } = await import("./audit-exam-unusable"); const eu = await runExamUnusable({}); if (eu.line) lines.push(eu.line); } /* 朝は明けた晩を数え直す（晩の初めの数えは前の晩）*/ } catch { /* 晩の仕事がまだ・off */ }
   // 2026-12-09 作業員D（竹内さん 12/09「試験の質も上げていくように仕組み化する」・EXAM_QUALITY_METRICS 既定 off）: 試験の質の物差し7つの1行（一番悪い物差しと直しの候補・2晩続いた物差し）
+  // 2026-12-12 作業員R3（統括役・台帳が宙に浮く穴）: 台帳だけ遅れの件数（記録だけ・LEDGER_LAG_WATCH=off で止まる・案のコマンドは work-items.ts --done-check）
+  try { const ll = await import("../app/lib/ledger-lag"); if (ll.ledgerLagWatchOn()) { const { runLedgerLag } = await import("./lib/ledger-lag-load"); lines.push(ll.ledgerLagLine(await runLedgerLag(sb as never))); } } catch (e) { lines.push(`- 台帳だけ遅れ: 読めない（${String(e).slice(0, 60)}）`); }
   try { const { stagedOn: so, STAGE_OFF: SO } = await import("../app/lib/switch-stage"); if (so("EXAM_QUALITY_METRICS", process.env, SO)) { const { runExamQuality } = await import("./audit-exam-quality"); const eq = await runExamQuality({}); if (eq.line) lines.push(eq.line); } } catch { /* 晩の仕事がまだ・off */ }
   // 2026-11-29 作業員L: 道具の道筋の地図（晩の仕事が書いた tool-route-map.json を読むだけ）
   try { const tm = JSON.parse(readFileSync(join(examCacheRootTm(), "tool-route-map.json"), "utf8")) as { places: ToolPlace[]; mismatch: unknown[] }; lines.push(`${toolMapMorningLine(tm.places)}｜台帳の段との食い違い ${tm.mismatch.length}`); } catch { /* 晩の仕事がまだ */ }
