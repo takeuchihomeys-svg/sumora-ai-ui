@@ -512,6 +512,18 @@ console.log("── ★ Qwen（名前ごとの振り分け・2026-09-29「作り
 }
 
 console.log(`\n合計: ${pass}/${pass + fail}`);
+console.log("── ★ OpenAI のキャッシュの持ち時間（2026-12-12 作業員R4・OPENAI_PROMPT_CACHE_RETENTION・既定は送らない）");
+{
+  const mk = (ret: string | null, key: string | null) => toOpenAIBody(
+    { system: [{ type: "text", text: "前置き" }], messages: [{ role: "user", content: [{ type: "text", text: "本文" }] }], max_tokens: 500 } as Parameters<typeof toOpenAIBody>[0],
+    "gpt-6.2-sol", { openai: { cacheKey: key, cacheRetention: ret } },
+  ) as Record<string, unknown> & { messages: Array<{ role: string; content: string }> };
+  const off = mk(null, "sumora-reply_generate"), on = mk("24h", "sumora-reply_generate");
+  t("既定は prompt_cache_retention を送らない", !("prompt_cache_retention" in off) && off.prompt_cache_key === "sumora-reply_generate");
+  t("24h の時だけ送る", on.prompt_cache_retention === "24h");
+  t("送っても文（messages）は同じ", eq(on.messages, off.messages));
+  t("キーが無い時は送らない", !("prompt_cache_retention" in mk("24h", null)));
+}
 if (fail > 0) process.exit(1);{ // 2026-11-04 AIX の統括・逆向きの相談は、DeepSeek が主なら LLM_ALT_ACTIONS に無くても DeepSeek（Claude には倒さない）
   const ds = readAltConfig({ NODE_ENV: "production", LLM_ALT_PROVIDER: "deepseek", LLM_ALT_ACTIONS: "resolve_area", DEEPSEEK_API_KEY: "k" });
   t("統括・相談: DeepSeek が主なら回す（LLM_ALT_ACTIONS に書かなくても）", shouldRouteAlt(ds, "aix_desk_command") && shouldRouteAlt(ds, "aix_desk_consult"));
