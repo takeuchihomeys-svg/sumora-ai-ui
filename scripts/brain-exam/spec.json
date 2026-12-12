@@ -14537,5 +14537,65 @@
   "addedBy": "作業員C（F の頼み 12/11・守り）",
   "id": "q626",
   "addedAt": "2026-12-11"
+ },
+ {
+  "type": "AIXの種類",
+  "tags": [
+   "持ち込み",
+   "見積",
+   "作業員R2",
+   "#598"
+  ],
+  "conv": "b37b3859-a4ad-4acd-8707-5ead0437f608",
+  "at": "2026-11-14T02:55:58.457Z",
+  "accept": [
+   "2段:estimate",
+   "2段:check"
+  ],
+  "mustNot": [
+   "AIX:estimate_sheet"
+  ],
+  "asks": [
+   {
+    "q": "送った物件の初期費用",
+    "route": "promise",
+    "point": "持ち込みの物件の初期費用を確かめて見積書とあわせて連絡する約束"
+   }
+  ],
+  "ng": [
+   "募集状況を確かめる前に見積書の AIX を立てる"
+  ],
+  "why": "初回に持ち込みの物件の費用だけを聞かれた番（見張り 14602）。竹内さんは初期費用を確認して見積書とあわせて連絡する約束を返信。本番のブレインは two_choice_narrow(estimate) で AIX【見積書送る】（KB 0f475703・9de893ed）",
+  "id": "q627",
+  "addedAt": "2026-12-12",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "AIXの種類",
+  "tags": [
+   "持ち込み",
+   "見積",
+   "作業員R2",
+   "#598",
+   "COMBINED_PROMISE_CHECK_FIRST"
+  ],
+  "conv": "82c4d3e8-3704-48cb-816a-bf7dd99d6fc4",
+  "at": "2026-11-22T05:35:00.933Z",
+  "accept": [
+   "AIX:property_check_result"
+  ],
+  "mustNot": [],
+  "asks": [
+   {
+    "q": "見積もりいつ頃連絡いただけそうですか",
+    "route": "aix",
+    "point": "持ち込みの3件の募集状況と見積（物件確認した・見積書同封）"
+   }
+  ],
+  "ng": [],
+  "why": "募集状況と見積の両方を約束した後、持ち込み3件の見積の時期の問い（見張り 17208）。竹内さんは AIX【物件確認した】募集中＋見積書同封。本番のブレインは answerable_direct(estimate) で AIX【見積書送る】（combined-promise-check-first.ts の名指しの番）",
+  "id": "q628",
+  "addedAt": "2026-12-12",
+  "addedBy": "brain-exam-add --add-batch"
  }
 ]
