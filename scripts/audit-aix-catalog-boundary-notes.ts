@@ -57,6 +57,8 @@ type Msg = { sender: string; text: string | null; created_at: string };
     if (lastStaff && isRangeSlotOffer(lastStaff.text) && custTurn && isPickWithinOffer(custTurn)) {
       const k = a === "(なし)" ? "スタッフ AIX なし" : b !== "meeting_place" && a === "meeting_place" ? "直る候補" : b === a && a !== "meeting_place" ? "悪くなる恐れ" : b === "meeting_place" && a === "meeting_place" ? "もう合っている" : "その他";
       add("N_MEETING 待ち合わせ", `${f}:${k}`);
+      // (b) VIEWING_MEETING_RANGE_PICK: 戻しの網が動いた番だけ（on なら待ち合わせ場所のまま）。直る＝スタッフ待ち合わせ・悪くなる＝スタッフ内覧調整
+      if (r.decision_source === "signal:viewing_flow_meeting_too_early") add("(b) VIEWING_MEETING_RANGE_PICK", a === "meeting_place" ? "直る" : a === "viewing_invite" ? "悪くなる" : `その他(${a})`);
       if (LIST) list.push(`MEET ${r.conversation_id.slice(0, 8)} ${r.created_at.slice(5, 16)} ${f} ブレイン ${b} → 実 ${a}`);
     }
     // 確認の結果の後の探す約束
@@ -65,6 +67,8 @@ type Msg = { sender: string; text: string | null; created_at: string };
       const along = PROP.has(a); const against = a === "estimate_sheet" || a === "property_check_result";
       const k = a === "(なし)" ? "スタッフ AIX なし" : !PROP.has(b) && along ? "直る候補" : b === a && against ? "悪くなる恐れ" : PROP.has(b) && along ? "もう合っている" : "その他";
       add("N_PICKUP/N_ESTIMATE 探す約束", `${f}:${k}`);
+      // (a) PROMISE_STALE_CHECK_SKIP: 古い約束の決め打ちが動いた番だけ（on なら探す約束の AIX か、ブレインの答え）。直る＝スタッフ物件の AIX・悪くなる＝スタッフ確認／見積
+      if (r.decision_source === "promise:check" || r.decision_source === "promise:estimate") add("(a) PROMISE_STALE_CHECK_SKIP", along ? "直る" : against ? "悪くなる" : `その他(${a})`);
       if (LIST) list.push(`PICK ${r.conversation_id.slice(0, 8)} ${r.created_at.slice(5, 16)} ${f} ${r.decision_source ?? ""} ブレイン ${b} → 実 ${a}`);
     }
     // 物件あった＝御見積書同封（物差しの同じ）
