@@ -257,6 +257,10 @@ export type ApplyRouteSignals = {
   /** 2026-12-09 作業員D（#621）: 内覧の記録（viewing_history の scheduled_date・status）。VIEWING_LAPSED_FROM_HISTORY=on の時だけ viewingUnconfirmed の確かめに使う（viewing-lapsed-signal.ts） */
   viewingHistoryRows?: ReadonlyArray<LapsedHistoryRow> | null;
   nowMs?: number;
+  /** 2026-12-13 作業員W3: 最後に物件を送った時刻（sent_properties）。APPLY_INTENT_CHECK_FIRST の日数の線（未定＝env で入れた時だけ）に使う。渡さなければ使わない */
+  lastPropertySentAt?: string | null;
+  /** 2026-12-13 作業員W3: お客様の入居時期の元の文（property_customers.move_in_time）。入居の始まりの線（未定＝env で入れた時だけ）に使う */
+  moveInRaw?: string | null;
 };
 
 export type ApplyRouteLocation = {
