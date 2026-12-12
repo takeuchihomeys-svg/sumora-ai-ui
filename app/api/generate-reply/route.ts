@@ -159,6 +159,7 @@ import { runFinalCheck, runFinalCheckWithRevision, runGroundedRevision, runDeter
 // 2026-10-02 竹内「ファイナルチェックが必要かどうかの監査」: 要否の判定（既定は影の運用＝記録だけ・FINAL_CHECK_GATE=on で省く）
 import { runFinalCheckGated, type FinalCheckGateLog } from "@/app/lib/final-check-gated";
 import { ngForFinalCheck } from "@/app/lib/ng-mention-asked"; // 2026-12-10 作業員C（FC_NG_EXCLUDE_ASKED）
+import { noteWriterPartMarks } from "@/app/lib/writer-part-marks"; // 2026-12-12 作業員R1（#884 書き手の側の部品の印・記録だけ・WRITER_PART_MARKS=off で止まる）
 import { putExamWriterMarks, writerMarksOf } from "@/app/lib/exam-writer-marks"; // 2026-11-29 作業員L（#884 書き手の側の印・試験の写しの時だけ）
 import { scoreDraftConfidence, draftConfidenceEnabled } from "@/app/lib/draft-confidence";
 import { sceneKeyOf } from "@/app/lib/line-watch-turn";
@@ -4448,6 +4449,7 @@ async function handleGenerateReply(req: NextRequest) {
     const contractTerms = !isTemplateOptimize && !postApplyConversation && !!conversationId
       ? await loadContractTermsAnswerWithin(8_000, { conversationId, customerText: message ?? "", excludeTopics: procedureAnswer?.plan.moveIn ? ["move_in"] : [] })
       : null;
+    if (contractTerms) noteWriterPartMarks({ contractTerms }); // 2026-12-12 作業員R1（#884・記録だけ）
     if (contractTerms) console.info("[contract-terms]", JSON.stringify({ conversationId, target: contractTerms.target.name, routes: contractTerms.routes.map((r) => ({ topic: r.topic, route: r.route, why: r.why })), source: contractTerms.source }));
     // 2026-12-06 作業員A（#882 の棚卸し・WRITER_PRORATED_RENT 段階で読む・既定 off）: 日割の1行（ブレインの材料と同じ計算）を書き手の注記と資料の値の裏付けにも
     const proratedForWriter = !isTemplateOptimize && !postApplyConversation && !!conversationId
@@ -4569,6 +4571,7 @@ async function handleGenerateReply(req: NextRequest) {
       : null;
     /** 書き直し1回の記録（COMPOSE_REWRITE・digest の compose_rewrite へ） */
     let composeRewriteLog: { reasons: string[]; after: string[] | null; used: boolean } | null = null;
+    if (composeRun) noteWriterPartMarks({ composeBlueprint: composeRun }); // 2026-12-12 作業員R1（#884・記録だけ）
     if (composeRun) console.info("[compose]", JSON.stringify({ purpose: composeRun.intent.purpose, source: composeRun.intent.source, issues: composeRun.blueprint.check.issues, rag: composeRun.ragIds.length, ms: composeRun.ms }));
     // 2026-11-05 作業員9 返信の文の統括（KB P1 26bfdcbf・COMPOSE_CONDUCTOR=on・既定 off）: 統括の重点・組み合わせ・場面・前の流れを読み、この通の重点を1つ決めて
     //   書き手に渡す（app/lib/reply-compose-conductor.ts・決定論・LLM なし）。確かめは下書きの後に digest へ（本文は書き換えない・差し戻しは記録だけ）
@@ -4594,6 +4597,7 @@ async function handleGenerateReply(req: NextRequest) {
           } catch (e) { console.warn(JSON.stringify({ tag: "compose-conductor:failed", error: e instanceof Error ? e.message : String(e) })); return null; }
         })()
       : null;
+    if (composeConductor) noteWriterPartMarks({ composeConductor }); // 2026-12-12 作業員R1（#884・記録だけ）
     if (composeConductor) console.info("[compose-conductor]", JSON.stringify({ conversationId, focus: composeConductor.mf.key, source: composeConductor.mf.source, keep: composeConductor.mf.keep, nearKeep: composeNearKeepShare, read: composeConductor.read }));
     // 2026-11-11 作業員10 文の統括の1文ずつの設計図（KB P1 c3673fba・COMPOSE_SENTENCE_PLAN=on・既定 off）: 一通の読み（主と従）と竹内さんの7つの欄を受け取り、
     //   役目・どの部分の何・どうやって・次へ・主か従かを1文ずつ書き手に渡す（app/lib/compose-sentence-plan.ts・決定論・材料の無い欄は空のまま）
@@ -4640,6 +4644,7 @@ async function handleGenerateReply(req: NextRequest) {
     const composeReuseShadow = !!composePlanGateNow.reused && composePlanReuseMode() === "shadow";
     if (composeReuseShadow && conversationId) noteWatchMaterials(conversationId, "reply", "compose_plan_reuse_shadow", { at: new Date().toISOString(), reused: composePlanGateNow.reused, built: !!composeSentencePlanBuilt, rows: composeSentencePlanBuilt?.plan?.rows?.length ?? 0 } as unknown as Record<string, unknown>);
     const composeSentencePlan = composePlanForWriter(composeSentencePlanBuilt || null, composePlanGateNow);
+    if (composeSentencePlan) noteWriterPartMarks({ composeSentencePlan }); // 2026-12-12 作業員R1（#884・記録だけ）
     if (composeSentencePlan) console.info("[compose-sentence-plan]", JSON.stringify({ conversationId, plan: composeSentencePlan.digest }));
 
     // ── 条件提示判定（2026-09-08 監査改修）──
@@ -7340,6 +7345,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                   stateUnknown: !!conversationId && postApplyResolved === null, budgetMs: 90000, conversationId,
                 });
                 finalCheckGateLog = loop.gate;
+                noteWriterPartMarks({ finalCheckGate: loop.gate }); // 2026-12-12 作業員R1（#884・記録だけ・row.draft.marks と同じ印を row.writerMarks にも）
                 finalCheck = loop.finalCheck;
                 // 2026-10-14 区切り1: 最終チェックの書き直し（引き金の指摘コード＋書き直しの後の applySurfaceFixes）を出口として残す（DOUBLE_DECLARATION の削除もここに出る）
                 exitRec.record(1, "final_check_revision", draftBody, loop.finalDraft, [...(loop.finalCheck.pre_revision_issues ?? []), ...(loop.finalCheck.revision_surface_fixes ?? []).map((f) => `surface:${f}`)]);
@@ -8062,6 +8068,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                     conversationId: conversationId ?? null, customerUnits: customerMsgUnits.length ? customerMsgUnits : [message ?? ""], draft: finalDraftText,
                     groundText: [...recentMessages.map((m) => m.text ?? ""), message ?? "", customerConditions ?? ""].join("\n"), blueprint: composeRun.blueprint,
                   });
+                  if (cc.digest) noteWriterPartMarks({ composeChecks: true }); // 2026-12-12 作業員R1（#884・記録だけ）
                   if (cc.digest && finalCheck?.tpo_debug) {
                     Object.assign(finalCheck.tpo_debug, { compose_checks: { digest: cc.digest, coverageMisses: cc.coverageMisses, reader: cc.reader }, ...(cc.sendBack ? { compose_sendback: cc.sendBack } : {}) });
                     console.info("[compose-checks]", JSON.stringify({ conversationId, digest: cc.digest }));
