@@ -24,6 +24,7 @@
 
 import type { CondItem } from "./condition-tiers";
 import { readPrefMap, prefItemOf, type PrefItem } from "./pref-map";
+import { stagedOnGlobal } from "./staged-global";
 
 export const PREF_MAP_ARBITER_AUTO_WRITERS = new Set(["format", "p4", "brain_bridge", "condition_brain", "path_c"]);
 
@@ -68,7 +69,9 @@ export function layoutSetOf(value: unknown): Set<string> | null {
 
 // 2026-12-09 作業員C（統括役の決め・案A/B）: 「または」でも区切り、括弧の書き添え「(…)」は語から外す（378aa376「天王寺区またはその周辺」を1語と見て
 // 書き足しを狭めと誤った）。語の末尾の「沿線」「線沿い」も取って比べる（4ff6fc21 の根拠「御堂筋線」と「御堂筋線沿線」が合わなかった）
-const areaParts = (v: unknown) => String(v ?? "").normalize("NFKC").replace(/\([^()]*\)/g, "").split(/[・、,，/／\s]+|または/).map((x) => x.trim()).filter(Boolean);
+// 2026-12-12 作業員S（AREA_RANGE_FROM_TO 既定 off・実物 b375bb14）: 範囲「梅田〜堀江エリア」も「〜」「から」「まで」で区切る（旧は1語と見て
+//   根拠の文「梅田から堀江ぐらいまで」に当たらず、正しい範囲の書き込みを「言葉が無いのに狭める」で止めた）
+const areaParts = (v: unknown) => String(v ?? "").normalize("NFKC").replace(/\([^()]*\)/g, "").split(stagedOnGlobal("AREA_RANGE_FROM_TO") ? /[・、,，/／\s〜~～]+|または|から|まで/ : /[・、,，/／\s]+|または/).map((x) => x.trim()).filter(Boolean);
 const areaCore = (x: string) => x.replace(/(駅|周辺|あたり|辺り|付近|エリア|沿線|線沿い)+$/g, "");
 
 /** 書き込みが今の値を狭める・外すか（間取りは集合・エリアは語。他の列は数字の向きを見ない＝null） */
@@ -81,7 +84,8 @@ export function narrowsOrRemoves(field: string, current: unknown, proposed: unkn
     return { narrows: lost.length > 0 && gained.length === 0, lost };
   }
   if (field === "desired_area") {
-    const a = areaParts(current), b = areaParts(proposed);
+    // 2026-12-12 作業員S（AREA_RANGE_FROM_TO）: 今の値の語のうち別の欄の語（「入居時期」「急ぎ」＝b375bb14 で誤ってエリアに入った物）は守らない
+    const a = areaParts(current).filter((x) => !(stagedOnGlobal("AREA_RANGE_FROM_TO") && /入居|家賃|賃料|間取り|初期費用|時期|急ぎ|至急|最短/.test(x))), b = areaParts(proposed);
     if (!a.length) return null;
     const core = areaCore;
     const lost = a.filter((x) => !b.some((y) => core(y) === core(x) || y.includes(core(x))));

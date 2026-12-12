@@ -10,6 +10,24 @@
 //     （番号付きは webhook の isFormatMessage が拾う形。90日の監査で当たった 26通のうち、物件の画面の文字起こし 8通・番号付き 10通がここで外れる）。
 //   推測で埋めない: 読めた欄だけ返す。
 
+import { stagedOnGlobal } from "./staged-global";
+import { readAreaFromTo } from "./area-range-from-to";
+
+/**
+ * 2026-12-12 作業員S（竹内さん 12/12 15:37・実物 b375bb14「入居時期　急ぎ／…／梅田から堀江ぐらいまでならどこでも」→ エリア「入居時期・急ぎ」）:
+ *   ラベルの無い1行1項目の文で、行の種類を中身で決める所が「入居時期」の見出しの語を見ず（MOVE_RE に「急ぎ」も無い）、地域の行と読んでいた。
+ *   2つ目の地域の行（本当のエリア）は other_requests に回った。スイッチ AREA_RANGE_FROM_TO（既定 off）の中で:
+ *   ①行の頭の見出しの語（入居時期・家賃・間取り・エリア…）で種類を先に決める ②「急ぎ・至急・最短」も入居時期の語
+ *   ③別の欄の語（入居・家賃・間取り・初期費用・築・徒歩）が入った行はエリアにしない（関所）
+ *   ④「AからBまで」「A〜B」の範囲の行はエリア（行のまま渡し、書く口の desired-area-stations が駅に直す）。範囲の行は前の地域の行より先
+ */
+const areaRangeOn = () => stagedOnGlobal("AREA_RANGE_FROM_TO");
+const LABEL_MOVE_RE = /^(?:ご?入居(?:の)?(?:時期|日|希望日|予定日?|希望)|引っ?越し?(?:の)?(?:時期|予定)|時期)\s*[:：は]?\s*/;
+const LABEL_AREA_RE = /^(?:ご?希望(?:の)?)?(?:エリア|地域|場所|最寄り?駅?)\s*[:：は]?\s*/;
+const MOVE_MORE_RE = /急ぎ|急いで|至急|最短|即/;
+/** エリアに入れてはいけない別の欄の語（関所） */
+export const NOT_AREA_WORD_RE = /入居|家賃|賃料|間取り|初期費用|敷金|礼金|築|徒歩|時期|急ぎ|至急|最短|[0-9]+\s*(?:万|分|㎡|帖|畳)/;
+
 export type ConditionAnswer = {
   move_in_time?: string;
   rent_min?: number;
@@ -40,6 +58,11 @@ const AREA_LEAD_RE = /^(?:特に|主に|できれば|出来れば|希望は)\s*/
 
 type Kind = "blank" | "fp" | "move" | "rent" | "walk" | "cost" | "num" | "area" | "other";
 function kindOf(l: string): Kind {
+  if (areaRangeOn()) {
+    if (LABEL_MOVE_RE.test(l) && l.replace(LABEL_MOVE_RE, "").trim()) return "move";
+    if (MOVE_MORE_RE.test(l) && l.length <= 12 && !/万|㎡|分|年以内|年未満/.test(l)) return "move";
+    if (readAreaFromTo(l)) return "area";
+  }
   if (BLANK_RE.test(l.replace(/[。!！]+$/, ""))) return "blank";
   if (FP_TOKEN_RE.test(l) && l.length <= 24 && !/万/.test(l)) return "fp";
   if (/初期費用/.test(l)) return "cost";
@@ -63,6 +86,7 @@ export function readConditionAnswer(text: string | null | undefined): ConditionA
   const other: string[] = [];
   let sawFp = false;
   let costFromNum = false;
+  let rangeArea = false;
   const rentFrom = (l: string): boolean => {
     const r = l.match(RANGE_RE);
     if (r && Number(r[2]) > Number(r[1]) && Number(r[2]) <= 50) { out.rent_min = Number(r[1]); out.rent_max = Number(r[2]); return true; }
@@ -79,7 +103,8 @@ export function readConditionAnswer(text: string | null | undefined): ConditionA
       out.floor_plan = m[1] ? l.replace(/希望|ぐらい|くらい|程度/g, "").trim().slice(0, 20).replace(/([1-4])\s*(sldk|ldk|dk|k|r)(?![a-z])/gi, (_, n: string, s: string) => `${n}${s.toUpperCase()}`) : FP_WORDS[m[0]] ?? l;
       sawFp = true;
     } else if (k === "move") {
-      if (!out.move_in_time) out.move_in_time = l.slice(0, 20); else other.push(l);
+      const mv = areaRangeOn() ? (l.replace(LABEL_MOVE_RE, "").trim() || l) : l;
+      if (!out.move_in_time) out.move_in_time = mv.slice(0, 20); else other.push(l);
     } else if (k === "rent") {
       if (out.rent_max != null || !rentFrom(l)) other.push(l);
     } else if (k === "walk") {
@@ -97,6 +122,11 @@ export function readConditionAnswer(text: string | null | undefined): ConditionA
       else if (out.walk_minutes == null && out.initial_cost_limit == null && /^[0-9]+\s*分?\s*(?:以内)?$/.test(l) && v >= 1 && v <= 30) out.walk_minutes = v;
       else if (out.initial_cost_limit == null && v >= 5 && v <= 200 && !/分/.test(l)) { out.initial_cost_limit = v; costFromNum = true; if (tail) other.push(tail); }
       else other.push(l);
+    } else if (k === "area" && areaRangeOn() && (readAreaFromTo(l) || NOT_AREA_WORD_RE.test(l.replace(LABEL_AREA_RE, "")))) {
+      // 範囲の行は行のまま（書く口が駅に直す・前の地域の行があれば範囲を先に・前の物は other へ）／別の欄の語の行はエリアにしない
+      const body = l.replace(LABEL_AREA_RE, "").trim();
+      if (!readAreaFromTo(body)) { other.push(l); }
+      else { if (out.desired_area && !rangeArea) other.push(out.desired_area); if (!rangeArea) { out.desired_area = body.slice(0, 80); rangeArea = true; } else other.push(l); }
     } else if (k === "area") {
       const a = l.replace(AREA_LEAD_RE, "").replace(/(?:周辺|付近|辺り|あたり|らへん|ら辺)$/, "").split(/[\s、,・/／]+/).filter(Boolean);
       if (!a.length) continue; // 「特に」だけの行（実物 effba46a は「特に」の次の行がエリア）

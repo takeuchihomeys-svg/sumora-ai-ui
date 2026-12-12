@@ -438,6 +438,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CHECK_FORM_VACATING_HOLD", defaultStage: { kind: "off" } }, // #207 退去予定の締めのお部屋抑えは申込が入りそうな時だけ（竹内さんの決定 No.16）
   { name: "PROMISE_RESTATE_MARK", defaultStage: { kind: "off" } }, // #442 同じ約束を何度も言う下書きに印（書き手の注記）
   { name: "PROMISE_KIND_WIDE", defaultStage: { kind: "off" } }, // #665 約束の種類の網の穴（見張りと B1）
+  { name: "AREA_RANGE_FROM_TO", defaultStage: { kind: "off" } }, // 2026-12-12 作業員S（竹内さん 12/12・実物 b375bb14「梅田から堀江ぐらいまで」が読めずエリアに「入居時期・急ぎ」）: 「AからBまで」「A〜B」を両端をつなぐ線の間の駅＋町の表の駅に（案A・乗り換え1回まで）・ラベル無しの行の入居時期の見出し・別の欄の語をエリアに入れない関所・関所の「〜」区切り（area-range-from-to.ts）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
