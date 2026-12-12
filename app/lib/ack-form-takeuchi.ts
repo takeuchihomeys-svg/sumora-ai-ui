@@ -82,8 +82,15 @@ export function knowledgeHeading(kind: "diff" | "critical", env?: Env, hasBrainC
  * 本質の「返事の要らない番（close_only）」の形。旧「受けの一言＋締めだけ（はい😊！！⏎何卒）」は2行の例だけで、
  * 竹内さんの決定 3696fe20「了承だけは『はい😊！！』＋（約束 or お気軽に）＋何卒」の真ん中の1文が無かった（下書き2行以内で竹内さん3行以上 14・次の一手の抜け 5）。
  */
-export function closeOnlyShape(env?: Env): string {
+export function closeOnlyShape(env?: Env, viewingClose?: string | null): string {
+  // 2026-12-13 作業員W1（VIEWING_ACK_DATE_CLOSE・既定 off・竹内さんの決め b9c483c5）: 決まった内覧がこれからの番だけ、締めを日付つき（viewing-ack-date-close.viewingAckDateCloseOf）に。
+  //   旧の形は日付の無い2行に固定で、ブレインに日付が届いていても下書きは「はい！！⏎何卒よろしくお願い致します！！」になっていた（36bb96d9 12/03・12/08、fff5b6a3 12/04・12/08）
+  if (viewingClose) return relaxAckOpener(viewingAckCloseShape(viewingClose), env);
   return relaxAckOpener(closeOnlyShapeRaw(env), env);
+}
+/** 決まった内覧の了承の番の形（締めだけ差し替える） */
+export function viewingAckCloseShape(close: string): string {
+  return `受けの一言＋決まっている内覧の締め（竹内さんの決め b9c483c5「はい😊！！⏎${close}」・詳細・別物件・大きな営業の締めは足さない）`;
 }
 function closeOnlyShapeRaw(env?: Env): string {
   return ackFormTakeuchiEnabled(env)
