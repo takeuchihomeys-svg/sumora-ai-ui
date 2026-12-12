@@ -1,7 +1,7 @@
 // app/lib/__tests__/area-range-from-to.test.ts — 「AからBまで」「A〜B」の範囲を駅に読む（作業員S・2026-12-12・竹内さんの答え 案A）
 // npx tsx app/lib/__tests__/area-range-from-to.test.ts
 // 実物: b375bb14 12/11 20:15（ラベル無しの1行1項目・「入居時期　急ぎ」がエリアに入り「梅田から堀江ぐらいまで」が捨てられた）
-import { readAreaFromTo, rangeEndOf, transferOneRoute } from "../area-range-from-to";
+import { readAreaFromTo, readAreaRanges, rangeEndOf, transferOneRoute } from "../area-range-from-to";
 import { readConditionAnswer, conditionAnswerFields } from "../condition-answer-read";
 import { desiredAreaStationsOf, storeDesiredAreaStations } from "../desired-area-stations";
 import { narrowsOrRemoves, evidenceMentionsItem } from "../pref-map-write-arbiter";
@@ -97,6 +97,38 @@ t("同じ語の両端は読まない", readAreaFromTo("梅田〜梅田") === nul
   t("関所: 誤って入った「入居時期・急ぎ」は狭めの相手にしない", nr === null || !nr.narrows, nr);
   const nr2 = narrowsOrRemoves("desired_area", "梅田・難波", "梅田");
   t("関所: 本当のエリアの狭めは今まで通り", !!nr2?.narrows && nr2.lost.includes("難波"), nr2);
+}
+
+// ── 5. 60日の物差しで見つけた実物（audit-area-read）
+{
+  // cd0503c7（11/04）: 区間を並べた書き方。保存は「梅田・難波」だけだった
+  const t1 = "江坂〜西田辺 野田阪神〜小路 玉出〜西梅田 田辺〜野江内代 九条〜深江橋 大正〜京橋 動物園前〜天神橋筋六丁目";
+  const rs = readAreaRanges(t1);
+  t("実物 cd0503c7: 区間を7つとも読む", rs.length === 7, rs.map((r) => r.phrase));
+  t("実物 cd0503c7: 御堂筋 江坂〜西田辺 の間（15駅）", has(rs[0]?.stations, "江坂", "中津", "なんば", "天王寺", "昭和町", "西田辺"), rs[0]?.stations);
+  // 4ff6fc21（11/08）: 「難波〜本町辺り」。保存は「御堂筋線沿線」（線の全駅）だった
+  const r2 = readAreaFromTo("難波〜本町辺り");
+  t("実物 4ff6fc21: 難波〜本町 は御堂筋・四つ橋の間", has(r2?.stations, "なんば", "心斎橋", "本町", "四ツ橋") && none(r2?.stations, "梅田", "天王寺"), r2?.stations);
+  t("遠すぎる: なんばから泉佐野まで（33km）は書かない", readAreaFromTo("なんばから泉佐野まで") === null);
+  t("北摂: 梅田から千里中央まで（11.6km）は書く", !!readAreaFromTo("梅田から千里中央まで"));
+}
+// ── 6. 書く口: 範囲と別の駅が並ぶ文・読めない語が残る文
+{
+  const sure = ["梅田", "大阪", "西梅田", "北新地", "淀屋橋", "本町", "心斎橋", "肥後橋", "四ツ橋", "西長堀", "桜川", "西大橋", "天王寺", "京橋"];
+  const idx = buildStationTokenIndex(sure.map((token) => ({ token, confidence: 100, source: "hardcoded", realpro_lines: ["x線"] })));
+  const env = { DESIRED_AREA_STATIONS_STORE: "on", AREA_RANGE_FROM_TO: "on" };
+  const r = desiredAreaStationsOf("梅田から堀江まで、天王寺", idx, env);
+  t("書く口: 範囲＋別の駅は両方", !!r && has(r.stations, "梅田", "心斎橋", "西長堀", "天王寺"), r);
+  const r2 = desiredAreaStationsOf("梅田から堀江まで、ほにゃらら", idx, env);
+  t("書く口: 読めない語が残る時は書かない（今までどおり）", r2 === null, r2);
+}
+// ── 7. 線を前に書いた区間（実物 79f97cea「御堂筋線梅田~大国町までの間」）はその線だけ
+{
+  const rs = readAreaRanges("御堂筋線梅田~大国町までの間（御堂筋線沿線であれば他の駅でも可）");
+  t("線の区間: 御堂筋線だけ（四つ橋線を足さない）", rs.length === 1 && rs[0].sections.length === 1 && /御堂筋/.test(rs[0].sections[0].line) && none(rs[0].stations, "肥後橋", "四ツ橋"), rs.map((r) => [r.phrase, r.sections]));
+  t("線の区間: 間の駅", has(rs[0]?.stations, "梅田", "淀屋橋", "本町", "心斎橋", "なんば", "大国町"), rs[0]?.stations);
+  t("線の区間: 句に線の名を含める", rs[0]?.phrase.startsWith("御堂筋線梅田"), rs[0]?.phrase);
+  t("線の区間: その線に両端が無ければ読まない（谷町線 梅田〜心斎橋）", readAreaRanges("谷町線 梅田〜心斎橋").length === 0);
 }
 
 console.log(`area-range-from-to: ${pass} ok / ${fail} ng`);
