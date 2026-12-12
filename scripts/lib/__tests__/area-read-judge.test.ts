@@ -1,6 +1,7 @@
 // scripts/lib/__tests__/area-read-judge.test.ts — エリアの読み取りの物差しの判定（作業員S・2026-12-12）
 // npx tsx scripts/lib/__tests__/area-read-judge.test.ts
 import { judgeAreaRead, areaMentionsOf, areaSectionOf } from "../area-read-judge";
+import { readAreaRanges } from "../../../app/lib/area-range-from-to";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
 const B375 = "入居時期　急ぎ\n家賃は15万ぐらい\n1LDK\n築浅\n梅田から堀江ぐらいまでならどこでも\n10分以内\nできるだけ初期費用は安くしたい\n現在、任意整理中なんですがいけますか？";
@@ -30,6 +31,20 @@ t("駅の取りこぼし", !judgeAreaRead("桜川駅、長堀橋駅", { desired_
   t("ふつうの駅の並びはそのまま", words("千船・杭瀬・大物").length === 3);
   t("御堂筋線or四ツ橋 の or は並べる語（959bfb80）", words("御堂筋線or四ツ橋").includes("四ツ橋"), words("御堂筋線or四ツ橋"));
   t("リノン天王寺北（96f67a98）・レジデンス放出（ae321772）は物件名", !words("リノン天王寺北に関しては間取りが微妙").includes("天王寺") && !words("レジデンス放出の見積もりと空室状況").includes("放出"));
+}
+// 2026-12-12 夜 作業員S2: 送った物件を指す行の駅は数えない／範囲の間の駅は語で照らす（字の一部で当てない）
+{
+  const words = (t: string) => areaMentionsOf(t).map((m) => m.word);
+  const E815 = "最寄りは、阪神線で 千船・杭瀬・大物・阪神尼崎・出屋敷・尼崎センタープール・武庫川\n送っていただいた、千船・武庫川・神田南通・歌島橋・塚本の物件の内装写真送ってほしいです";
+  t("e8154cab: 送っていただいた…の物件の行の塚本は数えない", !words(E815).includes("塚本") && words(E815).includes("杭瀬"), words(E815));
+  t("お部屋の写真・号室の行も外す", !words("天満のお部屋の写真ください").includes("天満") && !words("十三 302号室の空きは").includes("十三"));
+  t("ふつうの希望の行は残す（梅田周辺で物件探してます）", words("梅田周辺で物件探してます").includes("梅田"));
+  t("フォームの⑤は外さない", areaMentionsOf("⑤【ご希望のエリア・駅名】⇒送っていただいた十三の物件の辺り\n⑥【ご希望の駅徒歩分数】⇒10分").length === 1);
+  const CD05 = "1.12月 2.3万〜8 3 25平米以上 4 20年以下 5 江坂〜西田辺 野田阪神〜小路 玉出〜西梅田 田辺〜野江内代 九条〜深江橋 大正〜京橋 動物園前〜天神橋筋六丁目 6 10分 7 15万 8 バストイレ別";
+  const raw = judgeAreaRead(CD05, { desired_area: "江坂〜西田辺・野田阪神〜小路・玉出〜西梅田・田辺〜野江内代・九条〜深江橋・大正〜京橋・動物園前〜天神橋筋六丁目" });
+  t("cd0503c7: 範囲の文字のまま保存＝7区間とも読めていない（西梅田の梅田で当てない）", !raw.ok && raw.missedWords.length === 7, raw.missedWords);
+  const opened = judgeAreaRead(CD05, { desired_area: [...new Set(readAreaRanges(areaSectionOf(CD05)).flatMap((r) => r.stations))].join("・") });
+  t("cd0503c7: 駅に開いた物は読めた", opened.ok, opened.missedWords);
 }
 console.log(`area-read-judge: ${pass} ok / ${fail} ng`);
 if (fail) process.exit(1);
