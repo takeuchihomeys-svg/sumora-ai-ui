@@ -1,0 +1,146 @@
+// scripts/lib/exam-null-watch.ts — 晩の試験で「ブレインが null」になった回を組ごとに数え、毎朝の1行にする（記録だけ・LLM なし・DB なし）
+//
+// 2026-12-12 作業員R3（統括役の頼み）: 狙いの問題の null が何晩も「比べた問題が少ない」で流れ、誰も止めなかった（W18・q175 等の網の止まり）。
+//   晩の結果（exam-queue/results/<label>.out.log）の行から、組ごとに
+//     ・null の回数（「✕ qNNN#k … 失敗: ブレインが null」）
+//     ・そのうち網の止まり（同じレーンで直前に「[llm-alt] 本文に審査の事情」の brain_full／brain_fresh の行があった回＝exam-preflight と同じ結び方）と当たった語（at.word・無ければ区分）
+//     ・網でない null の理由の名前（直前の「⛔ DeepSeek が失敗（名札）」の失敗の種類・「⛔ … 止めました（名札: X・理由: Y）」）
+//   を数える。null が回の2割を超えたら赤。
+//   スイッチ: EXAM_NULL_WATCH（既定 on・=off で止まる）。記録だけの物差し（試験の判断・費用は変えない）。
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { parseRowMark, screenRouteOf } from "./exam-preflight";
+import { nightKeyOf } from "./exam-night-jobs";
+
+type Env = Record<string, string | undefined>;
+export function examNullWatchOn(env: Env = process.env): boolean {
+  return String(env.EXAM_NULL_WATCH ?? "").trim().toLowerCase() !== "off";
+}
+/** 赤にする null の割合（回のうち） */
+export const EXAM_NULL_RED_RATIO = 0.2;
+
+export type NullRow = { id: string; pass: boolean; brainNull: boolean; screenStop: boolean; words: string[]; reason: string | null };
+
+/** 網の行（[llm-alt] 本文に審査の事情 …）の当たった語（at.word・無ければ区分）。読めなければ "（語なし）" */
+export function screenWordOf(line: string): string {
+  const w = line.match(/"word":"([^"]{1,30})"/)?.[1];
+  if (w) return w;
+  const c = line.match(/"category":"([^"]{1,40})"/)?.[1];
+  return c ? `区分:${c}` : "（語なし）";
+}
+/** ⛔ の行から網でない null の理由の名前（読めなければ null） */
+export function stopReasonOf(line: string): string | null {
+  if (!line.includes("⛔")) return null;
+  const fail = line.match(/DeepSeek が失敗（([^）]{1,40})）/);
+  if (fail) {
+    const kind = (line.includes("cassette_miss") ? "cassette_miss" : null) ?? line.match(/deepseek (\d{3})/)?.[1] ?? "不明";
+    return `DeepSeek の失敗（${fail[1]}・${kind}）`;
+  }
+  const stop = line.match(/止めました（名札: ([^・）]{1,40})・理由: ([^（）]{1,30})/);
+  if (stop) return `Claude 行きを止めた（${stop[1]}・${stop[2]}）`;
+  return null;
+}
+/** 「[brain-core] Haiku analysis failed: conv=<id> <理由>」の行（会話 id 付き＝レーンに結べる）→ { conv8, 理由の名前 }。合わない行は null */
+export function brainCallFailOf(line: string): { conv: string; reason: string } | null {
+  const m = line.match(/\[brain-core\] Haiku analysis failed: conv=([0-9a-f]{8})\S* (.*)$/);
+  if (!m) return null;
+  const rest = m[2];
+  const kind = rest.includes("cassette_miss") ? "cassette_miss（写しの外れ）"
+    : /Connection error/i.test(rest) ? "接続の失敗"
+    : /timeout|timed out|時間切れ/i.test(rest) ? "時間切れ"
+    : rest.match(/^(\d{3})\b/)?.[1] ?? rest.slice(0, 30);
+  return { conv: m[1], reason: `ブレインの呼び出し失敗（${kind}）` };
+}
+
+/**
+ * 口の全文を読み、回ごとに null・網の止まり・語・理由を付ける（純関数）。
+ *   レーンは「レーン（…）: … YUMA2（d040f80a・…」の行で会話の頭8文字と名を結ぶ（レーン1本の口は名なしの1本）。「=== テスト「」で組み直す。
+ *   網でない理由: ブレインの呼び出し失敗の行（会話 id 付き）はそのレーンに結ぶ。⛔ の行はレーンが書かれないので、どのレーンでも次に出た null の回に付ける（近似・名前を見るため）。
+ */
+export function parseNullRows(text: string, routes?: readonly string[]): NullRow[] {
+  const laneOf = new Map<string, string>();
+  const screen = new Map<string, string[]>(); // レーン → 当たった語
+  const laneFail = new Map<string, string>(); // レーン → ブレインの呼び出し失敗の理由
+  let other: string | null = null;
+  const out: NullRow[] = [];
+  for (const l of text.split(/\r?\n/)) {
+    // 「レーン（…）」の行は「=== テスト「」の行より前に出る（実物の口）＝区切りでは名の表を消さず、待ちの語と理由だけ消す。名の表は「レーン（」の行ごとに作り直す
+    if (l.startsWith("=== テスト「")) { screen.clear(); laneFail.clear(); other = null; continue; }
+    const bf = brainCallFailOf(l);
+    if (bf) { laneFail.set(laneOf.size ? (laneOf.get(bf.conv) ?? "") : "", bf.reason); continue; }
+    if (l.startsWith("レーン（")) { laneOf.clear(); screen.clear(); laneFail.clear(); for (const m of l.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]); continue; }
+    if (l.includes("本文に審査の事情") && screenRouteOf(l, routes)) {
+      const c = l.match(/"conversationId":"([0-9a-f]{8})/)?.[1] ?? "";
+      const lane = laneOf.size ? (laneOf.get(c) ?? "") : "";
+      screen.set(lane, [...(screen.get(lane) ?? []), screenWordOf(l)]);
+      continue;
+    }
+    const why = stopReasonOf(l);
+    if (why && !/本文に審査の事情/.test(l)) { other = why; continue; }
+    const r = parseRowMark(l);
+    if (!r) continue;
+    const lane = laneOf.size ? (l.match(/^\[([^\]]{1,20})\] /)?.[1] ?? "") : "";
+    const words = screen.get(lane) ?? [];
+    const screenStop = r.brainNull && words.length > 0;
+    out.push({ ...r, screenStop, words: screenStop ? [...new Set(words)] : [], reason: r.brainNull && !screenStop ? (laneFail.get(lane) ?? other ?? "理由の行なし") : null });
+    screen.delete(lane);
+    laneFail.delete(lane);
+    if (r.brainNull && !screenStop) other = null;
+  }
+  return out;
+}
+
+export type NullLabelSum = { label: string; rows: number; nulls: number; screen: number; words: Record<string, number>; reasons: Record<string, number> };
+export type NullNightSum = { night: string; labels: NullLabelSum[]; rows: number; nulls: number; screen: number; words: Record<string, number>; reasons: Record<string, number> };
+
+const add = (m: Record<string, number>, k: string, n = 1) => { m[k] = (m[k] ?? 0) + n; };
+export function summarizeNullRows(label: string, rows: ReadonlyArray<NullRow>): NullLabelSum {
+  const s: NullLabelSum = { label, rows: rows.length, nulls: 0, screen: 0, words: {}, reasons: {} };
+  for (const r of rows) {
+    if (!r.brainNull) continue;
+    s.nulls++;
+    if (r.screenStop) { s.screen++; for (const w of r.words) add(s.words, w); } else add(s.reasons, r.reason ?? "理由の行なし");
+  }
+  return s;
+}
+export function summarizeNight(night: string, labels: ReadonlyArray<NullLabelSum>): NullNightSum {
+  const t: NullNightSum = { night, labels: [...labels], rows: 0, nulls: 0, screen: 0, words: {}, reasons: {} };
+  for (const l of labels) {
+    t.rows += l.rows; t.nulls += l.nulls; t.screen += l.screen;
+    for (const [k, v] of Object.entries(l.words)) add(t.words, k, v);
+    for (const [k, v] of Object.entries(l.reasons)) add(t.reasons, k, v);
+  }
+  return t;
+}
+const top = (m: Record<string, number>, n: number) => Object.entries(m).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n).map(([k, v]) => `${k} ${v}`);
+
+/** 毎朝の1行（2割を超えたら 🔴・null の多い組を上位3つ） */
+export function nullWatchLine(s: NullNightSum): string {
+  if (!s.rows) return `- 試験の null（${s.night} の晩）: 回した回なし`;
+  const pct = Math.round((s.nulls / s.rows) * 1000) / 10;
+  const red = s.nulls / s.rows > EXAM_NULL_RED_RATIO;
+  const words = top(s.words, 3);
+  const reasons = top(s.reasons, 3);
+  const worst = s.labels.filter((l) => l.nulls > 0).sort((a, b) => b.nulls / b.rows - a.nulls / a.rows || b.nulls - a.nulls).slice(0, 3)
+    .map((l) => `${l.label} ${l.nulls}/${l.rows}${l.screen ? `（網 ${l.screen}）` : ""}`);
+  return `- ${red ? "🔴 " : ""}試験の null ${s.nulls}回／${s.rows}回（${pct}%・${s.night} の晩）（うち網の止まり ${s.screen}${words.length ? `・語: ${words.join("・")}` : ""}）`
+    + `${reasons.length ? `｜網でない理由: ${reasons.join("・")}` : ""}${worst.length ? `｜多い組: ${worst.join("・")}` : ""}${red ? `（2割超え・比べた問題が少ない で流さない）` : ""}`;
+}
+
+/** 晩の結果を読む（results/<label>.json の at がその晩・tsc と依頼者採点でない brain-exam の口だけ）→ 1行 */
+export function runExamNullWatch(resultsDir: string, night: string): { sum: NullNightSum; line: string } {
+  const labels: NullLabelSum[] = [];
+  for (const f of existsSync(resultsDir) ? readdirSync(resultsDir) : []) {
+    if (!f.endsWith(".json") || f.endsWith(".reps.json") || f.endsWith(".underlay.json")) continue;
+    let j: { label?: string; at?: string; verdict?: string; runner?: string };
+    try { j = JSON.parse(readFileSync(join(resultsDir, f), "utf8")); } catch { continue; }
+    if (!j.label || !j.at || nightKeyOf(Date.parse(j.at)) !== night) continue;
+    if (/^tsc/.test(String(j.verdict ?? "")) || /^tsc/.test(String(j.runner ?? ""))) continue;
+    const log = join(resultsDir, `${j.label}.out.log`);
+    if (!existsSync(log)) continue;
+    const rows = parseNullRows(readFileSync(log, "utf8"));
+    if (rows.length) labels.push(summarizeNullRows(j.label, rows));
+  }
+  const sum = summarizeNight(night, labels);
+  return { sum, line: nullWatchLine(sum) };
+}

@@ -253,6 +253,8 @@ async function main() {
   try { const { stagedOn: so, STAGE_OFF: SO } = await import("../app/lib/switch-stage"); if (so("EXAM_UNUSABLE_LOOP", process.env, SO)) { const { runExamUnusable } = await import("./audit-exam-unusable"); const eu = await runExamUnusable({}); if (eu.line) lines.push(eu.line); } /* 朝は明けた晩を数え直す（晩の初めの数えは前の晩）*/ } catch { /* 晩の仕事がまだ・off */ }
   // 2026-12-09 作業員D（竹内さん 12/09「試験の質も上げていくように仕組み化する」・EXAM_QUALITY_METRICS 既定 off）: 試験の質の物差し7つの1行（一番悪い物差しと直しの候補・2晩続いた物差し）
   try { const { stagedOn: so, STAGE_OFF: SO } = await import("../app/lib/switch-stage"); if (so("EXAM_QUALITY_METRICS", process.env, SO)) { const { runExamQuality } = await import("./audit-exam-quality"); const eq = await runExamQuality({}); if (eq.line) lines.push(eq.line); } } catch { /* 晩の仕事がまだ・off */ }
+  // 2026-12-12 作業員R3（統括役の頼み・狙いの問題の null が何晩も「比べた問題が少ない」で流れた）: 明けた晩の試験の null の回数と網の止まり・当たった語／網でない理由（2割超えで 🔴・EXAM_NULL_WATCH=off で止まる）
+  try { const nw = await import("./lib/exam-null-watch"); if (nw.examNullWatchOn()) { const { nightKeyOf } = await import("./lib/exam-night-jobs"); const h = new Date(Date.now() + 9 * 3_600_000).getUTCHours(); const night = h >= 12 ? nightKeyOf(Date.now() - 24 * 3_600_000) : nightKeyOf(Date.now()); lines.push(nw.runExamNullWatch(join(examCacheRootTm(), "exam-queue", "results"), night).line); } } catch (e) { lines.push(`- 試験の null: 読めない（${String(e).slice(0, 60)}）`); }
   // 2026-11-29 作業員L: 道具の道筋の地図（晩の仕事が書いた tool-route-map.json を読むだけ）
   try { const tm = JSON.parse(readFileSync(join(examCacheRootTm(), "tool-route-map.json"), "utf8")) as { places: ToolPlace[]; mismatch: unknown[] }; lines.push(`${toolMapMorningLine(tm.places)}｜台帳の段との食い違い ${tm.mismatch.length}`); } catch { /* 晩の仕事がまだ */ }
   if (doCore) {
