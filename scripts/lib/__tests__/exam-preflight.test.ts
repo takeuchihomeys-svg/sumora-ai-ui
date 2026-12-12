@@ -129,6 +129,11 @@ const base: PreflightInput = { runner: "brain-exam", cwd: "C:/w/exam-night", has
   const multi = ["レーン（EXAM_CONCURRENCY=4）: 4本 YUMA2（d040f80a・線 a）・YUMA4（40f0db25・線 b）", alt("40f0db25"), "[YUMA2] ✕ q150#1 [x] ブレイン=- 正解=y 失敗: ブレインが null", "[YUMA4] ✕ q097#1 [x] ブレイン=- 正解=y 失敗: ブレインが null", "[YUMA4] ✕ q098#1 [x] ブレイン=- 正解=y 失敗: ブレインが null"].join("\n");
   const r2 = parseRowMarksText(multi);
   ok("網: レーンごとに見る（別のレーンの網は付けない・付けた後は消す）", !r2[0].screenStop && r2[1].screenStop && !r2[2].screenStop, JSON.stringify(r2));
+  // 2026-12-12 作業員R3: 実物の口は「レーン（」の行 → 「=== テスト「」の行の順。区切りで名の表を消すと1本扱いに落ち、別のレーンの網で付け違えた
+  const realOrder = parseRowMarksText(["レーン（EXAM_CONCURRENCY=4）: 4本 YUMA2（d040f80a・線 a）・YUMA4（40f0db25・線 b）", "=== テスト「brain-exam-x」 試行錯誤 ===", alt("40f0db25"), "[YUMA2] ✕ q150#1 [x] ブレイン=- 正解=y 失敗: ブレインが null", "[YUMA4] ✕ q097#1 [x] ブレイン=- 正解=y 失敗: ブレインが null"].join("\n"));
+  ok("網: 実物の順（レーン → 区切り）でもレーンごとに見る（YUMA4 の網を YUMA2 に付けない）", !realOrder[0].screenStop && realOrder[1].screenStop, JSON.stringify(realOrder));
+  const thenSingle = parseRowMarksText(["レーン（EXAM_CONCURRENCY=4）: 4本 YUMA2（d040f80a・線 a）", "=== テスト「a」", "[YUMA2] ○ q1#1 [x] ブレイン=返信 正解=返信", "=== テスト「b」", alt("d040f80a"), "✕ q2#1 [x] ブレイン=- 正解=y 失敗: ブレインが null"].join("\n"));
+  ok("網: レーンの行の無い区切り（1本の口）では前の名の表を消す", thenSingle[1].screenStop, JSON.stringify(thenSingle));
   const sm = (id: string, screenStop: boolean, label: string, atMs: number): RowMark => ({ id, pass: false, brainNull: true, label, atMs, screenStop });
   ok("網: 網の null だけの問題は外さない", !brainNullNeverSolved([sm("q1", true, "a", 1), sm("q1", true, "b", 2)], ["q1"]).q1);
   ok("網: その他の null が2回あれば外す（網の null は数に入れない）", (brainNullNeverSolved([sm("q1", true, "a", 1), sm("q1", false, "b", 2), sm("q1", false, "c", 3)], ["q1"]).q1 ?? "").includes("null 2回"));

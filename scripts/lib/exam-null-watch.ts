@@ -61,14 +61,16 @@ export function parseNullRows(text: string, routes?: readonly string[]): NullRow
   const laneOf = new Map<string, string>();
   const screen = new Map<string, string[]>(); // レーン → 当たった語
   const laneFail = new Map<string, string>(); // レーン → ブレインの呼び出し失敗の理由
+  let laneFresh = false;
   let other: string | null = null;
   const out: NullRow[] = [];
   for (const l of text.split(/\r?\n/)) {
     // 「レーン（…）」の行は「=== テスト「」の行より前に出る（実物の口）＝区切りでは名の表を消さず、待ちの語と理由だけ消す。名の表は「レーン（」の行ごとに作り直す
-    if (l.startsWith("=== テスト「")) { screen.clear(); laneFail.clear(); other = null; continue; }
+    //   レーンの行の無い区切り（1本の口）では前の名の表を消す（exam-preflight.parseRowMarksText と同じ形）
+    if (l.startsWith("=== テスト「")) { if (!laneFresh) laneOf.clear(); laneFresh = false; screen.clear(); laneFail.clear(); other = null; continue; }
     const bf = brainCallFailOf(l);
     if (bf) { laneFail.set(laneOf.size ? (laneOf.get(bf.conv) ?? "") : "", bf.reason); continue; }
-    if (l.startsWith("レーン（")) { laneOf.clear(); screen.clear(); laneFail.clear(); for (const m of l.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]); continue; }
+    if (l.startsWith("レーン（")) { laneOf.clear(); screen.clear(); laneFail.clear(); laneFresh = true; for (const m of l.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]); continue; }
     if (l.includes("本文に審査の事情") && screenRouteOf(l, routes)) {
       const c = l.match(/"conversationId":"([0-9a-f]{8})/)?.[1] ?? "";
       const lane = laneOf.size ? (laneOf.get(c) ?? "") : "";

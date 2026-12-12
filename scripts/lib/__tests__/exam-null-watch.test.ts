@@ -66,6 +66,9 @@ const real = parseNullRows([LANES, "=== テスト「brain-exam-y」 試行錯誤
 t("区切りの後もレーンの名が残る: YUMA2 の null は網でない", real[0].brainNull && !real[0].screenStop, JSON.stringify(real[0]));
 t("YUMA3 の null は網（出所）", real[1].screenStop && real[1].words.join() === "出所", JSON.stringify(real[1]));
 
+const single = parseNullRows([LANES, "=== テスト「a」", OK("YUMA2", "q30"), "=== テスト「b」", SCREEN_Y2_NOWORD, "✕ q31#1 [x] ブレイン=- 正解=y 失敗: ブレインが null"].join("\n"));
+t("レーンの行の無い区切り（1本の口）では前の名の表を消す", single[1].screenStop, JSON.stringify(single[1]));
+
 console.log("まとめと1行");
 const s1 = summarizeNullRows("r3-a", rows);
 t("組の数: 回6・null 3・網 1", s1.rows === 6 && s1.nulls === 3 && s1.screen === 1, JSON.stringify(s1));
