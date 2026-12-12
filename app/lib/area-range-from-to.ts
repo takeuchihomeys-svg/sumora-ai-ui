@@ -55,6 +55,17 @@ export type AreaRangeHit = {
   otherLines?: string[];
 };
 export type AreaRangeOpts = { contextLines?: readonly string[] };
+/** 並走の判定の距離（km）: 2本の区間の駅どうしが、どの駅からも相手の一番近い駅までこの距離以内 */
+export const PARALLEL_KM = 1.0;
+/** 2本の区間が並んで走るか（決定論・駅の座標だけ。座標の無い駅があれば並走にしない）。両端のまとまりが同じ区間どうしで呼ぶ */
+export function parallelSections(a: readonly string[], b: readonly string[], km = PARALLEL_KM): boolean {
+  const near = (xs: readonly string[], ys: readonly string[]) => xs.every((x) => {
+    const p = stationPoint(x);
+    if (!p || p.approx) return false;
+    return ys.some((y) => { const q = stationPoint(y); return !!q && !q.approx && distanceKm(p, q) <= km; });
+  });
+  return a.length > 0 && b.length > 0 && near(a, b) && near(b, a);
+}
 
 const nf = (s: string) => String(s ?? "").normalize("NFKC");
 const groupMembers = (st: string): string[] => { try { return directReach(st, 0).members; } catch { return [st]; } };
@@ -218,7 +229,12 @@ export function readAreaRanges(text: string | null | undefined, max = 12, opts: 
       const ctx = all.filter((x) => ctxLines.has(x.line));
       if (written.length) { sections = written; lineChoice = "written"; }
       else if (ctx.length) { sections = ctx; lineChoice = "context"; }
-      else { sections = [all.reduce((a, b) => (b.stations.length < a.stations.length ? b : a))]; lineChoice = "shortest"; }
+      else {
+        // 竹内さんの答え 12/12（b375bb14「並走する線は両方」）: 駅の少ない1本に、並んで走る近い線（御堂筋と四つ橋）は足す。離れた線（谷町・環状）は足さない
+        const main = all.reduce((a, b) => (b.stations.length < a.stations.length ? b : a));
+        sections = [main, ...all.filter((x) => x !== main && parallelSections(main.stations, x.stations))];
+        lineChoice = "shortest";
+      }
       otherLines = all.filter((x) => !sections.includes(x)).map((x) => x.line);
     }
     if (!sections.length) continue; // 乗り換え2回以上（竹内さんの答え 12/12: 書かずに要確認）
