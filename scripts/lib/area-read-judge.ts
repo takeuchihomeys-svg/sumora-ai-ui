@@ -49,7 +49,7 @@ export function areaSectionOf(text: string | null | undefined): string {
  *   ように、カタカナ・英字の語が間を空けずに前か後ろに付く駅の名は建物の名＝地域の希望として数えない。
  *   ただし「JR尼崎」「メトロ心斎橋」（前の線の名）と「梅田エリア」「梅田アクセス」「難波方面」（後ろの地域の語）は駅のまま
  */
-const NAME_PRE_OK = /^(?:JR|メトロ|Metro|METRO|OsakaMetro)$/;
+const NAME_PRE_OK = /^(?:JR|メトロ|Metro|METRO|OsakaMetro|or|OR|Or|and|AND|And)$/i; // 「御堂筋線or四ツ橋」（959bfb80）の or は並べる語
 const NAME_POST_OK = /^(?:エリア|アクセス|ライン|ルート|メイン|オンリー)/;
 export function inPropertyName(raw: string, i: number, s: string): boolean {
   const pre = raw.slice(Math.max(0, i - 12), i).match(/([ァ-ヶーA-Za-z][ァ-ヶーA-Za-z\-]*)$/)?.[1] ?? "";

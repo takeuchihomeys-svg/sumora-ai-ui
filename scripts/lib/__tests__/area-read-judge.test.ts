@@ -28,6 +28,8 @@ t("駅の取りこぼし", !judgeAreaRead("桜川駅、長堀橋駅", { desired_
   t("梅田エリア は駅のまま", words("梅田エリアで探してます").includes("梅田"));
   t("物件名と希望の駅が同じ文: 希望の駅だけ数える", words("アクシリア尼崎もいいですが杭瀬で探してます").join() === "杭瀬", words("アクシリア尼崎もいいですが杭瀬で探してます"));
   t("ふつうの駅の並びはそのまま", words("千船・杭瀬・大物").length === 3);
+  t("御堂筋線or四ツ橋 の or は並べる語（959bfb80）", words("御堂筋線or四ツ橋").includes("四ツ橋"), words("御堂筋線or四ツ橋"));
+  t("リノン天王寺北（96f67a98）・レジデンス放出（ae321772）は物件名", !words("リノン天王寺北に関しては間取りが微妙").includes("天王寺") && !words("レジデンス放出の見積もりと空室状況").includes("放出"));
 }
 console.log(`area-read-judge: ${pass} ok / ${fail} ng`);
 if (fail) process.exit(1);
