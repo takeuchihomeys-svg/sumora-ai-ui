@@ -22,6 +22,7 @@ import { AREA_PLAN_MAX_STATIONS } from "./osaka-area-profile";
 import { normStation } from "./osaka-geo";
 import { stagedOnGlobal } from "./staged-global";
 import { stationTokenOf, type StationTokenIndex } from "./station-token-index";
+import { readAreaFromTo, areaRangeFromToOn } from "./area-range-from-to";
 import { areaTownPendingWords, unknownTownWords, withAreaTownPendingNote, replaceTownWordsWithStations, withoutAreaTownPendingNote } from "./area-town-words";
 
 type Env = Record<string, string | undefined>;
@@ -160,8 +161,13 @@ export function desiredAreaStationsOf(desiredArea: string | null | undefined, id
   const raw = String(desiredArea ?? "").trim();
   if (!raw || !idx || !idx.size) return null;
   let out: AreaStations | null = null;
-  const plan = customerAreaPlan(raw, null, env);
-  if (plan) {
+  // 2026-12-12 作業員S（竹内さん 12/12・実物 b375bb14「梅田から堀江ぐらいまでならどこでも」・AREA_RANGE_FROM_TO 既定 off）:
+  //   「AからBまで」「A〜B」は両端をつなぐ線の間の駅＋町の表の駅（竹内さんの答え 12/12 案A・area-range-from-to.ts）。言い方の読み（plan）より先
+  const range = areaRangeFromToOn(env) ? readAreaFromTo(raw) : null;
+  const plan = range ? null : customerAreaPlan(raw, null, env);
+  if (range) {
+    out = fromNames("concrete", range.stations, [], idx);
+  } else if (plan) {
     const names = plan.stations.map((s) => s.station).slice(0, AREA_PLAN_MAX_STATIONS);
     for (const s of plan.extra?.stations ?? []) names.push(s);
     out = fromNames("plan", names, plan.extra?.wards ?? [], idx);
@@ -240,7 +246,9 @@ export function storeDesiredAreaStations<T extends Record<string, unknown>>(upda
   }
   // 駅だけの列挙は駅で探す印（area_mode＝station・古い ward のままだと駅の列に区の検索の印が付く・area-note-fresh の注意）。区が混ざる時は触らない
   const mode = r.wards.length ? {} : { area_mode: "station" };
-  return { updates: { ...updates, desired_area: r.area, other_requests: other, ...mode }, changed: true, from, to: r.area, unread: r.unread, kind: r.kind };
+  // 2026-12-12 作業員S（AREA_RANGE_FROM_TO）: 範囲の言い方はスタッフが見る desired_area_note にも元の言い方（書く口が別の意味を入れていなければ）
+  const note = areaRangeFromToOn(env) && !updates.desired_area_note && readAreaFromTo(from) ? { desired_area_note: from } : {};
+  return { updates: { ...updates, desired_area: r.area, other_requests: other, ...mode, ...note }, changed: true, from, to: r.area, unread: r.unread, kind: r.kind };
 }
 
 /** ログの1行（書く口ごと・会話や客の名前は入れない） */
