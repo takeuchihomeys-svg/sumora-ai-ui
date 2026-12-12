@@ -290,6 +290,9 @@ export const VERDICT_REASON_JA: Record<string, string> = {
   aix_unknown: "AIX の文はあるが押した記録が無い",
   aix_but_text: "AI は AIX・スタッフは手打ちの文だけ",
   aix_ack_by_text: "確認の AIX を手打ちの確認の宣言で",
+  aix_estimate_by_text_v2: "見積の AIX を手打ちの見積書の宣言・訂正で",
+  aix_same_family_v2: "物件ピックアップと物件オススメ（同じ系統）",
+  wording_far_v2: "言い回しが遠い（探す宣言だけがそろった）",
   text_but_aix: "AI は返信・スタッフは AIX",
   two_stage_fulfilled: "AI は約束の返信・スタッフはその約束の AIX を直接（決まりどおり）",
   text_plus_aix: "文は同じ・スタッフは AIX も足した",
@@ -377,6 +380,45 @@ export function watchMeasureV11On(env: Record<string, string | undefined> = type
   return (env.LINE_WATCH_MEASURE_V11 ?? "").trim().toLowerCase() !== "off";
 }
 
+/**
+ * 2026-12-13 作業員W2（統括役・竹内さんの決め 29aa8791「スタッフが確認の結果など人だけが知る事を AIX を押さずに手で書いた番は AIX の番として
+ *   返信の一致の数から外す」）: 直近14日の外れ 110番を1番ずつ読んで見つけた物差しの誤り（記録だけ・下書き・AIX・関所は変えない）。
+ *   V2a スタッフの「探させていただきます」もピックアップの約束（staffActsOf の網は「お探し／ピックアップ」だけで、acts_extra に数えていた）
+ *   V2b 人だけが知る事の手打ちの網を足す: 探した結果・募集に出ていない・申込が入った（確認の結果）／「〜との事です」（管理会社の答え）／
+ *       室内イメージを添付した（写真）／こちらの予定が入っている（内覧の日の都合）。AIX の道は同じ系統なら一致、返信の道は v9 の staff_only_turn（数えない）
+ *   V2c AI は AIX【見積書送る】【初期費用の内訳】・スタッフは押さずに手打ちで見積書を送る宣言・見積の訂正 → 同じ種類の手打ち（確認の aix_ack_by_text と同じ扱い）
+ *   V2d AI は AIX【物件ピックアップ】・スタッフは【物件オススメ】（またはその逆）→ 同じ系統（竹内さん 09/17 慶次事例「どちらで送るかはスタッフが決める」）。aix_verdict は other のまま
+ *   V2e 下書きだけが言う金額が全部、番までの会話（お客様の条件）にある＝条件の言い直し → 片側の事実に数えない（M5 の物件名と同じ・言い回しも近い時だけ。日時は外さない）
+ * 既定 on（記録だけ）・止める LINE_WATCH_EVAL_V2=off
+ */
+export function watchEvalV2On(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return (env.LINE_WATCH_EVAL_V2 ?? "").trim().toLowerCase() !== "off";
+}
+/** V2a: 「お部屋探させていただきます」（過去形・「探させていただきましたが」は入らない） */
+const SEARCH_DECL_V2_RE = /探させて(?:頂|いただ)きます/;
+/** 判定に使うこちらの行為（staffActsOf ＋ V2a） */
+export function judgeActsOf(text: string | null | undefined): Set<StaffAct> {
+  const s = staffActsOf(text);
+  if (watchEvalV2On() && SEARCH_DECL_V2_RE.test(String(text ?? "").normalize("NFKC"))) s.add("pickup_promise");
+  return s;
+}
+/** V2b: 人だけが知る事の手打ち（1文ずつ当てる） */
+const WATCH_EXTRA_FACTS_V2: ReadonlyArray<{ kind: string; key: string; re: RegExp; exclude?: RegExp }> = [
+  { kind: "search_result_v2", key: "property_check_result/mgmt_availability", re: /(?:募集|掲載)(?:に|が|は)?(?:出て|ござい|あり)(?:おりませんでした|ませんでした)|募集(?:は|が)?ございませんでした|探させて(?:頂|いただ)きましたが|(?:お申し?込み|申込)が入って(?:しまい)?ました|(?:お申し?込み|申込)が入ってしまいましたが/ },
+  { kind: "mgmt_answer_v2", key: "property_check_result/mgmt_availability", re: /との(?:事|こと)(?:です|でした)[！!。]*\s*$/, exclude: /ので|ね[！!。]*\s*$|でしょうか/ },
+  { kind: "interior_image_v2", key: "property_check_result/interior_photo", re: /室内(?:イメージ|写真|画像)[^。\n]{0,10}(?:添付|お送り)させて(?:頂|いただ)きました/ },
+  { kind: "staff_schedule_v2", key: "viewing_invite", re: /(?:終日)?予定が入っており(?:ます|まして)/ },
+];
+/** V2d: 同じ系統の AIX（どちらで送るかはスタッフが決める） */
+const SAME_FAMILY_AIX_V2: ReadonlyArray<ReadonlySet<string>> = [new Set(["property_send", "property_recommendation"])];
+function sameFamilyAixV2(a: string | null | undefined, list: readonly string[]): boolean {
+  if (!a) return false;
+  return SAME_FAMILY_AIX_V2.some((f) => f.has(a) && list.some((x) => f.has(x)));
+}
+/** V2c: 見積の AIX と、手打ちの見積書の宣言・見積の訂正 */
+const ESTIMATE_AIX_V2 = new Set(["estimate_sheet", "cost_breakdown"]);
+const ESTIMATE_WORD_V2_RE = /見積(?:書|り)/;
+
 function timeDateTokens(s: string): string[] {
   return [...s.normalize("NFKC").matchAll(/[0-9]{1,2}\s*[\/月]\s*[0-9]{1,2}日?|[0-9]{1,2}[:時][0-9]{0,2}/g)].map((m) => m[0].replace(/\s/g, "").replace(/日$/, ""));
 }
@@ -387,7 +429,7 @@ export function staffFactsOf(staffText: string, ground: string | null | undefine
   const out: Array<{ kind: string; key: string; family: string }> = classifyAixContent(staffText, ground).filter((h) => !h.grounded).map((h) => ({ kind: String(h.kind), key: h.catalogKey, family: aixContentFamily(h.catalogKey) }));
   const g = ground.normalize("NFKC").replace(/\s/g, "");
   for (const s of staffText.split(/(?<=[。！!？?])|\n/).map((x) => x.trim()).filter(Boolean)) {
-    for (const e of watchStaffOnlyV9On() ? [...WATCH_EXTRA_FACTS, ...WATCH_EXTRA_FACTS_V9] : WATCH_EXTRA_FACTS) {
+    for (const e of [...(watchStaffOnlyV9On() ? [...WATCH_EXTRA_FACTS, ...WATCH_EXTRA_FACTS_V9] : WATCH_EXTRA_FACTS), ...(watchEvalV2On() ? WATCH_EXTRA_FACTS_V2 : [])]) {
       if (!e.re.test(s) || (e.exclude && e.exclude.test(s))) continue;
       const vals = timeDateTokens(s);
       if (vals.length && vals.every((v) => g.includes(v))) continue; // 決まった日時の引用
@@ -498,6 +540,10 @@ function judgeTurnRaw(i: JudgeInput): Judgement {
       if (!hit && watchMeasureV11On() && !!brainAix && allPress.includes(brainAix)) {
         return { verdict: "same_meaning", detail: withText({ ...base, reason: "aix_in_window", brain_aix: brainAix, staff_aix: allPress, aix_verdict: "other" }) };
       }
+      // V2d（LINE_WATCH_EVAL_V2）: 物件ピックアップ と 物件オススメ は同じ系統（どちらで送るかはスタッフが決める）→ 同じ意味（関所の aix_verdict は other のまま）
+      if (!hit && watchEvalV2On() && sameFamilyAixV2(brainAix, burstPress)) {
+        return { verdict: "same_meaning", detail: withText({ ...base, reason: "aix_same_family_v2", brain_aix: brainAix, staff_aix: allPress, aix_verdict: "other" }) };
+      }
       return { verdict: hit ? "same" : "different", detail: withText({ ...base, reason: hit ? "aix_same" : "aix_other", brain_aix: brainAix, staff_aix: allPress, aix_verdict: hit ? "same" : "other" }) };
     }
     // v7: 手打ちでも AIX の番（AI の AIX と同じ系統の中身・AIX の種類なしは系統を問わない）
@@ -507,6 +553,9 @@ function judgeTurnRaw(i: JudgeInput): Judgement {
     if (text) return { verdict: text.verdict, detail: withText({ ...base, reason: text.reason, brain_aix: brainAix, staff_aix: allPress, aix_verdict: aixOf(allPress) }) };
     if (allPress.length) {
       const hit = aixOf(allPress) === "same";
+      if (!hit && watchEvalV2On() && sameFamilyAixV2(brainAix, allPress)) {
+        return { verdict: "same_meaning", detail: withText({ ...base, reason: "aix_same_family_v2", brain_aix: brainAix, staff_aix: allPress, aix_verdict: "other" }) };
+      }
       return { verdict: hit ? "same" : "different", detail: withText({ ...base, reason: hit ? "aix_same" : "aix_other", brain_aix: brainAix, staff_aix: allPress, aix_verdict: hit ? "same" : "other" }) };
     }
     if (i.window.aixMessages > 0) return { verdict: "na", detail: withText({ ...base, reason: "aix_unknown", brain_aix: brainAix, staff_aix: [], aix_verdict: null }) };
@@ -514,6 +563,12 @@ function judgeTurnRaw(i: JudgeInput): Judgement {
     const rawAction = (i.brainAction ?? "").trim();
     if (CHECK_AIX.has(rawAction) && acts.has("check_promise")) {
       return { verdict: "same_meaning", detail: withText({ ...base, reason: "aix_ack_by_text", brain_aix: brainAix, staff_aix: [], aix_verdict: "not_pressed", staff_acts: [...acts] }) };
+    }
+    // V2c（LINE_WATCH_EVAL_V2）: AI は見積の AIX・スタッフは押さずに手打ちで見積書の宣言／見積の金額の訂正 → 同じ種類の手打ち（aix_verdict は not_pressed のまま）
+    const accSrc = staffText || i.window.texts.map((t) => t.text).join("\n");
+    if (watchEvalV2On() && ESTIMATE_AIX_V2.has(rawAction) && ESTIMATE_WORD_V2_RE.test(accSrc)
+      && (acts.has("estimate_promise") || acts.has("estimate_cover") || acts.has("cost_amount") || acts.has("cost_items"))) {
+      return { verdict: "same_meaning", detail: withText({ ...base, reason: "aix_estimate_by_text_v2", brain_aix: brainAix, staff_aix: [], aix_verdict: "not_pressed", staff_acts: [...acts] }) };
     }
     return { verdict: "different", detail: withText({ ...base, reason: "aix_but_text", brain_aix: brainAix, staff_aix: [], aix_verdict: "not_pressed", staff_acts: [...acts] }) };
   }
@@ -557,7 +612,8 @@ function judgeTurnRaw(i: JudgeInput): Judgement {
     const fresh = sfacts.filter((f) => !draftFam.has(f.family));
     if (fresh.length) {
       const dActs = staffActsOf(draft);
-      const fulfilled = fresh.some((f) => FAMILY_PROMISE[f.family] && dActs.has(FAMILY_PROMISE[f.family]));
+      // V2b の網（*_v2）で見つけた中身は約束を果たした一致に数えない（竹内さんの決め 29aa8791: 手打ちの人だけが知る番は AIX の番＝返信の一致から外す）
+      const fulfilled = fresh.some((f) => !/_v2$/.test(f.kind) && FAMILY_PROMISE[f.family] && dActs.has(FAMILY_PROMISE[f.family]));
       if (!fulfilled && watchStaffOnlyV9On() && !(text && isAgree(text.verdict))) return { verdict: "na", detail: withText({ ...base, reason: "staff_only_turn", brain_aix: null, staff_aix: allPress, aix_verdict: "by_text", staff_fact: fresh }) };
       return { verdict: fulfilled ? "same_meaning" : "different", detail: withText({ ...base, reason: fulfilled ? "two_stage_fulfilled_by_text" : "text_but_staff_fact", brain_aix: null, staff_aix: allPress, aix_verdict: "by_text", staff_fact: sfacts }) };
     }
@@ -603,6 +659,16 @@ function relaxFacts(draft: string, staff: string, facts: FactDiff, ground: strin
       out = { ...out, draftOnly: out.draftOnly.filter((k) => k !== "property") }; notes.push("draft_named_property");
     }
   }
+  // V2e（LINE_WATCH_EVAL_V2）: 下書きだけが言う金額が全部、番までの会話にある（お客様の条件の言い直し）→ 片側の事実にしない
+  if (watchEvalV2On() && !out.staffOnly.length && !out.conflict.some((k) => k !== "name") && out.draftOnly.includes("money")) {
+    const g = String(ground ?? "").normalize("NFKC").replace(/[\s,，]/g, "");
+    const inGround = (tok: string) => { const t = String(tok).normalize("NFKC").replace(/[\s,，]/g, ""); return !!g && (g.includes(t) || (/円$/.test(t) && g.includes(t.replace(/円$/, "")))); };
+    for (const kind of ["money"] as const) { // 日時は外さない（実物 7822e109 11/16: 下書きだけが「2月14日頃から再開」の約束を足した＝片側の事実のまま）
+      if (!out.draftOnly.includes(kind)) continue;
+      const toks = [...factTokensOf(draft)[kind]];
+      if (toks.length && toks.every(inGround)) { out = { ...out, draftOnly: out.draftOnly.filter((k) => k !== kind) }; notes.push(`draft_restated_${kind}_v2`); }
+    }
+  }
   return { facts: out, notes };
 }
 
@@ -610,7 +676,7 @@ function judgeText(draft: string, staff: string, ground?: string | null): TextJu
   if (editCore(draft) === editCore(staff)) return { verdict: "same", reason: "exact", extra: { sim: 1, fact_diff: false } };
   const diff = classifyEdit(draft, staff);
   const sim = Math.round(diff.sim * 100) / 100;
-  const A = staffActsOf(draft), B = staffActsOf(staff);
+  const A = judgeActsOf(draft), B = judgeActsOf(staff); // 2026-12-13 V2a（LINE_WATCH_EVAL_V2=off で staffActsOf と同じ）
   const missing = [...B].filter((x) => !A.has(x));
   const extra = [...A].filter((x) => !B.has(x));
   const relaxed = relaxFacts(draft, staff, factDiffOf(draft, staff), ground);
@@ -632,6 +698,11 @@ function judgeText(draft: string, staff: string, ground?: string | null): TextJu
   if (facts.draftOnly.some((k) => k !== "name") || facts.staffOnly.some((k) => k !== "name")) return partial("fact_one_side");
   if (ask[0] !== ask[1]) return partial("ask_diff");
   if (sim >= SAME_MEANING_SIM || kept >= SAME_MEANING_KEPT) return { verdict: "same_meaning", reason: "acts_equal_close", extra: x };
+  // V2e の線: 条件の言い直しを片側の事実から外したのは、言い回しも近い時だけ（遠い時は今まで通り片側の事実＝実物 3623ee42「よろしければ…」の確かめを下書きが飛ばした番を一致にしない）
+  if (relaxed.notes.some((n) => /_v2$/.test(n))) return { verdict: "partial", reason: "fact_one_side", extra: x };
+  // V2a の線: 「探させていただきます」で行為がそろった番は、言い回しも近い時だけ一致（遠い時は従業員の言い回しの寄せ＝acts_equal_employee_wording にしない。
+  //   実物 fff5b6a3 11/17「繰り上がりの可能性2~3割ほど…探させていただきます」＝スタッフだけが知る見込みを答えた番を一致にしない）
+  if (!staffActsOf(staff).has("pickup_promise") && B.has("pickup_promise")) return { verdict: "partial", reason: "wording_far_v2", extra: { ...x, uncertain: true } };
   return { verdict: "partial", reason: "wording_far", extra: { ...x, uncertain: true } };
 }
 
