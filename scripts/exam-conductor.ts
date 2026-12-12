@@ -84,7 +84,7 @@ import { fillProblemsFromShared, sharedProblemsEnabled } from "./lib/exam-proble
 import { bisectPlan } from "./lib/exam-bisect";
 import { checkEnvNames, formatUnread, missingPrereqs, prereqBlockLine, PREREQ_PASS_FLAG, sameAsDefault } from "./lib/exam-env-check";
 import { acquireAddLock, baseLabelOf as dupBaseLabelOf, findDuplicateJob, duplicateJobLine, isQueuedJobFile, type QueuedJobLite } from "./lib/exam-dup-guard";
-import { syncExamWorktree } from "./lib/exam-worktree-sync";
+import { syncExamWorktree, followMainAllowed } from "./lib/exam-worktree-sync";
 import * as rl from "./lib/runner-lock"; // 2026-12-08 作業員C: 係の鍵（起動時刻・鼓動・レーン）
 import * as tg from "./lib/tsc-gh"; // 2026-12-11 作業員G: 型の点検を GitHub Actions へ（Vercel の組み立て代 $337/月の止め）・1日の上限
 import * as cl from "./lib/exam-claim-lock"; // 2026-12-09 作業員L2代目: 依頼の取り合いを排他に・済みへ移す時に元が無くても落ちない
@@ -168,6 +168,7 @@ export type ExamJob = {
   /** 2026-11-07 統括役（弱い所 418・試験の統括ブレインの第1段）: 係が自動で足した守りの問題（1回だけ回す）・狙いの無い依頼の RAG の選びの数 */ guards?: string[]; selectN?: number;
   /** 2026-11-06 統括役（依頼そのものを削る）: 掘りの依頼（--dig）。回数は --repeat のまま（揺れる問題も増やさない）・外れた問題の確かめ直しもしない＝既定 on の判断に使わない */ dig?: boolean;
   /** 2026-11-15 作業員I: 本番のスイッチの組を env の下敷きに入れる（--prod-env） */ prodEnv?: boolean;
+  /** 2026-12-12 作業員C（--follow-main）: 積んだ時に作業ツリーが origin/main そのもの＝流す前に origin/main へ早送りしてよい（exam-worktree-sync） */ followMain?: boolean;
   /** --pick=rag の時 brain-exam --select=rag に任せる（④） */ selectRag?: boolean;
   /** 2026-11-20: brain-exam の --after-aix-draft（none／hint・AIX の後の返信の下書き・前と今の両方に付く） */ afterAixDraft?: "none" | "hint";
   /** 2026-12-10 作業員C: brain-exam の --reply-hint-file（✨ の固定のヒント・問題id→文の json の絶対パス・前と今の両方に付く） */ replyHintFile?: string;
@@ -461,7 +462,10 @@ async function addJob(): Promise<void> {
   // 2026-12-04 作業員L 2代目（統括役の頼み）: --not-before が読めない時は黙って捨てずに積むのを断る・短い書き方（2026-12-04T22）は JST として読む（exam-conductor-core.parseNotBefore）
   const nbArg = arg("not-before"); let notBeforeIso: string | null = null;
   if (nbArg) { const nb = parseNotBefore(nbArg); if ("error" in nb) throw new Error(nb.error); notBeforeIso = nb.iso; }
-  const base = { owner: arg("owner", "?"), switch: arg("switch", ""), cwd, stage: arg("stage") || stageDefault, env, createdAt: new Date().toISOString(), tries: 0, ...(arg("notify") ? { notify: arg("notify") } : {}), ...(flag("night") ? { nightOnly: true } : {}), ...(flag("prod-env") ? { prodEnv: true } : {}), ...(flag("urgent") ? { urgent: true } : {}), ...(flag("day-ok") ? { dayOk: true } : {}), ...(Number(arg("cap-usd")) > 0 ? { capUsd: Number(arg("cap-usd")) } : {}), ...(notBeforeIso ? { notBefore: notBeforeIso } : {}) };
+  // 2026-12-12 作業員C（統括役: 12/11 晩の依頼が積んだ後に main が進み、流す時に17〜21個古いまま・外れた問題の前だけ今の main で比べられた）:
+  //   --follow-main＝積んだ時に作業ツリーが origin/main そのもの（main の版を env だけ変えて試す依頼）なら、流す前に origin/main へ早送りする（前と今の版を揃える）。枝の直しには付けない
+  const followMainJob = flag("follow-main") ? (() => { const rp = (r: string) => { try { return execFileSync("git", ["-C", cwd, "rev-parse", r], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { return null; } }; const fm = followMainAllowed(rp("HEAD"), rp("origin/main")); log(`  --follow-main: ${fm.ok ? "流す前に origin/main へ早送りする" : `付けない（${fm.why}）`}`); return fm.ok; })() : false;
+  const base = { owner: arg("owner", "?"), switch: arg("switch", ""), cwd, stage: arg("stage") || stageDefault, env, createdAt: new Date().toISOString(), tries: 0, ...(arg("notify") ? { notify: arg("notify") } : {}), ...(flag("night") ? { nightOnly: true } : {}), ...(flag("prod-env") ? { prodEnv: true } : {}), ...(flag("urgent") ? { urgent: true } : {}), ...(flag("day-ok") ? { dayOk: true } : {}), ...(Number(arg("cap-usd")) > 0 ? { capUsd: Number(arg("cap-usd")) } : {}), ...(notBeforeIso ? { notBefore: notBeforeIso } : {}), ...(followMainJob ? { followMain: true } : {}) };
   // 2026-11-04 (a)(b): --priority=<小さいほど先・既定 5>・--max-min=<1本の時間の上限（分）>
   if (arg("priority")) (base as Record<string, unknown>).priority = Number(arg("priority"));
   // 2026-12-09 作業員L2（統括役の決め）: --probe=force＝probe の自動の飛ばしを越えて必ず probe する（違う値は積まない）
@@ -529,8 +533,25 @@ async function addJob(): Promise<void> {
     // 2026-11-06 作業員8（弱い所 348・作業員9の気付き: spec.json の正解を変えても手元の problems.json が古いまま使われ、night-brain-on-p1 で q136・q099・q137 が古い正解で ○ に数えられた）:
     //   積む前に、依頼の作業ツリーの problems.json が今の spec と違う（共有の置き場にも新しい物が無い）問題を見つけたら積まずに返す（作り直すコマンド付き）。--allow-stale で今まで通り積む
     // 2026-11-07 統括役（P0 8805bd74・作業員1の sorry-read-dig-1107 が「問題 0」で流れて終わった）: 指定した問題が依頼の作業ツリーの spec.json に無い（古い作業ツリー）なら積まない
+    let retiredSpecIds: string[] = []; // 2026-12-12 作業員C: main の spec から外された問題（--eff からも外す）
     {
-      const notInSpec = specMissingIds(ids, spec.map((x) => x.id));
+      let notInSpec = specMissingIds(ids, spec.map((x) => x.id));
+      // 2026-12-12 作業員C（12/11 晩 q435・q147 が「作業ツリーが古い」で断られたが、本当は main の spec から外された問題）: origin/main の spec にも無い問題は依頼から外して残りで積む
+      if (notInSpec.length) {
+        const mainSpec = (() => { try { return new Set((JSON.parse(execFileSync("git", ["-C", cwd, "show", "origin/main:scripts/brain-exam/spec.json"], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 256 * 1024 * 1024 }).toString()) as Array<{ id: string }>).map((x) => x.id)); } catch { return null; } })();
+        // main の spec の歴史に一度でも有った問題だけ「退いた」（git log -S・1問 数秒）。一度も無い問題は「まだ main に入っていない」
+        const everInMain = (id: string) => { try { return !!execFileSync("git", ["-C", cwd, "log", "-1", "--format=%h", `-S"${id}"`, "origin/main", "--", "scripts/brain-exam/spec.json"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { return false; } };
+        const sp = (await import("./lib/exam-add-gates")).splitSpecMissing(notInSpec, mainSpec, everInMain);
+        if (sp.notMerged.length) throw new Error(`積まない: 問題 ${sp.notMerged.join(",")} は main の spec.json にまだ入っていない（足した作業ツリーの spec.json が未コミット・未合流）。足した人が spec.json をコミットして main に合流→依頼の作業ツリーを origin/main に早送り→brain-exam-add --rebuild --only=${sp.notMerged.join(",")} で problems.json を載せてから積む`);
+        if (sp.retired.length) {
+          retiredSpecIds = sp.retired;
+          for (let i = ids.length - 1; i >= 0; i--) if (sp.retired.includes(ids[i])) ids.splice(i, 1);
+          job.only = ids.join(",");
+          log(`  積む前の関所: 問題 ${sp.retired.join(",")} は main の spec からも外された（退いた問題）＝依頼から外した（残り ${ids.length}問）`);
+          if (!ids.length) throw new Error(`積まない: 問題 ${sp.retired.join(",")} は全部 main の spec から外された（退いた問題）。依頼の問題を選び直す`);
+        }
+        notInSpec = sp.stale;
+      }
       if (notInSpec.length) throw new Error(`積まない: 問題 ${notInSpec.join(",")}（${notInSpec.length}/${ids.length}問）が依頼の作業ツリーの spec.json に無い（作業ツリーが古い）。作業ツリーを最新の main に合わせる: cd ${cwd} && git fetch origin && git merge origin/main（その後に積み直す）`);
       // 2026-11-07 統括役: 一度 spec に出た id を別の番に使い回していないか（使った id の控え・exam-id-ledger）。使い回しなら積まない
       try {
@@ -569,7 +590,7 @@ async function addJob(): Promise<void> {
           for (const f of readdirSync(d).filter((x) => x.endsWith(".json"))) { try { const p = JSON.parse(readFileSync(join(d, f), "utf8")) as { conv?: string; at?: string }; out.push({ conv: p.conv ?? null, at: p.at ?? null }); } catch { /* 壊れた写しは比べない */ } }
           return out;
         };
-        const effIds = String(arg("eff") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+        const effIds = String(arg("eff") ?? "").split(",").map((x) => x.trim()).filter((x) => x && !retiredSpecIds.includes(x));
         const sm = ag.storeMismatch([...ids, ...effIds], cwdProblems, storeOf);
         if (sm.missing.length || sm.clash.length) {
           const parts = [
@@ -1414,7 +1435,7 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
   // 2026-11-22 作業員H（統括役・前と今のコードの版の一致）: 試験の依頼を流す前に係の試験の作業ツリーを origin/main に合わせる（scripts/lib/exam-worktree-sync.ts）。
   //   未コミットの変更があって合わせられない時は流さずに止めて知らせる（30分後に見直す）
   {
-    const sy = syncExamWorktree(j.cwd);
+    const sy = syncExamWorktree(j.cwd, process.env, !!j.followMain); // 2026-12-12 作業員C: --follow-main の依頼は作業員の作業ツリーでも早送り
     if (sy.line) log(`  ${sy.line}`);
     if (!sy.ok) { requeueJob({ ...j, notBefore: new Date(Date.now() + 30 * 60_000).toISOString() }); const msg = `${j.label} を流す前に止めた: ${sy.line}`; appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: j.owner, label: j.label, msg }) + "\n"); log(`  📣 知らせる: to=main ${msg}`); return; }
   }

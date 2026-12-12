@@ -71,6 +71,22 @@ export function collectReaders(sources: string[]): Map<string, EnvReader> {
   // 2026-12-09 作業員L2代目（統括役: l2-q565-guard が「コードが読まない env の名前 BRAIN_COND_OBJECT_GUARD」で断られた）: 名前を変数に置いてから
   //   env[name]・g(name, env, …)（段階で読む口 __switchStagedOn）で読む形（const name = "X"）が網に当たらなかった（app/ に5か所）＝読む名前に入れる（raw）
   const viaNameVar = /\bconst\s+name\s*=\s*["'`]([A-Z][A-Z0-9_]{3,})["'`]\s*;[\s\S]{0,400}?(?:\benv\s*\[\s*name\s*\]|\(\s*name\s*,\s*[\w$.?]*\benv\b)/g;
+  // 2026-12-12 作業員C（統括役: 12/11 晩 c-prorated-mgmt が「コードが読まない env の名前 COMPANY_FACT_PRORATED_MGMT」で断られた・本番は all）:
+  //   名前の表（const T = [{ name: "X" }, …]）を stagedOn(T[i].name, …) で読む形（company-facts-staged.ts の STAGED_COMPANY_FACT_TABLE）が網に当たらなかった
+  //   ＝ stagedOn に添字で渡している表の中の name だけを読む名前に入れる（raw）。段の表 STAGED_SWITCHES のような、読まない名簿の表は stagedOn(表[i]) の形が無いので入らない
+  const viaTableUse = /\bstage(?:d)?On(?:Now|Global)?\(\s*([A-Z][A-Z0-9_]{2,})\s*\[/g;
+  for (const src of sources) {
+    let m: RegExpExecArray | null;
+    viaTableUse.lastIndex = 0;
+    const tables = new Set<string>();
+    while ((m = viaTableUse.exec(src))) tables.add(m[1]);
+    for (const t of tables) {
+      const body = new RegExp(`\\b(?:const|let)\\s+${t}\\s*(?::[^=]+)?=\\s*\\[([\\s\\S]*?)\\]\\s*(?:as\\s+const\\s*)?;`).exec(src)?.[1] ?? "";
+      const nm = /\bname\s*:\s*["'`]([A-Z][A-Z0-9_]{3,})["'`]/g;
+      let k: RegExpExecArray | null;
+      while ((k = nm.exec(body))) { const a = seen.get(k[1]) ?? []; a.push({ kind: "raw" }); seen.set(k[1], a); }
+    }
+  }
   for (const src of sources) {
     let m: RegExpExecArray | null;
     viaNameVar.lastIndex = 0;
