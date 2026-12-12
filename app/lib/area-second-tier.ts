@@ -27,6 +27,7 @@ import { stationTokenOf, type StationTokenIndex } from "./station-token-index";
 import { WARD_CODE_MAP } from "./ward-codes";
 import { transitData } from "./transit-route";
 import { THROUGH_RUN_PARTNERS, throughRunKeepHint, lineAlongNoThroughRunOn } from "./station-direct";
+import { rangeLineSecondOf } from "./area-range-line-second";
 import { AREA_SECOND_RE, type ConditionTiers, type ConditionTier, type TierArea } from "./condition-tiers";
 
 type Env = Record<string, string | undefined>;
@@ -143,6 +144,17 @@ export function areaSecondOf(raw: string, secondTexts: ReadonlyArray<string>, fi
   const kinds = (first.phrases ?? []).map((h) => h.kind);
   const t = nf(raw).trim();
   if (!t || AREA_ANYWHERE_RE.test(t)) return null;
+  // 2026-12-12 作業員S2（竹内さんの答え 12/12「範囲が第一・沿線は第二」・AREA_RANGE_LINE_SECOND 既定 off・実物 79f97cea）:
+  //   「御堂筋線梅田～大国町までの間 御堂筋線が繋がってれば他の駅でも」＝第二は書き添えの線の駅（第一の範囲の駅を外す・直通の北大阪急行は入れない）
+  {
+    const rls = rangeLineSecondOf(t);
+    if (rls) {
+      const own = new Set([...rls.first, ...first.stations].map(key));
+      const stations: string[] = [];
+      for (const line of rls.lines) for (const s of lineStationsOf(line, idx)) { const tk = stationTokenOf(s, idx); if (tk && !own.has(key(tk))) uniqPush(stations, tk); }
+      return stations.length ? { stations, wards: [], from: "line", why: `「${rls.qualifier}」＝${rls.lines.map((l) => l.replace(/^大阪市高速軌道/, "")).join("・")}の他の駅（第一の範囲 ${rls.rangePhrase} を外す・竹内さんの答え 12/12「範囲が第一・沿線は第二」）` } : null;
+    }
+  }
   const st: string[] = [], wd: string[] = [];
   const add = (p: { stations: string[]; wards: string[] }) => { p.stations.forEach((x) => uniqPush(st, x)); p.wards.forEach((x) => uniqPush(wd, x)); };
   const whys: string[] = [];
