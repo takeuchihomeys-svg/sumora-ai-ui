@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { PROVIDER_PROFILES, DEFAULT_VERSIONS, profileFor, profileByVersion, profileRoleOf, openaiRequestOf, examProfileVersions, openaiProfileGate, moveExamplesFirst, shapeHintOf, exampleRepliesOf, charsHintOf } from "../provider-profile";
+import { PROVIDER_PROFILES, DEFAULT_VERSIONS, profileFor, profileByVersion, profileRoleOf, openaiRequestOf, examProfileVersions, openaiProfileGate, moveExamplesFirst, shapeHintOf, exampleRepliesOf, charsHintOf, openaiCacheRetentionOf } from "../provider-profile";
 
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
@@ -105,6 +105,15 @@ t("v3: その番の実例の竹内さんの通の字数（中央と幅）だけ�
   assert.match(charsHintOf(u) ?? "", /約120字（60〜200字）/);
   assert.equal(charsHintOf("例なし"), null);
   assert.equal(openaiRequestOf(profileByVersion("openai-writer-v3-chars")!, { routeName: "reply_generate", env: {} }).charsHint, true);
+});
+
+t("キャッシュの持ち時間は既定で送らない・24h／in_memory だけ・キーの無い表は送らない（12/12 作業員R4）", () => {
+  const w = profileByVersion("openai-writer-v1")!;
+  assert.equal(openaiRequestOf(w, { routeName: "reply_generate", env: {} }).promptCacheRetention, null);
+  assert.equal(openaiRequestOf(w, { routeName: "reply_generate", env: { OPENAI_PROMPT_CACHE_RETENTION: " 24H " } }).promptCacheRetention, "24h");
+  assert.equal(openaiCacheRetentionOf({ OPENAI_PROMPT_CACHE_RETENTION: "in_memory" }, true), "in_memory");
+  assert.equal(openaiCacheRetentionOf({ OPENAI_PROMPT_CACHE_RETENTION: "1h" }, true), null);
+  assert.equal(openaiCacheRetentionOf({ OPENAI_PROMPT_CACHE_RETENTION: "24h" }, false), null);
 });
 
 console.log(`provider-profile: ${n} ok`);
