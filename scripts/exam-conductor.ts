@@ -2056,9 +2056,28 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
         const names = (d: string) => { try { return readdirSync(d); } catch { return [] as string[]; } };
         if (nb.due && nb.job && nightBaseAlready(nb.day, [...names(ROOT), ...names(DONE), ...names(RES), ...names(join(ROOT, "withdrawn"))])) {
           writeFileSync(nbFile, JSON.stringify({ day: nb.day, at: new Date().toISOString(), note: "already" }));
-        } else if (nb.due && nb.job) {
+        } else if (nb.due && nb.job && await (async () => {
+          // 2026-12-12 晩 作業員R4（統括役 (E) 優先2）: 係が2つ同じ秒に積んでいた（12/09・12/11・12/12 に2本ずつ・2回流れた晩あり）。その日の札を wx で取る。
+          //   既定は記録だけ（EXAM_NIGHT_BASE_CLAIM=on で札が取れない係は積まない・=off で札を見ない）。scripts/lib/exam-night-base-claim.ts
+          try {
+            const C = await import("./lib/exam-night-base-claim");
+            const mode = C.nightBaseClaimMode(process.env);
+            if (mode === "off") return true;
+            const claimed = C.claimNightBase(join(ROOT, "claim-locks"), nb.day, `pid ${process.pid}`);
+            if (!claimed) {
+              const go = C.nightBaseShouldEnqueue(mode, claimed);
+              log(`  ⚠ 夜の基準の札はもう取られている（${nb.day}・別の係が積んだ）: ${go ? "記録だけ・今まで通り積む（EXAM_NIGHT_BASE_CLAIM=on で積まない）" : "積まない"}`);
+              try { appendFileSync(join(examCacheRoot(), "night-base-claim.jsonl"), JSON.stringify({ at: new Date().toISOString(), day: nb.day, pid: process.pid, mode, enqueued: go }) + "\n"); } catch { /* 記録できなくても止めない */ }
+              if (!go) writeFileSync(nbFile, JSON.stringify({ day: nb.day, at: new Date().toISOString(), note: "claimed-by-other" }));
+              return go;
+            }
+            return true;
+          } catch { return true; }
+        })()) {
           writeFileSync(nbFile, JSON.stringify({ day: nb.day, at: new Date().toISOString() }));
-          writeFileSync(join(ROOT, `${String(nb.job.createdAt).replace(/[:.]/g, "-")}-${nb.job.label}.json`), JSON.stringify(nb.job, null, 1));
+          let nbJobOut: Record<string, unknown> = nb.job;
+          try { const C = await import("./lib/exam-night-base-claim"); if (C.nightBaseFirstOn(process.env)) { nbJobOut = C.nightBasePriority(nb.job, true); log("  夜の基準を先に流す（priority 0・EXAM_NIGHT_BASE_FIRST=on）"); } } catch { /* 読めなければ今のまま */ }
+          writeFileSync(join(ROOT, `${String(nb.job.createdAt).replace(/[:.]/g, "-")}-${nb.job.label}.json`), JSON.stringify(nbJobOut, null, 1));
           log(`夜の基準の依頼を積んだ: ${nb.job.label}（夜だけ流す）`);
           // 2026-12-10 作業員F（竹内さん 12/10「オープンAIのAPI月５００ドル」・統括役の決め (c)）: 同じ問題をブレインだけ OpenAI で1回流す2つ目の目（基準の控えは書かない・止める EXAM_NIGHT_OPENAI_EYE=off）
           try {
