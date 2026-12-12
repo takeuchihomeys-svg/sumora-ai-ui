@@ -349,6 +349,7 @@ import { resolveReplySceneBrainFirst, replySceneBrainEnabled, questionTurnOverla
 import { sceneStyleNote, replyStyleR11Enabled, noRepeatNote, noNewArrivalNote, repeatCandidates } from "@/app/lib/reply-style-r11";
 import { demoteRepeatNote, pickupAckMaterial, pendingPickupAckLine, ackEchoToWait, repeatBrainAlignEnabled, confirmAckMaterialFor, pickupAckMaterialFor, ackFormCell, ackFormFollowEnabled, ackFormShapeLine, ackFormCloserLine, ackFormDropTopic } from "@/app/lib/repeat-brain-align";
 import { isAckOnlyTurn, applySelfRepeatExit } from "@/app/lib/draft-repeat";
+import { noUnaskedPromiseOn, noUnaskedPromiseForWriter } from "@/app/lib/no-unasked-promise"; // 2026-12-13 作業員W4（1ce03414・既定 off）
 import { ackLengthGuide, pickupAckLengthPhrase, knowledgeHeading, relaxAckOpener } from "@/app/lib/ack-form-takeuchi";
 import { priorityStepOn, normalizePriorities } from "@/app/lib/brain-priority";
 import { messagePlanOn, normalizeMessagePlan, alignPlanWithPriorities, planHasNextBusinessDay, type MessagePlan } from "@/app/lib/message-plan";
@@ -5239,7 +5240,7 @@ async function handleGenerateReply(req: NextRequest) {
       // A-4: state 別フォールバック（固定文「WE DO宣言を1文添える」の廃止）
       return STATE_FALLBACK_DIRECTION[phaseGuideKey] ?? null;
     })();
-    const effectiveKeyTopics: string[] = (() => {
+    const effectiveKeyTopicsRaw: string[] = (() => {
       // S-3: key_topics も message-local。stale/cached では採用しない
       // 2026-09-30（みことさん事例）: 「10/2（金）13:00〜16:00の内覧日確定」を必須の話題にすると、未確定の内覧を決まった予定として書く。
       //   待ち合わせ未案内の時は、内覧の日時・確定の話題を必須から外す（ブレインの判断そのものは保存済みのまま）
@@ -5261,6 +5262,9 @@ async function handleGenerateReply(req: NextRequest) {
       if (isGratitudeReplyTPO) return freshTopics.slice(0, 1);
       return freshTopics;
     })();
+    // 2026-12-13 作業員W4（竹内さんの決め 1ce03414「答えるだけの番は約束を付けないのが基本」・REPLY_NO_UNASKED_PROMISE 既定 off）: 答えるだけ・聞き返すだけの番は、頼まれていない約束（ピックアップ・見積）の話題を必ず含める内容から外し・本質の約束の依頼を答えに戻し・書き手に但し書きを1行渡す（app/lib/no-unasked-promise.ts）
+    const noUnasked = noUnaskedPromiseForWriter({ on: noUnaskedPromiseOn() && !isFollowUp && !isTemplateOptimize, topics: effectiveKeyTopicsRaw, turnContract, input: { customerText: customerMsgUnits.join("\n") || (message ?? ""), conditionChangeType: brainFreshForMessage ? (brainMeta?.condition_change_type ?? null) : null, conditionPresented: isConditionPresented, ackOnly: isAckOnlyTurn(customerMsgUnits), postApply: postApplyConversation, openPickupPromise: !!ledger.facts.pickupPromisedUnfulfilled, farMoveIn: !!(brainFreshForMessage && (brainMeta as { far_move_in?: unknown } | null)?.far_move_in) }, conversationId });
+    const effectiveKeyTopics: string[] = noUnasked.topics;
     const effectiveAvoidTopicsBase: string[] = (() => {
       // 2026-09-13 監査 抜け3: avoid_topics の多くは「その分析時点の最新発言」で決まる（例: 費用の質問が無い時だけ「見積書・初期費用」）。
       //   古い判断・省略の avoid_topics で今回の費用の質問を封じない（完全一致の除外では「おいくらですか」→「初期費用」を外せない）。
@@ -5929,6 +5933,7 @@ ${note}` : "";
       // 2026-10-16 下書きの関所（q157）: 支える一言は締めの行・本質の帯に置いても生成が書かない（3回中0回・録音で確認）→ 必ず含める内容にも同じ1つの値を足す
       const supportTopic = turnNeedsSupport(turnContract) ? ["最後に一言で支える（「無事ご入居間に合いますように最善を尽くさせて頂きます！！」の形・お客様の事情に合わせて）"] : [];
       const mustInclude = [...factTopics, ...(ackFollowForm ? effectiveKeyTopics.filter((t) => !ackFormDropTopic(t)) : effectiveKeyTopics), ...supportTopic];
+      if (noUnasked.note) lines.push(`- ⚠ ${noUnasked.note}`);
       if (mustInclude.length) {
         lines.push(`- ✅ 必ず含める内容（${mustInclude.length}件すべて必須）: ${mustInclude.join(" / ")}`);
         lines.push("  → 各項目を返信本文で最低1文、明示的に扱うこと。1つでも欠けた返信は不合格。ただし箇条書きの丸写しではなく会話の流れに自然に織り込む");

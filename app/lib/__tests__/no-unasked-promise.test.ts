@@ -1,0 +1,102 @@
+// 実行: npx tsx app/lib/__tests__/no-unasked-promise.test.ts
+// 2026-12-13 作業員W4: 答えるだけの番は頼まれていない約束を付けない（竹内さんの決め 1ce03414・REPLY_NO_UNASKED_PROMISE 既定 off）
+//   お客様の文は本番の実物（30日の line_watch_turns・会話 id の頭8字を添える・名前は入っていない文だけ）
+import {
+  noUnaskedPromiseOn, customerAskedKinds, promiseKindsOfTopic, answerOnlyTurn, dropUnaskedPromiseTopics,
+  applyNoUnaskedPromise, demoteUnaskedPromiseAsks, noUnaskedPromiseForWriter,
+} from "../no-unasked-promise";
+
+let pass = 0, fail = 0;
+function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
+const TWO_STAGE_TOPIC = "お客様の発言への答え（物件のご紹介が要る時はピックアップしお送りする約束）";
+
+console.log("スイッチ");
+t("既定 off", noUnaskedPromiseOn({}) === false);
+t("=on で on", noUnaskedPromiseOn({ REPLY_NO_UNASKED_PROMISE: "on" }) === true);
+t("off の時は何も変えない", (() => { const r = applyNoUnaskedPromise({ on: false, topics: [TWO_STAGE_TOPIC], direction: "x", input: { customerText: "淀川区は家賃相場高いですか？" } }); return !r.applied && r.topics.length === 1 && r.direction === "x"; })());
+
+console.log("答えるだけの番（直る側・実物）");
+// 51bdf318 12/04 06:18: 下書き「…旭区の都心寄りから、家賃6万円台前半のお部屋を改めてピックアップ」／実送信は相場の答えだけ
+{
+  const r = applyNoUnaskedPromise({ on: true, topics: ["家賃の相場の問いへの答え（💴 家賃の相場の文をそのまま）", TWO_STAGE_TOPIC], direction: null, input: { customerText: "ですよね\n淀川区は家賃相場高いですか？", conditionChangeType: "area_change", conditionPresented: true } });
+  t("相場の問い（ブレインが area_change と読んでも）→ 当てる", r.applied, JSON.stringify(r));
+  t("ピックアップの話題を外し・相場の答えは残す", r.topics.length === 1 && r.topics[0].startsWith("家賃の相場") && r.dropped[0] === TWO_STAGE_TOPIC, JSON.stringify(r.topics));
+  t("但し書きに竹内さんの決めの id", !!r.direction && r.direction.includes("1ce03414"), String(r.direction));
+}
+// 51bdf318 12/04 06:40: 「大正区もたかいですよね」→ 下書き「旭区の中でも都心寄りに絞り…ピックアップしてお送り」／実送信は相場の説明だけ
+t("「〜たかいですよね」も問い", answerOnlyTurn({ customerText: "ですよね\nちょっとどこがいいかわからなくなってきました\n大正区もたかいですよね" }).answerOnly);
+// af78236a 12/09: 「エクセルエルは？」→ 下書きが「ご希望条件に合うお部屋をピックアップ」を足した（話題に約束は無い＝書き手が足した）
+{
+  const r = applyNoUnaskedPromise({ on: true, topics: ["エクセルエルIも募集に出ていないことの言い直し"], direction: null, input: { customerText: "エクセルエルは？" } });
+  t("話題に約束が無くても但し書きは付く（書き手が足す型）", r.applied && r.topics.length === 1 && !!r.direction?.includes("ピックアップ"), JSON.stringify(r));
+}
+// ceaae459 11/28: 「結構古くないですか？😭😭」（ブレインは layout_change）→ 実送信は事実の答え
+t("古さの問い（条件の番でも）→ 当てる", answerOnlyTurn({ customerText: "結構古くないですか？😭😭", conditionChangeType: "layout_change" }).answerOnly);
+// 3bc32fb5 12/09: 手順の問い → 下書き「初期費用を抑えたお部屋もピックアップ出来次第お送り」
+{
+  const v = answerOnlyTurn({ customerText: "もし入居するとなったらどうのような手順になりますか？" });
+  const d = dropUnaskedPromiseTopics(["申込から入居までの流れの答え", "初期費用を抑えたお部屋のピックアップ継続"], v);
+  t("手順の問い → ピックアップの話題だけ外す", v.answerOnly && d.dropped.length === 1 && d.kept.length === 1, JSON.stringify(d));
+}
+// 3623ee42 12/01: 「初期費用を最大限安くしたいのですが可能ですか？」→ 見積は聞かれた（初期費用）＝見積は外さない
+t("初期費用を聞いた番は見積を外さない", customerAskedKinds("今すぐ引っ越したくて初期費用を最大限安くしたいのですが可能ですか？").has("estimate"));
+
+console.log("約束を付けるべき番（消さない側・実物）");
+// 7d5c6008 12/01: 「敷礼なしの物件ないでしょうか❓」→ 実送信「…新たにピックアップしてお送りさせて頂きます」
+t("「〜の物件ないでしょうか」は探す依頼", customerAskedKinds("敷礼なしの物件ないでしょうか❓").has("pickup"));
+t("→ 条件の番では当てない", !answerOnlyTurn({ customerText: "敷礼なしの物件ないでしょうか❓", conditionChangeType: "equip_add" }).answerOnly);
+// 58e0e507 12/04: 「粉浜駅付近とかはないですか！？」→ 実送信「…お部屋探させていただきます」
+t("「〜付近とかはないですか」は探す依頼", customerAskedKinds("粉浜駅付近とかはないですか！？").has("pickup"));
+// 4af14d77 12/03: 「平屋はないですか？」
+t("「平屋はないですか」は探す依頼", customerAskedKinds("平屋はないですか？").has("pickup"));
+// 51bdf318 12/02: 「なるほど、広めのワンルームや1kとかならどうですか？」→ 実送信はピックアップの約束
+t("「〜ならどうですか」は探す依頼", customerAskedKinds("なるほど、広めのワンルームや1kとかならどうですか？").has("pickup"));
+// 3623ee42 12/01: 「ペットの条件をなしにしたらだいぶ増えますか、？」→ 実送信「ペット飼育できないお部屋もピックアップさせていただきます」
+t("「〜したら増えますか」は探す依頼", customerAskedKinds("ペットの条件をなしにしたらだいぶ増えますか、？").has("pickup"));
+// fff5b6a3 11/17: 「12月中旬入居とかでも大丈夫なんですけど」
+t("「〜とかでも大丈夫」は探す依頼", customerAskedKinds("検討します！\n他となると無いですよね😭\n12月中旬入居とかでも大丈夫なんですけど、、、").has("pickup"));
+// 51bdf318 12/04 04:41: 「旭区の物件でもうちょい都心よりあれば助かります！」
+t("「〜あれば助かります」は探す依頼", customerAskedKinds("旭区の物件でもうちょい都心よりあれば助かります！\nこちらは一階ですか?").has("pickup"));
+// 条件の番で事実の問いでない物（51bdf318 12/04「家賃抑えて、築年をもう少し古めでもって感じでいけますかね?」→ 実送信はピックアップの約束）
+t("条件の番の「〜でもいけますかね」は当てない", !answerOnlyTurn({ customerText: "家賃抑えて、築年をもう少し古めでもって感じでいけますかね?\n会社がそちら付近なので定期にはなるとおもいます", conditionChangeType: "condition_relax" }).answerOnly);
+// b375bb14 12/11: 最初の条件の並び＋「任意整理中なんですがいけますか？」→ 実送信はピックアップの約束
+t("条件を並べた発言は当てない", answerOnlyTurn({ customerText: "入居時期　急ぎ\n家賃は15万ぐらい\n1LDK\n築浅\n梅田から堀江ぐらいまでならどこでも\n10分以内\nできるだけ初期費用は安くしたい\n現在、任意整理中なんですがいけますか？" }).why === "condition_list");
+// ac34b364 11/18: 持ち込み（URL）＋「上記の2件も至急、調べてもらえますか」→ 確認と見積は brought の決まり
+t("持ち込み（URL）は当てない", answerOnlyTurn({ customerText: "リベラルパレス城東B棟 2階\nhttps://suumo.jp/chintai/bc_000/\nby SUUMO\n上記の2件も至急、調べてもらえますか" }).why === "brought");
+// 82c4d3e8 11/23: 「その時また改めて伺ってもよろしいでしょうか？」→ 実送信「時期が近づきましたら改めてオススメできるお部屋をお送り」
+t("後で連絡してよいかの問いは当てない", answerOnlyTurn({ customerText: "ただ引っ越しの時期が少し先になってしまったので、その時また改めて伺ってもよろしいでしょうか？" }).why === "later_contact");
+// fc32c8f3 11/19: 開いているピックアップの約束の言い直し（実送信も同じ文）
+{
+  const r = applyNoUnaskedPromise({ on: true, topics: ["約束済みの物件ピックアップを出来次第お送り"], direction: null, input: { customerText: "1月頃の引越しだと初期費用高くなりますか？" } });
+  t("「約束済み」の言い直しはピックアップを外さない", r.topics.length === 1 && r.asked.includes("pickup"), JSON.stringify(r));
+}
+t("台帳でピックアップの約束が開いている時もピックアップは外さない", answerOnlyTurn({ customerText: "こちらは一階ですか?", openPickupPromise: true }).asked.has("pickup"));
+t("了承だけの番は当てない（ack-form の決まり）", answerOnlyTurn({ customerText: "ありがとうございます！", ackOnly: true }).why === "ack_only");
+t("入居が先（far_move_in）は当てない", answerOnlyTurn({ customerText: "1月30日入居って可能ですかね💦", farMoveIn: true }).why === "far_move_in");
+t("申込以降は当てない", answerOnlyTurn({ customerText: "審査はいつ頃でますか？", postApply: true }).why === "post_apply");
+t("問いでない発言は当てない", answerOnlyTurn({ customerText: "ありがとうございます。\nゆっくり見てみます。" }).why === "not_question");
+
+console.log("話題・本質の約束の種類");
+t("二段の固定の話題はピックアップ", promiseKindsOfTopic(TWO_STAGE_TOPIC).has("pickup"));
+t("「2件の募集状況と御見積書をお送りする約束」は見積", promiseKindsOfTopic("2件の募集状況と御見積書をお送りする約束").has("estimate"));
+t("「301号室の広さは管理会社に確認」は約束の種類なし（確認は外さない）", promiseKindsOfTopic("301号室の広さは管理会社に確認").size === 0);
+{
+  const v = answerOnlyTurn({ customerText: "こちらは一階ですか?" });
+  const d = demoteUnaskedPromiseAsks([
+    { route: "promise" as const, answer: "旭区の都心寄りで2階以上を新たにピックアップして送る" },
+    { route: "promise" as const, answer: "1階か管理会社に確認してご連絡" },
+    { route: "reply" as const, answer: "資料の所在階" },
+  ], v);
+  t("本質: ピックアップの約束だけ答えの道に戻す・確認の約束は残す", d.demoted === 1 && d.asks[0].route === "reply" && d.asks[0].answer === null && d.asks[1].route === "promise" && d.asks[2].route === "reply", JSON.stringify(d));
+}
+{
+  const tc = { asks: [{ quote: "淀川区は家賃相場高いですか？", topic: "other", kind: "question", route: "promise", answer: "旭区の都心寄りで改めてピックアップ", basis: null, aixKey: null }] } as unknown as { asks: import("../turn-contract").ContractAsk[] };
+  const r = noUnaskedPromiseForWriter({ on: true, topics: [TWO_STAGE_TOPIC], turnContract: tc, input: { customerText: "淀川区は家賃相場高いですか？", conditionChangeType: "area_change" } });
+  t("書き手の入口: 話題を外し・本質を書き換え・但し書きを返す", r.topics.length === 0 && tc.asks[0].route === "reply" && !!r.note, JSON.stringify({ r, tc }));
+  const tc2 = { asks: [{ quote: "x", topic: "other", kind: "question", route: "promise", answer: "ピックアップ", basis: null, aixKey: null }] } as unknown as { asks: import("../turn-contract").ContractAsk[] };
+  const r2 = noUnaskedPromiseForWriter({ on: false, topics: [TWO_STAGE_TOPIC], turnContract: tc2, input: { customerText: "淀川区は家賃相場高いですか？" } });
+  t("off: 本質も話題もそのまま", r2.topics.length === 1 && r2.note === null && tc2.asks[0].route === "promise");
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+if (fail > 0) process.exit(1);

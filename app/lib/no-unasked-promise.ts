@@ -1,0 +1,206 @@
+// app/lib/no-unasked-promise.ts — 答えるだけ・聞き返すだけの番に、頼まれていない次の約束（ピックアップ・見積）を書き手へ渡さない（純関数・既定 off）
+//
+// 竹内さんの決め（2026-12-13 未明・KB P1 1ce03414）:
+//   問い「お客様の質問（家賃相場・設備・保証会社など）に答えるだけの番では、約束を付けないのが基本でしょうか？」→ 竹内さん「付けないのが基本」。
+//   答えの後に「ピックアップしてお送りします」等の次の約束を付けない。お客様が探してほしい・確認してほしいと言った時だけ付ける。
+//   直す時は出口で消すのでなく入口（書き手に渡す話題・方針）で。関係: 81f0727b（ピックアップと新着は別の約束）・2ba0b56e（出し切りの後の範囲）・
+//   fca0a40e（物件・費用の番で「確認させて頂きます」の約束だけで返すのは正しい形＝その問いの答えが手元に無い時の確認は消さない）。
+//
+// 根拠（作業員W2・W4 12/13・本番 line_watch_turns 30日）: 返信の番で下書きが頼まれていない約束を足した外れの出所は
+//   ①ブレインの key_topics／reply_direction に「〜でピックアップする旨」（brain-core のルール⑨「懸念→条件変換した再ピックアップ」が
+//     質問だけの番にも当たる・#19940「1階ですか?」→「旭区の都心寄りで新たにピックアップする旨」）
+//   ②two-stage の pickup_unless_ack の固定の話題「お客様の発言への答え（物件のご紹介が要る時はピックアップしお送りする約束）」
+//   ③generate-reply の条件提示の既定の話題「エリア・家賃条件を受け取り即ピックアップ宣言」
+//   → どれも書き手に渡る「必ず含める話題」と方針の文。ここで、お客様が頼んでいない種類の約束の話題を外し、方針の文に1行の但し書きを足す。
+//
+// 守る線（消さない物）:
+//   - お客様が探してほしい（探して・ありますか・紹介・送って・広げ・他に・似た…）と言った番のピックアップの約束
+//   - お客様が見積・初期費用を聞いた番の見積の約束
+//   - 確認の約束（その問いの答えが資料に無い時の「確認させて頂きます」は答えそのもの＝fca0a40e）は、この部品では外さない
+//   - 了承だけの番（別の決まり ack-form／ack-exhausted が持つ）・物件の持ち込み（brought_*）・入居が先（far_move_in）・条件を並べた発言は当てない
+//   - 条件を言った番（condition_change_type が非 null・条件提示の場面）は、相場・古さ・理由・審査を聞く問いの時だけ当てる
+//     （それ以外の「〜でもいけますか」「〜はないですか」は探す依頼＝実送信はピックアップの約束）
+//   - ピックアップの約束が台帳で開いている時・ブレインが「約束済み」と書いた時はピックアップを外さない（言い直しは別の決まり）
+//
+// スイッチ: REPLY_NO_UNASKED_PROMISE（既定 off・switch-stage の名簿）。
+// テスト: npx tsx app/lib/__tests__/no-unasked-promise.test.ts
+import { stagedOnGlobal } from "./staged-global";
+import type { ContractAsk } from "./turn-contract";
+
+type Env = Record<string, string | undefined>;
+export const noUnaskedPromiseOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean =>
+  stagedOnGlobal("REPLY_NO_UNASKED_PROMISE", env);
+
+export type PromiseKind = "pickup" | "estimate";
+
+const nfkc = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
+
+/** お客様が探してほしい・物件を送ってほしいと言った（ピックアップの約束を付けてよい） */
+const ASK_PICKUP_RE =
+  /探(?:して|せ|し(?:ます|てほし|てもら|て(?:頂|いただ)))|紹介(?:して|可能|でき|頂|いただ|お願い)|送って(?:ほし|もら|(?:頂|いただ)|くだ|下さ)|(?:物件|お部屋|部屋|ところ|所)[^\n。]{0,12}(?:あります|ありますか|あったり|ありませんか|ないですか|無いですか|ありません|出ますか|でますか)|(?:他|ほか)(?:に|の|で|なら|には)[^\n。]{0,14}(?:あり|ない|無い|出|物件|お部屋|部屋)|広げ|似た|候補|おすすめ|オススメ|お勧め|ピックアップ|新着|(?:エリア|地域|駅|沿線)[^\n。]{0,8}(?:でも|も)(?:いい|良い|大丈夫|OK)|(?:で|にて)お願い(?:します|したい|致します)|あれば(?:助かり|嬉し|うれし|お願い|ありがた|送って|教えて)|(?:見|探し)たい|(?:[はもてがっ]|とか|物件|部屋|とこ)(?:ない|無い)(?:ん)?(?:です|でしょう)か|ございます(?:でしょう)?か|ありません(?:でしょう)?か|ならどう|でもいけ|増えます|(?:とか)?でも(?:大丈夫|いい|良い|OK|構いません|かまいません)|(?:物件|お部屋|部屋)[^\n。]{0,6}変わ/;
+/** 条件を並べた発言（3行以上が条件の行）＝条件提示（最初の問い合わせのフォーム等） */
+const CONDITION_LINE_RE = /家賃|[0-9]\s*(?:LDK|DK|K)\b|ワンルーム|築|徒歩|分以内|入居|エリア|[0-9.]+\s*万/i;
+/** 条件を言った番でも「答えるだけ」に数える問い（相場・古さ・高さ・理由・審査の可否＝事実や見立てを聞く） */
+const FACT_Q_RE = /相場|高い|安い|古(?:い|く)|なんで|どうして|なぜ|理由|違い|審査|保証会社/;
+/** お客様が見積・初期費用（の額）を聞いた・頼んだ（見積の約束を付けてよい） */
+const ASK_ESTIMATE_RE = /見積|初期費用|(?:いくら|幾ら|おいくら)|費用[^\n。]{0,8}(?:知りたい|教えて|どのくらい|どれくらい)|総額/;
+/** 問い・聞き返しの形（？・か・ですかね・でしょうか・教えて） */
+const QUESTION_RE = /[?？]|(?:です|ます|でしょう|ません|ました|ある|ない|いい|良い)か(?:ね|な)?(?:[。！!〜~\s]|$)|でしょうか|ますかね|ですかね|(?:です|ます|い|た)よね|かな(?:[。！!〜~\s]|$)|教えて|知りたい|どうなり|どのような|どんな|いつ(?:頃|ごろ|から|まで)?[^\n。]{0,10}(?:です|ます|でしょう)/;
+/** お客様が物件を持ち込んだ（URL・募集の資料の貼り付け）＝確認と見積の約束は別の決まり（two-stage の brought_*）が持つ */
+const BROUGHT_RE = /https?:\/\/|by SUUMO|suumo\.jp|homes\.co\.jp|athome\.co\.jp|chintai\.net|canary/i;
+const LISTING_WORDS = ["敷金", "礼金", "管理費", "共益費", "間取", "㎡", "徒歩", "築"];
+/** 後でまた連絡・相談してよいか（時期が先） */
+const LATER_CONTACT_RE = /時期が[^\n。]{0,6}先|(?:その時|その際|時期が来)[^\n。]{0,12}(?:また|改めて)|(?:また|改めて)[^\n。]{0,6}(?:伺|連絡|ご連絡|相談|ご相談)/;
+/** ブレインの話題・方針が「前の約束の言い直し」と書いている（新しい約束ではない＝外さない） */
+const RESTATE_RE = /約束済み|約束通り|約束どおり|前の約束|約束中/;
+
+/** 問いの形の文だけ（行・句点で分ける） */
+function questionParts(t: string): string[] {
+  return t.split(/\n|(?<=[。？?])/).map((x) => x.trim()).filter((x) => x && QUESTION_RE.test(x));
+}
+
+/** お客様の発言が頼んだ約束の種類 */
+export function customerAskedKinds(customerText: string | null | undefined): Set<PromiseKind> {
+  const t = nfkc(customerText);
+  const out = new Set<PromiseKind>();
+  if (ASK_PICKUP_RE.test(t)) out.add("pickup");
+  if (ASK_ESTIMATE_RE.test(t)) out.add("estimate");
+  return out;
+}
+
+/** 話題・方針の1文が約束している種類（ピックアップ・新着・探す／見積を作る・送る） */
+const TOPIC_PICKUP_RE = /ピックアップ|(?:お|再度|改めて|新たに)?探(?:す|し|させ)|新着|(?:募集に)?出次第|(?:オススメ|おすすめ|お勧め)[^\n。]{0,12}(?:お部屋|物件)[^\n。]{0,16}(?:お送り|送る|ご紹介|紹介)|(?:お部屋|物件)[^\n。]{0,10}(?:お送りする|を送る)(?:約束|旨|宣言)|物件提案|再提案/;
+const TOPIC_ESTIMATE_RE = /(?:御|お)?見積(?:書|もり|り)?[^\n。]{0,16}(?:作成|お送り|送る|お出し|ご用意|お作り|約束|宣言)/;
+export function promiseKindsOfTopic(topic: string | null | undefined): Set<PromiseKind> {
+  const t = nfkc(topic);
+  const out = new Set<PromiseKind>();
+  if (TOPIC_PICKUP_RE.test(t)) out.add("pickup");
+  if (TOPIC_ESTIMATE_RE.test(t)) out.add("estimate");
+  return out;
+}
+
+export type AnswerOnlyInput = {
+  /** この番のお客様の発言（連投をつないだ物・最後のこちらの送信の後） */
+  customerText: string | null | undefined;
+  /** ブレインの condition_change_type（非 null＝条件を言った番＝当てない） */
+  conditionChangeType?: string | null;
+  /** 条件提示の場面（generate-reply の isConditionPresented） */
+  conditionPresented?: boolean;
+  /** 了承・お礼だけの番（別の決まりが持つ＝当てない） */
+  ackOnly?: boolean;
+  /** 申込以降（対象外） */
+  postApply?: boolean;
+  /** 台帳でピックアップの約束がまだ開いている（言い直しは ack-form／pending の決まりが持つ＝ピックアップは外さない） */
+  openPickupPromise?: boolean;
+  /** 入居の時期が先（ブレインの far_move_in・連絡日の約束は別の決まり fact_move_in_later_110days）＝当てない */
+  farMoveIn?: boolean;
+};
+export type AnswerOnlyVerdict = { answerOnly: boolean; asked: Set<PromiseKind>; why: string };
+
+/** 答えるだけ・聞き返すだけの番か（お客様が問いを書き、条件の言い直し・了承だけでない番） */
+export function answerOnlyTurn(i: AnswerOnlyInput): AnswerOnlyVerdict {
+  const t = nfkc(i.customerText).trim();
+  const asked = customerAskedKinds(t);
+  if (!t) return { answerOnly: false, asked, why: "no_text" };
+  if (i.postApply) return { answerOnly: false, asked, why: "post_apply" };
+  if (i.ackOnly) return { answerOnly: false, asked, why: "ack_only" };
+  if (i.farMoveIn) return { answerOnly: false, asked, why: "far_move_in" };
+  if (BROUGHT_RE.test(t) || LISTING_WORDS.filter((w) => t.includes(w)).length >= 3) return { answerOnly: false, asked, why: "brought" };
+  // 「時期が先なのでその時また伺ってよいか」＝後の連絡の約束が答えそのもの（82c4d3e8 11/23 の実送信「時期が近づきましたら改めてオススメをお送り」）
+  if (LATER_CONTACT_RE.test(t)) return { answerOnly: false, asked, why: "later_contact" };
+  // 条件を言った番（ブレインの condition_change_type・条件提示の場面）は、問いの形で探す依頼の語が無い時だけ答えるだけの番に数える。
+  //   30日の実際: 「他なら南の方になりますかね？」「淀川区は家賃相場高いですか？」「結構古くないですか？」をブレインが area_change／layout_change と読み、
+  //   下書きが「〜から新たにピックアップしてお送り」を足した（実送信は答えだけ・51bdf318 12/04・ceaae459 11/26）
+  if (t.split(/\n/).filter((l) => CONDITION_LINE_RE.test(l)).length >= 3) return { answerOnly: false, asked, why: "condition_list" };
+  const condSaid = !!i.conditionPresented || (!!(i.conditionChangeType ?? "").trim() && i.conditionChangeType !== "none");
+  if (!QUESTION_RE.test(t)) return { answerOnly: false, asked, why: condSaid ? (i.conditionPresented ? "condition_presented" : `condition_change:${i.conditionChangeType}`) : "not_question" };
+  if (condSaid && asked.has("pickup")) return { answerOnly: false, asked, why: "condition_with_ask" };
+  //   ただし条件を言った番の問いの多くは探す依頼の言い方（「ペットの条件を外したら増えますか」「古めでもいけますかね」＝実送信はピックアップの約束）。
+  //   相場・古さ・理由・審査を聞く問いだけ答えるだけの番に数える（30日の当てで悪化 12→0 にした線）
+  if (condSaid && !questionParts(t).some((q) => FACT_Q_RE.test(q))) return { answerOnly: false, asked, why: "condition_not_fact_q" };
+  if (i.openPickupPromise) asked.add("pickup");
+  return { answerOnly: true, asked, why: "question" };
+}
+
+/** 話題の一覧から、お客様が頼んでいない種類の約束の話題を外す（答えるだけの番の時だけ）。外した物も返す */
+export function dropUnaskedPromiseTopics(topics: ReadonlyArray<string>, v: AnswerOnlyVerdict): { kept: string[]; dropped: string[] } {
+  if (!v.answerOnly) return { kept: [...topics], dropped: [] };
+  const kept: string[] = [], dropped: string[] = [];
+  for (const tp of topics) {
+    const kinds = [...promiseKindsOfTopic(tp)];
+    const unasked = kinds.length > 0 && kinds.every((k) => !v.asked.has(k));
+    (unasked ? dropped : kept).push(tp);
+  }
+  return { kept, dropped };
+}
+
+/** 書き手への但し書き（方針の文の後ろに1行）。答えるだけの番で、外す種類がある時だけ */
+export function noUnaskedPromiseNote(v: AnswerOnlyVerdict): string | null {
+  if (!v.answerOnly) return null;
+  const notAsked: string[] = [];
+  if (!v.asked.has("pickup")) notAsked.push("お部屋をピックアップ・新着でお送りする");
+  if (!v.asked.has("estimate")) notAsked.push("御見積書を作成しお送りする");
+  if (!notAsked.length) return null;
+  return `（この番はお客様の問いに答えるだけ・聞き返すだけの番。答えの後に、頼まれていない次の約束（${notAsked.join("・")}）を付けない＝竹内さんの決め 1ce03414。問いの答えが資料に無い時の「確認させて頂きます」は答えなので書いてよい）`;
+}
+
+/** generate-reply の入口で1回呼ぶ形（on の時だけ・off は元のまま） */
+export function applyNoUnaskedPromise(o: {
+  on: boolean;
+  topics: ReadonlyArray<string>;
+  direction: string | null;
+  input: AnswerOnlyInput;
+}): { topics: string[]; direction: string | null; dropped: string[]; applied: boolean; why: string; asked: PromiseKind[] } {
+  if (!o.on) return { topics: [...o.topics], direction: o.direction, dropped: [], applied: false, why: "off", asked: [] };
+  const restate = [...o.topics, o.direction ?? ""].some((x) => RESTATE_RE.test(nfkc(x)));
+  const v = answerOnlyTurn({ ...o.input, openPickupPromise: !!o.input.openPickupPromise || restate });
+  const asked = [...v.asked];
+  if (!v.answerOnly) return { topics: [...o.topics], direction: o.direction, dropped: [], applied: false, why: v.why, asked };
+  const { kept, dropped } = dropUnaskedPromiseTopics(o.topics, v);
+  // 話題・方針に約束が無くても書き手が手本から足す（30日の外れの約 1/3）＝答えるだけの番では、頼まれていない種類がある限り但し書きを付ける
+  const note = noUnaskedPromiseNote(v);
+  if (!note && !dropped.length) return { topics: kept, direction: o.direction, dropped, applied: false, why: "all_asked", asked };
+  const direction = note ? `${o.direction ?? ""}${o.direction ? "\n" : ""}${note}` : o.direction;
+  return { topics: kept, direction, dropped, applied: true, why: "applied", asked };
+}
+
+/** 本質（turn_contract）の約束の依頼のうち、頼まれていない種類（ピックアップ・見積）だけの物を答えの道に戻す（確認の約束はそのまま） */
+export function demoteUnaskedPromiseAsks<T extends Pick<ContractAsk, "route" | "answer">>(asks: ReadonlyArray<T>, v: AnswerOnlyVerdict): { asks: T[]; demoted: number } {
+  if (!v.answerOnly) return { asks: [...asks], demoted: 0 };
+  let demoted = 0;
+  const out = asks.map((a) => {
+    if (a.route !== "promise") return a;
+    const kinds = [...promiseKindsOfTopic(a.answer)];
+    if (!kinds.length || kinds.some((k) => v.asked.has(k))) return a;
+    demoted++;
+    return { ...a, route: "reply" as const, answer: null };
+  });
+  return { asks: out, demoted };
+}
+
+/**
+ * generate-reply の入口で1回（on の時だけ）: 必ず含める話題を絞り、本質の約束の依頼を答えに戻し（turnContract を書き換える）、書き手への但し書きを返す。
+ *   off・答えるだけでない番は話題をそのまま返し、何も書き換えない。
+ */
+export function noUnaskedPromiseForWriter(o: {
+  on: boolean;
+  topics: ReadonlyArray<string>;
+  turnContract: { asks: ContractAsk[] } | null;
+  input: AnswerOnlyInput;
+  conversationId?: string | null;
+}): { topics: string[]; note: string | null } {
+  if (!o.on) return { topics: [...o.topics], note: null };
+  const tcText = (o.turnContract?.asks ?? []).filter((a) => a.route === "promise").map((a) => a.answer ?? "");
+  const r = applyNoUnaskedPromise({ on: true, topics: o.topics, direction: tcText.join(" / ") || null, input: o.input });
+  if (!r.applied) return { topics: r.topics, note: null };
+  let demoted = 0;
+  if (o.turnContract) {
+    const v: AnswerOnlyVerdict = { answerOnly: true, asked: new Set(r.asked), why: "question" };
+    const d = demoteUnaskedPromiseAsks(o.turnContract.asks, v);
+    o.turnContract.asks = d.asks;
+    demoted = d.demoted;
+  }
+  const note = noUnaskedPromiseNote({ answerOnly: true, asked: new Set(r.asked), why: "question" });
+  console.info("[no-unasked-promise]", JSON.stringify({ conversationId: o.conversationId ?? null, dropped: r.dropped, demoted, asked: r.asked }));
+  return { topics: r.topics, note };
+}
