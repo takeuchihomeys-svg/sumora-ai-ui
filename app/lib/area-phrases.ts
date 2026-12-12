@@ -17,6 +17,7 @@ import { stagedOnGlobal } from "./staged-global"; // 2026-12-11 作業員C（ARE
 import { areaModeDistMoreOn, MOTORBIKE_KM_PER_MIN, WALK_ZONE_MINUTES } from "./walk-zone"; // 2026-12-11 作業員C（AREA_MODE_DIST_MORE）
 import { readMoreAreaPhrases, inOsaka, dropSplitNeighbors } from "./area-phrases-more";
 import { stationsOneRide, stationsWithinStops, stationsAround, stationsOnLine, stationsDirectTo, wardHubStations, stationsWithinTransfers, stationsInsideLoop, stationsBetween, type AreaStation } from "./station-direct";
+import { readAreaFromTo, areaRangeFromToOn } from "./area-range-from-to";
 
 export const BIKE_KM_PER_MIN = 0.2; // ⑥ 15分≈3km
 export const CAR_KM_PER_MIN = 0.4;  // ⑦ area-want の radiusAfter と同じ
@@ -449,6 +450,9 @@ export function readAreaPhrases(text: string | null | undefined): AreaPhraseHit[
     if (used(i, m[0].length)) continue;
     const a = basesOf(m[1].split(/など|等|や/).pop() ?? m[1]), b = basesOf(m[2]);
     if (!a.length || !b.length) continue;
+    // 竹内さんの答え 12/12 Q2（AREA_RANGE_FROM_TO）: 「AとBの間」も両端を含む間の駅（⑯の「両方に乗り換えなし15分以内」を上書き）。線で結べない時は今までの⑯
+    const rr = areaRangeFromToOn() ? readAreaFromTo(m[0]) : null;
+    if (rr) { hits.push({ kind: "between", phrase: m[0], base: [...a, ...b], stations: [...new Set(rr.stations)], wards: [], why: rr.why.replace(/から(.+?)まで＝/, "と$1の間＝") }); continue; }
     const st = names(stationsBetween(placeOrStation(m[1], a), placeOrStation(m[2], b)));
     hits.push({ kind: "between", phrase: m[0], base: [...a, ...b], stations: [...new Set([...a, ...b, ...st])], wards: [], why: `${a.join("・")}と${b.join("・")}の間＝両方に乗り換えなし15分以内の駅（竹内さんの決め 12/02）` });
   }

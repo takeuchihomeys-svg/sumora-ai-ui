@@ -22,7 +22,8 @@ import { AREA_PLAN_MAX_STATIONS } from "./osaka-area-profile";
 import { normStation } from "./osaka-geo";
 import { stagedOnGlobal } from "./staged-global";
 import { stationTokenOf, type StationTokenIndex } from "./station-token-index";
-import { readAreaFromTo, areaRangeFromToOn } from "./area-range-from-to";
+import { readAreaFromTo, readAreaRanges, readAreaWardRange, areaRangeFromToOn, type AreaRangeOpts } from "./area-range-from-to";
+import { STATION_LINES, linesInText as linesInTextGeo } from "./osaka-geo";
 import { areaTownPendingWords, unknownTownWords, withAreaTownPendingNote, replaceTownWordsWithStations, withoutAreaTownPendingNote } from "./area-town-words";
 
 type Env = Record<string, string | undefined>;
@@ -157,16 +158,27 @@ export function stationAroundText(raw: string, idx: StationTokenIndex): string |
 }
 
 /** 言い方・駅の列挙 → token の列挙（当たらない・表が無い時は null） */
-export function desiredAreaStationsOf(desiredArea: string | null | undefined, idx: StationTokenIndex | null | undefined, env?: Env): AreaStations | null {
+export function desiredAreaStationsOf(desiredArea: string | null | undefined, idx: StationTokenIndex | null | undefined, env?: Env, rangeOpts: AreaRangeOpts = {}): AreaStations | null {
   const raw = String(desiredArea ?? "").trim();
   if (!raw || !idx || !idx.size) return null;
   let out: AreaStations | null = null;
   // 2026-12-12 作業員S（竹内さん 12/12・実物 b375bb14「梅田から堀江ぐらいまでならどこでも」・AREA_RANGE_FROM_TO 既定 off）:
   //   「AからBまで」「A〜B」は両端をつなぐ線の間の駅＋町の表の駅（竹内さんの答え 12/12 案A・area-range-from-to.ts）。言い方の読み（plan）より先
-  const range = areaRangeFromToOn(env) ? readAreaFromTo(raw) : null;
-  const plan = range ? null : customerAreaPlan(raw, null, env);
-  if (range) {
-    out = fromNames("concrete", range.stations, [], idx);
+  //   範囲を並べた書き方（「江坂〜西田辺 野田阪神〜小路」・実物 cd0503c7）は全部。範囲の外の語（「、天王寺も」）は駅に直した列挙と一緒に
+  //   同じ具体の駅の読み（区切りごとの確かめ）に通す。読めない語が残れば書かない（今までどおり）
+  const ranges = areaRangeFromToOn(env) && !lineSectionStations(raw, idx) ? readAreaRanges(raw, 12, rangeOpts) : []; // 沿線区間（12/08）の書き方は今のまま
+  if (ranges.length) {
+    let rest = raw;
+    for (const h of ranges) rest = rest.replace(h.phrase, "、");
+    rest = rest.replace(/(?:なら|であれば|でしたら)?\s*(?:どこでも|どこでもいい|どこでも良い|どこでも大丈夫|OK|ok|可)(?:です)?/g, "、").replace(/^[、,，・\s　。]+|[、,，・\s　。]+$/g, "");
+    const names: string[] = [];
+    for (const h of ranges) for (const s of h.stations) uniqPush(names, s);
+    if (!rest) out = fromNames("concrete", names, [], idx);
+    else return desiredAreaStationsOf(`${names.map((n) => (n === "大阪" ? "大阪駅" : n)).join("、")}、${rest}`, idx, { ...(env ?? process.env), AREA_RANGE_FROM_TO: "off" });
+  }
+  const plan = ranges.length ? null : customerAreaPlan(raw, null, env);
+  if (ranges.length) {
+    /* 上で読んだ */
   } else if (plan) {
     const names = plan.stations.map((s) => s.station).slice(0, AREA_PLAN_MAX_STATIONS);
     for (const s of plan.extra?.stations ?? []) names.push(s);
@@ -226,8 +238,26 @@ export function storeDesiredAreaStations<T extends Record<string, unknown>>(upda
   const same: AreaStoreResult<T> = { updates, changed: false, from: null, to: null, unread: [], kind: null };
   if (!updates || typeof updates.desired_area !== "string" || !desiredAreaStationsOn(env)) return same;
   const from = updates.desired_area.trim();
-  const r = desiredAreaStationsOf(from, idx, env);
   const baseOther = "other_requests" in updates ? (updates.other_requests as string | null | undefined) : (current?.other_requests as string | null | undefined);
+  // 2026-12-12 作業員S（竹内さんの答え Q3）: 区・市が両端の範囲は駅に直さず地域（区）で探す＝両区の全域（area_mode＝ward）。範囲の外に語が残る時は触らない
+  if (areaRangeFromToOn(env)) {
+    const wr = readAreaWardRange(from);
+    const rest = wr ? from.replace(wr.phrase, "").replace(/(?:なら|であれば|でしたら)?\s*(?:どこでも|どこでもいい|どこでも良い|どこでも大丈夫|OK|ok|可)(?:です)?/g, "").replace(/[、,，・\s　。]/g, "") : "x";
+    if (wr && !rest) {
+      const area = wr.display.join("・");
+      if (area === from) return same;
+      const note = updates.desired_area_note ? {} : { desired_area_note: from };
+      return { updates: { ...updates, desired_area: area, other_requests: withAreaOriginalNote(baseOther, from), area_mode: "ward", ...note }, changed: true, from, to: area, unread: [], kind: "concrete" };
+    }
+  }
+  // 竹内さんの答え Q1: 線が複数の範囲は会話の線（通勤先の駅の線・その他の要望に書いた線）を先に。決まらなければ駅の少ない1本
+  const cur = (current ?? {}) as { commute_station?: unknown; other_requests?: unknown };
+  const commute = String((updates as Record<string, unknown>).commute_station ?? cur.commute_station ?? "");
+  const contextLines = [
+    ...commute.split(/[、,，・\s]+/).flatMap((w) => STATION_LINES.get(normStation(w.replace(/駅$/, ""))) ?? []),
+    ...linesInTextGeo(String(baseOther ?? "")).flatMap((l) => l.lines),
+  ];
+  const r = desiredAreaStationsOf(from, idx, env, { contextLines });
   if (!r || r.area === from) {
     // 町か駅か決め待ちの語（堀江・新町 等）は desired_area を書き換えず、other_requests に要確認の1行だけ（統括役の頼み 12/08）
     const known = areaTownPendingWords(from);

@@ -350,8 +350,8 @@ export async function PATCH(req: NextRequest) {
   //   12/08 夕: 段は会話の入れ物の中で読む（desiredAreaStationsOnFor・外で読むと表の段が効かない）
   const areaStage = typeof fields.desired_area === "string" ? await desiredAreaStationsOnFor(supabase as unknown as SupabaseClient, { customerId: id }) : null;
   if (typeof fields.desired_area === "string" && areaStage?.on) {
-    const { data: areaCur } = await supabase.from("property_customers").select("other_requests").eq("id", id).maybeSingle();
-    const ds = await storeDesiredAreaStationsFor(supabase as unknown as SupabaseClient, "screen_edit", fields, (areaCur ?? null) as { other_requests?: unknown } | null, { ctx: areaStage.ctx });
+    const { data: areaCur } = await supabase.from("property_customers").select("other_requests, commute_station").eq("id", id).maybeSingle();
+    const ds = await storeDesiredAreaStationsFor(supabase as unknown as SupabaseClient, "screen_edit", fields, (areaCur ?? null) as { other_requests?: unknown; commute_station?: unknown } | null, { ctx: areaStage.ctx });
     if (ds.changed) Object.assign(fields, ds.updates);
   }
   // 2026-12-11 作業員D（統括役・FLOOR_PLAN_COLUMN_SYMBOLS 既定 off）: 画面の保存でも間取りの欄を記号にそろえる（文の部分は other_requests の先頭・否定の言い方は書き換えない）
