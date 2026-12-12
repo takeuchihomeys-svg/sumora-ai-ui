@@ -5,7 +5,7 @@
 //   使い方（鍵のある .env で）:
 //     --list [--stage=built_off] [--area=2通] [--owner=作業員M]      段ごとの残りの件数と上位
 //     --add --title=... [--area= --origin= --stage= --owner= --switch= --switch-default= --priority= --quote= --next= --work-log-task= --kb=a,b]
-//     --stage=<id> <新しい段> [--note=...] [--actor=作業員M] [--exam=<label> --result=<要約>] [--commit=<hash>]
+//     --stage=<id> <新しい段> [--note=...] [--actor=作業員M] [--exam=<label> --result=<要約>] [--commit=<hash>] [--owner=<持ち主>]
 //     --done-check                                                  見張り（on なのに READY の印が無い・built_off のまま7日・testing のまま3日・passed のまま3日）
 //     --import=<json> [--dry]                                        scripts/unfinished-inventory.ts --json-out の行を一括で（switch_name か work_log_task が同じ行は更新）
 //     --forecast=<id> --metric= --low= --high= ／ --map ／ --forecast-check ／ --forecast-cause ／ --no-forecast  見込み・数ごとの地図（台帳 #610・下の cmdForecast の上に説明）
@@ -129,6 +129,7 @@ async function cmdStage() {
   if (arg("commit")) patch.commits = [...new Set([...(cur.commits ?? []), arg("commit")])];
   if (arg("next")) patch.next_step = arg("next");
   if (arg("blocker")) patch.blocker = arg("blocker");
+  if (arg("owner")) patch.owner = arg("owner"); // 2026-12-12 作業員R1（統括役の頼み「台帳の持ち主を替える」・DB を手で書き換えない）
   if (flag("dry")) { console.log(JSON.stringify({ id, from: cur.stage, ...patch, note })); return; }
   const { error: e2 } = await db.from("work_items").update(patch).eq("id", id);
   if (e2) throw new Error(e2.message);
