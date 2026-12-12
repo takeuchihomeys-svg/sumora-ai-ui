@@ -439,6 +439,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PROMISE_RESTATE_MARK", defaultStage: { kind: "off" } }, // #442 同じ約束を何度も言う下書きに印（書き手の注記）
   { name: "PROMISE_KIND_WIDE", defaultStage: { kind: "off" } }, // #665 約束の種類の網の穴（見張りと B1）
   { name: "AREA_RANGE_FROM_TO", defaultStage: { kind: "off" } }, // 2026-12-12 作業員S（竹内さん 12/12・実物 b375bb14「梅田から堀江ぐらいまで」が読めずエリアに「入居時期・急ぎ」）: 「AからBまで」「A〜B」を両端をつなぐ線の間の駅＋町の表の駅に（案A・乗り換え1回まで）・ラベル無しの行の入居時期の見出し・別の欄の語をエリアに入れない関所・関所の「〜」区切り（area-range-from-to.ts）
+  { name: "AREA_LIST_LOOKBACK", defaultStage: { kind: "off" } }, // 2026-12-12 作業員S2（竹内さん 12/12「地域や駅についてちゃんと読みとる」・実物 e8154cab 7駅の列→「大物」1駅）: 空の希望エリアを1駅で埋める時、前の通（行ができる前も含む・24時間）でお客様が並べた駅の列の一部なら列で書く（area-list-lookback.ts・condition-write-arbiter-server）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

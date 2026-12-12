@@ -44,6 +44,21 @@ export function areaSectionOf(text: string | null | undefined): string {
   return sec.replace(/[^\s、,。]{1,12}?\s*(?:方面|方向|側)?\s*(?:は|も)?\s*(?:NG|ng|以外|避け|無理|嫌|いや)/g, " ");
 }
 
+/**
+ * 駅の名が物件名（建物の名）の一部か（2026-12-12 作業員S2・物差しの偽陽性）: 「ボヌール尼崎」「MAXIV尼崎」「H-maison千船」「シーズンフラッツ心斎橋イースト」の
+ *   ように、カタカナ・英字の語が間を空けずに前か後ろに付く駅の名は建物の名＝地域の希望として数えない。
+ *   ただし「JR尼崎」「メトロ心斎橋」（前の線の名）と「梅田エリア」「梅田アクセス」「難波方面」（後ろの地域の語）は駅のまま
+ */
+const NAME_PRE_OK = /^(?:JR|メトロ|Metro|METRO|OsakaMetro)$/;
+const NAME_POST_OK = /^(?:エリア|アクセス|ライン|ルート|メイン|オンリー)/;
+export function inPropertyName(raw: string, i: number, s: string): boolean {
+  const pre = raw.slice(Math.max(0, i - 12), i).match(/([ァ-ヶーA-Za-z][ァ-ヶーA-Za-z\-]*)$/)?.[1] ?? "";
+  if (pre && !NAME_PRE_OK.test(pre)) return true;
+  const post = raw.slice(i + s.length, i + s.length + 12).match(/^(?:駅)?([ァ-ヶA-Za-z][ァ-ヶーA-Za-z]*)/)?.[1] ?? "";
+  if (post && !NAME_POST_OK.test(post)) return true;
+  return false;
+}
+
 /** 文から地域の言い方を拾う（範囲 → 町 → 区 → 路線 → 駅の順・先に拾った字は後で拾わない） */
 export function areaMentionsOf(text: string | null | undefined): AreaMention[] {
   let raw = areaSectionOf(text);
@@ -80,7 +95,7 @@ export function areaMentionsOf(text: string | null | undefined): AreaMention[] {
     while (i >= 0) {
       const after = raw.slice(i + s.length, i + s.length + 1);
       // 「大阪市」「本町通り」等の語の一部・「〇〇町」の一部は駅にしない（駅と書いた時は駅）
-      const okEdge = !/[市府県]/.test(after);
+      const okEdge = !/[市府県]/.test(after) && !inPropertyName(raw, i, s);
       if (okEdge) {
         const tail = raw.slice(i + s.length, i + s.length + 12);
         const commute = /^\s*駅?\s*(?:まで|から|へ|に)\s*(?:電車|地下鉄|JR|自転車|車|バス|徒歩)?\s*で?\s*(?:約)?\s*\d{1,3}\s*分/.test(tail) || /^\s*駅?\s*(?:に|へ|まで)?\s*(?:の)?\s*(?:行き|通い|通勤|通学|アクセス|出)\s*(?:し)?\s*やす/.test(tail);

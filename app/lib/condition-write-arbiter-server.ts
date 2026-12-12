@@ -8,6 +8,27 @@ export async function applyConditionWriteArbiter(
   db: SupabaseClient,
   args: { customerId: string; writer: string; messageId?: string | null; current: Record<string, unknown> | null; updates: Record<string, unknown>; convId?: string | null },
 ): Promise<Record<string, unknown>> {
+  // 2026-12-12 作業員S2（竹内さん 12/12「地域や駅についてちゃんと読みとる」・AREA_LIST_LOOKBACK 既定 off・area-list-lookback.ts）: 空の希望エリアを1駅で埋める時、
+  //   前の通（行ができる前も含む・24時間・10通）でお客様が並べた駅の列の一部なら列で書く（実物 e8154cab: 7駅の列の後の「大物で物件はないですか？」で「大物」だけになった）
+  //   off の間は DB を読まずに何もしない（記録もしない）
+  if ((args.writer === "brain_bridge" || args.writer === "condition_brain") && typeof args.updates.desired_area === "string" && args.messageId && !String(args.current?.desired_area ?? "").trim()) {
+    try {
+      const all = await import("./area-list-lookback");
+      if (all.areaListLookbackOn()) {
+        const { data: m } = await db.from("messages").select("text, created_at, conversation_id").eq("id", args.messageId).maybeSingle();
+        const mm = (m ?? null) as { text?: string | null; created_at?: string; conversation_id?: string } | null;
+        if (mm?.conversation_id && mm.created_at) {
+          const { data: prev } = await db.from("messages").select("text").eq("conversation_id", mm.conversation_id).eq("sender", "customer")
+            .lt("created_at", mm.created_at).gte("created_at", new Date(Date.parse(mm.created_at) - 864e5).toISOString()).order("created_at", { ascending: false }).limit(10);
+          const w = all.widenFromEarlierList(args.updates.desired_area, args.current?.desired_area ?? null, mm.text ?? "", ((prev ?? []) as Array<{ text: string | null }>).map((x) => x.text));
+          if (w) {
+            console.log(JSON.stringify({ tag: "condition:area-list-lookback", writer: args.writer, convId: args.convId ?? null, from: w.from, to: w.value, n: w.stations.length }));
+            args = { ...args, updates: { ...args.updates, desired_area: w.value } };
+          }
+        }
+      }
+    } catch { /* 読み直しの失敗で書き込みを止めない */ }
+  }
   // 2026-12-05 作業員A（竹内さん 12/05 最優先・BRAIN_AREA_OWN_WORDS 既定 off）: ブレインの橋・条件ブレインが、地名の無いお客様の発言を根拠に希望エリアを書く形（30日で 5番）を止める。
   //   P4 と同じ判定（area-own-words）。off の間はログ condition:area-own-words だけ。書き手は brain_bridge・condition_brain だけ
   if ((args.writer === "brain_bridge" || args.writer === "condition_brain") && typeof args.updates.desired_area === "string" && args.messageId) {

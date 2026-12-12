@@ -264,6 +264,8 @@ async function applyBrainConditionChange(
   {
     const kept = await applyConditionWriteArbiter(db, { customerId: pcId, writer: "brain_bridge", messageId: (lastCust?.id as string | undefined) ?? null, current: pc as Record<string, unknown> | null, updates, convId });
     for (const f of Object.keys(updates)) if (!(f in kept)) { delete updates[f]; delete changedFields[f]; }
+    // 2026-12-12 作業員S2（AREA_LIST_LOOKBACK 既定 off）: 関所が希望エリアを前の通の駅の列に書き直した時はその値で書く（関所で値を変えるのはこの1つだけ）
+    if (typeof kept.desired_area === "string" && "desired_area" in updates && kept.desired_area !== updates.desired_area) { updates.desired_area = kept.desired_area; changedFields.desired_area = kept.desired_area; }
     if (Object.keys(updates).length === 0) return;
   }
 
