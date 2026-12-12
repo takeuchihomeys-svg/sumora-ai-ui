@@ -17,5 +17,19 @@ t("NG の語は希望に数えない", !areaMentionsOf("淀川方面はNG 堺筋
 t("線の前置き（中央線吉田）は線で数えない", !areaMentionsOf("中央線吉田、荒本").some((m) => m.kind === "line"));
 t("京橋行きやすい は通勤先（commute_station で受ける）", judgeAreaRead("京橋行きやすいエリア", { desired_area: "都島区", commute_station: "京橋駅" }).ok);
 t("駅の取りこぼし", !judgeAreaRead("桜川駅、長堀橋駅", { desired_area: "桜川" }).ok);
+// 2026-12-12 作業員S2: 物件名（建物の名）の中の駅の名は地域として数えない（物差しの偽陽性）
+{
+  const words = (t: string) => areaMentionsOf(t).map((m) => m.word);
+  t("ボヌール尼崎・MAXIV尼崎 は数えない", !words("ボヌール尼崎とMAXIV尼崎の空きありますか").includes("尼崎"), words("ボヌール尼崎とMAXIV尼崎の空きありますか"));
+  t("H-maison千船 は数えない", !words("H-maison千船の写真ください").includes("千船"));
+  t("シーズンフラッツ心斎橋イースト は数えない", !words("シーズンフラッツ心斎橋イースト気になってます").includes("心斎橋"));
+  t("物件名の駅だけの文は分母に入れない", judgeAreaRead("ハルカス武庫川の初期費用教えてください", { desired_area: "大物" }).noArea);
+  t("JR尼崎 は駅のまま", words("JR尼崎あたりで").includes("尼崎"), words("JR尼崎あたりで"));
+  t("梅田エリア は駅のまま", words("梅田エリアで探してます").includes("梅田"));
+  t("物件名と希望の駅が同じ文: 希望の駅だけ数える", words("アクシリア尼崎もいいですが杭瀬で探してます").join() === "杭瀬", words("アクシリア尼崎もいいですが杭瀬で探してます"));
+  t("ふつうの駅の並びはそのまま", words("千船・杭瀬・大物").length === 3);
+  t("御堂筋線or四ツ橋 の or は並べる語（959bfb80）", words("御堂筋線or四ツ橋").includes("四ツ橋"), words("御堂筋線or四ツ橋"));
+  t("リノン天王寺北（96f67a98）・レジデンス放出（ae321772）は物件名", !words("リノン天王寺北に関しては間取りが微妙").includes("天王寺") && !words("レジデンス放出の見積もりと空室状況").includes("放出"));
+}
 console.log(`area-read-judge: ${pass} ok / ${fail} ng`);
 if (fail) process.exit(1);
