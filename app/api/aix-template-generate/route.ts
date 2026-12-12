@@ -2406,6 +2406,19 @@ ${text}
         if (retryText && still.length < hits.length && !isNotACustomerReply(stripMetaNarration(retryText).text)) text = retryText;
         if (still.length > 0) console.warn(JSON.stringify({ tag: "aix-template-generate:estimate-second-left", hits: still, head: (retryText || text).slice(0, 80) }));
       }
+      // 2026-12-12 作業員R3（台帳 #120・竹内さん 12/12「推す点は1〜2点まで」・ESTIMATE_SECOND_APPEAL_COUNT 既定 off）: 物件オススメの2通目と同じ数の出口を見積書の2通目にも。
+      //   上限＋1 を超えた時だけ1回作り直し、数が減った時だけ採る（本文は書き換えない）。数え方・上限は app/lib/estimate-second-appeal-count.ts
+      try {
+        const eac = await import("@/app/lib/estimate-second-appeal-count");
+        const c0 = eac.estimateSecondAppealCountOn() ? eac.checkEstimateSecondAppealCount(text, sentMessage) : null;
+        if (c0?.over) {
+          console.warn(JSON.stringify({ tag: "aix-template-generate:estimate-second-appeal-count-retry", n: c0.n, limit: c0.limit, head: text.slice(0, 80) }));
+          const retry = await callClaude(userPrompt + eac.estimateSecondAppealRetryNote(text, c0));
+          const retryText = retry.ok && retry.text ? fixNamePlaceholderAddress(retry.text, resolvedCustomerName).text : "";
+          if (retryText && eac.checkEstimateSecondAppealCount(retryText, sentMessage).n < c0.n && !isNotACustomerReply(stripMetaNarration(retryText).text)
+            && findEstimateSecondProblems(retryText, { closing: estimateClosing, first: sentMessage }).length === 0) text = retryText;
+        }
+      } catch { /* 出口の確かめが落ちても本文はそのまま */ }
     }
 
     // ── 訴求フレーム違反の決定論ガード（生成後チェック＋1回だけ再生成）──────────
