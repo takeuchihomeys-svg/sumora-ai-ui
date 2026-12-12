@@ -88,6 +88,8 @@ export type TurnContract = {
   background?: string | null;
   /** 2026-10-16（事例 f）: 了承だけの番の、まだ果たしていない探す約束（brain-core の決まった処理）。ブレインが wait_line の時、待ちの1文を新着の形にする */
   openSearch?: string | null;
+  /** 2026-12-13 作業員W1（VIEWING_ACK_DATE_CLOSE・既定 off）: 決まった内覧がこれからの了承だけの番の日付つきの締め（viewing-ack-date-close・無ければ今の締め） */
+  viewingClose?: string | null;
   /** brain＝今の番を見たブレイン／ledger＝決定論の一覧だけ（予備） */
   source: "brain" | "ledger";
   /** 2026-10-23 優先順位の段（BRAIN_PRIORITY_STEP=on・ブレインの番だけ）: 聞かれた事・伝える事の順位と扱い（brain-priority.ts） */
@@ -540,7 +542,7 @@ export function renderTurnContractNote(c: TurnContract | null | undefined): stri
   //   10/13 レビュー: もう言った事にピックアップ・撮影の約束がある時だけ（無い番に「ピックアップの1文は可」を付けない）
   const allowance = c.alreadySaid.some((s) => promiseTopics(s).includes("pickup") || /撮影/.test(s)) ? alreadySaidAllowance() : "";
   L.push(`【🧭 この番の本質（${c.source === "brain" ? "ブレインの判断" : "依頼の一覧"}・最上位）】中身（何に答える・何を約束する・何を言わない）はここで決まる。下の場面の型・学習ルール・手本・注記は**形**（開口語・字数・言い回し・締め）だけに使い、ここと違う中身を足さない・消さない。ただし安全の線（スタッフだけが知る事・金額・空き・内覧の確定を本文で言い切らない）はここより上。`);
-  if (c.closeOnly) L.push(`- 返事の要らない番: ${closeOnlyShape()}。前にした約束・予定・日付を言い直さない${c.ackForm === "wait_line" ? "（ただし下の「了承の返事」＝待ちの形の短い1文は可）" : allowance && c.ackForm !== "receive_only" ? "（ただし下の「もう言った事」の竹内さんの形＝待ちの形のピックアップの1文は可）" : ""}。新しい約束・提案・説明を足さない（お客様が『決まったら連絡します』等と待ってと言った時は「お決まりになりましたらご連絡ください」の形・物件を送り続ける約束をしない）。`);
+  if (c.closeOnly) L.push(`- 返事の要らない番: ${closeOnlyShape(undefined, c.viewingClose)}。${c.viewingClose ? "前にした約束・予定を言い直さない（決まっている内覧の日の締めだけは書く）" : "前にした約束・予定・日付を言い直さない"}${c.ackForm === "wait_line" ? "（ただし下の「了承の返事」＝待ちの形の短い1文は可）" : allowance && c.ackForm !== "receive_only" ? "（ただし下の「もう言った事」の竹内さんの形＝待ちの形のピックアップの1文は可）" : ""}。新しい約束・提案・説明を足さない（お客様が『決まったら連絡します』等と待ってと言った時は「お決まりになりましたらご連絡ください」の形・物件を送り続ける約束をしない）。`);
   const ackLine = ackFormContractLine(c.ackForm, c.openSearch);
   if (ackLine) L.push(ackLine);
   // 2026-10-15: 了承の返事の形を決めた番は、答えの要点に前の約束の中身（ピックアップを進める・確認する）が入っていても渡さない（ack_form とぶつかる・ACK_FORM_FOLLOW=off で旧）
