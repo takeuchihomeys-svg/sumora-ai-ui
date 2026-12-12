@@ -22,7 +22,7 @@ import { areaBasesOf } from "./area-phrases";
 import { townWordStations } from "./area-town-words";
 import { stagedOnGlobal } from "./staged-global";
 import { prefOfStation } from "./station-direct";
-import { stationPoint, distanceKm, linesInText } from "./osaka-geo";
+import { stationPoint, distanceKm, linesInText, normWard } from "./osaka-geo";
 
 type Env = Record<string, string | undefined>;
 export const AREA_RANGE_FROM_TO = "AREA_RANGE_FROM_TO";
@@ -49,7 +49,12 @@ export type AreaRangeHit = {
   /** 線ごとの区間（why に出す） */
   sections: Array<{ line: string; stations: string[] }>;
   why: string;
+  /** 線の選び方（12/12 竹内さんの答え Q1）: written＝お客様が書いた線／context＝会話の線（通勤先・送った物件 等）／shortest＝決まらないので駅の少ない1本／single＝1本だけ／transfer＝乗り換え1回 */
+  lineChoice?: "written" | "context" | "shortest" | "single" | "transfer";
+  /** 選ばなかった線（元の言い方は desired_area_note に残す） */
+  otherLines?: string[];
 };
+export type AreaRangeOpts = { contextLines?: readonly string[] };
 
 const nf = (s: string) => String(s ?? "").normalize("NFKC");
 const groupMembers = (st: string): string[] => { try { return directReach(st, 0).members; } catch { return [st]; } };
@@ -97,7 +102,9 @@ function endAfter(s: string): { word: string; end: AreaRangeEnd; rest: string } 
 }
 
 const COMMUTE_AFTER = /^\s*(?:駅)?\s*(?:まで|へ|に)?\s*(?:は|も)?\s*(?:電車|地下鉄|JR|自転車|チャリ|車|バイク|バス|徒歩|歩いて|タクシー)?\s*(?:で)?\s*(?:約)?\s*\d{1,3}\s*(?:分|km|キロ)/;
-const RANGE_TAIL = /^\s*(?:駅)?\s*(?:の)?\s*(?:ぐらい|くらい|位|程度|あたり|辺り|付近|周辺|近辺|エリア|方面|の間|間)?\s*(?:ぐらい|くらい|位|程度)?\s*(まで|なら|の間|間|あたり|辺り|周辺|エリア)/;
+const RANGE_TAIL = /^\s*(?:駅)?\s*(?:の)?\s*(?:ぐらい|くらい|位|程度|あたり|辺り|付近|周辺|近辺|エリア|方面|の間|間|あいだ)?\s*(?:ぐらい|くらい|位|程度)?\s*(まで|なら|の間|間|あいだ|あたり|辺り|周辺|エリア)/;
+/** 「AとBの間」の「と」は後ろに「の間・間・あいだ」がある時だけ（「梅田と難波」の列挙は読まない・12/12 竹内さんの答え Q2） */
+const BETWEEN_TAIL = /^\s*(?:駅)?\s*(?:の)?\s*(?:間|あいだ)/;
 
 /** 線ごとの区間（A の駅と B の駅が両方ある線で一番近い組の間・両端を含む）。環状線は短い向き */
 export function sectionsBetween(a: readonly string[], b: readonly string[], lines: Record<string, string[]> = transitData().lines): Array<{ line: string; stations: string[] }> {
@@ -166,16 +173,19 @@ export function transferOneRoute(a: readonly string[], b: readonly string[], lin
 }
 
 /** 文の中の「AからBまで」「A〜B」を1つ読む（最初に読めた物）。読めなければ null */
-export function readAreaFromTo(text: string | null | undefined): AreaRangeHit | null {
-  return readAreaRanges(text, 1)[0] ?? null;
+export function readAreaFromTo(text: string | null | undefined, opts: AreaRangeOpts = {}): AreaRangeHit | null {
+  return readAreaRanges(text, 1, opts)[0] ?? null;
 }
 
 /** 文の中の範囲の言い方を全部（重ならない・前から）。「江坂〜西田辺 野田阪神〜小路 …」のように並べた区間も1つずつ */
-export function readAreaRanges(text: string | null | undefined, max = 12): AreaRangeHit[] {
+export function readAreaRanges(text: string | null | undefined, max = 12, opts: AreaRangeOpts = {}): AreaRangeHit[] {
   const raw = nf(String(text ?? ""));
   const hits: AreaRangeHit[] = [];
   let usedTo = 0;
-  for (const m of raw.matchAll(/から|[〜~～]|ー(?=[^\sー]{2})|－/g)) {
+  // 竹内さんの答え 12/12 Q1: 線が複数の時は全部の和にしない。お客様が書いた線・会話の線（opts.contextLines）があればその線、無ければ駅の少ない1本
+  const writtenLines = new Set(linesInText(raw).flatMap((l) => l.lines));
+  const ctxLines = new Set(opts.contextLines ?? []);
+  for (const m of raw.matchAll(/から|[〜~～]|ー(?=[^\sー]{2})|－|と/g)) {
     if (hits.length >= max) break;
     const i = m.index ?? 0;
     if (i < usedTo) continue;
@@ -187,15 +197,30 @@ export function readAreaRanges(text: string | null | undefined, max = 12): AreaR
     if (COMMUTE_AFTER.test(right.rest)) continue;
     // 「から」は後ろに「まで」か範囲の語がある時だけ（「梅田から近い」「家から堀江」は読まない）。〜 はそのままでよい
     if (m[0] === "から" && !RANGE_TAIL.test(right.rest)) continue;
+    // 「AとBの間」＝両端を含む間の駅（竹内さんの答え 12/12 Q2・12/02 の⑯「両方に乗り換えなし15分以内」を上書き）
+    if (m[0] === "と" && !BETWEEN_TAIL.test(right.rest)) continue;
     if (left.end.word === right.end.word) continue;
     const km = rangeEndsKm(left.end.stations, right.end.stations);
     if (km == null || km > MAX_RANGE_KM) continue; // 遠すぎる・座標の分からない端は書かない（推測しない）
     // 線を前に書いた区間（「御堂筋線梅田〜大国町」「谷町線 天満橋〜天王寺」）はその線の区間だけ（四つ橋線等の別の線を足さない・実物 79f97cea）
     const before = raw.slice(usedTo, i - left.len);
     const q = linesInText(before).filter((l) => /^\s*(?:の|で)?\s*$/.test(before.slice(l.index + l.word.length))).pop() ?? null;
+    // 「御堂筋線か谷町線で」のように並べた線は全部（会話で他の線も範囲と分かる時は足す・竹内さんの答え Q1）
+    const qLines = q ? linesInText(before).filter((l) => l === q || /^[\sかとや・、,／/]*$/.test(before.slice(l.index + l.word.length, q.index))).flatMap((l) => l.lines) : [];
     let sections = sectionsBetween(left.end.stations, right.end.stations);
-    if (q) sections = sections.filter((x) => q.lines.includes(x.line));
-    else if (!sections.length) sections.push(...transferOneRoute(left.end.stations, right.end.stations));
+    let lineChoice: AreaRangeHit["lineChoice"] = "single";
+    let otherLines: string[] = [];
+    if (q) { otherLines = sections.filter((x) => !qLines.includes(x.line)).map((x) => x.line); sections = sections.filter((x) => qLines.includes(x.line)); lineChoice = "written"; }
+    else if (!sections.length) { sections.push(...transferOneRoute(left.end.stations, right.end.stations)); lineChoice = "transfer"; }
+    else if (sections.length > 1) {
+      const all = sections;
+      const written = all.filter((x) => writtenLines.has(x.line));
+      const ctx = all.filter((x) => ctxLines.has(x.line));
+      if (written.length) { sections = written; lineChoice = "written"; }
+      else if (ctx.length) { sections = ctx; lineChoice = "context"; }
+      else { sections = [all.reduce((a, b) => (b.stations.length < a.stations.length ? b : a))]; lineChoice = "shortest"; }
+      otherLines = all.filter((x) => !sections.includes(x)).map((x) => x.line);
+    }
     if (!sections.length) continue; // 乗り換え2回以上（竹内さんの答え 12/12: 書かずに要確認）
     const stations: string[] = [];
     const push = (s: string) => { if (!stations.includes(s)) stations.push(s); };
@@ -207,9 +232,29 @@ export function readAreaRanges(text: string | null | undefined, max = 12): AreaR
     const phrase = raw.slice(q ? usedTo + q.index : i - left.len, endAt).trim();
     usedTo = endAt;
     hits.push({
-      phrase, from: left.end, to: right.end, stations, sections,
+      phrase, from: left.end, to: right.end, stations, sections, lineChoice, otherLines,
       why: `${left.end.word}から${right.end.word}まで＝両端をつなぐ線の間の駅（${sections.map((s) => `${s.line.replace(/^大阪市高速軌道/, "")} ${s.stations[0]}〜${s.stations[s.stations.length - 1]}`).join("／")}）＋両端の駅${right.end.kind === "town" || left.end.kind === "town" ? "（町は町の表の駅）" : ""}（竹内さんの決め 12/12 案A）`,
     });
   }
   return hits;
+}
+
+/**
+ * 区・市が両端の範囲（「北区から中央区まで」「北区〜中央区」「北区と中央区の間」）＝駅に直さず地域（区）で探す（竹内さんの答え 12/12 Q3「北区と中央区の全域で調べる形」）。
+ *   両端とも区・市（osaka-geo.normWard で引ける）の時だけ。駅と区が混ざる範囲（「梅田から中央区まで」）は読まない（決まっていない・推測しない）
+ */
+export type AreaWardRangeHit = { phrase: string; wards: string[]; display: string[] };
+export function readAreaWardRange(text: string | null | undefined): AreaWardRangeHit | null {
+  const raw = nf(String(text ?? ""));
+  const re = /([^\s、,，・/／()（）「」。]{1,8}?(?:区|市))\s*(から|[〜~～]|－|と)\s*([^\s、,，・/／()（）「」。]{1,8}?(?:区|市))((?:\s*(?:の)?\s*(?:ぐらい|くらい|位|程度|あたり|辺り|周辺|近辺|エリア|全域))?\s*(?:まで|なら|の間|間|あいだ|あたり|辺り|周辺|エリア|全域)?)/g;
+  for (const m of raw.matchAll(re)) {
+    const tail = m[4] ?? "";
+    if (m[2] === "から" && !tail.trim()) continue;
+    if (m[2] === "と" && !/間|あいだ/.test(tail)) continue;
+    const a = normWard(m[1].replace(/^大阪府/, "")), b = normWard(m[3]);
+    if (!a || !b || a === b) continue;
+    const wards = [a, b];
+    return { phrase: m[0].trim(), wards, display: wards.map((w) => w.replace(/^大阪市/, "")) };
+  }
+  return null;
 }
