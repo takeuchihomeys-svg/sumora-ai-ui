@@ -147,10 +147,14 @@ export function screenRouteOf(line: string, routes: readonly string[] = screenRo
 export function parseRowMarksText(text: string): Array<{ id: string; pass: boolean; brainNull: boolean; screenStop: boolean }> {
   const laneOf = new Map<string, string>();
   const pending = new Set<string>();
+  // 2026-12-12 作業員R3（統括役の頼み）: 実物の口では「レーン（…）」の行が「=== テスト「」の行より前に出る。
+  //   前は区切りで名の表を消していたので、名の表が空のまま全部のレーンを1本（""）として扱い、別のレーンの網の行で null を網の止まりと付け違えていた。
+  //   区切りでは、区切りの前に「レーン（」の行が出ていない時だけ名の表を消す（レーン1本の口・名の無い区切り）。待ちの網は区切りで消す
+  let laneFresh = false;
   const out: Array<{ id: string; pass: boolean; brainNull: boolean; screenStop: boolean }> = [];
   for (const l of text.split(/\r?\n/)) {
-    if (l.startsWith("=== テスト「")) { laneOf.clear(); pending.clear(); continue; }
-    if (l.startsWith("レーン（")) { for (const m of l.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]); continue; }
+    if (l.startsWith("=== テスト「")) { if (!laneFresh) laneOf.clear(); laneFresh = false; pending.clear(); continue; }
+    if (l.startsWith("レーン（")) { laneOf.clear(); pending.clear(); laneFresh = true; for (const m of l.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]); continue; }
     if (l.includes("本文に審査の事情") && screenRouteOf(l)) { const c = l.match(/"conversationId":"([0-9a-f]{8})/)?.[1] ?? ""; pending.add(laneOf.size ? (laneOf.get(c) ?? "") : ""); continue; }
     const r = parseRowMark(l);
     if (!r) continue;
