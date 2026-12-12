@@ -55,6 +55,15 @@ export type AreaRangeHit = {
   otherLines?: string[];
 };
 export type AreaRangeOpts = { contextLines?: readonly string[] };
+/**
+ * 2026-12-12 作業員S2（竹内さん 12/12「他の場合でもちゃんと判断できるように」・実物 cd0503c7・スイッチ AREA_RANGE_SIBLING_LINES 既定 off）:
+ *   範囲を並べた文（「江坂〜西田辺 野田阪神〜小路 玉出〜西梅田 田辺〜野江内代 九条〜深江橋 大正〜京橋 動物園前〜天神橋筋六丁目」＝地下鉄7本の区間）で、
+ *   線の決まらない区間（大正〜京橋＝環状線か長堀鶴見緑地線）は、文に「地下鉄」があるか、同じ文の他の区間が2つ以上あって全部地下鉄の線で決まった時、地下鉄の線を選ぶ
+ *   （竹内さんの決め 70d37b07「会話の流れ・お客様が書いた線から主の線」の当てはめ。旧は駅の少ない環状線を選んでいた）
+ */
+export const AREA_RANGE_SIBLING_LINES = "AREA_RANGE_SIBLING_LINES";
+export const areaRangeSiblingLinesOn = (env?: Env) => stagedOnGlobal("AREA_RANGE_SIBLING_LINES", env);
+const isMetroLine = (line: string) => /^大阪市高速軌道/.test(line);
 /** 並走の判定の距離（km）: 2本の区間の駅どうしが、どの駅からも相手の一番近い駅までこの距離以内 */
 export const PARALLEL_KM = 1.0;
 /** 2本の区間が並んで走るか（決定論・駅の座標だけ。座標の無い駅があれば並走にしない）。両端のまとまりが同じ区間どうしで呼ぶ */
@@ -196,6 +205,7 @@ export function readAreaRanges(text: string | null | undefined, max = 12, opts: 
   // 竹内さんの答え 12/12 Q1: 線が複数の時は全部の和にしない。お客様が書いた線・会話の線（opts.contextLines）があればその線、無ければ駅の少ない1本
   const writtenLines = new Set(linesInText(raw).flatMap((l) => l.lines));
   const ctxLines = new Set(opts.contextLines ?? []);
+  const alts = new Map<number, Array<{ line: string; stations: string[] }>>();
   for (const m of raw.matchAll(/から|[〜~～]|ー(?=[^\sー]{2})|－|と/g)) {
     if (hits.length >= max) break;
     const i = m.index ?? 0;
@@ -234,6 +244,7 @@ export function readAreaRanges(text: string | null | undefined, max = 12, opts: 
         const main = all.reduce((a, b) => (b.stations.length < a.stations.length ? b : a));
         sections = [main, ...all.filter((x) => x !== main && parallelSections(main.stations, x.stations))];
         lineChoice = "shortest";
+        alts.set(hits.length, all);
       }
       otherLines = all.filter((x) => !sections.includes(x)).map((x) => x.line);
     }
@@ -251,6 +262,25 @@ export function readAreaRanges(text: string | null | undefined, max = 12, opts: 
       phrase, from: left.end, to: right.end, stations, sections, lineChoice, otherLines,
       why: `${left.end.word}から${right.end.word}まで＝両端をつなぐ線の間の駅（${sections.map((s) => `${s.line.replace(/^大阪市高速軌道/, "")} ${s.stations[0]}〜${s.stations[s.stations.length - 1]}`).join("／")}）＋両端の駅${right.end.kind === "town" || left.end.kind === "town" ? "（町は町の表の駅）" : ""}（竹内さんの決め 12/12 案A）`,
     });
+  }
+  if (alts.size && areaRangeSiblingLinesOn()) {
+    const decided = hits.filter((h, k) => !alts.has(k) && (h.lineChoice === "single" || h.lineChoice === "written"));
+    const metroHint = /地下鉄|メトロ|Metro/i.test(raw) || (decided.length >= 2 && decided.every((h) => h.sections.length > 0 && h.sections.every((x) => isMetroLine(x.line))));
+    if (metroHint) for (const [k, all] of alts) {
+      const metro = all.filter((x) => isMetroLine(x.line));
+      if (!metro.length || metro.length === all.length) continue;
+      const h = hits[k];
+      const main = metro.reduce((a, b) => (b.stations.length < a.stations.length ? b : a));
+      const sections = [main, ...metro.filter((x) => x !== main && parallelSections(main.stations, x.stations))];
+      const stations: string[] = [];
+      const push = (x: string) => { if (!stations.includes(x)) stations.push(x); };
+      h.from.stations.forEach(push);
+      for (const sec of sections) sec.stations.forEach(push);
+      h.to.stations.forEach(push);
+      const secText = sections.map((x) => `${x.line.replace(/^大阪市高速軌道/, "")} ${x.stations[0]}〜${x.stations[x.stations.length - 1]}`).join("／");
+      hits[k] = { ...h, stations, sections, lineChoice: "context", otherLines: all.filter((x) => !sections.includes(x)).map((x) => x.line),
+        why: `${h.from.word}から${h.to.word}まで＝両端をつなぐ線の間の駅（${secText}・同じ文の他の区間か「地下鉄」の語から地下鉄の線）＋両端の駅（竹内さんの決め 12/12 案A・70d37b07）` };
+    }
   }
   return hits;
 }
