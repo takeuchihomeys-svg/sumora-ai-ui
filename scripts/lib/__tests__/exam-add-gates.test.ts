@@ -1,6 +1,6 @@
 // npx tsx scripts/lib/__tests__/exam-add-gates.test.ts
 // 2026-12-05 作業員D: 積む前の関所（費用0）・固まりの見張り・断った数え（scripts/lib/exam-add-gates.ts）
-import { behindGate, reachCountGate, missingBaseCopies, problemKeys, storeMismatch, staleClaimsOf, refusalLine, refusalKindOf, nightRangeOf } from "../exam-add-gates";
+import { behindGate, reachCountGate, missingBaseCopies, problemKeys, storeMismatch, staleClaimsOf, refusalLine, refusalKindOf, nightRangeOf, splitSpecMissing } from "../exam-add-gates";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, detail?: unknown) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`, detail ?? ""); } };
@@ -66,6 +66,13 @@ t("⑤ 理由の種類", refusalKindOf("積まない: 作業ツリーが origin/
   const off = storeMismatch(["q565"], cwd, (id) => store[id] ?? null, { EXAM_ADD_STORE_CHECK: "off" });
   t("⑥ EXAM_ADD_STORE_CHECK=off で止める", !off.missing.length && !off.clash.length);
   t("⑥ 断りの種類", refusalKindOf("積まない: 問題の置き場の食い違い: 作業ツリーの problems.json に無い q565（置き場にだけ有る q565＝作業ツリーが古い）") === "問題の置き場");
+}
+// 2026-12-12 作業員C: spec に無い問題を「main でも外された」と「作業ツリーが古い」に分ける（12/11 晩 q435・q147）
+{
+  const r = splitSpecMissing(["q435", "q147", "q630"], new Set(["q001", "q630"]));
+  t("⑦ main の spec に無い q435・q147 は退いた・main に有る q630 は作業ツリーが古い", JSON.stringify(r) === JSON.stringify({ retired: ["q435", "q147"], stale: ["q630"] }), r);
+  t("⑦ main の spec が読めない時は全部「古い」（今まで通り断る）", JSON.stringify(splitSpecMissing(["q435"], null)) === JSON.stringify({ retired: [], stale: ["q435"] }) && splitSpecMissing(["q435"], new Set()).stale.length === 1);
+  t("⑦ 無ければ空", splitSpecMissing([], new Set(["q1"])).retired.length === 0);
 }
 console.log(`\nexam-add-gates: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
