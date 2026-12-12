@@ -11,7 +11,7 @@
 // 実行: npx tsx --env-file=.env.local scripts/audit-prevaix-boundary-v2.ts [--days=30] [--list]
 //   ⚠ 本番 DB の読み（会話ごとの文）＝夜だけ（22〜8時）。--anytime で外す
 import { createClient } from "@supabase/supabase-js";
-import { boundariesFor, boundaryExpect, prevAixOf, ESTIMATE_TURN_RE, type BoundaryFacts } from "../app/lib/aix-boundary";
+import { boundariesFor, boundaryExpect, prevAixOf, ESTIMATE_TURN_RE, estimateTurnNarrowText, type BoundaryFacts } from "../app/lib/aix-boundary";
 import { checkPromiseFlowOf, CHECK_PROMISE_RE } from "../app/lib/check-promise-flow";
 import { pickupPromiseFlowOf } from "../app/lib/pickup-promise-flow";
 import { analyzeSumoraForm } from "../app/lib/condition-format";
@@ -22,6 +22,8 @@ import { TEST_ONLY_CONVERSATION_IDS } from "../app/lib/test-conversations";
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const DAYS = Number(arg("days", "30"));
 const LIST = process.argv.includes("--list");
+const DUMP = process.argv.includes("--dump");
+const dumps: string[] = [];
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, (process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!);
 type Row = { conversation_id: string; created_at: string; actual_aix_type: string | null; conversation_status: string | null };
 type Msg = { sender: string; text: string | null; created_at: string; is_aix_generated: boolean | null };
@@ -32,6 +34,9 @@ const BROUGHT_STRICT = /https?:\/\/|物件名|^\s*\[画像\]\s*【(?:物件の�
 const EST_PROMISE = /(?:御|お)見積(?:書|り)?[^。！\n]{0,20}(?:お送り|作成|ご連絡)/;
 const POST_APPLY_TEXT = /賃貸借契約書|印鑑(?:登録)?証明|重要事項説明|審査(?:に|が)?(?:通過|承認|通り)|契約書類|ご契約日|お申込(?:み)?(?:頂き|いただき)ありがとう/;
 let skippedPost = 0;
+/** ESTIMATE_TURN_RE と同じ語（スイッチに依らない決まった読み） */
+const EST_WORD = new RegExp(ESTIMATE_TURN_RE.source);
+const narrowStat = { pressed: 0, pressedWord: 0, dropPressed: [] as string[], estRows: 0, estRowsHit: 0, removed: 0, removedHit: 0, removedList: [] as string[] };
 const OLD = new Set(["estimate_vs_check_prev_none", "estimate_vs_check_prev_check", "pickup_ack_not_ready"]);
 const NEW = new Set(["estimate_vs_check_v2_origin", "estimate_vs_check_v2_promise", "pickup_ack_v2_conditions"]);
 const PAIR: Record<string, string> = { estimate_vs_check_prev_none: "estimate_vs_check_v2_origin", estimate_vs_check_prev_check: "estimate_vs_check_v2_promise", pickup_ack_not_ready: "pickup_ack_v2_conditions" };
@@ -86,7 +91,19 @@ const PAIR: Record<string, string> = { estimate_vs_check_prev_none: "estimate_vs
     const prevAix = prevAixOf(aixRows, t);
     const lastEstAix = Math.max(0, ...aix.filter((a) => a.aix_type === "estimate_sheet" || a.aix_type === "property_check_result").map((a) => Date.parse(String(a.sent_at))));
     const estOpen = ms.some((m) => m.sender !== "customer" && !m.is_aix_generated && Date.parse(m.created_at) > lastEstAix && t - Date.parse(m.created_at) <= 21 * 864e5 && EST_PROMISE.test(String(m.text ?? "")));
-    const ctx = { checkScene, pickupScene, customerAsked: /[?？]|ですか|ますか|でしょうか|教えて/.test(burst), prevAixOn: true, prevAix, estimateTurn: ESTIMATE_TURN_RE.test(burst) || estOpen };
+    // PREVAIX_ESTIMATE_NARROW: 語の読みを今（wordOld）と狭めた物（wordNarrow）の両方で出す（env に依らず決まった正規表現で）
+    const wordOld = EST_WORD.test(burst), wordNarrow = EST_WORD.test(estimateTurnNarrowText(burst));
+    const ctx = { checkScene, pickupScene, customerAsked: /[?？]|ですか|ますか|でしょうか|教えて/.test(burst), prevAixOn: true, prevAix, estimateTurn: wordOld || estOpen };
+    {
+      // 落とす数の見張り（行に関わらず全部の番）: スタッフが 見積書送る・物件確認した を押した番（実際の AIX か、次のお客様の発言までの AIX の文に見積）で、語の読みだけが今は当たり狭めると外れる番
+      const after = (M.get(r.conversation_id) ?? []).filter((m) => Date.parse(m.created_at) > t + 1000 && Date.parse(m.created_at) - t <= 864e5);
+      const nc = after.findIndex((m) => m.sender === "customer");
+      const aixEst = (nc < 0 ? after : after.slice(0, nc)).some((m) => m.sender !== "customer" && m.is_aix_generated && /見積/.test(String(m.text ?? "")));
+      const pressed = r.actual_aix_type === "estimate_sheet" || r.actual_aix_type === "property_check_result" || aixEst;
+      if (pressed) { narrowStat.pressed++; if (wordOld) narrowStat.pressedWord++; }
+      if (pressed && wordOld && !wordNarrow && !estOpen) narrowStat.dropPressed.push(`${r.conversation_id.slice(0, 8)} ${r.created_at.slice(5, 16)} 実=${r.actual_aix_type ?? "返信"}${aixEst ? "・AIX の文に見積" : ""}`);
+    }
+    const narrowRemoves = wordOld && !wordNarrow && !estOpen;
     const oldIds = boundariesFor({ ...ctx, v2On: false }).map((b) => b.id).filter((id) => OLD.has(id));
     const newIds = boundariesFor({ ...ctx, v2On: true }).map((b) => b.id).filter((id) => NEW.has(id));
     if (!oldIds.length && !newIds.length) continue;
@@ -105,8 +122,28 @@ const PAIR: Record<string, string> = { estimate_vs_check_prev_none: "estimate_vs
     const conditionsReady = tiersSearchReady(tiers).ready;
     const facts: BoundaryFacts = { roomOrigin, checkOpen, conditionsReady };
     const actual = r.actual_aix_type ?? "返信";
+    if (DUMP && oldIds.some((o) => o.startsWith("estimate_vs_check"))) {
+      // 見積の行が当たった番の、出した訳（語／約束）・お客様の連投・スタッフのその後の文（次のお客様の発言まで・24時間）を目で読む
+      const after = (M.get(r.conversation_id) ?? []).filter((m) => Date.parse(m.created_at) > t + 1000 && Date.parse(m.created_at) - t <= 864e5);
+      const nextCust = after.findIndex((m) => m.sender === "customer");
+      const staffAfter = (nextCust < 0 ? after : after.slice(0, nextCust)).filter((m) => m.sender !== "customer").map((m) => `${m.is_aix_generated ? "AIX:" : ""}${String(m.text ?? "")}`);
+      const why = `${wordOld ? `語「${burst.match(EST_WORD)?.[0]}」` : ""}${estOpen ? "約束" : ""}`;
+      const mask = (s: string) => s.replace(/[^\s、。！!]{1,10}(?:さん|様)/g, "〇〇さん").replace(/https?:\/\/\S+/g, "<URL>").replace(/0\d{1,3}-?\d{2,4}-?\d{3,4}/g, "<番号>").replace(/\s+/g, " ");
+      dumps.push(`### ${r.conversation_id.slice(0, 8)} ${r.created_at.slice(5, 16)} ${oldIds.join(",")} 訳=${why} 直前AIX=${prevAix} 実=${actual} 事実=${JSON.stringify(facts)}\n  客: ${mask(burst).slice(0, 160)}\n  店: ${mask(staffAfter.join(" ／ ")).slice(0, 220) || "（なし）"}`);
+    }
     for (const o of oldIds) {
       const nId = PAIR[o];
+      if (o.startsWith("estimate_vs_check")) {
+        // 狭めると見積の行が外れる番: V2 の行の向きが実際と合っていた（＝外すと損）／合っていなかった（＝外して得）
+        const en0 = boundaryExpect(nId, facts);
+        narrowStat.estRows++; if (en0 === actual) narrowStat.estRowsHit++;
+        if (narrowRemoves) {
+          narrowStat.removed++; if (en0 === actual) narrowStat.removedHit++;
+          const mask = (s: string) => s.replace(/[^\s、。！!]{1,10}(?:さん|様)/g, "〇〇さん").replace(/https?:\/\/\S+/g, "<URL>").replace(/\s+/g, " ");
+          const m0 = burst.match(EST_WORD); const at = m0?.index ?? 0;
+          narrowStat.removedList.push(`${en0 === actual ? "！合っていた" : "  "} ${r.conversation_id.slice(0, 8)} ${r.created_at.slice(5, 16)} ${nId} V2→${en0 ?? "決まらない"} 実→${actual} 語の前後「${mask(burst.slice(Math.max(0, at - 20), at + 25))}」`);
+        }
+      }
       const eo = boundaryExpect(o, facts), en = boundaryExpect(nId, facts);
       tally[o] ??= { n: 0, oldHit: 0, newHit: 0, newNull: 0, acts: {} };
       const x = tally[o]; x.n++; x.acts[actual] = (x.acts[actual] ?? 0) + 1; if (eo === actual) x.oldHit++; if (en === actual) x.newHit++; if (en == null) x.newNull++;
@@ -118,4 +155,8 @@ const PAIR: Record<string, string> = { estimate_vs_check_prev_none: "estimate_vs
   for (const [k, v] of Object.entries(tally)) console.log(`${k} → ${PAIR[k]} | ${v.n} | ${v.oldHit} | ${v.newHit} | ${v.newNull} | 実際: ${Object.entries(v.acts).sort((a, b) => b[1] - a[1]).map(([a, n]) => `${a} ${n}`).join("・")}`);
   console.log("食い違い（＋＝V2 だけ合う・－＝旧だけ合う）:");
   console.log(diffs.join("\n"));
+  console.log(`\nPREVAIX_ESTIMATE_NARROW（語の読みを狭める）: スタッフが見積書・物件確認したを押した番 ${narrowStat.pressed}（語で当たる ${narrowStat.pressedWord}）のうち狭めると落とす番 ${narrowStat.dropPressed.length}${narrowStat.dropPressed.length ? "\n  " + narrowStat.dropPressed.join("\n  ") : ""}`);
+  console.log(`見積の行（V2）が当たる番 ${narrowStat.estRows}（向きが実際と合う ${narrowStat.estRowsHit}）→ 狭めると外れる番 ${narrowStat.removed}（そのうち合っていた ${narrowStat.removedHit}）→ 残る番 ${narrowStat.estRows - narrowStat.removed}（合う ${narrowStat.estRowsHit - narrowStat.removedHit}）`);
+  console.log(narrowStat.removedList.join("\n"));
+  if (DUMP) console.log(`\n見積の行が当たった番（${dumps.length}）:\n${dumps.join("\n")}`);
 })().catch((e) => { console.error(e); process.exit(1); });

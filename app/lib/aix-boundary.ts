@@ -6,6 +6,7 @@
 //     q059・q069（Claude の確かめ）: 一般的な流れ・広告の仕組みの説明は返信で答える（物件確認した ではない）
 //   ブレインには材料の1行で渡す（答えの規則ではない・判断は上書きしない）。MATERIAL_PRIORITY の控えの行（キー aix_boundary）に乗せる。
 //   スイッチ AIX_BOUNDARY_LINE: 既定 off（材料に入れない）／on
+import { FORM_LABEL_RE, TEMPLATE_ECHO_RE } from "./reply-context"; // 2026-12-13 作業員W1（PREVAIX_ESTIMATE_NARROW）
 export function aixBoundaryLineOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   // 2026-12-01 作業員A（統括役の決め）: 段階の名簿で読む（本番で pct を入れられる）。画面からも読まれ得るので switch-stage を import せず、サーバーで置かれる
   //   globalThis.__switchStagedOn の口を使う（company-facts と同じ）。口が無い所は今までと同じ env の =on だけ（既定 off）
@@ -32,8 +33,31 @@ export function prevAixOf(rows: ReadonlyArray<{ aix_type?: string | null; create
   for (const r of rows) { const ms = Date.parse(String(r.created_at ?? "")); if (!r.aix_type || !Number.isFinite(ms) || ms > beforeMs) continue; if (!best || ms > best.ms) best = { t: r.aix_type, ms }; }
   return best?.t ?? "なし";
 }
+/**
+ * 2026-12-13 作業員W1（統括役の頼み・PREVAIX_ESTIMATE_NARROW・既定 off）: 見積の番の語の読みを狭める。
+ *   30日で見積の2行（v2_origin 49・v2_promise 28）が当たった77番のスタッフの返信を目で読むと、語で当たった番の多くは見積の依頼ではなかった:
+ *     ・条件フォームの項目名「⑦【初期費用の限度額】⇒」（語「初期費用」で当たる・スタッフは最初の挨拶＋探す約束の返信）
+ *     ・物件探しの条件としての初期費用（「初期費用ゼロの物件ありますか」「初期費用を安く済ませたくて」「初期費用50000円くらいの物件」→スタッフは探す約束）
+ *   この2つだけを語の読みの前に剥がす（reply-context の FORM_LABEL_RE と同じ項目名・TEMPLATE_ECHO_RE＝貼り返したフォームの雛形）。
+ *   残す物: 「この物件の初期費用教えて」「お見積もりどうなりますか」「ここはいくらくらい」＝竹内さん 12/12 b7836765「送った物件の初期費用はいくら？は基本は見積書」の番。
+ *   見積の約束がまだ（estimatePromisedUnfulfilled）の側は触らない（向きは合っていて、ずれは押す時刻）。
+ */
+export function prevAixEstimateNarrowOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("PREVAIX_ESTIMATE_NARROW", env, { kind: "off" }) : (env.PREVAIX_ESTIMATE_NARROW ?? "").trim().toLowerCase() === "on";
+}
+/** 物件探しの条件としての初期費用（安く・抑え・ゼロ・○万円くらいの物件）。見積の依頼ではない */
+export const ESTIMATE_COND_COST_RE = /(?:でき(?:る)?(?:だけ|限り)|なるべく|極力)?初期費用(?:は|を|が|も)?\s*(?:でき(?:る)?(?:だけ|限り)|なるべく|極力|かなり)?\s*(?:安[いくめ]|抑え|少な[いく]|低[いく]|ゼロ|0円|０円|無し|なし|無料|かから|最低限)[^。！？!?\n]{0,15}|初期費用\s*[0-9０-９][0-9０-９.,，]*\s*(?:万|円)[^。！？!?\n]{0,12}?(?:くらい|位|程度|以内|まで|以下)[^。！？!?\n]{0,10}/g;
+/** 見積の番の語を読む前に、条件フォームの項目名・貼り返しの雛形・条件としての初期費用を剥がす（PREVAIX_ESTIMATE_NARROW の時だけ使う） */
+export function estimateTurnNarrowText(text: string): string {
+  return String(text ?? "").replace(TEMPLATE_ECHO_RE, " ").replace(FORM_LABEL_RE, " ").replace(ESTIMATE_COND_COST_RE, " ");
+}
+/** 見積の番の語の読み。PREVAIX_ESTIMATE_NARROW=on の時だけ test() が estimateTurnNarrowText を通す（brain-core は ab.ESTIMATE_TURN_RE.test(…) のまま・行を足さない） */
+class EstimateTurnRe extends RegExp {
+  test(s: string): boolean { return super.test(prevAixEstimateNarrowOn() ? estimateTurnNarrowText(String(s ?? "")) : String(s ?? "")); }
+}
 /** 見積か確認の番か（お客様の通に見積・費用の語がある・見積の約束がまだ・確認の場面がある）。直前の AIX の行はこの番だけ */
-export const ESTIMATE_TURN_RE = /見積|初期費用|費用|いくら|おいくら/;
+export const ESTIMATE_TURN_RE: RegExp = new EstimateTurnRe("見積|初期費用|費用|いくら|おいくら");
 /** 境目の表（左の AIX と右＝隣の AIX か返信。when の時は take） */
 export const AIX_BOUNDARIES: readonly Boundary[] = [
   { id: "check_ack_wait", aix: "property_check_result", vs: "返信", when: "お客様が送ってきた物件の確認を約束済み・結果はまだ・お客様はお礼／了承だけ", take: "返信は書かず、確認の結果が揃ったら AIX【物件確認した】", source: "竹内さんの決め 11/25 ①・#744 13/14" },
