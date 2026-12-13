@@ -53,8 +53,23 @@ export function estimateTurnNarrowText(text: string): string {
   return String(text ?? "").replace(TEMPLATE_ECHO_RE, " ").replace(FORM_LABEL_RE, " ").replace(ESTIMATE_COND_COST_RE, " ");
 }
 /** 見積の番の語の読み。PREVAIX_ESTIMATE_NARROW=on の時だけ test() が estimateTurnNarrowText を通す（brain-core は ab.ESTIMATE_TURN_RE.test(…) のまま・行を足さない） */
+/**
+ * 2026-12-13 作業員W1（統括役の頼み・竹内さん 12/13 昼の答え・87ff68e1 10/20 の決定）: 型 D＝お客様が他社の見積書（画像・リンク）を見せて「ここより安くなりますか」と聞いた番は相見積もりの依頼で、
+ *   **返信**（他社より抑えた最大限割引の御見積書を作る約束＋申込への背中押し）で受ける。見積の行（見積書送る／物件確認した の境目）の番にしない。
+ *   （同日未明の「【見積書送る】」の答え c3766871 は取り消し・退役済み）
+ *   両方そろう時だけ: ① 他社の見積の物（画像の読みの【見積書…】・「見積書 https://…」のリンク・他社／別の会社の見積）② 安くなるかの問い（ここより・この金額より・頑張れ・安くなるなら・値引き など）
+ */
+export const COMPETITOR_ESTIMATE_RE = /\[画像\]\s*【見積書[^】\n]{0,12}】|見積(?:書|もり|り)\s*[:：]?\s*(?:<URL>|https?:\/\/)|(?:他社|他の(?:不動産|会社|業者)|別の(?:不動産|会社|業者))(?:さん)?[^。！？!?\n]{0,15}見積/;
+export const BARGAIN_ASK_RE = /(?:ここ|こちら|この金額|この値段|この見積(?:書|もり|り)?|他社(?:さん)?|そこ)より[^。！？!?\n]{0,12}(?:安|頑張|抑え|下げ|下が)|頑張(?:れ|って)(?:たり|ます|ません|ない|もらえ|頂け|いただけ)|安く(?:なり|なる|なら|でき|して)|値引き?|値下げ|(?:もっと|さらに|更に)(?:安|下が|下げ|抑え)/;
+/** 型 D（他社の見積書を見せて安くなるか）の番か */
+export function isCompetitorEstimateBargain(text: string): boolean { const s = String(text ?? ""); return COMPETITOR_ESTIMATE_RE.test(s) && BARGAIN_ASK_RE.test(s); }
 class EstimateTurnRe extends RegExp {
-  test(s: string): boolean { return super.test(prevAixEstimateNarrowOn() ? estimateTurnNarrowText(String(s ?? "")) : String(s ?? "")); }
+  test(s: string): boolean {
+    const t = String(s ?? "");
+    if (!prevAixEstimateNarrowOn()) return super.test(t);
+    if (isCompetitorEstimateBargain(t)) return false; // 型 D は返信（87ff68e1）
+    return super.test(estimateTurnNarrowText(t));
+  }
 }
 /** 見積か確認の番か（お客様の通に見積・費用の語がある・見積の約束がまだ・確認の場面がある）。直前の AIX の行はこの番だけ */
 export const ESTIMATE_TURN_RE: RegExp = new EstimateTurnRe("見積|初期費用|費用|いくら|おいくら");
