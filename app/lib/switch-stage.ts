@@ -413,6 +413,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_CATALOG_BOUNDARY_NOTES", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（#688・竹内さん 11/25「ここ大切に」）: AIX の一覧に隣の AIX との境目の1行（物件あった＝御見積書同封・確認の結果の後の探す約束・幅の候補日から時刻を選んだ＝待ち合わせ）。⚠ 一覧の文が変わる＝pct の間はキャッシュの前置きが2通り
   { name: "PROMISE_STALE_CHECK_SKIP", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（#688 根本③・統括役の決め）: 確認（＋見積）の約束を 物件確認した の結果で返した後の探す約束の番は、古い確認・見積の約束を先にしない（aix-task-link・pickupAfterCheckResult）
   { name: "VIEWING_MEETING_RANGE_PICK", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（#688 根本③・統括役の決め）: 幅の候補日の中の時刻・「その時間帯で」を選んだ番は signal:viewing_flow_meeting_too_early で内覧調整に戻さない（viewing-range-pick.ts）
+  { name: "VIEWING_DECL_POSSIBLE_REASON", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W2（統括役・根本点検 A2b）: こちらの「12/18日16:00よりお部屋ご案内可能ですので2部屋ご案内させていただきます」の「可能ですので」（言い切りの理由）を打診の語として外さず、内覧の確定の宣言と読む（viewing-premature.findStaffViewingDeclaration・段の読み・台帳・出口の免除が同じ値を見る）
   { name: "ESTIMATE_CHECK_FIRST", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さんの決め a092eb66・棚卸し）: 確認＋見積の約束の残り／7日以内にこちらが送り・確かめていない部屋の見積の依頼は【物件確認した】が先（estimate-check-first.ts）
   { name: "BRAIN_DEMOTE_CHECK_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さん 7c426287「確認の約束はブレインにまかせてよい」）: ブレインの依頼に確認の約束が無い番は check_question で書き換えない（check-question-brain-first.checkQuestionKeepSrc）
   { name: "BRAIN_CHECK_RESULT_TURN", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（確認の札の材料の1行・check-tag.ts・記録 facts.checkTag/digest.ck は常に）
