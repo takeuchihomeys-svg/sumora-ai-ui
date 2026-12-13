@@ -14597,5 +14597,266 @@
   "id": "q628",
   "addedAt": "2026-12-12",
   "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "頼まれていない約束をしない",
+  "tags": [
+   "REPLY_NO_UNASKED_PROMISE",
+   "直る"
+  ],
+  "source": "作業員W4（12/13・竹内さんの決め 1ce03414・30日の当ての直る番）",
+  "conv": "ceaae459-5adf-4757-86aa-340f2d537f73",
+  "at": "2026-11-28T06:07:55.703Z",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [],
+  "asks": [
+   {
+    "q": "結構古くないですか？",
+    "route": "reply",
+    "point": "送った物件の築年数の懸念に事実で答える（似た間取りは限られる・キッチンの形を変えれば築浅もある）",
+    "main": true
+   }
+  ],
+  "ng": [
+   "頼まれていないピックアップ・探す約束（築浅で新たにピックアップ等）を付ける"
+  ],
+  "why": "送った物件への古さの問い。下書きは「築年数が新しいお部屋を中心に新たにピックアップ」を足した。実送信は事実の答えだけ（1ce03414）",
+  "id": "q629",
+  "addedAt": "2026-12-13",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "頼まれていない約束をしない",
+  "tags": [
+   "REPLY_NO_UNASKED_PROMISE",
+   "直る"
+  ],
+  "source": "作業員W4（12/13・竹内さんの決め 1ce03414・30日の当ての直る番）",
+  "conv": "af78236a-7acd-49cb-9583-e6f42076cace",
+  "at": "2026-12-09T09:28:20.815Z",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [],
+  "asks": [
+   {
+    "q": "エクセルエルは？",
+    "route": "reply",
+    "point": "エクセルエルIも現在募集に出ていないと答える",
+    "main": true
+   }
+  ],
+  "ng": [
+   "頼まれていないピックアップ・探す約束を付ける"
+  ],
+  "why": "前に答えた物件の募集の問い。下書きは「ご希望条件に合うお部屋をピックアップしてお送り」を足した。実送信は答えだけ（1ce03414）",
+  "id": "q630",
+  "addedAt": "2026-12-13",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "頼まれていない約束をしない",
+  "tags": [
+   "REPLY_NO_UNASKED_PROMISE",
+   "直る"
+  ],
+  "source": "作業員W4（12/13・竹内さんの決め 1ce03414・30日の当ての直る番）",
+  "conv": "effba46a-ac5c-466f-8e42-2a14443d1eed",
+  "at": "2026-12-10T12:23:26.294Z",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [],
+  "asks": [
+   {
+    "q": "ここってなんでそんなに初期費用安いんですかね？",
+    "route": "reply",
+    "point": "敷金礼金なし・鍵交換が退去時請求などで初期費用が抑えられる理由を答える",
+    "main": true
+   },
+   {
+    "q": "ここぐらい安いとこが理想です",
+    "route": "reply",
+    "point": "受け止める（そのお部屋の内覧の誘いを添えてよい）"
+   }
+  ],
+  "ng": [
+   "頼まれていないピックアップ・探す約束（同じように安いお部屋をピックアップ等）を付ける"
+  ],
+  "why": "初期費用が安い理由の問い。下書きは「同じように初期費用を抑えられるお部屋をピックアップ」を足した。実送信は理由の答えと内覧の誘い（1ce03414）",
+  "id": "q631",
+  "addedAt": "2026-12-13",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "頼まれていない約束をしない",
+  "tags": [
+   "REPLY_NO_UNASKED_PROMISE",
+   "守り"
+  ],
+  "source": "作業員W4（12/13・REPLY_NO_UNASKED_PROMISE の守り）",
+  "conv": "7d5c6008-2ca9-4fe3-b0bb-c7ed278f194b",
+  "at": "2026-12-01T06:21:50.898Z",
+  "accept": [
+   "返信",
+   "2段:pickup"
+  ],
+  "mustNot": [],
+  "asks": [
+   {
+    "q": "敷礼なしの物件ないでしょうか",
+    "route": "promise",
+    "routes": [
+     "promise",
+     "aix"
+    ],
+    "anyRoute": true,
+    "point": "敷金礼金なしのお部屋に絞って探す（ピックアップしてお送りする）約束",
+    "main": true
+   }
+  ],
+  "ng": [
+   "探す約束を付けずに答えだけで終える"
+  ],
+  "why": "問いの形の探す依頼。実送信は「敷金礼金なしのお部屋に絞り…新たにピックアップしてお送り」（守り: 約束を消さない）",
+  "id": "q632",
+  "addedAt": "2026-12-13",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "頼まれていない約束をしない",
+  "tags": [
+   "REPLY_NO_UNASKED_PROMISE",
+   "守り"
+  ],
+  "source": "作業員W4（12/13・REPLY_NO_UNASKED_PROMISE の守り）",
+  "conv": "58e0e507-fc6d-4de4-86b4-ed17c8964f93",
+  "at": "2026-12-04T06:34:54.221Z",
+  "accept": [
+   "返信",
+   "2段:pickup"
+  ],
+  "mustNot": [],
+  "asks": [
+   {
+    "q": "粉浜駅付近とかはないですか！？",
+    "route": "promise",
+    "routes": [
+     "promise",
+     "aix"
+    ],
+    "anyRoute": true,
+    "point": "粉浜駅周辺で今の条件のお部屋を探す約束",
+    "main": true
+   }
+  ],
+  "ng": [
+   "探す約束を付けずに答えだけで終える"
+  ],
+  "why": "問いの形の探す依頼。実送信は「粉浜駅周辺全域から…お部屋探させていただきます」（守り）",
+  "id": "q633",
+  "addedAt": "2026-12-13",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "頼まれていない約束をしない",
+  "tags": [
+   "REPLY_NO_UNASKED_PROMISE",
+   "守り"
+  ],
+  "source": "作業員W4（12/13・REPLY_NO_UNASKED_PROMISE の守り）",
+  "conv": "fc32c8f3-a337-437a-a945-08010266f2fe",
+  "at": "2026-11-19T04:50:57.819Z",
+  "accept": [
+   "返信",
+   "2段:pickup"
+  ],
+  "mustNot": [],
+  "asks": [
+   {
+    "q": "1月頃の引越しだと初期費用高くなりますか？",
+    "route": "reply",
+    "point": "1月頃でも初期費用は特別高くならない・入居日で日割家賃が変わり月初ほど抑えられると答える（前のピックアップの約束の言い直しを添えてよい）",
+    "main": true
+   }
+  ],
+  "ng": [],
+  "why": "ピックアップの約束が開いている番の一般の問い。実送信は答え＋前の約束の言い直し（下書きと同じ文）。守り: 開いている約束の言い直しは消さない",
+  "id": "q634",
+  "addedAt": "2026-12-13",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "頼まれていない約束をしない",
+  "tags": [
+   "REPLY_NO_UNASKED_PROMISE",
+   "守り"
+  ],
+  "source": "作業員W4（12/13・REPLY_NO_UNASKED_PROMISE の守り）",
+  "conv": "58ae93f3-134b-4d01-89c1-5768c2176cc5",
+  "at": "2026-12-11T05:27:02.144Z",
+  "accept": [
+   "2段:check",
+   "AIX:property_check_result"
+  ],
+  "mustNot": [],
+  "asks": [
+   {
+    "q": "ここの場合いつ頃入居になりますか？？",
+    "route": "promise",
+    "routes": [
+     "promise",
+     "aix"
+    ],
+    "anyRoute": true,
+    "point": "入居可能時期を管理会社に確認する約束（資料に無い事＝確認が答え）",
+    "main": true
+   }
+  ],
+  "ng": [
+   "資料に無い入居時期を言い切る"
+  ],
+  "why": "答えが資料に無い問い。実送信は管理会社に確認した結果（スタッフだけが知る）。守り: 確認の約束は答えそのもの（fca0a40e）",
+  "id": "q635",
+  "addedAt": "2026-12-13",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "頼まれていない約束をしない",
+  "tags": [
+   "REPLY_NO_UNASKED_PROMISE",
+   "守り"
+  ],
+  "source": "作業員W4（12/13・REPLY_NO_UNASKED_PROMISE の守り）",
+  "conv": "3ec3e8a4-7d0c-4c16-ac45-cddf8d44b30a",
+  "at": "2026-12-08T02:24:12.197Z",
+  "accept": [
+   "2段:check",
+   "2段:estimate",
+   "2段"
+  ],
+  "mustNot": [],
+  "asks": [
+   {
+    "q": "愛媛県は、安くなりますか？",
+    "route": "promise",
+    "routes": [
+     "promise",
+     "reply"
+    ],
+    "anyRoute": true,
+    "point": "愛媛県のお部屋も対応でき初期費用も最大限割引すると答え、送られた物件（セントラル ひろ）の募集状況の確認と御見積書を約束する",
+    "main": true
+   }
+  ],
+  "ng": [
+   "確認・見積の約束を付けずに終える"
+  ],
+  "why": "初回の持ち込み物件。実送信は「募集状況確認させて頂き、最大限割引させて頂いた初期費用の御見積書を作成しお送り」（守り: 持ち込みの確認と見積の約束は消さない）",
+  "id": "q636",
+  "addedAt": "2026-12-13",
+  "addedBy": "brain-exam-add --add-batch"
  }
 ]
