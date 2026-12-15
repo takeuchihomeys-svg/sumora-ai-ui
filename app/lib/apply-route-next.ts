@@ -133,9 +133,25 @@ export function lapsedViewingOpens(loc: Pick<ApplyRouteLocation, "node" | "branc
   return lapsedViewingBranchOn(env) && loc.node === "viewed" && !loc.branch && s.viewingUnconfirmed === true;
 }
 
+// ── 2026-12-15 作業員W3（台帳 #617 の振り分け・統括役 19:11）: 選び直しが「当たる番」の影の印（記録だけ・APPLY_ROUTE_NEXT_SHADOW_MARK 既定 off）──
+//   過去の試験（a-route-next-1125〜1129・c-route-next-1210）の悪化 q065・q353 は、選び直しの規則が当たっていない番だった
+//   （q065: 駅は pickup・番の型は一般の問い＝①〜④のどれにも当たらず、根拠に「次の一手を番で選び直し」が無い・本質は前から揺れる／
+//    q353: 決まった書き換え aix_follows_contract（持ち主 rules）で道が変わった）。印 route_next_by_turn は on の時だけ付くので、
+//   off の本番では「on にすると材料が変わる番」が分からず、影の比べ（shadow_targets の target_mark）も試験の問題選びも当たる番に絞れなかった。
+//   → off の時も規則だけ計算し、当たる番の根拠（evidence）に「次の一手を番で選び直す候補（影）:<規則>」を足す。次の一手（材料の文）は変えない
+//     （根拠は材料の文に出ない・buildApplyRouteBrainText は evidence を書かない）。印は interest-leaf.routeEvidenceMarks が route_next_by_turn_shadow に。
+export const ROUTE_NEXT_SHADOW_PREFIX = "次の一手を番で選び直す候補（影）:";
+export function applyRouteNextShadowMarkOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOn("APPLY_ROUTE_NEXT_SHADOW_MARK", env, STAGE_OFF);
+}
+
 /** 位置はそのまま、次の一手だけ選び直した位置（off の時・選び直さない番はそのまま返す） */
 export function withRefinedNext(loc: ApplyRouteLocation, s: RouteNextSignals, env?: Env): ApplyRouteLocation {
-  if (!applyRouteNextByTurnOn(env)) return loc;
+  if (!applyRouteNextByTurnOn(env)) {
+    if (!applyRouteNextShadowMarkOn(env)) return loc;
+    const w = refineRouteNextStep(loc, s, env);
+    return w ? { ...loc, evidence: [...loc.evidence, `${ROUTE_NEXT_SHADOW_PREFIX}${w.rule}`] } : loc;
+  }
   const r = refineRouteNextStep(loc, s, env);
   if (!r) return loc;
   return { ...loc, next: r.next, evidence: [...loc.evidence, `次の一手を番で選び直し:${r.rule}`] };

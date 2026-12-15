@@ -47,6 +47,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_BEFORE_GENERATE_GRACE", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（effba46a・竹内さん）: 画面で押した生成の前のブレインを、25秒の打ち切りの後も最大10秒待つ（T3 で材料を落とさない）
   { name: "PENDING_CHECK_ANSWERED_GUARD", defaultStage: { kind: "off" } }, // #829 文で答えた確認タスクを確認中から外す（generate-reply）
   { name: "APPLY_ROUTE_NEXT_BY_TURN", defaultStage: { kind: "off" } }, // #617（#870 で移した）番ごとに地図の次の一手を選び直す
+  { name: "APPLY_ROUTE_NEXT_SHADOW_MARK", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W3（#617 の振り分け）: APPLY_ROUTE_NEXT_BY_TURN が off の番でも、選び直しが当たる番に根拠と印 route_next_by_turn_shadow だけ付ける（記録だけ・材料の文は変えない・影の比べと試験の問題選びを当たる番に絞る）
   { name: "CHECK_ORDER_GUIDE", defaultStage: { kind: "off" } }, // #151（#870 で移した）確かめる順番となぜの1行（竹内さんの P0 7d6fe3eb）
   { name: "ACK_PICKUP_AIX_PATH", defaultStage: { kind: "off" } }, // #612（#870）約束の後のお礼で AIX【物件ピックアップした】への道
   { name: "CHAIN_INSIGHT_LINE", defaultStage: { kind: "off" } }, // #800（#870）連鎖の型の見立ての1行

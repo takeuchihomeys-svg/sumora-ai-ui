@@ -61,7 +61,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   TIME_MAP_VIEWING_ALIGN: "time_map_viewing_conflict", // 2026-12-09 作業員L2代目（1=1つにそろえた・2=決まらず注・TIME_MAP_LINE と一緒に on）
   TIME_MAP_MGMT_CLOSED_LINE: "mgmt_closed_line", // 2026-12-09 作業員L2代目（1=休みの日・2=営業時間外）
   BACKPLAN_TO_WRITER: "backplan_to_writer", BACKPLAN_NEXT_STONE: "backplan_next_stone",
-  ACK_PICKUP_AIX_PATH: "ack_pickup_path", BRAIN_RULE6_OPEN_PROMISE: "rule6_open_turn", APPLY_ROUTE_NEXT_BY_TURN: "route_next_by_turn",
+  ACK_PICKUP_AIX_PATH: "ack_pickup_path", BRAIN_RULE6_OPEN_PROMISE: "rule6_open_turn", APPLY_ROUTE_NEXT_BY_TURN: "route_next_by_turn", APPLY_ROUTE_NEXT_SHADOW_MARK: "route_next_by_turn_shadow" /* 2026-12-15 作業員W3（#617・off の番で選び直しが当たる番の影の印） */,
   MINDSET_GAP_NEAR_ONLY: "mindset_gap_leaf", // 2026-12-11 作業員C（作業員L2代目 65abf7ecc の心の読みの葉・葉を作った番だけ・customer-mindset.normalizeMindset の ctx.marks）
   APPLY_ROUTE_INTEREST_LEAF: "interest_leaf", // 2026-12-11 作業員C（作業員L2代目 65abf7ecc の関心の葉・葉で次の一手を選び直した番だけ・interest-leaf.routeEvidenceMarks）
   BRAIN_AIX_PICKER_MAP: "aix_picker_map", // 2026-12-11 作業員G（子のピッカーの1行が AIX の一覧に届いた番・aix-picker-map-mark.pickerMapMarkInto）
