@@ -3,7 +3,7 @@
 //   お客様の文は本番の実物（30日の line_watch_turns・会話 id の頭8字を添える・名前は入っていない文だけ）
 import {
   noUnaskedPromiseOn, customerAskedKinds, promiseKindsOfTopic, answerOnlyTurn, dropUnaskedPromiseTopics,
-  applyNoUnaskedPromise, demoteUnaskedPromiseAsks, noUnaskedPromiseForWriter,
+  applyNoUnaskedPromise, demoteUnaskedPromiseAsks, noUnaskedPromiseForWriter, noUnaskedPromiseNote,
 } from "../no-unasked-promise";
 
 let pass = 0, fail = 0;
@@ -71,6 +71,10 @@ t("後で連絡してよいかの問いは当てない", answerOnlyTurn({ custom
   t("「約束済み」の言い直しはピックアップを外さない", r.topics.length === 1 && r.asked.includes("pickup"), JSON.stringify(r));
 }
 t("台帳でピックアップの約束が開いている時もピックアップは外さない", answerOnlyTurn({ customerText: "こちらは一階ですか?", openPickupPromise: true }).asked.has("pickup"));
+// a8a116e1（竹内さん 12/15）: 開いた約束が新着の待ち（new_arrival）なら「引き続き新着で…」の一言も付けない＝pickup も外す・実物 c5cda84c
+t("新着の待ちの約束が開いている時はピックアップも外す", !answerOnlyTurn({ customerText: "やはり、賃貸より買った方がいいですかね？", openPickupPromise: true, openPickupKind: "new_arrival" }).asked.has("pickup"));
+t("探す約束（pickup）が開いている時は残す", answerOnlyTurn({ customerText: "やはり、賃貸より買った方がいいですかね？", openPickupPromise: true, openPickupKind: "pickup" }).asked.has("pickup"));
+t("但し書きに新着の一言も付けない（a8a116e1）", (noUnaskedPromiseNote(answerOnlyTurn({ customerText: "やはり、賃貸より買った方がいいですかね？" })) ?? "").includes("a8a116e1"));
 t("了承だけの番は当てない（ack-form の決まり）", answerOnlyTurn({ customerText: "ありがとうございます！", ackOnly: true }).why === "ack_only");
 t("入居が先（far_move_in）は当てない", answerOnlyTurn({ customerText: "1月30日入居って可能ですかね💦", farMoveIn: true }).why === "far_move_in");
 t("申込以降は当てない", answerOnlyTurn({ customerText: "審査はいつ頃でますか？", postApply: true }).why === "post_apply");

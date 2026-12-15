@@ -94,6 +94,8 @@ export type AnswerOnlyInput = {
   postApply?: boolean;
   /** 台帳でピックアップの約束がまだ開いている（言い直しは ack-form／pending の決まりが持つ＝ピックアップは外さない） */
   openPickupPromise?: boolean;
+  /** 2026-12-15 作業員W4（竹内さんの決め a8a116e1）: 開いているピックアップの約束の種類。new_arrival（「引き続き新着で…お送り」の続く約束）は言い直さない＝答えるだけの番で外す */
+  openPickupKind?: "new_arrival" | "pickup" | null;
   /** 入居の時期が先（ブレインの far_move_in・連絡日の約束は別の決まり fact_move_in_later_110days）＝当てない */
   farMoveIn?: boolean;
 };
@@ -120,7 +122,9 @@ export function answerOnlyTurn(i: AnswerOnlyInput): AnswerOnlyVerdict {
   //   ただし条件を言った番の問いの多くは探す依頼の言い方（「ペットの条件を外したら増えますか」「古めでもいけますかね」＝実送信はピックアップの約束）。
   //   相場・古さ・理由・審査を聞く問いだけ答えるだけの番に数える（30日の当てで悪化 12→0 にした線）
   if (condSaid && !questionParts(t).some((q) => FACT_Q_RE.test(q))) return { answerOnly: false, asked, why: "condition_not_fact_q" };
-  if (i.openPickupPromise) asked.add("pickup");
+  // 2026-12-15 作業員W4（竹内さんの決め a8a116e1「答えるだけの番には『引き続き新着で募集に出ましたらお送り』の一言も付けない」）:
+  //   開いている約束が新着の続き（new_arrival）の時は言い直しの対象にしない（新しい物件を探す約束が開いている時だけ残す）
+  if (i.openPickupPromise && i.openPickupKind !== "new_arrival") asked.add("pickup");
   return { answerOnly: true, asked, why: "question" };
 }
 
@@ -143,7 +147,7 @@ export function noUnaskedPromiseNote(v: AnswerOnlyVerdict): string | null {
   if (!v.asked.has("pickup")) notAsked.push("お部屋をピックアップ・新着でお送りする");
   if (!v.asked.has("estimate")) notAsked.push("御見積書を作成しお送りする");
   if (!notAsked.length) return null;
-  return `（この番はお客様の問いに答えるだけ・聞き返すだけの番。答えの後に、頼まれていない次の約束（${notAsked.join("・")}）を付けない＝竹内さんの決め 1ce03414。問いの答えが資料に無い時の「確認させて頂きます」は答えなので書いてよい）`;
+  return `（この番はお客様の問いに答えるだけ・聞き返すだけの番。答えの後に、頼まれていない次の約束（${notAsked.join("・")}）を付けない＝竹内さんの決め 1ce03414。「引き続き新着で募集に出ましたらお送りさせて頂きます」のような続きの一言も付けない＝a8a116e1。問いの答えが資料に無い時の「確認させて頂きます」は答えなので書いてよい）`;
 }
 
 /** generate-reply の入口で1回呼ぶ形（on の時だけ・off は元のまま） */

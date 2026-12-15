@@ -41,6 +41,8 @@ export type AnswerOnlyBrainInput = {
   ackOnly?: boolean;
   postApply?: boolean;
   openPickupPromise?: boolean;
+  /** 開いているピックアップの約束の種類（new_arrival は言い直さない・a8a116e1） */
+  openPickupKind?: "new_arrival" | "pickup" | null;
 };
 
 /** ブレインの前の見分け（書き手と同じ answerOnlyTurn。condition_change_type の代わりに条件の語） */
@@ -53,6 +55,7 @@ export function answerOnlyBeforeBrain(i: AnswerOnlyBrainInput): AnswerOnlyVerdic
     ackOnly: !!i.ackOnly,
     postApply: !!i.postApply,
     openPickupPromise: !!i.openPickupPromise,
+    openPickupKind: i.openPickupKind ?? null,
   });
 }
 
@@ -63,7 +66,7 @@ export function answerOnlyBrainText(v: AnswerOnlyVerdict): string {
   const notAsked: string[] = ["お部屋をピックアップ・新着でお送りする約束（ルール⑨の再ピックアップを含む）"];
   if (!v.asked.has("estimate")) notAsked.push("御見積書を作成しお送りする約束");
   return `
-${ANSWER_ONLY_NOTE_HEAD}お客様の最新の発言は問い（探す依頼の語は無い）。問いに事実で答える番として読み、${notAsked.join("・")}は key_topics・reply_direction・turn_contract に入れない（竹内さんの決め 1ce03414）。ルール⑨は、問いでなく迷い・不満を言い切った番にだけ当てる。問いの答えが資料に無い時の「確認させて頂きます」は答えなので書いてよい。`;
+${ANSWER_ONLY_NOTE_HEAD}お客様の最新の発言は問い（探す依頼の語は無い）。問いに事実で答える番として読み、${notAsked.join("・")}は key_topics・reply_direction・turn_contract に入れない（竹内さんの決め 1ce03414）。「引き続き新着で募集に出ましたらお送り」の続きの一言も入れない（a8a116e1）。ルール⑨は、問いでなく迷い・不満を言い切った番にだけ当てる。問いの答えが資料に無い時の「確認させて頂きます」は答えなので書いてよい。`;
 }
 
 /** brain-core の口（1行で呼ぶ・印も書く）。off・当たらない番は空 */

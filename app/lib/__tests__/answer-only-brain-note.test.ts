@@ -60,6 +60,7 @@ t("条件の語（入居）あり・事実の語なしの問い → 出ない（
 
 console.log("当てない番（別の決まりが持つ）");
 t("台帳でピックアップの約束が開いている → 出ない", line("こちらは一階ですか?", { openPickupPromise: true }) === "");
+t("新着の待ちの約束が開いている → 出る（a8a116e1）", line("やはり、賃貸より買った方がいいですかね？", { openPickupPromise: true, openPickupKind: "new_arrival" }).includes("a8a116e1"));
 t("了承だけ → 出ない", line("ありがとうございます！", { ackOnly: true }) === "");
 t("申込以降 → 出ない", line("審査はいつ頃でますか？", { postApply: true }) === "");
 t("画像がある番 → 出ない", line("こちらはどうですか？", { hasImage: true }) === "");
