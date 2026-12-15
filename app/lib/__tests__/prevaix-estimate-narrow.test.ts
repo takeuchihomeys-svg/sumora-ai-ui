@@ -56,8 +56,11 @@ const D_OUT = [
   ["37677382 の形（他社の見積書の画像＋もっと安くできますか）", "[画像] 【見積書・初期費用の明細】 御見積書 様 御契約完了までの払い込み、ならびに必要書類を下記の通り御準備きますようお願い申し上げます。 もっと安くできますか？"],
   ["他社さんの見積もり＋値引き", "他社さんで出してもらった見積もりなんですけど、ここから値引きってできたりしますか？"],
 ] as const;
-console.log("型 D: off では当たる・on では当たらない");
-for (const [n, s] of D_OUT) t(n, off(s) && !on(s) && isCompetitorEstimateBargain(s), `off=${off(s)} on=${on(s)}`);
+// 2026-12-15 竹内さん 56d334a6「AIXの見積書からおくる」: 型 D は見積の番に残す（12/13 の「外す」は読み違い）
+console.log("型 D: off でも on でも見積の番に残す");
+for (const [n, s] of D_OUT) t(n, off(s) && on(s) && isCompetitorEstimateBargain(s), `off=${off(s)} on=${on(s)}`);
+t("型 D に条件の初期費用の語が混ざっても on で残す（狭める前に当てる）", on("見積書 https://example.com/x ここより安くなりますか？初期費用はできるだけ抑えたいです") && isCompetitorEstimateBargain("見積書 https://example.com/x ここより安くなりますか？初期費用はできるだけ抑えたいです"));
+t("出所のコメントは 56d334a6・87ff68e1（返信へ寄せる向きは残っていない）", /return true; \/\/ 型 D は見積の番に残す（56d334a6・87ff68e1）/.test(readFileSync("app/lib/aix-boundary.ts", "utf8")) && !/型 D は返信/.test(readFileSync("app/lib/aix-boundary.ts", "utf8")));
 const D_KEEP = [
   ["af78236a 見積書の画像だけ（安くなるかの問いが無い）は残す", "本日行って確認しました！ [画像] 【見積書・初期費用の明細】 賃用の概算計算書 作成日 2026/12/11 様 物件名称 〇〇 部屋番号 101号室"],
   ["他社の物無しで「もっと安くなりますか」（こちらの見積の追い）は残す", "お見積もりありがとうございます。初期費用もっと安くなりますか？"],

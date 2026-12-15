@@ -36,7 +36,7 @@ const POST_APPLY_TEXT = /賃貸借契約書|印鑑(?:登録)?証明|重要事項
 let skippedPost = 0;
 /** ESTIMATE_TURN_RE と同じ語（スイッチに依らない決まった読み） */
 const EST_WORD = new RegExp(ESTIMATE_TURN_RE.source);
-const narrowStat = { pressed: 0, pressedWord: 0, dropPressed: [] as string[], estRows: 0, estRowsHit: 0, removed: 0, removedHit: 0, removedList: [] as string[] };
+const narrowStat = { pressed: 0, pressedWord: 0, dropPressed: [] as string[], estRows: 0, estRowsHit: 0, removed: 0, removedHit: 0, removedList: [] as string[], typeD: [] as string[] };
 const OLD = new Set(["estimate_vs_check_prev_none", "estimate_vs_check_prev_check", "pickup_ack_not_ready"]);
 const NEW = new Set(["estimate_vs_check_v2_origin", "estimate_vs_check_v2_promise", "pickup_ack_v2_conditions"]);
 const PAIR: Record<string, string> = { estimate_vs_check_prev_none: "estimate_vs_check_v2_origin", estimate_vs_check_prev_check: "estimate_vs_check_v2_promise", pickup_ack_not_ready: "pickup_ack_v2_conditions" };
@@ -92,7 +92,8 @@ const PAIR: Record<string, string> = { estimate_vs_check_prev_none: "estimate_vs
     const lastEstAix = Math.max(0, ...aix.filter((a) => a.aix_type === "estimate_sheet" || a.aix_type === "property_check_result").map((a) => Date.parse(String(a.sent_at))));
     const estOpen = ms.some((m) => m.sender !== "customer" && !m.is_aix_generated && Date.parse(m.created_at) > lastEstAix && t - Date.parse(m.created_at) <= 21 * 864e5 && EST_PROMISE.test(String(m.text ?? "")));
     // PREVAIX_ESTIMATE_NARROW: 語の読みを今（wordOld）と狭めた物（wordNarrow）の両方で出す（env に依らず決まった正規表現で）
-    const wordOld = EST_WORD.test(burst), wordNarrow = !isCompetitorEstimateBargain(burst) && EST_WORD.test(estimateTurnNarrowText(burst)); // 型 D（87ff68e1）も
+    const isD = isCompetitorEstimateBargain(burst);
+    const wordOld = EST_WORD.test(burst), wordNarrow = isD || EST_WORD.test(estimateTurnNarrowText(burst)); // 12/15: 型 D は見積の番に残す（56d334a6・87ff68e1）
     const ctx = { checkScene, pickupScene, customerAsked: /[?？]|ですか|ますか|でしょうか|教えて/.test(burst), prevAixOn: true, prevAix, estimateTurn: wordOld || estOpen };
     {
       // 落とす数の見張り（行に関わらず全部の番）: スタッフが 見積書送る・物件確認した を押した番（実際の AIX か、次のお客様の発言までの AIX の文に見積）で、語の読みだけが今は当たり狭めると外れる番
@@ -101,6 +102,8 @@ const PAIR: Record<string, string> = { estimate_vs_check_prev_none: "estimate_vs
       const aixEst = (nc < 0 ? after : after.slice(0, nc)).some((m) => m.sender !== "customer" && m.is_aix_generated && /見積/.test(String(m.text ?? "")));
       const pressed = r.actual_aix_type === "estimate_sheet" || r.actual_aix_type === "property_check_result" || aixEst;
       if (pressed) { narrowStat.pressed++; if (wordOld) narrowStat.pressedWord++; }
+      // 12/15: 12/13 の型 D の読み（見積の番から外す）で外れていた番＝誤って外した番（統括役の頼み）
+      if (isD && wordOld && !estOpen) narrowStat.typeD.push(`${r.conversation_id.slice(0, 8)} ${r.created_at.slice(5, 16)} 実=${r.actual_aix_type ?? "返信"}${aixEst ? "・AIX の文に見積" : ""}${pressed ? "（スタッフが見積・確認を押した）" : ""}`);
       if (pressed && wordOld && !wordNarrow && !estOpen) narrowStat.dropPressed.push(`${r.conversation_id.slice(0, 8)} ${r.created_at.slice(5, 16)} 実=${r.actual_aix_type ?? "返信"}${aixEst ? "・AIX の文に見積" : ""}`);
     }
     const narrowRemoves = wordOld && !wordNarrow && !estOpen;
@@ -158,5 +161,7 @@ const PAIR: Record<string, string> = { estimate_vs_check_prev_none: "estimate_vs
   console.log(`\nPREVAIX_ESTIMATE_NARROW（語の読みを狭める）: スタッフが見積書・物件確認したを押した番 ${narrowStat.pressed}（語で当たる ${narrowStat.pressedWord}）のうち狭めると落とす番 ${narrowStat.dropPressed.length}${narrowStat.dropPressed.length ? "\n  " + narrowStat.dropPressed.join("\n  ") : ""}`);
   console.log(`見積の行（V2）が当たる番 ${narrowStat.estRows}（向きが実際と合う ${narrowStat.estRowsHit}）→ 狭めると外れる番 ${narrowStat.removed}（そのうち合っていた ${narrowStat.removedHit}）→ 残る番 ${narrowStat.estRows - narrowStat.removed}（合う ${narrowStat.estRowsHit - narrowStat.removedHit}）`);
   console.log(narrowStat.removedList.join("\n"));
+  console.log(`\n型 D（他社の見積書＋安くなるか）: 12/13 の読みで見積の番から外していた番＝誤って外した番 ${narrowStat.typeD.length}（今は見積の番に残す・56d334a6）`);
+  console.log(narrowStat.typeD.join("\n"));
   if (DUMP) console.log(`\n見積の行が当たった番（${dumps.length}）:\n${dumps.join("\n")}`);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -426,6 +426,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "COND_TEXT_NUMERIC_FILL", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（統括役の頼み・65c2df5b 築浅）: format・p4 の書き込みで新しく足された文字（築浅・〇万以内・〇㎡以上）から数の列を一緒に書く（関所 gatePrefMapPath の入口・cond-text-numeric.ts）
   { name: "COND_TEXT_NUMERIC_AGE_MORE", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（条件の層の直す順5）: 新築・浅いほど・築年数はできるだけ新しい も築浅（10年）に
   { name: "AIX_CATALOG_BOUNDARY_NOTES", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（#688・竹内さん 11/25「ここ大切に」）: AIX の一覧に隣の AIX との境目の1行（物件あった＝御見積書同封・確認の結果の後の探す約束・幅の候補日から時刻を選んだ＝待ち合わせ）。⚠ 一覧の文が変わる＝pct の間はキャッシュの前置きが2通り
+  { name: "AIX_DICT_CARD", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W1（#688・竹内さん 11/25「ここ大切に」）: 次の一手の候補の AIX の札（使う時・前提・隣との境目・手本を1か所で・aix-dict-card）。読み手はまだつないでいない（案は aix-dict-card の頭）
   { name: "PROMISE_STALE_CHECK_SKIP", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（#688 根本③・統括役の決め）: 確認（＋見積）の約束を 物件確認した の結果で返した後の探す約束の番は、古い確認・見積の約束を先にしない（aix-task-link・pickupAfterCheckResult）
   { name: "VIEWING_MEETING_RANGE_PICK", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（#688 根本③・統括役の決め）: 幅の候補日の中の時刻・「その時間帯で」を選んだ番は signal:viewing_flow_meeting_too_early で内覧調整に戻さない（viewing-range-pick.ts）
   { name: "VIEWING_DECL_POSSIBLE_REASON", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W2（統括役・根本点検 A2b）: こちらの「12/18日16:00よりお部屋ご案内可能ですので2部屋ご案内させていただきます」の「可能ですので」（言い切りの理由）を打診の語として外さず、内覧の確定の宣言と読む（viewing-premature.findStaffViewingDeclaration・段の読み・台帳・出口の免除が同じ値を見る）

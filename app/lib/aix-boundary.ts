@@ -54,9 +54,11 @@ export function estimateTurnNarrowText(text: string): string {
 }
 /** 見積の番の語の読み。PREVAIX_ESTIMATE_NARROW=on の時だけ test() が estimateTurnNarrowText を通す（brain-core は ab.ESTIMATE_TURN_RE.test(…) のまま・行を足さない） */
 /**
- * 2026-12-13 作業員W1（統括役の頼み・竹内さん 12/13 昼の答え・87ff68e1 10/20 の決定）: 型 D＝お客様が他社の見積書（画像・リンク）を見せて「ここより安くなりますか」と聞いた番は相見積もりの依頼で、
- *   **返信**（他社より抑えた最大限割引の御見積書を作る約束＋申込への背中押し）で受ける。見積の行（見積書送る／物件確認した の境目）の番にしない。
- *   （同日未明の「【見積書送る】」の答え c3766871 は取り消し・退役済み）
+ * 型 D＝お客様が他社の見積書（画像・リンク）を見せて「ここより安くなりますか」と聞いた番（相見積もりの依頼）。
+ *   2026-12-15 作業員W1（統括役の頼み・竹内さん 12/15 の答え 56d334a6「AIXの見積書からおくる」）: **見積の番に残す**（AIX【見積書送る】から割引した見積を送る）。
+ *   87ff68e1（10/20）の竹内さんの返しも「抑えた見積の約束＋AIX【見積書送る】＋申込への背中押し」で、返信だけにする形ではない。
+ *   12/13 の「返信へ寄せる（見積の番から外す）」は読み違いだった＝その向きは取り消し（PREVAIX_ESTIMATE_NARROW は既定 off のまま）。
+ *   狭める読み（条件の初期費用を剥がす）より先に当てる＝型 D の文に条件の語が混ざっても見積の番から落とさない。
  *   両方そろう時だけ: ① 他社の見積の物（画像の読みの【見積書…】・「見積書 https://…」のリンク・他社／別の会社の見積）② 安くなるかの問い（ここより・この金額より・頑張れ・安くなるなら・値引き など）
  */
 export const COMPETITOR_ESTIMATE_RE = /\[画像\]\s*【見積書[^】\n]{0,12}】|見積(?:書|もり|り)\s*[:：]?\s*(?:<URL>|https?:\/\/)|(?:他社|他の(?:不動産|会社|業者)|別の(?:不動産|会社|業者))(?:さん)?[^。！？!?\n]{0,15}見積/;
@@ -67,7 +69,7 @@ class EstimateTurnRe extends RegExp {
   test(s: string): boolean {
     const t = String(s ?? "");
     if (!prevAixEstimateNarrowOn()) return super.test(t);
-    if (isCompetitorEstimateBargain(t)) return false; // 型 D は返信（87ff68e1）
+    if (isCompetitorEstimateBargain(t)) return true; // 型 D は見積の番に残す（56d334a6・87ff68e1）
     return super.test(estimateTurnNarrowText(t));
   }
 }
