@@ -37,6 +37,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "VACATE_VIEWING_HOLD_FIRST", defaultStage: { kind: "off" } }, // #830 退去予定の部屋の内覧が7日以内なら申込で抑える（材料・10/28 から env だけで読んでいた）
   { name: "SILENT_SINCE_OURS_LINE", defaultStage: { kind: "off" } }, // #805 こちらの連絡の後の返事の止まり（事実だけ）
   { name: "ROUTE_MOVE_IN_LATER_SPLIT", defaultStage: { kind: "off" } }, // #737 入居時期が先の次の一手を入居までの日数で2つに（竹内さん 11/28・110日）
+  { name: "MOVE_IN_LATER_BRANCH_110", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W3（#737）: farMoveIn の無い読み手（customer-hub・link-conductor）の分かれ道 入居時期が先 を約110日より先・早めでも可でない時だけ開く（ブレインの道は変えない）
   { name: "VIEWED_STATE_LINE", defaultStage: { kind: "off" } }, // #739 内覧後の駅の状態（事実だけ）
   { name: "ROUTE_ESTIMATE_NEXT_REPLY", defaultStage: { kind: "off" } }, // #804 見積の駅の次の一手の候補を返信へ
   { name: "AIX_BRAIN_READ_CARD", defaultStage: { kind: "off" } }, // #827 AIX ボタンの文作りにブレインの読みの札

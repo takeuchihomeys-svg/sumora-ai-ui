@@ -26,6 +26,7 @@ import { withInterestLeaf } from "./interest-leaf";
 import { viewingUnconfirmedSignal, viewingLapsedFromHistoryOn, type LapsedHistoryRow } from "./viewing-lapsed-signal";
 import { applyRoutePathLineOn, routePathBrainLine, routePathOf } from "./route-path";
 import { applyCheckFirstOn, applyCheckFirstSignalOf, isApplyIntentForCheck } from "./apply-check-first";
+import { moveInLaterBranch110On, moveInLaterBeyondLine } from "./move-in-later-branch-110";
 
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
 
@@ -319,7 +320,7 @@ export function resolveRouteBranch(s: ApplyRouteSignals): { branch: RouteBranchI
   if (!post && sentBefore && (rt === "condition_feedback" || rt === "other_property")) return { branch: "condition_change", why: `型:${rt}` };
   if (!post && s.holdReason) return { branch: "cannot_come_soon", why: s.holdReason };
   const fmi = typeof s.farMoveIn === "boolean";
-  if (!post && (fmi ? s.farMoveIn : !!turn && moveInLaterOf(turn, s.nowMs ?? Date.now()))) return { branch: "move_in_later", why: fmi ? "入居時期が先（farMoveInTurn）" : "入居時期の語" };
+  if (!post && (fmi ? s.farMoveIn : !!turn && moveInLaterOf(turn, s.nowMs ?? Date.now()) && (!moveInLaterBranch110On() || moveInLaterBeyondLine(turn, s.nowMs ?? Date.now())))) /* 2026-12-16 作業員W3（#737・MOVE_IN_LATER_BRANCH_110 既定 off）: farMoveIn の無い読み手（スタッフの画面・統括の連携）も約110日の線で開く */ return { branch: "move_in_later", why: fmi ? "入居時期が先（farMoveInTurn）" : "入居時期の語" };
   if (rt === "considering") return { branch: "considering", why: "型:considering" };
   if (!post && s.searching?.reason === "watch_promised") return { branch: "new_arrival_wait", why: "新着が出次第の約束" };
   if (!post && s.lastStaffAtIfStaffLast) {
