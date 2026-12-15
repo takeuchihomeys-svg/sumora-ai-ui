@@ -11,6 +11,7 @@
 //   スイッチ AIX_BRAIN_READ_CARD（既定 off・段階で読む）。印: aix-template-generate のログ tag "aix-template-generate:brain-read-card"（字数）＝aix_brain_link
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { turnAimsForAixCard } from "./turn-aims-after";
+import { checkResultAimsFor } from "./check-result-aims";
 
 type Env = Record<string, string | undefined>;
 export const aixBrainReadCardOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_BRAIN_READ_CARD", env, STAGE_OFF);
@@ -149,11 +150,16 @@ export function isAixCardMetaStale(meta: unknown, lastCustomerAt: string | null 
 export const aixReadCardFirstAimsLiveOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_READ_CARD_FIRST_AIMS_LIVE", env, STAGE_OFF);
 /** 物件確認した の1通目では過ぎた段の目的（確認の約束） */
 export const FIRST_PAST_STAGE_AIM_RE = /確認の約束/;
-export type FirstCardOpts = { lastCustomerAt?: string | null; /** AIMS_LIVE の元（呼ぶ側が trailingCustomerText で作る・スイッチが off なら渡さなくてよい） */ liveCustomerText?: string | null; /** 試験用 */ liveAims?: CardOpts["liveAims"] };
+export type FirstCardOpts = { lastCustomerAt?: string | null; /** AIMS_LIVE の元（呼ぶ側が trailingCustomerText で作る・スイッチが off なら渡さなくてよい） */ liveCustomerText?: string | null; /** 試験用 */ liveAims?: CardOpts["liveAims"]; /** 確認の結果のピッカー（check_pattern）。AIX_READ_CARD_FIRST_RESULT_AIMS の表を引く */ checkPattern?: string | null };
 /** 1通目の札の材料（札を作る前の形・印と試験で使う） */
 export function aixReadCardFirstInput(meta: unknown, env: Env = typeof process !== "undefined" ? process.env : {}, opts: FirstCardOpts = {}): { meta: MetaIn; cardOpts: CardOpts } | null {
   const stale = isAixCardMetaStale(meta, opts.lastCustomerAt);
   const live = aixReadCardFirstAimsLiveOn(env) ? String(opts.liveCustomerText ?? "").trim() : "";
+  // 2026-12-15 作業員W1（#827 c の2・AIX_READ_CARD_FIRST_RESULT_AIMS 既定 off）: 記録に目的・中期が無い時は、確認の結果（ピッカー）の表（竹内さんの決め・KB id 付き）を先に使う。
+  //   結果は入力で分かっている＝網（AIMS_LIVE）より確か。表に無い結果は今まで通り（網か、何も載せない）
+  const rec = (stale ? null : (meta as MetaIn))?.turn_aims_after ?? (stale ? null : (meta as MetaIn))?.aix_read_src?.aims ?? null;
+  const ra = !(rec?.turnAim || rec?.midAim) ? checkResultAimsFor(opts.checkPattern, env) : null;
+  if (ra) return { meta: { ...((stale ? {} : (meta ?? {})) as object), turn_aims_after: { turnAim: ra.turnAim, midAim: ra.midAim } } as MetaIn, cardOpts: {} };
   if (stale && !live) return null;
   // 確認の約束の段の目的（持ち込みの空きの問い＝brought_vacancy「募集状況の確認の約束」）は、物件確認した（確認の結果を送る番）では過ぎた段＝渡さない。
   //   写し5問の当てで 2問がこの形（お客様の「埋まってますか」＋URL）だった。結果の番の目的を推測で作らない＝その時は札に目的・中期を載せない
@@ -166,6 +172,12 @@ export function aixReadCardFirstNote(meta: unknown, action: string, env: Env = t
   const inp = aixReadCardFirstInput(meta, env, opts);
   if (!inp) return "";
   return aixBrainReadCard(inp.meta, inp.cardOpts).trim();
+}
+/** 印: 1通目の札に確認の結果の表の目的・中期が載ったか */
+export function aixReadCardFirstResultAimsUsed(meta: unknown, env: Env | undefined, opts: FirstCardOpts, card: string): boolean {
+  const rec = (meta as MetaIn)?.turn_aims_after ?? (meta as MetaIn)?.aix_read_src?.aims ?? null;
+  const stale = isAixCardMetaStale(meta, opts.lastCustomerAt);
+  return !!card && (stale || !(rec?.turnAim || rec?.midAim)) && !!checkResultAimsFor(opts.checkPattern, env) && /この番の目的/.test(card);
 }
 /** 印: 1通目の札にその場で作った目的・中期が載ったか */
 export function aixReadCardFirstLiveUsed(meta: unknown, env: Env | undefined, opts: FirstCardOpts, card: string): boolean {

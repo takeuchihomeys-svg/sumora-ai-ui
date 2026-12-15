@@ -40,6 +40,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "VIEWED_STATE_LINE", defaultStage: { kind: "off" } }, // #739 内覧後の駅の状態（事実だけ）
   { name: "ROUTE_ESTIMATE_NEXT_REPLY", defaultStage: { kind: "off" } }, // #804 見積の駅の次の一手の候補を返信へ
   { name: "AIX_BRAIN_READ_CARD", defaultStage: { kind: "off" } }, // #827 AIX ボタンの文作りにブレインの読みの札
+  { name: "AIX_READ_CARD_FIRST_RESULT_AIMS", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W1（#827 c の2）: 物件確認した の1通目の札の目的・中期を、確認の結果のピッカーの表（竹内さんの決めだけ・KB id 付き・check-result-aims）から。LLM なし
   { name: "AIX_READ_CARD_FIRST_AIMS_LIVE", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W1（#827 c）: 物件確認した の1通目の札にも、記録に目的・中期が無い時だけ最後のお客様の連投から作る（AIMS_LIVE と同じ決まった計算・LLM なし・AIX_READ_CARD_FIRST が on の時だけ）
   { name: "AIX_READ_CARD_AIMS_LIVE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#796 案A）: 札（AIX_BRAIN_READ_CARD）の目的・中期が記録に無い時に最後のお客様の連投からその場で作る（AIX の番は turn_aims_after が残らない・直近2日 4/22）
   { name: "AIX_READ_CARD_NARROW", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#796 案A）: 札を目的・中期・こちら側の状態だけに絞る（AIX_SECOND_DECIDED がこちら側を渡す時は重ねない）
