@@ -21,6 +21,7 @@
 //        [--ask=…] [--ng="…"] [--tags=謝罪] --why="竹内さんがそうした理由（会話から言える事だけ）"
 //   accept / must-not の符号は scripts/lib/brain-exam-score.ts の先頭（返信・2段:<種類>・なし・AIX:<action>[/<ピッカー>]・AIX:物件）。
 import { ledgerTableAllowed } from "./lib/exam-ledger-floor";
+import { baseShrinkRefusal } from "./lib/exam-base-problems";
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { cutBeforeApplicationMaterial, applicationMaterialReason } from "../app/lib/test-pii-guard";
@@ -306,6 +307,7 @@ async function rebuild(only: string[] = []) {
     out.push(r);
     console.log(`${r.id} [${r.type}] ${r.sub} 客「${oneLine(r.customer).slice(0, 60)}」 正解=${r.accept.join("|")}`);
   }
+  { const refuse = baseShrinkRefusal(process.cwd(), prev.size, out.length); if (refuse) throw new Error(refuse); } // 2026-12-16 作業員W4: 共有の基準（brain-exam-main）の問題を減らす書き換えは断る（12/15 夜 465→6問）
   writeFileSync(PROBLEMS_FILE, JSON.stringify(out, null, 1));
   // 門で外れた id（本文は書かない）を一覧に（--only の時は前の一覧に足す）
   if (only.length) { const prevGate = readGateExcluded(); writeGateExcluded([...[...prevGate].filter(([id]) => !only.includes(id)).map(([id, reason]) => ({ id, reason })), ...gateOut]); } else writeGateExcluded(gateOut);

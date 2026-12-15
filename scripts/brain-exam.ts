@@ -66,6 +66,7 @@ import { filledRowsOf } from "./lib/exam-filled";
 import { decideStageFromDiff, examVersionKey, examStageKeys, STAGE_KEY_VERSION } from "./lib/exam-scope";
 import { fillProblemsFromShared, publishProblems, sharedProblemsEnabled, SHARED_PROBLEMS_DIR } from "./lib/exam-problems-store";
 import { atomicWriteJson } from "./lib/exam-shared-file";
+import { mergeBaseProblems, problemsArrayOf, baseMergeOn } from "./lib/exam-base-problems";
 import { examRefusalLine, baseNowGate, nightStartMs } from "./lib/exam-cost-gate";
 import { cassetteStats as cassetteStatsNow, pinsFromRows, examCacheRoot, layer1SameAnswerOn, type CallRef, type InputDiff } from "./lib/llm-cassette";
 import { examContextText, examProdLayerOk } from "./lib/exam-after-ours";
@@ -1219,6 +1220,17 @@ async function floorGaps(): Promise<Record<string, number>> {
 }
 
 // ─── 2026-10-15 ① 前（main の版）の取り置き ─────────────────────────────────
+/** 2026-12-16 作業員W4: 依頼の problems.json を基準（brain-exam-main）へ id で上書き・足すだけで写す（基準にだけある問題は残す）。基準が読めない時は丸ごと写す */
+function copyProblemsMerged(src: string, dst: string): void {
+  if (!existsSync(src)) return;
+  const inc = problemsArrayOf(JSON.parse(readFileSync(src, "utf8")));
+  let base: ReturnType<typeof problemsArrayOf> = null;
+  try { base = existsSync(dst) ? problemsArrayOf(JSON.parse(readFileSync(dst, "utf8"))) : null; } catch { base = null; }
+  if (!inc || !base) { mkdirSync(dirname(dst), { recursive: true }); copyFileSync(src, dst); return; }
+  const r = mergeBaseProblems(base, inc);
+  atomicWriteJson(dst, r.merged, true);
+  console.log(`  基準の問題: ${base.length}問に依頼の ${inc.length}問を足した（上書き ${r.replaced}・追加 ${r.added}）→ ${r.merged.length}問（EXAM_BASE_PROBLEMS_MERGE=off で丸ごと写しに戻す）`);
+}
 /** main の作業ツリー（.claude/worktrees/brain-exam-main）を commit に合わせ、今の試験の道具（scripts/brain-exam*.ts・scripts/lib）と問題を写す */
 function prepareMainWorktree(commit: string): string {
   const common = execSync("git rev-parse --path-format=absolute --git-common-dir").toString().trim();
@@ -1227,7 +1239,7 @@ function prepareMainWorktree(commit: string): string {
   if (!existsSync(join(wt, ".git"))) execFileSync("git", ["worktree", "add", "--detach", wt, commit], { stdio: "inherit" });
   else execFileSync("git", ["-C", wt, "checkout", "--detach", "-f", commit], { stdio: "inherit" });
   const copy = (rel: string) => { if (!existsSync(rel)) return; mkdirSync(dirname(join(wt, rel)), { recursive: true }); copyFileSync(rel, join(wt, rel)); };
-  for (const f of ["scripts/brain-exam.ts", "scripts/brain-exam-add.ts", PROBLEMS_FILE, "scripts/brain-exam/spec.json", STAGE_BY_TYPE_FILE, ".env.local"]) copy(f);
+  for (const f of ["scripts/brain-exam.ts", "scripts/brain-exam-add.ts", PROBLEMS_FILE, "scripts/brain-exam/spec.json", STAGE_BY_TYPE_FILE, ".env.local"]) (f === PROBLEMS_FILE && baseMergeOn() ? copyProblemsMerged(f, join(wt, f)) : copy(f)); // 2026-12-16 作業員W4: 問題は基準に id で足すだけ（丸ごと上書きで 465→6問に減った・exam-base-problems.ts）
   for (const f of readdirSync("scripts/lib").filter((x) => x.endsWith(".ts"))) copy(`scripts/lib/${f}`);
   mkdirSync(join(wt, "scripts/.replay-out"), { recursive: true }); mkdirSync(join(wt, RESULTS_DIR), { recursive: true });
   return wt;
