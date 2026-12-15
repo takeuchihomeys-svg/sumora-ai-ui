@@ -6,10 +6,19 @@
 //   今の表（screening-static-texts.ts の SCREENING_STATIC_TEXTS・既定で効く）には足さない: 本番で効かせると呼び先が Claude→DeepSeek に変わり答えが変わる。
 //   スイッチ SCREENING_STATIC_TEXTS_EXTRA（既定 off・試験の係の examEnv で on → 試験で悪化0を見てから上げる）。
 //   画面からも読まれ得る＝switch-stage を読まず、サーバーで置かれる globalThis.__switchStagedOn を使う（reply-context と同じ）
+import { ANSWER_SOURCE_JA, STAFF_WHO_JA } from "./answer-source";
 type StagedFn = (name: string, env: Record<string, string | undefined>, d: { kind: "off" }) => boolean;
+// 2026-12-15 作業員W4（統括役の頼み・w4-nup-on1 で reply_generate が Claude の道に入り試験の歯止めで止まった穴）:
+//   ① 前（main）の回は「指紋の名前を .env.local の値に戻して」回す（brain-exam の EXAM_ENV_FP）ので、係の examEnv の =on が前の回だけ消え、
+//      前の回の下書き 7問が「滞納」「夜職」（こちらの決まった文）で止まり、比べが片側だけ壊れていた。→ 試験（LLM_TEST_MODE=deepseek-all）の中では既定で on
+//      （=off を名指しした時だけ off）。本番（LLM_TEST_MODE なし）は今まで通り段で読む＝本番の呼び先は変わらない。
+//   ② 今の回は COMPOSE_DECIDED の本質の帯の「［出所: 資料の値・…］」の「出所」が前科の語に当たっていた → 下の表に出所の札を足した（turn-contract の srcOf と同じ形）。
+//   費用の漏れは無かった（止めた呼び出しは llm_usage_logs に test-blocked で残り、Claude には届いていない・12/15 の2回とも Claude の行は0）。
+const examDeepseekAll = (env: Record<string, string | undefined>) => (env.LLM_TEST_MODE ?? "").trim().toLowerCase() === "deepseek-all";
 export function screeningStaticExtraOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   const g = (globalThis as { __switchStagedOn?: StagedFn }).__switchStagedOn;
   const name = "SCREENING_STATIC_TEXTS_EXTRA";
+  if (examDeepseekAll(env) && (env[name] ?? "").trim().toLowerCase() !== "off") return true;
   return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
 }
 
@@ -34,6 +43,12 @@ const EXTRA_RAW: string[] = [
   //   同じ札の題の行（KB 2cefbfef の題の一節・札では題が途中で切れるので切れない所まで）
   "中に審査内容の選択肢（職業・名義・保証人・外国籍・時期など）",
 ];
+// 2026-12-15 作業員W4: 本質の帯（turn-contract の srcOf）の「［出所: <出所の名前>・」。名前は answer-source の正（ANSWER_SOURCE_JA・STAFF_WHO_JA）から作る＝名前が変わっても静かに外れない。
+//   後ろの「・」まで含めて取り除く（お客様の文に「［出所: 資料の値・」が出る事は無い）。12/15 w4-nup-on1 で q563・q629 の下書きが「出所」で止まった
+for (const [k, ja] of Object.entries(ANSWER_SOURCE_JA)) {
+  if (k === "staff_only") for (const who of Object.values(STAFF_WHO_JA)) EXTRA_RAW.push(`［出所: ${ja}（${who}）・`);
+  EXTRA_RAW.push(`［出所: ${ja}・`);
+}
 export const SCREENING_STATIC_TEXTS_EXTRA: readonly string[] = EXTRA_RAW.filter((s) => typeof s === "string" && s.length >= 8);
 
 export function stripScreeningStaticExtra(text: string, on: boolean = screeningStaticExtraOn()): string {

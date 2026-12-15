@@ -3,6 +3,9 @@
 //   ローカル（開発サーバ・scripts）でだけ効き、本番（Vercel・NODE_ENV=production）では絶対に動かない。
 // 実行: npx tsx app/lib/__tests__/llm-test-mode.test.ts（全 PASS で exit 0）
 import { readFileSync } from "node:fs";
+import { screeningSensitiveSignal } from "../screening-sensitive"; // 2026-12-15 作業員W4
+import { stripScreeningStaticTexts } from "../screening-static-texts";
+import { buildPhaseProhibitionNote } from "../line-reply-prompts";
 import {
   isTestModeAllowed, readTestMode, testModeBlockedReason, isBrainCall, isTestModeTarget, usageEnvLabel,
   TEST_MODE_BRAIN_SYSTEM_MARKERS, examIntakeToOpenAI,
@@ -175,5 +178,24 @@ console.log("── 記録の sys_key_full は Anthropic 宛ての行と同じ�
   t("入口の読み: 本番（Vercel）では必ず何もしない", examIntakeToOpenAI({ ...on, VERCEL: "1" }, "conductor_intake") === false && examIntakeToOpenAI({ ...on, NODE_ENV: "production" }, "conductor_intake") === false);
 }
 
+// 2026-12-15 作業員W4（統括役の頼み・w4-nup-on1）: deepseek-all の試験で reply_generate が審査の事情の網に当たり Claude の道（@langchain/anthropic）に入って止まった穴。
+//   当たっていたのはこちらの決まった文（禁止ルールの「滞納歴」・パターンK1 の「夜職」・本質の帯の「［出所: …］」）。前（main）の回は指紋の戻しで
+//   SCREENING_STATIC_TEXTS_EXTRA の =on が消えていた。→ 試験の中は既定で取り除く（本番は今まで通り）。お客様の本当の事情は試験の中でも当たる（DeepSeek に出さない）
+{
+  const saved = { mode: process.env.LLM_TEST_MODE, extra: process.env.SCREENING_STATIC_TEXTS_EXTRA };
+  const prompt = [buildPhaseProhibitionNote("proposing"), buildPhaseProhibitionNote("viewing"),
+    "→ 審査ハードル高い顧客（夜職・過去滞納歴・保証人なし）には STEP 2 と STEP 3 の間に「独立系保証会社でのご審査が可能です」を挟む",
+    "- 1. 「パシフィックリゾン小阪202号室は築年数が古いですか？」→ 返信で答える：築年数を確認して伝える［出所: 資料の値・確認が要る］",
+    "- 2. 「エクセルエルは？」→ 約束する（結果は後で AIX）：管理会社に募集状況を確認して報告する［出所: スタッフだけ（管理会社）・確認が要る］"].join("\n");
+  delete process.env.SCREENING_STATIC_TEXTS_EXTRA;
+  process.env.LLM_TEST_MODE = "deepseek-all";
+  t("試験（deepseek-all）: 前の回（=on が消えた）でもこちらの決まった文では網に当たらない", screeningSensitiveSignal(stripScreeningStaticTexts(prompt)) === null, JSON.stringify(screeningSensitiveSignal(stripScreeningStaticTexts(prompt))));
+  t("試験: お客様の本当の事情（12/15 の実物の文）は当たる＝DeepSeek に出さない", screeningSensitiveSignal(stripScreeningStaticTexts(`${prompt}\n[顧客 11/20 23:58] 滞納まだあるのでセーフティ以外やと大変かと思いますがよろしくお願いします`))?.category === "借金・滞納・信用");
+  process.env.SCREENING_STATIC_TEXTS_EXTRA = "off";
+  t("試験でも =off を名指しすれば今まで通り当たる", screeningSensitiveSignal(stripScreeningStaticTexts(prompt)) !== null);
+  delete process.env.SCREENING_STATIC_TEXTS_EXTRA; delete process.env.LLM_TEST_MODE;
+  t("本番（LLM_TEST_MODE なし）は今まで通り当たる＝呼び先は変わらない", screeningSensitiveSignal(stripScreeningStaticTexts(prompt)) !== null);
+  if (saved.mode !== undefined) process.env.LLM_TEST_MODE = saved.mode; if (saved.extra !== undefined) process.env.SCREENING_STATIC_TEXTS_EXTRA = saved.extra;
+}
 console.log(`\n${pass} passed / ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

@@ -14,7 +14,9 @@ let n = 0;
 const ok = (c: boolean, m: string) => { assert.ok(c, m); n++; };
 const src = (f: string) => readFileSync(join(__dirname, "..", f), "utf8");
 
-ok(SCREENING_STATIC_TEXTS_EXTRA.length === 7, `7本（${SCREENING_STATIC_TEXTS_EXTRA.length}）`);
+// 2026-12-15 作業員W4: 手で書いた7本＋本質の帯の出所の札（answer-source の7種類＋スタッフだけの3つ＝10本）
+ok(SCREENING_STATIC_TEXTS_EXTRA.length === 17, `17本（${SCREENING_STATIC_TEXTS_EXTRA.length}）`);
+ok(SCREENING_STATIC_TEXTS_EXTRA.slice(7).every((x) => x.startsWith("［出所: ") && x.endsWith("・")), "8本目から出所の札");
 const [t2Missing, t8Why, allowNote, k1Line, deskCard, screeningPickerLabels, screeningTitle] = SCREENING_STATIC_TEXTS_EXTRA;
 
 // ① 出どころの文と同じ
@@ -66,4 +68,11 @@ ok(screeningSensitiveSignal(`なぜ: ${GUIDE_WHY.T2_question_fact.why}。足り�
 
 // 8字未満は置かない
 ok(SCREENING_STATIC_TEXTS_EXTRA.every((s) => s.length >= 8), "全部 8字以上");
+// 2026-12-15 作業員W4: 本質の帯の出所の札（turn-contract の srcOf の形そのまま）は on で外れ、お客様の「出所」は残る
+ok(src("turn-contract.ts").includes("［出所: ${answerSourceLabel(p.source)}・"), "turn-contract の srcOf の形と同じ");
+for (const l of ["→ 返信で答える：築年数を確認して伝える［出所: 資料の値・確認が要る］", "→ 約束する：管理会社に確認［出所: スタッフだけ（管理会社）・確認が要る］", "［出所: 会話で分かっている事・言い切れる］"]) {
+  ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, false)) !== null, `off は当たる: ${l.slice(-20)}`);
+  ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, true)) === null, `on で外れる: ${l.slice(-20)}`);
+}
+ok(screeningSensitiveSignal(stripScreeningStaticExtra("［出所: 資料の値・確認が要る］\nお客様: 去年出所しました", true))?.category === "前科", "お客様の出所は残る");
 console.log(`screening-static-texts-extra ok ${n}`);
