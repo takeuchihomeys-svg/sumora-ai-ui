@@ -25,4 +25,23 @@ t("分かれ道が move_in_later でない時は替えない", () => {
   assert.equal(withMoveInLaterSplit({ text: "x", loc: { ...loc, branch: null } }, true, 40).mark, 0);
   assert.equal(withMoveInLaterSplit({ text: "", loc: null }, true, 40).mark, 0);
 });
-console.log(`\n合計: ${pass}/${pass + fail}`); if (fail) process.exit(1);
+// 2026-12-15 作業員W1（#737 の穴・竹内さんの決め 12/07 9e1690b14）: 良い物件があれば早まってもよい→約110日より先でも今から探す／〇月までには期限＝今から探す
+//   brain-core の呼び出しと同じ読み（resolveConditionMoveIn で日数・moveInEarlyOk で早まってもよい）を通す
+import("../contact-promise").then(({ resolveConditionMoveIn, moveInEarlyOk, ymdStr }) => {
+  const nowIso = "2026-12-15T03:00:00Z";
+  const pick = (turn: string, field: string | null = null) => {
+    const mvT = resolveConditionMoveIn(turn, { nowIso, setAtIso: nowIso }); const mv = mvT.kind === "future" ? mvT : resolveConditionMoveIn(field, { nowIso });
+    const days = mv.kind === "future" ? Math.round((Date.parse(`${ymdStr(mv.start.ymd)}T00:00:00+09:00`) - Date.parse(nowIso)) / 86_400_000) : null;
+    const early = moveInEarlyOk(turn) || moveInEarlyOk(field, { field: true });
+    return { days, early, r: withMoveInLaterSplit(ar, true, days, early) };
+  };
+  t("「5月頃 良い物件があれば早めでも」: 約110日より先でも今から探す（印 1）", () => { const x = pick("5月頃 良い物件があれば早めでも"); assert.ok(x.days != null && x.days > MOVE_IN_SEARCH_NOW_DAYS, String(x.days)); assert.equal(x.early, true); assert.equal(x.r.mark, 1); assert.match(x.r.text, /今から探してお送りする約束/); });
+  t("条件の欄「来年の4月ごろ、良いところが見つかり次第早まっても大丈夫」も今から探す", () => { const x = pick("よろしくお願いします", "来年の4月ごろ、良いところが見つかり次第早まっても大丈夫"); assert.equal(x.early, true); assert.equal(x.r.mark, 1); });
+  t("「①【ご入居の時期】⇒2月までに」（12/07 の実物）: 期限＝日が分からない扱いで今から探す", () => { const x = pick("①【ご入居の時期】⇒2月までに"); assert.equal(x.days, null); assert.equal(x.r.mark, 1); });
+  t("「5月までに」: 期限＝今から探す", () => { const x = pick("5月までに"); assert.equal(x.days, null); assert.equal(x.r.mark, 1); });
+  t("早まってもよい旨の無い「5月頃」は今まで通り時期の約束（印 2）", () => { const x = pick("5月頃"); assert.equal(x.early, false); assert.equal(x.r.mark, 2); });
+  t("「いい物件があれば教えて」（紹介の頼み・時期の語なし）は早まってもよいにしない（a3cc571e の誤りの型）", () => { assert.equal(moveInEarlyOk("いい物件があれば教えてください"), false); });
+  t("既定の引数（earlyOk を渡さない）は今と同じ", () => { assert.equal(withMoveInLaterSplit(ar, true, 150).mark, 2); assert.equal(moveInLaterNextOf(150), MOVE_IN_TELL_WHEN_NEXT); assert.equal(moveInLaterNextOf(150, true), MOVE_IN_SEARCH_NOW_NEXT); });
+  t("brain-core は行を足さず、既存の呼び出しに moveInEarlyOk を渡す", () => { const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "brain-core.ts"), "utf8"); assert.match(src, /ml\.withMoveInLaterSplit\(ar1, true, days, moveInEarlyOk\(unrepliedTurn\.text/); });
+  console.log(`\n合計: ${pass}/${pass + fail}`); if (fail) process.exit(1);
+});
