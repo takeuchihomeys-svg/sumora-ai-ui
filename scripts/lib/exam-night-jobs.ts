@@ -65,6 +65,8 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-11-26 作業員L（竹内さん「統括の連携と優先度・かなり重要」）: MATERIAL_PRIORITY の shadow の当たり（前の24時間・quality_daily mp:shadow_hit・11/30 の組の効く問題の元）
     // 2026-11-28 作業員L（#747）: 前の24時間だと竹内さん本人の番が0で決められた番が0（11/27 の晩 n=0）＝11/30 の組の材料にならない→前の7日で数える（晩の仕事なので読みは夜だけ）
     { name: "MATERIAL_PRIORITY の shadow の当たり（quality_daily）", args: ["scripts/audit-material-priority-hit.ts", "--hours=168", "--write"], timeoutMin: 15 },
+    // 2026-12-15 作業員W1（#747・統括役の頼み）: 竹内さん本人の番だけでは n が足りないので、スタッフ全体の一手でも当てる（scope all_staff に分けて書く・上の scope all は変えない）
+    { name: "MATERIAL_PRIORITY の shadow の当たり・スタッフ全体（quality_daily all_staff）", args: ["scripts/audit-material-priority-hit.ts", "--hours=168", "--write", "--writer=all"], timeoutMin: 15 },
     // 2026-11-27 作業員L（#803 試験の辞書）: 問題の定義・要る材料・前の on の覚え・揺れを1つの表に（exam-cache/exam-dictionary.json・ファイルだけ）と前の7晩の物差し
     { name: "試験の辞書（exam-dictionary.json）", args: ["scripts/build-exam-dictionary.ts", "--eval"], timeoutMin: 5 },
     // 2026-11-29 作業員L（竹内さん 11/29「試験の弱い部分強化する・土台もつくって」）: 試験の土台の表（exam-foundation.json・ファイルだけ）と、基準の無い問題の基準の依頼（EXAM_AUTO_BASELINE=on の時だけ積む）

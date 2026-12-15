@@ -1,0 +1,38 @@
+// 実行: npx tsx scripts/lib/__tests__/mp-hit-writer.test.ts
+// 2026-12-15 作業員W1（台帳 #747）: MATERIAL_PRIORITY の shadow の当たりを、スタッフの誰の一手でも当てる（--writer=all・既定は今と同じ竹内さん本人だけ）
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { mpWriterOf, mpCountsWriter, takeuchiMoveAfter } from "../../audit-material-priority-hit";
+
+let pass = 0, fail = 0;
+function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
+
+console.log("既定は今と同じ（竹内さん本人だけ）");
+t("引数なし → takeuchi", mpWriterOf(["node", "x.ts", "--hours=24", "--write"]) === "takeuchi");
+t("--writer=all → all", mpWriterOf(["node", "x.ts", "--writer=all"]) === "all");
+t("--writer=takeuchi・その他の値 → takeuchi", mpWriterOf(["--writer=takeuchi"]) === "takeuchi" && mpWriterOf(["--writer=al"]) === "takeuchi");
+t("takeuchi: 竹内さん本人だけ数える", mpCountsWriter("takeuchi", "takeuchi") && !mpCountsWriter("suzuki", "takeuchi") && !mpCountsWriter(null, "takeuchi"));
+t("all: スタッフの誰でも・書き手の分からない通も数える", mpCountsWriter("takeuchi", "all") && mpCountsWriter("suzuki", "all") && mpCountsWriter(null, "all"));
+
+// 偽の DB（読みだけの形）で一手の取り方を確かめる
+type Q = Record<string, unknown>;
+function fakeSb(msg: Q | null, aix: string | null) {
+  const chain = (rows: unknown[]) => { const c: Record<string, unknown> = {}; for (const k of ["select", "eq", "gt", "lt", "gte", "lte", "order"]) c[k] = () => c; c.limit = async () => ({ data: rows }); return c; };
+  return { from: (tb: string) => tb === "messages" ? chain(msg ? [msg] : []) : chain(aix ? [{ aix_type: aix }] : []) } as unknown as Parameters<typeof takeuchiMoveAfter>[0];
+}
+(async () => {
+  console.log("一手の取り方（偽の DB）");
+  const at = "2026-12-10T01:00:00Z";
+  t("竹内さんの返信 → \"\"（既定）", (await takeuchiMoveAfter(fakeSb({ created_at: "2026-12-10T01:05:00Z", is_aix_generated: false, staff_writer: "takeuchi" }, null), "c", at)) === "");
+  t("他のスタッフの返信 → null（既定は今と同じ）", (await takeuchiMoveAfter(fakeSb({ created_at: "2026-12-10T01:05:00Z", is_aix_generated: false, staff_writer: "suzuki" }, null), "c", at)) === null);
+  t("他のスタッフの返信 → \"\"（all）", (await takeuchiMoveAfter(fakeSb({ created_at: "2026-12-10T01:05:00Z", is_aix_generated: false, staff_writer: "suzuki" }, null), "c", at, "all")) === "");
+  t("他のスタッフの AIX → 種類（all・「/」の前だけ）", (await takeuchiMoveAfter(fakeSb({ created_at: "2026-12-10T01:05:00Z", is_aix_generated: true, staff_writer: "suzuki" }, "property_check_result/x"), "c", at, "all")) === "property_check_result");
+  t("こちらの通なし → null", (await takeuchiMoveAfter(fakeSb(null, null), "c", at, "all")) === null);
+
+  console.log("書く所（scope を分けて今の物差しを変えない）");
+  const src = readFileSync(join(__dirname, "..", "..", "audit-material-priority-hit.ts"), "utf8");
+  t("all は scope all_staff・既定は all のまま", /scope: writer === "all" \? "all_staff" : "all"/.test(src));
+  t("重なりの鍵は day,metric,scope", /onConflict: "day,metric,scope"/.test(src));
+  console.log(`mp-hit-writer: ${pass} pass / ${fail} fail`);
+  process.exit(fail ? 1 : 0);
+})();
