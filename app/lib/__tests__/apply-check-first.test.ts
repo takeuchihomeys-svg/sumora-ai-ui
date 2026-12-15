@@ -2,6 +2,7 @@
 // 実行: npx tsx app/lib/__tests__/apply-check-first.test.ts（全 PASS で exit 0）
 // 文は本番の60日の目読みの番（scripts/audit-apply-check-first.ts）から、お客様の名前・番号を外して写した。
 import { applyCheckFirstSignalOf, applyCheckFirstBrainLine, classifyStaffAfterApplyIntent, isApplyIntentForCheck, APPLY_CHECK_FIRST_LINES } from "../apply-check-first";
+import { isApplyIntentTurn } from "../apply-info-state"; // 2026-12-15 作業員W1（2b1c1804）
 import { ROUTE_BRANCHES, ROUTE_NODES, MAIN_ROUTE, applyRouteBrainTextIfEnabled, withApplyCheckFirst, locateApplyRoute, type ApplyRouteSignals, type RouteBranch } from "../apply-route-map";
 
 let passed = 0, failed = 0;
@@ -51,6 +52,11 @@ t("押さえといて（f2967621 12/08）", isApplyIntentForCheck("ブロッサ�
 t("申し込みだけお願い（a3cc571e）", isApplyIntentForCheck("2番手で申し込みだけお願いしたいです"));
 t("こっちのマンションにしようと思います（3bc32fb5）", isApplyIntentForCheck("こっちのマンションにしようと思います！"));
 t("申込の時期の質問は外す", !isApplyIntentForCheck("いつ頃申し込めばいいですか？"));
+// 2026-12-15 作業員W1（竹内さんの決め 2b1c1804 P1）: 見積を送った後の「入居するとなったらどういう手順？」は流れ（申込→審査→契約→入居）を説明して申込に誘う＝申込の意思と読まない
+//   （3bc32fb5 12/09 の実物。実送信は説明なしで申込フォーマット＋本人確認書類だったが、竹内さんの決めは説明＋誘い）
+for (const q of ["もし入居するとなったらどうのような手順になりますか？", "入居するとなったらどういう手順ですか？", "もし入居するとしたら、どういう流れになりますか？", "申し込むとしたらどういう手順ですか？", "申込から入居までの流れを教えてください"])
+  t(`手順・流れの問いは申込の意思にしない（2b1c1804）: ${q}`, !isApplyIntentForCheck(q) && !isApplyIntentTurn(q));
+t("手順を聞いても申込の意思を言っている番は意思のまま（申し込みしたいです。手順を教えてください）", isApplyIntentForCheck("申し込みしたいです。手順を教えてください"));
 
 console.log("スタッフの番の種類（監査）");
 t("確かめた結果", classifyStaffAfterApplyIntent([{ text: "募集状況確認させていただきましたが、募集サイトから掲載消えておりました", isAix: false }]) === "check_result");
