@@ -20,7 +20,7 @@ t("表の行は全部 物件確認した のピッカーの値（下位の値は
   for (const [k, v] of Object.entries({ ...CHECK_RESULT_AIMS, ...CHECK_RESULT_AIMS_1215 })) {
     const [p, sub] = k.split(":");
     assert.ok(vals.has(p), k);
-    if (sub) assert.ok(p === "mgmt_room_hold" && sub === "申込可能", k);
+    if (sub) assert.ok(p === "mgmt_room_hold" && (sub === "申込可能" || sub === "申込不可"), k);
     assert.ok(v.kb.length && v.kb.every((id) => /^[0-9a-f]{8}$/.test(id)), k);
     assert.ok(v.turnAim && v.midAim, k);
   }
@@ -41,19 +41,21 @@ t("12/15 の竹内さんの答え4本が表にある（afd42bea・c3506046・73f
   for (const k of ["mgmt_pet", "mgmt_equipment", "mgmt_two_person", "mgmt_parking"]) { assert.deepEqual(T[k].kb, ["8891263c"]); assert.match(T[k].midAim, /合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件/); }
   for (const k of ["mgmt_initial_cost", "mgmt_rent_negotiation"]) { assert.deepEqual(T[k].kb, ["8891263c"]); assert.match(T[k].midAim, /下がったら内覧へ（内覧済みなら申込へ）・下がらなければ代わりの物件/); }
 });
-t("お部屋止めは 申込可能 の時だけ（申込不可・下位の値なしは行を作らない＝問いに残る）", () => {
+t("お部屋止め: 申込可能＝返事を待つ（c3506046）・申込不可＝代わりの物件（49e67f6b）・下位の値なしは行なし", () => {
   assert.equal(checkResultAimsFor("mgmt_room_hold", ON, "申込可能"), CHECK_RESULT_AIMS_1215["mgmt_room_hold:申込可能"]);
-  assert.equal(checkResultAimsFor("mgmt_room_hold", ON, "申込不可"), null);
+  assert.deepEqual(checkResultAimsFor("mgmt_room_hold", ON, "申込不可")?.kb, ["49e67f6b"]);
+  assert.match(checkResultAimsFor("mgmt_room_hold", ON, "申込不可")!.midAim, /代わりの物件/);
   assert.equal(checkResultAimsFor("mgmt_room_hold", ON, null), null);
-  assert.ok(CHECK_RESULT_OPEN_QUESTIONS.some((q) => q.picker === "mgmt_room_hold:申込不可"));
-  const c = aixReadCardFirstNote(null, "property_check_result", ON, { checkPattern: "mgmt_room_hold", checkSub: "申込可能" });
-  assert.match(c, /お客様の返事を待つ/);
-  assert.equal(aixReadCardFirstNote(null, "property_check_result", ON, { checkPattern: "mgmt_room_hold", checkSub: "申込不可" }), "");
+  assert.match(aixReadCardFirstNote(null, "property_check_result", ON, { checkPattern: "mgmt_room_hold", checkSub: "申込可能" }), /お客様の返事を待つ/);
+  assert.match(aixReadCardFirstNote(null, "property_check_result", ON, { checkPattern: "mgmt_room_hold", checkSub: "申込不可" }), /代わりの物件/);
 });
-t("8891263c に名前の無い条件の確認は表に無く、問いに残る", () => {
-  for (const k of ["mgmt_occupant", "nearby_parking", "mgmt_contract_terms", "mgmt_floor_color"]) assert.equal(checkResultAimsFor(k, ON), null, k);
-  for (const q of CHECK_RESULT_OPEN_QUESTIONS) { assert.match(q.question, /(ですか|ますか)$/); assert.ok(q.looked.length > 10); }
-  assert.equal(CHECK_RESULT_OPEN_QUESTIONS.length, 2);
+t("条件の確認は種類を問わず同じ向き（7e8d31e9）・条件の確認ではない物は入れない・問いは 0", () => {
+  for (const k of ["mgmt_occupant", "nearby_parking", "mgmt_contract_terms", "mgmt_floor_color", "mgmt_lifeline", "mgmt_proxy", "mgmt_guarantor", "mgmt_surroundings"]) {
+    const r = checkResultAimsFor(k, ON)!; assert.ok(r, k); assert.ok(r.kb.includes("7e8d31e9"), k);
+    assert.match(r.midAim, /合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件/, k);
+  }
+  for (const k of ["mgmt_company", "mgmt_screening", "interior_photo", "other_room_check", "vacate_date", "room_vacancies", "owner_other"]) assert.equal(checkResultAimsFor(k, ON), null, k);
+  assert.equal(CHECK_RESULT_OPEN_QUESTIONS.length, 0);
 });
 t("on: 記録に目的・中期が無い時は表から札に載る・印は表の側", () => {
   const o = { checkPattern: "unavailable" };
@@ -76,7 +78,7 @@ t("古い判断でも表は使う（判断は捨てる・結果は今の番の�
   assert.match(c, /同じ建物の別の部屋が募集中/); assert.doesNotMatch(c, /古い要点/);
 });
 t("表に無い結果は今まで通り（網が off なら空）", () => {
-  assert.equal(aixReadCardFirstNote(null, "property_check_result", ON, { checkPattern: "mgmt_occupant" }), "");
+  assert.equal(aixReadCardFirstNote(null, "property_check_result", ON, { checkPattern: "mgmt_company" }), "");
 });
 t("配線: aix/action は check_pattern を渡し・印 aix_card_first_result_aims／表と段の名簿", () => {
   const src = readFileSync("app/api/aix/action/route.ts", "utf8");

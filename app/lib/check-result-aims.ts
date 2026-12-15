@@ -46,15 +46,25 @@ export const CHECK_RESULT_AIMS_1215: Readonly<Record<string, CheckResultAim>> = 
   mgmt_two_person: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["8891263c"] },
   mgmt_parking: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["8891263c"] },
   mgmt_initial_cost: { turnAim: "交渉の結果を伝える", midAim: "下がったら内覧へ（内覧済みなら申込へ）・下がらなければ代わりの物件", kb: ["8891263c"] },
+  // 2026-12-15 竹内さんの答え（残り2問）: お部屋止めで申込不可 → 代わりの物件（49e67f6b）
+  "mgmt_room_hold:申込不可": { turnAim: "申込でもお部屋を押さえられないと伝える", midAim: "代わりの物件（良い1件なら物件オススメ・複数なら物件ピックアップ）", kb: ["49e67f6b"] },
+  // 条件の確認は種類を問わず全部同じ向き（7e8d31e9・8891263c の「など」を全部に広げる）。KB に名前の出ている4つ（入居者の条件・近くの月極駐車場・契約の条件・床の色）と、
+  //   ピッカーの説明が物件の条件を確かめる物（ライフライン・代理契約・保証会社（審査面）・周辺の様子）を入れた。条件の確認ではない物（管理会社の名前・審査の相談・
+  //   室内写真・別の部屋・退去予定日・募集号室・オーナーに確認した→その他）は入れない
+  mgmt_occupant: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["7e8d31e9", "8891263c"] },
+  nearby_parking: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["7e8d31e9", "8891263c"] },
+  mgmt_contract_terms: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["7e8d31e9", "8891263c"] },
+  mgmt_floor_color: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["7e8d31e9", "8891263c"] },
+  mgmt_lifeline: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["7e8d31e9", "8891263c"] },
+  mgmt_proxy: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["7e8d31e9", "8891263c"] },
+  mgmt_guarantor: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["7e8d31e9", "8891263c"] },
+  mgmt_surroundings: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["7e8d31e9", "8891263c"] },
   mgmt_rent_negotiation: { turnAim: "交渉の結果を伝える", midAim: "下がったら内覧へ（内覧済みなら申込へ）・下がらなければ代わりの物件", kb: ["8891263c"] },
 };
 
-/** 表に無い結果（竹内さんの決めが設計知見に見つからない）＝竹内さんに聞く問い。12/15 の答えで5つのうち4つは表へ（残りは下） */
+/** 表に無い結果（竹内さんの決めが設計知見に見つからない）＝竹内さんに聞く問い。12/15 の答え（afd42bea・c3506046・73fac451・8891263c・49e67f6b・7e8d31e9）で 0 */
 export type CheckResultQuestion = { picker: string; label: string; question: string; looked: string };
-export const CHECK_RESULT_OPEN_QUESTIONS: readonly CheckResultQuestion[] = [
-  { picker: "mgmt_room_hold:申込不可", label: "お部屋止め（申込不可）", question: "申込でお部屋を押さえられない（申込不可）と結果を送った後の次の一手は何ですか", looked: "c3506046 は押さえられる時だけ（押さえられない時の決めはまだ無い・統括役 12/15）" },
-  { picker: "mgmt_occupant / nearby_parking / mgmt_contract_terms / mgmt_floor_color ほか", label: "8891263c に名前の出ていない条件の確認", question: "入居者の条件・近隣の月極駐車場・契約の条件・床の色などの確認の結果の後も、8891263c と同じ（合えば内覧・合わなければ代わりの物件）で良いですか", looked: "8891263c は「ペット・設備・二人入居・駐車場など」。名前の出ている物だけ表に入れた" },
-];
+export const CHECK_RESULT_OPEN_QUESTIONS: readonly CheckResultQuestion[] = [];
 
 /** 1通目の札に使う目的・中期（off・表に無い結果・入力が無い時は null）。check_pattern はピッカーの値（"/" の後ろでも可） */
 export function checkResultAimsFor(checkPattern: string | null | undefined, env?: Env, sub?: string | null): CheckResultAim | null {
