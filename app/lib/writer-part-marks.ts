@@ -10,11 +10,12 @@
 //   あるので、本番の generate-reply では何も起きない（本文・プロンプト・保存する物は1字も変わらない）＝記録だけなので既定 on。止める: WRITER_PART_MARKS=off
 // テスト: app/lib/__tests__/writer-part-marks.test.ts ／ 表: scripts/lib/writer-marks-table.ts（スイッチ → 印）
 import { noteWriterMark } from "./writer-mark";
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-16 W1（stage-coverage）
 
 type Env = Record<string, string | undefined>;
 
 export function writerPartMarksOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.WRITER_PART_MARKS ?? "").trim().toLowerCase() !== "off";
+  return stagedOnGlobal("WRITER_PART_MARKS", env, { kind: "all" }); // 2026-12-16 W1: 段で読む（既定 all＝今まで通り on・=off で止まる・stage-coverage）
 }
 
 /** 書き手の側の部品が作った物（どれも省いてよい。無い・空は印なし） */

@@ -28,6 +28,7 @@ import { normalizeAixForMatch } from "./brain-aix-feedback";
 import { sceneKeyOf } from "./line-watch-turn";
 import { classifyAixContent } from "./aix-content-gate";
 import { shouldBeAixOf, shouldBeButtons, type ShouldBeAix } from "./aix-should-be";
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-16 W1（stage-coverage）
 
 /** 判定の規則の版（規則を変えたら上げる。再判定の対象を見分ける） */
 //   v3-2026-10-07: スタッフが返さなかった番で、AI の下書きがお礼・了承の番の読むべき範囲の外の行為（お部屋を探す宣言 等）を書いた → different（no_staff_out_of_topic）
@@ -392,7 +393,7 @@ export function watchMeasureV11On(env: Record<string, string | undefined> = type
  * 既定 on（記録だけ）・止める LINE_WATCH_EVAL_V2=off
  */
 export function watchEvalV2On(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.LINE_WATCH_EVAL_V2 ?? "").trim().toLowerCase() !== "off";
+  return stagedOnGlobal("LINE_WATCH_EVAL_V2", env, { kind: "all" }); // 2026-12-16 W1: 段で読む（既定 all＝今まで通り on・=off で止まる・stage-coverage）
 }
 /** V2a: 「お部屋探させていただきます」（過去形・「探させていただきましたが」は入らない） */
 const SEARCH_DECL_V2_RE = /探させて(?:頂|いただ)きます/;
