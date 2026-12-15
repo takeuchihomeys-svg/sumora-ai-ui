@@ -79,7 +79,7 @@ export const FAR_AREA_SRC = [
 ].join("|");
 const OUT_OF_OSAKA_RE_ALL = new RegExp(`${KANSAI_OUTSIDE_OSAKA_SRC}|${FAR_AREA_SRC}`);
 const FAR_AREA_RE = new RegExp(FAR_AREA_SRC);
-export const companyFactAreaAllPrefsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.COMPANY_FACT_AREA_ALL_PREFS ?? "").trim().toLowerCase() !== "off";
+export const companyFactAreaAllPrefsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("COMPANY_FACT_AREA_ALL_PREFS", env, { kind: "all" }); // 2026-12-16 W1: 段で読む（既定 all＝今まで通り on・=off で止まる・stage-coverage）
 const outOfOsakaRe = () => (companyFactAreaAllPrefsOn() ? OUT_OF_OSAKA_RE_ALL : OUT_OF_OSAKA_RE_OLD);
 const VIEWING_OK_OUTSIDE_RE = /尼崎|三ノ宮|三宮/;
 // 2026-12-02 作業員A（作業員C の照らし・q045）: 物件の要約の路線の区間「JR神戸線(大阪～神戸) 塚本駅」の括弧の中の「神戸」も所在地でない＝区間（～・〜・~ のある括弧）も消す
@@ -272,6 +272,7 @@ const CREDIT_CARD_FACT_LUMP = "初期費用のお支払いは**一括のお振�
  */
 export { screeningDaysUnifyOn, unifyScreeningDays } from "./screening-days";
 import { unifyScreeningDays } from "./screening-days";
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-16 W1（stage-coverage）
 
 export const COMPANY_FACTS: CompanyFact[] = [
   {

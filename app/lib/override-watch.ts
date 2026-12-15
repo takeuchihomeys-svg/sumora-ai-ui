@@ -9,6 +9,7 @@
 //               → 何が上書きしたかを ヒントの欄（✨）＞ブレイン届かず（T3）＞最終の点検の直し＞書き手 の順で1つに決める
 //     出口の段: 最終の点検の直しが文を消した（line_watch_turns.final_check.confidence.fc_removed）
 import { auditDraftAgainstContract, type TurnContract } from "./turn-contract";
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-16 W1（stage-coverage）
 
 export type WatchTurn = {
   id: number;
@@ -120,7 +121,7 @@ export function overrideReportLine(day: string, s: WatchSummary): string {
 //   記録だけ（本文・判断は変えない）。スイッチ: OVERRIDE_WATCH_MORNING（既定 on・=off で止まる）
 type Env = Record<string, string | undefined>;
 export function overrideWatchMorningOn(env: Env = process.env): boolean {
-  return String(env.OVERRIDE_WATCH_MORNING ?? "").trim().toLowerCase() !== "off";
+  return stagedOnGlobal("OVERRIDE_WATCH_MORNING", env, { kind: "all" }); // 2026-12-16 W1: 段で読む（既定 all＝今まで通り on・=off で止まる・stage-coverage）
 }
 /** 離れた出口がこの数以上で 🔴 */
 export const OVERRIDE_DRIFT_RED_MIN = 1;

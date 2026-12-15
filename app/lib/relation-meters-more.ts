@@ -20,7 +20,7 @@ import { stagedOn } from "./switch-stage";
 type Env = Record<string, string | undefined>;
 export const RELATION_MORE_SWITCH = "RELATION_MORE_LINE";
 export const RELATION_MORE_MARK = "relation_more";
-export const relationMoreOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn(RELATION_MORE_SWITCH, env);
+export const relationMoreOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("RELATION_MORE_LINE", env); // 2026-12-16 W1: 名前を直書き（stage-coverage が数える・RELATION_MORE_SWITCH と同じ）
 
 // ─── ①進み ─────────────────────────────────────────────────────────────
 export type ProgressMeter = { node: RouteNodeId; name: string; step: number | null; total: number; remaining: number | null; branch: { id: RouteBranchId; name: string } | null };

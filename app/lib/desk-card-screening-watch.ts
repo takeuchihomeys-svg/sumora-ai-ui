@@ -71,7 +71,7 @@ export function deskCardScreeningSummary(hits: ReadonlyArray<DeskCardScreeningHi
  *   週1の作り直しで KB の題や札の作り方が変わり、取り除く表から黙って外れた時に朝に気づくため（12/14 の作り直しで「名義貸し」→「外国籍」に移った）
  */
 export function deskCardScreeningMorningOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.DESK_CARD_SCREENING_MORNING ?? "").trim().toLowerCase() !== "off";
+  return stagedOnGlobal("DESK_CARD_SCREENING_MORNING", env, { kind: "all" }); // 2026-12-16 W1: 段で読む（既定 all＝今まで通り on・=off で止まる・stage-coverage）
 }
 export function deskCardScreeningMorningLine(s: ReturnType<typeof deskCardScreeningSummary>, o: { cards: number; generatedAt: string | null }): string {
   const own = s.items.filter((h) => h.kind !== "staff_example" && !h.coveredByExtra);
