@@ -228,6 +228,9 @@ export async function GET(req: NextRequest) {
   // 2026-12-08 作業員L 2代目（竹内さんの依頼 12/08・CONDITION_TIERS_STORE）: 列 condition_tiers（保存した段）は1人の時だけ返す（一覧・複数では今まで通り返さない）
   if (!(singleId && result.length === 1)) for (const r of result as Array<Record<string, unknown>>) delete r.condition_tiers;
   if (singleId && result.length === 1) {
+    // 2026-12-15 作業員W3（CUSTOMER_TIERS_ON_READ・既定 off・案A）: 地図がまだ無く今の列から作れる客だけ、書いた後の1か所を1回通す（line-webhook の新規登録の客の合流）
+    const onRead = await (await import("@/app/lib/customer-created-tiers")).ensureTiersOnRead(supabase as unknown as SupabaseClient, singleId, "get_customer", { row: result[0] as Record<string, unknown> });
+    if (onRead.done) (result[0] as Record<string, unknown>).condition_tiers = onRead.conditionTiers ?? null;
     const storedTiers = (result[0] as Record<string, unknown>).condition_tiers ?? null;
     delete (result[0] as Record<string, unknown>).condition_tiers;
     const ct = await loadConditionTiers(supabase as unknown as SupabaseClient, result[0] as unknown as Parameters<typeof loadConditionTiers>[1]);

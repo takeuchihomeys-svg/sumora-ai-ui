@@ -89,6 +89,65 @@ const ROOT = join(__dirname, "../../..");
     assert.equal(INSERT_RE.test(fake.replace(/\s+/g, " ")) && !/afterCustomerCreated\(|recordConditionHistory\(/.test(fake), true);
   });
 
+  // ── 案A: 読む口で1回だけ（CUSTOMER_TIERS_ON_READ） ──
+  const { ensureTiersOnRead, needsTiersOnRead } = await import("../customer-created-tiers");
+  const ON = { CUSTOMER_TIERS_ON_READ: "on", PREF_MAP_COLUMNS_SYNC: "on" };
+  const COLS = { status: "new_inquiry", desired_area: "梅田・難波", floor_plan: "1K", rent_max: 70000 };
+  /** 偽の DB の行（save が地図を書く＝次の読みは地図あり） */
+  const fakeStore = (row: Record<string, unknown>) => {
+    const st = { row: { ...row }, saves: 0, reads: 0 };
+    const read = async () => { st.reads++; return { ...st.row }; };
+    const save = async () => { st.saves++; st.row = { ...st.row, condition_tiers: { v: 1, tiers: [], pref_map: { v: 1, at: "x", conv: "columns", items: [{ item: "area", strength: "first", emphasis: false, relax_rank: null, quote: "梅田", src: "columns", at: "x" }], disagree: [] } } }; return { saved: true, why: "地図だけ付け直した" }; };
+    return { st, read, save };
+  };
+
+  await t("読む口 off: 読まない・書かない", async () => {
+    const f = fakeStore({ ...COLS, condition_tiers: null });
+    const r = await ensureTiersOnRead(db, "33333333-cccc", "judge", { env: { PREF_MAP_COLUMNS_SYNC: "on" }, read: f.read, save: f.save });
+    assert.equal(r.why, "off"); assert.equal(f.st.reads, 0); assert.equal(f.st.saves, 0);
+  });
+
+  await t("読む口 on: 1回目は合流を通して書いた後の condition_tiers を返す・2回目以降は書かない", async () => {
+    const f = fakeStore({ ...COLS, condition_tiers: null });
+    const r1 = await ensureTiersOnRead(db, "33333333-cccc", "judge", { env: ON, read: f.read, save: f.save });
+    assert.equal(r1.done, true); assert.equal(f.st.saves, 1);
+    assert.ok((r1.conditionTiers as { pref_map?: unknown }).pref_map);
+    for (let i = 0; i < 3; i++) {
+      const r = await ensureTiersOnRead(db, "33333333-cccc", "get_customer", { env: ON, read: f.read, save: f.save });
+      assert.equal(r.done, false); assert.equal(r.why, "地図あり");
+    }
+    assert.equal(f.st.saves, 1, "2回目以降は書かない");
+  });
+
+  await t("読む口 on: 地図が作れない客（列が空・merged）は最初から呼ばない＝読むたびに空振りしない", async () => {
+    for (const row of [{ status: "new_inquiry", condition_tiers: null }, { ...COLS, status: "merged", condition_tiers: null }]) {
+      const f = fakeStore(row);
+      for (let i = 0; i < 2; i++) await ensureTiersOnRead(db, "44444444-dddd", "judge", { env: ON, read: f.read, save: f.save });
+      assert.equal(f.st.saves, 0);
+    }
+  });
+
+  await t("読む口 on: PREF_MAP_COLUMNS_SYNC が off なら呼ばない（呼んでも地図ができず毎回空振りになる）", async () => {
+    const f = fakeStore({ ...COLS, condition_tiers: null });
+    const r = await ensureTiersOnRead(db, "55555555-eeee", "judge", { env: { CUSTOMER_TIERS_ON_READ: "on" }, read: f.read, save: f.save });
+    assert.match(r.why, /PREF_MAP_COLUMNS_SYNC が off/); assert.equal(f.st.saves, 0);
+  });
+
+  await t("読む口: GET は読んだ行を渡す（もう一度読まない）・段だけあって地図が無い客も作る", async () => {
+    const f = fakeStore({ ...COLS, condition_tiers: { v: 1, tiers: [{ rank: 1, floor_plans: ["1K"] }] } });
+    const r = await ensureTiersOnRead(db, "66666666-ffff", "get_customer", { env: ON, row: f.st.row, read: f.read, save: f.save });
+    assert.equal(r.done, true); assert.equal(f.st.saves, 1); assert.equal(f.st.reads, 1, "書いた後の1回だけ読む");
+    assert.equal(needsTiersOnRead(null, { syncOn: true, nowIso: "x", sync: () => ({ next: 1 }) }).need, false);
+  });
+
+  await t("読む口の配線: GET ?id= と judge の2か所だけ・judge は地図を読む前に呼ぶ", () => {
+    const g = readFileSync(join(ROOT, "app/api/property-customers/route.ts"), "utf8");
+    const j = readFileSync(join(ROOT, "app/api/property-brain/judge/route.ts"), "utf8");
+    assert.match(g, /ensureTiersOnRead\(supabase as unknown as SupabaseClient, singleId, "get_customer"/);
+    assert.ok(g.indexOf("ensureTiersOnRead(") < g.indexOf("const storedTiers = (result[0]"), "GET: 保存した段を読む前");
+    assert.ok(j.indexOf("ensureTiersOnRead(") > 0 && j.indexOf("ensureTiersOnRead(") < j.indexOf("prefMapForJudge("), "judge: 地図を読む前");
+  });
+
   console.log(`${pass} passed, ${fail} failed`);
   if (fail) process.exit(1);
 })();
