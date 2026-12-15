@@ -52,6 +52,7 @@ t("① 実物 58ae93f3: 一部募集中の報告の後のお礼で1行（都度�
   if (!s.includes(PARTIAL_ACK_HEAD)) throw new Error(s);
   if (!/都度確認/.test(s) || !/引き続き[^。]*ピックアップ/.test(s)) throw new Error("締めの2つが無い");
   if (!/新着でお送り」の約束だけ/.test(s)) throw new Error("禁止の形が無い");
+  if (!/「新着が出次第お送り」の約束も締めに足さない/.test(s)) throw new Error("新着の約束を足す形の禁止が無い（12/16 q637）");
   if (s.includes(SECOND_RANK_HEAD)) throw new Error("②が混ざった");
   if (!marks.check_partial_ack_close) throw new Error("印が無い");
 });
