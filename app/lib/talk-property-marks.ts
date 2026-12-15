@@ -4,9 +4,10 @@
 //   かなりつかいにくい」（統括役経由）。AIX ツールの詳細（ピックアップの物件）とトークを照らし合わせやすくする:
 //   ① トークの文の中の物件名（この画面の物件・送った物件）に印 ② どの物件がトークに出たか（カードの「💬 トークで話題」）
 //   名前の比べ方: NFKC・空白を無視・大文字小文字を無視。3字未満の名前は印を付けない（「レオ」等が普通の文に当たる）。
-export type TalkName = { name: string; sent: boolean };
-export type TalkSeg = { text: string; key?: string; sent?: boolean };
-export type TalkPattern = { key: string; name: string; sent: boolean; re: RegExp };
+/** brought＝お客様が送ってきた・聞いてきた物件でまだ確認の結果を返していない（/api/aix/brought-properties・2026-12-16 W4 KB ad4efacc 案1） */
+export type TalkName = { name: string; sent: boolean; brought?: boolean };
+export type TalkSeg = { text: string; key?: string; sent?: boolean; brought?: boolean };
+export type TalkPattern = { key: string; name: string; sent: boolean; brought?: boolean; re: RegExp };
 
 const nfkc = (s: string) => s.normalize("NFKC");
 /** 物件名の鍵（NFKC・空白なし・小文字）。カードとトークの両方で同じ鍵を使う */
@@ -22,11 +23,11 @@ export function talkPatterns(names: ReadonlyArray<TalkName>): TalkPattern[] {
     const key = talkNameKey(n.name);
     if (Array.from(key).length < 3) continue;
     const prev = by.get(key);
-    by.set(key, { name: prev?.name ?? n.name, sent: !!prev?.sent || n.sent, key });
+    by.set(key, { name: prev?.name ?? n.name, sent: !!prev?.sent || n.sent, brought: !!prev?.brought || !!n.brought, key });
   }
   return [...by.values()]
     .sort((a, b) => b.key.length - a.key.length)
-    .map((n) => ({ key: n.key, name: n.name, sent: n.sent, re: new RegExp(Array.from(n.key).map(esc).join("[\\s\\u3000]*"), "gi") }));
+    .map((n) => ({ key: n.key, name: n.name, sent: n.sent, brought: n.brought, re: new RegExp(Array.from(n.key).map(esc).join("[\\s\\u3000]*"), "gi") }));
 }
 
 /**
@@ -65,7 +66,7 @@ export function splitTalkMarks(text: string | null | undefined, pats: ReadonlyAr
   let at = 0;
   for (const h of hits) {
     if (h.s > at) out.push({ text: src.slice(at, h.s) });
-    out.push({ text: src.slice(h.s, h.e), key: h.p.key, sent: h.p.sent });
+    out.push({ text: src.slice(h.s, h.e), key: h.p.key, sent: h.p.sent, brought: h.p.brought });
     at = h.e;
   }
   if (at < src.length) out.push({ text: src.slice(at) });

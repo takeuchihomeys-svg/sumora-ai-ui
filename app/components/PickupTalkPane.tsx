@@ -23,7 +23,7 @@ const jst = (iso: string, opt: Intl.DateTimeFormatOptions) => new Intl.DateTimeF
 const dayOf = (iso: string) => jst(iso, { year: "numeric", month: "numeric", day: "numeric", weekday: "short" });
 const timeOf = (iso: string) => jst(iso, { hour: "2-digit", minute: "2-digit" });
 
-export default function PickupTalkPane({ conversationId, names, focus, onPickName, onMentions, refreshKey, header }: {
+export default function PickupTalkPane({ conversationId, names, focus, onPickName, onPickBrought, broughtCount = 0, onMentions, refreshKey, header }: {
   conversationId: string;
   /** この画面の物件（ピックアップの物件・送った物件）。トークの中の名前に印を付ける */
   names: ReadonlyArray<TalkName>;
@@ -31,6 +31,10 @@ export default function PickupTalkPane({ conversationId, names, focus, onPickNam
   focus?: { key: string; n: number } | null;
   /** トークの印を押した時（物件の鍵） */
   onPickName?: (key: string) => void;
+  /** 2026-12-16 W4（KB ad4efacc 案1）: お客様の持ち込み物件（確認の結果まだ）の印を押した時＝AIX【物件確認した】を開く。無ければ印は付けない色だけ */
+  onPickBrought?: (key: string | null) => void;
+  /** 持ち込み物件（確認の結果まだ）の数。画像で送られて名前がトークに無い時も上の段に出す */
+  broughtCount?: number;
   /** トークに出た物件の鍵（カードの「💬 トークで話題」） */
   onMentions?: (keys: ReadonlySet<string>) => void;
   /** 詳細の「更新」で読み直す */
@@ -132,13 +136,19 @@ export default function PickupTalkPane({ conversationId, names, focus, onPickNam
         </div>
         <button onClick={reload} className="shrink-0 text-xs font-bold text-[#1565C0]">{loading ? "…" : "更新"}</button>
       </div>
+      {broughtCount > 0 && onPickBrought && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-[#ffcc80] bg-[#fff3e0] px-3 py-1.5">
+          <span className="min-w-0 flex-1 text-[11px] font-bold text-[#bf360c]">📥 お客様の持ち込み物件 {broughtCount}件（確認の結果まだ）</span>
+          <button onClick={() => onPickBrought(null)} className="shrink-0 rounded-full border border-[#ff9800] bg-white px-2 py-0.5 text-[11px] font-bold text-[#e65100]">AIX 物件確認した ›</button>
+        </div>
+      )}
       {named.length > 0 && (
         <div className="flex shrink-0 flex-wrap gap-1 border-b border-[#e9edef] bg-[#fafbfc] px-2 py-1.5" title="押すとトークの中のその物件の最後の通へ動きます">
           <span className="self-center text-[10px] text-[#78909c]">トークに出た物件:</span>
           {named.map((p) => (
-            <button key={p.key} onClick={() => { const i = mentions.get(p.key); const id = i != null ? String(rows[i]?.id) : null; const el = id ? boxRef.current?.querySelector(`[data-talk-id="${CSS.escape(id)}"]`) as HTMLElement | null : null; if (el && id) { el.scrollIntoView({ block: "center", behavior: "smooth" }); setFlashId(id); setTimeout(() => setFlashId((x) => (x === id ? null : x)), 1800); } onPickName?.(p.key); }}
-              className="max-w-full truncate rounded-full px-2 py-[2px] text-[10px] font-bold" style={p.sent ? { background: "#e8f5e9", color: "#1b5e20", border: "1px solid #a5d6a7" } : { background: "#e3f2fd", color: "#0d47a1", border: "1px solid #90caf9" }}>
-              {p.sent ? "✓ " : ""}{p.name}
+            <button key={p.key} onClick={() => { const i = mentions.get(p.key); const id = i != null ? String(rows[i]?.id) : null; const el = id ? boxRef.current?.querySelector(`[data-talk-id="${CSS.escape(id)}"]`) as HTMLElement | null : null; if (el && id) { el.scrollIntoView({ block: "center", behavior: "smooth" }); setFlashId(id); setTimeout(() => setFlashId((x) => (x === id ? null : x)), 1800); } if (p.brought && onPickBrought) onPickBrought(p.key); else onPickName?.(p.key); }}
+              className="max-w-full truncate rounded-full px-2 py-[2px] text-[10px] font-bold" style={p.brought && onPickBrought ? { background: "#fff3e0", color: "#bf360c", border: "1px solid #ffb74d" } : p.sent ? { background: "#e8f5e9", color: "#1b5e20", border: "1px solid #a5d6a7" } : { background: "#e3f2fd", color: "#0d47a1", border: "1px solid #90caf9" }}>
+              {p.brought && onPickBrought ? "📥 " : p.sent ? "✓ " : ""}{p.name}
             </button>
           ))}
         </div>
@@ -174,7 +184,7 @@ export default function PickupTalkPane({ conversationId, names, focus, onPickNam
                     {kind === "text" && (
                       <div className="whitespace-pre-wrap break-words text-[#111b21]">
                         {segs.map((s, i) => s.key
-                          ? <button key={i} onClick={() => onPickName?.(s.key!)} title="この物件のカードへ" className="rounded px-0.5 font-bold underline decoration-dotted underline-offset-2" style={s.sent ? { background: "#c8e6c9", color: "#1b5e20" } : { background: "#bbdefb", color: "#0d47a1" }}>{s.text}</button>
+                          ? <button key={i} onClick={() => { if (s.brought && onPickBrought) onPickBrought(s.key!); else onPickName?.(s.key!); }} title={s.brought && onPickBrought ? "お客様の持ち込み物件（確認の結果まだ）→ AIX【物件確認した】を開く" : "この物件のカードへ"} className="rounded px-0.5 font-bold underline decoration-dotted underline-offset-2" style={s.brought && onPickBrought ? { background: "#ffe0b2", color: "#bf360c" } : s.sent ? { background: "#c8e6c9", color: "#1b5e20" } : { background: "#bbdefb", color: "#0d47a1" }}>{s.text}</button>
                           : <span key={i}>{s.text}</span>)}
                       </div>
                     )}
@@ -189,7 +199,8 @@ export default function PickupTalkPane({ conversationId, names, focus, onPickNam
       <div className="shrink-0 border-t border-[#e9edef] bg-white px-3 py-1 text-[10px] text-[#90a4ae]">
         <span className="mr-2 rounded px-1" style={{ background: "#c8e6c9", color: "#1b5e20" }}>送った物件</span>
         <span className="mr-2 rounded px-1" style={{ background: "#bbdefb", color: "#0d47a1" }}>この画面の物件</span>
-        印を押すとカードへ
+        {onPickBrought && broughtCount > 0 && <span className="mr-2 rounded px-1" style={{ background: "#ffe0b2", color: "#bf360c" }}>持ち込み（確認まだ）</span>}
+        印を押すとカードへ{onPickBrought && broughtCount > 0 ? "・持ち込みは物件確認へ" : ""}
       </div>
     </div>
   );

@@ -30,6 +30,7 @@ import { pickAuditForRound } from "@/app/lib/search-audit-check";
 // 2026-09-25 竹内「複数選択なら AIX 物件ピックアップ・1件なら AIX 物件オススメ（一番オススメだから）」
 import { multiAccountConfirmMessage } from "@/app/lib/send-account";
 import { pickupCardWarn, singleRecommendConfirm } from "@/app/lib/pickup-card-warn";
+import { buildOpenAixHref } from "@/app/lib/aix-open-link";
 import { pickupTargetConversation, buildPickupAixHref, PICKUP_AIX_MAX, chunkTrimImages, TRIM_POST_BUDGET_CHARS, planPickupAixSelection, pickupAixSelectionLabel, isPickupCheckable } from "@/app/lib/pickup-aix-handoff";
 // 2026-09-27 竹内「ピックアップや物件オススメで送った物件は、送ったのが分かるバッジ」（純関数・サーバーの物は import しない）
 import { sentBadgesFor } from "@/app/lib/pickup-sent-badge";
@@ -789,13 +790,34 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
   /** 2026-12-16 作業員W4: トークは詳細を待たずに一覧の行の会話 id で読み始める（詳細が来たら詳細の会話 id） */
   const lite = openLite && openLite.key === openKey ? openLite : null;
   const talkConv = open?.conversation_id ?? lite?.conv ?? null;
+  // 2026-12-16 作業員W4（竹内さん「AIX物件確認したまでおこなう」KB ad4efacc 案1）: お客様の持ち込み物件（確認の結果まだ・ブレインの台帳）を
+  //   /api/aix/brought-properties（読むだけ・LLM なし・4秒で打ち切り）で読み、トークの印を別の色に。押すと AIX【物件確認した】を開く
+  const [brought, setBrought] = useState<{ conv: string; names: string[]; count: number } | null>(null);
+  useEffect(() => {
+    if (!talkConv) return;
+    let cancelled = false;
+    fetch(`/api/aix/brought-properties?conversation_id=${encodeURIComponent(talkConv)}`, { cache: "no-store", headers: { ...INTERNAL_AUTH_HEADER } })
+      .then((r) => r.json())
+      .then((j: { ok?: boolean; rooms?: Array<{ name: string | null }>; count?: number }) => {
+        if (cancelled || !j.ok) return;
+        setBrought({ conv: talkConv, names: (j.rooms ?? []).map((x) => x.name ?? "").filter(Boolean), count: Math.max(j.count ?? 0, (j.rooms ?? []).length) });
+      })
+      .catch(() => { /* 読めなければ印を付けないだけ */ });
+    return () => { cancelled = true; };
+  }, [talkConv, talkRefresh]);
+  const broughtNow = brought && brought.conv === talkConv ? brought : null;
+  const pickBrought = () => {
+    const href = buildOpenAixHref(talkConv, "property_check_result");
+    if (href) leaveTo(href);
+  };
   const talkNames = useMemo<TalkName[]>(() => {
-    if (!open) return [];
     const out: TalkName[] = [];
+    for (const n of broughtNow?.names ?? []) out.push({ name: n, sent: false, brought: true });
+    if (!open) return out;
     for (const b of open.batches) for (const it of b.items) out.push({ name: it.property_name, sent: it.status === "sent" });
     for (const h of open.sent_history ?? []) out.push({ name: h.property_name, sent: true });
     return out;
-  }, [open]);
+  }, [open, broughtNow]);
   /** トークの印を押した時: その物件のカードへ動かして光らせる（スマホはトークを閉じてから）。カードが無い（送った履歴だけ）時は何もしない */
   const pickTalkName = (key: string) => {
     setMobileTalk(false);
@@ -2085,7 +2107,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
       {desk && openKey && (
         <div className="hidden md:flex md:h-full md:w-[360px] md:min-w-[320px] lg:w-[400px] shrink-0 flex-col border-r border-[#dfe5e7]">
           {talkConv ? (
-            <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onMentions={setTalkMentioned} refreshKey={talkRefresh}
+            <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onPickBrought={pickBrought} broughtCount={broughtNow?.count ?? 0} onMentions={setTalkMentioned} refreshKey={talkRefresh}
               header={<button onClick={() => setListCollapsed((x) => !x)} title={listCollapsed ? "お客様の一覧を出す" : "お客様の一覧を畳む"} className="shrink-0 rounded-full border border-[#cfd8dc] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1565C0] xl:hidden">{listCollapsed ? "‹ 👥 一覧" : "« 畳む"}</button>} />
           ) : (
             <div className="flex h-full flex-col">
@@ -2147,7 +2169,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
     {/* 2026-12-16 作業員W4: スマホは詳細の上の「💬 トーク」で全画面のトーク（‹ で AIX に戻る・印を押すとカードへ） */}
     {!desk && mobileTalk && openKey && talkConv && (
       <div className="fixed inset-0 z-[70] flex flex-col bg-white" style={{ top: vp.top, height: vp.h != null ? `${vp.h}px` : "100dvh", paddingTop: "env(safe-area-inset-top)" }}>
-        <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onMentions={setTalkMentioned} refreshKey={talkRefresh}
+        <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onPickBrought={pickBrought} broughtCount={broughtNow?.count ?? 0} onMentions={setTalkMentioned} refreshKey={talkRefresh}
           header={<button onClick={() => setMobileTalk(false)} aria-label="AIX に戻る" className="shrink-0 rounded-full border border-[#cfd8dc] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1565C0]">‹ AIX</button>} />
       </div>
     )}
