@@ -72,20 +72,33 @@ export const TIER_COLUMNS = "id,parent_customer_id,desired_area,floor_plan,rent_
 export async function saveConditionTiersAfterWrite(db: SupabaseClient, pcId: string, env?: Env): Promise<{ saved: boolean; why: string }> {
   try {
     if (!conditionTiersStoreOn(env)) return { saved: false, why: "off" };
-    const { data: row } = await db.from("property_customers").select(TIER_COLUMNS).eq("id", pcId).maybeSingle();
+    // 2026-12-15 作業員W3（PREF_MAP_COLUMNS_SYNC・既定 off・pref-map-columns-sync.ts）: on の時だけ status も読み、地図の src=columns の項目を今の列で付け直す
+    const pms = await import("./pref-map-columns-sync");
+    const syncOn = pms.prefMapColumnsSyncOn(env);
+    const { data: row } = await db.from("property_customers").select(syncOn ? `${TIER_COLUMNS},status` : TIER_COLUMNS).eq("id", pcId).maybeSingle();
     if (!row) return { saved: false, why: "行が無い" };
+    const nowIso = new Date().toISOString();
+    const sync = syncOn ? pms.prefMapColumnsSync(row as unknown as import("./pref-map-columns-sync").SyncRow, nowIso) : null;
+    if (sync?.next) console.log(JSON.stringify({ tag: "condition-tiers-store:pref-map-columns-sync", pc: pcId.slice(0, 8), why: sync.why, changes: sync.changes.map((c) => `${c.item}:${c.kind}`) }));
     const { loadConditionTiers } = await import("./condition-tiers-server");
     const t = await loadConditionTiers(db, row as never, env);
-    const next = storedConditionTiersOf(t, new Date().toISOString());
-    if (!next) return { saved: false, why: "段が無い（今の保存は残す）" };
-    if (sameStoredTiers((row as { condition_tiers?: unknown }).condition_tiers, next)) return { saved: false, why: "同じ" };
+    const next = storedConditionTiersOf(t, nowIso);
+    const cur = (row as { condition_tiers?: unknown }).condition_tiers;
     // 2026-12-08 作業員L 2代目: 同じ入れ物に置いたブレインの検索の形（search_mode）は消さずに残す
     // 2026-12-09 作業員C: こだわりの地図（pref_map・pref-map.ts）も同じく残す（段の作り直しで地図を消さない）
     const { keepExtrasOf } = await import("./pref-map");
-    const keep = keepExtrasOf((row as { condition_tiers?: unknown }).condition_tiers);
+    const keep = { ...keepExtrasOf(cur), ...(sync?.next ? { pref_map: sync.next } : {}) };
+    if (!next || sameStoredTiers(cur, next)) {
+      // 段は今の保存のまま。地図だけ付け直す時は、今の入れ物（段・search_mode）を残して地図だけ書く
+      if (!sync?.next) return { saved: false, why: next ? "同じ" : "段が無い（今の保存は残す）" };
+      const base = cur && typeof cur === "object" ? (cur as Record<string, unknown>) : {};
+      const { error } = await db.from("property_customers").update({ condition_tiers: { ...base, ...keep } }).eq("id", pcId);
+      if (error) return { saved: false, why: error.message };
+      return { saved: true, why: "地図だけ付け直した" };
+    }
     const { error } = await db.from("property_customers").update({ condition_tiers: { ...next, ...keep } }).eq("id", pcId);
     if (error) return { saved: false, why: error.message };
-    return { saved: true, why: "保存した" };
+    return { saved: true, why: sync?.next ? "保存した（地図も付け直した）" : "保存した" };
   } catch (e) {
     return { saved: false, why: e instanceof Error ? e.message : String(e) };
   }
