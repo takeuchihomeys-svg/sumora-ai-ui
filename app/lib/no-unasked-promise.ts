@@ -48,6 +48,9 @@ export function hasConditionWords(t: string | null | undefined): boolean { retur
 const FACT_Q_RE = /相場|高い|安い|古(?:い|く)|なんで|どうして|なぜ|理由|違い|審査|保証会社/;
 /** お客様が見積・初期費用（の額）を聞いた・頼んだ（見積の約束を付けてよい） */
 const ASK_ESTIMATE_RE = /見積|初期費用|(?:いくら|幾ら|おいくら)|費用[^\n。]{0,8}(?:知りたい|教えて|どのくらい|どれくらい)|総額/;
+/** 2026-12-16 作業員W4（統括役・竹内さんの決め 56d334a6「値下げを聞かれたら AIX の見積書から送る」と同じ向き・30日の当て #22160 effba46a「この4つもこんな感じの行けるんですか？」）:
+ *  物件を指して「〜も行けますか／いけますか」・値下げ・割引を聞くのは、割引の見積の依頼に数える（見積の約束を外さない側＝当てる番が減るだけ） */
+const ASK_DISCOUNT_RE = /(?:この|その|あの|こちら|そちら|これら?|それら?)[^\n。？?]{0,14}(?:も|は)[^\n。？?]{0,14}(?:行け|いけ)(?:ます|る)|値下げ|値引き|割引|安くな(?:り|る|ら)/;
 /** 問い・聞き返しの形（？・か・ですかね・でしょうか・教えて） */
 const QUESTION_RE = /[?？]|(?:です|ます|でしょう|ません|ました|ある|ない|いい|良い)か(?:ね|な)?(?:[。！!〜~\s]|$)|でしょうか|ますかね|ですかね|(?:です|ます|い|た)よね|かな(?:[。！!〜~\s]|$)|教えて|知りたい|どうなり|どのような|どんな|いつ(?:頃|ごろ|から|まで)?[^\n。]{0,10}(?:です|ます|でしょう)/;
 /** お客様が物件を持ち込んだ（URL・募集の資料の貼り付け）＝確認と見積の約束は別の決まり（two-stage の brought_*）が持つ */
@@ -68,7 +71,7 @@ export function customerAskedKinds(customerText: string | null | undefined): Set
   const t = nfkc(customerText);
   const out = new Set<PromiseKind>();
   if (ASK_PICKUP_RE.test(t) || AREA_ASK_RE.test(t)) out.add("pickup");
-  if (ASK_ESTIMATE_RE.test(t)) out.add("estimate");
+  if (ASK_ESTIMATE_RE.test(t) || ASK_DISCOUNT_RE.test(t)) out.add("estimate");
   return out;
 }
 
@@ -76,7 +79,8 @@ export function customerAskedKinds(customerText: string | null | undefined): Set
 const TOPIC_PICKUP_RE = /ピックアップ|(?:お|再度|改めて|新たに)?探(?:す|し|させ)|新着|(?:募集に)?出次第|(?:オススメ|おすすめ|お勧め)[^\n。]{0,12}(?:お部屋|物件)[^\n。]{0,16}(?:お送り|送る|ご紹介|紹介)|(?:お部屋|物件)[^\n。]{0,10}(?:お送りする|を送る)(?:約束|旨|宣言)|物件提案|再提案/;
 const TOPIC_ESTIMATE_RE = /(?:御|お)?見積(?:書|もり|り)?[^\n。]{0,16}(?:作成|お送り|送る|お出し|ご用意|お作り|約束|宣言)/;
 export function promiseKindsOfTopic(topic: string | null | undefined): Set<PromiseKind> {
-  const t = nfkc(topic);
+  // 2026-12-16 作業員W4（統括役・30日の当て #18627「東京の家探しのご相談可否を会社の事実で答え」）: 「お部屋探し・家探し」（名詞）は探す約束に数えない（外す話題が減る側）
+  const t = nfkc(topic).replace(/(?:お部屋|部屋|お家|家|住まい|物件)探し/g, "□");
   const out = new Set<PromiseKind>();
   if (TOPIC_PICKUP_RE.test(t)) out.add("pickup");
   if (TOPIC_ESTIMATE_RE.test(t)) out.add("estimate");
@@ -227,7 +231,7 @@ const clausesOf = (t: string): string[] => t.split(/(?<=[、。，,；;\n])/).fi
 /** 句・ステップの約束の種類。「お部屋探し・家探し」（名詞）は探す約束に数えない（30日の当て #18627「東京の家探しのご相談可否を会社の事実で答え」＝答えの句を外していた）。
  *  「再検索・検索して」は探す約束に数える（予定ステップ「築浅・新築中心で再検索」#18487） */
 const stripKindsOf = (c: string): PromiseKind[] => {
-  const t = nfkc(c).replace(/(?:お部屋|部屋|お家|家|住まい|物件)探し/g, "□");
+  const t = nfkc(c);
   const k = promiseKindsOfTopic(t);
   if (/再検索|検索(?:し|する|を)/.test(t)) k.add("pickup");
   return [...k];

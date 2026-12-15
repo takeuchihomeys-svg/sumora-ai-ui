@@ -127,6 +127,13 @@ console.log("方向の文・予定ステップ");
   t("#21828 句の後ろの「と」を落とす", stripUnaskedPromiseClauses("3月入居なら先に契約せず、入居の約1ヶ月前頃にお申込み頂く流れと、時期が来たら初期費用を抑えたお部屋をお送りする旨を伝え", new Set()).text === "3月入居なら先に契約せず、入居の約1ヶ月前頃にお申込み頂く流れ");
   t("#18487 再検索のステップも外す", stepsForWriter(["Step1（今すぐ）: 築浅・新築中心でリアプロ/itandiを再検索", "Step2: 候補が揃ったらAIX【物件ピックアップした】で送付"], [], true).length === 0);
   t("#19972 ステップの中の答えの句は残す", (() => { const w = stepsForWriter(["Step1（今すぐ）: 淀川区の相場に答え、旭区×都心寄り×1DK×家賃6.3万以下×2階以上×築浅でChrome拡張を使って再検索する", "Step2: AIX【物件ピックアップした】で送付する"], [], true); return w.length === 1 && w[0] === "Step1（今すぐ）: 淀川区の相場に答え"; })());
+  // 統括役 12/16（竹内さんの決め 56d334a6 と同じ向き）: #22160 effba46a は割引の見積の依頼＝見積の約束を外さない
+  { const DIR22160 = "12/11（金）お昼の内覧を受け止め、4件の最大限割引した御見積書をお送りする約束で返す";
+    t("#22160 「この4つもこんな感じの行けるんですか？」は見積を頼んだ側", customerAskedKinds("明日のお昼行けますよ\nこの4つもこんな感じの行けるんですか？").has("estimate"));
+    t("#22160 方向の文の見積の約束は外さない", directionForWriter({ on: true, direction: DIR22160, input: { customerText: "明日のお昼行けますよ\nこの4つもこんな感じの行けるんですか？" } }) === DIR22160);
+    t("値下げを聞いたら見積を頼んだ側", customerAskedKinds("もう少し値下げできますか？").has("estimate")); }
+  t("本体: 話題の「お部屋探し」（名詞）は約束に数えない", promiseKindsOfTopic("大阪のお部屋探しも引き続きサポートする").size === 0 && promiseKindsOfTopic("新たにピックアップしてお送りする").has("pickup"));
+  t("本体: 「お探しします」は約束のまま", promiseKindsOfTopic("新しめのお部屋もお探しする約束").has("pickup"));
   t("#19935 地名の後の「あったりしますか」は探す依頼", directionForWriter({ on: true, direction: DIR, input: { customerText: "都島区はあったりしますか？そこは家賃相場高いですかね？" } }) === DIR);
   t("null の方向はそのまま", directionForWriter({ on: true, direction: null, input: IN }) === null);
   const w = stepsForWriter(STEPS, [], true);
