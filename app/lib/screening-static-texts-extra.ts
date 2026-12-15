@@ -28,6 +28,11 @@ const EXTRA_RAW: string[] = [
   "審査ハードル高い顧客（夜職・過去滞納歴・保証人なし）には STEP 2 と STEP 3 の間に「独立系保証会社でのご審査が可能です」を挟む",
   // aix_desk_cards（KB 72b25e63 の題＝竹内さんの決定の札・DB）。aix_desk_consult が「名義貸し」で当たる（約85回）。札は DB なのでログに出た所まで
   "竹内さんの決定: 名義貸し・審査面で怪しい話は AIX【電話をかける】で電話して状況と",
+  // 2026-12-15 作業員W2（統括役・12/14 の札の作り直しで当たりが「名義貸し」から「外国籍」に移った・desk-card-screening-watch.ts）:
+  //   aix_desk_cards の property_check_result/mgmt_screening の札の入力欄の行。出どころは aix-pickers.ts screening_topic の選択肢の名前（「／」でつなぐ）
+  "保証人について／外国籍について",
+  //   同じ札の題の行（KB 2cefbfef の題の一節・札では題が途中で切れるので切れない所まで）
+  "中に審査内容の選択肢（職業・名義・保証人・外国籍・時期など）",
 ];
 export const SCREENING_STATIC_TEXTS_EXTRA: readonly string[] = EXTRA_RAW.filter((s) => typeof s === "string" && s.length >= 8);
 
