@@ -14,8 +14,8 @@ let n = 0;
 const ok = (c: boolean, m: string) => { assert.ok(c, m); n++; };
 const src = (f: string) => readFileSync(join(__dirname, "..", f), "utf8");
 
-ok(SCREENING_STATIC_TEXTS_EXTRA.length === 5, `5本（${SCREENING_STATIC_TEXTS_EXTRA.length}）`);
-const [t2Missing, t8Why, allowNote, k1Line, deskCard] = SCREENING_STATIC_TEXTS_EXTRA;
+ok(SCREENING_STATIC_TEXTS_EXTRA.length === 7, `7本（${SCREENING_STATIC_TEXTS_EXTRA.length}）`);
+const [t2Missing, t8Why, allowNote, k1Line, deskCard, screeningPickerLabels, screeningTitle] = SCREENING_STATIC_TEXTS_EXTRA;
 
 // ① 出どころの文と同じ
 ok(src("check-order.ts").includes(`missing: ["${t2Missing}"]`), "check-order T2 の missing と同じ");
@@ -24,6 +24,10 @@ for (const ph of ["proposing", "viewing"]) ok(buildPhaseProhibitionNote(ph).incl
 ok(src("line-reply-prompts.ts").includes(`（${allowNote}）`) || src("line-reply-prompts.ts").includes(`"${allowNote}"`), "allowNote は line-reply-prompts の文");
 ok(src("line-reply-prompts.ts").includes(`→ ${k1Line}`), "パターンK1 の1行と同じ");
 ok(deskCard.includes("72b25e63") === false && deskCard.startsWith("竹内さんの決定: 名義貸し"), "札の文（KB 72b25e63 の題の頭）");
+// 2026-12-15 作業員W2: 札（mgmt_screening）の入力欄の行＝aix-pickers の screening_topic の選択肢の名前（保証人について の次が 外国籍について）
+ok(/label: "保証人について", when: "" \},\s*\{ value: "nationality", label: "外国籍について"/.test(src("aix-pickers.ts")) && screeningPickerLabels === "保証人について／外国籍について", "aix-pickers の screening_topic の選択肢の並びと同じ");
+// 題の行＝KB 2cefbfef の題の一節（DB の文・題を書き換えたら cron の DESK_CARD_SCREENING_WATCH と朝の1行が知らせる）
+ok(screeningTitle.startsWith("中に審査内容の選択肢") && screeningTitle.includes("外国籍"), "札の題の一節（KB 2cefbfef）");
 
 // ② off は今まで通り当たる・on で外れる（試験のログに出た行の形そのまま）
 const lines = [
@@ -32,6 +36,8 @@ const lines = [
   `・審査面・保証会社への自発的言及（挨拶テンプレと重複・物件未確定で保証会社は決まらない）（${allowNote}） → 削除（お客様が審査不安を口にした時のみ回答）`,
   `→ ${k1Line}`,
   `・申請の約束の後のお礼は AIX【確認した→初期費用について】／72b25e63 ${deskCard}進め方を打ち合わせる`,
+  `入力欄・確認事項: 誰に確認したか（確認した（条件・交渉））（管理会社に確認した／代表に確認した）／審査内容（AIX【審査について】）（審査の結果について／職業・収入について／名義について／${screeningPickerLabels}）／契約者の名義（ご本人／ご家族・パートナー）`,
+  `竹内さんの決定: 84519320 【決定】AIX【確認した→管理会社に確認した】に新しいピッカー『審査について（ご相談）』を作る — 名義・保証人の有無・職／2cefbfef 【決定】AIX に新しく【審査について】のボタンを作る — ${screeningTitle}を／a0c5ecf0 `,
 ];
 for (const l of lines) {
   ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, false)) !== null, `off は当たる: ${l.slice(0, 30)}`);

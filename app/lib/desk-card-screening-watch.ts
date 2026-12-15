@@ -64,3 +64,19 @@ export function deskCardScreeningSummary(hits: ReadonlyArray<DeskCardScreeningHi
     items: hits.slice(0, 20),
   };
 }
+
+/**
+ * 朝の1行（self-improve・既定 on・記録だけ・DESK_CARD_SCREENING_MORNING=off で止まる）。
+ *   今の札を読んで当てる（cron の DESK_CARD_SCREENING_WATCH が off でも見える）。こちらの文で表に無い当たりが1つでもあれば 🔴。
+ *   週1の作り直しで KB の題や札の作り方が変わり、取り除く表から黙って外れた時に朝に気づくため（12/14 の作り直しで「名義貸し」→「外国籍」に移った）
+ */
+export function deskCardScreeningMorningOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
+  return (env.DESK_CARD_SCREENING_MORNING ?? "").trim().toLowerCase() !== "off";
+}
+export function deskCardScreeningMorningLine(s: ReturnType<typeof deskCardScreeningSummary>, o: { cards: number; generatedAt: string | null }): string {
+  const own = s.items.filter((h) => h.kind !== "staff_example" && !h.coveredByExtra);
+  const head = `${own.length ? "🔴 " : ""}札の審査の事情の網: 札 ${o.cards}枚（作り直し ${String(o.generatedAt ?? "?").slice(5, 16)}）・こちらの文で表に無い当たり ${s.ownTextUncovered}・竹内さんの番 ${s.staffExample}`;
+  if (!own.length) return `- ${head}`;
+  const detail = own.slice(0, 3).map((h) => `${h.key}「${h.word}」(${h.kind})`).join("・");
+  return `- ${head}｜${detail}｜試験の aix_desk_consult が網の null になる→ screening-static-texts-extra.ts の表に足すか言い換える（scripts/check-desk-card-screening.ts）`;
+}
