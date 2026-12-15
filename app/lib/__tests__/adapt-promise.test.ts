@@ -3,7 +3,7 @@
 //   文は本番の実物（90日の監査 scripts/audit-adapt-promise.ts の下書き・名前は伏せ済み）と #827 の試験の生成
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { hasPickupPromise, pickupPromiseLines, UNAVAILABLE_TEMPLATE_RE, adaptNoPickupPromiseOn, adaptStaticWithoutPromise, ADAPT_PICKUP_EXAMPLE_LINE, ADAPT_NO_PROMISE_LINE } from "../adapt-promise";
+import { hasPickupPromise, pickupPromiseLines, UNAVAILABLE_TEMPLATE_RE, adaptNoPickupPromiseOn, adaptStaticWithoutPromise, ADAPT_PICKUP_EXAMPLE_LINE, ADAPT_NO_PROMISE_LINE, ADAPT_NO_PROMISE_FORM } from "../adapt-promise";
 
 let pass = 0, fail = 0;
 function t(name: string, fn: () => void) { try { fn(); pass++; console.log(`  ok  ${name}`); } catch (e) { fail++; console.log(`  NG  ${name}\n      ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`); } }
@@ -26,11 +26,19 @@ t("既定 off（指示は今のまま）", () => {
   const r = adaptStaticWithoutPromise(`前\n${ADAPT_PICKUP_EXAMPLE_LINE}\n後`, "property_check_result", {});
   assert.equal(r.applied, false); assert.ok(r.text.includes(ADAPT_PICKUP_EXAMPLE_LINE));
 });
-t("on: 物件確認した だけ例の行を置き換える", () => {
+t("on（今の形 drop）: 物件確認した だけ例の行を消す・新しい指示は足さない", () => {
   const ON = { ADAPT_NO_PICKUP_PROMISE: "on" };
-  const r = adaptStaticWithoutPromise(`前\n${ADAPT_PICKUP_EXAMPLE_LINE}\n後`, "property_check_result", ON);
+  assert.equal(ADAPT_NO_PROMISE_FORM, "drop");
+  const d = adaptStaticWithoutPromise(`前\n${ADAPT_PICKUP_EXAMPLE_LINE}\n後`, "property_check_result", ON);
+  assert.equal(d.applied, true); assert.equal(d.text, "前\n後");
+  const dv = adaptStaticWithoutPromise(`前\n${ADAPT_PICKUP_EXAMPLE_LINE}\n後`, "viewing_invite", ON);
+  assert.equal(dv.applied, false);
+});
+t("on（形 replace・使わない）: 例の行を置き換える", () => {
+  const ON = { ADAPT_NO_PICKUP_PROMISE: "on" };
+  const r = adaptStaticWithoutPromise(`前\n${ADAPT_PICKUP_EXAMPLE_LINE}\n後`, "property_check_result", ON, "replace");
   assert.equal(r.applied, true); assert.ok(!r.text.includes("満室のご報告の後に")); assert.ok(r.text.includes(ADAPT_NO_PROMISE_LINE));
-  const v = adaptStaticWithoutPromise(`前\n${ADAPT_PICKUP_EXAMPLE_LINE}\n後`, "viewing_invite", ON);
+  const v = adaptStaticWithoutPromise(`前\n${ADAPT_PICKUP_EXAMPLE_LINE}\n後`, "viewing_invite", ON, "replace");
   assert.equal(v.applied, false); assert.ok(v.text.includes(ADAPT_PICKUP_EXAMPLE_LINE));
 });
 const src = readFileSync("app/api/aix/action/route.ts", "utf8").replace(/\r\n/g, "\n");

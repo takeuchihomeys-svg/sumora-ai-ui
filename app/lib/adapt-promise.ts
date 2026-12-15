@@ -23,8 +23,14 @@ export const adaptNoPickupPromiseOn = (env: Record<string, string | undefined> =
 /** 言い直しの指示の中の、約束を足させる例の行（aix/action の adaptStaticSystem と同じ文字） */
 export const ADAPT_PICKUP_EXAMPLE_LINE = "  例: 満室のご報告の後に「引き続き条件に合うお部屋をピックアップさせて頂きます！！」を追加するなど";
 export const ADAPT_NO_PROMISE_LINE = "  ※ ベースメッセージに無い「引き続き〜お部屋をピックアップ／お探ししてお送りさせて頂きます」等の探す約束は足さない（物件確認した の結果の文はスタッフが約束を消す・10/01 の決め）。お客様が直近の発言で他のお部屋も探してほしいと頼んでいる時だけ、末尾に1文足してよい";
-/** 物件確認した の言い直しの時だけ、例の行を置き換える（無ければそのまま） */
-export function adaptStaticWithoutPromise(staticText: string, actionLabel: string, env?: Record<string, string | undefined>): { text: string; applied: boolean } {
+// 2026-12-16 作業員W1（統括役の決め・同じスイッチの中の形）: 形は2つ。
+//   "replace"＝例の行を ADAPT_NO_PROMISE_LINE に置き換える（b067bebd5）。DeepSeek 3問×5組で約束 27%→7% だが定型の重い崩れ off 0→on 3＝使わない
+//   "drop"＝例の行を消すだけ（新しい指示を足さない）。今の形。崩れたら off のまま閉じる（統括役）
+export type AdaptNoPromiseForm = "drop" | "replace";
+export const ADAPT_NO_PROMISE_FORM: AdaptNoPromiseForm = "drop";
+/** 物件確認した の言い直しの時だけ、例の行を外す（形は ADAPT_NO_PROMISE_FORM・無ければそのまま） */
+export function adaptStaticWithoutPromise(staticText: string, actionLabel: string, env?: Record<string, string | undefined>, form: AdaptNoPromiseForm = ADAPT_NO_PROMISE_FORM): { text: string; applied: boolean } {
   if (actionLabel !== "property_check_result" || !adaptNoPickupPromiseOn(env) || !staticText.includes(ADAPT_PICKUP_EXAMPLE_LINE)) return { text: staticText, applied: false };
-  return { text: staticText.replace(ADAPT_PICKUP_EXAMPLE_LINE, ADAPT_NO_PROMISE_LINE), applied: true };
+  if (form === "replace") return { text: staticText.replace(ADAPT_PICKUP_EXAMPLE_LINE, ADAPT_NO_PROMISE_LINE), applied: true };
+  return { text: staticText.replace(`${ADAPT_PICKUP_EXAMPLE_LINE}\n`, "").replace(ADAPT_PICKUP_EXAMPLE_LINE, ""), applied: true };
 }
