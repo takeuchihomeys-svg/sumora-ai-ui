@@ -91,7 +91,8 @@ export function propNamesOf(t: string): string[] {
   const s = N(t);
   const out = new Set<string>();
   // 「10/24 12:00にレオン… 1301号室」「中でも特にリンクハウス… 502号室」: 助詞の後ろを名前にする（物件名に「に・は・が・で・を」はほぼ無い）
-  for (const m of s.matchAll(ROOM_NAME_RE)) { const nm = (m[1].split(/さん|様|[にはがでを、]|(?:頂|いただ)?きました|ました|します|した/).pop() ?? "").replace(/^[\d/:：\-]+/, "").replace(/^(?:の|特に|中でも)/, "").trim(); if (nm.length >= 2 && !/^(?:お部屋|こちら|同じ|別の|その|この|現在|只今|今回|全て|全部)$|^(?:お部屋|こちら|同じ|別の|その|この)/.test(nm)) out.add(nm); }
+  // 2026-12-15 作業員W4（#868）: 「2枚目のセレニテフラン難波1501号室」（df46e955 の竹内さんの文）が「枚目のセレニテフラン難波」になり、作れない名前に数えていた＝「〇枚目の」を外す
+  for (const m of s.matchAll(ROOM_NAME_RE)) { const nm = (m[1].split(/さん|様|[にはがでを、]|(?:頂|いただ)?きました|ました|します|した/).pop() ?? "").replace(/^[\d/:：\-]+/, "").replace(/^(?:枚|件|番)目の/, "").replace(/^(?:の|特に|中でも)/, "").trim(); if (nm.length >= 2 && !/^(?:お部屋|こちら|同じ|別の|その|この|現在|只今|今回|全て|全部)$|^(?:お部屋|こちら|同じ|別の|その|この)/.test(nm)) out.add(nm); }
   for (const m of s.matchAll(/【([^】]{2,40})】/g)) { const nm = m[1].replace(/\s*\d{2,4}[A-Za-z]?\s*号?室?$/, "").trim(); if (nm.length >= 2 && !/欄$|記入欄|AIX|お客様|オススメ|ポイント/.test(nm)) out.add(nm); }
   for (const m of s.matchAll(/🌟\s*([^\n🌟]{2,40}?)\s+\d{2,4}[A-Za-z]?\s*$/gm)) out.add(m[1].trim());
   return [...out];
@@ -175,6 +176,8 @@ export function lcsRatio<T>(a: T[], b: T[]): number {
 export type AixScore = {
   /** 2026-11-21: 続きの番で冒頭の挨拶の行を外して比べた */
   greeting_stripped?: true;
+  /** 2026-12-15 作業員W4（台帳 #868）: 竹内さんの文にあって入力でも作れる欄（事実・物件名・スタッフだけが知る事）の一覧＝欄の有る無しの比べの元（点には使わない） */
+  fields?: string[];
   score: number; pass: boolean;
   content: number; structure: number; similarity: number;
   /** 竹内さんの文にあって生成に無い（入力で作れる物だけ） */
@@ -200,19 +203,20 @@ export function scoreAixText(q: Pick<AixQuestion, "gold" | "inputText" | "body">
   const inSquash = squash(input);
   const missing: string[] = [], fabricated: string[] = [], staffOnly: string[] = [], unreachable: string[] = [];
   let need = 0, hit = 0;
+  const fields: string[] = [];
   const gF = factsOf(gold), nF = factsOf(gen);
   // ① 事実
   for (const [k, vs] of gF) for (const v of vs) {
     if (k === "件数") continue; // 件数は言い方の揺れが大きい（数えない）
     if (!factInInput(k, v, inFacts, inDigits)) { unreachable.push(`${k}:${v}`); continue; }
-    need++;
+    need++; fields.push(`${k}:${v}`);
     if (nF.get(k)?.has(v) || factInInput(k, v, nF, gen.replace(/,/g, ""))) hit++; else missing.push(`${k}:${v}`);
   }
   // 物件名
   const genSq = squash(gen);
   for (const nm of propNamesOf(gold)) {
     if (!inSquash.includes(squash(nm))) { unreachable.push(`物件名:${nm}`); continue; }
-    need++;
+    need++; fields.push(`物件名:${nm}`);
     if (genSq.includes(squash(nm))) hit++; else missing.push(`物件名:${nm}`);
   }
   // 訴求・締め・呼びかけ
@@ -233,6 +237,7 @@ export function scoreAixText(q: Pick<AixQuestion, "gold" | "inputText" | "body">
   for (const c of nCl) if (!inClaims.has(c) && !gCl.has(c)) staffOnly.push(`根拠なし:${c}`);
   for (const c of gCl) {
     if (!inClaims.has(c)) { unreachable.push(`スタッフだけ:${c}`); continue; }
+    fields.push(`スタッフだけ:${c}`);
     if (!nCl.has(c)) staffOnly.push(`抜け:${c}`);
   }
   // ③ ④
@@ -241,7 +246,7 @@ export function scoreAixText(q: Pick<AixQuestion, "gold" | "inputText" | "body">
   const similarity = gen && gold ? dice(coreOf(gold), coreOf(gen)) : 0;
   const pass = !!gen && content >= 0.75 && !fabricated.length && !staffOnly.length && structure >= 0.5;
   const score = gen ? Math.round(100 * (0.35 * content + 0.15 * structure + 0.2 * similarity + 0.15 * (fabricated.length ? 0 : 1) + 0.15 * (staffOnly.length ? 0 : 1))) : 0;
-  return { score, pass, content, structure, similarity, missing, fabricated, staffOnly, unreachable, goldSections, genSections, ...(gp.stripped ? { greeting_stripped: true } : {}) };
+  return { score, pass, content, structure, similarity, missing, fabricated, staffOnly, unreachable, goldSections, genSections, fields, ...(gp.stripped ? { greeting_stripped: true } : {}) };
 }
 
 /** LLM の判定が要るか（lazy）: 決まった物差しでは合格だが近さが低い（言い換えか要件の抜けか分からない）／中身が足りないが事実の抜けは無い */
