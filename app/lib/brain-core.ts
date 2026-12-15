@@ -4446,11 +4446,11 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         if (!turnAt0 || isPostApplyStatus(convStatus)) return null;
         const rw = await import("@/app/lib/relation-wire");
         const want = rw.RELATION_PARTS.filter((p) => rw.relationOn(p));
-        if (!want.length) return null;
+        const moreOn = (await import("@/app/lib/relation-meters-more")).relationMoreOn(); if (!want.length && !moreOn) return null; // 2026-12-15 作業員W4（#878 ①③⑤・RELATION_MORE_LINE 既定 off）
         const station = rw.RELATION_PARTS.some((p) => rw.RELATION_STATIONS[p]) ? (await import("@/app/lib/apply-route-map")).resolveRouteNode({ stage: customerState?.stage ?? null, searching: customerState?.searching ?? null, ledger: brainLedger.facts, routeType: routeTypeNow ?? null }).node : null;
         const ourSideOn = (await import("@/app/lib/conductor-our-side")).conductorOurSideOn();
         const on = Object.fromEntries(rw.RELATION_PARTS.map((p) => [p, want.includes(p) && rw.relationStationAllowed(p, station) && (p !== "promise" || ourSideOn)])) as Record<import("@/app/lib/relation-wire").RelationPart, boolean>;
-        const w = rw.relationWireOf({ entries: brainLedger.entries, msgs: typedMessages.map((m) => ({ sender: m.sender, text: m.text, createdAt: m.created_at })), nowMs: Date.parse(turnAt0), on });
+        const w = rw.relationWireOf({ entries: brainLedger.entries, msgs: typedMessages.map((m) => ({ sender: m.sender, text: m.text, createdAt: m.created_at })), nowMs: Date.parse(turnAt0), on }); if (moreOn) { const ml = (await import("@/app/lib/relation-meters-more")).relationMoreFromTurn({ node: (await import("@/app/lib/apply-route-map")).resolveRouteNode({ stage: customerState?.stage ?? null, searching: customerState?.searching ?? null, ledger: brainLedger.facts, routeType: routeTypeNow ?? null }).node, msgs: typedMessages.map((m) => ({ sender: m.sender, text: m.text, createdAt: m.created_at })), applyLevel: applyReadiness?.level ?? null, viewedAt: brainLedger.facts.viewingDone?.thankedAt ?? null, aixLogs, status: convStatus ?? null, nowMs: Date.parse(turnAt0) }, materialMarks); if (ml) w.focusLine = [w.focusLine, ml].filter(Boolean).join(" "); } // 2026-12-15 作業員W4（#878・関係の地図の ①進み ③温度 ⑤見込みを focusLine の後ろへ・統括役の決め）
         for (const [k, v] of Object.entries(w.marks)) if (v) materialMarks[k] = v;
         console.log(JSON.stringify({ tag: "brain:relation-wire", conversationId, on: want, station, marks: w.marks }));
         return w;

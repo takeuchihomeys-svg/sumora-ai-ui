@@ -7,13 +7,14 @@
 //     ⑤見込み = brain-attention の classifyTarget（竹内さんの🌟の決まり: ①内覧済み ②審査落ち ③新規 ④物件検索中）と hotDropOf（追客3回無視・長く無言で外す＝離れそう #805）
 //   ここは3つを決まった形の数にして、relation-meters と同じ「事実の1行」にするだけ。何をせよとは書かない・高い低いの重みは付けない
 //   （重みは #878 ③ で deal_outcomes の申込に届いた合図と照らして決める）。入力は呼ぶ側が既に計算した値を渡す（ここで会話を読み直さない）。
-//   スイッチ RELATION_MORE_LINE（既定 off・段階で読む）。まだどこにも配線しない（brain-core に行を足さない・配線は relation-wire の focusLine の後ろにつなぐ想定）。
+//   スイッチ RELATION_MORE_LINE（既定 off・段階で読む）。配線は brain-core の relation-wire の呼び出しの中（focusLine の後ろ・行は増やさない・統括役の決め 12/15）。
 //   申込以降の会話には使わない（呼ぶ側で外す。審査落ちの切り替えだけは classifyTarget が残す）。
 import { MAIN_ROUTE, ROUTE_NODES, ROUTE_BRANCHES, type RouteNodeId, type RouteBranchId } from "./apply-route-map";
-import type { Temperature } from "./customer-reaction-predict";
+import { readCustomerMind, type Temperature } from "./customer-reaction-predict";
 import type { ApplyLevel } from "./apply-readiness";
-import type { FlowSignalKind } from "./flow-signals";
-import { TARGET_TIER_LABEL, TARGET_TIER_RANK, type TargetTier } from "./brain-attention";
+import { detectFlowSignals, type FlowSignalKind } from "./flow-signals";
+import { TARGET_TIER_LABEL, TARGET_TIER_RANK, classifyTarget, type TargetTier } from "./brain-attention";
+import { brainHotDrop, ignoredFollowUpStreak, FOLLOWUP_AIX_TYPES } from "./brain-hot-drop";
 import { stagedOn } from "./switch-stage";
 
 type Env = Record<string, string | undefined>;
@@ -83,4 +84,35 @@ export function relationMoreWireOf(i: { on: boolean; progress: Parameters<typeof
   const line = relationMoreLine(progressMeterOf(i.progress), temperatureMeterOf(i.temperature), prospectMeterOf(i.prospect));
   if (line && marks) marks[RELATION_MORE_MARK] = line.length;
   return line;
+}
+
+// ─── 番ごとの組み立て（brain-core の relation-wire の呼び出しの中から1回呼ぶ・純関数） ─────────────────
+// 2026-12-15 作業員W4（統括役の決め: 配線は relation-wire の focusLine の後ろ・brain-core の行は増やさない）:
+//   ③温度は今の通から readCustomerMind と detectFlowSignals をここで回す（どちらも純関数・会話の通だけ）。申込の近さは brain-core が計算済みの level を受け取る。
+//   ⑤見込みは番の中で確かに分かる物だけ: 内覧に行った（台帳の viewingDone＝内覧後のお礼の時刻）→ classifyTarget の「内覧済み」の線（TARGET_PRIORITY_DAYS 以内）と、
+//     追客（FOLLOWUP_AIX_TYPES の AIX）3回続けて返事なし（brainHotDrop）。新規・物件検索中の段は朝の🌟の計算（brain-attention-server）が会話の外の材料
+//     （登録日・ブレインの meta・連絡の約束）で決めるので、番の中で作り直さない（足りない材料で段を決めて食い違わないように）。
+
+export type RelationMoreTurnInput = {
+  node: RouteNodeId | null;
+  msgs: ReadonlyArray<{ sender: string; text: string | null; createdAt: string }>;
+  applyLevel: ApplyLevel | null;
+  /** 台帳の内覧後のお礼の時刻（viewingDone.thankedAt・無ければ null） */
+  viewedAt: string | null;
+  aixLogs: ReadonlyArray<{ aix_type: string | null; sent_at: string | null }>;
+  status: string | null;
+  nowMs: number;
+};
+export function relationMoreFromTurn(i: RelationMoreTurnInput, marks?: Record<string, number> | null): string {
+  const lastCustomerAt = [...i.msgs].reverse().find((m) => m.sender === "customer")?.createdAt ?? null;
+  const mind = (() => { try { return readCustomerMind(i.msgs.map((m) => ({ sender: m.sender, text: m.text, createdAt: m.createdAt }))); } catch { return null; } })();
+  const flow = (() => { try { return detectFlowSignals({ messages: i.msgs.map((m) => ({ sender: m.sender, text: m.text, created_at: m.createdAt })) }).kinds; } catch { return [] as FlowSignalKind[]; } })();
+  const viewed = i.viewedAt ? classifyTarget({ status: i.status, meta: null, lastCustomerAt, lastViewedAt: i.viewedAt, nowMs: i.nowMs }) : null;
+  const ignored = ignoredFollowUpStreak(i.aixLogs.filter((a) => a.aix_type && FOLLOWUP_AIX_TYPES.includes(a.aix_type)).map((a) => a.sent_at), lastCustomerAt);
+  return relationMoreWireOf({
+    on: true,
+    progress: { node: i.node },
+    temperature: { mind, applyLevel: i.applyLevel, flowKinds: flow },
+    prospect: { target: viewed?.tier === "viewed" ? viewed : null, hotDrop: brainHotDrop({ ignored, nowMs: i.nowMs }) },
+  }, marks);
 }
