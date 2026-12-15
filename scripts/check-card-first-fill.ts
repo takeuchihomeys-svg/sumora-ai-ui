@@ -9,24 +9,26 @@ import { aixReadCardFirstNote, aixReadCardFirstLiveUsed, trailingCustomerText } 
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const QFILE = join(examCacheRoot(), "aix-text-exam", arg("qfile", "card-first-1215.json"));
-type Q = { id: string; aixType: string; body: Record<string, unknown>; snap?: { testBrainMeta?: Record<string, unknown> } };
+type Q = { id: string; aixType: string; picker?: string | null; body: Record<string, unknown>; snap?: { testBrainMeta?: Record<string, unknown> } };
 const qs = ((JSON.parse(readFileSync(QFILE, "utf8")) as { questions: Q[] }).questions ?? []).filter((q) => q.aixType === "property_check_result");
 // --net-v2: 細かい状態の網の2版（ROUTE_SUBSTATE_NET_V2）でも数える。写しの URL は〈URL〉に伏せてあり、本番の網（https://）に当たらない＝
 //   --url-shape で〈URL〉を本番と同じ形（https://…）に戻して数える（中身は伏せたまま・形だけ）
 const NETV2 = process.argv.includes("--net-v2") ? { ROUTE_SUBSTATE_NET_V2: "on" } : {};
 Object.assign(process.env, NETV2); // その場で作る計算（turnAimsForAixCard）は process.env を読む
 const URL_SHAPE = process.argv.includes("--url-shape");
-const ENV_FIRST = { AIX_READ_CARD_FIRST: "on", ...NETV2 }, ENV_LIVE = { AIX_READ_CARD_FIRST: "on", AIX_READ_CARD_FIRST_AIMS_LIVE: "on", ...NETV2 };
+// --result-aims: 確認の結果の表（AIX_READ_CARD_FIRST_RESULT_AIMS）も on
+const RA = process.argv.includes("--result-aims") ? { AIX_READ_CARD_FIRST_RESULT_AIMS: "on" } : {};
+const ENV_FIRST = { AIX_READ_CARD_FIRST: "on", ...NETV2, ...RA }, ENV_LIVE = { AIX_READ_CARD_FIRST: "on", AIX_READ_CARD_FIRST_AIMS_LIVE: "on", ...NETV2, ...RA };
 let filledFirst = 0, filledLive = 0, aims = 0;
 for (const q of qs) {
   const msgs = ((q.body.recent_messages ?? q.body.recentMessages) as Array<{ sender?: string; text?: string; rawCreatedAt?: string }> | undefined) ?? [];
   const lastCustomerAt = [...msgs].reverse().find((m) => m.sender === "customer")?.rawCreatedAt ?? null;
   const meta = q.snap?.testBrainMeta ?? null;
   const live0 = trailingCustomerText(msgs); const live = URL_SHAPE ? live0.replace(/〈URL〉|<URL>/g, "https://example.invalid/x") : live0;
-  const off = aixReadCardFirstNote(meta, "property_check_result", {}, { lastCustomerAt, liveCustomerText: live });
-  const first = aixReadCardFirstNote(meta, "property_check_result", ENV_FIRST, { lastCustomerAt, liveCustomerText: live });
-  const both = aixReadCardFirstNote(meta, "property_check_result", ENV_LIVE, { lastCustomerAt, liveCustomerText: live });
-  const used = aixReadCardFirstLiveUsed(meta, ENV_LIVE, { lastCustomerAt, liveCustomerText: live }, both);
+  const off = aixReadCardFirstNote(meta, "property_check_result", {}, { lastCustomerAt, liveCustomerText: live, checkPattern: String(q.body.check_pattern ?? q.picker ?? "") });
+  const first = aixReadCardFirstNote(meta, "property_check_result", ENV_FIRST, { lastCustomerAt, liveCustomerText: live, checkPattern: String(q.body.check_pattern ?? q.picker ?? "") });
+  const both = aixReadCardFirstNote(meta, "property_check_result", ENV_LIVE, { lastCustomerAt, liveCustomerText: live, checkPattern: String(q.body.check_pattern ?? q.picker ?? "") });
+  const used = aixReadCardFirstLiveUsed(meta, ENV_LIVE, { lastCustomerAt, liveCustomerText: live, checkPattern: String(q.body.check_pattern ?? q.picker ?? "") }, both);
   if (first) filledFirst++; if (both) filledLive++; if (/この番の目的|次の2〜3番の狙い/.test(both)) aims++;
   console.log(`${q.id} off=${off ? "札" : "空"} FIRST=${first ? "札" : "空"} +AIMS_LIVE=${both ? "札" : "空"}${used ? "（その場で作った目的・中期）" : ""}`);
   console.log(`   最後のお客様の連投の長さ ${live.length}字`);
