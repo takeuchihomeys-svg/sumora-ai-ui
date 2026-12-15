@@ -43,6 +43,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_BRAIN_READ_CARD", defaultStage: { kind: "off" } }, // #827 AIX ボタンの文作りにブレインの読みの札
   { name: "AIX_READ_CARD_FIRST_RESULT_AIMS", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W1（#827 c の2）: 物件確認した の1通目の札の目的・中期を、確認の結果のピッカーの表（竹内さんの決めだけ・KB id 付き・check-result-aims）から。LLM なし
   { name: "AIX_CM_UNAVAIL_NAME_FIRST", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（統括役の頼み）: 物件確認した の会話を合わせる道の「物件なかった」の冒頭を 25714f9b と同じ順（物件名→property_names 1件→台帳→件数）。LLM なし（check-cm-opening）
+  { name: "ADAPT_NO_PICKUP_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（統括役の頼み・根本の③）: 物件確認した の会話を合わせる言い直しの指示から、探す約束を足させる例を外す（10/01 の決め・90日でスタッフが69%消す）。LLM の指示だけ（adapt-promise）
   { name: "AIX_READ_CARD_FIRST_AIMS_LIVE", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W1（#827 c）: 物件確認した の1通目の札にも、記録に目的・中期が無い時だけ最後のお客様の連投から作る（AIMS_LIVE と同じ決まった計算・LLM なし・AIX_READ_CARD_FIRST が on の時だけ）
   { name: "AIX_READ_CARD_AIMS_LIVE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#796 案A）: 札（AIX_BRAIN_READ_CARD）の目的・中期が記録に無い時に最後のお客様の連投からその場で作る（AIX の番は turn_aims_after が残らない・直近2日 4/22）
   { name: "AIX_READ_CARD_NARROW", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#796 案A）: 札を目的・中期・こちら側の状態だけに絞る（AIX_SECOND_DECIDED がこちら側を渡す時は重ねない）
