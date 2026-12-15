@@ -248,7 +248,7 @@ import { aixMetaKnowledgeBonus, extractMetaKeywords, type AixMetaRerankSignals }
 // AIXボタン種別アナウンス統一（2026-08）: スタッフ向けボタン誘導メモは aix-taxonomy.ts の
 // AIX_STAFF_NOTES を単一ソースとして brain-core の AIX_BRAIN_NOTES と共有する（文言乖離の構造的防止）
 import { AIX_STAFF_NOTES, AIX_BUTTON_LABELS, AIX_LINE_LABELS, AIX_ACTION_REPLY_DIRECTION, buildAixLineNote, normalizeAixActionKey } from "@/app/lib/aix-taxonomy";
-import { unavailableAckAxisEnabled, checkResultAllUnavailable, lastPropertyMoveAllUnavailable, UNAVAILABLE_ACK_WEDO, UNAVAILABLE_ACK_DIRECTION, UNAVAILABLE_ACK_FORBID } from "@/app/lib/unavailable-ack";
+import { unavailableAckAxisEnabled, checkResultAllUnavailable, lastPropertyMoveAllUnavailable, unavailableAckClose, decidedAckKeepsSentence } from "@/app/lib/unavailable-ack"; // 2026-12-15 作業員W3: この番の返信の指示は unavailableAckClose() の1つ（CHECK_PARTIAL_ACK_CLOSE で 10/16 の形と 12/15 の締めを差し替え）
 // 2026-09-09 Fable5 往復文脈（Turn-Pair）＋実質判定（Substance）: 生成・検査・few-shot・tpo_debug の四者同名（reply-context.ts が単一真実源）
 import {
   MSG_SEP, splitMessageUnits, analyzeSubstance, mergeBrainEvidence,
@@ -829,7 +829,7 @@ function buildAixTimingNote(r: ReplyAix | null, safety: BodySafety | null = null
       : (src.aix === "property_check_result" || src.aix === "acknowledge_check") && waitFormConfirmAck ? "はい😊！！気になる点等出てきましたらいつでもお気軽にご連絡ください！！"
       // 2026-09-26（穴2）: 確認結果を AIX で送った直後の連投は、橋渡しの実例も次の一手（確認の約束を載せない）
       // 2026-10-15 軸の直し④: 確認の結果が全部 募集に出ていない時は誘い（お気に召されましたら…ご案内）でなく受け＋何卒
-      : (src.aix === "property_check_result" || src.aix === "acknowledge_check") && checkUnavailable ? UNAVAILABLE_ACK_WEDO
+      : (src.aix === "property_check_result" || src.aix === "acknowledge_check") && checkUnavailable ? unavailableAckClose().weDo
       : (src.aix === "property_check_result" || src.aix === "acknowledge_check") && checkAnswered ? AIX_ACTION_REPLY_DIRECTION.property_check_result.weDo
       : src.bridge0 ?? AIX_ACTION_REPLY_DIRECTION[src.aix]?.weDo ?? "かしこまりました！！",
   };
@@ -1484,11 +1484,11 @@ ${conditionKeepShapeLine("④", isFirstEverReply)}
     if (!aixDone) return "";
     const bans: string[] = [];
     if (aixDone.vacancyCheck)
-      bans.push("「空室状況を確認します」「改めて確認します」「募集状況を確認しご連絡させて頂きます」等、空室・募集状況の確認を【これから行う】という宣言を書かない（確認済み・結果送信済み）");
+      bans.push(`「空室状況を確認します」「改めて確認します」「募集状況を確認しご連絡させて頂きます」等、空室・募集状況の確認を【これから行う】という宣言を書かない（確認済み・結果送信済み）${aixDone.checkAllUnavailable ? unavailableAckClose().vacancyBanTail : ""}`);
     if (aixDone.mgmtCheck)
       bans.push("「管理会社に確認します」「管理会社に問い合わせます」等、管理会社への確認を【これから行う】という宣言を書かない（確認済み・結果送信済み）");
     if (aixDone.propertySend)
-      bans.push("「ピックアップしてお送りします」「お部屋をお探しします」「物件をお送りさせて頂きます」等、物件の検索・送付を【これから行う】という宣言を書かない（送付済み）");
+      bans.push(`「ピックアップしてお送りします」「お部屋をお探しします」「物件をお送りさせて頂きます」等、物件の検索・送付を【これから行う】という宣言を書かない（送付済み）${aixDone.checkAllUnavailable ? unavailableAckClose().pickupBanTail : ""}`);
     if (aixDone.viewingInvite)
       bans.push("「内覧のご案内をお送りします」「内覧日程を調整します」等、内覧調整を【これから行う】という宣言を書かない（案内済み）");
     if (aixDone.meetingPlace)
@@ -1498,7 +1498,7 @@ ${conditionKeepShapeLine("④", isFirstEverReply)}
 スタッフは既に以下のAIXアクションを実行し、その結果をLINEでお客様に送信済み。
 【実行済み】${aixDone.labels.join(" / ")}
 → 実行済みのアクションを「これから行います」と未来形で宣言することは絶対禁止（既にやったことをもう一度やると言う二重宣言になり、お客様に「話を聞いていない」と受け取られる）
-${bans.map((b) => `→ ${b}`).join("\n")}${aixDone.checkAllUnavailable ? `\n→ ${UNAVAILABLE_ACK_DIRECTION}（例「${UNAVAILABLE_ACK_WEDO}」）。禁止: ${UNAVAILABLE_ACK_FORBID}` : ""}
+${bans.map((b) => `→ ${b}`).join("\n")}${aixDone.checkAllUnavailable ? (() => { const uc = unavailableAckClose(); return `\n→ ${uc.direction}（例「${uc.weDo}」）。禁止: ${uc.forbid}`; })() : ""}
 ${aixDone.answeredByAix
     // 2026-09-26（穴2・YUMA の前後比較）: 連投の途中でお客様の発言にもう AIX で答えた時に「今回のお客様の反応に直接答える」を渡すと、
     //   3分前に AIX で送った確認結果（募集中・募集終了）を本文でもう一度書いた（後の木 4回中2回）。答え終えた事は繰り返させない
@@ -4349,7 +4349,7 @@ async function handleGenerateReply(req: NextRequest) {
         }
       // 2026-10-15 軸の直し④: 物件確認した の結果が全部 募集に出ていない時は、次の一手の見本（お気に召されましたら…ご案内）を渡さない
       : a === "property_check_result" && aixDone?.checkAllUnavailable
-        ? { direction: UNAVAILABLE_ACK_DIRECTION, weDo: UNAVAILABLE_ACK_WEDO, forbid: UNAVAILABLE_ACK_FORBID }
+        ? (({ direction, weDo, forbid }) => ({ direction, weDo, forbid }))(unavailableAckClose())
       : AIX_ACTION_REPLY_DIRECTION[a];
 
     // ── 2026-09-16 竹内（𝒮 さん事例）「根本的な部分を、住所わかっている」────────────────────
@@ -5187,7 +5187,7 @@ async function handleGenerateReply(req: NextRequest) {
     })();
     const effectiveReplyDirection: string | null = (() => {
       if (checkAnsweredFollowUp) return aixDone?.checkAllUnavailable
-        ? `確認結果（募集に出ていない）は直前の AIX で送り済み（この返信は続きの1通）。確認の約束・結果の繰り返しを書かず、受け＋何卒で閉じる（例:「${UNAVAILABLE_ACK_WEDO}」）。内覧・申込に誘わない。20〜80字`
+        ? unavailableAckClose().followUp
         : `確認結果は直前の AIX で送り済み（この返信は続きの1通）。確認の約束・結果（募集中・募集終了）の繰り返しを書かず、次の一手を1文だけ添える（例:「${AIX_ACTION_REPLY_DIRECTION.property_check_result.weDo}」）。20〜80字`;
       if (isConditionPresented) return conditionDirection;
       if (isViewingCancel) return "内覧キャンセルの受け止め（50〜100字）。開口語は「かしこまりました！！」（単独行）。謝罪・残念語禁止。「またご都合の良い日がございましたらいつでもお申し付けください」の1文で別日を軽く開放するのみ。物件追加提案・申込誘導禁止";
@@ -6850,7 +6850,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                 //   「ご質問ありがとうございます」に消えた）。判定はブレインの入口と同じ rent-included-question.rentIncludedOnlyTurn
                 costBreakdownAix: effectiveAction === "cost_breakdown" || (sceneEvidencePre?.scene === "S9_cost_breakdown" && !rentIncludedOnlyTurn(message ?? "") && !contractCostAnswer),
                 // 2026-10-09: 本質（ブレイン）が決めた約束の文も消さない（turn-contract.contractProtectsSentence・TURN_CONTRACT_PROTECT=off）
-                protect: (s: string) => isCellRequiredSentence(s, pairContext) || contractProtectsSentence(turnContract, s),
+                protect: (s: string) => isCellRequiredSentence(s, pairContext) || contractProtectsSentence(turnContract, s) || (unavailableAckClose().decided && decidedAckKeepsSentence(s) && isAckOnlyTurn(customerMsgUnits)), // 2026-12-15 作業員W3（CHECK_PARTIAL_ACK_CLOSE・216ef0bb/357b2fb6）: お礼だけの番の決めの締め（都度確認・引き続きピックアップ）は再宣言の門で消さない
                 aixVacancyDone: !!(aixDone?.vacancyCheck || aixDone?.mgmtCheck), aixPickupDone: !!aixDone?.propertySend, materialFacts: contractMaterialFacts,
                 // 2026-10-14 区切り2: 再宣言の2つのゲートだけの旗とブレインの免除（置換文の選び方は今まで通り estimatePromised・aixVacancyDone）
                 estimateRedeclareArmed: estimateGate.armed, estimateSentSameProperty, estimateSentNames, estimateDoublePromise: estimateGate.reason === "staff_promised",

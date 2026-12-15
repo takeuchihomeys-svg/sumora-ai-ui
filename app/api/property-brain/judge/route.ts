@@ -146,6 +146,8 @@ export async function POST(req: NextRequest) {
     // 2026-11-15 作業員K: 送ってきた・刺さった物件の像（STAR_SENT_LIKE=on の時だけ読む・既定 off は null）
     const sentLike = await (await import("@/app/lib/sent-like-server")).loadSentLikeProfile(supabase, customerId ?? null);
     // 2026-12-09 作業員L2（pref_map ⑤⑦・売上サポと同じ地図・PREF_MAP_JUDGE／PREF_MAP_EQUIP のどちらも off なら読まない）
+    // 2026-12-15 作業員W3（CUSTOMER_TIERS_ON_READ・既定 off・案A）: 地図がまだ無く今の列から作れる客だけ、地図を読む前に書いた後の1か所を1回通す
+    await (await import("@/app/lib/customer-created-tiers")).ensureTiersOnRead(supabase, customerId, "judge");
     const prefMaps = await (await import("@/app/lib/pref-map-use-server")).prefMapForJudge(supabase, customerId ?? null);
     const equipWantsJ = prefMaps.equip ? { ...equipWants, wants: (await import("@/app/lib/pref-map-use")).prefMapEquipWants(equipWants.wants, prefMaps.equip, (await import("@/app/lib/listing-equipment")).wantLabel) } : equipWants;
     let judgments: Judgment[] = items.map((it, i) => judgeProperty(parsePropertyFacts(it.summary, it.data ?? null), profile, i, { equipment: matchFromSummary(it.summary, equipWantsJ), initialCost: { brand: icBrand }, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }));

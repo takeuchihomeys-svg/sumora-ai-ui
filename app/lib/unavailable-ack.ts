@@ -7,6 +7,8 @@
 //   内覧・申込の誘い（お気に召されましたら…）は「気に入って頂けるお部屋」が話題にある時の扉の文で、話題のお部屋が募集に出ていない番では指す物が無い。
 // 戻す: UNAVAILABLE_ACK_AXIS=off
 
+import { stagedOnGlobal } from "./staged-global";
+
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
 
 export function unavailableAckAxisEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -43,6 +45,37 @@ export const UNAVAILABLE_ACK_DIRECTION = UNAVAILABLE_ACK_SUPPORT
   ? "物件確認の結果は【募集に出ていない】（直前の AIX で報告済み・新着のお約束も送り済みなら繰り返さない）。お礼・了承には受け＋「ご条件に合ったお部屋が見つかるまで全力でサポートさせて頂きます」の姿勢の1文＋何卒で短く閉じる（竹内さん 10/16）"
   : "物件確認の結果は【募集に出ていない】（直前の AIX で報告済み・新着のお約束も送り済みなら繰り返さない）。お礼・了承には受け＋何卒で短く閉じる";
 export const UNAVAILABLE_ACK_FORBID = "内覧・申込の誘い（「お気に召されましたら」「ご都合よろしいお日にち」「ご案内させて頂きます」）／募集に出ていないお部屋の話を続ける事／新着の約束の言い直し";
+// 2026-12-15 作業員W3（竹内さんの決め 216ef0bb・357b2fb6）: 送った部屋が募集なし（全部募集なし・別の間取りだけ募集中）と返した後のお礼だけの番は
+//   「お送り頂いたお部屋の募集状況は都度確認＋引き続きピックアップ」で締める。10/16 のサポートの姿勢（受け＋サポート＋何卒・新着の約束の言い直しを禁止）と同じ番なので、
+//   CHECK_PARTIAL_ACK_CLOSE が on の時は、この番の返信の指示（方向・見本・禁止・続きの1通・再宣言の禁止の但し書き）を全部この締めの1つに差し替える＝食い違う指示を2つ出さない。
+//   ブレインの材料の1行（decided-turn-close.ts）も同じ締め。スイッチの名は1つ（CHECK_PARTIAL_ACK_CLOSE・既定 off＝10/16 の形のまま）。
+export const checkPartialAckCloseOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean =>
+  stagedOnGlobal("CHECK_PARTIAL_ACK_CLOSE", env);
+export const DECIDED_ACK_CHECK_LINE = "お送り頂きましたお部屋の募集状況は都度確認させて頂きます";
+export const DECIDED_ACK_PICKUP_LINE = "引き続き〇〇さんにオススメできるお部屋もピックアップさせて頂きます";
+export const DECIDED_ACK_WEDO = `はい😊！！${DECIDED_ACK_CHECK_LINE}！！${DECIDED_ACK_PICKUP_LINE}！！`;
+export const DECIDED_ACK_DIRECTION = `物件確認の結果は【募集に出ていない】（全部募集なし・別の間取りだけ募集中。直前に報告済み・結果は繰り返さない）。お礼・了承には受け＋「${DECIDED_ACK_CHECK_LINE}」＋「${DECIDED_ACK_PICKUP_LINE}」の2つで締める（竹内さんの決め 216ef0bb・357b2fb6）`;
+export const DECIDED_ACK_FORBID = "内覧・申込の誘い（「お気に召されましたら」「ご都合よろしいお日にち」「ご案内させて頂きます」）／「募集に出ましたら新着でお送り」の約束だけで締める事／「はい！！」だけで終える事／募集に出ていないお部屋の結果の繰り返し";
+/** この番の返信の指示を1つにまとめた物（off は 10/16 の形・on は竹内さんの 12/15 の締め） */
+export type UnavailableAckClose = { decided: boolean; direction: string; weDo: string; forbid: string; followUp: string; vacancyBanTail: string; pickupBanTail: string };
+export function unavailableAckClose(env?: Record<string, string | undefined>): UnavailableAckClose {
+  if (checkPartialAckCloseOn(env)) return {
+    decided: true, direction: DECIDED_ACK_DIRECTION, weDo: DECIDED_ACK_WEDO, forbid: DECIDED_ACK_FORBID,
+    followUp: `確認結果（募集に出ていない）は直前に送り済み（この返信は続きの1通）。結果は繰り返さず、受け＋「${DECIDED_ACK_CHECK_LINE}」＋「${DECIDED_ACK_PICKUP_LINE}」で締める（例:「${DECIDED_ACK_WEDO}」・竹内さんの決め 216ef0bb・357b2fb6）。内覧・申込に誘わない。「募集に出ましたら新着で」だけにしない。40〜100字`,
+    vacancyBanTail: `（但し、募集に出ていないお部屋の「${DECIDED_ACK_CHECK_LINE}」は竹内さんの決めの締めなので書く）`,
+    pickupBanTail: `（但し「${DECIDED_ACK_PICKUP_LINE}」は竹内さんの決めの締めなので書く）`,
+  };
+  return {
+    decided: false, direction: UNAVAILABLE_ACK_DIRECTION, weDo: UNAVAILABLE_ACK_WEDO, forbid: UNAVAILABLE_ACK_FORBID,
+    followUp: `確認結果（募集に出ていない）は直前の AIX で送り済み（この返信は続きの1通）。確認の約束・結果の繰り返しを書かず、受け＋何卒で閉じる（例:「${UNAVAILABLE_ACK_WEDO}」）。内覧・申込に誘わない。20〜80字`,
+    vacancyBanTail: "", pickupBanTail: "",
+  };
+}
+/** 出口の再宣言の門（validate-reply の protect）で、決めの締めの文を消さない（on・お礼だけの番の時だけ呼び手が使う） */
+const DECIDED_KEEP_RE = /募集状況[^。！!\n]{0,8}都度(?:ご)?確認|引き続き[^。！!\n]{0,24}ピックアップ/;
+export function decidedAckKeepsSentence(s: string): boolean {
+  return DECIDED_KEEP_RE.test(N(s));
+}
 export function checkResultAllUnavailable(log: { aix_type?: string | null; check_pattern?: string | null; prop_statuses?: ReadonlyArray<string | null> | null; generated_text?: string | null } | null | undefined): boolean {
   if (!log || log.aix_type !== "property_check_result") return false;
   const st = (log.prop_statuses ?? []).map((s) => String(s ?? "").toLowerCase()).filter(Boolean);

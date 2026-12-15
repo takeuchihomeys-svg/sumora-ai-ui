@@ -123,6 +123,8 @@ export async function ensureCustomerForSent(db: SupabaseClient, conversationId: 
     for (const [k, v] of Object.entries(fields)) {
       await db.from("property_condition_history").insert({ property_customer_id: id, changed_field: k, old_value: null, new_value: String(v), source_message_id: source });
     }
+    // 2026-12-15 作業員W3（CUSTOMER_CREATED_TIERS・既定 off）: 作った直後に条件の段と地図を作る（書いた後の1か所に合流・履歴は上で書いた分のまま）
+    await (await import("./customer-created-tiers")).afterCustomerCreated(db, id, "auto_customer_from_sent");
     const f = await fillSentPropertiesCustomer(db, conversationId, id, { force: true });
     console.log(JSON.stringify({ tag: "auto-customer-from-sent:created", conversationId, customerId: id, fields: Object.keys(fields), filled: f.filled }));
     return { action: "created", customerId: id, fields, filled: f.filled };
