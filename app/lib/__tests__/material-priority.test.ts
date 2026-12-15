@@ -66,7 +66,7 @@ console.log("material-priority wiring ok 10");
   assert.equal(materialPriorityShadowLateOn({}), false, "既定 off");
   assert.equal(materialPriorityShadowLateOn({ MATERIAL_PRIORITY_SHADOW_LATE: "on" }), true);
   const avail = ["check_promise_flow", "now_fulfillable", "station_state", "topic_state"];
-  const mk = () => ({ mode: "shadow" as const, ready: false, keys: [] as string[], moved: [] as string[], why: "入口の答えが無い" });
+  const mk = (): { mode: "shadow" | "on"; ready: boolean; late?: boolean; keys: string[]; moved: string[]; why: string } => ({ mode: "shadow", ready: false, keys: [], moved: [], why: "入口の答えが無い" });
   // 本番の形「mp-v2|s|-||」（30日 602 のうち 600）→ 後から答えが来れば選ぶ
   const r = mk();
   assert.equal(dig(r), "mp-v2|s|-||");
