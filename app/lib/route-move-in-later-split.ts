@@ -20,15 +20,17 @@ export const MOVE_IN_TELL_WHEN_NEXT = {
   aix: [] as string[],
 };
 
-/** 入居までの日数（null＝分からない）で選ぶ（純関数） */
-export function moveInLaterNextOf(daysUntilMoveIn: number | null): typeof MOVE_IN_SEARCH_NOW_NEXT {
-  return daysUntilMoveIn == null || daysUntilMoveIn <= MOVE_IN_SEARCH_NOW_DAYS ? MOVE_IN_SEARCH_NOW_NEXT : MOVE_IN_TELL_WHEN_NEXT;
+/** 入居までの日数（null＝分からない）で選ぶ（純関数）。
+ *  2026-12-15 作業員W1（#737 の穴・統括役の頼み・竹内さんの決め 12/07 9e1690b14）: 「良い物件があれば早めでも」「見つかり次第早まっても大丈夫」「前倒し」
+ *  （contact-promise.moveInEarlyOk）の時は、約110日より先でも今から探す。期限の言い方（〇月までに）は読みの側（resolveConditionMoveIn）で none＝日が分からない＝今から探す */
+export function moveInLaterNextOf(daysUntilMoveIn: number | null, earlyOk = false): typeof MOVE_IN_SEARCH_NOW_NEXT {
+  return earlyOk || daysUntilMoveIn == null || daysUntilMoveIn <= MOVE_IN_SEARCH_NOW_DAYS ? MOVE_IN_SEARCH_NOW_NEXT : MOVE_IN_TELL_WHEN_NEXT;
 }
 
 /** 分かれ道 move_in_later の時だけ次の一手を替えて、材料の文を作り直す */
-export function withMoveInLaterSplit(ar: { text: string; loc: ApplyRouteLocation | null }, on: boolean, daysUntilMoveIn: number | null): { text: string; loc: ApplyRouteLocation | null; mark: 0 | 1 | 2 } {
+export function withMoveInLaterSplit(ar: { text: string; loc: ApplyRouteLocation | null }, on: boolean, daysUntilMoveIn: number | null, earlyOk = false): { text: string; loc: ApplyRouteLocation | null; mark: 0 | 1 | 2 } {
   if (!on || !ar.loc || ar.loc.branch !== "move_in_later") return { ...ar, mark: 0 };
-  const nx = moveInLaterNextOf(daysUntilMoveIn);
-  const loc: ApplyRouteLocation = { ...ar.loc, next: { ...(ar.loc.next ?? { label: "", aix: [] }), label: nx.label, aix: [...nx.aix] } as ApplyRouteLocation["next"], evidence: [...ar.loc.evidence, `入居まで ${daysUntilMoveIn ?? "不明"}日（ROUTE_MOVE_IN_LATER_SPLIT）`] };
+  const nx = moveInLaterNextOf(daysUntilMoveIn, earlyOk);
+  const loc: ApplyRouteLocation = { ...ar.loc, next: { ...(ar.loc.next ?? { label: "", aix: [] }), label: nx.label, aix: [...nx.aix] } as ApplyRouteLocation["next"], evidence: [...ar.loc.evidence, `入居まで ${daysUntilMoveIn ?? "不明"}日${earlyOk ? "・良い物件があれば早まってもよい" : ""}（ROUTE_MOVE_IN_LATER_SPLIT）`] };
   return { text: buildApplyRouteBrainText(loc), loc, mark: nx === MOVE_IN_SEARCH_NOW_NEXT ? 1 : 2 };
 }
