@@ -351,6 +351,7 @@ import { sceneStyleNote, replyStyleR11Enabled, noRepeatNote, noNewArrivalNote, r
 import { demoteRepeatNote, pickupAckMaterial, pendingPickupAckLine, ackEchoToWait, repeatBrainAlignEnabled, confirmAckMaterialFor, pickupAckMaterialFor, ackFormCell, ackFormFollowEnabled, ackFormShapeLine, ackFormCloserLine, ackFormDropTopic } from "@/app/lib/repeat-brain-align";
 import { isAckOnlyTurn, applySelfRepeatExit } from "@/app/lib/draft-repeat";
 import { noUnaskedPromiseOn, noUnaskedPromiseForWriter } from "@/app/lib/no-unasked-promise"; // 2026-12-13 作業員W4（1ce03414・既定 off）
+import { viewingAddSentOn, viewingAddSentForWriter, dropAddedFromNg, sentOrReportedNames } from "@/app/lib/viewing-add-sent"; // 2026-12-15 作業員W4（b1aa3683・VIEWING_ADD_SENT_DIRECT 既定 off）
 import { ackLengthGuide, pickupAckLengthPhrase, knowledgeHeading, relaxAckOpener } from "@/app/lib/ack-form-takeuchi";
 import { priorityStepOn, normalizePriorities } from "@/app/lib/brain-priority";
 import { messagePlanOn, normalizeMessagePlan, alignPlanWithPriorities, planHasNextBusinessDay, type MessagePlan } from "@/app/lib/message-plan";
@@ -5271,8 +5272,10 @@ async function handleGenerateReply(req: NextRequest) {
       return freshTopics;
     })();
     // 2026-12-13 作業員W4（竹内さんの決め 1ce03414「答えるだけの番は約束を付けないのが基本」・REPLY_NO_UNASKED_PROMISE 既定 off）: 答えるだけ・聞き返すだけの番は、頼まれていない約束（ピックアップ・見積）の話題を必ず含める内容から外し・本質の約束の依頼を答えに戻し・書き手に但し書きを1行渡す（app/lib/no-unasked-promise.ts）
-    const noUnasked = noUnaskedPromiseForWriter({ on: noUnaskedPromiseOn() && !isFollowUp && !isTemplateOptimize, topics: effectiveKeyTopicsRaw, turnContract, input: { customerText: customerMsgUnits.join("\n") || (message ?? ""), conditionChangeType: brainFreshForMessage ? (brainMeta?.condition_change_type ?? null) : null, conditionPresented: isConditionPresented, ackOnly: isAckOnlyTurn(customerMsgUnits), postApply: postApplyConversation, openPickupPromise: !!ledger.facts.pickupPromisedUnfulfilled, farMoveIn: !!(brainFreshForMessage && (brainMeta as { far_move_in?: unknown } | null)?.far_move_in) }, conversationId });
-    const effectiveKeyTopics: string[] = noUnasked.topics;
+    const noUnasked = noUnaskedPromiseForWriter({ on: noUnaskedPromiseOn() && !isFollowUp && !isTemplateOptimize, topics: effectiveKeyTopicsRaw, turnContract, input: { customerText: customerMsgUnits.join("\n") || (message ?? ""), conditionChangeType: brainFreshForMessage ? (brainMeta?.condition_change_type ?? null) : null, conditionPresented: isConditionPresented, ackOnly: isAckOnlyTurn(customerMsgUnits), postApply: postApplyConversation, openPickupPromise: !!ledger.facts.pickupPromisedUnfulfilled, openPickupKind: ledger.facts.pickupPromisedKind ?? null, farMoveIn: !!(brainFreshForMessage && (brainMeta as { far_move_in?: unknown } | null)?.far_move_in) }, conversationId });
+    // 2026-12-15 作業員W4（竹内さんの決め b1aa3683・VIEWING_ADD_SENT_DIRECT 既定 off）: 決まった内覧に送った物件を足したい番は「一緒にご案内」と即答（確認の約束・聞き返しにしない・当の物件を NG の名簿から外す）
+    const viewAdd = viewingAddSentForWriter({ on: viewingAddSentOn() && !isFollowUp && !isTemplateOptimize, topics: noUnasked.topics, turnContract, input: { customerText: customerMsgUnits.join("\n") || (message ?? ""), sentNames: sentOrReportedNames(ledger), viewingConfirmed: !!(ledger.facts.viewingFlow ? ledger.facts.viewingFlow.confirmed : (ledger.facts.viewingAppointment || ledger.facts.viewingDeclared)), viewingStage: ledger.facts.viewingFlow?.stage ?? null, postApply: postApplyConversation }, conversationId });
+    const effectiveKeyTopics: string[] = viewAdd.topics;
     const effectiveAvoidTopicsBase: string[] = (() => {
       // 2026-09-13 監査 抜け3: avoid_topics の多くは「その分析時点の最新発言」で決まる（例: 費用の質問が無い時だけ「見積書・初期費用」）。
       //   古い判断・省略の avoid_topics で今回の費用の質問を封じない（完全一致の除外では「おいくらですか」→「初期費用」を外せない）。
@@ -5945,6 +5948,7 @@ ${note}` : "";
       const supportTopic = turnNeedsSupport(turnContract) ? ["最後に一言で支える（「無事ご入居間に合いますように最善を尽くさせて頂きます！！」の形・お客様の事情に合わせて）"] : [];
       const mustInclude = [...factTopics, ...(ackFollowForm ? effectiveKeyTopics.filter((t) => !ackFormDropTopic(t)) : effectiveKeyTopics), ...supportTopic];
       if (noUnasked.note) lines.push(`- ⚠ ${noUnasked.note}`);
+      if (viewAdd.note) lines.push(`- ⚠ ${viewAdd.note}`);
       if (mustInclude.length) {
         lines.push(`- ✅ 必ず含める内容（${mustInclude.length}件すべて必須）: ${mustInclude.join(" / ")}`);
         lines.push("  → 各項目を返信本文で最低1文、明示的に扱うこと。1つでも欠けた返信は不合格。ただし箇条書きの丸写しではなく会話の流れに自然に織り込む");
@@ -7249,7 +7253,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                       .map((p) => `${p.property_name}${p.room_no ? ` ${p.room_no}` : ""}`)
                   : [];
                 // 2026-12-10 作業員C（ギガ 54f412ce・30日 40/450番）: 名簿は「送った物件ぜんぶ」＝お客様が今聞いている物件の名前まで削っていた。聞かれた物件を外す（FC_NG_EXCLUDE_ASKED=on・印 fc_ng_asked）
-                const ngPropertiesForCheckAsked = ngForFinalCheck(ngPropertiesForCheck, { customerText: message, quotedText: quotedContextNote, brainMeta: brainMeta as Parameters<typeof ngForFinalCheck>[1]["brainMeta"] });
+                const ngPropertiesForCheckAsked = dropAddedFromNg(ngForFinalCheck(ngPropertiesForCheck, { customerText: message, quotedText: quotedContextNote, brainMeta: brainMeta as Parameters<typeof ngForFinalCheck>[1]["brainMeta"] }), viewAdd.names);
                 // 1回目チェックと再生成後の2回目チェックで同一コンテキストを使う
                 const finalCheckCtx = {
                   dbRules,
@@ -7813,7 +7817,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                   brainStrategy: brainLocalFresh ? brainStrategy : null, parallelSearch: parallelSearchReplyOn, cellConflicts, // 2026-09-10 この事例: 会話スコープ方針・セル衝突
                   ledger: ledgerForCtx ?? undefined, isDeliverableReply: isAixPropertySendMode, ledgerStrict: ledgerActive, // 2026-09-09 行動台帳
                   ngProperties: brainFreshForMessage
-                    ? ngForFinalCheck((brainMeta?.property_search_params?.ng_properties ?? []).filter((p) => p?.property_name).map((p) => `${p.property_name}${p.room_no ? ` ${p.room_no}` : ""}`), { customerText: message, quotedText: quotedContextNote, brainMeta: brainMeta as Parameters<typeof ngForFinalCheck>[1]["brainMeta"] })
+                    ? dropAddedFromNg(ngForFinalCheck((brainMeta?.property_search_params?.ng_properties ?? []).filter((p) => p?.property_name).map((p) => `${p.property_name}${p.room_no ? ` ${p.room_no}` : ""}`), { customerText: message, quotedText: quotedContextNote, brainMeta: brainMeta as Parameters<typeof ngForFinalCheck>[1]["brainMeta"] }), viewAdd.names)
                     : undefined,
                 };
                 const postDet = runDeterministicChecks(draftBody, postDetCtx);

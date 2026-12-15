@@ -40,6 +40,8 @@ const ASK_PICKUP_RE =
   /探(?:して|せ|し(?:ます|てほし|てもら|て(?:頂|いただ)))|紹介(?:して|可能|でき|頂|いただ|お願い)|送って(?:ほし|もら|(?:頂|いただ)|くだ|下さ)|(?:物件|お部屋|部屋|ところ|所)[^\n。]{0,12}(?:あります|ありますか|あったり|ありませんか|ないですか|無いですか|ありません|出ますか|でますか)|(?:他|ほか)(?:に|の|で|なら|には)[^\n。]{0,14}(?:あり|ない|無い|出|物件|お部屋|部屋)|広げ|似た|候補|おすすめ|オススメ|お勧め|ピックアップ|新着|(?:エリア|地域|駅|沿線)[^\n。]{0,8}(?:でも|も)(?:いい|良い|大丈夫|OK)|(?:で|にて)お願い(?:します|したい|致します)|あれば(?:助かり|嬉し|うれし|お願い|ありがた|送って|教えて)|(?:見|探し)たい|(?:[はもてがっ]|とか|物件|部屋|とこ)(?:ない|無い)(?:ん)?(?:です|でしょう)か|ございます(?:でしょう)?か|ありません(?:でしょう)?か|ならどう|でもいけ|増えます|(?:とか)?でも(?:大丈夫|いい|良い|OK|構いません|かまいません)|(?:物件|お部屋|部屋)[^\n。]{0,6}変わ/;
 /** 条件を並べた発言（3行以上が条件の行）＝条件提示（最初の問い合わせのフォーム等） */
 const CONDITION_LINE_RE = /家賃|[0-9]\s*(?:LDK|DK|K)\b|ワンルーム|築|徒歩|分以内|入居|エリア|[0-9.]+\s*万/i;
+/** 2026-12-15 作業員W4: 発言に条件の語があるか（ブレインの前の見分け answer-only-brain-note が condition_change_type の代わりに使う） */
+export function hasConditionWords(t: string | null | undefined): boolean { return CONDITION_LINE_RE.test(nfkc(t)); }
 /** 条件を言った番でも「答えるだけ」に数える問い（相場・古さ・高さ・理由・審査の可否＝事実や見立てを聞く） */
 const FACT_Q_RE = /相場|高い|安い|古(?:い|く)|なんで|どうして|なぜ|理由|違い|審査|保証会社/;
 /** お客様が見積・初期費用（の額）を聞いた・頼んだ（見積の約束を付けてよい） */
@@ -92,6 +94,8 @@ export type AnswerOnlyInput = {
   postApply?: boolean;
   /** 台帳でピックアップの約束がまだ開いている（言い直しは ack-form／pending の決まりが持つ＝ピックアップは外さない） */
   openPickupPromise?: boolean;
+  /** 2026-12-15 作業員W4（竹内さんの決め a8a116e1）: 開いているピックアップの約束の種類。new_arrival（「引き続き新着で…お送り」の続く約束）は言い直さない＝答えるだけの番で外す */
+  openPickupKind?: "new_arrival" | "pickup" | null;
   /** 入居の時期が先（ブレインの far_move_in・連絡日の約束は別の決まり fact_move_in_later_110days）＝当てない */
   farMoveIn?: boolean;
 };
@@ -118,7 +122,9 @@ export function answerOnlyTurn(i: AnswerOnlyInput): AnswerOnlyVerdict {
   //   ただし条件を言った番の問いの多くは探す依頼の言い方（「ペットの条件を外したら増えますか」「古めでもいけますかね」＝実送信はピックアップの約束）。
   //   相場・古さ・理由・審査を聞く問いだけ答えるだけの番に数える（30日の当てで悪化 12→0 にした線）
   if (condSaid && !questionParts(t).some((q) => FACT_Q_RE.test(q))) return { answerOnly: false, asked, why: "condition_not_fact_q" };
-  if (i.openPickupPromise) asked.add("pickup");
+  // 2026-12-15 作業員W4（竹内さんの決め a8a116e1「答えるだけの番には『引き続き新着で募集に出ましたらお送り』の一言も付けない」）:
+  //   開いている約束が新着の続き（new_arrival）の時は言い直しの対象にしない（新しい物件を探す約束が開いている時だけ残す）
+  if (i.openPickupPromise && i.openPickupKind !== "new_arrival") asked.add("pickup");
   return { answerOnly: true, asked, why: "question" };
 }
 
@@ -141,7 +147,7 @@ export function noUnaskedPromiseNote(v: AnswerOnlyVerdict): string | null {
   if (!v.asked.has("pickup")) notAsked.push("お部屋をピックアップ・新着でお送りする");
   if (!v.asked.has("estimate")) notAsked.push("御見積書を作成しお送りする");
   if (!notAsked.length) return null;
-  return `（この番はお客様の問いに答えるだけ・聞き返すだけの番。答えの後に、頼まれていない次の約束（${notAsked.join("・")}）を付けない＝竹内さんの決め 1ce03414。問いの答えが資料に無い時の「確認させて頂きます」は答えなので書いてよい）`;
+  return `（この番はお客様の問いに答えるだけ・聞き返すだけの番。答えの後に、頼まれていない次の約束（${notAsked.join("・")}）を付けない＝竹内さんの決め 1ce03414。「引き続き新着で募集に出ましたらお送りさせて頂きます」のような続きの一言も付けない＝a8a116e1。問いの答えが資料に無い時の「確認させて頂きます」は答えなので書いてよい）`;
 }
 
 /** generate-reply の入口で1回呼ぶ形（on の時だけ・off は元のまま） */
