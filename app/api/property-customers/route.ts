@@ -289,6 +289,8 @@ export async function POST(req: NextRequest) {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
+  // 2026-12-15 作業員W3（CUSTOMER_CREATED_TIERS・既定 off）: 画面で作った直後に条件の段と地図を作る（書いた後の1か所に合流）
+  await (await import("@/app/lib/customer-created-tiers")).afterCustomerCreated(supabase as unknown as SupabaseClient, (data as { id?: string } | null)?.id, "screen_new");
   return NextResponse.json(data, { status: 201 });
 }
 

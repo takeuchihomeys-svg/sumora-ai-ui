@@ -172,6 +172,8 @@ async function handleFormatMessage(conversationId: string, msgText: string): Pro
         .update({ property_customer_id: (newCustomer as { id: string }).id })
         .eq("id", conversationId);
       await fillSentPropertiesCustomer(supabase, conversationId, (newCustomer as { id: string }).id);
+      // 2026-12-15 作業員W3（CUSTOMER_CREATED_TIERS・既定 off）: 作った直後に条件の段と地図を作る（書いた後の1か所に合流）
+      await (await import("@/app/lib/customer-created-tiers")).afterCustomerCreated(supabase, (newCustomer as { id: string }).id, "sync_screening");
     }
   } else {
     // 追加フォーマット: additional_conditions に追記
