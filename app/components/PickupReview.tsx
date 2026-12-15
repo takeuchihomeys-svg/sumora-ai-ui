@@ -29,6 +29,7 @@ import { summarizeWebBrainProgress, webBrainBlockReason, type WebBrainSite, type
 import { pickAuditForRound } from "@/app/lib/search-audit-check";
 // 2026-09-25 竹内「複数選択なら AIX 物件ピックアップ・1件なら AIX 物件オススメ（一番オススメだから）」
 import { multiAccountConfirmMessage } from "@/app/lib/send-account";
+import { pickupCardWarn, singleRecommendConfirm } from "@/app/lib/pickup-card-warn";
 import { pickupTargetConversation, buildPickupAixHref, PICKUP_AIX_MAX, chunkTrimImages, TRIM_POST_BUDGET_CHARS, planPickupAixSelection, pickupAixSelectionLabel, isPickupCheckable } from "@/app/lib/pickup-aix-handoff";
 // 2026-09-27 竹内「ピックアップや物件オススメで送った物件は、送ったのが分かるバッジ」（純関数・サーバーの物は import しない）
 import { sentBadgesFor } from "@/app/lib/pickup-sent-badge";
@@ -780,6 +781,11 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
   const [talkMentioned, setTalkMentioned] = useState<ReadonlySet<string>>(new Set());
   const [talkRefresh, setTalkRefresh] = useState(0);
   const [flashCardKey, setFlashCardKey] = useState<string | null>(null);
+  /** 2026-12-16 作業員W4（竹内さん KB ad4efacc 案3）: このお客様に送付済みの部屋（別の回で届けた同じ部屋・sentBeforeIds と同じ線）。カードの「送付済み」の札に使う */
+  const sentBeforeSet = useMemo<ReadonlySet<number>>(() => {
+    if (!open) return new Set();
+    return sentBeforeIds(open.batches.flatMap((b) => b.items), open.sent_room_history ?? open.sent_history ?? null);
+  }, [open]);
   /** 2026-12-16 作業員W4: トークは詳細を待たずに一覧の行の会話 id で読み始める（詳細が来たら詳細の会話 id） */
   const lite = openLite && openLite.key === openKey ? openLite : null;
   const talkConv = open?.conversation_id ?? lite?.conv ?? null;
@@ -1306,6 +1312,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
     const crown = isBest && bestIsGlobal;
     const pending = it.status === "pending";
     const sentBadges = sentBadgesFor(it, open?.sent_history);
+    const warn = pickupCardWarn(it, sentBeforeSet);
     const img = it.trim_image_url ?? it.page_image_url ?? null;
     const opened = !!openCard[it.id];
     const ms = MARK_STYLE[cv.mark.tone];
@@ -1371,6 +1378,9 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
               {/* 2026-09-27 竹内「ピックアップや物件オススメで送った物件は、送ったのが分かるバッジ」: どの AIX で・いつ（両方なら両方）。出所は sent_properties（pickup-sent-badge.ts） */}
               {talkMentioned.has(talkNameKey(it.property_name)) && <button type="button" onClick={(e) => { stop(e); setTalkFocus({ key: talkNameKey(it.property_name), n: Date.now() }); if (!desk) setMobileTalk(true); }} title="この物件が LINE のトークで最後に出た所へ" className="text-[10px] font-bold whitespace-nowrap px-1.5 py-[2px] rounded-full" style={{ background: "#fff8e1", color: "#e65100", border: "1px solid #ffcc80" }}>💬 トークで話題</button>}
               {sentBadges.map((sb) => <span key={sb.kind} className="text-[10px] font-bold whitespace-nowrap px-1.5 py-[2px] rounded-full" style={{ background: sb.bg, color: sb.color, border: `1px solid ${sb.border}` }}>{sb.label}</span>)}
+              {/* 2026-12-16 作業員W4（KB ad4efacc 案3）: 送付済み（送った印の札が無い時だけ・別の回で同じ部屋）と NG 条件の理由（保存済みの判定・LLM なし） */}
+              {warn.sent && sentBadges.length === 0 && <span className="text-[10px] font-bold whitespace-nowrap px-1.5 py-[2px] rounded-full" style={{ background: "#eceff1", color: "#455a64", border: "1px solid #b0bec5" }} title="このお客様に同じ部屋（建物名＋号室）を送付済み">✓ 送付済み</span>}
+              {warn.ng.length > 0 && <span className="text-[10px] font-bold px-1.5 py-[2px] rounded-full" style={{ background: "#ffebee", color: "#b71c1c", border: "1px solid #ef9a9a" }} title="お客様の NG 条件に当たる理由（保存済みの判定）">⚠ NG: {warn.ng.join("・")}{warn.ngMore ? ` ほか${warn.ngMore}` : ""}</span>}
               {it.status === "skipped" && <span className="text-[10px] text-[#90a4ae]">見送り</span>}
               {/* 2026-09-27 案A: 条件の違う回が混ざった時だけ、メモの条件で判定した物件に印（点の物差しが違う） */}
               {roundOverrideNote(b.items)?.mixed && overrideJudgeLine(it.search_override) && <span className="text-[9px] font-bold whitespace-nowrap px-1 rounded" style={{ background: "#ede7f6", color: "#4527a0" }}>📝 メモの条件で判定</span>}
@@ -1419,6 +1429,13 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
           </div>
           {/* 2026-10-06 竹内「AIXツール 物件ごとに見積書作成のボタン」: この行のお部屋で見積書作成を開く（PickupEstimateButton） */}
           <PickupEstimateButton conversationId={b.conversation_id ?? open?.conversation_id ?? null} pickupId={it.id} onGo={leaveTo} />
+          {/* 2026-12-16 作業員W4（竹内さん「カードそれぞれに単体でおくることができるように 物件オススメのボタン」KB ad4efacc）:
+              この1件だけを今の送る道（sendViaAix の only＝👑 の1件送りと同じ・審査中/商談中/AD1未満/送付済み/アカウントの確かめ→AIX【物件オススメ】）で。押した時に1回確かめる */}
+          {open && (it.status === "pending" || it.status === "sent") && !it.expired && (
+            <button type="button" disabled={!!busy} onClick={(e) => { stop(e); if (!window.confirm(singleRecommendConfirm(nameWithRoom(cv.name || it.property_name, room), warn))) return; void sendViaAix(open, b, [it]); }}
+              title="この物件1件だけを AIX【物件オススメ】で送る（トーク画面の AIX に資料をセットして開く）"
+              className="shrink-0 rounded-full px-2.5 py-1 font-bold leading-none disabled:opacity-50" style={{ background: "#fff3e0", color: "#e65100", border: "1px solid #ffb74d", fontSize: 11 }}>物件オススメ</button>
+          )}
           <button type="button" onClick={(e) => { stop(e); setOpenCard((p) => ({ ...p, [it.id]: !p[it.id] })); }} aria-expanded={opened}
             className="shrink-0 rounded-full px-2.5 py-1 font-bold leading-none" style={{ background: "#efebe9", color: "#5d4037", fontSize: 11 /* globals.css の button { font: inherit } が text-[11px] に勝つため */ }}>{opened ? "詳細 ▴" : "詳細 ▾"}</button>
         </div>
