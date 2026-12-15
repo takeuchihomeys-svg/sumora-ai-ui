@@ -122,7 +122,10 @@ export async function GET(req: NextRequest) {
     // 2026-12-08 作業員A（統括役・C の点検の穴）: 1人の詳細はその会話の入れ物で作る（PROPERTY_CONDITION_TIERS 等の段がその会話で効く）。
     //   会話が分からない時（pcid だけ）は今まで通り env だけ。表の読みは 300ms で打ち切り
     const { withConversationStage } = await import("@/app/lib/staged-conv-server");
-    return NextResponse.json(await withConversationStage(conv, () => buildDetail(pcid, conv, nBatches, hours)));
+    // 2026-12-16 作業員W4（竹内さん「たまにお客さん紐づけなしとエラー」）: 画面は pcid と一緒に一覧の会話 id も送る（convHint）。
+    //   段の入れ物は今まで通り pcid が無い時だけ conv で作る（pcid の詳細の判定の動きは変えない）
+    const convHint = pcid && conv && /^[0-9a-f-]{36}$/i.test(conv) ? conv : null;
+    return NextResponse.json(await withConversationStage(pcid ? null : conv, () => buildDetail(pcid, pcid ? null : conv, nBatches, hours, convHint)));
   }
 
   const [{ data, error }, notesRes] = await Promise.all([
@@ -423,11 +426,24 @@ async function readNewArrivalCandidates(nowMs: number): Promise<{ rows: NewArriv
 const CUSTOMER_CONDITION_COLUMNS = "preferences, ng_points, other_requests, additional_conditions, desired_area, area, floor_plan, layout, rent_min, rent_max, max_rent, walk_minutes, building_age, move_in_time, initial_cost_limit, floor_area_min, floor_area_max, pet, commute_station, commute_minutes, exclusion_areas, structure_types, created_at";
 
 // ── 詳細（開いたお客様1人分・直近 N 回分＋送った履歴） ─────────────────────────────
-async function buildDetail(pcid: string | null, conv: string | null, nBatches: number, hours: number | null = null) {
+async function buildDetail(pcid: string | null, conv: string | null, nBatches: number, hours: number | null = null, convHint: string | null = null) {
   // 2026-10-29 竹内「AIX ツールから物件ひらくときこんなに重いのか」: 段ごとの時間をログに（property-pickups:detail-ms）
   const t0 = Date.now(); const ms: Record<string, number> = {}; const mark = (k: string) => { ms[k] = Date.now() - t0; };
   // 2026-09-25 竹内「10分たてば自動的に送られた物件まとめて」: 開いた時に、最後に届いた行から10分を過ぎたまとめ前の回があればその場でまとめる
   //   （Cron・拡張の alarm と同じ判定・同じまとめ ID＝冪等）。まとめ ID を付けるだけ先に待ち（数百ms）、読み取り・順位・👑 は後ろ
+  // 2026-12-16 作業員W4（竹内さん「押してから反映をよみこむまでかなり時間かかってしまう」）: 本番の detail-ms は 2.1〜4.1秒で、
+  //   まとめ（claim）と回の窓（window）を待ってから条件・メモ・要約・こだわりの読みを始めていた。まとめ・窓に関わらない読み（こだわりの倍率も）はその前に始める（中身は同じ・待ち方だけ）
+  const pcResEarly = pcid ? Promise.resolve(supabase.from("property_customers").select(CUSTOMER_CONDITION_COLUMNS).eq("id", pcid).maybeSingle()) : null;
+  const notesEarly = pcid ? Promise.resolve(supabase.from("property_pickup_notes").select("id, created_at, property_customer_id, batch_id, text, author").eq("property_customer_id", pcid).order("created_at", { ascending: true }).limit(200)) : null;
+  const sumEarly = pcid ? loadConditionSummary(pcid, { allowLlm: false }).catch(() => null) : null;
+  // 2026-12-16 作業員W4（竹内さん「たまにお客さん紐づけなし」）: ピックアップの行が無いお客様（送った履歴だけで一覧に出る・本番 25b79048）は
+  //   行から会話 id も名前も取れず「（名前なし）さん / LINE 未紐付け」と出ていた。お客様に結んだ会話を同時に読み、行・画面の会話 id が無い時だけ使う
+  const convOfPcidP: Promise<string | null> = pcid
+    ? Promise.resolve(supabase.from("conversations").select("id").eq("property_customer_id", pcid).order("updated_at", { ascending: false }).limit(1))
+        .then((r) => ((r.data ?? [])[0] as { id?: string } | undefined)?.id ?? null, () => null)
+    : Promise.resolve(null);
+  const { prefWeightForCustomer } = await import("@/app/lib/customer-pref-learning-server");
+  const prefEarly = pcid ? prefWeightForCustomer(supabase, pcid) : null;
   if (pcid) {
     try {
       const idle = await claimIdleComplete(pcid, "screen");
@@ -440,22 +456,22 @@ async function buildDetail(pcid: string | null, conv: string | null, nBatches: n
     .order("created_at", { ascending: false }).limit(300);
   // 2026-10-06 ⑫ 直近 hours 時間の回だけ重い列を読む: 先に軽い列で出す回を決める（未確認の数・もっと前の回があるかは全部の行で）
   let windowPick: { ids: number[]; hasMore: boolean; pending: number } | null = null;
+  let roundOfWindow: Map<string, string> | null = null;   // 2026-12-16 作業員W4: 窓で読んだまとめ ID を下でもう一度読まない
   if (hours) {
     let lq = supabase.from("property_pickups").select("id, created_at, batch_id, status, site").order("created_at", { ascending: false }).limit(300);
     lq = pcid ? lq.eq("property_customer_id", pcid) : lq.eq("conversation_id", conv as string);
     const [{ data: light }, roundOfLight] = await Promise.all([lq, readRoundIds(pcid ? { pcid } : { conv: conv as string })]);
     windowPick = chooseDetailRowIds((light ?? []) as LightPickupRow[], roundOfLight, { hours, maxRounds: nBatches });
+    roundOfWindow = roundOfLight;
   }
   mark("window");
   q = windowPick ? q.in("id", windowPick.ids.length ? windowPick.ids : [-1]) : pcid ? q.eq("property_customer_id", pcid) : q.eq("conversation_id", conv as string);
   // 2026-09-24 竹内「画像で分析が推奨される条件のお客さん（WIC 等）は画像読み取りを推奨」: 条件欄だけの軽い判定（会話・訴求は引かない・DeepSeek も呼ばない）
-  const pcRes = pcid
-    ? supabase.from("property_customers").select(CUSTOMER_CONDITION_COLUMNS).eq("id", pcid).maybeSingle()
-    : Promise.resolve({ data: null });
+  const pcRes = pcResEarly ?? Promise.resolve({ data: null });
   // 2026-09-25 竹内「文章の部分も要約できるように」: 条件の要約（決定論＋保存済みの DeepSeek の要約・ここでは DeepSeek を呼ばない）と照らせない条件
-  const sumRes = pcid ? loadConditionSummary(pcid, { allowLlm: false }).catch(() => null) : Promise.resolve(null);
+  const sumRes = sumEarly ?? Promise.resolve(null);
   // 2026-09-25 竹内「まとめられていない」: 拡張の「完了」でまとめた1回分の印（complete_group_id）。列がまだ無い時は読めない（error）→ 届いた時刻で寄せる
-  const roundRes = readRoundIds(pcid ? { pcid } : { conv: conv as string });
+  const roundRes = roundOfWindow ? Promise.resolve(roundOfWindow) : readRoundIds(pcid ? { pcid } : { conv: conv as string });
   // 2026-09-27 竹内「まずピンポイント検索して、なければ広げて検索する形」: 自動で広げたコマンド（payload.chain）と、広げても足りなかった時の「ここで止めます」
   const chainRes: Promise<ChainCommandLite[]> = pcid
     ? Promise.resolve(supabase.from("automation_commands").select("id, created_at, status, sites, customer_ids, payload")
@@ -465,11 +481,9 @@ async function buildDetail(pcid: string | null, conv: string | null, nBatches: n
     : Promise.resolve([]);
   // 2026-10-29 竹内「AIX ツールから物件ひらくときこんなに重いのか」: 実測（detail-ms）で DB の読みを1つずつ待っていた（4〜5秒）。
   //   お客様が分かっている時は、こだわりの倍率を本体の読みと同時に始める（中身は同じ・待ち方だけ）
-  const { prefWeightForCustomer } = await import("@/app/lib/customer-pref-learning-server");
-  const prefEarly = pcid ? prefWeightForCustomer(supabase, pcid) : null;
   const [pk, notesRes, condRes, sum, roundOf, chainCmds] = await Promise.all([
     q,
-    pcid ? supabase.from("property_pickup_notes").select("id, created_at, property_customer_id, batch_id, text, author").eq("property_customer_id", pcid).order("created_at", { ascending: true }).limit(200) : Promise.resolve({ data: [] }),
+    notesEarly ?? Promise.resolve({ data: [] }),
     pcRes,
     sumRes,
     roundRes,
@@ -523,7 +537,7 @@ async function buildDetail(pcid: string | null, conv: string | null, nBatches: n
   })();
   const withListing = <T extends { id: number }>(it: T) => ({ ...it, ad_text: listingOf.get(it.id)?.ad_text ?? null, room_text: listingOf.get(it.id)?.room_text ?? null, deal_status: listingOf.get(it.id)?.deal_status ?? null });
   const first = rows[0] ?? null;
-  const convId = conv ?? first?.conversation_id ?? null;
+  const convId = conv ?? first?.conversation_id ?? convHint ?? (await convOfPcidP) ?? null;
   // 2026-09-28 新規のお客様か（まだ物件を直接お送りしていない）: 一番古いお送りの行（sent_history は新しい40件だけなので別に読む）
   //   2026-09-29 反証: 会話IDだけで読むと、別の会話で送り済みのお客様（652d039f: 9/16 に別の会話で10件）を新規と扱う
   //   → sent-image-record.knownPropertyNames と同じく「会話 or お客様」で読む。delivery（お客様に届けた送付）は読んだ後に絞る（.or を2つ重ねない）

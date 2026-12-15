@@ -453,6 +453,12 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
   /** iPhone で共有シートを開けなかった時（画像の用意に時間がかかり、押した操作の有効期限が切れた）の「もう一度押す」用 */
   const [shareReady, setShareReady] = useState<File[] | null>(null);
   const openRef = useRef<{ key: string; pcid: string | null; conv: string | null } | null>(null);
+  /** 2026-12-16 作業員W4（竹内さん「押してから反映をよみこむまでかなり時間かかってしまう」「固まらないように」）: 開いた直後に一覧の行で持っている名前・会話 id・写真で
+   *  頭とトークを先に出す（詳細の API の 2〜4秒を待たない）。詳細が来たら詳細の値に替わる */
+  const [openLite, setOpenLite] = useState<{ key: string; name: string | null; conv: string | null; img: string | null } | null>(null);
+  /** 別のお客様を開いたら前のお客様の詳細の読みを捨てる（AbortController）・読み込み中の印は一番新しい読みだけが消す */
+  const detailAbortRef = useRef<{ key: string; ctrl: AbortController } | null>(null);
+  const detailSeqRef = useRef(0);
   const nBatchesRef = useRef(3);
   /** 2026-10-06 ⑫ 詳細を直近何時間の回から読むか（開いた時 24・もっと前を見たら null） */
   const detailHoursRef = useRef<number | null>(DETAIL_FIRST_HOURS);
@@ -482,17 +488,22 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
   const cachedPickupList30 = () => cacheGet(`pickups:list:${PICKUP_LIST_DAYS}`, 10 * 60_000);
 
   const loadDetail = useCallback(async (target: { key: string; pcid: string | null; conv: string | null }, n: number, resetChecks: boolean): Promise<Customer | null> => {
+    const seq = ++detailSeqRef.current;
     setDetailLoading(true);
+    if (detailAbortRef.current && detailAbortRef.current.key !== target.key) detailAbortRef.current.ctrl.abort();
+    const ctrl = detailAbortRef.current?.key === target.key ? detailAbortRef.current.ctrl : new AbortController();
+    detailAbortRef.current = { key: target.key, ctrl };
     try {
-      const qs = target.pcid ? `pcid=${encodeURIComponent(target.pcid)}` : `conv=${encodeURIComponent(target.conv ?? "")}`;
+      // 2026-12-16 作業員W4（竹内さん「たまにお客さん紐づけなしとエラー」）: pcid と一緒に一覧の会話 id も送る（ピックアップの行が無いお客様でも会話が分かる）
+      const qs = target.pcid ? `pcid=${encodeURIComponent(target.pcid)}${target.conv ? `&conv=${encodeURIComponent(target.conv)}` : ""}` : `conv=${encodeURIComponent(target.conv ?? "")}`;
       // 2026-10-06 ⑫ 竹内「詳細で開くときは24時間以内に限定して最初読み取る」: 開いた時は直近24時間の回だけ（無ければ一番新しい1回）。
       //   「▲ もっと前のピックアップを見る」を押したら今まで通り回の数で読む（detailHoursRef を外す）
       const hoursQ = detailHoursRef.current ? `&hours=${detailHoursRef.current}` : "";
-      const res = await fetch(`/api/property-pickups?view=detail&${qs}&batches=${n}${hoursQ}`, { cache: "no-store" });
+      const res = await fetch(`/api/property-pickups?view=detail&${qs}&batches=${n}${hoursQ}`, { cache: "no-store", signal: ctrl.signal });
       const json = await res.json() as { ok: boolean; customer?: Customer; error?: string };
       if (!json.ok || !json.customer) throw new Error(json.error || "取得に失敗");
       if (openRef.current?.key !== target.key) return null;   // 読み込み中に別のお客様を開いた
-      setDetail({ ...json.customer, key: target.key });
+      setDetail({ ...json.customer, key: target.key, conversation_id: json.customer.conversation_id ?? target.conv ?? null });
       if (resetChecks) {
         // 既定のチェック: 未確認のうち「外す候補」以外を、まとめの回ごとに点の高い順（👑 を先頭）で AIX に渡せる10件まで
         // 2026-09-26 竹内のスクショ「AIX物件ピックアップ（20件）」: 旧は外す候補以外を全部チェック＝20件で、押すと「10件までに」で止まっていた
@@ -503,10 +514,11 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
       }
       return json.customer;
     } catch (e) {
+      if (ctrl.signal.aborted || openRef.current?.key !== target.key) return null;   // 別のお客様を開いて捨てた読み（エラーにしない）
       setMsg(e instanceof Error ? e.message : String(e));
       return null;
     } finally {
-      setDetailLoading(false);
+      if (seq === detailSeqRef.current) setDetailLoading(false);
     }
   }, []);
 
@@ -585,6 +597,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
     setNBatches(3);
     setOpenKey(c.key);
     setDetail(null);
+    { const row = list.find((x) => x.key === c.key); setOpenLite({ key: c.key, name: row?.customer_name ?? null, conv: c.conversation_id ?? row?.conversation_id ?? null, img: row?.line?.profile_image_url ?? null }); }
     setChecked({});
     setMsg("");
     setListCollapsed(true); setMobileTalk(false); setTalkMentioned(new Set()); setTalkFocus(null); // 2026-12-16 作業員W4: 開いたらトーク｜詳細（一覧は畳む）
@@ -604,7 +617,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
       try { window.history.pushState({ ...(window.history.state ?? {}), pickupDetail: true }, ""); historyPushedRef.current = true; } catch { /* 積めなくても閉じるボタンで戻れる */ }
     }
   };
-  const clearDetail = () => { openRef.current = null; setOpenKey(null); setDetail(null); setLightbox(null); };
+  const clearDetail = () => { openRef.current = null; detailAbortRef.current?.ctrl.abort(); detailAbortRef.current = null; setOpenKey(null); setDetail(null); setOpenLite(null); setLightbox(null); };
   const closeDetail = () => {
     if (historyPushedRef.current) {
       // 積んだ履歴を戻す → popstate で clearDetail（二重に戻らない）
@@ -767,6 +780,9 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
   const [talkMentioned, setTalkMentioned] = useState<ReadonlySet<string>>(new Set());
   const [talkRefresh, setTalkRefresh] = useState(0);
   const [flashCardKey, setFlashCardKey] = useState<string | null>(null);
+  /** 2026-12-16 作業員W4: トークは詳細を待たずに一覧の行の会話 id で読み始める（詳細が来たら詳細の会話 id） */
+  const lite = openLite && openLite.key === openKey ? openLite : null;
+  const talkConv = open?.conversation_id ?? lite?.conv ?? null;
   const talkNames = useMemo<TalkName[]>(() => {
     if (!open) return [];
     const out: TalkName[] = [];
@@ -2051,8 +2067,8 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
       {/* 2026-12-16 作業員W4（竹内さん「一番左側にそのお客さんとのラインのトーク」）: PC は開いたお客様のトークを詳細の左に（読むだけ） */}
       {desk && openKey && (
         <div className="hidden md:flex md:h-full md:w-[360px] md:min-w-[320px] lg:w-[400px] shrink-0 flex-col border-r border-[#dfe5e7]">
-          {open?.conversation_id ? (
-            <PickupTalkPane key={open.conversation_id} conversationId={open.conversation_id} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onMentions={setTalkMentioned} refreshKey={talkRefresh}
+          {talkConv ? (
+            <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onMentions={setTalkMentioned} refreshKey={talkRefresh}
               header={<button onClick={() => setListCollapsed((x) => !x)} title={listCollapsed ? "お客様の一覧を出す" : "お客様の一覧を畳む"} className="shrink-0 rounded-full border border-[#cfd8dc] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1565C0] xl:hidden">{listCollapsed ? "‹ 👥 一覧" : "« 畳む"}</button>} />
           ) : (
             <div className="flex h-full flex-col">
@@ -2060,7 +2076,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
                 <button onClick={() => setListCollapsed((x) => !x)} className="shrink-0 rounded-full border border-[#cfd8dc] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1565C0] xl:hidden">{listCollapsed ? "‹ 👥 一覧" : "« 畳む"}</button>
                 <div className="text-[13px] font-bold text-[#111b21]">💬 LINE のトーク</div>
               </div>
-              <div className="flex flex-1 items-center justify-center px-6 text-center text-xs text-[#90a4ae]">{detailLoading && !open ? "読み込み中…" : "LINE に紐付いていないお客様です（トークはありません）"}</div>
+              <div className="flex flex-1 items-center justify-center px-6 text-center text-xs text-[#90a4ae]">{!open ? (detailLoading ? "読み込み中…" : "") : "LINE に紐付いていないお客様です（トークはありません）"}</div>
             </div>
           )}
         </div>
@@ -2073,9 +2089,26 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
           <div className="flex h-full flex-col bg-[linear-gradient(180deg,#e8f4fd_0%,#f0f8ff_50%,#f8fbff_100%)] md:bg-none md:bg-[#eef3f7]">
             {openKey && (
               <div className="md:hidden shrink-0 border-b border-[#e9edef] px-3 pb-3 pt-[max(14px,env(safe-area-inset-top))]" style={{ background: "rgba(218,238,253,0.88)" }}>
-                <button onClick={closeDetail} aria-label="一覧に戻る" className="flex items-center">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#111b21" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button onClick={closeDetail} aria-label="一覧に戻る" className="flex items-center">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#111b21" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
+                  </button>
+                  {lite && <span className="min-w-0 flex-1 truncate text-center text-[15px] font-semibold text-[#111b21]">{lite.name ?? ""}</span>}
+                  {lite?.conv && <button onClick={() => setMobileTalk(true)} className="whitespace-nowrap rounded-full border px-1 py-[2px] text-[9px] font-bold leading-none border-[#90caf9] bg-[#e3f2fd] text-[#0d47a1]">💬 トーク</button>}
+                </div>
+              </div>
+            )}
+            {/* 2026-12-16 作業員W4: 詳細を読んでいる間も一覧の行の名前を頭に出す（「未紐付け」とは決めない） */}
+            {openKey && lite && (
+              <div className="hidden md:flex items-center gap-2 px-3 py-2 bg-white shrink-0" style={{ borderBottom: "1px solid #e0e0e0" }}>
+                {lite.img
+                  // eslint-disable-next-line @next/next/no-img-element
+                  ? <img src={lite.img} alt="" loading="lazy" className="h-9 w-9 rounded-full object-cover shrink-0" />
+                  : <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#d9fdd3] text-sm font-bold text-[#0f8f44] shrink-0">{getInitial(lite.name)}</div>}
+                <div className="flex-1 min-w-0">
+                  <div className="font-bold text-sm truncate">{lite.name ? `${lite.name}さん` : ""}</div>
+                  <div className="text-[10px] text-[#78909c]">{detailLoading ? "詳細を読み込み中…" : ""}</div>
+                </div>
               </div>
             )}
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-sm text-[#90a4ae]">
@@ -2095,9 +2128,9 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
       </div>
     </div>
     {/* 2026-12-16 作業員W4: スマホは詳細の上の「💬 トーク」で全画面のトーク（‹ で AIX に戻る・印を押すとカードへ） */}
-    {!desk && mobileTalk && openKey && open?.conversation_id && (
+    {!desk && mobileTalk && openKey && talkConv && (
       <div className="fixed inset-0 z-[70] flex flex-col bg-white" style={{ top: vp.top, height: vp.h != null ? `${vp.h}px` : "100dvh", paddingTop: "env(safe-area-inset-top)" }}>
-        <PickupTalkPane key={open.conversation_id} conversationId={open.conversation_id} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onMentions={setTalkMentioned} refreshKey={talkRefresh}
+        <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onMentions={setTalkMentioned} refreshKey={talkRefresh}
           header={<button onClick={() => setMobileTalk(false)} aria-label="AIX に戻る" className="shrink-0 rounded-full border border-[#cfd8dc] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1565C0]">‹ AIX</button>} />
       </div>
     )}
