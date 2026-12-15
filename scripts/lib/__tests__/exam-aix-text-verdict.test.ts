@@ -3,7 +3,7 @@
 //   文は本番の実物（竹内さんが送った AIX【物件確認した】10/21・問題 property_check_result:aix:df46e955・伏せ済み＝名前は YUMA）
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { aixFieldVerdictMode, fieldsOfRow, compareAixFields, aixFieldVerdict, aixResultFilesOf, aixQfileOf, pickOffOn, MIN_COMPARED, type AixResultRow } from "../exam-aix-text-verdict";
+import { aixFieldVerdictMode, bodyPropNames, fieldsOfRow, compareAixFields, aixFieldVerdict, aixResultFilesOf, aixQfileOf, pickOffOn, MIN_COMPARED, type AixResultRow } from "../exam-aix-text-verdict";
 import { verdictClassOf } from "../exam-foundation";
 
 let pass = 0, fail = 0;
@@ -83,6 +83,23 @@ console.log("係の記録から結果を拾う");
   t("スイッチの値で off と on を決める", p?.off === off && p?.on === on);
   t("組が決まらない（on が2本）は null", pickOffOn([on, on, off], "AIX_BRAIN_READ_CARD") === null);
   t("=off の回は off", pickOffOn([{ meta: { switches: [["AIX_BRAIN_READ_CARD", "off"]] as Array<[string, string]> }, rows: [] }, on], "AIX_BRAIN_READ_CARD") !== null);
+}
+
+console.log("号室の無い物件名（2026-12-16 W1・#827 の試験 e0ac64a9 の実物・伏せ済み＝名前は YUMA）");
+{
+  const B2 = { action: "property_check_result", check_pattern: "unavailable", conversation_match: true, property_names: ["クリエオーレ本庄"], property_count: 1, prop_statuses: ["unavailable"], sent_property_count: 1 };
+  const G2 = "YUMAさんお送り頂きましたクリエオーレ本庄につきまして募集状況確認させて頂きましたところ、現在募集に出ていないお部屋となっております！！\n引き続きYUMAさんのご条件にあったオススメ出来るお部屋探させて頂き新しく新着で募集に出次第お送りさせていただきます！！";
+  const Q2 = { id: "property_check_result:aix:e0ac64a9", hash: "h2", gold: G2, at: "2026-12-08T11:27:53Z", body: B2, inputText: "可能であればこの2件も知りたいです。" };
+  const OFF2 = "YUMAさんお送り頂きましたクリエオーレ本庄につきまして募集状況確認させて頂きましたところ、現在募集に出ていないお部屋となっております！！";
+  const ON2 = "YUMAさんお送り頂きました物件1件につきまして募集状況確認させて頂きましたところ、現在募集に出ていないお部屋となっております！！";
+  t("画面の物件名が竹内さんの文にあれば欄", fieldsOfRow(Q2, OFF2).need.includes("物件名:クリエオーレ本庄"), JSON.stringify(fieldsOfRow(Q2, OFF2).need));
+  t("off は有る・on は無い", fieldsOfRow(Q2, OFF2).have.includes("物件名:クリエオーレ本庄") && !fieldsOfRow(Q2, ON2).have.includes("物件名:クリエオーレ本庄"));
+  const d = compareAixFields(new Map([[Q2.id, Q2]]), [{ id: Q2.id, hash: "h2", text: OFF2 }], [{ id: Q2.id, hash: "h2", text: ON2 }]).diffs;
+  t("物件名が「物件1件」に消えたら悪化", d.length === 1 && d[0].kind === "悪化" && d[0].lost.includes("物件名:クリエオーレ本庄"), JSON.stringify(d));
+  t("竹内さんの文に無い物件名は欄にしない", !fieldsOfRow({ ...Q2, gold: "YUMAさんお送り頂きました物件につきまして募集状況確認させて頂きましたところ、現在募集に出ていないお部屋となっております！！" }, OFF2).need.some((f) => f.startsWith("物件名:")));
+  t("号室つきは今まで通り1つだけ（二重にしない）", fieldsOfRow(Q, GOLD).need.filter((f) => f.startsWith("物件名:")).length === 1, JSON.stringify(fieldsOfRow(Q, GOLD).need));
+  t("号室・階を外す・「物件1」は名前にしない", JSON.stringify(bodyPropNames({ property_names: ["エスグランデ中崎町 507号室", "物件2", "プレジオ北浜 3階"], property_name: "クリエオーレ本庄" })) === JSON.stringify(["エスグランデ中崎町", "プレジオ北浜", "クリエオーレ本庄"]), JSON.stringify(bodyPropNames({ property_names: ["エスグランデ中崎町 507号室", "物件2", "プレジオ北浜 3階"], property_name: "クリエオーレ本庄" })));
+  t("body が無くても落ちない", bodyPropNames(undefined).length === 0 && bodyPropNames({ property_names: [1, null] }).length === 0);
 }
 
 console.log("構造");
