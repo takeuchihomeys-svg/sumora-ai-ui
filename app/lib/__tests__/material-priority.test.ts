@@ -59,3 +59,33 @@ assert.ok(/if \(mpMode !== "off" && intakeP && materialBlocks\.length\)/.test(co
 assert.ok(/mpMode === "on" && pick\.keys\.length\) \{ const r = mp\.applyMaterialPriority/.test(core), "並べ替えは on の時だけ");
 assert.ok(/materialPriorityDigest\(meta\.material_priority/.test(layers), "digest.mpr");
 console.log("material-priority wiring ok 10");
+
+// 2026-12-16 作業員W3（#747・MATERIAL_PRIORITY_SHADOW_LATE 既定 off）: shadow の後追いの選び（記録だけ）
+{
+  const { fillLatePick, materialPriorityShadowLateOn, materialPriorityDigest: dig, priorityHitsOf } = require("../material-priority") as typeof import("../material-priority");
+  assert.equal(materialPriorityShadowLateOn({}), false, "既定 off");
+  assert.equal(materialPriorityShadowLateOn({ MATERIAL_PRIORITY_SHADOW_LATE: "on" }), true);
+  const avail = ["check_promise_flow", "now_fulfillable", "station_state", "topic_state"];
+  const mk = () => ({ mode: "shadow" as const, ready: false, keys: [] as string[], moved: [] as string[], why: "入口の答えが無い" });
+  // 本番の形「mp-v2|s|-||」（30日 602 のうち 600）→ 後から答えが来れば選ぶ
+  const r = mk();
+  assert.equal(dig(r), "mp-v2|s|-||");
+  assert.equal(fillLatePick(r, "promise_keep", { saysAix: false, hasStation: true, available: avail }), true);
+  assert.deepEqual(r.keys, ["check_promise_flow", "now_fulfillable", "station_state"]);
+  assert.deepEqual(r.moved, [], "後追いは動かさない（材料は変えない）");
+  assert.equal(dig(r), "mp-v2|s|l|check_promise_flow,now_fulfillable,station_state|");
+  // 同じ選び方: 間に合った時の pickFirstKeys と同じキー
+  assert.deepEqual(r.keys, pickFirstKeys({ focus: "promise_keep", saysAix: false, hasStation: true, available: avail }).keys);
+  // 何もしない場合: on の行・間に合った行・選び済み・答えが無い
+  const on = { ...mk(), mode: "on" as const }; assert.equal(fillLatePick(on, "answer", { saysAix: false, hasStation: false, available: avail }), false);
+  const rd = { ...mk(), ready: true }; assert.equal(fillLatePick(rd, "answer", { saysAix: false, hasStation: false, available: avail }), false);
+  const none = mk(); assert.equal(fillLatePick(none, null, { saysAix: false, hasStation: false, available: avail }), false); assert.equal(dig(none), "mp-v2|s|-||");
+  assert.equal(fillLatePick(null, "answer", { saysAix: false, hasStation: false, available: avail }), false);
+  // 物差し: 後追いの行は shadow の当たりの数えに入る（l でも keys があれば番に数える）
+  const h = priorityHitsOf([{ conv: "c", at: "2026-12-16T00:00:00Z", digest: { mpr: dig(r) }, takeuchiAix: "property_check_result" }]);
+  assert.equal(h.turns, 1, "後追いの行も番に数える");
+  // 配線: brain-core は既存の行の末尾につなぐ（行を足さない）・shadow で入口が間に合わない時だけ・材料の文は触らない
+  assert.ok(/mpMode === "shadow" && !ans && mp\.materialPriorityShadowLateOn\(\)\) \{ const rec = materialPriorityRec/.test(core), "後追いは shadow・間に合わない番だけ");
+  assert.ok(!/fillLatePick[^\n]*(customerStateBlockText|applyRouteText) =/.test(core), "後追いは材料の文を書き換えない");
+  console.log("material-priority shadow-late ok 15");
+}

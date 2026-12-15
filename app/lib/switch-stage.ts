@@ -415,6 +415,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   // 2026-12-09 作業員F（統括役の頼み・built_off の「段表なし」12件）: env の =on だけで読んでいた物を名簿へ（staged-global.stagedOnGlobal の口・表が空なら答えは今と1字も同じ）
   { name: "CONDUCTOR_DEAL_FLOW_LINE", defaultStage: { kind: "off" } }, // #728 統括に成約の流れの1行
   { name: "MATERIAL_PRIORITY", defaultStage: { kind: "off" } }, // #747 3段（off／shadow／on）のうち「on の段」だけをこの名前で上げる（入らない番は今の既定 shadow・env の =off は off）
+  { name: "MATERIAL_PRIORITY_SHADOW_LATE", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W3（#747）: shadow で入口の答えが後から来た番も「まず見る3つ」を選んで記録だけ（mpr の ready=l・材料は変えない）
   { name: "ROUTE_MINDSET_LINE", defaultStage: { kind: "off" } }, // #795 気持ち×駅の次の一手の1行
   { name: "BRIEF_FILL_FROM_TYPE", defaultStage: { kind: "off" } }, // #465 統括の指示書の空いた欄を型から埋める
   { name: "BRAIN_AIX_CATALOG_MAP", defaultStage: { kind: "off" } }, // #614 ボタン×情報の種類の表（⚠ プロンプトの一覧の頭が変わる＝pct の間は会話ごとにキャッシュの前置きが2通り）

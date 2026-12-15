@@ -77,10 +77,26 @@ export function applyMaterialPriority(o: { cs: string; route: string; blocks: re
   return { cs: `${head}\n\n${cs.replace(/^\n+/, "")}`, route, moved };
 }
 
-/** 記録の1行（digest.mpr）: 版|mode|入口の答えが間に合ったか|選んだキー|動かしたキー */
-export function materialPriorityDigest(r: { mode: MaterialPriorityMode; ready: boolean; keys: readonly string[]; moved: readonly string[] } | null | undefined): string | null {
+// ── 2026-12-16 作業員W3（台帳 #747 の棚卸し・統括役の頼み）: shadow の後追いの選び（MATERIAL_PRIORITY_SHADOW_LATE・既定 off・記録だけ）──
+//   本番を読んだ（12/16 夜）: 30日の mpr のある判断 602 のうち 600 が「mp-v2|s|-||」＝入口の答えが間に合わず「まず見る3つ」を選べていない。
+//   shadow は入口を 0 秒だけ待つ（材料を動かさないので待たない）ため、物差し mp:shadow_hit は 11/27〜12/12 ずっと番 0（7日・スタッフ全員にしても 0）＝on の判断の材料が作れない。
+//   → shadow の時だけ、入口の答えが後から来たら同じ選び方（pickFirstKeys）で選び直して記録に残す（ready の印は l＝後追い）。材料の文・並び・待ちは変えない。
+export function materialPriorityShadowLateOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOnGlobal("MATERIAL_PRIORITY_SHADOW_LATE", env);
+}
+/** 後から来た入口の答えで、shadow の記録の行に「まず見る3つ」を足す（間に合っていた・選び済み・答えが無い時は何もしない・動かしたキーは空のまま） */
+export function fillLatePick(rec: { mode: MaterialPriorityMode; ready: boolean; late?: boolean; keys: string[]; moved: string[]; why: string } | null | undefined, focus: string | null | undefined, o: { saysAix: boolean; hasStation: boolean; available: readonly string[] }): boolean {
+  if (!rec || rec.mode !== "shadow" || rec.ready || rec.keys.length || !focus) return false;
+  const p = pickFirstKeys({ focus, saysAix: o.saysAix, hasStation: o.hasStation, available: o.available });
+  if (!p.keys.length) return false;
+  rec.keys = p.keys; rec.late = true; rec.why = `${p.why}・後追い`;
+  return true;
+}
+
+/** 記録の1行（digest.mpr）: 版|mode|入口の答えが間に合ったか（r＝間に合った・l＝後追いで選んだ・-＝選べない）|選んだキー|動かしたキー */
+export function materialPriorityDigest(r: { mode: MaterialPriorityMode; ready: boolean; late?: boolean; keys: readonly string[]; moved: readonly string[] } | null | undefined): string | null {
   if (!r || r.mode === "off") return null;
-  return `${MATERIAL_PRIORITY_VERSION}|${r.mode[0]}|${r.ready ? "r" : "-"}|${r.keys.join(",")}|${r.moved.join(",")}`;
+  return `${MATERIAL_PRIORITY_VERSION}|${r.mode[0]}|${r.ready ? "r" : r.late ? "l" : "-"}|${r.keys.join(",")}|${r.moved.join(",")}`;
 }
 
 /**
