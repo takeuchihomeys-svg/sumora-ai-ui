@@ -28,4 +28,6 @@ t("on で当たる番は1行と印", () => {
 t("on でも当たらない番は空", () => assert.deepEqual(sentScopeEquipmentMaterial("温水洗浄便座付きの部屋がいいです", 7, { SENT_SCOPE_EQUIPMENT_AIX: "on" }), { line: "", marks: {} }));
 t("ブレインの値 sent_equipment は off の時は読まない", () => { delete process.env.SENT_SCOPE_EQUIPMENT_AIX; assert.equal(normalizeBrainCheckPattern("sent_equipment"), null); });
 t("ブレインの値 sent_equipment は on の時だけ読む", () => { process.env.SENT_SCOPE_EQUIPMENT_AIX = "on"; try { assert.equal(normalizeBrainCheckPattern("sent_equipment"), "sent_equipment"); } finally { delete process.env.SENT_SCOPE_EQUIPMENT_AIX; } });
+// 2026-12-15 作業員W2（竹内さんの答え 12/15・KB 2d752774）: 資料で分かる部屋も返信で答えない
+t("on の1行: 資料で分かる部屋も返信で答えない（2d752774）", () => { const l = sentScopeEquipmentMaterial("ピックアップされてるとこから温水洗浄便座付きの部屋ありますか？", 7, { SENT_SCOPE_EQUIPMENT_AIX: "on" }).line; assert.ok(l.includes("資料で設備が分かる部屋があっても返信では答えない")); assert.ok(l.includes("AIX【物件について】")); });
 console.log(`sent-scope-equipment-question: ok ${n}`);
