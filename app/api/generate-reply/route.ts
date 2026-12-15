@@ -298,7 +298,7 @@ import { daySubjectNoteIfEnabled, daySubjectReaderEnabled } from "@/app/lib/day-
 // 2026-09-26 竹内「ここの部分改善する根本的に」: 済んだ事・もう言った約束・決まった内覧を入口で1回だけ決める（純関数・done-state.ts の冒頭を見る）
 import { annotateUnconfirmedViewing, isViewingFixTopic } from "@/app/lib/viewing-premature";
 import { latestStaffBlock, withoutWaitFormPromises, findWaitFormPromises, WAIT_FORM_ACK_HINT, resolveViewingScheduled, buildViewingScheduledNote, isWholeShortAck, buildFollowUpDoneNote, customerAnsweredByAix, viewingHoursOf, viewingAckLine, viewingWaitAckAllowed, type ViewingScheduled } from "@/app/lib/done-state";
-import { viewingAckDateCloseOn, viewingAckDateCloseOf, viewingAckTpoLabel } from "@/app/lib/viewing-ack-date-close"; // 2026-12-13 作業員W1（VIEWING_ACK_DATE_CLOSE）
+import { viewingAckDateCloseOn, viewingAckDateCloseOf, viewingAckTpoLabel, viewingCloseExpireOn, viewingCloseMarkOf } from "@/app/lib/viewing-ack-date-close"; // 2026-12-13 作業員W1（VIEWING_ACK_DATE_CLOSE）
 import { resolveViewingThread } from "@/app/lib/viewing-thread";
 import { loadRecordedFacts } from "@/app/lib/sent-facts";
 import { viewingReportNoteForReply, type ViewingReport } from "@/app/lib/viewing-report";
@@ -4330,7 +4330,9 @@ async function handleGenerateReply(req: NextRequest) {
     // 2026-12-13 作業員W1（VIEWING_ACK_DATE_CLOSE・既定 off・竹内さんの決め b9c483c5・②c）: 決まった内覧がこれからの了承だけの番の日付つきの締め。
     //   本質の返事の要らない番の形（turn-contract の closeOnlyShape）と場面の札（感謝返しより先）に同じ値を渡す。過ぎた後・日付が読めない・待ち合わせ前は null＝今の締め
     const viewingAckDateClose: string | null = isTemplateOptimize || !viewingAckDateCloseOn() ? null
-      : viewingAckDateCloseOf({ appointment: ledger.facts.viewingAppointment, scheduled: viewingScheduled, customerText: intentMessage });
+      : viewingAckDateCloseOf({ appointment: ledger.facts.viewingAppointment, scheduled: viewingScheduled, customerText: intentMessage, ...(viewingCloseExpireOn() ? { expireAtMs: Date.now() } : {}) });
+    // 2026-12-15 作業員W1（VIEWING_CLOSE_EXPIRE・既定 off）: 締めがいつまで正しいかを ai_draft_check.viewing_close に持たせる（過ぎた下書きは generate-pending-drafts が消して作り直す・本文は書き換えない）
+    const viewingCloseMark = viewingAckDateClose && viewingCloseExpireOn() ? viewingCloseMarkOf(viewingAckDateClose, ledger.facts.viewingAppointment, Date.now()) : null;
     // 出口（validate-reply の待ち合わせの置換の免除）は決まっている時刻だけ（label）。提案文の全候補の時刻は入れない
     //   （2026-09-26 反証レビュー: 旧は viewing-thread の提案文の時刻も足していて、台帳の待ち合わせと別の古い提案の時刻でも置換を外していた）
     //   2026-09-26 YUMA の前後比較（S5）: 待ち合わせをまだ案内していない「お客様が提案日時を受けた」（customer_accepted）で免除すると、
@@ -8334,7 +8336,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                   //   11/19〜11/20 に「ai_draft_check save error: … Empty or invalid json」が4回（generate-reply 3・generate-pending-drafts 1）。
                   //   save-reply-example（L・b09e1748b）・判断（92b401036）と同じ sanitizeJsonForDb。直した欄はログに出す。止める DB_JSON_SANITIZE_DRAFT_CHECK=off
                   .update({ ai_draft_check: (() => {
-                    const raw = { ...finalCheck, tpo_debug: finalCheck.tpo_debug ?? null, suggested_aix: replyAixPost ? toSuggestedAixPayload(replyAixPost) : null, fact_grounding: factGrounding };
+                    const raw = { ...finalCheck, tpo_debug: finalCheck.tpo_debug ?? null, suggested_aix: replyAixPost ? toSuggestedAixPayload(replyAixPost) : null, fact_grounding: factGrounding, ...(viewingCloseMark ? { viewing_close: viewingCloseMark } : {}) };
                     if ((process.env.DB_JSON_SANITIZE_DRAFT_CHECK ?? "").trim().toLowerCase() === "off") return raw;
                     const safe = sanitizeJsonForDb(raw);
                     if (safe.fixed) console.warn(JSON.stringify({ tag: "db-json-sanitize", where: "ai_draft_check", conversationId, paths: safe.fix.paths.slice(0, 5) }));
