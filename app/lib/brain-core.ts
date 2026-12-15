@@ -5019,7 +5019,7 @@ ${vl}`; materialMarks.viewed_state = vl.length; materialBlocks.push({ key: "view
       const pick = mp.pickFirstKeys({ focus: ans?.focus_read?.focus ?? null, saysAix: intakeSaysAix(ans), hasStation: !!applyRouteText.trim(), available: materialBlocks.map((b) => b.key) });
       let moved: string[] = [];
       if (mpMode === "on" && pick.keys.length) { const r = mp.applyMaterialPriority({ cs: customerStateBlockText, route: applyRouteText, blocks: materialBlocks, keys: pick.keys, why: pick.why }); customerStateBlockText = r.cs; applyRouteText = r.route; moved = r.moved; }
-      materialPriorityRec = { mode: mpMode, ready: !!ans, keys: pick.keys, moved, why: reused ? `${pick.why}・前の読み` : pick.why };
+      materialPriorityRec = { mode: mpMode, ready: !!ans, keys: pick.keys, moved, why: reused ? `${pick.why}・前の読み` : pick.why }; mp.shadowLatePick(materialPriorityRec, intakeP, materialBlocks, !!applyRouteText.trim()); /* 2026-12-16 作業員W3（#747・MATERIAL_PRIORITY_SHADOW_LATE 既定 off・記録だけ） */
     }
   } catch (e) { console.warn("[brain-core] material-priority skipped:", e instanceof Error ? e.message : String(e)); }
   // #749 ①の測り（記録だけ）: 入口を始めた時刻と材料を組み終えた時刻（関数の始めからの ms）。入口の答えがその時に出ていたか
