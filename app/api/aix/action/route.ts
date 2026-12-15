@@ -6,6 +6,7 @@ import { followupRevive1021Enabled, hasNewArrivalFact, composeFollowupText, sani
 import { aixBrainEnabledFor } from "@/app/lib/aix-brain";
 import { staffInputsFromBody, pickerValueOf } from "@/app/lib/aix-brain-inputs";
 import { aixReadCardFirstNote, aixReadCardFirstResultAimsUsed, aixReadCardFirstLiveUsed, aixReadCardFirstAimsLiveOn, trailingCustomerText } from "@/app/lib/aix-brain-read-card";
+import { cmUnavailNameFirstOn, cmUnavailOpening, cmUnavailNeedsBrought } from "@/app/lib/check-cm-opening";
 import { buildOccupantMgmtInfo, ensureOccupantCondition, isOccupantPolicy, occupantFormat, OCCUPANT_RULES } from "@/app/lib/aix-occupant-picker";
 import { buildHoldMgmtInfo, buildFloorMgmtInfo, holdFormat, floorFormat, HOLD_RULES, FLOOR_RULES, isHoldResult, ensureHoldResult, ensureFloorColor } from "@/app/lib/aix-hold-floor-picker";
 import { composeSentEquipmentText, parseSentEquipmentItems, sentEquipmentInputError } from "@/app/lib/aix-sent-equipment";
@@ -2057,8 +2058,18 @@ async function handleAction(request: NextRequest): Promise<Response> {
     // 2026-12-10 作業員D（#827）: 物件確認した の1通目にもブレインの読みの札（AIX_READ_CARD_FIRST・既定 off・aix-brain-read-card.aixReadCardFirstNote）。確認の結果・金額は入力のまま
     const aixCardFirstOpts = { lastCustomerAt: lastCustomerMsg?.rawCreatedAt ?? null, checkPattern: typeof check_pattern === "string" ? check_pattern : null, checkSub: typeof body.room_hold_result === "string" ? body.room_hold_result : null, liveCustomerText: aixReadCardFirstAimsLiveOn() ? trailingCustomerText(recentMsgArray as Array<{ sender?: string; text?: string }>) : null }; // 12/15 W1（#827 c）: 記録に目的・中期が無い時に最後のお客様の連投から作る元（AIX_READ_CARD_FIRST_AIMS_LIVE・既定 off）
     const aixReadCardFirst = aixReadCardFirstNote(aixBrainMeta, String(action ?? ""), process.env, aixCardFirstOpts); // 12/15 W1: 古い判断は渡さない（2通目と同じ）
-    if (aixReadCardFirst) { noteWriterMark("aix_read_card_first"); if (aixReadCardFirstResultAimsUsed(aixBrainMeta, process.env, aixCardFirstOpts, aixReadCardFirst)) noteWriterMark("aix_card_first_result_aims"); else if (aixReadCardFirstLiveUsed(aixBrainMeta, process.env, aixCardFirstOpts, aixReadCardFirst)) noteWriterMark("aix_card_first_aims_live"); } // 12/15 W1（#827）: 届いた番の印
-    if (aixReadCardFirst) console.log(JSON.stringify({ tag: "aix:brain-read-card-first", action, conversationId, len: aixReadCardFirst.length }));
+    // 2026-12-16 作業員W1（統括役の頼み・#827）: 印は札が書き手の材料に本当に入った所で1回だけ付ける（今までは作った所で付けていた＝物件確認した の書き手は
+    //   brainGuidanceNote を読まないので届かない番にも印が付いた・off/on の入力トークンが4問とも同じだった）。材料に入れる所でこの関数を呼び、返り値（札）を足す
+    let aixCardFirstMarked = false;
+    const aixCardFirstReach = (where: string): string => {
+      if (!aixReadCardFirst) return "";
+      if (!aixCardFirstMarked) {
+        aixCardFirstMarked = true;
+        noteWriterMark("aix_read_card_first"); if (aixReadCardFirstResultAimsUsed(aixBrainMeta, process.env, aixCardFirstOpts, aixReadCardFirst)) noteWriterMark("aix_card_first_result_aims"); else if (aixReadCardFirstLiveUsed(aixBrainMeta, process.env, aixCardFirstOpts, aixReadCardFirst)) noteWriterMark("aix_card_first_aims_live");
+        console.log(JSON.stringify({ tag: "aix:brain-read-card-first", action, conversationId, len: aixReadCardFirst.length, where }));
+      }
+      return aixReadCardFirst;
+    };
     // ブレインノートをプロンプトに注入（戦略系→制約系の順）
     const brainGuidanceNote = (() => {
       if (!aixBrainMeta) return "";
@@ -2150,7 +2161,7 @@ async function handleAction(request: NextRequest): Promise<Response> {
         lines.push(`【⚠️ 顧客の質問（全て回答すること）】${aixBrainMeta.customer_questions.join("・")}`);
       }
       if (aixContractNote) lines.push(aixContractNote);
-      if (aixReadCardFirst) lines.push(aixReadCardFirst); // 2026-12-10 #827 AIX_READ_CARD_FIRST（既定 off）
+      // 2026-12-16 W1: 札（AIX_READ_CARD_FIRST）はここに入れない＝物件確認した の書き手は brainGuidanceNote を読まない。会話を合わせる道の材料（pcrDynamicSuffix・adapt）で aixCardFirstReach から入れる
       return lines.length > 0 ? "\n\n" + lines.join("\n") : "";
     })() + aixViewingReportNote + aixApplyPeriodNote;
 
@@ -6324,7 +6335,7 @@ ${mgmtInfo}${mgmtTargetNote}${recentHistory}` + (mgmtDiffNote ? `\n\n${mgmtDiffN
             : "") + (pcrQuotedBlock ? `\n\n${pcrQuotedBlock}` : "")
             // 2026-12-05 作業員A（AIX_CHECK_TIERS 既定 off）: 持ち込みの物件が条件の第何の段に合うか（送った画像の読みの間取り・㎡・数字は書かない）
             + (await (await import("@/app/lib/recommend-rooms-jo")).checkTiersNote(supabase, conversationId ? String(conversationId) : null, resolvedPCID ? String(resolvedPCID) : null, property_names, await (await import("@/app/lib/recommend-rooms-jo")).examTiersDeps(body, conversationId)));
-          message_text = await adaptMessageToConversation(baseMessage, recentHistory, name, currentAction, adaptEstNote, adaptRulesNotePCR, aixBrainMeta);
+          message_text = await adaptMessageToConversation(baseMessage, recentHistory, name, currentAction, [adaptEstNote, aixCardFirstReach("pcr_adapt_base")].filter(Boolean).join("\n\n"), adaptRulesNotePCR, aixBrainMeta); // 12/16 W1: 札（AIX_READ_CARD_FIRST・既定 off）
           return finalizeResponse(message_text, cmEstimateExtra);
         }
 
@@ -6345,7 +6356,17 @@ ${mgmtInfo}${mgmtTargetNote}${recentHistory}` + (mgmtDiffNote ? `\n\n${mgmtDiffN
           const cmBuild = (opening: string) =>
             `${name}お世話になっております！！\n${opening}募集状況確認させて頂きましたところ、現在募集に出ていないお部屋となっております！！`; // 2026-10-01: 「引き続き〜ピックアップしてお送りさせて頂きます」の約束を外した（スタッフが68%消す・自分で書いた通0/19・scripts/audit-check-result-lines.ts）
           let cmBase: string;
-          if (cmSentCount !== null) {
+          // 2026-12-16 作業員W1（統括役の頼み・AIX_CM_UNAVAIL_NAME_FIRST 既定 off）: 会話を合わせない道（25714f9b）と同じ順＝物件名 → property_names 1件 → 台帳の名前 → 件数（app/lib/check-cm-opening.ts）
+          const cmOpenIn = { propertyName: property_name, propertyNames: property_names, sentCount: cmSentCount };
+          const cmNameFirst = cmUnavailNameFirstOn()
+            ? cmUnavailOpening({ ...cmOpenIn, brought: cmUnavailNeedsBrought(cmOpenIn) && aixBroughtMaterialEnabled() && conversationId
+                ? await loadBroughtPrefillFor(String(conversationId)).then((bp) => bp ? { names: bp.rooms.map((r) => r.name), count: bp.count } : null)
+                : null })
+            : null;
+          if (cmNameFirst) {
+            noteWriterMark("aix_cm_unavail_name_first");
+            cmBase = cmBuild(cmNameFirst.opening);
+          } else if (cmSentCount !== null) {
             cmBase = cmBuild(`お送り頂きました物件${cmSentCount}件につきまして`);
           } else if (cmUnavailPropName) {
             cmBase = cmBuild(`${cmUnavailPropName}につきまして`);
@@ -6354,7 +6375,7 @@ ${mgmtInfo}${mgmtTargetNote}${recentHistory}` + (mgmtDiffNote ? `\n\n${mgmtDiffN
             const cmCnt = cmCountM ? parseInt(cmCountM[1].replace(/[０-９]/g, (c) => String(c.charCodeAt(0) - 0xFF10))) : 1;
             cmBase = cmBuild(cmCnt >= 2 ? `お送り頂きました物件${cmCnt}件につきまして` : "お送り頂きました物件につきまして");
           }
-          message_text = await adaptMessageToConversation(cmBase, recentHistory, name, currentAction, "", adaptRulesNotePCR, aixBrainMeta);
+          message_text = await adaptMessageToConversation(cmBase, recentHistory, name, currentAction, aixCardFirstReach("pcr_adapt"), adaptRulesNotePCR, aixBrainMeta); // 12/16 W1: 札（AIX_READ_CARD_FIRST・既定 off）
           return finalizeResponse(message_text);
         }
 
@@ -6363,7 +6384,7 @@ ${mgmtInfo}${mgmtTargetNote}${recentHistory}` + (mgmtDiffNote ? `\n\n${mgmtDiffN
           const cmExPropName = ((body.exclusive_prop_name as string | undefined) ?? "").trim();
           const cmExRoomNo = ((body.exclusive_room_no as string | undefined) ?? "").trim();
           const cmBase = `お送りいただきました${cmExPropName}${cmExRoomNo}は専任のお部屋となっており、弊社ではご紹介ができないお部屋となります！！\n\nよろしければ私の方で${name}にオススメ出来るお部屋ピックアップさせていただきます😊！！`;
-          message_text = await adaptMessageToConversation(cmBase, recentHistory, name, currentAction, "", adaptRulesNotePCR, aixBrainMeta);
+          message_text = await adaptMessageToConversation(cmBase, recentHistory, name, currentAction, aixCardFirstReach("pcr_adapt"), adaptRulesNotePCR, aixBrainMeta); // 12/16 W1: 札（AIX_READ_CARD_FIRST・既定 off）
           return finalizeResponse(message_text);
         }
 
@@ -6385,7 +6406,7 @@ ${mgmtInfo}${mgmtTargetNote}${recentHistory}` + (mgmtDiffNote ? `\n\n${mgmtDiffN
               ? `こちらが${orPropName}広い間取りのお部屋となります`
               : "こちらが広い間取りのお部屋となります";
           }
-          message_text = await adaptMessageToConversation(cmBase, recentHistory, name, currentAction, "", adaptRulesNotePCR, aixBrainMeta);
+          message_text = await adaptMessageToConversation(cmBase, recentHistory, name, currentAction, aixCardFirstReach("pcr_adapt"), adaptRulesNotePCR, aixBrainMeta); // 12/16 W1: 札（AIX_READ_CARD_FIRST・既定 off）
           return finalizeResponse(message_text);
         }
 
@@ -6628,6 +6649,7 @@ ${SMORA_COMMON_RULES}
           cmEstimateFacts.block,
           pcrCalendarBlock,
           brainMetaBlockPCR,
+          aixCardFirstReach("pcr_conv"), // 2026-12-16 W1（#827）: 札（AIX_READ_CARD_FIRST・既定 off）を物件確認した の会話を合わせる書き手の材料に
           brainAddendumPcrConv ? `【ブレイン改善ルール】\n${brainAddendumPcrConv}` : "",
         ].filter(Boolean).join("\n\n");
         // ブロック: [shared 1h] → [global ルール（exclude 済み）1h] → [固有文＋action 別ルール 5m] → [動的]。作り直しも同じ構成（2回目は read）
