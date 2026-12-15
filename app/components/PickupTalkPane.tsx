@@ -23,7 +23,7 @@ const jst = (iso: string, opt: Intl.DateTimeFormatOptions) => new Intl.DateTimeF
 const dayOf = (iso: string) => jst(iso, { year: "numeric", month: "numeric", day: "numeric", weekday: "short" });
 const timeOf = (iso: string) => jst(iso, { hour: "2-digit", minute: "2-digit" });
 
-export default function PickupTalkPane({ conversationId, names, focus, onPickName, onPickBrought, broughtCount = 0, onMentions, refreshKey, header }: {
+export default function PickupTalkPane({ conversationId, names, focus, onPickName, onPickBrought, broughtCount = 0, onMentions, refreshKey, header, status }: {
   conversationId: string;
   /** この画面の物件（ピックアップの物件・送った物件）。トークの中の名前に印を付ける */
   names: ReadonlyArray<TalkName>;
@@ -39,6 +39,8 @@ export default function PickupTalkPane({ conversationId, names, focus, onPickNam
   onMentions?: (keys: ReadonlySet<string>) => void;
   /** 詳細の「更新」で読み直す */
   refreshKey?: number;
+  /** 2026-12-16 W4（KB ad4efacc 案2）: 上の段のすぐ下に置く物（いまの状況と次にやること） */
+  status?: React.ReactNode;
   /** 上の段の左に置く物（一覧に戻る・閉じる） */
   header?: React.ReactNode;
 }) {
@@ -136,6 +138,7 @@ export default function PickupTalkPane({ conversationId, names, focus, onPickNam
         </div>
         <button onClick={reload} className="shrink-0 text-xs font-bold text-[#1565C0]">{loading ? "…" : "更新"}</button>
       </div>
+      {status}
       {broughtCount > 0 && onPickBrought && (
         <div className="flex shrink-0 items-center gap-2 border-b border-[#ffcc80] bg-[#fff3e0] px-3 py-1.5">
           <span className="min-w-0 flex-1 text-[11px] font-bold text-[#bf360c]">📥 お客様の持ち込み物件 {broughtCount}件（確認の結果まだ）</span>

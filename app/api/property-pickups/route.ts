@@ -436,6 +436,11 @@ async function buildDetail(pcid: string | null, conv: string | null, nBatches: n
   const pcResEarly = pcid ? Promise.resolve(supabase.from("property_customers").select(CUSTOMER_CONDITION_COLUMNS).eq("id", pcid).maybeSingle()) : null;
   const notesEarly = pcid ? Promise.resolve(supabase.from("property_pickup_notes").select("id, created_at, property_customer_id, batch_id, text, author").eq("property_customer_id", pcid).order("created_at", { ascending: true }).limit(200)) : null;
   const sumEarly = pcid ? loadConditionSummary(pcid, { allowLlm: false }).catch(() => null) : null;
+  // 2026-12-16 作業員W4（KB ad4efacc 案2）: 保存済みのお客様の要約（customer-summary が作って置いた物・ここでは LLM を呼ばない）。トークの上の1〜2行に
+  const aiSumEarly: Promise<{ ai_summary: string | null; ai_summary_at: string | null } | null> = pcid
+    ? Promise.resolve(supabase.from("property_customers").select("ai_summary, ai_summary_at").eq("id", pcid).maybeSingle())
+        .then((r) => (r.error ? null : (r.data as { ai_summary: string | null; ai_summary_at: string | null } | null)), () => null)
+    : Promise.resolve(null);
   // 2026-12-16 作業員W4（竹内さん「たまにお客さん紐づけなし」）: ピックアップの行が無いお客様（送った履歴だけで一覧に出る・本番 25b79048）は
   //   行から会話 id も名前も取れず「（名前なし）さん / LINE 未紐付け」と出ていた。お客様に結んだ会話を同時に読み、行・画面の会話 id が無い時だけ使う
   const convOfPcidP: Promise<string | null> = pcid
@@ -575,11 +580,12 @@ async function buildDetail(pcid: string | null, conv: string | null, nBatches: n
   const compP = latestGid
     ? Promise.resolve(supabase.from("property_pickup_completions").select("status, best_id, finished_at, result").eq("group_id", latestGid).maybeSingle()).then((r) => r.data ?? null, () => null)
     : Promise.resolve(null);
-  const [{ data: cv }, firstSent, roomHist, lineConvs] = await Promise.all([
+  const [{ data: cv }, firstSent, roomHist, lineConvs, aiSum] = await Promise.all([
     convId ? supabase.from("conversations").select("customer_name, profile_image_url, updated_at, account, status, last_sender").eq("id", convId).maybeSingle() : Promise.resolve({ data: null }),
     firstSentQ,
     roomHistQ,
     lineConvsQ,
+    aiSumEarly,
   ]);
   await listingP;
   mark("sent");
@@ -683,6 +689,8 @@ async function buildDetail(pcid: string | null, conv: string | null, nBatches: n
       // 2026-09-30 竹内「一番上にお客さんの物件探している条件を入れておく」: 会話の一番上の「🔎 お客様の条件」の材料
       //   （property_customers の列そのまま・整形は画面の customer-condition-view.ts）
       customer_conditions: condRes.data ?? null,
+      ai_summary: aiSum?.ai_summary ?? null,
+      ai_summary_at: aiSum?.ai_summary_at ?? null,
       // 2026-09-27 自動で広げた回の説明（サイトごと・24時間以内）。画面は回の見出しの下に出す
       widen_chain: widenChainNotes(chainCmds, rows.map((r) => ({ id: r.id, created_at: r.created_at, site: r.site, verdict: r.verdict, search_mode: r.search_mode ?? null })) as PickupLite[], nowMs)
         .map((n) => ({ ...n, at: chainCmds.find((c) => (c.payload?.chain?.site ?? "") === n.site)?.created_at ?? null })),

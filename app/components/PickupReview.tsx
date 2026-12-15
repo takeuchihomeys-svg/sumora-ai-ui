@@ -122,7 +122,9 @@ type Customer = { key: string; property_customer_id: string | null; conversation
   /** 2026-09-30 お客様へ届けた一番最近のご提案の送付（項目なし＝分からない→AD1未満は「他に無い時だけ」）。AD1未満の穴埋めの「しばらく新着を送れていない」 */
   last_proposal_sent_at?: string | null;
   /** 2026-10-20（P1 f9d261d4）会話 id → アカウント（回の会話・このお客様に結んだ会話）。送る回の会話のアカウントで送り、2つ以上のアカウントなら確かめる */
-  line_accounts?: Record<string, string | null> };
+  line_accounts?: Record<string, string | null>;
+  /** 2026-12-16 W4（KB ad4efacc 案2）保存済みのお客様の要約（LLM はここでは呼ばない） */
+  ai_summary?: string | null; ai_summary_at?: string | null };
 /** 一覧の行（軽い要約だけ。画像・本文は開いた時に読む） */
 type ListCustomer = {
   key: string; property_customer_id: string | null; conversation_id: string | null; customer_name: string | null;
@@ -806,6 +808,35 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
     return () => { cancelled = true; };
   }, [talkConv, talkRefresh]);
   const broughtNow = brought && brought.conv === talkConv ? brought : null;
+  // 2026-12-16 作業員W4（KB ad4efacc 案2）: トークの上に「次にやること」（約束の続き /api/promise-queue・読むだけ・LLM なし）と保存済みの要約の1〜2行
+  const [promiseQ, setPromiseQ] = useState<{ conv: string; next: string | null; rest: string[] } | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  useEffect(() => {
+    if (!talkConv) return;
+    let cancelled = false;
+    fetch(`/api/promise-queue?conversation_id=${encodeURIComponent(talkConv)}`, { cache: "no-store", headers: { ...INTERNAL_AUTH_HEADER } })
+      .then((r) => r.json())
+      .then((j: { ok?: boolean; next?: string | null; rest?: string[] }) => { if (!cancelled && j.ok) setPromiseQ({ conv: talkConv, next: j.next ?? null, rest: j.rest ?? [] }); })
+      .catch(() => { /* 読めなければ出さないだけ */ });
+    return () => { cancelled = true; };
+  }, [talkConv, talkRefresh]);
+  const promiseNow = promiseQ && promiseQ.conv === talkConv ? promiseQ : null;
+  const aiSummary = (open?.ai_summary ?? "").trim();
+  const talkStatus = (promiseNow?.next || aiSummary) ? (
+    <div className="shrink-0 space-y-0.5 border-b border-[#e9edef] bg-[#f5faff] px-3 py-1.5 text-[11px] leading-snug">
+      {promiseNow?.next && (
+        <div className="text-[#0d47a1]" title={promiseNow.rest.length ? `残りの約束: ${promiseNow.rest.join(" / ")}` : "約束の続き"}>
+          <span className="font-bold">▶ 次: </span>{promiseNow.next}{promiseNow.rest.length ? <span className="text-[#78909c]">（残り{promiseNow.rest.length}: {promiseNow.rest.join("・")}）</span> : null}
+        </div>
+      )}
+      {aiSummary && (
+        <button type="button" onClick={() => setSummaryOpen((x) => !x)} title={open?.ai_summary_at ? `要約の作成: ${new Date(open.ai_summary_at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}` : "保存済みの要約"}
+          className={`block w-full text-left text-[#37474f] ${summaryOpen ? "whitespace-pre-wrap" : "line-clamp-2"}`}>
+          <span className="font-bold text-[#546e7a]">📝 状況: </span>{aiSummary}
+        </button>
+      )}
+    </div>
+  ) : null;
   const pickBrought = () => {
     const href = buildOpenAixHref(talkConv, "property_check_result");
     if (href) leaveTo(href);
@@ -2107,7 +2138,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
       {desk && openKey && (
         <div className="hidden md:flex md:h-full md:w-[360px] md:min-w-[320px] lg:w-[400px] shrink-0 flex-col border-r border-[#dfe5e7]">
           {talkConv ? (
-            <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onPickBrought={pickBrought} broughtCount={broughtNow?.count ?? 0} onMentions={setTalkMentioned} refreshKey={talkRefresh}
+            <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onPickBrought={pickBrought} broughtCount={broughtNow?.count ?? 0} status={talkStatus} onMentions={setTalkMentioned} refreshKey={talkRefresh}
               header={<button onClick={() => setListCollapsed((x) => !x)} title={listCollapsed ? "お客様の一覧を出す" : "お客様の一覧を畳む"} className="shrink-0 rounded-full border border-[#cfd8dc] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1565C0] xl:hidden">{listCollapsed ? "‹ 👥 一覧" : "« 畳む"}</button>} />
           ) : (
             <div className="flex h-full flex-col">
@@ -2169,7 +2200,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
     {/* 2026-12-16 作業員W4: スマホは詳細の上の「💬 トーク」で全画面のトーク（‹ で AIX に戻る・印を押すとカードへ） */}
     {!desk && mobileTalk && openKey && talkConv && (
       <div className="fixed inset-0 z-[70] flex flex-col bg-white" style={{ top: vp.top, height: vp.h != null ? `${vp.h}px` : "100dvh", paddingTop: "env(safe-area-inset-top)" }}>
-        <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onPickBrought={pickBrought} broughtCount={broughtNow?.count ?? 0} onMentions={setTalkMentioned} refreshKey={talkRefresh}
+        <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onPickBrought={pickBrought} broughtCount={broughtNow?.count ?? 0} status={talkStatus} onMentions={setTalkMentioned} refreshKey={talkRefresh}
           header={<button onClick={() => setMobileTalk(false)} aria-label="AIX に戻る" className="shrink-0 rounded-full border border-[#cfd8dc] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1565C0]">‹ AIX</button>} />
       </div>
     )}
