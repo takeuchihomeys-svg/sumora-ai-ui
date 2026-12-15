@@ -40,6 +40,8 @@ import { normalizeSearchMode, roundSearchModeLine, type ChainNote } from "@/app/
 import PickupConditionsBar from "@/app/components/PickupConditionsBar";
 import PickupEstimateButton from "@/app/components/PickupEstimateButton";
 import SendbackRoomsBar from "@/app/components/SendbackRoomsBar";
+import PickupTalkPane from "@/app/components/PickupTalkPane"; // 2026-12-16 作業員W4（竹内さん「一番左側にそのお客さんとのラインのトーク」）
+import { talkNameKey, type TalkName } from "@/app/lib/talk-property-marks";
 import { latestOverrideLabel } from "@/app/lib/customer-condition-view";
 // 2026-10-06 ⑰: 物件オススメ＝送った束の中から1件（AIX の判定と同じ時間の線・recommendation-frame は純関数で画面から読める）
 import { BUNDLE_COMPARE_WINDOW_HOURS } from "@/app/lib/recommendation-frame";
@@ -585,6 +587,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
     setDetail(null);
     setChecked({});
     setMsg("");
+    setListCollapsed(true); setMobileTalk(false); setTalkMentioned(new Set()); setTalkFocus(null); // 2026-12-16 作業員W4: 開いたらトーク｜詳細（一覧は畳む）
     void loadDetail(target, 3, true);
     // 2026-09-25 新着物件の既読（スタッフ全員で共有）: 開いたお客様のまだ読んでいない「通す」にまとめて入れる。
     //   先に画面の丸を消し（LINE と同じ）、書けたら一覧と親のタブの数を取り直す。書けなくても開くのは止めない
@@ -755,6 +758,33 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
   }, [focusKey, list]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const open = detail;
+  // 2026-12-16 作業員W4（竹内さん「ここ一番左側にそのお客さんとのラインのトークの部分でるようにして…AIXツールとラインてらしあわせるひつようがあるので
+  //   かなりつかいにくい」）: 開いたお客様の LINE のトークを一番左に（読むだけ・PickupTalkPane）。PC は開いたら一覧を畳んで「トーク｜詳細」（xl 以上は一覧も出す・
+  //   「👥 一覧」で戻す）。スマホは詳細の上の「💬 トーク」で切り替え。トークの物件名の印 ⇔ カードの「💬 トークで話題」でつなぐ（talk-property-marks.ts）
+  const [listCollapsed, setListCollapsed] = useState(true);
+  const [mobileTalk, setMobileTalk] = useState(false);
+  const [talkFocus, setTalkFocus] = useState<{ key: string; n: number } | null>(null);
+  const [talkMentioned, setTalkMentioned] = useState<ReadonlySet<string>>(new Set());
+  const [talkRefresh, setTalkRefresh] = useState(0);
+  const [flashCardKey, setFlashCardKey] = useState<string | null>(null);
+  const talkNames = useMemo<TalkName[]>(() => {
+    if (!open) return [];
+    const out: TalkName[] = [];
+    for (const b of open.batches) for (const it of b.items) out.push({ name: it.property_name, sent: it.status === "sent" });
+    for (const h of open.sent_history ?? []) out.push({ name: h.property_name, sent: true });
+    return out;
+  }, [open]);
+  /** トークの印を押した時: その物件のカードへ動かして光らせる（スマホはトークを閉じてから）。カードが無い（送った履歴だけ）時は何もしない */
+  const pickTalkName = (key: string) => {
+    setMobileTalk(false);
+    requestAnimationFrame(() => {
+      const el = scrollBoxRef.current?.querySelector(`[data-talk-key="${CSS.escape(key)}"]`) as HTMLElement | null;
+      if (!el) return;
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      setFlashCardKey(key);
+      setTimeout(() => setFlashCardKey((x) => (x === key ? null : x)), 1800);
+    });
+  };
   // 2026-12-10 作業員L2（竹内さん 19:40・提案 96dcbb67・AIX_CHOICE_SENDBACK_MARK 既定 off）: お客様が送り返した部屋の売上サポの行（札をピンクの枠で囲む）
   const [sendbackIds, setSendbackIds] = useState<ReadonlySet<number>>(new Set());
   // 新着物件のタブは新着のあるお客様を新着の新しい順に上（new-arrivals.sortByNewArrivals）。ピックアップのタブは LINE の順のまま
@@ -1296,7 +1326,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
       </>
     );
     return (
-      <div key={it.id} className="rounded-xl overflow-hidden bg-white" data-sendback={sendbackIds.has(it.id) ? "1" : undefined} style={{ border: sendbackIds.has(it.id) ? "3px solid #e91e63" : crown ? "2px solid #f9a825" : "1px solid #d7ccc8", opacity: pending || sendbackIds.has(it.id) ? 1 : it.status === "sent" ? 0.9 : 0.6 }}>
+      <div key={it.id} className={`rounded-xl overflow-hidden bg-white ${flashCardKey === talkNameKey(it.property_name) ? "ring-4 ring-[#ffb300]" : ""}`} data-talk-key={talkNameKey(it.property_name)} data-sendback={sendbackIds.has(it.id) ? "1" : undefined} style={{ border: sendbackIds.has(it.id) ? "3px solid #e91e63" : crown ? "2px solid #f9a825" : "1px solid #d7ccc8", opacity: pending || sendbackIds.has(it.id) ? 1 : it.status === "sent" ? 0.9 : 0.6 }}>
         {/* 建物の段（リアプロの写真の位置に図面） */}
         <div className="flex gap-2 p-2 items-start" style={{ background: crown ? "#fff8e1" : "#fffdfb" }}>
           <label className="shrink-0 -m-1.5 p-1.5 flex items-start" aria-label={`【${it.rank}】を選ぶ`}>
@@ -1323,6 +1353,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
               {imgChip && <span className="text-[10px] font-bold whitespace-nowrap px-1 py-[1px] rounded" style={IMAGE_CHIP_STYLE[imgChip.kind]}
                 title={imgChip.kind === "scored" ? (imgChip.bonus != null ? `判定の点に足した画像の点（判定に入っている希望${imgChip.covered ? ` ${imgChip.covered}件` : ""}は二重に数えない・○ +3／必須 +5・× −5／必須 −10・${IMAGE_BONUS_MIN}〜+${IMAGE_BONUS_MAX}）。画像で分析 ${imgChip.match}点。内訳は「詳細 ▾」` : `画像で分析 ${imgChip.match}点（古い形で判定の点には足していない）`) : imgChip.kind === "needs_check" ? "物件と資料が一致しない（点は出さない）" : imgChip.kind === "waiting" ? "まだ画像で分析していません（下の「🔍 画像で分析」）" : "資料から読めず点が付かなかった"}>{imgChip.text}</span>}
               {/* 2026-09-27 竹内「ピックアップや物件オススメで送った物件は、送ったのが分かるバッジ」: どの AIX で・いつ（両方なら両方）。出所は sent_properties（pickup-sent-badge.ts） */}
+              {talkMentioned.has(talkNameKey(it.property_name)) && <button type="button" onClick={(e) => { stop(e); setTalkFocus({ key: talkNameKey(it.property_name), n: Date.now() }); if (!desk) setMobileTalk(true); }} title="この物件が LINE のトークで最後に出た所へ" className="text-[10px] font-bold whitespace-nowrap px-1.5 py-[2px] rounded-full" style={{ background: "#fff8e1", color: "#e65100", border: "1px solid #ffcc80" }}>💬 トークで話題</button>}
               {sentBadges.map((sb) => <span key={sb.kind} className="text-[10px] font-bold whitespace-nowrap px-1.5 py-[2px] rounded-full" style={{ background: sb.bg, color: sb.color, border: `1px solid ${sb.border}` }}>{sb.label}</span>)}
               {it.status === "skipped" && <span className="text-[10px] text-[#90a4ae]">見送り</span>}
               {/* 2026-09-27 案A: 条件の違う回が混ざった時だけ、メモの条件で判定した物件に印（点の物差しが違う） */}
@@ -1469,8 +1500,9 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
               <span className="text-[8px] text-[#999] leading-none mt-0.5">{accountLabel(open.line?.account)}{open.conversation_id ? "" : "・LINE 未紐付け"}</span>
             </div>
             <div className="flex shrink-0 items-center justify-self-end gap-0.5">
+              {open.conversation_id && <button onClick={() => setMobileTalk(true)} className="whitespace-nowrap rounded-full border px-1 py-[2px] text-[9px] font-bold leading-none border-[#90caf9] bg-[#e3f2fd] text-[#0d47a1]">💬 トーク</button>}
               {lineHref && <a href={lineHref} onClick={(e) => { if (historyPushedRef.current) { e.preventDefault(); leaveTo(lineHref); } }} className="whitespace-nowrap rounded-full border px-1 py-[2px] text-[9px] font-bold leading-none bg-[#06C755] border-[#06C755] text-white">LINE</a>}
-              <button onClick={() => void load()} className="whitespace-nowrap rounded-full border px-1 py-[2px] text-[9px] font-bold leading-none border-[#d1d7db] bg-white text-[#8696a0]">{detailLoading ? "…" : "更新"}</button>
+              <button onClick={() => { void load(); setTalkRefresh((x) => x + 1); }} className="whitespace-nowrap rounded-full border px-1 py-[2px] text-[9px] font-bold leading-none border-[#d1d7db] bg-white text-[#8696a0]">{detailLoading ? "…" : "更新"}</button>
             </div>
           </div>
         </div>
@@ -1485,7 +1517,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
             <div className="text-[10px] text-[#78909c]">{open.conversation_id ? "LINE 紐付け済み" : "LINE 未紐付け（送れません）"}</div>
           </div>
           {lineHref && <a href={lineHref} className="text-xs text-[#06C755] font-bold">LINE を開く</a>}
-          <button onClick={() => void load()} className="text-xs text-[#1565C0] font-bold">{detailLoading ? "…" : "更新"}</button>
+          <button onClick={() => { void load(); setTalkRefresh((x) => x + 1); }} className="text-xs text-[#1565C0] font-bold">{detailLoading ? "…" : "更新"}</button>
         </div>
         {/* 2026-09-30 竹内「ここにも分かりやすいようにお客さんの条件を入れておく。スタッフが見れるのと、AIXツールの画面を監視するようになった際も分かりやすい」:
             ヘッダーのすぐ下（スクロールの外＝いつでも見える）に物件探しの条件。畳んで2〜3行・タップで全部。今回だけの一時調整は一番新しい回の印（紫） */}
@@ -2013,9 +2045,26 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
     <>
     <div className="bg-white h-full md:flex md:h-[calc(100vh-230px)] md:min-h-[480px]">
       {/* 一覧はスマホで会話を開いている間も下に残す（戻った時にスクロール位置が変わらない） */}
-      <div className="flex h-full w-full flex-col md:w-[390px] md:min-w-[390px] md:border-r md:border-[#dfe5e7]">
+      <div className={`flex h-full w-full flex-col md:w-[390px] md:min-w-[390px] md:border-r md:border-[#dfe5e7] ${openKey && listCollapsed ? "md:hidden xl:flex xl:w-[320px] xl:min-w-[320px]" : ""}`}>
         {listView}
       </div>
+      {/* 2026-12-16 作業員W4（竹内さん「一番左側にそのお客さんとのラインのトーク」）: PC は開いたお客様のトークを詳細の左に（読むだけ） */}
+      {desk && openKey && (
+        <div className="hidden md:flex md:h-full md:w-[360px] md:min-w-[320px] lg:w-[400px] shrink-0 flex-col border-r border-[#dfe5e7]">
+          {open?.conversation_id ? (
+            <PickupTalkPane key={open.conversation_id} conversationId={open.conversation_id} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onMentions={setTalkMentioned} refreshKey={talkRefresh}
+              header={<button onClick={() => setListCollapsed((x) => !x)} title={listCollapsed ? "お客様の一覧を出す" : "お客様の一覧を畳む"} className="shrink-0 rounded-full border border-[#cfd8dc] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1565C0] xl:hidden">{listCollapsed ? "‹ 👥 一覧" : "« 畳む"}</button>} />
+          ) : (
+            <div className="flex h-full flex-col">
+              <div className="flex shrink-0 items-center gap-2 border-b border-[#dfe5e7] bg-white px-3 py-2">
+                <button onClick={() => setListCollapsed((x) => !x)} className="shrink-0 rounded-full border border-[#cfd8dc] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1565C0] xl:hidden">{listCollapsed ? "‹ 👥 一覧" : "« 畳む"}</button>
+                <div className="text-[13px] font-bold text-[#111b21]">💬 LINE のトーク</div>
+              </div>
+              <div className="flex flex-1 items-center justify-center px-6 text-center text-xs text-[#90a4ae]">{detailLoading && !open ? "読み込み中…" : "LINE に紐付いていないお客様です（トークはありません）"}</div>
+            </div>
+          )}
+        </div>
+      )}
       <div ref={detailRef}
         className={`${openKey ? "fixed inset-0 z-[60] flex" : "hidden"} md:static md:inset-auto md:z-auto md:flex md:h-full flex-1 min-w-0 flex-col`}
         style={mobileOpen ? { top: vp.top, bottom: "auto", height: vp.h != null ? `${vp.h}px` : "100dvh", touchAction: "pan-y" } : undefined}
@@ -2045,6 +2094,13 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
         )}
       </div>
     </div>
+    {/* 2026-12-16 作業員W4: スマホは詳細の上の「💬 トーク」で全画面のトーク（‹ で AIX に戻る・印を押すとカードへ） */}
+    {!desk && mobileTalk && openKey && open?.conversation_id && (
+      <div className="fixed inset-0 z-[70] flex flex-col bg-white" style={{ top: vp.top, height: vp.h != null ? `${vp.h}px` : "100dvh", paddingTop: "env(safe-area-inset-top)" }}>
+        <PickupTalkPane key={open.conversation_id} conversationId={open.conversation_id} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onMentions={setTalkMentioned} refreshKey={talkRefresh}
+          header={<button onClick={() => setMobileTalk(false)} aria-label="AIX に戻る" className="shrink-0 rounded-full border border-[#cfd8dc] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1565C0]">‹ AIX</button>} />
+      </div>
+    )}
     {/* 画像を用意した後に共有シートを開けなかった時（iPhone で押した操作の有効期限切れ）: もう一度押して写真に保存 */}
     {shareReady && (
       <div className="fixed inset-x-0 bottom-0 z-[110] flex items-center gap-2 px-3 pt-3 bg-white shadow-[0_-4px_16px_rgba(0,0,0,0.12)]" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
