@@ -2628,11 +2628,11 @@ async function analyzeConversationCore(
   let companyFactProactiveMark = 0, mindsetFreshMark = 0; // 2026-12-01 作業員A（印 company_fact_proactive・字数／mindset_fresh）
   // 2026-12-01 作業員A（D の調べ・統括役の頼み）: 材料に出た会社の事実の id（buildCompanyFactsNote と同じ当て方）。印 company_fact:<id> は materialMarks を作った後に付ける（記録だけ）
   // 2026-12-02 作業員A（COMPANY_FACT_VIEWING_AREA・既定 off）: 直近20通（お客様・こちら）に大阪府の外の所在地があるか（内覧の問いに地名が無い形・元の事例 969f0162）
-  const viewingOutOfAreaContext = cfStaged.has("COMPANY_FACT_VIEWING_AREA") ? (await import("@/app/lib/company-facts")).outOfAreaInTexts(typedMessages.slice(0, 20).map((m) => m.text)) : false;
-  const companyFactIds = matchCompanyFacts(customerTextsForCompanyFacts([...typedMessages].reverse()), { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged, viewingOutOfAreaContext }).map((f) => f.id);
+  const viewingOutOfAreaContext = cfStaged.has("COMPANY_FACT_VIEWING_AREA") ? (await import("@/app/lib/company-facts")).outOfAreaInTexts(typedMessages.slice(0, 20).map((m) => m.text)) : false; const farAreaContext = cfStaged.has("COMPANY_FACT_OUT_OF_AREA_INTRO") ? (await import("@/app/lib/company-facts")).farAreaInTexts(typedMessages.slice(0, 20).map((m) => m.text)) : false; // 2026-12-15 作業員W2（92b034a2・既定 off）
+  const companyFactIds = matchCompanyFacts(customerTextsForCompanyFacts([...typedMessages].reverse()), { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged, viewingOutOfAreaContext, farAreaContext }).map((f) => f.id);
   const companyFactsText = buildCompanyFactsNote(
     customerTextsForCompanyFacts([...typedMessages].reverse()),
-    { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged, viewingOutOfAreaContext },
+    { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged, viewingOutOfAreaContext, farAreaContext },
   ) + brandCostOverrideNote(convAccount)
     // 2026-11-05 竹内さん No.10: 延滞歴・カードローン等の審査の不安は、独立系の保証会社の知識から返信で言ってよい（材料は guarantor-companies のマスタ側・既定 on）
     + (await import("@/app/lib/guarantor-companies")).buildScreeningHistoryNote(customerTextsForCompanyFacts([...typedMessages].reverse()))

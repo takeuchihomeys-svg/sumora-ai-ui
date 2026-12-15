@@ -63,20 +63,60 @@ const COMMERCIAL_USE_RE = /(?:店舗|テナント(?!ファースト)|(?<![ァ-�
  *   路線の名前（JR神戸線・阪急京都線 等）は所在地でない＝数えない。元の事例 969f0162（11/05・神戸市の物件の「内見できますか」）
  */
 const VIEWING_ASK_RE = /内見|内覧|見学|見に行(?:け|き)|お部屋を?見(?:れ|られ|たい)/;
-const OUT_OF_OSAKA_RE = /兵庫|神戸|西宮|芦屋|宝塚|伊丹|川西|明石|姫路|加古川|三田市|京都|宇治|長岡京|奈良|生駒|滋賀|大津|草津|和歌山|東京|神奈川|横浜|名古屋|愛知|福岡/;
+const OUT_OF_OSAKA_RE_OLD = /兵庫|神戸|西宮|芦屋|宝塚|伊丹|川西|明石|姫路|加古川|三田市|京都|宇治|長岡京|奈良|生駒|滋賀|大津|草津|和歌山|東京|神奈川|横浜|名古屋|愛知|福岡/;
+// 2026-12-15 作業員W2（竹内さんの決め 12/15 92b034a2・統括役）: 上の表は近くの府県と東京・神奈川・愛知・福岡だけで、愛媛（af78236a 12/11）等が抜け、
+//   内覧の対象外の事実（COMPANY_FACT_VIEWING_AREA・本番 all）が出なかった。大阪府以外の46都道府県と主な市を足す（決定論の直し・戻す COMPANY_FACT_AREA_ALL_PREFS=off）。
+//   人の名字・大阪府内の地名と重なる物は「県・市」付きだけ（千葉・山口・石川・長崎・宮崎 等は名字・福島は大阪市福島区・長野は河内長野市・津市は泉大津市・岡山は枚方の岡山手）
+export const KANSAI_OUTSIDE_OSAKA_SRC = "兵庫|神戸|西宮|芦屋|宝塚|伊丹|川西|明石|姫路|加古川|三田市|京都|宇治|長岡京|奈良|生駒|滋賀|(?<!泉)大津|草津|和歌山"; // 泉大津市（大阪府）を外す（前の表の誤当たり）
+export const FAR_AREA_SRC = [
+  "北海道", "札幌", "函館", "青森県", "青森市", "岩手", "盛岡市", "宮城県", "仙台", "秋田県", "秋田市", "山形県", "山形市", "福島県",
+  "茨城", "栃木県", "宇都宮市", "群馬", "埼玉", "さいたま市", "千葉県", "千葉市", "東京", "神奈川", "横浜", "川崎市", "相模原",
+  "新潟", "富山県", "富山市", "石川県", "金沢市", "福井県", "福井市", "山梨県", "甲府", "長野県", "(?<!河内)長野市", "松本市", "岐阜", "静岡", "浜松市",
+  "愛知", "名古屋", "豊田市", "三重県", "四日市",
+  "鳥取県", "鳥取市", "島根", "松江市", "岡山県", "岡山市", "倉敷", "広島", "福山市", "山口県", "下関",
+  "徳島県", "徳島市", "香川県", "高松市", "愛媛", "松山市", "高知県", "高知市",
+  "福岡", "北九州", "博多", "佐賀県", "佐賀市", "長崎県", "長崎市", "熊本県", "熊本市", "大分県", "大分市", "宮崎県", "宮崎市", "鹿児島", "沖縄", "那覇",
+].join("|");
+const OUT_OF_OSAKA_RE_ALL = new RegExp(`${KANSAI_OUTSIDE_OSAKA_SRC}|${FAR_AREA_SRC}`);
+const FAR_AREA_RE = new RegExp(FAR_AREA_SRC);
+export const companyFactAreaAllPrefsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.COMPANY_FACT_AREA_ALL_PREFS ?? "").trim().toLowerCase() !== "off";
+const outOfOsakaRe = () => (companyFactAreaAllPrefsOn() ? OUT_OF_OSAKA_RE_ALL : OUT_OF_OSAKA_RE_OLD);
 const VIEWING_OK_OUTSIDE_RE = /尼崎|三ノ宮|三宮/;
 // 2026-12-02 作業員A（作業員C の照らし・q045）: 物件の要約の路線の区間「JR神戸線(大阪～神戸) 塚本駅」の括弧の中の「神戸」も所在地でない＝区間（～・〜・~ のある括弧）も消す
 const stripLines = (t: string) => String(t ?? "").normalize("NFKC").replace(/[（(][^）)]*[～〜~][^）)]*[）)]/g, "").replace(/(?:JR|阪急|阪神|京阪|近鉄|南海)?(?:神戸|京都|宝塚|奈良|大和路|京阪|大阪)(?:本)?線/g, "");
 /** 前の通（お客様・こちら）に大阪府の外の所在地（尼崎・三ノ宮を除く）が書いてあるか。元の事例 969f0162 は内覧の問いに地名が無く、所在地は前の通にあった */
 export function outOfAreaInTexts(texts: ReadonlyArray<string | null | undefined>): boolean {
-  return texts.some((x) => { const s = stripLines(String(x ?? "")); return OUT_OF_OSAKA_RE.test(s) && !VIEWING_OK_OUTSIDE_RE.test(s); });
+  return texts.some((x) => { const s = stripLines(String(x ?? "")); return outOfOsakaRe().test(s) && !VIEWING_OK_OUTSIDE_RE.test(s); });
 }
 /** 1通が内覧を聞いているか（尼崎・三ノ宮の名前がある通は除く） */
 export function isViewingAsk(t: string): boolean { const s = stripLines(t); return !/^\s*\[(?:画像|動画)\]/.test(s) && VIEWING_ASK_RE.test(s) && !VIEWING_OK_OUTSIDE_RE.test(s); }
 export function isOutOfAreaViewingAsk(t: string): boolean {
   const s = stripLines(t);
   if (/^\s*\[(?:画像|動画)\]/.test(s)) return false;
-  return VIEWING_ASK_RE.test(s) && OUT_OF_OSAKA_RE.test(s) && !VIEWING_OK_OUTSIDE_RE.test(s);
+  return VIEWING_ASK_RE.test(s) && outOfOsakaRe().test(s) && !VIEWING_OK_OUTSIDE_RE.test(s);
+}
+/**
+ * 2026-12-15 作業員W2（竹内さんの決め 12/15 92b034a2・COMPANY_FACT_OUT_OF_AREA_INTRO 既定 off）: 関西の外（他県）のお部屋を聞かれた番。
+ *   実送信（af78236a 12/11 ほか2件）は「紹介はできる・内覧は地場の仲介業者さんで・申込は全国対応」。AI は「関西エリアのみ」と断って外れていた（W4 reply-drop-1215 Q1）。
+ *   当てる: ①他県の地名＋の／で＋お部屋・物件 ②他県・県外・関西以外＋お部屋 ③他県の地名のある内覧の問い ④前の通に他県の所在地がある内覧の問い（呼ぶ側の farAreaContext）
+ *   外す: 他県から大阪へ引越す・他県に住んでいる（大阪のお部屋を探す人＝ほとんどのお客様）
+ */
+const ROOM_WORD_SRC = "(?:お部屋|部屋|物件|賃貸|マンション|アパート|一軒家|戸建)";
+const FAR_ROOM_ASK_RE = new RegExp(`(?:${FAR_AREA_SRC})[^。\\n]{0,10}?(?:の|で|にある)[^。\\n]{0,4}${ROOM_WORD_SRC}|(?:他県|県外|関西以外|関西外|大阪府?以外)[^。\\n]{0,6}${ROOM_WORD_SRC}|${ROOM_WORD_SRC}[^。\\n]{0,8}(?:他県|県外|関西以外|大阪府?以外)`);
+const FAR_LIVE_RE = new RegExp(`(?:${FAR_AREA_SRC}|他県|県外)[^。\\n]{0,6}(?:から(?:大阪|関西|こちら|引っ?越|上京|転勤|移)|在住|に住ん|住み|出身|の実家)`);
+/** 前の通に関西の外の所在地があるか（farAreaContext の元） */
+export function farAreaInTexts(texts: ReadonlyArray<string | null | undefined>): boolean {
+  return texts.some((x) => FAR_AREA_RE.test(stripLines(String(x ?? ""))));
+}
+export function isFarAreaRoomAsk(t: string): boolean {
+  const s = stripLines(t);
+  if (/^\s*\[(?:画像|動画)\]/.test(s) || VIEWING_OK_OUTSIDE_RE.test(s)) return false;
+  return FAR_ROOM_ASK_RE.test(s) && !FAR_LIVE_RE.test(s);
+}
+export function isFarAreaViewingAsk(t: string): boolean {
+  const s = stripLines(t);
+  if (/^\s*\[(?:画像|動画)\]/.test(s)) return false;
+  return VIEWING_ASK_RE.test(s) && FAR_AREA_RE.test(s) && !VIEWING_OK_OUTSIDE_RE.test(s) && !FAR_LIVE_RE.test(s);
 }
 /**
  * 2026-12-02 作業員A（D の asks-real-misses-1201 の A-3・cd0503c7 11/27）: 部屋があった場合に「どこの不動産に行けばよいか・どこで申込すればよいか」の一般の問い。
@@ -610,6 +650,17 @@ export const COMPANY_FACTS: CompanyFact[] = [
       + "府外の物件で内覧を聞かれた番は、内覧調整の AIX ではなく返信でこの事を伝える。物件の所在地が読めない時は決めつけない（所在地を確かめる）。",
   },
   {
+    id: "out_of_area_intro",
+    // 2026-12-15 作業員W2（竹内さんの決め 12/15 92b034a2・a70e61e9 と合わせる）: 関西の外（他県）のお部屋の答えの形。段階で読む（COMPANY_FACT_OUT_OF_AREA_INTRO・既定 off・印 company_fact:out_of_area_intro）
+    staged: "COMPANY_FACT_OUT_OF_AREA_INTRO",
+    ask: (t) => isFarAreaRoomAsk(t) || isFarAreaViewingAsk(t),
+    askCtx: (t, o) => isFarAreaRoomAsk(t) || isFarAreaViewingAsk(t) || (!!o.farAreaContext && isViewingAsk(t)),
+    n: 3,
+    fact: "**関西の外（他県）のお部屋も紹介はできる**（「関西エリアのみ」「対応エリア外」と断らない）。ただし内覧は大阪府内のお部屋だけ（尼崎・三ノ宮は内覧可）なので、**関西の外のお部屋の内覧は地場の不動産仲介業者さんでお願いする**。**お申込は全国対応**（その分の割引も添えてよい）。"
+      + "（京都・兵庫・奈良・滋賀・和歌山のお部屋は内覧の対象エリアの決まり＝通常内覧対象外・審査通過後にご案内。関西の外はこの形）。"
+      + "実送信の形「弊社 大阪の会社となり、〇〇県は内覧可能なエリア外となります。ご内覧ご希望の場合は地場の不動産仲介業者さんにてご内覧のほどよろしくお願い致します！！お部屋のお申し込み自体は全国対応可能ですので…」。内覧を聞かれていない番は、紹介できる事と申込は全国対応を先に答える（内覧の断りから入らない）。",
+  },
+  {
     id: "portal_otori",
     // 2026-11-13 作業員1（統括役・点検役の読み・見張り 11865）: お客様「おとり物件てことですか」→ 竹内さんは「不動産ポータルサイトは終了したお部屋を…オトリ物件として掲載されている場合御座います」
     //   ＋「SUUMOですと掲載のルールが厳しく…（2週間毎の更新）」＋「お送り頂きますと募集状況確認させて頂きます」で答えた。ブレインは「おとりではない」と逆を言い、会社の知識が材料に無かった。
@@ -1005,7 +1056,7 @@ function unitsOf(customerText: string | string[] | null | undefined): string[] {
  *   語の網は候補。ブレインが内覧の当日（viewing_day）と読んだ駐車場・車の話には car_visit を渡し、物件の設備・空き（property_equipment・vacancy）と読んだ駐車場の話には渡さない。
  *   戻す COMPANY_FACT_AXIS=off（語の網だけ）
  */
-export type CompanyFactOpts = { /** 2026-11-29 作業員A: 段階で読む事実のうち on の物の名前（company-facts-staged.companyFactsEnabledStaged）。無ければ段階の事実は渡さない */ enabledStaged?: ReadonlySet<string> | null; account?: string | null; abouts?: ReadonlyArray<string> | null; /** 2026-11-18 作業員L: 申込の段にいるか（申込以降の会話の状態）。キャンセルの網を広げる時だけ見る */ applying?: boolean; /** 2026-12-02 作業員A: 前の通に大阪府の外の所在地がある（outOfAreaInTexts・内覧の対象エリアの事実だけが見る） */ viewingOutOfAreaContext?: boolean };
+export type CompanyFactOpts = { /** 2026-11-29 作業員A: 段階で読む事実のうち on の物の名前（company-facts-staged.companyFactsEnabledStaged）。無ければ段階の事実は渡さない */ enabledStaged?: ReadonlySet<string> | null; account?: string | null; abouts?: ReadonlyArray<string> | null; /** 2026-11-18 作業員L: 申込の段にいるか（申込以降の会話の状態）。キャンセルの網を広げる時だけ見る */ applying?: boolean; /** 2026-12-02 作業員A: 前の通に大阪府の外の所在地がある（outOfAreaInTexts・内覧の対象エリアの事実だけが見る） */ viewingOutOfAreaContext?: boolean; /** 2026-12-15 作業員W2: 前の通に関西の外の所在地がある（farAreaInTexts・他県のお部屋の事実 out_of_area_intro だけが見る） */ farAreaContext?: boolean };
 /** 2026-11-18 作業員L（COMPANY_FACT_CANCEL_WIDE・既定 off）: 申込の段にいる時だけ、「辞退・お断り・見送り・取りやめ・白紙」も申込の取り消しとして読む。
  *  申込の前の「この物件はお断り（他の物件にする）」は意味が違うので当てない（申込の段でない時は今の網のまま） */
 export const CANCEL_WIDE_RE = /辞退|お断り|断りたい|見送|取りやめ|取り止め|白紙|なかった事に|なかったことに|やめておき|やめさせ/;
