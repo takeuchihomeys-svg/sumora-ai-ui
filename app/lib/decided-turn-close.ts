@@ -9,7 +9,9 @@
 //     ブレイン（場面 ack・dp「l:短いお礼・了承」）の reply_direction が「希望のリビング8畳のお部屋が募集に出次第お送りする約束で閉じる」と決め、
 //     下書きはそのまま「募集に出ましたら、新着でお送りさせて頂きます！！」（draft_rewritten）。
 //     スタッフの実送信は「お送りいただきました2部屋の募集状況都度確認させていただきます😊！！ 引き続きオススメできるお部屋もピックアップさせていただきます！！」。
-//   → 決まった文の1行をブレインの材料に渡す（reply_direction・key_topics に入れさせる）。全部募集なしの番（10/16 のサポートの姿勢）は今まで通り unavailable-ack の側。
+//   → 決まった文の1行をブレインの材料に渡す（reply_direction・key_topics に入れさせる）。
+//   12/15 夕 竹内さんの答え（KB 357b2fb6）: 全部募集なしの報告の後のお礼だけの番も同じ締め。→ 当てる範囲を全部募集なし（unavailableReportOf・確認の報告の形）まで広げた。
+//   書き手の側の 10/16 のサポートの姿勢（unavailable-ack の方向・見本・禁止）も同じスイッチで同じ締めに差し替える（unavailableAckClose）＝食い違う指示を2つ出さない。
 //
 // ② SECOND_RANK_WAIT_CLOSE（既定 off・KB P1 fa3c2889）
 //   2番手で申込中のお客様が、別の物件か空き待ちかを「検討します」と言った番は「空きを毎日確認＋募集が出たらすぐ連絡」の約束を付ける。
@@ -20,7 +22,7 @@
 //     reply_direction「…家賃を抑えられるお部屋を並行して探す」と決めた（ピックアップの約束）。
 //     スタッフの実送信は「スプランディッド難波は2番手のままお申し込みを進めさせて頂きます！！ …空き状況は毎日確認させていただきますので…募集出ましたらすぐにご連絡させていただきます！！」。
 //   → こちらの文の番手の読み（parallel-second.latestRankMention＝applied）と、お客様の「検討します」＋空き待ち・別の物件の語で番を見分け、決まった文の1行を渡す。
-//   古い P1 ec4d5990（2番手は並行で別の物件も探す）は退役していない（竹内さんに確かめる）。この1行は「この番の返信の約束」だけを今回の決めに合わせ、
+//   12/15 夕 竹内さんの答え（KB 5e6912d4）: ec4d5990（2番手は並行で別の物件も探す）と両方残す（場面で使い分け）。この1行は「この番の返信の約束」だけを今回の決めに合わせ、
 //   並行の探し自体（parallel-second の材料）は消さない＝両方を読める形。
 //
 // 守る事: brain-core には行を足さない（既存の1行の末尾につなぐ）。当たらない番・off は空＝off と1文字も変わらない（固定の前置きは変えない＝キャッシュを崩さない）。
@@ -29,12 +31,13 @@
 import { stagedOnGlobal } from "./staged-global";
 import { isAckOnlyTurn } from "./ack-topic-scope";
 import { latestRankMention } from "./parallel-second";
+import { checkPartialAckCloseOn as closeOn, unavailableReportOf, DECIDED_ACK_CHECK_LINE, DECIDED_ACK_PICKUP_LINE } from "./unavailable-ack";
 
 type Env = Record<string, string | undefined>;
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
 
-export const checkPartialAckCloseOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean =>
-  stagedOnGlobal("CHECK_PARTIAL_ACK_CLOSE", env);
+/** スイッチは unavailable-ack と同じ1つ（書き手の側の差し替えと必ずそろう） */
+export const checkPartialAckCloseOn = (env?: Env): boolean => closeOn(env);
 export const secondRankWaitCloseOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean =>
   stagedOnGlobal("SECOND_RANK_WAIT_CLOSE", env);
 
@@ -72,6 +75,15 @@ export function partialVacancyReportOf(staffText: string | null | undefined): bo
   if (!CHECKED_RE.test(t)) return false;
   return ONLY_AVAILABLE_RE.test(t) || OTHER_AVAILABLE_RE.test(t);
 }
+/** 12/15 夕（357b2fb6）: 全部募集なしの物件確認の報告（確認した＋募集に出ていない・今ご紹介出来るお部屋が同じ文に無い） */
+export function allUnavailableReportOf(staffText: string | null | undefined): boolean {
+  const t = N(staffText);
+  return CHECKED_RE.test(t) && unavailableReportOf(t);
+}
+/** お礼の締めを決めの形にする物件確認の報告（一部募集中・全部募集なし） */
+export function vacancyNoReportOf(staffText: string | null | undefined): boolean {
+  return partialVacancyReportOf(staffText) || allUnavailableReportOf(staffText);
+}
 
 /** 報告からお礼の番までの上限（generate-reply の AIX 実行済みの窓と同じ 72時間） */
 export const PARTIAL_ACK_WINDOW_MS = 72 * 60 * 60 * 1000;
@@ -82,15 +94,15 @@ export function checkPartialAckTurn(i: PartialAckInput): boolean {
   const { customerText, staffBefore } = splitTurn(i.messages);
   if (!customerText || !isAckOnlyTurn(customerText)) return false;
   const last = staffBefore[0];
-  if (!last || !partialVacancyReportOf(last.text)) return false;
+  if (!last || !vacancyNoReportOf(last.text)) return false;
   const t = Date.parse(last.created_at);
   const now = i.nowMs ?? Date.now();
   return Number.isFinite(t) && now - t <= PARTIAL_ACK_WINDOW_MS;
 }
 
-export const PARTIAL_ACK_HEAD = "【この番の締め（竹内さんの決め 216ef0bb）】";
+export const PARTIAL_ACK_HEAD = "【この番の締め（竹内さんの決め 216ef0bb・357b2fb6）】";
 export const PARTIAL_ACK_TEXT = `
-${PARTIAL_ACK_HEAD}直前にこちらが物件確認の結果として「お送り頂いたお部屋は募集に出ていない（別の間取り・お部屋だけ募集中）」と返し、お客様はお礼だけを返した番。返信で受けて「お送り頂いたお部屋の募集状況は都度確認させて頂きます」と「引き続き〇〇さんにオススメできるお部屋もピックアップさせて頂きます」の2つで締める（reply_direction と key_topics に入れる・aix は null＝返信の番）。「募集に出ましたら新着でお送り」の約束だけ・「はい！！」だけ・内覧や申込の誘いにはしない。`;
+${PARTIAL_ACK_HEAD}直前にこちらが物件確認の結果として「お送り頂いたお部屋は募集に出ていない（全部募集なし、または別の間取り・お部屋だけ募集中）」と返し、お客様はお礼だけを返した番。返信で受けて「${DECIDED_ACK_CHECK_LINE}」と「${DECIDED_ACK_PICKUP_LINE}」の2つで締める（reply_direction と key_topics に入れる・aix は null＝返信の番・竹内さんの決め 216ef0bb・357b2fb6）。「募集に出ましたら新着でお送り」の約束だけ・「はい！！」だけ・内覧や申込の誘いにはしない。`;
 
 // ═══ ② 2番手で申込中の「検討します」 ═══════════════════════════════════════════════════════════
 /** 検討する・考える・迷っている */

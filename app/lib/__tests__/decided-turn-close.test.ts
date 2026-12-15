@@ -4,8 +4,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   decidedTurnCloseLine, checkPartialAckTurn, partialVacancyReportOf, secondRankWaitTurn, secondRankConsiderTurnText,
-  appliedRoomNameOf, splitTurn, PARTIAL_ACK_HEAD, SECOND_RANK_HEAD, type CloseMsg,
+  appliedRoomNameOf, splitTurn, PARTIAL_ACK_HEAD, SECOND_RANK_HEAD, allUnavailableReportOf, type CloseMsg,
 } from "../decided-turn-close";
+import {
+  unavailableAckClose, decidedAckKeepsSentence, DECIDED_ACK_CHECK_LINE, DECIDED_ACK_PICKUP_LINE,
+  UNAVAILABLE_ACK_WEDO, UNAVAILABLE_ACK_DIRECTION, UNAVAILABLE_ACK_FORBID,
+} from "../unavailable-ack";
 
 let pass = 0, fail = 0;
 function t(name: string, fn: () => void) {
@@ -51,10 +55,44 @@ t("① 実物 58ae93f3: 一部募集中の報告の後のお礼で1行（都度�
   if (s.includes(SECOND_RANK_HEAD)) throw new Error("②が混ざった");
   if (!marks.check_partial_ack_close) throw new Error("印が無い");
 });
-t("① 全部募集なし（シティエールの報告だけ）は当てない＝10/16 のサポートの姿勢（unavailable-ack）のまま", () => {
+t("① 全部募集なし（シティエールの報告だけ）の後のお礼も当てる（12/15 夕 竹内さんの答え 357b2fb6）", () => {
   eq(partialVacancyReportOf(c58[4].text), false);
+  eq(allUnavailableReportOf(c58[4].text), true);
   const msgs: CloseMsg[] = [{ sender: "customer", text: "ありがとうございます", created_at: "2026-12-09T03:30:00Z" }, c58[4]];
-  eq(checkPartialAckTurn({ messages: msgs, nowMs: NOW1 }), false);
+  eq(checkPartialAckTurn({ messages: msgs, nowMs: NOW1 }), true);
+});
+t("① 確認の報告の形でない『募集終了』（物件の紹介の中の一言）は当てない", () => {
+  eq(allUnavailableReportOf("こちらのお部屋は募集終了となりました"), false);
+});
+t("① 1つの声: on では書き手の側（unavailableAckClose）とブレインの1行が同じ締めで、10/16 の『受け＋何卒で閉じる・新着の約束の言い直し禁止』を出さない", () => {
+  const on = unavailableAckClose(ON), off = unavailableAckClose(OFF);
+  eq(on.decided, true); eq(off.decided, false);
+  for (const x of [on.direction, on.weDo, on.followUp]) {
+    if (!x.includes("都度確認") || !/引き続き[^。]*ピックアップ/.test(x)) throw new Error("締めの2つが無い: " + x);
+  }
+  for (const x of [on.direction, on.forbid, on.followUp]) {
+    if (/何卒で(?:短く)?閉じる|新着の約束の言い直し|確認の約束・結果の繰り返しを書かず/.test(x)) throw new Error("10/16 の指示が残った: " + x);
+  }
+  if (!on.vacancyBanTail.includes(DECIDED_ACK_CHECK_LINE) || !on.pickupBanTail.includes(DECIDED_ACK_PICKUP_LINE)) throw new Error("再宣言の禁止の但し書きが無い");
+  const brain = decidedTurnCloseLine({ messages: c58, nowMs: NOW1 }, null, ON);
+  if (!brain.includes(DECIDED_ACK_CHECK_LINE) || !brain.includes(DECIDED_ACK_PICKUP_LINE)) throw new Error("ブレインの1行が書き手と違う");
+});
+t("① off は 10/16 の形のまま（今の定数と1文字も変わらない）", () => {
+  const off = unavailableAckClose(OFF);
+  eq(off.weDo, UNAVAILABLE_ACK_WEDO); eq(off.direction, UNAVAILABLE_ACK_DIRECTION); eq(off.forbid, UNAVAILABLE_ACK_FORBID);
+  eq(off.vacancyBanTail + off.pickupBanTail, "");
+});
+t("① 出口の門: 決めの締めの文だけを守る（ほかの確認の宣言は守らない）", () => {
+  eq(decidedAckKeepsSentence("お送り頂きましたお部屋の募集状況は都度確認させて頂きます！！"), true);
+  eq(decidedAckKeepsSentence("引き続き〇〇さんにオススメできるお部屋もピックアップさせて頂きます！！"), true);
+  eq(decidedAckKeepsSentence("改めて募集状況を確認しご連絡させて頂きます！！"), false);
+});
+t("構造: generate-reply はこの番の指示を unavailableAckClose() だけから出す（10/16 の定数を直に使わない・出口の守りもつないだ）", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "api", "generate-reply", "route.ts"), "utf8");
+  if (/UNAVAILABLE_ACK_(?:WEDO|DIRECTION|FORBID)\b/.test(src)) throw new Error("10/16 の定数を直に使っている");
+  const n = (src.match(/unavailableAckClose\(\)/g) ?? []).length;
+  if (n < 7) throw new Error("unavailableAckClose() の呼び出しが " + n);
+  if (!/decidedAckKeepsSentence\(s\) && isAckOnlyTurn\(customerMsgUnits\)/.test(src)) throw new Error("出口の守りが無い");
 });
 t("① 一部募集中の言い方の幅（〜だけ空き・別の間取りは募集中）", () => {
   eq(partialVacancyReportOf("確認させて頂きましたところ、ご希望の2階は埋まっており、5階のお部屋だけ空きがございます！！"), true);
