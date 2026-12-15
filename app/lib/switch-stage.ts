@@ -178,6 +178,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PROMISE_DUE_WEEK_WORDS", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（#952）: 約束の期限の「週末まで」「来週中」を読む（画面からも読まれうる＝__switchStagedOn の口）
   { name: "PROMISE_KIND_WIDE3", defaultStage: { kind: "off" } }, // 2026-12-04 作業員L 2代目（#664 ①）: 約束の網の外だった「探させて頂きます」「候補に加えさせて」「御見積しお送り」
   { name: "PROMISE_PICKUP_NO_CHECK_CLOSE", defaultStage: { kind: "off" } }, // #78 確認の結果で探す約束を閉じない（12/02 L 2代目・竹内さんの決め）
+  { name: "PROMISE_PICKUP_PROPERTY_ONLY_CLOSE", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W2（台帳 #671・竹内さんの決め 7ea473e8）: 見張りの探す約束を閉じる AIX を物件を送る AIX だけに（見積書で閉じない＝カレンダーの properties_sent と揃える・promise-drop-watch.ts）
   { name: "PROMISE_ESTIMATE_KEEP_ALT", defaultStage: { kind: "off" } }, // #69 募集終了で見積の約束を閉じず別のお部屋として残す（12/02 L 2代目・竹内さんの決め）・決め KB 79a4695d
   { name: "PROMISE_CHECK_NO_SENT_CLOSE", defaultStage: { kind: "off" } }, // #856 確認の約束を物件の送付で閉じない（11/28 L）
   { name: "PROMISE_CALL_VIEW_FULFIL", defaultStage: { kind: "off" } },

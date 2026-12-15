@@ -131,8 +131,15 @@ const CHECK_FULFIL_AIX = /check_result|estimate/;
 // 2026-12-02 作業員L 2代目（台帳 #78・竹内さんの決め 12/02 昼「確認の結果（物件確認した）を送っても、探す約束は閉じない」）:
 //   PROMISE_PICKUP_NO_CHECK_CLOSE=on（既定 off）の時、探す約束（pickup）は確認の結果の AIX（*check_result）では閉じない（物件・おすすめ・ピックアップの AIX・物件の送付は今まで通り）
 export const promisePickupNoCheckCloseOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROMISE_PICKUP_NO_CHECK_CLOSE", env, STAGE_OFF);
-/** その AIX が約束を閉じるか（純関数）: 種類の正規表現に当たり、探す約束の時（スイッチ on）は確認の結果でない */
-export function aixFulfilsPromise(aixType: string, re: RegExp, pickupNoCheck: boolean): boolean {
+// 2026-12-15 作業員W2（台帳 #671・竹内さんの決め 12/02 7ea473e8「新しい物件を送るまで探す約束は開いたまま」・PROMISE_PICKUP_PROPERTY_ONLY_CLOSE 既定 off）:
+//   カレンダー（promise-calendar の FULFILLS_PROMISE: pickup_declared を閉じるのは properties_sent だけ＝action-ledger の AIX_KIND の property_send・property_recommendation・
+//   property_send_new_arrival・property_send_widen）と見張りの閉じ方を揃える。見張りの FULFIL_AIX は /property|recommend|check_result|estimate|pickup/ で、
+//   探す約束を見積書（estimate_sheet）でも閉じていた（確認の結果は PROMISE_PICKUP_NO_CHECK_CLOSE＝本番 all で既に揃った）。on の時、探す約束を閉じる AIX は物件を送る AIX だけ
+export const promisePickupPropertyOnlyCloseOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("PROMISE_PICKUP_PROPERTY_ONLY_CLOSE", env, STAGE_OFF);
+export const PICKUP_CLOSE_AIX_RE = /^property_(?:send|recommendation)/;
+/** その AIX が約束を閉じるか（純関数）: 種類の正規表現に当たり、探す約束の時（スイッチ on）は確認の結果でない。pickupPropertyOnly の時は物件を送る AIX だけ */
+export function aixFulfilsPromise(aixType: string, re: RegExp, pickupNoCheck: boolean, pickupPropertyOnly = false): boolean {
+  if (pickupPropertyOnly) return PICKUP_CLOSE_AIX_RE.test(aixType);
   return re.test(aixType) && !(pickupNoCheck && /check_result/.test(aixType));
 }
 /** お客様が探すのを止めた・他で決めた（見張らない） */
@@ -240,7 +247,8 @@ export function promiseFulfilledBy(promise: { at: string; kind: PromiseKindName;
   const re = promise.kind === "estimate" ? /estimate/ : checkStrict ? CHECK_FULFIL_AIX : FULFIL_AIX;
   const cands: Array<{ by: string; at: string }> = [];
   const pickupNoCheck = promise.kind === "pickup" && promisePickupNoCheckCloseOn(o.env); // 2026-12-02 作業員L 2代目（#78）
-  for (const a of ev.aix) { const at = a.sent_at ?? a.created_at; if (after(at) && aixFulfilsPromise(String(a.aix_type ?? ""), re, pickupNoCheck)) cands.push({ by: `aix:${a.aix_type}`, at }); }
+  const pickupPropertyOnly = promise.kind === "pickup" && promisePickupPropertyOnlyCloseOn(o.env); // 2026-12-15 作業員W2（#671・既定 off）
+  for (const a of ev.aix) { const at = a.sent_at ?? a.created_at; if (after(at) && aixFulfilsPromise(String(a.aix_type ?? ""), re, pickupNoCheck, pickupPropertyOnly)) cands.push({ by: `aix:${a.aix_type}`, at }); }
   if (promise.kind !== "estimate" && !checkStrict) for (const s of ev.sent) if (after(s.sent_at)) cands.push({ by: "sent_properties", at: s.sent_at as string });
   if (promise.kind === "check") for (const m of ev.msgs) if (m.sender === "staff" && !m.is_aix_generated && after(m.created_at) && CHECK_ANSWERED_RE.test(String(m.text ?? "").normalize("NFKC"))) cands.push({ by: "staff_text", at: m.created_at });
   // 2026-11-21 作業員N の B1 の数え（見積の約束2つが AIX 無しで「果たしていない」）: こちらの手打ちの文で御見積書を送った番も果たした
