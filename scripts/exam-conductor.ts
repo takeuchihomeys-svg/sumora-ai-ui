@@ -94,6 +94,8 @@ import { roomOfWindows, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf, 
 import { appReaders, readDotenvLocal } from "./lib/exam-env-fp";
 import { examRefusalOf, nightBudgetGate, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, type NightJob } from "./lib/exam-cost-gate";
 import { stagedOn, STAGE_OFF } from "../app/lib/switch-stage";
+import { aixFieldVerdictMode, aixFieldVerdict, compareAixFields, aixResultFilesOf, aixQfileOf, pickOffOn, type AixResultMeta, type AixResultRow } from "./lib/exam-aix-text-verdict"; // 2026-12-15 作業員W4（#868・既定 off）
+import type { AixQuestion } from "./lib/exam-aix-text";
 import { summarizeMisses, ownerOf, parseLogTags, weaknessHitsFromMisses, type MissRowLite } from "./lib/exam-miss-stage";
 import { recordExamWeaknesses } from "../app/lib/brain-weaknesses-server";
 import { NO_LINE_TEST_CONVERSATIONS } from "../app/lib/test-conversations";
@@ -1155,6 +1157,21 @@ function requeueJob(j: ExamJob & { file: string }): void {
   writeFileSync(orig, JSON.stringify({ ...j, tries: j.tries + 1, file: undefined }, null, 1));
   if (orig !== j.file) { try { unlinkSync(j.file); } catch { /* */ } }
 }
+/** 2026-12-15 作業員W4（台帳 #868）: runner=cmd の exam-aix-text の組を欄の有る無しで判定（off なら null・読めなければ理由の文） */
+function aixFieldVerdictOfRun(j: ExamJob, logPart: string): string | null {
+  if (aixFieldVerdictMode() === "off" || !(j.cmds ?? []).some((c) => /exam-aix-text\.ts/.test(c))) return null;
+  try {
+    const files = aixResultFilesOf(logPart).filter((f) => existsSync(f));
+    type Run = { meta?: AixResultMeta; rows: AixResultRow[] };
+    const runs = files.map((f) => JSON.parse(readFileSync(f, "utf8")) as Run);
+    const pair = String(j.switch ?? "").split(/[,+\s]+/).filter(Boolean).map((sw) => pickOffOn(runs, sw)).find(Boolean) ?? null;
+    if (!pair) return `読めない（off と on の結果の組が決まらない・結果 ${files.length}本）`;
+    const qfile = aixQfileOf((j.cmds ?? []).find((c) => /exam-aix-text\.ts/.test(c)) ?? "");
+    const qpath = /^[A-Za-z]:|^\//.test(qfile) ? qfile : join(examCacheRoot(), "aix-text-exam", qfile);
+    const qs = new Map((JSON.parse(readFileSync(qpath, "utf8")) as { questions: AixQuestion[] }).questions.map((q) => [q.id, q]));
+    return aixFieldVerdict(compareAixFields(qs, pair.off.rows, pair.on.rows).diffs).line;
+  } catch (e) { return `読めない（${e instanceof Error ? e.message : String(e)}）`; }
+}
 function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, line: string, status: string): void {
   writeFileSync(join(RES, `${j.label}.json`), JSON.stringify(result, null, 1));
   appendFileSync(join(RES, "results.md"), line + "\n");
@@ -1472,6 +1489,7 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
       // 2026-11-04 作業員6: 組の中の1本でも空きメモリで断られたら（試験は流れていない）「済み」にせず待ちに戻す（11/03 22:27Z の grp-aix-first が断られたまま済みになった）
       let refused: string | null = null;
       let crashText: string | null = null;
+      const runStart = existsSync(outFile) ? statSync(outFile).size : 0; // 2026-12-15 作業員W4（#868）: 今回の分だけ読む（欄の有る無しの判定）
       for (const c of j.cmds!) {
         if (stopped || refused) break;
         appendFileSync(outFile, `\n=== ${at()} npx tsx --env-file=.env.local ${c} ===\n`);
@@ -1489,8 +1507,11 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
       if (refused && !stopped) { requeueJob({ ...j, notBefore: new Date(Date.now() + 10 * 60_000).toISOString() }); log(`  断られた（${refused}）→ 済みにせず順番待ちに戻した（${j.label}・10分後から）`); return; }
       if (stopped) { requeueJob(j); log(`  順番待ちに戻した（${j.label}・片付けは依頼者の手順で）`); return; }
       const s = summarize(readFileSync(outFile, "utf8"));
-      const verdict = codes.every((c) => c === 0) ? "流し終えた（採点は依頼者）" : `失敗あり（終わりの番号 ${codes.join(",")}）`;
-      finish(j, { label: j.label, owner: j.owner, switch: j.switch, runner: "cmd", cmds: j.cmds, codes, usd: s.usd, verdict, at: at() },
+      let verdict = codes.every((c) => c === 0) ? "流し終えた（採点は依頼者）" : `失敗あり（終わりの番号 ${codes.join(",")}）`;
+      // 2026-12-15 作業員W4（台帳 #868・既定 off）: exam-aix-text の off と on を欄の有る無し（決まった計算・LLM なし）で比べる。shadow＝記録だけ・on＝判定の文に使う
+      const aixField = codes.every((c) => c === 0) ? aixFieldVerdictOfRun(j, readFileSync(outFile).subarray(runStart).toString("utf8")) : null;
+      if (aixField) { log(`  AIX の文の欄（${aixFieldVerdictMode()}）: ${aixField}`); if (aixFieldVerdictMode() === "on") verdict = `${aixField}（AIX の文・決まった計算）`; }
+      finish(j, { label: j.label, owner: j.owner, switch: j.switch, runner: "cmd", cmds: j.cmds, codes, usd: s.usd, verdict, ...(aixField ? { aixFieldVerdict: aixField } : {}), at: at() },
         `| ${at().slice(0, 16)} | ${j.switch} | ${j.owner} | ${j.label} | ${verdict} | - | - | ${s.usd ?? "?"} |`, `試験 ${j.label}: ${verdict}（${at().slice(5, 16).replace("T", " ")}Z）`);
       log(`  済み: ${j.label} → ${verdict}`);
       return;
