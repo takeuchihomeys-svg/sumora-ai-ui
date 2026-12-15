@@ -377,6 +377,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "RENT_MAX_MGMT_FLAG_STORE", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（竹内さんの答え Q5・KB 8f6b32df）: 関所の入口で「管理費込み／管理費別・家賃だけ」を列 rent_max_includes_mgmt へ（rent-mgmt-flag.ts）
   { name: "RENT_MAX_MGMT_FLAG_READ", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（同上）: 採点の家賃の比べで列が false（家賃だけ）の時だけ家賃で比べる（null・true は今まで通り 家賃＋管理費）
   { name: "COND_UNREAD_DAILY", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（竹内さん 12/11 昼）: 毎朝の self-improve に条件の読み残しの言い方 上位10と人数（記録だけ・quality_daily cond_unread_top）
+  { name: "STAFF_ADDED_PHRASES_MORNING", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（台帳 #815）: 毎朝の self-improve にスタッフが足した一言の型の1行（書き直しを除いた番で足した／消した割合・過半数の型の数・記録だけ・LLM なし）
   { name: "FLOOR_PLAN_COLUMN_SYMBOLS", defaultStage: { kind: "off" } }, // 2026-12-11 作業員D（統括役・条件の読みの続き「③間取りの欄に文」）: 書く口で間取りの欄を記号にそろえる（文は other_requests の先頭「間取りの元の言い方: 」・記号の無い文は欄に書かない・否定／上限の言い方は書き換えない・floor-plan-column.ts）
   { name: "FLOOR_PLAN_COLUMN_NEG_UPPER", defaultStage: { kind: "off" } }, // 2026-12-11 作業員D（竹内さんの答え 12/11 Q6〜Q9・KB 1867335e・4e1a3511）: 間取りの欄の「1K以外」「最大1LDK」「〜2LDK」「1〜2LDK」を並べて保存（floor-plan-column.ts expandFloorPlanWords・FLOOR_PLAN_COLUMN_SYMBOLS が on の時だけ）
   { name: "FLOOR_NG_SECOND_READ", defaultStage: { kind: "off" } }, // 2026-12-11 作業員D（竹内さんの答え 12/11 Q11・KB 938a4611）: 「2階NG」は2階だけを外す（基本は1階希望・3階以上の希望は文から読む・決め打ちしない）・「1階・2階NG」は3階以上（listing-equipment parseEquipmentWants）
