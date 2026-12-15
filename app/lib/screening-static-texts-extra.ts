@@ -49,6 +49,10 @@ for (const [k, ja] of Object.entries(ANSWER_SOURCE_JA)) {
   if (k === "staff_only") for (const who of Object.values(STAFF_WHO_JA)) EXTRA_RAW.push(`［出所: ${ja}（${who}）・`);
   EXTRA_RAW.push(`［出所: ${ja}・`);
 }
+// 2026-12-16 作業員W4（統括役の頼み ②・w4-nup-ans-on1 の前の確かめ直し main 2490c5a）: 書き手の材料（compose-value-slots の値の札）の行
+//   「- 答えの書き方（出所 K9 資料）: …」の「出所」が前科の語に当たり、reply_generate が試験の歯止めで4回止まった。
+//   出所の名前（ANSWER_SOURCE_FORM の kind）は7種類で変わり得る＝前の決まった頭だけを外す（後ろの「K9 資料）」に網の語は無い）。
+EXTRA_RAW.push("答えの書き方（出所 ");
 export const SCREENING_STATIC_TEXTS_EXTRA: readonly string[] = EXTRA_RAW.filter((s) => typeof s === "string" && s.length >= 8);
 
 export function stripScreeningStaticExtra(text: string, on: boolean = screeningStaticExtraOn()): string {

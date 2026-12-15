@@ -9,14 +9,15 @@ import { SCREENING_STATIC_TEXTS_EXTRA, stripScreeningStaticExtra } from "../scre
 import { stripScreeningStaticTexts } from "../screening-static-texts";
 import { buildPhaseProhibitionNote } from "../line-reply-prompts";
 import { GUIDE_WHY } from "../check-order-guide";
+import { ANSWER_SOURCE_FORM } from "../compose-value-slots";
 
 let n = 0;
 const ok = (c: boolean, m: string) => { assert.ok(c, m); n++; };
 const src = (f: string) => readFileSync(join(__dirname, "..", f), "utf8");
 
 // 2026-12-15 作業員W4: 手で書いた7本＋本質の帯の出所の札（answer-source の7種類＋スタッフだけの3つ＝10本）
-ok(SCREENING_STATIC_TEXTS_EXTRA.length === 17, `17本（${SCREENING_STATIC_TEXTS_EXTRA.length}）`);
-ok(SCREENING_STATIC_TEXTS_EXTRA.slice(7).every((x) => x.startsWith("［出所: ") && x.endsWith("・")), "8本目から出所の札");
+ok(SCREENING_STATIC_TEXTS_EXTRA.length === 18, `18本（${SCREENING_STATIC_TEXTS_EXTRA.length}）`);
+ok(SCREENING_STATIC_TEXTS_EXTRA.slice(7, 17).every((x) => x.startsWith("［出所: ") && x.endsWith("・")), "8本目から出所の札");
 const [t2Missing, t8Why, allowNote, k1Line, deskCard, screeningPickerLabels, screeningTitle] = SCREENING_STATIC_TEXTS_EXTRA;
 
 // ① 出どころの文と同じ
@@ -75,4 +76,13 @@ for (const l of ["→ 返信で答える：築年数を確認して伝える［�
   ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, true)) === null, `on で外れる: ${l.slice(-20)}`);
 }
 ok(screeningSensitiveSignal(stripScreeningStaticExtra("［出所: 資料の値・確認が要る］\nお客様: 去年出所しました", true))?.category === "前科", "お客様の出所は残る");
+// 2026-12-16 作業員W4: 書き手の値の札の「- 答えの書き方（出所 <kind>）: <form>」は7種類とも on で外れ、off は当たる・お客様の出所は残る
+ok(SCREENING_STATIC_TEXTS_EXTRA[17] === "答えの書き方（出所 ", "18本目は答えの書き方の頭");
+ok(src("compose-value-slots.ts").includes("`- 答えの書き方（出所 ${ANSWER_SOURCE_FORM[p.source].kind}）: "), "compose-value-slots の行の形と同じ");
+for (const [k, f] of Object.entries(ANSWER_SOURCE_FORM)) {
+  const l = `- 答えの書き方（出所 ${f.kind}）: ${f.form}`;
+  ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, false)) !== null, `off は当たる: ${k}`);
+  ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, true)) === null, `on で外れる: ${k}`);
+}
+ok(screeningSensitiveSignal(stripScreeningStaticExtra("- 答えの書き方（出所 K9 資料）: 資料の値\nお客様: 去年出所しました", true))?.category === "前科", "お客様の出所は残る（答えの書き方）");
 console.log(`screening-static-texts-extra ok ${n}`);
