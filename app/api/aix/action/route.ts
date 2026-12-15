@@ -2055,7 +2055,8 @@ async function handleAction(request: NextRequest): Promise<Response> {
     ].filter(Boolean).join("\n");
     if (aixContractNote) console.log(JSON.stringify({ tag: "aix:brain-contract", action, conversationId, len: aixContractNote.length }));
     // 2026-12-10 作業員D（#827）: 物件確認した の1通目にもブレインの読みの札（AIX_READ_CARD_FIRST・既定 off・aix-brain-read-card.aixReadCardFirstNote）。確認の結果・金額は入力のまま
-    const aixReadCardFirst = aixReadCardFirstNote(aixBrainMeta, String(action ?? ""));
+    const aixReadCardFirst = aixReadCardFirstNote(aixBrainMeta, String(action ?? ""), process.env, { lastCustomerAt: lastCustomerMsg?.rawCreatedAt ?? null }); // 12/15 W1: 古い判断は渡さない（2通目と同じ）
+    if (aixReadCardFirst) noteWriterMark("aix_read_card_first"); // 12/15 W1（#827）: 届いた番の印
     if (aixReadCardFirst) console.log(JSON.stringify({ tag: "aix:brain-read-card-first", action, conversationId, len: aixReadCardFirst.length }));
     // ブレインノートをプロンプトに注入（戦略系→制約系の順）
     const brainGuidanceNote = (() => {

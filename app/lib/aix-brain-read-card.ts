@@ -124,8 +124,19 @@ export function cardLiveAimsUsed(meta: MetaIn, opts: CardOpts, card: string): bo
 export const aixReadCardFirstOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_READ_CARD_FIRST", env, STAGE_OFF);
 /** 1通目に札を渡す AIX（今は物件確認しただけ・広げる時はここに足す） */
 export const AIX_READ_CARD_FIRST_ACTIONS: ReadonlySet<string> = new Set(["property_check_result"]);
-/** aix/action の口: off・対象外の AIX・材料が無い時は "" */
-export function aixReadCardFirstNote(meta: unknown, action: string, env: Env = typeof process !== "undefined" ? process.env : {}): string {
+/** 2026-12-15 作業員W1（#827 の足りない物 a）: 古い判断の門。2通目（aix-template-generate の isStaleMeta）と同じ基準＝
+ *  ブレインが読んだ発言の時刻（analyzed_msg_ts）より後にお客様の発言がある時は、札の目的・次の狙いは前の番の物＝渡さない。
+ *  どちらかの時刻が無い・読めない時は古さで落とさない（2通目と同じ） */
+export function isAixCardMetaStale(meta: unknown, lastCustomerAt: string | null | undefined): boolean {
+  const at = (meta as { analyzed_msg_ts?: unknown } | null | undefined)?.analyzed_msg_ts;
+  if (typeof at !== "string" || !at || !lastCustomerAt) return false;
+  const a = Date.parse(at), c = Date.parse(lastCustomerAt);
+  if (Number.isNaN(a) || Number.isNaN(c)) return false;
+  return c > a;
+}
+/** aix/action の口: off・対象外の AIX・材料が無い・古い判断の時は "" */
+export function aixReadCardFirstNote(meta: unknown, action: string, env: Env = typeof process !== "undefined" ? process.env : {}, opts: { lastCustomerAt?: string | null } = {}): string {
   if (!AIX_READ_CARD_FIRST_ACTIONS.has(action) || !aixReadCardFirstOn(env)) return "";
+  if (isAixCardMetaStale(meta, opts.lastCustomerAt)) return "";
   return aixBrainReadCard((meta ?? null) as MetaIn).trim();
 }

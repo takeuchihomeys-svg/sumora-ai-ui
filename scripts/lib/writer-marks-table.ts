@@ -31,6 +31,7 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   AIX_SECOND_LINK: { mark: "second_link", path: "aix", ledger: 94 },
   AIX_SECOND_REREAD: { mark: "second_reread", path: "aix", ledger: 438 },
   AIX_BRAIN_READ_CARD: { mark: "aix_read_card", path: "aix", ledger: 827 },
+  AIX_READ_CARD_FIRST: { mark: "aix_read_card_first", path: "aix", ledger: 827 }, // 2026-12-15 作業員W1: 物件確認した の1通目に札が届いた番
   AIX_READ_CARD_AIMS_LIVE: { mark: "aix_card_aims_live", path: "aix", ledger: 796 }, // 2026-12-06 作業員A（#796 案A）: 記録に無い目的・中期をその場で作って札に載せた
   AIX_READ_CARD_NARROW: { mark: "aix_card_narrow", path: "aix", ledger: 796 }, // 2026-12-06 作業員A（#796 案A）: 札を目的・中期・こちら側だけに絞った
   RECOMMEND_SECOND_WISH_NG: { mark: "second_wish_ng", path: "aix", ledger: 138 },
