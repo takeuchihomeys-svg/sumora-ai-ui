@@ -15,6 +15,7 @@ import { DRAFT_SKIP_STATUSES, AIX_SKIP_TYPES, firstReplyStateOrNull, staffHasEng
 import { loadPostApplyFacts, resolvePostApply, postApplyDraftSkip } from "@/app/lib/post-apply";
 import { MSG_SEP } from "@/app/lib/reply-context";
 import { staleDayDraftClearEnabled, isStaleRelativeDayDraft } from "@/app/lib/stale-day-draft";
+import { viewingCloseExpireOn, isExpiredViewingCloseDraft } from "@/app/lib/viewing-ack-date-close"; // 2026-12-15 作業員W1（VIEWING_CLOSE_EXPIRE・既定 off）
 import { loadOverridesSafe, runWithSwitchStage } from "@/app/lib/switch-stage";
 import type { RolloutOverride } from "@/app/lib/rollout";
 import { jstDayStartMs } from "@/app/lib/jst-date";
@@ -99,6 +100,33 @@ async function clearStaleDayDrafts(db: ReturnType<typeof getDb>, stage?: { overr
   return n;
 }
 
+/**
+ * 2026-12-15 作業員W1（統括役の頼み・VIEWING_CLOSE_EXPIRE・既定 off）: 内覧の日付の締め（「本日何卒」「明日何卒」「12/5は何卒」）の下書きで、
+ *   作った時に持たせた「いつまで正しいか」（ai_draft_check.viewing_close.valid_until）を過ぎた物を消す（作り直しは②の取りこぼし救済・本文は書き換えない）。
+ *   STALE_DAY_DRAFT_CLEAR が効かない「同じ日の内覧が始まった後に本日何卒を送る」（30日で3番）を受け持つ。下書きにその締めが今も入っている時だけ（ai_draft が読んだ時のままの時だけ）
+ */
+async function clearExpiredViewingCloseDrafts(db: ReturnType<typeof getDb>, stage?: { overrides: RolloutOverride[] }): Promise<number> {
+  const now = Date.now();
+  const { data, error } = await db.from("conversations")
+    .select("id, ai_draft, ai_draft_check")
+    .eq("last_sender", "customer")
+    .not("ai_draft", "is", null)
+    .not("ai_draft_check->viewing_close", "is", null)
+    .gte("updated_at", new Date(now - 7 * 86_400_000).toISOString())
+    .not("status", "in", `(${[...DRAFT_SKIP_STATUSES].join(",")})`)
+    .or("is_post_apply.is.null,is_post_apply.eq.false")
+    .limit(200);
+  if (error) { console.warn("[generate-pending-drafts] viewing-close-expire query:", error.message); return 0; }
+  let n = 0;
+  for (const c of (data ?? []) as Array<{ id: string; ai_draft: string | null; ai_draft_check: unknown }>) {
+    if (!isExpiredViewingCloseDraft(c.ai_draft, c.ai_draft_check, now)) continue;
+    if (stage && !runWithSwitchStage({ conversationId: c.id, overrides: stage.overrides, loadedAt: 0, fellBack: false }, () => viewingCloseExpireOn())) continue;
+    const { error: uErr, count } = await db.from("conversations").update({ ai_draft: null }, { count: "exact" }).eq("id", c.id).eq("ai_draft", c.ai_draft as string);
+    if (uErr) { console.warn("[generate-pending-drafts] viewing-close-expire clear:", c.id, uErr.message); continue; }
+    if (count) { n++; console.log(JSON.stringify({ tag: "viewing-close-expire", conversationId: c.id, cleared: true })); }
+  }
+  return n;
+}
 // 60秒デバウンス経過済みの会話に対してまとめ下書き生成（毎分Cronから呼ばれる）
 export async function GET(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
@@ -127,6 +155,9 @@ async function run() {
     const ov = (await loadOverridesSafe()).rows;
     const staged = ov.some((o) => o.switch_name === "STALE_DAY_DRAFT_CLEAR");
     if (staleDayDraftClearEnabled() || staged) await clearStaleDayDrafts(db, staged ? { overrides: ov } : undefined).catch((e) => console.warn("[generate-pending-drafts] stale-day-draft:", String(e)));
+    // 2026-12-15 作業員W1（VIEWING_CLOSE_EXPIRE・既定 off）: 締めの効く時刻を過ぎた内覧の日付の締めの下書きを消す（同じ段階の読み方）
+    const stagedVce = ov.some((o) => o.switch_name === "VIEWING_CLOSE_EXPIRE");
+    if (viewingCloseExpireOn() || stagedVce) await clearExpiredViewingCloseDrafts(db, stagedVce ? { overrides: ov } : undefined).catch((e) => console.warn("[generate-pending-drafts] viewing-close-expire:", String(e)));
   }
   const threshold = new Date(Date.now() - 60 * 1000).toISOString();
   // 10分以上前のpendingは対象外（処理失敗した会話が毎分再処理され続けるのを防ぐ上限）
