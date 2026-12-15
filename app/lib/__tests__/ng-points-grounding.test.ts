@@ -21,7 +21,8 @@ t("cr006 4階以上NG ⇔ 3階以下", g1("4階以上NG", "3階以下")[0].via =
 t("cr006 言い換え（洗濯機置き場がリビング）", g1("洗濯機置き場がリビングにあるのはNG", "洗面所と洗濯機置き場は一緒の空間が良いけどリビングにあるのは嫌")[0].grounded === true);
 
 // 芯なし（効かせない）
-t("cr037 言っていない「ワンルーム」", g1("ワンルーム", "希望としては阪急京都線沿線で探していただきたいです。")[0].grounded === false);
+// 2026-12-15 作業員W2（統括役）: 芯が無いだけ（no_root）では落とさない＝判断しない（null）で効かせる
+t("cr037 言っていない「ワンルーム」は判断しない（落とさない）", g1("ワンルーム", "希望としては阪急京都線沿線で探していただきたいです。")[0].grounded === null);
 t("cr029「アパートで2階以上」→ 木造NG は芯なし", g1("木造NG(アパート指定)", "アパートで2階以上、バストイレ別")[0].grounded === false);
 t("ch021「敷礼なし」は希望（向きが逆）", g1("敷礼なし", "礼金なし")[0].via === "wish_polarity");
 t("ch006「ペットなし」（飼っていない）→ ペット不可は向きが逆", g1("ペット不可", "礼金なし 1Dk、1LDK ペットなし")[0].via === "wish_polarity");
@@ -48,8 +49,8 @@ t("「ペット可じゃなくてもいい」→ ペット可NG は落とす", g
 
 // 文が無い時は判断しない・まとめ
 t("文が無い時は判断しない（元のまま）", groundedNgPoints("ワンルーム", []) === "ワンルーム");
-t("芯ありだけ残す", groundedNgPoints("1階NG、ワンルーム、木造NG(アパート指定)", ["アパートで2階以上"]) === "1階NG");
-t("全部芯なしなら null", groundedNgPoints("ワンルーム", ["阪急京都線沿線"]) === null);
+t("向きが逆だけ落とす（芯の無い節は残す）", groundedNgPoints("1階NG、ワンルーム、木造NG(アパート指定)", ["アパートで2階以上"]) === "1階NG、ワンルーム");
+t("全部向きが逆なら null", groundedNgPoints("敷礼なし", ["礼金なし"]) === null);
 
 // 拡張に返す値（スイッチ・会話の無いお客様は原文だけで照らす）
 (async () => {
@@ -59,11 +60,11 @@ t("全部芯なしなら null", groundedNgPoints("ワンルーム", ["阪急京�
   for (const k of ["select", "in", "eq", "not", "order"]) chain[k] = () => chain;
   chain.limit = async () => ({ data: [] });
   const sb = { from: () => chain } as never;
-  const row = { id: "x", ng_points: "1階NG、ワンルーム", raw_format_text: "⑧【その他ご要望あれば】⇒2階以上、バストイレ別" };
+  const row = { id: "x", ng_points: "1階NG、敷礼なし", raw_format_text: "⑧【その他ご要望あれば】⇒2階以上、バストイレ別" };
   const off = await ngPointsForSearch(sb, row, {});
-  t("スイッチ off は元のまま（ng_points_raw も付けない）", off.ng_points === "1階NG、ワンルーム" && !("ng_points_raw" in off), off);
+  t("スイッチ off は元のまま（ng_points_raw も付けない）", off.ng_points === "1階NG、敷礼なし" && !("ng_points_raw" in off), off);
   const on = await ngPointsForSearch(sb, row, { NG_POINTS_GROUNDED: "on" });
-  t("スイッチ on は芯のある節だけ・元は ng_points_raw", on.ng_points === "1階NG" && on.ng_points_raw === "1階NG、ワンルーム", on);
+  t("スイッチ on は芯のある節だけ・元は ng_points_raw", on.ng_points === "1階NG" && on.ng_points_raw === "1階NG、敷礼なし", on);
   const empty = await ngPointsForSearch(sb, { id: "y", ng_points: "ワンルーム" }, { NG_POINTS_GROUNDED: "on" });
   t("文が1つも無い時は元のまま", empty.ng_points === "ワンルーム", empty);
   // 2026-12-12 作業員N: 材料は会話のお客様の文を全部（新しい20通の外の「2階以上」も読む）・画像の書き起こしは読まない
