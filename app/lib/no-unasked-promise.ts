@@ -38,6 +38,8 @@ const nfkc = (s: string | null | undefined) => String(s ?? "").normalize("NFKC")
 /** お客様が探してほしい・物件を送ってほしいと言った（ピックアップの約束を付けてよい） */
 const ASK_PICKUP_RE =
   /探(?:して|せ|し(?:ます|てほし|てもら|て(?:頂|いただ)))|紹介(?:して|可能|でき|頂|いただ|お願い)|送って(?:ほし|もら|(?:頂|いただ)|くだ|下さ)|(?:物件|お部屋|部屋|ところ|所)[^\n。]{0,12}(?:あります|ありますか|あったり|ありませんか|ないですか|無いですか|ありません|出ますか|でますか)|(?:他|ほか)(?:に|の|で|なら|には)[^\n。]{0,14}(?:あり|ない|無い|出|物件|お部屋|部屋)|広げ|似た|候補|おすすめ|オススメ|お勧め|ピックアップ|新着|(?:エリア|地域|駅|沿線)[^\n。]{0,8}(?:でも|も)(?:いい|良い|大丈夫|OK)|(?:で|にて)お願い(?:します|したい|致します)|あれば(?:助かり|嬉し|うれし|お願い|ありがた|送って|教えて)|(?:見|探し)たい|(?:[はもてがっ]|とか|物件|部屋|とこ)(?:ない|無い)(?:ん)?(?:です|でしょう)か|ございます(?:でしょう)?か|ありません(?:でしょう)?か|ならどう|でもいけ|増えます|(?:とか)?でも(?:大丈夫|いい|良い|OK|構いません|かまいません)|(?:物件|お部屋|部屋)[^\n。]{0,6}変わ/;
+/** 2026-12-16 作業員W4（方向の文の30日の当て #19935 51bdf318「都島区はあったりしますか？」）: 地名の後の「あったり・ありますか」も探す依頼（控えめな側＝当てる番が減るだけ） */
+const AREA_ASK_RE = /(?:区|市|町|駅|線|沿線|エリア|周辺|辺り|あたり)(?:は|も|に|で|だと|なら)?(?:あったり|あります(?:か|かね)|ありませんか|ないですか|無いですか)/;
 /** 条件を並べた発言（3行以上が条件の行）＝条件提示（最初の問い合わせのフォーム等） */
 const CONDITION_LINE_RE = /家賃|[0-9]\s*(?:LDK|DK|K)\b|ワンルーム|築|徒歩|分以内|入居|エリア|[0-9.]+\s*万/i;
 /** 2026-12-15 作業員W4: 発言に条件の語があるか（ブレインの前の見分け answer-only-brain-note が condition_change_type の代わりに使う） */
@@ -46,6 +48,9 @@ export function hasConditionWords(t: string | null | undefined): boolean { retur
 const FACT_Q_RE = /相場|高い|安い|古(?:い|く)|なんで|どうして|なぜ|理由|違い|審査|保証会社/;
 /** お客様が見積・初期費用（の額）を聞いた・頼んだ（見積の約束を付けてよい） */
 const ASK_ESTIMATE_RE = /見積|初期費用|(?:いくら|幾ら|おいくら)|費用[^\n。]{0,8}(?:知りたい|教えて|どのくらい|どれくらい)|総額/;
+/** 2026-12-16 作業員W4（統括役・竹内さんの決め 56d334a6「値下げを聞かれたら AIX の見積書から送る」と同じ向き・30日の当て #22160 effba46a「この4つもこんな感じの行けるんですか？」）:
+ *  物件を指して「〜も行けますか／いけますか」・値下げ・割引を聞くのは、割引の見積の依頼に数える（見積の約束を外さない側＝当てる番が減るだけ） */
+const ASK_DISCOUNT_RE = /(?:この|その|あの|こちら|そちら|これら?|それら?)[^\n。？?]{0,14}(?:も|は)[^\n。？?]{0,14}(?:行け|いけ)(?:ます|る)|値下げ|値引き|割引|安くな(?:り|る|ら)/;
 /** 問い・聞き返しの形（？・か・ですかね・でしょうか・教えて） */
 const QUESTION_RE = /[?？]|(?:です|ます|でしょう|ません|ました|ある|ない|いい|良い)か(?:ね|な)?(?:[。！!〜~\s]|$)|でしょうか|ますかね|ですかね|(?:です|ます|い|た)よね|かな(?:[。！!〜~\s]|$)|教えて|知りたい|どうなり|どのような|どんな|いつ(?:頃|ごろ|から|まで)?[^\n。]{0,10}(?:です|ます|でしょう)/;
 /** お客様が物件を持ち込んだ（URL・募集の資料の貼り付け）＝確認と見積の約束は別の決まり（two-stage の brought_*）が持つ */
@@ -65,8 +70,8 @@ function questionParts(t: string): string[] {
 export function customerAskedKinds(customerText: string | null | undefined): Set<PromiseKind> {
   const t = nfkc(customerText);
   const out = new Set<PromiseKind>();
-  if (ASK_PICKUP_RE.test(t)) out.add("pickup");
-  if (ASK_ESTIMATE_RE.test(t)) out.add("estimate");
+  if (ASK_PICKUP_RE.test(t) || AREA_ASK_RE.test(t)) out.add("pickup");
+  if (ASK_ESTIMATE_RE.test(t) || ASK_DISCOUNT_RE.test(t)) out.add("estimate");
   return out;
 }
 
@@ -74,7 +79,8 @@ export function customerAskedKinds(customerText: string | null | undefined): Set
 const TOPIC_PICKUP_RE = /ピックアップ|(?:お|再度|改めて|新たに)?探(?:す|し|させ)|新着|(?:募集に)?出次第|(?:オススメ|おすすめ|お勧め)[^\n。]{0,12}(?:お部屋|物件)[^\n。]{0,16}(?:お送り|送る|ご紹介|紹介)|(?:お部屋|物件)[^\n。]{0,10}(?:お送りする|を送る)(?:約束|旨|宣言)|物件提案|再提案/;
 const TOPIC_ESTIMATE_RE = /(?:御|お)?見積(?:書|もり|り)?[^\n。]{0,16}(?:作成|お送り|送る|お出し|ご用意|お作り|約束|宣言)/;
 export function promiseKindsOfTopic(topic: string | null | undefined): Set<PromiseKind> {
-  const t = nfkc(topic);
+  // 2026-12-16 作業員W4（統括役・30日の当て #18627「東京の家探しのご相談可否を会社の事実で答え」）: 「お部屋探し・家探し」（名詞）は探す約束に数えない（外す話題が減る側）
+  const t = nfkc(topic).replace(/(?:お部屋|部屋|お家|家|住まい|物件)探し/g, "□");
   const out = new Set<PromiseKind>();
   if (TOPIC_PICKUP_RE.test(t)) out.add("pickup");
   if (TOPIC_ESTIMATE_RE.test(t)) out.add("estimate");
@@ -194,11 +200,11 @@ export function noUnaskedPromiseForWriter(o: {
   turnContract: { asks: ContractAsk[] } | null;
   input: AnswerOnlyInput;
   conversationId?: string | null;
-}): { topics: string[]; note: string | null } {
-  if (!o.on) return { topics: [...o.topics], note: null };
+}): { topics: string[]; note: string | null; /** applied の番だけ: お客様が頼んだ約束の種類（予定ステップの絞りに使う）。当たらない番は null */ asked: PromiseKind[] | null } {
+  if (!o.on) return { topics: [...o.topics], note: null, asked: null };
   const tcText = (o.turnContract?.asks ?? []).filter((a) => a.route === "promise").map((a) => a.answer ?? "");
   const r = applyNoUnaskedPromise({ on: true, topics: o.topics, direction: tcText.join(" / ") || null, input: o.input });
-  if (!r.applied) return { topics: r.topics, note: null };
+  if (!r.applied) return { topics: r.topics, note: null, asked: null };
   let demoted = 0;
   if (o.turnContract) {
     const v: AnswerOnlyVerdict = { answerOnly: true, asked: new Set(r.asked), why: "question" };
@@ -208,5 +214,64 @@ export function noUnaskedPromiseForWriter(o: {
   }
   const note = noUnaskedPromiseNote({ answerOnly: true, asked: new Set(r.asked), why: "question" });
   console.info("[no-unasked-promise]", JSON.stringify({ conversationId: o.conversationId ?? null, dropped: r.dropped, demoted, asked: r.asked }));
-  return { topics: r.topics, note };
+  return { topics: r.topics, note, asked: r.asked };
+}
+
+// ─── 2026-12-16 作業員W4（統括役の案1・竹内さんの決め 1ce03414「入口で直す」）: ブレインの方向の文と予定ステップ ───
+//   w4-nup-ans-on1 の q629（「結構古くないですか？」）: 但し書きは書き手に届いた（applied）が、往復の型 PS_QUESTION で必ず含める内容が型の物に
+//   置き換わり、ブレインの key_topics「新しめの物件を探す約束」は外す対象に無かった。ブレインの reply_direction（buildPairDirection の「brain方向性（参考）」）と
+//   next_steps（「予定ステップ」の行）の「探す約束」は無加工で書き手に渡り、書き手は「新しめのお部屋もあわせてお探しさせて頂きます」と書いた。
+//   → 答えるだけの番（applied と同じ見分け）だけ、方向の文は頼まれていない種類の約束の句（読点・句点で区切る）を、予定ステップはその種類のステップを外す。
+//   スイッチ REPLY_NO_UNASKED_PROMISE_DIRECTION（既定 off・REPLY_NO_UNASKED_PROMISE も on の時だけ効く）。ブレインの保存した判断は変えない（書き手に渡す時だけ）。
+export const noUnaskedDirectionOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean =>
+  stagedOnGlobal("REPLY_NO_UNASKED_PROMISE_DIRECTION", env);
+
+/** 句に分ける（区切りの字は前の句に付けたまま＝つなぎ直すと元の文に戻る） */
+const clausesOf = (t: string): string[] => t.split(/(?<=[、。，,；;\n])/).filter((x) => x.length > 0);
+/** 句・ステップの約束の種類。「お部屋探し・家探し」（名詞）は探す約束に数えない（30日の当て #18627「東京の家探しのご相談可否を会社の事実で答え」＝答えの句を外していた）。
+ *  「再検索・検索して」は探す約束に数える（予定ステップ「築浅・新築中心で再検索」#18487） */
+const stripKindsOf = (c: string): PromiseKind[] => {
+  const t = nfkc(c);
+  const k = promiseKindsOfTopic(t);
+  if (/再検索|検索(?:し|する|を)/.test(t)) k.add("pickup");
+  return [...k];
+};
+
+/** 文から、頼まれていない種類の約束の句を外す。全部が約束の句なら null（書き手は型の方向だけで書く）。外す句が無ければ元のまま */
+//   prefixOnly（予定ステップ）: 最初の約束の句より前だけを残す（ステップは1つの手順＝後ろの句は約束の続き・#21866 で後ろの句の切れ端が残った）。
+//   約束の句の直前の条件の句（「不安が続く場合、」「見つかり次第、」）も一緒に外す（残すと宙に浮く）。
+const COND_CLAUSE_RE = /(?:場合|なら|たら|れば|次第|際|時)[はもに]?[、，,]\s*$/u;
+export function stripUnaskedPromiseClauses(text: string | null | undefined, asked: ReadonlySet<PromiseKind>, prefixOnly = false): { text: string | null; dropped: string[] } {
+  const src = String(text ?? "");
+  if (!src.trim()) return { text: text ?? null, dropped: [] };
+  const cs = clausesOf(src);
+  const drop = cs.map((c) => { const kinds = stripKindsOf(c); return kinds.length > 0 && kinds.every((k) => !asked.has(k)); });
+  if (prefixOnly) { const i = drop.indexOf(true); if (i >= 0) for (let j = i; j < cs.length; j++) drop[j] = true; }
+  for (let i = 1; i < cs.length; i++) if (drop[i] && !drop[i - 1] && COND_CLAUSE_RE.test(cs[i - 1])) drop[i - 1] = true;
+  const kept = cs.filter((_, i) => !drop[i]), dropped = cs.filter((_, i) => drop[i]);
+  if (!dropped.length) return { text: text ?? null, dropped };
+  const out = kept.join("").replace(/[、，,；;\s]+$/u, "").replace(/(?<=[ぁ-んァ-ヶ一-龠ー])と$/u, "").trim(); // 句の後ろの「〜流れと」の「と」は落とす（#21828）
+  return { text: out ? out : null, dropped };
+}
+
+/** 予定ステップから、頼まれていない種類の約束のステップを外す（asked が null＝当たらない番は元のまま） */
+export function stepsForWriter(steps: ReadonlyArray<string> | null | undefined, asked: ReadonlyArray<PromiseKind> | null, on: boolean = noUnaskedDirectionOn()): string[] {
+  const s = [...(steps ?? [])];
+  if (!on || !asked) return s;
+  const a = new Set(asked);
+  // ステップの中も句で外す（「淀川区の相場に答え、…で再検索する」#19972＝答えの句は残す）。全部が約束の句のステップだけ落とす
+  return s.map((x) => stripUnaskedPromiseClauses(x, a, true).text).filter((x): x is string => !!x && !/^\s*Step\s*\d+[^:：]*[:：]\s*$/i.test(x));
+}
+
+/**
+ * ブレインの方向の文を書き手に渡す前に（generate-reply の brainDirForGen・方向の文が使われる所は全部ここを通る）。
+ *   答えるだけの番の見分けは applyNoUnaskedPromise と同じ（言い直し＝約束済み等がブレインの話題・方向にあれば外さない）。off・当たらない番は元のまま
+ */
+export function directionForWriter(o: { on: boolean; direction: string | null; restateTexts?: ReadonlyArray<string>; input: AnswerOnlyInput; conversationId?: string | null }): string | null {
+  if (!o.on || !o.direction) return o.direction;
+  const r = applyNoUnaskedPromise({ on: true, topics: [...(o.restateTexts ?? [])], direction: o.direction, input: o.input });
+  if (!r.applied) return o.direction;
+  const s = stripUnaskedPromiseClauses(o.direction, new Set(r.asked));
+  if (s.dropped.length) console.info("[no-unasked-promise:direction]", JSON.stringify({ conversationId: o.conversationId ?? null, dropped: s.dropped, kept: s.text }));
+  return s.text;
 }
