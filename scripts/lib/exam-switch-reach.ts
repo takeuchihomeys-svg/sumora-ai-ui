@@ -154,6 +154,7 @@ export const SWITCH_REACH: Record<string, SwitchReachDef> = {
   AIX_READ_CARD_FIRST: { mark: "aix_read_card_first", effPath: "aix", eff: ["property_check_result:aix:df46e955", "property_check_result:aix:9cc91a81"], partial: "物件確認した の1通目・写しにブレインの判断があり古くない問題だけ印" }, // 2026-12-15 作業員W1（#827）
   AIX_READ_CARD_FIRST_RESULT_AIMS: { mark: "aix_card_first_result_aims", effPath: "aix", eff: ["property_check_result:aix:df46e955", "property_check_result:aix:9cc91a81"], partial: "物件確認した の1通目・記録に目的・中期が無く、確認の結果のピッカーが表にある番だけ印" }, // 2026-12-15 作業員W1（#827 c の2）
   AIX_CM_UNAVAIL_NAME_FIRST: { mark: "aix_cm_unavail_name_first", effPath: "aix", eff: ["property_check_result:aix:e0ac64a9"], partial: "物件確認した の会話を合わせる道・物件なかった・名前が画面か台帳で決まる番だけ印" }, // 2026-12-16 作業員W1
+  ADAPT_NO_PICKUP_PROMISE: { mark: "adapt_no_pickup_promise", effPath: "aix", eff: ["property_check_result:aix:e0ac64a9", "property_check_result:aix:1b08bf79", "property_check_result:aix:872b13c9"], partial: "物件確認した の会話を合わせる言い直し（adapt）を通る番だけ印" }, // 2026-12-16 作業員W1
   AIX_READ_CARD_FIRST_AIMS_LIVE: { mark: "aix_card_first_aims_live", effPath: "aix", eff: ["property_check_result:aix:df46e955", "property_check_result:aix:9cc91a81"], partial: "物件確認した の1通目・記録に目的・中期が無く、最後のお客様の連投が細かい状態の網に当たった番だけ印（確認の約束の段は外す）" }, // 2026-12-15 作業員W1（#827 c）
   DELIVERY_CHECK: { metaKey: "delivery_check" },
 };
