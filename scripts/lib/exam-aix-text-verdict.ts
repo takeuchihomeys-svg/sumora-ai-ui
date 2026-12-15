@@ -22,10 +22,35 @@ export const MIN_COMPARED = 3;
 export type AixFields = { need: string[]; have: string[]; bad: string[] };
 type QLite = Pick<AixQuestion, "gold" | "inputText" | "body" | "at">;
 /** 1つの生成の欄（決まった計算・点と LLM の判定は使わない） */
+// 2026-12-16 作業員W1（統括役の頼み・#827 の試験 e0ac64a9）: 号室の無い物件名（「お送り頂きましたクリエオーレ本庄につきまして」）は
+//   scoreAixText の propNamesOf（〇〇 123号室・【】・🌟 の形だけ）に拾われず、on で「物件1件」に消えても欄の比べが悪化と数えなかった。
+//   画面で入れた物件名（body.property_names／property_name）が竹内さんの文にある時は「物件名:〇〇」を欄に足す（推測で名前を作らない・点は変えない）
+const squashName = (t: string) => String(t ?? "").normalize("NFKC").replace(/[\s・()（）「」『』【】🌟,，]/g, "").toLowerCase();
+/** 画面で入れた物件名（号室・階を外す・2字以上） */
+export function bodyPropNames(body: unknown): string[] {
+  const b = (body ?? {}) as { property_names?: unknown; property_name?: unknown };
+  const raw = [...(Array.isArray(b.property_names) ? b.property_names : []), b.property_name];
+  const out = new Set<string>();
+  for (const r of raw) {
+    if (typeof r !== "string") continue;
+    const nm = r.normalize("NFKC").replace(/\s*(?:\d{1,4}[A-Za-z]?\s*号室?|\d{1,3}\s*階(?:部分)?)\s*$/, "").trim();
+    if (nm.length >= 2 && !/^物件[①-⑩\d]*$/.test(nm)) out.add(nm);
+  }
+  return [...out];
+}
 export function fieldsOfRow(q: QLite, gen: string, shiftDays = 0): AixFields {
   const s = scoreAixText(shiftQuestionDates(q, shiftDays), gen);
   const need = [...new Set(s.fields ?? [])];
   const missing = new Set([...s.missing, ...s.staffOnly.filter((x) => x.startsWith("抜け:")).map((x) => `スタッフだけ:${x.slice(3)}`)]);
+  const goldSq = squashName(q.gold ?? ""), genSq = squashName(gen ?? "");
+  const named = need.filter((f) => f.startsWith("物件名:")).map((f) => squashName(f.slice(4)));
+  for (const nm of bodyPropNames(q.body)) {
+    const sq = squashName(nm);
+    if (!goldSq.includes(sq) || named.some((x) => x.includes(sq) || sq.includes(x))) continue;
+    const f = `物件名:${nm}`;
+    need.push(f); named.push(sq);
+    if (!genSq.includes(sq)) missing.add(f);
+  }
   const have = need.filter((f) => !missing.has(f));
   const bad = [...new Set([...s.fabricated.map((x) => `作り事:${x}`), ...s.staffOnly.filter((x) => x.startsWith("根拠なし:"))])];
   return { need, have, bad };
