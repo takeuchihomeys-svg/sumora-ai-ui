@@ -243,6 +243,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "TIERS_READY_INITIAL_COST_NO_RENT", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（竹内さんの決め 12/10「エリアと間取りと初期費用で揃っている扱い・家賃が無いことは止める理由にしない」・516631e4）: BRAIN_TIERS_KEEP_PICKUP_AIX の「探せる」に、家賃が無くてもエリア・間取り・初期費用の条件が揃えば数える（tiers-ready-initial-cost.ts・tiersSearchReady 自体は変えない）
   { name: "PICKUP_AREA_UNSPECIFIED", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q481・決め⑨）: 「駅チカであれば問わない」等のエリアの指定なしを、物件ピックアップの条件のエリアありと数えない
   { name: "FIRST_CONTACT_AREA_ASK", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（q481・D の firstContactAreaAsk）: 初回にフォームが来てもエリアの指定なしなら物件ピックアップの道を出さず、エリアを聞き直す返信に
+  { name: "FIRST_CONTACT_SNS_DETAIL_CHECK", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W1（竹内さんの決め b13a287b・58c6fcc5）: SNS から来た最初の通の「難波の物件の詳細送って」は AIX【物件確認した】（物件番号を聞く・地域でピックアップする約束にしない）
   { name: "FORM_AREA_RAW_KEEP", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
   { name: "FORM_AREA_NOTE", defaultStage: { kind: "off" } }, // 2026-12-05 作業員L 2代目（竹内さんの方針「範囲を読み取って条件欄に入れる」）: 埋まったフォームの⑤の言い方は desired_area に条件の段の範囲（駅・区）と area_mode、意味は desired_area_note に
   { name: "CONDITION_TIERS_IMAGE", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 条件の段にお客様の画像の書き起こし（場面A ヒアリングのスクショ・場面B 気に入った物件の参考）・申込の間は読まない // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
