@@ -101,8 +101,9 @@ export function checkPartialAckTurn(i: PartialAckInput): boolean {
 }
 
 export const PARTIAL_ACK_HEAD = "【この番の締め（竹内さんの決め 216ef0bb・357b2fb6）】";
+// 2026-12-16 作業員W3（統括役の頼み・試験 w3-close-on1 の q637）: on でも reply_direction が「都度確認し、新着が出次第お送りする旨を約束して締める」になり、2つの締めの後ろに新着の約束が残った（印 check_partial_ack_close は届いていた）。「だけ」の禁止では足した形を止められないので、新着の約束を締めに足さない旨を末尾に1文（CHECK_PARTIAL_ACK_CLOSE は本番 off のまま＝既定 off・brain-core の行は増えない）
 export const PARTIAL_ACK_TEXT = `
-${PARTIAL_ACK_HEAD}直前にこちらが物件確認の結果として「お送り頂いたお部屋は募集に出ていない（全部募集なし、または別の間取り・お部屋だけ募集中）」と返し、お客様はお礼だけを返した番。返信で受けて「${DECIDED_ACK_CHECK_LINE}」と「${DECIDED_ACK_PICKUP_LINE}」の2つで締める（reply_direction と key_topics に入れる・aix は null＝返信の番・竹内さんの決め 216ef0bb・357b2fb6）。「募集に出ましたら新着でお送り」の約束だけ・「はい！！」だけ・内覧や申込の誘いにはしない。`;
+${PARTIAL_ACK_HEAD}直前にこちらが物件確認の結果として「お送り頂いたお部屋は募集に出ていない（全部募集なし、または別の間取り・お部屋だけ募集中）」と返し、お客様はお礼だけを返した番。返信で受けて「${DECIDED_ACK_CHECK_LINE}」と「${DECIDED_ACK_PICKUP_LINE}」の2つで締める（reply_direction と key_topics に入れる・aix は null＝返信の番・竹内さんの決め 216ef0bb・357b2fb6）。「募集に出ましたら新着でお送り」の約束だけ・「はい！！」だけ・内覧や申込の誘いにはしない。「新着が出次第お送り」の約束も締めに足さない（締めは上の2つだけ）。`;
 
 // ═══ ② 2番手で申込中の「検討します」 ═══════════════════════════════════════════════════════════
 /** 検討する・考える・迷っている */
