@@ -350,7 +350,7 @@ import { resolveReplySceneBrainFirst, replySceneBrainEnabled, questionTurnOverla
 import { sceneStyleNote, replyStyleR11Enabled, noRepeatNote, noNewArrivalNote, repeatCandidates } from "@/app/lib/reply-style-r11";
 import { demoteRepeatNote, pickupAckMaterial, pendingPickupAckLine, ackEchoToWait, repeatBrainAlignEnabled, confirmAckMaterialFor, pickupAckMaterialFor, ackFormCell, ackFormFollowEnabled, ackFormShapeLine, ackFormCloserLine, ackFormDropTopic } from "@/app/lib/repeat-brain-align";
 import { isAckOnlyTurn, applySelfRepeatExit } from "@/app/lib/draft-repeat";
-import { noUnaskedPromiseOn, noUnaskedPromiseForWriter } from "@/app/lib/no-unasked-promise"; // 2026-12-13 作業員W4（1ce03414・既定 off）
+import { noUnaskedPromiseOn, noUnaskedPromiseForWriter, noUnaskedDirectionOn, directionForWriter, stepsForWriter } from "@/app/lib/no-unasked-promise"; // 2026-12-13 作業員W4（1ce03414・既定 off）
 import { viewingAddSentOn, viewingAddSentForWriter, dropAddedFromNg, sentOrReportedNames } from "@/app/lib/viewing-add-sent"; // 2026-12-15 作業員W4（b1aa3683・VIEWING_ADD_SENT_DIRECT 既定 off）
 import { ackLengthGuide, pickupAckLengthPhrase, knowledgeHeading, relaxAckOpener } from "@/app/lib/ack-form-takeuchi";
 import { priorityStepOn, normalizePriorities } from "@/app/lib/brain-priority";
@@ -5111,7 +5111,7 @@ async function handleGenerateReply(req: NextRequest) {
     //   ブレインの判断は消さず、生成に渡す時だけ「まだ決まっていない」を添える（入口）。出口は action-ledger の viewing_presumed
     //   2026-09-30（続き）: 確定の線は内覧の流れの1関数（viewing-flow の confirmed＝待ち合わせ場所の送信か確定の宣言）。出口 viewing_presumed と同じ値
     const viewingConfirmedForGen = ledger.facts.viewingFlow ? ledger.facts.viewingFlow.confirmed : (!!ledger.facts.viewingAppointment || !!ledger.facts.viewingDeclared);
-    const brainDirForGen = (d: string | null | undefined): string | null => annotateUnconfirmedViewing(d ?? null, viewingConfirmedForGen);
+    const brainDirForGen = (d: string | null | undefined): string | null => directionForWriter({ on: noUnaskedDirectionOn() && noUnaskedPromiseOn() && !isFollowUp && !isTemplateOptimize, direction: annotateUnconfirmedViewing(d ?? null, viewingConfirmedForGen), restateTexts: brainFreshForMessage ? (brainMeta?.key_topics ?? []) : [], input: { customerText: customerMsgUnits.join("\n") || (message ?? ""), conditionChangeType: brainFreshForMessage ? (brainMeta?.condition_change_type ?? null) : null, conditionPresented: isConditionPresented, ackOnly: isAckOnlyTurn(customerMsgUnits), postApply: postApplyConversation, openPickupPromise: !!ledger.facts.pickupPromisedUnfulfilled, openPickupKind: ledger.facts.pickupPromisedKind ?? null, farMoveIn: !!(brainFreshForMessage && (brainMeta as { far_move_in?: unknown } | null)?.far_move_in) }, conversationId }); // 2026-12-16 作業員W4（REPLY_NO_UNASKED_PROMISE_DIRECTION 既定 off・1ce03414）: 答えるだけの番は方向の文から頼まれていない約束の句を外す（off は元のまま）
     // 2026-12-10 作業員F（54f412ce）: PAIR_BRAIN_FIRST（既定 off）が on でセルが名簿にある時は、ブレインの方向を主・セルの型を参考に
     const pairBrainFirst = pairBrainFirstApplies(pairContext.ruleId);
     const pairDirection = buildPairDirection(pairContext, {
@@ -5576,15 +5576,15 @@ async function handleGenerateReply(req: NextRequest) {
       }
       // next_steps も同じ扱い。実測（198会話・全574ステップ）で 119件（20.7%）が AIX の操作手順で、
       //   実送信12,000通に AIX 操作語は0通＝お客様向けの文には一切出ない物がそのまま素材に渡っていた。
-      const stepGuard = buildAixTerritoryGuard(brainMeta.next_steps ?? []);
-      if (brainMeta.next_steps?.length && brainLocalFresh) {
-        lines.push(`- 予定ステップ: ${brainMeta.next_steps.join(" / ")}`);
-        lines.push(`  → 今回の返信で実行するのは Step1（${brainMeta.next_steps[0]}）のみ。Step2以降の内容（テンプレ送付・申込誘導・見積提示等）を今回の本文に先取りして書かないこと（フェーズ先走り禁止）`);
+      const nsW = stepsForWriter(brainMeta.next_steps, noUnasked.asked, noUnaskedDirectionOn() && noUnaskedPromiseOn()), stepGuard = buildAixTerritoryGuard(nsW); // 2026-12-16 作業員W4（REPLY_NO_UNASKED_PROMISE_DIRECTION 既定 off）: 答えるだけの番は頼まれていない約束のステップを書き手に渡さない
+      if (nsW.length && brainLocalFresh) {
+        lines.push(`- 予定ステップ: ${nsW.join(" / ")}`);
+        lines.push(`  → 今回の返信で実行するのは Step1（${nsW[0]}）のみ。Step2以降の内容（テンプレ送付・申込誘導・見積提示等）を今回の本文に先取りして書かないこと（フェーズ先走り禁止）`);
         lines.push(`  → ⛔ 予定ステップは**スタッフの作業手順**であって本文の素材ではない。「AIXボタンを押す」「カレンダーで確認する」等の社内・AIX の操作はお客様向けの文に一切書かない（実送信12,000通中0通）`);
         if (stepGuard) lines.push(stepGuard);
-      } else if (brainMeta.next_steps?.length) {
+      } else if (nsW.length) {
         // 2026-09-13 監査 抜け3: 古い判断・省略の Step1 は前の発言への次の一手。「今回実行する」とは指示しない（先走りの禁止だけ残す）
-        lines.push(`- 予定ステップ（前回の分析時点・参考）: ${brainMeta.next_steps.join(" / ")} → 今回の返信は最新メッセージへの応答を優先し、Step2以降の内容（テンプレ送付・申込誘導・見積提示等）を先取りして書かないこと`);
+        lines.push(`- 予定ステップ（前回の分析時点・参考）: ${nsW.join(" / ")} → 今回の返信は最新メッセージへの応答を優先し、Step2以降の内容（テンプレ送付・申込誘導・見積提示等）を先取りして書かないこと`);
         if (stepGuard) lines.push(stepGuard);
       }
       // TPO判定・effective制御値は tpoGuidanceNote（IIFE外・brainMeta有無に依存しない独立ブロック）へ移動（2026-09-08）

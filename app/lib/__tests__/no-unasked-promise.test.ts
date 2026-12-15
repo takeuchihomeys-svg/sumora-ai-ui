@@ -4,6 +4,7 @@
 import {
   noUnaskedPromiseOn, customerAskedKinds, promiseKindsOfTopic, answerOnlyTurn, dropUnaskedPromiseTopics,
   applyNoUnaskedPromise, demoteUnaskedPromiseAsks, noUnaskedPromiseForWriter, noUnaskedPromiseNote,
+  noUnaskedDirectionOn, stripUnaskedPromiseClauses, stepsForWriter, directionForWriter,
 } from "../no-unasked-promise";
 
 let pass = 0, fail = 0;
@@ -102,5 +103,42 @@ t("「301号室の広さは管理会社に確認」は約束の種類なし（�
   t("off: 本質も話題もそのまま", r2.topics.length === 1 && r2.note === null && tc2.asks[0].route === "promise");
 }
 
+
+// 2026-12-16 作業員W4（統括役の案1）: 方向の文と予定ステップ（w4-nup-ans-on1 q629・会話 f7deb105 のブレインの出力そのまま）
+console.log("方向の文・予定ステップ");
+{
+  const DIR = "築年数の事実を物件資料で確認して答え、古い場合は新しめの物件も探す約束をして不安を解消する";
+  const STEPS = ["Step1: パシフィックリゾン小阪202号室の築年数を物件資料で確認する", "Step2: 築年数の事実を返信する", "Step3: 不安が続く場合、新しめの物件を条件に加えてピックアップする約束をする"];
+  const IN = { customerText: "結構古くないですか？😭😭" };
+  t("スイッチ既定 off", noUnaskedDirectionOn({}) === false && noUnaskedDirectionOn({ REPLY_NO_UNASKED_PROMISE_DIRECTION: "on" }) === true);
+  const s = stripUnaskedPromiseClauses(DIR, new Set());
+  t("q629: 約束の句だけ外す", s.text === "築年数の事実を物件資料で確認して答え" && s.dropped.length === 1, String(s.text));
+  t("頼まれた種類は残す", stripUnaskedPromiseClauses(DIR, new Set(["pickup"])).text === DIR);
+  t("約束の句が無い文はそのまま", stripUnaskedPromiseClauses("家賃の相場を答える。", new Set()).text === "家賃の相場を答える。");
+  t("全部が約束なら null", stripUnaskedPromiseClauses("新たにピックアップしてお送りする旨を伝える", new Set()).text === null);
+  t("見積の約束は見積を聞いた時だけ残す", stripUnaskedPromiseClauses("相場を答え、御見積書を作成しお送りする", new Set(["estimate"])).dropped.length === 0 && stripUnaskedPromiseClauses("相場を答え、御見積書を作成しお送りする", new Set()).text === "相場を答え");
+  t("directionForWriter on: q629 の方向から約束を外す", directionForWriter({ on: true, direction: DIR, input: IN }) === "築年数の事実を物件資料で確認して答え");
+  t("directionForWriter off: 元のまま", directionForWriter({ on: false, direction: DIR, input: IN }) === DIR);
+  t("探す依頼の番は外さない", directionForWriter({ on: true, direction: DIR, input: { customerText: "古いですね、もっと新しいの探してもらえますか？" } }) === DIR);
+  t("問いでない番は外さない", directionForWriter({ on: true, direction: DIR, input: { customerText: "古いのはちょっと嫌です" } }) === DIR);
+  t("言い直し（約束済み）が話題にあれば外さない", directionForWriter({ on: true, direction: DIR, restateTexts: ["約束済みのピックアップを出来次第お送り"], input: IN }) === DIR);
+  // 30日の当て（本番の方向の文・予定ステップ）で目で読んで直した所
+  t("#18627 家探し（名詞）は約束に数えない＝答えの句を残す", stripUnaskedPromiseClauses("東京の家探しのご相談可否を会社の事実で答え、4月の異動の見込みを受け止め、大阪のお部屋探しも引き続きサポートする", new Set()).dropped.length === 0);
+  t("#21828 句の後ろの「と」を落とす", stripUnaskedPromiseClauses("3月入居なら先に契約せず、入居の約1ヶ月前頃にお申込み頂く流れと、時期が来たら初期費用を抑えたお部屋をお送りする旨を伝え", new Set()).text === "3月入居なら先に契約せず、入居の約1ヶ月前頃にお申込み頂く流れ");
+  t("#18487 再検索のステップも外す", stepsForWriter(["Step1（今すぐ）: 築浅・新築中心でリアプロ/itandiを再検索", "Step2: 候補が揃ったらAIX【物件ピックアップした】で送付"], [], true).length === 0);
+  t("#19972 ステップの中の答えの句は残す", (() => { const w = stepsForWriter(["Step1（今すぐ）: 淀川区の相場に答え、旭区×都心寄り×1DK×家賃6.3万以下×2階以上×築浅でChrome拡張を使って再検索する", "Step2: AIX【物件ピックアップした】で送付する"], [], true); return w.length === 1 && w[0] === "Step1（今すぐ）: 淀川区の相場に答え"; })());
+  t("#19935 地名の後の「あったりしますか」は探す依頼", directionForWriter({ on: true, direction: DIR, input: { customerText: "都島区はあったりしますか？そこは家賃相場高いですかね？" } }) === DIR);
+  t("null の方向はそのまま", directionForWriter({ on: true, direction: null, input: IN }) === null);
+  const w = stepsForWriter(STEPS, [], true);
+  t("予定ステップ: Step3 だけ外す", w.length === 2 && w[0] === STEPS[0] && w[1] === STEPS[1]);
+  t("予定ステップ: 当たらない番（asked=null）は元のまま", stepsForWriter(STEPS, null, true).length === 3);
+  t("予定ステップ: off は元のまま", stepsForWriter(STEPS, [], false).length === 3);
+  t("予定ステップ: 頼まれた種類は残す", stepsForWriter(STEPS, ["pickup"], true).length === 3);
+  t("予定ステップ: null は空", stepsForWriter(null, [], true).length === 0);
+  const tc = { asks: [] as never[] };
+  const r = noUnaskedPromiseForWriter({ on: true, topics: ["直接回答 or 対象を復唱した確認宣言"], turnContract: tc, input: IN });
+  t("書き手の口: applied の番は asked を返す（予定ステップの絞りに使う）", Array.isArray(r.asked) && r.asked.length === 0 && r.note !== null);
+  t("書き手の口: off は asked=null", noUnaskedPromiseForWriter({ on: false, topics: [], turnContract: null, input: IN }).asked === null);
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);
