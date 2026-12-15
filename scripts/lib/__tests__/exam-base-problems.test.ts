@@ -29,9 +29,14 @@ t("基準で 465→6 は断る", (baseShrinkRefusal(wt, 465, 6, {}) ?? "").inclu
 t("基準で減らない（同じ・増える）は通す", baseShrinkRefusal(wt, 465, 465, {}) === null && baseShrinkRefusal(wt, 6, 10, {}) === null);
 t("基準でない作業ツリーは減っても通す", baseShrinkRefusal("C:\\Users\\x\\sumora-ai-ui\\.claude\\worktrees\\w4-x", 465, 4, {}) === null);
 
+// spec も同じ形: 同じ id は依頼の正解が勝つ（12/15 夜の q565 の正解の書き換え）
+const specBase = [{ id: "q565", accept: ["AIX:property_check_result"] }, { id: "q001", accept: ["返信"] }];
+const sm = mergeBaseProblems(specBase, [{ id: "q565", accept: ["AIX:property_check_result/sent_equipment"] }]);
+t("spec: 新しい正解は依頼が勝つ・ほかは残る", sm.merged.length === 2 && sm.merged[0].accept[0] === "AIX:property_check_result/sent_equipment" && sm.merged[1].id === "q001");
+
 // 配線（コードの文がある＝静かに外れない）
 const src = (f: string) => readFileSync(join(__dirname, "..", "..", f), "utf8");
-t("prepareMainWorktree は問題を足すだけで写す", src("brain-exam.ts").includes("f === PROBLEMS_FILE && baseMergeOn() ? copyProblemsMerged(f, join(wt, f)) : copy(f)"));
+t("prepareMainWorktree は問題と spec を足すだけで写す", src("brain-exam.ts").includes('(f === PROBLEMS_FILE || f === "scripts/brain-exam/spec.json") && baseMergeOn() ? copyProblemsMerged(f, join(wt, f)) : copy(f)'));
 t("--rebuild は書く前に断りを見る", /baseShrinkRefusal\(process\.cwd\(\), prev\.size, out\.length\)[\s\S]{0,200}\n\s*writeFileSync\(PROBLEMS_FILE, JSON\.stringify\(out, null, 1\)\)/.test(src("brain-exam-add.ts")));
 
 console.log(`exam-base-problems: ${pass} pass / ${fail} fail`);
