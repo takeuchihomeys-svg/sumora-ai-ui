@@ -16,6 +16,12 @@
 //   - 「できれば・出来れば・なるべく」の付いた NG は soft（あれば良い）＝点を引く NG にはしない。
 //   - 「〜なし」（敷礼なし・保証人なし）で NG の印が無い物は、お客様の希望（向きが逆）＝NG にしない。
 //   - 文が1つも無い時は判断しない（grounded=null・呼ぶ側は今のまま効かせる）。
+//   - 2026-12-15 作業員W2（統括役・(a) 群の目読み 30人中12人の誤り）: お客様の文に核の語が見つからない（no_root）だけでは落とさない（grounded=null＝効かせる）。
+//     NG の多くはヒアリングの用紙・電話・スタッフの書き取りから来ていてお客様の文に出ない（「収納が少ない物件」「面積が狭い物件」「1K（狭いため）」「築年数が古い物件はNG」
+//     「バス利用不可」・保証会社の滞納歴）。落とすのは向きが逆（wish_polarity）・できれば（soft）・重なり（同じ核の節の2つ目）だけ。
+//     向きが逆の読みを足した: 節の札 [不要]／[希望]・「〜OK」「〜でも可」「〜見たい」「〜での入居」で終わる節・「ペット無／飼育なし」・
+//     お客様がその語を受け入れた（でもいい・なくても）／望んだ（希望・欲しい・指定）文・木造NG にお客様の「アパート」（cr029）。
+//     言っていないだけの「ワンルーム」（cr037）は今後は効かせる（見分ける材料が無い＝落とすと本当の NG も落ちる）
 
 import { strengthOf } from "./condition-tiers";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
@@ -103,7 +109,7 @@ export function groundNgPoints(ngPoints: string | null | undefined, customerText
       return { clause, core, grounded: false, via: "wish_polarity" };
     }
     // 「ペットなし」（飼っていない）を「ペット不可」の NG にした物は向きが逆（実物 ch006）
-    if (/^ペット/.test(core) && cc.some((c) => /^ペット(?:は)?(?:なし|無し|不要|いない|飼わない)$/.test(c))) {
+    if (/^ペット/.test(core) && cc.some((c) => /^ペット(?:は)?(?:なし|無し|無|不要|いない|飼わない)$/.test(c))) {
       return { clause, core, grounded: false, via: "wish_polarity", evidence: cc.find((c) => /^ペット/.test(c)) };
     }
     // 1階NG ⇔ 2階以上（竹内さんの決め 12/02）
@@ -112,7 +118,7 @@ export function groundNgPoints(ngPoints: string | null | undefined, customerText
       if (f1) return SOFT_RE.test(f1) ? { clause, core, grounded: false, via: "soft", evidence: f1 } : { clause, core, grounded: true, via: "customer_ng", evidence: f1 };
       const f2 = cc.find((c) => (floorMinOf(c) ?? 0) >= 2); // 2026-12-12 作業員N: 「3階以上」「2階から上」「最低5階」も 1階NG の芯
       if (f2) return { clause, core, grounded: true, via: "floor_min", evidence: f2 };
-      return { clause, core, grounded: false, via: "no_root" };
+      return { clause, core, grounded: null, via: "no_root" };
     }
     // 「4階以上NG」⇔「3階以下」
     const up = core.match(/^(\d)\s*階以上$/);
@@ -149,7 +155,7 @@ export function groundNgPoints(ngPoints: string | null | undefined, customerText
       if (was.length) return { clause, core, grounded: false, via: "soft", evidence: was[0] };
     }
     // 2026-12-12 作業員N: 1字の地名（「堺エリアNG」→「堺」・お客様「堺はなしですね」）は漢字1字だけ通す
-    if (core.length < 2 && !/^[一-龯]$/.test(core)) return { clause, core, grounded: false, via: "no_root" };
+    if (core.length < 2 && !/^[一-龯]$/.test(core)) return { clause, core, grounded: null, via: "no_root" };
     const isNg = (c: string) => !ACCEPT_RE.test(c) && (strengthOf(c)?.strength === "ng" || NG_MARK_RE.test(c.replace(core, "")));
     // 2026-12-12 作業員N:「西天満より北」⇔「西天満より上」（地図の北＝上・南＝下の言い方）
     const cores = [core, ...(/より[北南]/.test(core) ? [core.replace(/より北/, "より上").replace(/より南/, "より下")] : [])].map((x) => x.replace(/の$/, ""));
@@ -158,18 +164,40 @@ export function groundNgPoints(ngPoints: string | null | undefined, customerText
     // 2026-12-12 作業員N: 改行で切れた続き（「神崎川はすんでましたが\n不便だったので」）は、1通の中の隣り合う2行を1つにして見る
     const linePairs = texts.flatMap((x) => { const ls = nf(x).split(/\n/).map((l) => stripLabel(l.trim()).trim()).filter(Boolean); return ls.slice(1).map((l, i) => `${ls[i]} ${l}`); });
     const hit = cc.find((c) => has(c) && isNgAny(c)) ?? customerSentences(texts).find((c) => has(c) && isNgAny(c)) ?? linePairs.find((c) => has(c) && isNgAny(c));
-    if (!hit) return { clause, core, grounded: false, via: "no_root" };
+    if (!hit) {
+      // 2026-12-15 作業員W2: 芯が無いだけでは落とさない。向きが逆と読める時だけ落とす（上の決まり）
+      const bare = nf(clause).replace(/[([][^)\]]*[)\]]/g, "").trim();
+      if (/\[(?:不要|希望)\]/.test(nf(clause)) || /(?:OK|(?:でも|なら)可|でもいい|見たい|での入居)$/i.test(bare)) return { clause, core, grounded: false, via: "wish_polarity" };
+      if (/^ペット(?:の)?(?:飼育)?(?:は)?(?:なし|無し|無|不要|いない|飼わない)$/.test(core)) return { clause, core, grounded: false, via: "wish_polarity" };
+      const all = [...cc, ...customerSentences(texts)];
+      const acc = all.find((c) => (has(c) || (!!baseNashi && c.includes(baseNashi))) && (ACCEPT_RE.test(c) || /(?:なく|無く|じゃなく|でなく)ても/.test(c)));
+      if (acc) return { clause, core, grounded: false, via: "wish_polarity", evidence: acc };
+      const want = all.find((c) => has(c) && /希望|欲しい|ほしい|がいい|が良い|指定/.test(c) && !cores.some((k) => NG_MARK_RE.test(c.replace(k, ""))));
+      // 「スライドドアではない方が良い」（615be271）は打ち消しの望み＝向きは合っていて和らげ（soft）。「〜が希望」だけが向きが逆
+      if (want) return /(?:では|じゃ)?ない方が|(?:では|じゃ)ない(?:のが|ほうが)/.test(want) ? { clause, core, grounded: false, via: "soft", evidence: want } : { clause, core, grounded: false, via: "wish_polarity", evidence: want };
+      const apt = core === "木造" ? cc.find((c) => /アパート/.test(c) && !NG_MARK_RE.test(c.replace(/アパート/g, ""))) : undefined;
+      if (apt) return { clause, core, grounded: false, via: "wish_polarity", evidence: apt };
+      return { clause, core, grounded: null, via: "no_root" };
+    }
     if (SOFT_RE.test(hit) && !/絶対|必須|必ず/.test(hit)) return { clause, core, grounded: false, via: "soft", evidence: hit };
     return { clause, core, grounded: true, via: "customer_ng", evidence: hit };
   });
+}
+
+/** 重なりの鍵（かっこを外した核から助詞・「物件」「部屋」を除く）: 「築年数が古い物件はNG」と「築年数が古い物件」・「〜駅に通いやすい場所」と「〜駅通いやすい場所」 */
+export function dupKeyOf(clause: string): string {
+  return ngCore(clause).replace(/(?:の)?(?:物件|部屋)$/, "").replace(/[にはがのをで\s]/g, "");
 }
 
 /** 効かせてよい NG の欄（芯ありだけ・判断しない時は元のまま）。スイッチ NG_POINTS_GROUNDED（既定 off）で呼ぶ側が使う */
 export function groundedNgPoints(ngPoints: string | null | undefined, customerTexts: ReadonlyArray<string | null | undefined>): string | null {
   if (!ngPoints) return null;
   const g = groundNgPoints(ngPoints, customerTexts);
-  if (g.every((x) => x.grounded === null)) return ngPoints;
-  const kept = g.filter((x) => x.grounded === true).map((x) => x.clause);
+  if (g.every((x) => x.via === "no_text")) return ngPoints;
+  // 2026-12-15 作業員W2: 判断しない節（no_root）も残す・同じ核の節の2つ目（重なり）は落とす。何も落ちない時は元の書き方のまま返す
+  const seen = new Set<string>();
+  const kept = g.filter((x) => x.grounded !== false).filter((x) => { const k = dupKeyOf(x.clause); if (!k) return true; if (seen.has(k)) return false; seen.add(k); return true; }).map((x) => x.clause);
+  if (kept.length === g.length) return ngPoints;
   return kept.length ? kept.join("、") : null;
 }
 

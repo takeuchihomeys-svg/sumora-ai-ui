@@ -46,9 +46,12 @@ export const LOOSE_HINT: Partial<Record<EquipKey, RegExp[]>> = {
 const WASHBASIN_WORD = [/シャンプードレッサー/, /洗髪洗面化粧台/, /洗面化粧台/, /洗面台/];
 const BATH_TOILET_SEPARATE = [/バス・?トイレ別/, /風呂・?トイレ別/, /バストイレ別/, /トイレ・?バス別/, /セパレート/];
 const THREE_UNIT = /3点ユニット|3点式ユニット|バス・?トイレ(?:一緒|同室)|トイレ同室/;
+// 2026-12-15 作業員W2（統括役・(a) 群の目読み）: 「洗面台(浴室内)＋バス・トイレ別」（2点ユニット＝洗面台が浴室の中）が独立洗面台に上がっていた（30日 14件・#163817・#173477・#194042 ほか）。
+//   浴室の中の洗面台は独立洗面台ではない。3点ユニットと同じく上げない（記載なしのまま＝確かめる番）。「洗髪洗面化粧台」と並んでも食い違うので上げない（#213603）
+const WASHBASIN_IN_BATH = /洗面(?:台|化粧台)?\((?:浴室|バス(?:ルーム)?|風呂)内?\)|洗面台?付き?(?:の)?ユニットバス|[2二]点(?:式)?ユニット/;
 export function washbasinOfSeparation(raw: string | null | undefined, bathToilet?: EquipFact | null): EquipFact | null {
   const scope = scopeOf(raw);
-  if (!scope || THREE_UNIT.test(scope) || bathToilet?.status === "ng") return null;
+  if (!scope || THREE_UNIT.test(scope) || WASHBASIN_IN_BATH.test(scope) || bathToilet?.status === "ng") return null;
   const w = firstPlainHit(scope, WASHBASIN_WORD);
   const sep = bathToilet?.status === "ok" ? bathToilet.evidence : firstPlainHit(scope, BATH_TOILET_SEPARATE);
   return w && sep ? { status: "ok", evidence: `${w}＋${sep}` } : null;

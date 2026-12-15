@@ -66,13 +66,24 @@ function rentBasisBare(t: string): RentBasis | null {
 
 /** 画像・動画・ファイルの書き起こしの通（受信の所が「[画像] …」の形で text に入れる） */
 export const MEDIA_TRANSCRIPT_RE = /^\s*\[(?:画像|動画|ファイル|スタンプ)\]/;
+/** 書き起こしの中でもお客様の上限と読める言い方（込みの見出しから30字の内） */
+const MEDIA_LIMIT_WORD_RE = /まで|以内|以下|前後|くらい|ぐらい|程度|予算/;
 /** ① 家賃の上限の含む物（新しい通ほど優先・最後に言った物）。opts.bareUnits は CONDITION_TIERS_BARE_UNITS と同じ読み（上の説明） */
 export function rentBasisOf(texts: readonly string[], opts?: { bareUnits?: boolean }): RentBasis | null {
   if (opts?.bareUnits) {
     let o: RentBasis | null = null;
     // 2026-12-12 作業員N（夜の当て直し・統括役）: お客様が送った画像の書き起こし（「[画像] 【物件の画面…】…家賃管理費込み96,000円」・7822e109 11/17）は
     //   こちらの文や物件の値段を写した物＝お客様の家賃の上限ではない。単位の無い数も読む bareUnits の時だけ外す（off の読みは変えない）
-    for (const raw of texts) { if (MEDIA_TRANSCRIPT_RE.test(raw)) continue; const r = rentBasisBare(normalizeMoneyText(N(raw))); if (r) o = r; }
+    // 2026-12-15 作業員W2（統括役・(a) 群の目読み）: お客様の条件のメモの画像（3d2b1f6a 10/28「[画像] 【種類不明】…家賃\n管理費込み約7万まで…」）は
+    //   お客様の上限そのもの。off は7万と読めていたのに on で金額ごと消えていた。書き起こしでも上限の言い方（まで・以内・以下・前後・くらい・程度・予算）が
+    //   込みの見出しのすぐ後ろにある時だけ読む（物件の画面の「家賃管理費込み96,000円」には上限の言い方が無い＝今まで通り外す）
+    for (const raw of texts) {
+      const media = MEDIA_TRANSCRIPT_RE.test(raw);
+      const r = rentBasisBare(normalizeMoneyText(N(raw)));
+      if (!r) continue;
+      if (media && !(r.amountMan != null && MEDIA_LIMIT_WORD_RE.test(r.quote))) continue;
+      o = r;
+    }
     return o;
   }
   let out: RentBasis | null = null;
