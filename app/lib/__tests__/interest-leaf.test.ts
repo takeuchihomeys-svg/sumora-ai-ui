@@ -71,6 +71,7 @@ ok("ctx なし（今まで通りの呼び方）は変わらない", normalizeMin
 // 2026-12-11 作業員C: 材料の印（葉の根拠がある番だけ interest_leaf・無ければ付かない）
 { const mm: Record<string, number> = {}; const fm: { il?: string } = {}; routeEvidenceMarks(["葉:show.cost"], mm, fm); ok("印: 葉の根拠で interest_leaf と il", mm.interest_leaf === 1 && fm.il === "show.cost", { mm, fm }); }
 { const mm: Record<string, number> = {}; const fm: { il?: string } = {}; routeEvidenceMarks(["次の一手を番で選び直し: x"], mm, fm); ok("印: 葉の根拠が無ければ interest_leaf は付かない", !("interest_leaf" in mm) && mm.route_next_by_turn === 1 && fm.il === undefined, { mm, fm }); }
+{ const mm: Record<string, number> = {}; const fm: { il?: string } = {}; routeEvidenceMarks(["次の一手を番で選び直す候補（影）:cost_estimate"], mm, fm); ok("印: 影の候補は route_next_by_turn_shadow だけ（on の印は付けない）", mm.route_next_by_turn_shadow === 1 && !("route_next_by_turn" in mm), { mm }); }
 
 // 2026-12-11 作業員C: 心の読みの葉の印（on で葉を作った番だけ mindset_gap_leaf・off は付かない）
 { const mm: Record<string, number> = {}; normalizeMindset(raw, { turnText: "x", env: { MINDSET_GAP_NEAR_ONLY: "on" }, marks: mm }); ok("印: on は mindset_gap_leaf", mm.mindset_gap_leaf === 1, mm); }
