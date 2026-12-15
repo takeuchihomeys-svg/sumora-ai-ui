@@ -135,8 +135,40 @@ export function isAixCardMetaStale(meta: unknown, lastCustomerAt: string | null 
   return c > a;
 }
 /** aix/action の口: off・対象外の AIX・材料が無い・古い判断の時は "" */
-export function aixReadCardFirstNote(meta: unknown, action: string, env: Env = typeof process !== "undefined" ? process.env : {}, opts: { lastCustomerAt?: string | null } = {}): string {
+/**
+ * 2026-12-15 作業員W1（#827 の足りない物 c・統括役の頼み・根本の②「材料が届いていない」）: 物件確認した の1通目に、記録に目的・中期が無い時だけ
+ *   2通目の AIX_READ_CARD_AIMS_LIVE と同じ作り方（trailingCustomerText → turn-aims-after.turnAimsForAixCard）で目的と中期をその場で作って札に載せる。
+ *   12/01〜の 物件確認した の1通目の写し5問で、札の材料（turn_aims_after・main_point・aix_read_src）を持つ番は 0＝札が空になっていた（本番も AIX の番は目的・中期を作らない）。
+ *   古い判断（isAixCardMetaStale）の時は判断を捨て、最後のお客様の連投から作った目的・中期だけを渡す（その場で作る物は今の番の物＝古くならない）。
+ *   費用: 作る所は LLM を呼ばない（turnAimsForAixCard＝正規表現で細かい状態を当てる決まった計算・TURN_AIMS_AFTER が off なら作らない）＝1通あたり 0 円。
+ *     増えるのは1通目の文を書く LLM への入力の札の行だけ（目的30字＋中期40字＋見出しと但し書き ≒ 230字 ≒ 約200トークン・キャッシュの外）。
+ *     12/01〜の本番の 物件確認した の1通目（llm_usage_logs・action=property_check_result）は claude-sonnet-5-5 が 56回・deepseek-v4-pro が 12回。
+ *     llm-price の単価で: Sonnet 5.5（入力 $2/100万）＝1通 約 $0.0004（約0.06円）／DeepSeek pro（キャッシュ外 $0.66/100万・混む時間は2倍）＝約 $0.00013（約0.02〜0.04円）。150円/ドル。
+ *   スイッチ AIX_READ_CARD_FIRST_AIMS_LIVE（段で読む・既定 off）。AIX_READ_CARD_FIRST が on の時だけ効く。印 aix_card_first_aims_live。
+ */
+export const aixReadCardFirstAimsLiveOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("AIX_READ_CARD_FIRST_AIMS_LIVE", env, STAGE_OFF);
+/** 物件確認した の1通目では過ぎた段の目的（確認の約束） */
+export const FIRST_PAST_STAGE_AIM_RE = /確認の約束/;
+export type FirstCardOpts = { lastCustomerAt?: string | null; /** AIMS_LIVE の元（呼ぶ側が trailingCustomerText で作る・スイッチが off なら渡さなくてよい） */ liveCustomerText?: string | null; /** 試験用 */ liveAims?: CardOpts["liveAims"] };
+/** 1通目の札の材料（札を作る前の形・印と試験で使う） */
+export function aixReadCardFirstInput(meta: unknown, env: Env = typeof process !== "undefined" ? process.env : {}, opts: FirstCardOpts = {}): { meta: MetaIn; cardOpts: CardOpts } | null {
+  const stale = isAixCardMetaStale(meta, opts.lastCustomerAt);
+  const live = aixReadCardFirstAimsLiveOn(env) ? String(opts.liveCustomerText ?? "").trim() : "";
+  if (stale && !live) return null;
+  // 確認の約束の段の目的（持ち込みの空きの問い＝brought_vacancy「募集状況の確認の約束」）は、物件確認した（確認の結果を送る番）では過ぎた段＝渡さない。
+  //   写し5問の当てで 2問がこの形（お客様の「埋まってますか」＋URL）だった。結果の番の目的を推測で作らない＝その時は札に目的・中期を載せない
+  const base = opts.liveAims ?? turnAimsForAixCard;
+  const liveAims: CardOpts["liveAims"] = (t) => { const r = base(t); return r && FIRST_PAST_STAGE_AIM_RE.test(String(r.turnAim ?? "")) ? null : r; };
+  return { meta: stale ? null : ((meta ?? null) as MetaIn), cardOpts: { liveCustomerText: live || null, liveAims } };
+}
+export function aixReadCardFirstNote(meta: unknown, action: string, env: Env = typeof process !== "undefined" ? process.env : {}, opts: FirstCardOpts = {}): string {
   if (!AIX_READ_CARD_FIRST_ACTIONS.has(action) || !aixReadCardFirstOn(env)) return "";
-  if (isAixCardMetaStale(meta, opts.lastCustomerAt)) return "";
-  return aixBrainReadCard((meta ?? null) as MetaIn).trim();
+  const inp = aixReadCardFirstInput(meta, env, opts);
+  if (!inp) return "";
+  return aixBrainReadCard(inp.meta, inp.cardOpts).trim();
+}
+/** 印: 1通目の札にその場で作った目的・中期が載ったか */
+export function aixReadCardFirstLiveUsed(meta: unknown, env: Env | undefined, opts: FirstCardOpts, card: string): boolean {
+  const inp = aixReadCardFirstInput(meta, env, opts);
+  return !!inp && !!card && cardLiveAimsUsed(inp.meta, inp.cardOpts, card);
 }
