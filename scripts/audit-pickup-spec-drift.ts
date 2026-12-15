@@ -88,7 +88,7 @@ function selfTest() {
     const genAt = g?.created_at ?? sent?.created_at ?? null;
     if (!genAt) { noText++; continue; }
     const H = (hist ?? []) as Hist[];
-    const atCmd = rowAt(pc as Record<string, unknown>, H, c.created_at), atGen = rowAt(pc as Record<string, unknown>, H, genAt);
+    const atCmd = rowAt(pc as unknown as Record<string, unknown>, H, c.created_at), atGen = rowAt(pc as unknown as Record<string, unknown>, H, genAt);
     const spec = buildPickupSearchSpec({ customerId: pcId, row: atCmd as SpecRow, override: (c.payload?.search_override ?? null) as never, history: H.filter((h) => h.created_at <= c.created_at) as never, nowIso: c.created_at });
     const diff = specFieldDiff(atCmd, atGen);
     const mg = g?.generated_text ? specTextMismatch(spec, g.generated_text) : [];
