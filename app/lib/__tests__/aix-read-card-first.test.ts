@@ -42,7 +42,9 @@ t("aix/action は最後のお客様の時刻を渡し・届いた番に印", () 
   const src = readFileSync("app/api/aix/action/route.ts", "utf8");
   assert.match(src, /aixCardFirstOpts = \{ lastCustomerAt: lastCustomerMsg\?\.rawCreatedAt \?\? null,/);
   assert.match(src, /aixReadCardFirstNote\(aixBrainMeta, String\(action \?\? ""\), process\.env, aixCardFirstOpts\)/);
-  assert.match(src, /if \(aixReadCardFirst\) \{ noteWriterMark\("aix_read_card_first"\)/);
+  // 2026-12-16 W1: 印は札が書き手の材料に入った所（aixCardFirstReach）で1回だけ。作った所では付けない
+  assert.match(src, /if \(!aixCardFirstMarked\) \{[\s\S]{0,80}noteWriterMark\("aix_read_card_first"\)/);
+  assert.doesNotMatch(src, /if \(aixReadCardFirst\) \{ noteWriterMark\(/);
 });
 t("印の表に AIX_READ_CARD_FIRST（#827・aix）", () => { assert.deepEqual(SWITCH_WRITER_MARK.AIX_READ_CARD_FIRST, { mark: "aix_read_card_first", path: "aix", ledger: 827 }); });
 

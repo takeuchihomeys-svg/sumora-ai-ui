@@ -49,7 +49,7 @@ const read = (p: string) => readFileSync(join(__dirname, "..", "..", "..", p), "
     ["app/api/aix-template-generate/route.ts", /if \(secondGapLine\) noteWriterMark\("second_link"\)/],
     ["app/api/aix-template-generate/route.ts", /if \(rr\.reread\) noteWriterMark\("second_reread"\)/],
     ["app/api/aix-template-generate/route.ts", /if \(card\) \{ noteWriterMark\("aix_read_card"\)/],
-    ["app/api/aix/action/route.ts", /if \(aixReadCardFirst\) \{ noteWriterMark\("aix_read_card_first"\)/],
+    ["app/api/aix/action/route.ts", /if \(!aixCardFirstMarked\) \{[\s\S]{0,80}noteWriterMark\("aix_read_card_first"\)/], // 12/16 W1: 札が書き手の材料に入った所で付ける
     ["app/api/aix/action/route.ts", /noteWriterMark\("aix_card_first_aims_live"\)/],
     ["app/lib/second-message-scene.ts", /if \(ng\.length && recommendSecondWishNgEnabled\(\)\) noteWriterMark\("second_wish_ng"\)/],
     ["app/lib/two-message-plan.ts", /if \(shape\) noteWriterMark\("two_msg_tpl"\)/],
