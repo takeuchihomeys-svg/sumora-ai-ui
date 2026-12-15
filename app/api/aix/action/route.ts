@@ -5,7 +5,7 @@ import { followupRevive1021Enabled, hasNewArrivalFact, composeFollowupText, sani
 // 2026-10-22 竹内さんの決定（4f027a6b・721d5cf3）: AIX のブレイン（実行の指揮官＋実行役＋確かめ）。AIX_BRAIN のボタンごとの切替（既定＝内覧日調整だけ）
 import { aixBrainEnabledFor } from "@/app/lib/aix-brain";
 import { staffInputsFromBody, pickerValueOf } from "@/app/lib/aix-brain-inputs";
-import { aixReadCardFirstNote } from "@/app/lib/aix-brain-read-card";
+import { aixReadCardFirstNote, aixReadCardFirstLiveUsed, aixReadCardFirstAimsLiveOn, trailingCustomerText } from "@/app/lib/aix-brain-read-card";
 import { buildOccupantMgmtInfo, ensureOccupantCondition, isOccupantPolicy, occupantFormat, OCCUPANT_RULES } from "@/app/lib/aix-occupant-picker";
 import { buildHoldMgmtInfo, buildFloorMgmtInfo, holdFormat, floorFormat, HOLD_RULES, FLOOR_RULES, isHoldResult, ensureHoldResult, ensureFloorColor } from "@/app/lib/aix-hold-floor-picker";
 import { composeSentEquipmentText, parseSentEquipmentItems, sentEquipmentInputError } from "@/app/lib/aix-sent-equipment";
@@ -2055,8 +2055,9 @@ async function handleAction(request: NextRequest): Promise<Response> {
     ].filter(Boolean).join("\n");
     if (aixContractNote) console.log(JSON.stringify({ tag: "aix:brain-contract", action, conversationId, len: aixContractNote.length }));
     // 2026-12-10 作業員D（#827）: 物件確認した の1通目にもブレインの読みの札（AIX_READ_CARD_FIRST・既定 off・aix-brain-read-card.aixReadCardFirstNote）。確認の結果・金額は入力のまま
-    const aixReadCardFirst = aixReadCardFirstNote(aixBrainMeta, String(action ?? ""), process.env, { lastCustomerAt: lastCustomerMsg?.rawCreatedAt ?? null }); // 12/15 W1: 古い判断は渡さない（2通目と同じ）
-    if (aixReadCardFirst) noteWriterMark("aix_read_card_first"); // 12/15 W1（#827）: 届いた番の印
+    const aixCardFirstOpts = { lastCustomerAt: lastCustomerMsg?.rawCreatedAt ?? null, liveCustomerText: aixReadCardFirstAimsLiveOn() ? trailingCustomerText(recentMsgArray as Array<{ sender?: string; text?: string }>) : null }; // 12/15 W1（#827 c）: 記録に目的・中期が無い時に最後のお客様の連投から作る元（AIX_READ_CARD_FIRST_AIMS_LIVE・既定 off）
+    const aixReadCardFirst = aixReadCardFirstNote(aixBrainMeta, String(action ?? ""), process.env, aixCardFirstOpts); // 12/15 W1: 古い判断は渡さない（2通目と同じ）
+    if (aixReadCardFirst) { noteWriterMark("aix_read_card_first"); if (aixReadCardFirstLiveUsed(aixBrainMeta, process.env, aixCardFirstOpts, aixReadCardFirst)) noteWriterMark("aix_card_first_aims_live"); } // 12/15 W1（#827）: 届いた番の印
     if (aixReadCardFirst) console.log(JSON.stringify({ tag: "aix:brain-read-card-first", action, conversationId, len: aixReadCardFirst.length }));
     // ブレインノートをプロンプトに注入（戦略系→制約系の順）
     const brainGuidanceNote = (() => {
