@@ -3,7 +3,7 @@
 //   文は 30日の当て（scripts/audit-prevaix-boundary-v2.ts）で見積の行が当たった本番の番のお客様の文（名前は伏せた・会話 id の頭8字）
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ESTIMATE_TURN_RE, estimateTurnNarrowText, prevAixEstimateNarrowOn } from "../aix-boundary";
+import { ESTIMATE_TURN_RE, estimateTurnNarrowText, prevAixEstimateNarrowOn, isCompetitorEstimateBargain } from "../aix-boundary";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
@@ -48,6 +48,23 @@ const KEEP = [
 ] as const;
 console.log("残す型（off でも on でも当たる）");
 for (const [n, s] of KEEP) t(n, off(s) && on(s), `off=${off(s)} on=${on(s)} 残り「${estimateTurnNarrowText(s)}」`);
+
+// 型 D（竹内さん 12/13 昼の答え・87ff68e1 10/20 の決定）: 他社の見積書（画像・リンク）を見せて安くなるかは返信（他社より抑えた見積の約束＋申込への背中押し）＝見積の行の番にしない
+const D_OUT = [
+  ["87ff68e1 の例（他社の見積書のリンク＋ここより頑張れたり＋安くなるなら決めます）", "〇〇マンション 302号室 賃料 72,000円 管理費 6,000円 見積書 https://lstep.app/xxxxxxxx こちらここより頑張れたりしませんか？😭😭😭😭もし安くなるなら決めます！"],
+  ["竹内さん 12/13 の問いの形（他社の見積書の画像＋この金額より安くなりますか）", "[画像] 【見積書・初期費用の明細】 御見積書 様 2026年11月9日 この度は、〇〇株式会社をご利用頂きまして有り難うございました。 この金額より安くなりますか？"],
+  ["37677382 の形（他社の見積書の画像＋もっと安くできますか）", "[画像] 【見積書・初期費用の明細】 御見積書 様 御契約完了までの払い込み、ならびに必要書類を下記の通り御準備きますようお願い申し上げます。 もっと安くできますか？"],
+  ["他社さんの見積もり＋値引き", "他社さんで出してもらった見積もりなんですけど、ここから値引きってできたりしますか？"],
+] as const;
+console.log("型 D: off では当たる・on では当たらない");
+for (const [n, s] of D_OUT) t(n, off(s) && !on(s) && isCompetitorEstimateBargain(s), `off=${off(s)} on=${on(s)}`);
+const D_KEEP = [
+  ["af78236a 見積書の画像だけ（安くなるかの問いが無い）は残す", "本日行って確認しました！ [画像] 【見積書・初期費用の明細】 賃用の概算計算書 作成日 2026/12/11 様 物件名称 〇〇 部屋番号 101号室"],
+  ["他社の物無しで「もっと安くなりますか」（こちらの見積の追い）は残す", "お見積もりありがとうございます。初期費用もっと安くなりますか？"],
+  ["他社の見積の話でも安くなるかを聞いていない（いくら）は残す", "他社の見積もりだと30万だったんですが、こちらだと初期費用いくらになりますか？"],
+] as const;
+console.log("型 D の外: off でも on でも当たる");
+for (const [n, s] of D_KEEP) t(n, off(s) && on(s) && !isCompetitorEstimateBargain(s), `off=${off(s)} on=${on(s)} D=${isCompetitorEstimateBargain(s)}`);
 
 console.log("当たらない文は on でも当たらない");
 t("内覧のお願い", !off("内覧お願いします") && !on("内覧お願いします"));

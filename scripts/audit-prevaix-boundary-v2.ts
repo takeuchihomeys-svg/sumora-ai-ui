@@ -11,7 +11,7 @@
 // 実行: npx tsx --env-file=.env.local scripts/audit-prevaix-boundary-v2.ts [--days=30] [--list]
 //   ⚠ 本番 DB の読み（会話ごとの文）＝夜だけ（22〜8時）。--anytime で外す
 import { createClient } from "@supabase/supabase-js";
-import { boundariesFor, boundaryExpect, prevAixOf, ESTIMATE_TURN_RE, estimateTurnNarrowText, type BoundaryFacts } from "../app/lib/aix-boundary";
+import { boundariesFor, boundaryExpect, prevAixOf, ESTIMATE_TURN_RE, estimateTurnNarrowText, isCompetitorEstimateBargain, type BoundaryFacts } from "../app/lib/aix-boundary";
 import { checkPromiseFlowOf, CHECK_PROMISE_RE } from "../app/lib/check-promise-flow";
 import { pickupPromiseFlowOf } from "../app/lib/pickup-promise-flow";
 import { analyzeSumoraForm } from "../app/lib/condition-format";
@@ -92,7 +92,7 @@ const PAIR: Record<string, string> = { estimate_vs_check_prev_none: "estimate_vs
     const lastEstAix = Math.max(0, ...aix.filter((a) => a.aix_type === "estimate_sheet" || a.aix_type === "property_check_result").map((a) => Date.parse(String(a.sent_at))));
     const estOpen = ms.some((m) => m.sender !== "customer" && !m.is_aix_generated && Date.parse(m.created_at) > lastEstAix && t - Date.parse(m.created_at) <= 21 * 864e5 && EST_PROMISE.test(String(m.text ?? "")));
     // PREVAIX_ESTIMATE_NARROW: 語の読みを今（wordOld）と狭めた物（wordNarrow）の両方で出す（env に依らず決まった正規表現で）
-    const wordOld = EST_WORD.test(burst), wordNarrow = EST_WORD.test(estimateTurnNarrowText(burst));
+    const wordOld = EST_WORD.test(burst), wordNarrow = !isCompetitorEstimateBargain(burst) && EST_WORD.test(estimateTurnNarrowText(burst)); // 型 D（87ff68e1）も
     const ctx = { checkScene, pickupScene, customerAsked: /[?？]|ですか|ますか|でしょうか|教えて/.test(burst), prevAixOn: true, prevAix, estimateTurn: wordOld || estOpen };
     {
       // 落とす数の見張り（行に関わらず全部の番）: スタッフが 見積書送る・物件確認した を押した番（実際の AIX か、次のお客様の発言までの AIX の文に見積）で、語の読みだけが今は当たり狭めると外れる番
