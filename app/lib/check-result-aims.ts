@@ -15,7 +15,7 @@ export const checkResultAimsOn = (env: Env = typeof process !== "undefined" ? pr
 
 export type CheckResultAim = { turnAim: string; midAim: string; kb: readonly string[] };
 
-/** 結果のピッカー（check_pattern の値）→ 目的・中期（竹内さんの決めがある物だけ） */
+/** 結果のピッカー（check_pattern の値）→ 目的・中期（竹内さんの決めがある物だけ・12/15 の答えの分は CHECK_RESULT_AIMS_1215） */
 export const CHECK_RESULT_AIMS: Readonly<Record<string, CheckResultAim>> = {
   // 募集していた: 持ち込みの部屋は「募集状況の確認＋最大限割引の御見積書」の両方を果たす（44fd05d5）。次は内覧へ（迷う時は内覧・成約の確率が上がる a8af7479）。
   //   内覧調整中に空きを送った後は、まず返信で「空いております・ご都合のよろしいお日にちを」→乗ってきたら AIX【内覧へ！】（233150cd）
@@ -31,19 +31,38 @@ export const CHECK_RESULT_AIMS: Readonly<Record<string, CheckResultAim>> = {
   mgmt_application_status: { turnAim: "申込の状況（何番手か）を伝える", midAim: "2番手なら並行で別の物件も探す（検討しますの番は空きを毎日確認＋すぐ連絡）", kb: ["ec4d5990", "5e6912d4", "fa3c2889", "d08bc127"] },
 };
 
-/** 表に無い結果（竹内さんの決めが設計知見に見つからない）＝竹内さんに聞く問い */
+/** 2026-12-15 竹内さんの答え（統括役経由・#827 c の2 の問い5つ）。設計知見 afd42bea・c3506046・73fac451・8891263c */
+export const CHECK_RESULT_AIMS_1215: Readonly<Record<string, CheckResultAim>> = {
+  // 専任 → 代わりの物件（募集なしの後と同じ向き）
+  exclusive: { turnAim: "専任物件で弊社からご紹介できないと伝える", midAim: "代わりの物件（良い1件なら物件オススメ・複数なら物件ピックアップ）", kb: ["afd42bea"] },
+  // お部屋止め（申込で押さえられる）→ すぐ申込の案内へ進めず、お客様の返事を待つ（乗ってきたら申込へ）。押さえられない時の決めはまだ無い＝行を作らない
+  "mgmt_room_hold:申込可能": { turnAim: "申込でお部屋を押さえられると伝える", midAim: "すぐ申込の案内へ進めず、お客様の返事を待つ（乗ってきたら申込へ）", kb: ["c3506046"] },
+  // 入居できる日 → 内覧へ
+  mgmt_move_in: { turnAim: "入居できる日を伝える", midAim: "内覧へ", kb: ["73fac451"] },
+  move_in_date: { turnAim: "入居できる日を伝える", midAim: "内覧へ", kb: ["73fac451"] },
+  // 条件の確認（ペット・設備・二人入居・駐車場）・費用や家賃の交渉 → 合う／下がった→内覧（内覧済みなら申込）・合わない／下がらない→代わりの物件
+  mgmt_pet: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["8891263c"] },
+  mgmt_equipment: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["8891263c"] },
+  mgmt_two_person: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["8891263c"] },
+  mgmt_parking: { turnAim: "条件の確認の結果を伝える", midAim: "条件が合えば内覧へ（内覧済みなら申込へ）・合わなければ代わりの物件", kb: ["8891263c"] },
+  mgmt_initial_cost: { turnAim: "交渉の結果を伝える", midAim: "下がったら内覧へ（内覧済みなら申込へ）・下がらなければ代わりの物件", kb: ["8891263c"] },
+  mgmt_rent_negotiation: { turnAim: "交渉の結果を伝える", midAim: "下がったら内覧へ（内覧済みなら申込へ）・下がらなければ代わりの物件", kb: ["8891263c"] },
+};
+
+/** 表に無い結果（竹内さんの決めが設計知見に見つからない）＝竹内さんに聞く問い。12/15 の答えで5つのうち4つは表へ（残りは下） */
 export type CheckResultQuestion = { picker: string; label: string; question: string; looked: string };
 export const CHECK_RESULT_OPEN_QUESTIONS: readonly CheckResultQuestion[] = [
-  { picker: "exclusive", label: "専任物件だった", question: "専任で弊社からご紹介できないと伝えた後の次の一手は、代わりの物件（1件なら物件オススメ・複数なら物件ピックアップ）ですか、それとも別の形ですか", looked: "kb「専任 物件 弊社でご紹介できない 代わり」— 申込が入っていた物件の次（5cb4bd2f）はあるが、専任の次は無い" },
-  { picker: "mgmt_room_hold", label: "お部屋止めについて", question: "申込でお部屋を押さえられると管理会社に確認できた結果を送った後の次の一手は、申込へ（AIX【申込へ！】）ですか。押さえられなかった時はどうしますか", looked: "ffd6a7c2（押さえられますかは返信で手続きを答える）・cdd11c67（仮押さえは申込で）は問いへの答え方で、確認の結果の後の次は無い" },
-  { picker: "mgmt_move_in / move_in_date", label: "入居日について／入居日確認した", question: "入居できる日を伝えた後の次の一手は、内覧へですか、それとも申込の時期の案内（入居日からの逆算）ですか", looked: "9b8dbfca（時期の質問は申込から入居まで約1ヶ月で逆算）・q065（最短の入居は手続きの問い）は答え方で、結果の後の次は無い" },
-  { picker: "mgmt_pet / mgmt_equipment / mgmt_two_person / mgmt_occupant / mgmt_parking ほか条件の確認", label: "条件の確認の結果（ペット・設備・二人入居・駐車場 等）", question: "条件の確認の結果を送った後の次の一手は、一律で内覧へ（条件が合った時）／代わりの物件（合わなかった時）ですか", looked: "a8af7479（迷う時は内覧）は物件への関心の番の決めで、条件の確認の結果の後は無い" },
-  { picker: "mgmt_initial_cost / mgmt_rent_negotiation", label: "初期費用・家賃の交渉の結果", question: "交渉の結果（下がった／下がらなかった）を送った後の次の一手は、申込へですか、内覧へですか", looked: "41b70b59（割引→代表確認→初期費用を説明の順）は交渉の進め方で、結果の後の次は無い" },
+  { picker: "mgmt_room_hold:申込不可", label: "お部屋止め（申込不可）", question: "申込でお部屋を押さえられない（申込不可）と結果を送った後の次の一手は何ですか", looked: "c3506046 は押さえられる時だけ（押さえられない時の決めはまだ無い・統括役 12/15）" },
+  { picker: "mgmt_occupant / nearby_parking / mgmt_contract_terms / mgmt_floor_color ほか", label: "8891263c に名前の出ていない条件の確認", question: "入居者の条件・近隣の月極駐車場・契約の条件・床の色などの確認の結果の後も、8891263c と同じ（合えば内覧・合わなければ代わりの物件）で良いですか", looked: "8891263c は「ペット・設備・二人入居・駐車場など」。名前の出ている物だけ表に入れた" },
 ];
 
 /** 1通目の札に使う目的・中期（off・表に無い結果・入力が無い時は null）。check_pattern はピッカーの値（"/" の後ろでも可） */
-export function checkResultAimsFor(checkPattern: string | null | undefined, env?: Env): CheckResultAim | null {
+export function checkResultAimsFor(checkPattern: string | null | undefined, env?: Env, sub?: string | null): CheckResultAim | null {
   if (!checkResultAimsOn(env)) return null;
   const k = String(checkPattern ?? "").split("/").pop()?.trim() ?? "";
-  return CHECK_RESULT_AIMS[k] ?? null;
+  const all = { ...CHECK_RESULT_AIMS, ...CHECK_RESULT_AIMS_1215 };
+  const sk = String(sub ?? "").trim();
+  // 結果の下位の値で分かれる行（お部屋止め 申込可能／申込不可）は下位の値まで合う時だけ
+  if (sk && all[`${k}:${sk}`]) return all[`${k}:${sk}`];
+  return all[k] ?? null;
 }
