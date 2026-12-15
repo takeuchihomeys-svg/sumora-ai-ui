@@ -5004,7 +5004,7 @@ ${vl}`; materialMarks.viewed_state = vl.length; materialBlocks.push({ key: "view
   //   全部の材料の版（customerSpecificTextFull）も作っておき、1回目の判断に難しさの印が出たらそれで読み直す（戻り道）。drop が空なら旧と1文字も同じ
   // 2026-11-26 作業員L（台帳 #747 MATERIAL_PRIORITY・既定 off）: 統括の入口の読み（重点・AIX の番か）と地図の駅から「まず見る3つ」を選び、on の時だけその行を材料の先頭へ。
   //   shadow は選ぶだけ（待たない＝入口が間に合っていた番だけ選べる）。on は入口を最大 4秒待つ（他の待ちと同じ intakeDoneGet）。入口が間に合わない番は今の並び
-  let materialPriorityRec: { mode: import("@/app/lib/material-priority").MaterialPriorityMode; ready: boolean; late?: boolean; keys: string[]; moved: string[]; why: string } | null = null;
+  let materialPriorityRec: { mode: import("@/app/lib/material-priority").MaterialPriorityMode; ready: boolean; keys: string[]; moved: string[]; why: string } | null = null;
   try {
     const mp = await import("@/app/lib/material-priority");
     const mpMode = mp.materialPriorityMode();
@@ -5019,7 +5019,7 @@ ${vl}`; materialMarks.viewed_state = vl.length; materialBlocks.push({ key: "view
       const pick = mp.pickFirstKeys({ focus: ans?.focus_read?.focus ?? null, saysAix: intakeSaysAix(ans), hasStation: !!applyRouteText.trim(), available: materialBlocks.map((b) => b.key) });
       let moved: string[] = [];
       if (mpMode === "on" && pick.keys.length) { const r = mp.applyMaterialPriority({ cs: customerStateBlockText, route: applyRouteText, blocks: materialBlocks, keys: pick.keys, why: pick.why }); customerStateBlockText = r.cs; applyRouteText = r.route; moved = r.moved; }
-      materialPriorityRec = { mode: mpMode, ready: !!ans, keys: pick.keys, moved, why: reused ? `${pick.why}・前の読み` : pick.why }; if (mpMode === "shadow" && !ans && mp.materialPriorityShadowLateOn()) { const rec = materialPriorityRec, avail = materialBlocks.map((b) => b.key), hasSt = !!applyRouteText.trim(); void intakeP?.then((r) => { mp.fillLatePick(rec, r?.answer?.focus_read?.focus ?? null, { saysAix: intakeSaysAix(r?.answer ?? null), hasStation: hasSt, available: avail }); }).catch(() => {}); } /* 2026-12-16 作業員W3（#747・MATERIAL_PRIORITY_SHADOW_LATE 既定 off）: shadow で入口が間に合わない番も後追いで選んで記録だけ */
+      materialPriorityRec = { mode: mpMode, ready: !!ans, keys: pick.keys, moved, why: reused ? `${pick.why}・前の読み` : pick.why }; mp.shadowLatePick(materialPriorityRec, intakeP, materialBlocks, !!applyRouteText.trim()); /* 2026-12-16 作業員W3（#747・MATERIAL_PRIORITY_SHADOW_LATE 既定 off・記録だけ） */
     }
   } catch (e) { console.warn("[brain-core] material-priority skipped:", e instanceof Error ? e.message : String(e)); }
   // #749 ①の測り（記録だけ）: 入口を始めた時刻と材料を組み終えた時刻（関数の始めからの ms）。入口の答えがその時に出ていたか

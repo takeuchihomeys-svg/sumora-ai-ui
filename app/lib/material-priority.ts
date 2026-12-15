@@ -93,6 +93,18 @@ export function fillLatePick(rec: { mode: MaterialPriorityMode; ready: boolean; 
   return true;
 }
 
+/** brain-core からの1呼び出し（TS2563 のため brain-core には分岐を置かない）: shadow で入口が間に合わなかった番だけ、答えが届いたら後追いで選ぶ。待たない・投げない */
+export function shadowLatePick(rec: { mode: MaterialPriorityMode; ready: boolean; late?: boolean; keys: string[]; moved: string[]; why: string } | null | undefined, intake: Promise<{ answer?: unknown } | null> | null | undefined, blocks: readonly MaterialBlock[], hasStation: boolean, env?: Env): void {
+  if (!rec || rec.mode !== "shadow" || rec.ready || rec.keys.length || !intake || !materialPriorityShadowLateOn(env)) return;
+  const available = blocks.map((b) => b.key);
+  void intake.then(async (r) => {
+    const a = (r?.answer ?? null) as { focus_read?: { focus?: string | null } | null } | null;
+    if (!a) return;
+    const { intakeSaysAix } = await import("./conductor-intake");
+    fillLatePick(rec, a.focus_read?.focus ?? null, { saysAix: intakeSaysAix(a as never), hasStation, available });
+  }).catch(() => { /* 記録だけ */ });
+}
+
 /** 記録の1行（digest.mpr）: 版|mode|入口の答えが間に合ったか（r＝間に合った・l＝後追いで選んだ・-＝選べない）|選んだキー|動かしたキー */
 export function materialPriorityDigest(r: { mode: MaterialPriorityMode; ready: boolean; late?: boolean; keys: readonly string[]; moved: readonly string[] } | null | undefined): string | null {
   if (!r || r.mode === "off") return null;

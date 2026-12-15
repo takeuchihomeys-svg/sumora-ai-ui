@@ -85,7 +85,16 @@ console.log("material-priority wiring ok 10");
   const h = priorityHitsOf([{ conv: "c", at: "2026-12-16T00:00:00Z", digest: { mpr: dig(r) }, takeuchiAix: "property_check_result" }]);
   assert.equal(h.turns, 1, "後追いの行も番に数える");
   // 配線: brain-core は既存の行の末尾につなぐ（行を足さない）・shadow で入口が間に合わない時だけ・材料の文は触らない
-  assert.ok(/mpMode === "shadow" && !ans && mp\.materialPriorityShadowLateOn\(\)\) \{ const rec = materialPriorityRec/.test(core), "後追いは shadow・間に合わない番だけ");
+  assert.ok(/ mp\.shadowLatePick\(materialPriorityRec, intakeP, materialBlocks, !!applyRouteText\.trim\(\)\);/.test(core), "brain-core は1呼び出しだけ（TS2563）");
   assert.ok(!/fillLatePick[^\n]*(customerStateBlockText|applyRouteText) =/.test(core), "後追いは材料の文を書き換えない");
-  console.log("material-priority shadow-late ok 15");
+  // 1呼び出しの関数: off は何もしない・on は答えが来たら選ぶ（非同期）
+  void (async () => {
+    const { shadowLatePick } = require("../material-priority") as typeof import("../material-priority");
+    const blocks = avail.map((key) => ({ key, text: "x", from: "cs" as const }));
+    const ans = Promise.resolve({ answer: { focus_read: { focus: "answer" }, roles: [], todos: [] } });
+    const a = mk(); shadowLatePick(a, ans, blocks, false, {}); await ans; await new Promise((r) => setTimeout(r, 50)); assert.deepEqual(a.keys, [], "off は何もしない");
+    const b = mk(); shadowLatePick(b, ans, blocks, false, { MATERIAL_PRIORITY_SHADOW_LATE: "on" }); await new Promise((r) => setTimeout(r, 200)); assert.ok(b.keys.length > 0 && b.late === true, "on は後追いで選ぶ");
+    const c = mk(); shadowLatePick(c, Promise.reject(new Error("x")), blocks, false, { MATERIAL_PRIORITY_SHADOW_LATE: "on" }); await new Promise((r) => setTimeout(r, 20)); assert.deepEqual(c.keys, [], "入口の失敗は投げない");
+    console.log("material-priority shadow-late ok 18");
+  })().catch((e) => { console.error(e); process.exit(1); });
 }
