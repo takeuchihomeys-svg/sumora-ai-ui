@@ -127,7 +127,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRANCH_SPLIT_LINE", defaultStage: { kind: "off" } }, // #752 分かれ道×こちらの前の通の種類（v4）で7割以上で決まる組の記録の1行（分:持ち込み×探す約束）
   { name: "UPTAKE_TO_AIX_DESK", defaultStage: { kind: "off" } }, // 訴求の持つ→使う: 直前のこちらの送信の受け取られ方を AIX の統括の状況のまとめへ事実の1行で（統括役の決め 11/30）
   { name: "BRAIN_CHECK_PROMISE_FLOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（確認の約束の後の流れの材料（悪化0 3回）・globalThis.__switchStagedOn の口）
-  { name: "AIX_BOUNDARY_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（隣り合う AIX の境目の1行（悪化0 2回）・globalThis.__switchStagedOn の口）
+  { name: "AIX_BOUNDARY_LINE", defaultStage: { kind: "off" } }, // 【退役 12/16 #1366】材料の1行としては on にしない（統括役の決め）: 確認の4行＝BRAIN_CHECK_PROMISE_FLOW・ピックアップ＝BRAIN_PICKUP_PROMISE_FLOW／ACK_PICKUP_SEARCH_NOW・見積⇄確認＝ESTIMATE_CHECK_FIRST＋AIX_CATALOG_BOUNDARY_NOTES に置き換わり、旧3行は今の決めと逆か古い・general_explain は問いの番の全部に付く。表 AIX_BOUNDARIES は AIX_DICT_CARD と監査の元として残す。 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（隣り合う AIX の境目の1行（悪化0 2回）・globalThis.__switchStagedOn の口）
   { name: "LEDGER_AWAIT_CUSTOMER_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員C（台帳 #976）: お客様の材料待ちの確認の約束を台帳に開く（期日は材料が届いた時から）
   { name: "BRAIN_RULE6_OPEN_PROMISE", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-08 作業員C（統括役の決め）: 読み込み時の定数（プロンプトの固定部分に入る）＝段（yuma・pct）では上げられない（効くのは all か env だけ・入れ物の中で読み込まれるとその会話の段が起動の全員に固まる恐れ）。 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（旧のルール⑥の差し替え（悪化0 2回・指示文＝全部の番）・globalThis.__switchStagedOn の口）
   { name: "BRAIN_PICKUP_PROMISE_FLOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（ピックアップの約束の後の流れの材料（悪化0 1回）・globalThis.__switchStagedOn の口）
@@ -139,7 +139,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "ACK_PICKUP_SEARCH_NOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（C の調べ・pendingPromise の7問・竹内さんの決め 11/26）: 探す約束の後のお礼だけ・条件そろい＝候補0件でも【物件ピックアップした】・決め KB 9397fa5a
   { name: "ESTIMATE_MULTI_PROPS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（C の見積書の取り違え A 型・竹内さんの確認⑤）: 複数の物件の見積を頼まれた番は頼まれたまとまりを今の番の物件の先頭に
   { name: "CURRENT_PROPERTY_NAME_REPAIR", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（C の見積書の取り違え B 型）: 今の番の物件名の読み違いを号室が同じ台帳の物件の表記へ
-  { name: "AIX_BOUNDARY_PREVAIX", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（夜の読み）: AIX の境目 見積書⇄物件確認した を直前の AIX で分ける3行（AIX_BOUNDARY_LINE の中）
+  { name: "AIX_BOUNDARY_PREVAIX", defaultStage: { kind: "off" } }, // 【退役 12/16 #1366】材料の1行としては on にしない（統括役の決め）: 確認の4行＝BRAIN_CHECK_PROMISE_FLOW・ピックアップ＝BRAIN_PICKUP_PROMISE_FLOW／ACK_PICKUP_SEARCH_NOW・見積⇄確認＝ESTIMATE_CHECK_FIRST＋AIX_CATALOG_BOUNDARY_NOTES に置き換わり、旧3行は今の決めと逆か古い・general_explain は問いの番の全部に付く。表 AIX_BOUNDARIES は AIX_DICT_CARD と監査の元として残す。 2026-12-02 作業員A（夜の読み）: AIX の境目 見積書⇄物件確認した を直前の AIX で分ける3行（AIX_BOUNDARY_LINE の中）
   { name: "PREVAIX_BOUNDARY_V2", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W1（R2 の見直しの案）: aix-boundary の旧3行（prev_none・prev_check・pickup_ack_not_ready）を a092eb66・1f03674d・d9dbb756・9de893ed に合わせた V2 の3行に（AIX_BOUNDARY_LINE の中）
   { name: "PREVAIX_ESTIMATE_NARROW", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W1（統括役の頼み）: aix-boundary の見積の番の語（ESTIMATE_TURN_RE）を読む前に条件フォームの項目名・貼り返しの雛形・条件としての初期費用（安く・ゼロ・○万円くらいの物件）を剥がす（30日で見積の行が当たった77番の多くがフォームの「初期費用の限度額」）
   { name: "BRANCH_SPLIT_PREVAIX", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（夜の読み）: 分かれ道 条件変更 を直前の AIX で分ける2行（BRANCH_SPLIT_LINE の中）
