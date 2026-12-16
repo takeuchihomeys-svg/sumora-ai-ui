@@ -508,6 +508,15 @@ export async function POST(req: NextRequest) {
       } catch (e) {
         console.warn("[log-aix-usage] advancePromiseQueue failed:", conversation_id, e instanceof Error ? e.message : e);
       }
+      // 2026-12-16 作業員W4（竹内さんの決め・FIRST_CONTACT_PAIR 既定 off／記録 FIRST_CONTACT_FOLLOWUP_LOG）: 初回の【物件確認した】の後に2枚目を要対応に置く（通知しない）
+      if (aix_type === "property_check_result" || aix_type === "property_check") {
+        try {
+          const { placeFirstContactPair } = await import("@/app/lib/first-contact-followup-server");
+          await placeFirstContactPair(conversation_id, aix_type, sent_at ?? null);
+        } catch (e) {
+          console.warn("[log-aix-usage] placeFirstContactPair failed:", conversation_id, e instanceof Error ? e.message : e);
+        }
+      }
     }
 
     // ステージ変化AIX送信 → 軽量メタパッチ更新（fire-and-forget）

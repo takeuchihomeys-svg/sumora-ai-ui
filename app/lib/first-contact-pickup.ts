@@ -22,6 +22,8 @@
 //
 // 【触らない物】「物件送付直後の反応待ち aix:null」「お客様が自分で送る予告だけ aix:null」は初回ガードとは別の場面（この関数は通らない）。
 
+import { widenFirstContactPickup } from "./first-contact-followup";
+
 export type FirstContactPickup = "property_send" | "property_check_result" | null;
 
 /** brain-aix-feedback.compactSceneEvidence の形（brain_decision_logs.scene_evidence にもこの形で入っている） */
@@ -53,7 +55,20 @@ export function isFirstContactPropertyNomination(scene: FirstContactSceneLite): 
   return scene.property_by === "image" || scene.property_by === "url";
 }
 
+/**
+ * 2026-12-16 作業員W4（FIRST_CONTACT_PAIR・既定 off・竹内さんの決め「物件の画像や URL の初回は 挨拶で返信→AIX【物件確認した】＋2枚目」）:
+ *   本番14日の画像／URL の初回 8会話のうち 3会話で最初の一手が【物件確認した】でなかった（間取りの画像で場面の証拠なし・URL の空き確認）。
+ *   間取り・物件写真の画像は場面の証拠が無くても【物件確認した】。空きを聞く URL も同じ流れ（竹内さんの答え③ 12/16）。
+ *   本人確認・収入の書類・見積書の画像は今まで通り広げない（widen は floor_plan・property_photo だけを見る）
+ */
 export function resolveFirstContactPickup(i: FirstContactPickupInput): FirstContactPickup {
+  const base = resolveFirstContactPickupBase(i);
+  const w = widenFirstContactPickup(base, { custSentConditionForm: i.custSentConditionForm, imageType: i.imageType, scene: i.sceneEvidence ?? null });
+  if (w.widened) console.log(JSON.stringify({ tag: "first-contact-pickup:widened", from: base, to: w.pickup, by: w.widened }));
+  return w.pickup;
+}
+
+function resolveFirstContactPickupBase(i: FirstContactPickupInput): FirstContactPickup {
   // 2026-10-13 竹内さん（いしのまさや: 初回に TikTok の物件の画像2件＋「良い物件ありますか」→ ブレインが物件ピックアップを選び、約束を全部詰めた）
   //   「まず送って頂いた物件の募集状況を確認する（約束）→確認の結果を AIX で伝えた後に条件は AIX【条件ヒアリング】」:
   //   条件フォームが無い初回で物件の画像／URL の指名がある時は、LLM が物件送付を選んでも最初の一手は募集状況の確認（物件確認した）。

@@ -26,6 +26,7 @@ import { isNoLineTestConversation } from "@/app/lib/test-conversations";
 import { mayEnqueueAutomation } from "@/app/lib/automation-pause-gate";
 import { aixInstantNoticeEnabled } from "@/app/lib/staff-todo-list";
 import { todoFarMoveInEnabled } from "@/app/lib/far-move-in-todo";
+import { firstContactPairOn, firstContactFollowupLogOn, keepFirstContactItem, firstContactFollowupMark, FIRST_CONTACT_PAIR_NOTE_PREFIX } from "@/app/lib/first-contact-followup";
 export { aixButtonText, buildAixActionNotice, buildAixActionList, isFreshAixTurn, AIX_NOTICE_FRESH_MS, type AixActionItemRow } from "@/app/lib/aix-action-text";
 
 /** 売上番長グループへ push（宛先・トークンの決め方は notify-group と同じ: env → hanbancyo_settings.group_id） */
@@ -160,6 +161,18 @@ export async function syncAixActionItem(input: {
     if (open && !pause.paused && (open.action === "property_send" || open.action === "property_recommendation") && todoFarMoveInEnabled()) {
       const { replacePickupItemWithContactDate } = await import("@/app/lib/far-move-in-todo-server");
       if (await replacePickupItemWithContactDate({ conversationId, customerName, itemId: (open as { id: string | number }).id }).catch(() => false)) return;
+    }
+    // 2026-12-16 作業員W4（竹内さんの決め「初回は挨拶で返信→AIX【物件確認した】＋2枚目をセット」・FIRST_CONTACT_PAIR 既定 off／記録 FIRST_CONTACT_FOLLOWUP_LOG）:
+    //   返信を送った直後のブレインの判断（約束待ち・AIX なし）で、初回の【物件確認した】が 4分で取り下げられていた（14日 2件）。
+    //   この会話で AIX をまだ1本も送っていない間の【物件確認した】と、2枚目の印の行（72時間まで）は残す。お客様が止まった・断った時は今まで通り取り下げる
+    if (open && (open.action === "property_check_result" || String((open as { resolution_note?: string | null }).resolution_note ?? "").startsWith(FIRST_CONTACT_PAIR_NOTE_PREFIX))
+      && (firstContactPairOn() || firstContactFollowupLogOn())) {
+      const { count: aixSentCount } = await supabase.from("aix_usage_logs").select("id", { count: "exact", head: true }).eq("conversation_id", conversationId);
+      const k = keepFirstContactItem({ openAction: open.action as string, openNote: (open as { resolution_note?: string | null }).resolution_note ?? null, openCreatedAt: (open as { created_at?: string | null }).created_at ?? null, aixSentCount: aixSentCount ?? 0, paused: pause.paused });
+      if (firstContactFollowupLogOn() && ((aixSentCount ?? 0) === 0 || k.keep)) {
+        console.log(JSON.stringify(firstContactFollowupMark({ at: "brain_no_aix", conversationId, open: (open.action as string) ?? null, aixSentCount: aixSentCount ?? 0, result: k.keep ? "kept" : "dismissed", why: k.why })));
+      }
+      if (k.keep) return;
     }
     if (open && meta.pending_pickup === true && (open.action === "property_send" || open.action === "property_recommendation")) {
       console.log("[aix-action-items] keep pending (未履行のピックアップ宣言あり):", conversationId, open.action);
