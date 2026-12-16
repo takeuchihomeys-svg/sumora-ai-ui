@@ -3498,6 +3498,14 @@ ${SMORA_COMMON_RULES}`;
           if (rjMode === "on") message_text = rjRes.text;
         }
       } catch (e) { console.warn("[aix] rec-jo-ledger failed:", e instanceof Error ? e.message : e); }
+      // 2026-12-16 W2（KB 2b64e02e・1a4792c2・SIMPLE_REC_BULLET_FIX 既定 off）: シンプルで見出しの下に「・」の行が1つも無い時だけ行頭に「・」を足す（足すだけ・simple-rec-form.ts fixSimpleBullets）
+      if (body.simple_mode) {
+        const sbm = await import("@/app/lib/simple-rec-form");
+        if (sbm.simpleRecBulletFixOn()) {
+          const fx = sbm.fixSimpleBullets(message_text);
+          if (fx.added) { message_text = fx.text; conditionsSnapshot.simple_bullet_fix = fx.added; }
+        }
+      }
       // 見積書同封時は締め文を追加
       if (has_estimate) {
         message_text += "\n\n🌟最大限割引しました初期費用の御見積書同封させて頂きました！";

@@ -23,6 +23,16 @@ export function simpleRecTakeuchiFormOn(env: Record<string, string | undefined> 
   return stagedOn("SIMPLE_REC_TAKEUCHI_FORM", env);
 }
 
+/** AIX ツールの物件ごとの事実（W4 の app/lib/aix-tool-facts.ts AixPropertyFacts と同じ形の部分・構造でそのまま渡せる）。KB 1a4792c2 */
+export type SimpleRecFacts = {
+  equipment?: string[];
+  matched?: string[];
+  gaps?: Array<{ field: string; text: string }>;
+  onlyOne?: string | null;
+  newArrival?: boolean | null;
+  sizeWords?: string[];
+};
+
 export type SimpleRecFormInput = {
   /** お客様名（すでに「さん」付き） */
   name: string;
@@ -30,11 +40,36 @@ export type SimpleRecFormInput = {
   isNewArrival: boolean;
   /** 新着の1文（first-message-scene の newArrivalOpening と同じ文を渡す） */
   newArrivalLine?: string;
+  /** AIX ツールの物件の事実（無ければ今まで通り） */
+  facts?: SimpleRecFacts | null;
 };
+
+const clean = (xs: ReadonlyArray<string> | undefined, max: number): string[] =>
+  [...new Set((xs ?? []).map((x) => String(x ?? "").replace(/\s+/g, " ").trim()).filter((x) => x.length > 0 && x.length <= 60))].slice(0, max);
+
+/** 事実から推しどころの並びの行を作る（純関数）。空なら [] */
+export function simpleRecFactsLines(f: SimpleRecFacts | null | undefined): string[] {
+  if (!f) return [];
+  const out: string[] = [];
+  const matched = clean(f.matched, 6);
+  const only = f.onlyOne ? clean([f.onlyOne], 1) : [];
+  const equip = clean(f.equipment, 10);
+  const gaps = clean((f.gaps ?? []).map((g) => g.text), 5);
+  const size = clean(f.sizeWords, 4);
+  if (matched.length) out.push(`・お客様の条件に合う所（家賃・間取り・駅の次に、ここから先に点にする）: ${matched.join("／")}`);
+  if (only.length) out.push(`・この物件だけの事実（点に1つ入れる）: ${only[0]}`);
+  if (equip.length) out.push(`・資料の設備（この中から選ぶ・似た物は1つの点にまとめる・ここに無い設備は書かない）: ${equip.join("／")}`);
+  if (size.length) out.push(`・広さの字（「間取り：」の広さはこの字のまま・帖や㎡を計算や推測で足さない）: ${size.join("／")}`);
+  if (gaps.length) out.push(`・希望とずれる所（強みの点にしない・満たすと書かない）: ${gaps.join("／")}`);
+  if (!out.length) return [];
+  return ["AIX ツールの物件の事実（推しどころはここから選ぶ）:", ...out];
+}
 
 /** 竹内さんのシンプルの形の注記（シンプルの時だけ・利用者の文の最後に置く）。純関数。 */
 export function simpleRecFormNote(input: SimpleRecFormInput): string {
-  const opening = input.isNewArrival && input.newArrivalLine
+  const isNew = input.isNewArrival || input.facts?.newArrival === true;
+  const factLines = simpleRecFactsLines(input.facts);
+  const opening = isNew && input.newArrivalLine
     ? `・物件名の行の次（空行の前）に新着の1文だけ書く: 「${input.newArrivalLine}」。これ以外の冒頭の文は書かない（上のシンプルモードの「冒頭一行を出さない」は、新着の時だけこの1文を例外にする）`
     : "・物件名の行の次に冒頭の文は書かない（物件名の行の次は空行・その次が（オススメポイント））";
   return [
@@ -54,11 +89,12 @@ export function simpleRecFormNote(input: SimpleRecFormInput): string {
     "・「（オススメポイント）」の見出しを1行で書き、その下の行は全部「・」で始める（「・」の無い行を作らない）",
     "・最初の点は家賃で「家賃〈金額〉円・管理費〈金額〉円（合計〈金額〉円）」の形（管理費が無い物件は家賃だけ・共益費は共益費と書く）",
     "・2つ目は「間取り：」で始めて間取りと広さ、3つ目は駅（路線「駅」徒歩〈〉分）。その後は資料に書かれた推しどころ（リノベーション・角部屋・設備・築年など）",
-    "・点は5〜9個。1つの点は短く（1行）。設備は似た物を1つの点にまとめてよい",
+    "・点は7個前後（5〜8個）。1つの点は短く（1行）。設備は似た物を1つの点にまとめてよい（竹内さんの中央値 7個・226字）",
     "・資料に書かれていない事は書かない（推測の設備・広さを足さない）",
     opening,
     "・😊 などの絵文字は使わない（🌟は物件名の頭だけ）",
     "・最後は（オススメポイント）の最後の点で終える（締め文・内覧や申込の誘い・「お手隙の際に」は書かない）",
+    ...factLines,
   ].join("\n");
 }
 
@@ -103,4 +139,28 @@ export function simpleFormShape(text: string): SimpleFormShape {
     closingAfter: lastBullet >= 0 ? after.slice(lastBullet + 1) : [],
     emoji: /[\u{1F600}-\u{1F64F}]/u.test(text),
   };
+}
+
+/** 箇条書きの「・」の付け直し（出口・SIMPLE_REC_BULLET_FIX 既定 off）。2026-12-16 W2 の YUMA の比べ（DeepSeek）で 22通中 4通が
+ *  見出しの下の全部の行に「・」が無かった（off/on とも eb72 の資料で2通ずつ・本番 eb72d9fe 12/16 の下書きと同じ形＝竹内さんが手で足した）。
+ *  線: 見出しの下に「・」の行が**1つも無い**時だけ、※・🌟・http で始まる行を除く行の頭に「・」を足す（足すだけ・消さない）。
+ *  竹内さんの実送信 123通に当てると変わるのは「・」を1つも付けなかった1通（effba46a）だけで、その1通も多数の形（92%）に寄る。 */
+export function simpleRecBulletFixOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOn("SIMPLE_REC_BULLET_FIX", env);
+}
+
+export function fixSimpleBullets(text: string): { text: string; added: number } {
+  const lines = text.split("\n");
+  const hi = lines.findIndex((l) => l.includes("（オススメポイント）"));
+  if (hi < 0) return { text, added: 0 };
+  const body = lines.slice(hi + 1);
+  if (body.some((l) => l.trim().startsWith("・"))) return { text, added: 0 };
+  let added = 0;
+  const fixed = body.map((l) => {
+    const t = l.trim();
+    if (!t || /^(※|🌟|http)/.test(t)) return l;
+    added++;
+    return "・" + t;
+  });
+  return added ? { text: [...lines.slice(0, hi + 1), ...fixed].join("\n"), added } : { text, added: 0 };
 }

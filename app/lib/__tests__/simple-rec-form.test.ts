@@ -2,7 +2,7 @@
 // 物件オススメ【シンプル】の竹内さんの形（simple-rec-form）の試験。実物の文（お客様の名前は伏せた・物件名は募集の名前）で、
 //   形（見出し→「・」の点→家賃が先→間取り：→駅）と、注記の置き場（新着の1文・締め無し）を構造で見る。
 // 実行: npx tsx app/lib/__tests__/simple-rec-form.test.ts
-import { simpleRecFormNote, simpleFormShape, simpleRecTakeuchiFormOn } from "../simple-rec-form";
+import { simpleRecFormNote, simpleFormShape, simpleRecTakeuchiFormOn, simpleRecFactsLines, fixSimpleBullets, simpleRecBulletFixOn } from "../simple-rec-form";
 import { newArrivalOpening } from "../first-message-scene";
 
 let pass = 0; let fail = 0;
@@ -71,6 +71,36 @@ const majority = "🌟ロンド・エーデルワイス 105号室\n\n（オス�
   const prose = "🌟〇〇マンション 301号室\n\n家賃6万円台・敷金礼金なし、Aさんにかなりオススメ出来るお部屋となります！！\n\n1K洋室7帖で、2019年築のお部屋です！！\n\nお手隙の際にご査収ください😊！！";
   const p = simpleFormShape(prose);
   ok("文章の形: 見出し無し・点0", !p.heading && p.points === 0, p);
+}
+
+
+// ─── AIX ツールの事実（W4 の AixPropertyFacts と同じ形）: 並び・空の時・新着・ずれは強みにしない ───
+{
+  ok("事実なし→行なし", simpleRecFactsLines(null).length === 0 && simpleRecFactsLines({}).length === 0);
+  const f = { equipment: ["浴室乾燥機", "独立洗面台", "浴室乾燥機"], matched: ["ペット可", "2階以上"], gaps: [{ field: "station", text: "駅徒歩12分" }], onlyOne: "この沿線で唯一の2LDK10万円以内", newArrival: true, sizeWords: ["洋6.5", "LDK14.5"] };
+  const L = simpleRecFactsLines(f);
+  const iM = L.findIndex((l) => l.includes("条件に合う所")), iO = L.findIndex((l) => l.includes("この物件だけ")), iE = L.findIndex((l) => l.includes("資料の設備")), iG = L.findIndex((l) => l.includes("ずれる所"));
+  ok("事実: 合う所→唯一→設備→ずれ の順", iM > 0 && iM < iO && iO < iE && iE < iG, L);
+  ok("事実: 設備は重ならない", (L[iE].match(/浴室乾燥機/g) ?? []).length === 1);
+  ok("事実: ずれは強みにしない", L[iG].includes("強みの点にしない") && L[iG].includes("駅徒歩12分"));
+  ok("事実: 広さは字のまま", L.some((l) => l.includes("洋6.5／LDK14.5") && l.includes("推測で足さない")));
+  const n = simpleRecFormNote({ name: "Aさん", isNewArrival: false, newArrivalLine: newArrivalOpening("Aさん"), facts: f });
+  ok("事実の新着→新着の1文（ピッカーが off でも）", n.includes("1件新着でAさんに"));
+  ok("注記の最後に事実が来る", n.lastIndexOf("AIX ツールの物件の事実") > n.indexOf("締め文"));
+  ok("事実が無い時は注記に事実の行が無い", !simpleRecFormNote({ name: "Aさん", isNewArrival: false }).includes("AIX ツール"));
+}
+
+// ─── 出口: 「・」の付け直し（足すだけ・1つでも「・」があれば触らない）───
+{
+  const r = fixSimpleBullets(draftNoBullet);
+  ok("「・」無しの下書きに足す", r.added === 5 && simpleFormShape(r.text).allBullets, r);
+  ok("足すだけ（行頭の「・」を外すと元の文に戻る）", r.text.replace(/^・/gm, "") === draftNoBullet);
+  ok("「・」がある文は触らない", fixSimpleBullets(sentBullet).added === 0 && fixSimpleBullets(majority).added === 0);
+  const withNote = "🌟〇〇 101号室\n\n（オススメポイント）\n家賃60,000円（合計65,000円）\n※ペット飼育申請時別途敷金1ヶ月\n\n🌟最大限割引しました初期費用の御見積書同封させて頂きました！";
+  const w = fixSimpleBullets(withNote);
+  ok("※・🌟の行には足さない", w.added === 1 && w.text.includes("\n※ペット") && w.text.includes("\n🌟最大限"), w.text);
+  ok("見出しが無ければ触らない", fixSimpleBullets("🌟〇〇\n家賃").added === 0);
+  ok("出口スイッチ 既定 off", simpleRecBulletFixOn({}) === false && simpleRecBulletFixOn({ SIMPLE_REC_BULLET_FIX: "on" }) === true);
 }
 
 // ─── スイッチ: 既定 off・on で on ───

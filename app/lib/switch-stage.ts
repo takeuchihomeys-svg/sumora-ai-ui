@@ -483,6 +483,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AREA_RANGE_SIBLING_LINES", defaultStage: { kind: "off" } }, // 2026-12-12 作業員S2（竹内さん 12/12「他の場合でもちゃんと判断」・実物 cd0503c7 地下鉄7本の区間の大正〜京橋が環状線に）: 並べた範囲の線の決まらない区間は、同じ文の他の区間（2つ以上・全部地下鉄）か「地下鉄」の語で地下鉄の線を選ぶ（area-range-from-to.ts・KB 70d37b07 の当てはめ）
   { name: "AREA_LIST_LOOKBACK", defaultStage: { kind: "off" } }, // 2026-12-12 作業員S2（竹内さん 12/12「地域や駅についてちゃんと読みとる」・実物 e8154cab 7駅の列→「大物」1駅）: 空の希望エリアを1駅で埋める時、前の通（行ができる前も含む・24時間）でお客様が並べた駅の列の一部なら列で書く（area-list-lookback.ts・condition-write-arbiter-server）
   { name: "SIMPLE_REC_TAKEUCHI_FORM", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さん「AIX物件オススメのシンプルの部分の質も…実際竹内が送っているように」KB 2b64e02e）: シンプルの時だけ竹内さんの実送信の形（・始まり・家賃（合計）・間取り：・駅・新着の1文）の注記を利用者の文の最後に置く（simple-rec-form.ts・入口だけ）
+  { name: "SIMPLE_REC_BULLET_FIX", defaultStage: { kind: "off" } }, // 2026-12-16 W2（KB 2b64e02e・1a4792c2）: シンプルの文で見出しの下に「・」の行が1つも無い時だけ行頭に「・」を足す出口（足すだけ・竹内さんの実送信 123通で変わるのは「・」無しの1通だけ・simple-rec-form.ts fixSimpleBullets）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
