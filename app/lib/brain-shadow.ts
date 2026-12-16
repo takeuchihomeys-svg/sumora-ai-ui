@@ -71,7 +71,7 @@ export function shadowVerdictOf(rows: ReadonlyArray<ShadowRunLite>, nowMs: numbe
   const since = nowMs - SHADOW_LINES.windowDays * 86_400_000;
   const by = new Map<string, ShadowRunLite[]>();
   const keyOf = (r: ShadowRunLite) => `${r.switch_name}|${providerOfRow(r.provider)}`;
-  for (const r of rows) { if (Date.parse(r.created_at) < since || r.switch_name === SHADOW_NO_MARK_NAME) continue; const a = by.get(keyOf(r)) ?? []; a.push(r); by.set(keyOf(r), a); }
+  for (const r of rows) { if (Date.parse(r.created_at) < since || SHADOW_NOT_TARGET_NAMES.has(r.switch_name)) continue; const a = by.get(keyOf(r)) ?? []; a.push(r); by.set(keyOf(r), a); }
   const out: ShadowVerdict[] = [];
   for (const [key, rs] of by) {
     const [sw, prov] = key.split("|") as [string, ShadowProvider];
@@ -141,9 +141,20 @@ export function shadowBudgetStop(todayUsd: number, env: Record<string, string | 
 //   ⚠ 候補を全部 on にした下見の印なので、他の候補と組み合わさって初めて出る印は ② で出ないことがある（その番は on と off が同じに出るだけ・費用は ② の1回分）。
 //   印の出た候補が無い番は、どの対象の数にも入れず SHADOW_NO_MARK_NAME の行で下見の費用だけ残す（対象の1日の上限を空の番で使わない）。
 export const SHADOW_NO_MARK_NAME = "SHADOW_PREFLIGHT_NO_MARK";
+// 2026-12-16 作業員W3（統括役の頼み「SHADOW_PREFLIGHT_NO_MARK は7日で91回すべて error」）: 91回は全部 DeepSeek の影の門の「回さない」
+//   （ds_skip: 申込の書類・個人の値の通がある＝申込フォームの欄 59・生年月日 17・申込書 15）。multi の時は行の名前を下見の前に
+//   SHADOW_NO_MARK_NAME にしてから門で止めるので、「下見の印が無い」の行が全部 error に見えていた（下見まで行っていない）。
+//   SHADOW_DS_SKIP_LABEL（既定 off）の時、門で回さなかった行の名前を SHADOW_DS_SKIP_NAME に分ける（数えから外すのは SHADOW_NO_MARK_NAME と同じ）
+export const SHADOW_DS_SKIP_NAME = "SHADOW_DS_SKIP";
+/** 対象の数え・候補から外す行の名前（下見の印なし・門で回さない） */
+export const SHADOW_NOT_TARGET_NAMES: ReadonlySet<string> = new Set([SHADOW_NO_MARK_NAME, SHADOW_DS_SKIP_NAME]);
+/** 門で回さなかった行の名前（純関数）: multi で切り替えが on の時だけ分ける。ほかは今の名前のまま */
+export function shadowSkipRowName(current: string, o: { multi: boolean; on: boolean }): string {
+  return o.multi && o.on && current === SHADOW_NO_MARK_NAME ? SHADOW_DS_SKIP_NAME : current;
+}
 /** 回してよい候補（stage=on・段が off・今日の数が上限の内）。並びは pickShadowTarget と同じ（priority の小さい順・今日の数の少ない順） */
 export function shadowCandidates(targets: ReadonlyArray<ShadowTarget>, todayCount: ReadonlyMap<string, number>, staged: (name: string) => boolean): ShadowTarget[] {
-  const xs = targets.filter((t) => t.switch_name !== SHADOW_NO_MARK_NAME && String(t.stage).trim().toLowerCase() === "on" && staged(t.switch_name) && (todayCount.get(t.switch_name) ?? 0) < Math.max(0, t.max_per_day));
+  const xs = targets.filter((t) => !SHADOW_NOT_TARGET_NAMES.has(t.switch_name) && String(t.stage).trim().toLowerCase() === "on" && staged(t.switch_name) && (todayCount.get(t.switch_name) ?? 0) < Math.max(0, t.max_per_day));
   return xs.sort((a, b) => a.priority - b.priority || (todayCount.get(a.switch_name) ?? 0) - (todayCount.get(b.switch_name) ?? 0));
 }
 /** その候補の印が下見に出たか（target_mark が無い候補は印が1つでもあれば出た扱い＝今までと同じ） */

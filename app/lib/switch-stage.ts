@@ -171,6 +171,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "NEW_ARRIVAL_WAIT_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739 の残り）: 分かれ道 新着待ち の状態（約束から何日・約束の後の条件の言い直し）の1行（印 new_arrival_wait_state・q521）
   { name: "BRAIN_SHADOW_FLIP_GUARD", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（統括役の頼み・W3 の調べ）: DeepSeek の影で off も on も2回ずつ回し、off の2回が割れた番は differs=null＋印 flip:off で効き・悪化から外す（on の割れは印 flip:on だけ・足す対象は最大2・$3 の上限はそのまま）
   { name: "BRAIN_SHADOW_MULTI_TARGET", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん「deepseek で大量に」・統括役の決め）: DeepSeek の影で1つの番に印の出た対象を最大3つ回す（off は共有・on を対象ごと・$3 の上限はそのまま・本番の答え・材料は変えない）
+  { name: "SHADOW_DS_SKIP_LABEL", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W3: DeepSeek の影の門（申込の書類・個人の値）で回さなかった行の名前を SHADOW_DS_SKIP に分ける（SHADOW_PREFLIGHT_NO_MARK の error 91 の正体）
   { name: "BRAIN_AIX_PICKER_MAP", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん 12/10 P1「AIXのボタンとそれぞれのピッカーの内容の把握…」）: AIX の地図の子のピッカーの1行をブレインに渡す案（aix-map.aixPickerMapLine・呼ぶ所はまだ無い）
   { name: "BRAIN_SHADOW_MULTI_PREFLIGHT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の承認・影の比べの対象を足す）: 下見で回してよい候補を全部 on にして印の出た対象から1つ選ぶ（off は今までどおり対象を1つ選んでから下見）
   { name: "BRAIN_SHADOW_COMPARE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（竹内さんの決め「本番の会話で影の比べ」）: 本番の判断の後ろで shadow_targets の直し1つを on にした判断を裏で作り記録だけ（書き込まない・1日 $3）

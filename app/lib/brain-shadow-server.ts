@@ -24,7 +24,7 @@ import { stagedOn, STAGE_OFF, loadSwitchStageCtx, runWithSwitchStage, BrainShado
 import { isTestOnlyConversation, YUMA_CONVERSATION_ID } from "@/app/lib/test-conversations";
 import { isPostApplyStatus, altProviderInstalledAnywhere, shadowDeepseekTarget, BRAIN_SHADOW_ACTION_SUFFIX } from "@/app/lib/llm-alt-provider";
 import { claudeUsageUsd, altUsageUsd } from "@/app/lib/llm-price";
-import { actionCodeOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, pickShadowTargetsByMarks, SHADOW_PER_TURN_MAX, SHADOW_NO_MARK_NAME, shadowOutMarksOf, shadowFlipOf, shadowDiffersOf, shadowRunsPerTurn, SHADOW_FLIP_PER_TURN_MAX, type ShadowTarget, type ShadowMetaLite, type ShadowProvider } from "@/app/lib/brain-shadow";
+import { actionCodeOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, pickShadowTargetsByMarks, SHADOW_PER_TURN_MAX, SHADOW_NO_MARK_NAME, shadowSkipRowName, shadowOutMarksOf, shadowFlipOf, shadowDiffersOf, shadowRunsPerTurn, SHADOW_FLIP_PER_TURN_MAX, type ShadowTarget, type ShadowMetaLite, type ShadowProvider } from "@/app/lib/brain-shadow";
 import { shadowConversationStopWhy, shadowPartyNames } from "@/app/lib/brain-shadow-pii";
 import { isKnownStation } from "@/app/lib/osaka-geo";
 
@@ -38,6 +38,7 @@ export const brainShadowMultiPreflightOn = () => stagedOn("BRAIN_SHADOW_MULTI_PR
 export const brainShadowMultiTargetOn = () => stagedOn("BRAIN_SHADOW_MULTI_TARGET", process.env, STAGE_OFF);
 /** 2026-12-16 作業員W1: DeepSeek の影で off も on も2回ずつ回し、off が割れた番を効き・悪化から外す（段階で読む・既定 off・決まりは brain-shadow.ts の shadowFlipOf） */
 export const brainShadowFlipGuardOn = () => stagedOn("BRAIN_SHADOW_FLIP_GUARD", process.env, STAGE_OFF);
+export const shadowDsSkipLabelOn = () => stagedOn("SHADOW_DS_SKIP_LABEL", process.env, STAGE_OFF); // 2026-12-16 作業員W3: 門で回さなかった行の名前を分ける（既定 off）
 const TOTAL_TIMEOUT_MS = 150_000;
 const TOTAL_TIMEOUT_DS_MS = 200_000;
 /** DeepSeek に1回も回らなかった時に止める（この入れ物＝実行の単位の間） */
@@ -132,7 +133,7 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
       const why = shadowConversationStopWhy(await conversationTexts(o.conversationId));
       // 当事者の名前（表示名・呼び名）を出口の伏せに渡す（brain-core の伏せと二重の鍵）
       const { data: cv } = await supabase.from("conversations").select("customer_name, call_name").eq("id", o.conversationId).maybeSingle();
-      if (why) { row.error = `ds_skip: ${why}`.slice(0, 200); return; }
+      if (why) { row.error = `ds_skip: ${why}`.slice(0, 200); row.switch_name = shadowSkipRowName(String(row.switch_name), { multi: !!multi, on: runWithSwitchStage(base, () => shadowDsSkipLabelOn()) }); return; }
       // 2026-12-06 統括役の決め: 当事者の名前は前後の字に関係なく伏せる。駅名・この会話の物件名と完全に同じ名前だけ外す。伏せきれない（2字に満たない）時は回さない
       const [{ data: sp }, { data: pp }] = await Promise.all([
         supabase.from("sent_properties").select("property_name").eq("conversation_id", o.conversationId).limit(500),
@@ -140,7 +141,7 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
       ]);
       const propNames = new Set([...(sp ?? []), ...(pp ?? [])].map((r) => String((r as { property_name?: string | null }).property_name ?? "").trim()).filter(Boolean));
       const pn = shadowPartyNames([cv?.customer_name, cv?.call_name], (n) => isKnownStation(n) || propNames.has(n));
-      if (pn.stop) { row.error = `ds_skip: ${pn.stop}`; return; }
+      if (pn.stop) { row.error = `ds_skip: ${pn.stop}`; row.switch_name = shadowSkipRowName(String(row.switch_name), { multi: !!multi, on: runWithSwitchStage(base, () => shadowDsSkipLabelOn()) }); return; }
       names = pn.mask;
     }
     // ① 下見: on にしてブレインを呼ぶ前の材料の印だけ取る
