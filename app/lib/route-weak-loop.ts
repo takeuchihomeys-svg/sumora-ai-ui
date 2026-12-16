@@ -5,6 +5,7 @@
 //   ②同じ駅が何日も1位のまま弱さが動かない（直しが回っていない）ことが見えない ③その駅の台帳の行がどの段（todo／作った off／on）かが分からず、次の一手が決まらない。
 //   → 朝の1行に「何日前の数・何日同じ1位か・台帳の段の数・次の一手」を足す。スイッチ ROUTE_WEAK_LOOP_MORNING（既定 off・=on で朝の1行）
 import { ROUTE_NODES, ROUTE_BRANCHES } from "./apply-route-map";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 export type WeakRow = { day: string; station: string; weak: number | null; n: number | null };
 export type LoopItem = { id: number; stage: string; title: string };
@@ -16,7 +17,7 @@ export type WeakLoop = {
 };
 
 export function routeWeakLoopMorningOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.ROUTE_WEAK_LOOP_MORNING ?? "").trim().toLowerCase() === "on";
+  return stagedOn("ROUTE_WEAK_LOOP_MORNING", env, STAGE_OFF); // 2026-12-16 作業員W4（stage-coverage・統括役の頼み）: env だけでなく段階の読み口で
 }
 
 /** 駅の鍵（node の id か「分:<分かれ道>」）→ 日本語の名前（無ければ鍵のまま） */
