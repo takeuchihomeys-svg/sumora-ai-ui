@@ -29,6 +29,8 @@ import { summarizeWebBrainProgress, webBrainBlockReason, type WebBrainSite, type
 import { pickAuditForRound } from "@/app/lib/search-audit-check";
 // 2026-09-25 竹内「複数選択なら AIX 物件ピックアップ・1件なら AIX 物件オススメ（一番オススメだから）」
 import { multiAccountConfirmMessage } from "@/app/lib/send-account";
+import { pickupCardWarn, singleRecommendConfirm } from "@/app/lib/pickup-card-warn";
+import { buildOpenAixHref } from "@/app/lib/aix-open-link";
 import { pickupTargetConversation, buildPickupAixHref, PICKUP_AIX_MAX, chunkTrimImages, TRIM_POST_BUDGET_CHARS, planPickupAixSelection, pickupAixSelectionLabel, isPickupCheckable } from "@/app/lib/pickup-aix-handoff";
 // 2026-09-27 竹内「ピックアップや物件オススメで送った物件は、送ったのが分かるバッジ」（純関数・サーバーの物は import しない）
 import { sentBadgesFor } from "@/app/lib/pickup-sent-badge";
@@ -120,7 +122,9 @@ type Customer = { key: string; property_customer_id: string | null; conversation
   /** 2026-09-30 お客様へ届けた一番最近のご提案の送付（項目なし＝分からない→AD1未満は「他に無い時だけ」）。AD1未満の穴埋めの「しばらく新着を送れていない」 */
   last_proposal_sent_at?: string | null;
   /** 2026-10-20（P1 f9d261d4）会話 id → アカウント（回の会話・このお客様に結んだ会話）。送る回の会話のアカウントで送り、2つ以上のアカウントなら確かめる */
-  line_accounts?: Record<string, string | null> };
+  line_accounts?: Record<string, string | null>;
+  /** 2026-12-16 W4（KB ad4efacc 案2）保存済みのお客様の要約（LLM はここでは呼ばない） */
+  ai_summary?: string | null; ai_summary_at?: string | null };
 /** 一覧の行（軽い要約だけ。画像・本文は開いた時に読む） */
 type ListCustomer = {
   key: string; property_customer_id: string | null; conversation_id: string | null; customer_name: string | null;
@@ -780,16 +784,71 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
   const [talkMentioned, setTalkMentioned] = useState<ReadonlySet<string>>(new Set());
   const [talkRefresh, setTalkRefresh] = useState(0);
   const [flashCardKey, setFlashCardKey] = useState<string | null>(null);
+  /** 2026-12-16 作業員W4（竹内さん KB ad4efacc 案3）: このお客様に送付済みの部屋（別の回で届けた同じ部屋・sentBeforeIds と同じ線）。カードの「送付済み」の札に使う */
+  const sentBeforeSet = useMemo<ReadonlySet<number>>(() => {
+    if (!open) return new Set();
+    return sentBeforeIds(open.batches.flatMap((b) => b.items), open.sent_room_history ?? open.sent_history ?? null);
+  }, [open]);
   /** 2026-12-16 作業員W4: トークは詳細を待たずに一覧の行の会話 id で読み始める（詳細が来たら詳細の会話 id） */
   const lite = openLite && openLite.key === openKey ? openLite : null;
   const talkConv = open?.conversation_id ?? lite?.conv ?? null;
+  // 2026-12-16 作業員W4（竹内さん「AIX物件確認したまでおこなう」KB ad4efacc 案1）: お客様の持ち込み物件（確認の結果まだ・ブレインの台帳）を
+  //   /api/aix/brought-properties（読むだけ・LLM なし・4秒で打ち切り）で読み、トークの印を別の色に。押すと AIX【物件確認した】を開く
+  const [brought, setBrought] = useState<{ conv: string; names: string[]; count: number } | null>(null);
+  useEffect(() => {
+    if (!talkConv) return;
+    let cancelled = false;
+    fetch(`/api/aix/brought-properties?conversation_id=${encodeURIComponent(talkConv)}`, { cache: "no-store", headers: { ...INTERNAL_AUTH_HEADER } })
+      .then((r) => r.json())
+      .then((j: { ok?: boolean; rooms?: Array<{ name: string | null }>; count?: number }) => {
+        if (cancelled || !j.ok) return;
+        setBrought({ conv: talkConv, names: (j.rooms ?? []).map((x) => x.name ?? "").filter(Boolean), count: Math.max(j.count ?? 0, (j.rooms ?? []).length) });
+      })
+      .catch(() => { /* 読めなければ印を付けないだけ */ });
+    return () => { cancelled = true; };
+  }, [talkConv, talkRefresh]);
+  const broughtNow = brought && brought.conv === talkConv ? brought : null;
+  // 2026-12-16 作業員W4（KB ad4efacc 案2）: トークの上に「次にやること」（約束の続き /api/promise-queue・読むだけ・LLM なし）と保存済みの要約の1〜2行
+  const [promiseQ, setPromiseQ] = useState<{ conv: string; next: string | null; rest: string[] } | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  useEffect(() => {
+    if (!talkConv) return;
+    let cancelled = false;
+    fetch(`/api/promise-queue?conversation_id=${encodeURIComponent(talkConv)}`, { cache: "no-store", headers: { ...INTERNAL_AUTH_HEADER } })
+      .then((r) => r.json())
+      .then((j: { ok?: boolean; next?: string | null; rest?: string[] }) => { if (!cancelled && j.ok) setPromiseQ({ conv: talkConv, next: j.next ?? null, rest: j.rest ?? [] }); })
+      .catch(() => { /* 読めなければ出さないだけ */ });
+    return () => { cancelled = true; };
+  }, [talkConv, talkRefresh]);
+  const promiseNow = promiseQ && promiseQ.conv === talkConv ? promiseQ : null;
+  const aiSummary = (open?.ai_summary ?? "").trim();
+  const talkStatus = (promiseNow?.next || aiSummary) ? (
+    <div className="shrink-0 space-y-0.5 border-b border-[#e9edef] bg-[#f5faff] px-3 py-1.5 text-[11px] leading-snug">
+      {promiseNow?.next && (
+        <div className="text-[#0d47a1]" title={promiseNow.rest.length ? `残りの約束: ${promiseNow.rest.join(" / ")}` : "約束の続き"}>
+          <span className="font-bold">▶ 次: </span>{promiseNow.next}{promiseNow.rest.length ? <span className="text-[#78909c]">（残り{promiseNow.rest.length}: {promiseNow.rest.join("・")}）</span> : null}
+        </div>
+      )}
+      {aiSummary && (
+        <button type="button" onClick={() => setSummaryOpen((x) => !x)} title={open?.ai_summary_at ? `要約の作成: ${new Date(open.ai_summary_at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}` : "保存済みの要約"}
+          className={`block w-full text-left text-[#37474f] ${summaryOpen ? "whitespace-pre-wrap" : "line-clamp-2"}`}>
+          <span className="font-bold text-[#546e7a]">📝 状況: </span>{aiSummary}
+        </button>
+      )}
+    </div>
+  ) : null;
+  const pickBrought = () => {
+    const href = buildOpenAixHref(talkConv, "property_check_result");
+    if (href) leaveTo(href);
+  };
   const talkNames = useMemo<TalkName[]>(() => {
-    if (!open) return [];
     const out: TalkName[] = [];
+    for (const n of broughtNow?.names ?? []) out.push({ name: n, sent: false, brought: true });
+    if (!open) return out;
     for (const b of open.batches) for (const it of b.items) out.push({ name: it.property_name, sent: it.status === "sent" });
     for (const h of open.sent_history ?? []) out.push({ name: h.property_name, sent: true });
     return out;
-  }, [open]);
+  }, [open, broughtNow]);
   /** トークの印を押した時: その物件のカードへ動かして光らせる（スマホはトークを閉じてから）。カードが無い（送った履歴だけ）時は何もしない */
   const pickTalkName = (key: string) => {
     setMobileTalk(false);
@@ -1306,6 +1365,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
     const crown = isBest && bestIsGlobal;
     const pending = it.status === "pending";
     const sentBadges = sentBadgesFor(it, open?.sent_history);
+    const warn = pickupCardWarn(it, sentBeforeSet);
     const img = it.trim_image_url ?? it.page_image_url ?? null;
     const opened = !!openCard[it.id];
     const ms = MARK_STYLE[cv.mark.tone];
@@ -1371,6 +1431,9 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
               {/* 2026-09-27 竹内「ピックアップや物件オススメで送った物件は、送ったのが分かるバッジ」: どの AIX で・いつ（両方なら両方）。出所は sent_properties（pickup-sent-badge.ts） */}
               {talkMentioned.has(talkNameKey(it.property_name)) && <button type="button" onClick={(e) => { stop(e); setTalkFocus({ key: talkNameKey(it.property_name), n: Date.now() }); if (!desk) setMobileTalk(true); }} title="この物件が LINE のトークで最後に出た所へ" className="text-[10px] font-bold whitespace-nowrap px-1.5 py-[2px] rounded-full" style={{ background: "#fff8e1", color: "#e65100", border: "1px solid #ffcc80" }}>💬 トークで話題</button>}
               {sentBadges.map((sb) => <span key={sb.kind} className="text-[10px] font-bold whitespace-nowrap px-1.5 py-[2px] rounded-full" style={{ background: sb.bg, color: sb.color, border: `1px solid ${sb.border}` }}>{sb.label}</span>)}
+              {/* 2026-12-16 作業員W4（KB ad4efacc 案3）: 送付済み（送った印の札が無い時だけ・別の回で同じ部屋）と NG 条件の理由（保存済みの判定・LLM なし） */}
+              {warn.sent && sentBadges.length === 0 && <span className="text-[10px] font-bold whitespace-nowrap px-1.5 py-[2px] rounded-full" style={{ background: "#eceff1", color: "#455a64", border: "1px solid #b0bec5" }} title="このお客様に同じ部屋（建物名＋号室）を送付済み">✓ 送付済み</span>}
+              {warn.ng.length > 0 && <span className="text-[10px] font-bold px-1.5 py-[2px] rounded-full" style={{ background: "#ffebee", color: "#b71c1c", border: "1px solid #ef9a9a" }} title="お客様の NG 条件に当たる理由（保存済みの判定）">⚠ NG: {warn.ng.join("・")}{warn.ngMore ? ` ほか${warn.ngMore}` : ""}</span>}
               {it.status === "skipped" && <span className="text-[10px] text-[#90a4ae]">見送り</span>}
               {/* 2026-09-27 案A: 条件の違う回が混ざった時だけ、メモの条件で判定した物件に印（点の物差しが違う） */}
               {roundOverrideNote(b.items)?.mixed && overrideJudgeLine(it.search_override) && <span className="text-[9px] font-bold whitespace-nowrap px-1 rounded" style={{ background: "#ede7f6", color: "#4527a0" }}>📝 メモの条件で判定</span>}
@@ -1419,6 +1482,13 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
           </div>
           {/* 2026-10-06 竹内「AIXツール 物件ごとに見積書作成のボタン」: この行のお部屋で見積書作成を開く（PickupEstimateButton） */}
           <PickupEstimateButton conversationId={b.conversation_id ?? open?.conversation_id ?? null} pickupId={it.id} onGo={leaveTo} />
+          {/* 2026-12-16 作業員W4（竹内さん「カードそれぞれに単体でおくることができるように 物件オススメのボタン」KB ad4efacc）:
+              この1件だけを今の送る道（sendViaAix の only＝👑 の1件送りと同じ・審査中/商談中/AD1未満/送付済み/アカウントの確かめ→AIX【物件オススメ】）で。押した時に1回確かめる */}
+          {open && (it.status === "pending" || it.status === "sent") && !it.expired && (
+            <button type="button" disabled={!!busy} onClick={(e) => { stop(e); if (!window.confirm(singleRecommendConfirm(nameWithRoom(cv.name || it.property_name, room), warn))) return; void sendViaAix(open, b, [it]); }}
+              title="この物件1件だけを AIX【物件オススメ】で送る（トーク画面の AIX に資料をセットして開く）"
+              className="shrink-0 rounded-full px-2.5 py-1 font-bold leading-none disabled:opacity-50" style={{ background: "#fff3e0", color: "#e65100", border: "1px solid #ffb74d", fontSize: 11 }}>物件オススメ</button>
+          )}
           <button type="button" onClick={(e) => { stop(e); setOpenCard((p) => ({ ...p, [it.id]: !p[it.id] })); }} aria-expanded={opened}
             className="shrink-0 rounded-full px-2.5 py-1 font-bold leading-none" style={{ background: "#efebe9", color: "#5d4037", fontSize: 11 /* globals.css の button { font: inherit } が text-[11px] に勝つため */ }}>{opened ? "詳細 ▴" : "詳細 ▾"}</button>
         </div>
@@ -2068,7 +2138,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
       {desk && openKey && (
         <div className="hidden md:flex md:h-full md:w-[360px] md:min-w-[320px] lg:w-[400px] shrink-0 flex-col border-r border-[#dfe5e7]">
           {talkConv ? (
-            <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onMentions={setTalkMentioned} refreshKey={talkRefresh}
+            <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onPickBrought={pickBrought} broughtCount={broughtNow?.count ?? 0} status={talkStatus} onMentions={setTalkMentioned} refreshKey={talkRefresh}
               header={<button onClick={() => setListCollapsed((x) => !x)} title={listCollapsed ? "お客様の一覧を出す" : "お客様の一覧を畳む"} className="shrink-0 rounded-full border border-[#cfd8dc] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1565C0] xl:hidden">{listCollapsed ? "‹ 👥 一覧" : "« 畳む"}</button>} />
           ) : (
             <div className="flex h-full flex-col">
@@ -2130,7 +2200,7 @@ export default function PickupReview({ focusKey = null, focusBatch = null, onCha
     {/* 2026-12-16 作業員W4: スマホは詳細の上の「💬 トーク」で全画面のトーク（‹ で AIX に戻る・印を押すとカードへ） */}
     {!desk && mobileTalk && openKey && talkConv && (
       <div className="fixed inset-0 z-[70] flex flex-col bg-white" style={{ top: vp.top, height: vp.h != null ? `${vp.h}px` : "100dvh", paddingTop: "env(safe-area-inset-top)" }}>
-        <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onMentions={setTalkMentioned} refreshKey={talkRefresh}
+        <PickupTalkPane key={talkConv} conversationId={talkConv} names={talkNames} focus={talkFocus} onPickName={pickTalkName} onPickBrought={pickBrought} broughtCount={broughtNow?.count ?? 0} status={talkStatus} onMentions={setTalkMentioned} refreshKey={talkRefresh}
           header={<button onClick={() => setMobileTalk(false)} aria-label="AIX に戻る" className="shrink-0 rounded-full border border-[#cfd8dc] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1565C0]">‹ AIX</button>} />
       </div>
     )}

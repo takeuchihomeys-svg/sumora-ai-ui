@@ -94,6 +94,7 @@ import { parsePickupAixHandoff, planPickupMarkSent, handoffAccountMismatch, type
 import type { CardSendAction } from "./lib/new-arrival-card";
 // 2026-10-01 竹内「見積書きかれたら LINE のところに見積書のがでて押したら見積書のツールのところに連携」
 import { buildEstimateHref, parseEstimateReturn, wantsLowInitialCostText } from "./lib/estimate-handoff";
+import { parseOpenAixLink, type OpenAixType } from "@/app/lib/aix-open-link";
 import { imageUrlsInRankOrder } from "./lib/sent-image-order";
 import { decideApplySubMode } from "./lib/apply-sub-mode";
 import { normalizePetWording } from "./lib/pet-wording";
@@ -7271,6 +7272,23 @@ export default function Home() {
         try { window.history.replaceState(null, "", `/?conv=${encodeURIComponent(r.conv)}`); } catch { /* 無視 */ }
       }
     })();
+  }, [selectedConversation?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 2026-12-16 作業員W4（竹内さん「AIX物件確認したまでおこなう」KB ad4efacc 案1）: AIX ツールのトークで持ち込み物件の印を押した
+  //   /?conv=<会話>&open_aix=property_check_result → 会話が開いたら AIX【物件確認した】を開く（物件名は AIX の側が持ち込みの台帳から入れる・送るのはスタッフ）
+  const openAixLinkRef = useRef<{ conv: string; aix: OpenAixType; done: boolean } | null>(null);
+  useEffect(() => {
+    try {
+      const r = parseOpenAixLink(window.location.search);
+      if (r) openAixLinkRef.current = { ...r, done: false };
+    } catch { /* 無視 */ }
+  }, []);
+  useEffect(() => {
+    const r = openAixLinkRef.current;
+    if (!r || r.done || selectedConversation?.id !== r.conv) return;
+    r.done = true;
+    setShowAixMenu(false); setAixInspectLabel(null); setActiveAixFlow(r.aix); void openAixDirect(r.aix);
+    try { window.history.replaceState(null, "", `/?conv=${encodeURIComponent(r.conv)}`); } catch { /* 無視 */ }
   }, [selectedConversation?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 物件オススメ専用ピッカー（新規/追客/新着1件を選択してからAIXを開く）

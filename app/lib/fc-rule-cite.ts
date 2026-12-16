@@ -8,9 +8,10 @@
 //   rule_key は prompt-rules の取得の時に noteRuleKeys で控えた「本文 → rule_key」の表から引く（同じ処理の中だけ・無ければ null）。
 //   残し場所: line_watch_turns.final_check.confidence.rule_cites（列を足さない・既存の JSONB のキー。confidence は丸ごと写される）。
 //   スイッチ: FC_RULE_CITE_RECORD（既定 on・=off で止まる）。照らしの近さ s も残す（低い物は当て推量＝監査で目で読む）。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-16 W1（stage-coverage）
 type Env = Record<string, string | undefined>;
 export function fcRuleCiteRecordOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.FC_RULE_CITE_RECORD ?? "").trim().toLowerCase() !== "off";
+  return stagedOnGlobal("FC_RULE_CITE_RECORD", env, { kind: "all" }); // 2026-12-16 W1: 段で読む（既定 all＝今まで通り on・=off で止まる・stage-coverage）
 }
 
 const norm = (s: string) => String(s ?? "").normalize("NFKC").replace(/^【線引き】/, "").replace(/[\s　]+/g, "");

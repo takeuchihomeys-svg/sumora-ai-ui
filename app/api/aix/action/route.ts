@@ -7,6 +7,7 @@ import { aixBrainEnabledFor } from "@/app/lib/aix-brain";
 import { staffInputsFromBody, pickerValueOf } from "@/app/lib/aix-brain-inputs";
 import { aixReadCardFirstNote, aixReadCardFirstResultAimsUsed, aixReadCardFirstLiveUsed, aixReadCardFirstAimsLiveOn, trailingCustomerText } from "@/app/lib/aix-brain-read-card";
 import { cmUnavailNameFirstOn, cmUnavailOpening, cmUnavailNeedsBrought } from "@/app/lib/check-cm-opening";
+import { adaptStaticWithoutPromise } from "@/app/lib/adapt-promise";
 import { buildOccupantMgmtInfo, ensureOccupantCondition, isOccupantPolicy, occupantFormat, OCCUPANT_RULES } from "@/app/lib/aix-occupant-picker";
 import { buildHoldMgmtInfo, buildFloorMgmtInfo, holdFormat, floorFormat, HOLD_RULES, FLOOR_RULES, isHoldResult, ensureHoldResult, ensureFloorColor } from "@/app/lib/aix-hold-floor-picker";
 import { composeSentEquipmentText, parseSentEquipmentItems, sentEquipmentInputError } from "@/app/lib/aix-sent-equipment";
@@ -1575,8 +1576,11 @@ ${SMORA_COMMON_RULES}
   // 2026-09-17 竹内（AIX キャッシュ点検）: 文字列のまま渡して自動分割 → [shared（GENERATION_SYSTEM+SMORA_COMMON_RULES）1h][固有文 5m][adaptDynamic なし]。
   //   固有文は全アクション共通なので鍵を共有する。改善ルール（adaptation_improvement_rules・actionType 別）と AIX-META は動的のまま
   //   （固有文に混ぜるとアクションごとに鍵が割れる）
+  // 2026-12-16 作業員W1（ADAPT_NO_PICKUP_PROMISE・既定 off・app/lib/adapt-promise.ts）: 物件確認した の言い直しだけ、探す約束を足させる例の行を外す（10/01 の決めを上書きしていた）
+  const adaptNoPromise = adaptStaticWithoutPromise(adaptStaticSystem, actionLabel);
+  if (adaptNoPromise.applied) noteWriterMark("adapt_no_pickup_promise");
   const raw = await callClaude(
-    adaptStaticSystem,
+    adaptNoPromise.text,
     `${conversationHistory}\n\n上記の会話を読み、確定済みのベースメッセージの内容・結果・アクションは一切変えずに、言い方だけを会話に馴染ませた最終メッセージを出力してください。`,
     actionLabel,
     adaptDynamic || undefined

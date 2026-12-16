@@ -12,10 +12,11 @@
 //   ・off（止めてある）と all は見ない。
 // 🟡: 1日以上止まった候補が1本でも／🔴: 3日以上の候補がある。止める: STAGE_UP_CANDIDATES_WATCH=off
 import { parseStage, stageText, type Stage } from "./rollout";
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-16 W1（stage-coverage）
 
 type Env = Record<string, string | undefined>;
 export function stageUpCandidatesWatchOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.STAGE_UP_CANDIDATES_WATCH ?? "").trim().toLowerCase() !== "off";
+  return stagedOnGlobal("STAGE_UP_CANDIDATES_WATCH", env, { kind: "all" }); // 2026-12-16 W1: 段で読む（既定 all＝今まで通り on・=off で止まる・stage-coverage）
 }
 
 export type OverrideRow = { switch_name: string; stage: string; reason?: string | null; set_by?: string | null; updated_at?: string | null };

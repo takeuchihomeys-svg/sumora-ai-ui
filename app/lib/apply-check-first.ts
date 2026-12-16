@@ -27,7 +27,7 @@ export function isApplyIntentForCheck(text: string | null | undefined): boolean 
 type Env = Record<string, string | undefined>;
 export const APPLY_INTENT_CHECK_FIRST = "APPLY_INTENT_CHECK_FIRST";
 export function applyCheckFirstOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return stagedOn(APPLY_INTENT_CHECK_FIRST, env);
+  return stagedOn("APPLY_INTENT_CHECK_FIRST", env); // 2026-12-16 W1: 名前を直書き（stage-coverage が数える・値は APPLY_INTENT_CHECK_FIRST と同じ）
 }
 
 /**

@@ -42,7 +42,16 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "ROUTE_ESTIMATE_NEXT_REPLY", defaultStage: { kind: "off" } }, // #804 見積の駅の次の一手の候補を返信へ
   { name: "AIX_BRAIN_READ_CARD", defaultStage: { kind: "off" } }, // #827 AIX ボタンの文作りにブレインの読みの札
   { name: "AIX_READ_CARD_FIRST_RESULT_AIMS", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W1（#827 c の2）: 物件確認した の1通目の札の目的・中期を、確認の結果のピッカーの表（竹内さんの決めだけ・KB id 付き・check-result-aims）から。LLM なし
+  { name: "COMPANY_FACT_AREA_ALL_PREFS", defaultStage: { kind: "all" } }, // 2026-12-16 作業員W1（stage-coverage の落ち・統括役の頼み）: env だけで読んでいた既定 on を名簿へ（既定 all＝動きは変えない）。府外の網46都道府県（company-facts・12/15 W2）
+  { name: "DESK_CARD_SCREENING_MORNING", defaultStage: { kind: "all" } }, // 2026-12-16 作業員W1（stage-coverage の落ち・統括役の頼み）: env だけで読んでいた既定 on を名簿へ（既定 all＝動きは変えない）。札の網の朝の1行（記録だけ・12/15）
+  { name: "FC_RULE_CITE_RECORD", defaultStage: { kind: "all" } }, // 2026-12-16 作業員W1（stage-coverage の落ち・統括役の頼み）: env だけで読んでいた既定 on を名簿へ（既定 all＝動きは変えない）。最終の点検の RULE_VIOLATION の出所の記録（記録だけ・12/12 C2）
+  { name: "LEDGER_LAG_WATCH", defaultStage: { kind: "all" } }, // 2026-12-16 作業員W1（stage-coverage の落ち・統括役の頼み）: env だけで読んでいた既定 on を名簿へ（既定 all＝動きは変えない）。台帳だけ遅れの照らし（記録だけ・12/12）
+  { name: "LINE_WATCH_EVAL_V2", defaultStage: { kind: "all" } }, // 2026-12-16 作業員W1（stage-coverage の落ち・統括役の頼み）: env だけで読んでいた既定 on を名簿へ（既定 all＝動きは変えない）。見張りの一致の物差し V2（記録だけ・12/13 W2）
+  { name: "OVERRIDE_WATCH_MORNING", defaultStage: { kind: "all" } }, // 2026-12-16 作業員W1（stage-coverage の落ち・統括役の頼み）: env だけで読んでいた既定 on を名簿へ（既定 all＝動きは変えない）。朝の上書きの見張り（記録だけ・12/12）
+  { name: "STAGE_UP_CANDIDATES_WATCH", defaultStage: { kind: "all" } }, // 2026-12-16 作業員W1（stage-coverage の落ち・統括役の頼み）: env だけで読んでいた既定 on を名簿へ（既定 all＝動きは変えない）。段上げの候補の朝の1行（記録だけ・12/12 R4）
+  { name: "WRITER_PART_MARKS", defaultStage: { kind: "all" } }, // 2026-12-16 作業員W1（stage-coverage の落ち・統括役の頼み）: env だけで読んでいた既定 on を名簿へ（既定 all＝動きは変えない）。#884 書き手の側の印（記録だけ・12/12）
   { name: "AIX_CM_UNAVAIL_NAME_FIRST", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（統括役の頼み）: 物件確認した の会話を合わせる道の「物件なかった」の冒頭を 25714f9b と同じ順（物件名→property_names 1件→台帳→件数）。LLM なし（check-cm-opening）
+  { name: "ADAPT_NO_PICKUP_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（統括役の頼み・根本の③）: 物件確認した の会話を合わせる言い直しの指示から、探す約束を足させる例を外す（10/01 の決め・90日でスタッフが69%消す）。LLM の指示だけ（adapt-promise）
   { name: "AIX_READ_CARD_FIRST_AIMS_LIVE", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W1（#827 c）: 物件確認した の1通目の札にも、記録に目的・中期が無い時だけ最後のお客様の連投から作る（AIMS_LIVE と同じ決まった計算・LLM なし・AIX_READ_CARD_FIRST が on の時だけ）
   { name: "AIX_READ_CARD_AIMS_LIVE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#796 案A）: 札（AIX_BRAIN_READ_CARD）の目的・中期が記録に無い時に最後のお客様の連投からその場で作る（AIX の番は turn_aims_after が残らない・直近2日 4/22）
   { name: "AIX_READ_CARD_NARROW", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#796 案A）: 札を目的・中期・こちら側の状態だけに絞る（AIX_SECOND_DECIDED がこちら側を渡す時は重ねない）
@@ -416,6 +425,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   // 2026-12-09 作業員F（統括役の頼み・built_off の「段表なし」12件）: env の =on だけで読んでいた物を名簿へ（staged-global.stagedOnGlobal の口・表が空なら答えは今と1字も同じ）
   { name: "CONDUCTOR_DEAL_FLOW_LINE", defaultStage: { kind: "off" } }, // #728 統括に成約の流れの1行
   { name: "MATERIAL_PRIORITY", defaultStage: { kind: "off" } }, // #747 3段（off／shadow／on）のうち「on の段」だけをこの名前で上げる（入らない番は今の既定 shadow・env の =off は off）
+  { name: "MATERIAL_PRIORITY_SHADOW_LATE", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W3（#747）: shadow で入口の答えが後から来た番も「まず見る3つ」を選んで記録だけ（mpr の ready=l・材料は変えない）
   { name: "ROUTE_MINDSET_LINE", defaultStage: { kind: "off" } }, // #795 気持ち×駅の次の一手の1行
   { name: "BRIEF_FILL_FROM_TYPE", defaultStage: { kind: "off" } }, // #465 統括の指示書の空いた欄を型から埋める
   { name: "BRAIN_AIX_CATALOG_MAP", defaultStage: { kind: "off" } }, // #614 ボタン×情報の種類の表（⚠ プロンプトの一覧の頭が変わる＝pct の間は会話ごとにキャッシュの前置きが2通り）

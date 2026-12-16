@@ -6,10 +6,11 @@
 //   確かな物（本番の段 all かつコードの既定 on）は、段を on に進める案のコマンドを付ける（自動では書かない）。
 //   本番の段に off が明示されている名前は遅れに数えない（止めてある）。
 //   使う所: scripts/work-items.ts --done-check・毎朝の自己改善の1行（LEDGER_LAG_WATCH 既定 on・=off で止まる・記録だけ）。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-16 W1（stage-coverage）
 
 type Env = Record<string, string | undefined>;
 export function ledgerLagWatchOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.LEDGER_LAG_WATCH ?? "").trim().toLowerCase() !== "off";
+  return stagedOnGlobal("LEDGER_LAG_WATCH", env, { kind: "all" }); // 2026-12-16 W1: 段で読む（既定 all＝今まで通り on・=off で止まる・stage-coverage）
 }
 
 /** 遅れを見る台帳の段 */
