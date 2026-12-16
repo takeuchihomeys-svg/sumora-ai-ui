@@ -266,6 +266,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "TIERS_READY_INITIAL_COST_NO_RENT", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（竹内さんの決め 12/10「エリアと間取りと初期費用で揃っている扱い・家賃が無いことは止める理由にしない」・516631e4）: BRAIN_TIERS_KEEP_PICKUP_AIX の「探せる」に、家賃が無くてもエリア・間取り・初期費用の条件が揃えば数える（tiers-ready-initial-cost.ts・tiersSearchReady 自体は変えない）
   { name: "PICKUP_AREA_UNSPECIFIED", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q481・決め⑨）: 「駅チカであれば問わない」等のエリアの指定なしを、物件ピックアップの条件のエリアありと数えない
   { name: "FIRST_CONTACT_AREA_ASK", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（q481・D の firstContactAreaAsk）: 初回にフォームが来てもエリアの指定なしなら物件ピックアップの道を出さず、エリアを聞き直す返信に
+  { name: "ROUTE_WEAK_LOOP_MORNING", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W4（台帳 #687・竹内さん「ちゃんと仕組み」）: 朝の自己改善に「弱い駅の輪」の1行（何日前の数・何日同じ1位・台帳の段・次の一手）・記録だけ（route-weak-loop.ts）
   { name: "FIRST_CONTACT_SNS_DETAIL_CHECK", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W1（竹内さんの決め b13a287b・58c6fcc5）: SNS から来た最初の通の「難波の物件の詳細送って」は AIX【物件確認した】（物件番号を聞く・地域でピックアップする約束にしない）
   { name: "FIRST_CONTACT_PAIR", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W4（竹内さんの決め 12/16「初回は挨拶で返信→AIX【物件確認した】＋2枚目（条件が無ければ条件ヒアリング・あれば物件ピックアップ）」）: 返信の後の AIX なしで初回の物件確認の要対応を取り下げない・物件確認を送ったら2枚目を置く（通知しない）・間取り／物件写真の画像の初回は物件確認を先に（first-contact-followup.ts）
   { name: "FORM_AREA_RAW_KEEP", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 埋まったフォームの⑤エリアを元の言葉のまま desired_area に（「なども」案A・拡張の語の分解の直しの後に on） // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
