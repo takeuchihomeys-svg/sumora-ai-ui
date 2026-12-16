@@ -101,6 +101,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_SECOND_LEAN", defaultStage: { kind: "off" } }, // 2通目を軽く
   { name: "AIX_SECOND_LINK", defaultStage: { kind: "off" } }, // 2通目に決め手の残り
   { name: "AIX_SECOND_REREAD", defaultStage: { kind: "off" } }, // 2通目の読み直し（段は on だけ・b は env だけ）
+  { name: "AIX_SECOND_DECLARE_SPLIT", defaultStage: { kind: "off" } }, // 2026-12-16 W4（KB 2b64e02e）: 物件オススメの2通目（比べる形）の1行目を宣言だけ・理由は次の行（竹内さん 38/50・AI 0/36）
   { name: "BRAIN_DEMOTE_SEARCH_EXHAUSTED", defaultStage: { kind: "off" } }, // 弱い印の出し切りを材料に（override-demote の家族と search-exhausted の2か所）
   { name: "BRAIN_GUARANTOR_WORDING", defaultStage: { kind: "off" } }, // 11/03 No.20 保証会社の言い方の1行
   { name: "BRAIN_OWNER_BOOK_ONLY_BASE", defaultStage: { kind: "off" } }, // 竹内さんの土台の行だけ
