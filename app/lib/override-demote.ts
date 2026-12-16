@@ -11,7 +11,7 @@
 import { stagedOn, STAGE_ALL, STAGE_OFF } from "./switch-stage";
 type Env = Record<string, string | undefined>;
 
-export type OverrideFamily = "answerable_direct" | "signal_date_wish_s3" | "signal" | "signal_decided" | "image_only" | "two_stage_promise" | "closed_ack_wait" | "viewing_day_ack" | "turn_route_guards" | "search_exhausted" | "staff_promise" | "procedure_move_in";
+export type OverrideFamily = "answerable_direct" | "signal_date_wish_s3" | "signal" | "signal_decided" | "image_only" | "two_stage_promise" | "closed_ack_wait" | "viewing_day_ack" | "turn_route_guards" | "search_exhausted" | "staff_promise" | "procedure_move_in" | "signal_guarantor" | "customer_will_send_viewing";
 
 /** 家族ごとの戻す環境変数（"off" で旧の上書きに戻す） */
 export const DEMOTE_ENV: Record<OverrideFamily, string> = {
@@ -34,6 +34,10 @@ export const DEMOTE_ENV: Record<OverrideFamily, string> = {
   staff_promise: "BRAIN_DEMOTE_STAFF_PROMISE",
   // 2026-11-06 作業員1（型2・統括役「決め打ちをやめて材料＋ログに」）: 手続きの質問の決め打ち（rule:procedure_question_reply／move_in_unknown＝返信か2択に上書き）
   procedure_move_in: "BRAIN_DEMOTE_PROCEDURE_MOVE_IN",
+  // 2026-12-16 作業員W1（竹内さんの決め【決定】P1「決め打ち（ブレイン以外の判断）がボトルネックの恐れ→ブレイン基準に揃える」・統括役）:
+  //   出所1つだけの下げ（親の家族＝signal・持込の予告の段は変えない）。applyOverride が src から子の家族を引く＝brain-core の呼び出しは今のまま
+  signal_guarantor: "BRAIN_DEMOTE_SIGNAL_GUARANTOR",
+  customer_will_send_viewing: "BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING",
 };
 
 /** 下げた家族（既定は下げる＝on。家族を足す時はここで既定を決める） */
@@ -58,6 +62,12 @@ const DEFAULT_ON: Record<OverrideFamily, boolean> = {
   staff_promise: true,
   // 2026-11-06 既定は今まで通り上書き（下げない）。下げる BRAIN_DEMOTE_PROCEDURE_MOVE_IN=on＝ブレインが材料（物件を指す問いか・会社の事実・資料の入居時期）で選び、食い違いはログ
   procedure_move_in: false,
+  // 2026-12-16 作業員W1: 30日（YUMA 除く）signal:scene_S3_guarantor 16番＝押された AIX と同じ 0・ブレインの生の答え（AIX なし）と同じ 16（保証会社について は90日で押された 2回だけ）。
+  //   ただし 9/15 竹内さん（YUYA 事例）の決めで入れた決め打ち＝竹内さんに聞いてから段を上げる（既定 off）
+  signal_guarantor: false,
+  // 2026-12-16 作業員W1: 持込の予告（rule:customer_will_send）がブレインの 内覧調整／待ち合わせ を消す番（試験 q045「ここ内覧お願い…他の物件も明日までには送ります」）。
+  //   off の時は後ろの内覧の日の希望の信号（S3 の家族）が内覧調整を戻していた＝BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3=on だけで q045 が悪くなった元（a-dws3-1129-p2・出どころ rule:customer_will_send）
+  customer_will_send_viewing: false,
 };
 
 /** 2026-11-29 作業員A（#870）: 段階で読む家族（今の答えと同じ: =on→all・=off→off・それ以外→その家族の既定）。名簿は switch-stage の STAGED_SWITCHES */
@@ -66,6 +76,8 @@ export function overrideDemoted(f: OverrideFamily, env: Env = process.env): bool
   if (f === "answerable_direct") return stagedOn("BRAIN_DEMOTE_ANSWERABLE_DIRECT", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF);
   if (f === "signal_date_wish_s3") return stagedOn("BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF);
   if (f === "search_exhausted") return stagedOn("BRAIN_DEMOTE_SEARCH_EXHAUSTED", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
+  if (f === "signal_guarantor") return stagedOn("BRAIN_DEMOTE_SIGNAL_GUARANTOR", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-16 作業員W1
+  if (f === "customer_will_send_viewing") return stagedOn("BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-16 作業員W1
   const v = (env[DEMOTE_ENV[f]] ?? "").trim().toLowerCase();
   if (v === "off") return false;
   if (v === "on") return true;
@@ -93,8 +105,55 @@ export function addDemoted(list: DemotedOverride[], d: DemotedOverride): void {
  *   ブレインの判断と規則の答えが同じ時は記録しない（食い違いではない）
  */
 export function applyOverride(list: DemotedOverride[], family: OverrideFamily, src: string, would: string | null, brain: string | null, env: Env = process.env): boolean {
-  if (!(list as DemotedList).coreWins && !overrideDemoted(family, env)) return true;
-  if ((would ?? null) !== (brain ?? null)) addDemoted(list, { family, src, would: would ?? null, brain: brain ?? null });
+  // 2026-12-16 作業員W1: 出所1つだけの子の家族（SUB_FAMILY_BY_SRC）。子が下がっている時だけ子の名で下げる。子が off なら親の家族の今の扱いのまま
+  const sub = subFamilyOf(family, src);
+  if (sub) noteFired(list, sub);
+  const fam: OverrideFamily = sub && overrideDemoted(sub, env) ? sub : family;
+  if (!(list as DemotedList).coreWins && fam === family && !overrideDemoted(family, env)) return true;
+  if ((would ?? null) !== (brain ?? null)) addDemoted(list, { family: fam, src, would: would ?? null, brain: brain ?? null });
+  return false;
+}
+
+// ─── 2026-12-16 作業員W1: 出所1つだけの下げ（竹内さんの決め【決定】P1「決め打ち→ブレイン基準に揃える」）──────────────
+// 親の家族（signal＝本番は env で上書きのまま〈未確認・decision_source に signal:scene_S3_guarantor が30日16番出ている事からの推定〉）の段を変えずに、
+//   当たりの悪い出所だけを材料に下げる。材料は場面の証拠の行（buildSceneEvidencePromptText の【今回の顧客発言の場面…候補の AIX】）がもうプロンプトにある。
+const SUB_FAMILY_BY_SRC: ReadonlyArray<{ parent: OverrideFamily; src: RegExp; sub: OverrideFamily }> = [
+  { parent: "signal", src: /^signal:scene_S3_guarantor$/, sub: "signal_guarantor" },
+];
+export function subFamilyOf(family: OverrideFamily, src: string): OverrideFamily | null {
+  return SUB_FAMILY_BY_SRC.find((r) => r.parent === family && r.src.test(src))?.sub ?? null;
+}
+
+/** 子の家族の規則が当たった番（on/off どちらでも・記録だけ）。一覧に付ける＝番ごと（他の会話に漏れない） */
+type FiredList = DemotedOverride[] & { fired?: OverrideFamily[] };
+function noteFired(list: DemotedOverride[], f: OverrideFamily): void {
+  const l = list as FiredList;
+  if (!l.fired) l.fired = [];
+  if (!l.fired.includes(f)) l.fired.push(f);
+}
+/** 届いた印（material_marks）の名前。<家族>_fired＝規則が当たった番／demote_<家族>＝下げてブレインと食い違った番 */
+const FAMILY_MARKS: Partial<Record<OverrideFamily, { fired: string; demoted: string }>> = {
+  signal_guarantor: { fired: "guarantor_signal_fired", demoted: "demote_signal_guarantor" },
+  customer_will_send_viewing: { fired: "cws_viewing_fired", demoted: "demote_cws_viewing" },
+};
+/** brain-core の材料の印へ写す（既存の家族は今まで通り何も足さない） */
+export function markDemotedFamilies(marks: Record<string, number>, list: DemotedOverride[]): void {
+  for (const f of (list as FiredList).fired ?? []) { const m = FAMILY_MARKS[f]; if (m) marks[m.fired] = 1; }
+  for (const d of list) { const m = FAMILY_MARKS[d.family]; if (m) marks[m.demoted] = 1; }
+}
+
+/**
+ * 持込の予告（rule:customer_will_send・お客様が「物件を送ります」と先に言った番）でブレインの AIX を消すか。
+ *   旧: AIX は何でも消す（あや事例＝まだ届いていない物件の 見積書送る を止めるため）。
+ *   内覧調整・待ち合わせは届く物件を待たなくてよい（q045「ここ内覧お願い…今週の日曜日…他の物件も明日までには送ります」＝竹内さんは AIX 内覧調整）。
+ *   BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING=on の時だけ、ブレインの 内覧調整／待ち合わせ は消さない（食い違いは記録）。他の AIX は今まで通り消す
+ */
+const CWS_KEEP_AIX = new Set(["viewing_invite", "meeting_place"]);
+export function customerWillSendOverrides(list: DemotedOverride[], brain: string | null, env: Env = process.env): boolean {
+  if (!brain || !CWS_KEEP_AIX.has(brain)) return true;
+  noteFired(list, "customer_will_send_viewing");
+  if (!overrideDemoted("customer_will_send_viewing", env)) return true;
+  addDemoted(list, { family: "customer_will_send_viewing", src: "rule:customer_will_send", would: null, brain });
   return false;
 }
 

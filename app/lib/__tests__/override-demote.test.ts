@@ -1,6 +1,6 @@
 // app/lib/__tests__/override-demote.test.ts — 2026-10-13 決定論の上書きを材料＋食い違いのログに下げる
 //   実行: npx tsx app/lib/__tests__/override-demote.test.ts
-import { overrideDemoted, applyOverride, compactDemoted, DEMOTE_ENV, pickupReadyMaterialLine, brainContractSaysDirectPropertyAix, brainContractPromisesPickup, brainContractRejectsPromise, twoStageSourceDemotable, rawContractRouteDigest, closedAckMaterialLine, viewingDayAckMaterialLine, type DemotedOverride } from "../override-demote";
+import { overrideDemoted, applyOverride, compactDemoted, DEMOTE_ENV, pickupReadyMaterialLine, brainContractSaysDirectPropertyAix, brainContractPromisesPickup, brainContractRejectsPromise, twoStageSourceDemotable, rawContractRouteDigest, closedAckMaterialLine, viewingDayAckMaterialLine, subFamilyOf, markDemotedFamilies, customerWillSendOverrides, type DemotedOverride } from "../override-demote";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
 
@@ -74,6 +74,37 @@ t("on で下げる＝ブレインの答えのまま・食い違いを記録", ((
   const bc = (require("node:fs") as typeof import("node:fs")).readFileSync((require("node:path") as typeof import("node:path")).join(__dirname, "..", "brain-core.ts"), "utf8");
   t("配線: すぐ AIX は applyOverride（answerable_direct）を通る・下げた番に印", bc.includes('applyOverride(demotedOverrides, "answerable_direct"') && bc.includes("materialMarks.demote_answerable_direct = 1"));
   t("配線: 内覧の日の希望・S3 は on の時だけ別の家族・off は signal_decided のまま", bc.includes('overrideDemoted("signal_date_wish_s3") ? "signal_date_wish_s3" : "signal_decided"') && bc.includes("materialMarks.demote_date_wish_s3 = 1"));
+}
+// 2026-12-16 作業員W1（竹内さんの決め「決め打ち→ブレイン基準に揃える」）: 出所1つだけの子の家族・持込の予告の内覧
+{
+  t("子の家族: 保証会社の信号だけ", subFamilyOf("signal", "signal:scene_S3_guarantor") === "signal_guarantor" && subFamilyOf("signal", "signal:scene_S8_cost_doubt") === null && subFamilyOf("signal_decided", "signal:scene_S3_guarantor") === null);
+  const offEnv = { BRAIN_DEMOTE_SIGNAL: "off" };
+  const l1: DemotedOverride[] = [];
+  t("子 off・親 off → 今まで通り上書き（true）・記録なし", applyOverride(l1, "signal", "signal:scene_S3_guarantor", "guarantor_info", null, offEnv) === true && l1.length === 0);
+  const m1: Record<string, number> = {}; markDemotedFamilies(m1, l1);
+  t("子 off でも当たった印は付く（食い違いの印は無い）", m1.guarantor_signal_fired === 1 && !m1.demote_signal_guarantor);
+  const l2: DemotedOverride[] = [];
+  t("子 on・親 off → 下げる（false）・子の名で記録", applyOverride(l2, "signal", "signal:scene_S3_guarantor", "guarantor_info", null, { ...offEnv, BRAIN_DEMOTE_SIGNAL_GUARANTOR: "on" }) === false && l2[0]?.family === "signal_guarantor");
+  const m2: Record<string, number> = {}; markDemotedFamilies(m2, l2);
+  t("子 on の印", m2.guarantor_signal_fired === 1 && m2.demote_signal_guarantor === 1);
+  const l3: DemotedOverride[] = [];
+  t("子 on でも他の信号は親のまま（上書き）", applyOverride(l3, "signal", "signal:scene_S8_cost_doubt", "cost_explain", null, { ...offEnv, BRAIN_DEMOTE_SIGNAL_GUARANTOR: "on" }) === true && l3.length === 0);
+  const l4: DemotedOverride[] = [];
+  t("親 on（既定）なら子 off でも下げる・親の名で記録（今と同じ）", applyOverride(l4, "signal", "signal:scene_S3_guarantor", "guarantor_info", null, {}) === false && l4[0]?.family === "signal");
+  const m0: Record<string, number> = {}; markDemotedFamilies(m0, [{ family: "signal", src: "signal:property_send", would: "property_send", brain: null }]);
+  t("既存の家族は印を足さない", Object.keys(m0).length === 0);
+  // 持込の予告（q045）
+  const c1: DemotedOverride[] = [];
+  t("持込の予告: 既定 off は内覧調整も消す（今と同じ）", customerWillSendOverrides(c1, "viewing_invite", {}) === true && c1.length === 0);
+  const cm: Record<string, number> = {}; markDemotedFamilies(cm, c1);
+  t("持込の予告: off でも当たった印", cm.cws_viewing_fired === 1 && !cm.demote_cws_viewing);
+  const c2: DemotedOverride[] = [];
+  t("持込の予告: on は内覧調整を残す・記録", customerWillSendOverrides(c2, "viewing_invite", { BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING: "on" }) === false && c2[0]?.src === "rule:customer_will_send" && c2[0]?.brain === "viewing_invite");
+  t("持込の予告: on でも待ち合わせ以外（見積書）は今まで通り消す", customerWillSendOverrides([], "estimate_sheet", { BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING: "on" }) === true);
+  t("持込の予告: on で待ち合わせは残す", customerWillSendOverrides([], "meeting_place", { BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING: "on" }) === false);
+  const bc2 = (require("node:fs") as typeof import("node:fs")).readFileSync((require("node:path") as typeof import("node:path")).join(__dirname, "..", "brain-core.ts"), "utf8");
+  t("配線: 持込の予告の条件に customerWillSendOverrides", bc2.includes("customerWillSendFirst && customerWillSendOverrides(demotedOverrides, finalAix)"));
+  t("配線: 印を写す（保存の前）", bc2.indexOf("markDemotedFamilies(materialMarks, demotedOverrides)") > 0 && bc2.indexOf("markDemotedFamilies(materialMarks, demotedOverrides)") < bc2.indexOf("material_marks: Object.keys(materialMarks).length"));
 }
 console.log(`\n${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);

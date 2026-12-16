@@ -148,6 +148,8 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   COMPANY_FACT_VIEWING_AREA: "company_fact:viewing_area", // 2026-12-02 作業員A（会社の事実が材料に出た番の印 company_fact:<id>・f0c86c712）
   COMPANY_FACT_WHERE_AGENCY: "company_fact:other_company_viewing", // 2026-12-02 作業員A（広げた網で他社の内覧の事実が材料に出た番）
   BRAIN_DEMOTE_ANSWERABLE_DIRECT: "answerable_direct_fired", // 2026-11-28 届いた＝決め打ちが動いた番（食い違った番だけの demote_answerable_direct は差の印・11/27 の晩は印0で届いたか分からなかった）
+  BRAIN_DEMOTE_SIGNAL_GUARANTOR: "guarantor_signal_fired", // 2026-12-16 作業員W1（保証会社の問いの信号が当たった番・記録だけ）
+  BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING: "cws_viewing_fired", // 2026-12-16 作業員W1（持込の予告がブレインの内覧調整・待ち合わせを消しかけた番）
   BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3: "date_wish_s3_fired", // 2026-11-28 届いた＝内覧の日の希望・S3 の信号が動いた番（demote_date_wish_s3 は食い違った番だけ）
   SUBSTATE_MULTI_STATION: "substate_multi_station", // 2026-11-27 #804 細かい状態の出てよい駅を複数（足した駅の状態を材料の候補に入れた番）
   PROMISE_READ_UNIFIED: "promise_read_unified", // 2026-11-30 作業員L（A の #152）: 下書きの段で約束の統一の読みを書き手が読んだ数（row.writerMarks）

@@ -45,7 +45,7 @@ import { sanitizeAfterAixTemplate } from "@/app/lib/post-aix-template-rec";
 import { currentPropertyExists, refineCurrentProperty, currentPropertiesOf } from "@/app/lib/current-property-gate";
 // 2026-10-13 竹内さん（ブレインの使い残し 4）: 決定論の上書きを「ブレインへの材料＋食い違いのログ」に下げる（家族ごとに戻す環境変数）
 import { ackFormBrainEnabled, ackFormFacts, ackFormMaterialLine, ackPickupAixPathGiven, ackFormCountWithAixOn } from "@/app/lib/repeat-brain-align";
-import { markCoreWins, applyOverride, addDemoted, compactDemoted, overrideDemoted, pickupReadyMaterialLine, brainContractSaysDirectPropertyAix, brainContractPromisesPickup, brainContractRejectsPromise, twoStageSourceDemotable, rawContractRouteDigest, closedAckMaterialLine, viewingDayAckMaterialLine, pickupPromiseOpen, directPropertyNeedsPromise, staffPromiseMaterialLine, samePromiseFamily, isPromiseNudge, type DemotedOverride } from "@/app/lib/override-demote";
+import { markCoreWins, applyOverride, customerWillSendOverrides, markDemotedFamilies, addDemoted, compactDemoted, overrideDemoted, pickupReadyMaterialLine, brainContractSaysDirectPropertyAix, brainContractPromisesPickup, brainContractRejectsPromise, twoStageSourceDemotable, rawContractRouteDigest, closedAckMaterialLine, viewingDayAckMaterialLine, pickupPromiseOpen, directPropertyNeedsPromise, staffPromiseMaterialLine, samePromiseFamily, isPromiseNudge, type DemotedOverride } from "@/app/lib/override-demote";
 import {
   AIX_STAFF_NOTES,
   AIX_BUTTON_LABELS,
@@ -5986,7 +5986,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       }
     }
     // 未返信の顧客の連投が持込予告（物件はまだ届いていない）→ AIX なし。旧: プロンプトのルールだけで、あや事例は見積書送るになった
-    if (!promiseAix && finalAix && messagesOldestFirst[messagesOldestFirst.length - 1]?.sender === "customer" && customerWillSendFirst) {
+    if (!promiseAix && finalAix && messagesOldestFirst[messagesOldestFirst.length - 1]?.sender === "customer" && customerWillSendFirst && customerWillSendOverrides(demotedOverrides, finalAix)) { // 2026-12-16 作業員W1（BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING 既定 off＝今と同じ）
       finalAix = null;
       decisionSource = "rule:customer_will_send";
     }
@@ -7584,7 +7584,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     if (splitTurn) console.log(JSON.stringify({ tag: "brain:search-split-right", conversationId, aix: finalAix ?? null, candidate: zenCandidate, right: zenryokuShown({ brainAction: finalAix ?? null, altActions: finalAlts }), added: splitAlts.added }));
     if (searchChoice.added) console.log(JSON.stringify({ tag: "brain:search-result-choice", conversationId, aix: finalAix, alts: searchChoice.altActions }));
 
-    if (demotedOverrides.length) console.log(JSON.stringify({ tag: "brain:override-demoted", conversationId, final: finalAix ?? null, demoted: compactDemoted(demotedOverrides) }));
+    markDemotedFamilies(materialMarks, demotedOverrides); if (demotedOverrides.length) console.log(JSON.stringify({ tag: "brain:override-demoted", conversationId, final: finalAix ?? null, demoted: compactDemoted(demotedOverrides) }));
     // 2026-10-23 優先順位の段（BRAIN_PRIORITY_STEP=on の時だけ）: ブレインの priorities を整え、お客様の依頼が抜けていないか確かめ（抜けは足す）、最終の AIX とそろえる
     let priorityItems: import("@/app/lib/brain-priority").PriorityItem[] | undefined;
     let priorityRec: PriorityStepRecord | undefined;

@@ -73,6 +73,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "APPLY_ROUTE_BACKPLAN", defaultStage: { kind: "off" } }, // #870（#745）申込から逆算した計画
   { name: "BRAIN_DEMOTE_ANSWERABLE_DIRECT", defaultStage: { kind: "off" } }, // #870（#821）答えられる問いの上書きを下げる
   { name: "BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", defaultStage: { kind: "off" } }, // #870（#821）日時の希望の S3 の上書きを下げる
+  { name: "BRAIN_DEMOTE_SIGNAL_GUARANTOR", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（決め打ち→ブレイン基準）保証会社の問いの信号 signal:scene_S3_guarantor だけ下げる・竹内さん 9/15 の決め＝聞いてから
+  { name: "BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（決め打ち→ブレイン基準）持込の予告でブレインの内覧調整・待ち合わせを消さない（q045）
   { name: "AIX_EDIT_COUNT_RECOMMENDATION", defaultStage: { kind: "off" } }, // #839 AIX の文の手直しの数の候補（記録だけ・印の対象外）
   { name: "STAFF_TODO_SILENT_FOLLOWUP", defaultStage: { kind: "off" } }, // #805 やることリストの追いの行（cron・印の対象外）
   { name: "COMPOSE_CLOSING_TABLE", defaultStage: { kind: "off" } }, // #347（#870）書き手の締めの表（返信の下書きの注記・番ごと）
