@@ -3292,9 +3292,15 @@ ${SMORA_COMMON_RULES}`;
         compare: recScenario === "compare",
         closingInFirst: recClosingInFirst,
       });
+      // 2026-12-16 W2（KB 2b64e02e・SIMPLE_REC_TAKEUCHI_FORM 既定 off）: シンプルの時だけ竹内さんの実送信の形を最後に置く（通常の形の「箇条書き禁止」「家賃管理費込」・文章の手本が最後に来て勝っていた＝入口だけ直す・simple-rec-form.ts）
+      const recSimpleFormMod = body.simple_mode ? await import("@/app/lib/simple-rec-form") : null;
+      const recSimpleFormNote = recSimpleFormMod && recSimpleFormMod.simpleRecTakeuchiFormOn()
+        ? recSimpleFormMod.simpleRecFormNote({ name, isNewArrival: !!body.is_new_arrival, newArrivalLine: newArrivalOpening(name) })
+        : "";
+      if (recSimpleFormNote) conditionsSnapshot.simple_rec_form = "on";
       const recUserTextFinal = userText + recWinningNote + knowledgeSection + examplesSection + (recStarNote
         ? "\n\n【参考にすべき成功返信例（必ず参考にして返信スタイルを合わせてください）】\n" + recStarNote
-        : "") + firstSceneNote;
+        : "") + firstSceneNote + recSimpleFormNote;
 
       // 2026-10-17 ⑤: 条件のスクショがお客様の個人の画像（本人確認書類・振込の控え・人物 等）と同じ画像なら DeepSeek に出さず Claude に倒す（app/lib/condition-image-guard.ts・LLM なし）
       let recCondPersonal = false;
@@ -3492,6 +3498,14 @@ ${SMORA_COMMON_RULES}`;
           if (rjMode === "on") message_text = rjRes.text;
         }
       } catch (e) { console.warn("[aix] rec-jo-ledger failed:", e instanceof Error ? e.message : e); }
+      // 2026-12-16 W2（KB 2b64e02e・1a4792c2・SIMPLE_REC_BULLET_FIX 既定 off）: シンプルで見出しの下に「・」の行が1つも無い時だけ行頭に「・」を足す（足すだけ・simple-rec-form.ts fixSimpleBullets）
+      if (body.simple_mode) {
+        const sbm = await import("@/app/lib/simple-rec-form");
+        if (sbm.simpleRecBulletFixOn()) {
+          const fx = sbm.fixSimpleBullets(message_text);
+          if (fx.added) { message_text = fx.text; conditionsSnapshot.simple_bullet_fix = fx.added; }
+        }
+      }
       // 見積書同封時は締め文を追加
       if (has_estimate) {
         message_text += "\n\n🌟最大限割引しました初期費用の御見積書同封させて頂きました！";
