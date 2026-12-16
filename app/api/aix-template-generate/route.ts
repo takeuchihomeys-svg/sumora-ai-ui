@@ -95,6 +95,7 @@ import { secondMaterialSavedReadEnabled, pickSavedReadForHead, secondRowFromSave
 import { bundleCommonFacts, buildBundleCommonFactsNote, pickupCommonFactsEnabled } from "@/app/lib/pickup-bundle-common-facts";
 import type { CandidateFacts } from "@/app/lib/candidate-facts";
 import { secondDeclareSplitOn } from "@/app/lib/second-declare-split";
+import { aixSecondThirdLineOn, pickThirdLine, thirdLineNote } from "@/app/lib/aix-second-brain-plan";
 import { buildSecondSceneNote, buildSecondMaterialNote,secondSceneOf, aixTakeuchiFormOn, leakedExampleFacts, unfoundedCostClaim, pickPickupSecondTarget, type SecondMaterialRow, type PickupPushRow } from "@/app/lib/second-message-scene";
 import { findAiPhrases, ensureOneEmoji, fixMissingNi } from "@/app/lib/second-message-style";
 import { fixSecondPersonOkyaku } from "@/app/lib/okyaku-address";
@@ -1797,6 +1798,14 @@ export async function POST(req: NextRequest) {
         ...(secondTalkedToday !== null ? { greet: !secondTalkedToday } : {}),
       })
     : "";
+  // 2026-12-16 W4（AIX_SECOND_THIRD_LINE・既定 off・aix-second-brain-plan.ts）: 理由の行の次に竹内さんが足す1文（広さ・ご希望の言葉・唯一の事実）を、1通目と資料の字から拾って渡す
+  let secondThirdNote = "";
+  if (isRecSecond && !pickupPushLabel && aixSecondThirdLineOn()) {
+    const pick = pickThirdLine({ firstMessage: sentMessage, materialNote: secondMaterialNote, wishText: [resolvedCustomerConditions, ...prefList].filter(Boolean).join("\n") });
+    secondThirdNote = thirdLineNote(pick, resolvedCustomerName ?? "");
+    if (secondThirdNote) noteWriterMark("second_third_line");
+    console.log(JSON.stringify({ tag: "aix-template-generate:second-third-line", size: pick.size.length, wish: pick.wishHits.length, only: !!pick.onlyOne }));
+  }
   // 2026-10-29 AIX_SECOND_APPEAL_POINTS（既定 off・second-appeal-points.ts）: 統括・ブレインのお客様の要点と1通目のオススメポイントを突き合わせ、
   //   刺さる順の候補を2通目に渡す（竹内さん KB 9f4f0b48・R の2通目で天王寺・角部屋・ネット無料が落ちた）。場面の形の注記の後・締めの前
   // 2026-11-12 作業員25（AIX_SECOND_LINK=on・既定 off）: ブレインの決め手の残り（お客様の言葉・点）を2通目の材料に。1通目のお部屋にその言葉があれば推す軸の一番に（竹内さん #28）。
@@ -2159,6 +2168,7 @@ export async function POST(req: NextRequest) {
     secondJudgeNote || secondAppealNote,
     // 竹内さんの2通目の型（希望とのずれ・家賃管理費込・相場の好条件）。場面の形の後・締めの前（締めは下の CTA の指示のまま）
     secondWishGapNote,
+    secondThirdNote,
     // CTA の有無は**お客様の反応と AIX の種類**で決める（実測・cta-guidance）。最後に置くのは上と同じ理由
     // 2026-11-03 作業員6（sbp の採点・締めの注記の二重）: 2通目を設計図に乗せた時（AIX_SECOND_BLUEPRINT=on かつ訴求の判断あり）は、締めは設計図の締めに一本化（ここの締めの注記は出さない）
     secondBlueprintOn() && secondJudge

@@ -7,6 +7,7 @@
 //   既定 off（AIX_SECOND_BRAIN_PLAN=on の時だけ計画を作る）。route（aix-template-generate）には繋いでいない。
 // テスト: app/lib/__tests__/aix-second-brain-plan.test.ts
 import type { LatentKey } from "./takeuchi-exemplar";
+import { stagedOnGlobal } from "./staged-global";
 
 export type SecondPlanInput = {
   /** 送った件数（ピックアップの束の数・1＝1件だけ） */
@@ -103,4 +104,49 @@ export function secondPlanNote(p: SecondPlan | null): string | null {
     ...p.rules.map((r) => `・${r}`),
     ...(p.ourSide?.length ? ["こちら側の状態（もう送った・伝えた事と食い違わない）:", ...p.ourSide.map((x) => `  ${x}`)] : []),
   ].filter(Boolean).join("\n");
+}
+
+// ─── 2026-12-16 W4（KB 2b64e02e・AIX_SECOND_THIRD_LINE・既定 off）: 計画の「推す軸＝広さ」「お客様の希望の言葉」「唯一の事実」だけを route へ配線する ───
+//   実物（90日・竹内さんの2通目と AI の下書きの対・10/29〜11/15 の 19組）: 帖 竹内 9・AI 4／ご希望・ご条件の言葉 竹内 6・AI 1／唯一の事実 竹内 1・AI 0。
+//   竹内さんは理由の行の次に別の1文で足す（「洋室12.3帖とかなり広く…」「ご条件に合ったお部屋で13階以上はこちらのみ」）。
+//   計画の残り（1文目・締め）は配線しない: 締めは 10/29 から AIX_SECOND_APPEAL_JUDGE が決めて竹内さんと合っている（10/29 以降 19組で締めが違うのは 4）・
+//   1文目のずれ（wish_gap）は aix-brain の hint の「希望とのずれ等は書かない」と食い違い、竹内さんの答え待ち（統括役が確かめ中）。
+//   事実は1通目と資料の字だけから拾う（無ければ何も足さない＝作り事を足さない）。指示の文に事実の語以外の言い回しを入れない（指示の語は本文に出る）。
+
+export function aixSecondThirdLineOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOnGlobal("AIX_SECOND_THIRD_LINE", env);
+}
+
+export type ThirdLinePick = { size: string[]; wishHits: string[]; onlyOne: string | null };
+
+const SIZE_RE = /(?:リビング|LDK|ＬＤＫ|DK|ＤＫ|洋室|和室|居室)\s*(?:約)?[0-9０-９]+(?:[.．][0-9０-９]+)?\s*帖/g;
+const M2_RE = /[0-9０-９]+(?:[.．][0-9０-９]+)?\s*(?:㎡|m²|平米)/;
+const ONLY_RE = /[^\n。！!]{0,20}(?:(?:1|１|一)部屋のみ|残り(?:1|１|一)部屋|最後の(?:1|１|一)部屋|(?:1|１|一)室のみ)[^\n。！!]{0,12}/;
+
+/** 1通目・資料の事実と、お客様の希望の文から、3行目に使える事実を拾う（純関数） */
+export function pickThirdLine(o: { firstMessage: string | null | undefined; materialNote?: string | null; wishText?: string | null }): ThirdLinePick {
+  const facts = `${o.firstMessage ?? ""}\n${o.materialNote ?? ""}`;
+  const size = [...new Set((facts.match(SIZE_RE) ?? []).map((s) => s.replace(/\s+/g, "")))].slice(0, 3);
+  const m2 = facts.match(M2_RE)?.[0]?.replace(/\s+/g, "");
+  if (size.length && m2) size.push(m2);
+  const only = facts.match(ONLY_RE)?.[0]?.trim() ?? null;
+  // 希望の言葉: 区切りで切った2〜12字の語のうち、1通目・資料にそのまま出る物（例: 独立洗面台・ペット・2人入居）
+  const words = String(o.wishText ?? "").split(/[・、,，/／\s\n()（）:：]+/).map((w) => w.replace(/^(?:希望|要望|必須|条件)/, "").trim())
+    .filter((w) => w.length >= 2 && w.length <= 12 && !/^[0-9０-９.万円以内分徒歩〜~]+$/.test(w) && !/家賃|予算|万円|エリア|入居|時期|NG/.test(w));
+  const wishHits = [...new Set(words.filter((w) => facts.includes(w)))].slice(0, 2);
+  return { size, wishHits, onlyOne: only };
+}
+
+/** 書き手への注記（拾えた物が無ければ空） */
+export function thirdLineNote(p: ThirdLinePick, name: string): string {
+  const L: string[] = [];
+  if (p.size.length) L.push(`・広さ: ${p.size.join("、")}（字のまま・帖数を変えない）`);
+  if (p.wishHits.length) L.push(`・お客様のご希望に入っている事: ${p.wishHits.join("、")}（「${name ? `${name}さん` : ""}ご希望の〜」の形で触れてよい）`);
+  if (p.onlyOne) L.push(`・唯一の事実（資料・1通目の字のまま）: ${p.onlyOne}`);
+  if (!L.length) return "";
+  return [
+    "【3行目（竹内さんの2通目の形・使うなら1つだけ）】",
+    "理由の行の次に、下のどれか1つを別の1文で足してよい（「〜となります！！」で結ぶ）。理由の行で既に書いた事は重ねない。下に無い事は書かない。",
+    ...L,
+  ].join("\n");
 }
