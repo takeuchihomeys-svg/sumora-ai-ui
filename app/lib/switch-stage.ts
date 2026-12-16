@@ -336,6 +336,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "TIME_MAP_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（#808・統括役「全部前倒し」）: 予定表の1行（入居・申込の目安・内覧・約束・管理会社の次の営業日）をブレインの材料に（time-map-record-server・印 time_map＝字数・申込以降は出さない）
   { name: "TIME_MAP_VIEWING_ALIGN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2代目（統括役「全部前倒し」・C の予定表）: 今の状況とカレンダーの内覧の日が食い違う時、会話で後に言われた方の1つにする（決まらない時は2つとも「食い違い」の注）・TIME_MAP_LINE の1行の中だけ（time-map-align.ts）
   { name: "TIME_MAP_MGMT_CLOSED_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2代目（同）: 確認の約束・物件確認の番で、今日が管理会社の休みか営業時間外の時だけ事実の1行（次の営業日・竹内さんの決め KB 9fd703f4／5fe999f8）（time-map-align.ts）
+  { name: "TIME_MAP_NEXT_DATE", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W2（#808・統括役）: 時間の地図の予定と申込までの地図の駅をつなぎ「次の一手を何日までに」の1行（約束の期日→内覧の当日→110日の線→内覧／申込の目安・営業日に寄せる・time-map-next.ts・station-gap-lines から・印 time_map_next）
   { name: "APPLY_ROUTE_INTEREST_LEAF", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（KB 944f1baa・a8af7479）: 地図の提案中・気に入ったの次の一手を関心の葉で選ぶ（関心だけ→返信で内覧・費用の気配→見積書）（interest-leaf.ts）
   { name: "ABOUT_MOVE_IN", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-10 作業員L2代目（54f412ce・統括役の頼み）: 何についての値に move_in（入居の時期）を見せる（request-ledger aboutPromptValues・turn-contract BRAIN_AXIS_ASK_FIELD）＝読み込み時の定数・上げるのは all か env
   { name: "MINDSET_GAP_NEAR_ONLY", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（KB 944f1baa）: 心の読みの決め手の残り（decide_gap）は今の番の言葉だけ・ヒアリングの一覧の一語や資料の字は候補に入れない（customer-mindset.ts）

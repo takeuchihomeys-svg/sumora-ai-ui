@@ -97,8 +97,12 @@ export async function stationGapLinesFor(i: {
   turnText: string | null; conditionMoveIn: string | null; nowMs: number;
   /** 新着待ちの約束の時刻（customer-state の searching.reason が watch_promised の時の since）。無ければ null */
   watchSince?: string | null;
-}): Promise<Array<{ key: "viewing_scheduled_state" | "move_in_later_state" | "new_arrival_wait_state"; text: string }>> {
-  const out: Array<{ key: "viewing_scheduled_state" | "move_in_later_state" | "new_arrival_wait_state"; text: string }> = [];
+  /** 2026-12-16 作業員W2（#808・TIME_MAP_NEXT_DATE）: 予定表の部品（time-map-record-server.noteTimeMapTurn に渡す物と同じ）。無ければ使わない */
+  upcomingViewing?: { ymd: string | null; time: string | null } | null;
+  timeline?: { viewings: ReadonlyArray<unknown>; promises: ReadonlyArray<unknown> } | null;
+  overdue?: ReadonlyArray<{ kind: string; promisedAt: string; dueAt: string }> | null;
+}): Promise<Array<{ key: "viewing_scheduled_state" | "move_in_later_state" | "new_arrival_wait_state" | "time_map_next"; text: string }>> {
+  const out: Array<{ key: "viewing_scheduled_state" | "move_in_later_state" | "new_arrival_wait_state" | "time_map_next"; text: string }> = [];
   if (viewingScheduledStateLineOn() && i.node === "viewing_scheduled" && !i.branch) {
     const { buildAixStateCard } = await import("./aix-state-card");
     const card = buildAixStateCard({ messages: i.messages as never, aixRows: i.aixRows as never, viewingHistory: i.viewingHistory as never, lineTasks: i.lineTasks as never }, i.nowMs);
@@ -119,6 +123,21 @@ export async function stationGapLinesFor(i: {
     const { readConditionStatements } = await import("./condition-reading");
     const ln = newArrivalWaitStateLine({ watchSince: i.watchSince ?? null, messages: i.messages as ReadonlyArray<TextMsg>, turnText: i.turnText, nowMs: i.nowMs, read: readConditionStatements });
     if (ln) out.push({ key: "new_arrival_wait_state", text: ln });
+  }
+  // 2026-12-16 作業員W2（#808・TIME_MAP_NEXT_DATE・段の表・既定 off）: 予定表（入居・内覧・約束・営業日）と今の駅をつなぎ「次の一手を何日までに」の1行（time-map-next.ts）。
+  //   入居の読みは予定表と同じ moveInFor（登録の条件＋会話の言い直し）。分かれ道の上・申込以降は出さない
+  if (!i.postApply) {
+    const { timeMapNextDateOn, timeMapNextLine } = await import("./time-map-next");
+    if (timeMapNextDateOn()) {
+      const { moveInFor } = await import("./move-in-line");
+      const { timeMapFromSources } = await import("./time-map-record");
+      const nowIso = new Date(i.nowMs).toISOString();
+      const txt = i.messages as ReadonlyArray<{ sender: string; createdAt: string; text?: string | null }>;
+      const moveIn = moveInFor({ registered: i.conditionMoveIn, customerMsgs: txt.filter((m) => m.sender === "customer").map((m) => ({ text: m.text ?? null, created_at: m.createdAt })), nowIso });
+      const { events } = timeMapFromSources({ nowMs: i.nowMs, moveIn, upcomingViewing: i.upcomingViewing ?? null, calendar: i.timeline ? ([...i.timeline.viewings, ...i.timeline.promises] as never) : null, overdue: i.overdue ?? null });
+      const ln = timeMapNextLine({ todayYmd: new Date(i.nowMs + 9 * 3_600_000).toISOString().slice(0, 10), node: i.node, branch: i.branch, events });
+      if (ln) out.push({ key: "time_map_next", text: ln });
+    }
   }
   return out;
 }
