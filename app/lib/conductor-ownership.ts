@@ -22,7 +22,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "station_state", name: "駅の今の状態（STATION_STATE_LINE）", owner: "作業員A", mark: "station_state" },
   { key: "check_promise_flow", name: "確認の約束の流れ（BRAIN_CHECK_PROMISE_FLOW）", owner: "作業員A", mark: "check_promise_flow", want: (d) => (d.cpf ? (d.cpf === "a" ? "property_check_result" : null) : undefined) },
   { key: "pickup_promise_flow", name: "探す約束の後のお礼（BRAIN_PICKUP_PROMISE_FLOW）", owner: "作業員A", mark: "pickup_promise_flow", want: (d) => (d.ppf ? (d.ppf === "r" ? "property_send" : null) : undefined) },
-  { key: "aix_boundary", name: "AIX と返信の境目（AIX_BOUNDARY_LINE）", owner: "作業員A", mark: "aix_boundary", want: (d) => (d.abd ? (d.abd === "reply" ? null : String(d.abd)) : undefined) },
+  // 2026-12-16 作業員W1（#1366・統括役の決め）: aix_boundary（AIX_BOUNDARY_LINE）の行は退役で外した（off のままで印 abd が一度も出ない・確認の約束の行は check_promise_flow）
   { key: "aix_dictionary", name: "AIX の辞書（AIX_DICTIONARY_LINE）", owner: "作業員A", mark: "aix_dictionary", want: (d) => (d.dct && String(d.aix ?? "").trim() ? String(d.dct).split("+")[0] : undefined) },
   { key: "deal_flow_pre_apply", name: "成約データの1行（DEAL_FLOW_PRE_APPLY_LINE）", owner: "作業員L", mark: "deal_flow_pre_apply" },
   // 2026-11-26 作業員L（連携の一覧の3位）: 入口の見積の1行（入口の統括に渡す・印は material_marks.intake_estimate）。目当ては決められない（費用の答え・内覧の誘い・待ち）
