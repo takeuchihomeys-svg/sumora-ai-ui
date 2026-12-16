@@ -32,7 +32,7 @@ const iso = (n: number) => new Date(n).toISOString();
 // AIX の日本語（brain-core の AIX_LABEL_JP と同じ・brain-core は重いので写す）
 const AIX_JA: Record<string, string> = {
   property_recommendation: "物件オススメ", property_send: "物件を送る", property_search: "物件を探す", viewing_invite: "内覧調整", application_push: "申込へ",
-  property_check_result: "物件確認した", estimate_sheet: "見積書送る", meeting_place: "待ち合わせ場所", acknowledge_check: "確認した", followup_revive: "追客フォロー",
+  property_check_result: "物件確認した", estimate_sheet: "見積書送る", meeting_place: "待ち合わせ場所", acknowledge_check: "確認します" /* 2026-12-16 作業員W1: 受付の宣言（aix-taxonomy）。「確認した」は条件・交渉のボタンと取り違える */, followup_revive: "追客フォロー",
   condition_hearing: "条件ヒアリング", cost_explain: "初期費用を説明", cost_breakdown: "初期費用について", phone_call: "電話", guarantor_info: "保証会社について", zenryoku_support: "全力サポート",
 };
 const EMO_JA: Record<string, string> = {};
