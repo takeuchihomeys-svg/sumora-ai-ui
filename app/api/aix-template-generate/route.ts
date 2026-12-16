@@ -94,7 +94,7 @@ import { isTestConversation, isTestOnlyConversation } from "@/app/lib/test-conve
 import { secondMaterialSavedReadEnabled, pickSavedReadForHead, secondRowFromSavedRead, savedReadFitLines, appendSavedReadLines, type SavedReadRow } from "@/app/lib/second-material-saved-read";
 import { bundleCommonFacts, buildBundleCommonFactsNote, pickupCommonFactsEnabled } from "@/app/lib/pickup-bundle-common-facts";
 import type { CandidateFacts } from "@/app/lib/candidate-facts";
-import { secondDeclareSplitOn } from "@/app/lib/second-declare-split";
+import { secondDeclareSplitOn, secondPropertyNameMissing, secondNameRetryLine } from "@/app/lib/second-declare-split";
 import { aixSecondThirdLineOn, pickThirdLine, thirdLineNote } from "@/app/lib/aix-second-brain-plan";
 import { aixToolFactsOn, factsFromPickupRow, aixToolFactsNote, type AixToolFacts, type PickupFactsRow } from "@/app/lib/aix-tool-facts";
 import { wishGapFirstOn } from "@/app/lib/aix-brain";
@@ -2413,6 +2413,21 @@ export async function POST(req: NextRequest) {
         );
         const retryText = retry.ok && retry.text ? fixNamePlaceholderAddress(retry.text, resolvedCustomerName).text : "";
         if (retryText && countAppeals(retryText) < before && !isNotACustomerReply(stripMetaNarration(retryText).text) && foreignRoomsInSecond(retryText, secondFirstForCheck).length === 0) text = retryText;
+      }
+      // 2026-12-16 W4（統括役の頼み・試験 w4-claude-16234b で物件名・号室が落ちた）: 形を変えるスイッチ（DECLARE_SPLIT・WISH_GAP_FIRST）が on の時だけ、
+      //   1通目に出した物件の建物名が2通目に1つも無ければ1回だけ作り直す（本文は書き換えない・名前が入った時だけ採る）
+      if ((secondDeclareSplitOn() || wishGapFirstOn()) && secondPropertyNameMissing(text, secondFirstForCheck)) {
+        console.warn(JSON.stringify({ tag: "aix-template-generate:second-name-retry", head: text.slice(0, 80) }));
+        const retry = await callClaude(
+          userPrompt +
+          `\n\n━━━━━━━━━━━━━━━━━━━━\n【🚨 作り直し（推す物件の名前が無い）】\n━━━━━━━━━━━━━━━━━━━━\n` +
+          `前回の出力:\n${text}\n\n` +
+          `${secondNameRetryLine(secondFirstForCheck)}\n・それ以外の形・中身は前回の出力のまま変えない。\n出力は本文のみ。`,
+        );
+        const retryText = retry.ok && retry.text ? fixNamePlaceholderAddress(retry.text, resolvedCustomerName).text : "";
+        const ok = !!retryText && !secondPropertyNameMissing(retryText, secondFirstForCheck) && !isNotACustomerReply(stripMetaNarration(retryText).text) && foreignRoomsInSecond(retryText, secondFirstForCheck).length === 0;
+        if (ok) text = retryText;
+        console.log(JSON.stringify({ tag: "aix-template-generate:second-name-retry-result", adopted: ok }));
       }
     }
 
