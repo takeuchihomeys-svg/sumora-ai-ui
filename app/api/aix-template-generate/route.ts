@@ -94,6 +94,7 @@ import { isTestConversation, isTestOnlyConversation } from "@/app/lib/test-conve
 import { secondMaterialSavedReadEnabled, pickSavedReadForHead, secondRowFromSavedRead, savedReadFitLines, appendSavedReadLines, type SavedReadRow } from "@/app/lib/second-material-saved-read";
 import { bundleCommonFacts, buildBundleCommonFactsNote, pickupCommonFactsEnabled } from "@/app/lib/pickup-bundle-common-facts";
 import type { CandidateFacts } from "@/app/lib/candidate-facts";
+import { secondDeclareSplitOn } from "@/app/lib/second-declare-split";
 import { buildSecondSceneNote, buildSecondMaterialNote,secondSceneOf, aixTakeuchiFormOn, leakedExampleFacts, unfoundedCostClaim, pickPickupSecondTarget, type SecondMaterialRow, type PickupPushRow } from "@/app/lib/second-message-scene";
 import { findAiPhrases, ensureOneEmoji, fixMissingNi } from "@/app/lib/second-message-style";
 import { fixSecondPersonOkyaku } from "@/app/lib/okyaku-address";
@@ -1792,6 +1793,7 @@ export async function POST(req: NextRequest) {
         sentCount: recommendState.sentSource === "brain" ? recommendState.sentPropertyCount : null,
         vacatingLine: secondViewable.line,
         firstMentionsVacating: pickupPushLabel ? false : mentionsVacating(sentMessage),
+        pickupPush: !!pickupPushLabel,
         ...(secondTalkedToday !== null ? { greet: !secondTalkedToday } : {}),
       })
     : "";
@@ -2350,7 +2352,10 @@ export async function POST(req: NextRequest) {
           `前回の出力:\n${text}\n\n` +
           `この中の ${hits.join("・")} は、スタッフの実際の2通目には1通も無い書き方です。\n` +
           `・言い回しを言い換えるのではなく、【この2通目の形】の実物と同じ形で最初から書き直す。\n` +
-          `・物件は建物名から書く（号室だけで呼ばない）。理由は事実をつないで「かなりオススメ出来るお部屋となります！！」で結ぶ。\n` +
+          // 2026-12-16 W4（AIX_SECOND_DECLARE_SPLIT・既定 off）: 比べる形は1行目を宣言だけ・理由は次の行（作り直しの指示も形の注記と食い違わせない）
+          (secondScene === "compare" && !pickupPushLabel && secondDeclareSplitOn()
+            ? `・物件は建物名から書く（号室だけで呼ばない）。1行目は宣言だけ（「〜が特にオススメ出来るお部屋となります！！」）・理由は次の行に書き「かなりオススメ出来るお部屋となります！！」で結ぶ。\n`
+            : `・物件は建物名から書く（号室だけで呼ばない）。理由は事実をつないで「かなりオススメ出来るお部屋となります！！」で結ぶ。\n`) +
           `出力は本文のみ。`,
         );
         const retryText = retry.ok && retry.text ? fixNamePlaceholderAddress(retry.text, resolvedCustomerName).text : "";

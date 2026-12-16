@@ -101,6 +101,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_SECOND_LEAN", defaultStage: { kind: "off" } }, // 2通目を軽く
   { name: "AIX_SECOND_LINK", defaultStage: { kind: "off" } }, // 2通目に決め手の残り
   { name: "AIX_SECOND_REREAD", defaultStage: { kind: "off" } }, // 2通目の読み直し（段は on だけ・b は env だけ）
+  { name: "AIX_SECOND_DECLARE_SPLIT", defaultStage: { kind: "off" } }, // 2026-12-16 W4（KB 2b64e02e）: 物件オススメの2通目（比べる形）の1行目を宣言だけ・理由は次の行（竹内さん 38/50・AI 0/36）
   { name: "BRAIN_DEMOTE_SEARCH_EXHAUSTED", defaultStage: { kind: "off" } }, // 弱い印の出し切りを材料に（override-demote の家族と search-exhausted の2か所）
   { name: "BRAIN_GUARANTOR_WORDING", defaultStage: { kind: "off" } }, // 11/03 No.20 保証会社の言い方の1行
   { name: "BRAIN_OWNER_BOOK_ONLY_BASE", defaultStage: { kind: "off" } }, // 竹内さんの土台の行だけ
@@ -127,7 +128,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRANCH_SPLIT_LINE", defaultStage: { kind: "off" } }, // #752 分かれ道×こちらの前の通の種類（v4）で7割以上で決まる組の記録の1行（分:持ち込み×探す約束）
   { name: "UPTAKE_TO_AIX_DESK", defaultStage: { kind: "off" } }, // 訴求の持つ→使う: 直前のこちらの送信の受け取られ方を AIX の統括の状況のまとめへ事実の1行で（統括役の決め 11/30）
   { name: "BRAIN_CHECK_PROMISE_FLOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（確認の約束の後の流れの材料（悪化0 3回）・globalThis.__switchStagedOn の口）
-  { name: "AIX_BOUNDARY_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（隣り合う AIX の境目の1行（悪化0 2回）・globalThis.__switchStagedOn の口）
+  { name: "AIX_BOUNDARY_LINE", defaultStage: { kind: "off" } }, // 【退役 12/16 #1366】材料の1行としては on にしない（統括役の決め）: 確認の4行＝BRAIN_CHECK_PROMISE_FLOW・ピックアップ＝BRAIN_PICKUP_PROMISE_FLOW／ACK_PICKUP_SEARCH_NOW・見積⇄確認＝ESTIMATE_CHECK_FIRST＋AIX_CATALOG_BOUNDARY_NOTES に置き換わり、旧3行は今の決めと逆か古い・general_explain は問いの番の全部に付く。表 AIX_BOUNDARIES は AIX_DICT_CARD と監査の元として残す。 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（隣り合う AIX の境目の1行（悪化0 2回）・globalThis.__switchStagedOn の口）
   { name: "LEDGER_AWAIT_CUSTOMER_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員C（台帳 #976）: お客様の材料待ちの確認の約束を台帳に開く（期日は材料が届いた時から）
   { name: "BRAIN_RULE6_OPEN_PROMISE", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-08 作業員C（統括役の決め）: 読み込み時の定数（プロンプトの固定部分に入る）＝段（yuma・pct）では上げられない（効くのは all か env だけ・入れ物の中で読み込まれるとその会話の段が起動の全員に固まる恐れ）。 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（旧のルール⑥の差し替え（悪化0 2回・指示文＝全部の番）・globalThis.__switchStagedOn の口）
   { name: "BRAIN_PICKUP_PROMISE_FLOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（ピックアップの約束の後の流れの材料（悪化0 1回）・globalThis.__switchStagedOn の口）
@@ -139,7 +140,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "ACK_PICKUP_SEARCH_NOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（C の調べ・pendingPromise の7問・竹内さんの決め 11/26）: 探す約束の後のお礼だけ・条件そろい＝候補0件でも【物件ピックアップした】・決め KB 9397fa5a
   { name: "ESTIMATE_MULTI_PROPS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（C の見積書の取り違え A 型・竹内さんの確認⑤）: 複数の物件の見積を頼まれた番は頼まれたまとまりを今の番の物件の先頭に
   { name: "CURRENT_PROPERTY_NAME_REPAIR", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（C の見積書の取り違え B 型）: 今の番の物件名の読み違いを号室が同じ台帳の物件の表記へ
-  { name: "AIX_BOUNDARY_PREVAIX", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（夜の読み）: AIX の境目 見積書⇄物件確認した を直前の AIX で分ける3行（AIX_BOUNDARY_LINE の中）
+  { name: "AIX_BOUNDARY_PREVAIX", defaultStage: { kind: "off" } }, // 【退役 12/16 #1366】材料の1行としては on にしない（統括役の決め）: 確認の4行＝BRAIN_CHECK_PROMISE_FLOW・ピックアップ＝BRAIN_PICKUP_PROMISE_FLOW／ACK_PICKUP_SEARCH_NOW・見積⇄確認＝ESTIMATE_CHECK_FIRST＋AIX_CATALOG_BOUNDARY_NOTES に置き換わり、旧3行は今の決めと逆か古い・general_explain は問いの番の全部に付く。表 AIX_BOUNDARIES は AIX_DICT_CARD と監査の元として残す。 2026-12-02 作業員A（夜の読み）: AIX の境目 見積書⇄物件確認した を直前の AIX で分ける3行（AIX_BOUNDARY_LINE の中）
   { name: "PREVAIX_BOUNDARY_V2", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W1（R2 の見直しの案）: aix-boundary の旧3行（prev_none・prev_check・pickup_ack_not_ready）を a092eb66・1f03674d・d9dbb756・9de893ed に合わせた V2 の3行に（AIX_BOUNDARY_LINE の中）
   { name: "PREVAIX_ESTIMATE_NARROW", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W1（統括役の頼み）: aix-boundary の見積の番の語（ESTIMATE_TURN_RE）を読む前に条件フォームの項目名・貼り返しの雛形・条件としての初期費用（安く・ゼロ・○万円くらいの物件）を剥がす（30日で見積の行が当たった77番の多くがフォームの「初期費用の限度額」）
   { name: "BRANCH_SPLIT_PREVAIX", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（夜の読み）: 分かれ道 条件変更 を直前の AIX で分ける2行（BRANCH_SPLIT_LINE の中）
@@ -170,6 +171,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONDITION_RENT_NO_MAN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役）: 共通の条件の読み（condition-reading.rentStatementOf）で「万」の無い家賃の上限（家賃6,5以下・家賃13以内）も読む（誤読の型 日・階・分・帖 等と 50 超は弾く）
   { name: "NEW_ARRIVAL_WAIT_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739 の残り）: 分かれ道 新着待ち の状態（約束から何日・約束の後の条件の言い直し）の1行（印 new_arrival_wait_state・q521）
   { name: "BRAIN_SHADOW_MULTI_TARGET", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん「deepseek で大量に」・統括役の決め）: DeepSeek の影で1つの番に印の出た対象を最大3つ回す（off は共有・on を対象ごと・$3 の上限はそのまま・本番の答え・材料は変えない）
+  { name: "SHADOW_DS_SKIP_LABEL", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W3: DeepSeek の影の門（申込の書類・個人の値）で回さなかった行の名前を SHADOW_DS_SKIP に分ける（SHADOW_PREFLIGHT_NO_MARK の error 91 の正体）
   { name: "BRAIN_AIX_PICKER_MAP", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん 12/10 P1「AIXのボタンとそれぞれのピッカーの内容の把握…」）: AIX の地図の子のピッカーの1行をブレインに渡す案（aix-map.aixPickerMapLine・呼ぶ所はまだ無い）
   { name: "BRAIN_SHADOW_MULTI_PREFLIGHT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の承認・影の比べの対象を足す）: 下見で回してよい候補を全部 on にして印の出た対象から1つ選ぶ（off は今までどおり対象を1つ選んでから下見）
   { name: "BRAIN_SHADOW_COMPARE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（竹内さんの決め「本番の会話で影の比べ」）: 本番の判断の後ろで shadow_targets の直し1つを on にした判断を裏で作り記録だけ（書き込まない・1日 $3）
@@ -336,6 +338,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "TIME_MAP_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（#808・統括役「全部前倒し」）: 予定表の1行（入居・申込の目安・内覧・約束・管理会社の次の営業日）をブレインの材料に（time-map-record-server・印 time_map＝字数・申込以降は出さない）
   { name: "TIME_MAP_VIEWING_ALIGN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2代目（統括役「全部前倒し」・C の予定表）: 今の状況とカレンダーの内覧の日が食い違う時、会話で後に言われた方の1つにする（決まらない時は2つとも「食い違い」の注）・TIME_MAP_LINE の1行の中だけ（time-map-align.ts）
   { name: "TIME_MAP_MGMT_CLOSED_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2代目（同）: 確認の約束・物件確認の番で、今日が管理会社の休みか営業時間外の時だけ事実の1行（次の営業日・竹内さんの決め KB 9fd703f4／5fe999f8）（time-map-align.ts）
+  { name: "TIME_MAP_NEXT_DATE", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W2（#808・統括役）: 時間の地図の予定と申込までの地図の駅をつなぎ「次の一手を何日までに」の1行（約束の期日→内覧の当日→110日の線→内覧／申込の目安・営業日に寄せる・time-map-next.ts・station-gap-lines から・印 time_map_next）
   { name: "APPLY_ROUTE_INTEREST_LEAF", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（KB 944f1baa・a8af7479）: 地図の提案中・気に入ったの次の一手を関心の葉で選ぶ（関心だけ→返信で内覧・費用の気配→見積書）（interest-leaf.ts）
   { name: "ABOUT_MOVE_IN", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-10 作業員L2代目（54f412ce・統括役の頼み）: 何についての値に move_in（入居の時期）を見せる（request-ledger aboutPromptValues・turn-contract BRAIN_AXIS_ASK_FIELD）＝読み込み時の定数・上げるのは all か env
   { name: "MINDSET_GAP_NEAR_ONLY", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（KB 944f1baa）: 心の読みの決め手の残り（decide_gap）は今の番の言葉だけ・ヒアリングの一覧の一語や資料の字は候補に入れない（customer-mindset.ts）

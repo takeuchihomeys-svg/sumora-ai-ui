@@ -130,5 +130,16 @@ const t = (name: string, fn: () => void | Promise<void>) => Promise.resolve(fn()
       ["cond_object_cand", "out:a", "out:cond_object_source", "cct_off:equip_add", "cct_on:null"]);
     assert.deepEqual(shadowOutMarksOf([], null, null), ["cct_off:null", "cct_on:null"]);
   });
+  // 2026-12-16 作業員W3: SHADOW_DS_SKIP_LABEL（既定 off）・門で回さなかった行の名前を分ける
+  {
+    const { shadowSkipRowName, SHADOW_DS_SKIP_NAME, SHADOW_NOT_TARGET_NAMES } = require("../brain-shadow") as typeof import("../brain-shadow");
+    assert.equal(shadowSkipRowName(SHADOW_NO_MARK_NAME, { multi: true, on: false }), SHADOW_NO_MARK_NAME, "off は今の名前のまま"); pass++;
+    assert.equal(shadowSkipRowName(SHADOW_NO_MARK_NAME, { multi: true, on: true }), SHADOW_DS_SKIP_NAME, "on・multi は分ける"); pass++;
+    assert.equal(shadowSkipRowName("PREF_MAP_BRAIN", { multi: false, on: true }), "PREF_MAP_BRAIN", "1対象の行は対象の名前のまま"); pass++;
+    assert.equal(shadowSkipRowName("PREF_MAP_BRAIN", { multi: true, on: true }), "PREF_MAP_BRAIN", "名前が決まった後は変えない"); pass++;
+    assert.ok(SHADOW_NOT_TARGET_NAMES.has(SHADOW_DS_SKIP_NAME) && SHADOW_NOT_TARGET_NAMES.has(SHADOW_NO_MARK_NAME)); pass++;
+    const cands = shadowCandidates([{ switch_name: SHADOW_DS_SKIP_NAME, stage: "on", priority: 0, max_per_day: 9, target_mark: null } as never, { switch_name: "X", stage: "on", priority: 1, max_per_day: 9, target_mark: null } as never], new Map(), () => true);
+    assert.deepEqual(cands.map((c) => c.switch_name), ["X"], "門の行の名前は候補にならない"); pass++;
+  }
   console.log(`brain-shadow: ${pass} pass / 0 fail`);
 })().catch((e) => { console.error("NG", e); process.exit(1); });

@@ -6,6 +6,7 @@
 //     q059・q069（Claude の確かめ）: 一般的な流れ・広告の仕組みの説明は返信で答える（物件確認した ではない）
 //   ブレインには材料の1行で渡す（答えの規則ではない・判断は上書きしない）。MATERIAL_PRIORITY の控えの行（キー aix_boundary）に乗せる。
 //   スイッチ AIX_BOUNDARY_LINE: 既定 off（材料に入れない）／on
+// 【退役 12/16 #1366】材料の1行としては on にしない（統括役の決め）: 確認の4行＝BRAIN_CHECK_PROMISE_FLOW・ピックアップ＝BRAIN_PICKUP_PROMISE_FLOW／ACK_PICKUP_SEARCH_NOW・見積⇄確認＝ESTIMATE_CHECK_FIRST＋AIX_CATALOG_BOUNDARY_NOTES に置き換わり、旧3行は今の決めと逆か古い・general_explain は問いの番の全部に付く。表 AIX_BOUNDARIES は AIX_DICT_CARD と監査の元として残す。
 import { FORM_LABEL_RE, TEMPLATE_ECHO_RE } from "./reply-context"; // 2026-12-13 作業員W1（PREVAIX_ESTIMATE_NARROW）
 export function aixBoundaryLineOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   // 2026-12-01 作業員A（統括役の決め）: 段階の名簿で読む（本番で pct を入れられる）。画面からも読まれ得るので switch-stage を import せず、サーバーで置かれる

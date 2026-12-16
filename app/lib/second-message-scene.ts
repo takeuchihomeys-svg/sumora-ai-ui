@@ -34,6 +34,7 @@ import type { RecommendationScenario } from "./recommendation-frame";
 import { aixTakeuchiFormOn } from "./aix-takeuchi-form";
 import { readMaterialViewable } from "./recommend-viewable";
 import { sortForReview, type ReviewOrderRow } from "./pickup-review-order";
+import { secondDeclareSplitOn, declareSplitShapeLines, orderDeclareFirst } from "./second-declare-split";
 
 export type SecondSceneKey = "compare" | "new_listing" | "single";
 
@@ -411,6 +412,8 @@ export type SecondSceneInput = {
    * undefined は旧の扱い（挨拶の行を書かない）
    */
   greet?: boolean;
+  /** 2026-12-16 W4: 物件ピックアップの束の直後（pickupPush）。宣言だけの形（AIX_SECOND_DECLARE_SPLIT）は物件オススメの2通目だけ＝ここが true なら掛けない */
+  pickupPush?: boolean;
 };
 
 const SCENE_LABEL: Record<SecondSceneKey, string> = {
@@ -431,14 +434,20 @@ export function buildSecondSceneNote(i: SecondSceneInput): string {
   // 退去予定の時は退去予定の実物を先に、空室の時は空室の実物だけ
   // 退去予定の一文を2通目に書く時だけ退去予定の実物を先に見せる。1通目が既に伝えている時は見せない（見せると同じ一文を重ねる）
   const writeVacating = i.vacating && !i.firstMentionsVacating;
-  const picked = (writeVacating ? [...pool.filter((e) => e.vacating), ...pool.filter((e) => !e.vacating)] : pool.filter((e) => !e.vacating)).slice(0, 4);
+  // 2026-12-16 W4（AIX_SECOND_DECLARE_SPLIT・既定 off・second-declare-split.ts）: 比べる形の時は1文目が宣言だけの実物を先に（竹内さんの76%の形）
+  const declareSplit = i.scene === "compare" && !i.pickupPush && secondDeclareSplitOn();
+  if (declareSplit) noteWriterMark("second_declare_split");
+  const ordered = declareSplit ? orderDeclareFirst(pool) : pool;
+  const picked = (writeVacating ? [...ordered.filter((e) => e.vacating), ...ordered.filter((e) => !e.vacating)] : ordered.filter((e) => !e.vacating)).slice(0, 4);
   const L: string[] = [];
   L.push("【この2通目の形（物件オススメの直後。ここより前の指示と食い違う所はこちらが正）】");
   L.push(`場面: ${SCENE_LABEL[i.scene]}${typeof i.sentCount === "number" && i.sentCount > 0 ? `（これまでにお送りした物件 ${i.sentCount}件）` : ""}／${i.vacating ? "退去予定のお部屋（まだご内覧頂けない）" : "空室のお部屋（ご内覧頂ける）"}`);
   L.push("スタッフはこの場面の2通目を決まった形で送っている。下の実物と同じ形・同じ言い回しで書く（言い回しを自分で作らない）。");
   L.push("");
   L.push("■ 形");
-  if (i.scene === "compare") {
+  if (declareSplit) {
+    for (const l of declareSplitShapeLines({ label, san, appeal: !!i.appeal })) L.push(l);
+  } else if (i.scene === "compare") {
     L.push(`・1段落目は1文: 「お送りさせて頂きましたお部屋の中でも特に${label}が」＋理由＋「、${san ? `${san}に` : ""}かなりオススメ出来るお部屋となります！！」`);
   } else if (i.scene === "new_listing" && aixTakeuchiFormOn()) {
     // 2026-10-08 竹内さんの実送信（10/04〜10/06・1通目の🌟カードが「1件新着で…募集に出ました」の時も）: 2通目でも新着の一文を書き、次の行に理由
@@ -453,7 +462,9 @@ export function buildSecondSceneNote(i: SecondSceneInput): string {
     L.push("・「お送りさせて頂きましたお部屋の中でも」「新着で」とは書かない（1件だけをお送りした場面）");
   }
   // ⚠ ここに言い回しの例（「費用を抑える事ができ」等）を書かない: YUMA のテストで、礼金のある物件にその語がそのまま出た（指示の語は本文に出る）
-  if (i.appeal) {
+  if (declareSplit) {
+    // 理由の数・置き場所は上の形の行で渡した（「1文の中に入れる」の旧の行は宣言だけの形と食い違うので出さない）
+  } else if (i.appeal) {
     // 竹内さんの実送信（10/22 YUMA リンクハウス南堀江）: 「敷金礼金なしで初期費用を抑える事ができ・2021年3月築で築年数浅く、リビング8帖、洋室4帖の使いやすい間取りで家賃管理費込123,000円と…」
     const yen = i.appeal.rentTotal ? `${i.appeal.rentTotal.toLocaleString("ja-JP")}円` : null;
     L.push(`・理由は、お客様のご条件に合う所を具体的に2〜4つ（上の【資料の事実】と1通目にある事実だけ）: 築年・間取りの広さ（帖数は1通目の字のまま「リビング◯帖、洋室◯帖の使いやすい間取り」）・駅徒歩・設備${yen ? `・家賃は管理費込の合計「家賃管理費込${yen}」` : ""}。「・」か「、」でつないで「かなりオススメ出来るお部屋となります！！」の文に入れる（長ければ2文に分けてよい）。`);
@@ -462,7 +473,8 @@ export function buildSecondSceneNote(i: SecondSceneInput): string {
   }
   // 2026-10-01 竹内「上の『浅く・』を直す」（YUMA の2通目「築年数浅く・バス・トイレ別・独立洗面台付きで」）: スタッフは「浅く、」（152通）・「浅く・」は AI の下書きだけ
   L.push("　「浅く」「広く」のような「〜く」の後は「、」でつなぐ（「〜築で築年数浅く、」の形）。「築年数浅く・」とは書かない。");
-  if (!i.appeal) L.push("　理由を別の文に切り出さない。事実をつないで「かなりオススメ出来るお部屋となります！！」で結び、その後に設備や感想の文を足さない。");
+  if (declareSplit) L.push("　1通目に無い設備・数字・感想は足さない。");
+  else if (!i.appeal) L.push("　理由を別の文に切り出さない。事実をつないで「かなりオススメ出来るお部屋となります！！」で結び、その後に設備や感想の文を足さない。");
   else L.push("　1通目に無い設備・数字・感想は足さない。");
   L.push("　敷金礼金・初期費用の事は、【資料の事実】に「敷金・礼金: どちらもなし」とある時だけ書く。");
   L.push(`・物件は建物名から書く（${label}）。号室だけで呼ばない（実送信477組で0通）。2回目からは「こちらのお部屋」。`);
