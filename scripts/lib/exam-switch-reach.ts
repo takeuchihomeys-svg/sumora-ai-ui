@@ -100,6 +100,7 @@ export const SWITCH_REACH: Record<string, SwitchReachDef> = {
   BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3: { mark: "date_wish_s3_fired", fixes: { scene: ["viewing"] } },
   // 2026-12-16 作業員W1: 印は override-demote.markDemotedFamilies（規則が当たった番＝on/off どちらでも）。効く問題は q045（持込の予告＋内覧の依頼）
   BRAIN_DEMOTE_SIGNAL_GUARANTOR: { mark: "guarantor_signal_fired", fixes: { scene: ["question"] } },
+  BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO: { mark: "room_photo_signal_fired", fixes: { scene: ["property_share", "question"] }, eff: ["q017"] },
   BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING: { mark: "cws_viewing_fired", fixes: { scene: ["viewing"] }, eff: ["q045"] },
   //   CHECK_NOW_POSSIBLE_LINE: 印 check_now_possible 7問＝property_share 5・question 1・cost 1
   CHECK_NOW_POSSIBLE_LINE: { mark: "check_now_possible", fixes: { scene: ["property_share", "question", "cost"] } },

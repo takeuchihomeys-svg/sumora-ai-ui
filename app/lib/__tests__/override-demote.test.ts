@@ -1,6 +1,6 @@
 // app/lib/__tests__/override-demote.test.ts — 2026-10-13 決定論の上書きを材料＋食い違いのログに下げる
 //   実行: npx tsx app/lib/__tests__/override-demote.test.ts
-import { overrideDemoted, applyOverride, compactDemoted, DEMOTE_ENV, pickupReadyMaterialLine, brainContractSaysDirectPropertyAix, brainContractPromisesPickup, brainContractRejectsPromise, twoStageSourceDemotable, rawContractRouteDigest, closedAckMaterialLine, viewingDayAckMaterialLine, subFamilyOf, markDemotedFamilies, customerWillSendOverrides, type DemotedOverride } from "../override-demote";
+import { overrideDemoted, applyOverride, compactDemoted, DEMOTE_ENV, pickupReadyMaterialLine, brainContractSaysDirectPropertyAix, brainContractPromisesPickup, brainContractRejectsPromise, twoStageSourceDemotable, rawContractRouteDigest, closedAckMaterialLine, viewingDayAckMaterialLine, subFamilyOf, markDemotedFamilies, customerWillSendOverrides, roomPhotoMaterialLine, type DemotedOverride } from "../override-demote";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
 
@@ -105,6 +105,20 @@ t("on で下げる＝ブレインの答えのまま・食い違いを記録", ((
   const bc2 = (require("node:fs") as typeof import("node:fs")).readFileSync((require("node:path") as typeof import("node:path")).join(__dirname, "..", "brain-core.ts"), "utf8");
   t("配線: 持込の予告の条件に customerWillSendOverrides", bc2.includes("customerWillSendFirst && customerWillSendOverrides(demotedOverrides, finalAix)"));
   t("配線: 印を写す（保存の前）", bc2.indexOf("markDemotedFamilies(materialMarks, demotedOverrides)") > 0 && bc2.indexOf("markDemotedFamilies(materialMarks, demotedOverrides)") < bc2.indexOf("material_marks: Object.keys(materialMarks).length"));
+}
+// 2026-12-16 作業員W1（KB d4d7b2cf 室内写真もブレインに任せる）
+{
+  t("子の家族: 室内写真の信号（signal_decided の中だけ）", subFamilyOf("signal_decided", "signal:scene_S11_room_photo") === "signal_room_photo" && subFamilyOf("signal_decided", "signal:viewing_flow_date_time") === null);
+  const r1: DemotedOverride[] = [];
+  t("室内写真: 既定 off は今まで通り上書き", applyOverride(r1, "signal_decided", "signal:scene_S11_room_photo", "property_check_result", null, {}) === true && r1.length === 0);
+  const r2: DemotedOverride[] = [];
+  t("室内写真: on は下げる・子の名", applyOverride(r2, "signal_decided", "signal:scene_S11_room_photo", "property_check_result", null, { BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO: "on" }) === false && r2[0]?.family === "signal_room_photo");
+  const rm: Record<string, number> = {}; markDemotedFamilies(rm, r2);
+  t("室内写真: 印", rm.room_photo_signal_fired === 1 && rm.demote_signal_room_photo === 1);
+  t("室内写真: on でも signal_decided の他（内覧の流れ）は上書きのまま", applyOverride([], "signal_decided", "signal:viewing_flow_date_time", "meeting_place", null, { BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO: "on" }) === true);
+  t("室内写真の材料: off は空", roomPhotoMaterialLine({}) === "");
+  const ml = roomPhotoMaterialLine({ BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO: "on" });
+  t("室内写真の材料: on はピッカーと撮影の約束の両方（q017）・決めるのはブレイン", /室内写真を確認した/.test(ml) && /撮影してお送りする約束/.test(ml) && /あなたが会話から決める/.test(ml));
 }
 console.log(`\n${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);
