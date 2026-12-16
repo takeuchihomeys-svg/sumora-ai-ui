@@ -230,6 +230,8 @@ export type JudgeInput = {
 export type VerdictDetail = {
   /** 2026-11-13 作業員1（WATCH_AIX_RECORD_V2）: staff_aix が空の理由（pressed／none／next_turn／unknown・aix-record.staffAixState） */
   staff_aix_state?: "pressed" | "none" | "next_turn" | "unknown";
+  /** 2026-12-16 W2（WATCH_FIRST_MOVE・記録だけ）: この番の最初の一手（次のお客様の通より前のスタッフの最初の送信）が文か AIX か・ブレインの道と合うか（watch-first-move.ts） */
+  first_move?: import("./watch-first-move").FirstMove;
   /** 2026-11-11 M5・M6（物差し）で事実の比べを緩めた印（relative_day_only・draft_named_property） */
   measure_notes?: string[];
   v: string;

@@ -485,6 +485,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AREA_RANGE_LINE_SECOND", defaultStage: { kind: "off" } }, // 2026-12-12 作業員S2（竹内さんの答え 12/12 23時台「範囲が第一・沿線は第二」・実物 79f97cea「御堂筋線梅田～大国町までの間 御堂筋線が繋がってれば他の駅でも」）: 範囲の駅を第一（希望エリアの欄・条件の段）・書き添えの線の他の駅を第二（area-second-tier・直通の北大阪急行は入れない）（area-range-line-second.ts）
   { name: "AREA_RANGE_SIBLING_LINES", defaultStage: { kind: "off" } }, // 2026-12-12 作業員S2（竹内さん 12/12「他の場合でもちゃんと判断」・実物 cd0503c7 地下鉄7本の区間の大正〜京橋が環状線に）: 並べた範囲の線の決まらない区間は、同じ文の他の区間（2つ以上・全部地下鉄）か「地下鉄」の語で地下鉄の線を選ぶ（area-range-from-to.ts・KB 70d37b07 の当てはめ）
   { name: "AREA_LIST_LOOKBACK", defaultStage: { kind: "off" } }, // 2026-12-12 作業員S2（竹内さん 12/12「地域や駅についてちゃんと読みとる」・実物 e8154cab 7駅の列→「大物」1駅）: 空の希望エリアを1駅で埋める時、前の通（行ができる前も含む・24時間）でお客様が並べた駅の列の一部なら列で書く（area-list-lookback.ts・condition-write-arbiter-server）
+  { name: "WATCH_FIRST_MOVE", defaultStage: { kind: "off" } }, // 2026-12-16 W2（統括役の決め・KB 1c850ca2）: 見張りの判定に「この番の最初の一手」（次のお客様の通より前のスタッフの最初の送信）が文か AIX かを verdict_detail.first_move に並べる（記録だけ・決定論・今の数え方は残す・watch-first-move.ts）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
