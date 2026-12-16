@@ -74,7 +74,7 @@ import { loadKnownCustomerNames, loadKnownCallNames, loadPartyAliases, loadAltNa
 import { isConditionFormMessage, FORM_LABEL_RE, CUSTOMER_ESTIMATE_INTENT_RE } from "@/app/lib/line-reply-prompts";
 import { resolveStaffPromiseAix, linkPromiseNewArrivalRecEnabled, newArrivalPickByBrain, NEW_ARRIVAL_PROMISE_MATERIAL_LINE } from "@/app/lib/aix-task-link";
 import { vacateMoveInEstimateEnabled } from "@/app/lib/vacate-move-in-estimate";
-import { brainCheckPatternEnabled, brainCheckPatternSchemaField, resolveCheckKindWithBrain } from "@/app/lib/brain-check-pattern";
+import { brainCheckPatternEnabled, brainCheckPatternSchemaField, resolveCheckKindWithBrain, docFactAixOn } from "@/app/lib/brain-check-pattern";
 import { reactionOnlyAfterMgmtPending } from "@/app/lib/staff-only-aix-1020";
 import { routeFix1020, broughtTypedText, contractAixWhenTopEmpty, contractPromiseIsCheck, viewingCheckAlsoVacancy, concernRepickupTarget, concernRepickupAnswer, lastStaffReportedResult, checkAfterResultTurnOk } from "@/app/lib/brain-route-fix-1020";
 import { viewingCheckFirst, VIEWING_CHECK_PROMISE_RE, viewingRoomVacating, threadRoomCheckForTurn, otherRoomSentAfterMoveOut, vacancyDateFromMaterial, vacatingViewingAnswer, type ThreadRoomCheck } from "@/app/lib/viewing-check-first";
@@ -4232,9 +4232,9 @@ ${sh}`;
   if (!isPostApplyStatus(convStatus)) {
     try {
       const cnp = await import("@/app/lib/check-now-possible");
-      if (cnp.checkNowPossibleOn()) {
-        const ln = cnp.checkNowPossibleLine({ customerText: unrepliedTurn.text ?? "", aix: aixLogs as never, nowMs: Date.now(), hour: jstParts().hour });
-        if (ln) { customerStateBlockText += `\n${ln}`; materialMarks.check_now_possible = ln.length; materialBlocks.push({ key: "check_now_possible", text: ln, from: "cs" }); }
+      if (cnp.checkNowPossibleOn() || (await import("@/app/lib/result-now-ready")).resultNowReadyOn()) { // 2026-12-16 W2（竹内さん e97d7467「営業時間も見る」・RESULT_NOW_READY_LINE 既定 off）: 今すぐ結果を出せるか（営業時間・台帳の候補・資料の空き）を並べる
+        const rnr = await (await import("@/app/lib/result-now-ready")).resultNowReadyLineServer({ conversationId, customerText: unrepliedTurn.text ?? "", hour: jstParts().hour }).catch(() => ""); const ln = [cnp.checkNowPossibleOn() ? cnp.checkNowPossibleLine({ customerText: unrepliedTurn.text ?? "", aix: aixLogs as never, nowMs: Date.now(), hour: jstParts().hour }) : "", rnr].filter(Boolean).join("\n");
+        if (ln) { customerStateBlockText += `\n${ln}`; materialMarks.check_now_possible = ln.length; if (rnr) materialMarks.result_now_ready = rnr.length; materialBlocks.push({ key: "check_now_possible", text: ln, from: "cs" }); }
       }
     } catch (e) { console.warn("[brain-core] check-now-possible skipped:", e instanceof Error ? e.message : String(e)); }
   }
@@ -6203,10 +6203,10 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     if (!promiseAix && !procedureDecision && confirmTopic?.allInMaterial && !isPostApplyStatus(convStatus)
       && (!sceneEvidence || sceneEvidence.scene === "S2_move_in")
       && (finalAix === "property_check_result" || finalAix === "acknowledge_check")) {
-      finalAix = null;
+      finalAix = docFactAixOn() ? "property_check_result" : null; // 2026-12-16 W2（竹内さん ebf25577「資料の事実は全部 AIX」・DOC_FACT_AIX 既定 off）: 返信にせず AIX【物件について】へ（印 +doc_fact_aix）
       sceneSignalCheckPattern = null;
-      decisionSource = "rule:confirm_topic_in_material";
-      confirmTopicReply = true;
+      decisionSource = docFactAixOn() ? "rule:confirm_topic_in_material+doc_fact_aix" : "rule:confirm_topic_in_material";
+      confirmTopicReply = !docFactAixOn();
     }
     // 2026-10-08 8巡目 竹内「資料に書いてある事は返信の本文で答えて良い」: 契約条件の質問で、聞かれた項目が全部その物件の資料に書いてある → 返信（資料の文字のまま）。
     //   上書きは 物件確認した／確認します／保証会社について（資料に会社名が1社だけ）だけ。1つでも資料に無ければ従来どおり AIX。戻す CONTRACT_TERMS_REPLY=off
@@ -6219,10 +6219,10 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
           && !/初期費用|内訳|総額|合計|全部で|トータル/.test(unrepliedTurn.text ?? "")))
       && (finalAix === "property_check_result" || finalAix === "acknowledge_check" || (finalAix === "cost_breakdown" && sceneEvidence?.scene === "S9_cost_breakdown")
         || (finalAix === "guarantor_info" && contractTerms.topics.every((t) => t === "guarantor_company") && contractTerms.routes.every((r) => !/複数/.test(r.why))))) {
-      finalAix = null;
+      finalAix = docFactAixOn() ? "property_check_result" : null; // 2026-12-16 W2（竹内さん ebf25577「資料の事実は全部 AIX」・DOC_FACT_AIX 既定 off）: 返信にせず AIX【物件について】へ（印 +doc_fact_aix）
       sceneSignalCheckPattern = null;
-      decisionSource = "rule:contract_terms_in_material";
-      confirmTopicReply = true;
+      decisionSource = docFactAixOn() ? "rule:contract_terms_in_material+doc_fact_aix" : "rule:contract_terms_in_material";
+      confirmTopicReply = !docFactAixOn();
     }
     // 9巡目（10/08・8巡目の残り）: 送った物件を指して契約条件を聞いた番（「ここ駐車場ありますか？？」）で、答えが全部資料にあるのに
     //   LLM が物件の AIX（物件送付・オススメ・探す＝条件の追加と読んだ）を選んだ → 2段の「ピックアップの約束」にせず資料で答える返信に。
@@ -6233,10 +6233,10 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       && (finalAix === "property_send" || finalAix === "property_recommendation" || finalAix === "property_search")
       && isTermsInquiryOnSentProperty(unrepliedTurn.text)) {
       console.log(JSON.stringify({ tag: "brain:contract-terms-over-pickup", conversationId, from: finalAix }));
-      finalAix = null;
+      finalAix = docFactAixOn() ? "property_check_result" : null; // 2026-12-16 W2（竹内さん ebf25577「資料の事実は全部 AIX」・DOC_FACT_AIX 既定 off）: 返信にせず AIX【物件について】へ（印 +doc_fact_aix）
       sceneSignalCheckPattern = null;
-      decisionSource = "rule:contract_terms_in_material";
-      confirmTopicReply = true;
+      decisionSource = docFactAixOn() ? "rule:contract_terms_in_material+doc_fact_aix" : "rule:contract_terms_in_material";
+      confirmTopicReply = !docFactAixOn();
     }
     // 2026-09-27 竹内（YUMA の返信テスト）「この場面は見積書を正解にする」: こちらが送ったお部屋（エステムコート大阪WEST）に「いいですね」→
     //   「見積もりお願いできますか」で、LLM が 物件確認した（募集状況を確認し報告）を選んだ。
@@ -6779,10 +6779,10 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       if (((twoStage && /check_question/.test(twoStage.source)) || /check_question/.test(answerableDirectFrom ?? "")) && contractTerms?.allInMaterial && process.env.CONTRACT_TERMS_REPLY !== "off") {
         console.log(JSON.stringify({ tag: "brain:contract-terms-over-two-stage", conversationId, from: twoStage?.source ?? answerableDirectFrom }));
         twoStage = null;
-        finalAix = null;
+        finalAix = docFactAixOn() ? "property_check_result" : null; // 2026-12-16 W2（ebf25577・DOC_FACT_AIX 既定 off）: 2段の約束を外す時も返信にせず AIX【物件について】へ
         sceneSignalCheckPattern = null;
-        decisionSource = "rule:contract_terms_in_material";
-        confirmTopicReply = true;
+        decisionSource = docFactAixOn() ? "rule:contract_terms_in_material+doc_fact_aix" : "rule:contract_terms_in_material";
+        confirmTopicReply = !docFactAixOn();
       }
       // 2026-10-09 竹内さん「退去予定の部屋の内覧の番は AIX で送る」: 退去予定日が資料で分かっても返信にしない（AIX【内覧調整→退去予定物件】）。戻す（返信にする）は VIEWING_VACATING_REPLY=on
       if (!twoStage && viewingDateAnswer && finalAix === "viewing_invite" && (process.env.VIEWING_VACATING_REPLY ?? "").toLowerCase() === "on") {
@@ -7360,7 +7360,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     // 2026-09-12 段2: 出どころは 場面の信号 → 場面の証拠（S2/S3）→ 未返信の顧客発言だけに detectPropertyCheckPattern（resolveBrainCheckPattern）
     const ruleCheckKind = resolveBrainCheckPattern(finalAix, sceneEvidence, sceneSignalCheckPattern, unrepliedTurn.text, { hasImage: unrepliedTurn.hasImage });
     // 2026-10-15 竹内さんの決定③: 細目はブレインの check_pattern（決まりは網・決まりが AIX を決めた番はその値）。戻す BRAIN_CHECK_PATTERN=off
-    const checkKindResolved = resolveCheckKindWithBrain({ finalAix: finalAix ?? null, brainValue: (parsed as { check_pattern?: unknown }).check_pattern, ruleKind: ruleCheckKind, ruleDecided: !!sceneSignalCheckPattern });
+    const checkKindResolved = resolveCheckKindWithBrain({ finalAix: finalAix ?? null, brainValue: (parsed as { check_pattern?: unknown }).check_pattern, ruleKind: ruleCheckKind, ruleDecided: !!sceneSignalCheckPattern, decisionSource, customerText: unrepliedTurn.text });
     const checkKind = checkKindResolved.kind;
     if (finalAix === "property_check_result") console.log(JSON.stringify({ tag: "brain:check-pattern", conversationId, brain: (parsed as { check_pattern?: unknown }).check_pattern ?? null, rule: ruleCheckKind?.check_pattern ?? null, used: checkKind?.check_pattern ?? null, source: checkKindResolved.source }));
     // finalAix=null時のnote改善: 従来はLLM生文字列（parsed.action）がそのまま note に入り

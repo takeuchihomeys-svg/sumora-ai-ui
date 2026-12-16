@@ -10,6 +10,7 @@
 // 戻す: BRAIN_JUDGE_EXAMPLES=off（2026-10-13 v2 の絞り込みの後に既定 on）
 import { resolveReplyScene, REPLY_SCENE_JA, type ReplyScene } from "./reply-scene";
 import { screeningSensitiveSignal } from "./screening-sensitive";
+import { checkSourceAxisOn, relabelCheckMoves } from "./check-source";
 
 /**
  * 2026-12-10 作業員C（統括役の決め・「前の基準なし」の根）: 手本の入口で、審査の事情の網に当たる手本（他の会話のお客様の事情・夜職 等）を選ばない。
@@ -158,7 +159,9 @@ export function pickJudgeExamples(all: ReadonlyArray<JudgeExample>, ctx: {
 /** ブレインの材料の文（無ければ空） */
 export function judgeExamplesBrainText(picked: ReadonlyArray<JudgeExample>): string {
   if (!picked.length) return "";
-  const lines = picked.map((e, i) => `${i + 1}. お客様「${e.customer}」／状況: ${e.state || "-"}\n   AI の判断: ${e.brain} → 竹内さんの実際の一手: ${e.actual}`);
+  // 2026-12-16 竹内さんの決め（出所で選ぶ・CHECK_SOURCE_AXIS）: 物件確認した の1つの名前で2つのボタンを見せない
+  const rl = checkSourceAxisOn() ? relabelCheckMoves : (t: string) => t;
+  const lines = picked.map((e, i) => `${i + 1}. お客様「${e.customer}」／状況: ${e.state || "-"}\n   AI の判断: ${rl(e.brain)} → 竹内さんの実際の一手: ${rl(e.actual)}`);
   return `\n\n【判断の手本（同じ場面「${REPLY_SCENE_JA[picked[0].scene]}」で AI の判断が竹内さんの実際と違った過去の番・見張りの記録から）】
 ${lines.join("\n")}
 ※ 竹内さんが「返信か AIX か・どの AIX か」をどう決めたかの参考。スタッフだけが知る事（確認の結果・空き・金額・内覧の日程）は AIX の番。今の会話の事実（台帳・送った物件・段階）に合わない一手は真似しない。`;
