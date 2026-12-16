@@ -35,7 +35,7 @@ export type SimpleRecFormInput = {
 /** 竹内さんのシンプルの形の注記（シンプルの時だけ・利用者の文の最後に置く）。純関数。 */
 export function simpleRecFormNote(input: SimpleRecFormInput): string {
   const opening = input.isNewArrival && input.newArrivalLine
-    ? `・物件名の行の次（空行の前）に新着の1文だけ書く: 「${input.newArrivalLine}」。これ以外の冒頭の文は書かない`
+    ? `・物件名の行の次（空行の前）に新着の1文だけ書く: 「${input.newArrivalLine}」。これ以外の冒頭の文は書かない（上のシンプルモードの「冒頭一行を出さない」は、新着の時だけこの1文を例外にする）`
     : "・物件名の行の次に冒頭の文は書かない（物件名の行の次は空行・その次が（オススメポイント））";
   return [
     "",

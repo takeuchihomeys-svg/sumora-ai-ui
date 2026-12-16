@@ -58,6 +58,7 @@ const majority = "🌟ロンド・エーデルワイス 105号室\n\n（オス�
   ok("注記: 通常の形の決まりより優先と言う", n.includes("箇条書き（・始まりの行）は使わない") && n.includes("優先"));
   const nn = simpleRecFormNote({ name: "Aさん", isNewArrival: true, newArrivalLine: newArrivalOpening("Aさん") });
   ok("注記: 新着の時は新着の1文だけ", nn.includes("1件新着でAさんにかなりオススメ出来るお部屋が募集に出ました！！") && nn.includes("これ以外の冒頭の文は書かない"));
+  ok("注記: 新着の時はシンプルの『冒頭一行を出さない』の例外と言う（食い違いを揃える）", nn.includes("新着の時だけこの1文を例外") && !n.includes("例外"));
   ok("注記: 新着でも1文が無ければ冒頭無し", simpleRecFormNote({ name: "Aさん", isNewArrival: true }).includes("冒頭の文は書かない"));
   // 注記の中の「形」の例そのものが物差しで竹内さんの形と読める（自己点検）
   const formBlock = n.split("形:\n")[1].split("\n決まり:")[0];
