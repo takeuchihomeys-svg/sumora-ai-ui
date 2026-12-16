@@ -107,15 +107,19 @@ export function keepFirstContactItem(
 
 /**
  * 初回の最初の一手を広げる（FIRST_CONTACT_PAIR の③④）。
- *   resolveFirstContactPickup が【物件確認した】以外（物件送付・null）を返した時だけ見る。条件フォームの初回は触らない（物件送付のまま）
+ *   resolveFirstContactPickup が【物件確認した】以外（物件送付・null）を返した時だけ見る。
+ *   条件フォームと一緒に物件の画像／URL が来た初回も【物件確認した】が先（3783f340: 条件フォーム＋間取りの画像 → スタッフは物件確認した→1分後に物件ピックアップ。
+ *   竹内さんの決め「物件の画像や URL が届いた時は 物件確認した＋2枚目（条件があれば物件ピックアップ）」）。フォームだけ（画像・URL なし）は物件送付のまま
  */
 export function widenFirstContactPickup(
   base: "property_send" | "property_check_result" | null,
   i: { custSentConditionForm: boolean; imageType?: string | null; scene?: { reason?: string | null; property_by?: string | null } | null; customerPropertyUrl?: boolean },
   env?: Record<string, string | undefined>,
-): { pickup: "property_send" | "property_check_result" | null; widened: null | "property_image" | "url_ask" | "property_url" } {
-  if (base === "property_check_result" || i.custSentConditionForm || !firstContactPairOn(env)) return { pickup: base, widened: null };
+): { pickup: "property_send" | "property_check_result" | null; widened: null | "property_image" | "url_ask" | "property_url" | "nomination" } {
+  if (base === "property_check_result" || !firstContactPairOn(env)) return { pickup: base, widened: null };
   if (isPropertyImageType(i.imageType)) return { pickup: "property_check_result", widened: "property_image" };
+  // 条件フォームと一緒の物件の指名（画像／URL）: 今は条件フォームが先に物件送付を返していた
+  if (i.scene?.reason === "property_nomination" && (i.scene?.property_by === "image" || i.scene?.property_by === "url")) return { pickup: "property_check_result", widened: "nomination" };
   if (firstContactPairUrlAskOn(env) && i.scene?.reason === "availability_question" && i.scene?.property_by === "url") return { pickup: "property_check_result", widened: "url_ask" };
   // 5f455f99 の型（suumo の URL を5本・場面の証拠が null＝場面は最後のお客様の番しか見ない）: 物件サイトの URL があれば物件確認を先に
   if (!i.scene && i.customerPropertyUrl) return { pickup: "property_check_result", widened: "property_url" };

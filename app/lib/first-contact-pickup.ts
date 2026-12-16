@@ -66,6 +66,8 @@ export function isFirstContactPropertyNomination(scene: FirstContactSceneLite): 
  */
 export function resolveFirstContactPickup(i: FirstContactPickupInput): FirstContactPickup {
   const base = resolveFirstContactPickupBase(i);
+  // 本人確認・収入の書類・見積書の画像は物件の指名にしない（下の 2026-09-26 の決まりと同じ）
+  if (NON_PROPERTY_IMAGE_TYPES.has((i.imageType ?? "").trim().toLowerCase())) return base;
   const w = widenFirstContactPickup(base, { custSentConditionForm: i.custSentConditionForm, imageType: i.imageType, scene: i.sceneEvidence ?? null, customerPropertyUrl: !!i.customerPropertyUrl });
   if (w.widened) console.log(JSON.stringify({ tag: "first-contact-pickup:widened", from: base, to: w.pickup, by: w.widened }));
   return w.pickup;
