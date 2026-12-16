@@ -2685,6 +2685,17 @@ async function handleAction(request: NextRequest): Promise<Response> {
     const pickupFacts: PickupFact[] = action === "property_send" ? pickupRowsForFacts.map((r) => parsePickupFact(r)) : [];
     const pickupWards = action === "property_send" ? pickupRowsForFacts.map((r) => wardOfPickupRow(r)) : [];
     const recMoveInFact = action === "property_recommendation" && pickupRowsForFacts.length === 1 ? moveInFactOfPickup(pickupRowsForFacts[0]) : null;
+    // 2026-12-16 W4（竹内さん「ちゃんとAIXツールとも連携させて質あげるように」・KB 1a4792c2・AIX_TOOL_FACTS_TO_REC・既定 off）:
+    //   AIX ツールから来た物件オススメ（1件）の事実の口（aix-tool-facts.ts）。シンプル（W2 の simple-rec-form の facts）に渡す。off なら null＝今まで通り
+    const aixToolFacts: import("@/app/lib/aix-tool-facts").AixToolFacts | null = await (async () => {
+      if (action !== "property_recommendation" || pickupRowsForFacts.length !== 1) return null;
+      const m = await import("@/app/lib/aix-tool-facts");
+      if (!m.aixToolFactsOn()) return null;
+      const prop = m.factsFromPickupRow(pickupRowsForFacts[0] as unknown as import("@/app/lib/aix-tool-facts").PickupFactsRow, {});
+      if (prop && body.is_new_arrival === true) prop.newArrival = true;
+      return { property: prop, aiSummary: null, nextTodo: null };
+    })();
+    if (aixToolFacts?.property) console.log(JSON.stringify({ tag: "aix:aix-tool-facts", size: aixToolFacts.property.sizeWords.length, eq: aixToolFacts.property.equipment.length, matched: aixToolFacts.property.matched.length, gaps: aixToolFacts.property.gaps.length }));
     // 2026-10-06 ⑫ 竹内（ゆいと 10月後半入居）「10月中の入居間に合う物件を送って決める…AIXツールのところにもちゃんと連携されるように」:
     //   お客様の要望の強さ（requirement-strength・webhook が LINE から書く）で入居時期が「絶対」なら、送付文に決めきる言い方（スタッフの実送信のまま）を注記で渡す
     // 2026-10-06 ⑰ 竹内「物件ピックアップの文のところもAIXツールと連携したら、最善の文が出来る」:
