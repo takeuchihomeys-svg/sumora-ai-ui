@@ -10,12 +10,22 @@
   "rewrites": [
     {
       "source": "/",
-      "has": [{"type": "host", "value": "gigachintai.com"}],
+      "has": [
+        {
+          "type": "host",
+          "value": "gigachintai.com"
+        }
+      ],
       "destination": "/giga-chintai.html"
     },
     {
       "source": "/",
-      "has": [{"type": "host", "value": "www.gigachintai.com"}],
+      "has": [
+        {
+          "type": "host",
+          "value": "www.gigachintai.com"
+        }
+      ],
       "destination": "/giga-chintai.html"
     }
   ],
