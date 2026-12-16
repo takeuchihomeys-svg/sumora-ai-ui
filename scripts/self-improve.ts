@@ -357,6 +357,19 @@ async function main() {
       const w = ((wq ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; source: string | null }>);
       const d0 = w[0]?.day; const top = w.filter((x) => x.day === d0).sort((a, b) => a.metric.localeCompare(b.metric));
       if (top.length) lines.push(`- 一番弱い駅（${d0}・竹内さん本人の番）: ${top.map((x) => `${x.metric.slice(-1)}. ${String(x.source ?? "").split("・").pop()}（弱さ ${x.value}・番 ${x.n}）`).join("　")}（#687・細分化は audit-route-station-daily）`);
+      // 2026-12-16 作業員W4（#687・竹内さん「ちゃんと仕組み」・ROUTE_WEAK_LOOP_MORNING=on の時だけ・既定 off＝今の1枚と1字も変わらない）:
+      //   一番弱い駅が何日前の数か・何日同じ1位か・台帳の段（todo／作り中／作った off／on）・次の一手（app/lib/route-weak-loop.ts・軽い読み2本）
+      try {
+        const wl = await import("../app/lib/route-weak-loop");
+        if (wl.routeWeakLoopMorningOn()) {
+          const { data: w1 } = await sb.from("quality_daily").select("day,value,n,source").eq("metric", "route:weak_station:1").order("day", { ascending: false }).limit(14);
+          const wr = ((w1 ?? []) as Array<{ day: string; value: number | null; n: number | null; source: string | null }>).map((x) => ({ day: x.day, station: wl.stationOfSource(x.source), weak: x.value == null ? null : Number(x.value), n: x.n }));
+          const { data: wi } = await sb.from("work_items").select("id,stage,title").not("stage", "in", "(done,dropped)").order("id", { ascending: false }).limit(1500);
+          const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+          const ln = wl.routeWeakLoopLine(wl.routeWeakLoop(wr, ((wi ?? []) as Array<{ id: number; stage: string; title: string }>), today));
+          if (ln) lines.push(ln);
+        }
+      } catch (e) { lines.push(`- 弱い駅の輪: 失敗（${String(e).slice(0, 60)}・作業員W4）`); }
       // 2026-11-29 作業員A（竹内さん 11/29「試験の弱い部分強化」・統括役の頼み）: 弱い駅の試験の問題の数（晩の audit-exam-scene-coverage --write の exam:scene_problems:<駅>・本番の竹内さん本人の番と並べる）
       if (top.length) {
         const nodes = top.map((x) => String(x.source ?? "").split("・").pop() ?? "").filter(Boolean);
