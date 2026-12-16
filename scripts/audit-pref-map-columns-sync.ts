@@ -11,6 +11,7 @@ import { writeFileSync } from "node:fs";
 import { prefMapColumnsSync, SYNC_COLUMNS, type SyncRow } from "../app/lib/pref-map-columns-sync";
 import { enterSwitchStage } from "../app/lib/switch-stage";
 import { useProdStages } from "./lib/prod-stages";
+import { strongChangesOf, causeOf, type CauseClass, type HistRow } from "./lib/pref-map-sync-cause"; // 2026-12-16 作業員W3（#1391 の (4)）: 必須・NG の増減が列の本当の変わりからか
 
 const argv = process.argv.slice(2);
 const arg = (k: string) => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? "";
@@ -32,6 +33,7 @@ const SHOW = Number(arg("show") || 10);
   let strongUp = 0, strongDown = 0, nonColumnsTouched = 0;
   const examples: string[] = [];
   const out: Array<{ id8: string; why: string; changes: string[] }> = [];
+  const strongPcs: Array<{ id: string; hasMap: boolean; mapAt: string | null; items: Array<{ item: string; dir: "up" | "down"; since: string | null; from?: string; to?: string }> }> = [];
   for (const r of rows) {
     const s = prefMapColumnsSync(r, at);
     why[s.why] = (why[s.why] ?? 0) + 1;
@@ -48,6 +50,8 @@ const SHOW = Number(arg("show") || 10);
       const y = s.next.items.find((z) => z.item === x.item);
       if (JSON.stringify(y) !== JSON.stringify(x)) nonColumnsTouched++;
     }
+    const sc = strongChangesOf(s.changes);
+    if (sc.length) strongPcs.push({ id: r.id, hasMap: !!s.prev, mapAt: s.prev?.at ?? null, items: sc.map((c) => ({ item: c.item, dir: c.dir, since: (s.prev?.items.find((x) => x.item === c.item)?.at) ?? s.prev?.at ?? null, from: c.from, to: c.to })) });
     const line = s.changes.map((c) => `${c.item}:${c.kind}${c.from && c.kind !== "quote" ? `(${c.from}→${c.to ?? "-"})` : c.to && c.kind === "add" ? `(${c.to})` : ""}`);
     out.push({ id8: r.id.slice(0, 8), why: s.why, changes: line });
     if (examples.length < SHOW) examples.push(`  ${r.id.slice(0, 8)} ${s.why}: ${line.join("・")}`);
@@ -58,6 +62,26 @@ const SHOW = Number(arg("show") || 10);
   console.log(`  判定・段の効きが変わる: 必須・NG が増える ${strongUp}項目／減る ${strongDown}項目`);
   console.log(`  ブレイン・発言・要確認の項目が変わった: ${nonColumnsTouched}（0 でなければ止める）`);
   if (examples.length) console.log(examples.join("\n"));
-  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ at, n: rows.length, changed: out.length, why, kinds, strongUp, strongDown, nonColumnsTouched, rows: out }, null, 1));
+  // (4) 必須・NG の増減が、地図の時刻より後に列が本当に変わった客だけか（property_condition_history を増減のある客の分だけ読む）
+  const hist = new Map<string, HistRow[]>();
+  const ids = strongPcs.filter((x) => x.hasMap).map((x) => x.id);
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await sb.from("property_condition_history").select("property_customer_id,changed_field,created_at").in("property_customer_id", ids.slice(i, i + 100)).limit(10000);
+    if (error) throw error;
+    for (const h of (data ?? []) as Array<HistRow & { property_customer_id: string }>) { const a = hist.get(h.property_customer_id) ?? []; a.push(h); hist.set(h.property_customer_id, a); }
+  }
+  const cause: Record<CauseClass, { up: number; down: number; pcs: Set<string> }> = { new_map: { up: 0, down: 0, pcs: new Set() }, direct: { up: 0, down: 0, pcs: new Set() }, text: { up: 0, down: 0, pcs: new Set() }, none: { up: 0, down: 0, pcs: new Set() } };
+  const causeRows: Array<{ id: string; cls: CauseClass; item: string; dir: string; from?: string; to?: string; cols: string[] }> = [];
+  for (const pc of strongPcs) for (const it of pc.items) {
+    const h = hist.get(pc.id) ?? [];
+    const cls = causeOf(it.item, it.since, h, pc.hasMap);
+    cause[cls][it.dir === "up" ? "up" : "down"]++; cause[cls].pcs.add(pc.id);
+    const t0 = it.since ? Date.parse(it.since) : NaN;
+    causeRows.push({ id: pc.id, cls, item: it.item, dir: it.dir, from: it.from, to: it.to, cols: [...new Set(h.filter((x) => !Number.isFinite(t0) || Date.parse(x.created_at) >= t0).map((x) => x.changed_field))] });
+  }
+  console.log(`  (4) 必須・NG の増減の出所: ${(Object.keys(cause) as CauseClass[]).map((k) => `${k} 増${cause[k].up}・減${cause[k].down}（${cause[k].pcs.size}人）`).join("／")}`);
+  console.log("      new_map=地図なしの客に作る・direct=その項目の列が地図の後に変わった・text=自由文の列だけ変わった・none=列の変わり無し（読みの変わり＝目で読む）");
+  for (const k of ["none", "text", "direct", "new_map"] as CauseClass[]) for (const c of causeRows.filter((x) => x.cls === k).slice(0, SHOW)) console.log(`  [${k}] ${c.id.slice(0, 8)} ${c.item} ${c.dir === "up" ? "増" : "減"}（${c.from ?? "-"}→${c.to ?? "-"}）・地図の後に変わった列: ${c.cols.join(",") || "なし"}`);
+  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ at, n: rows.length, changed: out.length, why, kinds, strongUp, strongDown, nonColumnsTouched, rows: out, cause: Object.fromEntries((Object.keys(cause) as CauseClass[]).map((k) => [k, { up: cause[k].up, down: cause[k].down, pcs: [...cause[k].pcs] }])), causeRows }, null, 1));
   if (nonColumnsTouched) process.exit(2);
 })().catch((e) => { console.error(e); process.exit(1); });
