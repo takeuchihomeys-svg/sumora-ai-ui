@@ -4,10 +4,11 @@
 import {
   firstContactFollowupLogOn, firstContactPairOn, firstContactPairUrlAskOn, brainEvalFirstContactSpanOn,
   firstContactSecondAix, firstContactPairNext, firstContactPairNote, keepFirstContactItem, widenFirstContactPickup,
-  firstContactFollowupMark, firstContactWindowCloses, isPropertyImageType, FIRST_CONTACT_PAIR_NOTE_PREFIX,
+  firstContactFollowupMark, firstContactWindowCloses, isPropertyImageType, FIRST_CONTACT_PAIR_NOTE_PREFIX, hasPropertySiteUrl,
 } from "../first-contact-followup";
 import { resolveFirstContactPickup } from "../first-contact-pickup";
 import { pairBrainDecisions } from "../brain-aix-feedback";
+import { staffTextFulfillsAixItem } from "../aix-item-cleanup";
 
 let passed = 0, failed = 0; const failures: string[] = [];
 function t(name: string, cond: boolean) { if (cond) { passed++; } else { failed++; failures.push(name); console.log(`  ✗ ${name}`); } }
@@ -58,6 +59,14 @@ t("URL の空き確認（e2c6d9ce）off は広げない", widenFirstContactPicku
 t("URL の空き確認（e2c6d9ce）on → 物件確認（竹内さんの答え③）", widenFirstContactPickup(null, { custSentConditionForm: false, scene: { reason: "availability_question", property_by: "url" } }, ON).widened === "url_ask");
 t("URL でも空き確認でない（物件の言葉だけ）は広げない", widenFirstContactPickup(null, { custSentConditionForm: false, scene: { reason: "property_word", property_by: "url" } }, ON).pickup === null);
 
+// 5f455f99 の型（物件サイトの URL・場面の証拠が null）
+t("物件サイトの URL: suumo・TikTok・homes", hasPropertySiteUrl("https://suumo.jp/chintai/jnc_000/?bc=1") && hasPropertySiteUrl("https://vt.tiktok.com/ZSabc/") && hasPropertySiteUrl("https://www.homes.co.jp/chintai/room/1/"));
+t("会社のサイト・LINE の URL は物件サイトでない", !hasPropertySiteUrl("https://example-fudosan.co.jp/") && !hasPropertySiteUrl("https://lin.ee/abc") && !hasPropertySiteUrl(null));
+t("URL・証拠 null・on → 物件確認", widenFirstContactPickup("property_send", { custSentConditionForm: false, scene: null, customerPropertyUrl: true }, ON).widened === "property_url");
+t("URL・証拠 null・off → そのまま", widenFirstContactPickup("property_send", { custSentConditionForm: false, scene: null, customerPropertyUrl: true }, OFF).pickup === "property_send");
+t("URL でも条件フォームの初回はピックアップのまま", widenFirstContactPickup("property_send", { custSentConditionForm: true, scene: null, customerPropertyUrl: true }, ON).pickup === "property_send");
+t("証拠があり物件の指名でない（業者の質問等）なら URL だけでは広げない", widenFirstContactPickup(null, { custSentConditionForm: false, scene: { reason: "company_question", property_by: null }, customerPropertyUrl: true }, ON).pickup === null);
+
 // resolveFirstContactPickup を通しても同じ（既定の env では変わらない）
 const prevPair = process.env.FIRST_CONTACT_PAIR;
 delete process.env.FIRST_CONTACT_PAIR;
@@ -65,8 +74,19 @@ t("resolve: off は今まで通り物件送付", resolveFirstContactPickup({ fin
 process.env.FIRST_CONTACT_PAIR = "on";
 t("resolve: on は物件確認", resolveFirstContactPickup({ finalAix: "property_send", custSentConditionForm: false, sceneEvidence: null, imageType: "floor_plan" }) === "property_check_result");
 t("resolve: on でも本人確認書類の画像の指名は null のまま", resolveFirstContactPickup({ finalAix: null, custSentConditionForm: false, sceneEvidence: { scene: "S1_vacancy", reason: "property_nomination", property_by: "image" }, imageType: "id_document" }) === null);
+t("resolve: on・5f455f99 の型（suumo の URL・証拠 null・ブレインは物件送付）→ 物件確認", resolveFirstContactPickup({ finalAix: "property_send", custSentConditionForm: false, sceneEvidence: null, imageType: null, customerPropertyUrl: true }) === "property_check_result");
 t("resolve: on でも画像なし・証拠なしの null は null", resolveFirstContactPickup({ finalAix: null, custSentConditionForm: false, sceneEvidence: null, imageType: null }) === null);
 if (prevPair === undefined) delete process.env.FIRST_CONTACT_PAIR; else process.env.FIRST_CONTACT_PAIR = prevPair;
+
+// ── 返信の本文の「確認致します」で要対応が閉じない（staff_text・本番60日の初回の物件確認 17件で 0件） ──
+for (const text of [
+  "初めまして！ご連絡ありがとうございます😊\nお送り頂いたお部屋の募集状況を管理会社に確認致しますので少々お待ちください！！",
+  "お問い合わせありがとうございます！\nこちらのお部屋確認致します！！",
+  "初めまして！\nお送り頂いたお部屋確認致しますので、ご希望のご条件もお聞かせ頂けますでしょうか？",
+]) {
+  t(`確認の約束だけでは物件確認は済みにならない: ${text.slice(0, 16)}`, staffTextFulfillsAixItem({ action: "property_check_result", check_pattern: null }, text).done === false);
+  t(`確認の約束だけでは2枚目（条件ヒアリング）も済みにならない: ${text.slice(0, 16)}`, staffTextFulfillsAixItem({ action: "condition_hearing", check_pattern: null }, text).done === false);
+}
 
 // ── 記録の印 ──
 const mk = firstContactFollowupMark({ at: "brain_no_aix", conversationId: "aded0b44", open: "property_check_result", aixSentCount: 0, result: "kept", why: "first_check" }, ON);

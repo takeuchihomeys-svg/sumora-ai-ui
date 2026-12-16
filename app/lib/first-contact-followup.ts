@@ -111,13 +111,24 @@ export function keepFirstContactItem(
  */
 export function widenFirstContactPickup(
   base: "property_send" | "property_check_result" | null,
-  i: { custSentConditionForm: boolean; imageType?: string | null; scene?: { reason?: string | null; property_by?: string | null } | null },
+  i: { custSentConditionForm: boolean; imageType?: string | null; scene?: { reason?: string | null; property_by?: string | null } | null; customerPropertyUrl?: boolean },
   env?: Record<string, string | undefined>,
-): { pickup: "property_send" | "property_check_result" | null; widened: null | "property_image" | "url_ask" } {
+): { pickup: "property_send" | "property_check_result" | null; widened: null | "property_image" | "url_ask" | "property_url" } {
   if (base === "property_check_result" || i.custSentConditionForm || !firstContactPairOn(env)) return { pickup: base, widened: null };
   if (isPropertyImageType(i.imageType)) return { pickup: "property_check_result", widened: "property_image" };
   if (firstContactPairUrlAskOn(env) && i.scene?.reason === "availability_question" && i.scene?.property_by === "url") return { pickup: "property_check_result", widened: "url_ask" };
+  // 5f455f99 の型（suumo の URL を5本・場面の証拠が null＝場面は最後のお客様の番しか見ない）: 物件サイトの URL があれば物件確認を先に
+  if (!i.scene && i.customerPropertyUrl) return { pickup: "property_check_result", widened: "property_url" };
   return { pickup: base, widened: null };
+}
+
+/**
+ * 物件サイトの URL（本番14日の初回: suumo 7本・TikTok 1本）。会社の案内・業者 DM の URL（自社のサイト等）は入れない。
+ * TikTok は物件の紹介動画で来る（4e457b81 は場面の証拠でも物件の指名）
+ */
+export const PROPERTY_SITE_URL_RE = /https?:\/\/[^\s]*(?:suumo\.jp|homes\.co\.jp|athome\.co\.jp|chintai\.net|itandi|rea-?pro|ietty|tiktok\.com|goodrooms?\.jp|canary-app|smocca|door\.ac|realnetpro)/i;
+export function hasPropertySiteUrl(text: string | null | undefined): boolean {
+  return PROPERTY_SITE_URL_RE.test(text ?? "");
 }
 
 /** 記録の印（ログの1行）。DB に書かない */

@@ -23,6 +23,7 @@
 // 【触らない物】「物件送付直後の反応待ち aix:null」「お客様が自分で送る予告だけ aix:null」は初回ガードとは別の場面（この関数は通らない）。
 
 import { widenFirstContactPickup } from "./first-contact-followup";
+export { hasPropertySiteUrl } from "./first-contact-followup";
 
 export type FirstContactPickup = "property_send" | "property_check_result" | null;
 
@@ -38,6 +39,8 @@ export type FirstContactPickupInput = {
   sceneEvidence: FirstContactSceneLite;
   /** 初回の顧客画像の種類（messages.image_type・Vision の分類。読み取り前は null） */
   imageType?: string | null;
+  /** 初回の顧客発言のどれかに物件サイトの URL（hasPropertySiteUrl）。場面の証拠が null の時に使う（FIRST_CONTACT_PAIR の時だけ・2026-12-16 作業員W4） */
+  customerPropertyUrl?: boolean;
 };
 
 /**
@@ -63,7 +66,7 @@ export function isFirstContactPropertyNomination(scene: FirstContactSceneLite): 
  */
 export function resolveFirstContactPickup(i: FirstContactPickupInput): FirstContactPickup {
   const base = resolveFirstContactPickupBase(i);
-  const w = widenFirstContactPickup(base, { custSentConditionForm: i.custSentConditionForm, imageType: i.imageType, scene: i.sceneEvidence ?? null });
+  const w = widenFirstContactPickup(base, { custSentConditionForm: i.custSentConditionForm, imageType: i.imageType, scene: i.sceneEvidence ?? null, customerPropertyUrl: !!i.customerPropertyUrl });
   if (w.widened) console.log(JSON.stringify({ tag: "first-contact-pickup:widened", from: base, to: w.pickup, by: w.widened }));
   return w.pickup;
 }
