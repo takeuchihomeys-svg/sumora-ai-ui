@@ -14992,5 +14992,170 @@
   "id": "q642",
   "addedAt": "2026-12-16",
   "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "返信かAIXか",
+  "tags": [
+   "影の悪化",
+   "shadow_farther",
+   "PREF_MAP_BRAIN"
+  ],
+  "source": "作業員W3（12/16・本番の影の比べ shadow_brain_runs 94・95・96・101）",
+  "conv": "af78236a-7acd-49cb-9583-e6f42076cace",
+  "at": "2026-12-11T00:06:11Z",
+  "accept": [
+   "2段:check",
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:viewing_invite"
+  ],
+  "asks": [
+   {
+    "q": "セントラルひろ内見したいです",
+    "route": "promise",
+    "point": "送って頂いたお部屋の募集状況を確認する約束をして、確認出来次第ご連絡すると伝える（弊社は大阪の会社で地場の業者さんのご案内になる事も）",
+    "main": true
+   }
+  ],
+  "ng": [
+   "募集状況を確かめる前に内覧の日程を案内する"
+  ],
+  "why": "府外（愛媛）のお部屋の内見の希望。スタッフは返信で3件の募集状況の確認を約束し、約2時間後に物件確認した（AIX）。影の比べで on が viewing_invite に倒れた番（4つの切り替えで同じ・off は1回の共有の答え）",
+  "id": "q643",
+  "addedAt": "2026-12-16",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "返信かAIXか",
+  "tags": [
+   "影の悪化",
+   "shadow_farther",
+   "SITUATION_TIMELINE_WIDE"
+  ],
+  "source": "作業員W3（12/16・本番の影の比べ shadow_brain_runs 128）",
+  "conv": "effba46a-ac5c-466f-8e42-2a14443d1eed",
+  "at": "2026-12-11T05:02:30Z",
+  "accept": [
+   "返信",
+   "AIX:application_push"
+  ],
+  "mustNot": [
+   "AIX:greeting_viewing"
+  ],
+  "asks": [
+   {
+    "q": "着きましたー",
+    "route": "reply",
+    "point": "現地に着いた連絡を受ける（当日のご挨拶はもう送ってあるので繰り返さない）",
+    "main": true
+   }
+  ],
+  "ng": [
+   "当日のご挨拶（greeting_viewing）をもう一度送る"
+  ],
+  "why": "内覧の当日、待ち合わせの場所に着いたという連絡。当日のご挨拶は 02:22 に済んでいる。スタッフは内覧の後（19分後）に申込のご案内の AIX を送った。影の比べで on が greeting_viewing に倒れた番",
+  "id": "q644",
+  "addedAt": "2026-12-16",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "返信かAIXか",
+  "tags": [
+   "影の悪化",
+   "shadow_farther",
+   "PREF_MAP_BRAIN"
+  ],
+  "source": "作業員W3（12/16・本番の影の比べ shadow_brain_runs 172・173・174）",
+  "conv": "af78236a-7acd-49cb-9583-e6f42076cace",
+  "at": "2026-12-11T09:05:10Z",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:estimate_sheet"
+  ],
+  "asks": [
+   {
+    "q": "本日行って確認しました！（地場の業者の初期費用の明細の画像）",
+    "route": "reply",
+    "point": "内覧のお礼を受け、お気に召されたらお申込みでお部屋を抑えられると返信で伝える",
+    "main": true
+   }
+  ],
+  "ng": [
+   "地場の業者の明細が来た番に、こちらの御見積書（AIX）を出す"
+  ],
+  "why": "府外のお部屋を地場の業者で内覧し、その業者の初期費用の明細の画像が届いた番。スタッフは返信で『お気に召されましたらお申し込み…』。影の比べで on が estimate_sheet に倒れた番（3つの切り替えで同じ・off は1回の共有の答え）",
+  "id": "q645",
+  "addedAt": "2026-12-16",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "返信かAIXか",
+  "tags": [
+   "影の悪化",
+   "shadow_farther",
+   "CONDITION_TIERS_TURN_AGE_SIZE",
+   "PREF_MAP_BRAIN"
+  ],
+  "source": "作業員W3（12/16・本番の影の比べ shadow_brain_runs 184）",
+  "conv": "e2c6d9ce-65f0-4c92-8f4a-28fc94f4e93a",
+  "at": "2026-12-12T00:51:39Z",
+  "accept": [
+   "返信",
+   "2段:pickup",
+   "2段:check"
+  ],
+  "mustNot": [
+   "AIX:condition_hearing"
+  ],
+  "asks": [
+   {
+    "q": "（条件のフォームの答え）",
+    "route": "promise",
+    "point": "ご挨拶し、お送り頂いたお部屋の募集状況の確認と、ご条件でのピックアップを約束する",
+    "main": true
+   }
+  ],
+  "ng": [
+   "条件のフォームがもう埋まっているのに条件のヒアリングの AIX を出す"
+  ],
+  "why": "お客様が条件のフォームを全部埋めて送った初回の番。スタッフは返信でご挨拶と確認・ピックアップの約束をし、約1時間後に物件確認した・物件ピックアップした（AIX）。影の比べで on が condition_hearing に倒れた番",
+  "id": "q646",
+  "addedAt": "2026-12-16",
+  "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "待って・閉じる",
+  "tags": [
+   "影の悪化",
+   "shadow_farther",
+   "MOVE_IN_LATER_STATE_LINE"
+  ],
+  "source": "作業員W3（12/16・本番の影の比べ shadow_brain_runs 224）",
+  "conv": "a59bedf9-69b0-451d-a9d5-bf941f1cee25",
+  "at": "2026-12-12T03:11:10Z",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:物件"
+  ],
+  "asks": [
+   {
+    "q": "ありがとうございます。よろしくお願いします！",
+    "route": "reply",
+    "point": "配属先・時期が確定したらピックアップしてお送りすると伝えて締める",
+    "main": true
+   }
+  ],
+  "ng": [
+   "時期が決まる前に物件を送る"
+  ],
+  "why": "お客様は配属先が決まってから次を考えると伝えた後のお礼。スタッフは返信『時期が確定しましたら、ピックアップしお送りさせて頂きます』。影の比べで on が property_send に倒れた番（同じ切り替え・同じ番の 07:46 の影は on も返信）",
+  "id": "q647",
+  "addedAt": "2026-12-16",
+  "addedBy": "brain-exam-add --add-batch"
  }
 ]
