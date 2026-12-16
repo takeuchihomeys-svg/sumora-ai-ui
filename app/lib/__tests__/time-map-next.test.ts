@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildTimeMap, type MoveInInput, type PromiseDue } from "../time-map";
-import { nextStepDate, timeMapNextLine, timeMapNextDateOn } from "../time-map-next";
+import { nextStepDate, timeMapNextLine, timeMapNextDateOn, timeMapNextDupOverdue } from "../time-map-next";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, got?: unknown) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`, got ?? ""); } };
@@ -60,6 +60,19 @@ t("駅が分からなければ出さない", timeMapNextLine({ todayYmd: TODAY, 
   t("内覧の目安は休みに寄せない（管理会社の一手でない）・逆算の鎖を付ける", ln.startsWith("【次の一手の日付") && /2027-01-09（24日後） 内覧/.test(ln) && /逆算: 入居 2027-02-15 ← 申込/.test(ln), ln);
   t("言い切らない（目安・決めるのはあなた）", /目安/.test(ln) && /決めるのはあなた/.test(ln));
 }
+// ── 重なりの直し（2026-12-16 統括役）: 期日超えの約束の行が出ている番は日付だけ・同じ約束を2度書かない ──
+{
+  const over: PromiseDue = { kind: "check", promisedAt: "2026-12-12T10:00:00+09:00", dueAt: "2026-12-15T18:00:00+09:00", overdue: true };
+  const e = ev({ moveIn: "2027-02-15", promises: [over] });
+  const full = timeMapNextLine({ todayYmd: TODAY, node: "interested", events: e });
+  const short = timeMapNextLine({ todayYmd: TODAY, node: "interested", events: e, overdueLineShown: true });
+  t("期日超えの約束の行が無い時は中身（種類・期日）を書く", /check・期日 2026-12-15/.test(full), full);
+  t("期日超えの約束の行が出ている時は日付だけ（種類・期日を書かない）", /2026-12-16（今日）/.test(short) && !/check/.test(short) && !/期日 2026-12-15/.test(short) && /「期限を過ぎたこちらの約束」の行/.test(short), short);
+  t("重なりの見分け: 期日超え×行あり だけ true", timeMapNextDupOverdue(nextStepDate({ todayYmd: TODAY, node: "interested", events: e }), true) && !timeMapNextDupOverdue(nextStepDate({ todayYmd: TODAY, node: "interested", events: e }), false));
+  const notOver: PromiseDue = { kind: "calendar", promisedAt: "", dueAt: "2026-12-18T00:00:00+09:00", overdue: false };
+  const e2 = ev({ promises: [notOver] });
+  t("期限前の約束（期日超えの行に無い）は行が出ていても短くしない", !timeMapNextDupOverdue(nextStepDate({ todayYmd: TODAY, node: "interested", events: e2 }), true) && /calendar・期日 2026-12-18/.test(timeMapNextLine({ todayYmd: TODAY, node: "interested", events: e2, overdueLineShown: true })));
+}
 // ── スイッチ・配線（既定 off・段の表・brain-core に行を足していない）──
 t("既定 off", timeMapNextDateOn({}) === false);
 t("on で入る", timeMapNextDateOn({ TIME_MAP_NEXT_DATE: "on" }) === true);
@@ -84,6 +97,13 @@ t("on で入る", timeMapNextDateOn({ TIME_MAP_NEXT_DATE: "on" }) === true);
   const on = await sgm.stationGapLinesFor(base);
   const l = on.find((x) => x.key === "time_map_next");
   t("on: 会話の入居（2/15）から内覧の目安の1行", !!l && /2027-01-09/.test(l.text), on);
+  process.env.CONDUCTOR_OVERDUE_PROMISES = "on";
+  const od = await sgm.stationGapLinesFor({ ...base, overdue: [{ kind: "check", promisedAt: "2026-12-12T01:00:00Z", dueAt: "2026-12-15T09:00:00Z" }] });
+  t("on＋期日超えの行が出る番は印 time_map_next_dup（重なった番の数）", od.some((x) => x.key === "time_map_next_dup") && !od.some((x) => x.key === "time_map_next"), od);
+  process.env.CONDUCTOR_OVERDUE_PROMISES = "off"; // 既定 on・止める時だけ off
+  const od2 = await sgm.stationGapLinesFor({ ...base, overdue: [{ kind: "check", promisedAt: "2026-12-12T01:00:00Z", dueAt: "2026-12-15T09:00:00Z" }] });
+  t("期日超えの行のスイッチが off なら中身を書く（印 time_map_next）", od2.some((x) => x.key === "time_map_next" && /期日/.test(x.text)), od2);
+  delete process.env.CONDUCTOR_OVERDUE_PROMISES;
   const ap = await sgm.stationGapLinesFor({ ...base, postApply: true });
   t("on でも申込以降は出さない", !ap.some((x) => x.key === "time_map_next"));
   delete process.env.TIME_MAP_NEXT_DATE;

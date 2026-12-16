@@ -29,7 +29,7 @@ const APPLY_SIDE = new Set(["viewed", "apply_prep"]);
 /** 内覧の目安の幅（申込の目安の少し前・route-backplan.backplanOf の dates と同じ 7日） */
 export const VIEWING_BEFORE_APPLY_DAYS = 7;
 
-export type NextDate = { ymd: string; kind: "promise" | "viewing" | "wait_far" | "viewing_window" | "apply_window"; step: string; why: string; mgmt: boolean };
+export type NextDate = { ymd: string; kind: "promise" | "viewing" | "wait_far" | "viewing_window" | "apply_window"; step: string; why: string; mgmt: boolean; /** 約束の番で、その約束が期限を過ぎている（期日超えの約束の行 CONDUCTOR_OVERDUE_PROMISES と同じ約束） */ overdue?: boolean };
 
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 
@@ -41,7 +41,7 @@ export function nextStepDate(i: { todayYmd: string; node: string | null; branch?
   if (promise) {
     const over = /期限を過ぎている/.test(promise.label);
     const ymd = promise.ymd < i.todayYmd ? i.todayYmd : promise.ymd;
-    return { ymd, kind: "promise", step: "約束した連絡を果たす", why: `${promise.label.replace(/^約束した連絡（/, "").replace(/）$/, "")}${over ? "" : ""}`, mgmt: true };
+    return { ymd, kind: "promise", step: "約束した連絡を果たす", why: promise.label.replace(/^約束した連絡（/, "").replace(/）$/, ""), mgmt: true, overdue: over };
   }
   const viewing = evs.find((e) => e.kind === "viewing");
   if (i.node === "viewing_scheduled" && viewing) return { ymd: viewing.ymd, kind: "viewing", step: "内覧の当日（待ち合わせ・ご案内）", why: viewing.label, mgmt: false };
@@ -69,7 +69,7 @@ export function nextStepDate(i: { todayYmd: string; node: string | null; branch?
 }
 
 /** 材料の1行（当たらない時は ""）。逆算の鎖（入居←申込←内覧）を添える */
-export function timeMapNextLine(i: { todayYmd: string; node: string | null; branch?: string | null; events: readonly TimeEvent[] }): string {
+export function timeMapNextLine(i: { todayYmd: string; node: string | null; branch?: string | null; events: readonly TimeEvent[]; /** 期日超えの約束の行（CONDUCTOR_OVERDUE_PROMISES）が同じ番に出ている */ overdueLineShown?: boolean }): string {
   const n = nextStepDate(i);
   if (!n) return "";
   let ymd = n.ymd;
@@ -77,7 +77,14 @@ export function timeMapNextLine(i: { todayYmd: string; node: string | null; bran
   if (n.mgmt && !isBusinessDay(ymd)) { const nb = nextBusinessDay(ymd); shift = `（${ymd} は管理会社の休み→${nb}）`; ymd = nb; }
   const d = daysBetween(i.todayYmd, ymd);
   const when = d <= 0 ? "今日" : d === 1 ? "明日" : `${d}日後`;
+  // 2026-12-16 統括役: 期日超えの約束は CONDUCTOR_OVERDUE_PROMISES の行が中身（種類・約束した日・期限・何日過ぎ）を書く＝ここは日付だけ添える（同じ約束を2度書かない）
+  if (timeMapNextDupOverdue(n, i.overdueLineShown)) return `【次の一手の日付（時間の地図×申込までの地図・決まった計算・目安・決めるのはあなた）】${ymd}（${when}）${shift} 期限を過ぎたこちらの約束を果たす（中身は「期限を過ぎたこちらの約束」の行）`;
   const move = i.events.find((e) => e.kind === "move_in");
   const chain = move && n.kind !== "promise" && n.kind !== "viewing" ? `／逆算: 入居 ${move.ymd} ← 申込 入居の${APPLY_LEAD_DAYS.from}〜${APPLY_LEAD_DAYS.to}日前 ← 内覧 その少し前` : "";
   return `【次の一手の日付（時間の地図×申込までの地図・決まった計算・目安・決めるのはあなた）】${ymd}（${when}）${shift} ${n.step}（${n.why}）${chain}`;
+}
+
+/** 2026-12-16 統括役（重なりの直し）: 次の一手が期日超えの約束で、期日超えの約束の行が同じ番に出ている＝日付だけの短い形にする番（印 time_map_next_dup で数える） */
+export function timeMapNextDupOverdue(n: NextDate | null, overdueLineShown: boolean | null | undefined): boolean {
+  return !!n && n.kind === "promise" && !!n.overdue && !!overdueLineShown;
 }

@@ -101,8 +101,8 @@ export async function stationGapLinesFor(i: {
   upcomingViewing?: { ymd: string | null; time: string | null } | null;
   timeline?: { viewings: ReadonlyArray<unknown>; promises: ReadonlyArray<unknown> } | null;
   overdue?: ReadonlyArray<{ kind: string; promisedAt: string; dueAt: string }> | null;
-}): Promise<Array<{ key: "viewing_scheduled_state" | "move_in_later_state" | "new_arrival_wait_state" | "time_map_next"; text: string }>> {
-  const out: Array<{ key: "viewing_scheduled_state" | "move_in_later_state" | "new_arrival_wait_state" | "time_map_next"; text: string }> = [];
+}): Promise<Array<{ key: "viewing_scheduled_state" | "move_in_later_state" | "new_arrival_wait_state" | "time_map_next" | "time_map_next_dup"; text: string }>> {
+  const out: Array<{ key: "viewing_scheduled_state" | "move_in_later_state" | "new_arrival_wait_state" | "time_map_next" | "time_map_next_dup"; text: string }> = [];
   if (viewingScheduledStateLineOn() && i.node === "viewing_scheduled" && !i.branch) {
     const { buildAixStateCard } = await import("./aix-state-card");
     const card = buildAixStateCard({ messages: i.messages as never, aixRows: i.aixRows as never, viewingHistory: i.viewingHistory as never, lineTasks: i.lineTasks as never }, i.nowMs);
@@ -127,7 +127,7 @@ export async function stationGapLinesFor(i: {
   // 2026-12-16 作業員W2（#808・TIME_MAP_NEXT_DATE・段の表・既定 off）: 予定表（入居・内覧・約束・営業日）と今の駅をつなぎ「次の一手を何日までに」の1行（time-map-next.ts）。
   //   入居の読みは予定表と同じ moveInFor（登録の条件＋会話の言い直し）。分かれ道の上・申込以降は出さない
   if (!i.postApply) {
-    const { timeMapNextDateOn, timeMapNextLine } = await import("./time-map-next");
+    const { timeMapNextDateOn, timeMapNextLine, nextStepDate, timeMapNextDupOverdue } = await import("./time-map-next");
     if (timeMapNextDateOn()) {
       const { moveInFor } = await import("./move-in-line");
       const { timeMapFromSources } = await import("./time-map-record");
@@ -135,8 +135,13 @@ export async function stationGapLinesFor(i: {
       const txt = i.messages as ReadonlyArray<{ sender: string; createdAt: string; text?: string | null }>;
       const moveIn = moveInFor({ registered: i.conditionMoveIn, customerMsgs: txt.filter((m) => m.sender === "customer").map((m) => ({ text: m.text ?? null, created_at: m.createdAt })), nowIso });
       const { events } = timeMapFromSources({ nowMs: i.nowMs, moveIn, upcomingViewing: i.upcomingViewing ?? null, calendar: i.timeline ? ([...i.timeline.viewings, ...i.timeline.promises] as never) : null, overdue: i.overdue ?? null });
-      const ln = timeMapNextLine({ todayYmd: new Date(i.nowMs + 9 * 3_600_000).toISOString().slice(0, 10), node: i.node, branch: i.branch, events });
-      if (ln) out.push({ key: "time_map_next", text: ln });
+      // 2026-12-16 統括役（重なりの直し）: 期日超えの約束の行（CONDUCTOR_OVERDUE_PROMISES）は on で期日超えの約束を読んだ番にだけ出る（brain-core は on の時だけ overduePromisesUsed を入れる）
+      //   ＝その時は日付だけを添え、印は time_map_next_dup（重なった番の数）
+      const { conductorOverduePromisesOn } = await import("./conductor-overdue-promises");
+      const overdueLineShown = conductorOverduePromisesOn() && (i.overdue?.length ?? 0) > 0;
+      const todayYmd = new Date(i.nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
+      const ln = timeMapNextLine({ todayYmd, node: i.node, branch: i.branch, events, overdueLineShown });
+      if (ln) out.push({ key: timeMapNextDupOverdue(nextStepDate({ todayYmd, node: i.node, branch: i.branch, events }), overdueLineShown) ? "time_map_next_dup" : "time_map_next", text: ln });
     }
   }
   return out;
