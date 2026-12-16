@@ -9,6 +9,7 @@ import { AVAILABILITY_EXPLICIT_RE, AVAILABILITY_URL_RE, detectAixSceneEvidence, 
 import { availabilityFirstKind, availabilityKind, detectPropertyCheckPattern, propertyCheckKindFor, type PropertyCheckKind } from "./aix-taxonomy";
 import { allVacancyWordsAreSlots } from "./scene-patterns";
 import { moveInAboutPromptNote } from "./aix-movein-about";
+import { firstContactWindowCloses } from "./first-contact-followup";
 
 /** 対にする窓（次の判断が来なければ24時間まで） */
 export const PAIR_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -109,7 +110,9 @@ export function pairBrainDecisions(
     const ps = pressByConv.get(conv) ?? [];
     decs.forEach((d, i) => {
       const start = ms(d.created_at);
-      const next = decs[i + 1] ? ms(decs[i + 1].created_at) : Infinity;
+      // 2026-12-16 作業員W4（BRAIN_EVAL_FIRST_CONTACT_SPAN・既定 off）: 初回ガードの行は AIX の提案が無い判断（返信の後の約束待ち等）では窓を閉じない
+      const nextDec = decs.slice(i + 1).find((n) => firstContactWindowCloses(d.decision_source, n));
+      const next = nextDec ? ms(nextDec.created_at) : Infinity;
       const end = Math.min(next, start + PAIR_WINDOW_MS);
       const press = ps.find((p) => { const t = ms(p.created_at); return t >= start && t < end; }) ?? null;
       const windowClosed = end <= nowMs;

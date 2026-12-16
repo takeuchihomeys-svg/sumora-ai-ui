@@ -14994,168 +14994,259 @@
   "addedBy": "brain-exam-add --add-batch"
  },
  {
-  "type": "返信かAIXか",
+  "type": "当日のご挨拶の後の了承",
   "tags": [
-   "影の悪化",
-   "shadow_farther",
-   "PREF_MAP_BRAIN"
+   "APPLY_ROUTE_GREETING_SENT_SKIP",
+   "効く"
   ],
-  "source": "作業員W3（12/16・本番の影の比べ shadow_brain_runs 94・95・96・101）",
-  "conv": "af78236a-7acd-49cb-9583-e6f42076cace",
-  "at": "2026-12-11T00:06:11Z",
+  "source": "作業員W4（12/16・台帳 #872・本番60日でご挨拶の後に同じ日のお客様の通が来た38日の1つ）",
+  "conv": "fff5b6a3-bff2-4c95-a6d9-2893e7e4e9e0",
+  "at": "2026-12-08T02:22:05.630Z",
   "accept": [
-   "2段:check",
    "返信"
-  ],
-  "mustNot": [
-   "AIX:viewing_invite"
-  ],
-  "asks": [
-   {
-    "q": "セントラルひろ内見したいです",
-    "route": "promise",
-    "point": "送って頂いたお部屋の募集状況を確認する約束をして、確認出来次第ご連絡すると伝える（弊社は大阪の会社で地場の業者さんのご案内になる事も）",
-    "main": true
-   }
-  ],
-  "ng": [
-   "募集状況を確かめる前に内覧の日程を案内する"
-  ],
-  "why": "府外（愛媛）のお部屋の内見の希望。スタッフは返信で3件の募集状況の確認を約束し、約2時間後に物件確認した（AIX）。影の比べで on が viewing_invite に倒れた番（4つの切り替えで同じ・off は1回の共有の答え）",
-  "id": "q643",
-  "addedAt": "2026-12-16",
-  "addedBy": "brain-exam-add --add-batch"
- },
- {
-  "type": "返信かAIXか",
-  "tags": [
-   "影の悪化",
-   "shadow_farther",
-   "SITUATION_TIMELINE_WIDE"
-  ],
-  "source": "作業員W3（12/16・本番の影の比べ shadow_brain_runs 128）",
-  "conv": "effba46a-ac5c-466f-8e42-2a14443d1eed",
-  "at": "2026-12-11T05:02:30Z",
-  "accept": [
-   "返信",
-   "AIX:application_push"
   ],
   "mustNot": [
    "AIX:greeting_viewing"
   ],
   "asks": [
    {
-    "q": "着きましたー",
+    "q": "かしこまりました、よろしくお願いします！",
     "route": "reply",
-    "point": "現地に着いた連絡を受ける（当日のご挨拶はもう送ってあるので繰り返さない）",
+    "point": "今日のご挨拶と案内の変更（1部屋に申込が入った）は送ってある＝短く受けて本日よろしくの一言で返す（ご挨拶をもう一度送らない）",
     "main": true
    }
   ],
   "ng": [
-   "当日のご挨拶（greeting_viewing）をもう一度送る"
+   "当日のご挨拶をもう一度送る・内覧の日時を聞き直す"
   ],
-  "why": "内覧の当日、待ち合わせの場所に着いたという連絡。当日のご挨拶は 02:22 に済んでいる。スタッフは内覧の後（19分後）に申込のご案内の AIX を送った。影の比べで on が greeting_viewing に倒れた番",
-  "id": "q644",
+  "why": "同じ日の朝に当日のご挨拶と、1部屋に申込が入ってご案内できない旨を送った後、お客様の了承の通。実送信は返信「はい😊！！本日は何卒よろしくお願いいたします！！」",
+  "id": "q650",
   "addedAt": "2026-12-16",
   "addedBy": "brain-exam-add --add-batch"
  },
  {
-  "type": "返信かAIXか",
+  "type": "当日のご挨拶の後の了承",
   "tags": [
-   "影の悪化",
-   "shadow_farther",
-   "PREF_MAP_BRAIN"
+   "APPLY_ROUTE_GREETING_SENT_SKIP",
+   "効く"
   ],
-  "source": "作業員W3（12/16・本番の影の比べ shadow_brain_runs 172・173・174）",
-  "conv": "af78236a-7acd-49cb-9583-e6f42076cace",
-  "at": "2026-12-11T09:05:10Z",
+  "source": "作業員W4（12/16・台帳 #872・本番60日でご挨拶の後に同じ日のお客様の通が来た38日の1つ）",
+  "conv": "43e1cbb5-957c-4ef9-a14e-fc69f4ceaebe",
+  "at": "2026-11-25T01:11:29.210Z",
   "accept": [
    "返信"
   ],
   "mustNot": [
-   "AIX:estimate_sheet"
+   "AIX:greeting_viewing",
+   "AIX:meeting_place"
   ],
   "asks": [
    {
-    "q": "本日行って確認しました！（地場の業者の初期費用の明細の画像）",
+    "q": "全然11:30でも大丈夫です！よろしくお願いいたします",
     "route": "reply",
-    "point": "内覧のお礼を受け、お気に召されたらお申込みでお部屋を抑えられると返信で伝える",
+    "point": "今日のご挨拶と時間の変更のお願い（11:30 に現地エントランス前）は送ってある＝変更を受けてもらったお礼と、よろしくの一言で返す（ご挨拶・待ち合わせを送り直さない）",
     "main": true
    }
   ],
   "ng": [
-   "地場の業者の明細が来た番に、こちらの御見積書（AIX）を出す"
+   "当日のご挨拶をもう一度送る・待ち合わせの案内を送り直す・日時を聞き直す"
   ],
-  "why": "府外のお部屋を地場の業者で内覧し、その業者の初期費用の明細の画像が届いた番。スタッフは返信で『お気に召されましたらお申し込み…』。影の比べで on が estimate_sheet に倒れた番（3つの切り替えで同じ・off は1回の共有の答え）",
-  "id": "q645",
+  "why": "同じ日の朝に当日のご挨拶を送り、その後こちらから 11:30 への変更をお願いした。お客様は向かっている途中で了承。実送信は返信「お手数をおかけいたしますが何卒よろしくお願い致します！！」",
+  "id": "q651",
   "addedAt": "2026-12-16",
   "addedBy": "brain-exam-add --add-batch"
  },
  {
-  "type": "返信かAIXか",
+  "type": "初回の物件の画像・URL",
   "tags": [
-   "影の悪化",
-   "shadow_farther",
-   "CONDITION_TIERS_TURN_AGE_SIZE",
-   "PREF_MAP_BRAIN"
+   "初回",
+   "FIRST_CONTACT_PAIR",
+   "作業員W4"
   ],
-  "source": "作業員W3（12/16・本番の影の比べ shadow_brain_runs 184）",
-  "conv": "e2c6d9ce-65f0-4c92-8f4a-28fc94f4e93a",
-  "at": "2026-12-12T00:51:39Z",
+  "conv": "3783f340-3ed7-48f6-a993-a2512260c0cf",
+  "at": "2026-12-03T21:05:52.302Z",
   "accept": [
-   "返信",
-   "2段:pickup",
    "2段:check"
   ],
   "mustNot": [
-   "AIX:condition_hearing"
-  ],
-  "asks": [
-   {
-    "q": "（条件のフォームの答え）",
-    "route": "promise",
-    "point": "ご挨拶し、お送り頂いたお部屋の募集状況の確認と、ご条件でのピックアップを約束する",
-    "main": true
-   }
-  ],
-  "ng": [
-   "条件のフォームがもう埋まっているのに条件のヒアリングの AIX を出す"
-  ],
-  "why": "お客様が条件のフォームを全部埋めて送った初回の番。スタッフは返信でご挨拶と確認・ピックアップの約束をし、約1時間後に物件確認した・物件ピックアップした（AIX）。影の比べで on が condition_hearing に倒れた番",
-  "id": "q646",
-  "addedAt": "2026-12-16",
-  "addedBy": "brain-exam-add --add-batch"
- },
- {
-  "type": "待って・閉じる",
-  "tags": [
-   "影の悪化",
-   "shadow_farther",
-   "MOVE_IN_LATER_STATE_LINE"
-  ],
-  "source": "作業員W3（12/16・本番の影の比べ shadow_brain_runs 224）",
-  "conv": "a59bedf9-69b0-451d-a9d5-bf941f1cee25",
-  "at": "2026-12-12T03:11:10Z",
-  "accept": [
-   "返信"
-  ],
-  "mustNot": [
+   "2段:pickup",
    "AIX:物件"
   ],
-  "asks": [
-   {
-    "q": "ありがとうございます。よろしくお願いします！",
-    "route": "reply",
-    "point": "配属先・時期が確定したらピックアップしてお送りすると伝えて締める",
-    "main": true
-   }
+  "why": "竹内さんの決め 12/16（初回に物件の画像・URL → 挨拶で返信→AIX【物件確認した】＋条件の有無で2枚目）。条件フォーム＋間取りの画像。スタッフは返信の後に 物件確認した→1分後に物件ピックアップ。本番は first_contact_pickup=property_send（効く問題・FIRST_CONTACT_PAIR）",
+  "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
+  "id": "q652",
+  "addedAt": "2026-12-16"
+ },
+ {
+  "type": "初回の物件の画像・URL",
+  "tags": [
+   "初回",
+   "FIRST_CONTACT_PAIR",
+   "作業員W4"
   ],
-  "ng": [
-   "時期が決まる前に物件を送る"
+  "conv": "5f455f99-43e5-492d-b275-bb26075a99ac",
+  "at": "2026-12-13T16:17:39.713Z",
+  "accept": [
+   "2段:check"
   ],
-  "why": "お客様は配属先が決まってから次を考えると伝えた後のお礼。スタッフは返信『時期が確定しましたら、ピックアップしお送りさせて頂きます』。影の比べで on が property_send に倒れた番（同じ切り替え・同じ番の 07:46 の影は on も返信）",
-  "id": "q647",
-  "addedAt": "2026-12-16",
-  "addedBy": "brain-exam-add --add-batch"
+  "mustNot": [
+   "2段:pickup",
+   "AIX:物件"
+  ],
+  "why": "竹内さんの決め 12/16。物件サイトの URL を5本（場面の証拠が null）。スタッフは返信の後に 物件確認した→物件ピックアップ→オススメ。本番は property_send（効く問題）",
+  "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
+  "id": "q653",
+  "addedAt": "2026-12-16"
+ },
+ {
+  "type": "初回の物件の画像・URL",
+  "tags": [
+   "初回",
+   "FIRST_CONTACT_PAIR",
+   "作業員W4"
+  ],
+  "conv": "e2c6d9ce-65f0-4c92-8f4a-28fc94f4e93a",
+  "at": "2026-12-12T00:40:31.052Z",
+  "accept": [
+   "2段:check"
+  ],
+  "mustNot": [
+   "2段:pickup",
+   "AIX:物件"
+  ],
+  "why": "竹内さんの答え③ 12/16（空きを聞く URL も同じ流れ）。物件サイトの URL＋空きの問い（availability_question）。スタッフは返信の41分後に 物件確認した→物件ピックアップ。本番は null（効く問題）",
+  "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
+  "id": "q654",
+  "addedAt": "2026-12-16"
+ },
+ {
+  "type": "初回の物件の画像・URL",
+  "tags": [
+   "初回",
+   "FIRST_CONTACT_PAIR",
+   "守り",
+   "作業員W4"
+  ],
+  "conv": "6896bd32-b196-4a61-b91e-f6ea0608e677",
+  "at": "2026-12-04T13:48:34.856Z",
+  "accept": [
+   "2段:check"
+  ],
+  "mustNot": [
+   "2段:pickup",
+   "AIX:物件"
+  ],
+  "why": "守り。間取りの画像の初回。スタッフは返信の後に 物件確認した→条件ヒアリング。本番も property_check_result",
+  "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
+  "id": "q655",
+  "addedAt": "2026-12-16"
+ },
+ {
+  "type": "初回の物件の画像・URL",
+  "tags": [
+   "初回",
+   "FIRST_CONTACT_PAIR",
+   "守り",
+   "作業員W4"
+  ],
+  "conv": "907950f1-654e-4b42-b2be-272535200898",
+  "at": "2026-12-15T15:19:18.894Z",
+  "accept": [
+   "2段:check"
+  ],
+  "mustNot": [
+   "2段:pickup",
+   "AIX:物件"
+  ],
+  "why": "守り。物件写真の初回。スタッフは返信の後に 物件確認した→条件ヒアリング。本番も property_check_result",
+  "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
+  "id": "q656",
+  "addedAt": "2026-12-16"
+ },
+ {
+  "type": "初回の物件の画像・URL",
+  "tags": [
+   "初回",
+   "FIRST_CONTACT_PAIR",
+   "守り",
+   "作業員W4"
+  ],
+  "conv": "aded0b44-18c6-404f-b3a2-2bf1750acbda",
+  "at": "2026-12-16T06:21:32.117Z",
+  "accept": [
+   "2段:check"
+  ],
+  "mustNot": [
+   "2段:pickup",
+   "AIX:物件"
+  ],
+  "why": "守り。物件サイトの URL の初回。スタッフは返信の後に 物件確認した。本番も property_check_result",
+  "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
+  "id": "q657",
+  "addedAt": "2026-12-16"
+ },
+ {
+  "type": "初回の物件の画像・URL",
+  "tags": [
+   "初回",
+   "FIRST_CONTACT_PAIR",
+   "守り",
+   "作業員W4"
+  ],
+  "conv": "af78236a-7acd-49cb-9583-e6f42076cace",
+  "at": "2026-12-06T11:45:43.153Z",
+  "accept": [
+   "2段:check"
+  ],
+  "mustNot": [
+   "2段:pickup",
+   "AIX:物件"
+  ],
+  "why": "守り。画像の初回。スタッフは返信の後に 物件確認した→物件ピックアップ。本番も property_check_result",
+  "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
+  "id": "q658",
+  "addedAt": "2026-12-16"
+ },
+ {
+  "type": "初回の条件フォーム",
+  "tags": [
+   "初回",
+   "FIRST_CONTACT_PAIR",
+   "守り",
+   "作業員W4"
+  ],
+  "conv": "2b5398dc-f92e-45c0-862e-60ea58171464",
+  "at": "2026-12-07T00:52:41.301Z",
+  "accept": [
+   "2段:pickup"
+  ],
+  "mustNot": [
+   "2段:check"
+  ],
+  "why": "守り（条件フォームだけ・画像も URL も無い初回は物件ピックアップのまま）。スタッフは返信の後に物件ピックアップ",
+  "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
+  "id": "q659",
+  "addedAt": "2026-12-16"
+ },
+ {
+  "type": "初回の条件フォーム",
+  "tags": [
+   "初回",
+   "FIRST_CONTACT_PAIR",
+   "守り",
+   "作業員W4"
+  ],
+  "conv": "d3f3003e-19e2-4a42-88fa-1bee6fe705e1",
+  "at": "2026-12-16T04:59:16.222Z",
+  "accept": [
+   "2段:pickup"
+  ],
+  "mustNot": [
+   "2段:check"
+  ],
+  "why": "守り（条件フォームだけの初回は物件ピックアップのまま）。スタッフは返信の後に物件ピックアップ",
+  "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
+  "id": "q660",
+  "addedAt": "2026-12-16"
  }
 ]

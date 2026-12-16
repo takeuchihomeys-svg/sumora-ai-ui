@@ -306,7 +306,7 @@ import {
 import { resolveInitialCostTight } from "@/app/lib/initial-cost-tight";
 import { customerPointsAtProperty } from "@/app/lib/cost-question-scope";
 // 2026-09-23 課題③: 真の初回の「最初の一手」（first_contact_pickup）の許可リスト（純関数）
-import { resolveFirstContactPickup, firstContactSuggestedAction, customerOffersToSendProperties, firstContactSelfSendReplyOn, type FirstContactPickup } from "@/app/lib/first-contact-pickup";
+import { resolveFirstContactPickup, hasPropertySiteUrl, firstContactSuggestedAction, customerOffersToSendProperties, firstContactSelfSendReplyOn, type FirstContactPickup } from "@/app/lib/first-contact-pickup";
 // 2026-09-27 竹内: テスト用の会話（YUMA）は学習に入れない（一覧は test-conversations.ts の1か所）
 import { isTestConversation } from "@/app/lib/test-conversations";
 // 2026-09-27 竹内: 主のお部屋（こちらが送ったお部屋）への見積もりの依頼は 見積書送る
@@ -6935,7 +6935,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         // 2026-11-10 作業員1（q118）: 2段はこの前でヒアリングの番として決まり済み＝ここでピックアップの約束の2段を作る（FIRST_CONTACT_READY_TWO_STAGE=on の時だけ）
         if (!twoStage) { twoStage = firstContactReadyPickupTwoStage(unrepliedTurn.text ?? ""); if (twoStage) { materialMarks.first_contact_two_stage = 1; /* 2026-11-27 作業員A: 届きの印（FIRST_CONTACT_READY_TWO_STAGE=on で2段を作った番だけ） */ console.log(JSON.stringify({ tag: "brain:first-contact-ready-two-stage", conversationId })); } }
       }
-      firstContactPickup = firstContactSnsDetailCheck(firstContactPickupAreaAsk(resolveFirstContactPickup({ finalAix, custSentConditionForm, sceneEvidence: compactSceneEvidence(sceneEvidence), imageType: firstContactImageType }), { formSent: custSentConditionForm, messagesNewestFirst: typedMessages, known: pc, parsed, farMoveIn: !!farMoveInEarly }, markSink), { formSent: custSentConditionForm, messagesNewestFirst: typedMessages, parsed }, markSink); /* 2026-12-15 作業員W1（FIRST_CONTACT_SNS_DETAIL_CHECK・既定 off・b13a287b）: SNS の物件の詳細の依頼は【物件確認した】 */ // 2026-12-02 夜 作業員A（q481・FIRST_CONTACT_AREA_ASK 既定 off）: エリアの指定なしは初回の物件の道を出さず聞き直す
+      firstContactPickup = firstContactSnsDetailCheck(firstContactPickupAreaAsk(resolveFirstContactPickup({ finalAix, custSentConditionForm, sceneEvidence: compactSceneEvidence(sceneEvidence), imageType: firstContactImageType, customerPropertyUrl: typedMessages.some((m) => m.sender === "customer" && hasPropertySiteUrl(m.text)) /* 2026-12-16 作業員W4（FIRST_CONTACT_PAIR・5f455f99 の型: 物件サイトの URL なのに場面の証拠が null） */ }), { formSent: custSentConditionForm, messagesNewestFirst: typedMessages, known: pc, parsed, farMoveIn: !!farMoveInEarly }, markSink), { formSent: custSentConditionForm, messagesNewestFirst: typedMessages, parsed }, markSink); /* 2026-12-15 作業員W1（FIRST_CONTACT_SNS_DETAIL_CHECK・既定 off・b13a287b）: SNS の物件の詳細の依頼は【物件確認した】 */ // 2026-12-02 夜 作業員A（q481・FIRST_CONTACT_AREA_ASK 既定 off）: エリアの指定なしは初回の物件の道を出さず聞き直す
       // 2026-10-09 竹内さん「友だち追加だけで条件がまだ無い初回は AIX【条件ヒアリング】が正解・guard:first_contact で消さない（条件が既にある初回とは分ける）」
       //   戻す FIRST_CONTACT_KEEP_HEARING=off
       // 2026-10-09 同じ竹内さんの答え（試験 q021「ブラックなど審査は通らないですか」・友だち追加の直後の最初の発言）: 条件がまだ無い初回に LLM が返信（AIX なし）を
