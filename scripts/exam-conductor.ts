@@ -458,6 +458,21 @@ async function addJob(): Promise<void> {
   }
   // 2026-12-09 作業員C（統括役の頼み）: --switch の名が --env に無ければ積まない（off 同士の比べを防ぐ・わざと off は --env-off-ok）
   { const miss = switchEnvMissing(arg("switch", ""), { ...env, ...cmdSwitches }, arg("runner") || null); if (miss.length && !flag("env-off-ok")) throw new Error(switchEnvMissingLine(miss)); }
+  // 2026-12-16 作業員W3（統括役の決め・#1393）: --switch に段の表の行があれば、試験の時だけ表の行を外す口（EXAM_STAGE_TABLE_DROP）を依頼の env に足す。
+  //   付けないと試験の会話は前・今とも表の段で動く（on 同士の比べ）。わざと付けない時は --keep-stage-table（警告を出す）。表が読めない時は警告だけ
+  if (arg("switch", "")) {
+    try {
+      const st = await import("./lib/exam-stage-table");
+      const names = st.switchNamesOf(arg("switch", ""));
+      if (names.length) {
+        const { data, error } = await db().from("rollout_overrides").select("switch_name,stage").in("switch_name", names);
+        if (error) throw new Error(error.message);
+        const plan = st.stageTablePlan(names, (data ?? []) as Array<{ switch_name: string; stage: string }>, env, flag("keep-stage-table"));
+        if (plan.drop) env.EXAM_STAGE_TABLE_DROP = plan.drop;
+        if (plan.line) (plan.warn ? console.warn : log)(plan.line);
+      }
+    } catch (e) { console.warn(`⚠ 段の表を読めず、表の行の口を確かめられない（${e instanceof Error ? e.message : String(e)}）＝表に行のあるスイッチなら比べにならない恐れ`); }
+  }
   // 2026-11-05 作業員8（統括役の了承「段を最小に: --stage=diff を既定にし、文の組だけ draft」）: 前の子の費用の約15%が下書きの段（final_check・aix_desk 等）。
   //   --stage を書かない依頼は diff（直したファイルが下書きに届かなければブレインだけ）・文の組（grp-reply・grp-aix）は draft。書いた時はそのまま
   const stageDefault = /^(?:grp-reply|grp-aix)/.test(label) ? "draft" : "diff";

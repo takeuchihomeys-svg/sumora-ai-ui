@@ -1317,6 +1317,9 @@ async function prepareMainBaseline(): Promise<boolean> {
     ...(process.env.EXAM_RESET_BRAIN_STATE !== "off" ? { brainState: "reset" } : {}),
     // 2026-12-09 作業員C: 地図の種を入れた回は、種なしの前の答えと比べない（入れた時だけ構成に足す・前の子にも EXAM_PREF_MAP_SEED が渡る）
     ...(prefMapSeedMode(mainEnv as Record<string, string | undefined>) ? { prefMapSeed: "columns" } : {}),
+    // 2026-12-16 作業員W3（統括役の決め・#1393）: 段の表の行を外して読む回（EXAM_STAGE_TABLE_DROP・EXAM_ で指紋の外＝前の子にもそのまま渡る）は、
+    //   表の段で動いた前の答えと比べない（構成に足す＝前を作り直す・入れた時だけ）
+    ...(String(process.env.EXAM_STAGE_TABLE_DROP ?? "").trim() ? { stageTableDrop: String(process.env.EXAM_STAGE_TABLE_DROP).split(/[,\s]+/).filter(Boolean).sort().join(",") } : {}),
   });
   const ch = B.configHash(cfg);
   // 2026-11-05 作業員8（統括役の了承の 1「前の答えを本番の commit ごとに1回だけ作って使い回す（夜に1回）」・scripts/lib/exam-base-pin.ts）:

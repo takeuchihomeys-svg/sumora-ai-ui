@@ -29,8 +29,26 @@ export function bucketOf(conversationId: string, name: string): number { return 
 
 /** env と表からスイッチの段を決める（表が優先・_STAGE・互換の =on の順） */
 /** defaultStage: env にも表にも無い時のコードの既定（11/03 指揮役: 本番の env は書き換えられない＝段階はコードの既定で上げる）。=off と書けば止まる */
+/**
+ * 2026-12-16 作業員W3（統括役の決め・#1393 の見つけ）: 試験の会話（YUMA3〜7）は表に yuma・pct の行があると isTestConversation で必ず on、
+ *   all でも on・off の行なら off になり、表が env より先なので、試験の env の off/on が前・今とも効かなかった（on 同士の比べ）。
+ *   試験の時だけ EXAM_STAGE_TABLE_DROP=名前,名前 の名前の表の行を外して env（<NAME>_STAGE・<NAME>=on/off・コードの既定）で読む。
+ *   本番（Vercel・NODE_ENV=production）では名前があっても読まない＝本番は変わらない。名前が無い時は今まで通り。
+ */
+export function examStageTableDropped(name: string, env: Record<string, string | undefined> = {}): boolean {
+  const pe: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {};
+  const raw = String(env.EXAM_STAGE_TABLE_DROP ?? pe.EXAM_STAGE_TABLE_DROP ?? "").trim();
+  if (!raw) return false;
+  for (const e of [pe, env]) {
+    if (["1", "true", "on"].includes(String(e.VERCEL ?? "").trim().toLowerCase())) return false;
+    if (String(e.VERCEL_ENV ?? "").trim() || String(e.VERCEL_URL ?? "").trim() || String(e.AWS_LAMBDA_FUNCTION_NAME ?? "").trim()) return false;
+    if (String(e.NODE_ENV ?? "").trim().toLowerCase() === "production") return false;
+  }
+  return raw.split(/[,\s]+/).filter(Boolean).includes(name);
+}
+
 export function stageOf(name: string, env: Record<string, string | undefined>, overrides: ReadonlyArray<RolloutOverride> = [], defaultStage: Stage = { kind: "off" }): Stage {
-  const o = overrides.find((x) => x.switch_name === name);
+  const o = examStageTableDropped(name, env) ? undefined : overrides.find((x) => x.switch_name === name);
   const fromTable = o ? parseStage(o.stage) : null;
   if (fromTable) return fromTable;
   const st = parseStage(env[`${name}_STAGE`]);
