@@ -10,6 +10,7 @@ import { sceneKeyOf, type SceneKey } from "./line-watch-turn";
 import { watchAixMappingEnabled } from "./aix-should-be";
 import { postApplyAtTurn, watchPostApplyScopeEnabled, type PostApplyTimeline } from "./line-watch-scope";
 import { watchAixRecordV2On, toAixRecords, staffAixState, type AixLogRow } from "./aix-record";
+import { watchFirstMoveOn, firstMoveOf } from "./watch-first-move";
 
 const P = (s: string) => Date.parse(s);
 /** 2026-10-13 v7「手打ちでも AIX の番」の判定を使うか（既定 on・戻す LINE_WATCH_STAFF_FACT=off） */
@@ -81,6 +82,8 @@ export function evalWatchTurn(t: WatchTurnInput, ctx: {
   if (postApply && pa?.reason && pa.reason !== "status") j.detail.post_apply_reason = pa.reason;
   if (topicOut.length && !j.detail.out_of_topic_acts) j.detail.out_of_topic_acts = topicOut;
   j.detail.draft_src = pick.src;
+  // 2026-12-16 W2（統括役の決め・KB 1c850ca2・WATCH_FIRST_MOVE 既定 off・記録だけ）: 今の数え方は残し、この番の最初の一手で数える欄を並べる（watch-first-move.ts）
+  if (watchFirstMoveOn()) j.detail.first_move = firstMoveOf(w, t.brain_action);
   // 2026-11-13 作業員1（WATCH_AIX_RECORD_V2=on）: staff_aix が空の理由（押した／AIX 無し／次の番の一手／まだ窓が開いている）
   if (watchAixRecordV2On()) j.detail.staff_aix_state = staffAixState({ windowPresses: w.presses.length, closed: w.closed, customerLastAt: w.customerLastAt, endAt: w.endAt, allPresses: ctx.presses });
   const until = P(w.staffFirstAt ?? w.endAt);
