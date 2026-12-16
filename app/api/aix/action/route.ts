@@ -3292,9 +3292,15 @@ ${SMORA_COMMON_RULES}`;
         compare: recScenario === "compare",
         closingInFirst: recClosingInFirst,
       });
+      // 2026-12-16 W2（KB 2b64e02e・SIMPLE_REC_TAKEUCHI_FORM 既定 off）: シンプルの時だけ竹内さんの実送信の形を最後に置く（通常の形の「箇条書き禁止」「家賃管理費込」・文章の手本が最後に来て勝っていた＝入口だけ直す・simple-rec-form.ts）
+      const recSimpleFormMod = body.simple_mode ? await import("@/app/lib/simple-rec-form") : null;
+      const recSimpleFormNote = recSimpleFormMod && recSimpleFormMod.simpleRecTakeuchiFormOn()
+        ? recSimpleFormMod.simpleRecFormNote({ name, isNewArrival: !!body.is_new_arrival, newArrivalLine: newArrivalOpening(name) })
+        : "";
+      if (recSimpleFormNote) conditionsSnapshot.simple_rec_form = "on";
       const recUserTextFinal = userText + recWinningNote + knowledgeSection + examplesSection + (recStarNote
         ? "\n\n【参考にすべき成功返信例（必ず参考にして返信スタイルを合わせてください）】\n" + recStarNote
-        : "") + firstSceneNote;
+        : "") + firstSceneNote + recSimpleFormNote;
 
       // 2026-10-17 ⑤: 条件のスクショがお客様の個人の画像（本人確認書類・振込の控え・人物 等）と同じ画像なら DeepSeek に出さず Claude に倒す（app/lib/condition-image-guard.ts・LLM なし）
       let recCondPersonal = false;
