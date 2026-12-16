@@ -11,7 +11,7 @@
 import { stagedOn, STAGE_ALL, STAGE_OFF } from "./switch-stage";
 type Env = Record<string, string | undefined>;
 
-export type OverrideFamily = "answerable_direct" | "signal_date_wish_s3" | "signal" | "signal_decided" | "image_only" | "two_stage_promise" | "closed_ack_wait" | "viewing_day_ack" | "turn_route_guards" | "search_exhausted" | "staff_promise" | "procedure_move_in" | "signal_guarantor" | "customer_will_send_viewing" | "signal_room_photo";
+export type OverrideFamily = "answerable_direct" | "signal_date_wish_s3" | "signal" | "signal_decided" | "image_only" | "two_stage_promise" | "closed_ack_wait" | "viewing_day_ack" | "turn_route_guards" | "search_exhausted" | "staff_promise" | "procedure_move_in" | "signal_guarantor" | "customer_will_send_viewing" | "signal_room_photo" | "brought_estimate";
 
 /** 家族ごとの戻す環境変数（"off" で旧の上書きに戻す） */
 export const DEMOTE_ENV: Record<OverrideFamily, string> = {
@@ -39,6 +39,7 @@ export const DEMOTE_ENV: Record<OverrideFamily, string> = {
   signal_guarantor: "BRAIN_DEMOTE_SIGNAL_GUARANTOR",
   customer_will_send_viewing: "BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING",
   signal_room_photo: "BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO",
+  brought_estimate: "BRAIN_DEMOTE_BROUGHT_ESTIMATE",
 };
 
 /** 下げた家族（既定は下げる＝on。家族を足す時はここで既定を決める） */
@@ -73,6 +74,10 @@ const DEFAULT_ON: Record<OverrideFamily, boolean> = {
   //   30日 6番: 決め打ちと同じ押下 0（物件ピックアップ 2・押さない 4）。10/13 に signal_decided ごと下げた試験で q017（内覧に行けない→撮影の約束＝2段:photo）が返信に外れた
   //   ＝材料が足りなかった → on の時は場面の証拠に roomPhotoMaterialLine を足してから下げる（材料と下げは同じスイッチ）
   signal_room_photo: false,
+  // 2026-12-16 作業員W1（竹内さんの答え「ブレインに任せる」・KB【決定】P1・11/05 56b662a4 と持ち込みの見積の約束 0f475703／9de893ed のぶつかり）:
+  //   持ち込みの物件に見積を頼まれた番の2段 rule:two_stage_promise(brought_estimate)（と、その後の two_choice_narrow(estimate) の見積書で決め切り）を当てず、ブレインの答えのまま。
+  //   30日・申込前: brought_estimate 20番 スタッフの最初の一手 返信 6・物件確認した 6・見積書送る 0（narrow の最終 見積書は 0/8）。材料は two-stage.broughtEstimateMaterialLine
+  brought_estimate: false,
 };
 
 /** 2026-11-29 作業員A（#870）: 段階で読む家族（今の答えと同じ: =on→all・=off→off・それ以外→その家族の既定）。名簿は switch-stage の STAGED_SWITCHES */
@@ -83,6 +88,7 @@ export function overrideDemoted(f: OverrideFamily, env: Env = process.env): bool
   if (f === "search_exhausted") return stagedOn("BRAIN_DEMOTE_SEARCH_EXHAUSTED", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
   if (f === "signal_guarantor") return stagedOn("BRAIN_DEMOTE_SIGNAL_GUARANTOR", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-16 作業員W1
   if (f === "customer_will_send_viewing") return stagedOn("BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-16 作業員W1
+  if (f === "brought_estimate") return stagedOn("BRAIN_DEMOTE_BROUGHT_ESTIMATE", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-16 作業員W1
   if (f === "signal_room_photo") return stagedOn("BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-16 作業員W1（KB d4d7b2cf）
   const v = (env[DEMOTE_ENV[f]] ?? "").trim().toLowerCase();
   if (v === "off") return false;

@@ -117,7 +117,7 @@ import { brainAixFollowsContractOn, alignAixToContract, replyPlanAfterFollow, ty
 import { askPartsSplitOn, partsAllNow, type AskPart } from "@/app/lib/ask-parts";
 import { sendSequenceOn, sanitizeSendSequence, replyCountOf, SEND_SEQUENCE_FIELD, hearingSendSequence, writerReplyCountOf } from "@/app/lib/send-sequence";
 import { checkQuestionBrainFirstOn, checkQuestionBrainRoute } from "@/app/lib/check-question-brain-first";
-import { resolveTwoStageOrDirect, firstContactReadyPickupTwoStage, screeningNoRewriteEnabled, sentReactionNoRewriteEnabled, answerableDirectEnabled, twoStageOtherQuestions, type TwoStageVerdict, freshPickupReady, broughtPropertyAsk, broughtPropertyCount, broughtTitleOnly, firstContactCheckTwoStage, conditionChangedThisTurn } from "@/app/lib/two-stage";
+import { resolveTwoStageOrDirect, firstContactReadyPickupTwoStage, screeningNoRewriteEnabled, sentReactionNoRewriteEnabled, answerableDirectEnabled, twoStageOtherQuestions, type TwoStageVerdict, freshPickupReady, broughtPropertyAsk, broughtEstimateMaterialLine, broughtPropertyCount, broughtTitleOnly, firstContactCheckTwoStage, conditionChangedThisTurn } from "@/app/lib/two-stage";
 import { appealTimingEnabled, resolveAppealFromConversation, buildAppealBrainText, withAppealDirection } from "@/app/lib/appeal-timing";
 import { holdSoftNextMaterial, rule8HoldNote, rule8HoldDirectionSuffix } from "@/app/lib/hold-soft-next";
 import { lastPropertyMoveAllUnavailable } from "@/app/lib/unavailable-ack";
@@ -3665,7 +3665,7 @@ ${catalogBlockWithPickerMap(brainScene, { sceneUncertain: brainSceneUncertain })
   }
   // 2026-12-08 作業員L2（竹内さん KB 379f3ca0・SENT_SCOPE_EQUIPMENT_AIX 既定 off＝空）: 送った物件の中の設備の問い（「ピックアップされてるとこから〇〇付きの部屋ありますか」）は条件の変更でなく AIX【物件について】→設備について。分かれ道は sent-scope-equipment-question の中（ここは式だけ）
   const sentScopeEq = sentScopeEquipmentMaterial(unrepliedTurn.text, sentProps.filter((p) => !p.shared_only).length);
-  customerStateBlockText += sentScopeEq.line + generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).line; // 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off＝空）
+  customerStateBlockText += sentScopeEq.line + generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).line + broughtEstimateMaterialLine(unrepliedTurn); // 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off＝空）
   // 2026-12-09 作業員F（台帳 #876・竹内さん 11/29・GENERAL_MOVEIN_ANSWER 既定 off＝空）: 物件を指さない「最短でいつ入居」の事実の1行（general-movein-question.ts）
   // 2026-09-30 竹内（みこと「審査通るまでどのくらいの期間見といたらいいですか？」→ 画面は AIX【物件確認した】）
   //   「この場合は AIX の確認したではない…申込から審査、入居までの期間と流れを説明する部分、返信すれば大丈夫」
@@ -3997,7 +3997,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   // 2026-10-13 竹内さん「確認の約束への了承の返事（受けだけか待ちの形の1文か）はブレインに任せる」: 答えでなく竹内さんの使い分けの材料を渡し、
   //   turn_contract.ack_form に決めさせる（repeat-brain-align.ackFormFacts／ackFormMaterialLine・ACK_FORM_BRAIN=on）
   // 2026-11-21 作業員L（連携の地図 #481・統括役の決め「記録だけの印・既定 on」）: 本番の記録に欄が無かった材料の1行を、足した時だけ字数の印で meta.material_marks に（中身は写さない・動きは変えない）
-  const materialMarks: Record<string, number> = {};
+  const materialMarks: Record<string, number> = broughtEstimateMaterialLine(unrepliedTurn) ? { brought_estimate_material: 1 } : {}; // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off＝空）
   /** 2026-12-02 作業員A: 部品の口（見積の複数物件・物件名の寄せ・材料の分け方）が印を書き込む入れ物（materialMarks と同じ物の別名・部品は書くだけで読まない。関数にしない＝大きな関数の上限） */
   const markSink: Record<string, number> = materialMarks;
   // 2026-12-02 作業員L 2代目（#69 PROMISE_ESTIMATE_KEEP_ALT）: 見積の約束が開いている番（募集終了でも閉じずに残す直しが効く番）の印

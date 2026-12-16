@@ -27,6 +27,7 @@ import { brainAixFollowsContractOn } from "./aix-follows-contract";
 import { generalMoveInExit, type GeneralMoveInTurnInput } from "./general-movein-question"; // 2026-12-09 作業員F（#876）
 import { askPartsSplitOn } from "./ask-parts"; // 11/13 作業員7b: T4 は BRAIN_AIX_FOLLOWS_CONTRACT の③（古いスイッチ TWO_STAGE_KIND_FROM_ABOUT も残す）
 import { moveInAboutDirect } from "./aix-movein-about";
+import { overrideDemoted } from "./override-demote"; // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off）
 /** 2026-11-13 作業員7b: ブレインの約束の about が search_condition の時は、AIX の欄が物件確認したでもピックアップの約束にする（既定 off） */
 export function twoStageKindFromAboutOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.TWO_STAGE_KIND_FROM_ABOUT ?? "").trim().toLowerCase() === "on";
@@ -554,6 +555,8 @@ function resolveTwoStageCore(i: TwoStageInput): TwoStageVerdict | null {
     //   ご希望だけ（「初期費用を安く抑えたい」「敷金礼金なし」）で金額・見積を頼んでいない番は今まで通り両方（broughtCostWishOnly・
     //   戻す BROUGHT_ESTIMATE_WISH_BOTH=off）
     if (i.brought.ask === "cost" && routeFix1020("brought_estimate") && !broughtCostWishOnly(i.customerText)) {
+      // 2026-12-16 作業員W1（竹内さん「ブレインに任せる」）: 下げる時は見積の2段を当てない＝ブレインの答え（返信／物件確認した／見積書）のまま・材料は broughtEstimateMaterialLine
+      if (overrideDemoted("brought_estimate")) { console.log(JSON.stringify({ tag: "brain:override-demoted", src: "rule:two_stage_promise(brought_estimate)", aix: a })); return null; }
       const obj = n >= 2 ? `お送り頂きました${n}件とも` : "お送り頂きましたお部屋の";
       return {
         kind: "estimate",
@@ -841,4 +844,19 @@ export function firstContactReadyTwoStageOn(env: Record<string, string | undefin
 export function firstContactReadyPickupTwoStage(customerText: string, env?: Record<string, string | undefined>): TwoStageVerdict | null {
   if (!firstContactReadyTwoStageOn(env)) return null;
   return resolveTwoStage({ finalAix: "property_send", decisionSource: "guard:first_contact", pickupReady: false, postApply: false, customerText, ackOnly: false, firstContact: true });
+}
+
+/**
+ * 2026-12-16 作業員W1（竹内さんの答え「ブレインに任せる」・BRAIN_DEMOTE_BROUGHT_ESTIMATE=on の時だけ・off は空）:
+ *   持ち込みの物件（URL・画像）に見積・金額を頼まれた番に、ブレインへ渡す材料の1行。決めるのはブレイン（2段の約束・物件確認した・見積書送る）。
+ *   数は 2026-12-16 の本番 30日・申込前・YUMA 除く（rule:two_stage_promise(brought_estimate) 20番のスタッフの最初の一手）
+ */
+export function broughtEstimateMaterialLine(turn: { text: string; hasImage: boolean }): string {
+  if (!overrideDemoted("brought_estimate")) return "";
+  const text = String(turn.text ?? "");
+  if (!(turn.hasImage || /https?:\/\//.test(text))) return "";
+  if (broughtPropertyAsk(text) !== "cost" || broughtCostWishOnly(text)) return "";
+  return "\n\n【持ち込みの物件の見積の依頼（材料）】お客様が送ってきた物件の初期費用・見積を頼まれている。"
+    + "この場面のスタッフの最初の一手（30日 12番）: 募集状況を確認して御見積書とお送りする約束の返信 6・AIX【物件確認した】（空きを確かめて御見積書同封）6・AIX【見積書送る】をすぐ 0。"
+    + "空きをまだ確かめていない物件の御見積書だけを先に送る事はほぼ無い。どの一手にするか（約束の返信か・物件確認したか・見積書か）は、今の会話の事実（いつ送ってきたか・募集状況を確かめたか・他の依頼）からあなたが決める。";
 }
