@@ -76,6 +76,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_DEMOTE_SIGNAL_GUARANTOR", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（決め打ち→ブレイン基準）保証会社の問いの信号 signal:scene_S3_guarantor だけ下げる・竹内さん 9/15 の決め＝聞いてから
   { name: "BRAIN_DEMOTE_BROUGHT_ESTIMATE", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（竹内さん「ブレインに任せる」）持ち込みの見積の2段と two_choice_narrow(estimate) を当てず材料の1行に
   { name: "BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（KB d4d7b2cf 竹内さん「室内写真もブレインに任せる」）signal:scene_S11_room_photo だけ下げる＋材料の1行
+  { name: "AIX_ITEM_KEEP_SAME_TURN", defaultStage: { kind: "off" } }, // 2026-12-17 作業員W1（統括役の依頼）お客様の新しい発言が無いまま同じ番の読み直しで「AIX なし」に揺れても、物件確認・物件を送る要対応を閉じない（初回は FIRST_CONTACT_PAIR）
   { name: "BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（決め打ち→ブレイン基準）持込の予告でブレインの内覧調整・待ち合わせを消さない（q045）
   { name: "AIX_EDIT_COUNT_RECOMMENDATION", defaultStage: { kind: "off" } }, // #839 AIX の文の手直しの数の候補（記録だけ・印の対象外）
   { name: "STAFF_TODO_SILENT_FOLLOWUP", defaultStage: { kind: "off" } }, // #805 やることリストの追いの行（cron・印の対象外）
