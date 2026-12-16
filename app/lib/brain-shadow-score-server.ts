@@ -37,8 +37,8 @@ export async function scoreShadowRuns(opt: { nowMs?: number; limit?: number } = 
     scored++;
   }
   const since = new Date(nowMs - 7 * 86_400_000).toISOString();
-  const { data: wk } = await supabase.from("shadow_brain_runs").select("switch_name, differs, outcome, created_at, provider").gte("created_at", since).eq("marked", true).is("error", null).limit(5000);
-  const verdicts = shadowVerdictOf((wk ?? []) as Array<{ switch_name: string; differs: boolean | null; outcome: string | null; created_at: string; provider: string | null }>, nowMs);
+  const { data: wk } = await supabase.from("shadow_brain_runs").select("switch_name, differs, outcome, created_at, provider, on_marks").gte("created_at", since).eq("marked", true).is("error", null).limit(5000);
+  const verdicts = shadowVerdictOf((wk ?? []) as Array<{ switch_name: string; differs: boolean | null; outcome: string | null; created_at: string; provider: string | null; on_marks: unknown }>, nowMs);
   // 2026-12-06 21時台 作業員A（BRAIN_SHADOW_PROVIDER）: 朝の段上げの1枚の行（DeepSeek の段上げの候補は「Claude の確かめ待ち」を出す・L2 が lines を貼る）
   const { data: tgc } = await supabase.from("shadow_targets").select("switch_name, claude_check");
   const checkOf = new Map(((tgc ?? []) as Array<{ switch_name: string; claude_check: string | null }>).map((t) => [t.switch_name, t.claude_check]));

@@ -60,9 +60,11 @@ export function outcomeOf(offCode: string, onCode: string, staff: ReadonlyArray<
 //   モデルの違いを差に混ぜないよう、数えは直しと provider の組ごと（provider の無い古い行は claude）
 export type ShadowProvider = "claude" | "deepseek";
 export const providerOfRow = (p: string | null | undefined): ShadowProvider => (String(p ?? "").trim().toLowerCase() === "deepseek" ? "deepseek" : "claude");
-export type ShadowRunLite = { switch_name: string; differs: boolean | null; outcome: string | null; created_at: string; provider?: string | null };
+export type ShadowRunLite = { switch_name: string; differs: boolean | null; outcome: string | null; created_at: string; provider?: string | null; on_marks?: unknown };
 export type ShadowVerdict = { switch_name: string; provider: ShadowProvider; n: number; differs: number; closer: number; farther: number; same: number;
-  verdict: "promote" | "stop" | "split" | "few"; why: string };
+  verdict: "promote" | "stop" | "split" | "few"; why: string;
+  /** 2026-12-16 作業員W1（BRAIN_SHADOW_FLIP_GUARD）: off の2回が割れて効き・悪化から外した番／on の2回が割れた番（on_marks を読んだ時だけ数える） */
+  flipOff?: number; flipOn?: number };
 /** 数の線（直しごと・直近7日・differs かつ unknown 以外の番）。関所と朝の1枚がこの1か所を読む */
 export const SHADOW_LINES = { promoteCloserMin: 3, stopFartherMin: 2, windowDays: 7 } as const;
 export function shadowVerdictOf(rows: ReadonlyArray<ShadowRunLite>, nowMs: number = Date.now()): ShadowVerdict[] {
@@ -81,7 +83,8 @@ export function shadowVerdictOf(rows: ReadonlyArray<ShadowRunLite>, nowMs: numbe
     else if (farther >= SHADOW_LINES.stopFartherMin && farther > closer) { verdict = "stop"; why = `遠のいた ${farther} ＞ 近づいた ${closer}（止める候補）`; }
     else if (closer + farther > 0) { verdict = "split"; why = `近づいた ${closer}・遠のいた ${farther}（割れ＝試験で守りを見る）`; }
     else { verdict = "few"; why = `比べられた番 ${scored.length}（少ない＝試験に回す）`; }
-    out.push({ switch_name: sw, provider: prov, n: rs.length, differs: d.length, closer, farther, same, verdict, why });
+    const flipOff = rs.filter((r) => shadowMarksHas(r.on_marks, SHADOW_FLIP_OFF)).length, flipOn = rs.filter((r) => shadowMarksHas(r.on_marks, SHADOW_FLIP_ON)).length;
+    out.push({ switch_name: sw, provider: prov, n: rs.length, differs: d.length, closer, farther, same, verdict, why, ...(flipOff || flipOn ? { flipOff, flipOn } : {}) });
   }
   return out.sort((a, b) => a.switch_name.localeCompare(b.switch_name) || a.provider.localeCompare(b.provider));
 }
@@ -114,7 +117,8 @@ export function shadowMorningLine(v: ShadowVerdict, check: string | null | undef
     : st === "pass" ? "・Claude の確かめ 通過（段上げしてよい）"
     : st === "fail" ? "・Claude の確かめで外れ（段上げしない）"
     : "";
-  return head + tail;
+  const flip = v.flipOff || v.flipOn ? `・揺れで外した ${v.flipOff ?? 0}（off の2回が割れた番）${v.flipOn ? `・on の2回が割れた ${v.flipOn}` : ""}` : "";
+  return head + flip + tail;
 }
 
 /** 今の番に回す直し（stage=on・今日の数が上限の内・priority の小さい順・同じ priority は今日の数の少ない方）。無ければ null */
@@ -171,3 +175,26 @@ export function shadowOutMarksOf(preMarks: ReadonlyArray<string>, onMeta: MetaWi
   const cct = (m: MetaWithMarks) => { const v = String(m?.condition_change_type ?? "").trim(); return v || "null"; };
   return [...preMarks, ...out, `cct_off:${cct(offMeta)}`, `cct_on:${cct(onMeta)}`];
 }
+
+// ─── 2026-12-16 作業員W1（統括役の頼み・W3 の調べ・BRAIN_SHADOW_FLIP_GUARD 既定 off）: 境目で揺れる番を効き・悪化の数から外す ───────────
+//   W3 の調べ: multi の形は1つの番で DeepSeek の off を1回だけ作って全対象の on と比べるので、off が1回揺れると全対象に「遠のいた」が付く。
+//   返信か AIX かの境目は同じ入力でも回ごとに答えが変わる（7日 same 35・farther 11・unknown 36・af78236a 12/11 00:06 の番が例）。
+//   on の時（DeepSeek の影だけ）: off も on も同じ番で2回ずつ回す。off の2回の一手の符号が割れた番は「境目で揺れる」として
+//   differs を null にする（shadowVerdictOf も関所・夜の鎖・細分化の葉も differs で数えるので、読む所を直さずに全部から外れる）＋ on_marks に印 flip:off。
+//   on の2回が割れた番は印 flip:on だけ（効きの数には残す・on 側の揺れは直しの性質かもしれないので数だけ出す）。
+//   費用: 1番で 下見1＋off2＋on2＋足す対象ごとに on2。1日 $3 の上限はそのまま・足す対象は最大 SHADOW_FLIP_PER_TURN_MAX(2) まで（今の3から絞る）。DDL なし（on_marks の印）
+export const SHADOW_FLIP_OFF = "flip:off";
+export const SHADOW_FLIP_ON = "flip:on";
+export const SHADOW_FLIP_PER_TURN_MAX = 2;
+export function shadowMarksHas(onMarks: unknown, mark: string): boolean {
+  return Array.isArray(onMarks) && onMarks.some((m) => m === mark);
+}
+/** 2回ずつの一手の符号から割れを読む（純関数）。2回目が無い（null）時は割れない扱い */
+export function shadowFlipOf(off: readonly [string, string | null], on: readonly [string, string | null]): { offSplit: boolean; onSplit: boolean; marks: string[] } {
+  const offSplit = off[1] !== null && off[0] !== off[1], onSplit = on[1] !== null && on[0] !== on[1];
+  return { offSplit, onSplit, marks: [...(offSplit ? [SHADOW_FLIP_OFF] : []), ...(onSplit ? [SHADOW_FLIP_ON] : [])] };
+}
+/** off と on が違ったか（off が割れた番は null＝比べない） */
+export const shadowDiffersOf = (offCode: string, onCode: string, offSplit: boolean): boolean | null => (offSplit ? null : offCode !== onCode);
+/** 1日の上限の見積もり: 下見の額の何倍か（今の形＝下見1＋off1＋on1＋足す対象 / 揺れの守り＝下見1＋off2＋on2＋足す対象ごとに2） */
+export const shadowRunsPerTurn = (extras: number, flip: boolean): number => (flip ? 5 + 2 * extras : 3 + extras);
