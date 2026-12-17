@@ -719,7 +719,7 @@ export type SuggestedAixMeta = {
   rent_market?: { area: string | null; facts: string[]; sentences: string[]; budgetSentence?: string | null; ageTendency?: "old" | "new" | null };
   // 2026-09-23 竹内（あっぴ事例）: 未履行の物件ピックアップ宣言が残っている（今回の発言に AIX が要らなくても仕事は残っている）。
   //   aix-action-items.syncAixActionItem がこれを見て brain_no_aix の取り下げを止める（pending を維持する）
-  pending_pickup?: boolean;
+  pending_pickup?: boolean; /** 2026-12-18 作業員W1（AIX_ITEM_KEEP_PENDING_CHECK）: 行動台帳の確認の約束済み・未報告（申込以降は付けない）。要対応の【物件確認した】を閉じない材料 */ pending_check?: boolean;
   // 2026-09-23: 入口（返信の方向）から落とした していない約束（家賃交渉）。digest.drop に残す
   dropped_direction?: string | null;
   scene_evidence?: { scene: string; candidate: string; check_pattern: string | null; reason: string; property_by: string | null } | null;
@@ -8002,7 +8002,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       // 2026-09-23 竹内（あっぴ事例）: 未履行のピックアップ宣言が残っている（＝「今回AIX不要」でも仕事は残っている）。
       //   aix-action-items がこれを見て brain_no_aix の取り下げを止める
       // 入居の時期が先の番は、前のピックアップの宣言が残っていても今は物件出しの番にしない（連絡の日の約束の返信の番）
-      pending_pickup: (!farMoveIn && pendingPickup.pending) || undefined,
+      pending_pickup: (!farMoveIn && pendingPickup.pending) || undefined, pending_check: (brainLedger.facts.confirmationPromisedUnfulfilled && !isPostApplyStatus(convStatus)) || undefined, // 2026-12-18 作業員W1（AIX_ITEM_KEEP_PENDING_CHECK の材料・meta に載るだけ）
       // 2026-10-08 お金の時期の B（申込へを外した番）: 返信が payment-timing の一文の型を芯にする（generate-reply）
       payment_timing: paymentTimingWait && paymentPlan ? { decision: paymentPlan.decision, core: paymentPlan.core } : undefined,
       far_move_in: farMoveIn ? { two_month: farMoveIn.twoMonth || undefined, start_month_label: farMoveIn.startMonthLabel, move_in_label: farMoveIn.moveInLabel, contact_label: farMoveIn.contactLabel, contact_ymd: ymdStrOf(farMoveIn.contact), source: farMoveIn.source } : undefined,

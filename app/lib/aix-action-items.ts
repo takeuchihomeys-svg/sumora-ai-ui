@@ -23,6 +23,7 @@ import { staffTextFulfillsAixItem, brainPausedCustomer } from "@/app/lib/aix-ite
 import { keepViewingGreetingItem, MAIN_AIX_ITEM_OR, MORNING_GREETING_NOTE_PREFIX } from "@/app/lib/viewing-day-greeting";
 import { keepPromiseQueueItem } from "@/app/lib/promise-queue";
 import { aixItemKeepSameTurnOn, keepSameTurnItem } from "@/app/lib/action-item-same-turn-keep";
+import { aixItemKeepPendingCheckOn, keepPendingCheckItem, twoStageKindOfSource } from "@/app/lib/action-item-pending-check-keep";
 import { isNoLineTestConversation } from "@/app/lib/test-conversations";
 import { mayEnqueueAutomation } from "@/app/lib/automation-pause-gate";
 import { aixInstantNoticeEnabled } from "@/app/lib/staff-todo-list";
@@ -99,6 +100,9 @@ export async function syncAixActionItem(input: {
     pending_pickup?: boolean | null;
     /** 2026-09-27 取り下げの判定（brainPausedCustomer）が読む: 判断の出どころ・保留の型・意図 */
     decision_source?: string | null; hesitancy_pattern?: string | null; customer_intent?: string | null;
+    /** 2026-12-18 作業員W1（AIX_ITEM_KEEP_PENDING_CHECK）: 確認の仕事が続いているかの材料（行動台帳の確認の約束・2段の種類・ブレインの目的） */
+    pending_check?: boolean | null; two_stage?: string | null;
+    judge_basis?: { purpose?: string | null } | null; judge_basis_rec?: { purpose?: string | null } | null;
   } | null;
   /** 2026-09-27 ブレインが「今回だけ」と決めた条件の言い直し（condition-scope-server.ts）→ AIX の検索にその回だけ重ねる。無ければ登録の条件で検索 */
   searchOverride?: SearchOverride | null;
@@ -186,6 +190,22 @@ export async function syncAixActionItem(input: {
       const k = keepSameTurnItem({ openAction: o.action, openAnalyzedTs: o.brain_analyzed_msg_ts ?? null, openCreatedAt: o.created_at ?? null, analyzedMsgTs: meta.analyzed_msg_ts ?? null, paused: pause.paused });
       if (k.keep) {
         console.log(JSON.stringify({ tag: "aix-action-items:keep-same-turn", conversationId, open: o.action, brain_action: action, reply_mode: meta.reply_mode ?? null, analyzed_msg_ts: meta.analyzed_msg_ts ?? null }));
+        return;
+      }
+    }
+    // 2026-12-18 作業員W1（AIX_ITEM_KEEP_PENDING_CHECK 既定 off）: 新しい発言（物件の URL・画像の追加）に「まず確認の約束で返信」した番は、確認の仕事が続いているので【物件確認した】を閉じない
+    //   （32日 brain_no_aix【物件確認した】40件: 残す 14・うち後で押した 12。材料と分け方は action-item-pending-check-keep.ts）
+    if (open && aixItemKeepPendingCheckOn()) {
+      const o = open as { action: string; created_at?: string | null };
+      const k = keepPendingCheckItem({
+        openAction: o.action, openCreatedAt: o.created_at ?? null,
+        twoStage: meta.two_stage ?? twoStageKindOfSource(meta.decision_source),
+        pendingCheck: meta.pending_check ?? null,
+        brainPurpose: meta.judge_basis?.purpose ?? meta.judge_basis_rec?.purpose ?? null,
+        paused: pause.paused,
+      });
+      if (k.keep) {
+        console.log(JSON.stringify({ tag: "aix-action-items:keep-pending-check", conversationId, open: o.action, why: k.why, reply_mode: meta.reply_mode ?? null, src: meta.decision_source ?? null }));
         return;
       }
     }
