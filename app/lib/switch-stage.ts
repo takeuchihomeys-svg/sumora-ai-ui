@@ -73,6 +73,11 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "APPLY_ROUTE_BACKPLAN", defaultStage: { kind: "off" } }, // #870（#745）申込から逆算した計画
   { name: "BRAIN_DEMOTE_ANSWERABLE_DIRECT", defaultStage: { kind: "off" } }, // #870（#821）答えられる問いの上書きを下げる
   { name: "BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", defaultStage: { kind: "off" } }, // #870（#821）日時の希望の S3 の上書きを下げる
+  { name: "BRAIN_DEMOTE_SIGNAL_GUARANTOR", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（決め打ち→ブレイン基準）保証会社の問いの信号 signal:scene_S3_guarantor だけ下げる・竹内さん 9/15 の決め＝聞いてから
+  { name: "BRAIN_DEMOTE_BROUGHT_ESTIMATE", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（竹内さん「ブレインに任せる」）持ち込みの見積の2段と two_choice_narrow(estimate) を当てず材料の1行に
+  { name: "BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（KB d4d7b2cf 竹内さん「室内写真もブレインに任せる」）signal:scene_S11_room_photo だけ下げる＋材料の1行
+  { name: "AIX_ITEM_KEEP_SAME_TURN", defaultStage: { kind: "off" } }, // 2026-12-17 作業員W1（統括役の依頼）お客様の新しい発言が無いまま同じ番の読み直しで「AIX なし」に揺れても、物件確認・物件を送る要対応を閉じない（初回は FIRST_CONTACT_PAIR）
+  { name: "BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（決め打ち→ブレイン基準）持込の予告でブレインの内覧調整・待ち合わせを消さない（q045）
   { name: "AIX_EDIT_COUNT_RECOMMENDATION", defaultStage: { kind: "off" } }, // #839 AIX の文の手直しの数の候補（記録だけ・印の対象外）
   { name: "STAFF_TODO_SILENT_FOLLOWUP", defaultStage: { kind: "off" } }, // #805 やることリストの追いの行（cron・印の対象外）
   { name: "COMPOSE_CLOSING_TABLE", defaultStage: { kind: "off" } }, // #347（#870）書き手の締めの表（返信の下書きの注記・番ごと）
@@ -332,6 +337,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "EXAM_UNUSABLE_LOOP", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さん 12/09「試験もやり方悪ければ改善されていく土台つける」）: 判断に使えなかった試験の訳を節約の台帳 exam_savings（unusable:<訳>）へ・2晩続いた訳は仕事の台帳へ・朝の1行（audit-exam-unusable・記録だけ）
   { name: "EXAM_QUALITY_METRICS", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さん 12/09「試験の質も上げていくように仕組み化する」）: 試験の質の物差し7つ（使えた割合・使えなかった額・1問の秒/1回の分・入力の比べ・揺れ・効きの見え・効く問題2未満の直し）を quality_daily exam:* に書き、朝の self-improve に1行・2晩続けば台帳に1行（scripts/audit-exam-quality.ts・記録だけ）
   { name: "TIME_MAP_RECORD", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（#808・統括役の頼み）: 時間の地図（入居・内覧・約束・営業日の予定の並び）を見張りの番 materials.brain.time_map に残すだけ（記録だけ・ブレインの材料に入らない・1行 TIME_MAP_LINE は次の段）
+  { name: "JUDGE_EXAMPLES_ACK_LABEL", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（地図 1216 C3）: 判断の手本の acknowledge_check を AIX【確認します】と見せる（データの「確認した」は取り違えの名前）
   { name: "JUDGE_EXAMPLES_SKIP_SCREENING", defaultStage: { kind: "off" } }, // 2026-12-10 作業員C（統括役の決め・「前の基準なし」の根）: 判断の手本の入口で、審査の事情の網に当たる手本（他のお客様の事情）を選ばない（judge-examples-screening.ts・印 judge_ex_screen）
   { name: "SCREENING_STATIC_TEXTS_EXTRA", defaultStage: { kind: "off" } }, // 2026-12-10 作業員C（統括役の決め）: 網に通す前に取り除くこちらの決まった文の足し分（testMode のログで当たった文だけ・screening-static-texts-extra.ts）。本番で on にすると呼び先が Claude→DeepSeek に変わる＝試験で悪化0を見てから
   { name: "DESK_CARD_SCREENING_WATCH", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W2（統括役・試験の網の null の根の続き）: AIX の担当の札を作り直す時（cron aix-desk-cards）、審査の事情の網に当たる行を数えて記録に残す（記録だけ・札の題の行で取り除く表に無い当たり＝黙って網の null に戻る候補・desk-card-screening-watch.ts）

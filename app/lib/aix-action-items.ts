@@ -22,6 +22,7 @@ import { loadPreviousSearchOverride } from "@/app/lib/search-override-history";
 import { staffTextFulfillsAixItem, brainPausedCustomer } from "@/app/lib/aix-item-cleanup";
 import { keepViewingGreetingItem, MAIN_AIX_ITEM_OR, MORNING_GREETING_NOTE_PREFIX } from "@/app/lib/viewing-day-greeting";
 import { keepPromiseQueueItem } from "@/app/lib/promise-queue";
+import { aixItemKeepSameTurnOn, keepSameTurnItem } from "@/app/lib/action-item-same-turn-keep";
 import { isNoLineTestConversation } from "@/app/lib/test-conversations";
 import { mayEnqueueAutomation } from "@/app/lib/automation-pause-gate";
 import { aixInstantNoticeEnabled } from "@/app/lib/staff-todo-list";
@@ -129,7 +130,7 @@ export async function syncAixActionItem(input: {
   // 2026-10-08 竹内さん（内覧当日の朝の挨拶は別の行として並べる）: ブレインの依頼の行（1会話1件）だけを読む。朝の挨拶の行（resolution_note が rule:viewing_morning_greeting…）は触らない
   const { data: open } = await supabase
     .from("aix_action_items")
-    .select("id, action, check_pattern, created_at, resolution_note")
+    .select("id, action, check_pattern, created_at, resolution_note, brain_analyzed_msg_ts")
     .eq("conversation_id", conversationId)
     .eq("status", "pending")
     .or(MAIN_AIX_ITEM_OR)
@@ -177,6 +178,16 @@ export async function syncAixActionItem(input: {
     if (open && meta.pending_pickup === true && (open.action === "property_send" || open.action === "property_recommendation")) {
       console.log("[aix-action-items] keep pending (未履行のピックアップ宣言あり):", conversationId, open.action);
       return;
+    }
+    // 2026-12-17 作業員W1（AIX_ITEM_KEEP_SAME_TURN 既定 off）: お客様の新しい発言が無いまま同じ番を読み直して「AIX なし」に揺れた時は取り下げない
+    //   （30日 brain_no_aix 物件確認 34件のうち同じ番 8・うち後で押した 4）。初回は W4 の FIRST_CONTACT_PAIR が上で先に残す（分け方は action-item-same-turn-keep.ts）
+    if (open && aixItemKeepSameTurnOn()) {
+      const o = open as { action: string; created_at?: string | null; brain_analyzed_msg_ts?: string | null };
+      const k = keepSameTurnItem({ openAction: o.action, openAnalyzedTs: o.brain_analyzed_msg_ts ?? null, openCreatedAt: o.created_at ?? null, analyzedMsgTs: meta.analyzed_msg_ts ?? null, paused: pause.paused });
+      if (k.keep) {
+        console.log(JSON.stringify({ tag: "aix-action-items:keep-same-turn", conversationId, open: o.action, brain_action: action, reply_mode: meta.reply_mode ?? null, analyzed_msg_ts: meta.analyzed_msg_ts ?? null }));
+        return;
+      }
     }
     if (open) {
       await supabase.from("aix_action_items")

@@ -153,7 +153,27 @@ export function pickJudgeExamples(all: ReadonlyArray<JudgeExample>, ctx: {
     out.push(e);
     if (out.length >= max) break;
   }
-  return out;
+  return judgeAckLabelOn() ? out.map(relabelAckJudge) : out;
+}
+
+/**
+ * 2026-12-16 作業員W1（統括役・竹内さんの決め「出所でボタンを選ぶ」・地図 1216 の C3）: 手本の作り（brain-judge-examples-build の AIX_JA）が
+ *   acknowledge_check を「確認した」と書いていた＝AIX【確認した（条件・交渉）】と取り違える名前（本当は受付の宣言 AIX【確認します】・aix-taxonomy）。
+ *   データ（2026-12-04 作り）の「AIX【確認した】」6件・「AIX【確認した（acknowledge_check）】」2件を、ブレインに見せる時だけ直す（既定 off・JUDGE_EXAMPLES_ACK_LABEL）。
+ *   物件確認した／mgmt_* の言い直しは W2 の check-source.relabelCheckMoves（CHECK_SOURCE_AXIS）が受け持つ＝ここでは触らない（二重に直さない）
+ */
+export function judgeAckLabelOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: JudgeStagedFn }).__switchStagedOn;
+  const name = "JUDGE_EXAMPLES_ACK_LABEL";
+  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
+}
+const ACK_LABEL_RE = /AIX【確認した(?:（acknowledge_check）)?】/g;
+export function relabelAckLabelText(t: string): string {
+  return String(t ?? "").replace(ACK_LABEL_RE, "AIX【確認します（acknowledge_check）】");
+}
+function relabelAckJudge(e: JudgeExample): JudgeExample {
+  const brain = relabelAckLabelText(e.brain), actual = relabelAckLabelText(e.actual);
+  return brain === e.brain && actual === e.actual ? e : { ...e, brain, actual };
 }
 
 /** ブレインの材料の文（無ければ空） */

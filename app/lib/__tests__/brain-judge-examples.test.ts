@@ -1,6 +1,6 @@
 // 判断の手本（app/lib/brain-judge-examples.ts）
 // 実行: npx tsx app/lib/__tests__/brain-judge-examples.test.ts（自己完結ハーネス。全 PASS で exit 0）
-import { pickJudgeExamples, judgeExamplesBrainText, describeActualMove, textFingerprint, judgeExamplesEnabled, type JudgeExample } from "../brain-judge-examples";
+import { pickJudgeExamples, judgeExamplesBrainText, describeActualMove, textFingerprint, judgeExamplesEnabled, judgeAckLabelOn, relabelAckLabelText, type JudgeExample } from "../brain-judge-examples";
 import { JUDGE_EXAMPLES } from "../brain-judge-examples-data";
 
 let passed = 0, failed = 0; const failures: string[] = [];
@@ -67,6 +67,22 @@ it("作った手本: 個人の値（電話・メール）が無い・場面が�
     if (/0\d{1,3}-?\d{2,4}-?\d{4}|[\w.+-]+@[\w-]+\.[\w.]+/.test(e.customer)) throw new Error(`個人の値: ${e.customer}`);
     if (!e.scene || !e.actual) throw new Error(`欠け: ${JSON.stringify(e).slice(0, 80)}`);
   }
+});
+
+// 2026-12-16 作業員W1（地図 1216 C3）: acknowledge_check を AIX【確認します】と見せる（既定 off）
+it("確認した（acknowledge_check）と 確認した だけを 確認します に", () => {
+  if (relabelAckLabelText("AIX【確認した（acknowledge_check）】") !== "AIX【確認します（acknowledge_check）】") throw new Error("ack");
+  if (relabelAckLabelText("AIX【確認した】") !== "AIX【確認します（acknowledge_check）】") throw new Error("bare");
+  if (relabelAckLabelText("AIX【確認した（条件・交渉）→管理会社に確認した】") !== "AIX【確認した（条件・交渉）→管理会社に確認した】") throw new Error("w2 label untouched");
+  if (relabelAckLabelText("AIX【物件確認した／mgmt_move_in】") !== "AIX【物件確認した／mgmt_move_in】") throw new Error("mgmt untouched");
+});
+it("スイッチ既定 off・on で切り替わる", () => {
+  if (judgeAckLabelOn({}) !== false || judgeAckLabelOn({ JUDGE_EXAMPLES_ACK_LABEL: "on" }) !== true) throw new Error("switch");
+});
+it("データの確認した 8件が全部直る（6＋2）", () => {
+  const n = JUDGE_EXAMPLES.filter((e) => /AIX【確認した(?:（acknowledge_check）)?】/.test(e.brain + e.actual)).length;
+  const left = JUDGE_EXAMPLES.filter((e) => /AIX【確認した(?:（acknowledge_check）)?】/.test(relabelAckLabelText(e.brain) + relabelAckLabelText(e.actual))).length;
+  if (n < 7 || left !== 0) throw new Error(n + "/" + left);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
