@@ -491,6 +491,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "WATCH_FIRST_MOVE", defaultStage: { kind: "off" } }, // 2026-12-16 W2（統括役の決め・KB 1c850ca2）: 見張りの判定に「この番の最初の一手」（次のお客様の通より前のスタッフの最初の送信）が文か AIX かを verdict_detail.first_move に並べる（記録だけ・決定論・今の数え方は残す・watch-first-move.ts）
   { name: "SIMPLE_REC_TAKEUCHI_FORM", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さん「AIX物件オススメのシンプルの部分の質も…実際竹内が送っているように」KB 2b64e02e）: シンプルの時だけ竹内さんの実送信の形（・始まり・家賃（合計）・間取り：・駅・新着の1文）の注記を利用者の文の最後に置く（simple-rec-form.ts・入口だけ）
   { name: "SIMPLE_REC_BULLET_FIX", defaultStage: { kind: "off" } }, // 2026-12-16 W2（KB 2b64e02e・1a4792c2）: シンプルの文で見出しの下に「・」の行が1つも無い時だけ行頭に「・」を足す出口（足すだけ・竹内さんの実送信 123通で変わるのは「・」無しの1通だけ・simple-rec-form.ts fixSimpleBullets）
+  { name: "CHECK_SOURCE_AXIS", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さんの決め・出所で選ぶ）: 確かめた結果のボタン→ピッカーを情報の出所（募集の確認・資料・管理会社）で選ぶ（check-source.ts・brain-check-pattern・判断の手本・LINE の1行・globalThis.__switchStagedOn の口）
+  { name: "RESULT_NOW_READY_LINE", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さん e97d7467「営業時間も見る」）: 今すぐ結果を出せるかの事実の1行（管理会社の営業時間・台帳の候補・資料の空き）（result-now-ready.ts・材料だけ・決め打ちにしない）
+  { name: "DOC_FACT_AIX", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さん ebf25577「資料の事実は全部 AIX」・79d3d6ca 退役）: 資料に答えがある番を返信にしていた4か所（confirm_topic/contract_terms_in_material）を AIX【物件確認した→物件について】へ（印 +doc_fact_aix・check-source.ts・globalThis.__switchStagedOn の口）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

@@ -11,6 +11,7 @@
 // 各ラベルマップの説明文は下の PROPERTY_CHECK_RESULT_LABEL / PROPERTY_CHECK_RESULT_DESCRIPTION に統一する。
 import { PROXY_CONTRACT_RE, MGMT_COMPANY_Q_RE, TWO_PERSON_CHECK_REQUEST_RE } from "./scene-patterns";
 import { LIFELINE_Q_RE } from "./aix-lifeline";
+import { checkSourceAxisOn, checkPathLabel, CHECK_RESULT_LINE_NOTE_BY_SOURCE } from "./check-source";
 import { screeningButtonEnabled, SCREENING_BUTTON } from "./aix-owner-answers-1021";
 import { aixOccupantPickerEnabled, OCCUPANT_COND_RE, OCCUPANT_TOPIC } from "./aix-occupant-picker";
 import { aixNewPickers1020Enabled, screeningPickerForBrain, NEW_CHECK_PATTERNS_1020, APPLICATION_STATUS_Q_RE, CONTRACT_TERMS_RE, RENT_NEGOTIATION_RE, ROOM_VACANCIES_Q_RE, SCREENING_CONSULT_RE, SURROUNDINGS_RE, BIKE_PARKING_RE, PROPERTY_INFO_BUTTON, PROPERTY_INFO_PICKER_LABELS } from "./aix-new-pickers";
@@ -415,6 +416,12 @@ export function buildAixLineNote(action: string, checkPattern?: string | null): 
   }
   if (action === "property_check_result" && checkPattern && PROPERTY_INFO_PICKER_LABELS[checkPattern]) {
     return `募集一覧の号室・間取り・家賃を AIX【${PROPERTY_INFO_BUTTON}→${PROPERTY_INFO_PICKER_LABELS[checkPattern]}】で送る`;
+  }
+  // 2026-12-16 竹内さんの決め（出所で選ぶ・CHECK_SOURCE_AXIS 既定 off）: 細目から出所で分かれたボタン→ピッカーの名前で書く・細目が空なら1つの名前で呼ばない
+  if (action === "property_check_result" && checkSourceAxisOn()) {
+    const path = checkPathLabel(checkPattern);
+    if (path) return `回答を AIX【${path}】で送る`;
+    if (!checkPattern) return CHECK_RESULT_LINE_NOTE_BY_SOURCE;
   }
   if (action === "property_check_result" && checkPattern) {
     const topic = CHECK_PATTERN_TOPICS[checkPattern] ?? checkPattern;
