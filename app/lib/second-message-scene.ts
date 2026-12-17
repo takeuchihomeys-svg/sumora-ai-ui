@@ -35,6 +35,7 @@ import { aixTakeuchiFormOn } from "./aix-takeuchi-form";
 import { readMaterialViewable } from "./recommend-viewable";
 import { sortForReview, type ReviewOrderRow } from "./pickup-review-order";
 import { secondDeclareSplitOn, declareSplitShapeLines, orderDeclareFirst } from "./second-declare-split";
+import { stagedOnGlobal } from "./staged-global";
 
 export type SecondSceneKey = "compare" | "new_listing" | "single";
 
@@ -309,7 +310,8 @@ const EQUIP_KEYS = ["washbasin", "bath_dryer", "net_free", "autolock", "delivery
  */
 /** 物件オススメの2通目の材料に「ご希望に合わない点（資料で確かめた物）」を足すか（既定 off・RECOMMEND_SECOND_WISH_NG=on） */
 export function recommendSecondWishNgEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.RECOMMEND_SECOND_WISH_NG ?? "").trim().toLowerCase() === "on";
+  // 2026-12-16 W4: 竹内さんの答え（12/16「２はぞれで」・AIX_SECOND_WISH_GAP_FIRST）が on なら、資料で合わないと確かめた点も1行目で先に書く材料を渡す（11/?? に作った off の部品をつなぐ）
+  return (env.RECOMMEND_SECOND_WISH_NG ?? "").trim().toLowerCase() === "on" || stagedOnGlobal("AIX_SECOND_WISH_GAP_FIRST", env);
 }
 
 export function buildSecondMaterialNote(row: SecondMaterialRow | null | undefined): string {

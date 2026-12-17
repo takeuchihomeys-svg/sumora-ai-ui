@@ -14,6 +14,7 @@
 //   ④ 確かめ（決まった処理）: 埋め字・伏せ字の残り・必ず入れる字の抜け・材料に無い数字・スタッフだけが知る事の根拠なし → 下書きより悪ければ下書きを使う
 // 切替: AIX_BRAIN（既定＝内覧日調整だけ・off＝全部止める・on＝通せるボタン全部・viewing_invite,… ＝書いたボタンだけ）＝aixBrainEnabledFor
 // テスト: app/lib/__tests__/aix-brain.test.ts
+import { stagedOnGlobal } from "./staged-global";
 
 export type EnvLike = Record<string, string | undefined>;
 
@@ -101,8 +102,19 @@ const FORM_HINTS: Array<{ when: (a: string, p: string | null, k: AixTextKind) =>
   { when: (a) => a === "meeting_place",
     hint: "待ち合わせ: 日時・場所はスタッフの入力のまま。お気をつけてお越しください" },
 ];
-export function formHintOf(aixType: string, picker: string | null, kind: AixTextKind): string {
-  return FORM_HINTS.find((h) => h.when(aixType, picker, kind))?.hint ?? "";
+export function formHintOf(aixType: string, picker: string | null, kind: AixTextKind, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): string {
+  const h = FORM_HINTS.find((x) => x.when(aixType, picker, kind))?.hint ?? "";
+  // 2026-12-16 W4（竹内さん 12/16「２はぞれで 実際竹内おくっているように」・AIX_SECOND_WISH_GAP_FIRST・既定 off）:
+  //   物件オススメの2通目は、推す物件が希望から外れている時（材料の「条件に合わない所」・希望とのずれ）はそのずれを1文目で先に一言書く（竹内さんの実送信の形）。
+  //   旧の「聞かれていない説明（希望とのずれ等）は書かない」は竹内さんの形と逆だった。ずれは材料にある事実だけ（推測で作らない）
+  if (aixType === "property_recommendation" && kind === "second" && wishGapFirstOn(env)) {
+    return h.replace("聞かれていない説明（希望とのずれ等）は書かない", "推す物件が希望から外れている時（材料の「条件に合わない所」・希望とのずれにある物だけ）は、そのずれを1文目で先に一言書いてから勧める（ずれが材料に無い時は何も足さず今まで通り・勧める文は建物名と号室から書く＝2026-12-16 W4 試験で物件名が落ちた）（「〜となりますが」の形・ずれは1つだけ・材料に無いずれは書かない）。それ以外の聞かれていない説明は書かない");
+  }
+  return h;
+}
+/** 2026-12-16 W4: 物件オススメの2通目でずれを先に書く（竹内さんの答え 12/16・既定 off） */
+export function wishGapFirstOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOnGlobal("AIX_SECOND_WISH_GAP_FIRST", env);
 }
 
 // ─── ① 網: 必ず入れる字 ────────────────────────────────────────────────

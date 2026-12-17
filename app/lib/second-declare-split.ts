@@ -11,6 +11,7 @@
 //   入口だけ（指示と手本の並び）。本文は書き換えない。スイッチ AIX_SECOND_DECLARE_SPLIT（既定 off）。
 // テスト: app/lib/__tests__/second-declare-split.test.ts
 import { stagedOnGlobal } from "./staged-global";
+import { readFirstMessage } from "./aix-chain-note";
 
 export function secondDeclareSplitOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return stagedOnGlobal("AIX_SECOND_DECLARE_SPLIT", env);
@@ -51,4 +52,28 @@ export function orderDeclareFirst<T extends { text: string }>(list: T[]): T[] {
   const a = list.filter((e) => isDeclareOnlyFirst(e.text) === true);
   const b = list.filter((e) => isDeclareOnlyFirst(e.text) !== true);
   return [...a, ...b];
+}
+
+/**
+ * 2026-12-16 作業員W4（統括役の頼み・試験 w4-claude-16234b: AIX_SECOND_DECLARE_SPLIT＋AIX_SECOND_WISH_GAP_FIRST を on にした Claude の回で
+ *   2通目から「リンクハウス南堀江 502号室」が落ちた（81→72点・中身 0.70→0.50）。off の文は2行目の頭に「〈建物〉 〈号室〉が」があった）:
+ *   1通目に出した物件（🌟〈建物〉 〈号室〉🌟）の建物名が2通目に1つも無いか。1通目に物件の名前が無ければ false（判定しない）。
+ *   建物名は号室を外した字で、空白を落として比べる（「リンクハウス南堀江502号室」も当たる）
+ */
+export function secondPropertyNameMissing(secondText: string | null | undefined, firstMessage: string | null | undefined): boolean {
+  const labels = readFirstMessage(firstMessage).propertyLabels;
+  if (!labels.length) return false;
+  const norm = (x: string) => String(x ?? "").normalize("NFKC").replace(/[\s　]+/g, "");
+  const body = norm(String(secondText ?? ""));
+  if (!body) return false;
+  const buildings = labels.map((l) => norm(l.replace(/\s*[0-9０-９]{1,4}号室$/, ""))).filter((b) => b.length >= 2);
+  if (!buildings.length) return false;
+  return !buildings.some((b) => body.includes(b));
+}
+
+/** 作り直しの1行（DECLARE_SPLIT・WISH_GAP_FIRST が on の時だけ route が使う） */
+export function secondNameRetryLine(firstMessage: string | null | undefined): string {
+  const labels = readFirstMessage(firstMessage).propertyLabels;
+  const ex = labels.length === 1 ? `「${labels[0]}が〜」` : "「〈建物名〉 〈号室〉が〜」";
+  return `・推す物件を建物名と号室で書く（${ex}）。1行目が宣言だけの時は宣言の文に、そうでない時は理由の文の頭に入れる。号室だけ・「こちらのお部屋」だけで呼ばない。`;
 }

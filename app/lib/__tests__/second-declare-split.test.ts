@@ -1,7 +1,7 @@
 // 実行: npx tsx app/lib/__tests__/second-declare-split.test.ts
 // 2026-12-16 W4（KB 2b64e02e）: 物件オススメの2通目（比べる形）の1行目を宣言だけにする（AIX_SECOND_DECLARE_SPLIT・既定 off）
 //   本文は竹内さんの実送信と AI の下書き（名前は〈名〉・建物名は架空の名に伏せた）。
-import { isDeclareOnlyFirst, secondDeclareSplitOn, declareSplitShapeLines, orderDeclareFirst } from "../second-declare-split";
+import { isDeclareOnlyFirst, secondDeclareSplitOn, declareSplitShapeLines, orderDeclareFirst, secondPropertyNameMissing, secondNameRetryLine } from "../second-declare-split";
 import { buildSecondSceneNote, SECOND_MESSAGE_EXAMPLES } from "../second-message-scene";
 
 let pass = 0, fail = 0;
@@ -58,6 +58,20 @@ t("on でもピックアップの束の後は旧のまま", /1段落目は1文/.
 const onNew = buildSecondSceneNote({ ...base, scene: "new_listing" });
 t("on でも新着は変えない", !/1行目は宣言だけ/.test(onNew));
 if (save === undefined) delete process.env.AIX_SECOND_DECLARE_SPLIT; else process.env.AIX_SECOND_DECLARE_SPLIT = save;
+
+// ── 物件名の落ち（試験 w4-claude-16234b の on の文・建物名は架空に伏せた）
+const firstOne = "〈名〉さん大変お待たせ致しました！！\n\n🌟サンプル南堀江 502号室🌟\n家賃管理費込123,000円";
+const offText = "こちらのお部屋如何でしょうか😊！！\nサンプル南堀江 502号室が角部屋・オートロック・宅配ボックスで安心してお過ごし頂け、〈名〉さんにかなりオススメ出来るお部屋となります！！";
+const onText = "こちらのお部屋如何でしょうか😊！！\n\n角部屋・オートロック・宅配ボックスと安心して暮らせる設備が整っており、家賃管理費込123,000円で、〈名〉さんにかなりオススメ出来るお部屋となります！！";
+t("名前の落ち: off の文は落ちていない", secondPropertyNameMissing(offText, firstOne) === false);
+t("名前の落ち: on の文（16234be2）は落ちている", secondPropertyNameMissing(onText, firstOne) === true);
+t("名前の落ち: 空白なしでも当たる", secondPropertyNameMissing("サンプル南堀江502号室が〜", firstOne) === false);
+t("名前の落ち: 1通目に物件名が無ければ判定しない", secondPropertyNameMissing(onText, "お待たせ致しました！！") === false);
+const firstTwo = "🌟サンプル南堀江 502号室🌟\n家賃\n\n🌟テスト難波 1002号室🌟\n家賃";
+t("名前の落ち: 2件の中の1件の名前があれば落ちていない", secondPropertyNameMissing("お送りさせて頂きましたお部屋の中でも特にテスト難波 1002号室が特にオススメ出来るお部屋となります！！", firstTwo) === false);
+t("名前の落ち: 宣言だけの1行目に名前があれば落ちていない", secondPropertyNameMissing(takeuchiDeclare[0], "🌟サンプル南堀江 301号室🌟") === false);
+t("作り直しの1行: 1件なら名前を例に", secondNameRetryLine(firstOne).includes("サンプル南堀江 502号室が"));
+t("作り直しの1行: 2件なら型の例", secondNameRetryLine(firstTwo).includes("〈建物名〉"));
 
 console.log(`second-declare-split: ${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);

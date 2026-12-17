@@ -94,7 +94,10 @@ import { isTestConversation, isTestOnlyConversation } from "@/app/lib/test-conve
 import { secondMaterialSavedReadEnabled, pickSavedReadForHead, secondRowFromSavedRead, savedReadFitLines, appendSavedReadLines, type SavedReadRow } from "@/app/lib/second-material-saved-read";
 import { bundleCommonFacts, buildBundleCommonFactsNote, pickupCommonFactsEnabled } from "@/app/lib/pickup-bundle-common-facts";
 import type { CandidateFacts } from "@/app/lib/candidate-facts";
-import { secondDeclareSplitOn } from "@/app/lib/second-declare-split";
+import { secondDeclareSplitOn, secondPropertyNameMissing, secondNameRetryLine } from "@/app/lib/second-declare-split";
+import { aixSecondThirdLineOn, pickThirdLine, thirdLineNote } from "@/app/lib/aix-second-brain-plan";
+import { aixToolFactsOn, factsFromPickupRow, aixToolFactsNote, type AixToolFacts, type PickupFactsRow } from "@/app/lib/aix-tool-facts";
+import { wishGapFirstOn } from "@/app/lib/aix-brain";
 import { buildSecondSceneNote, buildSecondMaterialNote,secondSceneOf, aixTakeuchiFormOn, leakedExampleFacts, unfoundedCostClaim, pickPickupSecondTarget, type SecondMaterialRow, type PickupPushRow } from "@/app/lib/second-message-scene";
 import { findAiPhrases, ensureOneEmoji, fixMissingNi } from "@/app/lib/second-message-style";
 import { fixSecondPersonOkyaku } from "@/app/lib/okyaku-address";
@@ -1580,7 +1583,7 @@ export async function POST(req: NextRequest) {
       if (conversationId && head) {
         const { data } = examSnap?.pickups
           ? { data: snapshotRows(examSnap.pickups, { where: (r) => String(r.room_no ?? "") === head.room, limit: 20 }) }
-          : await supabase.from("property_pickups").select("property_name, room_no, verdict, reason_codes, recommended, created_at, terms, location, equipment")
+          : await supabase.from("property_pickups").select("property_name, room_no, verdict, reason_codes, recommended, created_at, terms, location, equipment, image_lines, image_facts") // 2026-12-16 W4: 画像の読み（AIX_TOOL_FACTS_TO_REC の時だけ使う）
             .eq("conversation_id", conversationId).eq("room_no", head.room).order("created_at", { ascending: false }).limit(20);
         pickup = pickupForFirstMessage((data ?? []) as PickupLookupRow[], head);
         materialRow = (pickup as SecondMaterialRow | null) ?? null;
@@ -1708,7 +1711,28 @@ export async function POST(req: NextRequest) {
       console.warn("[aix-template-generate] second saved-read failed:", e instanceof Error ? e.message : e);
     }
   }
-  const secondMaterialNote = isRecSecond ? [appendSavedReadLines(buildSecondMaterialNote(materialRow), savedReadExtra), pickupPushLabel ? bundleCommonNote2 : ""].filter(Boolean).join("\n") : "";
+  const secondMaterialNoteBase = isRecSecond ? [appendSavedReadLines(buildSecondMaterialNote(materialRow), savedReadExtra), pickupPushLabel ? bundleCommonNote2 : ""].filter(Boolean).join("\n") : "";
+  // 2026-12-16 W4（竹内さん「ちゃんとAIXツールとも連携させて質あげるように」・KB 1a4792c2・AIX_TOOL_FACTS_TO_REC・既定 off）:
+  //   AIX ツールが物件ごとに持つ事実（画像の読みの広さ・設備・条件との合い外れ・唯一の事実）を2通目の材料に（事実だけ・aix-tool-facts.ts）
+  let aixToolFacts: AixToolFacts | null = null;
+  if (isRecSecond && !pickupPushLabel && aixToolFactsOn() && materialRow) {
+    aixToolFacts = { property: factsFromPickupRow(materialRow as unknown as PickupFactsRow, { firstMessage: sentMessage }), aiSummary: customerSummary ?? null, nextTodo: null };
+    if (aixToolFacts.property) noteWriterMark("aix_tool_facts");
+    console.log(JSON.stringify({ tag: "aix-template-generate:aix-tool-facts", size: aixToolFacts.property?.sizeWords.length ?? 0, eq: aixToolFacts.property?.equipment.length ?? 0, matched: aixToolFacts.property?.matched.length ?? 0, gaps: aixToolFacts.property?.gaps.length ?? 0, tier: aixToolFacts.property?.tier ?? null }));
+  }
+  // 合う点・合わない点・資料の設備は buildSecondMaterialNote が既に書く（重ねない）＝ここで足すのは画像の読みの広さ・設備の行・唯一の事実だけ
+  const aixToolNote = aixToolFactsNote(aixToolFacts && { ...aixToolFacts, nextTodo: null, property: aixToolFacts.property && { ...aixToolFacts.property, matched: [], gaps: [] } });
+  const secondMaterialNote = [secondMaterialNoteBase, aixToolNote].filter(Boolean).join("\n");
+  // 2026-12-16 W4（竹内さん 12/16「２はぞれで 実際竹内おくっているように」・AIX_SECOND_WISH_GAP_FIRST・既定 off）: 推す物件の家賃が希望の上限を超える時は、事実の1行で1文目に先に書く
+  let secondRentGapNote = "";
+  if (isRecSecond && !pickupPushLabel && wishGapFirstOn()) {
+    const rt = rentTotalOfFirst(sentMessage);
+    const rm = Number(brainMeta?.property_search_params?.rent_max ?? 0);
+    if (rt && rm > 0 && rt > rm) {
+      secondRentGapNote = `【希望とのずれ（事実・1文目で先に一言）】推す物件の家賃管理費込${rt.toLocaleString("ja-JP")}円は、ご希望の家賃の上限${manYen(rm)}万円を超える。1文目でこのずれを先に一言書いてから、ずれ以外の良い所で勧める（ずれは1つだけ）`;
+      noteWriterMark("second_rent_gap_first");
+    }
+  }
   // 2026-10-15 竹内悠馬（KAORI さんの実送信 10/12 21:01）: 物件オススメの2通目の型＝①希望と違う条件を正直に先に ②良い条件を具体的に（家賃管理費込）
   //   ③なぜ良いか（相場は根拠がある時だけ）。ずれはお客様の希望のエリアと物件の駅の比べ・相場は希望のエリアの同じ間取りの材料（10件以上・下25%）だけで決める。
   //   駅の名前はスタッフが送った1通目か売上サポの行にある時だけ（保存した読みだけの駅は名前を書かない）。app/lib/recommend-second-wish-gap.ts・戻す RECOMMEND_SECOND_WISH_GAP=off
@@ -1797,6 +1821,14 @@ export async function POST(req: NextRequest) {
         ...(secondTalkedToday !== null ? { greet: !secondTalkedToday } : {}),
       })
     : "";
+  // 2026-12-16 W4（AIX_SECOND_THIRD_LINE・既定 off・aix-second-brain-plan.ts）: 理由の行の次に竹内さんが足す1文（広さ・ご希望の言葉・唯一の事実）を、1通目と資料の字から拾って渡す
+  let secondThirdNote = "";
+  if (isRecSecond && !pickupPushLabel && aixSecondThirdLineOn()) {
+    const pick = pickThirdLine({ firstMessage: sentMessage, materialNote: secondMaterialNote, /* aixToolNote は secondMaterialNote に入っている（AIX_TOOL_FACTS_TO_REC の時） */ wishText: [resolvedCustomerConditions, ...prefList].filter(Boolean).join("\n") });
+    secondThirdNote = thirdLineNote(pick, resolvedCustomerName ?? "");
+    if (secondThirdNote) noteWriterMark("second_third_line");
+    console.log(JSON.stringify({ tag: "aix-template-generate:second-third-line", size: pick.size.length, wish: pick.wishHits.length, only: !!pick.onlyOne }));
+  }
   // 2026-10-29 AIX_SECOND_APPEAL_POINTS（既定 off・second-appeal-points.ts）: 統括・ブレインのお客様の要点と1通目のオススメポイントを突き合わせ、
   //   刺さる順の候補を2通目に渡す（竹内さん KB 9f4f0b48・R の2通目で天王寺・角部屋・ネット無料が落ちた）。場面の形の注記の後・締めの前
   // 2026-11-12 作業員25（AIX_SECOND_LINK=on・既定 off）: ブレインの決め手の残り（お客様の言葉・点）を2通目の材料に。1通目のお部屋にその言葉があれば推す軸の一番に（竹内さん #28）。
@@ -2159,6 +2191,8 @@ export async function POST(req: NextRequest) {
     secondJudgeNote || secondAppealNote,
     // 竹内さんの2通目の型（希望とのずれ・家賃管理費込・相場の好条件）。場面の形の後・締めの前（締めは下の CTA の指示のまま）
     secondWishGapNote,
+    secondRentGapNote,
+    secondThirdNote,
     // CTA の有無は**お客様の反応と AIX の種類**で決める（実測・cta-guidance）。最後に置くのは上と同じ理由
     // 2026-11-03 作業員6（sbp の採点・締めの注記の二重）: 2通目を設計図に乗せた時（AIX_SECOND_BLUEPRINT=on かつ訴求の判断あり）は、締めは設計図の締めに一本化（ここの締めの注記は出さない）
     secondBlueprintOn() && secondJudge
@@ -2379,6 +2413,21 @@ export async function POST(req: NextRequest) {
         );
         const retryText = retry.ok && retry.text ? fixNamePlaceholderAddress(retry.text, resolvedCustomerName).text : "";
         if (retryText && countAppeals(retryText) < before && !isNotACustomerReply(stripMetaNarration(retryText).text) && foreignRoomsInSecond(retryText, secondFirstForCheck).length === 0) text = retryText;
+      }
+      // 2026-12-16 W4（統括役の頼み・試験 w4-claude-16234b で物件名・号室が落ちた）: 形を変えるスイッチ（DECLARE_SPLIT・WISH_GAP_FIRST）が on の時だけ、
+      //   1通目に出した物件の建物名が2通目に1つも無ければ1回だけ作り直す（本文は書き換えない・名前が入った時だけ採る）
+      if ((secondDeclareSplitOn() || wishGapFirstOn()) && secondPropertyNameMissing(text, secondFirstForCheck)) {
+        console.warn(JSON.stringify({ tag: "aix-template-generate:second-name-retry", head: text.slice(0, 80) }));
+        const retry = await callClaude(
+          userPrompt +
+          `\n\n━━━━━━━━━━━━━━━━━━━━\n【🚨 作り直し（推す物件の名前が無い）】\n━━━━━━━━━━━━━━━━━━━━\n` +
+          `前回の出力:\n${text}\n\n` +
+          `${secondNameRetryLine(secondFirstForCheck)}\n・それ以外の形・中身は前回の出力のまま変えない。\n出力は本文のみ。`,
+        );
+        const retryText = retry.ok && retry.text ? fixNamePlaceholderAddress(retry.text, resolvedCustomerName).text : "";
+        const ok = !!retryText && !secondPropertyNameMissing(retryText, secondFirstForCheck) && !isNotACustomerReply(stripMetaNarration(retryText).text) && foreignRoomsInSecond(retryText, secondFirstForCheck).length === 0;
+        if (ok) text = retryText;
+        console.log(JSON.stringify({ tag: "aix-template-generate:second-name-retry-result", adopted: ok }));
       }
     }
 
