@@ -78,6 +78,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（KB d4d7b2cf 竹内さん「室内写真もブレインに任せる」）signal:scene_S11_room_photo だけ下げる＋材料の1行
   { name: "AIX_ITEM_KEEP_SAME_TURN", defaultStage: { kind: "off" } }, // 2026-12-17 作業員W1（統括役の依頼）お客様の新しい発言が無いまま同じ番の読み直しで「AIX なし」に揺れても、物件確認・物件を送る要対応を閉じない（初回は FIRST_CONTACT_PAIR）
   { name: "AIX_ITEM_KEEP_PENDING_CHECK", defaultStage: { kind: "off" } }, // 2026-12-18 作業員W1（統括役の依頼）新しい発言（物件の URL・画像の追加）に確認の約束で返信した番（2段 check・ブレインの目的 confirm_promise・台帳の確認の約束 未報告）は【物件確認した】の要対応を閉じない
+  { name: "MIXED_PROMISE_RESULT_SPLIT", defaultStage: { kind: "off" } }, // 2026-12-18 作業員W1（竹内さんの決め「中身で分ける」）1通に確認の約束と結果が混ざった返信は、約束した物件と結果の物件が別なら【物件確認した】の要対応を本文で済みにしない
   { name: "BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（決め打ち→ブレイン基準）持込の予告でブレインの内覧調整・待ち合わせを消さない（q045）
   { name: "AIX_EDIT_COUNT_RECOMMENDATION", defaultStage: { kind: "off" } }, // #839 AIX の文の手直しの数の候補（記録だけ・印の対象外）
   { name: "STAFF_TODO_SILENT_FOLLOWUP", defaultStage: { kind: "off" } }, // #805 やることリストの追いの行（cron・印の対象外）

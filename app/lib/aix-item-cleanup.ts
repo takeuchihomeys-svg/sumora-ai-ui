@@ -15,6 +15,7 @@
 //     （syncAixActionItem: スタッフが判断より先に返していた番）。
 //   2 は syncAixActionItem（ブレインの新しい判断を読んで取り下げる）。語の一覧でなくブレインの出力（判断の出どころ・保留の型・意図）で決める。
 import { classifyStaffTextFacts, findConfirmReportSentence } from "@/app/lib/action-ledger";
+import { mixedPromiseResultSplitOn, splitMixedPromiseResult } from "@/app/lib/mixed-promise-result";
 
 export type AixItemRef = { action: string; check_pattern?: string | null };
 export type StaffTextFulfillment = { done: true; basis: string; evidence: string } | { done: false };
@@ -76,7 +77,7 @@ function timeSettledSentence(text: string): string | null {
  *   申込へ         … 申込の完了の報告・「並行して審査かけさせて頂きます」（条件付きの案内・「2番手でお申込みさせて頂きます」の宣言は除く）
  *   物件ピックアップ・物件オススメ・その他 … 本文では済みにしない（手打ちの物件の説明の後に AIX を押す番が多い: 本文の「送りました」288通中65通が誤り）
  */
-export function staffTextFulfillsAixItem(item: AixItemRef, text: string | null | undefined): StaffTextFulfillment {
+export function staffTextFulfillsAixItem(item: AixItemRef, text: string | null | undefined, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): StaffTextFulfillment {
   const t = (text ?? "").trim();
   if (!t || /^\[(?:画像|スタンプ|動画|ファイル|位置情報)\]$/.test(t)) return { done: false };
   const facts = () => classifyStaffTextFacts(t, null);
@@ -84,6 +85,8 @@ export function staffTextFulfillsAixItem(item: AixItemRef, text: string | null |
     case "property_check":
     case "property_check_result": {
       const r = checkResultReported(t);
+      // 2026-12-18 作業員W1（竹内さんの決め「中身で分ける」・MIXED_PROMISE_RESULT_SPLIT 既定 off）: 同じ1通に確認の約束もあり、約束した物件と結果の物件が別なら済みにしない（7f73dc32 11/24）
+      if (r && mixedPromiseResultSplitOn(env) && !splitMixedPromiseResult(t, r).same) return { done: false };
       return r ? { done: true, basis: "check_reported", evidence: clip(r) } : { done: false };
     }
     case "acknowledge_check": {
