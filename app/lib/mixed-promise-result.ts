@@ -13,12 +13,13 @@
  *               結果に名前が無くても約束に「他の・別の・追加・残り」の印がある
  *   それ以外（両方名前なし・名前が重なる）… 同じ物件として済み（今まで通り＝誤って残すより今の形を守る）
  */
-import { stagedOn, STAGE_OFF } from "./switch-stage";
+// 2026-12-18 統括役の指摘（Vercel ビルド ERROR）: aix-item-cleanup は画面の部品 brain-attention からも読まれる＝switch-stage（node:async_hooks）を import しない。段階は staged-global の口で読む
+import { stagedOnGlobal } from "./staged-global";
 import { confirmPropertyNameOf, isPropertyWatchDeclaration } from "./action-ledger";
 
 type Env = Record<string, string | undefined>;
 export const mixedPromiseResultSplitOn = (env: Env = typeof process !== "undefined" ? process.env : {}) =>
-  stagedOn("MIXED_PROMISE_RESULT_SPLIT", env, STAGE_OFF);
+  stagedOnGlobal("MIXED_PROMISE_RESULT_SPLIT", env);
 
 const sentencesOf = (t: string) => t.split(/\n|(?<=[。！!？?])(?![。！!？?])/).map((s) => s.trim()).filter(Boolean);
 const PROMISE_RE = /確認(?:を)?(?:させて(?:頂|いただ)きます|(?:致|いた)します)/;
