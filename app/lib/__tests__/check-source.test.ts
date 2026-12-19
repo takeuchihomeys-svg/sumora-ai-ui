@@ -42,9 +42,10 @@ it("同じ細目でも 物件について から開くと出所が変わる", ()
 it("mgmt_* の名前は全部 確認した（条件・交渉）か 審査について（物件確認した で呼ばない）", () => {
   for (const [k, v] of Object.entries(PICKER_SOURCES)) if (/^mgmt_/.test(k)) ok(!/^物件確認した/.test(v.path), k);
 });
-it("決まらないピッカーは問いの番号を持つ", () => {
+it("決まらないピッカーは無い（12/18 竹内さん S1b「使わない」で 入居日確認した も決まった）", () => {
   const u = undecidedPickers();
-  eq(u.map((x) => x.key), ["move_in_date"]);
+  eq(u.map((x) => x.key), []);
+  eq(PICKER_SOURCES.move_in_date.source, "unused");
   for (const x of u) ok(/問い S\d/.test(x.basis), x.key);
 });
 it("ブレインの欄の1文は on の時だけ（off はプロンプトが1文字も変わらない）", () => {

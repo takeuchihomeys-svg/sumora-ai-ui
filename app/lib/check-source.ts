@@ -16,6 +16,7 @@
 //   ④ 判断の手本が mgmt_* の一手を「AIX【物件確認した／mgmt_equipment】」と書く（2つのボタンを1つの名前で見せる）
 // スイッチ CHECK_SOURCE_AXIS（段階・既定 off）。off の時はどの関数も今まで通り（呼ぶ側が見て何もしない）。
 // 画面（aix-taxonomy 経由）からも読まれるので switch-stage は import しない（globalThis.__switchStagedOn の口・brain-judge-examples と同じ形）
+import { aixPickerMove1219On, nearbyParkingPath } from "./aix-picker-move-1219"; // staged-global の口だけ（画面からも読まれる）
 type Env = Record<string, string | undefined>;
 type StagedFn = (name: string, env: Env, d: { kind: "off" }) => boolean;
 
@@ -46,7 +47,7 @@ export const PICKER_SOURCES: Record<string, PickerSource> = {
   alternative: { path: "物件確認した→別の部屋が募集してた", source: "listing", basis: "12/16 決め（空きの有無）" },
   exclusive: { path: "物件確認した→専任物件だった", source: "listing", basis: "空きの有無の結果（募集の確認で分かる）" },
   interior_photo: { path: "物件確認した→室内写真を確認した", source: "at_hand", basis: "09/23 竹内さん（室内の写真は手元から）" },
-  move_in_date: { path: "物件確認した→入居日確認した（退去日から計算）", source: "undecided", basis: "問い S1b（S1 の答え「入居日と同じ考え」で 資料→物件について→入居日について／交渉→管理会社に確認した。このピッカーの使い所が残るか）" },
+  move_in_date: { path: "物件確認した→入居日確認した（退去日から計算）", source: "unused", basis: "12/18 竹内さん S1b「使わない」（資料に書いてある入居日は 物件について→入居日について・交渉が要れば 確認した→管理会社に確認した→入居日。ブレインの出せる値に元から無い）" },
   other_room_check: { path: "物件確認した→別の部屋について確認した", source: "listing", basis: "12/16 竹内さん S2（別の部屋の空きは空きと同じ・21時の線）" },
   // ── 物件確認した→物件について（資料・物件ページ） ──
   room_vacancies: { path: "物件確認した→物件について→募集号室について", source: "listing", basis: "10/20 竹内さん（募集一覧・物件ページで見た号室）" },
@@ -76,7 +77,7 @@ export const PICKER_SOURCES: Record<string, PickerSource> = {
   mgmt_screening: { path: "審査について（ご相談）", source: "mgmt", basis: "10/21 竹内さん C9（管理会社・保証会社に相談した結果）" },
   mgmt_company: { path: "確認した（条件・交渉）→管理会社に確認した→管理会社", source: "mgmt", basis: "12/16 竹内さん S5（管理会社の名前はいつも 確認した→管理会社）" },
   mgmt_availability: { path: "確認した（条件・交渉）→管理会社に確認した→募集状況", source: "unused", basis: "12/16 竹内さん S6（使わない＝空きは 物件確認した→物件あった／なかった）" },
-  nearby_parking: { path: "物件確認した→物件について→近くの月極駐車場（移す案・今は 確認した→近隣の月極駐車場を確認した）", source: "document", basis: "12/16 竹内さん S7（物件について に入れる・必要ならピッカーを作る＝画面の変更は統括役と竹内さんが決める）" },
+  nearby_parking: { path: "確認した（条件・交渉）→近隣の月極駐車場を確認した", source: "document", basis: "12/16 竹内さん S7・12/18 竹内さん「両方変える」（物件について へ移す＝AIX_PICKER_MOVE_1219 の時の path は pickerSourceOf が 物件確認した→物件について→近くの月極駐車場 にする）" },
   owner_other: { path: "確認した（条件・交渉）→代表・オーナーに確認した", source: "mgmt", basis: "人に聞いた結果（管理会社と同じ扱い）" },
 };
 
@@ -86,9 +87,11 @@ const ABOUT_SPECIFIC: Record<string, string> = { mgmt_initial_cost: "about:mgmt_
 export function pickerSourceOf(checkPattern: string | null | undefined, via?: "about" | "mgmt" | null): PickerSource | null {
   const p = (checkPattern ?? "").trim();
   if (!p) return null;
-  if (via === "about" && p !== "about_move_in" && p !== "room_vacancies" && p !== "sent_equipment") {
+  if (via === "about" && p !== "about_move_in" && p !== "room_vacancies" && p !== "sent_equipment" && p !== "nearby_parking") {
     return PICKER_SOURCES[ABOUT_SPECIFIC[p] ?? "about:other"] ?? null;
   }
+  // 2026-12-19 作業員W1（AIX_PICKER_MOVE_1219 既定 off）: 近くの月極駐車場は 物件について の中（画面と同じ言葉）
+  if (p === "nearby_parking" && aixPickerMove1219On()) return { ...PICKER_SOURCES.nearby_parking, path: nearbyParkingPath(true) };
   return PICKER_SOURCES[p] ?? null;
 }
 

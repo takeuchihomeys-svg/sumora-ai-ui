@@ -13,6 +13,7 @@ import SentPropertyPicker from "./SentPropertyPicker";
 import SentEquipmentRows from "./SentEquipmentRows";
 import { equipmentFromQuestion, sentEquipmentFollowups, sentEquipmentInputError, sentEquipmentPickerChoices, type SentEquipmentAnswer } from "../lib/aix-sent-equipment";
 import { ABOUT_MAIN_CHOICES, ABOUT_OTHER_CHOICES, ABOUT_PATTERNS, ABOUT_VIA_PATTERNS, ABOUT_MOVE_IN_STATUSES, aboutLabelOf, aboutMoveInInputError, type AboutMoveInStatus, type PropertyAboutFacts } from "../lib/aix-check-about";
+import { aixPickerMove1219On, aboutOtherChoicesFor, aboutPatternHas } from "@/app/lib/aix-picker-move-1219"; // 2026-12-19 作業員W1（AIX_PICKER_MOVE_1219 既定 off）
 import AixPropertyChoicePicker from "./AixPropertyChoicePicker";
 import { aixPropertyChoiceOn, type AixPropertyChoice } from "../lib/aix-property-choices";
 import { buildEstimateHref } from "../lib/estimate-handoff";
@@ -805,11 +806,14 @@ export default function AixModal({
   //   どこから開いたか（about＝物件について／mgmt＝管理会社に確認した）。about の時は文に「管理会社」と言わない（サーバーの check_via=about）
   const [checkVia, setCheckVia] = useState<"mgmt" | "about">(initialCheckPattern === "room_vacancies" || initialCheckPattern === "sent_equipment" || initialCheckPattern === "about_move_in" ? "about" : "mgmt");
   const [aboutOtherOpen, setAboutOtherOpen] = useState(false);
+  // 2026-12-19 作業員W1（竹内さんの決め 187445ce・AIX_PICKER_MOVE_1219 既定 off）: 近くの月極駐車場 を 物件について→その他物件の事 へ
+  const pickerMoveOn = aixPickerMove1219On();
+  const aboutOtherChoices = aboutOtherChoicesFor(ABOUT_OTHER_CHOICES, pickerMoveOn);
   // 物件について の外の選び肢に移ったら mgmt に戻す（同じ check_pattern を管理会社に確認した から開いた時は mgmt のまま）
   useEffect(() => {
     if (checkPattern === "room_vacancies" || checkPattern === "sent_equipment" || checkPattern === "about_move_in") setCheckVia("about");
-    else if (!checkPattern || !ABOUT_PATTERNS.has(checkPattern)) setCheckVia("mgmt");
-  }, [checkPattern]);
+    else if (!checkPattern || !aboutPatternHas(ABOUT_PATTERNS, checkPattern, pickerMoveOn)) setCheckVia("mgmt");
+  }, [checkPattern, pickerMoveOn]);
   // 入居日について の入力（現況・退去予定日・入居可能時期。物件名・号室は欄で）
   const [aboutPropName, setAboutPropName] = useState("");
   const [aboutRoomNo, setAboutRoomNo] = useState("");
@@ -5575,7 +5579,7 @@ export default function AixModal({
               </div>
 
               {/* 2026-12-08 作業員L2: 物件について の中の選び肢（募集号室について／設備について）。入口は今のメニューのまま・ここで切り替える */}
-              {checkVia === "about" && checkPattern && ABOUT_PATTERNS.has(checkPattern) && (
+              {checkVia === "about" && checkPattern && aboutPatternHas(ABOUT_PATTERNS, checkPattern, pickerMoveOn) && (
                 <div className="flex flex-col gap-2">
                   <div className="flex flex-wrap gap-2">
                     {ABOUT_MAIN_CHOICES.map(({ key, label }) => (
@@ -5585,11 +5589,11 @@ export default function AixModal({
                     ))}
                     <button type="button" onClick={() => setAboutOtherOpen((v) => !v)}
                       className="rounded-xl border px-3 py-2 text-xs font-bold transition"
-                      style={aboutOtherOpen || ABOUT_OTHER_CHOICES.some((c) => c.key === checkPattern) ? { border: "2px solid #6D4C41", background: "#6D4C4114", color: "#6D4C41" } : { border: "1px solid #E5E7EB", color: "#9CA3AF" }}>その他物件の事 {aboutOtherOpen ? "▲" : "▼"}</button>
+                      style={aboutOtherOpen || aboutOtherChoices.some((c) => c.key === checkPattern) ? { border: "2px solid #6D4C41", background: "#6D4C4114", color: "#6D4C41" } : { border: "1px solid #E5E7EB", color: "#9CA3AF" }}>その他物件の事 {aboutOtherOpen ? "▲" : "▼"}</button>
                   </div>
-                  {(aboutOtherOpen || ABOUT_OTHER_CHOICES.some((c) => c.key === checkPattern)) && (
+                  {(aboutOtherOpen || aboutOtherChoices.some((c) => c.key === checkPattern)) && (
                     <div className="flex flex-wrap gap-2">
-                      {ABOUT_OTHER_CHOICES.map(({ key, label }) => (
+                      {aboutOtherChoices.map(({ key, label }) => (
                         <button key={key} type="button" onClick={() => { setCheckVia("about"); setCheckPattern(key as typeof checkPattern); setPreview(""); }}
                           className="rounded-xl border px-3 py-1.5 text-[11px] font-bold transition"
                           style={checkPattern === key ? { border: "2px solid #6D4C41", background: "#6D4C4114", color: "#6D4C41" } : { border: "1px solid #E5E7EB", color: "#9CA3AF" }}>{label}</button>
