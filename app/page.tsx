@@ -112,6 +112,7 @@ import { brainPickFromMetas } from "./lib/brain-property-display";
 import { aixTargetPropertyOn } from "./lib/aix-target-property";
 import { calendarDonePatch } from "./lib/calendar-done-at";
 import { VIEWING_MOOD_OPTIONS, VIEWING_LIKE_OPTIONS, VIEWING_CONCERN_OPTIONS, VIEWING_NEXT_OPTIONS, composeViewingReport, parseViewingReport, staffCaptureUiEnabled, type ViewingTaps } from "./lib/staff-capture";
+import { aixPickerMove1219On, mgmtMenuVisible, koshoWhoVisible } from "@/app/lib/aix-picker-move-1219"; // 2026-12-19 作業員W1（AIX_PICKER_MOVE_1219 既定 off）
 
 // 2026-10-23 送信の返事が来ず、同じ印での確かめも返事が無い（届いたか分からない）→ UncertainSendError（send-idempotency.ts）
 //   AIX・電話ボタン等（帳簿の印）は10分で印を捨てるので、安全に押し直せる時間を添える（2026-10-23 見直し）
@@ -15517,7 +15518,7 @@ export default function Home() {
                     <path d="M30 39l4 4 9-9.5" stroke="#2E7D32" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
                   </>
                 },
-              ] as Array<{ key: "mgmt_availability" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "property_contracted"; label: string; desc: string; hint: string; icon: ReactNode }>).map(({ key, label, desc, hint, icon }) => {
+              ] as Array<{ key: "mgmt_availability" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "property_contracted"; label: string; desc: string; hint: string; icon: ReactNode }>).filter(({ key }) => mgmtMenuVisible(key, aixPickerMove1219On())).map(({ key, label, desc, hint, icon }) => { /* 2026-12-19 作業員W1（竹内さんの決め 8ede0717・AIX_PICKER_MOVE_1219 既定 off）: 募集状況について を外す */
                 const isSuggested = suggestedPropertyCheckMode === key;
                 return (
                 <button
@@ -15741,7 +15742,7 @@ export default function Home() {
                   color: "#2E7D32",
                   icon: <><path d="M24 38l3.5-8.5A4 4 0 0131.2 27h9.6a4 4 0 013.7 2.5L48 38" stroke="#2E7D32" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/><rect x="21" y="38" width="30" height="9" rx="2.5" stroke="#2E7D32" strokeWidth="1.8"/><circle cx="28" cy="47" r="3.5" fill="#E8F5E9" stroke="#2E7D32" strokeWidth="1.8"/><circle cx="44" cy="47" r="3.5" fill="#E8F5E9" stroke="#2E7D32" strokeWidth="1.8"/></>
                 },
-              ]).map(({ key, label, desc, color, icon }) => {
+              ]).filter(({ key }) => koshoWhoVisible(key, aixPickerMove1219On())).map(({ key, label, desc, color, icon }) => { /* 2026-12-19 作業員W1（竹内さんの決め 187445ce・AIX_PICKER_MOVE_1219 既定 off）: 近隣の月極駐車場 は 物件について へ移す */
                 const isSuggested = suggestedKoshoMode === key;
                 return (
                 <button

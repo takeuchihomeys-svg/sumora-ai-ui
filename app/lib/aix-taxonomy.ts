@@ -15,6 +15,7 @@ import { checkSourceAxisOn, checkPathLabel, CHECK_RESULT_LINE_NOTE_BY_SOURCE } f
 import { screeningButtonEnabled, SCREENING_BUTTON } from "./aix-owner-answers-1021";
 import { aixOccupantPickerEnabled, OCCUPANT_COND_RE, OCCUPANT_TOPIC } from "./aix-occupant-picker";
 import { aixNewPickers1020Enabled, screeningPickerForBrain, NEW_CHECK_PATTERNS_1020, APPLICATION_STATUS_Q_RE, CONTRACT_TERMS_RE, RENT_NEGOTIATION_RE, ROOM_VACANCIES_Q_RE, SCREENING_CONSULT_RE, SURROUNDINGS_RE, BIKE_PARKING_RE, PROPERTY_INFO_BUTTON, PROPERTY_INFO_PICKER_LABELS } from "./aix-new-pickers";
+import { aixPickerMove1219On, nearbyParkingPath } from "./aix-picker-move-1219"; // 2026-12-19 作業員W1（staged-global の口だけ）
 
 export const AIX_BUTTON_TAXONOMY = {
   property_check_result: {
@@ -314,6 +315,10 @@ export function propertyCheckKindFor(pattern: string | null | undefined): Proper
   }
   const d = CHECK_PATTERN_DETECTORS.find((x) => x.pattern === pattern);
   if (!d) return null;
+  // 2026-12-19 作業員W1（竹内さんの決め 187445ce・AIX_PICKER_MOVE_1219 既定 off）: 近くの月極駐車場は【物件について】の中（画面と同じ言葉・送る文の型は今まで通り）
+  if (d.pattern === "nearby_parking" && aixPickerMove1219On()) {
+    return { check_pattern: d.pattern, ui_button: PROPERTY_INFO_BUTTON, topic: d.topic, note: `AIX【${PROPERTY_INFO_BUTTON}】→その他物件の事→近くの月極駐車場 を押してください（${nearbyParkingPath(true)}）: ${d.topic}（名前・距離・料金・空き）を調べた結果を顧客への報告文に変換する場面です（サブパターン: ${d.pattern}。結果報告の手打ちはNG）` };
+  }
   // 2026-10-20: 切替 off の時は 駐車場 の言葉を今まで通りに
   const topic = d.pattern === "mgmt_parking" && !aixNewPickers1020Enabled() ? "駐車場" : d.topic;
   // 2026-10-21 竹内さん C9: 審査について（ご相談）は新しいボタン【審査について】から押す（値・ui_button は今まで通り＝画面の開き方は変えない・言葉だけ）

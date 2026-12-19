@@ -14,6 +14,7 @@ import { confirmObjectFromCustomerTurn, checkPatternForConfirmTopic, isConfirmPa
 import { AIX_PICKERS } from "./aix-pickers";
 import { clientStagedOnFor } from "./client-stages";
 import { resultTopicPickOf } from "./check-result-topic"; // 2026-12-12 作業員R2（CHECK_RESULT_PICK_FROM_RESULT）
+import { aixPickerMove1219On, vacancyTopicCheckPattern } from "./aix-picker-move-1219";
 
 type Env = Record<string, string | undefined>;
 // 2026-12-11 作業員D（竹内さんの決め 12/11: YUMA の会話だけで出して画面で確かめる）: 今の会話 id も渡す＝表の yuma が画面で効く（client-stages.clientStagedOnFor）
@@ -59,7 +60,8 @@ const CHECK_PATTERN_VALUES: ReadonlySet<string> = new Set(
   (AIX_PICKERS.property_check_result?.pickers ?? []).find((p) => p.key === "check_pattern")?.options?.map((o) => o.value) ?? [],
 );
 /** 募集状況・空室・番手は 物件確認した の中の「管理会社に募集状況を聞いた」へ（checkPatternForConfirmTopic は null を返す話題） */
-const VACANCY_TOPIC_PATTERN: Readonly<Record<string, string>> = { 募集状況: "mgmt_availability", 空室: "mgmt_availability", 番手: "mgmt_application_status" };
+// 2026-12-19 作業員W1（竹内さんの決め 8ede0717・AIX_PICKER_MOVE_1219 既定 off）: on は 募集状況・空室 で 管理会社に確認した→募集状況 を開かない（ピッカー無し＝物件あった／なかった をスタッフが選ぶ）
+const vacancyTopicPattern = (topic: string): string | null => topic === "番手" ? "mgmt_application_status" : (topic === "募集状況" || topic === "空室") ? vacancyTopicCheckPattern(aixPickerMove1219On()) : null;
 
 /** 画面の aixInitCheckPattern（page.tsx の useState の型）が受け取れる値。ここに無い値は渡さない（ピッカー無しで開く） */
 // 2026-12-12 作業員R2: "unavailable"（物件なかった）を足した（AixModal の checkPattern は元から受け取れる・画面の useState の型にも足した）
@@ -84,7 +86,7 @@ export function checkResultPickOf(texts: ReadonlyArray<string | null | undefined
     const extra = RESULT_TOPIC_EXTRA.find((x) => x.re.test(t));
     // confirmObjectFromCustomerTurn は質問の形を要るので、スタッフの文には末尾に「？」を足して同じ語彙で読む（約束の【必ず】の行と同じ表）
     const o = confirmObjectFromCustomerTurn(/[？?]/.test(t) ? t : `${t}？`);
-    const main = o && !isConfirmPartyObject(o.object) ? { topic: o.object, cp: checkPatternForConfirmTopic(o.object) ?? VACANCY_TOPIC_PATTERN[o.object] ?? null } : null;
+    const main = o && !isConfirmPartyObject(o.object) ? { topic: o.object, cp: checkPatternForConfirmTopic(o.object) ?? vacancyTopicPattern(o.object) } : null;
     // 要件の表で読めない・募集状況だけの時は、結果の文の話題（床の色・家賃の交渉）を先に
     const pick = extra && (!main?.cp || main.cp === "mgmt_availability") ? { topic: extra.topic, cp: extra.cp } : main;
     if (!pick) continue;
