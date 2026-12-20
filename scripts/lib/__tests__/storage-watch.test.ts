@@ -1,7 +1,7 @@
 // 2026-12-01 作業員D: ストレージの見張り（安全の線・手順・朝の1行・毎週か空きが線を切った時）
 // 実行: npx tsx scripts/lib/__tests__/storage-watch.test.ts
 import assert from "node:assert/strict";
-import { safeOf, removeSteps, storageMorningLine, fullRunDue, NOISE_RE, VIDEO_TEMP_RE } from "../storage-watch";
+import { safeOf, removeSteps, storageMorningLine, fullRunDue, NOISE_RE, VIDEO_TEMP_RE, queueCwdNames, healthBroken } from "../storage-watch";
 
 const now = Date.parse("2026-12-01T12:00:00Z");
 const W = (o: Partial<Parameters<typeof safeOf>[0]>) => ({ name: "old-1110", branch: "feat/x", headInBranch: true, dirty: [], lastTouchMs: now - 10 * 86_400_000, sizeBytes: 80 * 1024 ** 2, ...o });
@@ -22,4 +22,14 @@ assert.equal(fullRunDue(Date.parse("2026-12-02T14:00:00Z"), 40 * 1024 ** 3), fal
 assert.equal(fullRunDue(Date.parse("2026-12-02T14:00:00Z"), 10 * 1024 ** 3), true);
 assert.ok(NOISE_RE.test("scripts/brain-exam/gate-excluded.json") && !NOISE_RE.test("app/lib/a.ts"));
 assert.ok(VIDEO_TEMP_RE.test("tmpab12cd_x") && !VIDEO_TEMP_RE.test("claude"));
+
+// 12/20 統括役: 試験の係の列の依頼が使う作業場所は消さない・本体の node_modules が崩れたら止める
+assert.deepEqual(queueCwdNames([{ cwd: "C:/Users/x/sumora-ai-ui/.claude/worktrees/w1-exam-1216" }, { cwd: "c:\\Users\\x\\sumora-ai-ui\\.claude\\worktrees\\w4-first-contact" }, { cwd: null }, {}]).sort(), ["w1-exam-1216", "w4-first-contact"]);
+const wq = { name: "w1-exam-1216", branch: "w1-x", headInBranch: true, dirty: [], lastTouchMs: 0, sizeBytes: null };
+assert.equal(safeOf(wq, { nowMs: Date.parse("2026-12-20T00:00:00Z"), openLedgerText: "", queueNames: ["w1-exam-1216"] }).safe, false);
+assert.equal(safeOf(wq, { nowMs: Date.parse("2026-12-20T00:00:00Z"), openLedgerText: "", queueNames: [] }).safe, true);
+assert.equal(healthBroken({ topLevel: 900, missing: [] }, { topLevel: 900, missing: [] }), null);
+assert.ok(healthBroken({ topLevel: 900, missing: [] }, { topLevel: 0, missing: [] }));
+assert.ok(healthBroken({ topLevel: 900, missing: [] }, { topLevel: 900, missing: ["pdfjs-dist"] }));
+assert.equal(healthBroken({ topLevel: 900, missing: ["rimraf"] }, { topLevel: 901, missing: ["rimraf"] }), null);
 console.log("storage-watch: ok");
