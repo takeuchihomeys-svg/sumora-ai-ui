@@ -25,6 +25,8 @@ import { carryLearnedShots } from "@/app/lib/learn-shots-carry";
 import { PLAYBOOK_BUILD_V } from "@/app/lib/action-playbook";
 import { rulesReviewedUpToFor, rulesVersionFor } from "@/app/lib/auto-itandi-rules";
 import { servedPlaybookRulesV } from "@/app/lib/playbook-served";
+import { newRowsSinceIso, skipRebuildNoNewRows } from "@/app/lib/learn-rebuild-new-rows";
+import { stagedOn } from "@/app/lib/switch-stage";
 
 export const dynamic = "force-dynamic";
 /**
@@ -1073,7 +1075,28 @@ export async function GET(req: NextRequest) {
   const builtRecently = guard && !!row && Date.now() - Date.parse(String(row.created_at ?? 0)) < LEARN_BUILD_MIN_GAP_MS;
   // ★ 2026-11-20: 営業時間は古い束を拡張の呼び出しで作り直さない（最新の束を返す・作り直しは 22:20 の cron と手動の refresh=1）
   const daytimeHold = stale && holdDaytimeRebuild({ hour: jstHourNow(), minute: new Date(Date.now() + 9 * 3_600_000).getUTCMinutes(), hasBundle: !!row, forceFresh });
-  if ((stale || forceFresh) && !daytimeHold && !(builtRecently && !forceFresh)) {
+  // ★ 2026-12-20 作業員W2（竹内さん「拡張ツールかなりおもい」・LEARN_BUNDLE_REBUILD_ONLY_NEW・既定 off）:
+  //   夜は30分ごとに同じ材料で作り直していた（12/18 夜 19回・同じ 312行が9回）。時間で古くても、材料が増えていなければ作らない（learn-rebuild-new-rows.ts）。
+  //   読むのは id を1行だけ（2つ・営業時間外だけ）。読めない時は今まで通り作る
+  let noNewRows = false;
+  if (stale && !!row && !forceFresh && !daytimeHold && !builtRecently && stagedOn("LEARN_BUNDLE_REBUILD_ONLY_NEW")) {
+    const sinceMotion = newRowsSinceIso(row) ?? new Date(0).toISOString();
+    const sinceAudit = newRowsSinceIso({ created_at: row.created_at }) ?? new Date(0).toISOString();
+    let newMotion: boolean | null = null;
+    let newAudit: boolean | null = null;
+    try {
+      let mq = supabase.from("human_motion_learn").select("id").gt("created_at", sinceMotion).limit(1);
+      if (scope && scope !== "all") mq = mq.eq("site", scope);
+      let aq = supabase.from("search_audits").select("id").gt("created_at", sinceAudit).limit(1);
+      if (scope && scope !== "all") aq = aq.eq("site", scope);
+      const [m, a] = await Promise.all([mq, aq]);
+      newMotion = m.error ? null : (m.data ?? []).length > 0;
+      newAudit = a.error ? null : (a.data ?? []).length > 0;
+    } catch { /* 読めない時は null＝今まで通り作る */ }
+    noNewRows = skipRebuildNoNewRows({ on: true, timeStale: stale, hasBundle: true, forceFresh, newMotion, newAudit });
+    if (noNewRows) { why = "no_new_rows_since_bundle"; console.log(JSON.stringify({ tag: "human-learn-profile:skip-no-new-rows", scope, since: sinceMotion })); }
+  }
+  if ((stale || forceFresh) && !daytimeHold && !(builtRecently && !forceFresh) && !noNewRows) {
     try {
       // ★ 2026-11-20 作業員H（11/20 10:24〜10:38 の再起動の直後に時間切れ 181回・kix1 と iad1 の箱で作り直しが重なった）:
       //   coalesce はその箱の中だけ → 作り直しは DB の印（build_leases・期限つき）で全体の中で1本だけ。

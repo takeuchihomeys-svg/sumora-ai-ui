@@ -6,6 +6,11 @@ import {
 import { closeExpiredPending } from "@/app/lib/automation-expire";
 import { claimExtVersion, claimInstallId, isMissingColumnError } from "@/app/lib/extension-snapshots";
 import { extVersionGate, cancelPendingWhilePaused } from "@/app/lib/automation-pause-gate";
+import { PENDING_PICK_COLS, shouldSweepNow, claimedCommandOut } from "@/app/lib/automation-pending-light";
+import { stagedOn } from "@/app/lib/switch-stage";
+
+// 2026-12-20 作業員W2（AUTOMATION_PENDING_LIGHT・既定 off）: 片付けを同じ実体の中で1分に1回にするための前回の時刻
+let lastSweepMs: number | null = null;
 
 export async function GET(req: NextRequest) {
   // 修正10: 共有シークレット認証（AUTOMATION_API_KEY 設定時のみ強制。未設定なら従来通り許可）
@@ -61,14 +66,20 @@ export async function GET(req: NextRequest) {
   // 修正2: サーバー側ウォッチドッグ — running のまま30分以上放置されたコマンドを pending に戻す
   // （拡張SWクラッシュ等でコマンドが永久に running のまま止まるのを防ぐ）
   // 2026-09-30 picked_up_at は拡張の心拍（/api/automation/update の heartbeat・お客様ごとの進み）で新しくなる＝動いている長い命令は戻さない
-  const staleBefore = new Date(Date.now() - 30 * 60 * 1000).toISOString();
-  const { error: staleErr } = await supabase
-    .from("automation_commands")
-    .update({ status: "pending", picked_up_at: null })
-    .eq("status", "running")
-    .lt("picked_up_at", staleBefore);
-  if (staleErr) {
-    console.warn("[automation/pending] stale-running reset error:", staleErr.message);
+  // 2026-12-20 作業員W2（AUTOMATION_PENDING_LIGHT・既定 off）: on の時は戻しと期限切れの片付けを1分に1回（automation-pending-light.ts）
+  const light = stagedOn("AUTOMATION_PENDING_LIGHT");
+  const sweep = !light || shouldSweepNow(lastSweepMs, Date.now());
+  if (sweep) lastSweepMs = Date.now();
+  if (sweep) {
+    const staleBefore = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    const { error: staleErr } = await supabase
+      .from("automation_commands")
+      .update({ status: "pending", picked_up_at: null })
+      .eq("status", "running")
+      .lt("picked_up_at", staleBefore);
+    if (staleErr) {
+      console.warn("[automation/pending] stale-running reset error:", staleErr.message);
+    }
   }
 
   // 2026-09-12 竹内方針「AIXモード」: AIX 由来（payload.source="aix"）の自動検索コマンドは、
@@ -92,12 +103,14 @@ export async function GET(req: NextRequest) {
   // 2026-12-05 閉じる決まり（3時間の AIX・自動便・web_brain／前の日の自動便）は app/lib/automation-expire.ts の1か所に移した。
   //   同じ決まりを cron（/api/cron/search-audit-sweep）からも回す（拾い手の PC が来ない間も pending を溜めない）。
   //   2026-11-14 竹内さん「日ごとにやるから前日にできていなくても持ち越さない」＝前の日の自動便はその場で閉じる（cancelled）も同じ関数の中
-  await closeExpiredPending(supabase, { nowMs, rounds: 1, logTag: "automation-pending:expire" });
+  if (sweep) await closeExpiredPending(supabase, { nowMs, rounds: 1, logTag: "automation-pending:expire" });
 
   let pendingQuery = supabase
     .from("automation_commands")
     .select("*")
     .eq("status", "pending");
+  // 細い列は文字列の型で渡す（PostgREST の型の読み取りを固定の "*" のままにする＝行の型は今まで通り）
+  if (light) pendingQuery = supabase.from("automation_commands").select((PENDING_PICK_COLS as string) as "*").eq("status", "pending");
   const sourceFilter = pendingSourceOrFilter({ aix: aixMode, brain: brainMode });
   if (sourceFilter) pendingQuery = pendingQuery.or(sourceFilter);
   // 2026-09-27: not_before（自動便の開始時刻）より前の物は渡さない。古い順に見て、今渡してよい最初の1件
@@ -151,5 +164,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ command: null });
   }
 
+  // 2026-12-20 作業員W2: 細い列で選んだ時は、拾った行（update().select() の全部の列）に重ねて返す＝拡張に届く中身は今まで通り
+  if (light) return NextResponse.json({ command: claimedCommandOut(cmd as unknown as Record<string, unknown>, (claimed[0] ?? null) as Record<string, unknown> | null) });
   return NextResponse.json({ command: { ...cmd, status: "running" } });
 }

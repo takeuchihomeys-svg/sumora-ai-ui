@@ -506,6 +506,12 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CHECK_SOURCE_AXIS", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さんの決め・出所で選ぶ）: 確かめた結果のボタン→ピッカーを情報の出所（募集の確認・資料・管理会社）で選ぶ（check-source.ts・brain-check-pattern・判断の手本・LINE の1行・globalThis.__switchStagedOn の口）
   { name: "RESULT_NOW_READY_LINE", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さん e97d7467「営業時間も見る」）: 今すぐ結果を出せるかの事実の1行（管理会社の営業時間・台帳の候補・資料の空き）（result-now-ready.ts・材料だけ・決め打ちにしない）
   { name: "DOC_FACT_AIX", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さん ebf25577「資料の事実は全部 AIX」・79d3d6ca 退役）: 資料に答えがある番を返信にしていた4か所（confirm_topic/contract_terms_in_material）を AIX【物件確認した→物件について】へ（印 +doc_fact_aix・check-source.ts・globalThis.__switchStagedOn の口）
+  { name: "LEARN_BUNDLE_REBUILD_ONLY_NEW", defaultStage: { kind: "off" } }, // 2026-12-20 W2（竹内さん「拡張ツールかなりおもい」）: 学びの束は時間で古くても、前の束より後に動きの記録・監査が無ければ作り直さない（夜の30分ごとの作り直し 19回/晩・learn-rebuild-new-rows.ts）
+  { name: "LEARN_SUPERVISOR_THINK_NO_FRESH", defaultStage: { kind: "off" } }, // 2026-12-20 W2: supervisor-think の cron が ?fresh=1 で 22:20 の広い束（30日）を狭い3日の束で上書きしていた（12/19 id 3173→3174）→ 今ある束を読む
+  { name: "SUPERVISOR_PRO_PROMPT_ORDER", defaultStage: { kind: "off" } }, // 2026-12-20 W2（竹内さん「プロンプトキャッシュ」）: 統括 Pro の材料を変わりにくい物→変わる物の並びに・lead を後ろに（当たり 41%→60% 以上の目安・supervisor-pro-cache.ts）
+  { name: "SUPERVISOR_PRO_REUSE_SAME", defaultStage: { kind: "off" } }, // 2026-12-20 W2: 統括 Pro の材料の hash が12時間以内の前回と同じなら呼ばずに前の答え（meeting.pro_cache）を使う
+  { name: "JUDGE_PARALLEL_LOAD", defaultStage: { kind: "off" } }, // 2026-12-20 W2（統括役の頼み）: /api/property-brain/judge のお客様ごとの材料（約10本・順番で 4.4〜8.9秒）を同時に読み・同じお客様は60秒控え（送った物件と条件の行は毎回・judge-parallel-load.ts）
+  { name: "AUTOMATION_PENDING_LIGHT", defaultStage: { kind: "off" } }, // 2026-12-20 W2: /api/automation/pending の候補を選ぶ列だけ読む・戻しと期限切れの片付けを1分に1回（automation-pending-light.ts）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
