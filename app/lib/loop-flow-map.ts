@@ -159,7 +159,7 @@ export const LOOP_FLOW_NODES: ReadonlyArray<FlowNode> = [
         evidence: { file: "page-script.js", token: "axlx_reset_fired" },
       },
     ],
-    note: "最初のお客さんと前客リセット済みの客は入れる前に押さない（first_customer_no_reset）。時間の鎖（正本・LOOP_WAITS）: 押す→reset_settle 30〜34秒→reset_empty_check 20〜30秒→reset_done_gap 20秒→api_reload→api_reload_gap 20秒→入れる。1段だけ変えると前後の待ち・邪魔しない窓・手順書の文が全部ずれるので地図の LOOP_WAITS から直す",
+    note: "最初のお客さんと前客リセット済みの客は入れる前に押さない（first_customer_no_reset）。時間の鎖（正本・LOOP_WAITS）: 押す→reset_settle 30〜34秒→reset_empty_check 20〜30秒→reset_done_gap 20秒→api_reload→api_reload_gap 20秒→入れる（2.8.377: 直前90秒以内に reset_done_gap が済み・タブの読み直しが無ければ api_reload_gap は重ねない＝1つの20秒にまとめる）。1段だけ変えると前後の待ち・邪魔しない窓・手順書の文が全部ずれるので地図の LOOP_WAITS から直す",
   },
   {
     id: "api_reload",
@@ -169,7 +169,7 @@ export const LOOP_FLOW_NODES: ReadonlyArray<FlowNode> = [
     next: ["fill", "b_api_skip", "b_tier2"],
     evidence: { file: "background.js", token: "_refreshCustomerBeforeSearch" },
     audit: ["customer_api_reload", "api_reload_gap"],
-    note: "読めなければ古い条件では検索せずこの客を飛ばす（2.8.318）。読めたら20秒あけてから入れる（api_reload_gap・2026-11-27）。第2希望の時も次客へ移る時と同じ読み直し→1つずつ入れる",
+    note: "読めなければ古い条件では検索せずこの客を飛ばす（2.8.318）。読めたら20秒あけてから入れる（api_reload_gap・2026-11-27）。ただし直前90秒以内に空確認後の20秒（reset_done_gap）が済み、その後タブを読み直していなければ重ねずにすぐ入れる（API読み直しは画面を触らない・2.8.377・2026-12-20 竹内さん）。最初のお客さん・タブの読み直し後・やり直しは20秒あける。第2希望の時も次客へ移る時と同じ読み直し→1つずつ入れる",
   },
   {
     id: "fill",
@@ -504,7 +504,7 @@ export const LOOP_FLOW_NODES: ReadonlyArray<FlowNode> = [
     kind: "join",
     label: "客完了→リセットして次へ（第2希望があれば同じ流れでもう1回）",
     playbook:
-      "送付が終わった合図のあと20秒あけてから、リセットを押す。リセットからの流れは同じ：リセット→30〜34秒落ち着かせる（reset_settle）→20〜30秒かけて空を確かめる（reset_empty_check）→20秒あけて条件をAPIから読み直す（reset_done_gap）→20秒あけて入れる（api_reload_gap）→検索。第2希望の段があり、この客ではまだ第2希望を検索していなければ、次のお客さんへ移らず同じ流れで第2希望を入れてから、また客完了へ（そのあとは次のお客さんへ）。作業が1つ終わったら、次の作業へ行く前に時間をあける（止まりやすいため）。「空とみなして次へ」は使わない（2026-11-27）。待ちの秒数の正本は LOOP_WAITS（1つずらすと前後の段・枠の⏳・決まりの文が全部ずれる）",
+      "送付が終わった合図のあと20秒あけてから、リセットを押す。リセットからの流れは同じ：リセット→30〜34秒落ち着かせる（reset_settle）→20〜30秒かけて空を確かめる（reset_empty_check）→20秒あけて条件をAPIから読み直す（reset_done_gap）→すぐ入れる（API読み直しは画面を触らないので、reset_done_gap の20秒にまとめて api_reload_gap は重ねない・2.8.377）→検索。第2希望の段があり、この客ではまだ第2希望を検索していなければ、次のお客さんへ移らず同じ流れで第2希望を入れてから、また客完了へ（そのあとは次のお客さんへ）。作業が1つ終わったら、次の作業へ行く前に時間をあける（止まりやすいため）。「空とみなして次へ」は使わない（2026-11-27）。待ちの秒数の正本は LOOP_WAITS（1つずらすと前後の段・枠の⏳・決まりの文が全部ずれる）",
     next: ["reset_front"],
     evidence: { file: "bulk-dl.js", token: "_sendBatchDone" },
     audit: ["post_send_clear", "handoff_loop", "reset_gap"],

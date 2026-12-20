@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-20 **拡張 2.8.377 空確認後の20秒と読み直し後の20秒を1つにまとめる（APIの番を約20秒短く）**
+
+- **竹内さん**: 「格調ツールのAPI動かすときおもすぎつようになっているのかな　ここ改善する方法あるのかな」→ 選択『まとめてよい（20秒の待ちのあいだに API を読む）』。設計知見 P1 に【決定】で記録。
+- **実測（読むだけ）**: `/api/property-customers?id=` は1人 2.4〜3.8秒（6回）。監査の `api_reload_gap` は20.2秒。空確認〜入れる前で約43秒のうち実処理は約3秒、残りは `reset_done_gap` 20秒＋`api_reload_gap` 20秒の決まった待ち。API読み直しはリアプロの画面を触らない。
+- **層**: handoff_next（reset_done_gap → api_reload → 入れる）。2つの待ちの間は kick と API だけ（画面の操作は `_ensureRealproTab` のタブ読み直しだけ＝その時は20秒あける）。
+- **直し（background.js）**: `_postSendClearOrReset` が done_gap を終えた時刻を `_doneGapEndedAt` に残す。`_ensureRealproTab` がタブを読み直したら `_realproTabReloadedAt`。`_batchAutofill` で、リアプロかつ `_apiGapMergedIntoDoneGap()`（done_gap が90秒以内・その後タブ読み直し無し）なら `api_reload_gap` を待たずに監査へ「空確認後の20秒にまとめた」を残し、枠は `_bulkWaitShow("api_reload_gap", 0)` で「入れる」へ進める。それ以外（最初のお客さん・タブ読み直し後・再開・ITANDI）は今まで通り20秒。1回の done_gap は1回の入力だけ（使ったら 0）。読み直し失敗の時は消さない。裏が起き直すと 0＝20秒あける側。
+- **正本の文**: `loop-flow-map.ts`（reset と api_reload の補足・客完了の文）、`auto-procedure-rules.ts`（reset_replaces_clear・next_customer_api_reload）、`action-playbook.ts`（リアプロの⑤）。LOOP_WAITS の秒数は変えていない（待つ時は20秒）。ITANDI の切り替え手順は変えていない。
+- **試験**: `api-gap-merge-v28377.test.js`（判定を取り出して動かす：最初の客・5秒前・90秒過ぎ・タブ読み直し後・前）。最新改善ゲート `api_gap_merge` に追加。
+- **残り**: API 自体の無駄（会話を全件読む・同じ材料を2回読む・順番に読む）は `app/api/property-customers` 側＝Claude Code の担当。本番の Vercel は 2.8.341 のまま（main 未取り込み）。Chrome 再読込→自動2客で監査に「まとめた」が出るまで反映済みと言わない。
+
 ## 2026-12-20 **拡張 2.8.376（コミット前の点検）枠の「いま」の手書きを地図の言葉に戻す**
 - コミット前の点検 `panel-from-flow-map.test.ts` が止めた。`bulk-dl.js` に 2.8.360 などで手書きした「リセットを押す最中」が3か所、「条件を入れている最中」が1か所、「物件取得最中」（予備の文字）が1か所あった。どれも `_panelWord("reset"|"fill"|"list","now")` に置き換えた（地図の panel が正本）。動きは同じ。
 - 試験: panel-from-flow-map／zero-to-reset-press-v28360／timeout-reset-empty-now-v28371／2.8.376 の3本 → 緑。

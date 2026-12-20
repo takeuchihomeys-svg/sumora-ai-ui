@@ -157,6 +157,12 @@ export const LATEST_IMPROVE_GATES: readonly LatestImproveGate[] = [
     path: "tests/chrome-extension/stop-reset-verify-empty-v28376.test.js",
   },
   {
+    id: "api_gap_merge",
+    why: "空確認後の20秒と読み直し後の20秒を1つにまとめる（タブの読み直し後・最初の客・90秒過ぎは20秒・2.8.377）",
+    kind: "node",
+    path: "tests/chrome-extension/api-gap-merge-v28377.test.js",
+  },
+  {
     id: "panel_now_closure",
     why: "いま書き手・潰し手・待ち表の閉じ",
     kind: "node",

@@ -266,7 +266,7 @@ export const PLAYBOOK_EXTRA_GUIDES: ReadonlyArray<PlaybookExtraGuide> = [
       `②左の「リセット」ボタン（${RESET_BUTTON_SIZE}）を人が押す形で押す（値は直接書き換えない）。${RESET_PRESS_WAIT_TEXT}`,
       `③ページの読み直しを待ち、${RESET_AFTER_PRESS_CHAIN}（秒数の正本は LOOP_WAITS・竹内さん「もっと20から30まつ」）`,
       "④空と読めたら完了（reset_settled・空を確認）。空とみなして次へは進まない（2.8.327）。完了したら20秒あけてから次の手へ（reset_done_gap）。リセットは各客の送付のあと1回が基本（最初のお客さん・前客のリセットが済んだ客は、入れる前にも押さない＝first_customer_no_reset）",
-      "⑤20秒あけてから次客の条件を拡張ツールのAPIから読み直し（古い手元のコピーは使わない・失敗は2秒・4秒あけて最大3回・customer_api_reload）、読み直したあと20秒あけて空のフォームへ入れる（api_reload_gap・next_customer_api_reload）",
+      "⑤20秒あけてから次客の条件を拡張ツールのAPIから読み直し（古い手元のコピーは使わない・失敗は2秒・4秒あけて最大3回・customer_api_reload）、読み直したら空のフォームへ入れる（next_customer_api_reload）。読み直しは画面を触らないので⑤の前の20秒にまとめ、api_reload_gap は重ねない（2.8.377）。最初のお客さん・タブを読み直した後は20秒あけて入れる（api_reload_gap）",
       `⑥空と読めなかった時（押せない・残りが見える）だけ保険：さらに60〜90秒待つ→スクショを撮る→画面を読む（残り・小窓・読み込み中）→空ならそこで完了（reset_stuck_recovered）。まだ残っていればリセットをもう1回だけ押し、${RESET_AFTER_PRESS_CHAIN}（reset_retry_insurance）。それでも空を確かめられなければ止める（次のお客さんへ進まない・従来の1つずつ外しへ行かない・reset_stop）`,
     ],
     rules: [...new Set(["reset_replaces_clear", "reset_between_customers", "reset_empty_is_enough", "first_customer_no_reset", "next_customer_api_reload", "reset_retry_insurance", "clear_single_owner", "clear_detail_grasp", "clear_then_fill_gate", "reset_press_late_grasp", ...AUTO_RULES.filter((r) => r.scene === "clear" && !RETIRED_ONE_BY_ONE.has(r.id)).map((r) => r.id)])],

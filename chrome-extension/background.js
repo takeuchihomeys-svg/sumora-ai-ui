@@ -11010,7 +11010,20 @@ async function _batchAutofill(customer, site, isWide, opts, auditRun) { // opts:
   var _rlFail = _lastCustomerReload;
   var _rlFailed = !!(_rlFail && !_rlFail.ok && customer && customer.id != null && String(_rlFail.cid) === String(customer.id));
   // ★ 2026-11-27 竹内さん「作業ごとに完了してから20秒あける」: 読み直しが済んだら、20秒あけてから入れる（api_reload_gap）
-  if (!_rlFailed) await _gapBeforeNext(customer && customer.id, null, "api_reload_gap", 20000);
+  // ★ 2.8.377: 直前の reset_done_gap（20秒）にまとめられる時は重ねない（_apiGapMergedIntoDoneGap）
+  if (!_rlFailed) {
+    if (site === "realnetpro" && _apiGapMergedIntoDoneGap()) {
+      try {
+        var _ridMg = (auditRun && auditRun.runId) || _auditOpenRunId(String(customer && customer.id), "realpro");
+        if (_ridMg) _auditStep(_ridMg, "api_reload_gap", "空確認後の20秒（reset_done_gap）にまとめた→待たずに入れる（" + Math.round((Date.now() - _doneGapEndedAt) / 1000) + "秒前に済み）");
+      } catch (_) {}
+      try { _bulkWaitShow("api_reload_gap", 0); } catch (_) {}
+    } else {
+      await _gapBeforeNext(customer && customer.id, null, "api_reload_gap", 20000);
+    }
+    // 1回の done_gap は次の入力1回分だけ（入力が画面を触るので、次の客で使い回さない）
+    _doneGapEndedAt = 0;
+  }
   if (_rlFailed) {
     try {
       if (auditRun && auditRun.runId) _auditStep(auditRun.runId, "customer_api_reload", ("API読み直し失敗→このお客さんは飛ばす（古い条件では検索しない・" + String(_rlFail.why || "-").slice(0, 40) + "・" + _rlFail.tries + "回）").slice(0, 120));
@@ -12194,6 +12207,7 @@ async function _ensureRealproTab(tab, auditRun, why, customerId, lastKnownUrl) {
     : "main.php へ移る";
   console.warn("[batchAutofill] リアプロのタブを読み直します: " + reason + "／" + howJa + (probe.err ? "（" + probe.err + "）" : "") + " url=" + String(probe.url || recover.url || "").slice(0, 80));
   _auditStep(runId, "tab_reload", (G ? G.reasonJa(reason) : reason) + "／" + howJa + (probe.err ? " / " + probe.err : ""));
+  _realproTabReloadedAt = Date.now();
   if (probe.gone) {
     tab = await chrome.tabs.create({ url: recover.url || "https://www.realnetpro.com/main.php", active: false });
   } else if (recover.method === "reload") {
@@ -13272,8 +13286,28 @@ async function _postSendClearOrReset(customerId, auditRunId) {
   await _gapBeforeNext(customerId, auditRunId, "reset_gap", 20000);
   var rr = null;
   try { rr = await _resetWithInsurance(customerId, auditRunId, "post_send_clear"); } catch (_) { rr = { ok: false, why: "reset_exception" }; }
-  if (rr && rr.ok) await _gapBeforeNext(customerId, auditRunId, "reset_done_gap", 20000);
+  if (rr && rr.ok) {
+    await _gapBeforeNext(customerId, auditRunId, "reset_done_gap", 20000);
+    _doneGapEndedAt = Date.now();
+  }
   return rr;
+}
+/**
+ * ★ 2.8.377 竹内さん（2026-12-20「APIを動かす時が重い」→「20秒の待ちを1つにまとめてよい」）:
+ *   API読み直しは画面を触らない。空確認後の20秒（reset_done_gap）が直前に済み、その後タブを読み直していなければ、
+ *   読み直し後の20秒（api_reload_gap）は重ねない（画面の操作の間は reset_done_gap の20秒で満たしている）。
+ *   最初のお客さん・タブを読み直した後・done_gap から90秒を過ぎた時（再開・やり直し）は今まで通り20秒あける。
+ *   裏が起き直すと 0 に戻る＝20秒あける側へ倒れる。
+ */
+var _doneGapEndedAt = 0;
+var _realproTabReloadedAt = 0;
+var API_GAP_MERGE_WITHIN_MS = 90000;
+function _apiGapMergedIntoDoneGap(now) {
+  var t = Number(now) || Date.now();
+  if (!_doneGapEndedAt) return false;
+  if (t - _doneGapEndedAt > API_GAP_MERGE_WITHIN_MS) return false;
+  if (_realproTabReloadedAt && _realproTabReloadedAt >= _doneGapEndedAt) return false;
+  return true;
 }
 /**
  * ★ 2026-11-27 竹内さん「作業ごとに完了してから時間をあける（手順書完了から時間をあけないと止まりやすい）」:
