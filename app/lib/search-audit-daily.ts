@@ -6,6 +6,7 @@
 //   YUMA のテストの記録を人が読んで初めて見つけた。同じ物を毎日決まった形で数えて出す。
 //   ここは数えるだけ（LLM なし）。原因の見立て・直しの案は次の段（週のまとめ・人の確認）。
 import type { AuditCheck } from "./search-audit-check";
+import { isLoopLost, loopLostSeparateOn } from "./audit-loop-lost";
 
 export type DailyAuditRow = {
   created_at: string;
@@ -30,6 +31,8 @@ export type DailyDigest = {
   owner_mismatch: number;
   login_expired: number;
   plan_dropped: number;
+  /** 2026-12-20 裏（SW）が落ちて一括ループが途切れた回（LOOP_LOST_SEPARATE が on の時だけ数える・失敗にも完走にも入れない） */
+  loop_lost: number;
   versions: Array<{ version: string; runs: number }>;
   alerts: string[];
 };
@@ -40,6 +43,8 @@ const MODE_JA: Record<string, string> = { ward: "区", station: "駅", both: "�
 /** 失敗した回か（人が止めた回は失敗に数えない） */
 export function isFailedRun(r: DailyAuditRow): boolean {
   if (r.error_kind === "stopped") return false;
+  // 2026-12-20 裏が落ちた回（loop_lost）は別に数える（スイッチ on の時だけ・off は今まで通り失敗）
+  if (isLoopLost(r) && loopLostSeparateOn()) return false;
   return !!(r.error && String(r.error).trim()) || r.status === "abandoned";
 }
 
@@ -69,7 +74,8 @@ export function buildDailyDigest(rows: ReadonlyArray<DailyAuditRow>): DailyDiges
   const groups = new Map<string, { site: string; mode: string; runs: number; failed: number; mins: number[]; errs: Map<string, number> }>();
   const causes = new Map<string, { title: string; count: number }>();
   const versions = new Map<string, number>();
-  let failed = 0, doubleFill = 0, ownerMismatch = 0, loginExpired = 0, planDropped = 0;
+  let failed = 0, doubleFill = 0, ownerMismatch = 0, loginExpired = 0, planDropped = 0, loopLost = 0;
+  const loopSep = loopLostSeparateOn();
   for (const r of rows) {
     const site = String(r.site ?? "?"), mode = String(r.area_mode ?? "-");
     const key = `${site}:${mode}`;
@@ -77,6 +83,7 @@ export function buildDailyDigest(rows: ReadonlyArray<DailyAuditRow>): DailyDiges
     const isGhost = (r.checks ?? []).some((c) => c.code === "DOUBLE_FILL");
     if (isGhost) { doubleFill++; continue; } // 幽霊の行（同じ自動入力の2本目）は回数に入れない
     g.runs++;
+    if (loopSep && isLoopLost(r)) loopLost++;
     if (isFailedRun(r)) {
       failed++; g.failed++;
       const l = errorLabel(r.error);
@@ -114,6 +121,7 @@ export function buildDailyDigest(rows: ReadonlyArray<DailyAuditRow>): DailyDiges
   }
   if (ownerMismatch > 0) alerts.push(`物件の付け先が別のお客様になりかけた回が ${ownerMismatch}回（送っていない）`);
   if (planDropped > 0) alerts.push(`間取りが入らないまま検索した回が ${planDropped}回（条件の合わない物件を取った疑い・拡張 v2.5.50 からは検索の前に止める）`);
+  if (loopLost > 0) alerts.push(`拡張の裏が落ちて一括が途切れた回が ${loopLost}回（完走にも失敗にも数えていない・リアプロの重さで裏が止まった疑い）`);
   if (doubleFill > 0) alerts.push(`同じ自動入力が2本走った回が ${doubleFill}回（拡張が v2.5.48 より前の PC）`);
   if (loginExpired >= 2) alerts.push(`検索の画面でない（ログイン切れ等）で飛ばした回が ${loginExpired}回`);
   if (versionList.length > 1) {
@@ -121,13 +129,13 @@ export function buildDailyDigest(rows: ReadonlyArray<DailyAuditRow>): DailyDiges
     const old = versionList.filter((v) => verLt(v.version, newest));
     if (old.length) alerts.push(`古い版の拡張で動いた回がある（最新 ${newest}・${old.map((v) => `${v.version} が${v.runs}回`).join("、")}）＝その PC の再読み込みが要る`);
   }
-  return { runs, failed, groups: groupList, bad_causes: badCauses, double_fill: doubleFill, owner_mismatch: ownerMismatch, login_expired: loginExpired, plan_dropped: planDropped, versions: versionList, alerts };
+  return { runs, failed, groups: groupList, bad_causes: badCauses, double_fill: doubleFill, owner_mismatch: ownerMismatch, login_expired: loginExpired, plan_dropped: planDropped, loop_lost: loopLost, versions: versionList, alerts };
 }
 
 /** 人が読む形（AIXツールの画面・スクリプトの出力） */
 export function digestLines(d: DailyDigest): string[] {
   const L: string[] = [];
-  L.push(`検索 ${d.runs}回（失敗 ${d.failed}回）`);
+  L.push(`検索 ${d.runs}回（失敗 ${d.failed}回${d.loop_lost ? `・裏が落ちて途切れた ${d.loop_lost}回` : ""}）`);
   if (d.alerts.length) { L.push("■ 知らせる事"); for (const a of d.alerts) L.push(`・${a}`); } else L.push("■ 知らせる事はありません");
   L.push("■ サイト×探し方");
   for (const g of d.groups) L.push(`・${SITE_JA[g.site] ?? g.site}／${MODE_JA[g.mode] ?? g.mode}: ${g.runs}回・失敗 ${g.failed}回${g.avg_min != null ? `・平均 ${g.avg_min}分` : ""}${g.top_error ? `・多い理由: ${g.top_error}` : ""}`);

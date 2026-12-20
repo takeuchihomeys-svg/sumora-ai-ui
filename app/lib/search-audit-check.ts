@@ -23,6 +23,7 @@ import { buildSentRoomIndex, isSentRoom } from "./sent-room-match";
 import { SEARCH_MAX_PAGES } from "./auto-search-schedule";
 import { ownerStepsFrom } from "./pickup-owner";
 import { siteKeyOf } from "./site-key";
+import { isLoopLost, loopLostSeparateOn, loopLostVerdict } from "./audit-loop-lost";
 
 export type AuditSeverity = "ok" | "warn" | "bad";
 export type AuditSite = "realpro" | "itandi" | "reins";
@@ -36,7 +37,9 @@ export type CheckCode =
   // 2026-09-30 v2.5.48 同じ自動入力が2本走った（一括の行の直後の trigger=single＝幽霊の行・search-audit-ghost.ts）
   | "DOUBLE_FILL"
   // 2026-09-30 v2.5.49 物件の付け先が検索している回のお客様と違った（送らなかった）／見出しの名前が違った（pickup-owner.ts）
-  | "OWNER_MISMATCH" | `ERROR_${string}`;
+  | "OWNER_MISMATCH"
+  // 2026-12-20 拡張 2.8.379 裏（SW）が落ちて一括ループが途切れた回（audit-loop-lost.ts・LOOP_LOST_SEPARATE が on の時だけ付く）
+  | "LOOP_LOST" | `ERROR_${string}`;
 
 export type AuditCheck = {
   code: CheckCode;
@@ -258,7 +261,7 @@ const SEV_RANK: Record<AuditSeverity, number> = { ok: 0, warn: 1, bad: 2 };
 const CODE_ORDER: string[] = [
   "STALLED", "ERROR_", "UI_NOT_FOUND", "STATION_MISSING", "ROUTE_MISSING", "AREA_UNRESOLVED", "LOCATION_MODE",
   "CONDITION_STALE", "RENT_MISMATCH", "FLOOR_PLAN_DROPPED", "CONDITION_DRIFT", "UPDATE_DAYS", "CONDITION_MISREAD", "RESET_FAILED", "ZERO_UNCONFIRMED",
-  "SENT_LT_READ", "ZERO_CONFIRMED", "ITANDI_GUARD", "SENT_SELECTED",
+  "SENT_LT_READ", "ZERO_CONFIRMED", "ITANDI_GUARD", "SENT_SELECTED", "LOOP_LOST",
 ];
 
 function codeRank(code: string): number {
@@ -463,6 +466,17 @@ export function runSearchAuditChecks(a: AuditInput, nowMs: number = Date.now()):
     } else if (own.nameDrift.length > 0) {
       add("OWNER_MISMATCH", "warn", `owner_name_drift:${siteKey}`, `見出しのお客様の名前がずれていた（${own.nameDrift.length}回・直して送った）`, own.nameDrift[0]);
     }
+  }
+
+  // ── 2026-12-20 裏が落ちて一括ループが途切れた回（error_kind=loop_lost・拡張 2.8.379）──
+  //   LOOP_LOST_SEPARATE が on: 完走でも止まりでもない別の数え方。札は LOOP_LOST（warn・見立てを頼まない）だけ。
+  //   途中で切れた回の入力の札（駅が入らない等）は付けない（切れたせいの誤報になる）。付け先のずれ・2本目の札は本物なので残す。
+  if (isLoopLost(a) && loopLostSeparateOn()) {
+    const lv = loopLostVerdict(siteKey, a.steps, a.error);
+    for (const x of lv.checks) add(x.code, x.severity, x.cause_key, x.title, x.detail);
+    const sev: AuditSeverity = checks.some((x) => x.severity === "bad") ? "bad" : "warn";
+    const top = checks.find((x) => x.severity === "bad")?.cause_key ?? lv.cause_key;
+    return { checks, severity: sev, cause_key: top, cause_keys: Array.from(new Set(checks.map((x) => x.cause_key))).slice(0, 10), zero: false };
   }
 
   // ── 止まった・失敗した ──
@@ -879,6 +893,7 @@ export function causeTitle(causeKey: string): string {
     case "double_fill": return `${siteJa}: 同じ自動入力が2本走った（古い版の拡張）`;
     case "itandi_guard": return `${siteJa}: 条件が効いていない検索（${a === "ext" ? "拡張側" : a === "site" ? "ITANDI 側" : "判断つかず"}・${b === "fixed" ? "入れ直しで直った" : b === "unfixed" ? "直らず見送り" : "入れ直していない"}）`;
     case "stalled": return `${siteJa}: 途中で止まった（${a}）`;
+    case "loop_lost": return `${siteJa}: 拡張の裏が落ちて一括が途切れた（最後の段 ${a ?? "-"}）`;
     case "error": return a === "not_logged_in" ? `${siteJa}: ログインしていない` : `${siteJa}: 失敗（${a}）`;
     // 2026-09-29 見張りの週のまとめの提案（screen-watch-server.weeklyScreenWatch）。形は watch_rule:<規則>／decision:commute_missing:<目的の駅>
     case "watch_rule": return `見張りの規則の見直し（誤警報が多い: ${site}）`;

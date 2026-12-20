@@ -10,7 +10,7 @@ import { searchRentMinOf, type CustomerLike } from "@/app/lib/property-brain";
 import { CLEAR_MANUAL_UPDATE_DAYS } from "@/app/lib/search-update-days";
 import { FOCUS_TTL_MS } from "@/app/lib/search-focus";
 import { areaModeForApi } from "@/app/lib/area-note-fresh";
-import { parseListPage, convLatestMap, orderIdsByActivity, slicePage, lastActivityMs, type ActivityRow } from "@/app/lib/customer-list-page";
+import { parseListPage, convLatestMap, orderIdsByActivity, slicePage, lastActivityMs, parentConvIdsToFetch, type ActivityRow } from "@/app/lib/customer-list-page";
 import { storeDesiredAreaStationsFor, desiredAreaStationsOnFor, storeFloorPlanColumnFor } from "@/app/lib/desired-area-stations-server";
 
 // 条件変更履歴の追跡対象フィールド（condition-history.ts の TRACKED と同一）
@@ -227,12 +227,14 @@ export async function GET(req: NextRequest) {
   const pcQuery = singleId
     ? supabase.from("property_customers").select("*").eq("id", singleId)
     : supabase.from("property_customers").select(listView ? await listColumns() : "*").or("status.is.null,status.neq.merged").order("updated_at", { ascending: false }); // 2026-12-09 作業員D（竹内さんの決め 12/09）: 写しの行（status merged・customer-merged.ts）は外す
-  const [{ data: rawData, error }, { data: convData }, focusRows] = await Promise.all([
+  // 2026-12-20 作業員W2（CUSTOMER_ID_CONV_NARROW 既定 off）: ?id= の1人の時、結んだ会話を全部（2.4〜4.8秒）読まずに本人と親の分だけ読む（応答の形は同じ）
+  const narrowConv = !!singleId && stagedOn("CUSTOMER_ID_CONV_NARROW");
+  const convCols = listView ? LIST_CONV_COLS : "id, property_customer_id, last_message, last_sender, updated_at, account, status, profile_image_url, customer_name, is_hot, is_flagged";
+  const [{ data: rawData, error }, { data: convData0 }, focusRows] = await Promise.all([
     pcQuery,
-    supabase
-      .from("conversations")
-      .select(listView ? LIST_CONV_COLS : "id, property_customer_id, last_message, last_sender, updated_at, account, status, profile_image_url, customer_name, is_hot, is_flagged")
-      .not("property_customer_id", "is", null),
+    narrowConv
+      ? supabase.from("conversations").select(convCols).eq("property_customer_id", singleId as string)
+      : supabase.from("conversations").select(convCols).not("property_customer_id", "is", null),
     loadFocusRows(singleId ? [singleId] : null),
   ]);
   const focusMap = toFocusMap(focusRows);
@@ -240,6 +242,14 @@ export async function GET(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   const data = (rawData ?? []) as unknown as PcRow[];
+  let convData = convData0;
+  if (narrowConv) {
+    const parents = parentConvIdsToFetch(data, [singleId as string]);
+    if (parents.length) {
+      const { data: pConv } = await supabase.from("conversations").select(convCols).in("property_customer_id", parents);
+      convData = [...((convData0 ?? []) as unknown[]), ...((pConv ?? []) as unknown[])] as typeof convData0;
+    }
+  }
   const convMap = new Map(((convData ?? []) as unknown as ConvRow[]).map((c) => [c.property_customer_id, c]));
   const acctMap = toAccountsMap((convData ?? []) as unknown as ConvRow[]);
   if (listView) {

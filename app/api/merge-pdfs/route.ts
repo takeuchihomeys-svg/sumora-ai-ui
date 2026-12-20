@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PDFDocument } from "pdf-lib";
+import { createMergePdfsTimer } from "@/app/lib/merge-pdfs-timing";
 import { supabase } from "@/app/lib/supabase-server";
 // 2026-09-25: Anthropic の import を外した（🌟 の Claude Haiku への切り替えを外し、このルートは Claude を呼ばない）
 // 2026-09-21 竹内「一度共有した物件を除いてLINEに送ることが出来ればかなり質高くなる」
@@ -237,6 +238,8 @@ async function fetchPdfAsBase64(url: string, cookieStr: string): Promise<string>
 }
 
 export async function POST(req: NextRequest) {
+  // 2026-12-20 時間の内訳（資料の取得／束ね／置き場／🌟／LINE／記録）を1行のログと応答の timing_ms に（記録だけ・応答の順は変えない）
+  const timer = createMergePdfsTimer();
   try {
     const body = await req.json() as {
       pdf_data?: string[];
@@ -309,7 +312,7 @@ export async function POST(req: NextRequest) {
         //   「The operation was aborted due to timeout」→ 拡張は「セッション切れ」の案内を出し、その束の物件が欠けた。
         //   → 時間切れの1件だけ1回やり直し、それでも取れない物件はこの束から外して残りを送る（外した物件は LINE の本文の最後に出す）。
         //   セッション切れ（HTML が返る）・HTTP エラーは今まで通り止める（再ログインの案内が要る）。全件が時間切れの時も止める。
-        const settled = await Promise.all(pdf_urls.map((url) => fetchPdfRetryOnTimeout(url, cookie_str ?? "")));
+        const settled = await timer.time("fetch_pdfs", () => Promise.all(pdf_urls!.map((url) => fetchPdfRetryOnTimeout(url, cookie_str ?? ""))));
         const failed = settled.map((b, i) => (b === null ? i : -1)).filter((i) => i >= 0);
         if (failed.length === settled.length) throw new Error("The operation was aborted due to timeout（資料の取得が全件時間切れ・やり直しも失敗）");
         if (failed.length > 0) {
@@ -449,7 +452,8 @@ export async function POST(req: NextRequest) {
         await pushLineMessage(groupId, `${nameWithSan} 物件（${site === "itandi" ? "itandi" : "リアプロ"}）\n今回の候補はすべて送付済みでした。\n${excludedNotice}`)
           .catch((e) => console.warn("[merge-pdfs] 全件送付済みの通知に失敗:", e));
       }
-      return NextResponse.json({ ok: true, line_sent: true, all_already_sent: true, excluded: excludedNotice, excluded_count: excludedCount });
+      console.log(timer.line({ outcome: "all_already_sent" }));
+      return NextResponse.json({ ok: true, line_sent: true, all_already_sent: true, excluded: excludedNotice, excluded_count: excludedCount, timing_ms: timer.snapshot() });
     }
 
     // PDF データを収集（名前の無い説明文のために先に取った時は取り直さない）
@@ -461,6 +465,7 @@ export async function POST(req: NextRequest) {
     }
 
     // PDFを結合
+    const tMerge = Date.now();
     const merged = await PDFDocument.create();
     for (const b64 of pdfBase64List) {
       const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
@@ -479,6 +484,7 @@ export async function POST(req: NextRequest) {
     }
 
     const mergedBytes = await merged.save();
+    timer.add("merge", Date.now() - tMerge);
     const base64Result = Buffer.from(mergedBytes).toString("base64");
     const today = new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo" }).replace(/\//g, "-");
     // タイムスタンプで一意なファイル名にしてCDNキャッシュの古いPDF誤返却を防ぐ
@@ -499,10 +505,10 @@ export async function POST(req: NextRequest) {
         const { put, del } = await import("@vercel/blob");
 
         // 結合済みPDFをBlobに保存（一意なファイル名なので allowOverwrite 不要）
-        const blob = await put(name, Buffer.from(mergedBytes), {
+        const blob = await timer.time("upload", () => put(name, Buffer.from(mergedBytes), {
           access: "public",
           contentType: "application/pdf",
-        });
+        }));
 
         // 一時ファイル(itandiアップ分)を削除してBlobストレージを掃除
         // pdf_urlsが提供されていた場合（=itandi方式）、アップロードした一時ファイルを削除
@@ -516,6 +522,7 @@ export async function POST(req: NextRequest) {
         //   🌟 の順位付け・LINE の本文・送付記録（sent_properties.ad_months）・売上サポの判定が全部この説明文を読むので、ここで足す。
         // 2026-09-24 夜 竹内「賃料と間取りも㎡数取り入れる」「駅名や徒歩数も」: 物件名・号室・賃料・管理費・間取り・㎡・最寄り駅と徒歩も
         //   文字層から補う（説明文にある値が正・無い所だけ。先に補った説明文は足す物が無いのでそのまま）
+        const tRank = Date.now();
         const summariesWithAd = property_summaries && property_summaries.length > 0
           ? await enrichSummariesFromPdf(property_summaries, pdfBase64List)
           : property_summaries;
@@ -528,6 +535,7 @@ export async function POST(req: NextRequest) {
           ? await rankAndAnnotateSummariesDetailed(summariesWithAd, rankConditions, rankMaterials)
           : null;
         const rankedSummaries = rankOutcome ? rankOutcome.summaries : summariesWithAd;
+        timer.add("rank", Date.now() - tRank);
         // 2026-09-29 v2.5.41 竹内「一度送ったことがある物件はダウンロードもしないように」: 拡張が一覧で飛ばした数を1行
         const extSkipped = typeof body.ext_sent_skipped === "number" && body.ext_sent_skipped > 0 ? Math.floor(body.ext_sent_skipped) : 0;
         const extSkipNotice = extSkipped ? `（送付済みの部屋 ${extSkipped}件は飛ばしました・資料もダウンロードしていません）` : "";
@@ -543,7 +551,7 @@ export async function POST(req: NextRequest) {
           lineNotice,
         );
         // ブレインの回は送らない（解析の完了で1回アナウンス）。売上サポに記録できなかった時だけ下で今まで通り送る
-        if (notice.perSearch) await pushLineMessage(groupId, lineText);
+        if (notice.perSearch) await timer.time("line", () => pushLineMessage(groupId, lineText));
         else console.log(JSON.stringify({ tag: "merge-pdfs:group-deferred", kind: "search", reason: notice.reason, items: rankedSummaries?.length ?? 0 }));
         /** 記録できず解析のアナウンスが来ない時の戻し（今まで通りの本文と PDF のリンク） */
         const fallbackPush = (why: string) => {
@@ -590,6 +598,7 @@ export async function POST(req: NextRequest) {
 
         // 送付物件を sent_properties に記録（source: "line_group" でVision OCR経由と区別）
         // insert失敗してもLINE送信自体は成功として扱う（レスポンスは変えない）
+        const tRecord = Date.now();
         try {
           // property_customer_id は上で解決済み（body → conversation → 名前から引き直し の順）
           const propertyCustomerId: string | null = resolvedCustomerId;
@@ -719,6 +728,7 @@ export async function POST(req: NextRequest) {
         } catch (histErr) {
           console.error("[merge-pdfs] sent_properties 記録処理失敗（LINE送信は成功扱い）:", histErr);
         }
+        timer.add("record", Date.now() - tRecord);
 
         // 2026-09-24 竹内「更新日が抜けているので、ちゃんと設定されるようにする」:
         //   リアプロの送信は「前回出した日」（property_customers.last_property_sent_at）を更新していなかった
@@ -734,17 +744,21 @@ export async function POST(req: NextRequest) {
           try { waitUntil(touchJob); } catch { await touchJob; }
         }
 
-        return NextResponse.json({ ok: true, line_sent: true, url: blob.url, ...(notice.deferred ? { group_deferred: true } : {}), ...(excludedCount ? { excluded_count: excludedCount, excluded: excludedNotice } : {}) });
+        console.log(timer.line({ outcome: "line_sent", files: pdfBase64List.length, pages: merged.getPageCount(), deferred: !!notice.deferred }));
+        return NextResponse.json({ ok: true, line_sent: true, url: blob.url, ...(notice.deferred ? { group_deferred: true } : {}), ...(excludedCount ? { excluded_count: excludedCount, excluded: excludedNotice } : {}), timing_ms: timer.snapshot() });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         console.error("[merge-pdfs] LINE送信失敗:", msg);
+        console.log(timer.line({ outcome: "line_error" }));
         return NextResponse.json({ ok: false, error: "LINE送信失敗: " + msg }, { status: 500 });
       }
     }
 
-    return NextResponse.json({ ok: true, pdf: base64Result });
+    console.log(timer.line({ outcome: "pdf_only", files: pdfBase64List.length, pages: merged.getPageCount() }));
+    return NextResponse.json({ ok: true, pdf: base64Result, timing_ms: timer.snapshot() });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    console.log(timer.line({ outcome: "error" }));
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
