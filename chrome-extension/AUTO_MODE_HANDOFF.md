@@ -272,3 +272,52 @@ YUMA（テスト用の会話）: `dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7`（竹内
 - Vercel の env に PROPERTY_CONDITION_TIERS（段階で on）を入れる。
 - 実例のお客様で `?id=` を1回開き、condition_tiers の tiers が2つ・area.plan.extra に東淀川区が出るのを見る。
 - 拡張の版を上げたら、1回だけ自動で検索して点検の記録の rank を見る。
+
+## 13. Cursor に頼む所 — 拡張を軽く・詰まりを測る（作業員W2・2026-12-20・竹内さん「拡張ツールかなりおもい／今もかなり重くて詰まることも結構ある」）
+
+調べの全文: `.claude/exam-cache/ext-heavy-1220.md`。行番号は main の拡張（manifest 2.8.341）。本番の拡張は 2.8.375 なので、ずれている時は関数名で探す。
+
+### 今の数字（本番の search_audits・12/13〜12/20 の7日・`scripts/ext-heavy-baseline.ts`）
+- 詰まり: 検索 52回のうち止まり（abandoned）25回＝48%。止まった所の上位は dl:panel_text 7・sw_restart_restored 4・dl:send_bar_show 4。時間切れの手 94。
+- 重さ: 1回の検索 p50 約440秒。**1件の判定（/api/property-brain/judge）p50 8.7秒・p95 21秒・8秒以上が 69/117件**。1件の送り p50 4.8秒・p95 51秒。リアプロの頁の読み込み 全体 p50 5.5秒・p95 73秒（リアプロ側の返事待ちは p50 1.4秒）。頁の止まり（60秒あたり）p50 0.6秒・p95 2.2秒。
+- 学びの束の読み直し（page-script の task_api_refresh_res）: 5回全部 8秒で時間切れ。
+- サーバーの見立て: 判定はサーバーの中だけで 4.4〜8.9秒（Vercel のログ 29件・画像を読まない回でも 4〜7秒）＝お客様ごとの材料を10本ほど順番に読んでいる所が重い。これはサーバー側で直す（拡張の直しではない）。
+
+### サーバー側（済み・枝 w2-ext-light-1220・全部スイッチ既定 off）
+- `LEARN_BUNDLE_REBUILD_ONLY_NEW`: 学びの束は、前の束の後に動きの記録・監査が無ければ作り直さない（夜 30分ごとの作り直し→版が毎回変わる→拡張が束を丸ごと取り直す、を止める）。
+- `LEARN_SUPERVISOR_THINK_NO_FRESH`: 22:50 の cron が広い束を狭い束で上書きしていたのを止める。
+- `AUTOMATION_PENDING_LIGHT`: /api/automation/pending の中を軽く（返す1件の中身は今まで通り）。
+- お客様一覧のページ: `GET /api/property-customers?view=list&limit=50&offset=0` → `{ rows, total, offset, limit, next_offset, has_more, order: "last_activity" }`。
+  rows の1行は今の一覧と同じ形（list_view=true）＋ `last_activity_at`。並びは最後に動きのあった順（行の更新・結んだ会話・物件検索の印の一番新しい時刻）。
+  **今の呼び方（引数なし＝全員の配列／`limit` だけ＝最新 N 人の配列 list_head）は変えていない**。
+
+### 拡張側（未・Cursor にお願いする事）
+① **お客様一覧を「最新50人＋さらに見る（＋50人）」に**（竹内さん「通常５０人でそこから押すごとにてんかいされていく」）
+   - popup.js:2635 `_fetchCustomerList` を `?view=list&limit=50&offset=0` に。返りは配列ではなく `{ rows, has_more, next_offset, total }`。
+   - 一覧の一番下に「さらに見る（＋50人）」のボタン（has_more の時だけ・「残り {total−表示数}人」を添える）。押すたびに `offset=next_offset` で取って下に足す（重なりは id で外す）。
+   - 検索欄で名前を探した時に表示中に居ない人は、今まで通り全員の形（引数なし）を1回だけ取るか `?id=` で取る（まずは全員の形で可）。
+   - 📌（物件検索の印）の人は最新順の上の方に来る（印の時刻も「動き」に入れている）。
+   - `_storeCustomerList`（popup.js:2624）に入れるのは表示中の分だけ（全員を入れない）。
+② **大きな物は中身が変わった時だけ storage に書く**
+   - popup.js:2683 `_storeCustomerList(data)` を `sig !== _customerListSig` の時だけにする（今は比べる前に毎回書いている・sig は :2645/:2658）。
+   - background.js:3541 の束の書き込み: `axlx_learn_by_site`（両サイト丸ごと）と、そこから分けた約30キー（`_LEARN_KEYS` :2807 ほか）の重ね書きをやめ、`axlx_learn__<site>` の1キーにまとめる。読む側は要る部分だけ取り出す。版（generated_at／bundle_v）が前と同じなら書かない。
+③ **`_trimShots` を全部読みから索引だけに**（background.js:2296・全部読みは :2298。呼び出しは :2778 の撮影ごと・:4247・:4303）
+   - 写真のキーの索引 `axlx_shot_index`（[{k, at, bytes}]・最大215件）を `_keepShotMeta`（:2264）・`_keepShotLocal`（:2274）で更新し、片付けはそれだけを読む。
+   - 毎回ではなく「10枚に1回」か「30秒に1回」。`axlx-human-shots-list`（:4428・:4430 も `get(null)`）も索引を使う。
+④ **変化の知らせは版の印だけ配る・bulk-dl.js の受け口を1つに**
+   - 束と一覧は `axlx_learn_ver__<site>`・`axlx_customer_list_at`（小さな印）だけを onChanged で見て、中身は要る時に `get([key])`。Chrome は大きなキーを書くたびに新旧の中身を全タブ・全小窓へ配っている。
+   - bulk-dl.js の `chrome.storage.onChanged.addListener` 9か所（:72・:226・:244・:1659・:1769・:4949・:6081・:7903・:9087）を1つの受け口にまとめ、キーごとに振り分ける。
+⑤ **心拍に storage の大きさ**: 1分ごとの `sumora-snap-poll`（background.js:8099-8103）に `chrome.storage.local.getBytesInUse(null)` の合計と、大きいキーの上位5つ（キー名と bytes）を足して送る。
+   - 受ける側: `/api/extension-snapshots?poll=1` の本文に `storage_bytes`・`storage_top`（[{k,bytes}]）を足すだけ。サーバーはまず console に1行出す（DB の列を足すのは竹内さんの OK の後・案: extension_snapshots に jsonb `storage` 1列）。
+⑥ **`tempAdj_<お客様id>` に期限**（popup.js:4576-4580・localStorage）: 中に `last_used` を持ち、キーが100を超えたら古い順に消す。
+
+### 計測を足す（詰まりと重さを分けて見るため）
+⑦-1 **記録の字数を 80→160字**: bulk-dl.js:626・682・694・699・732・740 の `.slice(0, 80)`。今は perf_loaf の3位・4位（拡張のファイルが入っているか）が切れて見えない。
+⑦-2 **詰まった時に「どの手順で・どの API を・何秒待ったか」を残す**: fetch を包む1つの関数（例 `_timedFetch(name, url, opts)`）を作り、拡張が呼ぶ API（/api/property-brain/judge・/api/automation/sent-rooms・/api/automation/pending・/api/human-learn-profile・/api/property-customers）の名前・秒・結果（ok／http_xxx／timeout）を輪（最新30件）に持つ。監査の `stalled:*` を書く時と心拍の時に、輪の「2秒以上かかった物・失敗した物」を1行（例 `dl:api_wait judge 8.7s ok | learn 8.0s timeout`）で steps に足す。サーバーの列は要らない（search_audits の steps に入る）。
+   - 判定の秒（`dl:one_send_ms` bulk-dl.js:4324）はもうある。ここに judge の応答の `ms`（サーバーの中の時間）も並べる＝拡張の待ちとサーバーの処理を分けて見られる。
+   - 学びの束の読み直し（page-script.js:4920-4927 `task_api_refresh_res`）は 8秒で全部時間切れ。版の確認（?touch=0・軽い）と束の本体（1〜2MB）の秒を分けて残す。
+⑦-3 **帯と重ね表示を切った A/B を1回**: 同じお客様・同じ条件で、(A) いつも通り (B) 下の帯の小窓（underbar.js）・score-overlay・pointer-ui を切った状態、で1回ずつ検索し、`dl:perf_loaf` の「描画・配置」の ms と止まりの回数を比べる（「描画・配置」が拡張の重ね表示から来ているかを決める）。
+
+### 確かめる時（前と後を同じ物差しで）
+- 直す前: `npx tsx --env-file=.env.local scripts/ext-heavy-baseline.ts --from=2026-12-13 --to=2026-12-20`
+- 直した後（1週間後）: `--from=<入れた日> --to=<1週間後>`。見る数字: 止まりの率・1件の判定と送りの p50/p95・task_api_refresh の時間切れ・夜の束の作り直しの回数・統括 Pro の回数と当たり。
