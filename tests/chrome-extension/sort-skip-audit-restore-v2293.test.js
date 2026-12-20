@@ -71,8 +71,9 @@ const wrapSrc = bg.slice(wrapIdx, wrapIdx + 600);
 ["begin", "step", "attachFill", "attachProgress", "attachResult", "finish"].forEach((n) => {
   ok("裏: " + n + " の後に書き出す", wrapSrc.includes('"' + n + '"'));
 });
-ok("裏: chrome.storage.session に書く", /AUDIT_OPEN_RUNS_KEY\] = \{ at: Date\.now\(\), runs: _auditTracker\.exportOpen\(\) \}[\s\S]{0,80}chrome\.storage\.session\.set/.test(bg));
-ok("裏: 起動時に戻して印を残す", /chrome\.storage\.session\.get\(\[AUDIT_OPEN_RUNS_KEY\][\s\S]{0,400}_auditTracker\.adopt\(saved\)[\s\S]{0,200}sw_restart_restored/.test(bg));
+// 2.8.379: 書き出しは _openOut に一度取ってから（一括の回の番号の控えにも使う）・戻しは session と local を一緒に読む
+ok("裏: chrome.storage.session に書く", /var _openOut = _auditTracker\.exportOpen\(\);\s*o\[AUDIT_OPEN_RUNS_KEY\] = \{ at: Date\.now\(\), runs: _openOut \}[\s\S]{0,80}chrome\.storage\.session\.set/.test(bg));
+ok("裏: 起動時に戻して印を残す", /chrome\.storage\.session\.get\(\[AUDIT_OPEN_RUNS_KEY[\s\S]{0,1500}_auditTracker\.adopt\(saved\)[\s\S]{0,200}sw_restart_restored/.test(bg));
 
 console.log("\n■ ② 並べ替えの待ちの間は、一覧の描き直しから押し始めない");
 const loadFn = fnSrc(bd, "  function _maybeAutoPressOnLoad(");

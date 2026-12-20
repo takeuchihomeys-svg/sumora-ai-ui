@@ -71,7 +71,7 @@ function fnSrc(src, name) {
   ok("判定の返りの ms を添える", /_apiWaitNoteServerMs\("judge", data\.ms\)/.test(bg));
   ok("学びの束の本体は本体を読み終えるまで測る", /_timedFetchJson\("learn_body", /.test(bg) && /_timedFetchJson\("learn_all", /.test(bg));
   ok("心拍で開いている回へ流す", /_apiWaitFlushToOpenRuns\(\)/.test(bg.slice(bg.indexOf("async function _snapPollTick"), bg.indexOf("async function _snapPollTick") + 8000)));
-  ok("新しい段の名前は点検で切られない（KEEP_STEP）", /dl:api_wait\|dl:learn_refresh_ms\|dl:ab_overlays_off\)\/;/.test(audit));
+  ok("新しい段の名前は点検で切られない（KEEP_STEP）", /dl:api_wait\|dl:learn_refresh_ms\|dl:ab_overlays_off[|)]/.test(audit));
 
   console.log("\n■ ② 学びの束は中身が同じなら書かない");
   {

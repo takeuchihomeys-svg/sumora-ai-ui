@@ -77,6 +77,10 @@ sent_properties（送った物件・site の列なし・LINE と共有）→ 重
 - サイトの画面用: リアプロ（page-script.js・realpro-guide-plan.js の ROUTE_LINE_MAP・STATION_NAME_ALIASES ほか）／ITANDI（itandi-page-script.js・itandi-guide-plan.js の ITANDI_STATION_ALIAS_MAP・option_id ほか）／REINS（MADORI_LABELS）
 - 通勤: transit_graph.js・osaka-transit.js・commute-*.js
 - chrome.storage / localStorage: モード・今のお客様・一括検索の状態・送付の状態・誤送の防止（axlx_search_for）・案内（リアプロ／ITANDI で別のキー）・一時調整（tempAdj_<id>・DB に残らない）
+- 2026-12-20（2.8.379・DB の列・表・API は増やしていない）:
+  - **search_audits の新しい error_kind `loop_lost`**: 裏（SW）が落ちる・再読み込み等で一括ループが途切れ、その客の終わりの合図が出なかった回。続ける時・全員済み・古い一括の時に拡張が閉じる（error は `loop_lost: …`）。再読み込みで戻せなかった回は finished を **steps・ext_version 無しで**送る（DB の段と元の版はそのまま）。
+  - **steps の新しい段**: `bulk_loop_lost`（途切れた理由・最後の動きから何分）／`sw_lost_inflight`（起き直した時: 最後の心拍・3秒を超えて待っていた物・段・版の変化）／`sw_wd_wait`（起き直し後の見張りが待っている印）。
+  - **storage の新しいキー**: session `axlx_sw_inflight`（{at, list:[{n,at}]}・3秒を超える待ちだけ）／local `axlx_audit_bulk_open`（開いている一括の回の番号の控え {at, runs:[{run_id,site,pid,pass,started_at}]}・並びが変わった時だけ書く）／local `axlx_sw_boot`（{ver, at}・起動時の版）。
 - 2026-12-20（2.8.378・DB の列・表・API は増やしていない・サーバーの返りは新旧どちらでも動く）:
   - **一覧**: popup は `GET /api/property-customers?view=list&limit=50&offset=N`。新しい返り `{rows,total,offset,limit,next_offset,has_more}` と旧い配列の両方を読む。保存 `axlx_customer_list_v1` は `{ts,data,paging}`、小さな印 `axlx_customer_list_at`。一覧に居ない1人は `?id=`。
   - **storage の新しいキー**: `axlx_learn_sites_have`（{site: 版}・旧 `axlx_learn_by_site` の代わり・旧は remove）／`axlx_learn_body_sig`（{site: 束の中身の印}・同じなら大きな書き込みを飛ばす）／`axlx_shot_index`（写真キーの索引 [{k,at,bytes}]）。localStorage `tempAdj_<id>` は100キーまで（先頭 `last_used` の古い順に消す）。localStorage（リアプロの画面）`axlx_ab_overlays_off="1"` は A/B 用（帯・点数・カーソルを出さない）。

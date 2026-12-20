@@ -1760,7 +1760,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const { urls, customer_name, property_summaries, customer_conditions, site, property_pool, customer_id } = msg;
         const today = new Date().toLocaleDateString("ja-JP").replace(/\//g, "-");
         // 2026-10-01 資料はリアプロのタブの中で取って一時置き場へ（ログイン情報をサーバーに渡さない・realproPdfsToBlobUrls）
-        const up = await realproPdfsToBlobUrls(sender, urls, `物件まとめ_${today}`, customer_id);
+        const _fUp = _swInflightStart("pdf_up");
+        let up;
+        try { up = await realproPdfsToBlobUrls(sender, urls, `物件まとめ_${today}`, customer_id); } finally { _swInflightEnd(_fUp); }
         const keepAt = (arr) => (Array.isArray(arr) && arr.length === urls.length ? up.keptIdx.map((i) => arr[i]) : arr);
 
         // fire-and-forget: 物件候補プールを学習ループ用APIに記録
@@ -1777,7 +1779,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }).catch(function() {});
         }
 
-        const data = await callMergeApi({
+        const _fMg = _swInflightStart("merge_send");
+        let data;
+        try {
+        data = await callMergeApi({
           // v2.5.81 この一覧を検索した時の条件（search-stamp.js・タブの印）→ 売上サポの回（property_pickups.search_conditions）に残す
           search_stamp: msg.search_stamp || null,
           pdf_urls: up.blobUrls,
@@ -1800,6 +1805,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           // 2026-09-29 v2.5.41 このページで送付済みの部屋として選ばなかった数（★物件出し★の本文に1行・ページの最初の束だけ）
           ext_sent_skipped: msg.sent_skipped || null,
         });
+        } finally { _swInflightEnd(_fMg); }
 
         sendResponse({ ok: true, line_sent: !!data.line_sent, url: data.url, from_cache: up.fromCache || 0,
           // 2026-10-01 送付済みで外した件数と知らせ（merge-pdfs）・全部が送付済みだった回
@@ -5408,6 +5414,70 @@ var API_WAIT_RING_MAX = 30;
 var API_WAIT_SLOW_MS = 2000;
 var _apiWaitRing = [];
 var _apiWaitWrittenAt = 0;
+/**
+ * ★ 2.8.379 本番の止まり 12/13〜20（24回）: 多くは裏（SW）が落ちて一括ループが消えた回。落ちると上の輪も消え、
+ *   「何を待っている最中に落ちたか」が残らなかった。
+ *   → 3秒を超えて続いている待ち（API・資料の取り込み・送付）だけ chrome.storage.session に置き、
+ *     起き直した時に開いている回へ1行（sw_lost_inflight）。短い待ちは書かない（軽さを保つ）。
+ */
+var SW_INFLIGHT_KEY = "axlx_sw_inflight";
+var SW_INFLIGHT_PERSIST_MS = 3000;
+var _swInflight = new Map();
+var _swInflightSeq = 0;
+var _swInflightWritten = false;
+var _swInflightT = null;
+function _swInflightPersist() {
+  try {
+    var now = Date.now();
+    var list = [];
+    var soonest = null;
+    _swInflight.forEach(function (v) {
+      var age = now - v.at;
+      if (age >= SW_INFLIGHT_PERSIST_MS) list.push({ n: v.n, at: v.at });
+      else if (soonest == null || SW_INFLIGHT_PERSIST_MS - age < soonest) soonest = SW_INFLIGHT_PERSIST_MS - age;
+    });
+    if (soonest != null && !_swInflightT) _swInflightT = setTimeout(function () { _swInflightT = null; _swInflightPersist(); }, soonest + 50);
+    if (!list.length) {
+      if (_swInflightWritten) { _swInflightWritten = false; chrome.storage.session.remove(SW_INFLIGHT_KEY); }
+      return;
+    }
+    _swInflightWritten = true;
+    var o = {};
+    o[SW_INFLIGHT_KEY] = { at: now, list: list.slice(0, 8) };
+    chrome.storage.session.set(o);
+  } catch (_) {}
+}
+function _swInflightStart(name) {
+  var id = ++_swInflightSeq;
+  try {
+    _swInflight.set(id, { n: String(name || "?").slice(0, 16), at: Date.now() });
+    if (!_swInflightT) _swInflightT = setTimeout(function () { _swInflightT = null; _swInflightPersist(); }, SW_INFLIGHT_PERSIST_MS + 50);
+  } catch (_) {}
+  return id;
+}
+function _swInflightEnd(id) {
+  try {
+    _swInflight.delete(id);
+    if (_swInflightWritten) _swInflightPersist();
+  } catch (_) {}
+}
+/** 起き直した時の1行: 前の裏の最後の心拍・待っていた物・段・版（無ければ ""） */
+function _swLostNote(inflight, beatAt, phase, prevVer, curVer) {
+  var now = Date.now();
+  var parts = [];
+  if (beatAt) parts.push("最後の心拍 " + Math.round((now - Number(beatAt)) / 1000) + "秒前");
+  var list = inflight && Array.isArray(inflight.list) ? inflight.list : [];
+  if (list.length) {
+    var w = list.map(function (e) {
+      var held = Math.round(((Number(inflight.at) || now) - Number(e.at)) / 1000);
+      return String(e.n) + " " + held + "s以上";
+    });
+    parts.push("待っていた物 " + w.join(","));
+  } else if (beatAt) parts.push("3秒を超える待ちは無し");
+  if (phase) parts.push("段=" + String(phase).slice(0, 24));
+  if (prevVer && curVer && prevVer !== curVer) parts.push("版 " + prevVer + "→" + curVer + "（再読み込み）");
+  return parts.join("・").slice(0, 160);
+}
 function _apiWaitPush(name, ms, result, srvMs) {
   try {
     _apiWaitRing.push({ name: String(name || "?").slice(0, 16), ms: Math.max(0, Math.round(Number(ms) || 0)), r: String(result || "?").slice(0, 16), srv: srvMs != null && Number.isFinite(Number(srvMs)) ? Math.round(Number(srvMs)) : null, at: Date.now() });
@@ -5420,6 +5490,7 @@ function _apiWaitResultOf(e) {
 }
 async function _timedFetch(name, url, opts) {
   var t0 = Date.now();
+  var fid = _swInflightStart(name);
   try {
     var res = await fetch(url, opts);
     _apiWaitPush(name, Date.now() - t0, res && res.ok ? "ok" : "http_" + (res ? res.status : "?"));
@@ -5427,12 +5498,15 @@ async function _timedFetch(name, url, opts) {
   } catch (e) {
     _apiWaitPush(name, Date.now() - t0, _apiWaitResultOf(e));
     throw e;
+  } finally {
+    _swInflightEnd(fid);
   }
 }
 /** 本体まで読む（束など大きい物）。返りは { res, json }（json は読めなければ null） */
 async function _timedFetchJson(name, url, opts) {
   var t0 = Date.now();
   var res = null;
+  var fid = _swInflightStart(name);
   try {
     res = await fetch(url, opts);
     if (!res.ok) { _apiWaitPush(name, Date.now() - t0, "http_" + res.status); return { res: res, json: null }; }
@@ -5442,6 +5516,8 @@ async function _timedFetchJson(name, url, opts) {
   } catch (e) {
     _apiWaitPush(name, Date.now() - t0, _apiWaitResultOf(e));
     throw e;
+  } finally {
+    _swInflightEnd(fid);
   }
 }
 /** 判定の返りのサーバーの中の時間（ms）を、直前の judge の行に添える */
@@ -5965,8 +6041,45 @@ function _auditPersistNow() {
     if (!_auditTracker || !_auditTracker.exportOpen) return;
     if (_auditPersistT) { clearTimeout(_auditPersistT); _auditPersistT = null; }
     var o = {};
-    o[AUDIT_OPEN_RUNS_KEY] = { at: Date.now(), runs: _auditTracker.exportOpen() };
+    var _openOut = _auditTracker.exportOpen();
+    o[AUDIT_OPEN_RUNS_KEY] = { at: Date.now(), runs: _openOut };
     chrome.storage.session.set(o);
+    _auditBulkIndexSync(_openOut);
+  } catch (_) {}
+}
+/**
+ * ★ 2.8.379: 拡張の再読み込み・Chrome の再起動では session が消え、開いていた一括の回は戻せず見回り75分で abandoned になっていた。
+ *   → 開いている一括の回の番号だけ（段は持たない）を storage.local に置き、起き直して戻せなかった回は loop_lost として閉じる。
+ *   書くのは番号の並びが変わった時だけ。起き直しの読み取りが済むまでは書かない（読む前に消さない）。
+ */
+var AUDIT_BULK_INDEX_KEY = "axlx_audit_bulk_open";
+var SW_BOOT_KEY = "axlx_sw_boot";
+var _auditBulkIndexReady = false;
+var _auditBulkIndexSig = null;
+function _auditBulkIndexSync(openRuns) {
+  try {
+    if (!_auditBulkIndexReady) return;
+    var list = (Array.isArray(openRuns) ? openRuns : []).filter(function (r) { return r && r.trigger === "bulk_manual" && r.run_id; }).map(function (r) {
+      return { run_id: String(r.run_id), site: r.site || null, pid: r.property_customer_id != null ? String(r.property_customer_id) : null, pass: r.pass || null, started_at: Number(r.started_at) || 0 };
+    });
+    var sig = list.map(function (e) { return e.run_id; }).join(",");
+    if (sig === _auditBulkIndexSig) return;
+    _auditBulkIndexSig = sig;
+    var o = {};
+    o[AUDIT_BULK_INDEX_KEY] = { at: Date.now(), runs: list.slice(-20) };
+    chrome.storage.local.set(o);
+  } catch (_) {}
+}
+var AUDIT_ORPHAN_CLOSE_MAX_MS = 3 * 3600 * 1000;
+/** 戻せなかった一括の回を閉じる（段は送らない＝DB に残っている段を消さない） */
+function _auditCloseOrphanBulkRun(e, why) {
+  try {
+    var A = self.AxlxSearchAudit;
+    if (!A || !A.post || !e || !e.run_id) return;
+    A.post({
+      phase: "finished", brain: true, run_id: e.run_id, site: e.site || undefined, trigger: "bulk_manual",
+      error: ("loop_lost: " + why).slice(0, 500), error_kind: "loop_lost",
+    });
   } catch (_) {}
 }
 function _auditPersistSoon(immediate) {
@@ -5996,19 +6109,49 @@ function _auditPersistSoon(immediate) {
 var _auditRestoreP = new Promise(function (resolve) {
   try {
     if (!_auditTracker || !_auditTracker.adopt || !chrome.storage || !chrome.storage.session) { resolve(0); return; }
-    chrome.storage.session.get([AUDIT_OPEN_RUNS_KEY], function (st) {
+    chrome.storage.session.get([AUDIT_OPEN_RUNS_KEY, SW_INFLIGHT_KEY, "axlx_bulk_queue", "axlx_bulk_phase"], function (st) {
+      chrome.storage.local.get([AUDIT_BULK_INDEX_KEY, SW_BOOT_KEY], function (lo) {
       var n = 0;
+      var curVer = null;
+      try { curVer = chrome.runtime.getManifest().version; } catch (_) {}
       try {
+        var prevBoot = lo && lo[SW_BOOT_KEY];
+        var prevVer = prevBoot && prevBoot.ver ? String(prevBoot.ver) : null;
+        var q0 = st && st.axlx_bulk_queue;
+        var ph0 = st && st.axlx_bulk_phase;
+        var lostNote = _swLostNote(st && st[SW_INFLIGHT_KEY], q0 && !q0.done ? q0.beatAt : null, ph0 && ph0.phase, prevVer, curVer);
         var v = st && st[AUDIT_OPEN_RUNS_KEY];
+        var savedIds = {};
         (v && Array.isArray(v.runs) ? v.runs : []).forEach(function (saved) {
+          if (saved && saved.run_id) savedIds[String(saved.run_id)] = 1;
           var run = _auditTracker.adopt(saved);
           if (!run) return;
           n++;
           _auditTracker.step(run.run_id, "sw_restart_restored", "裏が起き直した→開いていた回を戻した（この前の段は消えずに残る）");
+          if (lostNote && run.trigger === "bulk_manual") _auditTracker.step(run.run_id, "sw_lost_inflight", lostNote);
           if (_auditTracker.flushSoon) _auditTracker.flushSoon(run.run_id, 1500);
         });
+        var idx = lo && lo[AUDIT_BULK_INDEX_KEY];
+        (idx && Array.isArray(idx.runs) ? idx.runs : []).forEach(function (e) {
+          if (!e || !e.run_id || _auditTracker.get(e.run_id)) return;
+          var age = Date.now() - (Number(e.started_at) || 0);
+          if (!(Number(e.started_at) > 0) || age > AUDIT_ORPHAN_CLOSE_MAX_MS) return;
+          var why = savedIds[String(e.run_id)]
+            ? "裏が起き直した時、始めて1時間を過ぎていて回を戻さなかった"
+            : "拡張の再読み込みか Chrome の再起動で裏が作り直され、一括ループが消えた";
+          _auditCloseOrphanBulkRun(e, why + (lostNote ? "（" + lostNote + "）" : (prevVer && curVer ? "（版 " + prevVer + "→" + curVer + "）" : "")));
+        });
       } catch (_) {}
+      try {
+        var bo = {};
+        bo[SW_BOOT_KEY] = { ver: curVer, at: Date.now() };
+        chrome.storage.local.set(bo);
+        chrome.storage.session.remove(SW_INFLIGHT_KEY);
+      } catch (_) {}
+      _auditBulkIndexReady = true;
+      try { _auditPersistNow(); } catch (_) {}
       resolve(n);
+      });
     });
   } catch (_) { resolve(0); }
 });
@@ -6095,6 +6238,38 @@ function _auditCloseSameCustomerBulkRuns(run) {
       _auditFinish(r.run_id, { error: "superseded_by_new_bulk" });
     });
   } catch (_) {}
+}
+
+/**
+ * ★ 2.8.379 本番 12/13〜20 の止まり24回: 多くは裏（SW）が落ちて一括ループが消え、その客の回に終わりの合図が出ないまま
+ *   見張り（sw_restart／batch_done_sw_watchdog／batch_done_no_loop）が次の客から続けていた → 見回り75分で abandoned。
+ *   本当に止まった回と区別できなかった。
+ *   → 一括を続ける・終える時に、開いたままの一括の回（別の客も）を「ループが消えた」（error_kind: loop_lost）として閉じる。
+ *   最後の動き（再開の印を除いた最後の段）から何分空いたかを段に残す。
+ */
+var BULK_RESUME_MARK_STEP = /^(sw_restart_restored|sw_lost_inflight|sw_wd_wait|bulk_kick|kick_|bulk_loop_lost|dl:api_wait|dl:learn_refresh_ms)/;
+function _auditCloseLostBulkRuns(why, site) {
+  var n = 0;
+  try {
+    if (!_auditTracker || !_auditTracker.listOpen) return 0;
+    var A = self.AxlxSearchAudit;
+    var sk = site && A && A.siteKey ? A.siteKey(site) : null;
+    _auditTracker.listOpen().forEach(function (r) {
+      if (!r || r.trigger !== "bulk_manual" || !r.run_id) return;
+      if (sk && r.site && r.site !== sk) return;
+      var last = null;
+      var steps = Array.isArray(r.steps) ? r.steps : [];
+      for (var i = steps.length - 1; i >= 0; i--) {
+        if (steps[i] && !BULK_RESUME_MARK_STEP.test(String(steps[i].k || ""))) { last = steps[i]; break; }
+      }
+      var lastAt = last ? Number(last.to || last.at || 0) : 0;
+      var gap = lastAt ? ((Date.now() - lastAt) / 60000).toFixed(1) + "分" : "?";
+      _auditStep(r.run_id, "bulk_loop_lost", ("一括ループが途切れていた→" + why + "・最後の動き " + (last ? String(last.k).slice(0, 32) : "none") + " から" + gap).slice(0, 160));
+      _auditFinish(r.run_id, { error: "loop_lost: 一括ループが消え、この客の終わりの合図が出なかった（" + String(why).slice(0, 60) + "）", error_kind: "loop_lost" });
+      n++;
+    });
+  } catch (_) {}
+  return n;
 }
 
 /** 次の回が始まったら、同じサイトで開いたままの「人が押した検索」の回を区切りとして閉じる（6分の idle_close を待たない） */
@@ -6954,6 +7129,8 @@ async function _manualBulkRun(o) {
         var _stopSt = await chrome.storage.local.get("batchStopRequested");
         if (_stopSt && _stopSt.batchStopRequested) { console.log("[manual-bulk-search] 再開しない（ストップ指示あり）"); _bulkQueueSave({ done: true, why: "stop_before_resume" }); return; }
       } catch (_) {}
+      // ★ 2.8.379: 続ける前に、途切れたループの開いたままの回を閉じる（新しいループは客ごとに回を始め直す）
+      try { await _auditRestoreP; _auditCloseLostBulkRuns(String(o.why || "resume"), _bulkSite); } catch (_) {}
     }
     // 2026-09-29 見張り: 前の回の「止める」は持ち越さない
     _watchStop = null;
@@ -8552,6 +8729,7 @@ async function _bulkKick(why, opt) {
       }
     }
     _bulkQueueSave({ done: true, why: "kick_end" });
+    try { _auditCloseLostBulkRuns("kick_end:" + String(why || ""), q.site); } catch (_) {}
     _manualBulkGen++;
     _manualBulkAlive = false;
     _bulkPhase = null;
@@ -8601,7 +8779,11 @@ try {
         if (_manualBulkAlive || _batchLoopAlive) return;
         var q = await _bulkQueueLoad();
         if (!q || q.done) return;
-        if (!q.beatAt || Date.now() - q.beatAt > 20 * 60000) { _bulkQueueSave({ done: true, why: "stale_on_start" }); return; }
+        if (!q.beatAt || Date.now() - q.beatAt > 20 * 60000) {
+          _bulkQueueSave({ done: true, why: "stale_on_start" });
+          try { await _auditRestoreP; _auditCloseLostBulkRuns("stale_on_start", q.site); } catch (_) {}
+          return;
+        }
         /** ★ 2.8.373: 検索とリセットが済んだ客は、入力中扱いで待たず次へ（同じ客のやり直しを止める） */
         var _searchedSw = false;
         try {
@@ -8659,6 +8841,15 @@ try {
                   try { _wdOpen = _wdCid ? await _bulkSameCidSearchOpen(_wdCid) : false; } catch (_) { _wdOpen = false; }
                   if ((_wdJobLive || _wdPaLive || _wdOpen) && _swTry < 40) {
                     console.warn("[bulk] SW再起動後の見張り: 前客は検索後の一覧・PDFの途中（鍵=" + _wdJobLive + " 印=" + _wdPaLive + " 送付中=" + _wdOpen + "）→ 次へ進めず待つ " + (_swTry + 1));
+                    /** ★ 2.8.379: 本番では起き直しから次の客まで8〜19分空いていた。どの印で待っているかを回に残す（1回目と5回ごと） */
+                    if (_swTry === 0 || _swTry % 5 === 4) {
+                      try {
+                        var _wdRid = _auditOpenRunId(_wdCid, String(q2.site || "") === "itandi" ? "itandi" : "realpro");
+                        var _wdJobLast = _wdJob ? Math.max(Number(_wdJob.startedAt || 0), Number(_wdJob.touchedAt || 0)) : 0;
+                        var _wdJobAge = _wdJobLast ? ((Date.now() - _wdJobLast) / 60000).toFixed(1) + "分前" : "?";
+                        if (_wdRid) _auditStep(_wdRid, "sw_wd_wait", ("起き直し後の見張り " + (_swTry + 1) + "回目: 鍵=" + (_wdJobLive ? "生(進み" + _wdJobAge + ")" : "無") + " 送付の印=" + (_wdPaLive ? "生" : "無") + " 送付中=" + (_wdOpen ? "生" : "無") + " → 次へ進めず60秒待つ").slice(0, 160));
+                      } catch (_) {}
+                    }
                     // beatAt は更新しない（更新すると次の見直しが「まだ新しい」で抜けて見張りが消える）
                     var _swWdGapMs = 60000;
                     setTimeout(function () { _swWdRun(_swTry + 1); }, _swWdGapMs);
