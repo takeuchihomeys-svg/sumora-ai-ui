@@ -73,6 +73,10 @@
       "schedule": "50 18 * * *"
     },
     {
+      "path": "/api/cron/learn-db-retention",
+      "schedule": "20 19 * * *"
+    },
+    {
       "path": "/api/cron/sent-image-reread",
       "schedule": "50 19 * * *"
     },
