@@ -15,6 +15,7 @@ import {
 import { diagnoseSearchAudit, SEARCH_AUDIT_ACTION, type SearchAuditDiagnosis } from "@/app/lib/search-audit-diagnose";
 import { auditUpdateContext } from "@/app/lib/search-update-days-server";
 import { resultWithStepCount, searchAuditCountFromStepsOn } from "@/app/lib/search-audit-count";
+import { sweepFromLastStepOn, sweepShouldAbandon } from "@/app/lib/audit-loop-lost";
 
 /**
  * 2026-11-14 竹内さん「いま一番効く3つ（実測）ここの部分もデータ見たら改善できる」→ **見つけた原因**:
@@ -381,10 +382,16 @@ export async function runDiagnosis(runId: string): Promise<{ status: "done" | "r
 export async function sweepSearchAudits(opts: { deadlineAt: number; limit?: number }): Promise<{ ok: boolean; abandoned: number; diagnosed: Record<string, number>; errors: string[] }> {
   const errors: string[] = [];
   const cutoff = new Date(Date.now() - STALL_MINUTES * 60_000).toISOString();
-  const st = await supabase.from("search_audits").select("*").eq("status", "started").lt("created_at", cutoff).order("created_at", { ascending: true }).limit(50);
+  // 2026-12-20 SWEEP_FROM_LAST_STEP（既定 off）: 作成からでなく最後の進み（steps の最後の at）から STALL_MINUTES を数える。
+  //   作成の線は先に絞るだけ（最後の進み ≥ 作成なので、作成から75分たっていない回は最後の進みからも75分たっていない）。
+  //   まだ進んでいる長い回（本番で作成から54〜56分まで進んでいた）は JS で飛ばす。飛ばす回が上限を埋めないよう読む数を広げる
+  const fromLast = sweepFromLastStepOn();
+  const st = await supabase.from("search_audits").select("*").eq("status", "started").lt("created_at", cutoff).order("created_at", { ascending: true }).limit(fromLast ? 100 : 50);
   if (st.error) return { ok: false, abandoned: 0, diagnosed: {}, errors: [st.error.message] };
   let abandoned = 0;
+  const sweepNow = Date.now();
   for (const r of (st.data ?? []) as SearchAuditRow[]) {
+    if (fromLast && !sweepShouldAbandon(r as { created_at?: string | null; steps?: unknown }, sweepNow, STALL_MINUTES, true)) continue;
     const nowIso = new Date().toISOString();
     const v = runSearchAuditChecks(toAuditInput({ ...r, status: "abandoned" }));
     const ai = needsDiagnosis(v);

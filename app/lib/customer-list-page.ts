@@ -68,3 +68,15 @@ export function slicePage(ids: ReadonlyArray<string>, page: { limit: number; off
   const has_more = end < total;
   return { ids: part, total, has_more, next_offset: has_more ? end : null };
 }
+
+// 2026-12-20 作業員W2（指示書 brief_stall_loop_lost の4・CUSTOMER_ID_CONV_NARROW 既定 off）: ?id= の1人の時、会話を全部読まずにその人と親の分だけ読む。
+//   1回目は本人の id で（カードと並べて読む）、親（parent_customer_id）がいれば親の分を2回目で足す。読む会話の組は今の結び方（本人 → 親）と同じ＝応答の形は変わらない
+export function parentConvIdsToFetch(rows: ReadonlyArray<{ id: string; parent_customer_id?: string | null }>, fetched: ReadonlyArray<string>): string[] {
+  const have = new Set(fetched);
+  const out: string[] = [];
+  for (const r of rows) {
+    const p = r.parent_customer_id;
+    if (p && !have.has(p) && !out.includes(p)) out.push(p);
+  }
+  return out;
+}

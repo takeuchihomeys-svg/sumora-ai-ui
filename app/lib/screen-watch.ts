@@ -14,6 +14,7 @@
 // ⚠ UPDATE_DAYS の warn（更新日の違い）は異常として扱わない（9/28 の点検の札の半分以上がこれ＝数えると誤警報だらけ）。
 import { createMasker } from "./pii-pseudonym";
 import { agesOutside, fmtGap, type UpdateAges } from "./search-update-days";
+import { loopLostSeparateOn } from "./audit-loop-lost";
 
 // ─── 型 ─────────────────────────────────────────────────────────────────────
 
@@ -647,6 +648,9 @@ export type OutcomeFacts = {
 export type Outcome = "hit" | "false_alarm" | "miss" | "ok";
 /** 本当の異常か（UPDATE_DAYS だけの warn は異常ではない） */
 export function trulyAbnormal(f: OutcomeFacts): boolean {
+  // 2026-12-20 裏（SW）が落ちて一括ループが途切れた回（拡張 2.8.379 の loop_lost）は検索の画面の異常ではない＝別に数える（スイッチ on の時だけ）。
+  //   ただし スタッフが手で直した・条件を変えた回は下の線で今まで通り「本当に異常」
+  if (!f.staffFixed && !f.conditionChanged && (f.error_kind === "loop_lost" || String(f.cause_key ?? "").startsWith("loop_lost:")) && loopLostSeparateOn()) return false;
   if (f.error_kind === "pass_deadline" || f.error_kind === "not_logged_in") return true;
   if (f.staffFixed || f.conditionChanged) return true;
   if (f.severity === "bad") return !String(f.cause_key ?? "").startsWith("update_days");
