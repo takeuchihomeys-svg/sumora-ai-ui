@@ -10,6 +10,7 @@ import { searchRentMinOf, type CustomerLike } from "@/app/lib/property-brain";
 import { CLEAR_MANUAL_UPDATE_DAYS } from "@/app/lib/search-update-days";
 import { FOCUS_TTL_MS } from "@/app/lib/search-focus";
 import { areaModeForApi } from "@/app/lib/area-note-fresh";
+import { parseListPage, convLatestMap, orderIdsByActivity, slicePage, lastActivityMs, type ActivityRow } from "@/app/lib/customer-list-page";
 import { storeDesiredAreaStationsFor, desiredAreaStationsOnFor, storeFloorPlanColumnFor } from "@/app/lib/desired-area-stations-server";
 
 // 条件変更履歴の追跡対象フィールド（condition-history.ts の TRACKED と同一）
@@ -175,10 +176,47 @@ async function listHead(n: number) {
   return NextResponse.json(out, { headers: { "Cache-Control": "no-store, must-revalidate" } });
 }
 
+// 2026-12-20 作業員W2: ?view=list&limit=50&offset=N — 最後に動きのあった順の N〜N+limit 人だけ（行の形は今の一覧と同じ toListRow）。
+//   並べるために読むのは id・updated_at・parent_customer_id と会話の property_customer_id・updated_at だけ（軽い）。重い列はそのページの人だけ読む
+async function listPage(page: { limit: number; offset: number }) {
+  const focusRows = await loadFocusRows(null);
+  const [{ data: idx, error }, { data: convIdx }] = await Promise.all([
+    supabase.from("property_customers").select("id, updated_at, parent_customer_id").or("status.is.null,status.neq.merged"),
+    supabase.from("conversations").select("property_customer_id, updated_at").not("property_customer_id", "is", null),
+  ]);
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  const convAt = convLatestMap((convIdx ?? []) as Array<{ property_customer_id?: string | null; updated_at?: string | null }>);
+  const focusAt = new Map(focusRows.map((f) => [f.property_customer_id, f.requested_at] as const));
+  const ordered = orderIdsByActivity((idx ?? []) as unknown as ActivityRow[], convAt, focusAt);
+  const cut = slicePage(ordered, page);
+  let rows: PcRow[] = [];
+  if (cut.ids.length) {
+    const { data: full, error: e2 } = await supabase.from("property_customers").select(await listColumns()).in("id", cut.ids);
+    if (e2) return NextResponse.json({ error: e2.message }, { status: 500 });
+    const byId = new Map(((full ?? []) as unknown as PcRow[]).map((r) => [r.id, r]));
+    rows = cut.ids.map((id) => byId.get(id)).filter((r): r is PcRow => !!r);
+  }
+  const convIds = [...new Set(rows.flatMap((r) => [r.id, r.parent_customer_id].filter((x): x is string => !!x)))];
+  const { data: convData } = convIds.length
+    ? await supabase.from("conversations").select(LIST_CONV_COLS).in("property_customer_id", convIds)
+    : { data: [] as unknown[] };
+  const convMap = new Map(((convData ?? []) as unknown as ConvRow[]).map((c) => [c.property_customer_id, c]));
+  const acctMap = toAccountsMap((convData ?? []) as unknown as ConvRow[]);
+  const focusMap = toFocusMap(focusRows);
+  const out = rows.map((c) => ({ ...toListRow(c, convMap, focusMap, acctMap), last_activity_at: new Date(lastActivityMs(c as unknown as ActivityRow, convAt, focusAt) || 0).toISOString() }));
+  return NextResponse.json({
+    rows: out, total: cut.total, offset: page.offset, limit: page.limit,
+    next_offset: cut.next_offset, has_more: cut.has_more, order: "last_activity",
+  }, { headers: { "Cache-Control": "no-store, must-revalidate" } });
+}
+
 export async function GET(req: NextRequest) {
   const sp = new URL(req.url).searchParams;
   const singleId = sp.get("id");
   const listView = !singleId && sp.get("view") === "list";
+  // 2026-12-20 作業員W2（竹内さん「通常５０人でそこから押すごとにてんかい」）: offset を付けた時だけページの形（最新順・total・has_more）。付けない時は今まで通り
+  const page = listView ? parseListPage(sp) : null;
+  if (page) return listPage(page);
   const headN = listView ? Math.min(LIST_HEAD_MAX, Math.max(0, Math.floor(Number(sp.get("limit")) || 0))) : 0;
   if (listView && headN > 0) return listHead(headN);
   // 2026-12-03 作業員D: 1人の時だけ段階の入れ物に入る（rollout_overrides の all／yuma を condition_tiers 等に届ける・API_SWITCH_STAGE_ENTRY 既定 off）
