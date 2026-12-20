@@ -172,7 +172,7 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "竹内さんの決めと試験の正解・届き（decision-exam-align.json）", args: ["scripts/audit-decision-exam-align.ts", "--days=7", "--write"], timeoutMin: 10 },
     { name: "効いた直しの型を広げる案（fix-pattern-spread.json・KB 0f38f47f）", args: ["scripts/audit-fix-pattern-spread.ts", "--days=30", "--write"], timeoutMin: 5 },
     // 2026-12-01 作業員D（統括役の頼み）: ストレージの見張り（毎晩は C の空きだけ・日曜の晩と空きが 15GB を切った晩は全部・何も消さない）
-    { name: "ストレージの見張り（storage-watch.json）", args: ["scripts/audit-storage-watch.ts", "--write"], timeoutMin: 40 },
+    { name: "ストレージの見張り（storage-watch.json）", args: ["scripts/audit-storage-watch.ts", "--write", /* 2026-12-20 統括役（竹内さん「毎週自動でよい」）: 毎週の全部数えの晩だけ、main に入りきった写しを片付ける（台帳を読めない晩は消さない） */ "--apply-when-full"], timeoutMin: 40 },
     // 2026-12-01 作業員D（統括役の頼み・土台 n.asks）: お客様の頼み事の地図（本番の会話 30日・200件・葉ごとに答えた／約束を果たした／答え漏れ／約束の抜け／聞き返し）。gap-intake より前に並べる必要は無い（次の晩に読む）
     { name: "お客様の頼み事の地図（asks-map.json）", args: ["scripts/audit-asks-map.ts", "--db", "--days=30", "--n=200", "--write", /* 2026-12-09 作業員L2（統括役の OK）: 費用の問いを葉に分けて数える（ASKS_COST_LEAF・費用0・12/16 まで見る） */ "--cost-leaf"], timeoutMin: 15 },
     // 2026-12-01 作業員L（#670・竹内さん 12/01「ブレインのところをオープンAIにスイッチできるように」「月 $200 で」）: ブレインを全部 OpenAI にした時の月の見込み（LLM 0・本番の使用量を読むだけ）
