@@ -110,6 +110,11 @@ function sizeOf(p: string, filter?: (name: string, st: { mtimeMs: number }) => b
         let done = 0; const failed: string[] = [];
         for (const s of safe.slice(0, max)) {
           const p = join(wtRoot, s.name);
+          // 12/20 竹内さん「まだ行っていない土台や作業もある可能性がある　そこちゃんと把握する」: 中身が main に全部入った物だけ自動で消す。
+          //   main に入っていない仕事のある写しは消さず、棚卸しの一覧に回す（枝が残っても、写しが消えると途中の仕事が見えなくなるため）
+          const head = git(p, ["rev-parse", "HEAD"]);
+          let inMain = false; try { execFileSync("git", ["-C", repoRoot, "merge-base", "--is-ancestor", head, "origin/main"], { stdio: "ignore" }); inMain = !!head; } catch { /* 入っていない */ }
+          if (!inMain) { failed.push(`${s.name}（main に入っていない仕事＝棚卸しへ）`); continue; }
           for (const r of reparsePoints(p)) { try { execFileSync("cmd", ["/c", "rmdir", r], { stdio: "ignore" }); } catch { /* 下で確かめる */ } }
           const left = reparsePoints(p);
           if (left.length) { failed.push(`${s.name}（つなぎが外れない ${left.length}）`); continue; }
