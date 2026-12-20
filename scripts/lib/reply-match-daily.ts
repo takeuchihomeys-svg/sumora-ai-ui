@@ -19,6 +19,15 @@ import { stagedOnGlobal } from "../../app/lib/staged-global";
 
 /** 2026-12-21 W2: AI は AIX・スタッフは AIX の中身を手打ちの番を判断の一致に数える（既定 off・段の表 REPLY_MATCH_AIX_BY_TEXT） */
 export const replyMatchAixByTextOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_BY_TEXT", env);
+/**
+ * 2026-12-21 W2（統括役の頼み・型F と型M）: AI は返信・スタッフも同じ中身の文を送り（見張りの文の判定が same／same_meaning）、その後で AIX を押した番。
+ *   後の AIX は次の手（確認の結果・見積書・内覧の後の挨拶・条件のヒアリング）で、この番の判断は返信どおり。今は押した AIX があるだけで道が違うと数えていた
+ *   （12/09〜19: 型F 16番のうち4番・型M 16番の多く）。見張りの理由が AIX の判定（aix_*・two_stage_*）の番は今まで通り。既定 off（段の表 REPLY_MATCH_LATER_AIX）
+ */
+export const replyMatchLaterAixOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_LATER_AIX", env);
+export function laterAixAfterSameText(o: { aiRoute: "reply" | "aix"; staffRoute: "reply" | "aix"; verdict: string | null; reason: string }): boolean {
+  return o.aiRoute === "reply" && o.staffRoute === "aix" && (o.verdict === "same" || o.verdict === "same_meaning") && !/^(?:aix_|two_stage_|text_but_|text_plus_aix|text_same_plus_aix|first_text_same_plus_aix)/.test(o.reason);
+}
 
 export type WatchTurn = {
   conversation_id: string;
@@ -112,7 +121,8 @@ export function classifyTurn(t: WatchTurn, isTest: (cid: string) => boolean = ()
   // 2026-12-21 W2（REPLY_MATCH_AIX_BY_TEXT・既定 off）: AI は AIX・スタッフは AIX の中身（スタッフだけが知る事）を手打ち＝AIX の番どおり（見張りの判定と揃える・aix-by-text-turn.ts）
   const byText = aiRoute === "aix" && staffRoute === "reply" && replyMatchAixByTextOn()
     ? aixTurnByText({ verdict: t.verdict, reason, brainAction: t.brain_action, staffTexts }) : null;
-  const judgeMatch = reason === "two_stage_fulfilled" || !!byText ? true : staffRoute === aiRoute;
+  const laterAix = replyMatchLaterAixOn() && laterAixAfterSameText({ aiRoute, staffRoute, verdict: t.verdict, reason });
+  const judgeMatch = reason === "two_stage_fulfilled" || !!byText || laterAix ? true : staffRoute === aiRoute;
   let content: TurnClass["content"] = null, edit: TurnClass["edit"] = null, sim: number | null = null, cause: Cause | null = null;
   if (staffRoute === "reply") {
     const draft = String(t.draft_last ?? "").trim();
