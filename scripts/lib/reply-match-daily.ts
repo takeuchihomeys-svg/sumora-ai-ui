@@ -14,6 +14,11 @@
 //   一番の数（返信の一致）＝竹内さんの返信の番のうち、AI も返信で中身が一致した割合（100% が目標）
 import { classifyEdit } from "../../app/lib/edit-diff";
 import { DRAFT_SKIP_STATUSES } from "../../app/lib/conversation-status";
+import { aixTurnByText } from "../../app/lib/aix-by-text-turn";
+import { stagedOnGlobal } from "../../app/lib/staged-global";
+
+/** 2026-12-21 W2: AI は AIX・スタッフは AIX の中身を手打ちの番を判断の一致に数える（既定 off・段の表 REPLY_MATCH_AIX_BY_TEXT） */
+export const replyMatchAixByTextOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_BY_TEXT", env);
 
 export type WatchTurn = {
   conversation_id: string;
@@ -104,7 +109,10 @@ export function classifyTurn(t: WatchTurn, isTest: (cid: string) => boolean = ()
   const staffRoute: "reply" | "aix" | null = staffAix ? "aix" : staffTexts.length ? "reply" : null;
   if (!staffRoute) return { ...base, skip: "no_staff_send" };
   // ① 判断: 約束の返信→その AIX を直接（決まりどおり）は一致
-  const judgeMatch = reason === "two_stage_fulfilled" ? true : staffRoute === aiRoute;
+  // 2026-12-21 W2（REPLY_MATCH_AIX_BY_TEXT・既定 off）: AI は AIX・スタッフは AIX の中身（スタッフだけが知る事）を手打ち＝AIX の番どおり（見張りの判定と揃える・aix-by-text-turn.ts）
+  const byText = aiRoute === "aix" && staffRoute === "reply" && replyMatchAixByTextOn()
+    ? aixTurnByText({ verdict: t.verdict, reason, brainAction: t.brain_action, staffTexts }) : null;
+  const judgeMatch = reason === "two_stage_fulfilled" || !!byText ? true : staffRoute === aiRoute;
   let content: TurnClass["content"] = null, edit: TurnClass["edit"] = null, sim: number | null = null, cause: Cause | null = null;
   if (staffRoute === "reply") {
     const draft = String(t.draft_last ?? "").trim();
