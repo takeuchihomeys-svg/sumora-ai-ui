@@ -132,6 +132,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "VIEWING_CONFIRMED_ONLY", defaultStage: { kind: "off" } }, // 決まった内覧だけを数える
   { name: "MOVE_IN_GENERAL_QUESTION_LINE", defaultStage: { kind: "off" } }, // #876 物件を指していない入居時期の問いという事実の1行（竹内さんの決め 11/29）・決め KB a9f6477a
   { name: "CONTRACT_TERMS_SCREENING_GUARANTOR", defaultStage: { kind: "off" } }, // #882 ② 物件を指して審査の通りやすさを聞く問いで、資料の保証会社の行を読む
+  { name: "CONTRACT_TERMS_PARKING_REQUEST", defaultStage: { kind: "off" } }, // 2026-12-21 W1 q662: 送った物件で「駐車場借りたい」と頼む文も資料の駐車場の行で答える
   { name: "CONTRACT_TERMS_ALL_SENT", defaultStage: { kind: "off" } }, // #882 ⑤ 送った物件の全体を指す問いで送った物件を全部見る（竹内さんの決定 311b379e ⑦）
   { name: "VIEWING_SYNC", defaultStage: { kind: "off" } }, // #883 会話で決まった内覧の日時を viewings にそろえる（今は挨拶のボタンの重なりを直すだけ・会話から書く道は shadow の数を見てから）
   { name: "BUDGET_FORECAST_ADVICE", defaultStage: { kind: "off" } }, // 竹内さんの決め 11/30「案だけ出す」: 月末の見込みが特典を越えそうな時に朝の1枚へ線を前に動かす案（線は自動で動かさない）
