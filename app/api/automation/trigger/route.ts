@@ -4,7 +4,8 @@ import { pendingSourceOrFilter } from "@/app/lib/automation-sources";
 import { buildWebBrainCommands, normalizeWebBrainSites, planWebBrainFold, queuedKey, webBrainBlockReason, WEB_BRAIN_SOURCE, type PendingWebBrain } from "@/app/lib/web-brain-search";
 import { sanitizeSearchOverride } from "@/app/lib/search-override-read";
 import { itandiPlanFrom, planPayload } from "@/app/lib/search-update-days";
-import { planUpdateDaysFor } from "@/app/lib/search-update-days-server";
+import { itandiBaseAfterCondChange, planUpdateDaysFor } from "@/app/lib/search-update-days-server";
+import { stagedOn } from "@/app/lib/switch-stage";
 import { claimInstallId } from "@/app/lib/extension-snapshots";
 
 /**
@@ -75,13 +76,20 @@ async function queueWebBrain(
   //   拡張は payload.update_days_plan の値を popup の経路でも使う（旧は popup が payload を見ず、その場の決まりで入れていた）。レインズは更新日なし
   if (rows.length > 0 && site !== "reins") {
     try {
-      const plans = await planUpdateDaysFor(supabase, rows.map((r) => ({ id: r.customer_ids[0], baseDays: r.payload.rp_update_days })), sites.filter((x) => x !== "reins"));
-      const byPlan = new Map(plans.map((x) => [x.id, x.plan]));
+      // 2026-12-20 COND_CHANGE_UPDATE_14（KB 300dd028・既定 off）: 条件が最後に物件を出した日より後に変わった人は、元の値を 14 に（手の値があればそれ）
+      const condChange14 = stagedOn("COND_CHANGE_UPDATE_14");
+      const plans = await planUpdateDaysFor(supabase, rows.map((r) => {
+        const pc = byId.get(r.customer_ids[0]);
+        return { id: r.customer_ids[0], baseDays: r.payload.rp_update_days, cond: pc ? { customer: pc, manualDays: pc.rp_update_days } : null };
+      }), sites.filter((x) => x !== "reins"), Date.now(), { condChange14 });
+      const byPlan = new Map(plans.map((x) => [x.id, x]));
       for (const r of rows) {
-        const plan = byPlan.get(r.customer_ids[0]);
-        if (!plan) continue;
+        const got = byPlan.get(r.customer_ids[0]);
+        if (!got) continue;
+        const plan = got.plan;
         // 2026-11-10 ITANDI は自分の元の値（payload.itandi_update_days）から同じ空いた時間で広げる（無い古い形はリアプロと同じ値）
-        const itandiPlan = itandiPlanFrom(plan, r.payload.itandi_update_days !== undefined ? r.payload.itandi_update_days : plan.base_days, Date.now());
+        const itandiBase0 = r.payload.itandi_update_days !== undefined ? r.payload.itandi_update_days : plan.base_days;
+        const itandiPlan = itandiPlanFrom(plan, itandiBaseAfterCondChange(got.condChanged, itandiBase0, byId.get(r.customer_ids[0])?.itandi_update_days), Date.now());
         r.payload.rp_update_days = plan.days;
         r.payload.itandi_update_days = itandiPlan.days;
         (r.payload as Record<string, unknown>).update_days_plan = planPayload([{ id: r.customer_ids[0], plan, itandiPlan }]);

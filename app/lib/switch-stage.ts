@@ -516,6 +516,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CUSTOMER_ID_CONV_NARROW", defaultStage: { kind: "off" } }, // 2026-12-20 W2（同 4）: GET /api/property-customers?id= の会話を全部（2.4〜4.8秒）読まず本人と親の分だけ読む（応答の形は同じ・customer-list-page.parentConvIdsToFetch）
   { name: "AUTOMATION_PENDING_LIGHT", defaultStage: { kind: "off" } }, // 2026-12-20 W2: /api/automation/pending の候補を選ぶ列だけ読む・戻しと期限切れの片付けを1分に1回（automation-pending-light.ts）
   { name: "SUMMARY_REQ_GROUNDED", defaultStage: { kind: "off" } }, // 2026-12-11 要約の要望をお客様の発言の根で分ける（物件への質問・根の無い条件）
+  { name: "COND_CHANGE_UPDATE_14", defaultStage: { kind: "off" } }, // 2026-12-20 W1（竹内さん KB 300dd028「条件変わったら14日以内の物件で新条件で検索」）: 条件が最後に物件を出した日より後に変わった人の最初の検索は更新日14（手の値が先・午後の便の1より先）・一覧に condition_changed_at（rp-update-days.condChangeBaseDays・search-update-days-server.planUpdateDaysFor）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

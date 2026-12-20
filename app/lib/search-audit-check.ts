@@ -16,7 +16,7 @@
 //   ・読み戻しが無い（古い版の拡張・page-script が audit を載せなかった）欄は比べない（＝札を付けない）
 //   ・駅が押せなかったかは page-script 自身の判定（stations_missing）を第一に使う。フォームの読み戻しとの比較は読み戻しがある時だけ
 //   ・0件は「件数表示が 0 と読めた」時だけ確かめ済み（warn）。それ以外の0件（25秒ボタンが出なかった等）は確かめていない（bad）
-import { effectiveRpUpdateDays, type RpUpdateDaysCustomer } from "./rp-update-days";
+import { conditionChangedSinceTouch, effectiveRpUpdateDaysWithCondChange, type CondChangeCustomer, type RpUpdateDaysCustomer } from "./rp-update-days";
 import { conditionDrift } from "./search-condition-drift";
 import { agesOutside, coversGap, fmtGap, hoursSince, neededDays, planFor, type UpdateAges } from "./search-update-days";
 import { buildSentRoomIndex, isSentRoom } from "./sent-room-match";
@@ -434,7 +434,10 @@ export function expectedUpdateDays(a: Pick<AuditInput, "command_payload" | "cust
   const manual = typeof c.rp_update_days === "number" && c.rp_update_days > 0 ? c.rp_update_days : null;
   if (manual == null && (maskedDate(c.last_property_sent_at) || maskedDate(c.property_viewed_at))) return { known: false, days: null, from: "写しの日時が伏せ字（v2.5.40 まで）" };
   const base = a.created_at ? Date.parse(a.created_at) : nowMs;
-  return { known: true, days: effectiveRpUpdateDays(c, Number.isFinite(base) ? base : nowMs), from: manual != null ? "手で決めた値" : "前回物件を出した日から" };
+  // 2026-12-20 COND_CHANGE_UPDATE_14: 写しに condition_changed_at（一覧の行の欄・スイッチ on の時だけ付く）があり、最後に物件を出した日より後なら 14（無い写しは今まで通り）
+  const cc = (c as CondChangeCustomer).condition_changed_at ?? null;
+  const condChanged = manual == null && conditionChangedSinceTouch(c, cc);
+  return { known: true, days: effectiveRpUpdateDaysWithCondChange({ ...c, condition_changed_at: cc } as CondChangeCustomer, Number.isFinite(base) ? base : nowMs), from: manual != null ? "手で決めた値" : condChanged ? "条件が変わった後の最初の検索（14）" : "前回物件を出した日から" };
 }
 
 /**

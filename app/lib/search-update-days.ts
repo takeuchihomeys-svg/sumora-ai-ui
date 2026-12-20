@@ -81,6 +81,11 @@ export type UpdateDaysPlan = {
   widened: boolean;
   /** 短い理由（ログ・点検・見張りの材料） */
   reason: string;
+  /**
+   * 2026-12-20 COND_CHANGE_UPDATE_14（KB 300dd028）: 条件が変わった後の最初の検索として元の値を 14 にしたか。
+   *   true の時は止める線（last_by_site）を作らない（前回の検索が新しい条件の狭い更新日で見ただけかもしれない＝止めると漏れる）
+   */
+  cond_change_14?: boolean;
 };
 
 /**
@@ -147,13 +152,14 @@ export function itandiPlanFrom(rpPlan: Pick<UpdateDaysPlan, "last_search_at" | "
 }
 
 /** お客様ごとの計画（payload.update_days_plan の形）。拡張は by_customer[id].days を更新日に使う（ITANDI は itandi_days があればそれ・2026-11-10） */
-export type UpdateDaysPlanPayload = { v: 1; by_customer: Record<string, { days: number | null; itandi_days?: number | null; base_days: number | null; gap_hours: number | null; last_search_at: string | null; last_by_site?: Record<string, string> | null; widened: boolean }> };
+export type UpdateDaysPlanPayload = { v: 1; by_customer: Record<string, { days: number | null; itandi_days?: number | null; base_days: number | null; gap_hours: number | null; last_search_at: string | null; last_by_site?: Record<string, string> | null; widened: boolean; cond_change_14?: boolean }> };
 
 export function planPayload(entries: ReadonlyArray<{ id: string; plan: UpdateDaysPlan; itandiPlan?: UpdateDaysPlan | null }>): UpdateDaysPlanPayload {
   const by: UpdateDaysPlanPayload["by_customer"] = {};
   for (const e of entries) {
     by[String(e.id)] = { days: e.plan.days, base_days: e.plan.base_days, gap_hours: e.plan.gap_hours, last_search_at: e.plan.last_search_at, last_by_site: e.plan.last_by_site ?? null, widened: e.plan.widened };
     if (e.itandiPlan) by[String(e.id)].itandi_days = e.itandiPlan.days;
+    if (e.plan.cond_change_14) by[String(e.id)].cond_change_14 = true;
   }
   return { v: 1, by_customer: by };
 }
