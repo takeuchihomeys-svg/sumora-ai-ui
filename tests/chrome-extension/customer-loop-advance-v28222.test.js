@@ -29,7 +29,8 @@ ok("formatLoopAdvance がある", /export function formatLoopAdvance\(/.test(led
 console.log("\n■ BG 一括・キュー");
 ok("scrape に loopMeta 引数", /async function _scrapeAndSendRealpro\([\s\S]{0,200}loopMeta/.test(bg));
 ok("series_done 後に loop_advance", /_auditStep\(_runId, "loop_advance"/.test(bg));
-ok("一括開始 nextMove 明示", /_g0\.nextMove = _bi === 0/.test(bg));
+// 2.8.364: 1人目／2人目以降を if で分けて書く形になった（中身は同じ「各客の開始で次の動きを明示」）
+ok("一括開始 nextMove 明示", /_g0\.nextMove = _bi === 0/.test(bg) || /if \(_bi > 0\) \{[\s\S]{0,200}_g0\.nextMove = "[^"]+";[\s\S]{0,200}\} else \{[\s\S]{0,200}_g0\.nextMove = "[^"]+";/.test(bg));
 ok("一括完了後 publish nextMove=外す", /nextMove: _bulkNextNm \? "リセットで空にして次のお客さんへ"/.test(bg));
 ok("キュー _axlxQueueLoopMeta", /_axlxQueueLoopMeta/.test(bg));
 ok("キュー scrape に loopMeta 渡し", /self\._axlxQueueLoopMeta \|\| null/.test(bg));

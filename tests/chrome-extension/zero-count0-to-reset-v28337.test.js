@@ -26,7 +26,7 @@ ok("確認済未armed の印", /確認済未armed/.test(bulk));
 ok("rows0 待ちから zero 確認を呼ぶ", /if \(_zeroCount0Check\(why\)\) return false;/.test(bulk));
 ok("検索結果のままなら reset_before_fill 見送り取消", /見送り取消=検索結果のまま/.test(bg));
 ok("reset_hidden 中は done_gap→API を進めない", /reset_hidden[\s\S]{0,120}_advanceNowAfterDoneGap|String\(_waitIdNow \|\| ""\) === "reset_hidden"[\s\S]{0,80}return false/.test(bulk));
-ok("0件のいま文言", /検索結果0件→客完了→リセットへ/.test(bulk));
+ok("0件のいま＝リセットを押す最中", /zero→reset_press/.test(bulk) && /リセットを押す最中/.test(bulk));
 ok("rows0 待ちで沈黙保険", /_armPipelineSilence\("rows0_wait"\)/.test(bulk));
 ok("沈黙保険も検索確認済で客完了可", /_autoSendArmed \|\| _zeroCount0CanFinish\(\)/.test(bulk));
 ok("結果表示待ちは60〜75秒", /PAGE_DISPLAY_WAIT_MIN_MS = 60000/.test(bulk) && /PAGE_DISPLAY_WAIT_MAX_MS = 75000/.test(bulk));

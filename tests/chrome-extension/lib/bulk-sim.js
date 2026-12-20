@@ -41,7 +41,9 @@ function extractRegions(src) {
   var redo = sliceBetween(src, "async function _resultMismatchRedo(", "\n// ── 2026-09-30 v2.5.43 リアプロと ITANDI を同時に動かす", "結果の入れ直し");
   // 2.8.328 リセットで押すタブの選び方（入力と同じ・送付後／保険／入力前で1か所）
   var pickTab = sliceBetween(src, "function _pickRealproResetTab(", "\n}\n", "リセットで押すタブの選び方") + "\n}\n";
-  return { waiters: waiters, loop: loop, scrape: scrape, doneListener: doneListener, auditStep: auditStep, redo: redo, pickTab: pickTab };
+  // 2.8.370: kick が使うリセット済み印・把握。loop 切り出しの外にあると偽物になり、次客の前にまたリセットする
+  var resetKickHelpers = sliceBetween(src, "function _bulkPhaseLooksPostSearch(st) {", "\nfunction _bulkPressShow(", "リセット把握と kick の印");
+  return { waiters: waiters, loop: loop, scrape: scrape, doneListener: doneListener, auditStep: auditStep, redo: redo, pickTab: pickTab, resetKickHelpers: resetKickHelpers };
 }
 
 function declaredNames(code) {
@@ -334,8 +336,17 @@ function createSwEnv(world, owner, regions, postAudit, note) {
       return Promise.resolve({ ok: true, json: function () { return Promise.resolve((scenario.customers || []).map(function (c) { return Object.assign({ customer_name: c.name }, c); })); } });
     },
     // 2.8.331: ループが入力前に API 読み直しする。模擬では客をそのまま返す（本物の関数は切り出し範囲外）
-    _refreshCustomerBeforeSearch: function (c) { return Promise.resolve(c); },
-    _lastCustomerReload: { ok: true },
+    _refreshCustomerBeforeSearch: function (c) {
+      sandbox._lastCustomerReload = { ok: true, cid: c && c.id != null ? String(c.id) : "", tries: 1, why: "sim" };
+      return Promise.resolve(c);
+    },
+    _lastCustomerReload: { ok: true, cid: "", tries: 0 },
+    // ★ 2.8.354/364: 場所判定・欠落1人取得は切り出し範囲外 → 模擬では検索可／一覧から返す
+    _bulkCustomerHasSearchablePlace: function () { return true; },
+    _fetchOneCustomerById: function (id) {
+      var c = (scenario.customers || []).find(function (x) { return String(x.id) === String(id); });
+      return Promise.resolve(c ? Object.assign({ customer_name: c.name }, c) : null);
+    },
 
     _publishBulkGrasp: function (g) {
       world.publishes.push(g);
@@ -368,6 +379,17 @@ function createSwEnv(world, owner, regions, postAudit, note) {
         note("page_batch_done_sent", cid);
         world.lastDoneCid = cid;
         var n = p.count == null ? 5 : p.count;
+        // 本物の bulk-dl は合図の前に「いま＝リセット」を session へ書く。模擬でも同じ印を残す
+        try {
+          var g0 = world.session.data.axlx_bulk_grasp || {};
+          world.session.data.axlx_bulk_grasp = Object.assign({}, g0, {
+            total: (world.scenario && world.scenario.customers && world.scenario.customers.length) || g0.total || 1,
+            currentAction: "リセットを押す最中",
+            waitingFor: "リセット",
+            lastDone: n === 0 ? "検索結果0件・物件なし" : (g0.lastDone || "客完了"),
+            currentId: cid,
+          });
+        } catch (_) {}
         if (p.dropBatchDone) note("batch_done_lost", cid);
         else if (p.resultMismatch) {
           // 2.8.278 結果の見出しが希望と違う → 資料を取らず印を付けて完了合図（bulk-dl.js の _resultVerifyReport と同じ形）
@@ -401,7 +423,7 @@ function createSwEnv(world, owner, regions, postAudit, note) {
   tracker = SA.createTracker({ post: postAudit, now: function () { return clock.now(); }, extVersion: "sim" });
   sandbox._auditTracker = tracker;
 
-  var code = [regions.auditStep, regions.pickTab, regions.waiters, regions.loop, regions.scrape, regions.redo, regions.doneListener].join("\n;\n");
+  var code = [regions.auditStep, regions.pickTab, regions.resetKickHelpers, regions.waiters, regions.loop, regions.scrape, regions.redo, regions.doneListener].join("\n;\n");
   var declared = declaredNames(code);
   var stored = {};
   var auto = new Proxy({}, {

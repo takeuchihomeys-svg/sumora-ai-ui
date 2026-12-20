@@ -160,11 +160,24 @@ function _axContentSd(ms) { var H = (typeof self !== "undefined" ? self : window
       for (let i = 0; i < 6 && t && t !== document.body; t = t.parentElement, i++) {
         if (["A", "BUTTON"].includes(t.tagName) || t.onclick || t.getAttribute("onclick") ||
             window.getComputedStyle(t).cursor === "pointer") {
-          t.click();
+          var _Psb = (typeof self !== "undefined" ? self : window).AxlxPointerUi;
+          if (_Psb && typeof _Psb.humanPress === "function") {
+            _Psb.humanPress(t, function (x) { try { (x || t).click(); } catch (_) {} });
+          } else if (_Psb && _Psb.moveToEl) {
+            try { _Psb.ensure(); } catch (_) {}
+            _Psb.moveToEl(t).then(function () { try { if (_Psb.tap) _Psb.tap(); t.click(); } catch (_) {} }, function () { try { t.click(); } catch (_) {} });
+          } else {
+            t.click();
+          }
           return true;
         }
       }
-      el.click();
+      var _Psb2 = (typeof self !== "undefined" ? self : window).AxlxPointerUi;
+      if (_Psb2 && typeof _Psb2.humanPress === "function") {
+        _Psb2.humanPress(el, function (x) { try { (x || el).click(); } catch (_) {} });
+      } else {
+        el.click();
+      }
       return true;
     }
     return false;

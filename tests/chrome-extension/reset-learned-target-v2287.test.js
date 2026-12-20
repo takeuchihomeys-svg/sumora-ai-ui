@@ -57,7 +57,8 @@ ok("結果に押した先（via）が入る", /via: _resetVia/.test(press));
 ok("_resetPress は _findResetBtn() の後で _resetVia を読む（閉じ込め）", press.indexOf("_findResetBtn()") > 0 && press.indexOf("via: _resetVia") > press.indexOf("_findResetBtn()"));
 
 console.log("\n■ ③ 監査の段に押した先");
-ok("background の reset_press 段に 押した先 が入る", /押した先=" \+ String\(_press\.via \|\| "-"\)/.test(bg));
+// 2.8.342〜: late 時は via が無くても late を出す（押した先=late）
+ok("background の reset_press 段に 押した先 が入る", /押した先=" \+ String\(_press\.via \|\| \(_press\.late \? "late" : "-"\)\)/.test(bg) || /押した先=" \+ String\(_press\.via \|\| "-"\)/.test(bg));
 
 console.log("\n■ ④ 実際の探し方（偽の画面で実関数を動かす）");
 function makeEl(o) {

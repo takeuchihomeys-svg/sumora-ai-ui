@@ -122,6 +122,23 @@ function _boxLiveSave(part, value) {
     });
   }).catch(function () {});
 }
+/**
+ * ★ 2.8.348: 止めてリセット後に枠だけ「リセット待ち／一覧N件」が残り、把握が空のまま入力が進むのを止める。
+ *   session の待ち・押した・位置を消し、タブの待ち表示も下ろす。
+ */
+function _boxLiveClear(why) {
+  _boxLiveChain = _boxLiveChain.then(function () {
+    return chrome.storage.session.remove("axlx_box_live");
+  }).catch(function () {});
+  try {
+    chrome.tabs.query({ url: ["https://www.realnetpro.com/*", "https://itandibb.com/*"] }).then(function (tabs) {
+      for (var i = 0; i < (tabs || []).length; i++) {
+        try { chrome.tabs.sendMessage(tabs[i].id, { type: "axlx-bulk-wait", id: "", ms: 0 }).catch(function () {}); } catch (_) {}
+        try { chrome.tabs.sendMessage(tabs[i].id, { type: "axlx-box-live-clear", why: String(why || "stop") }).catch(function () {}); } catch (_) {}
+      }
+    }).catch(function () {});
+  } catch (_) {}
+}
 /** リセットがどの位置か（送付のあと＝次の客の条件へ／入れる前＝いまの客の条件へ）を枠へ */
 function _bulkResetPosShow(phase) {
   var kind = phase === "pre_fill_reset" ? "pre_fill" : "post_send";
@@ -145,16 +162,311 @@ function _bulkWaitShow(id, ms) {
     }).catch(function () {});
   } catch (_) {}
 }
-/** ★ 2.8.326: 押した結果を枠の「押した」行へ（押した・押せず・遅れて押せた・空の確認）。言葉は bulk-dl.js の _setPressNote が作る */
-function _bulkPressShow(what, result, detail) {
-  _boxLiveSave("press", { what: String(what || ""), result: String(result || ""), detail: String(detail || ""), at: Date.now() });
+/**
+ * ★ 2.8.326: 押した結果を枠の「押した」行へ（押した・押せず・遅れて押せた・空の確認）。言葉は bulk-dl.js の _setPressNote が作る
+ * ★ 2.8.346: 検索後〜物件取得中に、遅れて来たリセット把握を載せない（0件／次へ不可→リセット処置の暴走）
+ * ★ 2.8.359: 送付後リセット本線（phase=post_send_clear／待ち=reset_*／いま=リセット）は門を開けて載せる。
+ *   取得中の紛れ込みは捨てず遅延配信（終了後に flush）。捨てると「押したのに把握できない→時間がたってから把握」になる。
+ */
+function _bulkPhaseLooksPostSearch(st) {
   try {
-    chrome.tabs.query({ url: ["https://www.realnetpro.com/*", "https://itandibb.com/*"] }).then(function (tabs) {
-      for (var i = 0; i < tabs.length; i++) {
-        try { chrome.tabs.sendMessage(tabs[i].id, { type: "axlx-bulk-press", what: String(what || ""), result: String(result || ""), detail: String(detail || "") }).catch(function () {}); } catch (_) {}
+    var wait = st && st.axlx_box_live && st.axlx_box_live.wait;
+    var wid = wait && Number(wait.until) > Date.now() ? String(wait.id || "") : "";
+    // リセット本線の待ち中は「検索後」扱いにしない（送付後リセットの把握を通す）
+    if (/^reset_/.test(wid) || wid === "api_reload") return false;
+    // ★ 2.8.371: 読み直しで把握がまだ物件取得でも、リセット鍵が残っていれば押した／空確認の行を遅延しない
+    var lk = st && st.axlx_reset_grasp_lock;
+    if (lk && lk.on && Date.now() - Number(lk.at || 0) < 10 * 60000) return false;
+    var ph = st && st.axlx_bulk_phase && String(st.axlx_bulk_phase.phase || "");
+    if (/^(post_send_clear|pre_fill_reset|release_lock)$/.test(ph)) return false;
+    var g = st && st.axlx_bulk_grasp;
+    // ★ 2.8.370: タイムアウト／0件のあと waitingFor＝リセット・lastDone＝物件なしなら、いまが物件取得に戻っても押した把握を遅延しない
+    if (g && String(g.waitingFor || "") === "リセット") return false;
+    if (g && /検索結果0件|物件なし/.test(String(g.lastDone || ""))) return false;
+    if (/^(search_to_sort|sort_lag|sort_resume_lag|acquire_after_search)$/.test(wid)) return true;
+    var act = String((g && (g.currentAction || g.taskNow || g.nextMove)) || "");
+    if (/検索結果0件|物件なしと把握|客完了→リセット/.test(act)) return false;
+    if (/リセットを押す|リセット後|空を確か|空確認後|条件を読み直/.test(act)) return false;
+    // ★ 2.8.359: 本番文言は「物件を取得している最中」（を入り）。旧「物件取得」だけだと門に当たらず取得中にリセット把握が交ざった
+    if (/検索後|結果表示を待|並べ替え|物件を?取得|取得している|印刷用PDF|全部送付/.test(act)) return true;
+    return false;
+  } catch (_) { return false; }
+}
+/** ★ 2.8.370: この客の送付後リセットが空確認まで済んだか（裏が起き直しても session から戻す） */
+function _stampLastPsReset(cid, res) {
+  // ★ 2.8.370: 成功は ok。reset 欄が無い成功（保険の戻り）も空確認済みとして残す。skipped は済みにしない
+  var rec = { cid: String(cid || ""), ok: !!(res && res.ok && !res.skipped), at: Date.now() };
+  try { self._axlxLastPsReset = rec; } catch (_) {}
+  try { chrome.storage.session.set({ axlx_last_ps_reset: rec }); } catch (_) {}
+}
+async function _thisCidResetOk(cid) {
+  if (!cid) return false;
+  var lp = null;
+  try { lp = self._axlxLastPsReset; } catch (_) { lp = null; }
+  if (!lp) {
+    try {
+      var st = await chrome.storage.session.get("axlx_last_ps_reset");
+      lp = st && st.axlx_last_ps_reset;
+      if (lp) self._axlxLastPsReset = lp;
+    } catch (_) { lp = null; }
+  }
+  if (!(lp && lp.ok && String(lp.cid) === String(cid) && Date.now() - Number(lp.at || 0) < 20 * 60 * 1000)) return false;
+  if (await _isBeforeOpenTier2(cid, lp.at)) return false;
+  return true;
+}
+function _graspWantsResetNow(g) {
+  if (!g) return false;
+  if (String(g.waitingFor || "") === "リセット") return true;
+  var blob = String(g.currentAction || "") + " " + String(g.taskNow || "") + " " + String(g.lastDone || "") + " " + String(g.nextMove || "");
+  // 「条件を読み直」はリセット済みのあと。ここでリセット扱いにすると次客のAPI中にまた押す
+  return /リセットを押す|リセット後|空を確か|空確認後|検索結果0件|物件なし|客完了→リセット/.test(blob);
+}
+/** ★ 2.8.370: 送付完了／0件スキップの合図が来た客。把握の書き込みより先に kick しても「仕事終わり」と見る */
+function _stampCustomerDone(cid) {
+  if (!cid) return;
+  var rec = { cid: String(cid), at: Date.now() };
+  try { self._axlxCustomerDone = rec; } catch (_) {}
+  try { chrome.storage.session.set({ axlx_customer_done: rec }); } catch (_) {}
+}
+async function _thisCidCustomerDone(cid) {
+  if (!cid) return false;
+  var rec = null;
+  try { rec = self._axlxCustomerDone; } catch (_) { rec = null; }
+  if (!rec) {
+    try {
+      var st = await chrome.storage.session.get("axlx_customer_done");
+      rec = st && st.axlx_customer_done;
+      if (rec) self._axlxCustomerDone = rec;
+    } catch (_) { rec = null; }
+  }
+  if (!(rec && String(rec.cid) === String(cid) && Date.now() - Number(rec.at || 0) < 20 * 60 * 1000)) return false;
+  if (await _isBeforeOpenTier2(cid, rec.at)) return false;
+  return true;
+}
+/**
+ * ★ 2.8.376: この客の第2希望を入れ始めた時刻。無ければ 0。
+ *   第2希望の検索が済んだ後も返す（済んだ瞬間に第1希望の古い完了印が生き返り、送付中に「済んだ客」と見ないため）。
+ */
+async function _tier2StartedAt(cid) {
+  try {
+    var tp = await _tierProgressOf(cid);
+    if (tp && Number(tp.rank) === 2 && Number(tp.t2At) > 0) return Number(tp.t2At);
+  } catch (_) {}
+  return 0;
+}
+/** ★ 2.8.376: 第2希望を入れ始めるより前の印（第1希望の完了・検索・リセット）か */
+async function _isBeforeOpenTier2(cid, at) {
+  var t2 = await _tier2StartedAt(cid);
+  return !!(t2 && Number(at || 0) < t2);
+}
+/** ★ 2.8.373: この客の検索が終わった印。裏が死んでも、同じ客を第1希望からやり直さない */
+function _stampLastSearchDone(cid, count, tierRank) {
+  if (!cid) return;
+  var rank = Number(tierRank) === 2 ? 2 : 1;
+  // ★ 2.8.374: 同じ客の第2希望の印を、あとの第1希望の印で下げない（下げると第2希望をまた始める）
+  try {
+    var prev = self._axlxLastSearchDone;
+    if (rank !== 2 && prev && String(prev.cid) === String(cid) && Number(prev.tierRank) === 2 && Date.now() - Number(prev.at || 0) < 20 * 60 * 1000) {
+      rank = 2;
+      if (count == null || count === "") count = prev.count;
+    }
+  } catch (_) {}
+  try {
+    var prog = self._axlxTierProgress;
+    if (rank !== 2 && prog && String(prog.cid) === String(cid) && Number(prog.doneRank) === 2 && Date.now() - Number(prog.at || 0) < 20 * 60 * 1000) {
+      rank = 2;
+    }
+  } catch (_) {}
+  var rec = {
+    cid: String(cid),
+    count: count == null || count === "" || !isFinite(Number(count)) ? null : Math.max(0, Math.floor(Number(count))),
+    tierRank: rank,
+    at: Date.now(),
+  };
+  try { self._axlxLastSearchDone = rec; } catch (_) {}
+  try { chrome.storage.session.set({ axlx_last_search_done: rec }); } catch (_) {}
+  if (rank === 2) _stampTierProgress(cid, 2, 2);
+}
+/** ★ 2.8.374: この客の第2希望が始まったか・済んだか。裏が起き直しても第2希望を繰り返さない */
+function _stampTierProgress(cid, rank, doneRank) {
+  if (!cid) return;
+  var prev = null;
+  try { prev = self._axlxTierProgress; } catch (_) { prev = null; }
+  var same = prev && String(prev.cid) === String(cid) && Date.now() - Number(prev.at || 0) < 20 * 60 * 1000;
+  var rec = {
+    cid: String(cid),
+    rank: Number(rank) === 2 ? 2 : 1,
+    doneRank: Math.max(same ? Number(prev.doneRank || 0) : 0, Number(doneRank) === 2 ? 2 : (Number(doneRank) === 1 ? 1 : 0)),
+    at: Date.now(),
+  };
+  if (rec.rank === 2 && rec.doneRank < 1 && same) rec.doneRank = Number(prev.doneRank || 0);
+  /**
+   * ★ 2.8.376 本番 #1774→#1775: 第2希望の送付中に裏が起き直し、第1希望の「客完了・検索済み・リセット済み」の印を
+   *   第2希望の物と見て、件数が少ない→また第2希望、と同じ客の第2希望を繰り返した（最後の客で終わらない）。
+   *   第2希望を始めた時刻（t2At）より前の印は第1希望の物として、第2希望が開いている間は数えない。
+   *   入れ始めた回数（t2Tries）も持ち、2回入れても終わりの印が来ない時は第2希望を済みと見る（3回目をしない）。
+   */
+  if (rec.rank === 2) {
+    var _prevT2 = same && Number(prev.rank) === 2 ? prev : null;
+    rec.t2At = _prevT2 && Number(_prevT2.t2At) > 0 ? Number(_prevT2.t2At) : rec.at;
+    rec.t2Tries = (_prevT2 ? Number(_prevT2.t2Tries || 0) : 0) + (rec.doneRank === 2 ? 0 : 1);
+    if (_prevT2 && rec.doneRank === 2) rec.t2Tries = Number(_prevT2.t2Tries || 0);
+  }
+  try { self._axlxTierProgress = rec; } catch (_) {}
+  try { chrome.storage.session.set({ axlx_tier_progress: rec }); } catch (_) {}
+}
+async function _tierProgressOf(cid) {
+  if (!cid) return null;
+  var rec = null;
+  try { rec = self._axlxTierProgress; } catch (_) { rec = null; }
+  if (!rec || String(rec.cid) !== String(cid)) {
+    try {
+      var st = await chrome.storage.session.get("axlx_tier_progress");
+      rec = st && st.axlx_tier_progress;
+      if (rec) self._axlxTierProgress = rec;
+    } catch (_) { rec = null; }
+  }
+  if (!rec || String(rec.cid) !== String(cid)) return null;
+  if (Date.now() - Number(rec.at || 0) >= 20 * 60 * 1000) return null;
+  return rec;
+}
+async function _lastSearchDoneOf(cid) {
+  if (!cid) return null;
+  var rec = null;
+  try { rec = self._axlxLastSearchDone; } catch (_) { rec = null; }
+  if (!rec || String(rec.cid) !== String(cid)) {
+    try {
+      var st = await chrome.storage.session.get("axlx_last_search_done");
+      rec = st && st.axlx_last_search_done;
+      if (rec) self._axlxLastSearchDone = rec;
+    } catch (_) { rec = null; }
+  }
+  if (!rec || String(rec.cid) !== String(cid)) return null;
+  if (Date.now() - Number(rec.at || 0) >= 20 * 60 * 1000) return null;
+  if (Number(rec.tierRank) !== 2 && await _isBeforeOpenTier2(cid, rec.at)) return null;
+  return rec;
+}
+/** ★ 2.8.375: この客の検索のあと、送付がまだ終わっていない。再開で第1希望から入れ直さない
+ *   本番 #1769→#1770: 検索終わりの印は送付の終わりにしか書いていなかった。2頁目の送付中に裏が起き直し、
+ *   印が無いので同じ客を入れ直し、結果ページのまま入力前リセットが送付を割った。 */
+async function _bulkSameCidSearchOpen(cid) {
+  if (!cid) return false;
+  var done = false;
+  try { done = await _thisCidCustomerDone(cid); } catch (_) { done = false; }
+  if (done) return false;
+  try {
+    var last = await _lastSearchDoneOf(cid);
+    if (last) return true;
+  } catch (_) {}
+  var t2Open = await _tier2StartedAt(cid);
+  try {
+    var st = await chrome.storage.session.get(["axlx_pending_auto_send", "axlx_search_grasped"]);
+    var pa = st && st.axlx_pending_auto_send;
+    if (pa && String(pa.customerId || "") === String(cid)) {
+      var age = Date.now() - Number(pa.ts || 0);
+      // 送付は頁の上限まで10分を超える。印の10分切れだけで送付終わりと見ない
+      if (age >= 0 && age < 30 * 60 * 1000 && !(t2Open && Number(pa.ts || 0) < t2Open)) return true;
+    }
+    // ★ 2.8.376: 第2希望で検索を押したあと（fill-done の印が届く前に裏が落ちた回）も、送付中として入れ直さない
+    var sg = st && st.axlx_search_grasped;
+    if (t2Open && sg && String(sg.customerId || "") === String(cid) && Number(sg.at || 0) >= t2Open && Date.now() - Number(sg.at || 0) < 30 * 60 * 1000) return true;
+  } catch (_) {}
+  return false;
+}
+/** ★ 2.8.373: 第1希望が済んだ客を、再開で第1希望からやり直すか／第2希望か／次客か
+ *   searched＝検索の件数印がある。finished＝送付完了か、検索のあとリセット空確認まで済んだ。
+ *   検索終わりの印だけで次客へ進めると、送付の途中で裏が起き直した時に送付を割る。 */
+async function _bulkFinishedPlan(cid) {
+  var out = { searched: false, finished: false, needTier2: false, count: null, tierRank: 1 };
+  if (!cid) return out;
+  var last = await _lastSearchDoneOf(cid);
+  var done = await _thisCidCustomerDone(cid);
+  var resetOk = await _thisCidResetOk(cid);
+  if (last) out.searched = true;
+  if (!done && !(last && resetOk)) return out;
+  out.finished = true;
+  out.searched = true;
+  out.count = last && last.count != null ? last.count : null;
+  out.tierRank = last && Number(last.tierRank) === 2 ? 2 : 1;
+  // ★ 2.8.374: 第2希望が済んだ印があれば、件数が線未満でも次のお客さんへ（第2希望を繰り返さない）
+  try {
+    var _tp = await _tierProgressOf(cid);
+    if (_tp && Number(_tp.doneRank) === 2) out.tierRank = 2;
+  } catch (_) {}
+  if (out.tierRank === 2) return out;
+  if (out.count == null || !self.AxlxConditionTiers) return out;
+  try {
+    var cust = await _fetchOneCustomerById(cid);
+    var meta = cust && self.AxlxConditionTiers.apply ? self.AxlxConditionTiers.apply(cust, 1) : null;
+    out.needTier2 = !!(meta && meta.hasRetry && self.AxlxConditionTiers.shouldRetry(meta.minResults, out.count, false));
+  } catch (_) { out.needTier2 = false; }
+  return out;
+}
+/** ★ 2.8.359: リセット押す直前に把握を「リセットを押す最中」へ（物件取得のまま門が閉じる穴） */
+function _announceResetGrasp(phase) {
+  try {
+    chrome.storage.session.get(["axlx_bulk_grasp", "axlx_box_live"]).then(function (st) {
+      var g = st && st.axlx_bulk_grasp;
+      if (!g || !(Number(g.total) > 0)) return;
+      // ★ 2.8.371: 押したあと settle／空確認へ進んだ「いま」を、遅れて届いた announce で押す最中へ戻さない
+      var wait = st && st.axlx_box_live && st.axlx_box_live.wait;
+      var wid = wait && Number(wait.until) > Date.now() ? String(wait.id || "") : "";
+      var act = String(g.currentAction || "");
+      if (/^reset_(settle|empty_check|done_gap|insure)$/.test(wid) || /リセット後|空を確か|空確認後|落ち着|条件を読み直/.test(act)) {
+        return;
       }
+      g.currentAction = "リセットを押す最中";
+      g.nextMove = phase === "pre_fill_reset"
+        ? "空を確かめてから条件を入れる"
+        : "空を確かめてから次のお客さんへ";
+      g.waitingFor = "リセット";
+      g.taskNow = "";
+      try { _publishBulkGrasp(g); } catch (_) {}
     }).catch(function () {});
   } catch (_) {}
+}
+function _bulkPressShow(what, result, detail) {
+  var w = String(what || "");
+  var r = String(result || "");
+  var d = String(detail || "");
+  var at = Date.now();
+  var deliver = function () {
+    _boxLiveSave("press", { what: w, result: r, detail: d, at: at });
+    try {
+      chrome.tabs.query({ url: ["https://www.realnetpro.com/*", "https://itandibb.com/*"] }).then(function (tabs) {
+        for (var i = 0; i < tabs.length; i++) {
+          try { chrome.tabs.sendMessage(tabs[i].id, { type: "axlx-bulk-press", what: w, result: r, detail: d }).catch(function () {}); } catch (_) {}
+        }
+      }).catch(function () {});
+    } catch (_) {}
+  };
+  if (/^reset/.test(w)) {
+    try {
+      chrome.storage.session.get(["axlx_box_live", "axlx_bulk_grasp", "axlx_bulk_phase", "axlx_reset_grasp_lock"]).then(function (st) {
+        if (_bulkPhaseLooksPostSearch(st)) {
+          // ★ 2.8.359: 捨てない→遅延。取得が終わったら枠が flush する
+          try {
+            chrome.storage.session.set({
+              axlx_pending_reset_press: { what: w, result: r, detail: d, at: at },
+            });
+          } catch (_) {}
+          try {
+            var rid = _bulkPhaseRunId || (_bulkAudit && _bulkAudit.runId) || null;
+            if (rid) _auditStep(rid, "reset_press_defer_post_search", (w + ":" + r + "（取得中→遅延配信）").slice(0, 120));
+          } catch (_) {}
+          // 旧印も残す（監査・bn の追尾用。捨てたのではなく遅延）
+          try {
+            var rid2 = _bulkPhaseRunId || (_bulkAudit && _bulkAudit.runId) || null;
+            if (rid2) _auditStep(rid2, "reset_press_skip_post_search", (w + ":" + r + "（defer）").slice(0, 120));
+          } catch (_) {}
+          return;
+        }
+        deliver();
+      }).catch(function () { deliver(); });
+      return;
+    } catch (_) {}
+  }
+  deliver();
 }
 function _pollMs(ms) { var H = self.AxlxHumanWait; return H ? H.pollDelay(ms) : ms; }
 
@@ -5514,7 +5826,10 @@ async function _auditBegin(ctx) {
     var run = _auditTracker.begin(Object.assign({}, ctx, { mode: st.mode }));
     if (run) {
       _auditCloseHumanSearchRuns(run.site, run.run_id);
+      if (run.trigger === "bulk_manual") _auditCloseSameCustomerBulkRuns(run);
       try { _noteSearchWatch(run.site || (ctx && ctx.site)); } catch (_) {}
+      // ★ 2.8.376: 始めた直後に段を送る。started だけ届いて steps が空のまま止まると、後から原因が追えない（#1772）
+      try { if (_auditTracker.flushSoon) _auditTracker.flushSoon(run.run_id, 800); } catch (_) {}
     }
     return run ? { runId: run.run_id, trigger: run.trigger, commandId: run.command_id } : null;
   } catch (e) {
@@ -5537,6 +5852,25 @@ function _auditStep(runId, k, d) {
       _auditTracker.step(runId, k, d);
       if (_auditTracker.flushSoon) _auditTracker.flushSoon(runId, 3000);
     }
+  } catch (_) {}
+}
+
+/**
+ * ★ 2.8.376 本番 #1773→#1774→#1775: 同じ客の一括の回を裏の起き直しで始め直すたび、前の回が started のまま残った（ゴミの回）。
+ *   同じ客・同じサイトの一括の回が新しく始まったら、前の回は区切りとして閉じる（別の客の回には触らない）。
+ */
+function _auditCloseSameCustomerBulkRuns(run) {
+  try {
+    if (!_auditTracker || !_auditTracker.listOpen || !run || run.property_customer_id == null) return;
+    _auditTracker.listOpen().forEach(function (r) {
+      if (!r || r.run_id === run.run_id || r.trigger !== "bulk_manual") return;
+      if (String(r.property_customer_id) !== String(run.property_customer_id)) return;
+      if (run.site && r.site && r.site !== run.site) return;
+      // 第1希望の回を開いたまま第2希望を始める道（レインズ）があるので、同じ希望の回どうしだけ閉じる
+      if (String(r.pass || "") !== String(run.pass || "")) return;
+      _auditStep(r.run_id, "bulk_superseded", "同じ客の一括の回を始め直した → 前の回を区切りとして閉じる");
+      _auditFinish(r.run_id, { error: "superseded_by_new_bulk" });
+    });
   } catch (_) {}
 }
 
@@ -6365,7 +6699,16 @@ async function _manualBulkRun(o) {
   var _resume = !!o.resume;
   var _myGen = ++_manualBulkGen;
   _manualBulkAlive = true;
+  /** ★ 2.8.364: 詰まり／API失敗で「次客へ飛ばさず同じ客をやり直す」時は finally で全件完了にしない */
+  var _bulkLeaveForRetry = false;
+  /** ★ 2.8.373: 検索は済・送付かリセットがまだ。入れ直さず、全件完了にもしない */
+  var _bulkHoldForSend = false;
   try {
+    if (_resume) {
+      try { await _bulkQueueLoad(); } catch (_) {}
+      // ★ 2.8.376: 止めてリセットで記録が消えた一括は、遅れて来た再開でも始め直さない
+      if (!_bulkQueue) { console.warn("[manual-bulk-search] 再開しない（一括の記録が無い＝止めてリセット済み）why=" + String(o.why || "")); return; }
+    }
     if (!_resume) {
       // 前回バッチのストップ残留をクリア（即解決を防ぐ）
       _batchShouldStop = false;
@@ -6403,21 +6746,43 @@ async function _manualBulkRun(o) {
     var _bulkRes = await _fetchCustomerListWithRetry("https://sumora-ai-ui.vercel.app/api/property-customers", "manual-bulk");
     if (!_bulkRes.ok) throw new Error("顧客データ取得失敗");
     var _bulkAll = await _bulkRes.json();
-    var _bulkTargets = _bulkIds
-      .map(function(id) { return _bulkAll.find(function(c) { return String(c.id) === String(id); }); })
-      .filter(Boolean);
-    _bulkQueueSave({ site: _bulkSite, ids: _bulkTargets.map(function (c) { return String(c.id); }), names: _bulkTargets.map(function (c) { return String((c && c.customer_name) || "?"); }), isWide: _bulkIsWide, index: _startIndex, stage: "pre", done: false, startedAt: Date.now(), sentCids: _resume && _bulkQueue && Array.isArray(_bulkQueue.sentCids) ? _bulkQueue.sentCids : [], handledCids: _resume && _bulkQueue && Array.isArray(_bulkQueue.handledCids) ? _bulkQueue.handledCids : [] });
+    /**
+     * ★ 2.8.364: 一覧に一瞬居ない客を filter で落とすと番号がずれ、第一希望の客が監査なしで飛ぶ。
+     *   ids の順を保ち、欠ける客は ?id= で1人取得。取れなければ欠落印だけ残して位置は崩さない。
+     */
+    var _bulkTargets = [];
+    for (var _ti = 0; _ti < _bulkIds.length; _ti++) {
+      var _tid = String(_bulkIds[_ti]);
+      var _tc = (_bulkAll || []).find(function (c) { return c && String(c.id) === _tid; }) || null;
+      if (!_tc) {
+        try { _tc = await _fetchOneCustomerById(_tid); } catch (_) { _tc = null; }
+      }
+      if (_tc) {
+        _bulkTargets.push(_tc);
+      } else {
+        console.warn("[manual-bulk-search] 一覧にも ?id= にも居ない → 欠落印で位置を保つ id=" + _tid.slice(0, 8));
+        _bulkTargets.push({ id: _tid, customer_name: "(取得失敗)", _axlxMissing: true });
+      }
+    }
+    // 再開でも ids の長さ・順を崩さない（短く書き換えて index が別人を指す型を止める）
+    _bulkQueueSave({ site: _bulkSite, ids: _bulkIds.map(String), names: _bulkTargets.map(function (c) { return String((c && c.customer_name) || "?"); }), isWide: _bulkIsWide, index: _startIndex, stage: "pre", done: false, startedAt: Date.now(), bornAt: (_resume && _bulkQueue && Number(_bulkQueue.bornAt) > 0) ? Number(_bulkQueue.bornAt) : Date.now(), sentCids: _resume && _bulkQueue && Array.isArray(_bulkQueue.sentCids) ? _bulkQueue.sentCids : [], handledCids: _resume && _bulkQueue && Array.isArray(_bulkQueue.handledCids) ? _bulkQueue.handledCids : [], apiFailByCid: (_resume && _bulkQueue && _bulkQueue.apiFailByCid) ? _bulkQueue.apiFailByCid : {}, retrySameByCid: (_resume && _bulkQueue && _bulkQueue.retrySameByCid) ? _bulkQueue.retrySameByCid : {} });
     console.log("[manual-bulk-search] ▶ " + (_resume ? "再開(" + (o.why || "") + ") " + (_startIndex + 1) + "人目から " : "") + "site=" + _bulkSite + " mode=" + (_bulkIsWide ? "wide" : "pinpoint") + " 対象=" + _bulkTargets.length + "人");
     /** ★ 2.8.217: 一括の誰・何件・次客を枠へ（把握） */
     var _bulkNames = _bulkTargets.map(function (c) { return String((c && c.customer_name) || "?"); });
     if (!_resume) try {
+      // ★ 2.8.348: 開始直後から1人目の名前を把握に載せる（空のまま入力が進むと「誰か不明」になる）
       await _withTimeout(_publishBulkGrasp({
         total: _bulkTargets.length,
-        index: 0,
-        currentName: "",
-        nextName: _bulkNames[0] || "",
+        index: 1,
+        currentName: _bulkNames[0] || "",
+        currentId: _bulkTargets[0] && _bulkTargets[0].id != null ? String(_bulkTargets[0].id) : "",
+        nextName: _bulkNames[1] || "",
+        nextId: _bulkTargets[1] && _bulkTargets[1].id != null ? String(_bulkTargets[1].id) : "",
         names: _bulkNames,
-        waitingFor: "一括開始",
+        waitingFor: null,
+        nextMove: "条件を1つずつ入れる",
+        currentAction: "1人目の条件を準備している最中",
+        lastSearch: null,
       }), 8000, "publish_start");
     } catch (_) {}
     /**
@@ -6435,6 +6800,48 @@ async function _manualBulkRun(o) {
     for (var _bi = _startIndex; _bi < _bulkTargets.length; _bi++) {
       var _bc = _bulkTargets[_bi];
       if (_myGen !== _manualBulkGen) { console.warn("[manual-bulk-search] 新しいループに引き継いだ → 古いループは抜ける gen=" + _myGen); return; }
+      /** ★ 2.8.373: 済んだ客はやり直さない。第1希望が済んで件数が足りていれば次客へ */
+      try {
+        var _cidSkip = _bc && _bc.id != null ? String(_bc.id) : "";
+        var _handledNow = (_bulkQueue && Array.isArray(_bulkQueue.handledCids)) ? _bulkQueue.handledCids : [];
+        if (_cidSkip && _handledNow.indexOf(_cidSkip) >= 0) {
+          console.warn("[manual-bulk-search] 済んだ客を飛ばす cid=" + _cidSkip.slice(0, 8));
+          continue;
+        }
+        if (_resume && _cidSkip) {
+          var _finSkip = await _bulkFinishedPlan(_cidSkip);
+          var _resetSkip = _bulkSite === "realnetpro" ? await _thisCidResetOk(_cidSkip) : true;
+          if (_finSkip.finished && !_finSkip.needTier2 && _resetSkip) {
+            _bulkQueueSave({ index: _bi, cid: _cidSkip, stage: "done", handledCids: _bulkHandledCidsWith(_cidSkip) });
+            try { if (_bulkPhaseRunId) _auditStep(_bulkPhaseRunId, "kick_advance_finished", ("済んだ客→次へ cid=" + _cidSkip.slice(0, 8)).slice(0, 80)); } catch (_) {}
+            continue;
+          }
+          /**
+           * ★ 2.8.376: 第2希望の送付まで済んだのにリセットの印が無い（最後の客で裏が落ちた回）。
+           *   待ち続けると誰も起こさず、再開のたびに第2希望を入れ直していた。ここでリセットしてこの客を完了にする。
+           */
+          if (_finSkip.finished && !_finSkip.needTier2 && !_resetSkip && Number(_finSkip.tierRank) === 2 && _bulkSite === "realnetpro") {
+            var _ridT2Fin = _auditOpenRunId(_cidSkip, "realpro") || _bulkPhaseRunId;
+            try { if (_ridT2Fin) _auditStep(_ridT2Fin, "tier2_done", "第2希望の送付済み・リセット未確認→リセットしてこの客を完了"); } catch (_) {}
+            var _rrT2Fin = null;
+            try { _rrT2Fin = await _postSendClearOrReset(_cidSkip, _ridT2Fin); } catch (_) { _rrT2Fin = { ok: false, why: "tier2_fin_reset_exception" }; }
+            _stampLastPsReset(_cidSkip, _rrT2Fin);
+            if (_myGen !== _manualBulkGen) return;
+            if (_rrT2Fin && _rrT2Fin.ok) {
+              _bulkQueueSave({ index: _bi, cid: _cidSkip, stage: "done", handledCids: _bulkHandledCidsWith(_cidSkip) });
+              continue;
+            }
+          }
+          var _sendOpenSkip = false;
+          try { _sendOpenSkip = await _bulkSameCidSearchOpen(_cidSkip); } catch (_) { _sendOpenSkip = false; }
+          if ((_finSkip.searched && !_finSkip.finished) || (_sendOpenSkip && !_finSkip.finished) || (_finSkip.finished && !_finSkip.needTier2 && !_resetSkip)) {
+            console.warn("[manual-bulk-search] 検索済み・送付かリセット待ち → 第1希望から入れ直さない cid=" + _cidSkip.slice(0, 8));
+            try { if (_bulkPhaseRunId) _auditStep(_bulkPhaseRunId, "kick_advance_finished", ("検索済・送付待ち→入れ直さない cid=" + _cidSkip.slice(0, 8)).slice(0, 80)); } catch (_) {}
+            _bulkHoldForSend = true;
+            return;
+          }
+        }
+      } catch (_) {}
       _bulkQueueSave({ ids: _bulkTargets.map(function (c) { return String(c.id); }), index: _bi, cid: String(_bc && _bc.id), stage: "pre" });
       _bulkPhaseSet("publish_pre", 15000, { index: _bi, total: _bulkTargets.length, cid: String(_bc && _bc.id), name: String((_bc && _bc.customer_name) || ""), nextName: _bulkNames[_bi + 1] || "" });
       try {
@@ -6444,9 +6851,21 @@ async function _manualBulkRun(o) {
         _g0.currentId = _bc && _bc.id != null ? String(_bc.id) : "";
         _g0.nextId = _bulkTargets[_bi + 1] && _bulkTargets[_bi + 1].id != null ? String(_bulkTargets[_bi + 1].id) : "";
         _g0.names = _bulkNames;
-        /** ★ 2.8.222: 一括の各客開始時に「次の動き」を明示（1人目=入れ／2人目以降=外してから入れ） */
-        _g0.nextMove = _bi === 0 ? "条件を1つずつ入れる" : "前客を外してから入れる";
-        _g0.waitingFor = null;
+        /**
+         * ★ 2.8.222: 一括の各客開始時に「次の動き」を明示（1人目=入れ／2人目以降=外してから入れ）
+         * ★ 2.8.352: 2人目以降は API 読み直しへ繋ぐ（前客の「空確認後・読み直す待ち」を残さない）
+         * ★ 2.8.364: 客間の待ち中は「API読み直し最中」と偽らない（待ちのあいだ詰まったように見える型を止める）。
+         *   実APIは休憩・客間の後、_refreshCustomerBeforeSearch の直前でいま＝APIにする。
+         */
+        if (_bi > 0) {
+          _g0.currentAction = "次のお客さんまでの間";
+          _g0.nextMove = "条件をAPIから読み直して入れる";
+          _g0.waitingFor = "客間の待ち";
+        } else {
+          _g0.currentAction = "1人目の条件を準備している最中";
+          _g0.nextMove = "条件を1つずつ入れる";
+          _g0.waitingFor = null;
+        }
         await _withTimeout(_publishBulkGrasp(_g0), 8000, "publish_pre");
       } catch (_) {}
       // 2.8.125 案B: 最後のお客さんは送付後の外しを待たずに戻す（_scrapeAndSendRealpro が見る）
@@ -6539,26 +6958,223 @@ async function _manualBulkRun(o) {
       if (self.AxlxSnapshotCore && self.AxlxSnapshotCore.watchStopApplies(_watchStop, _bulkSite, Date.now())) _bulkQueueSave({ index: _bi, cid: String(_bc.id), stage: "done", handledCids: _bulkHandledCidsWith(String(_bc.id)) });
       if (_watchSkipSite(_bc, _bulkSite)) continue;
       console.log("[manual-bulk-search] (" + (_bi+1) + "/" + _bulkTargets.length + ") " + _bc.customer_name);
+      /**
+       * ★ 2.8.364: 一覧欠落の客は監査を残して次へ（位置ずれで別人を検索しない）。
+       */
+      if (_bc && _bc._axlxMissing) {
+        try {
+          var _missAudit = await _auditBegin({
+            site: _bulkSite, customer_id: _bc.id, customer: _bc, trigger: "bulk_manual",
+            is_wide: _bulkIsWide, area_mode: null,
+          });
+          if (_missAudit) {
+            _auditStep(_missAudit.runId, "bulk_skip_missing", ("一覧/?id=で条件が取れない→飛ばす id=" + String(_bc.id).slice(0, 8)).slice(0, 120));
+            _auditFinish(_missAudit.runId, { error: "missing_customer", error_kind: "api_reload", skipped: true });
+          }
+        } catch (_) {}
+        _bulkQueueSave({ index: _bi, cid: String(_bc.id), stage: "done", handledCids: _bulkHandledCidsWith(String(_bc.id)) });
+        continue;
+      }
       // 2026-12-05/06: condition_tiers は ?id= の1人取得にしか付かない（一覧には無い）。段の判断の前に読み直す。
       //   第1希望の間取り・広さは _batchAutofill 内（読み直しの直後）でもう一度載せ、API 列で上書きされないようにする。
       var _bcRaw = _bc;
+      /**
+       * ★ 2.8.368 竹内さん「入れる前に前のところでリセットおされていない／なぜリセットを把握できていなかったのか」:
+       *   地図と KB 265a1cca は リセット→空確認→API。2.8.364 以降は API を先に「いま」へ出していた。
+       *   本番 2026-12-16: おーわき 3/10 の画面が method=estate 505件のまま「条件をAPIから読み直している最中」。
+       *   結果ページが残る／前客リセット未確認なら、API より先にリセットして把握もリセットにする。
+       *   1人目（再開でない）は今まで通りリセットしない。前客リセット済みかつ結果ページでない時だけ API へ進む。
+       */
+      var _resetDoneBeforeApi = false;
+      if (_bulkSite === "realnetpro") {
+        var _firstCustReset = (_bi === _startIndex && !_resume);
+        var _dirtyBeforeApi = false;
+        try { _dirtyBeforeApi = await _realproResultsStillOnPage(); } catch (_) { _dirtyBeforeApi = false; }
+        var _prevResetOk = false;
+        try {
+          var _lpPre = self._axlxLastPsReset;
+          var _prevTPre = _bi > 0 ? _bulkTargets[_bi - 1] : null;
+          _prevResetOk = !!(_lpPre && _lpPre.ok && _prevTPre && String(_lpPre.cid) === String(_prevTPre.id) && Date.now() - Number(_lpPre.at || 0) < 20 * 60 * 1000);
+        } catch (_) { _prevResetOk = false; }
+        var _sendOpenApi = false;
+        try { _sendOpenApi = _bc && _bc.id != null ? await _bulkSameCidSearchOpen(String(_bc.id)) : false; } catch (_) { _sendOpenApi = false; }
+        if (_sendOpenApi) {
+          console.warn("[manual-bulk-search] 検索後の送付がまだ → リセットも入れ直しもしない（" + (_bc.customer_name || "") + "）");
+          try { if (_bulkPhaseRunId) _auditStep(_bulkPhaseRunId, "kick_hold_running", ("検索後の送付中→リセットも入れ直しもしない cid=" + String(_bc.id).slice(0, 8)).slice(0, 80)); } catch (_) {}
+          _bulkHoldForSend = true;
+          return;
+        }
+        if (!_firstCustReset && (_dirtyBeforeApi || !_prevResetOk)) {
+          console.log("[manual-bulk-search] APIより先にリセット（結果残り=" + (_dirtyBeforeApi ? "1" : "0") + " 前客リセットOK=" + (_prevResetOk ? "1" : "0") + "）（" + (_bc.customer_name || "") + "）");
+          await _publishResetBeforeApiGrasp(_bc, _bi + 1, _bulkTargets.length, _bulkNames[_bi + 1] || "", _bulkTargets[_bi + 1] && _bulkTargets[_bi + 1].id != null ? String(_bulkTargets[_bi + 1].id) : "", _bulkNames);
+          try {
+            // ★ 2.8.376: この客の監査はまだ始まっていない。印は前客の開いている回へ残す
+            var _ridOwn = _auditOpenRunId(String(_bc.id), "realpro");
+            var _rbf0 = _ridOwn
+              ? await _resetBeforeFill(_bc, _auditOpenRunId(String(_bc.id), "realpro"))
+              : await _resetBeforeFill(_bc, (_bi > 0 && _bulkTargets[_bi - 1] && _bulkTargets[_bi - 1].id != null)
+                ? _auditOpenRunId(String(_bulkTargets[_bi - 1].id), "realpro")
+                : null);
+            if (_rbf0 && _rbf0.ok) _resetDoneBeforeApi = true;
+            if (_rbf0 && (_rbf0.stop || (!_rbf0.ok && !_rbf0.skipped))) { _batchShouldStop = true; _resetStopNotify(_bc.customer_name || "", "リアプロ", !!_rbf0.hiddenStuck); }
+          } catch (_) {}
+          if (_myGen !== _manualBulkGen) { console.warn("[manual-bulk-search] API前リセットの間に新しいループへ → 古いループは抜ける gen=" + _myGen); return; }
+          if (_batchShouldStop) { console.log("[manual-bulk-search] ストップ要求（API前のリセット） → 中断"); break; }
+        }
+        // ★ 2.8.376: リセットのあとまだ結果ページなら、API にも入れにも進まない
+        if (!_firstCustReset) {
+          var _dirtyAfterReset = false;
+          try { _dirtyAfterReset = await _realproResultsStillOnPage(); } catch (_) { _dirtyAfterReset = true; }
+          if (_dirtyAfterReset) {
+            console.warn("[manual-bulk-search] 結果ページが残ったまま → APIへ進まずリセットをやり直す（" + (_bc.customer_name || "") + "）");
+            try {
+              var _ridRetry = _auditOpenRunId(String(_bc.id), "realpro")
+                || ((_bi > 0 && _bulkTargets[_bi - 1] && _bulkTargets[_bi - 1].id != null) ? _auditOpenRunId(String(_bulkTargets[_bi - 1].id), "realpro") : null);
+              var _rbfRetry = await _resetBeforeFill(_bc, _ridRetry);
+              if (_rbfRetry && _rbfRetry.ok) _resetDoneBeforeApi = true;
+            } catch (_) {}
+            try { _dirtyAfterReset = await _realproResultsStillOnPage(); } catch (_) { _dirtyAfterReset = true; }
+            if (_dirtyAfterReset) {
+              _batchShouldStop = true;
+              _resetStopNotify(_bc.customer_name || "", "リアプロ", false);
+              console.log("[manual-bulk-search] 結果ページが残ったまま → この客のAPI読み直しに入らない");
+              break;
+            }
+          }
+        }
+      }
       try {
-        _bc = await _refreshCustomerBeforeSearch(_bc, _bulkSite);
+        // ★ 2.8.364: 実APIの直前でいま＝読み直し（客間待ちと混ぜない）
+        // ★ 2.8.368: 結果ページが残っている間は API を「いま」にしない（リセット未把握の穴）
+        try {
+          var _dirtyApiPub = false;
+          try { if (_bulkSite === "realnetpro") _dirtyApiPub = await _realproResultsStillOnPage(); } catch (_) { _dirtyApiPub = false; }
+          if (_dirtyApiPub && !(_bi === _startIndex && !_resume)) {
+            await _publishResetBeforeApiGrasp(_bc, _bi + 1, _bulkTargets.length, _bulkNames[_bi + 1] || "", _bulkTargets[_bi + 1] && _bulkTargets[_bi + 1].id != null ? String(_bulkTargets[_bi + 1].id) : "", _bulkNames);
+          } else {
+            await _withTimeout(_publishBulkGrasp({
+              total: _bulkTargets.length, index: _bi + 1,
+              currentName: _bc.customer_name || "", currentId: _bc && _bc.id != null ? String(_bc.id) : "",
+              nextName: _bulkNames[_bi + 1] || "",
+              nextId: _bulkTargets[_bi + 1] && _bulkTargets[_bi + 1].id != null ? String(_bulkTargets[_bi + 1].id) : "",
+              names: _bulkNames,
+              currentAction: "条件をAPIから読み直している最中",
+              nextMove: "条件を1つずつ入れる",
+              waitingFor: "API読み直し",
+            }), 8000, "publish_api_reload");
+            try { _bulkWaitShow("api_reload", 20000); } catch (_) {}
+          }
+      } catch (_) {}
+      // ★ 2.8.376: 2人目以降で結果ページが残っている間は API を読まない（いまだけリセットにして読みに行く穴）
+      if (_bulkSite === "realnetpro" && !(_bi === _startIndex && !_resume)) {
+        var _dirtyBeforeFetch = false;
+        try { _dirtyBeforeFetch = await _realproResultsStillOnPage(); } catch (_) { _dirtyBeforeFetch = true; }
+        if (_dirtyBeforeFetch) {
+          console.warn("[manual-bulk-search] 結果ページ残り → API読み直しの前に止める（" + (_bc.customer_name || "") + "）");
+          _batchShouldStop = true;
+          _resetStopNotify(_bc.customer_name || "", "リアプロ", false);
+          break;
+        }
+      }
+      _bc = await _refreshCustomerBeforeSearch(_bc, _bulkSite);
         var _rlEarly = _lastCustomerReload;
         if (_rlEarly && !_rlEarly.ok && _bc && _bc.id != null && String(_rlEarly.cid) === String(_bc.id)) {
-          console.warn("[manual-bulk-search] 条件の読み直し失敗 → この客は飛ばす（古い条件では検索しない）");
-          _bulkQueueSave({ index: _bi, cid: String(_bc.id), stage: "done", handledCids: _bulkHandledCidsWith(String(_bc.id)) });
+          /**
+           * ★ 2.8.364 竹内さん「第一希望がとばされた／詰まると連鎖でとぶ／APIが入っていない」:
+           *   旧は監査なしで done+continue → DBに痕跡が無く次客へ連鎖。
+           *   → 監査を残し、2回までは同じ客をやり直す（3回目だけ意図的スキップ）。
+           */
+          var _cidRl = String(_bc.id);
+          var _failMap = (_bulkQueue && _bulkQueue.apiFailByCid && typeof _bulkQueue.apiFailByCid === "object") ? Object.assign({}, _bulkQueue.apiFailByCid) : {};
+          var _failN = Number(_failMap[_cidRl] || 0) + 1;
+          _failMap[_cidRl] = _failN;
+          console.warn("[manual-bulk-search] 条件の読み直し失敗 " + _failN + "回目: " + (_bc.customer_name || "") + " why=" + String(_rlEarly.why || "-"));
+          try {
+            var _apiFailAudit = await _auditBegin({
+              site: _bulkSite, customer_id: _bc.id, customer: _bc, trigger: "bulk_manual",
+              is_wide: _bulkIsWide, area_mode: _bc.area_mode || null,
+            });
+            if (_apiFailAudit) {
+              _auditStep(_apiFailAudit.runId, "bulk_skip_api_reload", ("API読み直し失敗 " + _failN + "回・" + String(_rlEarly.why || "-").slice(0, 40) + (_failN < 3 ? "→同じ客をやり直す" : "→この客は飛ばす")).slice(0, 120));
+              _auditStep(_apiFailAudit.runId, "customer_api_reload", ("API読み直し失敗→" + (_failN < 3 ? "再試行" : "飛ばす") + "（" + String(_rlEarly.why || "-").slice(0, 40) + "・" + (_rlEarly.tries || 0) + "回）").slice(0, 120));
+              _auditFinish(_apiFailAudit.runId, { error: "api_reload_failed", error_kind: "api_reload", skipped: _failN >= 3, will_retry: _failN < 3 });
+            }
+          } catch (_) {}
+          if (_failN < 3) {
+            _bulkQueueSave({ index: _bi, cid: _cidRl, stage: "pre", apiFailByCid: _failMap });
+            _bulkLeaveForRetry = true;
+            console.warn("[manual-bulk-search] API失敗→次客へ飛ばさず同じ客をやり直す: " + (_bc.customer_name || ""));
+            break;
+          }
+          _bulkQueueSave({ index: _bi, cid: _cidRl, stage: "done", handledCids: _bulkHandledCidsWith(_cidRl), apiFailByCid: _failMap });
           continue;
         }
         _bcRaw = _bc;
       } catch (_) { _bcRaw = _bc; }
+      var _startRank = 1;
+      try {
+        if (_resume && _bcRaw && _bcRaw.id != null) {
+          var _finRank = await _bulkFinishedPlan(String(_bcRaw.id));
+          if (_finRank.finished && _finRank.needTier2) _startRank = 2;
+          // ★ 2.8.374: 第2希望の途中で裏が落ちても、第1希望へ戻さず第2希望から続ける
+          try {
+            var _tpResume = await _tierProgressOf(String(_bcRaw.id));
+            if (_tpResume && Number(_tpResume.rank) === 2 && Number(_tpResume.doneRank) !== 2) _startRank = 2;
+            // ★ 2.8.376: 第2希望を2回入れても終わりの印が来ない → 3回目はしない。第2希望で完了として次（最後の客なら一括完了）へ
+            if (_startRank === 2 && _tpResume && Number(_tpResume.t2Tries || 0) >= 2) {
+              var _cidCap = String(_bcRaw.id);
+              console.warn("[manual-bulk-search] 第2希望を2回入れた → 3回目はしない。第2希望で完了: cid=" + _cidCap.slice(0, 8));
+              _stampTierProgress(_cidCap, 2, 2);
+              _stampCustomerDone(_cidCap);
+              try {
+                var _ridCap = _auditOpenRunId(_cidCap, "realpro") || _bulkPhaseRunId;
+                if (_ridCap) _auditStep(_ridCap, "tier2_done", ("第2希望を" + Number(_tpResume.t2Tries) + "回入れた→3回目はしない・第2希望で完了→次へ").slice(0, 120));
+              } catch (_) {}
+              _bulkQueueSave({ index: _bi, cid: _cidCap, stage: "done", handledCids: _bulkHandledCidsWith(_cidCap) });
+              continue;
+            }
+          } catch (_) {}
+        }
+      } catch (_) { _startRank = 1; }
       var _tierMeta = null;
       try {
         if (self.AxlxConditionTiers) {
-          _tierMeta = self.AxlxConditionTiers.apply(_bcRaw, 1);
+          _tierMeta = self.AxlxConditionTiers.apply(_bcRaw, _startRank);
           _bc = _tierMeta.customer || _bcRaw;
         }
       } catch (_) { _tierMeta = null; _bc = _bcRaw; }
+      /**
+       * ★ 2.8.354: 地域・駅が無い客（例: Riki・desired_areaが「入居時期・急ぎ」だけ）は一括では飛ばす。
+       *   場所なし全件／未登録地名で止まらないように、入力前に次のお客さんへ。
+       */
+      if (!_bulkCustomerHasSearchablePlace(_bc)) {
+        console.warn("[manual-bulk-search] 地域・駅の指定なし → この客は飛ばして次へ: " + (_bc.customer_name || ""));
+        _bulkQueueSave({ index: _bi, cid: String(_bc.id), stage: "done", handledCids: _bulkHandledCidsWith(String(_bc.id)) });
+        try {
+          var _npAudit = await _auditBegin({
+            site: _bulkSite, customer_id: _bc.id, customer: _bc, trigger: "bulk_manual",
+            is_wide: _bulkIsWide, area_mode: _bc.area_mode || null,
+          });
+          if (_npAudit) {
+            _auditStep(_npAudit.runId, "bulk_skip_no_place", ("地域・駅なし→一括では飛ばす desired=" + String(_bc.desired_area || "").slice(0, 40)).slice(0, 120));
+            _auditFinish(_npAudit.runId, { error: "no_place_skip", error_kind: "no_place", skipped: true });
+          }
+        } catch (_) {}
+        try {
+          await _withTimeout(_publishBulkGrasp({
+            total: _bulkTargets.length, index: _bi + 1,
+            currentName: _bc.customer_name || "", currentId: _bc && _bc.id != null ? String(_bc.id) : "",
+            nextName: _bulkNames[_bi + 1] || "",
+            nextId: _bulkTargets[_bi + 1] && _bulkTargets[_bi + 1].id != null ? String(_bulkTargets[_bi + 1].id) : "",
+            names: _bulkNames,
+            currentAction: "地域・駅なし→次のお客さんへ",
+            nextMove: _bulkNames[_bi + 1] ? "次のお客さんの条件を入れる" : "一括完了",
+            waitingFor: "場所なし見送り",
+            lastDone: (_bc.customer_name || "") + "（場所なし）",
+          }), 8000, "publish_skip_no_place");
+        } catch (_) {}
+        continue;
+      }
       // 検索の点検: この1人の記録を始める（ブレインの時だけ）
       _bulkQueueSave({ index: _bi, cid: String(_bc.id), stage: "running" });
       var _bulkAudit = await _auditBegin({
@@ -6572,6 +7188,14 @@ async function _manualBulkRun(o) {
           var _prevT = _bulkTargets[_bi - 1];
           var _hN = (_bulkQueue && Array.isArray(_bulkQueue.handledCids)) ? _bulkQueue.handledCids.length : 0;
           _auditStep(_bulkAudit.runId, "bulk_pos", ((_bi + 1) + "/" + _bulkTargets.length + " cid=" + String(_bc.id).slice(0, 8) + " 前=" + (_prevT ? String(_prevT.id).slice(0, 8) : "-") + " 済=" + _hN + " 起点=" + (_startIndex + 1) + (_resume ? " 再開:" + String(o.why || "").slice(0, 16) : "")).slice(0, 110));
+          // ★ 2.8.376: ループ先頭の読み直し結果を、入れる前に監査へ残す
+          try {
+            var _rlBegin = _lastCustomerReload;
+            if (_rlBegin && _bc && _bc.id != null && String(_rlBegin.cid) === String(_bc.id)) {
+              _auditStep(_bulkAudit.runId, "customer_api_reload", (_rlBegin.ok ? ("API読み直しOK " + (_rlBegin.tries || 1) + "回目" + (_rlBegin.changed ? "・条件が更新されていた" : "・更新なし")) : ("API読み直し失敗（" + String(_rlBegin.why || "-").slice(0, 40) + "・" + (_rlBegin.tries || 0) + "回）")).slice(0, 120));
+            }
+          } catch (_) {}
+          try { if (_auditTracker && _auditTracker.flush) _auditTracker.flush(_bulkAudit.runId); } catch (_) {}
         }
       } catch (_) {}
       /** ★ 2.8.297 本番のコード／手順書が拡張より古い印があれば、この客の記録に1段だけ残す（反映されない原因を DB から名指しできる） */
@@ -6620,7 +7244,7 @@ async function _manualBulkRun(o) {
         // ★ 2.8.337: 前客リセット済みでも、検索結果ページ（0棟0戸含む）のままなら空フォームではない→入れる前にリセット必須
         if (_skipPreFill) {
           try {
-            var _tabsForce = await chrome.tabs.query({ url: ["https://www.realnetpro.com/*"] });
+            var _tabsForce = await chrome.tabs.query({ url: ["https://www.realnetpro.com/*", "https://realnetpro.com/*"] });
             var _tabForce = _pickRealproResetTab(_tabsForce, null);
             var _urlForce = String((_tabForce && _tabForce.url) || "");
             if (/method=estate|display=building/i.test(_urlForce)) {
@@ -6629,7 +7253,10 @@ async function _manualBulkRun(o) {
             }
           } catch (_) {}
         }
-        if (_skipPreFill) {
+        if (_resetDoneBeforeApi) {
+          console.log("[manual-bulk-search] 入力前のリセットはAPIより前に済ませた（" + (_bc.customer_name || "") + "）");
+          try { if (_bulkAudit) _auditStep(_bulkAudit.runId, "reset_before_fill", "APIより前にリセット済み（結果ページ残り／前客未確認）"); } catch (_) {}
+        } else if (_skipPreFill) {
           console.log("[manual-bulk-search] 入力前のリセットは見送り: " + _skipPreFill + "（" + (_bc.customer_name || "") + "）");
           try { if (_bulkAudit) _auditStep(_bulkAudit.runId, "reset_before_fill", ("見送り=" + _skipPreFill).slice(0, 120)); } catch (_) {}
         } else {
@@ -6674,7 +7301,7 @@ async function _manualBulkRun(o) {
             }), 8000, "publish_tier1");
           }
         } catch (_) {}
-        var _bulkConds = await _batchAutofill(_bc, _bulkSite, _bulkIsWide, { rp_update_days: _bulkRpDays, itandi_update_days: _bulkItDays, tierRank: 1 }, _bulkAudit);
+        var _bulkConds = await _batchAutofill(_bc, _bulkSite, _bulkIsWide, { rp_update_days: _bulkRpDays, itandi_update_days: _bulkItDays, tierRank: _startRank }, _bulkAudit);
         // 2026-09-18 竹内「一括検索したお客さんも項目のところに日付と一括検索した日にちをいれる」:
         //   個別検索（popup.js）は search_history を書いていたが、一括検索は1行も書いていなかった。
         //   同じ関数（search-history.js）で記録し、顧客リストの RP/IT/RE グリッドが一括の分も埋まるようにする
@@ -6698,6 +7325,8 @@ async function _manualBulkRun(o) {
               total: _bulkTargets.length,
             }
           );
+          // ★ 2.8.376: 止めてリセットで待ちが解かれた古いループは、ここで抜ける（件数0と見て第2希望へ進まない）
+          if (_myGen !== _manualBulkGen) { console.warn("[manual-bulk-search] 止めた／引き継いだあとの古いループ → 第2希望へ進まず抜ける gen=" + _myGen); return; }
           /**
            * ★ 2.8.278 竹内さん「外せていなければやり直す」:
            *   結果の見出しが希望と違い、bulk-dl.js が資料を取らずに止めた回（前客の条件が残った疑い）。
@@ -6727,6 +7356,7 @@ async function _manualBulkRun(o) {
           try {
             var _out1 = _scrapeOutcomeFor(_bulkSite === "itandi" ? "itandi" : "realnetpro");
             var _needT2 = !!(
+              _startRank !== 2 &&
               _tierMeta && _tierMeta.hasRetry && self.AxlxConditionTiers &&
               self.AxlxConditionTiers.shouldRetry(_tierMeta.minResults, _bulkPropN, !!(!_out1 || _out1.countUnknown))
             );
@@ -6769,6 +7399,7 @@ async function _manualBulkRun(o) {
                 }
                 if (_batchShouldStop) throw new Error("__BATCH_STOPPED__");
               }
+              if (_myGen !== _manualBulkGen) { console.warn("[manual-bulk-search] 第2希望の入れ前に止めた／引き継いだ → 古いループは抜ける gen=" + _myGen); return; }
               _bulkAudit = await _auditBegin({
                 site: _bulkSite, customer_id: _bc.id, customer: _bc, trigger: "bulk_manual",
                 is_wide: _bulkIsWide, area_mode: _bc.area_mode || null, pass: "tier2",
@@ -6793,6 +7424,11 @@ async function _manualBulkRun(o) {
                   { currentName: _bc.customer_name || "", nextName: _bulkNextNm, index: _bi + 1, total: _bulkTargets.length }
                 );
               }
+              // 止めてリセットのあとに、消した印（検索済み・第2希望済み）を書き戻さない
+              if (_myGen !== _manualBulkGen) { console.warn("[manual-bulk-search] 第2希望の送付待ちの間に止めた／引き継いだ → 印を書かずに抜ける gen=" + _myGen); return; }
+              try { _stampLastSearchDone(String(_bc.id), _bulkPropN, 2); } catch (_) {}
+              try { _stampTierProgress(String(_bc.id), 2, 2); } catch (_) {}
+              try { if (_bulkAudit) _auditStep(_bulkAudit.runId, "tier2_done", "第2希望が終わった→次のお客さんへ"); } catch (_) {}
             }
           } catch (_t2e) {
             if (_t2e && _t2e.message === "__BATCH_STOPPED__") throw _t2e;
@@ -6866,9 +7502,42 @@ async function _manualBulkRun(o) {
             if (_bulkAudit) _auditStep(_bulkAudit.runId, "busy_give_up", "2回目も前客の入力中で断られた→このお客さんだけ飛ばす");
           }
         } catch (_) { _bulkBd = null; }
-        if (_myGen === _manualBulkGen) _bulkQueueSave({ index: _bi, cid: String(_bc.id), stage: "done", handledCids: _bulkHandledCidsWith(String(_bc.id)) });
+        var _beMsg = String((_be && _be.message) || _be || "");
+        var _intentionalSkip = /AXLX_NO_PLACE|AXLX_API_RELOAD_FAILED/.test(_beMsg);
+        var _stoppedBulk = _beMsg === "__BATCH_STOPPED__";
+        /**
+         * ★ 2.8.364: 一時エラーで done+handled にして次客へ進むと、詰まったあと連鎖でとぶ。
+         *   意図的スキップ／停止／busy諦めだけ片付いた扱い。それ以外は同じ客をやり直す。
+         */
+        if (_bulkBd === "retry") {
+          // 最後にもう1回：done にしない
+        } else if (_intentionalSkip || _stoppedBulk || _bulkBd === "give_up") {
+          if (_myGen === _manualBulkGen) _bulkQueueSave({ index: _bi, cid: String(_bc.id), stage: "done", handledCids: _bulkHandledCidsWith(String(_bc.id)) });
+        } else {
+          /**
+           * ★ 2.8.376 bulk-loop-sim S15: 同じ一時エラーが続くと同じ客を3.5秒ごとに無限にやり直していた（10分で約140回）。
+           *   API読み直し失敗と同じく、同じ客のやり直しは3回目で諦めてこの客だけ飛ばす（「検索できなかった」を1通出す）。
+           */
+          var _rsMap = {};
+          try { _rsMap = Object.assign({}, (_bulkQueue && _bulkQueue.retrySameByCid && typeof _bulkQueue.retrySameByCid === "object") ? _bulkQueue.retrySameByCid : {}); } catch (_) { _rsMap = {}; }
+          var _rsN = (Number(_rsMap[String(_bc.id)]) || 0) + 1;
+          _rsMap[String(_bc.id)] = _rsN;
+          if (_rsN < 3) {
+            if (_myGen === _manualBulkGen) {
+              _bulkQueueSave({ index: _bi, cid: String(_bc.id), stage: "pre", retrySameByCid: _rsMap });
+              _bulkLeaveForRetry = true;
+            }
+            try { if (_bulkAudit) _auditStep(_bulkAudit.runId, "bulk_retry_same", ("一時エラー→次客へ飛ばさず同じ客をやり直す（" + _rsN + "回目）: " + _beMsg.slice(0, 60)).slice(0, 120)); } catch (_) {}
+            if (_bulkAudit) _auditFinish(_bulkAudit.runId, { error: _be, will_retry: true });
+            console.warn("[manual-bulk-search] 一時エラー→同じ客をやり直す:", _bc.customer_name, _beMsg.slice(0, 80));
+            break;
+          }
+          if (_myGen === _manualBulkGen) _bulkQueueSave({ index: _bi, cid: String(_bc.id), stage: "done", handledCids: _bulkHandledCidsWith(String(_bc.id)), retrySameByCid: _rsMap });
+          try { if (_bulkAudit) _auditStep(_bulkAudit.runId, "bulk_retry_give_up", ("同じ一時エラーが" + _rsN + "回→この客は飛ばす: " + _beMsg.slice(0, 60)).slice(0, 120)); } catch (_) {}
+          console.warn("[manual-bulk-search] 同じ客の一時エラーが続いた→この客は飛ばす:", _bc.customer_name, _beMsg.slice(0, 80));
+        }
         if (_bulkAudit) _auditFinish(_bulkAudit.runId, { error: _be });
-        if (_be && _be.message === "__BATCH_STOPPED__") {
+        if (_stoppedBulk) {
           console.log("[manual-bulk-search] ストップ要求 → 中断");
           break;
         }
@@ -6877,7 +7546,8 @@ async function _manualBulkRun(o) {
         if (self.AxlxSnapshotCore && self.AxlxSnapshotCore.watchStopApplies(_watchStop, _bulkSite, Date.now())) continue; // 知らせは見張りの1通だけ
         // 例外スキップ時も必ず1件アナウンス（4人検索→4人分アナウンス要件）
         // 2026-09-25 竹内（検索の点検）: 例外は「0件」ではない（検索できていない）→「⚠ 検索できなかった」に分ける
-        if (_bc.customer_name && _bulkBd !== "retry") {
+        // ★ 2.8.354: 場所なし見送りは意図的スキップ（「検索できなかった」を出さない）
+        if (_bc.customer_name && _bulkBd !== "retry" && !_intentionalSkip) {
           var _bulkSiteLabel = _bulkSite === "itandi" ? "itandi" : _bulkSite === "reins" ? "レインズ" : "リアプロ";
           fetch(SUMORA_BATCH_API + "/api/notify-group", {
             method: "POST",
@@ -6893,13 +7563,14 @@ async function _manualBulkRun(o) {
         await new Promise(function(r) { setTimeout(r, _ivMs); });
       }
     }
-    console.log("[manual-bulk-search] ✔ 完了");
+      if (!_bulkLeaveForRetry && !_bulkHoldForSend) console.log("[manual-bulk-search] ✔ 完了");
     /**
      * ★ 2.8.283 竹内さん「全顧客の終了判定（ループの出口）: 全件完了の通知を出してループを正常終了する」:
      *   最後の客が済んだら「全件完了」を1通だけ知らせ、記録（audit）にも残して正常に終わる（止めた回・引き継がれた回は出さない）。
+     * ★ 2.8.364: 同じ客のやり直し待ちでは全件完了を出さない。
      */
     try {
-      if (!_batchShouldStop && _myGen === _manualBulkGen && _bulkTargets.length > 0) {
+      if (!_bulkLeaveForRetry && !_bulkHoldForSend && !_batchShouldStop && _myGen === _manualBulkGen && _bulkTargets.length > 0) {
         var _doneN = (_bulkQueue && Array.isArray(_bulkQueue.handledCids)) ? _bulkQueue.handledCids.length : _bulkTargets.length;
         var _allText = "✅【一括検索 全件完了】" + (_bulkSite === "itandi" ? "itandi" : _bulkSite === "reins" ? "レインズ" : "リアプロ") + " " + _bulkTargets.length + "人分の検索が終わりました（処理済み " + _doneN + "人）";
         if (_bulkPhaseRunId) _auditStep(_bulkPhaseRunId, "bulk_all_done", _allText.slice(0, 80));
@@ -6916,9 +7587,24 @@ async function _manualBulkRun(o) {
     if (_myGen === _manualBulkGen) {
       _manualBulkAlive = false;
       _bulkPhase = null;
-      _quietClear(null, "bulk_end");
-      _bulkQueueSave({ done: true });
-      try { await _withTimeout(_publishBulkGrasp(null), 8000, "publish_end"); } catch (_) {}
+      if (_bulkLeaveForRetry) {
+        // 同じ客を数秒後にやり直す（キューは終わらせない）
+        _quietClear(null, "bulk_retry_same");
+        _bulkQueueSave({ done: false, stage: "pre" });
+        console.warn("[manual-bulk-search] 同じ客をやり直すキックを予約");
+        try {
+          setTimeout(function () {
+            _bulkKick("stuck_retry_same", { retrySame: true }).catch(function () {});
+          }, 3500);
+        } catch (_) {}
+      } else if (_bulkHoldForSend) {
+        _bulkQueueSave({ done: false, stage: "running" });
+        console.warn("[manual-bulk-search] 検索済みの送付待ち → 一括は終わらせない");
+      } else {
+        _quietClear(null, "bulk_end");
+        _bulkQueueSave({ done: true });
+        try { await _withTimeout(_publishBulkGrasp(null), 8000, "publish_end"); } catch (_) {}
+      }
     }
   }
 }
@@ -6934,6 +7620,7 @@ var _bulkPhase = null;
 var _bulkPhaseRunId = null;
 var _bulkQueue = null;
 var _bulkKickAt = 0;
+var _bulkKickBusy = false;
 var BULK_PHASE_GRACE_MS = 60000;
 // 上限を過ぎたら次へ進めてよい段（入力・送付の最中ではない段）。入力・送付の待ちは各自の時間切れ（20〜45分）に任せる
 var BULK_KICKABLE_PHASES = { publish_pre: 1, rest: 1, lunch: 1, gap: 1, publish_done: 1, look: 1, interval: 1, post_send_clear: 1, release_lock: 1 };
@@ -7076,9 +7763,41 @@ function _withTimeout(p, ms, label) {
   ]);
 }
 
+/**
+ * ★ 2.8.376 竹内さん「止めてリセット押した際ちゃんとリセットできずに続く／ゴミデータがのこらないように」:
+ *   止めた時刻を storage.local に残す（裏が起き直しても消えない）。これより前に始まった一括（bornAt が古い）は
+ *   書き戻さない・再開しない。待ちの途中にいた古いループや遅れた見張りが、消した記録を書き戻して続けるのを止める。
+ */
+var BULK_STOP_EPOCH_KEY = "axlx_bulk_stop_epoch";
+var _bulkStopEpoch = 0;
+function _markBulkStopEpoch(why) {
+  _bulkStopEpoch = Date.now();
+  try {
+    var o = {};
+    o[BULK_STOP_EPOCH_KEY] = { at: _bulkStopEpoch, why: String(why || "").slice(0, 40) };
+    chrome.storage.local.set(o);
+  } catch (_) {}
+}
+async function _loadBulkStopEpoch() {
+  try {
+    var st = await chrome.storage.local.get(BULK_STOP_EPOCH_KEY);
+    var v = st && st[BULK_STOP_EPOCH_KEY];
+    if (v && Number(v.at) > _bulkStopEpoch) _bulkStopEpoch = Number(v.at);
+  } catch (_) {}
+  return _bulkStopEpoch;
+}
+function _bulkBornBeforeStop(q) {
+  return !!(_bulkStopEpoch && q && !(Number(q.bornAt || 0) > _bulkStopEpoch));
+}
+try { _loadBulkStopEpoch(); } catch (_) {}
 function _bulkQueueSave(patch) {
   try {
-    _bulkQueue = Object.assign({}, _bulkQueue || {}, patch || {}, { beatAt: Date.now() });
+    var next = Object.assign({}, _bulkQueue || {}, patch || {}, { beatAt: Date.now() });
+    if (_bulkBornBeforeStop(next)) {
+      console.warn("[manual-bulk-search] 止めたあとの古い一括の書き戻しを捨てた stage=" + String(next.stage || "-"));
+      return;
+    }
+    _bulkQueue = next;
     chrome.storage.session.set({ axlx_bulk_queue: _bulkQueue }).catch(function () {});
   } catch (_) {}
 }
@@ -7126,9 +7845,21 @@ function _bulkStaleLockCid(lockJob, nextCid) {
 async function _bulkQueueLoad() {
   if (_bulkQueue) return _bulkQueue;
   try {
-    var st = await chrome.storage.session.get("axlx_bulk_queue");
+      var st = await chrome.storage.session.get(["axlx_bulk_queue", "axlx_last_ps_reset", "axlx_customer_done", "axlx_last_search_done", "axlx_tier_progress"]);
     _bulkQueue = (st && st.axlx_bulk_queue) || null;
+    if (!self._axlxLastPsReset && st && st.axlx_last_ps_reset) self._axlxLastPsReset = st.axlx_last_ps_reset;
+    if (!self._axlxCustomerDone && st && st.axlx_customer_done) self._axlxCustomerDone = st.axlx_customer_done;
+    if (!self._axlxTierProgress && st && st.axlx_tier_progress) self._axlxTierProgress = st.axlx_tier_progress;
+    if (!self._axlxLastSearchDone && st && st.axlx_last_search_done) self._axlxLastSearchDone = st.axlx_last_search_done;
   } catch (_) { _bulkQueue = null; }
+  try {
+    await _loadBulkStopEpoch();
+    if (_bulkBornBeforeStop(_bulkQueue)) {
+      console.warn("[manual-bulk-search] 止めたあとに残っていた古い一括の記録を捨てた（再開しない）");
+      _bulkQueue = null;
+      try { await chrome.storage.session.remove("axlx_bulk_queue"); } catch (_) {}
+    }
+  } catch (_) {}
   return _bulkQueue;
 }
 
@@ -7139,33 +7870,165 @@ async function _bulkQueueLoad() {
  *   → 止めた時・引き継ぐ時に、この関数で一括の状態を丸ごと終わらせる（世代を進める＝古いループは次の世代の確かめで抜ける）。
  *   ⚠ キュー型の一括（_batchLoopAlive）には触らない（手の一括だけ）。
  */
-async function _bulkEndNow(why) {
-  var w = String(why || "end_now").slice(0, 40);
-  try { if (_bulkPhaseRunId) _auditStep(_bulkPhaseRunId, "bulk_end_now", w); } catch (_) {}
-  /**
-   * ★ 2.8.283 DB 実測（直近30時間）: 止める・引き継ぐ回が finished を送らず、20〜35分後の掃除で abandoned になっていた
-   *   （#1634 段47・#1636 段66 ほか）。→ その場で「止めた」として閉じる（stopped＝スタッフが止めた・問題札は付かない）。
-   *   すでに閉じている回は tracker が何もしない。
-   */
-  try { if (_bulkPhaseRunId) _auditFinish(_bulkPhaseRunId, { error: "bulk_ended: " + w, error_kind: "stopped" }); } catch (_) {}
+/**
+ * ★ 2.8.356 竹内さん「前のお客さんの残ったままとまっている／止めてリセットで残りを消して新しく」:
+ *   旧は「動いている印がある時だけ」終わらせていた。SWが死んだあと・abandoned あとでも
+ *   キュー／一連ロック／quiet／把握／送付待ちが残り、新しい一括が始まらなかった
+ *   （DB実測: 止めてリセットの印0・2人目送付中 abandoned）。
+ *   → 止める／引き継ぐ／止めてリセットは**必ず**前客の残りを全部消す。
+ */
+function _abandonAllBulkWaiters(why) {
+  var fills = _fillDoneWaiters.slice();
+  _fillDoneWaiters.length = 0;
+  fills.forEach(function (entry) {
+    try { if (entry && entry.timer) clearTimeout(entry.timer); } catch (_) {}
+    try { if (entry && entry.stopInterval) clearInterval(entry.stopInterval); } catch (_) {}
+    try { if (entry && entry.resolve) entry.resolve({ stopped: true, timedOut: false, wiped: true, why: why }); } catch (_) {}
+  });
+  var bats = _batchCustomerDoneWaiters.slice();
+  _batchCustomerDoneWaiters.length = 0;
+  bats.forEach(function (entry) {
+    try { if (entry && entry.timer) clearTimeout(entry.timer); } catch (_) {}
+    try { if (entry && entry.stopInterval) clearInterval(entry.stopInterval); } catch (_) {}
+    try {
+      if (entry && entry.resolve) {
+        entry.resolve({ stopped: true, timedOut: false, wiped: true, propertyCount: 0, why: why });
+      }
+    } catch (_) {}
+  });
+}
+
+/** ★ 2.8.376: 止めてリセットで消す一括の印（session）。消したあとの「空か」の確かめもこの表で見る */
+var BULK_WIPE_SESSION_KEYS = [
+  "axlx_bulk_queue",
+  "axlx_bulk_phase",
+  "axlx_bulk_grasp",
+  "axlx_box_live",
+  "axlx_quiet",
+  "axlx_search_grasped",
+  "axlx_auto_next_page",
+  "axlx_pending_auto_send",
+  "axlx_last_ps_reset",
+  "axlx_customer_done",
+  "axlx_last_search_done",
+  "axlx_tier_progress",
+];
+var BULK_WIPE_LOCAL_KEYS = ["axlx_pipeline_job", "axlx_pipeline_send_hold"];
+
+/** keepWaiters: 待ちを解くのは監査を閉じたあと（先に解くと古いループが別の理由で回を閉じ、止めた印が残らない） */
+async function _bulkClearState(w, keepWaiters) {
   _manualBulkGen++;
   _manualBulkAlive = false;
   _bulkPhase = null;
-  _quietClear(null, "bulk_stop");
+  _bulkPhaseRunId = null;
   _bulkKickAt = 0;
-  try { _bulkQueueSave({ done: true, why: w }); } catch (_) {}
-  try { await chrome.storage.session.remove("axlx_bulk_phase"); } catch (_) {}
+  try { _quietClear(null, "wipe:" + w); } catch (_) {}
+  _bulkQueue = null;
+  try { await chrome.storage.session.remove(BULK_WIPE_SESSION_KEYS); } catch (_) {}
+  try { self._axlxLastSearchDone = null; } catch (_) {}
+  try { self._axlxTierProgress = null; } catch (_) {}
+  try { self._axlxLastPsReset = null; } catch (_) {}
+  try { self._axlxCustomerDone = null; } catch (_) {}
+  // 一連ロック・送付 hold は客ID照合なしで必ず外す（止めてリセット専用）
+  try { await chrome.storage.local.remove(BULK_WIPE_LOCAL_KEYS); } catch (_) {}
+  try {
+    chrome.runtime.sendMessage(
+      { type: "axlx-pipeline-clear", reason: "wipe:" + w, customerId: null },
+      function () { void chrome.runtime.lastError; }
+    );
+  } catch (_) {}
+  if (!keepWaiters) { try { _abandonAllBulkWaiters(w); } catch (_) {} }
+  try {
+    _batchWatch = null;
+    _persistWatch(true);
+    _setRunState(false);
+  } catch (_) {}
 }
 
-/** 止める操作の後始末。一括が動いている／記録が終わっていなければ、丸ごと終わらせる（何も無ければ何もしない） */
+/** ★ 2.8.376: 消したあとに残っている物（空なら []）。メモリ・待ち・session・local を全部見る */
+async function _bulkLeftoversNow(skipWaiters) {
+  var left = [];
+  if (_manualBulkAlive) left.push("動いている印");
+  if (_bulkQueue) left.push("一括の記録");
+  if (_bulkPhase) left.push("一括の段");
+  if (!skipWaiters && _fillDoneWaiters.length) left.push("入力の終わり待ち" + _fillDoneWaiters.length);
+  if (!skipWaiters && _batchCustomerDoneWaiters.length) left.push("送付の終わり待ち" + _batchCustomerDoneWaiters.length);
+  try {
+    if (self._axlxLastPsReset || self._axlxCustomerDone || self._axlxLastSearchDone || self._axlxTierProgress) left.push("客の印(メモリ)");
+  } catch (_) {}
+  try {
+    var ss = await chrome.storage.session.get(BULK_WIPE_SESSION_KEYS);
+    BULK_WIPE_SESSION_KEYS.forEach(function (k) { if (ss && ss[k] != null) left.push(k); });
+  } catch (_) {}
+  try {
+    var ls = await chrome.storage.local.get(BULK_WIPE_LOCAL_KEYS);
+    BULK_WIPE_LOCAL_KEYS.forEach(function (k) { if (ls && ls[k] != null) left.push(k); });
+  } catch (_) {}
+  return left;
+}
+
+async function _bulkWipeLeftovers(why) {
+  var w = String(why || "wipe").slice(0, 40);
+  _markBulkStopEpoch(w);
+  // 裏が起き直した直後は、開いていた回を戻す前に消すと started のまま残る → 戻し終わりを待つ
+  try { await _withTimeout(_auditRestoreP, 3000, "audit_restore_wait"); } catch (_) {}
+  var _closeIds = [];
+  try { if (_bulkPhaseRunId) _closeIds.push(String(_bulkPhaseRunId)); } catch (_) {}
+  try {
+    if (_auditTracker && _auditTracker.listOpen) {
+      var _opens = _auditTracker.listOpen();
+      for (var _oi = 0; _oi < _opens.length; _oi++) {
+        var _or = _opens[_oi];
+        if (!_or || _or.trigger !== "bulk_manual" || !_or.run_id) continue;
+        if (_closeIds.indexOf(String(_or.run_id)) < 0) _closeIds.push(String(_or.run_id));
+      }
+    }
+  } catch (_) {}
+  _closeIds.forEach(function (rid) {
+    try { _auditStep(rid, "bulk_wipe_leftovers", w); } catch (_) {}
+    try { _auditStep(rid, "bulk_end_now", w); } catch (_) {}
+  });
+  await _bulkClearState(w, true);
+  try { await _withTimeout(_publishBulkGrasp(null), 8000, "publish_wipe"); } catch (_) {}
+  try { _boxLiveClear("wipe:" + w); } catch (_) {}
+  try { await _withTimeout(_boxLiveChain, 3000, "box_live_clear_wait"); } catch (_) {}
+  // ★ 2.8.376: 消したあと本当に空かを確かめる。残っていればもう1回消す（待ちの途中の古いループが書き戻した分）
+  var left = [];
+  try { left = await _bulkLeftoversNow(true); } catch (_) { left = ["確かめ失敗"]; }
+  if (left.length) {
+    console.warn("[bulk-wipe] 消したあとに残り → もう1回消す: " + left.join(","));
+    await _bulkClearState(w + ":again", true);
+    try { await chrome.storage.session.remove(["axlx_bulk_grasp", "axlx_box_live"]); } catch (_) {}
+    try { left = await _bulkLeftoversNow(true); } catch (_) { left = ["確かめ失敗"]; }
+  }
+  var _waitN = _fillDoneWaiters.length + _batchCustomerDoneWaiters.length;
+  var _verifyText = left.length
+    ? ("消したあとも残り: " + left.join(","))
+    : ("消したあと空を確かめた（一括の記録・段・客の印・ロック 0）・残りの待ち " + _waitN + " はこのあと解く");
+  /**
+   * ★ 2.8.283 DB 実測: 止める・引き継ぐ回が finished を送らず abandoned になっていた
+   *   → その場で「止めた」として閉じる（stopped＝スタッフが止めた・問題札は付かない）。
+   */
+  _closeIds.forEach(function (rid) {
+    try { _auditStep(rid, "bulk_wipe_verified", _verifyText.slice(0, 120)); } catch (_) {}
+    try { _auditFinish(rid, { error: "bulk_ended: " + w, error_kind: "stopped" }); } catch (_) {}
+  });
+  try { _auditPersistSoon(true); } catch (_) {}
+  // 回を閉じてから待ちを解く（古いループは世代の確かめで抜ける）
+  try { _abandonAllBulkWaiters(w); } catch (_) {}
+  var _final = [];
+  try { _final = await _bulkLeftoversNow(); } catch (_) { _final = ["確かめ失敗"]; }
+  return { clean: !_final.length, left: _final, closed: _closeIds.length };
+}
+
+async function _bulkEndNow(why) {
+  await _bulkWipeLeftovers(why || "end_now");
+}
+
+/** 止める操作の後始末。動いていなくても前客の残りを消す（2.8.356） */
 async function _bulkOnStop(why) {
   try {
-    var q = await _bulkQueueLoad();
-    if (_manualBulkAlive || (q && !q.done)) {
-      await _bulkEndNow(why);
-      // 古いループは世代違いで終わりの片付けをしない → 枠の「一括中」表示はここで消す
-      try { await _withTimeout(_publishBulkGrasp(null), 8000, "publish_stop"); } catch (_) {}
-    }
+    await _bulkWipeLeftovers(why || "on_stop");
   } catch (_) {}
 }
 
@@ -7184,12 +8047,10 @@ function _bulkTakeoverWhy(force, stopRequested) {
   return null;
 }
 
-/** 前の一括を終わらせて新しく始める準備: 待ちを解く（停止の合図を一瞬立てる）・前客の一連ロックを外す */
+/** 前の一括を終わらせて新しく始める準備: 残りを全部消す・待ちを解く */
 async function _bulkTakeOver(why) {
   _batchShouldStop = true;
-  await _bulkEndNow("takeover:" + why);
-  try { await _withTimeout(_releasePipelineLock("bulk_takeover"), 3000, "release_takeover"); } catch (_) {}
-  try { await _withTimeout(_publishBulkGrasp(null), 8000, "publish_takeover"); } catch (_) {}
+  await _bulkWipeLeftovers("takeover:" + why);
   // 古い待ち（fill-done／送付完了）は 500ms ごとに停止の合図を見る → 一度気づかせてから、新しい回が合図を下ろす
   await new Promise(function (r) { setTimeout(r, 800); });
   _batchShouldStop = false;
@@ -7197,32 +8058,56 @@ async function _bulkTakeOver(why) {
 
 /**
  * ★ 2.8.275 竹内さん「ストップボタンを付け、押したらそこでストップしてリセットされるように」:
- *   枠の「⏹ 止めてリセット」から呼ばれる。止める（停止の合図）→ 一括の状態を終わらせる → 前客の一連ロックを外す →
- *   入力中のページを解除する → 覚えている途中の印を消す。終わりに停止の合図は下ろす（次の開始を邪魔しない）。
- *   ページの読み直しは画面側（bulk-dl）がこの返事の後に行う（飛行中の入力もここで消える）。
+ * ★ 2.8.356 前客の残り（キュー・ロック・quiet・把握・送付待ち）も必ず消して新規一括できるようにする。
+ *   枠の「⏹ 止めてリセット」から呼ばれる。ページの読み直しは画面側（bulk-dl）が返事の後に行う。
  */
 async function _bulkResetAll(why) {
   var w = String(why || "user_reset").slice(0, 40);
   _batchShouldStop = true;
   try { await chrome.storage.local.set({ batchStopRequested: true }); } catch (_) {}
-  await _bulkOnStop(w);
-  try { await _withTimeout(_releasePipelineLock(w), 3000, "release_reset"); } catch (_) {}
+  var _rep = await _bulkWipeLeftovers(w);
   try {
     chrome.tabs.query({}, function (tabs) {
       (tabs || []).forEach(function (t) {
-        if (!t || !t.id || !/realnetpro\.com/.test(String(t.url || ""))) return;
-        try { chrome.tabs.sendMessage(t.id, { type: "axlx-force-fill-clear", reason: w, customerId: null }, function () { void chrome.runtime.lastError; }); } catch (_) {}
+        if (!t || !t.id) return;
+        var u = String(t.url || "");
+        if (!/realnetpro\.com|itandibb\.com/.test(u)) return;
+        try {
+          chrome.tabs.sendMessage(t.id, { type: "axlx-force-fill-clear", reason: w, customerId: null }, function () { void chrome.runtime.lastError; });
+        } catch (_) {}
+        try {
+          chrome.tabs.sendMessage(t.id, { type: "axlx-pipeline-clear", reason: "wipe:" + w, customerId: null }, function () { void chrome.runtime.lastError; });
+        } catch (_) {}
+        try {
+          chrome.tabs.sendMessage(t.id, { type: "axlx-local-bulk-wipe", why: w }, function () { void chrome.runtime.lastError; });
+        } catch (_) {}
       });
     });
   } catch (_) {}
-  try { await chrome.storage.session.remove(["axlx_search_grasped", "axlx_auto_next_page"]); } catch (_) {}
   // 古い待ちは 500ms ごとに停止の合図を見る → 一度気づかせてから下ろす
   await new Promise(function (r) { setTimeout(r, 1200); });
+  /**
+   * ★ 2.8.376: 合図を下ろす前にもう一度「空か」を見る。待ちの途中にいた古いループがこの1.2秒で書き戻した分も消す。
+   *   止めた時刻（axlx_bulk_stop_epoch）は残すので、合図を下ろしても止めた一括の再開・書き戻しは通らない。
+   */
+  try {
+    var _left2 = await _bulkLeftoversNow();
+    if (_left2.length) {
+      console.warn("[reset-all] 合図を下ろす前に残り → 消す: " + _left2.join(","));
+      await _bulkClearState(w + ":late");
+      _left2 = await _bulkLeftoversNow();
+    }
+    _rep = { clean: !_left2.length, left: _left2, closed: _rep ? _rep.closed : 0 };
+  } catch (_) {}
   _batchShouldStop = false;
   try { await chrome.storage.local.set({ batchStopRequested: false }); } catch (_) {}
+  try { await chrome.storage.local.set({ axlx_reset_report: { at: Date.now(), why: w, clean: !!(_rep && _rep.clean), left: (_rep && _rep.left) || [], closed: (_rep && _rep.closed) || 0 } }); } catch (_) {}
+  return _rep;
 }
 
 function _bulkPhaseSet(phase, maxMs, extra) {
+  // ★ 2.8.376: 止めてリセットのあと（動いている一括も記録も無い）に、古いループが段を書き戻さない
+  if (!_manualBulkAlive && !_batchLoopAlive && !_bulkQueue) return;
   try {
     var prev = _bulkPhase || {};
     var p = Object.assign({
@@ -7290,25 +8175,126 @@ async function _bulkAutofillDeadKick() {
 /**
  * 止まった一括を「済んだ客の次」から続ける（同じ関数を新しい世代で回す・古いループは世代で抜ける）。
  *   stage=done → 次の客から／pre（まだ入力を始めていない）→ その客から／running → 画面が送付完了を知らせた時だけ次の客から
+ * ★ 2.8.370: 0件／タイムアウトのあとは、この客のリセットを押して把握してから次へ。wait_batch_done を済み扱いで飛ばさない。
  */
 async function _bulkKick(why, opt) {
   var o = opt || {};
-  if (Date.now() - _bulkKickAt < 20000) return { ok: false, reason: "recent_kick" };
+  if (_bulkKickBusy) return { ok: false, reason: "kick_busy" };
+  // ★ 2.8.364: 同じ客のやり直しは recent_kick で落とさない（API失敗直後の3.5秒再試行を通す）
+  if (Date.now() - _bulkKickAt < 20000 && !(o.retrySame && String(why || "") === "stuck_retry_same")) {
+    return { ok: false, reason: "recent_kick" };
+  }
+  _bulkKickBusy = true;
+  try {
   var q = await _bulkQueueLoad();
   if (!q || q.done || !Array.isArray(q.ids) || !q.ids.length) return { ok: false, reason: "no_queue" };
   var idx = Number(q.index) || 0;
   var start;
+  var _needResetThenNext = false;
+  var _isRpKick = String(q.site || "realnetpro") !== "itandi";
+  try {
+    var _stKick = await chrome.storage.session.get(["axlx_bulk_phase", "axlx_bulk_grasp", "axlx_last_ps_reset", "axlx_customer_done"]);
+    if (!_bulkPhase && _stKick && _stKick.axlx_bulk_phase) _bulkPhase = _stKick.axlx_bulk_phase;
+    if (!self._axlxLastPsReset && _stKick && _stKick.axlx_last_ps_reset) self._axlxLastPsReset = _stKick.axlx_last_ps_reset;
+    if (!self._axlxCustomerDone && _stKick && _stKick.axlx_customer_done) self._axlxCustomerDone = _stKick.axlx_customer_done;
+    var _gKick = _stKick && _stKick.axlx_bulk_grasp;
+  } catch (_) { var _gKick = null; }
+  var _resetOkThis = _isRpKick ? await _thisCidResetOk(q.cid) : true;
+  var _custDoneThis = _isRpKick ? await _thisCidCustomerDone(q.cid) : false;
+  var _finPlan = { searched: false, finished: false, needTier2: false, count: null, tierRank: 1 };
+  try { if (q.cid) _finPlan = await _bulkFinishedPlan(q.cid); } catch (_) { _finPlan = { searched: false, finished: false, needTier2: false, count: null, tierRank: 1 }; }
+  var _sendOpenKick = false;
+  try { if (!_finPlan.finished && q.cid) _sendOpenKick = await _bulkSameCidSearchOpen(q.cid); } catch (_) { _sendOpenKick = false; }
+  var _phKick = _bulkPhase && _bulkPhase.phase;
+  // wait_batch_done は送付中も含む。0件／客完了の把握、または完了合図の印がある時だけ「仕事終わり」と見る
+  var _customerWorkDone = !!(_phKick && /^(post_send_clear|release_lock)$/.test(String(_phKick)))
+    || _graspWantsResetNow(_gKick)
+    || _custDoneThis
+    || !!_finPlan.finished;
   /**
    * ★ 2.8.282: retrySame＝いまの客の入力をまだ始めていなかった（autofill の段で死んだ）時は**同じ客**をやり直す。
    *   送付まで進んだ客を二重に送らないため、呼ぶ側が「その客はまだ何も送っていない」と確かめた時だけ使う。
+   * ★ 2.8.373: 検索が済んだ客は stage=pre でも第1希望からやり直さない。件数が足りれば次客。足りなければ第2希望。
    */
-  if (o.retrySame) start = idx;
-  else if (q.stage === "done") start = idx + 1;
+  if (_finPlan.finished && !_finPlan.needTier2) {
+    if (_isRpKick && q.cid && !_resetOkThis) {
+      start = idx;
+      _needResetThenNext = true;
+    } else start = idx + 1;
+    try { if (_bulkPhaseRunId) _auditStep(_bulkPhaseRunId, "kick_advance_finished", ("済んだ客→次へ cid=" + String(q.cid || "").slice(0, 8) + " 件数=" + (_finPlan.count == null ? "?" : _finPlan.count)).slice(0, 80)); } catch (_) {}
+  }
+  else if (_finPlan.finished && _finPlan.needTier2) {
+    start = idx;
+    if (_isRpKick && q.cid && !_resetOkThis) _needResetThenNext = true;
+    try { if (_bulkPhaseRunId) _auditStep(_bulkPhaseRunId, "kick_advance_finished", ("第1希望済・件数少→第2希望 cid=" + String(q.cid || "").slice(0, 8)).slice(0, 80)); } catch (_) {}
+  }
+  else if (_finPlan.searched && !_finPlan.finished) {
+    try { if (_bulkPhaseRunId) _auditStep(_bulkPhaseRunId, "kick_hold_running", ("検索済・送付かリセット待ち→入れ直さない cid=" + String(q.cid || "").slice(0, 8)).slice(0, 80)); } catch (_) {}
+    return { ok: false, reason: "search_done_wait", stage: q.stage, cid: q.cid || null };
+  }
+  else if (_sendOpenKick) {
+    // ★ 2.8.375: 印が無くても、送付の印が残る同じ客は入れ直さない
+    try { if (_bulkPhaseRunId) _auditStep(_bulkPhaseRunId, "kick_hold_running", ("検索後の送付中→入れ直さない cid=" + String(q.cid).slice(0, 8)).slice(0, 80)); } catch (_) {}
+    return { ok: false, reason: "search_done_wait", stage: q.stage, cid: q.cid || null };
+  }
+  else if (o.retrySame) start = idx;
   else if (q.stage === "pre") start = idx;
-  else if (o.doneCid && q.cid && String(o.doneCid) === String(q.cid)) start = idx + 1;
-  // 送付後の外し・ロック解除の段＝その客の送付は済んでいる
-  else if (_bulkPhase && (_bulkPhase.phase === "post_send_clear" || _bulkPhase.phase === "release_lock") && q.cid && _bulkPhase.cid && String(_bulkPhase.cid) === String(q.cid)) start = idx + 1;
+  else if (_isRpKick && q.cid && !_resetOkThis && (q.stage === "done" || _customerWorkDone)) {
+    /**
+     * ★ 2.8.370 竹内さん「件数少ない場合はタイムアウトで対応」「タイムアウトでリセット押した場合もちゃんとリセット押したということを把握」:
+     *   本番 #1752: 取得タイムアウト→0件把握のあと kick が wait_batch_done を済みと見て startIndex 5。reset_press は残っていない。
+     *   客の仕事が終わっている（0件合図・送付後リセット中・把握がリセット）のにリセット未確認なら、先にリセットしてから次へ。
+     */
+    start = idx;
+    _needResetThenNext = true;
+  }
+  else if (q.stage === "done") start = idx + 1;
+  else if (o.doneCid && q.cid && String(o.doneCid) === String(q.cid)) {
+    /**
+     * ★ 2.8.369: 検索・取得の途中は同じ客。doneCid は画面見張りも付けるので、それだけでは済みにしない。
+     * ★ 2.8.370: この客のリセットが空確認済みなら次へ。未確認で客完了の把握がある時は上の枝でリセットする。
+     */
+    if (_resetOkThis) start = idx + 1;
+    else {
+      start = idx;
+      try { if (_bulkPhaseRunId) _auditStep(_bulkPhaseRunId, "kick_hold_running", ("0件・一覧の途中→同じ客を続ける cid=" + String(q.cid).slice(0, 8)).slice(0, 80)); } catch (_) {}
+    }
+  }
+  // 送付後の外し・ロック解除の段＝その客の送付は済んでいる。リセット未確認なら飛ばさない
+  else if (_bulkPhase && (_bulkPhase.phase === "post_send_clear" || _bulkPhase.phase === "release_lock") && q.cid && _bulkPhase.cid && String(_bulkPhase.cid) === String(q.cid)) {
+    if (_isRpKick && !_resetOkThis) { start = idx; _needResetThenNext = true; }
+    else start = idx + 1;
+  }
+  else if (q.stage === "running" && q.cid && !_finPlan.searched && !_sendOpenKick) {
+    /**
+     * ★ 2.8.376 本番 #1772: 監査は始まったが検索前（API読み直し）で止まり、再開は running を送付中と見て待ち続けた。
+     *   まだ検索していない客は、送付完了を待たず同じ客の読み直しからやり直す。
+     */
+    start = idx;
+    o.retrySame = true;
+    try { if (_bulkPhaseRunId) _auditStep(_bulkPhaseRunId, "kick_retry_before_search", ("検索前で止まっていた→同じ客のAPI読み直しからやり直す cid=" + String(q.cid).slice(0, 8)).slice(0, 80)); } catch (_) {}
+  }
   else return { ok: false, reason: "running_not_done", stage: q.stage, cid: q.cid || null };
+
+  if (_needResetThenNext && q.cid) {
+    _bulkKickAt = Date.now();
+    try { _announceResetGrasp("post_send_clear"); } catch (_) {}
+    // 裏が起き直した直後でも段を残す（押した把握の門が wait_batch_done のまま閉じない）
+    try { _bulkPhaseSet("post_send_clear", 330000, { cid: String(q.cid) }); } catch (_) {}
+    var _ridKick = _bulkPhaseRunId || _auditOpenRunId(String(q.cid), "realpro");
+    try { if (_ridKick) _auditStep(_ridKick, "kick_reset_then_next", ("タイムアウト・0件のあとリセット未確認→先にリセット cid=" + String(q.cid).slice(0, 8)).slice(0, 80)); } catch (_) {}
+    var _rrKick = null;
+    try { _rrKick = await _postSendClearOrReset(String(q.cid), _ridKick); } catch (_) { _rrKick = { ok: false, why: "kick_reset_exception" }; }
+    _stampLastPsReset(q.cid, _rrKick);
+    if (!(_rrKick && _rrKick.ok)) {
+      _bulkQueueSave({ stage: "running" });
+      try { if (_ridKick) _auditStep(_ridKick, "kick_reset_then_next", ("リセット未完了→次客へ進まない " + String((_rrKick && (_rrKick.why || _rrKick.skipped)) || "")).slice(0, 80)); } catch (_) {}
+      return { ok: false, reason: "reset_not_done", startIndex: idx };
+    }
+    start = (_finPlan.finished && _finPlan.needTier2) ? idx : (idx + 1);
+    _resetOkThis = true;
+  }
+
   /**
    * ★ 2.8.283: まだ片付いていない客を飛ばさない（番号だけで進めると1人目→3人目になる）。
    * ★ 2.8.286: handledCids が無い古いキューは sentCids を「片付いた客」として同じ上限を掛ける（旧データの番号だけを信じない）。
@@ -7330,6 +8316,18 @@ async function _bulkKick(why, opt) {
   console.warn("[bulk] " + msg);
   try { if (_bulkPhaseRunId) _auditStep(_bulkPhaseRunId, "bulk_kick", msg.slice(0, 80)); } catch (_) {}
   if (start >= q.ids.length) {
+    if (_isRpKick && q.cid && !_resetOkThis) {
+      try { _announceResetGrasp("post_send_clear"); } catch (_) {}
+      try { _bulkPhaseSet("post_send_clear", 330000, { cid: String(q.cid) }); } catch (_) {}
+      var _ridLast = _bulkPhaseRunId || _auditOpenRunId(String(q.cid), "realpro");
+      var _rrLast = null;
+      try { _rrLast = await _postSendClearOrReset(String(q.cid), _ridLast); } catch (_) { _rrLast = { ok: false }; }
+      _stampLastPsReset(q.cid, _rrLast);
+      if (!(_rrLast && _rrLast.ok)) {
+        _bulkQueueSave({ stage: "running" });
+        return { ok: false, reason: "reset_not_done", startIndex: idx };
+      }
+    }
     _bulkQueueSave({ done: true, why: "kick_end" });
     _manualBulkGen++;
     _manualBulkAlive = false;
@@ -7338,9 +8336,14 @@ async function _bulkKick(why, opt) {
     try { await _withTimeout(_publishBulkGrasp(null), 8000, "publish_kick_end"); } catch (_) {}
     return { ok: true, ended: true };
   }
-  if (q.stage !== "done") _bulkQueueSave({ stage: "done" });
+  // ★ 2.8.370: 同じ客を続ける時は stage を done にしない（done だと次の kick が次客へ飛ばす）
+  if (start === idx) _bulkQueueSave({ stage: "running" });
+  else if (q.stage !== "done") _bulkQueueSave({ stage: "done" });
   _manualBulkRun({ site: q.site, ids: q.ids, isWide: q.isWide, startIndex: start, resume: true, why: why });
   return { ok: true, startIndex: start, total: q.ids.length };
+  } finally {
+    _bulkKickBusy = false;
+  }
 }
 
 /**
@@ -7376,7 +8379,32 @@ try {
         var q = await _bulkQueueLoad();
         if (!q || q.done) return;
         if (!q.beatAt || Date.now() - q.beatAt > 20 * 60000) { _bulkQueueSave({ done: true, why: "stale_on_start" }); return; }
-        if (q.stage === "running") {
+        /** ★ 2.8.373: 検索とリセットが済んだ客は、入力中扱いで待たず次へ（同じ客のやり直しを止める） */
+        var _searchedSw = false;
+        try {
+          if (q.cid) {
+            var _finSw = await _bulkFinishedPlan(q.cid);
+            if (_finSw.finished) {
+              await _bulkKick("sw_restart");
+              return;
+            }
+            _searchedSw = !!_finSw.searched;
+            if (!_searchedSw) {
+              try { _searchedSw = await _bulkSameCidSearchOpen(String(q.cid)); } catch (_) { _searchedSw = false; }
+            }
+            if (_searchedSw) {
+              console.warn("[bulk] 裏が立ち上がり直した（検索済み・送付かリセット待ち）→ 第1希望から入れ直さない");
+              _bulkQueueSave({ stage: "running" });
+            }
+          }
+        } catch (_) {}
+        if ((q.stage === "running" || _searchedSw) && !_searchedSw) {
+          // ★ 2.8.376: 検索前（API読み直し）で裏が落ちた回は、送付完了を待たず同じ客から続ける
+          console.warn("[bulk] 裏が立ち上がり直した（検索前）→ 同じ客のAPI読み直しから続ける");
+          await _bulkKick("sw_restart_before_search", { retrySame: true });
+          return;
+        }
+        if (q.stage === "running" || _searchedSw) {
           console.warn("[bulk] 裏が立ち上がり直した（" + (Number(q.index) + 1) + "人目の入力・送付中）→ 画面の送付完了を待って続ける（90秒反応なければ自動確認）");
           var _swWdRun = function (_swTry) {
             (async function () {
@@ -7384,7 +8412,10 @@ try {
                 if (_manualBulkAlive || _batchLoopAlive) return;
                 var q2 = await _bulkQueueLoad();
                 if (!q2 || q2.done || q2.stage !== "running") return;
-                if (Date.now() - (Number(q2.beatAt) || 0) < 90000) return;
+                if (Date.now() - (Number(q2.beatAt) || 0) < 90000) {
+                  if (_swTry < 40) setTimeout(function () { _swWdRun(_swTry + 1); }, 30000);
+                  return;
+                }
                 /**
                  * ★ 2.8.315 実測 #1659→#1661（2026-11-27）: 入力（fillRunning）は終わっていても、検索後の
                  *   「並べ替え→一覧→PDF」は画面側（bulk-dl）が続けている。旧はそこを見ず「放置」と決めて
@@ -7401,8 +8432,10 @@ try {
                   var _wdCid = String(q2.cid || "");
                   var _wdJobLive = !!(_wdJob && String(_wdJob.customerId || "") === _wdCid && _pipelineJobLive(_wdJob));
                   var _wdPaLive = !!(_wdPa && String(_wdPa.customerId || "") === _wdCid && Date.now() - Number(_wdPa.ts || 0) < 10 * 60 * 1000);
-                  if ((_wdJobLive || _wdPaLive) && _swTry < 40) {
-                    console.warn("[bulk] SW再起動後の見張り: 前客は検索後の一覧・PDFの途中（鍵=" + _wdJobLive + " 印=" + _wdPaLive + "）→ 次へ進めず待つ " + (_swTry + 1));
+                  var _wdOpen = false;
+                  try { _wdOpen = _wdCid ? await _bulkSameCidSearchOpen(_wdCid) : false; } catch (_) { _wdOpen = false; }
+                  if ((_wdJobLive || _wdPaLive || _wdOpen) && _swTry < 40) {
+                    console.warn("[bulk] SW再起動後の見張り: 前客は検索後の一覧・PDFの途中（鍵=" + _wdJobLive + " 印=" + _wdPaLive + " 送付中=" + _wdOpen + "）→ 次へ進めず待つ " + (_swTry + 1));
                     // beatAt は更新しない（更新すると次の見直しが「まだ新しい」で抜けて見張りが消える）
                     var _swWdGapMs = 60000;
                     setTimeout(function () { _swWdRun(_swTry + 1); }, _swWdGapMs);
@@ -7467,8 +8500,65 @@ chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
             return;
           }
         }
+        /**
+         * ★ 2.8.362: 空確認後→次客APIの kick は why=api_handoff 一本。
+         *   post_send_clear 中でも、空確認済みなら25秒門で通す（裏が止まって枠だけ進む型を止める）。
+         *   旧 why（done_gap_hard_200／empty_ok_early）も同じ門で受ける（互換）。
+         */
+        var whyKick = String(msg.why || "");
+        var _isApiHandoffKick = whyKick === "api_handoff" || whyKick === "done_gap_hard_200" || whyKick === "empty_ok_early";
+        if (_isApiHandoffKick && (p.phase === "post_send_clear" || p.phase === "release_lock")) {
+          var phaseAge = Date.now() - Number(p.at || 0);
+          var emptyConfirmed = false;
+          try {
+            var stKick = await chrome.storage.session.get("axlx_box_live");
+            var press = stKick && stKick.axlx_box_live && stKick.axlx_box_live.press;
+            var pr = String((press && press.result) || "");
+            var pw = String((press && press.what) || "");
+            emptyConfirmed = (pw === "reset_check" && (pr === "empty" || pr === "empty_by_press"));
+          } catch (_) { emptyConfirmed = false; }
+          // ★ 2.8.368: api_handoff でも box_live の空確認が無い kick は通さない（結果ページ残りで次客APIへ進む穴）
+          var needAge = emptyConfirmed ? 25000 : 60000;
+          if (phaseAge >= needAge) {
+            var kickCid = doneCid || (p.cid != null ? String(p.cid) : null);
+            console.warn("[bulk] api_handoff→post_send中でも次客APIへ age=" + Math.round(phaseAge / 1000) + "s empty=" + (emptyConfirmed ? 1 : 0) + " cid=" + (kickCid || "-"));
+            try {
+              if (_bulkPhaseRunId) {
+                _auditStep(_bulkPhaseRunId, "done_gap_hard_kick", ("post_send中・次客APIへ age=" + Math.round(phaseAge / 1000) + "s " + whyKick).slice(0, 80));
+                _auditStep(_bulkPhaseRunId, "api_handoff_kick", ("post_send中・次客APIへ age=" + Math.round(phaseAge / 1000) + "s " + whyKick).slice(0, 80));
+              }
+            } catch (_) {}
+            var rHard = await _bulkKick(whyKick.slice(0, 40), { doneCid: kickCid });
+            sendResponse(rHard);
+            return;
+          }
+          sendResponse({ ok: false, reason: "alive_wait", phase: p.phase, phaseAge: phaseAge, retryAfterMs: Math.max(0, needAge - phaseAge) });
+          return;
+        }
         sendResponse({ ok: false, reason: "alive", phase: p.phase });
         return;
+      }
+      /**
+       * ★ 2.8.376: 送付完了の合図が落ち、裏も止められた（bulk-loop-sim S11）。
+       *   画面の見張り（_armHandoffWatch）は送付が終わってから立つ。裏が同じ客の送付完了を待っていた時の page_watch の kick は
+       *   「遅れて届いた送付完了」として、送付完了の合図と同じ印（客完了・検索済み）を付ける。
+       *   付けないと検索済みの印だけが残り、kick が「送付中」と見て待ち続ける（2.8.373 の門）。
+       */
+      if (!_manualBulkAlive && doneCid && /^page_watch:/.test(String(msg.why || "")) && q && !q.done && q.cid && String(q.cid) === doneCid) {
+        try {
+          var pLost = p;
+          if (!pLost) { var stLost = await chrome.storage.session.get("axlx_bulk_phase"); pLost = stLost && stLost.axlx_bulk_phase; }
+          if (pLost && pLost.phase === "wait_batch_done" && pLost.cid && String(pLost.cid) === doneCid) {
+            var lastLost = await _lastSearchDoneOf(doneCid);
+            var progLost = await _tierProgressOf(doneCid);
+            var rankLost = ((lastLost && Number(lastLost.tierRank) === 2) || (progLost && (Number(progLost.rank) === 2 || Number(progLost.doneRank) === 2))) ? 2 : 1;
+            _stampCustomerDone(doneCid);
+            _stampLastSearchDone(doneCid, msg.propertyCount != null ? msg.propertyCount : null, rankLost);
+            if (rankLost === 2) { try { _stampTierProgress(doneCid, 2, 2); } catch (_) {} }
+            var ridLost = _bulkPhaseRunId || _auditOpenRunId(doneCid, "realpro");
+            if (ridLost) _auditStep(ridLost, "bulk_done_resend", "裏が止まり送付完了が届いていなかった→画面の見張りの合図で送付完了として進める");
+          }
+        } catch (_) {}
       }
       var r = await _bulkKick(String(msg.why || "page_watch").slice(0, 40), { doneCid: doneCid });
       sendResponse(r);
@@ -7627,12 +8717,149 @@ function _watchClear() {
 }
 
 /**
+ * ★ 2.8.348: 条件入力の直前に、枠の把握が「いまの客」になっているか確かめて足りなければ載せる。
+ *   止めてリセット後は session の把握が空のまま page 入力だけ進み、いま＝一覧件数・把握＝未把握になる。
+ */
+async function _ensureGraspBeforeFill(customer, auditRun) {
+  var name = String((customer && customer.customer_name) || "").trim();
+  var cid = customer && customer.id != null ? String(customer.id) : "";
+  if (!name && !cid) return false;
+  var st = null;
+  try { st = await chrome.storage.session.get("axlx_bulk_grasp"); } catch (_) { st = null; }
+  var cur = st && st.axlx_bulk_grasp;
+  var same =
+    cur && Number(cur.total) > 0 &&
+    ((cid && String(cur.currentId || "") === cid) ||
+      (name && String(cur.currentName || "").replace(/\s+/g, "") === name.replace(/\s+/g, "")));
+  if (same) {
+    try {
+      await _publishBulkGrasp(Object.assign({}, cur, {
+        currentName: name || cur.currentName,
+        currentId: cid || cur.currentId,
+        currentAction: cur.currentAction || "条件を入れている最中",
+        nextMove: cur.nextMove || "検索を押す",
+        waitingFor: null,
+      }));
+    } catch (_) {}
+    try { if (auditRun && auditRun.runId) _auditStep(auditRun.runId, "grasp_ensure_fill", ("把握維持 " + (name || cid).slice(0, 20)).slice(0, 80)); } catch (_) {}
+    return true;
+  }
+  var names = (cur && Array.isArray(cur.names) && cur.names.length) ? cur.names.slice() : [];
+  var idx = -1;
+  if (name) {
+    for (var i = 0; i < names.length; i++) {
+      if (String(names[i] || "").replace(/\s+/g, "") === name.replace(/\s+/g, "")) { idx = i; break; }
+    }
+  }
+  if (idx < 0) {
+    names = name ? [name] : (cid ? ["?"] : []);
+    idx = 0;
+  }
+  var payload = {
+    total: Math.max(1, names.length || Number((cur && cur.total) || 1)),
+    index: idx + 1,
+    currentName: name || names[idx] || "?",
+    currentId: cid,
+    nextName: names[idx + 1] || (cur && cur.nextName) || "",
+    nextId: (cur && cur.nextId) || "",
+    names: names,
+    nextMove: "条件を1つずつ入れる",
+    currentAction: "条件を入れている最中",
+    waitingFor: null,
+  };
+  try { await _publishBulkGrasp(payload); } catch (_) {}
+  try { if (auditRun && auditRun.runId) _auditStep(auditRun.runId, "grasp_ensure_fill", ("把握復旧 " + payload.currentName.slice(0, 16) + " " + payload.index + "/" + payload.total).slice(0, 80)); } catch (_) {}
+  return true;
+}
+
+/**
  * ★ 2.8.217 竹内さん「誰を一括で検索するのか／合計何件／次のお客さん／把握できているか」を枠に出す:
  *   session + タブへ配信。null で消す。
  */
+/** ★ 2.8.372: 直前の検索の要約（枠の「直前の検索」用） */
+function _lastSearchSummary(conditions) {
+  var c = conditions && typeof conditions === "object" ? conditions : {};
+  var bits = [];
+  if (c.is_wide || c.isWide) bits.push("広げて");
+  var plan = String(c.floor_plan || c.layout || "").trim();
+  if (plan) bits.push(plan.slice(0, 16));
+  var rmin = c.rent_min != null ? Number(c.rent_min) : NaN;
+  var rmax = c.rent_max != null ? Number(c.rent_max) : NaN;
+  if (Number.isFinite(rmin) || Number.isFinite(rmax)) {
+    bits.push("家賃" + (Number.isFinite(rmin) ? Math.round(rmin / 1000) / 10 + "万" : "") + "〜" + (Number.isFinite(rmax) ? Math.round(rmax / 1000) / 10 + "万" : ""));
+  }
+  if (c.walk_minutes != null && Number(c.walk_minutes) > 0) bits.push("徒歩" + Number(c.walk_minutes) + "分");
+  var st = Array.isArray(c.station_names) ? c.station_names : (Array.isArray(c.stations) ? c.stations : []);
+  if (st.length) bits.push(String(st[0] || "") + (st.length > 1 ? "ほか" + st.length + "駅" : ""));
+  else if (c.desired_area) bits.push(String(c.desired_area).slice(0, 16));
+  return bits.join("・").slice(0, 60);
+}
+function _clipLastSearch(ls) {
+  if (ls === null) return null;
+  if (!ls || typeof ls !== "object") return undefined;
+  var count = ls.count;
+  return {
+    name: String(ls.name || "").slice(0, 20),
+    id: ls.id != null ? String(ls.id).slice(0, 40) : "",
+    tier: String(ls.tier || "").slice(0, 8),
+    summary: String(ls.summary || "").slice(0, 60),
+    count: count == null || count === "" || !isFinite(Number(count)) ? null : Math.max(0, Math.floor(Number(count))),
+  };
+}
+/** ★ 2.8.372: 検索が終わったら直前の検索を把握へ残す（第1／第2と条件・件数） */
+async function _rememberLastSearch(customerId, customerName, conditions, count, runId) {
+  try {
+    var _rankStamp = 1;
+    try { if (conditions && Number(conditions.tierRank) === 2) _rankStamp = 2; } catch (_) { _rankStamp = 1; }
+    try {
+      var _tpRem = await _tierProgressOf(customerId);
+      if (_tpRem && Number(_tpRem.doneRank) === 2) _rankStamp = 2;
+    } catch (_) {}
+    try { _stampLastSearchDone(customerId, count, _rankStamp); } catch (_) {}
+    var st = await chrome.storage.session.get("axlx_bulk_grasp");
+    var g = st && st.axlx_bulk_grasp;
+    if (!g || !(Number(g.total) > 0)) return;
+    var tier = "";
+    try {
+      if (conditions && Number(conditions.tierRank) === 2) tier = "第2希望";
+      else if (conditions && Number(conditions.tierRank) === 1) tier = "第1希望";
+      else if (g.tierLabel) tier = String(g.tierLabel);
+      else if (conditions && conditions.condition_tiers && conditions.condition_tiers.tiers && conditions.condition_tiers.tiers.length > 1) tier = "第1希望";
+      else tier = "第1希望";
+    } catch (_) { tier = g.tierLabel ? String(g.tierLabel) : ""; }
+    g.lastSearch = {
+      name: String(customerName || g.currentName || "").slice(0, 20),
+      id: customerId != null ? String(customerId) : "",
+      tier: tier,
+      summary: _lastSearchSummary(conditions),
+      count: count,
+    };
+    if (tier) g.tierLabel = tier;
+    // 前回の検索を枠へ。直前の検索
+    await _publishBulkGrasp(g);
+    try {
+      var rid = runId || _auditOpenRunId(String(customerId || ""), "realpro");
+      if (rid) _auditStep(rid, "last_search_grasp", ("直前の検索 " + String(customerName || "").slice(0, 12) + " " + (tier || "希望段なし") + " " + (count == null ? "件数不明" : count + "件")).slice(0, 80));
+    } catch (_) {}
+  } catch (_) {}
+}
 async function _publishBulkGrasp(g) {
   var payload = null;
+  var prev = null;
+  try {
+    var _stPrevG = await chrome.storage.session.get("axlx_bulk_grasp");
+    prev = _stPrevG && _stPrevG.axlx_bulk_grasp;
+  } catch (_) { prev = null; }
   if (g && Number(g.total) > 0) {
+    var sameCust = !!(prev && (
+      (g.currentId && prev.currentId && String(g.currentId) === String(prev.currentId)) ||
+      (g.currentName && prev.currentName && String(g.currentName) === String(prev.currentName))
+    ));
+    var tierKeep = g.tierLabel ? String(g.tierLabel).slice(0, 8) : (sameCust && prev && prev.tierLabel ? String(prev.tierLabel).slice(0, 8) : null);
+    var lsKeep;
+    if (g.lastSearch === null) lsKeep = null;
+    else if (g.lastSearch) lsKeep = _clipLastSearch(g.lastSearch);
+    else lsKeep = prev && prev.lastSearch ? _clipLastSearch(prev.lastSearch) : null;
     payload = {
       at: Date.now(),
       total: Math.floor(Number(g.total)),
@@ -7644,6 +8871,12 @@ async function _publishBulkGrasp(g) {
       names: Array.isArray(g.names) ? g.names.slice(0, 40).map(function (n) { return String(n || ""); }) : [],
       waitingFor: g.waitingFor ? String(g.waitingFor).slice(0, 40) : null,
       nextMove: g.nextMove ? String(g.nextMove).slice(0, 40) : (g.waitingFor ? String(g.waitingFor).slice(0, 40) : null),
+      // ★ 2.8.348: いま／行動も配信する（落とすと枠が「一覧N件」に落ちて誰か分からなくなる）
+      currentAction: g.currentAction ? String(g.currentAction).slice(0, 28) : null,
+      taskNow: g.taskNow ? String(g.taskNow).slice(0, 28) : null,
+      // ★ 2.8.372: 同じ客のあいだは第1／第2希望を落とさない。直前の検索も残す
+      tierLabel: tierKeep,
+      lastSearch: lsKeep,
       graspOk: !!(g.currentName || Number(g.index) === 0) && Number(g.total) > 0,
     };
   }
@@ -7869,6 +9102,57 @@ function _watchSkipSite(customer, site) {
   _watchSkipped.push((customer && (customer.customer_name || customer.id)) + "/" + site);
   console.warn("[watch] 見送り: " + ((customer && customer.customer_name) || "?") + "さん・" + site + "（" + (_watchStop && _watchStop.reason) + "）");
   return true;
+}
+
+/**
+ * ★ 2.8.354 竹内さん「Rikiさんのように地域や駅が指定していないお客さんは一括では省いて次へ」:
+ *   場所が無い客で一括すると場所なし全件／未登録地名（入居時期など）で止まる・誤検索になる。
+ *   地名ではない語（入居時期・急ぎ・間取り等）だけ desired_area にある場合も「場所なし」とみなす。
+ *   ⚠ 個別検索（人が押す）は触らない。一括・バッチだけ飛ばす。
+ */
+function _tokenLooksLikeNonPlace(tok) {
+  var t = String(tok || "").trim();
+  if (!t) return true;
+  if (/入居|即入|急ぎ|相談|連絡|希望|予算|円|万円|更新|初回|徒歩|分以内|築|ペット|敷金|礼金|敷礼|礼なし|敷なし|WEB|Web|web|空室|内見|内覧|LDK|DK|ワンルーム|メゾネット|階以上|階希望|管理費|駐車場|こだわり/.test(t)) return true;
+  if (/^\d+$/.test(t)) return true;
+  return false;
+}
+function _bulkCustomerHasSearchablePlace(c) {
+  if (!c) return false;
+  var hasArr = function (a, filterNonPlace) {
+    if (!Array.isArray(a) || !a.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      var s = String(a[i] == null ? "" : a[i]).trim();
+      if (!s) continue;
+      if (filterNonPlace && _tokenLooksLikeNonPlace(s)) continue;
+      return true;
+    }
+    return false;
+  };
+  if (hasArr(c.stations, false)) return true;
+  if (hasArr(c.station_names, false)) return true;
+  if (hasArr(c.lines, false)) return true;
+  if (hasArr(c.route_ids, false)) return true;
+  if (hasArr(c.city_codes, false)) return true;
+  if (hasArr(c.ward_names, true)) return true;
+  if (hasArr(c.itandi_lines, false)) return true;
+  if (hasArr(c.areas, true)) return true;
+  if (c.detail_ward && String(c.detail_ward).trim() && !_tokenLooksLikeNonPlace(c.detail_ward)) return true;
+  if (c.commute_station && String(c.commute_station).trim()) return true;
+  try {
+    var ap = c.area_plan;
+    if (ap && typeof ap === "object") {
+      if (hasArr(ap.stations, false) || hasArr(ap.station_names, false) || hasArr(ap.wards, true)) return true;
+    }
+  } catch (_) {}
+  var da = String(c.desired_area || "").trim();
+  if (da) {
+    var toks = da.split(/[・、,／\/\s]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+    for (var ti = 0; ti < toks.length; ti++) {
+      if (!_tokenLooksLikeNonPlace(toks[ti])) return true;
+    }
+  }
+  return false;
 }
 
 async function _snapDom(tabId) {
@@ -8131,8 +9415,8 @@ chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
 chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
   if (!msg || msg.type !== "axlx-reset-all") return false;
   console.warn("[reset-all] 止めてリセット: " + String(msg.why || "").slice(0, 30));
-  _bulkResetAll(String(msg.why || "user_reset")).then(function () {
-    try { sendResponse({ ok: true }); } catch (_) {}
+  _bulkResetAll(String(msg.why || "user_reset")).then(function (rep) {
+    try { sendResponse({ ok: true, clean: !!(rep && rep.clean), left: (rep && rep.left) || [], closed: (rep && rep.closed) || 0 }); } catch (_) {}
   }, function (e) {
     try { sendResponse({ ok: false, error: String((e && e.message) || e).slice(0, 80) }); } catch (_) {}
   });
@@ -8342,6 +9626,24 @@ chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
     if (msg.customerId != null) _lastSentSkipped[_sentSkipKey(msg.customerId, _msgSite)] = (msg.audit && msg.audit.sent_skipped) || 0;
     try { _impliedFillDone(msg.customerId || null, _msgSite, "全ページ送信の完了合図"); } catch (_) {}
     _notifyBatchCustomerDone(msg.customerId || null, msg.propertyCount != null ? msg.propertyCount : null, msg.audit || null, _msgSite, !!msg.skipped);
+    // ★ 2.8.370: 完了合図＝この客の仕事終わり。把握がまだ session に無くても kick がリセットしてから次へ進める
+    try { if (msg.customerId != null) _stampCustomerDone(msg.customerId); } catch (_) {}
+    var _stampDoneP = Promise.resolve();
+    try {
+      if (msg.customerId != null) {
+        _stampDoneP = (async function () {
+          var _rankDone = 1;
+          try {
+            var _prevDone = await _lastSearchDoneOf(msg.customerId);
+            var _progDone = await _tierProgressOf(msg.customerId);
+            // 一括は1人ずつ。第2希望の入れを始めたあとの送付完了は、第2希望の終わりとして残す
+          if ((_prevDone && Number(_prevDone.tierRank) === 2) || (_progDone && (Number(_progDone.rank) === 2 || Number(_progDone.doneRank) === 2))) _rankDone = 2;
+          } catch (_) { _rankDone = 1; }
+          _stampLastSearchDone(msg.customerId, msg.propertyCount != null ? msg.propertyCount : null, _rankDone);
+          try { if (_rankDone === 2) _stampTierProgress(msg.customerId, 2, 2); } catch (_) {}
+        })();
+      }
+    } catch (_) { _stampDoneP = Promise.resolve(); }
     _watchProgress("送信の終わり", _msgSite);
     // ★ 2026-11-16: 一連ロック解除（popup が次客を入れてよい合図）
     //   ⚠ fire-and-forget だと次客 switch より解除が遅れる → await は呼び出し側（_scrapeAndSendRealpro）でも行う
@@ -8349,10 +9651,16 @@ chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
     /**
      * ★ 2.8.265: 送付完了の合図が来た時、一括のループが裏で消えていた（SW が止められた）なら、
      *   その客が控えの「いまの客」と同じ時だけ、次の客から続ける。
+     * ★ 2.8.374: 第2希望の印を書いてから kick する（書く前だと第1希望の件数でまた第2希望へ戻る）
      */
     try {
       if (!_manualBulkAlive && !_batchLoopAlive && msg.customerId != null) {
-        _bulkKick("batch_done_no_loop", { doneCid: String(msg.customerId) }).catch(function () {});
+        var _doneCidKick = String(msg.customerId);
+        _stampDoneP.then(function () {
+          _bulkKick("batch_done_no_loop", { doneCid: _doneCidKick }).catch(function () {});
+        }).catch(function () {
+          _bulkKick("batch_done_no_loop", { doneCid: _doneCidKick }).catch(function () {});
+        });
       }
     } catch (_) {}
     // Webアプリへの進捗通知は _runBatchSearch の顧客ループ完了後に一元化（リアプロ/itandi/レインズ全サイト対応）
@@ -8474,11 +9782,20 @@ chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
   return false;
 });
 
-// リアプロ PDF 手動一括DL: btn.click() の代わりにメッセージ経由でDL → Adobe自動起動を防ぐ
+// リアプロ PDF 手動一括DL: btn.click() の代わりにメッセージ経由でDL → Adobe自動起動／factsheet直開きを防ぐ
 chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
   if (msg && msg.type === "axlx-download-realpro-pdf" && msg.url) {
+    /**
+     * ★ 2.8.365: www 無し URL は Cookie が乗らず「正しくないアクセス」HTML が返る。
+     *   ダウンロード前に www へ揃える（一覧は www.realnetpro.com）。
+     */
+    var dlUrl = String(msg.url || "").replace(/^https?:\/\/realnetpro\.com(?=\/|$)/i, "https://www.realnetpro.com");
+    if (!/^https:\/\/(?:www\.)?realnetpro\.com\/common\/factsheet\.php\?/i.test(dlUrl)) {
+      sendResponse({ ok: false, error: "not_factsheet" });
+      return false;
+    }
     chrome.downloads.download({
-      url: msg.url,
+      url: dlUrl,
       conflictAction: "uniquify",
       saveAs: false,
     }).catch(function (e) { console.warn("[AXLX BG] リアプロPDF手動DL失敗:", e.message); });
@@ -9083,13 +10400,18 @@ async function _runBatchSearch(command) {
   /** ★ 2.8.217: キュー一括の誰・何件・次客を枠へ */
   var _qNames = targets.map(function (c) { return String((c && c.customer_name) || "?"); });
   try {
+    // ★ 2.8.348: 開始直後から1人目を把握（止めてリセット後の「まだ把握していない」を防ぐ）
     await _publishBulkGrasp({
       total: targets.length,
-      index: 0,
-      currentName: "",
-      nextName: _qNames[0] || "",
+      index: 1,
+      currentName: _qNames[0] || "",
+      currentId: targets[0] && targets[0].id != null ? String(targets[0].id) : "",
+      nextName: _qNames[1] || "",
+      nextId: targets[1] && targets[1].id != null ? String(targets[1].id) : "",
       names: _qNames,
-      waitingFor: "一括開始",
+      waitingFor: null,
+      nextMove: "条件を1つずつ入れる",
+      currentAction: "1人目の条件を準備している最中",
     });
   } catch (_) {}
 
@@ -9102,6 +10424,14 @@ async function _runBatchSearch(command) {
   async function _runSiteLane(customer, batchSite, laneMode, laneNote) {
     // 2026-09-29 見張り: ログイン切れ・サイトのエラーで見張りが止めたサイトは、次のお客様の境目から見送る（1人ずつの失敗の知らせは出さない）
     if (_watchSkipSite(customer, batchSite)) return { skipped: true };
+    // ★ 2.8.354: 地域・駅なしは一括バッチでも飛ばす（場所なし全件を防ぐ）
+    if (!_bulkCustomerHasSearchablePlace(customer)) {
+      console.warn("[batch] 地域・駅の指定なし → 飛ばす: " + ((customer && customer.customer_name) || "?") + " / " + batchSite);
+      try {
+        if (typeof laneNote === "function") laneNote("bulk_skip_no_place");
+      } catch (_) {}
+      return { skipped: true, why: "no_place" };
+    }
     _siteAttempts++;
     // area_mode='both': 地域（ward）と駅（station）を別々に2回検索・送信
     var areaModePasses = (customer.area_mode === 'both') ? ['ward', 'station'] : [null];
@@ -9669,6 +10999,11 @@ async function _batchAutofill(customer, site, isWide, opts, auditRun) { // opts:
    *   ⚠ 手動の一括検索でも同じ（人が押した時こそ最新の条件で動くべき）。
    */
   customer = await _refreshCustomerBeforeSearch(customer, site);
+  // ★ 2.8.374: この回の希望段を残す。popup へ渡す段と、第2希望済みの判定に使う
+  try {
+    var _rankNow = opts && Number(opts.tierRank) === 2 ? 2 : 1;
+    if (customer && customer.id != null) _stampTierProgress(customer.id, _rankNow, _rankNow === 2 ? 1 : 0);
+  } catch (_) {}
   // ★ 2.8.318 竹内さん「読み直しが失敗したら、古い条件では検索せず、そのお客さんを飛ばして理由を残す」:
   //   3回とも読めなかった（または API の一覧に居ない）時は、手元の古い条件で検索しない。入力の前に止めて飛ばす
   //   （呼び出し元は「検索できなかった」として理由を残し、次のお客さんへ進む）。
@@ -9682,6 +11017,10 @@ async function _batchAutofill(customer, site, isWide, opts, auditRun) { // opts:
     } catch (_) {}
     throw new Error("AXLX_API_RELOAD_FAILED: 条件を最新に読み直せませんでした（" + String(_rlFail.why || "-").slice(0, 40) + "・" + _rlFail.tries + "回）→古い条件では検索せず飛ばしました");
   }
+  // ★ 2.8.348: 入力前に「いま誰か」を枠へ再配信（止めてリセット後に把握が空のまま駅選定が進むのを止める）
+  try {
+    await _ensureGraspBeforeFill(customer, auditRun);
+  } catch (_) {}
   // 2026-12-06: condition_tiers は読み直し後に載る。間取り・広さの差し替えはここで行う（その後の条件組み立てに効かせる）
   try {
     var _trFill = opts && Number(opts.tierRank);
@@ -9698,6 +11037,13 @@ async function _batchAutofill(customer, site, isWide, opts, auditRun) { // opts:
       _auditStep(auditRun.runId, "customer_api_reload", (_rl.ok ? ("API読み直しOK " + _rl.tries + "回目" + (_rl.changed ? "・条件が更新されていた" : "・更新なし")) : ("API読み直し失敗→このお客さんは飛ばす（古い条件では検索しない・" + String(_rl.why || "-").slice(0, 40) + "・" + _rl.tries + "回）")).slice(0, 120));
     }
   } catch (_) {}
+  // ★ 2.8.354: 一括中は場所なし客を入力に入れない（安全網・ループ側の判定と二重）
+  if ((_manualBulkAlive || _batchLoopAlive) && !_bulkCustomerHasSearchablePlace(Object.assign({}, customer || {}, conds || {}))) {
+    try {
+      if (auditRun && auditRun.runId) _auditStep(auditRun.runId, "bulk_skip_no_place", "入力直前・地域・駅なし→飛ばす");
+    } catch (_) {}
+    throw new Error("AXLX_NO_PLACE: 地域・駅の指定なし→一括では飛ばしました");
+  }
   // 2026-12-08 A: area_plan があれば駅名・路線をそのまま条件に載せる（言い換え・isKnownStation で絞らない）
   try {
     var _plan = customer && customer.area_plan;
@@ -9820,6 +11166,7 @@ async function _batchAutofill(customer, site, isWide, opts, auditRun) { // opts:
           commandId:    auditRun ? auditRun.commandId : null,
           searchOverride: _searchOverride, // 2026-09-27 その回だけの一時調整（無ければ null）
           autoRun:      _autoRunMsg,     // 2026-09-27 自動便の指定（午後の便の更新日・更新順・ページ数。自動便でなければ null）
+          tierRank:     opts && Number(opts.tierRank) === 2 ? 2 : 1, // ★ 2.8.374: popup が第2希望の条件で入れる
         }, function(resp) {
           if (chrome.runtime.lastError) {
             console.warn("[batchAutofill] realnetpro axlx-switch-customer error:", chrome.runtime.lastError.message);
@@ -10134,6 +11481,7 @@ async function _batchAutofill(customer, site, isWide, opts, auditRun) { // opts:
           commandId:     auditRun ? auditRun.commandId : null,
           searchOverride: _searchOverride, // 2026-09-27 その回だけの一時調整（無ければ null）
           autoRun:       _autoRunMsg,     // 2026-09-27 自動便の指定（自動便でなければ null）
+          tierRank:      opts && Number(opts.tierRank) === 2 ? 2 : 1, // ★ 2.8.374: popup が第2希望の条件で入れる
         }, function(resp) {
           if (chrome.runtime.lastError) {
             console.warn("[batchAutofill] itandi axlx-switch-customer error:", chrome.runtime.lastError.message);
@@ -10348,6 +11696,8 @@ function _buildBatchConditions(c, isWide, opts) {
   })();
   return {
     is_wide: !!isWide, // 修正5: page-script 側の広ロジック（間取り拡張等）に伝搬
+    // ★ 2.8.372: 検索終わりの「直前の検索」が第1／第2希望を言えるように、入れた段を条件へ残す
+    tierRank: opts && Number(opts.tierRank) > 0 ? Number(opts.tierRank) : null,
     // 2026-09-29 v2.5.39 通勤の到達時間で駅を選ぶ材料（_applyCommuteReach が読む。page-script は使わない）
     commute_station: c.commute_station || null,
     commute_minutes: c.commute_minutes || null,
@@ -10367,6 +11717,10 @@ function _buildBatchConditions(c, isWide, opts) {
     walk_minutes: c.walk_minutes || null,
     building_age: c.building_age || null,
     floor_plan: c.floor_plan || null,
+    // ★ 2.8.351 竹内さん 2026-12-11: 一括でも広さをリアプロ／ITANDI の欄へ（一人ずつは content が area_min に読み替え済み・一括だけ欠落していた）
+    //   読む側: page-script square_meter_l／itandi floor_area_amount:gteq は cond.area_min。レインズは入れない（reins-page-script で見送る）。
+    area_min: c.floor_area_min || c.area_min || c.min_area || null,
+    area_max: c.floor_area_max || c.area_max || c.max_area || null,
     areas: areaArr,
     lines: c.lines || [],
     stations: c.stations || [],
@@ -10454,6 +11808,24 @@ async function _fetchCustomerListWithRetry(url, tag) {
 }
 
 /**
+ * ★ 2.8.364: 一括の ids に居るのに一覧レスポンスから欠けた客を ?id= で取り直す（番号ずれ防止）。
+ */
+async function _fetchOneCustomerById(id) {
+  var sid = String(id || "");
+  if (!sid) return null;
+  var url = "https://sumora-ai-ui.vercel.app/api/property-customers?id=" + encodeURIComponent(sid) + "&fresh=" + Date.now();
+  var res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) });
+  if (!res.ok) return null;
+  var j = await res.json();
+  var fresh = null;
+  if (Array.isArray(j)) fresh = j.find(function (x) { return x && String(x.id) === sid; }) || null;
+  else if (j && Array.isArray(j.customers)) fresh = j.customers.find(function (x) { return x && String(x.id) === sid; }) || null;
+  else if (j && j.customer && String(j.customer.id) === sid) fresh = j.customer;
+  else if (j && String(j.id) === sid) fresh = j;
+  return fresh || null;
+}
+
+/**
  * ★ 2.8.317 竹内さん「次のお客さんの条件を拡張ツールからAPIで読み込んでいれなおすってところかなり重要。これを毎回することでループが安定性もつ」:
  *   毎回（1人目も・2人目以降も）リセットの後・条件を入れる直前に API から読み直す。結果（成功・更新あり/なし・失敗の理由・何回目か）は
  *   _lastCustomerReload に残し、_batchAutofill が監査の段 customer_api_reload に書く（読めたか後から DB で確かめられる）。
@@ -10465,7 +11837,32 @@ async function _refreshCustomerBeforeSearch(c, site) {
   var _note = { cid: (c && c.id != null) ? String(c.id) : "", ok: false, tries: 0, changed: false, why: "", at: Date.now(), site: String(site || ""), customer: null };
   try {
     // ★ 2.8.336: 把握の「条件を読み直す待ち」から実際のAPI読込へ「いま」を進める（画面が待ちのまま固まらない）
+    // ★ 2.8.352: 既存把握にこの客の「いま＝API読み直し」を載せて出し直す（total無しで消さない）
     try { _bulkWaitShow("api_reload", 15000); } catch (_) {}
+    try {
+      if (c && _manualBulkAlive) {
+        var _gCur = null;
+        try {
+          var _stG = await chrome.storage.session.get("axlx_bulk_grasp");
+          _gCur = _stG && _stG.axlx_bulk_grasp;
+        } catch (_) { _gCur = null; }
+        if (_gCur && Number(_gCur.total) > 0) {
+          var _dirtyRl = false;
+          try { if (String(site || "") !== "itandi") _dirtyRl = await _realproResultsStillOnPage(); } catch (_) { _dirtyRl = false; }
+          if (_dirtyRl) {
+            // 結果ページ残りでは API をいまにしない。1人目の「リセットしない」もここで潰さない
+          } else {
+          await _publishBulkGrasp(Object.assign({}, _gCur, {
+            currentName: String(c.customer_name || _gCur.currentName || "").slice(0, 20),
+            currentId: c.id != null ? String(c.id) : (_gCur.currentId || ""),
+            currentAction: "条件をAPIから読み直している最中",
+            nextMove: "条件を1つずつ入れる",
+            waitingFor: "API読み直し",
+          }));
+          }
+        }
+      }
+    } catch (_) {}
     if (!c || c.id == null) { _note.why = "no_customer"; _lastCustomerReload = _note; return c; }
     var id = String(c.id);
     /**
@@ -10688,6 +12085,36 @@ function _pickRealproResetTab(tabs, preferredTabId) {
     || list.filter(function (t) { return t.active; })[0]
     || list[0]
     || null;
+}
+/**
+ * ★ 2.8.368: 検索結果ページ（method=estate / display=building）が残っているか。
+ *   残っているのに「いま＝API読み直し」にすると、リセット未押しを把握できない（おーわき 3/10）。
+ */
+async function _realproResultsStillOnPage() {
+  try {
+    // ★ 2.8.376: www 無しのタブも見る。www だけだと結果ページを見落とし、いま＝API のまま残る
+    var _tabs = await chrome.tabs.query({ url: ["https://www.realnetpro.com/*", "https://realnetpro.com/*"] });
+    var _tab = _pickRealproResetTab(_tabs, null);
+    if (!_tab) return false;
+    var _url = String((_tab && (_tab.url || _tab.pendingUrl)) || "");
+    return /method=estate|display=building/i.test(_url);
+  } catch (_) { return false; }
+}
+async function _publishResetBeforeApiGrasp(customer, index1, total, nextName, nextId, names) {
+  try {
+    await _withTimeout(_publishBulkGrasp({
+      total: total, index: index1,
+      currentName: (customer && customer.customer_name) || "",
+      currentId: customer && customer.id != null ? String(customer.id) : "",
+      nextName: nextName || "",
+      nextId: nextId || "",
+      names: names || [],
+      currentAction: "リセットを押す最中",
+      nextMove: "空を確かめてから条件をAPIから読み直して入れる",
+      waitingFor: "リセット",
+    }), 8000, "publish_reset_before_api");
+  } catch (_) {}
+  try { _announceResetGrasp("pre_fill_reset"); } catch (_) {}
 }
 // 使える状態のリアプロのタブを返す（だめなら読み直して1回だけ確かめ直す）。それでもだめなら投げる（検索しない）
 async function _ensureRealproTab(tab, auditRun, why, customerId, lastKnownUrl) {
@@ -11416,6 +12843,8 @@ async function _resetShot(shotTab, runId, customerId, whatLabel) {
  */
 async function _resetWithInsurance(customerId, runId, phase) {
   try { _bulkResetPosShow(phase); } catch (_) {}
+  // ★ 2.8.359: 押す前に「いま＝リセット」へ（物件取得のまま reset 把握が門に弾かれる穴）
+  try { _announceResetGrasp(phase); } catch (_) {}
   var rr = null;
   try { rr = await _postSendResetRealpro(customerId, runId); } catch (e) { rr = { ok: false, why: "reset_exception" }; }
   if (!rr || rr.ok || rr.skipped) return rr;
@@ -11429,7 +12858,7 @@ async function _resetWithInsurance(customerId, runId, phase) {
     } catch (_) {}
   };
   try {
-    var _tabs = await chrome.tabs.query({ url: ["https://www.realnetpro.com/*"] });
+    var _tabs = await chrome.tabs.query({ url: ["https://www.realnetpro.com/*", "https://realnetpro.com/*"] });
     var _tab = _pickRealproResetTab(_tabs, null);
     // ★ 2026-11-27 タブが無ければ空を確かめられない → 止める（従来の外しへ落とさない・残りを次へ持ち越さない）
     if (!_tab || !_tab.id) { _stamp("reset_stop", "リセットのタブが無く空を確かめられず→止める"); return { ok: false, why: "reset_stop", stop: true }; }
@@ -11483,6 +12912,17 @@ async function _resetWithInsurance(customerId, runId, phase) {
 /** ★ 2026-11-27 リセットを確かめられず止めた時、一括を止めて知らせる（次のお客さんへ進まない）。枠・グループへ */
 function _resetStopNotify(customerName, siteLabel, hiddenStuck) {
   try { _bulkPressShow("reset", hiddenStuck ? "hidden_stopped" : "stopped", ""); } catch (_) {}
+  // ★ 2.8.358: 停止なのに枠が「API読み直し」のまま残ると、止まっているのに次へ進むように見える
+  try {
+    chrome.storage.session.get("axlx_bulk_grasp").then(function (st) {
+      var g = st && st.axlx_bulk_grasp;
+      if (!g || !(Number(g.total) > 0)) return;
+      g.currentAction = hiddenStuck ? "リセット不可（タブ非表示）で停止" : "リセット確認できず停止";
+      g.nextMove = "画面を確かめて一括をやり直す";
+      g.waitingFor = "停止";
+      try { _publishBulkGrasp(g); } catch (_) {}
+    }).catch(function () {});
+  } catch (_) {}
   try {
     fetch(SUMORA_BATCH_API + "/api/notify-group", {
       method: "POST",
@@ -11581,7 +13021,7 @@ async function _postSendResetRealpro(customerId, auditRunId) {
   };
   var _sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   try {
-    var _tabs = await chrome.tabs.query({ url: ["https://www.realnetpro.com/*"] });
+    var _tabs = await chrome.tabs.query({ url: ["https://www.realnetpro.com/*", "https://realnetpro.com/*"] });
     var _tab = _pickRealproResetTab(_tabs, null);
     if (!_tab || !_tab.id) { _stamp("reset_press", "見送り=no_tab"); return { skipped: "no_tab" }; }
     /**
@@ -11658,7 +13098,17 @@ async function _postSendResetRealpro(customerId, auditRunId) {
      *     （sessionStorage の axlx_reset_fired）と、いまのページの起動時刻（performance.timeOrigin）を直接読む。
      *     印の時刻より後に起動したページ＝押した後に読み直された＝押せた。毎回の結果を1行にまとめて点検に残す。
      */
-    if (!_press || (_press.ok === false && !_press.skipped && /^press_timeout/.test(String(_press.why || "")))) {
+    /**
+     * ★ 2.8.342: タイムアウト／返事なし／キュー未発火でも、遅れて押された印を確かめる。
+     *   旧は press_timeout だけ遅延確かめ→ no_answer／queue_idle_not_fired は即「押せず」で把握が欠けた。
+     */
+    var _pressWhy0 = String((_press && _press.why) || "");
+    var _needLate =
+      !_press ||
+      (_press.ok === false &&
+        !_press.skipped &&
+        (/^press_timeout|^no_answer|queue_idle_not_fired|no_page_fn/.test(_pressWhy0) || !_press.pressed));
+    if (_needLate && !(_press && _press.pressed)) {
       var _lateWhy = String((_press && _press.why) || "no_answer");
       var _lateT0 = Date.now();
       var _tries = [];
@@ -11703,7 +13153,7 @@ async function _postSendResetRealpro(customerId, auditRunId) {
       if (_lateHit) {
         _stamp("reset_press", "押した（遅れて・返事は" + _lateWhy + "だったが、押した後にページが読み直されていた）→先へ進む");
         _bulkPressShow("reset", "pressed_late", String(_lateWhy).slice(0, 30));
-        _press = { ok: true, pressed: true, cut: true, late: true, why: "late_press:" + _lateWhy };
+        _press = { ok: true, pressed: true, cut: true, late: true, via: "late", aim: "late", why: "late_press:" + _lateWhy };
       }
     }
     if (!_press || _press.ok === false || !_press.pressed) {
@@ -11712,8 +13162,9 @@ async function _postSendResetRealpro(customerId, auditRunId) {
       _bulkPressShow("reset", "not_pressed", String(_why).slice(0, 30));
       return { ok: false, why: "reset_not_pressed:" + _why, notPressed: true };
     }
-    _stamp("reset_press", "押した" + (_press.cut ? "（読み直しで返事が切れた）" : "") + " 押した先=" + String(_press.via || "-") + " 位置=" + String(_press.aim || "-") + " 小窓閉じ=" + (_press.closed || 0) + " 押す前の残=" + String(_press.before || "-").slice(0, 50));
-    _bulkPressShow("reset", "pressed", String(_press.via || "-").slice(0, 30));
+    _stamp("reset_press", "押した" + (_press.cut ? "（読み直しで返事が切れた）" : "") + (_press.late ? "（遅延確かめ）" : "") + " 押した先=" + String(_press.via || (_press.late ? "late" : "-")) + " 位置=" + String(_press.aim || "-") + " 小窓閉じ=" + (_press.closed || 0) + " 押す前の残=" + String(_press.before || "-").slice(0, 50));
+    // 遅延確かめで pressed_late を出したあとは上書きしない（タイムアウト把握が消えない）
+    if (!_press.late) _bulkPressShow("reset", "pressed", String(_press.via || "-").slice(0, 30));
     // ② 読み直しを待つ（loading を見たら complete まで・8秒見ても無ければ読み直し無しとして進む）
     var _sawLoading = false, _tw = Date.now();
     while (Date.now() - _tw < 8000) {
@@ -11781,10 +13232,13 @@ async function _postSendResetRealpro(customerId, auditRunId) {
      *   空の読みは上で20〜30秒かけたうえで、それでも読めず・残りが見えない時は押した＋読み直しで完了→api_reload。
      *     残りが数字で見える時だけ保険へ（地図 b_reset_insure の when と揃える）。
      */
+    /**
+     * ★ 2.8.342: 押した＋読み直しで空確認を補う。
+     *   旧は empty===false でも left が数字で読めないと空扱いにし、残りがあるのに完了扱い→いま／押した行がずれた。
+     *   → フォームに残りがある（empty===false）時は補完しない。読めず（_ver無し）の時だけ押した把握で完了。
+     */
     if (!_confirmed && _press && _press.pressed && _reloaded) {
-      var _leftN = _ver && _ver.left != null ? Number(_ver.left) : NaN;
-      var _explicitLeft = !!(_ver && _ver.empty === false && Number.isFinite(_leftN) && _leftN > 0);
-      if (!_explicitLeft) {
+      if (!(_ver && _ver.empty === false)) {
         _confirmed = true;
         _bulkPressShow("reset_check", "empty_by_press", "pressed+reloaded");
       }
@@ -11874,7 +13328,7 @@ async function _resetBeforeFillOnce(customer, runId, preferredTabId) {
   var cid = customer && customer.id != null ? String(customer.id) : "";
   var _t0 = Date.now();
   try {
-    var _tabs = await chrome.tabs.query({ url: ["https://www.realnetpro.com/*"] });
+    var _tabs = await chrome.tabs.query({ url: ["https://www.realnetpro.com/*", "https://realnetpro.com/*"] });
     var _tab = _pickRealproResetTab(_tabs, preferredTabId);
     if (!_tab || !_tab.id) { _stamp("見送り=no_tab"); return { skipped: "no_tab" }; }
     // ★ 2.8.333: 空判定の前にタブを前へ（見えない／建物ページのまま「空」と誤ると押さない→手順書のリセットとずれる・#1690）
@@ -12008,11 +13462,59 @@ async function _scrapeAndSendRealpro(fillDonePromise, customerId, customerName, 
     // superseded は次客へ進むための正常な切替（失敗扱いのロック解除は上で済）
     throw new Error("page-script側エラー（スキップ）: " + fillDone.error);
   }
+  // ★ 2.8.375: 検索が終わった時点で印を残す。送付の終わりまで待つと、送付中の再開が同じ客を第1希望から入れ直す
+  try {
+    var _rankFillDone = (conditions && Number(conditions.tierRank) === 2) ? 2 : 1;
+    var _prevFillDone = await _lastSearchDoneOf(customerId);
+    var _keepFillCount = (_prevFillDone && _prevFillDone.count != null) ? _prevFillDone.count : null;
+    _stampLastSearchDone(customerId, _keepFillCount, _rankFillDone);
+    if (_runId) _auditStep(_runId, "search_done_hold", "検索が終わった→送付が終わるまで同じ客を入れ直さない");
+  } catch (_) {}
 
   // fill-done 受信後、bulk-dl.js が axlx-autofill-initiated → autoSendAllPages → 全ページPDF送信
   // axlx-batch-customer-done で完走を待つ（初期10分＋進捗後は無進捗15分まで延長。固定5分切り上げは廃止）
   // これにより次顧客のautofillがページを書き換える前に現顧客の送信が確実に完了する
   console.log("[scrapeAndCompare] fill-done 受信 → 全ページ送信完了を待機 customer=" + customerId);
+  /**
+   * ★ 2.8.355: 検索完了→物件取得の長い待ちの入口で把握を再配信する。
+   *   結果ページへの遷移で枠のメモリ把握が消え、session が空／届いていないと
+   *   「一覧N件（一括の客は未把握）」のままピックアップが進む（画面実測）。
+   *   入力前の `_ensureGraspBeforeFill` だけでは検索後フェーズをカバーできない。
+   */
+  try {
+    if (_manualBulkAlive || _batchLoopAlive) {
+      var _lmAcq = loopMeta && typeof loopMeta === "object" ? loopMeta : null;
+      var _stAcq = null;
+      try { _stAcq = await chrome.storage.session.get("axlx_bulk_grasp"); } catch (_) { _stAcq = null; }
+      var _curAcq = _stAcq && _stAcq.axlx_bulk_grasp;
+      var _namesAcq = (_curAcq && Array.isArray(_curAcq.names) && _curAcq.names.length)
+        ? _curAcq.names.slice()
+        : (customerName ? [String(customerName)] : []);
+      var _idxAcq = (_lmAcq && Number(_lmAcq.index) > 0)
+        ? Math.floor(Number(_lmAcq.index))
+        : (_curAcq && Number(_curAcq.index) > 0 ? Math.floor(Number(_curAcq.index)) : 1);
+      var _totAcq = Math.max(
+        Number((_lmAcq && _lmAcq.total) || 0),
+        Number((_curAcq && _curAcq.total) || 0),
+        _namesAcq.length || 1,
+        1
+      );
+      await _withTimeout(_publishBulkGrasp({
+        total: _totAcq,
+        index: _idxAcq,
+        currentName: String((_lmAcq && _lmAcq.currentName) || customerName || (_curAcq && _curAcq.currentName) || ""),
+        currentId: String(customerId || (_curAcq && _curAcq.currentId) || ""),
+        nextName: String((_lmAcq && _lmAcq.nextName) || (_curAcq && _curAcq.nextName) || ""),
+        nextId: String((_lmAcq && _lmAcq.nextId) || (_curAcq && _curAcq.nextId) || ""),
+        names: _namesAcq,
+        currentAction: "物件を取得している最中",
+        nextMove: "印刷用PDFを順に送る",
+        waitingFor: "物件取得",
+        tierLabel: (_curAcq && _curAcq.tierLabel) || null,
+      }), 8000, "publish_after_fill");
+      try { if (_runId) _auditStep(_runId, "grasp_after_fill", ("物件取得把握 " + String(customerName || customerId || "").slice(0, 20) + " " + _idxAcq + "/" + _totAcq).slice(0, 80)); } catch (_) {}
+    }
+  } catch (_) {}
   // ★ 2026-11-18 平田: 検索完了後は送付完走まで待つ。初期待ちは10分（bulk 起動・一覧待ち）。以降はハートビートでリセット。
   // ★ 2026-11-18: 送付待ち初期も最低20分（旧10分）
   var _batchWaitMs = fillDone && !fillDone.error ? Math.max(1200000, BATCH_IDLE_MS) : BATCH_IDLE_MS;
@@ -12119,6 +13621,7 @@ async function _scrapeAndSendRealpro(fillDonePromise, customerId, customerName, 
         if (_psIsLast) {
           // ★ 2.8.336: 最終客の裏リセットが終わったら「いま＝条件を読み直す待ち」を一括完了へ（次客なしなのにAPI待ちのまま経過が伸びる型）
           _psP.catch(function () { return null; }).then(function (rr) {
+            try { _stampLastPsReset(customerId, rr); } catch (_) {}
             try { _quietClear("reset", "last_customer_done"); } catch (_) {}
             try { _bulkWaitShow("reset_done_gap", 0); } catch (_) {}
             try { _bulkWaitShow("bulk_done", 0); } catch (_) {}
@@ -12137,7 +13640,7 @@ async function _scrapeAndSendRealpro(fillDonePromise, customerId, customerName, 
           _psRes = await _psP;
           if (_psRes && _psRes.stop) { _batchShouldStop = true; _resetStopNotify(customerName, _site, !!_psRes.hiddenStuck); }
           // ★ 2.8.307 リセットが成功したか（一括ループが「資料を見る間」を省く判断に使う・reset_success_skips_look）
-          try { self._axlxLastPsReset = { cid: String(customerId), ok: !!(_psRes && _psRes.ok && _psRes.reset), at: Date.now() }; } catch (_) {}
+          try { _stampLastPsReset(customerId, _psRes); } catch (_) {}
           // リセット→待機→空の確認が済んだ＝ここから次の客までの間（別の持ち主のまま残る reset は次の回が引き継いで待つ）
           if (_manualBulkAlive) _quietSet("gap", 180000, { cid: String(customerId), runId: _runId });
           else _quietClear("reset", "single_done");
@@ -12212,6 +13715,55 @@ async function _scrapeAndSendRealpro(fillDonePromise, customerId, customerName, 
           "next_move_grasp",
           "次の動き=" + _moveName + (_psOk ? " 送付後外し済" : (_nxtNm ? " 送付後未完→次客で外す" : " 最終客・裏でリセット")) + " series_done",
         );
+        /**
+         * ★ 2.8.352: 送付後外し完了→次客を「いま」へ昇格し API読み直しと出す（ループの publish_pre まで古い done_gap が残る穴）
+         */
+        if (_manualBulkAlive && _nxtNm && _psOk && _tot > 0) {
+          try {
+            var _nextIdx = _idx > 0 ? _idx + 1 : 1;
+            var _gPrev = null;
+            try {
+              var _stPrev = await chrome.storage.session.get("axlx_bulk_grasp");
+              _gPrev = _stPrev && _stPrev.axlx_bulk_grasp;
+            } catch (_) { _gPrev = null; }
+            var _namesPrev = (_gPrev && Array.isArray(_gPrev.names) && _gPrev.names.length) ? _gPrev.names : [];
+            var _nextNext = (_namesPrev[_nextIdx] || "").slice(0, 20);
+            var _dirtyHandoff = false;
+            try { _dirtyHandoff = await _realproResultsStillOnPage(); } catch (_) { _dirtyHandoff = false; }
+            if (_dirtyHandoff) {
+              await _publishBulkGrasp({
+                total: _tot,
+                index: _nextIdx,
+                currentName: _nxtNm,
+                currentId: (_gPrev && _gPrev.nextId) || "",
+                nextName: _nextNext,
+                nextId: "",
+                names: _namesPrev,
+                currentAction: "リセットを押す最中",
+                nextMove: "空を確かめてから条件をAPIから読み直して入れる",
+                waitingFor: "リセット",
+                lastDone: _curNm || "",
+              });
+              _auditStep(_runId, "next_customer_reset_grasp", ("次客=" + _nxtNm + " 結果ページ残り→いま=リセット").slice(0, 80));
+            } else {
+            await _publishBulkGrasp({
+              total: _tot,
+              index: _nextIdx,
+              currentName: _nxtNm,
+              currentId: (_gPrev && _gPrev.nextId) || "",
+              nextName: _nextNext,
+              nextId: "",
+              names: _namesPrev,
+              currentAction: "条件をAPIから読み直している最中",
+              nextMove: "条件を1つずつ入れる",
+              waitingFor: "API読み直し",
+              lastDone: _curNm || "",
+            });
+            try { _bulkWaitShow("api_reload", 25000); } catch (_) {}
+            _auditStep(_runId, "next_customer_api_grasp", ("次客=" + _nxtNm + " いま=API読み直し").slice(0, 80));
+            }
+          } catch (_) {}
+        }
         if (!_psOk) {
           _auditStep(
             _runId,
@@ -12255,6 +13807,18 @@ async function _scrapeAndSendRealpro(fillDonePromise, customerId, customerName, 
       if (_manualBulkAlive) _bulkPhaseSet("release_lock", 30000, { cid: String(customerId) });
       await _withTimeout(_releasePipelineLock(batchDone && batchDone.timedOut ? "batch_timeout" : "scrape_done", customerId), 15000, "release_lock");
     }
+  } catch (_) {}
+  // ★ 2.8.372: この検索が終わった内容を枠の「直前の検索」へ残す
+  try { await _rememberLastSearch(customerId, customerName, conditions, _out && _out.countUnknown ? null : _propCount, _runId); } catch (_) {}
+  try {
+    var _rankScrape = conditions && Number(conditions.tierRank) === 2 ? 2 : 1;
+    if (_rankScrape !== 2) {
+      try {
+        var _tpScrape = await _tierProgressOf(customerId);
+        if (_tpScrape && (Number(_tpScrape.rank) === 2 || Number(_tpScrape.doneRank) === 2)) _rankScrape = 2;
+      } catch (_) {}
+    }
+    _stampLastSearchDone(customerId, _out && _out.countUnknown ? null : _propCount, _rankScrape);
   } catch (_) {}
   return _propCount;
 }

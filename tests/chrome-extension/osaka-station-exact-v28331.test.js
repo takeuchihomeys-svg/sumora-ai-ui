@@ -34,4 +34,12 @@ ok("四天王寺前夕陽ヶ丘＝四天王寺前夕陽ケ丘", match("四天王
 ok("天満≠天満橋", !match("天満橋", "天満"));
 ok("popup に括弧形の乗り換えなし", /LINE_HUB_PAREN_COMMUTE_RE/.test(fs.readFileSync(path.join(ROOT, "chrome-extension/popup.js"), "utf8")));
 
+console.log("\n■ 読み替え（完全一致で当たらない時だけ・前方一致はしない）");
+ok("我孫子＝あびこ", match("あびこ", "我孫子"));
+ok("あびこ＝我孫子", match("我孫子", "あびこ"));
+ok("我孫子駅＝あびこ", match("あびこ", "我孫子駅"));
+ok("我孫子≠我孫子前", !match("我孫子前", "我孫子"));
+ok("我孫子≠我孫子町", !match("我孫子町", "我孫子"));
+ok("なんば＝難波", match("難波", "なんば"));
+
 console.log("\nOK " + n + " checks\n");

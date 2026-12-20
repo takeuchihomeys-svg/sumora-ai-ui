@@ -82,6 +82,19 @@ console.log("\n■ ④ retrySame の決め方（vm で動かす）");
     _auditStep() {}, _withTimeout: (p) => p, _publishBulkGrasp: async () => {},
     _manualBulkRun: (o) => { ctx._calls.push(o); },
     _calls: [],
+    _bulkKickBusy: false,
+    chrome: { storage: { session: { get: async () => ({}) } } },
+    self: {},
+    _thisCidResetOk: async () => true,
+    _thisCidCustomerDone: async () => false,
+    _graspWantsResetNow: () => false,
+    _announceResetGrasp() {},
+    _postSendClearOrReset: async () => ({ ok: true, reset: true }),
+    _stampLastPsReset() {},
+    _stampCustomerDone() {},
+    _auditOpenRunId: () => null,
+    _bulkPhaseSet() {},
+    _bulkFinishedPlan: async () => ({ searched: !!ctx._searched, finished: false, needTier2: false, count: null, tierRank: 1 }),
   };
   vm.createContext(ctx);
   vm.runInContext(topFn(bg, "_bulkClampStart") + "\n" + kick, ctx);
@@ -91,9 +104,15 @@ console.log("\n■ ④ retrySame の決め方（vm で動かす）");
       reset({ ids: ["a", "b", "c"], index: 1, stage: "running", cid: "b" });
       const r1 = await ctx._bulkKick("autofill_dead", { retrySame: true });
       ok("retrySame → 同じ客（index 1）から", r1.ok && ctx._calls[0] && ctx._calls[0].startIndex === 1);
+      // 2.8.376: 検索前で止まった running は同じ客からやり直す。検索後は進めない（二重送信の防止）
+      reset({ ids: ["a", "b", "c"], index: 1, stage: "running", cid: "b" });
+      await ctx._bulkKick("t");
+      ok("検索前の running → 同じ客（index 1）からやり直す", ctx._calls.length === 1 && ctx._calls[0].startIndex === 1);
+      ctx._searched = true;
       reset({ ids: ["a", "b", "c"], index: 1, stage: "running", cid: "b" });
       const r2 = await ctx._bulkKick("t");
-      ok("retrySame 無しの running は進めない（二重送信の防止は残る）", !r2.ok && r2.reason === "running_not_done" && ctx._calls.length === 0);
+      ok("retrySame 無しの検索後の running は進めない（二重送信の防止は残る）", !r2.ok && r2.reason === "search_done_wait" && ctx._calls.length === 0);
+      ctx._searched = false;
       reset({ ids: ["a", "b", "c"], index: 0, stage: "done", cid: "a" });
       await ctx._bulkKick("t");
       ok("done は今まで通り次の客から", ctx._calls[0] && ctx._calls[0].startIndex === 1);

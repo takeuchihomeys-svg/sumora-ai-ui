@@ -70,7 +70,7 @@ async function main() {
   bundle.link_restored_at = new Date().toISOString();
   bundle.link_restore_note = "統括Pro: solid引き継ぎ＋駅遷移SEQ＋foundation再点検";
 
-  const fa = compactFoundationForSupervisor(await auditLearnFoundations(sb, { daysOps: 2, daysAudit: 3 }));
+  const fa = compactFoundationForSupervisor(await auditLearnFoundations(sb));
   // foundation は「最新束」を見るので、先に solid 復元した束を書いてから再点検する想定。
   // ここでは donor の fa があれば残し、無ければいまの監査圧縮を載せる。
   if (!bundle.foundation_audit) bundle.foundation_audit = fa;

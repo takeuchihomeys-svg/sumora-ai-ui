@@ -149,12 +149,14 @@ console.log("── ⑥ 読み込み（前回の一覧が無い時は最新50人
   const pp = read("popup.js");
   ok("最新 LIST_HEAD_FETCH=50 人を ?view=list&limit= で頼む", /const LIST_HEAD_FETCH = 50;/.test(pp) && /\?view=list` \+ \(headN \? "&limit=" \+ headN : ""\)/.test(pp) && /_fetchCustomerList\(LIST_HEAD_FETCH\)\.then/.test(pp));
   ok("前回の一覧を出した時・手元に一覧がある取り直しでは頼まない", /if \(!shown && !\(allCustomers && allCustomers\.length\)\) \{/.test(pp));
-  ok("全員が先に届いたら仮の表示はしない", /if \(fullArrived \|\| !Array\.isArray\(head\) \|\| !head\.length\) return;/.test(pp));
+  // 2.8.349: 古い取り直しの結果を捨てる myGen が前に付いた
+  ok("全員が先に届いたら仮の表示はしない", /if \((myGen !== _loadCustomersGen \|\| )?fullArrived \|\| !Array\.isArray\(head\) \|\| !head\.length\) return;/.test(pp));
   ok("仮の間は今日対応の人数を出さない", /if \(typeof _customerListPartial !== "undefined" && _customerListPartial\) \{ banner\.style\.display = "none"; return; \}/.test(pp));
   ok("仮の間は印の取り直しをしない（全員を待つ）", /if \(typeof _customerListPartial !== "undefined" && _customerListPartial\) return; \/\/ v2\.5\.87/.test(pp));
   ok("会話から押された人を開く所は全員を待つ（2か所）", /\|\| _customerListPartial\) && Date\.now\(\) - t0 < 8000\)/.test(pp) && /_customerListPartial\)\) && Date\.now\(\) - t0 < 5000\)/.test(pp));
   ok("前回の地名・駅の表を当ててから描く（最大0.3秒・手元の読み出しだけ）", /await Promise\.race\(\[_learnedCachedReady, new Promise\(\(r\) => setTimeout\(r, LIST_MAPS_WAIT_MS\)\)\]\)/.test(pp) && /const LIST_MAPS_WAIT_MS = 300;/.test(pp));
-  ok("前回の一覧をすぐ出し裏で取り直す（v2.5.80 のまま）", /if \(!shown\) await refresh;/.test(pp) && /if \(sig !== _customerListSig\)/.test(pp));
+  // 2.8.349: 待つのは手元が空の時だけ（強制更新でも手元があれば待たない）。描き直しは変わった時か強制更新の時
+  ok("前回の一覧をすぐ出し裏で取り直す（v2.5.80 のまま）", /if \((!shown|!\(allCustomers && allCustomers\.length\))\) await refresh;/.test(pp) && /if \(sig !== _customerListSig( \|\| forceRefresh)?\)/.test(pp));
 }
 
 console.log("── ⑦ サーバー（/api/property-customers?view=list）");

@@ -66,6 +66,33 @@ console.log("■ リセットの位置で つぎ の名前が変わる");
   console.log("  ✓ 位置OK");
 }
 
+// ★ 2.8.372 直前の検索と、同じ客が続く理由（第2希望／入れ直し）
+console.log("■ 直前の検索と希望段");
+{
+  const last = { name: "はるか", tier: "第1希望", summary: "広げて・1K・家賃4〜8.5万・徒歩5分", count: 24 };
+  const retry = formatBulkPanelGrasp({
+    total: 5, index: 1, currentName: "はるか", nextName: "いんにー",
+    currentAction: "リセット後に空を確かめている最中", resetPos: "pre_fill",
+    tierLabel: "第2希望", lastSearch: last,
+  });
+  assert(!!retry && /第2希望/.test(retry.now), "いまに第2希望 now=" + retry?.now);
+  assert(!!retry && /同じお客さんの第2希望/.test(retry.next), "第2希望の理由 next=" + retry?.next);
+  assert(!!retry && /直前の検索:はるかさん／第1希望/.test(retry.next) && /24件/.test(retry.next), "直前は第1希望 next=" + retry?.next);
+  assert(!!retry && /直前はるか第1希望/.test(retry.grasp), "把握行にも直前 grasp=" + retry?.grasp);
+  const redo = formatBulkPanelGrasp({
+    total: 5, index: 1, currentName: "はるか", nextName: "いんにー",
+    currentAction: "リセット後に空を確かめている最中", resetPos: "pre_fill",
+    lastSearch: last,
+  });
+  assert(!!redo && /第1希望の入れ直し/.test(redo.next) && /第2希望の切り替えではない/.test(redo.next), "入れ直し next=" + redo?.next);
+  const blank = formatBulkPanelGrasp({
+    total: 5, index: 1, currentName: "はるか", nextName: "いんにー",
+    currentAction: "リセット後に空を確かめている最中", resetPos: "pre_fill",
+  });
+  assert(!!blank && /直前の検索:未把握/.test(blank.next), "未把握 next=" + blank?.next);
+  console.log("  ✓ 直前の検索OK");
+}
+
 // ★ 2.8.329 実測 #1677: 枠に「handoff」がそのまま出た。英字だけの段名は出さない
 console.log("■ 英字の段名を出さない");
 {
@@ -89,6 +116,7 @@ console.log("■ JS の写しが同じ文");
     { total: 3, index: 2, currentName: "たなか", nextName: "すずき", currentAction: "リセットを押す最中", resetPos: "post_send" },
     { total: 2, index: 1, currentName: "てん", nextName: "やまだ", nextMove: "条件を1つずつ入れる" },
     { total: 2, index: 1, currentName: "てん", nextName: "やまだ", currentAction: "handoff" },
+    { total: 5, index: 1, currentName: "はるか", nextName: "いんにー", currentAction: "リセット後に空を確かめている最中", resetPos: "pre_fill", tierLabel: "第2希望", lastSearch: { name: "はるか", tier: "第1希望", summary: "広げて・1K", count: 24 } },
   ];
   for (const c of cases) {
     const a = JSON.stringify(formatBulkPanelGrasp(c));

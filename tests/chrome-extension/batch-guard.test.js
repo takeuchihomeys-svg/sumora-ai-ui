@@ -49,7 +49,7 @@ console.log("\n■ realproRecoverNav（トップへ戻さない読み直し）")
   const ESTATE = "https://www.realnetpro.com/main.php?method=estate&display=building";
   eq("検索画面 → reload・keepSearch", G.realproRecoverNav({ url: ESTATE }), { method: "reload", url: ESTATE, keepSearch: true });
   eq("裸 main.php → reload（ナビゲートしない）", G.realproRecoverNav({ url: MAIN }).method, "reload");
-  eq("ログイン画面 → navigate で main.php", G.realproRecoverNav({ url: "https://www.realnetpro.com/index.php?login" }), { method: "navigate", url: MAIN, keepSearch: false });
+  eq("ログイン画面 → navigate で main.php", G.realproRecoverNav({ url: "https://www.realnetpro.com/index.php?login" }), { method: "navigate", url: MAIN, keepSearch: false, reason: "not_main_php" });
   eq("URL無し → soft reload（裸navigateしない・2.8.252）", G.realproRecoverNav({}).method, "reload");
   eq("URL無し soft印", !!G.realproRecoverNav({}).soft, true);
   eq("lastKnownあればそれをreload", G.realproRecoverNav({ lastKnownUrl: ESTATE }), { method: "reload", url: ESTATE, keepSearch: true });

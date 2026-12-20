@@ -105,7 +105,10 @@ console.log("\n■ ⑩ 自動モードは拡張が1件ずつ押していく（�
 //   → 関所は `_autoModeOn` 一本（自動／AIX／スタッフ選んだ客でないと押さない）。前半「自動モードの時だけ動く」は今の形で守る。
 ok("自動モードの時だけ動く（関所は _autoModeOn 一本・でないと押さずに枠で知らせる）",
   /function autoPressPdfs\(opt\) \{[\s\S]{0,1800}if \(!_autoModeOn\) \{\s*_nudge\("自動／AIX／スタッフ（選んだ客）の時だけ自動で押せます"\);\s*return \{ ok: false, reason: "not-auto" \};/.test(bd));
-ok("人が押すのと同じ（行までカーソル → 印刷用PDFを押す → 押した合図で送る）", /function _pressPrintPdf\(item, cb\)/.test(bd) && /P\.moveToEl\(btn\)/.test(bd) && /try \{ btn\.click\(\); \} catch \(_\) \{\}/.test(bd));
+ok("人が押すのと同じ（行までカーソル → 印刷用PDFを押す → 押した合図で送る）", /function _pressPrintPdf\(item, cb\)/.test(bd)
+  // 2.8.366: カーソル移動は _humanPressEl（moveToEl→ためらい→tap）に寄せた。押せなかったら ok=false にする
+  && (/P\.moveToEl\(btn\)/.test(bd) || (/function _pressPrintPdf\(item, cb\) \{[\s\S]{0,80}_humanPressEl\(btn,/.test(bd) && /function _humanPressEl\([\s\S]{0,3000}P\.moveToEl\(el\)/.test(bd)))
+  && /try \{ btn\.click\(\); \} catch \(_\) \{ (ok = false; )?\}/.test(bd));
 // 2.8.313: _waitPdfIdle は「一度 busy になって、終わった」を見る形（2026-11-17・押した直後の捕捉待ちの間は次を押さない）に変わった。
 ok("1件ずつ（送信中・確認中が終わるのを待ってから次の行）",
   /function _waitPdfIdle\(cb, customerId\)/.test(bd) && /if \(_pdfBusy\) sawBusy = true;\s*if \(!_pdfBusy && sawBusy\) \{ finish\(null\); return; \}/.test(bd)

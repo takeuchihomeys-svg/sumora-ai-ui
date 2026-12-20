@@ -25,7 +25,11 @@ ok(
 );
 
 console.log("\n■ ① リセット成功の客は資料を見る間を省く");
-ok("送付後のリセット結果を _axlxLastPsReset に残す", /self\._axlxLastPsReset = \{ cid: String\(customerId\), ok: !!\(_psRes && _psRes\.ok && _psRes\.reset\)/.test(bg));
+// 2.8.370: 記録は _stampLastPsReset に寄せた（reset 欄の無い成功も空確認済み・skipped は済みにしない）
+ok("送付後のリセット結果を _axlxLastPsReset に残す",
+  /self\._axlxLastPsReset = \{ cid: String\(customerId\), ok: !!\(_psRes && _psRes\.ok && _psRes\.reset\)/.test(bg)
+  || (/_stampLastPsReset\(customerId, _psRes\)/.test(bg)
+    && /function _stampLastPsReset\(cid, res\) \{[\s\S]{0,300}var rec = \{ cid: String\(cid \|\| ""\), ok: !!\(res && res\.ok && !res\.skipped\)[\s\S]{0,80}self\._axlxLastPsReset = rec;/.test(bg)));
 ok("一括ループが _skipLook で省く（同じ客・3分以内・ok）", /_skipLook = !!\(_lp && _lp\.ok && String\(_lp\.cid\) === String\(_bc\.id\) && Date\.now\(\) - _lp\.at < 180000\)/.test(bg));
 ok("省いた事を look_skip で残す", /_auditStep\(_bulkAudit\.runId, "look_skip"/.test(bg));
 ok(

@@ -26,7 +26,8 @@ function ok(name, cond, extra) {
 console.log("■ ① 配線（一括ループでの位置・点検・手順書）");
 {
   const iInh = bg.indexOf("await _waitInheritedReset(_bulkAudit");
-  const iRbf = bg.indexOf("await _resetBeforeFill(_bc");
+  // 2.8.36x から API 読み直しの前にもリセットがある。ここで見るのは前回のリセット待ちのあとの「入力前のリセット」
+  const iRbf = bg.indexOf("await _resetBeforeFill(_bc", iInh);
   const iWaiter = bg.indexOf("var _bulkFillDone = (_bulkSite === \"realnetpro\"");
   const iAuto = bg.indexOf("await _batchAutofill(_bc, _bulkSite");
   ok("一括ループが条件を入れる前に _resetBeforeFill を呼ぶ", iRbf > 0);

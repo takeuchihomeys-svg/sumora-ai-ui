@@ -121,7 +121,15 @@
       }) || null;
     }
     if (nextBtn && !nextBtn.disabled) {
-      nextBtn.click();
+      var P = (typeof self !== "undefined" ? self : window).AxlxPointerUi;
+      var fire = function () { try { nextBtn.click(); } catch (_) {} };
+      try {
+        if (P && typeof P.humanPress === "function") P.humanPress(nextBtn, fire);
+        else if (P && P.moveToEl) {
+          try { if (P.ensure) P.ensure(); } catch (_) {}
+          P.moveToEl(nextBtn).then(function () { try { if (P.tap) P.tap(); } catch (_) {} fire(); }, fire);
+        } else fire();
+      } catch (_) { fire(); }
       return true;
     }
     return false;

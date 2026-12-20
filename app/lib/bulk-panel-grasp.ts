@@ -56,6 +56,33 @@ export function resetAfterName(cur: string, nxt: string, resetPos: string | null
 export function fillAfter(text: string, afterName: string): string {
   return String(text || "").split("{after}").join(afterName || "次のお客さん");
 }
+/** ★ 2.8.372: 直前の検索を枠に出す（第1希望／第2希望と、その前に何を検索したか） */
+export function lastSearchLine(ls: BulkPanelGraspInput["lastSearch"]): string {
+  if (!ls || typeof ls !== "object") return "";
+  const name = nm(ls.name);
+  const tier = String(ls.tier || "").trim().slice(0, 8);
+  const summary = String(ls.summary || "").trim().slice(0, 60);
+  const bits = ["直前の検索:" + (name || "不明")];
+  bits.push(tier || "希望段なし");
+  if (summary) bits.push(summary);
+  if (ls.count != null && Number.isFinite(Number(ls.count))) bits.push(String(Math.max(0, Math.floor(Number(ls.count)))) + "件");
+  return bits.join("／");
+}
+function sameCustomerWhy(
+  cur: string,
+  tier: string,
+  resetPos: string | null | undefined,
+  ls: BulkPanelGraspInput["lastSearch"],
+): string {
+  if (resetPos !== "pre_fill" || !cur || !ls) return "";
+  if (nm(ls.name) !== cur) return "";
+  if (tier === "第2希望") return "同じお客さんの第2希望";
+  const prevTier = String(ls.tier || "").trim();
+  if (prevTier === "第1希望" || prevTier === "第2希望") {
+    return "前回と同じお客さんの" + prevTier + "の入れ直し（第2希望の切り替えではない）";
+  }
+  return "前回と同じお客さんの入れ直し";
+}
 function playbookMove(m: string): string {
   const t = String(m || "");
   if (/次ページ|送付済み|客完了|リセット|API/.test(t)) return t;
@@ -81,6 +108,13 @@ export type BulkPanelGraspInput = {
   resetPos?: string | null;
   /** ★ 2.8.330: 条件の段（第1希望／第2希望） */
   tierLabel?: string | null;
+  /** ★ 2.8.372: 直前に検索した内容（誰・第何希望・条件・件数） */
+  lastSearch?: {
+    name?: string | null;
+    tier?: string | null;
+    summary?: string | null;
+    count?: number | null;
+  } | null;
 };
 
 export type BulkPanelGraspLines = {
@@ -168,13 +202,22 @@ export function formatBulkPanelGrasp(g: BulkPanelGraspInput | null | undefined):
       }
     }
   }
+  // ★ 2.8.372: つかみに直前の検索と、同じ客が続く理由（第2希望／入れ直し）を残す
+  const prevLine = lastSearchLine(g.lastSearch);
+  const whySame = resetting ? sameCustomerWhy(cur, tier, g.resetPos, g.lastSearch) : "";
+  if (whySame) next += (next ? "／" : "") + whySame;
+  if (prevLine) next += (next ? "／" : "") + prevLine;
+  else if (resetting) next += (next ? "／" : "") + "直前の検索:未把握";
 
+  const lsName = g.lastSearch && typeof g.lastSearch === "object" ? nm(g.lastSearch.name) : "";
+  const lsTier = g.lastSearch && typeof g.lastSearch === "object" ? String(g.lastSearch.tier || "").trim().slice(0, 8) : "";
   const grasp =
     "一括" + total + "人" + (graspOk ? " ✓把握" : " ✗未把握") +
     (cur ? "／いま" + cur.replace(/さん$/, "") : "") +
     (act ? "／行" + act.slice(0, 10) : "") +
     (nxt ? "／次" + nxt.replace(/さん$/, "") : index >= total && index > 0 ? "／次なし" : "") +
-    (move ? "／動" + fillAfter(move, afterName).slice(0, 12) : "");
+    (move ? "／動" + fillAfter(move, afterName).slice(0, 12) : "") +
+    (lsName ? "／直前" + lsName.replace(/さん$/, "") + (lsTier || "") : "");
 
   return { now, next, grasp, graspOk };
 }

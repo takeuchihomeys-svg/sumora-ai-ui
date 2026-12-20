@@ -104,8 +104,9 @@
         return { method: "reload", url: MAIN, keepSearch: false, soft: true, reason: "no_url_soft" };
       }
     }
+    // ★ 2.8.365: factsheet／正しくないアクセスページも main 以外 → 裸 main へ（資料URLを reload しない）
     if (!REALPRO_MAIN_RE.test(url)) {
-      return { method: "navigate", url: MAIN, keepSearch: false };
+      return { method: "navigate", url: MAIN, keepSearch: false, reason: /factsheet\.php/i.test(url) ? "factsheet_nav" : "not_main_php" };
     }
     var keepSearch = /[?&](?:method=estate|display=building)(?:&|=|$)/.test(url)
       || /[?&]method=estate/.test(url)

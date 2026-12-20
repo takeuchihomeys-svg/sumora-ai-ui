@@ -91,7 +91,10 @@
       next.floor_plan = t.floor_plans.map(function (x) { return String(x || "").trim(); }).filter(Boolean).join(",");
     }
     if (t.floor_area_min != null && Number(t.floor_area_min) > 0) {
-      next.floor_area_min = Number(t.floor_area_min);
+      var _sqm = Number(t.floor_area_min);
+      // ★ 2.8.351: 読む側（page-script／itandi／_buildBatchConditions）は area_min。DB・段の欄名は floor_area_min
+      next.floor_area_min = _sqm;
+      next.area_min = _sqm;
     }
     // 帖の下限は広さの一部。欄が無い時だけ other_requests に足す
     if (t.room_jo_min != null && Number(t.room_jo_min) > 0) {

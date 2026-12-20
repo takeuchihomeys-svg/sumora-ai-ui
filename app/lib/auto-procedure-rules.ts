@@ -23,7 +23,7 @@ import { flowNode, LOOP_FLOW_NODES, pressLine } from "./loop-flow-map";
  *   拡張（manifest.json）の版を上げたら、この一覧を見直してからここも同じ版にする。
  *   上げ忘れはテスト（auto-procedure-rules.test.ts）が止める＝直したのに手順書が古いまま、を出さない。
  */
-export const AUTO_RULES_REVIEWED_UP_TO = "2.8.341";
+export const AUTO_RULES_REVIEWED_UP_TO = "2.8.376";
 
 /** 決まりが効く場面（手順書の場面＋自動だけの場面） */
 export type RuleScene = "switch" | "clear" | "area" | "cond" | "pet" | "search" | "list" | "press";
@@ -884,7 +884,7 @@ export const AUTO_RULES: AutoRule[] = [
   {
     id: "zero_result_finish_reset",
     scene: "list",
-    text: "検索結果0件の把握は2入口（地図 b_zero／b_zero_acquire・どちらも客完了→リセット→次客）。①件数「0棟0戸」または戸の無い「0棟」だけ・PDF0が3回続く（zero_count0_finish・武装前でも検索確認済なら可・early_rows0）。②検索後60〜75秒物件の行が取れない（acquire_timeout_no_rows・待ち acquire_after_search＝LOOP_WAITS）。いま＝「検索結果0件→客完了→リセットへ」。客完了のあとは送付済み客と同じ：リセット→settle 30〜34秒→empty_check 20〜30秒→次客API読み直し（2.8.319／2.8.338・339）。印: zero_count0_finish／acquire_timeout／acquire_wait_arm／post_send_clear／reset_press／reset_settled／reset_empty_check",
+    text: "検索結果0件の把握は2入口（地図 b_zero／b_zero_acquire・どちらも客完了→リセット→次客）。①件数「0棟0戸」または戸の無い「0棟」だけ・PDF0が3回続く（zero_count0_finish・武装前でも検索確認済なら可・early_rows0）。②検索後60〜75秒物件の行が取れない（acquire_timeout_no_rows・待ち acquire_after_search＝LOOP_WAITS）。いま＝「リセットを押す最中」（2.8.360／369。0件・最終頁のあと物件取得や次客切替で潰さない）。タイムアウト後に裏が止まっても、リセットを押して押したことを把握してから次客へ（2.8.370。wait_batch_done を済み扱いで飛ばさない）。押した把握は普段の送付後と同じく settle→空確認のいまへ渡す（2.8.371。空確認の待ちでいまが押す最中のまま止まらない）。客完了のあとは送付済み客と同じ：リセット→settle 30〜34秒→empty_check 20〜30秒→次客API読み直し（2.8.319／2.8.338・339）。印: zero_count0_finish／acquire_timeout／acquire_wait_arm／post_send_clear／reset_press／reset_settled／reset_empty_check／now_lock_reset／kick_reset_then_next",
     since: "2.8.339",
     kb: "e9bf9f5b",
     marker: "zero_count0_finish",
@@ -2049,8 +2049,8 @@ export const AUTO_RULES: AutoRule[] = [
      */
     id: "next_customer_api_reload",
     scene: "switch",
-    text: "次のお客さんへ移る時は、必ず毎回、拡張ツールからAPIでそのお客さんの最新の条件を読み込み直して（古い手元のコピーは使わない）、その条件を空のフォームへ入れる。読み込みに失敗したら2秒・4秒あけて最大3回までやり直し（権限・存在しないエラーはやり直さない）、全部だめな時は古い条件では検索せず、そのお客さんを飛ばして理由を残す（2.8.318・竹内さん「古い条件では検索せず飛ばす」）。何回目で成功したか・条件が更新されていたかは印（customer_api_reload）に残す。これを毎回することでループが安定する（竹内さん・2026-11-27「かなり重要」）。順は ①前客の送付 ②リセット（settle 30〜34秒→empty_check 20〜30秒）③次客の条件をAPIから読み直す（reset_done_gap 20秒のあと）④20秒あけて空のフォームへ入れる（api_reload_gap）⑤検索。秒数の正本は LOOP_WAITS",
-    since: "2.8.317",
+    text: "次のお客さんへ移る時は、必ず毎回、拡張ツールからAPIでそのお客さんの最新の条件を読み込み直して（古い手元のコピーは使わない）、その条件を空のフォームへ入れる。読み込みに失敗したら2秒・4秒あけて最大3回までやり直し（権限・存在しないエラーはやり直さない）、全部だめな時は古い条件では検索せず、そのお客さんを飛ばして理由を残す（2.8.318・竹内さん「古い条件では検索せず飛ばす」）。何回目で成功したか・条件が更新されていたかは印（customer_api_reload）に残す。これを毎回することでループが安定する（竹内さん・2026-11-27「かなり重要」）。順は ①前客の送付 ②リセット（settle 30〜34秒→empty_check 20〜30秒）③次客の条件をAPIから読み直す（reset_done_gap 20秒のあと）④20秒あけて空のフォームへ入れる（api_reload_gap）⑤検索。秒数の正本は LOOP_WAITS。空確認後に枠だけAPI待ちで裏が進まない時は硬保険kick（done_gap_hard・拒否時は再試行・2.8.358）。リセット押す前に把握を「リセットを押す最中」へ進め、取得中のリセット把握は遅延配信（2.8.359）。0件終了もいま＝リセットを押す最中・空確認押した行無しではAPIへ進まない（2.8.360）。空確認の押した行が出たら25秒で次客APIキック（empty_ok_early・post_send中でも空確認済みなら25秒門・2.8.361）。順番は変えず、止まっている時だけ次客の読み直しへ進める",
+    since: "2.8.361",
     kb: "1ff4d9b6",
     marker: "_lastCustomerReload",
     file: "background.js",

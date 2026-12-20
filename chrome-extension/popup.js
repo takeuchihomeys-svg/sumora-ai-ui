@@ -419,6 +419,58 @@ function _clickAuditCtx(btn) {
   return c;
 }
 function _auditTagWith(ctx, site, customer, conditions) { return _auditTag(site, customer, conditions, ctx); }
+/** ★ 2.8.374: 一括が渡した希望段を、読み直したお客様へ載せる。第2希望の駅・家賃を第1希望のままにしない */
+function _applyBulkTierToSelected() {
+  try {
+    if (Number(self._axlxBulkTierRank) !== 2 || !selectedCustomer || !self.AxlxConditionTiers) return;
+    var meta = self.AxlxConditionTiers.apply(selectedCustomer, 2);
+    if (meta && meta.customer) {
+      selectedCustomer = meta.customer;
+      var idx = (allCustomers || []).findIndex(function (x) { return String(x.id) === String(selectedCustomer.id); });
+      if (idx >= 0) allCustomers[idx] = selectedCustomer;
+    }
+  } catch (_) {}
+}
+function _tierAreaPlan(apiPlan) {
+  try {
+    if (Number(self._axlxBulkTierRank) !== 2) return apiPlan;
+    var plan = selectedCustomer && selectedCustomer.area_plan;
+    if (plan && Array.isArray(plan.stations) && plan.stations.length) return plan;
+    // 段の area_plan が空でも、載せた駅名があれば第1希望の駅へ戻さない
+    var sts = [];
+    if (selectedCustomer && Array.isArray(selectedCustomer.stations)) {
+      sts = selectedCustomer.stations.map(function (x) { return String(x || "").trim(); }).filter(Boolean);
+    }
+    if (!sts.length && selectedCustomer && selectedCustomer.desired_area) {
+      sts = String(selectedCustomer.desired_area).split(/[・、,]/).map(function (x) { return String(x || "").trim(); }).filter(Boolean);
+    }
+    if (sts.length) {
+      return {
+        mode: "station",
+        stations: sts.map(function (st) { return { station: st, realpro_lines: [], itandi_lines: [], reins_line: null }; }),
+        from_tier: "rank2",
+      };
+    }
+  } catch (_) {}
+  return apiPlan;
+}
+/** ★ 2.8.374: 第2希望の回は、欄に第1希望の駅・家賃が残っていても段の条件で入れる */
+function _bulkTier2Fill() {
+  try { return Number(self._axlxBulkTierRank) === 2; } catch (_) { return false; }
+}
+/** ★ 2.8.374: 押す直前に第2希望を載せ直す。読み直しが第1希望で上書きしても、欄を第2希望へ戻す */
+async function _ensureBulkTierReady() {
+  try {
+    if (Number(self._axlxBulkTierRank) !== 2 || !selectedCustomer) return;
+    var hasTiers = !!(selectedCustomer.condition_tiers && Array.isArray(selectedCustomer.condition_tiers.tiers) && selectedCustomer.condition_tiers.tiers.length);
+    if (!hasTiers && typeof fetchFreshCustomer === "function" && selectedCustomer.id != null) {
+      var fresh = await fetchFreshCustomer(selectedCustomer.id);
+      if (fresh && typeof syncFreshToCache === "function") syncFreshToCache(fresh);
+    }
+    if (typeof _applyBulkTierToSelected === "function") _applyBulkTierToSelected();
+    if (typeof preloadAdjForm === "function" && selectedCustomer) preloadAdjForm(selectedCustomer);
+  } catch (_) {}
+}
 /**
  * ★ 2026-11-19 タクヤ audit #1513/#1514: 同じお客様・同じサイトの開始が4秒差で2回来て、
  *   2本目（#1514）は page が受けず（実行中）steps 0 のまま started で残った。
@@ -454,17 +506,20 @@ function _auditTag(site, customer, conditions, ctx) {
      */
     // 2026-11-11: AIXモードかどうかは storage の生の値（_modeState）から見る（_aiCustomerModeOn は後の行で定義されるため）
     var _trigger = (ctx && ctx.trigger) || (st.mode === "ai" ? "aix_customer" : "single");
-    // 2026-12-05: 条件の段がある時は pass=tier1・間取り／広さを第1希望に合わせる（第2希望のし直しは一括側）
+    // 2026-12-05: 条件の段がある時は pass=tier1／tier2。第2希望のし直しは一括が tierRank を渡す（2.8.374）
     var _tierPass = null;
     try {
       var _CT = self.AxlxConditionTiers;
+      var _tierRankNow = (ctx && Number(ctx.tierRank) === 2) || Number(self._axlxBulkTierRank) === 2 ? 2 : 1;
       if (_CT && customer) {
-        var _ta = _CT.apply(customer, 1);
+        var _ta = _CT.apply(customer, _tierRankNow);
         if (_ta && _ta.pass) {
           _tierPass = _ta.pass;
           if (_ta.customer) {
             if (_ta.customer.floor_plan) conditions.floor_plan = _ta.customer.floor_plan;
             if (_ta.customer.floor_area_min != null) conditions.area_min = _ta.customer.floor_area_min;
+            if (_tierRankNow === 2 && _ta.customer.rent_max != null) conditions.rent_max = _ta.customer.rent_max;
+            if (_tierRankNow === 2 && _ta.customer.desired_area) conditions.desired_area = _ta.customer.desired_area;
           }
         }
       }
@@ -2627,47 +2682,104 @@ function _storeCustomerList(data) {
 function _renderCustomersKeepScroll() {
   const list = document.getElementById("customer-list");
   const top = list ? list.scrollTop : 0;
-  updateTodayBanner();
-  filterCustomers(document.getElementById("search-input")?.value || "");
+  // ★ 2.8.349: 描画例外でバナーだけ更新・一覧が「読み込み中」のまま残るのを止める
+  try {
+    updateTodayBanner();
+    filterCustomers(document.getElementById("search-input")?.value || "");
+  } catch (e) {
+    console.warn("[popup] 一覧の描画に失敗:", e);
+    try {
+      if (list && (!list.children.length || /読み込み中/.test(String(list.textContent || "")))) {
+        list.innerHTML = `<div class="state-msg">⚠️ 一覧の表示に失敗<br><small>${esc(String((e && e.message) || e))}</small></div>`;
+      }
+    } catch (_) {}
+  }
   if (list) list.scrollTop = top;
 }
+/**
+ * ★ 2.8.349: 一覧の「変わったか」印。全件 JSON.stringify（1MB超）はメインスレッドを固めて
+ *   「読み込み中」のまま見えることがある → 件数＋端の id＋updated_at だけで比べる。
+ */
+function _listSig(data) {
+  if (!Array.isArray(data) || !data.length) return "0";
+  var n = data.length;
+  var a = data[0] && data[0].id != null ? String(data[0].id) : "";
+  var b = data[n - 1] && data[n - 1].id != null ? String(data[n - 1].id) : "";
+  var maxU = "";
+  var step = Math.max(1, Math.floor(n / 40));
+  for (var i = 0; i < n; i += step) {
+    var u = data[i] && data[i].updated_at != null ? String(data[i].updated_at) : "";
+    if (u > maxU) maxU = u;
+  }
+  return n + "|" + a + "|" + b + "|" + maxU;
+}
 async function _fetchCustomerList(headN) {
-  const res = await fetch(`${API_BASE}/api/property-customers?view=list` + (headN ? "&limit=" + headN : ""), { cache: "no-store" });
-  if (!res.ok) throw new Error("HTTP " + res.status);
-  return await res.json();
+  // ★ 2.8.349: 時間切れ無しだと「読み込み中...」のまま固まる（side panel で↻・focus 取り直し）
+  const ctrl = new AbortController();
+  const ms = headN ? LIST_HEAD_TIMEOUT_MS : LIST_FETCH_TIMEOUT_MS;
+  const timer = setTimeout(function () { try { ctrl.abort(); } catch (_) {} }, ms);
+  try {
+    const res = await fetch(`${API_BASE}/api/property-customers?view=list` + (headN ? "&limit=" + headN : ""), { cache: "no-store", signal: ctrl.signal });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return await res.json();
+  } catch (e) {
+    if (e && e.name === "AbortError") throw new Error("一覧の取得が時間切れ（" + Math.round(ms / 1000) + "秒）");
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 // 2026-10-07 v2.5.87 竹内「うえから最新○件読むなど」: 前回の一覧が無い時（入れ直した直後・↻）は、全員（約60万字・約3秒）と一緒に
 //   最新 LIST_HEAD_FETCH 人＋📌 の人だけ（?view=list&limit=）も頼み、先に届けば仮に出す（全員が届いたら置き換える）。
 //   仮の間は _customerListPartial＝true（今日対応の人数は出さない・会話から押された人を探す所は全員を待つ）
 const LIST_HEAD_FETCH = 50;
 const LIST_MAPS_WAIT_MS = 300;
+/**
+ * ★ 2.8.349: 一覧取得の上限（無限待ち禁止＝読み込み中のまま固まるのを止める）。
+ * ★ 2.8.350: 25秒／10秒は冷えた API・遅い回線で切れて取り直し失敗→客が見つからない等に波及するので余裕を持たせる。
+ *   平常は数秒で届く。切れた時だけ手元の前回一覧を残す／出す。
+ */
+const LIST_FETCH_TIMEOUT_MS = 90000;
+const LIST_HEAD_TIMEOUT_MS = 30000;
 var _customerListPartial = false;
 let _customerListSig = "";
+var _loadCustomersGen = 0;
 async function loadCustomers(forceRefresh = false) {
   const list = document.getElementById("customer-list");
+  if (!list) return;
+  const myGen = ++_loadCustomersGen;
   let shown = false;
+  const hadCustomers = !!(allCustomers && allCustomers.length);
 
   // v2.5.87 前回の地名・駅の表を当ててから描く（札の覚えがどの表の物か決まる・待つのは手元の読み出しだけ・最大 0.3秒）
   try { await Promise.race([_learnedCachedReady, new Promise((r) => setTimeout(r, LIST_MAPS_WAIT_MS))]); } catch (_) {}
+  if (myGen !== _loadCustomersGen) return;
 
   // 前回の一覧をすぐ出す（強制更新でない時）
   if (!forceRefresh) {
     const stored = await _readStoredCustomerList();
+    if (myGen !== _loadCustomersGen) return;
     if (stored && Array.isArray(stored.data) && stored.data.length) {
       allCustomers = stored.data;
-      _customerListSig = JSON.stringify(stored.data);
+      _customerListSig = _listSig(stored.data);
       _renderCustomersKeepScroll();
       shown = true;
     }
+  } else if (hadCustomers) {
+    // ★ 2.8.349: ↻／focus の強制更新でも既存一覧を「読み込み中」で消さない（固まる型）
+    shown = true;
   }
-  if (!shown) list.innerHTML = `<div class="state-msg">読み込み中...</div>`;
+  // 手元に何も無い時だけ「読み込み中」（既存がある時・強制更新時は消さない）
+  if (!shown && !(allCustomers && allCustomers.length)) {
+    list.innerHTML = `<div class="state-msg">読み込み中...</div>`;
+  }
 
   let fullArrived = false, headShown = false;
   // 手元に一覧がある時の取り直し（↻・印の取り直し）は仮の表示をしない（全員→50人→全員と揺れる）
   if (!shown && !(allCustomers && allCustomers.length)) {
     // 全員より先に届いた時だけ、最新の人たちを仮に出す（失敗は黙って全員を待つ）
     _fetchCustomerList(LIST_HEAD_FETCH).then((head) => {
-      if (fullArrived || !Array.isArray(head) || !head.length) return;
+      if (myGen !== _loadCustomersGen || fullArrived || !Array.isArray(head) || !head.length) return;
       _customerListPartial = true;
       headShown = true;
       allCustomers = head;
@@ -2678,11 +2790,12 @@ async function loadCustomers(forceRefresh = false) {
   const refresh = (async () => {
     try {
       const data = await _fetchCustomerList();
+      if (myGen !== _loadCustomersGen) return;
       fullArrived = true;
       if (_customerListPartial) { _customerListPartial = false; _customerListSig = ""; }
       _storeCustomerList(data);
-      const sig = JSON.stringify(data);
-      if (sig !== _customerListSig) {
+      const sig = _listSig(data);
+      if (sig !== _customerListSig || forceRefresh) {
         _customerListSig = sig;
         // 開いているお客様は取り直した全部の値（fetchFreshCustomer）の物を残す（一覧の軽い形で上書きしない）
         if (selectedCustomer && selectedCustomer.id) {
@@ -2699,14 +2812,32 @@ async function loadCustomers(forceRefresh = false) {
         _renderCustomersKeepScroll();
       }
     } catch (e) {
+      if (myGen !== _loadCustomersGen) return;
       fullArrived = true;
       _customerListPartial = false;
-      if (!shown && !headShown) list.innerHTML = `<div class="state-msg">⚠️ データ取得失敗<br><small>${esc(e.message)}</small></div>`;
-      else console.warn("[popup] お客様の一覧の取り直しに失敗（前回の一覧のまま）:", e && e.message);
+      const msg = String((e && e.message) || e || "取得失敗");
+      if (allCustomers && allCustomers.length) {
+        console.warn("[popup] お客様の一覧の取り直しに失敗（前回の一覧のまま）:", msg);
+        return;
+      }
+      // ★ 2.8.349: 取得失敗時は chrome.storage の前回一覧へ戻す（読み込み中のままにしない）
+      try {
+        const stored = await _readStoredCustomerList();
+        if (stored && Array.isArray(stored.data) && stored.data.length) {
+          allCustomers = stored.data;
+          _customerListSig = _listSig(stored.data);
+          _renderCustomersKeepScroll();
+          console.warn("[popup] 一覧取得失敗→手元の前回一覧を表示:", msg);
+          return;
+        }
+      } catch (_) {}
+      if (!headShown) list.innerHTML = `<div class="state-msg">⚠️ データ取得失敗<br><small>${esc(msg)}</small></div>`;
+      else console.warn("[popup] お客様の一覧の取り直しに失敗（仮一覧のまま）:", msg);
     }
   })();
-  // 前回の一覧を出した時は待たない（裏で取り直す）・無い時と強制更新は取り直しを待つ
-  if (!shown) await refresh;
+  // 前回の一覧を出した時／強制更新でも手元がある時は待たない（裏で取り直す）＝画面が固まらない
+  // 手元が空の時だけ取り直しを待つ（時間切れ付き）
+  if (!(allCustomers && allCustomers.length)) await refresh;
 }
 
 // v2.5.87 折りたたみ（申込中・検討中）の中の行は開いた時に描く（閉じたままの 49人分を毎回描かない）
@@ -4114,6 +4245,8 @@ function syncFreshToCache(fresh) {
   const idx = (allCustomers || []).findIndex(x => x.id === fresh.id);
   if (idx >= 0) Object.assign(allCustomers[idx], fresh);
   if (selectedCustomer?.id === fresh.id) Object.assign(selectedCustomer, fresh);
+  // ★ 2.8.374: 読み直しは第1希望の行。第2希望の回は載せ直さないと駅・家賃が第1希望へ戻る
+  try { if (typeof _applyBulkTierToSelected === "function") _applyBulkTierToSelected(); } catch (_) {}
 }
 
 // 一時調整の賃料下限（円）。preloadAdjForm が DB の rent_min を入れるので欄の値が正（空欄=下限なし）。
@@ -4289,6 +4422,11 @@ async function _openAndClickAutofill(d, o) {
     try { openInstructions(d.site); } finally { _adjRestoreSuppressed = false; }
     // 登録の条件の読み直しが欄に入ってから押す（間に合わないと古い条件で検索していた・v2.5.30／31）
     if (!(await _awaitFreshPreload(6000))) console.warn("[popup] 登録の条件を読み直せないまま自動入力します（手元の値・" + (o.via || "switch") + "）");
+    if (typeof _ensureBulkTierReady === "function") await _ensureBulkTierReady();
+    else {
+      if (typeof _applyBulkTierToSelected === "function") _applyBulkTierToSelected();
+      if (typeof preloadAdjForm === "function" && selectedCustomer) preloadAdjForm(selectedCustomer);
+    }
     // 'both'（ウェブアプリ）: 1回目は ward として実行（2回目の station は webapp が 10秒後に発火）
     var am = (d.areaMode === 'both' && o.allowBoth) ? 'ward' : d.areaMode;
     if (am === 'station' || am === 'ward') {
@@ -4312,7 +4450,8 @@ async function _openAndClickAutofill(d, o) {
     var ovApplied = ov ? _applySearchOverrideToForm(ov, d.areaMode, c) : false;
     var arUndo = o.autoRun ? _applyAutoRunToForm(aBtn, d.autoRun) : null;
     // 点検の文脈は押すボタンに直接持たせる（onclick が最初に受け取る・_clickAuditCtx）
-    aBtn._axlxAuditCtx = (d.auditRunId || d.trigger) ? { runId: d.auditRunId || null, trigger: d.trigger || null, commandId: d.commandId || null } : null;
+    aBtn._axlxAuditCtx = (d.auditRunId || d.trigger || Number(d.tierRank) === 2) ? { runId: d.auditRunId || null, trigger: d.trigger || null, commandId: d.commandId || null } : null;
+    if (aBtn._axlxAuditCtx && Number(d.tierRank) === 2) aBtn._axlxAuditCtx.tierRank = 2;
     aBtn.dataset.automated = "1"; // 自動であることを onclick ハンドラに伝える
     aBtn.dataset.auto_send_all = d.auto_send_all ? "1" : "";
     if (o.lockAreaMode) aBtn.dataset.area_mode_locked = lockedAreaMode;
@@ -4359,6 +4498,8 @@ function _isAutoModeAllowed() {
  *   受け口でも同じ関所を見る（二重の歯止め・片方の抜けで勝手に検索しない）。
  */
 function _runSwitchCustomer(d) {
+  // ★ 2.8.374: 一括の希望段。2 の時だけ第2希望の条件で入れる
+  try { self._axlxBulkTierRank = d && Number(d.tierRank) === 2 ? 2 : 1; } catch (_) {}
   if (!_isAutoModeAllowed()) {
     console.warn("[popup] 通常／スタッフモードのため自動の検索をしません（switch-customer・自動モードかAIXを選ぶと動きます）");
     return Promise.resolve({ ok: false, reason: "guide_only" });
@@ -5028,6 +5169,7 @@ function openInstructions(siteKey) {
     _freshPreloadPromise = fetchFreshCustomer(selectedCustomer?.id).then(fresh => {
       if (!fresh) return;
       syncFreshToCache(fresh);
+      _applyBulkTierToSelected();
       if (_searchOverrideHeld(fresh.id)) return; // AIXツールの指示の回（欄と軸を戻さない）
       _withRestoreSuppressed(_supAtOpen_it, () => {
         preloadAdjForm(selectedCustomer);
@@ -5054,6 +5196,10 @@ function openInstructions(siteKey) {
       }
       // ⚠ 押す側は click() から戻った直後に印・点検の文脈・更新日の欄を戻す → 最初の await より前に写し取る
       const _auditCtx_it = _clickAuditCtx(autofillBtn);
+      try {
+        if (_auditCtx_it && Number(_auditCtx_it.tierRank) === 2) self._axlxBulkTierRank = 2;
+        else if (!autofillBtn.dataset.automated) self._axlxBulkTierRank = 1;
+      } catch (_) {}
       const _btnSnap_it = {
         automated: !!autofillBtn.dataset.automated,
         auto_send_all: !!autofillBtn.dataset.auto_send_all,
@@ -5082,6 +5228,7 @@ function openInstructions(siteKey) {
       const _lockedMode_itandi = _snapIt.area_mode_locked || null;
       // 2026-09-27 自動便の指定（background → switch-customer の autoRun → _applyAutoRunToForm）。押した時に写し取った値
       const _autoSort_it = _snapIt.auto_sort || null;
+      if (typeof _ensureBulkTierReady === "function") await _ensureBulkTierReady();
       let c = selectedCustomer;
       // 2026-11-16 竹内「最大3／新着は5」: 自動便の指定が無ければ未送付＝新着→5
       const _autoMaxPages_it = (function () {
@@ -5398,16 +5545,17 @@ function openInstructions(siteKey) {
 
       // 2026-12-08: サーバー area_plan の駅名・itandi_lines をそのまま使う（言い換え・isKnownStation で絞らない）。
       //   missing.itandi の駅だけ従来どおり拡張で直す。手で駅／所在地を選んだ回はスタッフ指定を優先。
-      if (apiData?.area_plan && !_adjStation_it && _lockedMode_itandi !== "ward" && !(_areaModeSource === "user" && isWardArea_itandi)) {
+      if (_tierAreaPlan(apiData && apiData.area_plan) && (!_adjStation_it || _bulkTier2Fill()) && _lockedMode_itandi !== "ward" && !(_areaModeSource === "user" && isWardArea_itandi)) {
         const _Rit = (typeof SUMORA_RESOLUTION !== "undefined" && SUMORA_RESOLUTION) || null;
+        const _planItUse = _tierAreaPlan(apiData && apiData.area_plan);
         const _fromPlanIt = _Rit && _Rit.conditionsFromAreaPlan
-          ? _Rit.conditionsFromAreaPlan(apiData.area_plan, "itandi")
+          ? _Rit.conditionsFromAreaPlan(_planItUse, "itandi")
           : null;
         if (_fromPlanIt && _fromPlanIt.ok) {
           const _missIt = new Set((_fromPlanIt.missing && _fromPlanIt.missing.itandi) || []);
           const _planSt_it = (_fromPlanIt.station_names || []).filter((s) => !_missIt.has(s));
           const _planLines_it = _fromPlanIt.itandi_lines || [];
-          const _linesMode_it = apiData.area_plan.mode === "lines";
+          const _linesMode_it = _planItUse && _planItUse.mode === "lines";
           if (_planLines_it.length > 0 || _planSt_it.length > 0) {
             itandiLines.length = 0;
             _planLines_it.forEach((n) => { if (!itandiLines.includes(n)) itandiLines.push(n); });
@@ -5440,6 +5588,7 @@ function openInstructions(siteKey) {
       })();
 
       const conditions = {
+        tierRank:        _bulkTier2Fill() ? 2 : 1,
         rent_max:        itandiEffectiveRentMax,
         rent_min:        readAdjRentMin(c, itandiEffectiveRentMax),
         area_mode:       _lockedMode_itandi || currentAreaMode,
@@ -5607,11 +5756,12 @@ function openInstructions(siteKey) {
     _freshPreloadPromise = fetchFreshCustomer(c0?.id).then(fresh => {
       if (!fresh) return;
       syncFreshToCache(fresh);
+      _applyBulkTierToSelected();
       if (_searchOverrideHeld(fresh.id)) return; // AIXツールの指示の回（欄と軸を戻さない）
       _withRestoreSuppressed(_supAtOpen_rp, () => {
-        preloadAdjForm(c0);
-        wireAdjSaveBtn(c0);
-        setupAreaModeSelector(c0, "realpro");
+        preloadAdjForm(selectedCustomer);
+        wireAdjSaveBtn(selectedCustomer);
+        setupAreaModeSelector(selectedCustomer, "realpro");
         // AIX／スタッフとも条件画面はボタン待ち（押したあとスタッフは送付まで自動）
         if (_aiCustomerModeOn || _staffModeOn) _maybeAiCustomerAutoSearch(autofillBtn, c0, "realpro");
       });
@@ -5627,6 +5777,10 @@ function openInstructions(siteKey) {
       const _auditCtx_rp = _clickAuditCtx(autofillBtn);
       // pendingPopupCmd（自動バッチ）経由の click か手動クリックかを区別
       const isAutomated = !!autofillBtn.dataset.automated;
+      try {
+        if (_auditCtx_rp && Number(_auditCtx_rp.tierRank) === 2) self._axlxBulkTierRank = 2;
+        else if (!isAutomated) self._axlxBulkTierRank = 1;
+      } catch (_) {}
       // AIX: 条件画面はボタン押しで開始（開いただけでは動かない）。点検用の印
       if (_aiCustomerModeOn && !isAutomated) {
         try { autofillBtn.dataset.ai_customer = "1"; } catch (_) {}
@@ -5652,7 +5806,11 @@ function openInstructions(siteKey) {
         }
         return null;
       })();
-      const c = c0;
+      // 更新日の欄は押した直後に戻されるので、最初の await より前に読む（2.8.328）
+      const adjUpdateDays = document.getElementById("adj-update-days")?.value || "";
+      // ★ 2.8.374: 駅・家賃の欄を読む前に第2希望を載せる。先に読むと第1希望のまま検索する
+      if (typeof _ensureBulkTierReady === "function") await _ensureBulkTierReady();
+      const c = selectedCustomer || c0;
       // 調整フォームの値を優先して使う
       const _adjWard_rp    = document.getElementById("adj-area-ward")?.value.trim()    || "";
       const _adjStation_rp = document.getElementById("adj-area-station")?.value.trim() || "";
@@ -5680,7 +5838,6 @@ function openInstructions(siteKey) {
       const adjFloor      = document.getElementById("adj-floor").value.trim();
       const adjStructure  = document.getElementById("adj-structure").value.trim();
       const adjPet        = document.getElementById("adj-pet").checked;
-      const adjUpdateDays = document.getElementById("adj-update-days")?.value || "";
       // 一時調整履歴: 手動編集 or チップ再適用があった場合は検索実行時点の内容を保存
       if (c.id && _adjDirty) {
         clearTimeout(_adjSaveTimer); // デバウンス待ちの重複保存を防止
@@ -6006,16 +6163,17 @@ function openInstructions(siteKey) {
 
       // 2026-12-08: サーバー area_plan の駅名・realpro_lines をそのまま使う（言い換え・isKnownStation で絞らない）。
       //   missing の駅だけ従来どおり拡張で直す。手で駅／所在地を選んだ回はスタッフ指定を優先。
-      if (apiData?.area_plan && !_adjStation_rp && _lockedMode !== "ward" && !(_areaModeSource === "user" && currentAreaMode === "ward")) {
+      if (_tierAreaPlan(apiData && apiData.area_plan) && (!_adjStation_rp || _bulkTier2Fill()) && _lockedMode !== "ward" && !(_areaModeSource === "user" && currentAreaMode === "ward")) {
         const _Rrp = (typeof SUMORA_RESOLUTION !== "undefined" && SUMORA_RESOLUTION) || null;
+        const _planRpUse = _tierAreaPlan(apiData && apiData.area_plan);
         const _fromPlan = _Rrp && _Rrp.conditionsFromAreaPlan
-          ? _Rrp.conditionsFromAreaPlan(apiData.area_plan, "realpro")
+          ? _Rrp.conditionsFromAreaPlan(_planRpUse, "realpro")
           : null;
         if (_fromPlan && _fromPlan.ok) {
           const _missRp = new Set((_fromPlan.missing && (_fromPlan.missing.realpro || _fromPlan.missing.reins)) || []);
           const _planSt = (_fromPlan.station_names || []).filter((s) => !_missRp.has(s));
           const _planRoutes = _fromPlan.route_ids || [];
-          const _linesMode = apiData.area_plan.mode === "lines";
+          const _linesMode = _planRpUse && _planRpUse.mode === "lines";
           if (_planSt.length > 0 || (_linesMode && _planRoutes.length > 0) || (_fromPlan.realpro_lines || []).length) {
             realpro_station_names.length = 0;
             _planSt.forEach((s) => { if (!realpro_station_names.includes(s)) realpro_station_names.push(s); });
@@ -6180,7 +6338,8 @@ function openInstructions(siteKey) {
         building_age:    adjC.building_age || null,
         floor_plan:      adjC.floor_plan || null,
       });
-      const _rpConditions = _auditTagWith(_auditCtx_rp, "realpro", c, {
+      const _rpConditions = _auditTagWith(_auditCtx_rp, "realpro", selectedCustomer || c, {
+          tierRank:      _bulkTier2Fill() ? 2 : 1,
           area_mode:     _lockedMode || currentAreaMode,
           rent_min:      readAdjRentMin(c, rpEffectiveRentMax),
           rent_max:      rpEffectiveRentMax,
@@ -6642,7 +6801,7 @@ function getFilteredCustomers(q) {
   if (q && q.trim()) {
     const kw = q.trim().toLowerCase();
     result = result.filter((c) =>
-      c.customer_name.toLowerCase().includes(kw) ||
+      String(c.customer_name || "").toLowerCase().includes(kw) ||
       (c.desired_area || "").toLowerCase().includes(kw) ||
       (c.area || "").toLowerCase().includes(kw)
     );

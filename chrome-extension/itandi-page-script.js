@@ -13,7 +13,7 @@
   function _itFG() { return (typeof self !== "undefined" ? self : window).AxlxItandiFormGuard; }
 
   // ★ 2026-11-27 ITANDI 専用手順書（app/lib/auto-itandi-rules.ts と id 一覧・版を揃える）
-  var _AXLX_ITANDI_PAGE_VER = "2.8.341";
+  var _AXLX_ITANDI_PAGE_VER = "2.8.376";
   try { window.__axlxItandiPageVer = _AXLX_ITANDI_PAGE_VER; } catch (_) {}
   var _AXLX_ITANDI_RULES_DONE = [
     "it_reset_before_fill",
@@ -839,12 +839,13 @@
       fire: function (el, type) { el.dispatchEvent(new Event(type, { bubbles: true })); },
       // 人が欄を押した形（mousedown → focus → mouseup → click）。一覧（MUI の Autocomplete）は mousedown で開く
       press: function (el) {
-        ["mousedown", "mouseup", "click"].forEach(function (t, i) {
-          el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window }));
-          if (i === 0 && el.focus) el.focus();
+        /** ★ 2.8.367: 更新日の欄もカーソルを動かしてから押す */
+        return _humanClick(el).then(function () {
+          try { if (el && el.focus) el.focus(); } catch (_) {}
+          return true;
         });
       },
-      click: function (el) { el.click(); },
+      click: function (el) { return _humanClick(el); },
       // ⚠ Escape で閉じない（178行目）。欄を離れて閉じる
       blur: function (el) { if (el.blur) el.blur(); },
       options: function (el) {

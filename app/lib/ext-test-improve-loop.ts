@@ -231,6 +231,51 @@ export const EXT_TEST_IMPROVE_SUITE: ExtTestCase[] = [
     path: "tests/chrome-extension/pipeline-silence-screen-strengthen-v28250.test.js",
     why: "一連停止→画面把握→強化（一覧・AD・送付のpipeline_silence・2.8.250）",
   },
+  {
+    id: "now_wait_sync_v28335",
+    path: "tests/chrome-extension/now-wait-sync-v28335.test.js",
+    why: "2.8.335 待ち→いま同期・50〜90秒軟保険・潰し禁止",
+  },
+  {
+    id: "now_done_gap_api_v28336",
+    path: "tests/chrome-extension/now-done-gap-api-v28336.test.js",
+    why: "2.8.336 空確認後→API読込／一括完了・200秒硬保険",
+  },
+  {
+    id: "zero_count0_to_reset_v28337",
+    path: "tests/chrome-extension/zero-count0-to-reset-v28337.test.js",
+    why: "2.8.337 0棟0戸→客完了→リセット（armed前でも終える）",
+  },
+  {
+    id: "panel_now_closure_v28335",
+    path: "tests/chrome-extension/panel-now-closure-v28335.test.js",
+    why: "2.8.335 いま書き手・潰し手・待ち表の閉じ関所",
+  },
+  {
+    id: "layer_upstream_sweep_v28335",
+    path: "tests/chrome-extension/layer-upstream-sweep-v28335.test.js",
+    why: "2.8.335 症状層の前までの層を洗う関所",
+  },
+  {
+    id: "deep_cause_checklist",
+    path: "app/lib/__tests__/deep-cause-checklist.test.ts",
+    why: "深く考える正本（層・Q1〜Q9・取りこぼし）",
+  },
+  {
+    id: "now_wait_sync_rules",
+    path: "app/lib/__tests__/now-wait-sync-rules.test.ts",
+    why: "軟保険行き先・表の契約（bulk-dl と一致）",
+  },
+  {
+    id: "panel_now_closure_unit",
+    path: "app/lib/__tests__/panel-now-closure.test.ts",
+    why: "いま閉じ純関数＋悪い入力で赤",
+  },
+  {
+    id: "layer_upstream_unit",
+    path: "app/lib/__tests__/layer-upstream-sweep.test.ts",
+    why: "前段ウォーク純関数＋層未登録で赤",
+  },
 ];
 
 export type ExtTestRunItem = {
@@ -485,6 +530,66 @@ export function scanExtWiringFindings(root = process.cwd()): ExtTestFinding[] {
         fixable: false,
       });
     }
+  }
+
+  /** ★ 2.8.335: いま同期／いま閉じ／前段ウォークが消えたらすぐ見つける */
+  if (bulk && (!/function _syncNowFromWaitId\(/.test(bulk) || !/_NOW_FROM_WAIT\s*=/.test(bulk))) {
+    findings.push({
+      id: "now_wait_sync_gone",
+      layer: "free",
+      gap: "_syncNowFromWaitId／_NOW_FROM_WAIT が無い（押す最中のまま経過だけ伸びる型が再発）",
+      next: "2.8.335 の待ち→いま同期を戻す → npx tsx scripts/ext-verify-latest-improve.ts",
+      fixable: false,
+    });
+  }
+  if (bulk && (!/NOW_PRESS_SOFT_MIN_MS\s*=\s*50000/.test(bulk) || !/_armNowPressSoftSync/.test(bulk))) {
+    findings.push({
+      id: "now_press_soft_sync_gone",
+      layer: "free",
+      gap: "50〜90秒の軟保険が無い",
+      next: "NOW_PRESS_SOFT_* と _armNowPressSoftSync を戻す（正本 now-wait-sync-rules.ts と一致）",
+      fixable: false,
+    });
+  }
+  let graspJs = "";
+  try {
+    graspJs = read("bulk-panel-grasp.js");
+  } catch { /* */ }
+  if (graspJs && /リセットで空を確かめ\s*\|\s*外している最中/.test(graspJs)) {
+    findings.push({
+      id: "panel_now_collapse_resurfaced",
+      layer: "free",
+      gap: "playbookAction が空確かめを押す最中に潰す抜けが戻っている",
+      next: "潰し手を消す → checkPanelNowClosure 緑",
+      fixable: false,
+    });
+  }
+  if (!existsSync(join(root, "app/lib/panel-now-closure.ts"))) {
+    findings.push({
+      id: "panel_now_closure_missing",
+      layer: "human",
+      gap: "panel-now-closure.ts が無い",
+      next: "いま閉じ正本を復元する",
+      fixable: false,
+    });
+  }
+  if (!existsSync(join(root, "app/lib/layer-upstream-sweep.ts"))) {
+    findings.push({
+      id: "layer_upstream_sweep_missing",
+      layer: "human",
+      gap: "layer-upstream-sweep.ts が無い",
+      next: "前段ウォーク正本を復元する",
+      fixable: false,
+    });
+  }
+  if (!existsSync(join(root, "scripts/ext-verify-latest-improve.ts"))) {
+    findings.push({
+      id: "latest_improve_verify_missing",
+      layer: "human",
+      gap: "最新改善の一括試験入口が無い",
+      next: "scripts/ext-verify-latest-improve.ts を復元する",
+      fixable: false,
+    });
   }
 
   // ★ 2.8.202: 客ごと思考の配線

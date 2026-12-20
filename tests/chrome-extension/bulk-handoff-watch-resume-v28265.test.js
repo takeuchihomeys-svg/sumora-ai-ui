@@ -56,7 +56,7 @@ ok("20秒ごとに getPlatformInfo", /getPlatformInfo[\s\S]{0,600}\}, 20000\)/.t
 ok("見回りで段の止まりを見て進める", /_bulkPhaseStuck\(p\)\)\s*\{\s*_bulkKick\("stuck:"/.test(bg));
 ok("入力・送付の待ちは見回りで進めない", /BULK_KICKABLE_PHASES = \{[^}]*\}/.test(bg) && !/BULK_KICKABLE_PHASES = \{[^}]*wait_batch_done/.test(bg) && !/BULK_KICKABLE_PHASES = \{[^}]*autofill/.test(bg));
 ok("立ち上がり直したら続きを探す", /sw_restart/.test(bg));
-ok("入力・送付の最中に止められた時は送付完了を待つ", /q\.stage === "running"\)\s*\{[\s\S]{0,300}送付完了を待って続ける[\s\S]{0,6500}?batch_done_sw_watchdog[\s\S]{0,400}?return;/.test(bg));
+ok("入力・送付の最中に止められた時は送付完了を待つ", /q\.stage === "running"(?: \|\| _searchedSw)?\)\s*\{[\s\S]{0,300}送付完了を待って続ける[\s\S]{0,8000}?batch_done_sw_watchdog[\s\S]{0,400}?return;/.test(bg));
 ok("送付完了の合図でループが無ければ続ける", /batch_done_no_loop/.test(bg));
 ok("定時の一括は続きを待つ間は割り込まない", /_bq && !_bq\.done && _bq\.beatAt/.test(bg));
 ok("Realtime も割り込まない", /_rtBq && !_rtBq\.done/.test(bg));
@@ -87,6 +87,19 @@ console.log("\n■ _bulkKick の決め方（vm で動かす）");
     _withTimeout: function (p) { return p; },
     _publishBulkGrasp: async function () {},
     _manualBulkRun: function (o) { calls.push(o); },
+    _bulkKickBusy: false,
+    chrome: { storage: { session: { get: async function () { return {}; } } } },
+    self: {},
+    _thisCidResetOk: async function () { return true; },
+    _thisCidCustomerDone: async function () { return false; },
+    _bulkFinishedPlan: async function () { return { searched: !!ctx._searched, finished: false, needTier2: false, count: null, tierRank: 1 }; },
+    _graspWantsResetNow: function () { return false; },
+    _announceResetGrasp: function () {},
+    _postSendClearOrReset: async function () { return { ok: true, reset: true }; },
+    _stampLastPsReset: function () {},
+    _stampCustomerDone: function () {},
+    _auditOpenRunId: function () { return null; },
+    _bulkPhaseSet: function () {},
   };
   vm.createContext(ctx);
   vm.runInContext(kick, ctx);
@@ -100,23 +113,30 @@ console.log("\n■ _bulkKick の決め方（vm で動かす）");
     reset({ ids: ["a", "b", "c"], index: 1, stage: "pre", cid: "b", handledCids: ["a"] }); // 2.8.283: 前の客が片付いている形（片付いていない客は飛ばさない）
     await ctx._bulkKick("t");
     ok("pre → その客から", calls[0] && calls[0].startIndex === 1);
+    // 2.8.376: 検索前で止まった running は同じ客のAPI読み直しからやり直す（次の客へは進めない）。検索後の running は合図を待つ
+    reset({ ids: ["a", "b", "c"], index: 0, stage: "running", cid: "a" });
+    await ctx._bulkKick("t");
+    ok("running・検索前 → 同じ客をやり直す（次へ進めない）", calls.length === 1 && calls[0].startIndex === 0 && calls[0].resume === true);
+    ctx._searched = true;
     reset({ ids: ["a", "b", "c"], index: 0, stage: "running", cid: "a" });
     var r3 = await ctx._bulkKick("t");
-    ok("running（合図なし）→ 進めない", !r3.ok && r3.reason === "running_not_done" && calls.length === 0);
-    reset({ ids: ["a", "b", "c"], index: 0, stage: "running", cid: "a" });
-    await ctx._bulkKick("t", { doneCid: "a" });
-    ok("running＋同じ客の送付完了 → 次の客から", calls[0] && calls[0].startIndex === 1);
+    ok("running・検索後（合図なし）→ 進めない", !r3.ok && r3.reason === "search_done_wait" && calls.length === 0);
     reset({ ids: ["a", "b", "c"], index: 0, stage: "running", cid: "a" });
     var r5 = await ctx._bulkKick("t", { doneCid: "zzz" });
     ok("running＋別の客の合図 → 進めない", !r5.ok && calls.length === 0);
     reset({ ids: ["a", "b", "c"], index: 0, stage: "running", cid: "a" });
-    ctx._bulkPhase = { phase: "post_send_clear", cid: "a" };
-    await ctx._bulkKick("t");
-    ok("送付後の外しで止まった → 次の客から（送付は済み）", calls[0] && calls[0].startIndex === 1);
-    reset({ ids: ["a", "b", "c"], index: 0, stage: "running", cid: "a" });
     ctx._bulkPhase = { phase: "wait_batch_done", cid: "a" };
     var r4b = await ctx._bulkKick("t");
     ok("送付完了待ちは合図なしで進めない", !r4b.ok && calls.length === 0);
+    ctx._bulkPhase = null;
+    ctx._searched = false;
+    reset({ ids: ["a", "b", "c"], index: 0, stage: "running", cid: "a" });
+    await ctx._bulkKick("t", { doneCid: "a" });
+    ok("running＋同じ客の送付完了 → 次の客から", calls[0] && calls[0].startIndex === 1);
+    reset({ ids: ["a", "b", "c"], index: 0, stage: "running", cid: "a" });
+    ctx._bulkPhase = { phase: "post_send_clear", cid: "a" };
+    await ctx._bulkKick("t");
+    ok("送付後の外しで止まった → 次の客から（送付は済み）", calls[0] && calls[0].startIndex === 1);
     ctx._bulkPhase = null;
     reset({ ids: ["a", "b"], index: 1, stage: "done", cid: "b", handledCids: ["a"] }); // 2.8.283: 前の客が片付いている形
     var r6 = await ctx._bulkKick("t");
@@ -173,7 +193,7 @@ console.log("\n■ _bulkKick の決め方（vm で動かす）");
   ok("押さずに終わった時も見張り開始", /_armHandoffWatch\(cid, sentSoFar/.test(bd));
   ok("15秒ごと", /HANDOFF_POLL_MS = 15000/.test(bd));
   ok("裏に段を聞く", /type: "axlx-bulk-status"/.test(bd));
-  ok("裏のループが無ければ指示", /if \(!r\.alive\) \{ _handoffKick/.test(bd));
+  ok("裏のループが無ければ指示", /if \(!r\.alive\) \{[\s\S]{0,500}_handoffKick/.test(bd));
   ok("段が止まっていれば指示", /if \(r\.stuck\) \{ _handoffKick/.test(bd));
   ok("裏がまだ送付完了待ちなら合図を出し直させる", /p\.phase === "wait_batch_done"[\s\S]{0,200}_handoffKick/.test(bd));
   ok("次の客が始まったら外す", /_stopHandoffWatch\(w, "advanced"\)/.test(bd));

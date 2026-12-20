@@ -11,6 +11,7 @@
 //   var P = (typeof self !== "undefined" ? self : window).AxlxPointerUi;
 //   P.moveTo(x, y);            // 今の位置から人の軌跡で動く（Promise・待たなくてよい）
 //   P.moveToEl(el);            // 要素の真ん中あたりへ
+//   P.humanPress(el, fn);      // カーソル→ためらい→tap→fn（人が押す形）
 //   P.hide();                  // 消す
 //
 // 読み込む順: human-wait.js の後・page-script.js / itandi-page-script.js の前（manifest と content.js）。
@@ -1374,6 +1375,71 @@
    */
   function setTarget(el) { _tapEl = el || null; }
 
+  /**
+   * ★ 2.8.367 竹内さん「直接になっているところも人間のように移動して押す」:
+   *   スクロール → カーソル着く → ためらい → 狙い直し → tap → 実行。
+   *   一覧の _humanPressEl／検索の _humanPointerClick と同じ順。実行の中身は呼び出し側。
+   */
+  function humanPress(el, runFn) {
+    return new Promise(function (resolve) {
+      if (!el || el.isConnected === false) {
+        try { if (typeof runFn === "function") runFn(el); } catch (_) {}
+        resolve(false);
+        return;
+      }
+      try { el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" }); } catch (_) {}
+      var hesitate = 0;
+      if (Math.random() < 0.15 * (0.75 + Math.random() * 0.5)) {
+        var hr = Math.random();
+        hesitate = hr < 0.65 ? 250 + Math.floor(Math.random() * 400)
+          : hr < 0.95 ? 700 + Math.floor(Math.random() * 900)
+          : 1800 + Math.floor(Math.random() * 2700);
+      } else if (Math.random() < 0.10) {
+        hesitate = 300 + Math.floor(Math.random() * 600);
+      }
+      if (hesitate > 5200) hesitate = 5200;
+      var pressStarted = false;
+      var doPress = function () {
+        if (pressStarted) return;
+        pressStarted = true;
+        var afterWander = function () {
+          var gap = 90 + Math.floor(Math.random() * 260);
+          setTimeout(function () {
+            try { tap(); } catch (_) {}
+            setTimeout(function () {
+              try { if (typeof runFn === "function") runFn(el); } catch (_) {}
+              resolve(true);
+            }, 70 + Math.floor(Math.random() * 130));
+          }, gap);
+        };
+        if (Math.random() < 0.10) {
+          wander(el, 300 + Math.floor(Math.random() * 500)).then(afterWander, afterWander);
+        } else afterWander();
+      };
+      var afterArrive = function () {
+        if (hesitate > 0) {
+          var driftMs = Math.min(hesitate, 1500);
+          drift(driftMs, { radius: 10 + Math.random() * 16 }).then(function () {
+            if (hesitate > driftMs) setTimeout(doPress, hesitate - driftMs);
+            else doPress();
+          }, function () { setTimeout(doPress, hesitate); });
+        } else {
+          doPress();
+        }
+      };
+      try { ensure(); } catch (_) {}
+      try { setTarget(el); } catch (_) {}
+      var started = false;
+      var startOnce = function () {
+        if (started) return;
+        started = true;
+        afterArrive();
+      };
+      moveToEl(el).then(startOnce, startOnce);
+      setTimeout(startOnce, 3000);
+    });
+  }
+
   return {
     ensure: ensure,
     moveTo: moveTo,
@@ -1382,6 +1448,7 @@
     tap: tap,
     drift: drift,
     wander: wander,
+    humanPress: humanPress,
     scatter: scatter,
     hide: hide,
     position: position,

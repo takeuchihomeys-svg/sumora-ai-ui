@@ -7,6 +7,23 @@
   //   _hd＝人の操作の間（0.8〜1.5倍）／_sd＝選択肢の読み込みなど画面が落ち着くのを待つ固定の秒数（元より短くしない）
   function _hd(ms) { var H = window.AxlxHumanWait; return H ? H.humanDelay(ms) : ms; }
   function _sd(ms) { var H = window.AxlxHumanWait; return H ? H.settleDelay(ms) : ms; }
+  /** ★ 2.8.367: レインズの押しもカーソル→ためらい→click */
+  function _reinsPress(el) {
+    return new Promise(function (resolve) {
+      if (!el) { resolve(false); return; }
+      var P = window.AxlxPointerUi;
+      var fire = function () { try { el.click(); } catch (_) {} resolve(true); };
+      try {
+        if (P && typeof P.humanPress === "function") { P.humanPress(el, fire); return; }
+        if (P && P.moveToEl) {
+          try { if (P.ensure) P.ensure(); } catch (_) {}
+          P.moveToEl(el).then(function () { try { if (P.tap) P.tap(); } catch (_) {} fire(); }, fire);
+          return;
+        }
+      } catch (_) {}
+      fire();
+    });
+  }
 
   // Vue対応 value setter（select/inputどちらも対応）
   function setVal(el, val) {
@@ -48,7 +65,7 @@
     if (!found) return false;
     var inp = found.querySelector('input[type="checkbox"]');
     if (!inp && found.htmlFor) inp = document.getElementById(found.htmlFor);
-    if (inp && !inp.checked) inp.click();
+    if (inp && !inp.checked) return _reinsPress(found.htmlFor ? found : (inp.id && document.querySelector('label[for="' + inp.id + '"]')) || found);
     return true;
   }
 
@@ -109,7 +126,7 @@
       var r = b.getBoundingClientRect();
       return ["条件全削除","条件クリア","全クリア","クリア"].indexOf(t) >= 0 && (r.width > 0 || r.height > 0);
     });
-    if (_resetBtn) { _resetBtn.click(); console.log("[AX] 条件リセット実行"); await sleep(_sd(600)); }
+    if (_resetBtn) { await _reinsPress(_resetBtn); console.log("[AX] 条件リセット実行"); await sleep(_sd(600)); }
 
     // ── area_mode: webappトグル/ポップアップの明示指定が絶対ルール（自動判定より優先）──
     // "ward"    → 所在地入力のみ使用。沿線・駅の軸を完全に消す
@@ -237,15 +254,10 @@
     }
 
     // ④ 建物使用部分面積 FROM (index 87, TO index 88)
-    // 診断結果: [87]建物使用部分面積FROM / [88]建物使用部分面積TO / [89]間取部屋数FROM / [90]間取部屋数TO
-    var areaMin = cond.area_min || null;
-    if (!areaMin && cond.floor_plan) {
-      var areaMatch = cond.floor_plan.match(/(\d+)\s*(?:平米|㎡|m2)/i);
-      if (areaMatch) areaMin = parseInt(areaMatch[1]);
-    }
-    if (areaMin) {
-      setVal(getField(87), areaMin); // FROM（左側）のみ入力・TO(88)は空白のまま
-      console.log("[AX] 建物使用部分面積 FROM:", areaMin);
+    // ★ 2.8.351 竹内さん 2026-12-11 決定: 広さはリアプロ／ITANDI だけ。レインズの検索欄には入れない
+    //   （一括の鍵に area_min が乗ってもここは見送る。間取り文言の「〇平米」からの推定も入れない）
+    if (cond.area_min || cond.area_max) {
+      console.log("[AX] 建物使用部分面積: レインズには入れない決まりのため見送り（area_min=" + (cond.area_min || "-") + "）");
     }
 
     // ⑤ 間取部屋数 FROM/TO (index 89, 90)
@@ -274,18 +286,24 @@
 
     // ⑥ 間取タイプ チェックボックス（平米表記を除外）
     if (cond.floor_plan) {
-      cond.floor_plan.split(/[・,、\/\.\s]+/)
-        .filter(function (p) { return !/平米|㎡|m2|m²/i.test(p); })
-        .forEach(function (p) {
-          p = p.trim().toUpperCase().replace(/以上$/, ""); // 「1LDK以上」→「1LDK」
+      var _plans = cond.floor_plan.split(/[・,、\/\.\s]+/)
+        .filter(function (p) { return !/平米|㎡|m2|m²/i.test(p); });
+      for (var _pi = 0; _pi < _plans.length; _pi++) {
+          var p = String(_plans[_pi] || "").trim().toUpperCase().replace(/以上$/, ""); // 「1LDK以上」→「1LDK」
           var key = p.replace(/^\d+/, "") || p;
           var candidates = MADORI_LABELS[p] || MADORI_LABELS[key];
-          if (!candidates) return;
-          candidates.some(function (lbl) { return checkByLabel(lbl); });
-        });
+          if (!candidates) continue;
+          for (var _ci = 0; _ci < candidates.length; _ci++) {
+            var _hit = await checkByLabel(candidates[_ci]);
+            if (_hit) break;
+          }
+      }
       // 広げて検索：LDK指定時にDKも追加
       if (cond.is_wide && /LDK/i.test(cond.floor_plan)) {
-        (MADORI_LABELS["DK"] || []).some(function(lbl) { return checkByLabel(lbl); });
+        var _dk = MADORI_LABELS["DK"] || [];
+        for (var _di = 0; _di < _dk.length; _di++) {
+          if (await checkByLabel(_dk[_di])) break;
+        }
       }
     }
 
@@ -314,14 +332,14 @@
       // 最後の入力ガイドボタンが設備・条件欄のもの（診断結果: index 9）
       var optGuideBtn = allGuideBtns[allGuideBtns.length - 1];
       if (optGuideBtn) {
-        optGuideBtn.click();
+        await _reinsPress(optGuideBtn);
         await sleep(_sd(800));
-        checkByLabel("ペット相談");
+        await checkByLabel("ペット相談");
         await sleep(_hd(300));
         var ketteBtn = [].slice.call(document.querySelectorAll("button")).find(function (b) {
           return b.textContent.trim() === "決定";
         });
-        if (ketteBtn) ketteBtn.click();
+        if (ketteBtn) await _reinsPress(ketteBtn);
         await sleep(_sd(500));
       }
     }
@@ -336,7 +354,7 @@
       if (regFound) {
         var radio = regFound.querySelector('input[type="radio"]');
         if (!radio && regFound.htmlFor) radio = document.getElementById(regFound.htmlFor);
-        if (radio && !radio.checked) radio.click();
+        if (radio && !radio.checked) await _reinsPress(regFound);
       }
     }
 
@@ -350,7 +368,7 @@
       _audit.search_clicked = !!searchBtn;
       if (!searchBtn) _audit.click_fails.push({ what: "search", text: "検索" });
     }
-    if (searchBtn) searchBtn.click();
+    if (searchBtn) await _reinsPress(searchBtn);
     _sendDone(true, '');
     } catch(e) {
       console.error('[REINS fill error]', e);

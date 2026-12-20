@@ -23,9 +23,10 @@ function ok(name, cond, extra) { if (cond) { passed++; console.log("  ✓ " + na
 
 console.log("── ① 開く時の重さ");
 const pp = read("popup.js");
-ok("前回の一覧（chrome.storage.local）をすぐ出し、裏で取り直す", /const CUSTOMER_LIST_STORE_KEY = "axlx_customer_list_v1";/.test(pp) && /if \(!shown\) await refresh;/.test(pp));
+// 2.8.349: 待つのは手元が空の時だけ（強制更新でも手元があれば裏で取り直す）
+ok("前回の一覧（chrome.storage.local）をすぐ出し、裏で取り直す", /const CUSTOMER_LIST_STORE_KEY = "axlx_customer_list_v1";/.test(pp) && /if \((!shown|!\(allCustomers && allCustomers\.length\))\) await refresh;/.test(pp));
 ok("一覧は軽い形（?view=list）で取る", /\/api\/property-customers\?view=list/.test(pp));
-ok("取り直して変わった時だけ描き直す（検索の文字・見ていた場所はそのまま）", /if \(sig !== _customerListSig\)/.test(pp) && /list\.scrollTop = top;/.test(pp));
+ok("取り直して変わった時だけ描き直す（検索の文字・見ていた場所はそのまま）", /if \(sig !== _customerListSig( \|\| forceRefresh)?\)/.test(pp) && /list\.scrollTop = top;/.test(pp));
 ok("開いているお客様は取り直した全部の値を残す", /data\[i\] = Object\.assign\(\{\}, data\[i\], selectedCustomer\);/.test(pp));
 ok("お客様を開いた時は今まで通り ?id= で全部を取り直す", /property-customers\?id=\$\{encodeURIComponent\(id\)\}/.test(pp));
 ok("地名・駅の表は同じ物を2回取らない（差分の同期は1日1回・取った表を渡す）", /loadLearnedMapsCached\(\);/.test(pp) && !/seedMapsIfEmpty\(\)\.then\(\(\) => fetchLearnedMaps\(\)\)/.test(pp) && /void seedMapsIfEmpty\(\{ regions: ok\.data\.regions \}, \{ stations: ok\.data\.stations \}\);/.test(pp));

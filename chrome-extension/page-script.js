@@ -64,6 +64,8 @@
     try {
       if (typeof _humanPointerClick === "function") {
         _humanPointerClick(best, function () { try { best.click(); } catch (_) {} });
+      } else if (window.AxlxPointerUi && window.AxlxPointerUi.humanPress) {
+        window.AxlxPointerUi.humanPress(best, function () { try { best.click(); } catch (_) {} });
       } else {
         best.click();
       }
@@ -2617,7 +2619,10 @@ function _guideLikeAreaSkip(why) {
           if (typeof _pressLearned === "function") _pressLearned(op, _openKeys, "field_open:" + String(name || "").slice(0, 16));
           else _humanPointerClick(op, function () { try { op.click(); } catch (_) {} });
         } catch (_) {
-          try { op.click(); } catch (__) {}
+          try {
+            if (typeof _humanPointerClick === "function") _humanPointerClick(op, function () { try { op.click(); } catch (__) {} });
+            else op.click();
+          } catch (__) {}
         }
       };
       // 展開前の一拍を毎回変える（機械的な即押しを避ける）
@@ -4157,7 +4162,7 @@ function _guideLikeAreaSkip(why) {
     done: { now: "客完了→リセットへ", next: "リセットを押して30〜34秒落ち着かせ→20〜30秒空を確かめる（第2希望があれば同じ客でもう1回／無ければ次のお客さん）" }
   };
   /* PANEL_WORDS:END */
-  var _AXLX_PAGE_VER = "2.8.341";
+  var _AXLX_PAGE_VER = "2.8.376";
   try { window.__axlxPageVer = _AXLX_PAGE_VER; } catch (_) {}
   /**
    * ★ 2.8.274 竹内さん「重くて固まったと思う」: 一括が止まった時、PC が重かったのかを後から DB で確かめられるようにする計測。
@@ -8617,8 +8622,14 @@ function _guideLikeAreaSkip(why) {
     var showBtn = _findShowSearchCondsBtn();
     if (!showBtn) return false;
     try {
+      /**
+       * ★ 2.8.366: 旧は 80〜180ms の機械的短間隔。他の UI 押しと同じ人の間にする。
+       */
       if (typeof enqueueHumanClick === "function" && typeof _clickEl === "function") {
-        enqueueHumanClick(showBtn, _clickEl, 80, 180, null, null);
+        var _opts = (typeof _uiGapOpts === "function") ? _uiGapOpts() : null;
+        enqueueHumanClick(showBtn, _clickEl, _uiGapMin(), _uiGapMax(), null, _opts);
+      } else if (typeof _humanPointerClick === "function") {
+        _humanPointerClick(showBtn, function () { try { showBtn.click(); } catch (_) {} });
       } else if (typeof simulateClick === "function") {
         simulateClick(showBtn);
       } else {
@@ -8688,7 +8699,19 @@ function _guideLikeAreaSkip(why) {
         } catch (_) { actEl = null; }
         if (actEl) {
           try {
-            if (typeof simulateClick === "function") simulateClick(actEl);
+            /**
+             * ★ 2.8.367: 詰まり回復のモーダル進みも、他と同じくカーソルを動かしてから押す。
+             */
+            if (typeof enqueueHumanClick === "function" && typeof _clickEl === "function") {
+              enqueueHumanClick(actEl, _clickEl, _uiGapMin(), _uiGapMax(), null, _uiGapOpts());
+            } else if (typeof _humanPointerClick === "function") {
+              _humanPointerClick(actEl, function () {
+                try {
+                  if (typeof simulateClick === "function") simulateClick(actEl);
+                  else actEl.click();
+                } catch (_) {}
+              });
+            } else if (typeof simulateClick === "function") simulateClick(actEl);
             else actEl.click();
           } catch (_) {}
           out.acted = "modal_advance";
@@ -9135,6 +9158,42 @@ function _guideLikeAreaSkip(why) {
   //     打ち切りは今まで通り理由を残して検索しない（全件検索はしない）。
   var MODAL_TRIES = 75;
   function _modalTry() { return MODAL_TRIES; }
+  /**
+   * ★ 2.8.353 竹内さん「ずっと駅の選択で駅探し続けている／3分等見つからなかったら選んだ分で駅の選択を確定」:
+   *   waitForClick は押す列が忙しいと試行回数を消費しない → 駅が見つからない／カーソルが届かないと永久に探し続ける。
+   *   壁時計3分で予算切れ。1駅以上選めていればその分で確定／0なら今まで通り中止（全件検索はしない）。
+   */
+  var STATION_SELECT_BUDGET_MS = 180000;
+  function _armStationSelectBudget(why) {
+    try {
+      if (window.__axlxStationSelectDeadline) return;
+      window.__axlxStationSelectDeadline = Date.now() + STATION_SELECT_BUDGET_MS;
+      window.__axlxStationSelectBudgetActive = true;
+      window.__axlxStationPartialConfirm = false;
+      if (_audit) _auditStepP("station_select_budget_arm", "3分 " + String(why || "").slice(0, 24));
+    } catch (_) {}
+  }
+  function _stationSelectBudgetExpired() {
+    try {
+      if (!window.__axlxStationSelectBudgetActive) return false;
+      var dl = Number(window.__axlxStationSelectDeadline) || 0;
+      return dl > 0 && Date.now() >= dl;
+    } catch (_) { return false; }
+  }
+  function _clearStationSelectBudget(why) {
+    try {
+      window.__axlxStationSelectBudgetActive = false;
+      window.__axlxStationSelectDeadline = 0;
+      if (_audit && why) _auditStepP("station_select_budget_clear", String(why).slice(0, 40));
+    } catch (_) {}
+  }
+  function _stationSelectPartialCount(names) {
+    var n = 0;
+    try { n = _countWantStationsChecked(names); } catch (_) { n = 0; }
+    if (n >= 1) return n;
+    try { n = document.querySelectorAll('input[name="station_id[]"]:checked').length; } catch (_) { n = 0; }
+    return n;
+  }
   /** ★ 2026-11-17: 等間隔 retry をやめ対数正規＋ジッター（統括Pro ±30%） */
   function _modalRetryMs() {
     var H = window.AxlxHumanWait;
@@ -9179,10 +9238,21 @@ function _guideLikeAreaSkip(why) {
       // 人間らしいクリックキュー消化中は判定・クリックを開始しない
       // （前ステップのクリックが全て完了してから次ステップに進む＝順序保証。試行回数は消費しない）
       if (isClickQueueBusy()) {
-        var Hbusy = window.AxlxHumanWait;
-        var busyWait = Hbusy && Hbusy.logNormalDelay ? Hbusy.logNormalDelay(180, 0.4) : _pd(150);
-        setTimeout(attempt, Math.max(80, Math.round(busyWait)));
-        return;
+        // ★ 2.8.353: 駅選択予算切れなら押す列を空にして判定へ（永遠に忙しいまま探し続ける型を止める）
+        if (_stationSelectBudgetExpired()) {
+          try { clearClickQueue(); } catch (_) {}
+          try {
+            if (_audit && !window.__axlxStationBudgetQCleared) {
+              window.__axlxStationBudgetQCleared = true;
+              _auditStepP("station_select_budget_qclear", "3分超・押す列を空にして駅確定判定へ");
+            }
+          } catch (_) {}
+        } else {
+          var Hbusy = window.AxlxHumanWait;
+          var busyWait = Hbusy && Hbusy.logNormalDelay ? Hbusy.logNormalDelay(180, 0.4) : _pd(150);
+          setTimeout(attempt, Math.max(80, Math.round(busyWait)));
+          return;
+        }
       }
       var ok = false;
       try {
@@ -9616,7 +9686,7 @@ function _guideLikeAreaSkip(why) {
      *   → 反映・学習連動の印は消さない。それ以外を間引く（上限100）。
      */
     // ★ 2.8.328 押したことの把握（press_ok_／press_ng_／press_sum・効いたかの確かめ）はページ側でも間引かない・すぐ送る
-    var _PIN = /^(select_in_view|toggle_late_ok|ward_pace|fill_pause|fill_resume|station_select_ok|station_per_line_ok|move_target_gone|station_line_text_skip|press_ok_|press_ng_|press_sum|search_press_ok|search_customer_grasp_|reset_press_|station_go_stuck|press_stuck_after|confirm_effect_|area_open_ok|area_open_fail|area_open_late_skip|go_press_|confirm_press_fail|cond_effect_|cond_pick_|motion_stats|learn_reflect_|learn_warm|learn_reflect_gate|learn_flow_reflect_|fill_start|fill_begin|btn_understand|switch_grasp|page_ver|flow_done_|flow_gap_|flow_understand|now_customer|next_customer_grasp|next_move_grasp|loop_phase_grasp|loop_who_grasp|loop_task_list|loop_advance|cond_one_|task_now|task_done|task_next|guide_task_link|task_transition_grasp|task_transition_gate|task_api_refresh|screen_poll_|screen_task_grasp|stuck_shot_req|stuck_best_act|stuck_recover_retry|timeout_bridge_|clear_watch_|clear_stuck_timeout|silence_watch_|silence_stuck_|silence_task_advance|silence_flush|stale_grasp_drop|foundation_gate|foundation_aim_warm|score_gate|strengthen_loop|strengthen_aim_rewarm|flow_subdivide_|search_results_ready|search_press_wait_results|search_press_baseline|page_display_|page_displayed_|page_nav_|next_move_premature_block|clear_method_api_|clear_method_ledger|clear_method_ok|clear_method_gap|flow_map_ledger|flow_subdivide_|flow_atom_|clear_method_|line_station_map|learn_refresh_res|learn_screen_late|learn_screen_kept|stale_pending_reset|station_line_wait|station_line_repress|station_line_stuck|station_clear_before_ward|station_clear_confirm_before_ward|station_name_absent|ward_clear_before_station|ward_clear_open_retry|ward_clear_hidden_left|station_go_stuck|open_field_retry|open_field_timeout|station_clear_retry|station_clear_open_retry|ward_clear_retry|press_hidden_scroll|move_retry|press_no_arrive|press_no_cursor_ui|aim_hit_fix|search_wait_view|leftover_|post_send_clear|playbook_|hidden_press|clear_stage|clear_retry_press|sel_one_press|search_cursor|search_armed|guide_phase_|guide_clear_|flow_series_|guide_phase_one|guide_phase_ok|guide_phase_after_search|guide_detail_ledger|modal_confirm|confirm_press_ok|cursor_one|cursor_two|cursor_old|fallback_|area_all_done|ward_detail_skip|ward_btn_y_|walk_seal_|pet_panel_confirm|conditions_ready|next_step|ward_clear_one|ward_hidden_diag|clear_one|clear_field|station_clear_one|line_clear_one|leftover_soft_|clear_done|one_task_|now_action|place_keep|place_redo|cursor_resume|pointer_cancel|loop_task_list|clear_then_fill_|clear_cancelled|ward_clear_open|place_xor|station_route_from_map|station_grasp_like_guide|location|place_mixed|place_side_clear|place_xor_plan|place_xor_gate|place_xor_miss|place_xor_violation)/;
+    var _PIN = /^(select_in_view|toggle_late_ok|ward_pace|fill_pause|fill_resume|station_select_ok|station_per_line_ok|move_target_gone|station_line_text_skip|press_ok_|press_ng_|press_sum|search_press_ok|search_customer_grasp_|reset_press_|station_go_stuck|station_select_budget_|station_confirm_partial|station_select_timeout_partial|station_timeout_keep_search|ward_timeout_partial|ward_timeout_keep_search|press_stuck_after|confirm_effect_|area_open_ok|area_open_fail|area_open_late_skip|go_press_|confirm_press_fail|cond_effect_|cond_pick_|motion_stats|learn_reflect_|learn_warm|learn_reflect_gate|learn_flow_reflect_|fill_start|fill_begin|btn_understand|switch_grasp|page_ver|flow_done_|flow_gap_|flow_understand|now_customer|next_customer_grasp|next_move_grasp|loop_phase_grasp|loop_who_grasp|loop_task_list|loop_advance|cond_one_|task_now|task_done|task_next|guide_task_link|task_transition_grasp|task_transition_gate|task_api_refresh|screen_poll_|screen_task_grasp|stuck_shot_req|stuck_best_act|stuck_recover_retry|timeout_bridge_|clear_watch_|clear_stuck_timeout|silence_watch_|silence_stuck_|silence_task_advance|silence_flush|stale_grasp_drop|foundation_gate|foundation_aim_warm|score_gate|strengthen_loop|strengthen_aim_rewarm|flow_subdivide_|search_results_ready|search_press_wait_results|search_press_baseline|page_display_|page_displayed_|page_nav_|next_move_premature_block|clear_method_api_|clear_method_ledger|clear_method_ok|clear_method_gap|flow_map_ledger|flow_subdivide_|flow_atom_|clear_method_|line_station_map|learn_refresh_res|learn_screen_late|learn_screen_kept|stale_pending_reset|station_line_wait|station_line_repress|station_line_stuck|station_clear_before_ward|station_clear_confirm_before_ward|station_name_absent|ward_clear_before_station|ward_clear_open_retry|ward_clear_hidden_left|station_go_stuck|station_select_budget_|station_confirm_partial|station_select_timeout_partial|open_field_retry|open_field_timeout|station_clear_retry|station_clear_open_retry|ward_clear_retry|press_hidden_scroll|move_retry|press_no_arrive|press_no_cursor_ui|aim_hit_fix|search_wait_view|leftover_|post_send_clear|playbook_|hidden_press|clear_stage|clear_retry_press|sel_one_press|search_cursor|search_armed|guide_phase_|guide_clear_|flow_series_|guide_phase_one|guide_phase_ok|guide_phase_after_search|guide_detail_ledger|modal_confirm|confirm_press_ok|cursor_one|cursor_two|cursor_old|fallback_|area_all_done|ward_detail_skip|ward_btn_y_|walk_seal_|pet_panel_confirm|conditions_ready|next_step|ward_clear_one|ward_hidden_diag|clear_one|clear_field|station_clear_one|line_clear_one|leftover_soft_|clear_done|one_task_|now_action|place_keep|place_redo|cursor_resume|pointer_cancel|loop_task_list|clear_then_fill_|clear_cancelled|ward_clear_open|place_xor|station_route_from_map|station_grasp_like_guide|location|place_mixed|place_side_clear|place_xor_plan|place_xor_gate|place_xor_miss|place_xor_violation)/;
     try {
       while (_audit.steps.length > 100) {
         var _dropAt = -1;
@@ -10776,7 +10846,18 @@ function _guideLikeAreaSkip(why) {
     // もう1回だけ（理解できていない＝効いていない）
     try {
       var hit = _labelForCheckbox(cb) || cb;
-      if (typeof simulateClick === "function") simulateClick(hit);
+      /**
+       * ★ 2.8.367: 押し直しも直押しせず、カーソルを動かしてから押す。
+       */
+      if (typeof _humanPointerClick === "function") {
+        _humanPointerClick(hit, function () {
+          try {
+            if (typeof simulateClick === "function") simulateClick(hit);
+            else if (hit && hit.click) hit.click();
+            else cb.click();
+          } catch (_) {}
+        });
+      } else if (typeof simulateClick === "function") simulateClick(hit);
       else if (hit && hit.click) hit.click();
       else cb.click();
     } catch (_) {}
@@ -11043,10 +11124,13 @@ function _guideLikeAreaSkip(why) {
   /**
    * 駅名の照合（2026-12-07 竹内さん「大阪駅なのに大阪上本町・大阪狭山市に反応」）:
    *   旧: 前方一致双方向 → want「大阪」が「大阪上本町」「大阪狭山市」「大阪梅田」に全部当たる。
-   *   新: 駅を外したあとの**完全一致だけ**（「大阪駅」↔「大阪」）。ハブ展開（梅田→大阪梅田・大阪）は
+   *   新: 駅を外したあとの**完全一致**（「大阪駅」↔「大阪」）。ハブ展開（梅田→大阪梅田・大阪）は
    *     呼び出し側が駅名を列挙する側の仕事で、短い駅名の前方一致では拾わない。
+   * ★ 2026-12-15: 完全一致で当たらない時だけ案内と同じ読み替え（我孫子⇔あびこ）。
+   *   地図・条件は「我孫子」、リアプロ御堂筋の札は「あびこ」。案内（matchStations）は表を持っていたが
+   *   自動の _stationNameMatch が完全一致だけだった → 駅モーダル選択失敗。
    */
-  /** 駅名の照らし（realpro-guide-plan stationKey と同形・完全一致のみ。ヶ/ケ・9丁目/九丁目は吸収） */
+  /** 駅名の照らし（realpro-guide-plan stationKey と同形＋読み替え。ヶ/ケ・9丁目/九丁目は吸収） */
   function _stationNameMatch(ptxt, clean) {
     var key = function (n) {
       return String(n == null ? "" : n)
@@ -11060,7 +11144,25 @@ function _guideLikeAreaSkip(why) {
     var t = key(ptxt);
     var c = key(clean);
     if (!t || !c) return false;
-    return t === c;
+    if (t === c) return true;
+    // 正本: realpro-guide-plan STATION_NAME_ALIASES。手順表が無い時用の同じ表（試験・注入遅れ）
+    var ALIAS = {
+      "我孫子": ["あびこ"], "あびこ": ["我孫子"],
+      "石橋阪大前": ["石橋"], "石橋": ["石橋阪大前"],
+      "なんば": ["難波"], "難波": ["なんば"],
+      "大阪阿部野橋": ["阿部野橋"], "阿部野橋": ["大阪阿部野橋"],
+      "三ノ宮": ["三宮"], "三宮": ["三ノ宮"],
+      "恵比須町": ["恵美須町"], "恵美須町": ["恵比須町"],
+    };
+    try {
+      var Plan = (typeof window !== "undefined" && window.AxlxRealproGuidePlan) || null;
+      if (Plan && Plan.STATION_NAME_ALIASES) ALIAS = Plan.STATION_NAME_ALIASES;
+    } catch (_) {}
+    var alts = ALIAS[c] || [];
+    for (var i = 0; i < alts.length; i++) if (t === key(alts[i])) return true;
+    alts = ALIAS[t] || [];
+    for (var j = 0; j < alts.length; j++) if (c === key(alts[j])) return true;
+    return false;
   }
   /** want 駅名に当たる label.one_station（または station_id[]）の本数＝沿線ごとの候補 */
   function _countWantStationTargets(names, cond, domOnly) {
@@ -12091,7 +12193,10 @@ function _guideLikeAreaSkip(why) {
     var b = (typeof before === "number" && isFinite(before)) ? before : null;
     var n = (typeof now === "number" && isFinite(now)) ? now : null;
     if (b == null || n == null) return { verified: true, known: false, up: false, before: b, now: n };
-    return { verified: n > b, known: true, up: n > b, before: b, now: n };
+    // ★ 2.8.342: 増えた＝解除の証拠。0戸も解除（絞り1件→リセット後0戸で n>b にならない取りこぼしを止める）
+    var up = n > b;
+    var clearedToZero = n === 0;
+    return { verified: up || clearedToZero, known: true, up: up, clearedToZero: clearedToZero, before: b, now: n };
   }
   /**
    * ★ 2.8.291 リセットを押す点。中心は人の癖、毎回ボタンの面の上でずらす。
@@ -14476,7 +14581,6 @@ function _guideLikeAreaSkip(why) {
         _auditStepP('go_estate', (String(btn.textContent || '').replace(/\s+/g, '') || '(文字なし)').slice(0, 20) + ' / ' + String(target.tagName || '').toLowerCase());
         // 人の形（カーソルが動いてから押す）
         try {
-          var P = window.AxlxPointerUi;
           var fire = function () {
             // 押す手段を順に試す（リンクなら href 移動も）
             try { target.click(); } catch (_) {}
@@ -14493,8 +14597,15 @@ function _guideLikeAreaSkip(why) {
               } catch (_) {}
             }, 2500);
           };
-          if (P && P.moveToEl) { P.ensure(); P.moveToEl(target).then(function () { if (P.tap) P.tap(); fire(); }, fire); }
-          else fire();
+          /** ★ 2.8.367: 住居検索も他と同じくカーソル→ためらい→押す */
+          if (typeof _humanPointerClick === "function") {
+            _humanPointerClick(target, fire);
+          } else {
+            var P = window.AxlxPointerUi;
+            if (P && P.humanPress) { P.humanPress(target, fire); }
+            else if (P && P.moveToEl) { P.ensure(); P.moveToEl(target).then(function () { if (P.tap) P.tap(); fire(); }, fire); }
+            else fire();
+          }
         } catch (_) { try { btn.click(); } catch (__) {} }
       }
       setTimeout(poll, _pd(500));
@@ -16663,19 +16774,41 @@ function _guideLikeAreaSkip(why) {
               try { if (_audit) _auditStepP("area_all_done", (why || "所在地") + " → 全部押したあと次へ（試行" + tries + "）"); } catch (_) {}
               // ★ 2026-11-22: 確定してリストへ→閉じた把握 → 入れた1つずつ → after_area
               // ★ 2.8.328: 閉じたのを見てから（閉じなければ押し直し1回→止める）
-              _confirmEffectThen("area", function () {
-              _guideLikeAfterConfirmCheck("area", cond, function () {
-                _guideLikePhaseCheck("after_area", cond, function (r) {
-                  if (r && r.fatal) {
+              function _goBasicAfterArea(r) {
+                if (r && r.fatal) {
+                  var wKeep = 0;
+                  try { wKeep = document.querySelectorAll('input[name="city_code[]"]:checked').length; } catch (_) { wKeep = 0; }
+                  if (wKeep >= 1 && /タイムアウト/.test(String(why || ""))) {
+                    try { if (_audit) _auditStepP("ward_timeout_keep_search", "区" + wKeep + "残→検索へ " + String(why || "").slice(0, 24)); } catch (_) {}
+                  } else {
                     var em = "手順表×画面: 地域入れた後も区0（全件検索防止のため中止）";
                     try { if (_audit) _auditStepP("guide_phase_block", "after_area 区0"); } catch (_) {}
                     showWarnToast(em);
                     notifyDone(em);
                     return;
                   }
-                  _runDeferredBasicThenSearch(why);
-                });
+                }
+                _runDeferredBasicThenSearch(why);
+              }
+              _confirmEffectThen("area", function () {
+              _guideLikeAfterConfirmCheck("area", cond, function () {
+                _guideLikePhaseCheck("after_area", cond, _goBasicAfterArea);
               });
+              }, function (emArea) {
+                var wN = 0;
+                try { wN = document.querySelectorAll('input[name="city_code[]"]:checked').length; } catch (_) { wN = 0; }
+                if (wN >= 1 && /タイムアウト/.test(String(why || ""))) {
+                  try { if (_audit) _auditStepP("confirm_effect_partial_continue", "区" + wN + "・小窓残りでも検索へ " + String(emArea || "").slice(0, 40)); } catch (_) {}
+                  try { closeAreaModal(); } catch (_) {}
+                  whenClickQueueIdle(function () {
+                    _guideLikeAfterConfirmCheck("area", cond, function () {
+                      _guideLikePhaseCheck("after_area", cond, _goBasicAfterArea);
+                    });
+                  });
+                  return;
+                }
+                try { showWarnToast(emArea); } catch (_) {}
+                notifyDone(emArea);
               });
             }
             setTimeout(waitModalGone, 350 + Math.floor(Math.random() * 250));
@@ -17198,16 +17331,40 @@ function _guideLikeAreaSkip(why) {
                 var _wardOverSoft = n >= MAX_RETRY || elapsed > MAX_MS;
                 var _wardGiveUp = elapsed > WARD_HARD_MS || (Date.now() - _wardGainAt) > WARD_NO_GAIN_MS;
                 if (isClickQueueBusy()) {
-                  if (_wardGiveUp) {
-                    var msg0 = '地域がそろいません（欲しい' + want.length + '区・入った' + chk.checked.length + '区・足りない' + chk.missing.length + '・押す列が' + Math.round(elapsed / 1000) + '秒たっても終わらない・retry=' + n + ' MAX_RETRY=' + MAX_RETRY + ' MAX_MS=' + MAX_MS + '）';
-                    _auditStepP('ward_verify_fail', msg0 + ' 入った:[' + chk.checked.join(',') + '] 足りない:[' + chk.missing.join(',') + ']');
-                    _basicsThenAbort('AXLX_AREA_MISMATCH: ' + msg0, 'ward_queue_timeout');
+                if (_wardGiveUp) {
+                  if (chk.checked.length >= 1) {
+                    try { _auditStepP("ward_timeout_partial", "区タイムアウト・入った" + chk.checked.length + "区で確定→検索へ"); } catch (_) {}
+                    try { clearClickQueue(); } catch (_) {}
+                    whenClickQueueIdle(function () {
+                      waitForClick(closeAreaModal, function () {
+                        _afterAreaAllPressedThenNext("区タイムアウト部分確定");
+                      }, 20, 500, 500, function () {
+                        _afterAreaAllPressedThenNext("区タイムアウト閉じられず");
+                      });
+                    }, 40);
                     return;
                   }
+                  var msg0 = '地域がそろいません（欲しい' + want.length + '区・入った' + chk.checked.length + '区・足りない' + chk.missing.length + '・押す列が' + Math.round(elapsed / 1000) + '秒たっても終わらない・retry=' + n + ' MAX_RETRY=' + MAX_RETRY + ' MAX_MS=' + MAX_MS + '）';
+                  _auditStepP('ward_verify_fail', msg0 + ' 入った:[' + chk.checked.join(',') + '] 足りない:[' + chk.missing.join(',') + ']');
+                  _basicsThenAbort('AXLX_AREA_MISMATCH: ' + msg0, 'ward_queue_timeout');
+                  return;
+                }
                   whenClickQueueIdle(function () { setTimeout(function () { _verifyThenConfirm(n); }, _ln(110, 0.4, 60, 240)); }, 40);
                   return;
                 }
                 if (_wardGiveUp) {
+                  if (chk.checked.length >= 1) {
+                    try { _auditStepP("ward_timeout_partial", "区タイムアウト・入った" + chk.checked.length + "区で確定→検索へ"); } catch (_) {}
+                    try { clearClickQueue(); } catch (_) {}
+                    whenClickQueueIdle(function () {
+                      waitForClick(closeAreaModal, function () {
+                        _afterAreaAllPressedThenNext("区タイムアウト部分確定");
+                      }, 20, 500, 500, function () {
+                        _afterAreaAllPressedThenNext("区タイムアウト閉じられず");
+                      });
+                    }, 40);
+                    return;
+                  }
                   var msg = '地域がそろいません（欲しい' + want.length + '区・入った' + chk.checked.length + '区・足りない' + chk.missing.length + '・' + Math.round(elapsed / 1000) + '秒待った・retry=' + n + ' MAX_RETRY=' + MAX_RETRY + ' MAX_MS=' + MAX_MS + '）';
                   _auditStepP('ward_verify_fail', msg + ' 入った:[' + chk.checked.join(',') + '] 足りない:[' + chk.missing.join(',') + ']');
                   console.warn('[AX] ' + msg + ' → 基本条件は入れてから中止（検索はしない）');
@@ -17556,7 +17713,12 @@ function _guideLikeAreaSkip(why) {
         var _wantOkC = _uConf ? _uConf.wantOk : 0;
         var _wantN = (cond.station_names || []).length;
         try { _wantN -= _stationNamesAbsentStable(cond.station_names).length; } catch (_) {}
-        if (_wantOkC < 1 || (_wantN > 0 && _wantOkC < _wantN)) {
+        // ★ 2.8.353: 3分予算切れ＋1駅以上選済み → 未揃いでも確定してよい（探し続けない）
+        // ★ 2.8.371: 打ち切り判定の駅数と確定門の wantOk がずれると、選べたのに確定できず検索まで行かない
+        var _partialN = _wantOkC;
+        try { if (_partialN < 1) _partialN = _stationSelectPartialCount(cond.station_names); } catch (_) {}
+        var _partialOk = !!(window.__axlxStationPartialConfirm && _partialN >= 1);
+        if (!_partialOk && (_wantOkC < 1 || (_wantN > 0 && _wantOkC < _wantN))) {
           try {
             if (_audit) {
               _auditStepP(
@@ -17577,6 +17739,11 @@ function _guideLikeAreaSkip(why) {
           } catch (_) {}
           return false;
         }
+        if (_partialOk) {
+          try {
+            if (_audit) _auditStepP("station_confirm_partial", "3分予算・選べた駅で確定 want済=" + _wantOkC + "/" + _wantN + " 部分=" + _partialN);
+          } catch (_) {}
+        }
       }
       if (_pressConfirmListLikeHuman("駅モーダル確定")) return true;
       var d = document.querySelector('div.this_window_close');
@@ -17589,21 +17756,49 @@ function _guideLikeAreaSkip(why) {
     }
     /** 駅モーダル閉じたあと: 確定閉じ把握 → 入れた1つずつ → after_station → 条件 → 検索 */
     function _afterStationThenBasicSearch(why) {
+      try {
+        if (_stationSelectBudgetExpired() || window.__axlxStationPartialConfirm) {
+          try { clearClickQueue(); } catch (_) {}
+        }
+      } catch (_) {}
       whenClickQueueIdle(function () {
         // ★ 2.8.328: 確定が効いた（駅の小窓が閉じた）のを見てから（閉じなければ押し直し1回→止める）
-        _confirmEffectThen("station", function () {
-        _guideLikeAfterConfirmCheck("station", cond, function () {
-          _guideLikePhaseCheck("after_station", cond, function (r) {
-            if (r && r.fatal) {
+        function _goBasicAfterStation(r) {
+          if (r && r.fatal) {
+            var stKeep = 0;
+            try { stKeep = document.querySelectorAll('input[name="station_id[]"]:checked').length; } catch (_) { stKeep = 0; }
+            if (stKeep >= 1 && (window.__axlxStationPartialConfirm || _stationSelectBudgetExpired())) {
+              try { if (_audit) _auditStepP("station_timeout_keep_search", "駅" + stKeep + "残→検索へ " + String(why || "").slice(0, 24)); } catch (_) {}
+            } else {
               var em = "手順表×画面: 駅入れた後も駅0（全件検索防止のため中止）";
               try { if (_audit) _auditStepP("guide_phase_block", "after_station 駅0"); } catch (_) {}
               showWarnToast(em);
               notifyDone(em);
               return;
             }
-            _runDeferredBasicThenSearch(why || "駅確定後");
-          });
+          }
+          _runDeferredBasicThenSearch(why || "駅確定後");
+        }
+        _confirmEffectThen("station", function () {
+        _guideLikeAfterConfirmCheck("station", cond, function () {
+          _guideLikePhaseCheck("after_station", cond, _goBasicAfterStation);
         });
+        }, function (em) {
+          var stN = 0;
+          try { stN = document.querySelectorAll('input[name="station_id[]"]:checked').length; } catch (_) { stN = 0; }
+          // ★ 2.8.371: 駅を入れている途中のタイムアウトで小窓が残っても、駅が1つ以上あれば検索まで進める
+          if (stN >= 1) {
+            try { if (_audit) _auditStepP("confirm_effect_partial_continue", "駅" + stN + "・小窓残りでも検索へ " + String(em || "").slice(0, 40)); } catch (_) {}
+            try { closeStationModal(); } catch (_) {}
+            whenClickQueueIdle(function () {
+              _guideLikeAfterConfirmCheck("station", cond, function () {
+                _guideLikePhaseCheck("after_station", cond, _goBasicAfterStation);
+              });
+            });
+            return;
+          }
+          try { showWarnToast(em); } catch (_) {}
+          notifyDone(em);
         });
       });
     }
@@ -17639,6 +17834,7 @@ function _guideLikeAreaSkip(why) {
         _auditStepP('station_modal_fail_diag', JSON.stringify(_diag).slice(0, 500));
       } catch (_) {}
       _auditStepP('station_modal_fail', msg);
+      try { _clearStationSelectBudget("modal_fail"); } catch (_) {}
       showWarnToast(errMsg);
       try { closeStationModal(); } catch (e) { /* ignore */ }
       notifyDone(errMsg);
@@ -17702,6 +17898,8 @@ function _guideLikeAreaSkip(why) {
          *   → 学習で「駅の手順」を学べるように、開いた事を残す。
          */
         try { _auditStepP('station', '沿線・駅絞り込みを開く'); } catch (_) {}
+        // ★ 2.8.353: 沿線・駅を開いた時点から3分の壁時計（探し続けを止める）
+        try { _armStationSelectBudget("station_open"); } catch (_) {}
         // STEP B: 路線ボタン（label.one_line）が描画されたらクリック
         var stationPageDirect = false;
         // 2026-11-11: 「駅の設定へ進む」を押した印（押し直さない・押し終わるまで次へ進まない）
@@ -18143,7 +18341,26 @@ function _guideLikeAreaSkip(why) {
                      * ★ 2026-11-17 竹内さん「沿線押しと駅選択の理解」:
                      *   沿線画面のまま駅を選ぼうとしない。場面が line_list なら先に駅へ進む。
                      *   駅が揃うまで確定しない（wantOk は form で数える）。
+                     * ★ 2.8.353: 3分予算切れ＋1駅以上 → 選べた分で確定へ（探し続けない）
                      */
+                    try { _armStationSelectBudget("step_d"); } catch (_) {}
+                    if (_stationSelectBudgetExpired()) {
+                      var _budN = _stationSelectPartialCount(cond.station_names);
+                      if (_budN >= 1) {
+                        try { window.__axlxStationPartialConfirm = true; } catch (_) {}
+                        try {
+                          showWarnToast("駅選択が3分超→選べた" + _budN + "駅で確定");
+                          if (_audit) _auditStepP("station_select_budget_partial", "3分超 want済=" + _budN + "→選べた駅で確定");
+                        } catch (_) {}
+                        return true;
+                      }
+                      try {
+                        if (_audit && !window.__axlxStationBudgetEmptyLogged) {
+                          window.__axlxStationBudgetEmptyLogged = true;
+                          _auditStepP("station_select_budget_empty", "3分超・駅0→まだ探す／上限で中止");
+                        }
+                      } catch (_) {}
+                    }
                     try {
                       var _uD = _understandStationScene(cond);
                       if (_uD.phase === "need_line_select" || (_uD.formLn < 1 && hasRoutes)) {
@@ -18157,6 +18374,7 @@ function _guideLikeAreaSkip(why) {
                       var _uDNeed = (_uD.wantTargets > 0 ? _uD.wantTargets : _uD.wantStN);
                       if (_uD.phase === "need_confirm" && _uD.wantOk >= _uDNeed && _uDNeed > 0) {
                         if (_audit) _auditStepP("station_select_ok", "want済=" + _uD.wantOk + "/" + _uDNeed + "（名" + _uD.wantStN + "）→確定へ");
+                        try { _clearStationSelectBudget("all_matched"); } catch (_) {}
                         return true;
                       }
                     } catch (_) {}
@@ -18346,7 +18564,24 @@ function _guideLikeAreaSkip(why) {
                     });
                   },
                   _modalTry(), _modalRetryMs(), (600 + Math.floor(Math.random() * 700)),
-                  function() { fallbackSearchWithoutStation('指定の駅が選択できませんでした。\n駅: ' + stNamesStr); }
+                  function() {
+                    // ★ 2.8.353: 試行上限でも1駅以上選えていれば中止せず選べた駅で確定
+                    var _failN = _stationSelectPartialCount(cond.station_names);
+                    if (_failN >= 1 || window.__axlxStationPartialConfirm) {
+                      try { window.__axlxStationPartialConfirm = true; } catch (_) {}
+                      try {
+                        showWarnToast("駅選択タイムアウト→選べた" + _failN + "駅で確定");
+                        if (_audit) _auditStepP("station_select_timeout_partial", "上限・want済=" + _failN + "→確定へ");
+                      } catch (_) {}
+                      waitForClick(closeStationModal, function () {
+                        _afterStationThenBasicSearch("駅タイムアウト部分確定");
+                      }, 20, 500, (500 + Math.floor(Math.random() * 500)), function () {
+                        _afterStationThenBasicSearch("駅タイムアウト閉じられず");
+                      });
+                      return;
+                    }
+                    fallbackSearchWithoutStation('指定の駅が選択できませんでした。\n駅: ' + stNamesStr);
+                  }
                 );
               },
               _modalTry(), _modalRetryMs(), (600 + Math.floor(Math.random() * 700)),

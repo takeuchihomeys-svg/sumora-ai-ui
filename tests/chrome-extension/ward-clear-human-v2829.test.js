@@ -57,7 +57,8 @@ ok("同じページ内の前客の名前も台帳に足す", /_addNm\("区", _ax
 
 // 「次」: カーソルで1回だけ
 const nx = body(bd, "clickNextPageBtn");
-ok("「次」はカーソルを動かしてから押す", /P\.moveToEl\(el\)/.test(nx));
+// 2.8.366: 「次」のカーソル移動は _humanPressEl（moveToEl→ためらい→tap→押す）に寄せた
+ok("「次」はカーソルを動かしてから押す", /P\.moveToEl\(el\)/.test(nx) || (/_humanPressEl\(el, function \(done\) \{\s*_pressOnce\(\);/.test(nx) && /function _humanPressEl\([\s\S]{0,3000}P\.moveToEl\(el\)/.test(bd)));
 ok("「次」の onclick 直実行は頁が変わらない時だけ（同時3回押しをやめる）", /_tryFallback\(0\)/.test(nx) && /if \(_moved\(\)\) return;/.test(nx));
 ok("頁送りの確かめ待ちを延ばした", /_verifyNextPage\(_urlBefore, 14000\)/.test(bd));
 

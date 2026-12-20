@@ -46,6 +46,28 @@
   function fillAfter(text, afterName) {
     return String(text || "").split("{after}").join(afterName || "次のお客さん");
   }
+  /** ★ 2.8.372: 直前の検索を枠に出す（第1希望／第2希望と、その前に何を検索したか） */
+  function lastSearchLine(ls) {
+    if (!ls || typeof ls !== "object") return "";
+    var name = nm(ls.name);
+    var tier = String(ls.tier || "").trim().slice(0, 8);
+    var summary = String(ls.summary || "").trim().slice(0, 60);
+    var bits = ["直前の検索:" + (name || "不明")];
+    bits.push(tier || "希望段なし");
+    if (summary) bits.push(summary);
+    if (ls.count != null && isFinite(Number(ls.count))) bits.push(String(Math.max(0, Math.floor(Number(ls.count)))) + "件");
+    return bits.join("／");
+  }
+  function sameCustomerWhy(cur, tier, resetPos, ls) {
+    if (resetPos !== "pre_fill" || !cur || !ls) return "";
+    if (nm(ls.name) !== cur) return "";
+    if (tier === "第2希望") return "同じお客さんの第2希望";
+    var prevTier = String(ls.tier || "").trim();
+    if (prevTier === "第1希望" || prevTier === "第2希望") {
+      return "前回と同じお客さんの" + prevTier + "の入れ直し（第2希望の切り替えではない）";
+    }
+    return "前回と同じお客さんの入れ直し";
+  }
   function playbookAction(a) {
     var t = String(a || "");
     if (/^[a-z][a-z_]*$/.test(t)) return RAW_PHASE_JA[t] || "";
@@ -115,12 +137,21 @@
         }
       }
     }
+    // ★ 2.8.372: つかみに直前の検索と、同じ客が続く理由（第2希望／入れ直し）を残す
+    var prevLine = lastSearchLine(g.lastSearch);
+    var whySame = resetting ? sameCustomerWhy(cur, tier, g.resetPos, g.lastSearch) : "";
+    if (whySame) next += (next ? "／" : "") + whySame;
+    if (prevLine) next += (next ? "／" : "") + prevLine;
+    else if (resetting) next += (next ? "／" : "") + "直前の検索:未把握";
+    var lsName = g.lastSearch && typeof g.lastSearch === "object" ? nm(g.lastSearch.name) : "";
+    var lsTier = g.lastSearch && typeof g.lastSearch === "object" ? String(g.lastSearch.tier || "").trim().slice(0, 8) : "";
     var grasp =
       "一括" + total + "人" + (graspOk ? " ✓把握" : " ✗未把握") +
       (cur ? "／いま" + cur.replace(/さん$/, "") : "") +
       (act ? "／行" + act.slice(0, 10) : "") +
       (nxt ? "／次" + nxt.replace(/さん$/, "") : index >= total && index > 0 ? "／次なし" : "") +
-      (move ? "／動" + fillAfter(move, afterName).slice(0, 12) : "");
+      (move ? "／動" + fillAfter(move, afterName).slice(0, 12) : "") +
+      (lsName ? "／直前" + lsName.replace(/さん$/, "") + (lsTier || "") : "");
     return { now: now, next: next, grasp: grasp, graspOk: graspOk };
   }
   function bulkGraspFromQueue(names, index0, waitingFor, nextMove, currentAction, taskNow) {
@@ -145,7 +176,7 @@
       taskNow: taskNow || null,
     };
   }
-  var api = { formatBulkPanelGrasp: formatBulkPanelGrasp, bulkGraspFromQueue: bulkGraspFromQueue, PANEL_PHASE_WORDS: PANEL_PHASE_WORDS, resetAfterName: resetAfterName, fillAfter: fillAfter };
+  var api = { formatBulkPanelGrasp: formatBulkPanelGrasp, bulkGraspFromQueue: bulkGraspFromQueue, PANEL_PHASE_WORDS: PANEL_PHASE_WORDS, resetAfterName: resetAfterName, fillAfter: fillAfter, lastSearchLine: lastSearchLine };
   if (typeof self !== "undefined") self.AxlxBulkPanelGrasp = api;
   if (typeof window !== "undefined") window.AxlxBulkPanelGrasp = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

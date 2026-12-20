@@ -37,7 +37,12 @@ ok("「検索条件を表示」は1か所・4秒に1回・カーソル経由", /
 ok("content.js はページ側へ頼む（カーソル無しで押さない）", /from: "axlx-press-show-sidebar"/.test(ct) && /data-axlx-ps/.test(ct));
 // 退役（段階1・2026-11-27）: 1つずつ外しを廃止したため確認対象外 — 次のお客さんの前の片付けは、見えない場所の欄を直接外さない
 // 退役（段階1・2026-11-27）: 1つずつ外しを廃止したため確認対象外 — label で外した後すぐ input を押し直さない
-ok("次ページ・並べ替えは着いてから少し間を置いて押す", (bd.match(/着いてすぐ押さない/g) || []).length >= 2);
+// 2.8.366: 次へ・ページャーは _humanPressEl（着いてから狙う間 90〜350ms の後に押す）。並べ替えは moveToElRetry の後に間を置く
+ok("次ページ・並べ替えは着いてから少し間を置いて押す",
+  (bd.match(/着いてすぐ押さない/g) || []).length >= 2
+  || (/function _humanPressEl\([\s\S]{0,2200}var gap = 90 \+ Math\.floor\(Math\.random\(\) \* 260\);/.test(bd)
+    && (bd.match(/2\.8\.366: (次へも|ページャーも) _humanPressEl/g) || []).length >= 2
+    && /moveToElRetry\(el, function \(moved\) \{[\s\S]{0,500}setTimeout\(go, 180 \+ Math\.floor\(Math\.random\(\) \* 420\)\)/.test(bd)));
 
 // カーソルの通り道で行・部屋メニューに mousemove を投げない
 const mv = new Function("return " + body(pu, "_moveEvTarget"))();

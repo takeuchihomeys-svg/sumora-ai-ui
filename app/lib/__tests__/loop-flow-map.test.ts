@@ -13,7 +13,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  LOOP_FLOW_NODES, LOOP_INTERRUPTS, checkFlowMap, checkInterrupts, checkListPlaybookStrength, renderListPressSteps,
+  LOOP_FLOW_NODES, LOOP_INTERRUPTS, LOOP_WAITS, checkFlowMap, checkInterrupts, checkListPlaybookStrength, renderListPressSteps,
   branchesOf, canReach, flowNode, type FlowNode, type FlowInterrupt,
 } from "../loop-flow-map";
 import { PLAYBOOK_LIST_AD_SORT_STEPS } from "../action-playbook";
@@ -34,7 +34,7 @@ console.log("■ 1. 地図の形");
   ok("今の地図に形の問題が無い", p.length === 0, p.join(" / "));
   const press = flowNode("list_press")!;
   const brs = branchesOf("list_press");
-  ok("印刷用PDFを押す手に分かれ道が3つぶら下がる（全部送付済み→次へ／次頁も・最後まで／0件）", brs.length === 3 && press.kind === "step");
+  ok("印刷用PDFを押す手に分かれ道が4つぶら下がる（全部送付済み→次へ／次頁も・最後まで／0件／取得なしタイムアウト）", brs.length === 4 && press.kind === "step");
   ok("分かれ道は全部 branch で、条件（when）を持つ", LOOP_FLOW_NODES.filter((n) => n.kind === "branch").every((b) => !!b.when));
   ok("客完了（join）は1つだけ", LOOP_FLOW_NODES.filter((n) => n.kind === "join").length === 1);
   ok("最初の手は リセット前の見え方の確認（reset_front）", LOOP_FLOW_NODES.find((n) => n.kind === "step")?.id === "reset_front");
@@ -48,6 +48,11 @@ console.log("■ 2. 合流とリセットの戻り（リセットからの流れ
   ok("客完了の次はリセット前の確認（reset_front）→ リセット", flowNode("customer_done")!.next.join() === "reset_front" && flowNode("reset_front")!.next.join() === "reset");
   ok("リセットから 客完了 に着ける（1人ぶんが終わる）", canReach("reset", "customer_done"));
   ok("0件の分かれ道はリセットを通らず次の客へ飛ばない（客完了を通る）", flowNode("b_zero")!.next.join() === "customer_done");
+  ok("取得なしタイムアウトも客完了に合流する", flowNode("b_zero_acquire")!.next.join() === "customer_done");
+  ok("0件把握の when に0棟だけ・確認済未armed・early_rows0がある",
+    /0棟/.test(flowNode("b_zero")!.when || "") && /確認済未armed/.test(flowNode("b_zero")!.when || "") && /early_rows0/.test(flowNode("b_zero")!.when || ""));
+  ok("取得待ちの when に60〜75秒・acquire_after_searchがある",
+    /60〜75秒/.test(flowNode("b_zero_acquire")!.when || "") && /acquire_after_search/.test(flowNode("b_zero_acquire")!.when || ""));
 }
 
 console.log("■ 3. 失敗の道（リセットが押せない・読み直せない）");
@@ -112,10 +117,14 @@ console.log("■ 6. 手順書の一覧の手は地図から作られる・分か
   const tail = PLAYBOOK_LIST_AD_SORT_STEPS.slice(3);
   ok("④から先が地図の描き出しと同じ（手で書き足していない）", JSON.stringify(tail) === JSON.stringify(renderListPressSteps()), tail.join(" | ").slice(0, 120));
   ok("①②③は並べ替えの手のまま", /^①/.test(PLAYBOOK_LIST_AD_SORT_STEPS[0]) && /^②/.test(PLAYBOOK_LIST_AD_SORT_STEPS[1]) && /^③/.test(PLAYBOOK_LIST_AD_SORT_STEPS[2]));
-  ok("④が「④の1〜3は場合分け・順に行う手ではない」と言う", /^④[^\n]*④の1〜3[^\n]*順に行う手ではない/.test(tail[0]), tail[0]);
-  ok("分かれ道は「④の1」「④の2」「④の3」で、④の場合分けと書く", [1, 2, 3].every((k) => tail[k]?.startsWith(`④の${k}（④の場合分け）`)));
-  ok("通し番号は ④ と ⑤ だけ（⑥⑦⑧が無い・分かれ道に通し番号が付かない）", !/[⑥⑦⑧⑨]/.test(tail.join("")) && /^⑤客完了/.test(tail[4] || ""));
-  ok("⑤ は ④で送り終えた・④の1〜3のどれでもリセット、と言う（第2希望があれば同じ流れでもう1回）", /^⑤客完了（④で送り終えた・④の1〜3のどれでも）→送付が終わった合図のあと20秒あけてから、リセットを押す。リセットからの流れは同じ/.test(tail[4] || "") && /第2希望/.test(tail[4] || ""));
+  ok("④が「④の1〜4は場合分け・順に行う手ではない」と言う", /^④[^\n]*④の1〜4[^\n]*順に行う手ではない/.test(tail[0]), tail[0]);
+  ok("分かれ道は「④の1」〜「④の4」で、④の場合分けと書く", [1, 2, 3, 4].every((k) => tail[k]?.startsWith(`④の${k}（④の場合分け）`)));
+  ok("通し番号は ④ と ⑤ だけ（⑥⑦⑧が無い・分かれ道に通し番号が付かない）", !/[⑥⑦⑧⑨]/.test(tail.join("")) && /^⑤客完了/.test(tail[5] || ""));
+  ok("⑤ は ④で送り終えた・④の1〜4のどれでもリセット、と言う（第2希望があれば同じ流れでもう1回）", /^⑤客完了（④で送り終えた・④の1〜4のどれでも）→送付が終わった合図のあと20秒あけてから、リセットを押す。リセットからの流れは同じ/.test(tail[5] || "") && /第2希望/.test(tail[5] || ""));
+  ok("④の3は0件把握、④の4は取得なしタイムアウト",
+    /0件/.test(tail[3] || "") && /acquire_timeout_no_rows|物件取得が始まらない/.test(tail[4] || ""));
+  ok("LOOP_WAITS に acquire_after_search（60〜75秒）がある",
+    LOOP_WAITS.some((w) => w.id === "acquire_after_search" && w.minMs === 60000 && w.maxMs === 75000));
   const strong = checkListPlaybookStrength(PLAYBOOK_LIST_AD_SORT_STEPS);
   ok("③④は地図の完了の文をそのまま載せている", strong.length === 0, strong.join(" / "));
   const stripped = PLAYBOOK_LIST_AD_SORT_STEPS.map((s) => s.startsWith("③") ? s.replace(flowNode("sort")!.playbook || "___", "") : s);
@@ -128,7 +137,7 @@ console.log("■ 6. 手順書の一覧の手は地図から作られる・分か
     next: ["customer_done"], evidence: { file: "bulk-dl.js", token: "_sendBatchDone" }, audit: ["dl:zero_count0_finish"],
   });
   const r = renderListPressSteps(m);
-  ok("分かれ道を1つ足すと「④の1〜4」「④の4」になり、通し番号は⑤のまま", /④の1〜4/.test(r[0]) && r[4]?.startsWith("④の4（④の場合分け）") && /^⑤客完了/.test(r[5] || ""), r.join(" | ").slice(0, 160));
+  ok("分かれ道を1つ足すと「④の1〜5」「④の5」になり、通し番号は⑤のまま", /④の1〜5/.test(r[0]) && r[5]?.startsWith("④の5（④の場合分け）") && /^⑤客完了/.test(r[6] || ""), r.join(" | ").slice(0, 160));
 }
 
 console.log("■ 7. 悪い地図を止める（自己点検）");

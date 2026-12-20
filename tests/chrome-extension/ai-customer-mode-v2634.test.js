@@ -200,7 +200,7 @@ console.log("\n■ 押す順（資料を上から全部順にしていない）�
   ok("5件: 重複なし", os5.every((x) => { const a = x.split(","); return new Set(a).size === 5 && a.length === 5; }));
   // 押す前の迷い
   ok("押す前に 15%ほどの迷い（3段）を入れる", /Math\.random\(\) < 0\.15 \* \(0\.75 \+ Math\.random\(\) \* 0\.5\)/.test(src));
-  ok("迷いの間カーソルが漂う（drift）", /P\.drift\(Math\.min\(hesitate, 1500\)/.test(src));
+  ok("迷いの間カーソルが漂う（drift）", /P\.drift\(Math\.min\(hesitate, 1500\)/.test(src) || (/var driftMs = Math\.min\(hesitate, 1500\);/.test(src) && /P\.drift\(driftMs,/.test(src)));
   ok("押す直前に狙いを定める間（90〜350ms）", /var gap = 90 \+ Math\.floor\(Math\.random\(\) \* 260\)/.test(src));
   ok("たまに狙いを外して戻る（wander 10%）", /Math\.random\(\) < 0\.10 && P && P\.wander/.test(src));
   ok("迷いは最大5.2秒で打ち切る（止まって見せない）", /if \(hesitate > 5200\) hesitate = 5200;/.test(src));
@@ -237,7 +237,7 @@ console.log("\n■ 「考える時間」のバランス（最初は長く・2回
   ok("ITANDI も駅の一覧を最初に目で探す間（1.2〜3.4秒）", /_itStationLookSeen/.test(ips4) && /_lo1 = _firstStLook \? 1200 : 500, _hi1 = _firstStLook \? 3400 : 1600/.test(ips4));
   ok("ITANDI も入力の前に迷ってカーソルが漂う（drift 12%）", /P\.drift && Math\.random\(\) < 0\.12\)/.test(ips4));
   // 2026-11-11 竹内さん「ほかに機械的な部分あるか？」で見つけた3つ
-  ok("ITANDI: モーダルは見えている1つだけ押す（一斉クリックしない）", /for \(var i = 0; i < cands\.length; i\+\+\) \{[\s\S]{0,200}cands\[i\]\.click\(\); return;/.test(ib4) && !/\.concat\(findBtnByText\("閉じる"\)\)\.forEach/.test(ib4));
+  ok("ITANDI: モーダルは見えている1つだけ押す（一斉クリックしない）", /for \(var i = 0; i < cands\.length; i\+\+\) \{[\s\S]{0,200}(cands\[i\]\.click\(\)|_itHumanPress\(cands\[i\]\)); return;/.test(ib4) && !/\.concat\(findBtnByText\("閉じる"\)\)\.forEach/.test(ib4));
   ok("ITANDI: スクロール待ちも距離だけで決まらない（logNormalDelay）", /w = H\.logNormalDelay\(base, 0\.3\)/.test(ips4) && /遠い|Math\.abs\(dist\) > 200/.test(ips4));
   ok("ITANDI: 間取りを上から順に選ばない（順番をシャッフル）", /_range\.sort\(function \(a, b\) \{ return \(0\.5 - Math\.random\(\)\); \}\)/.test(ips4) && /_subs\.sort\(function \(\) \{ return 0\.5 - Math\.random\(\); \}\)/.test(ips4));
   // 2026-11-11 竹内さん「物件検索した後に次のお客さんにうつるためにリセットする間隔など人間的になっているか」

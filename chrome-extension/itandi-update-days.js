@@ -165,7 +165,7 @@
         env.later(function () { cb(); }, env.sd(300));
         return;
       }
-      env.press(el);
+      Promise.resolve(env.press(el)).then(function () {
       env.later(function () {
         if (target !== null) {
           // 押して開いた一覧を見る: 数の選択肢があって同じ値が無い＝一覧に無い日数 → 打たずに なし へ
@@ -194,7 +194,14 @@
             }
             if (hit) {
               // 押した後も欄を離れてから読む（押しが効かなかった時、欄には打った文字が見えたままで、離れた時に元へ戻るため）
-              env.click(hit); env.blur(el); howSet = outOfRange ? "out_of_range" : "option";
+              Promise.resolve(env.click(hit)).then(function () {
+                env.blur(el); howSet = outOfRange ? "out_of_range" : "option";
+                env.later(function () { cb(); }, env.sd(300));
+              }, function () {
+                env.blur(el);
+                env.later(function () { cb(); }, env.sd(300));
+              });
+              return;
             } else {
               env.fire(el, "change"); env.blur(el); howSet = outOfRange ? "out_of_range" : "typed";
             }
@@ -202,6 +209,7 @@
           }, env.sd(300));
         })();
       }, env.hd(250));
+      });
     }
 
     function check() { return sameDays(readDays(el.value), want); }

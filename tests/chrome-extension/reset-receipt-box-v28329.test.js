@@ -94,9 +94,11 @@ console.log("■ 重さの計測（動きは変えない）");
   ok("ファイルごとに足す", /sourceURL/.test(p));
   ok("前の頁の分を離れる時に置く", /pagehide/.test(p) && /axlx_perf_prev/.test(p));
   ok("返事待ちを測る", /responseStart - n\.requestStart/.test(p));
-  for (const k of ["dl:perf_nav", "dl:perf_loaf", "dl:perf_loaf_prev", "dl:panel_text", "dl:box_live_restore", "reset_press_late_check"]) {
+  for (const k of ["dl:perf_nav", "dl:perf_loaf", "dl:perf_loaf_prev", "dl:box_live_restore", "reset_press_late_check"]) {
     ok("点検が残す: " + k, SA.KEEP_STEP.test(k));
   }
+  // ★ 2.8.368: dl:panel_text は KEEP から外す（#1749/#1750 で 86/120 を埋め、reset 印が落ちた）
+  ok("dl:panel_text は KEEP に入れない（リセット印を押し出さない）", !SA.KEEP_STEP.test("dl:panel_text"));
 }
 
 console.log(`\n${pass} pass / ${fail} fail`);

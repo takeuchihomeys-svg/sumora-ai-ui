@@ -114,45 +114,49 @@ function makeEnv(kind, initial) {
   };
   return { el, env, log };
 }
-function runSync(kind, initial, days) {
+// 2.8.367: 押すのはカーソル経由（env.press の終わりを Promise で待つ）。結果は少し後に返るので待ってから見る
+const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+async function runSync(kind, initial, days) {
   const m = makeEnv(kind, initial); let res = null;
   UD.run(m.el, days, m.env, (r) => { res = r; });
+  await flush();
   return { res, log: m.log, el: m.el };
 }
+(async () => {
 {
-  const a = runSync("mui", "", null);
+  const a = await runSync("mui", "", null);
   ok("日数なし＋欄が空 → 触らない（kept・操作0回）", a.res.status === "kept" && a.log.length === 0, JSON.stringify(a.log));
-  const b = runSync("mui", "", 3);
+  const b = await runSync("mui", "", 3);
   ok("空 → 3: 押す → 空 → 「3」を打つ → 一覧の「3」を押す → set", b.res.status === "set" && b.el.value === "3" && b.res.how_set === "option", JSON.stringify(b.res));
   eq("操作の順（押す・空・打つ・一覧・Escape なし）", b.log.filter((x) => x[0] !== "wait").map((x) => x.join(":")), ["press", "set:", "set:3", "click:3", "blur"]);
   ok("待ちは全部 human-wait（hd/sd）を通る（250・140・300）", b.log.filter((x) => x[0] === "wait").every((x) => [250, 140, 300].includes(x[1])));
-  const c = runSync("mui", "7", null);
+  const c = await runSync("mui", "7", null);
   ok("前のお客様の 7 が残っている＋日数なし → 「なし」を押して空（cleared）", c.res.status === "cleared" && c.el.value === "" && c.log.some((x) => x[0] === "click" && x[1] === "なし"), JSON.stringify(c.log));
-  const d = runSync("mui", "3", 3);
+  const d = await runSync("mui", "3", 3);
   ok("もう同じ 3 → 触らない（kept）", d.res.status === "kept" && d.log.length === 0);
-  const e = runSync("mui", "", 0);
+  const e = await runSync("mui", "", 0);
   ok("0（当日）→ 一覧の「0」を押す（なし と取り違えない）", e.res.status === "set" && e.el.value === "0" && e.log.some((x) => x[0] === "click" && x[1] === "0"));
-  const f = runSync("mui", "3", 14);
+  const f = await runSync("mui", "3", 14);
   ok("一覧に無い 14＋前の 3 → 打たずに なし を押して空（out_of_range・前の 3 を残さない）", f.res.status === "out_of_range" && f.el.value === "" && f.log.some((x) => x[0] === "click" && x[1] === "なし"), JSON.stringify(f.res));
   ok("14 は1文字も打たない（人は一覧に無い数を打たない）", !f.log.some((x) => x[0] === "set" && /^1/.test(x[1])), JSON.stringify(f.log));
   ok("9 に丸めない（狭くなり物件が漏れる）", !f.log.some((x) => x[0] === "click" && x[1] === "9"));
-  const f0 = runSync("mui", "", 14);
+  const f0 = await runSync("mui", "", 14);
   ok("一覧に無い 14＋欄は空 → 押して一覧を見て離れるだけ（out_of_range・打たない）", f0.res.status === "out_of_range" && f0.el.value === "" && f0.log.filter((x) => x[0] !== "wait").map((x) => x[0]).join() === "press,blur", JSON.stringify(f0.log));
-  const g = runSync("plain", "", 14);
+  const g = await runSync("plain", "", 14);
   ok("一覧が無くそのまま打てる欄なら 14 も打つ → set_typed（確定は未確認）", g.res.status === "set_typed" && g.el.value === "14" && g.res.how_set === "typed", JSON.stringify(g.res));
   eq("1文字ずつ打つ（1 → 14）", g.log.filter((x) => x[0] === "set").map((x) => x[1]), ["", "1", "14"]);
   ok("打った後は change を出して欄を離れる（Escape を使わない）", g.log.some((x) => x.join(":") === "fire:change") && g.log.some((x) => x[0] === "blur"));
-  const h1 = runSync("frozen", "5", null);
+  const h1 = await runSync("frozen", "5", null);
   ok("空にもできない → stuck（呼ぶ側は検索を押さない）", h1.res.status === "stuck" && h1.res.got === "5");
-  const h2 = runSync("frozen", "5", 3);
+  const h2 = await runSync("frozen", "5", 3);
   ok("入らず空にもできない → stuck", h2.res.status === "stuck");
-  const h3 = runSync("frozen", "", 3);
+  const h3 = await runSync("frozen", "", 3);
   ok("入らないが欄は空のまま → not_accepted（空で検索＝広い側）", h3.res.status === "not_accepted", JSON.stringify(h3.res));
   ok("打った値が入らない欄は打ち直さない（押すのは 3→なし の2回）", h3.log.filter((x) => x[0] === "press").length === 2, JSON.stringify(h3.log));
   // 一覧の「3」を押したのに1回目だけ値が残らない（描き直しの遅れ）→ 1回だけ入れ直して set
   const fl = makeEnv("mui", ""); let flMiss = true; const origClick = fl.env.click;
   fl.env.click = (o) => { if (flMiss) { flMiss = false; fl.log.push(["click-lost", o.textContent]); return; } origClick(o); };
-  let flRes = null; UD.run(fl.el, 3, fl.env, (r) => { flRes = r; });
+  let flRes = null; UD.run(fl.el, 3, fl.env, (r) => { flRes = r; }); await flush();
   ok("一覧を押したのに残らなかった → 1回だけ入れ直して set", flRes.status === "set" && flRes.tries === 2 && fl.el.value === "3", JSON.stringify(flRes));
 }
 {
@@ -161,12 +165,12 @@ function runSync(kind, initial, days) {
   sel.options = [{ value: "", textContent: "なし" }, { value: "0", textContent: "0" }, { value: "1", textContent: "1" }, { value: "3", textContent: "3" }];
   sel.value = "1";
   let res = null;
-  UD.run(sel, 3, { later: (fn) => fn(), hd: (x) => x, sd: (x) => x, setVal: (e, v) => { e.value = v; }, fire: () => {}, press: () => {}, click: () => {}, blur: () => {}, options: () => [] }, (r) => { res = r; });
+  UD.run(sel, 3, { later: (fn) => fn(), hd: (x) => x, sd: (x) => x, setVal: (e, v) => { e.value = v; }, fire: () => {}, press: () => {}, click: () => {}, blur: () => {}, options: () => [] }, (r) => { res = r; }); await flush();
   ok("select: 1 → 3", res.status === "set" && sel.value === "3" && res.how_set === "select");
-  UD.run(sel, null, { later: (fn) => fn(), hd: (x) => x, sd: (x) => x, setVal: (e, v) => { e.value = v; }, fire: () => {}, press: () => {}, click: () => {}, blur: () => {}, options: () => [] }, (r) => { res = r; });
+  UD.run(sel, null, { later: (fn) => fn(), hd: (x) => x, sd: (x) => x, setVal: (e, v) => { e.value = v; }, fire: () => {}, press: () => {}, click: () => {}, blur: () => {}, options: () => [] }, (r) => { res = r; }); await flush();
   ok("select: 3 → なし（空）", res.status === "cleared" && sel.value === "");
   sel.value = "3";
-  UD.run(sel, 14, { later: (fn) => fn(), hd: (x) => x, sd: (x) => x, setVal: (e, v) => { e.value = v; }, fire: () => {}, press: () => {}, click: () => {}, blur: () => {}, options: () => [] }, (r) => { res = r; });
+  UD.run(sel, 14, { later: (fn) => fn(), hd: (x) => x, sd: (x) => x, setVal: (e, v) => { e.value = v; }, fire: () => {}, press: () => {}, click: () => {}, blur: () => {}, options: () => [] }, (r) => { res = r; }); await flush();
   ok("select: 選択肢に無い 14 → なし（out_of_range・9 等に丸めない）", res.status === "out_of_range" && sel.value === "", JSON.stringify(res));
 }
 
@@ -195,3 +199,4 @@ ok("リアプロの page-script は変えていない（select[name=update_date]
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

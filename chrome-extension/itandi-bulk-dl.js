@@ -6,6 +6,32 @@
   // ── 状態管理 ────────────────────────────────────────────────────────────
   var tracked     = [];
   var checkedKeys = new Set(); // re-inject時にchecked状態を復元するキー集合
+  /**
+   * ★ 2.8.367: ITANDI 一覧の押しを人が押す形に（カーソル→ためらい→tap→click）。
+   *   リアプロの _humanPressEl と同じ順。pointer-ui が無い時だけ直押し。
+   */
+  function _itHumanPress(el) {
+    return new Promise(function (resolve) {
+      if (!el) { resolve(false); return; }
+      var P = (typeof self !== "undefined" ? self : window).AxlxPointerUi;
+      var fire = function () {
+        try { if (el.isConnected !== false) el.click(); } catch (_) {}
+        resolve(true);
+      };
+      try {
+        if (P && typeof P.humanPress === "function") {
+          P.humanPress(el, fire);
+          return;
+        }
+        if (P && P.moveToEl) {
+          try { if (P.ensure) P.ensure(); } catch (_) {}
+          P.moveToEl(el).then(function () { try { if (P.tap) P.tap(); } catch (_) {} fire(); }, fire);
+          return;
+        }
+      } catch (_) {}
+      fire();
+    });
+  }
   var injectTimer = null;
   var pdfHookInjected = false;
 
@@ -456,9 +482,9 @@
         function clickRadioLabel(inputEl) {
           var lbl = inputEl.closest ? inputEl.closest("label") : null;
           if (!lbl && inputEl.labels && inputEl.labels[0]) lbl = inputEl.labels[0];
-          if (lbl) { lbl.click(); return true; }
+          if (lbl) { return _itHumanPress(lbl).then(function () { return true; }); }
           setReactRadio(inputEl); // labelが見つからない場合のフォールバック
-          return false;
+          return Promise.resolve(false);
         }
 
         // ── ラジオ選択（5段階フォールバック） ─────────────────────────────
@@ -503,11 +529,14 @@
             var t = el.textContent.trim();
             return t.includes("12枚") || t.includes("間取り図");
           });
-          if (ar12) { ar12.click(); console.log("[AXLX] role=radio クリック:", ar12.textContent.trim().slice(0,20)); setStatusBar("ラジオ選択(role=radio)・PDFボタン待ち..."); }
-          else if (ariaRadios.length > 0) {
+          if (ar12) {
+            radio12 = ar12;
+            console.log("[AXLX] role=radio クリック:", ar12.textContent.trim().slice(0,20));
+            setStatusBar("ラジオ選択(role=radio)・PDFボタン待ち...");
+          } else if (ariaRadios.length > 0) {
             // フォールバック4: 最後のrole=radioを選択（最も詳細な選択肢が末尾の場合）
-            ariaRadios[ariaRadios.length - 1].click();
-            console.log("[AXLX] role=radio 最後の選択肢クリック:", ariaRadios[ariaRadios.length - 1].textContent.trim().slice(0,20));
+            radio12 = ariaRadios[ariaRadios.length - 1];
+            console.log("[AXLX] role=radio 最後の選択肢クリック:", radio12.textContent.trim().slice(0,20));
             setStatusBar("ラジオ(最終選択肢)・PDFボタン待ち...");
           } else {
             // モーダル内の全input要素もログ（何があるか把握）
@@ -517,9 +546,8 @@
           }
         }
 
+        var _afterRadio = function () {
         if (radio12) {
-          var usedLabel = clickRadioLabel(radio12);
-          console.log("[AXLX] 12枚ラジオ選択完了 label=" + usedLabel);
           setStatusBar("ラジオ選択(12枚)・PDFボタン待ち...");
         }
 
@@ -600,14 +628,25 @@
             try { fr.contentWindow.postMessage({ from: "axlx-start-pdf-capture" }, "*"); } catch(e) {}
           });
           console.log("[AXLX] PDFを出力クリック (captureStart=" + captureStart + ")");
-          setTimeout(function() {
-            pdfBtn.click();
+          _itHumanPress(pdfBtn).then(function () {
             setStatusBar("PDFキャプチャ待機中...(最大60秒)");
-          }, 40 + Math.floor(Math.random() * 60));
+          });
         }
 
         // ラジオ選択後500ms待機してからPDFボタン探索開始
         setTimeout(findAndClickPdf, 300 + Math.floor(Math.random() * 450));
+        };
+        if (radio12) {
+          var _radioP = (radio12.getAttribute && radio12.getAttribute("role") === "radio")
+            ? _itHumanPress(radio12)
+            : Promise.resolve(clickRadioLabel(radio12));
+          Promise.resolve(_radioP).then(function () {
+            console.log("[AXLX] 12枚ラジオ選択完了");
+            _afterRadio();
+          }, function () { _afterRadio(); });
+        } else {
+          _afterRadio();
+        }
       }
 
       // 物件資料ボタンをクリック（画面外の場合はスクロールして確実にクリックできる状態にする）
@@ -616,9 +655,7 @@
       // 2026-11-10 人間的な動き: 一瞬で飛ばさず、少しずつ動かす（人が資料のボタンまで目で追う形）
       try { btn.scrollIntoView({ behavior: "smooth", block: "center" }); } catch(e) { try { btn.scrollIntoView(); } catch (__) {} }
       // 2026-11-10 v2.6.0: 見えるカーソルで資料のボタンまで動いてから押す
-      var _PB = (typeof self !== "undefined" ? self : window).AxlxPointerUi;
-      if (_PB && _PB.moveToEl) { _PB.ensure(); _PB.moveToEl(btn).then(function () { if (_PB.tap) _PB.tap(); btn.click(); }, function () { btn.click(); }); }
-      else btn.click();
+      _itHumanPress(btn);
 
       // MutationObserver でモーダルの出現を監視（3段階フォールバック）
       var appeared = false;
@@ -673,11 +710,11 @@
    */
   function closeModal() {
     var closeBtn = document.querySelector("button[aria-label='閉じる']");
-    if (closeBtn) { closeBtn.click(); return; }
+    if (closeBtn) { _itHumanPress(closeBtn); return; }
     var cands = findBtnByText("キャンセル").concat(findBtnByText("閉じる"));
     for (var i = 0; i < cands.length; i++) {
       var r = cands[i].getBoundingClientRect();
-      if (r.width > 0) { cands[i].click(); return; } // 見えている最初の1つだけ
+      if (r.width > 0) { _itHumanPress(cands[i]); return; } // 見えている最初の1つだけ
     }
   }
 
@@ -982,7 +1019,7 @@
     if (nextBtn && !nextBtn.disabled) {
       // 2026-11-10 人間的な動き: 押す前に、ボタンが画面に入るまで少しずつ動かす（人が一覧の下まで目で追う形）
       try { nextBtn.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) { try { nextBtn.scrollIntoView(); } catch (__) {} }
-      nextBtn.click();
+      _itHumanPress(nextBtn);
       return true;
     }
     return false;
@@ -1384,9 +1421,11 @@
         // 人が目で探して押す形: 画面に入れてから押す（一瞬で飛ばさない）
         try { cb.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
         // 2026-11-10 v2.6.0 竹内さん「ちゃんとマウス動かしてクリックまでつながるようにする」: 見えるカーソルで動いてから押す
-        if (P && P.moveToEl) { P.ensure(); P.moveToEl(cb).then(function () { if (P.tap) P.tap(); cb.click(); }, function () { cb.click(); }); }
-        else cb.click();
+        _itHumanPress(cb).then(function () { afterPress(); }, function () { afterPress(); });
+        return;
       } catch (_) {}
+      afterPress();
+      function afterPress() {
       // 押す間 120〜320ms（対数正規・右に裾）。8%ほどで「一覧を目で追う」500〜1100ms をはさむ
       // 2026-11-10 v2.5.99 竹内さん「ボタン選択する際人間ならたまにまよう」: 送る部屋を選ぶ所は 15% で迷う（3段）
       var wait = H && H.logNormalDelay ? H.logNormalDelay(200, 0.32) : (120 + Math.floor(Math.random() * 200));
@@ -1399,6 +1438,7 @@
         wait += 400 + Math.floor(Math.random() * 600);
       }
       setTimeout(step, wait);
+      }
     }
     step();
   }

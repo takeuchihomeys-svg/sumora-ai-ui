@@ -25,6 +25,8 @@ import { AUTO_RULES } from "../app/lib/auto-procedure-rules";
 import { PLAYBOOK_LIST_AD_SORT_STEPS } from "../app/lib/action-playbook";
 import { RESET_AFTER_PRESS_CHAIN, RESET_EMPTY_CHECK_RANGE, RESET_WAIT_RANGE } from "../app/lib/reset-facts";
 import { renderDeepCauseChecklist } from "../app/lib/deep-cause-checklist";
+import { checkPanelNowClosure, renderPanelNowClosureGuide } from "../app/lib/panel-now-closure";
+import { checkUpstreamBottlenecksInCode, renderUpstreamSweepGuide } from "../app/lib/layer-upstream-sweep";
 
 const args = process.argv.slice(2);
 const arg = (k: string) => (args.find((a) => a.startsWith(`--${k}=`)) || "").slice(k.length + 3);
@@ -44,20 +46,84 @@ if (args.includes("--check")) {
   const discSrc = readFileSync(join(process.cwd(), "app/lib/ext-gap-discover.ts"), "utf8");
   const discOk = /discoverGapsFromAudits/.test(discSrc) && /AUDIT_SYMPTOM_WATCHERS/.test(discSrc) && /scaffoldBottleneckLine/.test(discSrc);
   const bestSrc = readFileSync(join(process.cwd(), "scripts/ext-improve-best.ts"), "utf8");
-  const bestOk = /ext-improve-best|discoverGapsFromAudits/.test(bestSrc) && /findMissingBottleneckFixes/.test(bestSrc);
-  if (p.length || s.length || pw.length || !deepOk || !reflectOk || !releaseOk || !bnOk || !discOk || !bestOk) {
+  const bestOk =
+    /ext-improve-best|discoverGapsFromAudits/.test(bestSrc) &&
+    /findMissingBottleneckFixes/.test(bestSrc) &&
+    /checkPanelNowClosure/.test(bestSrc) &&
+    /checkUpstreamBottlenecksInCode|planUpstreamSweep/.test(bestSrc);
+  const closureSrc = readFileSync(join(process.cwd(), "app/lib/panel-now-closure.ts"), "utf8");
+  const closureOk = /checkPanelNowClosure/.test(closureSrc) && /PANEL_NOW_WRITERS/.test(closureSrc);
+  const upSrc = readFileSync(join(process.cwd(), "app/lib/layer-upstream-sweep.ts"), "utf8");
+  const upOk = /planUpstreamSweep/.test(upSrc) && /checkUpstreamBottlenecksInCode/.test(upSrc) && /BOTTLENECK_LAYER/.test(upSrc);
+  const verifySrc = readFileSync(join(process.cwd(), "app/lib/ext-latest-improve-verify.ts"), "utf8");
+  const verifyScriptOk = (() => {
+    try {
+      return /LATEST_IMPROVE_GATES/.test(readFileSync(join(process.cwd(), "scripts/ext-verify-latest-improve.ts"), "utf8"));
+    } catch {
+      return false;
+    }
+  })();
+  const verifyOk =
+    /LATEST_IMPROVE_GATES/.test(verifySrc) &&
+    /evaluateLatestVerify/.test(verifySrc) &&
+    /now-wait-sync-v28335/.test(verifySrc) &&
+    /layer-upstream-sweep-v28335/.test(verifySrc) &&
+    /panel-now-closure-v28335/.test(verifySrc) &&
+    verifyScriptOk;
+  const softRulesOk = (() => {
+    try {
+      const r = readFileSync(join(process.cwd(), "app/lib/now-wait-sync-rules.ts"), "utf8");
+      return /NOW_PRESS_SOFT_MIN_MS\s*=\s*50_000/.test(r) && /softSyncTargetId/.test(r);
+    } catch {
+      return false;
+    }
+  })();
+  const parityOk = (() => {
+    try {
+      const p = readFileSync(join(process.cwd(), "app/lib/improve-parity-with-claude.ts"), "utf8");
+      return /IMPROVE_PARITY_ITEMS/.test(p) && /checkImproveParityWiringGaps/.test(p) && /supervisor-talk/.test(p);
+    } catch {
+      return false;
+    }
+  })();
+  const deepQ9 = /ボトルネックとなる前まで/.test(deepSrc);
+  const nowGaps = checkPanelNowClosure({
+    bulkDl: readFileSync(join(process.cwd(), "chrome-extension/bulk-dl.js"), "utf8"),
+    graspJs: readFileSync(join(process.cwd(), "chrome-extension/bulk-panel-grasp.js"), "utf8"),
+    graspTs: readFileSync(join(process.cwd(), "app/lib/bulk-panel-grasp.ts"), "utf8"),
+  });
+  const deepQ8 = /いまの書き手・潰し手/.test(deepSrc);
+  const upCodeBundle = {
+    background: readFileSync(join(process.cwd(), "chrome-extension/background.js"), "utf8"),
+    page: readFileSync(join(process.cwd(), "chrome-extension/page-script.js"), "utf8"),
+    map: readFileSync(join(process.cwd(), "app/lib/loop-flow-map.ts"), "utf8"),
+    "bulk-dl": readFileSync(join(process.cwd(), "chrome-extension/bulk-dl.js"), "utf8"),
+    "deep-cause": deepSrc,
+    "search-audit": readFileSync(join(process.cwd(), "chrome-extension/search-audit.js"), "utf8"),
+  };
+  const upGaps = checkUpstreamBottlenecksInCode("settle_empty", upCodeBundle);
+  if (p.length || s.length || pw.length || !deepOk || !deepQ8 || !deepQ9 || !reflectOk || !releaseOk || !bnOk || !discOk || !bestOk || !closureOk || !upOk || !verifyOk || !softRulesOk || !parityOk || nowGaps.length || upGaps.length) {
     if (pw.length) console.log("❌ パネルの言葉が地図と合っていない:\n  - " + pw.join("\n  - "));
     if (p.length) console.log("❌ 流れの地図に問題:\n  - " + p.join("\n  - "));
     if (s.length) console.log("❌ 手順書の手が地図より弱い:\n  - " + s.join("\n  - "));
     if (!deepOk) console.log("❌ 深く考える正本（app/lib/deep-cause-checklist.ts）が欠けている");
+    if (!deepQ8) console.log("❌ 深く考えるに Q8（いまの書き手・潰し手）が無い");
+    if (!deepQ9) console.log("❌ 深く考えるに Q9（ボトルネックとなる前まで）が無い");
     if (!reflectOk) console.log("❌ 最新点検（scripts/ext-reflect-ready.ts）が欠けている／ボトルネック正本・監査・main の関所が無い");
     if (!releaseOk) console.log("❌ ext-release に ext-reflect-ready／⑪ が無い");
     if (!bnOk) console.log("❌ ボトルネック正本（auditBad 付き）が欠けている");
     if (!discOk) console.log("❌ 抜け発見正本（app/lib/ext-gap-discover.ts）が欠けている");
-    if (!bestOk) console.log("❌ 最善チェック（scripts/ext-improve-best.ts）が欠けている");
+    if (!bestOk) console.log("❌ 最善チェック（scripts/ext-improve-best.ts）が欠けている／いま閉じ・前段ウォーク未配線");
+    if (!closureOk) console.log("❌ いま閉じ正本（app/lib/panel-now-closure.ts）が欠けている");
+    if (!upOk) console.log("❌ 前段ウォーク正本（app/lib/layer-upstream-sweep.ts）が欠けている");
+    if (!verifyOk) console.log("❌ 最新改善の一括試験（ext-latest-improve-verify／ext-verify-latest-improve）が欠けている");
+    if (!softRulesOk) console.log("❌ 軟保険の契約正本（now-wait-sync-rules.ts）が欠けている");
+    if (!parityOk) console.log("❌ Cursor×Claude 改善完了線の抜け点検（improve-parity-with-claude.ts）が欠けている");
+    if (nowGaps.length) console.log("❌ 枠のいまチャネルが閉じていない:\n  - " + nowGaps.join("\n  - "));
+    if (upGaps.length) console.log("❌ 症状層の前段ボトルネックが閉じていない:\n  - " + upGaps.join("\n  - "));
     process.exit(1);
   }
-  console.log("✅ 流れの地図の形は正しい。手順書の③④は地図の完了の文をそのまま載せている。パネルの言葉は地図と合っている。深く考える・反映鎖・抜け発見（improve-best）あり");
+  console.log("✅ 流れの地図の形は正しい。手順書の③④は地図の完了の文をそのまま載せている。パネルの言葉は地図と合っている。深く考える・反映鎖・抜け発見・いま閉じ・前段ウォーク・最新改善試験・Claude完了線突合（improve-best）あり");
   process.exit(0);
 }
 
@@ -154,12 +220,39 @@ console.log(`
 
 console.log(renderDeepCauseChecklist({ area }));
 
+if (area === "reset" || area === "all") {
+  console.log("");
+  console.log(renderPanelNowClosureGuide());
+  const nowGapsLive = checkPanelNowClosure({
+    bulkDl: readFileSync(join(process.cwd(), "chrome-extension/bulk-dl.js"), "utf8"),
+    graspJs: readFileSync(join(process.cwd(), "chrome-extension/bulk-panel-grasp.js"), "utf8"),
+    graspTs: readFileSync(join(process.cwd(), "app/lib/bulk-panel-grasp.ts"), "utf8"),
+  });
+  console.log(nowGapsLive.length
+    ? "\n❌ いまチャネルが閉じていない（直す／直した直後に必ず緑）:\n  - " + nowGapsLive.join("\n  - ")
+    : "\n✅ いまチャネル（書き手・潰し手・待ち表）は閉じている");
+
+  console.log("");
+  console.log(renderUpstreamSweepGuide("settle_empty"));
+  const upLive = checkUpstreamBottlenecksInCode("settle_empty", {
+    background: readFileSync(join(process.cwd(), "chrome-extension/background.js"), "utf8"),
+    page: readFileSync(join(process.cwd(), "chrome-extension/page-script.js"), "utf8"),
+    map: readFileSync(join(process.cwd(), "app/lib/loop-flow-map.ts"), "utf8"),
+    "bulk-dl": readFileSync(join(process.cwd(), "chrome-extension/bulk-dl.js"), "utf8"),
+    "deep-cause": readFileSync(join(process.cwd(), "app/lib/deep-cause-checklist.ts"), "utf8"),
+    "search-audit": readFileSync(join(process.cwd(), "chrome-extension/search-audit.js"), "utf8"),
+  });
+  console.log(upLive.length
+    ? "\n❌ 前段ボトルネックが開いたまま:\n  - " + upLive.join("\n  - ")
+    : "\n✅ 症状層（settle_empty）の前までの bn はコードに残っている");
+}
+
 console.log(`
 ■ ④ 設計知見を引く
   npx tsx --env-file=.env.local scripts/kb.ts --q="${def.kb}" --max-p=1
   npx tsx --env-file=.env.local scripts/kb.ts --q="直す前に前提と流れを理解する 流れの地図"
   npx tsx --env-file=.env.local scripts/kb.ts --q="改善は本質から連鎖影響を確認して全部連動" --max-p=1
-  npx tsx --env-file=.env.local scripts/kb.ts --q="深く考える 本質 層 時計 見送り" --max-p=1
+  npx tsx --env-file=.env.local scripts/kb.ts --q="深く考える 本質 層 時計 見送り いま 潰し手" --max-p=1
   npx tsx --env-file=.env.local scripts/kb.ts --q="拡張 再読込 最新 反映 ボトルネック" --max-p=1
 `);
 

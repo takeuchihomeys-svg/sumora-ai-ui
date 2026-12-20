@@ -10,6 +10,22 @@
   //   _hd＝人の操作の間（0.8〜1.5倍）／_sd＝画面が落ち着くのを待つ固定の秒数（元より短くしない）
   function _hd(ms) { var H = (typeof self !== "undefined" ? self : window).AxlxHumanWait; return H ? H.humanDelay(ms) : ms; }
   function _sd(ms) { var H = (typeof self !== "undefined" ? self : window).AxlxHumanWait; return H ? H.settleDelay(ms) : ms; }
+  function _reinsHumanPress(el) {
+    return new Promise(function (resolve) {
+      if (!el) { resolve(false); return; }
+      var P = (typeof self !== "undefined" ? self : window).AxlxPointerUi;
+      var fire = function () { try { el.click(); } catch (_) {} resolve(true); };
+      try {
+        if (P && typeof P.humanPress === "function") { P.humanPress(el, fire); return; }
+        if (P && P.moveToEl) {
+          try { if (P.ensure) P.ensure(); } catch (_) {}
+          P.moveToEl(el).then(function () { try { if (P.tap) P.tap(); } catch (_) {} fire(); }, fire);
+          return;
+        }
+      } catch (_) {}
+      fire();
+    });
+  }
 
   // ── 物件行を取得（クラス名非依存・CB逆引き方式）──────────────────────
   // 設計方針: CSSクラス名はREINSのUI更新で変わるため信頼しない。
@@ -247,7 +263,7 @@
       setter.call(cb, newState);
       cb.dispatchEvent(new Event("change", { bubbles: true }));
       cb.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    } catch (_) { cb.click(); }
+    } catch (_) { _reinsHumanPress(cb); }
   }
 
   function toggleAll() {
@@ -429,7 +445,7 @@
           }
           lineBtn.textContent = "PDF取得中...";
           console.log("[AX-REINS] 図面一括取得クリック");
-          batchBtnEl.click();
+          _reinsHumanPress(batchBtnEl);
 
           // Step3: 確認ダイアログ「一括取得」を800ms後に自動クリック
           // offsetParent は position:fixed のモーダルで null になるため getBoundingClientRect で可視判定
@@ -441,7 +457,7 @@
             });
             if (ikkatsuBtn) {
               console.log("[AX-REINS] 確認ダイアログ「一括取得」自動クリック");
-              ikkatsuBtn.click();
+              _reinsHumanPress(ikkatsuBtn);
             } else {
               console.warn("[AX-REINS] 確認ダイアログが見つかりません（既に閉じた？）");
             }
@@ -545,11 +561,11 @@
     var closeBtn = Array.from(document.querySelectorAll("button")).find(function (b) {
       return /^[×✕✗]$|^閉じる$|^close$|^Close$/i.test(b.textContent.trim()) && b.offsetParent;
     });
-    if (closeBtn) { closeBtn.click(); return; }
+    if (closeBtn) { _reinsHumanPress(closeBtn); return; }
     var ariaClose = document.querySelector(
       "[aria-label='閉じる'],[aria-label='close'],[aria-label='Close']"
     );
-    if (ariaClose) { ariaClose.click(); return; }
+    if (ariaClose) { _reinsHumanPress(ariaClose); return; }
     // モーダルが確認できた場合のみ Escape（無条件dispatch禁止 = ページ遷移防止）
     if (document.querySelector('[role="dialog"],[aria-modal="true"]')) {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
@@ -659,7 +675,7 @@
             // （レインズがwindow.openで開く新タブをbackground.jsが捕捉してPDFを取得）
             chrome.runtime.sendMessage({ type: "axlx-reins-watch-tab" }, function () {
               console.log("[AX-REINS] 図面クリック:", target.rowKey.slice(0, 25));
-              freshBtn.click();
+              _reinsHumanPress(freshBtn);
 
               // 動的iframe対応: クリック後に300msごと最大6回再注入
               // レインズはボタンクリック後にPDF viewer iframeを生成する場合があり

@@ -158,7 +158,7 @@ ok("since が 2.8.283", /id: "bulk_no_skip_customer"[\s\S]{0,900}since: "2\.8\.2
   ok("7-5 止めてリセット → finished（bulk_ended・stopped）を送る", fin.length >= 1 && fin[0].error_kind === "stopped", fin.length + "件");
 
   console.log("\n■ ⑧ 記録（コード）");
-  ok("_bulkEndNow が回を閉じる", /function|async function _bulkEndNow/.test(bg) && /_auditFinish\(_bulkPhaseRunId, \{ error: "bulk_ended: " \+ w, error_kind: "stopped" \}\)/.test(bg));
+  ok("_bulkEndNow が回を閉じる", /function|async function _bulkEndNow/.test(bg) && /_auditFinish\((_bulkPhaseRunId|rid), \{ error: "bulk_ended: " \+ w, error_kind: "stopped" \}\)/.test(bg));
   ok("bulk_pos を残す", /_auditStep\(_bulkAudit\.runId, "bulk_pos"/.test(bg));
 
   console.log("\n" + (fail ? "❌ " : "✅ ") + "pass=" + pass + " fail=" + fail);

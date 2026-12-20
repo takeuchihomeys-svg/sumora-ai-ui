@@ -4,6 +4,31 @@
 // 展開状態・位置・サイズをlocalStorageで保持（全タブ共有・ブラウザ再起動後も保持）
 (function () {
   /**
+   * ★ 2.8.365: factsheet 直開き（正しくないアクセス）から一覧へ戻す。
+   *   機械的 click で一覧タブが資料ページへ遷移したときの安全網。人手で資料を開いた場合は触らない
+   *   （本文に「正しくないアクセス」がある時だけ戻す＝正規の PDF 表示は別経路）。
+   */
+  (function _bounceBadFactsheet() {
+    try {
+      var u = String(location.href || "");
+      if (!/\/common\/factsheet\.php/i.test(u)) return;
+      var bounce = function () {
+        try {
+          var body = String((document.body && document.body.innerText) || "").slice(0, 400);
+          if (!/正しくないアクセス/.test(body)) return;
+          console.warn("[AXLX] factsheet 正しくないアクセス → 一覧へ戻す");
+          try {
+            chrome.runtime.sendMessage({ type: "axlx-audit-step", k: "factsheet_bad_access_bounce", d: u.slice(0, 80) }, function () { void chrome.runtime.lastError; });
+          } catch (_) {}
+          if (history.length > 1) history.back();
+          else location.href = "https://www.realnetpro.com/main.php";
+        } catch (_) {}
+      };
+      if (document.body) setTimeout(bounce, 400);
+      else document.addEventListener("DOMContentLoaded", function () { setTimeout(bounce, 400); });
+    } catch (_) {}
+  })();
+  /**
    * ★ 2.8.254: 既に wrap があるのに display:none（並べ替え tuck の残骸等）なら戻して終了。
    *   旧は early return だけで、消えたまま永久に復活しなかった。
    */
@@ -944,6 +969,8 @@
         searchOverride: msg.searchOverride || null,
         // 2026-09-27 自動便の指定（午後の便の更新日・更新順・ページ数。自動便でなければ null）
         autoRun: msg.autoRun || null,
+        // ★ 2.8.374: 一括の第2希望は popup も同じ段で入れる（渡さないと第1希望の条件のまま検索する）
+        tierRank: msg.tierRank || null,
       }, "*");
     };
 

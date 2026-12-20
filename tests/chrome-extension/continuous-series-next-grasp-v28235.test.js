@@ -24,7 +24,7 @@ ok("rules ≥2.8.235", (rules.match(/AUTO_RULES_REVIEWED_UP_TO = "([^"]+)"/) || 
 
 console.log("\n■ bulk 一連→次客");
 ok("_stampSeriesToNextCustomer", /function _stampSeriesToNextCustomer\(/.test(bd));
-ok("sendBatchDone から stamp", /_sendBatchDone[\s\S]{0,400}_stampSeriesToNextCustomer/.test(bd));
+ok("sendBatchDone から stamp", /function _sendBatchDone[\s\S]{0,900}_stampSeriesToNextCustomer/.test(bd));
 ok("loop_advance 印", /_liveDlStep\(\s*"loop_advance"/.test(bd));
 ok("loop_who_grasp 印", /_liveDlStep\(\s*"loop_who_grasp"/.test(bd));
 ok("axlx-series-handoff", /axlx-series-handoff/.test(bd) && /axlx-series-handoff/.test(ps));

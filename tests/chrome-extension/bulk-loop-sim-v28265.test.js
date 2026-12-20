@@ -93,6 +93,10 @@ function queue(world) { return world.session.data.axlx_bulk_queue || null; }
     w.killSw("idle");
     await w.run(15 * 60000);
     assert.deepStrictEqual(cidsFilled(w), ["c1", "c2", "c3"], cidsFilled(w).join(","));
+    // 2.8.376: 見張りの合図を遅れた送付完了として受けても、リセットしてから2人目を入れる
+    var ord = w.log.filter(function (l) { return l.kind === "autofill" || l.kind === "reset_press_exec"; }).map(function (l) { return l.kind + ":" + (l.d || ""); });
+    var i2 = ord.indexOf("autofill:c2");
+    assert.ok(i2 > 0 && ord.slice(1, i2).some(function (k) { return /^reset_press_exec/.test(k); }), "1人目のあとリセットしてから2人目: " + ord.join(" → "));
   });
 
   await scenario("S12 入力済みの合図（fill-done）が来ないが送付完了は来る → 待たずに次へ", async function () {
@@ -227,11 +231,12 @@ function queue(world) { return world.session.data.axlx_bulk_queue || null; }
     var w = sim.createWorld({
       customers: customers(2),
       page: function (cid) { return cid === "c1" ? { throwOnAutofill: "AXLX_PIPELINE_SEND_HOLD: 送付途中" } : {}; },
-      onAutofill: function (world, cid, idx) { if (idx === 1) seen.push(world.sw.call("_bulkStaleLockCid", { customerId: "c1" }, cid)); },
+      onAutofill: function (world, cid) { if (cid === "c2") seen.push(world.sw.call("_bulkStaleLockCid", { customerId: "c1" }, cid)); },
     });
     await startBulk(w, 2);
     await w.run(10 * 60000);
-    assert.deepStrictEqual(cidsFilled(w), ["c1", "c2"]);
+    // 2.8.364: 一時エラーは同じ客をやり直す。2.8.376: 3回目で諦めてこの客だけ飛ばす（無限にやり直さない）
+    assert.deepStrictEqual(cidsFilled(w).join(","), "c1,c1,c1,c2", cidsFilled(w).length + "回: " + cidsFilled(w).slice(0, 8).join(","));
     assert.deepStrictEqual(seen, [null], "送付完了でない前客の鍵は外さない: " + JSON.stringify(seen));
     assert.deepStrictEqual(queue(w).sentCids, ["c2"]);
   });
@@ -301,7 +306,7 @@ function queue(world) { return world.session.data.axlx_bulk_queue || null; }
     assert.ok(/"bulk_stale_prev_lock"/.test(ps), "RULES_DONE");
     assert.ok(/id: "bulk_stale_prev_lock"[\s\S]{0,1200}since: "2\.8\.266"/.test(rules), "手順の決まり");
     assert.ok(/_bulkStaleLockCid\(_lockJob, _cidStr\)/.test(bg), "_batchAutofill の鍵の確かめで使う");
-    assert.ok(/stale_prev_lock_dropped/.test(bg) && /RULE_STEP = \/\^\(fill_progress\|bulk_phase\|bulk_kick\|bulk_done_resend\|stale_prev_lock_dropped\|/.test(sa), "印を残す・落とさない");
+    assert.ok(/stale_prev_lock_dropped/.test(bg) && /RULE_STEP = \/\^\([^)\n]*\|stale_prev_lock_dropped\|/.test(sa), "印を残す・落とさない");
     assert.ok(v[0] > 2 || (v[0] === 2 && (v[1] > 8 || (v[1] === 8 && v[2] >= 267))), "2.8.267 以上: " + mf.version);
     assert.ok(/function _auditStep\(runId, k, d\) \{[\s\S]{0,200}flushSoon\(runId, 3000\)/.test(bg), "裏の段は3秒まとめで送る");
     assert.ok(/function sendProgress\(r\)[\s\S]{0,400}_startedP/.test(sa), "started の後に progress");

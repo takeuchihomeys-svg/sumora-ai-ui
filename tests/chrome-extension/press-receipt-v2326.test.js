@@ -36,7 +36,7 @@ console.log("■ 2. 枠は押した結果を「押した」行に出す");
   ok("押した行は最初は隠す", /id="axlx-press" style="display:none;/.test(dl));
   ok("axlx-bulk-press を受けて _setPressNote へ", /msg\.type === "axlx-bulk-press"[\s\S]{0,160}_setPressNote\(/.test(dl));
   const p = dl.indexOf("function _setPressNote(");
-  const body = dl.slice(p, p + 2200);
+  const body = dl.slice(p, p + 4000);
   ok("押した・押せず・空の確認・読めずの系統を言う", /"pressed"/.test(body) && /"not_pressed"/.test(body) && /"empty"/.test(body) && /読めず/.test(body));
   ok("押せずは赤（#fca5a5）・残りが見えたは黄（#fde68a）で分ける", /#fca5a5/.test(body) && /#fde68a/.test(body));
 }

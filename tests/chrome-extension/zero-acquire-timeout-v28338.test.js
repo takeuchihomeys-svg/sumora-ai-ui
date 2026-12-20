@@ -23,11 +23,14 @@ ok("early rows0 で zero に届く", /early_rows0/.test(bulk) && /_zeroCount0Che
 ok("検索後物件取得待ち 60〜75秒", /ACQUIRE_WAIT_MIN_MS = 60000/.test(bulk) && /ACQUIRE_WAIT_MAX_MS = 75000/.test(bulk));
 ok("acquire_timeout 印", /acquire_timeout/.test(bulk) && /acquire_wait_arm/.test(bulk));
 ok("タイムアウトで客完了→リセット", /acquire_timeout_no_rows/.test(bulk) && /_finishZeroOrNoAcquire/.test(bulk));
-ok("いま＝検索結果0件", /検索結果0件→客完了→リセットへ/.test(bulk));
+ok("いま＝リセットを押す最中（0件後）", /zero→reset_press/.test(bulk) && /リセットを押す最中/.test(bulk));
+// ★ 2.8.347: 前に入った zero_acquire の抜けを試験でも見る
+ok("物件あり信号で timeout しない", /_pageShowsAnyPropertySignal/.test(bulk) && /acquire_timeout_skip_has_props/.test(bulk));
+ok("timeout＝物件なしと把握", /物件なしと把握/.test(bulk) && /_setPressNote\("zero", "no_props"/.test(bulk));
 ok("KEEP dl:acquire_", /dl:acquire_/.test(sa));
 ok("地図待ち acquire_after_search", /acquire_after_search/.test(bulk) && /ACQUIRE_WAIT_MIN_MS = 60000/.test(bulk));
 ok("いま＝取得待ちが WAIT と連動", /acquire_after_search:\s*"検索後、物件取得の開始を待っている"/.test(bulk));
-ok("bottleneck", /zero_acquire_timeout|acquire_timeout_no_rows|_finishZeroOrNoAcquire/.test(bn) || /zero_count0_to_reset/.test(bn));
+ok("bottleneck", /zero_acquire_timeout/.test(bn) && /物件なしと把握/.test(bn));
 
 console.log("");
 console.log("結果: " + pass + " 件 OK / " + fail + " 件 NG");

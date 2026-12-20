@@ -17,6 +17,12 @@
         hw.async = false;
         (document.head || document.documentElement).appendChild(hw);
       } catch (_) { /* 予備で動く */ }
+      try {
+        var pu = document.createElement("script");
+        pu.src = chrome.runtime.getURL("pointer-ui.js");
+        pu.async = false;
+        (document.head || document.documentElement).appendChild(pu);
+      } catch (_) { /* 予備で動く */ }
       var s = document.createElement("script");
       s.async = false;
       s.src = chrome.runtime.getURL("reins-page-script.js");
