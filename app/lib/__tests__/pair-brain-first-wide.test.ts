@@ -10,6 +10,7 @@ import {
   toBrainMessageLocal, toBrainConversationScope, detectCellConflicts, buildPairDirection, buildTurnPairNote, pairBrainFirstApplies,
   PAIR_BRAIN_FIRST_WIDE_CELLS,
 } from "../reply-context";
+import type { CustomerResponse } from "../reply-context";
 import { STAGED_SWITCHES } from "../switch-stage";
 
 let n = 0;
@@ -23,7 +24,7 @@ const build = (staffText: string, staffKind: StaffKind, cust: string, custKind: 
   const local = toBrainMessageLocal(BM), strategy = toBrainConversationScope(BM);
   const sub = mergeBrainEvidence(analyzeSubstance(cust, undefined, { staffAskedQuestion: false }), local, true);
   // 本番の分け（LLM・ブレイン）は試験では再現しないので、実物の型になる分けを渡す
-  const customer = { ...classifyCustomerResponse(sub, staff, { brain: local }), kind: custKind };
+  const customer = { ...classifyCustomerResponse(sub, staff, { brain: local }), kind: custKind } as CustomerResponse;
   const pair = resolveTurnPair(staff, customer, sub, staffText, {});
   pair.conflicts = detectCellConflicts(pair, strategy, true);
   return { pair, strategy };
