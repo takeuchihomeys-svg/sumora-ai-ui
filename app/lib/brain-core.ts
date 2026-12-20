@@ -12,7 +12,7 @@ import { resolveScopeForBundle, normalizeBrainScope, petCondPart, petSearchValue
 import { prefMapMoveInCallLine, prefMapAreaUnreadCallLine } from "@/app/lib/pref-map-move-in-brain"; // 2026-12-09 作業員E ⑧⑨（PREF_MAP_MOVE_IN・PREF_MAP_AREA_UNREAD 既定 off）
 import { condScopeBrainFirstOn, condScopeMaterialLine, condScopeCallField, condScopeItemsOf, condScopeDisagreeEvidence, type CondScopeItem } from "@/app/lib/cond-scope-brain";
 import { brainCacheOrderOn, withSceneBlock } from "@/app/lib/brain-cache-order";
-import { buildSentProps, buildSentPropsText, sentImageFactsOn, sentPropsFullOn, sentPropsFullMode, SENT_PROPS_FULL_LIMIT, SENT_PROPS_DETAIL_N, sentSheetVacancyOn, attachSheetVacancy, attachBundles, attachEstimates, estimatesFromRecords } from "@/app/lib/sent-props-text";
+import { buildSentProps, buildSentPropsText, sentImageFactsOn, sentImagePropsSelect, sentPropsFullOn, sentPropsFullMode, SENT_PROPS_FULL_LIMIT, SENT_PROPS_DETAIL_N, sentSheetVacancyOn, attachSheetVacancy, attachBundles, attachEstimates, estimatesFromRecords } from "@/app/lib/sent-props-text";
 import { refResolveOn, refResolveModeOf, resolveRefs, refResolveLine, refResolveDigest, refHandoffReasons, portalIdOf, type RefResolve, type RefBrought, type RefHandoffReason } from "@/app/lib/ref-resolve";
 // 2026-09-23 竹内: Jev（TypeSafe AI）をブレインの判定部品に。まずは影の運用（jev_shadow_logs に並べて記録するだけ）
 import { isJevEnabled } from "@/app/lib/jev-client";
@@ -2110,7 +2110,7 @@ async function analyzeConversationCore(
     // 2026-09-20 竹内: 画像だけで送った物件（送信時に DeepSeek で読み取って記録した分）
     supabase
       .from("sent_image_properties")
-      .select(sentImageFactsOn() ? "property_name, room_no, created_at, source, channel, facts" : "property_name, room_no, created_at, source, channel")
+      .select(sentImagePropsSelect(sentImageFactsOn())) // 2026-12-21 W2: SENT_IMAGE_SHEET_URLS（既定 off）の時だけ image_url も（off は今と同じ列）
       .eq("conversation_id", conversationId)
       .order("created_at", { ascending: false })
       .limit(sentPropsFullOn() ? SENT_PROPS_FULL_LIMIT : materialTurnMustOn() ? WIDE_LIMIT.sentImages : 20),

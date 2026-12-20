@@ -8,6 +8,7 @@
 //   ・🌟オススメ・📤ピックアップの印は channel から（sent_properties の channel と sent_image_properties の source の両方）
 import { jstMD } from "@/app/lib/jst-date";
 import { rowChannel } from "@/app/lib/sent-delivery";
+import { stagedOnGlobal } from "@/app/lib/staged-global";
 
 export type SentProp = {
   property_name: string; room_no: string; sent_at: string; rent: number | null;
@@ -72,7 +73,7 @@ export function attachEstimates(props: SentProp[], ests: ReadonlyArray<EstimateR
 }
 
 type CustomerRow = { property_name: string | null; room_no: string | null; sent_at: string | null; rent?: number | null; recruitment_status?: string | null; applicant_rank?: number | null; customer_reaction?: string | null; source?: string | null; channel?: string | null; image_url?: string | null };
-type ImageRow = { property_name: string | null; room_no: string | null; created_at: string | null; source: string | null; channel?: string | null; facts?: Record<string, unknown> | null };
+type ImageRow = { property_name: string | null; room_no: string | null; created_at: string | null; source: string | null; channel?: string | null; facts?: Record<string, unknown> | null; image_url?: string | null };
 // ── 2026-11-19 作業員L（毎朝の穴の割り当て 11/19「901号室の礼金（SUUMO との違い）」等）: 送った資料の画像の読み（sent_image_properties.facts）の中身 ──
 //   facts には家賃・管理費・敷金・礼金・間取り・面積・築年・駅・徒歩・現況が入っているのに、ブレインの【すでに送付済みの物件】には名前と号室しか渡っていなかった
 //   （材料はあるのに受け取っていない）。SENT_IMAGE_FACTS_TO_BRAIN=on（既定 off）の時だけ、送った物件の行に「送った資料の読み取り」として足す。
@@ -112,6 +113,17 @@ const REACTION_LABEL: Record<string, string> = { interested: "興味あり", rej
 //   お客様が内覧・入居の時期に触れた番 149（42会話）。→ 読み取りの行（sheet-vacancy.alignVacancyLines で欄どおりに整えた物）をそのまま載せる。
 //   字は変えない（決めつけない）。資料は送った時点の物＝日付を付ける。戻す: BRAIN_SENT_SHEET_VACANCY（既定 off）
 //   2026-10-27 竹内さん「オススメで」から既定 on（Claude q053・q156×2 悪化0・DeepSeek で q053/q054/q184 が良くなった）。止める: BRAIN_SENT_SHEET_VACANCY=off
+// ── 2026-12-21 W2（統括役の頼み・①材料が届いていない 12/09〜19 の 54f412ce@12-10）: 画像だけで記録された送った資料の現況の読み ──
+//   送った物件の現況・入居可能日（sheet_vacancy）は sent_properties.image_url の読み（image_details）からだけ引いていた。
+//   物件確認した・見積書の AIX では、sent_properties の行の image_url が見積書の画像か空で、資料の画像は sent_image_properties にだけ結ばれる
+//   （30日: 物件確認した の AIX の行 121 のうち資料の画像が結ばれていない 95・資料の現況の読みがその物件で1枚も届かない画像 45・64会話）。
+//   実物: 資料に「入居可能日: 2026/12下旬」があるのに、お客様の「1月入居で間に合うか」にブレインは move_in_date が無いと書き、管理会社に確かめる約束をした（竹内さんは「間に合います」）。
+//   SENT_IMAGE_SHEET_URLS（既定 off・段の表）: sent_image_properties の image_url も読み、同じ物件の資料の URL に足す（読む表・行は増やさない・現況の1行は今と同じ形）。
+export const sentImageSheetUrlsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("SENT_IMAGE_SHEET_URLS", env);
+/** brain-core の sent_image_properties の select（facts は SENT_IMAGE_FACTS_TO_BRAIN・image_url は SENT_IMAGE_SHEET_URLS かつ BRAIN_SENT_SHEET_VACANCY の時だけ） */
+export function sentImagePropsSelect(factsOn: boolean, env?: Record<string, string | undefined>): string {
+  return "property_name, room_no, created_at, source, channel" + (factsOn ? ", facts" : "") + (sentImageSheetUrlsOn(env) && sentSheetVacancyOn(env ?? process.env) ? ", image_url" : "");
+}
 export function sentSheetVacancyOn(env: Record<string, string | undefined> = process.env): boolean {
   return (env.BRAIN_SENT_SHEET_VACANCY ?? "").trim().toLowerCase() !== "off";
 }
@@ -177,6 +189,7 @@ export function buildSentProps(input: { customerRows: CustomerRow[]; imageRows: 
       recruitment_status: null, applicant_rank: null, customer_reaction: null,
       sent_via: p.source ?? null, channel: rowChannel({ channel: p.channel ?? null, source: p.source }),
       ...(input.imageFacts ? { sheet_facts: sentImageFactsLine(p.facts) } : {}),
+      ...(p.image_url ? { image_urls: [p.image_url] } : {}), // 2026-12-21 W2（SENT_IMAGE_SHEET_URLS）: 画像だけの記録の資料も現況の読みを引く鍵に（image_url は sentImagePropsSelect が on の時だけ読む＝off は今と同じ）
     });
   }
   // 共有のみ（グループに出しただけ）。再提案の抑止は効かせたまま、見出しを分けて出す
