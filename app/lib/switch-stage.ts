@@ -510,6 +510,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "LEARN_SUPERVISOR_THINK_NO_FRESH", defaultStage: { kind: "off" } }, // 2026-12-20 W2: supervisor-think の cron が ?fresh=1 で 22:20 の広い束（30日）を狭い3日の束で上書きしていた（12/19 id 3173→3174）→ 今ある束を読む
   { name: "SUPERVISOR_PRO_PROMPT_ORDER", defaultStage: { kind: "off" } }, // 2026-12-20 W2（竹内さん「プロンプトキャッシュ」）: 統括 Pro の材料を変わりにくい物→変わる物の並びに・lead を後ろに（当たり 41%→60% 以上の目安・supervisor-pro-cache.ts）
   { name: "SUPERVISOR_PRO_REUSE_SAME", defaultStage: { kind: "off" } }, // 2026-12-20 W2: 統括 Pro の材料の hash が12時間以内の前回と同じなら呼ばずに前の答え（meeting.pro_cache）を使う
+  { name: "JUDGE_PARALLEL_LOAD", defaultStage: { kind: "off" } }, // 2026-12-20 W2（統括役の頼み）: /api/property-brain/judge のお客様ごとの材料（約10本・順番で 4.4〜8.9秒）を同時に読み・同じお客様は60秒控え（送った物件と条件の行は毎回・judge-parallel-load.ts）
   { name: "AUTOMATION_PENDING_LIGHT", defaultStage: { kind: "off" } }, // 2026-12-20 W2: /api/automation/pending の候補を選ぶ列だけ読む・戻しと期限切れの片付けを1分に1回（automation-pending-light.ts）
 ];
 
