@@ -1,7 +1,7 @@
 // 2026-12-03 作業員L 2代目（返信の一致の毎日の物差し・竹内さん 12/03「つくる」）
 // 実行: npx tsx scripts/lib/__tests__/reply-match-daily.test.ts
 import assert from "node:assert/strict";
-import { classifyTurn, tallyReplyMatch, replyMatchRows, replyMatchMorningLine, pairKindOf, type WatchTurn } from "../reply-match-daily";
+import { laterAixAfterSameText, classifyTurn, tallyReplyMatch, replyMatchRows, replyMatchMorningLine, pairKindOf, type WatchTurn } from "../reply-match-daily";
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 const now = Date.parse("2026-12-03T12:00:00Z");
 const at = (d: number) => new Date(now - d * 86_400_000).toISOString();
@@ -35,3 +35,18 @@ const tp = tallyReplyMatch([tk({ brain_reply_mode: "aix", brain_action: "propert
 t("型は多い順で数える", tp.pairKinds.scene?.[0]?.pair === "AI は AIX:property_send → 竹内さんは返信" && tp.pairKinds.scene?.[0]?.n === 2 && tp.pairs.scene?.length === 1);
 t("一致の番には組を付けない", classifyTurn(tk({})).pair === null);
 console.log(`reply-match-daily ok ${n}`);
+
+// 2026-12-21 W2（REPLY_MATCH_LATER_AIX）: 同じ中身の文を送った後に次の手の AIX（実物 58ae93f3@12-10・abf339a5@12-19 の形）
+{
+  const later = tk({ brain_reply_mode: "auto_reply", verdict: "same_meaning", vd: { reason: "acts_equal_close", staff_aix: ["property_check_result"] }, draft_last: "募集状況確認させて頂きます！！", staff_texts: [{ text: "募集状況確認させて頂きます！！" }] });
+  const prevL = process.env.REPLY_MATCH_LATER_AIX;
+  delete process.env.REPLY_MATCH_LATER_AIX;
+  t("LATER_AIX off: 今まで通り外れ", classifyTurn(later).judgeMatch === false);
+  process.env.REPLY_MATCH_LATER_AIX = "on";
+  t("LATER_AIX on: 一致", classifyTurn(later).judgeMatch === true && classifyTurn(later).cause === null);
+  t("LATER_AIX on: 文が違えば外れのまま", classifyTurn({ ...later, verdict: "partial", verdict_detail: { ...later.verdict_detail, reason: "acts_missing" } }).judgeMatch === false);
+  t("LATER_AIX on: 見張りが AIX の理由（text_but_aix）は外れのまま", classifyTurn({ ...later, verdict: "same_meaning", verdict_detail: { ...later.verdict_detail, reason: "text_but_aix" } }).judgeMatch === false);
+  t("LATER_AIX: AI が AIX の番には効かない", !laterAixAfterSameText({ aiRoute: "aix", staffRoute: "aix", verdict: "same", reason: "exact" }));
+  if (prevL === undefined) delete process.env.REPLY_MATCH_LATER_AIX; else process.env.REPLY_MATCH_LATER_AIX = prevL;
+  console.log("reply-match-daily LATER_AIX ok");
+}
