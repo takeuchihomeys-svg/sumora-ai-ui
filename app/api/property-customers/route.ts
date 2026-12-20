@@ -8,6 +8,7 @@ import { recordConditionHistory, conditionSourceTag } from "@/app/lib/condition-
 import { itemizeWants, type WantsCustomerLike } from "@/app/lib/customer-wants";
 import { searchRentMinOf, type CustomerLike } from "@/app/lib/property-brain";
 import { CLEAR_MANUAL_UPDATE_DAYS } from "@/app/lib/search-update-days";
+import { lastSearchConditionChanges } from "@/app/lib/search-update-days-server";
 import { FOCUS_TTL_MS } from "@/app/lib/search-focus";
 import { areaModeForApi } from "@/app/lib/area-note-fresh";
 import { parseListPage, convLatestMap, orderIdsByActivity, slicePage, lastActivityMs, type ActivityRow } from "@/app/lib/customer-list-page";
@@ -147,6 +148,20 @@ function toListRow(c: PcRow, convMap: Map<string, ConvRow>, focusMap: ReturnType
   if ("area_mode" in o) o.area_mode = areaModeForApi(c as never);
   return o;
 }
+/**
+ * 2026-12-20 COND_CHANGE_UPDATE_14（KB 300dd028・既定 off）: 各行に condition_changed_at（検索の条件の最後の変更・30日以内・status/入居時期/初期費用の上限は数えない）。
+ *   スイッチが off の時は付けない（＝拡張は今まで通り）。拡張は「condition_changed_at が 送信と確認の新しい方 より後（または送信・確認が無い）なら、手の値が無い時の更新日を 14」にする
+ *   （rp-update-days.effectiveRpUpdateDaysWithCondChange と同じ線）。読めない時も付けない
+ */
+async function withConditionChangedAt<T extends object>(rows: T[], ids: string[] | null): Promise<T[]> {
+  if (!rows.length || !stagedOn("COND_CHANGE_UPDATE_14")) return rows;
+  try {
+    const m = await lastSearchConditionChanges(supabase as unknown as SupabaseClient, ids);
+    for (const r of rows) (r as Record<string, unknown>).condition_changed_at = m.get(String((r as { id?: unknown }).id ?? "")) ?? null;
+  } catch (e) { console.warn("[property-customers] condition_changed_at skipped:", e instanceof Error ? e.message : String(e)); }
+  return rows;
+}
+
 // ?view=list&limit=N: 最新 N 人（updated_at 順）＋会話から物件検索の印の人（N 人の外でも）。各行に list_head=true（拡張は全員が届くまでの仮の表示に使う）
 async function listHead(n: number) {
   const cols = await listColumns();
@@ -172,7 +187,7 @@ async function listHead(n: number) {
   const convMap = new Map(((convData ?? []) as unknown as ConvRow[]).map((c) => [c.property_customer_id, c]));
   const acctMap = toAccountsMap((convData ?? []) as unknown as ConvRow[]);
   const focusMap = toFocusMap(focusRows);
-  const out = rows.map((c) => ({ ...toListRow(c, convMap, focusMap, acctMap), list_head: true }));
+  const out = await withConditionChangedAt(rows.map((c) => ({ ...toListRow(c, convMap, focusMap, acctMap), list_head: true })), rows.map((r) => r.id));
   return NextResponse.json(out, { headers: { "Cache-Control": "no-store, must-revalidate" } });
 }
 
@@ -203,7 +218,7 @@ async function listPage(page: { limit: number; offset: number }) {
   const convMap = new Map(((convData ?? []) as unknown as ConvRow[]).map((c) => [c.property_customer_id, c]));
   const acctMap = toAccountsMap((convData ?? []) as unknown as ConvRow[]);
   const focusMap = toFocusMap(focusRows);
-  const out = rows.map((c) => ({ ...toListRow(c, convMap, focusMap, acctMap), last_activity_at: new Date(lastActivityMs(c as unknown as ActivityRow, convAt, focusAt) || 0).toISOString() }));
+  const out = await withConditionChangedAt(rows.map((c) => ({ ...toListRow(c, convMap, focusMap, acctMap), last_activity_at: new Date(lastActivityMs(c as unknown as ActivityRow, convAt, focusAt) || 0).toISOString() })), rows.map((r) => r.id));
   return NextResponse.json({
     rows: out, total: cut.total, offset: page.offset, limit: page.limit,
     next_offset: cut.next_offset, has_more: cut.has_more, order: "last_activity",
@@ -243,7 +258,7 @@ export async function GET(req: NextRequest) {
   const convMap = new Map(((convData ?? []) as unknown as ConvRow[]).map((c) => [c.property_customer_id, c]));
   const acctMap = toAccountsMap((convData ?? []) as unknown as ConvRow[]);
   if (listView) {
-    const rows = data.map((c) => toListRow(c, convMap, focusMap, acctMap));
+    const rows = await withConditionChangedAt(data.map((c) => toListRow(c, convMap, focusMap, acctMap)), null);
     return NextResponse.json(rows, { headers: { "Cache-Control": "no-store, must-revalidate" } });
   }
   const result = data.map((c) => ({
@@ -261,6 +276,7 @@ export async function GET(req: NextRequest) {
     linked_accounts: linkedAccountsOf(c, acctMap),
     search_focus: focusMap.get(c.id) ?? null,
   }));
+  await withConditionChangedAt(result, singleId ? [singleId] : null);
   // 2026-12-02 作業員D（竹内さん 12/02 昼・物件出しの条件の段）: 1人の時だけ condition_tiers（第一・第二の段＋エリアの駅の一覧）を足す。
   //   スイッチ PROPERTY_CONDITION_TIERS（既定 off）・今の列は変えない＝古い拡張はこの欄を読まないだけ。一覧（?view=list）では作らない（会話を読むため）
   // 2026-12-08 作業員L 2代目（竹内さんの依頼 12/08・CONDITION_TIERS_STORE）: 列 condition_tiers（保存した段）は1人の時だけ返す（一覧・複数では今まで通り返さない）
