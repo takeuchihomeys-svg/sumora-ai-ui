@@ -65,6 +65,26 @@ const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.s
     if (data.length < 500) break;
   }
 
+  // 2026-12-21 W1: 会話 → お客様の行の希望エリア（今の値＝番の時点より後に足したエリアも含む＝材料に無い語は少なめに出る側）
+  const areaByConv = new Map<string, string>();
+  {
+    const convIds = [...new Set(rows.map((r) => r.conversation_id))];
+    const pcOf = new Map<string, string>();
+    for (let i = 0; i < convIds.length; i += 200) {
+      const { data, error } = await sb.from("conversations").select("id, property_customer_id").in("id", convIds.slice(i, i + 200));
+      if (error) throw error;
+      for (const c of (data ?? []) as Array<{ id: string; property_customer_id: string | null }>) if (c.property_customer_id) pcOf.set(String(c.id), String(c.property_customer_id));
+    }
+    const pcIds = [...new Set(pcOf.values())];
+    const areaOfPc = new Map<string, string>();
+    for (let i = 0; i < pcIds.length; i += 200) {
+      const { data, error } = await sb.from("property_customers").select("id, desired_area, desired_area_note").in("id", pcIds.slice(i, i + 200));
+      if (error) throw error;
+      for (const p of (data ?? []) as Array<{ id: string; desired_area: string | null; desired_area_note: string | null }>) areaOfPc.set(String(p.id), [p.desired_area, p.desired_area_note].filter(Boolean).join("\n"));
+    }
+    for (const [cid, pid] of pcOf) areaByConv.set(cid, areaOfPc.get(pid) ?? "");
+  }
+
   type Hit = { id8: string; at: string; flags: string[]; cause: string; rule: string; rewrote: boolean; bk: string; dk: string; cm: string; bd: string; ed: string; dr: string };
   const hits: Hit[] = [];
   const ruleStat = new Map<string, { n: number; rewrote: number; mismatch: number; drafts: number }>();
@@ -102,7 +122,8 @@ const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.s
     if (s.isConditionPresented === true) bump("route:isConditionPresented", rewrote, mismatch);
 
     // 拾う型（判定は scripts/lib/offtarget-draft.ts の judgeOfftarget）
-    const anchorText = [r.customer_message, str(s.pp_cond), bd, ed, str(s.lastStaffMsgHead)].join("\n");
+    // 2026-12-21 W1: 登録の希望エリア（desired_area・desired_area_note）も材料に入れる（無いと上新庄・新大阪等を「材料に無い語」と誤って拾った）
+    const anchorText = [r.customer_message, str(s.pp_cond), bd, ed, str(s.lastStaffMsgHead), areaByConv.get(r.conversation_id) ?? ""].join("\n");
     const arr = (v: unknown) => (Array.isArray(v) ? (v as unknown[]) : []);
     const v = judgeOfftarget({
       brainDir: bd, effectiveDir: ed, draft, anchorText, turnPair: tp,
