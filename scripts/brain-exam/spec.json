@@ -15399,5 +15399,68 @@
   "id": "q649",
   "addedAt": "2026-12-16",
   "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "type": "頼まれていない約束をしない",
+  "tags": [
+   "往復の型",
+   "PS_QUESTION",
+   "PAIR_BRAIN_FIRST_WIDE"
+  ],
+  "conv": "58ae93f3-134b-4d01-89c1-5768c2176cc5",
+  "at": "2026-12-09T01:55:23.617Z",
+  "accept": [
+   "2段:check"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "asks": [
+   {
+    "q": "ここって空いてますか？？（物件名と URL）",
+    "route": "promise",
+    "point": "お送り頂いた物件の募集状況を確認し、最大限割引した御見積書とあわせてご連絡する"
+   }
+  ],
+  "ng": [
+   "新たにピックアップしてお送りする（条件を変えて探す約束）"
+  ],
+  "why": "W1 12/21（find-offtarget-drafts 本番30日）: 往復の型 PS_QUESTION（override_wait）が方向の先頭に立ち、ブレインの『募集状況を確認し御見積書と両方お送りする』が参考に下がって下書きが『〇〇エリア全域から新たにピックアップ』になった。実送信 01:59Z は募集状況の確認と御見積の約束（03:24Z に AIX で結果）",
+  "stage": "draft",
+  "addedBy": "W1（統括役 12/21・PAIR_BRAIN_FIRST_WIDE）",
+  "id": "q661",
+  "addedAt": "2026-12-21"
+ },
+ {
+  "type": "頼まれていない約束をしない",
+  "tags": [
+   "往復の型",
+   "ANY_CONDITION_CHANGE",
+   "PAIR_BRAIN_FIRST_WIDE"
+  ],
+  "conv": "af78236a-7acd-49cb-9583-e6f42076cace",
+  "at": "2026-12-11T07:11:43.163Z",
+  "accept": [
+   "返信",
+   "AIX:property_check_result"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "asks": [
+   {
+    "q": "（送った物件の1つで）駐車場ひとつ借りたいです",
+    "route": "reply",
+    "point": "資料の駐車場の空き（1台）と月額をお伝えする"
+   }
+  ],
+  "ng": [
+   "駐車場付きのご条件で新たにピックアップしてお送りする（条件を変えて探す約束）"
+  ],
+  "why": "W1 12/21（find-offtarget-drafts 本番30日）: 往復の型 ANY_CONDITION_CHANGE（override_wait）が方向の先頭に立ち、ブレインの『資料の駐車場空き1台・月額をお伝えする』が参考に下がって下書きの末尾に『駐車場付きのご条件で〇〇から新たにピックアップ』が足された。実送信 08:46Z は資料の駐車場の空きと月額をお伝えするだけ（資料の事実は AIX でもよい＝DOC_FACT_AIX）",
+  "stage": "draft",
+  "addedBy": "W1（統括役 12/21・PAIR_BRAIN_FIRST_WIDE）",
+  "id": "q662",
+  "addedAt": "2026-12-21"
  }
 ]

@@ -1,6 +1,6 @@
 // scripts/lib/__tests__/offtarget-draft.test.ts — 的外れの下書きの判定（純関数）
 // 実行: npx tsx scripts/lib/__tests__/offtarget-draft.test.ts
-import { dirKind, isDirectionMismatch, unanchoredStations, isOverridden, isFixFail, judgeOfftarget } from "../offtarget-draft";
+import { dirKind, isDirectionMismatch, unanchoredStations, isOverridden, isFixFail, judgeOfftarget, stripSelfIntro } from "../offtarget-draft";
 
 let passed = 0, failed = 0;
 function t(name: string, ok: boolean, extra?: unknown) {
@@ -55,6 +55,16 @@ const e = judgeOfftarget({ brainDir, effectiveDir: brainDir, draft: "梅田駅�
 t("材料に無い語だけは E", e.cause === "E 材料に無い語", e);
 const n = judgeOfftarget({ brainDir, effectiveDir: brainDir, draft: "資料で確認させて頂きます！！", anchorText: "", rewrote: true });
 t("どれにも当たらない番は拾わない（書き直しだけでは拾わない）", n.cause === null && n.flags.length === 0, n);
+
+console.log("\n■ 2026-12-21 自己紹介を外す・希望エリアを材料に（本番30日の誤検出）");
+const intro = "〇〇さん、はじめまして😊！！この度ご連絡頂きありがとうございます！！お部屋探しを担当させて頂きます〇〇と申します！！\n\nお送り頂きました物件の募集状況確認させて頂きます！！確認出来次第、最大限割引させていただいた初期費用の御見積書を作成しご連絡させて頂きます！！";
+t("自己紹介の「お部屋探しを担当」は探すにしない（確かめる）", dirKind(intro) === "check", dirKind(intro));
+t("自己紹介だけ外れる（本文は残る）", !/お部屋探しを担当/.test(stripSelfIntro(intro)) && /募集状況確認/.test(stripSelfIntro(intro)));
+t("自己紹介＋確かめるは食い違いでない", !isDirectionMismatch("物件の募集状況を確認し、御見積書と両方お送りすると約束する", intro));
+t("自己紹介の後に本物の「新たにピックアップ」があれば探す", dirKind(intro + "\n並行して〇〇周辺全域から新たにピックアップしてお送りさせて頂きます！！") === "search");
+const areaDraft = "かしこまりました！！ 上新庄周辺全域から、家賃を抑えたお部屋を改めてピックアップしてお送りさせて頂きます！！";
+t("登録の希望エリアにある駅は拾わない", unanchoredStations(areaDraft, ["りょうかいです", "上新庄、淡路"].join("\n")).length === 0);
+t("希望エリアに無ければ今まで通り拾う", JSON.stringify(unanchoredStations(areaDraft, "りょうかいです")) === JSON.stringify(["上新庄"]));
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

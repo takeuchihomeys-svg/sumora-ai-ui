@@ -2410,10 +2410,19 @@ function assertPlaceholder(tpl: string, token: string, value: string, pair: Pair
 // PAIR_BRAIN_FIRST（段の表・既定 off）が on で、セルが PAIR_BRAIN_FIRST_CELLS（既定 CR_ANY）に入り、ブレインの方向が新しい番は、
 //   ブレインの方向を主（先頭）にし、セルの型は参考に下げる（ブレインの方向にある手は1つに絞らない）。セルの禁止（具体的な候補日時を出さない 等）は残す。
 export const PAIR_BRAIN_FIRST_CELLS_DEFAULT = "CR_ANY";
+// 2026-12-21 W1（統括役・台本 find-offtarget-drafts の本番30日・#1418）: 往復の型（override_wait）がブレインの方向を上書きして「新たにピックアップ」を書かせた番
+//   （3bc32fb5 見積の頼み＝PS_POSITIVE／58ae93f3 空き・入居の問い＝PS_QUESTION・ANY_QUESTION／af78236a 駐車場＝ANY_CONDITION_CHANGE）。
+//   上書きの多い型（30日: ANY_QUESTION 45・ANY_CONDITION_CHANGE 43・PS_CONDITION_CHANGE 25・PS_QUESTION 20・PD_CONDITION_CHANGE 8・PS_POSITIVE 5）を、
+//   別のスイッチ PAIR_BRAIN_FIRST_WIDE（段の表・既定 off）で同じ「ブレインの方向が主・型は参考」に入れる。PAIR_BRAIN_FIRST（CR_ANY）の答えは変えない
+export const PAIR_BRAIN_FIRST_WIDE_CELLS: ReadonlyArray<string> = ["ANY_QUESTION", "PS_QUESTION", "PS_POSITIVE", "PS_CONDITION_CHANGE", "PD_CONDITION_CHANGE", "ANY_CONDITION_CHANGE"];
 export function pairBrainFirstApplies(ruleId: string | null | undefined, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  if (!ruleId || !stagedOnGlobal("PAIR_BRAIN_FIRST", env)) return false;
-  const cells = (env.PAIR_BRAIN_FIRST_CELLS ?? PAIR_BRAIN_FIRST_CELLS_DEFAULT).split(",").map((x) => x.trim()).filter(Boolean);
-  return cells.includes(ruleId);
+  if (!ruleId) return false;
+  if (stagedOnGlobal("PAIR_BRAIN_FIRST", env)) {
+    const cells = (env.PAIR_BRAIN_FIRST_CELLS ?? PAIR_BRAIN_FIRST_CELLS_DEFAULT).split(",").map((x) => x.trim()).filter(Boolean);
+    if (cells.includes(ruleId)) return true;
+  }
+  // 2026-12-21 PAIR_BRAIN_FIRST_WIDE（既定 off）: 上書きの多い6型（PAIR_BRAIN_FIRST とは別に入れ外しできる）
+  return PAIR_BRAIN_FIRST_WIDE_CELLS.includes(ruleId) && stagedOnGlobal("PAIR_BRAIN_FIRST_WIDE", env);
 }
 const BRAIN_FIRST_ALL_STEPS = "ブレインの方向にある手（内覧のご案内・確認・お送り 等）は1つに絞らず、書いてある順に全部書く";
 

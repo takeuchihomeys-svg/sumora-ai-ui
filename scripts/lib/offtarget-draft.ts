@@ -16,14 +16,24 @@ export const CHECK_RE = /確認(?:させて|して|し|致し|いたし|しま�
 export type DirKind = "search" | "check" | "other";
 
 /** 方向の種類（語で決める・探すが先） */
+/**
+ * 2026-12-21 W1（本番30日で流した結果）: 初めての挨拶の自己紹介「お部屋探しを担当させて頂きます〇〇と申します」は方向ではない。
+ *   SEARCH_RE の「お部屋…探し」に当たり、①方向の食い違い13件のうち7件がこれだった（7d5c6008・4132bbcc・6896bd32 等）→ 方向を読む前に外す
+ */
+export const SELF_INTRO_RE = /お部屋探しを(?:担当|お手伝い)(?:させて|して)?(?:頂|いただ)きます[^。！!\n]*(?:と申します)?[。！!]*/g;
+export function stripSelfIntro(s: string): string {
+  return s.replace(SELF_INTRO_RE, "");
+}
+
 export function dirKind(s: string): DirKind {
-  return SEARCH_RE.test(s) ? "search" : CHECK_RE.test(s) ? "check" : "other";
+  const x = stripSelfIntro(s);
+  return SEARCH_RE.test(x) ? "search" : CHECK_RE.test(x) ? "check" : "other";
 }
 
 /** ① 方向の食い違い: ブレインは確かめるのに下書きは探す（とその逆） */
 export function isDirectionMismatch(brainDir: string, draft: string): boolean {
   const bk = dirKind(brainDir), dk = dirKind(draft);
-  return (bk === "check" && dk === "search") || (bk === "search" && dk === "check" && !SEARCH_RE.test(draft));
+  return (bk === "check" && dk === "search") || (bk === "search" && dk === "check" && !SEARCH_RE.test(stripSelfIntro(draft)));
 }
 
 /** ② 下書きの「〇〇駅」「〇〇周辺全域」のうち、材料（お客様の発言・条件・方向・直前のスタッフの文）のどこにも無い語 */
