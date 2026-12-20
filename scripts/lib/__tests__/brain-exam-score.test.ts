@@ -1,6 +1,6 @@
 // ブレインの試験の決まった計算（scripts/lib/brain-exam-score.ts）
 // 実行: npx tsx scripts/lib/__tests__/brain-exam-score.test.ts（自己完結。全 PASS で exit 0）
-import { brainPathCode, judgePath, codeMatches, problemScore, rateByType, pathOfDirection, normalizeDraftCode, weightedScore, primaryAskIndex } from "../brain-exam-score";
+import { brainPathCode, judgePath, codeMatches, problemScore, rateByType, pathOfDirection, normalizeDraftCode, weightedScore, primaryAskIndex, firstPickCode, judgeFirstPick } from "../brain-exam-score";
 
 let fail = 0, pass = 0;
 function eq(name: string, a: unknown, b: unknown) {
@@ -132,6 +132,15 @@ eq("正解が 返信 だけ（q007 の形）は替えない", normalizeDraftCode
   eq("先の側 on: 先の側が無い2択は今まで通り（両側）", judgePath(brainPathCode({ ...q202, two_choice_preferred: null }), ["2段:check", "返信"], ["AIX:property_check_result"]).ok, false);
   if (before === undefined) delete process.env.EXAM_TWO_CHOICE_PREFERRED; else process.env.EXAM_TWO_CHOICE_PREFERRED = before;
 }
+// 2026-12-20 作業員W1: 初回の一手（first_contact_pickup）を2段とは別の欄で照らす（表示だけ・合否に入れない）
+eq("初回の一手 check", firstPickCode({ two_stage: "estimate", first_contact_pickup: "property_check_result" }), "初回:check");
+eq("初回の一手 pickup", firstPickCode({ first_contact_pickup: "property_send" }), "初回:pickup");
+eq("初回の一手 なし", firstPickCode({ two_stage: "estimate" }), "初回:なし");
+eq("初回の一手 正解なし＝照らさない", judgeFirstPick(undefined, { first_contact_pickup: "property_send" }), null);
+eq("初回の一手 外れ", judgeFirstPick("初回:check", { two_stage: "pickup", first_contact_pickup: "property_send" }), { want: "初回:check", have: "初回:pickup", ok: false });
+eq("初回の一手 当たり", judgeFirstPick("初回:check", { two_stage: "estimate", first_contact_pickup: "property_check_result" })?.ok, true);
+// 既存の道の採点は変わらない（two_stage が先・first_contact_pickup は別の欄）
+eq("2段の採点は変わらない", brainPathCode({ two_stage: "estimate", first_contact_pickup: "property_check_result" }).codes, ["2段:estimate", "2段"]);
 console.log(`${pass} PASS / ${fail} FAIL`);
 if (fail) process.exit(1);
 

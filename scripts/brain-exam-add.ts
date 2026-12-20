@@ -65,6 +65,8 @@ export type ExamSpec = {
   acceptWhen?: { searchExhausted?: string[]; /** 10/09: 全力サポートが正解の時の依頼（答え方は aix＝AIX の文で応える） */ searchExhaustedAsks?: ExamAsk[]; note?: string };
   /** 10/13 レビュー（重要3）: 厳しい採点の正解（物件の AIX の種類まで分ける。無ければ accept）。brain-exam-score.judgePath の strict で当てる */
   acceptStrict?: string[];
+  /** 2026-12-20 作業員W1（統括役の決め）: 初回の一手（first_contact_pickup）の正解（「初回:check」等）。2段とは別の欄で照らす・表示だけ（合否に入れない・brain-exam-score.judgeFirstPick） */
+  firstPick?: string;
   /** 2026-11-21 作業員H（#450）: 正解が従業員の番（竹内さんの番が見つからない）＝合否の数えに入れない（brain-exam の --include-employee の時だけ回す） */
   writer?: "employee";
   /** 10/09: 日付をずらさない（月の家賃の計算など、ずらすと月の言い方と食い違う問題） */

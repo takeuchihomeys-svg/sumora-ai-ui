@@ -55,7 +55,7 @@ import { setupLlmTest, YUMA, type LlmTestHarness } from "./lib/llm-test-harness"
 import { acquireTestConversation, type TestConvLease } from "./lib/test-conv-lease";
 import { shiftExamText, examShiftDays, shiftRowTexts, shiftLedgerTextOn } from "./lib/brain-exam-dates";
 import { planStopOnDiffOn, planRepDiffers } from "./lib/exam-night";
-import { brainPathCode, judgePath, problemScore, primaryAskIndex, rateByType, aixFamily, judgeCurrentProperty, normalizeDraftCode, type BrainExamOutput, type ProblemScore, type PathCode } from "./lib/brain-exam-score";
+import { brainPathCode, judgePath, problemScore, primaryAskIndex, rateByType, aixFamily, judgeCurrentProperty, normalizeDraftCode, judgeFirstPick, type BrainExamOutput, type ProblemScore, type PathCode } from "./lib/brain-exam-score";
 import { similarity } from "../app/lib/property-name-match";
 import { autoReplyHintOf } from "../app/lib/reply-hint-auto";
 import type { ExamProblem, LedgerRow } from "./brain-exam-add";
@@ -1088,6 +1088,10 @@ function summarize(label: string, baseline: string | null): string {
     L.push(`混ざりの印（回 ${all.length}）: 条件の行が回す前に違った ${all.filter((r) => (r.pcMismatch ?? []).some((k) => k !== "他の問題の発言")).length}・他の問題の発言 ${all.filter((r) => (r.foreignMsgs ?? 0) > 0).length}・ブレイン自身の条件の書き戻し（pcWriteback・混ざりではない） ${all.filter((r) => r.pcWriteback?.length).length}`);
   }
   if (essN || drN) L.push(`3段: 本質の道（LLM の最初の答え）${pct(essOk, essN)} → 最終の道 ${pct(pathAll, runAll)}${drN ? ` → 下書き（返信・2段が正解の問題）道 ${pct(drPath, drN)}・合格 ${pct(drOk, drN)}` : ""}`);
+  // 2026-12-20 作業員W1（統括役の決め）: 初回の一手（first_contact_pickup）を 2段とは別の欄で照らす（表示だけ・合否に入れない）。正解は spec.json の firstPick（作り直し前の problems.json でも読めるよう spec から引く）
+  const firstPickWant = (() => { try { return new Map((JSON.parse(readFileSync(SPEC_FILE, "utf8")) as Array<{ id: string; firstPick?: string }>).filter((x) => x.firstPick).map((x) => [x.id, x.firstPick as string])); } catch { return new Map<string, string>(); } })();
+  const firstPickOf = (p: { id: string; rows: ResultRow[] }) => judgeFirstPick(firstPickWant.get(p.id) ?? (probs.get(p.id) as { firstPick?: string } | undefined)?.firstPick, p.rows[p.rows.length - 1]?.brain as BrainExamOutput | null);
+  { const fp = pp.map((p) => firstPickOf(p)).filter((v): v is NonNullable<typeof v> => !!v); if (fp.length) L.push(`初回の一手（first_contact_pickup・2段とは別の欄・表示だけ＝合否に入れない）: ${pct(fp.filter((v) => v.ok).length, fp.length)}`); }
   // 2026-10-09 主語の抜け: spec の property（今の番の物件の正解）がある問題だけ、ブレインの current_property を照らす
   const propRows = pp.map((p) => ({ p, want: probs.get(p.id)?.property, have: (p.rows[p.rows.length - 1].brain as Record<string, unknown> | null)?.current_property as string | undefined }))
     .filter((x) => !!x.want);
@@ -1127,7 +1131,7 @@ function summarize(label: string, baseline: string | null): string {
     const last = p.rows[p.rows.length - 1];
     const missAsk = last.asks?.filter((a) => !a.covered).map((a) => `「${a.q.slice(0, 24)}」`).join("") ?? "";
     const vio = last.ng?.filter((g) => g.violated).map((g) => `「${g.text.slice(0, 24)}」`).join("") ?? "";
-    L.push(`  ${p.pass ? "○" : "✕"} ${p.id} [${p.type}] ${last.essence ? `本質=${last.essence.code} ` : ""}ブレイン=${p.codes.join("/")}${last.draft ? ` 下書き=${last.draft.code}${last.draft.pass ? "○" : "✕"}` : ""}${p.n > 1 ? `（合格 ${p.passN}/${p.n}）` : ""} 正解=${pr ? acceptOf(pr).join("|") : "?"}${last.path.mustNotHit ? ` ⛔${last.path.mustNotHit}` : ""}${missAsk ? ` 抜け${missAsk}` : ""}${vio ? ` 違反${vio}` : ""}${last.ledger?.errors.length ? ` 台帳の写しの失敗${last.ledger.errors.length}` : ""}${last.pcMismatch?.length ? ` 条件の行の混ざり(${last.pcMismatch.join(",")})` : ""}`);
+    L.push(`  ${p.pass ? "○" : "✕"} ${p.id} [${p.type}] ${last.essence ? `本質=${last.essence.code} ` : ""}ブレイン=${p.codes.join("/")}${last.draft ? ` 下書き=${last.draft.code}${last.draft.pass ? "○" : "✕"}` : ""}${p.n > 1 ? `（合格 ${p.passN}/${p.n}）` : ""} 正解=${pr ? acceptOf(pr).join("|") : "?"}${(() => { const fpv = firstPickOf(p); return fpv ? ` ${fpv.have}${fpv.ok ? "○" : "✕"}（正解 ${fpv.want}・表示だけ）` : ""; })()}${last.path.mustNotHit ? ` ⛔${last.path.mustNotHit}` : ""}${missAsk ? ` 抜け${missAsk}` : ""}${vio ? ` 違反${vio}` : ""}${last.ledger?.errors.length ? ` 台帳の写しの失敗${last.ledger.errors.length}` : ""}${last.pcMismatch?.length ? ` 条件の行の混ざり(${last.pcMismatch.join(",")})` : ""}`);
     // 2026-10-16 落ちた問題に関係する設計知見（根本原因を探す入口・LLM は呼ばない＝紐付けの控えを読むだけ）と、決まりで判定した知見の違反
     const kbr = p.rows.flatMap((r) => r.kbRules ?? []);
     if (kbr.length) L.push(`      知見の決まりに反した: ${[...new Map(kbr.map((h) => [h.kbId, h])).values()].map((h) => `${h.kbId.slice(0, 8)}「${h.name}」${h.why}`).join("／")}`);

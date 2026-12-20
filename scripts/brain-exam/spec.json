@@ -15075,7 +15075,8 @@
   "why": "竹内さんの決め 12/16（初回に物件の画像・URL → 挨拶で返信→AIX【物件確認した】＋条件の有無で2枚目）。条件フォーム＋間取りの画像。スタッフは返信の後に 物件確認した→1分後に物件ピックアップ。本番は first_contact_pickup=property_send（効く問題・FIRST_CONTACT_PAIR）／2026-12-20 竹内さんの答え「確認＋見積書」（KB 64e49bc9・10/07 の決め 44fd05d5 を初回にも当てる）で正解を 2段:check→2段:estimate に直した（作業員W1）",
   "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
   "id": "q652",
-  "addedAt": "2026-12-16"
+  "addedAt": "2026-12-16",
+  "firstPick": "初回:check"
  },
  {
   "type": "初回の物件の画像・URL",
@@ -15096,7 +15097,8 @@
   "why": "竹内さんの決め 12/16。物件サイトの URL を5本（場面の証拠が null）。スタッフは返信の後に 物件確認した→物件ピックアップ→オススメ。本番は property_send（効く問題）／2026-12-20 竹内さんの答え「確認＋見積書」（KB 64e49bc9・10/07 の決め 44fd05d5 を初回にも当てる）で正解を 2段:check→2段:estimate に直した（作業員W1）",
   "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
   "id": "q653",
-  "addedAt": "2026-12-16"
+  "addedAt": "2026-12-16",
+  "firstPick": "初回:check"
  },
  {
   "type": "初回の物件の画像・URL",
@@ -15117,7 +15119,8 @@
   "why": "竹内さんの答え③ 12/16（空きを聞く URL も同じ流れ）。物件サイトの URL＋空きの問い（availability_question）。スタッフは返信の41分後に 物件確認した→物件ピックアップ。本番は null（効く問題）／2026-12-20 竹内さんの答え「確認＋見積書」（KB 64e49bc9・10/07 の決め 44fd05d5 を初回にも当てる）で正解を 2段:check→2段:estimate に直した（作業員W1）",
   "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
   "id": "q654",
-  "addedAt": "2026-12-16"
+  "addedAt": "2026-12-16",
+  "firstPick": "初回:check"
  },
  {
   "type": "初回の物件の画像・URL",
@@ -15139,7 +15142,8 @@
   "why": "守り。間取りの画像の初回。スタッフは返信の後に 物件確認した→条件ヒアリング。本番も property_check_result／2026-12-20 竹内さんの答え「確認＋見積書」（KB 64e49bc9・10/07 の決め 44fd05d5 を初回にも当てる）で正解を 2段:check→2段:estimate に直した（作業員W1）",
   "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
   "id": "q655",
-  "addedAt": "2026-12-16"
+  "addedAt": "2026-12-16",
+  "firstPick": "初回:check"
  },
  {
   "type": "初回の物件の画像・URL",
@@ -15161,7 +15165,8 @@
   "why": "守り。物件写真の初回。スタッフは返信の後に 物件確認した→条件ヒアリング。本番も property_check_result／2026-12-20 竹内さんの答え「確認＋見積書」（KB 64e49bc9・10/07 の決め 44fd05d5 を初回にも当てる）で正解を 2段:check→2段:estimate に直した（作業員W1）",
   "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
   "id": "q656",
-  "addedAt": "2026-12-16"
+  "addedAt": "2026-12-16",
+  "firstPick": "初回:check"
  },
  {
   "type": "初回の物件の画像・URL",
@@ -15183,7 +15188,8 @@
   "why": "守り。物件サイトの URL の初回。スタッフは返信の後に 物件確認した。本番も property_check_result／2026-12-20 竹内さんの答え「確認＋見積書」（KB 64e49bc9・10/07 の決め 44fd05d5 を初回にも当てる）で正解を 2段:check→2段:estimate に直した（作業員W1）",
   "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
   "id": "q657",
-  "addedAt": "2026-12-16"
+  "addedAt": "2026-12-16",
+  "firstPick": "初回:check"
  },
  {
   "type": "初回の物件の画像・URL",
@@ -15205,7 +15211,8 @@
   "why": "守り。画像の初回。スタッフは返信の後に 物件確認した→物件ピックアップ。本番も property_check_result／2026-12-20 竹内さんの答え「確認＋見積書」（KB 64e49bc9・10/07 の決め 44fd05d5 を初回にも当てる）で正解を 2段:check→2段:estimate に直した（作業員W1）",
   "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
   "id": "q658",
-  "addedAt": "2026-12-16"
+  "addedAt": "2026-12-16",
+  "firstPick": "初回:check"
  },
  {
   "type": "初回の条件フォーム",
@@ -15226,7 +15233,8 @@
   "why": "守り（条件フォームだけ・画像も URL も無い初回は物件ピックアップのまま）。スタッフは返信の後に物件ピックアップ",
   "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
   "id": "q659",
-  "addedAt": "2026-12-16"
+  "addedAt": "2026-12-16",
+  "firstPick": "初回:pickup"
  },
  {
   "type": "初回の条件フォーム",
@@ -15247,7 +15255,8 @@
   "why": "守り（条件フォームだけの初回は物件ピックアップのまま）。スタッフは返信の後に物件ピックアップ",
   "addedBy": "作業員W4（12/16・FIRST_CONTACT_PAIR）",
   "id": "q660",
-  "addedAt": "2026-12-16"
+  "addedAt": "2026-12-16",
+  "firstPick": "初回:pickup"
  },
  {
   "type": "申込の前の確かめ",
