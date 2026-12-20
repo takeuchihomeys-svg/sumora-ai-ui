@@ -511,6 +511,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SUPERVISOR_PRO_PROMPT_ORDER", defaultStage: { kind: "off" } }, // 2026-12-20 W2（竹内さん「プロンプトキャッシュ」）: 統括 Pro の材料を変わりにくい物→変わる物の並びに・lead を後ろに（当たり 41%→60% 以上の目安・supervisor-pro-cache.ts）
   { name: "SUPERVISOR_PRO_REUSE_SAME", defaultStage: { kind: "off" } }, // 2026-12-20 W2: 統括 Pro の材料の hash が12時間以内の前回と同じなら呼ばずに前の答え（meeting.pro_cache）を使う
   { name: "JUDGE_PARALLEL_LOAD", defaultStage: { kind: "off" } }, // 2026-12-20 W2（統括役の頼み）: /api/property-brain/judge のお客様ごとの材料（約10本・順番で 4.4〜8.9秒）を同時に読み・同じお客様は60秒控え（送った物件と条件の行は毎回・judge-parallel-load.ts）
+  { name: "LOOP_LOST_SEPARATE", defaultStage: { kind: "off" } }, // 2026-12-20 W2（指示書 brief_stall_loop_lost の1）: 拡張 2.8.379 の error_kind=loop_lost（裏が落ちて一括が途切れた回）を完走にも止まりにも数えず別に数える・札は LOOP_LOST の warn だけ（見立てを頼まない）・cause_key は loop_lost:<site>:<最後の段>（audit-loop-lost.ts）
+  { name: "SWEEP_FROM_LAST_STEP", defaultStage: { kind: "off" } }, // 2026-12-20 W2（同 2）: 見回りの75分を作成からでなく最後の進み（steps の最後の at）から数える（長く進んでいる回を切らない・audit-loop-lost.sweepShouldAbandon）
+  { name: "CUSTOMER_ID_CONV_NARROW", defaultStage: { kind: "off" } }, // 2026-12-20 W2（同 4）: GET /api/property-customers?id= の会話を全部（2.4〜4.8秒）読まず本人と親の分だけ読む（応答の形は同じ・customer-list-page.parentConvIdsToFetch）
   { name: "AUTOMATION_PENDING_LIGHT", defaultStage: { kind: "off" } }, // 2026-12-20 W2: /api/automation/pending の候補を選ぶ列だけ読む・戻しと期限切れの片付けを1分に1回（automation-pending-light.ts）
   { name: "SUMMARY_REQ_GROUNDED", defaultStage: { kind: "off" } }, // 2026-12-11 要約の要望をお客様の発言の根で分ける（物件への質問・根の無い条件）
 ];

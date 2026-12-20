@@ -19,6 +19,7 @@ import { LEARN_PERIODS } from "./learn-periods";
  */
 import { parseExtVersion as _parseExtVersion, compareExtVersion as _compareExtVersion } from "./automation-pause-gate";
 import { countFineAtomsAcrossAudits } from "./handoff-loop-ledger";
+import { isLoopLost, loopLostSeparateOn } from "./audit-loop-lost";
 /** ⚠ import 名をそのまま関数の中で使うと「未使用」に見えるので、束ねて渡す */
 const _ver = { parseExtVersion: _parseExtVersion, compareExtVersion: _compareExtVersion };
 
@@ -62,6 +63,11 @@ export type AuditSummary = {
    *   → **別に数える**（`finish_rate` の分母からも外す）。
    */
   unknown: number;
+  /**
+   * 2026-12-20 拡張 2.8.379: 裏（SW）が落ちて一括ループが途切れた回（status=finished・error_kind=loop_lost）。
+   *   LOOP_LOST_SEPARATE が on の時だけ数える。完走にも止まりにも入れず、`finish_rate` の分母からも外す。
+   */
+  loop_lost?: number;
   /** 完走率（0〜100） */
   finish_rate: number;
   /** 止まった場所（段の名前 → 回数） */
@@ -261,7 +267,8 @@ export function summarizeAudits(
     return !Number.isFinite(t) || t >= since;
   });
 
-  let finished = 0, abandoned = 0, started = 0, bad = 0, unknown = 0;
+  let finished = 0, abandoned = 0, started = 0, bad = 0, unknown = 0, loopLost = 0;
+  const loopSep = loopLostSeparateOn();
   const stageN: Record<string, number> = {};
   const causeN: Record<string, number> = {};
   const errN: Record<string, number> = {};
@@ -317,7 +324,8 @@ export function summarizeAudits(
      *   ⚠ `finished` は記録が無くても完走（エラー無しで終わった）と分かるので残す。
      */
     const unknowable = s !== "finished" && opsN === 0 && !String(r.error ?? "").trim();
-    if (s === "finished" || humanDone) finished++;
+    if (loopSep && isLoopLost(r as { error_kind?: string | null; error?: string | null })) loopLost++;
+    else if (s === "finished" || humanDone) finished++;
     else if (unknowable) unknown++;
     else if (s === "abandoned") abandoned++;
     else if (s === "started") started++;
@@ -391,7 +399,7 @@ export function summarizeAudits(
    *   古い版（操作の記録を送っていない）の回を「止まり」に混ぜると、
    *   完走率が実際より低く出て統括が誤解する（実測: 8% → 58% に直った）。
    */
-  const judged = Math.max(0, runs - unknown);
+  const judged = Math.max(0, runs - unknown - loopLost);
   const finish_rate = judged > 0 ? Math.round((finished / judged) * 100) : 0;
 
   /**
@@ -419,6 +427,7 @@ export function summarizeAudits(
   const byVer: Record<string, { n: number; finished: number }> = {};
   for (const r of inWindow) {
     const v = verOf(r as Record<string, unknown>) || "(不明)";
+    if (loopSep && isLoopLost(r as { error_kind?: string | null; error?: string | null })) continue; // 裏が落ちた回は版の完走率に入れない
     if (!byVer[v]) byVer[v] = { n: 0, finished: 0 };
     byVer[v].n++;
     if (String((r as Record<string, unknown>).status ?? "").toLowerCase() === "finished") byVer[v].finished++;
@@ -555,7 +564,7 @@ export function summarizeAudits(
   };
 
   return {
-    runs, finished, abandoned, started, unknown, finish_rate,
+    runs, finished, abandoned, started, unknown, ...(loopSep ? { loop_lost: loopLost } : {}), finish_rate,
     stalled_at, causes, errors, bad, top_problem, advice,
     handoff,
     flow,

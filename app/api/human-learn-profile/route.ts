@@ -154,7 +154,7 @@ async function buildNow(scope: string, note?: (why: string) => void) {
      */
     let aq = supabase
       .from("search_audits")
-      .select("created_at, status, site, mode, area_mode, cause_key, error, severity, steps, result, ext_version, filled")
+      .select("created_at, status, site, mode, area_mode, cause_key, error, error_kind, severity, steps, result, ext_version, filled")
       .gte("created_at", since24)
       .order("created_at", { ascending: false })
       .limit(300);
