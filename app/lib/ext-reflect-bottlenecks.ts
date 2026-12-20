@@ -47,6 +47,18 @@ export const EXT_REFLECT_BOTTLENECKS: readonly ReflectBottleneck[] = [
     auditBad: /第2希望を[3-9]回入れた/,
   },
   {
+    id: "restart_keep_list_after_sort",
+    since: "2.8.380",
+    label: "並べ替えの次は物件取得。裏が起き直しても検索済みの客を入力前リセットからやり直さない（リセット保険がいまにならない）",
+    must: [
+      /async function _bulkSearchedEvidence/,
+      /await _bulkSearchedEvidence\(cid, t2Open\)/,
+      /"sw_restart_keep_list"/,
+    ],
+    files: ["background"],
+    auditBad: /一括ループが途切れていた→sw_restart_before_search・最後の動き (fill_done|search_done_hold|dl:sort|dl:load)/,
+  },
+  {
     id: "api_reload_before_fill",
     since: "2.8.376",
     label: "結果ページが残っている間は次客のAPIを読まず、読み直したら入れて検索する",

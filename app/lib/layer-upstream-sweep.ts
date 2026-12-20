@@ -84,6 +84,8 @@ export const BOTTLENECK_LAYER: Readonly<Record<string, DeepLayerId | "other">> =
   same_customer_restart_during_send: "handoff_next",
   // ★ 2.8.376: 結果ページが残ったまま次客のAPI読み直しで止まるのは次客への橋
   api_reload_before_fill: "handoff_next",
+  // ★ 2.8.380: 並べ替えの最中に裏が起き直し、検索済みの客を入力前リセットからやり直すのは次客への橋（同じ客の入れ直し）
+  restart_keep_list_after_sort: "handoff_next",
   // ★ 2.8.376: 最後の客の第2希望を送ったあと、第1希望の古い印で第2希望を入れ直すのは次客（一括の出口）への橋
   tier2_stale_tier1_marks: "handoff_next",
   // ★ 2.8.376: 止めてリセットのあと古いループ・再開が続くのは、次に押す前の状態が空でない（押す前）
