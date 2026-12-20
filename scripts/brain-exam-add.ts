@@ -82,6 +82,11 @@ export type ExamMsg = {
    *   img はこちらの送った画像だけ（お客様の画像は書類の恐れがあるので写さない）。brain-exam.ts が YUMA に写す時に id を新しく振り直す
    */
   lm?: string; q?: string; img?: string;
+  /**
+   * 2026-12-20 作業員W1（統括役の頼み・FIRST_CONTACT_PAIR が試験で効かない理由②）: お客様の画像の通の種類（messages.image_type・Vision の分類 floor_plan／property_photo 等）。
+   *   分類の名前だけ（画像そのもの・URL は写さない）。brain-exam.ts は EXAM_IMAGE_TYPE=on の時だけ YUMA の通に載せる（既定 off＝今までの入力のまま）
+   */
+  it?: string;
 };
 export type ExamProblem = ExamSpec & {
   sub: string; hourJst: number; customer: string; context: ExamMsg[]; pc: Record<string, unknown> | null;
@@ -166,14 +171,14 @@ const ms = (s: string) => Date.parse(s);
 const jstHour = (iso: string) => new Date(ms(iso) + 9 * 3600_000).getUTCHours();
 const oneLine = (s: string) => String(s ?? "").replace(/\n/g, "⏎");
 
-type Msg = { id: number | string; sender: string; text: string | null; created_at: string; is_aix_generated: boolean | null; staff_writer?: string | null; line_message_id?: string | null; quoted_message_id?: string | null; image_url?: string | null };
+type Msg = { id: number | string; sender: string; text: string | null; created_at: string; is_aix_generated: boolean | null; staff_writer?: string | null; line_message_id?: string | null; quoted_message_id?: string | null; image_url?: string | null; image_type?: string | null };
 
 /** 1問の会話を作る。作れない時は理由（文字列）を返す */
 export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string> {
   if (isTestConversation(spec.conv)) return "テスト・社内の会話";
   { const why = turnApplicationReason(await loadTurnApplicationRecords(sb, spec.conv), spec.at, { allowAfterReject: true }); if (why) return `申込の門: ${why}`; /* 2026-12-02 作業員C: 審査の否決の後の切り替えの番は通す（竹内さんの決め・狭い通し道） */ }
   const { data: conv } = await sb.from("conversations").select("customer_name, property_customer_id").eq("id", spec.conv).maybeSingle();
-  const { data } = await sb.from("messages").select("id, sender, text, created_at, is_aix_generated, staff_writer, line_message_id, quoted_message_id, image_url").eq("conversation_id", spec.conv).lte("created_at", spec.at).order("created_at", { ascending: false }).limit(60);
+  const { data } = await sb.from("messages").select("id, sender, text, created_at, is_aix_generated, staff_writer, line_message_id, quoted_message_id, image_url, image_type").eq("conversation_id", spec.conv).lte("created_at", spec.at).order("created_at", { ascending: false }).limit(60);
   const msgs = ((data ?? []) as Msg[]).reverse();
   // 2026-11-28 作業員L（台帳 #861）: 切り出しは scripts/lib/exam-after-ours.ts の sceneSliceOf（印 afterOurs の無い問題は今までと同じ・tail は空）
   const sl = sceneSliceOf(msgs, !!spec.afterOurs);
@@ -234,6 +239,7 @@ export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string
     s: m.sender === "customer" ? "customer" : "staff", t: mask(m.text) || "[画像]", aix: !!m.is_aix_generated, ago: Math.round((at - ms(m.created_at)) / 60_000),
     ...(m.quoted_message_id && quotedIds.has(m.quoted_message_id) ? { q: m.quoted_message_id } : {}),
     ...(m.line_message_id && quotedIds.has(m.line_message_id) ? { lm: m.line_message_id, ...(m.sender !== "customer" && m.image_url ? { img: m.image_url } : {}) } : {}),
+    ...(m.sender === "customer" && m.image_type ? { it: String(m.image_type) } : {}), // 2026-12-20 W1: 画像の種類の名前だけ（ExamMsg.it）
   }));
   // 竹内さんの実送信（次のお客様の通まで・最初の通から30分）
   const nextCust = afterMsgs.find((m) => m.sender === "customer");

@@ -2151,6 +2151,8 @@ async function main() {
           line_message_id: m.lm ? newLm(m.lm) : `${PREFIX}${randomUUID()}`, created_at: times[from + k],
           ...(m.q ? { quoted_message_id: newLm(m.q) } : {}),
           ...(m.img && m.s === "staff" ? { image_url: m.img } : {}),
+          // 2026-12-20 作業員W1（統括役の頼み）: お客様の画像の通の種類を載せる（初回の画像の分かれ widenFirstContactPickup 等が試験でも読める）。既定 off＝今までの入力のまま・EXAM_IMAGE_TYPE=on で載せる
+          ...(m.it && m.s === "customer" && (process.env.EXAM_IMAGE_TYPE ?? "").trim().toLowerCase() === "on" ? { image_type: m.it } : {}),
         }))).select("id");
         if (ins.error) throw new Error(ins.error.message);
         S().own = [...S().own, ...((ins.data ?? []) as Array<{ id: string }>).map((r) => r.id)];
