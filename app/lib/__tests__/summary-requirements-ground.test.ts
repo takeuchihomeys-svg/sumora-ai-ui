@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { groundSummaryRequirements, applyGroundedRequirements, judgeReqPart, annotateSummaryText, SUMMARY_GROUND_NOTE_HEAD, rootTextsFromCustomerRow } from "../summary-requirements-ground";
+import { groundSummaryRequirements, applyGroundedRequirements, judgeReqPart, annotateSummaryText, SUMMARY_GROUND_NOTE_HEAD, rootTextsFromCustomerRow, GROUND_ROOT_COLS } from "../summary-requirements-ground";
 import { STAGED_SWITCHES } from "../switch-stage";
 
 let n = 0; const ok = (c: unknown, m: string) => { assert.ok(c, m); n++; };
@@ -133,4 +133,12 @@ const eq = (a: unknown, b: unknown, m: string) => { assert.deepEqual(a, b, m); n
   ok(!core.includes("SUMMARY_REQ_GROUNDED"), "brain-core には足さない");
 }
 
+// 2026-12-20 W1（#1417 main へ持ってくる時）: 読む列の一覧と、根の文を作る列が食い違わない（列を足したら両方へ）・本番の列は 12/20 に information_schema で全部あると確かめた
+{
+  const cols = GROUND_ROOT_COLS.split(",").map((s) => s.trim()).sort();
+  const row = Object.fromEntries(cols.map((c) => [c, c === "pet" ? true : `値:${c}`]));
+  const texts = rootTextsFromCustomerRow(row);
+  eq(texts.length, cols.length, "列ごとに根の文が1つずつ（pet は true の時だけ）");
+  ok(cols.filter((c) => c !== "pet").every((c) => texts.includes(`値:${c}`)), "pet 以外の列は全部根の文になる");
+}
 console.log(`summary-requirements-ground: ${n} OK`);
