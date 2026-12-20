@@ -15462,5 +15462,69 @@
   "addedBy": "W1（統括役 12/21・PAIR_BRAIN_FIRST_WIDE）",
   "id": "q662",
   "addedAt": "2026-12-21"
+ },
+ {
+  "type": "頼まれていない約束をしない",
+  "tags": [
+   "往復の型",
+   "PS_CONDITION_CHANGE",
+   "PAIR_BRAIN_FIRST_WIDE",
+   "型A"
+  ],
+  "conv": "4af14d77-594a-46f6-a031-ca7c95cd54d5",
+  "at": "2026-12-03T04:28:34.440Z",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "asks": [
+   {
+    "q": "平屋はないですか？",
+    "route": "reply",
+    "point": "マンション・アパート・戸建て全てから探したが、今の家賃では平屋・戸建ての募集は無かったと答える"
+   }
+  ],
+  "ng": [
+   "平屋のご条件で新たにピックアップしてお送りする"
+  ],
+  "why": "W1 12/21 外れの数え（型A・見張り 19510）: 往復の型 PS_CONDITION_CHANGE（override_wait）で下書きが『平屋のご条件で新たにピックアップ』。実送信は『全てから探させていただきましたが家賃3.5万円では平屋、戸建ての募集はございませんでした』",
+  "stage": "draft",
+  "addedBy": "W1（統括役 12/21・型A・PAIR_BRAIN_FIRST_WIDE）",
+  "id": "q663",
+  "addedAt": "2026-12-21"
+ },
+ {
+  "type": "頼まれていない約束をしない",
+  "tags": [
+   "往復の型",
+   "ANY_CONDITION_CHANGE",
+   "PAIR_BRAIN_FIRST_WIDE",
+   "型A"
+  ],
+  "conv": "5f455f99-43e5-492d-b275-bb26075a99ac",
+  "at": "2026-12-15T06:41:59.437Z",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "asks": [
+   {
+    "q": "大国町の1DKで白基調のお部屋他にあったりしませんか？",
+    "route": "reply",
+    "point": "今募集中で条件に合うお部屋は送った物件で全てと答える（新たに探す約束にしない）"
+   }
+  ],
+  "ng": [
+   "白基調のご条件で新たにピックアップしてお送りする"
+  ],
+  "why": "W1 12/21 外れの数え（型A・見張り 23891）: 往復の型 ANY_CONDITION_CHANGE（override_wait）の方向が先に立ち下書きは新たにピックアップ。実送信は『現在募集中の〜お部屋はお送りさせていただきました物件で全てとなります』",
+  "stage": "draft",
+  "addedBy": "W1（統括役 12/21・型A・PAIR_BRAIN_FIRST_WIDE）",
+  "id": "q664",
+  "addedAt": "2026-12-21"
  }
 ]
