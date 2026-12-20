@@ -57,7 +57,8 @@ console.log("\n■ 止めた合図の通り道");
 console.log("\n■ popup: 一覧に居ないお客様は取り直してから探す");
 {
   const fn = pp.slice(pp.indexOf("async function _openAndClickAutofill(d, o)"), pp.indexOf("async function _openAndClickAutofill(d, o)") + 2200);
-  ok("見つからなければ loadCustomers(true) で取り直してもう1回探す", /if \(!c && d\.customerId\) \{[\s\S]{0,200}await loadCustomers\(true\)/.test(fn));
+  // 2.8.378: 一覧は最新50人だけ → 全員を読み直さず ?id= で1人だけ取る（_ensureCustomerLoaded）
+  ok("見つからなければその人だけ取ってもう1回探す", /if \(!c && d\.customerId\) \{[\s\S]{0,200}await _ensureCustomerLoaded\(d\.customerId\)/.test(fn) && !/await loadCustomers\(true\)/.test(fn));
   ok("取り直しても居なければ customer-not-found", /reason: "customer-not-found"/.test(fn));
   const mf = JSON.parse(read("manifest.json"));
   ok("manifest の版 2.5.64 以上", _verGte(mf.version, "2.5.64"));

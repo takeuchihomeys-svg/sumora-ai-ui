@@ -4,6 +4,21 @@
 
 ---
 
+## 2026-12-20 **拡張 2.8.378 拡張を軽くする・詰まった時にどこで待ったかを残す**
+- 竹内さん（引き継ぎ 13【拡張を軽くする・詰まりを測る】）「拡張ツールがかなり重く、リアプロで詰まることも多いので、軽くして、詰まった時の原因が分かるように記録を足してください」「サーバー側（app/）は触らないでください」。物差し `scripts/ext-heavy-baseline.ts --from=2026-12-13 --to=2026-12-20` は直す前に取った（直した後は実機で数日回してから同じ形で取る）。
+- **① 一覧は最新50人＋「さらに見る（＋50人）」**（`popup.js`）: `?view=list&limit=50&offset=N`。新しい返り `{rows,total,next_offset,has_more}` と旧い配列（サーバーがまだ旧い間・`hasMore = 50件そろった`）の両方で動く。旧いサーバーで「さらに見る」は全員を1回読む。保存は `{ts,data,paging}`＋小さな印 `axlx_customer_list_at`。検索の文字・今日対応は全員分を1回だけ読んで保存しない（`_listSearchPool`）。一覧に居ないお客様（会話から開く・自動の次客・検索の印）は `?id=` で1人だけ取って足す（`_ensureCustomerLoaded`）。試験 `list-paging-v28378.test.js`。
+- **② 学びの束は中身が同じなら書かない**（`background.js`）: サイトごとに束の中身の印（長さ＋FNV-1a・`axlx_learn_body_sig`）を持ち、強制でなく・サイトが変わらず・全サイトの印が同じなら大きな set と `axlx_learn_screen_keep` を飛ばし `axlx_learn_at` だけ書く。丸ごとの表 `axlx_learn_by_site` はやめて小さな印 `axlx_learn_sites_have`（{site: 版}）に（前の分は remove）。⚠ **束を1キー `axlx_learn__<site>` にまとめるのは今回やっていない**（読む所が 10ファイル約430か所あり、1回で入れ替えると自動の手順を壊す恐れ。次の段で読む側から少しずつ）。
+- **③ 写真の片付けは索引だけ**: 索引 `axlx_shot_index`（[{k,at,bytes}]）を持ち `_trimShots` と写真の一覧は索引だけを見る（旧は撮るたびに get(null)＝学びの束も含め数MB）。片付けは10枚に1回か30秒に1回（`_trimShotsSoon`）。索引が無い時だけ1回丸ごと読んで作る。
+- **④ bulk-dl の受け口を1つに**: `chrome.storage.onChanged` 9か所 → `_onStorageChange` で1つの受け口から振り分け（1つが落ちても他は動く）。⚠ 他のファイルの受け口を「印だけ見る」に替えるのはやめた: Chrome は変わったキーの中身を受け口がある所すべてに配る（どのキーを見るかに関係なく）ので、効くのは大きな書き込みを減らす事（②）。
+- **⑤ 心拍に storage の大きさ**: 1分ごとの心拍（x-snap-state ヘッダー）に `storage_bytes`（getBytesInUse 全体）と10分に1回 `storage_top`（大きいキー上位5つ）。
+- **⑥ tempAdj は100人分まで**: `tempAdj_<id>` は消える時が無かった → 保存のたびに100キーを超えたら先頭の `last_used` が古い順に消す（`_pruneTempAdjKeys`）。
+- **⑦-1** 点検の段の字数 80 → 160（bulk-dl の live 段・background の受け口）。
+- **⑦-2 どの API を何秒待ったか**: `_timedFetch(name,…)`（判定 judge・送付済み sent_rooms・pending・お客様 customers／customer_id・束 learn_head／learn_body／learn_all）が輪（最新30件）に秒と結果（ok／http_xxx／timeout／error）を持つ。心拍ごとに開いている回へ「2秒以上か失敗」を1行 `dl:api_wait`（例 `judge 4.2s ok srv3.9s | pending 0.9s timeout`・止まった回にも残る）。判定はサーバーの中の秒（`data.ms`）を添え、`dl:one_send_ms` も「判定Xs(srvYs)」。束の読み直しは版と本体を分けて `dl:learn_refresh_ms`（「全Xs 版Ys 本体Zs 取込」・2秒以上か失敗の時だけ）。
+- **⑦-3 A/B の切り替え**: リアプロの画面の localStorage に `axlx_ab_overlays_off="1"` を入れた時だけ、帯（underbar）・点数（score-overlay）・カーソル（pointer-ui の描画）を出さない。その回は点検に `dl:ab_overlays_off`。既定は今まで通り。実機の A/B は竹内さんと（DevTools で `localStorage.setItem("axlx_ab_overlays_off","1")`→再読込、戻す時は removeItem）。
+- 段の名前 `dl:api_wait|dl:learn_refresh_ms|dl:ab_overlays_off` を KEEP_STEP に足した。試験 `light-and-wait-v28378.test.js`。
+- 版の印（`AUTO_RULES_REVIEWED_UP_TO`／`ITANDI_RULES_REVIEWED_UP_TO`）だけ app/lib の定数を 2.8.378 に（いつもの版5か所。サーバーの動きは変えていない）。
+- サーバー（Claude）側へ: 心拍の storage はヘッダーで来る／新しい段の名前／一覧は旧い配列の返りにも対応したまま／一括の取り込み（バッチ）はまだ全員分を読む。
+
 ## 2026-12-20 **拡張 2.8.377 空確認後の20秒と読み直し後の20秒を1つにまとめる（APIの番を約20秒短く）**
 
 - **竹内さん**: 「格調ツールのAPI動かすときおもすぎつようになっているのかな　ここ改善する方法あるのかな」→ 選択『まとめてよい（20秒の待ちのあいだに API を読む）』。設計知見 P1 に【決定】で記録。

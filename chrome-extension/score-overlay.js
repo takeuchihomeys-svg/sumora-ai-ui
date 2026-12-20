@@ -5,6 +5,8 @@
 // chrome.storage.session 経由で条件を受け取り、物件カードにバッジを注入する
 
 (function () {
+  /** ★ 2.8.378 ⑦-3: 重さの A/B 用。ページの localStorage に axlx_ab_overlays_off="1" がある時だけ点数を出さない（既定は出す） */
+  try { if (localStorage.getItem("axlx_ab_overlays_off") === "1") return; } catch (_) {}
   const BADGE_CLASS = "axlx-score-badge";
   const BAR_ID      = "axlx-score-bar";
 

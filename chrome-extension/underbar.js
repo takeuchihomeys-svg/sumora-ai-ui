@@ -70,6 +70,8 @@
     } catch (_) {}
   })();
   if (document.getElementById("aixlinx-float-wrap")) return;
+  /** ★ 2.8.378 ⑦-3: 重さの A/B 用。ページの localStorage に axlx_ab_overlays_off="1" がある時だけ帯を出さない（既定は出す） */
+  try { if (localStorage.getItem("axlx_ab_overlays_off") === "1") return; } catch (_) {}
 
   // 2026-09-27 竹内「全て時間ランダムに」: 画面が落ち着くのを待つ固定の秒数（元より短くしない）。human-wait.js は manifest で先に読む。読めない時は元の値
   function _sd(ms) { var H = (typeof self !== "undefined" ? self : window).AxlxHumanWait; return H ? H.settleDelay(ms) : ms; }

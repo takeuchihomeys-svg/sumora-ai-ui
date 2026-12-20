@@ -2571,11 +2571,13 @@ function updateTodayBanner() {
   if (!banner) return;
   // v2.5.87 最新の人たちだけを仮に出している間は人数を出さない（全員が届いてから）
   if (typeof _customerListPartial !== "undefined" && _customerListPartial) { banner.style.display = "none"; return; }
-  const count = allCustomers.filter(needsActionToday).length;
+  // ★ 2.8.378 ①: 全員をまだ読んでいない時は表示中の人の中の数（押すと全員から絞る）
+  const _partialCount = _listPaging.hasMore && !_listSearchPool;
+  const count = (_listSearchPool ? _mergeCustomerRows(allCustomers, _listSearchPool) : allCustomers).filter(needsActionToday).length;
   // v2.5.75: 押す物（今日対応の絞り込み）だけ・小さな灰色の1行。完了の時は押す物が無いので出さない
   if (count > 0) {
     banner.style.display = "block";
-    banner.textContent = `今日対応 ${count}名（押すと絞り込み）`;
+    banner.textContent = `今日対応 ${count}名${_partialCount ? "（表示中の" + allCustomers.length + "人のうち）" : ""}（押すと絞り込み）`;
     banner.title = "今日対応が必要なお客様だけに絞り込みます（もう一度押すと戻ります）";
   } else {
     banner.style.display = "none";
@@ -2676,8 +2678,17 @@ function _readStoredCustomerList() {
     } catch (_) { resolve(null); }
   });
 }
+/**
+ * ★ 2.8.378 ②: 中身が変わった時だけ書く（呼び出し元が sig を比べる）。入れるのは表示中の分だけ（検索用の全員は入れない）。
+ *   ④ 小さな印 axlx_customer_list_at を一緒に書く（見張る側は大きな中身ではなく印だけを onChanged で見る）。
+ */
 function _storeCustomerList(data) {
-  try { const o = {}; o[CUSTOMER_LIST_STORE_KEY] = { ts: Date.now(), data }; chrome.storage.local.set(o); } catch (_) {}
+  try {
+    const o = {};
+    o[CUSTOMER_LIST_STORE_KEY] = { ts: Date.now(), data, paging: _listPaging };
+    o.axlx_customer_list_at = Date.now();
+    chrome.storage.local.set(o);
+  } catch (_) {}
 }
 function _renderCustomersKeepScroll() {
   const list = document.getElementById("customer-list");
@@ -2729,11 +2740,146 @@ async function _fetchCustomerList(headN) {
     clearTimeout(timer);
   }
 }
-// 2026-10-07 v2.5.87 竹内「うえから最新○件読むなど」: 前回の一覧が無い時（入れ直した直後・↻）は、全員（約60万字・約3秒）と一緒に
-//   最新 LIST_HEAD_FETCH 人＋📌 の人だけ（?view=list&limit=）も頼み、先に届けば仮に出す（全員が届いたら置き換える）。
-//   仮の間は _customerListPartial＝true（今日対応の人数は出さない・会話から押された人を探す所は全員を待つ）
-const LIST_HEAD_FETCH = 50;
 const LIST_MAPS_WAIT_MS = 300;
+/**
+ * ★ 2.8.378 ① 竹内さん「通常５０人でそこから押すごとにてんかいされていく」:
+ *   一覧は最新（最後に動きのあった順）の 50人だけ読む。一番下の「さらに見る（＋50人）」で次の 50人を下に足す（同じ id は重ねない）。
+ *   新しいサーバーは { rows, total, offset, limit, next_offset, has_more } を返す。古いサーバー（配列＝最新N人）でも動く:
+ *   その時は offset が効かないので「さらに見る」で全員（?view=list）を1回読む。
+ *   名前の検索・今日対応の絞り込みで表示中に居ない人を探す時だけ、全員を1回読んで検索用に持つ（_listSearchPool・storage には入れない）。
+ *   番号で探すお客様（会話から押された・自動入力）が居ない時は ?id= で1人だけ取って足す（_ensureCustomerLoaded）。
+ */
+const LIST_PAGE_SIZE = 50;
+var _listPaging = { total: null, nextOffset: 0, hasMore: false, legacy: false };
+var _listMoreIds = new Set();
+var _listMoreBusy = false;
+var _listSearchPool = null;
+var _listSearchPoolP = null;
+function _parseCustomerPage(j, offset) {
+  var off = Math.max(0, Math.floor(Number(offset) || 0));
+  if (Array.isArray(j)) {
+    return { rows: j, total: null, nextOffset: off + j.length, hasMore: j.length >= LIST_PAGE_SIZE, legacy: true };
+  }
+  var rows = j && Array.isArray(j.rows) ? j.rows : [];
+  var total = j && j.total != null && Number.isFinite(Number(j.total)) ? Number(j.total) : null;
+  var next = j && j.next_offset != null && Number.isFinite(Number(j.next_offset)) ? Number(j.next_offset) : off + rows.length;
+  return { rows: rows, total: total, nextOffset: next, hasMore: !!(j && j.has_more), legacy: false };
+}
+async function _fetchCustomerPage(offset) {
+  var off = Math.max(0, Math.floor(Number(offset) || 0));
+  const ctrl = new AbortController();
+  const timer = setTimeout(function () { try { ctrl.abort(); } catch (_) {} }, LIST_HEAD_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${API_BASE}/api/property-customers?view=list&limit=${LIST_PAGE_SIZE}&offset=${off}`, { cache: "no-store", signal: ctrl.signal });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return _parseCustomerPage(await res.json(), off);
+  } catch (e) {
+    if (e && e.name === "AbortError") throw new Error("一覧の取得が時間切れ（" + Math.round(LIST_HEAD_TIMEOUT_MS / 1000) + "秒）");
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+/** 並びを保って重ねない（先に来た方を残す） */
+function _mergeCustomerRows(a, b) {
+  var seen = new Set();
+  var out = [];
+  [a || [], b || []].forEach(function (arr) {
+    arr.forEach(function (c) {
+      if (!c || c.id == null) return;
+      var k = String(c.id);
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(c);
+    });
+  });
+  return out;
+}
+function _findCustomer(id) {
+  var k = String(id);
+  return (allCustomers || []).find(function (x) { return String(x.id) === k; })
+    || (_listSearchPool || []).find(function (x) { return String(x.id) === k; })
+    || null;
+}
+/** 表示中に居ない人を一覧に入れる（開いた後の書き戻し・取り直しで同じ物を指すように） */
+function _adoptCustomer(c) {
+  if (!c || c.id == null) return c;
+  var k = String(c.id);
+  var hit = (allCustomers || []).find(function (x) { return String(x.id) === k; });
+  if (hit) return hit;
+  if (!Array.isArray(allCustomers)) allCustomers = [];
+  allCustomers.push(c);
+  _listMoreIds.add(k);
+  return c;
+}
+/** 番号で探す。表示中・検索用に居なければ ?id= で1人だけ取る（全員は読まない） */
+async function _ensureCustomerLoaded(id) {
+  if (!id) return null;
+  var c = _findCustomer(id);
+  if (c) return _adoptCustomer(c);
+  var fresh = await fetchFreshCustomer(id);
+  if (!fresh || fresh.id == null || String(fresh.id) !== String(id)) return null;
+  return _adoptCustomer(fresh);
+}
+/** 名前の検索・今日対応で使う全員（1回だけ読む・storage には入れない）。全員が表示中なら読まない */
+function _ensureSearchPool() {
+  if (_listSearchPool) return Promise.resolve(_listSearchPool);
+  if (!_listPaging.hasMore) return Promise.resolve(null);
+  if (!_listSearchPoolP) {
+    _listSearchPoolP = _fetchCustomerList()
+      .then(function (all) { _listSearchPool = Array.isArray(all) ? all : null; return _listSearchPool; })
+      .catch(function (e) { console.warn("[popup] 検索用の全員の取得に失敗:", (e && e.message) || e); return null; })
+      .finally(function () { _listSearchPoolP = null; });
+  }
+  return _listSearchPoolP;
+}
+async function _loadMoreCustomers() {
+  if (_listMoreBusy) return;
+  _listMoreBusy = true;
+  var btn = document.getElementById("axlx-list-more-btn");
+  if (btn) { btn.disabled = true; btn.textContent = "読み込み中…"; }
+  try {
+    if (_listPaging.legacy) {
+      const all = await _fetchCustomerList();
+      if (Array.isArray(all)) {
+        all.forEach(function (c) { if (c && c.id != null) _listMoreIds.add(String(c.id)); });
+        allCustomers = _mergeCustomerRows(allCustomers, all);
+        _listPaging = { total: allCustomers.length, nextOffset: allCustomers.length, hasMore: false, legacy: true };
+      }
+    } else {
+      const page = await _fetchCustomerPage(_listPaging.nextOffset);
+      page.rows.forEach(function (c) { if (c && c.id != null) _listMoreIds.add(String(c.id)); });
+      allCustomers = _mergeCustomerRows(allCustomers, page.rows);
+      _listPaging = { total: page.total != null ? page.total : _listPaging.total, nextOffset: page.nextOffset, hasMore: page.hasMore, legacy: false };
+    }
+    const sig = _listSig(allCustomers);
+    if (sig !== _customerListSig) {
+      _customerListSig = sig;
+      _storeCustomerList(allCustomers);
+    }
+    _renderCustomersKeepScroll();
+  } catch (e) {
+    console.warn("[popup] さらに見るの取得に失敗:", (e && e.message) || e);
+    if (btn) { btn.disabled = false; btn.textContent = "⚠ 取れませんでした（もう一度押す）"; }
+  } finally {
+    _listMoreBusy = false;
+  }
+}
+function _listMoreButtonHtml() {
+  if (!_listPaging.hasMore) return "";
+  var shown = (allCustomers || []).length;
+  var left = _listPaging.total != null ? Math.max(0, _listPaging.total - shown) : null;
+  var label = _listPaging.legacy
+    ? "さらに見る（全員を読む）"
+    : "さらに見る（＋" + LIST_PAGE_SIZE + "人）" + (left != null ? "・残り" + left + "人" : "");
+  return `<div style="padding:8px 12px"><button type="button" id="axlx-list-more-btn" class="axlx-list-more-btn" style="width:100%;padding:6px;font-size:12px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;color:#334155;cursor:pointer">${esc(label)}</button></div>`;
+}
+try {
+  document.addEventListener("click", function (e) {
+    var t = e && e.target;
+    if (t && t.id === "axlx-list-more-btn") { e.preventDefault(); _loadMoreCustomers(); }
+  });
+} catch (_) {}
 /**
  * ★ 2.8.349: 一覧取得の上限（無限待ち禁止＝読み込み中のまま固まるのを止める）。
  * ★ 2.8.350: 25秒／10秒は冷えた API・遅い回線で切れて取り直し失敗→客が見つからない等に波及するので余裕を持たせる。
@@ -2761,6 +2907,7 @@ async function loadCustomers(forceRefresh = false) {
     if (myGen !== _loadCustomersGen) return;
     if (stored && Array.isArray(stored.data) && stored.data.length) {
       allCustomers = stored.data;
+      if (stored.paging && typeof stored.paging === "object") _listPaging = Object.assign({}, _listPaging, stored.paging);
       _customerListSig = _listSig(stored.data);
       _renderCustomersKeepScroll();
       shown = true;
@@ -2774,28 +2921,32 @@ async function loadCustomers(forceRefresh = false) {
     list.innerHTML = `<div class="state-msg">読み込み中...</div>`;
   }
 
-  let fullArrived = false, headShown = false;
-  // 手元に一覧がある時の取り直し（↻・印の取り直し）は仮の表示をしない（全員→50人→全員と揺れる）
-  if (!shown && !(allCustomers && allCustomers.length)) {
-    // 全員より先に届いた時だけ、最新の人たちを仮に出す（失敗は黙って全員を待つ）
-    _fetchCustomerList(LIST_HEAD_FETCH).then((head) => {
-      if (myGen !== _loadCustomersGen || fullArrived || !Array.isArray(head) || !head.length) return;
-      _customerListPartial = true;
-      headShown = true;
-      allCustomers = head;
-      _renderCustomersKeepScroll();
-    }).catch(() => {});
-  }
+  const headShown = false;
+  if (forceRefresh) _listSearchPool = null;
 
   const refresh = (async () => {
     try {
-      const data = await _fetchCustomerList();
+      // ★ 2.8.378 ①: 最初の50人だけ読む。この画面で「さらに見る」で足した人・番号で取った人は残す（取り直しで50人へ戻さない）
+      const page = await _fetchCustomerPage(0);
       if (myGen !== _loadCustomersGen) return;
-      fullArrived = true;
-      if (_customerListPartial) { _customerListPartial = false; _customerListSig = ""; }
-      _storeCustomerList(data);
+      _customerListPartial = false;
+      const _kept = (allCustomers || []).filter((x) => x && x.id != null && _listMoreIds.has(String(x.id)));
+      const data = _mergeCustomerRows(page.rows, _kept);
+      const _pgBefore = JSON.stringify(_listPaging);
+      if (_kept.length) {
+        _listPaging = { total: page.total != null ? page.total : _listPaging.total, nextOffset: Math.max(page.nextOffset, _listPaging.nextOffset || 0), hasMore: _listPaging.hasMore || page.hasMore, legacy: page.legacy };
+      } else {
+        _listPaging = { total: page.total, nextOffset: page.nextOffset, hasMore: page.hasMore, legacy: page.legacy };
+      }
+      const _pagingChanged = JSON.stringify(_listPaging) !== _pgBefore;
+      // 開いているお客様が最初の50人に居なくても一覧から消さない
+      if (selectedCustomer && selectedCustomer.id != null && !data.some((x) => String(x.id) === String(selectedCustomer.id))) {
+        data.push(selectedCustomer);
+        _listMoreIds.add(String(selectedCustomer.id));
+      }
       const sig = _listSig(data);
-      if (sig !== _customerListSig || forceRefresh) {
+      if (sig !== _customerListSig || _pagingChanged) _storeCustomerList(data);
+      if (sig !== _customerListSig || forceRefresh || _pagingChanged) {
         _customerListSig = sig;
         // 開いているお客様は取り直した全部の値（fetchFreshCustomer）の物を残す（一覧の軽い形で上書きしない）
         if (selectedCustomer && selectedCustomer.id) {
@@ -2813,7 +2964,6 @@ async function loadCustomers(forceRefresh = false) {
       }
     } catch (e) {
       if (myGen !== _loadCustomersGen) return;
-      fullArrived = true;
       _customerListPartial = false;
       const msg = String((e && e.message) || e || "取得失敗");
       if (allCustomers && allCustomers.length) {
@@ -2825,6 +2975,7 @@ async function loadCustomers(forceRefresh = false) {
         const stored = await _readStoredCustomerList();
         if (stored && Array.isArray(stored.data) && stored.data.length) {
           allCustomers = stored.data;
+          if (stored.paging && typeof stored.paging === "object") _listPaging = Object.assign({}, _listPaging, stored.paging);
           _customerListSig = _listSig(stored.data);
           _renderCustomersKeepScroll();
           console.warn("[popup] 一覧取得失敗→手元の前回一覧を表示:", msg);
@@ -2878,7 +3029,7 @@ function _bindCustomerRows(root) {
 
   root.querySelectorAll(".customer-item").forEach((el) => {
     el.addEventListener("click", () => {
-      const c = allCustomers.find((x) => String(x.id) === el.dataset.id);
+      const c = _adoptCustomer(_findCustomer(el.dataset.id));
       if (c) openSiteView(c);
     });
   });
@@ -2901,7 +3052,7 @@ function _bindCustomerRows(root) {
   root.querySelectorAll(".guide-btn").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const c = allCustomers.find((x) => String(x.id) === btn.dataset.id);
+      const c = _adoptCustomer(_findCustomer(btn.dataset.id));
       if (!c) return;
       const g = decideGuideNext(c.search_history);
       startGuideFor(c, g.site, g.mode);
@@ -2912,7 +3063,7 @@ function _bindCustomerRows(root) {
     sp.addEventListener("click", (e) => {
       e.stopPropagation();
       const row = sp.closest(".customer-item");
-      const c = row ? allCustomers.find((x) => String(x.id) === row.dataset.id) : null;
+      const c = row ? _adoptCustomer(_findCustomer(row.dataset.id)) : null;
       startGuideFor(c, sp.dataset.guideSite, sp.dataset.guideMode);
     });
   });
@@ -2987,7 +3138,9 @@ function renderList(customers) {
   }
 
   if (!customers.length && !pinned.length) {
-    list.innerHTML = `<div class="state-msg">${linkedOnly ? "🔗 紐付け済みのお客さんがいません" : "お客さんがいません"}</div>`;
+    // ★ 2.8.378 ①: 表示中の50人に居なくても、続きを読めるようにボタンは出す
+    const _moreEmpty = (!_q && !todayOnly && currentAccount !== "__needs_action__") ? _listMoreButtonHtml() : "";
+    list.innerHTML = `<div class="state-msg">${linkedOnly ? "🔗 紐付け済みのお客さんがいません" : "お客さんがいません"}</div>` + _moreEmpty;
     return;
   }
 
@@ -3038,6 +3191,11 @@ function renderList(customers) {
   _collapsedRows = {};
   if (applyingList.length) D(renderCollapsibleSection("coll-applying", "申込中", applyingList));
   if (pendingList.length)  D(renderCollapsibleSection("coll-pending",  "検討中", pendingList));
+  // ★ 2.8.378 ①: 名前で探していない時だけ「さらに見る（＋50人）」（検索の結果は全員から出している）
+  if (!_q && !todayOnly && currentAccount !== "__needs_action__") {
+    const _moreHtml = _listMoreButtonHtml();
+    if (_moreHtml) D(_moreHtml);
+  }
 
   const split = renderAll ? { head: parts, tail: [] } : _splitListParts(parts, LIST_FIRST_ROWS);
   list.innerHTML = split.head.map(_listPartHtml).join("");
@@ -4389,10 +4547,10 @@ async function _openAndClickAutofill(d, o) {
     var c = (allCustomers || []).find(function(x) { return String(x.id) === String(d.customerId); });
     // v2.5.50 手元の一覧（キャッシュ）に居ないお客様（登録したばかり等）は、一覧を取り直してもう1回探す。
     //   2026-09-30 c さん: ここで「顧客が見つからない」→ background の代わりの直接入力になり、間取りが入らないまま検索した
+    // ★ 2.8.378 ①: 一覧は最新50人だけなので、居ない人は ?id= で1人だけ取る（全員を読み直さない）
     if (!c && d.customerId) {
-      try { await loadCustomers(true); } catch (_) {}
-      c = (allCustomers || []).find(function(x) { return String(x.id) === String(d.customerId); });
-      if (c) console.log("[popup] " + (o.via || "switch") + ": 一覧を取り直して見つかった id=", d.customerId);
+      try { c = await _ensureCustomerLoaded(d.customerId); } catch (_) { c = null; }
+      if (c) console.log("[popup] " + (o.via || "switch") + ": 1人だけ取って見つかった id=", d.customerId);
     }
     if (!c) {
       console.warn("[popup] " + (o.via || "switch") + ": 顧客が見つかりません id=", d.customerId);
@@ -4566,8 +4724,7 @@ async function _focusCustomerFromApp(d) {
   }
   var c = _focusFind(d.customerId);
   if (!c) {
-    try { await loadCustomers(true); } catch (_) {}
-    c = _focusFind(d.customerId);
+    try { c = await _ensureCustomerLoaded(d.customerId); } catch (_) { c = null; }
   }
   if (!c) return { ok: false, reason: "customer-not-found" };
   _focusLastKey = key;
@@ -4583,6 +4740,7 @@ async function _focusCustomerFromApp(d) {
   try { filterCustomers(document.getElementById("search-input")?.value || ""); } catch (_) {}
   return { ok: true };
 }
+var _focusMissingTried = new Set();
 /** スマホ・別の PC で押された印を拾う（軽い取り直し・変わった時だけ描き直す） */
 async function _pollSearchFocus() {
   var SF = (typeof self !== "undefined" ? self : window).AxlxSearchFocus;
@@ -4602,7 +4760,18 @@ async function _pollSearchFocus() {
       var s = _focusFind(selectedCustomer.id);
       if (s && s !== selectedCustomer) selectedCustomer.search_focus = s.search_focus || null;
     }
-    if (m.missing.length) { await loadCustomers(true); return; }
+    // ★ 2.8.378 ①: 📌 の人が表示中の50人に居ない時は ?id= で取って足す（1回に5人まで・同じ人は2度取らない）
+    if (m.missing.length) {
+      var _todo = m.missing.filter(function (id) { return !_focusMissingTried.has(String(id)); }).slice(0, 5);
+      for (var _i = 0; _i < _todo.length; _i++) {
+        _focusMissingTried.add(String(_todo[_i]));
+        try { await _ensureCustomerLoaded(_todo[_i]); } catch (_) {}
+      }
+      if (_todo.length) {
+        var m2 = SF.mergeMarks(allCustomers, j.marks);
+        allCustomers = m2.customers;
+      }
+    }
     _renderCustomersKeepScroll();
   } catch (_) { /* 取れない時は次の回 */ }
 }
@@ -4753,8 +4922,35 @@ function saveTempAdjSnapshot(cid) {
   }
   hist = hist.slice(0, 3);
   try { localStorage.setItem("tempAdj_" + cid, JSON.stringify(hist)); } catch (_) {}
+  try { _pruneTempAdjKeys(); } catch (_) {}
   _adjDraftCustomerId = cid;
   renderTempAdjChips(cid);
+}
+
+/**
+ * ★ 2.8.378 ⑥: tempAdj_<お客様id> は消える時が無く増え続けていた。100人分を超えたら、最後に使った（先頭の last_used）が古い順に消す。
+ */
+const TEMP_ADJ_MAX_KEYS = 100;
+function _pruneTempAdjKeys() {
+  const keys = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && k.indexOf("tempAdj_") === 0) keys.push(k);
+  }
+  if (keys.length <= TEMP_ADJ_MAX_KEYS) return 0;
+  const rows = keys.map((k) => {
+    let at = 0;
+    try {
+      const arr = JSON.parse(localStorage.getItem(k) || "[]");
+      const t = Array.isArray(arr) && arr[0] ? Date.parse(arr[0].last_used) : NaN;
+      at = Number.isFinite(t) ? t : 0;
+    } catch (_) {}
+    return { k, at };
+  });
+  rows.sort((a, b) => a.at - b.at);
+  const drop = rows.slice(0, rows.length - TEMP_ADJ_MAX_KEYS);
+  drop.forEach((r) => { try { localStorage.removeItem(r.k); } catch (_) {} });
+  return drop.length;
 }
 
 // ── 通勤の候補の駅（2026-09-25 竹内「梅田駅まで電車で一本の場合…沿線を全て理解…何分以内で通える駅かも分かる」）──
@@ -6776,8 +6972,13 @@ function _axMarkAutoDuplicate(list) {
   } catch (_) { return list; }
 }
 
+/** ★ 2.8.378 ①: 名前で探す・今日対応の時は、表示中に居ない人も探す（全員を1回読んだ物と合わせる） */
+function _wantsSearchPool(q) {
+  return !!((q && String(q).trim()) || todayOnly || currentAccount === "__needs_action__");
+}
 function getFilteredCustomers(q) {
-  let result = _axMarkAutoDuplicate(allCustomers);
+  const _base = (_wantsSearchPool(q) && _listSearchPool) ? _mergeCustomerRows(allCustomers, _listSearchPool) : allCustomers;
+  let result = _axMarkAutoDuplicate(_base);
   /**
    * ⚠ 自動検索の対象から重複を外す（依頼2-4）。
    *   ・一覧には**出す**（人が見て「これは重複」と気づける・手で消せる）
@@ -6811,6 +7012,13 @@ function getFilteredCustomers(q) {
 
 function filterCustomers(q) {
   renderList(getFilteredCustomers(q));
+  if (_wantsSearchPool(q) && !_listSearchPool && _listPaging.hasMore) {
+    _ensureSearchPool().then(function (pool) {
+      if (!pool) return;
+      try { updateTodayBanner(); } catch (_) {}
+      renderList(getFilteredCustomers(document.getElementById("search-input")?.value || ""));
+    });
+  }
 }
 
 // ── 一括検索ツールバー ──────────────────────────────────────────────

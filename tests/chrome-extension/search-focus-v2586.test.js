@@ -146,6 +146,14 @@ const AT = "2026-10-06T12:40:00Z";              // JST 21:40 に押した
       selectedCustomer: null,
       API_BASE: "https://x",
       loadCustomers: async () => { log.push("reload"); if (o.afterReload) sb.allCustomers = o.afterReload; },
+      // 2.8.378: 一覧は最新50人だけ。居ない人は ?id= で1人だけ取って一覧に足す（全員は読み直さない）
+      _ensureCustomerLoaded: async (id) => {
+        log.push("byid:" + id);
+        const hit = (o.byId || []).find((x) => x.id === id);
+        if (!hit) return null;
+        sb.allCustomers.push(hit);
+        return hit;
+      },
       fetchFreshCustomer: async (id) => { log.push("fresh:" + id); return o.fresh === undefined ? { id, customer_name: "H0N0KA.", rent_max: 80000 } : o.fresh; },
       syncFreshToCache: (f) => { const c = sb.allCustomers.find((x) => x.id === f.id); if (c) Object.assign(c, f); },
       openSiteView: (c) => { log.push("open:" + c.id + ":" + c.rent_max); },
@@ -166,12 +174,12 @@ const AT = "2026-10-06T12:40:00Z";              // JST 21:40 に押した
   eq("  手元の印が付く（一番上に出る）", p.sb.allCustomers[0].search_focus.at, AT);
   r = await p.sb._focusCustomerFromApp({ customerId: "c1", at: AT });
   eq("同じ押しの2回目（バーとパネル）は何もしない", [r, p.log.filter((x) => x.startsWith("open")).length], [{ ok: true, dup: true }, 1]);
-  p = makePopup({ customers: [{ id: "c9" }], afterReload: [{ id: "c9" }, { id: "c1", customer_name: "新しく登録" }] });
+  p = makePopup({ customers: [{ id: "c9" }], byId: [{ id: "c1", customer_name: "新しく登録" }] });
   r = await p.sb._focusCustomerFromApp({ customerId: "c1", at: AT });
-  eq("手元の一覧に居ない → 取り直して開く", [r.ok, p.log[0]], [true, "reload"]);
+  eq("手元の一覧に居ない → 1人だけ取って開く（全員は読み直さない）", [r.ok, p.log[0], p.log.includes("reload")], [true, "byid:c1", false]);
   p = makePopup({ customers: [{ id: "c9" }] });
   r = await p.sb._focusCustomerFromApp({ customerId: "c1", at: AT });
-  eq("取り直しても居ない → 開かない", r, { ok: false, reason: "customer-not-found" });
+  eq("取っても居ない → 開かない", r, { ok: false, reason: "customer-not-found" });
   p = makePopup({ fresh: { id: "c1", rent_max: 80000, search_focus: null } });
   await p.sb._focusCustomerFromApp({ customerId: "c1", at: AT });
   eq("取り直しの行に印がまだ無くても（サーバーの書き込みが後）手元の印は残す", p.sb.allCustomers[0].search_focus && p.sb.allCustomers[0].search_focus.at, AT);
@@ -182,9 +190,14 @@ const AT = "2026-10-06T12:40:00Z";              // JST 21:40 に押した
   eq("スマホの印を軽い取り直しで拾って描き直す", [p.sb.allCustomers[0].search_focus.device, p.log], ["phone", ["render"]]);
   await p.sb._pollSearchFocus();
   eq("  変わっていなければ描き直さない", p.log, ["render"]);
-  p = makePopup({ marks: [{ property_customer_id: "new1", at: AT }] });
+  p = makePopup({ marks: [{ property_customer_id: "new1", at: AT }], byId: [{ id: "new1" }] });
   await p.sb._pollSearchFocus();
-  eq("  一覧に居ないお客様の印 → 一覧を取り直す", p.log, ["reload"]);
+  eq("  一覧に居ないお客様の印 → その人だけ取って印を付けて描き直す", [p.log, p.sb.allCustomers.find((x) => x.id === "new1").search_focus.at], [["byid:new1", "render"], AT]);
+  p = makePopup({ marks: [{ property_customer_id: "gone", at: AT }] });
+  await p.sb._pollSearchFocus();
+  p.sb._focusMarksSig = "";
+  await p.sb._pollSearchFocus();
+  eq("  取れなかった人は2度取らない", p.log.filter((x) => x.startsWith("byid")), ["byid:gone"]);
 
   console.log("\n⑤ underbar の中継");
   const ub = read("underbar.js");

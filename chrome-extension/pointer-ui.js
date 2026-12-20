@@ -429,6 +429,8 @@
   function ensure() {
     var d = _doc();
     if (!d || !d.body) return null;
+    /** ★ 2.8.378 ⑦-3: 重さの A/B 用。ページの localStorage に axlx_ab_overlays_off="1" がある時だけカーソルを描かない（呼び手は null で描かずに進む） */
+    try { if (d.defaultView && d.defaultView.localStorage.getItem("axlx_ab_overlays_off") === "1") return null; } catch (_) {}
     /**
      * ★ 2026-11-17 竹内さん「マウスが2つになってしまう」:
      *   page 再注入・iframe・ensure 再入で #axlx-fake-cursor が複数残ることがある。

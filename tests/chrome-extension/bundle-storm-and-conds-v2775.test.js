@@ -64,7 +64,8 @@ console.log("\n■ 依頼1-④ 版が同じなら scope ごとの取り直しを
 {
   ok("  ⚠ 版が同じなら即返る", /if \(!_rulesStale && hv && hv === lastVer\) \{/.test(bg) && /ok: true,\s*\n\s*skipped: "same_version",/.test(bg)); // 2.8.313: 版が同じでも決まりが古ければ（_rulesStale）取り直す条件が加わり、返す物も増えた
   ok("  ⚠ 初回でも同じ版の束があれば取り直さない", /skipped: "same_version_first"/.test(bg));
-  ok("  by_site を読むキーが入っている", /axlx_learn_by_site"\]/.test(bg) || /"axlx_learn_by_site"/.test(bg));
+  // 2.8.378: 両サイト丸ごとの axlx_learn_by_site（数MB）は読まない・書かない。「手元に束があるか」は小さな印 axlx_learn_sites_have で見る
+  ok("  手元の束の有無を読むキー（小さな印）が入っている", /"axlx_learn_sites_have"/.test(bg) && /var bySiteNow = st && st\.axlx_learn_sites_have;/.test(bg) && !/axlx_learn_by_site: perSite/.test(bg));
 }
 
 console.log("\n■ 依頼2-① 検索の直前に条件を読み直す");

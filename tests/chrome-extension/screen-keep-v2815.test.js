@@ -33,6 +33,7 @@ function makeRun() {
     bundle.__screen = screenIn; bundle.__scene = sceneIn;
     var perSite = {}; perSite[curSite] = bundle;
     var _extractScreenAndSceneFromBundle = function (b) { return { screenAim: b.__screen || {}, sceneAim: b.__scene || {} }; };
+    var _learnSameBody = false; // 2.8.378: 中身が前と同じ時だけ控えを書かない（ここでは毎回新しい束）
     ${block}
     return { screen: _screenAim, scene: _sceneAim, kept: _screenKept };
   };`)(chrome, { log() {} });

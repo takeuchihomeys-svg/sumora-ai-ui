@@ -49,7 +49,8 @@ console.log("■ ② 読んだ印（read_count）が残る＝touch=1 で読む")
   // 2026-11-27 現在: 版の確認（touch=0）は「今のサイト」と「もう片方のサイト」の2か所（どちらも head＝版だけ見る変数に入れる）
   const touchZeroLines = s.split("\n").filter((l) => /human-learn-profile\?touch=0/.test(l));
   ok("touch=0 は『版の確認』だけ（本体の取り込みでは付けない）",
-    touchZeroLines.length <= 2 && touchZeroLines.every((l) => /var (head|_otherHead) = await fetch/.test(l)), touchZeroLines);
+    // 2.8.378: 秒を残す _timedFetch("learn_head", …) で包んだ（版の確認だけの名前）
+    touchZeroLines.length <= 2 && touchZeroLines.every((l) => /var (head|_otherHead) = await (fetch\(|_timedFetch\("learn_head", )/.test(l)), touchZeroLines);
   // 本体の取り込みは buildBundleFetchUrl（learn-refresh-gate.js）か allUrl で URL を作る。どちらも touch を付けない
   const gate = read("learn-refresh-gate.js");
   const bodyUrlLines = s.split("\n").filter((l) => /(_scUrl|allUrl) = |"\/api\/human-learn-profile\?scope=" \+ sc/.test(l));

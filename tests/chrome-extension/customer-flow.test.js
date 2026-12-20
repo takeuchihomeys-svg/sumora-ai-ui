@@ -41,7 +41,7 @@ console.log("\n■ 人の間（毎回ちがう・機械的に同じ間隔にし�
   { const rng = (() => { let s = 7; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; })(); const vals = new Set(); for (let i = 0; i < 12; i++) vals.add(R.nextCommandGapMs(rng));
     ok("同じ長さが続かない（12回で10通り以上）", vals.size >= 10, vals.size); }
   const bg = read("background.js");
-  const gapCheck = bg.indexOf('chrome.storage.local.get(["batchNextNotBefore"])'), fetchPending = bg.indexOf('fetch(SUMORA_BATCH_API + "/api/automation/pending"');
+  const gapCheck = bg.indexOf('chrome.storage.local.get(["batchNextNotBefore"])'), fetchPending = bg.search(/(?:fetch\(|_timedFetch\("pending", )SUMORA_BATCH_API \+ "\/api\/automation\/pending"/);
   ok("background: 次のコマンドまでの間は pending を取りに行く**前**に見る（取ると running になる）", gapCheck > 0 && fetchPending > gapCheck);
   ok("background: 10分より先の値は信じない", /_nb - Date\.now\(\) < 10 \* 60 \* 1000/.test(bg));
   ok("background: 間を置くのは1人1コマンドの回（web_brain・auto_schedule・customer_ids が1人）の後だけ", /\(_src === "web_brain" \|\| _src === "auto_schedule"\) && \(cmd\.customer_ids \|\| \[\]\)\.length === 1/.test(bg));

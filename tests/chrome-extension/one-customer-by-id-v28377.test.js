@@ -21,7 +21,8 @@ function ok(name, cond) {
 }
 
 const FULL_GET = /fetch\("https:\/\/sumora-ai-ui\.vercel\.app\/api\/property-customers", \{ cache: "no-store" \}\)/;
-const BY_ID = (v) => new RegExp('fetch\\("https://sumora-ai-ui\\.vercel\\.app/api/property-customers\\?id=" \\+ encodeURIComponent\\(String\\(' + v + '\\)\\), \\{ cache: "no-store" \\}\\)');
+// 2.8.378: 裏（background）は秒を残す _timedFetch("customer_id", …) で包んだ
+const BY_ID = (v) => new RegExp('(?:fetch\\(|_timedFetch\\("customer_id", )"https://sumora-ai-ui\\.vercel\\.app/api/property-customers\\?id=" \\+ encodeURIComponent\\(String\\(' + v + '\\)\\), \\{ cache: "no-store" \\}\\)');
 
 console.log("■ 1人を探すのに全員分を読まない 2.8.377");
 const fetchOne = bg.slice(bg.indexOf('msg.type === "axlx-fetch-customer"'), bg.indexOf('msg.type === "axlx-fetch-customer"') + 800);

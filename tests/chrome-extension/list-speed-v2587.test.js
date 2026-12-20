@@ -144,14 +144,13 @@ console.log("── ⑤ 折りたたみ（申込中・検討中）の中は開�
   ok("見出しを押した時に初めて描いて押せるようにする", /if \(!open && body\.dataset\.lazy === "1"\) \{\s*body\.dataset\.lazy = "";\s*body\.innerHTML = \(_collapsedRows\[header\.dataset\.target\] \|\| \[\]\)\.map\(\(c\) => renderCustomerRow\(c, false\)\)\.join\(""\);\s*_bindCustomerRows\(body\);/.test(pp));
 }
 
-console.log("── ⑥ 読み込み（前回の一覧が無い時は最新50人＋📌 を先に）");
+console.log("── ⑥ 読み込み（2.8.378: 最新50人だけ読み、さらに見るで50人ずつ足す）");
 {
   const pp = read("popup.js");
-  ok("最新 LIST_HEAD_FETCH=50 人を ?view=list&limit= で頼む", /const LIST_HEAD_FETCH = 50;/.test(pp) && /\?view=list` \+ \(headN \? "&limit=" \+ headN : ""\)/.test(pp) && /_fetchCustomerList\(LIST_HEAD_FETCH\)\.then/.test(pp));
-  ok("前回の一覧を出した時・手元に一覧がある取り直しでは頼まない", /if \(!shown && !\(allCustomers && allCustomers\.length\)\) \{/.test(pp));
-  // 2.8.349: 古い取り直しの結果を捨てる myGen が前に付いた
-  ok("全員が先に届いたら仮の表示はしない", /if \((myGen !== _loadCustomersGen \|\| )?fullArrived \|\| !Array\.isArray\(head\) \|\| !head\.length\) return;/.test(pp));
-  ok("仮の間は今日対応の人数を出さない", /if \(typeof _customerListPartial !== "undefined" && _customerListPartial\) \{ banner\.style\.display = "none"; return; \}/.test(pp));
+  ok("最初は ?view=list&limit=50&offset=0 だけ頼む（全員は読まない）", /const LIST_PAGE_SIZE = 50;/.test(pp) && /\?view=list&limit=\$\{LIST_PAGE_SIZE\}&offset=\$\{off\}/.test(pp) && /const page = await _fetchCustomerPage\(0\);/.test(pp) && !/LIST_HEAD_FETCH/.test(pp));
+  ok("取り直しで「さらに見る」で足した人を消さない", /const _kept = \(allCustomers \|\| \[\]\)\.filter\(\(x\) => x && x\.id != null && _listMoreIds\.has\(String\(x\.id\)\)\);/.test(pp));
+  ok("一覧の保存は変わった時だけ", /if \(sig !== _customerListSig \|\| _pagingChanged\) _storeCustomerList\(data\);/.test(pp));
+  ok("仮の間は今日対応の人数を出さない（印は残す）", /if \(typeof _customerListPartial !== "undefined" && _customerListPartial\) \{ banner\.style\.display = "none"; return; \}/.test(pp));
   ok("仮の間は印の取り直しをしない（全員を待つ）", /if \(typeof _customerListPartial !== "undefined" && _customerListPartial\) return; \/\/ v2\.5\.87/.test(pp));
   ok("会話から押された人を開く所は全員を待つ（2か所）", /\|\| _customerListPartial\) && Date\.now\(\) - t0 < 8000\)/.test(pp) && /_customerListPartial\)\) && Date\.now\(\) - t0 < 5000\)/.test(pp));
   ok("前回の地名・駅の表を当ててから描く（最大0.3秒・手元の読み出しだけ）", /await Promise\.race\(\[_learnedCachedReady, new Promise\(\(r\) => setTimeout\(r, LIST_MAPS_WAIT_MS\)\)\]\)/.test(pp) && /const LIST_MAPS_WAIT_MS = 300;/.test(pp));

@@ -90,7 +90,9 @@ function body(src, name) {
       let i = 0; const calls = [];
       const fetch = async (u) => { calls.push(u); const s = seq[Math.min(i++, seq.length - 1)]; if (s === "throw") throw new Error("net"); return { ok: s === 200, status: s }; };
       const fakeTimeout = (fn) => { fn(); return 0; };
-      const f = new Function("fetch", "setTimeout", "AbortSignal", "console", "return async " + fr + ";")(fetch, fakeTimeout, undefined, { log() {}, warn() {} });
+      // 2.8.378: 取りに行くのは秒を残す _timedFetch（中身は fetch と同じ）
+      const _timedFetch = (name, u, o) => fetch(u, o);
+      const f = new Function("fetch", "_timedFetch", "setTimeout", "AbortSignal", "console", "return async " + fr + ";")(fetch, _timedFetch, fakeTimeout, undefined, { log() {}, warn() {} });
       try { const r = await f("u", "t"); return { ok: r.ok, n: calls.length }; } catch (e) { return { err: String(e.message), n: calls.length }; }
     };
     const a = await run(["throw", 503, 200]);

@@ -4,6 +4,28 @@
   // 物件詳細・その他ページでは動作不要（MutationObserver＋DOM走査によるメモリ圧迫を防ぐ）
   if (location.pathname.indexOf("main.php") === -1) return;
 
+  /**
+   * ★ 2.8.378 ④ 竹内さん「拡張ツールかなりおもい」: storage の変化の受け口は1つにして、キーごとに振り分ける
+   *   （旧は 9か所がそれぞれ chrome.storage.onChanged に付いていた）。1つが落ちても他は動く。
+   */
+  var _storageChangeHandlers = [];
+  function _onStorageChange(fn) {
+    _storageChangeHandlers.push(fn);
+    if (_storageChangeHandlers.length === 1) {
+      chrome.storage.onChanged.addListener(function (ch, area) {
+        for (var i = 0; i < _storageChangeHandlers.length; i++) {
+          try { _storageChangeHandlers[i](ch, area); } catch (_) {}
+        }
+      });
+    }
+  }
+  /** ★ 2.8.378 ⑦-3: 帯・点数・カーソルを切った A/B の回は、点検の記録に印を残す（後で A と B を分けて比べるため） */
+  try {
+    if (localStorage.getItem("axlx_ab_overlays_off") === "1") {
+      try { _liveDlStep("ab_overlays_off", "帯・点数・カーソル無し"); } catch (_) {}
+    }
+  } catch (_) {}
+
   var tracked = [];
   var injectTimer = null;
   var _pendingAutoSendDispatched = false; // inject() から autoSendAllPages を起動済みか
@@ -69,7 +91,7 @@
         console.log("[AXLX bulk-dl] 条件入力中の印が残っている → 検索前の一覧は押しません");
       }
     });
-    chrome.storage.onChanged.addListener(function (ch, area) {
+    _onStorageChange(function (ch, area) {
       if (area !== "session" || !ch.axlx_fill_busy) return;
       if (ch.axlx_fill_busy.newValue) {
         _fillBusyFromSession = true;
@@ -223,7 +245,7 @@
   try {
     var _arKey = _AR() ? _AR().STORAGE_KEY : "axlx_auto_run";
     chrome.storage.local.get([_arKey], function (r) { _autoRunStored = (r && r[_arKey]) || null; });
-    chrome.storage.onChanged.addListener(function (ch, area) {
+    _onStorageChange(function (ch, area) {
       if (area === "local" && ch[_arKey]) _autoRunStored = ch[_arKey].newValue || null;
     });
   } catch (_) {}
@@ -241,7 +263,7 @@
   try {
     var _skKey = _SK() ? _SK().STORAGE_KEY : "axlx_sent_rooms";
     chrome.storage.session.get([_skKey], function (r) { _sentRoomsStored = (r && r[_skKey]) || null; });
-    chrome.storage.onChanged.addListener(function (ch, area) {
+    _onStorageChange(function (ch, area) {
       if (area === "session" && ch[_skKey]) _sentRoomsStored = ch[_skKey].newValue || null;
     });
   } catch (_) {}
@@ -623,7 +645,7 @@
             try {
               chrome.runtime.sendMessage({ type: "axlx-perf-report", text: "[perf] v" + ver + " realpro " + page + " " + line }, function () { void chrome.runtime.lastError; });
             } catch (_) {}
-            try { _liveDlStep("perf_longtask", line.slice(0, 80)); } catch (_) {}
+            try { _liveDlStep("perf_longtask", line.slice(0, 160)); } catch (_) {}
           }
           n = 0; sum = 0; max = 0; _perfC = { find: 0, rebuild: 0, live: 0 };
         } catch (_) {}
@@ -679,7 +701,7 @@
         var prev = JSON.parse(sessionStorage.getItem("axlx_perf_prev") || "null");
         sessionStorage.removeItem("axlx_perf_prev");
         if (prev && Date.now() - Number(prev.at || 0) < 5 * 60000) {
-          setTimeout(function () { try { _liveDlStep("perf_loaf_prev", (String(prev.kind || "") + " " + Math.round(Number(prev.ms || 0) / 1000) + "秒 " + String(prev.sum || "")).slice(0, 80)); } catch (_) {} }, 3000);
+          setTimeout(function () { try { _liveDlStep("perf_loaf_prev", (String(prev.kind || "") + " " + Math.round(Number(prev.ms || 0) / 1000) + "秒 " + String(prev.sum || "")).slice(0, 160)); } catch (_) {} }, 3000);
         }
       } catch (_) {}
       window.addEventListener("pagehide", function () {
@@ -691,12 +713,12 @@
           if (!n) return;
           var r = function (v) { return Math.max(0, Math.round(Number(v) || 0)); };
           _liveDlStep("perf_nav", (pageKind() + " 返事待ち" + r(n.responseStart - n.requestStart) + "ms 受取" + r(n.responseEnd - n.responseStart)
-            + "ms 組立" + r(n.domContentLoadedEventEnd - n.responseEnd) + "ms load" + r(n.loadEventEnd) + "ms 全" + r(n.duration) + "ms").slice(0, 80));
+            + "ms 組立" + r(n.domContentLoadedEventEnd - n.responseEnd) + "ms load" + r(n.loadEventEnd) + "ms 全" + r(n.duration) + "ms").slice(0, 160));
         } catch (_) {}
       };
       if (document.readyState === "complete") setTimeout(navOnce, 1500);
       else window.addEventListener("load", function () { setTimeout(navOnce, 1500); });
-      setTimeout(function () { try { _liveDlStep("perf_loaf", (pageKind() + " 60秒 " + summary()).slice(0, 80)); } catch (_) {} }, 60000);
+      setTimeout(function () { try { _liveDlStep("perf_loaf", (pageKind() + " 60秒 " + summary()).slice(0, 160)); } catch (_) {} }, 60000);
     } catch (_) {}
   })();
   /**
@@ -729,7 +751,7 @@
       try { sessionStorage.setItem(KEY, JSON.stringify(st)); } catch (_) {}
       var kindJa = { navigate: "押した", reload: "読み直し", back_forward: "戻る", other: "その他" }[type] || type;
       try {
-        _liveDlStep("load", (kindJa + (again ? " 同じ住所を30秒内に再読込" : "") + (gapS >= 0 ? " 前から" + gapS + "秒" : " 最初") + " " + key.slice(-30)).slice(0, 80));
+        _liveDlStep("load", (kindJa + (again ? " 同じ住所を30秒内に再読込" : "") + (gapS >= 0 ? " 前から" + gapS + "秒" : " 最初") + " " + key.slice(-30)).slice(0, 160));
       } catch (_) {}
       window.__axlxLoadSum = function (why) {
         try {
@@ -737,7 +759,7 @@
           if (!s2 || !s2.cnt) return;
           var total = Number(s2.cnt.navigate || 0) + Number(s2.cnt.reload || 0) + Number(s2.cnt.back_forward || 0) + Number(s2.cnt.other || 0);
           _liveDlStep("load_sum", ("客の完了まで 読込" + total + "回（押した" + (s2.cnt.navigate || 0) + " 読み直し" + (s2.cnt.reload || 0)
-            + " 戻る" + (s2.cnt.back_forward || 0) + " 同住所再読込" + (s2.dup || 0) + "） " + String(why || "")).slice(0, 80));
+            + " 戻る" + (s2.cnt.back_forward || 0) + " 同住所再読込" + (s2.dup || 0) + "） " + String(why || "")).slice(0, 160));
           s2.cnt = { navigate: 0, reload: 0, back_forward: 0, other: 0 };
           s2.dup = 0;
           sessionStorage.setItem(KEY, JSON.stringify(s2));
@@ -753,13 +775,13 @@
       chrome.runtime.sendMessage({
         type: "axlx-audit-live-step",
         k: "dl:" + String(k || "").slice(0, 32),
-        d: d == null ? null : String(d).slice(0, 80),
+        d: d == null ? null : String(d).slice(0, 160),
         customerId: _cid != null ? String(_cid) : null,
         site: "realpro",
       }, function () { void chrome.runtime.lastError; });
     } catch (_) {}
     try {
-      if (window._axlxAuditStep) window._axlxAuditStep(k, d == null ? null : String(d).slice(0, 80));
+      if (window._axlxAuditStep) window._axlxAuditStep(k, d == null ? null : String(d).slice(0, 160));
     } catch (_) {}
   }
   /**
@@ -1659,7 +1681,7 @@
       if (_autoModeOn) { try { setTimeout(_maybeAutoPressOnLoad, 800); } catch (_) {} }
     }
     chrome.storage.local.get(["guideMode", "staffMode", "staffModeAt", "aixMode", "autoModeAt", "aiMode"], function (r) { _applyAutoMode(r); });
-    chrome.storage.onChanged.addListener(function (ch, area) {
+    _onStorageChange(function (ch, area) {
       if (area !== "local" || !ch) return;
       if (!("staffMode" in ch) && !("aixMode" in ch) && !("autoModeAt" in ch) && !("aiMode" in ch)) return;
       // モードと印は別々に書かれるので、どれか1つ変わったら全部を読み直す
@@ -1765,7 +1787,7 @@
         if (v.verdict && v.verdict !== "ready") console.warn("[AXLX bulk-dl] 統括の判断:", v.verdict, "-", v.headline || "");
       } catch (_) {}
     });
-    chrome.storage.onChanged.addListener(function (ch, area) {
+    _onStorageChange(function (ch, area) {
       if (area !== "local" || !ch || !ch[_SUP_KEY]) return;
       try { _supCache = ch[_SUP_KEY].newValue || {}; _supAt = Date.now(); } catch (_) {}
     });
@@ -5060,7 +5082,8 @@
       _pdfSending = null;
       if (tm) {
         try {
-          _liveDlStep("one_send_ms", "判定" + (tm.judgeMs / 1000).toFixed(1) + "s 送り" + (tm.sendMs / 1000).toFixed(1) + "s 手元" + (tm.fromCache == null ? "?" : tm.fromCache) + (ok ? "" : " 失敗"));
+          // ★ 2.8.378 ⑦-2: 判定の秒の横にサーバーの中の秒（srv）を並べる（拡張の待ち−サーバー＝行き帰り・裏の混み）
+          _liveDlStep("one_send_ms", "判定" + (tm.judgeMs / 1000).toFixed(1) + "s" + (tm.judgeSrvMs != null ? "(srv" + (tm.judgeSrvMs / 1000).toFixed(1) + "s)" : "") + " 送り" + (tm.sendMs / 1000).toFixed(1) + "s 手元" + (tm.fromCache == null ? "?" : tm.fromCache) + (ok ? "" : " 失敗"));
         } catch (_) {}
       }
       if (ok) {
@@ -5685,7 +5708,7 @@
   }
   try {
     chrome.storage.session.get(["axlx_quiet"], function (r) { try { _quietMirror(r && r.axlx_quiet); } catch (_) {} });
-    chrome.storage.onChanged.addListener(function (ch, area) {
+    _onStorageChange(function (ch, area) {
       if (area !== "session" || !ch || !ch.axlx_quiet) return;
       _quietMirror(ch.axlx_quiet.newValue);
     });
@@ -6826,7 +6849,7 @@
     chrome.storage.local.get(["current_customer_id"], function (r) {
       _currentCustomerIdCache = (r && r.current_customer_id) || null;
     });
-    chrome.storage.onChanged.addListener(function (ch, area) {
+    _onStorageChange(function (ch, area) {
       if (area === "local" && ch.current_customer_id) {
         _currentCustomerIdCache = (ch.current_customer_id.newValue != null) ? ch.current_customer_id.newValue : null;
       }
@@ -8197,7 +8220,7 @@
           }, function (resp) {
             var err = chrome.runtime.lastError ? chrome.runtime.lastError.message : (!resp || !resp.ok ? ((resp && resp.error) || "応答なし") : null);
             if (err) console.error("[AXLX bulk-dl] 1件送信（印刷用PDF）のエラー:", err);
-            done(!err, err || "", { judgeMs: tj - t0, sendMs: Date.now() - tj, fromCache: resp && resp.from_cache != null ? Number(resp.from_cache) : null });
+            done(!err, err || "", { judgeMs: tj - t0, sendMs: Date.now() - tj, fromCache: resp && resp.from_cache != null ? Number(resp.from_cache) : null, judgeSrvMs: brain && brain.ms != null && isFinite(Number(brain.ms)) ? Number(brain.ms) : null });
           });
         } catch (e) { done(false, String((e && e.message) || e)); }
       };
@@ -8843,7 +8866,7 @@
     } catch (_) {}
   }
   try {
-    chrome.storage.onChanged.addListener(function (ch, area) { if (area === "local" && ch.current_customer_id) { _brainPrevSig = ""; brainPreview(); } });
+    _onStorageChange(function (ch, area) { if (area === "local" && ch.current_customer_id) { _brainPrevSig = ""; brainPreview(); } });
   } catch (_) {}
 
   function buildSendItems() {
@@ -10035,7 +10058,7 @@
       catch (_) { _pagerMarksCache = []; }
       if (_pagerMarksCache.length) console.log("[AXLX bulk-dl] 覚えている「次」の印:", JSON.stringify(_pagerMarksCache).slice(0, 200));
     });
-    chrome.storage.onChanged.addListener(function (ch, area) {
+    _onStorageChange(function (ch, area) {
       if (area !== "local" || !ch || !ch[PAGER_KEY]) return;
       try { _pagerMarksCache = (ch[PAGER_KEY].newValue && Array.isArray(ch[PAGER_KEY].newValue.marks)) ? ch[PAGER_KEY].newValue.marks : []; } catch (_) {}
     });

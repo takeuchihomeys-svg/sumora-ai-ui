@@ -102,7 +102,8 @@ console.log("\n■ ⑤ 一覧を見られる（何枚・どのまとまり）");
   ok("まとまりごとに要約する（枚数・時間・操作の種類）", /runs: Object\.keys\(runs\)\.map/.test(bg) && /kinds: \{\}/.test(bg));
   ok("中身（画像）は頼まれた時だけ返す（軽い）", /if \(msg\.with_data\) item\.data = v\.data;/.test(bg));
   ok("1つのまとまりだけ絞れる", /wantRun/.test(bg));
-  ok("run_id でまとまりを絞れる（連番で並ぶ）", /keys = Object\.keys\(all\)\.filter\(function \(k\) \{ return k\.indexOf\("shot_"\) === 0; \}\)\.sort\(\)/.test(bg) && /wantRun && v\.run_id !== wantRun/.test(bg));
+  // 2.8.378: 丸ごと（get(null)）は読まず、写真の索引（axlx_shot_index）にあるキーだけ読む
+  ok("run_id でまとまりを絞れる（連番で並ぶ）", /const keys = \(idx \|\| \[\]\)\.map\(function \(e\) \{ return e && e\.k; \}\)\.filter\(function \(k\) \{ return typeof k === "string" && k\.indexOf\("shot_"\) === 0; \}\)\.sort\(\);/.test(bg) && /wantRun && v\.run_id !== wantRun/.test(bg));
 }
 
 console.log("\n■ ⑥ 写真を撮る条件（安全側）");

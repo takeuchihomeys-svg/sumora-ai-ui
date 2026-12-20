@@ -1391,7 +1391,7 @@ chrome.alarms.onAlarm.addListener(async function(alarm) {
 // bulk-dl.js（ブレインモード）が送信前に呼ぶ。content script からは CSP で直接 fetch できないので background 経由。
 // 失敗・タイムアウトは { ok:false } を返し、呼び出し側は今までどおり全件送る（fail-open）。
 async function callBrainJudgeApi(payload) {
-  const resp = await fetch("https://sumora-ai-ui.vercel.app/api/property-brain/judge", {
+  const resp = await _timedFetch("judge", "https://sumora-ai-ui.vercel.app/api/property-brain/judge", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -1402,6 +1402,8 @@ async function callBrainJudgeApi(payload) {
     throw new Error(`ブレイン判定 HTTP ${resp.status}: ${text.slice(0, 120)}`);
   }
   const data = await resp.json();
+  // ★ 2.8.378 ⑦-2: サーバーの中の時間（ms）を輪の judge に添える（拡張の待ちとサーバーの処理を分けて見る）
+  try { if (data && data.ms != null) _apiWaitNoteServerMs("judge", data.ms); } catch (_) {}
   if (!data.ok) throw new Error(data.error || "ブレイン判定エラー");
   return data;
 }
@@ -2034,7 +2036,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       try {
         const headers = await _getAutomationKeyHeader();
-        const res = await fetch(SUMORA_BATCH_API + "/api/automation/sent-rooms?customer_id=" + encodeURIComponent(String(msg.customerId || "")), { headers, signal: AbortSignal.timeout(8000) });
+        const res = await _timedFetch("sent_rooms", SUMORA_BATCH_API + "/api/automation/sent-rooms?customer_id=" + encodeURIComponent(String(msg.customerId || "")), { headers, signal: AbortSignal.timeout(8000) });
         const j = res.ok ? await res.json() : null;
         const rooms = j && Array.isArray(j.rooms) ? j.rooms.slice(0, 3000) : [];
         /**
@@ -2296,7 +2298,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (!_directOk) {
             // フォールバック: popup.js未応答 → _batchAutofill直接呼び出し
             console.warn("[webapp-search] itandi popup未応答 → _batchAutofill fallback");
-            var _fetchRes = await fetch("https://sumora-ai-ui.vercel.app/api/property-customers?id=" + encodeURIComponent(String(_cid)), { cache: "no-store" }); // v2.5.80 1人だけ取る（旧は全員 1.7MB を取って探していた）
+            var _fetchRes = await _timedFetch("customer_id", "https://sumora-ai-ui.vercel.app/api/property-customers?id=" + encodeURIComponent(String(_cid)), { cache: "no-store" }); // v2.5.80 1人だけ取る（旧は全員 1.7MB を取って探していた）
             var _custList = await _fetchRes.json();
             var _customer = Array.isArray(_custList)
               ? _custList.find(function(x) { return String(x.id) === String(_cid); })
@@ -2336,7 +2338,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         if (!_cid) { sendResponse({ ok: false, error: "no customerId" }); return; }
 
-        var _fetchRes = await fetch("https://sumora-ai-ui.vercel.app/api/property-customers?id=" + encodeURIComponent(String(_cid)), { cache: "no-store" }); // v2.5.80 1人だけ取る（旧は全員 1.7MB を取って探していた）
+        var _fetchRes = await _timedFetch("customer_id", "https://sumora-ai-ui.vercel.app/api/property-customers?id=" + encodeURIComponent(String(_cid)), { cache: "no-store" }); // v2.5.80 1人だけ取る（旧は全員 1.7MB を取って探していた）
         var _custList = await _fetchRes.json();
         var _customer = Array.isArray(_custList)
           ? _custList.find(function(x) { return String(x.id) === String(_cid); })
@@ -2572,12 +2574,69 @@ var SHOT_LOCAL_MAX_BYTES = 1.5 * 1000 * 1000;
 var SHOT_LOCAL_MAX_COUNT = 15;
 var SHOT_META_MAX_COUNT = 200;   // 目印だけの物（軽い）は多めに残す
 
+/**
+ * ★ 2.8.378 ③ 竹内さん「拡張ツールかなりおもい」: 旧 _trimShots は撮るたびに storage を丸ごと（get(null)・学びの束も含め数MB）読んでいた。
+ *   写真のキーの索引 axlx_shot_index（[{k, at, bytes}]・最大 SHOT_INDEX_MAX 件）を持ち、片付けと一覧は索引だけを見る。
+ *   片付けは撮るたびではなく「10枚に1回」か「30秒に1回」。索引が無い時（入れ直した直後）だけ1回丸ごと読んで作る。
+ */
+var SHOT_INDEX_KEY = "axlx_shot_index";
+var SHOT_INDEX_MAX = 215;
+var SHOT_TRIM_EVERY_N = 10;
+var SHOT_TRIM_EVERY_MS = 30000;
+var _shotIndexChain = Promise.resolve();
+var _shotsSinceTrim = 0;
+var _shotLastTrimAt = 0;
+function _shotIndexUpdate(fn) {
+  var p = _shotIndexChain.then(async function () {
+    var st = await chrome.storage.local.get([SHOT_INDEX_KEY]);
+    var idx = st && Array.isArray(st[SHOT_INDEX_KEY]) ? st[SHOT_INDEX_KEY] : null;
+    var next = fn(idx);
+    if (next) {
+      var o = {};
+      o[SHOT_INDEX_KEY] = next;
+      await chrome.storage.local.set(o);
+    }
+    return next || idx;
+  });
+  _shotIndexChain = p.catch(function () {});
+  return p;
+}
+function _shotIndexAdd(key, at, bytes) {
+  return _shotIndexUpdate(function (idx) {
+    var list = (idx || []).filter(function (e) { return e && e.k !== key; });
+    list.push({ k: key, at: Number(at) || Date.now(), bytes: Number(bytes) || 0 });
+    // 片付けが遅れても索引は膨らませない（古い目印から外す。画像つきは片付けで消す）
+    if (list.length > SHOT_INDEX_MAX * 2) list = list.slice(list.length - SHOT_INDEX_MAX * 2);
+    return list;
+  }).catch(function () {});
+}
+/** 索引が無い時だけ: 丸ごと1回読んで作る（入れ直した直後の1回だけ） */
+async function _shotIndexEnsure() {
+  var st = await chrome.storage.local.get([SHOT_INDEX_KEY]);
+  if (st && Array.isArray(st[SHOT_INDEX_KEY])) return st[SHOT_INDEX_KEY];
+  var all = await chrome.storage.local.get(null);
+  var list = [];
+  for (var k of Object.keys(all)) {
+    if (k.indexOf("shot_") !== 0) continue;
+    var v = all[k] || {};
+    list.push({ k: k, at: Number(v.at) || 0, bytes: (typeof v.data === "string" && v.data.length > 100) ? v.data.length : 0 });
+  }
+  return _shotIndexUpdate(function () { return list; });
+}
+/** 撮った後: 10枚に1回か30秒に1回だけ片付ける */
+function _trimShotsSoon() {
+  _shotsSinceTrim++;
+  if (_shotsSinceTrim < SHOT_TRIM_EVERY_N && Date.now() - _shotLastTrimAt < SHOT_TRIM_EVERY_MS) return Promise.resolve(0);
+  return _trimShots();
+}
+
 /** 写真の「目印だけ」を残す（画像は持たない・数十バイト） */
 async function _keepShotMeta(key, meta) {
   try {
     const o = {};
     o[key] = Object.assign({}, meta, { cloud: true });
     await chrome.storage.local.set(o);
+    await _shotIndexAdd(key, meta && meta.at, 0);
   } catch (e) {
     console.warn("[human-shot] 目印を残せません:", (e && e.message) || e);
   }
@@ -2593,10 +2652,14 @@ async function _keepShotLocal(key, meta, shrunkDataUrl) {
     const o = {};
     o[key] = Object.assign({}, meta, { cloud: false, data: small });
     await chrome.storage.local.set(o);
+    await _shotIndexAdd(key, meta && meta.at, typeof small === "string" && small.length > 100 ? small.length : 0);
   } catch (e) {
     // 容量が足りない時は目印だけにする（写真は Cloud に上がっている前提）
     console.warn("[human-shot] 画像を残せません（目印だけにします）:", (e && e.message) || e);
-    try { const o = {}; o[key] = Object.assign({}, meta, { cloud: false }); await chrome.storage.local.set(o); } catch (_) {}
+    try {
+      const o = {}; o[key] = Object.assign({}, meta, { cloud: false }); await chrome.storage.local.set(o);
+      await _shotIndexAdd(key, meta && meta.at, 0);
+    } catch (_) {}
   }
 }
 /**
@@ -2607,13 +2670,15 @@ async function _keepShotLocal(key, meta, shrunkDataUrl) {
  */
 async function _trimShots() {
   try {
-    const all = await chrome.storage.local.get(null);
+    _shotsSinceTrim = 0;
+    _shotLastTrimAt = Date.now();
+    // ★ 2.8.378 ③: 丸ごと読まず索引だけ（索引が無い時だけ1回作る）
+    const idx = await _shotIndexEnsure();
     const withImg = [], metaOnly = [];
-    for (const k of Object.keys(all)) {
-      if (k.indexOf("shot_") !== 0) continue;
-      const v = all[k] || {};
-      if (typeof v.data === "string" && v.data.length > 100) withImg.push({ k, at: Number(v.at) || 0, bytes: v.data.length });
-      else metaOnly.push({ k, at: Number(v.at) || 0 });
+    for (const e of (idx || [])) {
+      if (!e || typeof e.k !== "string" || e.k.indexOf("shot_") !== 0) continue;
+      if ((Number(e.bytes) || 0) > 100) withImg.push({ k: e.k, at: Number(e.at) || 0, bytes: Number(e.bytes) || 0 });
+      else metaOnly.push({ k: e.k, at: Number(e.at) || 0 });
     }
     const del = [];
     withImg.sort(function (a, b) { return b.at - a.at; }); // 新しい順
@@ -2626,6 +2691,8 @@ async function _trimShots() {
     for (let j = SHOT_META_MAX_COUNT; j < metaOnly.length; j++) del.push(metaOnly[j].k);
     if (del.length) {
       try { await chrome.storage.local.remove(del); } catch (_) {}
+      const gone = new Set(del);
+      await _shotIndexUpdate(function (cur) { return (cur || []).filter(function (e) { return e && !gone.has(e.k); }); });
       console.log("[human-shot] Chrome の中の写真を整理しました（消した " + del.length + "件・画像は合計 " + Math.round(total / 1024) + "KB）");
     }
     return del.length;
@@ -3086,8 +3153,8 @@ async function _takeShot(msg, done) {
         await _keepShotMeta(key, meta);
       }
 
-      // 古い物から消す（全体の上限）。画像を持つ物は少なめに残す（容量を守る）
-      await _trimShots();
+      // 古い物から消す（全体の上限）。画像を持つ物は少なめに残す（容量を守る）。★ 2.8.378: 10枚に1回か30秒に1回
+      await _trimShotsSoon();
       sendResponse({ ok: true, shot_key: key, run_id: _shotRun, seq: _shotSeq, upload: ur || null, ms: Date.now() - t0 });
     } catch (e) {
       sendResponse({ ok: false, error: String((e && e.message) || e), ms: Date.now() - t0 });
@@ -3116,7 +3183,20 @@ if (msg.type === "axlx-human-shot") {
  *     （＝サーバーで学んだ事が現場に届いていない）。
  *   → 使える物も一緒に置く。ページ側は「あれば使う」（無ければ今まで通り）。
  */
-var _LEARN_KEYS = ["axlx_learn_next", "axlx_learn_points", "axlx_learn_at", "axlx_learn_ver", "axlx_learn_by_site"];
+/**
+ * ★ 2.8.378 ② 竹内さん「拡張ツールかなりおもい」: 旧 axlx_learn_by_site（両サイトの束を丸ごと・数MB）は「束が手元にあるか」を見るだけだったのに、
+ *   版を見るたびにこの表で丸ごと読み出していた。小さな印 axlx_learn_sites_have（{ site: 版 }）に替えた（丸ごとは書かない・前の分は消す）。
+ */
+var _LEARN_KEYS = ["axlx_learn_next", "axlx_learn_points", "axlx_learn_at", "axlx_learn_ver", "axlx_learn_sites_have", "axlx_learn_body_sig"];
+/** 束の中身の印（長さ＋FNV-1a）。版の文字が同じでも中身が違えば別の印（取り直しの理由が「solid 増」等の時） */
+function _learnBodySig(b) {
+  try {
+    var s = JSON.stringify(b || null);
+    var h = 0x811c9dc5;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return s.length + ":" + h.toString(16);
+  } catch (_) { return ""; }
+}
 /**
  * 2026-11-14 竹内さん「学習して改善したら自動モード強化されるように」:
  *   ⚠ 旧は**24時間に1回**しか取りに行かなかったので、学習しても**最大24時間反映されなかった**
@@ -3388,7 +3468,7 @@ async function _refreshLearnedBundle(force) {
         if (!_siteSwitched && _headCheckAt > 0 && _headAge < _checkMs) {
           return { ok: true, skipped: "head_recent", head_age_ms: _headAge, site: curSite };
         }
-        var head = await fetch(SUMORA_BATCH_API + "/api/human-learn-profile?touch=0&scope=" + encodeURIComponent(curSite), { cache: "no-store", signal: AbortSignal.timeout(25000) });
+        var head = await _timedFetch("learn_head", SUMORA_BATCH_API + "/api/human-learn-profile?touch=0&scope=" + encodeURIComponent(curSite), { cache: "no-store", signal: AbortSignal.timeout(25000) });
         if (head.ok) {
           var hj = await head.json();
           _headHintBySite[curSite] = hj;
@@ -3472,7 +3552,7 @@ async function _refreshLearnedBundle(force) {
                 var _otherLocalRv = (_otherPb && typeof _otherPb === "object") ? String(_otherPb.rules_v || "") : "";
                 var _otherLastVer = String((st && st["axlx_learn_ver__" + _otherSite]) || "");
                 if (!_otherLocalRv || (Date.now() - _otherAt) >= _checkMs) {
-                  var _otherHead = await fetch(SUMORA_BATCH_API + "/api/human-learn-profile?touch=0&scope=" + encodeURIComponent(_otherSite), { cache: "no-store", signal: AbortSignal.timeout(15000) });
+                  var _otherHead = await _timedFetch("learn_head", SUMORA_BATCH_API + "/api/human-learn-profile?touch=0&scope=" + encodeURIComponent(_otherSite), { cache: "no-store", signal: AbortSignal.timeout(15000) });
                   if (_otherHead && _otherHead.ok) {
                     var _ohj = await _otherHead.json();
                     _headHintBySite[_otherSite] = _ohj;
@@ -3515,7 +3595,7 @@ async function _refreshLearnedBundle(force) {
             }
           }
           if (hv && !lastVer) {
-            var bySiteNow = st && st.axlx_learn_by_site;
+            var bySiteNow = st && st.axlx_learn_sites_have;
             if (bySiteNow && typeof bySiteNow === "object" && Object.keys(bySiteNow).length && !_rulesStale) {
               var _verFirst = { axlx_learn_ver: hv };
               _verFirst["axlx_learn_ver__" + curSite] = hv;
@@ -3536,6 +3616,7 @@ async function _refreshLearnedBundle(force) {
     }
     var SITES = ["realpro", "itandi"];
     var perSite = {};
+    var _bodySigNow = {};
     var _forceSalt = force ? ("force_" + Math.floor(Date.now() / 1000)) : "";
     for (var si = 0; si < SITES.length; si++) {
       var sc = SITES[si];
@@ -3544,11 +3625,14 @@ async function _refreshLearnedBundle(force) {
         var _scUrl = (_G && _G.buildBundleFetchUrl)
           ? _G.buildBundleFetchUrl(SUMORA_BATCH_API, sc, _scHint || (_forceSalt ? { bundle_v: _forceSalt } : null))
           : (SUMORA_BATCH_API + "/api/human-learn-profile?scope=" + sc + (_forceSalt ? "&v=" + encodeURIComponent(_forceSalt) : ""));
-        var sres = await fetch(_scUrl, { cache: "no-store", signal: AbortSignal.timeout(40000) });
-        if (!sres.ok) continue;
-        var sjson = await sres.json();
+        // ★ 2.8.378 ⑦-2: 束の本体（1〜2MB）は版の確認（learn_head）と分けて、本体を読み終えるまでの秒を残す
+        var _sb = await _timedFetchJson("learn_body", _scUrl, { cache: "no-store", signal: AbortSignal.timeout(40000) });
+        if (!_sb.res.ok) continue;
+        var sjson = _sb.json;
         if (sjson && sjson.bundle && typeof sjson.bundle === "object") {
           perSite[sc] = sjson.bundle;
+          // 読んだ回数（_server_read_count）を足す前の中身で印を取る（読むたびに印が変わらないように）
+          _bodySigNow[sc] = _learnBodySig(sjson.bundle);
           try {
             if (typeof sjson.read_count === "number") perSite[sc]._server_read_count = sjson.read_count;
           } catch (_) {}
@@ -3574,9 +3658,9 @@ async function _refreshLearnedBundle(force) {
     if (curSite !== "itandi" && !perSite.realpro) {
       try {
         var allUrl = SUMORA_BATCH_API + "/api/human-learn-profile" + (force ? ("?v=" + encodeURIComponent(_forceSalt)) : "");
-        var allRes = await fetch(allUrl, { cache: "no-store", signal: AbortSignal.timeout(40000) });
-        if (allRes.ok) {
-          var allJson = await allRes.json();
+        var _ab = await _timedFetchJson("learn_all", allUrl, { cache: "no-store", signal: AbortSignal.timeout(40000) });
+        if (_ab.res.ok) {
+          var allJson = _ab.json;
           if (allJson && allJson.bundle && typeof allJson.bundle === "object") {
             allBundle = allJson.bundle;
             try {
@@ -3734,6 +3818,18 @@ async function _refreshLearnedBundle(force) {
       } catch (_) { scAim = {}; }
       return { screenAim: sAim, sceneAim: scAim };
     }
+    /**
+     * ★ 2.8.378 ②: 取ってきた束の中身が手元と同じ（両サイトとも印が同じ・同じサイトのまま・強制でない）なら大きな書き込みをしない。
+     *   Chrome は storage を書くたびに新旧の中身を全タブ・全小窓へ配るので、同じ物の書き直しが重さになっていた。
+     */
+    var _prevBodySig = (st && st.axlx_learn_body_sig && typeof st.axlx_learn_body_sig === "object") ? st.axlx_learn_body_sig : {};
+    // モード別の順番（axlx_learn_next_mode）はモードで変わるので、印にモードも入れる
+    for (var _bsk in _bodySigNow) { if (_bodySigNow[_bsk]) _bodySigNow[_bsk] += "|" + String(myMode || ""); }
+    var _sigSites = Object.keys(perSite);
+    var _learnSameBody = !force && !_siteSwitched && !allBundle && !!perSite[curSite] && _sigSites.length > 0
+      && _sigSites.every(function (k) { return !!_bodySigNow[k] && _bodySigNow[k] === _prevBodySig[k]; })
+      && !!(st && st["axlx_learn_next__" + curSite] && typeof st["axlx_learn_next__" + curSite] === "object")
+      && (st && st.axlx_learn_for_site) === curSite;
     var _keep = {};
     try {
       var _keepSt = await chrome.storage.local.get(["axlx_learn_screen_keep"]);
@@ -3781,7 +3877,7 @@ async function _refreshLearnedBundle(force) {
         screenAll: _spAll,
       };
     }
-    try { await chrome.storage.local.set({ axlx_learn_screen_keep: _keep }); } catch (_) {}
+    if (!_learnSameBody) { try { await chrome.storage.local.set({ axlx_learn_screen_keep: _keep }); } catch (_) {} }
     var _curPrep = _sitePrepared[curSite] || (function () {
       var _exCur = _extractScreenAndSceneFromBundle(bundle, curSite);
       var _scAll = Object.keys(_exCur.screenAim).length;
@@ -3839,6 +3935,12 @@ async function _refreshLearnedBundle(force) {
     } else {
       try { console.log("[learn] 学びを取り込みました（" + curSite + " 版 " + _newVer.slice(0, 19) + "）画面位置 keys=" + _screenAllKeys + " solid=" + _screenSolid + " 連携" + (_linkComplete ? "完了" : "未完了")); } catch (_) {}
     }
+    if (_learnSameBody) {
+      await chrome.storage.local.set({ axlx_learn_at: Date.now() });
+      for (var _hsk in perSite) { if (Object.prototype.hasOwnProperty.call(perSite, _hsk)) _headCheckAtBySite[_hsk] = Date.now(); }
+      _headCheckAt = Date.now();
+      try { console.log("[learn] 束の中身は手元と同じ（" + curSite + "）→ 大きな書き込みはしない"); } catch (_) {}
+    } else {
     await chrome.storage.local.set({
       axlx_learn_screen: _screenAim,
       axlx_learn_scene: _sceneAim,
@@ -3850,7 +3952,12 @@ async function _refreshLearnedBundle(force) {
       axlx_learn_weak: weak,
       axlx_learn_site_flow: siteFlow,
       axlx_learn_screen_flow: screenFlow,
-      axlx_learn_by_site: perSite,
+      axlx_learn_sites_have: (function () {
+        var o = {};
+        for (var k in perSite) { if (Object.prototype.hasOwnProperty.call(perSite, k)) o[k] = String((perSite[k] && perSite[k].generated_at) || "1"); }
+        return o;
+      })(),
+      axlx_learn_body_sig: Object.assign({}, _prevBodySig, _bodySigNow),
       axlx_learn_supervisor: (bundle.supervisor && typeof bundle.supervisor === "object") ? bundle.supervisor : null,
       axlx_learn_supervisor_by_site: (bundle.supervisor_by_site && typeof bundle.supervisor_by_site === "object") ? bundle.supervisor_by_site : null,
       axlx_learn_scene_flows: Array.isArray(bundle.scene_flows) ? bundle.scene_flows.slice(0, 12) : null,
@@ -3942,6 +4049,8 @@ async function _refreshLearnedBundle(force) {
         return extra;
       })(),
     });
+    try { await chrome.storage.local.remove("axlx_learn_by_site"); } catch (_) {}
+    }
     console.log("[learn] 学習の束を取り込みました: 順番 " + Object.keys(next).length + "通り・場所 " + Object.keys(points).length + "個・弱い所 " + weak.length + "件・画面 " + Object.keys(screenFlow).length + "種類・一連 " + ((seqFlow.sequence || []).length) + "手・展開先 " + Object.keys(opens).length + "個"
       + (modeNext ? "・モード別(" + myMode + ") " + Object.keys(modeNext).length + "通り" : "")
       + "・サイト " + Object.keys(perSite).join("/")
@@ -4079,7 +4188,12 @@ try {
     if (msg.type === "axlx-learn-refresh") {
       var _lrSite = _normLearnSite(msg.site) || _normLearnSite(_s && _s.tab && _s.tab.url) || null;
       var _lrP = (msg.force === true && (msg.src === "popup_open" || msg.src === "boot_need")) ? _refreshLearnedBundleQueued(true, _lrSite) : _learnRefreshForAutofill(_lrSite);
-      _lrP.then(function (r) { try { sendResponse(r); } catch (_) {} });
+      var _lrT0 = Date.now();
+      _lrP.then(function (r) {
+        // ★ 2.8.378 ⑦-2: 頁の待ち（8秒）が切れた後でも、版の確認と束の本体の秒を分けて点検の回へ残す
+        try { _learnRefreshTimingStep(_lrT0, r); } catch (_) {}
+        try { sendResponse(r); } catch (_) {}
+      });
       return true;
     }
     /**
@@ -4739,8 +4853,10 @@ if (msg.type === "axlx-human-shot-upload") {
 
 if (msg.type === "axlx-human-shots-list") {  (async () => {
     try {
-      const all = await chrome.storage.local.get(null);
-      const keys = Object.keys(all).filter(function (k) { return k.indexOf("shot_") === 0; }).sort();
+      // ★ 2.8.378 ③: 丸ごと読まず、索引にある写真のキーだけ読む
+      const idx = await _shotIndexEnsure();
+      const keys = (idx || []).map(function (e) { return e && e.k; }).filter(function (k) { return typeof k === "string" && k.indexOf("shot_") === 0; }).sort();
+      const all = keys.length ? await chrome.storage.local.get(keys) : {};
       const wantRun = typeof msg.run_id === "string" ? msg.run_id : null;
       const list = [];
       for (const k of keys) {
@@ -4772,7 +4888,7 @@ if (msg.type === "axlx-human-shots-list") {  (async () => {
   if (msg.type === "axlx-fetch-customer") {    (async () => {
       try {
         // 2.8.377 1人だけ取る（旧は全員 454人・2.55MB を取って探していた。一覧が絞られても見失わない）
-        const res = await fetch("https://sumora-ai-ui.vercel.app/api/property-customers?id=" + encodeURIComponent(String(msg.customerId)), { cache: "no-store" });
+        const res = await _timedFetch("customer_id", "https://sumora-ai-ui.vercel.app/api/property-customers?id=" + encodeURIComponent(String(msg.customerId)), { cache: "no-store" });
         const list = await res.json();
         const customer = Array.isArray(list)
           ? list.find(function (x) { return String(x.id) === String(msg.customerId); })
@@ -5281,6 +5397,112 @@ if (msg.type === "axlx-human-shots-list") {  (async () => {
 
 // ===== 自動化バッチ検索 =====
 const SUMORA_BATCH_API = "https://sumora-ai-ui.vercel.app";
+
+/**
+ * ★ 2.8.378 ⑦-2 竹内さん「詰まることも結構ある」: 詰まった時に「どの API を何秒待ったか」を残す。
+ *   拡張が呼ぶ API（判定・送付済み・pending・学びの束・お客様）の名前・秒・結果（ok／http_xxx／timeout／error）を輪（最新30件）に持つ。
+ *   心拍（1分）ごとに、開いている点検の回へ「2秒以上かかった物・失敗した物」を1行（dl:api_wait）で足す（止まった回にも残る）。
+ *   _timedFetch は返りのヘッダーまでの秒。本体が大きい物（学びの束）は _timedFetchJson で本体を読み終えるまでの秒。
+ */
+var API_WAIT_RING_MAX = 30;
+var API_WAIT_SLOW_MS = 2000;
+var _apiWaitRing = [];
+var _apiWaitWrittenAt = 0;
+function _apiWaitPush(name, ms, result, srvMs) {
+  try {
+    _apiWaitRing.push({ name: String(name || "?").slice(0, 16), ms: Math.max(0, Math.round(Number(ms) || 0)), r: String(result || "?").slice(0, 16), srv: srvMs != null && Number.isFinite(Number(srvMs)) ? Math.round(Number(srvMs)) : null, at: Date.now() });
+    if (_apiWaitRing.length > API_WAIT_RING_MAX) _apiWaitRing.splice(0, _apiWaitRing.length - API_WAIT_RING_MAX);
+  } catch (_) {}
+}
+function _apiWaitResultOf(e) {
+  var n = e && e.name;
+  return (n === "TimeoutError" || n === "AbortError") ? "timeout" : "error";
+}
+async function _timedFetch(name, url, opts) {
+  var t0 = Date.now();
+  try {
+    var res = await fetch(url, opts);
+    _apiWaitPush(name, Date.now() - t0, res && res.ok ? "ok" : "http_" + (res ? res.status : "?"));
+    return res;
+  } catch (e) {
+    _apiWaitPush(name, Date.now() - t0, _apiWaitResultOf(e));
+    throw e;
+  }
+}
+/** 本体まで読む（束など大きい物）。返りは { res, json }（json は読めなければ null） */
+async function _timedFetchJson(name, url, opts) {
+  var t0 = Date.now();
+  var res = null;
+  try {
+    res = await fetch(url, opts);
+    if (!res.ok) { _apiWaitPush(name, Date.now() - t0, "http_" + res.status); return { res: res, json: null }; }
+    var json = await res.json();
+    _apiWaitPush(name, Date.now() - t0, "ok");
+    return { res: res, json: json };
+  } catch (e) {
+    _apiWaitPush(name, Date.now() - t0, _apiWaitResultOf(e));
+    throw e;
+  }
+}
+/** 判定の返りのサーバーの中の時間（ms）を、直前の judge の行に添える */
+function _apiWaitNoteServerMs(name, srvMs) {
+  try {
+    for (var i = _apiWaitRing.length - 1; i >= 0; i--) {
+      if (_apiWaitRing[i].name === name) { _apiWaitRing[i].srv = Number.isFinite(Number(srvMs)) ? Math.round(Number(srvMs)) : null; return; }
+    }
+  } catch (_) {}
+}
+/** 学びの束の読み直し1回: 版の確認（learn_head）と本体（learn_body／learn_all）の秒を分けて、2秒以上なら開いている回へ1行 */
+function _learnRefreshTimingStep(t0, r) {
+  var total = Date.now() - t0;
+  var headMs = 0, bodyMs = 0, bad = [];
+  for (var i = _apiWaitRing.length - 1; i >= 0; i--) {
+    var e = _apiWaitRing[i];
+    if (e.at < t0) break;
+    if (e.name === "learn_head") headMs += e.ms;
+    else if (e.name === "learn_body" || e.name === "learn_all") bodyMs += e.ms;
+    else continue;
+    if (e.r !== "ok") bad.push(e.name + ":" + e.r);
+  }
+  if (total < API_WAIT_SLOW_MS && !bad.length) return;
+  var res = !r ? "結果なし" : r.ok === false ? "失敗" : r.skipped ? "取らず " + String(r.skipped).slice(0, 20) : "取込";
+  var line = "全" + (total / 1000).toFixed(1) + "s 版" + (headMs / 1000).toFixed(1) + "s 本体" + (bodyMs / 1000).toFixed(1) + "s " + res + (bad.length ? " " + bad.join(",") : "");
+  try {
+    if (!_auditTracker || !_auditTracker.listOpen) return;
+    (_auditTracker.listOpen() || []).forEach(function (run) {
+      var rid = run && (run.run_id || run.runId);
+      if (rid) _auditStep(rid, "dl:learn_refresh_ms", line.slice(0, 160));
+    });
+  } catch (_) {}
+}
+/** 「2秒以上かかった物・失敗した物」を新しい順に1行（sinceAt より後だけ）。無ければ "" */
+function _apiWaitLine(sinceAt) {
+  var since = Number(sinceAt) || 0;
+  var out = [];
+  for (var i = _apiWaitRing.length - 1; i >= 0; i--) {
+    var e = _apiWaitRing[i];
+    if (e.at <= since) break;
+    if (e.ms < API_WAIT_SLOW_MS && e.r === "ok") continue;
+    out.push(e.name + " " + (e.ms / 1000).toFixed(1) + "s " + e.r + (e.srv != null ? " srv" + (e.srv / 1000).toFixed(1) + "s" : ""));
+  }
+  return out.join(" | ").slice(0, 160);
+}
+/** 心拍から: 開いている点検の回へ dl:api_wait を1行（前に書いた後の物だけ・無ければ書かない） */
+function _apiWaitFlushToOpenRuns() {
+  try {
+    var line = _apiWaitLine(_apiWaitWrittenAt);
+    if (!line) return false;
+    if (!_auditTracker || !_auditTracker.listOpen) return false;
+    var runs = _auditTracker.listOpen() || [];
+    if (!runs.length) return false;
+    runs.forEach(function (r) {
+      var rid = r && (r.run_id || r.runId);
+      if (rid) _auditStep(rid, "dl:api_wait", line);
+    });
+    _apiWaitWrittenAt = Date.now();
+    return true;
+  } catch (_) { return false; }
+}
 
 // ── Supabase Realtime WebSocket（スマホ→拡張 リアルタイムコマンド配信）─────────────────
 // スマホからボタンを押したとき、30秒ポーリングを待たずに即座に拡張に届けるための双方向チャンネル
@@ -9301,6 +9523,33 @@ async function _takeSnapshot(trigger, ctx) {
   }
 }
 
+/**
+ * ★ 2.8.378 ⑤ 竹内さん「拡張ツールかなりおもい」: storage が何で大きくなっているかを心拍で見る。
+ *   合計（getBytesInUse(null)）は毎回。キーごとの上位5つは10分に1回（全部を読まない＝get(null) は使わない・キー名と bytes だけ）。
+ */
+var STORAGE_TOP_EVERY_MS = 10 * 60 * 1000;
+var _storageTopCache = { at: 0, top: null };
+async function _storageSizeForHeartbeat() {
+  var out = { bytes: null, top: null };
+  try { out.bytes = await chrome.storage.local.getBytesInUse(null); } catch (_) {}
+  try {
+    var now = Date.now();
+    if (now - _storageTopCache.at >= STORAGE_TOP_EVERY_MS && typeof chrome.storage.local.getKeys === "function") {
+      _storageTopCache.at = now;
+      var keys = await chrome.storage.local.getKeys();
+      var sizes = [];
+      for (var i = 0; i < keys.length; i++) {
+        var b = await chrome.storage.local.getBytesInUse(keys[i]);
+        sizes.push({ k: String(keys[i]).slice(0, 48), bytes: Number(b) || 0 });
+      }
+      sizes.sort(function (a, c) { return c.bytes - a.bytes; });
+      _storageTopCache.top = sizes.slice(0, 5);
+    }
+  } catch (_) {}
+  out.top = _storageTopCache.top;
+  return out;
+}
+
 // 1分ごと: 止まりの見張り → 心拍と頼まれた写真
 async function _snapPollTick() {
   var SC = self.AxlxSnapshotCore;
@@ -9367,6 +9616,14 @@ async function _snapPollTick() {
     lastSearchAt: _searchWatch.lastSearchAt, lastSearchSite: _searchWatch.lastSearchSite,
     lastAuditSentAt: _searchWatch.lastAuditSentAt, lastAuditResult: _searchWatch.lastAuditResult,
   });
+  // ★ 2.8.378 ⑤: storage の大きさ（合計と大きいキーの上位5つ）。受ける側は x-snap-state の storage_bytes・storage_top
+  try {
+    var _stz = await _storageSizeForHeartbeat();
+    if (_stz.bytes != null) hb.storage_bytes = _stz.bytes;
+    if (_stz.top) hb.storage_top = _stz.top;
+  } catch (_) {}
+  // ★ 2.8.378 ⑦-2: 開いている点検の回へ「遅かった・失敗した API」を1行（止まった回にも残る）
+  try { _apiWaitFlushToOpenRuns(); } catch (_) {}
   var res = await fetch(SUMORA_BATCH_API + "/api/extension-snapshots?poll=1&install_id=" + encodeURIComponent(installId), {
     cache: "no-store",
     headers: Object.assign({ "x-snap-state": encodeURIComponent(JSON.stringify(hb)) }, await _getAutomationKeyHeader()),
@@ -9727,7 +9984,7 @@ chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
         var _openH = _openHumanRun(_msgSite === "realnetpro" ? "realpro" : _msgSite);
         if (_openH) _liveRid = _openH.run_id || _openH.runId || null;
       }
-      if (_liveRid) _auditStep(_liveRid, _liveK, msg.d == null ? null : String(msg.d).slice(0, 80));
+      if (_liveRid) _auditStep(_liveRid, _liveK, msg.d == null ? null : String(msg.d).slice(0, 160));
     } catch (_) {}
     return false;
   }
@@ -10157,7 +10414,7 @@ async function _pollAndRunBatch() {
     }
     // 2026-09-29 v2.5.40: 拾った拡張の版と PC を渡す（サーバーが claim した行に残す＝「どの版が拾った・見送ったか」を DB で見分ける。
     //   9/29 16:32 の午後の便の見送りは v2.5.38 より前の拡張だったが、版の記録が search_audits にしか無く後から推すしかなかった）
-    var res = await fetch(SUMORA_BATCH_API + "/api/automation/pending" + (_qs.length ? "?" + _qs.join("&") : ""), {
+    var res = await _timedFetch("pending", SUMORA_BATCH_API + "/api/automation/pending" + (_qs.length ? "?" + _qs.join("&") : ""), {
       cache: "no-store",
       headers: Object.assign({ "x-ext-version": _extVersion() || "", "x-ext-install": (await _snapInstallId()) || "" }, await _getAutomationKeyHeader()),
       signal: AbortSignal.timeout(10000),
@@ -10910,7 +11167,7 @@ async function _loadSentRooms(customerId, site) {
       var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
       var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (_) {} }, 6000) : null;
       var headers = await _getAutomationKeyHeader();
-      var res = await fetch(SUMORA_BATCH_API + "/api/automation/sent-rooms?customer_id=" + encodeURIComponent(String(customerId)), { headers: headers, signal: ctrl ? ctrl.signal : undefined });
+      var res = await _timedFetch("sent_rooms", SUMORA_BATCH_API + "/api/automation/sent-rooms?customer_id=" + encodeURIComponent(String(customerId)), { headers: headers, signal: ctrl ? ctrl.signal : undefined });
       if (timer) clearTimeout(timer);
       var j = res.ok ? await res.json() : null;
       if (j && Array.isArray(j.rooms)) rec.rooms = j.rooms.slice(0, 3000);
@@ -11805,7 +12062,7 @@ async function _fetchCustomerListWithRetry(url, tag) {
     try {
       var _opt = { cache: "no-store" };
       try { if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) _opt.signal = AbortSignal.timeout(25000); } catch (_) {}
-      var r = await fetch(url, _opt);
+      var r = await _timedFetch("customers", url, _opt);
       if (r.ok) {
         if (_t > 1) console.log("[customers] " + (tag || "") + " " + _t + "回目で取れました");
         return r;
@@ -11828,7 +12085,7 @@ async function _fetchOneCustomerById(id) {
   var sid = String(id || "");
   if (!sid) return null;
   var url = "https://sumora-ai-ui.vercel.app/api/property-customers?id=" + encodeURIComponent(sid) + "&fresh=" + Date.now();
-  var res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) });
+  var res = await _timedFetch("customer_id", url, { cache: "no-store", signal: AbortSignal.timeout(12000) });
   if (!res.ok) return null;
   var j = await res.json();
   var fresh = null;

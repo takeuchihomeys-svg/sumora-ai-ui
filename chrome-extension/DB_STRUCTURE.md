@@ -77,6 +77,11 @@ sent_properties（送った物件・site の列なし・LINE と共有）→ 重
 - サイトの画面用: リアプロ（page-script.js・realpro-guide-plan.js の ROUTE_LINE_MAP・STATION_NAME_ALIASES ほか）／ITANDI（itandi-page-script.js・itandi-guide-plan.js の ITANDI_STATION_ALIAS_MAP・option_id ほか）／REINS（MADORI_LABELS）
 - 通勤: transit_graph.js・osaka-transit.js・commute-*.js
 - chrome.storage / localStorage: モード・今のお客様・一括検索の状態・送付の状態・誤送の防止（axlx_search_for）・案内（リアプロ／ITANDI で別のキー）・一時調整（tempAdj_<id>・DB に残らない）
+- 2026-12-20（2.8.378・DB の列・表・API は増やしていない・サーバーの返りは新旧どちらでも動く）:
+  - **一覧**: popup は `GET /api/property-customers?view=list&limit=50&offset=N`。新しい返り `{rows,total,offset,limit,next_offset,has_more}` と旧い配列の両方を読む。保存 `axlx_customer_list_v1` は `{ts,data,paging}`、小さな印 `axlx_customer_list_at`。一覧に居ない1人は `?id=`。
+  - **storage の新しいキー**: `axlx_learn_sites_have`（{site: 版}・旧 `axlx_learn_by_site` の代わり・旧は remove）／`axlx_learn_body_sig`（{site: 束の中身の印}・同じなら大きな書き込みを飛ばす）／`axlx_shot_index`（写真キーの索引 [{k,at,bytes}]）。localStorage `tempAdj_<id>` は100キーまで（先頭 `last_used` の古い順に消す）。localStorage（リアプロの画面）`axlx_ab_overlays_off="1"` は A/B 用（帯・点数・カーソルを出さない）。
+  - **心拍（`x-snap-state` ヘッダー）に足した値**: `storage_bytes`（chrome.storage.local 全体のバイト）・`storage_top`（大きいキー上位5つ `[{k,bytes}]`・10分に1回）。
+  - **search_audits の steps の新しい段**: `dl:api_wait`（2秒以上か失敗した API「名前 秒 結果 [srv秒]」を ` | ` でつないだ1行・心拍ごと）／`dl:learn_refresh_ms`（「全Xs 版Ys 本体Zs 取込」）／`dl:ab_overlays_off`。`dl:one_send_ms` は「判定Xs(srvYs)」。段の d は 160字まで（旧 80）。
 - chrome.storage.session `axlx_auto_next_page`（2.8.104）: 自動が「次」を押す前に置く続きの印（頁・回数・累計・お客さん・時刻）。`td.pager` が読み直した後の `start()` Case E が読んで消す。2分で無効
 - chrome.storage.session `axlx_fill_busy`（2.8.106 で中身を足した）: 条件の入力中の印。`{ at, customerId?, why? }`。background が一括で次のお客さんを始める直前に `why:"batch_customer_start"` で置き、同時に前の `axlx_pending_auto_send`・`axlx_auto_next_page` を消す。bulk-dl の Case C は「検索した印（pending.ts）より入力開始（busy.at）が新しい」「お客さんが違う」時は押さない（`customer-handoff.js` の `pendingFlagBlockReason`）
 - 2026-11-27（2.8.313・DB の列・表・API は増やしていない）: 拡張の中だけの変更＝リセットで空と確かめた直後は客切替でも「前客の場所の全部外し（強制）」の旗を立てない（`_resetCleanSkipsForcePlace`・audit 段 `page:reset_clean_no_force_place`・決まり `reset_clean_no_force_place`）。手順書側は `learn-flow-steps.ts` の場面ごとの間（`gap_ms`）で 0.15 秒未満（`MIN_REAL_GAP_MS`）を数えない。`task_change_api_every` の旧い文（毎回 force）を 2.8.309 の決まりに合わせて直した。送る値・列は変わらない。
