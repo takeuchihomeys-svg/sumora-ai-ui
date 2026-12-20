@@ -15,6 +15,7 @@
 //   確認: 「お部屋の募集状況確認させていただきます！！」33・「確認出来次第ご連絡させて頂きます！！」25
 //   ピックアップ: 「〇〇さんご希望のご条件に合ったお部屋ピックアップしお送りさせて頂きます！！」・「〇〇さんにオススメできるお部屋ピックアップさせていただきます！！」
 //   見積書: 「最大限割引させていただいた御見積書を作成しお送りさせて頂きます！！」・「お部屋の募集状況と最大限割引させて頂いたお見積書お送りさせていただきます！！」
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { splitRequests } from "./request-ledger";
 import { jstParts } from "./jst-date";
 import { noViewingNoteAllowed } from "./look-hesitation";
@@ -23,14 +24,17 @@ import { MGMT_TOPIC_RE, mgmtNightNoDirectOn } from "./mgmt-hours-split";
 import { routeFix1020 } from "./brain-route-fix-1020";
 import { stagedOn, STAGE_OFF } from "./switch-stage"; // 2026-11-29 作業員L: 段階で読む（#870）
 import { brainAixFollowsContractOn } from "./aix-follows-contract";
+import { generalMoveInExit, type GeneralMoveInTurnInput } from "./general-movein-question"; // 2026-12-09 作業員F（#876）
 import { askPartsSplitOn } from "./ask-parts"; // 11/13 作業員7b: T4 は BRAIN_AIX_FOLLOWS_CONTRACT の③（古いスイッチ TWO_STAGE_KIND_FROM_ABOUT も残す）
+import { moveInAboutDirect } from "./aix-movein-about";
+import { overrideDemoted } from "./override-demote"; // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off）
 /** 2026-11-13 作業員7b: ブレインの約束の about が search_condition の時は、AIX の欄が物件確認したでもピックアップの約束にする（既定 off） */
 export function twoStageKindFromAboutOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.TWO_STAGE_KIND_FROM_ABOUT ?? "").trim().toLowerCase() === "on";
 }
 export type TwoStageKind = "pickup" | "check" | "estimate";
 /** 2026-11-05 ピックアップの約束の直後のお礼・了承（スタンプも）を2段にしない（ack-topic-scope.twoStageStampAckEnabled と同じスイッチ・既定 off） */
-function twoStageStampAckOn(): boolean { return typeof process !== "undefined" && (process.env?.TWO_STAGE_STAMP_ACK ?? "").trim().toLowerCase() === "on"; }
+function twoStageStampAckOn(): boolean { return stagedOnGlobal("TWO_STAGE_STAMP_ACK", typeof process !== "undefined" ? process.env : {}); } // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 export type TwoStageInput = {
   /** 2026-11-15 作業員H（TSUNAGI_ONE_PLACE）: appeal-timing の判定（meta.appeal_timing と同じ物）。NO_VIEWING が網でなくこれを読む */
   appeal?: AppealDecision;
@@ -76,6 +80,12 @@ export type TwoStageInput = {
   screeningBrainReply?: boolean;
   /** 2026-11-06 弱い所 351（作業員7・統括役の決め a）: こちらが送った物件への反応（about=reaction_to_sent）だけで、ブレインが AIX を空にして返信／なしと決めた番 */
   sentReactionBrainReply?: boolean;
+  /** 2026-12-09 作業員F（台帳 #876・GENERAL_MOVEIN_ANSWER 既定 off）: 物件を指さない入居時期の問いかを見る入力（general-movein-question.generalMoveInInputOf） */
+  generalMoveIn?: GeneralMoveInTurnInput | null;
+  /** 2026-12-09 作業員F（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off）: 前にこちらが送った部屋・確かめた部屋がある（sent_properties の送付・物件確認の結果の記録） */
+  roomsInPlay?: boolean;
+  /** 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）: 場面の証拠が about_move_in（退去予定でない物件の入居日の問い） */
+  moveInAbout?: boolean;
 };
 /**
  * 2026-11-05 弱い所 349: 審査の問い（S3）でブレインが返信と決めた番を、check_question が決まった計算で確認の約束の2段に書き換えない（ブレイン基準・4-4 と同じ型）。
@@ -83,7 +93,7 @@ export type TwoStageInput = {
  */
 /** 2026-11-13 作業員7b: 審査の事情の番（S3・ブレインが返信）には持ち込みの約束を当てない（既定 off） */
 export function broughtScreeningNoPromiseOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BROUGHT_SCREENING_NO_PROMISE ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("BROUGHT_SCREENING_NO_PROMISE", env);
 }
 export function screeningNoRewriteEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   // 2026-11-29 作業員L（台帳 #870・竹内さんの決め 11/27「on の部品は段階で読む」）: 今の読み（=== "on"＝既定 off）と同じ答えを段階で読む
@@ -164,7 +174,7 @@ export function resolveTwoStage(i: TwoStageInput): TwoStageVerdict | null {
   return {
     ...v,
     direction: `${v.direction}${plan.later.length ? "同じ発言の他のご質問のうち、会話・資料・会社の事実で答えられる物（例 敷金礼金・初期費用に含まれるか）にだけ一言で答える（下の後に回す依頼は除く）。" : twoStageAlsoAnswer(undefined, i.appeal)}${plan.direction}`,
-    keyTopic: plan.second ? (plan.second.kind === "wish" ? `${v.keyTopic}＋2通目に${plan.second.what}` : `${v.keyTopic}＋2通目にあわせまして${plan.second.what}の約束`) : v.keyTopic,
+    keyTopic: plan.second ? (plan.second.kind === "wish" ? `${v.keyTopic}＋2通目に${plan.second.what}` : `${v.keyTopic}＋2通目にあわせまして${plan.second.what}の約束`) : plan.first ? `先に${plan.first.what}→${v.keyTopic}` : v.keyTopic,
     ...(plan.second ? { extraPromises: [plan.second.kind] } : {}),
     ...(plan.later.length ? { laterPromises: plan.later.map((x) => x.kind) } : {}),
   };
@@ -212,6 +222,16 @@ export function answerableDirectAix(v: TwoStageVerdict | null, i: Pick<TwoStageI
 /** brain-core が使う形: 2段の約束の返信（verdict）か、AIX 直接（direct＝AIX のキー・coreSource＝元の2段の出所）か */
 export function resolveTwoStageOrDirect(i: TwoStageInput): { verdict: TwoStageVerdict | null; direct: string | null; coreSource: string | null } {
   const core = resolveTwoStageCore(i);
+  // 2026-12-09 作業員F（台帳 #876・GENERAL_MOVEIN_ANSWER 既定 off・q065）: 物件を指さない入居時期の問いが募集状況の確認（check）に倒れた番は、
+  //   2段も A1 の AIX 直接も外す（返信への寄せは aix-follows-contract の general_movein・ここは寄せられなかった番の守り＝2段を作らない）
+  if (i.generalMoveIn && core && generalMoveInExit({ ...i.generalMoveIn, verdictKind: core.kind, verdictSource: core.source, brought: !!i.brought?.count })) {
+    return { verdict: null, direct: null, coreSource: null };
+  }
+  // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）: 退去予定でない物件の入居日の問いが確認の約束（check）に倒れた番は、約束を挟まず
+  //   AIX【物件確認した→物件について→入居日について】を直接（管理会社に聞く事ではない＝夜の守り・A1 の出所の網は通さない）
+  if (core && moveInAboutDirect({ moveInAbout: i.moveInAbout, coreSource: core.source, firstContact: i.firstContact || /^guard:first_contact/.test(i.decisionSource ?? ""), postApply: i.postApply, broughtCount: i.brought?.count })) {
+    return { verdict: null, direct: "property_check_result", coreSource: core.source };
+  }
   const direct = answerableDirectAix(core, i);
   if (direct) return { verdict: null, direct, coreSource: core?.source ?? null };
   return { verdict: pickupDirectionAdjust(nightMgmtCheckDirection(resolveTwoStage(i), i), i), direct: null, coreSource: null };
@@ -266,7 +286,22 @@ export type PromiseSequencePlan = {
   second: { kind: "pickup" | "wish"; what: string } | null;
   later: Array<{ kind: "pickup_hearing" | "viewing" | "photo" | "confirm" | "check"; what: string }>;
   direction: string;
+  /** 2026-12-09 作業員F（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off）: 主の約束より先に書く物（送った・確かめた部屋の設備の答えと確認・交渉の約束） */
+  first?: { kind: "equip_answer"; what: string } | null;
 };
+/**
+ * 2026-12-09 竹内さんの決め（統括役から・12/09 昼）: 10/13「探す約束の番では設備の問いを後で確かめる（順番の後ろ）」は、お客様が初めて物件を持ち込んだ番だけに絞る。
+ *   持ち込みが無く、前に送った部屋・確かめた部屋の設備を聞かれた番は後回しにしない＝q034（58ae93f3 09/21）の竹内さんの1通と同じ並び:
+ *   「エアコンなしのお部屋は…（答え）／エアコン設置可能かは私から管理会社に交渉させて頂きます」→空行→「…1LDKをピックアップしてお送りさせて頂きます」。
+ *   既定 off（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY=on で入る・段の表）。off は1字も変えない
+ */
+export function equipDeferBringInOnlyOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOn("TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY", env, STAGE_OFF);
+}
+/** 設備の問いを先に答える番か（純関数）: 持ち込みなし・前に送った/確かめた部屋あり・設備の問い・募集状況の確認の約束でない */
+export function equipAnswerFirst(o: { on: boolean; brought: boolean; roomsInPlay: boolean; hasEquipment: boolean; kind: string }): boolean {
+  return o.on && !o.brought && o.roomsInPlay && o.hasEquipment && o.kind !== "check";
+}
 export function planPromiseSequence(v: TwoStageVerdict, i: TwoStageInput): PromiseSequencePlan | null {
   if (typeof process !== "undefined" && (process.env?.TWO_STAGE_MULTI_PROMISE ?? "").toLowerCase() === "off") return null;
   if (/work_support|room_photo_shoot|viewing_check/.test(v.source)) return null;
@@ -292,8 +327,12 @@ export function planPromiseSequence(v: TwoStageVerdict, i: TwoStageInput): Promi
   if (v.kind === "pickup" && (topics.has("vacancy") || brought)) later.push({ kind: "check", what: "送って頂いた物件の募集状況の確認" });
   if (topics.has("viewing") && !/内覧/.test(v.direction)) later.push({ kind: "viewing", what: "ご内覧の日程" });
   if (topics.has("photo") && !/写真/.test(v.direction)) later.push({ kind: "photo", what: "室内のお写真" });
-  if ((topics.has("equipment") || topics.has("contract")) && v.kind !== "check") later.push({ kind: "confirm", what: "聞かれた条件・設備" });
-  if (!second && !later.length && !brought) return null;
+  // 2026-12-09 竹内さんの決め（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off）: 送った・確かめた部屋の設備の問いは後回しにせず先に答える（上の equipAnswerFirst）
+  const first: PromiseSequencePlan["first"] = equipAnswerFirst({ on: equipDeferBringInOnlyOn(), brought, roomsInPlay: !!i.roomsInPlay, hasEquipment: topics.has("equipment"), kind: v.kind })
+    ? { kind: "equip_answer", what: "聞かれた設備への答えと管理会社への確認・交渉の約束" } : null;
+  if (first) { if (topics.has("contract") && v.kind !== "check") later.push({ kind: "confirm", what: "聞かれた条件" }); }
+  else if ((topics.has("equipment") || topics.has("contract")) && v.kind !== "check") later.push({ kind: "confirm", what: "聞かれた条件・設備" });
+  if (!second && !later.length && !brought && !first) return null;
   const parts: string[] = [];
   const n = i.brought?.count ?? 0;
   if (brought) {
@@ -306,10 +345,13 @@ export function planPromiseSequence(v: TwoStageVerdict, i: TwoStageInput): Promi
   } else if (second) {
     parts.push(`【2通に分けて書く（竹内さんの形）】1通目＝${v.kind === "estimate" ? "御見積書" : "送って頂いた物件の募集状況の確認（と最大限割引の初期費用の御見積書）"}の約束まで。空行を1つ挟み、2通目は「あわせまして」から書き出し、お客様のご希望のエリア・ご条件（お客様が書いた物だけ・具体的に）に合ったお部屋もピックアップしお送りする約束（実際の送信の形「あわせまして〈エリア〉周辺全域から、〇〇さんご希望のご条件に合ったお部屋もピックアップしてお送りさせて頂きます！！」）。`);
   }
+  if (first) {
+    parts.push(`【この順で書く（竹内さんの形・2026-12-09 の決め）】先に＝お客様が聞いた前に送った・確かめたお部屋の設備への答え（会話・資料・会社の事実で言える一般の事は一言で答える）と、資料で分からない・付いていない設備は「私から管理会社に確認・交渉させて頂きます」の約束（付く・できると断定しない）。空行を1つ挟み、次に${v.kind === "pickup" ? "お客様のご条件（お客様が書いた物だけ・具体的に）に合ったお部屋のピックアップの約束" : "主の約束"}。設備の問いを後回しにしない。お客様がその設備を次のお部屋の条件として望んでいる時（「〜置き場あり・〜付き・〜別がいい」「〜は確保したい」）は、確認・交渉の約束ではなく、その設備をピックアップのご条件に入れて約束する（150日の実送信 10番のうち4番がこの形・作業員C の数え 12/09）。`);
+  }
   if (later.length) {
     parts.push(`【この返信では約束しない（順番の後ろ・確認の結果を AIX で送った後に AIX で順に進める）】${later.map((x) => x.what).join("・")}。この返信ではこれらに触れない（「〜とのことですが」と問いを繰り返さない・「〇〇以外にも」等の探す約束を書かない）。`);
   }
-  return { second, later, direction: parts.filter(Boolean).join("") };
+  return { second, later, direction: parts.filter(Boolean).join(""), ...(first ? { first } : {}) };
 }
 
 /** 主の約束に「あわせて」で足す約束の上限（2026-10-09 竹内さん「念のため、あわせて最大5つ」・旧の形＝TWO_STAGE_PROMISE_SEQUENCE=off の時だけ） */
@@ -401,7 +443,7 @@ const ESTIMATE_DELIVERED_RE = /初期費用[:：]\s*[0-9０-９][0-9０-９,，]
 /** 確認の結果を伝えた（「確認しましたところ」「確認が取れました」「募集中です／募集終了となって」） */
 const CHECK_REPORTED_RE = /確認(?:致し|いたし|させて(?:頂|いただ)き)?ましたところ|確認(?:が)?取れました|(?:募集中|空室|募集終了|募集が終了)(?:です|でした|となって|との事|とのこと)/;
 export function twoStageAckNoCheckEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.TWO_STAGE_ACK_NO_CHECK ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("TWO_STAGE_ACK_NO_CHECK", env);
 }
 function resolveTwoStageCore(i: TwoStageInput): TwoStageVerdict | null {
   const a = (i.finalAix ?? "").trim();
@@ -513,6 +555,8 @@ function resolveTwoStageCore(i: TwoStageInput): TwoStageVerdict | null {
     //   ご希望だけ（「初期費用を安く抑えたい」「敷金礼金なし」）で金額・見積を頼んでいない番は今まで通り両方（broughtCostWishOnly・
     //   戻す BROUGHT_ESTIMATE_WISH_BOTH=off）
     if (i.brought.ask === "cost" && routeFix1020("brought_estimate") && !broughtCostWishOnly(i.customerText)) {
+      // 2026-12-16 作業員W1（竹内さん「ブレインに任せる」）: 下げる時は見積の2段を当てない＝ブレインの答え（返信／物件確認した／見積書）のまま・材料は broughtEstimateMaterialLine
+      if (overrideDemoted("brought_estimate")) { console.log(JSON.stringify({ tag: "brain:override-demoted", src: "rule:two_stage_promise(brought_estimate)", aix: a })); return null; }
       const obj = n >= 2 ? `お送り頂きました${n}件とも` : "お送り頂きましたお部屋の";
       return {
         kind: "estimate",
@@ -800,4 +844,19 @@ export function firstContactReadyTwoStageOn(env: Record<string, string | undefin
 export function firstContactReadyPickupTwoStage(customerText: string, env?: Record<string, string | undefined>): TwoStageVerdict | null {
   if (!firstContactReadyTwoStageOn(env)) return null;
   return resolveTwoStage({ finalAix: "property_send", decisionSource: "guard:first_contact", pickupReady: false, postApply: false, customerText, ackOnly: false, firstContact: true });
+}
+
+/**
+ * 2026-12-16 作業員W1（竹内さんの答え「ブレインに任せる」・BRAIN_DEMOTE_BROUGHT_ESTIMATE=on の時だけ・off は空）:
+ *   持ち込みの物件（URL・画像）に見積・金額を頼まれた番に、ブレインへ渡す材料の1行。決めるのはブレイン（2段の約束・物件確認した・見積書送る）。
+ *   数は 2026-12-16 の本番 30日・申込前・YUMA 除く（rule:two_stage_promise(brought_estimate) 20番のスタッフの最初の一手）
+ */
+export function broughtEstimateMaterialLine(turn: { text: string; hasImage: boolean }): string {
+  if (!overrideDemoted("brought_estimate")) return "";
+  const text = String(turn.text ?? "");
+  if (!(turn.hasImage || /https?:\/\//.test(text))) return "";
+  if (broughtPropertyAsk(text) !== "cost" || broughtCostWishOnly(text)) return "";
+  return "\n\n【持ち込みの物件の見積の依頼（材料）】お客様が送ってきた物件の初期費用・見積を頼まれている。"
+    + "この場面のスタッフの最初の一手（30日 12番）: 募集状況を確認して御見積書とお送りする約束の返信 6・AIX【物件確認した】（空きを確かめて御見積書同封）6・AIX【見積書送る】をすぐ 0。"
+    + "空きをまだ確かめていない物件の御見積書だけを先に送る事はほぼ無い。どの一手にするか（約束の返信か・物件確認したか・見積書か）は、今の会話の事実（いつ送ってきたか・募集状況を確かめたか・他の依頼）からあなたが決める。";
 }

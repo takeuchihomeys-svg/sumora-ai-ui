@@ -10,6 +10,7 @@ import { flagOn } from "@/app/lib/brain-attention";
 
 import { applyConditionPolarity } from "@/app/lib/condition-polarity";
 import { after } from "next/server";
+import { withConversationStage } from "@/app/lib/staged-conv-server";
 import { createClient } from "@supabase/supabase-js";
 import Anthropic from "@anthropic-ai/sdk";
 // 2026-09-29 API 費用の調査: webhook の分類（Haiku 120回/7日）・条件の読み取り（Sonnet 16回）・P4 が名前なしだった → 名札だけ付ける（動きは変えない）
@@ -32,12 +33,13 @@ import { classifyConditionTurn, gateExtractedConditions, decideAreaMode, isApply
 import { applyConditionGuards, detectRentRaiseRequest, roomJoMinInText, floorAreaMinFromJo, withRentOrder } from "@/app/lib/rent-raise";
 import { preBrainMayWriteRegistered } from "@/app/lib/condition-change-scope";
 import { areaMergeMode, areasBeforeNegation, describeAreaChange, detectConditionRevert } from "@/app/lib/condition-restore";
-import { moveInStatementOf, secondaryNeedOf } from "@/app/lib/condition-reading";
+import { moveInStatementOf, secondaryNeedOf, viewingTimeAsMoveIn } from "@/app/lib/condition-reading";
 import { hasStrengthSignal } from "@/app/lib/requirement-strength";
 import { walkMinutesInText } from "@/app/lib/walk-minutes-text";
 // 2026-09-18 竹内（💋chibi💋 事例）: うちのテンプレートが埋まって返ってきたかは決定論で確定させる（LLM に聞かない）
 import { isFilledSumoraForm, CONDITION_FORMAT_TEMPLATE } from "@/app/lib/condition-format";
 import { keepFormAreaRaw, keepFormAreaNote } from "@/app/lib/form-area-raw";
+import { guardCommuteMode } from "@/app/lib/commute-mode-guard"; // 2026-12-11 作業員C（自転車・徒歩の分を通勤の欄に入れない）
 import { analyzeSumoraForm as analyzeSumoraFormForArea } from "@/app/lib/condition-format";
 import { areaRangeForWrite } from "@/app/lib/form-area-raw";
 import { occupantsFromText } from "@/app/lib/co-resident";
@@ -52,6 +54,8 @@ import { isSimulatedCustomerTurn } from "@/app/lib/customer-sim-guard";
 // 2026-09-21 竹内「LINEのグループでも送れるように。個人とLINEのグループ分けて認識」: 宛先と発言者を分ける
 import { lineTargetKind, groupConversationName } from "@/app/lib/line-target";
 import { RESET_ON_CONDITION_CHANGE } from "@/app/lib/search-update-days";
+import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
+import { gatePrefMapPath } from "@/app/lib/pref-map-arbiter-paths";
 import { engagementTextMaskOn, maskEngagementText } from "@/app/lib/engagement-text-mask";
 
 // ── LINE アカウント設定（スモラ・イエヤス・ギガ賃貸） ──────────────────
@@ -360,6 +364,11 @@ export async function handleTextMessage(
 
   const convId = await ensureConversation(db, userId, account, now);
   if (!convId) return false;
+  // 2026-12-08 作業員A（統括役・C の点検の穴）: webhook は会話の入れ物（ALS）の外なので、after の中で読むスイッチ（FORM_AREA_NOTE・
+  //   DESIRED_AREA_STATIONS_STORE・CONDITION_TIERS_STORE・SENT_PROPERTY_* 等）の段（yuma・pct・all の表）が効かず env だけになっていた。
+  //   条件を書く after（A フォーマット解析・C エリア・R 戻す・E P4・二人目・世帯・案 C）はこの会話の入れ物の中で回す。
+  //   表の読みは loadOverridesSafe（300ms で打ち切り・失敗は env だけ＝今と同じ）。after の中なので webhook の返事は遅れない
+  const afterConv = (fn: () => Promise<unknown>) => after(() => withConversationStage(convId, fn));
 
   // line_message_id重複チェック（sync-from-screeningとの二重保存防止）
   if (lineMessageId) {
@@ -595,9 +604,41 @@ export async function handleTextMessage(
   //   子の行（secondary-profile-server）に書き、住まいの条件（フォーマットの読み取り・経路C・P4）には書かない＝住まいの家賃・地名を上書きしない
   const secondaryNeed = !applyFormDetected ? secondaryNeedOf(text) : null;
   if (secondaryNeed) {
-    after(async () => {
+    afterConv(async () => {
       const { routeSecondaryNeed } = await import("@/app/lib/secondary-profile-server");
       await routeSecondaryNeed(db, convId, text, secondaryNeed, insertedMsgId).catch((e) => console.warn("[routeSecondaryNeed]", e));
+    });
+  }
+
+  // 2026-12-08 作業員A（案 B・WORKPLACE_AREA_CUE 既定 off）: 職場・〇〇寄り・〇〇線も視野 → 条件の変更の案（スタッフが確かめる）。今は記録だけ（登録の条件は書き換えない）
+  if (!secondaryNeed && !applyFormDetected) {
+    try {
+      const wc = await import("@/app/lib/workplace-area-cue");
+      // 段（yuma・pct）はこの会話の入れ物で読む（webhook は入れ物の外のことがある・2026-12-08 C の見つけた穴）
+      if (wc.mayHaveWorkplaceCue(text) && await withConversationStage(convId, () => wc.workplaceAreaCueOn())) {
+        // 駅は D の正本（station_map の確かな行・10分の手元の写し）に完全一致で寄る物だけ。読めない時は何も出さない
+        const { loadStationTokenIndex } = await import("@/app/lib/desired-area-stations-server");
+        const cue = wc.readWorkplaceAreaCue(text, await loadStationTokenIndex(db));
+        if (cue) console.log(JSON.stringify({ tag: "condition:workplace-cue", conversationId: convId, messageId: insertedMsgId ?? null, kinds: cue.kinds, proposals: cue.proposals, townPending: cue.townPending, townStations: cue.townStations, line: wc.workplaceCueStaffLine(cue) }));
+      }
+    } catch { /* 記録の失敗で受け取りを止めない */ }
+  }
+  // 2026-12-08 作業員A（案 C・SENT_PROPERTY_AREA_CUE 既定 off）: お客様が物件（資料の画像・ポータルの URL）を送ってきた時、その駅が希望エリアに無ければ候補として記録だけ
+  if (!applyFormDetected && /【物件の資料】|suumo\.jp|homes\.co\.jp|athome\.co\.jp/.test(text)) {
+    afterConv(async () => {
+      try {
+        // 2026-12-08 作業員A（案1-b・PORTAL_READ_STORE 既定 off）: SUUMO の URL は先にページを読んで customer_portal_reads に残す（返事の後・失敗しても止めない）
+        if (/suumo\.jp/.test(text)) { const prs = await import("@/app/lib/portal-read-store"); await prs.storePortalReads(db, convId, insertedMsgId ?? null, text); }
+        const sc = await import("@/app/lib/sent-property-area-cue");
+        if (!sc.sentPropertyAreaCueOn()) return; // 入れ物（afterConv）の中で読む
+        const [{ loadCustomerSentPropertyBlock }, { loadStationTokenIndex }] = await Promise.all([import("@/app/lib/customer-sent-property-server"), import("@/app/lib/desired-area-stations-server")]);
+        const [r, idx, { data: cv }] = await Promise.all([loadCustomerSentPropertyBlock(db, convId), loadStationTokenIndex(db), db.from("conversations").select("property_customer_id").eq("id", convId).maybeSingle()]);
+        if (!r.items.length) return;
+        const pcId = (cv as { property_customer_id?: string | null } | null)?.property_customer_id ?? null;
+        const { data: pc } = pcId ? await db.from("property_customers").select("desired_area").eq("id", pcId).maybeSingle() : { data: null };
+        const cs = sc.sentAreaCandidates(r.items, (pc as { desired_area?: string | null } | null)?.desired_area ?? null, idx);
+        if (cs.length) console.log(JSON.stringify({ tag: "condition:sent-area-cue", conversationId: convId, messageId: insertedMsgId ?? null, candidates: cs.map((c) => ({ station: c.station, count: c.count })), line: sc.sentAreaStaffLine(cs) }));
+      } catch { /* 記録の失敗で受け取りを止めない */ }
     });
   }
 
@@ -606,7 +647,7 @@ export async function handleTextMessage(
   if (!secondaryNeed && !applyFormDetected && !isFormatMessage(text)) {
     const { hasHouseholdSignal } = await import("@/app/lib/household-change-server");
     if (hasHouseholdSignal(text)) {
-      after(async () => {
+      afterConv(async () => {
         const { applyHouseholdChange } = await import("@/app/lib/household-change-server");
         await applyHouseholdChange(db, convId, text, insertedMsgId).catch((e) => console.warn("[applyHouseholdChange]", e));
       });
@@ -625,7 +666,7 @@ export async function handleTextMessage(
   // after() A: フォーマット解析（独立実行 — draft_pending_at更新と並列・30s Anthropicコールを含む）
   // ※申込フォームは希望条件AI解析の対象外
   if (!secondaryNeed && !applyFormDetected && isFormatMessage(text)) {
-    after(async () => {
+    afterConv(async () => {
       try {
         await autoParseFormat(db, userId, convId, text, account, insertedMsgId);
       } catch (e) { console.error("[autoParseFormat]", e); }
@@ -707,7 +748,7 @@ export async function handleTextMessage(
   //   同じ発言で経路C・P4 は動かさない（「元々の条件で」から地名や値を読み直して上書きしない）
   const revertCue = !applyFormDetected && !isFormatMessage(text) ? detectConditionRevert(text) : null;
   if (revertCue) {
-    after(async () => {
+    afterConv(async () => {
       const { restoreConditionsFromLine } = await import("@/app/lib/condition-restore-server");
       await restoreConditionsFromLine(db, convId, revertCue, insertedMsgId, (a) => inferAreaMode(db, a))
         .catch((e) => console.warn("[restoreConditionsFromLine]", e));
@@ -715,7 +756,7 @@ export async function handleTextMessage(
   }
 
   if (!secondaryNeed && !revertCue && !applyFormDetected && isAreaSpecificationMessage(text)) {
-    after(async () => {
+    afterConv(async () => {
       await detectAndAnnounceAreaChange(db, convId, text, insertedMsgId)
         .catch((e) => console.warn("[detectAndAnnounceAreaChange]", e));
     });
@@ -724,7 +765,7 @@ export async function handleTextMessage(
   // after() E: P4 — カジュアル返信から条件を自動抽出（Haiku: 明示条件を高速・安価に取得）
   // 物件検索フェーズ（hearing / property_search / hot / proposing）のみ実行し無駄なAPI消費を防止
   if (!secondaryNeed && !revertCue && !applyFormDetected && !isFormatMessage(text) && text.length >= 5) {
-    after(async () => {
+    afterConv(async () => {
       try {
         const { data: cs } = await db.from("conversations").select("status").eq("id", convId).maybeSingle();
         const status = (cs?.status as string | null) ?? "";
@@ -1261,6 +1302,15 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
   for (const f of ["move_in_time", "rent_min", "rent_max", "desired_area", "desired_area_note", "desired_area_note_fp", "walk_minutes", "commute_station", "commute_minutes", "floor_plan", "initial_cost_limit", "building_age", "floor_area_min", "preferences", "ng_points", "other_requests"]) {
     if (parsed[f] !== null && parsed[f] !== undefined) parsedFields[f] = parsed[f];
   }
+  // 2026-12-11 作業員C（竹内さん 12/11・実物 38ca976f「大阪駅まで20分ぐらいで自転車で行ける距離」→ 通勤の欄に電車の20分）: 文の自転車・徒歩の起点と
+  //   同じ駅の通勤の欄は電車として残さない（前の値も null で消す）。範囲は area-phrases の自転車の読み（desired_area）が受け持つ。止める: COMMUTE_MODE_GUARD=off
+  {
+    const cmg = guardCommuteMode(parsed, text);
+    if (cmg.dropped) {
+      parsedFields.commute_station = null; parsedFields.commute_minutes = null;
+      console.log(JSON.stringify({ tag: "commute_mode_dropped", path: "format", mode: cmg.mode, station: cmg.station }));
+    }
+  }
   // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: 範囲を書いた時だけ、拡張が先に使う area_mode を範囲に合わせる（駅の範囲は station・区だけは ward）
   if (areaNoteKept && (parsed.area_mode === "station" || parsed.area_mode === "ward")) parsedFields.area_mode = parsed.area_mode;
   // 正式フォーマット受信時は新着要望バナーに通知エントリを追加（スタッフへの物件検索通知）
@@ -1306,6 +1356,8 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
   const { data: existing } = conv?.property_customer_id
     ? await db.from("property_customers").select(PC_COND_COLS).eq("id", conv.property_customer_id as string).maybeSingle()
     : await db.from("property_customers").select(PC_COND_COLS).eq("line_user_id", userId).limit(1).maybeSingle();
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリア（通勤・乗り換えなし・分圏）は駅名の列挙で書く（元の言い方は other_requests の先頭・desired-area-stations.ts）
+  { const ds = await storeDesiredAreaStationsFor(db, "format", parsedFields, (existing ?? null) as { other_requests?: unknown } | null, { conversationId: convId }); if (ds.changed) Object.assign(parsedFields, ds.updates); }
 
   let customerId: string;
   let isNewCustomer = false;
@@ -1360,6 +1412,8 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
       const ro = withRentOrder(existingConds as { rent_max?: number | null; rent_min?: number | null }, said);
       if (ro.note) { Object.assign(mergedConds as Record<string, unknown>, ro.updates); console.log(JSON.stringify({ tag: "autoParseFormat:rent-order", convId, note: ro.note })); }
     }
+    // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリア（通勤・乗り換えなし・分圏）は駅名の列挙で書く（元の言い方は other_requests の先頭・desired-area-stations.ts）
+    { const ds = await storeDesiredAreaStationsFor(db, "format_casual", mergedConds as unknown as Record<string, unknown>, existingConds as { other_requests?: unknown }, { conversationId: convId }); if (ds.changed) Object.assign(mergedConds as unknown as Record<string, unknown>, ds.updates); }
     return { mergedConds, intent: intentResult.intent };
   };
 
@@ -1369,16 +1423,18 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
   if (existing?.id) {
     customerId = existing.id as string;
     if (isFormalFormat) {
+      // 2026-12-09 作業員C（統括役の頼み・PREF_MAP_ARBITER_PATHS 既定 off＝そのまま）: こだわりの地図の関所に通す（pref-map-arbiter-paths.ts）
+      const formalFields = await gatePrefMapPath(db, { customerId, writer: "format", messageId: sourceMsgId, current: existing as Record<string, unknown>, conds: parsedFields, convId });
       // 正式フォーマット → 全フィールド上書き（additional_conditions もリセット）
       await db.from("property_customers")
-        .update({ ...parsedFields, customer_name: resolvedName })
+        .update({ ...formalFields, customer_name: resolvedName })
         .eq("id", customerId);
       // 2026-09-30: 正式フォーマットの上書きも履歴に残す（根拠の発言＝この条件の一覧。旧は残していなかった＝希望エリアの語の根拠を辿れない）
-      void recordConditionHistory(db, customerId, existing as Record<string, unknown>, parsedFields, conditionSourceTag("format", sourceMsgId))
+      void recordConditionHistory(db, customerId, existing as Record<string, unknown>, formalFields, conditionSourceTag("format", sourceMsgId))
         .catch((e) => console.warn("[condition-history] autoParseFormat formal:", e));
       // エリア条件が含まれている場合は area_mode を即時推定・更新
-      if (parsedFields.desired_area) {
-        const _area = parsedFields.desired_area as string;
+      if (formalFields.desired_area) {
+        const _area = formalFields.desired_area as string;
         const _cid = customerId;
         after(async () => {
           const mode = await inferAreaMode(db, _area);
@@ -1393,7 +1449,8 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
       console.log(JSON.stringify({ tag: "autoParseFormat:skip-temporary-scope", convId, evidence: casualScope.evidence }));
     } else {
       // カジュアル更新 → インテント分類 → スマートマージ（「追加」「除外」「変更」を正しく処理）
-      const { mergedConds, intent } = await computeCasualUpdate(existing as Record<string, unknown>);
+      const { mergedConds: mergedRaw, intent } = await computeCasualUpdate(existing as Record<string, unknown>);
+      const mergedConds = await gatePrefMapPath(db, { customerId, writer: "format", messageId: sourceMsgId, current: existing as Record<string, unknown>, conds: mergedRaw as unknown as Record<string, unknown>, convId }); // 2026-12-09 作業員C（PREF_MAP_ARBITER_PATHS 既定 off）
       await db.from("property_customers")
         .update({ ...baseFields, ...mergedConds, customer_name: resolvedName, ...RESET_ON_CONDITION_CHANGE })
         .eq("id", customerId);
@@ -1407,8 +1464,10 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
     const linkedId = conv.property_customer_id as string;
     customerId = linkedId;
     if (isFormalFormat) {
+      // 2026-12-09 作業員C（PREF_MAP_ARBITER_PATHS 既定 off）: 紐付け済みの正式フォームも関所に通す（今の値は読まない＝地図の決まり 2 と根拠の言葉だけで決まる）
+      const formalFields = await gatePrefMapPath(db, { customerId, writer: "format", messageId: sourceMsgId, current: null, conds: parsedFields, convId });
       await db.from("property_customers")
-        .update({ ...parsedFields, line_user_id: userId, customer_name: resolvedName })
+        .update({ ...formalFields, line_user_id: userId, customer_name: resolvedName })
         .eq("id", customerId);
     } else if (!casualScope.ok) {
       console.log(JSON.stringify({ tag: "autoParseFormat:skip-temporary-scope", convId, evidence: casualScope.evidence }));
@@ -1418,7 +1477,8 @@ async function autoParseFormat(db: ReturnType<typeof getDb>, userId: string, con
         .select("desired_area, floor_plan, rent_min, rent_max, walk_minutes, commute_station, commute_minutes, move_in_time, building_age, floor_area_min, initial_cost_limit, preferences, ng_points, other_requests")
         .eq("id", linkedId)
         .maybeSingle();
-      const { mergedConds, intent } = await computeCasualUpdate(linkedConds as Record<string, unknown> | null);
+      const { mergedConds: mergedRaw, intent } = await computeCasualUpdate(linkedConds as Record<string, unknown> | null);
+      const mergedConds = await gatePrefMapPath(db, { customerId, writer: "format", messageId: sourceMsgId, current: (linkedConds ?? null) as Record<string, unknown> | null, conds: mergedRaw as unknown as Record<string, unknown>, convId }); // 2026-12-09 作業員C（PREF_MAP_ARBITER_PATHS 既定 off）
       await db.from("property_customers")
         .update({ ...baseFields, ...mergedConds, line_user_id: userId, customer_name: resolvedName, ...RESET_ON_CONDITION_CHANGE })
         .eq("id", customerId);
@@ -1665,6 +1725,14 @@ ${customerText.slice(0, 600)}
     if (extracted[f] !== undefined && typeof extracted[f] !== "number") delete extracted[f];
   }
 
+  // 2026-12-11 作業員C（COMMUTE_MODE_GUARD・既定 on）: 発言の自転車・徒歩の起点と同じ駅は、通勤の欄（電車の分）に書かない
+  {
+    const cmg = guardCommuteMode(extracted, customerText);
+    if (cmg.dropped) {
+      delete extracted.commute_station; delete extracted.commute_minutes;
+      console.log(JSON.stringify({ tag: "commute_mode_dropped", path: "chat", mode: cmg.mode, station: cmg.station }));
+    }
+  }
   // after() C（resolve-area正規化）と競合するため、エリア指定メッセージでは desired_area を書かない
   if (isAreaSpecificationMessage(fullCustomerText)) delete extracted.desired_area;
 
@@ -1678,6 +1746,11 @@ ${customerText.slice(0, 600)}
   if (typeof extracted.walk_minutes !== "number" && walkDet !== null) extracted.walk_minutes = walkDet;
   // 入居時期はお客様の言った言い方のまま（LLM の言い換え・物件の入居可能日より、本人の希望の文を正にする）
   if (moveInDet) extracted.move_in_time = moveInDet;
+  // 2026-12-08 作業員C（統括役②・condition-reading.viewingTimeAsMoveIn）: LLM が内覧の日時（「21日16時希望」）を入居時期として返した物は欄に書かない（MOVE_IN_VIEWING_TIME_GUARD・段・既定 off・印 move_in_viewing_time_dropped）
+  else if (viewingTimeAsMoveIn(extracted.move_in_time) && await (async () => { try { const ss = await import("@/app/lib/switch-stage"); return ss.runWithSwitchStage(await ss.loadSwitchStageCtx(convId), () => ss.stagedOn("MOVE_IN_VIEWING_TIME_GUARD", process.env, ss.STAGE_OFF)); } catch { return false; } })()) {
+    console.log(JSON.stringify({ tag: "move_in_viewing_time_dropped", convId: String(convId).slice(0, 8), value: String(extracted.move_in_time).slice(0, 20) }));
+    delete extracted.move_in_time;
+  }
 
   // 2026-09-29 竹内「設備系は設備のところにまとめる・NG は NG・その他はその他に1つ1つ」: 読み取った自由文を節ごとに振り分ける（決定論・customer-wants）
   {
@@ -1783,7 +1856,15 @@ ${customerText.slice(0, 600)}
     const ro = withRentOrder(existingPcRec as { rent_max?: number | null; rent_min?: number | null } | null, updates);
     if (ro.note) { Object.assign(updates, ro.updates); console.log(JSON.stringify({ tag: "P4:rent-order", convId, note: ro.note })); }
   }
+  // 2026-12-09 作業員C（統括役の頼み・PREF_MAP_ARBITER_PATHS 既定 off＝そのまま）: こだわりの地図の関所に通す。止めた欄は書かず、帯にも出さない（pref-map-arbiter-paths.ts）
+  {
+    const kept = await gatePrefMapPath(db, { customerId: pcId, writer: "p4", messageId: sourceMsgId, current: existingPcRec, conds: updates, convId });
+    for (const k of Object.keys(updates)) if (!(k in kept)) { delete updates[k]; delete changedFields[k]; }
+    if (Object.keys(updates).length === 0) return;
+  }
 
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリア（通勤・乗り換えなし・分圏）は駅名の列挙で書く（元の言い方は other_requests の先頭・desired-area-stations.ts）
+  { const ds = await storeDesiredAreaStationsFor(db, "p4", updates, existingPcRec as { other_requests?: unknown } | null, { conversationId: convId }); if (ds.changed) { Object.assign(updates, ds.updates); if (ds.kind !== "town_pending") { changedFields.desired_area = ds.to; changedFields.other_requests = ds.updates.other_requests; } } }
   const { error: updateErr } = await db
     .from("property_customers")
     .update({ ...updates, updated_at: new Date().toISOString(), ...RESET_ON_CONDITION_CHANGE })
@@ -2055,6 +2136,8 @@ async function detectAndAnnounceAreaChange(
       ? [...new Set(replaced)].join("・")
       : [...new Set([...existing, ...extractedAreas])].join("・");
     if (merged === existing.join("・")) return; // 変化なし → 通知不要
+    // 2026-12-09 作業員C（統括役の頼み・PREF_MAP_ARBITER_PATHS 既定 off＝そのまま）: こだわりの地図の関所に通す。止めたら書かず通知もしない（pref-map-arbiter-paths.ts）
+    if (!("desired_area" in await gatePrefMapPath(db, { customerId: pc.id as string, writer: "path_c", messageId: sourceMsgId, current: { desired_area: oldArea }, conds: { desired_area: merged }, convId }))) return;
 
     // 画面の帯（ブレイン自動更新）に何が変わったかを出す: 「[10/3 13:31|auto] エリア変更: +旭区・都島区・…」（元に戻すは帯のボタン）
     const changeLine = describeAreaChange(oldArea, merged);

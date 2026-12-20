@@ -21,6 +21,7 @@
 //        [--ask=…] [--ng="…"] [--tags=謝罪] --why="竹内さんがそうした理由（会話から言える事だけ）"
 //   accept / must-not の符号は scripts/lib/brain-exam-score.ts の先頭（返信・2段:<種類>・なし・AIX:<action>[/<ピッカー>]・AIX:物件）。
 import { ledgerTableAllowed } from "./lib/exam-ledger-floor";
+import { baseShrinkRefusal } from "./lib/exam-base-problems";
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { cutBeforeApplicationMaterial, applicationMaterialReason } from "../app/lib/test-pii-guard";
@@ -57,11 +58,15 @@ export type ExamSpec = {
   id: string; type: string; tags?: string[]; source: string; conv: string; at: string;
   /** 2026-11-28 作業員L（台帳 #861）: 「こちらの通の後」の番（最後のお客様の通の後にこちらの通があり、お客様の返事が無いまま at になった番）。true の時だけ後ろのこちらの通も場面に残す */
   afterOurs?: boolean;
+  /** 2026-12-10 作業員C（L2 の TIERS_READY_INITIAL_COST_NO_RENT・竹内さんの決め 12/10）: その番の時点で行が無かったが、入口を直せば行がある番の条件（PC_FIELDS の一部・伏せる）。有れば巻き戻しの代わりに使う（pcAsOf.note=assumed） */
+  pcAssume?: Record<string, unknown>;
   accept: string[]; mustNot?: string[]; asks?: ExamAsk[]; ng?: string[]; why: string; addedAt?: string; addedBy?: string;
   /** 決まりが入ったら正解が変わる番（10/08: 出し切り＝search-exhausted が入ったら全力サポートだけ。brain-exam.ts の acceptOf） */
   acceptWhen?: { searchExhausted?: string[]; /** 10/09: 全力サポートが正解の時の依頼（答え方は aix＝AIX の文で応える） */ searchExhaustedAsks?: ExamAsk[]; note?: string };
   /** 10/13 レビュー（重要3）: 厳しい採点の正解（物件の AIX の種類まで分ける。無ければ accept）。brain-exam-score.judgePath の strict で当てる */
   acceptStrict?: string[];
+  /** 2026-12-20 作業員W1（統括役の決め）: 初回の一手（first_contact_pickup）の正解（「初回:check」等）。2段とは別の欄で照らす・表示だけ（合否に入れない・brain-exam-score.judgeFirstPick） */
+  firstPick?: string;
   /** 2026-11-21 作業員H（#450）: 正解が従業員の番（竹内さんの番が見つからない）＝合否の数えに入れない（brain-exam の --include-employee の時だけ回す） */
   writer?: "employee";
   /** 10/09: 日付をずらさない（月の家賃の計算など、ずらすと月の言い方と食い違う問題） */
@@ -79,6 +84,11 @@ export type ExamMsg = {
    *   img はこちらの送った画像だけ（お客様の画像は書類の恐れがあるので写さない）。brain-exam.ts が YUMA に写す時に id を新しく振り直す
    */
   lm?: string; q?: string; img?: string;
+  /**
+   * 2026-12-20 作業員W1（統括役の頼み・FIRST_CONTACT_PAIR が試験で効かない理由②）: お客様の画像の通の種類（messages.image_type・Vision の分類 floor_plan／property_photo 等）。
+   *   分類の名前だけ（画像そのもの・URL は写さない）。brain-exam.ts は EXAM_IMAGE_TYPE=on の時だけ YUMA の通に載せる（既定 off＝今までの入力のまま）
+   */
+  it?: string;
 };
 export type ExamProblem = ExamSpec & {
   sub: string; hourJst: number; customer: string; context: ExamMsg[]; pc: Record<string, unknown> | null;
@@ -163,14 +173,14 @@ const ms = (s: string) => Date.parse(s);
 const jstHour = (iso: string) => new Date(ms(iso) + 9 * 3600_000).getUTCHours();
 const oneLine = (s: string) => String(s ?? "").replace(/\n/g, "⏎");
 
-type Msg = { id: number | string; sender: string; text: string | null; created_at: string; is_aix_generated: boolean | null; staff_writer?: string | null; line_message_id?: string | null; quoted_message_id?: string | null; image_url?: string | null };
+type Msg = { id: number | string; sender: string; text: string | null; created_at: string; is_aix_generated: boolean | null; staff_writer?: string | null; line_message_id?: string | null; quoted_message_id?: string | null; image_url?: string | null; image_type?: string | null };
 
 /** 1問の会話を作る。作れない時は理由（文字列）を返す */
 export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string> {
   if (isTestConversation(spec.conv)) return "テスト・社内の会話";
   { const why = turnApplicationReason(await loadTurnApplicationRecords(sb, spec.conv), spec.at, { allowAfterReject: true }); if (why) return `申込の門: ${why}`; /* 2026-12-02 作業員C: 審査の否決の後の切り替えの番は通す（竹内さんの決め・狭い通し道） */ }
   const { data: conv } = await sb.from("conversations").select("customer_name, property_customer_id").eq("id", spec.conv).maybeSingle();
-  const { data } = await sb.from("messages").select("id, sender, text, created_at, is_aix_generated, staff_writer, line_message_id, quoted_message_id, image_url").eq("conversation_id", spec.conv).lte("created_at", spec.at).order("created_at", { ascending: false }).limit(60);
+  const { data } = await sb.from("messages").select("id, sender, text, created_at, is_aix_generated, staff_writer, line_message_id, quoted_message_id, image_url, image_type").eq("conversation_id", spec.conv).lte("created_at", spec.at).order("created_at", { ascending: false }).limit(60);
   const msgs = ((data ?? []) as Msg[]).reverse();
   // 2026-11-28 作業員L（台帳 #861）: 切り出しは scripts/lib/exam-after-ours.ts の sceneSliceOf（印 afterOurs の無い問題は今までと同じ・tail は空）
   const sl = sceneSliceOf(msgs, !!spec.afterOurs);
@@ -231,6 +241,7 @@ export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string
     s: m.sender === "customer" ? "customer" : "staff", t: mask(m.text) || "[画像]", aix: !!m.is_aix_generated, ago: Math.round((at - ms(m.created_at)) / 60_000),
     ...(m.quoted_message_id && quotedIds.has(m.quoted_message_id) ? { q: m.quoted_message_id } : {}),
     ...(m.line_message_id && quotedIds.has(m.line_message_id) ? { lm: m.line_message_id, ...(m.sender !== "customer" && m.image_url ? { img: m.image_url } : {}) } : {}),
+    ...(m.sender === "customer" && m.image_type ? { it: String(m.image_type) } : {}), // 2026-12-20 W1: 画像の種類の名前だけ（ExamMsg.it）
   }));
   // 竹内さんの実送信（次のお客様の通まで・最初の通から30分）
   const nextCust = afterMsgs.find((m) => m.sender === "customer");
@@ -255,6 +266,10 @@ export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string
       pcAsOf = r.asOf;
       if (r.pc) pc = Object.fromEntries(PC_FIELDS.map((k) => { const v = r.pc![k]; return [k, PC_BLANK.has(k) ? null : typeof v === "string" ? mask(v) : v ?? null]; }));
     }
+  }
+  if (spec.pcAssume) { // 仮の条件の行（入口の直しの後の形）。巻き戻しの結果より優先
+    pc = Object.fromEntries(PC_FIELDS.map((k) => { const v = spec.pcAssume![k]; return [k, typeof v === "string" ? mask(v) : v ?? null]; }));
+    pcAsOf = { createdAfter: false, rolledBack: [], sentAt: "none", sendCount: "kept", note: "assumed" };
   }
   const custText = cust.map((m) => m.text ?? "").join("\n");
   const prevStaff = [...ctx].reverse().find((m) => m.sender !== "customer");
@@ -300,6 +315,7 @@ async function rebuild(only: string[] = []) {
     out.push(r);
     console.log(`${r.id} [${r.type}] ${r.sub} 客「${oneLine(r.customer).slice(0, 60)}」 正解=${r.accept.join("|")}`);
   }
+  { const refuse = baseShrinkRefusal(process.cwd(), prev.size, out.length); if (refuse) throw new Error(refuse); } // 2026-12-16 作業員W4: 共有の基準（brain-exam-main）の問題を減らす書き換えは断る（12/15 夜 465→6問）
   writeFileSync(PROBLEMS_FILE, JSON.stringify(out, null, 1));
   // 門で外れた id（本文は書かない）を一覧に（--only の時は前の一覧に足す）
   if (only.length) { const prevGate = readGateExcluded(); writeGateExcluded([...[...prevGate].filter(([id]) => !only.includes(id)).map(([id, reason]) => ({ id, reason })), ...gateOut]); } else writeGateExcluded(gateOut);
@@ -455,7 +471,7 @@ async function addBatch() {
   const skipped: string[] = [];
   for (const it of items) {
     if (!it.conv || !it.at || !it.type || !it.accept?.length || !it.why) { skipped.push(`${it.conv}: 必須が無い`); continue; }
-    if (spec.some((s) => s.conv === it.conv && Math.abs(ms(s.at) - ms(it.at)) < 60_000)) { skipped.push(`${it.conv} ${it.at}: もう入っている`); continue; }
+    if (spec.some((s) => s.conv === it.conv && Math.abs(ms(s.at) - ms(it.at)) < 60_000 && !!s.pcAssume === !!it.pcAssume)) { skipped.push(`${it.conv} ${it.at}: もう入っている`); continue; }
     const s: ExamSpec = { ...it, id: `q${String(n + 1).padStart(3, "0")}`, addedAt: new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10), addedBy: it.addedBy ?? "brain-exam-add --add-batch" } as ExamSpec;
     const built = await buildProblem(s);
     if (typeof built === "string") { skipped.push(`${it.conv} ${it.at}（${it.type}）: ${built}`); continue; }

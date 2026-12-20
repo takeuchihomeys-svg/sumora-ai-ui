@@ -13,6 +13,7 @@
 //   戻す: REQUEST_LEDGER=off（ブレイン・返信の注記）／NEXT_PUBLIC_REQUEST_LEDGER=off（画面）
 // テスト: app/lib/__tests__/request-ledger.test.ts（実物の連投）
 
+import { stagedOnGlobal } from "./staged-global";
 export type RequestTopic = "cost" | "vacancy" | "viewing" | "screening" | "photo" | "pickup" | "move_in" | "equipment" | "contract" | "other";
 export type RequestRoute = "reply" | "promise" | "aix";
 export type RequestStatus = "open" | "promised" | "done";
@@ -40,12 +41,21 @@ export type LedgerItem = RequestItem & { status: RequestStatus; doneAt?: string 
 // ─────────────────────────────────────────────────────────────────────────────
 export type RequestAbout =
   | "property_equipment" | "property_cost" | "vacancy" | "viewing_day" | "procedure" | "company"
-  | "search_condition" | "reaction_to_sent" | "other_party" | "self" | "other";
-export const ABOUT_VALUES: ReadonlyArray<RequestAbout> = ["property_equipment", "property_cost", "vacancy", "viewing_day", "procedure", "company", "search_condition", "reaction_to_sent", "other_party", "self", "other"];
+  | "search_condition" | "reaction_to_sent" | "other_party" | "self" | "other" | "move_in";
+/** 受け取って良い値（ブレインの答えの読み・型の検め）。move_in は 2026-12-10 に足した（54f412ce「最短の入居はいつ」を property_equipment と読んだ）＝読みは常に受ける */
+export const ABOUT_VALUES: ReadonlyArray<RequestAbout> = ["property_equipment", "property_cost", "vacancy", "viewing_day", "procedure", "company", "search_condition", "reaction_to_sent", "other_party", "self", "other", "move_in"];
+/**
+ * ブレインに見せる値の一覧（プロンプトの固定部分＝読み込み時の定数）。
+ * 2026-12-10 作業員L2代目（54f412ce・統括役の頼み）: 何についての値に「入居の時期」が無く、「最短の入居はいつ」が一番近い property_equipment（設備・間取り）にされた。
+ *   brain-route-fix-1020 の CHECK_ABOUT は move_in を持っていて語の組が食い違っていた。ABOUT_MOVE_IN（既定 off・読み込み時の定数）で move_in を見せる
+ */
+export function aboutPromptValues(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): ReadonlyArray<RequestAbout> {
+  return stagedOnGlobal("ABOUT_MOVE_IN", env) ? ABOUT_VALUES : ABOUT_VALUES.filter((v) => v !== "move_in");
+}
 export const ABOUT_JA: Record<RequestAbout, string> = {
   property_equipment: "物件の設備・間取り", property_cost: "物件の費用", vacancy: "空き・募集状況", viewing_day: "内覧の当日（来方・時間・持ち物）",
   procedure: "手続き・流れ", company: "会社の決まり・一般の事", search_condition: "探す条件", reaction_to_sent: "送った物件への反応",
-  other_party: "他の方・管理会社の事", self: "お客様ご自身の事情", other: "その他",
+  other_party: "他の方・管理会社の事", self: "お客様ご自身の事情", other: "その他", move_in: "入居の時期（いつから入れるか）",
 };
 /** about → 確認事項の種類。種類に当たらない物は null（網の種類のまま） */
 export function topicOfAbout(about: RequestAbout | null | undefined): RequestTopic | null {
@@ -56,6 +66,7 @@ export function topicOfAbout(about: RequestAbout | null | undefined): RequestTop
     case "viewing_day": return "viewing";
     case "procedure": return "contract";
     case "search_condition": return "pickup";
+    case "move_in": return "move_in";
     default: return null;
   }
 }

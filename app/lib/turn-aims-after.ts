@@ -8,6 +8,7 @@
 //   既定 off（TURN_AIMS_AFTER=on）。
 import { SUBSTATES, SUBSTATE_SKIP_MOVE_IN_RE, PLANT_JA, type Substate } from "./apply-route-substate";
 import { PLANT_NOT_PROMISE_RE, type TurnAims } from "./brain-turn-aims";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 type Env = Record<string, string | undefined>;
 // 2026-11-15 作業員J: 11/15 試験で悪化0・既定 on（=off で戻す）。試験 j1115b-dec1〜3（TURN_AIMS_AFTER+COMPOSE_DECIDED・下書きまで・6問×2回）確かな悪化0
@@ -63,12 +64,35 @@ export function matchSubstateOf(customerText: string | null | undefined, env?: E
   return (hit ? SUBSTATES.find((x) => x.id === hit[0]) : undefined) ?? null;
 }
 
+/**
+ * 2026-12-10 作業員F（はたけ 54f412ce 12/10 17:27・竹内さん「かなりチャンスの部分なので申込へつなげる」・統括役の B）:
+ *   「内覧なしで決める迷い」（viewing_no_view_doubt）の目的は「1部屋のみと抑えてから内覧を伝える」＝内覧へ戻す向き。
+ *   お客様が「内覧なしで進めたい」と言い、話しているお部屋が1つに決まっている番は、迷いではなく決める合図＝申込の意思（apply_intent）の目的にする。
+ *   お部屋が決まっていない・2つ以上の番は今のまま（迷いの扱い）。道（返信か AIX か）は変えない＝書き手へ渡す目的だけ。
+ *   スイッチ VIEWING_NO_VIEW_ONE_PROPERTY_APPLY（段階で読む・既定 off）
+ */
+export const viewingNoViewOnePropertyApplyOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("VIEWING_NO_VIEW_ONE_PROPERTY_APPLY", env, STAGE_OFF);
+/** 話しているお部屋が1つに決まっているか（current_property の名前1つ・並べた形は2つ以上とみなす） */
+export function isOneProperty(p: unknown): boolean {
+  const t = typeof p === "string" ? p.normalize("NFKC").trim() : "";
+  if (!t || /^(?:null|なし|未定|不明)$/i.test(t)) return false;
+  if (/[、,／/]|\s(?:と|or)\s|または|もしくは/.test(t)) return false;
+  return (t.match(/号室|号/g) ?? []).length <= 1;
+}
+/** 内覧なしの迷い × お部屋が1つ → 申込の意思へ（スイッチ off・当たらない時はそのまま） */
+export function substateForProperty(s: Substate | null, currentProperty: unknown, env?: Env): Substate | null {
+  if (!s || s.id !== "viewing_no_view_doubt" || !viewingNoViewOnePropertyApplyOn(env) || !isOneProperty(currentProperty)) return s;
+  return SUBSTATES.find((x) => x.id === "apply_intent") ?? s;
+}
+
 /** 道が決まった後の目的・中期・仕込み・深さ（返信の番だけ・当たらなければ null） */
 export function deriveTurnAimsAfter(i: { customerText: string | null | undefined; route: "reply" | "aix"; env?: Env;
   /** 2026-11-30 作業員A（#687・AIMS_AFTER_AIX_TOO・既定 off）: 呼ぶ側（brain-core の meta の記録）が段階で読んで渡す。true の時だけ AIX の番でも作る */
-  aixToo?: boolean }): TurnAims | null {
+  aixToo?: boolean;
+  /** 2026-12-10 作業員F: ブレインの current_property（VIEWING_NO_VIEW_ONE_PROPERTY_APPLY の時だけ読む） */
+  currentProperty?: unknown }): TurnAims | null {
   if (!turnAimsAfterOn(i.env) || (i.route !== "reply" && !(i.route === "aix" && i.aixToo === true))) return null;
-  const s = matchSubstateOf(i.customerText, i.env);
+  const s = substateForProperty(matchSubstateOf(i.customerText, i.env), i.currentProperty, i.env);
   if (!s) return null;
   const plant = s.plants.map((p) => PLANT_JA[p]).join("・").slice(0, 30);
   return {
@@ -90,7 +114,7 @@ export function turnAimsForAixCard(customerText: string | null | undefined, env?
 export function metaWithTurnAimsAfter(meta: Record<string, unknown>, customerText: string | null | undefined, env?: Env): Record<string, unknown> {
   if (meta.turn_aims) return meta;
   const route: "reply" | "aix" = String(meta.reply_mode ?? "") === "aix" && String(meta.action ?? "").trim() ? "aix" : "reply";
-  const ta = deriveTurnAimsAfter({ customerText, route, env });
+  const ta = deriveTurnAimsAfter({ customerText, route, env, currentProperty: meta.current_property });
   // 2026-11-12 統括役: 注記が文の統括に届いた事を示す1行（TURN_AIMS_AFTER=on で作った時だけ・既定 off では出ない）
   if (ta) console.info("[turn-aims-after]", JSON.stringify({ state: ta.state, depth: ta.depth, plant: !!ta.plant, to: "compose" }));
   return ta ? { ...meta, turn_aims: ta } : meta;

@@ -22,6 +22,7 @@
 //   2026-11-12 作業員7（作業員25 の点検）: ここの「どちらも既定 off」はコードとずれていたので直した（コメントだけ・動きは同じ）。
 // テスト: app/lib/__tests__/two-message-plan.test.ts
 
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { noteWriterMark } from "./writer-mark";
 import { planIsStale } from "./conductor-replan";
 
@@ -136,7 +137,8 @@ const TEMPLATE_AIX = new Set(["estimate_sheet", "property_recommendation", "prop
 export function twoMessageSendTemplateOn(env: Env = envOf()): boolean {
   // 画面（AIX の後の下書きは page.tsx が作る）は NEXT_PUBLIC_ をそのまま書いた所だけビルドで埋まる
   const pub = typeof process !== "undefined" ? process.env.NEXT_PUBLIC_TWO_MESSAGE_SEND_TEMPLATE : undefined;
-  return (env.TWO_MESSAGE_SEND_TEMPLATE ?? pub ?? "").trim().toLowerCase() === "on";
+  if (stagedOnGlobal("TWO_MESSAGE_SEND_TEMPLATE", env)) return true; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
+  return env.TWO_MESSAGE_SEND_TEMPLATE == null && (pub ?? "").trim().toLowerCase() === "on";
 }
 /** AIX の続きの通の竹内さんの形（AIX の種類ごと・実送信で確かめた形だけ）。分からない種類は null */
 export function afterAixTemplateShape(sentAix: string | null | undefined): string | null {

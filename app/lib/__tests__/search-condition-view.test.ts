@@ -50,5 +50,11 @@ t("配線: on の時だけ・命令の payload.search_view に（新しい命令
     return on.rentGapMan === 0 && inclusiveRentRisk(on) && off.rentGapMan === 3 && !inclusiveRentRisk(off);
   })());
 }
+// 2026-12-12 作業員N: 画像の書き起こし（実物 7822e109 11/17・名前は伏せた）は bareUnits の時に読まない。お客様の文の読みは今まで通り
+{
+  const img = "[画像] 【物件の画面（SNS・広告）】 【LINEメッセージスクリーンショット】 スモラ担当者からの提案： ⭐Tio Verde 202号室 新築・ペット飼育可能・家賃管理費込み96,000円で、〇〇様にかなりオススメ出来るお部屋となります！！";
+  t("画像の書き起こしは bareUnits で家賃の上限にしない", rentBasisOf([img], { bareUnits: true }) === null);
+  t("画像の書き起こしの後のお客様の文は読む", rentBasisOf([img, "管理費込み) 10万前後"], { bareUnits: true })?.amountMan === 10);
+}
 console.log(`search-condition-view: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);

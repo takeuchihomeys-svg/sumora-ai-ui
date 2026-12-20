@@ -66,8 +66,8 @@ t("2段: 入居が先・差分の層・スタッフが話した・具体的な�
     && firstContactTwoStageAreaAsk({ kind: "check" }, base, undefined, ON)?.kind === "check";
 });
 const core = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8");
-t("配線: 2段が決まる所で今の値を部品に通すだけ", () => core.includes("twoStage = firstContactTwoStageAreaAsk(twoStageRes.verdict, { isIncremental, messagesNewestFirst: typedMessages, known: pc, farMoveIn: !!farMoveInEarly, isConditionForm: isConditionFormMessage }, markSink)"));
-t("配線: brain-core は今までの値を部品に通すだけ（1行）", () => core.includes("firstContactPickup = firstContactPickupAreaAsk(resolveFirstContactPickup({ finalAix, custSentConditionForm,") && core.includes("{ formSent: custSentConditionForm, messagesNewestFirst: typedMessages, known: pc, parsed, farMoveIn: !!farMoveInEarly }, markSink)"));
+t("配線: 2段が決まる所で今の値を部品に通すだけ", () => /* 2026-12-15 作業員W1: 外側に firstContactSnsDetailTwoStage（FIRST_CONTACT_SNS_DETAIL_CHECK）が包む */ /twoStage = (?:firstContactSnsDetailTwoStage\()?firstContactTwoStageAreaAsk\(twoStageRes\.verdict,/.test(core) && core.includes("firstContactTwoStageAreaAsk(twoStageRes.verdict, { isIncremental, messagesNewestFirst: typedMessages, known: pc, farMoveIn: !!farMoveInEarly, isConditionForm: isConditionFormMessage }, markSink)"));
+t("配線: brain-core は今までの値を部品に通すだけ（1行）", () => /* 2026-12-15 作業員W1: 外側に firstContactSnsDetailCheck が包む */ /firstContactPickup = (?:firstContactSnsDetailCheck\()?firstContactPickupAreaAsk\(resolveFirstContactPickup\(\{ finalAix, custSentConditionForm,/.test(core) && core.includes("{ formSent: custSentConditionForm, messagesNewestFirst: typedMessages, known: pc, parsed, farMoveIn: !!farMoveInEarly }, markSink)"));
 
 console.log(`first-contact-area-wire: ${ok} OK / ${ng} NG`);
 if (ng) process.exit(1);

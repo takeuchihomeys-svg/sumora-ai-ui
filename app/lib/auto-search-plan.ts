@@ -45,7 +45,7 @@ export type AutoSearchStateInput = {
 };
 
 /** 物件検索の対象にしない状態（申込以降・終了・保留）。auto-search-schedule の EXCLUDED_STATUS と同じ */
-export const EXCLUDED_STATUS = new Set(["applying", "closed_won", "closed_lost", "closed", "cancelled", "pending"]);
+export const EXCLUDED_STATUS = new Set(["applying", "closed_won", "closed_lost", "closed", "cancelled", "pending", "merged"]); // 2026-12-09 作業員D（竹内さんの決め 12/09）: 写しの行（status merged・customer-merged.ts）は外す
 /** 動いている＝実際の送付かお客様の発言がこの日数以内（JST の日付で数える）。8日以上ないと止まっている */
 export const ACTIVE_DAYS = 7;
 /** 条件を言い直した直後とみなす長さ（これより前の変更は、次の便で検索が記録されていなくても言い直しとしない） */

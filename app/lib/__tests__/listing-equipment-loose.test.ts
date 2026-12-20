@@ -35,6 +35,11 @@ for (const [s, k] of [
 for (const s of ["ガスレンジ設置可", "ガス2口対応", "自転車置き場なし", "TVインターホン無", "洗浄便座(残置)", "宅配便ボックス不可"]) {
   t(`打ち消しは拾わない ${s}`, fill(s).filled.length === 0, fill(s).filled);
 }
+// 2026-12-12 作業員N: 文の形の打ち消し（実物 #169764「バイク、自転車の駐輪スペースはありません」）
+for (const s of ["ご相談下さい・バイク、自転車の駐輪スペースはありません・大阪シティバス", "自転車置き場はございません", "駐輪スペースは出来ません", "自転車置き場はできません", "宅配便ボックスがない", "TVインターホンも無い"]) {
+  t(`文の形の打ち消しは拾わない ${s}`, !fill(s).filled.includes("bike_parking") && !fill(s).filled.includes("delivery_box") && !fill(s).filled.includes("monitor_intercom"), fill(s).filled);
+}
+t("打ち消しの無い 駐輪スペース は今まで通り上げる", fill("駐輪スペースあり・オートロック").filled.includes("bike_parking"));
 // 「無料」の「無」は打ち消しにしない
 t("無料Wi-Fi は打ち消しでない", fill("無料Wi-Fi").filled.includes("net_free"));
 // 2026-11-30 竹内さんの決め①: 推しの書き方も「あり」（独立洗面台を除く）

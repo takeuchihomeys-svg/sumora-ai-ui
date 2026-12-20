@@ -12,10 +12,12 @@
 // ■ スイッチ PROMISE_RESTATE_MARK: 既定 off（何もしない）／on（呼ぶ側が印・注記に使う）
 // テスト: app/lib/__tests__/promise-restate.test.ts（実物の言い回しを伏せた形）
 import { topicRepeats, promiseTopics, splitSentencesJa, type PromiseTopic } from "@/app/lib/draft-repeat";
+import { stagedOnGlobal } from "@/app/lib/staged-global";
 
 type Env = Record<string, string | undefined>;
 export function promiseRestateMarkOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.PROMISE_RESTATE_MARK ?? "").trim().toLowerCase() === "on";
+  // 2026-12-11 作業員D（統括役・(b)）: 段の表は 12/09 から all なのに env だけで読んでいて効いていなかった（根本①）→段階で読む
+  return stagedOnGlobal("PROMISE_RESTATE_MARK", env);
 }
 
 const REMINDER_RE = /まだ(?:です|でしょう|ですか|かな)|どう(?:なり|なって)|進捗|いつ頃|いつごろ|いつになり|ご連絡(?:まだ|お待ち)|待って(?:ます|います|おります)|その後/;

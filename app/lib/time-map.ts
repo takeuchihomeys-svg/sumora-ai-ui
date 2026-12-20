@@ -3,13 +3,13 @@
 //   入居の時期の読み取りは作業員L の分（app/lib/move-in-line.ts の moveInFor・登録の条件を先・会話の言い直しで上書き）＝ここは MoveInInput を受け取るだけ。
 //   約束の期日は作業員L の約束の台帳（openPromisesWithDue・期限前も含む）を PromiseDue の形で受け取る。
 //   営業日: 土日・祝日・年末年始（12/29〜1/3）を休み。祝日は静的な表（2026〜2027・毎年足す）
-//   スイッチ TIME_MAP_LINE: 既定 off（材料に入れない）／on（予定表の1行・印 time_map）。今はどこからも呼ばない（逆算の on の後に配線）
+//   スイッチ TIME_MAP_LINE: 既定 off（材料に入れない）／on（予定表の1行・印 time_map）。2026-12-09 作業員C: brain-core に配線（time-map-record-server.noteTimeMapTurn・段の表で読むのは time-map-record.timeMapLineStagedOn・ここは env だけの読み）
 export function timeMapLineOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.TIME_MAP_LINE ?? "").trim().toLowerCase() === "on";
 }
 /** 入居の時期（作業員L の moveInFor の出す形に合わせる）: 日にち1つか幅か不明 */
 export type MoveInInput = { kind: "date" | "range" | "unknown"; startYmd?: string | null; endYmd?: string | null; source?: "registered" | "conversation" | null };
-export type ViewingInput = { ymd: string; time?: string | null };
+export type ViewingInput = { ymd: string; time?: string | null; /** 2026-12-09 作業員L2代目（TIME_MAP_VIEWING_ALIGN）: 会話とカレンダーの日の食い違いの注（無ければ今と同じ文） */ note?: string | null };
 export type PromiseDue = { kind: string; promisedAt: string; dueAt: string; overdue: boolean };
 export type TimeEvent = { ymd: string; kind: "move_in" | "apply_by" | "viewing" | "promise_due" | "mgmt_next_open"; label: string; soft: boolean };
 
@@ -50,7 +50,7 @@ export function buildTimeMap(i: { todayYmd: string; moveIn?: MoveInInput | null;
     const from = nextBusinessDay(addDays(moveStart, -APPLY_LEAD_DAYS.from)), to = prevBusinessDay(addDays(moveStart, -APPLY_LEAD_DAYS.to));
     if (to >= i.todayYmd) out.push({ ymd: from < i.todayYmd ? i.todayYmd : from, kind: "apply_by", label: `申込の目安（${from}〜${to}・入居の約1ヶ月前〜審査の2週間前・言い切らない）`, soft: true });
   }
-  for (const v of i.viewings ?? []) if (v.ymd >= i.todayYmd) out.push({ ymd: v.ymd, kind: "viewing", label: `内覧の日（${v.ymd}${v.time ? ` ${v.time}` : ""}）`, soft: false });
+  for (const v of i.viewings ?? []) if (v.ymd >= i.todayYmd) out.push({ ymd: v.ymd, kind: "viewing", label: `内覧の日（${v.ymd}${v.time ? ` ${v.time}` : ""}${v.note ? `・${v.note}` : ""}）`, soft: false });
   for (const p of i.promises ?? []) {
     const ymd = p.dueAt.slice(0, 10);
     out.push({ ymd: p.overdue ? i.todayYmd : ymd, kind: "promise_due", label: `約束した連絡（${p.kind}・期日 ${ymd}${p.overdue ? "・期限を過ぎている" : ""}）`, soft: false });

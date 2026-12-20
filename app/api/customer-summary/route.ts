@@ -9,6 +9,9 @@ import { supabase } from "@/app/lib/supabase-server";
 import { fetchWinningPatterns } from "@/app/lib/summary-winning-patterns";
 // 2026-09-27 竹内: テスト用の会話（YUMA）は学習に入れない（一覧は test-conversations.ts の1か所）
 import { isTestConversation } from "@/app/lib/test-conversations";
+import { applyGroundedRequirements } from "@/app/lib/summary-requirements-ground";
+import { stagedOn } from "@/app/lib/switch-stage";
+import { loadGroundMaterials } from "@/app/lib/brain-only-summary-save";
 import { buildCustomerSummarySystemBlocks } from "@/app/lib/customer-summary-prompt";
 import { loadCustomerSummaryPrefixInputs } from "@/app/lib/customer-summary-prompt-server";
 
@@ -47,6 +50,8 @@ export type SummaryJson = {
   inspection?: { requested?: boolean; done?: boolean; properties?: string[] };
   estimate?: { requested?: boolean };
   requirements?: string[];
+  property_questions?: string[];
+  requirements_dropped?: string[];
   opinions?: string[];
   our_actions?: string[];
   winning_pattern?: string;
@@ -75,6 +80,10 @@ function jsonToText(j: SummaryJson): string {
 
   if (j.requirements && j.requirements.length > 0) {
     lines.push(`・要望: ${j.requirements.join(" / ")}`);
+  }
+  // 2026-12-11 SUMMARY_REQ_GROUNDED: 物件への質問は要望と分けて出す（on の時だけ JSON に入る）
+  if (j.property_questions && j.property_questions.length > 0) {
+    lines.push(`・物件への質問（条件ではない）: ${j.property_questions.join(" / ")}`);
   }
 
   if (j.opinions && j.opinions.length > 0) {
@@ -342,6 +351,16 @@ export async function POST(req: NextRequest) {
       if (match) summaryJson = JSON.parse(match[0]) as SummaryJson;
     } catch {
       // JSON解析失敗時は空オブジェクト
+    }
+
+    // 2026-12-11 SUMMARY_REQ_GROUNDED（既定 off）: 物件への質問と根の無い条件を要望から外す（文は JSON から作るので文にも届く）
+    if (stagedOn("SUMMARY_REQ_GROUNDED") && c.conversation_id) {
+      const m = await loadGroundMaterials(c.conversation_id, c.customer_id ?? null).catch(() => null);
+      const g = m ? applyGroundedRequirements(summaryJson as Record<string, unknown>, m.texts, { rootTexts: m.rootTexts, windowTruncated: m.windowTruncated, staffTexts: m.staffTexts }) : { json: summaryJson, result: null };
+      if (g.result?.changed) {
+        summaryJson = g.json as SummaryJson;
+        console.log(JSON.stringify({ tag: "summary:req-grounded", route: "customer-summary", conversationId: c.conversation_id, questions: g.result.propertyQuestions, dropped: g.result.dropped }));
+      }
     }
 
     // テキスト変換（generate-reply との後方互換）

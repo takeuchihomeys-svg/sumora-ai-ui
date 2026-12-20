@@ -8,11 +8,15 @@
 // 循環 import 禁止: このファイルは他の app/lib/* を runtime import しない（action-ledger は type-only）。
 // 2026-09-09 Fable5 行動台帳: action-ledger.ts → reply-context.ts の一方向 runtime 依存。ここは `import type` のみ（TDZ 回避）
 import { noteWriterMark } from "./writer-mark";
+import { textForFormCheck } from "./entry-misread-fix"; // 2026-12-10 作業員C（IMAGE_READ_NOT_FORM 既定 off）
 import type { ActionLedger } from "./action-ledger";
 import { resolveInitialCostTight, INITIAL_COST_SAVE_DECL_RE, INITIAL_COST_SAVE_LITERAL } from "./initial-cost-tight";
 // 2026-09-18 竹内（𝒮❦ 事例）: 待ちが生まれた場面は「次にいつ何をご連絡するか」を約束する
 import { resolveWaitingSituation, WAITING_COMMITMENT_RE } from "./waiting-commitment";
 import { costQuestionBeforeProperty } from "./cost-question-scope";
+import { brainCondObjectGuardOn } from "./brain-cond-object-guard"; // 2026-12-08 作業員L2（BRAIN_COND_OBJECT_GUARD 既定 off）
+import { brainCondGuardReason } from "./brain-cond-object-rest";
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員F: PAIR_BRAIN_FIRST（既定 off） // 2026-12-09 作業員L2代目: 守りは残りに条件・希望の言い方が無い番だけ（過去120日の型 B 12番）
 
 // ─────────────────────────────────────────────────────────────
 // 0. メッセージ単位（page.tsx / bg-async が未返信メッセージを結合する専用区切り）
@@ -1065,7 +1069,11 @@ export function classifyCustomerResponse(
     if (!found.has("concern") && anchoredConcern) put("concern", `brain:customer_concern=${anchoredConcern}`);
     if (!found.has("question") && (b.customer_questions?.length ?? 0) > 0) put("question", `brain:customer_questions[${b.customer_questions!.length}]`);
     // 物件の見送りだけの発言を brain が条件変更と読んでも条件変更にしない（見送りの行を除いて条件の宣言が残る時だけ）
-    if (!found.has("condition_change") && b.condition_change_type && b.condition_change_type !== "none"
+    // 2026-12-08 作業員L2（3bc32fb5・BRAIN_COND_OBJECT_GUARD 既定 off）: ブレインの値だけが根拠で、お客様が特定の物・送った範囲を指して聞いている番
+    //   （「ここは募集してますか」「ピックアップされてるとこから〇〇付きの部屋ありますか」・画像/URL の持ち込み）は条件の変更にしない（線と実物は brain-cond-object-guard.ts）
+    const condObj = b.condition_change_type && b.condition_change_type !== "none" && !found.has("condition_change") && brainCondObjectGuardOn() ? brainCondGuardReason(rawForCond, { sentAny }) : null;
+    if (condObj) noteWriterMark("brain_cond_object_guard");
+    if (!found.has("condition_change") && b.condition_change_type && b.condition_change_type !== "none" && !condObj
       && !(pass && !CUST_CONDITION_STATEMENT_RE.test(rawForCond))) put("condition_change", `brain:condition_change_type=${b.condition_change_type}`);
     // ④-b 旧実装の `b.hesitancy_pattern === "concern"` は HESITANCY_PATTERNS に存在しない値で**永久に false**（死んだ条件）。
     //     正しい値 thinking / callback / undecided は一切使われていなかった。thinking 側に合流させる
@@ -2395,13 +2403,31 @@ function assertPlaceholder(tpl: string, token: string, value: string, pair: Pair
   console.error(msg);
 }
 
+// ─── 2026-12-10 作業員F（統括役の最優先・竹内さん 12/10 夕 はたけ 54f412ce「内覧進めるときの質が悪くて…変な昔のルールがボトルネック」）──
+// 往復の型（PAIR_MATRIX のセル・例 CR_ANY「次の一手を1つだけ宣言する・60〜130字」）が方向の先頭に立ち、ブレインの方向は末尾の「参考」に下がっていた。
+//   54f412ce: ブレイン「1月入居を受け止め…管理会社へ確認し、ご都合に合わせて内覧の段取りをご案内」→ 書き手は先頭の「1つだけ」に従い内覧を落とした
+//   （竹内さんの送った文は「よろしければ一度お部屋ご内覧如何でしょうか！ご都合よろしいお日にちに…ご案内」）。
+// PAIR_BRAIN_FIRST（段の表・既定 off）が on で、セルが PAIR_BRAIN_FIRST_CELLS（既定 CR_ANY）に入り、ブレインの方向が新しい番は、
+//   ブレインの方向を主（先頭）にし、セルの型は参考に下げる（ブレインの方向にある手は1つに絞らない）。セルの禁止（具体的な候補日時を出さない 等）は残す。
+export const PAIR_BRAIN_FIRST_CELLS_DEFAULT = "CR_ANY";
+export function pairBrainFirstApplies(ruleId: string | null | undefined, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  if (!ruleId || !stagedOnGlobal("PAIR_BRAIN_FIRST", env)) return false;
+  const cells = (env.PAIR_BRAIN_FIRST_CELLS ?? PAIR_BRAIN_FIRST_CELLS_DEFAULT).split(",").map((x) => x.trim()).filter(Boolean);
+  return cells.includes(ruleId);
+}
+const BRAIN_FIRST_ALL_STEPS = "ブレインの方向にある手（内覧のご案内・確認・お送り 等）は1つに絞らず、書いてある順に全部書く";
+
 /** 方向指示文（決定論リテラル）。{object}/{fix}/{redo}/{ledger} を実値に置換し、fresh brain の reply_direction は末尾に「参考」で添える */
 export function buildPairDirection(
   pair: PairContext,
-  opts: { brainReplyDirection?: string | null; brainFresh: boolean; strategy?: BrainConversationScope | null },
+  opts: { brainReplyDirection?: string | null; brainFresh: boolean; strategy?: BrainConversationScope | null; /** PAIR_BRAIN_FIRST（pairBrainFirstApplies）の答え */ brainFirst?: boolean },
 ): string | null {
   if (!pair.rule) return null;
   const dir = fillPairPlaceholders(pair.rule.direction, pair);
+  if (opts.brainFirst && opts.brainFresh && opts.brainReplyDirection) {
+    noteWriterMark("pair_brain_first");
+    return `ブレインの方向（主・この番の本質）:「${opts.brainReplyDirection}」。${BRAIN_FIRST_ALL_STEPS}。場面の型（参考・ブレインの方向と食い違う所はブレインの方向を採る）: ${dir}。禁止: ${pair.rule.mustNot.map((x) => fillPairTokens(x, pair)).join("／")}`;
+  }
   // 2026-09-10 Fable5: when が false の要素（この場面に無い要素）は direction にも出さない
   const avoids = opts.brainFresh ? (opts.strategy?.avoid_topics ?? []) : [];
   // 2026-09-21 竹内「ブレインが勝つようにする」（buildTurnPairNote と同じ関数を見る＝四者同名）
@@ -2416,7 +2442,7 @@ export function buildPairDirection(
 /** dynamicBlock に注入する【往復文脈】ブロック（tpoGuidanceNote より上位・ハードゲートの次） */
 export function buildTurnPairNote(
   pair: PairContext, customerMessage: string, customerName: string,
-  opts: { strategy?: BrainConversationScope | null; brainFresh?: boolean; /** 2026-10-15 ブレインが了承の返事の形（ack_form）を決めた番の形の1行（repeat-brain-align.ackFormShapeLine） */ ackShape?: string | null } = {},
+  opts: { strategy?: BrainConversationScope | null; brainFresh?: boolean; /** 2026-10-15 ブレインが了承の返事の形（ack_form）を決めた番の形の1行（repeat-brain-align.ackFormShapeLine） */ ackShape?: string | null; /** 2026-12-10 PAIR_BRAIN_FIRST（pairBrainFirstApplies）の答えとブレインの方向 */ brainFirst?: boolean; brainDir?: string | null } = {},
 ): string {
   const staffJa = STAFF_KIND_JA[pair.staff.kind];
   const custJa = CUSTOMER_KIND_JA[pair.customer.kind];
@@ -2434,6 +2460,15 @@ export function buildTurnPairNote(
     // 2026-10-15: ブレインが了承の返事の形を決めた番は、往復のセルの役割・必須要素・型（行動宣言で終える骨格）を渡さず、その1つの値だけ（書けと書くなを並べない）
     lines.push(`- → この返信の役割: ${opts.ackShape}`);
     lines.push("- 構成規則: 開口語は1つ。了承の返事は上の形だけ（行動宣言・サポート継続宣言・条件の並べ直しを足さない）");
+    return lines.join("\n") + "\n\n";
+  }
+  const brainFirst = !!(opts.brainFirst && opts.brainFresh !== false && opts.brainDir);
+  if (pair.rule && brainFirst) {
+    // 2026-12-10 PAIR_BRAIN_FIRST: ブレインの方向を役割の主にし、セルの役割・必須要素は参考（1つに絞らせない）。禁止は残す
+    lines.push(`- → この返信の役割（ブレインの方向が主）: 「${opts.brainDir}」。${BRAIN_FIRST_ALL_STEPS}`);
+    lines.push(`- 場面の型（参考・ブレインの方向と食い違う所はブレインを採る）: ${fillPairPlaceholders(pair.rule.direction, pair)}`);
+    lines.push(`- 禁止: ${pair.rule.mustNot.map((x) => fillPairTokens(x, pair)).join(" / ")}`);
+    lines.push("- 構成規則: お客様の返答が複数行・複数通でも【1つの流れ】として扱う。開口語は1つ。本文は「受け止め1文→お答え→ブレインの方向にある手（全部）→締め」。最後は「かしこまりました！！」で終えない。");
     return lines.join("\n") + "\n\n";
   }
   if (pair.rule) {
@@ -2791,7 +2826,8 @@ export const ECHO_TOKEN_RE = /[0-9.〜~]+(?:万円?以内|万円?|万以内|円|
 //   ・物件名・建物名・号室・所在階・住所・日付は復唱トークンにしない（物件名を入れ間違える危険・スタッフの復唱率 9%）
 /** 条件フォーム（①〜⑧／【…】⇒）。line-reply-prompts は本定義を再 export する（循環 import 禁止のため定義はこちら） */
 export function isConditionFormMessage(msg: string): boolean {
-  const m = (msg ?? "").trim().slice(0, 800);
+  // 2026-12-10 作業員C（aya ae321772・IMAGE_READ_NOT_FORM 既定 off）: 物件の画面の画像の読み（【初期費用項目】①②…）を条件フォームと読まない
+  const m = textForFormCheck(msg ?? "").trim().slice(0, 800);
   const circled = (m.match(/[①②③④⑤⑥⑦⑧⑨⑩]/g) ?? []).length;
   return /【[^】]{1,12}】\s*[⇒→:：]/.test(m) || circled >= 2;
 }

@@ -87,6 +87,17 @@ export function isApplicationFormMessage(text: string): ApplicationFormDetection
 }
 
 /**
+ * 2026-12-10 竹内さん（KB 944f1baa「物件資料読み取ってへんになっているのでは」・effba46a）: 画面の帯は直近のお客様の通をつないで検知する。
+ *   こちらが送った物件の資料をお客様が送り返すと、画像の書き起こし（"[画像] 【物件の資料】…"・image-label の見出し）の
+ *   「保証会社利用必須（法人契約対象）」「保証会社名：」が法人の即時語・項目に当たり「申込フォームが届きました」と出た（1通ずつでは当たらない）。
+ *   物件の資料の書き起こしはお客様の申込の情報ではない＝つなぐ前に外す（見出しの無い画像・他の見出しの画像はそのまま＝画像の申込書の拾いは変えない）
+ */
+export const PROPERTY_SHEET_OCR_RE = /^\s*\[画像\]\s*【物件の資料】/;
+export function applyFormJoinText(texts: ReadonlyArray<string | null | undefined>): string {
+  return texts.map((t) => t ?? "").filter((t) => !PROPERTY_SHEET_OCR_RE.test(t)).join("\n");
+}
+
+/**
  * 単発では閾値未満でも申込フォームの一部かもしれないテキストか？
  * （webhook側で直近の顧客メッセージを結合して再判定するトリガーに使う）
  */

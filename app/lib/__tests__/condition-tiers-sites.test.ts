@@ -56,7 +56,8 @@ t("区のコードは resolve-area と同じ", Object.keys(routeMap).length > 50
   // 配線: 2つの API の出口で付ける
   const pc = readFileSync(join(__dirname, "..", "..", "api", "property-customers", "route.ts"), "utf8");
   const sp = readFileSync(join(__dirname, "..", "..", "api", "property-brain", "search-params", "route.ts"), "utf8");
-  t("property-customers ?id= の出口で付ける", /condition_tiers = await \(await import\("@\/app\/lib\/condition-tiers-sites"\)\)\.withTiersSites\(/.test(pc));
+  // 2026-12-08 作業員L 2代目: 出口は保存した段（CONDITION_TIERS_STORE）と重ねるため一度 liveTiers に受ける形になった（付ける所は同じ）
+  t("property-customers ?id= の出口で付ける", /await \(await import\("@\/app\/lib\/condition-tiers-sites"\)\)\.withTiersSites\(/.test(pc) && /\.condition_tiers = outTiers/.test(pc));
   t("search-params の出口で付ける", /withTiersSites\(supabase, await loadConditionTiers\(supabase, row\)\)/.test(sp));
   console.log(`condition-tiers-sites ok ${n}`);
 })().catch((e) => { console.error(e); process.exit(1); });

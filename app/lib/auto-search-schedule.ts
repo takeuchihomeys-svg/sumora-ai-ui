@@ -44,7 +44,7 @@ export type AutoSearchTarget = {
 };
 
 /** 物件検索の対象にしない状態（申込以降・終了） */
-const EXCLUDED_STATUS = new Set(["applying", "closed_won", "closed_lost", "closed", "cancelled", "pending"]);
+const EXCLUDED_STATUS = new Set(["applying", "closed_won", "closed_lost", "closed", "cancelled", "pending", "merged"]); // 2026-12-09 作業員D（竹内さんの決め 12/09）: 写しの行（status merged・customer-merged.ts）は外す
 /** 「直近に物件出しした人」の範囲（竹内さんの「3日以内物件確認している人」） */
 export const RECENT_SENT_DAYS = 3;
 /**

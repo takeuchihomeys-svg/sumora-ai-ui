@@ -15,7 +15,8 @@ import { loadDraftGroundExtra } from "@/app/lib/draft-fact-grounding-server";
 import { draftConfidenceEnabled, confidenceFromCheck } from "@/app/lib/draft-confidence";
 import { autoGateFinalCheckEnabled, finalCheckStateOf } from "@/app/lib/auto-gate-final-check";
 import { sceneKeyOf } from "@/app/lib/line-watch-turn";
-import { stageOn } from "@/app/lib/rollout";
+import { stageOn, loadRolloutOverrides, type RolloutOverride } from "@/app/lib/rollout";
+import { noteWatchMaterials } from "@/app/lib/line-watch-materials-server"; // 2026-12-10 作業員C（#1076）: 見送りの理由を見張りの番（line_watch_turns.materials.reply.auto_gate_skip）に残す
 
 export const maxDuration = 60;
 
@@ -100,6 +101,9 @@ async function handleGET(req: NextRequest) {
   let scheduled = 0;
   const skipped: Record<string, number> = {};
 
+  // 2026-12-11 作業員D（統括役: 関所3本 AUTO_GATE_* を段の表で読む）: 表を1回だけ読み、関所（canAutoReply）と場面のキーの要否に渡す。
+  //   読めない時（鍵が無い・失敗・ROLLOUT_OVERRIDES=off）は空＝今まで通り env だけ
+  const gateOverrides: RolloutOverride[] = await loadRolloutOverrides().catch(() => [] as RolloutOverride[]);
   for (const c of convs) {
     const { replyMode, action, twoStage } = metaOf(c.suggested_aix_meta);
     // 画面の入力欄に出るのと同じ文にする（内部タグ・作業メモを外した後の文）
@@ -144,12 +148,20 @@ async function handleGET(req: NextRequest) {
       twoStageKind: twoStage,
       rentBudgetSentence: ((c.suggested_aix_meta as { rent_market?: { budgetSentence?: string | null } } | null)?.rent_market?.budgetSentence) ?? null,
       // 2026-11-27 作業員A（#812・場面の許し／申込以降の場面の関所の時だけ・既定 off）: 見張りと同じ場面のキー（ブレインの判断・下書きの TPO・status から sceneKeyOf）
-      sceneKey: stageOn("AUTO_GATE_SCENE_ALLOW", null, process.env, []) || stageOn("AUTO_GATE_POSTAPPLY_SCENE", null, process.env, [])
+      sceneKey: stageOn("AUTO_GATE_SCENE_ALLOW", c.id, process.env, gateOverrides) || stageOn("AUTO_GATE_POSTAPPLY_SCENE", c.id, process.env, gateOverrides)
         ? sceneKeyOf({ brainAction: action, brainReplyMode: replyMode, tpoLabel: ((c.ai_draft_check as { tpo_debug?: { tpo_label?: string | null } } | null)?.tpo_debug?.tpo_label) ?? null, convStatus: c.status }).key
         : null,
+      gateOverrides,
+      conversationId: c.id,
     };
     const verdict = canAutoReply(input);
-    if (!verdict.ok) { skipped[verdict.reason] = (skipped[verdict.reason] ?? 0) + 1; continue; }
+    if (!verdict.ok) {
+      skipped[verdict.reason] = (skipped[verdict.reason] ?? 0) + 1;
+      // 2026-12-10 作業員C（#1076・AUTO_GATE_REQUIRE_FC_STATE）: 今までは cron の返り値の数だけで DB に残らず、効いたかを数えられなかった。
+      //   最終チェックの状態が分からずに止めた番だけ、その会話の開いている番の materials に1つ控える（毎回の見送り全部は書かない＝書き込みを増やさない）
+      if (verdict.reason === "final_check_unknown") noteWatchMaterials(c.id, "reply", "auto_gate_skip", { reason: verdict.reason, at: new Date().toISOString() });
+      continue;
+    }
     // 2026-10-02 竹内「監視が防げる部分」: JSON・コードの名残・テストの印がある下書きは予約に積まない（送信側でも止める・app/lib/outgoing-residue.ts）
     if (hasOutgoingResidue(sendable)) { skipped["outgoing_residue"] = (skipped["outgoing_residue"] ?? 0) + 1; continue; }
     // 2026-10-02 竹内「ここはAIXでいまはスタッフが送る形にするので、AIXで止めておく」: 申込フォーマット（記入欄）は自動返信で送らない（AIX【申込へ！】でスタッフが送る）

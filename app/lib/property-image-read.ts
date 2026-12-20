@@ -27,6 +27,8 @@
 // 2026-10-14 P0 89bc2c3e「漢字は必ず日本語の漢字」: 読み取りの指示に JA_KANJI_INSTRUCTION を入れ、出力は jaKanji（決定論）で日本の字形に直す
 import { JA_KANJI_INSTRUCTION, jaKanji } from "./ja-kanji";
 import { canonicalRoomNo } from "./room-no";
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む（既定 off・env の =on は今どおり）
+import { openaiRequestOf, profileFor } from "./provider-profile"; // 2026-12-10 作業員F: IMAGE_READ_PROVIDER=openai の要求の形（使い方の表）
 
 export const PROPERTY_IMAGE_ENDPOINT = "https://api.deepseek.com/v1/chat/completions";
 /** DeepSeek-V4.1-Flash。DeepSeek 側で新しい名前が出たら PROPERTY_IMAGE_MODEL で差し替える */
@@ -53,7 +55,7 @@ export const PROPERTY_IMAGE_MAX_TOKENS = 8000;
 // 2026-11-19 作業員L（毎朝の穴の割り当て 11/19「402号室のリビング帖数」の土台）: 部屋ごとの帖数（LDK・洋室・和室）を読む欄。
 //   今の読みは間取りと㎡だけで、お客様の「リビング何帖ですか」に資料から答えられなかった。IMAGE_READ_ROOMS=on（既定 off）の時だけ指示に1項目足す
 //   （off の時は指示の文が1文字も変わらない＝キャッシュも今のまま）。保存先は sent_image_properties.facts.rooms（jsonb の中・列は足さない）
-export const imageReadRoomsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.IMAGE_READ_ROOMS ?? "").trim().toLowerCase() === "on";
+export const imageReadRoomsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("IMAGE_READ_ROOMS", env);
 export const PROPERTY_IMAGE_ROOMS_LINE = `\n- rooms: 間取り図に書かれた部屋ごとの帖数（例 [{"name":"LDK","jo":10.5},{"name":"洋室","jo":6}]。name は LDK・DK・K・洋室・和室・寝室のどれか、jo は帖の数字）。図に帖の数字が書かれている部屋だけ入れる（数字の無い K・玄関などは入れない・広さから推測しない）。書かれていなければ []`;
 /** 物件の画像を読む指示（IMAGE_READ_ROOMS=on の時だけ部屋ごとの帖数の1行を足す） */
 export function propertyImagePrompt(env?: Record<string, string | undefined>): string {
@@ -63,8 +65,42 @@ export function propertyImagePrompt(env?: Record<string, string | undefined>): s
     ? PROPERTY_IMAGE_PROMPT.replace(`"vacancy_date":""}]`, `"vacancy_date":"","rooms":[]}]`).replace("\n- is_property:", `${PROPERTY_IMAGE_ROOMS_LINE}\n- is_property:`)
     : PROPERTY_IMAGE_PROMPT;
   if (imageReadStatusStrictOn(env)) p = p.replace("\n- vacancy_date:", `${PROPERTY_IMAGE_STATUS_STRICT_LINE}\n- vacancy_date:`);
+  if (imageReadBlankDkZeroOn(env)) p = p.replace("\n- floor_plan:", `${PROPERTY_IMAGE_BLANK_DK_LINE}\n- floor_plan:`);
   return p;
 }
+/**
+ * 2026-12-10 作業員F（竹内さんの決め 12/10「itandi 型の物件概要の資料で敷金・礼金の欄が空白なら、なし（0）と読む」）:
+ *   物件概要の表（物件種目・物件名・号室名…の左の見出しの列）の「敷金」「礼金」の行があり値が空白の資料を、読みは null にしていた（プラディオ徳庵セレニテ・メルベージュ難波サウスIII の実物）。
+ *   その形だけ 0 にする1行を指示に足す。見出しの行そのものが無い資料は今まで通り null。既定 off（IMAGE_READ_BLANK_DK_ZERO）
+ */
+export const imageReadBlankDkZeroOn = (env?: Record<string, string | undefined>) => stagedOnGlobal("IMAGE_READ_BLANK_DK_ZERO", env);
+/**
+ * 2026-12-10 作業員F（統括役の頼み・案3の読み直しで 292件中 225件が DeepSeek の 400「Failed to download image」）:
+ *   こちらから取ると 200 で取れる画像でも、DeepSeek が URL を取りに行けずに 400 で静かに落ちる（本番の30日: 877回中 20回＝2.3%・手元の読み直し 565回中 450回）。
+ *   400 の本文が「取りに行けない／形が合わない」の時だけ、こちらで画像を取って base64 の data URL で1回だけやり直す。成功する物は今のまま URL で渡す。
+ *   既定 off（IMAGE_READ_B64_FALLBACK）。やり直しの結果は Vercel のログに tag image-read:b64-retry で出す
+ */
+export const imageReadB64FallbackOn = (env?: Record<string, string | undefined>) => stagedOnGlobal("IMAGE_READ_B64_FALLBACK", env);
+/** 400 の本文が「画像を取りに行けない／形が合わない」か（それ以外の 400・429・5xx はやり直さない） */
+export function isImageFetch400(status: number, body: string): boolean {
+  return status === 400 && /Failed to download image|unsupported image/i.test(String(body ?? ""));
+}
+/** 8MB を超える画像・image/* でない物は data URL にしない */
+export const IMAGE_B64_MAX_BYTES = 8 * 1024 * 1024;
+/** 画像を自分で取って data URL にする。取れない・大きすぎる・画像でない時は null（投げない） */
+export async function imageDataUrl(url: string, timeoutMs = 20_000): Promise<string | null> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!type.startsWith("image/")) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf.length > IMAGE_B64_MAX_BYTES) return null;
+    return `data:${type};base64,${buf.toString("base64")}`;
+  } catch { return null; }
+}
+export const PROPERTY_IMAGE_BLANK_DK_LINE = `\n- 敷金・礼金の空白: 表に「敷金」「礼金」の見出しの欄があり、その値の所が空白（何も書いていない）なら、その項目は 0（なし）にする。` +
+  `見出しの欄そのものが無い資料・画像が切れて読めない時は null のまま`;
 /**
  * 2026-11-21 作業員G（統括役の頼み・読みの誤り）: 記録のある送った資料 20枚を目で比べると、現況の欄が無い資料で status を「募集中（open）」と作った 2枚
  *   （入居予定日・内覧時期だけの資料／リフォーム完了の文だけの資料）と、現況が「空室・即入」なのに備考の「解約予定」の日付から「退去予定」と読んだ 1枚があった。
@@ -368,41 +404,120 @@ export async function readPropertyImage(
   imageUrl: string,
   opts?: { apiKey?: string; model?: string; timeoutMs?: number; thinking?: boolean },
 ): Promise<ReadResult> {
-  const apiKey = (opts?.apiKey ?? process.env.DEEPSEEK_API_KEY ?? "").trim();
-  const model = (opts?.model ?? process.env.PROPERTY_IMAGE_MODEL ?? PROPERTY_IMAGE_MODEL_DEFAULT).trim();
-  if (!apiKey || !imageUrl) return { items: [], isProperty: false, raw: "" };
+  const first = await readPropertyImageOnce(imageUrl, opts);
+  // 2026-12-10 作業員F: 取りに行けない 400 の時だけ base64 で1回やり直す（IMAGE_READ_B64_FALLBACK・既定 off）
+  if (!first.fetch400 || !imageReadB64FallbackOn() || imageUrl.startsWith("data:")) return first.result;
+  const dataUrl = await imageDataUrl(imageUrl);
+  if (!dataUrl) {
+    console.warn(JSON.stringify({ tag: "image-read:b64-retry", ok: false, why: "fetch_self" }));
+    return first.result;
+  }
+  const second = await readPropertyImageOnce(dataUrl, opts);
+  console.warn(JSON.stringify({ tag: "image-read:b64-retry", ok: !second.result.raw.startsWith("HTTP "), items: second.result.items.length }));
+  return second.result;
+}
+
+// ─── 2026-12-10 作業員F（統括役 (d)「画像の読みの OpenAI の道・40件の比べは夜」）──────────────────
+// 物件の資料の読み（readPropertyImage）だけ、宛先を OpenAI に替えられる口。既定は off（今までの DeepSeek・本文も1文字も変わらない）。
+//   IMAGE_READ_PROVIDER=openai（台本の env だけ）。本番（Vercel）では読まない（env に入っても DeepSeek のまま）＝試験と比べの台本だけの道。
+//   OpenAI の要求の形は使い方の表（provider-profile・係 light＝openai-light-v1: max_completion_tokens・温度を送らない・思考 low）を通す（竹内さん 11/24）。
+//   個人情報: 送る文字は固定の読みの指示だけ（会話・お客様の文字は入らない）。画像は台本の申込の門（scripts/lib/script-deepseek-gate・
+//   /chat/completions の宛先は全部門を通る＝OpenAI も同じ）が、申込の間の会話の画像と出所の分からない base64 を止める。
+//   ここでも OpenAI には data:（base64）の画像を送らない（出所が分からない）。
+export const IMAGE_READ_OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions";
+export const IMAGE_READ_OPENAI_MODEL_DEFAULT = "gpt-6.1-terra";
+type Env = Record<string, string | undefined>;
+export type ImageReadRequest = { provider: "deepseek" | "openai"; endpoint: string; apiKey: string; model: string; body: Record<string, unknown> };
+
+/** 宛先（純関数）。openai は本番（VERCEL）では選ばない・鍵が無ければ null（黙って DeepSeek に倒さない＝比べが混ざらない） */
+export function imageReadProvider(env: Env = typeof process !== "undefined" ? process.env : {}): "deepseek" | "openai" {
+  const p = (env.IMAGE_READ_PROVIDER ?? "").trim().toLowerCase();
+  return p === "openai" && !(env.VERCEL ?? "").trim() ? "openai" : "deepseek";
+}
+
+/** 読みの要求（純関数）。null＝送らない */
+export function imageReadRequest(
+  imageUrl: string,
+  o: { thinking: boolean; maxTokens: number; apiKey?: string; model?: string },
+  env: Env = typeof process !== "undefined" ? process.env : {},
+): ImageReadRequest | null {
+  const content = [
+    { type: "text", text: propertyImagePrompt(env) },
+    { type: "image_url", image_url: { url: imageUrl } },
+  ];
+  if (imageReadProvider(env) === "openai") {
+    const apiKey = (env.OPENAI_API_KEY ?? "").trim();
+    if (!apiKey || imageUrl.startsWith("data:")) return null;
+    const model = (env.IMAGE_READ_OPENAI_MODEL ?? IMAGE_READ_OPENAI_MODEL_DEFAULT).trim();
+    const p = openaiRequestOf(profileFor("openai", "property_image_read", env)!, { routeName: "property_image_read", maxTokens: o.maxTokens, env });
+    return {
+      provider: "openai", endpoint: IMAGE_READ_OPENAI_ENDPOINT, apiKey, model,
+      body: {
+        model,
+        [p.maxField]: p.maxTokens ?? o.maxTokens,
+        ...(p.sendTemperature ? { temperature: 0 } : {}),
+        ...(p.reasoningEffort ? { reasoning_effort: p.reasoningEffort } : {}),
+        ...(p.promptCacheKey ? { prompt_cache_key: p.promptCacheKey } : {}),
+        messages: [{ role: "user", content }],
+      },
+    };
+  }
+  const apiKey = (o.apiKey ?? env.DEEPSEEK_API_KEY ?? "").trim();
+  const model = (o.model ?? env.PROPERTY_IMAGE_MODEL ?? PROPERTY_IMAGE_MODEL_DEFAULT).trim();
+  if (!apiKey) return null;
+  return {
+    provider: "deepseek", endpoint: PROPERTY_IMAGE_ENDPOINT, apiKey, model,
+    body: {
+      model,
+      max_tokens: o.maxTokens,   // ⚠ 推論ありで小さくすると推論で使い切って空応答になる
+      // 2026-09-29: 推論なし・温度0（下の PROPERTY_IMAGE_READ_NO_THINKING_MAX_TOKENS の注記）
+      ...(o.thinking ? {} : { thinking: { type: "disabled" }, temperature: 0 }),
+      messages: [{ role: "user", content }],
+    },
+  };
+}
+
+/** OpenAI の usage を DeepSeek の形に（キャッシュの一致＝prompt_tokens_details.cached_tokens） */
+export function openaiUsageAsDeepSeek(u: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } } | undefined): DeepSeekUsage | undefined {
+  if (!u) return undefined;
+  const hit = u.prompt_tokens_details?.cached_tokens ?? 0;
+  return { prompt_tokens: u.prompt_tokens ?? 0, completion_tokens: u.completion_tokens ?? 0, prompt_cache_hit_tokens: hit, prompt_cache_miss_tokens: Math.max(0, (u.prompt_tokens ?? 0) - hit) };
+}
+
+async function readPropertyImageOnce(
+  imageUrl: string,
+  opts?: { apiKey?: string; model?: string; timeoutMs?: number; thinking?: boolean },
+): Promise<{ result: ReadResult; fetch400: boolean }> {
+  const r = (result: ReadResult, fetch400 = false) => ({ result, fetch400 });
   const thinking = opts?.thinking ?? propertyImageReadThinking();
   const maxTokens = thinking ? PROPERTY_IMAGE_MAX_TOKENS : PROPERTY_IMAGE_READ_NO_THINKING_MAX_TOKENS;
+  // 2026-12-10 作業員F（統括役 (d)）: IMAGE_READ_PROVIDER=openai の時だけ OpenAI へ（台本だけ・本番の Vercel では読まない）。既定は今までの DeepSeek のまま
+  const req = imageReadRequest(imageUrl, { thinking, maxTokens, apiKey: opts?.apiKey, model: opts?.model });
+  if (!req || !imageUrl) return r({ items: [], isProperty: false, raw: "" });
+  const model = req.model;
   const startedAt = Date.now();
   try {
-    const res = await fetch(PROPERTY_IMAGE_ENDPOINT, {
+    const res = await fetch(req.endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model,
-        max_tokens: maxTokens,   // ⚠ 推論ありで小さくすると推論で使い切って空応答になる
-        // 2026-09-29: 推論なし・温度0（下の PROPERTY_IMAGE_READ_NO_THINKING_MAX_TOKENS の注記）
-        ...(thinking ? {} : { thinking: { type: "disabled" }, temperature: 0 }),
-        messages: [{ role: "user", content: [
-          { type: "text", text: propertyImagePrompt() },
-          { type: "image_url", image_url: { url: imageUrl } },
-        ] }],
-      }),
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${req.apiKey}` },
+      body: JSON.stringify(req.body),
       signal: AbortSignal.timeout(opts?.timeoutMs ?? 60_000),
     });
     if (!res.ok) {
       recordImageReadUsage("property_image_read", model, undefined, res.status, startedAt, "http_error", maxTokens);
+      const rawBody = res.status === 400 ? await res.clone().text().catch(() => "") : "";
       await logReadHttpError("property_image_read", res);
-      return { items: [], isProperty: false, raw: `HTTP ${res.status}` };
+      return r({ items: [], isProperty: false, raw: `HTTP ${res.status}` }, isImageFetch400(res.status, rawBody));
     }
-    const j = await res.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: DeepSeekUsage };
+    const j = await res.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: DeepSeekUsage & { prompt_tokens_details?: { cached_tokens?: number } } };
+    const usage = req.provider === "openai" ? openaiUsageAsDeepSeek(j.usage) : j.usage;
     const out = parseReadResult(String(j.choices?.[0]?.message?.content ?? ""));
-    out.usage = { input: j.usage?.prompt_tokens ?? 0, output: j.usage?.completion_tokens ?? 0, cacheHit: j.usage?.prompt_cache_hit_tokens ?? 0 };
-    recordImageReadUsage("property_image_read", model, j.usage, 200, startedAt, null, maxTokens);
-    return out;
+    out.usage = { input: usage?.prompt_tokens ?? 0, output: usage?.completion_tokens ?? 0, cacheHit: usage?.prompt_cache_hit_tokens ?? 0 };
+    recordImageReadUsage("property_image_read", model, usage, 200, startedAt, null, maxTokens);
+    return r(out);
   } catch (e) {
     recordImageReadUsage("property_image_read", model, undefined, 0, startedAt, e instanceof Error ? e.name : "error", maxTokens);
-    return { items: [], isProperty: false, raw: "" };
+    return r({ items: [], isProperty: false, raw: "" });
   }
 }
 

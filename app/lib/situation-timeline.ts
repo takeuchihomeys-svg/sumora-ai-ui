@@ -13,6 +13,7 @@
 //      （60日の数: 終日の viewing 187件の題は「〇〇 内覧調整」＝時刻の無い内覧ではなく内覧の調整の予定）。
 //   ③ timelineBlock: ①②を1つの材料の塊【時系列の帳面】にする（事実だけ・道の言葉は書かない）。
 // 置き方: BRAIN_SITUATION_TIMELINE（11/15 から既定 on・戻す =off）の時に brain-core が材料に足す。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { JST_OFFSET_MS, WEEKDAYS_JA, jstDayStartMs } from "./jst-date";
 import { isConfirmedViewingEvent } from "./viewing-confirmed";
 import { PROMISE_OF_DONE } from "./promise-close-link";
@@ -94,7 +95,7 @@ export type CalendarRead = { kind: "viewing" | "promise" | "hold"; atMs: number;
  *   まだ決まっていない候補なのに「内覧の予定」として帳面に出ていた。TIMELINE_VIEWING_HOLD=on（既定 off）の時だけ、
  *   viewing-confirmed.isConfirmedViewingEvent で決まっていない時刻つきの内覧の予定を kind "hold"（内覧の候補の時間確保）に分ける。off は今と同じ
  */
-export const timelineViewingHoldOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.TIMELINE_VIEWING_HOLD ?? "").trim().toLowerCase() === "on";
+export const timelineViewingHoldOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("TIMELINE_VIEWING_HOLD", env);
 /** 竹内さんの決まり（11/15）: 時刻がある予定は内覧の予定（event_type を問わない）・終日の予定は約束と連絡の予定 */
 export function readCalendarEvents(rows: ReadonlyArray<CalendarRow>, env?: Env): CalendarRead[] {
   const holdOn = timelineViewingHoldOn(env);

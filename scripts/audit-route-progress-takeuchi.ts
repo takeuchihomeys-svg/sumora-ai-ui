@@ -39,6 +39,8 @@ const FIRST_MOVE = process.argv.includes("--first-move");
 const ALL_WRITERS = process.argv.includes("--all-writers");
 // 2026-12-02 作業員A（統括役の決め・L の調べ: 文の癖で「竹内さん」と付いた番に従業員の番が混ざる。直近8日の11件は端末で全部従業員）: --device-only で書き手が端末で竹内さんと決まった番だけ（出所 device・group_speaker）。行に writerSrc を残す（closing-when・branch-wide が同じ印で絞る）
 const DEVICE_ONLY = process.argv.includes("--device-only");
+// 2026-12-09 作業員L2（統括役の頼み・KB 2a829fc2）: AIX の番でも、AIX の後 30分以内・次のお客様の通より前の手打ちの誘いを一手に入れる（数え方 v3・既定 on・前の数え方は --no-hand-invite）
+const HAND_INVITE = !process.argv.includes("--no-hand-invite");
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
@@ -61,6 +63,7 @@ type Row = {
   /** 2026-11-30 作業員A（#752・gap-subdivide の軸）: お客様の連投の前のこちらの通の種類（aix-usage-context.oursKindOf・v4）・お客様の今の連投の言葉（本文は持たない＝種類だけを後で作る時のため状態の id だけ） */
   oursKind?: string;
   conv: string; at: string; writer?: string | null; writerSrc?: string | null; reached: boolean; node: RouteNodeId | null; branch: string | null; digestNode: RouteNodeId | null; act: string;
+  /** 2026-12-09 作業員L2: AIX の後の手打ちの誘い（guide-measure の handInvite・v3） */ hand?: string | null;
   dir: ActDirection | null; agree: Agreement; agree2: Agreement; rule2: string | null; agree3: Agreement; rule3: string | null; agree4: Agreement; rule4: string | null; laterAix: string | null; rt: string | null; detail: string | null; outcome: GuideTurn["outcome"]; after: RouteNodeId | null; sub1: string | null; sub2: string | null; subAt1: boolean | null; subAt2: boolean | null; nextAix: string[]; afterBranch?: string | null; sentBefore?: Record<string, string>; promiseWait?: GuideTurn["promiseWait"];
 };
 
@@ -99,7 +102,7 @@ type Row = {
       sb.from("aix_usage_logs").select("aix_type, sent_at, created_at").eq("conversation_id", c).gte("created_at", new Date(Date.parse(since) - 30 * 86_400_000).toISOString()).limit(1000),
     ]);
     const decisions: GDecision[] = ((d.data ?? []) as Array<{ created_at: string; digest: { sg?: string; cp?: string } | null }>).map((x) => ({ created_at: x.created_at, stage: x.digest?.sg ?? x.digest?.cp ?? null }));
-    const turns = guideTurnsOf(c, (m.data ?? []) as GMsg[], (a.data ?? []) as GAix[], decisions, 48, { promiseWait: true, viewingWait: true, ...(FIRST_MOVE ? { firstMoveH: 2 } : {}), ...(ALL_WRITERS ? { allWriters: true } : {}), ...(DEVICE_ONLY ? { deviceOnly: true } : {}) } as Parameters<typeof guideTurnsOf>[5]);
+    const turns = guideTurnsOf(c, (m.data ?? []) as GMsg[], (a.data ?? []) as GAix[], decisions, 48, { promiseWait: true, viewingWait: true, ...(FIRST_MOVE ? { firstMoveH: 2 } : {}), ...(ALL_WRITERS ? { allWriters: true } : {}), ...(HAND_INVITE ? { handInviteWithAix: true } : {}), ...(DEVICE_ONLY ? { deviceOnly: true } : {}) } as Parameters<typeof guideTurnsOf>[5]);
     const appliedAts = ((deals.data ?? []) as Array<{ applied_at: string | null; screening_at: string | null }>).map((x) => x.applied_at ?? x.screening_at).filter((x): x is string => !!x).map((x) => Date.parse(x)).sort((x, y) => x - y);
     const firstApplied = appliedAts[0] ?? Infinity;
     const reached = appliedAts.length > 0;
@@ -142,8 +145,8 @@ type Row = {
       const atOk = (s: typeof s1) => (s ? s.at === r.loc.node || s.at === r.loc.branch : null);
       rows.push({
         conv: c.slice(0, 8), at: t.at, writer: (t as { writer?: string | null }).writer ?? null, writerSrc: (t as { writerSrc?: string | null }).writerSrc ?? null, reached, node: r.loc.node, branch: r.loc.branch, digestNode: t.before, act: t.act,
-        dir: actDirection(r.loc.node, t.act), agree: routeAgreement(r.loc, t.act), agree2: routeAgreement(r.loc2, t.act), rule2: r.loc2.evidence.find((e) => e.startsWith("次の一手を番で選び直し:"))?.split(":")[1] ?? null,
-        agree3: routeAgreement(r.loc3, t.act), rule3: r.loc3.evidence.find((e) => e.startsWith("次の一手を番で選び直し:"))?.split(":")[1] ?? null, agree4: routeAgreement(r.loc4, t.act), rule4: r.loc4.evidence.find((e) => e.startsWith("次の一手を番で選び直し:"))?.split(":")[1] ?? null, laterAix: t.laterAix ? `${t.laterAix}@${t.laterAixH}h` : null, rt: r.rt, detail: r.detail, outcome: t.outcome, after: t.after,
+        dir: actDirection(r.loc.node, t.act, t.handInvite), hand: t.handInvite ?? null, agree: routeAgreement(r.loc, t.act, t.handInvite), agree2: routeAgreement(r.loc2, t.act, t.handInvite), rule2: r.loc2.evidence.find((e) => e.startsWith("次の一手を番で選び直し:"))?.split(":")[1] ?? null,
+        agree3: routeAgreement(r.loc3, t.act, t.handInvite), rule3: r.loc3.evidence.find((e) => e.startsWith("次の一手を番で選び直し:"))?.split(":")[1] ?? null, agree4: routeAgreement(r.loc4, t.act, t.handInvite), rule4: r.loc4.evidence.find((e) => e.startsWith("次の一手を番で選び直し:"))?.split(":")[1] ?? null, laterAix: t.laterAix ? `${t.laterAix}@${t.laterAixH}h` : null, rt: r.rt, detail: r.detail, outcome: t.outcome, after: t.after,
         sub1: r.sub1, sub2: r.sub2, subAt1: atOk(s1), subAt2: atOk(s2), nextAix: r.loc.next?.aix ?? [],
         ...(afterBranch !== undefined ? { afterBranch } : {}),
         sentBefore: sentBeforeOf(((a30.data ?? []) as GAix[]), T),

@@ -28,8 +28,11 @@ export type ActDirection = "forward" | "same" | "back" | "promise" | "hold";
  * 一手の向き（地図の今の駅から見て）。promise＝探す・確認する・見積る約束（2段の1段目）。hold＝駅を動かさない一手（答え・問い・待ち）
  *   駅が分からない時は、向かう駅があれば forward（申込へ向けて何かを置いた）として数えない＝ null を返す
  */
-export function actDirection(node: RouteNodeId | null, act: string): ActDirection | null {
-  const t = actTarget(act);
+export function actDirection(node: RouteNodeId | null, act: string, handInvite?: string | null): ActDirection | null {
+  let t = actTarget(act);
+  // 2026-12-09 作業員L2: AIX の後の手打ちの誘い（guide-measure の handInvite）が、AIX の向かう駅より先なら、その駅を一手の向かう先にする
+  const h = handInvite ? actTarget(`reply:${handInvite}`) : null;
+  if (h && h !== "promise" && (t == null || t === "promise" || idx(h) > idx(t))) t = h;
   if (t === "promise") return "promise";
   if (t == null) return "hold";
   if (!node || idx(node) < 0) return null;
@@ -64,12 +67,17 @@ export function sameStepAix(want: readonly string[], aix: string, branch: string
   if (branch === "brought_property" && aix === "estimate_sheet" && want.includes("property_check_result")) return true;
   return false;
 }
-export function routeAgreement(loc: (Pick<ApplyRouteLocation, "next"> & { branch?: string | null }) | null, act: string): Agreement {
+export function routeAgreement(loc: (Pick<ApplyRouteLocation, "next"> & { branch?: string | null }) | null, act: string, handInvite?: string | null): Agreement {
   const want = loc?.next?.aix ?? null;
   if (!loc || !loc.next || want == null) return "no_next";
   const isAix = act.startsWith("aix:");
   const t = actTarget(act);
   if (isAix && sameStepAix(want, act.slice(4), loc.branch ?? null)) return "aix_match";
+  // 2026-12-09 作業員L2: AIX の後の手打ちの誘いが、候補の AIX と同じ駅へ向かう（内覧の誘い⇄viewing_invite・申込の誘い⇄application_push）なら、返信で誘った番と同じく合う側
+  if (isAix && handInvite) {
+    const h = actTarget(`reply:${handInvite}`);
+    if (h && h !== "promise" && want.some((w) => actTarget(`aix:${w}`) === h)) return "reply_invite";
+  }
   if (t === "promise" && want.some((w) => PROMISE_FULFILS.includes(w))) return "promise_match";
   if (!want.length) return !isAix && t == null ? "reply_match" : "pushed_off_map";
   if (!isAix && t == null) return "push_missed";

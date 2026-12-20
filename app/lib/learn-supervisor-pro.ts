@@ -15,6 +15,7 @@
  */
 import { DEEPSEEK_DEFAULT_MODEL, DEEPSEEK_ENDPOINT } from "./llm-alt-provider";
 import { recordAltUsage } from "./llm-usage-recorder";
+import { proUserContent, proMaterialHash, pickReusable, memoGet, memoPut, PRO_REUSE_MAX_AGE_MS, type ProCacheEntry } from "./supervisor-pro-cache";
 import type { SupervisorAdvice } from "./learn-supervisor";
 import { buildVisionProLink, markVisionProUsed, type VisionProLink } from "./vision-pro-link";
 import { atomsFromEvidence, type WeakAtom } from "./weak-auto-atoms";
@@ -23,6 +24,7 @@ import { buildProThinkCapability } from "./pro-think-capability";
 import { buildAcquireGraspReport } from "./property-acquire-grasp";
 import { buildImproveConstruct } from "./pro-improve-construct";
 import { buildCauseRelearn, proCauseNullStrictOn } from "./pro-cause-relearn";
+import { parseMissEvidence } from "./search-miss-daily";
 import { buildKbProLink } from "./kb-pro-link";
 import { buildLearnCompleteChain } from "./learn-complete-chain";
 import { materialsDays, logMemoryDays, LEARN_PERIODS, DAY_MS } from "./learn-periods";
@@ -108,7 +110,7 @@ export type SupervisorProEnrichment = {
 };
 
 export type SupervisorProAskResult =
-  | { ok: true; enrich: SupervisorProEnrichment; model: string; brainPull: SupervisorProBrainPull | null }
+  | { ok: true; enrich: SupervisorProEnrichment; model: string; brainPull: SupervisorProBrainPull | null; cache?: ProCacheEntry<SupervisorProEnrichment> | null; reused?: boolean }
   | { ok: false; why: string; model: string; brainPull: SupervisorProBrainPull | null };
 
 export const SUPERVISOR_PRO_SYSTEM = [
@@ -584,6 +586,7 @@ export function causeRelearnFromEvidence(
     acquireArmed?: boolean | null;
     sentGrasped?: boolean | null;
     thinkMissingN?: number | null;
+    searchMiss?: { kind: string; item: string; site: string; n: number; judged: number | null; day: string } | null;
   } | null,
 ): ReturnType<typeof buildCauseRelearn> {
   const joined = ev.map((e) => `${e.label} ${e.value}`).join("\n");
@@ -628,6 +631,8 @@ export function causeRelearnFromEvidence(
     acquireArmed: hint?.acquireArmed ?? (acq.phases_ok.includes("armed") ? true : acq.stuck_before_acquire ? false : null),
     sentGrasped: hint?.sentGrasped ?? acq.sent_grasped,
     thinkMissingN: hint?.thinkMissingN ?? (/思考欠(\d+)/.exec(joined)?.[1] ? Number(/思考欠(\d+)/.exec(joined)![1]) : /足りない(\d+)/.exec(joined)?.[1] ? Number(/足りない(\d+)/.exec(joined)![1]) : null),
+    // 2026-12-09 作業員L2（#474 案3）: 根拠の行「物件検索の外れ（一番弱い所）」から読む（行は PRO_SEARCH_MISS_CAUSE が on の時だけ足される＝無ければ今まで通り）
+    searchMiss: hint?.searchMiss ?? parseMissEvidence(ev),
   });
 }
 
@@ -1449,6 +1454,20 @@ export function mergeSupervisorPro(
   return { ...adv, meeting };
 }
 
+/** 統括 Pro への頭書き（打合せの有無 × kb_hits の有無で4通り・2026-12-20 callProOnce から外へ出しただけ） */
+export function supervisorProLead(meetOpts?: SupervisorProMeetOpts | null, brainPull?: SupervisorProBrainPull | null): string {
+  const hasMeet = !!(meetOpts?.meet && meetOpts.meet.length);
+  const hasKb = !!(brainPull?.kb_hits && brainPull.kb_hits.length);
+  return [
+    hasMeet
+      ? "【打合せ】次の meet 議題を最優先で細分化して判断してください。材料の axes/handoff/weak_atoms/kb_hits と突き合わせて答える。"
+      : "次の統括材料を細かく判断してください。足りない土台と次手・手配を優先して。",
+    hasKb
+      ? "【RAG】kb_hits は設計知見から引いた現行の決まり。矛盾したら段が上・新しい方。無い物は仮定と書く。"
+      : "【RAG】kb_hits が空。設計知見を引く経路を次手に含める。",
+  ].join("\n") + "\n";
+}
+
 async function callProOnce(
   adv: SupervisorAdvice,
   model: string,
@@ -1457,17 +1476,9 @@ async function callProOnce(
   meetOpts?: SupervisorProMeetOpts | null,
   timeoutMs: number = SUPERVISOR_PRO_TIMEOUT_MS_DEFAULT,
   brainPull?: SupervisorProBrainPull | null,
+  ordered = false,
 ): Promise<{ text: string; finish: string; status: number }> {
-  const hasMeet = !!(meetOpts?.meet && meetOpts.meet.length);
-  const hasKb = !!(brainPull?.kb_hits && brainPull.kb_hits.length);
-  const lead = [
-    hasMeet
-      ? "【打合せ】次の meet 議題を最優先で細分化して判断してください。材料の axes/handoff/weak_atoms/kb_hits と突き合わせて答える。"
-      : "次の統括材料を細かく判断してください。足りない土台と次手・手配を優先して。",
-    hasKb
-      ? "【RAG】kb_hits は設計知見から引いた現行の決まり。矛盾したら段が上・新しい方。無い物は仮定と書く。"
-      : "【RAG】kb_hits が空。設計知見を引く経路を次手に含める。",
-  ].join("\n") + "\n";
+  const lead = supervisorProLead(meetOpts, brainPull);
   const t0 = Date.now();
   const r = await fetch(DEEPSEEK_ENDPOINT, {
     method: "POST",
@@ -1488,7 +1499,8 @@ async function callProOnce(
         { role: "system", content: SUPERVISOR_PRO_SYSTEM },
         {
           role: "user",
-          content: lead + JSON.stringify(buildSupervisorProPayload(adv, meetOpts, brainPull)),
+          // 2026-12-20 作業員W2（SUPERVISOR_PRO_PROMPT_ORDER・既定 off）: ordered の時は「変わりにくい物→変わる物」の並び・lead は後ろ（supervisor-pro-cache.ts）
+          content: proUserContent(lead, buildSupervisorProPayload(adv, meetOpts, brainPull), ordered),
         },
       ],
     }),
@@ -1579,7 +1591,45 @@ export async function askSupervisorPro(
   // ★ 2026-11-16: Abort 60s が Pro 未使用の主因 → 既定 180s＋abort 時は1回だけ再試行。
   const max1 = Math.max(2000, Number(env.SUPERVISOR_PRO_MAX_TOKENS) || 4000);
   const timeoutMs = supervisorProTimeoutMs(env);
-  const runOnce = (tok: number) => callProOnce(adv, model, key, tok, meetOpts, timeoutMs, brainPull);
+  // 2026-12-20 作業員W2（竹内さん「プロンプトキャッシュや質高くできる方法」・supervisor-pro-cache.ts）:
+  //   SUPERVISOR_PRO_PROMPT_ORDER（既定 off）: 並びを変わりにくい物→変わる物に・lead を後ろに（キャッシュの当たり 41%→60% 以上の目安）
+  //   SUPERVISOR_PRO_REUSE_SAME（既定 off）: 材料の hash が前回（12時間以内）と同じなら呼ばずに前の答えを使う（同じ実体の控え→learn_supervisor_log の meeting.pro_cache）
+  let ordered = false, reuseOn = false;
+  try {
+    const ss = await import("./switch-stage");
+    ordered = ss.stagedOn("SUPERVISOR_PRO_PROMPT_ORDER", env);
+    reuseOn = ss.stagedOn("SUPERVISOR_PRO_REUSE_SAME", env);
+  } catch { /* 読めない時は今まで通り */ }
+  let matHash: string | null = null;
+  if (reuseOn) {
+    try {
+      matHash = proMaterialHash({ model, system: SUPERVISOR_PRO_SYSTEM, lead: supervisorProLead(meetOpts, brainPull), payload: buildSupervisorProPayload(adv, meetOpts, brainPull) });
+      let prev = memoGet<SupervisorProEnrichment>(matHash, model);
+      if (!prev) {
+        const url = (env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
+        const sk = (env.SUPABASE_SERVICE_ROLE_KEY || env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim();
+        if (url && sk) {
+          const { createClient } = await import("@supabase/supabase-js");
+          const { data } = await createClient(url, sk).from("learn_supervisor_log")
+            .select("created_at, pc:meeting->pro_cache")
+            .gte("created_at", new Date(Date.now() - PRO_REUSE_MAX_AGE_MS).toISOString())
+            .order("created_at", { ascending: false }).limit(8);
+          prev = pickReusable<SupervisorProEnrichment>(((data ?? []) as Array<{ pc?: unknown }>).map((r) => (r.pc && typeof r.pc === "object" ? r.pc as Partial<ProCacheEntry<SupervisorProEnrichment>> : null)), matHash, model);
+        }
+      }
+      if (prev) {
+        console.log(JSON.stringify({ tag: "supervisor-pro:reuse-same-material", hash: matHash.slice(0, 12), at: prev.at }));
+        return { ok: true, enrich: prev.enrich, model, brainPull, cache: prev, reused: true };
+      }
+    } catch { /* 控えが読めない時は呼ぶ（今まで通り） */ }
+  }
+  const okResult = (enrich: SupervisorProEnrichment): SupervisorProAskResult => {
+    if (!matHash) return { ok: true, enrich, model, brainPull };
+    const cache: ProCacheEntry<SupervisorProEnrichment> = { hash: matHash, at: new Date().toISOString(), model, enrich };
+    memoPut(cache);
+    return { ok: true, enrich, model, brainPull, cache };
+  };
+  const runOnce = (tok: number) => callProOnce(adv, model, key, tok, meetOpts, timeoutMs, brainPull, ordered);
   try {
     let hit = await runOnce(max1);
     let enrich = hit.text ? parseSupervisorPro(hit.text) : null;
@@ -1597,7 +1647,7 @@ export async function askSupervisorPro(
     if (!enrich) {
       return { ok: false, why: "parse_fail:" + hit.text.slice(0, 80), model, brainPull };
     }
-    return { ok: true, enrich, model, brainPull };
+    return okResult(enrich);
   } catch (e) {
     const msg = String((e as Error)?.message || e);
     // Abort/timeout は一時揺れが多い → 同じ上限でもう1回だけ（無限に伸ばさない）
@@ -1608,7 +1658,7 @@ export async function askSupervisorPro(
         if (hit2.status >= 400) {
           return { ok: false, why: `deepseek_http_${hit2.status}:${hit2.finish}(after_abort_retry)`, model, brainPull };
         }
-        if (enrich2) return { ok: true, enrich: enrich2, model, brainPull };
+        if (enrich2) return okResult(enrich2);
         if (!hit2.text) {
           return { ok: false, why: `empty_content(finish=${hit2.finish || "?"};after_abort_retry)`, model, brainPull };
         }
@@ -1797,6 +1847,11 @@ export async function enrichSupervisorWithPro(
       improveLine: loop?.improve_line ?? null,
     };
   })());
+  /** ★ 2026-12-09 作業員L2（#474 案3・PRO_SEARCH_MISS_CAUSE・既定 off）: 物件検索の外れの一番弱い所を根拠の1行に（on の時だけ・読めなければ何もしない） */
+  try {
+    const sm = await import("./search-miss-daily-server");
+    advReady = await sm.withSearchMissEvidence(advReady);
+  } catch { /* 材料が無いだけ（今まで通り） */ }
   /** ★ 原因思考・再学習・土台/連携抜け（録画+DB） */
   advReady = ensureCauseRelearnEvidence(advReady, {
     foundationMissingN: (() => {
@@ -1862,8 +1917,7 @@ export async function enrichSupervisorWithPro(
     meeting.evidence = evidence.slice(0, 110);
     return { advice: { ...adv, meeting }, usedPro: false, model: got.model, why: got.why };
   }
-  return {
-    advice: mergeSupervisorPro(advReady, got.enrich, {
+  const merged = mergeSupervisorPro(advReady, got.enrich, {
       model: got.model,
       usedPro: true,
       brainPull: got.brainPull,
@@ -1871,9 +1925,15 @@ export async function enrichSupervisorWithPro(
         countLearnedSolid(bundleRaw).solid,
         Number((bundleRaw as { foundation_audit?: { screen_solid?: number } } | null)?.foundation_audit?.screen_solid) || 0,
       ),
-    }),
+    });
+  // 2026-12-20 作業員W2（SUPERVISOR_PRO_REUSE_SAME の時だけ cache がある）: 材料の hash と答えを meeting に残す＝次の同じ材料は呼ばずに使う（learn_supervisor_log に入る）
+  if (got.cache && merged.meeting) {
+    (merged.meeting as unknown as Record<string, unknown>).pro_cache = { ...got.cache, reused: !!got.reused };
+  }
+  return {
+    advice: merged,
     usedPro: true,
     model: got.model,
-    why: null,
+    why: got.reused ? "reused_same_material" : null,
   };
 }

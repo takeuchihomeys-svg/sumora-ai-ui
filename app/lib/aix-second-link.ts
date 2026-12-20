@@ -16,13 +16,14 @@
 //
 // 語彙: 約束の種類は promise-read.ts（PromiseReadKind）・決め手の点は customer-mindset.ts（DECIDE_GAP_POINTS）・欄の名前は conductor-field-links の customer_mindset／exchange_ledger と同じ。
 // テスト: app/lib/__tests__/aix-second-link.test.ts
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { readPromises, PROMISE_READ_KIND_JA, type PromiseMsg, type PromiseReadKind } from "./promise-read";
 import { promiseKind, type OpenPromise, type PromiseKind } from "./promise-tracker";
 
 type Env = Record<string, string | undefined>;
 const envOf = (): Env => (typeof process !== "undefined" ? process.env : {});
 export function aixSecondLinkOn(env: Env = envOf()): boolean {
-  return (env.AIX_SECOND_LINK ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("AIX_SECOND_LINK", env);
 }
 
 // ── ① 約束の読み（1通目の AIX で果たした約束を開いていると読まない） ──

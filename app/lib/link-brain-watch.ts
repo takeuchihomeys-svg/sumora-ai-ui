@@ -12,7 +12,7 @@
 // テスト: app/lib/__tests__/link-brain-watch.test.ts
 import { buildPromiseQueue, promisesInStaffText, PROMISE_QUEUE_MAX_AGE_MS, PROMISE_QUEUE_NOTE_PREFIX, type PromiseStep, type QueueAixLog, type QueueMsg } from "./promise-queue";
 import { linkPromisePickerEnabled, confirmTopicsForCheckPattern, confirmObjectOf, checkPatternForConfirmTopic, findConfirmReportSentence, isConfirmPartyObject } from "./action-ledger";
-import { isPreApplyForNudge } from "./apply-stage-nudge";
+import { isPreApplyForNudge, screeningEvidenceOf } from "./apply-stage-nudge";
 import { REAPPLY_MEMO_ID, reapplyMarkEnabled } from "./reapply-customer";
 import { maskPII } from "./pii-mask";
 import { PICKUP_FRESH_DAYS } from "./two-stage";
@@ -121,6 +121,23 @@ function openStepsAt(input: LinkConvInput, atMs: number): PromiseStep[] {
 }
 const burstAix = (t: LinkTurn) => (t.staff_aix ?? []).filter((a) => a.burst).map((a) => (a.aix_type === "property_check" ? "property_check_result" : a.aix_type));
 
+/**
+ * やることリストに足さない約束（LINK_BRAIN_TODO=on の時だけ効く・切れの数え方は変えない）。
+ *   2026-12-12 作業員R3（統括役の決め・台帳 #478）: 本番30日でやることの候補2件が2件とも誤りだった
+ *   ① post_apply: 申込より後の番（会話の段階が申込以降、または約束の時までの21日に審査・申込フォームの形跡がある）＝申込以降は対象外
+ *      申込から戻した会話（status_manual_back_at）は、戻した後の形跡だけを見る（再探しの約束は対象）
+ *   ② superseded: 約束の後にスタッフが別の一手の AIX を送った（例: 見積の約束→送られた部屋は募集なし→条件ヒアリング→物件出し）
+ */
+export function todoSkipReason(input: LinkConvInput, action: string, promisedAtMs: number): "post_apply" | "superseded" | null {
+  const st = (input.conv.status ?? "").trim();
+  if (st && !isPreApplyForNudge(st)) return "post_apply";
+  const backMs = ms(input.conv.status_manual_back_at);
+  const before = input.messages.filter((m) => { const t = ms(m.created_at); return t <= promisedAtMs && promisedAtMs - t <= 21 * DAY && !(Number.isFinite(backMs) && t <= backMs); });
+  if (before.some((m) => screeningEvidenceOf({ sender: m.sender, text: m.text, createdAt: m.created_at }))) return "post_apply";
+  const other = input.aixLogs.some((l) => !!l.sent_at && ms(l.sent_at) > promisedAtMs && l.aix_type !== action);
+  return other ? "superseded" : null;
+}
+
 // ───────── 分野の読み手（つなぎ1本に1つ） ─────────
 type Reader = { link: LinkId; matureMs: number; read: (input: LinkConvInput, w: LinkWindow) => LinkVerdict[] };
 
@@ -140,7 +157,7 @@ const promisePicker: Reader = {
       const doneMs = ms(s.doneAt);
       if (s.status === "pending" || doneMs - at > PROMISE_QUEUE_MAX_AGE_MS) {
         const queued = input.aixItems.some((i) => [PROMISE_QUEUE_NOTE_PREFIX, LINK_BRAIN_NOTE_PREFIX].some((p) => (i.resolution_note ?? "").startsWith(p)) && ms(i.created_at) >= at - 60_000);
-        out.push({ ...base, ok: false, breakType: queued ? "unsent_queued" : "unsent_not_queued", todo: s.status === "pending" && !queued ? { action: s.action, checkPattern: s.checkPattern } : undefined });
+        out.push({ ...base, ok: false, breakType: queued ? "unsent_queued" : "unsent_not_queued", todo: s.status === "pending" && !queued && !todoSkipReason(input, s.action, at) ? { action: s.action, checkPattern: s.checkPattern } : undefined });
         continue;
       }
       if (s.doneBy === "返信") { out.push({ ...base, ok: false, breakType: "hand_only" }); continue; }

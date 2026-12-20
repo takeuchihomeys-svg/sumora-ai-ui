@@ -7,6 +7,7 @@
 //   作業員I の next_send は our_items の item_id を指して読む（「前のどの通のどの項目を受けて次を送るか」）。
 // スイッチ BRAIN_SITUATION_NOW（11/18 から既定 shadow＝記録だけ・止める =off）。プロンプトに1文字も足さない＝道・材料・下書きは変えない（書き手に渡すのは試験の後に決める）。
 //   試験 L1118-sitnow（q091 q092 q013・ASK_LEDGER=shadow）で欄が入る事を確かめた。要件・送った所まで（asks・this_turn）は ASK_LEDGER が off でない時だけ入る。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import type { TimelineRecord } from "./situation-timeline";
 import type { ExchangeLedger } from "./exchange-ledger";
 import type { MaterialClash } from "./material-clash";
@@ -127,7 +128,7 @@ const STATUS_JA: Record<string, string> = { available: "募集中", open: "募�
  *   ブレインの材料（timelineBlock）には出るが、書き手への注記（この関数）には出ていなかった（72時間で数えた・scripts/audit-timeline-delivery.ts）。
  *   SITUATION_WRITER_TIMELINE_PROMISES=on（既定 off）の時だけ、今日以降の済みでない予定を3件まで足す（off は今と1文字も変わらない）
  */
-export const situationWriterTimelinePromisesOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.SITUATION_WRITER_TIMELINE_PROMISES ?? "").trim().toLowerCase() === "on";
+export const situationWriterTimelinePromisesOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("SITUATION_WRITER_TIMELINE_PROMISES", env);
 const TL_TYPE_JA: Record<string, string> = { property_send: "物件の送付", follow_up: "追いかけの連絡", estimate_sheet: "御見積書", phone: "電話", viewing: "内覧の調整", application: "申込", photo: "写真", other: "連絡" };
 export function situationWriterNote(sn: unknown, nowMs: number, env?: Env): string {
   if (!sn || typeof sn !== "object") return "";

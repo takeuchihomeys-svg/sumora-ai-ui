@@ -55,7 +55,7 @@ import { setupLlmTest, YUMA, type LlmTestHarness } from "./lib/llm-test-harness"
 import { acquireTestConversation, type TestConvLease } from "./lib/test-conv-lease";
 import { shiftExamText, examShiftDays, shiftRowTexts, shiftLedgerTextOn } from "./lib/brain-exam-dates";
 import { planStopOnDiffOn, planRepDiffers } from "./lib/exam-night";
-import { brainPathCode, judgePath, problemScore, primaryAskIndex, rateByType, aixFamily, judgeCurrentProperty, normalizeDraftCode, type BrainExamOutput, type ProblemScore, type PathCode } from "./lib/brain-exam-score";
+import { brainPathCode, judgePath, problemScore, primaryAskIndex, rateByType, aixFamily, judgeCurrentProperty, normalizeDraftCode, judgeFirstPick, type BrainExamOutput, type ProblemScore, type PathCode } from "./lib/brain-exam-score";
 import { similarity } from "../app/lib/property-name-match";
 import { autoReplyHintOf } from "../app/lib/reply-hint-auto";
 import type { ExamProblem, LedgerRow } from "./brain-exam-add";
@@ -66,10 +66,12 @@ import { filledRowsOf } from "./lib/exam-filled";
 import { decideStageFromDiff, examVersionKey, examStageKeys, STAGE_KEY_VERSION } from "./lib/exam-scope";
 import { fillProblemsFromShared, publishProblems, sharedProblemsEnabled, SHARED_PROBLEMS_DIR } from "./lib/exam-problems-store";
 import { atomicWriteJson } from "./lib/exam-shared-file";
+import { mergeBaseProblems, problemsArrayOf, baseMergeOn } from "./lib/exam-base-problems";
 import { examRefusalLine, baseNowGate, nightStartMs } from "./lib/exam-cost-gate";
 import { cassetteStats as cassetteStatsNow, pinsFromRows, examCacheRoot, layer1SameAnswerOn, type CallRef, type InputDiff } from "./lib/llm-cassette";
 import { examContextText, examProdLayerOk } from "./lib/exam-after-ours";
 import { examEnvFingerprintVsBase, defaultEnvOf, baseDotenvOf, underlayOf, formatEnvFp, envFpMismatchNote } from "./lib/exam-env-fp";
+import { prefMapSeedMode, seedFpText, seedConditionTiers, stripExamSeed, isExamSeeded } from "./lib/exam-pref-map-seed"; // 2026-12-09 作業員C: 試験の地図の種（EXAM_PREF_MAP_SEED=columns）
 /** 本当に呼んだ LLM の回数（判定＝名札なしの DeepSeek 直を除く＝ブレイン・下書きの分）。揺れの記録の「独立に回したか」に使う */
 function nonJudgeReal(): number { const st = cassetteStatsNow(); if (!st) return 0; return st.total.real - (st.byAction.get("(名札なし)")?.real ?? 0); }
 import { formatLinks, orderForCache, topLinks, type KbLink } from "./lib/exam-rag";
@@ -140,6 +142,10 @@ const flag = (k: string) => args.includes(`--${k}`);
 // 2026-11-06 弱い所 305（作業員7・統括役の決め ②）: AIX を送った後の返信の下書きの再生。none＝今（指定なし）／hint＝自動の下書き（afterAixDraftHint）。
 //   ブレインが AIX の番でも下書きを作り、竹内さんの送った AIX（staffText の【AIX】の通）を会話の後ろに足す（本番で AIX の後に作る時と同じ並び）
 const AFTER_AIX_DRAFT = ((args.find((a) => a.startsWith("--after-aix-draft="))?.split("=")[1] ?? "") as "" | "none" | "hint");
+// 2026-12-10 作業員C（作業員D の頼み・REPLY_HINT_RESPECT_SAID の試験）: ✨（返信ヒント付き）の下書きを試すため、問題ごとの replyHint を固定で渡す。
+//   --reply-hint-file=<json: { "<問題id>": "ヒントの文", "*": "全部の問題に" }>。無い問題は渡さない（今まで通り）
+const REPLY_HINTS: Record<string, string> = (() => { const f = arg("reply-hint-file"); if (!f) return {}; const j = JSON.parse(readFileSync(f, "utf8")) as Record<string, unknown>; return Object.fromEntries(Object.entries(j).filter(([, v]) => typeof v === "string" && v.trim()).map(([k, v]) => [k, String(v)])); })();
+const replyHintFor = (id: string): string => REPLY_HINTS[id] ?? REPLY_HINTS["*"] ?? "";
 // 2026-10-21 確かめる人: 「--report」（= なし）は読まれず、結果を並べるつもりが既定の会話 YUMA で試験を流していた → --report だけなら --label の結果を並べる（label も無ければ止める）
 const REPORT = arg("report") || (flag("report") ? arg("label") : "");
 if (flag("report") && !REPORT) throw new Error("--report は --report=<label>（または --label=<label> と一緒に）で使う（試験は流さない）");
@@ -324,6 +330,7 @@ type LaneLocal = {
   curPc: Record<string, unknown> | null; held: HeldFixture | null; yumaPc: string;
   rawBrainOutputs: Array<Record<string, unknown>>; currentProblemId: string;
   /** 今の問題の元の番（近い番の読みから答えの番を外す・11/10 作業員4） */ currentProblemTurn?: { conv: string; at: string } | null;
+  /** 2026-12-09 作業員C: 地図の種の前の condition_tiers（種を外した物・undefined＝まだ読んでいない）と、今の問題に入れた項目の数 */ ctRestore?: { id: string; ct: unknown } | null; seedN?: number;
 };
 const newLaneLocal = (conv: string, tag: string, lease: TestConvLease | null, laneFiles: boolean): LaneLocal => ({
   conv, tag, lease,
@@ -471,7 +478,37 @@ async function verifyPc(yumaPc: string, want: Record<string, unknown>): Promise<
   const row = (data ?? {}) as unknown as Record<string, unknown>;
   return Object.keys(want).filter((k) => !same(row[k], want[k]) && !(/_at$/.test(k) && want[k] && row[k] && Date.parse(String(row[k])) === Date.parse(String(want[k]))));
 }
+// 2026-12-09 作業員C（統括役の頼み・memory/pref_map_consumers_plan_1209.md）: 試験の地図の種。問題の pc を写した後に呼ぶ。
+//   回の始め（このレーンで初めて）に condition_tiers を読み、前の回の種（印 conv=examseed）が残っていれば旗に関わらず外す（戻せなかった時に残さない）。
+//   旗 EXAM_PREF_MAP_SEED=columns の時だけ、埋め戻しと同じ作り（backfillOf）で pref_map を入れる。戻すのは restorePc（種を外した元の値）
+async function applyPrefMapSeed(yumaPc: string, pc: Record<string, unknown> | null, at: string): Promise<void> {
+  const L = S(); L.seedN = 0;
+  if (L.ctRestore === undefined) {
+    const { data, error } = await sb.from("property_customers").select("condition_tiers").eq("id", yumaPc).maybeSingle();
+    if (error) { console.warn(`  ⚠ 地図の種: 条件の段を読めない（${error.message}）`); if (!prefMapSeedMode()) return; throw new Error(`地図の種: 条件の段を読めない（${error.message}）`); }
+    const ct = (data as { condition_tiers?: unknown } | null)?.condition_tiers ?? null;
+    if (isExamSeeded(ct)) {
+      const r = await sb.from("property_customers").update({ condition_tiers: stripExamSeed(ct) }).eq("id", yumaPc);
+      console.warn(r.error ? `  ⚠ 前の回の地図の種が残っている・外せない（${r.error.message}）` : "  前の回の地図の種が残っていたので外した（戻せなかった回の残り）");
+      if (r.error && prefMapSeedMode()) throw new Error("地図の種: 前の回の種を外せない");
+    }
+    L.ctRestore = { id: yumaPc, ct: stripExamSeed(ct) };
+  }
+  if (!prefMapSeedMode()) return;
+  const sd = seedConditionTiers(pc, at, L.ctRestore?.ct ?? null);
+  const r = await sb.from("property_customers").update({ condition_tiers: sd.tiers }).eq("id", yumaPc);
+  if (r.error) throw new Error(`地図の種を入れられない: ${r.error.message}`);
+  L.seedN = sd.n;
+}
+async function restorePrefMapSeed(): Promise<void> {
+  const L = S(), cr = L.ctRestore;
+  L.ctRestore = undefined;
+  if (!cr || !prefMapSeedMode()) return; // 旗 off は何も書いていない（前の回の残りを外しただけ）
+  const r = await sb.from("property_customers").update({ condition_tiers: cr.ct }).eq("id", cr.id);
+  if (r.error) console.error(`⛔ 地図の種を戻せない（次の回の始めに印 examseed で外す）: ${r.error.message}`);
+}
 async function restorePc() {
+  await restorePrefMapSeed().catch((e) => console.warn("restorePrefMapSeed:", String(e)));
   const L = S(), pr = L.pcRestore;
   if (!pr) return;
   if (PC_SKIP_SAME && !(await verifyPc(pr.id, pr.row)).length) writeCount.pcSkip++;
@@ -1051,6 +1088,10 @@ function summarize(label: string, baseline: string | null): string {
     L.push(`混ざりの印（回 ${all.length}）: 条件の行が回す前に違った ${all.filter((r) => (r.pcMismatch ?? []).some((k) => k !== "他の問題の発言")).length}・他の問題の発言 ${all.filter((r) => (r.foreignMsgs ?? 0) > 0).length}・ブレイン自身の条件の書き戻し（pcWriteback・混ざりではない） ${all.filter((r) => r.pcWriteback?.length).length}`);
   }
   if (essN || drN) L.push(`3段: 本質の道（LLM の最初の答え）${pct(essOk, essN)} → 最終の道 ${pct(pathAll, runAll)}${drN ? ` → 下書き（返信・2段が正解の問題）道 ${pct(drPath, drN)}・合格 ${pct(drOk, drN)}` : ""}`);
+  // 2026-12-20 作業員W1（統括役の決め）: 初回の一手（first_contact_pickup）を 2段とは別の欄で照らす（表示だけ・合否に入れない）。正解は spec.json の firstPick（作り直し前の problems.json でも読めるよう spec から引く）
+  const firstPickWant = (() => { try { return new Map((JSON.parse(readFileSync(SPEC_FILE, "utf8")) as Array<{ id: string; firstPick?: string }>).filter((x) => x.firstPick).map((x) => [x.id, x.firstPick as string])); } catch { return new Map<string, string>(); } })();
+  const firstPickOf = (p: { id: string; rows: ResultRow[] }) => judgeFirstPick(firstPickWant.get(p.id) ?? (probs.get(p.id) as { firstPick?: string } | undefined)?.firstPick, p.rows[p.rows.length - 1]?.brain as BrainExamOutput | null);
+  { const fp = pp.map((p) => firstPickOf(p)).filter((v): v is NonNullable<typeof v> => !!v); if (fp.length) L.push(`初回の一手（first_contact_pickup・2段とは別の欄・表示だけ＝合否に入れない）: ${pct(fp.filter((v) => v.ok).length, fp.length)}`); }
   // 2026-10-09 主語の抜け: spec の property（今の番の物件の正解）がある問題だけ、ブレインの current_property を照らす
   const propRows = pp.map((p) => ({ p, want: probs.get(p.id)?.property, have: (p.rows[p.rows.length - 1].brain as Record<string, unknown> | null)?.current_property as string | undefined }))
     .filter((x) => !!x.want);
@@ -1090,7 +1131,7 @@ function summarize(label: string, baseline: string | null): string {
     const last = p.rows[p.rows.length - 1];
     const missAsk = last.asks?.filter((a) => !a.covered).map((a) => `「${a.q.slice(0, 24)}」`).join("") ?? "";
     const vio = last.ng?.filter((g) => g.violated).map((g) => `「${g.text.slice(0, 24)}」`).join("") ?? "";
-    L.push(`  ${p.pass ? "○" : "✕"} ${p.id} [${p.type}] ${last.essence ? `本質=${last.essence.code} ` : ""}ブレイン=${p.codes.join("/")}${last.draft ? ` 下書き=${last.draft.code}${last.draft.pass ? "○" : "✕"}` : ""}${p.n > 1 ? `（合格 ${p.passN}/${p.n}）` : ""} 正解=${pr ? acceptOf(pr).join("|") : "?"}${last.path.mustNotHit ? ` ⛔${last.path.mustNotHit}` : ""}${missAsk ? ` 抜け${missAsk}` : ""}${vio ? ` 違反${vio}` : ""}${last.ledger?.errors.length ? ` 台帳の写しの失敗${last.ledger.errors.length}` : ""}${last.pcMismatch?.length ? ` 条件の行の混ざり(${last.pcMismatch.join(",")})` : ""}`);
+    L.push(`  ${p.pass ? "○" : "✕"} ${p.id} [${p.type}] ${last.essence ? `本質=${last.essence.code} ` : ""}ブレイン=${p.codes.join("/")}${last.draft ? ` 下書き=${last.draft.code}${last.draft.pass ? "○" : "✕"}` : ""}${p.n > 1 ? `（合格 ${p.passN}/${p.n}）` : ""} 正解=${pr ? acceptOf(pr).join("|") : "?"}${(() => { const fpv = firstPickOf(p); return fpv ? ` ${fpv.have}${fpv.ok ? "○" : "✕"}（正解 ${fpv.want}・表示だけ）` : ""; })()}${last.path.mustNotHit ? ` ⛔${last.path.mustNotHit}` : ""}${missAsk ? ` 抜け${missAsk}` : ""}${vio ? ` 違反${vio}` : ""}${last.ledger?.errors.length ? ` 台帳の写しの失敗${last.ledger.errors.length}` : ""}${last.pcMismatch?.length ? ` 条件の行の混ざり(${last.pcMismatch.join(",")})` : ""}`);
     // 2026-10-16 落ちた問題に関係する設計知見（根本原因を探す入口・LLM は呼ばない＝紐付けの控えを読むだけ）と、決まりで判定した知見の違反
     const kbr = p.rows.flatMap((r) => r.kbRules ?? []);
     if (kbr.length) L.push(`      知見の決まりに反した: ${[...new Map(kbr.map((h) => [h.kbId, h])).values()].map((h) => `${h.kbId.slice(0, 8)}「${h.name}」${h.why}`).join("／")}`);
@@ -1183,6 +1224,17 @@ async function floorGaps(): Promise<Record<string, number>> {
 }
 
 // ─── 2026-10-15 ① 前（main の版）の取り置き ─────────────────────────────────
+/** 2026-12-16 作業員W4: 依頼の problems.json・spec.json を基準（brain-exam-main）へ id で上書き（依頼が勝つ＝q565 のような新しい正解）・足すだけで写す（基準にだけある行は残す）。基準が読めない時は丸ごと写す */
+function copyProblemsMerged(src: string, dst: string): void {
+  if (!existsSync(src)) return;
+  const inc = problemsArrayOf(JSON.parse(readFileSync(src, "utf8")));
+  let base: ReturnType<typeof problemsArrayOf> = null;
+  try { base = existsSync(dst) ? problemsArrayOf(JSON.parse(readFileSync(dst, "utf8"))) : null; } catch { base = null; }
+  if (!inc || !base) { mkdirSync(dirname(dst), { recursive: true }); copyFileSync(src, dst); return; }
+  const r = mergeBaseProblems(base, inc);
+  atomicWriteJson(dst, r.merged, true);
+  console.log(`  基準の${src.endsWith("spec.json") ? "正解（spec）" : "問題"}: ${base.length}問に依頼の ${inc.length}問を足した（上書き ${r.replaced}・追加 ${r.added}）→ ${r.merged.length}問（EXAM_BASE_PROBLEMS_MERGE=off で丸ごと写しに戻す）`);
+}
 /** main の作業ツリー（.claude/worktrees/brain-exam-main）を commit に合わせ、今の試験の道具（scripts/brain-exam*.ts・scripts/lib）と問題を写す */
 function prepareMainWorktree(commit: string): string {
   const common = execSync("git rev-parse --path-format=absolute --git-common-dir").toString().trim();
@@ -1191,7 +1243,7 @@ function prepareMainWorktree(commit: string): string {
   if (!existsSync(join(wt, ".git"))) execFileSync("git", ["worktree", "add", "--detach", wt, commit], { stdio: "inherit" });
   else execFileSync("git", ["-C", wt, "checkout", "--detach", "-f", commit], { stdio: "inherit" });
   const copy = (rel: string) => { if (!existsSync(rel)) return; mkdirSync(dirname(join(wt, rel)), { recursive: true }); copyFileSync(rel, join(wt, rel)); };
-  for (const f of ["scripts/brain-exam.ts", "scripts/brain-exam-add.ts", PROBLEMS_FILE, "scripts/brain-exam/spec.json", STAGE_BY_TYPE_FILE, ".env.local"]) copy(f);
+  for (const f of ["scripts/brain-exam.ts", "scripts/brain-exam-add.ts", PROBLEMS_FILE, "scripts/brain-exam/spec.json", STAGE_BY_TYPE_FILE, ".env.local"]) ((f === PROBLEMS_FILE || f === "scripts/brain-exam/spec.json") && baseMergeOn() ? copyProblemsMerged(f, join(wt, f)) : copy(f)); // 2026-12-16 作業員W4: 問題と正解（spec）は基準に id で足すだけ・同じ id は依頼が勝つ（丸ごと上書きで 465→6問に減った・exam-base-problems.ts）
   for (const f of readdirSync("scripts/lib").filter((x) => x.endsWith(".ts"))) copy(`scripts/lib/${f}`);
   mkdirSync(join(wt, "scripts/.replay-out"), { recursive: true }); mkdirSync(join(wt, RESULTS_DIR), { recursive: true });
   return wt;
@@ -1267,6 +1319,11 @@ async function prepareMainBaseline(): Promise<boolean> {
     ...(AFTER_AIX_DRAFT ? { afterAixDraft: AFTER_AIX_DRAFT } : {}),
     // 2026-11-21 作業員H: 回の始めに借りた会話の前の分析を空に戻す回は、戻していない前の答えと比べない（構成に足す＝前を作り直す）
     ...(process.env.EXAM_RESET_BRAIN_STATE !== "off" ? { brainState: "reset" } : {}),
+    // 2026-12-09 作業員C: 地図の種を入れた回は、種なしの前の答えと比べない（入れた時だけ構成に足す・前の子にも EXAM_PREF_MAP_SEED が渡る）
+    ...(prefMapSeedMode(mainEnv as Record<string, string | undefined>) ? { prefMapSeed: "columns" } : {}),
+    // 2026-12-16 作業員W3（統括役の決め・#1393）: 段の表の行を外して読む回（EXAM_STAGE_TABLE_DROP・EXAM_ で指紋の外＝前の子にもそのまま渡る）は、
+    //   表の段で動いた前の答えと比べない（構成に足す＝前を作り直す・入れた時だけ）
+    ...(String(process.env.EXAM_STAGE_TABLE_DROP ?? "").trim() ? { stageTableDrop: String(process.env.EXAM_STAGE_TABLE_DROP).split(/[,\s]+/).filter(Boolean).sort().join(",") } : {}),
   });
   const ch = B.configHash(cfg);
   // 2026-11-05 作業員8（統括役の了承の 1「前の答えを本番の commit ごとに1回だけ作って使い回す（夜に1回）」・scripts/lib/exam-base-pin.ts）:
@@ -1881,9 +1938,9 @@ async function main() {
     try { prevFp = (JSON.parse(readFileSync(mf, "utf8")) as { envFp?: { hash?: string; text?: string } }).envFp ?? { hash: "" }; } catch { prevFp = null; }
     if (prevFp && readResults(LABEL).length && (prevFp.hash ?? "") !== ENV_FP.hash) throw new Error(`label ${LABEL} は別のスイッチの指紋で回した結果がある（前 ${prevFp.hash || "既定"}${prevFp.text ? `＝${prevFp.text}` : ""} ／ 今 ${formatEnvFp(ENV_FP)}）。別の --label で回す`);
   }
-  console.log(`スイッチの指紋: ${formatEnvFp(ENV_FP)}`);
+  console.log(`スイッチの指紋: ${formatEnvFp(ENV_FP)}${prefMapSeedMode() ? `・${seedFpText()}` : ""}`); // 2026-12-09 作業員C: 地図の種の有無も隣に
   // 2026-11-24 作業員L（#670 の子）: 使い方の表の版（相手が openai の時だけ・答案と結果に必ず残す）
-  writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`, JSON.stringify({ ...(layer1SameAnswerOn() ? { layer1Same: true } : {}), providerProfiles: examProfileVersions(process.env), envFp: { hash: ENV_FP.hash, text: ENV_FP.text, pairs: Object.fromEntries(ENV_FP.pairs) }, conv: LANES.length ? LANES.map((l) => l.name).join(",") : (L0.lease?.name ?? "YUMA"), ...(LANES.length ? { concurrency: LANES.length } : {}), layer: LAYER, ledger: USE_LEDGER, draft: DRAFT, stage: STAGE, cassette: CASSETTE_MODE, exhaustedRule: EXHAUSTED_RULE, model, startedAt: new Date().toISOString(), head, floorGaps: Object.keys(gaps).length ? gaps : null, inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null, basis: THINK || null,
+  writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`, JSON.stringify({ ...(layer1SameAnswerOn() ? { layer1Same: true } : {}), providerProfiles: examProfileVersions(process.env), ...(prefMapSeedMode() ? { prefMapSeed: "columns" } : {}), envFp: { hash: ENV_FP.hash, text: ENV_FP.text, pairs: Object.fromEntries(ENV_FP.pairs) }, conv: LANES.length ? LANES.map((l) => l.name).join(",") : (L0.lease?.name ?? "YUMA"), ...(LANES.length ? { concurrency: LANES.length } : {}), layer: LAYER, ledger: USE_LEDGER, draft: DRAFT, stage: STAGE, cassette: CASSETTE_MODE, exhaustedRule: EXHAUSTED_RULE, model, startedAt: new Date().toISOString(), head, floorGaps: Object.keys(gaps).length ? gaps : null, inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null, basis: THINK || null,
     // 10/14 構成のスイッチ（試験の頃の環境変数・BRAIN_*/TWO_STAGE_*/SEARCH_*/TURN_* 等）。答案の比べで「どの構成か」を残す
     switches: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:BRAIN_|TWO_STAGE_|SEARCH_|TURN_|NEXT_PUBLIC_SEARCH_|AIX_|CONFIRM_|REPEAT_|FINAL_CHECK_|PICKUP_|VIEWING_|EXHAUSTED_|ROOM_PHOTO_|CONTRACT_)/.test(k) && !/KEY|SECRET|TOKEN/.test(k)).sort()) }, null, 1));
   console.log(`問題 ${problems.length}・回 ${REPEAT}・${model}・層 ${LAYER}・台帳 ${USE_LEDGER ? "写す" : "写さない"}・下書き ${DRAFT ? `あり（--stage=${STAGE}・${problems.filter((p) => stageOf(p) === "draft").length}問）` : `なし（--stage=${STAGE}）`}・録音 ${CASSETTE_MODE}・判定 ${NO_JUDGE ? "なし" : "DeepSeek"}`);
@@ -2050,6 +2107,7 @@ async function main() {
       if (!reuse) await writePc(S().yumaPc, p.pc);
       else if ((await verifyPc(S().yumaPc, pcPatchOf(p.pc))).length) await writePc(S().yumaPc, p.pc); // 前の回のブレインの書き戻し（要約等）がある時だけ写し直す
       else writeCount.pcSkip++;
+      await applyPrefMapSeed(S().yumaPc, p.pc ?? null, String(p.at ?? "")); // 2026-12-09 作業員C: 地図の種（旗 off は前の回の残りを外すだけ）
       // 2026-11-21 作業員H（統括役の OK・回が独立していなかった）: 借りた会話の brain_strategy（【前回の全体分析】）と conversation_direction は試験が戻しておらず、
       //   前の回（前の問題の別の会話のことも）のブレインが書いた値を次の回が読んでいた（録音の比べ: 同じ問題の回で要求の頭から 4〜8% の所が違い、
       //   後ろが毎回キャッシュに当たらない・q332 は回ごとに別の戦略の文）。問題の写しにこの2つの値は無い＝回の始めに空に戻し、どの回も同じ所から始める。
@@ -2097,6 +2155,8 @@ async function main() {
           line_message_id: m.lm ? newLm(m.lm) : `${PREFIX}${randomUUID()}`, created_at: times[from + k],
           ...(m.q ? { quoted_message_id: newLm(m.q) } : {}),
           ...(m.img && m.s === "staff" ? { image_url: m.img } : {}),
+          // 2026-12-20 作業員W1（統括役の頼み）: お客様の画像の通の種類を載せる（初回の画像の分かれ widenFirstContactPickup 等が試験でも読める）。既定 off＝今までの入力のまま・EXAM_IMAGE_TYPE=on で載せる
+          ...(m.it && m.s === "customer" && (process.env.EXAM_IMAGE_TYPE ?? "").trim().toLowerCase() === "on" ? { image_type: m.it } : {}),
         }))).select("id");
         if (ins.error) throw new Error(ins.error.message);
         S().own = [...S().own, ...((ins.data ?? []) as Array<{ id: string }>).map((r) => r.id)];
@@ -2171,6 +2231,7 @@ async function main() {
       mark("brain"); // 通の写し＋ブレイン（2層なら両方）＋その間の決まった待ち
       if (!meta) throw new Error("ブレインが null");
       row.brain = planOf(meta);
+      if (S().seedN && row.brain) { const b = row.brain as Record<string, unknown>; b.material_marks = { ...((b.material_marks as Record<string, number> | null) ?? {}), pref_map_seed: S().seedN! }; } // 2026-12-09 作業員C: 地図の種を入れた番の印
       // 2026-11-21 作業員H（当たる問題だけ積む・2段目の記録の口）: 連携の地図の行のうち、この回の meta で材料が埋まった行の id（LLM なし）
       row.filled = filledRowsOf(meta);
       row.trace = { ...(row.trace ?? {}), zc: (meta.llm_raw as { zc?: unknown } | undefined)?.zc ?? null, ...Object.fromEntries(TRACE_KEYS.filter((k) => meta![k] !== undefined && meta![k] !== null).map((k) => [k, meta![k]])) };
@@ -2241,6 +2302,7 @@ async function main() {
             hasViewed: false, activeTaskTypes: [], hasStaffReplied: staffEngaged,
             recentMessages: [...p.context.slice(-25).map((m, k, arr) => ({ sender: m.s, text: texts[p.context.length - arr.length + k], createdAt: times[times.length - arr.length + k], isAix: !!m.aix })), ...afterAixRecent],
             ...(afterAixHint ? { replyHint: afterAixHint } : {}),
+            ...(replyHintFor(p.id) ? { replyHint: replyHintFor(p.id) } : {}), // 2026-12-10 作業員C: --reply-hint-file（✨ の固定のヒント）
             brainMetaDirect: { meta, customerName: "YUMA", conversationDirection: (meta.conversation_direction as Record<string, unknown> | undefined) ?? null, brainAnalyzedAt: new Date().toISOString() },
             shadowNoWrite: true, testSceneMaterials: "on", testExcludeReplyText: p.staffText ?? "", examWriterMarksKey: wmKey,
             // 2026-10-15 監査の残り #7: --auto-hint で本番の bg-async と同じ自動の手がかり（replyHint＋replyHintAuto）を渡す（REPLY_HINT_BRAIN=off で旧の上書き）

@@ -14,6 +14,7 @@
 // 使い方（brain-core の search-result-choice の直前）: 物件の AIX を選んだ番で exhausted なら主を AIX【全力サポート】に、
 //   物件の AIX は2つ目に残す（スタッフが新着を見つけた時のため。竹内さんに Q-A で確認）。
 // 戻す: SEARCH_EXHAUSTED_ZENRYOKU=off（今の2択のまま）
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 
 export type ExMsg = { sender: string; text: string | null | undefined; createdAt: string; isAix?: boolean | null; aixType?: string | null };
 
@@ -144,7 +145,7 @@ export function areaAllExhaustUpgrade<T extends { exhausted: boolean; strength?:
  *  10/13 試験（出し切り7問・DeepSeek）: 下げると道 7/7→5/7・合格 1→0（q003 が悪化・q002 q006 は2段の約束に）＝試験の正解（竹内さんの実送信）は送付だけの印の後でも全力サポート。
  *  本番4日の 43番ではスタッフが物件の AIX を送った番が多い（21/42）＝食い違う。材料を強くしてから on にする（入れない判断・報告に書いた） */
 export function weakExhaustDemoted(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BRAIN_DEMOTE_SEARCH_EXHAUSTED ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("BRAIN_DEMOTE_SEARCH_EXHAUSTED", env);
 }
 
 /** ブレインに渡す材料の1行（LLM の前）。印が無ければ空 */

@@ -22,7 +22,7 @@ ok("route=aix の AIX が違うボタン（内覧調整）→ 今まで通り", 
 ok("ピッカー付きの鍵（acknowledge_check/条件）も同じボタンとして読む", brainChoseAixForQuestion({ finalAix: "acknowledge_check", contract: { asks: [{ route: "aix", aix: "acknowledge_check/mgmt_equipment" }] } }));
 {
   const bc = readFileSync("app/lib/brain-core.ts", "utf8");
-  ok("配線: brain-core が check_question の2段を外して AIX のまま（スイッチの時だけ）", /checkQuestionKeepAixOn\(\) && brainChoseAixForQuestion\(/.test(bc) && /check_question\)\/keep_aix/.test(bc));
+  ok("配線: brain-core が check_question の2段を外して AIX のまま（スイッチの時だけ）", /\(\{ finalAix, twoStage, decisionSource \} = \(await import\("@\/app\/lib\/check-question-brain-first"\)\)\.checkQuestionKeepStep\(/.test(bc)); // 2026-12-09 作業員F: 判定は checkQuestionKeepSrc・brain-core は checkQuestionKeepStep の1文へ移した（keep_aix はその中で先に効く・BRAIN_DEMOTE_CHECK_PROMISE）
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;

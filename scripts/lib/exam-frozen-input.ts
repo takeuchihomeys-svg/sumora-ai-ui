@@ -96,6 +96,31 @@ export function keyedKey(url: string, method: string, body: string, excludeIds: 
   }
   return snapshotKey(hide(url), method, hide(body));
 }
+/**
+ * 2026-12-09 作業員L2代目（統括役 13:12 ②・movein-p1 で q097・q150 の match_conductor_focus が12回控えられず）:
+ *   上の問題 id の鍵は body を伏せない＝p_exclude_pc（借りたレーンの条件の行 id）が鍵に入り、同じ問題でもレーンごとに別の鍵になっていた
+ *   （probe は q097 を YUMA4・本番の前は YUMA2 で解く→probe の後の解き直しで書いた控えに当たらない。手元で控えの名前を逆算して確かめた: q097 は YUMA2/YUMA4 の2つ・q150 は 3つ）。
+ *   EXAM_KEYED_LANE_FREE=on（既定 off）: 問題の鍵でも伏せる（レーンに依らない鍵）。今までの控え（レーンごとの鍵）は候補の後ろに並べて読む（作り直さない）
+ */
+export function keyedLaneFreeOn(env: Record<string, string | undefined> = process.env): boolean {
+  return (env.EXAM_KEYED_LANE_FREE ?? "").trim().toLowerCase() === "on";
+}
+/** 読む鍵の候補（純関数）: [レーンに依らない鍵, 今のレーンの鍵, 他のレーンの鍵…]。頼みのファイル名は先頭（問題が無い時は今まで通りの1つ） */
+export function keyedKeyCandidates(url: string, method: string, body: string, excludeIds: readonly string[], hint?: string | null): string[] {
+  const legacy = keyedKey(url, method, body, excludeIds, hint);
+  if (!hint) return [legacy];
+  let b: Record<string, unknown> | null = null;
+  try { b = JSON.parse(body) as Record<string, unknown>; } catch { return [legacy]; }
+  if (!b || typeof b !== "object" || !("query_embedding" in b)) return [legacy];
+  const ids = excludeIds.filter(Boolean);
+  const hide = (s: string) => ids.reduce((t, id) => t.split(id).join("<x>"), s);
+  const { query_embedding: _e, p_before: _p, ...rest } = b; void _e; void _p;
+  const hiddenBody = hide(JSON.stringify({ problem: hint, ...rest }));
+  const free = snapshotKey(hide(url), method, hiddenBody);
+  const out = [free, legacy];
+  if (hiddenBody.includes("<x>")) for (const id of ids) out.push(snapshotKey(hide(url), method, hiddenBody.split("<x>").join(id)));
+  return [...new Set(out)];
+}
 /** 控えに残す欄だけにする（純関数）。分からない形は空の配列（本文を残さない側に倒す） */
 /**
  * situations: 2026-11-07 統括役の決め（作業員4・KB e786394e）: 一番近い番だけ、要約（situation の「お客様:」の部分・伏せた60字）を残してよい。
@@ -191,9 +216,11 @@ export function installDbSnapshot(opts: { dir: string; excludeIds: () => string[
       const pturn = opts.problemTurn?.() ?? null;
       const kbody = leakSafeKeyedBody(keyed, body, pturn);
       const kday = (process.env.EXAM_DB_SNAPSHOT_DAY ?? "").trim() || snapshotDay(now());
-      const kkey = keyedKey(url, method, kbody, opts.excludeIds(), opts.keyHint?.() ?? null);
-      const kfile = join(opts.dir, kday, `k-${kkey}.json`);
-      if (existsSync(kfile)) {
+      const kcands = keyedLaneFreeOn() ? keyedKeyCandidates(url, method, kbody, opts.excludeIds(), opts.keyHint?.() ?? null) : [keyedKey(url, method, kbody, opts.excludeIds(), opts.keyHint?.() ?? null)];
+      const kkey = kcands[0];
+      for (const kk of kcands) {
+        const kfile = join(opts.dir, kday, `k-${kk}.json`);
+        if (!existsSync(kfile)) continue;
         try { const s = JSON.parse(readFileSync(kfile, "utf8")) as Snap; stats.hit++; const h = new Headers(); h.set("content-type", s.contentType ?? "application/json"); return new Response(s.body, { status: 200, headers: h }); } catch { /* 読み直す */ }
       }
       try {

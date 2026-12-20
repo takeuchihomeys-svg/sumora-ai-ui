@@ -6,10 +6,11 @@
 // 置き方: 事実の欄として道の前に置く（候補・選んだ読み・根拠の事実だけ）。次の一手・押す・誘導の言葉は入れない（q406・q057・q065・q022 の教訓）。
 //   our-send-uptake（こちらの送信の部分ごとの受け取られ方・BRAIN_OUR_SEND_UPTAKE）と同じ段に並べる。
 // スイッチ: BRAIN_READ_CANDIDATES（既定 off＝プロンプトも結果も1文字も変わらない）。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）
 
 type Env = Record<string, string | undefined>;
 export function readCandidatesOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.BRAIN_READ_CANDIDATES ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("BRAIN_READ_CANDIDATES", env);
 }
 
 export const READ_CANDIDATE_TURNS = ["ack_only", "brought_property", "first_contact", "short_unclear", "none"] as const;
@@ -50,6 +51,7 @@ export function readCandidatesDigest(r: ReadCandidates | null | undefined): stri
 export type ReadCandidatesMode = "off" | "shadow" | "on";
 export function readCandidatesMode(env: Env = typeof process !== "undefined" ? process.env : {}): ReadCandidatesMode {
   const v = String(env.BRAIN_READ_CANDIDATES ?? "").trim().toLowerCase();
+  if (v !== "shadow" && stagedOnGlobal("BRAIN_READ_CANDIDATES", env)) return "on"; // env の =shadow は今と同じく shadow を先に
   return v === "on" ? "on" : v === "shadow" ? "shadow" : "off";
 }
 /** 確かめる事実の取り先: こちらの直前の送信のどの部分か／送った物件の点／開いている約束／会社の事実 */

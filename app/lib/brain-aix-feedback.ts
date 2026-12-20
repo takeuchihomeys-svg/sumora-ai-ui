@@ -8,6 +8,9 @@
 import { AVAILABILITY_EXPLICIT_RE, AVAILABILITY_URL_RE, detectAixSceneEvidence, isPropertyCandidateImage, type AixSceneEvidence } from "./aix-scene-evidence";
 import { availabilityFirstKind, availabilityKind, detectPropertyCheckPattern, propertyCheckKindFor, type PropertyCheckKind } from "./aix-taxonomy";
 import { allVacancyWordsAreSlots } from "./scene-patterns";
+import { moveInAboutPromptNote } from "./aix-movein-about";
+import { firstContactWindowCloses } from "./first-contact-followup";
+import { roomPhotoMaterialLine } from "./override-demote"; // 2026-12-16 作業員W1（KB d4d7b2cf・BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO 既定 off＝空）
 
 /** 対にする窓（次の判断が来なければ24時間まで） */
 export const PAIR_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -108,7 +111,9 @@ export function pairBrainDecisions(
     const ps = pressByConv.get(conv) ?? [];
     decs.forEach((d, i) => {
       const start = ms(d.created_at);
-      const next = decs[i + 1] ? ms(decs[i + 1].created_at) : Infinity;
+      // 2026-12-16 作業員W4（BRAIN_EVAL_FIRST_CONTACT_SPAN・既定 off）: 初回ガードの行は AIX の提案が無い判断（返信の後の約束待ち等）では窓を閉じない
+      const nextDec = decs.slice(i + 1).find((n) => firstContactWindowCloses(d.decision_source, n));
+      const next = nextDec ? ms(nextDec.created_at) : Infinity;
       const end = Math.min(next, start + PAIR_WINDOW_MS);
       const press = ps.find((p) => { const t = ms(p.created_at); return t >= start && t < end; }) ?? null;
       const windowClosed = end <= nowMs;
@@ -379,7 +384,8 @@ export function buildSceneEvidencePromptText(
     const cp = e.checkPattern ? `（check_pattern 候補: ${e.checkPattern}）` : "";
     const by = e.propertySpecifiedBy === "context" ? "／物件を特定した根拠: 直前にこちらが送った1件の物件（見積書・確認結果）についての質問"
       : e.propertySpecifiedBy ? `／物件を特定した根拠: ${e.propertySpecifiedBy}` : "";
-    lines.push(`\n【今回の顧客発言の場面（決定論の証拠。AIX を決めるのはあなた）】${SCENE_LABEL[e.scene] ?? e.scene}／候補の AIX: ${e.candidateAction}${cp}${by}`);
+    lines.push(`\n【今回の顧客発言の場面（決定論の証拠。AIX を決めるのはあなた）】${SCENE_LABEL[e.scene] ?? e.scene}／候補の AIX: ${e.candidateAction}${cp}${by}${moveInAboutPromptNote(e.checkPattern)}`); // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off＝空）
+    if (e.reasonCode === "room_photo_request") { const rp = roomPhotoMaterialLine(); if (rp) lines.push(rp); } // 室内写真の決め打ちを下げる時の材料（同じスイッチ）
     const sc = feedback.find((f) => f.kind === "scene_staff" && f.scene === e.scene);
     if (sc && sc.alt_top.length > 0) {
       lines.push(`【この場面でスタッフが実際に押した AIX の実績（事実・直近${sc.n}件）】${altTopOrdered(sc.alt_top, ordered).map((a) => `${a.aix} ${a.n}件`).join("・")}`);

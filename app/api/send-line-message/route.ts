@@ -337,7 +337,8 @@ export async function POST(req: NextRequest) {
     after(async () => {
       try {
         const { recordStaffTextFacts } = await import("@/app/lib/sent-facts");
-        await recordStaffTextFacts({ conversationId: conversation_id, text: message, sentAt: sentAtIsoForFacts, lineMessageId: sentMessageIds[0] ?? null });
+        // 2026-12-10 作業員C（#976・LEDGER_AWAIT_CUSTOMER_PROMISE を yuma で確かめる）: 会話の入れ物の中で記録する（入れ物の外では段の yuma・pct が効かない）
+        await (await import("@/app/lib/staged-conv-server")).withConversationStage(conversation_id, () => recordStaffTextFacts({ conversationId: conversation_id, text: message, sentAt: sentAtIsoForFacts, lineMessageId: sentMessageIds[0] ?? null }));
       } catch (e) {
         console.warn("[send-line-message] sent_facts record failed:", e instanceof Error ? e.message : e);
       }

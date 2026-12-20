@@ -7,7 +7,10 @@ import { createClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
 import { sanitizeJsonForDb } from "@/app/lib/db-json-sanitize";
 import { maskPII, maskHonorificNames, maskPIIForAlt } from "@/app/lib/pii-mask";
-import { resolveScopeForBundle, normalizeBrainScope } from "@/app/lib/condition-change-scope";
+import { resolveScopeForBundle, normalizeBrainScope, petCondPart, petSearchValue, condNgFloorParts, searchCondExtraLines, condOriginalSuffix } from "@/app/lib/condition-change-scope";
+// 2026-12-09 作業員E ④（竹内さんの決定 12/09 f77f229c・BRAIN_COND_SCOPE_FIRST 既定 off）: 条件の言い直しの範囲はブレインが決める・文の語は材料の1行
+import { prefMapMoveInCallLine, prefMapAreaUnreadCallLine } from "@/app/lib/pref-map-move-in-brain"; // 2026-12-09 作業員E ⑧⑨（PREF_MAP_MOVE_IN・PREF_MAP_AREA_UNREAD 既定 off）
+import { condScopeBrainFirstOn, condScopeMaterialLine, condScopeCallField, condScopeItemsOf, condScopeDisagreeEvidence, type CondScopeItem } from "@/app/lib/cond-scope-brain";
 import { brainCacheOrderOn, withSceneBlock } from "@/app/lib/brain-cache-order";
 import { buildSentProps, buildSentPropsText, sentImageFactsOn, sentPropsFullOn, sentPropsFullMode, SENT_PROPS_FULL_LIMIT, SENT_PROPS_DETAIL_N, sentSheetVacancyOn, attachSheetVacancy, attachBundles, attachEstimates, estimatesFromRecords } from "@/app/lib/sent-props-text";
 import { refResolveOn, refResolveModeOf, resolveRefs, refResolveLine, refResolveDigest, refHandoffReasons, portalIdOf, type RefResolve, type RefBrought, type RefHandoffReason } from "@/app/lib/ref-resolve";
@@ -28,6 +31,7 @@ import { closedThanksNoReplyOn, layoutAskTemporaryOn, farOtherFirstOn, ackPositi
 import { recheckMaterialLine, recheckMode, recheckLimit, pickRecheck, recheckSig, recheckDigest, type BrainRecheck } from "@/app/lib/brain-recheck";
 import { priorityStepOn, priorityRetrievalOn, BRAIN_PRIORITY_RULES, BRAIN_PRIORITIES_FIELD, normalizePriorities, ensureAsksCovered, reconcilePrioritiesWithAix, priorityRecord, renderPulledBlock, type PriorityStepRecord } from "@/app/lib/brain-priority";
 import { logWatchMaterial, noteWatchMaterials } from "@/app/lib/line-watch-materials-server";
+import { noteTimeMapTurn } from "@/app/lib/time-map-record-server"; // 2026-12-09 作業員C（#808・TIME_MAP_RECORD）
 import { brainMaterialSelfReportOn, MATERIAL_SELF_REPORT_INSTRUCTION, normalizeMaterialMissing } from "@/app/lib/brain-material-self-report";
 import { withRelativeDatesRule, relativeDatesBrainNoteFor } from "@/app/lib/relative-dates"; // 2026-10-23 日付の距離（BRAIN_RELATIVE_DATES・既定 off）
 import { isTimeoutError } from "@/app/lib/line-watch-materials";
@@ -41,7 +45,7 @@ import { sanitizeAfterAixTemplate } from "@/app/lib/post-aix-template-rec";
 import { currentPropertyExists, refineCurrentProperty, currentPropertiesOf } from "@/app/lib/current-property-gate";
 // 2026-10-13 竹内さん（ブレインの使い残し 4）: 決定論の上書きを「ブレインへの材料＋食い違いのログ」に下げる（家族ごとに戻す環境変数）
 import { ackFormBrainEnabled, ackFormFacts, ackFormMaterialLine, ackPickupAixPathGiven, ackFormCountWithAixOn } from "@/app/lib/repeat-brain-align";
-import { markCoreWins, applyOverride, addDemoted, compactDemoted, overrideDemoted, pickupReadyMaterialLine, brainContractSaysDirectPropertyAix, brainContractPromisesPickup, brainContractRejectsPromise, twoStageSourceDemotable, rawContractRouteDigest, closedAckMaterialLine, viewingDayAckMaterialLine, pickupPromiseOpen, directPropertyNeedsPromise, staffPromiseMaterialLine, samePromiseFamily, isPromiseNudge, type DemotedOverride } from "@/app/lib/override-demote";
+import { markCoreWins, applyOverride, customerWillSendOverrides, markDemotedFamilies, addDemoted, compactDemoted, overrideDemoted, pickupReadyMaterialLine, brainContractSaysDirectPropertyAix, brainContractPromisesPickup, brainContractRejectsPromise, twoStageSourceDemotable, rawContractRouteDigest, closedAckMaterialLine, viewingDayAckMaterialLine, pickupPromiseOpen, directPropertyNeedsPromise, staffPromiseMaterialLine, samePromiseFamily, isPromiseNudge, type DemotedOverride } from "@/app/lib/override-demote";
 import {
   AIX_STAFF_NOTES,
   AIX_BUTTON_LABELS,
@@ -59,6 +63,7 @@ import { loadCacheWarmDecision, saveConvWarmPrefix } from "@/app/lib/cache-warm-
 import { decideNightDeferNow, type BrainOrigin } from "@/app/lib/brain-night-defer";
 export type { BrainOrigin };
 import { isPostApplyStatus, willRouteAlt, brainDsPartsOn } from "@/app/lib/llm-alt-provider";
+import { areaPlanForBrain } from "@/app/lib/area-plan-line"; // 2026-12-08 作業員D（エリアの1行・AREA_PLAN_LINE）
 import { loadDeepseekCutoff, cutoffMarkOf, formatCutoffMark, loadPostApplyFacts, parallelSecondActive, applicationLineDocsOnlyOn, resolvePostApply } from "@/app/lib/post-apply";
 import { buildSendReplyTimingNote } from "@/app/lib/send-reply-timing";
 import { buildAixSceneNote } from "@/app/lib/aix-scene-stats";
@@ -69,7 +74,7 @@ import { loadKnownCustomerNames, loadKnownCallNames, loadPartyAliases, loadAltNa
 import { isConditionFormMessage, FORM_LABEL_RE, CUSTOMER_ESTIMATE_INTENT_RE } from "@/app/lib/line-reply-prompts";
 import { resolveStaffPromiseAix, linkPromiseNewArrivalRecEnabled, newArrivalPickByBrain, NEW_ARRIVAL_PROMISE_MATERIAL_LINE } from "@/app/lib/aix-task-link";
 import { vacateMoveInEstimateEnabled } from "@/app/lib/vacate-move-in-estimate";
-import { brainCheckPatternEnabled, brainCheckPatternSchemaField, resolveCheckKindWithBrain } from "@/app/lib/brain-check-pattern";
+import { brainCheckPatternEnabled, brainCheckPatternSchemaField, resolveCheckKindWithBrain, docFactAixOn } from "@/app/lib/brain-check-pattern";
 import { reactionOnlyAfterMgmtPending } from "@/app/lib/staff-only-aix-1020";
 import { routeFix1020, broughtTypedText, contractAixWhenTopEmpty, contractPromiseIsCheck, viewingCheckAlsoVacancy, concernRepickupTarget, concernRepickupAnswer, lastStaffReportedResult, checkAfterResultTurnOk } from "@/app/lib/brain-route-fix-1020";
 import { viewingCheckFirst, VIEWING_CHECK_PROMISE_RE, viewingRoomVacating, threadRoomCheckForTurn, otherRoomSentAfterMoveOut, vacancyDateFromMaterial, vacatingViewingAnswer, type ThreadRoomCheck } from "@/app/lib/viewing-check-first";
@@ -77,7 +82,7 @@ import { propertyThreadEnabled } from "@/app/lib/property-thread";
 import { isAckOnlyTurn, isAckOnlyForTwoStage } from "@/app/lib/ack-topic-scope";
 import { brainSceneMaterialsEnabled, sceneActionRules, keepBrainMaterial } from "@/app/lib/brain-scene";
 // 10巡目（10/08 竹内「AIXのボタンの種類・ピッカーの種類を分かっていたら簡単に完全にすることできる」）: AIX の全ボタン×主のピッカーの一覧と判断の順番を場面で絞って渡す（BRAIN_AIX_CATALOG=off で外す）
-import { catalogBlockForBrain, isSceneUncertain } from "@/app/lib/aix-catalog";
+import { isSceneUncertain } from "@/app/lib/aix-catalog"; import { catalogBlockWithPickerMap } from "@/app/lib/aix-picker-map-brain"; // 2026-12-11 作業員G: 一覧＋子のピッカーの1行（BRAIN_AIX_PICKER_MAP・既定 off は catalogBlockForBrain と同じ）
 import { resolveReplyScene, type ReplyScene } from "@/app/lib/reply-scene";
 import { checkOrderMode } from "@/app/lib/check-order";
 import { conductorBriefMode } from "@/app/lib/conductor-brief";
@@ -102,8 +107,9 @@ import { rentIncludedOnlyTurn } from "@/app/lib/rent-included-question";
 import { costQuestionNotEstimate } from "@/app/lib/cost-question-kind";
 import { pickupConditionsReady } from "@/app/lib/hearing-form";
 import { staffHandMaterialOn, staffHandLine } from "@/app/lib/staff-hand-material";
+import { checkTagDigest } from "@/app/lib/check-tag";
 import { tiersKeepPropertyAix } from "@/app/lib/brain-pickup-tiers";
-import { firstContactPickupAreaAsk, firstContactTwoStageAreaAsk } from "@/app/lib/first-contact-area-wire";
+import { firstContactPickupAreaAsk, firstContactTwoStageAreaAsk, firstContactSnsDetailCheck, firstContactSnsDetailTwoStage } from "@/app/lib/first-contact-area-wire";
 import { buildCheckResultsText } from "@/app/lib/task-result-from-aix";
 import { checkResultState, checkResultStateOn, checkResultStateText } from "@/app/lib/check-result-state";
 import { guarantorDocsOn, guarantorDocsAsked, guarantorDocsLine, type GuarantorDocRow } from "@/app/lib/guarantor-docs-line";
@@ -111,7 +117,7 @@ import { brainAixFollowsContractOn, alignAixToContract, replyPlanAfterFollow, ty
 import { askPartsSplitOn, partsAllNow, type AskPart } from "@/app/lib/ask-parts";
 import { sendSequenceOn, sanitizeSendSequence, replyCountOf, SEND_SEQUENCE_FIELD, hearingSendSequence, writerReplyCountOf } from "@/app/lib/send-sequence";
 import { checkQuestionBrainFirstOn, checkQuestionBrainRoute } from "@/app/lib/check-question-brain-first";
-import { resolveTwoStageOrDirect, firstContactReadyPickupTwoStage, screeningNoRewriteEnabled, sentReactionNoRewriteEnabled, answerableDirectEnabled, twoStageOtherQuestions, type TwoStageVerdict, freshPickupReady, broughtPropertyAsk, broughtPropertyCount, broughtTitleOnly, firstContactCheckTwoStage, conditionChangedThisTurn } from "@/app/lib/two-stage";
+import { resolveTwoStageOrDirect, firstContactReadyPickupTwoStage, screeningNoRewriteEnabled, sentReactionNoRewriteEnabled, answerableDirectEnabled, twoStageOtherQuestions, type TwoStageVerdict, freshPickupReady, broughtPropertyAsk, broughtEstimateMaterialLine, broughtPropertyCount, broughtTitleOnly, firstContactCheckTwoStage, conditionChangedThisTurn } from "@/app/lib/two-stage";
 import { appealTimingEnabled, resolveAppealFromConversation, buildAppealBrainText, withAppealDirection } from "@/app/lib/appeal-timing";
 import { holdSoftNextMaterial, rule8HoldNote, rule8HoldDirectionSuffix } from "@/app/lib/hold-soft-next";
 import { lastPropertyMoveAllUnavailable } from "@/app/lib/unavailable-ack";
@@ -154,6 +160,13 @@ import { substateBrainTextIfEnabled, SUBSTATE_SKIP_MOVE_IN_RE, substateAlsoHit }
 import { turnAimsOn, normalizeTurnAims, BRAIN_TURN_AIMS_RULES, BRAIN_TURN_AIMS_FIELD } from "@/app/lib/brain-turn-aims";
 // 2026-11-12 作業員16（案1・KB P1 d030d496）: 今の番と後の番を分ける欄を JSON の最初に（BRAIN_NOW_LATER_FIRST=on の時だけ・既定 off）
 import { latentFiveOn, LATENT_FIVE_FIELD, LATENT_FIVE_RULES, normalizeLatentFive, type LatentFive } from "@/app/lib/latent-five";
+// 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・SEARCH_MODE_BRAIN 既定 off）: 材料の1行・出力の欄・受け取り。分かれ道は search-mode-brain の中（制御の余白）
+import { sentScopeEquipmentMaterial } from "@/app/lib/sent-scope-equipment-question"; import { moveInAboutMarks } from "@/app/lib/aix-movein-about"; // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX 既定 off）
+import { generalMoveInFrom, generalMoveInMaterial } from "@/app/lib/general-movein-question"; // 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off）
+import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns, searchModeCallField, SEARCH_MODE_FIELD } from "@/app/lib/search-mode-brain";
+import { withAixMissingCue, aixMissingRawOf } from "@/app/lib/aix-missing-brain"; // 2026-12-09 作業員D（AIX_MISSING_BRAIN 既定 off）
+// 2026-12-09 作業員C（竹内さんの決定 12/09・KB f77f229c・PREF_MAP_BRAIN 既定 off）: こだわりの地図の材料・出力の欄・受け取り。分かれ道は pref-map-brain の中
+import { prefMapCondSuffix, prefMapRawOf, prefMapExtraColumns } from "@/app/lib/pref-map-brain"; import { commuteModeExtraColumns, commuteCondLine, commuteBrainField } from "@/app/lib/commute-mode-brain"; // 2026-12-11 作業員C（commute_mode・AREA_MODE_DIST・同じ行に）
 import { latentRowCandidate, latentSubkindsOn } from "@/app/lib/latent-subkinds";
 import { readCandidatesOn, readCandidatesMode, READ_CANDIDATES_FIELD, READ_CANDIDATES_RULES, READ_CANDIDATES_FIELD_SHADOW, READ_CANDIDATES_RULES_SHADOW, normalizeReadCandidates, normalizeReadCandidatesFull, readingHandoff, readCandidatesDigest, chosenReading, type ReadCandidates, type ReadCandidatesFull } from "@/app/lib/brain-read-candidates";
 import { ourSendUptakeOn, OUR_SEND_UPTAKE_FIELD, OUR_SEND_UPTAKE_RULES, normalizeOurSendUptake, ourSendUptakeDigest, type OurSendUptakeRow } from "@/app/lib/our-send-uptake";
@@ -194,7 +207,7 @@ import { trackPromises, buildPromiseBrainNote } from "@/app/lib/promise-tracker"
 import { customerSceneOf } from "@/app/lib/sent-shape";
 import { isShortAckOnly as isShortAckReply } from "@/app/lib/previous-send-note";
 // 2026-09-20 竹内「ここなら申込になりそうなお客さんだと分析して、そこから申込の流れにいく形」
-import { detectApplyReadiness, buildApplyReadinessBrainNote, applyReadinessWideOn, applyReadinessMessages, APPLY_WINDOW_DAYS } from "@/app/lib/apply-readiness";
+import { detectApplyReadiness, buildApplyReadinessBrainNote, applyLevelLogField, applyReadinessWideOn, applyReadinessMessages, APPLY_WINDOW_DAYS } from "@/app/lib/apply-readiness";
 import { loadRecordedFacts } from "@/app/lib/sent-facts";
 // 2026-09-11 データ衛生: 正解例として使えるかの唯一の判定（生成失敗文・テスト送信を除外）
 // 2026-09-20 竹内: isCustomerFacingExample — 管理会社・オーナー宛ての文（AIX【確認します】の出力）をブレインの材料にしない
@@ -220,7 +233,7 @@ import { resolveClosedAck } from "@/app/lib/closed-ack";
 // 2026-09-16 竹内（YUYA 事例）: 内覧当日の送り出しの後のお礼は返信しない（次は内覧後の挨拶）
 import { resolveViewingDayAck } from "@/app/lib/viewing-day";
 // 10巡目（10/08 竹内さん）: 御見積書の後の「更に安く」＝AIX【確認します→代表確認】／確定した内覧の当日は AIX【内覧挨拶→内覧前】／同じ日の同じ件の2通目は AIX を直接
-import { furtherDiscountDaihyo, FURTHER_DISCOUNT_SOURCE, negotiationPromisePending, NEGOTIATION_PROMISE_SOURCE } from "@/app/lib/further-discount";
+import { furtherDiscountDaihyo, discountThanksOnly, FURTHER_DISCOUNT_SOURCE, negotiationPromisePending, NEGOTIATION_PROMISE_SOURCE } from "@/app/lib/further-discount";
 import { viewingDayGreetingDue, VIEWING_DAY_GREETING_SOURCE } from "@/app/lib/viewing-day-greeting";
 import { staffTalkedToday, greetingOncePerDayEnabled } from "@/app/lib/daily-greeting";
 import { promiseKindsToday, pickupDirectionWithBrainAsk } from "@/app/lib/two-stage";
@@ -278,7 +291,8 @@ const decisionSourceUnlabeledOn = () => (process.env.DECISION_SOURCE_UNLABELED ?
 const BRAIN_MAIN_POINT_ON = mainPointOn();
 const BRAIN_THREE_LAYER_AFTER = threeLayerMode() === "after";
 const BRAIN_MAIN_POINT_AFTER = mainPointMode() === "after";
-const BRAIN_FLOW_SIGNALS_ON = flowSignalsOn();
+// 2026-12-07 作業員D: BRAIN_FLOW_SIGNALS は段階で読む＝読み込みの時の定数をやめ、番ごとに flowSignalsOn() で読む（会話ごとの段・答えは今と同じ）
+import { stagedOnGlobal } from "@/app/lib/staged-global";
 // 2026-11-03 統括の6つの型・① 番ごとに呼ぶ役の候補（conductor-handoff.ts・CONDUCTOR_HANDOFF=on・既定 off・記録だけ）
 const CONDUCTOR_HANDOFF_ON = conductorHandoffOn();
 // 2026-11-04 統括メタ（conductor-meta.ts・CONDUCTOR_META 既定 shadow＝記録だけ・本番の文と判断は変えない）
@@ -292,11 +306,11 @@ import {
 import { resolveInitialCostTight } from "@/app/lib/initial-cost-tight";
 import { customerPointsAtProperty } from "@/app/lib/cost-question-scope";
 // 2026-09-23 課題③: 真の初回の「最初の一手」（first_contact_pickup）の許可リスト（純関数）
-import { resolveFirstContactPickup, firstContactSuggestedAction, customerOffersToSendProperties, firstContactSelfSendReplyOn, type FirstContactPickup } from "@/app/lib/first-contact-pickup";
+import { resolveFirstContactPickup, hasPropertySiteUrl, firstContactSuggestedAction, customerOffersToSendProperties, firstContactSelfSendReplyOn, type FirstContactPickup } from "@/app/lib/first-contact-pickup";
 // 2026-09-27 竹内: テスト用の会話（YUMA）は学習に入れない（一覧は test-conversations.ts の1か所）
 import { isTestConversation } from "@/app/lib/test-conversations";
 // 2026-09-27 竹内: 主のお部屋（こちらが送ったお部屋）への見積もりの依頼は 見積書送る
-import { resolveFocusedEstimateRequest } from "@/app/lib/focused-estimate-request";
+import { resolveFocusedEstimateRequest, focusRoomForEstimateAsk } from "@/app/lib/focused-estimate-request";
 import { isSimulatedCustomerTurn } from "@/app/lib/customer-sim-guard";
 // 2026-09-27 竹内「重い順から治す」①: 語のルール（信号5.5・8）はブレインの「AIX なし」を上書きしない・意味の無い語は外す（穴:G5）
 import { isExplicitNoAix, isMeaninglessRuleKeyword, humanKeywordRuleHit, summedKeywordRuleHit, adoptSignalAixOverBrainNull } from "@/app/lib/brain-keyword-rules";
@@ -326,12 +340,13 @@ import { materialTurnMustOn, WIDE_LIMIT, turnMustKeys, selectNewestWithMust, row
 import { materialGapLedgerMode, materialGapsDigest, materialGapBooksMode, materialBooksDigest } from "@/app/lib/material-gap-ledger"; // 2026-11-12 作業員1: 材料の抜けの台帳
 import { brainMsgWindow, brainMsgWindowUnitsOn, trimByUnits, collapseAixImageBursts } from "@/app/lib/brain-msg-window"; // 2026-10-08 ブレインの窓 15→20通
 // 2026-10-08 竹内さん「入居の時期が先→理想の流れを伝えて連絡の日を約束」（決定論・純関数）
-import { farMoveInDirection, ymdStr as ymdStrOf, HOLD_PERIOD_LABEL, resolveConditionMoveIn } from "@/app/lib/contact-promise";
+import { farMoveInDirection, ymdStr as ymdStrOf, HOLD_PERIOD_LABEL, resolveConditionMoveIn, moveInEarlyOk } from "@/app/lib/contact-promise";
 import { timeFactsEnabled, computeTimeFacts, timeFactsLine } from "@/app/lib/time-facts";
 import { promiseDeadlineWordsEnabled, promiseDeadlineWordsLine } from "@/app/lib/promise-deadline-words"; // 2026-11-12 作業員19（PROMISE_DEADLINE_WORDS・既定 off） // 2026-11-12 作業員19（TIME_FACTS・既定 off）
 import { brainOpenerMetaEnabled, normalizeBrainOpener } from "@/app/lib/opener-rates";
 import { brainFastSlowEnabled, brainSlowSecondEnabled, decideTurnDifficulty, fastDrops, fastEscapeReason, routeFingerprint, pickMajority, BRAIN_FAST_SLOW_VERSION, type FastSlowRecord } from "@/app/lib/brain-fast-slow"; // 2026-10-22 慣れた事は速く・難しい事はじっくり
 // 2026-10-09 竹内さん「ブレインの7択の気持ちは出さず mindset（お部屋探しに特化した12種＋不安の向き・迷いの中身・決め手の残り）に置き換える」。既定 on・CUSTOMER_MINDSET=off で旧
+import { routeEvidenceMarks } from "@/app/lib/interest-leaf";
 import { mindsetFreshOutputItem, emotionChoicesText, normalizeMindset, mindsetEmotionLabel, customerMindsetEnabled, type CustomerMindset } from "@/app/lib/customer-mindset";
 import { brainSevenOn, brainSevenOutputItem, normalizeBrainSeven, normalizeBrainLatent } from "@/app/lib/brain-seven-fields";
 import { materialClashMode, detectMaterialClash, materialClashDigest } from "@/app/lib/material-clash"; // 2026-11-15 作業員L（BRAIN_MATERIAL_CLASH・既定 off・記録だけ）
@@ -530,6 +545,8 @@ export type SuggestedAixMeta = {
   overdue_promises?: { n: number; kinds: string[]; fulfil: boolean };
   /** 2026-11-25 作業員L（#664 ④・OVERDUE_NOW_CLOCK=shadow）: 渡した数（最後の通の時刻で読んだ）と本当の今で読んだ数（記録だけ・digest の odn） */
   overdue_now?: { nTurn: number | null; nNow: number; gapH: number };
+  /** 2026-12-10 作業員F: 確認の札（記録だけ・check-tag.ts の checkTagDigest・digest.ck） */
+  check_tag?: ReturnType<typeof checkTagDigest>;
   /** 2026-11-15 作業員L: 今の状況の記録（統括役 OK の欄の案・まず時系列の段）。BRAIN_SITUATION_TIMELINE=on の時だけ */
   situation_now?: import("@/app/lib/situation-now").SituationNow | { timeline: { words: Array<{ word: string; said: string; from: string | null; to: string | null; label: string }>; viewings: Array<{ at: string; type: string; done: boolean }>; promises: Array<{ at: string; type: string }> } };
   /** 2026-11-03 3段（BRAIN_THREE_LAYER=on）→ digest.tl ／一番の要点（BRAIN_MAIN_POINT=on・key_topics の1つ・作業員6の ComposeIntent.main が受ける）→ digest.mp ／流れの合図（BRAIN_FLOW_SIGNALS=on）→ digest.fs */
@@ -584,6 +601,8 @@ export type SuggestedAixMeta = {
   condition_change_type?: "area_change" | "rent_change" | "layout_change" | "equip_add" | "condition_relax" | "pickup_request" | "multi" | null;  // 最新メッセージでの条件変更種別
   /** 2026-09-27 竹内「一時調整か、そもそもの条件の切り替えかをブレインが判断」: permanent＝登録の条件を直す／temporary＝その回だけ（search_override）。反映の経路は condition-change-scope.ts resolveConditionChangeScope で決める */
   condition_change_scope?: "permanent" | "temporary" | "none" | null;
+  /** 2026-12-09 作業員E ④: 言い直した項目（足す／入れ替える／外す／ゆるめる）。BRAIN_COND_SCOPE_FIRST の時だけ（off は undefined） */
+  condition_change_items?: CondScopeItem[] | null;
   hesitancy_pattern?: "thinking" | "callback" | "waiting" | "undecided" | "timeline" | null;  // 決断保留パターン
   future_timeline?: string | null;       // 顧客が示した決断・申込タイムライン（会話に実際に出た表現のみ・30字）
   /** 2026-10-08 入居の時期が先（contact-promise・決定論）: 連絡の日の約束をする返信の番。generate-reply が実際の LINE の型で下書きを書く */
@@ -613,6 +632,14 @@ export type SuggestedAixMeta = {
   read_handoff?: import("@/app/lib/brain-read-candidates").ReadingHandoff;
   /** 2026-11-13 作業員16: 潜在の5段（LATENT_FIVE=on の時だけ） */
   latent_five?: LatentFive;
+  /** 2026-12-08 作業員L 2代目: 検索の形のブレインの出力そのまま（SEARCH_MODE_BRAIN=on の時だけ・受け取りと保存は analyzeConversation の後で） */
+  search_mode_brain?: unknown;
+  aix_missing?: unknown;
+  /** 同: 受け取って保存した検索の形（search-mode-brain.recordBrainSearchMode） */
+  search_mode?: unknown;
+  /** 2026-12-09 作業員C: こだわりの地図のブレインの出力そのまま（PREF_MAP_BRAIN=on の時だけ）と、受け取った結果の数（pref-map-brain.recordBrainPrefMap） */
+  pref_map_brain?: unknown;
+  pref_map?: unknown;
   /** 同: 潜在の下の種類（latent-subkinds・使う事実の口つき・concern が空でも立つ候補） */
   latent_five_sub?: { id: string; top: string; factSource: string | null; phraseKind: string; from: string };
   /** 2026-11-15 作業員K: 潜在の下の種類の記録だけ（LATENT_SUBKINDS=on・LATENT_FIVE が off の時）。文の統括は読まない名前（latent_five_sub と分ける＝文と判断は変えない） */
@@ -692,7 +719,7 @@ export type SuggestedAixMeta = {
   rent_market?: { area: string | null; facts: string[]; sentences: string[]; budgetSentence?: string | null; ageTendency?: "old" | "new" | null };
   // 2026-09-23 竹内（あっぴ事例）: 未履行の物件ピックアップ宣言が残っている（今回の発言に AIX が要らなくても仕事は残っている）。
   //   aix-action-items.syncAixActionItem がこれを見て brain_no_aix の取り下げを止める（pending を維持する）
-  pending_pickup?: boolean;
+  pending_pickup?: boolean; /** 2026-12-18 作業員W1（AIX_ITEM_KEEP_PENDING_CHECK）: 行動台帳の確認の約束済み・未報告（申込以降は付けない）。要対応の【物件確認した】を閉じない材料 */ pending_check?: boolean;
   // 2026-09-23: 入口（返信の方向）から落とした していない約束（家賃交渉）。digest.drop に残す
   dropped_direction?: string | null;
   scene_evidence?: { scene: string; candidate: string; check_pattern: string | null; reason: string; property_by: string | null } | null;
@@ -1560,7 +1587,7 @@ ${PHASE_TEMPLATE_HINTS}
 【日付の厳守】closing_strategy・next_steps には会話に実際に出た物件名・日付のみ使用（推測日付の創作禁止）。
 
 回答形式（JSONのみ・説明文・コードブロック不要）:
-{${BRAIN_OUR_SEND_UPTAKE_ON ? OUR_SEND_UPTAKE_FIELD + ", " : ""}${BRAIN_READ_CANDIDATES_ON ? READ_CANDIDATES_FIELD + ", " : ""}${BRAIN_NOW_LATER_ON ? NOW_VS_LATER_FIELD + ", " : ""}"action": "スタッフが次にすべき具体的なアクション（20字以内）", "reason": "その理由（30字以内）", "aix": "上記能力マップのキー1つ。該当なし・物件送付直後等で顧客の反応待ちの場合は null（null は正当な出力であり、無理に何かを提案しない）。※但し書き（2026-09-23 あっぴ事例）: 直前のスタッフ送信に物件ピックアップの宣言（『出次第お送りします』『ピックアップしてお送りします』等）があり、その後まだ物件を送っていない場合は『反応待ち』ではない（ボールはこちら側）。${BRAIN_NOW_LATER_ON ? NOW_LATER_AIX_PROVISO : "この時は null にせず property_send を選ぶ"}${ackAfterPromiseReplyEnabled() ? "。ただしお客様の今の発言がお礼・了承だけ（「お願いします」「ありがとうございます」）の番は null にして返信（お礼に短く返す・約束を果たす AIX はその後・竹内さんの決定 10/14）" : ""}", ${brainCheckPatternSchemaField()}"closing_strategy": "この顧客が契約に至るための具体的な戦略を1〜2文で。必ず「〜させて頂きます」「〜する」の行動宣言形で書く（例: 「今日中にご希望条件の物件をピックアップしてお送りします」）。情報提供・受け身文体は禁止。※条件変更（condition_change_type非null）時は変更後の具体条件名（エリア・駅・家賃・設備等）を必ず明記し「その条件で全力ピックアップします」の行動宣言形にすること（「ご希望の条件」「ご希望のご条件」等の抽象表現は禁止）", "template_hint": "次に使うべきAIXテンプレートのラベルカテゴリ名を正確に入れる。必ず次のいずれかの文字列を使うこと（他の表現は禁止）: '物件ピックアップした'（property_send・複数件ピックアップ後）/ '1件特にオススメする'（property_recommendation・1件詳細後）/ '物件確認した（募集状況）'（property_check_result・空室確認の結果報告）/ '申込誘導'（お客様が自分から申込の意思を示した時の申込促進テンプレート。見積書送付直後には選ばない）/ ①申込系ラベル（application_push時。'①申込み時フォーマット（連帯保証人）'・'①申込時フォーマット（緊急連絡先）'・'①緊急連絡先・同居人なし' 等を正確に）/ '内覧日アポ'（内覧日程の打診）/ '直近の日にち'（直近日程の提案）。どのラベルにも当てはまらない場合はnull。トーン説明・文体の感想・フリーテキスト（'プッシュ強め・親身' 等）は絶対に入れない",${AFTER_AIX_TEMPLATE_SCHEMA} "next_steps": ["Step1（今すぐ）: 具体的アクション。※条件変更（condition_change_type非null）時のStep1は必ず「変更後の具体条件名（エリア・駅・家賃・設備等を明記）でChrome拡張を使って物件を再検索する」を含めること", "Step2: AIXボタン○○を押す", "Step3: 物件事実系（物件ピックアップ紹介（後続）・駅周辺物件ピックアップ（後続）・1件特にオススメ・【申込誘導】・【全件案内可能】）は『【AIX】○○をAI最適化して送る（AIXクラスター完了1〜2分後・顧客返信を待たない）』、定型追撃系（②申込時フォーマット（続き）・ヒアリング締め・（2番手・申込））は『【AIX】○○をそのまま送る（1分以内・編集不要・AI最適化禁止）』の書式でテンプレートまでセットで提示"], "reply_mode": "aixまたはauto_reply。auto_replyはAIが人の確認なしで送信する。線引きルール該当時・金額/契約/入居日/内覧日程の確定に関わる時・判断に迷う時は必ずaix。雑談や単純な質問への一般返信のみauto_reply", "two_choice_mode": "true または false（boolean）。以下の全条件が揃う場合 true: checkpoint_stage='proposing' かつ 送付済み物件が1件以上ある かつ 顧客の最新メッセージが条件に関するトレードオフ質問（例: '築年数は古くなりますか？' '家賃5万円台だとこの条件は難しいですか？' 'ユニットバスOKでもいいですが室内洗濯機は難しいですか？' '5.5万と6.2万の違いは何ですか？' 'この価格は妥当ですか？'等・現在提案中の物件の条件・価格・設備について納得・比較・トレードオフの判断を求める質問）かつ 顧客が明示的に拒否・離脱していない。→ true の場合、AIXで条件に合う物件を追加オススメするか、テキストで相場や理由を説明するかをスタッフが2択で判断する場面。trueにならないケース: 顧客が「この物件の空室はありますか？」等の募集状況確認をしている場合 / 顧客が新しい検索条件を追加している場合（condition_change_type非null）/ aix=viewing_invite・application_push等の確定アクションがある場合。不明な場合は false に倒す", "reply_direction_label": "two_choice_mode=true の場合のみ設定。返信する場合の方向性を10字以内の日本語で（例: '条件説明' '相場説明' '不安解消' '内覧誘導' '価格の根拠説明'）。two_choice_mode=false の場合は必ずnull", ${(process.env.BRAIN_OPENER_SCHEMA ?? "").toLowerCase() === "on" ? `"reply_opener": "下の【reply_opener】で決めた書き出し1つ（かしこまりました / はい / 開口語なし / 〇〇頂きありがとうございます / お世話になっております / はじめまして）。決められない時は null", ` : ""}"ai_summary": "この顧客の全文脈ストーリー（経緯・現状・次の必須対応）を200字以内で書く。顧客を知らない人でも状況が分かる詳しさで。", "ai_summary_json": {"situation": "現在状況を15字以内（例: 内覧3物件の日程調整中）", "requirements": ["顧客の要望・こだわり（最大3件・各30字以内・具体的に）"], "opinions": ["顧客の性格・傾向（最大2件・各30字以内・具体的に）"], "winning_pattern": "成約につながる具体的行動を50字以内で。物件名・理由・タイミングを含む。必ず「〜する」「〜させて頂く」の行動宣言形で書く。受け身文体は禁止。※条件変更直後（condition_change_type非null時）は「変更後条件の具体名+全力ピックアップ宣言」の構成が成約につながる（成約データから検証済み）。「ご希望のご条件」等の抽象表現ではなく変更後の具体条件名（エリア・駅・間取り・こだわり等）を明記すること。", "next_action": "今すぐスタッフが打つべき次の1手を40字以内で", "emotion": "${emotionChoicesText()} のいずれか", "urgency": "今月中/3ヶ月以内/半年以上/未確認 のいずれか", "style": "絵文字多用/短文/ビジネスライク/丁寧/普通 のいずれか", "personality_profile": "顧客の人間性・行動パターンを100字以内で", "purchase_signal_level": "none/soft/strong/peak のいずれか。none=購買シグナルなし（挨拶・一般質問・雑談のみ、customer_intent=chat/null含む）/ soft=設備・費用・間取り・審査等の具体的な物件確認質問が1件=本気検討始まりシグナル（customer_questions が1件以上かつ具体的内容）/ strong=異カテゴリ2件以上の質問が重なっている（設備→入居日・費用→審査等）または複数物件の同時比較=申込前の高熱シグナル（customer_questions が2件以上かつ異カテゴリ、またはhesitancy_pattern=undecided）/ peak=申込直前最強シグナル。以下のいずれか1つでも該当したら質問件数に関係なく必ず peak にすること（成約データ分析で判明した盲点シグナル。1件しか質問がなくても soft/strong に落とさない）: ①申込許可伺い=「申し込んでもいいですか？」「一度お申し込みして内覧行きたいです」「抑えるだけ抑えててもいいんですか？」「申し込みするだけして通れば進みたい」「見学して決める形になりますが、それでも申し込みできますか？」等、申込の可否・許可を顧客側から伺ってきた ②物件名指し確定=「待ってください！！ここがいいです！」「○○に決めます」「○○で申請したいと思います」「やはり○○の物件にしようかな」等、特定物件を名指しで選んだ ③金額そのものの復唱=「153,200円ですか😭」「18万ですか😭」「4万台で、お願いします」等、見積・費用の金額をそのまま復唱してきた（落胆の絵文字を伴っても離脱ではなく最終障壁が価格のみのサイン） ④手続き・審査プロセスの具体質問=「保証会社はどこになりますか？」「クレジット払いは可能ですか？どのような流れになりますか」「必要書類は何ですか」等、買う前提の手続き質問 ⑤入居日逆算質問=「いつ入居なりそうですか？」「ここの入居はいつからいけるんですか？」「最長はいつまで伸ばせますか？」 ⑥入居日が具体的な日付・曜日・月で確定している ⑦他の申込者の有無を顧客側から自発的に確認している ⑧customer_questions が3件以上の連続具体質問。判断できない場合は none"}, "reply_direction": "返信の方向性を120字以内の1文で（今回の返信で何にどう応えるかが分かる具体さで。短いラベルはコード側の reply_direction_label が担う）。必ず『〜する』の行動方針形で書く（例: '申込みを前に進める' '内覧日を確定する' '不安を解消して継続する' '物件提案を再開する'）。brainにしかわからないDB知識（内覧履歴・送付済み物件・成約パターン・未完了タスク）から導く。必須フィールド・nullは避ける", "key_topics": ["返信本文に必ず含める実質的内容（最大3件・各30字以内）。挨拶・定型文・トーン指示・抽象的方針は書かない（それらは reply_direction / recommended_tone の役割）。具体的な情報・アクションのみ（例: '本人確認書類送付の催促' '申込みで物件を抑える提案' '空室確認結果の報告'）。該当なければ空配列 []"], "avoid_topics": ["返信で絶対に言及しない語・話題（最大${BRAIN_AVOID_TOPICS_MAX}件・各20字以内）。${BRAIN_RAIHAN_SLOT_ON ? "'来阪' は常に含める。" : ""}${BRAIN_ENTRY_TRIM_ON ? "この番で言うと外れる話題・直前スタッフ送信で使用済みの緊急表現・文脈に合わない誘い等（来阪・見積書・初期費用はコード側が入れる）" : `顧客が質問していない費用の話題・直前スタッフ送信で使用済みの緊急表現・文脈に合わないCTA等（例: ${BRAIN_RAIHAN_SLOT_ON ? "['来阪', '見積書', '初期費用']" : "['見積書', '初期費用']"}）`}。理由説明・トーン説明は書かず、禁止する語そのものを書く"], "urgency_appropriate": "true または false（boolean値で出力）。直近のスタッフ送信メッセージ1〜2件（[スタッフ] / [AIX:xxx]）に顧客を急かす危機感・緊急表現（ルール③の表現リスト参照）が含まれていれば false、含まれていなければ true", "recommended_tone": "次の5つの文字列のうち1つだけを正確に出力（組み合わせ・修飾・他の表現は禁止）: '共感的'（顧客が不安・悩んでいる時）/ 'テキパキ'（忙しそうな顧客・手続き系の返信）/ '慎重'（費用・審査・契約等の重要事項を扱う時）/ '明るく前向き'（物件が見つかった・内覧確定等の好機）/ '普通'（どれにも当てはまらない場合）", "customer_concern": "顧客の最新メッセージで提案物件・見積・条件に対して述べた懸念があれば {\\"topic\\": \\"階数|築年数|費用|駅距離|広さ|日当たり|審査|騒音治安|家族構成|設備|ペット駐車場|時期 のいずれか\\", \\"object\\": \\"顧客が使った語をそのまま（例: '2階' 'お風呂が狭い' '審査'）\\"}。懸念（迷い・不安・〜どうかな・高い・狭い・古い等）が無ければ null。過去メッセージの懸念は含めない", "customer_questions": ["顧客の最新メッセージに含まれる質問・確認事項を全て列挙（最大5件・各40字以内・質問の意図が分かる形で）。過去メッセージの質問は含めない。質問がなければ空配列 []"]${TURN_CONTRACT_BRAIN_ON ? ", " + BRAIN_TURN_CONTRACT_FIELD : ""}${sendSequenceOn() ? ", " + SEND_SEQUENCE_FIELD : ""}${BRAIN_PRIORITY_STEP_ON ? ", " + BRAIN_PRIORITIES_FIELD : ""}${BRAIN_MESSAGE_PLAN_ON ? ", " + BRAIN_MESSAGE_PLAN_FIELD : ""}${BRAIN_NEED_ON && !BRAIN_NEED_AFTER ? ", " + BRAIN_NEED_FIELD : ""}${BRAIN_PLAN_AHEAD_ON ? ", " + BRAIN_PLAN_AHEAD_FIELD : ""}${BRAIN_THREE_LAYER_ON && !BRAIN_THREE_LAYER_AFTER ? ", " + BRAIN_THREE_LAYER_FIELD : ""}${BRAIN_MAIN_POINT_ON && !BRAIN_MAIN_POINT_AFTER ? ", " + BRAIN_MAIN_POINT_FIELD : ""}, "repeated_concern": "顧客が会話全体で繰り返し確認しているテーマを短句で（例: '費用' '審査' 'キャンセル'）。会話履歴・前回セーブデータで2回以上登場した話題のみ。なければnull", "current_property": "現在話題の中心になっている物件名・号室（例: 'ライオンズ渋谷401'）。会話履歴・【送付済み物件】・物件ごとの状況（▶ 今の番の物件・候補）に実際に登場した表記を一字一句そのまま使う（創作・言い換え・要約禁止）。主語の無い発言（引用・「ここ」「空いてますか」）でも ▶ が1件を指していればその名前、候補が複数でも引用・文脈で1件に決まればその候補の名前を書く。特定できなければnull", "condition_change_type": "顧客の最新メッセージで検索条件の変更・追加・緩和、または物件ピックアップ依頼があったか。次のいずれか1つの文字列のみ: 'area_change'（エリア変更）/ 'rent_change'（家賃変更）/ 'layout_change'（間取り変更）/ 'equip_add'（設備・収納・こだわり条件の追加。WIC広め・SIC・南向き・オートロック・駐車場付き・ガレージ・ペット可等。【重要】「駐車場付きのお部屋がないか」「駐車場付きで探して」等は equip_add。現在提案中の物件の設備確認ではなく、新しい設備条件での物件探しの依頼 → aix は property_send が正解。絶対に property_check_result・acknowledge_check を選ばないこと）/ 'condition_relax'（条件緩和・拡大）/ 'pickup_request'（物件を送って・ピックアップ依頼・おすすめ依頼）/ 'multi'（複数変更）。なければnull。※すでに検討中の物件があっても新しい条件を追加したら必ず種別を返す。※【お客様の希望条件】（DB登録済み条件）と同じ内容の再言及は変更ではない", "condition_change_scope": "condition_change_type が非null の時だけ: 'permanent'（今後ずっとこの条件で探す＝希望条件の言い直し・変更・追加）/ 'temporary'（今回だけ・ついでに・比較や参考に別の条件でも見たい＝登録の希望条件は変えない）/ 'none'（検索条件の話ではない＝お客様が送った物件・特定の物件の質問・見積依頼等）。迷ったら permanent。condition_change_type が null なら null", "hesitancy_pattern": "顧客が決断を保留するパターンを最新メッセージで示しているか。'thinking'（検討します）/ 'callback'（また連絡します）/ 'waiting'（少し待ってほしい）/ 'undecided'（複数物件で迷い）/ 'timeline'（○月に決めたい）のいずれか1つ。なければnull", "future_timeline": "顧客が示した具体的な決断・申込タイムライン（例: '9月上旬'）。会話に実際に出た表現のみ（推測日付の創作禁止）。urgencyフィールドと矛盾させない。なければnull", "checkpoint_stage": "会話の実態フェーズ。hearing(ヒアリング中)・proposing(物件提案中)・viewing(内覧の調整中〜内覧後の検討中)・applying(申込検討中〜申込書提出)・contract(契約済み)のいずれか。conversations.statusやconversation_checkpointsの内容、メッセージの文脈を総合して判断。判断できない場合はnull。", "customer_intent": "お客様の今回の問い合わせ意図。次のいずれか1つ: question(疑問・確認質問―答えるだけでOK) / consultation(相談・アドバイス求め―選択肢提示) / desire(希望・条件・要望の表明―受け止め→提案) / decision(申込・内見・決定の意思表示―次ステップ案内) / positive(物件や提案への前向き反応―背中を押す) / negative(懸念・不安・否定的反応―解消してから次へ) / chat(雑談・一言―軽い返し)。当てはまるものがなければnull。※条件変更ルール（最重要）:最新メッセージにエリア・家賃・間取り・こだわり等の変更・追加・緩和が明示されている場合は、他のintent種別との競合に関係なく必ずdesireに設定すること（condition_change_typeと同一判定基準。フェイルクローズはnullではなくdesireに倒すこと）", "latent_intent": "お客様の送信動機・潜在意識の推論（20〜50字の自由記述）。次の3視点を総合して1文で言語化する: ①なぜ今このタイミングでこのメッセージを送ってきたのか（背景・きっかけ）を推測する ②表面的な質問の裏にある本当の懸念・不安・期待を推測する（例: 築年数を聞く→きれいな部屋への期待 / 初期費用を聞く→予算ギリギリの不安 / 審査を遠回しに確認→審査に落ちる不安） ③会話パターンから心理状態を読む（沈黙後の突然の質問→他社比較・状況変化の可能性 / 返信が短くなった→温度低下や多忙 / 同じ質問の繰り返し→説明が腹落ちしていない不安）。会話履歴に根拠がなく推測できない場合はnull（創作禁止）。※条件変更時の補足（condition_change_type非null時）:latent_intentには「複数回条件を変更しているが物件探しへの意欲は本物。変更を歓迎し新条件で即動くスタンスを明示することで信頼が積み重なり成約につながる」という趣旨を含めること", "engagement_stance": "今この局面で「押す」べきか「待つ」べきかの姿勢。'push' / 'wait' / null のいずれか1つだけを出力する。'wait'（押してはいけない局面）= ①直前AIXアクションが property_recommendation または property_check_result であり、顧客の最新メッセージが感謝・了承のみ（60字未満・質問・要望・懸念なし）の場合（ルール⑧の局面＝強推し直後の待ちフェーズ。**但し直前スタッフ送信に物件ピックアップの宣言があり、その後まだ物件を送っていない時は 'wait' にしない**＝ボールはこちら側）／${BRAIN_RULES_678_FACTS_ON ? STANCE_WAIT2_FACTS : "②直前スタッフ発言または直近3メッセージ以内の顧客発言に「断り」「キャンセル」「できません」「否決」「募集終了」「申し訳」「残念」「難し」等のネガワードがある直後（ルール⑦の局面）"}。'push'（背中を押すべき局面）= purchase_signal_level が 'strong' または 'peak' であり、かつ顧客がまだ迷っている・質問を重ねている（hesitancy_pattern が非null、または customer_questions が1件以上）場合。上記いずれにも当てはまらない場合は null（デフォルト）。判断に迷ったら null に倒す。※'wait' を出した場合、返信側では購買シグナル強度によるクロージング指示（希少性訴求・CTA・申込期限の明示）が全て無効化される。押しの強さより局面判定が優先される設計であり、'wait' と 'push' を同時に成立させてはならない（ルール⑦・⑧が成立するなら purchase_signal_level が peak でも必ず 'wait'）"${BRAIN_THREE_LAYER_AFTER ? ", " + BRAIN_THREE_LAYER_FIELD : ""}${BRAIN_MAIN_POINT_AFTER ? ", " + BRAIN_MAIN_POINT_FIELD : ""}${BRAIN_NEED_AFTER ? ", " + BRAIN_NEED_FIELD : ""}${BRAIN_TURN_AIMS_ON ? ", " + BRAIN_TURN_AIMS_FIELD : ""}${BRAIN_READ_CANDIDATES_SHADOW ? ", " + READ_CANDIDATES_FIELD_SHADOW : ""}${BRAIN_LATENT_FIVE_ON ? ", " + LATENT_FIVE_FIELD : ""}}
+{${BRAIN_OUR_SEND_UPTAKE_ON ? OUR_SEND_UPTAKE_FIELD + ", " : ""}${BRAIN_READ_CANDIDATES_ON ? READ_CANDIDATES_FIELD + ", " : ""}${BRAIN_NOW_LATER_ON ? NOW_VS_LATER_FIELD + ", " : ""}"action": "スタッフが次にすべき具体的なアクション（20字以内）", "reason": "その理由（30字以内）", "aix": "上記能力マップのキー1つ。該当なし・物件送付直後等で顧客の反応待ちの場合は null（null は正当な出力であり、無理に何かを提案しない）。※但し書き（2026-09-23 あっぴ事例）: 直前のスタッフ送信に物件ピックアップの宣言（『出次第お送りします』『ピックアップしてお送りします』等）があり、その後まだ物件を送っていない場合は『反応待ち』ではない（ボールはこちら側）。${BRAIN_NOW_LATER_ON ? NOW_LATER_AIX_PROVISO : "この時は null にせず property_send を選ぶ"}${ackAfterPromiseReplyEnabled() ? "。ただしお客様の今の発言がお礼・了承だけ（「お願いします」「ありがとうございます」）の番は null にして返信（お礼に短く返す・約束を果たす AIX はその後・竹内さんの決定 10/14）" : ""}", ${brainCheckPatternSchemaField()}"closing_strategy": "この顧客が契約に至るための具体的な戦略を1〜2文で。必ず「〜させて頂きます」「〜する」の行動宣言形で書く（例: 「今日中にご希望条件の物件をピックアップしてお送りします」）。情報提供・受け身文体は禁止。※条件変更（condition_change_type非null）時は変更後の具体条件名（エリア・駅・家賃・設備等）を必ず明記し「その条件で全力ピックアップします」の行動宣言形にすること（「ご希望の条件」「ご希望のご条件」等の抽象表現は禁止）", "template_hint": "次に使うべきAIXテンプレートのラベルカテゴリ名を正確に入れる。必ず次のいずれかの文字列を使うこと（他の表現は禁止）: '物件ピックアップした'（property_send・複数件ピックアップ後）/ '1件特にオススメする'（property_recommendation・1件詳細後）/ '物件確認した（募集状況）'（property_check_result・空室確認の結果報告）/ '申込誘導'（お客様が自分から申込の意思を示した時の申込促進テンプレート。見積書送付直後には選ばない）/ ①申込系ラベル（application_push時。'①申込み時フォーマット（連帯保証人）'・'①申込時フォーマット（緊急連絡先）'・'①緊急連絡先・同居人なし' 等を正確に）/ '内覧日アポ'（内覧日程の打診）/ '直近の日にち'（直近日程の提案）。どのラベルにも当てはまらない場合はnull。トーン説明・文体の感想・フリーテキスト（'プッシュ強め・親身' 等）は絶対に入れない",${AFTER_AIX_TEMPLATE_SCHEMA} "next_steps": ["Step1（今すぐ）: 具体的アクション。※条件変更（condition_change_type非null）時のStep1は必ず「変更後の具体条件名（エリア・駅・家賃・設備等を明記）でChrome拡張を使って物件を再検索する」を含めること", "Step2: AIXボタン○○を押す", "Step3: 物件事実系（物件ピックアップ紹介（後続）・駅周辺物件ピックアップ（後続）・1件特にオススメ・【申込誘導】・【全件案内可能】）は『【AIX】○○をAI最適化して送る（AIXクラスター完了1〜2分後・顧客返信を待たない）』、定型追撃系（②申込時フォーマット（続き）・ヒアリング締め・（2番手・申込））は『【AIX】○○をそのまま送る（1分以内・編集不要・AI最適化禁止）』の書式でテンプレートまでセットで提示"], "reply_mode": "aixまたはauto_reply。auto_replyはAIが人の確認なしで送信する。線引きルール該当時・金額/契約/入居日/内覧日程の確定に関わる時・判断に迷う時は必ずaix。雑談や単純な質問への一般返信のみauto_reply", "two_choice_mode": "true または false（boolean）。以下の全条件が揃う場合 true: checkpoint_stage='proposing' かつ 送付済み物件が1件以上ある かつ 顧客の最新メッセージが条件に関するトレードオフ質問（例: '築年数は古くなりますか？' '家賃5万円台だとこの条件は難しいですか？' 'ユニットバスOKでもいいですが室内洗濯機は難しいですか？' '5.5万と6.2万の違いは何ですか？' 'この価格は妥当ですか？'等・現在提案中の物件の条件・価格・設備について納得・比較・トレードオフの判断を求める質問）かつ 顧客が明示的に拒否・離脱していない。→ true の場合、AIXで条件に合う物件を追加オススメするか、テキストで相場や理由を説明するかをスタッフが2択で判断する場面。trueにならないケース: 顧客が「この物件の空室はありますか？」等の募集状況確認をしている場合 / 顧客が新しい検索条件を追加している場合（condition_change_type非null）/ aix=viewing_invite・application_push等の確定アクションがある場合。不明な場合は false に倒す", "reply_direction_label": "two_choice_mode=true の場合のみ設定。返信する場合の方向性を10字以内の日本語で（例: '条件説明' '相場説明' '不安解消' '内覧誘導' '価格の根拠説明'）。two_choice_mode=false の場合は必ずnull", ${(process.env.BRAIN_OPENER_SCHEMA ?? "").toLowerCase() === "on" ? `"reply_opener": "下の【reply_opener】で決めた書き出し1つ（かしこまりました / はい / 開口語なし / 〇〇頂きありがとうございます / お世話になっております / はじめまして）。決められない時は null", ` : ""}"ai_summary": "この顧客の全文脈ストーリー（経緯・現状・次の必須対応）を200字以内で書く。顧客を知らない人でも状況が分かる詳しさで。", "ai_summary_json": {"situation": "現在状況を15字以内（例: 内覧3物件の日程調整中）", "requirements": ["顧客の要望・こだわり（最大3件・各30字以内・具体的に）"], "opinions": ["顧客の性格・傾向（最大2件・各30字以内・具体的に）"], "winning_pattern": "成約につながる具体的行動を50字以内で。物件名・理由・タイミングを含む。必ず「〜する」「〜させて頂く」の行動宣言形で書く。受け身文体は禁止。※条件変更直後（condition_change_type非null時）は「変更後条件の具体名+全力ピックアップ宣言」の構成が成約につながる（成約データから検証済み）。「ご希望のご条件」等の抽象表現ではなく変更後の具体条件名（エリア・駅・間取り・こだわり等）を明記すること。", "next_action": "今すぐスタッフが打つべき次の1手を40字以内で", "emotion": "${emotionChoicesText()} のいずれか", "urgency": "今月中/3ヶ月以内/半年以上/未確認 のいずれか", "style": "絵文字多用/短文/ビジネスライク/丁寧/普通 のいずれか", "personality_profile": "顧客の人間性・行動パターンを100字以内で", "purchase_signal_level": "none/soft/strong/peak のいずれか。none=購買シグナルなし（挨拶・一般質問・雑談のみ、customer_intent=chat/null含む）/ soft=設備・費用・間取り・審査等の具体的な物件確認質問が1件=本気検討始まりシグナル（customer_questions が1件以上かつ具体的内容）/ strong=異カテゴリ2件以上の質問が重なっている（設備→入居日・費用→審査等）または複数物件の同時比較=申込前の高熱シグナル（customer_questions が2件以上かつ異カテゴリ、またはhesitancy_pattern=undecided）/ peak=申込直前最強シグナル。以下のいずれか1つでも該当したら質問件数に関係なく必ず peak にすること（成約データ分析で判明した盲点シグナル。1件しか質問がなくても soft/strong に落とさない）: ①申込許可伺い=「申し込んでもいいですか？」「一度お申し込みして内覧行きたいです」「抑えるだけ抑えててもいいんですか？」「申し込みするだけして通れば進みたい」「見学して決める形になりますが、それでも申し込みできますか？」等、申込の可否・許可を顧客側から伺ってきた ②物件名指し確定=「待ってください！！ここがいいです！」「○○に決めます」「○○で申請したいと思います」「やはり○○の物件にしようかな」等、特定物件を名指しで選んだ ③金額そのものの復唱=「153,200円ですか😭」「18万ですか😭」「4万台で、お願いします」等、見積・費用の金額をそのまま復唱してきた（落胆の絵文字を伴っても離脱ではなく最終障壁が価格のみのサイン） ④手続き・審査プロセスの具体質問=「保証会社はどこになりますか？」「クレジット払いは可能ですか？どのような流れになりますか」「必要書類は何ですか」等、買う前提の手続き質問 ⑤入居日逆算質問=「いつ入居なりそうですか？」「ここの入居はいつからいけるんですか？」「最長はいつまで伸ばせますか？」 ⑥入居日が具体的な日付・曜日・月で確定している ⑦他の申込者の有無を顧客側から自発的に確認している ⑧customer_questions が3件以上の連続具体質問。判断できない場合は none"}, "reply_direction": "返信の方向性を120字以内の1文で（今回の返信で何にどう応えるかが分かる具体さで。短いラベルはコード側の reply_direction_label が担う）。必ず『〜する』の行動方針形で書く（例: '申込みを前に進める' '内覧日を確定する' '不安を解消して継続する' '物件提案を再開する'）。brainにしかわからないDB知識（内覧履歴・送付済み物件・成約パターン・未完了タスク）から導く。必須フィールド・nullは避ける", "key_topics": ["返信本文に必ず含める実質的内容（最大3件・各30字以内）。挨拶・定型文・トーン指示・抽象的方針は書かない（それらは reply_direction / recommended_tone の役割）。具体的な情報・アクションのみ（例: '本人確認書類送付の催促' '申込みで物件を抑える提案' '空室確認結果の報告'）。該当なければ空配列 []"], "avoid_topics": ["返信で絶対に言及しない語・話題（最大${BRAIN_AVOID_TOPICS_MAX}件・各20字以内）。${BRAIN_RAIHAN_SLOT_ON ? "'来阪' は常に含める。" : ""}${BRAIN_ENTRY_TRIM_ON ? "この番で言うと外れる話題・直前スタッフ送信で使用済みの緊急表現・文脈に合わない誘い等（来阪・見積書・初期費用はコード側が入れる）" : `顧客が質問していない費用の話題・直前スタッフ送信で使用済みの緊急表現・文脈に合わないCTA等（例: ${BRAIN_RAIHAN_SLOT_ON ? "['来阪', '見積書', '初期費用']" : "['見積書', '初期費用']"}）`}。理由説明・トーン説明は書かず、禁止する語そのものを書く"], "urgency_appropriate": "true または false（boolean値で出力）。直近のスタッフ送信メッセージ1〜2件（[スタッフ] / [AIX:xxx]）に顧客を急かす危機感・緊急表現（ルール③の表現リスト参照）が含まれていれば false、含まれていなければ true", "recommended_tone": "次の5つの文字列のうち1つだけを正確に出力（組み合わせ・修飾・他の表現は禁止）: '共感的'（顧客が不安・悩んでいる時）/ 'テキパキ'（忙しそうな顧客・手続き系の返信）/ '慎重'（費用・審査・契約等の重要事項を扱う時）/ '明るく前向き'（物件が見つかった・内覧確定等の好機）/ '普通'（どれにも当てはまらない場合）", "customer_concern": "顧客の最新メッセージで提案物件・見積・条件に対して述べた懸念があれば {\\"topic\\": \\"階数|築年数|費用|駅距離|広さ|日当たり|審査|騒音治安|家族構成|設備|ペット駐車場|時期 のいずれか\\", \\"object\\": \\"顧客が使った語をそのまま（例: '2階' 'お風呂が狭い' '審査'）\\"}。懸念（迷い・不安・〜どうかな・高い・狭い・古い等）が無ければ null。過去メッセージの懸念は含めない", "customer_questions": ["顧客の最新メッセージに含まれる質問・確認事項を全て列挙（最大5件・各40字以内・質問の意図が分かる形で）。過去メッセージの質問は含めない。質問がなければ空配列 []"]${TURN_CONTRACT_BRAIN_ON ? ", " + BRAIN_TURN_CONTRACT_FIELD : ""}${sendSequenceOn() ? ", " + SEND_SEQUENCE_FIELD : ""}${BRAIN_PRIORITY_STEP_ON ? ", " + BRAIN_PRIORITIES_FIELD : ""}${BRAIN_MESSAGE_PLAN_ON ? ", " + BRAIN_MESSAGE_PLAN_FIELD : ""}${BRAIN_NEED_ON && !BRAIN_NEED_AFTER ? ", " + BRAIN_NEED_FIELD : ""}${BRAIN_PLAN_AHEAD_ON ? ", " + BRAIN_PLAN_AHEAD_FIELD : ""}${BRAIN_THREE_LAYER_ON && !BRAIN_THREE_LAYER_AFTER ? ", " + BRAIN_THREE_LAYER_FIELD : ""}${BRAIN_MAIN_POINT_ON && !BRAIN_MAIN_POINT_AFTER ? ", " + BRAIN_MAIN_POINT_FIELD : ""}, "repeated_concern": "顧客が会話全体で繰り返し確認しているテーマを短句で（例: '費用' '審査' 'キャンセル'）。会話履歴・前回セーブデータで2回以上登場した話題のみ。なければnull", "current_property": "現在話題の中心になっている物件名・号室（例: 'ライオンズ渋谷401'）。会話履歴・【送付済み物件】・物件ごとの状況（▶ 今の番の物件・候補）に実際に登場した表記を一字一句そのまま使う（創作・言い換え・要約禁止）。主語の無い発言（引用・「ここ」「空いてますか」）でも ▶ が1件を指していればその名前、候補が複数でも引用・文脈で1件に決まればその候補の名前を書く。特定できなければnull", "condition_change_type": "顧客の最新メッセージで検索条件の変更・追加・緩和、または物件ピックアップ依頼があったか。次のいずれか1つの文字列のみ: 'area_change'（エリア変更）/ 'rent_change'（家賃変更）/ 'layout_change'（間取り変更）/ 'equip_add'（設備・収納・こだわり条件の追加。WIC広め・SIC・南向き・オートロック・駐車場付き・ガレージ・ペット可等。【重要】「駐車場付きのお部屋がないか」「駐車場付きで探して」等は equip_add。現在提案中の物件の設備確認ではなく、新しい設備条件での物件探しの依頼 → aix は property_send が正解。絶対に property_check_result・acknowledge_check を選ばないこと）/ 'condition_relax'（条件緩和・拡大）/ 'pickup_request'（物件を送って・ピックアップ依頼・おすすめ依頼）/ 'multi'（複数変更）。なければnull。※すでに検討中の物件があっても新しい条件を追加したら必ず種別を返す。※【お客様の希望条件】（DB登録済み条件）と同じ内容の再言及は変更ではない", "condition_change_scope": "condition_change_type が非null の時だけ: 'permanent'（今後ずっとこの条件で探す＝希望条件の言い直し・変更・追加）/ 'temporary'（今回だけ・ついでに・比較や参考に別の条件でも見たい＝登録の希望条件は変えない）/ 'none'（検索条件の話ではない＝お客様が送った物件・特定の物件の質問・見積依頼等）。迷ったら permanent。condition_change_type が null なら null", "hesitancy_pattern": "顧客が決断を保留するパターンを最新メッセージで示しているか。'thinking'（検討します）/ 'callback'（また連絡します）/ 'waiting'（少し待ってほしい）/ 'undecided'（複数物件で迷い）/ 'timeline'（○月に決めたい）のいずれか1つ。なければnull", "future_timeline": "顧客が示した具体的な決断・申込タイムライン（例: '9月上旬'）。会話に実際に出た表現のみ（推測日付の創作禁止）。urgencyフィールドと矛盾させない。なければnull", "checkpoint_stage": "会話の実態フェーズ。hearing(ヒアリング中)・proposing(物件提案中)・viewing(内覧の調整中〜内覧後の検討中)・applying(申込検討中〜申込書提出)・contract(契約済み)のいずれか。conversations.statusやconversation_checkpointsの内容、メッセージの文脈を総合して判断。判断できない場合はnull。", "customer_intent": "お客様の今回の問い合わせ意図。次のいずれか1つ: question(疑問・確認質問―答えるだけでOK) / consultation(相談・アドバイス求め―選択肢提示) / desire(希望・条件・要望の表明―受け止め→提案) / decision(申込・内見・決定の意思表示―次ステップ案内) / positive(物件や提案への前向き反応―背中を押す) / negative(懸念・不安・否定的反応―解消してから次へ) / chat(雑談・一言―軽い返し)。当てはまるものがなければnull。※条件変更ルール（最重要）:最新メッセージにエリア・家賃・間取り・こだわり等の変更・追加・緩和が明示されている場合は、他のintent種別との競合に関係なく必ずdesireに設定すること（condition_change_typeと同一判定基準。フェイルクローズはnullではなくdesireに倒すこと）", "latent_intent": "お客様の送信動機・潜在意識の推論（20〜50字の自由記述）。次の3視点を総合して1文で言語化する: ①なぜ今このタイミングでこのメッセージを送ってきたのか（背景・きっかけ）を推測する ②表面的な質問の裏にある本当の懸念・不安・期待を推測する（例: 築年数を聞く→きれいな部屋への期待 / 初期費用を聞く→予算ギリギリの不安 / 審査を遠回しに確認→審査に落ちる不安） ③会話パターンから心理状態を読む（沈黙後の突然の質問→他社比較・状況変化の可能性 / 返信が短くなった→温度低下や多忙 / 同じ質問の繰り返し→説明が腹落ちしていない不安）。会話履歴に根拠がなく推測できない場合はnull（創作禁止）。※条件変更時の補足（condition_change_type非null時）:latent_intentには「複数回条件を変更しているが物件探しへの意欲は本物。変更を歓迎し新条件で即動くスタンスを明示することで信頼が積み重なり成約につながる」という趣旨を含めること", "engagement_stance": "今この局面で「押す」べきか「待つ」べきかの姿勢。'push' / 'wait' / null のいずれか1つだけを出力する。'wait'（押してはいけない局面）= ①直前AIXアクションが property_recommendation または property_check_result であり、顧客の最新メッセージが感謝・了承のみ（60字未満・質問・要望・懸念なし）の場合（ルール⑧の局面＝強推し直後の待ちフェーズ。**但し直前スタッフ送信に物件ピックアップの宣言があり、その後まだ物件を送っていない時は 'wait' にしない**＝ボールはこちら側）／${BRAIN_RULES_678_FACTS_ON ? STANCE_WAIT2_FACTS : "②直前スタッフ発言または直近3メッセージ以内の顧客発言に「断り」「キャンセル」「できません」「否決」「募集終了」「申し訳」「残念」「難し」等のネガワードがある直後（ルール⑦の局面）"}。'push'（背中を押すべき局面）= purchase_signal_level が 'strong' または 'peak' であり、かつ顧客がまだ迷っている・質問を重ねている（hesitancy_pattern が非null、または customer_questions が1件以上）場合。上記いずれにも当てはまらない場合は null（デフォルト）。判断に迷ったら null に倒す。※'wait' を出した場合、返信側では購買シグナル強度によるクロージング指示（希少性訴求・CTA・申込期限の明示）が全て無効化される。押しの強さより局面判定が優先される設計であり、'wait' と 'push' を同時に成立させてはならない（ルール⑦・⑧が成立するなら purchase_signal_level が peak でも必ず 'wait'）"${BRAIN_THREE_LAYER_AFTER ? ", " + BRAIN_THREE_LAYER_FIELD : ""}${BRAIN_MAIN_POINT_AFTER ? ", " + BRAIN_MAIN_POINT_FIELD : ""}${BRAIN_NEED_AFTER ? ", " + BRAIN_NEED_FIELD : ""}${BRAIN_TURN_AIMS_ON ? ", " + BRAIN_TURN_AIMS_FIELD : ""}${BRAIN_READ_CANDIDATES_SHADOW ? ", " + READ_CANDIDATES_FIELD_SHADOW : ""}${BRAIN_LATENT_FIVE_ON ? ", " + LATENT_FIVE_FIELD : ""}${searchModeSchemaField()}}
 
 ${BRAIN_OUR_SEND_UPTAKE_ON ? OUR_SEND_UPTAKE_RULES + "\n" : ""}${BRAIN_READ_CANDIDATES_ON ? READ_CANDIDATES_RULES + "\n" : ""}${BRAIN_NOW_LATER_ON ? NOW_VS_LATER_RULES + "\n" : ""}${BRAIN_COND_PICKUP_RULES ? BRAIN_COND_PICKUP_RULES + "\n" : ""}${TURN_CONTRACT_BRAIN_ON ? BRAIN_TURN_CONTRACT_RULES + "\n" : ""}${BRAIN_PRIORITY_STEP_ON ? BRAIN_PRIORITY_RULES + "\n" : ""}${BRAIN_MESSAGE_PLAN_ON ? BRAIN_MESSAGE_PLAN_RULES + "\n" : ""}${BRAIN_NEED_ON ? (BRAIN_NEED_AFTER ? BRAIN_NEED_RULES_AFTER : BRAIN_NEED_RULES) + "\n" : ""}${BRAIN_PLAN_AHEAD_ON ? BRAIN_PLAN_AHEAD_RULES + "\n" : ""}${BRAIN_MATERIAL_PROVENANCE_ON ? MATERIAL_PROVENANCE_RULE + "\n" : ""}${BRAIN_THREE_LAYER_ON ? (BRAIN_THREE_LAYER_AFTER ? BRAIN_THREE_LAYER_RULES_AFTER : BRAIN_THREE_LAYER_RULES) + "\n" : ""}${BRAIN_MAIN_POINT_ON ? (BRAIN_MAIN_POINT_AFTER ? BRAIN_MAIN_POINT_RULES_AFTER : BRAIN_MAIN_POINT_RULES) + "\n" : ""}${BRAIN_TURN_AIMS_ON ? BRAIN_TURN_AIMS_RULES + "\n" : ""}${BRAIN_READ_CANDIDATES_SHADOW ? READ_CANDIDATES_RULES_SHADOW + "\n" : ""}${BRAIN_LATENT_FIVE_ON ? "（判断を全部書き終えた後に書く・この欄で判断を変えない）" + LATENT_FIVE_RULES + "\n" : ""}
 【差分分析モード】userプロンプトに【前回の分析結論】がある場合、それを仮説として参照してよい。新着メッセージが前回結論を変えない場合は前回結論をほぼ維持してJSON出力してよい。ただし申込・内見確定・キャンセル・条件変更・送付物件の一部の見送り（ルール⑩）・フェーズ遷移のシグナルがあれば前回結論を破棄して再判断すること。JSONは常に全フィールド完全出力（ai_summary/ai_summary_json含む）。ただし customer_questions・customer_concern・repeated_concern・current_property・condition_change_type・hesitancy_pattern・future_timeline・key_topics・customer_intent・latent_intent・engagement_stance の11フィールド（turn_contract も同じく毎回ゼロから）（＝毎メッセージ再判定＝**鮮度リセット**対象。※このリストは「いつ判定したか（鮮度）」のリストであって「何についての判定か（意味のスコープ）」のリストではない。repeated_concern / future_timeline / current_property は会話全体スコープの値なので、下流では『今回のメッセージが何であるか』の判定に使われない）は前回結論を引き継がず、必ず今回の新着メッセージから毎回ゼロから再判定すること（前回の質問リスト・保留パターン・前回の物件名や日付を含む必須内容の再掲は禁止）。purchase_signal_level は累積シグナル（message-localではない）。前回値を継承しつつ今回の新着メッセージのシグナルで更新すること（soft→strong への昇圧はするが、strong→none への突然の降格は禁止。会話全体でシグナルを積み上げる設計）。key_topicsは今回のメッセージ文脈から本当に必要な内容のみ。前回送った物件の空き日付・案内可能日など文脈が変わった情報は絶対に引き継がない。
@@ -1745,6 +1772,23 @@ export async function analyzeConversation(...args: Parameters<typeof analyzeConv
   //   判断と深い読み直しが終わった後に1回だけ。CONDUCTOR_COMBINE=on の時だけ meta.two_message_plan・two_message_plan_digest・conductor_order を足す（既定 off＝何も足さない）。
   //   返信か AIX か（action）は変えない。読み直しの中（opts.recheck）では作らない
   if (!meta || args[5]?.recheck) return meta;
+  // 2026-12-08 作業員L 2代目（竹内さん 12/08「所在地で探すか・駅で探すか・第一第二と分けて探すかをブレイン筆頭に」・SEARCH_MODE_BRAIN 既定 off）:
+  //   ブレインが決めた検索の形を受け取り（根拠なし・材料と逆の「確か」は要確認に下げる）、property_customers.condition_tiers.search_mode に保存
+  try {
+    const smb = await import("@/app/lib/search-mode-brain");
+    if (smb.searchModeBrainOn()) {
+      const r = await smb.recordBrainSearchMode(supabase, meta as unknown as Record<string, unknown>, args[3], args[0]);
+      console.log(JSON.stringify({ tag: "brain:search-mode", conversationId: args[0], saved: r.saved, why: r.why, mode: r.decision?.mode ?? null, place: r.decision?.place ?? null, needs_check: r.decision?.needs_check ?? null }));
+    }
+  } catch (e) { console.warn(JSON.stringify({ tag: "brain:search-mode-failed", error: e instanceof Error ? e.message : String(e) })); }
+  // 2026-12-09 作業員C（竹内さんの決定 12/09・KB f77f229c・PREF_MAP_BRAIN 既定 off）: こだわりの地図を受け取り（根拠なし・決め打ちの必須/NG をゆるめた物は要確認）、condition_tiers.pref_map に保存
+  try {
+    const pmb = await import("@/app/lib/pref-map-brain");
+    if (pmb.prefMapBrainOn() && meta.pref_map_brain) {
+      const r = await pmb.recordBrainPrefMap(supabase, meta as unknown as Record<string, unknown>, args[3], args[0]);
+      console.log(JSON.stringify({ tag: "brain:pref-map", conversationId: args[0], saved: r.saved, why: r.why, items: r.items ?? null, needs_check: r.needsCheck ?? null, disagree: r.disagree ?? null }));
+    }
+  } catch (e) { console.warn(JSON.stringify({ tag: "brain:pref-map-failed", error: e instanceof Error ? e.message : String(e) })); }
   try {
     const { conductorCombineOn, combineFromMeta } = await import("@/app/lib/conductor-combine");
     if (conductorCombineOn()) {
@@ -2002,7 +2046,7 @@ async function analyzeConversationCore(
     propertyCustomerId
       ? supabase
           .from("property_customers")
-          .select("desired_area, floor_plan, rent_min, rent_max, move_in_time, preferences, ng_points, walk_minutes, last_property_sent_at, property_send_count, ai_summary, ai_summary_json, personality_profile, pet, floor_area_min, floor_area_max, commute_station, commute_minutes, area_mode, initial_cost_limit, building_age, other_requests, occupants, updated_at, created_at")
+          .select("desired_area, floor_plan, rent_min, rent_max, move_in_time, preferences, ng_points, walk_minutes, last_property_sent_at, property_send_count, ai_summary, ai_summary_json, personality_profile, pet, floor_area_min, floor_area_max, commute_station, commute_minutes, area_mode, initial_cost_limit, building_age, other_requests, occupants, floor_min, desired_area_note, desired_area_note_fp, updated_at, created_at" + searchModeExtraColumns() + prefMapExtraColumns() + commuteModeExtraColumns())
           .eq("id", propertyCustomerId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
@@ -2584,11 +2628,11 @@ async function analyzeConversationCore(
   let companyFactProactiveMark = 0, mindsetFreshMark = 0; // 2026-12-01 作業員A（印 company_fact_proactive・字数／mindset_fresh）
   // 2026-12-01 作業員A（D の調べ・統括役の頼み）: 材料に出た会社の事実の id（buildCompanyFactsNote と同じ当て方）。印 company_fact:<id> は materialMarks を作った後に付ける（記録だけ）
   // 2026-12-02 作業員A（COMPANY_FACT_VIEWING_AREA・既定 off）: 直近20通（お客様・こちら）に大阪府の外の所在地があるか（内覧の問いに地名が無い形・元の事例 969f0162）
-  const viewingOutOfAreaContext = cfStaged.has("COMPANY_FACT_VIEWING_AREA") ? (await import("@/app/lib/company-facts")).outOfAreaInTexts(typedMessages.slice(0, 20).map((m) => m.text)) : false;
-  const companyFactIds = matchCompanyFacts(customerTextsForCompanyFacts([...typedMessages].reverse()), { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged, viewingOutOfAreaContext }).map((f) => f.id);
+  const viewingOutOfAreaContext = cfStaged.has("COMPANY_FACT_VIEWING_AREA") ? (await import("@/app/lib/company-facts")).outOfAreaInTexts(typedMessages.slice(0, 20).map((m) => m.text)) : false; const farAreaContext = cfStaged.has("COMPANY_FACT_OUT_OF_AREA_INTRO") ? (await import("@/app/lib/company-facts")).farAreaInTexts(typedMessages.slice(0, 20).map((m) => m.text)) : false; // 2026-12-15 作業員W2（92b034a2・既定 off）
+  const companyFactIds = matchCompanyFacts(customerTextsForCompanyFacts([...typedMessages].reverse()), { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged, viewingOutOfAreaContext, farAreaContext }).map((f) => f.id);
   const companyFactsText = buildCompanyFactsNote(
     customerTextsForCompanyFacts([...typedMessages].reverse()),
-    { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged, viewingOutOfAreaContext },
+    { account: convAccount, applying: isPostApplyStatus(convStatus), enabledStaged: cfStaged, viewingOutOfAreaContext, farAreaContext },
   ) + brandCostOverrideNote(convAccount)
     // 2026-11-05 竹内さん No.10: 延滞歴・カードローン等の審査の不安は、独立系の保証会社の知識から返信で言ってよい（材料は guarantor-companies のマスタ側・既定 on）
     + (await import("@/app/lib/guarantor-companies")).buildScreeningHistoryNote(customerTextsForCompanyFacts([...typedMessages].reverse()))
@@ -2615,12 +2659,12 @@ async function analyzeConversationCore(
   });
 
   // Build customer conditions context
-  type PC = { desired_area?: string | null; floor_plan?: string | null; rent_min?: number | null; rent_max?: number | null; move_in_time?: string | null; preferences?: string | null; ng_points?: string | null; walk_minutes?: number | null; last_property_sent_at?: string | null; property_send_count?: number | null; ai_summary?: string | null; ai_summary_json?: Record<string, unknown> | null; personality_profile?: string | null; pet?: boolean | null; floor_area_min?: number | null; floor_area_max?: number | null; commute_station?: string | null; commute_minutes?: number | null; area_mode?: string | null; initial_cost_limit?: number | null; building_age?: number | null; other_requests?: string | null; occupants?: number | null } | null;
+  type PC = { desired_area?: string | null; floor_plan?: string | null; rent_min?: number | null; rent_max?: number | null; move_in_time?: string | null; preferences?: string | null; ng_points?: string | null; walk_minutes?: number | null; last_property_sent_at?: string | null; property_send_count?: number | null; ai_summary?: string | null; ai_summary_json?: Record<string, unknown> | null; personality_profile?: string | null; pet?: boolean | null; floor_area_min?: number | null; floor_area_max?: number | null; commute_station?: string | null; commute_minutes?: number | null; commute_mode?: string | null; area_mode?: string | null; initial_cost_limit?: number | null; building_age?: number | null; other_requests?: string | null; occupants?: number | null; floor_min?: number | null; desired_area_note?: string | null; desired_area_note_fp?: string | null } | null;
   const pc = (pcResult.data ?? null) as PC;
   const condParts: string[] = [];
-  if (pc?.desired_area) condParts.push(`エリア: ${pc.desired_area}`);
+  if (pc?.desired_area) condParts.push(`エリア: ${pc.desired_area}${condOriginalSuffix(pc, "area")}`); // 2026-12-11 作業員F: BRAIN_COND_ORIGINAL_SIDE（off は今と同じ）
   if (pc?.area_mode && pc.area_mode !== "auto") condParts.push(`エリアモード: ${pc.area_mode === "ward" ? "市区町村優先" : pc.area_mode === "station" ? "駅・路線優先" : pc.area_mode === "both" ? "市区町村+駅両方" : pc.area_mode}`);
-  if (pc?.floor_plan) condParts.push(`間取り: ${pc.floor_plan}`);
+  if (pc?.floor_plan) condParts.push(`間取り: ${pc.floor_plan}${condOriginalSuffix(pc, "floor_plan")}`); // 2026-12-11 作業員F: BRAIN_COND_ORIGINAL_SIDE
   if (pc?.rent_min) condParts.push(`家賃下限: ${manYen(pc.rent_min as number)}万`);
   if (pc?.rent_max) condParts.push(`家賃上限: ${manYen(pc.rent_max as number)}万`);
   if (pc?.floor_area_min || pc?.floor_area_max) {
@@ -2629,16 +2673,20 @@ async function analyzeConversationCore(
     condParts.push(`広さ: ${[areaMin, areaMax].filter(Boolean).join("〜")}`);
   }
   if (pc?.walk_minutes) condParts.push(`駅徒歩: ${pc.walk_minutes}分以内`);
-  if (pc?.commute_station) condParts.push(`通勤先: ${pc.commute_station}${pc.commute_minutes ? `（${pc.commute_minutes}分以内）` : ""}`);
+  { const cl = commuteCondLine(pc); if (cl) condParts.push(cl); } // 2026-12-11 作業員C: off は今と同じ文（commute-mode-brain）・on で電車でない手段は手段を書く
   if (pc?.move_in_time) condParts.push(`入居: ${pc.move_in_time}`);
-  if (pc?.pet != null) condParts.push(`ペット: ${pc.pet ? "可" : "不可"}`);
+  { const petPart = petCondPart(pc?.pet as boolean | null | undefined); if (petPart) condParts.push(petPart); } // 2026-12-11 作業員D: BRAIN_PET_FALSE_WORDING（brain-pet-wording.ts・false＝希望なしを「不可」と書かない）
   if (pc?.initial_cost_limit) condParts.push(`初期費用上限: ${manYen(pc.initial_cost_limit as number)}万`);
   if (pc?.building_age) condParts.push(`築年数: ${pc.building_age}年以内`);
   if (pc?.occupants) condParts.push(`入居人数: ${pc.occupants}名`); // 2026-10-02 条件ヒアリング ⑨ご入居人数
   if (pc?.preferences) condParts.push(`希望: ${pc.preferences}`);
-  if (pc?.ng_points) condParts.push(`NG条件: ${pc.ng_points}`);
+  condParts.push(...condNgFloorParts(pc)); // 2026-12-11 作業員F: BRAIN_SEARCH_COND_EXTRA（off は NG だけ＝今と同じ・on で階の下限も）
   if (pc?.other_requests) condParts.push(`その他要望: ${pc.other_requests}`);
-  const condText = condParts.length > 0 ? `\n顧客条件: ${condParts.join(" / ")}` : "";
+  const condText = (condParts.length > 0 ? `\n顧客条件: ${condParts.join(" / ")}${searchModeCondSuffix(pc, typedMessages)}` : "") // 2026-12-08 作業員L 2代目: 検索の形の材料（SEARCH_MODE_BRAIN 既定 off＝空）
+    + searchModeCallField(STATIC_BRAIN_SYSTEM.includes(SEARCH_MODE_FIELD))
+    + prefMapCondSuffix(pc as Record<string, unknown> | null, typedMessages) // 2026-12-09 作業員C: こだわりの地図（PREF_MAP_BRAIN 既定 off＝空・条件の話の番と地図の無い番だけ） // 2026-12-08 作業員C: 読み込み時の定数（STATIC_BRAIN_SYSTEM）に欄が無く、今の番で on（yuma・pct）の時だけ会話ごとの材料に欄を足す（off・all＝空）
+    + prefMapMoveInCallLine(pc as Record<string, unknown> | null, typedMessages) + prefMapAreaUnreadCallLine(pc as Record<string, unknown> | null, typedMessages) // ⑨ エリアの読めない語の材料（既定 off＝空）・2026-12-09 作業員E ⑧: 地図の move_in を月の幅で（PREF_MAP_MOVE_IN×PREF_MAP_BRAIN 既定 off＝空）
+    + condScopeMaterialLine([...typedMessages].reverse()) + condScopeCallField([...typedMessages].reverse()); // 2026-12-09 作業員E ④: 条件の言い直しの読み（材料・typedMessages は新しい順なので古い順に）と項目の欄（BRAIN_COND_SCOPE_FIRST 既定 off＝空） // 2026-12-08 作業員C: 読み込み時の定数（STATIC_BRAIN_SYSTEM）に欄が無く、今の番で on（yuma・pct）の時だけ会話ごとの材料に欄を足す（off・all＝空）
 
   // 【顧客プロファイル】ai_summary_json（emotion/urgency/style/personality_profile）由来。
   // 顧客ごとに変わるため必ず userPrompt 側に注入する（system側に入れると prompt caching が壊れる）
@@ -2906,13 +2954,13 @@ async function analyzeConversationCore(
   家賃上限: ${pc.rent_max ? `${manYen(pc.rent_max as number)}万円` : "未設定"}${pc.rent_min ? `（下限: ${manYen(pc.rent_min as number)}万円）` : ""}
   広さ: ${pc.floor_area_min || pc.floor_area_max ? `${pc.floor_area_min ? `${pc.floor_area_min}㎡以上` : ""}${pc.floor_area_max ? `〜${pc.floor_area_max}㎡` : ""}` : "未設定"}
   駅徒歩: ${pc.walk_minutes ? `${pc.walk_minutes}分以内` : "未設定"}
-  通勤先: ${pc.commute_station ? `${pc.commute_station}${pc.commute_minutes ? `（${pc.commute_minutes}分以内）` : ""}` : "未設定"}
+  通勤先: ${commuteBrainField(pc)}
   入居時期: ${pc.move_in_time ?? "未設定"}
-  ペット: ${pc.pet != null ? (pc.pet ? "可" : "不可") : "未設定"}
+  ペット: ${petSearchValue(pc.pet as boolean | null | undefined)}
   初期費用上限: ${pc.initial_cost_limit ? `${manYen(pc.initial_cost_limit as number)}万円` : "未設定"}
   築年数: ${pc.building_age ? `${pc.building_age}年以内` : "未設定"}
   希望条件: ${pc.preferences ?? "未設定"}
-  その他要望: ${pc.other_requests ?? "未設定"}
+  その他要望: ${pc.other_requests ?? "未設定"}${searchCondExtraLines(pc as { ng_points?: string | null; floor_min?: number | null })}
 物件検索推奨度: ${searchPriority}`;
     // 2026-10-07 竹内（H0N0KA.「家賃が更に5,000円程低いお部屋が見つかれば決まるって考えにする」・ゆいと「次カウンターキッチンで条件にあった物件があれば決まる」）:
     //   気に入った部屋（直前の🌟）＋お客様の「あと一つ」から作った決め手の条件（closing-target・決定論）を物件検索統括の下に足す。
@@ -2986,7 +3034,7 @@ async function analyzeConversationCore(
 
   // 10巡目（10/08）: 返信か AIX かの判断の土台＝AIX のボタン×ピッカーの一覧（場面に関係する物だけ・feedback_scene_first）。戻す BRAIN_AIX_CATALOG=off
   const aixCatalogText = process.env.BRAIN_AIX_CATALOG === "off" ? "" : `
-${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
+${catalogBlockWithPickerMap(brainScene, { sceneUncertain: brainSceneUncertain })}
 `;
 
   const knowledgePrinciples = systemInputs.knowledgePrinciples;
@@ -3082,7 +3130,7 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
   ]);
   const isAixStateMatch = (state: string | null): boolean =>
     !!state && actionCandidates.some((c) => state === c || state.startsWith(c + "_"));
-  const ragKnowledge = ragKnowledgeRaw
+  const ragKnowledge = (await (async () => { try { const m = await import("@/app/lib/rag-knowledge-screening"); return m.dropScreeningKnowledge(ragKnowledgeRaw, typedMessages.filter((x) => x.sender === "customer").map((x) => x.text), m.ragKnowledgeSkipScreeningOn()); } catch { return ragKnowledgeRaw; } })()) // 2026-12-12 作業員R3（q175・RAG_KNOWLEDGE_SKIP_SCREENING 既定 off）: お客様が審査の事情を書いていない会話は網に当たるナレッジの行を外す
     .filter((k) => k.similarity >= 0.55 && !!k.content && !ragAlreadyInjected.has(k.content as string))
     .sort((a, b) => {
       const aAix = isAixStateMatch(a.conversation_state) ? 1 : 0;
@@ -3142,9 +3190,11 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
     messages: [...typedMessages].reverse().map((m) => ({ sender: m.sender, text: m.text ?? "", createdAt: m.created_at, isAix: !!m.is_aix_generated, lineMessageId: m.line_message_id })),
     // 2026-11-15 作業員H（TASK_RESULT_FROM_AIX の届き先の確かめ）: 読みは result を取っているのに、ここで落としていた＝行動台帳の「確認の結果を伝えた（confirmation_reported）」が
     //   ブレインの台帳には一度も立たなかった（customer-state の台帳は result を渡している）。TASK_RESULT_TO_LEDGER=on の時だけ渡す（既定 off・台帳が変わる＝試験で確かめてから）
-    lineTasks: ((openTasksResult.data ?? []) as Array<{ task_type: string; status: string; created_at: string; resolved_at: string | null; result?: string | null }>).map((t) => ({ task_type: t.task_type, status: t.status, created_at: t.created_at, completed_at: t.resolved_at, ...((process.env.TASK_RESULT_TO_LEDGER ?? "").trim().toLowerCase() === "on" ? { result: t.result ?? null } : {}) })),
+    lineTasks: ((openTasksResult.data ?? []) as Array<{ task_type: string; status: string; created_at: string; resolved_at: string | null; result?: string | null }>).map((t) => ({ task_type: t.task_type, status: t.status, created_at: t.created_at, completed_at: t.resolved_at, ...(stagedOnGlobal("TASK_RESULT_TO_LEDGER", process.env) ? { result: t.result ?? null } : {}) })),
     lastCustomerAt: typedMessages.find((m) => m.sender === "customer")?.created_at ?? null,
     recordedFacts,
+    // 2026-12-10 作業員F（竹内さん 12/10「電話した後は内容をいれる」・作業員L2 ab76f5048 の入力欄）: 電話の内容を確認の札（facts.checkTag）へ。読めない時は空（loadStaffCallNotes が握る）
+    callNotes: await (await import("@/app/lib/customer-memo-server")).loadStaffCallNotes(conversationId),
   };
   const brainLedger = buildActionLedger(brainLedgerInput);
   // 2026-09-30 竹内: お客様が今回の連投で決まった内覧を取りやめた時は、カレンダーの決まった内覧の予定（と申込ツールのカレンダーの行）を消す。
@@ -3474,6 +3524,39 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
       if (ln) { customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${ln}`; moveInMarkLen = ln.length; materialBlocks.push({ key: "move_in_line", text: ln, from: "cs" }); }
     }
   } catch (e) { console.warn("[brain-core] move-in line skipped:", e instanceof Error ? e.message : String(e)); }
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・物件検索の条件整理・AREA_PLAN_LINE は段で読む・既定 off）: エリアの1行（元の言い方→探す駅・読めなかった駅・所在地か駅か決め待ち）。
+  //   読みは app/lib/area-plan-line（desired_area と other_requests の印の行だけ・事実だけ）。印 area_plan_line（material_marks・SWITCH_TARGET_MARK）。申込以降は出さない
+  //   ※ この関数は大きすぎて分岐を足すと型の検査が止まる（12/08 tsc）→ 分岐は areaPlanForBrain の中・ここは1文だけ
+  const areaPlanRes = areaPlanForBrain(pc, isPostApplyStatus(convStatus), customerStateBlockText, materialBlocks);
+  customerStateBlockText = areaPlanRes.text;
+  // 2026-12-08 作業員C（竹内さんの決定 12/08「条件の欄は全部 AIX ツールの採点・判断に届かせる」・統括役①）: 入居時期の欄が過ぎた時期のままの事実と聞き直しの候補（MOVE_IN_PAST_LINE・段・既定 off）。
+  //   入居時期を書いた時は条件の履歴の最新（無ければ作った日）から読む（updated_at は他の欄の直しでも動くので使わない）。印 move_in_past_line。申込以降は出さない
+  //   外の関数は型の流れの解析の上限（TS2563）の手前なので、if・try は内側の関数に入れる（外は1文だけ・15a005ef6 と同じ形）
+  const moveInPastMarkLen = await (async (): Promise<number> => {
+    try {
+      const mil = await import("@/app/lib/move-in-line");
+      if (!mil.moveInPastLineOn() || isPostApplyStatus(convStatus) || !pc?.move_in_time) return 0;
+      let setAtIso: string | null = (pc as unknown as { created_at?: string | null }).created_at ?? null;
+      if (propertyCustomerId) { try { const { data } = await supabase.from("property_condition_history").select("created_at").eq("property_customer_id", propertyCustomerId).eq("changed_field", "move_in_time").order("created_at", { ascending: false }).limit(1).maybeSingle(); if ((data as { created_at?: string } | null)?.created_at) setAtIso = (data as { created_at: string }).created_at; } catch { /* 作った日で読む */ } }
+      const ln = mil.moveInPastLine({ registered: pc.move_in_time, setAtIso, customerMsgs: typedMessages.filter((m) => m.sender === "customer").map((m) => ({ text: m.text ?? null, created_at: m.created_at })), nowIso: (await import("@/app/lib/business-clock")).monthClockNowIso() }); // 月の言い方は試験のずらす前の時刻で読む（本番は今・4595 行と同じ）
+      if (!ln) return 0;
+      customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${ln}`; materialBlocks.push({ key: "move_in_past_line", text: ln, from: "cs" });
+      return ln.length;
+    } catch (e) { console.warn("[brain-core] move-in past line skipped:", e instanceof Error ? e.message : String(e)); return 0; }
+  })();
+  // 2026-12-08 作業員C（台帳 #790・竹内さんの決定 12/08「条件の欄は全部 AIX ツールの採点・判断に届かせる」・UNSCORED_WISH_LINE 既定 off）:
+  //   設備の鍵に当たらない部屋・建物の希望（点に入らない・資料で照らせない）を事実の1行で（app/lib/unscored-wish-line.ts）。読みは無し（登録の行だけ）。印 unscored_wish_line・申込以降は出さない
+  const unscoredWishMarkLen = await (async (): Promise<number> => {
+    try {
+      const uw = await import("@/app/lib/unscored-wish-line");
+      if (!uw.unscoredWishLineOn() || isPostApplyStatus(convStatus) || !pc) return 0;
+      const le = await import("@/app/lib/listing-equipment");
+      const ln = uw.unscoredWishLine(le.parseEquipmentWants(pc as never).uncovered);
+      if (!ln) return 0;
+      customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${ln}`; materialBlocks.push({ key: "unscored_wish_line", text: ln, from: "cs" });
+      return ln.length;
+    } catch (e) { console.warn("[brain-core] unscored wish line skipped:", e instanceof Error ? e.message : String(e)); return 0; }
+  })();
   // 2026-11-27 作業員L（台帳 #806 お客様のカルテ・CUSTOMER_KARTE=on の時だけ・既定 off）: 登録の条件・会話・送った物件×反応から、一人ごとの1枚（優先・譲れない線・決める人・返事の速さ・言葉づかい・費用・前に断った物件と訳）。
   //   審査の事情の欄は落とす・個人情報は伏せる（app/lib/customer-karte.ts）・申込以降は出さない。印 customer_karte
   let karteMarkLen = 0;
@@ -3484,7 +3567,7 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
       if (kb) { customerStateBlockText += `${customerStateBlockText ? "\n\n" : ""}${kb}`; karteMarkLen = kb.length; materialBlocks.push({ key: "customer_karte", text: kb, from: "cs" }); }
     }
   } catch (e) { console.warn("[brain-core] customer karte skipped:", e instanceof Error ? e.message : String(e)); }
-  const flowMarks: { cpf?: string; ppf?: string; bpn?: string; abd?: string; dct?: string; msm?: string } = {}; // 2026-11-26 作業員A（#747 の使った目印・材料に入った番だけ）
+  const flowMarks: { cpf?: string; ppf?: string; bpn?: string; abd?: string; dct?: string; msm?: string; il?: string } = {}; // 2026-11-26 作業員A（#747 の使った目印・材料に入った番だけ）
   try {
     const cpf = await import("@/app/lib/check-promise-flow");
     if (cpf.brainCheckPromiseFlowOn() && !isPostApplyStatus(convStatus)) {
@@ -3580,6 +3663,10 @@ ${catalogBlockForBrain(brainScene, { sceneUncertain: brainSceneUncertain })}
     if (equipmentAnswer.looseFilled) equipLooseMarkN = equipmentAnswer.looseFilled; // 2026-11-30 作業員A（#479・EQUIP_TEXT_LOOSE=on の時だけ）
     console.log(JSON.stringify({ tag: "brain:equipment-answer", conversationId, topics: equipmentAnswer.question.topics, mode: equipmentAnswer.plan.mode, sources: equipmentAnswer.sources }));
   }
+  // 2026-12-08 作業員L2（竹内さん KB 379f3ca0・SENT_SCOPE_EQUIPMENT_AIX 既定 off＝空）: 送った物件の中の設備の問い（「ピックアップされてるとこから〇〇付きの部屋ありますか」）は条件の変更でなく AIX【物件について】→設備について。分かれ道は sent-scope-equipment-question の中（ここは式だけ）
+  const sentScopeEq = sentScopeEquipmentMaterial(unrepliedTurn.text, sentProps.filter((p) => !p.shared_only).length);
+  customerStateBlockText += sentScopeEq.line + generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).line + broughtEstimateMaterialLine(unrepliedTurn); // 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off＝空）
+  // 2026-12-09 作業員F（台帳 #876・竹内さん 11/29・GENERAL_MOVEIN_ANSWER 既定 off＝空）: 物件を指さない「最短でいつ入居」の事実の1行（general-movein-question.ts）
   // 2026-09-30 竹内（みこと「審査通るまでどのくらいの期間見といたらいいですか？」→ 画面は AIX【物件確認した】）
   //   「この場合は AIX の確認したではない…申込から審査、入居までの期間と流れを説明する部分、返信すれば大丈夫」
   //   「物件が退去予定か即入居可能かで入居日が変わる（物件資料から）。資料を読み取って分からなかったら AIX をそのまま送れるように。資料に記載があればそこで答えて大丈夫」
@@ -3910,15 +3997,20 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   // 2026-10-13 竹内さん「確認の約束への了承の返事（受けだけか待ちの形の1文か）はブレインに任せる」: 答えでなく竹内さんの使い分けの材料を渡し、
   //   turn_contract.ack_form に決めさせる（repeat-brain-align.ackFormFacts／ackFormMaterialLine・ACK_FORM_BRAIN=on）
   // 2026-11-21 作業員L（連携の地図 #481・統括役の決め「記録だけの印・既定 on」）: 本番の記録に欄が無かった材料の1行を、足した時だけ字数の印で meta.material_marks に（中身は写さない・動きは変えない）
-  const materialMarks: Record<string, number> = {};
+  const materialMarks: Record<string, number> = broughtEstimateMaterialLine(unrepliedTurn) ? { brought_estimate_material: 1 } : {}; // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off＝空）
   /** 2026-12-02 作業員A: 部品の口（見積の複数物件・物件名の寄せ・材料の分け方）が印を書き込む入れ物（materialMarks と同じ物の別名・部品は書くだけで読まない。関数にしない＝大きな関数の上限） */
   const markSink: Record<string, number> = materialMarks;
   // 2026-12-02 作業員L 2代目（#69 PROMISE_ESTIMATE_KEEP_ALT）: 見積の約束が開いている番（募集終了でも閉じずに残す直しが効く番）の印
   //   合わせ 12/02: 外の関数の型の流れの解析の上限（TS2563）に近いので、if の中の呼び出しは内側の関数に入れる（外に if を足さない）
-  await (async () => { if (!brainLedger.facts.estimatePromisedUnfulfilled) return; try { const pc = await import("@/app/lib/promise-calendar"); if (pc.promiseEstimateKeepAltOn()) materialMarks.estimate_keep_alt = 1; } catch { /* 印だけ */ } })();
+  await (async () => { if (!brainLedger.facts.estimatePromisedUnfulfilled) return; try { const pc = await import("@/app/lib/promise-calendar"); if (pc.promiseEstimateKeepAltOn()) materialMarks.estimate_keep_alt = 1; } catch { /* 印だけ */ } })(); customerStateBlockText += (await import("@/app/lib/decided-turn-close")).decidedTurnCloseLine({ messages: typedMessages, hasImage: unrepliedTurn.hasImage, postApply: isPostApplyStatus(convStatus) }, markSink); // 2026-12-15 作業員W3（竹内さんの決め 216ef0bb・fa3c2889・CHECK_PARTIAL_ACK_CLOSE / SECOND_RANK_WAIT_CLOSE 既定 off＝空）: 一部募集中の報告の後のお礼・2番手で申込中の検討の番の締めを1行
   propertySearchText += await (await import("@/app/lib/brain-pickup-tiers")).brainPickupTiersMaterial(supabase, propertyCustomerId, pc as Record<string, unknown> | null, markSink, conversationId); // 2026-12-02 作業員A（物件出しの条件の段・PROPERTY_CONDITION_TIERS 既定 off・印 condition_tiers）
+  (await import("@/app/lib/aix-catalog-map")).catalogMapMarkInto(materialMarks, aixCatalogText); // 2026-12-09 作業員L2代目（#614）: ボタン×情報の種類の表が一覧に届いた番に印（分かれ道は aix-catalog-map の中）
+  (await import("@/app/lib/pref-map-brain")).prefMapMarkInto(materialMarks, condText); customerStateBlockText += (await import("@/app/lib/answer-only-brain-note")).answerOnlyBrainLine({ customerText: unrepliedTurn.text, hasImage: unrepliedTurn.hasImage, ackOnly: isAckOnlyTurn(unrepliedTurn.text ?? ""), postApply: isPostApplyStatus(convStatus), openPickupPromise: brainLedger.facts.pickupPromisedUnfulfilled, openPickupKind: brainLedger.facts.pickupPromisedKind ?? null }, markSink); customerStateBlockText += await (async () => { const va = await import("@/app/lib/viewing-add-sent"); return va.viewingAddSentBrainLine({ customerText: unrepliedTurn.text, sentNames: va.sentOrReportedNames(brainLedger), viewingConfirmed: !!(brainLedger.facts.viewingFlow ? brainLedger.facts.viewingFlow.confirmed : (brainLedger.facts.viewingAppointment || brainLedger.facts.viewingDeclared)), viewingStage: brainLedger.facts.viewingFlow?.stage ?? null, postApply: isPostApplyStatus(convStatus) }, markSink); })(); // 2026-12-15 作業員W4（BRAIN_ANSWER_ONLY_NOTE・VIEWING_ADD_SENT_DIRECT 既定 off＝空・1ce03414・a8a116e1・b1aa3683）: 答えるだけの番の1行（ルール⑨を問いに当てない） // 2026-12-09 作業員C（統括役の頼み）: こだわりの地図の材料を足した番に印（試験の道でも数える・分かれ道は pref-map-brain の中）
+  propertySearchText += await (await import("@/app/lib/pref-map-use-server")).prefMustFitMaterial(supabase, propertyCustomerId, conversationId, brainLedger.facts.lastPropertiesSentAt, markSink, isPostApplyStatus(convStatus)); // 2026-12-09 作業員L2（pref_map ⑥・送れる候補のうち地図の必須を満たす数・SEARCH_RESULT_PREF_LINE 既定 off・印 search_result_pref_line）
   if (ragExamplesMark) materialMarks.rag_examples = ragExamplesMark; // 2026-12-01 作業員L（#888・BRAIN_RAG_EXAMPLES）: お手本を RAG の行に差し替えた番
   if (pickupFitNowLen > 0) materialMarks.pickup_fit_now = pickupFitNowLen; // 2026-11-27 作業員A（#821）
+  if (discountThanksOnly(unrepliedTurn.text)) materialMarks.further_discount_thanks = 1; // 2026-12-10 作業員C（FURTHER_DISCOUNT_THANKS_SKIP・off でも付く）
+  if (procedureAnswer?.stale) materialMarks.procedure_material_stale = 1; // 2026-12-10 作業員C（PROCEDURE_MATERIAL_FRESH・off でも付く）
   if (ackPickupSearchNowRec) materialMarks.ack_pickup_search_now = 1; // 2026-12-01 作業員A（ACK_PICKUP_SEARCH_NOW）
   if (ackSoftNextText) materialMarks.ack_soft_next = ackSoftNextText.length; // 2026-11-27 作業員L（#815 ACK_SOFT_NEXT の印・候補の1行を渡した番だけ）
   // 2026-11-27 作業員L（BRAIN_MATERIAL_MISS_NOTE の印・on で「読めなかった」を材料に足した番だけ・数＝読めなかった材料の数）
@@ -3944,6 +4036,9 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (aixCardMarkLen) materialMarks.aix_state_card = aixCardMarkLen;
   if (checkFlowMarkLen) materialMarks.check_promise_flow = checkFlowMarkLen;
   if (moveInMarkLen) materialMarks.move_in_line = moveInMarkLen;
+  Object.assign(materialMarks, areaPlanRes.marks); // 2026-12-08 作業員D（AREA_PLAN_LINE の番だけ area_plan_line）
+  putMarkIfAny(materialMarks, "move_in_past_line", moveInPastMarkLen); // 外に if を足さない（TS2563）
+  putMarkIfAny(materialMarks, "unscored_wish_line", unscoredWishMarkLen); // 外に if を足さない（TS2563）
   if (estimateReactionMarkLen) materialMarks.estimate_reaction = estimateReactionMarkLen; // 2026-11-28 作業員L（BRAIN_ESTIMATE_REACTION=on の番だけ・off は付かない）
   if (karteMarkLen) materialMarks.customer_karte = karteMarkLen; // 2026-11-27 作業員L（#806・CUSTOMER_KARTE=on の番だけ） // 2026-11-27 作業員L（MOVE_IN_LINE=on の番だけ）
   if (aixBoundaryMarkLen) materialMarks.aix_boundary = aixBoundaryMarkLen;
@@ -3958,7 +4053,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   try { const ac = await import("@/app/lib/aix-catalog"); if (ac.aixCatalogLearnedEnabled()) materialMarks.aix_catalog_learned = 1; } catch { /* 印だけ */ } // 2026-12-01 作業員A（built_off の書き手の段の分け (B)・統括役の決め③・印だけ）（学んだ1行がブレインの一覧に入った番・全部の番に同じ形＝効きは答えの比べ）
   if (companyFactProactiveMark) materialMarks.company_fact_proactive = companyFactProactiveMark; // 2026-12-01 作業員A（棚卸しの作り直し）
   // 2026-12-02 作業員A（OVERDUE_NUDGE_RULE_LINE・既定 off・#64）: 確認の約束の後の催促の番に 竹内さんの決めの1行（結果あり→AIX／無し→お詫び＋新しい期限）
-  { const ol = (await import("@/app/lib/overdue-nudge-line")).overdueNudgeLineFor({ text: unrepliedTurn.text ?? "", confirmOpen: brainLedger.facts.confirmationPromisedUnfulfilled, isCustomerTurn: typedMessages[0]?.sender === "customer" }); if (ol) { customerStateBlockText += `\n\n${ol}`; materialMarks.overdue_nudge_rule = ol.length; } }
+  { const ol = (await import("@/app/lib/overdue-nudge-line")).overdueNudgeLineFor({ text: unrepliedTurn.text ?? "", confirmOpen: brainLedger.facts.confirmationPromisedUnfulfilled, isCustomerTurn: typedMessages[0]?.sender === "customer", checkTag: brainLedger.facts.checkTag /* 2026-12-10 作業員F: 確認の札の材料（BRAIN_CHECK_RESULT_TURN・既定 off・check-tag.ts）・印 check_tag_line も中で立てる */, marks: materialMarks }); if (ol) { customerStateBlockText += `\n\n${ol}`; materialMarks.overdue_nudge_rule = ol.length; } }
   for (const id of companyFactIds) materialMarks[`company_fact:${id}`] = 1; // 2026-12-01 作業員A（D の調べ）: 会社の事実が材料に出た番（決め→会社の事実の届きを数える・記録だけ）
   if (mindsetFreshMark) materialMarks.mindset_fresh = 1; // 2026-12-01 作業員A（前回の温度感を外した番）
   if (contractPetCleaningMark) materialMarks.contract_pet_cleaning = 1; // 2026-11-30 作業員A（built_off の印・統括役の決め・印だけ・中身は変えない）
@@ -3970,6 +4065,8 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (residentialOnlyMark) materialMarks.residential_only = residentialOnlyMark; // 2026-11-29 作業員A（#881・COMPANY_FACT_RESIDENTIAL_ONLY が on で当たった番だけ）
   if (equipInstallMarkN) materialMarks.equip_install_only = equipInstallMarkN; // 2026-11-30 作業員A（#479）
   if (equipLooseMarkN) materialMarks.equip_text_loose = equipLooseMarkN; // 2026-11-30 作業員A（#479）
+  Object.assign(materialMarks, sentScopeEq.marks, generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).marks, moveInAboutMarks(sceneEvidence)); // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX の番だけ sent_scope_equipment）
+  (await import("@/app/lib/brain-cond-object-source")).markCondObjectCandidate({ text: unrepliedTurn.text, hasPropertyImage: unrepliedTurn.hasImage && !unrepliedTurn.nonPropertyImagesOnly, sentAny: sentProps.some((p) => !p.shared_only) }, materialMarks); // 2026-12-09 作業員F（BRAIN_COND_OBJECT_SOURCE の時だけ・影の比べの target_mark cond_object_cand）
   if (equipWishMarkLen) materialMarks.equip_wish = equipWishMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   // 2026-11-27 作業員A: ⑥の差し替えが効く番（お客様の番がお礼・了承だけ）にだけ付く印 rule6_open_turn（試験の届いたかの関所用・on の時だけ・off は付かない）
   if (rule6OpenPromiseOn() && !BRAIN_RULES_678_FACTS_ON && isAckOnlyTurn(String(unrepliedTurn.text ?? ""))) materialMarks.rule6_open_turn = 1;
@@ -4135,9 +4232,9 @@ ${sh}`;
   if (!isPostApplyStatus(convStatus)) {
     try {
       const cnp = await import("@/app/lib/check-now-possible");
-      if (cnp.checkNowPossibleOn()) {
-        const ln = cnp.checkNowPossibleLine({ customerText: unrepliedTurn.text ?? "", aix: aixLogs as never, nowMs: Date.now(), hour: jstParts().hour });
-        if (ln) { customerStateBlockText += `\n${ln}`; materialMarks.check_now_possible = ln.length; materialBlocks.push({ key: "check_now_possible", text: ln, from: "cs" }); }
+      if (cnp.checkNowPossibleOn() || (await import("@/app/lib/result-now-ready")).resultNowReadyOn()) { // 2026-12-16 W2（竹内さん e97d7467「営業時間も見る」・RESULT_NOW_READY_LINE 既定 off）: 今すぐ結果を出せるか（営業時間・台帳の候補・資料の空き）を並べる
+        const rnr = await (await import("@/app/lib/result-now-ready")).resultNowReadyLineServer({ conversationId, customerText: unrepliedTurn.text ?? "", hour: jstParts().hour }).catch(() => ""); const ln = [cnp.checkNowPossibleOn() ? cnp.checkNowPossibleLine({ customerText: unrepliedTurn.text ?? "", aix: aixLogs as never, nowMs: Date.now(), hour: jstParts().hour }) : "", rnr].filter(Boolean).join("\n");
+        if (ln) { customerStateBlockText += `\n${ln}`; materialMarks.check_now_possible = ln.length; if (rnr) materialMarks.result_now_ready = rnr.length; materialBlocks.push({ key: "check_now_possible", text: ln, from: "cs" }); }
       }
     } catch (e) { console.warn("[brain-core] check-now-possible skipped:", e instanceof Error ? e.message : String(e)); }
   }
@@ -4349,11 +4446,11 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         if (!turnAt0 || isPostApplyStatus(convStatus)) return null;
         const rw = await import("@/app/lib/relation-wire");
         const want = rw.RELATION_PARTS.filter((p) => rw.relationOn(p));
-        if (!want.length) return null;
+        const moreOn = (await import("@/app/lib/relation-meters-more")).relationMoreOn(); if (!want.length && !moreOn) return null; // 2026-12-15 作業員W4（#878 ①③⑤・RELATION_MORE_LINE 既定 off）
         const station = rw.RELATION_PARTS.some((p) => rw.RELATION_STATIONS[p]) ? (await import("@/app/lib/apply-route-map")).resolveRouteNode({ stage: customerState?.stage ?? null, searching: customerState?.searching ?? null, ledger: brainLedger.facts, routeType: routeTypeNow ?? null }).node : null;
         const ourSideOn = (await import("@/app/lib/conductor-our-side")).conductorOurSideOn();
         const on = Object.fromEntries(rw.RELATION_PARTS.map((p) => [p, want.includes(p) && rw.relationStationAllowed(p, station) && (p !== "promise" || ourSideOn)])) as Record<import("@/app/lib/relation-wire").RelationPart, boolean>;
-        const w = rw.relationWireOf({ entries: brainLedger.entries, msgs: typedMessages.map((m) => ({ sender: m.sender, text: m.text, createdAt: m.created_at })), nowMs: Date.parse(turnAt0), on });
+        const w = rw.relationWireOf({ entries: brainLedger.entries, msgs: typedMessages.map((m) => ({ sender: m.sender, text: m.text, createdAt: m.created_at })), nowMs: Date.parse(turnAt0), on }); if (moreOn) { const ml = (await import("@/app/lib/relation-meters-more")).relationMoreFromTurn({ node: (await import("@/app/lib/apply-route-map")).resolveRouteNode({ stage: customerState?.stage ?? null, searching: customerState?.searching ?? null, ledger: brainLedger.facts, routeType: routeTypeNow ?? null }).node, msgs: typedMessages.map((m) => ({ sender: m.sender, text: m.text, createdAt: m.created_at })), applyLevel: applyReadiness?.level ?? null, viewedAt: brainLedger.facts.viewingDone?.thankedAt ?? null, aixLogs, status: convStatus ?? null, nowMs: Date.parse(turnAt0) }, materialMarks); if (ml) w.focusLine = [w.focusLine, ml].filter(Boolean).join(" "); } // 2026-12-15 作業員W4（#878・関係の地図の ①進み ③温度 ⑤見込みを focusLine の後ろへ・統括役の決め）
         for (const [k, v] of Object.entries(w.marks)) if (v) materialMarks[k] = v;
         console.log(JSON.stringify({ tag: "brain:relation-wire", conversationId, on: want, station, marks: w.marks }));
         return w;
@@ -4412,7 +4509,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
   }
   // 2026-11-03 ③ 会話の流れの合図（flow-signals.ts・決まった計算は候補だけ・読むのはブレイン・BRAIN_FLOW_SIGNALS=on・既定 off）
   let flowSignalsRec: FlowSignals | null = null;
-  if (BRAIN_FLOW_SIGNALS_ON && typedMessages[0]?.sender === "customer") {
+  if (flowSignalsOn() && typedMessages[0]?.sender === "customer") {
     try {
       flowSignalsRec = detectFlowSignals({ messages: typedMessages, rooms: customerState?.properties ?? [] });
       const fl = flowSignalsLine(flowSignalsRec);
@@ -4446,6 +4543,8 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
       console.log(JSON.stringify({ tag: "brain:situation-timeline", conversationId, words: situationTimelineRec.words.length, viewings: situationTimelineRec.viewings.length, promises: situationTimelineRec.promises.length }));
     }
   } catch (e) { console.warn("[brain-core] situation-timeline skipped:", e instanceof Error ? e.message : String(e)); }
+  // 2026-12-09 作業員C（#808 時間の地図・TIME_MAP_RECORD 既定 off・記録だけ・ブレインの材料は変えない）: 入居・内覧・約束・営業日の予定の並びを見張りの番 materials.brain.time_map に（中身は time-map-record-server・この関数の本体が型の解析の上限なので1行）
+  customerStateBlockText += noteTimeMapTurn({ hasPrev: !!customerStateBlockText, marks: materialMarks, blocks: materialBlocks, ledger: brainLedgerInput, conversationId, postApply: isPostApplyStatus(convStatus), moveInTime: (pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, msgs: typedMessages, upcomingViewing: customerState?.upcomingViewing ?? null, timeline: situationTimelineRec, overdue: overduePromisesUsed });
   let materialConflictsRec: MaterialConflicts | null = null;
   if (BRAIN_MATERIAL_PROVENANCE_ON && opts?.strategy) {
     try {
@@ -4725,13 +4824,14 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         upcomingViewingYmd: customerState?.upcomingViewing?.ymd ?? null, // 2026-11-23 作業員R（#608）: APPLY_ROUTE_NEXT_BY_TURN=on の時だけ読む
         greetingSentToday: greetingSentTodayOf(aixLogs, Date.now()), // 2026-11-23 作業員A: APPLY_ROUTE_GREETING_SENT_SKIP=on の時だけ読む（off は文が変わらない）
         viewingUnconfirmed: customerState?.stage === "viewed" && customerState?.stageDetail === "実施は未確認", // 2026-11-23 作業員R（#621）: VIEWING_LAPSED_BRANCH=on の時だけ読む
+        viewingHistoryRows, // 2026-12-09 作業員D（#621・VIEWING_LAPSED_FROM_HISTORY・既定 off）: 内覧の記録でも実施を確かめる（判定は apply-route-map → viewing-lapsed-signal.ts・ここは値を渡すだけ＝TS2563 の手前で式も分かれ道も足さない）
       });
       // 2026-11-30 作業員A（#657・統括役の決め・BROUGHT_CHECK_PENDING_BRANCH・既定 off・段階で読む）: 持ち込みの物件の確認を約束して結果がまだの番は 分かれ道「他社物件の持ち込み」（q452・q453）。印 brought_check_pending
       const ar0 = await (async () => { try { const bc = await import("@/app/lib/route-brought-check"); const on = bc.broughtCheckPendingBranchOn(); if (!on) return ar0raw; const r = bc.withBroughtCheckPending(ar0raw, { on, pending: bc.broughtCheckPendingOf(typedMessages, aixLogs) }); if (r.changed) materialMarks.brought_check_pending = 1; return { text: r.text, loc: r.loc }; } catch { return ar0raw; } })();
       // 2026-11-28 作業員A（#804・ROUTE_ESTIMATE_NEXT_REPLY・既定 off・段階で読む）: 見積の駅の次の一手の候補を返信へ（材料の言葉だけ・off は ar0 のまま）
       const ar1 = await (async () => { try { const re = await import("@/app/lib/route-estimate-next"); const r = re.withEstimateNextReply(ar0, re.routeEstimateNextOn()); if (r.changed) materialMarks.route_estimate_next = 1; return { text: r.text, loc: r.loc }; } catch { return ar0; } })();
       // 2026-11-28 作業員A（#737・竹内さんの決定 11/28・ROUTE_MOVE_IN_LATER_SPLIT・既定 off・段階で読む）: 分かれ道 入居時期が先 の次の一手を入居までの日数で2つに（線 time-map.MOVE_IN_SEARCH_NOW_DAYS）
-      const ar = await (async () => { try { const ml = await import("@/app/lib/route-move-in-later-split"); const on = ml.routeMoveInLaterSplitOn(); if (!on || ar1.loc?.branch !== "move_in_later") return ar1; const nowIso = new Date().toISOString(); const mvT = resolveConditionMoveIn(unrepliedTurn.text ?? null, { nowIso, setAtIso: nowIso }); const mv = mvT.kind === "future" ? mvT : resolveConditionMoveIn((pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, { nowIso }); const days = mv.kind === "future" ? Math.round((Date.parse(`${ymdStrOf(mv.start.ymd)}T00:00:00+09:00`) - Date.now()) / 86_400_000) : null; const r = ml.withMoveInLaterSplit(ar1, true, days); if (r.mark) materialMarks.route_move_in_later_split = r.mark; return { text: r.text, loc: r.loc }; } catch { return ar1; } })();
+      const ar = await (async () => { try { const ml = await import("@/app/lib/route-move-in-later-split"); const on = ml.routeMoveInLaterSplitOn(); if (!on || ar1.loc?.branch !== "move_in_later") return ar1; const nowIso = new Date().toISOString(); const mvT = resolveConditionMoveIn(unrepliedTurn.text ?? null, { nowIso, setAtIso: nowIso }); const mv = mvT.kind === "future" ? mvT : resolveConditionMoveIn((pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, { nowIso }); const days = mv.kind === "future" ? Math.round((Date.parse(`${ymdStrOf(mv.start.ymd)}T00:00:00+09:00`) - Date.now()) / 86_400_000) : null; const r = ml.withMoveInLaterSplit(ar1, true, days, moveInEarlyOk(unrepliedTurn.text ?? null) || moveInEarlyOk((pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, { field: true })); if (r.mark) materialMarks.route_move_in_later_split = r.mark; /* 2026-12-15 作業員W1（#737・9e1690b14）: 良い物件があれば早まってもよい→今から探す */ return { text: r.text, loc: r.loc }; } catch { return ar1; } })();
       // 2026-11-12 作業員7: 駅の中の細かい状態（APPLY_ROUTE_SUBSTATE・既定 off）。一般の手続きの問い（PROCEDURE の網）では出さない（q065）
       // 2026-11-24 作業員A（#648 の点検の印・記録だけ）: 道筋の言い方の1行（APPLY_ROUTE_PATH_LINE）・駅の中の状態（APPLY_ROUTE_SUBSTATE）が材料に入った番
       { const { applyRoutePathLineOn } = await import("@/app/lib/route-path"); if (ar.loc && applyRoutePathLineOn()) materialMarks.route_path_line = 1; }
@@ -4765,6 +4865,15 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
 ${vl}`; materialMarks.viewed_state = vl.length; materialBlocks.push({ key: "viewed_state", text: vl, from: "route" }); }
         }
       } catch (e) { console.warn("[brain-core] viewed-state skipped:", e instanceof Error ? e.message : String(e)); }
+      // 2026-12-09 作業員D（#739・統括役の頼み・memory/station_material_gap_1209.md）: 駅の中の状態を材料に持たない駅に事実の1行（station-gap-lines・どちらも段の表で読む・既定 off）
+      //   ① VIEWING_SCHEDULED_STATE_LINE: 内覧予定の駅＝内覧まで何日・待ち合わせの案内・今日の挨拶・案内の後のお客様の通（札 aix-state-card の viewing と同じ計算・札は AIX_STATE_CARD が shadow で入力に入らない）・印 viewing_scheduled_state
+      //   ③ NEW_ARRIVAL_WAIT_STATE_LINE（#739 の残り・q521）: 新着待ちの約束から何日・約束の後の条件の言い直し＝事実・印 new_arrival_wait_state
+      //   ② MOVE_IN_LATER_STATE_LINE: 入居の希望まで約110日の線の内（分かれ道 move_in_later は0日から・ほかは45日から）＝日数と線の内の事実・印 move_in_later_state（線の外は FAR_MOVE_IN_FACT が既にある）
+      try {
+        const sg = await import("@/app/lib/station-gap-lines");
+        const lines = await sg.stationGapLinesFor({ node: ar.loc?.node ?? null, branch: ar.loc?.branch ?? null, postApply: isPostApplyStatus(convStatus), messages: brainLedgerInput.messages as never, aixRows: (brainLedgerInput.recentAixRows ?? []) as never, viewingHistory: viewingHistoryRows as unknown, lineTasks: brainLedgerInput.lineTasks as unknown, turnText: unrepliedTurn.text ?? null, conditionMoveIn: (pc as { move_in_time?: string | null } | null)?.move_in_time ?? null, nowMs: Date.now(), watchSince: customerState?.searching?.reason === "watch_promised" ? (customerState.searching.since ?? null) : null , upcomingViewing: customerState?.upcomingViewing ?? null, timeline: situationTimelineRec, overdue: overduePromisesUsed /* 2026-12-16 作業員W2（#808・TIME_MAP_NEXT_DATE 既定 off）: 次の一手の日付の1行に予定表の部品を渡す */ });
+        for (const l of lines) { applyRouteText += `\n${l.text}`; materialMarks[l.key] = l.text.length; materialBlocks.push({ key: l.key, text: l.text, from: "route" }); }
+      } catch (e) { console.warn("[brain-core] station-gap-lines skipped:", e instanceof Error ? e.message : String(e)); }
       // 2026-11-25 作業員A（#745・竹内さん「2手先や最善の方法・逆算してイメージ」・APPLY_ROUTE_BACKPLAN=on の時だけ・既定 off）: 申込から逆算した計画の1行（ブレインには書かせない・材料だけ）
       try {
         const bp = await import("@/app/lib/route-backplan");
@@ -4816,7 +4925,7 @@ ${vl}`; materialMarks.viewed_state = vl.length; materialBlocks.push({ key: "view
         if (msm.routeMindsetLineOn() && ar.loc?.node && !ar.loc.branch) { const prevState = ((opts?.prevMeta as { customer_mindset?: { state?: string | null } | null } | null | undefined)?.customer_mindset?.state) ?? null; const ml = msm.mindsetStationLine(ar.loc.node, prevState); if (ml) { const tm = msm.mindsetStationTopMark(ar.loc.node, prevState); if (tm) flowMarks.msm = tm; /* #795 使った目印 */ applyRouteText += `\n${ml}`; materialMarks.mindset_station = ml.length; materialBlocks.push({ key: "mindset_station", text: ml, from: "route" }); } }
       } catch (e) { console.warn("[brain-core] mindset-station skipped:", e instanceof Error ? e.message : String(e)); }
       // 2026-11-27 作業員A: 次の一手を番で選び直した番の印（APPLY_ROUTE_NEXT_BY_TURN=on の時だけ evidence に出る＝off は付かない）
-      if (ar.loc?.evidence?.some((e: string) => e.startsWith("次の一手を番で選び直し:"))) materialMarks.route_next_by_turn = 1;
+      routeEvidenceMarks(ar.loc?.evidence, materialMarks, flowMarks); // 2026-12-10 作業員L2代目: 選び直しの印 route_next_by_turn と関心の葉の印 flow_marks.il（APPLY_ROUTE_INTEREST_LEAF）を外の関数で（brain-core の大きさ TS2563 のため文を増やさない）
       if (ar.loc) console.log(JSON.stringify({ tag: "brain:apply-route", conversationId, node: ar.loc.node, branch: ar.loc.branch, evidence: ar.loc.evidence, chars: ar.text.length }));
       shadowLoc = ar.loc ? { node: ar.loc.node, branch: ar.loc.branch, next: ar.loc.next ? { aix: ar.loc.next.aix ?? [] } : null } : null;
       if (ar.loc && applyRouteRecordOn()) applyRouteLocRec = { node: ar.loc.node, branch: ar.loc.branch, next: ar.loc.next?.label?.slice(0, 40) ?? null, next_aix: (ar.loc.next?.aix ?? []).slice(0, 3) };
@@ -4910,7 +5019,7 @@ ${vl}`; materialMarks.viewed_state = vl.length; materialBlocks.push({ key: "view
       const pick = mp.pickFirstKeys({ focus: ans?.focus_read?.focus ?? null, saysAix: intakeSaysAix(ans), hasStation: !!applyRouteText.trim(), available: materialBlocks.map((b) => b.key) });
       let moved: string[] = [];
       if (mpMode === "on" && pick.keys.length) { const r = mp.applyMaterialPriority({ cs: customerStateBlockText, route: applyRouteText, blocks: materialBlocks, keys: pick.keys, why: pick.why }); customerStateBlockText = r.cs; applyRouteText = r.route; moved = r.moved; }
-      materialPriorityRec = { mode: mpMode, ready: !!ans, keys: pick.keys, moved, why: reused ? `${pick.why}・前の読み` : pick.why };
+      materialPriorityRec = { mode: mpMode, ready: !!ans, keys: pick.keys, moved, why: reused ? `${pick.why}・前の読み` : pick.why }; mp.shadowLatePick(materialPriorityRec, intakeP, materialBlocks, !!applyRouteText.trim()); /* 2026-12-16 作業員W3（#747・MATERIAL_PRIORITY_SHADOW_LATE 既定 off・記録だけ） */
     }
   } catch (e) { console.warn("[brain-core] material-priority skipped:", e instanceof Error ? e.message : String(e)); }
   // #749 ①の測り（記録だけ）: 入口を始めた時刻と材料を組み終えた時刻（関数の始めからの ms）。入口の答えがその時に出ていたか
@@ -4966,6 +5075,7 @@ ${history}`;
       promise: promiseBrainText.length, seeMore: seeMoreBrainText.length, applyRoute: applyRouteText.length,
       applyReadiness: applyReadinessText.length, appealTiming: appealTimingText.length,
     },
+    ...applyLevelLogField(applyReadiness), // 2026-12-09 作業員D（#678・APPLY_READINESS_LEVEL_MARK 既定 off＝欄なし）: 申込の近さの段＝地図の分母
     customerStage: customerState?.stage ?? null, parallelScene: parallelSearchCtx.scene, brainScene: brainSceneOn ? brainScene : "off", ...(fastSlow ? { fs: { lv: fastSlow.level, why: fastSlow.reasons.slice(0, 3), drop: fsDroppedChars } } : {}),
     userTotal: customerSpecificText.length, staticSystem: sys.staticText.length, dynamicSystem: sys.dynamicText.length,
   }));
@@ -5175,6 +5285,8 @@ ${history}`;
 
 ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
   ]));
+  // 2026-12-09 作業員D（AIX_MISSING_BRAIN・既定 off）: 人だけが知る情報の話題の番だけ、合う AIX が無い時に aix_missing を書く頼みを最後の別ブロックに（キャッシュの外・off は同じ配列）
+  userContent = withAixMissingCue(userContent, unrepliedTurn.text);
   // 2026-11-15 作業員L（統括の土台②・KB 878a2f0b q091）: 材料どうしの食い違いの見張り（記録だけ・BRAIN_MATERIAL_CLASH=shadow・既定 off）。
   //   送る文（system と user）をそのまま読むだけで、送る文は1文字も変えない。決まった形の網（LLM なし）
   let materialClashRec: import("@/app/lib/material-clash").MaterialClash | null = null;
@@ -5437,6 +5549,8 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       const v = (parsedAny as Record<string, unknown>)[k];
       if (Array.isArray(v)) (parsedAny as Record<string, unknown>)[k] = v.map((x) => (typeof x === "string" ? fixChineseGlyphs(x).text : x));
     }
+    (await import("@/app/lib/brain-cond-object-source")).applyCondObjectSource(parsedAny as Record<string, unknown>, { text: unrepliedTurn.text, hasPropertyImage: unrepliedTurn.hasImage && !unrepliedTurn.nonPropertyImagesOnly, sentAny: sentProps.some((p) => !p.shared_only) }, markSink, conversationId); // 2026-12-09 作業員F（BRAIN_COND_OBJECT_SOURCE 既定 off）: 送った範囲・指し示し・持ち込みの番のブレインの condition_change_type を出口で1回消す（下流の7つの道が同じ答えを読む・brain-cond-object-source.ts）
+    (await import("@/app/lib/ack-head-addon-ask")).applyAckHeadAddOnAsks(parsedAny as Record<string, unknown>, unrepliedTurn.text, markSink, conversationId); // 2026-12-09 作業員F（q567・ACK_HEAD_ADDON_ASK 既定 off）: 了承の頭＋条件の言い足しの番で asks に無い言い足しを ask に足す（道は変えない）
     const parsed = parsedAny as {
       action?: string;
       reason?: string;
@@ -5760,7 +5874,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         newArrivalReady = freshPickupReady((pendNa ?? []) as Array<{ created_at: string; expired_at: string | null }>, { lastPropertiesSentAt: sinceMs > 0 ? new Date(sinceMs).toISOString() : null, nowMs: Date.now() });
       } catch (e) { console.warn("[brain-core] new-arrival ready skipped:", e instanceof Error ? e.message : String(e)); }
     }
-    let promiseAix = resolveStaffPromiseAix(brainLedger.facts, messagesOldestFirst, {
+    let promiseAix = (await import("@/app/lib/estimate-check-first")).promiseEstimateCheckFirst(resolveStaffPromiseAix(brainLedger.facts, messagesOldestFirst, { // 2026-12-09 作業員F（竹内さんの決め a092eb66・ESTIMATE_CHECK_FIRST 既定 off）: 確認＋見積の約束なら物件確認した が先
       newArrivalReady,
       customerRequestedCheck: customerRequestedPropertyCheck({
         recentMessages: promiseBasis.map((m) => ({ sender: m.sender, text: m.text })),
@@ -5769,7 +5883,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       customerWillSend: customerWillSendFirst,
       customerAckAfter: ackAfterForPromise,
       propertyInPlay: estimatePropertyInPlay,
-    });
+    }), messagesOldestFirst, conversationId);
     // 2026-09-17 竹内（慶次事例）: 探し続ける約束（オススメできるお部屋を随時確認→出次第お送り）は
     //   物件ピックアップ（複数）と物件オススメ（1件）の2つを並べる（どちらで送るかはスタッフが決める）
     let promiseAltAction: string | null = null;
@@ -5872,7 +5986,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       }
     }
     // 未返信の顧客の連投が持込予告（物件はまだ届いていない）→ AIX なし。旧: プロンプトのルールだけで、あや事例は見積書送るになった
-    if (!promiseAix && finalAix && messagesOldestFirst[messagesOldestFirst.length - 1]?.sender === "customer" && customerWillSendFirst) {
+    if (!promiseAix && finalAix && messagesOldestFirst[messagesOldestFirst.length - 1]?.sender === "customer" && customerWillSendFirst && customerWillSendOverrides(demotedOverrides, finalAix)) { // 2026-12-16 作業員W1（BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING 既定 off＝今と同じ）
       finalAix = null;
       decisionSource = "rule:customer_will_send";
     }
@@ -5907,7 +6021,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       //     （日にちが決まった後の日＋時刻は上の①の逆で待ち合わせ。取りやめ・保留は触らない）
       if (vf && !promiseAix && (process.env.VIEWING_FLOW_GATE ?? "").toLowerCase() !== "off") {
         const dateReply = vf.currentReply === "date_time" || vf.currentReply === "day_pick" || vf.currentReply === "day_only" || vf.currentReply === "ask_back";
-        if (finalAix === "meeting_place" && (vf.stage === "none" || vf.stage === "wished" || vf.stage === "proposing") && decisionSource !== "promise:meeting"
+        if (finalAix === "meeting_place" && (vf.stage === "none" || vf.stage === "wished" || vf.stage === "proposing") && decisionSource !== "promise:meeting" && !(await import("@/app/lib/viewing-range-pick")).keepMeetingOnRangePick(messagesOldestFirst) /* 2026-12-12 作業員R1（VIEWING_MEETING_RANGE_PICK 既定 off）: 幅の候補日の中の時刻を選んだ番は戻さない */
           && applyOverride(demotedOverrides, "signal_decided", "signal:viewing_flow_meeting_too_early", "viewing_invite", finalAix)) {
           finalAix = "viewing_invite";
           decisionSource = "signal:viewing_flow_meeting_too_early";
@@ -6089,10 +6203,10 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     if (!promiseAix && !procedureDecision && confirmTopic?.allInMaterial && !isPostApplyStatus(convStatus)
       && (!sceneEvidence || sceneEvidence.scene === "S2_move_in")
       && (finalAix === "property_check_result" || finalAix === "acknowledge_check")) {
-      finalAix = null;
+      finalAix = docFactAixOn() ? "property_check_result" : null; // 2026-12-16 W2（竹内さん ebf25577「資料の事実は全部 AIX」・DOC_FACT_AIX 既定 off）: 返信にせず AIX【物件について】へ（印 +doc_fact_aix）
       sceneSignalCheckPattern = null;
-      decisionSource = "rule:confirm_topic_in_material";
-      confirmTopicReply = true;
+      decisionSource = docFactAixOn() ? "rule:confirm_topic_in_material+doc_fact_aix" : "rule:confirm_topic_in_material";
+      confirmTopicReply = !docFactAixOn();
     }
     // 2026-10-08 8巡目 竹内「資料に書いてある事は返信の本文で答えて良い」: 契約条件の質問で、聞かれた項目が全部その物件の資料に書いてある → 返信（資料の文字のまま）。
     //   上書きは 物件確認した／確認します／保証会社について（資料に会社名が1社だけ）だけ。1つでも資料に無ければ従来どおり AIX。戻す CONTRACT_TERMS_REPLY=off
@@ -6105,10 +6219,10 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
           && !/初期費用|内訳|総額|合計|全部で|トータル/.test(unrepliedTurn.text ?? "")))
       && (finalAix === "property_check_result" || finalAix === "acknowledge_check" || (finalAix === "cost_breakdown" && sceneEvidence?.scene === "S9_cost_breakdown")
         || (finalAix === "guarantor_info" && contractTerms.topics.every((t) => t === "guarantor_company") && contractTerms.routes.every((r) => !/複数/.test(r.why))))) {
-      finalAix = null;
+      finalAix = docFactAixOn() ? "property_check_result" : null; // 2026-12-16 W2（竹内さん ebf25577「資料の事実は全部 AIX」・DOC_FACT_AIX 既定 off）: 返信にせず AIX【物件について】へ（印 +doc_fact_aix）
       sceneSignalCheckPattern = null;
-      decisionSource = "rule:contract_terms_in_material";
-      confirmTopicReply = true;
+      decisionSource = docFactAixOn() ? "rule:contract_terms_in_material+doc_fact_aix" : "rule:contract_terms_in_material";
+      confirmTopicReply = !docFactAixOn();
     }
     // 9巡目（10/08・8巡目の残り）: 送った物件を指して契約条件を聞いた番（「ここ駐車場ありますか？？」）で、答えが全部資料にあるのに
     //   LLM が物件の AIX（物件送付・オススメ・探す＝条件の追加と読んだ）を選んだ → 2段の「ピックアップの約束」にせず資料で答える返信に。
@@ -6119,10 +6233,10 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       && (finalAix === "property_send" || finalAix === "property_recommendation" || finalAix === "property_search")
       && isTermsInquiryOnSentProperty(unrepliedTurn.text)) {
       console.log(JSON.stringify({ tag: "brain:contract-terms-over-pickup", conversationId, from: finalAix }));
-      finalAix = null;
+      finalAix = docFactAixOn() ? "property_check_result" : null; // 2026-12-16 W2（竹内さん ebf25577「資料の事実は全部 AIX」・DOC_FACT_AIX 既定 off）: 返信にせず AIX【物件について】へ（印 +doc_fact_aix）
       sceneSignalCheckPattern = null;
-      decisionSource = "rule:contract_terms_in_material";
-      confirmTopicReply = true;
+      decisionSource = docFactAixOn() ? "rule:contract_terms_in_material+doc_fact_aix" : "rule:contract_terms_in_material";
+      confirmTopicReply = !docFactAixOn();
     }
     // 2026-09-27 竹内（YUMA の返信テスト）「この場面は見積書を正解にする」: こちらが送ったお部屋（エステムコート大阪WEST）に「いいですね」→
     //   「見積もりお願いできますか」で、LLM が 物件確認した（募集状況を確認し報告）を選んだ。
@@ -6138,15 +6252,16 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     if (!promiseAix && !rentIncludedReply && (finalAix === null || finalAix === "acknowledge_check" || finalAix === "property_check_result")
       && sceneEvidence?.reasonCode !== "room_photo_request" && sceneEvidence?.reasonCode !== "guarantor_question"
       && sceneEvidence?.scene !== "S8_cost_doubt" && sceneEvidence?.scene !== "S9_cost_breakdown" && sceneEvidence?.scene !== "S2_move_in") {
-      const focusRoom = customerState?.focusKey ? customerState.properties.find((p) => p.key === customerState.focusKey) ?? null : null;
-      const fe = resolveFocusedEstimateRequest(unrepliedTurn.text,
-        focusRoom ? { name: focusRoom.name, sentByUs: focusRoom.sentByUs, ended: focusRoom.status === "ended" } : null);
+      // 2026-12-09 作業員L2（9faff2ec）: 主が無い時は一番新しく送った1部屋（間にお客様の発言なし・既定 off FOCUSED_ESTIMATE_LAST_SEND）
+      const focusRoom = focusRoomForEstimateAsk(customerState, typedMessages);
+      const fe = (await import("@/app/lib/estimate-check-first")).withFocusedEstimateCheckFirst(resolveFocusedEstimateRequest(unrepliedTurn.text,
+        focusRoom ? { name: focusRoom.name, sentByUs: focusRoom.sentByUs, ended: focusRoom.status === "ended" } : null), { events: focusRoom?.events ?? null, nowMs: Date.now(), convId: conversationId }); // 2026-12-09 作業員F（a092eb66・ESTIMATE_CHECK_FIRST 既定 off）: 7日以内にこちらが送り・確かめていない部屋は物件確認した が先
       // 2026-10-20 試験の道の外れ④（q182・BRAIN_ROUTE_FIX_1020 focused_estimate）: 主のお部屋への見積の依頼（本番 52件で次の AIX 見積書送る 47）は信号の家族ごと下げない
       if (fe.hit && (routeFix1020("focused_estimate") || applyOverride(demotedOverrides, "signal", "signal:focused_estimate_request", "estimate_sheet", finalAix))) {
-        finalAix = "estimate_sheet";
+        finalAix = fe.aix;
         sceneSignalCheckPattern = null;
-        decisionSource = "signal:focused_estimate_request";
-        focusedEstimateOverride = fe.focusName;
+        decisionSource = fe.source;
+        focusedEstimateOverride = fe.overrideName;
         if (focusRoom) {
           const fresh = focusRoom.events.filter((e) => e.kind === "sent" || e.kind === "customer_shared" || e.kind === "check_available" || e.kind === "check_vacating").map((e) => Date.parse(e.at)).filter((x) => Number.isFinite(x));
           if (fresh.length) focusedEstimateAgeDays = (Date.now() - Math.max(...fresh)) / 86_400_000;
@@ -6522,13 +6637,13 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         && sentReactionAsks.length > 0 && sentReactionAsks.every((a) => a.about === "reaction_to_sent" && (a.route === "reply" || a.route === "none"));
       // 2026-11-13 作業員7b（BRAIN_AIX_FOLLOWS_CONTRACT・11/14 から既定 on・=off で止まる・app/lib/aix-follows-contract.ts）: 決まった道の物件の AIX がブレインの turn_contract と食い違う番は、2段・2択の前に本質の側に寄せる
       if (brainAixFollowsContractOn() && !isPostApplyStatus(convStatus)) {
-        const fv = alignAixToContract({ keepBrainPropertyAix: tiersKeepPropertyAix({ given: ackPickupPathGiven, messagesNewestFirst: typedMessages, pickupReady: pickupReadyMaterial, conversationId }, markSink) /* 2026-12-02 夕 作業員A（q547・q549・BRAIN_TIERS_KEEP_PICKUP_AIX 既定 off） */, finalAix, rawAix: (parsed as { aix?: unknown }).aix, asks: (normalizeBrainTurnContract((parsed as { turn_contract?: unknown }).turn_contract)?.asks ?? []) as ContractAskLite[] });
+        const fv = alignAixToContract({ keepBrainPropertyAix: tiersKeepPropertyAix({ given: ackPickupPathGiven, messagesNewestFirst: typedMessages, pickupReady: pickupReadyMaterial, conversationId }, markSink) /* 2026-12-02 夕 作業員A（q547・q549・BRAIN_TIERS_KEEP_PICKUP_AIX 既定 off） */, finalAix, rawAix: (parsed as { aix?: unknown }).aix, asks: (normalizeBrainTurnContract((parsed as { turn_contract?: unknown }).turn_contract)?.asks ?? []) as ContractAskLite[], generalMoveIn: generalMoveInFrom(typedMessages, unrepliedTurn, sentProps) /* 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off） */ });
         if (fv) {
           console.log(JSON.stringify({ tag: "brain:aix-follows-contract", conversationId, from: finalAix ?? null, to: fv.to === "aix" ? fv.aix : "reply", rule: fv.rule }));
           if (fv.to === "reply") {
             finalAix = null; sceneSignalCheckPattern = null; decisionSource = "brain:aix_follows_contract(reply)";
             // 2026-11-13 作業員C（q431）: 道だけ返信にすると、方向は物件の AIX に添える「ピックアップを実行して届ける」のまま＝返信の方向も揃える
-            const rp = replyPlanAfterFollow({ direction: (parsed as { reply_direction?: unknown }).reply_direction, keyTopics: (parsed as { key_topics?: unknown }).key_topics, avoidTopics: (parsed as { avoid_topics?: unknown }).avoid_topics, openPickupPromise: promiseAix?.kind === "pickup" });
+            const rp = replyPlanAfterFollow({ direction: (parsed as { reply_direction?: unknown }).reply_direction, keyTopics: (parsed as { key_topics?: unknown }).key_topics, avoidTopics: (parsed as { avoid_topics?: unknown }).avoid_topics, openPickupPromise: promiseAix?.kind === "pickup", rule: fv.rule });
             if (rp.changed) {
               const pw = parsed as { reply_direction?: unknown; key_topics?: unknown; avoid_topics?: unknown };
               pw.reply_direction = rp.direction; pw.key_topics = rp.keyTopics; pw.avoid_topics = rp.avoidTopics;
@@ -6543,6 +6658,9 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         appeal: appealTiming ? { kind: appealTiming.verdict.kind, level: appealTiming.verdict.level } : null,
         screeningBrainReply,
         sentReactionBrainReply,
+        generalMoveIn: generalMoveInFrom(typedMessages, unrepliedTurn, sentProps), // 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off）: two-stage が募集状況の確認に倒れた番を返信の印に（general-movein-question.ts）
+        // 2026-12-09 作業員F（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off）: 前に送った部屋・確かめた部屋がある（設備の問いを後回しにしない番の印）
+        roomsInPlay: sentProps.some((p) => !p.shared_only) || aixLogs.some((l) => l.aix_type === "property_check_result"),
         // 2026-11-13 作業員7b（ASK_PARTS_SPLIT・既定 off）: ブレインの依頼の部分が全部 今言えるか（持ち込みの網を下げる）
         askPartsAllNow: askPartsSplitOn() ? partsAllNow((normalizeBrainTurnContract((parsed as { turn_contract?: unknown }).turn_contract)?.asks ?? []) as Array<{ parts?: AskPart[] }>) : null,
         // 2026-11-05 作業員1（8959・q212）: 開いているピックアップの約束（台帳の最後の行は物件の送付と読む事がある＝ackRightAfterPromise が false になる）
@@ -6569,7 +6687,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         })(),
         estimateTarget: focusedEstimateOverride,
         estimateMaterialAgeDays: focusedEstimateAgeDays,
-        customerText: unrepliedTurn.text ?? "",
+        customerText: unrepliedTurn.text ?? "", moveInAbout: sceneEvidence?.checkPattern === "about_move_in", // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）
         // 3巡目（10/07）: 約束の直後のお礼・了承だけ（ZWJ の絵文字 🙇🏻‍♀️ もお礼と読む isAckOnlyTurn）
         ackRightAfterPromise: (customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyForTwoStage(unrepliedTurn.text ?? ""))) && brainLedger.facts.lastStaffEntry?.status === "promised",
         // 10巡目（10/08）: お礼・了承だけでない番の物件の AIX は約束の返信（two-stage pickup_unless_ack・TWO_STAGE_PICKUP_UNLESS_ACK=off）
@@ -6590,12 +6708,12 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         })(),
       };
       let twoStageRes = resolveTwoStageOrDirect(twoStageArgs);
-      twoStage = firstContactTwoStageAreaAsk(twoStageRes.verdict, { isIncremental, messagesNewestFirst: typedMessages, known: pc, farMoveIn: !!farMoveInEarly, isConditionForm: isConditionFormMessage }, markSink); // 2026-12-03 作業員A（q481・Claude で2段:pickup・FIRST_CONTACT_AREA_ASK）
+      twoStage = firstContactSnsDetailTwoStage(firstContactTwoStageAreaAsk(twoStageRes.verdict, { isIncremental, messagesNewestFirst: typedMessages, known: pc, farMoveIn: !!farMoveInEarly, isConditionForm: isConditionFormMessage }, markSink), { isIncremental, messagesNewestFirst: typedMessages, isConditionForm: isConditionFormMessage }, markSink); /* 2026-12-15 作業員W1（FIRST_CONTACT_SNS_DETAIL_CHECK・既定 off・b13a287b）: SNS の物件の詳細の依頼の初回はピックアップの2段を外す */ // 2026-12-03 作業員A（q481・Claude で2段:pickup・FIRST_CONTACT_AREA_ASK）
       // 2026-11-11 作業員7（TWO_STAGE_CHECK_QUESTION_BRAIN_FIRST・既定 off・P0 9eb6aa9c）: 聞かれた事の確認の約束（check_question）は、ブレイン自身の aix が空で
       //   依頼に確認の約束が無い番には当てない＝ブレインの道（ピックアップの約束→2段:pickup／依頼が全部 reply・none→返信）を取る（app/lib/check-question-brain-first.ts）
       if (checkQuestionBrainFirstOn() && twoStage && /check_question/.test(twoStage.source) && !twoStageRes.direct && !isPostApplyStatus(convStatus)) {
         const tcCq = (parsed as { turn_contract?: unknown }).turn_contract;
-        const cqRoute = checkQuestionBrainRoute({ rawAix: (parsed as { aix?: unknown }).aix, contract: normalizeBrainTurnContract(tcCq), promisesPickup: brainContractPromisesPickup(tcCq) });
+        const cqRoute = (checkQuestionBrainRoute({ rawAix: (parsed as { aix?: unknown }).aix, contract: normalizeBrainTurnContract(tcCq), promisesPickup: brainContractPromisesPickup(tcCq) })); // 2026-12-09 作業員F: 物件を指さない入居時期の問いは返信（#876）
         if (cqRoute) {
           addDemoted(demotedOverrides, { family: "two_stage_promise", src: "rule:two_stage_promise(check_question)/brain_first", would: "check", brain: cqRoute === "pickup" ? "two_stage:pickup" : "reply" });
           console.log(JSON.stringify({ tag: "brain:check-question-brain-first", conversationId, route: cqRoute, from: finalAix }));
@@ -6611,14 +6729,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       }
       // 2026-11-15 作業員H（TWO_STAGE_CHECK_QUESTION_KEEP_AIX・11/18 から既定 on・check-question-brain-first.ts）: ブレイン自身が依頼で route="aix" と決めた番は、
       //   聞かれた事の確認の約束（check_question）に書き換えない（ブレインの AIX のまま・q411）。依頼に確認の約束がある番は今まで通り
-      if (twoStage && /check_question/.test(twoStage.source) && !twoStageRes.direct && !isPostApplyStatus(convStatus)) {
-        const { checkQuestionKeepAixOn, brainChoseAixForQuestion } = await import("@/app/lib/check-question-brain-first");
-        if (checkQuestionKeepAixOn() && brainChoseAixForQuestion({ finalAix, contract: normalizeBrainTurnContract((parsed as { turn_contract?: unknown }).turn_contract) })) {
-          addDemoted(demotedOverrides, { family: "two_stage_promise", src: "rule:two_stage_promise(check_question)/keep_aix", would: "check", brain: `aix:${finalAix}` });
-          console.log(JSON.stringify({ tag: "brain:check-question-keep-aix", conversationId, aix: finalAix }));
-          twoStage = null; decisionSource = decisionSource ?? "llm";
-        }
-      }
+      ({ finalAix, twoStage, decisionSource } = (await import("@/app/lib/check-question-brain-first")).checkQuestionKeepStep({ twoStage, direct: !!twoStageRes.direct, postApply: isPostApplyStatus(convStatus), finalAix, decisionSource, rawAix: (parsed as { aix?: unknown }).aix, contract: normalizeBrainTurnContract((parsed as { turn_contract?: unknown }).turn_contract), demoted: demotedOverrides, conversationId })); // 2026-12-09 作業員F（竹内さん 7c426287・BRAIN_DEMOTE_CHECK_PROMISE 既定 off）: keep_aix とブレインの依頼に確認の約束が無い番の降格は外の1文（TS2563）
       // 弱い所 349: 書き換えをやめた番は材料（demoted_overrides）とログに残す（4-4 と同じ形）
       if (screeningBrainReply && screeningNoRewriteEnabled() && !twoStage && !twoStageRes.direct) {
         addDemoted(demotedOverrides, { family: "two_stage_promise", src: "rule:two_stage_promise(check_question)/screening", would: "check", brain: "reply" });
@@ -6668,10 +6779,10 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       if (((twoStage && /check_question/.test(twoStage.source)) || /check_question/.test(answerableDirectFrom ?? "")) && contractTerms?.allInMaterial && process.env.CONTRACT_TERMS_REPLY !== "off") {
         console.log(JSON.stringify({ tag: "brain:contract-terms-over-two-stage", conversationId, from: twoStage?.source ?? answerableDirectFrom }));
         twoStage = null;
-        finalAix = null;
+        finalAix = docFactAixOn() ? "property_check_result" : null; // 2026-12-16 W2（ebf25577・DOC_FACT_AIX 既定 off）: 2段の約束を外す時も返信にせず AIX【物件について】へ
         sceneSignalCheckPattern = null;
-        decisionSource = "rule:contract_terms_in_material";
-        confirmTopicReply = true;
+        decisionSource = docFactAixOn() ? "rule:contract_terms_in_material+doc_fact_aix" : "rule:contract_terms_in_material";
+        confirmTopicReply = !docFactAixOn();
       }
       // 2026-10-09 竹内さん「退去予定の部屋の内覧の番は AIX で送る」: 退去予定日が資料で分かっても返信にしない（AIX【内覧調整→退去予定物件】）。戻す（返信にする）は VIEWING_VACATING_REPLY=on
       if (!twoStage && viewingDateAnswer && finalAix === "viewing_invite" && (process.env.VIEWING_VACATING_REPLY ?? "").toLowerCase() === "on") {
@@ -6720,7 +6831,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
           if (cw.replyOnly) { finalAix = null; sceneSignalCheckPattern = null; decisionSource = "brain:dplan_core"; }
         }
       }
-      if (twoStage) {
+      if (twoStage && (twoStage = (await import("@/app/lib/two-stage-keep-brain-aix")).twoStageUnlessBrainAix({ twoStage, llmOwnAix, finalAix, decisionSource, postApply: isPostApplyStatus(convStatus), demoted: demotedOverrides, marks: materialMarks, conversationId, messagesNewestFirst: typedMessages }))) { // 2026-12-11 作業員F（TWO_STAGE_KEEP_BRAIN_AIX／会話の最後が約束なら TWO_STAGE_KEEP_AIX_AFTER_PROMISE・どちらも既定 off）: ブレインが同じ出力で選んだ AIX は約束に書き換えない種類（名簿）だけ材料に下げる
         console.log(JSON.stringify({ tag: "brain:two-stage", conversationId, from: finalAix, src: decisionSource, kind: twoStage.kind }));
         finalAix = null;
         sceneSignalCheckPattern = null;
@@ -6824,7 +6935,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         // 2026-11-10 作業員1（q118）: 2段はこの前でヒアリングの番として決まり済み＝ここでピックアップの約束の2段を作る（FIRST_CONTACT_READY_TWO_STAGE=on の時だけ）
         if (!twoStage) { twoStage = firstContactReadyPickupTwoStage(unrepliedTurn.text ?? ""); if (twoStage) { materialMarks.first_contact_two_stage = 1; /* 2026-11-27 作業員A: 届きの印（FIRST_CONTACT_READY_TWO_STAGE=on で2段を作った番だけ） */ console.log(JSON.stringify({ tag: "brain:first-contact-ready-two-stage", conversationId })); } }
       }
-      firstContactPickup = firstContactPickupAreaAsk(resolveFirstContactPickup({ finalAix, custSentConditionForm, sceneEvidence: compactSceneEvidence(sceneEvidence), imageType: firstContactImageType }), { formSent: custSentConditionForm, messagesNewestFirst: typedMessages, known: pc, parsed, farMoveIn: !!farMoveInEarly }, markSink); // 2026-12-02 夜 作業員A（q481・FIRST_CONTACT_AREA_ASK 既定 off）: エリアの指定なしは初回の物件の道を出さず聞き直す
+      firstContactPickup = firstContactSnsDetailCheck(firstContactPickupAreaAsk(resolveFirstContactPickup({ finalAix, custSentConditionForm, sceneEvidence: compactSceneEvidence(sceneEvidence), imageType: firstContactImageType, customerPropertyUrl: typedMessages.some((m) => m.sender === "customer" && hasPropertySiteUrl(m.text)) /* 2026-12-16 作業員W4（FIRST_CONTACT_PAIR・5f455f99 の型: 物件サイトの URL なのに場面の証拠が null） */ }), { formSent: custSentConditionForm, messagesNewestFirst: typedMessages, known: pc, parsed, farMoveIn: !!farMoveInEarly }, markSink), { formSent: custSentConditionForm, messagesNewestFirst: typedMessages, parsed }, markSink); /* 2026-12-15 作業員W1（FIRST_CONTACT_SNS_DETAIL_CHECK・既定 off・b13a287b）: SNS の物件の詳細の依頼は【物件確認した】 */ // 2026-12-02 夜 作業員A（q481・FIRST_CONTACT_AREA_ASK 既定 off）: エリアの指定なしは初回の物件の道を出さず聞き直す
       // 2026-10-09 竹内さん「友だち追加だけで条件がまだ無い初回は AIX【条件ヒアリング】が正解・guard:first_contact で消さない（条件が既にある初回とは分ける）」
       //   戻す FIRST_CONTACT_KEEP_HEARING=off
       // 2026-10-09 同じ竹内さんの答え（試験 q021「ブラックなど審査は通らないですか」・友だち追加の直後の最初の発言）: 条件がまだ無い初回に LLM が返信（AIX なし）を
@@ -7124,7 +7235,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     });
     if (refinedCp.reason !== "kept") console.log(JSON.stringify({ tag: "brain:current_property_refined", conversationId, from: gatedCurrentProperty, to: refinedCp.value, reason: refinedCp.reason }));
     // 2026-12-02 作業員A（CURRENT_PROPERTY_NAME_REPAIR・既定 off・C の見積書の取り違え B 型）: 読み違いの名前（西橘田⇔西梅田・イースト⇔EAST）を、号室が同じ台帳の物件が1つだけの時にその表記へ
-    const currentProperty = (await import("@/app/lib/current-property-name-repair")).repairCurrentPropertyFor(refinedCp.value, [...sentProps.map((p) => `${p.property_name}${p.room_no ? ` ${p.room_no}` : ""}`), ...aixLogs.flatMap((l) => l.property_names ?? [])], markSink, conversationId);
+    const currentProperty = (await import("@/app/lib/current-property-carry")).carryCurrentProperty((await import("@/app/lib/current-property-name-repair")).repairCurrentPropertyFor(refinedCp.value, [...sentProps.map((p) => `${p.property_name}${p.room_no ? ` ${p.room_no}` : ""}`), ...aixLogs.flatMap((l) => l.property_names ?? [])], markSink, conversationId), { prevProp: (opts?.prevMeta as { current_property?: string | null } | undefined)?.current_property ?? null, customerText: unrepliedTurn.text ?? "", hasImage: !!unrepliedTurn.hasImage, messagesNewestFirst: typedMessages, aixLogs, knownNames: [...sentProps.map((p) => p.property_name), ...aixLogs.flatMap((l) => l.property_names ?? [])], propertyPass: !!latestPropertyPass, marks: markSink, conversationId }); // 2026-12-11 作業員F（CURRENT_PROPERTY_CARRY・既定 off）: お客様の発言が空・お礼だけで間に別の物件が無い番は前の番の物件を持ち越す
 
     // enum ゲート（許可リスト不一致は null フェイルクローズ — template_hintゲートと同型）
     const conditionChangeType = (typeof parsed.condition_change_type === "string" && CONDITION_CHANGE_TYPES.has(parsed.condition_change_type))
@@ -7249,7 +7360,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     // 2026-09-12 段2: 出どころは 場面の信号 → 場面の証拠（S2/S3）→ 未返信の顧客発言だけに detectPropertyCheckPattern（resolveBrainCheckPattern）
     const ruleCheckKind = resolveBrainCheckPattern(finalAix, sceneEvidence, sceneSignalCheckPattern, unrepliedTurn.text, { hasImage: unrepliedTurn.hasImage });
     // 2026-10-15 竹内さんの決定③: 細目はブレインの check_pattern（決まりは網・決まりが AIX を決めた番はその値）。戻す BRAIN_CHECK_PATTERN=off
-    const checkKindResolved = resolveCheckKindWithBrain({ finalAix: finalAix ?? null, brainValue: (parsed as { check_pattern?: unknown }).check_pattern, ruleKind: ruleCheckKind, ruleDecided: !!sceneSignalCheckPattern });
+    const checkKindResolved = resolveCheckKindWithBrain({ finalAix: finalAix ?? null, brainValue: (parsed as { check_pattern?: unknown }).check_pattern, ruleKind: ruleCheckKind, ruleDecided: !!sceneSignalCheckPattern, decisionSource, customerText: unrepliedTurn.text });
     const checkKind = checkKindResolved.kind;
     if (finalAix === "property_check_result") console.log(JSON.stringify({ tag: "brain:check-pattern", conversationId, brain: (parsed as { check_pattern?: unknown }).check_pattern ?? null, rule: ruleCheckKind?.check_pattern ?? null, used: checkKind?.check_pattern ?? null, source: checkKindResolved.source }));
     // finalAix=null時のnote改善: 従来はLLM生文字列（parsed.action）がそのまま note に入り
@@ -7473,7 +7584,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     if (splitTurn) console.log(JSON.stringify({ tag: "brain:search-split-right", conversationId, aix: finalAix ?? null, candidate: zenCandidate, right: zenryokuShown({ brainAction: finalAix ?? null, altActions: finalAlts }), added: splitAlts.added }));
     if (searchChoice.added) console.log(JSON.stringify({ tag: "brain:search-result-choice", conversationId, aix: finalAix, alts: searchChoice.altActions }));
 
-    if (demotedOverrides.length) console.log(JSON.stringify({ tag: "brain:override-demoted", conversationId, final: finalAix ?? null, demoted: compactDemoted(demotedOverrides) }));
+    markDemotedFamilies(materialMarks, demotedOverrides); if (demotedOverrides.length) console.log(JSON.stringify({ tag: "brain:override-demoted", conversationId, final: finalAix ?? null, demoted: compactDemoted(demotedOverrides) }));
     // 2026-10-23 優先順位の段（BRAIN_PRIORITY_STEP=on の時だけ）: ブレインの priorities を整え、お客様の依頼が抜けていないか確かめ（抜けは足す）、最終の AIX とそろえる
     let priorityItems: import("@/app/lib/brain-priority").PriorityItem[] | undefined;
     let priorityRec: PriorityStepRecord | undefined;
@@ -7508,7 +7619,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     // 2026-11-05 遅れの転機（TURN_ELAPSED_TWO_CHOICE）: 確認・見積の2択の先の側を経過時間と確かめの準備で決める（2択を作る所の直前・決め直しはしない）
     if (promiseOrNow && turnElapsedOn() && (promiseOrNow.kind === "check" || promiseOrNow.kind === "estimate")) twoChoicePreferred = elapsedPreferredSide(turnElapsedNow);
     if (promiseOrNow && twoChoiceNarrowOn()) {
-      const nv = narrowPromiseOrNow(promiseOrNow, customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyTurn(unrepliedTurn.text ?? "")));
+      const nv = narrowPromiseOrNow(promiseOrNow, customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyTurn(unrepliedTurn.text ?? "")), { decisionSource }); // 2026-12-12 作業員R2（#598・BROUGHT_ESTIMATE_KEEP_PROMISE 既定 off）: 持ち込みの見積の約束は見積書で決め切らない
       console.log(JSON.stringify({ tag: "brain:two-choice-narrow", conversationId, promiseOrNow: promiseOrNow.reason, keep: nv.keep, ...(nv.keep ? { preferred: nv.preferred } : { decide: nv.decide }) }));
       if (nv.keep) twoChoicePreferred = twoChoicePreferred ?? nv.preferred;
       else {
@@ -7517,7 +7628,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         if (narrowEstimateBlocked) console.log(JSON.stringify({ tag: "brain:two-choice-narrow-estimate-blocked", conversationId }));
         if (nv.decide === "aix_estimate" && !narrowEstimateBlocked) { finalAix = "estimate_sheet"; replyMode = "aix"; twoStage = null; decisionSource = `${decisionSource ?? "llm"}+two_choice_narrow(estimate)`; }
         // 2026-11-13 作業員16（TWO_CHOICE_NARROW_CHECK_PROMISE・既定 off・KB 0f475703）: 持ち込みの未確認の確認の約束は2択にせず 2段:check のまま（道は変えない・印だけ）
-        if (nv.decide === "keep_final" && promiseOrNow.kind === "check" && promiseOrNow.side === "promise") decisionSource = `${decisionSource ?? "llm"}+two_choice_narrow(check_promise)`;
+        if (nv.decide === "keep_final" && (promiseOrNow.kind === "check" || promiseOrNow.kind === "estimate") && promiseOrNow.side === "promise") decisionSource = `${decisionSource ?? "llm"}+two_choice_narrow(${promiseOrNow.kind === "check" ? "check_promise" : "brought_estimate_promise"})`;
         promiseOrNow = null;
       }
     }
@@ -7757,7 +7868,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       ...(shadowReachRec ? { shadow_reach: shadowReachRec } : {}), // 2026-11-27 作業員A: 影の届き（SHADOW_REACH） // 2026-11-27 作業員A: 判断の後の記録（AFTER_DECISION_RECORDS）
       ...(Object.keys(flowMarks).length ? { flow_marks: flowMarks } : {}),
       ...(applyRouteLocRec ? { apply_route: { ...applyRouteLocRec, substate: (() => { try { if (substateContextOn()) { const sc = substateInContext(unrepliedTurn.text ?? "", { estimateSent: !!brainLedger.facts.estimateSent, propertiesSent: (brainLedger.facts.propertiesSentCount ?? 0) > 0 }); if (sc.droppedBy) materialMarks.substate_context_dropped = 1; return sc.id; } return matchSubstateOf(unrepliedTurn.text ?? "")?.id ?? null; } catch { return null; } })() } } : {}),
-      ...(applyRouteLocRec ? (() => { try { const route: "reply" | "aix" = String((parsed as { reply_mode?: unknown }).reply_mode ?? "") === "aix" && String((parsed as { action?: unknown }).action ?? "").trim() ? "aix" : "reply"; const aixToo = route === "aix" && aimsAfterAixTooNow; const ta = deriveTurnAimsAfter({ customerText: unrepliedTurn.text ?? "", route, aixToo }); if (ta && aixToo) materialMarks.aims_after_aix = 1; return ta ? { turn_aims_after: ta } : {}; } catch { return {}; } })() : {}),
+      ...(applyRouteLocRec ? (() => { try { const route: "reply" | "aix" = String((parsed as { reply_mode?: unknown }).reply_mode ?? "") === "aix" && String((parsed as { action?: unknown }).action ?? "").trim() ? "aix" : "reply"; const aixToo = route === "aix" && aimsAfterAixTooNow; const ta = deriveTurnAimsAfter({ customerText: unrepliedTurn.text ?? "", route, aixToo, currentProperty: (parsed as { current_property?: unknown }).current_property }); if (ta && aixToo) materialMarks.aims_after_aix = 1; return ta ? { turn_aims_after: ta } : {}; } catch { return {}; } })() : {}),
       three_layer: BRAIN_THREE_LAYER_ON ? (normalizeThreeLayer((parsed as { three_layer?: unknown }).three_layer) ?? undefined) : undefined,
       main_point: BRAIN_MAIN_POINT_ON ? (normalizeMainPoint((parsed as { main_point?: unknown }).main_point, rentFirst.applied ? rentFirst.keyTopics : keyTopics) ?? undefined) : undefined,
       flow_signals: flowSignalsRec?.kinds.length ? [...flowSignalsRec.kinds] : undefined,
@@ -7778,6 +7889,8 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       // 2026-11-21 作業員L（CONDUCTOR_LESSONS）: 読んだ学びの id と、最終の一手（AIX の種類か返信）が同じ場面の学びで前に外した一手と同じ時の印（記録だけ・文も道も変えない）
       // 2026-11-23 作業員L（台帳 #659）: 期日超えの約束を統括の材料に渡した番の記録（digest の op・次の番のブレインは読まない）
       overdue_now: overdueNowRec ?? undefined,
+      // 2026-12-10 作業員F（竹内さん「それでおねがい」）: 確認の札（open/in_hand/closed・要件・約束からの時間・電話の内容の頭）の記録だけ（check-tag.ts・札が無い番は残さない）
+      check_tag: checkTagDigest(brainLedger.facts.checkTag),
       overdue_promises: overduePromisesUsed ? await (async () => { const co = await import("@/app/lib/conductor-overdue-promises"); return co.overduePromisesRecOf(overduePromisesUsed, finalAix ?? null) ?? undefined; })() : undefined,
       conductor_lessons: lessonsRec ? await (async () => { const cl = await import("@/app/lib/conductor-lessons"); return { mode: cl.conductorLessonsMode(), ids: (lessonsRec ?? []).map((r) => String(r.id).slice(0, 8)), mark: cl.sameMissMark(cl.brainActCodes({ reply_mode: finalAix ? "aix" : "auto_reply", action: finalAix ?? "" }), lessonsRec ?? []) }; })() : undefined,
       // 2026-11-05 作業員5（KB P0 575a7cd5）: 入口の統括の重点（表・背景・重点・理由・近い番）を meta.conductor_focus に（CONDUCTOR_FOCUS=shadow の時だけ・記録と深い読み直しの材料・判断は変えない）
@@ -7816,6 +7929,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       current_properties: (await import("@/app/lib/estimate-multi-props")).currentPropertiesWithMulti(currentPropertiesOf(currentProperty, propertyThreadNoteText), { isCustomerTurn: typedMessages[0]?.sender === "customer", turnText: unrepliedTurn.text ?? "", turnAtIso: typedMessages[0]?.created_at, sent: sentProps, ledgerEntries: brainLedger.entries as never }, markSink, conversationId),
       condition_change_type: conditionChangeType,
       condition_change_scope: conditionChangeType ? normalizeBrainScope(parsed.condition_change_scope) : null,
+      condition_change_items: condScopeItemsOf(parsed, conditionChangeType), // 2026-12-09 作業員E ④（BRAIN_COND_SCOPE_FIRST 既定 off＝undefined）
       hesitancy_pattern: hesitancyPattern,
       future_timeline: futureTimeline,
       checkpoint_stage: checkpointStage,
@@ -7844,6 +7958,9 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       read_handoff: readHandoffRec ?? undefined,
       // 2026-11-13 作業員16: 潜在の5段と下の種類（LATENT_FIVE=on の時だけ・記録と文の統括の材料・判断は変えない）
       latent_five: latentFiveParsed ?? undefined,
+      search_mode_brain: searchModeRawOf(parsed), // 2026-12-08 作業員L 2代目（SEARCH_MODE_BRAIN 既定 off＝undefined）
+      aix_missing: aixMissingRawOf(parsed, unrepliedTurn.text), // 2026-12-09 作業員D（AIX_MISSING_BRAIN 既定 off＝undefined・記録だけ・digest.am）
+      pref_map_brain: prefMapRawOf(parsed), // 2026-12-09 作業員C（PREF_MAP_BRAIN 既定 off＝undefined）
       latent_five_sub: latentFiveSubRec ?? undefined,
       latent_subkind_record: latentSubkindRecordOnly ?? undefined,
       our_send_uptake: uptakeParsed ?? undefined,
@@ -7885,7 +8002,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       // 2026-09-23 竹内（あっぴ事例）: 未履行のピックアップ宣言が残っている（＝「今回AIX不要」でも仕事は残っている）。
       //   aix-action-items がこれを見て brain_no_aix の取り下げを止める
       // 入居の時期が先の番は、前のピックアップの宣言が残っていても今は物件出しの番にしない（連絡の日の約束の返信の番）
-      pending_pickup: (!farMoveIn && pendingPickup.pending) || undefined,
+      pending_pickup: (!farMoveIn && pendingPickup.pending) || undefined, pending_check: (brainLedger.facts.confirmationPromisedUnfulfilled && !isPostApplyStatus(convStatus)) || undefined, // 2026-12-18 作業員W1（AIX_ITEM_KEEP_PENDING_CHECK の材料・meta に載るだけ）
       // 2026-10-08 お金の時期の B（申込へを外した番）: 返信が payment-timing の一文の型を芯にする（generate-reply）
       payment_timing: paymentTimingWait && paymentPlan ? { decision: paymentPlan.decision, core: paymentPlan.core } : undefined,
       far_move_in: farMoveIn ? { two_month: farMoveIn.twoMonth || undefined, start_month_label: farMoveIn.startMonthLabel, move_in_label: farMoveIn.moveInLabel, contact_label: farMoveIn.contactLabel, contact_ymd: ymdStrOf(farMoveIn.contact), source: farMoveIn.source } : undefined,
@@ -7901,7 +8018,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         ? ((customerMindsetEnabled() ? mindsetEmotionLabel(normalizeMindset((parsed as Record<string, unknown>).mindset)) : null)
           ?? (typeof (parsed as Record<string, unknown>).emotion === "string" ? ((parsed as Record<string, unknown>).emotion as string).slice(0, 10) : null))
         : ((brainSummaryJson as Record<string, unknown> | null)?.emotion as string) ?? null,
-      customer_mindset: isFreshLayer && customerMindsetEnabled() ? normalizeMindset((parsed as Record<string, unknown>).mindset) : undefined,
+      customer_mindset: isFreshLayer && customerMindsetEnabled() ? normalizeMindset((parsed as Record<string, unknown>).mindset, { turnText: unrepliedTurn.text ?? "", marks: materialMarks } /* 2026-12-10 作業員L2代目（MINDSET_GAP_NEAR_ONLY・既定 off）: 決め手の残りの葉／12-11 作業員C: 葉を作った番に印 mindset_gap_leaf（同じ行の中・下の material_marks より先に評価） */) : undefined,
       purchase_signal_level: isFreshLayer
         ? ((): "none" | "soft" | "strong" | "peak" | null => {
             const v = (parsed as Record<string, unknown>).purchase_signal_event;
@@ -8240,6 +8357,8 @@ export async function runStrategyRefresh(conversationId: string, kind: "consolid
     return null;
   }
   strategyInFlight.add(conversationId);
+  // 2026-12-08 作業員C（統括役「入れ物の外の点検」）: 戦略の作り直しの道も analyzeConversation の後ろ（検索の形の保存 等）が入れ物の外だった。BRAIN_RUN_STAGE_ENTRY の会話だけ入れ物に入れる
+  try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length && await (await import("@/app/lib/rollout")).stageOnNow("BRAIN_RUN_STAGE_ENTRY", conversationId)) ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversationId)); } catch { /* 入れ物なし＝今まで通り */ }
   const t0 = Date.now();
   try {
     const { data: conv } = await supabase.from("conversations")
@@ -8534,6 +8653,10 @@ async function analyzeAndSaveBrainMetaInner(
     console.log(JSON.stringify({ tag: "brain:night-defer", stage: "brain-core", conversationId, origin: runOpts?.origin ?? null, until: new Date(nightDefer.until!).toISOString(), reason: nightDefer.reason }));
     return false;
   }
+  // 2026-12-08 作業員C（統括役「入れ物の外の点検」(b)）: analyzeAndSaveBrainMetaInner（影の比べ・後ろの処理） は analyzeConversationCore の入れ物の外＝表（rollout_overrides）の段が効かなかった
+  //   （BRAIN_SHADOW_COMPARE pct:10 で shadow_brain_runs 0行・runConditionBrain の DESIRED_AREA_STATIONS_STORE／CONDITION_TIERS_STORE も off のまま）。
+  //   BRAIN_RUN_STAGE_ENTRY（表で段階・既定 off）の会話だけ、ここでも会話 id と表を入れ物に入れる（答えを変えるのは表の段の付いたスイッチだけ）
+  try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length && await (await import("@/app/lib/rollout")).stageOnNow("BRAIN_RUN_STAGE_ENTRY", conversationId)) ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversationId)); } catch { /* 入れ物なし＝今まで通り */ }
   const { data: conv, error: selectError } = await supabase
     .from("conversations")
     .select("id, status, updated_at, property_customer_id, auto_send_enabled, line_status, is_hot, is_flagged, conversation_direction, brain_full_analyzed_at, brain_full_msg_count, brain_deep_analyzed_at, brain_deep_msg_count, brain_analyzed_at, last_brain_meta, suggested_aix_meta, customer_name, is_post_apply, brain_strategy")
@@ -9529,6 +9652,10 @@ export async function runBrainAndNotify(
   msgText?: string,
   runOpts?: BrainRunOpts,
 ): Promise<BrainGateSnapshot | null> {
+  // 2026-12-08 作業員C（統括役「入れ物の外の点検」(b)）: runBrainAndNotify（条件ブレイン・通知） は analyzeConversationCore の入れ物の外＝表（rollout_overrides）の段が効かなかった
+  //   （BRAIN_SHADOW_COMPARE pct:10 で shadow_brain_runs 0行・runConditionBrain の DESIRED_AREA_STATIONS_STORE／CONDITION_TIERS_STORE も off のまま）。
+  //   BRAIN_RUN_STAGE_ENTRY（表で段階・既定 off）の会話だけ、ここでも会話 id と表を入れ物に入れる（答えを変えるのは表の段の付いたスイッチだけ）
+  try { const ss = await import("@/app/lib/switch-stage"); if (ss.STAGED_SWITCHES.length && await (await import("@/app/lib/rollout")).stageOnNow("BRAIN_RUN_STAGE_ENTRY", conversationId)) ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversationId)); } catch { /* 入れ物なし＝今まで通り */ }
   let analyzed: BrainRunResult = false;
   try {
     analyzed = await analyzeAndSaveBrainMetaCoalesced(conversationId, runOpts);
@@ -9583,9 +9710,10 @@ export async function runBrainAndNotify(
   //   最後の発言＝今回の判断（P4 の書き込みを戻すか・記録）／前の発言の「今回だけ」は上書きにだけ残す。
   //   旧は束の全文を1回で判断し、先の「今回だけ1階も」に当たって後の「これからは…」「…に変えて」まで今回だけになり、P4 が書いた登録の変更まで戻していた
   const scopeBundle = snapshot.meta.condition_change_type && msgText
-    ? resolveScopeForBundle({ text: msgText, brainScope: snapshot.meta.condition_change_scope })
+    ? resolveScopeForBundle({ text: msgText, brainScope: snapshot.meta.condition_change_scope, brainFirst: condScopeBrainFirstOn() })
     : null;
-  const scopeDecision = scopeBundle?.decision ?? null;
+  // 2026-12-09 作業員E ④: ブレインが決めて決定論の読みと食い違った番は evidence に「決定論 …／ブレイン …」と項目を残す（off は今まで通りの evidence）
+  const scopeDecision = scopeBundle ? { ...scopeBundle.decision, evidence: condScopeDisagreeEvidence(scopeBundle.decision, snapshot.meta.condition_change_items) } : null;
   if (scopeDecision) console.log(JSON.stringify({ tag: "brain:condition-scope", conversationId, cond: snapshot.meta.condition_change_type, brain: snapshot.meta.condition_change_scope ?? null, ...scopeDecision, parts: scopeBundle?.parts ?? 1, earlier_temporary: !!(scopeBundle?.temporaryText && scopeDecision.scope !== "temporary") }));
   void (async () => {
     try {
@@ -9608,6 +9736,8 @@ export async function runBrainAndNotify(
         })).catch(() => undefined);
       } else if (scopeDecision && msgText) {
         // 最後の発言は切り替え（か条件の話でない）。前の未返信の発言に「今回だけ」があれば、その上書きだけ残す（登録は戻さない）
+        // 2026-12-09 作業員E (b)②（統括役の決め・SCOPE_ADD_REPAIR 既定 off＝DB も読まない）: ブレインが permanent・op=add と言った番に、P4／フォームが入れ替えで書いた間取り・エリアを足した値へ直す
+        void import("@/app/lib/scope-add-repair-server").then((m) => m.applyScopeAddRepair({ conversationId, sinceIso: snapshot.meta?.analyzed_msg_ts ?? null, scope: scopeDecision.scope, items: snapshot.meta?.condition_change_items ?? null })).catch(() => undefined);
         let keptOverride: import("@/app/lib/search-override").SearchOverride | null = null;
         if (scopeBundle?.temporaryText) {
           try {
@@ -9767,6 +9897,8 @@ async function createCalendarEventFromBrainAction(
 
 
 /** 2026-11-03 条件の入居時期を最後に直した時（CONDITION_MOVE_IN_UNIFIED=on の時だけ読む・条件の履歴の1行→updated_at→created_at） */
+/** 2026-12-08 作業員C: 字数の印を 0 より大きい時だけ置く（analyzeConversationCore に if を足さないための外の関数・TS2563） */
+function putMarkIfAny(marks: Record<string, number>, key: string, n: number): void { if (n > 0) marks[key] = n; }
 async function conditionMoveInSetAt(pcId: string, pcRow: { updated_at?: string | null; created_at?: string | null } | null): Promise<string | null> {
   const { conditionMoveInUnifiedOn } = await import("@/app/lib/contact-promise");
   if (!conditionMoveInUnifiedOn()) return null;

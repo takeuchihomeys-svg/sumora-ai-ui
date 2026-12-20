@@ -93,4 +93,18 @@ t("要約の1行（先週からの増減）と md（切れている行が一番�
   assert.deepEqual(c.cut.map((x) => x.id), ["c"]);
   console.log("linkage-watch unmeasured ok");
 }
+// 2026-12-07 作業員L 2代目（朝の自己改善 12/07・数え方の直し）: 了承の1行は場面 ack の番だけ・near は統括の重点が動いた番だけを分母に
+{
+  const metas = [
+    { check_order_scene: "ack", material_marks: { ack_confirm: 120 } },
+    { check_order_scene: "ack", material_marks: {} },
+    { check_order_scene: "other", material_marks: {}, conductor_focus: { focus: "relation", near: { focus: "relation" } } },
+    { check_order_scene: "conditions", material_marks: {}, conductor_focus: { focus: "promise_make", near: null } },
+    { check_order_scene: "apply", material_marks: {} },
+  ];
+  const f = metaFills(metas, LINKAGE_MAP.filter((r) => r.id === "read.ack_confirm" || r.id === "rag.near_focus"));
+  assert.deepEqual(f["read.ack_confirm"], { rate: 0.5, n: 2 }); n++;
+  assert.deepEqual(f["rag.near_focus"], { rate: 0.5, n: 2 }); n++;
+  console.log("denom ack・focus ok");
+}
 console.log(`${n} tests ok`);

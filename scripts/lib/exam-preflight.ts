@@ -95,6 +95,93 @@ export function unsolvableFromObs(obs: ReadonlyArray<{ sig: string; at?: string 
   return passes === 0 ? `直近の記録 ${obs.length}回とも不合格` : null;
 }
 
+/**
+ * 2026-12-09 作業員L2代目（統括役 13:12 ③・作業員C の数え q072・q077・q097・q113・q116・q119・q137・q150）:
+ *   deepseek-all でブレインが null になり、直近の結果で一度も解けていない問題は比べに使えない（前も今も null＝「比べた問題が少ない」の回になる）。
+ *   揺れの記録（brain-exam-flake）は null の回を残さないので、結果の口（exam-queue/results/*.out.log）の行で数える。
+ *   EXAM_ADD_SKIP_BRAIN_NULL=on（既定 off）で積む前に外す（前も今も解けない問題と同じ扱い・--force で越える）
+ */
+export function skipBrainNullOn(env: Record<string, string | undefined> = process.env): boolean {
+  return String(env.EXAM_ADD_SKIP_BRAIN_NULL ?? "").trim().toLowerCase() === "on";
+}
+/**
+ * 2026-12-09 作業員L2代目（統括役 14:27「比べた問題が少ない」の根の細分化）: 昼の6本のうち3本（on3d-p2b・movein-p2・areaunread-p1）で、
+ *   自動で足した守りの q187 が「正解が従業員の番（spec の writer:employee）」＝brain-exam が回さない問題だった。一度も回らず、両方で解いた数の分母にだけ入る
+ *   （areaunread-p1 は q187 を除けば 4/4＝全部比べられていた）。EXAM_ADD_SKIP_EMPLOYEE=on（既定 off）で、守りの候補と狙いから外す（積む前の関所）
+ */
+export function skipEmployeeOn(env: Record<string, string | undefined> = process.env): boolean {
+  return String(env.EXAM_ADD_SKIP_EMPLOYEE ?? "").trim().toLowerCase() === "on";
+}
+/** spec の中で正解が従業員の番の問題（brain-exam が --include-employee 無しでは回さない物・純関数） */
+export function employeeIdsOf(spec: ReadonlyArray<{ id: string; writer?: string | null }>): Set<string> {
+  return new Set(spec.filter((s) => s.writer === "employee").map((s) => String(s.id)));
+}
+export type RowMark = { id: string; pass: boolean; brainNull: boolean; label: string; atMs: number; /** 網で止まった null（審査の事情で brain_full が Claude に回り deepseek-all の歯止めで止まった） */ screenStop?: boolean };
+/** 試験の口の1行（「✕ q097#1 […] … 失敗: ブレインが null」・レーン付きは「[YUMA4] ✕ …」）を読む（純関数）。合わない行は null */
+export function parseRowMark(line: string): { id: string; pass: boolean; brainNull: boolean } | null {
+  // 12/09: 「○ q326#1【brain_full から違う】 […]」のように回の番号の直後に【】が付く行もある（空白なし）
+  const m = line.match(/^(?:\[[^\]]{1,20}\] )?([○✕]) (q\d+)#\d+[ 【]/);
+  if (!m) return null;
+  return { id: m[2], pass: m[1] === "○", brainNull: m[1] === "✕" && /失敗: ブレインが null/.test(line) };
+}
+/**
+ * 2026-12-09 作業員L2代目（統括役: 作業員D の見つけ・null の元は審査の事情の網 screeningSensitiveSignal で brain_full が Claude に回り deepseek-all で止まった）:
+ *   口の全文から行を読み、null の行が「網で止まった null」かを付ける（純関数）。レーンごとに「[llm-alt] 本文に審査の事情」の brain_full の行（conversationId 付き）を覚え、
+ *   そのレーンの次の行が null なら網の null。レーンは「レーン（…）: 4本 YUMA2（d040f80a・…」の行で会話の頭8文字と名を結ぶ（レーン1本の口は名なしの1本）。
+ *   「=== テスト「」の行（前〔main〕と今の区切り）でレーンを組み直す
+ */
+/**
+ * 2026-12-10 作業員C（統括役の頼み・「前の基準なし」の根）: 網の null の元はブレインの主な2つの呼び出し（brain_full・brain_fresh）。
+ *   12/09 の晩は brain_fresh の網（こちらの材料の欄の「出所」に当たる）で前も今も null の17問が「前の基準なし」と出ていた（試験の無駄）。
+ *   brain_fresh も網の null に数える。戻す EXAM_SCREEN_ROUTES=brain_full（カンマ区切りで名札を並べる）
+ */
+export function screenRoutes(env: Record<string, string | undefined> = process.env): string[] {
+  const v = String(env.EXAM_SCREEN_ROUTES ?? "").trim();
+  return (v ? v.split(",") : ["brain_full", "brain_fresh"]).map((x) => x.trim()).filter(Boolean);
+}
+/** 網の行の名札が数える名札か（純関数・名札は env で決める） */
+export function screenRouteOf(line: string, routes: readonly string[] = screenRoutes()): string | null {
+  const r = line.match(/"route":"([^"]+)"/)?.[1] ?? "";
+  return routes.includes(r) ? r : null;
+}
+export function parseRowMarksText(text: string): Array<{ id: string; pass: boolean; brainNull: boolean; screenStop: boolean }> {
+  const laneOf = new Map<string, string>();
+  const pending = new Set<string>();
+  // 2026-12-12 作業員R3（統括役の頼み）: 実物の口では「レーン（…）」の行が「=== テスト「」の行より前に出る。
+  //   前は区切りで名の表を消していたので、名の表が空のまま全部のレーンを1本（""）として扱い、別のレーンの網の行で null を網の止まりと付け違えていた。
+  //   区切りでは、区切りの前に「レーン（」の行が出ていない時だけ名の表を消す（レーン1本の口・名の無い区切り）。待ちの網は区切りで消す
+  let laneFresh = false;
+  const out: Array<{ id: string; pass: boolean; brainNull: boolean; screenStop: boolean }> = [];
+  for (const l of text.split(/\r?\n/)) {
+    if (l.startsWith("=== テスト「")) { if (!laneFresh) laneOf.clear(); laneFresh = false; pending.clear(); continue; }
+    if (l.startsWith("レーン（")) { laneOf.clear(); pending.clear(); laneFresh = true; for (const m of l.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]); continue; }
+    if (l.includes("本文に審査の事情") && screenRouteOf(l)) { const c = l.match(/"conversationId":"([0-9a-f]{8})/)?.[1] ?? ""; pending.add(laneOf.size ? (laneOf.get(c) ?? "") : ""); continue; }
+    const r = parseRowMark(l);
+    if (!r) continue;
+    const lane = laneOf.size ? (l.match(/^\[([^\]]{1,20})\] /)?.[1] ?? "") : "";
+    out.push({ ...r, screenStop: r.brainNull && pending.has(lane) });
+    pending.delete(lane);
+  }
+  return out;
+}
+/**
+ * 直近の結果で「ブレインが null で一度も解けていない」問題（純関数）。問題ごとに新しい順 last 件（既定 8）を見て、
+ *   合格 0・null が minNull 回（既定 2）以上・null が半分以上の時だけ外す。1本の依頼の中の前（main）と今の2回も数える（別のコードで2回とも null＝問題の側の欠け・12/09 movein-p1 の q097・q150）
+ */
+export function brainNullNeverSolved(marks: ReadonlyArray<RowMark>, ids: ReadonlyArray<string>, o: { last?: number; minNull?: number } = {}): Record<string, string> {
+  const last = o.last ?? 8, minNull = o.minNull ?? 2;
+  const out: Record<string, string> = {};
+  for (const id of ids) {
+    // 網で止まった null は数えない（写しで伏せれば解ける・統括役 12/09）
+    const mine = marks.filter((m) => m.id === id && !m.screenStop).slice().sort((a, b) => b.atMs - a.atMs).slice(0, last);
+    if (!mine.length || mine.some((m) => m.pass)) continue;
+    const nulls = mine.filter((m) => m.brainNull);
+    const labels = new Set(nulls.map((m) => m.label));
+    if (nulls.length >= minNull && nulls.length * 2 >= mine.length) out[id] = `直近の結果 ${mine.length}回で合格 0・ブレインが null ${nulls.length}回（${labels.size}本の依頼）`;
+  }
+  return out;
+}
+
 /** 夜の基準に入れる問題: 前を作る分で流す前に止まった依頼（直近 days 日・結果の verdict が「流す前に止めた」）の問題（穴1） */
 export function stoppedForBaseIds(results: ReadonlyArray<{ label?: string; verdict?: string; at?: string; only?: string }>, o: { nowMs: number; days?: number }): string[] {
   const since = o.nowMs - (o.days ?? 2) * 86_400_000;

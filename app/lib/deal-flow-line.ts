@@ -9,6 +9,7 @@
 
 type Env = Record<string, string | undefined>;
 import { applyRouteNoViewingPathOn } from "./apply-route-map";
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む（既定 off・env の =on は今どおり）
 export const DEAL_FLOW_VERSION = "df-20261126";
 /** 駅 → 申込到達率（その駅を通った件のうち申込に届いた）・申込に届いた件のこの駅の次の段（多い順・件） */
 export const DEAL_FLOW_BY_STATION: Readonly<Record<string, { applied: number; n: number; next?: string }>> = {
@@ -27,7 +28,7 @@ export const PRE_APPLY_STATIONS: ReadonlySet<string> = new Set(["interested", "v
 /** 申込に届いた 146件の申込の直前の一手（audit-deal-conv-read） */
 export const LAST_MOVE_BEFORE_APPLY = "申込の直前の一手は手打ちの返信 109/146（AIX は 26・申込へ 9）。直前のお客様は質問・あいづち・その他が大半（申込の意思は 19）＝聞かれた事に答えて、申込のご案内を返信で";
 
-export const conductorDealFlowLineOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.CONDUCTOR_DEAL_FLOW_LINE ?? "").trim().toLowerCase() === "on";
+export const conductorDealFlowLineOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("CONDUCTOR_DEAL_FLOW_LINE", env);
 export const dealFlowPreApplyLineOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.DEAL_FLOW_PRE_APPLY_LINE ?? "").trim().toLowerCase() === "on";
 
 const pct = (a: number, b: number) => `${Math.round((a / b) * 100)}%（${a}/${b}）`;

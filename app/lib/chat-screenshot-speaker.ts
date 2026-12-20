@@ -1,3 +1,4 @@
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む（既定 off・env の =on は今どおり）
 /**
  * お客様が送った「やり取りのスクショ」の中の文の話し手を読む（純関数・2026-11-21 作業員G・台帳 #468・brain_weaknesses 1494）
  *
@@ -87,7 +88,7 @@ export function imageUnitLabel(unit: string, baseLabel: string, env?: Record<str
  *   既定 off（BRAIN_SCREENSHOT_SPEAKER=on）。off・決まらない時は ""（今の行と1文字も変わらない）
  */
 export function brainScreenshotSpeakerOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BRAIN_SCREENSHOT_SPEAKER ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("BRAIN_SCREENSHOT_SPEAKER", env);
 }
 export function screenshotSpeakerTag(sender: string | null | undefined, text: string | null | undefined, env?: Record<string, string | undefined>): string {
   if (sender !== "customer" || !brainScreenshotSpeakerOn(env) || !isChatScreenshotUnit(text)) return "";

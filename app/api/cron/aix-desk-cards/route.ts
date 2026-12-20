@@ -6,6 +6,7 @@ import { createClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
 import { buildAixDeskCards, upsertAixDeskCards, AIX_DESK_OWNER_MIN } from "@/app/lib/aix-desk-cards-build";
 import { startCronLog, finishCronLog } from "@/app/lib/cron-logger";
+import { deskCardScreeningWatchOn, deskCardScreeningHits, deskCardScreeningSummary } from "@/app/lib/desk-card-screening-watch";
 
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
@@ -25,6 +26,10 @@ export async function GET(req: NextRequest) {
     const genAt = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
     if (!dry && admin) await upsertAixDeskCards(admin, cards, `aix_usage_logs 180日（${usages}件）・${genAt} JST・cron`);
     const summary = { cards: cards.length, thin: cards.filter((c) => c.thin.length).length, ownerUnder: cards.filter((c) => c.owner < AIX_DESK_OWNER_MIN).length, usages, written: !dry };
+    // 2026-12-15 作業員W2（DESK_CARD_SCREENING_WATCH 既定 off・記録だけ）: 札が審査の事情の網に当たる行を数える（鍵・語・区分・行の種類だけ・本文は出さない）。
+    //   ownTextUncovered>0 ＝こちらの題の行が網に当たり、取り除く表にも無い＝aix_desk_consult が DeepSeek に出せず試験で網の null になる（desk-card-screening-watch.ts）
+    const screeningWatch = deskCardScreeningWatchOn() ? deskCardScreeningSummary(deskCardScreeningHits(cards.map((c) => ({ key: c.key, text: c.text })))) : undefined;
+    if (screeningWatch?.ownTextUncovered) console.warn("[aix-desk-cards] 札の題の行が審査の事情の網に当たる（取り除く表に無い）", JSON.stringify(screeningWatch.items.filter((h) => h.kind !== "staff_example" && !h.coveredByExtra)));
     await finishCronLog(logId, true, summary);
     return NextResponse.json({ ok: true, ...summary });
   } catch (e) {

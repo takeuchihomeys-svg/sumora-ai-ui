@@ -49,6 +49,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     .select("template_id, template_category, recommended_rank, was_recommended, conversation_status, aix_action_type, final_sent_text, conversation_id")
     .gte("created_at", since)
     .not("final_sent_text", "is", null)
+    // 2026-12-10 作業員D: ✨の生成から入れた【AIX】の文は template_id なしで記録する（page.tsx の aiGenPick）。この集計は今まで通りテンプレートの行だけ
+    .not("template_id", "is", null)
     .order("created_at", { ascending: false })
     .limit(200);
 

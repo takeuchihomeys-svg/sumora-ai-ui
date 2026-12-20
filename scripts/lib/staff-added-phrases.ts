@@ -50,3 +50,54 @@ export function phraseTable(turns: readonly TurnIn[], minTurns = 5): PhraseRow[]
   }
   return out.sort((a, b) => b.share - a.share || b.added - a.added);
 }
+
+// 2026-12-16 作業員W1（台帳 #815・統括役の頼み「物差しが一度も数字を出していない型が無いか先に点検」）:
+//   上の表は「足した番 ÷ 全部の番」で、①スタッフが下書きを捨てて書き直した番（型が全部『足した』に数えられる）②下書きにもう有って消した番 ③申込以降の場面
+//   を分けていなかった。本番 90日（1,150番）で数え直すと、書き直しを除いた番で「下書きに無い時に足した」が過半数の型は 0（最大 44%・n9）・
+//   同じ型を消す割合も同じ程度の場面が多く、竹内さん本人は名前の呼びかけを1回も足していない。→ 書き手に「足す」とは渡さない（必須は過半数の形だけ・おかしな文の手順 3）。
+//   ここは物差しを正しくする（書き直しを除く・消した割合と並べる・竹内さん本人の割合）と、毎朝の1行（STAFF_ADDED_PHRASES_MORNING・既定 off）だけ。
+/** 下書きと実送信の近さ（2字の組の重なり ÷ 下書きの2字の組・空白を除く・0〜1・純関数） */
+export function draftKeptRatio(draft: string, sent: string): number {
+  const bg = (s: string) => { const x = N(s).replace(/\s/g, ""); const o = new Set<string>(); for (let i = 0; i < x.length - 1; i++) o.add(x.slice(i, i + 2)); return o; };
+  const A = bg(draft), B = bg(sent);
+  if (!A.size) return 0;
+  let c = 0;
+  for (const g of A) if (B.has(g)) c++;
+  return c / A.size;
+}
+export type EditedRateRow = {
+  scene: string; kind: PhraseKind; turns: number;
+  /** 下書きに無かった番・そのうち足した番 */ lack: number; added: number; addPct: number;
+  /** 下書きに有った番・そのうち消した番 */ had: number; removed: number; removePct: number | null;
+  /** 竹内さん本人: 下書きに無かった番・足した番 */ tkLack: number; tkAdded: number;
+};
+/** 書き直しを除いた番（下書きの2字の組が minKept 以上残る）で、場面×型の「足した割合」と「消した割合」（純関数）。申込以降の場面（対象外:）は数えない */
+export function editedPhraseRates(turns: readonly TurnIn[], opt: { minKept?: number; minLack?: number } = {}): EditedRateRow[] {
+  const minKept = opt.minKept ?? 0.5, minLack = opt.minLack ?? 8;
+  const m = new Map<string, EditedRateRow>();
+  for (const t of turns) {
+    if (t.scene.startsWith("対象外")) continue;
+    if (!String(t.sent ?? "").trim() || !String(t.draft ?? "").trim()) continue;
+    if (draftKeptRatio(t.draft, t.sent) < minKept) continue;
+    const d = new Set(phraseKindsOf(t.draft)), s = new Set(phraseKindsOf(t.sent));
+    for (const kind of Object.keys(RE) as PhraseKind[]) {
+      const key = `${t.scene}|${kind}`;
+      const r = m.get(key) ?? { scene: t.scene, kind, turns: 0, lack: 0, added: 0, addPct: 0, had: 0, removed: 0, removePct: null, tkLack: 0, tkAdded: 0 };
+      r.turns++;
+      if (d.has(kind)) { r.had++; if (!s.has(kind)) r.removed++; }
+      else { r.lack++; if (s.has(kind)) r.added++; if (t.writer === "takeuchi") { r.tkLack++; if (s.has(kind)) r.tkAdded++; } }
+      m.set(key, r);
+    }
+  }
+  const pct = (a: number, b: number) => Math.round((a / b) * 1000) / 10;
+  return [...m.values()].filter((r) => r.lack >= minLack && r.added > 0)
+    .map((r) => ({ ...r, addPct: pct(r.added, r.lack), removePct: r.had ? pct(r.removed, r.had) : null }))
+    .sort((a, b) => b.addPct - a.addPct || b.added - a.added);
+}
+/** 毎朝の1行（純関数）: 書き直しを除いた番の数・足した割合の上位3・過半数の型の数（過半数＝書き手に渡してよい候補・それ以外は渡さない） */
+export function staffAddedMorningLine(rows: readonly EditedRateRow[], keptTurns: number, days: number): string {
+  if (!keptTurns) return `- スタッフが足した一言（${days}日）: 書き直しを除いた番が0（line_watch_turns の下書きと実送信が揃わない・物差しが数字を出していない）`;
+  const major = rows.filter((r) => r.addPct > 50);
+  const top = rows.slice(0, 3).map((r) => `${r.scene}｜${PHRASE_JA[r.kind].split("（")[0]} ${r.addPct}%（${r.added}/${r.lack}・消した ${r.removePct ?? "-"}%・竹内さん ${r.tkAdded}/${r.tkLack}）`);
+  return `- スタッフが足した一言（${days}日・書き直しを除いた番 ${keptTurns}）: 過半数の型 ${major.length}${major.length ? "（書き手に渡す候補）" : "（書き手に渡さない）"}｜上位: ${top.join("／") || "なし"}`;
+}

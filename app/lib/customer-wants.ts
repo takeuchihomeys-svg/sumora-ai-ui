@@ -16,11 +16,13 @@ import {
   parseEquipmentWants, wantLabel, type WantField, type CustomerConditionsLike,
 } from "./listing-equipment";
 import { topicsOf, wantFeatures } from "./image-wants";
+import { WALK_ZONE_MINUTES, walkZoneMinutesOf } from "./walk-zone"; // 2026-12-11 作業員C（AREA_MODE_DIST_MORE）
 import { roomJoWantOf } from "./room-jo";
 import {
   detectWantsLowInitialCost, detectAgeText, detectConditionWants, sqmFromText, WALK_TEXT_RE, isRentCheapClause, type CustomerLike,
 } from "./property-brain";
 import { CONDITION_LABELS } from "./listing-terms";
+import { zeroInitialPhrase, zeroInitialCostOn, ZERO_INIT_WANT_LABEL } from "./zero-initial-cost";
 
 export type WantKind = "設備" | "NG" | "その他";
 export type WantItem = {
@@ -159,7 +161,13 @@ export function itemizeWants(c: WantsCustomerLike | null | undefined): WantItem[
     push({ kind: "その他", key: "other:initial_cost_text", label: `初期費用${m[1]}万円以内`, ...strengthOf(cl), source: cl, field: "other_requests", scoring: lim != null ? "INITIAL_COST" : null, image: false, search: false });
     cover(cl);
   }
-  if (detectWantsLowInitialCost({ ...c, initial_cost_limit: null })) {
+  // 2026-12-10 作業員L2（KB 0dfb586e・ZERO_INITIAL_COST_COND）: 言い切りの「初期費用ゼロ」は「敷金礼金なし・AD2ヶ月以上」の項目（採点 ZERO_INIT_AD_*）。「抑えたい」は下の今まで通り
+  const zeroCl = zeroInitialCostOn() ? clauses.find((x) => zeroInitialPhrase(x) != null) : undefined;
+  if (zeroCl) {
+    push({ kind: "その他", key: "other:zero_initial_cost", label: ZERO_INIT_WANT_LABEL, ...strengthOf(zeroCl), source: zeroCl, field: "other_requests", scoring: "ZERO_INIT_AD", image: false, search: SHIKIREI_SEARCH_RE.test(`${c.preferences ?? ""} ${c.ng_points ?? ""} ${c.other_requests ?? ""}`) });
+    cover(zeroCl);
+  }
+  if (!zeroCl && detectWantsLowInitialCost({ ...c, initial_cost_limit: null })) {
     const cl = clauses.find((x) => /敷|礼|初期費用|ゼロゼロ|フリーレント/.test(x)) ?? "初期費用を抑えたい";
     push({ kind: "その他", key: "other:low_initial_cost", label: /敷|礼|ゼロゼロ/.test(cl) ? "敷礼0（初期費用を抑えたい）" : "初期費用を抑えたい", ...strengthOf(cl), source: cl, field: "other_requests", scoring: "ZERO_ZERO", image: false, search: SHIKIREI_SEARCH_RE.test(`${c.preferences ?? ""} ${c.ng_points ?? ""} ${c.other_requests ?? ""}`) });
     cover(cl);
@@ -173,9 +181,11 @@ export function itemizeWants(c: WantsCustomerLike | null | undefined): WantItem[
     cover(cl);
   }
   // 駅近・徒歩N分以内（文）
-  const walkCl = clauses.find((x) => WALK_TEXT_RE.test(x));
+  // 2026-12-11 作業員C（竹内さん Q4・KB 7fa55f8e・AREA_MODE_DIST_MORE 既定 off）: 数の無い「徒歩圏内」は徒歩20分（駅近とは別）
+  const zoneCl = clauses.some((x) => WALK_TEXT_RE.test(x)) ? undefined : clauses.find((x) => walkZoneMinutesOf(x) != null);
+  const walkCl = clauses.find((x) => WALK_TEXT_RE.test(x)) ?? zoneCl;
   if (walkCl) {
-    const n = walkCl.match(/徒歩\s*(\d{1,2})\s*分/);
+    const n = walkCl.match(/徒歩\s*(\d{1,2})\s*分/) ?? (zoneCl ? ["", String(WALK_ZONE_MINUTES)] : null);
     const col = typeof c.walk_minutes === "number" && c.walk_minutes > 0;
     push({ kind: "その他", key: "other:walk_text", label: n ? `駅徒歩${n[1]}分以内` : "駅近", ...strengthOf(walkCl), source: walkCl, field: "other_requests", scoring: col ? "WALK（列）" : "WALK_TEXT", image: false, search: col });
     cover(walkCl);

@@ -38,3 +38,20 @@ if (show) {
   console.log("残る外れ（状態×駅・多い順）:"); for (const [k, n] of [...miss].sort((a, b) => b[1] - a[1])) console.log(`  ${n}  ${k}`);
   console.log("新しく当たった番（竹内さんの一手と並べる）:"); for (const r of newly) console.log(`  ${r.conv} ${r.at.slice(0, 16)} ${r.sub1} @ ${r.node}${r.branch ? `/${r.branch}` : ""} → 一手 ${r.act}`);
 }
+
+// 2026-12-07 作業員A（朝の自己改善「芯: 作ったのに回っていない」・統括役の頼み）: 土台の表 route.now の物差し route:substate_mismatch_v2 を
+//   どこも書いていなかった（metric-map と foundation-table に名前だけ・この台本は数えるだけで書かない・晩の仕事の名簿にも無い）→ --write で quality_daily に書く。
+//   value＝今の網のままの食い違いの割合（%・0 に向かう）・n＝状態のある番（竹内さん本人）。前提つき・複数駅の数は source に残す。DB は書くだけ・LLM なし
+if (process.argv.includes("--write")) {
+  (async () => {
+    const { createClient } = await import("@supabase/supabase-js");
+    const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
+    const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    const value = rows.length ? Math.round((1000 * (rows.length - base)) / rows.length) / 10 : null;
+    const row = { day, metric: "route:substate_mismatch_v2", scope: "takeuchi", value, n: rows.length,
+      source: `scripts/audit-substate-stations.ts（作業員A・#619/#804）・今の一致 ${base}/${rows.length}・前提つき ${ctxHit}/${ctxN}・複数駅 ${multiHit}/${ctxN}` };
+    const { error } = await sb.from("quality_daily").upsert([row], { onConflict: "day,metric,scope" });
+    if (error) throw error;
+    console.log(`quality_daily に書いた: route:substate_mismatch_v2 = ${value}%（n=${rows.length}・${day}）`);
+  })().catch((e) => { console.error(e); process.exit(1); });
+}

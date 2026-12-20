@@ -1,6 +1,7 @@
 ﻿import { estimateSentFlagOf } from "@/app/lib/estimate-sent-flag";
 import { NextRequest, NextResponse } from "next/server";
 import { waitUntil as vercelWaitUntil } from "@vercel/functions";
+import { ensureCustomerForSent } from "@/app/lib/auto-customer-from-sent";
 /**
  * 2026-11-26 作業員L（統括役の了承・本番の時間切れ 2時間で5回・応答の後の処理が 30秒を超えて切れ、送った物件・事実の台帳などの記録が抜けていた）:
  *   応答の後の処理（waitUntil）を1本ずつ、呼んだ順の番号とかかった ms を1行に（tag log-aix-usage:bg・記録だけ・既定 on・LOG_AIX_BG_TIMING=off で止める）。
@@ -261,6 +262,9 @@ export async function POST(req: NextRequest) {
     if (!conversation_id || !aix_type) {
       return NextResponse.json({ ok: false, error: "conversation_id and aix_type required" }, { status: 400 });
     }
+    // 2026-12-08 作業員A（統括役・C の点検の穴）: この要求の後の流れ（応答の後の処理も含む）を会話の入れ物に入れる＝CHECK_NAME_FILL・
+    //   LEDGER_APPLY_FORM_LABEL 等の段（yuma・pct・all の表）がこの会話で効く。表の読みは 300ms で打ち切り・失敗は env だけ（今と同じ）
+    try { const ss = await import("@/app/lib/switch-stage"); ss.enterSwitchStage(await ss.loadSwitchStageCtx(conversation_id)); } catch { /* env だけ */ }
     // 2026-10-13 当たり率の直し（区切り3・記録）: 画面の物件名がどれも送った本文に出ず、本文に物件名がある時は本文の名前を正にする
     //   （未桜 10/9・dd34f5b0 9/27 の型）。戻す: AIX_NAMES_FROM_TEXT=off
     const reconciled = Array.isArray(propertyNamesFromScreen) && propertyNamesFromScreen.length > 0
@@ -321,6 +325,15 @@ export async function POST(req: NextRequest) {
         } catch (e) { console.warn("[log-aix-usage] check-name-fill:", e instanceof Error ? e.message : String(e)); }
       }
     }
+    // 2026-12-10 作業員F（統括役の決め①・記録だけ）: 開き方を問わず、その時に開いていたらのピッカーのおすすめと実際の選び（prefill.picker_suggest・PICKER_SUGGEST_LOG 既定 off）
+    let pickerSuggest: unknown[] = [];
+    if (conversation_id && aix_type) {
+      try {
+        const ps = await import("@/app/lib/picker-suggest-log-server");
+        pickerSuggest = await ps.loadPickerSuggestLog(supabase, { conversationId: conversation_id, aixType: aix_type, atIso: sent_at ?? new Date().toISOString(), sent: { checkPattern: check_pattern ?? null, appSubMode: app_sub_mode ?? null, sendMode: send_mode ?? null, pickerChoices: pickerChoices } });
+      } catch (e) { console.warn("[log-aix-usage] picker-suggest-log:", e instanceof Error ? e.message : String(e)); }
+    }
+    const prefill0: Record<string, unknown> | null = checkFilled.length > 0 ? { ...(sanitizePrefill(prefill) ?? {}), check_name_fill: { value: checkFilled[0].slice(0, 80), source: "customer_shared" as const, kept: true } } : sanitizePrefill(prefill);
     const logRowInsert = {
       conversation_id,
       aix_type,
@@ -367,7 +380,8 @@ export async function POST(req: NextRequest) {
       send_keyword: typeof send_keyword === "string" && send_keyword.trim() ? send_keyword.trim().slice(0, 200) : null,
       picker_choices: pickerChoices,
       // 2026-10-01 竹内「AIX 開いたら確認した要件以外は全てセット」: 欄ごとの当たり（kept）を見張りで数え、当たりの低い欄から直す
-      prefill: sanitizePrefill(prefill),
+      // 2026-12-10 作業員C（#1074）: CHECK_NAME_FILL で物件名をサーバーが埋めた番を欄 check_name_fill で残す（今まではログ aix-log:check-name-fill だけで DB で数えられなかった）
+      prefill: pickerSuggest.length ? { ...(prefill0 ?? {}), picker_suggest: pickerSuggest } : prefill0,
     };
     let { data: insertedLog, error } = await supabase.from("aix_usage_logs").insert(logRowInsert).select("id, created_at").maybeSingle();
     // 列を足す前の DB（migrate-schema 未適用）でも AIX の記録そのものは落とさない（picker_choices だけ外して入れ直す）
@@ -403,6 +417,8 @@ export async function POST(req: NextRequest) {
             ...(typeof sent_at === "string" && sent_at ? { sent_at } : {}),
           });
           console.log(JSON.stringify({ tag: "recommendation-sent-record", conversation_id, inserted: !insErr, error: insErr?.message?.slice(0, 120) ?? null }));
+          // 2026-12-09 作業員D (B): 書式の無い会話で送った時、お客様の行が無ければ作って結ぶ（AUTO_CUSTOMER_FROM_SENT・既定 off）
+          if (!insErr && !(conv as { property_customer_id?: string | null } | null)?.property_customer_id) await ensureCustomerForSent(supabase, conversation_id);
         } catch (e) { console.warn("[log-aix-usage] オススメの送った記録の失敗:", e instanceof Error ? e.message : e); }
       })());
     }
@@ -491,6 +507,15 @@ export async function POST(req: NextRequest) {
         await advancePromiseQueue(conversation_id, { trigger: "aix" });
       } catch (e) {
         console.warn("[log-aix-usage] advancePromiseQueue failed:", conversation_id, e instanceof Error ? e.message : e);
+      }
+      // 2026-12-16 作業員W4（竹内さんの決め・FIRST_CONTACT_PAIR 既定 off／記録 FIRST_CONTACT_FOLLOWUP_LOG）: 初回の【物件確認した】の後に2枚目を要対応に置く（通知しない）
+      if (aix_type === "property_check_result" || aix_type === "property_check") {
+        try {
+          const { placeFirstContactPair } = await import("@/app/lib/first-contact-followup-server");
+          await placeFirstContactPair(conversation_id, aix_type, sent_at ?? null);
+        } catch (e) {
+          console.warn("[log-aix-usage] placeFirstContactPair failed:", conversation_id, e instanceof Error ? e.message : e);
+        }
       }
     }
 
@@ -582,6 +607,8 @@ export async function POST(req: NextRequest) {
             moveOutPlanned: fresh.filter((r) => r.recruitment_status === "move_out_planned").length,
             error: spErr?.message ?? null,
           }));
+          // 2026-12-09 作業員D (B): 書式の無い会話で送った時、お客様の行が無ければ作って結ぶ（AUTO_CUSTOMER_FROM_SENT・既定 off）
+          if (!spErr && !(convRow as { property_customer_id?: string | null } | null)?.property_customer_id) await ensureCustomerForSent(supabase, conversation_id);
         } catch (e) { console.error("[log-aix-usage] sent_properties record failed:", e); }
       })());
     }

@@ -8,17 +8,36 @@ import { join } from "node:path";
 import { offSwitchesInDir, markCoverage } from "./lib/switch-mark-coverage";
 import { SWITCH_REACH } from "./lib/exam-switch-reach";
 import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, writerMarkTable } from "./lib/exam-snapshot-need";
+import { switchDutyGate, switchDutyLine, dutyCoverageRateLine, DUTY_BASELINE_FILE } from "./lib/switch-duty-gate";
+import { OWN_ROWS } from "../app/lib/conductor-ownership";
+import { CONDUCTOR_DUTY } from "./lib/conductor-duty";
 
 export const ALLOWLIST_FILE = join(__dirname, "lib", "switch-mark-allowlist.json");
 /** 2026-11-29 作業員A（統括役の頼み）: ブレインの材料に入らない部品（記録だけ・画面・cron）は材料の印の対象外＝理由を書いて covered に数える */
 export const MARK_EXEMPT: Readonly<Record<string, string>> = {
+  LEDGER_AWAIT_CUSTOMER_PROMISE: "台帳の約束の欄（お客様の材料待ちの確認の約束を confirmation_promised として開くだけ）・ブレインの材料の印ではない（作業員C 0388b1d04・台帳 #976・2026-12-07 統括役の決め b）",
+  PORTAL_READ_STORE: "お客様が送ってきた SUUMO の URL のページの値を受け取った時に残すだけ（🌟 の物件検索の順位付けと案 C の材料・LINE のブレインの材料には入らない・2026-12-08 作業員A 案1-b）",
+  SWITCH_NO_CTX_TABLE: "段の読み方の土台（入れ物の外でも表の all を効かせる）。それ自体はブレインの材料ではなく、効き始める物は各スイッチの印で見る（作業員C 12/08）",
+  SENT_PROPERTY_STATION_READ: "お客様が送ってきた物件の駅の読み（🌟 の物件検索の順位付けの材料・案 C の候補）だけ。LINE のブレインの材料には入らない（2026-12-08 作業員A 案2/案3）",
+  SENT_PROPERTY_AREA_CUE: "お客様が送ってきた物件の駅が希望エリアに無い時の候補を記録するだけ（condition:sent-area-cue のログ・ブレインの材料にも登録の条件にも入らない・2026-12-08 作業員A 案 C）",
+  MOVE_IN_WANT_KINDS_SCORE: "物件出しの採点の入居時期の札（過ぎた・幅のある・縛り無し・読めない希望・0点）だけ（売上サポの記録の reason_codes に出る・ブレインの材料に入らない・2026-12-08 作業員C）",
+  COMMUTE_COLUMN_PLACE: "物件出しの採点の通勤の札（駅で読めない通勤先を COMMUTE_UNKNOWN の要確認に）だけ（reason_codes に出る・ブレインの材料に入らない・2026-12-08 作業員C）",
+  MOVE_IN_VIEWING_TIME_GUARD: "LINE の条件の読み取りで内覧の日時を入居時期の欄に書かない入口の守り（条件の欄の書き込み・ブレインの材料に入らない・印はログ move_in_viewing_time_dropped・2026-12-08 作業員C）",
+  WORKPLACE_AREA_CUE: "お客様の地域の手がかり（職場・〇〇寄り・〇〇線も視野）から条件の変更の案を記録するだけ（condition:workplace-cue のログ・ブレインの材料にも登録の条件にも入らない・2026-12-08 作業員A 案 B）",
   TSUNAGI_VIEWING_LINE: "返信の方向の文に「内覧の案内を一言添える場面」の事実の1行を足すだけ（ブレインの材料ではない・効きは試験の q555〜q557・2026-12-05 作業員C・束で登録 12/06 作業員L 2代目）",
   AIX_EDIT_COUNT_RECOMMENDATION: "AIX の文の手直しの数を手本の候補に数えるだけ（ai_template_candidates の記録・ブレインの材料に入らない・#839）",
   EQUIP_SCORE_INSTALL_ONLY: "物件出しの点数で設置可だけの書き方を記載なしと同じにする（物件出しの道具の点数・ブレインの材料に入らない・#479・2026-12-01 合わせで足した）。A: 答えの経路の効きは EQUIP_INSTALL_ONLY_SPLIT の印 equip_install_only と同じ番に出る",
+  TODO_TWO_LINE: "やることリストの2行目（次にする事）を出すだけ（スタッフの画面・ブレインの材料に入らない）・2026-12-08 作業員C",
+  TIME_MAP_RECORD: "時間の地図（#808）の予定の並びを見張りの番 materials.brain.time_map に残すだけ（記録だけ・ブレインの材料に入らない・2026-12-09 作業員C）",
+  PREF_MAP_ARBITER_PATHS: "Webhook の条件の書き込み（format・p4・path_c）を関所に通す。ブレインの試験の道に Webhook は無いので印の代わりに、30日の書き込みの再生（scripts/audit-pref-map-a.ts --target=arbiter）と見張り（scripts/watch-pref-map-a.ts）で確かめる（2026-12-09 作業員C）",
+  TARGET_SUMOWARI: "注目の一覧にスモ割を名指しした時刻を出すだけ（スタッフの画面・ブレインの材料に入らない）・2026-12-08 作業員C",
+  CHECK_NAME_FILL: "物件確認した の物件名を先に入れて記録するだけ（AIX の入力欄の先入れ・ブレインの材料に入らない）・2026-12-08 作業員C",
+  PROPERTY_AGE_FROM_YEAR: "お客様が送った物件の資料の築年を年の形からも読むだけ（決定論の読み取り・値が埋まる）・2026-12-08 作業員C",
   CUSTOMER_PART_TYPES: "お客様の一通の部分の型の表（型と語彙だけ・どこからも読まれていない＝ブレインの材料に入る配線が無い。配線する時に印 customer_part を足してここから外す・2026-12-01 作業員A）",
   AIX_CHECK_DIRECT_NOW: "場面の行（aix-reply-set・AIX の推しと返信の向き）の timing を変えるだけ（ブレインの材料の1行ではない・効きは道の AIX で見る・2026-12-02 作業員A）",
   AIX_PICKUP_COND_WORDS: "AIX【物件ピックアップした】の2通目の材料の1行（ブレインの材料ではない・届きは送った記録 conditions_snapshot.condition_tiers_reason.words で見る・2026-12-02 作業員A）",
   AIX_PICKUP_AREA_ANCHOR: "AIX【物件ピックアップした】の2通目の材料の1行（ブレインの材料ではない・届きは conditions_snapshot.condition_tiers_reason.anchor で見る・2026-12-02 作業員A）",
+  PREF_MAP_AIX_PICKUP: "AIX【物件ピックアップした】の材料にこだわりの地図の1行（ブレインの材料ではない・印は conditions_snapshot.pref_map_pickup）", // 2026-12-09 作業員C
   AIX_RECOMMEND_ROOMS_JO: "AIX【物件オススメ】の材料の1行（ブレインの材料ではない・届きはログ aix:recommend-size-judge で見る・2026-12-02 作業員A）",
   AIX_PICKUP_AREA_EXTRA_REASON: "AIX【物件ピックアップした】の2通目の材料の1行（ブレインの材料ではない・届きは conditions_snapshot.condition_tiers_reason.extra で見る・2026-12-02 作業員A）",
   AIX_TIER_FIT_LINE: "AIX【物件ピックアップした】【物件オススメ】の材料の1行（ブレインの材料ではない・届きは conditions_snapshot.condition_tiers_reason.fit とログ aix:recommend-size-judge の fit で見る・2026-12-02 作業員A）",
@@ -49,6 +68,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   FORM_AREA_RAW_KEEP: "受信の時に埋まったフォームの⑤エリアを元の言葉のまま顧客の列に書くだけ（物件出しの検索の条件・ブレインの材料に入る配線は無い・2026-12-02 作業員D）",
   FORM_AREA_NOTE: "受信の時に埋まったフォームの⑤エリアの言い方を、顧客の列に条件の段の範囲（駅・区）と意味の欄で書くだけ（列の値・ブレインの材料ではない・2026-12-05 作業員L 2代目）",
   AIX_GREETING_COND_THANKS: "AIX の文の書き出しの挨拶を足さないだけ（出口の文字の扱い・ブレインの材料に入らない・2026-12-03 作業員D・名簿は merge-1203c で L2）",
+  CONDITION_TIERS_AREA_DOT_TRIM: "エリアの節の頭・尻の「・」の切れ端を落とすだけ（条件の段の読み・ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・作業員L2 8eca86665 #1079・2026-12-11 作業員C）",
   AREA_PLAN_MORE_FORMS: "エリアの範囲の読み（area_plan・条件の段）の言い方を足すだけ（ブレインの材料には PROPERTY_CONDITION_TIERS の印 condition_tiers で届く・2026-12-05 作業員D）",
   TIERS_AREA_PLAN: "拡張に返す area_plan（search-params）に条件の段の範囲を入れるだけ（物件検索の道具・ブレインの材料に入る配線は無い・2026-12-05 作業員D）",
   NG_POINTS_GROUNDED: "拡張に返す NG の欄（ng_points）を芯のある節だけに絞るだけ（欄の値・ブレインの材料は変えない・拡張の点と手順の表示が変わる・2026-12-02 夜 作業員D）",
@@ -69,8 +89,59 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   CUSTOMER_IMAGE_DEEP_READ: "お客様の画像の記録の空の欄を埋めるだけ（customer_image_records・ログ customer-image-deep-read）・2026-12-06 作業員D",
   CONDITION_TIERS_TIMEOUT: "条件の段の DB の読みの時間切れだけ（既定 on の守り・過ぎたらログの印 cond_tiers_timeout・2026-12-05 作業員D）",
   BRAIN_SHADOW_COMPARE: "影の比べの回しの入り切りだけ（本番の答え・材料は変えない・記録は shadow_brain_runs・2026-12-06 作業員A）",
+  APPLY_READINESS_LEVEL_MARK: "ブレインの塊の記録 brain:blocks に申込の近さの段（applyLevel）を残し、連携の地図の read.apply_readiness を hot の番だけで割るだけ（記録だけ・本番の答えは変えない・印は無い・2026-12-09 作業員D #678）",
+  CONDITION_FLOOR_MIN_STORE: "「〇階以上」の下限を列 floor_min に書くだけ（条件を書いた後の1か所・印は log floor_min_store／floor_min_stale・効きは列の埋まりと文との一致を目で・2026-12-09 作業員D）",
+  CONDITION_FLOOR_MIN_READ: "物件出しの点数で、文に階の希望が無い時だけ列 floor_min を階の希望として足す（印は want の text「〇階以上（条件の列）」・効きは floor の希望の付いた候補の数・2026-12-09 作業員D）",
+  VIEWING_LAPSE_DONE_CHECK: "日付の過ぎた内覧の予定を、実施の手がかり（その日を言うスタッフのお礼・AIX 内覧後の挨拶）があれば lapsed でなく done にするだけ（毎日の cron・印は無い・効きは log viewing:lapse-done と viewing_history の done/lapsed の数・2026-12-09 作業員D）",
+  CONDITION_TIERS_TURN_AGE_SIZE: "条件の段の1行（material_marks.condition_tiers の字数に入る）に、フォームより後の発言で足した築年数・数の無い広さを添えるだけ（検索の値は変えない・印は condition_tiers の字数・ログ brain:condition-tiers・2026-12-09 作業員D）",
+  VIEWING_LAPSED_FROM_HISTORY: "地図の分かれ道「内覧が流れた」に渡す実施は未確認を、viewing_history の一番近い過ぎた内覧の日の行でも確かめる（done の行があれば開かない・印 lapsed_from_history＝値が変わった番・VIEWING_LAPSED_BRANCH が on の時だけ効く・2026-12-09 作業員D #621）",
+  EXAM_QUALITY_METRICS: "試験の質の物差しを quality_daily（exam:*）と台帳に書くだけ（試験の係・本番の判断は変えない・印は無い・効きは毎晩の exam-quality.json・2026-12-09 作業員D）",
+  CONDITION_KINDS_MORE: "条件の段と共通の条件の読みに 広さ・築年数・階・駅近 を足すだけ（築浅=築10年以内・駅近=徒歩10分以内は竹内さんの決め 12/09・広めは数なし・印は無い・効きは 30日の客の発言の監査・2026-12-09 作業員D）",
+  CONDITION_RENT_NO_MAN: "共通の条件の読み（condition-reading）の家賃に万の無い上限を足すだけ（書き手・監査・ブレインの事前入力が同じ読みを使う・印は無い・効きは 30日の監査の2通・2026-12-09 作業員D）",
+  BRAIN_SHADOW_MULTI_TARGET: "影の比べで1つの番に回す対象の数だけ（印の出た対象を最大3つ・off は共有・本番の答え・材料は変えない・2026-12-10 作業員D）",
+  BRAIN_SHADOW_MULTI_PREFLIGHT: "影の比べの対象の選び方だけ（下見で候補をまとめて on にして印の出た対象を選ぶ・本番の答え・材料は変えない・2026-12-09 作業員D）",
+  BRAIN_SHADOW_PROVIDER: "影の比べを DeepSeek で回すかの入り切りだけ（本番の答え・材料は変えない・off と on の両方を影の中で DeepSeek・2026-12-06 作業員A）",
   NEW_ARRIVAL_SENT_ROOM_ONLY: "売上サポの🆕新着の数え方だけ（スタッフの画面の数・ブレインの材料に入らない・効きは scripts/audit-new-arrival-room-only.ts・2026-12-06 作業員A）",
   ROLLOUT_STALE_OK: "段の表（rollout_overrides）の読み方だけ（前に読めた表を5分まで使う・冷えた起動の待ち・先読み）。部品の中身やブレインの材料は変えない・2026-12-03 作業員D",
+  LINK_WATCH_CHECK_FIRST: "見張り（link-brain-watch の確かめの順）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  LINK_WATCH_SECOND_WIDE: "見張り（link-brain-watch の2つ目の網）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  LINK_WATCH_REACTION_STRICT: "見張り（link-brain-watch の反応の読み）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  LINK_HUB: "見張り（customer-hub・link-brain-watch の束ね）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  PROMISE_DROP_WATCH: "見張り（cron の約束の落ちの見張り・やることリスト）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  STAFF_TODO_OLD_PROMISES: "スタッフの画面（やることリストの古い約束の行）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  UPDATE_KNOWLEDGE_TIME_BUDGET: "cron（update-knowledge の時間の枠）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  AUTO_STAR_BULK_CHUNK: "cron（auto-star-winners の束の大きさ）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  APPEAL_RECORD: "AIX の文の材料（aix-template-generate・訴求の記録）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  APPEAL_PLAN_READ: "AIX の文の材料（aix-template-generate・訴求の読み）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  AIX_ESTIMATE_IMAGE_ROLE: "AIX の動き（aix/action・見積の画像の役）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  LISTING_NAME_STRIP: "AIX・物件出しの物件名の整え（aix/action・property-pickups）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  MGMT_NIGHT_FC_TOMORROW: "出口（final-check の管理会社の時間の言い方）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  FC_BLUEPRINT_MARK: "出口（final-check の設計図の照らしの印）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  AUTO_GATE_REQUIRE_FC_STATE: "出口（自動送信の関所 auto-reply-policy）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  DECISION_SOURCE_UNLABELED: "判断の記録の名札だけ（brain-core の記録・材料ではない）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  ROUTE_DIGEST: "判断の記録（brain-decision-ledger の digest に道を書く）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  REPLY_DIRECTION_RECORD: "記録だけ（返信の向きの控え）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  COUNTER_KITCHEN_IMAGE_READ: "物件出しの道具（property-brain の画像の読み）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  REACH_SIZE: "物件出しの道具（prop-brain-daily）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  REQUIREMENT_SIZE: "物件出しの道具（requirement-strength）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  REQUIREMENT_SIZE_JUDGE: "物件出しの道具（property-brain・requirement-strength）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  ASK_PROGRESS: "台帳だけ（送信・AIX の記録の時に頼み事の進みを書く）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  LEDGER_PROMISE_DUE_TEXT: "台帳だけ（行動台帳の約束の期日の字）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  AIX_ITEM_CLOSE_STRICT: "台帳だけ（AIX の項目を閉じる決まり）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  PROMISE_CALENDAR_CLOSE_WIDE: "台帳だけ（約束の暦を閉じる網）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  EXAM_CLOUD: "試験（exam-cloud）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  EXAM_SEQ_SCORE: "試験（採点の並び・app に読む所なし）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  CUSTOMER_IMAGE_ROUTE_1115: "受信の口（line-webhook の画像の振り分け）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  LINE_WATCH_GEN_NOTE: "見張り（下書きを見張りの materials に控える）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  WATCH_AIX_RECORD_V2: "見張り（AIX の記録の読み・line-watch-eval）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  WATCH_WRITER_DEVICE_FIRST: "見張り（書き手の判定・line-watch-eval）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  WATCH_COMPOSE_PLAN: "見張り（compose-plan-watch）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  AIX_SHOULD_BE_HAND_V2: "見張り（AIX であるべき番の網・aix-should-be）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  PROPERTY_THREAD_PREFIX_NAME: "画面の表示（物件のスレッドの名前）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  DEAL_STAGE_BEFORE_APPLY: "成約の記録の数え方（deal-outcome の段）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  DEEPSEEK_AUTO_USAGE: "費用の記録（llm-usage-recorder）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  ESTIMATE_RECORD_COST_ITEMS: "見積の記録（estimate-profit・費用の項目）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  BRAIN_HEALTH_LEDGER: "台帳・点検だけ（app に読む所なし）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
 };
 export function coveredSwitches(): Set<string> {
   const r = SWITCH_REACH as Record<string, { mark?: string; needs?: string[] }>;
@@ -84,6 +155,17 @@ if (require.main === module) (async () => {
   const off = offSwitchesInDir(join(__dirname, "..", "app", "lib"));
   const cov = markCoverage(off, coveredSwitches(), loadAllowlist());
   console.log(`既定 off のスイッチ ${off.length}: 印・要る材料あり ${cov.covered.length}・印なし（今ある物・警告）${cov.allowed.length}・印なし（新しい・止める）${cov.fresh.length}${cov.fresh.length ? `（${cov.fresh.slice(0, 10).join(",")}）` : ""}`);
+  // 2026-12-07 作業員L 2代目（統括役の頼み 2）: 段上げの前の関所（受け持ち表に行があるか）を既定 off のスイッチ全部に当てた数（関所は audit-night-results の自動で on の判定に入る）
+  const dg = switchDutyGate(off, { targetMark: SWITCH_TARGET_MARK, ownRows: OWN_ROWS, duty: CONDUCTOR_DUTY, exempt: MARK_EXEMPT });
+  console.log(switchDutyLine(dg));
+  console.log(dutyCoverageRateLine(dg).line);
+  // 12/07 の名簿（警告だけの古いスイッチ）を書く（初回だけ・以後は足さない）
+  if (process.argv.includes("--write-duty-baseline")) {
+    const f = join(__dirname, "..", DUTY_BASELINE_FILE);
+    if (existsSync(f)) console.log("受け持ち表の名簿は既にある＝足さない（新しいスイッチは表に載せてから on）");
+    else { writeFileSync(f, JSON.stringify({ note: "2026-12-07 作業員L 2代目（統括役の決め）: この時点で受け持ち表に行の無い既定 off のスイッチ（段上げの関所は警告だけ）。ここに足さない＝12/08 以降の新しいスイッチは表に載せてから on。表に載せたら消してよい", switches: dg.stop.map((x) => x.sw).sort() }, null, 1)); console.log(`書いた: ${f}`); }
+  }
+  if (process.argv.includes("--duty")) for (const x of dg.stop) console.log(`  ・${x.sw}: ${x.why}`);
   if (process.argv.includes("--write-allowlist")) {
     if (existsSync(ALLOWLIST_FILE)) { console.log("許しの一覧は既にある＝足さない（新しいスイッチには印を付ける決まり）"); }
     else { writeFileSync(ALLOWLIST_FILE, JSON.stringify({ note: "2026-11-27 作業員L: この時点で既定 off で印の無いスイッチ（警告だけ）。ここに足さない＝新しいスイッチは material_marks の印と SWITCH_TARGET_MARK を付ける（統括役の決め）", switches: [...cov.allowed, ...cov.fresh].sort() }, null, 1)); console.log(`書いた: ${ALLOWLIST_FILE}`); }

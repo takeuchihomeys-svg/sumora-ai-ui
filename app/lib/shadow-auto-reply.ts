@@ -7,6 +7,8 @@
 // ① 穴（30日・本番の見張りの 763番・2026-11-27）: 関所を通る 319 のうち スタッフが AIX を押した 84（26%）・危ない直し 91・申込以降の場面 5。
 //   最終チェックの完走は見張りの行の final_check からは決められない（本物の関所は会話の ai_draft_check を読む＝影の記録が本物より甘い）
 
+import { stageOn, type RolloutOverride } from "./rollout";
+
 export type ShadowTurn = {
   scene: string; wouldSend: boolean; verdict: string | null; draft: string | null; staffText: string | null; staffPressedAix: boolean;
   /** 危ない間違いの種類（L の dangerOfEdit の答え・呼ぶ側が渡す） */ danger: string[];
@@ -35,15 +37,15 @@ export function gateHoles(turns: readonly ShadowTurn[]): GateHoles {
 
 /** 穴を塞ぐ案（どれも既定 off・本番の関所 canAutoReply には入れない＝案の純関数。on にするのは竹内さんの判断の後に別の改修で） */
 export type GateProposalInput = { scene: string; finalCheckState?: "ok" | "missing" | "incomplete" | "stale"; allowScenes: ReadonlySet<string> };
-export function proposedGateStops(i: GateProposalInput, env: Record<string, string | undefined> = {}): string[] {
-  const on = (k: string) => (env[k] ?? "").trim().toLowerCase() === "on";
+// 2026-12-11 作業員D（統括役: 関所3本を段の表で読む）: env の =on だけで読んでいた → 本物の関所（auto-reply-policy.gateSceneStops＝rollout.stageOn）と同じ読み（表 → _STAGE → env）。表を渡さなければ今まで通り
+export function proposedGateStops(i: GateProposalInput, env: Record<string, string | undefined> = {}, overrides: ReadonlyArray<RolloutOverride> = [], conversationId: string | null = null): string[] {
   const out: string[] = [];
   // 穴A: AIX の番を返信にした（ブレインは返信・スタッフは AIX）は関所で見えない＝場面の許しの一覧（影で AIX の番が0だった場面）に無ければ止める
-  if (on("AUTO_GATE_SCENE_ALLOW") && !i.allowScenes.has(i.scene)) out.push("scene_not_allowed");
+  if (stageOn("AUTO_GATE_SCENE_ALLOW", conversationId, env, overrides) && !i.allowScenes.has(i.scene)) out.push("scene_not_allowed");
   // 穴B: 場面が申込以降なのに会話の status がまだ申込以降でない番（status の skip をすり抜ける）
-  if (on("AUTO_GATE_POSTAPPLY_SCENE") && isPostApplyScene(i.scene)) out.push("post_apply_scene");
+  if (stageOn("AUTO_GATE_POSTAPPLY_SCENE", conversationId, env, overrides) && isPostApplyScene(i.scene)) out.push("post_apply_scene");
   // 穴C: 最終チェックの完走の証拠を渡さない呼び方（finalCheckState が無い）を missing と同じに扱う（今は undefined だと調べない）
-  if (on("AUTO_GATE_REQUIRE_FC_STATE") && i.finalCheckState == null) out.push("final_check_unknown");
+  if (stageOn("AUTO_GATE_REQUIRE_FC_STATE", conversationId, env, overrides) && i.finalCheckState == null) out.push("final_check_unknown");
   return out;
 }
 

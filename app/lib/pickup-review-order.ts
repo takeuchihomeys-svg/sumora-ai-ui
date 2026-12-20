@@ -336,6 +336,7 @@ const CHIP_JA: Record<string, string> = {
   AD_NONE: "AD なし",
   // 2026-09-25 案B（書いた条件だけ重く・全部合う・AD 1ヶ月未満）
   ZERO_ZERO_INFERRED: "敷礼0（送った物件から推した）",
+  ZERO_ZERO_SINGLE_ROOM: "敷礼0（1K・ワンルームの方）", // 2026-12-10 作業員F
   AGE_W5: "築5年以内（築浅の希望）", AGE_W10: "築10年以内（築浅の希望）", AGE_W15: "築15年以内（築浅の希望）", AGE_W_OLD: "築15年超（築浅の希望）",
   AGE_COL_W5: "築5年以内（希望の中でも新しい）", AGE_COL_W10: "築10年以内（希望の中でも新しい）", AGE_N5: "築5年以内", AGE_N10: "築10年以内",
   WALK_NEAR_W5: "徒歩5分以内（駅近の希望）", WALK_NEAR_W7: "徒歩7分以内（駅近の希望）", WALK_NEAR_N: "徒歩5分以内",

@@ -17,6 +17,8 @@ import { aixTypeForPickupCount } from "./pickup-aix-handoff";
 import { pickSendImageUrl } from "./pickup-send-image";
 import { WARD_CODE_NAMES } from "./search-condition-drift";
 import { listingDealStatus } from "./listing-deal-status";
+import { imageBonusOf, type ImageAnalysisForBonus } from "./pickup-image-bonus";
+import { IMAGE_BATCH_MAX } from "./line-image-batch";
 
 export type NacPickupRow = {
   id: number;
@@ -33,6 +35,10 @@ export type NacPickupRow = {
   property_name?: string | null;
   room_no?: string | null;
   trim_image_url?: string | null;
+  /** 2026-12-10 送る順の点（判定の点・判定の札・画像の分析＝AIXツールの合計と同じ材料）。無い返しは今の行の順 */
+  score?: number | null;
+  reason_codes?: string[] | null;
+  image_analysis?: ImageAnalysisForBonus;
   /** 2026-10-01 資料の表（現況＝商談中・審査中は送れない「通す」として目安の数に入れない） */
   terms?: { evidence?: { moveIn?: string | null } | null } | null;
 };
@@ -76,7 +82,49 @@ export type NewArrivalCard = {
   stamps?: SiteStamp[];
   /** 2026-10-01 目安件数（初回＝10件・新着＝1件）と通すの数・足りない数 */
   target?: RoundTarget | null;
+  /** 2026-12-08 竹内さん（カードから送る）: 送れる「通す」の行 ID（商談中・審査中と見送った行を除く・target の数え方と同じ）。古い返しは無い */
+  sendIds?: number[];
 };
+
+// ── 2026-12-08 竹内さん「新着物件のカードから物件を送る」（統括役の頼み）────────────────────────
+//   カードの「AIXツールで開く ↗」の右に送るボタン。通す物件が1件→「物件オススメで送る」／複数→「物件ピックアップで送る」と「物件オススメで送る」。
+//   押すと今の AIX の送る画面（売上サポの handoff と同じ流れ）をその物件を入れて開くだけ＝送るのは必ずスタッフ（自動では送らない）。
+/** 2026-12-10 竹内さん「おくれるの１０件までなので１０件こえていれば上位１０件」: 物件ピックアップで送るに入れる上限（LINE の画像まとめ送りの上限と同じ数） */
+export const PICKUP_SEND_MAX = IMAGE_BATCH_MAX;
+/**
+ * 並べる点＝AIXツール（売上サポ）の丸い札と同じ「合計」（判定の点 score＋画像の加点 imageBonusOf。加点が無い行は判定の点のまま）。
+ * 点が無い行は null（後ろへ）。PickupReview の「並び・👑 はこの合計」と同じ数を使う（新しい点を作らない）
+ */
+export function pickupSendScore(r: Pick<NacPickupRow, "score" | "reason_codes" | "image_analysis">): number | null {
+  if (typeof r.score !== "number" || !Number.isFinite(r.score)) return null;
+  const b = imageBonusOf({ reason_codes: r.reason_codes ?? null, image_analysis: r.image_analysis });
+  return r.score + (b?.points ?? 0);
+}
+/**
+ * 送れる「通す」の行（商談中・審査中は送れない＝target の dealPass と同じ線・見送った／外した行も入れない）。
+ * 2026-12-10 竹内さん「物件ピックアップで送るは点数高い順にセット・通過したののみ・上位１０件」: 点の高い順（同点・点なしは今の行の順のまま＝安定）で上位 PICKUP_SEND_MAX 件
+ */
+export function sendablePickupIds(rows: ReadonlyArray<NacPickupRow>, max: number = PICKUP_SEND_MAX): number[] {
+  return rows
+    .filter((r) => r.verdict === "pass" && r.status !== "skipped" && r.status !== "dropped"
+      && listingDealStatus({ evidenceMoveIn: r.terms?.evidence?.moveIn ?? null }) == null)
+    .map((r, i) => ({ id: r.id, i, s: pickupSendScore(r) }))
+    .sort((a, b) => (a.s == null ? (b.s == null ? a.i - b.i : 1) : b.s == null ? -1 : b.s - a.s || a.i - b.i))
+    .slice(0, Math.max(0, max))
+    .map((x) => x.id);
+}
+export type CardSendAction = { aix: "property_send" | "property_recommendation"; label: string; ids: number[] };
+/** カードの送るボタン（0件＝出さない・1件＝物件オススメ・複数＝物件ピックアップ（全部）と物件オススメ（推す1件＝カードの物件オススメの行か先頭）） */
+export function cardSendActions(sendIds: ReadonlyArray<number> | null | undefined, recommendId?: number | null): CardSendAction[] {
+  const ids = [...new Set(sendIds ?? [])];
+  if (ids.length === 0) return [];
+  if (ids.length === 1) return [{ aix: "property_recommendation", label: "物件オススメで送る", ids }];
+  const one = recommendId != null && ids.includes(recommendId) ? recommendId : ids[0];
+  return [
+    { aix: "property_send", label: "物件ピックアップで送る", ids },
+    { aix: "property_recommendation", label: "物件オススメで送る", ids: [one] },
+  ];
+}
 
 // ── 2026-10-01 竹内（チンシャン・初回で通す1件・ITANDI 未検索）──────────────────────────
 //   「LINE に表示されるここの部分で、検索結果はリアプロ・ITANDI をやったのか出すのと、ピンポイント検索と広げて検索をそれぞれ行ったのか、
@@ -264,6 +312,7 @@ export function buildNewArrivalCards(rows: ReadonlyArray<NacPickupRow>, audits: 
       condition: conds.length ? conds.join(" ／ ") : null,
       confirm: roundConfirm(items),
       recommend: roundRecommend(items),
+      sendIds: sendablePickupIds(items),
     };
   });
 }

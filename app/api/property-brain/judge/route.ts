@@ -31,6 +31,10 @@ import { parseEquipmentWants } from "@/app/lib/listing-equipment";
 import { matchFromSummary } from "@/app/lib/pickup-equipment";
 // 2026-09-24 竹内「AD − 見積書の割引金額が利益。連動する」: 見積書の記録（estimate_records）から割引・利益の中央値
 import { loadCustomerProfit } from "@/app/lib/estimate-profit-server";
+import { rentMgmtExtraColumns } from "@/app/lib/rent-mgmt-flag";
+import { costBrandOf } from "@/app/lib/initial-cost-total";
+import { stagedOn } from "@/app/lib/switch-stage";
+import { loadJudgeParallel, judgeCacheKey, judgeCacheGet, judgeCachePut, type JudgeLoaders, type JudgeLoaded } from "@/app/lib/judge-parallel-load";
 
 export const maxDuration = 30;
 
@@ -53,6 +57,53 @@ type Body = {
 
 export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: CORS });
+}
+
+// 2026-12-20 作業員W2（JUDGE_PARALLEL_LOAD）: 下の材料の型（今の読み手の戻りの型そのまま）
+type ProfitT = Awaited<ReturnType<typeof loadCustomerProfit>>;
+type PrefWT = Awaited<ReturnType<typeof import("@/app/lib/customer-pref-learning-server").prefWeightForCustomer>>;
+type HookLeanT = Awaited<ReturnType<typeof import("@/app/lib/hook-lean-server").hookLeanForJudge>>;
+type ClosingT = Awaited<ReturnType<typeof import("@/app/lib/closing-target-server").loadClosingTargetState>>;
+type ProposalRangeT = Awaited<ReturnType<typeof import("@/app/lib/proposal-range-server").loadProposalRange>>["range"];
+type ReactionNegT = NonNullable<Awaited<ReturnType<typeof import("@/app/lib/reaction-negatives-server").loadReactionState>>>["negatives"] | null;
+type SentLikeT = Awaited<ReturnType<typeof import("@/app/lib/sent-like-server").loadSentLikeProfile>>;
+type PrefMapsT = Awaited<ReturnType<typeof import("@/app/lib/pref-map-use-server").prefMapForJudge>>;
+
+/**
+ * 2026-12-20 作業員W2（JUDGE_PARALLEL_LOAD・既定 off）: お客様ごとの材料を同時に読む（judge-parallel-load.ts の loadJudgeParallel）。
+ *   読み手は off の道と同じ関数・同じ引数。同じお客様・同じ条件の行・同じ会話は60秒控えを使う（送った物件と条件の行は毎回読む）。
+ */
+async function preloadJudge(customerId: string, conversationId: string | null, customer: CustomerLike, convIds: string[]): Promise<JudgeLoaded<ClosingT, ProfitT>> {
+  const key = judgeCacheKey(customerId, conversationId, customer, convIds);
+  const hit = judgeCacheGet<JudgeLoaded<ClosingT, ProfitT>>(key);
+  if (hit) return hit;
+  const L: JudgeLoaders<ClosingT, ProfitT> = {
+    profit: () => loadCustomerProfit({ propertyCustomerId: customerId, conversationIds: convIds }),
+    estimateText: async () => {
+      if (convIds.length === 0) return null;
+      const { data: est } = await supabase.from("aix_usage_logs").select("generated_text")
+        .in("conversation_id", convIds).eq("aix_type", "estimate_sheet").order("created_at", { ascending: false }).limit(3);
+      for (const r of (est ?? []) as Array<{ generated_text?: string | null }>) {
+        const v = parseDiscountYen(r.generated_text);
+        if (v != null) return v;
+      }
+      return null;
+    },
+    prefW: async () => (await import("@/app/lib/customer-pref-learning-server")).prefWeightForCustomer(supabase, customerId),
+    hookLean: async () => (await import("@/app/lib/hook-lean-server")).hookLeanForJudge(supabase, customer as never),
+    scoringWeights: async () => (await import("@/app/lib/scoring-learning-server")).applyScoringWeightsForJudge(supabase),
+    closing: async () => (await import("@/app/lib/closing-target-server")).loadClosingTargetState(supabase, { propertyCustomerId: customerId, conversationId }),
+    proposalRange: async (closing) => (await (await import("@/app/lib/proposal-range-server")).loadProposalRange(supabase, { propertyCustomerId: customerId, conversationId }, { closing: closing as ClosingT })).range,
+    reactions: async () => (await (await import("@/app/lib/reaction-negatives-server")).loadReactionState(supabase, customerId))?.negatives ?? null,
+    sentLike: async () => (await import("@/app/lib/sent-like-server")).loadSentLikeProfile(supabase, customerId ?? null),
+    ensureTiers: async () => (await import("@/app/lib/customer-created-tiers")).ensureTiersOnRead(supabase, customerId, "judge"),
+    prefMaps: async () => (await import("@/app/lib/pref-map-use-server")).prefMapForJudge(supabase, customerId ?? null),
+  };
+  const t0 = Date.now();
+  const got = await loadJudgeParallel(L);
+  judgeCachePut(key, got);
+  console.log(JSON.stringify({ tag: "property-brain:judge-preload", customer: customerId.slice(0, 8), ms: Date.now() - t0 }));
+  return got;
 }
 
 /** 画像の読み取りは一度に全部やらず、上限枚数・全体の時間で切る */
@@ -86,12 +137,12 @@ export async function POST(req: NextRequest) {
     const [custRes, sentRes, patRes, convsRes] = await Promise.all([
       supabase.from("property_customers")
         // structure_types: 条件の構造の欄（売上サポ recordPickupBatch と同じ読み・2026-09-25 反証レビュー）
-        .select("rent_max, max_rent, rent_min, floor_plan, layout, walk_minutes, building_age, initial_cost_limit, preferences, ng_points, other_requests, additional_conditions, pet, structure_types, move_in_time, created_at, requirement_strength")
+        .select("rent_max, max_rent, rent_min, floor_plan, layout, walk_minutes, building_age, initial_cost_limit, preferences, ng_points, other_requests, additional_conditions, pet, structure_types, move_in_time, created_at, requirement_strength, floor_min" + rentMgmtExtraColumns())
         .eq("id", customerId).maybeSingle(),
       // room_no: 送付済みの照合を号室で見る（同じ建物の別の部屋は外す候補にしない・2026-09-25）
       supabase.from("sent_properties").select("property_name, rent, delivery, source, room_no").eq("property_customer_id", customerId).gte("sent_at", since).limit(500),
       supabase.from("property_selection_patterns").select("selling_points, selection_label").eq("property_customer_id", customerId).order("created_at", { ascending: false }).limit(60),
-      supabase.from("conversations").select("id").eq("property_customer_id", customerId).limit(10),
+      supabase.from("conversations").select("id, account").eq("property_customer_id", customerId).limit(10),
     ]);
     const customer = custRes.data as CustomerLike | null;
     if (!customer) {
@@ -104,9 +155,13 @@ export async function POST(req: NextRequest) {
     let discountYen: number | null = null;
     let discountSource = "default";
     const convIds = ((convsRes.data ?? []) as Array<{ id: string }>).map((c) => c.id);
-    const profit = await loadCustomerProfit({ propertyCustomerId: customerId, conversationIds: convIds });
-    if (profit.discountMedianYen != null) { discountYen = profit.discountMedianYen; discountSource = "estimate_records"; }
-    if (discountYen == null && convIds.length > 0) {
+    // 2026-12-20 作業員W2（JUDGE_PARALLEL_LOAD・既定 off・judge-parallel-load.ts）: on の時は下の材料を同時に読み（依存のある物だけ順に）、
+    //   同じお客様・同じ条件の行・同じ会話なら60秒は控えを使う。off は今まで通り1本ずつ（下の行がそのまま走る）
+    const pre = stagedOn("JUDGE_PARALLEL_LOAD") ? await preloadJudge(customerId, body.conversation_id ?? null, customer, convIds) : null;
+    const profit = pre ? pre.profit : await loadCustomerProfit({ propertyCustomerId: customerId, conversationIds: convIds });
+    if (pre) { discountYen = pre.discountYen; discountSource = pre.discountSource; }
+    if (!pre && profit.discountMedianYen != null) { discountYen = profit.discountMedianYen; discountSource = "estimate_records"; }
+    if (!pre && discountYen == null && convIds.length > 0) {
       const { data: est } = await supabase.from("aix_usage_logs").select("generated_text")
         .in("conversation_id", convIds).eq("aix_type", "estimate_sheet").order("created_at", { ascending: false }).limit(3);
       for (const r of (est ?? []) as Array<{ generated_text?: string | null }>) {
@@ -116,6 +171,8 @@ export async function POST(req: NextRequest) {
     }
 
     const profile = buildCustomerProfile(customer, (sentRes.data ?? []) as SentRowLike[], (patRes.data ?? []) as PatternRowLike[], discountYen);
+    // 2026-12-11 作業員F（Q10・INITIAL_COST_TOTAL 既定 off）: 仲介手数料・スモ割の床はブランドで違う。会話の account から（拡張の判定は資料の文字層が無い＝保証料等は説明文から読めた分だけ）
+    const icBrand = costBrandOf(((convsRes.data ?? []) as Array<{ account?: string | null }>).map((c) => c.account).find(Boolean) ?? null);
 
     // ── 決定論の判定 ──
     // 2026-09-24 竹内「設備面も見るように」「202号室なら2階」: ここ（拡張の判定）は PDF が無いので、説明文から読めた分だけ
@@ -123,25 +180,30 @@ export async function POST(req: NextRequest) {
     const equipWants = parseEquipmentWants(customer);
     // 2026-09-29 お客様ごとのこだわりの倍率（scoring_pref_weights の active・表が空なら null＝今まで通り）。付け直す関数にも同じ物を渡す
     const { prefWeightForCustomer } = await import("@/app/lib/customer-pref-learning-server");
-    const prefW = await prefWeightForCustomer(supabase, customerId);
+    const prefW = pre ? pre.prefW as PrefWT : await prefWeightForCustomer(supabase, customerId);
     // 2026-10-06 刺さった新着1件から学んだ特徴の加点（週の学びで関門を通った表だけ・HOOK_LEAN_MODE=off で止める・hook-lean-server）
     const { hookLeanForJudge } = await import("@/app/lib/hook-lean-server");
-    const hookLean = await hookLeanForJudge(supabase, customer as never);
+    const hookLean = pre ? pre.hookLean as HookLeanT : await hookLeanForJudge(supabase, customer as never);
     // 2026-10-06 重みの版（scoring_weights の active・週の学習 scoring-learning が作る）を判定に入れる。版が無い間は定数のまま（今と同じ）・SCORING_WEIGHTS_MODE=off で止める
     const { applyScoringWeightsForJudge } = await import("@/app/lib/scoring-learning-server");
-    await applyScoringWeightsForJudge(supabase);
+    if (!pre) await applyScoringWeightsForJudge(supabase);
     // 2026-10-07 決め手の条件（会話の「あと一つ」から作る次の物件の像・closing-target）。像に合う物件を上げる（加点だけ・CLOSING_TARGET_MODE=off で止める）
     const { loadClosingTargetState } = await import("@/app/lib/closing-target-server");
-    const closing = await loadClosingTargetState(supabase, { propertyCustomerId: customerId, conversationId: body.conversation_id ?? null });
+    const closing = pre ? pre.closing as ClosingT : await loadClosingTargetState(supabase, { propertyCustomerId: customerId, conversationId: body.conversation_id ?? null });
     // 2026-10-13 このお客様に広げて提案してよい範囲（ブレインの判断から・売上サポと同じ値・PROPOSAL_RANGE=off で止める）
     const { loadProposalRange } = await import("@/app/lib/proposal-range-server");
-    const proposalRange = (await loadProposalRange(supabase, { propertyCustomerId: customerId, conversationId: body.conversation_id ?? null }, { closing })).range;
+    const proposalRange = pre ? pre.proposalRange as ProposalRangeT : (await loadProposalRange(supabase, { propertyCustomerId: customerId, conversationId: body.conversation_id ?? null }, { closing })).range;
     // 2026-10-20 送った物件へのお客様の反応・メモ（売上サポと同じ値・AIX_REACTIONS_LINK=on の時だけ・既定 off＝null）
     const { loadReactionState } = await import("@/app/lib/reaction-negatives-server");
-    const reactionNegatives = (await loadReactionState(supabase, customerId))?.negatives ?? null;
+    const reactionNegatives = pre ? pre.reactions as ReactionNegT : (await loadReactionState(supabase, customerId))?.negatives ?? null;
     // 2026-11-15 作業員K: 送ってきた・刺さった物件の像（STAR_SENT_LIKE=on の時だけ読む・既定 off は null）
-    const sentLike = await (await import("@/app/lib/sent-like-server")).loadSentLikeProfile(supabase, customerId ?? null);
-    let judgments: Judgment[] = items.map((it, i) => judgeProperty(parsePropertyFacts(it.summary, it.data ?? null), profile, i, { equipment: matchFromSummary(it.summary, equipWants), prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target } : null, proposalRange, reactionNegatives, sentLike }));
+    const sentLike = pre ? pre.sentLike as SentLikeT : await (await import("@/app/lib/sent-like-server")).loadSentLikeProfile(supabase, customerId ?? null);
+    // 2026-12-09 作業員L2（pref_map ⑤⑦・売上サポと同じ地図・PREF_MAP_JUDGE／PREF_MAP_EQUIP のどちらも off なら読まない）
+    // 2026-12-15 作業員W3（CUSTOMER_TIERS_ON_READ・既定 off・案A）: 地図がまだ無く今の列から作れる客だけ、地図を読む前に書いた後の1か所を1回通す
+    if (!pre) await (await import("@/app/lib/customer-created-tiers")).ensureTiersOnRead(supabase, customerId, "judge");
+    const prefMaps = pre ? pre.prefMaps as PrefMapsT : await (await import("@/app/lib/pref-map-use-server")).prefMapForJudge(supabase, customerId ?? null);
+    const equipWantsJ = prefMaps.equip ? { ...equipWants, wants: (await import("@/app/lib/pref-map-use")).prefMapEquipWants(equipWants.wants, prefMaps.equip, (await import("@/app/lib/listing-equipment")).wantLabel) } : equipWants;
+    let judgments: Judgment[] = items.map((it, i) => judgeProperty(parsePropertyFacts(it.summary, it.data ?? null), profile, i, { equipment: matchFromSummary(it.summary, equipWantsJ), initialCost: { brand: icBrand }, prefWeight: prefW, hookLean, closingTarget: closing ? { target: closing.target } : null, proposalRange, reactionNegatives, sentLike, prefMap: prefMaps.judge }));
 
     // ── 画像でしか分からない有無（要る時だけ・5枚まで・時間で切る） ──
     let imageRead = 0, imageOk = 0, imageFailed = 0;

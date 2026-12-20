@@ -13,7 +13,11 @@
 import { PROMISE_RE as TRACKER_PROMISE_RE, promiseKind, isPromiseKept, CONDITIONAL_ON_CUSTOMER_RE, THIRD_PARTY_RELAY_RE, WAITING_ON_OTHERS_RE, PROMISE_DEADLINE_RE, type PromiseKind } from "./promise-tracker";
 
 type Env = Record<string, string | undefined>;
-export const promiseReadUnifiedOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.PROMISE_READ_UNIFIED ?? "").trim().toLowerCase() === "on";
+// 2026-12-10 作業員D（統括役の決め）: 段階の名簿で読む（本番で pct を入れられる）。画面からも読まれ得るので switch-stage を import せず globalThis.__switchStagedOn の口（口が無い所は今までと同じ env の =on だけ・既定 off）
+export const promiseReadUnifiedOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean => {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("PROMISE_READ_UNIFIED", env, { kind: "off" }) : (env.PROMISE_READ_UNIFIED ?? "").trim().toLowerCase() === "on";
+};
 
 /** promise-deadline-words.ts の PromiseWhenKind と同じ文字列 */
 export type PromiseWhenKind = "pickup" | "new_arrival" | "check_vacancy" | "check_mgmt" | "negotiate" | "estimate";

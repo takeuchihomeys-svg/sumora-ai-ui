@@ -39,7 +39,7 @@ type PendRow = { id: number; batch_id: string; pdf_text: string | null; reason_c
 /** 1人のお客様の送る前の候補を付け直す（書いた行の数を返す）。失敗は飲み込んで 0 */
 export async function rejudgePendingEquipment(sb: SupabaseClient, propertyCustomerId: string, opts: { days?: number; maxRows?: number } = {}): Promise<{ checked: number; rejudged: number }> {
   try {
-    const { data: pc } = await sb.from("property_customers").select("preferences, ng_points, other_requests, additional_conditions, structure_types").eq("id", propertyCustomerId).maybeSingle();
+    const { data: pc } = await sb.from("property_customers").select("preferences, ng_points, other_requests, additional_conditions, structure_types, floor_min").eq("id", propertyCustomerId).maybeSingle();
     if (!pc) return { checked: 0, rejudged: 0 };
     const wants = parseEquipmentWants(pc as CustomerConditionsLike).wants;
     const since = new Date(Date.now() - (opts.days ?? 14) * 864e5).toISOString();
@@ -56,11 +56,14 @@ export async function rejudgePendingEquipment(sb: SupabaseClient, propertyCustom
     const { applyEquipmentMatch } = await import("./property-brain");
     const { prefWeightForCustomer } = await import("./customer-pref-learning-server");
     const prefW = await prefWeightForCustomer(sb, propertyCustomerId);
+    // 2026-12-09 作業員L2（pref_map ⑦・PREF_MAP_EQUIP・既定 off）: 売上サポの判定と同じ地図で設備の希望の強さを読む（off は読まない＝null）
+    const pmu = await import("./pref-map-use-server");
+    const prefMap = pmu.prefMapEquipOn() ? await pmu.loadPrefMap(sb, propertyCustomerId) : null;
     let rejudged = 0;
     const batches = [...new Set(stale.map((r) => r.batch_id))];
     for (const b of batches) {
       const inBatch = all.filter((r) => r.batch_id === b);
-      const eq = buildBatchEquipment(inBatch.map((r) => ({ key: r.id, pdfText: r.pdf_text, label: `#${r.id}` })), pc as CustomerConditionsLike);
+      const eq = buildBatchEquipment(inBatch.map((r) => ({ key: r.id, pdfText: r.pdf_text, label: `#${r.id}` })), pc as CustomerConditionsLike, prefMap);
       const byId = new Map(eq.rows.map((x) => [Number(x.key), x]));
       for (const r of stale.filter((x) => x.batch_id === b)) {
         const e = byId.get(r.id);

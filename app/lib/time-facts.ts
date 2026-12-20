@@ -14,7 +14,9 @@ import { COMPANY_CLOSE_HOUR } from "./mgmt-hours-split";
 
 type Env = Record<string, string | undefined>;
 export function timeFactsEnabled(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.TIME_FACTS ?? "").trim().toLowerCase() === "on";
+  // 2026-12-10 作業員D（統括役の決め）: 段階の名簿で読む（本番で pct を入れられる）。画面からも読まれ得るので switch-stage を import せず globalThis.__switchStagedOn の口（口が無い所は今までと同じ env の =on だけ・既定 off）
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("TIME_FACTS", env, { kind: "off" }) : String(env.TIME_FACTS ?? "").trim().toLowerCase() === "on";
 }
 
 /** 管理会社が開く時（9時・after-hours.ts の MGMT_OPEN_HOUR と同じ値。値の一致はテストで見る） */

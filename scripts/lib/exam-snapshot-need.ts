@@ -27,11 +27,20 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_CHECK_PROMISE_FLOW: "check_promise_flow", BRAIN_PICKUP_PROMISE_FLOW: "pickup_promise_flow", APPLY_ROUTE_BACKPLAN: "route_backplan",
   AIX_BOUNDARY_LINE: "aix_boundary", AIX_DICTIONARY_LINE: "aix_dictionary", CHAIN_INSIGHT_LINE: "chain_insight", AIX_STATE_CARD: "aix_state_card",
   PICKUP_WHY_TO_BRAIN: "pickup_why", PICKUP_WHY_PENDING_MATCH: "pickup_why_pending", STATION_STATE_LINE: "station_state",
+  AREA_PLAN_LINE: "area_plan_line", // 2026-12-08 作業員D（エリアの1行を足した番だけ）
+  UNSCORED_WISH_LINE: "unscored_wish_line", // 2026-12-08 作業員C（#790・点に入らない希望の1行を足した番だけ）
+  MOVE_IN_PAST_LINE: "move_in_past_line", // 2026-12-08 作業員C（過ぎた入居の希望の1行を足した番だけ）
   MOVE_IN_LINE: "move_in_line", CUSTOMER_KARTE: "customer_karte", BRAIN_ESTIMATE_REACTION: "estimate_reaction", // 2026-11-28 作業員L（見積の後の反応の型を足した番だけ）
   BRAIN_MATERIAL_PARALLEL: "material_parallel", SEARCH_CHOICE_TWO_MODE_SPLIT: "search_choice_two_mode", CONDUCTOR_INTAKE_STAFF_REFRESH: "intake_staff_refresh", BRAIN_MATERIAL_MISS_NOTE: "material_miss_note", ACK_SOFT_NEXT: "ack_soft_next", // 2026-11-27 作業員L（#818 案 A） // 2026-11-27 作業員L（材料の読みを並べる・プロンプトは同じ＝記録の印だけ）
   COND_PICKUP_SENT_FIRST: "cond_pickup_sent_first", TWO_STAGE_SCREENING_NO_REWRITE: "screening_no_rewrite_turn", // 2026-11-27 作業員L（印を足す順の1番目） // 2026-11-27 作業員L（#806 お客様のカルテ） // 2026-11-27 作業員L（入居の時期と期限の1行）
   // 2026-11-27: 印なしだった3部品に印を足した（brain-core・on の時だけ）
   UNANSWERED_ASKS_LINE: "unanswered", // 2026-11-27 #814 まだ答えていない事
+  AIX_MOVEIN_ABOUT_PICKER: "movein_about", // 2026-12-11 作業員C（竹内さん 58ae93f3）: on で退去予定でない物件の入居日の問いの番（場面の証拠 about_move_in）
+  SENT_SCOPE_EQUIPMENT_AIX: "sent_scope_equipment", // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: on で送った物件の中の設備の問いの番（材料の1行）
+  SEARCH_MODE_AREA_READING: "search_mode_area_reading", // 2026-12-09 作業員L2: on で希望エリアの読みの1行が材料に入った番
+  PREF_MAP_BRAIN: "pref_map_material", // 2026-12-09 作業員C: on で地図の材料を足した番（prefMapMarkInto の印・試験の道でも立つ。保存の印 pref_map は試験では立たない）
+  SEARCH_RESULT_PREF_LINE: "search_result_pref_line", // 2026-12-09 作業員L2（pref_map ⑥）: 送れる候補と地図の必須の1行が材料に入った番
+  SEARCH_MODE_BRAIN: "search_mode", // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形）: on で物件出しの客がいる番（材料の1行と出力の欄）
   PROMISE_PICKUP_NO_CHECK_CLOSE: "overdue_pickup_strict", PROMISE_ESTIMATE_KEEP_ALT: "estimate_keep_alt", // 2026-12-02 作業員L 2代目（#78・#69）
   PROMISE_CHECK_NO_SENT_CLOSE: "overdue_check_strict", PROMISE_CALL_VIEW_FULFIL: "overdue_call_view", // 2026-11-28 作業員L（#856・#669・期日超えの約束の材料に入った番だけ）
   PROMISE_DUE_BUSINESS_DAYS: "overdue_business_days", // 2026-12-02 作業員L（遅れの照らし・週末をまたいだ既定72h）: on で期日超えの約束の材料を読んだ番
@@ -42,12 +51,20 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_DEEP_RECHECK: "deep_recheck_due",
   BRAIN_DEEP_RECHECK_MULTI_ASK: "deep_recheck_due", // 2026-12-05 作業員A（読み直しの理由がある番・BRAIN_DEEP_RECHECK と同じ印） // 2026-11-29 作業員L（印を足す順）: 読み直す理由がある番（off の時も付く）
   REACTION_PASS_WIDE: "pass_wide", LEDGER_ESTIMATE_DECL_WIDE: "estimate_decl_wide", // 2026-11-30 作業員L（#878 ② の照らし・台帳の読みが今までと違った番だけ）
+  FURTHER_DISCOUNT_THANKS_SKIP: "further_discount_thanks", // 2026-12-10 作業員C（割引へのお礼だけの番＝off でも付く）
+  PROCEDURE_MATERIAL_FRESH: "procedure_material_stale", // 2026-12-10 作業員C（資料の入居時期が古い番＝off でも付く）
+  FC_NG_EXCLUDE_ASKED: "fc_ng_asked", // 2026-12-10 作業員C（書き手の側の印・聞かれた物件を名簿から外せる番＝off でも付く）
   FINAL_CHECK_GATE: "fc_gate_skip", // 2026-11-29 晩 作業員L（#884 書き手の側の印・結果の行の draft.marks・省ける候補と判定した番＝off でも付く）
   SENT_CONFIRMED_NOTE: "sent_confirmed", VIEWING_CONFIRMED_ACK_WAIT: "viewing_confirmed_ack", // 2026-11-29 晩 作業員L（印を足す順・#69・#88・on で1行を足した番だけ）
   BRAIN_SEVEN_FIELDS: "seven_fields", SITUATION_TIMELINE_WIDE: "timeline_wide", BRAIN_GUARANTOR_WORDING: "d1103_n20",
-  TIME_MAP_LINE: "time_map", // 2026-11-27 #808（配線は逆算の on の後）
+  TIME_MAP_LINE: "time_map", // 2026-11-27 #808（2026-12-09 作業員C: brain-core に配線・印 time_map＝1行の字数）
+  TIME_MAP_VIEWING_ALIGN: "time_map_viewing_conflict", // 2026-12-09 作業員L2代目（1=1つにそろえた・2=決まらず注・TIME_MAP_LINE と一緒に on）
+  TIME_MAP_MGMT_CLOSED_LINE: "mgmt_closed_line", // 2026-12-09 作業員L2代目（1=休みの日・2=営業時間外）
   BACKPLAN_TO_WRITER: "backplan_to_writer", BACKPLAN_NEXT_STONE: "backplan_next_stone",
-  ACK_PICKUP_AIX_PATH: "ack_pickup_path", BRAIN_RULE6_OPEN_PROMISE: "rule6_open_turn", APPLY_ROUTE_NEXT_BY_TURN: "route_next_by_turn",
+  ACK_PICKUP_AIX_PATH: "ack_pickup_path", BRAIN_RULE6_OPEN_PROMISE: "rule6_open_turn", APPLY_ROUTE_NEXT_BY_TURN: "route_next_by_turn", APPLY_ROUTE_NEXT_SHADOW_MARK: "route_next_by_turn_shadow" /* 2026-12-15 作業員W3（#617・off の番で選び直しが当たる番の影の印） */,
+  MINDSET_GAP_NEAR_ONLY: "mindset_gap_leaf", // 2026-12-11 作業員C（作業員L2代目 65abf7ecc の心の読みの葉・葉を作った番だけ・customer-mindset.normalizeMindset の ctx.marks）
+  APPLY_ROUTE_INTEREST_LEAF: "interest_leaf", // 2026-12-11 作業員C（作業員L2代目 65abf7ecc の関心の葉・葉で次の一手を選び直した番だけ・interest-leaf.routeEvidenceMarks）
+  BRAIN_AIX_PICKER_MAP: "aix_picker_map", // 2026-12-11 作業員G（子のピッカーの1行が AIX の一覧に届いた番・aix-picker-map-mark.pickerMapMarkInto）
   // 2026-11-27 作業員A（統括役の頼み・L の switch-mark-coverage で止まった2本と、今朝「印なし」だった2本）
   SUBSTATE_CONTEXT: "substate_context", // 細かい状態を前提つきで読んだ番（外した番は substate_context_dropped も）
   ROUTE_STATION_FROM_RECORD: "route_station_unify", // まだ配線していない（route-station-unify.ts）。配線する時に同じ名前の印を付ける
@@ -64,6 +81,9 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   SILENT_SINCE_OURS_LINE: "silent_since_ours", // 2026-11-28 #805 最後がこちらの通で 24〜48時間返事が無い事実の1行を足した番
   ROUTE_MOVE_IN_LATER_SPLIT: "route_move_in_later_split", // 2026-11-28 #737 分かれ道 入居時期が先 で次の一手を替えた番（1＝今から探す・2＝時期の約束）
   VIEWED_STATE_LINE: "viewed_state", // 2026-11-28 #739 内覧後の駅の状態の1行を足した番
+  VIEWING_SCHEDULED_STATE_LINE: "viewing_scheduled_state", // 2026-12-09 作業員D #739 内覧予定の駅の状態の1行を足した番
+  MOVE_IN_LATER_STATE_LINE: "move_in_later_state", // 2026-12-09 作業員D #739 入居まで約110日の線の内の1行を足した番
+  NEW_ARRIVAL_WAIT_STATE_LINE: "new_arrival_wait_state", // 2026-12-09 作業員D #739 の残り 新着待ちの約束から何日・約束の後の条件の言い直しの1行を足した番
   ROUTE_ESTIMATE_NEXT_REPLY: "route_estimate_next", // 2026-11-28 #804 見積の駅の次の一手の候補を返信へ替えた番
   CHECK_ORDER_GUIDE: "check_order_guide", // 2026-11-27 #818 竹内さんの P0 7d6fe3eb（確かめる順番となぜの1行を材料に足した番）
   EQUIPMENT_WISH_LOOKUP: "equip_wish", // 2026-11-29 作業員A（試験の要る物で効く問題がある物の印・brain-core の material_marks.equip_wish＝設備の希望の1行を足した番）
@@ -105,6 +125,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_FRESH_VOLATILE_LAST: "fresh_volatile_last", // 2026-12-02 作業員A（今回の層の材料を分けた番）
   OVERDUE_NUDGE_RULE_LINE: "overdue_nudge_rule", // 2026-12-02 作業員A（#64）
   PROPERTY_CONDITION_TIERS: "condition_tiers", // 2026-12-02 作業員A（ブレインに条件の段の1行を渡した番・brain-pickup-tiers）
+  RENT_SECOND_TIER: "condition_tiers", // 2026-12-08 夜 作業員D（第二希望の家賃・条件の段の第二の段の家賃が変わる＝ブレインに条件の段の1行を渡した番と同じ印）
   CUSTOMER_KARTE_TIERS: "customer_karte", // 2026-12-02 夜 作業員L 2代目（カルテの欄を段から作った番も customer_karte の印・本文の「（第一）」で見分ける）
   BRAIN_TIERS_KEEP_PICKUP_AIX: "tiers_keep_pickup_aix", // 2026-12-02 夕 作業員A（q547・q549）
   FIRST_CONTACT_AREA_ASK: "first_contact_area_ask", // 2026-12-02 夜 作業員A（q481）
@@ -127,6 +148,10 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   COMPANY_FACT_VIEWING_AREA: "company_fact:viewing_area", // 2026-12-02 作業員A（会社の事実が材料に出た番の印 company_fact:<id>・f0c86c712）
   COMPANY_FACT_WHERE_AGENCY: "company_fact:other_company_viewing", // 2026-12-02 作業員A（広げた網で他社の内覧の事実が材料に出た番）
   BRAIN_DEMOTE_ANSWERABLE_DIRECT: "answerable_direct_fired", // 2026-11-28 届いた＝決め打ちが動いた番（食い違った番だけの demote_answerable_direct は差の印・11/27 の晩は印0で届いたか分からなかった）
+  BRAIN_DEMOTE_SIGNAL_GUARANTOR: "guarantor_signal_fired", // 2026-12-16 作業員W1（保証会社の問いの信号が当たった番・記録だけ）
+  BRAIN_DEMOTE_BROUGHT_ESTIMATE: "brought_estimate_material", // 2026-12-16 作業員W1（持ち込みの見積の材料を渡した番）
+  BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO: "room_photo_signal_fired", // 2026-12-16 作業員W1（室内写真の信号が当たった番）
+  BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING: "cws_viewing_fired", // 2026-12-16 作業員W1（持込の予告がブレインの内覧調整・待ち合わせを消しかけた番）
   BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3: "date_wish_s3_fired", // 2026-11-28 届いた＝内覧の日の希望・S3 の信号が動いた番（demote_date_wish_s3 は食い違った番だけ）
   SUBSTATE_MULTI_STATION: "substate_multi_station", // 2026-11-27 #804 細かい状態の出てよい駅を複数（足した駅の状態を材料の候補に入れた番）
   PROMISE_READ_UNIFIED: "promise_read_unified", // 2026-11-30 作業員L（A の #152）: 下書きの段で約束の統一の読みを書き手が読んだ数（row.writerMarks）

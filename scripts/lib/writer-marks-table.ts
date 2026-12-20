@@ -8,6 +8,7 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   SCENE_SKILLS: { mark: "scene_skills", path: "draft", ledger: 117 },
   COMPOSE_LEAD_JUDGE_FIRST: { mark: "compose_lead_judge", path: "draft", ledger: 198 },
   COMPOSE_DEST_FROM_BRAIN: { mark: "compose_dest_brain", path: "draft", ledger: 199 },
+  BRAIN_COND_OBJECT_GUARD: { mark: "brain_cond_object_guard", path: "draft", ledger: 0 }, // 2026-12-08 作業員L2（3bc32fb5・ブレインの値だけで条件の変更にしない番）
   CLOSER_COMMIT_RULE_FIRST_ONLY: { mark: "closer_first_only", path: "draft", ledger: 206 },
   ASK_PARTS_MIXED_NEEDS_CHECK: { mark: "ask_parts_mixed", path: "draft", ledger: 270 },
   COMPOSE_CLOSING_TABLE: { mark: "compose_closing", path: "draft", ledger: 347 },
@@ -17,16 +18,40 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   SHARED_REF_GUARD_1121: { mark: "shared_ref_guard", path: "draft", ledger: 454 },
   PROMISE_READ_UNIFIED: { mark: "promise_read_unified", path: "draft", ledger: 152 },
   APPEAL_EFFECT_STUCK_LINE: { mark: "appeal_effect_stuck", path: "draft", ledger: 878 },
+  // 2026-12-12 作業員R1（#884・app/lib/writer-part-marks.ts・記録だけ）: 書き手の側の部品で印の無かった物
+  BRAIN_COMPOSE_BLUEPRINT: { mark: "compose_blueprint", path: "draft", ledger: 109 },
+  COMPOSE_CHECK_COVERAGE: { mark: "compose_checks", path: "draft", ledger: 109 },
+  COMPOSE_CHECK_GROUND: { mark: "compose_checks", path: "draft", ledger: 109 },
+  COMPOSE_CHECK_READER: { mark: "compose_checks", path: "draft", ledger: 109 },
+  COMPOSE_CONDUCTOR: { mark: "compose_conductor", path: "draft", ledger: 884 },
+  COMPOSE_SENTENCE_PLAN: { mark: "compose_sentence_plan", path: "draft", ledger: 884 },
+  CONTRACT_TERMS_ANSWER: { mark: "writer_contract_terms", path: "draft", ledger: 882 },
   AIX_SECOND_LEAN: { mark: "second_lean", path: "aix", ledger: 38 },
   AIX_SECOND_KNOWLEDGE: { mark: "second_knowledge", path: "aix", ledger: 51 },
   AIX_SECOND_LINK: { mark: "second_link", path: "aix", ledger: 94 },
   AIX_SECOND_REREAD: { mark: "second_reread", path: "aix", ledger: 438 },
   AIX_BRAIN_READ_CARD: { mark: "aix_read_card", path: "aix", ledger: 827 },
+  AIX_READ_CARD_FIRST: { mark: "aix_read_card_first", path: "aix", ledger: 827 },
+  AIX_READ_CARD_FIRST_RESULT_AIMS: { mark: "aix_card_first_result_aims", path: "aix", ledger: 827 }, // 2026-12-15 作業員W1（#827 c の2）: 1通目の札に確認の結果の表の目的・中期が載った番
+  AIX_CM_UNAVAIL_NAME_FIRST: { mark: "aix_cm_unavail_name_first", path: "aix", ledger: 827 }, // 2026-12-16 作業員W1: 会話を合わせる道の物件なかった の冒頭が名前になった番
+  ADAPT_NO_PICKUP_PROMISE: { mark: "adapt_no_pickup_promise", path: "aix", ledger: 827 }, // 2026-12-16 作業員W1: 物件確認した の言い直しの指示から約束の例を外した番
+  AIX_READ_CARD_FIRST_AIMS_LIVE: { mark: "aix_card_first_aims_live", path: "aix", ledger: 827 }, // 2026-12-15 作業員W1（#827 c）: 1通目の札にその場で作った目的・中期が載った番 // 2026-12-15 作業員W1: 物件確認した の1通目に札が届いた番
   AIX_READ_CARD_AIMS_LIVE: { mark: "aix_card_aims_live", path: "aix", ledger: 796 }, // 2026-12-06 作業員A（#796 案A）: 記録に無い目的・中期をその場で作って札に載せた
   AIX_READ_CARD_NARROW: { mark: "aix_card_narrow", path: "aix", ledger: 796 }, // 2026-12-06 作業員A（#796 案A）: 札を目的・中期・こちら側だけに絞った
   RECOMMEND_SECOND_WISH_NG: { mark: "second_wish_ng", path: "aix", ledger: 138 },
   TWO_MESSAGE_SEND_TEMPLATE: { mark: "two_msg_tpl", path: "aix", ledger: 421 },
   RECOMMEND_APPEAL_POINTS: { mark: "appeal_points", path: "aix", ledger: 140 },
+  ESTIMATE_SIP_APPEAL: { mark: "estimate_sip_appeal", path: "aix", ledger: 417 }, // 2026-12-07 作業員C: 持ち込みの見積で刺さり具合を作れた番（決め KB 2d1826e7・既定 off のまま）
+  // 2026-12-10 作業員C（#1074・統括役）: ログだけだった AIX の印。本番は aix/action の送った記録 aix_generate_log.conditions_snapshot.writer_marks にも残る（ensureWriterMarks・snapWithWriterMarks）
+  AIX_RECOMMEND_ROOMS_JO: { mark: "size_judge", path: "aix", ledger: 1074 },
+  AIX_HEARING_KNOWN_TIERS: { mark: "hearing_known_tiers", path: "aix", ledger: 1074 },
+  AIX_CHECK_TIERS: { mark: "check_tiers", path: "aix", ledger: 1074 },
+  AIX_REC_TIERS_MULTI: { mark: "rec_tiers_multi", path: "aix", ledger: 1074 },
+  AIX_REC_TIERS_FROM_LEDGER: { mark: "rec_tiers_ledger", path: "aix", ledger: 1074 },
+  AIX_REC_JO_FROM_LEDGER_ONLY: { mark: "rec_jo_removed", path: "aix", ledger: 1074 },
+  AIX_SEND_EMPTY_FALLBACK: { mark: "send_empty_fallback", path: "aix", ledger: 1074 },
+  AIX_ESTIMATE_IMAGE_ROLE: { mark: "estimate_image_role", path: "aix", ledger: 1074 },
+  LISTING_NAME_STRIP: { mark: "listing_name_stripped", path: "aix", ledger: 1074 },
 };
 
 /** 2026-12-01 作業員A（AIX の連携の地図の土台②）: AIX の文の書き手が受け取った物の印（スイッチに付かない・記録だけ・exam-aix-text の行の writerMarks）

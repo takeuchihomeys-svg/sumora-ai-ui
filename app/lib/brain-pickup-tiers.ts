@@ -8,7 +8,8 @@
 //   ■ 印 material_marks.condition_tiers＝渡した1行の字数（渡した番だけ）。
 //   ■ brain-core には呼び出しの1行だけ（制御の流れの上限・if/try はここに置く）。読みは会話1つ＋お客様の発言 最新40通（loadConditionTiers の軽い読み）。
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { tiersSearchReady, type ConditionTiers } from "./condition-tiers";
+import { type ConditionTiers } from "./condition-tiers";
+import { tiersReadyForPickup } from "./tiers-ready-initial-cost";
 import { ackFormFacts } from "./repeat-brain-align";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 
@@ -47,10 +48,12 @@ export function tiersKeepPropertyAix(
   if (!brainTiersKeepPickupAixOn(env)) return false;
   try {
     const t = i.tiers !== undefined ? i.tiers : tiersSeenFor(i.conversationId);
-    if (!t || !tiersSearchReady(t).ready) return false;
+    // 2026-12-10 作業員L2（竹内さんの決め 12/10・TIERS_READY_INITIAL_COST_NO_RENT 既定 off）: エリア・間取り・初期費用が揃えば家賃が無くても探せる（tiers-ready-initial-cost.ts・off は今まで通り）
+    const rd = tiersReadyForPickup(t, env);
+    if (!t || !rd.ready) return false;
     const f = ackFormFacts([...i.messagesNewestFirst].reverse());
     if (!f || f.customer !== "了承だけ" || f.family !== "探す" || f.conditional) return false;
-    if (marks) marks.tiers_keep_pickup_aix = 1;
+    if (marks) { marks.tiers_keep_pickup_aix = 1; if (rd.by) marks.tiers_ready_no_rent = 1; }
     return true;
   } catch { return false; }
 }

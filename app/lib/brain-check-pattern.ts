@@ -12,6 +12,12 @@ import { propertyCheckKindFor, availabilityKind, availabilityFirstKind, type Pro
 import { aixNewPickers1020Enabled, NEW_CHECK_PATTERNS_1020, screeningPickerForBrain } from "./aix-new-pickers";
 import { screeningBrainEnabled } from "./aix-owner-answers-1021";
 import { aixOccupantPickerEnabled } from "./aix-occupant-picker";
+import { sentScopeEquipmentAixOn } from "./sent-scope-equipment-question";
+import { SENT_EQUIPMENT_CHECK_PATTERN } from "./aix-sent-equipment";
+import { aixMoveInAboutOn, keepMoveInAboutOverBrain, MOVEIN_ABOUT_CHECK_PATTERN } from "./aix-movein-about";
+import { checkSourceAxisOn, checkSourceSchemaNote, sourceAxisDecision, docFactAixOn, aboutKindFor, DOC_FACT_AIX_MARK } from "./check-source";
+export { docFactAixOn };
+import { AVAILABILITY_EXPLICIT_RE } from "./aix-scene-evidence";
 
 type Env = Record<string, string | undefined>;
 export function brainCheckPatternEnabled(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -29,7 +35,7 @@ export const BRAIN_CHECK_PATTERN_VALUES = [
 ] as const;
 export type BrainCheckPattern = typeof BRAIN_CHECK_PATTERN_VALUES[number];
 
-export function normalizeBrainCheckPattern(v: unknown): BrainCheckPattern | null {
+export function normalizeBrainCheckPattern(v: unknown): BrainCheckPattern | typeof SENT_EQUIPMENT_CHECK_PATTERN | typeof MOVEIN_ABOUT_CHECK_PATTERN | null {
   const s = typeof v === "string" ? v.trim() : "";
   if (!s || s === "null") return null;
   if (s === "募集状況" || s === "available" || s === "unavailable" || s === "alternative") return "availability";
@@ -38,21 +44,51 @@ export function normalizeBrainCheckPattern(v: unknown): BrainCheckPattern | null
   // 2026-10-22 新しいピッカーを既定 on にしても、審査について（ご相談）は明示の on か brain の時だけ（screeningPickerForBrain）
   if (s === "mgmt_screening" && !screeningPickerForBrain()) return null;
   if (s === "mgmt_occupant" && !aixOccupantPickerEnabled()) return null;
+  // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: 物件について→設備について（送った物件の中の設備の問い）は SENT_SCOPE_EQUIPMENT_AIX の時だけ読む
+  //   （出力の欄の文＝読み込み時の定数には足さない＝off の時はプロンプトが1文字も変わらない。値は sent-scope-equipment-question の材料の1行が伝える）
+  if (s === SENT_EQUIPMENT_CHECK_PATTERN) return sentScopeEquipmentAixOn() ? SENT_EQUIPMENT_CHECK_PATTERN : null;
+  // 2026-12-11 竹内さん（58ae93f3）: 物件について→入居日について は AIX_MOVEIN_ABOUT_PICKER の時だけ読む（出力の欄の文には足さない＝off はプロンプトが同じ・値は場面の証拠の1文が伝える）
+  if (s === MOVEIN_ABOUT_CHECK_PATTERN) return aixMoveInAboutOn() ? MOVEIN_ABOUT_CHECK_PATTERN : null;
   return (BRAIN_CHECK_PATTERN_VALUES as readonly string[]).includes(s) ? (s as BrainCheckPattern) : null;
 }
 
 /** ブレインの出力の1項目（aix が property_check_result の時だけ値を入れる） */
 export function brainCheckPatternSchemaField(env?: Env): string {
   if (!brainCheckPatternEnabled(env)) return "";
-  return `"check_pattern": "aix が property_check_result の時だけ、押すボタンの細目を1つ（他の aix の時は null）。availability＝AIX【物件確認した（募集状況）】（物件そのものの空き・募集状況を確かめて結果で報告。お客様が持ち込んだ物件・まだ募集状況を確かめていない物件への質問は、条件を聞かれていても先にこれ＝スタッフは30日の同じ場面で6/6番が募集状況を先に確かめた）／interior_photo＝室内の写真・動画・別の部屋・間取り／確認した（条件・交渉）の細目: mgmt_move_in（入居可能日）・vacate_date（退去予定日）・mgmt_company（管理会社の名前・連絡先）・mgmt_guarantor（保証会社・保証人）・mgmt_pet（ペット）・mgmt_parking（${aixNewPickers1020Enabled(env) ? "駐車場・バイク置き場" : "駐車場"}）・nearby_parking（近隣の月極）・mgmt_equipment（設備）・mgmt_initial_cost（初期費用・礼金等の交渉）・mgmt_proxy（代理契約）・mgmt_two_person（二人入居）${aixOccupantPickerEnabled(env) ? "・mgmt_occupant（入居者の条件＝お子様のご入居・年齢の条件）" : ""}・mgmt_lifeline（ライフラインの指定・連絡先）${!aixNewPickers1020Enabled(env) && screeningBrainEnabled(env) ? "・mgmt_screening（審査の相談＝名義・保証人なし・職業・国籍・審査が通るか・AIX【審査について】）" : ""}${aixNewPickers1020Enabled(env) ? "・mgmt_screening（審査の相談＝名義・保証人なし・職業・国籍・審査が通るか）・mgmt_application_status（ほかの方の申込の有無・何番手・何人待ち）・mgmt_contract_terms（短期解約の違約金・クリーニング代・フリーレント）・mgmt_rent_negotiation（家賃の値下げの交渉の結果）・mgmt_surroundings（日当たり・音・騒音・周辺の様子を確かめた結果）／物件について の細目: room_vacancies（建物の募集中の号室・何部屋空いているか）" : ""}。募集状況がもう分かっている物件（こちらが送って募集中と伝えた・物件確認した済み）への条件の質問だけ条件の細目", `;
+  return `"check_pattern": "aix が property_check_result の時だけ、押すボタンの細目を1つ（他の aix の時は null）。availability＝AIX【物件確認した（募集状況）】（物件そのものの空き・募集状況を確かめて結果で報告。お客様が持ち込んだ物件・まだ募集状況を確かめていない物件への質問は、条件を聞かれていても先にこれ＝スタッフは30日の同じ場面で6/6番が募集状況を先に確かめた）／interior_photo＝室内の写真・動画・別の部屋・間取り／確認した（条件・交渉）の細目: mgmt_move_in（入居可能日）・vacate_date（退去予定日）・mgmt_company（管理会社の名前・連絡先）・mgmt_guarantor（保証会社・保証人）・mgmt_pet（ペット）・mgmt_parking（${aixNewPickers1020Enabled(env) ? "駐車場・バイク置き場" : "駐車場"}）・nearby_parking（近隣の月極）・mgmt_equipment（設備）・mgmt_initial_cost（初期費用・礼金等の交渉）・mgmt_proxy（代理契約）・mgmt_two_person（二人入居）${aixOccupantPickerEnabled(env) ? "・mgmt_occupant（入居者の条件＝お子様のご入居・年齢の条件）" : ""}・mgmt_lifeline（ライフラインの指定・連絡先）${!aixNewPickers1020Enabled(env) && screeningBrainEnabled(env) ? "・mgmt_screening（審査の相談＝名義・保証人なし・職業・国籍・審査が通るか・AIX【審査について】）" : ""}${aixNewPickers1020Enabled(env) ? "・mgmt_screening（審査の相談＝名義・保証人なし・職業・国籍・審査が通るか）・mgmt_application_status（ほかの方の申込の有無・何番手・何人待ち）・mgmt_contract_terms（短期解約の違約金・クリーニング代・フリーレント）・mgmt_rent_negotiation（家賃の値下げの交渉の結果）・mgmt_surroundings（日当たり・音・騒音・周辺の様子を確かめた結果）／物件について の細目: room_vacancies（建物の募集中の号室・何部屋空いているか）" : ""}。募集状況がもう分かっている物件（こちらが送って募集中と伝えた・物件確認した済み）への条件の質問だけ条件の細目${checkSourceSchemaNote(env)}", `;
 }
 
 /**
  * ブレインの値で細目を決める（決まりは網）。
  *   ruleKind: 今までの決まりの答え（resolveBrainCheckPattern）／ruleDecided: 決まりが AIX そのものを決めた番（sceneSignalCheckPattern あり）
  */
-export function resolveCheckKindWithBrain(i: { finalAix: string | null; brainValue: unknown; ruleKind: PropertyCheckKind | null; ruleDecided: boolean; env?: Env }): { kind: PropertyCheckKind | null; source: "brain" | "rule" } {
+export function resolveCheckKindWithBrain(i: { finalAix: string | null; brainValue: unknown; ruleKind: PropertyCheckKind | null; ruleDecided: boolean; env?: Env; decisionSource?: string | null; customerText?: string | null }): { kind: PropertyCheckKind | null; source: "brain" | "rule" | "axis" | "axis_undecided" } {
+  const r = resolveCheckKindWithBrainCore(i);
+  // 2026-12-16 竹内さん（ebf25577「資料の事実は全部 AIX」・DOC_FACT_AIX 既定 off）: 資料に答えがある番を AIX にした時は 物件について の細目
+  if (i.finalAix === "property_check_result" && String(i.decisionSource ?? "").includes(DOC_FACT_AIX_MARK) && docFactAixOn(i.env)) {
+    return { kind: aboutKindFor(r.kind?.check_pattern ?? i.ruleKind?.check_pattern ?? null, r.kind?.topic ?? i.ruleKind?.topic ?? null), source: "axis" };
+  }
+  // 2026-12-16 竹内さんの決め（出所で選ぶ・CHECK_SOURCE_AXIS 既定 off・check-source.ts）: off は今まで通り
+  if (i.finalAix !== "property_check_result" || !checkSourceAxisOn(i.env) || i.ruleDecided) return r;
+  const bv = normalizeBrainCheckPattern(i.brainValue);
+  const d = sourceAxisDecision({
+    brainSaysAvailability: bv === "availability",
+    brainEmpty: !bv,
+    ruleIsCondition: i.ruleKind?.ui_button === "確認した（条件・交渉）",
+    ruleEmpty: !i.ruleKind,
+    customerAsksAvailability: AVAILABILITY_EXPLICIT_RE.test(String(i.customerText ?? "")),
+    decisionSource: i.decisionSource,
+  });
+  if (d === "condition_over_availability") return { kind: i.ruleKind, source: "axis" };
+  if (d === "availability_from_check" && !r.kind) return { kind: availabilityKind(), source: "axis" };
+  if (d === "undecided" && !r.kind) return { kind: null, source: "axis_undecided" };
+  return r;
+}
+
+function resolveCheckKindWithBrainCore(i: { finalAix: string | null; brainValue: unknown; ruleKind: PropertyCheckKind | null; ruleDecided: boolean; env?: Env }): { kind: PropertyCheckKind | null; source: "brain" | "rule" } {
   if (i.finalAix !== "property_check_result" || !brainCheckPatternEnabled(i.env) || i.ruleDecided) return { kind: i.ruleKind, source: "rule" };
+  // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）: 場面の証拠が about_move_in（退去予定でない物件の入居日）で、ブレインが入居日の確認（mgmt_move_in）・値なしの時は証拠の値
+  if (keepMoveInAboutOverBrain(i.ruleKind?.check_pattern, i.brainValue, i.env)) return { kind: i.ruleKind, source: "rule" };
   const v = normalizeBrainCheckPattern(i.brainValue);
   if (!v) return { kind: i.ruleKind, source: "rule" };
   if (v === "availability") {

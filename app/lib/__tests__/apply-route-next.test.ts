@@ -1,6 +1,6 @@
 // 申込までの地図の次の一手を番で選び直す（APPLY_ROUTE_NEXT_BY_TURN）と、番ごとの駅の記録（ROUTE_DIGEST）（作業員R 2026-11-23・台帳 #608）
 // 実行: npx tsx app/lib/__tests__/apply-route-next.test.ts
-import { greetingSentTodayOf } from "../apply-route-next";
+import { greetingSentTodayOf, applyRouteNextShadowMarkOn, ROUTE_NEXT_SHADOW_PREFIX } from "../apply-route-next";
 import { applyRouteNextByTurnOn, refineRouteNextStep, withRefinedNext, daysUntilYmd, ROUTE_ORDER, routeDigestOn, routeDigestOf, lapsedViewingBranchOn, lapsedViewingOpens } from "../apply-route-next";
 import { MAIN_ROUTE, locateApplyRoute, applyRouteBrainTextIfEnabled, ROUTE_NODES, buildApplyRouteBrainText, type ApplyRouteSignals } from "../apply-route-map";
 import { brainDecisionDigestExtra } from "../brain-decision-ledger";
@@ -89,6 +89,30 @@ console.log("■ on の文と根拠");
   t("on の根拠に選び直しの印", !!on.loc?.evidence.some((e) => e.startsWith("次の一手を番で選び直し:cost_estimate")));
   t("位置（駅・分かれ道）は変えない", on.loc?.node === off.loc?.node && on.loc?.branch === off.loc?.branch);
 }
+// 2026-12-15 作業員W3（#617 の振り分け）: APPLY_ROUTE_NEXT_SHADOW_MARK（off の番で当たる番の影の印・記録だけ）
+console.log("■ APPLY_ROUTE_NEXT_SHADOW_MARK（影の印）");
+{
+  const SH = { APPLY_ROUTE_NEXT_SHADOW_MARK: "on" };
+  const s = base({ routeType: "cost_question" });
+  const off = applyRouteBrainTextIfEnabled(s, {}), sh = applyRouteBrainTextIfEnabled(s, SH), on = applyRouteBrainTextIfEnabled(s, ON);
+  t("影: 既定は off", !applyRouteNextShadowMarkOn({}) && applyRouteNextShadowMarkOn(SH));
+  t("影: 材料の文は off と1字も同じ（記録だけ）", sh.text === off.text);
+  t("影: 次の一手・駅・分かれ道は off と同じ", JSON.stringify(sh.loc?.next) === JSON.stringify(off.loc?.next) && sh.loc?.node === off.loc?.node && sh.loc?.branch === off.loc?.branch);
+  t("影: 当たる番だけ根拠に影の候補（規則名つき）", !!sh.loc?.evidence.some((e) => e === `${ROUTE_NEXT_SHADOW_PREFIX}cost_estimate`) && !off.loc?.evidence.some((e) => e.startsWith(ROUTE_NEXT_SHADOW_PREFIX)));
+  t("影: on の選び直しの印とは別の語（startsWith で混ざらない）", !sh.loc?.evidence.some((e) => e.startsWith("次の一手を番で選び直し:")) && !"次の一手を番で選び直し:".startsWith(ROUTE_NEXT_SHADOW_PREFIX) && !ROUTE_NEXT_SHADOW_PREFIX.startsWith("次の一手を番で選び直し:"));
+  t("影: on の時は影を付けない（選び直しの印だけ）", !!on.loc?.evidence.some((e) => e.startsWith("次の一手を番で選び直し:")) && !applyRouteBrainTextIfEnabled(s, { ...ON, ...SH }).loc?.evidence.some((e) => e.startsWith(ROUTE_NEXT_SHADOW_PREFIX)));
+  const s2 = base({ routeType: "other_question" });
+  t("影: 当たらない番は根拠も off と同じ", JSON.stringify(applyRouteBrainTextIfEnabled(s2, SH).loc) === JSON.stringify(applyRouteBrainTextIfEnabled(s2, {}).loc));
+  // 構造: 影の候補は on の時に選び直す規則と必ず同じ（影で数えた番＝on で材料が変わる番）
+  const cases: Partial<ApplyRouteSignals>[] = [{ routeType: "cost_question" }, { routeType: "other_question" }, { stage: "viewing_scheduled", routeType: "ack_after_viewing_setup" }, { routeType: "screening_concern" as never }, { stage: "interested", routeType: "cost_question" }];
+  let same = 0;
+  for (const c of cases) {
+    const a = applyRouteBrainTextIfEnabled(base(c), SH).loc?.evidence.find((e) => e.startsWith(ROUTE_NEXT_SHADOW_PREFIX))?.slice(ROUTE_NEXT_SHADOW_PREFIX.length) ?? null;
+    const b = applyRouteBrainTextIfEnabled(base(c), ON).loc?.evidence.find((e) => e.startsWith("次の一手を番で選び直し:"))?.slice("次の一手を番で選び直し:".length) ?? null;
+    if (a === b) same++;
+  }
+  t("影: 影の規則名＝on の選び直しの規則名（5場面）", same === cases.length);
+}
 console.log("■ ROUTE_DIGEST（番ごとの駅の記録）");
 {
   const meta = { apply_route: { node: "proposing", branch: "considering", next: "x", next_aix: [], substate: "proposing_considering" } };
@@ -105,6 +129,18 @@ console.log("■ 内覧が流れた（VIEWING_LAPSED_BRANCH・#621）");
   const LON = { VIEWING_LAPSED_BRANCH: "on" };
   const s = base({ stage: "viewed", routeType: "ack_other", viewingUnconfirmed: true });
   t("既定 off", !lapsedViewingBranchOn({}) && lapsedViewingBranchOn(LON));
+  {
+    // 2026-12-09 作業員D（#621）: 段の表の口があればそちらで読む（名前と既定 off を渡す）・口が無ければ env だけ
+    const G = globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean };
+    const prev = G.__switchStagedOn;
+    const seen: string[] = [];
+    G.__switchStagedOn = (n, _e, d) => { seen.push(`${n}:${d.kind}`); return n === "VIEWING_LAPSED_BRANCH"; };
+    t("段の表の口で読む（env が無くても段で on）", lapsedViewingBranchOn({}) && seen[0] === "VIEWING_LAPSED_BRANCH:off");
+    G.__switchStagedOn = () => false;
+    t("段の表が off なら env=on でも off", !lapsedViewingBranchOn(LON));
+    G.__switchStagedOn = prev;
+    t("口を戻すと env だけ", !lapsedViewingBranchOn({}) && lapsedViewingBranchOn(LON));
+  }
   const off = applyRouteBrainTextIfEnabled(s, {});
   t("off は内覧後のまま（申込で抑える）・文は今と同じ", off.loc?.branch === null && off.loc?.next?.aix[0] === "application_push" && off.text === applyRouteBrainTextIfEnabled({ ...s, viewingUnconfirmed: undefined }, {}).text);
   const on = applyRouteBrainTextIfEnabled(s, LON);

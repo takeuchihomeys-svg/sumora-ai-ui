@@ -12,8 +12,9 @@ import { areaAskCue, placeTokens } from "./condition-restore";
 import { detectRentRaiseRequest } from "./rent-raise";
 import { parseEquipmentWants } from "./listing-equipment";
 import { walkMinutesInText } from "./walk-minutes-text";
+import { kindsMoreOn, readFloorPlan, readOther, readBuildingAgeText, readStationNearText } from "./condition-tiers";
 
-export type ConditionStatementKind = "エリア" | "家賃" | "間取り" | "入居時期" | "設備" | "NG" | "通勤" | "ペット" | "徒歩";
+export type ConditionStatementKind = "エリア" | "家賃" | "間取り" | "入居時期" | "設備" | "NG" | "通勤" | "ペット" | "徒歩" | "広さ" | "築年数" | "階";
 export type ConditionStatement = { kind: ConditionStatementKind; value: string | null; evidence: string };
 
 const nf = (s: unknown) => String(s ?? "").normalize("NFKC");
@@ -55,12 +56,52 @@ export function layoutStatementOf(s: string): string | null {
 
 // ── 家賃 ─────────────────────────────────────────────
 const RENT_AMOUNT_RE = /(?:家賃|予算|賃料|管理費込み?|共益費込み?|管理費等込み?)[^。\n]{0,12}?([0-9]+(?:\.[0-9]+)?)\s*万(?:円)?(?:\s*[~〜～\-]\s*([0-9]+(?:\.[0-9]+)?)\s*万)?|([0-9]+(?:\.[0-9]+)?)\s*万(?:円)?(?:台)?\s*(?:以内|まで|以下|くらい|ぐらい|前後)/;
+// 2026-12-09 作業員D（統括役: 30日のお客様の通で「家賃6,5以下」「家賃13以内」を家賃と読めていない 2通・CONDITION_RENT_NO_MAN 既定 off）:
+//   「万」の無い家賃の上限（家賃・予算・賃料の後 15字以内の数＋限界・上限・まで・以内・以下）。誤読の型を弾く:
+//   数の後に 日・階・分・帖・畳・号・時・月・年・歳・人・件・円・千・% が続く物（「家賃は7日までに」「予算的に7階まで」）と、万の無い 50 を超える数は読まない。
+//   小数の「,」（6,5）は「.」と読む。station-gap-lines（NEW_ARRIVAL_WAIT_STATE_LINE）も同じ物を使う（読みを1か所に）
+const RENT_LIMIT_NO_MAN_RE = /(?:家賃|予算|賃料)[^。\n]{0,15}?(?<![0-9.,])([0-9]+(?:[.,][0-9]+)?)(?![0-9.,]|\s*(?:日|階|分|帖|畳|号|時|月|年|歳|人|件|ヶ|ケ|か月|カ月|円|千|%|％|K|k))\s*(万円?)?\s*(?:が|は)?\s*(限界|上限|まで|以内|以下|が?MAX|がマックス)/i;
+/** 万の無い家賃の上限。phrase＝本文の言い方・value＝短い言い方（「6.5万以下」）。読めなければ null */
+export function rentLimitNoManOf(s: string): { phrase: string; value: string } | null {
+  const t = nf(s);
+  const m = t.match(RENT_LIMIT_NO_MAN_RE);
+  if (!m) return null;
+  const n = Number(m[1].replace(",", "."));
+  if (!m[2] && !(n > 0 && n <= 50)) return null;
+  if (/初期費用|敷金|礼金|仲介|手数料|駐車場代/.test(m[0])) return null;
+  const word = /限界|上限|MAX|マックス/i.test(m[3]) ? "まで" : m[3];
+  return { phrase: m[0].replace(/\s+/g, "").slice(0, 20), value: `${String(n)}万${word}` };
+}
+type SwEnv = Record<string, string | undefined>;
+/** 段の表で読む（condition-reading は画面の側からも読まれるので switch-stage を import せず、サーバーで置かれる入口を使う） */
+export function conditionRentNoManOn(env: SwEnv = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: SwEnv, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("CONDITION_RENT_NO_MAN", env, { kind: "off" }) : (env.CONDITION_RENT_NO_MAN ?? "").trim().toLowerCase() === "on";
+}
+// ── 広さ・築年数・階・駅近（2026-12-09 作業員D・CONDITION_KINDS_MORE 既定 off）────────────────────────
+//   読みは condition-tiers の1か所（readFloorPlan・readOther・readBuildingAgeText・readStationNearText）を呼ぶ。ここで正規表現を作らない（統括役 12/09）。
+//   竹内さんの決め 12/09: 築浅＝築10年以内・駅近＝徒歩10分以内（値に書く）・広めは数を決めつけない・新築は築浅の中の印。
+//   広さは数のある言い方に希望の言葉（以上・あれば・欲しい 等）がある時だけ（物件の説明の「洋室 3.5帖」を読まない）
+const SIZE_WISH_RE = /以上|超え|あれば|あると|欲し|ほし|くらい|ぐらい|程度|希望|がいい|が良|助か|嬉し|うれし/;
+export function moreKindsOf(sentence: string): Array<{ kind: ConditionStatementKind; value: string }> {
+  const s = nf(sentence);
+  const out: Array<{ kind: ConditionStatementKind; value: string }> = [];
+  const fa = readFloorPlan(s, { more: true }).parts.find((p) => p.item === "floor_area" && (p.norm?.jo == null && p.norm?.sqm == null ? true : SIZE_WISH_RE.test(p.text)));
+  if (fa) out.push({ kind: "広さ", value: fa.norm?.jo != null ? `${fa.norm.jo}帖以上` : fa.norm?.sqm != null ? `${fa.norm.sqm}㎡以上` : "広め" });
+  const ag = readBuildingAgeText(s, true)[0];
+  if (ag?.norm?.years != null) out.push({ kind: "築年数", value: /築浅|新築/.test(ag.text) && !/\d\s*年/.test(ag.text) ? `${ag.norm.newBuild ? "新築・" : ""}築浅（${ag.norm.years}年以内）` : `${ag.norm.years}年以内` });
+  const fl = readOther(s).parts.find((p) => p.item === "floor_level" && (p.norm?.floorMin != null || p.norm?.floorMax != null) && p.strength !== "ng");
+  if (fl) out.push({ kind: "階", value: fl.norm?.floorMin != null ? `${fl.norm.floorMin}階以上` : `${fl.norm!.floorMax}階以下` });
+  const nr = readStationNearText(s, true)[0];
+  if (nr && walkMinutesInText(s) === null) out.push({ kind: "徒歩", value: `近め（${nr.norm?.minutes}分以内）` });
+  return out;
+}
 export function rentStatementOf(s: string): string | null {
   const t = nf(s);
   const raise = detectRentRaiseRequest(t);
   if (raise) return "上げる";
   const m = t.match(RENT_AMOUNT_RE);
-  if (!m) return null;
+  if (!m) return conditionRentNoManOn() ? (rentLimitNoManOf(t)?.value ?? null) : null;
   if (/初期費用|敷金|礼金|仲介|手数料|駐車場代/.test(t.slice(Math.max(0, (m.index ?? 0) - 8), (m.index ?? 0) + m[0].length))) return null;
   return m[0].replace(/\s+/g, "");
 }
@@ -82,6 +123,7 @@ export function readConditionStatements(text: string | null | undefined): Condit
     if (!out.some((o) => o.kind === kind)) out.push({ kind, value, evidence: evidence.slice(0, 80) });
   };
   const cond = nf(turn.conditionText);
+  const more = kindsMoreOn();
   const area = areaAskCue(cond);
   if (area) push("エリア", placeTokens(cond).join("・") || null, area);
   const mi = moveInStatementOf(cond);
@@ -98,6 +140,7 @@ export function readConditionStatements(text: string | null | undefined): Condit
     const l = layoutStatementOf(s); if (l && !aboutThisRoom) push("間取り", l, s);
     const c = s.match(COMMUTE_RE); if (c && /通勤|通学|職場|会社|学校|まで/.test(s) && !aboutThisRoom) push("通勤", `${c[1]}・${c[2]}分`, s);
     const w = walkMinutesInText(s); if (w !== null && !aboutThisRoom) push("徒歩", `${w}分`, s);
+    if (more && !aboutThisRoom) for (const k of moreKindsOf(s)) push(k.kind, k.value, s);
     if (PET_RE.test(s) && !propertyQ) push("ペット", null, s);
     const ng = s.match(NG_RE); if (ng) push("NG", ng[0], s);
     if (!propertyQ && WISH_RE.test(s)) {
@@ -182,4 +225,19 @@ export function householdChangeOf(text: string | null | undefined): HouseholdCha
 /** 「ちっさくて大丈夫」「狭くてもいい」＝広さ・間取りの下限を緩めてよい */
 export function smallerOkOf(text: string | null | undefined): boolean {
   return /(?:小さく|ちいさく|ちっさく|ちっちゃく|狭く|せまく|コンパクト)[^。\n]{0,4}(?:て|で|ても|でも)?(?:大丈夫|いい|良い|OK|ok|構わ|問題な)/.test(nf(text));
+}
+
+/**
+ * 2026-12-08 作業員C（竹内さんの決定 12/08「お客様の条件の欄は全部 AIX ツールの採点・判断に届かせる」・統括役②「内覧の日時が入居時期の欄に入る: 出口で消さず入口を直す」）:
+ *   LINE の1通の条件の読み取り（LLM）が内覧の日時（「21日16時希望」）を入居時期として返した物を、欄に書く前に外す（入口・欄の今の値はそのまま）。
+ *   線: 時刻（N時・「時期」は除く）か 内覧／見学／内見 の語があり、入居・引越・住む の語が無い。
+ *   全件の監査（12/08 昼・軽い読み）: property_customers.move_in_time 345件で当たるのは1件（その内覧の日時）・入居の語ありで当たる物0＝誤削除0。条件の履歴 32件は当たり0
+ *   決定論の読み（moveInStatementOf）が拾った物は通さない（入居の文脈がある物だけ拾うため）。切替 MOVE_IN_VIEWING_TIME_GUARD（段・既定 off・統括役が yuma→all で上げる）
+ */
+export function viewingTimeAsMoveIn(v: unknown): boolean {
+  if (typeof v !== "string") return false;
+  const s = nf(v);
+  if (!s.trim()) return false;
+  if (/入居|引越|引っ越|住/.test(s)) return false;
+  return /[0-9]{1,2}\s*時(?!期)/.test(s) || /内覧|見学|内見/.test(s);
 }

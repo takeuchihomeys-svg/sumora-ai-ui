@@ -1,3 +1,4 @@
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む（既定 off・env の =on は今どおり）
 /**
  * 空室確認の結果が「手元にあるか」を決まった計算で1行にする（純関数・2026-11-23 作業員G・台帳 #615）
  *
@@ -16,7 +17,7 @@ export type CheckTask = { task_type: string; status: string; created_at: string;
 export type CheckResultState = { state: "on_hand" | "pending" | "done_no_record" | "none"; openSinceMin: number | null; resultAt: string | null };
 
 export function checkResultStateOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.CHECK_RESULT_STATE ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("CHECK_RESULT_STATE", env);
 }
 
 export function checkResultState(tasks: ReadonlyArray<CheckTask>, nowMs: number = Date.now()): CheckResultState {

@@ -63,7 +63,8 @@ export function readGroup(o: {
 
 export type AutoOnDecision = { switch: string; ok: boolean; why: string; groups: string[]; effect: string[] };
 /** 3つの条件がそろったスイッチ（純関数）。staged＝段階で読む名簿の名前・pending＝竹内さんの確認待ちのスイッチ */
-export function autoOnCandidates(groups: readonly NightGroup[], o: { staged: ReadonlySet<string>; pending: ReadonlySet<string> }): AutoOnDecision[] {
+/** 2026-12-07 作業員L 2代目（竹内さんの決定 KB b250ded1・統括役の頼み 2）: dutyOf を渡すと、受け持ち表に行が無いスイッチは on にしない（段上げの前の関所・scripts/lib/switch-duty-gate.ts） */
+export function autoOnCandidates(groups: readonly NightGroup[], o: { staged: ReadonlySet<string>; pending: ReadonlySet<string>; dutyOf?: (sw: string) => { ok: boolean; why: string } }): AutoOnDecision[] {
   const out: AutoOnDecision[] = [];
   for (const sw of [...new Set(groups.map((g) => g.switch))]) {
     const gs = groups.filter((g) => g.switch === sw);
@@ -81,7 +82,9 @@ export function autoOnCandidates(groups: readonly NightGroup[], o: { staged: Rea
     if (!effect.length) { no("効いた問題が無い（印の付いた問題で off 不合格→on 合格が0）"); continue; }
     if (!cl.length) { no("Claude の確かめがまだ"); continue; }
     if (!cl.every((g) => g.kind === "悪化0")) { no(`Claude の確かめが悪化0でない（${cl.map((g) => g.kind).join("・")}）`); continue; }
-    out.push({ switch: sw, ok: true, why: "3つがそろった（悪化0・効いた問題・Claude の確かめ）", groups: labels, effect });
+    const du = o.dutyOf?.(sw);
+    if (du && !du.ok) { no(`受け持ち表に行が無い（${du.why}）＝統括が数えない部品は on にしない`); continue; }
+    out.push({ switch: sw, ok: true, why: `3つがそろった（悪化0・効いた問題・Claude の確かめ）${du ? `・${du.why}` : ""}`, groups: labels, effect });
   }
   return out;
 }

@@ -32,8 +32,10 @@ import { AIX_PICKERS } from "./aix-pickers";
 import { isTestOnlyConversation } from "./test-conversations";
 import { testPiiRefusal } from "./test-pii-guard";
 import { altPiiSignal, altPiiGateEnabled, altPiiSignalReapply, altPiiSignalReapplyValues, altReapplyGateEnabled, maskAltBody, maskInsteadEnabled } from "./alt-pii-gate";
-import { screeningSensitiveSignal, screeningPiiClaudeEnabled } from "./screening-sensitive";
+import { screeningSensitiveSignal, screeningPiiClaudeEnabled, screeningSensitiveLocate } from "./screening-sensitive";
 import { stripScreeningStaticTexts } from "./screening-static-texts"; // 2026-11-26 作業員L: 決まりの文は system と同じく網にかけない
+import { altUsageUsd } from "./llm-price";
+import { shadowDsMaskBody } from "./brain-shadow-pii"; // 2026-12-06 作業員A（影の比べを DeepSeek で・BRAIN_SHADOW_PROVIDER 既定 off）
 
 const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 
@@ -568,6 +570,9 @@ export function willRouteAlt(
   env: EnvLike = process.env,
 ): boolean {
   if (opts.postApply) return false;
+  // 2026-12-06 作業員A（竹内さんの決め 12/06 21時台・BRAIN_SHADOW_PROVIDER 既定 off）: 影の比べの DeepSeek の流れでは全部 DeepSeek に回る
+  //   ＝brain-core が DeepSeek に回る時の名前の伏せ（当事者の別名・セーブデータ・戦略の伏せ）をそのまま通す（試験の deepseek-all と同じ道）。本番・試験では null＝今まで通り
+  if (shadowDsNote()) return true;
   const cfg = readAltConfig(env);
   if (!cfg) return false;
   if (opts.autoSend && !cfg.allowAutoSend) return false;
@@ -585,6 +590,23 @@ export function willRouteAlt(
   }
   return will;
 }
+
+/** 影の比べの DeepSeek の流れの数え（switch-stage.brainShadowDeepseekNow・globalThis 越し）。影でない時は null */
+function shadowDsNote(): { routed: number; usd: number; stops: string[]; errors: string[]; names?: string[] } | null {
+  try { return (globalThis as { __brainShadowDeepseek?: () => { routed: number; usd: number; stops: string[]; errors: string[]; names?: string[] } | null }).__brainShadowDeepseek?.() ?? null; } catch { return null; }
+}
+/** 包みが入っているか（影の DeepSeek を回す前に見る＝包みが無いと Claude に行くので回さない）。束が分かれても見えるよう globalThis に置く */
+export const ALT_INSTALLED_KEY = "__sumoraAltInstalled";
+export function altProviderInstalledAnywhere(): boolean { return (globalThis as unknown as Record<string, unknown>)[ALT_INSTALLED_KEY] === true; }
+/** 影の DeepSeek の宛先（鍵が無ければ null＝回さない）。モデルは BRAIN_SHADOW_DS_MODEL（既定は試験のブレインと同じ DeepSeek の主のモデル） */
+export function shadowDeepseekTarget(env: EnvLike = process.env): ProviderTarget | null {
+  const t = readProviderTarget(env, "deepseek");
+  if (!t) return null;
+  const m = (env.BRAIN_SHADOW_DS_MODEL ?? "").trim();
+  return m ? { ...t, model: m } : t;
+}
+/** 影の DeepSeek の費用の名札（llm_usage_logs.action）＝元の名札＋":bshadow"（影の費用だけを数える） */
+export const BRAIN_SHADOW_ACTION_SUFFIX = ":bshadow";
 
 const ALT_FETCH_MARK = "__sumoraAltProvider";
 /** 包みの内側の箱（llm-usage-recorder の開発サーバ用の包み直しが使う） */
@@ -651,6 +673,37 @@ export function flattenContent(content: string | AnthropicBlock[] | undefined): 
 }
 
 /**
+ * 2026-12-09 作業員D（統括役の頼み）: 審査の事情の網に当たった時のログ用。どの通（何番目・role）・塊（見出し）・語かだけを返す（記録だけ・答えは変えない）。
+ *   網と同じく各通を stripScreeningStaticTexts してから見る。失敗してもログを止めない
+ */
+/**
+ * 2026-12-10 作業員C（統括役の頼み・「前の基準なし」の根）: 試験（testMode）の時だけ、網に当たった語の前後（同じ行・最大80字）をログに出す。
+ *   こちらの決まった文（見出し・欄の名前・決まりの文）に当たったのか、お客様の文に当たったのかを口で見分けて、
+ *   screening-static-texts の取り除く表を実物から作るため。本番（testMode でない）では出さない。答えは変えない
+ */
+export function screeningHitLineForTest(messages: ReadonlyArray<{ role?: string; content?: string | AnthropicBlock[] }> | undefined, word: string): string | null {
+  try {
+    for (const m of messages ?? []) {
+      const t = stripScreeningStaticTexts(flattenContent(m.content) ?? "");
+      const pos = t.indexOf(word);
+      if (pos < 0) continue;
+      const ls = t.lastIndexOf("\n", pos) + 1, le = t.indexOf("\n", pos);
+      const line = t.slice(ls, le < 0 ? t.length : le);
+      const at = pos - ls;
+      return line.slice(Math.max(0, at - 50), at + word.length + 30);
+    }
+    return null;
+  } catch { return null; }
+}
+export function screeningLocateForLog(messages: ReadonlyArray<{ role?: string; content?: string | AnthropicBlock[] }> | undefined): ReturnType<typeof screeningSensitiveLocate> {
+  try {
+    return screeningSensitiveLocate((messages ?? []).map((m) => ({ role: m.role ?? null, text: stripScreeningStaticTexts(flattenContent(m.content) ?? "") })));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Anthropic の本文 → OpenAI 互換（Azure AI Foundry / DeepSeek 本家）の本文。対象外なら null。
  *
  * 2026-09-19 実際に叩いて分かったこと（scripts/check-deepseek.ts）:
@@ -681,7 +734,9 @@ export function toOpenAIBody(
       examplesFirst?: boolean;
       verbosity?: string | null;
       shapeHint?: boolean;
-      charsHint?: boolean } } = {},
+      charsHint?: boolean;
+      /** 2026-12-12 作業員R4（OPENAI_PROMPT_CACHE_RETENTION・既定なし）: prompt_cache_retention（"24h" 等）。文は変えない */
+      cacheRetention?: string | null } } = {},
 ): Record<string, unknown> | null {
   // 2026-09-19 竹内「返信の部分も deepseek に切り替えよかな」: 変換（createSseConverter）を
   //   用意した相手だけ 1文字ずつの形を通す。用意していない相手（Bedrock 等）は今までどおり対象外。
@@ -730,6 +785,7 @@ export function toOpenAIBody(
       ...(opts.openai.reasoningEffort ? { reasoning_effort: opts.openai.reasoningEffort } : {}),
       ...(schemaNote || keys ? { response_format: { type: "json_object" } } : {}),
       ...(opts.openai.cacheKey ? { prompt_cache_key: opts.openai.cacheKey } : {}),
+      ...(opts.openai.cacheKey && opts.openai.cacheRetention ? { prompt_cache_retention: opts.openai.cacheRetention } : {}),
       ...(opts.openai.verbosity ? { verbosity: opts.openai.verbosity } : {}),
       ...(body.stream && opts.allowStream ? { stream: true, stream_options: { include_usage: true } } : {}),
     };
@@ -1082,6 +1138,7 @@ async function callOpenAICompatible(
       verbosity: parts.verbosity,
       shapeHint: parts.shapeHint,
       charsHint: parts.charsHint,
+      cacheRetention: parts.promptCacheRetention ?? null,
     } } : {}),
   });
   if (!payload) return null;
@@ -1231,7 +1288,10 @@ async function shadowToOpenAI(body: AnthropicBody, routeName: string | null, con
   const on = await ps.providerShadowOnNow(conversationId); // 段階で読む（rollout_overrides・1分の控え）
   if (!on) return;
   const srv = await import("./provider-shadow-server");
-  const why = ps.shadowStopWhy({ routeName, conversationId, testMode, autoSend, on }, await srv.shadowBudgetNow());
+  // 2026-12-10 作業員F: 区切りの終わりの5日前からの影の上限の自動の寄せ（PROVIDER_SHADOW_AUTO_CAP・段の口・既定 off・上限 $20）
+  const sb0 = await srv.shadowBudgetNow();
+  const autoCapOn = sb0 ? await (await import("./rollout")).stageOnNow("PROVIDER_SHADOW_AUTO_CAP", conversationId).catch(() => false) : false;
+  const why = ps.shadowStopWhy({ routeName, conversationId, testMode, autoSend, on }, sb0 ? { ...sb0, autoCapOn } : null);
   if (why) { console.log(JSON.stringify({ tag: "provider-shadow:skip", routeName, why })); return; }
   const oa = readProviderTarget(process.env, "openai");
   if (!oa) return;
@@ -1278,6 +1338,7 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
 
     let body: AnthropicBody | null = null;
     try { body = typeof init?.body === "string" ? JSON.parse(init.body) as AnthropicBody : null; } catch { body = null; }
+    if (!body && shadowDsNote()) { shadowDsNote()?.errors.push("body_unreadable"); throw new Error("[brain-shadow] 本文が読めない（影は Claude に回さない）"); } // 2026-12-06 作業員A
     if (!body) return original(input as RequestInfo, init);
 
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
@@ -1296,6 +1357,37 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
     // 2026-10-01 竹内「1～4すべて改善する」: テストの間（deepseek-all／final-claude）は YUMA 以外の会話の呼び出しを断る（本番は readTestRun が null＝何もしない）
     const refusal = testConversationRefusal(process.env, convForGate);
     if (refusal) blockAndThrow(refusal);
+    // 2026-12-06 作業員A（竹内さんの決め 12/06 21時台「影の比べを DeepSeek で回す」・BRAIN_SHADOW_PROVIDER 既定 off）:
+    //   影の比べの DeepSeek の流れ（off と on の両方）は、Claude 宛ての呼び出しを全部 DeepSeek に回す。伏せてから送る（brain-shadow-pii・試験と同じ伏せ方）。
+    //   伏せきれない・審査の事情・失敗は送らず例外（Claude には決して戻さない＝影で Claude を払わない）。費用は名札＋":bshadow" で残す。本番・試験では通らない
+    const sdn = cfg.testMode ? null : shadowDsNote();
+    if (sdn) {
+      const action = `${routeName ?? "unknown"}${BRAIN_SHADOW_ACTION_SUFFIX}`;
+      const t = shadowDeepseekTarget(process.env);
+      if (!t) { sdn.errors.push("no_deepseek_key"); throw new Error("[brain-shadow] DeepSeek の鍵が無い（影は Claude に回さない）"); }
+      const mk = shadowDsMaskBody(body, sdn.names ?? []);
+      const maxTok = typeof mk.body.max_tokens === "number" ? mk.body.max_tokens : null;
+      if (mk.stop) {
+        sdn.stops.push(mk.stop);
+        recordAltUsage({ model: t.model, action, conversationId: convForGate, usage: {}, status: 0, errorType: "alt_skipped_pii", durationMs: 0, sysHead: null, sysKeyFull: null, maxTokens: maxTok });
+        throw new Error(`[brain-shadow] pii_stop: ${mk.stop}`);
+      }
+      const t0s = Date.now();
+      const tcfg: AltProviderConfig = { ...cfg, ...t, routes: new Map() };
+      const writeUsage = (u: Record<string, number>, errorType: string | null = null) => { sdn.usd += altUsageUsd({ model: t.model, input_uncached: u.input_tokens ?? 0, cache_read: u.cache_read_input_tokens ?? 0, output_tokens: u.output_tokens ?? 0, created_at: new Date().toISOString() }); recordAltUsage({ model: t.model, action, conversationId: convForGate, usage: u, status: 200, errorType, durationMs: Date.now() - t0s, stream: !!mk.body.stream, sysHead: null, sysKeyFull: null, maxTokens: maxTok }); };
+      try {
+        const res = await callOpenAICompatible(tcfg, mk.body as AnthropicBody, original, (u, et) => writeUsage(u as unknown as Record<string, number>, et), readBusyGuard({ DEEPSEEK_FALLBACK_CLAUDE: "off" }), routeName);
+        if (!res) throw new Error("DeepSeek に送れない形（画像つき等）");
+        sdn.routed++;
+        if (!mk.body.stream) { try { res.clone().json().then((j: { usage?: Record<string, number> }) => writeUsage(j.usage ?? {})).catch(() => { }); } catch { /* 記録だけ */ } }
+        return res;
+      } catch (e) {
+        const msg = (e instanceof Error ? e.message : String(e)).slice(0, 160);
+        sdn.errors.push(msg);
+        recordAltUsage({ model: t.model, action, conversationId: convForGate, usage: {}, status: 0, errorType: altFailureType(e), durationMs: Date.now() - t0s, sysHead: null, sysKeyFull: null, maxTokens: maxTok });
+        throw new Error(`[brain-shadow] DeepSeek の失敗（Claude には戻さない）: ${msg}`);
+      }
+    }
     // 2026-10-01: Claude に行く所は全部ここを通す。deepseek-all の間は黙って Claude に行かせず止める（LLM_TEST_ALLOW_CLAUDE に書いた名札だけ通す）。
     //   本番・普段の手元（deepseek-all でない）は strictClaudeBlockReason が null ＝今までどおり original
     // 2026-11-29 作業員L（#670・PROVIDER_SHADOW・既定 off）: Claude に行くブレインと書き手の一部の番を、裏で OpenAI にも投げて答えを記録だけ（本番の答えは変えない・待たせない）
@@ -1320,7 +1412,20 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
         if (bp.isBrainRouteName(routeName)) {
           const { stageOnNow } = await import("./rollout");
           const autoSend = isAutoSendCall(headers);
-          const on = await stageOnNow("BRAIN_PROVIDER_OPENAI", convForGate);
+          const manualOn = await stageOnNow("BRAIN_PROVIDER_OPENAI", convForGate);
+          // 2026-12-10 作業員F（竹内さん 12/10「アンソロピックのAPIつかったらスイッチできるように。特典で毎月おさえれるように」）: BRAIN_BUDGET_AUTO_OPENAI（既定 off）。
+          //   手のスイッチが off の番だけ、Claude の区切り（10日〜）の使用額が線（既定 $190）に届いたら OpenAI へ（場面は BRAIN_BUDGET_AUTO_SCENES で絞れる）。
+          //   枠×0.95・自動返信・失敗の戻しは下の brainProviderPick のまま。使用額が読めない時は Claude
+          let autoGo = false;
+          if (!manualOn && await stageOnNow("BRAIN_BUDGET_AUTO_OPENAI", convForGate)) {
+            const [{ readBudgetConfig: rb0, claudeMonthSpendUsd: cms0, spendWindowStart: sws0 }, { budgetSumsNoWait: bs0 }, { supabase: sb0 }] = await Promise.all([import("./llm-budget-route"), import("./llm-budget-route-server"), import("./supabase-server")]);
+            const c0 = rb0(process.env); const now0 = Date.now(); const s0 = bs0(sb0, now0, process.env);
+            const spend0 = s0 ? cms0(c0, { useBase: sws0(c0, now0).useBase, sinceUsd: s0.claudeUsd }) : null;
+            const ap = bp.brainBudgetAutoPick({ routeName, on: true, claudeSpendUsd: spend0, lineUsd: bp.brainBudgetLineUsd(process.env), scene: headers.get("x-sumora-scene"), scenes: bp.brainBudgetScenes(process.env) });
+            autoGo = ap.go;
+            console.log(JSON.stringify({ tag: "brain-budget-auto", route: routeName, go: ap.go, why: ap.why, conversationId: convForGate }));
+          }
+          const on = manualOn || autoGo;
           if (on) {
             const [{ readBudgetConfig }, { budgetSumsNoWait }, { supabase: sbBp }] = await Promise.all([import("./llm-budget-route"), import("./llm-budget-route-server"), import("./supabase-server")]);
             const bcfg = readBudgetConfig(process.env);
@@ -1474,7 +1579,8 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
     if (piiGate && !piiPassToOpenAI(`本文に個人の値（${piiGate}）`)) {
       recordAltUsage({ model: targetConfigFor(cfg, routeName).model, action: routeName, conversationId: convForGate, usage: {}, status: 0, errorType: "alt_skipped_pii",
         durationMs: 0, stream: !!body.stream, sysHead, sysKeyFull, maxTokens: typeof body.max_tokens === "number" ? body.max_tokens : null });
-      console.warn("[llm-alt] 本文に個人の値 → DeepSeek に出さない", JSON.stringify({ route: routeName, signal: piiGate, conversationId: convForGate }));
+      console.warn("[llm-alt] 本文に個人の値 → DeepSeek に出さない", JSON.stringify({ route: routeName, signal: piiGate, conversationId: convForGate,
+        ...(piiGate === "審査の事情" ? { at: screeningLocateForLog(body.messages) } : {}) }));
       if (routeName && NO_CLAUDE_FALLBACK_ACTIONS.has(routeName)) throw new Error(`${routeName}: 本文に個人の値（${piiGate}）があるので DeepSeek に送らない（Claude には倒さない）`);
       return toClaude(`本文に個人の値（${piiGate}）`);
     }
@@ -1503,7 +1609,8 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
         console.log(JSON.stringify({ tag: "llm-test:intake-screening", route: routeName, to: "openai", model, category: sens.category, conversationId: convForGate }));
       } else if (sens) {
         if (cfg.testMode && routeName === INTAKE_OPENAI_ACTION) console.log(JSON.stringify({ tag: "llm-test:intake-screening", route: routeName, to: "blocked", category: sens.category, conversationId: convForGate }));
-        console.warn("[llm-alt] 本文に審査の事情 → 別クラウドに出さない", JSON.stringify({ route: routeName, to: toOpenAINow ? "openai" : cfg.provider, category: sens.category, conversationId: convForGate }));
+        // 2026-12-09 作業員D: どの通・塊・語で当たったか（記録だけ・答えは変えない）。語と見出しは決まった物だけ
+        console.warn("[llm-alt] 本文に審査の事情 → 別クラウドに出さない", JSON.stringify({ route: routeName, to: toOpenAINow ? "openai" : cfg.provider, category: sens.category, conversationId: convForGate, at: screeningLocateForLog(body.messages), ...(cfg.testMode ? { line: screeningHitLineForTest(body.messages, sens.word) } : {}) }));
         return toClaude(`本文に審査の事情（${sens.category}）`);
       }
     }
@@ -1513,7 +1620,7 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
     if (routeName?.startsWith("learn_") && screeningPiiClaudeEnabled() && !(budgetTarget && piiToOpenAI)) {
       const sens = screeningSensitiveSignal(stripScreeningStaticTexts((body.messages ?? []).map((m) => flattenContent(m.content) ?? "").join("\n")));
       if (sens) {
-        console.warn("[llm-alt] 学びの本文に審査の事情 → Claude のまま", JSON.stringify({ route: routeName, category: sens.category }));
+        console.warn("[llm-alt] 学びの本文に審査の事情 → Claude のまま", JSON.stringify({ route: routeName, category: sens.category, at: screeningLocateForLog(body.messages) }));
         return toClaude(`学びの本文に審査の事情（${sens.category}）`);
       }
     }
@@ -1607,6 +1714,7 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
   (globalThis.fetch as unknown as Record<string, unknown>)[ALT_FETCH_MARK] = true;
   (globalThis.fetch as unknown as Record<symbol, unknown>)[ALT_INNER_BOX] = box;
   installed = true;
+  (globalThis as unknown as Record<string, unknown>)[ALT_INSTALLED_KEY] = true;
   console.log("[llm-alt] installed", JSON.stringify({ provider: cfg.provider, model: cfg.model, actions: [...cfg.actions],
     ...(cfg.routes.size > 0 ? { routes: [...cfg.routes.entries()].map(([k, v]) => `${k}=${v.provider}:${v.model}`) } : {}),
     ...(cfg.testMode ? { testMode: cfg.testMode } : {}) }));

@@ -12,6 +12,7 @@
 // ■ 名前: 役目は作業員22 の decided-subfields の8役目（head・press・trust・latent・bridge・close）、下の欄は作業員22 の29個（fact.value・our.checked・aim.mid 等）、
 //   確かさは assertable / basically / needs_check、潜在の種類は作業員16 の LATENT_KINDS
 
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）
 import type { SentencePlan, SevenFields, PlanRow } from "./compose-sentence-plan";
 import type { SentenceRole } from "./takeuchi-anatomy-roles";
 // 2026-11-15 作業員I: 表は版を選んで読む（COMPOSE_PHRASE_CATALOG_V2=on で竹内さんの LINE から作った2版・既定 off＝1版のまま）
@@ -27,7 +28,7 @@ import type { ClosingDecision, AnswerSource } from "./compose-value-slots";
 
 type Env = Record<string, string | undefined>;
 export function composePlanRowsV2On(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.COMPOSE_PLAN_ROWS_V2 ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("COMPOSE_PLAN_ROWS_V2", env);
 }
 export const V2_ROLES = ["head", "press", "trust", "latent", "bridge", "close"] as const;
 export type V2Role = typeof V2_ROLES[number];

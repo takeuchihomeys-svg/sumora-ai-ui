@@ -306,7 +306,7 @@ export function cellOfCode(code: string): { key: string; head: string } | null {
 
 /** お客様が書いた条件の札か（書いた人にしか付かない札）。ZERO_ZERO（書いていない敷礼0）・AGE_N・WALK_NEAR_N・送付済み・AD・全部合うは書いた条件ではない */
 function isWrittenCode(code: string): boolean {
-  if (/^(?:ZERO_ZERO|ZERO_ZERO_INFERRED|INITIAL_COST_UNKNOWN|FREE_RENT|FREE_RENT_UNLISTED|CONTRACT_FIXED|AGE_N5|AGE_N10|WALK_NEAR_N|COMMUTE_INFO)$/.test(code)) return false;
+  if (/^(?:ZERO_ZERO|ZERO_ZERO_INFERRED|ZERO_ZERO_SINGLE_ROOM|INITIAL_COST_UNKNOWN|FREE_RENT|FREE_RENT_UNLISTED|CONTRACT_FIXED|AGE_N5|AGE_N10|WALK_NEAR_N|COMMUTE_INFO)$/.test(code)) return false;
   if (/^(?:ALREADY_SENT|AD_|PROFIT_NEGATIVE|FIT_)/.test(code)) return false;
   if (fitVerdictOf(code)) return true;
   return /^(?:AGE_W|AGE_COL_|WALK_NEAR_W|WALK_TEXT_|RENT_CHEAP_|RENT_ABOVE_USUAL|RENT_BELOW_MIN|RENT_UNDER_MIN|RENT_NEAR_MIN|RENT_BAND_|RENT_TARGET_|RENT_MAX_UNRELIABLE|FREE_RENT_MATCH|CONTRACT_|RENEWAL_FEE_|INITIAL_COST_)/.test(code);
@@ -410,6 +410,7 @@ export function buildFitCells(reasonCodes: readonly string[] | null, facts: Reco
     else if (key === "sent") note = g.codes.includes("ALREADY_SENT_OTHER_ROOM") ? "同じ建物の別の部屋" : "送り直しか確認";
     else if (written) note = [wantWordOf(key, g.codes, opts?.strongEquip), TONE_WORD[tone]].filter(Boolean).join("・");
     else if (g.codes.includes("ZERO_ZERO_INFERRED")) note = "送った物件から推した";
+    else if (g.codes.includes("ZERO_ZERO_SINGLE_ROOM")) note = "1K・ワンルームの方"; // 2026-12-10 作業員F（竹内さんの決め 12/10）
     else note = points !== 0 ? "書いていない" : tone === "unread" ? "要確認" : null;
     return { ...base, head: base.head, points, tone, written, note, codes: g.codes.slice() };
   };

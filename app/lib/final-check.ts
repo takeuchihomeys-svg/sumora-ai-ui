@@ -98,11 +98,12 @@ import { isCustomerEchoFabrication } from "./fabricated-customer-words";
 import { isStaffSelfIntroNameFlag, STAFF_SELF_NAME } from "./final-check-staff-name";
 import { isViewingOfferFlag, photoOfferExempt } from "./final-check-viewing-offer";
 import { isMissingElementRuleFlag, isPassiveMisfire, isAllowedDiscountMisfire, staffStandardFilterEnabled } from "./final-check-staff-standard";
-import { issueContradictsContract, renderTurnContractNote, isConfirmPromiseAsk, type TurnContract } from "./turn-contract";
+import { isSnsSourceEchoMisfire, snsSourceEchoOn } from "./final-check-sns-source";
+import { issueContradictsContract, contractContradictBranch, renderTurnContractNote, isConfirmPromiseAsk, type TurnContract } from "./turn-contract";
 // 2026-10-13 竹内さん「指摘のアナウンスでブレインが正しいが、実際の文が修正されていない」: 直すかどうかをブレインの判断にそろえる
 import { selectRevisionIssues, annotateUnfixed, finalCheckBrainAlignEnabled, contractConfirmMiss, type HoldReason } from "./final-check-brain-align";
 import { contractAlreadySaidRepeat } from "./repeat-brain-align";
-import { fcKeepsBrainSentence, revisionAddedFactContradiction, propertyNameVariantGrounded } from "./final-check-answer-keep";
+import { fcKeepsBrainSentence, fcKeepsBrainSentenceWhy, revisionAddedFactContradiction, propertyNameVariantGrounded } from "./final-check-answer-keep";
 // 2026-11-12 作業員20（根の直し・各スイッチ既定 off）: 穴1 FC_APPLICATION_ANSWER／穴2 FC_REVISION_PASSIVE_STAFF／穴4 FC_SUGGESTION_ALIGN（final-check-roots.ts）
 import { applicationBoundaryKept, revisionStaticFor, fcSuggestionAlignEnabled, guidePossibleIsAnswer } from "./final-check-roots";
 // 2026-11-12 作業員20（残りの穴・各スイッチ既定 off）: FC_TIME_INVALID_TARGET／FC_BANNED_MATERIAL／FC_RULES_SLICE_ALIGN（final-check-roots2.ts）
@@ -117,6 +118,10 @@ import { claudeUsageUsd, usageFromAnthropic, isDeepseekPeakAt } from "./llm-pric
 import { confirmPriorPromiseOn, priorStaffConfirmObject } from "./confirm-prior-promise";
 import { fcFactsFromCompanyOn, companyPolicyBlockForCheck, standardNoticeLinesForCheck, nightPromiseRuleForCheck, gochougoDateAlignOn, hasConcreteSlot, gochougoCondTemplateOn, stripConditionTemplate } from "./final-check-facts-source";
 import { shouldDropEmptyEvidence } from "./final-check-empty-evidence";
+import { timeWordsLedgerOn } from "./time-words-ledger";
+import { issueHead } from "./final-check-brain-keep";
+import { fcRevisionNowOn } from "./entry-misread-fix"; // 2026-12-10 作業員C（aya ae321772・FC_REVISION_NOW 既定 off）
+import { ruleCitesOf, type RuleCite } from "./fc-rule-cite"; // 2026-12-12 作業員C2（竹内さん 12/12 ③・FC_RULE_CITE_RECORD 既定 on・記録だけ）
 
 export type CheckPass = "rule_check" | "anomaly_scan" | "context_check" | "meta";
 export type CheckSeverity = "block" | "warning" | "info";
@@ -152,6 +157,12 @@ export interface CheckResult {
    *  最終 CheckResult は recheck で丸ごと置換されるため、revision_count>0 で issues が空になった時に
    *  「何を直したのか」を追える唯一の記録。みく事例は「誤った direction に合わせて1回書き換えて問題解消と表示した」が追跡不能だった */
   pre_revision_issues?: string[];
+  /** 2026-12-10 作業員D: 修正前の指摘の "CODE:message の頭 20字"（final-check-brain-keep.issueHead・書き直しの後の新しい違反を code＋中身で比べる）。JSONB のキー追加のみ */
+  pre_revision_heads?: string[];
+  /** 2026-12-12 作業員C2（竹内さん 12/12 ③）: 修正前の RULE_VIOLATION が当たった学習ルール（rule_key・本文の頭・近さ）。route が confidence.rule_cites に写す（記録だけ・FC_RULE_CITE_RECORD=off で止まる） */
+  rule_cites?: RuleCite[];
+  /** 2026-12-10 作業員D: 書き直しを戻した理由（"brain_key"＝final-check-brain-keep・FC_REVISION_KEEP_BRAIN_KEY の時だけ）。JSONB のキー追加のみ */
+  revision_reverted?: string;
   /** 2026-10-08 竹内さん「最終チェックがボトルネックにならないように」: 書き直しを採った時の書き直す前の下書き（先頭600字）。
    *  書き直しが竹内さんの実送信から遠ざけたかを後で数えるため（それまで書き直す前の文はどこにも残っていなかった）。ログ tag final-check:revised にも出す */
   pre_revision_text?: string;
@@ -469,7 +480,9 @@ function jstTime(iso: string | undefined): string {
     const t = Date.parse(iso);
     if (!Number.isFinite(t)) return "";
     const p = jstParts(t);
-    return ` (${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")} JST)`;
+    // 2026-12-10 作業員L2（PROMPT_TIME_WORDS_LEDGER・既定 off）: 時刻だけだと 9/23 の「年明けに連絡します」を今日の発言と読める（aya ae321772）→ 日付・曜日も付ける
+    const day = timeWordsLedgerOn() ? `${p.m}/${p.d}（${WEEKDAYS_JA[p.dow]}）` : "";
+    return ` (${day}${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")} JST)`;
   } catch { return ""; }
 }
 
@@ -480,6 +493,22 @@ function formatHistory(msgs: FinalCheckContext["recentMessages"], limit: number)
     .map((m) => {
       const label = m.sender === "customer" ? "お客様" : (m.isAix ? "スタッフ[AIX]" : "スタッフ");
       return `${label}${jstTime(m.createdAt)}: ${(m.text || "").slice(0, 600)}`;
+    })
+    .join("\n");
+}
+
+/** 2026-12-10 作業員C（FC_REVISION_NOW）: 履歴に日付も付ける（書き直しの LLM が古い発言を今の事と読まないように） */
+function formatHistoryDated(msgs: FinalCheckContext["recentMessages"], limit: number): string {
+  if (!msgs || msgs.length === 0) return "（履歴なし）";
+  return msgs
+    .slice(-limit)
+    .map((m) => {
+      const label = m.sender === "customer" ? "お客様" : (m.isAix ? "スタッフ[AIX]" : "スタッフ");
+      const t = m.createdAt ? Date.parse(m.createdAt) : NaN;
+      const p = Number.isFinite(t) ? jstParts(t) : null;
+      // 2026-12-10 L2 の PROMPT_TIME_WORDS_LEDGER（jstTime）と同じ形: (9/23（水）20:10 JST)
+      const when = p ? ` (${p.m}/${p.d}（${WEEKDAYS_JA[p.dow]}）${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")} JST)` : "";
+      return `${label}${when}: ${(m.text || "").slice(0, 600)}`;
     })
     .join("\n");
 }
@@ -3056,6 +3085,11 @@ export async function runFinalCheck(draft: string, ctx: FinalCheckContext, optsO
         console.log(JSON.stringify({ tag: "final-check:staff-standard-misfire-dropped", pass, code, message: (raw.message ?? "").slice(0, 60), evidence: evidence.slice(0, 80) }));
         continue;
       }
+      // 2026-12-10 作業員F（統括役）: SNS 言及の禁止を、お客様が送ってきた元（TikTok の URL 等）を受ける言い方に当てない（final-check-sns-source.ts・FINAL_CHECK_SNS_SOURCE_ECHO 既定 off）
+      if (snsSourceEchoOn() && isSnsSourceEchoMisfire(pass, code, raw.message ?? "", evidence, customerTextsForFabrication(ctx).join("\n"))) {
+        console.log(JSON.stringify({ tag: "final-check:sns-source-echo-dropped", pass, code, evidence: evidence.slice(0, 80) }));
+        continue;
+      }
       // 2026-10-08 竹内さん①: 来られない事情（出張・遠方・予定が詰まって）のお客様への「オンライン内見や、室内の撮影もご対応させて頂きます」は返信の番（final-check-viewing-offer.ts・FINAL_CHECK_VIEWING_OFFER=off）
       if (isViewingOfferFlag(code, evidence, draft, customerTextsForFabrication(ctx).join("\n"))) {
         console.log(JSON.stringify({ tag: "final-check:viewing-offer-dropped", pass, code, evidence: evidence.slice(0, 80) }));
@@ -3410,9 +3444,14 @@ export function buildSonnetRevisionPrompt(draft: string, issues: CheckIssue[], c
     seenSug.add(k);
     return true;
   });
+  // 2026-12-10 作業員C（竹内さん 12/10 aya ae321772「年明けじゃないのに年明け」・FC_REVISION_NOW 既定 off）: 書き直しに今の日時と履歴の日付を渡す。
+  //   旧は履歴が時刻だけ（日付なし）で今日の日付も無く、9/23 のお客様の「年明けてご連絡させて頂きます」を今の事と読み「年明けにご連絡いただき」と書いた
+  const revNow = fcRevisionNowOn();
   const historyNote = ctx.recentMessages?.length
-    ? `\n[HISTORY]（直近会話履歴・最新5件）\n${formatHistory(ctx.recentMessages, 5)}\n[/HISTORY]\n`
-    : "";
+    ? (revNow
+      ? `\n【現在時刻】${nowJstString()}（履歴の「年明け」「来月」等はその発言の日付から数える。今の時期と合わない季節・時期の言葉を書かない）\n[HISTORY]（直近会話履歴・最新5件・日付つき）\n${formatHistoryDated(ctx.recentMessages, 5)}\n[/HISTORY]\n`
+      : `\n[HISTORY]（直近会話履歴・最新5件）\n${formatHistory(ctx.recentMessages, 5)}\n[/HISTORY]\n`)
+    : (revNow ? `\n【現在時刻】${nowJstString()}\n` : "");
   // 2026-09-09 行動台帳: 修正時に「我々が実際にしたこと」を渡し、台帳に無い行為を「再度／改めて／先ほどお送りした」の前提にさせない
   const ledgerNote = (ctx.lastCustomerMessage || ctx.ledger)
     ? `\n[ACTION_LEDGER]（我々が実際にしたこと。ここに無い行為を「再度／改めて／先ほどお送りした」等の前提にしない）\n${resolveLedger(ctx).summary}\n[/ACTION_LEDGER]\n`
@@ -3805,6 +3844,7 @@ async function runDiffRecheck(
       // 2026-10-07 「修正後ドラフト全文に〜の記述がない」も同じ（1回目と同じ・final-check-staff-standard.ts ②）
       if (staffStandardFilterEnabled() && isMissingElementRuleFlag(pass, code, evidence, draftNorm.includes(normalizeForMatch(evidence)))) continue;
       if (staffStandardFilterEnabled() && (isPassiveMisfire(pass, code, r.message ?? "", evidence) || isAllowedDiscountMisfire(pass, code, evidence, customerTextsForFabrication(ctx).join("\n")))) continue;
+      if (snsSourceEchoOn() && isSnsSourceEchoMisfire(pass, code, r.message ?? "", evidence, customerTextsForFabrication(ctx).join("\n"))) continue; // 2026-12-10 SNS の元を受ける言い方（1回目と同じ）
       // 2026-10-13 ブレイン基準: 再検査がブレインの本質と逆の事を言う指摘（閉じる番に要素を足せ・AIX/触れない項目に答えろ 等）は数えない（1回目の書き直しの選び方と同じ関数）
       if (finalCheckBrainAlignEnabled() && issueContradictsContract({ code, message: r.message ?? "", evidence, suggestion: r.suggestion ?? "" }, ctx.turnContract ?? null)) continue;
       if (applicationBoundaryKept({ code, evidence }, { contract: ctx.turnContract, draft: revised, customerText: ctx.lastCustomerMessage })) continue; // 2026-11-12 作業員20 穴1（1回目と同じ）
@@ -3851,7 +3891,7 @@ async function runDiffRecheck(
 }
 
 /** 2026-10-13 ブレイン基準: 書き直しの選び方の記録（selectRevisionIssues の held と、ブレインの裏付けで渡した指摘） */
-type AlignLog = { held: Array<{ issue: CheckIssue; reason: HoldReason }>; brainBacked: string[]; flash?: FinalCheckFlashLog };
+type AlignLog = { held: Array<{ issue: CheckIssue; reason: HoldReason }>; brainBacked: string[]; flash?: FinalCheckFlashLog; /** 2026-12-10 作業員F: contradicts_brain の枝（記録だけ） */ heldWhy?: Map<CheckIssue, string> };
 /** 書き直しに渡す指摘を選ぶ（warning・block の道で同じ関数）。旧の条件（isRevisable・本質とぶつからない・引用が本文にそのまま）は FINAL_CHECK_BRAIN_ALIGN=off で戻る */
 function pickRevisionIssues(issues: CheckIssue[], draft: string, ctx: FinalCheckContext, log: AlignLog, path: "warning" | "block"): CheckIssue[] {
   const draftNorm = normalizeForMatch(draft);
@@ -3864,8 +3904,12 @@ function pickRevisionIssues(issues: CheckIssue[], draft: string, ctx: FinalCheck
     isRevisable,
     // 2026-10-08 竹内さん Q1「本質を勝たせる」: 本質に反する中身を足させる指摘（閉じる番に要素・本質に無い確認の約束・AIX／触れない項目への答え）は書き直しに渡さない
     // 2026-11-12 作業員15: 段階の語の網（審査・契約・鍵）が今の質問・ブレインの答え／約束の文を書き直しに渡さない（既定 on・FC_ANSWER_KEEP=off で止める・承り FC_UKETAMAWARI_BRAIN は既定 off・final-check-answer-keep.ts）
-    contradicts: (i) => issueContradictsContract(i, ctx.turnContract ?? null)
-      || fcKeepsBrainSentence(i, { contract: ctx.turnContract ?? null, draft, customerText: ctx.lastCustomerMessage }),
+    // 2026-12-10 作業員F（統括役の決め）: どの枝でぶつかると見たかを log.heldWhy に残す（判断は前と同じ・revision_held の3つ目の欄に出る）
+    contradicts: (i) => {
+      const why = contractContradictBranch(i, ctx.turnContract ?? null) ?? fcKeepsBrainSentenceWhy(i, { contract: ctx.turnContract ?? null, draft, customerText: ctx.lastCustomerMessage });
+      if (why) (log.heldWhy ??= new Map()).set(i, why);
+      return why !== null;
+    },
     legacyAnchored,
   });
   log.held = held;
@@ -3889,7 +3933,7 @@ export async function runFinalCheckWithRevision(
     fc.issues = shown;
     if (overruled.length) fc.brain_overruled = overruled;
     fc.ok = !fc.issues.some((i) => i.severity === "block");
-    if (log.held.length) fc.revision_held = log.held.map((h) => `${h.issue.code}:${h.reason}`);
+    if (log.held.length) fc.revision_held = log.held.map((h) => { const w = h.reason === "contradicts_brain" ? log.heldWhy?.get(h.issue) : undefined; return `${h.issue.code}:${h.reason}${w ? `:${w}` : ""}`; });
     if (log.brainBacked.length) fc.revision_brain_backed = log.brainBacked;
   }
   return r;
@@ -3915,6 +3959,13 @@ async function runFinalCheckWithRevisionCore(
   // 2026-09-10 Fable5: 最終 CheckResult は recheck で丸ごと置換されるため、修正前の指摘をここで保存する
   const preRevisionIssues = check1.issues.map((i) => `${i.code}:${i.severity}`);
   check1.pre_revision_issues = preRevisionIssues;
+  // 2026-12-10 作業員D（C と1つにまとめた FC_REVISION_KEEP_BRAIN_KEY・記録だけ）: code が同じでも中身が違う新しい違反を数えるため message の頭も残す
+  const preRevisionHeads = check1.issues.map(issueHead);
+  check1.pre_revision_heads = preRevisionHeads;
+  // 2026-12-12 作業員C2（竹内さん 12/12 ③）: RULE_VIOLATION の当たった学習ルールを残す（記録だけ・文は変えない・失敗しても止めない）
+  let ruleCites: RuleCite[] = [];
+  try { ruleCites = ruleCitesOf(check1.issues, [ctx.dbRules ? selectRulesForCheckCached(ctx.dbRules).text : "", ctx.finalCheckRules ?? ""].filter(Boolean).join("\n\n")); } catch { ruleCites = []; }
+  if (ruleCites.length) check1.rule_cites = ruleCites;
   // 9巡目（10/08）: 1回目の RULE_VIOLATION は直した後のトレーラーに中身が残らない（codes だけ）→ 誤発火の出所（どのルールを引用したか）を見るためにログに残す
   for (const i of check1.issues) {
     if (i.code === "RULE_VIOLATION") console.log(JSON.stringify({ tag: "final-check:rule-violation-first", severity: i.severity, message: String(i.message ?? "").slice(0, 200), evidence: String(i.evidence ?? "").slice(0, 120) }));
@@ -4027,6 +4078,8 @@ async function runFinalCheckWithRevisionCore(
       recheck.revised_text = revised;
       recheck.revision_count = 1;
       recheck.pre_revision_issues = preRevisionIssues;
+      recheck.pre_revision_heads = preRevisionHeads;
+      if (ruleCites.length) recheck.rule_cites = ruleCites;
       recheck.pre_revision_text = draft.slice(0, 600);
       if (sfW.applied.length) recheck.revision_surface_fixes = sfW.applied.slice(0, 8);
       console.log(JSON.stringify({ tag: "final-check:revised", path: "warning", codes: preRevisionIssues, before: draft.slice(0, 300), after: revised.slice(0, 300) }));
@@ -4119,6 +4172,8 @@ async function runFinalCheckWithRevisionCore(
 
   bestCheck.revision_count = revisionCount;
   bestCheck.pre_revision_issues = preRevisionIssues;
+  bestCheck.pre_revision_heads = preRevisionHeads;
+  if (ruleCites.length) bestCheck.rule_cites = ruleCites;
   if (bestDraft !== draft) {
     bestCheck.pre_revision_text = draft.slice(0, 600);
     console.log(JSON.stringify({ tag: "final-check:revised", path: "block", codes: preRevisionIssues, before: draft.slice(0, 300), after: bestDraft.slice(0, 300) }));

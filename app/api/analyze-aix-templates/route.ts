@@ -281,6 +281,8 @@ export async function POST(req: NextRequest) {
       .not("aix_action_type", "is", null)
       .not("final_sent_text", "is", null)
       .neq("final_sent_text", "")
+      // 2026-12-10 作業員D: ✨の生成から入れた【AIX】の文は template_id なしで記録する（page.tsx の aiGenPick）。この集計は今まで通りテンプレートの行だけ
+      .not("template_id", "is", null)
       .not("conversation_id", "is", null)
       // 2026-09-27: テスト用の会話（YUMA）は学びに入れない
       // （直前で conversation_id IS NOT NULL に絞っているので NOT IN で NULL 行は落ちない。

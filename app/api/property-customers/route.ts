@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { loadConditionTiers, switchStageCtxForCustomer } from "@/app/lib/condition-tiers-server";
-import { enterSwitchStage } from "@/app/lib/switch-stage";
+import { enterSwitchStage, stagedOn } from "@/app/lib/switch-stage";
 import { ngPointsForSearch, type NgRow } from "@/app/lib/ng-points-grounding-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
@@ -10,6 +10,8 @@ import { searchRentMinOf, type CustomerLike } from "@/app/lib/property-brain";
 import { CLEAR_MANUAL_UPDATE_DAYS } from "@/app/lib/search-update-days";
 import { FOCUS_TTL_MS } from "@/app/lib/search-focus";
 import { areaModeForApi } from "@/app/lib/area-note-fresh";
+import { parseListPage, convLatestMap, orderIdsByActivity, slicePage, lastActivityMs, type ActivityRow } from "@/app/lib/customer-list-page";
+import { storeDesiredAreaStationsFor, desiredAreaStationsOnFor, storeFloorPlanColumnFor } from "@/app/lib/desired-area-stations-server";
 
 // 条件変更履歴の追跡対象フィールド（condition-history.ts の TRACKED と同一）
 const CONDITION_TRACKED_FIELDS = [
@@ -150,7 +152,7 @@ async function listHead(n: number) {
   const cols = await listColumns();
   const focusRows = await loadFocusRows(null);
   const [{ data: top, error }, { data: pinned }] = await Promise.all([
-    supabase.from("property_customers").select(cols).order("updated_at", { ascending: false }).limit(n),
+    supabase.from("property_customers").select(cols).or("status.is.null,status.neq.merged").order("updated_at", { ascending: false }).limit(n), // 2026-12-09 作業員D（竹内さんの決め 12/09）: 写しの行（status merged・customer-merged.ts）は外す
     focusRows.length
       ? supabase.from("property_customers").select(cols).in("id", focusRows.map((f) => f.property_customer_id))
       : Promise.resolve({ data: [] as unknown[] }),
@@ -174,10 +176,47 @@ async function listHead(n: number) {
   return NextResponse.json(out, { headers: { "Cache-Control": "no-store, must-revalidate" } });
 }
 
+// 2026-12-20 作業員W2: ?view=list&limit=50&offset=N — 最後に動きのあった順の N〜N+limit 人だけ（行の形は今の一覧と同じ toListRow）。
+//   並べるために読むのは id・updated_at・parent_customer_id と会話の property_customer_id・updated_at だけ（軽い）。重い列はそのページの人だけ読む
+async function listPage(page: { limit: number; offset: number }) {
+  const focusRows = await loadFocusRows(null);
+  const [{ data: idx, error }, { data: convIdx }] = await Promise.all([
+    supabase.from("property_customers").select("id, updated_at, parent_customer_id").or("status.is.null,status.neq.merged"),
+    supabase.from("conversations").select("property_customer_id, updated_at").not("property_customer_id", "is", null),
+  ]);
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  const convAt = convLatestMap((convIdx ?? []) as Array<{ property_customer_id?: string | null; updated_at?: string | null }>);
+  const focusAt = new Map(focusRows.map((f) => [f.property_customer_id, f.requested_at] as const));
+  const ordered = orderIdsByActivity((idx ?? []) as unknown as ActivityRow[], convAt, focusAt);
+  const cut = slicePage(ordered, page);
+  let rows: PcRow[] = [];
+  if (cut.ids.length) {
+    const { data: full, error: e2 } = await supabase.from("property_customers").select(await listColumns()).in("id", cut.ids);
+    if (e2) return NextResponse.json({ error: e2.message }, { status: 500 });
+    const byId = new Map(((full ?? []) as unknown as PcRow[]).map((r) => [r.id, r]));
+    rows = cut.ids.map((id) => byId.get(id)).filter((r): r is PcRow => !!r);
+  }
+  const convIds = [...new Set(rows.flatMap((r) => [r.id, r.parent_customer_id].filter((x): x is string => !!x)))];
+  const { data: convData } = convIds.length
+    ? await supabase.from("conversations").select(LIST_CONV_COLS).in("property_customer_id", convIds)
+    : { data: [] as unknown[] };
+  const convMap = new Map(((convData ?? []) as unknown as ConvRow[]).map((c) => [c.property_customer_id, c]));
+  const acctMap = toAccountsMap((convData ?? []) as unknown as ConvRow[]);
+  const focusMap = toFocusMap(focusRows);
+  const out = rows.map((c) => ({ ...toListRow(c, convMap, focusMap, acctMap), last_activity_at: new Date(lastActivityMs(c as unknown as ActivityRow, convAt, focusAt) || 0).toISOString() }));
+  return NextResponse.json({
+    rows: out, total: cut.total, offset: page.offset, limit: page.limit,
+    next_offset: cut.next_offset, has_more: cut.has_more, order: "last_activity",
+  }, { headers: { "Cache-Control": "no-store, must-revalidate" } });
+}
+
 export async function GET(req: NextRequest) {
   const sp = new URL(req.url).searchParams;
   const singleId = sp.get("id");
   const listView = !singleId && sp.get("view") === "list";
+  // 2026-12-20 作業員W2（竹内さん「通常５０人でそこから押すごとにてんかい」）: offset を付けた時だけページの形（最新順・total・has_more）。付けない時は今まで通り
+  const page = listView ? parseListPage(sp) : null;
+  if (page) return listPage(page);
   const headN = listView ? Math.min(LIST_HEAD_MAX, Math.max(0, Math.floor(Number(sp.get("limit")) || 0))) : 0;
   if (listView && headN > 0) return listHead(headN);
   // 2026-12-03 作業員D: 1人の時だけ段階の入れ物に入る（rollout_overrides の all／yuma を condition_tiers 等に届ける・API_SWITCH_STAGE_ENTRY 既定 off）
@@ -187,7 +226,7 @@ export async function GET(req: NextRequest) {
   }
   const pcQuery = singleId
     ? supabase.from("property_customers").select("*").eq("id", singleId)
-    : supabase.from("property_customers").select(listView ? await listColumns() : "*").order("updated_at", { ascending: false });
+    : supabase.from("property_customers").select(listView ? await listColumns() : "*").or("status.is.null,status.neq.merged").order("updated_at", { ascending: false }); // 2026-12-09 作業員D（竹内さんの決め 12/09）: 写しの行（status merged・customer-merged.ts）は外す
   const [{ data: rawData, error }, { data: convData }, focusRows] = await Promise.all([
     pcQuery,
     supabase
@@ -224,12 +263,54 @@ export async function GET(req: NextRequest) {
   }));
   // 2026-12-02 作業員D（竹内さん 12/02 昼・物件出しの条件の段）: 1人の時だけ condition_tiers（第一・第二の段＋エリアの駅の一覧）を足す。
   //   スイッチ PROPERTY_CONDITION_TIERS（既定 off）・今の列は変えない＝古い拡張はこの欄を読まないだけ。一覧（?view=list）では作らない（会話を読むため）
+  // 2026-12-08 作業員L 2代目（竹内さんの依頼 12/08・CONDITION_TIERS_STORE）: 列 condition_tiers（保存した段）は1人の時だけ返す（一覧・複数では今まで通り返さない）
+  if (!(singleId && result.length === 1)) for (const r of result as Array<Record<string, unknown>>) delete r.condition_tiers;
   if (singleId && result.length === 1) {
+    // 2026-12-15 作業員W3（CUSTOMER_TIERS_ON_READ・既定 off・案A）: 地図がまだ無く今の列から作れる客だけ、書いた後の1か所を1回通す（line-webhook の新規登録の客の合流）
+    const onRead = await (await import("@/app/lib/customer-created-tiers")).ensureTiersOnRead(supabase as unknown as SupabaseClient, singleId, "get_customer", { row: result[0] as Record<string, unknown> });
+    if (onRead.done) (result[0] as Record<string, unknown>).condition_tiers = onRead.conditionTiers ?? null;
+    const storedTiers = (result[0] as Record<string, unknown>).condition_tiers ?? null;
+    delete (result[0] as Record<string, unknown>).condition_tiers;
     const ct = await loadConditionTiers(supabase as unknown as SupabaseClient, result[0] as unknown as Parameters<typeof loadConditionTiers>[1]);
     // 2026-12-05 作業員L 2代目: エリアにサイトごとの駅・区の表記（CONDITION_TIERS_SITES・既定 off＝今と同じ）
-    if (ct) (result[0] as Record<string, unknown>).condition_tiers = await (await import("@/app/lib/condition-tiers-sites")).withTiersSites(supabase as unknown as SupabaseClient, ct);
+    const liveTiers = ct ? await (await import("@/app/lib/condition-tiers-sites")).withTiersSites(supabase as unknown as SupabaseClient, ct) : null;
+    // 2026-12-08 作業員L 2代目: 保存した段があれば tiers・retry はそれ（条件を書いた後に作った段＝読みの1か所）。無い・off の時は今まで通りその場の段
+    const cst = await import("@/app/lib/condition-tiers-store");
+    const outTiers0 = cst.tiersForResponse(liveTiers as unknown as Record<string, unknown> | null, storedTiers, cst.conditionTiersStoreOn());
+    // 2026-12-08 夜 作業員D（竹内さんの決め 12/08 夕・AREA_SECOND_TIER・既定 off）: 返す段（保存した段を重ねた後）に段ごとのエリア（tiers[].area）を付ける
+    const outTiers = outTiers0 ? await (await import("@/app/lib/area-second-tier")).withAreaSecondTier(supabase as unknown as SupabaseClient, outTiers0 as unknown as import("@/app/lib/condition-tiers").ConditionTiers) : null;
+    // 2026-12-09 作業員D（PREF_MAP_TIERS・PREF_MAP_RELAX_ORDER・既定 off）: こだわりの地図（保存した condition_tiers.pref_map）で第二の段を決め、ゆるめる順を付ける。地図なし・off は今のまま
+    const outTiersPref = outTiers ? (await import("@/app/lib/pref-map-tiers")).withPrefMapTiers(outTiers as unknown as import("@/app/lib/condition-tiers").ConditionTiers, storedTiers) : null;
+    // 2026-12-09 作業員E ⑨（PREF_MAP_AREA_UNREAD・既定 off）: エリアの読めない語の「要確認」の行に地図の強さ（地図なし・off は今のまま）
+    const outTiersUnread = outTiersPref ? (await import("@/app/lib/pref-map-area-unread")).withAreaUnreadPrefMap(outTiersPref, storedTiers) : null;
+    if (outTiersUnread) (result[0] as Record<string, unknown>).condition_tiers = outTiersUnread;
+    // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形）: ブレインが決めた検索の形（所在地／駅／段分け・根拠・確かさ・要確認）を保存がある時だけ返す
+    const searchMode = cst.storedSearchModeOf(storedTiers);
+    if (searchMode) (result[0] as Record<string, unknown>).search_mode = searchMode;
     // 2026-12-02 夜 作業員D: NG の欄は芯のある節だけを返す（NG_POINTS_GROUNDED・既定 off・元は ng_points_raw）
     Object.assign(result[0] as Record<string, unknown>, await ngPointsForSearch(supabase as unknown as SupabaseClient, result[0] as unknown as NgRow));
+    // 2026-12-08 作業員D（竹内さんの依頼 12/08・物件検索の条件整理）: desired_area が駅の列挙の時、駅ごとの各サイトの路線（station_map のまま）を area_plan に（AREA_PLAN_SITES_API・段・既定 off）
+    try {
+      const aps = await import("@/app/lib/area-plan-sites");
+      const names = aps.areaPlanSitesOn() ? aps.areaPlanStationNames((result[0] as { desired_area?: string | null }).desired_area) : null;
+      if (names) {
+        const { data: smRows } = await supabase.from("station_map").select("token, realpro_lines, itandi_lines, reins_line").in("token", names);
+        const plan = aps.areaPlanSitesOf((result[0] as { desired_area?: string | null }).desired_area, (smRows ?? []) as import("@/app/lib/area-plan-sites").AreaPlanSiteRow[]);
+        if (plan) (result[0] as Record<string, unknown>).area_plan = plan;
+      }
+    } catch (e) { console.warn("[property-customers] area_plan skipped:", e instanceof Error ? e.message : String(e)); }
+    // 2026-12-11 作業員D（統括役・Cursor 渡し書きの 5・竹内さん 12/05「読みはサーバーの1か所に」・MOVE_IN_RANGE_API 既定 off）:
+    //   入居時期の文を日付の範囲（from/to）と急ぎ／未定に（move-in-range.ts）。年の無い月は入居時期を最後に直した日（条件の履歴→作った日）から読む。読めない文は from/to null・kind unread・raw
+    if (stagedOn("MOVE_IN_RANGE_API")) {
+      try {
+        const row = result[0] as { id: string; move_in_time?: string | null; created_at?: string | null };
+        let setAtIso: string | null = row.created_at ?? null;
+        const { data: h } = await supabase.from("property_condition_history").select("created_at").eq("property_customer_id", row.id).eq("changed_field", "move_in_time").order("created_at", { ascending: false }).limit(1).maybeSingle();
+        if ((h as { created_at?: string } | null)?.created_at) setAtIso = (h as { created_at: string }).created_at;
+        const { moveInRangeOf } = await import("@/app/lib/move-in-range");
+        (result[0] as Record<string, unknown>).move_in_range = moveInRangeOf(row.move_in_time ?? null, { nowIso: new Date().toISOString(), setAtIso });
+      } catch (e) { console.warn("[property-customers] move_in_range skipped:", e instanceof Error ? e.message : String(e)); }
+    }
   }
   return NextResponse.json(result, {
     headers: { "Cache-Control": "no-store, must-revalidate" },
@@ -237,7 +318,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json();
+  let body = await req.json();
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: エリアを駅の表（station_map）の token の列挙で書く（元の言い方は other_requests の先頭・desired-area-stations.ts）
+  if (body && typeof body === "object" && !Array.isArray(body)) body = (await storeDesiredAreaStationsFor(supabase as unknown as SupabaseClient, "screen_new", body as Record<string, unknown>, null)).updates;
   const { error, data } = await supabase
     .from("property_customers")
     .insert(body)
@@ -247,6 +330,8 @@ export async function POST(req: NextRequest) {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
+  // 2026-12-15 作業員W3（CUSTOMER_CREATED_TIERS・既定 off）: 画面で作った直後に条件の段と地図を作る（書いた後の1か所に合流）
+  await (await import("@/app/lib/customer-created-tiers")).afterCustomerCreated(supabase as unknown as SupabaseClient, (data as { id?: string } | null)?.id, "screen_new");
   return NextResponse.json(data, { status: 201 });
 }
 
@@ -304,6 +389,16 @@ export async function PATCH(req: NextRequest) {
     }
   }
 
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: エリアを駅の表（station_map）の token の列挙で書く（元の言い方は other_requests の先頭・desired-area-stations.ts）
+  //   12/08 夕: 段は会話の入れ物の中で読む（desiredAreaStationsOnFor・外で読むと表の段が効かない）
+  const areaStage = typeof fields.desired_area === "string" ? await desiredAreaStationsOnFor(supabase as unknown as SupabaseClient, { customerId: id }) : null;
+  if (typeof fields.desired_area === "string" && areaStage?.on) {
+    const { data: areaCur } = await supabase.from("property_customers").select("other_requests, commute_station").eq("id", id).maybeSingle();
+    const ds = await storeDesiredAreaStationsFor(supabase as unknown as SupabaseClient, "screen_edit", fields, (areaCur ?? null) as { other_requests?: unknown; commute_station?: unknown } | null, { ctx: areaStage.ctx });
+    if (ds.changed) Object.assign(fields, ds.updates);
+  }
+  // 2026-12-11 作業員D（統括役・FLOOR_PLAN_COLUMN_SYMBOLS 既定 off）: 画面の保存でも間取りの欄を記号にそろえる（文の部分は other_requests の先頭・否定の言い方は書き換えない）
+  if (typeof fields.floor_plan === "string") await storeFloorPlanColumnFor(supabase as unknown as SupabaseClient, "screen_edit", fields, null, { customerId: id });
   // 条件フィールドが含まれる場合、UPDATE前に旧値を取得（変更履歴の diff 用）
   const trackedInPatch = CONDITION_TRACKED_FIELDS.filter((f) => f in fields);
   let oldConditionRow: Record<string, unknown> | null = null;

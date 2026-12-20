@@ -8,6 +8,7 @@ import { ASK_PARTS_FIELD } from "./ask-parts";
 import { TURN_READ_BRAIN_FIELD } from "./turn-read";
 import { CUSTOMER_MEMO_HEAD } from "./customer-memo";
 import { ASKS_FACTS_HEAD } from "./compose-asks-facts";
+import { stripScreeningStaticExtra } from "./screening-static-texts-extra";
 
 // 2026-11-27 作業員L（今夜の煙の1問 q472・統括役の急ぎ）: お客様のメモの見出し・書き手の使う事実の見出し（どちらも「出所つき」）を足した
 export const SCREENING_STATIC_TEXTS: readonly string[] = [NOW_VS_LATER_FIELD, ASK_PARTS_FIELD, TURN_READ_BRAIN_FIELD, CUSTOMER_MEMO_HEAD, ASKS_FACTS_HEAD].filter((s) => typeof s === "string" && s.length >= 20);
@@ -16,5 +17,6 @@ export const SCREENING_STATIC_TEXTS: readonly string[] = [NOW_VS_LATER_FIELD, AS
 export function stripScreeningStaticTexts(text: string): string {
   let t = String(text ?? "");
   for (const s of SCREENING_STATIC_TEXTS) if (t.includes(s)) t = t.split(s).join(" ");
-  return t;
+  // 2026-12-10 作業員C: 足し分（SCREENING_STATIC_TEXTS_EXTRA・既定 off・試験で on）
+  return stripScreeningStaticExtra(t);
 }

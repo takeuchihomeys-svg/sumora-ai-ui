@@ -219,9 +219,25 @@ export async function startAtOf(sb: SupabaseClient, it: ItemRow): Promise<number
   if (it.done_at) return Date.parse(it.done_at);
   const { data } = await sb.from("work_item_events").select("at").eq("item_id", it.id).eq("to_stage", "on").order("at", { ascending: true }).limit(1);
   const at = (data?.[0] as { at?: string } | undefined)?.at;
-  return at ? Date.parse(at) : null;
+  if (at) return Date.parse(at);
+  // 2026-12-07 作業員D（竹内さんの決定 12/07「改善の循環を速く」②）: 台帳の段の記録が無くても、段の表（rollout_overrides）で off 以外にした時を本番に入った時とみなす
+  //   （例 #641 AIX_SHOULD_BE_HAND_V2 は on なのに台帳の on の記録が無く、7日の突き合わせに一度も届いていなかった）
+  if (it.switch_name) {
+    const { data: ro } = await sb.from("rollout_overrides").select("stage,updated_at").eq("switch_name", it.switch_name).limit(1);
+    const r = (ro?.[0] ?? null) as { stage?: string | null; updated_at?: string | null } | null;
+    if (r?.updated_at && String(r.stage ?? "").trim().toLowerCase() !== "off") return Date.parse(r.updated_at);
+  }
+  return null;
+}
+/** 2026-12-07 作業員D: 見込みの幅が無い作業の「前の値」（forecast_before か、本番に入る前の日までの quality_daily の最新） */
+async function beforeValueOf(sb: SupabaseClient, it: ItemRow, scope: string, startMs: number): Promise<number | null> {
+  if (it.forecast_before != null) return it.forecast_before;
+  const { data } = await sb.from("quality_daily").select("value").eq("metric", it.forecast_metric!).eq("scope", scope).lt("day", jstDay(startMs)).order("day", { ascending: false }).limit(1);
+  return num((data?.[0] as { value?: unknown } | undefined)?.value ?? null);
 }
 
+/** 見込みの幅が無い作業の悪化の線（前の値からの下げ幅・pt） */
+export const NO_BAND_TOL = 2;
 export type ForecastCheckOut = { lines: string[]; fix: string[]; checked: number; inBand: number; due: number; misses: Array<{ id: number; title: string; owner: string | null; verdict: string; value: number | null; low: number | null; high: number | null; hint: MapCause | null }> };
 /**
  * 見込みの突き合わせ: 本番に入って 7日・14日経った作業の実測を、同じ数え方・同じ書き手の選び方で出し、幅の外なら要確認に。
@@ -235,7 +251,7 @@ export async function forecastCheck(sb: SupabaseClient, items: ItemRow[], o: { n
     const checks = it.forecast_checks ?? [];
     out.checked += checks.length ? 1 : 0;
     if (checks.length && checks[checks.length - 1].verdict === "in") out.inBand++;
-    if (!it.forecast_metric || it.forecast_low == null || it.forecast_high == null) continue;
+    if (!it.forecast_metric) continue;
     const start = await startAtOf(sb, it);
     const due = dueChecksOf(start, now, checks.map((c) => c.day));
     if (!due.length) continue;
@@ -254,12 +270,21 @@ export async function forecastCheck(sb: SupabaseClient, items: ItemRow[], o: { n
       const q = (await latestQd(sb, it.forecast_metric, def?.qdScope ?? "all", jstDay(start! + 7 * 86_400_000))) ?? (await latestQd(sb, `map:${it.forecast_metric}:value`, "all", jstDay(start! + 7 * 86_400_000)));
       value = q?.value ?? null; n = q?.n ?? null;
     }
-    const verdict = forecastVerdictOf(it.forecast_low, it.forecast_high, value, n);
+    // 2026-12-07 作業員D: 見込みの幅が無い作業は「前の値から下がらないこと」を幅にする（前の値 −${NO_BAND_TOL}pt を下回れば悪化）
+    let low = it.forecast_low, high = it.forecast_high, bandNote = "";
+    if (low == null || high == null) {
+      const before = await beforeValueOf(sb, it, def?.qdScope ?? "all", start!);
+      if (before == null) { out.lines.push(`- #${it.id}: 見込みの幅も前の値も無い（${it.forecast_metric}）→ 突き合わせない`); continue; }
+      low = Math.round((before - NO_BAND_TOL) * 10) / 10; high = Number.POSITIVE_INFINITY; bandNote = `（幅なし→前の値 ${before} から −${NO_BAND_TOL}pt まで）`;
+    }
+    const verdict = forecastVerdictOf(low, high, value, n);
     const add = due.map((d) => ({ day: d, value, n, verdict, at: new Date(now).toISOString(), cause_hint: hint }));
-    out.lines.push(`- #${it.id} ${it.title.slice(0, 40)}: ${due.join("・")}日後 ${value ?? "—"}%（n ${n ?? "—"}）・見込み ${it.forecast_low}〜${it.forecast_high} → ${verdict === "in" ? "幅の中" : verdict === "below" ? "下に外れ" : verdict === "above" ? "上に外れ" : "判断保留（n が小さい・数が無い）"}${hint && verdict !== "in" ? `・原因の候補 ${MAP_CAUSE_JA[hint]}` : ""}`);
+    out.lines.push(`- #${it.id} ${it.title.slice(0, 40)}: ${due.join("・")}日後 ${value ?? "—"}%（n ${n ?? "—"}）・見込み ${low}〜${Number.isFinite(high) ? high : ""}${bandNote} → ${verdict === "in" ? "幅の中" : verdict === "below" ? "下に外れ" : verdict === "above" ? "上に外れ" : "判断保留（n が小さい・数が無い）"}${hint && verdict !== "in" ? `・原因の候補 ${MAP_CAUSE_JA[hint]}` : ""}`);
     if (verdict === "below" || verdict === "above") {
-      out.misses.push({ id: it.id, title: it.title, owner: it.owner, verdict, value, low: it.forecast_low, high: it.forecast_high, hint });
-      out.fix.push(`見込みの外れ: #${it.id}（${value}% が ${it.forecast_low}〜${it.forecast_high} の${verdict === "below" ? "下" : "上"}）→ 原因を4つ（材料／読み違い／判断／数え方）に分けて --forecast-cause で記録（${it.owner ?? "統括役"}）`);
+      out.misses.push({ id: it.id, title: it.title, owner: it.owner, verdict, value, low, high: Number.isFinite(high) ? high : null, hint });
+      // 2026-12-07 作業員D: on の直しが下に外れた（悪化）＝統括役への戻す候補の1行
+      if (verdict === "below" && it.stage === "on") out.fix.push(`戻す候補（統括役へ）: #${it.id} ${it.switch_name ?? it.title.slice(0, 30)}（${due.join("・")}日後 ${value}% が ${low} を下回った・n ${n ?? "—"}）`);
+      out.fix.push(`見込みの外れ: #${it.id}（${value}% が ${low}〜${Number.isFinite(high) ? high : ""} の${verdict === "below" ? "下" : "上"}）→ 原因を4つ（材料／読み違い／判断／数え方）に分けて --forecast-cause で記録（${it.owner ?? "統括役"}）`);
     }
     if (o.write) {
       const { error } = await sb.from("work_items").update({ forecast_checks: [...checks, ...add], measured_after: value, measured_n: n, measured_at: new Date(now).toISOString(), forecast_verdict: verdict, updated_at: new Date(now).toISOString() }).eq("id", it.id);
@@ -280,7 +305,9 @@ export const leafLine = (r: RankedLeaf) => `${r.rank}. ${r.key.split("/").slice(
  */
 export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: boolean; night?: boolean; force?: boolean; days?: number; roots?: string[]; env?: Record<string, string | undefined> } = {}) {
   const now = o.now ?? Date.now(), day = jstDay(now), night = o.night ?? isNightJst(now);
-  const lines: string[] = [], fix: string[] = [], qd: QdOut[] = [], holes: Array<{ title: string; owner: string; next: string; reach: "未確認" | "届いている" | "届いていない"; misses: number }> = [];
+  const lines: string[] = [], fix: string[] = [], qd: QdOut[] = [], holes: Array<{ title: string; owner: string; next: string; reach: "未確認" | "届いている" | "届いていない"; misses: number; leaf?: string }> = [],
+    // 2026-12-07 作業員L 2代目（竹内さんの決定 12/07・統括役の決め ③）: 朝の1枚で「持ち主を決める」と出た葉（作業の無い・穴の葉）＝弱い葉の台帳の候補（self-improve が weak-leaf-ledger で行にする）
+    weakLeaves: Array<{ key: string; n: number; misses: number; rootOwner: string }> = [];
   // 2026-11-23 作業員N2（KB 0f38f47f）: 統括の学びの葉の印（現行の conductor_lessons.leaf_keys・軽い読み）＝穴が統括に届いているかの元
   //   2026-11-23 作業員P の holeReachOf（学びの葉の印・葉の材料の行が連携の地図の見張りでつながっているか＝2つの道）。読みは cache に1回だけ
   const reachCache: { lessons?: string[]; linkage?: LinkageStatus | null } = {};
@@ -350,6 +377,7 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
         ...(hs.length ? [`- 作業がまだ無い所: ${hs.slice(0, 4).map((h) => `${leafJa(h.key)}（${h.misses}）`).join("・")}`] : []),
         ...(bad.length ? [`- ⚠ 数え方の点検: 子を足して親に戻らない所 ${bad.length}（数え方の誤り）`] : []));
     }
+    if (!(def.compare && !def.primary)) for (const r of ranked) if (r.hole || !r.items.length) weakLeaves.push({ key: r.key, n: r.n, misses: r.misses, rootOwner: def.owner });
     for (const b of bad) fix.push(`地図の数え方の誤り: ${b.key} の子の合計 n ${b.childN}/${b.n}・外れ ${b.childMisses}/${b.misses} → ${def.owner}`);
     // 並べて見る用の版（主でない compare 付き）の穴は台帳に足さない（主の版と重なる）
     // 2026-11-23 作業員N2（竹内さんの決定 KB 0f38f47f・統括役の頼み・作業員P と揃えた）: 上位3つの線を外し、本当の外れが3以上の穴を全部台帳へ（題で重ねない・--write の時だけ）。
@@ -372,7 +400,7 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
       const rr = await holeReachOf(sb, h.key, reachCache).catch(() => ({ reach: "未確認" as const, via: null, cutRows: [] as string[] }));
       const reach = rr.reach;
       fix.push(`地図の穴: ${h.key}（外れ ${h.misses}・作業も見込みも無い・統括に届いているか ${reach}${rr.cutRows?.length ? `・切れている材料 ${rr.cutRows.slice(0, 3).join("・")}` : ""}）→ 持ち主の案 ${own.owner}（${own.why}）`);
-      holes.push({ title: `地図の穴: ${h.key}`, owner: own.owner, reach, misses: h.misses, next: `外れ ${h.misses}/${h.n}・${h.reasons?.length ? `弱い駅（${h.reasons.join("・")}）` : "作業も見込みも無い葉"}（台帳 #610 の地図）・持ち主の案 ${own.owner}（${own.why}）・統括に届いているか ${reach} → 外れの番を実物で読み、原因の4つで直しを作る` });
+      holes.push({ title: `地図の穴: ${h.key}`, owner: own.owner, reach, misses: h.misses, leaf: h.key /* 2026-12-07 作業員L 2代目（統括役の決め ①）: 葉の鍵を forecast_leaf に＝地図の順位が行を葉に結ぶ */, next: `外れ ${h.misses}/${h.n}・${h.reasons?.length ? `弱い駅（${h.reasons.join("・")}）` : "作業も見込みも無い葉"}（台帳 #610 の地図）・持ち主の案 ${own.owner}（${own.why}）・統括に届いているか ${reach} → 外れの番を実物で読み、原因の4つで直しを作る` });
     }
     // 2026-11-25 作業員A（統括役の頼み）: 前の日の数と数え方の版が違えば印の1行（数の detail.count_version）
     try {
@@ -408,7 +436,7 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
     { day, metric: "forecast:checked", scope: "all", value: fc.checked, n: withF.length },
     { day, metric: "forecast:in_band", scope: "all", value: fc.checked ? Math.round((fc.inBand / fc.checked) * 1000) / 10 : null, n: fc.checked },
     { day, metric: "forecast:no_forecast_p01", scope: "all", value: no.length, n: no.length, detail: { ids: no.map((x) => x.id).slice(0, 50) } });
-  return { lines, fix, qd, holes };
+  return { lines, fix, qd, holes, weakLeaves };
 }
 
 export { MAP_ROOTS, rootOf, rankLeaves, sumMismatches, leavesOf, holesOf, covers };

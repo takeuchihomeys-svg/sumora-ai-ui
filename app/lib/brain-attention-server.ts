@@ -244,7 +244,7 @@ async function buildTargetInputs(
       ignoredAix: ignoredFollowUpStreak(aixBy.get(conv.id) ?? [], lastCustomerAt), hotDrop, hotDropSilentDays,
       contactDueYmd: opts.contactDue?.get(conv.id)?.ymd ?? null, contactDueTitle: opts.contactDue?.get(conv.id)?.title ?? null,
       // 2026-10-28 竹内さん #10: お客様がスモ割を名指しした（読めた発言の中・新しい順の最初）。TARGET_SUMOWARI=on の時だけ
-      sumowariNamedAt: flagOn(process.env.TARGET_SUMOWARI) ? ((custTextsBy.get(conv.id) ?? []).find((m) => sumowariNamedIn(m.text))?.at ?? null) : null,
+      sumowariNamedAt: targetSumowariOn() ? ((custTextsBy.get(conv.id) ?? []).find((m) => sumowariNamedIn(m.text))?.at ?? null) : null,
     };
     return { conv, input, pendingAixAction: item?.action ?? null, pendingCheckPattern: item?.check_pattern ?? null };
   });
@@ -493,4 +493,10 @@ export async function loadAttentionMap(db: Db = supabase, opts: { sinceDays?: nu
     out[x.conv.id] = { needs: n.needs, reason: n.reason, tier, rank: attentionRank({ pendingAixAction: x.pendingAixAction, tier }), pendingAixAction: x.pendingAixAction };
   }
   return out;
+}
+
+/** 2026-12-08 作業員C（built_off の棚卸し B）: TARGET_SUMOWARI を段階で読む（注目の一覧は会話をまたぐ＝会話の入れ物が無い所は all と env の =on だけ効く） */
+function targetSumowariOn(): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("TARGET_SUMOWARI", process.env, { kind: "off" }) : flagOn(process.env.TARGET_SUMOWARI);
 }

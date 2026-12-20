@@ -56,17 +56,25 @@ export function outcomeOf(offCode: string, onCode: string, staff: ReadonlyArray<
   return { outcome: onHit && !offHit ? "closer" : offHit && !onHit ? "farther" : "same", offHit, onHit };
 }
 
-export type ShadowRunLite = { switch_name: string; differs: boolean | null; outcome: string | null; created_at: string };
-export type ShadowVerdict = { switch_name: string; n: number; differs: number; closer: number; farther: number; same: number;
-  verdict: "promote" | "stop" | "split" | "few"; why: string };
+// 2026-12-06 作業員A（竹内さんの決め 12/06 21時台・BRAIN_SHADOW_PROVIDER）: 行に provider（claude＝本番の Claude の off と比べる・deepseek＝off と on の両方を DeepSeek で作り直す）。
+//   モデルの違いを差に混ぜないよう、数えは直しと provider の組ごと（provider の無い古い行は claude）
+export type ShadowProvider = "claude" | "deepseek";
+export const providerOfRow = (p: string | null | undefined): ShadowProvider => (String(p ?? "").trim().toLowerCase() === "deepseek" ? "deepseek" : "claude");
+export type ShadowRunLite = { switch_name: string; differs: boolean | null; outcome: string | null; created_at: string; provider?: string | null; on_marks?: unknown };
+export type ShadowVerdict = { switch_name: string; provider: ShadowProvider; n: number; differs: number; closer: number; farther: number; same: number;
+  verdict: "promote" | "stop" | "split" | "few"; why: string;
+  /** 2026-12-16 作業員W1（BRAIN_SHADOW_FLIP_GUARD）: off の2回が割れて効き・悪化から外した番／on の2回が割れた番（on_marks を読んだ時だけ数える） */
+  flipOff?: number; flipOn?: number };
 /** 数の線（直しごと・直近7日・differs かつ unknown 以外の番）。関所と朝の1枚がこの1か所を読む */
 export const SHADOW_LINES = { promoteCloserMin: 3, stopFartherMin: 2, windowDays: 7 } as const;
 export function shadowVerdictOf(rows: ReadonlyArray<ShadowRunLite>, nowMs: number = Date.now()): ShadowVerdict[] {
   const since = nowMs - SHADOW_LINES.windowDays * 86_400_000;
   const by = new Map<string, ShadowRunLite[]>();
-  for (const r of rows) { if (Date.parse(r.created_at) < since) continue; const a = by.get(r.switch_name) ?? []; a.push(r); by.set(r.switch_name, a); }
+  const keyOf = (r: ShadowRunLite) => `${r.switch_name}|${providerOfRow(r.provider)}`;
+  for (const r of rows) { if (Date.parse(r.created_at) < since || SHADOW_NOT_TARGET_NAMES.has(r.switch_name)) continue; const a = by.get(keyOf(r)) ?? []; a.push(r); by.set(keyOf(r), a); }
   const out: ShadowVerdict[] = [];
-  for (const [sw, rs] of by) {
+  for (const [key, rs] of by) {
+    const [sw, prov] = key.split("|") as [string, ShadowProvider];
     const d = rs.filter((r) => r.differs);
     const scored = d.filter((r) => r.outcome && r.outcome !== "unknown");
     const closer = scored.filter((r) => r.outcome === "closer").length, farther = scored.filter((r) => r.outcome === "farther").length, same = scored.filter((r) => r.outcome === "same").length;
@@ -75,9 +83,42 @@ export function shadowVerdictOf(rows: ReadonlyArray<ShadowRunLite>, nowMs: numbe
     else if (farther >= SHADOW_LINES.stopFartherMin && farther > closer) { verdict = "stop"; why = `遠のいた ${farther} ＞ 近づいた ${closer}（止める候補）`; }
     else if (closer + farther > 0) { verdict = "split"; why = `近づいた ${closer}・遠のいた ${farther}（割れ＝試験で守りを見る）`; }
     else { verdict = "few"; why = `比べられた番 ${scored.length}（少ない＝試験に回す）`; }
-    out.push({ switch_name: sw, n: rs.length, differs: d.length, closer, farther, same, verdict, why });
+    const flipOff = rs.filter((r) => shadowMarksHas(r.on_marks, SHADOW_FLIP_OFF)).length, flipOn = rs.filter((r) => shadowMarksHas(r.on_marks, SHADOW_FLIP_ON)).length;
+    out.push({ switch_name: sw, provider: prov, n: rs.length, differs: d.length, closer, farther, same, verdict, why, ...(flipOff || flipOn ? { flipOff, flipOn } : {}) });
   }
-  return out.sort((a, b) => a.switch_name.localeCompare(b.switch_name));
+  return out.sort((a, b) => a.switch_name.localeCompare(b.switch_name) || a.provider.localeCompare(b.provider));
+}
+
+// ─── Claude の確かめ（竹内さんの決め 12/06 21時台 ④）────────────────────────────────────────────────
+//   DeepSeek の影で「段上げの候補」になった直しだけ、段上げの前に Claude で1〜2回確かめる（最後の Claude の1日の上限 60 の中で・exam-conductor が数える）。
+//   確かめの結果は shadow_targets.claude_check（pending＝積んだ・pass＝通った・fail＝外れた）。朝の段上げの1枚はこの答えを1行に出す
+export type ClaudeCheck = "pending" | "pass" | "fail" | null;
+export const CLAUDE_CONFIRM_MAX_QUESTIONS = 2;
+export type ClaudeConfirmState = "none" | "wait" | "queued" | "pass" | "fail";
+/** 直し1つの確かめの状態（純関数）。Claude の影（provider=claude）の段上げの候補は Claude で作った物なので確かめは要らない（none） */
+export function claudeConfirmStateOf(v: Pick<ShadowVerdict, "verdict" | "provider">, check: string | null | undefined): ClaudeConfirmState {
+  if (v.verdict !== "promote" || v.provider !== "deepseek") return "none";
+  const c = String(check ?? "").trim().toLowerCase();
+  return c === "pass" ? "pass" : c === "fail" ? "fail" : c === "pending" ? "queued" : "wait";
+}
+/** 確かめに使う番（違った番のうち試験の問題が作られた物・近づいた番を先に・最大2つ）。問題が無ければ空（D の入口待ち） */
+export function claudeConfirmPick(rows: ReadonlyArray<{ switch_name: string; provider?: string | null; differs: boolean | null; outcome: string | null; question_id?: string | null; created_at: string }>, sw: string, max: number = CLAUDE_CONFIRM_MAX_QUESTIONS): string[] {
+  const rank = (o: string | null) => (o === "closer" ? 0 : o === "same" ? 1 : o === "farther" ? 2 : 3);
+  const xs = rows.filter((r) => r.switch_name === sw && providerOfRow(r.provider) === "deepseek" && r.differs && r.question_id)
+    .sort((a, b) => rank(a.outcome) - rank(b.outcome) || b.created_at.localeCompare(a.created_at));
+  return [...new Set(xs.map((r) => String(r.question_id)))].slice(0, Math.max(0, max));
+}
+/** 朝の段上げの1枚に出す1行（直し1つ・L2 が import する）。数・判定・Claude の確かめの状態 */
+export function shadowMorningLine(v: ShadowVerdict, check: string | null | undefined): string {
+  const st = claudeConfirmStateOf(v, check);
+  const head = `- 影の比べ ${v.switch_name}（${v.provider === "deepseek" ? "DeepSeek で off と on" : "本番の Claude の off と比べ"}・7日 ${v.n}番・違った ${v.differs}・同じ ${v.same}）: ${v.why}`; // 2026-12-10 作業員D（統括役の決め）: 「同じ」の数も出す
+  const tail = st === "wait" ? "・**Claude の確かめ待ち**（段上げはまだ）"
+    : st === "queued" ? "・Claude の確かめを積んだ（結果待ち・段上げはまだ）"
+    : st === "pass" ? "・Claude の確かめ 通過（段上げしてよい）"
+    : st === "fail" ? "・Claude の確かめで外れ（段上げしない）"
+    : "";
+  const flip = v.flipOff || v.flipOn ? `・揺れで外した ${v.flipOff ?? 0}（off の2回が割れた番）${v.flipOn ? `・on の2回が割れた ${v.flipOn}` : ""}` : "";
+  return head + flip + tail;
 }
 
 /** 今の番に回す直し（stage=on・今日の数が上限の内・priority の小さい順・同じ priority は今日の数の少ない方）。無ければ null */
@@ -92,3 +133,79 @@ export function shadowBudgetStop(todayUsd: number, env: Record<string, string | 
   const cap = Number(env.BRAIN_SHADOW_DAILY_USD ?? "") || 3;
   return todayUsd >= cap;
 }
+
+// ─── 2026-12-09 作業員D（統括役の承認「下見で候補をまとめて on にし、印の出た対象から選ぶ」・BRAIN_SHADOW_MULTI_PREFLIGHT 既定 off）───
+//   今までは番ごとに対象を1つ選んでから下見をし、その対象の印が出なければ番ごと捨てていた（対象が1つだと影がほとんど回らない）。
+//   on の時は、回してよい候補（stage on・この会話で段が off・今日の上限の内）を全部 on にして1回だけ下見し、印の出た候補から1つ選ぶ。
+//   ②（ブレインまで回す）は選んだ1つだけ on にする（ほかの候補は今のまま）＝比べの意味は今までと同じ。
+//   ⚠ 候補を全部 on にした下見の印なので、他の候補と組み合わさって初めて出る印は ② で出ないことがある（その番は on と off が同じに出るだけ・費用は ② の1回分）。
+//   印の出た候補が無い番は、どの対象の数にも入れず SHADOW_NO_MARK_NAME の行で下見の費用だけ残す（対象の1日の上限を空の番で使わない）。
+export const SHADOW_NO_MARK_NAME = "SHADOW_PREFLIGHT_NO_MARK";
+// 2026-12-16 作業員W3（統括役の頼み「SHADOW_PREFLIGHT_NO_MARK は7日で91回すべて error」）: 91回は全部 DeepSeek の影の門の「回さない」
+//   （ds_skip: 申込の書類・個人の値の通がある＝申込フォームの欄 59・生年月日 17・申込書 15）。multi の時は行の名前を下見の前に
+//   SHADOW_NO_MARK_NAME にしてから門で止めるので、「下見の印が無い」の行が全部 error に見えていた（下見まで行っていない）。
+//   SHADOW_DS_SKIP_LABEL（既定 off）の時、門で回さなかった行の名前を SHADOW_DS_SKIP_NAME に分ける（数えから外すのは SHADOW_NO_MARK_NAME と同じ）
+export const SHADOW_DS_SKIP_NAME = "SHADOW_DS_SKIP";
+/** 対象の数え・候補から外す行の名前（下見の印なし・門で回さない） */
+export const SHADOW_NOT_TARGET_NAMES: ReadonlySet<string> = new Set([SHADOW_NO_MARK_NAME, SHADOW_DS_SKIP_NAME]);
+/** 門で回さなかった行の名前（純関数）: multi で切り替えが on の時だけ分ける。ほかは今の名前のまま */
+export function shadowSkipRowName(current: string, o: { multi: boolean; on: boolean }): string {
+  return o.multi && o.on && current === SHADOW_NO_MARK_NAME ? SHADOW_DS_SKIP_NAME : current;
+}
+/** 回してよい候補（stage=on・段が off・今日の数が上限の内）。並びは pickShadowTarget と同じ（priority の小さい順・今日の数の少ない順） */
+export function shadowCandidates(targets: ReadonlyArray<ShadowTarget>, todayCount: ReadonlyMap<string, number>, staged: (name: string) => boolean): ShadowTarget[] {
+  const xs = targets.filter((t) => !SHADOW_NOT_TARGET_NAMES.has(t.switch_name) && String(t.stage).trim().toLowerCase() === "on" && staged(t.switch_name) && (todayCount.get(t.switch_name) ?? 0) < Math.max(0, t.max_per_day));
+  return xs.sort((a, b) => a.priority - b.priority || (todayCount.get(a.switch_name) ?? 0) - (todayCount.get(b.switch_name) ?? 0));
+}
+/** その候補の印が下見に出たか（target_mark が無い候補は印が1つでもあれば出た扱い＝今までと同じ） */
+export const shadowMarkedFor = (t: Pick<ShadowTarget, "target_mark">, marks: ReadonlyArray<string>): boolean => (t.target_mark ? marks.includes(t.target_mark) : marks.length > 0);
+/** 下見の印から回す1つを選ぶ（候補の並びのまま・印の出た最初の物）。無ければ null */
+export function pickShadowTargetByMarks(candidates: ReadonlyArray<ShadowTarget>, marks: ReadonlyArray<string>): ShadowTarget | null {
+  return candidates.find((t) => shadowMarkedFor(t, marks)) ?? null;
+}
+// 2026-12-10 作業員D（竹内さん「deepseek で大量に」・統括役の決め）: 1つの番で影を2〜3の対象に回す（BRAIN_SHADOW_MULTI_TARGET・段階で読む・既定 off）。
+//   1番の対象を1つにしていると、1日のお客様の番（30〜50）で頭打ちになる。off の判断は対象に関係なく同じ（ほかの候補は今のまま）なので、
+//   DeepSeek の影は off を1回だけ作り、on を対象ごとに作る（1対象足すごとにブレイン1回）。選び方は pickShadowTargetByMarks と同じ並び（印の当たる物を先に）。
+export const SHADOW_PER_TURN_MAX = 3;
+/** 下見の印から回す対象を最大 max 個選ぶ（候補の並びのまま・印の出た物だけ）。target_mark のある候補を先に（印の名前の無い候補は「印が1つでもあれば」なので後ろ） */
+export function pickShadowTargetsByMarks(candidates: ReadonlyArray<ShadowTarget>, marks: ReadonlyArray<string>, max: number = SHADOW_PER_TURN_MAX): ShadowTarget[] {
+  const hit = candidates.filter((t) => shadowMarkedFor(t, marks));
+  const named = hit.filter((t) => !!t.target_mark), loose = hit.filter((t) => !t.target_mark);
+  return [...named, ...loose].slice(0, Math.max(1, Math.floor(max)));
+}
+
+// ─── 2026-12-09 作業員D（統括役の決め・DDL なし）: ②の出口の印を on_marks に足す ──────────────────────────────
+//   on_marks（jsonb・読む所は無い）は下見の印の並び。②まで回した番だけ、後ろに「out:<印>」（on の判断の material_marks）と
+//   「cct_off:<値>」「cct_on:<値>」（condition_change_type・無ければ null）を足す。BRAIN_COND_OBJECT_SOURCE のように
+//   一手の符号が変わりにくい直しで、消した（off に値・on が null）／消さなかったを朝の数えで読めるようにする（作業員F の頼み）。
+export const SHADOW_OUT_PREFIX = "out:";
+type MetaWithMarks = { material_marks?: unknown; condition_change_type?: unknown } | null | undefined;
+export function shadowOutMarksOf(preMarks: ReadonlyArray<string>, onMeta: MetaWithMarks, offMeta: MetaWithMarks): string[] {
+  const mm = (onMeta?.material_marks && typeof onMeta.material_marks === "object" ? onMeta.material_marks : {}) as Record<string, unknown>;
+  const out = Object.keys(mm).filter((k) => Number(mm[k] ?? 0) > 0).sort().map((k) => `${SHADOW_OUT_PREFIX}${k}`);
+  const cct = (m: MetaWithMarks) => { const v = String(m?.condition_change_type ?? "").trim(); return v || "null"; };
+  return [...preMarks, ...out, `cct_off:${cct(offMeta)}`, `cct_on:${cct(onMeta)}`];
+}
+
+// ─── 2026-12-16 作業員W1（統括役の頼み・W3 の調べ・BRAIN_SHADOW_FLIP_GUARD 既定 off）: 境目で揺れる番を効き・悪化の数から外す ───────────
+//   W3 の調べ: multi の形は1つの番で DeepSeek の off を1回だけ作って全対象の on と比べるので、off が1回揺れると全対象に「遠のいた」が付く。
+//   返信か AIX かの境目は同じ入力でも回ごとに答えが変わる（7日 same 35・farther 11・unknown 36・af78236a 12/11 00:06 の番が例）。
+//   on の時（DeepSeek の影だけ）: off も on も同じ番で2回ずつ回す。off の2回の一手の符号が割れた番は「境目で揺れる」として
+//   differs を null にする（shadowVerdictOf も関所・夜の鎖・細分化の葉も differs で数えるので、読む所を直さずに全部から外れる）＋ on_marks に印 flip:off。
+//   on の2回が割れた番は印 flip:on だけ（効きの数には残す・on 側の揺れは直しの性質かもしれないので数だけ出す）。
+//   費用: 1番で 下見1＋off2＋on2＋足す対象ごとに on2。1日 $3 の上限はそのまま・足す対象は最大 SHADOW_FLIP_PER_TURN_MAX(2) まで（今の3から絞る）。DDL なし（on_marks の印）
+export const SHADOW_FLIP_OFF = "flip:off";
+export const SHADOW_FLIP_ON = "flip:on";
+export const SHADOW_FLIP_PER_TURN_MAX = 2;
+export function shadowMarksHas(onMarks: unknown, mark: string): boolean {
+  return Array.isArray(onMarks) && onMarks.some((m) => m === mark);
+}
+/** 2回ずつの一手の符号から割れを読む（純関数）。2回目が無い（null）時は割れない扱い */
+export function shadowFlipOf(off: readonly [string, string | null], on: readonly [string, string | null]): { offSplit: boolean; onSplit: boolean; marks: string[] } {
+  const offSplit = off[1] !== null && off[0] !== off[1], onSplit = on[1] !== null && on[0] !== on[1];
+  return { offSplit, onSplit, marks: [...(offSplit ? [SHADOW_FLIP_OFF] : []), ...(onSplit ? [SHADOW_FLIP_ON] : [])] };
+}
+/** off と on が違ったか（off が割れた番は null＝比べない） */
+export const shadowDiffersOf = (offCode: string, onCode: string, offSplit: boolean): boolean | null => (offSplit ? null : offCode !== onCode);
+/** 1日の上限の見積もり: 下見の額の何倍か（今の形＝下見1＋off1＋on1＋足す対象 / 揺れの守り＝下見1＋off2＋on2＋足す対象ごとに2） */
+export const shadowRunsPerTurn = (extras: number, flip: boolean): number => (flip ? 5 + 2 * extras : 3 + extras);

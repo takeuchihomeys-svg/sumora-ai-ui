@@ -8,9 +8,10 @@
 // 残す安全の線: 弔事・病気・ご家族の事情のキャンセルは受け止めのみ（ea4fceee）・中身の無い進捗テンプレ・条件の再ヒアリングを書かない
 // 既定 off（入れる: BRAIN_RULES_678_FACTS=on）。10/14 確かめる人: 7構成のうち off の時だけ一番高い（17/30）・⑥を「事実で決める」にするとお礼の番を AIX に寄せ、
 //   AIX の言い過ぎを減らす目的と逆。⑦の当てる範囲は旧と同じ直近3通（engagement_stance の STANCE_WAIT2_FACTS とそろえた）
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 
 export function rules678FactsEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BRAIN_RULES_678_FACTS ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("BRAIN_RULES_678_FACTS", env);
 }
 
 export const RULE6_FACTS = "ルール⑥（感謝・了承だけの番・事実の材料）: 顧客の最新メッセージが感謝・了承だけ（60字未満・質問・要望・懸念なし）の番。竹内さんの実際（お礼だけの 154番）: 短い返信で受ける・何も送らない・約束を果たす AIX（物件の AIX を押した 36番＝23%・約束の直後のお礼は黙って後で AIX が多い）。aix は会話の事実で決める（まだ果たしていない約束があり結果が出ていれば果たす AIX・送る物件があれば物件の AIX・受けるだけなら null）。返信を書く時は reply_direction を「感謝を1行で受け取り、既に済んだ・これからする具体を1つだけ添える（合計50〜130字）」にする。中身のない進捗テンプレ（急いで進めております等）・条件の再ヒアリング・検討依頼の繰り返しは書かない（avoid_topics に追加）。直前スタッフ発言に既に「ご検討ください」がある時は特に繰り返さない。迷った時: メッセージに質問・要求が1つでもあればこのルールを当てない。";

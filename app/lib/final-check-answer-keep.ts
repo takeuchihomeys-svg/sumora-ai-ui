@@ -155,7 +155,19 @@ export function fcKeepsBrainSentence(
   issue: AnswerKeepIssue,
   o: { contract: TurnContract | null | undefined; draft: string; customerText: string | null | undefined; env?: Env },
 ): boolean {
-  return phaseBanKeepsAnswer(issue, o) || uketamawariKeeps(issue, o) || gochougoRescheduleKeeps(issue, o) || promiseKeeps(issue, o);
+  return fcKeepsBrainSentenceWhy(issue, o) !== null;
+}
+
+/** 2026-12-10 作業員F（統括役の決め・held の contradicts_brain の目読みで、どの守りが効いたか記録に無く再現できなかった）: どの守りで残したか（無ければ null・記録だけ） */
+export function fcKeepsBrainSentenceWhy(
+  issue: AnswerKeepIssue,
+  o: { contract: TurnContract | null | undefined; draft: string; customerText: string | null | undefined; env?: Env },
+): "keep_phase" | "keep_uketamawari" | "keep_reschedule" | "keep_promise" | null {
+  if (phaseBanKeepsAnswer(issue, o)) return "keep_phase";
+  if (uketamawariKeeps(issue, o)) return "keep_uketamawari";
+  if (gochougoRescheduleKeeps(issue, o)) return "keep_reschedule";
+  if (promiseKeeps(issue, o)) return "keep_promise";
+  return null;
 }
 
 /** 物件名の表記ゆれ（全角空白・中黒・号室の有無）を外して比べる形 */

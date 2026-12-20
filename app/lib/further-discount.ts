@@ -7,6 +7,8 @@
 //   家賃だけの値下げ（「家賃もう少し下がったりしないですよね」）は初期費用の割引ではない＝当てない（rent-negotiation-guard の領分）。
 //   戻す: FURTHER_DISCOUNT_DAIHYO=off
 
+import { stagedOn, STAGE_OFF } from "./switch-stage";
+
 /** 値下げ・割引の依頼の語（cost-explain-text の NEGOTIATION_RE と同じ語の並び＋「下げることは」「安くなりますか」） */
 const DISCOUNT_ASK_RE = /安くなりませんか|安くなりますか|安くできますか|安く出来ますか|安くして(?:もら|いただ|頂)|もう少し安く|もう少し(?:抑え|下げ)|これ以上[^\n。]{0,10}(?:抑え|安く|下げ)|値引き|(?:割引|値下げ)[^\n。]{0,6}(?:ないんですか|ありませんか|できませんか|出来ませんか|して(?:もら|いただ|頂))|(?:礼金|敷金|初期費用|費用)[^\n。]{0,8}下げ(?:る|られ)/;
 /**
@@ -43,6 +45,10 @@ export function customerAsksFurtherDiscount(turnText: string | null | undefined)
   return customerAsksFurtherDiscountCore(t, false);
 }
 function customerAsksFurtherDiscountCore(t: string, colloquialHit: boolean): boolean {
+  // 2026-12-10 作業員C（統括役・37677382 の型C の調べ）: 割引へのお礼（「お値引きありがとうございます」「お値引きのご対応ありがとうございます」）は依頼ではない。
+  //   旧は「値引き」の1語で当たり、90日の rule:further_discount_daihyo 6番のうち2番がこれ（3d2b1f6a 11/12 お礼だけ→人は物件の AIX／12/09 お礼＋申込の依頼→人は申込）。
+  //   お礼の句を除いた残りに依頼の語がある時だけ今まで通り。FURTHER_DISCOUNT_THANKS_SKIP=on の時だけ（既定 off）
+  if (furtherDiscountThanksSkipOn() && discountThanksOnly(t)) return false;
   if (!colloquialHit && !DISCOUNT_ASK_RE.test(t) && !(askWideEnabled() && DISCOUNT_ASK_WIDE_RE.test(t))) return false;
   if (RENT_ONLY_RE.test(t) && !COST_WORD_RE.test(t)) return false;
   // 他社の見積と比べての不審（安すぎる理由）は 初期費用を説明 の領分・分割の話は返信（カード払い）
@@ -61,6 +67,19 @@ function customerAsksFurtherDiscountCore(t: string, colloquialHit: boolean): boo
   //   「安くなりませんかね？」等の問いの形は今まで通り（77b29095 は人も最大限の答え）。本物の割引の依頼 18通は外れない（同じ監査）。戻す: FURTHER_DISCOUNT_POINTER=off
   if ((typeof process === "undefined" || (process.env?.FURTHER_DISCOUNT_POINTER ?? "").toLowerCase() !== "off") && wishWithoutPointer(t)) return false;
   return true;
+}
+export function furtherDiscountThanksSkipOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOn("FURTHER_DISCOUNT_THANKS_SKIP", env, STAGE_OFF);
+}
+/** 割引・値引きへのお礼の句（「お値引きありがとうございます」「お値引きのご対応ありがとうございます」「割引して頂き助かります」） */
+const DISCOUNT_THANKS_RE = /(?:お?値引き?|割引)(?:の(?:ご)?対応|して(?:頂|いただ)き|いただき|頂き)?[^\n。！!？?]{0,6}(?:ありがと|有難|有り難|感謝|助かり|嬉し)/g;
+/** 割引へのお礼の句があり、それを除くと依頼の語が残らない（＝お礼だけ・純関数） */
+export function discountThanksOnly(text: string | null | undefined): boolean {
+  const t = String(text ?? "").normalize("NFKC");
+  if (!DISCOUNT_THANKS_RE.test(t)) return false;
+  DISCOUNT_THANKS_RE.lastIndex = 0;
+  const rest = t.replace(DISCOUNT_THANKS_RE, "");
+  return !DISCOUNT_ASK_RE.test(rest) && !(askWideEnabled() && DISCOUNT_ASK_WIDE_RE.test(rest)) && !colloquialDiscountAsk(rest);
 }
 /** 願いの形（抑えたい・安くお願い）だけで、送った物件・見積の物件を指す語が無い（＝条件＝安いお部屋を探す形） */
 const WISH_FORM_RE = /(?:抑え|安く|下げ)(?:たい|て欲し|てほし)|安く(?:お願い|して下さい|してください)|安い(?:方|ほう|の|お部屋|部屋)が(?:いい|良い)/;

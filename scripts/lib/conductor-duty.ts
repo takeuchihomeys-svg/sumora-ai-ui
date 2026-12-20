@@ -26,10 +26,10 @@ export type DutyRow = { id: string; name: string; owner: string; have: string[];
 export const PART_KEYS_1130: Readonly<Record<string, readonly string[]>> = {
   "n.flex": ["fresh_volatile_last", "check_order_guide", "date_wish_s3_fired", "demote_date_wish_s3", "material_miss_note", "search_choice_two_mode", "focus_guard", "fast_slow", "focus_brain_wide", "focus_ack_keep"],
   "n.promise": ["overdue_nudge_rule", "conductor_todos", "ack_pickup_path", "ack_pickup_search_now", "check_now_possible", "fulfil_turn", "rule6_open", "rule6_open_turn", "ack_confirm", "overdue_call_view", "overdue_check_strict", /* 2026-12-02 作業員L 2代目（#78・#69） */ "overdue_pickup_strict", "estimate_keep_alt", "check_result_state", "ack_form_count_aix"],
-  "route.now": ["topic_state", "application_line_docs_only", "info_fill", "route_substate", "substate_context", "substate_multi_station", "viewed_state", "brought_check_pending", "route_type_material", "substate_also_at", "station_ours_split"],
+  "route.now": ["topic_state", "application_line_docs_only", "info_fill", "route_substate", "substate_context", "substate_multi_station", "viewed_state", "new_arrival_wait_state", "brought_check_pending", "route_type_material", "substate_also_at", "station_ours_split", "viewing_scheduled_state", "move_in_later_state"],
   "n.feeling": ["mindset_fresh"],
-  "n.asks": ["viewing_area", "where_agency", "company_fact_check_direct", "brokerage_fee_sumora", "brokerage_fee_ieyasu_giga", "switch_from_other_agency", "estimate_multi_props", "current_property_name_repair", "answerable_direct_fired", "demote_answerable_direct", "contract_all_sent", "contract_screening_guarantor", "equip_wish", "equip_text_loose", "equip_install_only", "move_in_general", "move_in_line", "residential_only", "screening_no_rewrite_turn", "screening_signal_brain_first", "unanswered", "pickup_fit_now", "material_fetch_got", "contract_pet_cleaning", "first_contact_self_send", "screenshot_speaker", "company_fact_proactive"],
-  "route.path": ["condition_tiers", "tiers_keep_pickup_aix", "first_contact_area_ask", "first_contact_area_ask_two_stage", "backplan_next_stone", "backplan_to_writer", "cond_pickup_sent_first", "far_move_in_search_now", "first_contact_two_stage", "route_estimate_next", "route_move_in_later_split", "route_next_by_turn", "route_path_line", "substate_fact", "aims_after_aix", "branch_split", "route_ack_setup_not_today", "route_greeting_sent_skip", "route_lapsed_viewing"],
+  "n.asks": ["viewing_area", "where_agency", "company_fact_check_direct", "brokerage_fee_sumora", "brokerage_fee_ieyasu_giga", "switch_from_other_agency", "estimate_multi_props", "current_property_name_repair", "answerable_direct_fired", "demote_answerable_direct", "contract_all_sent", "contract_screening_guarantor", "equip_wish", "equip_text_loose", "equip_install_only", "move_in_general", "move_in_line", "move_in_past_line", "area_plan_line", "residential_only", "screening_no_rewrite_turn", "screening_signal_brain_first", "unanswered", "pickup_fit_now", "material_fetch_got", "contract_pet_cleaning", "first_contact_self_send", "screenshot_speaker", "company_fact_proactive"],
+  "route.path": ["condition_tiers", "unscored_wish_line", "tiers_keep_pickup_aix", "first_contact_area_ask", "first_contact_area_ask_two_stage", "backplan_next_stone", "backplan_to_writer", "cond_pickup_sent_first", "far_move_in_search_now", "first_contact_two_stage", "route_estimate_next", "route_move_in_later_split", "route_next_by_turn", "route_path_line", "substate_fact", "aims_after_aix", "branch_split", "route_ack_setup_not_today", "route_greeting_sent_skip", "route_lapsed_viewing"],
   "n.trust": ["exchange", "exchange_intake", "our_parts_wide", "customer_karte", "opener_schema"],
   "n.link": ["message_plan", "ack_soft_next", "estimate_reaction", "send_combo", "brief_read_extra", "aix_desk_recheck"],
   "n.chrono": ["msg_window_units", "silent_since_ours"],
@@ -49,7 +49,7 @@ const CONDUCTOR_DUTY_BASE: readonly DutyRow[] = [
   { id: "n.flex", name: "臨機応変", owner: "作業員L", have: ["read.turn_read"], use: ["conductor.check_order"], reflect: ["conductor.compose_plan"] },
   { id: "n.trust", name: "信頼", owner: "作業員L", have: ["read.exchange"], use: ["conductor.our_side"], reflect: ["writer.reply"] },
   { id: "n.feeling", name: "気持ち", owner: "作業員A", have: ["read.mindset", "read.latent_five"], use: ["conductor.focus"], reflect: ["conductor.compose_roles"], partKeys: ["mindset_station"] },
-  { id: "n.appeal", name: "訴求", owner: "作業員A", have: ["read.uptake"], use: ["conductor.aix_desk"], reflect: ["writer.aix_second"], partKeys: ["aix_boundary", "aix_dictionary", "pickup_why", "aix_usage_context"] },
+  { id: "n.appeal", name: "訴求", owner: "作業員A", have: ["read.uptake"], use: ["conductor.aix_desk"], reflect: ["writer.aix_second"], partKeys: ["aix_dictionary", "pickup_why", "aix_usage_context"] }, // 2026-12-16 作業員W1（#1366）: aix_boundary は退役で外した
   { id: "n.asks", name: "要件", owner: "作業員A", have: ["read.turn_read"], use: ["conductor.brief"], reflect: ["conductor.delivery"], partKeys: ["prorated_rent_line"] },
   { id: "n.link", name: "つなぎ", owner: "作業員L", have: ["read.uptake"], use: ["conductor.combo"], reflect: ["writer.reply"] },
   { id: "n.lessons", name: "統括の学び", owner: "作業員L", have: ["rag.near_focus"], use: ["conductor.near"], reflect: ["conductor.brief"], parts: ["CONDUCTOR_LESSONS"] },
@@ -71,8 +71,17 @@ export const PART_KEYS_RELATION_1201: Readonly<Record<string, readonly string[]>
   "n.promise": ["relation_promise"], "n.trust": ["relation_reply_speed", "relation_deep"], "n.appeal": ["relation_effect"],
   "n.asks": ["asks_map"], // 2026-12-01 作業員D: お客様の頼み事の地図（scripts/audit-asks-map.ts・晩の数え・まだブレインには渡さない）
 };
+/** 2026-12-07 作業員L 2代目（竹内さんの決定 12/07 KB b250ded1・統括役の頼み 1）: 部品の表に無かった材料の印 13 を土台の下へ（A の PART_KEYS_1130・D の表は触らない） */
+export const PART_KEYS_1207: Readonly<Record<string, readonly string[]>> = {
+  "n.promise": ["estimate_decl_wide", "overdue_business_days", "overdue_week_words"],
+  "n.chrono": ["fresh_stable_order", "sent_confirmed", "timeline_wide"],
+  "n.asks": ["d1103_n20", "payment_transfer_first"],
+  "n.flex": ["kb_situation", "rag_examples"],
+  "n.feeling": ["pass_wide"],
+  "route.now": ["seven_fields", "viewing_confirmed_ack"],
+};
 export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => {
-  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? [])];
+  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? [])];
   return add.length ? { ...r, partKeys: [...new Set([...(r.partKeys ?? []), ...add])] } : r;
 });
 

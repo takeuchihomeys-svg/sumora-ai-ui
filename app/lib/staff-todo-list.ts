@@ -168,7 +168,10 @@ export type TodoInput = {
   nextActions?: Readonly<Record<string, string>>;
   /** 2026-11-24 #667（STAFF_TODO_CLOSE_BY_SENT=on の時だけ読み手が入れる）: お客様に物件を送った時刻（sent_properties・グループへの共有と確認の結果の AIX は除く） */
   propertySends?: ReadonlyArray<TodoDeliveryRow>;
+  /** 2026-12-08 作業員A（案 B・WORKPLACE_AREA_CUE=on の時だけ読み手が入れる・workplace-area-cue）: お客様の地域の手がかりから作った条件の変更の案（スタッフが確かめる） */
+  conditionCues?: ReadonlyArray<TodoConditionCue>;
 };
+export type TodoConditionCue = { conversation_id: string; message_at: string; line: string; evidence: string };
 /** 組み立ての任意の入れ口（司令塔＝将来つなぎのブレインが迷う所の順を決める） */
 export type TodoBuildOptions = { conductor?: TodoConductor | null; /** 2026-11-24 #667: 14営業日を過ぎて外した約束を list.stalePromises に集める（古い約束の段・数え） */ collectStale?: boolean };
 /**
@@ -183,7 +186,7 @@ export type StalePromise = { id: number; conversationId: string; header: string;
 export const OLD_PROMISES_MAX = 10;
 
 // ─── 出力 ─────────────────────────────────────────────────────────────
-export type TodoSource = "aix_item" | "promise" | "viewing" | "unanswered" | "target_new_arrival" | "silent_followup";
+export type TodoSource = "aix_item" | "promise" | "viewing" | "unanswered" | "target_new_arrival" | "silent_followup" | "condition_cue";
 export type TodoItem = {
   key: string;
   conversationId: string;
@@ -598,6 +601,27 @@ export function buildStaffTodoList(input: TodoInput, opts: TodoBuildOptions = {}
         key, conversationId: cid, source: "silent_followup", action: null, checkPattern: null, kindLabel: "追い",
         task: `${jstMDHm(last.created_at)} のこちらの連絡から返事が1日ありません。新着の物件か内覧のご案内で一言お送りする（送るかはスタッフが決める）`,
         originAt: last.created_at, dueAt: endOfBizDayIso(at), dueHasTime: false, doneAt: marked,
+      });
+    }
+  }
+
+  // ④-3 2026-12-08 作業員A（案 B・統括役の決め・WORKPLACE_AREA_CUE＝読み手が conditionCues を入れた時だけ・既定 off）: 「職場が〇〇」「〇〇寄り」「〇〇線も視野」から
+  //   作った条件の変更の案を1会話1行で出す（far-move-in-todo と同じく読み手の手前で決める）。登録の条件は書き換えない＝確かめて直すのはスタッフ
+  if (input.conditionCues?.length) {
+    const seen = new Set<string>();
+    for (const c of [...input.conditionCues].sort((a, b) => t(b.message_at) - t(a.message_at))) {
+      const cid = c.conversation_id;
+      if (seen.has(cid) || isTestConversation(cid)) continue;
+      const conv = convById.get(cid);
+      if (conv && postApplyOrClosed(conv)) { skip("condition_cue_post_apply"); continue; }
+      seen.add(cid);
+      const key = `cue:${cid}:${c.message_at}`;
+      const marked = markedAt(key, input.marks, at);
+      if (marked && t(marked) < dayStart) continue;
+      items.push({
+        key, conversationId: cid, source: "condition_cue", action: null, checkPattern: null, kindLabel: "条件の確認",
+        task: `${c.line}（お客様「${c.evidence.slice(0, 40)}」）・合っていれば条件の欄を直す`,
+        originAt: c.message_at, dueAt: endOfBizDayIso(at), dueHasTime: false, doneAt: marked,
       });
     }
   }

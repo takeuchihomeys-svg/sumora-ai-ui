@@ -7,7 +7,28 @@
 //     ③ 中身が残る: 名前のある枝に乗っている（枝は消さない）か、HEAD が main か別の枝に入っている
 //     ④ 台帳の開いた行（todo〜on・waiting_owner・blocked）の題・次の一手に、作業場所の名前か枝の名前が出てこない
 export const FREE_ALERT_GB = 15;
-export const PROTECTED_WORKTREES: readonly string[] = ["exam-night", "merge-1130", "a-aix-1123", "todo-old-1124", "train-1112", "c-exam-1201", "d-relation-1201", "cursor-ext", "base-c982"]; // 12/01 統括役: cursor-ext・base-c982 も今使っている
+export const PROTECTED_WORKTREES: readonly string[] = ["exam-night", "boss-merge-1212", "merge-1130", "a-aix-1123", "todo-old-1124", "train-1112", "c-exam-1201", "d-relation-1201", "cursor-ext", "base-c982"]; // 12/01 統括役: cursor-ext・base-c982 も今使っている／12/20 統括役の合流の写し boss-merge-1212
+
+/** 2026-12-20 統括役（竹内さん「ちゃんと整理していく仕組みになるようにして」）: 試験の係の列で待っている・流れている依頼の cwd（作業場所）は消さない。
+ *  依頼ファイル（*.json・*.json.claimed）の cwd の末尾の名前を返す（純関数に近い・読めない物は飛ばす） */
+export function queueCwdNames(jobs: ReadonlyArray<{ cwd?: string | null }>): string[] {
+  const out = new Set<string>();
+  for (const j of jobs) {
+    const m = String(j.cwd ?? "").replace(/\\/g, "/").match(/\.claude\/worktrees\/([^/]+)/);
+    if (m) out.add(m[1]);
+  }
+  return [...out];
+}
+
+/** 本体の node_modules が無事か（消す前と後で比べる）。上の段の数と、つなぎで消えやすかった包みの中身の有無 */
+export type NodeModulesHealth = { topLevel: number; missing: string[] };
+export const NODE_MODULES_SENTINELS: readonly string[] = ["typescript", "tsx", "next", "@supabase/supabase-js", "pdfjs-dist", "rimraf", "@napi-rs/canvas"];
+export function healthBroken(before: NodeModulesHealth, after: NodeModulesHealth): string | null {
+  if (after.topLevel < before.topLevel) return `本体の node_modules の上の段が ${before.topLevel}→${after.topLevel} に減った`;
+  const lost = after.missing.filter((m) => !before.missing.includes(m));
+  if (lost.length) return `本体の包みの中身が消えた: ${lost.join("・")}`;
+  return null;
+}
 /** 記録していない変更のうち雑音として数えない物（棚卸し 12/01 の L の見立てと同じ） */
 export const NOISE_RE = /(^|\/)(gate-excluded\.json|rules_digest_review\.md|tmp-[^/]*\.ts|kb-[^/]*\.json)$/;
 /** 動画編集 AI の一時フォルダ（Python の mkdtemp の既定 tmpXXXX・名前に動画の語）。Temp の数とは別に出す */
@@ -17,9 +38,10 @@ export type WorktreeInfo = {
   name: string; branch: string | null; headInBranch: boolean; dirty: string[]; lastTouchMs: number; sizeBytes: number | null;
 };
 export type SafeVerdict = { name: string; safe: boolean; why: string[]; sizeBytes: number | null; branch: string | null };
-export function safeOf(w: WorktreeInfo, o: { nowMs: number; openLedgerText: string; protectedNames?: readonly string[] }): SafeVerdict {
+export function safeOf(w: WorktreeInfo, o: { nowMs: number; openLedgerText: string; protectedNames?: readonly string[]; queueNames?: readonly string[] }): SafeVerdict {
   const why: string[] = [];
   if ((o.protectedNames ?? PROTECTED_WORKTREES).includes(w.name)) why.push("今使っている作業場所");
+  if ((o.queueNames ?? []).includes(w.name)) why.push("試験の係の列の依頼が使う");
   if (o.nowMs - w.lastTouchMs < 3 * 86_400_000) why.push("3日以内に触った");
   const dirty = w.dirty.filter((f) => !NOISE_RE.test(f));
   if (dirty.length) why.push(`記録していない変更 ${dirty.length}（${dirty.slice(0, 3).join("・")}${dirty.length > 3 ? " ほか" : ""}）`);

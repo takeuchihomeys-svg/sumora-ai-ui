@@ -7,9 +7,10 @@
 //     ① ブレインの材料に「今の番から N分・その間に確かめの AIX の準備が【有る／無い】」の1行（判断はブレイン・KB P0 575a7cd5 の重点の材料）
 //     ② 確認・見積の2択（約束か、その場の AIX か）の先に選んだ側を、60分を過ぎて確かめの準備が有れば AIX、それ以外は約束の返信にする
 //        （2択を作る所の直前＝後の役が前を書き換えない・KB 0dbfbc97）
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-07 作業員D: 段階で読む（既定 off・答えは今と同じ）
 export const ELAPSED_TURN_MIN = 60;
 export function turnElapsedOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.TURN_ELAPSED_TWO_CHOICE ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("TURN_ELAPSED_TWO_CHOICE", env);
 }
 const CHECK_AIX = new Set(["property_check_result", "acknowledge_check", "estimate_sheet"]);
 

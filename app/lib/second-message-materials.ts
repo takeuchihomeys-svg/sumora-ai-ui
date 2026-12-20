@@ -15,6 +15,7 @@
 // 切替: 2026-10-22 既定 on（止める SECOND_MSG_MATERIALS=off＝プロンプトも出力も旧と1文字も同じ）。試し（✨2通目 22番・竹内さんの送信が正解・scripts/yuma-r11-aix-text.ts --toggle）: 似ている度 0.372→0.380・作り事 0/0・見積書の後のご査収の食い違い 3→2。
 //   10/22 足した材料（同じスイッチの中）: 統括（LINE のブレイン）の判断の束（ボタン・ピッカー・なぜ・この AIX で受ける依頼・続けて送る物）／
 //   このボタン・ピッカーの意味（竹内基準・aix-catalog.aixMeaningForGenerator・お手本の文は渡さない）／物件の判断の中身（売上サポの理由・合う条件・決め手・お客様の反応）
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { buildRequestLedger, applyBrainRequestStatus, uncoveredRequests, TOPIC_JA, type LedgerItem, type RequestItem } from "./request-ledger";
 import { trackPromises, type OpenPromise } from "./promise-tracker";
 import { promiseReadUnifiedOn } from "./promise-read";
@@ -202,7 +203,7 @@ const SENT_KIND_LINE: Record<SentKind, string> = {
 //     1通目の文と食い違う時は1通目の文が正と添える。
 // ─────────────────────────────────────────────────────────────────────────────
 export function aixCheckValuePrefillOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.AIX_CHECK_VALUE_PREFILL ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("AIX_CHECK_VALUE_PREFILL", env);
 }
 export type CheckValueRow = { property_names?: string[] | null; prop_statuses?: string[] | null; check_pattern?: string | null; created_at?: string | null };
 const STATUS_JA: Record<string, string> = { available: "募集中", unavailable: "募集中ではない（申込あり・募集終了を含む）", ended: "募集終了", second: "2番手以降", applied: "申込あり" };

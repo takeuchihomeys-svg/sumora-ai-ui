@@ -22,7 +22,11 @@ import type { SceneId } from "./aix-scene-evidence";
 import { isOtherAgentViewingApplyQuestion, isOtherAgentViewingPlan } from "./other-agent-viewing";
 import { latestRankMention } from "./parallel-second";
 import { withRefinedNext, lapsedViewingOpens } from "./apply-route-next";
+import { withInterestLeaf } from "./interest-leaf";
+import { viewingUnconfirmedSignal, viewingLapsedFromHistoryOn, type LapsedHistoryRow } from "./viewing-lapsed-signal";
 import { applyRoutePathLineOn, routePathBrainLine, routePathOf } from "./route-path";
+import { applyCheckFirstOn, applyCheckFirstSignalOf, isApplyIntentForCheck } from "./apply-check-first";
+import { moveInLaterBranch110On, moveInLaterBeyondLine } from "./move-in-later-branch-110";
 
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
 
@@ -117,7 +121,9 @@ export type RouteBranchId =
   | "negotiation" | "cannot_come_soon" | "move_in_later" | "rank_waiting" | "rank_offered" | "considering" | "new_arrival_wait"
   | "silent" | "postponed" | "declined"
   /** 2026-11-23 作業員R（#621）: 内覧が流れた（VIEWING_LAPSED_BRANCH=on の時だけ開く・apply-route-next.lapsedViewingBranchOn） */
-  | "viewing_lapsed";
+  | "viewing_lapsed"
+  /** 2026-12-13 作業員W3（竹内さんの決め a2b2056b）: 申込の意思の番で先に確かめる（APPLY_INTENT_CHECK_FIRST=on の時だけ開く・apply-check-first.ts） */
+  | "apply_check_first";
 
 export type RouteBranch = {
   id: RouteBranchId;
@@ -185,6 +191,11 @@ export const ROUTE_BRANCHES: Record<RouteBranchId, RouteBranch> = {
   viewing_lapsed: { id: "viewing_lapsed", name: "内覧が流れた（実施の記録なし）", meaning: "内覧の日が過ぎたが、内覧した記録（内覧後のお礼）が無い", aim: ["関係をつなぐ", "申込へ誘う"],
     next: { label: "ご内覧頂けたかとご感想を伺い、まだなら日程を再調整する（気に入って頂けていればお申込みで抑える）", aix: [] },
     wayBack: { to: "viewing_arrange", how: "日程の再調整で内覧調整へ／内覧済みで気に入って頂けていれば申込準備へ" } },
+  // 2026-12-13 作業員W3（竹内さんの決め 12/13 a2b2056b「確かめるのが基本」）: 申込の意思の番の分かれ道。入口＝申込の意思（申込準備の手前）、
+  //   出口＝確かめた結果を【物件確認した】で送り、空いていて時期が合えば申込準備へ合流／空いていなければ提案へ戻る。開く線は apply-check-first.applyCheckFirstSignalOf
+  apply_check_first: { id: "apply_check_first", name: "申込の前の確かめ", meaning: "申込の意思を頂いたが、お部屋の空き・入居可能時期がまだ確かめられていない（退去予定の部屋で時期を伝えていない等）", aim: ["信用を頂く", "申込へ誘う"],
+    next: { label: "申込のご案内（フォーマット・書類）より先に、管理会社で空き・入居可能時期を確かめる約束の返信→結果を物件確認したで", aix: ["property_check_result"] },
+    wayBack: { to: "apply_prep", how: "空いていて入居時期が合えば申込のご案内（申込準備へ）／空いていなければ代わりの物件で提案に戻る" } },
 };
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -244,7 +255,13 @@ export type ApplyRouteSignals = {
   greetingSentToday?: boolean | null;
   /** 2026-11-23 作業員R（#621）: 内覧後でも実施の記録が無い（customer-state の stageDetail「実施は未確認」）。VIEWING_LAPSED_BRANCH=on の時だけ使う */
   viewingUnconfirmed?: boolean | null;
+  /** 2026-12-09 作業員D（#621）: 内覧の記録（viewing_history の scheduled_date・status）。VIEWING_LAPSED_FROM_HISTORY=on の時だけ viewingUnconfirmed の確かめに使う（viewing-lapsed-signal.ts） */
+  viewingHistoryRows?: ReadonlyArray<LapsedHistoryRow> | null;
   nowMs?: number;
+  /** 2026-12-13 作業員W3: 最後に物件を送った時刻（sent_properties）。APPLY_INTENT_CHECK_FIRST の日数の線（未定＝env で入れた時だけ）に使う。渡さなければ使わない */
+  lastPropertySentAt?: string | null;
+  /** 2026-12-13 作業員W3: お客様の入居時期の元の文（property_customers.move_in_time）。入居の始まりの線（未定＝env で入れた時だけ）に使う */
+  moveInRaw?: string | null;
 };
 
 export type ApplyRouteLocation = {
@@ -303,7 +320,7 @@ export function resolveRouteBranch(s: ApplyRouteSignals): { branch: RouteBranchI
   if (!post && sentBefore && (rt === "condition_feedback" || rt === "other_property")) return { branch: "condition_change", why: `型:${rt}` };
   if (!post && s.holdReason) return { branch: "cannot_come_soon", why: s.holdReason };
   const fmi = typeof s.farMoveIn === "boolean";
-  if (!post && (fmi ? s.farMoveIn : !!turn && moveInLaterOf(turn, s.nowMs ?? Date.now()))) return { branch: "move_in_later", why: fmi ? "入居時期が先（farMoveInTurn）" : "入居時期の語" };
+  if (!post && (fmi ? s.farMoveIn : !!turn && moveInLaterOf(turn, s.nowMs ?? Date.now()) && (!moveInLaterBranch110On() || moveInLaterBeyondLine(turn, s.nowMs ?? Date.now())))) /* 2026-12-16 作業員W3（#737・MOVE_IN_LATER_BRANCH_110 既定 off）: farMoveIn の無い読み手（スタッフの画面・統括の連携）も約110日の線で開く */ return { branch: "move_in_later", why: fmi ? "入居時期が先（farMoveInTurn）" : "入居時期の語" };
   if (rt === "considering") return { branch: "considering", why: "型:considering" };
   if (!post && s.searching?.reason === "watch_promised") return { branch: "new_arrival_wait", why: "新着が出次第の約束" };
   if (!post && s.lastStaffAtIfStaffLast) {
@@ -372,10 +389,32 @@ export function withLapsedViewing(loc: ApplyRouteLocation, s: { viewingUnconfirm
   return { ...loc, branch: br.id, next: br.next, wayBack: br.wayBack, aim: br.aim, evidence: [...loc.evidence, "内覧後・実施の記録なし"] };
 }
 
+/**
+ * 2026-12-13 作業員W3（竹内さんの決め a2b2056b・APPLY_INTENT_CHECK_FIRST・既定 off）: 申込の意思の番で、お部屋の空き・入居可能時期がまだ確かめられていない時は
+ *   「申込の前の確かめ」の分かれ道を開く。ほかの分かれ道が開いている時（番手・審査・延期 等）と申込以降は開かない。off はそのまま返す
+ */
+export function withApplyCheckFirst(loc: ApplyRouteLocation, s: ApplyRouteSignals, env?: Record<string, string | undefined>): ApplyRouteLocation {
+  if (!applyCheckFirstOn(env)) return loc;
+  if (loc.branch || s.stage === "applying" || s.stage === "won" || s.stage === "dropped") return loc;
+  if (!isApplyIntentForCheck(s.customerTurnText)) return loc;
+  const sig = applyCheckFirstSignalOf({ customerText: s.customerTurnText ?? null, nowIso: new Date(s.nowMs ?? Date.now()).toISOString(), lastSentAt: s.lastPropertySentAt ?? null, moveInRaw: s.moveInRaw ?? null, recentStaffTexts: s.recentStaffTexts ?? [] }, { env });
+  if (!sig.reasons.length) return loc;
+  const br = ROUTE_BRANCHES.apply_check_first;
+  return { ...loc, branch: br.id, next: br.next, wayBack: br.wayBack, aim: br.aim, evidence: [...loc.evidence, `申込の前の確かめ:${sig.reasons.join("+")}`] };
+}
+
 /** brain-core から呼ぶ入口。off の時は必ず空文字（プロンプトを変えない） */
 export function applyRouteBrainTextIfEnabled(s: ApplyRouteSignals, env?: Record<string, string | undefined>): { text: string; loc: ApplyRouteLocation | null } {
   if (!applyRouteMapEnabled(env)) return { text: "", loc: null };
   // 2026-11-23 作業員R（#608）: APPLY_ROUTE_NEXT_BY_TURN=on（既定 off）の時だけ、次の一手の候補を番の型・内覧の日で選び直す（apply-route-next.ts・off は同じ物を返す）
-  const loc = withRefinedNext(withLapsedViewing(locateApplyRoute(s), { viewingUnconfirmed: s.viewingUnconfirmed ?? null }, env), { routeType: s.routeType ?? null, upcomingViewingYmd: s.upcomingViewingYmd ?? null, greetingSentToday: s.greetingSentToday ?? null, nowMs: s.nowMs }, env);
+  // 2026-12-09 作業員D（#621・VIEWING_LAPSED_FROM_HISTORY・既定 off）: 実施は未確認を内覧の記録でも確かめる（その日に done の行があれば内覧した＝分かれ道を開かない）。off は viewingUnconfirmed のまま
+  const vu = viewingUnconfirmedSignal({ stage: s.stage, stageDetail: s.viewingUnconfirmed ? "実施は未確認" : null, rows: s.viewingHistoryRows, nowMs: s.nowMs ?? Date.now() }, viewingLapsedFromHistoryOn(env));
+  const loc0 = withLapsedViewing(locateApplyRoute(s), { viewingUnconfirmed: vu.why === "off" ? (s.viewingUnconfirmed ?? null) : vu.unconfirmed }, env);
+  //   値が変わった番は位置の根拠に残す（印 lapsed_from_history の代わり・brain-core に分かれ道を足さないため）
+  const locV = vu.marks.lapsed_from_history ? { ...loc0, evidence: [...loc0.evidence, `内覧の記録で実施を確かめた:${vu.why}`] } : loc0;
+  const locR = withRefinedNext(locV, { routeType: s.routeType ?? null, upcomingViewingYmd: s.upcomingViewingYmd ?? null, greetingSentToday: s.greetingSentToday ?? null, nowMs: s.nowMs }, env);
+  // 2026-12-10 作業員L2代目（KB 944f1baa・a8af7479・APPLY_ROUTE_INTEREST_LEAF・既定 off）: 提案中・気に入ったの駅の次の一手を葉（関心の示し方・費用の気配・申込の意思・内覧できるか）で選ぶ（interest-leaf.ts）
+  const locI = withInterestLeaf(locR, { turnText: s.customerTurnText ?? null, routeType: s.routeType ?? null, farMoveIn: s.farMoveIn ?? null, holdReason: s.holdReason ?? null }, env);
+  const loc = withApplyCheckFirst(locI, s, env);
   return { text: buildApplyRouteBrainText(loc), loc };
 }

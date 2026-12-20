@@ -7,11 +7,15 @@ import { createClient } from "@supabase/supabase-js";
 import { promiseDeadlineMs } from "../app/lib/promise-drop-watch";
 import { promiseDueTextOf, promiseDueFromText } from "../app/lib/promise-due-text";
 import { isTestConversation, isNoLineTestConversation, STAFF_INTERNAL_CONVERSATION_IDS } from "../app/lib/test-conversations";
+import { enterSwitchStage } from "../app/lib/switch-stage";
+import { useProdStages } from "./lib/prod-stages";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const day = (ms: number) => new Date(ms - 1 + 9 * 36e5).toISOString().slice(5, 16);
 type Row = { id: number | string; conversation_id: string; kind: string; sent_at: string; evidence: string | null; detail: Record<string, unknown> | null };
 (async () => {
+  // 2026-12-10 作業員L2（統括役の頼み・#1080 の根）: 本番と同じ段（rollout_overrides）で読む。表が読めない・env と表が食い違う時は止める
+  enterSwitchStage((await useProdStages({ label: "backfill-promise-due-text", strict: true })).ctx!);
   const days = Number(arg("days", "14")) || 14;
   const write = process.argv.includes("--write");
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "", { auth: { persistSession: false } });

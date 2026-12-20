@@ -18,6 +18,7 @@
 //   7. none                      : 条件フォーム受信・条件変更依頼・雑談・短い了承 → ピックアップ宣言/受付文に置換
 
 import { detectContractTermTopics } from "./contract-terms-question";
+import { estimateRequestWish, ESTIMATE_REQUEST_WISH_RE } from "./entry-misread-fix"; // 2026-12-10 作業員C（ESTIMATE_REQUEST_ITADAKITAI 既定 off）
 import {
   CUSTOMER_COST_QUESTION_RE,
   CUSTOMER_ESTIMATE_REQUEST_RE,
@@ -141,7 +142,8 @@ export function isMisumoriContextAppropriate(input: EstimateContextInput): Estim
   const base = { sentPropertiesCount: sent, signals };
 
   // ── 決定論シグナル ──
-  const asksEstimate = CUSTOMER_ESTIMATE_REQUEST_RE.test(burst);
+  // 2026-12-10 作業員C（aya ae321772・ESTIMATE_REQUEST_ITADAKITAI 既定 off）: 「見積もりいただきたいです」も依頼（旧の網は「いただけ」だけ→9月の別物件の見積で echo_only に落ちた）
+  const asksEstimate = CUSTOMER_ESTIMATE_REQUEST_RE.test(burst) || estimateRequestWish(burst);
   // 9巡目（10/08・8巡目の残り）: 契約条件の1項目だけの質問（「礼金はかかりますか？」「敷金いくらですか」）は費用の質問＝見積の依頼ではない。
   //   YUMA の礼金の番で [estimate-ctx] customer_cost_question declare → 頼まれていない「最大限割引…御見積書を作成しお送り」が付いた（DeepSeek・最後の Claude とも）。
   //   実送信（scripts/audit-r8-contract-terms.ts・365日 契約条件の質問 45番の手打ち）で見積書の約束は 2通＝お客様が「含めて見積もり」を頼んだ番だけ。
@@ -205,7 +207,7 @@ export function isMisumoriContextAppropriate(input: EstimateContextInput): Estim
 
   // 1. 顧客の見積依頼（送付済みでも新規依頼は再解禁）
   if (asksEstimate) {
-    return { ...base, appropriate: true, mode: "declare", trigger: "customer_estimate_request", severity: "warning", reason: "お客様が見積書を明示的に依頼", evidence: firstMatch(CUSTOMER_ESTIMATE_REQUEST_RE, burst) };
+    return { ...base, appropriate: true, mode: "declare", trigger: "customer_estimate_request", severity: "warning", reason: "お客様が見積書を明示的に依頼", evidence: firstMatch(CUSTOMER_ESTIMATE_REQUEST_RE, burst) ?? firstMatch(ESTIMATE_REQUEST_WISH_RE, burst) };
   }
 
   //   物件・依頼の有無は連投全体で見る（URL が前の通・「ここの初期費用」・「お見積もり確認したい」＝cost-question-scope と同じ判定）

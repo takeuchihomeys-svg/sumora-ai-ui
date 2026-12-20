@@ -19,7 +19,7 @@
 import { sendSequenceRule } from "./send-sequence";
 import { askPartsSplitOn, askPartsRule, normalizeAskParts, ASK_PARTS_FIELD, type AskPart } from "./ask-parts"; // 11/13 作業員7b: 依頼を部分に分ける（ASK_PARTS_SPLIT・既定 off）
 import type { RequestItem, RequestTopic, RequestAbout } from "./request-ledger";
-import { ABOUT_VALUES, ABOUT_JA, topicOfAbout } from "./request-ledger";
+import { ABOUT_VALUES, ABOUT_JA, topicOfAbout, aboutPromptValues } from "./request-ledger";
 import { alreadySaidAllowance, ackFormBrainEnabled, normalizeAckForm, ackFormContractLine, isCompactWaitLine, ackFormFollowEnabled, ackFormDropTopic, type AckForm } from "./repeat-brain-align";
 import { promiseTopics } from "./draft-repeat";
 import { renderPrioritiesNote, type PriorityItem } from "./brain-priority";
@@ -88,6 +88,8 @@ export type TurnContract = {
   background?: string | null;
   /** 2026-10-16（事例 f）: 了承だけの番の、まだ果たしていない探す約束（brain-core の決まった処理）。ブレインが wait_line の時、待ちの1文を新着の形にする */
   openSearch?: string | null;
+  /** 2026-12-13 作業員W1（VIEWING_ACK_DATE_CLOSE・既定 off）: 決まった内覧がこれからの了承だけの番の日付つきの締め（viewing-ack-date-close・無ければ今の締め） */
+  viewingClose?: string | null;
   /** brain＝今の番を見たブレイン／ledger＝決定論の一覧だけ（予備） */
   source: "brain" | "ledger";
   /** 2026-10-23 優先順位の段（BRAIN_PRIORITY_STEP=on・ブレインの番だけ）: 聞かれた事・伝える事の順位と扱い（brain-priority.ts） */
@@ -134,7 +136,7 @@ export function turnContractFinalCheckEnabled(env: Record<string, string | undef
 
 // ── ブレインへの指示（brain-core の出力の指定に入れる文）───────────────────────
 /** 2026-10-15 軸（axis-brain-1015）: asks の1件ずつに足す欄（追加の LLM 呼び出しなし） */
-export const BRAIN_AXIS_ASK_FIELD = `"about": "${ABOUT_VALUES.join("|")}（何について）", "property": "どの物件の事か（会話・送った束に出た表記のまま。「ここ」「こちら」は引用・直前の送付の束から1件に決める。物件の話でなければ null）", "when": "now|viewing_day|after_move|future（いつの事か）", "whose": "customer|other_applicant|company（誰の事か）", "polarity": "add|relax|remove|ng|null（探す条件の変化の時だけ。add=足す・relax=ゆるめる（〜じゃなくてもいい）・remove=外す・ng=避けたい）"`;
+export const BRAIN_AXIS_ASK_FIELD = `"about": "${aboutPromptValues().join("|")}（何について${aboutPromptValues().includes("move_in") ? "・move_in＝入居の時期（最短の入居・いつから入れる・住める）。設備・間取りにしない" : ""}）", "property": "どの物件の事か（会話・送った束に出た表記のまま。「ここ」「こちら」は引用・直前の送付の束から1件に決める。物件の話でなければ null）", "when": "now|viewing_day|after_move|future（いつの事か）", "whose": "customer|other_applicant|company（誰の事か）", "polarity": "add|relax|remove|ng|null（探す条件の変化の時だけ。add=足す・relax=ゆるめる（〜じゃなくてもいい）・remove=外す・ng=避けたい）"`;
 
 /**
  * 2026-10-18 竹内さん 10/16「予算オーバーの別物件の依頼は AIX のピックアップで返す。この場面は物件オススメ／ピックアップ／全力サポートの3択で選べるように」。
@@ -540,7 +542,7 @@ export function renderTurnContractNote(c: TurnContract | null | undefined): stri
   //   10/13 レビュー: もう言った事にピックアップ・撮影の約束がある時だけ（無い番に「ピックアップの1文は可」を付けない）
   const allowance = c.alreadySaid.some((s) => promiseTopics(s).includes("pickup") || /撮影/.test(s)) ? alreadySaidAllowance() : "";
   L.push(`【🧭 この番の本質（${c.source === "brain" ? "ブレインの判断" : "依頼の一覧"}・最上位）】中身（何に答える・何を約束する・何を言わない）はここで決まる。下の場面の型・学習ルール・手本・注記は**形**（開口語・字数・言い回し・締め）だけに使い、ここと違う中身を足さない・消さない。ただし安全の線（スタッフだけが知る事・金額・空き・内覧の確定を本文で言い切らない）はここより上。`);
-  if (c.closeOnly) L.push(`- 返事の要らない番: ${closeOnlyShape()}。前にした約束・予定・日付を言い直さない${c.ackForm === "wait_line" ? "（ただし下の「了承の返事」＝待ちの形の短い1文は可）" : allowance && c.ackForm !== "receive_only" ? "（ただし下の「もう言った事」の竹内さんの形＝待ちの形のピックアップの1文は可）" : ""}。新しい約束・提案・説明を足さない（お客様が『決まったら連絡します』等と待ってと言った時は「お決まりになりましたらご連絡ください」の形・物件を送り続ける約束をしない）。`);
+  if (c.closeOnly) L.push(`- 返事の要らない番: ${closeOnlyShape(undefined, c.viewingClose)}。${c.viewingClose ? "前にした約束・予定を言い直さない（決まっている内覧の日の締めだけは書く）" : "前にした約束・予定・日付を言い直さない"}${c.ackForm === "wait_line" ? "（ただし下の「了承の返事」＝待ちの形の短い1文は可）" : allowance && c.ackForm !== "receive_only" ? "（ただし下の「もう言った事」の竹内さんの形＝待ちの形のピックアップの1文は可）" : ""}。新しい約束・提案・説明を足さない（お客様が『決まったら連絡します』等と待ってと言った時は「お決まりになりましたらご連絡ください」の形・物件を送り続ける約束をしない）。`);
   const ackLine = ackFormContractLine(c.ackForm, c.openSearch);
   if (ackLine) L.push(ackLine);
   // 2026-10-15: 了承の返事の形を決めた番は、答えの要点に前の約束の中身（ピックアップを進める・確認する）が入っていても渡さない（ack_form とぶつかる・ACK_FORM_FOLLOW=off で旧）
@@ -598,33 +600,39 @@ export function contractAllowsConfirmPromise(c: TurnContract | null | undefined,
  * - 本質で触れない／AIX とした項目への「質問に答えていない」
  */
 export function issueContradictsContract(issue: { code: string; message?: string; evidence?: string; suggestion?: string }, c: TurnContract | null | undefined, env?: Record<string, string | undefined>): boolean {
-  if (!c || c.source !== "brain" || !turnContractFinalCheckEnabled(env)) return false;
+  return contractContradictBranch(issue, c, env) !== null;
+}
+
+/** 2026-12-10 作業員F（統括役の決め・held の contradicts_brain の目読みで、どの枝が効いたか記録に無く再現できなかった）: どの枝でぶつかると見たか（ぶつからなければ null）。中身は前の issueContradictsContract と同じ・記録だけに使う */
+export type ContradictBranch = "close_only" | "ack_form" | "wait_line" | "no_confirm_add" | "proposal_stage" | "proposal_push" | "estimate_in_answer" | "aix_boundary" | "question_route";
+export function contractContradictBranch(issue: { code: string; message?: string; evidence?: string; suggestion?: string }, c: TurnContract | null | undefined, env?: Record<string, string | undefined>): ContradictBranch | null {
+  if (!c || c.source !== "brain" || !turnContractFinalCheckEnabled(env)) return null;
   // 2026-10-13: 本質そのものを物差しにした指摘（final-check-brain-align.contractConfirmMiss）は本質とぶつからない
-  if (issue.code === "CONTRACT_UNASKED_CONFIRM" || issue.code === "BRAIN_ALREADY_SAID") return false;
+  if (issue.code === "CONTRACT_UNASKED_CONFIRM" || issue.code === "BRAIN_ALREADY_SAID") return null;
   // 2026-10-14 区切り2（#8）: 閉じる番に文を足させる骨格の指摘（EMPTY_CLOSER・SPLIT_ACK_REPLY・PROMISE_ECHO_MISSING）も同じ（足すと閉じる番が開く）
   const ADD_CODES = /^(?:WE_DO_MISSING|WE_DO_MISSING_DET|CLOSER_MISSING|PAIR_ELEMENT_MISSING|STAGE_MISMATCH|EMPTY_CLOSER|SPLIT_ACK_REPLY|PROMISE_ECHO_MISSING)$/;
-  if (c.closeOnly && ADD_CODES.test(issue.code)) return true;
+  if (c.closeOnly && ADD_CODES.test(issue.code)) return "close_only";
   // 2026-10-15: 了承の返事の形を決めた番も同じ（行動宣言・約束の復唱を足させない・ACK_FORM_FOLLOW=off で旧）
-  if (c.ackForm && c.ackFollow && ackFormFollowEnabled(env) && ADD_CODES.test(issue.code)) return true;
+  if (c.ackForm && c.ackFollow && ackFormFollowEnabled(env) && ADD_CODES.test(issue.code)) return "ack_form";
   const msg = `${issue.message ?? ""} ${issue.evidence ?? ""} ${issue.suggestion ?? ""}`;
   // 2026-10-13（了承の返事はブレインに任せる）: ブレインが待ちの形の1文と決めた番は、その短い1文を言い直し・二重の宣言と見る指摘を書き直しに渡さない
   if (c.ackForm === "wait_line" && /DOUBLE_DECLARATION|REDECLAR|REPEAT|PAIR_AVOID|CELL_AVOID/.test(issue.code)
-    && [issue.evidence, issue.message].some((x) => !!x && /次第/.test(x) && x.split(/[」「\n]/).some((p) => isCompactWaitLine(p)))) return true;
-  if (!c.asks.some(canConfirm) && /確認(?:出来|でき)次第|確認の約束|確認させて|確認宣言/.test(msg) && /(?:足|入れ|加え|書|追加|挿入)/.test(msg)) return true;
+    && [issue.evidence, issue.message].some((x) => !!x && /次第/.test(x) && x.split(/[」「\n]/).some((p) => isCompactWaitLine(p)))) return "wait_line";
+  if (!c.asks.some(canConfirm) && /確認(?:出来|でき)次第|確認の約束|確認させて|確認宣言/.test(msg) && /(?:足|入れ|加え|書|追加|挿入)/.test(msg)) return "no_confirm_add";
   // 刺さりの基準の担当から（10/08）: 段階・撮影の前提の指摘（STAGE_MISMATCH・STAGE_SKIP・PHOTO_NO_PREMISE）が、ブレインの決めた提案（抑える・オンライン内見・撮影）の文に付いて消させていた
-  if (c.proposals.length && /^(?:STAGE_MISMATCH|STAGE_SKIP|PHOTO_NO_PREMISE)$/.test(issue.code) && /抑え|撮影|オンライン|動画|写真/.test(msg)) return true;
+  if (c.proposals.length && /^(?:STAGE_MISMATCH|STAGE_SKIP|PHOTO_NO_PREMISE)$/.test(issue.code) && /抑え|撮影|オンライン|動画|写真/.test(msg)) return "proposal_stage";
   // 10/09 調査の担当: 最終チェックのフィードバック再生成で本質の中身を消していた型
   //   提案を押しすぎと見る指摘（UNPROMPTED_PROPOSAL・APPLY_PUSH_NO_INTENT・CONSIDER_PUSH）は、ブレインが決めた提案（proposals）の文なら見送る
-  if (/^(?:UNPROMPTED_PROPOSAL|APPLY_PUSH_NO_INTENT|CONSIDER_PUSH)$/.test(issue.code) && c.proposals.some((p) => { const k = p.replace(/[\s（）()「」]/g, "").slice(0, 6); return k.length >= 3 && /抑え|撮影|オンライン|申込/.test(p) && (msg.includes(k) || /抑え|撮影|オンライン|申込/.test(msg)); })) return true;
+  if (/^(?:UNPROMPTED_PROPOSAL|APPLY_PUSH_NO_INTENT|CONSIDER_PUSH)$/.test(issue.code) && c.proposals.some((p) => { const k = p.replace(/[\s（）()「」]/g, "").slice(0, 6); return k.length >= 3 && /抑え|撮影|オンライン|申込/.test(p) && (msg.includes(k) || /抑え|撮影|オンライン|申込/.test(msg)); })) return "proposal_push";
   //   見積のきっかけが無いと見る指摘（ESTIMATE_NO_TRIGGER）は、ブレインが見積を答え方に入れていれば見送る
-  if (issue.code === "ESTIMATE_NO_TRIGGER" && c.asks.some((a) => (a.route === "promise" || a.route === "aix") && /estimate_sheet|見積|初期費用/.test(`${a.aixKey ?? ""} ${a.answer ?? ""}`))) return true;
+  if (issue.code === "ESTIMATE_NO_TRIGGER" && c.asks.some((a) => (a.route === "promise" || a.route === "aix") && /estimate_sheet|見積|初期費用/.test(`${a.aixKey ?? ""} ${a.answer ?? ""}`))) return "estimate_in_answer";
   //   AIX の関所の指摘（AIX_BOUNDARY_ESTIMATE・AIX_BOUNDARY_VIEWING）は、指摘の文が本質の約束の文（金額・結果の言い切りでない）の時だけ見送る（安全の線＝金額・結果の言い切りはそのまま）
-  if (/^AIX_BOUNDARY_(?:ESTIMATE|VIEWING)$/.test(issue.code) && issue.evidence && contractProtectsSentence(c, issue.evidence, env ?? (typeof process !== "undefined" ? process.env : {}))) return true;
+  if (/^AIX_BOUNDARY_(?:ESTIMATE|VIEWING)$/.test(issue.code) && issue.evidence && contractProtectsSentence(c, issue.evidence, env ?? (typeof process !== "undefined" ? process.env : {}))) return "aix_boundary";
   if (issue.code === "MISSED_QUESTION") {
     const hit = c.asks.find((a) => { const k = a.quote.slice(0, 8); return k.length >= 4 && msg.includes(k); });
-    if (hit && (hit.route === "none" || hit.route === "aix")) return true;
+    if (hit && (hit.route === "none" || hit.route === "aix")) return "question_route";
   }
-  return false;
+  return null;
 }
 
 /** 出口の確かめ（記録・監査用・本文は変えない）: 本質の仕様に対する下書きの抜け・はみ出し */

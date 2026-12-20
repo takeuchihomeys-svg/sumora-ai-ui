@@ -1,0 +1,56 @@
+// scripts/lib/__tests__/system-check.test.ts — 仕組みの点検と見込みの自動（作業員D・2026-12-07）
+import { flowOf, examWasteKindOf, qualityOf, ledgerCandidatesOf, weekCompareOf, ledgerKeyOf } from "../system-check";
+import { autoForecastFor, writeHourOk } from "../auto-forecast";
+let pass = 0, fail = 0;
+const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
+const NOW = Date.parse("2026-12-07T00:00:00Z"), D = 86_400_000;
+
+// 1 流れ
+{ const f = flowOf([
+    ...Array.from({ length: 6 }, (_, i) => ({ stage: "built_off", enteredAtMs: NOW - (14 + i) * D })),
+    ...Array.from({ length: 9 }, (_, i) => ({ stage: "todo", enteredAtMs: NOW - (8 + i % 3) * D })),
+    ...Array.from({ length: 3 }, () => ({ stage: "blocked", enteredAtMs: NOW - 30 * D })),
+    { stage: "done", enteredAtMs: NOW - 99 * D }, ...Array.from({ length: 8 }, () => ({ stage: "on", enteredAtMs: NOW - 40 * D })),
+  ], NOW);
+  t("流れ: 済み・やめたは数えない", !f.rows.some((r) => r.stage === "done"), f.rows);
+  t("詰まり: 待ちの段で n≥5 の一番長い所（on・n<5 の blocked は外す）", f.bottleneck?.stage === "built_off" && f.bottleneck.medDays === 16.5, f.bottleneck); }
+
+// 2 無駄（昨夜 12/06 の実物の6本）
+const runs = [
+  { label: "a-aixq-1206-build", cost_usd: null, summary: "流し終えた（採点は依頼者）" },
+  { label: "a-prorated-reach-1206", cost_usd: null, summary: "流し終えた（採点は依頼者）" },
+  { label: "l2-kind-wide-1206", cost_usd: "0.2540", summary: "合格 1→2・$0.254・比べた問題が少ない（両方で解いた 3/6問）" },
+  { label: "a-card796-1206", cost_usd: null, summary: "失敗あり（終わりの番号 1,1,1,1,1,1）" },
+  { label: "night-base-2026-12-05", cost_usd: "1.3830", summary: "$1.383・流し終えた（採点は依頼者）" },
+  { label: "night-base-2026-12-06", cost_usd: null, summary: "流し終えた（採点は依頼者）" },
+  { label: "moving-fact-1206", cost_usd: null, summary: "tsc 0（リモート）" },
+];
+const k = runs.map(examWasteKindOf);
+t("無駄: tsc は数えない", k[6] === null);
+t("無駄: 6本中 使えた1・少ない1・失敗1・費用なし3", k.filter((x) => x === "usable").length === 1 && k.filter((x) => x === "few").length === 1 && k.filter((x) => x === "failed").length === 1 && k.filter((x) => x === "no_cost").length === 3, k);
+
+// 3 質
+{ const q = qualityOf({ verdicts: ["in", "below", "above", "pending", null], onCount: 100, rolledBack: 1 }); t("質: 済み3・効いた 66.7%・戻した 1%", q.checked === 3 && q.effectivePct === 66.7 && q.rolledBackPct === 1, q); }
+t("質: 突き合わせ0は —", qualityOf({ verdicts: [null], onCount: 10, rolledBack: 0 }).effectivePct === null);
+
+// 4 台帳の行
+const waste = [{ kind: "few" as const, labels: ["l2-kind-wide-1206"] }, { kind: "failed" as const, labels: ["a-card796-1206"] }, { kind: "no_cost" as const, labels: ["a-aixq-1206-build", "a-prorated-reach-1206", "night-base-2026-12-06"] }];
+{ const c = ledgerCandidatesOf({ bottleneck: { stage: "built_off", n: 194, medDays: 15.5 }, waste, openTitles: [] });
+  t("行: 詰まり1＋一番大きい無駄1（費用の記録が無い→経路の特定・作業員D）", c.length === 2 && c[0].title.startsWith("仕組み: 詰まり built_off") && /費用が記録されない経路/.test(c[1].title) && c[1].owner === "作業員D", c); }
+{ const c = ledgerCandidatesOf({ bottleneck: { stage: "built_off", n: 200, medDays: 16 }, waste, openTitles: ["仕組み: 詰まり built_off の段（中央値 15.5日・194件）"] });
+  t("行: 同じ鍵の開いた行があれば足さない（数が変わっても）", c.length === 1 && !c[0].title.includes("詰まり"), c); }
+t("鍵: 「（」の前", ledgerKeyOf("仕組み: 詰まり todo の段（中央値 9日）") === "仕組み: 詰まり todo の段");
+
+// 5 週の比べ
+{ const rows = [{ day: "2026-11-25", metric: "m", value: 10 }, { day: "2026-11-27", metric: "m", value: 12 }, { day: "2026-12-02", metric: "m", value: 8 }, { day: "2026-12-06", metric: "m", value: 6 }, { day: "2026-12-07", metric: "m", value: 99 }];
+  const c = weekCompareOf(rows, "2026-12-07", "m"); t("週: 前の7日 11 → 今の7日 7（今日は入れない）", c.before === 11 && c.after === 7, c); }
+
+// 見込みの自動
+const exempt = { UNSEND_LOG: "記録だけ" }, writer = { ACK_OPENER_EITHER: "ack_opener" };
+{ const f = autoForecastFor("UNSEND_LOG", { exempt, writer }); t("自動: 記録だけは付けない（理由つき）", "skip" in f && f.skip.startsWith("見込みを付けない理由"), f); }
+{ const f = autoForecastFor("ACK_OPENER_EITHER", { exempt, writer }); t("自動: 書き手の段は返信の一致（竹内さん）", !("skip" in f) && f.metric === "reply_match" && f.scope === "takeuchi", f); }
+{ const f = autoForecastFor("BRAIN_FLOW_SIGNALS", { exempt, writer }); t("自動: ほかは AIX の番の一致（7日）", !("skip" in f) && f.metric === "core:conductor_aix", f); }
+t("書く時間: JST 23時は可・12時は不可・8時は可", writeHourOk(Date.parse("2026-12-07T14:00:00Z")) && !writeHourOk(Date.parse("2026-12-07T03:00:00Z")) && writeHourOk(Date.parse("2026-12-06T23:00:00Z")));
+
+console.log(`system-check: ${pass} 通過・${fail} 失敗`);
+if (fail) process.exitCode = 1;

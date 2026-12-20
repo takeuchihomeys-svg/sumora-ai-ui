@@ -46,6 +46,8 @@
 //   他の先回り（再度・改めて・お送りした・申込を受け取った）直近30日の実送信: その時点の台帳に実績なしは 0件（既存の関所で足りている）。
 //   ※ スタッフが編集・手入力した文は送信時に検査しない（feedback_staff_edit_no_check）。この関所が動くのは AI が文を作る時だけ。
 
+import { stagedOnGlobal } from "./staged-global";
+
 /** 内覧を表す語（「ご案内」単独は手続きの案内もあるので入れない） */
 const VIEW = "(?:ご内覧|内覧|ご内見|内見|ご見学|見学)";
 const DAY = "(?:本日|明日|明後日|当日|[0-9０-９]{1,2}[/／月][0-9０-９]{1,2}日?|[0-9０-９]{1,2}日|[月火水木金土日]曜日?)";
@@ -200,9 +202,27 @@ const DECL_DATE_RE = /(本日|今日|明日|明後日|([0-9]{1,2})\s*[\/月]\s*(
 //   日付の確定（待ち合わせの場所だけを聞いている）。打診の語は**その行だけ**で見る
 const DECL_RE = /(?:本日|今日|明日|明後日|[0-9]{1,2}\s*[\/月]\s*[0-9]{1,2}日?|(?<![0-9\/月])[0-9]{1,2}日(?!間))[^\n。！!？?]{0,50}?(?:(?:ご案内|ご内覧|内覧|ご内見|内見)(?:を)?させて(?:頂|いただ)きます|(?:ご内覧|内覧|ご内見|内見)[^\n。！!？?]{0,12}(?:確定|お手配)させて(?:頂|いただ)きます)/;
 const DECL_NOT_RE = /ご都合|いかが|如何|でしょうか|可能|ございますか|難しい|もし|でしたら|れば|たら/;
+// 2026-12-13 作業員W2（統括役・根本点検 A2b・VIEWING_DECL_POSSIBLE_REASON 既定 off）:
+//   「12/18日16:00よりお部屋ご案内可能ですので2部屋ご案内させていただきます😊！！」（cc5c9d1e 12/12）は、同じ行の後ろで
+//   「ご案内させていただきます」と言い切っている＝確定。「可能」は打診の語だが、ここでは言い切りの理由（〜ですので）にすぎない。
+//   外す語の点検の前に「可能(です|でございます)ので」だけを除く。ほかの打診の語（ご都合・いかが・でしょうか・れば・たら…）は今まで通り止める。
+//   言い切りの後ろに「可能ですので」が来る形（「ご案内させていただきます。ご都合…」）は DECL_RE の順に合わないので当たらない。
+const DECL_POSSIBLE_REASON_RE = /可能(?:です|でございます)ので[、,]?/g;
+const DECL_VERB_RE = /(?:(?:ご案内|ご内覧|内覧|ご内見|内見)(?:を)?させて(?:頂|いただ)きます|(?:ご内覧|内覧|ご内見|内見)[^\n。！!？?]{0,12}(?:確定|お手配)させて(?:頂|いただ)きます)/;
+export function viewingDeclPossibleReasonOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOnGlobal("VIEWING_DECL_POSSIBLE_REASON", env);
+}
+function declNotHit(line: string, possibleReason: boolean): boolean {
+  if (!possibleReason) return DECL_NOT_RE.test(line);
+  const rest = line.replace(DECL_POSSIBLE_REASON_RE, "");
+  // 理由の節の後ろに言い切りが残っている時だけ外す（「可能ですので」で行が終わる・言い切りが前にあるだけなら今まで通り）
+  if (rest === line || !DECL_VERB_RE.test(line.slice(line.search(DECL_POSSIBLE_REASON_RE)))) return DECL_NOT_RE.test(line);
+  return DECL_NOT_RE.test(rest);
+}
 export function findStaffViewingDeclaration(text: string | null | undefined, sentAtMs: number): string | null {
   const t = (text ?? "").normalize("NFKC");
-  const line = t.split("\n").find((l) => DECL_RE.test(l) && !DECL_NOT_RE.test(l));
+  const pr = viewingDeclPossibleReasonOn();
+  const line = t.split("\n").find((l) => DECL_RE.test(l) && !declNotHit(l, pr));
   const m = line?.match(DECL_RE);
   if (!m) return null;
   const d = m[0].match(DECL_DATE_RE);

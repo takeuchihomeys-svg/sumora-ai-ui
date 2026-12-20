@@ -141,7 +141,9 @@ export function replanSuggest(input: {
   });
   if (!add.length) return null;
   const sw = input.switchName ?? "";
-  const cmd = input.label ? `npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --label=${input.label}-rp --owner=${input.owner ?? "?"}${sw ? ` --switch=${sw}` : ""}${input.cwd ? ` --cwd="${input.cwd}"` : ""} --only=${add.map((a) => a.id).join(",")} --repeat=1` : null;
+  // 2026-12-09 作業員C: 案の積むコマンドにも --env=<名>=on を付ける（--switch だけだと off 同士の比べになり、conductor の --add が止める）
+  const swEnv = sw.split(",").map((x) => x.trim()).filter((x) => /^[A-Z][A-Z0-9_]*$/.test(x));
+  const cmd = input.label ? `npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --label=${input.label}-rp --owner=${input.owner ?? "?"}${sw ? ` --switch=${sw}` : ""}${swEnv.length ? ` --env=${swEnv.map((x) => `${x}=on`).join(",")}` : ""}${input.cwd ? ` --cwd="${input.cwd}"` : ""} --only=${add.map((a) => a.id).join(",")} --repeat=1` : null;
   return { v: 1, why: `狙い ${v.compared}問の合格・本質が前と同じ（効かず）・悪化0 → 同じ重点（${sw || "スイッチなし"}・場面 ${scenes.join(",") || "?"}）で足す案`, focus: { switch: sw, scenes }, add, cmd };
 }
 

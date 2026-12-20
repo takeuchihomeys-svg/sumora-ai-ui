@@ -98,6 +98,10 @@ export const SWITCH_REACH: Record<string, SwitchReachDef> = {
   CHECK_ORDER_GUIDE: { mark: "check_order_guide", fixes: { scene: ["property_share", "viewing", "conditions", "ack"] } },
   //   BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3: 印 date_wish_s3_fired 1問＝viewing（内覧の日の希望の信号＝場面は viewing だけ）
   BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3: { mark: "date_wish_s3_fired", fixes: { scene: ["viewing"] } },
+  // 2026-12-16 作業員W1: 印は override-demote.markDemotedFamilies（規則が当たった番＝on/off どちらでも）。効く問題は q045（持込の予告＋内覧の依頼）
+  BRAIN_DEMOTE_SIGNAL_GUARANTOR: { mark: "guarantor_signal_fired", fixes: { scene: ["question"] } },
+  BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO: { mark: "room_photo_signal_fired", fixes: { scene: ["property_share", "question"] }, eff: ["q017"] },
+  BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING: { mark: "cws_viewing_fired", fixes: { scene: ["viewing"] }, eff: ["q045"] },
   //   CHECK_NOW_POSSIBLE_LINE: 印 check_now_possible 7問＝property_share 5・question 1・cost 1
   CHECK_NOW_POSSIBLE_LINE: { mark: "check_now_possible", fixes: { scene: ["property_share", "question", "cost"] } },
   //   ACK_SOFT_NEXT: 印 ack_soft_next 5問＝other 3・considering 1・cost 1
@@ -151,6 +155,11 @@ export const SWITCH_REACH: Record<string, SwitchReachDef> = {
   AIX_SECOND_KNOWLEDGE: { mark: "second_knowledge", effPath: "aix", eff: ["estimate_sheet:second:2460d2e4", "estimate_sheet:second:9f17f008", "property_recommendation:second:16234be2", "property_recommendation:second:e30d8453", "property_recommendation:second:f3cc994a", "property_recommendation:second:ffd55543", "property_recommendation:second:f6259165", "property_recommendation:second:df63dc68"], partial: "2通目の全部・知識（DB）の行が1つ以上出た番だけ印" },
   AIX_SECOND_LINK: { mark: "second_link", effPath: "aix", eff: ["estimate_sheet:second:2460d2e4", "estimate_sheet:second:9f17f008", "property_recommendation:second:16234be2", "property_recommendation:second:e30d8453", "property_recommendation:second:f3cc994a", "property_recommendation:second:ffd55543", "property_recommendation:second:f6259165", "property_recommendation:second:df63dc68"], partial: "2通目の全部・1通目との間の行（secondGapLine）が出た番だけ印" },
   AIX_BRAIN_READ_CARD: { mark: "aix_read_card", effPath: "aix", eff: ["estimate_sheet:aix:9f17f008", "estimate_sheet:second:9f17f008", "property_recommendation:tpl:fd241181", "property_recommendation:second:e30d8453", "property_check_result:aix:df46e955", "property_check_result:aix:9cc91a81", "property_send:aix:64cf7cce", "viewing_invite:aix:a495ddc0", "viewing_invite:aix:02c26493", "viewing_invite:aix:e2e5fbba", "meeting_place:aix:6761c1f6", "meeting_place:aix:d9f998d1", "application_push:aix:6af2c400"], partial: "写しにブレインの判断（testBrainMeta.action）がある問題・札が作れた番だけ印" },
+  AIX_READ_CARD_FIRST: { mark: "aix_read_card_first", effPath: "aix", eff: ["property_check_result:aix:df46e955", "property_check_result:aix:9cc91a81"], partial: "物件確認した の1通目・写しにブレインの判断があり古くない問題だけ印" }, // 2026-12-15 作業員W1（#827）
+  AIX_READ_CARD_FIRST_RESULT_AIMS: { mark: "aix_card_first_result_aims", effPath: "aix", eff: ["property_check_result:aix:df46e955", "property_check_result:aix:9cc91a81"], partial: "物件確認した の1通目・記録に目的・中期が無く、確認の結果のピッカーが表にある番だけ印" }, // 2026-12-15 作業員W1（#827 c の2）
+  AIX_CM_UNAVAIL_NAME_FIRST: { mark: "aix_cm_unavail_name_first", effPath: "aix", eff: ["property_check_result:aix:e0ac64a9"], partial: "物件確認した の会話を合わせる道・物件なかった・名前が画面か台帳で決まる番だけ印" }, // 2026-12-16 作業員W1
+  ADAPT_NO_PICKUP_PROMISE: { mark: "adapt_no_pickup_promise", effPath: "aix", eff: ["property_check_result:aix:e0ac64a9", "property_check_result:aix:1b08bf79", "property_check_result:aix:872b13c9"], partial: "物件確認した の会話を合わせる言い直し（adapt）を通る番だけ印" }, // 2026-12-16 作業員W1
+  AIX_READ_CARD_FIRST_AIMS_LIVE: { mark: "aix_card_first_aims_live", effPath: "aix", eff: ["property_check_result:aix:df46e955", "property_check_result:aix:9cc91a81"], partial: "物件確認した の1通目・記録に目的・中期が無く、最後のお客様の連投が細かい状態の網に当たった番だけ印（確認の約束の段は外す）" }, // 2026-12-15 作業員W1（#827 c）
   DELIVERY_CHECK: { metaKey: "delivery_check" },
 };
 

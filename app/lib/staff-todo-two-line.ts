@@ -8,6 +8,8 @@
 // テスト: app/lib/__tests__/staff-todo-two-line.test.ts
 
 export function todoTwoLineEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  if (g) return g("TODO_TWO_LINE", env, { kind: "off" }); // 2026-12-08 作業員C（built_off の棚卸し B）: 段階で読む（画面からも読まれる＝switch-stage を import しない口・env の =on は今と同じ）
   return (env.TODO_TWO_LINE ?? "").trim().toLowerCase() === "on";
 }
 
@@ -43,6 +45,7 @@ export function todoItemTitle(it: TwoLineItem): string {
   if (it.source === "viewing") return "内覧";
   if (it.source === "target_new_arrival") return "新着の物件確認";
   if (it.source === "silent_followup") return "追いのご連絡"; // 2026-11-28 #805（STAFF_TODO_SILENT_FOLLOWUP）
+  if (it.source === "condition_cue") return "条件の変更を確かめる"; // 2026-12-08 案 B（WORKPLACE_AREA_CUE）
   const base = (it.action && ACTION_TITLE[it.action]) || it.kindLabel.replace(/^AIX【|】$/g, "");
   return it.source === "promise" ? `${base}（お約束）` : base;
 }

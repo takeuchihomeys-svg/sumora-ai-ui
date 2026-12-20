@@ -15,6 +15,14 @@ export function aixToolPickOn(v: string | undefined): boolean {
   return (v ?? "").trim().toLowerCase() !== "off";
 }
 
+/** 2026-12-08 竹内さん（スマホの添付）: 物件の資料を付ける入口で出す選び方。iOS の「写真ライブラリ／写真を撮る／ファイルを選択」は変えられないので、
+ *  その前に自前の選び方（AIXツールから選ぶ／写真・ファイル）を出す。AIX ツールの一覧が使えない時（会話が無い・スイッチが off）は今まで通り写真・ファイルだけ＝直接 iOS の選び方へ */
+export type AttachChoice = "tool" | "file";
+export function attachChoicesOf(o: { conversationId: string | null | undefined; toolPickEnv: string | undefined; listImportEnv: string | undefined }): AttachChoice[] {
+  const listOn = (o.listImportEnv ?? "").trim().toLowerCase() !== "off";
+  return o.conversationId && listOn && aixToolPickOn(o.toolPickEnv) ? ["tool", "file"] : ["file"];
+}
+
 /** 送った資料の読み取りの行（image_details.lines）から退去予定の字を1つ（見出し「退去予定」。無ければ ""・30字まで・字のまま） */
 export function vacateDateFromLines(lines: unknown): string {
   if (!Array.isArray(lines)) return "";

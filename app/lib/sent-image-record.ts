@@ -11,6 +11,7 @@
 //   既に同じ画像の記録があれば**読み直さず**、記録済みの名前を照合し直すだけ（AIX 物件オススメは
 //   生成の時と送る時に同じ画像を渡すので、2回目は DeepSeek を呼ばない）。
 import { supabase } from "@/app/lib/supabase-server";
+import { ensureCustomerForSent } from "@/app/lib/auto-customer-from-sent";
 import { channelFromSource, isCustomerRow, rowChannel } from "@/app/lib/sent-delivery";
 import { starHeadBuilding } from "@/app/lib/aix-material-facts";
 
@@ -294,6 +295,8 @@ export async function recordSentImageProperty(opts: {
       ...(typeof item.rent === "number" ? { rent: item.rent } : {}),
     });
     out.sentProperties = spErr ? `error:${spErr.message}` : "inserted";
+    // 2026-12-09 作業員D (B): 書式の無い会話で送った時、お客様の行が無ければ作って結ぶ（AUTO_CUSTOMER_FROM_SENT・既定 off）
+    if (!spErr && !pcId) await ensureCustomerForSent(supabase, conversationId);
     return out;
   } catch (e) {
     console.warn("[sent-image-record] 失敗:", e instanceof Error ? e.message : e);

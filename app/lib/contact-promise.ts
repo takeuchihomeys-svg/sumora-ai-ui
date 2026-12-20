@@ -109,7 +109,24 @@ export function farMoveInSearchNowOn(env: Record<string, string | undefined> = t
 /** 日付のすぐ後の「まで(に)・迄・以内」（「2月までに」「1月中旬まで」「3月末迄」） */
 export const MOVE_IN_DEADLINE_AFTER_RE = /^\s*(?:頃|ごろ|中|末|上旬|中旬|下旬|初旬|前半|後半|くらい|ぐらい)?\s*(?:まで|迄|以内)/;
 /** 良い物件があれば早く引っ越す・早まってもよい（時期の約束にしない） */
-export const MOVE_IN_EARLY_OK_RE = /(?:良い|いい|よい|良さそうな|気に入る|気に入った|条件に合う)(?:物件|お部屋|部屋|所|ところ|とこ)[^。\n]{0,12}(?:あれば|あったら|見つかれば|見つかったら|見つかり次第)|早(?:く|め|まっ)[^。\n]{0,6}?(?:ても|でも)(?:大丈夫|いい|良い|よい|OK|構いません|かまいません)|前倒し|見つかり次第/;
+export const MOVE_IN_EARLY_OK_RE = /(?:良い|いい|よい|良さそうな|気に入る|気に入った|条件に合う)(?:物件|お部屋|部屋|所|ところ|とこ)[^。\n]{0,12}(?:あれば|あったら|見つかれば|見つかったら|見つかり次第)|早(?:く|め|まっ)[^。\n]{0,6}?(?:ても|でも)(?:大丈夫|いい|良い|よい|OK|構いません|かまいません)|前倒し|見つかり次第|早(?:く|めに?)見つかれば|見つかれば\s*すぐ/;
+/** 2026-12-07 作業員A（9e1690b14 の全件監査・60日のお客様の通 4,152 で③の当たり 13 のうち 9 が「いい物件があれば教えて／送って／紹介して」＝紹介の頼みで時期の話でない・
+ *   1件〔a3cc571e・1月末・約111日先〕で正しい時期の約束を消していた）: 「良い物件があれば」「見つかり次第」は、同じ文の前後か直前20字に時期の語（入居・引越し・早め・早く・すぐ・前倒し・時期）
+ *   がある時か、入居時期の欄そのもの（条件の move_in_time）の時だけ。「早くても大丈夫」「前倒し」は1語で時期の話なのでそのまま。
+ *   取りこぼし（79f97cea「見つかればすぐにでも」）から「早く見つかれば」「見つかればすぐ」も足した */
+const MOVE_IN_TIMING_CTX_RE = /入居|引っ?越|早め|早く|早まっ|すぐ|前倒し|時期/;
+export function moveInEarlyOk(text: string | null | undefined, o: { field?: boolean } = {}): boolean {
+  const t = normalizeDateText(text);
+  if (!t) return false;
+  for (const m of t.matchAll(new RegExp(MOVE_IN_EARLY_OK_RE.source, "g"))) {
+    if (o.field || MOVE_IN_TIMING_CTX_RE.test(m[0])) return true; // 「早くても大丈夫」「前倒し」「見つかればすぐ」はそれだけで時期の話
+    const i = m.index ?? 0;
+    const end = t.slice(i).search(/[。\n]/);
+    const around = t.slice(Math.max(0, i - 20), i) + " " + t.slice(i + m[0].length, end < 0 ? undefined : i + end);
+    if (MOVE_IN_TIMING_CTX_RE.test(around)) return true;
+  }
+  return false;
+}
 
 /** 入居時期の文（条件の move_in_time の値・お客様の1文）→ 始まりの日（幅は始まり・「9〜11月」は9月）。読めなければ null */
 export function resolveMoveInStart(text: string | null | undefined, saidIso: string | number): MoveInStart | null {
@@ -211,7 +228,7 @@ export function farMoveInTurn(i: {
   if ((process.env.FAR_MOVE_IN_CONTACT ?? "").toLowerCase() === "off") return null;
   if (i.customerTurn.length === 0) return null;
   // 2026-12-07 竹内さん: 早く良い物件があれば引っ越す旨のお客様は時期の約束にしない（今から探す）
-  if (farMoveInSearchNowOn() && [...i.customerTurn.map((m) => m.text), i.conditionMoveIn].some((x) => MOVE_IN_EARLY_OK_RE.test(normalizeDateText(x)))) return null;
+  if (farMoveInSearchNowOn() && (i.customerTurn.some((m) => moveInEarlyOk(m.text)) || moveInEarlyOk(i.conditionMoveIn, { field: true }))) return null;
   let plan: FarMoveInPlan | null = null;
   for (const m of [...i.customerTurn].reverse()) {
     const s = moveInFromCustomerText(m.text, m.at);

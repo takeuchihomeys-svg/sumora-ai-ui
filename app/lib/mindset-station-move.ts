@@ -4,10 +4,11 @@
 //   竹内さん本人がその組み合わせで多かった一手を1行（事実の数だけ・決めるのはブレイン）。行の形は作業員A の次の石（route-next-stone）に重ねる。
 //   切替: ROUTE_MINDSET_LINE=on（既定 off・ブレインの材料に入る）。表が空・マスが無い時は空文字＝今と同じ
 import { MINDSET_STATION_MOVE_DATA } from "./mindset-station-move-data";
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む（既定 off・env の =on は今どおり）
 
 type Env = Record<string, string | undefined>;
 export type StationMoveCell = { station: string; state: string; stone: { to: string[]; reply: string[]; aix: string[] }; move: string; n: number; share: number };
-export const routeMindsetLineOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.ROUTE_MINDSET_LINE ?? "").trim().toLowerCase() === "on";
+export const routeMindsetLineOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("ROUTE_MINDSET_LINE", env);
 
 /** 使った目印（digest.msm）: その駅×気持ちの表の1位の一手を a:<AIX の種類> か r:<返信の形> で（マスが無ければ空・純関数） */
 export function mindsetStationTopMark(station: string | null | undefined, state: string | null | undefined, cells: ReadonlyArray<StationMoveCell> = MINDSET_STATION_MOVE_DATA): string {

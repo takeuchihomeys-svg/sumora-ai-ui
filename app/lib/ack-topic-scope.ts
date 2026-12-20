@@ -22,6 +22,7 @@
 //
 //   線（scripts/audit-ack-topic-scope.ts・365日の実送信・グループ会話と YUMA を除く）は ACK_TOPIC_AUDIT に数字を残す。
 // テスト: app/lib/__tests__/ack-topic-scope.test.ts（uran. の実物）
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { staffActsOf, type StaffAct } from "./customer-sim-shadow";
 
 export type ScopeMsg = { sender: string; text?: string | null; created_at?: string | null; is_aix_generated?: boolean | null };
@@ -71,7 +72,7 @@ export function isAckOrReviewTurn(text: string | null | undefined): boolean {
  *   既定 off（入れる TWO_STAGE_STAMP_ACK=on）。
  */
 export function twoStageStampAckEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.TWO_STAGE_STAMP_ACK ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("TWO_STAGE_STAMP_ACK", env);
 }
 export function isStampOnlyTurn(text: string | null | undefined): boolean { return /^(?:\s*\[スタンプ\]\s*)+$/.test(String(text ?? "")); } // 11/05: 旧は書き込みで \ が抜けた /^s*[スタンプ]s*$/（1文字の集合）＝スタンプに当たらず on でも 0/3 だった
 /**

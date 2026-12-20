@@ -9,10 +9,12 @@
 //   「押さない時」は AIX_DECISION_ORDER の②③（材料で答えられる＝返信／結果がまだ無い＝約束の返信）と同じ向き。AIX_CAPABILITY_MAP の文は触らない
 //   （作業員19 の BRAIN_PROMPT_RULES_1112 が同じ文を差し替えるため・食い違わない）。
 // スイッチ: BRAIN_AIX_CATALOG_MAP（既定 off＝catalogBlockForBrain は1文字も変わらない・on の時だけ各ボタンの頭の行をこの表から作り、種類との対応の1段を足す）。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む（既定 off・env の =on は今どおり）
+import { pickerMapMarkInto } from "./aix-picker-map-mark"; // 2026-12-11 作業員G: BRAIN_AIX_PICKER_MAP の印（import なしの部品＝輪にならない）
 
 type Env = Record<string, string | undefined>;
 export function aixCatalogMapEnabled(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return String(env.BRAIN_AIX_CATALOG_MAP ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("BRAIN_AIX_CATALOG_MAP", env);
 }
 
 /** 情報の種類 K1〜K16（試験・解剖の表と同じ名前）。staffOnly＝スタッフだけが知る情報か */
@@ -244,4 +246,17 @@ export function catalogMapIntro(): string {
     "- ボタンを選ぶ前に、お客様の発言に答える情報がスタッフだけが知る種類（K1 募集状況・K2 管理会社に確認した結果・K3 交渉の結果・K4 写真・K5 見積の金額・K6 内覧日程の確定・K7 電話の内容・K13 探した結果や確認の結果）か、手元の材料（K8 会社の事実・K9 資料・K10 物件の記録・K11 会話の事実）かを確かめる。",
     "- 種類が決まれば、届けるボタンは下の各行の「情報の種類」で決まる。その情報がまだ手元に無ければボタンの前の約束の返信、手元の材料だけで答えられる種類（K8・K9・K10・K11・K14・K16 の依頼）にはボタンが無い。",
   ].join("\n");
+}
+
+/**
+ * 2026-12-09 作業員L2代目（台帳 #614・統括役の頼み）: 表が材料に届いた番の印（material_marks.aix_catalog_map＝表から頭の行を作ったボタンの数）。
+ *   試験で「届いた／届かない問題」を数えるため。ブレインに渡した一覧の文（catalogBlockForBrain の出力）を見るだけ＝off の時は頭の行が無く印も立たない。
+ *   brain-core は materialMarks と一覧の文を渡すだけ（分かれ道はここ・TS2563 の手前の brain-core に if を足さない）
+ */
+export function catalogMapMarkInto(marks: Record<string, number>, catalogText: string): void {
+  const t = catalogText ?? "";
+  pickerMapMarkInto(marks, t); // 2026-12-11 作業員G: 子のピッカーの1行（BRAIN_AIX_PICKER_MAP・aix-picker-map-brain）が届いた番の印 aix_picker_map（表の印とは別）
+  if (!t.includes(catalogMapIntro().split("\n")[0])) return;
+  const n = t.split("［情報の種類 ").length - 1;
+  marks.aix_catalog_map = Math.max(1, n);
 }

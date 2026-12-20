@@ -1,0 +1,543 @@
+{
+ "at": "2026-12-08T04:12:53.188Z",
+ "plan": [
+  {
+   "token": "中津",
+   "op": "fix",
+   "before": {
+    "token": "中津",
+    "realpro_lines": [
+     "大阪市高速軌道御堂筋線"
+    ],
+    "itandi_lines": [
+     "高速電気軌道第1号線(大阪メトロ御堂筋線)"
+    ],
+    "reins_line": "大阪メトロ御堂筋線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "大阪市高速軌道御堂筋線",
+     "阪急電鉄神戸線",
+     "阪急電鉄宝塚線"
+    ],
+    "itandi_lines": [
+     "高速電気軌道第1号線(大阪メトロ御堂筋線)",
+     "阪急神戸本線",
+     "阪急宝塚本線"
+    ],
+    "reins_line": "大阪メトロ御堂筋線",
+    "confidence": 100,
+    "source": "drift_fix:1208"
+   }
+  },
+  {
+   "token": "大日",
+   "op": "fix",
+   "before": {
+    "token": "大日",
+    "realpro_lines": [
+     "大阪市高速軌道谷町線"
+    ],
+    "itandi_lines": [
+     "高速電気軌道第2号線(大阪メトロ谷町線)"
+    ],
+    "reins_line": "大阪メトロ谷町線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "大阪市高速軌道谷町線",
+     "大阪モノレール本線"
+    ],
+    "itandi_lines": [
+     "高速電気軌道第2号線(大阪メトロ谷町線)",
+     "大阪モノレール線"
+    ],
+    "reins_line": "大阪メトロ谷町線",
+    "confidence": 100,
+    "source": "drift_fix:1208"
+   }
+  },
+  {
+   "token": "森ノ宮",
+   "op": "fix",
+   "before": {
+    "token": "森ノ宮",
+    "realpro_lines": [
+     "大阪市高速軌道長堀鶴見緑地線",
+     "大阪環状線"
+    ],
+    "itandi_lines": [
+     "高速電気軌道第7号線(大阪メトロ長堀鶴見緑地線)",
+     "大阪環状線"
+    ],
+    "reins_line": "大阪メトロ長堀鶴見線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": "大阪市城東区"
+   },
+   "after": {
+    "realpro_lines": [
+     "大阪市高速軌道長堀鶴見緑地線",
+     "大阪環状線",
+     "大阪市高速軌道中央線"
+    ],
+    "itandi_lines": [
+     "高速電気軌道第7号線(大阪メトロ長堀鶴見緑地線)",
+     "大阪環状線",
+     "高速電気軌道第4号線(大阪メトロ中央線)"
+    ],
+    "reins_line": "大阪メトロ長堀鶴見線",
+    "confidence": 100,
+    "source": "drift_fix:1208"
+   }
+  },
+  {
+   "token": "大阪",
+   "op": "fix",
+   "before": {
+    "token": "大阪",
+    "realpro_lines": [
+     "大阪環状線"
+    ],
+    "itandi_lines": [
+     "大阪環状線"
+    ],
+    "reins_line": "大阪環状線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "大阪環状線",
+     "東海道本線",
+     "おおさか東線"
+    ],
+    "itandi_lines": [
+     "大阪環状線",
+     "JR東海道本線(京都～大阪)(JR京都線)",
+     "JR東海道本線(大阪～神戸)(JR神戸線(大阪～神戸))",
+     "おおさか東線"
+    ],
+    "reins_line": "大阪環状線",
+    "confidence": 100,
+    "source": "drift_fix:1208"
+   }
+  },
+  {
+   "token": "新大阪",
+   "op": "fix",
+   "before": {
+    "token": "新大阪",
+    "realpro_lines": [
+     "東海道本線",
+     "おおさか東線"
+    ],
+    "itandi_lines": [
+     "JR東海道本線(京都～大阪)(JR京都線)",
+     "JR東海道本線(大阪～神戸)(JR神戸線(大阪～神戸))",
+     "おおさか東線"
+    ],
+    "reins_line": "東海道本線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": "大阪市淀川区"
+   },
+   "after": {
+    "realpro_lines": [
+     "大阪市高速軌道御堂筋線",
+     "東海道本線",
+     "おおさか東線"
+    ],
+    "itandi_lines": [
+     "高速電気軌道第1号線(大阪メトロ御堂筋線)",
+     "JR東海道本線(京都～大阪)(JR京都線)",
+     "JR東海道本線(大阪～神戸)(JR神戸線(大阪～神戸))",
+     "おおさか東線"
+    ],
+    "reins_line": "東海道本線",
+    "confidence": 100,
+    "source": "drift_fix:1208"
+   }
+  },
+  {
+   "token": "吹田",
+   "op": "fix",
+   "before": {
+    "token": "吹田",
+    "realpro_lines": [
+     "阪急電鉄千里線"
+    ],
+    "itandi_lines": [
+     "阪急千里線"
+    ],
+    "reins_line": "阪急千里線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": "吹田市"
+   },
+   "after": {
+    "realpro_lines": [
+     "東海道本線",
+     "阪急電鉄千里線"
+    ],
+    "itandi_lines": [
+     "JR東海道本線(京都～大阪)(JR京都線)",
+     "JR東海道本線(大阪～神戸)(JR神戸線(大阪～神戸))",
+     "阪急千里線"
+    ],
+    "reins_line": "阪急千里線",
+    "confidence": 100,
+    "source": "drift_fix:1208"
+   }
+  },
+  {
+   "token": "南茨木",
+   "op": "fix",
+   "before": {
+    "token": "南茨木",
+    "realpro_lines": [
+     "阪急電鉄京都線"
+    ],
+    "itandi_lines": [
+     "阪急京都本線"
+    ],
+    "reins_line": "阪急京都線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "阪急電鉄京都線",
+     "大阪モノレール本線"
+    ],
+    "itandi_lines": [
+     "阪急京都本線",
+     "大阪モノレール線"
+    ],
+    "reins_line": "阪急京都線",
+    "confidence": 100,
+    "source": "drift_fix:1208"
+   }
+  },
+  {
+   "token": "淡路",
+   "op": "fix",
+   "before": {
+    "token": "淡路",
+    "realpro_lines": [
+     "阪急電鉄千里線"
+    ],
+    "itandi_lines": [
+     "阪急千里線"
+    ],
+    "reins_line": "阪急千里線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "阪急電鉄千里線",
+     "阪急電鉄京都線"
+    ],
+    "itandi_lines": [
+     "阪急千里線",
+     "阪急京都本線"
+    ],
+    "reins_line": "阪急千里線",
+    "confidence": 100,
+    "source": "drift_fix:1208"
+   }
+  },
+  {
+   "token": "今宮戎",
+   "op": "fix",
+   "before": {
+    "token": "今宮戎",
+    "realpro_lines": [
+     "南海電鉄南海本線"
+    ],
+    "itandi_lines": [
+     "南海本線"
+    ],
+    "reins_line": "南海本線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": "大阪市浪速区"
+   },
+   "after": {
+    "realpro_lines": [
+     "南海電鉄南海本線",
+     "南海電鉄高野線"
+    ],
+    "itandi_lines": [
+     "南海本線",
+     "南海高野線"
+    ],
+    "reins_line": "南海本線",
+    "confidence": 100,
+    "source": "drift_fix:1208"
+   }
+  },
+  {
+   "token": "岸里玉出",
+   "op": "fix",
+   "before": {
+    "token": "岸里玉出",
+    "realpro_lines": [
+     "大阪市高速軌道四つ橋線"
+    ],
+    "itandi_lines": [
+     "高速電気軌道第3号線(大阪メトロ四つ橋線)"
+    ],
+    "reins_line": "大阪メトロ四つ橋線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": null
+   },
+   "after": {
+    "realpro_lines": [
+     "南海電鉄南海本線",
+     "南海電鉄高野線"
+    ],
+    "itandi_lines": [
+     "南海本線",
+     "南海高野線"
+    ],
+    "reins_line": "南海本線",
+    "confidence": 100,
+    "source": "drift_fix:1208"
+   }
+  },
+  {
+   "token": "川西能勢口",
+   "op": "fix",
+   "before": {
+    "token": "川西能勢口",
+    "realpro_lines": [
+     "能勢電鉄妙見線"
+    ],
+    "itandi_lines": [
+     "能勢電鉄妙見線"
+    ],
+    "reins_line": "能勢電鉄",
+    "confidence": 90,
+    "source": "line_stations:1208",
+    "ward": ""
+   },
+   "after": {
+    "realpro_lines": [
+     "阪急電鉄宝塚線",
+     "能勢電鉄妙見線"
+    ],
+    "itandi_lines": [
+     "阪急宝塚本線",
+     "能勢電鉄妙見線"
+    ],
+    "reins_line": "能勢電鉄",
+    "confidence": 90,
+    "source": "drift_fix:1208"
+   }
+  },
+  {
+   "token": "難波",
+   "op": "hold",
+   "before": {
+    "token": "難波",
+    "realpro_lines": [
+     "大阪市高速軌道御堂筋線",
+     "大阪市高速軌道四つ橋線"
+    ],
+    "itandi_lines": [
+     "高速電気軌道第1号線(大阪メトロ御堂筋線)",
+     "高速電気軌道第3号線(大阪メトロ四つ橋線)"
+    ],
+    "reins_line": "大阪メトロ御堂筋線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": "大阪市中央区"
+   },
+   "after": {
+    "token": "難波",
+    "realpro_lines": [
+     "大阪市高速軌道御堂筋線",
+     "大阪市高速軌道四つ橋線"
+    ],
+    "itandi_lines": [
+     "高速電気軌道第1号線(大阪メトロ御堂筋線)",
+     "高速電気軌道第3号線(大阪メトロ四つ橋線)"
+    ],
+    "reins_line": "大阪メトロ御堂筋線",
+    "confidence": 100,
+    "source": "drift_hold:1208",
+    "ward": "大阪市中央区"
+   }
+  },
+  {
+   "token": "桜井",
+   "op": "hold",
+   "before": {
+    "token": "桜井",
+    "realpro_lines": [
+     "阪急電鉄箕面線"
+    ],
+    "itandi_lines": [
+     "阪急箕面線"
+    ],
+    "reins_line": "阪急箕面線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": "箕面市"
+   },
+   "after": {
+    "token": "桜井",
+    "realpro_lines": [
+     "阪急電鉄箕面線"
+    ],
+    "itandi_lines": [
+     "阪急箕面線"
+    ],
+    "reins_line": "阪急箕面線",
+    "confidence": 100,
+    "source": "drift_hold:1208",
+    "ward": "箕面市"
+   }
+  },
+  {
+   "token": "橋本",
+   "op": "hold",
+   "before": {
+    "token": "橋本",
+    "realpro_lines": [
+     "南海電鉄高野線"
+    ],
+    "itandi_lines": [
+     "南海高野線"
+    ],
+    "reins_line": "南海高野線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": null
+   },
+   "after": {
+    "token": "橋本",
+    "realpro_lines": [
+     "南海電鉄高野線"
+    ],
+    "itandi_lines": [
+     "南海高野線"
+    ],
+    "reins_line": "南海高野線",
+    "confidence": 100,
+    "source": "drift_hold:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "帝塚山",
+   "op": "hold",
+   "before": {
+    "token": "帝塚山",
+    "realpro_lines": [
+     "近鉄南大阪線",
+     "南海電鉄高野線"
+    ],
+    "itandi_lines": [
+     "近鉄南大阪線",
+     "南海高野線"
+    ],
+    "reins_line": "近鉄南大阪線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": "大阪市住吉区"
+   },
+   "after": {
+    "token": "帝塚山",
+    "realpro_lines": [
+     "近鉄南大阪線",
+     "南海電鉄高野線"
+    ],
+    "itandi_lines": [
+     "近鉄南大阪線",
+     "南海高野線"
+    ],
+    "reins_line": "近鉄南大阪線",
+    "confidence": 100,
+    "source": "drift_hold:1208",
+    "ward": "大阪市住吉区"
+   }
+  },
+  {
+   "token": "塚口",
+   "op": "hold",
+   "before": {
+    "token": "塚口",
+    "realpro_lines": [
+     "阪急電鉄神戸線"
+    ],
+    "itandi_lines": [
+     "阪急神戸本線"
+    ],
+    "reins_line": "阪急神戸線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": null
+   },
+   "after": {
+    "token": "塚口",
+    "realpro_lines": [
+     "阪急電鉄神戸線"
+    ],
+    "itandi_lines": [
+     "阪急神戸本線"
+    ],
+    "reins_line": "阪急神戸線",
+    "confidence": 100,
+    "source": "drift_hold:1208",
+    "ward": null
+   }
+  },
+  {
+   "token": "岸里",
+   "op": "hold",
+   "before": {
+    "token": "岸里",
+    "realpro_lines": [
+     "南海電鉄高野線",
+     "南海電鉄南海本線"
+    ],
+    "itandi_lines": [
+     "南海高野線",
+     "南海本線"
+    ],
+    "reins_line": "南海高野線",
+    "confidence": 100,
+    "source": "hardcoded",
+    "ward": "大阪市西成区"
+   },
+   "after": {
+    "token": "岸里",
+    "realpro_lines": [
+     "南海電鉄高野線",
+     "南海電鉄南海本線"
+    ],
+    "itandi_lines": [
+     "南海高野線",
+     "南海本線"
+    ],
+    "reins_line": "南海高野線",
+    "confidence": 100,
+    "source": "drift_hold:1208",
+    "ward": "大阪市西成区"
+   }
+  }
+ ]
+}

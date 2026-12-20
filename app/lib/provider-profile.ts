@@ -156,7 +156,20 @@ export type OpenAIRequestParts = {
   verbosity: string | null;
   shapeHint: boolean;
   charsHint: boolean;
+  /** 2026-12-12 作業員R4（統括役 (E) 優先3・OPENAI_PROMPT_CACHE_RETENTION・既定なし）: OpenAI のキャッシュの持ち時間（"24h"／"in_memory"）。文は変えない */
+  promptCacheRetention?: string | null;
 };
+/**
+ * 2026-12-12 作業員R4（統括役 (E) 優先3・竹内さん 12/12「質の恐れの無い削りは進めてよい」）: 本番の書き手（gpt-6.2-sol・reply_generate）の命中は14日で 31%。
+ *   前置き（system の先頭 約 76k）は会話をまたいで同じで、前の呼び出しから数分なら 76k が当たる。外れた 62/101回は前の呼び出しから時間が空いた回（60分超は 45回とも 0）＝持ち時間切れ。
+ *   OPENAI_PROMPT_CACHE_RETENTION=24h で prompt_cache_retention を送る（既定は送らない＝今まで通り）。要求の文は変えない。
+ *   ⚠ この型の相手が知らない値は 400 で落ちる恐れ＝まず YUMA か試験の1回で通るか確かめてから本番に入れる（純関数）
+ */
+export function openaiCacheRetentionOf(env: Env, keyed: boolean): string | null {
+  if (!keyed) return null;
+  const v = String(env.OPENAI_PROMPT_CACHE_RETENTION ?? "").trim().toLowerCase();
+  return v === "24h" || v === "in_memory" ? v : null;
+}
 /**
  * 表の行 → OpenAI の要求の部品（純関数）。考える深さは env（EXAM_*_REASONING・OPENAI_REASONING_EFFORT）が表より先（試験で深さを並べるため）
  */
@@ -181,6 +194,7 @@ export function openaiRequestOf(p: ProviderProfile, o: { routeName: string | nul
     verbosity: p.request.verbosity ?? null,
     shapeHint: !!p.shapeHint,
     charsHint: !!p.charsHint,
+    promptCacheRetention: openaiCacheRetentionOf(env, p.cache.promptCacheKey),
   };
 }
 

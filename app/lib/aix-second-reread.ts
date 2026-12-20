@@ -12,6 +12,7 @@
 //   （ブレインの方向「約束したピックアップを AIX で届ける」は物件オススメの2通目でもそのまま当たる・12組）。
 // 道は変えない: 押された AIX が道（読み直しは2通目の材料だけ・返信か AIX かを書かせない）。読み直しの答えに道の言葉があれば捨てて案B。
 // テスト: app/lib/__tests__/aix-second-reread.test.ts（実物の48組のうち違う番）
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 type Env = Record<string, string | undefined>;
 const envOf = (): Env => (typeof process !== "undefined" ? process.env : {});
 export function aixSecondRereadOn(env: Env = envOf()): boolean {
@@ -19,6 +20,7 @@ export function aixSecondRereadOn(env: Env = envOf()): boolean {
 }
 /** on＝案A（読み直す・読めない時は案B）／b＝案B だけ（読み直さず方向を外す・試験の比べ用）／それ以外＝off */
 export function aixSecondRereadMode(env: Env = envOf()): "off" | "on" | "b" {
+  if (stagedOnGlobal("AIX_SECOND_REREAD", env)) return "on"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）（b は env だけ）
   const v = (env.AIX_SECOND_REREAD ?? "").trim().toLowerCase();
   return v === "on" ? "on" : v === "b" ? "b" : "off";
 }

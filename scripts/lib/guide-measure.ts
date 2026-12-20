@@ -9,6 +9,7 @@
 // ② 型の表（guideTable）: 駅 × 一手 × 気持ちの状態（今は返事の前のお客様の束の型＝数えられる物だけ）→ 次の駅に進んだ割合。数の少ない組は「少ない」。
 // ③ 先読みの数え表（reactionTable）: 一手 → 次の返事の型の割合（customer-reaction-table-data.ts を置き換える案の元）。
 import { classifyCustomerBurst, type ReactionCat } from "../../app/lib/customer-reaction-predict";
+import { applyInviteOf, closeSentencesOf, isAddonCloseSentence, isAddonAfterAix } from "../../app/lib/closing-chance";
 import { MAIN_ROUTE, type RouteNodeId } from "../../app/lib/apply-route-map";
 
 export type GMsg = { sender: string; text: string | null; created_at: string; staff_writer?: string | null; is_aix_generated?: boolean | null; /** 2026-12-02 作業員A（統括役の決め・L の調べ: 文の癖で「竹内さん」と付いた番に従業員の番が混ざる。直近8日の11件は端末で全部従業員）: 書き手の出所（device・group_speaker・style …） */ staff_writer_source?: string | null };
@@ -45,9 +46,12 @@ export function outOfScopeAtOf(msgs: ReadonlyArray<GMsg>): string | null {
 }
 
 /** 返信の締めの型（誘いの有無）。竹内さんの文の言葉から決まった形で（作らない・網） */
+// 2026-12-09 作業員L2: 竹内さんの申込の型「お気に召されましたらお申込しお部屋抑えさせて頂きます」を申込の誘いに（前は answer に落ちていた・数え方 v4）
 export function closeKindOf(text: string): string {
   const t = text.normalize("NFKC");
-  if (/お申込み?(?:頂|いただ|下さ|ください|され)|お申込みで(?:お部屋を?)?(?:抑|押さ)え/.test(t)) return "invite_apply";
+  // 前の数え方（v3 まで）で並べる時だけ GUIDE_CLOSE_APPLY_OLD=on（「お申込しお部屋抑え」を拾わない）
+  // 2026-12-10 作業員L2（v5・統括役の頼み）: 「お申込しお部屋抑え」は添えの締め（お気に召されましたら…）・申込の手順（お送り頂き次第…）の文では申込の誘いにしない。v4 で並べる時だけ GUIDE_CLOSE_ADDON_OLD=on
+  if (applyInviteOf(t, (process.env.GUIDE_CLOSE_APPLY_OLD ?? "").trim().toLowerCase() === "on" ? "v3" : (process.env.GUIDE_CLOSE_ADDON_OLD ?? "").trim().toLowerCase() === "on" ? "v4" : "v5")) return "invite_apply";
   if (/ご内覧|内覧(?:頂|いただ|のご案内|させて)|ご案内させて頂/.test(t)) return "invite_viewing";
   if (/御見積書|お見積/.test(t) && /(?:作成|お送り)/.test(t)) return "invite_estimate";
   if (/ご都合(?:の)?(?:よろしい|良い)|何時頃|お日にち/.test(t)) return "ask_schedule";
@@ -71,7 +75,34 @@ export type GuideTurn = {
   /** opts.firstMoveH の時だけ: 一手の窓（firstMoveH 時間）より後・次のお客様の通より前に送った AIX の種類と、竹内さんの通からの時間（時間・小数1桁） */
   laterAix?: string;
   laterAixH?: number;
+  /** opts.handInviteWithAix の時だけ: 一手が AIX の番で、AIX を送った後 30分以内・次のお客様の通より前の手打ちの誘い（invite_viewing／invite_apply） */
+  handInvite?: "invite_viewing" | "invite_apply";
 };
+
+/**
+ * 2026-12-09 作業員L2（87e7dba6 の読み直し・統括役の頼み・KB 2a829fc2）: 竹内さんは AIX（物件の送り 等）の直後に、誘いを手打ちの別の通で送る事が多い
+ *   （AIX の2通目の初めての番で、誘いなしと数えた 35 のうち 24）。番に AIX があると一手を aix_type だけにしていたので、その誘いが一手に入らなかった。
+ *   手打ちの通の誘いは「お気に召／ご都合よろしい／お申込し」の行だけ（「退去予定のため〇月以降ご内覧可能」のお知らせは数えない）
+ */
+export const HAND_INVITE_AFTER_AIX_MS = 30 * 60_000;
+const HAND_INVITE_LINE_RE = /お気に召|ご都合よろしい|お申し?込み?し/;
+// 2026-12-10 作業員L2（統括役の決め・数え方 v6）: 同じ書き手の AIX の後10分以内の通の、添えの条件付きの文（「お気に召されましたら…ご案内させて頂きます」）は内覧の誘いに数えない。
+//   AIX の2通目の狙いの一言（AIX_BRAIN_AIM_NUDGE・87e7dba6）が受け持つ物で、別の一手として数えると二度数える。条件の無い誘い・問いの文は数える。v5 で並べる時だけ GUIDE_HAND_VIEW_ADDON_OLD=on
+export type HandInviteText = string | { text: string; afterAix10?: boolean };
+export function handInviteOf(texts: ReadonlyArray<HandInviteText>): "invite_viewing" | "invite_apply" | undefined {
+  let viewing = false;
+  const viewAddonOld = (process.env.GUIDE_HAND_VIEW_ADDON_OLD ?? "").trim().toLowerCase() === "on";
+  const items = texts.map((x) => (typeof x === "string" ? { text: x, afterAix10: false } : { text: x.text, afterAix10: !!x.afterAix10 }));
+  for (const it of items) for (const line of it.text.split("\n")) {
+    if (!HAND_INVITE_LINE_RE.test(line)) continue;
+    const k0 = closeKindOf(line);
+    // 行の中の内覧の誘いの文が全部「添えの条件付き」なら誘いにしない（問いの文は isAddonCloseSentence が外さない）
+    const k = k0 === "invite_viewing" && !viewAddonOld && it.afterAix10 && closeSentencesOf(line).every((s) => isAddonCloseSentence(s) || closeKindOf(s) !== "invite_viewing") ? "answer" : k0;
+    if (k === "invite_apply") return "invite_apply";
+    if (k === "invite_viewing") viewing = true;
+  }
+  return viewing ? "invite_viewing" : undefined;
+}
 
 /** 約束を果たしたと見る AIX（物件・確かめた結果・見積） */
 const FULFIL_AIX = /^(?:property_send|property_recommendation|property_check_result|estimate_sheet|mgmt_)/;
@@ -88,7 +119,7 @@ export const BROUGHT_SCENE_RE = /^返信:持ち込み物件$|^AIX:property_check
  * opts.promiseWait（2026-11-21 作業員L・台帳 #414/#102・既定 false＝今と同じ）: 約束の番（reply:promise）の直後の返事が「ありがとう」だけの時は
  *   約束を待つお礼で窓が閉じている（#414 の掘りで36番中14番）。果たした AIX（72時間以内）の後の最初のお客様の返事で駅と結果を測り直す。果たさなければ left（promiseWait=not_fulfilled）
  */
-export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: ReadonlyArray<GAix>, decisions: ReadonlyArray<GDecision>, windowH = 48, opts: { promiseWait?: boolean; viewingWait?: boolean; burstAfter?: boolean; sgOnly?: boolean; firstMoveH?: number; sceneOf?: (fromIso: string, toIso: string) => string | null } = {}): GuideTurn[] {
+export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: ReadonlyArray<GAix>, decisions: ReadonlyArray<GDecision>, windowH = 48, opts: { promiseWait?: boolean; viewingWait?: boolean; burstAfter?: boolean; sgOnly?: boolean; firstMoveH?: number; sceneOf?: (fromIso: string, toIso: string) => string | null; handInviteWithAix?: boolean } = {}): GuideTurn[] {
   // 2026-11-23 作業員L（作業員R の見つけ・台帳 #102・#414）: opts.sgOnly（既定 false＝今と同じ）の時は、cp から駅を取った判断を使わない
   //   （11/03 より前は sg が無く、cp の5段では駅の中で進んでも「止まった」に数えられる）。直前の判断が cp だけの番は数えない
   // 2026-11-23 作業員L（台帳 #102・統括役の頼み）: 返事の後の駅は「返事の始まりの後の最初の判断」で取っていた。お客様が続けて質問し同じ流れで
@@ -144,6 +175,13 @@ export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: Reado
     //   返信の締めの型も、firstMoveH の時は窓の中の手打ちの通だけで見る（何日も後の手打ちの「ご案内」の文で誘いと数えない）
     const oursFirst = opts.firstMoveH == null ? ours : ms.slice(i, k).filter((x) => !x.is_aix_generated && Date.parse(x.created_at) - Date.parse(m.created_at) <= opts.firstMoveH! * 36e5).map((x) => String(x.text ?? ""));
     const act = aixHere?.aix_type ? `aix:${aixHere.aix_type}` : `reply:${closeKindOf(oursFirst.join("\n"))}`;
+    // 2026-12-09 作業員L2: AIX の番でも、AIX の後 30分以内・次のお客様の通より前の手打ちの誘いを一手に入れる（opts.handInviteWithAix・既定 false＝今と同じ）
+    let handInvite: GuideTurn["handInvite"];
+    if (opts.handInviteWithAix && aixHere?.aix_type) {
+      const a0 = Date.parse(aixHere.sent_at ?? aixHere.created_at);
+      const aixMsgs = ms.slice(i, k).filter((x) => x.is_aix_generated).map((x) => ({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: true }));
+      handInvite = handInviteOf(ms.slice(i, k).filter((x) => !x.is_aix_generated && Date.parse(x.created_at) >= a0 && Date.parse(x.created_at) - a0 <= HAND_INVITE_AFTER_AIX_MS).map((x) => ({ text: String(x.text ?? ""), afterAix10: isAddonAfterAix({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: false }, aixMsgs) })));
+    }
     const before = stageAt(m.created_at, false);
     if (before && POST_APPLY.has(before)) continue; // 申込以降は外す
     if (opts.sgOnly && !before) continue; // sg の駅が無い番は数えない（cp の時代）
@@ -164,7 +202,7 @@ export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: Reado
     const sceneKey = opts.sceneOf && ri < i ? opts.sceneOf(ms[ri].created_at, m.created_at) : null;
     //   見張りの番が無い番（82c4d3e8 の 11/22 05:26: 見張りの番は次のお客様の通から始まっていた）は、お客様の通の物件の画面の見出し・物件サイトの URL で読む
     const station = (sceneKey && BROUGHT_SCENE_RE.test(sceneKey)) || (!sceneKey && BROUGHT_TEXT_RE.test(recentCust.join("\n"))) ? "brought_property" : before;
-    const row: GuideTurn = { conv, at: m.created_at, writer: m.staff_writer ?? null, writerSrc: m.staff_writer_source ?? null, act, actKind: aixHere ? "aix" : "reply", before, after, station, mood: classifyCustomerBurst(prevCust), reply: replyCat, hours: hours == null ? null : Math.round(hours * 10) / 10, outcome };
+    const row: GuideTurn = { conv, at: m.created_at, writer: m.staff_writer ?? null, writerSrc: m.staff_writer_source ?? null, act, actKind: aixHere ? "aix" : "reply", before, after, station, mood: classifyCustomerBurst(prevCust), reply: replyCat, hours: hours == null ? null : Math.round(hours * 10) / 10, outcome, ...(handInvite ? { handInvite } : {}) };
     if (laterAix?.aix_type) { row.laterAix = laterAix.aix_type; row.laterAixH = Math.round((Date.parse(laterAix.sent_at ?? laterAix.created_at) - Date.parse(m.created_at)) / 36e5 * 10) / 10; }
     if (opts.promiseWait && act === "reply:promise" && replied && replyCat === "thanks") {
       const t0 = Date.parse(m.created_at);

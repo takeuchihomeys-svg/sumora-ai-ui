@@ -18,14 +18,17 @@ export type MapStepState = "ある" | "途中" | "無い";
  *  night: 晩の費用0の仕事に台本が入っている（無いが台本がある＝途中）
  *  metric: 書き手の台本が物差しの名前（頭）を持ち、晩に回る（台本はあるが物差しを書かない・晩に無い＝途中）
  *  gap: 台本が晩に回り、その出す json の名前を gap-intake が読む（片方だけ＝途中）
- *  wired: その名前（関数・定数）を本番のコード（app/ の試験でない別のファイル）が使う（ファイルはあるが使われない＝途中） */
+ *  wired: その名前（関数・定数）を本番のコード（app/ の試験でない別のファイル）が使う（ファイルはあるが使われない＝途中）
+ *  live: wired に加えて、その材料のスイッチが本番で on（Vercel の env の控え＋段の表 rollout_overrides の実値）。配線済みでも本番で off なら途中
+ *        （2026-12-09 作業員C・統括役の頼み: 時間の地図の「入居の1行は本番のブレインに入っている」が、本当は MOVE_IN_LINE が off だった＝届きを実値で数える） */
 export type MapEvidence =
   | { k: "file"; path: string }
   | { k: "foundation"; id: string }
   | { k: "night"; script: string }
   | { k: "metric"; metric: string; writer: string }
   | { k: "gap"; script: string; file: string }
-  | { k: "wired"; path: string; symbol: string };
+  | { k: "wired"; path: string; symbol: string }
+  | { k: "live"; path: string; symbol: string; switch: string };
 /** skip＝その地図には要らない段（統括役の決め・数えない＝穴にしない） */
 export type MapRow = { domain: string; key: string; owner: string; steps: Readonly<Record<MapStep, readonly MapEvidence[]>>; skip?: readonly MapStep[]; note?: string };
 
@@ -134,9 +137,9 @@ export const MAP_TYPE_TABLE: readonly MapRow[] = [
       subdivide: [{ k: "night", script: "audit-time-map" }],
       meter: [{ k: "metric", metric: "time_map:", writer: "audit-time-map" }],
       auto_weak: [{ k: "gap", script: "audit-time-map", file: "time-map.json" }],
-      conductor: [{ k: "wired", path: "app/lib/time-map.ts", symbol: "timeMapLine" }],
+      conductor: [{ k: "live", path: "app/lib/move-in-line.ts", symbol: "moveInLine", switch: "MOVE_IN_LINE" }, { k: "live", path: "app/lib/time-map.ts", symbol: "timeMapLine", switch: "TIME_MAP_LINE" }],
     },
-    note: "入居の1行（moveInLine・MOVE_IN_LINE）は本番のブレインに入っている。予定表の1行（timeMapLine・TIME_MAP_LINE）はまだどこからも呼ばない（#808・逆算の on の後に配線）",
+    note: "入居の1行（moveInLine・MOVE_IN_LINE）は brain-core に配線済みだが、本番で off（Vercel の env にも段の表にも無い・11/27 に作ってから試験が無く上げ忘れ＝2026-12-09 作業員C が確かめた）。予定表の1行（timeMapLine・TIME_MAP_LINE）はまだどこからも呼ばない（#808・記録 TIME_MAP_RECORD の後の段）",
   },
 ];
 
@@ -151,6 +154,8 @@ export type MapEnv = {
   foundationIds: ReadonlySet<string>;
   /** その名前を本番のコード（app/ の試験でない・path 以外のファイル）が使うか */
   usedInApp: (symbol: string, exceptPath: string) => boolean;
+  /** スイッチが本番で on か（true/false・読めない＝null）。無い時は live の段を「途中（読めない）」にする */
+  switchOnProd?: (name: string) => boolean | null;
 };
 const RANK: Record<MapStepState, number> = { 無い: 0, 途中: 1, ある: 2 };
 export function evidenceState(e: MapEvidence, env: MapEnv): MapStepState {
@@ -161,6 +166,7 @@ export function evidenceState(e: MapEvidence, env: MapEnv): MapStepState {
     case "metric": { const s = env.scriptSrc(e.writer); if (s == null) return "無い"; return s.includes(e.metric) && env.nightScripts.has(e.writer) ? "ある" : "途中"; }
     case "gap": { if (env.scriptSrc(e.script) == null) return "無い"; return env.nightScripts.has(e.script) && env.gapIntakeSrc.includes(e.file) ? "ある" : "途中"; }
     case "wired": return !env.exists(e.path) ? "無い" : env.usedInApp(e.symbol, e.path) ? "ある" : "途中";
+    case "live": return !env.exists(e.path) ? "無い" : env.usedInApp(e.symbol, e.path) && env.switchOnProd?.(e.switch) === true ? "ある" : "途中";
   }
 }
 const why = (e: MapEvidence, st: MapStepState): string => {
@@ -172,6 +178,7 @@ const why = (e: MapEvidence, st: MapStepState): string => {
     case "metric": return st === "無い" ? `${e.writer} が無い` : `${e.metric} を毎晩書く台本が無い（${e.writer}）`;
     case "gap": return st === "無い" ? `${e.script} が無い` : `${e.file} を gap-intake が晩に読まない`;
     case "wired": return st === "無い" ? `${e.path} が無い` : `${e.symbol} を本番のコードが使っていない`;
+    case "live": return st === "無い" ? `${e.path} が無い` : `${e.symbol}（${e.switch}）は配線と本番の値の両方が要る（使われていないか本番で off か読めない）`;
   }
 };
 export type MapCell = { domain: string; key: string; owner: string; step: MapStep; state: MapStepState; why: string };

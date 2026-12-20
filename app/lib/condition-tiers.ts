@@ -30,11 +30,12 @@
 
 import { customerAreaPlan, parseAreaWant } from "./area-want";
 import { joToFloorAreaMin } from "./rent-raise";
-import { linesInText, normWard, normStation, STATION_LINES, wardOfStation, stationsInText, wardsInText } from "./osaka-geo";
+import { linesInText, normWard, normStation, STATION_LINES, wardOfStation, stationsInText, wardsInText, stationKeyOf } from "./osaka-geo";
 import { readAreaPhrases, type AreaPhraseHit } from "./area-phrases";
 import { transitData } from "./transit-route"; // 2026-12-04 作業員L 2代目（線の区間）
 import { parseListingText } from "./listing-text";
 import type { AreaPlan } from "./osaka-area-profile";
+import { rangeLineSecondOf } from "./area-range-line-second"; // 2026-12-12 作業員S2（AREA_RANGE_LINE_SECOND）
 
 export type CondItem = "floor_plan" | "floor_area" | "area" | "rent" | "building_age" | "floor_level" | "equipment" | "move_in" | "walk" | "initial_cost";
 export type Strength = "first" | "second" | "must" | "ng" | "unsure";
@@ -64,6 +65,8 @@ export type CondPart = {
     floorMin?: number;       // 〜階以上
     floorMax?: number;       // 〜階以下
     minutes?: number;        // 徒歩分
+    near?: boolean;          // 駅近の印（竹内さんの決め 12/09: 駅近＝徒歩10分以内・minutes に 10 を入れる・2026-12-09 CONDITION_KINDS_MORE）
+    newBuild?: boolean;      // 新築の印（築浅＝築10年以内の中の印・2026-12-09 CONDITION_KINDS_MORE）
   };
 };
 
@@ -81,6 +84,24 @@ export type ConditionTier = {
   relax?: boolean;
   /** 画面・ブレインに出す1行（事実だけ） */
   line: string;
+  /** 2026-12-08 夜 作業員D（AREA_SECOND_TIER・既定 off・API の出口で area-second-tier が付ける）: この段で探すエリア */
+  area?: TierArea;
+  /** 2026-12-09 作業員D（PREF_MAP_TIERS・既定 off・API の出口で pref-map-tiers が付ける）: こだわりの地図で第二を替えた・替えなかった理由 */
+  pref?: string[];
+};
+/**
+ * 段ごとのエリア（AREA_SECOND_TIER）。stations・wards はこの段で探す駅・区の全部。
+ *   added はこの段で第一に足した分（第一の駅・区は外す）。第一の段は added が null。
+ *   エリアだけを替えた第二の段は stations＝added（第一はもう探した）。間取り等も替えた第二の段は stations＝第一∪added（第一の場所の第二の間取りも探す）
+ */
+export type TierArea = {
+  stations: string[];
+  wards: string[];
+  added: { stations: string[]; wards: string[] } | null;
+  /** first＝第一のまま／order＝お客様が書いた順／adjacent＝駅で書いた希望の同じ路線の前後1駅／line＝駅と沿線の両方を書いた希望のその沿線の駅（12/09 竹内さん） */
+  from: "first" | "order" | "adjacent" | "line";
+  why: string;
+  sites?: import("./condition-tiers-sites").TiersSites;
 };
 
 export type ConditionTiers = {
@@ -93,6 +114,8 @@ export type ConditionTiers = {
   renovated_first: boolean;
   /** ⑫「それ以外でも〜も探して」「どれか1つ条件を変えた物件も」＝第二希望として別に探す（お客様の言葉） */
   relax: Array<{ text: string; why: string }>;
+  /** 2026-12-09 作業員D（PREF_MAP_RELAX_ORDER・既定 off・API の出口で pref-map-tiers が付ける）: 0件・少ない時にゆるめる順（こだわりの地図の relax_rank の順・拡張が1つずつ当てる） */
+  relax_order?: Array<{ item: string; to: number | string | string[]; why: string }>;
   /** 場面B: 気に入った物件の画像から読んだ参考（第一・第二は書き換えない・食い違いは unsure に1行・竹内さんの決め 38①） */
   reference: ConditionReference[];
   retry: { minResults: number };
@@ -103,6 +126,8 @@ export type ConditionTiers = {
   source: "form" | "columns";
   /** 2026-12-05 作業員D（CONDITION_TIERS_NEWER_COLUMNS）: フォームより後に LINE で変わり、列の字に替えた項目（フォームの字は退役）。無い時は付けない */
   formRetired?: Array<{ key: "area" | "floor_plan" | "rent"; at: string }>;
+  /** 2026-12-09 作業員D（CONDITION_TIERS_TURN_AGE_SIZE・既定 off・tiers-turn-age-size.ts）: フォームより後の発言で足した築年数・数の無い広さ（1行に添えるだけ・検索の値は変えない）。無い時は付けない */
+  turn_line?: string;
 };
 
 export const RETRY_MIN_RESULTS = 5;
@@ -183,8 +208,68 @@ const PLAN_NUM_RANGE_RE = /([1-4])\s*[〜~～-]\s*([1-4])\s*(S?LDK|DK|K)(?![a-z]
 const JO_RE = /(\d{1,2}(?:\.\d)?)\s*(?:畳|帖|j(?![a-z]))/gi;
 const SQM_RE = /(\d{2,3}(?:\.\d)?)\s*(?:㎡|平米|m2|m²)/gi;
 
+// ── 2026-12-09 作業員D（統括役の決め・竹内さんの決め 12/09・CONDITION_KINDS_MORE 既定 off）──────────────────────
+//   30日のお客様の通で condition-tiers の読みが拾えなかった言い方（広め・築浅・新築・駅近）を、ここ（読みの1か所）に足す。
+//   condition-reading.readConditionStatements の 広さ・築年数・階・徒歩 も、この読みを呼ぶ（別の正規表現を作らない）。
+//   竹内さんの決め 12/09: 「築浅」は築10年以内・「駅近」は徒歩10分以内で探す（検索の値に入れる）。新築は築浅の中の印（newBuild）として残す。
+//   「広め」は数を決めつけない（norm なし＝検索の値にしない・印と言葉だけ）。
+export const AGE_NEW_YEARS = 10;
+export const STATION_NEAR_MINUTES = 10;
+export function kindsMoreOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  if (g) return g("CONDITION_KINDS_MORE", env, { kind: "off" });
+  return (env.CONDITION_KINDS_MORE ?? "").trim().toLowerCase() === "on";
+}
+export const SIZE_WIDE_RE = /広め|広い(?:お?部屋|所|ところ|物件|方)|広さ(?:重視|優先|が欲しい|がほしい)/;
+/** 部屋の一部（キッチン・収納 等）の広さはお部屋の広さではない（30日の監査:「キッチン広めのパントリー」「クローゼットは少し広めで」） */
+export const PART_WIDE_RE = /(?:キッチン|台所|クローゼット|収納|押入|パントリー|バルコニー|ベランダ|玄関|浴室|お風呂|風呂|浴槽|トイレ|洗面|脱衣|駐車|駐輪|庭)[^、。,\n]{0,6}広/;
+/** こだわらない言い方（「新築じゃなくても」「広さは気にしません」） */
+export const NOT_PARTICULAR_RE = /(?:じゃなく|でなく|ではなく)て?も|こだわ(?:らない|りません|りはない|りない|りなし)|気にしない|気にしません|問わない|問いません|不問|特になし|特に無し|どちらでも|何でも|なんでも/;
+const AGE_NEW_RE = /築浅|新築/;
+const STATION_NEAR_RE = /駅近|駅チカ|駅ちか|駅(?:から|に)(?:近|ちか)/;
+const bareNumOf = (t: string, max: number, bare: boolean) => { if (!bare) return null; const u = nf(t).trim(); const m = u.match(/^(?:築)?\s*(?:\d{1,2}\s*[〜~～\-]\s*|[〜~～\-]\s*)?(\d{1,2})\s*(?:以内|以下|まで|くらい|ぐらい|程度)?$/); return m && Number(m[1]) > 0 && Number(m[1]) <= max ? Number(m[1]) : null; };
+/** 築年数の欄の答え・築の節 → norm（数の「N年」・単位の無い数〈bare〉・more の時は築浅/新築＝10年以内） */
+export function buildingAgeNormOf(t: string, bare: boolean, more = false): CondPart["norm"] | null {
+  const m = t.match(/(\d{1,2})\s*年/); if (m) return { years: Number(m[1]) };
+  const b = bareNumOf(t, 60, bare); if (b != null) return { years: b };
+  if (more && AGE_NEW_RE.test(t) && !NOT_PARTICULAR_RE.test(t) && !OLD_OK_RE.test(t)) return { years: AGE_NEW_YEARS, ...(/新築/.test(t) ? { newBuild: true } : {}) };
+  return null;
+}
+/** 徒歩の欄の答え・徒歩の節 → norm（「N分」・単位の無い数〈bare〉・more の時は駅近＝徒歩10分以内と近めの印） */
+export function walkNormOf(t: string, bare: boolean, more = false): CondPart["norm"] | null {
+  const m = t.match(/(\d{1,2})\s*分/); if (m) return { minutes: Number(m[1]) };
+  const b = bareNumOf(t, 30, bare); if (b != null) return { minutes: b };
+  if (more && STATION_NEAR_RE.test(t) && !NOT_PARTICULAR_RE.test(t)) return { minutes: STATION_NEAR_MINUTES, near: true };
+  return null;
+}
+/** フォームでない発言の築年数（「築5年までがいい」「築浅物件をピックアップ」）。物件の話（「築20年の物件ですね」）は上限の言葉が無いので読まない */
+export function readBuildingAgeText(text: string, more: boolean): CondPart[] {
+  const out: CondPart[] = [];
+  for (const c of clausesOf(nf(text))) {
+    if (!/築/.test(c) || NOT_PARTICULAR_RE.test(c) || OLD_OK_RE.test(c)) continue;
+    const limited = /築\s*浅?\s*\d{1,2}\s*年\s*(?:以内|まで|以下|未満|くらい|ぐらい|程度)/.test(c);
+    if (!limited && !(more && AGE_NEW_RE.test(c))) continue;
+    const norm = buildingAgeNormOf(c, false, more);
+    if (!norm) continue;
+    const s = strengthOf(c);
+    out.push({ item: "building_age", strength: s?.strength ?? "first", text: c, why: s?.why ?? (limited ? "築年数の上限" : "築浅＝築10年以内（竹内さんの決め 12/09）"), norm });
+  }
+  return out;
+}
+/** フォームでない発言の駅近（「もう少し駅から近い物件」）。数のある徒歩は呼ぶ側の読み（walk-minutes-text）のまま */
+export function readStationNearText(text: string, more: boolean): CondPart[] {
+  if (!more) return [];
+  const out: CondPart[] = [];
+  for (const c of clausesOf(nf(text))) {
+    if (!STATION_NEAR_RE.test(c) || NOT_PARTICULAR_RE.test(c) || /\d{1,2}\s*分/.test(c)) continue;
+    const s = strengthOf(c);
+    out.push({ item: "walk", strength: s?.strength ?? "first", text: c, why: s?.why ?? "駅近＝徒歩10分以内（竹内さんの決め 12/09）", norm: { minutes: STATION_NEAR_MINUTES, near: true } });
+  }
+  return out;
+}
+
 /** ③広さ・間取り の答えを読む */
-export function readFloorPlan(text0: string, opts?: { bareUnits?: boolean; sizePlan?: boolean }): { parts: CondPart[]; unread: string[] } {
+export function readFloorPlan(text0: string, opts?: { bareUnits?: boolean; sizePlan?: boolean; more?: boolean }): { parts: CondPart[]; unread: string[] } {
   // 「2L D K以上」（実物 ch015）の間取りの字の間の空白を寄せる
   // 「1K（洋室5帖以上）でも可」（作業員A の場面1・12/02 夜）: 間取りの直後のかっこは、その間取りの添え書き。
   // かっこで節を切ると「でも可」が間取りから離れて第一に読まれるので、かっこを外して同じ節に戻す
@@ -244,6 +329,8 @@ export function readFloorPlan(text0: string, opts?: { bareUnits?: boolean; sizeP
         const sideSqm = [...c.matchAll(SQM_RE)].map((m) => Number(m[1])).find((v) => v >= 15 && v <= 200);
         if (sideSqm != null && !parts.some((p) => p.item === "floor_area" && p.text === c)) parts.push({ item: "floor_area", strength, text: c, why: `間取りの節に書いた広さ（${sideSqm}㎡）`, norm: { sqm: sideSqm } });
       }
+      // 2026-12-09 作業員D（CONDITION_KINDS_MORE）: 「広めの1LDK」＝間取りの節の数の無い広さ（norm なし＝検索の値にしない・印と言葉だけ）
+      if (opts?.more && SIZE_WIDE_RE.test(c) && !PART_WIDE_RE.test(c) && !NOT_PARTICULAR_RE.test(c) && !parts.some((p) => p.item === "floor_area" && p.text === c)) parts.push({ item: "floor_area", strength, text: c, why: "広め（数なし・検索の値にしない）" });
       planSeen += plans.length;
       lastPlanStrength = strength;
       continue;
@@ -254,6 +341,12 @@ export function readFloorPlan(text0: string, opts?: { bareUnits?: boolean; sizeP
       // 広さだけの節（「8畳あれば助かる」）は、言葉が無ければ第一の希望（あれば良い）
       const strength: Strength = s?.strength ?? "first";
       parts.push({ item: "floor_area", strength, text: c, why: s?.why ?? "書いてある広さ", norm: jo != null ? { jo } : { sqm: sqm! } });
+      continue;
+    }
+    // 2026-12-09 作業員D（CONDITION_KINDS_MORE の時だけ）: 数の無い「広め」「広いところ」＝広さの部品（norm なし＝検索の値は決めつけない・印と言葉だけ）。
+    //   部屋の一部（キッチン・収納 等）の広さはお部屋の広さではない
+    if (opts?.more && SIZE_WIDE_RE.test(c) && !PART_WIDE_RE.test(c) && !NOT_PARTICULAR_RE.test(c)) {
+      parts.push({ item: "floor_area", strength: s?.strength ?? "first", text: c, why: s?.why ?? "広め（数なし・検索の値にしない）" });
       continue;
     }
     // 「寝るだけなので広さにこだわりなし」（実物 4af14d77）＝指定なし（読めない字ではない）。条件の部品は作らない
@@ -414,10 +507,66 @@ export function lineSectionStations(text: string): { line: string; stations: str
   return null;
 }
 
-export function readArea(text: string, env?: Record<string, string | undefined>): { parts: CondPart[]; plan: AreaPlan | null; phrases: AreaPhraseHit[] } {
+/**
+ * 2026-12-08 夕 作業員D（統括役・C の比べ 4d51caa5「本町・堺筋本町・四ツ橋（四ツ橋から徒歩5分も）」）: 言い方（周辺・徒歩N分 等）がある時、
+ *   area.stations は言い方の駅だけになり、同じ欄に並べた駅（本町・堺筋本町）が検索から落ちていた（condition-tiers-sites が stations を拡張に渡す）。
+ *   言い方の文を外した残りを区切り、駅そのものの区切りだけ（駅でない語・「以外」等は足さない）を stations に足す。既定 on（AREA_LISTED_WITH_PHRASES=off で戻す）
+ */
+/**
+ * 2026-12-10 作業員L2（台帳 #1079・統括役の頼み・0a4086ed の地図の要確認の字）: エリアの列の「・」の並び（「中央区（本町通りまで）・西区の出来るだけ本町に近い方・城東区の本町に近い方・大阪梅田・…」）は
+ *   括弧で切った後の残りが「・」で始まる1つの長い節になり、こだわりの地図・条件の段の字が「・西区の…・…」の切れ端になっていた（全407人のうち 9人の列が括弧の後や頭に「・」）。
+ *   on の時だけ、読めない範囲（plan なし）の節の頭・尻の「・」を落とす（並びの「北区・福島区」は1つの節のまま＝全部を分けると 173人の段が変わり、地図の字は項目ごとに3つまでなので長い並びが落ちる）。既定 off（作りの状態・試験の後に段で上げる）
+ */
+export function areaDotTrimOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  if (g) return g("CONDITION_TIERS_AREA_DOT_TRIM", env, { kind: "off" });
+  return (env.CONDITION_TIERS_AREA_DOT_TRIM ?? "").trim().toLowerCase() === "on";
+}
+/** 節の頭・尻の「・」（括弧で切った残りの切れ端）を落とす（純関数・空になった節は捨てる） */
+export function areaClausesDotTrim(clauses: ReadonlyArray<string>): string[] {
+  return clauses.map((c) => c.replace(/^[・s]+|[・s]+$/g, "")).filter(Boolean);
+}
+export function areaListedWithPhrasesOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "all" }) => boolean }).__switchStagedOn;
+  if (g) return g("AREA_LISTED_WITH_PHRASES", env, { kind: "all" });
+  return (env.AREA_LISTED_WITH_PHRASES ?? "").trim().toLowerCase() !== "off";
+}
+/** 言い方の文を外した残りの、駅そのものの区切り（純関数） */
+export function listedStationsBesidePhrases(raw: string, phrases: ReadonlyArray<AreaPhraseHit>): string[] {
+  // 行き先の言い方（「梅田、新大阪まで車で10分」の梅田）は住む所でなく行き先＝その直前に区切りだけで並べた駅は足さない（監査 488ffa72）
+  const DEST = "\u0001";
+  const isDest = (h: AreaPhraseHit) => ["ride_minutes", "one_ride", "soft", "transfer1", "between"].includes(h.kind) || /まで|へ/.test(h.phrase);
+  let rest = nf(raw);
+  for (const h of phrases) rest = rest.split(nf(h.phrase)).join(isDest(h) ? `、${DEST}、` : "、");
+  const pieces = rest.split(/[、,，・/／\s()（）]+/).filter(Boolean);
+  const out: string[] = [];
+  for (let i = 0; i < pieces.length; i++) {
+    if (pieces[i] === DEST || pieces[i + 1] === DEST) continue;
+    const w = pieces[i].replace(/^(?:も|と|や|か|又は|または)+|(?:も|と|や|か|など|辺り|あたり)+$/g, "").replace(/駅$/, "").trim();
+    if (!w) continue;
+    const k = stationKeyOf(w);
+    if (k && !out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
+export function readArea(text: string, env?: Record<string, string | undefined>): { parts: CondPart[]; plan: AreaPlan | null; phrases: AreaPhraseHit[]; listed?: string[] } {
   const raw0 = nf(text).trim().replace(/[。．.！!]+$/, "");
   if (!raw0) return { parts: [], plan: null, phrases: [] };
   if (AREA_NONE_RE.test(raw0)) return { parts: [{ item: "area", strength: "unsure", text: raw0, why: "エリアの指定なし＝聞き直す（竹内さんの決め 12/02）" }], plan: null, phrases: [] };
+  // 2026-12-12 作業員S2（竹内さんの答え 12/12「範囲が第一・沿線は第二」・AREA_RANGE_LINE_SECOND 既定 off・実物 79f97cea）:
+  //   「御堂筋線梅田～大国町までの間 御堂筋線が繋がってれば他の駅でも」＝範囲の駅が第一・書き添えは第二（第二の駅は area-second-tier が沿線から作る）
+  {
+    const rls = rangeLineSecondOf(raw0, {}, env);
+    if (rls) {
+      const why = `${rls.rangePhrase}＝範囲の駅が第一（${rls.first.length}駅・竹内さんの答え 12/12「範囲が第一・沿線は第二」）`;
+      return {
+        parts: [{ item: "area", strength: "first", text: rls.rangePhrase, why }, { item: "area", strength: "second", text: rls.qualifier, why: `「${rls.qualifier}」＝沿線の他の駅は第二（竹内さんの答え 12/12）` }],
+        plan: null,
+        phrases: [{ kind: "line", phrase: rls.rangePhrase, base: [rls.first[0], rls.first[rls.first.length - 1]], stations: rls.first, wards: [], why }],
+      };
+    }
+  }
   // ⑩ 「〜も検討可」の節は第二（エリアの段）。範囲（area_plan）は第一の節だけで作る
   const cls = clausesOf(raw0);
   const secondCls = cls.filter((c) => AREA_SECOND_RE.test(c));
@@ -438,14 +587,15 @@ export function readArea(text: string, env?: Record<string, string | undefined>)
     // 読めない言葉（どの線か分からない「新加美〜難波路線」・区の中に別の区の地名 等）がある時は要確認（推測で範囲を作らない）
     const unread = parseAreaWant(raw).unread;
     if (!phrases.length && unread.length) parts.push({ item: "area", strength: "unsure", text: unread.join("・"), why: `エリアに読めない言葉（${unread.join("・")}）＝要確認` });
-    else { const amb = areaAmbiguity(raw); if (amb && !(exFirst && /括弧/.test(amb.why) && bracketAllStations(amb.text))) /* 括弧の中が全部「〇〇駅」の例の並び（C の #1）だけ第一の説明に・地名や駅と地名の混ざり（cr024・「西区(本町駅、堀江)」）は D の要確認のまま */ parts.push({ item: "area", strength: "unsure", text: amb.text, why: amb.why }); }
-    for (const c of clausesOf(raw)) {
+    else { const amb = areaAmbiguity(raw); if (amb && !(exFirst && /括弧/.test(amb.why) && bracketAllStations(amb.text))) /* 括弧の中が全部「〇〇駅」の例の並び（C の #1）だけ第一の説明に・地名や駅と地名の混ざり（cr024・「西区(本町駅、堀江)」）は D の要確認のまま */ parts.push({ item: "area", strength: "unsure", text: areaDotTrimOn(env) ? (areaClausesDotTrim([amb.text])[0] ?? amb.text) : amb.text, why: amb.why }); }
+    for (const c of areaDotTrimOn(env) ? areaClausesDotTrim(clausesOf(raw)) : clausesOf(raw)) {
       if (phrases.some((h) => c.includes(h.phrase) || h.phrase.includes(c))) continue;
       const s = strengthOf(exFirst ? areaClauseForStrength(c) : c);
       parts.push({ item: "area", strength: s?.strength ?? "first", text: c, why: s?.why ?? "書いてあるエリア" });
     }
   }
-  return { parts, plan, phrases };
+  const listed = !plan && phrases.length && areaListedWithPhrasesOn(env) ? listedStationsBesidePhrases(raw, phrases) : [];
+  return { parts, plan, phrases, ...(listed.length ? { listed } : {}) };
 }
 
 /** ⑧その他（「風呂トイレ別・和室NG・2階以上」）: 階・設備・NG を節ごとに */
@@ -526,28 +676,29 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
   let areaRaw = "";
   let plan: AreaPlan | null = null;
   let phrases: AreaPhraseHit[] = [];
+  let listed: string[] = [];
   const take = (r: { parts: CondPart[]; unread?: string[] }) => { parts.push(...r.parts); unread.push(...(r.unread ?? [])); };
   if (f) {
     const bare = bareUnitsOn(input.env ?? (typeof process !== "undefined" ? process.env : {}));
-    if (f.floor_plan) take(readFloorPlan(f.floor_plan, { bareUnits: bare, sizePlan: sizePlanOn(input.env ?? (typeof process !== "undefined" ? process.env : {})) }));
+    if (f.floor_plan) take(readFloorPlan(f.floor_plan, { bareUnits: bare, sizePlan: sizePlanOn(input.env ?? (typeof process !== "undefined" ? process.env : {})), more: kindsMoreOn(input.env ?? (typeof process !== "undefined" ? process.env : {})) }));
     if (f.rent) take(readRent(f.rent, { bareUnits: bare }));
     // 家賃の欄が空（実物 ch010）＝要確認（聞き直す・推測で埋めない）。列に家賃があればそれを使う
     else if (!input.columns?.rent_max) parts.push({ item: "rent", strength: "unsure", text: "（家賃の記入なし）", why: "家賃の記入なし＝要確認" });
-    if (f.area) { areaRaw = f.area; const a = readArea(f.area, input.env); plan = a.plan; phrases = a.phrases; parts.push(...a.parts); }
+    if (f.area) { areaRaw = f.area; const a = readArea(f.area, input.env); plan = a.plan; phrases = a.phrases; listed = a.listed ?? []; parts.push(...a.parts); }
     if (f.other) take(readOther(f.other));
     // 単位の無い築年数「0〜35」「〜10」・徒歩「15」「15以内」（C の読み直し 12/03 夜の実物・CONDITION_TIERS_BARE_UNITS）＝欄の単位（年・分）。幅は上の数
-    const bareNum = (t: string, max: number) => { if (!bare) return null; const u = nf(t).trim(); const m = u.match(/^(?:築)?\s*(?:\d{1,2}\s*[〜~～\-]\s*|[〜~～\-]\s*)?(\d{1,2})\s*(?:以内|以下|まで|くらい|ぐらい|程度)?$/); return m && Number(m[1]) > 0 && Number(m[1]) <= max ? Number(m[1]) : null; };
-    parts.push(...simplePart("building_age", f.building_age, (t) => { const m = t.match(/(\d{1,2})\s*年/); if (m) return { years: Number(m[1]) }; const b = bareNum(t, 60); return b != null ? { years: b } : null; }));
-    parts.push(...simplePart("walk", f.walk, (t) => { const m = t.match(/(\d{1,2})\s*分/); if (m) return { minutes: Number(m[1]) }; const b = bareNum(t, 30); return b != null ? { minutes: b } : null; }));
+    const more = kindsMoreOn(input.env ?? (typeof process !== "undefined" ? process.env : {}));
+    parts.push(...simplePart("building_age", f.building_age, (t) => buildingAgeNormOf(t, bare, more)));
+    parts.push(...simplePart("walk", f.walk, (t) => walkNormOf(t, bare, more)));
     parts.push(...simplePart("initial_cost", f.initial_cost, (t) => {
       // 「10〜20」「20~24」（単位なし・実物 dbe2cf9c・3623ee42）＝万円の幅（CONDITION_TIERS_BARE_UNITS）
       if (bare) { const w = withManUnit(normalizeMoneyText(t).replace(/,/g, "")).match(/(\d{1,2}(?:\.\d)?)万\s*[〜~～\-]\s*(\d{1,2}(?:\.\d)?)万/); if (w) return { yenMin: Math.round(Number(w[1]) * 10000), yenMax: Math.round(Number(w[2]) * 10000) }; }
       const u = bare ? withManUnit(normalizeMoneyText(t).replace(/,/g, "")) : t.replace(/,/g, ""); const m = u.match(/(\d{1,3}(?:\.\d)?)\s*万/); if (m) return { yenMax: Math.round(Number(m[1]) * 10000) }; const y = u.match(/(\d{5,7})\s*円?/); return y ? { yenMax: Number(y[1]) } : null; }));
     parts.push(...simplePart("move_in", f.move_in).map((p) => (p.strength === "unsure" && /早め|早く|早期|すぐ|なるべく早/.test(p.text) ? { ...p, strength: "first" as Strength, why: "未定でも早めの希望＝第一" } : p)));
   } else if (c) {
-    if (c.floor_plan) take(readFloorPlan(c.floor_plan, { sizePlan: sizePlanOn(input.env ?? (typeof process !== "undefined" ? process.env : {})) }));
+    if (c.floor_plan) take(readFloorPlan(c.floor_plan, { sizePlan: sizePlanOn(input.env ?? (typeof process !== "undefined" ? process.env : {})), more: kindsMoreOn(input.env ?? (typeof process !== "undefined" ? process.env : {})) }));
     if (c.rent_max) parts.push({ item: "rent", strength: "first", text: `${c.rent_max}円`, why: "登録の家賃の上限", norm: { yenMax: c.rent_max, ...(c.rent_min ? { yenMin: c.rent_min } : {}) } });
-    if (c.desired_area) { areaRaw = c.desired_area; const a = readArea(c.desired_area, input.env); plan = a.plan; phrases = a.phrases; parts.push(...a.parts); }
+    if (c.desired_area) { areaRaw = c.desired_area; const a = readArea(c.desired_area, input.env); plan = a.plan; phrases = a.phrases; listed = a.listed ?? []; parts.push(...a.parts); }
     if (c.preferences) take(readOther(c.preferences));
     if (c.ng_points) for (const p of readOther(c.ng_points).parts) {
       // NG の欄の場所（「西成区」「玉出」）はエリアの NG（実物 cr002）
@@ -593,12 +744,12 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
   for (const m of allText.matchAll(RELAX_RE)) relax.push({ text: m[0], why: "第二希望として別に探す（竹内さんの決め 12/02）" });
   // 広げて検索が吸収する項目の第二は第一に寄せる（段に分けない）
   for (const p of parts) if (p.strength === "second" && WIDE_ABSORBS.has(p.item)) { p.strength = "first"; p.why = `${p.why}${WIDE_ABSORB_NOTE}`; }
-  const tiers = tiersOf(parts, relax.length > 0, { sizePlan: sizePlanOn(input.env ?? (typeof process !== "undefined" ? process.env : {})) });
+  const tiers = tiersOf(parts, relax.length > 0, { sizePlan: sizePlanOn(input.env ?? (typeof process !== "undefined" ? process.env : {})), rentSecond: rentSecondTierOn(input.env ?? (typeof process !== "undefined" ? process.env : {})) });
   const reference = referencesFromImageTexts(input.imageTexts ?? [], tiers);
   for (const r of reference) for (const c of r.conflicts) parts.push({ item: c.startsWith("間取り") ? "floor_plan" : "rent", strength: "unsure", text: c, why: "気に入った物件の画像と希望が食い違う＝要確認（竹内さんの決め 12/02・第一は書き換えない）" });
   return {
     v: 1, parts, tiers,
-    area: areaRaw ? { raw: areaRaw, plan, phrases, stations: [...new Set([...(plan?.stations ?? []).map((x) => x.station), ...phrases.flatMap((h) => h.stations)])], wards: [...new Set([...(plan?.extra?.wards ?? []), ...phrases.flatMap((h) => h.wards)])] } : null,
+    area: areaRaw ? { raw: areaRaw, plan, phrases, stations: [...new Set([...(plan?.stations ?? []).map((x) => x.station), ...phrases.flatMap((h) => h.stations), ...listed])], wards: [...new Set([...(plan?.extra?.wards ?? []), ...phrases.flatMap((h) => h.wards)])] } : null,
     renovated_first: renovatedFirst,
     relax,
     reference,
@@ -609,14 +760,49 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
 }
 
 /** 段を作る: 第一の段＝第一・必須／第二の段＝第二がある項目だけ替える */
-export function tiersOf(parts: ReadonlyArray<CondPart>, relax = false, opts?: { sizePlan?: boolean }): ConditionTier[] {
+/**
+ * 2026-12-08 夜 作業員D（竹内さんの決め 12/08 20時・RENT_SECOND_TIER 既定 off）: 第二希望の家賃。
+ *   ① 家賃を2つの額で書いた人（「5.6万程希望(8万程も検討可)」「家賃10万くらい（管理費込みで12万上限）」・実物5人）: 第一＝小さい方（理想の額）・第二＝大きい方（上限の額）
+ *   ② 家賃を1つだけ書いた人: 第二＝第一＋1万（スタッフが件数の少ない時に上げた額で一番多い形 3/4・10万超も +1万）
+ *   家賃が必須（must）の人は第二を作らない・第一も下げない。画面からも読まれうる＝__switchStagedOn の口（sizePlanOn と同じ）
+ */
+export const RENT_SECOND_STEP_YEN = 10_000;
+export const RENT_SECOND_MAX_FIRST_YEN = 300_000;
+/** 駐車場代込みの額（「駐車場代込で10万」「駐車場込み」「駐車場代含め」） */
+export const RENT_WITH_PARKING_RE = /駐車場(?:代|料金|料)?(?:も)?(?:込|含)/;
+export function rentSecondTierOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  if (g) return g("RENT_SECOND_TIER", env, { kind: "off" });
+  return (env.RENT_SECOND_TIER ?? "").trim().toLowerCase() === "on";
+}
+/** 第一・第二の家賃（純関数）。作らない時は null */
+export function rentTiersOf(parts: ReadonlyArray<CondPart>): { first: number; second: number; two: boolean } | null {
+  const rent = parts.filter((p) => p.item === "rent");
+  if (rent.some((p) => p.strength === "must")) return null;
+  const vals = [...new Set(rent.filter((p) => p.strength === "first" && p.norm?.yenMax != null && p.norm.yenMax > 0).map((p) => p.norm!.yenMax!))].sort((a, b) => a - b);
+  if (!vals.length) return null;
+  // 2026-12-08 夜 統括役の決め（全件監査の変な値5人・1200000円 等の0の打ち間違いに見える額）: 額が30万を超える時は第二を作らない（変な額を広げない・第一は今まで通り）。
+  //   2つの額の人も、どちらかが30万を超える時は第一を下げない（「8万 / 80万」の様な打ち間違いで第一を動かさない）
+  if (vals[vals.length - 1] > RENT_SECOND_MAX_FIRST_YEN) return null;
+  // 2026-12-09 0時すぎ 竹内さん「12のまま」（統括役経由・実物 c2c15bbe「12万まで / 駐車場代込で10万円くらいであるととても良いです」）:
+  //   安い方の額が駐車場代込みの額の時は、家賃だけの理想の額ではないので第一を下げない。第二は決めの無い所＝1つだけの人と同じ形（第一＋1万）
+  if (vals.length >= 2) {
+    const cheap = rent.filter((p) => p.strength === "first" && p.norm?.yenMax === vals[0]);
+    if (cheap.some((p) => RENT_WITH_PARKING_RE.test(String(p.text ?? "")))) { const top = vals[vals.length - 1]; return { first: top, second: top + RENT_SECOND_STEP_YEN, two: false }; }
+  }
+  if (vals.length >= 2) return { first: vals[0], second: vals[vals.length - 1], two: true };
+  return { first: vals[0], second: vals[0] + RENT_SECOND_STEP_YEN, two: false };
+}
+export function tiersOf(parts: ReadonlyArray<CondPart>, relax = false, opts?: { sizePlan?: boolean; rentSecond?: boolean }): ConditionTier[] {
   const pick = (item: CondItem, strengths: Strength[]) => parts.filter((p) => p.item === item && strengths.includes(p.strength));
   const plansOf = (ps: CondPart[]) => [...new Set(ps.flatMap((p) => p.norm?.plans ?? []))];
   const joOf = (ps: CondPart[]) => { const v = ps.map((p) => p.norm?.jo).filter((x): x is number => x != null); return v.length ? Math.min(...v) : null; };
   const sqmOf = (ps: CondPart[]) => { const v = ps.map((p) => p.norm?.sqm).filter((x): x is number => x != null); return v.length ? Math.min(...v) : null; };
   const rentOf = (ps: CondPart[]) => { const v = ps.map((p) => p.norm?.yenMax).filter((x): x is number => x != null); return v.length ? Math.max(...v) : null; };
   const firstPlans = plansOf(pick("floor_plan", ["first", "must"]));
-  const firstRent = rentOf(pick("rent", ["first", "must"]));
+  const rentTiers = opts?.rentSecond ? rentTiersOf(parts) : null;
+  // RENT_SECOND_TIER: 2つの額を書いた人だけ第一を理想の額（小さい方）に。それ以外の第一は今まで通り
+  const firstRent = rentTiers?.two ? rentTiers.first : rentOf(pick("rent", ["first", "must"]));
   // 第一の段の広さ: 間取りと同じ節で言った帖（「1K5帖」）と、間取りの無い節の「あれば」の広さは別。
   //   「8畳あれば助かる」（あれば良い）は段の下限にしない＝第一の段の広さは必須の物だけ
   const mustJo = joOf(pick("floor_area", ["must"]));
@@ -640,10 +826,11 @@ export function tiersOf(parts: ReadonlyArray<CondPart>, relax = false, opts?: { 
   // 第二の間取りと同じ節の帖（「1k5など」の 5）は、その間取りの広さの下限
   const secJo = joOf(parts.filter((p) => p.item === "floor_area" && p.strength === "second" && secPlanParts.some((sp) => sp.text === p.text)));
   // 広さだけの第二（「狭くても20㎡なら」）も段にする（広げて検索は広さの下限を変えない）
-  const secAreaOnly = secPlans.length ? null : (() => { const ps = parts.filter((p) => p.item === "floor_area" && p.strength === "second"); return ps.length ? { jo: joOf(ps), sqm: sqmOf(ps) } : null; })();
+  const secAreaOnly = secPlans.length ? null : (() => { const ps = parts.filter((p) => p.item === "floor_area" && p.strength === "second" && (p.norm?.jo != null || p.norm?.sqm != null)); /* 2026-12-09 作業員D: 数の無い広さ（広め）は段にしない */ return ps.length ? { jo: joOf(ps), sqm: sqmOf(ps) } : null; })();
   // ⑩ エリアの「〜も検討可」は第二（エリアの段）
   const secArea = pick("area", ["second"]).map((p) => p.text);
-  if (secPlans.length || secAreaOnly || secArea.length || relax) {
+  const secRent = rentTiers && firstRent != null && rentTiers.second > firstRent ? rentTiers.second : null;
+  if (secPlans.length || secAreaOnly || secArea.length || relax || secRent != null) {
     const changed: CondItem[] = [];
     const t2: ConditionTier = { ...t1, rank: 2, changed, line: "" };
     if (secPlans.length) {
@@ -652,6 +839,7 @@ export function tiersOf(parts: ReadonlyArray<CondPart>, relax = false, opts?: { 
     }
     if (secArea.length) { t2.area_add = secArea; changed.push("area"); }
     if (relax) t2.relax = true;
+    if (secRent != null) { t2.rent_max = secRent; changed.push("rent"); }
     if (secAreaOnly) { t2.room_jo_min = secAreaOnly.jo; t2.floor_area_min = secAreaOnly.sqm ?? (secAreaOnly.jo != null ? joToFloorAreaMin(secAreaOnly.jo) : null); changed.push("floor_area"); }
     t2.line = tierLine(t2);
     tiers.push(t2);
@@ -659,7 +847,7 @@ export function tiersOf(parts: ReadonlyArray<CondPart>, relax = false, opts?: { 
   return tiers;
 }
 
-function tierLine(t: ConditionTier): string {
+export function tierLine(t: ConditionTier): string {
   const bits = [
     t.floor_plans.length ? t.floor_plans.join("/") : null,
     t.room_jo_min != null ? `洋室${t.room_jo_min}帖以上` : null,
@@ -676,7 +864,7 @@ export function conditionTiersLine(t: ConditionTiers | null): string {
   const head = t.tiers.map((x) => x.line).join("／");
   const area = t.area?.plan ? `エリア: ${t.area.plan.summary.split("｜")[0]}${t.area.plan.extra ? `＋${(t.area.plan.extra.wards.map((w) => w.replace(/^大阪市/, "")).join("・")) || t.area.plan.extra.stations.join("・")}` : ""}` : "";
   const unsure = t.unsure.length ? `要確認: ${t.unsure.map((u) => `${ITEM_JA[u.item]}「${u.text}」`).join("・")}` : "";
-  return [`条件の段 ${head}`, area, unsure].filter(Boolean).join("｜");
+  return [`条件の段 ${head}`, area, unsure, t.turn_line ?? ""].filter(Boolean).join("｜");
 }
 
 // ─── 2026-12-02 午後 作業員D: 物件が第何の段に合うか（tierFitOf）・間取り図を読むかの条件・届いた印の要約（竹内さんの決め 12/02 午後 memory 38）───

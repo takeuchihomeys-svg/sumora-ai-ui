@@ -22,7 +22,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "station_state", name: "駅の今の状態（STATION_STATE_LINE）", owner: "作業員A", mark: "station_state" },
   { key: "check_promise_flow", name: "確認の約束の流れ（BRAIN_CHECK_PROMISE_FLOW）", owner: "作業員A", mark: "check_promise_flow", want: (d) => (d.cpf ? (d.cpf === "a" ? "property_check_result" : null) : undefined) },
   { key: "pickup_promise_flow", name: "探す約束の後のお礼（BRAIN_PICKUP_PROMISE_FLOW）", owner: "作業員A", mark: "pickup_promise_flow", want: (d) => (d.ppf ? (d.ppf === "r" ? "property_send" : null) : undefined) },
-  { key: "aix_boundary", name: "AIX と返信の境目（AIX_BOUNDARY_LINE）", owner: "作業員A", mark: "aix_boundary", want: (d) => (d.abd ? (d.abd === "reply" ? null : String(d.abd)) : undefined) },
+  // 2026-12-16 作業員W1（#1366・統括役の決め）: aix_boundary（AIX_BOUNDARY_LINE）の行は退役で外した（off のままで印 abd が一度も出ない・確認の約束の行は check_promise_flow）
   { key: "aix_dictionary", name: "AIX の辞書（AIX_DICTIONARY_LINE）", owner: "作業員A", mark: "aix_dictionary", want: (d) => (d.dct && String(d.aix ?? "").trim() ? String(d.dct).split("+")[0] : undefined) },
   { key: "deal_flow_pre_apply", name: "成約データの1行（DEAL_FLOW_PRE_APPLY_LINE）", owner: "作業員L", mark: "deal_flow_pre_apply" },
   // 2026-11-26 作業員L（連携の一覧の3位）: 入口の見積の1行（入口の統括に渡す・印は material_marks.intake_estimate）。目当ては決められない（費用の答え・内覧の誘い・待ち）
@@ -117,6 +117,8 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "message_plan", name: "BRAIN_MESSAGE_PLAN", owner: "作業員A", mark: "message_plan" },
   { key: "move_in_general", name: "MOVE_IN_GENERAL_QUESTION_LINE", owner: "作業員A", mark: "move_in_general" },
   { key: "move_in_line", name: "MOVE_IN_LINE", owner: "作業員A", mark: "move_in_line" },
+  { key: "move_in_past_line", name: "MOVE_IN_PAST_LINE", owner: "作業員C", mark: "move_in_past_line" }, // 2026-12-08 入居時期の欄が過ぎた時期のまま
+  { key: "unscored_wish_line", name: "UNSCORED_WISH_LINE", owner: "作業員C", mark: "unscored_wish_line" }, // 2026-12-08 #790 設備の鍵に当たらない希望（点に入らない）の事実の1行
   { key: "msg_window_units", name: "BRAIN_MSG_WINDOW_UNITS", owner: "作業員A", mark: "msg_window_units" },
   { key: "our_parts_wide", name: "OUR_PARTS_PROMISE_WIDE", owner: "作業員A", mark: "our_parts_wide" },
   { key: "pickup_fit_now", name: "PICKUP_FIT_NOW_LINE", owner: "作業員A", mark: "pickup_fit_now" },
@@ -140,6 +142,9 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "unanswered", name: "UNANSWERED_ASKS_LINE", owner: "作業員A", mark: "unanswered" },
   { key: "vacate_viewing_hold", name: "VACATE_VIEWING_HOLD_FIRST", owner: "作業員A", mark: "vacate_viewing_hold" },
   { key: "viewed_state", name: "VIEWED_STATE_LINE", owner: "作業員A", mark: "viewed_state" },
+  { key: "viewing_scheduled_state", name: "VIEWING_SCHEDULED_STATE_LINE", owner: "作業員D", mark: "viewing_scheduled_state" }, // 2026-12-09 #739
+  { key: "move_in_later_state", name: "MOVE_IN_LATER_STATE_LINE", owner: "作業員D", mark: "move_in_later_state" }, // 2026-12-09 #739
+  { key: "new_arrival_wait_state", name: "NEW_ARRIVAL_WAIT_STATE_LINE", owner: "作業員D", mark: "new_arrival_wait_state" }, // 2026-12-09 #739 の残り（q521）
   { key: "branch_split", name: "分かれ道×前の通の種類で決まる組の記録の1行（BRANCH_SPLIT_LINE）", owner: "作業員A", mark: "branch_split" }, // 2026-11-30 #752
   { key: "substate_fact", name: "駅の中の状態を事実の1行だけ（SUBSTATE_FACT_LINE）", owner: "作業員A", mark: "substate_fact" }, // 2026-11-30 #687
   { key: "aims_after_aix", name: "AIX の番でも状態の狙いを統括へ（AIMS_AFTER_AIX_TOO）", owner: "作業員A", mark: "aims_after_aix" }, // 2026-11-30 #687
@@ -147,9 +152,26 @@ export const OWN_ROWS: readonly OwnRow[] = [
   // 2026-12-01 作業員D（#878・関係の地図・入口の統括へ渡す欄。印は brain-core の material_marks に欄の字数）
   { key: "relation_promise", name: "関係の数・約束（RELATION_PROMISE_LINE）", owner: "作業員D", mark: "relation_promise" },
   { key: "relation_reply_speed", name: "関係の数・返事の速さ（RELATION_REPLY_SPEED_LINE）", owner: "作業員D", mark: "relation_reply_speed" },
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・物件検索の条件整理・エリアの1行。印は brain-core の material_marks に1行の字数）
+  { key: "area_plan_line", name: "エリアの1行（AREA_PLAN_LINE）", owner: "作業員D", mark: "area_plan_line" },
   { key: "relation_deep", name: "関係の数・深い質問＋催促（RELATION_DEEP_LINE）", owner: "作業員D", mark: "relation_deep" },
   { key: "relation_effect", name: "関係の数・打った手と効き（RELATION_EFFECT_LINE）", owner: "作業員D", mark: "relation_effect" },
   { key: "asks_map", name: "お客様の頼み事の地図（scripts/audit-asks-map.ts・晩の数え・材料にはまだ渡さない）", owner: "作業員D", mark: null }, // 2026-12-01 #n.asks
+  // 2026-12-07 作業員L 2代目（竹内さんの決定 12/07 KB b250ded1「改善の循環はブレインと連携させる」・統括役の頼み 1）: 朝の1枚の「部品の表に無い材料の印 13」を表に載せる。
+  //   どれも作業員L の系の部品（brain-core の materialMarks.<key> = の作り手）。土台は scripts/lib/conductor-duty.ts の PART_KEYS_1207。目当ての AIX は決めない（反映は数えない）
+  { key: "d1103_n20", name: "保証会社の言い方の1行（BRAIN_GUARANTOR_WORDING・11/03 No.20）", owner: "作業員L", mark: "d1103_n20" },
+  { key: "estimate_decl_wide", name: "見積の約束の言い方を広く拾う（LEDGER_ESTIMATE_DECL_WIDE）", owner: "作業員L", mark: "estimate_decl_wide" },
+  { key: "fresh_stable_order", name: "材料の並びを鮮度で安定させる（BRAIN_FRESH_STABLE_ORDER）", owner: "作業員L", mark: "fresh_stable_order" },
+  { key: "kb_situation", name: "設計知見を状況で選ぶ（BRAIN_PRIORITY_KB_SITUATION）", owner: "作業員L", mark: "kb_situation" },
+  { key: "overdue_business_days", name: "期日超えの約束・営業日で数える（PROMISE_DUE_BUSINESS_DAYS）", owner: "作業員L", mark: "overdue_business_days" },
+  { key: "overdue_week_words", name: "期日超えの約束・週末まで／来週中の期限（PROMISE_DUE_WEEK_WORDS）", owner: "作業員L", mark: "overdue_week_words" },
+  { key: "pass_wide", name: "お見送りの反応を広く拾う（REACTION_PASS_WIDE）", owner: "作業員L", mark: "pass_wide" },
+  { key: "payment_transfer_first", name: "会社の事実・お振込での一括が基本（COMPANY_FACT_PAYMENT_TRANSFER_FIRST）", owner: "作業員L", mark: "payment_transfer_first" },
+  { key: "rag_examples", name: "お手本を RAG の行に差し替える（BRAIN_RAG_EXAMPLES）", owner: "作業員L", mark: "rag_examples" },
+  { key: "sent_confirmed", name: "送った事を確かめた1行（SENT_CONFIRMED_NOTE）", owner: "作業員L", mark: "sent_confirmed" },
+  { key: "seven_fields", name: "ブレインの7つの欄（BRAIN_SEVEN_FIELDS）", owner: "作業員L", mark: "seven_fields" },
+  { key: "timeline_wide", name: "時系列の窓を広げる（SITUATION_TIMELINE_WIDE）", owner: "作業員L", mark: "timeline_wide" },
+  { key: "viewing_confirmed_ack", name: "内覧が決まった後の了承だけの1行（VIEWING_CONFIRMED_ACK_WAIT）", owner: "作業員L", mark: "viewing_confirmed_ack" },
 ];
 export type OwnDecision = { digest: Record<string, unknown>; conv: string; at: string };
 export type OwnAix = { conv: string; at: string; type: string };

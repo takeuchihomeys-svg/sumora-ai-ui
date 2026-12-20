@@ -9,7 +9,7 @@ import { brainDecisionDigestExtra } from "../brain-decision-ledger";
 assert.equal(overduePromisesDigestOn({}), true);
 assert.equal(overduePromisesDigestOn({ OVERDUE_PROMISES_DIGEST: "off" }), false);
 // 果たす一手: ピックアップ←物件の AIX・確認←物件確認した・見積←見積書
-const list = [{ kind: "pickup" }, { kind: "check" }];
+const list = [{ kind: "pickup" as const }, { kind: "check" as const }];
 assert.equal(fulfilsOverduePromise(list, "property_send"), true);
 assert.equal(fulfilsOverduePromise(list, "property_check_result"), true);
 assert.equal(fulfilsOverduePromise(list, "estimate_sheet"), false);

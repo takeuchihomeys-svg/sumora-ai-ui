@@ -9,6 +9,7 @@
 import { firstContactAreaAsk } from "./first-contact-area-ask";
 import type { HearingKnown } from "./hearing-form";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
+export { firstContactSnsDetailCheck, firstContactSnsDetailTwoStage } from "./first-contact-sns-detail"; // 2026-12-15 作業員W1（FIRST_CONTACT_SNS_DETAIL_CHECK・既定 off・brain-core の読み込みの行を増やさないためここから出す）
 
 type Env = Record<string, string | undefined>;
 export const firstContactAreaAskOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("FIRST_CONTACT_AREA_ASK", env, STAGE_OFF);

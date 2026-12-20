@@ -138,5 +138,33 @@ ok("録音の印: LLM_CASSETTE_REP=off で rep の印を止める", cassetteRunS
   const { collectReaders } = require("../exam-env-fp") as typeof import("../exam-env-fp");
   const m = collectReaders(['if (stageOn("AAA_SW", null, env, [])) x();', 'await stageOnNow("BBB_SW", conversationId);']);
   if (!m.has("AAA_SW") || !m.has("BBB_SW")) throw new Error("段階で読む口が拾えない");
+  // 2026-12-10 作業員C: stagedOnGlobal("X")（env 無し・property-thread.ts の実物の形）も拾う
+  const mg = collectReaders(['const named = stagedOnGlobal("EEE_GLOBAL") ? a : b;']);
+  if (!mg.has("EEE_GLOBAL")) throw new Error("stagedOnGlobal の段階の口が拾えない");
+  // 2026-12-09 作業員L2代目: 名前を変数に置いてから読む形（app/lib/brain-cond-object-guard.ts の実物の形）
+  const m2 = collectReaders([
+    'export function g1(env = process.env): boolean {\n  const g = (globalThis as { __switchStagedOn?: StagedFn }).__switchStagedOn;\n  const name = "CCC_GUARD";\n  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";\n}',
+    'const name = "DDD_LABEL"; console.log(name);',
+  ]);
+  if (!m2.has("CCC_GUARD")) throw new Error("名前を変数に置いて読む形が拾えない");
+  if (m2.has("DDD_LABEL")) throw new Error("env で読まない const name まで拾った");
+  const arNow = appReaders(".");
+  for (const nm of ["BRAIN_COND_OBJECT_GUARD", "ACK_OPENER_EITHER", "COMMUTE_COLUMN_PLACE", "NEW_ARRIVAL_SENT_ROOM_ONLY", "REACTION_PASS_WIDE"]) if (!arNow.has(nm)) throw new Error(`app/ の ${nm} が読む名前に入らない`);
   console.log("exam-env-fp の段階の口 ok");
+}
+// 2026-12-12 作業員C: 名前の表を stagedOn(表[i].name) で読む形（company-facts-staged の COMPANY_FACT_PRORATED_MGMT）
+{
+  const tbl = collectReaders([`export const STAGED_X_TABLE = [
+  { name: "AAA_FACT_ONE" }, // 説明
+  { name: "AAA_FACT_TWO" },
+] as const;
+export function on(env) { return STAGED_X_TABLE.map((_, i) => i).filter((i) => stagedOn(STAGED_X_TABLE[i].name, env, STAGE_OFF)); }`]);
+  if (!tbl.has("AAA_FACT_ONE") || !tbl.has("AAA_FACT_TWO")) throw new Error("stagedOn(表[i].name) の表の名前が読む名前に入らない");
+  const reg = collectReaders([`export const STAGED_SWITCHES = [
+  { name: "BBB_ONLY_IN_TABLE", defaultStage: { kind: "off" } },
+];
+for (const s of STAGED_SWITCHES) register(s.name);`]);
+  if (reg.has("BBB_ONLY_IN_TABLE")) throw new Error("段の表（stagedOn に添字で渡さない名簿）まで読む名前にした");
+  if (!appReaders(".").has("COMPANY_FACT_PRORATED_MGMT")) throw new Error("app/ の COMPANY_FACT_PRORATED_MGMT が読む名前に入らない");
+  console.log("exam-env-fp の名前の表 ok");
 }

@@ -21,17 +21,26 @@ export function decideSync(i: { enabled: boolean; isExamWorktree: boolean; behin
   return { action: "merge", behind: i.behind, memoryOnlyDirty: tracked.length > 0 };
 }
 
-/** 係の試験の作業ツリーか（名前で見る・既定 exam-night・EXAM_SYNC_WORKTREES=名前,名前） */
-export function isExamWorktree(cwd: string, env: Record<string, string | undefined> = process.env): boolean {
+/** 係の試験の作業ツリーか（名前で見る・既定 exam-night・EXAM_SYNC_WORKTREES=名前,名前）。
+ *  2026-12-12 作業員C（統括役: 12/11 晩の C の依頼が「作業ツリーが origin/main より17〜21個古い」まま流れ、外れた問題の前だけ今の main で比べられた）:
+ *  作業員の作業ツリーでも、積んだ時に origin/main そのもの（main の版を env だけ変えて試す依頼・--follow-main）なら、流す前に早送りしてよい＝followMain */
+export function isExamWorktree(cwd: string, env: Record<string, string | undefined> = process.env, followMain = false): boolean {
+  if (followMain) return true;
   const names = String(env.EXAM_SYNC_WORKTREES ?? "exam-night").split(",").map((s) => s.trim()).filter(Boolean);
   return names.includes(basename(cwd.replace(/[\\/]+$/, "")));
 }
 
+/** 積む時に --follow-main を付けてよいか（純）: 作業ツリーの HEAD が origin/main と同じ時だけ（枝の直しは早送りすると試す物が変わる） */
+export function followMainAllowed(head: string | null, originMain: string | null): { ok: boolean; why: string } {
+  if (!head || !originMain) return { ok: false, why: "HEAD か origin/main が読めない" };
+  return head === originMain ? { ok: true, why: "HEAD＝origin/main" } : { ok: false, why: `HEAD（${head.slice(0, 9)}）が origin/main（${originMain.slice(0, 9)}）と違う＝枝の直しは早送りしない` };
+}
+
 /** 合わせる（副作用あり）。結果を1行で返す */
-export function syncExamWorktree(cwd: string, env: Record<string, string | undefined> = process.env): { ok: boolean; line: string } {
+export function syncExamWorktree(cwd: string, env: Record<string, string | undefined> = process.env, followMain = false): { ok: boolean; line: string } {
   const g = (a: string[]) => execFileSync("git", ["-C", cwd, ...a], { stdio: ["ignore", "pipe", "pipe"] }).toString();
   const enabled = String(env.EXAM_WORKTREE_SYNC ?? "").trim().toLowerCase() !== "off";
-  const isExam = isExamWorktree(cwd, env);
+  const isExam = isExamWorktree(cwd, env, followMain);
   if (!enabled || !isExam) return { ok: true, line: "" };
   try { g(["fetch", "-q", "origin", "main"]); } catch (e) { return { ok: true, line: `作業ツリーを合わせられない（fetch の失敗・今のまま流す）: ${String(e).slice(0, 120)}` }; }
   let behind = 0; try { behind = Number(g(["rev-list", "--count", "HEAD..origin/main"]).trim()) || 0; } catch { /* 数えられなければ合わせない */ }

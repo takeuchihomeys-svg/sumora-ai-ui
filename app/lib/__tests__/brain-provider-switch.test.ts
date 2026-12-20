@@ -59,4 +59,31 @@ assert.ok(/let brainProviderTarget[^]*?if \(!cfg\.testMode\)/.test(src), "試験
 assert.ok(src.slice(iScene, iScene + 1500).includes("bp.isBrainRouteName(routeName)"), "場面の行でもブレインは枠で止める");
 assert.ok(!/deepseek/i.test(src.slice(iPick - 200, iPick + 1400)), "ブレインのスイッチは DeepSeek を読まない");
 
+// 2026-12-10 作業員F: Claude の特典の線に届いたらブレインを自動で OpenAI へ（BRAIN_BUDGET_AUTO_OPENAI・既定 off）
+{
+  const m = require("../brain-provider-switch") as typeof import("../brain-provider-switch");
+  const a = { routeName: "brain_full", on: true, claudeSpendUsd: 195, lineUsd: 190 };
+  assert.equal(m.brainBudgetAutoPick(a).go, true, "線を超えたら回す");
+  assert.equal(m.brainBudgetAutoPick({ ...a, claudeSpendUsd: 189.99 }).go, false, "線の手前は Claude");
+  assert.equal(m.brainBudgetAutoPick({ ...a, claudeSpendUsd: null }).go, false, "使用額が読めない時は Claude");
+  assert.equal(m.brainBudgetAutoPick({ ...a, on: false }).go, false, "スイッチ off は Claude");
+  assert.equal(m.brainBudgetAutoPick({ ...a, routeName: "reply_generate" }).go, false, "書き手は回さない");
+  assert.equal(m.brainBudgetAutoPick({ ...a, scene: "見積", scenes: ["物件確認"] }).go, false, "場面を絞った時は外の場面は Claude");
+  assert.equal(m.brainBudgetAutoPick({ ...a, scene: "物件確認", scenes: ["物件確認"] }).go, true);
+  assert.equal(m.brainBudgetLineUsd({}), 190); assert.equal(m.brainBudgetLineUsd({ BRAIN_BUDGET_CLAUDE_LINE_USD: "150" }), 150); assert.equal(m.brainBudgetLineUsd({ BRAIN_BUDGET_CLAUDE_LINE_USD: "x" }), 190);
+  assert.deepEqual(m.brainBudgetScenes({ BRAIN_BUDGET_AUTO_SCENES: " 物件確認, 見積 ," }), ["物件確認", "見積"]);
+  // 枠×0.95 は自動の時も brainProviderPick が止める（on=true で渡しても）
+  assert.equal(brainProviderPick({ ...base, openaiUsd: 476, allowanceUsd: 500 }).openai, false);
+  // 朝の1枚
+  const start = Date.parse("2026-12-09T15:00:00Z");
+  const l = m.claudeLineMorning({ spendUsd: 40, periodStartMs: start, nowMs: start + 4 * 86_400_000, lineUsd: 190, creditUsd: 200 });
+  assert.equal(l.avgPerDay, 10); assert.equal(l.reachDate, "2026-12-29"); assert.match(l.line, /2026-12-10〜.*\$40\.00.*1日 \$10\.00.*届く見込み 2026-12-29.*off/);
+  assert.match(m.claudeLineMorning({ spendUsd: 191, periodStartMs: start, nowMs: start + 86_400_000, lineUsd: 190, creditUsd: 200, autoOn: true }).line, /に届いた.*on/);
+  const o = m.openaiPaceMorning({ spendUsd: 25, allowanceUsd: 500, stopShare: 0.95, periodEndMs: start + 31 * 86_400_000, nowMs: start + 1 * 86_400_000, recentPerDay: 3 });
+  assert.equal(o.leftUsd, 450); assert.equal(o.daysLeft, 30); assert.equal(o.allowedPerDay, 15); assert.match(o.line, /\$12\.00 余る向き/);
+  // 配線: 手のスイッチが off の番だけ自動を見る・段の口で読む
+  assert.ok(/!manualOn && await stageOnNow\("BRAIN_BUDGET_AUTO_OPENAI", convForGate\)/.test(src), "自動は段の口で読み手のスイッチが off の時だけ");
+  assert.ok(/brainBudgetAutoPick\(/.test(src));
+}
+
 console.log("brain-provider-switch: ok");

@@ -1,6 +1,8 @@
 # LINE返信AI部署 倉庫（#L）
 
 最終更新: 2026-10-15
+
+> **決まり（12/06 夜 統括役）: 竹内さんの決めを実装したら、そのコードかスイッチの登録の行のコメントに設計知見の id 頭8字を書く。** `scripts/check-decisions-reflected.ts` が id の引用で「入っている」と数え、毎朝の1枚（self-improve の「芯: 決めたのに入っていない」）の迷うが減る。
 ## 🤝 約束の強化 ①③（11/05 作業員3・ブランチ feat/promise-1105・KB a5a2f6f8）
 - **① 開いている約束の帳面（FACT_LEDGER_OPEN_PROMISE・既定 on・戻す =off）**: customer-fact-ledger の約束の行を種類ごとに書く（ピックアップ・見積書＝次の一手で果たす番／確認＝結果待ち／果たした／14日より古い＝流れた）。送った事の行の言い方は変えない（変えると q209 で費用の質問を読み飛ばしてお礼だけと読んだ）。試験は main 比 悪化0（op2-on 15問・op2-r3 ×3）。8873（q204）は竹内さんの「今のまま」（お礼でない番は2段）で、正解に 2段:pickup を足した
 - **③ 二度言いの出口（DRAFT_SELF_REPEAT_DROP・既定 on・戻す =off）**: generate-reply の仕上げの束で、同じ下書きの中の同じ約束の2つ目を外す（地の文の約束・条件と日時が同じ物だけ・箇条書き／札／金額の行で区切る）。監査 `scripts/audit-self-repeat.ts`（竹内さんの手打ち 1,316通・AIX の文 1,919通・スタッフ全員の実送信 2,664通、どれも当たり0・下書きは 145c2664 の1通）
@@ -9622,3 +9624,67 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 - 1行の材料: SUBSTATE_FACT_LINE・AIMS_AFTER_AIX_TOO（8aa46ddb2）・BRANCH_SPLIT_LINE（899e583cc）・BROUGHT_CHECK_PENDING_BRANCH（18aada7b4）
 - 設備（#479）: EQUIP_TEXT_LOOSE（言い換えだけ拾う・9183cb445）・EQUIP_INSTALL_ONLY_SPLIT（「ガスコンロ設置可」を有ると答えない・ad8bec647）・晩の数え scripts/audit-equip-coverage.ts。KB fc26f0cc（決定 aa5280ce）
 - 受け持ち表のつなぎ（e0fb461e1）: UPTAKE_TO_AIX_DESK（受け取られ方を AIX の統括へ事実の1行）・今どこの使う＝conductor.brief_now・晩に audit-situation-grasp --since-hours=36 --write。KB 33eb6071
+
+## 2026-12-09 作業員F: 送った範囲・対象の読み違いの類似の洗い出し（BRAIN_COND_OBJECT_SOURCE・既定 off）
+- 元: 3bc32fb5 12/08 18:40「ピックアップされてるとこから温水洗浄便座付きの部屋ありますか？」→ equip_add →「新たにピックアップ」。
+- 分かった事: ブレインの condition_change_type は守り BRAIN_COND_OBJECT_GUARD の2か所の他に7つの道（現在の物件の行・two-stage・条件の橋・条件ブレイン・aix-action-items の検索の積み直し・2択／出し切り・中身の判定）で読まれていた。
+- 2日の型: A 範囲（設備）1・C 持ち込みの物件に条件の変更 3会話5番（3bc32fb5 12/09 朝・af78236a 12/07 16:35・3ec3e8a4 12/08）・C' 検討中の物件への頼み（駐車場を見積に）1・D 送った中から選んだ番（内覧か見積か）1・B 逆向き 0。
+- 直し: app/lib/brain-cond-object-source.ts（brain-core の出口で1回消す・条件の言い方が残る番は消さない・印 cond_object_source／_kept）＋ route の「現在話している物件」の行を BRAIN_COND_OBJECT_GUARD の線で守る。試験 app/lib/__tests__/brain-cond-object-source.test.ts（24）。
+- 洗い出し: scripts/audit-sent-scope-similar.ts（読むだけ・昼は --days=3 まで）。属性の読み app/lib/sent-scope-attr.ts。KB は kb-insert の行（題「ブレインの condition_change_type は守りの2か所の他に7つの道で…」）。
+
+### 2026-12-09 作業員F: 探す話の中の「この部屋みたいに」の指し先（PROPERTY_REF_ANCHOR_HINT・既定 off・q034 58ae93f3）
+- 元: 作業員C の見つけ。お客様「…この部屋みたいに、…10万円くらいの1LDKあったりしますか？？」→ ブレインの current_property が最初に送った物件（13回中8回）で、直前に確かめた持ち込みの物件ではなかった。
+- 外れの元①材料: 探す話（「あったり」）なので主語の抜けの道（isHiddenSubjectTurn）に乗らず台帳の文に指し先が出ない・送った物件の一覧には最初の物件だけ。
+- 直し: turn-referent.ts の isAnchorRefSearchTurn（強い指し示し＋探す話・名指し/複数は外す）と anchorRefLines。property-thread.ts で ▶ も推定も無い時だけ同じ段で指し先を引き、「【比べの元の物件】」の1行で渡す（▶ にしない＝約束・答えは探す話のまま）。off は1字も変えない。
+- テスト: app/lib/__tests__/property-ref-anchor.test.ts（q034 の実物の文・6）。試験は q034 を --env=PROPERTY_REF_ANCHOR_HINT=on で off/on。
+
+### 2026-12-09 作業員F: 設備の問いの後回しは初めての持ち込みの番だけ（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off・竹内さんの決め 12/09 昼）
+- 10/13 の「探す約束の番では設備の問いを後で確かめる」（planPromiseSequence の later confirm）を、お客様が初めて物件を持ち込んだ番だけに絞る。
+- 持ち込みが無く、前に送った部屋・確かめた部屋（brain-core の roomsInPlay＝送った物件 or 物件確認の結果の記録）の設備を聞かれた番は、q034 の竹内さんの1通の並び: 先に設備の答えと管理会社への確認・交渉の約束→空行→ピックアップの約束。
+- 純関数 equipAnswerFirst・テスト app/lib/__tests__/two-stage-equip-defer.test.ts（q034 の実物の文・5）。off は同じ答え（テストで確かめた）。
+
+### 2026-12-09 作業員F: 物件を指さない「最短でいつ入居」はその場で目安（GENERAL_MOVEIN_ANSWER・既定 off・台帳 #876・竹内さん 11/29）
+- q065（cc657974）: ブレインが依頼を about=vacancy・route=promise（管理会社に確認）と書き、two-stage が募集状況の確認（check）→ A1 で AIX【物件確認した】直接（今の main で 1/4）。外れの元②場面の読み違い。
+- 直し app/lib/general-movein-question.ts: 入口＝材料の1行（物件を指していない入居時期の問い・竹内さんの目安の形）。出口＝aix-follows-contract.alignAixToContract の general_movein（ブレインの依頼が物件を指さない問いだけ＝property 空・探す依頼なし・AIX の依頼なし の時、物件の AIX を返信に・replyPlanAfterFollow で方向を目安の答えに）。two-stage では check / check_question の2段と AIX 直接を作らない（守り）。
+- 置き場の注意: brain-core の聞かれた事の分かれ道（check-question-brain-first の if）に触ると TS2563（too large for control flow analysis）になった（二分で確かめた）。brain-core には式・引数の足しだけ。
+- 物件を指すかは決まった計算: 画像・引用・URL・指し示し（この部屋・そちら・号室・名指し・4階の・1番上のやつ）・費用の語が無い、前72時間にこちらが送っていない（「どの物件も」等の全体の言い方は送った直後でも拾う）。
+- 試験の問題で拾う物: q065・q375・q490。外す物: q491（こちらの物件）・q539（1番上のやつ・費用）・Q059（4階の物件）。テスト 9（app/lib/__tests__/general-movein-question.test.ts）。
+
+### 2026-12-09 作業員F: 了承の頭＋条件の言い足しの番が依頼の台帳に載らない（ACK_HEAD_ADDON_ASK・既定 off・q567・統括役の頼み）
+- q567（YUMA）: 探す約束の後の「お願いします🙇‍♀️\n子供が3人いるので少し広めがいいです！」。ブレインの turn_contract.asks は前の番の「粉浜駅付近とかはないですか!?」（promise・property_send）の1つだけで、今の番の言い足しが ask_ledger に無かった。スタッフは「ご入居人数はお子様含め何名様でしょうか」（試験 c-cond-kinds-more-1209d）。
+- 落ちる訳（コード）: ①ask-ledger.ts の askLedgerFromMeta/buildAskLedger はブレインの asks を写すだけで、今の番の文を読む口が無い ②checkAskLedger の dropped は「asks のうち通に載らなかった物」だけを数え、今の番の行が asks に無い事は数えない ③isAckOnlyTurn は文全体で見るので、この番は了承だけにならない（了承の頭の後ろを別に見る所も無い）。なお material_clash の turn=ack は記録だけで道には効いていない。道 2段:pickup は two-stage の pickup_unless_ack（了承だけでない番＝約束の返信）から。
+- 直し app/lib/ack-head-addon-ask.ts: 先頭の了承だけの行＋条件の言葉（広め・築浅・駅近・子供…）と希望の言い方（がいい・希望・欲しい）のある行で、その行が asks のどの quote にも無い時だけ、reply・search_condition の ask を後ろに足す（印 ack_head_addon_ask）。道と組み立ては変えない。asks が空の番には足さない（aix-follows-contract の全部返信が当たって道が変わるため）。brain-core は applyCondObjectSource の次の1行だけ。
+- テスト: app/lib/__tests__/ack-head-addon-ask.test.ts（q567 の実物・11）。試験は明日の晩（今夜の⑧ c-tiers-age-size-1209n と重なるため）。同じ形の実送信の数えは 22時より後。
+
+### 2026-12-09 作業員F: 言い足しの文字が数の列に入らない（COND_TEXT_NUMERIC_FILL・既定 off・統括役の頼み「全部前倒し」）
+- 数え（scripts/count-post-form-cond-addons.ts・90日）: 用紙のある会話 103 → 用紙より後の言い足し 33会話（画像の写しを除くと 26会話・38発言）。履歴で反映なしに見えた物の多くは、文字の列（other_requests・preferences・pet）には入っていた。
+- 根: 書いたのは line-webhook-text.ts autoParseFormat（書き手 format・カジュアル更新）。LLM の読みが数にできない言い方（築浅）を other_requests に文字で入れ、数の列は空のまま（65c2df5b 11/20 の「・築浅」・building_age=20 のまま）。969f0162 の家賃は 15万が入っていて、10/06 に画面で人が 80000 に直していた（screen_edit＝誤りではない）。
+- 直し（入口）: line-webhook-text.ts は触らない約束なので、format・p4 の書き込みが必ず通る関所 pref-map-arbiter-paths.gatePrefMapPath の入口で、その書き込みで新しく足された文字から数の列を一緒に書く（app/lib/cond-text-numeric.ts）。築浅→10・築〇年以内・〇万以内/以下/まで→rent_max・〇㎡以上/(〇m2)より広い→floor_area_min。〇畳・広めは値にしない（要確認のログ condition:text-numeric-pending）。こだわらない・でも可・築〇年以上・〇万くらい（幅）は作らない（一覧を目で読んで足した）。
+- 過去分: scripts/backfill-cond-text-numeric.ts（--list／--apply・22〜8時だけ）。新しい方だけ（言い足しの時刻＞数の列の最後の変更）。12/09 夜の --list: 書く案2行（a2e259eb 築 20→10・ef13e20b 広さ 空→26）・数の列の方が新しい1・時刻不明49（書かない）・要確認（畳・広め）52。--apply は統括役の了承の後。
+- テスト: app/lib/__tests__/cond-text-numeric.test.ts（65c2df5b・969f0162・d99ab7e6 と一覧の実物・15）。
+
+### 2026-12-09 作業員F: 見積の決め打ち2つに竹内さんの決め a092eb66 を入れる（ESTIMATE_CHECK_FIRST・既定 off・昔の決まりの棚卸しから）
+- 棚卸し（90日・brain_decision_logs の decision_source と digest.la を line_watch_turns のスタッフの一手とつないだ）: promise:estimate 24番で合う 9・外れ 15、signal:focused_estimate_request 11番で 2・9。スタッフは【物件確認した】（御見積書同封）を先に送っていた。
+- 決め a092eb66（12/02）「確認＋見積の約束なら物件確認した が先・見積だけならすぐ見積書」が、aix-task-link の G4 では (a) お客様が空きを聞いた時だけ (b) 約束の文が「確認させて頂きます」で終わる形だけ、に絞られていた（4132bbcc「募集状況を確認させて頂き、…御見積書を作成し」・72dd34a6「募集状況確認と、小型犬の…確認させて頂きます」を拾わない）。
+- 主のお部屋の見積の依頼（9de893ed）: 7日以内にこちらが送った部屋 → 見積書 3/3、送ってから7日より前・送っていない部屋 → 物件確認した 4/4（fecda03f・3d2b1f6a×2・288d474a）。7日は 10/16 の estimate_stale と同じ線。
+- 直し: app/lib/estimate-check-first.ts（promiseEstimateCheckFirst・focusedEstimateCheckFirst）。brain-core は値を渡す1行×2。FOCUSED_ESTIMATE_ASK_WIDE で広がった依頼も鮮度の門を通る。ログ brain:estimate-check-first。
+- テスト: app/lib/__tests__/estimate-check-first.test.ts（実物の4番・13）。
+
+### 2026-12-09 作業員F: 確認の約束の決め打ちをブレインにまかせる（BRAIN_DEMOTE_CHECK_PROMISE・既定 off・竹内さん 7c426287）
+- 竹内さん 12/09 深夜「確認の約束はブレインにまかせてよい」。two_stage_promise(check_question) は、ブレインの turn_contract の asks に確認の約束が無い時だけ材料＋ログに落とす（ブレインの aix をそのまま使う・空なら返信）。約束がある時・契約が空の時は今まで通り。
+- 効きは小さい見込み: check_question の 69 番のうち 66 はブレイン自身の契約に約束があった（「26 対 3」は空の la を返信と数えた偏り）。手打ちの結果の番（90日 59）で check_question が返信に書き換えたのは 4。
+- 直し: app/lib/check-question-brain-first.ts の checkQuestionKeepSrc（KEEP_AIX が先・次に約束なしの降格）。brain-core は値を読むだけ（TS2563）。ログ brain:check-question-keep-aix の why=brain_no_check_promise。
+- テスト: app/lib/__tests__/check-question-demote.test.ts（実物 ac34b364・851a4789・2cc8695b）。
+- 「確認の結果を伝える番」の調べ（読むだけ）: 約束から1時間内の相槌は結果の番が 51% でブレインは既に物件確認したを選べている。見分けられないのは約束なしで電話してすぐ答える番（スタッフが今確かめている事が AI に見えない）→ 要る材料は確認の札の開け閉めの記録。
+
+### 2026-12-10 作業員F: 確認の札（check-tag.ts・記録は常に・材料は BRAIN_CHECK_RESULT_TURN 既定 off・竹内さん「それでおねがい」）
+- 行動台帳の確認の約束と閉じる物（AIX【物件確認した】・手打ちの結果の文・タスクの結果）を札1つに: none／open／in_hand（電話の内容が入った・お客様に未送信）／closed。facts.checkTag・digest.ck（状態|要件|時間|閉じた証拠）。
+- 電話の内容（作業員L2 ab76f5048 の入力欄・customer_memos の callnote: 行）は brain-core の台帳の入力 callNotes（loadStaffCallNotes）で in_hand の結果になる。closed にしないのは、台帳の「報告済み」が伝えていない結果を伝えた事にしないため（統括役が同意）。
+- 材料の1行は overdue-nudge-line の呼び口に checkTag を渡す形（brain-core に if を足さない・TS2563）。お客様の番・open/in_hand・約束から24時間以内だけ。
+- check-tag.ts は staged-global で段階を読む（switch-stage は node:async_hooks を読み、action-ledger は画面の束にも入るので、import するとビルドが落ちた）。
+- 調べ: 手打ちの結果の番は見張り v11 が既に AIX の番として数えている（aix_by_text_staff_fact・30日 20番中 18 が一致）。分母は変えない。
+- テスト: app/lib/__tests__/check-tag.test.ts（実物 f9ec0b0d 10/22・11）。
+
+## 2026-12-10 作業員F: 条件の答えから行を作る（AUTO_CUSTOMER_FROM_ANSWER）・1K/1R の敷礼0の加点（ZERO_ZERO_SINGLE_ROOM）（どちらも既定 off）
+- 見出しの無い条件の答えが届き会話に property_customers の行が無い時、generate-draft-bg-async の入口で行を作る（customer-from-answer.ts・condition-answer-read.ts・90日で誤って作る0）。行が無いと条件の脳（runConditionBrain）も物件の採点も動かないので、返信・AIX の材料が届かない穴（材料が AI に届いていない）
+- 1K/1R だけの方の敷礼0を +14（zero-zero-single-room.ts）。詳しくは memory/dept_property_tool.md 12/10

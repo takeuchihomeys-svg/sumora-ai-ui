@@ -11,9 +11,11 @@
 // 各ラベルマップの説明文は下の PROPERTY_CHECK_RESULT_LABEL / PROPERTY_CHECK_RESULT_DESCRIPTION に統一する。
 import { PROXY_CONTRACT_RE, MGMT_COMPANY_Q_RE, TWO_PERSON_CHECK_REQUEST_RE } from "./scene-patterns";
 import { LIFELINE_Q_RE } from "./aix-lifeline";
+import { checkSourceAxisOn, checkPathLabel, CHECK_RESULT_LINE_NOTE_BY_SOURCE } from "./check-source";
 import { screeningButtonEnabled, SCREENING_BUTTON } from "./aix-owner-answers-1021";
 import { aixOccupantPickerEnabled, OCCUPANT_COND_RE, OCCUPANT_TOPIC } from "./aix-occupant-picker";
 import { aixNewPickers1020Enabled, screeningPickerForBrain, NEW_CHECK_PATTERNS_1020, APPLICATION_STATUS_Q_RE, CONTRACT_TERMS_RE, RENT_NEGOTIATION_RE, ROOM_VACANCIES_Q_RE, SCREENING_CONSULT_RE, SURROUNDINGS_RE, BIKE_PARKING_RE, PROPERTY_INFO_BUTTON, PROPERTY_INFO_PICKER_LABELS } from "./aix-new-pickers";
+import { aixPickerMove1219On, nearbyParkingPath } from "./aix-picker-move-1219"; // 2026-12-19 作業員W1（staged-global の口だけ）
 
 export const AIX_BUTTON_TAXONOMY = {
   property_check_result: {
@@ -43,6 +45,7 @@ export const AIX_BUTTON_TAXONOMY = {
       // 2026-10-20 竹内さん（P1 398b9781）新しいボタン「物件について」→ property_check_result + check_pattern
       "物件について": [
         "room_vacancies",    // 募集号室について（建物の募集中の号室・部屋数・間取り・家賃）
+        "sent_equipment",    // 設備について（送った物件の中で設備がある部屋・2026-12-08 竹内さん KB 379f3ca0）
       ],
     },
   },
@@ -241,6 +244,16 @@ const PROPERTY_INFO_KINDS: Record<string, { topic: string; note: string }> = {
     topic: "建物の募集中の号室・部屋数",
     note: "AIX【物件について】→「募集号室について」を押してください: お客様が建物の空いている部屋の数・どの号室が募集中かを聞いています。募集一覧・物件ページで見た号室・間取り・家賃を入れて一覧で返す場面です（号室・家賃はスタッフの入力のまま。聞かれた1室の空き・募集状況だけなら物件確認した（募集状況））",
   },
+  // 2026-12-08 作業員L2（竹内さん 12/08 20:30・KB 379f3ca0）
+  sent_equipment: {
+    topic: "送った物件の中の設備の有無",
+    note: "AIX【物件について】→「設備について」を押してください: お客様が送った物件（物件ピックアップした の中）から、設備（温水洗浄便座 等）がある部屋を聞いています。資料で確かめて物件ごとに あり／なし を選ぶと決まった文で答えます（資料に記載が無い物件は文に入れず、確認した→設備について で送ります）。返信で『新たに探す』とは書きません",
+  },
+  // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off＝場面の証拠・ブレインの値に about_move_in が来ない時は使われない）
+  about_move_in: {
+    topic: "物件の入居日（退去予定でない物件）",
+    note: "AIX【物件確認した】→「物件について」→「入居日について」を押してください: お客様が特定の物件の入居日を聞いています（退去予定でない物件）。確認の約束を挟まず、資料と物件の状況（空室・居住中・入居時期）を入れて送る場面です。空室でも即入居でない物件はクリーニング中の事があるので、返信で入居日を言い切らない",
+  },
 };
 const AVAILABILITY_CHECK_KINDS: Record<string, { topic: string; note: string }> = {
   interior_photo: {
@@ -302,6 +315,10 @@ export function propertyCheckKindFor(pattern: string | null | undefined): Proper
   }
   const d = CHECK_PATTERN_DETECTORS.find((x) => x.pattern === pattern);
   if (!d) return null;
+  // 2026-12-19 作業員W1（竹内さんの決め 187445ce・AIX_PICKER_MOVE_1219 既定 off）: 近くの月極駐車場は【物件について】の中（画面と同じ言葉・送る文の型は今まで通り）
+  if (d.pattern === "nearby_parking" && aixPickerMove1219On()) {
+    return { check_pattern: d.pattern, ui_button: PROPERTY_INFO_BUTTON, topic: d.topic, note: `AIX【${PROPERTY_INFO_BUTTON}】→その他物件の事→近くの月極駐車場 を押してください（${nearbyParkingPath(true)}）: ${d.topic}（名前・距離・料金・空き）を調べた結果を顧客への報告文に変換する場面です（サブパターン: ${d.pattern}。結果報告の手打ちはNG）` };
+  }
   // 2026-10-20: 切替 off の時は 駐車場 の言葉を今まで通りに
   const topic = d.pattern === "mgmt_parking" && !aixNewPickers1020Enabled() ? "駐車場" : d.topic;
   // 2026-10-21 竹内さん C9: 審査について（ご相談）は新しいボタン【審査について】から押す（値・ui_button は今まで通り＝画面の開き方は変えない・言葉だけ）
@@ -404,6 +421,12 @@ export function buildAixLineNote(action: string, checkPattern?: string | null): 
   }
   if (action === "property_check_result" && checkPattern && PROPERTY_INFO_PICKER_LABELS[checkPattern]) {
     return `募集一覧の号室・間取り・家賃を AIX【${PROPERTY_INFO_BUTTON}→${PROPERTY_INFO_PICKER_LABELS[checkPattern]}】で送る`;
+  }
+  // 2026-12-16 竹内さんの決め（出所で選ぶ・CHECK_SOURCE_AXIS 既定 off）: 細目から出所で分かれたボタン→ピッカーの名前で書く・細目が空なら1つの名前で呼ばない
+  if (action === "property_check_result" && checkSourceAxisOn()) {
+    const path = checkPathLabel(checkPattern);
+    if (path) return `回答を AIX【${path}】で送る`;
+    if (!checkPattern) return CHECK_RESULT_LINE_NOTE_BY_SOURCE;
   }
   if (action === "property_check_result" && checkPattern) {
     const topic = CHECK_PATTERN_TOPICS[checkPattern] ?? checkPattern;

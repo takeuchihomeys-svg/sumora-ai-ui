@@ -21,6 +21,7 @@
 //   既存の決まりは先に効かせる（呼び出し側の順番のまま）: 物件が無い費用の質問は見積書にしない（cost-question-scope）／
 //   中身の質問 S9 → 初期費用について／家賃込みか → 返信／支払いの時期・方法・家賃の線 → 返信（cost-question-kind）／安さへの不審 S8 → 初期費用を説明。
 
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 import { costQuestionNotEstimate } from "./cost-question-kind";
 import { isRentIncludedQuestion } from "./rent-included-question";
 import { customerAsksCostComposition } from "./cost-breakdown";
@@ -81,7 +82,7 @@ const OTHER_COMPANY_ESTIMATE_RE = /御見積書[\s\S]{0,60}(?:この度は|ご�
  */
 const OTHER_UNSENT_PROPERTY_RE = /(?:他|ほか|別)(?:に|にも|の|でも)[^。\n]{0,8}(?:気にな(?:って|る)|見たい|良さそう|いいな|検討して)[^。\n]{0,6}(?:物件|お?部屋|ところ|とこ)/;
 export function costQOtherUnsentEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.COST_Q_OTHER_UNSENT ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("COST_Q_OTHER_UNSENT", env);
 }
 /** ⑥相場・平均の質問 */
 const MARKET_RE = /平均|相場|一般的に|だいたいの家賃/;

@@ -175,11 +175,11 @@ console.log("■ L2 の station-direct でつないだ言い方（①②③⑤�
 {
   // 作業員A の 12/03 昼の YUMA 場面1（12/02 夜）: 間取りの直後のかっこ＋「でも可」・台なしの「6万前半」
   const fp = readFloorPlan("1DK、1K（洋室5帖以上）でも可").parts;
-  t("場面1「1K（洋室5帖以上）でも可」の 1K は第二", fp.some((p) => p.item === "floor_plan" && p.strength === "second" && p.norm.plans?.[0] === "1K"), fp);
-  t("場面1 の 1DK は第一", fp.some((p) => p.item === "floor_plan" && p.strength === "first" && p.norm.plans?.[0] === "1DK"), fp);
-  t("場面1 の洋室5帖は 1K と同じ第二", fp.some((p) => p.item === "floor_area" && p.strength === "second" && p.norm.jo === 5), fp);
+  t("場面1「1K（洋室5帖以上）でも可」の 1K は第二", fp.some((p) => p.item === "floor_plan" && p.strength === "second" && p.norm?.plans?.[0] === "1K"), fp);
+  t("場面1 の 1DK は第一", fp.some((p) => p.item === "floor_plan" && p.strength === "first" && p.norm?.plans?.[0] === "1DK"), fp);
+  t("場面1 の洋室5帖は 1K と同じ第二", fp.some((p) => p.item === "floor_area" && p.strength === "second" && p.norm?.jo === 5), fp);
   const r = readRent("6万前半").parts;
-  t("「6万前半」は 6万〜6.3万", r[0]?.norm.yenMin === 60000 && r[0]?.norm.yenMax === 63000, r);
+  t("「6万前半」は 6万〜6.3万", r[0]?.norm?.yenMin === 60000 && r[0]?.norm?.yenMax === 63000, r);
   const a = analyzeSumoraForm("（ご希望のお部屋探しご条件）\n①【ご入居の時期】⇒1月\n②【ご希望の家賃（◯万円〜◯万円）】⇒6万前半\n③【希望の広さ・間取り】⇒1DK、1K（洋室5帖以上）でも可\n⑤【ご希望のエリア・駅名】⇒京橋に行きやすい所、東淀川なども");
   const ts = buildConditionTiers({ form: a.values, env: ON })?.tiers ?? [];
   t("場面1 は2段（第一 1DK／第二 1K 洋室5帖以上）", ts.length === 2 && ts[0].floor_plans.join() === "1DK" && ts[1].floor_plans.join() === "1K" && ts[1].room_jo_min === 5, ts);
@@ -204,12 +204,12 @@ console.log("■ L2 の station-direct でつないだ言い方（①②③⑤�
   // C の読み直しの穴（12/03・実物の字）: 単位の無い数を欄の単位で読む（CONDITION_TIERS_BARE_UNITS）
   const ONB = { PROPERTY_CONDITION_TIERS: "on", CONDITION_TIERS_BARE_UNITS: "on" };
   const r = readRent("15〜17", { bareUnits: true }).parts;
-  t("dbe2cf9c 家賃「15〜17」は 15万〜17万", r[0]?.norm.yenMin === 150000 && r[0]?.norm.yenMax === 170000, r);
+  t("dbe2cf9c 家賃「15〜17」は 15万〜17万", r[0]?.norm?.yenMin === 150000 && r[0]?.norm?.yenMax === 170000, r);
   t("スイッチ off の家賃「15〜17」は今まで通り読まない", readRent("15〜17").parts.length === 0);
-  t("家賃「~10万円以内(諸々込みで)」は変えない", readRent("~10万円以内", { bareUnits: true }).parts[0]?.norm.yenMax === 100000);
-  t("家賃「80000」は変えない（4桁以上は円）", readRent("80000", { bareUnits: true }).parts[0]?.norm.yenMax === 80000);
+  t("家賃「~10万円以内(諸々込みで)」は変えない", readRent("~10万円以内", { bareUnits: true }).parts[0]?.norm?.yenMax === 100000);
+  t("家賃「80000」は変えない（4桁以上は円）", readRent("80000", { bareUnits: true }).parts[0]?.norm?.yenMax === 80000);
   const fp = readFloorPlan("45以上　1LDK以上", { bareUnits: true }).parts;
-  t("dbe2cf9c 広さ「45以上　1LDK以上」は 45㎡以上と 1LDK", fp.some((p) => p.item === "floor_area" && p.norm.sqm === 45) && fp.some((p) => p.item === "floor_plan" && p.norm.plans?.[0] === "1LDK"), fp);
+  t("dbe2cf9c 広さ「45以上　1LDK以上」は 45㎡以上と 1LDK", fp.some((p) => p.item === "floor_area" && p.norm?.sqm === 45) && fp.some((p) => p.item === "floor_plan" && p.norm?.plans?.[0] === "1LDK"), fp);
   t("スイッチ off の「45以上」は今まで通り広さにしない", !readFloorPlan("45以上　1LDK以上").parts.some((p) => p.item === "floor_area"));
   t("4af14d77「寝るだけなので広さにこだわりなし」は読めない字にしない", readFloorPlan("寝るだけなので広さにこだわりなし").unread.length === 0);
   const f1 = analyzeSumoraForm("（ご希望のお部屋探しご条件）\n①【ご入居の時期】⇒1月\n②【ご希望の家賃（◯万円〜◯万円）】⇒15〜17\n③【希望の広さ・間取り】⇒45以上　1LDK以上\n⑤【ご希望のエリア・駅名】⇒梅田\n⑦【初期費用の限度額】⇒10〜20");
@@ -227,14 +227,14 @@ console.log("■ L2 の station-direct でつないだ言い方（①②③⑤�
   // C の読み直し 12/03 夜（埋まる→空 83件の実物の字・CONDITION_TIERS_BARE_UNITS）
   const R = (s: string) => readRent(s, { bareUnits: true }).parts[0]?.norm ?? null;
   t("「120,000円」は 12万（桁の , で割れない）", R("120,000円")?.yenMax === 120000, R("120,000円"));
-  t("スイッチ off の「120,000円」は今まで通り（120 と 000円 に割れる）", readRent("120,000円").parts[0]?.norm.yenMax !== 120000);
+  t("スイッチ off の「120,000円」は今まで通り（120 と 000円 に割れる）", readRent("120,000円").parts[0]?.norm?.yenMax !== 120000);
   t("「5万〜6.5位」は 5万〜6.5万", R("5万〜6.5位")?.yenMin === 50000 && R("5万〜6.5位")?.yenMax === 65000, R("5万〜6.5位"));
   t("「0〜9マン」は上限 9万・下限なし", R("0〜9マン")?.yenMax === 90000 && R("0〜9マン")?.yenMin == null, R("0〜9マン"));
   t("「8万から11万」は 8万〜11万", R("8万から11万")?.yenMin === 80000 && R("8万から11万")?.yenMax === 110000, R("8万から11万"));
   t("「45000~50000」は円の幅", R("45000~50000")?.yenMin === 45000 && R("45000~50000")?.yenMax === 50000, R("45000~50000"));
   t("「13万円〜◯万円」は下限 13万だけ", R("13万円〜◯万円")?.yenMin === 130000 && R("13万円〜◯万円")?.yenMax == null, R("13万円〜◯万円"));
   const fp = readFloorPlan("2LDKまたは50m2以上の1LDK", { bareUnits: true }).parts;
-  t("「2LDKまたは50m2以上の1LDK」は 50㎡ の部品も出す", fp.some((p) => p.item === "floor_area" && p.norm.sqm === 50), fp);
+  t("「2LDKまたは50m2以上の1LDK」は 50㎡ の部品も出す", fp.some((p) => p.item === "floor_area" && p.norm?.sqm === 50), fp);
   t("「1L」は広さにしない", !readFloorPlan("1L", { bareUnits: true }).parts.some((p) => p.item === "floor_area"));
   const f3 = analyzeSumoraForm("（ご希望のお部屋探しご条件）\n②【ご希望の家賃（◯万円〜◯万円）】⇒7万\n④【希望築年数】⇒0〜35\n⑤【ご希望のエリア・駅名】⇒梅田\n⑥【ご希望の駅徒歩分数】⇒15以内");
   const c3 = buildConditionTiers({ form: f3.values, env: { PROPERTY_CONDITION_TIERS: "on", CONDITION_TIERS_BARE_UNITS: "on" } });
@@ -242,6 +242,23 @@ console.log("■ L2 の station-direct でつないだ言い方（①②③⑤�
   t("徒歩「15以内」は 15分", c3?.parts.some((p) => p.item === "walk" && p.norm?.minutes === 15) ?? false, c3?.parts);
   const c3off = buildConditionTiers({ form: f3.values, env: ON });
   t("スイッチ off の築年数「0〜35」・徒歩「15以内」は数を作らない（今まで通り）", !c3off?.parts.some((p) => (p.item === "building_age" || p.item === "walk") && p.norm && Object.keys(p.norm).length));
+}
+
+// 2026-12-09 作業員D（CONDITION_KINDS_MORE 既定 off・竹内さんの決め 12/09: 築浅＝築10年以内・駅近＝徒歩10分以内・広めは数を決めつけない・新築は印）
+{
+  const MORE = { CONDITION_KINDS_MORE: "on" };
+  const F = { floor_plan: "広めの1LDK", building_age: "築浅", walk: "駅近め", rent: "10万以内" };
+  const off = buildConditionTiers({ form: F, env: {} })!;
+  const on = buildConditionTiers({ form: F, env: MORE })!;
+  const part = (c: typeof on, item: string) => c.parts.find((p) => p.item === item);
+  t("more off（既定）: 築浅・駅近は数なし・広めは部品なし（今まで通り）", part(off, "building_age")?.norm == null && part(off, "walk")?.norm == null && !part(off, "floor_area"), off.parts);
+  t("more on: 築浅 → years 10（竹内さんの決め）", part(on, "building_age")?.norm?.years === 10, part(on, "building_age"));
+  t("more on: 駅近め → minutes 10・near の印", part(on, "walk")?.norm?.minutes === 10 && part(on, "walk")?.norm?.near === true, part(on, "walk"));
+  t("more on: 広め → 広さの部品（norm なし＝検索の値にしない）・段の広さは空のまま", part(on, "floor_area") != null && part(on, "floor_area")?.norm == null && on.tiers[0].floor_area_min == null && on.tiers[0].room_jo_min == null, on.tiers[0]);
+  t("more on: 新築 → years 10・newBuild の印", buildConditionTiers({ form: { building_age: "新築希望", rent: "8万" }, env: MORE })!.parts.find((p) => p.item === "building_age")?.norm?.newBuild === true);
+  t("more on: 数のある答えは数のまま（築15年以内・徒歩7分）", buildConditionTiers({ form: { building_age: "築浅 15年以内", walk: "徒歩7分", rent: "8万" }, env: MORE })!.parts.filter((p) => p.item === "building_age" || p.item === "walk").map((p) => p.norm?.years ?? p.norm?.minutes).join(",") === "15,7");
+  t("more on: こだわらない言い方は数を作らない（新築じゃなくても・駅近じゃなくても）", buildConditionTiers({ form: { building_age: "新築じゃなくても大丈夫", walk: "駅近じゃなくても", rent: "8万" }, env: MORE })!.parts.filter((p) => p.item === "building_age" || p.item === "walk").every((p) => p.norm == null));
+  t("more on: 広めが第二でも段を増やさない", buildConditionTiers({ form: { floor_plan: "1LDK、できれば広めでも可", rent: "8万" }, env: MORE })!.tiers.length === buildConditionTiers({ form: { floor_plan: "1LDK、できれば広めでも可", rent: "8万" }, env: {} })!.tiers.length);
 }
 
 console.log(`\n結果: ${ok} OK / ${ng} NG`);

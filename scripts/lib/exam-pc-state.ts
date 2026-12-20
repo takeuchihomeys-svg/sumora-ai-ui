@@ -3,10 +3,33 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { freemem } from "node:os";
 import { cheapNow, maxExamsNow } from "./exam-conductor-core";
 import { examCacheRoot } from "./llm-cassette";
 
+/** 2026-12-20 統括役（竹内さん「ちゃんとできるようにして」）: WMI（Get-CimInstance）が固まると 60秒で返らず catch→tsc:true になり、
+ *  係が一晩「tsc が動いている」で止まった（12/19 22:00〜・試験16本が待ちのまま・実際は tsc なし）。
+ *  → WMI が答えない時は WMI を使わない数え方に落とす: 空き＝os.freemem／試験＝係の列で流れている .claimed／tsc＝tsc.lock か列の tsc の .claimed。
+ *    1回落ちたら 10分は WMI を叩かない（固まった WMI に 60秒ずつ積まない）。係の外で手で流した試験は数えられない（その時は落ちたと log に出る） */
+let wmiDownUntil = 0;
+export function pcStateFromQueue(root: string = join(examCacheRoot(), "exam-queue"), freeMb: number = Math.round(freemem() / 1024 / 1024)): { free: number; exams: number; tsc: boolean } {
+  let exams = 0;
+  let tsc = existsSync(join(process.env.TEMP ?? "", "tsc.lock"));
+  let files: string[] = [];
+  try { files = readdirSync(root).filter((f) => f.endsWith(".json.claimed")); } catch { /* 列が無い */ }
+  for (const f of files) {
+    try {
+      const j = JSON.parse(readFileSync(join(root, f), "utf8")) as { runner?: string; readOnly?: boolean };
+      if (j.runner === "tsc") { tsc = true; continue; }
+      if (j.runner === "tsc-remote" || (j.runner === "cmd" && j.readOnly)) continue;
+      exams++;
+    } catch { exams++; /* 書きかけは流れている扱い（多めに見る） */ }
+  }
+  return { free: freeMb, exams, tsc };
+}
+
 export function pcState(): { free: number; exams: number; tsc: boolean } {
+  if (Date.now() < wmiDownUntil) return pcStateFromQueue();
   try {
     // 2026-11-04: brain-exam が「前（main）」を子の brain-exam で回すと親子で2本と数えていた（作り置き1本で門の上限 2 に当たり列が止まった）
     //   → 祖先（4代まで）に試験の node がいる物は数えない＝1本の試験は1本
@@ -14,7 +37,11 @@ export function pcState(): { free: number; exams: number; tsc: boolean } {
       + ` $t=@($all | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -match 'tsc' }).Count; Write-Output ("" + [int]($os.FreePhysicalMemory/1024) + " " + $n + " " + $t)`;
     const out = execFileSync("powershell.exe", ["-NoProfile", "-Command", ps], { encoding: "utf8", timeout: 60_000 }).trim().split(/\s+/);
     return { free: Number(out[0]), exams: Number(out[1]), tsc: Number(out[2]) > 0 || existsSync(join(process.env.TEMP ?? "", "tsc.lock")) };
-  } catch { return { free: 0, exams: 99, tsc: true }; }
+  } catch {
+    wmiDownUntil = Date.now() + 10 * 60_000;
+    try { const q = pcStateFromQueue(); console.log(`  ⚠ WMI が答えない→列で数える（空き ${q.free}MB・試験 ${q.exams}本・tsc ${q.tsc}）`); return q; }
+    catch { return { free: 0, exams: 99, tsc: true }; }
+  }
 }
 
 /** 試験を1本始めてよいか（安い時間・本数の上限・空きメモリ・tsc が動いていない） */

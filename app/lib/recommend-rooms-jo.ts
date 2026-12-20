@@ -9,6 +9,7 @@
 //     段の条件の字（お客様の言い方「洋室5帖以上」）も出さない＝数字の混ざりの道を作らない
 //   ・照らすのは段に広さの条件（room_jo_min＝洋室の帖・floor_area_min＝㎡）がある時だけ。条件の無いお客様には何も足さない
 //   ・読むのは AIX ツールが前に読んだ結果（property_pickups.image_facts.rooms・area_sqm・行1つ）だけ。ここで画像は読まない（読む時は D の場面C の部品）
+import { noteWriterMark } from "./writer-mark"; // 2026-12-10 作業員C（#1074）: ログだけだった印を AIX の送った記録（conditions_snapshot.writer_marks）に残す
 //   ・居室の数が間取りと合わない読み（読み違いの恐れ）・部屋が読めない時は「帖数は確認」
 //   ・スイッチ AIX_RECOMMEND_ROOMS_JO（既定 off）。段の読みが要るので PROPERTY_CONDITION_TIERS も on の時だけ
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -88,6 +89,7 @@ export async function recommendRoomsJoNote(
     const plan = row.floor_plan ?? (typeof f.floor_plan === "string" ? f.floor_plan : null);
     const fitLine = fitOn ? recommendTierFitLine(tiers, { plan, sqm: typeof f.area_sqm === "number" ? f.area_sqm : null, rooms: Array.isArray(f.rooms) ? (f.rooms as Array<{ name: string; jo: number | null }>) : null }) : "";
     if (sizeLine || fitLine) console.log(JSON.stringify({ tag: "aix:recommend-size-judge", pickupId: row.id ?? null, judges: js, fit: !!fitLine }));
+    if (sizeLine || fitLine) noteWriterMark("size_judge"); // #1074
     return `${sizeLine}${fitLine}`;
   } catch (e) {
     console.warn("[recommend-rooms-jo] 広さの照らしができなかった（無しで続ける）:", e instanceof Error ? e.message : String(e));
@@ -125,6 +127,7 @@ export async function recTiersFromLedgerNote(
     const loadTiers = deps?.loadTiers ?? (await import("./pickup-tiers-reason")).loadTiersForCustomer;
     const line = recommendTierFitLine(await loadTiers(db, String(customerId)), facts);
     if (line) console.log(JSON.stringify({ tag: "aix:rec-tiers-ledger", fit: line.length }));
+    if (line) noteWriterMark("rec_tiers_ledger"); // #1074
     return line;
   } catch (e) {
     console.warn("[recommend-rooms-jo] 台帳の段の照らしができなかった（無しで続ける）:", e instanceof Error ? e.message : String(e));
@@ -172,6 +175,7 @@ export async function checkTiersNote(
       if (l) parts.push(`${n}: ${l}`);
     }
     if (parts.length) console.log(JSON.stringify({ tag: "aix:check-tiers", n: parts.length }));
+    if (parts.length) noteWriterMark("check_tiers", parts.length); // #1074
     return parts.length ? `\n\n【持ち込みの物件と条件の段（事実・数字は書かない・言い回しは変えない）】${parts.join("／")}` : "";
   } catch (e) {
     console.warn("[recommend-rooms-jo] 持ち込み物件の段の照らしができなかった（無しで続ける）:", e instanceof Error ? e.message : String(e));
@@ -238,6 +242,7 @@ export async function recTiersMultiNote(
     const loadTiers = deps?.loadTiers ?? (await import("./pickup-tiers-reason")).loadTiersForCustomer;
     const line = recTiersMultiLine(await loadTiers(db, String(customerId)), items);
     if (line) console.log(JSON.stringify({ tag: "aix:rec-tiers-multi", items: items.length }));
+    if (line) noteWriterMark("rec_tiers_multi"); // 2026-12-10 作業員C（#1074）: 送った記録の conditions_snapshot.writer_marks に残す
     return line;
   } catch (e) {
     console.warn("[recommend-rooms-jo] 複数件の段の照らしができなかった（無しで続ける）:", e instanceof Error ? e.message : String(e));

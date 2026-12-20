@@ -31,7 +31,9 @@ import { similarity } from "./property-name-match";
 import { customerSharedPropertyNames, customerNamedAfterShare, type NamedAfterShare } from "./customer-property-names";
 import { collectStaffFreeRent, staffFreeRentFor, type StaffFreeRentFact } from "./staff-free-rent";
 // 2026-10-09 主語の抜けた発言の物件の候補（turn-referent.ts・既定 on・PROPERTY_REFERENT_FALLBACK=off で止まる）
-import { resolveTurnReferent, turnReferentEnabled, turnReferentLines, type ReferentMention, type TurnReferent } from "./turn-referent";
+import { resolveTurnReferent, turnReferentEnabled, turnReferentLines, isAnchorRefSearchTurn, anchorRefLines, type ReferentMention, type TurnReferent } from "./turn-referent";
+import { stagedOnGlobal } from "./staged-global";
+import { narrowSameBuilding } from "./same-building-focus"; // 2026-12-10 作業員F（PROPERTY_THREAD_SAME_BUILDING_FOCUS・既定 off・はたけ 54f412ce） // 2026-12-09 作業員F（PROPERTY_REF_ANCHOR_HINT・既定 off）
 // 2026-10-16 このお部屋でもう伝えた事・募集状況の鮮度・目安（property-told.ts・PROPERTY_TOLD_NOTE=off）
 import { roomToldOf, roomToldLines, propertyToldEnabled, type RoomTold } from "./property-told";
 
@@ -165,6 +167,8 @@ export type PropertyThreadState = {
    * 写真の材料・turnReferent の動きを変えない）。台帳の文（ブレインの材料）にだけ出す
    */
   turnHints?: PtTurnTarget[];
+  /** 2026-12-09 作業員F（PROPERTY_REF_ANCHOR_HINT・既定 off・q034）: 探す話の中の「この部屋みたいに」の指し先（比べの元・▶ にはしない） */
+  anchorRef?: TurnReferent | null;
 };
 
 const PLACEHOLDER_RE = /^(?:物件|お部屋)\s*[①-⑳0-9０-９]*$/;
@@ -404,7 +408,7 @@ export function resolvePropertyThreads(input: PtInput): PropertyThreadState {
         }
         if (!target && q.text) target = roomsNamedIn(q.text)[0] ?? null;
       }
-      if (!target) { const named = roomsNamedIn(text); if (named.length === 1) { target = named[0]; by = "named"; } }
+      if (!target) { const named0 = roomsNamedIn(text); const named = named0.length > 1 && stagedOnGlobal("PROPERTY_THREAD_SAME_BUILDING_FOCUS") ? narrowSameBuilding(named0, text, m.created_at) : named0; if (named.length === 1) { target = named[0]; by = "named"; } }
       // 2026-10-08 お客様が送ってきた物件（SUUMO 等の画面・資料の画像の書き起こし）: 知らない物件でも1件の物件として残す（持ち込み）
       if (!target && originOn && /^\s*\[画像\]/.test(text)) {
         const sp = extractScreenshotProperty(text);
@@ -427,7 +431,9 @@ export function resolvePropertyThreads(input: PtInput): PropertyThreadState {
       push(target, { at: m.created_at, kind: "customer_ask", topic, by, text: Array.from(text.replace(/\s+/g, " ")).slice(0, 40).join("") });
       customerAsks.push({ r: target, at: m.created_at, topic });
     } else if (m.sender === "staff" && m.text && !isImage(m)) {
-      const named = roomsNamedIn(m.text);
+      const named0 = roomsNamedIn(m.text);
+      // 2026-12-10 作業員F: 建物の名前だけで同じ建物の複数のお部屋に当たった時は、今話しているお部屋に絞る（same-building-focus.ts・既定 off）
+      const named = stagedOnGlobal("PROPERTY_THREAD_SAME_BUILDING_FOCUS") ? narrowSameBuilding(named0, m.text, m.created_at) : named0;
       for (const r of named) staffTextMentions.push({ at: m.created_at, roomKey: r.key, display: r.ref.display, by: "ours" });
       if (named.length !== 1) continue;
       const r = named[0];
@@ -535,7 +541,7 @@ export function resolvePropertyThreads(input: PtInput): PropertyThreadState {
   turnTargets.sort((a, b) => ms(a.at) - ms(b.at));
   // 2026-10-09 主語の抜けた番（「空いてますか？」「いくらですか？」・引用も名指しも無い）: 直前の送信が1件 → こちらが最後に出した1件 → お客様が最後に名前を出した物件。
   //   決まらない時は候補を送った順で渡す（推測で1件にしない）。turnTargets には入れない
-  let turnReferent: TurnReferent | null = null; let turnReferentText = "";
+  let turnReferent: TurnReferent | null = null; let turnReferentText = ""; let anchorRef: TurnReferent | null = null;
   if (originOn && turnReferentEnabled() && turnTargets.length === 0) {
     const turn = msgs.filter((m) => m.sender === "customer" && (!lastStaffAt || ms(m.created_at) > ms(lastStaffAt)));
     if (turn.length && !turn.some(isImage) && !turn.some((m) => m.quoted_message_id)) {
@@ -554,9 +560,13 @@ export function resolvePropertyThreads(input: PtInput): PropertyThreadState {
         else if (e.kind === "customer_ask" || e.kind === "customer_shared") mentions.push({ at: e.at, roomKey: r.key, display: r.ref.display, by: "customer" });
       }
       turnReferent = resolveTurnReferent({ turnText: turnReferentText, turnStartAt: t0, prevCustomerAt: prevCustomer?.created_at ?? null, mentions, jst: jstShort });
+      // 2026-12-09 作業員F（PROPERTY_REF_ANCHOR_HINT・既定 off・q034）: 探す話の中の「この部屋みたいに」は ▶ にせず、比べの元の1行だけ（turn-referent.ts の説明）
+      if (!turnReferent && !turnHints.length && stagedOnGlobal("PROPERTY_REF_ANCHOR_HINT") && isAnchorRefSearchTurn(turnReferentText)) {
+        anchorRef = resolveTurnReferent({ turnText: turnReferentText, turnStartAt: t0, prevCustomerAt: prevCustomer?.created_at ?? null, mentions, jst: jstShort, skipShape: true });
+      }
     }
   }
-  return { rooms, turnTargets, turnReferent, turnReferentText, turnHints };
+  return { rooms, turnTargets, turnReferent, turnReferentText, turnHints, ...(anchorRef ? { anchorRef } : {}) };
 }
 
 // ─── 2026-10-13 当たり率の直し（区切り4）: 並びの何番目・内覧の日にちの返事 ───
@@ -651,7 +661,7 @@ export function roomSourceLine(r: PtRoom): string | null {
 export function buildPropertyThreadNote(s: PropertyThreadState, opts: { maxOthers?: number; maxEvents?: number } = {}): string {
   // 2026-10-13 区切り4（レビュー）: 引用・名指しが無い番は、推定の ▶（turnHints＝並びの何番目・内覧の日にちの返事）を材料の文にだけ出す
   const targets = s.turnTargets.length ? s.turnTargets : (s.turnHints ?? []);
-  if (!targets.length) return s.turnReferent ? buildReferentNote(s, opts) : "";
+  if (!targets.length) return s.turnReferent ? buildReferentNote(s, opts) : s.anchorRef ? anchorRefLines(s.anchorRef, s.turnReferentText ?? "").join("\n") : "";
   const maxEvents = opts.maxEvents ?? 6;
   const targetKeys = [...new Set(targets.map((t) => t.roomKey))];
   const lines: string[] = ["【🏠 物件ごとの状況（この会話の台帳・今の番の物件を先に）】"];

@@ -4,10 +4,11 @@ import { switchReachOf, onSwitchesOfMeta } from "../exam-switch-reach";
 
 let pass = 0, fail = 0;
 const ok = (name: string, c: boolean, d: unknown = "") => { if (c) pass++; else { fail++; console.error(`✗ ${name}`, d); } };
+type ReachRows = Parameters<typeof switchReachOf>[1];
 const st = (rs: ReturnType<typeof switchReachOf>, sw: string) => rs.find((x) => x.sw === sw)?.status;
 
 // 昨夜の ess-1122r-pickupwhy の形: 画像の読みの行は0・選んだ理由の印は入る前の版
-const night = [
+const night: ReachRows = [
   { id: "q364", marks: { ack_confirm: 434 }, ledger: { property_pickups: 8, sent_facts: 5 } },
   { id: "q212", marks: { ack_confirm: 403 }, ledger: { property_pickups: 5 } },
   { id: "q351", marks: { ack_confirm: 418 }, ledger: { sent_facts: 7 } },
@@ -19,7 +20,7 @@ ok("SIP_JUDGE: 要る材料（画像の読み）が0行＝効いていない", s
 ok("PICKUP_WHY_TO_BRAIN: 材料はあるが印が入る前の版＝確かめられない", st(r1, "PICKUP_WHY_TO_BRAIN") === "mark_after_head" && r1[0].withMaterial.join(",") === "q364,q212");
 ok("同じ問題の回は1問に寄せる", r1[0].problems === 3);
 // 印の入った版
-const now = [
+const now: ReachRows = [
   { id: "q364", marks: { pickup_why: 120 }, ledger: { property_pickups: 8 } },
   { id: "q334", marks: { pickup_why: 90, pickup_why_sip: 2 }, ledger: { sent_image_properties: 4 } },
   { id: "q351", marks: {}, ledger: {} },

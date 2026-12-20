@@ -14,6 +14,7 @@ import {
 } from "@/app/lib/search-audit-check";
 import { diagnoseSearchAudit, SEARCH_AUDIT_ACTION, type SearchAuditDiagnosis } from "@/app/lib/search-audit-diagnose";
 import { auditUpdateContext } from "@/app/lib/search-update-days-server";
+import { resultWithStepCount, searchAuditCountFromStepsOn } from "@/app/lib/search-audit-count";
 
 /**
  * 2026-11-14 竹内さん「いま一番効く3つ（実測）ここの部分もデータ見たら改善できる」→ **見つけた原因**:
@@ -310,7 +311,10 @@ export async function recordFinished(body: Record<string, unknown>): Promise<{ o
   const v = runSearchAuditChecks(auditIn);
   const ai = needsDiagnosis(v);
   const sel = sentSelectedOf(auditIn);
-  const resultPatch = sel && sel.count > 0 ? { result: { ...((merged.result ?? {}) as Record<string, unknown>), sent_selected: sel.count } } : {};
+  const resultPatch0: { result?: Record<string, unknown> } = sel && sel.count > 0 ? { result: { ...((merged.result ?? {}) as Record<string, unknown>), sent_selected: sel.count } } : {};
+  // 2026-12-09 作業員D（③の土台・SEARCH_AUDIT_COUNT_FROM_STEPS 既定 off）: result に件数が無い回は、手順の印（rows=N・行N・番号[..]）を result.count_from_steps に残す（記録だけ）
+  const stepCount = searchAuditCountFromStepsOn() ? resultWithStepCount((resultPatch0.result ?? merged.result ?? null) as Record<string, unknown> | null, merged.steps) : null;
+  const resultPatch = stepCount ? { result: stepCount } : resultPatch0;
   const patch = { ...cols, ...resultPatch, status: "finished" as const, finished_at: nowIso, checks: v.checks, severity: v.severity, cause_key: v.cause_key, ai_status: ai ? "pending" : "skipped" };
   /**
    * 2026-11-14: 遅れて届いた `finished` で `abandoned` を上げ直す時は、**abandoned の時だけ**当てる
@@ -384,7 +388,9 @@ export async function sweepSearchAudits(opts: { deadlineAt: number; limit?: numb
     const nowIso = new Date().toISOString();
     const v = runSearchAuditChecks(toAuditInput({ ...r, status: "abandoned" }));
     const ai = needsDiagnosis(v);
-    const upd = await supabase.from("search_audits").update({ status: "abandoned", finished_at: nowIso, checks: v.checks, severity: v.severity, cause_key: v.cause_key, ai_status: ai ? "pending" : "skipped" })
+    // 2026-12-09 作業員D（SEARCH_AUDIT_COUNT_FROM_STEPS）: 止まった回も手順の印から件数の手がかりを残す（記録だけ）
+    const stepCount = searchAuditCountFromStepsOn() ? resultWithStepCount((r.result ?? null) as Record<string, unknown> | null, r.steps) : null;
+    const upd = await supabase.from("search_audits").update({ status: "abandoned", finished_at: nowIso, checks: v.checks, severity: v.severity, cause_key: v.cause_key, ai_status: ai ? "pending" : "skipped", ...(stepCount ? { result: stepCount } : {}) })
       .eq("run_id", r.run_id).eq("status", "started");
     if (upd.error) { errors.push(upd.error.message); continue; }
     abandoned++;

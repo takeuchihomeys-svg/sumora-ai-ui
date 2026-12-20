@@ -19,7 +19,7 @@ import { MSG_SEP } from "@/app/lib/reply-context";
 // 2026-09-21 竹内「文締めることなくて完全にしまってたら返信しなくて大丈夫」
 import { shouldSkipDraftAfterClosing } from "@/app/lib/previous-send-note";
 import { decideClosedDraftSkip, type BrainDraftMeta } from "@/app/lib/brain-draft-skip";
-import { DRAFT_SENTINEL_NO_REPLY } from "@/app/lib/draft-text";
+import { DRAFT_SENTINEL_NO_REPLY, stripStreamTrailers } from "@/app/lib/draft-text";
 import { waitingOnCustomerInfo } from "@/app/lib/waiting-customer-info";
 import { applyConditionGuards, withRentOrder } from "@/app/lib/rent-raise";
 // 2026-09-30 入口の見分け（お客様の条件か・物件の問い合わせか）と、条件の履歴の根拠の発言
@@ -33,6 +33,8 @@ import { detectConditionRevert } from "@/app/lib/condition-restore";
 import { secondaryNeedOf } from "@/app/lib/condition-reading";
 import { readClosingGaps } from "@/app/lib/closing-target";
 import { jstParts } from "@/app/lib/jst-date";
+import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
+import { guardCommuteMode } from "@/app/lib/commute-mode-guard"; // 2026-12-11 作業員C（自転車・徒歩の分を通勤の欄に入れない）
 
 export const maxDuration = 300;
 
@@ -207,6 +209,14 @@ async function applyBrainConditionChange(
     if (g.notes.length) console.log(JSON.stringify({ tag: "bg-async:condition-guards", convId, notes: g.notes }));
   }
 
+  // 2026-12-11 作業員C（COMMUTE_MODE_GUARD・既定 on）: 発言の自転車・徒歩の起点と同じ駅は、通勤の欄（電車の分）に書かない（app/lib/commute-mode-guard.ts）
+  {
+    const cmg = guardCommuteMode(extracted, targetMessage);
+    if (cmg.dropped) {
+      delete extracted.commute_station; delete extracted.commute_minutes;
+      console.log(JSON.stringify({ tag: "commute_mode_dropped", path: "bg-async", convId, mode: cmg.mode, station: cmg.station }));
+    }
+  }
   // 2026-09-30 入口の関所: 新しく足す値のうち地名でない語・条件の部分に根拠の無い語・物件の話にだけある値を落とす（今ある値は消さない）
   {
     const gg = gateExtractedConditions(extracted, turn, pc as Record<string, unknown> | null);
@@ -254,9 +264,13 @@ async function applyBrainConditionChange(
   {
     const kept = await applyConditionWriteArbiter(db, { customerId: pcId, writer: "brain_bridge", messageId: (lastCust?.id as string | undefined) ?? null, current: pc as Record<string, unknown> | null, updates, convId });
     for (const f of Object.keys(updates)) if (!(f in kept)) { delete updates[f]; delete changedFields[f]; }
+    // 2026-12-12 作業員S2（AREA_LIST_LOOKBACK 既定 off）: 関所が希望エリアを前の通の駅の列に書き直した時はその値で書く（関所で値を変えるのはこの1つだけ）
+    if (typeof kept.desired_area === "string" && "desired_area" in updates && kept.desired_area !== updates.desired_area) { updates.desired_area = kept.desired_area; changedFields.desired_area = kept.desired_area; }
     if (Object.keys(updates).length === 0) return;
   }
 
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリアは駅名の列挙で書く（関所 applyConditionWriteArbiter の後＝お客様の言葉との照らしは元の言い方で済ませてから）
+  { const ds = await storeDesiredAreaStationsFor(db, "brain_bridge", updates, pc as { other_requests?: unknown } | null, { conversationId: convId, customerId: pcId }); if (ds.changed) { Object.assign(updates, ds.updates); if (ds.kind !== "town_pending") { changedFields.desired_area = ds.to; changedFields.other_requests = ds.updates.other_requests; } } }
   const conditionActuallyChanged = Object.keys(changedFields).length > 0;
   await db.from("property_customers")
     .update({ ...updates, updated_at: new Date().toISOString(), ...(conditionActuallyChanged ? { ...RESET_ON_CONDITION_CHANGE } : {}) })
@@ -329,6 +343,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, skipped: "not_found" });
   }
   if (conv.last_sender !== "customer") { logSkip("not_customer_turn"); return NextResponse.json({ ok: true, skipped: "not_customer_turn" }); }
+  // 2026-12-10 作業員F（統括役の頼み 1・line-webhook-text は触らない約束のまま webhook の外で埋める）: 見出しの無い条件の答えが届き会話に行が無い時、行を作って結ぶ
+  //   （AUTO_CUSTOMER_FROM_ANSWER・既定 off・決定論で LLM なし・夜も動く・失敗しても下書きは止めない）
+  if (!conv.property_customer_id) {
+    const made = await (await import("@/app/lib/customer-from-answer")).ensureCustomerFromAnswer(db, convId);
+    if (made.customerId) Object.assign(conv, { property_customer_id: made.customerId });
+  }
+  // 2026-12-10 作業員L2（統括役の頼み・516631e4）: 送る前の自由文で「エリアか駅」と「間取りか家賃」がお客様の言葉で揃い、まだ行が無い時に作る（AUTO_CUSTOMER_FROM_FREETEXT・既定 off・customer-from-freetext）
+  if (!conv.property_customer_id) {
+    const made = await (await import("@/app/lib/customer-from-freetext")).ensureCustomerFromFreetext(db, convId);
+    if (made.customerId) Object.assign(conv, { property_customer_id: made.customerId });
+  }
   // 2026-09-24 竹内「22時〜9時のお客さんは分析せずに9時から分析するように仕組化したら他での浪費も防げるのでは？」:
   //   夜（JST 22〜9）はお客様起点（webhook の direct）と画面の自動起動（先回り・開いた時＝source なし）の下書きを作らない（ブレインも返信生成も）。
   //   brain-core だけで止めると T3（判断なし）の下書きを夜に作って generate-reply（冷えた書き直し ≈$0.7）が走り逆効果なので、入口で止める。
@@ -724,7 +749,7 @@ export async function POST(req: NextRequest) {
       //   （その回だけの上書きは brain-core が AIX の検索に載せる・condition-change-scope.ts）
       // 2026-09-30 判断は発言ごと（未返信の束の先の「今回だけ」で後の切り替えの発言まで止めない・橋には今回だけの発言を渡さない）
       const bridgeBundle = brainGateDirect?.meta?.condition_change_type
-        ? resolveScopeForBundle({ text: effectiveTargetMessage, brainScope: brainGateDirect.meta.condition_change_scope })
+        ? resolveScopeForBundle({ text: effectiveTargetMessage, brainScope: brainGateDirect.meta.condition_change_scope, brainFirst: (await import("@/app/lib/cond-scope-brain")).condScopeBrainFirstOn() }) // 2026-12-09 作業員E ④（BRAIN_COND_SCOPE_FIRST 既定 off）
         : null;
       const bridgeScope = bridgeBundle?.decision ?? null;
       if (bridgeScope && bridgeScope.scope !== "permanent") console.log(JSON.stringify({ tag: "bg-async:bridge-skip-scope", convId, ...bridgeScope }));
@@ -1106,10 +1131,9 @@ export async function POST(req: NextRequest) {
       } catch (streamErr) {
         console.error("[bg-async] stream read error:", String(streamErr), "convId:", convId, "partial text length:", fullText.length);
         // 部分テキストがあれば保存を試みる（内部タグは除去のみ。suggested_aix_meta は brain（runBrainAndNotify）が書き込み済みのため触らない）
-        const partialDraft = fullText
+        const partialDraft = stripStreamTrailers(fullText
           .replace(/\n?<<<SUGGESTED_AIX:[\s\S]*?>>>/g, "")
-          .replace(/\n?<<<STOP_REASON:[\w-]*>>>/g, "")
-          .trim();
+          .replace(/\n?<<<STOP_REASON:[\w-]*>>>/g, ""));
         if (partialDraft.length > 20 && await newerCustomerMessageAfter(convId, answeredCustomerAt)) {
           console.log(JSON.stringify({ tag: "draft:superseded", conversationId: convId, answeredAt: answeredCustomerAt, caller: "bg-async:partial" }));
           await db.from("conversations").update(SUPERSEDED_DRAFT_UPDATE).eq("id", convId);
@@ -1123,10 +1147,10 @@ export async function POST(req: NextRequest) {
       // 内部タグ（<<<SUGGESTED_AIX:{...}>>> / <<<STOP_REASON:xxx>>>）を本文から除去してから保存
       // （未除去のまま保存すると内部指示が顧客に届く事故になるため防御的に除去。
       //   suggested_aix_meta は brain（runBrainAndNotify）が draft 生成前に書き込み済みのため、ここでは書かない）
-      const finalDraft = fullText
+      // 2026-12-10 作業員D: FINAL_CHECK 等も含めて内部の印を全部外す（印だけの下書きを保存しない・draft-text.stripStreamTrailers）
+      const finalDraft = stripStreamTrailers(fullText
         .replace(/\n?<<<SUGGESTED_AIX:[\s\S]*?>>>/g, "")
-        .replace(/\n?<<<STOP_REASON:[\w-]*>>>/g, "")
-        .trim();
+        .replace(/\n?<<<STOP_REASON:[\w-]*>>>/g, ""));
       // 2026-09-13 監査 抜け2: 生成中にお客様の新しい発言が届いていたら、この（前の発言向けの）下書きは保存しない
       //   （生成中の印だけ外して draft_pending_at を残す → cron が新しい発言まで含めて作り直す。判定は draft-supersede.ts）
       const supersededBy = finalDraft ? await newerCustomerMessageAfter(convId, answeredCustomerAt) : null;

@@ -9,6 +9,7 @@
 // 部分ごとに 目的（purpose）・期待した反応（expect）・期限（dueHours＝この時間の内に期待した反応／果たす事が来るはず）を持つ。
 // ここは事実の語彙だけ（どう返すか・どこへつなぐかの言葉は入れない＝q057・q069 の教訓）。
 
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-07 作業員D: 段階で読む（既定 off・答えは今と同じ）
 export const OUR_PART_KINDS = ["question", "fact", "promise", "proposal", "invite", "property", "aix"] as const;
 export type OurPartKind = typeof OUR_PART_KINDS[number];
 export const OUR_PART_KIND_LABEL: Record<OurPartKind, string> = {
@@ -87,7 +88,7 @@ const PROMISE_TAIL = /(?:させて|致し|いたし)(?:頂き|いただき)?ま�
  *   約束（こちらが果たす物）に数えていなかった。「〇〇さん、はじめまして😊！」も読点のため挨拶として飛ばせず部分に入っていた。
  *   OUR_PARTS_PROMISE_WIDE=on（既定 off）の時だけ、約束の網に 交渉・電話 を足し、読点つきの挨拶を飛ばす（off は今と同じ）
  */
-export const ourPartsPromiseWideOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.OUR_PARTS_PROMISE_WIDE ?? "").trim().toLowerCase() === "on";
+export const ourPartsPromiseWideOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("OUR_PARTS_PROMISE_WIDE", env);
 export const PROMISE_WIDE_PARTS: Record<string, PartSpec> = {
   "promise.negotiate": { kind: "promise", label: "交渉する", purpose: "条件・日程を管理会社と交渉して結果を伝える", expect: "fulfil", dueHours: 2 * H, re: /交渉/ },
   "promise.call": { kind: "promise", label: "電話する", purpose: "電話で確かめる・話す", expect: "fulfil", dueHours: H, re: /^(?!.*(?:担当者|管理会社|オーナー)(?:さん|様)?より)(?!.*の程).*(?:お?電話(?:を)?(?:お?かけ|お?掛け)(?:続け)?(?:させて|致し|いたし)|お?電話(?:を)?(?:させて|致し|いたし)|折り返し(?:お電話|ご連絡)(?:させて|致し|いたし))/ },

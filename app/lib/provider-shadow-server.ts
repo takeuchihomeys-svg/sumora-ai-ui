@@ -7,12 +7,17 @@ const CACHE_MS = 5 * 60_000;
 
 /** 今日（JST）の影の費用と今月の OpenAI の費用（llm_usage_logs・5分の控え）。読めなければ null＝投げない */
 export async function shadowBudgetNow(): Promise<ShadowBudget | null> {
-  if (cache && Date.now() - cache.at < CACHE_MS) return { todayUsd: cache.b.todayUsd + localAdd, monthOpenaiUsd: cache.b.monthOpenaiUsd + localAdd };
+  if (cache && Date.now() - cache.at < CACHE_MS) return { ...cache.b, todayUsd: cache.b.todayUsd + localAdd, monthOpenaiUsd: cache.b.monthOpenaiUsd + localAdd };
   try {
     const [{ supabase }, { altPriceOf }] = await Promise.all([import("./supabase-server"), import("./llm-price")]);
     const now = new Date(); const jst = new Date(now.getTime() + 9 * 3600e3);
     const dayStart = new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate()) - 9 * 3600e3).toISOString();
-    const monthStart = new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), 1) - 9 * 3600e3).toISOString();
+    // 2026-12-10 作業員F: 今月＝OpenAI の区切り（OPENAI_ALLOWANCE_FROM の日・毎月10日）。前は暦の月初で、1/1〜1/9 に区切りの使用を少なく数えた
+    const { readBudgetConfig, creditPeriodStartMs } = await import("./llm-budget-route");
+    const bcfg = readBudgetConfig(process.env, now.getTime());
+    const pStart = creditPeriodStartMs(bcfg.openaiResetDay, now.getTime());
+    const monthStart = new Date(pStart).toISOString();
+    const periodEndMs = creditPeriodStartMs(bcfg.openaiResetDay, pStart + 35 * 86_400_000);
     const usd = (r: { model: string | null; input_uncached: number | null; cache_read: number | null; output_tokens: number | null }) => {
       const p = altPriceOf(r.model); if (!p) return 0;
       return ((r.input_uncached ?? 0) * p.in + (r.cache_read ?? 0) * p.read + (r.output_tokens ?? 0) * p.out) / 1e6;
@@ -25,7 +30,7 @@ export async function shadowBudgetNow(): Promise<ShadowBudget | null> {
     const { data: td, error: te } = await supabase.from("provider_shadow_logs").select("usd").gte("created_at", dayStart).limit(5000);
     if (te) return null;
     const todayUsd = ((td ?? []) as Array<{ usd: number | string | null }>).reduce((a, r) => a + Number(r.usd ?? 0), 0);
-    cache = { at: Date.now(), b: { todayUsd, monthOpenaiUsd } }; localAdd = 0;
+    cache = { at: Date.now(), b: { todayUsd, monthOpenaiUsd, periodEndMs, allowanceUsd: bcfg.openaiAllowanceUsd, stopShare: bcfg.openaiStopShare } }; localAdd = 0;
     return cache.b;
   } catch { return null; }
 }

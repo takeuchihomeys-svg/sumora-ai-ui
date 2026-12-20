@@ -4,8 +4,9 @@
 //   repeat_q＝同じ質問の繰り返し／sent_ignored・sent_reacted＝送った物件への反応と無視／slower＝返信の間隔が遅くなった／
 //   shorter＝返信が短くなった／emoji_gone＝絵文字が消えた／consult＝相談相手の気配（同棲の相手・親）
 // 切替: BRAIN_FLOW_SIGNALS（既定 off・記録だけ→ digest.fs）。テスト: app/lib/__tests__/flow-signals.test.ts
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-07 作業員D: 段階で読む（既定 off・答えは今と同じ）
 type Env = Record<string, string | undefined>;
-export const flowSignalsOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.BRAIN_FLOW_SIGNALS ?? "").trim().toLowerCase() === "on";
+export const flowSignalsOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("BRAIN_FLOW_SIGNALS", env);
 
 export type FlowMsg = { sender: string; text: string | null; created_at: string };
 export type FlowRoom = { name: string; sentByUs: boolean; events: ReadonlyArray<{ kind: string; at: string }> };

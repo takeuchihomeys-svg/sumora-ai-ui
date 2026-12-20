@@ -9,6 +9,24 @@
 //   前の調べ（brain-exam の BRAIN_EXAM_INJECT_FILE で判断の手本を足した試し）で 12問の道が 1→4。
 // 戻す: BRAIN_JUDGE_EXAMPLES=off（2026-10-13 v2 の絞り込みの後に既定 on）
 import { resolveReplyScene, REPLY_SCENE_JA, type ReplyScene } from "./reply-scene";
+import { screeningSensitiveSignal } from "./screening-sensitive";
+import { checkSourceAxisOn, relabelCheckMoves } from "./check-source";
+
+/**
+ * 2026-12-10 作業員C（統括役の決め・「前の基準なし」の根）: 手本の入口で、審査の事情の網に当たる手本（他の会話のお客様の事情・夜職 等）を選ばない。
+ *   ①他のお客様の個人の事情を別の会話のプロンプトに載せない ②網がその番を毎回 Claude に回す（費用・試験では毎回 null）。入口なので厳しい側。
+ *   手本のデータは書き換えない。スイッチ JUDGE_EXAMPLES_SKIP_SCREENING（既定 off・段は switch-stage の名簿・画面からも読まれ得るので globalThis.__switchStagedOn を使う）
+ */
+type JudgeStagedFn = (name: string, env: Record<string, string | undefined>, d: { kind: "off" }) => boolean;
+export function judgeExamplesSkipScreeningOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: JudgeStagedFn }).__switchStagedOn;
+  const name = "JUDGE_EXAMPLES_SKIP_SCREENING";
+  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
+}
+/** 手本が網に当たるか（純関数） */
+export function judgeExampleHitsScreening(e: Pick<JudgeExample, "customer" | "state">): boolean {
+  return !!screeningSensitiveSignal(`${e.customer ?? ""}\n${e.state ?? ""}`);
+}
 
 export type JudgeExample = {
   /** 元の番（line_watch_turns の鍵）。同じ会話の番は手本にしない */
@@ -102,6 +120,7 @@ export const JUDGE_EXAMPLE_MIN_SIM = Number((typeof process !== "undefined" ? pr
  */
 export function pickJudgeExamples(all: ReadonlyArray<JudgeExample>, ctx: {
   customerText: string; conversationId?: string | null; historyCustomerTexts?: ReadonlyArray<string>; max?: number; scene?: ReplyScene | null; excludeConversationIds?: ReadonlyArray<string>;
+  /** 網に当たる手本を外すか（無ければスイッチ JUDGE_EXAMPLES_SKIP_SCREENING） */ skipScreening?: boolean;
 }): JudgeExample[] {
   const text = String(ctx.customerText ?? "").trim();
   if (!text) return [];
@@ -116,7 +135,8 @@ export function pickJudgeExamples(all: ReadonlyArray<JudgeExample>, ctx: {
   //   竹内さんの一手が AIX（押した・手打ちの AIX の中身）の番だけ（「返信」の手本は2段の約束と食い違って AIX の番を返信に寄せた）／
   //   時刻で押す AIX（内覧後の挨拶・追客）は入れない／今の発言と近い番だけ（場面が同じでも別の依頼の番は外す）
   if (JUDGE_EXAMPLE_SKIP_SCENES.has(scene)) return [];
-  const pool = all.filter((e) => e.scene === scene && e.conv !== ctx.conversationId && !ex.has(e.conv) && !seenIn(e, hist, histFp)
+  const skipScreen = ctx.skipScreening ?? judgeExamplesSkipScreeningOn();
+  const pool = all.filter((e) => e.scene === scene && !(skipScreen && judgeExampleHitsScreening(e)) && e.conv !== ctx.conversationId && !ex.has(e.conv) && !seenIn(e, hist, histFp)
     && e.actual.startsWith("AIX") && !/greeting_viewing|followup_revive/.test(e.actual) && contentSim(text, e.customer) >= JUDGE_EXAMPLE_MIN_SIM);
   if (!pool.length) return [];
   const newest = Math.max(...pool.map((e) => Date.parse(e.at) || 0));
@@ -133,13 +153,35 @@ export function pickJudgeExamples(all: ReadonlyArray<JudgeExample>, ctx: {
     out.push(e);
     if (out.length >= max) break;
   }
-  return out;
+  return judgeAckLabelOn() ? out.map(relabelAckJudge) : out;
+}
+
+/**
+ * 2026-12-16 作業員W1（統括役・竹内さんの決め「出所でボタンを選ぶ」・地図 1216 の C3）: 手本の作り（brain-judge-examples-build の AIX_JA）が
+ *   acknowledge_check を「確認した」と書いていた＝AIX【確認した（条件・交渉）】と取り違える名前（本当は受付の宣言 AIX【確認します】・aix-taxonomy）。
+ *   データ（2026-12-04 作り）の「AIX【確認した】」6件・「AIX【確認した（acknowledge_check）】」2件を、ブレインに見せる時だけ直す（既定 off・JUDGE_EXAMPLES_ACK_LABEL）。
+ *   物件確認した／mgmt_* の言い直しは W2 の check-source.relabelCheckMoves（CHECK_SOURCE_AXIS）が受け持つ＝ここでは触らない（二重に直さない）
+ */
+export function judgeAckLabelOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: JudgeStagedFn }).__switchStagedOn;
+  const name = "JUDGE_EXAMPLES_ACK_LABEL";
+  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
+}
+const ACK_LABEL_RE = /AIX【確認した(?:（acknowledge_check）)?】/g;
+export function relabelAckLabelText(t: string): string {
+  return String(t ?? "").replace(ACK_LABEL_RE, "AIX【確認します（acknowledge_check）】");
+}
+function relabelAckJudge(e: JudgeExample): JudgeExample {
+  const brain = relabelAckLabelText(e.brain), actual = relabelAckLabelText(e.actual);
+  return brain === e.brain && actual === e.actual ? e : { ...e, brain, actual };
 }
 
 /** ブレインの材料の文（無ければ空） */
 export function judgeExamplesBrainText(picked: ReadonlyArray<JudgeExample>): string {
   if (!picked.length) return "";
-  const lines = picked.map((e, i) => `${i + 1}. お客様「${e.customer}」／状況: ${e.state || "-"}\n   AI の判断: ${e.brain} → 竹内さんの実際の一手: ${e.actual}`);
+  // 2026-12-16 竹内さんの決め（出所で選ぶ・CHECK_SOURCE_AXIS）: 物件確認した の1つの名前で2つのボタンを見せない
+  const rl = checkSourceAxisOn() ? relabelCheckMoves : (t: string) => t;
+  const lines = picked.map((e, i) => `${i + 1}. お客様「${e.customer}」／状況: ${e.state || "-"}\n   AI の判断: ${rl(e.brain)} → 竹内さんの実際の一手: ${rl(e.actual)}`);
   return `\n\n【判断の手本（同じ場面「${REPLY_SCENE_JA[picked[0].scene]}」で AI の判断が竹内さんの実際と違った過去の番・見張りの記録から）】
 ${lines.join("\n")}
 ※ 竹内さんが「返信か AIX か・どの AIX か」をどう決めたかの参考。スタッフだけが知る事（確認の結果・空き・金額・内覧の日程）は AIX の番。今の会話の事実（台帳・送った物件・段階）に合わない一手は真似しない。`;

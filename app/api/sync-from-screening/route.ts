@@ -5,6 +5,9 @@ import webpush from "web-push";
 import Anthropic from "@anthropic-ai/sdk";
 import { isTestOnlyConversation } from "@/app/lib/test-conversations";
 import { normalizeRentUnits, syncScreeningPcGuardOn } from "@/app/lib/rent-units";
+import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
+import { fillSentPropertiesCustomer } from "@/app/lib/sent-properties-link";
+import { autoCustomerFromSentOn, autoRowFormatFill } from "@/app/lib/auto-customer-from-sent";
 
 export const maxDuration = 60;
 
@@ -138,15 +141,19 @@ async function handleFormatMessage(conversationId: string, msgText: string): Pro
     const conditions = guard && conditions0 ? normalizeRentUnits(conditions0) : conditions0;
     if (guard && conv.line_user_id) {
       const { data: same } = await supabase.from("property_customers").select("id")
-        .eq("line_user_id", conv.line_user_id).is("parent_customer_id", null)
+        .eq("line_user_id", conv.line_user_id).is("parent_customer_id", null).or("status.is.null,status.neq.merged") // 2026-12-09 作業員D（竹内さんの決め 12/09）: 写しの行（status merged・customer-merged.ts）は外す
         .order("created_at", { ascending: true }).limit(1);
       const sameId = (same?.[0] as { id?: string } | undefined)?.id;
       if (sameId) {
         await supabase.from("conversations").update({ property_customer_id: sameId }).eq("id", conversationId).is("property_customer_id", null);
         console.log(JSON.stringify({ tag: "sync-from-screening:pc-link-existing", conversationId, pcId: sameId }));
+        // 2026-12-09 作業員D (A): 結ぶ前に送った物件の顧客の空きを埋める（SENT_PROPERTIES_LINK_FILL・既定 off）
+        await fillSentPropertiesCustomer(supabase, conversationId, sameId);
         return;
       }
     }
+    // 2026-12-08 作業員D: desired_area を駅の表の token の列挙に（DESIRED_AREA_STATIONS_STORE・新しい行なので other_requests は conditions の物を土台に）
+    const conditionsArea = conditions ? (await storeDesiredAreaStationsFor(supabase, "sync_screening", conditions, null, { conversationId })).updates : conditions;
     const { data: newCustomer } = await supabase
       .from("property_customers")
       .insert({
@@ -155,7 +162,7 @@ async function handleFormatMessage(conversationId: string, msgText: string): Pro
         account: conv.account || null,
         status: "new_inquiry",
         format_received: true,
-        ...(conditions || {}),
+        ...(conditionsArea || {}),
       })
       .select()
       .maybeSingle();
@@ -164,14 +171,26 @@ async function handleFormatMessage(conversationId: string, msgText: string): Pro
         .from("conversations")
         .update({ property_customer_id: (newCustomer as { id: string }).id })
         .eq("id", conversationId);
+      await fillSentPropertiesCustomer(supabase, conversationId, (newCustomer as { id: string }).id);
+      // 2026-12-15 作業員W3（CUSTOMER_CREATED_TIERS・既定 off）: 作った直後に条件の段と地図を作る（書いた後の1か所に合流）
+      await (await import("@/app/lib/customer-created-tiers")).afterCustomerCreated(supabase, (newCustomer as { id: string }).id, "sync_screening");
     }
   } else {
     // 追加フォーマット: additional_conditions に追記
     const { data: existing } = await supabase
       .from("property_customers")
-      .select("additional_conditions")
+      .select("additional_conditions, format_received, desired_area, floor_plan, rent_min, rent_max, move_in_time, walk_minutes, initial_cost_limit, building_age, other_requests")
       .eq("id", conv.property_customer_id)
       .maybeSingle();
+    // 2026-12-09 作業員D (B・AUTO_CUSTOMER_FROM_SENT): 物件を送った時に自動で作った行（format_received=false）に書式が届いたら、空欄だけ書式の読みで埋める（上書きしない・新しく作らない）
+    if (autoCustomerFromSentOn() && (existing as { format_received?: boolean | null } | null)?.format_received === false) {
+      const parsed0 = await parseConditionsWithAI(msgText);
+      const parsed = parsed0 ? normalizeRentUnits(parsed0) : null;
+      const fill = autoRowFormatFill(existing as Record<string, unknown>, parsed);
+      const fillArea = fill.desired_area ? (await storeDesiredAreaStationsFor(supabase, "sync_screening", fill, existing as { other_requests?: unknown }, { conversationId })).updates : fill;
+      await supabase.from("property_customers").update({ ...fillArea, format_received: true }).eq("id", conv.property_customer_id).eq("format_received", false);
+      console.log(JSON.stringify({ tag: "sync-from-screening:auto-row-format-fill", conversationId, fields: Object.keys(fillArea) }));
+    }
     const prev = (existing as { additional_conditions?: string } | null)?.additional_conditions || "";
     const ts = new Date().toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" });
     const updated = prev ? `${prev}\n\n[${ts}]\n${msgText}` : `[${ts}]\n${msgText}`;

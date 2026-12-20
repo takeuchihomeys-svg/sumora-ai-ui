@@ -19,7 +19,9 @@ export const PICKUP_LINK_STAGES: readonly LinkStage[] = [
 ];
 /** つなぎ（既定 off）: 選んだのに送った印が付かない pending の行を、送った AIX の物件名で読み手に入れる */
 export function pickupWhyPendingMatchOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.PICKUP_WHY_PENDING_MATCH ?? "").trim().toLowerCase() === "on";
+  // 2026-12-10 作業員D（統括役の決め）: 段階の名簿で読む（本番で pct を入れられる）。画面からも読まれ得るので switch-stage を import せず globalThis.__switchStagedOn の口（口が無い所は今までと同じ env の =on だけ・既定 off）
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("PICKUP_WHY_PENDING_MATCH", env, { kind: "off" }) : (env.PICKUP_WHY_PENDING_MATCH ?? "").trim().toLowerCase() === "on";
 }
 /** 号室を数に（"0403"→"403"・無ければ null） */
 const roomOf = (s: unknown): string | null => { const d = String(s ?? "").normalize("NFKC").replace(/\D/g, ""); return d ? String(parseInt(d, 10)) : null; };

@@ -461,7 +461,30 @@ export async function runConditionBrain(
   const { withRentOrder } = await import("@/app/lib/rent-raise");
   const ro = withRentOrder({ rent_max: cur.rentMax ?? null, rent_min: cur.rentMin ?? null }, updates as Record<string, unknown>);
   if (ro.note) console.log(JSON.stringify({ tag: "property-brain:rent-order", customerId, note: ro.note }));
-  const dbUpdate: Record<string, unknown> = { ...ro.updates, updated_at: new Date().toISOString() };
+  // 2026-12-08 作業員D（竹内さんの依頼 12/08・DESIRED_AREA_STATIONS_STORE 既定 off）: 言い方のエリアは駅名の列挙で書く（関所の後・元の言い方は other_requests の先頭）
+  let roUpdates = ro.updates as Record<string, unknown>;
+  // 2026-12-11 作業員D（統括役・FLOOR_PLAN_COLUMN_SYMBOLS 既定 off）: 間取りの欄を記号にそろえる（文の部分は other_requests の先頭・否定の言い方は書き換えない・floor-plan-column.ts）
+  if (typeof roUpdates.floor_plan === "string") {
+    const fpc = await import("@/app/lib/desired-area-stations-server");
+    roUpdates = { ...roUpdates };
+    if (await fpc.storeFloorPlanColumnFor(supabase, "condition_brain", roUpdates, null, { customerId })) {
+      const u = { ...updates } as Record<string, unknown>;
+      if ("floor_plan" in roUpdates) u.floor_plan = roUpdates.floor_plan; else delete u.floor_plan;
+      if ("other_requests" in roUpdates) u.other_requests = roUpdates.other_requests;
+      updates = u as typeof updates;
+    }
+  }
+  {
+    // 12/08 夕: 段は会話の入れ物の中で読む（desiredAreaStationsOnFor・外で読むと表の段が効かない）
+    const dass = typeof roUpdates.desired_area === "string" ? await import("@/app/lib/desired-area-stations-server") : null;
+    const areaStage = dass ? await dass.desiredAreaStationsOnFor(supabase, { customerId }) : null;
+    if (dass && areaStage?.on) {
+      const { data: areaCur } = await supabase.from("property_customers").select("other_requests").eq("id", customerId).maybeSingle();
+      const ds = await dass.storeDesiredAreaStationsFor(supabase, "condition_brain", roUpdates, (areaCur ?? null) as { other_requests?: unknown } | null, { ctx: areaStage.ctx });
+      if (ds.changed) { roUpdates = ds.updates; updates = { ...updates, desired_area: ds.to, other_requests: ds.updates.other_requests } as typeof updates; }
+    }
+  }
+  const dbUpdate: Record<string, unknown> = { ...roUpdates, updated_at: new Date().toISOString() };
 
   // 2026-09-27: 条件ブレインの更新も履歴に残す（旧は残していなかった＝どの経路で条件が変わったか後から追えない）
   const { data: oldRow } = await supabase

@@ -23,7 +23,9 @@ export async function loadBroughtPrefillFor(conversationId: string, opts: { asOf
     // 2026-11-21 作業員K2（check-name-fill.ts・CHECK_NAME_FILL=on の時だけ・既定 off）: 台帳の物件名が全部空の時、直前 72時間のお客様の持ち込みが
     //   1件に決まれば、その名前を先頭に入れる（画面のコードは変えない・2件以上・決まらない時は今のまま）
     const cf = await import("./check-name-fill");
-    if (cf.checkNameFillOn() && !p.rooms.some((r) => (r.name ?? "").trim())) {
+    // 2026-12-08 作業員A（統括役・C の点検の穴）: 画面の API（brought-properties）・AIX の材料（aix/action）は入れ物の外のことがある → この会話の段で読む
+    const { withConversationStage } = await import("./staged-conv-server");
+    if (!p.rooms.some((r) => (r.name ?? "").trim()) && await withConversationStage(conversationId, () => cf.checkNameFillOn())) {
       const r = await cf.loadCheckNameFill(supabase, conversationId, opts.asOf ?? new Date().toISOString());
       if (r) {
         const at = opts.asOf ?? new Date().toISOString();

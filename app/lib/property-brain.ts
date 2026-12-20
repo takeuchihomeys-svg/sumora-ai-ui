@@ -34,10 +34,11 @@
 
 import { parseRentFromSummary, parseWalkMinutesFromSummary } from "./property-summary-parse";
 import { unifiedRoomOr } from "./property-key";
+import { WALK_ZONE_RE, walkZoneMinutesOf } from "./walk-zone"; // 2026-12-11 作業員C（AREA_MODE_DIST_MORE）
 import { renovationOfText } from "./listing-renovation";
 import { isGenericBuildingName } from "./generic-building-name";
 import { EQUIP_LABELS, conditionalFloorOf, floorFromRoom, parseEquipmentWants, BATH_TOILET_WANT_RE, BATH_TOILET_NOT_REQUIRED_RE, type EquipmentMatch, type EquipKey } from "./listing-equipment";
-import { compareMoveIn, CONDITION_KEYS, CONDITION_LABELS, type ConditionKey, type ListingTerms } from "./listing-terms";
+import { compareMoveIn, moveInAvailableFrom, CONDITION_KEYS, CONDITION_LABELS, type ConditionKey, type ListingTerms } from "./listing-terms";
 import { parseMoveInWant, type MoveInWant } from "./move-in-want";
 import { strengthCodes, readRequirementStrengths, normalizeRequirementStrengths, requirementSizeJudgeOn, type RequirementStrengths } from "./requirement-strength";
 // 2026-10-07 決め手の条件（気に入った部屋＋あと一つの不満から作る次の物件の像・closing-target.ts）
@@ -54,6 +55,13 @@ export function requirementStrengthsOfCustomer(c: { requirement_strength?: unkno
 }
 import { assumedAdAgentInLine, assumedAdAgentOf, BUILDING_AD_NAME } from "./agent-ad-assume";
 import { adUnder1Policy, adUnder1CodeFor, isAdUnder1Code, AD_UNDER1_LEGACY_CODE, type AdUnder1Input } from "./ad-under1-policy";
+import { moveInKindCode, MOVE_IN_KIND_LABELS } from "./move-in-want-score";
+import { prefMapJudgeAdjust, prefSoftBase, PREF_MAP_MUST_DROP } from "./pref-map-use";
+import type { PrefMap } from "./pref-map";
+import { zeroZeroCodeFor } from "./zero-zero-single-room";
+import { initialCostTotalOn, initialCostTotal, initialCostVerdict, parseCostExtras, INITIAL_COST_LIMIT_MARGIN, type CostBrand } from "./initial-cost-total";
+import { rentMgmtFlagReadOn, rentForMaxCompare } from "./rent-mgmt-flag";
+import { hasZeroInitialCost, zeroInitAdCode, ZERO_INIT_JA, ZERO_INIT_POINTS } from "./zero-initial-cost";
 import { roomJoWantOf, roomJoFromText, judgeRoomJo, readRoomJoItems, maxJoOfKinds, type RoomJoWant } from "./room-jo";
 
 // ─── 型 ──────────────────────────────────────────────────────────────────────
@@ -140,6 +148,8 @@ export type CustomerLike = {
   walk_minutes?: number | null;
   building_age?: number | null;
   initial_cost_limit?: number | null;
+  /** 2026-12-11 作業員F（Q5・KB 8f6b32df）: 家賃の上限が管理費込みか（null＝言い方が無い／true＝込み／false＝家賃だけ）。読む口 RENT_MAX_MGMT_FLAG_READ（既定 off） */
+  rent_max_includes_mgmt?: boolean | null;
   preferences?: string | null;
   ng_points?: string | null;
   other_requests?: string | null;
@@ -151,6 +161,8 @@ export type CustomerLike = {
   requirement_strength?: unknown;
   /** 登録日（年の無い「7月」を何年と読むかの基準） */
   created_at?: string | null;
+  /** 2026-12-11 作業員D（統括役 C(1)・MOVE_IN_SET_AT_HISTORY 既定 off）: 入居時期を最後に直した日（条件の履歴）。あれば年の基準は created_at よりこちら（サーバーの口が on の時だけ入れる） */
+  move_in_set_at?: string | null;
   /** 2026-09-25: 広さの下限（㎡）・条件フォームの原文（「1DKも可」が列に入っていない人がいる） */
   floor_area_min?: number | null;
   raw_format_text?: string | null;
@@ -183,11 +195,15 @@ export type CustomerProfile = {
   walkMax: number | null;
   buildingAgeMax: number | null;
   initialCostLimit: number | null;
+  /** 2026-12-11 作業員F（Q5）: 家賃の上限が管理費込みか（列 rent_max_includes_mgmt・無ければ null＝今まで通り） */
+  rentMaxIncludesMgmt?: boolean | null;
   wantsLowInitialCost: boolean;
   /** wantsLowInitialCost の出所（form / history / none） */
   lowInitialCostSource: "form" | "history" | "none";
   /** 2026-10-01 初期費用の希望が「できれば」だけ（嬉しい・できれば…）。敷礼ありを保留にせず減点だけ（INITIAL_COST_NOT_ZERO_SOFT） */
   lowInitialCostSoft?: boolean;
+  /** 2026-12-10 言い切りの「初期費用ゼロ／0／なし／ゼロゼロ」（zero-initial-cost.hasZeroInitialCost）。AD2ヶ月以上を採点で効かせる（ZERO_INITIAL_COST_COND の時だけ札が付く） */
+  zeroInitialStrict?: boolean;
   pet: boolean;
   imageWants: ImageWantKey[];
   /** 画像の × を必須の × として上限20にする希望（バス・トイレ別は「できれば」と書いた時以外） */
@@ -516,7 +532,9 @@ export const REASON_JA: Record<string, string> = {
   INITIAL_COST_NOT_ZERO: "敷金か礼金あり（初期費用を抑えたい希望）",
   INITIAL_COST_NOT_ZERO_SOFT: "敷金か礼金あり（初期費用は「できれば」安く・見積書で割引）",
   INITIAL_COST_OVER_LIMIT: "敷礼が初期費用の上限を超える",
+  INITIAL_COST_WITHIN_LIMIT: "敷礼が初期費用の上限内（観測・0点）",
   INITIAL_COST_UNKNOWN: "敷礼が読めない",
+  INITIAL_COST_PARTIAL: "初期費用の合計に読めない項目がある（割引を最大にすれば上限内の見込み・観測・0点）",
   FLOOR_PLAN_MATCH: "間取り一致",
   FLOOR_PLAN_NEAR: "間取りが近い（部屋数は同じ）",
   FLOOR_PLAN_WIDE: "間取りが広げた検索の型（LDK の希望に同じ部屋数の DK）",
@@ -563,6 +581,10 @@ export const REASON_JA: Record<string, string> = {
   MOVE_IN_OK: "入居時期が希望に間に合う（資料）",
   MOVE_IN_LATE: "入居できるのが希望より2週間超遅い（資料）",
   MOVE_IN_UNKNOWN: "要確認: 入居時期（相談・居住中・記載なし）",
+  // 2026-12-11 作業員D（統括役 C(2)・MOVE_IN_RENT_EARLY_NOTE 既定 off）: 入居できる日がお客様の入居の始まりより30日以上早い＝家賃が先に発生する（印だけ・0点）
+  MOVE_IN_RENT_EARLY: "印: 入居できる日が希望の始まりより30日以上早い（家賃が先に発生）",
+  // 2026-12-08 作業員C（竹内さんの決定 12/08・move-in-want-score.ts）: いつまでで読めない希望も採点に出す（MOVE_IN_WANT_KINDS_SCORE）
+  ...MOVE_IN_KIND_LABELS,
   // 2026-10-06 ⑫ 竹内（ゆいと 10月後半入居）: 要望が「絶対」の時の札（requirement-strength.strengthCodes）
   MOVE_IN_LATE_MUST: "入居が絶対の希望の時期に間に合わない（送らない）",
   MOVE_IN_UNKNOWN_MUST: "要確認: 絶対の入居時期に間に合うか（入居可能日を確かめてから）",
@@ -642,6 +664,7 @@ export const REASON_JA: Record<string, string> = {
   // 2026-09-25 案B（竹内「お客さんの希望に合っていたら加点する重み付け・AD のように」「お客さん毎の条件で加点も変動」）
   //   書いた条件だけ重くする札（writtenWeightCodes）。_MUST＝必須・絶対（×1.3）／_SOFT＝できれば（×0.6）
   ZERO_ZERO_INFERRED: "敷礼0（送った物件から初期費用を抑えたい方と推した）",
+  ZERO_ZERO_SINGLE_ROOM: "敷礼0（1K・ワンルームの方は初期費用を抑えたい方が多い）",
   AGE_W5: "築5年以内（築浅の希望）", AGE_W10: "築10年以内（築浅の希望）", AGE_W15: "築15年以内（築浅の希望）", AGE_W_OLD: "築15年超（築浅の希望）",
   AGE_W5_MUST: "築5年以内（築浅が必須）", AGE_W10_MUST: "築10年以内（築浅が必須）", AGE_W15_MUST: "築15年以内（築浅が必須）",
   AGE_W5_SOFT: "築5年以内（できれば築浅）", AGE_W10_SOFT: "築10年以内（できれば築浅）", AGE_W15_SOFT: "築15年以内（できれば築浅）",
@@ -671,6 +694,8 @@ export const REASON_JA: Record<string, string> = {
   ...SENT_LIKE_JA,
   // 2026-10-13 このお客様に広げて提案してよい範囲（proposal-range-codes.ts）
   ...PROPOSAL_JA,
+  // 2026-12-10 言い切りの「初期費用ゼロ」の方の AD2ヶ月以上（zero-initial-cost.ts・ZERO_INITIAL_COST_COND の時だけ付く）
+  ...ZERO_INIT_JA,
   // 2026-10-20 送った物件へのお客様の反応・メモ（reaction-negatives.ts・AIX_REACTIONS_LINK=on の時だけ付く）
   ...REACTION_JA,
 };
@@ -736,6 +761,8 @@ export const EQUIP_OK_MAX_TOTAL = 15;
 export const EQUIP_NG_POINTS = -10;
 export const EQUIP_STRONG_NG_CAP = 20;
 export const EQUIP_CAP_CODE = "EQUIP_MUST_NG_CAP";
+/** 入居できる日が入居の始まりよりこの日数以上早い時に「家賃が先に発生」の印（統括役 12/11・30日） */
+export const MOVE_IN_RENT_EARLY_DAYS = 30;
 
 export function equipKeyLabel(key: string): string {
   // 2026-09-25 案B: 強さの付いた ○ の札（EQUIP_<KEY>_MUST_OK・_SOFT_OK）は KEY の後ろに _MUST／_SOFT が付く
@@ -751,6 +778,8 @@ export function equipKeyLabel(key: string): string {
 /** 理由コードの日本語（EQUIP_* は項目名から作る・それ以外は REASON_JA）。知らないコードはそのまま */
 export function reasonJa(code: string): string {
   if (REASON_JA[code]) return REASON_JA[code];
+  if (code === PREF_MAP_MUST_DROP) return "お客様の必須の条件の外れ（こだわりの地図）";
+  { const b = prefSoftBase(code); if (b) return `${reasonJa(b)}（こだわりの地図では第二の希望・保留にしない）`; }
   if (code.endsWith(AD_HELD_SUFFIX) && REASON_JA[code.slice(0, -AD_HELD_SUFFIX.length)]) return `${REASON_JA[code.slice(0, -AD_HELD_SUFFIX.length)]}（保留の物件なので点に入れない）`;
   if (code === EQUIP_CAP_CODE) return `必須の条件が資料で×（上限${EQUIP_STRONG_NG_CAP}点）`;
   const cm = code.match(/^CONDITION_(.+?)_(OK|NG|ASK|UNLISTED)$/);
@@ -841,7 +870,7 @@ export const AD_TIER_POINTS = {
 } as const;
 export const REASON_POINTS: Record<string, number> = {
   RENT_OK: 15, RENT_SLIGHTLY_OVER: 0, RENT_OVER_110: -20, RENT_OVER_130: -35, RENT_ABOVE_USUAL: -5, RENT_UNKNOWN: 0, RENT_MAX_UNRELIABLE: 0,
-  ZERO_ZERO_MATCH: 20, ZERO_ZERO: 8, INITIAL_COST_NOT_ZERO: -15, INITIAL_COST_NOT_ZERO_SOFT: -5, INITIAL_COST_OVER_LIMIT: -10, INITIAL_COST_UNKNOWN: 0,
+  ZERO_ZERO_MATCH: 20, ZERO_ZERO: 8, INITIAL_COST_NOT_ZERO: -15, INITIAL_COST_NOT_ZERO_SOFT: -5, INITIAL_COST_OVER_LIMIT: -10, INITIAL_COST_WITHIN_LIMIT: 0, INITIAL_COST_PARTIAL: 0, INITIAL_COST_UNKNOWN: 0,
   FLOOR_PLAN_MATCH: 15, FLOOR_PLAN_NEAR: 5, FLOOR_PLAN_MISMATCH: -15, FLOOR_PLAN_TOO_SMALL: -35,
   WALK_OK: 10, WALK_SLIGHTLY_OVER: -5, WALK_OVER: -15,
   BUILDING_AGE_OK: 5, BUILDING_AGE_SLIGHTLY_OVER: -3, BUILDING_AGE_OVER: -10, BUILDING_AGE_RENOVATED: 0,
@@ -858,7 +887,7 @@ export const REASON_POINTS: Record<string, number> = {
   AD_UNKNOWN: 0, PROFIT_NEGATIVE: -10, AD_COVERS_DISCOUNT: 0, ...AD_TIER_POINTS,
   PET_NG: -15,
   // 2026-09-25 資料の表の募集の条件（listing-terms.ts）
-  MOVE_IN_OK: 5, MOVE_IN_LATE: -10, MOVE_IN_UNKNOWN: 0,
+  MOVE_IN_OK: 5, MOVE_IN_LATE: -10, MOVE_IN_UNKNOWN: 0, MOVE_IN_RENT_EARLY: 0, MOVE_IN_WANT_PAST: 0, MOVE_IN_ANY: 0, MOVE_IN_WANT_VAGUE: 0, MOVE_IN_WANT_UNREAD: 0,
   // 2026-10-06 要望の強さ（requirement-strength.ts）: 絶対に合う物件を先頭に（決めきる並び）・合わない物件は送らない
   MOVE_IN_OK_MUST: 15, MOVE_IN_LATE_MUST: -30, MOVE_IN_UNKNOWN_MUST: 0, PET_NG_MUST: -20, RENT_OVER_MUST: -20, AREA_MUST_NG: -10,
   CONTRACT_FIXED: -5, CONTRACT_NORMAL: 0, CONTRACT_UNKNOWN: 0,
@@ -914,6 +943,8 @@ export const REASON_POINTS: Record<string, number> = {
   //   倍率（築年・徒歩・家賃の安さ）: 必須 ×1.3（_MUST）・できれば ×0.6（_SOFT）を丸めた値を札ごとに持つ（札の点は固定＝付け直せる）
   // 敷礼0: 書いた人 +20（ZERO_ZERO_MATCH）・送った物件から推した人 +14・書いていない人 +8（ZERO_ZERO）
   ZERO_ZERO_INFERRED: 14,
+  // 2026-12-10 作業員F（竹内さんの決め 12/10）: 1K・ワンルームだけの方（初期費用は書いていない）の敷礼0 +14（90日: 1K/1R の方の🌟は書かなくても敷礼0が 50.9%・書いた方 42.1%）
+  ZERO_ZERO_SINGLE_ROOM: 14,
   // 築年（自由文の「築浅・新築・築N年以内」を書いた人）: 5年以内 +12／10年以内 +8／15年以内 +3／15年超 −3（BUILDING_AGE_TEXT_* は 0点の○×の札に）
   AGE_W5: 12, AGE_W10: 8, AGE_W15: 3, AGE_W_OLD: -3,
   AGE_W5_MUST: 16, AGE_W10_MUST: 10, AGE_W15_MUST: 4,
@@ -952,6 +983,8 @@ export const REASON_POINTS: Record<string, number> = {
   ...SENT_LIKE_POINTS,
   // 2026-10-13 このお客様に広げて提案してよい範囲（proposal-range-codes.PROPOSAL_POINTS）・部屋数が1つ少ない広い LDK（FLOOR_PLAN_LARGER と同じ +5）
   ...PROPOSAL_POINTS,
+  // 2026-12-10 初期費用ゼロの方の AD（届く 0・AD2ヶ月未満 −15 で保留・読めない 0 で保留）
+  ...ZERO_INIT_POINTS,
   // 2026-10-20 送った物件へのお客様の反応・メモ（弱い減点 −8・NG と言った物は −15 で保留・解消は +4・reaction-negatives.ts）
   ...REACTION_POINTS,
   FLOOR_PLAN_FEWER_ROOM_WIDE: 5,
@@ -979,6 +1012,8 @@ export function reasonPoints(code: string): number {
 }
 /** コードの定数の点（重みの版を見ない・学習の基準） */
 export function baseReasonPoints(code: string): number {
+  if (code === PREF_MAP_MUST_DROP) return 0;
+  { const b = prefSoftBase(code); if (b) return baseReasonPoints(b); } // 2026-12-09 地図で第二の外れ＝元の札と同じ点（保留にしないだけ）
   if (/^IMAGE_.*_OK$/.test(code)) return 5;
   if (/^IMAGE_.*_NG$/.test(code)) return -10;
   if (/^EQUIP_.*_MUST_OK$/.test(code)) return EQUIP_OK_POINTS_MUST;
@@ -1575,13 +1610,16 @@ const strengthOfClause = (cl: string | null): WantStrength => (!cl ? "normal" : 
 export function readWrittenWants(c: CustomerLike, p: { rentMax: number | null; walkMax: number | null; buildingAgeMax: number | null; ageTextMax?: { years: number; word: string } | null }): WrittenWants {
   const t = [c.preferences, c.other_requests, c.additional_conditions].filter(Boolean).map((s) => String(s).normalize("NFKC")).join("\n");
   const ageCl = wantClauseOf(t, /新築|築浅|新しめ|新しい|築\s*\d{1,2}\s*年/);
-  const walkCl = wantClauseOf(t, WALK_TEXT_RE);
+  // 2026-12-11 作業員C（竹内さん Q4・KB 7fa55f8e・AREA_MODE_DIST_MORE 既定 off）: 数の無い「徒歩圏内」は徒歩20分（駅近の10分とは別）
+  const zoneCl = WALK_TEXT_RE.test(t) ? null : wantClauseOf(t, WALK_ZONE_RE);
+  const zoneMin = walkZoneMinutesOf(zoneCl);
+  const walkCl = wantClauseOf(t, WALK_TEXT_RE) ?? (zoneMin ? zoneCl : null);
   const walkN = walkCl?.match(/徒歩\s*(\d{1,2})\s*分/);
   const cheapCl = t.split(/[、。,，\n／/]/).find(isRentCheapClause) ?? null;
   return {
     ageText: p.buildingAgeMax == null && p.ageTextMax ? { strength: strengthOfClause(ageCl) } : null,
     ageColumn: p.buildingAgeMax != null,
-    walkText: walkCl ? { max: p.walkMax ?? (walkN ? parseInt(walkN[1], 10) : 10), strength: strengthOfClause(walkCl) } : null,
+    walkText: walkCl ? { max: p.walkMax ?? (walkN ? parseInt(walkN[1], 10) : zoneMin ?? 10), strength: strengthOfClause(walkCl) } : null,
     walkColumn: p.walkMax != null,
     rentCheap: cheapCl && p.rentMax != null ? { strength: strengthOfClause(cheapCl) } : null,
   };
@@ -1642,6 +1680,7 @@ export type FitVerdict = "ok" | "wide" | "soft_ng" | "ng" | "unread";
 const FIT_TABLE: Record<string, [string, FitVerdict]> = {
   RENT_OK: ["家賃", "ok"], RENT_UNDER_MIN: ["家賃", "ng"], RENT_WIDE: ["家賃", "wide"], RENT_SLIGHTLY_OVER: ["家賃", "soft_ng"], RENT_OVER_110: ["家賃", "ng"], RENT_OVER_130: ["家賃", "ng"], RENT_UNKNOWN: ["家賃", "unread"],
   ZERO_ZERO_MATCH: ["初期費用（敷礼0）", "ok"], INITIAL_COST_NOT_ZERO: ["初期費用（敷礼0）", "ng"], INITIAL_COST_NOT_ZERO_SOFT: ["初期費用（敷礼0）", "ng"], INITIAL_COST_OVER_LIMIT: ["初期費用の上限", "ng"],
+  ZERO_INIT_AD_OK: ["初期費用ゼロ（AD2ヶ月以上）", "ok"], ZERO_INIT_AD_UNDER_2: ["初期費用ゼロ（AD2ヶ月以上）", "ng"], ZERO_INIT_AD_UNKNOWN: ["初期費用ゼロ（AD2ヶ月以上）", "unread"],
   FLOOR_PLAN_MATCH: ["間取り", "ok"], FLOOR_PLAN_ALT_MATCH: ["間取り", "ok"], FLOOR_PLAN_WIDE: ["間取り", "wide"], FLOOR_PLAN_NEAR: ["間取り", "wide"],
   FLOOR_PLAN_SAME_CLASS: ["間取り", "wide"], FLOOR_PLAN_LARGER: ["間取り", "wide"], FLOOR_PLAN_FEWER_ROOM_WIDE: ["間取り", "wide"], FLOOR_PLAN_MISMATCH: ["間取り", "ng"], FLOOR_PLAN_TOO_SMALL: ["間取り", "ng"],
   SQM_OK: ["広さ", "ok"], SQM_SLIGHTLY_UNDER: ["広さ", "wide"], SQM_WIDE: ["広さ", "wide"], SQM_UNDER: ["広さ", "ng"], SQM_UNDER_SOFT: ["広さ", "soft_ng"], SQM_UNKNOWN: ["広さ", "unread"],
@@ -1657,10 +1696,13 @@ const FIT_TABLE: Record<string, [string, FitVerdict]> = {
   AREA_FAR: ["エリア", "soft_ng"], AREA_DIRECTION_NG: ["エリア", "soft_ng"], AREA_EXCLUDED: ["エリア", "ng"], AREA_UNKNOWN: ["エリア", "unread"],
   COMMUTE_OK: ["通勤", "ok"], COMMUTE_SLIGHTLY_OVER: ["通勤", "wide"], COMMUTE_OVER: ["通勤", "soft_ng"], COMMUTE_UNKNOWN: ["通勤", "unread"],
   MOVE_IN_OK: ["入居時期", "ok"], MOVE_IN_LATE: ["入居時期", "ng"], MOVE_IN_UNKNOWN: ["入居時期", "unread"],
+  MOVE_IN_WANT_PAST: ["入居時期", "unread"], MOVE_IN_ANY: ["入居時期", "ok"], MOVE_IN_WANT_VAGUE: ["入居時期", "unread"], MOVE_IN_WANT_UNREAD: ["入居時期", "unread"],
   PET_NG: ["ペット", "ng"],
 };
 export function fitVerdictOf(code: string): { fam: string; v: FitVerdict } | null {
   const c = code.endsWith(AD_HELD_SUFFIX) ? code.slice(0, -AD_HELD_SUFFIX.length) : code;
+  // 2026-12-09 作業員L2（pref_map ⑤）: 地図で第二の外れ（_PREF_SOFT）は元の札の家・外れは「少し外れ」（soft_ng）
+  { const b = prefSoftBase(c); if (b) { const f = fitVerdictOf(b); return f ? { fam: f.fam, v: f.v === "ng" ? "soft_ng" : f.v } : null; } }
   const t = FIT_TABLE[c];
   if (t) return { fam: t[0], v: t[1] };
   let m = c.match(/^EQUIP_(.+?)(?:_MUST|_SOFT)?_(OK_MAX|OK|NG|NEAR|ASK|UNLISTED)$/);
@@ -1831,15 +1873,17 @@ export function buildCustomerProfile(
     walkMax: walkMaxUse,
     buildingAgeMax: ageMaxUse,
     initialCostLimit: lim != null && lim > 0 ? lim : null,
+    rentMaxIncludesMgmt: typeof customer.rent_max_includes_mgmt === "boolean" ? customer.rent_max_includes_mgmt : null,
     wantsLowInitialCost, lowInitialCostSource,
     lowInitialCostSoft: lowInitialCostSource === "form" && detectLowInitialCostSoft(customer),
+    zeroInitialStrict: hasZeroInitialCost(customer),
     pet: customer.pet === true,
     imageWants: detectImageWants(customer),
     imageMust: detectImageMust(customer),
     history: { sentCount: sentRows.length, sentBuildings, sentRooms, rentRatioMedian: median(ratios), rentRatioN: ratios.length, sellingPointsSelected },
     discountYen: discountYen != null && discountYen > 0 ? discountYen : DEFAULT_DISCOUNT_YEN,
     confidence,
-    moveInWant: parseMoveInWant(customer.move_in_time, { registeredAt: customer.created_at ?? null, today: opts.today }),
+    moveInWant: parseMoveInWant(customer.move_in_time, { registeredAt: customer.move_in_set_at ?? customer.created_at ?? null, today: opts.today }),
     requirementStrengths: requirementStrengthsOfCustomer(customer),
     conditionWants: detectConditionWants(customer),
     mentions: detectTermMentions(customer),
@@ -1880,13 +1924,19 @@ export function matchListingTerms(t: ListingTerms, profile: CustomerProfile, opt
 }
 
 /** 募集の条件の札（judgeProperty が足す物・点は reasonPoints） */
-export function termsReasonCodes(t: ListingTerms | null | undefined, profile: CustomerProfile, opts: { today?: Date | string; equipment?: EquipmentMatch | null } = {}): string[] {
+export function termsReasonCodes(t: ListingTerms | null | undefined, profile: CustomerProfile, opts: { today?: Date | string; equipment?: EquipmentMatch | null; moveInKinds?: boolean; moveInRangeFrom?: string | null } = {}): string[] {
   if (!t || !t.hasText) return [];
   const out: string[] = [];
   const m = matchListingTerms(t, profile, opts);
   if (m.moveIn === "ok") out.push("MOVE_IN_OK");
   else if (m.moveIn === "late") out.push("MOVE_IN_LATE");
   else if (m.moveIn === "unknown") out.push("MOVE_IN_UNKNOWN");
+  else if (opts.moveInKinds === true) { const k = moveInKindCode(profile.moveInWant?.kind, profile.moveInWant?.raw); if (k) out.push(k); }
+  // 2026-12-11 作業員D（統括役 C(2)）: 資料の入居できる日が、お客様の入居の始まり（move-in-range の from・サーバーの口が on の時だけ渡す）より30日以上早い → 家賃が先に発生の印（0点・verdict は変えない）
+  if (opts.moveInRangeFrom) {
+    const avail = moveInAvailableFrom(t.moveIn, { today: opts.today });
+    if (avail && Date.parse(`${opts.moveInRangeFrom}T00:00:00Z`) - Date.parse(`${avail}T00:00:00Z`) >= MOVE_IN_RENT_EARLY_DAYS * 86_400_000) out.push("MOVE_IN_RENT_EARLY");
+  }
   const men = profile.mentions ?? { renewal: false, contract: false, freeRent: false };
   if (t.contract.kind === "fixed") out.push("CONTRACT_FIXED");
   else if (men.contract) out.push(t.contract.kind === "normal" ? "CONTRACT_NORMAL" : "CONTRACT_UNKNOWN");
@@ -2005,8 +2055,17 @@ export type JudgeOptions = {
    *   敷礼・築年は呼ぶ側で fillFactsFromTerms により facts を埋める（既存の INITIAL_COST_*・BUILDING_AGE_* の線のまま）
    */
   terms?: ListingTerms | null;
+  /** 2026-12-08 作業員C: 入居時期の「いつまで」で読めない希望の札（move-in-want-score.ts）。段 MOVE_IN_WANT_KINDS_SCORE はサーバーの口で読んで渡す（画面の束に switch-stage を入れない） */
+  moveInKinds?: boolean;
+  /** 2026-12-11 作業員D（統括役 C(2)・MOVE_IN_RENT_EARLY_NOTE 既定 off）: お客様の入居の始まり（move-in-range の from）。サーバーの口が on の時だけ渡す */
+  moveInRangeFrom?: string | null;
   /** 入居時期の照合の基準日（既定は今） */
   today?: Date | string;
+  /**
+   * 2026-12-11 作業員F（Q10・KB e7e50939・INITIAL_COST_TOTAL 既定 off）: 初期費用の合計を読む材料。text＝資料の文字層（保証料・鍵交換・火災保険）・brand＝会話のブランド（仲介手数料・スモ割の床）。
+   *   on＝段をサーバーの口で読んで渡す（無ければ initialCostTotalOn）。渡さなければ説明文（facts.rawText）だけで読み、ブランドは分からない扱い（仲介手数料は読めない項目）
+   */
+  initialCost?: { on?: boolean; text?: string | null; brand?: CostBrand | null } | null;
   /** 2026-09-25 エリア・通勤の札（area-want.ts の locationReasonCodes。売上サポの recordPickupBatch だけが渡す） */
   locationCodes?: string[] | null;
   /**
@@ -2049,6 +2108,11 @@ export type JudgeOptions = {
    *   保留・外す候補には付けない。渡さなければ今まで通り（STAR_SENT_LIKE=off＝既定は呼ぶ側が null）
    */
   sentLike?: SentLikeProfile | null;
+  /**
+   * 2026-12-09 作業員L2（pref_map ⑤）: お客様のこだわりの地図（condition_tiers.pref_map を readPrefMap で読んだ物）。
+   *   渡すと保留の札を地図の強さで読み直す（prefMapJudgeAdjust）。渡さなければ今まで通り（PREF_MAP_JUDGE=off＝既定は呼ぶ側が null）
+   */
+  prefMap?: PrefMap | null;
 };
 
 /** 「送ってきた家賃帯より高め」を見るのに要る送付の件数（1〜2件の中央値は1件の家賃そのもの） */
@@ -2089,7 +2153,8 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
   } else if (facts.rentYen == null) {
     add("RENT_UNKNOWN", 0); missing.push("rent");
   } else {
-    const total = facts.rentYen + (facts.adminFeeYen ?? 0);
+    // 2026-12-11 作業員F（Q5・RENT_MAX_MGMT_FLAG_READ 既定 off）: 上限が「家賃だけ」（列 rent_max_includes_mgmt=false）の方だけ家賃で比べる。null・true は今まで通り 家賃＋管理費
+    const total = rentForMaxCompare(facts.rentYen, facts.adminFeeYen ?? null, profile.rentMaxIncludesMgmt, rentMgmtFlagReadOn());
     const ratio = total / profile.rentMax;
     // 広げた検索の幅: 管理費込みで 上限＋幅 以内、または家賃だけなら 上限＋幅 以内（＝拡張の広げた検索が拾う物・サイトの賃料の欄は管理費を含まない）で管理費込み1割以内。
     //   反証レビュー 2026-09-25: 旧は2つ目を「家賃だけ上限内」にしていたので、83,000円＋管理費3,000円（計86,000・広げた検索で拾う）が 0点、
@@ -2126,7 +2191,8 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
     add("INITIAL_COST_UNKNOWN", 0); missing.push("deposit_key_money");
   } else if (dep === 0 && key === 0) {
     // 2026-09-25 案B: 書いた人 +20／送った物件から推した人 +14（ZERO_ZERO_INFERRED・全部合うの数に入れない）／書いていない人 +8
-    const zz = !profile.wantsLowInitialCost ? "ZERO_ZERO" : profile.lowInitialCostSource === "history" ? "ZERO_ZERO_INFERRED" : "ZERO_ZERO_MATCH";
+    // 2026-12-10 作業員F（竹内さんの決め 12/10）: 1K・ワンルームだけの方は書いていなくても +14（ZERO_ZERO_SINGLE_ROOM・スイッチ ZERO_ZERO_SINGLE_ROOM 既定 off・zero-zero-single-room.ts）
+    const zz = zeroZeroCodeFor(profile);
     add(zz, reasonPoints(zz));
   } else if (profile.wantsLowInitialCost && profile.lowInitialCostSoft) {
     // 2026-10-01 「初期費用は安いと嬉しい」（できれば）は減点だけ・保留にしない（detectLowInitialCostSoft）
@@ -2134,9 +2200,23 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
   } else if (profile.wantsLowInitialCost) {
     add("INITIAL_COST_NOT_ZERO", -15, "hold");
   }
-  if (profile.initialCostLimit != null && facts.rentYen != null && dep != null && key != null) {
+  if ((opts.initialCost?.on ?? initialCostTotalOn()) && profile.initialCostLimit != null && facts.rentYen != null) {
+    // 2026-12-11 作業員F（竹内さんの答え Q10「全部足して AD の割引も引く」・KB e7e50939・INITIAL_COST_TOTAL 既定 off）:
+    //   敷金・礼金・前家賃・仲介手数料・保証料・鍵交換・火災保険 − AD の割引（最大）の下の線で比べる。読めない項目は推測で埋めない（initial-cost-total.ts）
+    //   確かに超える時だけ保留（今と同じ −10）・全部読めて上限内は 0点の WITHIN・それ以外は 0点の PARTIAL
+    const tot = initialCostTotal({
+      rentYen: facts.rentYen, adminFeeYen: facts.adminFeeYen ?? null, depositMonths: dep, keyMoneyMonths: key, adYen: computeAdYen(facts), brand: opts.initialCost?.brand ?? null,
+      extras: parseCostExtras([facts.rawText, opts.initialCost?.text].filter(Boolean).join("\n"), facts.rentYen, facts.rentYen + (facts.adminFeeYen ?? 0)),
+    });
+    // 2026-12-11 竹内さんの答え①: AD の全額を引いても上限の1.2倍を超える時だけ保留（今の比べと同じ余裕・INITIAL_COST_LIMIT_MARGIN）
+    const v = tot ? initialCostVerdict(tot, profile.initialCostLimit * INITIAL_COST_LIMIT_MARGIN) : "INITIAL_COST_PARTIAL";
+    add(v, v === "INITIAL_COST_OVER_LIMIT" ? -10 : 0, v === "INITIAL_COST_OVER_LIMIT" ? "hold" : undefined);
+  } else if (profile.initialCostLimit != null && facts.rentYen != null && dep != null && key != null) {
     const initial = (dep + key) * facts.rentYen;
     if (initial > profile.initialCostLimit * 1.2) add("INITIAL_COST_OVER_LIMIT", -10, "hold");
+    // 2026-12-08 作業員C（竹内さんの決定 12/08「条件の欄は全部 AIX ツールの採点・判断に届かせる」・統括役の承認「観測の札・点は動かさない」）:
+    //   上限内の時は札が無く「上限を見たか」が分からなかった（初期費用の欄の外れ 約57行）。0点の観測の札（verdict・保留・合う数は変えない）
+    else add("INITIAL_COST_WITHIN_LIMIT", 0);
   }
 
   // 間取り
@@ -2256,6 +2336,10 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
     if (am != null && am >= 2.5) add("AD_2_5M", reasonPoints("AD_2_5M"));
     if (am != null && am >= 3) add("AD_VERY_HIGH", reasonPoints("AD_VERY_HIGH"));
   }
+  // 2026-12-10 作業員L2（竹内さんの決め 12/10・KB 0dfb586e・ZERO_INITIAL_COST_COND 既定 off）: 言い切りの「初期費用ゼロ」の方は AD2ヶ月以上（前家賃以外を割り引ける）を効かせる。
+  //   AD2ヶ月未満は保留・読めない AD は外さず保留（zero-initial-cost.zeroInitAdCode）。「抑えたい」（483b3f92）の方には付かない
+  const zi = zeroInitAdCode(!!profile.zeroInitialStrict, adMonthsEff);
+  if (zi) add(zi.code, reasonPoints(zi.code), zi.hold ? "hold" : undefined);
 
   // ペット: 設備欄の照合でペットが決まった（可・相談・不可）時はそちら（EQUIP_PET_*）で数え、説明文の語は見ない（二重に数えない）。
   //   決まらない時（資料が無い・記載なし）だけ今まで通り説明文の「ペット不可」を見る
@@ -2264,7 +2348,7 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
   if (profile.pet && !petDecided && /ペット不可|ペット×|ペットNG/.test(facts.rawText)) add("PET_NG", -15, "hold");
 
   // 資料の表の募集の条件（入居時期の遅れ・定期借家・入居の条件の不可は保留・記載なしは 0点の要確認）。drop には使わない
-  const termCodes = termsReasonCodes(opts.terms, profile, { today: opts.today, equipment: eq });
+  const termCodes = termsReasonCodes(opts.terms, profile, { today: opts.today, equipment: eq, moveInKinds: opts.moveInKinds, moveInRangeFrom: opts.moveInRangeFrom ?? null });
   for (const code of termCodes) add(code, reasonPoints(code), isHoldCode(code) ? "hold" : undefined);
   // 二人入居を資料の表（terms）で決めた時は、設備の照合の「二人入居－（記載なし）」を外す（同じ希望を2つの札にしない）
   const twoDecidedByTerms = termCodes.some((c) => /^CONDITION_TWO_PERSON_(OK|NG|ASK)$/.test(c));
@@ -2339,6 +2423,16 @@ export function judgeProperty(facts: PropertyFacts, profile: CustomerProfile, in
   // 2026-11-15 作業員K: 送ってきた・刺さった物件の像（sent-like-fit）。加点だけ・保留・外す候補には付けない
   if (opts.sentLike && !holds.length && !drops.length) {
     for (const c of sentLikeCodes(opts.sentLike, { floorPlan: facts.floorPlan, areaSqm: facts.areaSqm ?? null, buildingAge: facts.buildingAge, walkMinutes: facts.walkMinutes })) if (!codes.includes(c)) codes.push(c);
+  }
+  // 2026-12-09 作業員L2（pref_map ⑤・PREF_MAP_JUDGE・既定 off＝呼ぶ側が null）: 保留の札をこだわりの地図で読み直す（pref-map-use.prefMapJudgeAdjust）
+  //   必須・NG の項目の外れ → 外す候補の印 PREF_MAP_MUST_DROP／第二・要確認の項目の外れ → 札を _PREF_SOFT にして保留にしない（点は同じ）／
+  //   第一・地図に無い・要確認に下げた項目 → 今まで通り
+  if (opts.prefMap) {
+    const pa = prefMapJudgeAdjust(holds, drops, opts.prefMap);
+    holds.splice(0, holds.length, ...pa.holds);
+    drops.splice(0, drops.length, ...pa.drops);
+    for (let k = 0; k < codes.length; k++) if (pa.rename[codes[k]]) codes[k] = pa.rename[codes[k]];
+    for (const m of pa.marks) if (!codes.includes(m)) codes.push(m);
   }
   if (holds.length || drops.length) {
     const settled = settleHeldAd(codes, true);
@@ -2454,7 +2548,7 @@ function isNewPositive(c: string): boolean {
     || PROPOSAL_POSITIVE_CODES.has(c) || c === "FLOOR_PLAN_FEWER_ROOM_WIDE"
     || /^(?:RENT_WIDE|FLOOR_PLAN_WIDE|BUILDING_AGE_WIDE|AREA_STATION_WIDE|AREA_STATION_2STOPS|AREA_WARD_WIDE)$/.test(c)
     // 案B（書いた条件の重み・全部合う）
-    || /^(?:ZERO_ZERO_INFERRED|AGE_W5|AGE_W10|AGE_W15|AGE_COL_W5|AGE_COL_W10|WALK_NEAR_W5|WALK_NEAR_W7|WALK_TEXT_OK|RENT_CHEAP_W80|RENT_CHEAP_W90|RENT_CHEAP_W95)(?:_MUST|_SOFT)?$|^FIT_(?:ALL|ALL_HALF|ONE_MISS|ONE_MISS_HALF)$/.test(c);
+    || /^(?:ZERO_ZERO_INFERRED|ZERO_ZERO_SINGLE_ROOM|AGE_W5|AGE_W10|AGE_W15|AGE_COL_W5|AGE_COL_W10|WALK_NEAR_W5|WALK_NEAR_W7|WALK_TEXT_OK|RENT_CHEAP_W80|RENT_CHEAP_W90|RENT_CHEAP_W95)(?:_MUST|_SOFT)?$|^FIT_(?:ALL|ALL_HALF|ONE_MISS|ONE_MISS_HALF)$/.test(c);
 }
 /** 2026-09-25 に足した情報の札（減点するが保留にしない物・理由の日本語で保留の後に出す） */
 function isNewInfo(c: string): boolean {
@@ -2469,7 +2563,9 @@ function isNewInfo(c: string): boolean {
 // 2026-09-30 AD_UNDER_1M_NEVER・AD_NONE: AD1未満で 1K か売上5万円未満（AD なし＝売上0）＝送らない（竹内「AD1未満は基本的に送らない・1K の AD1未満はきほんおくらない」）
 // 2026-10-01 STRUCTURE_WOOD_NG: お客様が NG と書いた木造（竹内「NG 条件の物件は送らない」）。「RC 希望」の木造（希望の強さ）は今まで通り保留（EQUIP_STRUCTURE_NG）
 // 2026-10-06 MOVE_IN_LATE_MUST・PET_NG_MUST・RENT_OVER_MUST: 絶対の要望に合わない（竹内「10月後半入居希望なのだから物件NGかどうかちゃんと見る」）
-export const DROP_REASON_CODES = new Set(["ALREADY_SENT", "RENT_OVER_130", "ROOM_JO_NG", "FLOOR_PLAN_TOO_SMALL", "AD_UNDER_1M_NEVER", "AD_NONE", "STRUCTURE_WOOD_NG", "MOVE_IN_LATE_MUST", "PET_NG_MUST", "RENT_OVER_MUST"]);
+export const DROP_REASON_CODES = new Set(["ALREADY_SENT", "RENT_OVER_130", "ROOM_JO_NG", "FLOOR_PLAN_TOO_SMALL", "AD_UNDER_1M_NEVER", "AD_NONE", "STRUCTURE_WOOD_NG", "MOVE_IN_LATE_MUST", "PET_NG_MUST", "RENT_OVER_MUST",
+  PREF_MAP_MUST_DROP, // 2026-12-09 作業員L2（pref_map ⑤・PREF_MAP_JUDGE の時だけ付く）: こだわりの地図で必須・NG の項目の外れ
+]);
 export const HOLD_REASON_CODES = new Set([
   "RENT_OVER_110", "INITIAL_COST_NOT_ZERO", "INITIAL_COST_OVER_LIMIT", "FLOOR_PLAN_MISMATCH", "WALK_OVER", "BUILDING_AGE_OVER", "PROFIT_NEGATIVE", "PET_NG",
   "MOVE_IN_LATE", "CONTRACT_FIXED", // 2026-09-25 資料の表の募集の条件
@@ -2489,6 +2585,8 @@ export const HOLD_REASON_CODES = new Set([
   ...PROPOSAL_HOLD_CODES,
   // 2026-10-20 お客様が NG と言った反応（「上の階は無理」等・reaction-negatives）
   ...REACTION_HOLD_CODES,
+  // 2026-12-10 作業員L2（KB 0dfb586e）: 言い切りの「初期費用ゼロ」の方で AD2ヶ月未満・AD が読めない（外さず保留）
+  "ZERO_INIT_AD_UNDER_2", "ZERO_INIT_AD_UNKNOWN",
 ]);
 const isHoldCode = (c: string) => HOLD_REASON_CODES.has(c) || /^(?:IMAGE|EQUIP|CONDITION)_.*_NG$/.test(c);
 
@@ -2504,6 +2602,8 @@ export function ngHitCodes(codes: ReadonlyArray<string> | null | undefined): str
     const c = raw.endsWith(AD_HELD_SUFFIX) ? raw.slice(0, -AD_HELD_SUFFIX.length) : raw;
     // AD の低さ（AD_UNDER_1M・AD_NONE）は保留だがお客様の NG 条件ではない（質の高い10件は判定の保留で別に外す）
     if (isAdUnder1Code(c)) continue;
+    // 2026-12-10 初期費用ゼロの方の AD が読めない（要確認の保留）はお客様の NG ではない
+    if (c === "ZERO_INIT_AD_UNKNOWN") continue;
     if (DROP_REASON_CODES.has(c) || isHoldCode(c) || c === EQUIP_CAP_CODE || fitVerdictOf(c)?.v === "ng") { if (!out.includes(c)) out.push(c); }
   }
   return out;

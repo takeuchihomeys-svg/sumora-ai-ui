@@ -19,6 +19,11 @@ const nextConfig: NextConfig = {
   },
   serverExternalPackages: ["@napi-rs/canvas", "pdfjs-dist"],
 
+  // 2026-12-11 竹内さん承認（Vercel の費用）: 型の点検は GitHub Actions の tsc-gh（.github/workflows/tsc-check.yml）で行うので、
+  //   本番の組み立てでは型の点検を飛ばす。standard の機械で TypeScript の段がメモリ不足（SIGKILL）になり、組み立ての CPU が費用の大半だったため。
+  //   コミット前の tsc（CLAUDE.md 絶対ルール5）は変わらず必須。
+  typescript: { ignoreBuildErrors: true },
+
   // public/ 以下の静的HTMLファイルをCDNキャッシュさせない
   // （デプロイ後すぐに最新版が反映されるようにするため）
   async redirects() {

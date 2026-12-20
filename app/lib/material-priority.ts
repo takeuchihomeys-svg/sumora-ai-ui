@@ -9,12 +9,16 @@
 //   切替: MATERIAL_PRIORITY=off（既定）／shadow（選ぶだけ・並べ替えない・記録 meta.material_priority）／on（並べ替える・入口を最大 4秒待つ）
 // テスト: app/lib/__tests__/material-priority.test.ts
 
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: on の段を段の表で読む
 type Env = Record<string, string | undefined>;
 export type MaterialPriorityMode = "off" | "shadow" | "on";
 export function materialPriorityMode(env: Env = typeof process !== "undefined" ? process.env : {}): MaterialPriorityMode {
   const v = (env.MATERIAL_PRIORITY ?? "").trim().toLowerCase();
   // 2026-11-26 統括役の決め: 既定 shadow（記録だけ・入口の答えを待たない・材料は動かさない・digest.mpr の当たりを数える）。止める MATERIAL_PRIORITY=off
-  return v === "on" ? "on" : v === "off" ? "off" : "shadow";
+  // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む。3段の物は「on の段」だけを段の表（名前 MATERIAL_PRIORITY・既定 off）で上げ下げし、
+  //   on の段に入らない番は今の既定（shadow）・env の =off は off のまま。env の =on は表の all と同じ（stageOf が =on を all と読む）＝表が空なら今と1字も同じ
+  if (stagedOnGlobal("MATERIAL_PRIORITY", env)) return "on";
+  return v === "off" ? "off" : "shadow";
 }
 /** 選び方の版（表を変えたら上げる・記録に残る） */
 // 2026-11-26 作業員A（統括役の頼み・#744 の分かれ目で見直し）: mp-v2＝AIX の番に探す約束の後のお礼を足し、約束の番の並びを 確認の約束の流れ→探す約束の後のお礼→今果たせる物 に
@@ -73,10 +77,38 @@ export function applyMaterialPriority(o: { cs: string; route: string; blocks: re
   return { cs: `${head}\n\n${cs.replace(/^\n+/, "")}`, route, moved };
 }
 
-/** 記録の1行（digest.mpr）: 版|mode|入口の答えが間に合ったか|選んだキー|動かしたキー */
-export function materialPriorityDigest(r: { mode: MaterialPriorityMode; ready: boolean; keys: readonly string[]; moved: readonly string[] } | null | undefined): string | null {
+// ── 2026-12-16 作業員W3（台帳 #747 の棚卸し・統括役の頼み）: shadow の後追いの選び（MATERIAL_PRIORITY_SHADOW_LATE・既定 off・記録だけ）──
+//   本番を読んだ（12/16 夜）: 30日の mpr のある判断 602 のうち 600 が「mp-v2|s|-||」＝入口の答えが間に合わず「まず見る3つ」を選べていない。
+//   shadow は入口を 0 秒だけ待つ（材料を動かさないので待たない）ため、物差し mp:shadow_hit は 11/27〜12/12 ずっと番 0（7日・スタッフ全員にしても 0）＝on の判断の材料が作れない。
+//   → shadow の時だけ、入口の答えが後から来たら同じ選び方（pickFirstKeys）で選び直して記録に残す（ready の印は l＝後追い）。材料の文・並び・待ちは変えない。
+export function materialPriorityShadowLateOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOnGlobal("MATERIAL_PRIORITY_SHADOW_LATE", env);
+}
+/** 後から来た入口の答えで、shadow の記録の行に「まず見る3つ」を足す（間に合っていた・選び済み・答えが無い時は何もしない・動かしたキーは空のまま） */
+export function fillLatePick(rec: { mode: MaterialPriorityMode; ready: boolean; late?: boolean; keys: string[]; moved: string[]; why: string } | null | undefined, focus: string | null | undefined, o: { saysAix: boolean; hasStation: boolean; available: readonly string[] }): boolean {
+  if (!rec || rec.mode !== "shadow" || rec.ready || rec.keys.length || !focus) return false;
+  const p = pickFirstKeys({ focus, saysAix: o.saysAix, hasStation: o.hasStation, available: o.available });
+  if (!p.keys.length) return false;
+  rec.keys = p.keys; rec.late = true; rec.why = `${p.why}・後追い`;
+  return true;
+}
+
+/** brain-core からの1呼び出し（TS2563 のため brain-core には分岐を置かない）: shadow で入口が間に合わなかった番だけ、答えが届いたら後追いで選ぶ。待たない・投げない */
+export function shadowLatePick(rec: { mode: MaterialPriorityMode; ready: boolean; late?: boolean; keys: string[]; moved: string[]; why: string } | null | undefined, intake: Promise<{ answer?: unknown } | null> | null | undefined, blocks: readonly MaterialBlock[], hasStation: boolean, env?: Env): void {
+  if (!rec || rec.mode !== "shadow" || rec.ready || rec.keys.length || !intake || !materialPriorityShadowLateOn(env)) return;
+  const available = blocks.map((b) => b.key);
+  void intake.then(async (r) => {
+    const a = (r?.answer ?? null) as { focus_read?: { focus?: string | null } | null } | null;
+    if (!a) return;
+    const { intakeSaysAix } = await import("./conductor-intake");
+    fillLatePick(rec, a.focus_read?.focus ?? null, { saysAix: intakeSaysAix(a as never), hasStation, available });
+  }).catch(() => { /* 記録だけ */ });
+}
+
+/** 記録の1行（digest.mpr）: 版|mode|入口の答えが間に合ったか（r＝間に合った・l＝後追いで選んだ・-＝選べない）|選んだキー|動かしたキー */
+export function materialPriorityDigest(r: { mode: MaterialPriorityMode; ready: boolean; late?: boolean; keys: readonly string[]; moved: readonly string[] } | null | undefined): string | null {
   if (!r || r.mode === "off") return null;
-  return `${MATERIAL_PRIORITY_VERSION}|${r.mode[0]}|${r.ready ? "r" : "-"}|${r.keys.join(",")}|${r.moved.join(",")}`;
+  return `${MATERIAL_PRIORITY_VERSION}|${r.mode[0]}|${r.ready ? "r" : r.late ? "l" : "-"}|${r.keys.join(",")}|${r.moved.join(",")}`;
 }
 
 /**

@@ -9,6 +9,7 @@
 //   ボタン・ピッカーの言葉は画面の実物（aix-pickers.ts）から引く（同じ事実を2か所に置かない）。
 // テスト: app/lib/__tests__/staff-todo-instruction.test.ts
 import { CONDITION_CHECK_OPTIONS, AVAILABILITY_RESULT_OPTIONS } from "./aix-pickers";
+import { aixPickerMove1219On, nearbyParkingPath } from "./aix-picker-move-1219";
 
 /** 確認した（条件・交渉）の各ピッカーで「何を確かめて入れるか」（画面の中の選ぶ・入れる欄＝aix-pickers の子の欄に合わせる） */
 const CHECK_WHAT: Record<string, string> = {
@@ -94,7 +95,9 @@ export function todoInstruction(i: TodoInstructionInput): string | null {
   // ① 確認した（条件・交渉）: 約束の行・要対応の check_pattern がある時だけ
   if (i.action === "property_check_result" && i.checkPattern) {
     const cp = i.checkPattern;
-    if (cp === "nearby_parking") return `AIX【物件確認した】→近隣の月極駐車場を確認した：${objPart}近くの月極駐車場の名前・距離・料金・空きを確認して入力`;
+    if (cp === "nearby_parking") return `AIX【${nearbyParkingPath(aixPickerMove1219On()).replace(/^物件確認した→/, "物件確認した】→").replace(/^確認した（条件・交渉）→/, "物件確認した】→")}：${objPart}近くの月極駐車場の名前・距離・料金・空きを確認して入力`;
+    // 2026-12-19 作業員W1（竹内さんの決め 8ede0717・AIX_PICKER_MOVE_1219）: 募集状況について は画面から外す＝空きは 物件確認した→物件あった／なかった
+    if (cp === "mgmt_availability" && aixPickerMove1219On()) return `AIX【物件確認した】→物件あった／物件なかった：${objPart}募集状況を確認して結果で選ぶ`;
     if (CHECK_LABEL[cp]) {
       const what = CHECK_WHAT[cp];
       return `AIX【物件確認した】→管理会社に確認した→${CHECK_LABEL[cp]}：${objPart}${what ? `${what}を` : ""}管理会社に確認して入力`;

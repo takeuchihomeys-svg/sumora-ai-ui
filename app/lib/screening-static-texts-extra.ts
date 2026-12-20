@@ -1,0 +1,63 @@
+// app/lib/screening-static-texts-extra.ts — 網に通す前に取り除く、こちらの決まった文の足し分（作業員C・2026-12-10・統括役の決め）
+//   12/09 晩の試験で「前の基準なし」と出た14問のうち13問は、前も今もブレインが null だった。元は審査の事情の網（screening-sensitive）が
+//   こちらの道具の文（材料の欄の「答えの出所」・決まりの文の「夜職」等）に当たり、brain_fresh／brain_full を Claude に回して試験の歯止めで止まった事。
+//   ここに置くのは、試験（testMode）のログ（llm-alt-provider の screeningHitLineForTest の line）で**本当に当たった文**だけ。
+//   一字でも違えば残る（お客様の文は消えない）。網の語（RULES）は変えない。
+//   今の表（screening-static-texts.ts の SCREENING_STATIC_TEXTS・既定で効く）には足さない: 本番で効かせると呼び先が Claude→DeepSeek に変わり答えが変わる。
+//   スイッチ SCREENING_STATIC_TEXTS_EXTRA（既定 off・試験の係の examEnv で on → 試験で悪化0を見てから上げる）。
+//   画面からも読まれ得る＝switch-stage を読まず、サーバーで置かれる globalThis.__switchStagedOn を使う（reply-context と同じ）
+import { ANSWER_SOURCE_JA, STAFF_WHO_JA } from "./answer-source";
+type StagedFn = (name: string, env: Record<string, string | undefined>, d: { kind: "off" }) => boolean;
+// 2026-12-15 作業員W4（統括役の頼み・w4-nup-on1 で reply_generate が Claude の道に入り試験の歯止めで止まった穴）:
+//   ① 前（main）の回は「指紋の名前を .env.local の値に戻して」回す（brain-exam の EXAM_ENV_FP）ので、係の examEnv の =on が前の回だけ消え、
+//      前の回の下書き 7問が「滞納」「夜職」（こちらの決まった文）で止まり、比べが片側だけ壊れていた。→ 試験（LLM_TEST_MODE=deepseek-all）の中では既定で on
+//      （=off を名指しした時だけ off）。本番（LLM_TEST_MODE なし）は今まで通り段で読む＝本番の呼び先は変わらない。
+//   ② 今の回は COMPOSE_DECIDED の本質の帯の「［出所: 資料の値・…］」の「出所」が前科の語に当たっていた → 下の表に出所の札を足した（turn-contract の srcOf と同じ形）。
+//   費用の漏れは無かった（止めた呼び出しは llm_usage_logs に test-blocked で残り、Claude には届いていない・12/15 の2回とも Claude の行は0）。
+const examDeepseekAll = (env: Record<string, string | undefined>) => (env.LLM_TEST_MODE ?? "").trim().toLowerCase() === "deepseek-all";
+export function screeningStaticExtraOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: StagedFn }).__switchStagedOn;
+  const name = "SCREENING_STATIC_TEXTS_EXTRA";
+  if (examDeepseekAll(env) && (env[name] ?? "").trim().toLowerCase() !== "off") return true;
+  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
+}
+
+/** 取り除く決まった文（testMode のログで当たった文だけ・出どころのファイルを添える）。8字未満は置かない（お客様の文と重なり得る） */
+// 2026-12-12 作業員R3（統括役の頼み・W18 の夜の試験で brain_fresh が止まる根）: 12/10 20時〜12/12 0時の試験の出力 117本（exam-queue/results/*.out.log の
+//   llm-alt「本文に審査の事情」の line）で、こちらの決まった文に当たった物だけ。お客様の値・他の会話の事情（RAG・Brain戦略・DB のナレッジの文）は入れない。
+//   回数はその出力での当たり（重なりあり）。12/11 晩の c-dirfull-d-1211（W18 の確かめ）も brain_fresh が「出所」で 58回止まっていた
+const EXTRA_RAW: string[] = [
+  // app/lib/check-order.ts T2_question_fact の missing（確かめる順番・今の番の材料）。brain_fresh／brain_full が「出所」で前科に当たる（約230回）
+  "答えの出所（会話・資料・会社の事実のどれにあるか）",
+  // app/lib/check-order-guide.ts GUIDE_WHY.T8_cost の why（確かめる順番の「なぜ」）。brain_fresh が「出所」で前科に当たる（約110回）
+  "対象の物件が決まっているか・会社の事実で答えられるかで、答えの出所が変わる",
+  // app/lib/line-reply-prompts.ts SCREENING_BAN の allowNote（🚫 proposing／viewing フェーズ 絶対禁止ルール）。reply_generate が「滞納」で当たる（約140回）
+  "お客様が審査・保証会社・滞納歴・職業・収入の不安を自ら発言した場合のみ可",
+  // app/lib/line-reply-prompts.ts パターンK1 の1行。reply_generate が「夜職」で当たる（14回）
+  "審査ハードル高い顧客（夜職・過去滞納歴・保証人なし）には STEP 2 と STEP 3 の間に「独立系保証会社でのご審査が可能です」を挟む",
+  // aix_desk_cards（KB 72b25e63 の題＝竹内さんの決定の札・DB）。aix_desk_consult が「名義貸し」で当たる（約85回）。札は DB なのでログに出た所まで
+  "竹内さんの決定: 名義貸し・審査面で怪しい話は AIX【電話をかける】で電話して状況と",
+  // 2026-12-15 作業員W2（統括役・12/14 の札の作り直しで当たりが「名義貸し」から「外国籍」に移った・desk-card-screening-watch.ts）:
+  //   aix_desk_cards の property_check_result/mgmt_screening の札の入力欄の行。出どころは aix-pickers.ts screening_topic の選択肢の名前（「／」でつなぐ）
+  "保証人について／外国籍について",
+  //   同じ札の題の行（KB 2cefbfef の題の一節・札では題が途中で切れるので切れない所まで）
+  "中に審査内容の選択肢（職業・名義・保証人・外国籍・時期など）",
+];
+// 2026-12-15 作業員W4: 本質の帯（turn-contract の srcOf）の「［出所: <出所の名前>・」。名前は answer-source の正（ANSWER_SOURCE_JA・STAFF_WHO_JA）から作る＝名前が変わっても静かに外れない。
+//   後ろの「・」まで含めて取り除く（お客様の文に「［出所: 資料の値・」が出る事は無い）。12/15 w4-nup-on1 で q563・q629 の下書きが「出所」で止まった
+for (const [k, ja] of Object.entries(ANSWER_SOURCE_JA)) {
+  if (k === "staff_only") for (const who of Object.values(STAFF_WHO_JA)) EXTRA_RAW.push(`［出所: ${ja}（${who}）・`);
+  EXTRA_RAW.push(`［出所: ${ja}・`);
+}
+// 2026-12-16 作業員W4（統括役の頼み ②・w4-nup-ans-on1 の前の確かめ直し main 2490c5a）: 書き手の材料（compose-value-slots の値の札）の行
+//   「- 答えの書き方（出所 K9 資料）: …」の「出所」が前科の語に当たり、reply_generate が試験の歯止めで4回止まった。
+//   出所の名前（ANSWER_SOURCE_FORM の kind）は7種類で変わり得る＝前の決まった頭だけを外す（後ろの「K9 資料）」に網の語は無い）。
+EXTRA_RAW.push("答えの書き方（出所 ");
+export const SCREENING_STATIC_TEXTS_EXTRA: readonly string[] = EXTRA_RAW.filter((s) => typeof s === "string" && s.length >= 8);
+
+export function stripScreeningStaticExtra(text: string, on: boolean = screeningStaticExtraOn()): string {
+  if (!on) return text;
+  let t = String(text ?? "");
+  for (const s of SCREENING_STATIC_TEXTS_EXTRA) if (t.includes(s)) t = t.split(s).join(" ");
+  return t;
+}

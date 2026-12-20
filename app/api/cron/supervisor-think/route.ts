@@ -29,6 +29,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/app/lib/supabase-server";
 import { thinkAsSupervisor, supervisorMaterialText } from "@/app/lib/learn-supervisor-llm";
 import { withCronLog } from "@/app/lib/cron-log-wrap";
+import { supervisorThinkBundleUrl } from "@/app/lib/learn-rebuild-new-rows";
+import { stagedOn } from "@/app/lib/switch-stage";
 
 export const dynamic = "force-dynamic";
 /** ⚠ LLM の思考に 29.6秒かかる（実測）。既定の10秒では切れる。 */
@@ -71,7 +73,9 @@ async function handleGET(req: NextRequest) {
   try {
     // ① 材料を取る（束を作り直す＝最新）
     const base = process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin;
-    const r = await fetch(`${base}/api/human-learn-profile?scope=${encodeURIComponent(scope)}&fresh=1`, { cache: "no-store" });
+    // 2026-12-20 作業員W2（LEARN_SUPERVISOR_THINK_NO_FRESH・既定 off）: ?fresh=1 は 22:20 の cron の広い束（30日）を28分後に狭い3日の束で上書きし、
+    //   以後の30分ごとの作り直しの始まりになっていた（12/19 id 3173→3174 13:51Z）。on の時は今ある束を読む（learn-rebuild-new-rows.ts）
+    const r = await fetch(supervisorThinkBundleUrl(base, scope, stagedOn("LEARN_SUPERVISOR_THINK_NO_FRESH")), { cache: "no-store" });
     if (!r.ok) {
       return NextResponse.json({ ok: false, error: "bundle_http_" + r.status }, { status: 502, headers: CORS });
     }

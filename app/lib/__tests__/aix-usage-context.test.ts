@@ -98,6 +98,6 @@ assert.equal(same.versionSkew, false); assert.ok(same.line?.includes("AIX【物�
 const skew = aixUsageContextFor(msgs, [{ aix_type: "property_send", created_at: iso(60) }], { table: tblCur, tableVersion: "v1" });
 assert.deepEqual(skew, { line: null, versionSkew: true });
 // 今の生成物は v1（7種の分け方）＝コードの版と違う＝作り直すまで出ない
-assert.equal(AIX_USAGE_CONTEXT_KIND_VERSION === OURS_KIND_VERSION, false);
+assert.equal(String(AIX_USAGE_CONTEXT_KIND_VERSION) === String(OURS_KIND_VERSION), false);
 assert.equal(aixUsageContextFor(msgs, []).versionSkew, true);
 console.log("aix-usage-context: PASS");

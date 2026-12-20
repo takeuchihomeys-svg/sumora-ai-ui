@@ -12,6 +12,7 @@
 //   ※ 片付けの判定は app/lib/aix-item-cleanup.ts（純関数）・監査 scripts/audit-aix-item-cleanup.ts
 //   定時一覧       … cron/announce-aix-actions（10:30〜20:30 の2時間ごと）
 import { supabase } from "@/app/lib/supabase-server";
+import { fillSentPropertiesCustomer } from "@/app/lib/sent-properties-link";
 import { buildAixActionNotice, isFreshAixTurn } from "@/app/lib/aix-action-text";
 import { AIX_BUTTON_LABELS } from "@/app/lib/aix-taxonomy";
 import { isSimulatedCustomerTurn } from "@/app/lib/customer-sim-guard";
@@ -21,10 +22,13 @@ import { loadPreviousSearchOverride } from "@/app/lib/search-override-history";
 import { staffTextFulfillsAixItem, brainPausedCustomer } from "@/app/lib/aix-item-cleanup";
 import { keepViewingGreetingItem, MAIN_AIX_ITEM_OR, MORNING_GREETING_NOTE_PREFIX } from "@/app/lib/viewing-day-greeting";
 import { keepPromiseQueueItem } from "@/app/lib/promise-queue";
+import { aixItemKeepSameTurnOn, keepSameTurnItem } from "@/app/lib/action-item-same-turn-keep";
+import { aixItemKeepPendingCheckOn, keepPendingCheckItem, twoStageKindOfSource } from "@/app/lib/action-item-pending-check-keep";
 import { isNoLineTestConversation } from "@/app/lib/test-conversations";
 import { mayEnqueueAutomation } from "@/app/lib/automation-pause-gate";
 import { aixInstantNoticeEnabled } from "@/app/lib/staff-todo-list";
 import { todoFarMoveInEnabled } from "@/app/lib/far-move-in-todo";
+import { firstContactPairOn, firstContactFollowupLogOn, keepFirstContactItem, firstContactFollowupMark, FIRST_CONTACT_PAIR_NOTE_PREFIX } from "@/app/lib/first-contact-followup";
 export { aixButtonText, buildAixActionNotice, buildAixActionList, isFreshAixTurn, AIX_NOTICE_FRESH_MS, type AixActionItemRow } from "@/app/lib/aix-action-text";
 
 /** 売上番長グループへ push（宛先・トークンの決め方は notify-group と同じ: env → hanbancyo_settings.group_id） */
@@ -96,6 +100,9 @@ export async function syncAixActionItem(input: {
     pending_pickup?: boolean | null;
     /** 2026-09-27 取り下げの判定（brainPausedCustomer）が読む: 判断の出どころ・保留の型・意図 */
     decision_source?: string | null; hesitancy_pattern?: string | null; customer_intent?: string | null;
+    /** 2026-12-18 作業員W1（AIX_ITEM_KEEP_PENDING_CHECK）: 確認の仕事が続いているかの材料（行動台帳の確認の約束・2段の種類・ブレインの目的） */
+    pending_check?: boolean | null; two_stage?: string | null;
+    judge_basis?: { purpose?: string | null } | null; judge_basis_rec?: { purpose?: string | null } | null;
   } | null;
   /** 2026-09-27 ブレインが「今回だけ」と決めた条件の言い直し（condition-scope-server.ts）→ AIX の検索にその回だけ重ねる。無ければ登録の条件で検索 */
   searchOverride?: SearchOverride | null;
@@ -127,7 +134,7 @@ export async function syncAixActionItem(input: {
   // 2026-10-08 竹内さん（内覧当日の朝の挨拶は別の行として並べる）: ブレインの依頼の行（1会話1件）だけを読む。朝の挨拶の行（resolution_note が rule:viewing_morning_greeting…）は触らない
   const { data: open } = await supabase
     .from("aix_action_items")
-    .select("id, action, check_pattern, created_at, resolution_note")
+    .select("id, action, check_pattern, created_at, resolution_note, brain_analyzed_msg_ts")
     .eq("conversation_id", conversationId)
     .eq("status", "pending")
     .or(MAIN_AIX_ITEM_OR)
@@ -160,9 +167,47 @@ export async function syncAixActionItem(input: {
       const { replacePickupItemWithContactDate } = await import("@/app/lib/far-move-in-todo-server");
       if (await replacePickupItemWithContactDate({ conversationId, customerName, itemId: (open as { id: string | number }).id }).catch(() => false)) return;
     }
+    // 2026-12-16 作業員W4（竹内さんの決め「初回は挨拶で返信→AIX【物件確認した】＋2枚目をセット」・FIRST_CONTACT_PAIR 既定 off／記録 FIRST_CONTACT_FOLLOWUP_LOG）:
+    //   返信を送った直後のブレインの判断（約束待ち・AIX なし）で、初回の【物件確認した】が 4分で取り下げられていた（14日 2件）。
+    //   この会話で AIX をまだ1本も送っていない間の【物件確認した】と、2枚目の印の行（72時間まで）は残す。お客様が止まった・断った時は今まで通り取り下げる
+    if (open && (open.action === "property_check_result" || String((open as { resolution_note?: string | null }).resolution_note ?? "").startsWith(FIRST_CONTACT_PAIR_NOTE_PREFIX))
+      && (firstContactPairOn() || firstContactFollowupLogOn())) {
+      const { count: aixSentCount } = await supabase.from("aix_usage_logs").select("id", { count: "exact", head: true }).eq("conversation_id", conversationId);
+      const k = keepFirstContactItem({ openAction: open.action as string, openNote: (open as { resolution_note?: string | null }).resolution_note ?? null, openCreatedAt: (open as { created_at?: string | null }).created_at ?? null, aixSentCount: aixSentCount ?? 0, paused: pause.paused });
+      if (firstContactFollowupLogOn() && ((aixSentCount ?? 0) === 0 || k.keep)) {
+        console.log(JSON.stringify(firstContactFollowupMark({ at: "brain_no_aix", conversationId, open: (open.action as string) ?? null, aixSentCount: aixSentCount ?? 0, result: k.keep ? "kept" : "dismissed", why: k.why })));
+      }
+      if (k.keep) return;
+    }
     if (open && meta.pending_pickup === true && (open.action === "property_send" || open.action === "property_recommendation")) {
       console.log("[aix-action-items] keep pending (未履行のピックアップ宣言あり):", conversationId, open.action);
       return;
+    }
+    // 2026-12-17 作業員W1（AIX_ITEM_KEEP_SAME_TURN 既定 off）: お客様の新しい発言が無いまま同じ番を読み直して「AIX なし」に揺れた時は取り下げない
+    //   （30日 brain_no_aix 物件確認 34件のうち同じ番 8・うち後で押した 4）。初回は W4 の FIRST_CONTACT_PAIR が上で先に残す（分け方は action-item-same-turn-keep.ts）
+    if (open && aixItemKeepSameTurnOn()) {
+      const o = open as { action: string; created_at?: string | null; brain_analyzed_msg_ts?: string | null };
+      const k = keepSameTurnItem({ openAction: o.action, openAnalyzedTs: o.brain_analyzed_msg_ts ?? null, openCreatedAt: o.created_at ?? null, analyzedMsgTs: meta.analyzed_msg_ts ?? null, paused: pause.paused });
+      if (k.keep) {
+        console.log(JSON.stringify({ tag: "aix-action-items:keep-same-turn", conversationId, open: o.action, brain_action: action, reply_mode: meta.reply_mode ?? null, analyzed_msg_ts: meta.analyzed_msg_ts ?? null }));
+        return;
+      }
+    }
+    // 2026-12-18 作業員W1（AIX_ITEM_KEEP_PENDING_CHECK 既定 off）: 新しい発言（物件の URL・画像の追加）に「まず確認の約束で返信」した番は、確認の仕事が続いているので【物件確認した】を閉じない
+    //   （32日 brain_no_aix【物件確認した】40件: 残す 14・うち後で押した 12。材料と分け方は action-item-pending-check-keep.ts）
+    if (open && aixItemKeepPendingCheckOn()) {
+      const o = open as { action: string; created_at?: string | null };
+      const k = keepPendingCheckItem({
+        openAction: o.action, openCreatedAt: o.created_at ?? null,
+        twoStage: meta.two_stage ?? twoStageKindOfSource(meta.decision_source),
+        pendingCheck: meta.pending_check ?? null,
+        brainPurpose: meta.judge_basis?.purpose ?? meta.judge_basis_rec?.purpose ?? null,
+        paused: pause.paused,
+      });
+      if (k.keep) {
+        console.log(JSON.stringify({ tag: "aix-action-items:keep-pending-check", conversationId, open: o.action, why: k.why, reply_mode: meta.reply_mode ?? null, src: meta.decision_source ?? null }));
+        return;
+      }
     }
     if (open) {
       await supabase.from("aix_action_items")
@@ -266,10 +311,12 @@ async function enqueueAixPropertySearch(conversationId: string, action: string, 
   //   同じ LINE ID の物件顧客がちょうど1人の時だけ紐付ける（2人以上は誰か決められないので積まない）
   if (!customerId && conv?.line_user_id) {
     const { data: pcs } = await supabase
-      .from("property_customers").select("id").eq("line_user_id", conv.line_user_id as string).limit(2);
+      .from("property_customers").select("id").eq("line_user_id", conv.line_user_id as string).or("status.is.null,status.neq.merged").limit(2); // 2026-12-09 作業員D（竹内さんの決め 12/09）: 写しの行（status merged・customer-merged.ts）は外す
     if (pcs && pcs.length === 1) {
       customerId = pcs[0].id as string;
       await supabase.from("conversations").update({ property_customer_id: customerId }).eq("id", conversationId).is("property_customer_id", null);
+      // 2026-12-09 作業員D (A): 結ぶ前に送った物件の顧客の空きを埋める（SENT_PROPERTIES_LINK_FILL・既定 off）
+      await fillSentPropertiesCustomer(supabase, conversationId, customerId);
     }
   }
   if (!customerId) return;

@@ -29,8 +29,26 @@ export function bucketOf(conversationId: string, name: string): number { return 
 
 /** env と表からスイッチの段を決める（表が優先・_STAGE・互換の =on の順） */
 /** defaultStage: env にも表にも無い時のコードの既定（11/03 指揮役: 本番の env は書き換えられない＝段階はコードの既定で上げる）。=off と書けば止まる */
+/**
+ * 2026-12-16 作業員W3（統括役の決め・#1393 の見つけ）: 試験の会話（YUMA3〜7）は表に yuma・pct の行があると isTestConversation で必ず on、
+ *   all でも on・off の行なら off になり、表が env より先なので、試験の env の off/on が前・今とも効かなかった（on 同士の比べ）。
+ *   試験の時だけ EXAM_STAGE_TABLE_DROP=名前,名前 の名前の表の行を外して env（<NAME>_STAGE・<NAME>=on/off・コードの既定）で読む。
+ *   本番（Vercel・NODE_ENV=production）では名前があっても読まない＝本番は変わらない。名前が無い時は今まで通り。
+ */
+export function examStageTableDropped(name: string, env: Record<string, string | undefined> = {}): boolean {
+  const pe: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {};
+  const raw = String(env.EXAM_STAGE_TABLE_DROP ?? pe.EXAM_STAGE_TABLE_DROP ?? "").trim();
+  if (!raw) return false;
+  for (const e of [pe, env]) {
+    if (["1", "true", "on"].includes(String(e.VERCEL ?? "").trim().toLowerCase())) return false;
+    if (String(e.VERCEL_ENV ?? "").trim() || String(e.VERCEL_URL ?? "").trim() || String(e.AWS_LAMBDA_FUNCTION_NAME ?? "").trim()) return false;
+    if (String(e.NODE_ENV ?? "").trim().toLowerCase() === "production") return false;
+  }
+  return raw.split(/[,\s]+/).filter(Boolean).includes(name);
+}
+
 export function stageOf(name: string, env: Record<string, string | undefined>, overrides: ReadonlyArray<RolloutOverride> = [], defaultStage: Stage = { kind: "off" }): Stage {
-  const o = overrides.find((x) => x.switch_name === name);
+  const o = examStageTableDropped(name, env) ? undefined : overrides.find((x) => x.switch_name === name);
   const fromTable = o ? parseStage(o.stage) : null;
   if (fromTable) return fromTable;
   const st = parseStage(env[`${name}_STAGE`]);
@@ -103,10 +121,31 @@ async function fetchRolloutOverrides(nowMs: number): Promise<RolloutOverride[]> 
     const { createClient } = await import("@supabase/supabase-js");
     const { data, error } = await createClient(url, key, { auth: { persistSession: false } }).from("rollout_overrides").select("switch_name, stage, reason, updated_at");
     if (error) console.warn("[rollout] rollout_overrides を読めない:", error.message);
-    cache = { at: nowMs, rows: error ? cache?.rows ?? [] : ((data ?? []) as RolloutOverride[]) };
-  } catch { cache = { at: nowMs, rows: cache?.rows ?? [] }; }
+    if (error) return readFailed(nowMs);
+    cache = { at: nowMs, rows: (data ?? []) as RolloutOverride[] };
+  } catch { return readFailed(nowMs); }
   return cache.rows;
 }
+/**
+ * 2026-12-08 作業員C（統括役・A の見つけ「本番の warn に rollout_overrides を読めない: TypeError: fetch failed」）:
+ *   読めない時（error の返り・例外）は前に読めた行をそのまま使う（今まで通り＝温まった実体は前の表で読めている）。
+ *   冷えた実体（前の行が無い）は空の表を1分覚えていたのを、COLD_RETRY_MS（5秒）で読み直す形に変える（空の1分の間は段が env だけに倒れていた）。
+ *   数を [switch-stage:no-ctx] read-error error=N cold_error=M に出す（本番だけ・1分に1回まで）
+ */
+export const COLD_RETRY_MS = 5_000;
+const readErr = { error: 0, cold_error: 0 };
+let readErrLoggedAt = 0;
+function readFailed(nowMs: number): RolloutOverride[] {
+  if (!cache?.rows.length) { readErr.cold_error++; cache = { at: nowMs - 60_000 + COLD_RETRY_MS, rows: [] }; }
+  else { readErr.error++; cache = { at: nowMs, rows: cache!.rows }; }
+  if (process.env.VERCEL && Date.now() - readErrLoggedAt >= 60_000) {
+    readErrLoggedAt = Date.now();
+    try { console.warn(`[switch-stage:no-ctx] read-error error=${readErr.error} cold_error=${readErr.cold_error}`); } catch { /* 記録だけ */ }
+  }
+  return cache!.rows;
+}
+/** 試験・点検用: 表の読みの失敗の回数（error＝前の行で読めた・cold_error＝前の行が無く空） */
+export function rolloutReadErrorCounts(): { error: number; cold_error: number } { return { ...readErr }; }
 export async function stageOnNow(name: string, conversationId: string | null | undefined, defaultStage: Stage = { kind: "off" }): Promise<boolean> {
   return stageOn(name, conversationId, process.env, await loadRolloutOverrides(), defaultStage);
 }

@@ -21,7 +21,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   // ② 中の記録が待っている間に呼ぶ側が同じ番を記録 → 中の記録は書かない
   const w2: AltUsageInput[] = [];
   recordAltUsageAuto(base(22, 5), { holdMs: 50, write: (x) => w2.push(x) });
-  assert.equal(cancelPendingAutoUsage({ input_tokens: 95, output_tokens: 22, cache_read_input_tokens: 5 }), true);
+  assert.equal(cancelPendingAutoUsage({ output_tokens: 22, cache_read_input_tokens: 5 }), true);
   await sleep(80);
   assert.equal(w2.length, 0);
 

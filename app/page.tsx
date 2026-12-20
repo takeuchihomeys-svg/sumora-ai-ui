@@ -9,6 +9,7 @@ import SentPropertyPicker from "./components/SentPropertyPicker";
 import { preselectViewingCandidates, toggleCandidateInSlots, latestCustomerTurnStartAt } from "./lib/viewing-property-candidates";
 import BottomNav from "./components/BottomNav";
 import CustomerStateBar from "./components/CustomerStateBar";
+import CheckResultAixOffer from "./components/CheckResultAixOffer"; // 2026-12-11 作業員D（提案 86f45e86・既定 off）
 import ConditionTiersPanel from "./components/ConditionTiersPanel";
 import { areaNoteFresh } from "./lib/area-note-fresh"; // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE） // 2026-12-05 作業員L 2代目（条件の段・既定 off）
 import OutcomeConfirmBar from "./components/OutcomeConfirmBar";
@@ -25,7 +26,7 @@ import StaffReasonTap from "./components/StaffReasonTap"; // 2026-11-03 ⑦ ス�
 import { shouldAskStaffReason, staffReasonTapOn } from "./lib/staff-reason"; // 2026-10-08 決定11 端末の印（管理者／スタッフ）
 import TemplateModal, { type Template as CachedTemplate } from "./components/TemplateModal";
 import { supabase } from "./lib/supabase";
-import { isApplicationFormMessage, PRE_APPLY_STATUSES } from "./lib/application-form-detect";
+import { isApplicationFormMessage, applyFormJoinText, PRE_APPLY_STATUSES } from "./lib/application-form-detect";
 import { aixApplyStatusOn, shouldPromoteOnApplyAix } from "./lib/apply-status-aix";
 import { holdFloorPickerUiOn } from "./lib/aix-hold-floor-picker";
 import { detectPlaceholders, canonOf } from "./lib/validate-reply";
@@ -67,6 +68,7 @@ import { searchSplitView } from "./lib/search-result-split";
 import { QuotedReplyBanner, useQuotedMessages } from "./components/QuotedReplyBanner";
 import { LIST_CHIP, LIST_CHIP_TONE, propertyCheckTone } from "./lib/list-row-chip";
 import { latestCustomerTurnText, requestedViewingDatesFromMessages } from "./lib/viewing-date-request";
+import { suggestViewing, suggestPropertySend, suggestEstimate, suggestApplication, suggestKoshoParent, suggestMgmtCheck, suggestCostOrOther, suggestGreeting, type PickerMaterial, type PickerMetaMaterial, type CheckTopic } from "./lib/picker-suggest";
 // 2026-09-16 竹内（𝒮 さん事例）: 1日に出す時間は1つ。お客様が日にちを指定した日だけその日の空き時間を全部
 import { limitSlotsPerDay } from "./lib/viewing-slots";
 import { CALL_BUTTON_MESSAGE_TEXT } from "./lib/phone-call";
@@ -89,8 +91,10 @@ import { registerSW, requestNotifPermission, showNotif, subscribePush } from "./
 import { retryFetch, retryFetchResponse } from "./lib/retry-fetch";
 import { effectiveRpUpdateDays } from "./lib/rp-update-days";
 import { parsePickupAixHandoff, planPickupMarkSent, handoffAccountMismatch, type PickupAixType } from "./lib/pickup-aix-handoff";
+import type { CardSendAction } from "./lib/new-arrival-card";
 // 2026-10-01 竹内「見積書きかれたら LINE のところに見積書のがでて押したら見積書のツールのところに連携」
 import { buildEstimateHref, parseEstimateReturn, wantsLowInitialCostText } from "./lib/estimate-handoff";
+import { parseOpenAixLink, type OpenAixType } from "@/app/lib/aix-open-link";
 import { imageUrlsInRankOrder } from "./lib/sent-image-order";
 import { decideApplySubMode } from "./lib/apply-sub-mode";
 import { normalizePetWording } from "./lib/pet-wording";
@@ -105,8 +109,10 @@ const PC_LINK_COLUMNS = "id,customer_name,status,last_property_sent_at,property_
   // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: エリアの意味の欄は列ができてから読む（NEXT_PUBLIC_FORM_AREA_NOTE=on・無い列を選ぶと読みが全部失敗するため）
   + (process.env.NEXT_PUBLIC_FORM_AREA_NOTE === "on" ? ",desired_area_note,desired_area_note_fp" : "");
 import { brainPickFromMetas } from "./lib/brain-property-display";
+import { aixTargetPropertyOn } from "./lib/aix-target-property";
 import { calendarDonePatch } from "./lib/calendar-done-at";
 import { VIEWING_MOOD_OPTIONS, VIEWING_LIKE_OPTIONS, VIEWING_CONCERN_OPTIONS, VIEWING_NEXT_OPTIONS, composeViewingReport, parseViewingReport, staffCaptureUiEnabled, type ViewingTaps } from "./lib/staff-capture";
+import { aixPickerMove1219On, mgmtMenuVisible, koshoWhoVisible } from "@/app/lib/aix-picker-move-1219"; // 2026-12-19 作業員W1（AIX_PICKER_MOVE_1219 既定 off）
 
 // 2026-10-23 送信の返事が来ず、同じ印での確かめも返事が無い（届いたか分からない）→ UncertainSendError（send-idempotency.ts）
 //   AIX・電話ボタン等（帳簿の印）は10分で印を捨てるので、安全に押し直せる時間を添える（2026-10-23 見直し）
@@ -1123,11 +1129,11 @@ export default function Home() {
   const [suggestedEstimateMode, setSuggestedEstimateMode] = useState<"single" | "multi" | null>(null);
   const [aixInitEstimateMulti, setAixInitEstimateMulti] = useState(false);
   const [showApplicationPicker, setShowApplicationPicker] = useState(false);
-  const [suggestedAppMode, setSuggestedAppMode] = useState<"push" | "confirm" | null>(null);
+  const [suggestedAppMode, setSuggestedAppMode] = useState<"push" | "confirm" | "format" | null>(null);
   const [aixInitAppSubMode, setAixInitAppSubMode] = useState<"push" | "confirm" | "format" | "docs_request" | null>(null);
   const [aixInitAutoConvMatch, setAixInitAutoConvMatch] = useState(false);
   const [showPropertyCheckPicker, setShowPropertyCheckPicker] = useState(false);
-  const [suggestedPropertyCheckMode, setSuggestedPropertyCheckMode] = useState<"vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_guarantor" | "mgmt_parking" | "mgmt_pet" | null>(null);
+  const [suggestedPropertyCheckMode, setSuggestedPropertyCheckMode] = useState<CheckTopic | null>(null);
   const [showDaihyoCheckPicker, setShowDaihyoCheckPicker] = useState(false);
   const [suggestedDaihyoCostMode, setSuggestedDaihyoCostMode] = useState<"initial_cost" | "other" | null>(null);
   const [showKoshoParentPicker, setShowKoshoParentPicker] = useState(false);
@@ -1140,7 +1146,7 @@ export default function Home() {
   const [aixInitViewingReschedule, setAixInitViewingReschedule] = useState(false);
   const [aixInitInputText, setAixInitInputText] = useState("");
   // 管理会社に確認したピッカー: 選択した確認種別をAIXモーダルへ引き継ぐ
-  const [aixInitCheckPattern, setAixInitCheckPattern] = useState<"available" | "interior_photo" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_availability" | "nearby_parking" | "owner_other" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "room_vacancies" | null>(null);
+  const [aixInitCheckPattern, setAixInitCheckPattern] = useState<"available" | "unavailable" | "interior_photo" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_availability" | "nearby_parking" | "owner_other" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "room_vacancies" | "sent_equipment" | null>(null);
   // オーナーに確認した（その他）: 中間フォーム用state
   const [showOwnerOtherForm, setShowOwnerOtherForm] = useState(false);
   const [ownerOtherWhat, setOwnerOtherWhat] = useState("");
@@ -3422,6 +3428,40 @@ export default function Home() {
       filteredConversations[0]
     );
   }, [filteredConversations, conversations, selectedId]);
+  // 2026-12-10 作業員D（竹内さん 12/10 P1・実例 54f412ce）: 返信を勧めた番は suggested_aix_meta が空でブレインの今の物件が AIX に届かなかった。
+  //   NEXT_PUBLIC_AIX_TARGET_PROPERTY=on の時だけ、AIX を開いた時にブレインの今の物件を読む。
+  //   2026-12-10 統括役の決め（二重に読まない）: ピッカーのおすすめの材料（/api/picker-suggest-material・last_brain_meta）と同じ1回の読みと控えを使う（loadPickerMeta）
+  const pickerMetaCacheRef = useRef<Map<string, { at: number; mat: PickerMetaMaterial }>>(new Map());
+  const pickerMetaInflightRef = useRef<Map<string, Promise<PickerMetaMaterial | null>>>(new Map());
+  /** ピッカーのおすすめの材料（60秒の控え・同じ会話の読みは1本にまとめる） */
+  const loadPickerMeta = (cid: string): Promise<PickerMetaMaterial | null> => {
+    const cached = pickerMetaCacheRef.current.get(cid);
+    if (cached && Date.now() - cached.at < 60_000) return Promise.resolve(cached.mat);
+    const running = pickerMetaInflightRef.current.get(cid);
+    if (running) return running;
+    const pr = fetch(`/api/picker-suggest-material?conversation_id=${encodeURIComponent(cid)}`, { headers: INTERNAL_AUTH_HEADER, cache: "no-store" })
+      .then((r) => r.json())
+      .then((d: { ok?: boolean; material?: PickerMetaMaterial }) => {
+        if (!d?.ok || !d.material) return null;
+        pickerMetaCacheRef.current.set(cid, { at: Date.now(), mat: d.material });
+        return d.material;
+      })
+      .catch(() => null)
+      .finally(() => { pickerMetaInflightRef.current.delete(cid); });
+    pickerMetaInflightRef.current.set(cid, pr);
+    return pr;
+  };
+  // 2026-12-10 作業員D: 今の状況の「これからの内覧」（CustomerStateBar が読んだ物を受け取るだけ・AIX【待ち合わせ】の日時の先入れ・NEXT_PUBLIC_AIX_FIELD_PREFILL）
+  const [stateViewing, setStateViewing] = useState<{ conv: string; v: { ymd: string | null; time: string | null; name: string | null; source: "viewing_history" | "meeting_place" | "customer_accepted" | "staff_meeting_text" } | null } | null>(null);
+  const [aixBrainMeta, setAixBrainMeta] = useState<{ conv: string; meta: PickerMetaMaterial["brainPick"] } | null>(null);
+  useEffect(() => {
+    const convId = selectedConversation.id;
+    if (!aixModalType || !convId || !aixTargetPropertyOn(process.env.NEXT_PUBLIC_AIX_TARGET_PROPERTY)) return;
+    let alive = true;
+    void loadPickerMeta(convId).then((mat) => { if (alive) setAixBrainMeta({ conv: convId, meta: mat?.brainPick ?? null }); });
+    return () => { alive = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aixModalType, selectedConversation.id]);
   const nacTalk = useNewArrivalCards(selectedConversation.id || null);
   const nacCounts = useNewArrivalCounts();
   const requestLedgerCounts = useRequestLedgerCounts(); // 2026-10-08 一覧の「確認事項 未対応 N」（NEXT_PUBLIC_REQUEST_LEDGER_BADGE=off）
@@ -4076,110 +4116,86 @@ export default function Home() {
   };
 
   // ===== 各picker開く時の推奨サブモード自動検知 =====
-  // viewing picker
+  // 2026-12-10 竹内さん（54f412ce「入居日について聞かれているのに初期費用について」）: おすすめは app/lib/picker-suggest.ts の1か所で決める。
+  //   元は上から ①開いている確認の約束（check_tag）②ブレインの今の番の読み（customer_questions・turn_contract）③お客様の今の番の言葉。
+  //   こちらの文（見積・物件のご紹介）は材料にしない。割れた時・根拠が無い時はおすすめを付けない（旧は直近20通の両側に正規表現を上から当て、決め打ちで一番上にした）
+  const runPickerSuggest = (apply: (m: PickerMaterial) => void): (() => void) => {
+    const cid = selectedConversation.id;
+    const msgs = (selectedConversation.messages ?? []).slice(-20).map((m) => ({ sender: m.sender, text: m.text ?? "" }));
+    const base: PickerMaterial = {
+      customerTurn: latestCustomerTurnText(msgs), messages: msgs,
+      decisionSource: (selectedConversation.suggestedAixMeta as { decision_source?: string } | null | undefined)?.decision_source ?? null,
+    };
+    const cached = cid ? pickerMetaCacheRef.current.get(cid) : undefined;
+    if (cached && Date.now() - cached.at < 60_000) { apply({ ...base, ...cached.mat, decisionSource: base.decisionSource ?? cached.mat.decisionSource }); return () => {}; }
+    apply(base);
+    if (!cid) return () => {};
+    let alive = true;
+    void loadPickerMeta(cid).then((mat) => {
+      if (mat && alive) apply({ ...base, ...mat, decisionSource: base.decisionSource ?? mat.decisionSource ?? null });
+    });
+    return () => { alive = false; };
+  };
+  // viewing picker（2026-09-15 隼斗事例: 日程の変更・内覧日指定はお客様の今の番だけで読む・退去予定もこちらの文では見ない）
   useEffect(() => {
     if (!showViewingPicker) { setSuggestedViewingMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    // 2026-09-15 竹内（隼斗事例）: お客様の最新の発言だけで見る。旧は直近20件（スタッフ文・古い発言込み）の「キャンセル」で日程変更を勧め、
-    //   「本日は厳しいので18日はどうでしょうか？」（月なしの 18日）を内覧日指定ありにできなかった（希望日の読み方は AixModal と同じ関数）
-    const latestTurn = latestCustomerTurnText(msgs.map((m) => ({ sender: m.sender, text: m.text })));
-    if (/変更|ずら|別の日|日程.*変え/.test(latestTurn)) { setSuggestedViewingMode("日程変更"); return; }
-    if (requestedViewingDatesFromMessages(msgs.map((m) => ({ sender: m.sender, text: m.text }))).length > 0) { setSuggestedViewingMode("内覧日指定あり"); return; }
-    if (/キャンセル|予定.*合わな|都合.*悪|厳しい.*日程|日程.*厳しい/.test(latestTurn)) { setSuggestedViewingMode("日程変更"); return; }
-    if (/退去予定|退去日|退去後|退去済|退去月|月末退去/.test(allText)) { setSuggestedViewingMode("退去予定物件"); return; }
-    setSuggestedViewingMode("通常");
+    return runPickerSuggest((m) => setSuggestedViewingMode(suggestViewing(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showViewingPicker]);
 
   // 物件ピックアップした picker
   useEffect(() => {
     if (!showPropertySendPicker) { setSuggestedPropertySendMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/代替|別の物件|空室なし|空きなし|募集終了/.test(allText)) { setSuggestedPropertySendMode("alternative"); return; }
-    if (/条件広げ|エリア広げ|家賃.*上げ|家賃.*上限|築年数.*広げ|条件.*変更|少し広げ/.test(allText)) { setSuggestedPropertySendMode("widen"); return; }
-    if (/新着|新しく出た|新しいお部屋|新規募集|新しい物件|さっき出た/.test(allText)) { setSuggestedPropertySendMode("new_arrival"); return; }
-    setSuggestedPropertySendMode("normal");
+    return runPickerSuggest((m) => setSuggestedPropertySendMode(suggestPropertySend(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showPropertySendPicker]);
 
   // 見積書 picker
   useEffect(() => {
     if (!showEstimatePicker) { setSuggestedEstimateMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/複数|2件|3件|両方|①.*②|複数の物件|まとめて/.test(allText)) { setSuggestedEstimateMode("multi"); return; }
-    setSuggestedEstimateMode("single");
+    return runPickerSuggest((m) => setSuggestedEstimateMode(suggestEstimate(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showEstimatePicker]);
 
-  // 申込へ！ picker
+  // 申込へ！ picker（「お願いします」だけでは confirm にしない）
   useEffect(() => {
     if (!showApplicationPicker) { setSuggestedAppMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const customerMsgs = msgs.filter((m) => m.sender === "customer");
-    const customerText = customerMsgs.map((m) => m.text || "").join(" ");
-    if (/申込します|申し込みます|申込みます|お申込みします|決めます|決めました|申し込みたい|お願いします/.test(customerText)) { setSuggestedAppMode("confirm"); return; }
-    setSuggestedAppMode("push");
+    return runPickerSuggest((m) => setSuggestedAppMode(suggestApplication(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showApplicationPicker]);
 
   // 確認した（条件・交渉）親picker
   useEffect(() => {
     if (!showKoshoParentPicker) { setSuggestedKoshoMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/オーナー|大家/.test(allText)) { setSuggestedKoshoMode("owner"); return; }
-    if (/代表/.test(allText)) { setSuggestedKoshoMode("daihyo"); return; }
-    setSuggestedKoshoMode("mgmt");
+    return runPickerSuggest((m) => setSuggestedKoshoMode(suggestKoshoParent(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showKoshoParentPicker]);
 
   // 管理会社に確認した picker
   useEffect(() => {
     if (!showPropertyCheckPicker) { setSuggestedPropertyCheckMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/初期費用|礼金|敷金|仲介|費用/.test(allText)) { setSuggestedPropertyCheckMode("mgmt_initial_cost"); return; }
-    if (/入居日|入居可能|いつから|入居時期/.test(allText)) { setSuggestedPropertyCheckMode("mgmt_move_in"); return; }
-    if (/駐車場|パーキング|駐輪/.test(allText)) { setSuggestedPropertyCheckMode("mgmt_parking"); return; }
-    if (/ペット|飼育|犬|猫/.test(allText)) { setSuggestedPropertyCheckMode("mgmt_pet"); return; }
-    if (/退去予定|退去日|退去月|いつ退去|退去/.test(allText)) { setSuggestedPropertyCheckMode("vacate_date"); return; }
-    setSuggestedPropertyCheckMode(null);
+    return runPickerSuggest((m) => setSuggestedPropertyCheckMode(suggestMgmtCheck(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showPropertyCheckPicker]);
 
   // 代表に確認した picker
   useEffect(() => {
     if (!showDaihyoCheckPicker) { setSuggestedDaihyoCostMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/初期費用|礼金|敷金|仲介|費用/.test(allText)) { setSuggestedDaihyoCostMode("initial_cost"); return; }
-    setSuggestedDaihyoCostMode("other");
+    return runPickerSuggest((m) => setSuggestedDaihyoCostMode(suggestCostOrOther(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showDaihyoCheckPicker]);
 
   // オーナーに確認した picker
   useEffect(() => {
     if (!showOwnerCheckPicker) { setSuggestedOwnerCostMode(null); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/初期費用|礼金|敷金|仲介|費用/.test(allText)) { setSuggestedOwnerCostMode("initial_cost"); return; }
-    setSuggestedOwnerCostMode("other");
+    return runPickerSuggest((m) => setSuggestedOwnerCostMode(suggestCostOrOther(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showOwnerCheckPicker]);
 
-  // 挨拶（内覧前後）picker - Step1の前後判定
+  // 挨拶（内覧前後）picker - Step1の前後判定（2026-09-16 YUYA 事例: ブレインの rule:viewing_day_ack は内覧後）
   useEffect(() => {
     if (!showGreetingViewingPicker) { setSuggestedGreetingMode(null); return; }
-    // 2026-09-16 竹内（YUYA 事例）: ブレインが「本日の内覧の送り出し済み・お客様のお礼だけ」で挨拶をセットした時は
-    //   次の一手が内覧後の挨拶（返信はしない）→ おすすめを「内覧後」にする
-    if (selectedConversation.suggestedAixMeta?.decision_source === "rule:viewing_day_ack") { setSuggestedGreetingMode("after"); return; }
-    const msgs = (selectedConversation.messages ?? []).slice(-20);
-    const allText = msgs.map((m) => m.text || "").join(" ");
-    if (/ありがとうございました|いかがでしたか|お申込|申込.*ご検討|内覧.*終わ|終わりました|いかがでしょう.*内覧/.test(allText)) { setSuggestedGreetingMode("after"); return; }
-    setSuggestedGreetingMode("before");
+    return runPickerSuggest((m) => setSuggestedGreetingMode(suggestGreeting(m).key));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showGreetingViewingPicker]);
 
@@ -4189,11 +4205,11 @@ export default function Home() {
   const isApplyFormDetected = useMemo(() => {
     const ns = STATUS_ALIAS[selectedConversation.status] ?? selectedConversation.status;
     if (ns === "applying" || ns === "closed_won") return false;
-    const recentCustomerText = selectedConversation.messages
+    // 2026-12-10（KB 944f1baa・effba46a）: 送り返した物件の資料の書き起こし（[画像] 【物件の資料】）はつながない（保証会社名・法人契約対象で法人のフォームと誤検知した）
+    const recentCustomerText = applyFormJoinText(selectedConversation.messages
       .filter((m) => m.sender === "customer")
       .slice(-10)
-      .map((m) => m.text ?? "")
-      .join("\n");
+      .map((m) => m.text ?? ""));
     return isApplicationFormMessage(recentCustomerText).detected;
   }, [selectedConversation]);
 
@@ -4686,7 +4702,7 @@ export default function Home() {
           customerConditions: enhanceConditions,
           customerSummary: linkedCustomerForEnhance?.ai_summary ?? undefined,
           customerName: preferredCustomerName,
-          recentMessages: msgs.slice(-25).map((m) => ({ sender: m.sender, text: m.text || "", imageUrl: m.imageUrl || undefined })),
+          recentMessages: msgs.slice(-25).map((m) => ({ sender: m.sender, text: m.text || "", imageUrl: m.imageUrl || undefined, createdAt: m.rawCreatedAt || undefined })),
           activeTasks: activeTaskTypes.length > 0 ? activeTaskTypes : undefined,
         }),
       });
@@ -7083,7 +7099,7 @@ export default function Home() {
   // 次アクション提案バナー経由でAIXを開く（paramsからaixInit系stateを初期化してから開く）
   const openAixWithParams = (type: AixActionType, params?: NextActionParams) => {
     // 2026-10-06 ⑫: 設備・管理会社について・代理契約・募集状況（管理会社）も選んだ状態で開く（旧は8種類だけで、設備の確認の約束が素の画面で開いた）
-    const CP_OK = ["available", "interior_photo", "vacate_date", "mgmt_move_in", "mgmt_initial_cost", "mgmt_proxy", "mgmt_two_person", "mgmt_occupant", "mgmt_room_hold", "mgmt_floor_color", "mgmt_lifeline", "mgmt_guarantor", "mgmt_company", "mgmt_parking", "mgmt_pet", "mgmt_equipment", "mgmt_availability", "nearby_parking", "owner_other", "mgmt_screening", "mgmt_application_status", "mgmt_contract_terms", "mgmt_rent_negotiation", "mgmt_surroundings", "room_vacancies"] as const;
+    const CP_OK = ["available", "interior_photo", "vacate_date", "mgmt_move_in", "mgmt_initial_cost", "mgmt_proxy", "mgmt_two_person", "mgmt_occupant", "mgmt_room_hold", "mgmt_floor_color", "mgmt_lifeline", "mgmt_guarantor", "mgmt_company", "mgmt_parking", "mgmt_pet", "mgmt_equipment", "mgmt_availability", "nearby_parking", "owner_other", "mgmt_screening", "mgmt_application_status", "mgmt_contract_terms", "mgmt_rent_negotiation", "mgmt_surroundings", "room_vacancies", "sent_equipment"] as const;
     if (params?.check_pattern && (CP_OK as readonly string[]).includes(params.check_pattern)) {
       setAixInitCheckPattern(params.check_pattern as (typeof CP_OK)[number]);
     }
@@ -7139,6 +7155,21 @@ export default function Home() {
     // 2026-09-24 反証: 別の会話に移ったら handoff を捨てる（別のお客様で送った AIX の画像を売上サポの物件に結ばない）
     if (h && h.done && selectedConversation?.id !== h.conv) { pickupHandoffRef.current = null; return; }
     if (!h || h.done || selectedConversation?.id !== h.conv) return;
+    runPickupHandoff(h);
+  }, [selectedConversation?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 2026-12-08 竹内さん「新着物件のカードから送る」: カードの送るボタン → 売上サポの handoff と同じ流れ（物件の資料を入れて AIX の送る画面を開く・
+  //   送った後の送った印も同じ）。新しい送り方は作らない。送るのは必ずスタッフ（開くだけ）
+  const startCardHandoff = (action: CardSendAction, batchKey: string) => {
+    const conv = selectedConversation?.id;
+    if (!conv || action.ids.length === 0) return;
+    const h = { conv, ids: action.ids.join(","), batch: batchKey, aix: action.aix as PickupAixType, acct: null, done: false };
+    pickupHandoffRef.current = h;
+    runPickupHandoff(h);
+  };
+  const nacTalkSend = { ...nacTalk, onSend: startCardHandoff };
+
+  function runPickupHandoff(h: NonNullable<typeof pickupHandoffRef.current>) {
     h.done = true;
     // 2026-10-20 竹内さん（P1 f9d261d4・アカウントの取り違え）: AIX ツールが決めた会話のアカウントと開いた会話のアカウントが違えば、AIX をセットしない
     {
@@ -7207,7 +7238,7 @@ export default function Home() {
         try { window.history.replaceState(null, "", `/?conv=${encodeURIComponent(h.conv)}`); } catch { /* 無視 */ }
       }
     })();
-  }, [selectedConversation?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
   // 2026-10-01 竹内「見積書きかれたら…見積書のツールのところに連携」: 見積書作成（/estimate?conv=…）で作った見積書の画像を持って戻る
   //   /?conv=<会話>&est_img=<Blob の URL>&est_aix=estimate_sheet|property_recommendation → 会話が開いたら AIX にセットして開く（送るのはスタッフ）
@@ -7242,6 +7273,23 @@ export default function Home() {
         try { window.history.replaceState(null, "", `/?conv=${encodeURIComponent(r.conv)}`); } catch { /* 無視 */ }
       }
     })();
+  }, [selectedConversation?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 2026-12-16 作業員W4（竹内さん「AIX物件確認したまでおこなう」KB ad4efacc 案1）: AIX ツールのトークで持ち込み物件の印を押した
+  //   /?conv=<会話>&open_aix=property_check_result → 会話が開いたら AIX【物件確認した】を開く（物件名は AIX の側が持ち込みの台帳から入れる・送るのはスタッフ）
+  const openAixLinkRef = useRef<{ conv: string; aix: OpenAixType; done: boolean } | null>(null);
+  useEffect(() => {
+    try {
+      const r = parseOpenAixLink(window.location.search);
+      if (r) openAixLinkRef.current = { ...r, done: false };
+    } catch { /* 無視 */ }
+  }, []);
+  useEffect(() => {
+    const r = openAixLinkRef.current;
+    if (!r || r.done || selectedConversation?.id !== r.conv) return;
+    r.done = true;
+    setShowAixMenu(false); setAixInspectLabel(null); setActiveAixFlow(r.aix); void openAixDirect(r.aix);
+    try { window.history.replaceState(null, "", `/?conv=${encodeURIComponent(r.conv)}`); } catch { /* 無視 */ }
   }, [selectedConversation?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 物件オススメ専用ピッカー（新規/追客/新着1件を選択してからAIXを開く）
@@ -8361,6 +8409,7 @@ export default function Home() {
             conversationId={selectedConversation.id}
             refreshKey={`${selectedConversation.messages[selectedConversation.messages.length - 1]?.id ?? ""}:${selectedConversation.status}`}
             authHeader={INTERNAL_AUTH_HEADER}
+            onState={(cid, st) => setStateViewing({ conv: cid, v: st?.upcomingViewing ?? null })}
           />
 
           {/* 2026-10-08 竹内さんの決定②④: 申込から30日たった案件の結果の確認（成約した／審査落ち・切り替え／キャンセル／まだ手続き中）と、
@@ -8990,7 +9039,7 @@ export default function Home() {
                     ? new Date(message.rawCreatedAt).toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric" })
                     : "";
                   // 新着物件カード（スタッフだけ）を時系列の位置に・日付の区切り込みで先に入れる（2026-09-27）
-                  const nac = newArrivalElems(nacTalk, idx > 0 ? displayMessages[idx - 1].rawCreatedAt : null, message.rawCreatedAt, lastDate, `nac-${idx}`);
+                  const nac = newArrivalElems(nacTalkSend, idx > 0 ? displayMessages[idx - 1].rawCreatedAt : null, message.rawCreatedAt, lastDate, `nac-${idx}`);
                   lastDate = nac.lastDate;
                   const showDate = msgDate && msgDate !== lastDate;
                   if (showDate) lastDate = msgDate;
@@ -9207,7 +9256,7 @@ export default function Home() {
                       </div>
                     </div>
                   );
-                  if (idx === displayMessages.length - 1) elems.push(...newArrivalElems(nacTalk, message.rawCreatedAt, null, lastDate, "nac-tail").elems);
+                  if (idx === displayMessages.length - 1) elems.push(...newArrivalElems(nacTalkSend, message.rawCreatedAt, null, lastDate, "nac-tail").elems);
                   return elems;
                 });
               })()}
@@ -9679,13 +9728,16 @@ export default function Home() {
               </button>
               )}
 
+              {/* 2026-12-10 昼 竹内さんの決定「電話の内容を入れるは電話完了した後に画面に表示・むきだしにしない」: 並びの「📞 電話の内容を入れる」は外した。
+                  入口は AIX【電話する→電話終了後】（AixModal の phone_followup）だけ＝何を確かめたか／どの部屋／結果と、確認の札の初めの値はそちら */}
+
               {/* ✅ 確認したショートカットボタン（AIXフロー中・確認誘導なし時は非表示） */}
               {!activeAixFlow && guideToCheckResult && (
                 <button
                   onClick={() => {
                     setShowAixMenu(false); setAixInspectLabel(null); setActiveAixFlow("property_check_result");
                     // 条件側はブレインのピッカーを開く（代表・オーナー・その他の時は AIX メニューの「確認した（条件・交渉）」から）
-                    const CP_OK = ["vacate_date", "mgmt_move_in", "mgmt_initial_cost", "mgmt_proxy", "mgmt_two_person", "mgmt_occupant", "mgmt_room_hold", "mgmt_floor_color", "mgmt_lifeline", "mgmt_guarantor", "mgmt_company", "mgmt_parking", "mgmt_pet", "mgmt_equipment", "mgmt_availability", "nearby_parking", "owner_other", "mgmt_screening", "mgmt_application_status", "mgmt_contract_terms", "mgmt_rent_negotiation", "mgmt_surroundings", "room_vacancies"] as const;
+                    const CP_OK = ["vacate_date", "mgmt_move_in", "mgmt_initial_cost", "mgmt_proxy", "mgmt_two_person", "mgmt_occupant", "mgmt_room_hold", "mgmt_floor_color", "mgmt_lifeline", "mgmt_guarantor", "mgmt_company", "mgmt_parking", "mgmt_pet", "mgmt_equipment", "mgmt_availability", "nearby_parking", "owner_other", "mgmt_screening", "mgmt_application_status", "mgmt_contract_terms", "mgmt_rent_negotiation", "mgmt_surroundings", "room_vacancies", "sent_equipment"] as const;
                     if (guideCheckPattern && (CP_OK as readonly string[]).includes(guideCheckPattern)) setAixInitCheckPattern(guideCheckPattern as (typeof CP_OK)[number]);
                     openAixDirect("property_check_result");
                   }}
@@ -9706,7 +9758,7 @@ export default function Home() {
                         if (!selectedConversation?.id) return;
                         setGenerating(true);
                         try {
-                          const recentMsgs = (selectedConversation.messages || []).slice(-10).map((m) => ({ sender: m.sender, text: m.text || "" }));
+                          const recentMsgs = (selectedConversation.messages || []).slice(-10).map((m) => ({ sender: m.sender, text: m.text || "", createdAt: m.rawCreatedAt || undefined }));
                           const res = await fetch("/api/polish-draft", {
                             method: "POST",
                             headers: { "Content-Type": "application/json" },
@@ -10273,7 +10325,7 @@ export default function Home() {
                     setActiveAixFlow(brainAction);
                     // 2026-09-12 段1: ブレインが決めた check_pattern（mgmt_move_in 等）をそのままモーダルに渡す（判定し直さない）
                     const brainCp = (brainMeta as { check_pattern?: string | null }).check_pattern ?? null;
-                    const BRAIN_CP_OK = ["available", "interior_photo", "vacate_date", "mgmt_move_in", "mgmt_initial_cost", "mgmt_proxy", "mgmt_two_person", "mgmt_occupant", "mgmt_lifeline", "mgmt_guarantor", "mgmt_company", "mgmt_parking", "mgmt_pet", "mgmt_equipment", "mgmt_availability", "nearby_parking", "owner_other", "mgmt_screening", "mgmt_application_status", "mgmt_contract_terms", "mgmt_rent_negotiation", "mgmt_surroundings", "room_vacancies"] as const;
+                    const BRAIN_CP_OK = ["available", "interior_photo", "vacate_date", "mgmt_move_in", "mgmt_initial_cost", "mgmt_proxy", "mgmt_two_person", "mgmt_occupant", "mgmt_lifeline", "mgmt_guarantor", "mgmt_company", "mgmt_parking", "mgmt_pet", "mgmt_equipment", "mgmt_availability", "nearby_parking", "owner_other", "mgmt_screening", "mgmt_application_status", "mgmt_contract_terms", "mgmt_rent_negotiation", "mgmt_surroundings", "room_vacancies", "sent_equipment"] as const;
                     if (brainAction === "property_check_result" && brainCp && (BRAIN_CP_OK as readonly string[]).includes(brainCp)) {
                       setAixInitCheckPattern(brainCp as (typeof BRAIN_CP_OK)[number]);
                     }
@@ -10973,6 +11025,16 @@ export default function Home() {
               </details>
             )}
 
+            {/* 2026-12-11 作業員D（竹内さん「交渉の結果とかはAIXから送る部分なぜAIXで送るようになっていないのか 管理会社確認したから」・提案 86f45e86）:
+                確認の約束が開いている間の「確かめたらこちら」／返信の欄に結果を打ち始めた時の「AIX で送る」（CHECK_RESULT_AIX_OFFER・STAFF_RESULT_TYPED_NUDGE・既定 off） */}
+            <CheckResultAixOffer conversationId={selectedConversation.id} messages={selectedConversation.messages || []} replyDraft={replyDraft} draftIsAi={draftIsAi}
+              onOpen={(cp) => {
+                setShowAixMenu(false);
+                setAixInspectLabel(null);
+                if (cp) setAixInitCheckPattern(cp as NonNullable<typeof aixInitCheckPattern>);
+                setActiveAixFlow("property_check_result" as AixActionType);
+                openAixDirect("property_check_result" as AixActionType);
+              }} />
             {/* テキスト入力 */}
             <div className={`flex items-center gap-2 rounded-[24px] px-4 py-2 transition-all ${inputFocused ? "rounded-[16px]" : ""} ${draftIsAi && replyDraft ? "bg-[#e8f4ff] border border-blue-200" : "bg-[#f0f2f5]"}`}>
               <div className="flex flex-1 flex-col gap-0.5 min-w-0">
@@ -12127,7 +12189,12 @@ export default function Home() {
             // テンプレート選択ログ（phase=select）を記録。送信時に修正有無を追記
             // CRIT-01修正: 先に PENDING 状態をセットして race condition を防ぐ
             // (fetch の .then() より executeSend が先に動くと null のまま phase=sent が消滅する問題)
-            if (templateId) {
+            // 2026-12-10 作業員D（竹内さん KB 1eba4f39・申込②のニュアンス）: 10/01 から【AIX】カテゴリの例のテンプレートは折りたたみ・✨の生成が主になったが、
+            //   ✨の「この文を使う」は templateId を渡さない（TemplateModal の onSelect(…, undefined, true)）ので、この記録が 10/08 から実質止まり、
+            //   テンプレート最適化の手本（template-optimize-examples-server）と週の学習に竹内さんの実送信が1件も届かなくなった。
+            //   ✨で入れた【AIX】の文も template_id なし（＝✨の印）で記録する。template_id を見る集計は null を外す（記録だけ・判断と文は変えない）
+            const aiGenPick = !templateId && !!category?.includes("AIX") && !!label?.startsWith("【AI生成】");
+            if (templateId || aiGenPick) {
               // CHAIN-2: チェーンセッションを取得（AIX未経由の連続テンプレ送信もここで自動発行して束ねる）
               const chainSession = getOrCreateAixSession(selectedConversation.id);
               templateSelectionMetaRef.current = {
@@ -12136,7 +12203,7 @@ export default function Home() {
                 wasAdapted: wasAdapted ?? false,
                 conversationStatus: selectedConversation.status ?? "unknown",
                 convId: selectedConversation.id,
-                templateId,
+                templateId: templateId ?? "",
               };
               fetch("/api/learn-template-selection", {
                 method: "POST",
@@ -12145,7 +12212,7 @@ export default function Home() {
                   phase: "select",
                   conversation_id: selectedConversation.id,
                   conversation_status: selectedConversation.status ?? "unknown",
-                  template_id: templateId,
+                  template_id: templateId ?? null,
                   template_category: category ?? null,
                   recommended_rank: recommendedRank ?? null,
                   was_recommended: (recommendedRank ?? null) !== null,
@@ -12337,7 +12404,10 @@ export default function Home() {
           brainPropertyPick={brainPickFromMetas(
             selectedConversation.suggestedAixMeta as { current_property?: unknown; analyzed_msg_ts?: unknown } | null,
             suggestedAix as { current_property?: unknown; analyzed_msg_ts?: unknown } | null,
+            // 2026-12-10 作業員D: last_brain_meta（返信を勧めた番も・NEXT_PUBLIC_AIX_TARGET_PROPERTY=on の時だけ読む）。新しい方を採る
+            aixBrainMeta?.conv === selectedConversation.id ? aixBrainMeta.meta : null,
           )}
+          viewingRecord={stateViewing?.conv === selectedConversation.id ? stateViewing.v : null}
           templateId={pendingTemplateSource?.id ?? undefined}
           onClose={() => {
             setAixModalType(null);
@@ -12392,7 +12462,7 @@ export default function Home() {
           }}
           onSendCallButton={sendCallButton}
           onDelayedSend={handleDelayedSend}
-          onAfterSend={(meta?: { suggest2ndHand?: boolean; suggestViewingTemplate?: boolean; suggestViewing?: boolean; scheduled?: boolean; suggestInitialCostTemplate?: boolean; suggestAlternativeSend?: boolean; suggestPropertySend?: boolean; suggestApplicationPush?: boolean; suggestApplicationPushVacating?: boolean; checkPattern?: string; appSubMode?: string; sendMode?: string; wasEdited?: boolean; suggestTemplateCategory?: string; conversationMatch?: boolean; propertyNames?: string[]; propStatuses?: string[]; estimateSent?: boolean; propCostNotes?: string[]; sendKeyword?: string; meetingPropertyName?: string; meetingPropertyAddress?: string; meetingDate?: string; meetingTime?: string; guarantorProperties?: Array<{ name: string; company: string; type: string }>; parallelScreening?: boolean; pickerChoices?: Record<string, unknown>; prefill?: Record<string, unknown> | null; sentPropertyCount?: number; noSecondMessage?: boolean }) => {
+          onAfterSend={(meta?: { suggestMgmtEquipment?: string[]; suggest2ndHand?: boolean; suggestViewingTemplate?: boolean; suggestViewing?: boolean; scheduled?: boolean; suggestInitialCostTemplate?: boolean; suggestAlternativeSend?: boolean; suggestPropertySend?: boolean; suggestApplicationPush?: boolean; suggestApplicationPushVacating?: boolean; checkPattern?: string; appSubMode?: string; sendMode?: string; wasEdited?: boolean; suggestTemplateCategory?: string; conversationMatch?: boolean; propertyNames?: string[]; propStatuses?: string[]; estimateSent?: boolean; propCostNotes?: string[]; sendKeyword?: string; meetingPropertyName?: string; meetingPropertyAddress?: string; meetingDate?: string; meetingTime?: string; guarantorProperties?: Array<{ name: string; company: string; type: string }>; parallelScreening?: boolean; pickerChoices?: Record<string, unknown>; prefill?: Record<string, unknown> | null; sentPropertyCount?: number; noSecondMessage?: boolean }) => {
             // 2026-09-24: 売上サポから来た AIX【物件ピックアップした】を送り終えたら、ピックアップの行に「送った」印を付ける（LINE には何も送らない）
             let _sentPickupNames: string[] | null = null;
             {
@@ -12604,6 +12674,10 @@ export default function Home() {
               if (meta?.suggestApplicationPushVacating) {
                 // 退去予定（空室あり・申込あり）→ 内覧より先に申込で抑える提案
                 setNextActionMap((prev) => ({ ...prev, [selectedConversation.id]: { action: "application_push", reason: "退去予定物件：申込で先に抑えることをご提案", source: "trigger_rule" } }));
+              } else if (meta?.suggestMgmtEquipment && meta.suggestMgmtEquipment.length) {
+                // 2026-12-08 作業員L2（竹内さんの答え① 12/08 夜）: 物件について→設備について で「資料に無い」を選んだ物件は文に入れず、
+                //   管理会社に確かめて AIX【確認した→管理会社に確認した→設備について】（mgmt_equipment）で送る → 次の一手のバナーにセット
+                setNextActionMap((prev) => ({ ...prev, [selectedConversation.id]: { action: "property_check_result", reason: `資料に設備の記載が無い物件（${meta.suggestMgmtEquipment!.join("・")}）は、管理会社に確かめて 確認した→設備について で送ってください`, source: "trigger_rule", params: { check_pattern: "mgmt_equipment" } } }));
               } else if (meta?.suggestViewing) {
                 setNextActionMap((prev) => ({ ...prev, [selectedConversation.id]: { action: "viewing_invite", reason: "物件が空室でした", source: "trigger_rule" } }));
               } else if (meta?.suggestAlternativeSend) {
@@ -15444,7 +15518,7 @@ export default function Home() {
                     <path d="M30 39l4 4 9-9.5" stroke="#2E7D32" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
                   </>
                 },
-              ] as Array<{ key: "mgmt_availability" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "property_contracted"; label: string; desc: string; hint: string; icon: ReactNode }>).map(({ key, label, desc, hint, icon }) => {
+              ] as Array<{ key: "mgmt_availability" | "vacate_date" | "mgmt_move_in" | "mgmt_initial_cost" | "mgmt_proxy" | "mgmt_two_person" | "mgmt_occupant" | "mgmt_room_hold" | "mgmt_floor_color" | "mgmt_lifeline" | "mgmt_guarantor" | "mgmt_company" | "mgmt_parking" | "mgmt_pet" | "mgmt_equipment" | "mgmt_screening" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings" | "property_contracted"; label: string; desc: string; hint: string; icon: ReactNode }>).filter(({ key }) => mgmtMenuVisible(key, aixPickerMove1219On())).map(({ key, label, desc, hint, icon }) => { /* 2026-12-19 作業員W1（竹内さんの決め 8ede0717・AIX_PICKER_MOVE_1219 既定 off）: 募集状況について を外す */
                 const isSuggested = suggestedPropertyCheckMode === key;
                 return (
                 <button
@@ -15668,7 +15742,7 @@ export default function Home() {
                   color: "#2E7D32",
                   icon: <><path d="M24 38l3.5-8.5A4 4 0 0131.2 27h9.6a4 4 0 013.7 2.5L48 38" stroke="#2E7D32" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/><rect x="21" y="38" width="30" height="9" rx="2.5" stroke="#2E7D32" strokeWidth="1.8"/><circle cx="28" cy="47" r="3.5" fill="#E8F5E9" stroke="#2E7D32" strokeWidth="1.8"/><circle cx="44" cy="47" r="3.5" fill="#E8F5E9" stroke="#2E7D32" strokeWidth="1.8"/></>
                 },
-              ]).map(({ key, label, desc, color, icon }) => {
+              ]).filter(({ key }) => koshoWhoVisible(key, aixPickerMove1219On())).map(({ key, label, desc, color, icon }) => { /* 2026-12-19 作業員W1（竹内さんの決め 187445ce・AIX_PICKER_MOVE_1219 既定 off）: 近隣の月極駐車場 は 物件について へ移す */
                 const isSuggested = suggestedKoshoMode === key;
                 return (
                 <button
@@ -16350,7 +16424,7 @@ export default function Home() {
                   { color: "#2196F3", label: "1件特にオススメする", actionType: "property_recommendation", sub: "おすすめ物件をAIが提案", action: () => { openPropertyRecommendationPicker("withImage"); } },
                   { color: "#4CAF50", label: "物件確認した（募集状況）", actionType: "property_check_result", sub: "確認結果を6パターンでAIが報告文を生成", action: () => { setShowAixMenu(false); setAixInspectLabel(null); setActiveAixFlow("property_check_result"); openAixDirect("property_check_result"); } },
                   // 2026-10-20 竹内さん（P1 398b9781）新しいボタン「物件について」→ 募集号室について（建物の募集中の号室・間取り・家賃を一覧で返す・AI なし）
-                  { color: "#6D4C41", label: "物件について", actionType: "property_info", sub: "募集号室について: 募集一覧で見た号室・間取り・家賃をそのまま一覧で送る", action: () => { setShowAixMenu(false); setAixInspectLabel(null); setActiveAixFlow("property_check_result"); setAixInitCheckPattern("room_vacancies"); openAixDirect("property_check_result"); } },
+                  { color: "#6D4C41", label: "物件について", actionType: "property_info", sub: "募集号室について: 募集一覧で見た号室・間取り・家賃をそのまま一覧で送る／設備について: 送った物件から設備のある部屋を選んで答える", action: () => { setShowAixMenu(false); setAixInspectLabel(null); setActiveAixFlow("property_check_result"); setAixInitCheckPattern("room_vacancies"); openAixDirect("property_check_result"); } },
                   { color: "#FF9800", label: "見積書送る", actionType: "estimate_sheet", sub: "費用の見積書を作成", action: () => { openEstimateFlow(); } },
                   { color: "#2E7D32", label: "初期費用を説明", actionType: "cost_explain", sub: "安さを不審に思われた時に仕組み＋貸主からの報酬・還元額を1通で説明", action: () => { setShowAixMenu(false); setAixInspectLabel(null); setActiveAixFlow("cost_explain"); openAixDirect("cost_explain"); } },
                   { color: "#558B2F", label: "初期費用について", actionType: "cost_breakdown", sub: "御見積書の画像を貼り付け→会話を合わせるで初期費用の中身（含まれる項目・家賃だけで入居できるか）を説明", action: () => { setShowAixMenu(false); setAixInspectLabel(null); setActiveAixFlow("cost_breakdown"); openAixDirect("cost_breakdown"); } },

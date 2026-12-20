@@ -10,6 +10,7 @@
 //   押さえ方は同じやり方で 17/53（いつも「結論から＋言葉を拾う」26/53）＝文から決まった語で読むと弱い→表に入れない（押さえ方は作業員23 の型づくりと判断の側で）
 // ■ 表のデータは compose-phrase-catalog-data.ts（scripts/build-phrase-catalog.ts が作る・本文なし・割合と札だけ）
 
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）
 import { PHRASE_CATALOG_BUILT } from "./compose-phrase-catalog-data";
 // 2026-11-15 作業員I: 表は版を選んで読む（COMPOSE_PHRASE_CATALOG_V2=on で竹内さんの LINE から作った2版・既定 off＝1版のまま）
 import { phraseTables } from "./compose-phrase-catalog-tables";
@@ -18,7 +19,7 @@ import type { TrustMethod } from "./takeuchi-seven-read";
 
 type Env = Record<string, string | undefined>;
 export function composePhraseCatalogOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.COMPOSE_PHRASE_CATALOG ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("COMPOSE_PHRASE_CATALOG", env);
 }
 
 /** 竹内さんの文から信頼の作り方を決まった語で読む（1通の全部の文から） */

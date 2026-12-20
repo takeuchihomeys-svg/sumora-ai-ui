@@ -1,0 +1,88 @@
+// 2026-12-12 作業員R3: 網に通す前に取り除く決まった文の足し分（SCREENING_STATIC_TEXTS_EXTRA・既定 off）。
+//   ①足した文は今のコードの文と一字一句同じ（コードの文が変わったら落ちる＝静かに効かなくなるのを止める）
+//   ②on で外れて網に当たらない・off は今まで通り当たる ③お客様の本当の事情は on でも当たる ④一字でも違えば外れない
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { screeningSensitiveSignal } from "../screening-sensitive";
+import { SCREENING_STATIC_TEXTS_EXTRA, stripScreeningStaticExtra } from "../screening-static-texts-extra";
+import { stripScreeningStaticTexts } from "../screening-static-texts";
+import { buildPhaseProhibitionNote } from "../line-reply-prompts";
+import { GUIDE_WHY } from "../check-order-guide";
+import { ANSWER_SOURCE_FORM } from "../compose-value-slots";
+
+let n = 0;
+const ok = (c: boolean, m: string) => { assert.ok(c, m); n++; };
+const src = (f: string) => readFileSync(join(__dirname, "..", f), "utf8");
+
+// 2026-12-15 作業員W4: 手で書いた7本＋本質の帯の出所の札（answer-source の7種類＋スタッフだけの3つ＝10本）
+ok(SCREENING_STATIC_TEXTS_EXTRA.length === 18, `18本（${SCREENING_STATIC_TEXTS_EXTRA.length}）`);
+ok(SCREENING_STATIC_TEXTS_EXTRA.slice(7, 17).every((x) => x.startsWith("［出所: ") && x.endsWith("・")), "8本目から出所の札");
+const [t2Missing, t8Why, allowNote, k1Line, deskCard, screeningPickerLabels, screeningTitle] = SCREENING_STATIC_TEXTS_EXTRA;
+
+// ① 出どころの文と同じ
+ok(src("check-order.ts").includes(`missing: ["${t2Missing}"]`), "check-order T2 の missing と同じ");
+ok(GUIDE_WHY.T8_cost.why === t8Why, "check-order-guide T8 の why と同じ");
+for (const ph of ["proposing", "viewing"]) ok(buildPhaseProhibitionNote(ph).includes(allowNote), `${ph} の禁止の注記に入っている`);
+ok(src("line-reply-prompts.ts").includes(`（${allowNote}）`) || src("line-reply-prompts.ts").includes(`"${allowNote}"`), "allowNote は line-reply-prompts の文");
+ok(src("line-reply-prompts.ts").includes(`→ ${k1Line}`), "パターンK1 の1行と同じ");
+ok(deskCard.includes("72b25e63") === false && deskCard.startsWith("竹内さんの決定: 名義貸し"), "札の文（KB 72b25e63 の題の頭）");
+// 2026-12-15 作業員W2: 札（mgmt_screening）の入力欄の行＝aix-pickers の screening_topic の選択肢の名前（保証人について の次が 外国籍について）
+ok(/label: "保証人について", when: "" \},\s*\{ value: "nationality", label: "外国籍について"/.test(src("aix-pickers.ts")) && screeningPickerLabels === "保証人について／外国籍について", "aix-pickers の screening_topic の選択肢の並びと同じ");
+// 題の行＝KB 2cefbfef の題の一節（DB の文・題を書き換えたら cron の DESK_CARD_SCREENING_WATCH と朝の1行が知らせる）
+ok(screeningTitle.startsWith("中に審査内容の選択肢") && screeningTitle.includes("外国籍"), "札の題の一節（KB 2cefbfef）");
+
+// ② off は今まで通り当たる・on で外れる（試験のログに出た行の形そのまま）
+const lines = [
+  `- 足りない情報（確かめる事）: ${t2Missing}。（型は場面と記録から）`,
+  `T8 費用を聞かれた番。なぜ: ${t8Why}。足りない情報（確かめる事）: 対象の物件が決まっているか`,
+  `・審査面・保証会社への自発的言及（挨拶テンプレと重複・物件未確定で保証会社は決まらない）（${allowNote}） → 削除（お客様が審査不安を口にした時のみ回答）`,
+  `→ ${k1Line}`,
+  `・申請の約束の後のお礼は AIX【確認した→初期費用について】／72b25e63 ${deskCard}進め方を打ち合わせる`,
+  `入力欄・確認事項: 誰に確認したか（確認した（条件・交渉））（管理会社に確認した／代表に確認した）／審査内容（AIX【審査について】）（審査の結果について／職業・収入について／名義について／${screeningPickerLabels}）／契約者の名義（ご本人／ご家族・パートナー）`,
+  `竹内さんの決定: 84519320 【決定】AIX【確認した→管理会社に確認した】に新しいピッカー『審査について（ご相談）』を作る — 名義・保証人の有無・職／2cefbfef 【決定】AIX に新しく【審査について】のボタンを作る — ${screeningTitle}を／a0c5ecf0 `,
+];
+for (const l of lines) {
+  ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, false)) !== null, `off は当たる: ${l.slice(0, 30)}`);
+  ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, true)) === null, `on で外れる: ${l.slice(0, 30)}`);
+}
+// 本番の口（stripScreeningStaticTexts）は既定 off＝今まで通り
+ok(screeningSensitiveSignal(stripScreeningStaticTexts(lines[0])) !== null, "既定 off の本番の口は変わらない");
+
+// ③ 同じ通にお客様の本当の事情があれば on でも当たる
+ok(screeningSensitiveSignal(stripScreeningStaticExtra(`${lines[0]}\nお客様: 去年出所しました`, true))?.category === "前科", "お客様の出所は当たる");
+ok(screeningSensitiveSignal(stripScreeningStaticExtra(`${lines[2]}\nお客様: カードの滞納があって不安です`, true))?.category === "借金・滞納・信用", "お客様の滞納は当たる");
+ok(screeningSensitiveSignal(stripScreeningStaticExtra(`${lines[3]}\nお客様: 夜職なのですが大丈夫ですか`, true)) !== null, "お客様の夜職は当たる");
+ok(screeningSensitiveSignal(stripScreeningStaticExtra(`${lines[4]}\nお客様: 彼氏の名義で借りたい`, true))?.category === "他人の名義", "お客様の名義は当たる");
+
+// ④ 一字でも違えば外れない
+ok(screeningSensitiveSignal(stripScreeningStaticExtra(t2Missing.replace("会話", "かいわ"), true)) !== null, "一字違いは残る");
+ok(screeningSensitiveSignal(stripScreeningStaticExtra(allowNote.slice(1), true)) !== null, "頭が欠けると残る");
+
+// ⑤ 確かめる順番の材料（check-order-guide の型ごとの「なぜ＋足りない情報」）は、12型とも on で網に当たらない（T2・T8 が「出所」で止めていた＝試験の null の主因）
+import { TYPE_INTENT } from "../check-order";
+for (const [id, g] of Object.entries(GUIDE_WHY)) {
+  const t = `【確かめる順番（材料・竹内さんの型「${g.label}」）】なぜ: ${g.why}${TYPE_INTENT[id]?.missing.length ? `。足りない情報（確かめる事）: ${TYPE_INTENT[id].missing.join("／")}` : ""}`;
+  ok(screeningSensitiveSignal(stripScreeningStaticExtra(t, true)) === null, `${id} は on で当たらない`);
+}
+ok(screeningSensitiveSignal(`なぜ: ${GUIDE_WHY.T2_question_fact.why}。足りない情報（確かめる事）: ${TYPE_INTENT.T2_question_fact.missing.join("／")}`) !== null, "T2 は off で当たる（今の止まり）");
+
+// 8字未満は置かない
+ok(SCREENING_STATIC_TEXTS_EXTRA.every((s) => s.length >= 8), "全部 8字以上");
+// 2026-12-15 作業員W4: 本質の帯の出所の札（turn-contract の srcOf の形そのまま）は on で外れ、お客様の「出所」は残る
+ok(src("turn-contract.ts").includes("［出所: ${answerSourceLabel(p.source)}・"), "turn-contract の srcOf の形と同じ");
+for (const l of ["→ 返信で答える：築年数を確認して伝える［出所: 資料の値・確認が要る］", "→ 約束する：管理会社に確認［出所: スタッフだけ（管理会社）・確認が要る］", "［出所: 会話で分かっている事・言い切れる］"]) {
+  ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, false)) !== null, `off は当たる: ${l.slice(-20)}`);
+  ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, true)) === null, `on で外れる: ${l.slice(-20)}`);
+}
+ok(screeningSensitiveSignal(stripScreeningStaticExtra("［出所: 資料の値・確認が要る］\nお客様: 去年出所しました", true))?.category === "前科", "お客様の出所は残る");
+// 2026-12-16 作業員W4: 書き手の値の札の「- 答えの書き方（出所 <kind>）: <form>」は7種類とも on で外れ、off は当たる・お客様の出所は残る
+ok(SCREENING_STATIC_TEXTS_EXTRA[17] === "答えの書き方（出所 ", "18本目は答えの書き方の頭");
+ok(src("compose-value-slots.ts").includes("`- 答えの書き方（出所 ${ANSWER_SOURCE_FORM[p.source].kind}）: "), "compose-value-slots の行の形と同じ");
+for (const [k, f] of Object.entries(ANSWER_SOURCE_FORM)) {
+  const l = `- 答えの書き方（出所 ${f.kind}）: ${f.form}`;
+  ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, false)) !== null, `off は当たる: ${k}`);
+  ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, true)) === null, `on で外れる: ${k}`);
+}
+ok(screeningSensitiveSignal(stripScreeningStaticExtra("- 答えの書き方（出所 K9 資料）: 資料の値\nお客様: 去年出所しました", true))?.category === "前科", "お客様の出所は残る（答えの書き方）");
+console.log(`screening-static-texts-extra ok ${n}`);

@@ -163,7 +163,7 @@ console.log("■ 擬似監査: 連続客A→外す→客B入れ の印順");
   ];
   const hasFill = stopEarly.some((s) => /fill_start|clear_then_fill_ok/.test(String(s.k)));
   assert(!hasFill, "早期停止サンプルは fill 無し（検出用）");
-  const j = judgeFlowSeriesProgress(steps);
+  const j = judgeFlowSeriesProgress(steps.map((s) => ({ k: s.k ?? undefined })));
   assert(j.reached.includes("before_clear"), "到達 before_clear: " + j.why);
   assert(j.reached.includes("after_clear"), "到達 after_clear");
   assert(j.ok || j.reached.includes("after_search"), "検索把握まで: " + j.why);

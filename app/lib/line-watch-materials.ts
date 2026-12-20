@@ -58,7 +58,7 @@ export function summarizeMaterialLog(obj: unknown): { source: WatchSource; key: 
   switch (o.tag) {
     case "brain:blocks": {
       const { chars, empty } = nonZero(o.chars);
-      return { source: "brain", key: "blocks", summary: { mode: short(o.mode, 30), layer: short(o.layer, 20), userTotal: typeof o.userTotal === "number" ? o.userTotal : null, chars, empty, customerStage: short(o.customerStage, 40), brainScene: short(o.brainScene, 40) } };
+      return { source: "brain", key: "blocks", summary: { mode: short(o.mode, 30), layer: short(o.layer, 20), userTotal: typeof o.userTotal === "number" ? o.userTotal : null, chars, empty, customerStage: short(o.customerStage, 40), brainScene: short(o.brainScene, 40), ...(typeof o.applyLevel === "string" ? { applyLevel: short(o.applyLevel, 8) } : {}) } }; // 2026-12-09 作業員D（#678・APPLY_READINESS_LEVEL_MARK の時だけ log に有る）: 申込の近さの段＝地図の分母
     }
     case "brain:rag": {
       if (o.error) return { source: "brain", key: "rag", summary: { err: short(o.error), timeout: isTimeoutError(String(o.error)) } };

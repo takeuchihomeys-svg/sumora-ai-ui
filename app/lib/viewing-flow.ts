@@ -99,8 +99,11 @@ export interface ViewingFlow {
 const DAY = 86_400_000;
 /** 候補を出した／希望を言った後、内覧の話が何も動かなければ「流れは続いていない」とする日数（打診→待ち合わせは 75% が 26時間以内・最長でも数日） */
 export const VIEWING_FLOW_STALE_DAYS = 7;
-export const viewingSameDayAddOnOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) =>
-  (env.VIEWING_SAME_DAY_ADD_ON ?? "").trim().toLowerCase() === "on";
+// 2026-12-10 作業員D（統括役の決め）: 段階の名簿で読む（本番で pct を入れられる）。画面からも読まれ得るので switch-stage を import せず globalThis.__switchStagedOn の口（口が無い所は今までと同じ env の =on だけ・既定 off）
+export const viewingSameDayAddOnOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean => {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("VIEWING_SAME_DAY_ADD_ON", env, { kind: "off" }) : (env.VIEWING_SAME_DAY_ADD_ON ?? "").trim().toLowerCase() === "on";
+};
 /** 当日の追加の内見（「ここも内見させて」「この物件も」「追加で」「もう1件」「ついでに」）。「彼氏も一緒に」「本日の内見12時15着」は追加の物件ではない */
 //   12/06 作業員C（台帳 #975・見張り 4411）: 「違うところも今日見に行けたりしますか」を拾う（違う／他の／別の＋ところ／とこ／所／お部屋／部屋／物件＋も）。
 //   直近90日のお客様の発言（内覧の語あり）に当てて、新しく当たるのは 4411 の1通だけ・誤当たり0（「その他物件について」「ほかの物件の」「他の物件ありますか」「違うとこ探そう」は「も」が無く当たらない）。

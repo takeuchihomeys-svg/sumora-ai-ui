@@ -42,8 +42,8 @@ function jstParts(d: Date | string | undefined): YMD {
 const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 const fmt = (p: YMD) => `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`;
 
-const NONE_RE = /未定|まだ(?:決|分|わか|検討)|決まって(?:い)?ない|決めていない|分からない|わからない|いつでも|次第|(?:物件|部屋|ところ|とこ)(?:が|を)?(?:あれば|見つかれば)|部屋があれば/;
-const ASAP_RE = /即入居|即日|^即$|即入|今すぐ|すぐ|最短|至急|急ぎ|早(?:く|め|い|ければ)|直近/;
+export const MOVE_IN_NONE_RE = /未定|まだ(?:決|分|わか|検討)|決まって(?:い)?ない|決めていない|分からない|わからない|いつでも|次第|(?:物件|部屋|ところ|とこ)(?:が|を)?(?:あれば|見つかれば)|部屋があれば/;
+export const MOVE_IN_ASAP_RE = /即入居|即日|^即$|即入|今すぐ|すぐ|最短|至急|急ぎ|早(?:く|め|い|ければ)|直近/;
 const VAGUE_RE = /[0-9]+\s*(?:ヶ|ヵ|カ|か|ケ|箇)\s*月|半年|[0-9]+\s*週間|春|夏|秋|冬/;
 
 /** 「今月半ば」「来月上旬」「月末」の日（part の語から） */
@@ -163,8 +163,8 @@ export function parseMoveInWant(raw: string | null | undefined, opts?: { registe
   }
 
   // 月の数字が無い
-  if (ASAP_RE.test(s)) return out("asap", fmt(today), "すぐ");
-  if (NONE_RE.test(s)) return out("none");
+  if (MOVE_IN_ASAP_RE.test(s)) return out("asap", fmt(today), "すぐ");
+  if (MOVE_IN_NONE_RE.test(s)) return out("none");
   if (VAGUE_RE.test(s)) return out("vague", null, s.slice(0, 12));
   return out("none");
 }

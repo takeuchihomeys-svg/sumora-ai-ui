@@ -10,6 +10,8 @@ import { createClient } from "@supabase/supabase-js";
 import { buildBatchEquipment } from "../app/lib/pickup-equipment";
 import { parseListingEquipment } from "../app/lib/listing-equipment";
 import { applyEquipmentMatch, reasonJa, type CustomerLike } from "../app/lib/property-brain";
+import { enterSwitchStage } from "../app/lib/switch-stage";
+import { useProdStages } from "./lib/prod-stages";
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
 const arg = (k: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? "").slice(k.length + 3);
@@ -37,6 +39,8 @@ async function petAudit() {
 }
 
 async function main() {
+  // 2026-12-10 作業員L2（統括役の頼み・#1080 の根）: 本番と同じ段（rollout_overrides）で読む。表が読めない・env と表が食い違う時は止める
+  enterSwitchStage((await useProdStages({ label: "backfill-pickup-equipment", strict: true })).ctx!);
   await petAudit();
   const { data, error } = await sb.from("property_pickups").select("id, batch_id, property_customer_id, rank, pdf_text, score, verdict, reason_codes, reasons_ja, equipment")
     .gte("id", ID_FROM).lte("id", ID_TO).order("id");

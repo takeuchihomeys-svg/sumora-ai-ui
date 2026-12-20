@@ -68,6 +68,28 @@ async function siteLineMaps(sb: SupabaseClient): Promise<SiteLineMaps> {
   return p;
 }
 
+/**
+ * 2026-12-08 夜 作業員D（AREA_SECOND_TIER）: 段ごとのエリア（tiers[].area）にもサイトごとの表記を付ける。駅の表は全部の段の駅を1回で読む。
+ *   読めない・時間切れは null（sites を付けない）
+ */
+export async function sitesForAreas(sb: SupabaseClient, areas: ReadonlyArray<{ stations: string[]; wards: string[] }>, env?: Env): Promise<TiersSites[] | null> {
+  try {
+    const cts = await import("./condition-tiers-server");
+    const tokens = [...new Set(areas.flatMap((a) => a.stations.flatMap(stationVariants)))];
+    const read = (async () => {
+      const [maps, rows] = await Promise.all([
+        siteLineMaps(sb),
+        (async () => tokens.length ? ((await sb.from("station_map").select("token, realpro_lines, itandi_lines").in("token", tokens).neq("source", "unknown")).data ?? []) as StationMapRow[] : [] as StationMapRow[])(),
+      ]);
+      return areas.map((a) => tiersSitesOf(a, rows, maps));
+    })();
+    return await cts.withCondTiersTimeout(read, null as TiersSites[] | null, "sitesForAreas", cts.COND_TIERS_TIMEOUT_MS, env);
+  } catch (e) {
+    console.warn("[condition-tiers-sites] 段ごとのエリアに付けられなかった:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
 /** 条件の段に sites を足して返す（スイッチ off・エリア無し・読めない時は元のまま）。API の出口で呼ぶ */
 export async function withTiersSites(sb: SupabaseClient, tiers: ConditionTiers | null, env?: Env): Promise<ConditionTiers | null> {
   if (!tiers?.area || !conditionTiersSitesOn(env)) return tiers;

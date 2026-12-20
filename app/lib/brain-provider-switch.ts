@@ -43,3 +43,46 @@ export function brainOpenaiForecastLine(i: {
   const line = `- ブレインを全部 OpenAI にした時の月の見込み: ブレイン $${brainMonthUsd.toFixed(2)}（1日 ${Math.round(i.brainCallsPerDay)}回×1回 $${perCall.toFixed(3)}）＋今の統括・最終チェック・学び等 $${i.otherOpenaiMonthUsd.toFixed(2)}＝$${totalUsd.toFixed(2)}／枠 $${i.allowanceUsd}（${fits ? "収まる" : "⚠ 越える"}・BRAIN_PROVIDER_OPENAI は既定 off）`;
   return { brainMonthUsd, totalUsd, fits, line };
 }
+
+// ── 2026-12-10 作業員F（竹内さん 12/10「ブレインのところちゃんとスイッチの機能はあるのか。アンソロピックのAPIつかったらスイッチできるように。特典で毎月おさえれるように」・統括役の頼み）──
+//   BRAIN_BUDGET_AUTO_OPENAI（段の口・既定 off）: Claude の区切り（毎月10日 JST〜・特典の入る日）の使用額が線（BRAIN_BUDGET_CLAUDE_LINE_USD・既定 190＝特典 $200 の手前）に
+//   届いたら、本番のブレイン（brain_fresh／brain_full）も OpenAI へ。BRAIN_PROVIDER_OPENAI（手で段を上げる）とは別の歯止め＝特典を使い切った後の行き先。
+//   ・場面を絞る: BRAIN_BUDGET_AUTO_SCENES（場面の名前の並び・空＝全部の場面）。影の比べ（PROVIDER_SHADOW）で質の良かった場面だけを入れる想定
+//   ・OpenAI の枠×0.95 で Claude に戻す・失敗は Claude に戻す・DeepSeek に回さない・自動返信の番は BRAIN_PROVIDER_OPENAI_AUTO_SEND のまま（brainProviderPick が見る）
+//   ・Claude の使用額が読めない時は Claude のまま（回さない）
+export const BRAIN_BUDGET_CLAUDE_LINE_DEFAULT = 190;
+export function brainBudgetLineUsd(env: Record<string, string | undefined>): number {
+  const n = Number(String(env.BRAIN_BUDGET_CLAUDE_LINE_USD ?? "").trim());
+  return Number.isFinite(n) && n > 0 ? n : BRAIN_BUDGET_CLAUDE_LINE_DEFAULT;
+}
+export function brainBudgetScenes(env: Record<string, string | undefined>): string[] {
+  return String(env.BRAIN_BUDGET_AUTO_SCENES ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+}
+/** 線を超えたので OpenAI に回してよいか（純関数・スイッチと線と場面だけ。枠・自動返信は brainProviderPick が見る） */
+export function brainBudgetAutoPick(i: { routeName: string | null | undefined; on: boolean; claudeSpendUsd: number | null; lineUsd: number; scene?: string | null; scenes?: readonly string[] }): { go: boolean; why: string } {
+  if (!isBrainRouteName(i.routeName)) return { go: false, why: "ブレインの名札でない" };
+  if (!i.on) return { go: false, why: "BRAIN_BUDGET_AUTO_OPENAI が off（段の外）" };
+  if (i.claudeSpendUsd == null || !Number.isFinite(i.claudeSpendUsd)) return { go: false, why: "Claude の使用額が読めない（Claude のまま）" };
+  if (i.claudeSpendUsd < i.lineUsd) return { go: false, why: `Claude ${i.claudeSpendUsd.toFixed(2)} < 線 ${i.lineUsd}` };
+  const scenes = i.scenes ?? [];
+  if (scenes.length && !scenes.includes(String(i.scene ?? ""))) return { go: false, why: `場面 ${i.scene ?? "（無し）"} は回す場面の外` };
+  return { go: true, why: `Claude ${i.claudeSpendUsd.toFixed(2)} ≥ 線 ${i.lineUsd}${scenes.length ? `・場面 ${i.scene}` : ""}` };
+}
+/** 朝の1枚: Claude の区切りの使用額・1日の平均・線に届く見込みの日（純関数・JST の日付） */
+export function claudeLineMorning(i: { spendUsd: number; periodStartMs: number; nowMs: number; lineUsd: number; creditUsd: number; autoOn?: boolean }): { avgPerDay: number; reachDate: string | null; line: string } {
+  const days = Math.max((i.nowMs - i.periodStartMs) / 86_400_000, 1 / 24);
+  const avg = i.spendUsd / days;
+  const jst = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
+  const reachMs = i.spendUsd >= i.lineUsd ? i.nowMs : avg > 0 ? i.nowMs + ((i.lineUsd - i.spendUsd) / avg) * 86_400_000 : null;
+  const reachDate = reachMs == null ? null : jst(reachMs);
+  const line = `- Claude の区切り（${jst(i.periodStartMs)}〜）: $${i.spendUsd.toFixed(2)}／特典 $${i.creditUsd}・1日 $${avg.toFixed(2)}・線 $${i.lineUsd} ${i.spendUsd >= i.lineUsd ? "に届いた" : reachDate ? `に届く見込み ${reachDate}` : "に届く見込みなし"}（ブレインの自動の切り替え BRAIN_BUDGET_AUTO_OPENAI ${i.autoOn ? "on" : "off"}）`;
+  return { avgPerDay: Math.round(avg * 100) / 100, reachDate, line };
+}
+/** 朝の1枚: OpenAI の区切りの残り・残り日数・1日あたり使ってよい額（枠×止める割合まで）と今のペース（純関数） */
+export function openaiPaceMorning(i: { spendUsd: number; allowanceUsd: number; stopShare: number; periodEndMs: number; nowMs: number; recentPerDay: number }): { leftUsd: number; daysLeft: number; allowedPerDay: number; line: string } {
+  const leftUsd = Math.max(0, i.allowanceUsd * i.stopShare - i.spendUsd);
+  const daysLeft = Math.max((i.periodEndMs - i.nowMs) / 86_400_000, 1 / 24);
+  const allowed = leftUsd / daysLeft;
+  const line = `- OpenAI の区切りの残り $${leftUsd.toFixed(2)}（枠 $${i.allowanceUsd}×${i.stopShare}−使用 $${i.spendUsd.toFixed(2)}）・残り ${daysLeft.toFixed(1)}日・1日 $${allowed.toFixed(2)} 使ってよい／直近のペース 1日 $${i.recentPerDay.toFixed(2)}（${i.recentPerDay < allowed ? `$${(allowed - i.recentPerDay).toFixed(2)} 余る向き` : "使い切る向き"}）`;
+  return { leftUsd: Math.round(leftUsd * 100) / 100, daysLeft: Math.round(daysLeft * 10) / 10, allowedPerDay: Math.round(allowed * 100) / 100, line };
+}

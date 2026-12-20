@@ -79,6 +79,10 @@ export type MemoItem = {
   retiredAt?: string | null;
   retiredReason?: string | null;
   updatedAt: string;
+  /** 2026-12-10 電話の内容（id が callnote: の行・staff-call-note.ts）: 何を確かめたか */
+  object?: string | null;
+  /** 2026-12-10 電話の内容: 入れた人（端末の書き手 staff_devices.writer・分からなければ null） */
+  by?: string | null;
 };
 
 export type StoredMemo = {
@@ -263,6 +267,27 @@ ops の形:
 - 今のメモと同じ中身は追加しない。条件や事情・気に入った物件が変わったら、古い行を retire して新しく足す。
 - 古くなる物は ttl_days を付ける（予定・気分は 7〜30・芯や NG は null）。
 - 1回の ops は多くても8つ。大事な物から。`;
+
+/**
+ * 2026-12-10 統括役（決まり「DeepSeek に個人情報を渡さない」）: メモの読み取り（DeepSeek）の「今のメモ」に載せる前に、
+ *   電話の記録（kind=call・AIX【電話終了後】）とスタッフが手で書いた行（origin=staff）の文・物件・出所の言葉を伏せる（決定論・既定 on）。
+ *   この2つは会話の通（伏せ済み）から作った行ではなく、スタッフの自由記述（名前・電話番号が入る事がある）。
+ *   行の id・種類は変えない（DeepSeek の ops は id で返る）。保存する行は変えない（渡す写しだけ）。戻す: MEMO_LLM_STAFF_MASK=off
+ */
+export function memoLlmStaffMaskOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  // 2026-12-10 作業員L2（stage-coverage の決まり 11/27）: サーバーでは段の表でも読む（既定 all・夜の見張りが戻せる）。口が無い所は env の =off だけ
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "all" }) => boolean }).__switchStagedOn;
+  return g ? g("MEMO_LLM_STAFF_MASK", env, { kind: "all" }) : (env.MEMO_LLM_STAFF_MASK ?? "").trim().toLowerCase() !== "off";
+}
+export function maskStaffItemsForLlm(memo: StoredMemo, mask: (s: string) => string): StoredMemo {
+  if (!memo.items.some((x) => x.kind === "call" || x.origin === "staff")) return memo;
+  return {
+    ...memo,
+    items: memo.items.map((x) => (x.kind === "call" || x.origin === "staff")
+      ? { ...x, text: mask(x.text), property: x.property ? mask(x.property) : x.property, sourceQuote: x.sourceQuote ? mask(x.sourceQuote) : x.sourceQuote, object: x.object ? mask(x.object) : x.object }
+      : x),
+  };
+}
 
 export function buildMemoLlmUser(i: { memo: StoredMemo; nowMs: number; msgs: ReadonlyArray<MemoMsg> }): string {
   const cur = liveItems(i.memo, i.nowMs).slice(0, 30).map((x) => `${x.id} | ${x.kind} | ${x.text}${x.property ? `（${x.property}）` : ""}${x.locked ? " | 手で付けた" : ""}`);

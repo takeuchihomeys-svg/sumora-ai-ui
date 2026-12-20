@@ -10,9 +10,11 @@
 //     ネット無料・駐車場）は「○〔建〕」で補う（mergeBuildingEquipment）
 //   - 保存する形（property_pickups.equipment）は画面がそのまま読める要約（全 35 項目は持たない＝記載のあった物と手がかりだけ）
 import {
-  parseListingEquipment, mergeBuildingEquipment, parseEquipmentWants, matchEquipment, formatEquipmentMatch,
+  parseListingEquipment, mergeBuildingEquipment, parseEquipmentWants, matchEquipment, formatEquipmentMatch, wantLabel,
   type ListingEquipment, type EquipmentMatch, type EquipmentWants, type CustomerConditionsLike, type EquipKey, type EquipStatus,
 } from "./listing-equipment";
+import { prefMapEquipWants } from "./pref-map-use";
+import type { PrefMap } from "./pref-map";
 
 /** property_pickups.equipment に残す形（版を変えたら v を上げる） */
 export type PickupEquipment = {
@@ -67,9 +69,15 @@ export type EquipmentBatchResult = { key: string | number; facts: ListingEquipme
  * 1回分の全部の行（同じ建物で落とした部屋も含める＝補いの材料）の文字層を読み、同じ建物で補い、お客様の条件と照らす。
  * 文字層が無い行も返す（全部「記載なし」＝点は動かない）。wants が空でも facts は返す（所在階の表示に使う）。
  */
-export function buildBatchEquipment(rows: ReadonlyArray<EquipmentBatchRow>, customer: CustomerConditionsLike | null | undefined): { wants: EquipmentWants; rows: EquipmentBatchResult[] } {
-  const wants = parseEquipmentWants(customer ?? null);
-  const merged = mergeBuildingEquipment(rows.map((r) => ({ id: r.label ?? r.key, key: r.key, facts: parseListingEquipment(r.pdfText) })));
+export function buildBatchEquipment(
+  rows: ReadonlyArray<EquipmentBatchRow>, customer: CustomerConditionsLike | null | undefined, prefMap?: PrefMap | null,
+  /** 2026-12-11 作業員D（統括役 B・EQUIP_SCORE_TEXT_LOOSE 既定 off）: 資料の読みの後に当てる補い（サーバーの口が listing-equipment-loose.fillLooseEquipment を渡す・ok に上げるだけ）。無ければ今のまま */
+  fillFacts?: ((facts: ListingEquipment, pdfText: string | null) => ListingEquipment) | null,
+): { wants: EquipmentWants; rows: EquipmentBatchResult[] } {
+  const parsed = parseEquipmentWants(customer ?? null);
+  // 2026-12-09 作業員L2（pref_map ⑦・PREF_MAP_EQUIP・既定 off＝呼ぶ側が null）: 資料の照合は決定論のまま、希望の強さ（strong/soft）だけ地図から読む
+  const wants = prefMap ? { ...parsed, wants: prefMapEquipWants(parsed.wants, prefMap, wantLabel) } : parsed;
+  const merged = mergeBuildingEquipment(rows.map((r) => ({ id: r.label ?? r.key, key: r.key, facts: fillFacts ? fillFacts(parseListingEquipment(r.pdfText), r.pdfText) : parseListingEquipment(r.pdfText) })));
   return {
     wants,
     rows: merged.map((r) => {

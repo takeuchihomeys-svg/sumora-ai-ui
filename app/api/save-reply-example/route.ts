@@ -16,7 +16,7 @@ import { isTestConversation } from "@/app/lib/test-conversations";
 import { sanitizeExampleFields } from "@/app/lib/example-pii-guard";
 import { sanitizeJsonForDb } from "@/app/lib/db-json-sanitize";
 import { clipChars, exampleDbGuardOn } from "@/app/lib/example-db-guard";
-import { pickServerTpoDebug, tpoDebugFallbackEnabled } from "@/app/lib/tpo-debug-fallback";
+import { pickServerTpoDebug, tpoDebugFallbackEnabled, pickAixBrainSnapshot, aixExampleBrainSnapshotEnabled, type AixBrainSnapshot } from "@/app/lib/tpo-debug-fallback";
 import { ragIntakeExcludeReason, ragIntakeGuardEnabled, inApplyWindow, POST_APPLY_TEXT_RE, RAG_EXCLUDED_ENTRY_SOURCE } from "@/app/lib/rag-garbage";
 
 // Vercel Functions のタイムアウト上限（秒）— Haiku分析チェーン×3に余裕を持たせる
@@ -1553,6 +1553,17 @@ export async function POST(req: NextRequest) {
       console.warn("[save-reply-example] tpo_debug の補い（ai_draft_check）に失敗:", e instanceof Error ? e.message : e);
     }
   }
+  // 2026-12-10 作業員F（記録だけ）: AIX の文の番は送った時点のブレインの判断を軽く残す（tpo-debug-fallback.pickAixBrainSnapshot）
+  let aixBrain: AixBrainSnapshot | null = null;
+  if (!tpoDebugBody && conversationId && entry_source === "aix_action" && aixExampleBrainSnapshotEnabled()) {
+    try {
+      const { data: convMeta } = await supabase.from("conversations").select("suggested_aix_meta, last_brain_meta").eq("id", conversationId).maybeSingle();
+      const cm = convMeta as { suggested_aix_meta?: unknown; last_brain_meta?: unknown } | null;
+      aixBrain = pickAixBrainSnapshot(cm?.suggested_aix_meta, cm?.last_brain_meta);
+    } catch (e) {
+      console.warn("[save-reply-example] AIX の番のブレインの控えに失敗:", e instanceof Error ? e.message : e);
+    }
+  }
   // 2026-11-20 作業員L（統括役の頼み・台帳 #373 と同じ形）: 11/20 に「save-reply-example error: Empty or invalid json」が3回（16:50 JST・同じ送信の再試行）。
   //   どこかの欄（画面から来る tpoDebug・ai_components・本文）に絵文字の片割れ（対の無いサロゲート）か \u0000 が入ると、PostgREST が本文ごと断り手本が残らない。
   //   書く直前に壊れる文字だけ取り除く（db-json-sanitize・正しい絵文字は1文字も消えない）。直した欄はログに出す（次に出所を特定できる）。戻す EXAMPLE_DB_JSON_GUARD=off
@@ -1581,7 +1592,7 @@ export async function POST(req: NextRequest) {
         // 2026-09-09 Fable5 みく事例: 送信文側の stance_sent_lite をマージ（was_ai_modified=false は stance_draft と同値なので draft をコピー）。
         //   pair/hedge は snapshot から再構築できないため pair 非依存の軽量版のみ（締め種別・ヘッジ種別・復唱率・絵文字・字数）。新カラム不要（JSONB）
         reply_context_snapshot: (() => {
-          const base0: Record<string, unknown> | null = tpoDebugBody ? { ...tpoDebugBody, ...(tpoDebugSource && tpoDebugSource !== "page" ? { tpo_source: tpoDebugSource } : {}) } : null;
+          const base0: Record<string, unknown> | null = tpoDebugBody ? { ...tpoDebugBody, ...(tpoDebugSource && tpoDebugSource !== "page" ? { tpo_source: tpoDebugSource } : {}) } : aixBrain ? { aix_brain: aixBrain } : null;
           const base = ragExcludeReason ? { ...(base0 ?? {}), rag_excluded_reason: ragExcludeReason } : base0;
           if (!sentReply?.trim()) return base;
           try {

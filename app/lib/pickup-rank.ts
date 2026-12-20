@@ -213,7 +213,7 @@ export function rankStructureExcluded(customerConditions: string | null | undefi
  * 失敗・お客様が無い時は拡張の文のまま（fail-open）
  */
 export async function loadRankConditions(propertyCustomerId: string | null, extConditions: string | null | undefined, conversationId?: string | null): Promise<string | null> {
-  const base = await loadRankConditionsBase(propertyCustomerId, extConditions);
+  const base = await withPrefMapRankLine(await loadRankConditionsBase(propertyCustomerId, extConditions), propertyCustomerId);
   // 2026-10-14 竹内さん「お客さんから送られてきた物件の画像や物件 URL はスコアリングの基準をつくるのに有効…お客さん毎の AIX ツールに転送」:
   //   お客様が自分で送ってきた物件（画像の物件の値・URL）を好みの参考として条件の後ろに足す（向きは DeepSeek が一言から読む・条件より弱く）。
   //   個人情報の画像は customer-sent-property の線で落とす。申込以降の会話は渡さない。戻す: CUSTOMER_SENT_PROPERTY=off
@@ -226,6 +226,27 @@ export async function loadRankConditions(propertyCustomerId: string | null, extC
     return base ? `${base}\n\n${r.block}` : r.block;
   } catch (e) {
     console.warn("[merge-pdfs] 🌟 のお客様が送ってきた物件をスキップ:", e instanceof Error ? e.message : String(e));
+    return base;
+  }
+}
+
+/**
+ * 2026-12-09 作業員L2（pref_map ⑤'・PREF_MAP_RANK・既定 off）: 🌟の DeepSeek に、お客様のこだわりの地図の1行（必須・第一・第二・強く言った・ゆるめる順）を足す。
+ *   地図の quote はお客様の字＝DeepSeek に渡す前に maskPII で伏せる。off・地図が無い時は元の文のまま
+ */
+async function withPrefMapRankLine(base: string | null, propertyCustomerId: string | null): Promise<string | null> {
+  if (!propertyCustomerId) return base;
+  try {
+    const pmu = await import("@/app/lib/pref-map-use-server");
+    if (!pmu.prefMapRankOn()) return base;
+    const [{ supabase }, { prefMapRankLine }, { maskPII }] = await Promise.all([import("@/app/lib/supabase-server"), import("@/app/lib/pref-map-use"), import("@/app/lib/pii-mask")]);
+    const line = prefMapRankLine(await pmu.loadPrefMap(supabase, propertyCustomerId));
+    if (!line) return base;
+    console.log(JSON.stringify({ tag: "rank:pref-map", propertyCustomerId, chars: line.length }));
+    const masked = maskPII(line);
+    return base ? `${base}\n${masked}` : masked;
+  } catch (e) {
+    console.warn("[merge-pdfs] 🌟 のこだわりの地図をスキップ:", e instanceof Error ? e.message : String(e));
     return base;
   }
 }

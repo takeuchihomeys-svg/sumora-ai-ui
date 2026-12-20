@@ -12,6 +12,7 @@
 //   入口は isTestModeAllowed かつテスト専用の会話の時だけ写しを読む（app/lib/exam-test-snapshot.ts）。
 //   個人の値: 条件の文字・自由記述は maskPII を通し、piiValueSignal が残れば写さない。
 // 実行: npx tsx --env-file=.env.local scripts/exam-aix-text-snap.ts [--only=<id,…>] [--dry] [--situation-now（その番の situation_now を組み直して入れる・写しの問題の組で）]
+//   [--apply-route（12/09・地図の駅と竹内さんの誘い・AIX_BRAIN_AIM_NUDGE の試験用）]
 //   [--full-meta（12/06・会話の最新の判断がその番の物なら、要点に無い欄を足す・12月の新しい番だけ）]
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -22,6 +23,7 @@ import { piiValueSignal } from "../app/lib/test-pii-guard";
 import type { AixQuestion } from "./lib/exam-aix-text";
 import { manYen } from "../app/lib/man-yen";
 import { rebuildSituationNowAt } from "./lib/exam-situation-now";
+import { applyRouteAt, takeuchiInviteAt } from "./lib/exam-apply-route-at";
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -35,6 +37,8 @@ export type AixQuestionSnap = {
   testPropertyCustomer?: Record<string, unknown>;
   testSnapshot?: { pickups: unknown[]; sentImages: unknown[]; aixUsage: unknown[] };
   testBrainMeta?: Record<string, unknown>;
+  /** --apply-route の時: 竹内さんの誘い（AIX の文の中＋直後30分の手打ち・AIX_BRAIN_AIM_NUDGE の採点用） */
+  takeuchiInvite?: { kind: "viewing" | "apply" | null; hand: boolean };
   notes: string[];
 };
 
@@ -191,6 +195,15 @@ async function snapOf(q: AixQuestion): Promise<AixQuestionSnap | null> {
     const age =(cutMs - Date.parse(String((bd?.[0] as { created_at?: string }).created_at))) / 3600_000;
     if (age > 24) notes.push(`ブレインの判断は ${Math.round(age)} 時間前の物`);
   } else notes.push("ブレインの判断の記録なし");
+  // 2026-12-09 作業員L2（#796・AIX_BRAIN_AIM_NUDGE の試験）: --apply-route＝その番の時点の地図の駅（digest.ar・無ければ customer-state で作り直し）と竹内さんの誘いを持たせる
+  if (process.argv.includes("--apply-route")) {
+    try {
+      const ar = await applyRouteAt(sb, conv, Date.parse(q.at), (bd?.[0] as { digest?: Record<string, unknown> } | undefined)?.digest?.ar);
+      if (ar) { snap.testBrainMeta = { ...(snap.testBrainMeta ?? {}), apply_route: { node: ar.node, branch: ar.branch } }; notes.push(`地図の駅 ${ar.node}（${ar.src === "digest" ? "判断の記録" : "作り直し"}）`); }
+      else notes.push("地図の駅が作れない");
+      if (q.kind === "second") snap.takeuchiInvite = await takeuchiInviteAt(sb, conv, Date.parse(q.at), String((q as { gold?: unknown }).gold ?? (q as { body?: unknown }).body ?? ""));
+    } catch (e) { notes.push(`地図の駅を読めない（${String(e).slice(0, 40)}）`); }
+  }
   return snap;
 }
 

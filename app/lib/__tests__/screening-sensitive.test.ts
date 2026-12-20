@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import {
   screeningSensitiveSignal, screeningSensitiveInMessages, screeningPiiClaudeEnabled, isScreeningCheckPattern,
-  SCREENING_SENSITIVE_PREFILTER_WORDS,
+  SCREENING_SENSITIVE_PREFILTER_WORDS, screeningSensitiveLocate,
 } from "../screening-sensitive";
 
 let passed = 0, failed = 0;
@@ -98,6 +98,34 @@ it("generate-reply: 当たれば deepseekBlocked（申込以降と同じ blocked
 });
 it("customer-memo: 当たれば LLM で読まない", () => ok(/reason: "screening_sensitive"/.test(src("../customer-memo-server.ts")), "止めていない"));
 it("llm-alt-provider: learn_* は審査の事情があれば Claude", () => ok(/routeName\?\.startsWith\("learn_"\) && screeningPiiClaudeEnabled\(\)/.test(src("../llm-alt-provider.ts")), "門が無い"));
+
+console.log("当たった所の記録（screeningSensitiveLocate・記録だけ）");
+it("何番目の通・見出し・語を返す（前の通は当たらない）", () => {
+  const r = screeningSensitiveLocate([
+    { role: "user", text: "【会話】\nお客様: 駅近がいいです" },
+    { role: "user", text: "【成約の型】\n- 例: 審査が心配で…\n## 他のお客様の手本\nお客様: 実は借入があって審査が不安です" },
+  ]);
+  ok(r && r.msgIndex === 1 && r.word === "借入" && r.head === "## 他のお客様の手本" && r.role === "user", JSON.stringify(r));
+});
+it("見出しが無ければ head は null", () => {
+  const r = screeningSensitiveLocate([{ role: "user", text: "シングルマザーで子ども一人です" }]);
+  ok(r && r.msgIndex === 0 && r.head === null && r.category.startsWith("家庭"), JSON.stringify(r));
+});
+it("通の境をまたいで当たる時だけ -1（1通ずつでは当たらない）", () => {
+  const r = screeningSensitiveLocate([{ role: "user", text: "夜の" }, { role: "user", text: "仕事です" }]);
+  ok(r === null || r.msgIndex === -1, JSON.stringify(r));
+  ok(screeningSensitiveLocate([]) === null, "空は null");
+});
+it("条件の言い方（外国人可）は当てない（網と同じ）", () => ok(screeningSensitiveLocate([{ text: "【条件】\n外国人可の物件" }]) === null, "当てた"));
+it("語は決まった語だけ・本文の前後は出さない", () => {
+  const r = screeningSensitiveLocate([{ text: "【メモ】\n山田さんは現在無職で探しています" }]);
+  ok(r && r.word === "無職" && r.head === "【メモ】" && !JSON.stringify(r).includes("山田"), JSON.stringify(r));
+});
+it("llm-alt-provider: 網のログに at（当たった所）を足している", () => {
+  const t = src("../llm-alt-provider.ts");
+  ok(/本文に審査の事情 → 別クラウドに出さない[^\n]*at: screeningLocateForLog\(body\.messages\)/.test(t), "別クラウドのログに無い");
+  ok(/piiGate === "審査の事情" \? \{ at: screeningLocateForLog/.test(t), "個人の値のログに無い");
+});
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

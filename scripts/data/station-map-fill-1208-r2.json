@@ -1,0 +1,612 @@
+{
+ "at": "2026-12-08T02:54:24.296Z",
+ "mode": "write",
+ "counts": {
+  "updates": 48,
+  "inserts": 0,
+  "unmapped": 1,
+  "aliasSkipped": 2
+ },
+ "updates": [
+  {
+   "token": "南吹田",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "夢洲",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "湊",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "川西能勢口",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "なにわ橋",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "大江橋",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "渡辺橋",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "中之島",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "四条畷",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "東部市場前",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "天王寺駅前",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "松虫",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "東天下茶屋",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "北畠",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "新今宮駅前",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "今池",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "岸辺",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area",
+    "confidence": 75
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "北巽",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "web_search",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "新深江",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "web_search",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "南巽",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "web_search",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "沢ノ町",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "新金岡",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "web_search",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "住吉東",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "摂津",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "南方",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "南摂津",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "聖天坂",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "JR総持寺",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "八尾",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "宿院",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "上新庄",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "崇禅寺",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "茨木",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "宇野辺",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "沢良宜",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "千里丘",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area",
+    "confidence": 75
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "北花田",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "白鷺",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "加美",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "志紀",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "柏原",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "今船",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "松田町",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "北天下茶屋",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "河内花園",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "瓢箪山",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "石切",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  },
+  {
+   "token": "玉出",
+   "kind": "⑤確かさ（line_stations で確かめた）",
+   "before": {
+    "source": "resolve-area-nl",
+    "confidence": 80
+   },
+   "after": {
+    "source": "line_stations:1208",
+    "confidence": 90
+   }
+  }
+ ],
+ "inserts": [],
+ "unmapped": [
+  {
+   "token": "高安山",
+   "site": "reins",
+   "lines": [
+    "近鉄西信貴ケーブル線"
+   ]
+  }
+ ],
+ "aliasSkipped": [
+  {
+   "station": "星ヶ丘",
+   "existing": [
+    "星ケ丘"
+   ]
+  },
+  {
+   "station": "津田",
+   "existing": [
+    "line_stations が怪しい（京阪交野線に JR 片町線の駅）"
+   ]
+  }
+ ]
+}

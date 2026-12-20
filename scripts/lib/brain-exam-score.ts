@@ -160,6 +160,25 @@ export function judgePath(code: PathCode, accept: ReadonlyArray<string>, mustNot
   return { ok: !!acceptHit && !mustNotHit, acceptHit, mustNotHit };
 }
 
+/**
+ * 2026-12-20 作業員W1（統括役の決め・FIRST_CONTACT_PAIR が試験で見えない理由①）: 初回の一手（first_contact_pickup＝AIX の要対応の側）を、
+ *   2段（two_stage＝返信の約束の側）とは別の欄で照らす。符号は「初回:check」（物件確認した）／「初回:pickup」（物件を送る・探す）／「初回:なし」。
+ *   表示だけ（合否・重みの点・道の数えには入れない＝今までの問題の点は動かない）。正解は spec の firstPick（無い問題は照らさない＝null）
+ */
+export function firstPickCode(b: BrainExamOutput | null | undefined): string {
+  const v = String(b?.first_contact_pickup ?? "").trim();
+  if (!v) return "初回:なし";
+  if (v === "property_check_result") return "初回:check";
+  if (/^property_(?:send|recommendation|search)$/.test(v)) return "初回:pickup";
+  return `初回:${v}`;
+}
+export function judgeFirstPick(want: string | null | undefined, b: BrainExamOutput | null | undefined): { want: string; have: string; ok: boolean } | null {
+  const w = String(want ?? "").trim();
+  if (!w) return null;
+  const have = firstPickCode(b);
+  return { want: w, have, ok: have === w };
+}
+
 /** 1問の合否（道・asks・言ってはいけない事）。判定が無い項目（DeepSeek を回さなかった）は数えない */
 export type ProblemScore = {
   path: boolean; asks: { hit: number; n: number } | null; ng: { ok: number; n: number } | null; pass: boolean;

@@ -37,10 +37,11 @@ const item = { rent: 80000, floorPlan: "1LDK", rooms: [{ name: "洋室", jo: 6 }
 delete process.env.IMAGE_ROOMS_TO_FACTS;
 const off = factsFromImageRead(item);
 assert.equal(off.rooms_facts, undefined);
-assert.ok((sentImageFactsLine(off as Record<string, unknown>) ?? "").includes("洋室6帖・LDK10.5帖"));
+// 2026-12-10 作業員D（竹内さんの決め bbab5041／bdf42e9d）: 読んだ帖数は送った物件の1行（ブレイン・書き手の材料）に入れない
+assert.ok(!/帖/.test(sentImageFactsLine(off as Record<string, unknown>) ?? ""), sentImageFactsLine(off as Record<string, unknown>) ?? "");
 process.env.IMAGE_ROOMS_TO_FACTS = "on";
 const on = factsFromImageRead(item);
 assert.equal(on.rooms_facts?.living_jo, 10.5);
-assert.ok((sentImageFactsLine(on as Record<string, unknown>) ?? "").includes("1LDK・LDK10.5帖・洋室6帖"), sentImageFactsLine(on as Record<string, unknown>) ?? "");
+assert.equal(sentImageFactsLine(on as Record<string, unknown>), "家賃80,000円・1LDK"); // rooms_facts も1行に入れない（判定用は facts.rooms_facts に残る）
 delete process.env.IMAGE_ROOMS_TO_FACTS;
 console.log("image-read-rooms-facts: ok");

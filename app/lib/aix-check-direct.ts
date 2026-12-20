@@ -11,8 +11,21 @@ export function aixCheckDirectNowOn(env: Env = typeof process !== "undefined" ? 
 /** 約束を挟まずすぐ AIX にする確認の種類（ピッカー） */
 export const CHECK_DIRECT_PATTERNS: ReadonlySet<string> = new Set(["mgmt_two_person", "mgmt_lifeline", "mgmt_occupant"]);
 type Row = { timing: "now" | "after_confirm"; bridge: string | null; urgency: string; check_pattern?: string | null };
-/** 行を決めに合わせる（当たらない・off は同じ行） */
-export function checkDirectRow<T extends Row>(row: T, checkPattern: string | null | undefined, env?: Env): T {
-  if (!checkPattern || !CHECK_DIRECT_PATTERNS.has(checkPattern) || !aixCheckDirectNowOn(env)) return row;
+// 2026-12-12 作業員R2（MGMT_FACT_CHECK_DIRECT・既定 off・竹内さんの決め 12/02 9c749549 を広げる）: ペット・駐車場・床の色・契約の条件の行も、
+//   管理会社の営業時間（9〜18時 JST）の間だけ timing now にする。時間外は 10/28 の決め（9fd703f4「本日管理会社営業時間外の為明日確認」の約束→翌日 AIX）のまま。
+//   交渉（mgmt_initial_cost・mgmt_rent_negotiation・mgmt_proxy）・入居日（作業員C の about_move_in）・設備・保証会社は入れない
+export function mgmtFactCheckDirectOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Env, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("MGMT_FACT_CHECK_DIRECT", env, { kind: "off" }) : (env.MGMT_FACT_CHECK_DIRECT ?? "").trim().toLowerCase() === "on";
+}
+export const MGMT_FACT_DIRECT_PATTERNS: ReadonlySet<string> = new Set(["mgmt_pet", "mgmt_parking", "mgmt_floor_color", "mgmt_contract_terms"]);
+const jstHourNow = () => new Date(Date.now() + 9 * 3600e3).getUTCHours();
+/** 行を決めに合わせる（当たらない・off は同じ行）。hourJst は試験用（省くと今の時刻） */
+export function checkDirectRow<T extends Row>(row: T, checkPattern: string | null | undefined, env?: Env, hourJst?: number): T {
+  if (!checkPattern) return row;
+  const base = CHECK_DIRECT_PATTERNS.has(checkPattern) && aixCheckDirectNowOn(env);
+  const h = hourJst ?? jstHourNow();
+  const wide = !base && MGMT_FACT_DIRECT_PATTERNS.has(checkPattern) && h >= 9 && h < 18 && mgmtFactCheckDirectOn(env);
+  if (!base && !wide) return row;
   return { ...row, timing: "now", bridge: null, urgency: "資料に無ければ返信を挟まず、管理会社に確認してすぐ AIX（資料にあれば本文で即答）" };
 }

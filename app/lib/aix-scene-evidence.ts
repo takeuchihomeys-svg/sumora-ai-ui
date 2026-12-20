@@ -26,6 +26,7 @@ import { aixMgmtLifelineEnabled, isLifelineQuestion } from "./aix-lifeline";
 import { aixNewPickers1020Enabled, isApplicationStatusQuestion, isRoomVacanciesQuestion } from "./aix-new-pickers";
 import { savedPersonalDocumentLabel } from "./personal-document-guard";
 import { ownSituationNotVacancyOn, isOwnSituationRentQuestion } from "./own-situation-question";
+import { moveInScenePattern } from "./aix-movein-about";
 
 /**
  * お客様の画像の1通が「物件の持ち込みになりうる画像」か（2026-10-01・画像の見出し image-label）。
@@ -283,7 +284,9 @@ export function detectAixSceneEvidence(o: SceneEvidenceInput): AixSceneEvidence 
   if (MOVEIN_Q_RE.test(msg)) {
     const focus = specified || o.propertyStatus !== "move_out_scheduled" || !moveInAsked(msg) ? null : lastStaffTurnFocus(o.recentMessages);
     const by = specBy ?? (focus?.focus && !focus.moveInTold ? "context" : null);
-    if (by) return ev({ scene: "S2_move_in", candidateAction: "property_check_result", checkPattern: "mgmt_move_in", timing: "after_confirm", chained: estimateDeclare ? "estimate_sheet" : null, reasonCode: "move_in_question", propertySpecifiedBy: by });
+    // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）: 退去予定でない物件は about_move_in・now（AIX【物件について→入居日について】を直接）。off・退去予定は今まで通り
+    const mp = moveInScenePattern(o.propertyStatus);
+    if (by) return ev({ scene: "S2_move_in", candidateAction: "property_check_result", checkPattern: mp.checkPattern, timing: mp.timing, chained: estimateDeclare ? "estimate_sheet" : null, reasonCode: "move_in_question", propertySpecifiedBy: by });
   }
   // 2026-09-16 竹内（カイナ事例）「管理会社に確認したに代理契約についてのピッカーを作る。この場合 確認した（条件・交渉）から返信する形とする」:
   //   お客様が代理契約（ご本人以外が契約者になる契約）の可否を聞いた・確認を依頼した → 管理会社に確認して AIX【確認した（条件・交渉）→代理契約】で報告する。

@@ -6,8 +6,9 @@
 //   ＋今のお客様の番（最後のこちらの送信の後のお客様の連投）の文の指紋。
 //   鍵が同じ＝ブレインに渡る会話は同じ（新しい発言・送信・AIX の押下も、画像の読み取りによる文の書き換えも無い）。
 //   鍵が変われば必ず回す（新しい発言を見落とさない）。
+import { stagedOnGlobal } from "./staged-global";
 
-export type KeyMsg = { sender: string; created_at: string | null | undefined; text?: string | null };
+export type KeyMsg ={ sender: string; created_at: string | null | undefined; text?: string | null };
 
 /** 32bit FNV-1a（指紋。暗号ではない・同じ文なら同じ値） */
 function fnv1a(s: string): string {
@@ -70,7 +71,8 @@ export function decideInputKeyReuse(i: InputKeyReuseInput): { reuse: boolean; re
   // 2026-11-03 作業員2 BRAIN_INPUT_KEY_STRICT（既定 off）: 同じ番の読み直し（14日で170回・下書き・受信・sweep の41回中38回は結果が同じ）を、鍵だけで決める。
   //   鍵は最後のお客様の通・こちらの送信・AIX の押下の時刻＋今の番の文の指紋（画像の読み取りで文が変わると指紋も変わる）＝「強制」（送った後・合流のやり直し）でも
   //   材料が同じなら前の判断を使う。前の判断が使い回し（cached）でも同じ鍵なら使う。aix_patch（AIX の押下で書き換えた判断）は使わない
-  const strict = (env.BRAIN_INPUT_KEY_STRICT ?? "").trim().toLowerCase() === "on";
+  //   2026-12-11 作業員D（統括役・(b)）: 段の表は 12/09 から all なのに env だけで読んでいて効いていなかった（根本①）→段階で読む
+  const strict = stagedOnGlobal("BRAIN_INPUT_KEY_STRICT", env);
   if (i.forced && !strict) return { reuse: false, reason: "forced" };
   if (!i.prevKey) return { reuse: false, reason: "no_prev_key" };
   if (i.prevKey !== i.key) return { reuse: false, reason: "key_changed" };

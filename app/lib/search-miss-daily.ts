@@ -1,0 +1,295 @@
+// app/lib/search-miss-daily.ts — 物件検索の「外れ」を1日分数えて、一番弱い所を1つ出す（純関数・DB/LLM なし）
+//
+// 2026-12-09 作業員L 2代目（統括役の頼み・台帳 #474「統括Pro の質を試験と自己改善のサイクルにつなぐ」の最初の一歩）:
+//   今の毎日の数は「検索の機械が動いたか」（search-audit-daily：失敗・止まり・重い札）と
+//   「統括Pro 自身の状態」（search-quality-daily：土台 F の ✓・完成度・原因の型）だけで、
+//   「検索の答えがお客様に合っていたか」（0件・条件違い・こだわりの地図との食い違い）を毎日数える口が無い。
+//   → 1日分の search_audits と、その回のお客様の地図（condition_tiers.pref_map）から、外れを3つの型で数える:
+//     ① zero          … 0件（ZERO_CONFIRMED／ZERO_UNCONFIRMED・result.property_count=0・手順の印 rows=0＝count_from_steps）
+//                        ※「前回の検索の後に新しい物件なし」（zero_confirmed:*:no_newer_than_last）は外れでない（数えない）
+//     ② cond          … 条件違い（入れようとした条件とお客様の登録・入った値が違う札: RENT_MISMATCH・FLOOR_PLAN_DROPPED・
+//                        CONDITION_STALE・CONDITION_DRIFT（bad）・CONDITION_MISREAD）
+//     ③ pref_must     … 地図の必須・第一（must/first）の項目が、検索に入っていない（入れようとした条件に値が無い）
+//        pref_soft_zero … 0件の回で、地図の第二・要確認（second/unsure）＝ゆるめてよい項目を入れたまま検索していた
+//   一番弱い所 = （型×項目×サイト）で回数が一番多い物（同数は 型の順 ①→③）。
+//   判定できない回（人が止めた・2本目の幽霊・終わっていない）は数えない（止まりは search-audit-daily と統括Pro の audits が見ている）。
+//   地図は readPrefMap だけで読む（作業員C の約束）。要確認に下げた項目（needs_check）は使わない。
+import { countFromSteps } from "./search-audit-count";
+import { readPrefMap, PREF_KEY_JA, type PrefKey, type PrefMap } from "./pref-map";
+import type { AuditCheck } from "./search-audit-check";
+
+export type MissKind = "zero" | "cond" | "pref_must" | "pref_soft_zero";
+export const MISS_KINDS: ReadonlyArray<MissKind> = ["zero", "cond", "pref_must", "pref_soft_zero"];
+export const MISS_KIND_JA: Record<MissKind, string> = {
+  zero: "0件",
+  cond: "条件違い",
+  pref_must: "地図の必須・第一が検索に入っていない",
+  pref_soft_zero: "0件なのに地図でゆるめてよい項目を入れたまま",
+};
+
+export type MissRun = {
+  run_id: string;
+  created_at: string;
+  site?: string | null;
+  status?: string | null;
+  error_kind?: string | null;
+  property_customer_id?: string | null;
+  checks?: AuditCheck[] | null;
+  intended?: Record<string, unknown> | null;
+  result?: Record<string, unknown> | null;
+  steps?: unknown;
+};
+
+export type RunMiss = { judged: boolean; why_not?: string; misses: Array<{ kind: MissKind; item: PrefKey | "other" }> };
+
+/** 検索の欄で地図の項目と比べられる物（入れようとした条件の鍵） */
+const INTENDED_KEY: Partial<Record<PrefKey, string[]>> = {
+  rent: ["rent_max"],
+  floor_plan: ["floor_plan"],
+  walk: ["walk_minutes"],
+  building_age: ["building_age"],
+  area: ["station_names", "route_ids", "city_codes", "ward_names", "ward_name", "detail_ward", "detail_area", "itandi_lines", "reins_station_pairs", "reins_line"],
+};
+
+const has = (v: unknown): boolean => (Array.isArray(v) ? v.length > 0 : v != null && String(v).trim() !== "");
+
+function intendedHas(intended: Record<string, unknown> | null | undefined, item: PrefKey): boolean | null {
+  const keys = INTENDED_KEY[item];
+  if (!keys || !intended) return null; // 比べられない
+  return keys.some((k) => has(intended[k]));
+}
+
+/** 条件違いの札 → 項目 */
+export function condItemOf(c: Pick<AuditCheck, "code" | "cause_key" | "severity">): PrefKey | "other" | null {
+  const ck = String(c.cause_key ?? "");
+  switch (c.code) {
+    case "RENT_MISMATCH": return c.severity === "bad" ? "rent" : null;
+    case "FLOOR_PLAN_DROPPED": return "floor_plan";
+    case "CONDITION_STALE": return c.severity === "bad" ? "other" : null;
+    case "CONDITION_DRIFT": {
+      if (c.severity !== "bad") return null;
+      const f = ck.split(":")[2] ?? "";
+      if (/rent/.test(f)) return "rent";
+      if (/floor_plan|layout/.test(f)) return "floor_plan";
+      if (/walk/.test(f)) return "walk";
+      if (/age/.test(f)) return "building_age";
+      if (/station|area|ward|route|city/.test(f)) return "area";
+      return "other";
+    }
+    case "CONDITION_MISREAD": {
+      if (/:rent/.test(ck)) return "rent";
+      if (/:floor_plan/.test(ck)) return "floor_plan";
+      if (/:walk/.test(ck)) return "walk";
+      if (/:age/.test(ck)) return "building_age";
+      return "other";
+    }
+    default: return null;
+  }
+}
+
+/** 0件だったか（読めなければ false） */
+export function isZeroRun(r: Pick<MissRun, "checks" | "result" | "steps">): boolean {
+  const checks = r.checks ?? [];
+  if (checks.some((c) => c.code === "ZERO_CONFIRMED" && /:no_newer_than_last$/.test(String(c.cause_key)))) return false;
+  if (checks.some((c) => c.code === "ZERO_CONFIRMED" || c.code === "ZERO_UNCONFIRMED")) return true;
+  const res = r.result ?? {};
+  if (res.stopped_at_last_search) return false;
+  if (res.property_count === 0) return true;
+  const cfs = (res.count_from_steps as { rows_after_search?: number | null } | undefined) ?? countFromSteps(r.steps);
+  return cfs?.rows_after_search === 0;
+}
+
+/** 1回の検索の外れ（map はその回のお客様の地図・無ければ ③は見ない） */
+export function missOfRun(r: MissRun, map: PrefMap | null): RunMiss {
+  if (r.error_kind === "stopped") return { judged: false, why_not: "人が止めた", misses: [] };
+  if ((r.checks ?? []).some((c) => c.code === "DOUBLE_FILL")) return { judged: false, why_not: "2本目（幽霊）", misses: [] };
+  if (r.status !== "finished") return { judged: false, why_not: "終わっていない", misses: [] };
+  const misses: RunMiss["misses"] = [];
+  const zero = isZeroRun(r);
+  if (zero) misses.push({ kind: "zero", item: "other" });
+  const condSeen = new Set<string>();
+  for (const c of r.checks ?? []) {
+    const it = condItemOf(c);
+    if (it && !condSeen.has(it)) { condSeen.add(it); misses.push({ kind: "cond", item: it }); }
+  }
+  for (const p of map?.items ?? []) {
+    if (p.needs_check) continue;
+    const got = intendedHas(r.intended, p.item);
+    if (got == null) continue;
+    if ((p.strength === "must" || p.strength === "first") && !got) misses.push({ kind: "pref_must", item: p.item });
+    else if (zero && (p.strength === "second" || p.strength === "unsure") && got) misses.push({ kind: "pref_soft_zero", item: p.item });
+  }
+  return { judged: true, misses };
+}
+
+export type MissDaily = {
+  site: string;
+  runs: number;
+  judged: number;
+  /** 型ごとの回数（1回に同じ型が何項目あっても1回） */
+  kinds: Record<MissKind, number>;
+  /** 型×項目の回数（多い順） */
+  cells: Array<{ kind: MissKind; item: PrefKey | "other"; n: number; runs: string[] }>;
+  /** 地図があった回 */
+  with_map: number;
+  not_judged: Record<string, number>;
+};
+
+/** 1日分をサイトごと（と all）に数える。maps は property_customer_id → condition_tiers を持つ行 */
+export function buildMissDaily(
+  runs: ReadonlyArray<MissRun>,
+  customers: ReadonlyMap<string, { condition_tiers?: unknown }>,
+): MissDaily[] {
+  const by = new Map<string, MissDaily & { cellMap: Map<string, { kind: MissKind; item: PrefKey | "other"; n: number; runs: string[] }> }>();
+  const get = (site: string) => by.get(site) ?? by.set(site, {
+    site, runs: 0, judged: 0, kinds: { zero: 0, cond: 0, pref_must: 0, pref_soft_zero: 0 }, cells: [], with_map: 0, not_judged: {}, cellMap: new Map(),
+  }).get(site)!;
+  for (const r of runs) {
+    const map = r.property_customer_id ? readPrefMap(customers.get(r.property_customer_id) ?? null) : null;
+    const m = missOfRun(r, map);
+    for (const site of [String(r.site ?? "?"), "all"]) {
+      const d = get(site);
+      d.runs++;
+      if (!m.judged) { d.not_judged[m.why_not ?? "?"] = (d.not_judged[m.why_not ?? "?"] ?? 0) + 1; continue; }
+      d.judged++;
+      if (map) d.with_map++;
+      for (const k of new Set(m.misses.map((x) => x.kind))) d.kinds[k]++;
+      for (const x of m.misses) {
+        const key = `${x.kind}|${x.item}`;
+        const c = d.cellMap.get(key) ?? d.cellMap.set(key, { kind: x.kind, item: x.item, n: 0, runs: [] }).get(key)!;
+        c.n++;
+        if (c.runs.length < 5) c.runs.push(String(r.run_id).slice(0, 8));
+      }
+    }
+  }
+  return [...by.values()].map(({ cellMap, ...d }) => ({
+    ...d,
+    cells: [...cellMap.values()].sort((a, b) => b.n - a.n || MISS_KINDS.indexOf(a.kind) - MISS_KINDS.indexOf(b.kind)),
+  })).sort((a, b) => (a.site === "all" ? 1 : b.site === "all" ? -1 : b.runs - a.runs));
+}
+
+const itemJa = (it: PrefKey | "other") => (it === "other" ? "" : `（${PREF_KEY_JA[it]}）`);
+
+/** 一番弱い所（無ければ null） */
+export function weakestOf(d: MissDaily): MissDaily["cells"][number] | null {
+  return d.cells[0] ?? null;
+}
+
+export function missDailyLine(d: MissDaily): string {
+  const w = weakestOf(d);
+  const k = MISS_KINDS.map((x) => `${MISS_KIND_JA[x]} ${d.kinds[x]}`).join("・");
+  return `- 物件検索の外れ（${d.site}）: 判定 ${d.judged}回／${d.runs}回（地図あり ${d.with_map}）・${k}・一番弱い所 ${w ? `${MISS_KIND_JA[w.kind]}${itemJa(w.item)} ${w.n}回（例 ${w.runs.join(",")}）` : "—"}`;
+}
+
+/** quality_daily の行（scope=all・サイトは metric の後ろ）。書くかどうかは呼ぶ側（台本）が決める */
+export function missDailyRows(d: MissDaily): Array<{ metric: string; value: number; n: number; detail: Record<string, unknown> }> {
+  const rows = MISS_KINDS.map((k) => ({ metric: `pro_search_miss:${k}:${d.site}`, value: d.kinds[k], n: d.judged, detail: { cells: d.cells.filter((c) => c.kind === k).slice(0, 8) } }));
+  const w = weakestOf(d);
+  rows.push({ metric: `pro_search_miss_weakest:${d.site}`, value: w?.n ?? 0, n: d.judged, detail: { cells: w ? [w] : [], label: w ? `${MISS_KIND_JA[w.kind]}${itemJa(w.item)}` : null } as never });
+  return rows;
+}
+
+/**
+ * 毎朝の1枚（scripts/self-improve.ts）の1行: quality_daily の pro_search_miss_weakest:<site> の最新の日を、前の日と比べる（記録だけ）。
+ *   行は cron（SEARCH_MISS_DAILY が on の時だけ書く）からしか来ない＝行が無ければ null（off の間は何も出さない＝同じスイッチ）。
+ *   直しの候補: 一番弱い所の回数が前の日より増えた時だけ。
+ */
+export function missWeakestMorningLine(rows: ReadonlyArray<{ day: string; metric: string; value: number | string | null; n?: number | null; detail?: unknown }>): { line: string | null; fixes: string[] } {
+  const ws = rows.filter((r) => r.metric.startsWith("pro_search_miss_weakest:"));
+  const day = [...new Set(ws.map((r) => r.day))].sort().pop();
+  if (!day) return { line: null, fixes: [] };
+  const prevDay = new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const parts: string[] = [];
+  const fixes: string[] = [];
+  for (const site of ["all", "realpro", "itandi"]) {
+    const r = ws.find((x) => x.day === day && x.metric === `pro_search_miss_weakest:${site}`);
+    if (!r) continue;
+    const label = ((r.detail as { label?: string | null } | null)?.label) ?? null;
+    const v = Number(r.value ?? 0);
+    const p = ws.find((x) => x.day === prevDay && x.metric === `pro_search_miss_weakest:${site}`);
+    const pv = p ? Number(p.value ?? 0) : null;
+    parts.push(`${site} ${label ? `${label} ${v}回` : "なし"}／判定 ${r.n ?? "—"}回${pv == null ? "" : `（前の日 ${pv >= 0 && v - pv >= 0 ? "+" : ""}${v - pv}）`}`);
+    if (pv != null && v > pv && label) fixes.push(`物件検索の外れの一番弱い所が前の日より増えた（${site}・${label} ${pv}→${v}）→ 作業員L2・台帳 #474`);
+  }
+  return { line: `- 物件検索の外れ（${day}・一番弱い所）: ${parts.join("・") || "—"}（作業員L2・台帳 #474・pro_search_miss）`, fixes };
+}
+
+// ─── 統括Pro の材料（台帳 #474 の案3・PRO_SEARCH_MISS_CAUSE・既定 off）─────────────────────────
+/** 一番弱い外れ（型×項目×サイト）。quality_daily の pro_search_miss_weakest:<site> の detail.cells[0] から */
+export type MissWeakest = { day: string; site: string; kind: MissKind; item: string; n: number; judged: number | null };
+export const MISS_EVIDENCE_LABEL = "物件検索の外れ（一番弱い所）";
+
+/** quality_daily の行から、最新の日の一番弱い外れ（site を先に・無ければ all）。回数 0 や形の違う行は null */
+export function weakestFromQdRows(rows: ReadonlyArray<{ day: string; metric: string; value: number | string | null; n?: number | null; detail?: unknown }>, site = "all"): MissWeakest | null {
+  const ws = rows.filter((r) => r.metric.startsWith("pro_search_miss_weakest:"));
+  const day = [...new Set(ws.map((r) => r.day))].sort().pop();
+  if (!day) return null;
+  const r = ws.find((x) => x.day === day && x.metric === `pro_search_miss_weakest:${site}`) ?? ws.find((x) => x.day === day && x.metric === "pro_search_miss_weakest:all");
+  const c = ((r?.detail as { cells?: Array<{ kind?: string; item?: string; n?: number }> } | null)?.cells ?? [])[0];
+  if (!r || !c || !MISS_KINDS.includes(c.kind as MissKind) || !(Number(c.n) > 0)) return null;
+  return { day, site: r.metric.split(":")[1] ?? site, kind: c.kind as MissKind, item: String(c.item ?? "other"), n: Number(c.n), judged: r.n == null ? null : Number(r.n) };
+}
+
+/** 統括Pro の根拠の1行（決まった形＝凍結した問題集の再生でも読み直せる） */
+export function missEvidenceRow(w: MissWeakest): { label: string; value: string; guessed: boolean } {
+  const ja = `${MISS_KIND_JA[w.kind]}${w.item === "other" ? "" : `（${PREF_KEY_JA[w.item as PrefKey] ?? w.item}）`}`;
+  return { label: MISS_EVIDENCE_LABEL, value: `型=${w.kind} 項目=${w.item} サイト=${w.site} 回=${w.n} 判定=${w.judged ?? "?"} 日=${w.day}｜${ja} ${w.n}回／判定${w.judged ?? "?"}回`, guessed: false };
+}
+
+/** 根拠の行から読み直す（無い・形が違えば null） */
+export function parseMissEvidence(ev: ReadonlyArray<{ label?: string; value?: string }>): MissWeakest | null {
+  const row = ev.find((e) => e.label === MISS_EVIDENCE_LABEL);
+  const m = String(row?.value ?? "").match(/型=(\S+) 項目=(\S+) サイト=(\S+) 回=(\d+) 判定=(\d+|\?) 日=(\d{4}-\d{2}-\d{2})/);
+  if (!m || !MISS_KINDS.includes(m[1] as MissKind)) return null;
+  return { kind: m[1] as MissKind, item: m[2], site: m[3], n: Number(m[4]), judged: m[5] === "?" ? null : Number(m[5]), day: m[6] };
+}
+
+// ─── 段A の凍結問題の候補（台帳 #474 の案4）─────────────────────────
+/** 一番弱い外れ（型×項目）に当たった回。site が all でなければそのサイトだけ */
+export function runsHittingWeakest(
+  runs: ReadonlyArray<MissRun & { id?: number | string | null }>,
+  customers: ReadonlyMap<string, { condition_tiers?: unknown }>,
+  w: Pick<MissWeakest, "kind" | "item" | "site">,
+): Array<{ id: number | string | null; run_id: string; site: string; created_at: string; kind: MissKind; item: string }> {
+  const out: Array<{ id: number | string | null; run_id: string; site: string; created_at: string; kind: MissKind; item: string }> = [];
+  for (const r of runs) {
+    if (w.site !== "all" && String(r.site ?? "") !== w.site) continue;
+    const map = r.property_customer_id ? readPrefMap(customers.get(r.property_customer_id) ?? null) : null;
+    const m = missOfRun(r, map);
+    if (m.misses.some((x) => x.kind === w.kind && x.item === w.item)) {
+      out.push({ id: r.id ?? null, run_id: String(r.run_id), site: String(r.site ?? "?"), created_at: r.created_at, kind: w.kind, item: w.item });
+    }
+  }
+  return out;
+}
+
+/** 段A（scripts/search-pro-exam/truth.json）に足す候補の形。log_id は一番弱い外れの行を根拠に持つ統括Pro の行（無ければ null＝PRO_SEARCH_MISS_CAUSE の後を待つ） */
+export type MissExamCandidate = {
+  id: string;
+  log_id: number | null;
+  source: string;
+  note: string;
+  atoms_all: string[];
+  search_audit_ids: Array<number | string | null>;
+  runs: string[];
+};
+
+export function missExamCandidate(
+  w: MissWeakest,
+  hits: ReadonlyArray<{ id: number | string | null; run_id: string }>,
+  proLogs: ReadonlyArray<{ id: number; evidence?: ReadonlyArray<{ label?: string; value?: string }> | null }>,
+): MissExamCandidate {
+  const log = proLogs.find((l) => {
+    const p = parseMissEvidence(l.evidence ?? []);
+    return !!p && p.kind === w.kind && p.item === w.item && p.day === w.day;
+  });
+  return {
+    id: `miss-${w.day}-${w.kind}-${w.item}-${w.site}`,
+    log_id: log?.id ?? null,
+    source: `search-miss-daily ${w.day} 一番弱い外れ（${w.kind}・${w.item}・${w.site}・${w.n}回／判定${w.judged ?? "?"}回）`,
+    note: log ? "統括Pro の根拠にこの外れの行がある＝原子 c_search_miss_<型> を出すか見る" : "統括Pro の根拠にまだこの外れの行が無い（PRO_SEARCH_MISS_CAUSE を on にした後の行を待つ）",
+    atoms_all: [`c_search_miss_${w.kind}`],
+    search_audit_ids: hits.map((h) => h.id).slice(0, 20),
+    runs: hits.map((h) => String(h.run_id).slice(0, 8)).slice(0, 20),
+  };
+}

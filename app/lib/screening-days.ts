@@ -3,8 +3,9 @@
 // 2026-11-13 作業員9（統括役）: 会社の事実（company-facts）と手続きの答え（procedure-question の PROCEDURE_FACTS.flow）の両方に
 //   「早ければ2〜3営業日、長くて1週間程」が残っていた。竹内さんの実送信の言い方「保証会社による入居審査（通常3日〜10日程）」にそろえる。
 //   決定は1つなのでスイッチも1つ（COMPANY_FACT_SCREENING_DAYS_UNIFY・既定 off）。両方のファイルから読むため、循環しないよう別の部品にした。
+import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ・既定 off）
 export function screeningDaysUnifyOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.COMPANY_FACT_SCREENING_DAYS_UNIFY ?? "").trim().toLowerCase() === "on";
+  return stagedOnGlobal("COMPANY_FACT_SCREENING_DAYS_UNIFY", env);
 }
 export function unifyScreeningDays(fact: string, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): string {
   if (!screeningDaysUnifyOn(env)) return fact;

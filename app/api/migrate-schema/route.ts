@@ -124,6 +124,8 @@ ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS walk_minutes INTEGER;
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS floor_plan TEXT;
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS initial_cost_limit INTEGER;
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS building_age INTEGER;
+-- 2026-12-09 竹内さん許可（統括役 DDL 済み）: 「〇階以上」の下限（2階以上・1階以外 → 2。高層階など数の無い物は入れない）
+ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS floor_min INTEGER;
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS other_requests TEXT;
 
 -- updated_at 自動更新トリガー
@@ -1903,6 +1905,10 @@ ALTER TABLE ai_reply_knowledge ADD COLUMN IF NOT EXISTS last_judged_at TIMESTAMP
 -- 通勤先駅・通勤時間（指定ある顧客用。徒歩分とは別バッジで表示）（2026-08-12）
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS commute_station TEXT;
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS commute_minutes INTEGER;
+-- 通勤の手段（train/bike/walk/car/motorbike/bus・null＝書いていない）。手段の無い「まで／から N分」は train・同じ文の手段の語で決める（2026-12-11 竹内さん承認・commute-mode-brain.ts・AREA_MODE_DIST）
+ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS commute_mode TEXT;
+-- 家賃の上限が管理費込みか（null＝言い方が無い・今まで通り／true＝管理費込み／false＝家賃だけ）（2026-12-11 竹内さん承認 Q5・KB 8f6b32df・rent-mgmt-flag.ts）
+ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS rent_max_includes_mgmt BOOLEAN;
 
 -- ── conversation_checkpoints: 会話チェックポイント（15件ごとのAI要約）（2026-08-13）──
 -- 15件ごとのメッセージブロックをHaikuが要約・重要事実を抽出して保存する。
@@ -2432,6 +2438,9 @@ ALTER TABLE property_pickup_completions ADD COLUMN IF NOT EXISTS announce_error 
 --   condition_summary_hash＝自由文のハッシュ＋版（文が変わらない限り DeepSeek を呼ばない）
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS condition_summary JSONB;
 ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS condition_summary_hash TEXT;
+-- 2026-12-08 作業員L 2代目（竹内さんの依頼 12/08・OK 済み）: 条件の段（第一・第二の間取り・広さ・帖・家賃の上限・retry.minResults）。条件を書いた後に作り直す（condition-tiers-store.ts・CONDITION_TIERS_STORE）。
+--   エリアの駅は入れない（desired_area 側）。null＝まだ作っていない（GET ?id= はその場で作る）
+ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS condition_tiers JSONB;
 -- 2026-09-24 竹内「読んだ結果を物件ごとに保存し、2回目以降は画像を読み直さない（希望との照合は文字だけ）」:
 --   画像で分析の物件ごとの事実。unit_key＝文字層の 物件名＋号室＋所在地（PDF の中身は出力日で毎回変わるので鍵にしない）。
 --   fp_hash＝切り出した間取り図の画素の sha256（同じ棟・同じ型の部屋は読み直さない）。prompt_version＝固定の前置きの版（変えたら読み直す）
@@ -3630,6 +3639,32 @@ CREATE TABLE IF NOT EXISTS customer_image_records (
 CREATE INDEX IF NOT EXISTS idx_customer_image_records_conv ON customer_image_records(conversation_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_customer_image_records_unit ON customer_image_records(unit_key) WHERE unit_key IS NOT NULL;
 ALTER TABLE customer_image_records ENABLE ROW LEVEL SECURITY;
+
+-- customer_portal_reads: お客様が送ってきたポータルの URL 1件 → ページの物件の値（2026-12-08 作業員A・竹内さん OK 案1-b・統括役が当てた）
+--   受け取った時に後で回して（webhook の返事は待たせない）SUUMO のページを1回読み、物件の値だけを残す（ページの本文・所在地は入れない）。
+--   🌟 の順位付け・案 C（customer-sent-property-server）はこの行を先に使う。app/lib/portal-read-store.ts・PORTAL_READ_STORE（既定 off）。
+--   主キーは (conversation_id, url)（同じ URL を別のお客様が送っても上書きしない・統括役 12/08）。サーバーだけが読み書き＝RLS は入れたまま
+CREATE TABLE IF NOT EXISTS customer_portal_reads (
+  url TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  message_id TEXT,
+  site TEXT NOT NULL,
+  status TEXT NOT NULL,
+  property_name TEXT,
+  station TEXT,
+  walk_min INTEGER,
+  rent_yen INTEGER,
+  admin_yen INTEGER,
+  madori TEXT,
+  area_sqm NUMERIC,
+  floor INTEGER,
+  read_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (conversation_id, url)
+);
+CREATE INDEX IF NOT EXISTS idx_customer_portal_reads_conv ON customer_portal_reads(conversation_id, read_at DESC);
+CREATE INDEX IF NOT EXISTS idx_customer_portal_reads_url ON customer_portal_reads(url);
+ALTER TABLE customer_portal_reads ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON customer_portal_reads FROM anon, authenticated;
 
 -- 物件送った表を「共有した／お客様に送った」「どの経路で送ったか」で読む（2026-09-24 竹内「どれ物件ピックアップで送ったか
 --   物件オススメで送ったかもわかる」）。source の値と意味は変えない（'vision'＝照合できなかった印のまま）。判定は app/lib/sent-delivery.ts
@@ -6315,6 +6350,11 @@ CREATE INDEX IF NOT EXISTS idx_shadow_brain_runs_switch_at ON shadow_brain_runs(
 CREATE INDEX IF NOT EXISTS idx_shadow_brain_runs_turn ON shadow_brain_runs(conversation_id, analyzed_msg_ts);
 CREATE INDEX IF NOT EXISTS idx_shadow_brain_runs_at ON shadow_brain_runs(created_at DESC);
 ALTER TABLE shadow_brain_runs ENABLE ROW LEVEL SECURITY;
+-- 2026-12-06 21時台 作業員A（竹内さんの決め「影の比べを DeepSeek で回す」・BRAIN_SHADOW_PROVIDER 既定 off）: 行の provider（claude＝本番の Claude の off と比べる・deepseek＝off と on の両方を DeepSeek で）と、段上げの前の Claude の確かめ（pending／pass／fail）
+ALTER TABLE shadow_brain_runs ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'claude';
+ALTER TABLE shadow_targets ADD COLUMN IF NOT EXISTS claude_check TEXT;
+ALTER TABLE shadow_targets ADD COLUMN IF NOT EXISTS claude_check_at TIMESTAMPTZ;
+ALTER TABLE shadow_targets ADD COLUMN IF NOT EXISTS claude_check_note TEXT;
 -- スキーマキャッシュ再読込（新カラム追加後に必須・末尾で再実行）
 SELECT pg_notify('pgrst', 'reload schema');
 

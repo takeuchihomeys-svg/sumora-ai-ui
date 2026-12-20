@@ -45,6 +45,8 @@ export function starStats(snaps: ReadonlyArray<SnapLite>): Record<"all" | Writer
 export const REACH_FIELDS: Record<ConditionStatementKind, string[]> = {
   エリア: ["desired_area"], 家賃: ["rent_max", "rent_min"], 間取り: ["floor_plan"], 入居時期: ["move_in_time"], NG: ["ng_points"], 設備: ["preferences", "other_requests", "ng_points"],
   通勤: ["commute_station", "commute_minutes"], ペット: ["pet", "preferences", "other_requests"], 徒歩: ["walk_minutes"],
+  // 2026-12-09 作業員D（CONDITION_KINDS_MORE）: 広さ・築年数・階（階は書く列が無い＝届きは数えない）
+  広さ: ["floor_area_min", "floor_area_max"], 築年数: ["building_age"], 階: [],
 } as Record<ConditionStatementKind, string[]>;
 
 /** 2026-11-18 広さの種類（condition-reading には無い）。REACH_SIZE=on の時だけ数える（既定 off）。㎡・平米・帖で広さを言った発言 */
@@ -78,7 +80,7 @@ export function conditionReachStats(i: {
     const turn = classifyConditionTurn(m.text);
     if (!turn.conditionText) continue;
     const kinds: string[] = [...new Set(readConditionStatements(m.text).map((x) => x.kind as string))];
-    if (sizeOn && sizeStatementOf(turn.conditionText)) kinds.push("広さ");
+    if (sizeOn && sizeStatementOf(turn.conditionText) && !kinds.includes("広さ")) kinds.push("広さ");
     if (!kinds.length) continue;
     const t = Date.parse(m.created_at);
     const near = (histByPc.get(pc) ?? []).filter((h) => { const x = Date.parse(h.created_at); return x >= t - 60_000 && x <= t + 30 * 60_000; });

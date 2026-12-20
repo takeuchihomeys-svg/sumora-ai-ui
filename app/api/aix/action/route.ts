@@ -5,8 +5,12 @@ import { followupRevive1021Enabled, hasNewArrivalFact, composeFollowupText, sani
 // 2026-10-22 竹内さんの決定（4f027a6b・721d5cf3）: AIX のブレイン（実行の指揮官＋実行役＋確かめ）。AIX_BRAIN のボタンごとの切替（既定＝内覧日調整だけ）
 import { aixBrainEnabledFor } from "@/app/lib/aix-brain";
 import { staffInputsFromBody, pickerValueOf } from "@/app/lib/aix-brain-inputs";
+import { aixReadCardFirstNote, aixReadCardFirstResultAimsUsed, aixReadCardFirstLiveUsed, aixReadCardFirstAimsLiveOn, trailingCustomerText } from "@/app/lib/aix-brain-read-card";
+import { cmUnavailNameFirstOn, cmUnavailOpening, cmUnavailNeedsBrought } from "@/app/lib/check-cm-opening";
+import { adaptStaticWithoutPromise } from "@/app/lib/adapt-promise";
 import { buildOccupantMgmtInfo, ensureOccupantCondition, isOccupantPolicy, occupantFormat, OCCUPANT_RULES } from "@/app/lib/aix-occupant-picker";
 import { buildHoldMgmtInfo, buildFloorMgmtInfo, holdFormat, floorFormat, HOLD_RULES, FLOOR_RULES, isHoldResult, ensureHoldResult, ensureFloorColor } from "@/app/lib/aix-hold-floor-picker";
+import { composeSentEquipmentText, parseSentEquipmentItems, sentEquipmentInputError } from "@/app/lib/aix-sent-equipment";
 import { aixRequestMustUseClaude, applicationStatusPosition, applicationStatusTextOk, composeApplicationStatusText, composeRoomVacanciesText, ensureScreeningSupportLine, parseVacancyRows, SCREENING_BASIC_STANCE, stripUncheckedScreeningClaims, type ApplicationStatusInput } from "@/app/lib/aix-new-pickers";
 import { NextRequest, NextResponse, after } from "next/server";
 import { buildMustSendNote, mustMoveInLabel, normalizeRequirementStrengths } from "@/app/lib/requirement-strength";
@@ -26,6 +30,7 @@ import { stripPreStarMemo, preStarMemoStripOn } from "@/app/lib/pre-star-memo";
 import { buildEstimateItem, calcSavings, DAY_RENT_NOTE, NO_AMOUNT_FALLBACK } from "@/app/lib/estimate-body";
 // 2026-10-01: 物件確認した（御見積書同封）の締め（scripts/audit-check-result-lines.ts）
 import { appendCheckResultReceipt } from "@/app/lib/check-result-closing";
+import { ALT_FLOOR_SLOT, checkAltTakeuchiFormOn, dropAltSlot, endedRoomFromConversation, roomOfText, takeuchiAltSameText } from "@/app/lib/check-alt-room";
 import { customerAskedEstimate, decideGapHoldClose, readDecideGaps, type BrainGap } from "@/app/lib/customer-mindset";
 import { fixSecondPersonOkyaku } from "@/app/lib/okyaku-address";
 import { fixBulkCheckWording } from "@/app/lib/bulk-check-wording";
@@ -115,6 +120,7 @@ import { wardOfPickupRow, moveInFactOfPickup, buildMoveInFactNote, findMoveInCla
 import { labelHistoryTextForAix, labelsPastPickupFor, isPastPickupSend, PAST_PICKUP_HISTORY_NOTE, parsePickupFact, buildPickupFactsNote, findPickupSendConflicts, restoreConditionDots, type PickupFact } from "@/app/lib/pickup-send-facts";
 // 2026-09-16 竹内（𝒮 さん事例）: 会話の時刻（履歴の行に時刻が無い）・「先程」の直し
 import { buildConversationClockNote, fixStaleRecentReference, absolutizeRelativeDays, jstDayLabel } from "@/app/lib/relative-date";
+import { timeWordsLedgerOn, buildTimeWordsLedger } from "@/app/lib/time-words-ledger";
 // 2026-09-16 竹内（𝒮 さん事例）: 1日に出す内覧の時間は1つ（お客様が日にちを指定した日だけ空き時間を全部）
 import { limitViewingSlotsInReply, stripDayAfterTomorrowLabel } from "@/app/lib/viewing-slots";
 // 2026-10-05 竹内（ゆいと事例）「日程はお客さんから指定がなければいれない」: 日程の材料が無いのに出た日程の段を落とす（内覧へ！の出口）
@@ -148,6 +154,8 @@ import { joinAixJsonParts } from "@/app/lib/aix-json-parts";
 import { maskExampleForPrompt } from "@/app/lib/example-name-mask"; // 2026-12-03 作業員A（AIX_EXAMPLE_NAME_MASK）: 手本の他のお客様の名前・連絡先を伏せる
 // 2026-10-06 ⑰: {"message"} の JSON が読めない時に生の出力を文にしない（物件ピックアップの下書きに "} が残り名前の行が消えた・十数か所の同じ読み取りを1つに）
 import { readAixMessageJson, stripJsonEdgeResidue } from "@/app/lib/aix-message-json";
+// 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件確認した→物件について の広げ（管理会社と言わない型・入居日について）
+import { aboutizeText, aboutizeOutput, ABOUT_VIA_RULE, ABOUT_VIA_PATTERNS, aboutMoveInFromBody, aboutMoveInInputError, aboutMoveInInfo, aboutMoveInTemplate } from "@/app/lib/aix-check-about"; import { aixMoveInAboutOn, aboutMoveInTakeuchiTemplate } from "@/app/lib/aix-movein-about"; // 2026-12-11 竹内さん（KB b2bcbbe4）
 import { moveInApplyInviteLine, equipmentDefaultClose, aixTakeuchiFormOn, aixTakeuchiPickupOn, takeuchiPickupSystem, takeuchiPickupConditionsRule } from "@/app/lib/aix-takeuchi-form";
 import { buildEstimateSecondNote, resolveEstimateClosing, ensureEstimateClosing, estimateClosingByAppealOn, type EstimateClosing } from "@/app/lib/estimate-second-message";
 import { loadEstimateAppeal } from "@/app/lib/estimate-appeal-server"; // 2026-10-08 11巡目 竹内さんの送信の形
@@ -184,6 +192,8 @@ import { pickupFocusOneEnabled, pickupFocusCandidates, pickupFocusNote , pickupS
 import { equipWishPickupOn, latestEquipWishTopics, equipWishPickupNote } from "@/app/lib/equip-wish-pickup";
 import { broughtMaterialLine, checkResultFormMaterial, aixCheckFormMaterialEnabled } from "@/app/lib/aix-brought-prefill";
 import { estimateImageRoleOn, estimateRoleUrls, estimateRoleRows } from "@/app/lib/estimate-image-role";
+import { noteWriterMark } from "@/app/lib/writer-mark";
+import { ensureWriterMarks, snapWithWriterMarks } from "@/app/lib/writer-mark-server"; // 2026-12-10 作業員C（#1074）: ログだけだった AIX の印を aix_generate_log.conditions_snapshot.writer_marks に残す
 
 export const maxDuration = 300;
 
@@ -1566,8 +1576,11 @@ ${SMORA_COMMON_RULES}
   // 2026-09-17 竹内（AIX キャッシュ点検）: 文字列のまま渡して自動分割 → [shared（GENERATION_SYSTEM+SMORA_COMMON_RULES）1h][固有文 5m][adaptDynamic なし]。
   //   固有文は全アクション共通なので鍵を共有する。改善ルール（adaptation_improvement_rules・actionType 別）と AIX-META は動的のまま
   //   （固有文に混ぜるとアクションごとに鍵が割れる）
+  // 2026-12-16 作業員W1（ADAPT_NO_PICKUP_PROMISE・既定 off・app/lib/adapt-promise.ts）: 物件確認した の言い直しだけ、探す約束を足させる例の行を外す（10/01 の決めを上書きしていた）
+  const adaptNoPromise = adaptStaticWithoutPromise(adaptStaticSystem, actionLabel);
+  if (adaptNoPromise.applied) noteWriterMark("adapt_no_pickup_promise");
   const raw = await callClaude(
-    adaptStaticSystem,
+    adaptNoPromise.text,
     `${conversationHistory}\n\n上記の会話を読み、確定済みのベースメッセージの内容・結果・アクションは一切変えずに、言い方だけを会話に馴染ませた最終メッセージを出力してください。`,
     actionLabel,
     adaptDynamic || undefined
@@ -1717,6 +1730,7 @@ const AIX_SUGGEST_TEMPLATE_CATEGORY: Record<string, string> = {
 
 async function handleAction(request: NextRequest): Promise<Response> {
   try {
+    const wmStore = ensureWriterMarks(); // #1074: この AIX の1回の印の器（試験の器があればそれ）
     const body = await request.json();
     // 2026-09-17 竹内（AIX キャッシュ点検）: 会話 ID を計測用ヘッダ（x-sumora-llm-conversation）へ。POST で run() した箱に入れる
     // 2026-09-26: 歯止め（申込以降・時刻の線）は本文を読む前に決める — DeepSeek に回る時は線より前の履歴をここで落とす
@@ -1737,9 +1751,26 @@ async function handleAction(request: NextRequest): Promise<Response> {
         console.log(JSON.stringify({ tag: "deepseek-cutoff:aix-history", action: body.action ?? null, conversationId: convId, before, after: (body.recent_messages as unknown[]).length }));
       }
     }
+    // 2026-12-10 竹内さんの決定（電話の後はスタッフが内容を入れる）・STAFF_CHECK_NOTE_MATERIAL（既定 off）: AIX【物件確認した】で補足が空の時、
+    //   24時間の中にスタッフが入れた電話の内容（一番新しい1件・伏せて）を補足（staff_note）に入れる。DeepSeek に渡してよい線より前の物は入れない
+    if (convId && body.action === "property_check_result" && !(typeof body.staff_note === "string" && body.staff_note.trim())) {
+      try {
+        const { maskedCallNoteStaffNote, staffCheckNoteMaterialOn } = await import("@/app/lib/staff-call-note-server");
+        if (!staffCheckNoteMaterialOn()) throw new Error("off");
+        const { loadStaffCallNotes } = await import("@/app/lib/customer-memo-server");
+        const nowMs = Date.now();
+        const dayAgo = new Date(nowMs - 86_400_000).toISOString();
+        const cut = reqCtx?.cutoff ? String(reqCtx.cutoff) : null;
+        const after = cut && Date.parse(cut) > Date.parse(dayAgo) ? cut : dayAgo;
+        const note = maskedCallNoteStaffNote(await loadStaffCallNotes(convId), { nowMs, after, names: [typeof body.customer_name === "string" ? body.customer_name : null] });
+        if (note) { body.staff_note = note; console.log(JSON.stringify({ tag: "aix:staff-call-note", conversationId: convId, chars: note.length })); }
+      } catch { /* 読めない時は今まで通り */ }
+    }
     const { action, account, customer_name, image_url, image_urls, condition_image_url, property_image_url, customer_conditions, extra_input, parsed_estimate, recent_messages, check_pattern, vacating_note, calendar_info, vacancy_status, has_estimate, move_out_date, keyword, property_name, property_names, property_vacancy_dates, property_count, all_properties_available, prop_statuses, include_estimate_text, show_viewing_invite, app_push_type, appeal_points, other_room_status, conversation_id: conversationId } = body;
     // 2026-09-18 竹内: 見積書送る【AIX】の「🎁 キャンペーン」欄（任意）。入れると2通目（カバーレター）に1文が入る
     const estimateCampaign = typeof body.estimate_campaign === "string" ? body.estimate_campaign : "";
+    // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: AIX【物件確認した】→物件について から送った確認（管理会社と言わない形）。入居日について は常に
+    const checkViaAbout = action === "property_check_result" && (check_pattern === "about_move_in" || (body.check_via === "about" && ABOUT_VIA_PATTERNS.has(String(check_pattern ?? ""))));
 
     // #30: max_tokens 尻切れ検知ログ・max_tokens決定用のアクション名（リクエストスコープ）
     const currentAction = String(action ?? "");
@@ -1749,6 +1780,7 @@ async function handleAction(request: NextRequest): Promise<Response> {
     //   既にある行は触らない（ignoreDuplicates）。詳しくは app/lib/estimate-image-role.ts。既定 on
     if (convId && estimateImageRoleOn()) {
       const roleUrls = estimateRoleUrls(body as { estimate_image_urls?: unknown; estimate_image_url?: unknown }, convId);
+      if (roleUrls.length) noteWriterMark("estimate_image_role", roleUrls.length); // #1074: after の外で数える
       if (roleUrls.length) after(async () => {
         const { error } = await supabase.from("image_details").upsert(estimateRoleRows(roleUrls, convId), { onConflict: "image_url", ignoreDuplicates: true });
         console.log(JSON.stringify({ tag: "aix:estimate-image-role", conversationId: convId, action: currentAction, n: roleUrls.length, error: error?.message ?? null }));
@@ -1896,8 +1928,12 @@ async function handleAction(request: NextRequest): Promise<Response> {
       .slice(-20);
     const labelPastPickup = labelsPastPickupFor(action);
     const pastPickupSendTexts = labelPastPickup ? historyRowsForAix.filter((m) => isPastPickupSend(m.sender, m.text)).map((m) => m.text) : [];
+    // 2026-12-10 作業員L2（PROMPT_TIME_WORDS_LEDGER・既定 off）: 履歴の行に日付が無い → 時の言葉を含む前の日の発言だけ発言日つきで（time-words-ledger.ts・生成・最終チェックと同じ関数）
+    const aixTimeWordsLedger = timeWordsLedgerOn()
+      ? buildTimeWordsLedger(recentMsgsForHistory.map((m) => ({ sender: m.sender, text: m.text, createdAt: (m as { rawCreatedAt?: string }).rawCreatedAt ?? null })), Date.now())
+      : "";
     const recentHistory = recentMsgsForHistory.length > 0
-      ? aixClockNote + "\n\n【直近の会話履歴（この流れを踏まえて文を作ること）】\n" +
+      ? aixClockNote + aixTimeWordsLedger + "\n\n【直近の会話履歴（この流れを踏まえて文を作ること）】\n" +
         historyRowsForAix
           .map((m) => `${m.sender === "customer" ? "お客様" : "スモラ"}: ${labelHistoryTextForAix(m.sender, m.text, { labelPastPickup })}`)
           .join("\n") +
@@ -2023,6 +2059,21 @@ async function handleAction(request: NextRequest): Promise<Response> {
         : "",
     ].filter(Boolean).join("\n");
     if (aixContractNote) console.log(JSON.stringify({ tag: "aix:brain-contract", action, conversationId, len: aixContractNote.length }));
+    // 2026-12-10 作業員D（#827）: 物件確認した の1通目にもブレインの読みの札（AIX_READ_CARD_FIRST・既定 off・aix-brain-read-card.aixReadCardFirstNote）。確認の結果・金額は入力のまま
+    const aixCardFirstOpts = { lastCustomerAt: lastCustomerMsg?.rawCreatedAt ?? null, checkPattern: typeof check_pattern === "string" ? check_pattern : null, checkSub: typeof body.room_hold_result === "string" ? body.room_hold_result : null, liveCustomerText: aixReadCardFirstAimsLiveOn() ? trailingCustomerText(recentMsgArray as Array<{ sender?: string; text?: string }>) : null }; // 12/15 W1（#827 c）: 記録に目的・中期が無い時に最後のお客様の連投から作る元（AIX_READ_CARD_FIRST_AIMS_LIVE・既定 off）
+    const aixReadCardFirst = aixReadCardFirstNote(aixBrainMeta, String(action ?? ""), process.env, aixCardFirstOpts); // 12/15 W1: 古い判断は渡さない（2通目と同じ）
+    // 2026-12-16 作業員W1（統括役の頼み・#827）: 印は札が書き手の材料に本当に入った所で1回だけ付ける（今までは作った所で付けていた＝物件確認した の書き手は
+    //   brainGuidanceNote を読まないので届かない番にも印が付いた・off/on の入力トークンが4問とも同じだった）。材料に入れる所でこの関数を呼び、返り値（札）を足す
+    let aixCardFirstMarked = false;
+    const aixCardFirstReach = (where: string): string => {
+      if (!aixReadCardFirst) return "";
+      if (!aixCardFirstMarked) {
+        aixCardFirstMarked = true;
+        noteWriterMark("aix_read_card_first"); if (aixReadCardFirstResultAimsUsed(aixBrainMeta, process.env, aixCardFirstOpts, aixReadCardFirst)) noteWriterMark("aix_card_first_result_aims"); else if (aixReadCardFirstLiveUsed(aixBrainMeta, process.env, aixCardFirstOpts, aixReadCardFirst)) noteWriterMark("aix_card_first_aims_live");
+        console.log(JSON.stringify({ tag: "aix:brain-read-card-first", action, conversationId, len: aixReadCardFirst.length, where }));
+      }
+      return aixReadCardFirst;
+    };
     // ブレインノートをプロンプトに注入（戦略系→制約系の順）
     const brainGuidanceNote = (() => {
       if (!aixBrainMeta) return "";
@@ -2114,6 +2165,7 @@ async function handleAction(request: NextRequest): Promise<Response> {
         lines.push(`【⚠️ 顧客の質問（全て回答すること）】${aixBrainMeta.customer_questions.join("・")}`);
       }
       if (aixContractNote) lines.push(aixContractNote);
+      // 2026-12-16 W1: 札（AIX_READ_CARD_FIRST）はここに入れない＝物件確認した の書き手は brainGuidanceNote を読まない。会話を合わせる道の材料（pcrDynamicSuffix・adapt）で aixCardFirstReach から入れる
       return lines.length > 0 ? "\n\n" + lines.join("\n") : "";
     })() + aixViewingReportNote + aixApplyPeriodNote;
 
@@ -2527,7 +2579,7 @@ async function handleAction(request: NextRequest): Promise<Response> {
               conversation_id: conversationId,
               check_pattern: generateLogCheckPattern,
               generated_text: safeSlice(message, 2000),
-              conditions_snapshot: conditionsSnapshot,
+              conditions_snapshot: snapWithWriterMarks(conditionsSnapshot, wmStore), // 2026-12-10 作業員C（#1074）: ログだけだった AIX の印（writer_marks）も残す
             });
           } catch (e) {
             console.error("[aix/action] aix_generate_log insert failed (after callback):", e);
@@ -2538,6 +2590,12 @@ async function handleAction(request: NextRequest): Promise<Response> {
       //   finalize の注意（お客様への返信になっていない等）と**両方**出す（片方で上書きしない）
       // 2026-09-24: 呼び出し側の注意（extra.notice）が finalize・重複の注意を上書きして消していた → 全部つなぐ
       const { notice: extraNotice, ...extraRest } = (extra ?? {}) as Record<string, unknown> & { notice?: unknown };
+      // 2026-12-10 物件について から送る確認: 文に残った「管理会社に／へ（確認・交渉）」の2〜3字だけ外す（結果・金額・日付は1字も変えない）
+      if (checkViaAbout) {
+        const ab = aboutizeOutput(message);
+        if (ab.fixed || ab.left) console.log(JSON.stringify({ tag: "aix:check-about-mgmt-word", conversationId, check_pattern, fixed: ab.fixed, left: ab.left }));
+        message = ab.text;
+      }
       const checkExit = checkResultExit(message);
       const mergedNotice = [notice, typeof extraNotice === "string" ? extraNotice : "", pickupSendExitNotice(message), checkExit.notice, duplicateNotice].filter(Boolean).join("\n");
       return NextResponse.json({ ok: true, message_text: message, ...(mergedNotice ? { notice: mergedNotice } : {}), ...(checkExit.hold ? { send_hold: checkExit.hold } : {}), ...(suggestTemplateCategory ? { suggest_template_category: suggestTemplateCategory } : {}), ...extraRest });
@@ -2627,6 +2685,17 @@ async function handleAction(request: NextRequest): Promise<Response> {
     const pickupFacts: PickupFact[] = action === "property_send" ? pickupRowsForFacts.map((r) => parsePickupFact(r)) : [];
     const pickupWards = action === "property_send" ? pickupRowsForFacts.map((r) => wardOfPickupRow(r)) : [];
     const recMoveInFact = action === "property_recommendation" && pickupRowsForFacts.length === 1 ? moveInFactOfPickup(pickupRowsForFacts[0]) : null;
+    // 2026-12-16 W4（竹内さん「ちゃんとAIXツールとも連携させて質あげるように」・KB 1a4792c2・AIX_TOOL_FACTS_TO_REC・既定 off）:
+    //   AIX ツールから来た物件オススメ（1件）の事実の口（aix-tool-facts.ts）。シンプル（W2 の simple-rec-form の facts）に渡す。off なら null＝今まで通り
+    const aixToolFacts: import("@/app/lib/aix-tool-facts").AixToolFacts | null = await (async () => {
+      if (action !== "property_recommendation" || pickupRowsForFacts.length !== 1) return null;
+      const m = await import("@/app/lib/aix-tool-facts");
+      if (!m.aixToolFactsOn()) return null;
+      const prop = m.factsFromPickupRow(pickupRowsForFacts[0] as unknown as import("@/app/lib/aix-tool-facts").PickupFactsRow, {});
+      if (prop && body.is_new_arrival === true) prop.newArrival = true;
+      return { property: prop, aiSummary: null, nextTodo: null };
+    })();
+    if (aixToolFacts?.property) console.log(JSON.stringify({ tag: "aix:aix-tool-facts", size: aixToolFacts.property.sizeWords.length, eq: aixToolFacts.property.equipment.length, matched: aixToolFacts.property.matched.length, gaps: aixToolFacts.property.gaps.length }));
     // 2026-10-06 ⑫ 竹内（ゆいと 10月後半入居）「10月中の入居間に合う物件を送って決める…AIXツールのところにもちゃんと連携されるように」:
     //   お客様の要望の強さ（requirement-strength・webhook が LINE から書く）で入居時期が「絶対」なら、送付文に決めきる言い方（スタッフの実送信のまま）を注記で渡す
     // 2026-10-06 ⑰ 竹内「物件ピックアップの文のところもAIXツールと連携したら、最善の文が出来る」:
@@ -2692,6 +2761,20 @@ async function handleAction(request: NextRequest): Promise<Response> {
     // 2026-10-07 竹内（会話「し」・白基調）「希望の条件に合っていない部分をちゃんといれたうえで、具体的に内覧訴求」:
     //   送る束とお客様の要望の合う／合わない（資料から決定論・白基調の希望がある時だけ内装の色を DeepSeek で読む）を②③の材料と出口の注意に。
     //   app/lib/pickup-wants-fit.ts・戻すのは PICKUP_WANTS_FIT=off（色だけ PICKUP_INTERIOR_TONE=off）
+    // 2026-12-08 作業員C（台帳 #790・竹内さんの決定 12/08「条件の欄は全部 AIX ツールの採点・判断に届かせる」・UNSCORED_WISH_LINE 既定 off）:
+    //   送る束の行の equipment.uncovered（設備の鍵に当たらない希望＝点に入らない）を判断の材料に1行（読みは足さない・app/lib/unscored-wish-line.ts）
+    const unscoredWishNote = await (async (): Promise<string> => {
+      if (action !== "property_send" || pickupRowsForFacts.length === 0) return "";
+      try {
+        const uw = await import("@/app/lib/unscored-wish-line");
+        if (!uw.unscoredWishLineOn()) return "";
+        const note = uw.unscoredWishNoteForBundle(pickupRowsForFacts);
+        if (note) console.log(JSON.stringify({ tag: "aix:unscored-wish-note", conversationId, action, len: note.length }));
+        return note;
+      } catch { return ""; }
+    })();
+    // 2026-12-09 作業員L2（台帳 #479・PROPERTY_UNDERSTAND_CARD 既定 off）: 送る物件ごとの合う・外れ・読めていない欄（地図×資料の札・地図が無ければ条件の欄）
+    const understandingNote = await (await import("@/app/lib/property-understanding-server")).propertyUnderstandingNoteFor(supabase, { action: String(action), customerId: resolvedPCID ? String(resolvedPCID) : null, rows: pickupRowsForFacts, conditionsText: customer_conditions ? String(customer_conditions) : null, conversationId: conversationId ? String(conversationId) : null, snap: conditionsSnapshot }).catch(() => "");
     const bundleFit = action === "property_send" && pickupRowsForFacts.length > 0
       ? await import("@/app/lib/pickup-wants-fit-server")
           .then((m) => m.loadBundleWantsFit(supabase, pickupRowsForFacts.map((r) => r.id), customer_conditions ? String(customer_conditions) : null, { conversationId: conversationId ? String(conversationId) : null }))
@@ -2789,6 +2872,8 @@ async function handleAction(request: NextRequest): Promise<Response> {
       const mi = findCheckResultMoveInClaim(text, [
         ...(Array.isArray(property_vacancy_dates) ? (property_vacancy_dates as string[]) : []),
         typeof body.staff_note === "string" ? body.staff_note : "", typeof extra_input === "string" ? extra_input : "",
+        // 2026-12-10 作業員L2（YUMA で確かめ）: 物件について：入居日について の入居可能時期（即入居可）も根拠に入れる（入れないと空室・即入居可でも注意が出る）
+        check_pattern === "about_move_in" && typeof body.about_move_in_timing === "string" ? body.about_move_in_timing : "",
       ]);
       // 2026-10-13 竹内さん（未桜）: ピッカー（申込あり・別の部屋・退去予定）が文に出ていない時も止める（足す直し ensureAppliedTalk の後でも残った物）
       const pickerMiss = !hold && check_pattern === "available" && Array.isArray(prop_statuses)
@@ -3218,9 +3303,15 @@ ${SMORA_COMMON_RULES}`;
         compare: recScenario === "compare",
         closingInFirst: recClosingInFirst,
       });
+      // 2026-12-16 W2（KB 2b64e02e・SIMPLE_REC_TAKEUCHI_FORM 既定 off）: シンプルの時だけ竹内さんの実送信の形を最後に置く（通常の形の「箇条書き禁止」「家賃管理費込」・文章の手本が最後に来て勝っていた＝入口だけ直す・simple-rec-form.ts）
+      const recSimpleFormMod = body.simple_mode ? await import("@/app/lib/simple-rec-form") : null;
+      const recSimpleFormNote = recSimpleFormMod && recSimpleFormMod.simpleRecTakeuchiFormOn()
+        ? recSimpleFormMod.simpleRecFormNote({ name, isNewArrival: !!body.is_new_arrival, newArrivalLine: newArrivalOpening(name) })
+        : "";
+      if (recSimpleFormNote) conditionsSnapshot.simple_rec_form = "on";
       const recUserTextFinal = userText + recWinningNote + knowledgeSection + examplesSection + (recStarNote
         ? "\n\n【参考にすべき成功返信例（必ず参考にして返信スタイルを合わせてください）】\n" + recStarNote
-        : "") + firstSceneNote;
+        : "") + firstSceneNote + recSimpleFormNote;
 
       // 2026-10-17 ⑤: 条件のスクショがお客様の個人の画像（本人確認書類・振込の控え・人物 等）と同じ画像なら DeepSeek に出さず Claude に倒す（app/lib/condition-image-guard.ts・LLM なし）
       let recCondPersonal = false;
@@ -3294,7 +3385,7 @@ ${SMORA_COMMON_RULES}`;
       // 行 ID が無く見出しをそろえない時も、見出しの行（🌟／【】）の付記のかっこだけは外す（本文の他の行は触らない）
       if (listingNameStripEnabled()) {
         const st = stripListingAnnotationInHeads(message_text);
-        if (st.changed) { console.log(JSON.stringify({ tag: "aix:listing-name-stripped", conversationId })); message_text = st.text; }
+        if (st.changed) { console.log(JSON.stringify({ tag: "aix:listing-name-stripped", conversationId })); noteWriterMark("listing_name_stripped"); message_text = st.text; }
       }
       // 2026-09-18 竹内（𝒮 さん事例）「状況に合わせて、物件申込誘導するのと、物件1件しか送っていない場合は
       //   お送りさせて頂いたお部屋の中でもの部分はいれない」:
@@ -3413,10 +3504,19 @@ ${SMORA_COMMON_RULES}`;
           const rjDoc = { transcript: [rjLed?.transcript ?? "", ...pickupRowsForFacts.map((r) => r.pdf_text ?? "")].join("\n"), lines: rjLed?.lines ?? [] };
           const rjRes = rj.recJoFromLedgerOnly(message_text, rjDoc, rjMode);
           console.log(JSON.stringify({ tag: "aix:rec-jo-ledger", conversationId, mode: rjMode, skipped: rjRes.skipped, claims: rjRes.claims, kept: rjRes.kept, removed: rjRes.removed, ledger: !!rjLed, pickupRows: pickupRowsForFacts.length }));
+          if (rjRes.removed.length) noteWriterMark("rec_jo_removed", rjRes.removed.length); // #1074（rec_jo は既に conditions_snapshot にある・印の表とそろえる）
           conditionsSnapshot.rec_jo = { mode: rjMode, skipped: rjRes.skipped, claims: rjRes.claims, kept: rjRes.kept, removed: rjRes.removed };
           if (rjMode === "on") message_text = rjRes.text;
         }
       } catch (e) { console.warn("[aix] rec-jo-ledger failed:", e instanceof Error ? e.message : e); }
+      // 2026-12-16 W2（KB 2b64e02e・1a4792c2・SIMPLE_REC_BULLET_FIX 既定 off）: シンプルで見出しの下に「・」の行が1つも無い時だけ行頭に「・」を足す（足すだけ・simple-rec-form.ts fixSimpleBullets）
+      if (body.simple_mode) {
+        const sbm = await import("@/app/lib/simple-rec-form");
+        if (sbm.simpleRecBulletFixOn()) {
+          const fx = sbm.fixSimpleBullets(message_text);
+          if (fx.added) { message_text = fx.text; conditionsSnapshot.simple_bullet_fix = fx.added; }
+        }
+      }
       // 見積書同封時は締め文を追加
       if (has_estimate) {
         message_text += "\n\n🌟最大限割引しました初期費用の御見積書同封させて頂きました！";
@@ -3794,7 +3894,7 @@ ${aixTakeuchiFormOn() ? "・形・書き出し・締めはユーザーメッセ�
       const conditionsInfo = customer_conditions ? String(customer_conditions) : null;
       // 今回送る物件の事実（売上サポから来た時だけ・間取り・家賃のみ）
       // 2026-09-27: 送る物件の所在地（区）も渡す（YUMA「大阪市北区・福島区から」で西区・大正区の20件を送った）
-      const pickupFactsNote = [buildPickupFactsNote(pickupFacts, conditionsInfo), buildPickupWardNote(pickupWards, pickupWards.length), mustSendNote, searchedConditionsNote, tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, bundleFit?.note ?? "", bundleCommonNote].filter(Boolean).join("\n");
+      const pickupFactsNote = [buildPickupFactsNote(pickupFacts, conditionsInfo), buildPickupWardNote(pickupWards, pickupWards.length), mustSendNote, searchedConditionsNote, tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, tiersReason.pref ?? "", bundleFit?.note ?? "", bundleCommonNote, unscoredWishNote, understandingNote].filter(Boolean).join("\n");
       const conditionsRule = conditionsInfo && aixTakeuchiPickupOn()
         ? takeuchiPickupConditionsRule()
         : conditionsInfo
@@ -4379,8 +4479,8 @@ ${aixPropertySendRules}
         if (sj.salvaged) console.warn(JSON.stringify({ tag: "aix:json-salvaged", action: currentAction, failed: sj.failed }));
         message_text = sj.text;
         // 2026-12-03 作業員A（AIX_SEND_EMPTY_FALLBACK 既定 off・D の見つけ）: 部品が拾えず空の時は、段の材料を外して1回作り直す→駄目なら JSON の値を順に（空で返さない）
-        const sfb = !message_text.trim() ? await (await import("@/app/lib/aix-send-fallback")).sendTextFallback({ raw: rawSendText, user: sendUserFinal, order: ["intro", "pickup", "expanded", "vacating", "invite", "calendar", "closing"].filter((k) => !(skipViewingInvite && (k === "invite" || k === "calendar"))), materialLines: [tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, tiersReason.guidance], call: (u) => callClaude(sendSystemSpec, u, currentAction) }) : null;
-        if (sfb?.text) { message_text = sfb.text; console.warn(JSON.stringify({ tag: "aix:send-empty-fallback", action: currentAction, how: sfb.how, conversationId })); }
+        const sfb = !message_text.trim() ? await (await import("@/app/lib/aix-send-fallback")).sendTextFallback({ raw: rawSendText, user: sendUserFinal, order: ["intro", "pickup", "expanded", "vacating", "invite", "calendar", "closing"].filter((k) => !(skipViewingInvite && (k === "invite" || k === "calendar"))), materialLines: [tiersReason.note, tiersReason.words, tiersReason.anchor, tiersReason.extra, tiersReason.fit, tiersReason.pref ?? "", tiersReason.guidance], call: (u) => callClaude(sendSystemSpec, u, currentAction) }) : null;
+        if (sfb?.text) { message_text = sfb.text; noteWriterMark("send_empty_fallback"); console.warn(JSON.stringify({ tag: "aix:send-empty-fallback", action: currentAction, how: sfb.how, conversationId })); }
         const propertySendComponents: Record<string, string> | null = sfb?.text ? sfb.parts : sj.salvaged ? null : sj.parts;
         // 2026-09-24: 果たす予定の無い確認の約束（駐車場・ペット・保証会社）を落とす（会話を合わせると同じ・監査で誤削除0）
         message_text = stripUnkeptConfirmPromiseLines(message_text).text;
@@ -5533,11 +5633,23 @@ ${pushLine ? `④誘導: 「${pushLine}」` : "④誘導: なし（省略・cta�
         guidance: typeof body.guidance_type === "string" ? body.guidance_type : null,
       });
 
+    // ── 🛁 物件について→設備について（2026-12-08 作業員L2・竹内さん 12/08 20:30 KB 379f3ca0）──────────
+    //   送った物件（物件ピックアップした の中）でお客様が言う設備がある部屋を、スタッフが資料で選んだ通りに答える（LLM なし・文の型は aix-sent-equipment の1か所）。
+    //   資料に記載が無い物件は文に入れない（竹内さんの答え①・画面が送った後に 確認した→設備について へ案内）／全部なしは探し直す約束まで（②）
+    } else if (action === "property_check_result" && check_pattern === "sent_equipment") {
+      const items = parseSentEquipmentItems(body.equipment_items);
+      const equipment = typeof body.equipment_name === "string" ? body.equipment_name : "";
+      const err = sentEquipmentInputError({ equipment, items });
+      if (err) throw new Error(err);
+      // 2026-12-09 作業員L2: 竹内さんの手書きの過半数の言い方に揃えた型（SENT_EQUIPMENT_TEXT_V2・既定 off・会話の段で読む）
+      const sentEqV2 = (await import("@/app/lib/switch-stage")).stagedOn("SENT_EQUIPMENT_TEXT_V2");
+      message_text = composeSentEquipmentText({ equipment, items, guidance: typeof body.guidance_type === "string" ? body.guidance_type : null, v2: sentEqV2 });
+
     // ── 🏢 管理会社に確認した（退去予定日・入居可能日・初期費用・駐車場・ペット飼育・設備・募集状況）＋ 近隣月極駐車場確認 ──────────
     } else if (
       action === "property_check_result" &&
       (check_pattern === "mgmt_screening" || check_pattern === "mgmt_application_status" || check_pattern === "mgmt_contract_terms" || check_pattern === "mgmt_rent_negotiation" || check_pattern === "mgmt_surroundings" ||
-       check_pattern === "vacate_date" || check_pattern === "mgmt_move_in" || check_pattern === "mgmt_initial_cost" || check_pattern === "mgmt_proxy" || check_pattern === "mgmt_two_person" || check_pattern === "mgmt_occupant" || check_pattern === "mgmt_room_hold" || check_pattern === "mgmt_floor_color" || check_pattern === "mgmt_lifeline" || check_pattern === "mgmt_company" || check_pattern === "mgmt_parking" || check_pattern === "mgmt_pet" || check_pattern === "mgmt_equipment" || check_pattern === "mgmt_availability" || check_pattern === "nearby_parking" || check_pattern === "owner_other")
+       check_pattern === "vacate_date" || check_pattern === "mgmt_move_in" || check_pattern === "about_move_in" || check_pattern === "mgmt_initial_cost" || check_pattern === "mgmt_proxy" || check_pattern === "mgmt_two_person" || check_pattern === "mgmt_occupant" || check_pattern === "mgmt_room_hold" || check_pattern === "mgmt_floor_color" || check_pattern === "mgmt_lifeline" || check_pattern === "mgmt_company" || check_pattern === "mgmt_parking" || check_pattern === "mgmt_pet" || check_pattern === "mgmt_equipment" || check_pattern === "mgmt_availability" || check_pattern === "nearby_parking" || check_pattern === "owner_other")
     ) {
       let mgmtInfo = extra_input ? String(extra_input).trim() : "";
       // 2026-09-16 竹内（カイナ事例）: 代理契約の可否。入れるのは物件名と可能／不可だけで、あとは会話に合わせる
@@ -5675,6 +5787,12 @@ ${pushLine ? `④誘導: 「${pushLine}」` : "④誘導: なし（省略・cta�
         const roomSuffix = moveInRoomNo ? `${moveInRoomNo}号室` : "";
         const guidanceLabel = moveInGuidanceType === "申込" ? "申込誘導" : "内覧誘導";
         mgmtInfo = `物件名: ${moveInPropName}${roomSuffix}\n退去予定日: ${moveInVacateDate}\n最短入居可能時期: ${moveInMonth}${moveInPeriod}\n誘導タイプ: ${guidanceLabel}`;
+      } else if (check_pattern === "about_move_in") {
+        // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件について→入居日について（現況・退去予定・入居可能時期・誘導）。管理会社と言わない型
+        const am = aboutMoveInFromBody(body);
+        const amErr = aboutMoveInInputError(am);
+        if (amErr) throw new Error(amErr);
+        mgmtInfo = aboutMoveInInfo(am);
       } else if (check_pattern === "mgmt_availability") {
         const availabilityStatus = body.mgmt_availability_status as string | undefined;
         if (availabilityStatus !== "available" && availabilityStatus !== "ended") throw new Error("募集状況が必要です");
@@ -5703,7 +5821,7 @@ ${pushLine ? `④誘導: 「${pushLine}」` : "④誘導: なし（省略・cta�
         const label = m.sender === "staff" && m.imageUrl ? staffImageLabels.get(m.imageUrl) : undefined;
         return { sender: m.sender, text: label ? `[画像: ${label}の資料・御見積書]` : m.text };
       });
-      const mgmtTarget = check_pattern !== "mgmt_proxy" && check_pattern !== "mgmt_two_person" && check_pattern !== "mgmt_occupant" && check_pattern !== "mgmt_room_hold" && check_pattern !== "mgmt_floor_color" && check_pattern !== "mgmt_lifeline" && check_pattern !== "mgmt_move_in" && !(typeof property_name === "string" && property_name.trim())
+      const mgmtTarget = check_pattern !== "mgmt_proxy" && check_pattern !== "mgmt_two_person" && check_pattern !== "mgmt_occupant" && check_pattern !== "mgmt_room_hold" && check_pattern !== "mgmt_floor_color" && check_pattern !== "mgmt_lifeline" && check_pattern !== "mgmt_move_in" && check_pattern !== "about_move_in" && !(typeof property_name === "string" && property_name.trim())
         ? resolveConfirmTargetProperty(mgmtTargetRows, { topic: confirmTopicForCheckPattern(String(check_pattern)) })
         : null;
       if (mgmtTarget) {
@@ -5829,6 +5947,25 @@ ${guidanceRule}`,
 ・誘導タイプ「内覧誘導」の場合: [誘導文]＝「退去後のご内覧となりますが、[お客様名]ご都合よろしいお日にちにご案内させて頂きます😊！！」
 ・[誘導文]は必ず改行して最後の行に付ける`,
         },
+        // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件について→入居日について（aix-check-about.ts の型）
+        ...(check_pattern === "about_move_in" ? { about_move_in: (() => {
+          const am = aboutMoveInFromBody(body);
+          // 2026-12-11 竹内さん（16:20・KB b2bcbbe4・AIX_MOVEIN_ABOUT_PICKER の中）: 空室の物件は竹内さんの型（はい！！／物件名＋号室＋時期でのご入居可能です😊！！／申込の1行）
+          if (aixMoveInAboutOn()) {
+            const tk = aboutMoveInTakeuchiTemplate(am, {
+              customerText: latestCustomerMsg, nowMonth: new Date(Date.now() + 9 * 3600_000).getUTCMonth() + 1, aboutViaRule: ABOUT_VIA_RULE,
+              viewingLine: "[お客様名]ご都合よろしいお日にちにご内覧のご案内させて頂きます😊！！",
+            });
+            if (tk) {
+              console.log(JSON.stringify({ tag: "aix:movein-about-form", yes: tk.yes, fit: tk.fit }));
+              return { label: tk.label, format: tk.format, rules: tk.rules };
+            }
+          }
+          return aboutMoveInTemplate(am, {
+            apply: moveInApplyInviteLine("[お客様名]"),
+            viewing: am.status === "空室" ? "[お客様名]ご都合よろしいお日にちにご内覧のご案内させて頂きます😊！！" : "退去後のご内覧となりますが、[お客様名]ご都合よろしいお日にちにご案内させて頂きます😊！！",
+          });
+        })() } : {}),
         mgmt_initial_cost: (() => {
           const mgmtCostType = body.mgmt_cost_type as string | undefined;
           if (mgmtCostType === "estimate") {
@@ -5994,7 +6131,9 @@ ${guidanceClose}` : ""}`,
 ${guidanceRule}`,
         };
       }
-      const mgmtDef = MGMT_PATTERNS[String(check_pattern)];
+      // 2026-12-10 竹内さんの指示（AI 提案 1cff5e4f）: 物件について から送る時（check_via=about）は「管理会社」と言わない型・指示にする
+      const mgmtDef0 = MGMT_PATTERNS[String(check_pattern)];
+      const mgmtDef = checkViaAbout && mgmtDef0 ? { label: mgmtDef0.label, format: aboutizeText(mgmtDef0.format), rules: mgmtDef0.rules.includes(ABOUT_VIA_RULE) ? aboutizeText(mgmtDef0.rules) : `${aboutizeText(mgmtDef0.rules)}\n${ABOUT_VIA_RULE}` } : mgmtDef0;
 
       const mgmtCostType = body.mgmt_cost_type as string | undefined;
       const isNegotiation = mgmtCostType === "negotiation";
@@ -6093,8 +6232,8 @@ ${check_pattern === "mgmt_proxy" || check_pattern === "mgmt_two_person" || check
       // ブロック: [global ルール 1h] → [固定の頭＋action 別ルール 5m] → [フォーマット・置き換えルール・厳守ルール（動的）→ 挨拶フレーズ]
       const mgmtSystemSpec: SystemSpecBlocks = {
         semiStatic: mgmtRules.global.replace(/^\n\n/, ""),
-        routeStatic: mgmtSystemHead + mgmtRules.action,
-        dynamic: mgmtSystemTail,
+        routeStatic: checkViaAbout ? aboutizeText(mgmtSystemHead + mgmtRules.action) : mgmtSystemHead + mgmtRules.action,
+        dynamic: checkViaAbout ? aboutizeText(mgmtSystemTail) : mgmtSystemTail,
       };
 
       message_text = await callClaude(
@@ -6225,7 +6364,7 @@ ${mgmtInfo}${mgmtTargetNote}${recentHistory}` + (mgmtDiffNote ? `\n\n${mgmtDiffN
             : "") + (pcrQuotedBlock ? `\n\n${pcrQuotedBlock}` : "")
             // 2026-12-05 作業員A（AIX_CHECK_TIERS 既定 off）: 持ち込みの物件が条件の第何の段に合うか（送った画像の読みの間取り・㎡・数字は書かない）
             + (await (await import("@/app/lib/recommend-rooms-jo")).checkTiersNote(supabase, conversationId ? String(conversationId) : null, resolvedPCID ? String(resolvedPCID) : null, property_names, await (await import("@/app/lib/recommend-rooms-jo")).examTiersDeps(body, conversationId)));
-          message_text = await adaptMessageToConversation(baseMessage, recentHistory, name, currentAction, adaptEstNote, adaptRulesNotePCR, aixBrainMeta);
+          message_text = await adaptMessageToConversation(baseMessage, recentHistory, name, currentAction, [adaptEstNote, aixCardFirstReach("pcr_adapt_base")].filter(Boolean).join("\n\n"), adaptRulesNotePCR, aixBrainMeta); // 12/16 W1: 札（AIX_READ_CARD_FIRST・既定 off）
           return finalizeResponse(message_text, cmEstimateExtra);
         }
 
@@ -6246,7 +6385,17 @@ ${mgmtInfo}${mgmtTargetNote}${recentHistory}` + (mgmtDiffNote ? `\n\n${mgmtDiffN
           const cmBuild = (opening: string) =>
             `${name}お世話になっております！！\n${opening}募集状況確認させて頂きましたところ、現在募集に出ていないお部屋となっております！！`; // 2026-10-01: 「引き続き〜ピックアップしてお送りさせて頂きます」の約束を外した（スタッフが68%消す・自分で書いた通0/19・scripts/audit-check-result-lines.ts）
           let cmBase: string;
-          if (cmSentCount !== null) {
+          // 2026-12-16 作業員W1（統括役の頼み・AIX_CM_UNAVAIL_NAME_FIRST 既定 off）: 会話を合わせない道（25714f9b）と同じ順＝物件名 → property_names 1件 → 台帳の名前 → 件数（app/lib/check-cm-opening.ts）
+          const cmOpenIn = { propertyName: property_name, propertyNames: property_names, sentCount: cmSentCount };
+          const cmNameFirst = cmUnavailNameFirstOn()
+            ? cmUnavailOpening({ ...cmOpenIn, brought: cmUnavailNeedsBrought(cmOpenIn) && aixBroughtMaterialEnabled() && conversationId
+                ? await loadBroughtPrefillFor(String(conversationId)).then((bp) => bp ? { names: bp.rooms.map((r) => r.name), count: bp.count } : null)
+                : null })
+            : null;
+          if (cmNameFirst) {
+            noteWriterMark("aix_cm_unavail_name_first");
+            cmBase = cmBuild(cmNameFirst.opening);
+          } else if (cmSentCount !== null) {
             cmBase = cmBuild(`お送り頂きました物件${cmSentCount}件につきまして`);
           } else if (cmUnavailPropName) {
             cmBase = cmBuild(`${cmUnavailPropName}につきまして`);
@@ -6255,7 +6404,7 @@ ${mgmtInfo}${mgmtTargetNote}${recentHistory}` + (mgmtDiffNote ? `\n\n${mgmtDiffN
             const cmCnt = cmCountM ? parseInt(cmCountM[1].replace(/[０-９]/g, (c) => String(c.charCodeAt(0) - 0xFF10))) : 1;
             cmBase = cmBuild(cmCnt >= 2 ? `お送り頂きました物件${cmCnt}件につきまして` : "お送り頂きました物件につきまして");
           }
-          message_text = await adaptMessageToConversation(cmBase, recentHistory, name, currentAction, "", adaptRulesNotePCR, aixBrainMeta);
+          message_text = await adaptMessageToConversation(cmBase, recentHistory, name, currentAction, aixCardFirstReach("pcr_adapt"), adaptRulesNotePCR, aixBrainMeta); // 12/16 W1: 札（AIX_READ_CARD_FIRST・既定 off）
           return finalizeResponse(message_text);
         }
 
@@ -6264,7 +6413,7 @@ ${mgmtInfo}${mgmtTargetNote}${recentHistory}` + (mgmtDiffNote ? `\n\n${mgmtDiffN
           const cmExPropName = ((body.exclusive_prop_name as string | undefined) ?? "").trim();
           const cmExRoomNo = ((body.exclusive_room_no as string | undefined) ?? "").trim();
           const cmBase = `お送りいただきました${cmExPropName}${cmExRoomNo}は専任のお部屋となっており、弊社ではご紹介ができないお部屋となります！！\n\nよろしければ私の方で${name}にオススメ出来るお部屋ピックアップさせていただきます😊！！`;
-          message_text = await adaptMessageToConversation(cmBase, recentHistory, name, currentAction, "", adaptRulesNotePCR, aixBrainMeta);
+          message_text = await adaptMessageToConversation(cmBase, recentHistory, name, currentAction, aixCardFirstReach("pcr_adapt"), adaptRulesNotePCR, aixBrainMeta); // 12/16 W1: 札（AIX_READ_CARD_FIRST・既定 off）
           return finalizeResponse(message_text);
         }
 
@@ -6286,7 +6435,7 @@ ${mgmtInfo}${mgmtTargetNote}${recentHistory}` + (mgmtDiffNote ? `\n\n${mgmtDiffN
               ? `こちらが${orPropName}広い間取りのお部屋となります`
               : "こちらが広い間取りのお部屋となります";
           }
-          message_text = await adaptMessageToConversation(cmBase, recentHistory, name, currentAction, "", adaptRulesNotePCR, aixBrainMeta);
+          message_text = await adaptMessageToConversation(cmBase, recentHistory, name, currentAction, aixCardFirstReach("pcr_adapt"), adaptRulesNotePCR, aixBrainMeta); // 12/16 W1: 札（AIX_READ_CARD_FIRST・既定 off）
           return finalizeResponse(message_text);
         }
 
@@ -6529,6 +6678,7 @@ ${SMORA_COMMON_RULES}
           cmEstimateFacts.block,
           pcrCalendarBlock,
           brainMetaBlockPCR,
+          aixCardFirstReach("pcr_conv"), // 2026-12-16 W1（#827）: 札（AIX_READ_CARD_FIRST・既定 off）を物件確認した の会話を合わせる書き手の材料に
           brainAddendumPcrConv ? `【ブレイン改善ルール】\n${brainAddendumPcrConv}` : "",
         ].filter(Boolean).join("\n\n");
         // ブロック: [shared 1h] → [global ルール（exclude 済み）1h] → [固有文＋action 別ルール 5m] → [動的]。作り直しも同じ構成（2回目は read）
@@ -6626,7 +6776,7 @@ ${SMORA_COMMON_RULES}
                 conversation_id: conversationId,
                 check_pattern: generateLogCheckPattern,
                 generated_text: safeSlice(exclusiveText, 2000),
-                conditions_snapshot: conditionsSnapshot,
+                conditions_snapshot: snapWithWriterMarks(conditionsSnapshot, wmStore), // 2026-12-10 作業員C（#1074）: ログだけだった AIX の印（writer_marks）も残す
               });
             } catch (e) {
               console.error("[aix/action] aix_generate_log insert failed (exclusive):", e);
@@ -7070,7 +7220,31 @@ ${availableTemplate}`;
 
       // 「同じ間取り」「違う間取り」は固定テンプレートを完全に守らせる専用フロー
       } else if (pattern === "alternative" && (floor_plan_match === "same" || floor_plan_match === "different")) {
-        if (floor_plan_match === "same") {
+        // 2026-12-10 作業員D（竹内さん 12/10 19:15・AI 提案タブ 07f16c38／11e72a73・CHECK_ALT_TAKEUCHI_FORM 既定 off）: 同じ間取りは竹内さんの実物の形
+        //   （確かめた事実→同じ間取りの何階が募集中→（残り1部屋を押した時だけ）申込で抑える→ご査収）。見積書の文は同封した時だけ。
+        //   部屋は欄が空なら会話（お客様が送った物件・確認の約束の文）と資料の画像から読む（app/lib/check-alt-room.ts）
+        if (floor_plan_match === "same" && checkAltTakeuchiFormOn()) {
+          const altIn = String((body.alt_unit as string | undefined) ?? "").trim();
+          const altFloorIn = typeof body.alt_floor === "number" ? (body.alt_floor as number) : null;
+          const ended = ended_floor != null ? { floor: ended_floor, unit: (ended_unit ?? "").trim() || null }
+            : endedRoomFromConversation(recentMsgsForHistory, typeof property_name === "string" ? property_name : null);
+          const alt = altFloorIn != null ? { floor: altFloorIn, unit: altIn || null } : altIn ? roomOfText(/号/.test(altIn) ? altIn : `${altIn}号室`) : null;
+          const estEnclosed = !!estimate_image_url || (Array.isArray(body.estimate_image_urls) && (body.estimate_image_urls as unknown[]).some(Boolean));
+          const tk = takeuchiAltSameText({ greeting: greetingPhrase, ended, alt, altPlaceholder: !alt && !!image_url, oneRoom: body.only_one_room === true, estimateEnclosed: estEnclosed });
+          const fixedSystem = `あなたはテキスト置換エンジンです。
+以下のテンプレートを一字一句そのまま出力してください。
+[物件名]の部分のみ、会話履歴から特定した物件名に置き換えること。
+${tk.includes(ALT_FLOOR_SLOT) ? `${ALT_FLOOR_SLOT}の部分のみ、添付画像（物件資料）から読み取った募集中のお部屋の所在階（例: 4階部分）に置き換えること（読み取れない場合は ${ALT_FLOOR_SLOT} をそのまま残すこと）。\n` : ""}それ以外の文字・絵文字・改行は一切変更・追加・削除しないこと。`;
+          const fixedDynamic = `テンプレート:\n${tk}`;
+          console.log(JSON.stringify({ tag: "aix:check-alt-takeuchi-form", ended: !!ended, endedFrom: ended_floor != null ? "input" : ended ? "conversation" : null, alt: alt ? "input" : tk.includes(ALT_FLOOR_SLOT) ? "image" : null, oneRoom: body.only_one_room === true, estimate: estEnclosed }));
+          message_text = tk.includes(ALT_FLOOR_SLOT) && image_url
+            ? await callClaudeVision(fixedSystem, [
+                { type: "text", text: `以下の会話から物件名を特定して[物件名]を置き換え、添付画像から募集中のお部屋の所在階を読み取って${ALT_FLOOR_SLOT}を置き換えてください。${recentHistory}` },
+                { type: "image", source: { type: "url", url: image_url } },
+              ], currentAction, fixedDynamic)
+            : await callClaude(fixedSystem, `以下の会話から物件名を特定して[物件名]を置き換えてください。${recentHistory}`, currentAction, fixedDynamic);
+          message_text = dropAltSlot(message_text);
+        } else if (floor_plan_match === "same") {
           // G32: 冒頭は buildGreeting（当日送信済みなら空＝本題から）。「お待たせいたしました」は禁止語
           const templateText = `${greetingPhrase ? `${greetingPhrase}\n\n` : ""}お送り頂きました[物件名]${endedRoomStr}ですが確認しましたところ募集終了しておりました！！
 
@@ -8443,7 +8617,7 @@ ${(giShape === "list" ? GUARANTOR_INFO_STAFF_EXAMPLES : GUARANTOR_ANSWER_STAFF_E
             conversation_id: conversationId,
             check_pattern: generateLogCheckPattern,
             generated_text: safeSlice(cleanedMessage, 2000),
-            conditions_snapshot: conditionsSnapshot,
+            conditions_snapshot: snapWithWriterMarks(conditionsSnapshot, wmStore), // 2026-12-10 作業員C（#1074）: ログだけだった AIX の印（writer_marks）も残す
             ...(propertyDetails ? { property_details: propertyDetails } : {}),
           });
         } catch (e) {

@@ -1,6 +1,6 @@
 // 積む時点の点検（exam-preflight）と材料の欄の穴（exam-material-gaps）の単体テスト（LLM も DB も使わない）
 // 実行: npx tsx scripts/lib/__tests__/exam-preflight.test.ts（全 PASS で exit 0）
-import { preflightAdd, preflightOn, splitToCap, unsolvableFromObs, stoppedForBaseIds, type PreflightInput } from "../exam-preflight";
+import { preflightAdd, preflightOn, splitToCap, unsolvableFromObs, stoppedForBaseIds, type PreflightInput, parseRowMark, brainNullNeverSolved, parseRowMarksText, screenRouteOf, screenRoutes, skipBrainNullOn, type RowMark, skipEmployeeOn, employeeIdsOf } from "../exam-preflight";
 import { materialGapsOf } from "../exam-material-gaps";
 import { weaknessHitsFromMisses } from "../exam-miss-stage";
 import { splitWorse, samePathAll } from "../exam-conductor-core";
@@ -103,6 +103,49 @@ const base: PreflightInput = { runner: "brain-exam", cwd: "C:/w/exam-night", has
   ok("止めると今まで通り", splitWorse(cur, base, new Set(["q1"])).sure.length === 1);
   delete process.env.EXAM_WORSE_PATH_SAME;
   ok("道の記録が無い回があれば同じと言い切らない", !samePathAll("q1", [{ id: "q1", rep: 1 }], base));
+}
+// 2026-12-09 作業員L2代目（統括役 13:12 ③）: ブレインが null で一度も解けていない問題
+{
+  ok("null: 行を読む（レーン無し）", JSON.stringify(parseRowMark("✕ q097#1 [AIXの種類] ブレイン=- 正解=AIX:meeting_place 失敗: ブレインが null")) === JSON.stringify({ id: "q097", pass: false, brainNull: true }));
+  ok("null: 行を読む（レーン付き・合格）", JSON.stringify(parseRowMark("[YUMA4] ○ q150#2 [返信かAIXか] ブレイン=返信 正解=返信")) === JSON.stringify({ id: "q150", pass: true, brainNull: false }));
+  ok("null: 外れだが null でない行", parseRowMark("✕ q071#1 [道] ブレイン=返信 正解=AIX")?.brainNull === false);
+  ok("null: 回の番号の直後に【】が付く行も読む（12/09 areaunread-p2 の q326）", parseRowMark("○ q326#1【brain_full から違う】 [一般的な事を保留しない] 本質=返信 ブレイン=返信 正解=返信")?.pass === true && parseRowMark("✕ q204#1【brain_full から違う】 [帳面] ブレイン=2段:check 正解=AIX")?.id === "q204");
+  ok("null: 合わない行は読まない", parseRowMark("  違った段 判定: q137#1,q097#1") === null && parseRowMark("") === null);
+  ok("null: スイッチは既定 off", !skipBrainNullOn({}) && skipBrainNullOn({ EXAM_ADD_SKIP_BRAIN_NULL: "on" }));
+  const mk = (id: string, pass: boolean, brainNull: boolean, label: string, atMs: number): RowMark => ({ id, pass, brainNull, label, atMs });
+  const m: RowMark[] = [mk("q097", false, true, "a", 1), mk("q097", false, true, "b", 2), mk("q150", false, true, "a", 1), mk("q150", false, true, "a", 2), mk("q113", false, true, "a", 1), mk("q113", true, false, "b", 3), mk("q072", false, true, "c", 1)];
+  const r = brainNullNeverSolved(m, ["q097", "q150", "q113", "q072", "q999"]);
+  ok("null: 2本の依頼で null・合格なし → 外す", !!r.q097 && r.q097.includes("null 2回"), JSON.stringify(r));
+  ok("null: 1本の依頼の中の前と今の2回も数える", !!r.q150 && r.q150.includes("1本の依頼"));
+  ok("null: 一度でも合格があれば外さない", !r.q113);
+  ok("null: 1回だけ・記録なしは外さない", !r.q072 && !r.q999);
+  ok("null: null が半分未満（ほかは null でない外れ）は外さない", !brainNullNeverSolved([mk("q1", false, true, "a", 1), mk("q1", false, true, "b", 2), mk("q1", false, false, "c", 3), mk("q1", false, false, "d", 4), mk("q1", false, false, "e", 5)], ["q1"]).q1);
+  ok("null: 新しい順 8件だけ見る（古い合格は効かない）", !!brainNullNeverSolved([mk("q1", true, false, "z", 0), ...[1, 2, 3, 4, 5, 6, 7, 8].map((i) => mk("q1", false, true, `l${i}`, i))], ["q1"]).q1);
+  // 網で止まった null（審査の事情 → brain_full が Claude へ → deepseek-all で止まる）は数えない
+  const alt = (conv: string) => `[llm-alt] 本文に審査の事情 → 別クラウドに出さない {"route":"brain_full","to":"deepseek","category":"x","conversationId":"${conv}-0000-0000-0000-000000000000"}`;
+  const one = ["=== テスト「brain-exam-main」 ===", alt("d040f80a"), "✕ q097#1 [種類] ブレイン=- 正解=AIX 失敗: ブレインが null", "✕ q113#1 [種類] ブレイン=- 正解=返信 失敗: ブレインが null", "=== テスト「brain-exam-x」 ===", alt("d040f80a"), "✕ q097#1 [種類] ブレイン=- 正解=AIX 失敗: ブレインが null"].join("\r\n");
+  const r1 = parseRowMarksText(one);
+  ok("網: レーン1本の口で網の後の null は網の null・網の無い null はその他", r1.length === 3 && r1[0].screenStop && !r1[1].screenStop && r1[2].screenStop, JSON.stringify(r1));
+  const multi = ["レーン（EXAM_CONCURRENCY=4）: 4本 YUMA2（d040f80a・線 a）・YUMA4（40f0db25・線 b）", alt("40f0db25"), "[YUMA2] ✕ q150#1 [x] ブレイン=- 正解=y 失敗: ブレインが null", "[YUMA4] ✕ q097#1 [x] ブレイン=- 正解=y 失敗: ブレインが null", "[YUMA4] ✕ q098#1 [x] ブレイン=- 正解=y 失敗: ブレインが null"].join("\n");
+  const r2 = parseRowMarksText(multi);
+  ok("網: レーンごとに見る（別のレーンの網は付けない・付けた後は消す）", !r2[0].screenStop && r2[1].screenStop && !r2[2].screenStop, JSON.stringify(r2));
+  // 2026-12-12 作業員R3: 実物の口は「レーン（」の行 → 「=== テスト「」の行の順。区切りで名の表を消すと1本扱いに落ち、別のレーンの網で付け違えた
+  const realOrder = parseRowMarksText(["レーン（EXAM_CONCURRENCY=4）: 4本 YUMA2（d040f80a・線 a）・YUMA4（40f0db25・線 b）", "=== テスト「brain-exam-x」 試行錯誤 ===", alt("40f0db25"), "[YUMA2] ✕ q150#1 [x] ブレイン=- 正解=y 失敗: ブレインが null", "[YUMA4] ✕ q097#1 [x] ブレイン=- 正解=y 失敗: ブレインが null"].join("\n"));
+  ok("網: 実物の順（レーン → 区切り）でもレーンごとに見る（YUMA4 の網を YUMA2 に付けない）", !realOrder[0].screenStop && realOrder[1].screenStop, JSON.stringify(realOrder));
+  const thenSingle = parseRowMarksText(["レーン（EXAM_CONCURRENCY=4）: 4本 YUMA2（d040f80a・線 a）", "=== テスト「a」", "[YUMA2] ○ q1#1 [x] ブレイン=返信 正解=返信", "=== テスト「b」", alt("d040f80a"), "✕ q2#1 [x] ブレイン=- 正解=y 失敗: ブレインが null"].join("\n"));
+  ok("網: レーンの行の無い区切り（1本の口）では前の名の表を消す", thenSingle[1].screenStop, JSON.stringify(thenSingle));
+  const sm = (id: string, screenStop: boolean, label: string, atMs: number): RowMark => ({ id, pass: false, brainNull: true, label, atMs, screenStop });
+  ok("網: 網の null だけの問題は外さない", !brainNullNeverSolved([sm("q1", true, "a", 1), sm("q1", true, "b", 2)], ["q1"]).q1);
+  ok("網: その他の null が2回あれば外す（網の null は数に入れない）", (brainNullNeverSolved([sm("q1", true, "a", 1), sm("q1", false, "b", 2), sm("q1", false, "c", 3)], ["q1"]).q1 ?? "").includes("null 2回"));
+  // 2026-12-10 作業員C: brain_fresh の網（材料の欄の「出所」）も網の null。12/09 晩の c-time-map-trio p1 の口と同じ形
+  const fresh = (conv: string) => `[llm-alt] 本文に審査の事情 → 別クラウドに出さない {"route":"brain_fresh","to":"deepseek","category":"前科","conversationId":"${conv}-4fae-4fd0-abca-66eb2630906f","at":{"category":"前科","word":"出所","msgIndex":0,"role":"user","head":"【今の番（材料）】"}}`;
+  const desk = (conv: string) => `[llm-alt] 本文に審査の事情 → 別クラウドに出さない {"route":"aix_desk_consult","to":"deepseek","category":"前科","conversationId":"${conv}-4fae-4fd0-abca-66eb2630906f"}`;
+  const r3 = parseRowMarksText(["レーン（EXAM_CONCURRENCY=4）: 4本 YUMA2（d040f80a・線 a）・YUMA5（a7ac4c90・線 b）", fresh("a7ac4c90"), desk("d040f80a"), "[YUMA5] ✕ q083#1 [主語の抜け] ブレイン=- 正解=AIX:property_check_result|2段:check 失敗: ブレインが null", "[YUMA2] ✕ q039#1【brain_full から違う】 [x] ブレイン=- 正解=y 失敗: ブレインが null"].join("\n"));
+  ok("網: brain_fresh の網の後の null は網の null・aix_desk_consult は数えない", r3[0].screenStop && !r3[1].screenStop, JSON.stringify(r3));
+  ok("網: 名札の既定は brain_full と brain_fresh・EXAM_SCREEN_ROUTES で戻せる", screenRoutes({}).join(",") === "brain_full,brain_fresh" && screenRoutes({ EXAM_SCREEN_ROUTES: "brain_full" }).join(",") === "brain_full" && screenRouteOf(fresh("x"), ["brain_full"]) === null);
+  // 2026-12-09 作業員L2代目（統括役 14:27）: 正解が従業員の番の問題（守りの q187 が3本で回らず分母にだけ入った）
+  ok("従業員の番: スイッチは既定 off", !skipEmployeeOn({}) && skipEmployeeOn({ EXAM_ADD_SKIP_EMPLOYEE: "on" }));
+  ok("従業員の番: writer:employee だけを拾う", [...employeeIdsOf([{ id: "q187", writer: "employee" }, { id: "q188", writer: "takeuchi" }, { id: "q189" }])].join(",") === "q187");
 }
 console.log(fail ? `FAIL ${fail}（PASS ${pass}）` : `ALL PASS ${pass}`);
 process.exit(fail ? 1 : 0);

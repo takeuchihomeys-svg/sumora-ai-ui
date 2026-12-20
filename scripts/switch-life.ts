@@ -16,6 +16,7 @@ import { SWITCH_REACH, onSwitchesOfMeta } from "./lib/exam-switch-reach";
 import { SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageText } from "../app/lib/rollout";
+import { scanStageReach, tableReaches } from "./lib/stage-coverage";
 import type { ExamDictionary } from "./lib/exam-dictionary";
 import { readRunsWithMarks } from "./build-exam-dictionary";
 import { lifeLedgerTitle, lifeLine, lifeMorningLine, lifeRowOf, ownerPurposeFromCode, type LifeLedger, type LifeRow } from "./lib/switch-life";
@@ -33,6 +34,15 @@ async function main() {
   const code = scanCodeDefaults(["app/lib", "app/api"]);
   const prodEnv = readJson<{ env?: Record<string, string> }>(join(examCacheRoot(), "exam-queue", "prod-env.json"))?.env ?? {};
   const staged = new Map(STAGED_SWITCHES.map((s) => [s.name, stageText(s.defaultStage)]));
+  // 2026-12-11 作業員D（統括役の頼み・記録だけ）: staged の列は名簿の既定だけで rollout_overrides を読んでいなかった＝表が all・pct の物を off と数えた
+  //   （12/11 朝の「台帳 on・本番 off 30」のうち 18行がこの数え違い）。表の段を重ねる（表が優先＝rollout.stageOf と同じ）。
+  //   ただしコードが段階で読む名前だけ（env だけ・空の表で読む物は表が届かない＝重ねない・self-improve の「段の表にあるのに env だけで読む」に出る）
+  {
+    const { data: ovr, error: ovErr } = await sb.from("rollout_overrides").select("switch_name, stage");
+    if (ovErr) throw new Error(`rollout_overrides: ${ovErr.message}`);
+    const reach = scanStageReach(["app/lib", "app/api"]);
+    for (const o of (ovr ?? []) as Array<{ switch_name: string; stage: string }>) if (tableReaches(o.switch_name, reach)) staged.set(o.switch_name, String(o.stage).trim().toLowerCase());
+  }
   // 台帳（switch_name のある行・数百行）
   const { data: wi, error: wiErr } = await sb.from("work_items").select("id, title, stage, owner, switch_name, switch_default, exam_result, exam_labels, kb_ids, next_step, blocker, requested_at").not("switch_name", "is", null).limit(3000);
   if (wiErr) throw new Error(`work_items: ${wiErr.message}`);
