@@ -371,7 +371,41 @@ async function _bulkSameCidSearchOpen(cid) {
     var sg = st && st.axlx_search_grasped;
     if (t2Open && sg && String(sg.customerId || "") === String(cid) && Number(sg.at || 0) >= t2Open && Date.now() - Number(sg.at || 0) < 30 * 60 * 1000) return true;
   } catch (_) {}
+  /**
+   * ★ 2.8.380 本番 #1776（竹内さん「並べ替えの次の物件取得を把握しておらず、保険のリセットがいまの次の動きになっている」）:
+   *   検索→並べ替えの最中に裏が落ち、検索済みの印（search_done_hold）を書く前だった。起き直しは「検索前」と見て
+   *   同じ客を入力前リセットからやり直し、並べ替えの窓に押すのを見送られて「押せなかった→リセット保険」がいまになった。
+   *   地図（i_sw_restart）は「止まった段から続ける」＝並べ替えの次は物件取得。リセットは取得する物件が無い時・送付が終わった時だけ。
+   *   → 裏が自分で開いた並べ替えの窓（axlx_quiet kind=sort・この客・期限内）と、戻した一括の回の fill_done(ok) も検索済みの証拠にする。
+   */
+  if (await _bulkSearchedEvidence(cid, t2Open)) return true;
   return false;
+}
+/** 検索が済んでいる証拠（並べ替えの窓・戻した回の fill_done）。どちらも無ければ "" */
+async function _bulkSearchedEvidence(cid, t2Open) {
+  if (!cid) return "";
+  var now = Date.now();
+  try {
+    var sqSt = await chrome.storage.session.get(QUIET_KEY);
+    var sq = sqSt && sqSt[QUIET_KEY];
+    if (sq && sq.kind === "sort" && String(sq.cid || "") === String(cid) && Number(sq.until || 0) > now && !(t2Open && Number(sq.since || 0) < t2Open)) return "sort_window";
+  } catch (_) {}
+  try {
+    await _auditRestoreP;
+    var open = _auditTracker && _auditTracker.listOpen ? _auditTracker.listOpen() : [];
+    for (var i = 0; i < open.length; i++) {
+      var r = open[i];
+      if (!r || r.trigger !== "bulk_manual" || String(r.property_customer_id || "") !== String(cid)) continue;
+      var steps = Array.isArray(r.steps) ? r.steps : [];
+      for (var j = steps.length - 1; j >= 0; j--) {
+        var s = steps[j];
+        if (!s || s.k !== "fill_done" || s.d !== "ok") continue;
+        var at = Number(s.at || 0);
+        if (now - at < 20 * 60 * 1000 && !(t2Open && at < t2Open)) return "run_fill_done";
+      }
+    }
+  } catch (_) {}
+  return "";
 }
 /** ★ 2.8.373: 第1希望が済んだ客を、再開で第1希望からやり直すか／第2希望か／次客か
  *   searched＝検索の件数印がある。finished＝送付完了か、検索のあとリセット空確認まで済んだ。
@@ -8800,6 +8834,11 @@ try {
             if (_searchedSw) {
               console.warn("[bulk] 裏が立ち上がり直した（検索済み・送付かリセット待ち）→ 第1希望から入れ直さない");
               _bulkQueueSave({ stage: "running" });
+              try {
+                var _evSw = await _bulkSearchedEvidence(String(q.cid), 0);
+                var _ridSw = _auditOpenRunId(String(q.cid), q.site || "realpro");
+                if (_ridSw) _auditStep(_ridSw, "sw_restart_keep_list", "裏が起き直した→検索済み（" + (_evSw || (_finSw.searched ? "search_done" : "send_open")) + "）→並べ替えの次の物件取得を続ける・入力前リセットからやり直さない");
+              } catch (_) {}
             }
           }
         } catch (_) {}
@@ -13946,9 +13985,10 @@ async function _scrapeAndSendRealpro(fillDonePromise, customerId, customerName, 
     throw new Error("page-script側エラー（スキップ）: " + fillDone.error);
   }
   // ★ 2.8.375: 検索が終わった時点で印を残す。送付の終わりまで待つと、送付中の再開が同じ客を第1希望から入れ直す
+  // ★ 2.8.380 本番 #1776: 印の前の storage 読み取りを待つ間に裏が落ち、印が残らなかった → 待たずに手元の値だけで書く
   try {
     var _rankFillDone = (conditions && Number(conditions.tierRank) === 2) ? 2 : 1;
-    var _prevFillDone = await _lastSearchDoneOf(customerId);
+    var _prevFillDone = self._axlxLastSearchDone && String(self._axlxLastSearchDone.cid) === String(customerId) ? self._axlxLastSearchDone : null;
     var _keepFillCount = (_prevFillDone && _prevFillDone.count != null) ? _prevFillDone.count : null;
     _stampLastSearchDone(customerId, _keepFillCount, _rankFillDone);
     if (_runId) _auditStep(_runId, "search_done_hold", "検索が終わった→送付が終わるまで同じ客を入れ直さない");

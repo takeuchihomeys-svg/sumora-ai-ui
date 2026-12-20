@@ -131,7 +131,7 @@ function fnSrc(src, name) {
 
   console.log("\n■ ④ 起き直し後の見張りの待ちを残す");
   ok("sw_wd_wait を1回目と5回ごと", /if \(_swTry === 0 \|\| _swTry % 5 === 4\)/.test(bg) && /"sw_wd_wait"/.test(bg));
-  ok("新しい段の名前は点検で切られない（KEEP_STEP）", /\|bulk_loop_lost\|sw_lost_inflight\|sw_wd_wait\)\/;/.test(audit));
+  ok("新しい段の名前は点検で切られない（KEEP_STEP）", /\|bulk_loop_lost\|sw_lost_inflight\|sw_wd_wait[|)]/.test(audit));
 
   console.log(failed ? "\n❌ " + failed + " 件失敗" : "\n✅ 全部通った");
   process.exit(failed ? 1 : 0);
