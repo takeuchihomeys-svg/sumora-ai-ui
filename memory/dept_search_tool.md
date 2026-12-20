@@ -13,7 +13,8 @@
   - **再読み込みで戻せなかった回**: 開いている一括の回の番号だけ（段なし）を local `axlx_audit_bulk_open` に控え、起き直して戻せなかった回（3時間以内）は finished を loop_lost で送る（**段・版は送らない**＝DB の段と元の版を上書きしない）。起動の版は local `axlx_sw_boot`。
   - **③ 起き直しから次の客まで8〜19分**: まず測る。見張りが前客の鍵・送付の印・送付中で待つ時、1回目と5回ごとに `sw_wd_wait`（鍵の最後の進みが何分前か）。秒を縮めるのは記録を見てから。
 - 段の名前 `bulk_loop_lost|sw_lost_inflight|sw_wd_wait` を KEEP_STEP に。試験 `loop-lost-v28379.test.js`（24項目）。`sort-skip-audit-restore-v2293` の形の確かめを新しい形に合わせた。拡張の試験の赤2本（guide-plan-link-v28162・realpro-guide のキャッシュボタン）は今回触っていない所で前から。
-- サーバー（Claude）側へ: 新しい `error_kind: loop_lost`（一括ループが途切れて閉じた回）。abandoned と分けて数えると「本当に止まった回」が見える。
+- サーバー（Claude）側へ: 新しい `error_kind: loop_lost`（一括ループが途切れて閉じた回）。abandoned と分けて数えると「本当に止まった回」が見える。指示書 `memory/brief_stall_loop_lost_for_claude.md`（loop_lost の数え方・見回りは最後の進みから・merge-pdfs の秒）。
+- 物差し `ext-heavy-baseline.ts` に「途切れ合計（abandoned＋loop_lost）」「裏が落ちた時に待っていた物（sw_lost_inflight）」を足した。**2.8.378 までと比べる時は途切れ合計で見る**（abandoned だけだと loop_lost に移った分だけ減って見える）。
 
 ## 2026-12-20 **拡張 2.8.378 拡張を軽くする・詰まった時にどこで待ったかを残す**
 - 竹内さん（引き継ぎ 13【拡張を軽くする・詰まりを測る】）「拡張ツールがかなり重く、リアプロで詰まることも多いので、軽くして、詰まった時の原因が分かるように記録を足してください」「サーバー側（app/）は触らないでください」。物差し `scripts/ext-heavy-baseline.ts --from=2026-12-13 --to=2026-12-20` は直す前に取った（直した後は実機で数日回してから同じ形で取る）。

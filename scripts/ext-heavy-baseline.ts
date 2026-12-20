@@ -34,7 +34,7 @@ async function readAll<T>(table: string, cols: string, eq?: [string, string]): P
 }
 
 async function main() {
-  const audits = await readAll<AuditRow>("search_audits", "created_at, status, cause_key, mode, site, steps");
+  const audits = await readAll<AuditRow>("search_audits", "created_at, status, cause_key, error_kind, mode, site, steps");
   const m = computeMetrics(audits);
   const bundles = await readAll<{ created_at: string; scope: string | null }>("human_learn_profile", "created_at, scope");
   const pro = await readAll<{ input_uncached: number | null; cache_read: number | null; duration_ms: number | null }>(
@@ -56,6 +56,8 @@ async function main() {
   const f = (v: unknown) => (v == null ? "—" : String(v));
   console.log(`期間 ${out.window.from.slice(0, 16)} 〜 ${out.window.to.slice(0, 16)}（UTC）`);
   console.log(`■ 詰まり: 検索 ${m.audits}回・完了 ${m.finished}・止まり(abandoned) ${m.abandoned}（${f(m.stall_rate)}%）・時間切れの手 ${m.timeout_steps}・API 読み直しの時間切れ ${m.api_refresh_timeouts}`);
+  console.log(`  途切れ合計（abandoned＋ループ途切れ loop_lost ${m.loop_lost}）${m.cut_total}（${f(m.cut_rate)}%）← 2.8.378 までと比べる時はこちら`);
+  console.log(`  裏が落ちた時に待っていた物（sw_lost_inflight ${m.sw_lost.n}回・再読み込み ${m.sw_lost.reload}）: ${m.sw_lost.waits.map((w) => `${w.name}×${w.n}`).join("・") || "なし"}・起き直し後の見張りの待ち ${m.sw_wd_wait}行`);
   console.log(`  止まった所の上位: ${m.stall_top.map((s) => `${s.kind}×${s.n}`).join("・") || "なし"}`);
   console.log(`■ 重さ: 1回の検索 p50 ${f(m.search_sec.p50)}秒・p95 ${f(m.search_sec.p95)}秒（${m.search_sec.n}回）`);
   console.log(`  1件の判定 p50 ${f(m.judge_sec.p50)}秒・p95 ${f(m.judge_sec.p95)}秒・8秒以上 ${m.judge_sec.ge8}/${m.judge_sec.n}`);

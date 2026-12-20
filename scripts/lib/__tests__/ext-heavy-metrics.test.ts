@@ -33,6 +33,24 @@ assert.equal(m.loaf_block_ms.p50, 632); n++;
 assert.equal(m.api_refresh_timeouts, 1); n++;
 assert.ok(m.timeout_steps >= 1); n++;
 assert.deepEqual(m.stall_top, [{ kind: "dlsend_bar_show", n: 1 }]); n++;
+assert.equal(m.loop_lost, 0); n++;
+assert.equal(m.cut_total, 1); n++;
+// 2.8.379: ループが途切れて閉じた回（loop_lost）は途切れ合計に入れる・起き直しの待ちを数える
+const m2 = computeMetrics([
+  ...rows,
+  { created_at: "2026-12-21T03:00:00Z", status: "finished", error_kind: "loop_lost", steps: [
+    { k: "sw_lost_inflight", d: "最後の心拍 25秒前・待っていた物 merge_send 40s以上,judge 5s以上・段=wait_batch_done", at: 3_000_000 },
+    { k: "sw_wd_wait", d: "起き直し後の見張り 1回目", at: 3_100_000 },
+  ] },
+  { created_at: "2026-12-21T04:00:00Z", status: "finished", error_kind: "loop_lost", steps: [
+    { k: "sw_lost_inflight", d: "最後の心拍 9秒前・待っていた物 merge_send 12s以上・版 2.8.379→2.8.380（再読み込み）", at: 4_000_000 },
+  ] },
+]);
+assert.equal(m2.loop_lost, 2); n++;
+assert.equal(m2.cut_total, 3); n++;
+assert.equal(m2.cut_rate, 60); n++;
+assert.deepEqual(m2.sw_lost, { n: 2, reload: 1, waits: [{ name: "merge_send", n: 2 }, { name: "judge", n: 1 }] }); n++;
+assert.equal(m2.sw_wd_wait, 1); n++;
 // 夜の作り直し（JST 22:30〜9時）
 assert.deepEqual(nightRebuilds([
   { created_at: "2026-12-19T13:23:38Z", scope: "realpro" }, // 22:23 JST＝夜に入らない
