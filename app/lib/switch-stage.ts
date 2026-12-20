@@ -519,6 +519,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AUTOMATION_PENDING_LIGHT", defaultStage: { kind: "off" } }, // 2026-12-20 W2: /api/automation/pending の候補を選ぶ列だけ読む・戻しと期限切れの片付けを1分に1回（automation-pending-light.ts）
   { name: "SUMMARY_REQ_GROUNDED", defaultStage: { kind: "off" } }, // 2026-12-11 要約の要望をお客様の発言の根で分ける（物件への質問・根の無い条件）
   { name: "COND_CHANGE_UPDATE_14", defaultStage: { kind: "off" } }, // 2026-12-20 W1（竹内さん KB 300dd028「条件変わったら14日以内の物件で新条件で検索」）: 条件が最後に物件を出した日より後に変わった人の最初の検索は更新日14（手の値が先・午後の便の1より先）・一覧に condition_changed_at（rp-update-days.condChangeBaseDays・search-update-days-server.planUpdateDaysFor）
+  { name: "REPLY_MATCH_AIX_BY_TEXT", defaultStage: { kind: "off" } }, // 2026-12-21 W2（統括役の頼み・型E）: 返信の一致の物差しで、AI は AIX・スタッフは AIX の中身（管理会社の答え・案内の時間）を手打ちの番を判断の一致に数える（見張りの aix_by_text_staff_fact と揃える・記録だけ・aix-by-text-turn.ts）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
