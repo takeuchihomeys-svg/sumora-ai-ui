@@ -12,6 +12,8 @@
 - **直し（background.js）**: `_postSendClearOrReset` が done_gap を終えた時刻を `_doneGapEndedAt` に残す。`_ensureRealproTab` がタブを読み直したら `_realproTabReloadedAt`。`_batchAutofill` で、リアプロかつ `_apiGapMergedIntoDoneGap()`（done_gap が90秒以内・その後タブ読み直し無し）なら `api_reload_gap` を待たずに監査へ「空確認後の20秒にまとめた」を残し、枠は `_bulkWaitShow("api_reload_gap", 0)` で「入れる」へ進める。それ以外（最初のお客さん・タブ読み直し後・再開・ITANDI）は今まで通り20秒。1回の done_gap は1回の入力だけ（使ったら 0）。読み直し失敗の時は消さない。裏が起き直すと 0＝20秒あける側。
 - **正本の文**: `loop-flow-map.ts`（reset と api_reload の補足・客完了の文）、`auto-procedure-rules.ts`（reset_replaces_clear・next_customer_api_reload）、`action-playbook.ts`（リアプロの⑤）。LOOP_WAITS の秒数は変えていない（待つ時は20秒）。ITANDI の切り替え手順は変えていない。
 - **試験**: `api-gap-merge-v28377.test.js`（判定を取り出して動かす：最初の客・5秒前・90秒過ぎ・タブ読み直し後・前）。最新改善ゲート `api_gap_merge` に追加。
+- **追加（同じ 2.8.377）1人を探すのに全員分を読まない**: 竹内さん「全部のお客さん表示されるのをクロード側でなおしている　そうしたらより拡張ツールの重さかるくなるかな」→ OK。`background.js` の `axlx-fetch-customer`・`itandi-content.js`・`reins-content.js`（sumora_cid 付きで開いた時）が、全員分（本番 454人・2.55MB・約4秒）を読んで1人を探していた → `?id=` で1人（同じ配列の形・5.7KB）。一覧の API が絞られても見失わない。時間はまだ縮まない（`?id=` も API の中で会話を全件読むため 2.4〜4.8秒）＝API 側の直しで縮む。試験 `one-customer-by-id-v28377.test.js`。
+- **クロード側へ伝える事**: 裏のバッチ（`automation_commands` の `property_scrape`・通常バッチ）は既定の一覧（view なし）から `customer_ids` や status で絞る。既定の一覧を絞るとここで客が見つからなくなる（取り直しの仕組みなし）。一括検索の始まり（`manual-bulk`）は欠けた客を `?id=` で取り直すので大丈夫（2.8.364）。拡張の一覧（`?view=list`・本番 454人・1.46MB・約2.6秒）は絞れば開く時が軽くなる。
 - **残り**: API 自体の無駄（会話を全件読む・同じ材料を2回読む・順番に読む）は `app/api/property-customers` 側＝Claude Code の担当。本番の Vercel は 2.8.341 のまま（main 未取り込み）。Chrome 再読込→自動2客で監査に「まとめた」が出るまで反映済みと言わない。
 
 ## 2026-12-20 **拡張 2.8.376（コミット前の点検）枠の「いま」の手書きを地図の言葉に戻す**

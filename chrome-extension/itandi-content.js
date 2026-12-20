@@ -282,7 +282,8 @@
     }
 
     function _run() {
-      fetch("https://sumora-ai-ui.vercel.app/api/property-customers", { cache: "no-store" })
+      // 2.8.377 1人だけ取る（旧は全員 454人・2.55MB を取って探していた。一覧が絞られても見失わない）
+      fetch("https://sumora-ai-ui.vercel.app/api/property-customers?id=" + encodeURIComponent(String(_cid)), { cache: "no-store" })
         .then(function (r) { return r.json(); })
         .then(function (list) {
           var c = Array.isArray(list)
