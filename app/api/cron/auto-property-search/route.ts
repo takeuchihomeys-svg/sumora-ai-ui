@@ -7,7 +7,8 @@ import {
   type AutoSearchMode, type AutoSearchCustomer, type AutoSearchTarget,
 } from "@/app/lib/auto-search-schedule";
 import { itandiPlanFrom, planPayload, type UpdateDaysPlan } from "@/app/lib/search-update-days";
-import { planUpdateDaysFor } from "@/app/lib/search-update-days-server";
+import { itandiBaseAfterCondChange, planUpdateDaysFor } from "@/app/lib/search-update-days-server";
+import { stagedOn } from "@/app/lib/switch-stage";
 import {
   planEnv, selectPlannedTargets, planByCustomerPayload, STATE_JA,
   type AutoSearchPlan, type AutoSearchState,
@@ -166,9 +167,17 @@ async function handleGET(req: NextRequest) {
       itandiBaseById.set(t.id, pick(byId.get(t.id)?.itandi_update_days));
       return { id: t.id, baseDays: pick(byId.get(t.id)?.rp_update_days) };
     });
-    for (const e of await planUpdateDaysFor(supabase, entries, AUTO_SEARCH_SITES, now)) {
+    // 2026-12-20 COND_CHANGE_UPDATE_14（KB 300dd028・既定 off）: 条件が最後に物件を出した日より後に変わった人は、元の値（午後の便の 1・計画の値・自動の値）を 14 に
+    //   （手で決めた値があればそれ）。次に物件を送る・確認する（last_property_sent_at／property_viewed_at が変更より後になる）と今までの決まりに戻る
+    const condChange14 = stagedOn("COND_CHANGE_UPDATE_14");
+    const condEntries = entries.map((e) => {
+      const c = byId.get(e.id);
+      return { ...e, cond: c ? { customer: c, manualDays: c.rp_update_days ?? null } : null };
+    });
+    for (const e of await planUpdateDaysFor(supabase, condEntries, AUTO_SEARCH_SITES, now, { condChange14 })) {
       plans.set(e.id, e.plan);
-      itandiPlans.set(e.id, itandiPlanFrom(e.plan, itandiBaseById.has(e.id) ? itandiBaseById.get(e.id)! : e.plan.base_days, now));
+      const itBase0 = itandiBaseById.has(e.id) ? itandiBaseById.get(e.id)! : e.plan.base_days;
+      itandiPlans.set(e.id, itandiPlanFrom(e.plan, itandiBaseAfterCondChange(e.condChanged, itBase0, byId.get(e.id)?.itandi_update_days), now));
     }
   } catch (e) { console.warn("[auto-property-search] 更新日の計画を作れない（今までの決まり）:", e instanceof Error ? e.message : String(e)); }
   const itCol = (id: string) => (itandiPlans.has(id) ? { itandi_update_days: itandiPlans.get(id)!.days } : {});

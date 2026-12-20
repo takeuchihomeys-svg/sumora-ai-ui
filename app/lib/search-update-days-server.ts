@@ -9,6 +9,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { dropGhostSingles } from "@/app/lib/search-audit-ghost";
 import { planUpdateDays, stopLinesBySite, type UpdateDaysPlan } from "./search-update-days";
 import { siteKeyOf } from "./site-key";
+import { COND_CHANGE_UPDATE_DAYS, condChangeBaseDays, conditionChangedSinceTouch, isSearchConditionField, type RpUpdateDaysCustomer } from "./rp-update-days";
 
 /** 見る範囲（これより前の回は無い物として扱う＝指定なしまで広がる前に今までの決まりに任せる） */
 const LOOKBACK_DAYS = 30;
@@ -69,10 +70,26 @@ export function oldestLast(last: Record<string, string> | undefined, sites: Read
   return oldest;
 }
 
-/** お客様ごとの計画（base＝今までの決まりの値） */
+/**
+ * 2026-12-20 COND_CHANGE_UPDATE_14（KB 300dd028）: 計画の1人分。cond があれば「条件が変わった後の最初の検索は 14」を当てる材料
+ *   （customer＝最後に物件を出した日の2列・manualDays＝手で決めた値。午後の便の 1 より手の値を、手の値が無ければ 14 を使う）
+ */
+export type PlanUpdateDaysEntry = {
+  id: string;
+  baseDays: number | null;
+  cond?: { customer: Pick<RpUpdateDaysCustomer, "last_property_sent_at" | "property_viewed_at">; manualDays: number | null } | null;
+};
+
+/** お客様ごとの計画（base＝今までの決まりの値）。opts.condChange14 の時は cond のある人に「条件が変わった後は 14」を当てる */
 export async function planUpdateDaysFor(
-  sb: SupabaseClient, entries: ReadonlyArray<{ id: string; baseDays: number | null }>, sites: ReadonlyArray<string>, nowMs: number = Date.now(),
-): Promise<Array<{ id: string; plan: UpdateDaysPlan }>> {
+  sb: SupabaseClient, entries: ReadonlyArray<PlanUpdateDaysEntry>, sites: ReadonlyArray<string>, nowMs: number = Date.now(),
+  opts: { condChange14?: boolean } = {},
+): Promise<Array<{ id: string; plan: UpdateDaysPlan; condChanged?: boolean }>> {
+  // 条件の変更（検索の欄だけ）。読めない時は今までの決まり（14 にしない）
+  let searchChanges: Map<string, string> | null = null;
+  if (opts.condChange14 && entries.some((e) => e.cond)) {
+    try { searchChanges = await lastSearchConditionChanges(sb, entries.filter((e) => e.cond).map((e) => e.id), nowMs); } catch (e) { searchChanges = null; console.warn("[update-days] 条件の変更（14日）を読めない:", e instanceof Error ? e.message : String(e)); }
+  }
   let last = new Map<string, Record<string, string>>();
   try { last = await lastCompleteSearches(sb, entries.map((e) => e.id), { nowMs }); } catch (e) { console.warn("[update-days] 計画を作れない（今までの決まりのまま）:", e instanceof Error ? e.message : String(e)); }
   // 2026-09-30 v2.5.43 サイトごとの止める線（条件が前回の検索の後に変わったサイトは作らない・条件の変更が読めない時は誰にも作らない）
@@ -80,8 +97,16 @@ export async function planUpdateDaysFor(
   try { changes = last.size ? await lastConditionChanges(sb, [...last.keys()], nowMs) : new Map(); } catch (e) { changes = null; console.warn("[update-days] 条件の変更を読めない:", e instanceof Error ? e.message : String(e)); }
   return entries.map((e) => {
     const id = String(e.id);
-    const lastBySite = changes ? stopLinesBySite(last.get(id), sites, changes.get(id) ?? null) : null;
-    return { id, plan: planUpdateDays({ baseDays: e.baseDays, lastSearchAt: oldestLast(last.get(id), sites), nowMs, lastBySite }) };
+    const cc = searchChanges && e.cond
+      ? condChangeBaseDays({ baseDays: e.baseDays, manualDays: e.cond.manualDays, customer: e.cond.customer, conditionChangedAt: searchChanges.get(id) ?? null })
+      : null;
+    const changedSinceTouch = !!(searchChanges && e.cond && conditionChangedSinceTouch(e.cond.customer, searchChanges.get(id) ?? null));
+    // 条件が変わった後の最初の検索は止める線を作らない（前回の検索は新しい条件でも狭い更新日で見ただけかもしれない）
+    const lastBySite = changedSinceTouch ? null : changes ? stopLinesBySite(last.get(id), sites, changes.get(id) ?? null) : null;
+    const plan = planUpdateDays({ baseDays: cc ? cc.days : e.baseDays, lastSearchAt: oldestLast(last.get(id), sites), nowMs, lastBySite });
+    if (cc?.applied) { plan.cond_change_14 = true; plan.reason = `条件が変わった後の最初の検索（14日以内・KB 300dd028）／${plan.reason}`; }
+    // condChanged＝条件が最後に物件を出した日より後に変わった（ITANDI の元の値も同じ決まりで 14 にする・呼ぶ側の itandiBaseAfterCondChange）
+    return changedSinceTouch ? { id, plan, condChanged: true } : { id, plan };
   });
 }
 
@@ -106,6 +131,48 @@ export async function lastConditionChanges(
       const prev = out.get(id);
       if (!prev || prev < r.created_at) out.set(id, r.created_at);
     }
+  }
+  return out;
+}
+
+/** ITANDI の元の値: 条件が変わった後なら ITANDI の手の値 → 無ければ 14。変わっていなければ元の値のまま */
+export function itandiBaseAfterCondChange(condChanged: boolean | undefined, itandiBase: number | null, itandiManual: number | null | undefined): number | null {
+  if (!condChanged) return itandiBase;
+  return typeof itandiManual === "number" && Number.isFinite(itandiManual) && itandiManual > 0 ? itandiManual : COND_CHANGE_UPDATE_DAYS;
+}
+
+/**
+ * 2026-12-20 COND_CHANGE_UPDATE_14: お客様ごとの「検索の条件」の最後の変更（status・入居時期・初期費用の上限は数えない＝isSearchConditionField）。
+ *   見る範囲は LOOKBACK_DAYS（30日）。それより前の変更は、物件を出していなければ自動の値がもう 14 以上。読めない時は throw（呼ぶ側で今までの決まり）
+ */
+export async function lastSearchConditionChanges(
+  sb: SupabaseClient, customerIds: ReadonlyArray<string> | null, nowMs: number = Date.now(),
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const since = new Date(nowMs - LOOKBACK_DAYS * 86400_000).toISOString();
+  type H = { property_customer_id: string | null; changed_field: string | null; created_at: string | null };
+  const take = (rows: ReadonlyArray<H>) => {
+    for (const r of rows) {
+      const id = String(r.property_customer_id ?? "");
+      if (!id || !r.created_at || !isSearchConditionField(r.changed_field)) continue;
+      const prev = out.get(id);
+      if (!prev || prev < r.created_at) out.set(id, r.created_at);
+    }
+  };
+  // customerIds=null: 全員分（一覧の全件）。30日の履歴は 2026-12 で約650行＝1回で読む（人ごとに分けて何十回も読まない）
+  if (customerIds == null) {
+    const { data, error } = await sb.from("property_condition_history").select("property_customer_id, changed_field, created_at")
+      .gte("created_at", since).order("created_at", { ascending: false }).limit(10000);
+    if (error) throw new Error(error.message);
+    take((data ?? []) as H[]);
+    return out;
+  }
+  const ids = [...new Set(customerIds.map(String).filter(Boolean))];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await sb.from("property_condition_history").select("property_customer_id, changed_field, created_at")
+      .in("property_customer_id", ids.slice(i, i + 100)).gte("created_at", since).order("created_at", { ascending: false }).limit(5000);
+    if (error) throw new Error(error.message);
+    take((data ?? []) as H[]);
   }
   return out;
 }
