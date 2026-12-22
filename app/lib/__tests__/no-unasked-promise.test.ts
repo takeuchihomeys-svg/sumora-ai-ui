@@ -4,7 +4,7 @@
 import {
   noUnaskedPromiseOn, customerAskedKinds, promiseKindsOfTopic, answerOnlyTurn, dropUnaskedPromiseTopics,
   applyNoUnaskedPromise, demoteUnaskedPromiseAsks, noUnaskedPromiseForWriter, noUnaskedPromiseNote,
-  noUnaskedDirectionOn, stripUnaskedPromiseClauses, stepsForWriter, directionForWriter,
+  noUnaskedDirectionOn, stripUnaskedPromiseClauses, stepsForWriter, directionForWriter, customerSaidSearching,
 } from "../no-unasked-promise";
 
 let pass = 0, fail = 0;
@@ -80,6 +80,36 @@ t("了承だけの番は当てない（ack-form の決まり）", answerOnlyTurn
 t("入居が先（far_move_in）は当てない", answerOnlyTurn({ customerText: "1月30日入居って可能ですかね💦", farMoveIn: true }).why === "far_move_in");
 t("申込以降は当てない", answerOnlyTurn({ customerText: "審査はいつ頃でますか？", postApply: true }).why === "post_apply");
 t("問いでない発言は当てない", answerOnlyTurn({ customerText: "ありがとうございます。\nゆっくり見てみます。" }).why === "not_question");
+
+// 2026-12-23 W1（竹内さんの決め 12/23「探している事を本人が言った番は、相場などの答えに探す約束も付ける」・q564）
+console.log("探している事を本人が言った番（頼まれた側・何も外さない）");
+{
+  // d65c387a 12/04 06:48（q564）: 実物そのまま。スタッフは相場だけ答えたが、竹内さんの決めは探す約束も付ける
+  const Q564 = "お世話になっております！\nお久しぶりです。\n今のリヴェントを2年更新で出ようかと思ってるのですが、2LDKを探してましておすすめの場所や安いところはありますでしょうか？💦\nよろしくお願いします。";
+  const v = answerOnlyTurn({ customerText: Q564 });
+  t("q564 実物: 答えるだけの番にしない（searching_said）", !v.answerOnly && v.why === "searching_said" && v.asked.has("pickup"), JSON.stringify({ ...v, asked: [...v.asked] }));
+  const r = applyNoUnaskedPromise({ on: true, topics: ["エリアごとの家賃帯の答え", TWO_STAGE_TOPIC], direction: "家賃帯の高いエリアと落ち着いたエリアを答え、2LDKで安いお部屋をピックアップしてお送りする", input: { customerText: Q564 } });
+  t("q564 実物: 話題も方針もそのまま（但し書きなし）", !r.applied && r.topics.length === 2 && r.direction === "家賃帯の高いエリアと落ち着いたエリアを答え、2LDKで安いお部屋をピックアップしてお送りする", JSON.stringify(r));
+  t("q564 実物: 方向の文の約束の句を外さない", directionForWriter({ on: true, direction: "相場を答え、2LDKで安いお部屋をピックアップしてお送りする", input: { customerText: Q564 } }) === "相場を答え、2LDKで安いお部屋をピックアップしてお送りする");
+  const tc = { asks: [{ quote: "安いところはありますでしょうか", topic: "other", kind: "question", route: "promise", answer: "2LDKで安いお部屋をピックアップしてお送り", basis: null, aixKey: null }] } as unknown as { asks: import("../turn-contract").ContractAsk[] };
+  const w = noUnaskedPromiseForWriter({ on: true, topics: [TWO_STAGE_TOPIC], turnContract: tc, input: { customerText: Q564, conditionChangeType: "layout_change" } });
+  t("q564 実物: 本質の約束の依頼を答えに戻さない", w.note === null && w.asked === null && tc.asks[0].route === "promise" && w.topics.length === 1, JSON.stringify(w));
+  // 今までの網（「探して」）で拾えなかった言い方（拾えず、ピックアップの約束を外していた）
+  for (const s of ["部屋探し中なんですが、淀川区の相場はどれくらいですか？", "1LDKで探そうと思っているのですが、家賃相場は高いですか？", "お部屋探しをしていて、北区は家賃高いですか？",
+    "物件探しを始めたのですが、相場ってどれくらいですか？", "引っ越し先を探す予定なのですが、天王寺は家賃高いですか？", "自分でも探しても見つからなくて、相場ってこんなに高いんですか？",
+    "色々探したんですけど高くて、相場ってどれくらいですか？"]) {
+    t(`探している事を言った: ${s.slice(0, 18)}…`, answerOnlyTurn({ customerText: s }).why === "searching_said");
+  }
+}
+// 守り: 探している事を言っていない番は今まで通り答えるだけ（q629・q630・q631 の実物）
+t("守り: 「結構古くないですか？」は答えるだけのまま", answerOnlyTurn({ customerText: "結構古くないですか？😭😭" }).answerOnly);
+t("守り: 「エクセルエルは？」は答えるだけのまま", answerOnlyTurn({ customerText: "エクセルエルは？" }).answerOnly);
+t("守り: こちらが探した結果を聞く「探していただいた物件」は入れない", !answerOnlyTurn({ customerText: "探していただいた物件はまだ空いてますか？" }).why.startsWith("searching"));
+t("守り: 打ち消し「まだ探していません」は入れない", answerOnlyTurn({ customerText: "まだ探していませんが、相場はどれくらいですか？" }).why === "question");
+t("守り: 名詞の「家探しの相談」（#18627 の線）は入れない", answerOnlyTurn({ customerText: "東京での家探しの相談もできますか？" }).why !== "searching_said");
+t("守り: お部屋でない物（内覧の日・駐車場）を探すのは入れない（q534 の実物）", !customerSaidSearching("かしこまりました！\n現場次第なのですが、18時に間に合う日を探してみます！") && !customerSaidSearching("駐車場を探していますが近くにありますか？"));
+t("最初の問い合わせのフォームの見出し「お部屋お探し中」は探している側（今まで通り答えるだけにならない）", customerSaidSearching("▶︎【お部屋お探し中！】\n（ご希望のお部屋探しご条件）"));
+t("守り: 「探してもらえますか」（依頼）は今まで通り探す依頼（searching_said ではない）", (() => { const v = answerOnlyTurn({ customerText: "古いですね、もっと新しいの探してもらえますか？" }); return v.asked.has("pickup") && v.why !== "searching_said"; })());
 
 console.log("話題・本質の約束の種類");
 t("二段の固定の話題はピックアップ", promiseKindsOfTopic(TWO_STAGE_TOPIC).has("pickup"));
