@@ -9693,3 +9693,11 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 ## 2026-12-10 作業員F: 条件の答えから行を作る（AUTO_CUSTOMER_FROM_ANSWER）・1K/1R の敷礼0の加点（ZERO_ZERO_SINGLE_ROOM）（どちらも既定 off）
 - 見出しの無い条件の答えが届き会話に property_customers の行が無い時、generate-draft-bg-async の入口で行を作る（customer-from-answer.ts・condition-answer-read.ts・90日で誤って作る0）。行が無いと条件の脳（runConditionBrain）も物件の採点も動かないので、返信・AIX の材料が届かない穴（材料が AI に届いていない）
 - 1K/1R だけの方の敷礼0を +14（zero-zero-single-room.ts）。詳しくは memory/dept_property_tool.md 12/10
+
+### 2026-12-23 W2: 検討中の4型でブレインの方向の約束の一手を主に（HOLD_BRAIN_MOVE_FIRST・既定 off・外れの型G 13番・KB 246945a7・台帳 #1460）
+- 根本③: 検討中の型（PS/APPLY/VI/ES_THINKING・after_wait）は effectiveReplyDirection の after_wait の行で型の方向が先に返り、ブレインの方向は末尾の「参考」だけ。20732（2件の見積の約束）・25700（新着の続き＝竹内さんの実送信と同じ）で書き手が一手を落とした。PAIR_BRAIN_FIRST（CR_ANY）・PAIR_BRAIN_FIRST_WIDE（override_wait の6型）は検討中の4型を入れていなかった。
+- 直し（入口だけ）: app/lib/hold-brain-move-first.ts。方向の文の句から打ち消しの無い約束の一手（no-unasked-promise の種類）を読み、ある番だけ PAIR_BRAIN_FIRST と同じ形（buildPairDirection の brainFirst・mark:false／buildTurnPairNote）。型の禁止の一手とぶつかる所（APPLY_THINKING「別物件の提案」等）は方向・往復文脈・避ける話題から外す（書け・書くなを並べない）。
+- 入れない番: ブレインの避ける話題がその一手を避けている／刺さっている保留で新着だけ（W1 の readHoldPierce・470df100）／お客様が選んだら・望んだらの扉の句（試験 q109「気になるお部屋があれば…見積を作成する姿勢で待つ」＝実送信は内覧の扉）／isThinkingMsg 等で検討中の決まりが先に返る番（W1 の持ち場）。
+- 13番の当て: 入る2（20732・25700＝本番の名指しの当て scripts/audit-hold-brain-move-first.ts で2とも効く）・一手なし1（25635）・型の外10。試験の問題473の検討中の4型14問で門に入るのは0。印 hold_brain_move_first（書き手の印の表）。
+- 出口の注意: APPLY_THINKING の番の新着の一文は、お客様の文が定型だけ（isPureBoilerplate）だと final-check の UNPROMPTED_PROPOSAL が書き直しで消しうる（25700 は残りがあり当たらない）。消えた時は FC_REVISION_KEEP_BRAIN_KEY（別のスイッチ）の持ち場。
+- テスト: app/lib/__tests__/hold-brain-move-first.test.ts（実物 20732・25700・25635 ほか13番の方向の文）。

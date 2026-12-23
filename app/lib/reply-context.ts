@@ -2429,12 +2429,13 @@ const BRAIN_FIRST_ALL_STEPS = "ブレインの方向にある手（内覧のご�
 /** 方向指示文（決定論リテラル）。{object}/{fix}/{redo}/{ledger} を実値に置換し、fresh brain の reply_direction は末尾に「参考」で添える */
 export function buildPairDirection(
   pair: PairContext,
-  opts: { brainReplyDirection?: string | null; brainFresh: boolean; strategy?: BrainConversationScope | null; /** PAIR_BRAIN_FIRST（pairBrainFirstApplies）の答え */ brainFirst?: boolean },
+  opts: { brainReplyDirection?: string | null; brainFresh: boolean; strategy?: BrainConversationScope | null; /** PAIR_BRAIN_FIRST（pairBrainFirstApplies）の答え */ brainFirst?: boolean;
+    /** 2026-12-23 W2: false は印 pair_brain_first を付けない（HOLD_BRAIN_MOVE_FIRST は呼んだ側が自分の印を付ける） */ mark?: boolean },
 ): string | null {
   if (!pair.rule) return null;
   const dir = fillPairPlaceholders(pair.rule.direction, pair);
   if (opts.brainFirst && opts.brainFresh && opts.brainReplyDirection) {
-    noteWriterMark("pair_brain_first");
+    if (opts.mark !== false) noteWriterMark("pair_brain_first");
     return `ブレインの方向（主・この番の本質）:「${opts.brainReplyDirection}」。${BRAIN_FIRST_ALL_STEPS}。場面の型（参考・ブレインの方向と食い違う所はブレインの方向を採る）: ${dir}。禁止: ${pair.rule.mustNot.map((x) => fillPairTokens(x, pair)).join("／")}`;
   }
   // 2026-09-10 Fable5: when が false の要素（この場面に無い要素）は direction にも出さない
