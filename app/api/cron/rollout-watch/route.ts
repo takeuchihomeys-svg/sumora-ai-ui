@@ -4,7 +4,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { STAGED_SWITCHES, codeDefaultOnDayOf } from "@/app/lib/switch-stage";
-import { allSinceMs, decideRollout, watchedSwitches, isMatchVerdict, isJudgedVerdict, rolloutWatchMode, type GroupRate, type WatchDecision } from "@/app/lib/rollout-watch";
+import { allSinceMs, pctWindowStartMs, tableAllSinceMs, decideRollout, watchedSwitches, isMatchVerdict, isJudgedVerdict, rolloutWatchMode, type GroupRate, type WatchDecision } from "@/app/lib/rollout-watch";
 import { stageOf, stageOn, loadRolloutOverrides } from "@/app/lib/rollout";
 import { isTestConversation } from "@/app/lib/test-conversations";
 import { readRowsUpTo } from "@/app/lib/read-all-rows";
@@ -23,10 +23,12 @@ async function handleGET(req: NextRequest) {
   if (!url || !key) return NextResponse.json({ ok: false, error: "SUPABASE_SERVICE_ROLE_KEY が無い" }, { status: 500 });
   const db = createClient(url, key, { auth: { persistSession: false } });
   try {
-    const names = watchedSwitches(process.env, STAGED_SWITCHES); // 2026-11-27 作業員A: 段階で読む名簿も見る（名簿が空なら前と同じ）
-    if (!names.length) return NextResponse.json({ ok: true, mode, names: [], note: "pct:N か all の _STAGE が無い" });
     const now = Date.now();
     const overrides = await loadRolloutOverrides(now, { fresh: true }); // 2026-12-03 作業員D: 見張りは控えを使わず必ず読み直す（古い段から1段下げを書かない）
+    // 2026-11-27 作業員A: 段階で読む名簿も見る（名簿が空なら前と同じ）
+    // 2026-12-23 統括役（KB 4704e294）: 段の表で pct にした物も見る（前は表を読む前に名前を決めていて、表の pct:10・pct:50 が1本も見張られていなかった）
+    const names = watchedSwitches(process.env, STAGED_SWITCHES, overrides, now);
+    if (!names.length) return NextResponse.json({ ok: true, mode, names: [], note: "pct:N か all の _STAGE が無い" });
     // 2026-11-04 危ない所の見張り (b): 1回 1000行で黙って切れる読み → readRowsUpTo（READ_ALL_ROWS=on で 1000行ずつ・off は今まで通り）
   const { data: turns, error } = await readRowsUpTo<{ conversation_id: string; customer_turn_at: string; verdict: string | null }>((a, b, paged) => {
     const q = db.from("line_watch_turns").select("conversation_id, customer_turn_at, verdict").gte("customer_turn_at", new Date(now - 14 * DAY).toISOString());
@@ -41,13 +43,15 @@ async function handleGET(req: NextRequest) {
       const defStage = STAGED_SWITCHES.find((r) => r.name === name)?.defaultStage; // 名簿の物はコードの既定も同じに（名簿に無い物は前と同じ off）
       const stage = stageOf(name, process.env, overrides, defStage);
       if (stage.kind === "pct") {
-        const week = judged.filter((t) => Date.parse(t.customer_turn_at) >= now - 7 * DAY);
+        const since = pctWindowStartMs(name, overrides, now); // 2026-12-23 統括役: 表で今の段にした時より前の番は数えない（off の時の番が on の組に混ざらない）
+        const week = judged.filter((t) => Date.parse(t.customer_turn_at) >= since);
         const on = week.filter((t) => stageOn(name, t.conversation_id, process.env, overrides, defStage)), off = week.filter((t) => !stageOn(name, t.conversation_id, process.env, overrides, defStage));
         decisions.push(decideRollout({ name, stage, on: tally(on), off: tally(off), mode: "pct" }));
       } else if (stage.kind === "all") {
         // all に上がった時: 版の記録で「all を含まない最後の版」の次の版が初めて見えた時刻
         //   2026-11-27 作業員A: 計算を rollout-watch.allSinceMs に（env の道は同じ答え）・版に出ない物はコードの既定が入った日（版の変わり目）
-        const changeAt = allSinceMs(name, (vers ?? []) as Array<{ switches: string; first_seen_at: string }>, codeDefaultOnDayOf(name));
+        //   2026-12-23 統括役: 表で all にした物は表を変えた時刻（版の記録には env の all しか出ない）
+        const changeAt = tableAllSinceMs(name, overrides) ?? allSinceMs(name, (vers ?? []) as Array<{ switches: string; first_seen_at: string }>, codeDefaultOnDayOf(name));
         if (!changeAt || now - changeAt > 7 * DAY) { decisions.push({ name, action: "keep", from: "all", why: changeAt ? "all に上がって7日より前（前後比べはしない）" : "all に上がった時が版の記録に無い", dropPt: null }); continue; }
         const after = judged.filter((t) => Date.parse(t.customer_turn_at) >= changeAt), before = judged.filter((t) => { const x = Date.parse(t.customer_turn_at); return x < changeAt && x >= changeAt - 7 * DAY; });
         decisions.push(decideRollout({ name, stage, on: tally(after), off: tally(before), mode: "all_change" }));
