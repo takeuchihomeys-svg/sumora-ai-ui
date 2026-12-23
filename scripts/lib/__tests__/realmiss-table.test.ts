@@ -213,13 +213,18 @@ t("上書きの欄の門: accept が空・kb が id 頭8字でない・kb が無
   const table = JSON.parse(readFileSync("scripts/brain-exam/realmiss-table.json", "utf8")) as { windows: Record<string, { rows: Array<{ id: string; watch: number; ownerAccept?: string[]; ownerKb?: string }>; ownerOutcome?: Record<string, string> }> };
   for (const [wid, note] of Object.entries(types.read)) {
     const o = ownerAcceptOf(note as never); if (!o) continue;
-    const sp = spec.find((x) => x.watch === Number(wid) && x.tags.includes("realmiss-1202-1219"));
     const tr = table.windows["1202-1219"].rows.find((x) => x.watch === Number(wid));
+    // 2026-12-24 W1: 前からある問題を表が使う番（reused・q638＝#23580）は spec に watch と表の札が無い＝表の行の id で引く（作り直しは書き換えない番なので手で揃えた物を見る）
+    const sp = spec.find((x) => x.watch === Number(wid) && x.tags.includes("realmiss-1202-1219")) ?? (tr ? spec.find((x) => x.id === tr.id) : undefined);
     const outcome = table.windows["1202-1219"].ownerOutcome?.[wid];
     if (!tr) { t(`上書き #${wid}: 表に行が無い番は理由（ownerOutcome）があり spec の表の問題にも無い`, !sp && !!outcome && outcome !== "表の行"); continue; }
     t(`上書き #${wid}: 表の行がある番の ownerOutcome は「表の行」`, outcome === "表の行");
     t(`上書き #${wid}: spec の正解・札と表の行が read と同じ`, !!sp && sp.accept.join() === o.accept.join() && ownerKbsOf(o).every((k) => sp.tags.includes(`決め:${k}`)) && !!tr && tr.ownerKb === o.kb && (tr.ownerAccept ?? []).join() === o.accept.join());
   }
+  // 2026-12-24 W1（統括役の了承）: q638（#23580）は竹内さんの決め fa3c2889 で 返信・2段:check を正解に（前からある問題を表が使う番）
+  const o638 = ownerAcceptOf(types.read["23580"] as never);
+  const sp638 = spec.find((x) => x.id === "q638");
+  t("上書き #23580: q638 の正解は決め fa3c2889 の 返信・2段:check（read と spec がそろう）", o638?.kb === "fa3c2889" && o638.accept.join() === "返信,2段:check" && sp638?.accept.join() === "返信,2段:check" && !!sp638?.tags.includes("決め:fa3c2889"));
 }
 
 console.log(`realmiss-table ok ${n}`);
