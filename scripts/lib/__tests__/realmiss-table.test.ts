@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  aiCodesOf, aixCodeOf, assignExisting, MUSTNOT_PROMISE_TAG, OWNER_ACCEPT_TAG, ownerAcceptOf, ownerKbsOf, ownerOutcomeOf, OUT_OF_SCOPE_SCENE_RE, burstRouteOf, existingIdNear, watchIdOfSpec, fulfilCodeOf, greetingOnlyFirstSend, guardSpecOf, missSkipReason, missSpecOf, pickGuards, problemPiiLeft, replyCodesOf, SKIP, spread, staffAixTypesOf, staffCodesOf,
+  aiCodesOf, aixCodeOf, assignExisting, MUSTNOT_PROMISE_TAG, OWNER_ACCEPT_TAG, OWNER_FLIP_TAG, ownerAcceptOf, ownerKbsOf, ownerOutcomeOf, OUT_OF_SCOPE_SCENE_RE, burstRouteOf, existingIdNear, watchIdOfSpec, fulfilCodeOf, greetingOnlyFirstSend, guardSpecOf, missSkipReason, missSpecOf, pickGuards, problemPiiLeft, replyCodesOf, SKIP, spread, staffAixTypesOf, staffCodesOf,
   type RealmissRow, type TurnClassLite,
 } from "../realmiss-table";
 import { judgePath, brainPathCode } from "../brain-exam-score";
@@ -203,6 +203,38 @@ t("上書きの欄の門: accept が空・kb が id 頭8字でない・kb が無
   const base = { skip: null, staffRoute: "reply" as const, aiRoute: "reply" as const, cause: "material", judgeMatch: false, writerTakeuchi: false };
   t("ownerOutcome: 窓に無い・数えない・合っていた番・外す・表の行", ownerOutcomeOf(undefined, null) === "窓に無い" && ownerOutcomeOf({ ...base, skip: "staff_only_turn" }, null) === "数えない（staff_only_turn）"
     && ownerOutcomeOf({ ...base, cause: null }, null) === "合っていた番" && ownerOutcomeOf(base, { skip: SKIP.sameCode }) === `外す: ${SKIP.sameCode}` && ownerOutcomeOf(base, { spec: {} }) === "表の行");
+}
+// 2026-12-24 W2（統括役 12/24・竹内さんの決め 470df100）: 見張りでは合っていた番（cause なし）でも、決めが AI の道を外す番は「決めで外れ」（実物 #19240 q674 の形・文は作り物）
+{
+  const g19240 = row({ id: 19240, scene_key: "返信:検討中・一時保留", verdict: "same", verdict_detail: { reason: "exact", path: "返信", staff_aix: [], draft_acts: [], staff_acts: [], missing_acts: [], extra_acts: [], facts: {} },
+    staff_texts: [{ text: "はい！！ごゆっくりご検討頂けますと幸いです！！", at: at(54), burst: true }], draft_last: "はい！！ごゆっくりご検討頂けますと幸いです！！" });
+  const c19240 = cls({ cause: null });
+  const NA = { accept: ["2段:pickup"], kb: "470df100" };
+  const flip = missSpecOf(g19240, c19240, "-", W, { owner: NA });
+  t("決めで外れ: 合っていた番でも決めが AI の道を外せば外れの問題（正解は決め・言ってはいけないは AI の道・札つき）", "spec" in flip && flip.spec.accept.join() === "2段:pickup" && flip.spec.mustNot.join() === "返信"
+    && flip.spec.tags.includes(OWNER_FLIP_TAG) && flip.spec.tags.includes("決め:470df100") && flip.spec.tags.includes(OWNER_ACCEPT_TAG) && flip.meta.kind === "miss" && flip.meta.ownerKb === "470df100");
+  t("決めで外れの門: 決めが AI の道を含む番は合っていた番のまま（外れにしない）・決めが無い合っていた番は今まで通り外れにしない",
+    (() => { const same = missSpecOf(g19240, c19240, "-", W, { owner: { accept: ["返信", "2段:pickup"], kb: "470df100" } }); return "skip" in same && same.skip === SKIP.sameCode; })() && missSkipReason(g19240, c19240, "-", {}) === SKIP.notMiss);
+  t("ownerOutcome: 合っていた番でも決めで外れの行があれば「表の行」", ownerOutcomeOf(c19240, flip) === "表の行" && ownerOutcomeOf(c19240, { skip: SKIP.sameCode }) === "合っていた番");
+  t("決めで外れの札は外れの番（cause あり）の上書きには付かない", (() => { const o = missSpecOf(g22252, c22252, "M", W, { includeM: true, owner: OWN }); return "spec" in o && !o.spec.tags.includes(OWNER_FLIP_TAG); })());
+}
+// 2026-12-24 W2（統括役 12/24「保留の問題の正解を決めに・刺さっていない番だけ」）: 保留の問題（W1 q673〜q677・W2 q672）の正解は刺さっているかで分かれる
+//   比べの物差し（下書きの文の約束）は「引き続き新着で〜お送り」を 2段:pickup と数える＝刺さっていない番は 2段:pickup が正解・刺さっている番（札「刺さっている」）は今のまま NG
+{
+  const spec = JSON.parse(readFileSync("scripts/brain-exam/spec.json", "utf8")) as Array<{ id: string; accept: string[]; mustNot?: string[]; tags: string[] }>;
+  const table = JSON.parse(readFileSync("scripts/brain-exam/realmiss-table.json", "utf8")) as { windows: Record<string, { rows: Array<{ id: string; kind: string; watch: number; tags: string[]; ownerAccept?: string[]; ownerKb?: string }> }> };
+  const hold = spec.filter((x) => x.id === "q672" || x.tags.includes("HOLD_NEW_ARRIVAL_PIERCE"));
+  t("保留の問題は6つ（q672〜q677）", hold.map((x) => x.id).sort().join() === "q672,q673,q674,q675,q676,q677");
+  for (const x of hold) {
+    const pierced = x.tags.includes("刺さっている");
+    t(`保留 ${x.id}: ${pierced ? "刺さっている＝新着の一言（2段:pickup）は NG のまま" : "刺さっていない＝決め 470df100 の 2段:pickup が正解・NG に無い"}`, pierced
+      ? (x.mustNot ?? []).includes("2段:pickup") && !x.accept.includes("2段:pickup") && !x.tags.includes("決め:470df100")
+      : x.accept.join() === "2段:pickup" && !(x.mustNot ?? []).includes("2段:pickup") && x.tags.includes("決め:470df100") && x.tags.includes(OWNER_ACCEPT_TAG));
+  }
+  const rows = table.windows["1202-1219"].rows;
+  const r674 = rows.find((x) => x.id === "q674"), r672 = rows.find((x) => x.id === "q672"), r677 = rows.find((x) => x.id === "q677");
+  t("表: q674（#19240）は決めで外れの行・守りに無い／q672（#25635）は決めの札つきの外れ／q677（刺さっている）は守りのまま", r674?.kind === "miss" && r674.watch === 19240 && r674.tags.includes(OWNER_FLIP_TAG) && !rows.some((x) => x.kind === "guard" && x.watch === 19240)
+    && r672?.kind === "miss" && r672.ownerKb === "470df100" && r677?.kind === "guard" && !r677.ownerKb);
 }
 // 置き場の3つ（型の字のファイルの read・spec.json・表のファイル）が同じ正解（作り直しても戻らない・手で片方だけ直していない）
 //   2026-12-23 W2: 表に行が無い上書きの番（決めの道が AI の道と同じ＝同じ符号・数えない番・合っていた番）は、作り直しが表の窓に書いた ownerOutcome に理由があり、spec の表の問題にも無い事を確かめる
