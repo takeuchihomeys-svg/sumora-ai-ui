@@ -1,7 +1,7 @@
 // scripts/lib/__tests__/improve-flow-bottlenecks.test.ts — 改善の流れの詰まりの判定（KB 9e0ef8e5・12/23 の実物の4つが赤になるか）
 //   実行: npx tsx scripts/lib/__tests__/improve-flow-bottlenecks.test.ts
 import assert from "node:assert/strict";
-import { judgeFlow, flowMorningLines, flowLedgerTitle, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts } from "../improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts } from "../improve-flow-bottlenecks";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -16,6 +16,8 @@ const green: FlowFacts = {
   runners: [{ name: "run.lock", exists: true, beatAgeMin: 0 }, { name: "run-remote-1.lock", exists: true, beatAgeMin: 1 }, { name: "run-remote-2.lock", exists: true, beatAgeMin: 1 }],
   offBacklog: { now: 140, weekAgo: 159 },
   lastBrainExamAt: "2026-12-22T14:00:00Z",
+  recordOnlyOff: [],
+  morningRuns: ["2026-12-23", "2026-12-22", "2026-12-21", "2026-12-20", "2026-12-19", "2026-12-18", "2026-12-17"],
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -50,4 +52,38 @@ t("朝の1枚: 赤の数と次の一手が出る", () => {
   assert.ok(lines.some((l) => l.startsWith("- 赤｜段 yuma") && l.includes("→ 4704e294")));
 });
 t("台帳の題は毎朝同じ（理由の数で変わらない）", () => { const r = st({ ...green, offBacklog: { now: 159, weekAgo: 155 } }, "off_backlog_shrinking"); assert.equal(flowLedgerTitle(r), "改善の流れの詰まり: 作ったまま off の山が1週間で減っている"); });
+// 12/23 昼の実物 ⑤: 記録だけなのに既定 off・表に行なしのスイッチ（名簿の実物の行の形）
+const SRC = [
+  `  { name: "COND_UNREAD_DAILY", defaultStage: { kind: "off" } }, // 2026-12-11 作業員F（竹内さん 12/11 昼）: 毎朝の self-improve に条件の読み残しの言い方 上位10と人数（記録だけ・quality_daily cond_unread_top）`,
+  `  { name: "REPLY_MATCH_AIX_BY_TEXT", defaultStage: { kind: "off" } }, // 2026-12-21 W2（統括役の頼み・型E）: 返信の一致の物差しで…（見張りの aix_by_text_staff_fact と揃える・記録だけ・aix-by-text-turn.ts）`,
+  `  { name: "EXAM_GATE_ACTUAL_RATIO", defaultStage: { kind: "off" } }, // 費用の④つなぎ 試験の係の晩の上限の関所に 前の3晩の 実際÷見込み の比を掛ける（試験の係の側だけ・off は記録だけ）`,
+  `  { name: "SHADOW_REACH", defaultStage: { kind: "off" } }, // #823 影の届き（記録だけ）`,
+  `  { name: "WATCH_FIRST_MOVE", defaultStage: { kind: "off" } }, // 2026-12-16 見張りの最初の一手（記録だけ）`,
+  `  { name: "BRAIN_X", defaultStage: { kind: "off" } }, // 2026-12-01 ブレインの判断を変える（記録だけでなく本文も変える）`,
+  `  { name: "ON_ONE", defaultStage: { kind: "all" } }, // 2026-12-01 記録だけ`,
+].join("\n");
+t("名簿の読み: 記録だけ・既定 off・表に行なしだけ拾い、日付も取る", () => {
+  const got = recordOnlyOffFromSource(SRC, new Set(["WATCH_FIRST_MOVE"]));
+  assert.deepEqual(got, [{ name: "COND_UNREAD_DAILY", since: "2026-12-11" }, { name: "REPLY_MATCH_AIX_BY_TEXT", since: "2026-12-21" }, { name: "SHADOW_REACH", since: null }]);
+});
+t("名簿の読み: Windows の CRLF でも同じ数を拾う（12/23 本番の1回目は0本に見えた）", () => assert.equal(recordOnlyOffFromSource(SRC.replace(/\n/g, "\r\n"), new Set(["WATCH_FIRST_MOVE"])).length, 3));
+t("実物⑤: 竹内さんの頼みの朝の1行が12日 off＝赤・日付なしも赤・2日前は緑", () => {
+  const r = st({ ...green, recordOnlyOff: recordOnlyOffFromSource(SRC, new Set()) }, "record_only_off_long");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("COND_UNREAD_DAILY（12-11〜）") && r.why.includes("SHADOW_REACH（日付なし）") && !r.why.includes("REPLY_MATCH_AIX_BY_TEXT"));
+  assert.equal(st({ ...green, recordOnlyOff: [{ name: "REPLY_MATCH_AIX_BY_TEXT", since: "2026-12-21" }] }, "record_only_off_long").state, "ok");
+  assert.equal(st({ ...green, recordOnlyOff: null }, "record_only_off_long").state, "unknown");
+});
+// 12/23 昼の実物 ⑥: 朝の自己改善が 12/14〜12/22 の9日1回も走っていなかった（書いた時刻: 12/13 06:52 の次が 12/23 09:08）
+t("実物⑥: 朝の自己改善の9日の抜け＝赤（抜けた日が出る）", () => {
+  const r = st({ ...green, morningRuns: ["2026-12-23", "2026-12-13", "2026-12-11"] }, "morning_report_daily");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("走ったのは 1日") && r.why.includes("12-17"));
+});
+t("9時を過ぎて今日の分が無い＝赤・9時前は昨日までの7日で見る", () => {
+  const noToday = green.morningRuns!.filter((d) => d !== "2026-12-23").concat("2026-12-16");
+  const r = st({ ...green, morningRuns: noToday }, "morning_report_daily");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("今日の分がまだ無い"));
+  const before9 = Date.parse("2026-12-23T22:30:00Z"); // JST 12/24 07:30
+  assert.equal(st({ ...green, nowMs: before9 }, "morning_report_daily").state, "ok");
+  assert.equal(st({ ...green, morningRuns: null }, "morning_report_daily").state, "unknown");
+});
 console.log(`improve-flow-bottlenecks ok ${ok}`);
