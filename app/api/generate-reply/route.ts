@@ -154,6 +154,7 @@ import { keepCheckPromiseAtExit, brainDecidedCheckPromise } from "@/app/lib/keep
 import { keepBrainKeyAtExit, issueHead } from "@/app/lib/final-check-brain-keep";
 import { isEvaluativePrinciple, principleEvalFilterEnabled } from "@/app/lib/principle-eval";
 import { estimateRedeclareArmed, vacancyRedeclareArmed, brainKeepsRedeclare, logMatchesCurrent, ESTIMATE_REDECLARE_WINDOW_MS } from "@/app/lib/redeclare-gate";
+import { estimateReportGateInputs } from "@/app/lib/estimate-report-read"; // 2026-12-23 W2（台帳 #744・KB 246945a7・ESTIMATE_REPORT_NOT_PROMISE 既定 off）: 送った報告だけの塊を見積の約束と読まない
 import { fcKeepsBrainSentence } from "@/app/lib/final-check-answer-keep";
 import { runFinalCheck, runFinalCheckWithRevision, runGroundedRevision, runDeterministicChecks, safetyLineIssues, sha1, findUnanchoredConditionEchoes, skeletonBlockCodes, cellElementGaps, type CheckResult, type CheckIssue } from "@/app/lib/final-check";
 // 2026-10-02 竹内「ファイナルチェックが必要かどうかの監査」: 要否の判定（既定は影の運用＝記録だけ・FINAL_CHECK_GATE=on で省く）
@@ -6859,10 +6860,16 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
             const redeclareNow = Date.now();
             const redeclareProps = brainFreshForMessage ? [...(brainMeta?.current_properties ?? []), brainMeta?.current_property ?? ""].filter((s): s is string => !!s && !!s.trim()) : [];
             const redeclareLogs = recentAixRows.map((r) => ({ aix_type: r.aix_type ?? null, created_at: r.created_at ?? null, property_names: (r as { property_names?: string[] | null }).property_names ?? null, estimate_sent: (r as { estimate_sent?: boolean | null }).estimate_sent ?? null, check_pattern: r.check_pattern ?? null }));
+            // 2026-12-23 W2（台帳 #744・KB 246945a7・ESTIMATE_REPORT_NOT_PROMISE 既定 off・estimate-report-read.ts）: 直前のこちらの塊で旧の見積の語（STAFF_ESTIMATE_PROMISE_RE）に当たる文が
+            //   全部「送った報告」（物件オススメのカードの締め「🌟最大限割引しました初期費用の御見積書同封させて頂きました！」等）の時は、二重の約束の旗（staff_promised）を立てず、
+            //   報告の物件の見積の記録として旗の判断（estimateRedeclareArmed）にだけ渡す（同じ物件・物件が読めない時は今まで通り立つ・送った物件／送った名前の免除は本物の記録のまま）。
+            //   20732: 別の2件への初めての見積の約束を「繰り返し」として消していた
+            const estimateReport = estimateReportGateInputs({ staffBlock: lastStaffMsgForSearch, staffPromisedEstimate, logs: redeclareLogs, now: redeclareNow });
+            if (estimateReport.applied) { noteWriterMark("estimate_report_not_promise"); console.info("[estimate-report-not-promise]", JSON.stringify({ conversationId, reports: estimateReport.read?.reports.length ?? 0, names: estimateReport.read?.names.length ?? 0 })); }
             const estimateGate = estimateRedeclareArmed({
-              legacy: estimatePromised, logs: redeclareLogs, now: redeclareNow, currentProperties: redeclareProps,
+              legacy: estimatePromised, logs: estimateReport.logs, now: redeclareNow, currentProperties: redeclareProps,
               costAsk: asksCost || customerAskingAboutPrice || CUSTOMER_ESTIMATE_REQUEST_RE.test(intentMessage),
-              staffPromisedEstimate,
+              staffPromisedEstimate: estimateReport.staffPromisedEstimate,
             });
             const estimateSentSameProperty = redeclareLogs.some((l) => (l.aix_type === "estimate_sheet" || l.estimate_sent) && redeclareNow - Date.parse(l.created_at ?? "") <= ESTIMATE_REDECLARE_WINDOW_MS && logMatchesCurrent(l.property_names, redeclareProps));
             const estimateSentNames = [...new Set(redeclareLogs.filter((l) => (l.aix_type === "estimate_sheet" || l.estimate_sent) && redeclareNow - Date.parse(l.created_at ?? "") <= ESTIMATE_REDECLARE_WINDOW_MS).flatMap((l) => l.property_names ?? []))];

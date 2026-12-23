@@ -9696,3 +9696,10 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 - 13番の当て: 入る2（20732・25700＝本番の名指しの当て scripts/audit-hold-brain-move-first.ts で2とも効く）・一手なし1（25635）・型の外10。試験の問題473の検討中の4型14問で門に入るのは0。印 hold_brain_move_first（書き手の印の表）。
 - 出口の注意: APPLY_THINKING の番の新着の一文は、お客様の文が定型だけ（isPureBoilerplate）だと final-check の UNPROMPTED_PROPOSAL が書き直しで消しうる（25700 は残りがあり当たらない）。消えた時は FC_REVISION_KEEP_BRAIN_KEY（別のスイッチ）の持ち場。
 - テスト: app/lib/__tests__/hold-brain-move-first.test.ts（実物 20732・25700・25635 ほか13番の方向の文）。
+
+### 2026-12-23 W2: 送った報告だけの塊を見積の約束と読まない（ESTIMATE_REPORT_NOT_PROMISE・既定 off・AIX と返信の分けの誤り #744・KB 246945a7・台帳 #1474）
+- 根本②（場面の読み違い）: 出口の門（redeclare-gate の estimateRedeclareArmed）は、直前のこちらの塊が旧の見積の語の網 STAFF_ESTIMATE_PROMISE_RE に当たると「スタッフが見積を約束済み（staff_promised）」で旗を立てる。この網は物件オススメのカードの締め「🌟最大限割引しました初期費用の御見積書同封させて頂きました！」（送った報告）にも当たる。20732 では別の2件への初めての見積の約束を「見積作成宣言の繰り返し」として消していた（ブレインは estimate_sheet→turn guard で返信＝約束の返信が正しい番）。
+- 直し（入口の読みだけ・本文は書き換えない）: app/lib/estimate-report-read.ts。塊の中で旧の網に当たる文が全部「送った報告」（staffEstimateDelivered かつ STAFF_ESTIMATE_DECL_RE に当たらない）の時だけ、staff_promised の旗を下ろし、報告の物件（文の中の号室か、上の🌟カードの見出し）の見積の記録として estimateRedeclareArmed にだけ渡す。同じ物件への言い直し・物件が読めない時は今まで通り消す。送った物件／送った名前の免除（estimateSentSameProperty・estimateSentNames）は本物の記録のまま（作った記録を入れると sentenceNamesOtherProperty の緩い当たりで残しすぎる）。
+- 当て: 試験の問題 667 のうち旧の網に当たる塊 137・送った報告だけ 84（物件名が読めた 56）。台帳の網（本当の約束）・確かめられない形（確認出来次第…ご連絡 等）は報告と読まない。門が立つ組は（新）⊆（旧）＝新しく消える文は 0（試験の 896 組）。
+- 試験: app/lib/__tests__/estimate-report-read.test.ts（実物 20732 の塊を伏せた物・23855 の本物の約束・確かめられない形・2枚のカード・名前の無い報告・門の入出力・route の配線）13本。印 estimate_report_not_promise（writer-marks-table・台帳 1474）。q571（20732）は HOLD_BRAIN_MOVE_FIRST と両方 on で初めて約束の文が残る＝試験は HBM+ERNP の組で見る。
+- 記録の穴（別の行）: aix/action の property_recommendation で御見積書を同封した時は aix_usage_logs.estimate_sent が書かれない（check の結果の道だけ書く）。記録があれば門は旧の網に頼らずに済む。
