@@ -19,7 +19,7 @@ import { classifyTurn, type WatchTurn } from "./lib/reply-match-daily";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
 import { addressNamesOf } from "../app/lib/text-mask-names";
-import { assignExisting, guardSpecOf, missSpecOf, ownerAcceptOf, ownerOutcomeOf, pickGuards, problemPiiLeft, TABLE_SOURCE, tableTag, tallyReasons, type RealmissRow, type TableMeta, type TableSpec, type TurnClassLite } from "./lib/realmiss-table";
+import { assignExisting, FIXED_TAG, fixedMarkOf, fixedNoteProblem, guardSpecOf, missSpecOf, ownerAcceptOf, ownerOutcomeOf, pickGuards, problemPiiLeft, TABLE_SOURCE, tableTag, tallyReasons, type RealmissRow, type TableMeta, type TableSpec, type TurnClassLite } from "./lib/realmiss-table";
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -36,12 +36,14 @@ async function main() {
   const typesFile = arg("types", `scripts/brain-exam/realmiss-types-${windowKey}.json`);
   // 型の字のファイル: types＝見張りの id → 型の字・read＝目で読んだ決め（drop は外す理由・type は読んで直した型の字）・tags＝目で読んで足す札
   //   2026-12-23 W2: read の accept＋kb＝竹内さんの決め（P1・KB の id 頭8字）で正解を上書き（スタッフの一手が決めと違う番・例 22252 は b13a287b の AIX:property_check_result）
-  type ReadNote = { decision: "keep" | "drop"; why: string; type?: string; by?: string; accept?: string[]; kb?: string };
+  //   2026-12-24 W2（統括役 12/24）: read の fixed＝直し済みの印（{ fix: 直した部品, why: 何をいつ直したか }・外れから外さず札「直し済み（直す前の番）」で分けて数える・drop と一緒は誤り）
+  type ReadNote = { decision: "keep" | "drop"; why: string; type?: string; by?: string; accept?: string[]; kb?: string; fixed?: { fix: string; why: string } };
   const typesJson = existsSync(typesFile) ? (JSON.parse(readFileSync(typesFile, "utf8")) as { types?: Record<string, string>; read?: Record<string, ReadNote>; tags?: Record<string, string[]> }) : {};
   const read = typesJson.read ?? {}, extraTags = typesJson.tags ?? {};
   const types: Record<string, string> = { ...(typesJson.types ?? {}), ...Object.fromEntries(Object.entries(read).filter(([, v]) => v.type).map(([k, v]) => [k, String(v.type)])) };
   if (!Object.keys(types).length) console.warn(`⚠ 型の字のファイルが無い（${typesFile}）→ ?・S は外せない（型は全部 "-"）`);
   for (const [k, v] of Object.entries(read)) if (!v.why?.trim()) throw new Error(`型の字のファイルの read #${k} に理由（why）が無い（理由の無い決めは残さない）`);
+  for (const [k, v] of Object.entries(read)) { const p = fixedNoteProblem(v); if (p) throw new Error(`型の字のファイルの read #${k}: ${p}`); }
   for (const [k, v] of Object.entries(read)) if ((v.accept !== undefined || v.kb !== undefined) && !ownerAcceptOf(v)) throw new Error(`型の字のファイルの read #${k} の正解の上書きは accept（符号の配列）と kb（KB の id 頭8字・決めが2つ以上は「,」でつなぐ）の両方が要る`);
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
   if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY が無い（見張りの表は公開キーでは読めない）");
@@ -61,7 +63,7 @@ async function main() {
   const missSkips: string[] = [], missOut: Array<{ spec: TableSpec; meta: TableMeta }> = [];
   // 型M（スタッフの AIX が2時間後）: 12/23 統括役「入れる」（まとまりの送信で作る・目で読んで外す番は read に理由）。--no-m で前の決め（外す）に戻す
   const typeOf = (id: number) => types[String(id)] ?? "-";
-  const optsOf = (id: number) => ({ includeM: !flag("no-m"), drop: read[String(id)]?.decision === "drop" ? read[String(id)].why : null, tags: extraTags[String(id)] ?? [], owner: ownerAcceptOf(read[String(id)]) });
+  const optsOf = (id: number) => ({ includeM: !flag("no-m"), drop: read[String(id)]?.decision === "drop" ? read[String(id)].why : null, tags: extraTags[String(id)] ?? [], owner: ownerAcceptOf(read[String(id)]), fixed: fixedMarkOf(read[String(id)]) });
   for (const r of missRows) {
     const o = missSpecOf(r, cls.get(r.id)!, typeOf(r.id), windowKey, optsOf(r.id));
     if ("skip" in o) missSkips.push(o.skip); else missOut.push(o);
@@ -99,7 +101,8 @@ async function main() {
   const guardOrder = [...guardOrderAll.filter((x) => x.mine), ...guardOrderAll.filter((x) => !x.mine)];
   const guardsPicked = guardOrder.slice(0, guardsN);
   console.log(`■ 見張りの番 ${rows.length}（${since}〜${until} JST）・数える番 ${scope.length}・外れ ${missRows.length}・合っていた番 ${scope.length - missRows.length}`);
-  console.log(`  外れ → 問題の候補 ${missOut.length}・外した ${missSkips.length}: ${tallyReasons(missSkips).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
+  const fixedIn = missOut.filter((o) => o.meta.fixed);
+  console.log(`  外れ → 問題の候補 ${missOut.length}（うち直し済み ${fixedIn.length}${fixedIn.length ? `: ${fixedIn.map((o) => `#${o.meta.watchId}`).join("・")}` : ""}）・外した ${missSkips.length}: ${tallyReasons(missSkips).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
   console.log(`  守り → 候補 ${guardCands.length}（外した ${guardSkips.length}: ${tallyReasons(guardSkips).map(([k, v]) => `${k} ${v}`).join("・")}）→ 選んだ ${guardsPicked.length}（場面 ${new Set(guardsPicked.map((g) => g.meta.scene)).size}）`);
   const items: Item[] = [...allItems.filter((x) => x.meta.kind === "miss"), ...(flag("apply") ? guardOrder : guardsPicked)];
   const reusedAll = items.filter((x) => x.reuse);
@@ -117,6 +120,9 @@ async function main() {
   }
   // 2026-12-23 W2: 決めで正解を上書きする番（read の accept・kb）が表でどうなったか（表の窓の ownerOutcome に残す＝表に行が無い番も試験が3つの置き場を確かめられる）
   const ownerOutcome: Record<string, string> = Object.fromEntries(Object.entries(read).filter(([, v]) => !!ownerAcceptOf(v)).map(([k]) => { const id = Number(k), r = rowsById.get(id), c = cls.get(id); return [k, ownerOutcomeOf(c, r && c && (c.cause || flipIds.has(id)) && !c.skip ? missSpecOf(r, c, typeOf(id), windowKey, optsOf(id)) : null)]; }));
+  // 2026-12-24 W2（統括役 12/24）: 直し済みの印の番が表でどうなったか（表に行が無い番も理由を残す・形は ownerOutcome と同じ）
+  const fixedOutcome: Record<string, string> = Object.fromEntries(Object.entries(read).filter(([, v]) => !!fixedMarkOf(v)).map(([k]) => { const id = Number(k), r = rowsById.get(id), c = cls.get(id); return [k, `${fixedMarkOf(read[k])!.fix}・${ownerOutcomeOf(c, r && c && (c.cause || flipIds.has(id)) && !c.skip ? missSpecOf(r, c, typeOf(id), windowKey, optsOf(id)) : null)}`]; }));
+  if (Object.keys(fixedOutcome).length) console.log(`  直し済みの印の番（${FIXED_TAG}）: ${Object.entries(fixedOutcome).map(([k, v]) => `#${k} ${v}`).join("・")}`);
   if (Object.keys(ownerOutcome).length) console.log(`  決めで正解を上書きする番: ${Object.entries(ownerOutcome).map(([k, v]) => `#${k} ${v}`).join("・")}`);
   if (flag("show")) {
     // 1番ずつの符号（本文・名前・会話 id は出さない）
@@ -168,7 +174,7 @@ async function main() {
     console.log(`  足した: ${s.id} [${s.type}] #${r.id} 正解=${s.accept.join("|")}${s.mustNot.length ? ` 言ってはいけない=${s.mustNot.join("|")}` : ""}`);
   }
   // 表のファイル（本文・名前・会話 id は入れない＝見張りの id・場面・型・符号・札だけ）
-  const table = items.filter((it) => !(it as Item & { dropped?: boolean }).dropped).map((it) => ({ id: (it as Item & { id?: string }).id ?? it.reuse, kind: it.meta.kind, watch: it.meta.watchId, scene: it.meta.scene, type: it.meta.missType, ai: it.meta.aiCodes, staff: it.meta.staffCodes, writer: it.meta.writer, reused: !!it.reuse, tags: it.spec.tags, ...(it.meta.staffOnlyAix ? { staffOnlyAix: true } : {}), ...(it.meta.burstMoved ? { burstMoved: true } : {}), ...(it.meta.ownerKb ? { ownerAccept: it.meta.ownerAccept, ownerKb: it.meta.ownerKb } : {}) })).filter((x): x is typeof x & { id: string } => !!x.id);
+  const table = items.filter((it) => !(it as Item & { dropped?: boolean }).dropped).map((it) => ({ id: (it as Item & { id?: string }).id ?? it.reuse, kind: it.meta.kind, watch: it.meta.watchId, scene: it.meta.scene, type: it.meta.missType, ai: it.meta.aiCodes, staff: it.meta.staffCodes, writer: it.meta.writer, reused: !!it.reuse, tags: it.spec.tags, ...(it.meta.staffOnlyAix ? { staffOnlyAix: true } : {}), ...(it.meta.burstMoved ? { burstMoved: true } : {}), ...(it.meta.ownerKb ? { ownerAccept: it.meta.ownerAccept, ownerKb: it.meta.ownerKb } : {}), ...(it.meta.fixed ? { fixed: it.meta.fixed } : {}) })).filter((x): x is typeof x & { id: string } => !!x.id);
   // この作りが前にこの窓で作った問題のうち、今の決まりで表から外れた物は spec・problems から除く（id は控えに残る＝使い直さない）
   const keepIds = new Set(table.map((x) => x.id));
   const winTags = new Set([tableTag("miss", windowKey), tableTag("guard", windowKey)]);
@@ -188,7 +194,7 @@ async function main() {
   const prev = existsSync(TABLE_FILE) ? (JSON.parse(readFileSync(TABLE_FILE, "utf8")) as { windows?: Record<string, unknown> }) : {};
   const out = {
     note: "本物の外れの表（KB a42e7458）。毎晩 main と『作った直しを全部 on』をこの id に当てる（scripts/realmiss-table-run.ts）。作り方は scripts/realmiss-table-build.ts・決まりは scripts/lib/realmiss-table.ts",
-    windows: { ...(prev.windows ?? {}), [windowKey]: { since, until, builtAt: new Date().toISOString(), counts: { watchTurns: rows.length, scope: scope.length, misses: missRows.length, missProblems: table.filter((x) => x.kind === "miss").length, guards: table.filter((x) => x.kind === "guard").length, reused: table.filter((x) => x.reused).length, missSkips: Object.fromEntries(tallyReasons(missSkips)), buildSkips: Object.fromEntries(tallyReasons(buildSkips)) }, ...(Object.keys(ownerOutcome).length ? { ownerOutcome } : {}), rows: table } },
+    windows: { ...(prev.windows ?? {}), [windowKey]: { since, until, builtAt: new Date().toISOString(), counts: { watchTurns: rows.length, scope: scope.length, misses: missRows.length, missProblems: table.filter((x) => x.kind === "miss").length, missFixed: table.filter((x) => x.kind === "miss" && "fixed" in x).length, guards: table.filter((x) => x.kind === "guard").length, reused: table.filter((x) => x.reused).length, missSkips: Object.fromEntries(tallyReasons(missSkips)), buildSkips: Object.fromEntries(tallyReasons(buildSkips)) }, ...(Object.keys(ownerOutcome).length ? { ownerOutcome } : {}), ...(Object.keys(fixedOutcome).length ? { fixedOutcome } : {}), rows: table } },
   };
   writeFileSync(TABLE_FILE, JSON.stringify(out, null, 1) + "\n");
   console.log(`\n足した ${added.length}・使った今の id ${table.filter((x) => x.reused).length}・作れなかった ${buildSkips.length}（${tallyReasons(buildSkips).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}）`);

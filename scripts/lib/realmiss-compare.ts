@@ -13,7 +13,7 @@
 //   （rt-on-1223: main の下書きが審査の網で止まり q777・q673・q674 が main はブレインの返信 ○・on は下書きの文の約束 ✕＝偽の悪化）。AIX・2択の回は段に関わらず比べる
 import { staffActsOf } from "../../app/lib/customer-sim-shadow";
 import { brainPathCode, judgePath, type PathCode } from "./brain-exam-score";
-import { MUSTNOT_PROMISE_TAG, replyCodesOf } from "./realmiss-table";
+import { FIXED_TAG, MUSTNOT_PROMISE_TAG, replyCodesOf } from "./realmiss-table";
 
 export type ExamRowLite = {
   id: string; rep: number;
@@ -27,8 +27,8 @@ export type ExamRowLite = {
 export type TableRowLite = { id: string; kind: "miss" | "guard" | "added"; watch: number; scene: string; tags: string[] };
 export type SpecLite = { id: string; accept: string[]; mustNot?: string[] };
 
-/** 札ごとに分けて出す札（決まった順） */
-export const SPLIT_TAGS = ["型M", "頼まれていない約束（入口で外れ）", MUSTNOT_PROMISE_TAG, "まとまりで道が動いた"] as const;
+/** 札ごとに分けて出す札（決まった順）。2026-12-24 W2（統括役 12/24）: 直し済み（直す前の番）も分けて出す＝今夜の on の組の効き目に混ぜない */
+export const SPLIT_TAGS = ["型M", "頼まれていない約束（入口で外れ）", MUSTNOT_PROMISE_TAG, "まとまりで道が動いた", FIXED_TAG] as const;
 /** 2026-12-23 W2（統括役の頼み）: 竹内さんの決めの札「決め:<KB の id 頭8字>」＝その決めのスイッチで直るかを分けて見る（札ごとに1問ずつの動きも出す） */
 export const DECISION_TAG_RE = /^決め:[0-9a-f]{8}$/;
 

@@ -3,10 +3,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  aiCodesOf, aixCodeOf, assignExisting, MUSTNOT_PROMISE_TAG, OWNER_ACCEPT_TAG, OWNER_FLIP_TAG, ownerAcceptOf, ownerKbsOf, ownerOutcomeOf, OUT_OF_SCOPE_SCENE_RE, burstRouteOf, existingIdNear, watchIdOfSpec, fulfilCodeOf, greetingOnlyFirstSend, guardSpecOf, missSkipReason, missSpecOf, pickGuards, problemPiiLeft, replyCodesOf, SKIP, spread, staffAixTypesOf, staffCodesOf,
+  aiCodesOf, aixCodeOf, assignExisting, FIXED_TAG, fixedMarkOf, fixedNoteProblem, MUSTNOT_PROMISE_TAG, OWNER_ACCEPT_TAG, OWNER_FLIP_TAG, ownerAcceptOf, ownerKbsOf, ownerOutcomeOf, OUT_OF_SCOPE_SCENE_RE, burstRouteOf, existingIdNear, watchIdOfSpec, fulfilCodeOf, greetingOnlyFirstSend, guardSpecOf, missSkipReason, missSpecOf, pickGuards, problemPiiLeft, replyCodesOf, SKIP, spread, staffAixTypesOf, staffCodesOf,
   type RealmissRow, type TurnClassLite,
 } from "../realmiss-table";
 import { judgePath, brainPathCode } from "../brain-exam-score";
+import { SPLIT_TAGS } from "../realmiss-compare";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 const W = "1202-1219";
@@ -289,5 +290,24 @@ t("上書きの欄の門: accept が空・kb が id 頭8字でない・kb が無
     && missSkipReason(row({ ...nd, draft_last: "募集状況確認させて頂きます！！" }), cnd, "-") === null
     && missSkipReason(nd, cls({ staffRoute: "aix", aiRoute: "aix", cause: "aix_diff" }), "-") === null);
   t("ほかの外す理由（申込以降・スタッフだけ・型M）が先", missSkipReason(nd, cnd, "S") === SKIP.staffOnly && missSkipReason(nd, cls({ ...cnd, skip: "post_apply" }), "-") === SKIP.post);
+}
+// 2026-12-24 W2（統括役 12/24・W1 の型 I・N・AB の読み）: 直し済み 6番は外れから外さず札「直し済み（直す前の番）」で数える・測りの揺れ 4番は read の drop（理由つき）
+{
+  const FX = { fixed: { fix: "VIEWING_ACK_DATE_CLOSE", why: "12/13 の直しの前の番" } };
+  t("直し済みの欄: fix はスイッチの名か commit の頭・why が要る", fixedMarkOf(FX)?.fix === "VIEWING_ACK_DATE_CLOSE" && fixedMarkOf({ fixed: { fix: "c6b550f08", why: "正解の直し" } })?.fix === "c6b550f08"
+    && fixedMarkOf({ fixed: { fix: "直した", why: "x" } }) === null && fixedMarkOf({ fixed: { fix: "VIEWING_ACK_DATE_CLOSE", why: " " } }) === null && fixedMarkOf({}) === null);
+  t("直し済みの欄の門: drop と一緒・形が違うのは誤り（無い・keep と一緒は可）", fixedNoteProblem({ decision: "drop", ...FX }) !== null && fixedNoteProblem({ decision: "keep", fixed: { fix: "", why: "x" } }) !== null
+    && fixedNoteProblem({ decision: "keep", ...FX }) === null && fixedNoteProblem({ decision: "drop" }) === null);
+  const fr = row({ id: 23580, verdict_detail: { reason: "acts_conflict", path: "返信", staff_acts: ["check_promise"], draft_acts: ["pickup_promise"] } });
+  const fc = cls({ cause: "acts" });
+  const plain = missSpecOf(fr, fc, "AB", W), marked = missSpecOf(fr, fc, "AB", W, { fixed: fixedMarkOf({ fixed: { fix: "c6b550f08", why: "正解の直し" } }) });
+  t("直し済み: 外れの問題のまま（外さない）・札 直し済み と 直し:<fix>・meta.fixed・正解は印なしと同じ", "spec" in plain && "spec" in marked && marked.spec.tags.includes(FIXED_TAG) && marked.spec.tags.includes("直し:c6b550f08")
+    && !plain.spec.tags.includes(FIXED_TAG) && marked.meta.fixed === "c6b550f08" && marked.spec.accept.join() === plain.spec.accept.join() && marked.spec.mustNot.join() === plain.spec.mustNot.join());
+  t("毎晩の比べは直し済みの札を分けて出す（SPLIT_TAGS）", (SPLIT_TAGS as readonly string[]).includes(FIXED_TAG));
+  const types = JSON.parse(readFileSync("scripts/brain-exam/realmiss-types-1202-1219.json", "utf8")) as { read: Record<string, { decision?: string; why?: string; fixed?: unknown }> };
+  const FIXED_IDS: Record<string, string> = { "19750": "VIEWING_ACK_DATE_CLOSE", "19869": "VIEWING_ACK_DATE_CLOSE", "21321": "VIEWING_ACK_DATE_CLOSE", "21072": "VIEWING_ACK_DATE_CLOSE", "20643": "FAR_MOVE_IN_SEARCH_NOW", "23580": "c6b550f08" };
+  for (const [id, fix] of Object.entries(FIXED_IDS)) t(`直し済み #${id}: read は keep・fixed は ${fix}`, types.read[id]?.decision === "keep" && fixedMarkOf(types.read[id])?.fix === fix);
+  for (const id of ["19992", "20437", "19892", "22907"]) t(`測りの揺れ #${id}: read は drop・理由は「測りの揺れ」で始まる・直し済みの印なし`, types.read[id]?.decision === "drop" && /^測りの揺れ/.test(types.read[id]?.why ?? "") && types.read[id]?.fixed === undefined);
+  t("read の全部の番で直し済みの欄の誤りが無い（作り直しが止まらない）", Object.values(types.read).every((v) => fixedNoteProblem(v) === null));
 }
 console.log(`realmiss-table ok ${n}`);

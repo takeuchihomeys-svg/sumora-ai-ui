@@ -174,7 +174,28 @@ export const SKIP = {
 const nonName = (v: unknown) => arr(v).map(String).filter((k) => k !== "name");
 /** 外れの番の外す理由（無ければ null）。type は人が付けた型の字（M・?・S 等・無ければ "-"） */
 /** 外れの番の扱いの選び（includeM: 型M も問題にする・drop: 目で読んで外す理由・tags: 目で読んで足す札・owner: 竹内さんの決めで正解を上書き） */
-export type MissOpts = { includeM?: boolean; drop?: string | null; tags?: ReadonlyArray<string>; owner?: OwnerAccept | null };
+export type MissOpts = { includeM?: boolean; drop?: string | null; tags?: ReadonlyArray<string>; owner?: OwnerAccept | null; /** 2026-12-24 W2: 直し済みの印（外れから外さない・札で分けて数える） */ fixed?: FixedMark | null };
+/**
+ * 2026-12-24 W2（統括役 12/24「直し済み 6番は外れから外すのでなく、別の札で数える（直す前の番であることが分かる形）・測りの揺れ 4番は drop（理由つき）」・W1 の型 I・N・AB の読み）:
+ *   read の fixed＝{ fix: 直した部品（スイッチの名か commit の頭）, why: 何をいつ直したか }。外れの問題のまま札 FIXED_TAG と「直し:<fix>」を付ける
+ *   （毎晩の比べ realmiss-compare は SPLIT_TAGS で分けて出す＝直す前の番の動きが今夜の on の組の効き目に混ざらない）。drop と一緒には使わない（済みは外さない）
+ */
+export type FixedMark = { fix: string; why: string };
+export const FIXED_TAG = "直し済み（直す前の番）";
+const FIX_LABEL_RE = /^(?:[A-Z][A-Z0-9_]{2,}|[0-9a-f]{7,12})$/;
+/** read の fixed の欄（fix がスイッチの名か commit の頭・why が空でない時だけ） */
+export function fixedMarkOf(note: { fixed?: unknown } | null | undefined): FixedMark | null {
+  const f = note?.fixed as { fix?: unknown; why?: unknown } | null | undefined;
+  const fix = String(f?.fix ?? "").trim(), why = String(f?.why ?? "").trim();
+  return FIX_LABEL_RE.test(fix) && why ? { fix, why } : null;
+}
+/** read の fixed の欄の誤り（無ければ null）: 形が違う・drop と一緒（済みは外れから外さない） */
+export function fixedNoteProblem(note: { decision?: unknown; fixed?: unknown } | null | undefined): string | null {
+  if (!note || note.fixed === undefined) return null;
+  if (!fixedMarkOf(note)) return "fixed は { fix: スイッチの名か commit の頭, why: 何をいつ直したか } の両方が要る";
+  if (note.decision === "drop") return "fixed（直し済み）は drop と一緒に使わない（済みは外れから外さず札で数える）";
+  return null;
+}
 /**
  * 2026-12-23 W2（統括役 12/23「試験の正解は竹内さんの決め（P1）に合わせる・スタッフの一手が決めと違う番は決めの方を正解に」・#1415 の正解の根拠の KB と同じ考え）:
  *   実物 22252（q778・会話 58c6fcc5）: スタッフ（従業員）は物件番号を聞いて AIX【条件ヒアリング】、竹内さんの決め b13a287b は AIX【物件確認した】。
@@ -236,7 +257,7 @@ export type TableSpec = {
   watch: number;
 };
 /** burstMoved: まとまりの道が本番の物差し（classifyTurn・まとまりの外の AIX も数える）と違う番 */
-export type TableMeta = { watchId: number; kind: "miss" | "guard"; scene: string; missType: string; aiCodes: string[]; staffCodes: string[]; writer: "takeuchi" | "employee"; staffOnlyAix: boolean; burstMoved: boolean; ownerAccept?: string[]; ownerKb?: string };
+export type TableMeta = { watchId: number; kind: "miss" | "guard"; scene: string; missType: string; aiCodes: string[]; staffCodes: string[]; writer: "takeuchi" | "employee"; staffOnlyAix: boolean; burstMoved: boolean; ownerAccept?: string[]; ownerKb?: string; /** 2026-12-24 W2: 直し済みの印の部品 */ fixed?: string };
 /** 竹内さんの決めで正解を上書きした番の札（決め:<kb> と一緒に付ける） */
 export const OWNER_ACCEPT_TAG = "正解:竹内さんの決め";
 /**
@@ -271,11 +292,12 @@ export function missSpecOf(r: RealmissRow, c: TurnClassLite, type: string, windo
   const writer: TableMeta["writer"] = c.writerTakeuchi ? "takeuchi" : "employee";
   const pair = `${c.aiRoute === "aix" ? "AIX" : "返信"}→${staffRoute === "aix" ? "AIX" : "返信"}`;
   const tags = [tableTag("miss", windowKey), `外れ:${pair}`, `型:${type || "-"}`, writer === "takeuchi" ? "書き手:竹内さん" : "書き手:従業員", ...(staffOnlyAix ? ["スタッフだけ:AIX"] : []), ...(burstMoved ? ["まとまりで道が動いた"] : []),
-    ...(type === "M" ? ["型M"] : []), ...(mustNot.some((x) => x.startsWith("2段:")) ? [MUSTNOT_PROMISE_TAG] : []), ...(owner ? [...ownerKbsOf(owner).map((k) => `決め:${k}`), OWNER_ACCEPT_TAG] : []), ...(owner && !c.cause ? [OWNER_FLIP_TAG] : []), ...(opts.tags ?? [])];
+    ...(type === "M" ? ["型M"] : []), ...(mustNot.some((x) => x.startsWith("2段:")) ? [MUSTNOT_PROMISE_TAG] : []), ...(owner ? [...ownerKbsOf(owner).map((k) => `決め:${k}`), OWNER_ACCEPT_TAG] : []), ...(owner && !c.cause ? [OWNER_FLIP_TAG] : []),
+    ...(opts.fixed ? [FIXED_TAG, `直し:${opts.fixed.fix}`] : []), ...(opts.tags ?? [])];
   const main = staffAccept.filter((x) => !x.startsWith("2段") || (staffRoute === "reply" && replyCodesOfRow(r).includes(x)));
   const extra = staffAccept.filter((x) => !main.includes(x));
   const why = `本物の外れ（見張り #${r.id}・${r.scene_key || "場面なし"}）: 本番の AI は ${ai.join("・")}、スタッフは返事のまとまりで ${main.join("・") || "返信"}${extra.length ? `（その AIX を果たす約束 ${extra.join("・")} も可）` : ""}。道だけを見る（言葉の採点なし）${owner ? `。正解は竹内さんの決め ${ownerKbsOf(owner).join("・")} の ${accept.join("・")}（スタッフの一手と決めが違う番＝決めを正解に）` : ""}`;
-  return { spec: { conv: r.conversation_id, at: atOf(r), watch: r.id, type: "本物の外れ", accept, mustNot, why, tags, stage: "draft", source: TABLE_SOURCE, addedBy: "W2 realmiss-table-build" }, meta: { watchId: r.id, kind: "miss", scene: r.scene_key || "場面なし", missType: type || "-", aiCodes: ai, staffCodes: staffAccept, writer, staffOnlyAix, burstMoved, ...(owner ? { ownerAccept: accept, ownerKb: owner.kb } : {}) } };
+  return { spec: { conv: r.conversation_id, at: atOf(r), watch: r.id, type: "本物の外れ", accept, mustNot, why, tags, stage: "draft", source: TABLE_SOURCE, addedBy: "W2 realmiss-table-build" }, meta: { watchId: r.id, kind: "miss", scene: r.scene_key || "場面なし", missType: type || "-", aiCodes: ai, staffCodes: staffAccept, writer, staffOnlyAix, burstMoved, ...(owner ? { ownerAccept: accept, ownerKb: owner.kb } : {}), ...(opts.fixed ? { fixed: opts.fixed.fix } : {}) } };
 }
 /** まとまりの送信だけの符号（まとまりの後に果たした約束を足す前） */
 function staffCodesBurstOnly(r: RealmissRow, staffRoute: "reply" | "aix"): string[] {
