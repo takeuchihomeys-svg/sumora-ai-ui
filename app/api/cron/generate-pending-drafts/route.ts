@@ -16,7 +16,7 @@ import { loadPostApplyFacts, resolvePostApply, postApplyDraftSkip } from "@/app/
 import { MSG_SEP } from "@/app/lib/reply-context";
 import { staleDayDraftClearEnabled, isStaleRelativeDayDraft } from "@/app/lib/stale-day-draft";
 import { viewingCloseExpireOn, isExpiredViewingCloseDraft } from "@/app/lib/viewing-ack-date-close"; // 2026-12-15 作業員W1（VIEWING_CLOSE_EXPIRE・既定 off）
-import { loadOverridesSafe, runWithSwitchStage } from "@/app/lib/switch-stage";
+import { runWithSwitchStage, loadSwitchStageCtx, enterSwitchStage } from "@/app/lib/switch-stage";
 import type { RolloutOverride } from "@/app/lib/rollout";
 import { jstDayStartMs } from "@/app/lib/jst-date";
 
@@ -151,8 +151,11 @@ async function run() {
   // 2026-10-28 竹内さん #4（愛実）: 前の日に作った「明日24日」「本日」の下書きは日が変わると意味が変わる → 消して、下の取りこぼし救済（②）で今日の日付で作り直す。
   //   何を送るか（当日の挨拶の AIX 等）は作り直しの時のブレインが決める（P0）。ここは古い下書きを出さないだけ。STALE_DAY_DRAFT_CLEAR=on（既定 off）
   // 2026-12-06 作業員D: 段階で読む（表に STALE_DAY_DRAFT_CLEAR の段がある時は会話ごとに読む・env の =on は今と同じ全部）
+  // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き）: 段の表はここで1回だけ読み（読みは増やさない）、会話の輪で会話ごとに入れ物に入る（下の loopStage）
+  const loopStage = await loadSwitchStageCtx(null);
+  enterSwitchStage(loopStage);
   {
-    const ov = (await loadOverridesSafe()).rows;
+    const ov = loopStage.overrides;
     const staged = ov.some((o) => o.switch_name === "STALE_DAY_DRAFT_CLEAR");
     if (staleDayDraftClearEnabled() || staged) await clearStaleDayDrafts(db, staged ? { overrides: ov } : undefined).catch((e) => console.warn("[generate-pending-drafts] stale-day-draft:", String(e)));
     // 2026-12-15 作業員W1（VIEWING_CLOSE_EXPIRE・既定 off）: 締めの効く時刻を過ぎた内覧の日付の締めの下書きを消す（同じ段階の読み方）
@@ -248,6 +251,7 @@ async function run() {
 
   const batchStart = Date.now();
   let isFirst = true;
+  // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）: 会話ごとに入れ物に入ってから段を読む（APPLICATION_LINE_DOCS_ONLY ほか・直列の輪なので enterWith で足りる）。表は上で1回読んだ loopStage
   for (const conv of combined) {
     // 残り時間が少ない場合は残りを次回Cronに委ねる
     if (Date.now() - batchStart > TIME_BUDGET_MS) {
@@ -256,6 +260,7 @@ async function run() {
     }
 
     const convId = conv.id as string;
+    enterSwitchStage({ ...loopStage, conversationId: convId });
     const convStatus = conv.status as string;
     const pcId = conv.property_customer_id as string | null;
 
