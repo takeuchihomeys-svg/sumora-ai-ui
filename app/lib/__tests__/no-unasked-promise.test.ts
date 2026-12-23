@@ -5,8 +5,10 @@ import {
   noUnaskedPromiseOn, customerAskedKinds, promiseKindsOfTopic, answerOnlyTurn, dropUnaskedPromiseTopics,
   applyNoUnaskedPromise, demoteUnaskedPromiseAsks, noUnaskedPromiseForWriter, noUnaskedPromiseNote,
   noUnaskedDirectionOn, stripUnaskedPromiseClauses, stepsForWriter, directionForWriter, customerSaidSearching,
-  noUnaskedGapsOn,
+  noUnaskedGapsOn, noUnaskedMustIncludeOn, isPickupDeclElement, answerOnlyConditionCell, answerOnlyVerdictWithRestate, ANSWER_ONLY_CONDITION_DIRECTION,
 } from "../no-unasked-promise";
+import { PAIR_MATRIX } from "../reply-context";
+import { readFileSync } from "node:fs";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
@@ -211,6 +213,52 @@ console.log("入口の抜け: 送った・持ち込みの「他の物件」の�
     "大国町の1DKで白基調のお部屋他にあったりしませんか？", // 5f455f99 12/15 #23891
   ]) t(`守り（on でも頼まれた側）: ${s}`, customerAskedKinds(s, true).has("pickup"));
   t("見積の読みは変えない", customerAskedKinds("他の物件はどのような感じですか？初期費用はいくらですか？", true).has("estimate"));
+}
+
+// ── 2026-12-24 作業員W2（型A の入口・q797・REPLY_NO_UNASKED_MUST_INCLUDE 既定 off）: 条件の型のセルを答えの形に差し替える ──
+//   文は作り物か、上の既存の試験と同じ文（名前・物件名は入れない）
+{
+  console.log("条件の型のセル（答えるだけの番）");
+  const cell = (id: string) => { const r = PAIR_MATRIX.find((x) => x.id === id); if (!r) throw new Error(`no cell ${id}`); return r; };
+  t("スイッチ既定 off", noUnaskedMustIncludeOn({}) === false && noUnaskedMustIncludeOn({ REPLY_NO_UNASKED_MUST_INCLUDE: "on" }) === true);
+  t("ピックアップ宣言の必須だけをピックアップに読む", ["CA_CONDITION", "PD_CONDITION_CHANGE", "ANY_CONDITION_CHANGE", "PS_CONDITION_CHANGE"].every((id) => cell(id).mustInclude.filter((m) => isPickupDeclElement(m.label)).length === 1));
+  t("復唱・費用を抑える宣言・結果報告はピックアップに読まない", !isPickupDeclElement("新条件の復唱") && !isPickupDeclElement("前回条件の復唱（エリア／家賃／間取りのいずれか）") && !isPickupDeclElement("結果報告（過去形）")
+    && cell("ANY_CONDITION_CHANGE").mustInclude.some((m) => m.label.startsWith("初期費用を抑える宣言") && !isPickupDeclElement(m.label)));
+  t("見積の宣言を兼ねる必須は外さない", !isPickupDeclElement("ピックアップ宣言と御見積書作成の宣言"));
+  const ask = answerOnlyTurn({ customerText: "淀川区は家賃相場高いですか？", conditionChangeType: "area_change", gaps: false });
+  t("前提: 相場の問いは答えるだけの番", ask.answerOnly && !ask.asked.has("pickup"), ask.why);
+  const any0 = cell("ANY_CONDITION_CHANGE"); const any0Json = JSON.stringify(any0.mustInclude.map((m) => m.label)) + any0.direction + any0.example + any0.closer;
+  const r1 = answerOnlyConditionCell(any0, ask);
+  t("ANY_CONDITION_CHANGE: ピックアップ宣言の必須を外す", r1.dropped.length === 1 && !!r1.rule && !r1.rule.mustInclude.some((m) => isPickupDeclElement(m.label)), JSON.stringify(r1.dropped));
+  t("ANY_CONDITION_CHANGE: 費用を抑える宣言は残す", !!r1.rule && r1.rule.mustInclude.some((m) => m.label.startsWith("初期費用を抑える宣言")));
+  t("方向の文は問いに答える形（ピックアップ宣言を書けと言わない）", r1.rule?.direction === ANSWER_ONLY_CONDITION_DIRECTION && !/ピックアップ宣言1文|ピックアップさせて頂きます/.test(r1.rule?.direction ?? ""));
+  t("手本を出さない・締めは none", r1.rule?.example === "" && r1.rule?.exampleBySent === undefined && r1.rule?.exampleRequires === undefined && r1.rule?.exampleFallback === undefined && r1.rule?.closer === "none");
+  t("id・tpoLabel・mustNot・precedence は変えない", r1.rule?.id === any0.id && r1.rule?.tpoLabel === any0.tpoLabel && JSON.stringify(r1.rule?.mustNot) === JSON.stringify(any0.mustNot) && r1.rule?.precedence === any0.precedence);
+  t("元のセル（表）は書き換えない", JSON.stringify(any0.mustInclude.map((m) => m.label)) + any0.direction + any0.example + any0.closer === any0Json);
+  const r2 = answerOnlyConditionCell(cell("PS_CONDITION_CHANGE"), ask);
+  t("PS_CONDITION_CHANGE: ピックアップ宣言だけ外し、条件の復唱は残す", r2.dropped.length === 1 && !!r2.rule && r2.rule.mustInclude.some((m) => m.label === "新条件の復唱") && r2.rule.closer === "none");
+  // 守る線（そのまま返す＝同じ物）
+  const seek = answerOnlyTurn({ customerText: "淀川区でも探してもらえますか？", conditionChangeType: "area_change", gaps: false });
+  t("探す依頼の番は差し替えない", answerOnlyConditionCell(any0, seek).rule === any0 && answerOnlyConditionCell(any0, seek).dropped.length === 0, seek.why);
+  const open = answerOnlyTurn({ customerText: "淀川区は家賃相場高いですか？", conditionChangeType: "area_change", openPickupPromise: true, openPickupKind: "pickup", gaps: false });
+  t("ピックアップの約束が台帳で開いている番は差し替えない", answerOnlyConditionCell(any0, open).rule === any0);
+  const rest = answerOnlyVerdictWithRestate({ customerText: "淀川区は家賃相場高いですか？", conditionChangeType: "area_change", gaps: false }, ["前回の約束済みのピックアップ"]);
+  t("話題に約束済みの言い直しがある番は差し替えない（書き手の入口と同じ見分け）", rest.asked.has("pickup") && answerOnlyConditionCell(any0, rest).rule === any0);
+  t("約束済みの言い直しが無ければ書き手の入口と同じ答え", JSON.stringify([...answerOnlyVerdictWithRestate({ customerText: "淀川区は家賃相場高いですか？", conditionChangeType: "area_change", gaps: false }, ["x", null]).asked]) === JSON.stringify([...ask.asked]));
+  t("条件の型でないセル（懸念の型）は差し替えない", answerOnlyConditionCell(cell("PS_CONCERN"), ask).rule === cell("PS_CONCERN") && answerOnlyConditionCell(cell("ANY_QUESTION"), ask).rule === cell("ANY_QUESTION"));
+  t("ピックアップ宣言の必須が無い条件の型（結果報告）は差し替えない", answerOnlyConditionCell(cell("PS_CONDITION_CHANGE_SEARCHED"), ask).rule === cell("PS_CONDITION_CHANGE_SEARCHED"));
+  t("セルが無い番は null のまま", answerOnlyConditionCell(null, ask).rule === null);
+  const notQ = answerOnlyTurn({ customerText: "淀川区も希望エリアに追加します", conditionChangeType: "area_change", gaps: false });
+  t("問いでない条件の言い直しは差し替えない", !notQ.answerOnly && answerOnlyConditionCell(any0, notQ).rule === any0, notQ.why);
+  // 配線（generate-reply）: 往復文脈の方向を作る前に1回だけ差し替える・2つのスイッチの両方・書き手の入口と同じ入力
+  const route = readFileSync("app/api/generate-reply/route.ts", "utf8");
+  const iAck = route.indexOf("pairContext.rule = ackFormCell(pairContext.rule, turnContract.ackForm);");
+  const iCell = route.indexOf("const cell = answerOnlyConditionCell(pairContext.rule, v);");
+  const iDir = route.indexOf("const pairDirection = buildPairDirection(pairContext, {");
+  t("配線: ackFormCell の後・往復文脈の方向の前で差し替える", iAck > 0 && iAck < iCell && iCell < iDir, `${iAck} ${iCell} ${iDir}`);
+  t("配線: 2つのスイッチの両方が on の時だけ・条件の型だけ", /if \(noUnaskedMustIncludeOn\(\) && noUnaskedPromiseOn\(\) && !isFollowUp && !isTemplateOptimize && pairContext\.rule\?\.customer === "condition_change"\)/.test(route));
+  t("配線: 差し替えた番だけ印とログ", /if \(cell\.dropped\.length\) \{\s*pairContext\.rule = cell\.rule;\s*noteWriterMark\("no_unasked_must_include"\);/.test(route));
+  t("配線: 書き手の入口・方向の文の入口と同じ入力（noUnaskedInput）", route.split("input: noUnaskedInput, conversationId });").length - 1 === 2 && /answerOnlyVerdictWithRestate\(noUnaskedInput,/.test(route));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -353,7 +353,7 @@ import { resolveReplySceneBrainFirst, replySceneBrainEnabled, questionTurnOverla
 import { sceneStyleNote, replyStyleR11Enabled, noRepeatNote, noNewArrivalNote, repeatCandidates } from "@/app/lib/reply-style-r11";
 import { demoteRepeatNote, pickupAckMaterial, pendingPickupAckLine, ackEchoToWait, repeatBrainAlignEnabled, confirmAckMaterialFor, pickupAckMaterialFor, ackFormCell, ackFormFollowEnabled, ackFormShapeLine, ackFormCloserLine, ackFormDropTopic } from "@/app/lib/repeat-brain-align";
 import { isAckOnlyTurn, applySelfRepeatExit } from "@/app/lib/draft-repeat";
-import { noUnaskedPromiseOn, noUnaskedPromiseForWriter, noUnaskedDirectionOn, directionForWriter, stepsForWriter } from "@/app/lib/no-unasked-promise"; // 2026-12-13 作業員W4（1ce03414・既定 off）
+import { noUnaskedPromiseOn, noUnaskedPromiseForWriter, noUnaskedDirectionOn, directionForWriter, stepsForWriter, noUnaskedMustIncludeOn, answerOnlyVerdictWithRestate, answerOnlyConditionCell, type AnswerOnlyInput } from "@/app/lib/no-unasked-promise"; // 2026-12-13 作業員W4（1ce03414・既定 off）
 import { viewingAddSentOn, viewingAddSentForWriter, dropAddedFromNg, sentOrReportedNames } from "@/app/lib/viewing-add-sent"; // 2026-12-15 作業員W4（b1aa3683・VIEWING_ADD_SENT_DIRECT 既定 off）
 import { ackLengthGuide, pickupAckLengthPhrase, knowledgeHeading, relaxAckOpener } from "@/app/lib/ack-form-takeuchi";
 import { priorityStepOn, normalizePriorities } from "@/app/lib/brain-priority";
@@ -5081,6 +5081,8 @@ async function handleGenerateReply(req: NextRequest) {
       if (lastStaffIdx < 0) return "";
       return [...recentMessages.slice(0, lastStaffIdx)].reverse().find((m) => m.sender === "customer")?.text ?? "";
     })();
+    // 2026-12-24 作業員W2: 答えるだけの見分けの入力（往復のセルの入口と書き手の入口 noUnaskedPromiseForWriter が同じ物を見る）
+    const noUnaskedInput: AnswerOnlyInput = { customerText: customerMsgUnits.join("\n") || (message ?? ""), conditionChangeType: brainFreshForMessage ? (brainMeta?.condition_change_type ?? null) : null, conditionPresented: isConditionPresented, ackOnly: isAckOnlyTurn(customerMsgUnits), postApply: postApplyConversation, openPickupPromise: !!ledger.facts.pickupPromisedUnfulfilled, openPickupKind: ledger.facts.pickupPromisedKind ?? null, farMoveIn: !!(brainFreshForMessage && (brainMeta as { far_move_in?: unknown } | null)?.far_move_in) };
     const pairContext: PairContext = resolveTurnPair(lastStaffTurn, customerResponse, substance, lastStaffMsgForSearch || tpoLatestStaffText || "", {
       searched: hedge.searched.yes, ledger: ledgerForCtx,
       customerName: customerName ?? "", brainCurrentProperty: brainStrategy?.current_property ?? null,
@@ -5092,6 +5094,17 @@ async function handleGenerateReply(req: NextRequest) {
     });
     // 2026-10-13 竹内さん「了承の返事はブレインに任せる」: ブレインが待ちの形の1文と決めた番は、受けだけのセル（CP_ACK_WAIT）を待ちの形の1文のセルにする（書けと書くなを並べない）
     if (turnContract?.source === "brain" && turnContract.ackForm) pairContext.rule = ackFormCell(pairContext.rule, turnContract.ackForm);
+    // 2026-12-24 作業員W2（型A の入口・竹内さんの決め 1ce03414・REPLY_NO_UNASKED_MUST_INCLUDE 既定 off・REPLY_NO_UNASKED_PROMISE も on の時だけ）:
+    //   答えるだけの番に条件の型のセル（ピックアップ宣言の必須）が選ばれた時は、セルを答えの形に1回差し替える＝往復文脈の方向・必ず含める内容・作り直し・最終の点検が同じセルを見る（app/lib/no-unasked-promise.ts）
+    if (noUnaskedMustIncludeOn() && noUnaskedPromiseOn() && !isFollowUp && !isTemplateOptimize && pairContext.rule?.customer === "condition_change") {
+      const v = answerOnlyVerdictWithRestate(noUnaskedInput, [...(brainMeta?.key_topics ?? []), ...(turnContract?.asks ?? []).filter((a) => a.route === "promise").map((a) => a.answer ?? "")]);
+      const cell = answerOnlyConditionCell(pairContext.rule, v);
+      if (cell.dropped.length) {
+        pairContext.rule = cell.rule;
+        noteWriterMark("no_unasked_must_include");
+        console.info("[no-unasked-must-include]", JSON.stringify({ conversationId, ruleId: pairContext.ruleId, dropped: cell.dropped.map((l) => l.slice(0, 40)), why: v.why }));
+      }
+    }
     // ── 2026-09-11 統合設計（経路F1・YUYA/it_0 事例）: aixDone.propertySend（aix_usage_logs 72h 窓）を台帳・往復文脈と整合させる ──
     //   送付後の未履行ピックアップ宣言／顧客の条件変更／ピックアップ宣言を必須要素に持つセルでは「再宣言禁止」にしない。
     //   生成ノート（aixDoneAckNote）・後処理（validateAndClean aixPickupDone）・検査（finalCheckCtx.aixDone）が同じ値を見る（四者同名）。
@@ -5127,7 +5140,7 @@ async function handleGenerateReply(req: NextRequest) {
     //   ブレインの判断は消さず、生成に渡す時だけ「まだ決まっていない」を添える（入口）。出口は action-ledger の viewing_presumed
     //   2026-09-30（続き）: 確定の線は内覧の流れの1関数（viewing-flow の confirmed＝待ち合わせ場所の送信か確定の宣言）。出口 viewing_presumed と同じ値
     const viewingConfirmedForGen = ledger.facts.viewingFlow ? ledger.facts.viewingFlow.confirmed : (!!ledger.facts.viewingAppointment || !!ledger.facts.viewingDeclared);
-    const brainDirForGen = (d: string | null | undefined): string | null => directionForWriter({ on: noUnaskedDirectionOn() && noUnaskedPromiseOn() && !isFollowUp && !isTemplateOptimize, direction: annotateUnconfirmedViewing(d ?? null, viewingConfirmedForGen), restateTexts: brainFreshForMessage ? (brainMeta?.key_topics ?? []) : [], input: { customerText: customerMsgUnits.join("\n") || (message ?? ""), conditionChangeType: brainFreshForMessage ? (brainMeta?.condition_change_type ?? null) : null, conditionPresented: isConditionPresented, ackOnly: isAckOnlyTurn(customerMsgUnits), postApply: postApplyConversation, openPickupPromise: !!ledger.facts.pickupPromisedUnfulfilled, openPickupKind: ledger.facts.pickupPromisedKind ?? null, farMoveIn: !!(brainFreshForMessage && (brainMeta as { far_move_in?: unknown } | null)?.far_move_in) }, conversationId }); // 2026-12-16 作業員W4（REPLY_NO_UNASKED_PROMISE_DIRECTION 既定 off・1ce03414）: 答えるだけの番は方向の文から頼まれていない約束の句を外す（off は元のまま）
+    const brainDirForGen = (d: string | null | undefined): string | null => directionForWriter({ on: noUnaskedDirectionOn() && noUnaskedPromiseOn() && !isFollowUp && !isTemplateOptimize, direction: annotateUnconfirmedViewing(d ?? null, viewingConfirmedForGen), restateTexts: brainFreshForMessage ? (brainMeta?.key_topics ?? []) : [], input: noUnaskedInput, conversationId }); // 2026-12-16 作業員W4（REPLY_NO_UNASKED_PROMISE_DIRECTION 既定 off・1ce03414）: 答えるだけの番は方向の文から頼まれていない約束の句を外す（off は元のまま）
     // 2026-12-10 作業員F（54f412ce）: PAIR_BRAIN_FIRST（既定 off）が on でセルが名簿にある時は、ブレインの方向を主・セルの型を参考に
     const pairBrainFirst = pairBrainFirstApplies(pairContext.ruleId);
     const pairDirection = buildPairDirection(pairContext, {
@@ -5306,7 +5319,7 @@ async function handleGenerateReply(req: NextRequest) {
       return freshTopics;
     })();
     // 2026-12-13 作業員W4（竹内さんの決め 1ce03414「答えるだけの番は約束を付けないのが基本」・REPLY_NO_UNASKED_PROMISE 既定 off）: 答えるだけ・聞き返すだけの番は、頼まれていない約束（ピックアップ・見積）の話題を必ず含める内容から外し・本質の約束の依頼を答えに戻し・書き手に但し書きを1行渡す（app/lib/no-unasked-promise.ts）
-    const noUnasked = noUnaskedPromiseForWriter({ on: noUnaskedPromiseOn() && !isFollowUp && !isTemplateOptimize, topics: effectiveKeyTopicsRaw, turnContract, input: { customerText: customerMsgUnits.join("\n") || (message ?? ""), conditionChangeType: brainFreshForMessage ? (brainMeta?.condition_change_type ?? null) : null, conditionPresented: isConditionPresented, ackOnly: isAckOnlyTurn(customerMsgUnits), postApply: postApplyConversation, openPickupPromise: !!ledger.facts.pickupPromisedUnfulfilled, openPickupKind: ledger.facts.pickupPromisedKind ?? null, farMoveIn: !!(brainFreshForMessage && (brainMeta as { far_move_in?: unknown } | null)?.far_move_in) }, conversationId });
+    const noUnasked = noUnaskedPromiseForWriter({ on: noUnaskedPromiseOn() && !isFollowUp && !isTemplateOptimize, topics: effectiveKeyTopicsRaw, turnContract, input: noUnaskedInput, conversationId });
     // 2026-12-15 作業員W4（竹内さんの決め b1aa3683・VIEWING_ADD_SENT_DIRECT 既定 off）: 決まった内覧に送った物件を足したい番は「一緒にご案内」と即答（確認の約束・聞き返しにしない・当の物件を NG の名簿から外す）
     const viewAdd = viewingAddSentForWriter({ on: viewingAddSentOn() && !isFollowUp && !isTemplateOptimize, topics: noUnasked.topics, turnContract, input: { customerText: customerMsgUnits.join("\n") || (message ?? ""), sentNames: sentOrReportedNames(ledger), viewingConfirmed: !!(ledger.facts.viewingFlow ? ledger.facts.viewingFlow.confirmed : (ledger.facts.viewingAppointment || ledger.facts.viewingDeclared)), viewingStage: ledger.facts.viewingFlow?.stage ?? null, postApply: postApplyConversation }, conversationId });
     const effectiveKeyTopics: string[] = viewAdd.topics;

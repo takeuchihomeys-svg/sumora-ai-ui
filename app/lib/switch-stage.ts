@@ -253,6 +253,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "REPLY_NO_UNASKED_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W4（竹内さんの決め 1ce03414）: 答えるだけ・聞き返すだけの番は頼まれていない約束（ピックアップ・見積）を書き手へ渡さない
   { name: "REPLY_NO_UNASKED_PROMISE_DIRECTION", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W4（1ce03414・統括役の案1）: 答えるだけの番はブレインの方向の文・予定ステップから頼まれていない約束の句・ステップを外して書き手に渡す（REPLY_NO_UNASKED_PROMISE も on の時だけ）
   { name: "REPLY_NO_UNASKED_PROMISE_GAPS", defaultStage: { kind: "off" } }, // 2026-12-23 W2（台帳 #1488・1ce03414 の入口の抜け）: 送った・持ち込みの「他の物件は募集してなかったですか」「他の物件はどのような感じですか」を探す依頼に数えない（答えるだけの番の見分け・REPLY_NO_UNASKED_PROMISE／BRAIN_ANSWER_ONLY_NOTE が on の時だけ効く）
+  { name: "REPLY_NO_UNASKED_MUST_INCLUDE", defaultStage: { kind: "off" } }, // 2026-12-24 W2（型A の入口・1ce03414・REPLY_NO_UNASKED_PROMISE も on の時だけ）: 答えるだけの番に条件の型のセルが選ばれた時、ピックアップ宣言の必須・方向の文・手本・締めを答えの形に差し替える（30日 3番・悪化0）
   { name: "BRAIN_ANSWER_ONLY_NOTE", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W4（竹内さんの決め 1ce03414・統括役の案 (b)）: 答えるだけの番をブレインの番ごとの材料に1行（ルール⑨の再ピックアップを問いに当てない・固定の前置きは変えない）
   { name: "VIEWING_ADD_SENT_DIRECT", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W4（竹内さんの決め b1aa3683）: 決まった内覧に送った物件を足したい番は確認の約束にせず「一緒にご案内」と即答（書き手の話題・NG の名簿・ブレインの材料1行）
   { name: "CUSTOMER_KARTE", defaultStage: { kind: "off" } }, // 2026-12-03 作業員L 2代目 #806 お客様のカルテ本体（今まで env だけ・本番の env に無い＝off のまま段で入れられるように）
