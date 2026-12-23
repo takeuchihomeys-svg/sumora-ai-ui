@@ -1,7 +1,8 @@
 // 2026-12-23 W2（統括役の頼み・KB a42e7458・台帳 #1428）: 本物の外れの表の夜の候補・組の env・半分ずつ・比べ
 // 実行: npx tsx scripts/lib/__tests__/realmiss-candidates.test.ts
 import assert from "node:assert/strict";
-import { candidatesOf, candTally, classifyCandidate, dropFingerprint, examRevertWhy, groupEnv, humanWaitWhy, pickHalf, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn } from "../realmiss-candidates";
+import { readFileSync } from "node:fs";
+import { assertNoExamTools, examToolWhy, EXAM_TOOL_SWITCHES, testGatedNear, candidatesOf, candTally, classifyCandidate, dropFingerprint, examRevertWhy, groupEnv, humanWaitWhy, pickHalf, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn } from "../realmiss-candidates";
 import { compareGroups, finalRouteOf, groupMismatchNotes, reportLines, rowVerdictOf, tallyRows, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
 import { stageOf } from "../../../app/lib/rollout";
 
@@ -165,5 +166,34 @@ const also = withAlsoOn(base0, ["BRAIN_DEMOTE_TURN_GUARDS", "BRAIN_PROVIDER_OPEN
 t("--also-on: 一覧に無い名前は候補の行を作って on に・外した物（宛先）は候補へ移す・もう on の物はそのまま", also.on.includes("BRAIN_DEMOTE_TURN_GUARDS") && also.on.includes("BRAIN_PROVIDER_OPENAI") && !also.keepOff.includes("BRAIN_PROVIDER_OPENAI") && also.rows.find((r) => r.sw === "BRAIN_DEMOTE_TURN_GUARDS")!.why.includes("スイッチの一生と段の表に無い") && also.rows.find((r) => r.sw === "BRAIN_PROVIDER_OPENAI")!.why.includes("前は 宛先の切り替え") && also.rows.find((r) => r.sw === "BRAIN_X")!.why === base0.rows.find((r) => r.sw === "BRAIN_X")!.why);
 t("--also-on: 同じ引数なら DROP の指紋がそろう・足さない時と違う・空なら元のまま", dropFingerprint([...also.on, ...also.keepOff]) === dropFingerprint([...withAlsoOn(base0, ["BRAIN_X", "BRAIN_PROVIDER_OPENAI", "BRAIN_DEMOTE_TURN_GUARDS"], "x").on, ...withAlsoOn(base0, ["BRAIN_DEMOTE_TURN_GUARDS", "BRAIN_PROVIDER_OPENAI"], "y").keepOff]) && dropFingerprint([...also.on, ...also.keepOff]) !== dropFingerprint([...base0.on, ...base0.keepOff]) && withAlsoOn(base0, [], "x") === base0);
 t("--also-on: 名前の形が違えば止める", (() => { try { withAlsoOn(base0, ["brain_x"], "x"); return false; } catch (e) { return String(e).includes("名前の形"); } })());
+
+// ─── 試験の道具は候補にしない（2026-12-24 W1・統括役の頼み・rt-main-1223 の main だけブレインが null 25/48） ───
+{
+  const SX = "SCREENING_STATIC_TEXTS_EXTRA";
+  const rx = classifyCandidate(ci({ sw: SX, ledger: { id: 1104, stage: "built_off" } }), facts({ readFiles: new Map([[SX, ["app/lib/screening-static-texts-extra.ts"]]]) }))!;
+  t("名簿の道具（SCREENING_STATIC_TEXTS_EXTRA）は 試験の道具・入れない・測らない", rx.cls === "試験の道具" && !rx.include && !rx.measured && /足し分/.test(rx.why));
+  t("道具は竹内さん待ち等より先に外す（keepOff に入ると両方の組で =off＝土台が壊れる）",
+    classifyCandidate(ci({ sw: SX, ledger: { id: 1104, stage: "waiting_owner" } }), facts())!.cls === "試験の道具");
+  t("--with-tool でも道具は入れない（決まり）", !classifyCandidate(ci({ sw: SX }), facts(), { withTool: true })!.include && !classifyCandidate(ci({ sw: "LLM_TEST_ALLOW_INTAKE_OPENAI" }), facts(), { withTool: true })!.include);
+  t("試験の係の examEnv で入れる名前は道具", classifyCandidate(ci({ sw: "BRAIN_Y" }), facts({ examEnvNames: new Set(["BRAIN_Y"]) }))!.cls === "試験の道具" && /examEnv/.test(examToolWhy("BRAIN_Y", { examEnvNames: new Set(["BRAIN_Y"]) }) ?? ""));
+  t("試験の中でしか効かない読み方の名前は道具（場所を理由に出す）", /app\/lib\/x\.ts/.test(classifyCandidate(ci({ sw: "BRAIN_Z" }), facts({ testGated: new Map([["BRAIN_Z", "app/lib/x.ts"]]) }))!.why));
+  t("ふつうのスイッチは道具でない", examToolWhy("BRAIN_X", facts()) === null && classifyCandidate(ci({}), facts())!.cls === "候補");
+  const real = readFileSync("app/lib/screening-static-texts-extra.ts", "utf8");
+  t("実物: 足し分の読み方（examDeepseekAll の門）は試験の門の近く", testGatedNear(real, SX));
+  t("門の無い読み方は当たらない・門が遠ければ当たらない", !testGatedNear('const on = stagedOn("BRAIN_X", env, STAGE_OFF);', "BRAIN_X")
+    && !testGatedNear(`const a = (env.LLM_TEST_MODE ?? "");${" ".repeat(400)}const on = stagedOn("BRAIN_X", env);`, "BRAIN_X")
+    && testGatedNear('if (env.LLM_TEST_MODE === "deepseek-all") return true; return stagedOn("BRAIN_X", env);', "BRAIN_X"));
+  const setT = candidatesOf([ci({}), ci({ sw: SX }), ci({ sw: "AIX_TEXT_ONLY" })], facts());
+  t("候補の組: 道具は on にも keepOff にも入らない（env を触らない＝試験の係の値のまま両方の組で同じ）", !setT.on.includes(SX) && !setT.keepOff.includes(SX) && setT.on.join() === "BRAIN_X");
+  const gm = groupEnv({ group: "main", set: setT });
+  t("main の組の env に道具の名前が出ない（=off で取り除きが消えない）", !(SX in gm.env) && !gm.env.EXAM_STAGE_TABLE_DROP.split(",").includes(SX));
+  // 壊す1つ: 前の晩の候補のファイル（今夜の 20261223.json の形）で道具が on に入っていたら止める
+  const throwsOf = (fn: () => void) => { try { fn(); return ""; } catch (e) { return String(e); } };
+  t("壊す: 道具が on に入った組は止める（理由に名前）", /試験の道具のスイッチが比べの組に入っている.*SCREENING_STATIC_TEXTS_EXTRA/.test(throwsOf(() => assertNoExamTools({ on: ["BRAIN_X", SX], keepOff: [] }))));
+  t("壊す: keepOff に入っても止める・examEnv の名前も止める", throwsOf(() => assertNoExamTools({ on: [], keepOff: [SX] })) !== "" && throwsOf(() => assertNoExamTools({ on: ["BRAIN_Y"], keepOff: [] }, { examEnvNames: new Set(["BRAIN_Y"]) })) !== "");
+  t("道具の無い組は通る", throwsOf(() => assertNoExamTools(setT)) === "");
+  t("--also-on に道具は入れない", /試験の道具/.test(throwsOf(() => withAlsoOn(setT, [SX], "x"))));
+  t("名簿の道具は8字以上の名前・理由つき", [...EXAM_TOOL_SWITCHES].every(([k, v]) => k.length >= 8 && v.length > 10));
+}
 
 console.log(`realmiss-candidates ok ${n}`);

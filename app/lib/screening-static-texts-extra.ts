@@ -53,6 +53,15 @@ for (const [k, ja] of Object.entries(ANSWER_SOURCE_JA)) {
 //   「- 答えの書き方（出所 K9 資料）: …」の「出所」が前科の語に当たり、reply_generate が試験の歯止めで4回止まった。
 //   出所の名前（ANSWER_SOURCE_FORM の kind）は7種類で変わり得る＝前の決まった頭だけを外す（後ろの「K9 資料）」に網の語は無い）。
 EXTRA_RAW.push("答えの書き方（出所 ");
+// 2026-12-24 W1（統括役の頼み・12/23 rt-main-1223.out.log の「本文に審査の事情」205件のうち、今の表と足し分で取り除けず残った物から、こちらの決まりの文・物件の資料の字だけ）:
+//   app/lib/template-echo-note.ts:43 のフォームの貼り返しの注（文の設計図の行）。reply_generate が「夜職」で当たる（14回）
+EXTRA_RAW.push("審査に触れる実送信はお客様が夜職等と書いた時だけ");
+//   ナレッジ ai_reply_knowledge c4c9a0f3（こちらの学びの決まりの文・お客様の値は無い）。reply_generate が「夜職」で当たる（番号つきで 16回）
+EXTRA_RAW.push("夜職・給与明細なしなど審査に不安があるお客様には、審査の具体的な");
+//   ナレッジ ai_reply_knowledge f73752d8 の後ろの半分（こちらの見立ての文だけ・前の半分のお客様の言葉は外さない＝前の半分に網の語は無い）。reply_generate が「夜職」で当たる（2回）
+EXTRA_RAW.push("正しくは冒頭挨拶と夜職等の不安への安心表明");
+//   物件の資料の【条件】の札の並び（ログに出た所まで一字違わず・お客様の文に出ない長さ）。brain_full が「外国人」で当たる（6回）
+EXTRA_RAW.push("【条件】ペット相談・外国人受け付け可能・業務利用可能・2人入居可能・保証人不要・高齢者");
 export const SCREENING_STATIC_TEXTS_EXTRA: readonly string[] = EXTRA_RAW.filter((s) => typeof s === "string" && s.length >= 8);
 
 export function stripScreeningStaticExtra(text: string, on: boolean = screeningStaticExtraOn()): string {

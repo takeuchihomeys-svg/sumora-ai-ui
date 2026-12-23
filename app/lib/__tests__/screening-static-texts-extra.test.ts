@@ -16,7 +16,8 @@ const ok = (c: boolean, m: string) => { assert.ok(c, m); n++; };
 const src = (f: string) => readFileSync(join(__dirname, "..", f), "utf8");
 
 // 2026-12-15 作業員W4: 手で書いた7本＋本質の帯の出所の札（answer-source の7種類＋スタッフだけの3つ＝10本）
-ok(SCREENING_STATIC_TEXTS_EXTRA.length === 18, `18本（${SCREENING_STATIC_TEXTS_EXTRA.length}）`);
+// 2026-12-24 W1: rt-main-1223 のログで残った決まりの文・資料の字 4本を末尾に（前の18本の並びは変えない）
+ok(SCREENING_STATIC_TEXTS_EXTRA.length === 22, `22本（${SCREENING_STATIC_TEXTS_EXTRA.length}）`);
 ok(SCREENING_STATIC_TEXTS_EXTRA.slice(7, 17).every((x) => x.startsWith("［出所: ") && x.endsWith("・")), "8本目から出所の札");
 const [t2Missing, t8Why, allowNote, k1Line, deskCard, screeningPickerLabels, screeningTitle] = SCREENING_STATIC_TEXTS_EXTRA;
 
@@ -85,4 +86,31 @@ for (const [k, f] of Object.entries(ANSWER_SOURCE_FORM)) {
   ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, true)) === null, `on で外れる: ${k}`);
 }
 ok(screeningSensitiveSignal(stripScreeningStaticExtra("- 答えの書き方（出所 K9 資料）: 資料の値\nお客様: 去年出所しました", true))?.category === "前科", "お客様の出所は残る（答えの書き方）");
+// ─── 2026-12-24 W1（統括役の頼み・12/23 rt-main-1223.out.log の当たり205件で今の表と足し分で取り除けず残った物のうち、こちらの決まりの文・資料の字だけ）───
+{
+  const [echoNote, knowC4, knowF7, condTags] = SCREENING_STATIC_TEXTS_EXTRA.slice(18);
+  ok(src("template-echo-note.ts").includes(`（この場面の実送信 0/31。${echoNote}）`), "フォームの貼り返しの注（template-echo-note:43）と同じ字");
+  // ログに出た行の窓そのまま（前50・後30 字）
+  const logLines: Array<[string, string]> = [
+    ["文の設計図の行", `（「審査面も柔軟にサポート」等）は足さない（この場面の実送信 0/31。${echoNote}）`],
+    ["ナレッジ c4c9a0f3（番号つき）", `1. ${knowC4}手段や通過実績を断言せず`],
+    ["ナレッジ c4c9a0f3（3.）", `3. ${knowC4}手段や通過実績を断言せず`],
+    ["ナレッジ f73752d8", `と言った場合。AIは審査実績・書類代替・条件復唱・初期費用割引まで長文で書いたが、${knowF7}、保証人不要の提案だけに絞る`],
+    ["物件の資料の【条件】", `${condTags}可能・事務所利用可能`],
+  ];
+  for (const [k, l] of logLines) {
+    ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, false)) !== null, `off は当たる（壊す: 足し分が消えると止まる）: ${k}`);
+    ok(screeningSensitiveSignal(stripScreeningStaticExtra(l, true)) === null, `on で外れる: ${k}`);
+  }
+  // お客様の文・この会話の事情は当たったまま（作った例・本物のお客様の文は試験に写さない。形はログの当たりと同じ: 顧客の行・条件の欄・聞き方）
+  const custLines = [
+    "[顧客 1/1 10:00] 前に家賃の滞納がありまして審査が心配です",
+    "信用情報に傷があるかもしれないのですが大丈夫でしょうか",
+    "その他要望: 夜職なので審査に通りやすい物件を希望",
+    "外国人受け付け可能なお部屋ありますか？",
+    "夜職なのですが審査に不安があります",
+  ];
+  for (const l of custLines) ok(screeningSensitiveSignal(stripScreeningStaticTexts(stripScreeningStaticExtra(l, true))) !== null, `お客様の文は残る: ${l.slice(0, 24)}`);
+  ok(condTags.length >= 30 && knowF7.length >= 8 && echoNote.length >= 8 && knowC4.length >= 8, "どれも8字以上（お客様の文と重ならない長さ）");
+}
 console.log(`screening-static-texts-extra ok ${n}`);

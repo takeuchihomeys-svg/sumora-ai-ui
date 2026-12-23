@@ -32,15 +32,55 @@ export type CandFacts = {
   latestCommit: ReadonlyMap<string, { sha: string; subject: string }>;
   /** 名前 → 竹内さんへの開いた質問（id の頭8字・題） */
   ownerAsks: ReadonlyMap<string, string>;
+  /** 2026-12-24 W1: 試験の係の設定（exam-queue/config.json の examEnv）で入れる名前＝どの試験でも同じ値で回す試験の道具 */
+  examEnvNames?: ReadonlySet<string>;
+  /** 2026-12-24 W1: 名前 → 試験の中でしか効かない読み方の場所（読むファイルで名前の近くに LLM_TEST_MODE 等の門がある・testGatedNear） */
+  testGated?: ReadonlyMap<string, string>;
 };
 export type CandClass = "候補" | "AIX の文" | "竹内さん待ち" | "試験で悪化して戻した" | "宛先の切り替え" | "試験の道具" | "記録だけ";
 export type CandRow = { sw: string; state: CandState; stage: string; cls: CandClass; include: boolean; measured: boolean; why: string; ledgerId: number | null };
+/** withTool は 2026-12-24 から効かない（試験の道具は候補にしない決まり・examToolWhy）。型は前の呼び出しのため残す */
 export type CandOpts = { withShadow?: boolean; withProvider?: boolean; withTool?: boolean };
 
 /** AIX の文の入口（scripts/exam-aix-text.ts の AIX_ENTRIES と同じ） */
 export const AIX_TEXT_ENTRIES = ["app/api/aix/action/route.ts", "app/api/aix-template-generate/route.ts"];
 /** 宛先（モデル）の切り替え。直しではない＝全部 on に入れると結果がモデルの差になる */
 export const PROVIDER_SWITCH_RE = /(?:^|_)(?:PROVIDER|OPENAI|DEEPSEEK|CLAUDE|SONNET|HAIKU|OPUS|GPT|QWEN|AZURE|GEMINI)(?:_|$)/;
+/**
+ * 2026-12-24 W1（統括役の頼み・rt-main-1223 の「ブレインが null」m 25/48・a 7/22）: 試験の道具のスイッチは候補にしない（決まり）。
+ *   今夜の候補の一覧で SCREENING_STATIC_TEXTS_EXTRA（網に通す前に取り除くこちらの決まった文の足し分）が「候補（off）」に入り、main の組は =off で回った。
+ *   screeningStaticExtraOn は試験の中では既定 on・=off を名指しした時だけ off＝main だけ取り除きが消え、こちらの決まりの文（答えの出所・
+ *   「お客様が審査…自ら発言した場合のみ可」・パターンK1）が審査の事情の網に当たって brain_fresh／brain_full が止まった（全部 on の組は on＝取り除く）。
+ *   比べの組で動かしてよいのは直しだけ。試験の道具は env を触らない（候補にも keepOff にも入れない＝試験の係の値のまま両方の組で同じ）。
+ *   道具の見分け: ①EXAM_・LLM_ 等の頭（NON_SWITCH_ENV）②下の名簿 ③試験の係の examEnv で入れる名前 ④読むファイルで名前の近くに試験の門がある（testGatedNear）
+ */
+export const EXAM_TOOL_SWITCHES: ReadonlyMap<string, string> = new Map([
+  ["SCREENING_STATIC_TEXTS_EXTRA", "網に通す前に取り除くこちらの決まった文の足し分・試験の中では既定 on・=off で main だけブレインが null（12/23 rt-main-1223）"],
+]);
+/** 試験の中でしか効かない読み方の門（読むファイルで名前の近くにある時に道具とみなす） */
+export const TEST_GATE_RE = /LLM_TEST_MODE|deepseek-all|examDeepseekAll|readTestRun|readTestMode|isTestModeAllowed|cfg\.testMode/;
+/** 名前の近く（前後 win 字）に試験の門があるか（純関数）。名簿（switch-stage.ts）は名前が並ぶだけなので呼ぶ側で外す */
+export function testGatedNear(src: string, sw: string, win = 300): boolean {
+  const re = new RegExp(`env\\.${sw}\\b|env\\[["'\`]${sw}["'\`]\\]|["'\`]${sw}["'\`]`, "g");
+  for (let m = re.exec(src); m; m = re.exec(src)) if (TEST_GATE_RE.test(src.slice(Math.max(0, m.index - win), m.index + sw.length + win))) return true;
+  return false;
+}
+/** 試験の道具の理由（道具でなければ null・純関数） */
+export function examToolWhy(sw: string, f?: Pick<CandFacts, "examEnvNames" | "testGated"> | null): string | null {
+  if (NON_SWITCH_ENV.test(sw)) return "試験の道具の設定（EXAM_・LLM_ 等＝直しではない）";
+  const fixed = EXAM_TOOL_SWITCHES.get(sw);
+  if (fixed) return `試験の道具（${fixed}）`;
+  if (f?.examEnvNames?.has(sw)) return "試験の道具（試験の係の examEnv で入れる＝どの試験でも同じ値・比べの組で動かさない）";
+  const g = f?.testGated?.get(sw);
+  if (g) return `試験の道具（試験の中でしか効かない読み方: ${g}）`;
+  return null;
+}
+/** 組に道具が入っていたら止める（純関数・壊れた比べを流さない）。前の晩の候補のファイルを読み直す時も通す */
+export function assertNoExamTools(set: Pick<CandSet, "on" | "keepOff">, f?: Pick<CandFacts, "examEnvNames" | "testGated"> | null): void {
+  const bad = [...set.on, ...set.keepOff].map((n) => ({ n, why: examToolWhy(n, f) })).filter((x) => x.why);
+  if (bad.length) throw new Error(`試験の道具のスイッチが比べの組に入っている（main の組で =off になり試験の土台が壊れる）: ${bad.map((x) => `${x.n}（${x.why}）`).join("・")}`);
+}
+
 /** 人の確かめ待ち（isHumanWaitReason の言い方＋竹内さんの答え待ちの言い方） */
 const HUMAN_WAIT_RE = /画面で確かめ|画面で確認|YUMA\s*で\s*(?:見て|確かめ|目読み|確認)|見てから\s*on|竹内さんの確認待ち|竹内さんが確かめ|竹内さんに見て|竹内さんの(?:答え|判断|決め)(?:を)?待|竹内さんに(?:聞いて|聞く|確認中)|答え待ち/i;
 /** 台帳の試験の結果の悪化（「悪化0」「確かな悪化0」は悪化でない） */
@@ -82,6 +122,9 @@ export function examRevertWhy(i: CandIn, latest: { sha: string; subject: string 
 export function classifyCandidate(i: CandIn, f: CandFacts, o: CandOpts = {}): CandRow | null {
   if (i.state !== "off" && i.state !== "段階" && i.state !== "記録だけ") return null;
   const base = { sw: i.sw, state: i.state, stage: stageLabel(i), ledgerId: i.ledger?.id ?? null };
+  // 2026-12-24 W1: 試験の道具は一番先に外す（後ろの「竹内さん待ち」等で keepOff に入ると両方の組で =off になり土台が壊れる）。--with-tool でも入れない（決まり）
+  const tool = examToolWhy(i.sw, f);
+  if (tool) return { ...base, cls: "試験の道具", include: false, measured: false, why: tool };
   const files = f.readFiles.get(i.sw) ?? [];
   const inExam = files.some((x) => f.examFiles.has(x));
   const inAix = files.some((x) => f.aixTextFiles.has(x));
@@ -96,7 +139,6 @@ export function classifyCandidate(i: CandIn, f: CandFacts, o: CandOpts = {}): Ca
   const rv = examRevertWhy(i, f.latestCommit.get(i.sw));
   if (rv) return { ...base, cls: "試験で悪化して戻した", include: false, measured, why: rv };
   // W2 の判断（見せる・旗で入れられる）
-  if (NON_SWITCH_ENV.test(i.sw)) return { ...base, cls: "試験の道具", include: !!o.withTool, measured: false, why: "試験の道具の設定（EXAM_・LLM_ 等＝直しではない）" };
   if (PROVIDER_SWITCH_RE.test(i.sw)) return { ...base, cls: "宛先の切り替え", include: !!o.withProvider, measured, why: "モデル・宛先の切り替え（直しではない・入れると全部 on の結果がモデルの差になる）" };
   if (i.state === "記録だけ") return { ...base, cls: "記録だけ", include: !!o.withShadow, measured, why: "本番は記録だけ（shadow）＝頼みの off・yuma・pct の外" };
   return { ...base, cls: "候補", include: true, measured, why: `${base.stage}${i.ledger ? `・台帳 #${i.ledger.id}（${i.ledger.stage}）` : ""}${measuredWhy}` };
@@ -167,6 +209,8 @@ export function withAlsoOn(set: CandSet, names: ReadonlyArray<string>, why: stri
   const add = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
   const bad = add.filter((n) => !SWITCH_NAME_RE.test(n));
   if (bad.length) throw new Error(`--also-on の名前の形が違う: ${bad.join(",")}`);
+  const tools = add.filter((n) => examToolWhy(n));
+  if (tools.length) throw new Error(`--also-on に試験の道具のスイッチは入れない: ${tools.join(",")}`);
   if (!add.length) return set;
   const rows = new Map(set.rows.map((r) => [r.sw, r]));
   for (const n of add) {

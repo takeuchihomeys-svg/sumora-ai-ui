@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { examGraph, reach, workingFiles } from "./lib/exam-scope";
-import { AIX_TEXT_ENTRIES, candidatesOf, candTally, dropFingerprint, groupEnv, nameRe, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn, type CandOpts, type CandSet, type CandRow, type OverrideRow } from "./lib/realmiss-candidates";
+import { AIX_TEXT_ENTRIES, assertNoExamTools, candidatesOf, testGatedNear, candTally, dropFingerprint, groupEnv, nameRe, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn, type CandOpts, type CandSet, type CandRow, type OverrideRow } from "./lib/realmiss-candidates";
 import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, reportLines, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
 import { lastIncludedOf, PLAN_UNIT, planLines, planNight, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem } from "./lib/realmiss-plan";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
@@ -103,6 +103,11 @@ async function registryExtras(lifeNames: ReadonlySet<string>, ovr: ReadonlyArray
   const rows: CandIn[] = picks.map((x) => ({ sw: x.name, state: x.st === "off" ? "off" : "段階", staged: x.st, prod: prodEnv[x.name] ?? null, code: "staged", ledger: led.get(x.name) ?? null }));
   return { rows, note: `段階で読む名簿からスイッチの一生に無い ${rows.length}本を足した（本番で on の物は足さない）` };
 }
+/** 2026-12-24 W1: 試験の係の設定（exam-queue/config.json）の examEnv で入れる名前（スイッチの形の物）＝試験の道具。読めなければ空 */
+function examEnvNamesOf(): Set<string> {
+  const c = readJson<{ examEnv?: Record<string, string> }>(join(examCacheRoot(), "exam-queue", "config.json"));
+  return new Set(Object.keys(c?.examEnv ?? {}).filter((k) => /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(k)));
+}
 async function ownerAsksOf(names: ReadonlyArray<string>): Promise<{ m: Map<string, string>; note: string }> {
   const m = new Map<string, string>();
   const sb = sbClient();
@@ -136,7 +141,11 @@ async function gatherCandidates(save: boolean): Promise<CandFile> {
   const asks = await ownerAsksOf([...names]);
   const hold = readJson<Record<string, string>>(HOLD_FILE) ?? {};
   for (const [k, v] of Object.entries(hold)) if (!k.startsWith("_") && !asks.m.has(k)) asks.m.set(k, `手で外す名簿（${HOLD_FILE}）: ${v}`);
-  const facts: CandFacts = { readFiles, examFiles, aixTextFiles, latestCommit, ownerAsks: asks.m };
+  // 2026-12-24 W1: 試験の道具の見分け（examEnv の名前・読むファイルで名前の近くに試験の門がある物。名簿 switch-stage.ts は名前が並ぶだけなので見ない）
+  const examEnvNames = examEnvNamesOf();
+  const testGated = new Map<string, string>();
+  for (const [n, ps] of readFiles) for (const p of ps) { if (p === "app/lib/switch-stage.ts") continue; const src = files.get(p); if (src && testGatedNear(src, n)) { testGated.set(n, p); break; } }
+  const facts: CandFacts = { readFiles, examFiles, aixTextFiles, latestCommit, ownerAsks: asks.m, examEnvNames, testGated };
   const set: CandSet = withAlsoOn(candidatesOf(ins, facts, opts), alsoOnNames(), ALSO_ON_WHY);
   const table = tableStageCheck(ovr, set);
   const out: CandFile = { at: new Date().toISOString(), day: nightDay(), head: head(), life: { from: life.from, at: life.at }, opts, notes: [extra.note, asks.note, `コミットの題 ${subjects.length}件を見た`], tally: candTally(set.rows), on: set.on, keepOff: set.keepOff, rows: set.rows, table, dropFp: dropFingerprint([...set.on, ...set.keepOff]) };
@@ -276,6 +285,8 @@ const compareFile = (label: string) => join(RESULTS_DIR, `${label}.realmiss-comp
 const PART_NAME: Record<PartKey, string> = { m: "外れ", a: "足した問題", g: "守り", x: "選んだ問題" };
 
 async function runGroup(o: { group: "main" | "on"; label: string; root?: string; half?: string; parts: Array<{ key: PartKey; ids: string[] }>; draftIds: ReadonlySet<string>; repsOf: Readonly<Record<string, number>>; capUsd: number; mainLabel: string | null; cand: CandFile; candPath: string; planPath: string | null }): Promise<number | null> {
+  // 2026-12-24 W1: 前の晩の候補のファイルを読み直す時も、試験の道具が組に入っていたら止める（rt-main-1223 で main だけブレインが null になった形）
+  assertNoExamTools(o.cand, { examEnvNames: examEnvNamesOf() });
   if (o.cand.table?.missingFromDrop?.length) throw new Error(`段の表の yuma・pct の名前が DROP に無い（main で表の段のまま on になる）: ${o.cand.table.missingFromDrop.join(",")}`);
   const { env, on, off } = groupEnv({ group: o.group, set: o.cand, half: o.half });
   const fp = dropFingerprint(env.EXAM_STAGE_TABLE_DROP.split(","));
