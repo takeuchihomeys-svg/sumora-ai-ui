@@ -2,17 +2,34 @@
 //
 // 2026-12-23 統括役（竹内さんの決め KB 9e0ef8e5）: 毎朝の自己改善（scripts/self-improve.ts の「芯: 改善の流れの詰まり」）と 3時間ごとの見回りから呼ぶ。
 //   読む物: quality_daily（watch:rollout・core:off_backlog）・rollout_overrides・exam_runs（名前と時刻だけ）・line_watch_turns（YUMA の会話の数だけ）・
-//           手元の試験の列（results/*.json の名前・係の鍵・conductor.log の末尾）。本文は読まない。
+//           手元の試験の列（results/*.json の名前・係の鍵・conductor.log の末尾）・名簿 app/lib/switch-stage.ts の文字・朝の報告の置き場の名前と時刻。本文は読まない。
 // 実行: npx tsx --env-file=.env.local scripts/check-improve-flow.ts [--json]
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, statSync, readFileSync, openSync, readSync, closeSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
-import { judgeFlow, flowMorningLines, type FlowFacts, type FlowResult, type FlowRunner } from "./lib/improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, type FlowFacts, type FlowResult, type FlowRunner } from "./lib/improve-flow-bottlenecks";
 
 const H = 3_600_000, D = 24 * H;
 const RUNNER_LOCKS = ["run.lock", "run-remote-1.lock", "run-remote-2.lock"] as const;
+/** 毎朝の自己改善の報告の置き場（scripts/self-improve.ts の MEMORY_DIR と同じ） */
+export const SELF_IMPROVE_DAILY_DIR = "C:/Users/竹内 悠馬/sumora-ai-ui/memory/self_improve_daily";
+
+/** 朝の報告（YYYY-MM-DD.md）を書いた日（JST・書いた時刻で数える＝名前の日は前の日の分のため）。置き場が無ければ null */
+export function morningRunDays(dir = SELF_IMPROVE_DAILY_DIR): string[] | null {
+  if (!existsSync(dir)) return null;
+  try {
+    const days = readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f)).map((f) => new Date(statSync(join(dir, f)).mtimeMs + 9 * H).toISOString().slice(0, 10));
+    return [...new Set(days)].sort().reverse();
+  } catch { return null; }
+}
+
+/** 名簿のファイル（app/lib/switch-stage.ts）を読む。台本は倉庫の根で動かす前提（無ければ null＝？） */
+function switchStageSource(): string | null {
+  const p = join(process.cwd(), "app", "lib", "switch-stage.ts");
+  try { return existsSync(p) ? readFileSync(p, "utf8") : null; } catch { return null; }
+}
 
 /** ファイルの末尾 bytes だけ読む（conductor.log は数十MB になるので全部は読まない） */
 function tailText(path: string, bytes = 2_000_000): string {
@@ -68,6 +85,9 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const latest = backlog[0];
   const weekAgo = latest ? backlog.find((r) => Date.parse(`${latest.day}T00:00:00Z`) - Date.parse(`${r.day}T00:00:00Z`) >= 7 * D) : undefined;
   const brain = ((brainQ.data ?? []) as Array<{ label: string; ran_at: string | null; created_at: string }>)[0];
+  const src = switchStageSource();
+  // 表を読めなかった時（overQ.error）は、表に行がある物まで「off のまま」に見えるので？にする
+  const recordOnlyOff = src && !overQ.error ? recordOnlyOffFromSource(src, new Set(over.map((r) => r.switch_name))) : null;
   return {
     nowMs,
     watch: { day: w?.day ?? null, mode: w?.detail?.mode ?? null, names: w?.n ?? null, judged: w?.value ?? null },
@@ -81,6 +101,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     runners: local.runners,
     offBacklog: { now: latest?.value ?? null, weekAgo: weekAgo?.value ?? null },
     lastBrainExamAt: brain ? brain.ran_at ?? brain.created_at : null,
+    recordOnlyOff,
+    morningRuns: morningRunDays(),
   };
 }
 

@@ -8,6 +8,10 @@
 //   YUMA の段が会話0で進まない／止まった係の古い鍵でレーン2が1週間起動できない）。
 //   ★ 抜けが見つかったら、ここに1行足す（足さないと次の朝から見ない）。赤は台帳に priority 0 で足し、その日の作業員の仕事の一番上に置く（質の直しより先）。
 //   事実を集めるのは scripts/check-improve-flow.ts（DB と手元の係のファイル）。ここは集めた事実を受け取って判定するだけ。
+//   12/23 昼に足した2行（同じ日の点検の続きで見つけた実物）:
+//     record_only_off_long … 記録だけ（試験の要らない物）なのに既定 off・段の表に行なしのスイッチが4本（竹内さんの頼みで作った朝の1行 COND_UNREAD_DAILY 12/11・
+//       ROUTE_WEAK_LOOP_MORNING 12/16 を含む）。作ったのに誰も on にせず、台帳 #687 も todo のまま＝決めたのに届いていない形
+//     morning_report_daily … 毎朝の自己改善（芯の点検・朝の1枚）が 12/14〜12/22 の9日1回も走っていなかった（朝の cron はセッションの中だけで生きる）
 
 export type FlowState = "ok" | "bad" | "unknown";
 export type FlowRunner = { name: string; exists: boolean; beatAgeMin: number | null };
@@ -28,6 +32,10 @@ export type FlowFacts = {
   offBacklog: { now: number | null; weekAgo: number | null };
   /** exam_runs で tsc でない最後の試験の時刻（ISO） */
   lastBrainExamAt: string | null;
+  /** 記録だけ（試験の要らない物）なのに既定 off で、段の表に行も無いスイッチ（since はコメントの日付・無ければ null）。名簿を読めなければ null */
+  recordOnlyOff: Array<{ name: string; since: string | null }> | null;
+  /** 毎朝の自己改善の報告（memory/self_improve_daily/*.md）を書いた日（JST・書いた時刻で数える）。置き場を読めなければ null */
+  morningRuns: string[] | null;
 };
 export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
 export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string };
@@ -36,6 +44,22 @@ const H = 3_600_000;
 const jstDayOf = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / (24 * H));
 const head = (xs: string[], n = 6) => (xs.length > n ? `${xs.slice(0, n).join("・")} ほか${xs.length - n}本` : xs.join("・"));
+
+/** 名簿（app/lib/switch-stage.ts の STAGED_SWITCHES の1行ずつ）から「記録だけ・既定 off・段の表に行なし」の名前とコメントの日付を拾う。
+ *  「off は記録だけ」（off の時だけ記録する物＝記録だけの物ではない）と「記録だけでなく」は外す。表に行がある物（off の行も）は、わざと決めた物として外す */
+export function recordOnlyOffFromSource(src: string, tableNames: ReadonlySet<string>): Array<{ name: string; since: string | null }> {
+  const out: Array<{ name: string; since: string | null }> = [];
+  // Windows の作業ツリーは CRLF（行の末の \r を残すと (.*)$ が当たらず全部0本に見える・12/23 本番の1回目で実際に0本だった）
+  for (const line of src.split(/\r?\n/)) {
+    const m = line.match(/\{\s*name:\s*"([A-Z0-9_]+)",\s*defaultStage:\s*\{\s*kind:\s*"off"\s*\}\s*\},?\s*\/\/(.*)$/);
+    if (!m) continue;
+    const [, name, comment] = m;
+    if (!comment.includes("記録だけ") || /off\s*(?:は|の時は|＝|=)\s*記録だけ|記録だけ(?:でなく|ではなく|では無く)/.test(comment)) continue;
+    if (tableNames.has(name)) continue;
+    out.push({ name, since: comment.match(/20\d{2}-\d{2}-\d{2}/)?.[0] ?? null });
+  }
+  return out;
+}
 
 /** 正本の表（足す時は1行。id は朝の1枚と台帳の題の鍵になるので変えない） */
 export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
@@ -130,6 +154,40 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (!f.lastBrainExamAt) return { state: "bad", why: "ブレインの試験の記録が無い" };
       const age = Math.round((f.nowMs - Date.parse(f.lastBrainExamAt)) / H);
       return age > 36 ? { state: "bad", why: `最後のブレインの試験が ${age}時間前` } : { state: "ok", why: `最後のブレインの試験 ${age}時間前` };
+    },
+  },
+  {
+    id: "record_only_off_long",
+    label: "記録だけのスイッチが、作ってから3日を超えて off のままになっていない",
+    must: "記録だけ（ブレインの判断・文を変えない・試験の要らない物）は、作ってから3日以内に段の表で all にする（記録だけは試験しない決まり）",
+    owner: "統括役",
+    next: "記録の中身を1回見て（数が出るか・9〜22時に重い読みをしないか）段の表で all に。物差しの数え方を変える物は、古い数と新しい数を並べて竹内さんに見せてから。わざと止める物は段の表に off の行と理由を置く",
+    judge: (f) => {
+      if (!f.recordOnlyOff) return { state: "unknown", why: "名簿（app/lib/switch-stage.ts）を読めなかった" };
+      const today = jstDayOf(f.nowMs);
+      const long = f.recordOnlyOff.filter((s) => !s.since || daysBetween(s.since, today) > 3);
+      if (long.length) return { state: "bad", why: `記録だけなのに off のまま3日超え ${long.length}本（${head(long.map((s) => `${s.name}${s.since ? `（${s.since.slice(5)}〜）` : "（日付なし）"}`))}）` };
+      return { state: "ok", why: f.recordOnlyOff.length ? `記録だけの off は作って3日以内の ${f.recordOnlyOff.length}本だけ` : "記録だけの off は無い" };
+    },
+  },
+  {
+    id: "morning_report_daily",
+    label: "毎朝の自己改善（芯の点検と朝の1枚）が毎日走っている",
+    must: "memory/self_improve_daily に毎朝の報告を書いている（9時を過ぎたら今日の分があり、直近7日で6日以上）",
+    owner: "統括役",
+    next: "9〜22時は重い読みをしないので、昼に気づいたら芯の点検だけ先に回し（self-improve.ts --only=core）、残りは22時以降に回す。続けて抜けるなら、朝の cron（1d74ef91・セッションの中だけで生きる）とセッションが止まっていないかを確かめる",
+    judge: (f) => {
+      if (!f.morningRuns) return { state: "unknown", why: "朝の報告の置き場を読めなかった（このPCでない？）" };
+      const runs = new Set(f.morningRuns);
+      const today = jstDayOf(f.nowMs);
+      const afterNine = new Date(f.nowMs + 9 * H).getUTCHours() >= 9;
+      // 9時より前は今朝の分をまだ数えない（昨日までの7日で見る）
+      const window = Array.from({ length: 7 }, (_, i) => jstDayOf(f.nowMs - (i + (afterNine ? 0 : 1)) * 24 * H));
+      const missing = window.filter((d) => !runs.has(d));
+      const ran = window.length - missing.length;
+      const missedToday = afterNine && !runs.has(today);
+      if (missedToday || ran < 6) return { state: "bad", why: `直近7日で走ったのは ${ran}日（抜け ${head(missing.map((d) => d.slice(5)), 7)}）${missedToday ? "・今日の分がまだ無い" : ""}` };
+      return { state: "ok", why: `直近7日で ${ran}日走った（今日は${runs.has(today) ? "済み" : "9時前"}）` };
     },
   },
 ];
