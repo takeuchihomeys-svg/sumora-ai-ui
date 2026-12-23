@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
-import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup } from "./lib/improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact } from "./lib/improve-flow-bottlenecks";
 import { stationMapServable } from "../app/lib/station-miss-learn";
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
@@ -336,6 +336,27 @@ export async function cronFacts(sb: SupabaseClient, nowMs: number): Promise<Flow
   return out;
 }
 
+/** 係の朝の1枚の印（conductor-marks/self-improve-last.json）を読む。無い・読めなければ null。ok・tries が無い古い形はそれぞれ null */
+export function selfImproveMarkOf(file = join(examCacheRoot(), "conductor-marks", "self-improve-last.json")): SelfImproveMarkFact | null {
+  try {
+    if (!existsSync(file)) return null;
+    const m = JSON.parse(readFileSync(file, "utf8")) as { day?: unknown; ok?: unknown; tries?: unknown; status?: unknown };
+    return { day: typeof m.day === "string" ? m.day : null, ok: typeof m.ok === "boolean" ? m.ok : null, tries: typeof m.tries === "number" ? m.tries : null, status: typeof m.status === "number" ? m.status : null };
+  } catch { return null; }
+}
+
+/** 毎朝の自己改善の最後の成功（cron_run_logs の self-improve・ok=true・result_json.only が無い回＝全部の回・索引 (cron_name, started_at) で1行）と、
+ *  その後に落ちた記録の数（頭の数だけ）・係の印（12/24 W1）。鍵が無く読み込みで落ちた回は行を残さないので、係の印を並べる */
+export async function selfImproveFacts(sb: SupabaseClient, markFile?: string): Promise<FlowFacts["selfImprove"]> {
+  const { data, error } = await sb.from("cron_run_logs").select("started_at").eq("cron_name", "self-improve").eq("ok", true).is("result_json->>only", null).order("started_at", { ascending: false }).limit(1);
+  if (error) return null;
+  const lastOkAt = ((data ?? []) as Array<{ started_at: string }>)[0]?.started_at ?? null;
+  let q = sb.from("cron_run_logs").select("cron_name", { count: "exact", head: true }).eq("cron_name", "self-improve").eq("ok", false);
+  if (lastOkAt) q = q.gt("started_at", lastOkAt);
+  const fails = await q;
+  return { lastOkAt, failsSinceOk: fails.error ? null : fails.count ?? 0, mark: selfImproveMarkOf(markFile) };
+}
+
 /** vercel.json の cron のうち cron_run_logs に名前が無い物（手元の vercel.json を読む・無ければ null） */
 export function cronUnloggedFacts(names: string[], vercelJson = join(process.cwd(), "vercel.json")): string[] | null {
   try {
@@ -425,7 +446,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const src = switchStageSource();
   // 表を読めなかった時（overQ.error）は、表に行がある物まで「off のまま」に見えるので？にする
   const recordOnlyOff = src && !overQ.error ? recordOnlyOffFromSource(src, new Set(over.map((r) => r.switch_name))) : null;
-  const [talking, ownerQuestions, ownerPointers, ledgerOpen, threads, metrics, cronJobs, dropped] = await Promise.all([
+  const [talking, ownerQuestions, ownerPointers, ledgerOpen, threads, metrics, cronJobs, dropped, selfImprove] = await Promise.all([
     talkingWhileSkipped(sb, nowMs).catch(() => null),
     ownerQuestionFacts(sb, nowMs).catch(() => null),
     ownerPointerFacts(sb, nowMs).catch(() => null),
@@ -434,6 +455,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     metricFacts(sb, nowMs).catch(() => null),
     cronFacts(sb, nowMs).catch(() => null),
     droppedFacts(sb, nowMs).catch(() => null),
+    selfImproveFacts(sb).catch(() => null),
   ]);
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
@@ -472,6 +494,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     gateTests: gateTestsFacts(),
     settingsReach,
     examBrainNull: localBrainNullFacts(nowMs),
+    selfImprove,
   };
 }
 
