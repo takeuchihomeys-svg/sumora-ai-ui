@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-23 統括役: 竹内さんの決め 12/23 18時台 物件検索の口だけシンガポール（14097f34）
+  { q: "拡張の一覧や判定が遅い・関数の場所を DB の隣に移すのはどの口か", gold: ["14097f34"] },
+  { q: "返信やブレインの口もシンガポールに移してよいか・物件検索だけ先に移した理由", gold: ["14097f34"] },
+  { q: "vercel.json の functions regions sin1 にした物件検索の口と外した口", gold: ["14097f34"] },
   // 2026-12-23 統括役: 竹内さんの決め 12/23 16時 統括を強化して統括・ブレイン・土台の連携を全部確かめる・API は統括が場面で管理（7c013cf3）
   { q: "竹内さんの決めがブレインに届いていなかったのはなぜか P0 の行だけ引いていた", gold: ["7c013cf3"] },
   { q: "統括の重点がブレインに渡っていない・統括まわりのスイッチが本番で off のままの時", gold: ["7c013cf3"], ho: true },
