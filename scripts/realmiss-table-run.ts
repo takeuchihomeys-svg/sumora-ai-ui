@@ -11,7 +11,7 @@
 //   scripts/realmiss-table-run.ts --group=on [--label=rt-on-MMDD] [--main=rt-main-MMDD] [--half=ab] …   （main の結果があれば終わりに比べる）
 //   scripts/realmiss-table-run.ts --compare --main=<label> --on=<label>
 //   scripts/realmiss-table-run.ts --bisect=<on の label> [--levels=9]   悪くなった問題だけで候補を半分ずつ on（他の半分は =off）・1つまで降りる
-//   scripts/realmiss-table-run.ts --add-lines [--cwd=<作業ツリー>] [--cap-usd=8]   今夜の係への積み方（exam-conductor --add の2行）を出す
+//   scripts/realmiss-table-run.ts --add-lines [--cwd=<作業ツリー>] [--cap-usd=5] [--guard-repeat=1] [--follow-main]   今夜の係への積み方（exam-conductor --add の2行）を出す（既定は積む時の版で2つの組を流す）
 import { createClient } from "@supabase/supabase-js";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { examGraph, reach, workingFiles } from "./lib/exam-scope";
 import { AIX_TEXT_ENTRIES, candidatesOf, candTally, dropFingerprint, groupEnv, nameRe, pinStageEnv, readsName, tableStageCheck, withTableStages, type CandFacts, type CandIn, type CandOpts, type CandSet, type CandRow, type OverrideRow } from "./lib/realmiss-candidates";
-import { compareGroups, reportLines, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
+import { compareGroups, groupMismatchNotes, reportLines, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageText } from "../app/lib/rollout";
 
@@ -182,7 +182,7 @@ function spawnTsx(argv: string[], env: NodeJS.ProcessEnv): Promise<number | null
 function spawnSyncTsx(argv: string[]): number | null {
   try { execFileSync(process.platform === "win32" ? "npx.cmd" : "npx", tsxArgv(argv).map(quoteWin), { cwd: process.cwd(), shell: process.platform === "win32", stdio: "inherit" }); return 0; } catch (e) { return (e as { status?: number }).status ?? 1; }
 }
-type RunNote = { label: string; root: string; group: "main" | "on"; half: string | null; main: string | null; ids: string[]; on: string[]; offN: number; dropFp: string; guardRepeat?: number; stageOverridden: string[]; candidates: string; head: string; at: string; repeat: number };
+type RunNote = { label: string; root: string; group: "main" | "on"; half: string | null; main: string | null; ids: string[]; on: string[]; offN: number; dropFp: string; guardRepeat?: number; stageOverridden: string[]; candidates: string; head: string; at: string; repeat: number; endedAt?: string; exit?: number | null };
 const noteFile = (label: string) => join(RESULTS_DIR, `${label}.realmiss.json`);
 const compareFile = (label: string) => join(RESULTS_DIR, `${label}.realmiss-compare.json`);
 
@@ -210,6 +210,8 @@ async function runGroup(o: { group: "main" | "on"; label: string; root?: string;
   if (gr !== o.repeat) { const rf = join(process.cwd(), RESULTS_DIR, `${o.label}.reps.json`); writeFileSync(rf, JSON.stringify(Object.fromEntries(o.ids.map((id) => [id, repsOf(id)])))); argv.push(`--reps-file=${rf}`); }
   const code = await spawnTsx(argv, childEnv);
   console.log(`  brain-exam の終わり: ${code}`);
+  // 終わった印（比べる側が「main がまだ途中」「途中で止まった」を見分ける・groupMismatchNotes）
+  writeFileSync(noteFile(o.label), JSON.stringify({ ...note, endedAt: new Date().toISOString(), exit: code }, null, 1));
   return code;
 }
 function readResults(label: string): ExamRowLite[] {
@@ -222,11 +224,11 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
   if (!main.length || !on.length) { console.log(`比べられない（結果が無い: main ${main.length}行・on ${on.length}行）`); return null; }
   const table = tableRows().filter((t) => !only || only.has(t.id));
   const mn = readJson<RunNote>(noteFile(mainLabel)), on2 = readJson<RunNote>(noteFile(onLabel));
-  if (mn?.dropFp && on2?.dropFp && mn.dropFp !== on2.dropFp) console.log(`⚠ main（${mn.dropFp}）と全部 on（${on2.dropFp}）の DROP が違う一覧＝2つの組の違いが候補だけでない（候補のファイル ${mn.candidates} ／ ${on2.candidates}）`);
-  else if (mn?.dropFp && on2?.dropFp) console.log(`  DROP の指紋 ${mn.dropFp}＝main と全部 on は同じ一覧`);
+  const mm = groupMismatchNotes(mn, on2);
+  for (const l of mm.notes) console.log(l);
   const rep = compareGroups({ table, specs: specMap(), main, on });
   for (const l of reportLines(rep, { main: mainLabel, on: onLabel })) console.log(l);
-  writeFileSync(compareFile(onLabel), JSON.stringify({ main: mainLabel, on: onLabel, at: new Date().toISOString(), ...rep }, null, 1));
+  writeFileSync(compareFile(onLabel), JSON.stringify({ main: mainLabel, on: onLabel, at: new Date().toISOString(), groupsOk: mm.ok, groupNotes: mm.notes, ...rep }, null, 1));
   const worse = [...new Set([...rep.guard.worse, ...rep.all.sureWorse])];
   if (worse.length) console.log(`\n  半分ずつ（1行）: npx tsx --env-file=.env.local scripts/realmiss-table-run.ts --bisect=${onLabel}`);
   return rep;
@@ -272,7 +274,9 @@ async function main() {
   if (arg("bisect")) { await bisect(arg("bisect"), Math.max(1, Number(arg("levels", "1")) || 1)); return; }
   if (flag("add-lines")) {
     const cwd = arg("cwd", process.cwd()), cap = arg("cap-usd", "5"), d = mmdd(), gr = arg("guard-repeat", "1");
-    const base = `npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --runner=cmd --owner=W2 --night --follow-main --cwd="${cwd}" --cap-usd=${cap}`;
+    // --follow-main は既定で付けない: 付けると係が組ごとに流す前に origin/main へ早送りし、2つの組の間に main が進むと版が違う組を比べる（版の差が直りと悪化に入る）。
+    //   積む前に作業ツリーを合わせておけば（git merge --ff-only origin/main）2つの組は同じ版。付けたい時だけ --follow-main（比べは版の違いを ⚠ で出す）
+    const base = `npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --runner=cmd --owner=W2 --night${flag("follow-main") ? " --follow-main" : ""} --cwd="${cwd}" --cap-usd=${cap}`;
     console.log(`${base} --label=rt-main-${d} --cmd="scripts/realmiss-table-run.ts --group=main --label=rt-main-${d} --repeat=2 --guard-repeat=${gr}"`);
     console.log(`${base} --label=rt-on-${d} --cmd="scripts/realmiss-table-run.ts --group=on --label=rt-on-${d} --main=rt-main-${d} --repeat=2 --guard-repeat=${gr}"`);
     return;

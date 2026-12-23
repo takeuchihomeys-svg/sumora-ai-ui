@@ -113,6 +113,26 @@ const ids = (xs: string[], k = 12) => (xs.length ? `${xs.slice(0, k).join(",")}$
 export function sumLine(name: string, s: GroupSum): string {
   return `${name}: ${s.n}問（比べた ${s.compared}）・合格 main ${s.mainPass}/${s.mainReps}（${pct(s.mainPass, s.mainReps)}）→ on ${s.onPass}/${s.onReps}（${pct(s.onPass, s.onReps)}）・良くなった ${s.better.length}・悪くなった ${s.worse.length}・確かな悪化 ${s.sureWorse.length}`;
 }
+/** 組の控え（realmiss-table-run が流す前に書き、終わったら endedAt・exit を足す）のうち比べに要る所 */
+export type GroupNoteLite = { dropFp?: string; head?: string; candidates?: string; endedAt?: string; exit?: number | null };
+/** 2つの組の違いが「候補の on/off だけ」かを比べる前に点検する（純関数）。ok＝食い違い無し・notes＝読む行（⚠ は比べの読み方が変わる物）
+ *  ・DROP の指紋が違う＝外した名前の一覧が違う（候補のファイルが2つ）
+ *  ・版が違う＝2つの組の間に作業ツリーが動いた（--follow-main で main が進んだ等）＝直りと悪化に版の差も入る
+ *  ・main が終わっていない＝流す役が2本あり全部 on が先に終わった等＝途中の結果で比べた（朝に --compare で比べ直す）
+ *  ・main の終わりの番号が 0 でない＝費用の上限・時間切れで止まった＝流れなかった問題は比べに入らない */
+export function groupMismatchNotes(main: GroupNoteLite | null, on: GroupNoteLite | null): { ok: boolean; notes: string[] } {
+  const notes: string[] = [];
+  let ok = true;
+  if (!main || !on) return { ok: false, notes: [`⚠ 組の控えが無い（main ${main ? "有り" : "無し"}・全部 on ${on ? "有り" : "無し"}）＝DROP と版を点検できない`] };
+  if (main.dropFp && on.dropFp && main.dropFp !== on.dropFp) { ok = false; notes.push(`⚠ main（${main.dropFp}）と全部 on（${on.dropFp}）の DROP が違う一覧＝2つの組の違いが候補だけでない（候補のファイル ${main.candidates ?? "?"} ／ ${on.candidates ?? "?"}）`); }
+  else if (main.dropFp && on.dropFp) notes.push(`  DROP の指紋 ${main.dropFp}＝main と全部 on は同じ一覧`);
+  if (main.head && on.head && main.head !== on.head) { ok = false; notes.push(`⚠ 版が違う（main ${main.head}・全部 on ${on.head}）＝直りと悪化に版の差も入る（同じ版で流し直すか、違う所を読んでから決める）`); }
+  else if (main.head && on.head) notes.push(`  版 ${main.head}＝2つの組は同じ版`);
+  if (!main.endedAt) { ok = false; notes.push("⚠ main の組がまだ終わっていない（全部 on が先に終わった）＝途中の結果で比べた・main が終わったら --compare で比べ直す"); }
+  else if (main.exit != null && main.exit !== 0) { ok = false; notes.push(`⚠ main の組の終わりの番号 ${main.exit}（費用の上限・時間切れ等で途中で止まった）＝流れなかった問題は比べに入らない`); }
+  return { ok, notes };
+}
+
 /** 読む行（純関数）。悪くなった守りの id を先に出す（半分ずつの絞りに使う） */
 export function reportLines(r: CompareReport, labels: { main: string; on: string }): string[] {
   const out = [

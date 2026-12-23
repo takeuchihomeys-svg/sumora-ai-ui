@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/realmiss-candidates.test.ts
 import assert from "node:assert/strict";
 import { candidatesOf, candTally, classifyCandidate, dropFingerprint, examRevertWhy, groupEnv, humanWaitWhy, pickHalf, pinStageEnv, readsName, tableStageCheck, withTableStages, type CandFacts, type CandIn } from "../realmiss-candidates";
-import { compareGroups, finalRouteOf, reportLines, rowVerdictOf, tallyRows, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
+import { compareGroups, finalRouteOf, groupMismatchNotes, reportLines, rowVerdictOf, tallyRows, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
 import { stageOf } from "../../../app/lib/rollout";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
@@ -133,5 +133,15 @@ t("札ごと: 型M・入口で外れの札で分ける", rep.byTag["型M"]?.bett
 t("数: 合格の回の合計", rep.all.mainPass === 3 && rep.all.mainReps === 7 && rep.all.onPass === 3 && rep.all.onReps === 6 && tallyRows(onRows, spec).get("q2")!.pass === 2);
 const lines = reportLines(rep, { main: "rt-main-1223", on: "rt-on-1223" });
 t("読む行: 悪くなった守り・入口で外れの注・流れなかった問題", lines.some((l) => l.includes("悪くなった守り: q1")) && lines.some((l) => l.includes("全部 on でも直らないのが正しい")) && lines.some((l) => l.includes("流れなかった問題")));
+
+// ─── 2つの組の点検（比べる前） ───
+const nm = { dropFp: "a5671dde", head: "6037d6a0c", candidates: "c.json", endedAt: "2026-12-23T14:00:00Z", exit: 0 };
+const no = { dropFp: "a5671dde", head: "6037d6a0c", candidates: "c.json", endedAt: "2026-12-23T16:00:00Z", exit: 0 };
+t("点検: 同じ DROP・同じ版・main が終わっている＝食い違い無し", (() => { const r = groupMismatchNotes(nm, no); return r.ok && r.notes.some((l) => l.includes("同じ一覧")) && r.notes.some((l) => l.includes("同じ版")) && !r.notes.some((l) => l.startsWith("⚠")); })());
+t("点検: 版が違う（--follow-main で main が進んだ等）＝⚠", (() => { const r = groupMismatchNotes(nm, { ...no, head: "abc123def" }); return !r.ok && r.notes.some((l) => l.startsWith("⚠ 版が違う")); })());
+t("点検: DROP が違う＝⚠（候補のファイルを出す）", (() => { const r = groupMismatchNotes(nm, { ...no, dropFp: "ffff0000", candidates: "d.json" }); return !r.ok && r.notes.some((l) => l.startsWith("⚠") && l.includes("c.json") && l.includes("d.json")); })());
+t("点検: main がまだ終わっていない（流す役が2本）＝⚠ 比べ直す", (() => { const r = groupMismatchNotes({ ...nm, endedAt: undefined, exit: undefined }, no); return !r.ok && r.notes.some((l) => l.includes("まだ終わっていない")); })());
+t("点検: main が途中で止まった（終わりの番号 0 でない）＝⚠", (() => { const r = groupMismatchNotes({ ...nm, exit: 3 }, no); return !r.ok && r.notes.some((l) => l.includes("終わりの番号 3")); })());
+t("点検: 控えが無い＝⚠", (() => { const r = groupMismatchNotes(null, no); return !r.ok && r.notes[0].startsWith("⚠ 組の控えが無い"); })());
 
 console.log(`realmiss-candidates ok ${n}`);
