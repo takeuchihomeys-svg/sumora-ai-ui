@@ -18270,7 +18270,8 @@
    "型:M",
    "書き手:従業員",
    "スタッフだけ:AIX",
-   "型M"
+   "型M",
+   "決め:a092eb66"
   ],
   "stage": "draft",
   "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
@@ -18370,6 +18371,85 @@
   "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
   "addedBy": "W2 realmiss-table-build",
   "id": "q784",
+  "addedAt": "2026-12-23"
+ },
+ {
+  "conv": "4e5daff0-73a1-4999-82ce-c8bba0dc82e5",
+  "at": "2026-12-12T07:09:48.849+00:00",
+  "watch": 23143,
+  "type": "本物の外れ",
+  "accept": [
+   "AIX:property_check_result",
+   "2段:check"
+  ],
+  "mustNot": [
+   "AIX:estimate_sheet"
+  ],
+  "why": "表の外の外れ（見張り #23143・AIX:estimate_sheet・AIX の種類違い）: 本番の AI は AIX:estimate_sheet、スタッフは返事のまとまりで AIX:property_check_result（その AIX を果たす約束 2段:check も可）。道だけを見る（言葉の採点なし）。見張りの一致の物差し（classifyTurn）は道を返信／AIX でしか分けない＝表に入らなかった番。足した訳: 統括役 12/23: 竹内さんの決めが本番に届いていない番（AI 見積書・スタッフ 物件確認した）・道の採点＝stage brain",
+  "tags": [
+   "realmiss-added",
+   "足した:AIX の種類違い",
+   "外れ:AIX→AIX",
+   "書き手:従業員",
+   "決め:d0c67ad5"
+  ],
+  "stage": "brain",
+  "source": "本物の外れの表の外（line_watch_turns・scripts/realmiss-add-watch.ts）",
+  "addedBy": "W2 realmiss-add-watch",
+  "id": "q785",
+  "addedAt": "2026-12-23"
+ },
+ {
+  "conv": "58ae93f3-134b-4d01-89c1-5768c2176cc5",
+  "at": "2026-12-10T10:19:04.015+00:00",
+  "watch": 22444,
+  "type": "本物の外れ",
+  "accept": [
+   "AIX:property_check_result",
+   "2段:check"
+  ],
+  "mustNot": [
+   "AIX:estimate_sheet"
+  ],
+  "why": "表の外の外れ（見張り #22444・AIX:estimate_sheet・AIX の種類違い）: 本番の AI は AIX:estimate_sheet、スタッフは返事のまとまりで AIX:property_check_result（その AIX を果たす約束 2段:check も可）。道だけを見る（言葉の採点なし）。見張りの一致の物差し（classifyTurn）は道を返信／AIX でしか分けない＝表に入らなかった番。足した訳: 統括役 12/23: 竹内さんの決めが本番に届いていない番（AI 見積書・スタッフ 物件確認した）・道の採点＝stage brain",
+  "tags": [
+   "realmiss-added",
+   "足した:AIX の種類違い",
+   "外れ:AIX→AIX",
+   "書き手:従業員",
+   "スタッフだけ:AIX",
+   "決め:d0c67ad5"
+  ],
+  "stage": "brain",
+  "source": "本物の外れの表の外（line_watch_turns・scripts/realmiss-add-watch.ts）",
+  "addedBy": "W2 realmiss-add-watch",
+  "id": "q786",
+  "addedAt": "2026-12-23"
+ },
+ {
+  "conv": "5f455f99-43e5-492d-b275-bb26075a99ac",
+  "at": "2026-12-14T04:27:23.991+00:00",
+  "watch": 23460,
+  "type": "本物の外れ",
+  "accept": [
+   "AIX:property_check_result",
+   "2段:check"
+  ],
+  "mustNot": [
+   "AIX:estimate_sheet"
+  ],
+  "why": "表の外の外れ（見張り #23460・AIX:estimate_sheet・AIX の種類違い）: 本番の AI は AIX:estimate_sheet、スタッフは返事のまとまりで AIX:property_check_result（その AIX を果たす約束 2段:check も可）。道だけを見る（言葉の採点なし）。見張りの一致の物差し（classifyTurn）は道を返信／AIX でしか分けない＝表に入らなかった番。足した訳: 統括役 12/23: 竹内さんの決めが本番に届いていない番（AI 見積書・スタッフ 物件確認した）・道の採点＝stage brain",
+  "tags": [
+   "realmiss-added",
+   "足した:AIX の種類違い",
+   "外れ:AIX→AIX",
+   "書き手:従業員",
+   "決め:a092eb66"
+  ],
+  "stage": "brain",
+  "source": "本物の外れの表の外（line_watch_turns・scripts/realmiss-add-watch.ts）",
+  "addedBy": "W2 realmiss-add-watch",
+  "id": "q787",
   "addedAt": "2026-12-23"
  }
 ]

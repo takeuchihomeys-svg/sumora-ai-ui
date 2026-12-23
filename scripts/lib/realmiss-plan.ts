@@ -1,0 +1,160 @@
+// scripts/lib/realmiss-plan.ts — 本物の外れの表の1晩の組み方（純関数・DB なし・LLM なし）
+//
+// 2026-12-23 W2（統括役の頼み「1晩の上限 $10 の中に収める・上限は上げない・fitToCap に黙って落とさせない」）:
+//   ① 問題ごとの段。下書き（draft）は「本番の AI が返信・問題に約束（2段）がある・返信の文の約束で合否が変わる」問題だけ。他はブレイン（brain）。
+//      根拠（12/23 W2 の確かめ）: AIX か返信かはブレインで決まる（ブレインが AIX の回は試験も下書きを作らない＝brain-exam の ④）。
+//      約束の有無・種類は書き手の段（generate-reply）で動く: 表の「言ってはいけない:スタッフに無い約束」21番のうち13番は、本番のブレインの方向が返信だけ
+//      （brain_decision_logs.digest.dir を pathOfDirection に通して「返信」）なのに下書きに約束が入っていた。REPLY_NO_UNASKED_PROMISE（・_DIRECTION）も
+//      書き手の段だけで文を直す（ブレインの道は残る・no-unasked-promise.ts）＝ブレインだけで流すと直りも外れも見えない。
+//      本番の AI が AIX だった問題・返信の文でどう約束しても合否が同じ問題・約束が問題に無い問題（AIX か返信かだけ）はブレインで足りる。
+//   ② 1晩の中身は表だけ（1本ずつの試験は別に積まない）。流す順は 外れ（全部）→ 足した問題（表に無い1本ずつの試験の問題）→ 守り（場面を交互に）。
+//   ③ 見込み（exam-brain.UNIT_USD・夜は×1）が上限を超える分は、守りを場面ごとに同じ割合で減らす（最大剰余で場面に割る）。減らした守りは記録に残し、
+//      次の夜に先に回す（前の夜の組み方のファイルで、入った夜が古い守り・まだ入っていない守りから選ぶ）。外れと足した問題は減らさない（超える時は注を出す）。
+import { UNIT_USD } from "./exam-brain";
+import { judgePath, type PathCode } from "./brain-exam-score";
+
+export type PlanUnit = { brain: number; draft: number };
+/** 1問1回の見込みの単価（exam-brain.UNIT_USD: ブレイン $0.030・下書きはそれに $0.015 を足す・夜の安い時間は×1） */
+export const PLAN_UNIT: PlanUnit = { brain: UNIT_USD.brain, draft: UNIT_USD.brain + UNIT_USD.draftExtra };
+
+/** 返信の道で出る符号（brainPathCode の two_stage・方向の約束と、realmiss-compare の下書きの文の読みと同じ形: 約束があれば 2段:<種類> と 2段・無ければ 返信） */
+export const REPLY_ANSWERS: ReadonlyArray<PathCode> = [
+  { codes: ["返信"], hard: ["返信"], label: "返信" },
+  ...["check", "pickup", "estimate"].map((k) => ({ codes: [`2段:${k}`, "2段"], hard: [`2段:${k}`, "2段"], label: `2段:${k}` })),
+  { codes: ["2段:photo", "2段:check", "2段"], hard: ["2段:photo", "2段:check", "2段"], label: "2段:photo" },
+];
+const isPromise = (c: string) => c === "2段" || c.startsWith("2段:");
+const isReplyFamily = (c: string) => c === "返信" || isPromise(c);
+
+export type StageWhy = { draft: boolean; why: string };
+/**
+ * 下書きの文を見ないと採点できないか（純関数）。prod＝本番の道の符号（表の行の ai＝AI・staff＝スタッフ）。無い問題（表の外）は分からない＝AI は返信とみなす
+ *   draft＝本番の AI が返信 かつ 約束がこの番の話（正解・言ってはいけない道・本番の AI かスタッフの道のどれかに 2段）かつ 返信の文の約束（無し・種類）で合否が変わる
+ *   ※ 使い回した問題は正解が「返信」だけで約束の符号を持たないことがある（本番は AI が約束・スタッフは返信）＝約束の入った返信は✕なので文で決まる（12/23 q567・q581・q597・q668）
+ */
+export function stageWhyOf(s: { accept: ReadonlyArray<string>; mustNot?: ReadonlyArray<string> }, prod?: { ai?: ReadonlyArray<string> | null; staff?: ReadonlyArray<string> | null } | null): StageWhy {
+  const acc = [...s.accept], mn = [...(s.mustNot ?? [])];
+  const verdicts = REPLY_ANSWERS.map((r) => judgePath(r, acc, mn).ok);
+  const textDecides = new Set(verdicts).size > 1;
+  const aiCodes = prod?.ai ?? null;
+  const promise = [...acc, ...mn, ...(aiCodes ?? []), ...(prod?.staff ?? [])].some(isPromise);
+  const aiReplied = aiCodes == null || aiCodes.length === 0 ? true : aiCodes.some(isReplyFamily);
+  if (!promise) return { draft: false, why: "約束が問題に無い（AIX か返信かだけ＝ブレインで決まる）" };
+  if (!textDecides) return { draft: false, why: verdicts[0] ? "返信なら約束の有無に関わらず○（文で合否が変わらない）" : "返信は約束の有無に関わらず✕（AIX が正解＝ブレインで決まる）" };
+  if (!aiReplied) return { draft: false, why: "本番の AI は AIX（ブレインが AIX を続けるか＝ブレインで決まる）" };
+  return { draft: true, why: "本番の AI は返信・約束の有無か種類で合否が変わる（約束は書き手の段で足し引きされる）" };
+}
+
+export type PlanPart = "miss" | "added" | "guard";
+/** keep＝減らさない守り（足す問題の名簿に有る表の守り＝1本ずつの試験の代わりに今夜必ず流す・流す順は足した問題の部） */
+export type PlanProblem = { id: string; part: PlanPart; scene: string; draft: boolean; why: string; keep?: boolean };
+export type NightPlanIn = {
+  problems: ReadonlyArray<PlanProblem>;
+  /** 1晩の上限（2つの組の合計） */ capUsd: number;
+  groups: number;
+  reps: Record<PlanPart, number>;
+  unit?: PlanUnit;
+  /** 守りの id → 前に入った最後の夜（YYYY-MM-DD）。無い守りはまだ入っていない＝先に選ぶ */
+  lastIncluded?: ReadonlyMap<string, string>;
+};
+export type PartEst = { problems: number; brainRuns: number; draftRuns: number; usd: number };
+export type SceneCut = { scene: string; total: number; kept: number; deferred: number };
+export type NightPlan = {
+  capUsd: number; groups: number; perGroupCapUsd: number; unit: PlanUnit; reps: Record<PlanPart, number>;
+  /** 流す順（守りは場面を交互に） */ parts: Record<PlanPart, string[]>;
+  draftIds: string[]; repsOf: Record<string, number>;
+  est: { byPart: Record<PlanPart, PartEst>; brainRuns: number; draftRuns: number; usdPerGroup: number; usdTotal: number };
+  guards: { total: number; kept: number; keepRatio: number; deferred: Array<{ id: string; scene: string }>; byScene: SceneCut[]; neverBefore: number; keepIds: string[] };
+  /** 外れと足した問題だけで1組の上限を超える時の注（守りは0・外れは減らさない＝統括役が回数を決める） */ over: string | null;
+  why: Record<string, string>;
+};
+
+const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
+const costOf = (ps: ReadonlyArray<PlanProblem>, reps: number, u: PlanUnit) => ps.reduce((s, p) => s + reps * (p.draft ? u.draft : u.brain), 0);
+
+/** 最大剰余で k を場面に割る（純関数・同じ割合・端数は剰余の大きい順→場面の大きい順→名前の順） */
+export function largestRemainder(sizes: ReadonlyArray<{ scene: string; n: number }>, k: number): Map<string, number> {
+  const N = sizes.reduce((s, x) => s + x.n, 0);
+  const out = new Map<string, number>();
+  if (N === 0 || k <= 0) { for (const x of sizes) out.set(x.scene, 0); return out; }
+  const kk = Math.min(k, N);
+  const rows = sizes.map((x) => { const q = (x.n * kk) / N; return { ...x, base: Math.floor(q), rem: q - Math.floor(q) }; });
+  let left = kk - rows.reduce((s, x) => s + x.base, 0);
+  for (const x of [...rows].sort((a, b) => b.rem - a.rem || b.n - a.n || a.scene.localeCompare(b.scene))) { if (left <= 0) break; if (x.base < x.n) { x.base++; left--; } }
+  for (const x of rows) out.set(x.scene, x.base);
+  return out;
+}
+
+/** 場面を交互に並べる（純関数・場面は守りの多い順→名前の順・場面の中は選んだ順） */
+export function interleaveByScene(byScene: ReadonlyMap<string, ReadonlyArray<string>>): string[] {
+  const keys = [...byScene.keys()].sort((a, b) => (byScene.get(b)!.length - byScene.get(a)!.length) || a.localeCompare(b));
+  const out: string[] = [];
+  for (let i = 0; ; i++) { let any = false; for (const k of keys) { const xs = byScene.get(k)!; if (i < xs.length) { out.push(xs[i]); any = true; } } if (!any) break; }
+  return out;
+}
+
+/** 1晩の組み方（純関数） */
+export function planNight(o: NightPlanIn): NightPlan {
+  const u = o.unit ?? PLAN_UNIT;
+  const groups = Math.max(1, o.groups);
+  const perGroupCap = o.capUsd / groups;
+  const by = (part: PlanPart) => o.problems.filter((p) => p.part === part);
+  const miss = by("miss"), added = by("added"), keepGuard = by("guard").filter((g) => g.keep), guard = by("guard").filter((g) => !g.keep);
+  const fixed = costOf(miss, o.reps.miss, u) + costOf(added, o.reps.added, u) + costOf(keepGuard, o.reps.guard, u);
+  // 守りを場面ごとに・まだ入っていない／入った夜が古い順に（同じなら表の順）
+  const scenes = new Map<string, PlanProblem[]>();
+  for (const g of guard) scenes.set(g.scene, [...(scenes.get(g.scene) ?? []), g]);
+  const last = o.lastIncluded ?? new Map<string, string>();
+  const idx = new Map(guard.map((g, i) => [g.id, i]));
+  for (const [k, xs] of scenes) scenes.set(k, [...xs].sort((a, b) => (last.get(a.id) ?? "").localeCompare(last.get(b.id) ?? "") || idx.get(a.id)! - idx.get(b.id)!));
+  const sizes = [...scenes.entries()].map(([scene, xs]) => ({ scene, n: xs.length }));
+  const pick = (k: number) => { const q = largestRemainder(sizes, k); return new Map([...scenes.entries()].map(([s, xs]) => [s, xs.slice(0, q.get(s) ?? 0)])); };
+  let kept = 0, chosen = pick(0);
+  for (let k = guard.length; k >= 0; k--) { const c = pick(k); const cost = costOf([...c.values()].flat(), o.reps.guard, u); if (fixed + cost <= perGroupCap + 1e-9) { kept = k; chosen = c; break; } }
+  const keptIds = new Set([...chosen.values()].flat().map((g) => g.id));
+  const guardOrder = interleaveByScene(new Map([...chosen.entries()].map(([s, xs]) => [s, xs.map((g) => g.id)])));
+  const deferred = guard.filter((g) => !keptIds.has(g.id)).map((g) => ({ id: g.id, scene: g.scene }));
+  const byScene: SceneCut[] = sizes.map(({ scene, n }) => { const k = chosen.get(scene)?.length ?? 0; return { scene, total: n, kept: k, deferred: n - k }; }).sort((a, b) => b.total - a.total || a.scene.localeCompare(b.scene));
+  const parts: Record<PlanPart, string[]> = { miss: miss.map((p) => p.id), added: [...added, ...keepGuard].map((p) => p.id), guard: guardOrder };
+  const inRun = [...miss, ...added, ...keepGuard, ...guard.filter((g) => keptIds.has(g.id))];
+  // 減らさない守りは足した問題の部で流す（回数は守りの回数のまま）
+  const partOf = (p: PlanProblem): PlanPart => (p.keep ? "added" : p.part);
+  const repOf = (p: PlanProblem) => o.reps[p.part];
+  const repsOf: Record<string, number> = {};
+  for (const p of inRun) repsOf[p.id] = repOf(p);
+  const partEst = (part: PlanPart): PartEst => { const ps = inRun.filter((p) => partOf(p) === part); return { problems: ps.length, brainRuns: ps.filter((p) => !p.draft).reduce((s, p) => s + repOf(p), 0), draftRuns: ps.filter((p) => p.draft).reduce((s, p) => s + repOf(p), 0), usd: r6(ps.reduce((s, p) => s + repOf(p) * (p.draft ? u.draft : u.brain), 0)) }; };
+  const byPart = { miss: partEst("miss"), added: partEst("added"), guard: partEst("guard") };
+  const usdPerGroup = r6(byPart.miss.usd + byPart.added.usd + byPart.guard.usd);
+  return {
+    capUsd: o.capUsd, groups, perGroupCapUsd: r6(perGroupCap), unit: u, reps: { ...o.reps }, parts,
+    draftIds: inRun.filter((p) => p.draft).map((p) => p.id), repsOf,
+    est: { byPart, brainRuns: byPart.miss.brainRuns + byPart.added.brainRuns + byPart.guard.brainRuns, draftRuns: byPart.miss.draftRuns + byPart.added.draftRuns + byPart.guard.draftRuns, usdPerGroup, usdTotal: r6(usdPerGroup * groups) },
+    guards: { total: guard.length, kept, keepRatio: guard.length ? r6(kept / guard.length) : 1, deferred, byScene, neverBefore: guard.filter((g) => keptIds.has(g.id) && !last.has(g.id)).length, keepIds: keepGuard.map((g) => g.id) },
+    over: fixed > perGroupCap + 1e-9 ? `外れと足した問題（減らさない守りを含む）だけで1組 $${fixed.toFixed(2)} ＞ 1組の上限 $${perGroupCap.toFixed(2)}（守りは0・外れは減らさない＝回数を決め直す）` : null,
+    why: Object.fromEntries(o.problems.map((p) => [p.id, p.why])),
+  };
+}
+
+/** 前の夜の組み方から「守りが入った最後の夜」を作る（純関数・新しい夜が勝つ） */
+export function lastIncludedOf(plans: ReadonlyArray<{ night: string; parts?: { guard?: ReadonlyArray<string> } }>): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const p of [...plans].sort((a, b) => a.night.localeCompare(b.night))) for (const id of p.parts?.guard ?? []) m.set(id, p.night);
+  return m;
+}
+
+/** 組み方の読む行（純関数） */
+export function planLines(p: NightPlan): string[] {
+  const e = p.est;
+  const pl = (k: PlanPart, name: string) => `  ${name}: ${e.byPart[k].problems}問×${p.reps[k]}回（ブレイン ${e.byPart[k].brainRuns}回・下書き ${e.byPart[k].draftRuns}回）＝$${e.byPart[k].usd.toFixed(2)}`;
+  const out = [
+    `■ 1晩の組み方（上限 $${p.capUsd.toFixed(2)}＝1組 $${p.perGroupCapUsd.toFixed(2)}×${p.groups}組・単価 ブレイン $${p.unit.brain.toFixed(3)}／下書き $${p.unit.draft.toFixed(3)}＝exam-brain.UNIT_USD・夜×1）`,
+    pl("miss", "外れ"), pl("added", "足した問題"), pl("guard", "守り"),
+    `  1組: ブレイン ${e.brainRuns}回・下書き ${e.draftRuns}回＝$${e.usdPerGroup.toFixed(2)}／${p.groups}組の合計 $${e.usdTotal.toFixed(2)}`,
+    ...(p.guards.keepIds.length ? [`  減らさない守り（足す問題の名簿に有る表の守り・足した問題の部で流す）: ${p.guards.keepIds.join(",")}`] : []),
+    `  守り: ${p.guards.total}問のうち ${p.guards.kept}問（${Math.round(p.guards.keepRatio * 100)}%）・減らした ${p.guards.deferred.length}問は明晩に先に回す・前の夜に入っていない守り ${p.guards.neverBefore}問を入れた`,
+  ];
+  const cut = p.guards.byScene.filter((s) => s.deferred > 0);
+  if (cut.length) out.push(`  減らした守りの場面: ${cut.map((s) => `${s.scene} ${s.deferred}/${s.total}`).join("・")}`);
+  if (p.over) out.push(`  ⚠ ${p.over}`);
+  return out;
+}

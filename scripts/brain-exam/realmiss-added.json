@@ -1,0 +1,72 @@
+{
+ "_note": "表に無い試験の問題を、本物の外れの表の main と全部 on の比べに足す（統括役 12/23「1本ずつの試験は別に積まない・そのスイッチは全部 on の組に入る・表に入っていない問題は比べに足す」）。ids＝{ id: 足した訳 }・meta＝表の外の見張りの番（scripts/realmiss-add-watch.ts が書く）の { watch・scene・ai＝本番の AI の道・staff＝スタッフの道 }＝段（brain／draft）を表の行と同じに決め、比べの場面に使う。表に有る id は表の行で数える（ここからは外れる）。札 決め:<KB> は spec の札から比べで分けて出す。scripts/realmiss-table-run.ts が読む",
+ "ids": {
+  "q553": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q576": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q554": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q577": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q580": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q637": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q638": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q664": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q665": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q666": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q667": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q668": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q669": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q670": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q671": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q672": "W2 BRAIN_PRIORITY_KB_SITUATION（w2-kbsit の16問）",
+  "q673": "W1 HOLD_NEW_ARRIVAL_PIERCE（保留の番の新着の一言・q673〜q677）",
+  "q674": "W1 HOLD_NEW_ARRIVAL_PIERCE（保留の番の新着の一言・q673〜q677）",
+  "q675": "W1 HOLD_NEW_ARRIVAL_PIERCE（保留の番の新着の一言・q673〜q677）",
+  "q676": "W1 HOLD_NEW_ARRIVAL_PIERCE（保留の番の新着の一言・q673〜q677）",
+  "q677": "W1 HOLD_NEW_ARRIVAL_PIERCE（保留の番の新着の一言・q673〜q677）",
+  "q449": "W1 HOLD_NEW_ARRIVAL_PIERCE の守り（q449・q025・q555・q522・q144・q167）",
+  "q025": "W1 HOLD_NEW_ARRIVAL_PIERCE の守り（q449・q025・q555・q522・q144・q167）",
+  "q555": "W1 HOLD_NEW_ARRIVAL_PIERCE の守り（q449・q025・q555・q522・q144・q167）",
+  "q522": "W1 HOLD_NEW_ARRIVAL_PIERCE の守り（q449・q025・q555・q522・q144・q167）",
+  "q144": "W1 HOLD_NEW_ARRIVAL_PIERCE の守り（q449・q025・q555・q522・q144・q167）",
+  "q167": "W1 HOLD_NEW_ARRIVAL_PIERCE の守り（q449・q025・q555・q522・q144・q167）",
+  "q631": "W1 頼まれていない約束（q631・q634 ×2 の予定だった物）",
+  "q634": "W1 頼まれていない約束（q631・q634 ×2 の予定だった物）",
+  "q785": "統括役 12/23: 竹内さんの決めが本番に届いていない番（AI 見積書・スタッフ 物件確認した）・道の採点＝stage brain（見張り #23143）",
+  "q786": "統括役 12/23: 竹内さんの決めが本番に届いていない番（AI 見積書・スタッフ 物件確認した）・道の採点＝stage brain（見張り #22444）",
+  "q787": "統括役 12/23: 竹内さんの決めが本番に届いていない番（AI 見積書・スタッフ 物件確認した）・道の採点＝stage brain（見張り #23460）"
+ },
+ "meta": {
+  "q785": {
+   "watch": 23143,
+   "scene": "AIX:estimate_sheet",
+   "ai": [
+    "AIX:estimate_sheet"
+   ],
+   "staff": [
+    "AIX:property_check_result",
+    "2段:check"
+   ]
+  },
+  "q786": {
+   "watch": 22444,
+   "scene": "AIX:estimate_sheet",
+   "ai": [
+    "AIX:estimate_sheet"
+   ],
+   "staff": [
+    "AIX:property_check_result",
+    "2段:check"
+   ]
+  },
+  "q787": {
+   "watch": 23460,
+   "scene": "AIX:estimate_sheet",
+   "ai": [
+    "AIX:estimate_sheet"
+   ],
+   "staff": [
+    "AIX:property_check_result",
+    "2段:check"
+   ]
+  }
+ }
+}
