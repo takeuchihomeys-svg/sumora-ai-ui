@@ -70,7 +70,7 @@ export type TwoStageInput = {
   /** 6巡目: 内覧を希望されたお部屋が退去予定か（viewingRoomVacating）。false（VIEWING_CHECK_VACATING_ONLY=off で今見られる部屋に確認を挟む時）は 5巡目の文 */
   viewingCheckVacating?: boolean;
   /** 2026-12-23 作業員W1（#1432・竹内さんの決め b474e476・VIEWING_CHECK_OTHER_APPLICATION 既定 off）: 内覧を頼まれたお部屋に他の方の申込がすでに入っている（viewing-other-application.viewingOtherApplicationFor）。あれば退去予定の門・日時の門の前に確認の約束 */
-  viewingOtherApplication?: { phrase: string } | null;
+  viewingOtherApplication?: { phrase: string; dateAsked?: boolean } | null; // dateAsked: 日時を言った依頼（12/23 20:10 竹内さんの決め 6e51c279）
   /** 2026-10-15 軸: ブレインの turn_contract の先に答える依頼の「何について」（about）。あれば確認の約束の文はこれで決める（語の網は使わない・TWO_STAGE_AXIS=off で前の形） */
   askAbout?: string | null;
   /** 2026-10-18 竹内さん 10/16: 見積もる物件の資料が届いて（こちらが送った・お客様が送った・最後に募集状況を確かめた）からの日数。7日以上なら先に最新の募集状況を確認する旨を伝える */

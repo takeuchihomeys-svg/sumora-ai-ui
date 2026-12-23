@@ -53,16 +53,32 @@ t("「1番手でのお申込みとなります」（前に誰もいない）→ 
 t("物件を並べた一覧の「※ お申込みが入っております」→ 当てない（どの部屋か文で決まらない）", run({ messagesOldestFirst: withStaff("お送り頂きました物件の中で\n・ル・パピヨン2 0201号室\n※ お申込みが入っております\n・フジパレスなんばWEST 202号室\nこちら1件現在募集中となります！！") }) === null);
 t("72時間より前の申込の話 → 当てない", run({ messagesOldestFirst: withStaff("現在お申し込みが一件入っておりますが、募集中との事です！！", 73 * 60) }) === null);
 t("申込の話の後に「ご内覧可能です」→ 当てない", run({ messagesOldestFirst: [...withStaff("現在お申し込みが一件入っておりますが、募集中との事です！！", 60).slice(0, 4), { sender: "staff", text: "管理会社に確認し、ご内覧可能です！！", created_at: ago(20) }, real25033[5]] }) === null);
-t("日時を言った依頼「8日って厳しいですか？」（day_only）→ 今の決まり（内覧調整を直接）のまま", run({ turnText: "8日って厳しいですか？", flow: { ...flow25033, currentReply: "day_only" } }) === null);
-t("日時を言った依頼「今日って行けたりしますか？」→ 当てない", run({ turnText: "すみません、今日って行けたりしますか？", flow: { ...flow25033, currentReply: "day_only" } }) === null);
-t("日時＋時刻（date_time）→ 当てない", run({ flow: { ...flow25033, currentReply: "date_time" } }) === null);
+// ── 日時を言った依頼（竹内さんの決め 12/23 20:10・6e51c279「両方それでお願い」）: 申込が入っている部屋は日時があっても確認を挟む ──
+const withTurn = (text: string) => [...real25033.slice(0, 5), { sender: "customer", text, created_at: AT }];
+const flowOf = (msgs: typeof real25033) => resolveViewingFlow({ messages: msgs.map((m) => ({ sender: m.sender, text: m.text, createdAt: m.created_at })), nowMs: Date.parse(AT) });
+const dateCases = ["ありがとうございます！\n8日って行けますか？", "ありがとうございます！\n内覧8日に行けますか？", "ありがとうございます！\n12/20の14時に内覧できますか？", "ありがとうございます！\n今週の土曜日に内覧したいです"];
+for (const text of dateCases) {
+  const msgs = withTurn(text), flow = flowOf(msgs);
+  const d = viewingOtherApplicationFor({ ...in25033, turnText: text, flow, messagesOldestFirst: msgs }, null, ON);
+  const ds = resolveTwoStage({ ...baseTs, viewingOtherApplication: d });
+  t(`6e51c279 日時あり「${text.split("\n")[1]}」（台帳 ${flow.stage}/${flow.currentReply}）→ 確認の約束（日時の文）`, d?.dateAsked === true && ds?.kind === "check" && ds?.source === "rule:two_stage_promise(viewing_check)" && /ご希望の日時も含めて内覧できるか/.test(ds?.direction ?? "") && (ds?.direction ?? "").includes("1番手でのお申し込みが入っておりますので、内覧可否含め確認させていただきます"));
+  // 守り: 申込の話が無い部屋（スタッフの文を募集中だけにした同じ会話）は今まで通り（null＝AIX【内覧調整】のまま）
+  const plain = [...real25033.slice(0, 4), { ...real25033[4], text: "YUMAさん\n失礼いたしました！！\n\n積水シャーメゾンに確認させていただき、募集中との事です！！\n\n初期費用お見積書お送りさせていただきました！！" }, { sender: "customer", text, created_at: AT }];
+  const g = viewingOtherApplicationFor({ ...in25033, turnText: text, flow: flowOf(plain), messagesOldestFirst: plain }, null, ON);
+  t(`守り: 申込の話が無い部屋の「${text.split("\n")[1]}」→ 今まで通り（null・two-stage も viewing_invite のまま）`, g === null && resolveTwoStage({ ...baseTs, viewingOtherApplication: g }) === null);
+}
+t("日時の返事の形（day_only を当てた「8日って厳しいですか？」）→ 申込が入っていれば挟む", run({ turnText: "8日って厳しいですか？", flow: { ...flow25033, currentReply: "day_only" } })?.dateAsked === true);
+t("「今日って行けたりしますか？」→ 申込が入っていれば挟む（日時あり）", run({ turnText: "すみません、今日って行けたりしますか？", flow: { ...flow25033, currentReply: "none", currentWish: false } })?.dateAsked === true);
+t("日時＋時刻（date_time）→ 申込が入っていれば挟む", run({ flow: { ...flow25033, currentReply: "date_time" } })?.dateAsked === true);
+t("日時の語だけで行く・見るの語も希望も無い（「8日って厳しいですか？」・台帳 none）→ 内覧の依頼と読まない", run({ turnText: "8日って厳しいですか？", flow: { stage: "none", currentReply: "none", currentWish: false } }) === null);
+t("日時の無い依頼（25033 そのもの）は日時の文にしない", v?.dateAsked === false && !/ご希望の日時も含めて/.test(ts?.direction ?? ""));
 t("退去予定のお部屋（vacating=true）→ 今までの退去予定の道のまま", run({ vacating: true }) === null);
 t("brain-core が渡す形（viewingRoomVacating の答え）: 退去予定 → 当てない・退去予定でない → 当てる", run({ vacating: { vacating: true } }) === null && run({ vacating: { vacating: false } })?.phrase === "1番手でのお申し込みが入っております" && run({ vacating: null })?.phrase === "1番手でのお申し込みが入っております");
 t("brain-core が渡す形: 退去予定日の答え（物）がある → 当てない", run({ dateAnswer: { sentence: "6月30日退去予定のため、7月1日以降にご内覧可能です！！", viewableYmd: "2027-07-01", from: "資料" } }) === null);
 t("退去予定日の直接の答えがある → 当てない", run({ dateAnswer: true }) === null);
 t("AIX が内覧調整でない → 当てない", run({ finalAix: "property_check_result" }) === null);
 t("候補日を出した後（proposing）→ 当てない", run({ flow: { ...flow25033, stage: "proposing" } }) === null);
-t("今回の希望でない → 当てない", run({ flow: { ...flow25033, currentWish: false } }) === null);
+t("今回の希望でない・日時の返事でもない・日時の語も無い → 当てない", run({ turnText: "ありがとうございます！", flow: { ...flow25033, currentWish: false, currentReply: "none" } }) === null);
 t("VIEWING_CHECK_FIRST=off → 当てない", run({}, { ...ON, VIEWING_CHECK_FIRST: "off" }) === null);
 t("日時の語が無い「内覧したいです」（none）→ 当てる", run({ turnText: "内覧したいです", flow: { ...flow25033, currentReply: "none" } })?.phrase === "1番手でのお申し込みが入っております");
 
