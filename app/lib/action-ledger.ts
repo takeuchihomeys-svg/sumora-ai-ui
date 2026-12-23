@@ -827,6 +827,34 @@ export function ledgerEstimateDeclWideOn(env: Record<string, string | undefined>
 }
 /** 「御見積書も併せてお送りさせていただき、」（続ける形）。過去形（させていただきました）は当たらない */
 export const STAFF_ESTIMATE_DECL_WIDE_RE = /(?:御|お)?見積(?:書|り|もり)[^\n。]{0,40}?(?:作成|お送り|お出し)させて(?:頂|いただ)き[、,]/;
+/**
+ * 2026-12-23 作業員W2（統括役の頼み C・竹内さんの決め fb9b0e79「探させて頂きます等の探す約束も、カレンダーとやることリストの【必ず】に出す」・台帳 #1488）:
+ *   約束の網（reply-context.STAFF_PICKUP_DECL_RE）は「ピックアップ／お探し／お部屋探し…させて頂きます」だけで、
+ *   スタッフの「（お部屋）探させて頂きます」（60日で未来形の手打ち 20通余り・「粉浜駅周辺全域から…お部屋探させていただきます」）を約束と読まず、
+ *   台帳に探す約束が開かない＝カレンダー・やることの【必ず】にも、ブレインの「探す約束が開いている」にも届いていなかった。
+ *   形: 分かれ道（網に当たらない通の追加の枝）。未来形の「探させて頂きます」の文だけ（過去形「探させて頂きましたが」・「探させて頂いております」は当たらない）。
+ *   お客様の行動が先に要る条件の文（「フォームお送りいただけましたら…探させていただきます」「ご希望のエリア追加いただけましたら…」）は約束にしない
+ *   （確認の約束と同じ CONDITIONAL_PROMISE_RE・統括役「条件つきの〜いただけましたら探させて頂きますは除く」）。
+ *   送信時の記録（sent_facts）は送った時に1回だけ書く＝on にした後の送信と、記録の無い古い通の読み直しにだけ効く（過去の記録は書き換えない）。
+ *   既定 off（LEDGER_SAGASU_PROMISE=on・段の表で上げる）。画面からも読まれる＝ledgerEstimateDeclWideOn と同じ口
+ */
+export function ledgerSagasuPromiseOn(env: Record<string, string | undefined> = typeof process !== 'undefined' ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: LedgerStagedFn }).__switchStagedOn;
+  const name = 'LEDGER_SAGASU_PROMISE';
+  return g ? g(name, env, { kind: 'off' }) : (env[name] ?? '').trim().toLowerCase() === 'on';
+}
+/** 未来形の「探させて頂きます」（「探させていただきますので」も入る・過去形と「探させて頂いて」は入らない） */
+export const STAFF_SAGASU_PROMISE_RE = /探させて(?:頂|いただ)きます/;
+/** 探す約束の文（条件の文は飛ばす）。無ければ null */
+export function findSagasuPromiseSentence(sentences: ReadonlyArray<string>): string | null {
+  return sentences.find((s) => STAFF_SAGASU_PROMISE_RE.test(s) && !CONDITIONAL_PROMISE_RE.test(s)) ?? null;
+}
+/** 網（STAFF_PICKUP_DECL_RE）に当たらず、この枝だけが探す約束と読む通か（試験の印・監査の数え） */
+export function sagasuPromiseOnlyText(text: string | null | undefined): boolean {
+  const t = (text ?? '').trim();
+  if (!t || STAFF_PICKUP_DECL_RE.test(t)) return false;
+  return !!findSagasuPromiseSentence(t.split(/\n|(?<=[。！!？?])(?![。！!？?])/));
+}
 /** スタッフ本文1通 → 台帳エントリ（本文 regex＝confidence 1）。時制で promised / done を分ける */
 export function classifyStaffTextForLedger(text: string, at: string | null): LedgerEntry | null {
   const e = annotatePromiseRecord(classifyStaffTextForLedgerRaw(text, at));
@@ -883,6 +911,12 @@ function classifyStaffTextForLedgerRaw(text: string, at: string | null): LedgerE
     const pickupSentence = sentences.find((s) => STAFF_PICKUP_DECL_RE.test(s) && !(tPick !== t && isCustomerSearchAdvice(s)));
     return base('pickup_declared', 'promised', tPick.match(STAFF_PICKUP_DECL_RE)![0],
       { sentence: promiseSentenceText(pickupSentence), ...(watchSentence ? { watch: true } : {}) });
+  }
+  // 2026-12-23 作業員W2（fb9b0e79・LEDGER_SAGASU_PROMISE 既定 off）: 網に当たらない「（お部屋）探させて頂きます」の文も探す約束（条件の文は除く）
+  const sagasuSentence = ledgerSagasuPromiseOn() ? findSagasuPromiseSentence(sentences) : null;
+  if (sagasuSentence) {
+    return base('pickup_declared', 'promised', sagasuSentence.match(STAFF_SAGASU_PROMISE_RE)![0],
+      { sentence: promiseSentenceText(sagasuSentence), ...(watchSentence ? { watch: true } : {}) });
   }
   // 2026-09-17 竹内（慶次事例）: 「引き続き新着で〇〇さんにオススメできるお部屋確認させていただきます」だけの通も
   //   物件を探し続ける宣言＝ピックアップの約束（管理会社への確認ではない）。STAFF_PICKUP_DECL_RE に当たらない形を拾う
@@ -947,6 +981,12 @@ export function classifyStaffTextFacts(text: string, at: string | null): LedgerE
   const tPick = pickupTextWithoutAdvice(t, sentences);
   if (!has('pickup_declared', 'properties_sent', 'condition_asked') && STAFF_PICKUP_DECL_RE.test(tPick) && !STAFF_CONDITION_ASK_RE.test(t)) {
     add('pickup_declared', 'promised', tPick.match(STAFF_PICKUP_DECL_RE)![0], { sentence: promiseSentenceText(sentences.find((s) => STAFF_PICKUP_DECL_RE.test(s) && !(tPick !== t && isCustomerSearchAdvice(s)))) });
+  }
+  // 2026-12-23 作業員W2（fb9b0e79・LEDGER_SAGASU_PROMISE 既定 off）: 確認の結果の報告が主な行為の通（「〜探させて頂きましたが募集ございませんでした。引き続き探させて頂きます」）でも探す約束を残す
+  //   網の約束と同じ所で止める（物件を送った通・条件を聞いた通には足さない）
+  if (!has('pickup_declared', 'properties_sent', 'condition_asked') && !STAFF_CONDITION_ASK_RE.test(t) && ledgerSagasuPromiseOn()) {
+    const ss = findSagasuPromiseSentence(sentences);
+    if (ss) add('pickup_declared', 'promised', ss.match(STAFF_SAGASU_PROMISE_RE)![0], { sentence: promiseSentenceText(ss) });
   }
   // 2026-09-26: 報告が主な行為になった通（「確認させて頂きましたところ募集終了…／ご条件に合ったお部屋を新着物件併せて確認させて頂きます」）でも
   //   物件を探し続ける宣言は残す（旧は宣言が主な行為だった）
