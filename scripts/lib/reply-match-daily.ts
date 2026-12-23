@@ -14,12 +14,14 @@
 //   一番の数（返信の一致）＝竹内さんの返信の番のうち、AI も返信で中身が一致した割合（100% が目標）
 import { classifyEdit } from "../../app/lib/edit-diff";
 import { DRAFT_SKIP_STATUSES } from "../../app/lib/conversation-status";
-import { aixTurnByText } from "../../app/lib/aix-by-text-turn";
+import { aixTurnByText, aixContentByText } from "../../app/lib/aix-by-text-turn";
 import { stagedOnGlobal } from "../../app/lib/staged-global";
 import { burstRouteOf, replyMatchBurstRouteOn } from "./reply-match-burst-route"; // 2026-12-23 W1（REPLY_MATCH_BURST_ROUTE・既定 off）
 
 /** 2026-12-21 W2: AI は AIX・スタッフは AIX の中身を手打ちの番を判断の一致に数える（既定 off・段の表 REPLY_MATCH_AIX_BY_TEXT） */
 export const replyMatchAixByTextOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_BY_TEXT", env);
+/** 2026-12-24 W1（統括役 12/24・型E 12問）: ブレインの AIX と同じ種類の中身（申込の受け・保証会社・費用の内訳・内覧の予定の別の言い方）の手打ちも一致に数える（既定 off・段の表 REPLY_MATCH_AIX_BY_TEXT_KINDS・aix-by-text-turn.aixContentByText） */
+export const replyMatchAixByTextKindsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_BY_TEXT_KINDS", env);
 /**
  * 2026-12-21 W2（統括役の頼み・型F と型M）: AI は返信・スタッフも同じ中身の文を送り（見張りの文の判定が same／same_meaning）、その後で AIX を押した番。
  *   後の AIX は次の手（確認の結果・見積書・内覧の後の挨拶・条件のヒアリング）で、この番の判断は返信どおり。今は押した AIX があるだけで道が違うと数えていた
@@ -128,8 +130,9 @@ export function classifyTurn(t: WatchTurn, isTest: (cid: string) => boolean = ()
   // 2026-12-21 W2（REPLY_MATCH_AIX_BY_TEXT・既定 off）: AI は AIX・スタッフは AIX の中身（スタッフだけが知る事）を手打ち＝AIX の番どおり（見張りの判定と揃える・aix-by-text-turn.ts）
   const byText = aiRoute === "aix" && staffRoute === "reply" && replyMatchAixByTextOn()
     ? aixTurnByText({ verdict: t.verdict, reason, brainAction: t.brain_action, staffTexts }) : null;
+  const byKind = aiRoute === "aix" && staffRoute === "reply" && !byText && replyMatchAixByTextKindsOn() ? aixContentByText(t.brain_action, staffTexts) : null; // 2026-12-24 W1（既定 off）
   const laterAix = replyMatchLaterAixOn() && laterAixAfterSameText({ aiRoute, staffRoute, verdict: t.verdict, reason });
-  const judgeMatch = reason === "two_stage_fulfilled" || !!byText || laterAix || !!br?.twoStageFulfilled ? true : staffRoute === aiRoute;
+  const judgeMatch = reason === "two_stage_fulfilled" || !!byText || !!byKind || laterAix || !!br?.twoStageFulfilled ? true : staffRoute === aiRoute;
   let content: TurnClass["content"] = null, edit: TurnClass["edit"] = null, sim: number | null = null, cause: Cause | null = null;
   if (staffRoute === "reply") {
     const draft = String(t.draft_last ?? "").trim();

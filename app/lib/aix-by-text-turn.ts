@@ -44,3 +44,40 @@ export function aixTurnByText(o: { verdict: string | null; reason: string; brain
   if (VIEWING_AIX.has(String(o.brainAction ?? "")) && o.staffTexts.some((t) => viewingScheduleByText(t))) return "viewing_schedule";
   return null;
 }
+// 2026-12-24 W1（統括役 12/24 05:48・型E 12問の読み・KB 246945a7）: 上の2つ（見張りの理由・内覧の予定の文）は、申込の受け・保証会社・費用の内訳・
+//   内覧の予定の別の言い方（「14:15分〇〇前にて待ち合わせ」「本日のご案内を14時に変更させていただきます」）を拾わない。
+//   型E の30日 41番を目で読むと、ブレインの AIX と同じ種類の中身をスタッフが手打ちした番があった（申込の受け 2・保証会社 2・費用の内訳 1・内覧の予定 2）。
+//   種類ごとに、ブレインの AIX がその種類の時だけ当てる＝違う種類の中身の手打ちは外れのまま（例: 申込の後押しの AIX に、スタッフは管理会社に確かめた入居時期を手打ち）。
+//   申込の後押しの文（「お気に召されましたらお申し込み…いかがでしょうか」）は AI が書ける返信＝当てない。確認の約束の文も当てない（まだ分からない段＝本物の外れ）。
+//   既定 off（REPLY_MATCH_AIX_BY_TEXT_KINDS・段の表）。記録だけの物差し（ブレインの判断・文は変えない）。
+export type AixContentKind = "apply_accept" | "guarantor" | "cost_breakdown" | "viewing_schedule";
+/** 申込を受けた・進める（こちらが申込を入れる手続き）。「2番手にてお申し込みさせていただきます」「お申し込みさせていただきます」 */
+const APPLY_ACCEPT_RE = /(?:お申し?込み?|お申込)(?:を)?(?:させて|進めさせて)(?:頂|いただ)きます|\d\s*番手(?:にて|で)(?:の)?(?:お申し?込み?|お申込)/;
+/** 申込の後押し・問いかけ（AI が書ける返信の文） */
+const APPLY_PUSH_RE = /お気に召されましたら|いかがでしょうか|如何でしょうか|ご検討|でしたら|頂けましたら|いただけましたら/;
+/** 保証会社の名前・種類を答えた文 */
+const GUARANTOR_RE = /(?:独立系|信販系|信用系)(?:の)?保証会社|保証会社[は:：\s]*(?:株式会社)?[^\s。、！!？?]{2,20}?(?:株式会社)?(?:という|となり|でございます|を?採用)/;
+/** 費用の項目と金額・見積書の直し（費用の内訳の中身） */
+const COST_RE = /(?:内訳|保証金|割引額|スモ割|日割|仲介手数料|共益費|管理費|保証委託料|サポート費用|鍵交換|消毒|クリーニング)[^。\n！!？?]{0,25}?\d[\d,]*\s*円|見積書から(?:消え|抜け)/;
+/** 内覧の予定の別の言い方: 時刻＋場所の前・入口での待ち合わせ／案内の時刻の変更 */
+const MEET_AT_RE = /\d{1,2}\s*[:時]\s*\d{0,2}\s*分?[^。\n！!？?]{0,30}?(?:前|入口|ロビー|改札)(?:にて|で)(?:の)?(?:待ち合わせ|集合)/;
+const SCHEDULE_CHANGE_RE = /(?:ご案内|ご?内覧|内見)[^。\n！!？?]{0,12}?\d{1,2}\s*[:時]\s*\d{0,2}[^。\n！!？?]{0,4}?変更させて(?:頂|いただ)/;
+const KIND_BY_AIX: Readonly<Record<string, AixContentKind>> = {
+  application_push: "apply_accept", guarantor_info: "guarantor", cost_breakdown: "cost_breakdown", cost_explain: "cost_breakdown", viewing_invite: "viewing_schedule", meeting_place: "viewing_schedule",
+};
+const lineHit = (k: AixContentKind, line: string): boolean => {
+  if (CHECK_RE.test(line)) return false;
+  if (k === "apply_accept") return APPLY_ACCEPT_RE.test(line) && !APPLY_PUSH_RE.test(line);
+  if (k === "guarantor") return GUARANTOR_RE.test(line);
+  if (k === "cost_breakdown") return COST_RE.test(line);
+  return MEET_AT_RE.test(line) || SCHEDULE_CHANGE_RE.test(line);
+};
+/** ブレインの AIX と同じ種類の中身を、スタッフが手打ちした番か（当たれば種類・無ければ null） */
+export function aixContentByText(brainAction: string | null | undefined, staffTexts: readonly string[]): AixContentKind | null {
+  const k = KIND_BY_AIX[String(brainAction ?? "").split("/")[0]];
+  if (!k) return null;
+  for (const t of staffTexts) {
+    for (const line of String(t ?? "").normalize("NFKC").split(/(?<=[。！!？?])|\n/).map((x) => x.trim()).filter(Boolean)) if (lineHit(k, line)) return k;
+  }
+  return null;
+}
