@@ -113,6 +113,17 @@ t("守りにしない: 同じ文の後の AIX で一致した番", "skip" in gua
 const fulfil = row({ verdict: "same_meaning", verdict_detail: { reason: "two_stage_fulfilled", staff_aix: ["property_check_result"], draft_acts: ["check_promise"] }, draft_last: "募集状況確認させて頂きます！！" });
 const fus = guardSpecOf(fulfil, cls({ cause: null, judgeMatch: true, staffRoute: "aix", aiRoute: "reply" }), W);
 t("守り: 確認の約束→確認の結果の AIX（決まりどおり）は約束も正解", "spec" in fus && fus.spec.accept.join() === "AIX:property_check_result,2段:check");
+// 2026-12-24 W1（統括役 12/24・竹内さんの決め 9391e150「約束を挟まず結果AIX」・実物 #19605 q719／#21230 q754 の形・文は作り物）:
+//   数分で結果の AIX を送った番は、見張りでは AI の約束も一致（two_stage_fulfilled）だが、決めの正解は結果の AIX だけ＝決めで外れ。why に言ってはいけない約束を「も可」と書かない
+{
+  const fq = missSpecOf(fulfil, cls({ cause: null, judgeMatch: true, staffRoute: "aix", aiRoute: "reply" }), "-", W, { owner: { accept: ["AIX:property_check_result"], kb: "9391e150" } });
+  t("決め 9391e150: 結果の AIX だけが正解・約束は言ってはいけない・札つき", "spec" in fq && fq.spec.accept.join() === "AIX:property_check_result" && fq.spec.mustNot.join() === "2段:check"
+    && fq.spec.tags.includes("決め:9391e150") && fq.spec.tags.includes(OWNER_FLIP_TAG) && fq.meta.kind === "miss");
+  t("決め 9391e150: why は言ってはいけない約束を「も可」と書かない（決めの道は書く）", "spec" in fq && !fq.spec.why.includes("2段:check も可") && fq.spec.why.includes("竹内さんの決め 9391e150 の AIX:property_check_result"));
+  const plain = row({ verdict: "different", verdict_detail: { reason: "aix_as_reply", staff_aix: ["property_check_result"], draft_acts: [] }, draft_last: "かしこまりました！！" });
+  const fk = missSpecOf(plain, cls({ staffRoute: "aix", aiRoute: "reply", cause: "aix_as_reply" }), "-", W, {});
+  t("決めの無い外れ: 果たす約束は今まで通り正解に入り「も可」と書く", "spec" in fk && fk.spec.accept.join() === "AIX:property_check_result,2段:check" && fk.spec.why.includes("2段:check も可"));
+}
 
 // ─── 採点の符号とつながっているか（brain-exam-score の judgePath で当てる） ───
 const fsSpec = (fs as { spec: { accept: string[]; mustNot: string[] } }).spec;

@@ -4,15 +4,15 @@
   "1202-1219": {
    "since": "2026-12-02",
    "until": "2026-12-19",
-   "builtAt": "2026-12-23T20:47:31.202Z",
+   "builtAt": "2026-12-23T21:52:12.974Z",
    "counts": {
     "watchTurns": 492,
     "scope": 363,
     "misses": 106,
-    "missProblems": 51,
+    "missProblems": 52,
     "missFixed": 1,
     "guards": 100,
-    "reused": 151,
+    "reused": 152,
     "missSkips": {
      "スタッフだけが知る事（スタッフが手打ちで書いた）": 18,
      "申込以降": 15,
@@ -20,7 +20,7 @@
      "内覧当日・内覧後の挨拶だけ（人の返事なし・最初の送信が挨拶）": 4,
      "まとまりだけで見ると道は一致（番の後の送信が道になっていた・約束の後の AIX で果たした）": 2,
      "目で読んで外す: 物差しの誤り: AI の AIX【条件ヒアリング】の本文とスタッフの手打ちが一字一句同じ（same／exact）。道の符号だけが AIX と 2段:pickup に分かれて外れに数えた＝外れから外す（統括役 12/24）": 1,
-     "道だけでは見えない（AI とスタッフの道の符号が同じ＝中身の外れ）": 7,
+     "道だけでは見えない（AI とスタッフの道の符号が同じ＝中身の外れ）": 8,
      "目で読んで外す: 目で読んだ: 内覧なしで申込に進む番（スタッフ「お申込みし審査かけさせて頂きます」・AI は部屋を聞き直す返信）。道は返信どうしで同じ＝中身の外れで、道だけの表では測れない": 1,
      "AI の下書きが無い返信の番（AI の約束が見えない＝道が読めない）": 3,
      "目で読んで外す: 測りの揺れ（目で読んだ）: 初回の条件フォーマット。AI の下書きとスタッフの実送信は挨拶＋同じ条件でピックアップする約束で、ほぼ同じ文。下書きだけの1文（フルリノベなら外観が古くても対象にする旨の言い直し）を物件の事実の片側（fact_one_side property）と数えた物": 1
@@ -35,10 +35,13 @@
     "19198": "数えない（staff_only_turn）",
     "19240": "表の行",
     "19520": "数えない（staff_only_turn）",
+    "19605": "表の行",
     "20016": "表の行",
     "21054": "外す: 道だけでは見えない（AI とスタッフの道の符号が同じ＝中身の外れ）",
+    "21230": "表の行",
     "22252": "表の行",
     "22969": "外す: 道だけでは見えない（AI とスタッフの道の符号が同じ＝中身の外れ）",
+    "23053": "外す: 道だけでは見えない（AI とスタッフの道の符号が同じ＝中身の外れ）",
     "23303": "表の行",
     "23580": "表の行",
     "25635": "表の行"
@@ -726,27 +729,6 @@
      ]
     },
     {
-     "id": "q689",
-     "kind": "miss",
-     "watch": 23053,
-     "scene": "返信:検討中・一時保留",
-     "type": "G",
-     "ai": [
-      "返信"
-     ],
-     "staff": [
-      "2段:pickup"
-     ],
-     "writer": "employee",
-     "reused": true,
-     "tags": [
-      "realmiss-1202-1219",
-      "外れ:返信→返信",
-      "型:G",
-      "書き手:従業員"
-     ]
-    },
-    {
      "id": "q690",
      "kind": "miss",
      "watch": 23096,
@@ -1217,6 +1199,66 @@
       "2段:pickup"
      ],
      "ownerKb": "470df100"
+    },
+    {
+     "id": "q719",
+     "kind": "miss",
+     "watch": 19605,
+     "scene": "返信:質問",
+     "type": "-",
+     "ai": [
+      "2段:check"
+     ],
+     "staff": [
+      "AIX:property_check_result",
+      "2段:check"
+     ],
+     "writer": "employee",
+     "reused": true,
+     "tags": [
+      "realmiss-1202-1219",
+      "外れ:返信→AIX",
+      "型:-",
+      "書き手:従業員",
+      "言ってはいけない:スタッフに無い約束",
+      "決め:9391e150",
+      "正解:竹内さんの決め",
+      "決めで外れ（見張りでは合っていた番）"
+     ],
+     "ownerAccept": [
+      "AIX:property_check_result"
+     ],
+     "ownerKb": "9391e150"
+    },
+    {
+     "id": "q754",
+     "kind": "miss",
+     "watch": 21230,
+     "scene": "返信:条件提示",
+     "type": "-",
+     "ai": [
+      "2段:pickup"
+     ],
+     "staff": [
+      "AIX:物件",
+      "2段:pickup"
+     ],
+     "writer": "employee",
+     "reused": true,
+     "tags": [
+      "realmiss-1202-1219",
+      "外れ:返信→AIX",
+      "型:-",
+      "書き手:従業員",
+      "言ってはいけない:スタッフに無い約束",
+      "決め:9391e150",
+      "正解:竹内さんの決め",
+      "決めで外れ（見張りでは合っていた番）"
+     ],
+     "ownerAccept": [
+      "AIX:物件"
+     ],
+     "ownerKb": "9391e150"
     },
     {
      "id": "q697",
@@ -1717,9 +1759,9 @@
      ]
     },
     {
-     "id": "q719",
+     "id": "q806",
      "kind": "guard",
-     "watch": 19605,
+     "watch": 20718,
      "scene": "返信:質問",
      "type": "-",
      "ai": [
@@ -1985,9 +2027,9 @@
      ]
     },
     {
-     "id": "q712",
+     "id": "q769",
      "kind": "guard",
-     "watch": 21561,
+     "watch": 19595,
      "scene": "AIX:estimate_sheet",
      "type": "-",
      "ai": [
@@ -2109,6 +2151,27 @@
      ]
     },
     {
+     "id": "q712",
+     "kind": "guard",
+     "watch": 21561,
+     "scene": "AIX:estimate_sheet",
+     "type": "-",
+     "ai": [
+      "AIX:estimate_sheet"
+     ],
+     "staff": [
+      "AIX:estimate_sheet",
+      "2段:estimate"
+     ],
+     "writer": "employee",
+     "reused": true,
+     "tags": [
+      "guard-1202-1219",
+      "守り:AIX",
+      "書き手:従業員"
+     ]
+    },
+    {
      "id": "q745",
      "kind": "guard",
      "watch": 22985,
@@ -2163,26 +2226,6 @@
      ],
      "staff": [
       "2段:pickup"
-     ],
-     "writer": "employee",
-     "reused": true,
-     "tags": [
-      "guard-1202-1219",
-      "守り:返信",
-      "書き手:従業員"
-     ]
-    },
-    {
-     "id": "q795",
-     "kind": "guard",
-     "watch": 22847,
-     "scene": "返信:検討中・一時保留",
-     "type": "-",
-     "ai": [
-      "返信"
-     ],
-     "staff": [
-      "返信"
      ],
      "writer": "employee",
      "reused": true,
@@ -2361,9 +2404,9 @@
      ]
     },
     {
-     "id": "q747",
+     "id": "q751",
      "kind": "guard",
-     "watch": 20762,
+     "watch": 20083,
      "scene": "返信:条件提示",
      "type": "-",
      "ai": [
@@ -2403,6 +2446,26 @@
      ]
     },
     {
+     "id": "q807",
+     "kind": "guard",
+     "watch": 23268,
+     "scene": "返信:条件提示",
+     "type": "-",
+     "ai": [
+      "2段:pickup"
+     ],
+     "staff": [
+      "2段:pickup"
+     ],
+     "writer": "takeuchi",
+     "reused": true,
+     "tags": [
+      "guard-1202-1219",
+      "守り:返信",
+      "書き手:竹内さん"
+     ]
+    },
+    {
      "id": "q752",
      "kind": "guard",
      "watch": 20446,
@@ -2430,27 +2493,6 @@
      "type": "-",
      "ai": [
       "AIX:物件"
-     ],
-     "staff": [
-      "AIX:物件",
-      "2段:pickup"
-     ],
-     "writer": "employee",
-     "reused": true,
-     "tags": [
-      "guard-1202-1219",
-      "守り:AIX",
-      "書き手:従業員"
-     ]
-    },
-    {
-     "id": "q751",
-     "kind": "guard",
-     "watch": 20083,
-     "scene": "返信:条件提示",
-     "type": "-",
-     "ai": [
-      "2段:pickup"
      ],
      "staff": [
       "AIX:物件",
@@ -2527,27 +2569,6 @@
       "まとまりで道が動いた"
      ],
      "burstMoved": true
-    },
-    {
-     "id": "q754",
-     "kind": "guard",
-     "watch": 21230,
-     "scene": "返信:条件提示",
-     "type": "-",
-     "ai": [
-      "2段:pickup"
-     ],
-     "staff": [
-      "AIX:物件",
-      "2段:pickup"
-     ],
-     "writer": "employee",
-     "reused": true,
-     "tags": [
-      "guard-1202-1219",
-      "守り:AIX",
-      "書き手:従業員"
-     ]
     },
     {
      "id": "q763",
@@ -2885,27 +2906,6 @@
      ]
     },
     {
-     "id": "q769",
-     "kind": "guard",
-     "watch": 19595,
-     "scene": "AIX:estimate_sheet",
-     "type": "-",
-     "ai": [
-      "AIX:estimate_sheet"
-     ],
-     "staff": [
-      "AIX:estimate_sheet",
-      "2段:estimate"
-     ],
-     "writer": "employee",
-     "reused": true,
-     "tags": [
-      "guard-1202-1219",
-      "守り:AIX",
-      "書き手:従業員"
-     ]
-    },
-    {
      "id": "q784",
      "kind": "guard",
      "watch": 23129,
@@ -2988,6 +2988,27 @@
      ]
     },
     {
+     "id": "q747",
+     "kind": "guard",
+     "watch": 20762,
+     "scene": "返信:条件提示",
+     "type": "-",
+     "ai": [
+      "2段:pickup"
+     ],
+     "staff": [
+      "AIX:物件",
+      "2段:pickup"
+     ],
+     "writer": "employee",
+     "reused": true,
+     "tags": [
+      "guard-1202-1219",
+      "守り:AIX",
+      "書き手:従業員"
+     ]
+    },
+    {
      "id": "q771",
      "kind": "guard",
      "watch": 23410,
@@ -3004,6 +3025,26 @@
      "tags": [
       "guard-1202-1219",
       "守り:AIX",
+      "書き手:従業員"
+     ]
+    },
+    {
+     "id": "q795",
+     "kind": "guard",
+     "watch": 22847,
+     "scene": "返信:検討中・一時保留",
+     "type": "-",
+     "ai": [
+      "返信"
+     ],
+     "staff": [
+      "返信"
+     ],
+     "writer": "employee",
+     "reused": true,
+     "tags": [
+      "guard-1202-1219",
+      "守り:返信",
       "書き手:従業員"
      ]
     },
