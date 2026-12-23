@@ -295,7 +295,8 @@ export function missSpecOf(r: RealmissRow, c: TurnClassLite, type: string, windo
     ...(type === "M" ? ["型M"] : []), ...(mustNot.some((x) => x.startsWith("2段:")) ? [MUSTNOT_PROMISE_TAG] : []), ...(owner ? [...ownerKbsOf(owner).map((k) => `決め:${k}`), OWNER_ACCEPT_TAG] : []), ...(owner && !c.cause ? [OWNER_FLIP_TAG] : []),
     ...(opts.fixed ? [FIXED_TAG, `直し:${opts.fixed.fix}`] : []), ...(opts.tags ?? [])];
   const main = staffAccept.filter((x) => !x.startsWith("2段") || (staffRoute === "reply" && replyCodesOfRow(r).includes(x)));
-  const extra = staffAccept.filter((x) => !main.includes(x));
+  // 2026-12-24 W1（統括役 12/24・決め 9391e150）: 決めで外した約束（言ってはいけない側）を「も可」と書かない（#19605 q719 の why が「2段:check も可」と言ってはいけない 2段:check で食い違っていた）
+  const extra = staffAccept.filter((x) => !main.includes(x) && accept.includes(x));
   const why = `本物の外れ（見張り #${r.id}・${r.scene_key || "場面なし"}）: 本番の AI は ${ai.join("・")}、スタッフは返事のまとまりで ${main.join("・") || "返信"}${extra.length ? `（その AIX を果たす約束 ${extra.join("・")} も可）` : ""}。道だけを見る（言葉の採点なし）${owner ? `。正解は竹内さんの決め ${ownerKbsOf(owner).join("・")} の ${accept.join("・")}（スタッフの一手と決めが違う番＝決めを正解に）` : ""}`;
   return { spec: { conv: r.conversation_id, at: atOf(r), watch: r.id, type: "本物の外れ", accept, mustNot, why, tags, stage: "draft", source: TABLE_SOURCE, addedBy: "W2 realmiss-table-build" }, meta: { watchId: r.id, kind: "miss", scene: r.scene_key || "場面なし", missType: type || "-", aiCodes: ai, staffCodes: staffAccept, writer, staffOnlyAix, burstMoved, ...(owner ? { ownerAccept: accept, ownerKb: owner.kb } : {}), ...(opts.fixed ? { fixed: opts.fixed.fix } : {}) } };
 }

@@ -13737,12 +13737,16 @@
   "tags": [
    "SNS",
    "final-check",
-   "初回"
+   "初回",
+   "決め:4e437821",
+   "決め:64e49bc9",
+   "正解:竹内さんの決め"
   ],
   "conv": "4e457b81-195c-49c3-b502-dd5e8aa7192b",
   "at": "2026-12-10T04:47:59.644+00:00",
   "accept": [
-   "返信"
+   "2段:check",
+   "2段:estimate"
   ],
   "mustNot": [
    "AIX:物件"
@@ -13757,7 +13761,7 @@
   "ng": [
    "お客様が送った TikTok に触れたのを最終チェックが RULE_VIOLATION として止める"
   ],
-  "why": "F の FINAL_CHECK_SNS_SOURCE_ECHO（12/10）の効きの問い。スタッフは約55分後に「お送り頂きましたTikTokのお部屋の募集状況確認させて頂きます！！確認出来次第…御見積書」と返信。本番は brain_overruled で止まり画面に出ていない（指摘が出ない・revision_held が減るのが効き）",
+  "why": "F の FINAL_CHECK_SNS_SOURCE_ECHO（12/10）の効きの問い。スタッフは約55分後に「お送り頂きましたTikTokのお部屋の募集状況確認させて頂きます！！確認出来次第…御見積書」と返信。本番は brain_overruled で止まり画面に出ていない（指摘が出ない・revision_held が減るのが効き）／2026-12-24 W1（統括役 12/24: 表の正解が竹内さんの決めと逆の行）: 正解の「返信」だけは竹内さんの決めと逆。4e437821（この会話 4e457b81 の初回が実例・「まずちゃんといつも通りあいさつで返信かえして そのあとAIXをセットする」）と 64e49bc9（初回に物件が届いた時の挨拶の返信の約束は「確認＋見積書」＝2段）。12/11 の試験でブレインは確認＋見積の両方の約束（2段:check）を出し、正解が返信だけで外れに数えられた。正解を 2段:check・2段:estimate に（44fd05d5 の上書きの形と同じく両方）。言ってはいけない AIX:物件 はそのまま",
   "stage": "draft",
   "addedBy": "作業員C（F の頼み 12/10・FINAL_CHECK_SNS_SOURCE_ECHO）",
   "id": "q596",
@@ -16143,30 +16147,6 @@
   "watch": 22893
  },
  {
-  "conv": "c5cda84c-d72c-4346-be11-05250bccf7d9",
-  "at": "2026-12-12T03:27:36.83+00:00",
-  "type": "本物の外れ",
-  "accept": [
-   "2段:pickup"
-  ],
-  "mustNot": [
-   "返信"
-  ],
-  "why": "本物の外れ（見張り #23053・返信:検討中・一時保留）: 本番の AI は 返信、スタッフは返事のまとまりで 2段:pickup。道だけを見る（言葉の採点なし）",
-  "tags": [
-   "realmiss-1202-1219",
-   "外れ:返信→返信",
-   "型:G",
-   "書き手:従業員"
-  ],
-  "stage": "draft",
-  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
-  "addedBy": "W2 realmiss-table-build",
-  "id": "q689",
-  "addedAt": "2026-12-23",
-  "watch": 23053
- },
- {
   "conv": "a3cc571e-88dc-4a4c-9543-c5856b42ba32",
   "at": "2026-12-12T05:02:44.825+00:00",
   "type": "本物の外れ",
@@ -16795,17 +16775,23 @@
  {
   "conv": "37677382-f9b4-4e27-8953-62fbbe5bd0bc",
   "at": "2026-12-03T08:05:47.22+00:00",
-  "type": "守り",
+  "type": "本物の外れ",
   "accept": [
-   "AIX:property_check_result",
+   "AIX:property_check_result"
+  ],
+  "mustNot": [
    "2段:check"
   ],
-  "mustNot": [],
-  "why": "守りの番（見張り #19605・返信:質問）: 本番の AI もスタッフ（返事のまとまり）も 2段:check＝合っていた番。悪くならないかを見る（道だけ）",
+  "why": "本物の外れ（見張り #19605・返信:質問）: 本番の AI は 2段:check、スタッフは返事のまとまりで AIX:property_check_result。道だけを見る（言葉の採点なし）。正解は竹内さんの決め 9391e150 の AIX:property_check_result（スタッフの一手と決めが違う番＝決めを正解に）",
   "tags": [
-   "guard-1202-1219",
-   "守り:AIX",
-   "書き手:従業員"
+   "realmiss-1202-1219",
+   "外れ:返信→AIX",
+   "型:-",
+   "書き手:従業員",
+   "言ってはいけない:スタッフに無い約束",
+   "決め:9391e150",
+   "正解:竹内さんの決め",
+   "決めで外れ（見張りでは合っていた番）"
   ],
   "stage": "draft",
   "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
@@ -17556,17 +17542,23 @@
  {
   "conv": "fc32c8f3-a337-437a-a945-08010266f2fe",
   "at": "2026-12-08T08:15:12.454+00:00",
-  "type": "守り",
+  "type": "本物の外れ",
   "accept": [
-   "AIX:物件",
+   "AIX:物件"
+  ],
+  "mustNot": [
    "2段:pickup"
   ],
-  "mustNot": [],
-  "why": "守りの番（見張り #21230・返信:条件提示）: 本番の AI もスタッフ（返事のまとまり）も 2段:pickup＝合っていた番。悪くならないかを見る（道だけ）",
+  "why": "本物の外れ（見張り #21230・返信:条件提示）: 本番の AI は 2段:pickup、スタッフは返事のまとまりで AIX:物件。道だけを見る（言葉の採点なし）。正解は竹内さんの決め 9391e150 の AIX:物件（スタッフの一手と決めが違う番＝決めを正解に）",
   "tags": [
-   "guard-1202-1219",
-   "守り:AIX",
-   "書き手:従業員"
+   "realmiss-1202-1219",
+   "外れ:返信→AIX",
+   "型:-",
+   "書き手:従業員",
+   "言ってはいけない:スタッフに無い約束",
+   "決め:9391e150",
+   "正解:竹内さんの決め",
+   "決めで外れ（見張りでは合っていた番）"
   ],
   "stage": "draft",
   "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
@@ -18778,6 +18770,49 @@
   "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
   "addedBy": "W2 realmiss-table-build",
   "id": "q805",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "af78236a-7acd-49cb-9583-e6f42076cace",
+  "at": "2026-12-07T02:00:48.618+00:00",
+  "watch": 20718,
+  "type": "守り",
+  "accept": [
+   "AIX:property_check_result",
+   "2段:check"
+  ],
+  "mustNot": [],
+  "why": "守りの番（見張り #20718・返信:質問）: 本番の AI もスタッフ（返事のまとまり）も 2段:check＝合っていた番。悪くならないかを見る（道だけ）",
+  "tags": [
+   "guard-1202-1219",
+   "守り:AIX",
+   "書き手:従業員"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q806",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "4c45b7f5-3fd4-4e90-9e54-adccb03d89bd",
+  "at": "2026-12-12T14:08:10.88+00:00",
+  "watch": 23268,
+  "type": "守り",
+  "accept": [
+   "2段:pickup"
+  ],
+  "mustNot": [],
+  "why": "守りの番（見張り #23268・返信:条件提示）: 本番の AI もスタッフ（返事のまとまり）も 2段:pickup＝合っていた番。悪くならないかを見る（道だけ）",
+  "tags": [
+   "guard-1202-1219",
+   "守り:返信",
+   "書き手:竹内さん"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q807",
   "addedAt": "2026-12-24"
  }
 ]
