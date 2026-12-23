@@ -1,7 +1,7 @@
 // scripts/lib/__tests__/improve-flow-bottlenecks.test.ts — 改善の流れの詰まりの判定（KB 9e0ef8e5・12/23 の実物の4つが赤になるか）
 //   実行: npx tsx scripts/lib/__tests__/improve-flow-bottlenecks.test.ts
 import assert from "node:assert/strict";
-import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts } from "../improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -32,6 +32,7 @@ const green: FlowFacts = {
   cronUnlogged: [],
   gateTests: { state: "ok", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ok app/lib/__tests__/switch-stage.test.ts", "ok scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] },
   settingsReach: { regionMiss: [], regionOk: 25, regionUnknown: [], noCtx: [] },
+  examBrainNull: [{ label: "rt-main-1220-m", problems: 48, nullProblems: 1, pair: "rt-on-1220-m" }, { label: "rt-on-1220-m", problems: 48, nullProblems: 2, pair: "rt-main-1220-m" }],
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -316,5 +317,47 @@ t("書いた設定: 口だけの名は本番ログの印0で緑・印ありで�
   assert.equal(half.state, "unknown", "数えた名だけ緑・数えていない名は要確認"); assert.ok(half.why.includes("要確認 1（NG_POINTS_GROUNDED=pct:10"), half.why);
   const o = st({ ...green, settingsReach: { ...base, noCtx: [{ name: "JUDGE_PARALLEL_LOAD", stage: "pct:10", how: "outside_only" }], noCtxSeen: seen({ JUDGE_PARALLEL_LOAD: 0 }) } }, "settings_reach");
   assert.equal(o.state, "bad"); assert.ok(o.why.includes("呼ばれていない見込み"), o.why);
+});
+// 2026-12-24 W1（統括役の頼み）: 12/23 晩 rt-main-1223 の main の組だけブレインが null（試験が終わるまで誰も気づかなかった）
+const G = (label: string, problems: number, nullProblems: number, pair: string | null = null): ExamNullGroup => ({ label, problems, nullProblems, pair });
+t("実物 12/23: rt-main-1223 の main の組だけ null（m 25/48・a 7/22・g 16/62）＝赤・片方の組だけ高いを先に出す", () => {
+  const examBrainNull = [
+    G("rt-main-1223-m", 48, 25, "rt-on-1223-m"), G("rt-on-1223-m", 48, 9, "rt-main-1223-m"),
+    G("rt-main-1223-a", 22, 7, "rt-on-1223-a"), G("rt-on-1223-a", 22, 4, "rt-main-1223-a"),
+    G("rt-main-1223-g", 62, 16, "rt-on-1223-g"), G("rt-on-1223-g", 62, 7, "rt-main-1223-g"),
+    G("voa-on-1223b", 4, 0, "voa-on-1223b（前）"), G("voa-on-1223b（前）", 4, 0, "voa-on-1223b"),
+  ];
+  const r = st({ ...green, examBrainNull }, "exam_brain_null");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.startsWith("片方の組だけ高い 2（rt-main-1223-m 25/48（52%） ↔ rt-on-1223-m 9/48（19%）（+33点）・rt-main-1223-g 16/62（26%） ↔ rt-on-1223-g 7/62（11%）（+15点）"), r.why);
+  assert.ok(r.why.includes("null の割合が 15% 以上 5回（rt-main-1223-m 25/48（52%）・rt-main-1223-a 7/22（32%）"), r.why);
+  assert.ok(!r.why.includes("rt-main-1223-a 7/22（32%） ↔"), "a は問題の差が3＝差の線（4）に届かない（割合の線では赤）");
+});
+t("試験の null: 両方とも割合の線の下でも、片方だけ10点以上・6問多い＝赤／小さな回（4問）は数えない／読めない＝？", () => {
+  const r = st({ ...green, examBrainNull: [G("x-main-1", 60, 6, "x-on-1"), G("x-on-1", 60, 0, "x-main-1")] }, "exam_brain_null");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("片方の組だけ高い 1（x-main-1 6/60（10%） ↔ x-on-1 0/60（0%）（+10点）") && !r.why.includes("割合が"), r.why);
+  const small = st({ ...green, examBrainNull: [G("voa-on-1", 4, 3, null)] }, "exam_brain_null");
+  assert.equal(small.state, "ok"); assert.ok(small.why.includes("数える回なし"), small.why);
+  assert.equal(st({ ...green, examBrainNull: [G("x-main-1", 60, 5, "x-on-1"), G("x-on-1", 60, 2, "x-main-1")] }, "exam_brain_null").state, "ok", "差 3問・5点＝緑");
+  assert.equal(st({ ...green, examBrainNull: null }, "exam_brain_null").state, "unknown");
+  const { examBrainNull: _drop, ...noFact } = green; void _drop;
+  assert.equal(st(noFact as FlowFacts, "exam_brain_null").state, "unknown");
+});
+t("試験の null の数え: 全部の回が「ブレインが null」の問題だけ・写しのずれは数えない・回の1つでも答えがあれば数えない", () => {
+  const got = brainNullTally([
+    { id: "q1", brain: null, error: "ブレインが null" }, { id: "q1", brain: null, error: "ブレインが null" },
+    { id: "q2", brain: null, error: "ブレインが null" }, { id: "q2", brain: { reply_mode: "auto_reply" } },
+    { id: "q3", brain: null, error: "写しのずれ: sent_properties: 写し 18件・入った 0件" },
+    { id: "q4", brain: { reply_mode: "aix" } }, null, { brain: null, error: "ブレインが null" },
+  ]);
+  assert.deepEqual(got, { problems: 4, nullProblems: 1, nullIds: ["q1"] });
+});
+t("比べる組の名: 前（base-snap）があればそれ・無ければ main ⇔ on・相手が無ければ null", () => {
+  const names = new Set(["rt-main-1223-m", "rt-on-1223-m", "voa-on-1223b", "voa-on-1223b（前）", "solo-main-9"]);
+  assert.equal(examPairLabel("rt-main-1223-m", names), "rt-on-1223-m");
+  assert.equal(examPairLabel("rt-on-1223-m", names), "rt-main-1223-m");
+  assert.equal(examPairLabel("voa-on-1223b", names), "voa-on-1223b（前）");
+  assert.equal(examPairLabel("solo-main-9", names), null);
+  assert.equal(examPairLabel("domain-x", new Set(["domain-x", "doon-x"])), null, "語の中の main は替えない");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);
