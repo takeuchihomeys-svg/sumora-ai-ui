@@ -1,0 +1,59 @@
+// 2026-12-23 作業員W1（統括役の頼み）: 物差しのスイッチを並べて数える部品（scripts/lib/reply-match-columns.ts）の試験（作り物の番・DB なし）
+// 実行: npx tsx scripts/lib/__tests__/reply-match-columns.test.ts
+import assert from "node:assert/strict";
+import { classifyWith, catOf, catKey, tallyCol, overlapOf, byHumanType, transitions, COLUMNS, type ColumnKey, type Cat } from "../reply-match-columns";
+import type { WatchTurn } from "../reply-match-daily";
+let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
+
+const T0 = Date.parse("2026-12-10T03:00:00Z");
+const at = (min: number) => new Date(T0 + min * 60_000).toISOString();
+type R = WatchTurn & { id: number };
+const row = (id: number, o: Partial<R>): R => ({ id, conversation_id: `c${id}-xxxxxxxx`, customer_turn_at: at(0), customer_last_at: at(0), conv_status: "proposing", verdict: "different", verdict_detail: { staff_writer: "takeuchi" }, brain_reply_mode: "auto_reply", brain_action: "", scene_key: "返信:質問", draft_last: "承知しました！！", staff_texts: [], staff_aix: [], ...o });
+const vd = (o: Record<string, unknown>) => ({ staff_writer: "takeuchi", ...o });
+const rows: R[] = [
+  // 1: 後の挨拶 AIX が道になっていた（まとまりは手打ち・中身は一部違う）→ BURST だけが判断の外れから外す（中身の外れへ）
+  row(1, { verdict: "partial", verdict_detail: vd({ reason: "fact_conflict", draft_acts: [], staff_acts: [], facts: { conflict: ["property"] } }), staff_texts: [{ text: "大丈夫です！！", at: at(5), burst: true }], staff_aix: [{ aix_type: "greeting_viewing", at: at(1400), burst: false }] }),
+  // 2: 同じ中身の文の後に次の手の AIX（まとまりの外）→ BURST も LATER も一致に（重なり）
+  row(2, { verdict: "same", verdict_detail: vd({ reason: "text_match", draft_acts: [], staff_acts: [] }), staff_texts: [{ text: "承知しました！！", at: at(3), burst: true }], staff_aix: [{ aix_type: "property_send", at: at(90), burst: false }] }),
+  // 3: 同じ中身の文と AIX がまとまりの中（見張りの理由は text_match）→ LATER だけが一致に
+  row(3, { verdict: "same", verdict_detail: vd({ reason: "text_match", draft_acts: [], staff_acts: [] }), staff_texts: [{ text: "承知しました！！", at: at(3), burst: true }], staff_aix: [{ aix_type: "property_send", at: at(5), burst: true }] }),
+  // 4: AI は AIX・スタッフはスタッフだけが知る事を手打ち（見張りは aix_by_text_staff_fact）→ AIX_BY_TEXT が一致に（型E）
+  row(4, { brain_reply_mode: "aix", brain_action: "property_check_result", verdict: "same_meaning", verdict_detail: vd({ reason: "aix_by_text_staff_fact", path: "AIX", brain_aix: "property_check_result" }), staff_texts: [{ text: "空いております！！", at: at(4), burst: true }] }),
+  // 5: 人の返事が無く挨拶だけ → BURST で数えない
+  row(5, { verdict: "different", verdict_detail: vd({ reason: "text_but_aix", draft_acts: [], staff_acts: [] }), staff_texts: [{ text: "本日はよろしくお願いいたします！！", at: at(120), burst: true }], staff_aix: [{ aix_type: "greeting_viewing", at: at(120), burst: true }] }),
+  // 6: どの列でも一致（従業員の番）
+  row(6, { verdict: "same", verdict_detail: { staff_writer: "employee", reason: "text_match" }, staff_texts: [{ text: "承知しました！！", at: at(2), burst: true }] }),
+  // 7: テストの会話（数えない）
+  row(7, { conversation_id: "test-conv-1", verdict: "different", verdict_detail: vd({ reason: "text_but_aix" }), staff_aix: [{ aix_type: "property_send", at: at(3), burst: true }] }),
+];
+const isTest = (cid: string) => cid.startsWith("test-");
+const ids = rows.map((r) => r.id);
+const cats = Object.fromEntries(COLUMNS.map((c) => [c.key, classifyWith(rows, c.on, isTest).map(catOf)])) as Record<ColumnKey, Cat[]>;
+const k = (col: ColumnKey, id: number) => catKey(cats[col][ids.indexOf(id)]);
+
+t("古い数え方: 1〜3・5 は AIX の番を返信・4 は場面・6 は一致・7 はテスト", k("old", 1) === "judge_miss:aix_as_reply" && k("old", 2) === "judge_miss:aix_as_reply" && k("old", 3) === "judge_miss:aix_as_reply"
+  && k("old", 4) === "judge_miss:scene" && k("old", 5) === "judge_miss:aix_as_reply" && k("old", 6) === "match" && k("old", 7) === "skip:test");
+t("BURST だけ: 1 は中身の外れ・2 は一致・3 は外れのまま・4 は外れのまま・5 は数えない", k("burst", 1) === "content_miss:material" && k("burst", 2) === "match" && k("burst", 3) === "judge_miss:aix_as_reply" && k("burst", 4) === "judge_miss:scene" && k("burst", 5) === "skip:greeting_only");
+t("BURST＋AIX_BY_TEXT: 4 が一致に", k("burst_text", 4) === "match" && k("burst_text", 3) === "judge_miss:aix_as_reply");
+t("3本全部: 3 も一致に", k("all3", 3) === "match" && k("all3", 4) === "match" && k("all3", 2) === "match");
+t("LATER だけ: 2・3 が一致・1 は外れのまま", k("later_only", 2) === "match" && k("later_only", 3) === "match" && k("later_only", 1) === "judge_miss:aix_as_reply");
+t("env は呼んだ後に戻る", process.env.REPLY_MATCH_BURST_ROUTE === undefined && process.env.REPLY_MATCH_LATER_AIX === undefined && process.env.REPLY_MATCH_AIX_BY_TEXT === undefined);
+
+const ov = overlapOf(ids, cats);
+t("重なり: 古い判断の外れ5・BURST が直す3・LATER が直す2・両方1・LATER だけ 3番", ov.oldJudgeMiss === 5 && ov.burstFixes === 3 && ov.laterFixes === 2 && ov.both === 1 && ov.burstOnly === 2 && ov.laterOnly === 1 && ov.laterOnlyIds.join() === "3");
+t("BURST＋AIX_BY_TEXT の上で LATER が変えるのは 3番・BURST の上で AIX_BY_TEXT が変えるのは 4番", ov.laterOnTopIds.join() === "3" && ov.textOnTopIds.join() === "4");
+
+const all = (key: ColumnKey) => tallyCol(classifyWith(rows, COLUMNS.find((c) => c.key === key)!.on, isTest));
+const o = all("old"), b = all("burst");
+t("数: テストは数えない・古い数え方の判断の一致 1/6", o.turns === 6 && o.scope === 6 && o.judgeMatch === 1 && o.judgeRate === 16.7 && o.aixAsReply === 4 && o.aixWhenReply === 1);
+t("数: BURST だけは挨拶だけを外し 判断の一致 3/5・返信の一致 2/4（4 はスタッフが返信・AI は AIX）", b.skipped.greeting_only === 1 && b.scope === 5 && b.judgeMatch === 3 && b.replyTurns === 4 && b.replyMatch === 2 && b.contentMiss === 1 && b.causes.material === 1);
+const tk = (key: ColumnKey) => tallyCol(classifyWith(rows, COLUMNS.find((c) => c.key === key)!.on, isTest).filter((c) => c.writerTakeuchi));
+t("竹内さんの番だけ（従業員の 6 を除く）", tk("old").turns === 5 && tk("all3").judgeMatch === 4 && tk("all3").scope === 4 && tk("old").judgeMatch === 0);
+
+const ty = byHumanType(ids, { 1: "M", 2: "F", 3: "F", 4: "E" }, cats);
+const tE = ty.find((x) => x.type === "E")!, tF = ty.find((x) => x.type === "F")!;
+t("型の字ごと: 型E は BURST＋AIX_BY_TEXT で判断の一致・型F は2番中 BURST で1・3本で2", tE.byCol.old.judgeMiss === 1 && tE.byCol.burst.judgeMiss === 1 && tE.byCol.burst_text.judgeOk === 1
+  && tF.n === 2 && tF.byCol.burst.judgeOk === 1 && tF.byCol.all3.judgeOk === 2 && ty[0].type === "F");
+const tr = transitions(cats.old, cats.burst, ids);
+t("移り: 古い→BURST の移りが多い順に id 付きで出る", tr.length === 3 && tr.every((x) => x.n === 1) && tr.some((x) => x.from === "judge_miss:aix_as_reply" && x.to === "skip:greeting_only" && x.ids.join() === "5"));
+console.log(`reply-match-columns: ${n} 件 OK`);
