@@ -97,6 +97,12 @@ t("実物: weekly-learning（日曜に30分おきに4回）を「30分ごと」�
   const r = cronCadence(runs, NOW);
   assert.equal(r.state, "ok"); assert.equal(r.everyText, "7日ごと");
 });
+t("実物: keep-warm（込む時だけ記録・昼の間が最大2時間）を静かな91分で赤にしない・200分なら止まり", () => {
+  const cyc = [10, 10, 30, 40, 80, 120].map((x) => x * 60_000);
+  const kw = (lastAgo: number): CronRun[] => { const out: CronRun[] = []; let t0 = NOW - lastAgo; for (let i = 0; i < 60; i++) { out.push({ at: iso(t0), ok: true }); t0 -= cyc[i % cyc.length]; } return out; };
+  assert.equal(cronCadence(kw(91 * 60_000), NOW).state, "ok");
+  assert.equal(cronCadence(kw(200 * 60_000), NOW).state, "stale");
+});
 t("30日より前に止まった物は退いた扱い・3回に足りない物は数えない", () => {
   assert.equal(cronCadence(every(10, D, 40 * D), NOW).state, "retired");
   assert.equal(cronCadence(every(2, D, 0), NOW).state, "few");

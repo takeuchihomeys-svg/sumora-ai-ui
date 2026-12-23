@@ -87,7 +87,10 @@ export function cronCadence(runs: ReadonlyArray<CronRun>, nowMs: number): { stat
     const nowH = jstHour(nowMs), prevH = (nowH + 23) % 24;
     const allDay = spanMs < 20 * H;
     const usualNow = allDay || rs.some((r) => { const t = Date.parse(r.at); return nowMs - t > 20 * H && (jstHour(t) === nowH || jstHour(t) === prevH); });
-    const stale = (ageMs > Math.max(3 * m, 60 * 60_000) && usualNow) || ageMs > 26 * H;
+    // 昼の間の長い方（6時間未満の間の95番目）×1.5 も待つ＝込む時だけ記録する仕事（12/23 の keep-warm: 込まない時は記録せずに返す・昼の間が最大2時間）を静かな時間で赤にしない
+    const intra = gaps.filter((x) => x < 6 * H).sort((a, b) => a - b);
+    const p95 = intra.length ? intra[Math.min(intra.length - 1, Math.floor(intra.length * 0.95))] : 0;
+    const stale = (ageMs > Math.max(3 * m, 60 * 60_000, 1.5 * p95) && usualNow) || ageMs > 26 * H;
     return out(stale ? "stale" : "ok", everyText);
   }
   const days = [...new Set(rs.map((r) => new Date(Date.parse(r.at) + 9 * H).toISOString().slice(0, 10)))].sort().reverse().slice(0, 8);
