@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  aiCodesOf, aixCodeOf, assignExisting, MUSTNOT_PROMISE_TAG, OWNER_ACCEPT_TAG, ownerAcceptOf, OUT_OF_SCOPE_SCENE_RE, burstRouteOf, existingIdNear, watchIdOfSpec, fulfilCodeOf, greetingOnlyFirstSend, guardSpecOf, missSkipReason, missSpecOf, pickGuards, problemPiiLeft, replyCodesOf, SKIP, spread, staffAixTypesOf, staffCodesOf,
+  aiCodesOf, aixCodeOf, assignExisting, MUSTNOT_PROMISE_TAG, OWNER_ACCEPT_TAG, ownerAcceptOf, ownerKbsOf, OUT_OF_SCOPE_SCENE_RE, burstRouteOf, existingIdNear, watchIdOfSpec, fulfilCodeOf, greetingOnlyFirstSend, guardSpecOf, missSkipReason, missSpecOf, pickGuards, problemPiiLeft, replyCodesOf, SKIP, spread, staffAixTypesOf, staffCodesOf,
   type RealmissRow, type TurnClassLite,
 } from "../realmiss-table";
 import { judgePath, brainPathCode } from "../brain-exam-score";
@@ -189,16 +189,28 @@ t("決めの上書き: 正解は決めの道・言ってはいけない道は AI
 t("AI がもう決めの道なら外れにしない（同じ符号）", (() => { const o = missSpecOf(g22252, c22252, "M", W, { includeM: true, owner: { accept: s0 && "spec" in s0 ? s0.spec.mustNot : [], kb: "b13a287b" } }); return "skip" in o && o.skip === SKIP.sameCode; })());
 t("上書きの欄の門: accept が空・kb が id 頭8字でない・kb が無い は使わない", ownerAcceptOf({ accept: [], kb: "b13a287b" }) === null && ownerAcceptOf({ accept: ["AIX:property_check_result"], kb: "b13a287" }) === null && ownerAcceptOf({ accept: ["AIX:property_check_result"] }) === null && ownerAcceptOf(null) === null
   && ownerAcceptOf({ accept: ["AIX:property_check_result", "AIX:property_check_result"], kb: "b13a287b" })?.accept.join() === "AIX:property_check_result");
+// 2026-12-23 W2（統括役 12/23 夜「q680 は探している番の決めと見積の依頼の決めの KB id を必ず欄の kb に」）: 決めが2つの欄
+{
+  const two = ownerAcceptOf({ accept: ["2段:check", "2段:pickup", "2段:estimate"], kb: "0874801e,d0c67ad5" });
+  t("上書きの欄: kb は「,」でつないだ2つでもよい・札は1つずつ", !!two && two.kb === "0874801e,d0c67ad5" && ownerKbsOf(two).join("|") === "0874801e|d0c67ad5");
+  t("上書きの欄: kb は配列でもよい", ownerAcceptOf({ accept: ["返信"], kb: ["1ce03414", "1ce03414"] })?.kb === "1ce03414");
+  t("上書きの欄の門: 1つでも id 頭8字でなければ使わない", ownerAcceptOf({ accept: ["返信"], kb: "0874801e,d0c67ad" }) === null && ownerAcceptOf({ accept: ["返信"], kb: "," }) === null);
+  const s2 = missSpecOf(g22252, c22252, "M", W, { includeM: true, owner: { accept: ["AIX:property_check_result"], kb: "b13a287b,1ce03414" } });
+  t("決めが2つ: 札 決め:<id> を1つずつ・why に両方", "spec" in s2 && s2.spec.tags.includes("決め:b13a287b") && s2.spec.tags.includes("決め:1ce03414") && !s2.spec.tags.includes("決め:b13a287b,1ce03414") && s2.spec.why.includes("b13a287b・1ce03414") && s2.meta.ownerKb === "b13a287b,1ce03414");
+}
 // 置き場の3つ（型の字のファイルの read・spec.json・表のファイル）が同じ正解（作り直しても戻らない・手で片方だけ直していない）
+//   2026-12-23 W2: 決めの道が AI の道と同じ番（同じ符号＝外れにしない・例 #19198 q678・#19520 q680）は、表にも spec の表の問題にも無い事を確かめる
 {
   const types = JSON.parse(readFileSync("scripts/brain-exam/realmiss-types-1202-1219.json", "utf8")) as { read: Record<string, unknown> };
   const spec = JSON.parse(readFileSync("scripts/brain-exam/spec.json", "utf8")) as Array<{ id: string; watch?: number; accept: string[]; tags: string[] }>;
-  const table = JSON.parse(readFileSync("scripts/brain-exam/realmiss-table.json", "utf8")) as { windows: Record<string, { rows: Array<{ id: string; watch: number; ownerAccept?: string[]; ownerKb?: string }> }> };
+  const table = JSON.parse(readFileSync("scripts/brain-exam/realmiss-table.json", "utf8")) as { windows: Record<string, { rows: Array<{ id: string; watch: number; ownerAccept?: string[]; ownerKb?: string }>; ownerSameCode?: { ids?: Record<string, string> } }> };
   for (const [wid, note] of Object.entries(types.read)) {
     const o = ownerAcceptOf(note as never); if (!o) continue;
     const sp = spec.find((x) => x.watch === Number(wid) && x.tags.includes("realmiss-1202-1219"));
     const tr = table.windows["1202-1219"].rows.find((x) => x.watch === Number(wid));
-    t(`上書き #${wid}: spec の正解・札と表の行が read と同じ`, !!sp && sp.accept.join() === o.accept.join() && sp.tags.includes(`決め:${o.kb}`) && !!tr && tr.ownerKb === o.kb && (tr.ownerAccept ?? []).join() === o.accept.join());
+    const sameCode = table.windows["1202-1219"].ownerSameCode?.ids ?? {};
+    if (!tr && Object.values(sameCode).some((v) => v.startsWith(`#${wid} `))) { t(`上書き #${wid}: 決めの道が AI の道と同じ＝表にも spec の表の問題にも無い`, !sp); continue; }
+    t(`上書き #${wid}: spec の正解・札と表の行が read と同じ`, !!sp && sp.accept.join() === o.accept.join() && ownerKbsOf(o).every((k) => sp.tags.includes(`決め:${k}`)) && !!tr && tr.ownerKb === o.kb && (tr.ownerAccept ?? []).join() === o.accept.join());
   }
 }
 

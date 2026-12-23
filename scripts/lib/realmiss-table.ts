@@ -180,15 +180,22 @@ export type MissOpts = { includeM?: boolean; drop?: string | null; tags?: Readon
  *   表の正解はスタッフの道で作るので、決めの直し（FIRST_CONTACT_SNS_DETAIL_CHECK）が当たっても外れに数えた。→ 型の字のファイルの read に accept・kb を書いた番は決めの道を正解にする。
  *   kb は KB の id 頭8字（札「決め:<kb>」にもする）。スタッフの道は表の staff のまま残す（何と違ったかを見える形に）
  */
-export type OwnerAccept = { accept: ReadonlyArray<string>; kb: string; why?: string };
+export type OwnerAccept = { accept: ReadonlyArray<string>; kb: string; why?: string; /** 2026-12-23 W2: 決めが2つ以上の番の1つずつの id（kb は「,」でつないだ字） */ kbs?: ReadonlyArray<string> };
 export const OWNER_KB_RE = /^[0-9a-f]{8}$/;
-/** 正解を上書きする決め（read の欄）。accept が空・kb が id 頭8字でない物は使わない（null） */
+/**
+ * 正解を上書きする決め（read の欄）。accept が空・kb が id 頭8字でない物は使わない（null）。
+ * 2026-12-23 W2（統括役 12/23「q680 は探している番の決めと見積の依頼の決めの KB id を必ず欄の kb に」）: kb は id 頭8字を「,」でつないだ字か配列でもよい
+ *   （1つでも id 頭8字でなければ使わない）。札「決め:<id>」は1つずつ付ける
+ */
 export function ownerAcceptOf(note: { accept?: unknown; kb?: unknown; why?: unknown } | null | undefined): OwnerAccept | null {
   const accept = arr(note?.accept).map(String).map((x) => x.trim()).filter(Boolean);
-  const kb = String(note?.kb ?? "").trim();
-  if (!accept.length || !OWNER_KB_RE.test(kb)) return null;
-  return { accept: uniq(accept), kb, why: typeof note?.why === "string" ? note.why : undefined };
+  const raw = note?.kb;
+  const kbs = uniq((Array.isArray(raw) ? raw.map(String) : String(raw ?? "").split(",")).map((x) => x.trim()).filter(Boolean));
+  if (!accept.length || !kbs.length || !kbs.every((k) => OWNER_KB_RE.test(k))) return null;
+  return { accept: uniq(accept), kb: kbs.join(","), kbs, why: typeof note?.why === "string" ? note.why : undefined };
 }
+/** 上書きの決めの KB id（1つずつ） */
+export const ownerKbsOf = (o: OwnerAccept): string[] => [...(o.kbs ?? o.kb.split(","))];
 export function missSkipReason(r: RealmissRow, c: TurnClassLite, type: string, opts: MissOpts = {}): string | null {
   if (c.skip === "test") return SKIP.test;
   if (c.skip === "post_apply" || c.skip === "out_of_scope" || outOfScopeScene(r)) return SKIP.post;
@@ -240,10 +247,10 @@ export function missSpecOf(r: RealmissRow, c: TurnClassLite, type: string, windo
   const writer: TableMeta["writer"] = c.writerTakeuchi ? "takeuchi" : "employee";
   const pair = `${c.aiRoute === "aix" ? "AIX" : "返信"}→${staffRoute === "aix" ? "AIX" : "返信"}`;
   const tags = [tableTag("miss", windowKey), `外れ:${pair}`, `型:${type || "-"}`, writer === "takeuchi" ? "書き手:竹内さん" : "書き手:従業員", ...(staffOnlyAix ? ["スタッフだけ:AIX"] : []), ...(burstMoved ? ["まとまりで道が動いた"] : []),
-    ...(type === "M" ? ["型M"] : []), ...(mustNot.some((x) => x.startsWith("2段:")) ? [MUSTNOT_PROMISE_TAG] : []), ...(owner ? [`決め:${owner.kb}`, OWNER_ACCEPT_TAG] : []), ...(opts.tags ?? [])];
+    ...(type === "M" ? ["型M"] : []), ...(mustNot.some((x) => x.startsWith("2段:")) ? [MUSTNOT_PROMISE_TAG] : []), ...(owner ? [...ownerKbsOf(owner).map((k) => `決め:${k}`), OWNER_ACCEPT_TAG] : []), ...(opts.tags ?? [])];
   const main = staffAccept.filter((x) => !x.startsWith("2段") || (staffRoute === "reply" && replyCodesOfRow(r).includes(x)));
   const extra = staffAccept.filter((x) => !main.includes(x));
-  const why = `本物の外れ（見張り #${r.id}・${r.scene_key || "場面なし"}）: 本番の AI は ${ai.join("・")}、スタッフは返事のまとまりで ${main.join("・") || "返信"}${extra.length ? `（その AIX を果たす約束 ${extra.join("・")} も可）` : ""}。道だけを見る（言葉の採点なし）${owner ? `。正解は竹内さんの決め ${owner.kb} の ${accept.join("・")}（スタッフの一手と決めが違う番＝決めを正解に）` : ""}`;
+  const why = `本物の外れ（見張り #${r.id}・${r.scene_key || "場面なし"}）: 本番の AI は ${ai.join("・")}、スタッフは返事のまとまりで ${main.join("・") || "返信"}${extra.length ? `（その AIX を果たす約束 ${extra.join("・")} も可）` : ""}。道だけを見る（言葉の採点なし）${owner ? `。正解は竹内さんの決め ${ownerKbsOf(owner).join("・")} の ${accept.join("・")}（スタッフの一手と決めが違う番＝決めを正解に）` : ""}`;
   return { spec: { conv: r.conversation_id, at: atOf(r), watch: r.id, type: "本物の外れ", accept, mustNot, why, tags, stage: "draft", source: TABLE_SOURCE, addedBy: "W2 realmiss-table-build" }, meta: { watchId: r.id, kind: "miss", scene: r.scene_key || "場面なし", missType: type || "-", aiCodes: ai, staffCodes: staffAccept, writer, staffOnlyAix, burstMoved, ...(owner ? { ownerAccept: accept, ownerKb: owner.kb } : {}) } };
 }
 /** まとまりの送信だけの符号（まとまりの後に果たした約束を足す前） */
