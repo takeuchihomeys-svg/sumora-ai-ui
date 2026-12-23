@@ -88,7 +88,7 @@ async function main() {
   // ブレインの決めの出所（brain_decision_logs.decision_source・決め打ち・見張り・合図の名）
   const decisionIds = [...new Set(rows.map((r) => String((r as HistRow & { decision_id?: string | null }).decision_id ?? "")).filter(Boolean))];
   const srcOf = new Map<string, string | null>();
-  for (const c of chunks(decisionIds, 200)) {
+  for (const c of chunks(decisionIds, 100)) { // uuid 100個で URL が約 3.7k 字（GET の長さの上限の内）
     const { data: ds, error: de } = await sb.from("brain_decision_logs").select("id, decision_source").in("id", c);
     if (de) throw new Error(`brain_decision_logs: ${de.message}`);
     for (const d of (ds ?? []) as Row[]) srcOf.set(String(d.id), (d.decision_source as string | null) ?? null);
