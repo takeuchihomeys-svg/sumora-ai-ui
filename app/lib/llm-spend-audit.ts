@@ -95,12 +95,18 @@ export async function fetchLlmSpend(opts: { days?: number; now?: number } = {}):
   const now = opts.now ?? Date.now();
   const prevIso = new Date(now - 2 * days * 86400_000).toISOString();
   const rows: SpendRow[] = [];
-  let lastId = 0;
+  // 2026-12-23 統括役: 最初のページを「created_at >= 〜 を id の順に」で読むと、Postgres が主キーの順に表の頭（30万行・334MB）から
+  //   読み進めて created_at で捨て続け、statement timeout で落ちていた（週の読みの点検 reading-audit-weekly が 12/07・14・21 と3回続けて落ちた・
+  //   改善の流れの点検の20行目が見つけた）。先に created_at の索引で窓の最初の id を1つ引き、その手前から id の順に読む（id は書いた順）
+  const first = await supabase.from("llm_usage_logs").select("id").gte("created_at", prevIso).order("created_at", { ascending: true }).limit(1);
+  if (first.error) throw new Error(`llm_usage_logs: ${first.error.message}`);
+  const firstId = Number(((first.data ?? []) as Array<{ id: number | string }>)[0]?.id ?? NaN);
+  if (!Number.isFinite(firstId)) return summarizeLlmSpend(rows, { days, now }); // 窓に行が無い
+  let lastId = firstId - 1;
   for (let p = 0; p < 400; p++) {
-    let q = supabase.from("llm_usage_logs")
+    const q = supabase.from("llm_usage_logs")
       .select("id, created_at, model, env, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens")
-      .order("id", { ascending: true }).limit(1000);
-    q = lastId ? q.gt("id", lastId) : q.gte("created_at", prevIso);
+      .order("id", { ascending: true }).limit(1000).gt("id", lastId);
     const { data, error } = await q;
     if (error) throw new Error(`llm_usage_logs: ${error.message}`);
     const d = (data ?? []) as unknown as SpendRow[];

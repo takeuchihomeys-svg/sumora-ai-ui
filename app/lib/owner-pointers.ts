@@ -77,3 +77,128 @@ export function pointerFromWorkItem(w: WorkItemLite) {
     source_ref: String(w.id),
   };
 }
+
+// ── 入口を1つに（2026-12-23 作業員W1・竹内さんの決め 6b99087e・統括役の頼み）──────────────────────────────
+//   12/13〜12/23 の竹内さんの指摘は設計知見の【決定】には入ったが帳面に入らず、同じ型の点検に回らなかった（帳面に入る口が work-items --add --origin=owner_request だけ）。
+//   設計知見に竹内さんの決定を入れた時（scripts/kb-insert.ts）にも帳面へ1行（source=kb・source_ref=KB の id）。台帳を SQL で直に足した行（イベントの無い owner_request）は
+//   朝の掃き（planPointerSweep）が拾う。どちらも「もう帳面にある指摘は重ねない」。
+
+/** 設計知見の行が竹内さんの決定か（帳面の入口）: 題が【決定】【絶対・最優先】で始まる・題が「竹内さんの決定」で始まる・札「竹内さんの決定」 */
+export function isOwnerDecisionKb(r: { title?: string | null; tags?: ReadonlyArray<string> | null }): boolean {
+  const t = String(r.title ?? "").trim();
+  return /^【(?:決定|絶対・最優先)】/.test(t) || /^竹内さんの決定/.test(t) || (r.tags ?? []).includes("竹内さんの決定");
+}
+
+/**
+ * 状況（context）の竹内さんの言葉だけ（「竹内（さん）…「…」」の引用。続けて並ぶ「…」「…」も同じ人の言葉として拾う・同じ言葉は1回）。無ければ null。
+ *   作業員の読み・数字（状況の残り）は入れない。長い時は max 字で切る（帳面の quote は短く・全部は設計知見に残っている）
+ */
+export function ownerQuoteOfContext(context: string | null | undefined, max = 300): string | null {
+  const s = String(context ?? "");
+  const out: string[] = [];
+  // 間の字に「竹内」を入れない＝「…を竹内さんに確認。竹内さんの言葉:「…」」は近い方の竹内から読む
+  for (const m of s.matchAll(/竹内(?:さん)?((?:(?!竹内)[^「」\n]){0,24})((?:「[^「」]{2,1200}」[、・,\s→]*)+)/g)) {
+    // 間の字（括弧の中の「統括役の選ぶ形の質問」等の注は除く）に別の人がいれば、その「…」は別の人の言葉（例: 竹内さんが候補日を出し、お客様が「…」）
+    const bridge = m[1].replace(/[（(][^）)]*[）)]/g, "");
+    if (/(?:さん|様|さま|お客|客|スタッフ|作業員|統括役が)/.test(bridge)) continue;
+    let qs = [...m[2].matchAll(/「([^「」]{2,1200})」/g)].map((q) => q[1].trim());
+    // 「竹内さんの答え。問い「Q」→「A」」の Q は作業員の問い（12/12〜12/23 の決定で13行の形）
+    if (/問い\s*[:：]?\s*$/.test(bridge)) qs = qs.slice(1);
+    for (const x of qs) if (x && !out.includes(x)) out.push(x);
+  }
+  if (!out.length) return null;
+  const j = out.join(" ／ ");
+  return j.length > max ? `${j.slice(0, max - 1)}…` : j;
+}
+
+export type KbLite = { id: string; title: string; insight?: string | null; context?: string | null; tags?: string[] | null; created_at: string };
+/** 設計知見の竹内さんの決定 → 帳面の行（source=kb）。言葉は状況の竹内さんの言葉だけ・無ければ題（quoteSrc=title で分かる） */
+export function pointerFromKb(r: KbLite) {
+  const q = ownerQuoteOfContext(r.context);
+  const tags = r.tags ?? [];
+  const text = `${r.title} ${(r.insight ?? "").slice(0, 300)} ${tags.join(" ")}`;
+  return {
+    row: {
+      said_at: r.created_at,
+      quote: (q ?? r.title).slice(0, 300),
+      kinds: pointerKindsOf(text),
+      areas: pointerAreasOf(`${text} ${tags.includes("Chrome拡張") ? "拡張" : ""}`),
+      state: "received" as PointerState,
+      kb_ids: [r.id.slice(0, 8)],
+      source: "kb" as const,
+      source_ref: r.id,
+    },
+    quoteSrc: (q ? "context" : "title") as "context" | "title",
+  };
+}
+
+// ── 例の番（2026-12-23 作業員W1・統括役の決め: 列は作らず check_detail.example_turns に置く・点検が書き直す時もこの鍵は残す）──
+//   指摘から同じ型を本番で数えるには「どの番の指摘か」が要る（12/23 の帳面 530行で見張りの番の id があったのは1行だけ）。
+//   入口（kb-insert の JSON の "example_turns"・work-items --add --turn=・owner-pointers.ts --example=）で持たせ、文の #5〜6桁（見張りの番の id）からも拾う
+/** 文の中の見張りの番の id（#23303 の形・5〜6桁）。台帳の #1444（4桁以下）は拾わない */
+export function exampleTurnRefsOf(text: string | null | undefined): number[] {
+  const out = new Set<number>();
+  for (const m of String(text ?? "").matchAll(/#(\d{5,6})(?!\d)/g)) out.add(Number(m[1]));
+  return [...out].sort((a, b) => a - b);
+}
+/** check_detail に例の番を重ねる（純関数・前の番と他の鍵は残す・重ねない） */
+export function withExampleTurns(prev: unknown, turns: ReadonlyArray<number>): Record<string, unknown> {
+  const base = prev && typeof prev === "object" && !Array.isArray(prev) ? { ...(prev as Record<string, unknown>) } : {};
+  const old = Array.isArray(base.example_turns) ? (base.example_turns as unknown[]).map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
+  const all = [...new Set([...old, ...turns.map(Number).filter((n) => Number.isInteger(n) && n > 0)])].sort((a, b) => a - b);
+  if (all.length) base.example_turns = all;
+  return base;
+}
+
+export type PointerLite = { id: number; source: string | null; source_ref: string | null; kb_ids: string[] | null; work_item_ids: number[] | null; state: string; said_at: string };
+/** その決定（KB の id）がもう帳面にあるか: 同じ id を source_ref に持つ行・kb_ids に id8 がある行（11/21 の meeting の埋め・台帳から来た行の kb_ids も見る） */
+export function pointerCoversKb(p: Pick<PointerLite, "source_ref" | "kb_ids">, kbId: string): boolean {
+  const id8 = kbId.slice(0, 8);
+  return p.source_ref === kbId || (p.kb_ids ?? []).some((x) => String(x).slice(0, 8) === id8);
+}
+/** 台帳の行がもう帳面にあるか: source=work_item の source_ref・work_item_ids のどちらか */
+export function pointerCoversWorkItem(p: Pick<PointerLite, "source" | "source_ref" | "work_item_ids">, workItemId: number): boolean {
+  return (p.source === "work_item" && p.source_ref === String(workItemId)) || (p.work_item_ids ?? []).includes(workItemId);
+}
+/**
+ * 台帳の owner_request を、同じ決定から先に入った設計知見の口の行（source=kb）につなぐか（新しい行を作らない）。
+ *   同じ KB の id（台帳の kb_ids）・閉じていない・言った日が3日の内の時だけ。古い決定を引いた新しい指示は、竹内さんの新しい言葉なので別の行にする
+ */
+export const LINK_WINDOW_DAYS = 3;
+/**
+ * 朝の掃き（self-improve）の幅: 既定14日・ただし床（2026-12-12 JST）より前は掃かない。
+ *   12/12〜12/23 の決定は 12/23 に埋め直した（121行）。それより前（11/22〜12/11 の決定 323行）を入れるかは統括役の決め＝朝の掃きが黙って足さない
+ */
+export const POINTER_SWEEP_FLOOR_ISO = "2026-12-11T15:00:00.000Z";
+export function pointerSweepSinceIso(nowMs: number, days = 14): string {
+  return new Date(Math.max(nowMs - days * 86_400_000, Date.parse(POINTER_SWEEP_FLOOR_ISO))).toISOString();
+}
+export function kbPointerToLink(w: Pick<WorkItemLite, "kb_ids" | "requested_at" | "created_at">, pointers: ReadonlyArray<PointerLite>): PointerLite | null {
+  const kb8 = new Set((w.kb_ids ?? []).map((x) => String(x).slice(0, 8)).filter(Boolean));
+  if (!kb8.size) return null;
+  const at = Date.parse(w.requested_at ?? w.created_at);
+  return pointers.find((p) => p.source === "kb" && p.state !== "closed" && (p.kb_ids ?? []).some((x) => kb8.has(String(x).slice(0, 8)))
+    && Number.isFinite(at) && Math.abs(Date.parse(p.said_at) - at) <= LINK_WINDOW_DAYS * 86_400_000) ?? null;
+}
+
+/**
+ * 帳面の掃き（純関数）: 帳面に入っていない竹内さんの決定（設計知見）と台帳の owner_request を拾う。
+ *   設計知見: isOwnerDecisionKb かつ pointerCoversKb の行が無い物 → 足す（source=kb）
+ *   台帳: pointerCoversWorkItem の行が無い物 → 同じ決定の kb の行があればつなぐ・無ければ足す（source=work_item）。閉じた（dropped）台帳の行は足さない
+ *   同じ回で足す設計知見の行にも台帳をつなぐ（足す前に kb の行の形で並べて見る）
+ */
+export function planPointerSweep(o: { kbRows: ReadonlyArray<KbLite>; workItems: ReadonlyArray<WorkItemLite>; pointers: ReadonlyArray<PointerLite>; requireQuote?: boolean }) {
+  // requireQuote: 状況に竹内さんの言葉がある決定だけ（題だけの決定は根の手がかりが無い・統括役の決め 12/23＝11/22〜12/11 の埋め直し）
+  const kbAdd = o.kbRows.filter((r) => isOwnerDecisionKb(r) && !o.pointers.some((p) => pointerCoversKb(p, r.id)) && (!o.requireQuote || ownerQuoteOfContext(r.context) !== null));
+  // 足す設計知見の行も「kb の行」として並べ、台帳のつなぎ先にする（id は負の仮の番号）
+  const planned: PointerLite[] = kbAdd.map((r, i) => ({ id: -(i + 1), source: "kb", source_ref: r.id, kb_ids: [r.id.slice(0, 8)], work_item_ids: [], state: "received", said_at: r.created_at }));
+  const all = [...o.pointers, ...planned];
+  const wiLink: Array<{ workItemId: number; pointer: PointerLite }> = [];
+  const wiAdd: WorkItemLite[] = [];
+  for (const w of o.workItems) {
+    if (w.stage === "dropped" || all.some((p) => pointerCoversWorkItem(p, w.id))) continue;
+    const p = kbPointerToLink(w, all);
+    if (p) wiLink.push({ workItemId: w.id, pointer: p }); else wiAdd.push(w);
+  }
+  return { kbAdd, wiAdd, wiLink };
+}

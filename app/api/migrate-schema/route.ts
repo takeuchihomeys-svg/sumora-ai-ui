@@ -6057,9 +6057,12 @@ CREATE TABLE IF NOT EXISTS owner_pointers (
   CONSTRAINT owner_pointers_state_chk CHECK (state IN ('received', 'checked', 'fixing', 'exam_passed', 'on', 'ready', 'closed')),
   CONSTRAINT owner_pointers_kinds_chk CHECK (kinds <@ ARRAY['no_foundation', 'not_delivered', 'unread', 'link_broken', 'not_subdivided', 'no_measure', 'no_rule', 'left_off', 'no_grasp', 'exam', 'process', 'outage', 'other']::TEXT[]),
   CONSTRAINT owner_pointers_areas_chk CHECK (areas <@ ARRAY['reply', 'aix1', 'aix2', 'property_pick', 'image', 'route_map', 'foundation', 'exam', 'promise', 'conductor', 'search', 'other']::TEXT[]),
-  CONSTRAINT owner_pointers_source_chk CHECK (source IS NULL OR source IN ('work_item', 'chat', 'screenshot', 'meeting'))
+  CONSTRAINT owner_pointers_source_chk CHECK (source IS NULL OR source IN ('work_item', 'chat', 'screenshot', 'meeting', 'kb'))
 );
 CREATE INDEX IF NOT EXISTS idx_owner_pointers_state ON owner_pointers(state, said_at DESC);
+-- 2026-12-23 作業員W1（竹内さんの決め 6b99087e・統括役の頼み）: 設計知見の口（kb-insert が竹内さんの決定を入れた時・帳面の掃き）の行は source=kb。もう作った表は CHECK を作り直す
+ALTER TABLE owner_pointers DROP CONSTRAINT IF EXISTS owner_pointers_source_chk;
+ALTER TABLE owner_pointers ADD CONSTRAINT owner_pointers_source_chk CHECK (source IS NULL OR source IN ('work_item', 'chat', 'screenshot', 'meeting', 'kb'));
 -- 2026-11-21 作業員N（作業員G の頼み・統括役の決め）: 分野に search（物件検索・拡張・統括Pro）を足す。もう作った表は CHECK を作り直す
 ALTER TABLE owner_pointers DROP CONSTRAINT IF EXISTS owner_pointers_areas_chk;
 ALTER TABLE owner_pointers ADD CONSTRAINT owner_pointers_areas_chk CHECK (areas <@ ARRAY['reply', 'aix1', 'aix2', 'property_pick', 'image', 'route_map', 'foundation', 'exam', 'promise', 'conductor', 'search', 'other']::TEXT[]);

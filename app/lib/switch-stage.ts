@@ -75,6 +75,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", defaultStage: { kind: "off" } }, // #870（#821）日時の希望の S3 の上書きを下げる
   { name: "BRAIN_DEMOTE_SIGNAL_GUARANTOR", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（決め打ち→ブレイン基準）保証会社の問いの信号 signal:scene_S3_guarantor だけ下げる・竹内さん 9/15 の決め＝聞いてから
   { name: "BRAIN_DEMOTE_BROUGHT_ESTIMATE", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（竹内さん「ブレインに任せる」）持ち込みの見積の2段と two_choice_narrow(estimate) を当てず材料の1行に
+  { name: "BRAIN_DEMOTE_WORK_SUPPORT", defaultStage: { kind: "off" } }, // 2026-12-23 作業員W1（#1461・竹内さんの決め 730c727e）アリバイ会社の問いの「お仕事面サポート」の返信の書き換えを当てずブレインの AIX のまま
   { name: "BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（KB d4d7b2cf 竹内さん「室内写真もブレインに任せる」）signal:scene_S11_room_photo だけ下げる＋材料の1行
   { name: "AIX_ITEM_KEEP_SAME_TURN", defaultStage: { kind: "off" } }, // 2026-12-17 作業員W1（統括役の依頼）お客様の新しい発言が無いまま同じ番の読み直しで「AIX なし」に揺れても、物件確認・物件を送る要対応を閉じない（初回は FIRST_CONTACT_PAIR）
   { name: "AIX_ITEM_KEEP_PENDING_CHECK", defaultStage: { kind: "off" } }, // 2026-12-18 作業員W1（統括役の依頼）新しい発言（物件の URL・画像の追加）に確認の約束で返信した番（2段 check・ブレインの目的 confirm_promise・台帳の確認の約束 未報告）は【物件確認した】の要対応を閉じない
@@ -220,6 +221,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_FRESH_STABLE_ORDER", defaultStage: { kind: "off" } },
   { name: "BRAIN_RAG_EXAMPLES", defaultStage: { kind: "off" } },
   { name: "BRAIN_PRIORITY_KB_SITUATION", defaultStage: { kind: "off" } }, // 2026-12-01 作業員L（#902）: 竹内さんの決め（P1）を状況で引く // 2026-12-01 作業員L（#888）: 全体分析の層のお手本を同じ段階の RAG（手打ちの返信だけ）で // 2026-12-01 作業員L: 今回の層の B（前回の全体分析）を最後へ（キャッシュ・並びが答えを動かしうる＝試験で比べてから）
+  { name: "BRAIN_KB_SIT_CONTEXT", defaultStage: { kind: "off" } }, // 2026-12-23 作業員W1（台帳 #818・R2）: 状況の表の当て方の直し（一手を決める中身の決めも引く・前のこちらの通の条件 no_vacancy_result・前のこちらの通で確かめた決めを先に）＝BRAIN_PRIORITY_KB_SITUATION の時だけ効く
   { name: "PROMISE_WEEKEND_TODO", defaultStage: { kind: "off" } }, // 2026-11-30 作業員L（#664 ⑤）月曜の朝に週末の約束を // 2026-11-30 作業員L（#878 ② の照らし a59bedf9）見積の約束の続ける形 // 2026-11-30 作業員L（#878 ② の照らし）見送りの取りこぼし（指し示し＋件数・好みでない言い方） // 2026-11-29 竹内さんの決定（KB 380bc8eb）支払いの文の順 // #669 電話・内覧の調整の約束の果たした印（11/28 L）
   // 2026-12-01 作業員D（台帳 #878・関係の地図を統括へ・app/lib/relation-wire.ts）: 4本とも既定 off
   { name: "RELATION_PROMISE_LINE", defaultStage: { kind: "off" } }, // ① 約束の数をこちら側の状態の開いた約束の行へ
@@ -528,6 +530,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "REPLY_MATCH_BURST_ROUTE", defaultStage: { kind: "off" } }, // 2026-12-23 W1（統括役の頼み・竹内さんの決め 9e0ef8e5）: 返信の一致の物差しで、スタッフの道を番の返事のまとまり（burst）で決める・内覧の挨拶だけの番と AI の道が無い番は数えない・スタッフがまとまりで AIX の番は AI の約束が全部その AIX（まとまり・その後）で果たされたら一致（本物の外れの表の作り realmiss-table と同じ3つの決め・記録だけ・scripts/lib/reply-match-burst-route.ts）
   { name: "SENT_IMAGE_SHEET_URLS", defaultStage: { kind: "off" } }, // 2026-12-21 W2（統括役の頼み・①材料が届いていない）: 画像だけで記録された送った資料（sent_image_properties・物件確認した／見積書の AIX の資料）の image_url も読み、送った物件の現況・入居可能日（image_details）をブレインに届ける（sent-props-text.sentImagePropsSelect）
   { name: "KB_REACH_GAP_MORNING", defaultStage: { kind: "all" } }, // 2026-12-23 W2（統括役の頼み・根本①決めたのに届いていない）: 毎朝の1枚に、竹内さんの P1 の返信の決めのうちコードの印も状況の表（kb-situations.json）も無い＝ブレインに届く道の無い行の数を1行（記録だけ・kb-reach-gap.ts）
+  { name: "STATION_MAP_SERVE_STATIONS_ONLY", defaultStage: { kind: "off" } }, // 2026-12-23 W2（竹内さん 12/23「拡張が押せへんかった駅…自己学習できる方法に」・KB 1c8fe0f8）: GET /api/station-map が否定の控え（unknown）・町（town:）・誤字（typo:）・駅でない語（not_station）を配らない（station-miss-learn.stationMapRowsToServe・本番 113行・入居時期・急ぎ・柏里…が駅として押されていた）
+  { name: "DAILY_IMPROVE_SHARE", defaultStage: { kind: "all" } }, // 2026-12-23 統括役（竹内さん 12/23 の頼み・KB fd22c4de）: 朝の報告の後に売上番長グループへ1日1回の改善の共有（DB の事実だけ・LLM なし・記録と知らせだけ）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

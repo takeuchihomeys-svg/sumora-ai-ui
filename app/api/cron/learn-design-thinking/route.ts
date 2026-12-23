@@ -8,8 +8,16 @@ export const maxDuration = 120;
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY ?? "" });
 
 async function handleGET(req: NextRequest) {
+  // 2026-12-23 統括役: Vercel の cron は ?secret= を付けず「Authorization: Bearer <CRON_SECRET>」で呼ぶので、作った 08/22 から毎回 401 で
+  //   一度も動いていなかった（cron_run_logs の 11/22〜12/23 の32回が全部 401・改善の流れの点検の20行目が見つけた）。ヘッダーでも通す。
+  //   自動で書く行は段 P3（事例・ダイジェストに入れない）と札「自動学習」にし、竹内さんの決定より上に出ないようにする。止める LEARN_DESIGN_THINKING=off
+  if ((process.env.LEARN_DESIGN_THINKING ?? "").trim().toLowerCase() === "off") return NextResponse.json({ skipped: "LEARN_DESIGN_THINKING=off" });
   const secret = req.nextUrl.searchParams.get("secret");
-  if (secret !== process.env.CRON_SECRET && secret !== process.env.INTERNAL_API_SECRET) {
+  const bearer = req.headers.get("authorization");
+  const cronSecret = process.env.CRON_SECRET;
+  const okBearer = !!cronSecret && bearer === `Bearer ${cronSecret}`;
+  const okQuery = !!secret && (secret === process.env.CRON_SECRET || secret === process.env.INTERNAL_API_SECRET);
+  if (!okBearer && !okQuery) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
@@ -126,7 +134,8 @@ system_design_thinkingに記録すべき設計知見を抽出してください�
         rationale: insight.rationale,
         context: insight.context,
         applied_to: insight.applied_to,
-        tags: insight.tags,
+        tags: [...new Set([...(Array.isArray(insight.tags) ? insight.tags : []), "自動学習"])].slice(0, 8),
+        priority: 3,
       })
       .select("id, title")
       .single();

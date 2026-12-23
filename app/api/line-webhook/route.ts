@@ -727,12 +727,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     };
 
     // フォロー/ブロック/フォロー解除 → line_status を更新
+    // conversations はアカウントで絞る（2026-12-23 W1: 同じ LINE の人がスモラとイエヤスの両方に会話を持つと、片方のフォロー解除がもう片方まで unfollowed にしていた・#23303・ed7695c5）
     if (event.type === "follow") {
       const uid = event.source?.userId;
       if (uid) {
         const db = getDb();
         await Promise.all([
-          db.from("conversations").update({ line_status: "active" }).eq("line_user_id", uid),
+          db.from("conversations").update({ line_status: "active" }).eq("line_user_id", uid).eq("account", matchedAccount.key),
           db.from("line_contacts").update({ line_status: "active" }).eq("line_user_id", uid).eq("account", matchedAccount.key),
         ]).catch(() => {});
       }
@@ -743,7 +744,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       if (uid) {
         const db = getDb();
         await Promise.all([
-          db.from("conversations").update({ line_status: "unfollowed" }).eq("line_user_id", uid),
+          db.from("conversations").update({ line_status: "unfollowed" }).eq("line_user_id", uid).eq("account", matchedAccount.key),
           db.from("line_contacts").update({ line_status: "unfollowed" }).eq("line_user_id", uid).eq("account", matchedAccount.key),
         ]).catch(() => {});
       }

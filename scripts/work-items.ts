@@ -4,7 +4,7 @@
 //   段: todo → building → built_off → testing → passed → on → done（ほかに blocked・waiting_owner・dropped）
 //   使い方（鍵のある .env で）:
 //     --list [--stage=built_off] [--area=2通] [--owner=作業員M]      段ごとの残りの件数と上位
-//     --add --title=... [--area= --origin= --stage= --owner= --switch= --switch-default= --priority= --quote= --next= --work-log-task= --kb=a,b]
+//     --add --title=... [--area= --origin= --stage= --owner= --switch= --switch-default= --priority= --quote= --next= --work-log-task= --kb=a,b --turn=<見張りの番の id,…>]
 //     --stage=<id> <新しい段> [--note=...] [--actor=作業員M] [--exam=<label> --result=<要約>] [--commit=<hash>] [--owner=<持ち主>]
 //     --done-check                                                  見張り（on なのに READY の印が無い・built_off のまま7日・testing のまま3日・passed のまま3日）
 //     --import=<json> [--dry]                                        scripts/unfinished-inventory.ts --json-out の行を一括で（switch_name か work_log_task が同じ行は更新）
@@ -28,6 +28,16 @@ export function stageMoveNeedsNote(from: string | null, to: Stage): boolean {
   const a = ORDER.indexOf(from as Stage), b = ORDER.indexOf(to);
   if (a < 0 || b < 0) return false;
   return b < a || b > a + 2;
+}
+/** 止める段（dropped・blocked・waiting_owner）にする時に理由の欄（blocker）へ入れる物（純関数）。--blocker が無く今の欄が空なら --note を写す。
+ *  2026-12-23 統括役（改善の流れの点検 abandoned_work_items）: --note は出来事の記録（work_item_events）にしか残らず、点検
+ *  （stall-detectors の droppedWithoutReason・ownerDroppedUnconfirmed）が読む blocker が空のままだった＝決まりどおり道具で閉じるたびに
+ *  「理由の無い dropped」が増えた（#1156 は竹内さんの答え「2つとも閉じる」で閉じたのに、理由が note にしか無く赤になった） */
+export function stopReasonBlocker(to: Stage, note: string, blockerArg: string, curBlocker: string | null | undefined): string | null {
+  if (blockerArg.trim()) return blockerArg;
+  if (to !== "dropped" && to !== "blocked" && to !== "waiting_owner") return null;
+  if ((curBlocker ?? "").trim()) return null;
+  return note.trim() ? note.trim() : null;
 }
 /** 見張り（純関数）: 段と日付から気づく事 */
 export function doneCheckOf(r: { id: number; title: string; stage: string; updated_at: string; commits?: string[] | null; next_step?: string | null }, nowMs = Date.now()): string | null {
@@ -84,7 +94,9 @@ async function cmdAdd() {
   if (row.origin === "owner_request" && !flag("no-pointer")) {
     try {
       const { addPointerForWorkItem } = await import("../app/lib/owner-pointers-server");
-      const pid = await addPointerForWorkItem(sb(), data.id);
+      // 2026-12-23 作業員W1: --turn=23303,24140 で例の番（見張りの番の id）を帳面の check_detail.example_turns に（同じ型を本番で数える元）
+      const turns = list(arg("turn")).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+      const pid = await addPointerForWorkItem(sb(), data.id, "work-items --add", { exampleTurns: turns });
       console.log(pid ? `指摘の帳面に足した P${pid}` : "指摘の帳面には足せなかった");
       if (pid && !flag("no-check")) {
         const { runTsx } = await import("./lib/self-improve-growth");
@@ -101,7 +113,7 @@ async function cmdStage() {
   const to = argv.find((a) => !a.startsWith("--")) ?? "";
   if (!id || !isStage(to)) throw new Error("--stage=<id> <新しい段>（段: " + STAGES.join("/") + "）");
   const db = sb();
-  const { data: cur, error } = await db.from("work_items").select("id,stage,commits,exam_labels,switch_name").eq("id", id).single();
+  const { data: cur, error } = await db.from("work_items").select("id,stage,commits,exam_labels,switch_name,blocker").eq("id", id).single();
   if (error || !cur) throw new Error(error?.message ?? "無い");
   // 2026-11-25 作業員A（統括役の頼み・試験は DeepSeek／本番は Claude）: 本番と割れやすい場面の型の効く問題がある直しは、on の前に Claude の確かめの記録を見る（CLAUDE_CHECK_GATE 既定 warn・on で止める・--force で越える）
   if (to === "on" && cur.switch_name) {
@@ -128,7 +140,8 @@ async function cmdStage() {
   if (arg("result")) patch.exam_result = arg("result");
   if (arg("commit")) patch.commits = [...new Set([...(cur.commits ?? []), arg("commit")])];
   if (arg("next")) patch.next_step = arg("next");
-  if (arg("blocker")) patch.blocker = arg("blocker");
+  const stopBlocker = stopReasonBlocker(to, note, arg("blocker"), cur.blocker as string | null);
+  if (stopBlocker) patch.blocker = stopBlocker;
   if (arg("owner")) patch.owner = arg("owner"); // 2026-12-12 作業員R1（統括役の頼み「台帳の持ち主を替える」・DB を手で書き換えない）
   if (flag("dry")) { console.log(JSON.stringify({ id, from: cur.stage, ...patch, note })); return; }
   const { error: e2 } = await db.from("work_items").update(patch).eq("id", id);

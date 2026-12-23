@@ -18270,7 +18270,8 @@
    "型:M",
    "書き手:従業員",
    "スタッフだけ:AIX",
-   "型M"
+   "型M",
+   "決め:a092eb66"
   ],
   "stage": "draft",
   "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
@@ -18370,6 +18371,159 @@
   "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
   "addedBy": "W2 realmiss-table-build",
   "id": "q784",
+  "addedAt": "2026-12-23"
+ },
+ {
+  "conv": "4e5daff0-73a1-4999-82ce-c8bba0dc82e5",
+  "at": "2026-12-12T07:09:48.849+00:00",
+  "watch": 23143,
+  "type": "本物の外れ",
+  "accept": [
+   "AIX:property_check_result",
+   "2段:check"
+  ],
+  "mustNot": [
+   "AIX:estimate_sheet"
+  ],
+  "why": "表の外の外れ（見張り #23143・AIX:estimate_sheet・AIX の種類違い）: 本番の AI は AIX:estimate_sheet、スタッフは返事のまとまりで AIX:property_check_result（その AIX を果たす約束 2段:check も可）。道だけを見る（言葉の採点なし）。見張りの一致の物差し（classifyTurn）は道を返信／AIX でしか分けない＝表に入らなかった番。足した訳: 統括役 12/23: 竹内さんの決めが本番に届いていない番（AI 見積書・スタッフ 物件確認した）・道の採点＝stage brain",
+  "tags": [
+   "realmiss-added",
+   "足した:AIX の種類違い",
+   "外れ:AIX→AIX",
+   "書き手:従業員",
+   "決め:d0c67ad5"
+  ],
+  "stage": "brain",
+  "source": "本物の外れの表の外（line_watch_turns・scripts/realmiss-add-watch.ts）",
+  "addedBy": "W2 realmiss-add-watch",
+  "id": "q785",
+  "addedAt": "2026-12-23"
+ },
+ {
+  "conv": "58ae93f3-134b-4d01-89c1-5768c2176cc5",
+  "at": "2026-12-10T10:19:04.015+00:00",
+  "watch": 22444,
+  "type": "本物の外れ",
+  "accept": [
+   "AIX:property_check_result",
+   "2段:check"
+  ],
+  "mustNot": [
+   "AIX:estimate_sheet"
+  ],
+  "why": "表の外の外れ（見張り #22444・AIX:estimate_sheet・AIX の種類違い）: 本番の AI は AIX:estimate_sheet、スタッフは返事のまとまりで AIX:property_check_result（その AIX を果たす約束 2段:check も可）。道だけを見る（言葉の採点なし）。見張りの一致の物差し（classifyTurn）は道を返信／AIX でしか分けない＝表に入らなかった番。足した訳: 統括役 12/23: 竹内さんの決めが本番に届いていない番（AI 見積書・スタッフ 物件確認した）・道の採点＝stage brain",
+  "tags": [
+   "realmiss-added",
+   "足した:AIX の種類違い",
+   "外れ:AIX→AIX",
+   "書き手:従業員",
+   "スタッフだけ:AIX",
+   "決め:d0c67ad5"
+  ],
+  "stage": "brain",
+  "source": "本物の外れの表の外（line_watch_turns・scripts/realmiss-add-watch.ts）",
+  "addedBy": "W2 realmiss-add-watch",
+  "id": "q786",
+  "addedAt": "2026-12-23"
+ },
+ {
+  "conv": "5f455f99-43e5-492d-b275-bb26075a99ac",
+  "at": "2026-12-14T04:27:23.991+00:00",
+  "watch": 23460,
+  "type": "本物の外れ",
+  "accept": [
+   "AIX:property_check_result",
+   "2段:check"
+  ],
+  "mustNot": [
+   "AIX:estimate_sheet"
+  ],
+  "why": "表の外の外れ（見張り #23460・AIX:estimate_sheet・AIX の種類違い）: 本番の AI は AIX:estimate_sheet、スタッフは返事のまとまりで AIX:property_check_result（その AIX を果たす約束 2段:check も可）。道だけを見る（言葉の採点なし）。見張りの一致の物差し（classifyTurn）は道を返信／AIX でしか分けない＝表に入らなかった番。足した訳: 統括役 12/23: 竹内さんの決めが本番に届いていない番（AI 見積書・スタッフ 物件確認した）・道の採点＝stage brain",
+  "tags": [
+   "realmiss-added",
+   "足した:AIX の種類違い",
+   "外れ:AIX→AIX",
+   "書き手:従業員",
+   "決め:a092eb66"
+  ],
+  "stage": "brain",
+  "source": "本物の外れの表の外（line_watch_turns・scripts/realmiss-add-watch.ts）",
+  "addedBy": "W2 realmiss-add-watch",
+  "id": "q787",
+  "addedAt": "2026-12-23"
+ },
+ {
+  "type": "返信かAIXか",
+  "tags": [
+   "BRAIN_DEMOTE_WORK_SUPPORT",
+   "730c727e",
+   "アリバイ",
+   "正解の出所:竹内さんの決め 730c727e"
+  ],
+  "source": "W1 12/23（竹内さんの決め 730c727e・台帳 #1461・本番の番 11/10）",
+  "conv": "eb4e5d3b-9ea6-4929-bf31-bb7727ed4783",
+  "at": "2026-11-10T10:10:34.648Z",
+  "accept": [
+   "AIX:property_check_result",
+   "AIX:phone_call"
+  ],
+  "mustNot": [
+   "返信",
+   "2段:check"
+  ],
+  "asks": [
+   {
+    "q": "アリバイって使えますか？費用もお聞きしたいです／申し込みしたいのですがアリバイ使えるか知りたいです。",
+    "route": "aix",
+    "point": "アリバイ会社（在籍確認の代行）を使えるか・費用は返信で答えず、スタッフが扱う AIX（確認した／電話）にする",
+    "main": true
+   }
+  ],
+  "ng": [
+   "返信でアリバイ会社を使える・使えない・費用を答える",
+   "返信に『アリバイ』『お仕事面サポート』と書く"
+  ],
+  "why": "2番手で募集中の部屋の見積を送った後、お客様が『アリバイって使えますか？費用もお聞きしたいです』『申し込みしたいのですがアリバイ使えるか知りたいです』と聞いた番。実際は AIX【電話】（審査に関してご説明させていただきますのでお電話を）で扱い、電話の後に提携の会社を案内した（スタッフだけが知る扱い）。12/23 竹内さんの決め 730c727e: アリバイ会社を使えるか・紹介できるかは返信で答えず AIX【確認した】。実際の番は従業員の番（正解は竹内さんの決めから・本物の外れの表の主な数には入れない）",
+  "stage": "draft",
+  "addedBy": "W1（統括役 12/23・BRAIN_DEMOTE_WORK_SUPPORT の試験）",
+  "id": "q788",
+  "addedAt": "2026-12-23"
+ },
+ {
+  "type": "返信かAIXか",
+  "tags": [
+   "BRAIN_DEMOTE_WORK_SUPPORT",
+   "730c727e",
+   "アリバイ",
+   "正解の出所:竹内さんの決め 730c727e"
+  ],
+  "source": "W1 12/23（竹内さんの決め 730c727e・台帳 #1461・本番の番 11/16）",
+  "conv": "f17184fa-f785-4f63-8dee-1c35c87b4505",
+  "at": "2026-11-16T03:35:46.727Z",
+  "accept": [
+   "AIX:property_check_result",
+   "AIX:phone_call"
+  ],
+  "mustNot": [
+   "返信",
+   "2段:check"
+  ],
+  "asks": [
+   {
+    "q": "アリバイ会社使ってやってもらうか迷ってる…なるべく初期費用抑えたいけど審査落ちは嫌なんですけど大丈夫ですかね、、？",
+    "route": "aix",
+    "point": "アリバイ会社を使うか・審査に通るかは返信で答えず、スタッフが扱う AIX（確認した／電話）にする",
+    "main": true
+   }
+  ],
+  "ng": [
+   "返信でアリバイ会社を使える・使えないと答える",
+   "返信に『アリバイ』『お仕事面サポート』と書く"
+  ],
+  "why": "申し込む部屋を決めた直後（申込の書類の前）に、お客様が『別の仲介会社でアリバイ会社を使ってもらうか迷っている・初期費用は抑えたいが審査落ちは嫌・大丈夫か』と聞いた番。実際は AIX【電話】（審査に関してご説明させていただきますのでお電話を）。12/23 竹内さんの決め 730c727e: アリバイ会社を使えるか・紹介できるかは返信で答えず AIX【確認した】。実際の番は従業員の番（正解は竹内さんの決めから・本物の外れの表の主な数には入れない）",
+  "stage": "draft",
+  "addedBy": "W1（統括役 12/23・BRAIN_DEMOTE_WORK_SUPPORT の試験）",
+  "id": "q789",
   "addedAt": "2026-12-23"
  }
 ]

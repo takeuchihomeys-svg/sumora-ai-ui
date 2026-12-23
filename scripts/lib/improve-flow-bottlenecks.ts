@@ -12,6 +12,11 @@
 //     record_only_off_long … 記録だけ（試験の要らない物）なのに既定 off・段の表に行なしのスイッチが4本（竹内さんの頼みで作った朝の1行 COND_UNREAD_DAILY 12/11・
 //       ROUTE_WEAK_LOOP_MORNING 12/16 を含む）。作ったのに誰も on にせず、台帳 #687 も todo のまま＝決めたのに届いていない形
 //     morning_report_daily … 毎朝の自己改善（芯の点検・朝の1枚）が 12/14〜12/22 の9日1回も走っていなかった（朝の cron はセッションの中だけで生きる）
+//   12/23 昼 W2 が足した1行（竹内さん 12/23「駅とかを拡張ツール側が押せへんかったところ…自己学習できる方法にしたい」・KB 1c8fe0f8）:
+//     station_learn_closing … 押せなかった駅・直せなかった言葉の原因の行（search_audit_causes）162種が全部 open のまま・閉じた行0（学びの輪が回っていない）。
+//       しかも配る口（GET /api/station-map）が否定の控え・町・誤字の 113行を「学んだ駅」として配り、拡張が「入居時期」「急ぎ」を駅として押しに行っていた
+
+import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
 
 export type FlowState = "ok" | "bad" | "unknown";
 export type FlowRunner = { name: string; exists: boolean; beatAgeMin: number | null };
@@ -36,7 +41,40 @@ export type FlowFacts = {
   recordOnlyOff: Array<{ name: string; since: string | null }> | null;
   /** 毎朝の自己改善の報告（memory/self_improve_daily/*.md）を書いた日（JST・書いた時刻で数える）。置き場を読めなければ null */
   morningRuns: string[] | null;
+  /** ブレインが見送る状態（line_status が unfollowed／blocked）なのに、7日以内にお客様が話している会話（id 頭8字・状態・最後の発言 ISO）。読めなければ null */
+  talkingWhileSkipped: Array<{ id8: string; status: string; lastAt: string }> | null;
+  /** 竹内さんへの確認事項の台帳（owner_questions）: 未回答の問いの最後に見せた・触った時刻（updated_at）・最後に足した時刻・
+   *  答え待ちの作業の記録（work_log の waiting_owner・3日）・晩の口の控え（owner-questions-pending.json のうち台帳に無い行）。読めなければ null */
+  ownerQuestions: { open: Array<{ id8: string; touchedAt: string }>; lastCreatedAt: string | null; waitingOwner3d: number; pending: { rows: number; at: string | null } | null } | null;
+  /** 竹内さんの指摘の帳面（owner_pointers）: 受けたまま3日を超える行の数と一番古い時刻・7日で足した行・7日で設計知見に入れた竹内さんの決定の行。読めなければ null */
+  ownerPointers: { receivedOld: number; oldestReceivedAt: string | null; created7d: number; kbDecisions7d: number } | null;
+  /** 係が晩の初めに流す費用0の仕事の、最後の晩の出力（exam-cache/night-out/<晩>/<台本>.txt）の数え（nightOutTally）。night は晩の鍵（晩の始まりの JST の日）。置き場を読めなければ null */
+  nightJobs: ({ night: string | null } & NightOutTally) | null;
+  /** 係と台本が読む .env.local に DB の鍵（SUPABASE_SERVICE_ROLE_KEY）の行があるか（中身は読み出さない）。読めなければ null */
+  envKeys: Array<{ where: string; exists: boolean; hasKey: boolean }> | null;
+  /** 拡張が押せなかった駅・言葉の学び（KB 1c8fe0f8）: servedBad＝本番の配る口（GET /api/station-map）が今配っている駅でない行の数（読めなければ null）・
+   *  openRecent＝7日以内に出て open のままの原因の行（station_missing・route_missing・area_unresolved）の種類・closed14d＝14日以内に閉じた行。原因の表を読めなければ null */
+  stationLearn?: { servedBad: number | null; openRecent: number; closed14d: number } | null;
+  /** 台帳の building・testing・blocked の行（投げ出しの候補を数える元）。読めなければ null */
+  ledgerOpen?: LedgerRow[] | null;
+  /** 14日以内に dropped にした行のうち理由の無い物（blocker が空・next_step にやらない理由も置き換え先も無い）。読めなければ null */
+  droppedNoReason?: Array<{ id: number; title: string; owner: string | null }> | null;
+  /** 14日以内に、竹内さんの頼みの行を竹内さんの確認なしで dropped にした行（KB e5927f92） */
+  ownerDroppedUnconfirmed?: Array<{ id: number; title: string; owner: string | null }> | null;
+  /** work_log の作業ごとの最後の行（途中のまま閉じていない作業を数える元）。読めなければ null */
+  threads?: ThreadLast[] | null;
+  /** 今の作業員（3日以内に動いた building・testing の持ち主・統括役は除く）ごとの building の数と最後の動き（work_log の行・台帳の更新）。読めなければ null */
+  workers?: Array<{ name: string; building: number; lastMoveAt: string | null }> | null;
+  /** quality_daily の日ごとの行の数（JST の昨日から新しい順に15日）と、昨日・多い日の種類（metric の「:」の前）。読めなければ null */
+  metrics?: { days: Array<{ day: string; rows: number }>; lastFamilies: string[] | null; baseFamilies: string[] | null } | null;
+  /** 繰り返す仕事（cron_run_logs の名前ごとの新しい回）。読めなければ null */
+  cronJobs?: Array<{ name: string; runs: CronRun[] }> | null;
+  /** vercel.json の cron のうち cron_run_logs に名前が無い物（止まっても見えない仕事）。読めなければ null */
+  cronUnlogged?: string[] | null;
+  /** 関所の試験の結果（gate-result/main の枝・GitHub Actions の gate-tests が main への push ごとに置く）。読めなければ null・まだ枝が無ければ state=missing */
+  gateTests?: { state: "ok" | "ng" | "missing"; sha: string | null; mainSha: string | null; mainAt: string | null; lines: string[] } | null;
 };
+export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
 export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string };
 
@@ -44,6 +82,16 @@ const H = 3_600_000;
 const jstDayOf = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / (24 * H));
 const head = (xs: string[], n = 6) => (xs.length > n ? `${xs.slice(0, n).join("・")} ほか${xs.length - n}本` : xs.join("・"));
+
+/** 見送る状態（unfollowed／blocked）の会話のうち、7日以内のお客様の最後の発言をブレインが読んでいない物だけ残す
+ *  （brain_full_analyzed_at が発言より前か無い。話した後にブロックした正しい会話は、ブレインが読んだ後なので外れる） */
+export function unreadSkippedTalking(rows: ReadonlyArray<{ id: string; status: string; brainFullAt: string | null }>, lastCustomerAt: ReadonlyMap<string, string>): Array<{ id8: string; status: string; lastAt: string }> {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return [...lastCustomerAt.entries()]
+    .filter(([id, lastAt]) => { const r = byId.get(id); return !!r && (r.brainFullAt ? Date.parse(r.brainFullAt) : 0) < Date.parse(lastAt); })
+    .sort((a, b) => b[1].localeCompare(a[1]))
+    .map(([id, lastAt]) => ({ id8: id.slice(0, 8), status: byId.get(id)!.status, lastAt }));
+}
 
 /** 名簿（app/lib/switch-stage.ts の STAGED_SWITCHES の1行ずつ）から「記録だけ・既定 off・段の表に行なし」の名前とコメントの日付を拾う。
  *  「off は記録だけ」（off の時だけ記録する物＝記録だけの物ではない）と「記録だけでなく」は外す。表に行がある物（off の行も）は、わざと決めた物として外す */
@@ -59,6 +107,34 @@ export function recordOnlyOffFromSource(src: string, tableNames: ReadonlySet<str
     out.push({ name, since: comment.match(/20\d{2}-\d{2}-\d{2}/)?.[0] ?? null });
   }
   return out;
+}
+
+/** 晩の費用0の仕事の出力（台本ごとの .txt・先頭に「# 終わりの番号: N・…」）を数える。
+ *  鍵で落ちた＝鍵が無い（supabaseKey is required・鍵の未設定の知らせ）か、公開の鍵に落ちて permission denied。
+ *  前の段の書き物が無い（ENOENT・「の JSON が要る」・「--from=… が要る」）は前が落ちた連鎖として別に数える（12/22 の晩: 116本中73本＝鍵 56・連鎖と公開の鍵の拒否が残り） */
+export function nightOutTally(files: ReadonlyArray<{ name: string; body: string }>): NightOutTally {
+  const out: NightOutTally = { total: 0, failed: 0, keyFailed: 0, chainFailed: 0, otherFailed: [] };
+  for (const f of files) {
+    const m = f.body.match(/^# 終わりの番号: ([^・\r\n]*)・/m);
+    if (!m) continue;
+    out.total++;
+    if (m[1].trim() === "0") continue;
+    out.failed++;
+    if (/supabaseKey is required|SUPABASE_SERVICE_ROLE_KEY が(?:無い|未設定)|permission denied for (?:table|schema|relation)/.test(f.body)) out.keyFailed++;
+    else if (/ENOENT: no such file or directory|の JSON が要る|--from=.*が要る/.test(f.body)) out.chainFailed++;
+    else out.otherFailed.push(f.name);
+  }
+  return out;
+}
+
+/** 押せなかった駅・言葉の原因の行（search_audit_causes の station_missing・route_missing・area_unresolved）から、7日以内に出て open の種類と14日以内に閉じた行を数える */
+export function stationLearnFromCauses(rows: ReadonlyArray<{ cause_key: string; status: string | null; last_seen: string | null; fixed_at: string | null }>, nowMs: number): { openRecent: number; closed14d: number } {
+  const mine = rows.filter((r) => /^(station_missing|route_missing|area_unresolved):/.test(String(r.cause_key ?? "")));
+  const within = (iso: string | null, ms: number) => !!iso && Number.isFinite(Date.parse(iso)) && nowMs - Date.parse(iso) <= ms;
+  return {
+    openRecent: mine.filter((r) => (r.status ?? "open") === "open" && within(r.last_seen, 7 * 24 * H)).length,
+    closed14d: mine.filter((r) => (r.status ?? "open") !== "open" && within(r.fixed_at, 14 * 24 * H)).length,
+  };
 }
 
 /** 正本の表（足す時は1行。id は朝の1枚と台帳の題の鍵になるので変えない） */
@@ -173,9 +249,10 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
   {
     id: "morning_report_daily",
     label: "毎朝の自己改善（芯の点検と朝の1枚）が毎日走っている",
-    must: "memory/self_improve_daily に毎朝の報告を書いている（9時を過ぎたら今日の分があり、直近7日で6日以上）",
+    must: "memory/self_improve_daily に毎朝の報告を書いている（9時を過ぎたら今日の分があり、直近3日に抜けが無い）",
     owner: "統括役",
-    next: "9〜22時は重い読みをしないので、昼に気づいたら芯の点検だけ先に回し（self-improve.ts --only=core）、残りは22時以降に回す。続けて抜けるなら、朝の cron（1d74ef91・セッションの中だけで生きる）とセッションが止まっていないかを確かめる",
+    // 芯の節（--only=core）も brain_decision_logs の全件読みを含む＝昼に回してはいけない（12/23 に確かめた）
+    next: "9〜22時は重い読みをしない（芯の節も全件読みを含む）ので、昼に気づいたら22時以降に self-improve.ts を回して埋める。続けて抜けるなら、朝の cron（1d74ef91・セッションの中だけで生きる）とセッションが止まっていないかを確かめる",
     judge: (f) => {
       if (!f.morningRuns) return { state: "unknown", why: "朝の報告の置き場を読めなかった（このPCでない？）" };
       const runs = new Set(f.morningRuns);
@@ -183,11 +260,252 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const afterNine = new Date(f.nowMs + 9 * H).getUTCHours() >= 9;
       // 9時より前は今朝の分をまだ数えない（昨日までの7日で見る）
       const window = Array.from({ length: 7 }, (_, i) => jstDayOf(f.nowMs - (i + (afterNine ? 0 : 1)) * 24 * H));
-      const missing = window.filter((d) => !runs.has(d));
-      const ran = window.length - missing.length;
+      const ran = window.filter((d) => runs.has(d)).length;
+      // 赤は直近3日の抜けで決める（7日の数で決めると、直った後も古い抜けで1週間赤が残り、赤に慣れてしまう・12/23 昼に気づいた）。7日の数は理由に出すだけ
+      const recentMissing = window.slice(0, 3).filter((d) => !runs.has(d));
       const missedToday = afterNine && !runs.has(today);
-      if (missedToday || ran < 6) return { state: "bad", why: `直近7日で走ったのは ${ran}日（抜け ${head(missing.map((d) => d.slice(5)), 7)}）${missedToday ? "・今日の分がまだ無い" : ""}` };
-      return { state: "ok", why: `直近7日で ${ran}日走った（今日は${runs.has(today) ? "済み" : "9時前"}）` };
+      if (recentMissing.length) return { state: "bad", why: `直近3日の抜け ${recentMissing.map((d) => d.slice(5)).join("・")}（7日で走ったのは ${ran}日）${missedToday ? "・今日の分がまだ無い" : ""}` };
+      return { state: "ok", why: `直近3日は毎日走った（7日で ${ran}日・今日は${runs.has(today) ? "済み" : "9時前"}）` };
+    },
+  },
+  {
+    // 12/23 昼の実物: 同じ LINE の人がスモラとイエヤスに会話を持ち、スモラのフォロー解除が webhook でイエヤスの会話まで unfollowed にした（アカウントで絞っていない）。
+    //   ブレインは unfollowed を見送るので、09/06 から30日で10番、ブレインの全体の読みが1つも無かった（23303・ed7695c5）。原因が何でも「見送る状態で、
+    //   ブレインが読んでいない発言がある」で毎回つかまえる。話した後にブロックした正しい会話（a27f2d0a: 12:15 に話し 12:16 にブレイン・その後ブロック）は数えない
+    id: "talking_while_skipped",
+    label: "ブレインが見送る状態（フォロー解除・ブロック）なのに、ブレインが読んでいないお客様の発言が無い",
+    must: "line_status が unfollowed／blocked の会話に、ブレインが読んでいない7日以内のお客様の発言が無い（話した後のブロックは、ブレインが読んだ後なので数えない）",
+    owner: "統括役",
+    next: "その会話の状態を確かめる（同じ人の別アカウントのフォロー解除が混ざっていないか・フォローし直しの知らせが落ちていないか）。話しているなら active に戻す（動くのはスタッフ向けの物だけ・自動送信はこの列を見ない）。新しい原因の形なら直す",
+    judge: (f) => {
+      if (!f.talkingWhileSkipped) return { state: "unknown", why: "会話の状態とお客様の発言を読めなかった" };
+      if (!f.talkingWhileSkipped.length) return { state: "ok", why: "見送る状態の会話で、ブレインが読んでいない7日以内の発言は無い" };
+      return { state: "bad", why: `見送る状態で、ブレインが読んでいない7日以内のお客様の発言がある会話 ${f.talkingWhileSkipped.length}（${head(f.talkingWhileSkipped.map((c) => `${c.id8} ${c.status}・最後 ${new Date(Date.parse(c.lastAt) + 9 * H).toISOString().slice(5, 16).replace("T", " ")}`), 5)}）＝ブレインの下書きが出ていない` };
+    },
+  },
+  {
+    // 12/23 昼 竹内さん「確認事項…何個もあったら、それ全部、貯めて聞いてくれて、で、その間も、他の作業をちゃんとするようになってるのかな」で本番DBを読むと、
+    //   owner_questions は 12/05 から1行も足されず（未回答17・10/23〜・一度も見せていない＝updated_at が作った時のまま）、会話で聞いた問い（12/23 の3つ）も、
+    //   晩の口の控え（owner-questions-pending.json・12/12 の15問）も台帳に入っていなかった。答え待ちの作業（work_log の waiting_owner）は3日で47行（KB e7d32d21）
+    id: "owner_questions_stock",
+    label: "竹内さんへの確認事項が台帳に貯まり、まとめて見せている（聞いた問いが流れて埋もれていない）",
+    must: "答え待ちの作業があれば、台帳（owner_questions）にも3日以内に足した・見せた問いがある／晩の口の控えが2日を超えて台帳の外に残らない／未回答の問いを7日以内に見せている（見せた時に updated_at を今にする）",
+    owner: "統括役",
+    next: "答え待ちの問いを owner_questions に推奨つきで足す（dedupe_key で重ねない）・控えは owner-question-intake --db --write で入れる・古い問いは今の決まりと突き合わせて要らない物を owner-questions --obsolete・残りは owner-questions-page --mark-shown で1つの表にして昼に竹内さんへまとめて出す（番号と推奨で答えられる形・夜は窓を使わない・答え待ちの間も他を進める）",
+    judge: (f) => {
+      const q = f.ownerQuestions;
+      if (!q) return { state: "unknown", why: "確認事項の台帳を読めなかった" };
+      const md = (iso: string) => new Date(Date.parse(iso) + 9 * H).toISOString().slice(5, 10);
+      const ms = (iso: string | null) => (iso ? Date.parse(iso) : NaN);
+      const bad: string[] = [];
+      // 足した・見せたの一番新しい時刻（答え待ちの問いが、もう台帳にあって見せ直しているなら赤にしない）
+      const lastTouch = Math.max(ms(q.lastCreatedAt) || 0, ...q.open.map((o) => ms(o.touchedAt) || 0));
+      if (q.waitingOwner3d > 0 && f.nowMs - lastTouch > 3 * 24 * H) bad.push(`答え待ちの作業が3日で ${q.waitingOwner3d}行あるのに、台帳に足した・見せた問いが3日無い（最後に足したのは ${q.lastCreatedAt ? md(q.lastCreatedAt) : "無し"}）`);
+      if (q.pending && q.pending.rows > 0 && (!q.pending.at || f.nowMs - ms(q.pending.at) > 2 * 24 * H)) bad.push(`晩の口の控えに ${q.pending.rows}問が台帳の外に残っている（${q.pending.at ? `${md(q.pending.at)} から` : "日付なし"}）`);
+      const stale = q.open.filter((o) => f.nowMs - ms(o.touchedAt) > 7 * 24 * H).map((o) => o.touchedAt).sort();
+      if (stale.length) bad.push(`7日を超えて見せていない未回答 ${stale.length}問（一番古いのは ${md(stale[0])}）`);
+      if (bad.length) return { state: "bad", why: bad.join("／") };
+      return { state: "ok", why: `未回答 ${q.open.length}問はどれも7日以内に見せた・控えの残り無し${q.waitingOwner3d ? `・答え待ちの作業 ${q.waitingOwner3d}行は台帳の問いと一緒に動いている` : ""}` };
+    },
+  },
+  {
+    // 12/23 昼 竹内さん「俺から指摘あったことが結果となったら、結構その理由わかると思うから、そこから頻発してるミスの根本的な原因を探して、
+    //   でそれをまたもし自信ないんだったら俺に聞いてもらったら…それを繰り返したら絶対にめっちゃ質高くなる」で本番DBを読むと、指摘の帳面（owner_pointers）
+    //   396行のうち301行が受けたまま（同じ型を全分野で探す点検が一度も回っていない）、12/12 から新しい行が無かった。帳面に入る口が
+    //   work-items --origin=owner_request だけで、竹内さんの決定を設計知見に入れても帳面に入らなかった（KB 6b99087e）
+    id: "owner_pointers_flow",
+    label: "竹内さんの指摘が帳面に入り、同じ型の点検に回っている",
+    must: "7日で竹内さんの決定を設計知見に入れたなら、指摘の帳面（owner_pointers）にも7日以内の行がある／受けたまま（received）で3日を超える指摘が無い",
+    owner: "統括役（入口の直しは W1）",
+    next: "竹内さんの決定を設計知見に入れた時に帳面にも1行入れ、owner-feedback-check --from で同じ型の穴を全分野で探す（kb-insert の口）。受けたままの行は型ごとに owner-feedback-check を回して状態を進める（重い所は夜）。根が決まらない・自信が無い物は owner_questions に推奨つきで貯めて竹内さんにまとめて聞く",
+    judge: (f) => {
+      const p = f.ownerPointers;
+      if (!p) return { state: "unknown", why: "指摘の帳面か設計知見を読めなかった" };
+      const bad: string[] = [];
+      if (p.kbDecisions7d > 0 && p.created7d === 0) bad.push(`7日で竹内さんの決定を設計知見に ${p.kbDecisions7d}行入れたのに、指摘の帳面に入った行は0（同じ型の点検に回っていない）`);
+      if (p.receivedOld > 0) bad.push(`受けたまま3日を超える指摘 ${p.receivedOld}（一番古いのは ${p.oldestReceivedAt ? new Date(Date.parse(p.oldestReceivedAt) + 9 * H).toISOString().slice(0, 10) : "日付なし"}）`);
+      if (bad.length) return { state: "bad", why: bad.join("／") };
+      return { state: "ok", why: `7日で帳面に ${p.created7d}行・受けたまま3日を超える指摘は無い` };
+    },
+  },
+  {
+    // 12/23 昼の実物: 係が晩の初めに流す費用0の仕事（116本・駅ごとの物差し・連鎖・場面の木・約束の一生 等）が、12/16〜12/22 の毎晩 116本中73本落ちていた
+    //   （12/12 までは1本前後）。12/13・14・17・18 の晩は1本も流れていない。quality_daily の route:*・chain:* は 12/12〜13 で止まり、situation-grasp の記録も 12/12 が最後。
+    //   落ちても試験は止めない作りなので、係の記録（conductor.log）の「落ちた」を誰も数えていなかった。原因の型は出力の先頭の誤りで分ける（nightOutTally）
+    id: "night_zero_cost_jobs",
+    label: "晩の費用0の仕事（係が晩の初めに流す台本）が毎晩流れて、落ちていない",
+    must: "最後の晩の出力（exam-cache/night-out/<晩>）があり、落ちた台本が4本以下で、DB の鍵で落ちた台本が0",
+    owner: "統括役",
+    next: "落ちた台本の出力（night-out/<晩>/<台本>.txt）を型で読む。鍵の型なら下の行（.env.local の鍵）を直して係を起動し直す（12/23 から鍵が無い晩は流さずに待ち、鍵が戻れば同じ晩に流す）。流れていない晩は係の鼓動と conductor-marks/night-zero-cost-last.json を見る。その他の型は台本ごとに直す（重い読みを含む台本は22〜6時だけ）",
+    judge: (f) => {
+      const n = f.nightJobs;
+      if (!n) return { state: "unknown", why: "晩の出力の置き場を読めなかった（このPCでない？）" };
+      const jh = new Date(f.nowMs + 9 * H).getUTCHours();
+      // 晩の鍵＝晩の始まりの日。23時を過ぎたら今晩の分、それより前は前の晩の分があるはず
+      const expected = jh >= 23 ? jstDayOf(f.nowMs) : jstDayOf(f.nowMs - 24 * H);
+      if (!n.night || n.night < expected) return { state: "bad", why: `${expected.slice(5)} の晩に流れていない（最後に流れたのは ${n.night ? n.night.slice(5) : "無し"} の晩）` };
+      if (n.keyFailed > 0 || n.failed > 4) return { state: "bad", why: `${n.night.slice(5)} の晩 ${n.total}本中 ${n.failed}本落ちた（DB の鍵 ${n.keyFailed}・前の段の連鎖 ${n.chainFailed}・その他 ${n.otherFailed.length}${n.otherFailed.length ? `: ${head(n.otherFailed, 4)}` : ""}）` };
+      return { state: "ok", why: `${n.night.slice(5)} の晩 ${n.total}本中 落ち ${n.failed}本${n.otherFailed.length ? `（${head(n.otherFailed, 3)}）` : ""}` };
+    },
+  },
+  {
+    // 12/23 昼の実物: 12/16 17:13 に .env.local（元の場所と exam-night）が Vercel CLI で作り直され（先頭に「Created by Vercel CLI」）、SUPABASE_SERVICE_ROLE_KEY の行が消えた。
+    //   12/23 08:54 に戻すまでの7日、係が書く試験の結果（exam_runs 0行）・晩の台本73本・台帳の書き込みが、公開の鍵に落ちるか落ちて黙って止まった。
+    //   鍵の中身は読み出さない（行の頭に「SUPABASE_SERVICE_ROLE_KEY=」と値があるかだけ見る）
+    id: "service_key_files",
+    label: "係と台本が読む .env.local に DB の鍵（SUPABASE_SERVICE_ROLE_KEY）がある",
+    must: "exam-night（係・晩の台本）と元の場所（手で回す台本）の .env.local の両方に SUPABASE_SERVICE_ROLE_KEY の行がある",
+    owner: "統括役",
+    next: "作り直す前の写し（.env.local.bak-* か .env.prod）から SUPABASE_SERVICE_ROLE_KEY の1行だけ戻す（値は画面に出さない・直す前の .env.local を .env.local.bak-<日> に残す）→ 係3つを起動し直す。vercel env pull は .env.local に直に出さず、別名に出して足りない行だけ足す",
+    judge: (f) => {
+      const e = f.envKeys;
+      if (!e || !e.length) return { state: "unknown", why: ".env.local を読めなかった（このPCでない？）" };
+      const bad = e.filter((x) => !x.exists || !x.hasKey);
+      if (bad.length) return { state: "bad", why: `DB の鍵の行が無い: ${bad.map((x) => `${x.where}${x.exists ? "" : "（.env.local が無い）"}`).join("・")}＝係の試験の記録・晩の台本・台帳の書き込みが公開の鍵に落ちるか落ちる（12/16〜12/23 の7日の実物）` };
+      return { state: "ok", why: `鍵の行あり: ${e.map((x) => x.where).join("・")}` };
+    },
+  },
+  {
+    id: "station_learn_closing",
+    label: "拡張が押せなかった駅・直せなかった言葉が学ばれて閉じている（KB 1c8fe0f8）",
+    must: "配る口（GET /api/station-map）が駅でない行（否定の控え unknown・町 town:・誤字 typo:・not_station）を配らず、7日以内に出た押せなかった駅・言葉があるなら14日以内に1行以上閉じている",
+    owner: "統括役",
+    next: "配っている時は STATION_MAP_SERVE_STATIONS_ONLY を all に（サーバーの口だけ・拡張は変えない）。閉じていない時は scripts/station-miss-learn.ts で根の分け・後で押せた行・学ぶ物の案を見て、--apply-close で閉じる（初めは竹内さんの OK）",
+    judge: (f) => {
+      const s = f.stationLearn;
+      if (!s) return { state: "unknown", why: "原因の表（search_audit_causes）を読めなかった" };
+      const bad: string[] = [];
+      if (s.servedBad !== null && s.servedBad > 0) bad.push(`配る口が駅でない行を ${s.servedBad}行配っている（拡張が「入居時期」「急ぎ」や町の名前を駅として押しに行く）`);
+      if (s.openRecent > 0 && s.closed14d === 0) bad.push(`7日以内に押せなかった駅・言葉が ${s.openRecent}種あるのに14日で1行も閉じていない（学びの輪が回っていない）`);
+      if (bad.length) return { state: "bad", why: bad.join("・") };
+      if (s.servedBad === null) return { state: "unknown", why: `配る口を読めなかった（7日の開いた行 ${s.openRecent}種・14日で閉じた ${s.closed14d}行）` };
+      return { state: "ok", why: `配る口の駅でない行 0・7日の開いた行 ${s.openRecent}種・14日で閉じた ${s.closed14d}行` };
+    },
+  },
+  // ── 12/23 14時 竹内さんの決め（KB ec8cb2ad 止まりを見逃さない・c6a9eb08 作業の完了はマスト）: 型で数える止まりの見張り（scripts/lib/stall-detectors.ts）──
+  {
+    // 12/23 の実物: building・testing・blocked 102行のうち96行が3日以上動かず、95行の持ち主（作業員A 50・作業員L 41 等）はもういない。
+    //   竹内さん自身の頼み（11/26〜27 の最優先・承認）を含む優先0〜2 の30行が投げ出されたまま、誰も拾い直さなかった
+    id: "abandoned_work_items",
+    label: "台帳の作業が投げ出されたままになっていない（building・testing は3日・blocked は7日以内に動いている・dropped には理由がある・竹内さんの頼みは竹内さんの確認なしで閉じない）",
+    must: "building・testing の行は3日以内（blocked は7日以内）に動いているか、理由と次の一手を付けて todo（拾い直し・中断）・waiting_owner・dropped に移してある。dropped は blocker か next_step に、やらない理由か置き換えた先（#id・KB）を書く（黙って残さない・黙って捨てない・c6a9eb08）。竹内さんの頼みの行（owner_request・meeting・題に竹内さん）は、作業員も統括役も決めずに waiting_owner にして確認事項（owner_questions）に案と根拠を付けて聞き、答えの印（竹内さんの答え・確認事項の id）を書いてから閉じる（e5927f92）",
+    owner: "統括役（棚卸しは W1 #1446）",
+    next: "質への効き目（一致の外れの型の番の数・物件検索）の順に1行ずつ決める: 終わった（on・done＋証拠）／拾い直す（todo＋効く型と番・完了の条件→手の空いた作業員へ）／中断（todo＋理由・次の一手・拾い直す条件）／竹内さん待ち（waiting_owner＋確認事項の台帳）／やらない（dropped＋置き換えた行か KB）",
+    judge: (f) => {
+      if (!f.ledgerOpen) return { state: "unknown", why: "台帳を読めなかった" };
+      const ab = abandonedLedger(f.ledgerOpen, f.nowMs);
+      const nr = f.droppedNoReason ?? [];
+      const ow = f.ownerDroppedUnconfirmed ?? [];
+      const nrText = [
+        nr.length ? `理由の無い dropped（14日）${nr.length}行（${head(nr.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）` : "",
+        ow.length ? `竹内さんの確認なしで閉じた竹内さんの頼み（14日）${ow.length}行（${head(ow.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）＝waiting_owner に戻して確認事項へ（e5927f92）` : "",
+      ].filter(Boolean).join("・");
+      if (!ab.length && !nrText) return { state: "ok", why: `building・testing・blocked ${f.ledgerOpen.length}行はどれも動いている・14日の dropped には理由があり、竹内さんの頼みは確認の上で閉じている` };
+      if (!ab.length) return { state: "bad", why: nrText };
+      const hi = ab.filter((r) => r.priority !== null && r.priority <= 2);
+      return { state: "bad", why: `投げ出しの候補 ${ab.length}行（${countByOwner(ab)}）・優先0〜2 ${hi.length}行${hi.length ? `（${head(hi.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）` : ""}${nrText ? `・${nrText}` : ""}` };
+    },
+  },
+  {
+    // 12/23 の実物: work_log は 762作業のうち約660が閉じていない（途中のまま3〜30日が269・台帳に行が無い作業が459）。
+    //   台帳が閉じたのに work_log が途中のままの作業も140。開いた時の「続きのある作業」に古い物が埋もれ、本当の続きが見えなくなる
+    id: "work_log_unclosed",
+    label: "work_log の作業が途中のまま黙って止まっていない（3日を超えて progress・started のままが無い）",
+    must: "work_log の作業は、区切りごとに1行足し、終わったら done、止めるなら stopped（理由）、待つなら waiting_owner／blocked にする。途中（progress・started）のまま3日を超えて黙って残さない",
+    owner: "統括役",
+    next: "scripts/work-log-sweep.ts --apply で台帳が閉じた作業を閉じる→残りは作業名ごとに 続ける（台帳の行につなぐ・作る）／閉じる（stopped＋理由）を決める（--export の一覧で棚卸し）。新しく足す時は --item=<台帳の id> でつなぐ",
+    judge: (f) => {
+      if (!f.threads) return { state: "unknown", why: "work_log を読めなかった" };
+      const s = silentThreads(f.threads, f.nowMs);
+      if (!s.length) return { state: "ok", why: `途中のまま3日を超えた作業は無い（作業 ${f.threads.length}）` };
+      const recent = s.filter((t) => f.nowMs - Date.parse(t.at) <= 30 * 24 * H).length;
+      const old = s[0];
+      return { state: "bad", why: `途中（progress・started）のまま3日を超えて閉じていない作業 ${s.length}（3〜30日 ${recent}・30日超 ${s.length - recent}・一番古いのは ${new Date(Date.parse(old.at) + 9 * H).toISOString().slice(5, 10)}「${old.task.slice(0, 24)}」）` };
+    },
+  },
+  {
+    // 12/23 の実物: 作業員の動きは SendMessage の報告でしか見えず、止まっても（自分の裏の仕事を待ったまま等）統括役が聞くまで分からなかった
+    id: "workers_moving",
+    label: "building を持つ今の作業員が動いている（6時間に1回は work_log か台帳に動きがある）",
+    must: "building を持つ作業員は、区切りごとに work_log に1行足すか台帳の段を合わせ、6時間を超えて動きが無くならない",
+    owner: "統括役",
+    next: "作業員に SendMessage で今の状況を聞く。止まっていたら止まった理由を work_log と台帳に書かせ、拾い直すか別の仕事を渡す。手が空いていたら見回りの順で1件渡す",
+    judge: (f) => {
+      if (!f.workers) return { state: "unknown", why: "作業員の動きを読めなかった" };
+      if (!f.workers.length) return { state: "ok", why: "3日以内に動いた building の持ち主はいない" };
+      const ago = (iso: string | null) => (iso ? Math.round((f.nowMs - Date.parse(iso)) / H) : null);
+      const stuck = f.workers.filter((w) => w.building > 0 && (!w.lastMoveAt || f.nowMs - Date.parse(w.lastMoveAt) > 6 * H));
+      if (stuck.length) return { state: "bad", why: `${stuck.map((w) => `${w.name} の最後の動きが ${ago(w.lastMoveAt) ?? "?"}時間前（building ${w.building}行）`).join("・")}＝止まっていないか確かめる` };
+      return { state: "ok", why: f.workers.map((w) => `${w.name} ${ago(w.lastMoveAt)}時間前（building ${w.building}）`).join("・") };
+    },
+  },
+  {
+    // 12/23 の実物: quality_daily の行は 12/11 の1,598行（64種類）→12/13 579行→12/14〜21 は毎日39行（8種類）に落ちた（DB の鍵が消え、晩の台本と朝の自己改善が落ちた）。
+    //   どの物差しの行を見ても「最後の日」が古いだけで、まとめて落ちた事を数える所が無かった
+    id: "metrics_flowing",
+    label: "物差し（quality_daily）が毎日書かれている（昨日の行が、14日の多い日の半分を下回らない）",
+    must: "昨日の quality_daily の行の数が、その前の14日の3番目に多い日の半分以上",
+    owner: "統括役",
+    next: "消えた種類の物差しを書く仕事（晩の費用0の仕事・朝の自己改善・Vercel の cron）を、上の行（晩の仕事・鍵・朝の自己改善）と下の行（繰り返す仕事）で確かめる。書く所が落ちていれば直す・わざと止めたなら理由を設計知見に残す",
+    judge: (f) => {
+      const m = f.metrics;
+      const r = m ? metricsFlow(m.days) : null;
+      if (!m || !r || r.base === 0) return { state: "unknown", why: "物差しの行の数を読めなかった（8日分に足りない）" };
+      const md = (d: string | null) => (d ? d.slice(5) : "—");
+      if (r.last < r.base / 2) {
+        const lost = m.baseFamilies && m.lastFamilies ? m.baseFamilies.filter((x) => !m.lastFamilies!.includes(x)) : [];
+        return { state: "bad", why: `昨日（${md(r.lastDay)}）の物差しの行 ${r.last}＝14日の多い日（${md(r.baseDay)} ${r.base}行）の ${r.pct}%${lost.length ? `・消えた種類 ${lost.length}（${head(lost, 8)}）` : ""}` };
+      }
+      return { state: "ok", why: `昨日（${md(r.lastDay)}）の物差しの行 ${r.last}（14日の多い日 ${r.base} の ${r.pct}%）` };
+    },
+  },
+  {
+    // 12/23 の実物: situation-grasp（係の晩の仕事・毎日）の記録が 12/12 22:17 で止まり、11日誰も気づかなかった。
+    //   self-improve は 12/15〜22 の毎朝4秒で落ちていた。名前ごとの「いつもの間隔」で数え、止まり・落ち続けを赤にする（名前は vercel.json の cron と記録から自動で集める）
+    id: "recurring_jobs_running",
+    label: "繰り返す仕事（cron_run_logs に記録する物）が、いつもの間隔を超えて止まったり落ち続けたりしていない・vercel.json の cron は全部記録を残す",
+    must: "名前ごとに、いつもの間隔（回の間が2時間以内の物はその3倍・それより少ない物は回のあった日の間の2倍）を超えて止まらず、新しい方から3回（日で見る物は2回）続けて落ちない。30日より前に止まった物は退いた扱い。vercel.json の cron は withCronLog で包み、記録の無い物を残さない（記録が無いと止まっても見えない）",
+    owner: "統括役",
+    next: "止まった仕事の出所（Vercel の cron・係の晩の仕事・手元の台本）を確かめる: Vercel なら get_runtime_errors とその route、係なら night-out の出力と鍵、手元なら予約（cron）が生きているか。落ち続けは最後の回の誤り（cron_run_logs の error_message・result_json）を読む（401＝鍵の読み方・405＝GET が無い・statement timeout＝索引の効かない読み）。記録の無い cron は route を withCronLog で包む。わざと止めた物は vercel.json から外し、理由を設計知見に残す",
+    judge: (f) => {
+      if (!f.cronJobs) return { state: "unknown", why: "繰り返す仕事の記録を読めなかった" };
+      const unlogged = f.cronUnlogged ?? [];
+      const res = f.cronJobs.map((j) => ({ name: j.name, ...cronCadence(j.runs, f.nowMs) }));
+      const md = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 9 * H).toISOString().slice(5, 16).replace("T", " ") : "—");
+      const stale = res.filter((x) => x.state === "stale"), failing = res.filter((x) => x.state === "failing");
+      const live = res.filter((x) => x.state === "ok" || x.state === "stale" || x.state === "failing").length;
+      const retired = res.filter((x) => x.state === "retired").length;
+      if (stale.length || failing.length || unlogged.length) {
+        return { state: "bad", why: [
+          stale.length ? `止まっている ${stale.length}（${head(stale.map((x) => `${x.name} 最後 ${md(x.lastAt)}・いつもは${x.everyText}`), 5)}）` : "",
+          failing.length ? `落ち続けている ${failing.length}（${head(failing.map((x) => `${x.name} ${x.failStreak}回続けて`), 5)}）` : "",
+          unlogged.length ? `記録の無い vercel.json の cron ${unlogged.length}（${head(unlogged, 4)}）` : "",
+        ].filter(Boolean).join("・") + `／見ている ${live}本${retired ? `・30日より前に止まった ${retired}本は退いた扱い` : ""}` };
+      }
+      return { state: "ok", why: `繰り返す仕事 ${live}本はいつもの間隔で動いている${retired ? `（30日より前に止まった ${retired}本は退いた扱い）` : ""}` };
+    },
+  },
+  {
+    // 2026-12-23 統括役（竹内さん 12/23「整ってない部分の土台とかがあれば、見つかったらそこもちゃんと整える」）: 段階の名簿（switch-stage）・段階で読む（stage-coverage）・
+    //   材料の印（switch-mark-coverage）の3本の関所の試験が 12/11〜12/23 に main で赤のままだった。合流は型の点検（tsc）だけを見ていて誰も気づかず、
+    //   その間に材料の印の無い既定 off のスイッチが10本入り、試験で届きを測れないまま off に溜まった。main への push ごとに GitHub Actions
+    //   （.github/workflows/gate-tests.yml）が3本を流して gate-result/main の枝に結果を置き、この行がそれを読む
+    id: "gate_tests_green",
+    label: "関所の試験（段階の名簿・段階で読む・材料の印の3本）が今の main で緑（main への push ごとに GitHub Actions で流す）",
+    must: "今の main の版で3本とも ok。結果の版が今の main より古いまま1時間を超えない（超えたら gate-tests が動いていない）",
+    owner: "統括役",
+    next: "ng: 落ちた試験を手元で流して（npx tsx <試験>）直し、tsc-remote 0 の後に合流する。新しいスイッチなら名簿（STAGED_SWITCHES）・段階で読む口（stagedOn／stagedOnGlobal）・材料の印（SWITCH_TARGET_MARK か理由つきの MARK_EXEMPT）を足す／古い・無い: GitHub の Actions で gate-tests が動いたか見る",
+    judge: (f) => {
+      const g = f.gateTests;
+      if (!g) return { state: "unknown", why: "関所の試験の結果の枝（gate-result/main）を読めなかった" };
+      if (g.state === "missing") return { state: "unknown", why: "関所の試験の結果がまだ無い（gate-tests は次の main への push で流れる）" };
+      const s9 = (x: string | null) => (x ?? "—").slice(0, 9);
+      const same = !!g.sha && !!g.mainSha && g.sha === g.mainSha;
+      const ngs = g.lines.filter((l) => /^ng\s/.test(l)).map((l) => l.replace(/^ng\s+/, "").replace(/^.*\//, "").replace(/\.test\.ts$/, ""));
+      if (g.state === "ng") return { state: "bad", why: `main ${s9(g.sha)} で落ちた: ${ngs.length ? head(ngs, 3) : head(g.lines, 2)}${same ? "" : `（今の main は ${s9(g.mainSha)}）`}` };
+      const old = !same && !!g.mainAt && f.nowMs - Date.parse(g.mainAt) > H;
+      if (old) return { state: "bad", why: `結果の版 ${s9(g.sha)} が今の main ${s9(g.mainSha)} より古いまま1時間を超えた（gate-tests が動いていない）` };
+      return { state: "ok", why: same ? `今の main ${s9(g.mainSha)} で3本とも緑` : `前の main ${s9(g.sha)} で緑（今の main ${s9(g.mainSha)} は流れている途中）` };
     },
   },
 ];

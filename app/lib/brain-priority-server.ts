@@ -9,6 +9,10 @@ import { priorityKbP1On, type PulledKbRow } from "@/app/lib/brain-priority";
 // 2026-12-01 作業員L（#902・BRAIN_PRIORITY_KB_SITUATION・段階で読む・既定 off）: P1 の決定を「状況」で引く（作業場所 brain-kb-situation の fb8918612 から作り直し）
 import { priorityKbSituationOn, turnSituationOf, matchKbSituations, factTopicsOf, refineKbSituation, type KbSituation, type TurnFacts, type TurnSituation } from "@/app/lib/brain-kb-situation";
 import kbSituationsJson from "@/app/lib/kb-situations.json";
+// 2026-12-23 作業員W1（台帳 #818・R2・BRAIN_KB_SIT_CONTEXT 既定 off）: 一手を決める中身の決め・前のこちらの通の条件・前のこちらの通で確かめた決めを先に
+import { kbSitContextOn, contextQualifiersOf, refineForContext, preferContextMatches } from "@/app/lib/kb-situation-context";
+/** brain-core が pullPriorityKb と同じ取り寄せ（同じ import の行）で受け取る＝brain-core に import の行を足さない */
+export { lastStaffOf } from "@/app/lib/kb-situation-context";
 /** 決定の状況（app/lib/kb-situations.json・scripts/kb-situation.ts --structure）。id → 状況 */
 const KB_SITUATIONS: ReadonlyMap<string, KbSituation> = new Map(((kbSituationsJson as { items?: KbSituation[] }).items ?? []).map((s) => [s.id, s]));
 /** 状況で引く P1 の上限（状況が同じ決定だけ・少なく） */
@@ -78,7 +82,7 @@ export const PULL_P0_MAX = 4;
 export const PULL_P1_K = 5;
 
 /** 純: 行の一覧 → 引く行（P0 は先頭・場面の P1 の決定を上位 k）。テストできるように DB と分けた */
-export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: string, nowIso: string, opts: { p1?: boolean; situation?: TurnSituation | null; sits?: ReadonlyMap<string, KbSituation> } = {}): PulledKbRow[] {
+export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: string, nowIso: string, opts: { p1?: boolean; situation?: TurnSituation | null; sits?: ReadonlyMap<string, KbSituation>; context?: { on: boolean; lastStaff?: string | null } | null } = {}): PulledKbRow[] {
   const cur = rows.filter((r) => r.is_current);
   const p0 = cur.filter(isReplyP0).sort((a, b) => (a.created_at < b.created_at ? -1 : 1)).slice(0, PULL_P0_MAX);
   const brief0 = (r: RagRow): PulledKbRow => ({ id: r.id, title: r.title, insight: String(r.insight ?? "").replace(/\s+/g, " ").trim().slice(0, 160), priority: r.priority ?? null });
@@ -87,7 +91,14 @@ export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: s
     const sits = opts.sits ?? KB_SITUATIONS;
     const cand = cur.filter(isReplyP1Decision).filter((r) => sits.has(r.id)).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
     const byId = new Map(cand.map((r) => [r.id, r]));
-    const hits = matchKbSituations(cand.map((r) => ({ ...refineKbSituation(sits.get(r.id)!, r.title), topics: factTopicsOf(r.title) })), opts.situation, PULL_P1_SIT_K);
+    // 2026-12-23 作業員W1（#818・R2・BRAIN_KB_SIT_CONTEXT=on の時だけ）: (a) 一手を決める中身の決めも引く (b) 前のこちらの通の条件 (c) 前のこちらの通で確かめた決めを先に（kb-situation-context の注）
+    const ctxOn = !!opts.context?.on;
+    const situation: TurnSituation = ctxOn ? { ...opts.situation, qualifiers: [...new Set([...(opts.situation.qualifiers ?? []), ...contextQualifiersOf(opts.context?.lastStaff)])] } : opts.situation;
+    const refined = cand.map((r) => { const s0 = refineKbSituation(sits.get(r.id)!, r.title); return { ...(ctxOn ? refineForContext(s0, r.title) : s0), topics: factTopicsOf(r.title) }; });
+    const refinedById = new Map(refined.map((s) => [s.id, s]));
+    const hits = ctxOn
+      ? preferContextMatches(matchKbSituations(refined, situation, refined.length), (id) => refinedById.get(id)).slice(0, PULL_P1_SIT_K)
+      : matchKbSituations(refined, situation, PULL_P1_SIT_K);
     return [...p0.map(brief0), ...hits.map((m) => ({ ...brief0(byId.get(m.id)!), sit: m.why }))];
   }
   // 2026-10-23 P1 の決定は既定で引かない（brain-priority.priorityKbP1On の注・試験 q047 q106）
@@ -109,7 +120,9 @@ export async function pullPriorityKb(sb: SupabaseClient, scene: string | null, t
     // 2026-12-01（#902）: 状況で引く時だけ番の状況（きっかけ・台帳の事実）を作る。off は今と同じ読み・同じ行
     const situation = facts && priorityKbSituationOn() ? turnSituationOf({ ...facts, text: turnText }) : undefined;
     const rows = await rowsOf(sb, !!situation);
-    return { rows: pickPulledRows(rows, scene, turnText, new Date().toISOString(), { situation }), ms: Date.now() - t0, ...(situation ? { situation } : {}) };
+    // 2026-12-23 作業員W1（#818・R2）: BRAIN_KB_SIT_CONTEXT=on の時だけ前のこちらの通（facts.lastStaff）を当て方に渡す（off は今と同じ）
+    const context = situation && kbSitContextOn() ? { on: true, lastStaff: facts?.lastStaff ?? null } : null;
+    return { rows: pickPulledRows(rows, scene, turnText, new Date().toISOString(), { situation, context }), ms: Date.now() - t0, ...(situation ? { situation } : {}) };
   } catch (e) {
     return { rows: [], ms: Date.now() - t0, err: (e instanceof Error ? e.message : String(e)).slice(0, 120) };
   }

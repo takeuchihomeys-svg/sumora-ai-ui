@@ -102,7 +102,7 @@ export function factsOfProblem(p: Record<string, any>): TurnFacts {
   const lastStaff = [...ctx].reverse().find((m) => m.s === "staff")?.t ?? "";
   const promiseOpen = /確認させて頂きます|交渉させて頂きます|ピックアップさせて頂きます|お送りさせて頂きます(?!。?$)|ご用意させて頂きます|確認出来次第|出次第/.test(lastStaff);
   const status = [...logs].reverse().find((r: any) => r.conversation_status)?.conversation_status ?? null;
-  return { text: String(p.customer ?? ""), hasImage: /\[画像\]/.test(String(p.customer ?? "")), estimateSent, propertiesSent, viewingBooked, promiseOpen, status, firstContact: !ctx.some((m) => m.s === "staff") };
+  return { text: String(p.customer ?? ""), hasImage: /\[画像\]/.test(String(p.customer ?? "")), estimateSent, propertiesSent, viewingBooked, promiseOpen, status, firstContact: !ctx.some((m) => m.s === "staff"), lastStaff: lastStaff || null }; // 2026-12-23 作業員W1（#818・R2）: 前のこちらの通（--context の時だけ当て方に使う）
 }
 
 async function evaluate() {
@@ -127,7 +127,7 @@ async function evaluate() {
     const old = pickPulledRows(rag, scene, f.text, "2026-10-23T00:00:00Z", { p1: true }).filter((r) => r.priority !== 0).map((r) => r.id);
     const t = turnSituationOf(f);
     // 本番と同じ道（pickPulledRows の状況の枝）で引く
-    const neu = pickPulledRows(rag, scene, f.text, "2026-10-23T00:00:00Z", { situation: t, sits: sitMap }).filter((r) => r.priority !== 0).map((r) => ({ id: r.id, why: r.sit ?? "" }));
+    const neu = pickPulledRows(rag, scene, f.text, "2026-10-23T00:00:00Z", { situation: t, sits: sitMap, context: flag("context") ? { on: true, lastStaff: f.lastStaff ?? null } : null }).filter((r) => r.priority !== 0).map((r) => ({ id: r.id, why: r.sit ?? "" }));
     const rel = new Set((labels[id]?.relevant ?? []).map((pre) => rows.find((r) => r.id.startsWith(pre))?.id ?? `?${pre}`));
     for (const x of rel) if (x.startsWith("?")) console.log(`${id}: 正解の id ${x.slice(1)} が写しに無い`);
     const oldTp = old.filter((x) => rel.has(x)).length, neuTp = neu.filter((m) => rel.has(m.id)).length;

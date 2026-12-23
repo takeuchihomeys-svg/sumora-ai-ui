@@ -158,6 +158,13 @@ async function main() {
   //   metrics … 見張りの判定が付いた時（その日の quality_daily を足し直す）。--only の時は毎朝の1枚（md）は書かない
   const only = arg("only", "");
   if (only && !["policy", "candidates", "metrics", "core"].includes(only)) throw new Error(`--only は policy・candidates・metrics・core のどれか: ${only}`);
+  // 2026-12-23 統括役（竹内さんの決め c735abee「仕組みとして日々強化されるように」）: 朝の1枚は Windows の予定（scripts/ops/daily-self-improve.ps1・7:30）と
+  //   セッションの中の予約（7:53）の両方から呼ぶ。同じ日の分が6時間以内に書けていたら2回目は飛ばす（費用と台帳の重なりを避ける）。もう一度書く時は --again
+  if (!only && flag("write") && !flag("again") && !arg("day", "")) {
+    const { data: done } = await sb.from("cron_run_logs").select("started_at, result_json").eq("cron_name", "self-improve").eq("ok", true).gte("started_at", new Date(now - 6 * 3_600_000).toISOString()).order("started_at", { ascending: false }).limit(5);
+    const hit = ((done ?? []) as Array<{ started_at: string; result_json: { day?: string; only?: string | null; file?: string } | null }>).find((r) => r.result_json?.day === day && !r.result_json?.only);
+    if (hit) { console.log(`済み: ${day} の分は ${new Date(Date.parse(hit.started_at) + 9 * 3_600_000).toISOString().slice(11, 16)} JST に書いてある（${hit.result_json?.file ?? `${MEMORY_DIR}/${day}.md`}）。もう一度書く時は --again`); return; }
+  }
   const doPolicy = !only || only === "policy", doMetrics = !only || only === "metrics", doChecks = !only, doCandidates = !only || only === "candidates", doCore = !only || only === "core";
   const lines: string[] = [`# 自己改善の統括 毎朝の1枚（${day} の分・${new Date(now + 9 * 3600e3).toISOString().slice(0, 16).replace("T", " ")} JST に作った・LLM なし）`, ""];
   // 2026-11-30 作業員L（竹内さん 11/30「完全に強化されるようになるまで」・統括役の頼み）: 完成度の1行を一番上に（晩の audit-completeness の completeness.json・36時間の内だけ）
@@ -185,10 +192,22 @@ async function main() {
   }
 
   // 1 方針
+  // 2026-12-23 作業員W1（竹内さんの決め 6b99087e・統括役の頼み）: 方針を作る前に帳面の掃き（14日の竹内さんの決定の設計知見・台帳の owner_request で帳面に無い物を足す・重ねない）。
+  //   12/13〜12/23 は設計知見に入れた決定と SQL で直に足した台帳の行が帳面に入らず、方針に乗らなかった。--write の時だけ書く・LLM なし・軽い読み。止める SELF_IMPROVE_POINTER_SWEEP=off
+  let sweepLine = "";
+  if (doPolicy && (process.env.SELF_IMPROVE_POINTER_SWEEP ?? "").trim().toLowerCase() !== "off") {
+    try {
+      const { sweepPointers } = await import("../app/lib/owner-pointers-server");
+      const { pointerSweepSinceIso } = await import("../app/lib/owner-pointers");
+      const sw = await sweepPointers(sb as never, { sinceIso: pointerSweepSinceIso(now), dry: !flag("write"), actor: "self-improve" });
+      sweepLine = `- 帳面の入口の取りこぼし（14日・12/12 より前は見ない）: 設計知見の決定 ${sw.kbAdd}・台帳 ${sw.wiAdd}・台帳のつなぎ ${sw.wiLink}${flag("write") ? `→ 足した ${sw.added.length}・つないだ ${sw.linked.length}` : "（--write で足す）"}${sw.errors.length ? `・🔴 入らない ${sw.errors.length}` : ""}`;
+    } catch (e) { sweepLine = `- 🔴 帳面の入口の取りこぼし: 読めない（${String(e).slice(0, 100)}）`; }
+  }
   const { data: ptr } = await sb.from("owner_pointers").select("id,kinds,areas,said_at,state,quote,kb_draft,source").neq("state", "closed").limit(2000);
   const pointers = (ptr ?? []) as Array<{ id: number; kinds: string[]; areas: string[]; said_at: string; state: string; quote: string; kb_draft: string | null; source: string | null }>;
   const focus = focusOf(pointers, now);
   if (doPolicy) lines.push("## 1. 方針（竹内さんの指摘から・閉じていない " + pointers.length + "行）",
+    ...(sweepLine ? [sweepLine] : []),
     `- 重点の型: ${focus.kinds.map((x) => `${POINTER_KIND_JA[x.k as PointerKind] ?? x.k}（${x.w}）`).join("・") || "なし"}`,
     `- 重点の分野: ${focus.areas.map((x) => `${x.k}（${x.w}）`).join("・") || "なし"}`,
     `- 新しい指摘（主の日）: ${pointers.filter((p) => p.said_at >= dayStart && p.said_at < dayEnd).map((p) => `P${p.id}「${p.quote.slice(0, 30)}」`).join(" ／ ") || "なし"}`, "");

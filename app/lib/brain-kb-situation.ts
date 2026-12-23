@@ -43,6 +43,8 @@ export const TRIGGERS = {
   decline: "見送り・キャンセル・他で決めた",
   ack_thanks: "お礼・了承・よろしくお願いしますだけ",
   company_question: "会社・仲介手数料・スモラの仕組み・担当の質問",
+  // 2026-12-23 作業員W1（台帳 #1461・竹内さんの決め 730c727e）: 今まで「上のどれでもない」になり、アリバイ会社の決めがどの番にも当たらなかった
+  work_verification: "アリバイ会社（在籍確認の代行）・勤務先の用意を使えるか・頼めるか・紹介できるか",
   other: "上のどれでもない",
 } as const;
 export type Trigger = keyof typeof TRIGGERS;
@@ -83,6 +85,8 @@ export const QUALIFIERS = {
   vacating: "退去予定・居住中の部屋",
   quoted: "お客様が引用（メンション）した",
   results_ready: "約束した確認の結果が手元に揃った後",
+  // 2026-12-23 作業員W1（台帳 #818・R2）: 前のこちらの通で確かめる条件。番の側は TurnFacts.lastStaff から（kb-situation-context.contextQualifiersOf・BRAIN_KB_SIT_CONTEXT の時だけ）
+  no_vacancy_result: "直前のこちらの通で、送った・持ち込みの部屋が募集なし（募集終了・別の間取りだけ募集中）と伝えた後",
 } as const;
 export type Qualifier = keyof typeof QUALIFIERS;
 export const QUALIFIER_KEYS = Object.keys(QUALIFIERS) as Qualifier[];
@@ -143,6 +147,8 @@ export type TurnFacts = {
   status?: string | null;
   /** 初回の番（こちらがまだ1通も返していない） */
   firstContact?: boolean;
+  /** 2026-12-23 作業員W1（#818・R2）: 直前のこちらの通の文（BRAIN_KB_SIT_CONTEXT の時だけ当て方に使う・無ければ前のこちらの通の条件は確かめられない＝その決めは引かない） */
+  lastStaff?: string | null;
 };
 export type TurnSituation = {
   triggers: Trigger[];
@@ -218,6 +224,9 @@ const MORE_ROOMS_RE = /(?:他|ほか)(?:に|にも|の)(?:も)?(?:(?:いい|良�
 const APPLY_INTENT_RE = /申(?:し)?込(?:み)?(?:たい|します|させ|して|いたし|でき)|契約(?:したい|させ|します|いたし)|(?:ここ|こちら|こっち|この(?:物件|お部屋|部屋))(?:に|で)(?:決め|しよう|します|お願い)|決めました|行きたいです|(?:に|へ)行きたい|抑え(?:て|たい)|押さえ(?:て|たい)/;
 const APPLY_PROC_RE = /流れ|手続き|必要書類|書類|審査(?:など|って|の(?:流れ|期間|日数)|は(?:どの|何日|いつ))|詳細|何日|どれくらい(?:かかり|で)|期間|どうすれば|どうしたら|(?:何|なに)が必要/;
 const SCREEN_CONCERN_RE = /審査(?:に)?(?:通|落ち|とお|大丈夫|不安|厳し|難し)|落ちたら|ブラック|滞納|無職|収入|自己破産|保証会社[^。？?\n]{0,10}(?:通|落)|厳しい(?:か|と)/;
+// 2026-12-23 作業員W1（#1461）: アリバイ会社・在籍確認の代行・勤務先の用意の問い（two-stage の WORK_SUPPORT_ASK_RE と同じ語＋「在籍確認の代行」）。
+//   「在籍確認はありますか」だけ（管理会社・保証会社に聞く審査の問い）は入れない
+const WORK_VERIFY_RE = /アリバイ|在籍確認[^\n。？?]{0,4}代行|勤務先[^\n。]{0,12}(?:用意|工作|空欄)|お仕事(?:先|面)[^\n。]{0,8}(?:用意|サポート)/;
 const SCREEN_RESULT_RE = /審査(?:の)?(?:結果|状況|どう|進み|まだ)|結果(?:は|って|が)/;
 const MOVEIN_RE = /入居(?:日|可能日|時期)|いつから(?:住|入居)|最短|いつ(?:頃)?入居/;
 /**
@@ -302,7 +311,8 @@ export function triggersOf(text0: string, f: Pick<TurnFacts, "hasImage" | "estim
     if (CONSIDER_RE.test(p)) out.add("considering");
     if (DECLINE_RE.test(p)) out.add("decline");
     if (COMPANY_RE.test(p) && /[？?]|ですか|ますか/.test(p)) out.add("company_question");
-    if (CONDITIONS_RE.test(p) && !costy && !/^(?:よろしく|お願い)/.test(p) && (/探|送って|ピックアップ|紹介|あれば|ありますか|ございますか|ないですか|条件|希望/.test(p))) out.add("conditions");
+    if (WORK_VERIFY_RE.test(p)) out.add("work_verification");
+    if (CONDITIONS_RE.test(p) && !costy && !WORK_VERIFY_RE.test(p) && !/^(?:よろしく|お願い)/.test(p) && (/探|送って|ピックアップ|紹介|あれば|ありますか|ございますか|ないですか|条件|希望/.test(p))) out.add("conditions");
     else if (MORE_ROOMS_RE.test(p) && /[？?]|か(?:ね)?[。！!]*$|でしょう/.test(p)) out.add("conditions");
   }
   if (!out.size) out.add(isAckOnly(text) ? "ack_thanks" : "other");
@@ -319,6 +329,7 @@ export function knowerOf(t: Trigger, sent: Record<SentFlag, boolean>): Exclude<K
     case "cost_request": return "staff"; // まだ作っていない見積（別の物件の見積を前に送っていても）＝スタッフ。送った見積の確かめは cost_confirm_sent
     case "availability": case "property_fact": case "discount_request": case "screening_result": return "staff";
     case "screening_concern": return "staff"; // この方の見込みは管理会社・保証会社
+    case "work_verification": return "staff"; // 2026-12-23 竹内さんの決め 730c727e: 返信で答えず AIX【確認した】＝スタッフが確かめる
     case "move_in_date": return "staff";
     default: return null;
   }

@@ -11,7 +11,7 @@
 import { stagedOn, STAGE_ALL, STAGE_OFF } from "./switch-stage";
 type Env = Record<string, string | undefined>;
 
-export type OverrideFamily = "answerable_direct" | "signal_date_wish_s3" | "signal" | "signal_decided" | "image_only" | "two_stage_promise" | "closed_ack_wait" | "viewing_day_ack" | "turn_route_guards" | "search_exhausted" | "staff_promise" | "procedure_move_in" | "signal_guarantor" | "customer_will_send_viewing" | "signal_room_photo" | "brought_estimate";
+export type OverrideFamily = "answerable_direct" | "signal_date_wish_s3" | "signal" | "signal_decided" | "image_only" | "two_stage_promise" | "closed_ack_wait" | "viewing_day_ack" | "turn_route_guards" | "search_exhausted" | "staff_promise" | "procedure_move_in" | "signal_guarantor" | "customer_will_send_viewing" | "signal_room_photo" | "brought_estimate" | "work_support";
 
 /** 家族ごとの戻す環境変数（"off" で旧の上書きに戻す） */
 export const DEMOTE_ENV: Record<OverrideFamily, string> = {
@@ -40,6 +40,8 @@ export const DEMOTE_ENV: Record<OverrideFamily, string> = {
   customer_will_send_viewing: "BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING",
   signal_room_photo: "BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO",
   brought_estimate: "BRAIN_DEMOTE_BROUGHT_ESTIMATE",
+  // 2026-12-23 作業員W1（台帳 #1461・竹内さんの決め 730c727e）: アリバイ会社の問いの「お仕事面サポート」の返信（rule:two_stage_promise(work_support)）
+  work_support: "BRAIN_DEMOTE_WORK_SUPPORT",
 };
 
 /** 下げた家族（既定は下げる＝on。家族を足す時はここで既定を決める） */
@@ -78,6 +80,11 @@ const DEFAULT_ON: Record<OverrideFamily, boolean> = {
   //   持ち込みの物件に見積を頼まれた番の2段 rule:two_stage_promise(brought_estimate)（と、その後の two_choice_narrow(estimate) の見積書で決め切り）を当てず、ブレインの答えのまま。
   //   30日・申込前: brought_estimate 20番 スタッフの最初の一手 返信 6・物件確認した 6・見積書送る 0（narrow の最終 見積書は 0/8）。材料は two-stage.broughtEstimateMaterialLine
   brought_estimate: false,
+  // 2026-12-23 作業員W1（台帳 #1461・竹内さんの決め 730c727e 12/23「アリバイ会社のところだけ X（AIX）で対応…確認したにしようか」）:
+  //   お客様がアリバイ会社（在籍確認の代行）・勤務先の用意を聞いた番で、ブレインが選んだ AIX（物件確認した・確認します・保証会社について）を
+  //   2段の規則が「お仕事面は弊社でサポートさせて頂きます」の返信に書き換えていた（10/02 e41b04d0 の向き・12/23 に退役）。下げる時はブレインの AIX のまま。
+  //   どの AIX かはブレインが決める（決めの 730c727e は状況の表 kb-situations の work_verification で届く＝BRAIN_PRIORITY_KB_SITUATION と一緒に使う）。既定 off
+  work_support: false,
 };
 
 /** 2026-11-29 作業員A（#870）: 段階で読む家族（今の答えと同じ: =on→all・=off→off・それ以外→その家族の既定）。名簿は switch-stage の STAGED_SWITCHES */
@@ -89,6 +96,7 @@ export function overrideDemoted(f: OverrideFamily, env: Env = process.env): bool
   if (f === "signal_guarantor") return stagedOn("BRAIN_DEMOTE_SIGNAL_GUARANTOR", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-16 作業員W1
   if (f === "customer_will_send_viewing") return stagedOn("BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-16 作業員W1
   if (f === "brought_estimate") return stagedOn("BRAIN_DEMOTE_BROUGHT_ESTIMATE", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-16 作業員W1
+  if (f === "work_support") return stagedOn("BRAIN_DEMOTE_WORK_SUPPORT", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-23 作業員W1（#1461・竹内さんの決め 730c727e）
   if (f === "signal_room_photo") return stagedOn("BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); // 2026-12-16 作業員W1（KB d4d7b2cf）
   const v = (env[DEMOTE_ENV[f]] ?? "").trim().toLowerCase();
   if (v === "off") return false;
