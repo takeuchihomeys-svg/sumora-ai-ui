@@ -76,16 +76,39 @@ const LATER_CONTACT_RE = /時期が[^\n。]{0,6}先|(?:その時|その際|時�
 /** ブレインの話題・方針が「前の約束の言い直し」と書いている（新しい約束ではない＝外さない） */
 const RESTATE_RE = /約束済み|約束通り|約束どおり|前の約束|約束中/;
 
+/**
+ * 2026-12-23 W2（統括役の頼み・本物の外れ「探す約束を足す」19番・台帳 #1488・竹内さんの決め 1ce03414／a8a116e1 の入口の読みの抜け）:
+ *   本番 DB（line_watch_turns 30日の返信の番 302・下書きが探す約束を書きスタッフは書いていない番 44）で、入口が「頼まれた」「答えるだけでない」と
+ *   読んで外さなかった番のうち、実送信が答えだけだった2つの言い方:
+ *   ① 送った・持ち込みの「他の物件」の状況を聞く問い（#25122「他の物件は募集してなかったですか？」→ 実送信「確認できたお部屋は7件のみ」・
+ *      #26548「他の物件はどのような感じですか？」→ 実送信「コーポ北川・ハイコート福島は即日ご案内可能」）。ASK_PICKUP_RE の「他の…物件」が探す依頼と読んでいた。
+ *      → 状況（募集して・空いて・どう・どのような）を聞く句だけ外して読む。同じ句に「ありますか・ないですか・送って・探して・紹介」がある時は外さない（探す依頼のまま）。
+ *   入れなかった物: 条件を言った番の方面の見立ての問い（#19878「他なら南の方になりますかね？」・この部品の上の注の実例）は FACT_Q_RE に当たらないが、
+ *     本番の番は台帳のピックアップの約束が開いていた（digest pp=true＝openPickupPromise で「頼まれた」側）ので、網を足しても外れは直らない（30日で効く番 0）。
+ *     元は台帳が「探させていただきましたが新着での募集ございませんでした…条件を広げていただけましたら追加で」を約束が開いたままと読む事（統括役へ報告）。
+ *   スイッチ REPLY_NO_UNASKED_PROMISE_GAPS（既定 off）。off は今と1文字も変わらない。答えるだけの番の見分け（answerOnlyTurn・customerAskedKinds）を使う
+ *   書き手の入口（REPLY_NO_UNASKED_PROMISE）とブレインの材料の1行（BRAIN_ANSWER_ONLY_NOTE）の両方で同じ読みになる（入口だけ・出口で本文は消さない）。
+ */
+export const noUnaskedGapsOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean =>
+  stagedOnGlobal("REPLY_NO_UNASKED_PROMISE_GAPS", env);
+/** ①「他の物件は募集してなかったですか」「他の物件はどのような感じですか」＝送った・持ち込みの物件の状況を聞く句 */
+const OTHER_STATUS_Q_RE = /(?:他|ほか)の(?:物件|お部屋|部屋)(?:は|って|も)[^\n。？?]{0,16}?(?:募集(?:して|され|中|に出)|空いて|どう(?:です|でした|なり|な(?:感じ|ん))|どのよう|どんな|いかが|如何)[^\n。？?]{0,16}[?？]?/g;
+/** ①の句でも探す依頼の言い方がある時は外さない */
+const OTHER_ASK_KEEP_RE = /ありますか|あります(?:かね|でしょう)|ないですか|無いですか|ありませんか|あったり|出て(?:い)?ますか|送って|探し|探す|紹介|見たい|欲しい|ほしい|ピックアップ/;
+/** ①の句を外した字（探す依頼の網に当てる用）。gaps が off なら元のまま */
+const withoutOtherStatusQ = (t: string, gaps: boolean): string => (gaps ? t.replace(OTHER_STATUS_Q_RE, (m) => (OTHER_ASK_KEEP_RE.test(m) ? m : "□")) : t);
+
 /** 問いの形の文だけ（行・句点で分ける） */
 function questionParts(t: string): string[] {
   return t.split(/\n|(?<=[。？?])/).map((x) => x.trim()).filter((x) => x && QUESTION_RE.test(x));
 }
 
-/** お客様の発言が頼んだ約束の種類 */
-export function customerAskedKinds(customerText: string | null | undefined): Set<PromiseKind> {
+/** お客様の発言が頼んだ約束の種類（gaps: REPLY_NO_UNASKED_PROMISE_GAPS の読み・既定は段で読む） */
+export function customerAskedKinds(customerText: string | null | undefined, gaps: boolean = noUnaskedGapsOn()): Set<PromiseKind> {
   const t = nfkc(customerText);
   const out = new Set<PromiseKind>();
-  if (ASK_PICKUP_RE.test(t) || AREA_ASK_RE.test(t)) out.add("pickup");
+  const tAsk = withoutOtherStatusQ(t, gaps);
+  if (ASK_PICKUP_RE.test(tAsk) || AREA_ASK_RE.test(tAsk)) out.add("pickup");
   if (ASK_ESTIMATE_RE.test(t) || ASK_DISCOUNT_RE.test(t)) out.add("estimate");
   return out;
 }
@@ -119,13 +142,15 @@ export type AnswerOnlyInput = {
   openPickupKind?: "new_arrival" | "pickup" | null;
   /** 入居の時期が先（ブレインの far_move_in・連絡日の約束は別の決まり fact_move_in_later_110days）＝当てない */
   farMoveIn?: boolean;
+  /** 2026-12-23 W2: REPLY_NO_UNASKED_PROMISE_GAPS の読み（無ければ段で読む・試験と監査は渡す） */
+  gaps?: boolean;
 };
 export type AnswerOnlyVerdict = { answerOnly: boolean; asked: Set<PromiseKind>; why: string };
 
 /** 答えるだけ・聞き返すだけの番か（お客様が問いを書き、条件の言い直し・了承だけでない番） */
 export function answerOnlyTurn(i: AnswerOnlyInput): AnswerOnlyVerdict {
   const t = nfkc(i.customerText).trim();
-  const asked = customerAskedKinds(t);
+  const asked = customerAskedKinds(t, i.gaps ?? noUnaskedGapsOn());
   if (!t) return { answerOnly: false, asked, why: "no_text" };
   if (i.postApply) return { answerOnly: false, asked, why: "post_apply" };
   if (i.ackOnly) return { answerOnly: false, asked, why: "ack_only" };
