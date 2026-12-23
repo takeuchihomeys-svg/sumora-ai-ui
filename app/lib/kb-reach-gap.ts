@@ -18,6 +18,10 @@
 //   P1 の行を場面で引いて渡す入れ物で、本の名前が題・適用の欄に出ても、その決めがコードになった印でない（本は env で既定 off・
 //   本番のブレインの記録 30日 1,409番で本のカードが入った番は0）。道（app/…ts）は1つ目だけでなく全部見る（1つ目が本の道でも後ろの道を拾う）。
 //   12/24 の本番の返信の P1 の決め 1,061行（読むだけ）: 道なし 1→59（コードの印→道なし 58・コードの印→状況の表だけ 20）
+//   2026-12-24 W1（統括役の決め 12/24 05:48・KB 246945a7）: 印が全部「本番で動かない所」の行は道なしに混ぜず（scripts で実装された決めまで
+//   実装なしに見えるため）、コードの印の内訳として別に数える: scripts だけの印（注記の id8 が scripts だけ・scripts／試験のファイルの名前や道だけ・
+//   今は無いファイルの道や名前）と off のスイッチだけ（本番の段が off）。道なしの意味は今のまま（印が1つも無い行）。分ける材料（CodeNames の live*・paths・
+//   offSwitches）が無ければ分けない（今まで通り）。
 //   使う所: scripts/lib/kb-reach-gap-load.ts → scripts/self-improve.ts（KB_REACH_GAP_MORNING 既定 all・=off で止まる・記録だけ）。
 import { stagedOnGlobal } from "./staged-global";
 
@@ -31,7 +35,15 @@ export type ReachRow = {
 };
 export type ReachKind = "code" | "situation" | "none";
 /** コードの印を探す時に使う、コードにある名前（ファイルの basename・スイッチ名・コードの注記が引く設計知見の id8） */
-export type CodeNames = { files: ReadonlySet<string>; switches: ReadonlySet<string>; cited?: ReadonlySet<string> };
+export type CodeNames = {
+  files: ReadonlySet<string>; switches: ReadonlySet<string>; cited?: ReadonlySet<string>;
+  /** 本番で動く所（app・chrome-extension の試験でないファイル）にある basename／注記が引く id8／ファイルの名前（拡張子付き）。無ければ分けない（2026-12-24 W1） */
+  liveFiles?: ReadonlySet<string>; liveCited?: ReadonlySet<string>; liveFileNames?: ReadonlySet<string>;
+  /** 今あるファイルの道（root からの相対・/ 区切り）とファイルの名前（拡張子付き）。無ければ確かめない */
+  paths?: ReadonlySet<string>; fileNames?: ReadonlySet<string>;
+  /** 本番の段が off のスイッチ名（段の表 → env → コードの既定の順で off と読めた物だけ） */
+  offSwitches?: ReadonlySet<string>;
+};
 
 const PATH_RE = /(?:app|scripts|chrome-extension)\/[\w\-/.[\]]+\.(?:tsx?|js|json)|\b[\w-]+\.(?:tsx?|js)\b/;
 const KEBAB_RE = /\b[a-z][a-z0-9]*(?:-[a-z0-9]+)+\b/g;
@@ -57,6 +69,29 @@ export function codeMarksOf(r: ReachRow, names: CodeNames): string[] {
   return codeMarksSplit(r, names).marks;
 }
 
+/** 印1つが本番で動く所を指すか: live／scripts（scripts・試験だけ・今は無いファイル）／off（本番の段が off のスイッチ）。
+ *  材料が無い欄は live（道の頭が scripts/ の物と試験の道だけは、材料が無くても道そのもので scripts） */
+export type MarkPlace = "live" | "scripts" | "off";
+export function markPlaceOf(m: string, names: CodeNames): MarkPlace {
+  if (m.startsWith("kb:")) return names.liveCited && !names.liveCited.has(m.slice(3)) ? "scripts" : "live";
+  if (/\.(?:tsx?|js|json)$/.test(m)) {
+    if (m.includes("/")) {
+      if (names.paths && !names.paths.has(m)) return "scripts";
+      return /^scripts\/|\/__tests__\/|\.test\.tsx?$/.test(m) ? "scripts" : "live";
+    }
+    if (names.fileNames && !names.fileNames.has(m)) return "scripts";
+    return names.liveFileNames && !names.liveFileNames.has(m) ? "scripts" : "live";
+  }
+  if (/^[a-z]/.test(m)) return names.liveFiles && !names.liveFiles.has(m) ? "scripts" : "live";
+  return names.offSwitches?.has(m) ? "off" : "live";
+}
+/** コードの印がある行の弱さ: null＝本番で動く所の印が1つでもある（か印なし）／off＝印が全部 off のスイッチ／scripts＝それ以外の全部が動かない所 */
+export function weakCodeOf(r: ReachRow, names: CodeNames): "scripts" | "off" | null {
+  const ps = codeMarksOf(r, names).map((m) => markPlaceOf(m, names));
+  if (!ps.length || ps.includes("live")) return null;
+  return ps.every((p) => p === "off") ? "off" : "scripts";
+}
+
 /** 決め1行の届く道: code＝コードの印あり／situation＝状況の表だけ／none＝道なし */
 export function reachKindOf(r: ReachRow, sitIds: ReadonlySet<string>, names: CodeNames): ReachKind {
   if (codeMarksOf(r, names).length) return "code";
@@ -67,6 +102,8 @@ export type ReachSummary = {
   n: number; code: number; situation: number; none: number;
   /** コードの印が名前だけ（考え方の本の名前だけ）で、コードに数えなかった行（2026-12-24 W1） */
   nameOnly: number;
+  /** コードの印の内訳: 印が全部 scripts・試験・今は無いファイルの行／印が全部 off のスイッチの行（道なしには入れない・2026-12-24 W1） */
+  scriptsOnly: number; offOnly: number;
   /** 道なしのうち、作られてから recentDays 日の内の数 */
   noneRecent: number; recentDays: number;
   /** 状況の表の行のうち、今の決め（写し）に無い行（退役した決め） */
@@ -88,6 +125,8 @@ export function kbReachSummary(rows: ReadonlyArray<ReachRow>, sitIds: ReadonlySe
     code: kinds.filter((x) => x.k === "code").length,
     situation: kinds.filter((x) => x.k === "situation").length,
     none: none.length,
+    scriptsOnly: kinds.filter((x) => x.k === "code" && weakCodeOf(x.r, names) === "scripts").length,
+    offOnly: kinds.filter((x) => x.k === "code" && weakCodeOf(x.r, names) === "off").length,
     nameOnly: rows.filter((r) => { const x = codeMarksSplit(r, names); return !x.marks.length && x.nameOnly.length > 0; }).length,
     noneRecent: none.filter((r) => r.created_at >= since).length,
     recentDays,
@@ -102,5 +141,5 @@ export function kbReachMorningLine(s: ReachSummary): string {
   const stage = s.sitStage ?? "読めない";
   const sitNote = stage === "off" ? "（BRAIN_PRIORITY_KB_SITUATION=off の間は状況の表も届かない）" : `（状況で引く BRAIN_PRIORITY_KB_SITUATION=${stage}）`;
   const top = s.noneTop.length ? `｜道なしの新しい順: ${s.noneTop.map((t) => `${t.id8}(${t.day}) ${t.title}`).join("・")}` : "";
-  return `- 決めがブレインに届く道（P1 の返信の決め ${s.n}行）: コードの印 ${s.code}・状況の表だけ ${s.situation}${sitNote}・**道なし ${s.none}**（${s.recentDays}日の内 ${s.noneRecent}）${s.nameOnly ? `・考え方の本の名前だけの印は数えない ${s.nameOnly}` : ""}${s.sitStale ? `・表の古い行 ${s.sitStale}` : ""}${top}（足す: scripts/kb-situation.ts --snapshot→--structure）`;
+  return `- 決めがブレインに届く道（P1 の返信の決め ${s.n}行）: コードの印 ${s.code}${s.scriptsOnly || s.offOnly ? `（うち scripts だけの印 ${s.scriptsOnly}・off のスイッチだけ ${s.offOnly}）` : ""}・状況の表だけ ${s.situation}${sitNote}・**道なし ${s.none}**（${s.recentDays}日の内 ${s.noneRecent}）${s.nameOnly ? `・考え方の本の名前だけの印は数えない ${s.nameOnly}` : ""}${s.sitStale ? `・表の古い行 ${s.sitStale}` : ""}${top}（足す: scripts/kb-situation.ts --snapshot→--structure）`;
 }

@@ -1,7 +1,7 @@
 // 2026-12-23 W2（KB_REACH_GAP_MORNING）: 竹内さんの P1 の決めにブレインへ届く道があるかの点検。行は 12/15・12/23 の実物の題と適用の欄の形
 // 実行: npx tsx app/lib/__tests__/kb-reach-gap.test.ts
 import assert from "node:assert/strict";
-import { codeMarksOf, codeMarksSplit, NAME_ONLY_MARK_RE, reachKindOf, kbReachSummary, kbReachMorningLine, kbReachGapMorningOn, type ReachRow, type CodeNames } from "../kb-reach-gap";
+import { codeMarksOf, codeMarksSplit, NAME_ONLY_MARK_RE, markPlaceOf, weakCodeOf, reachKindOf, kbReachSummary, kbReachMorningLine, kbReachGapMorningOn, type ReachRow, type CodeNames } from "../kb-reach-gap";
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 
 const names: CodeNames = { files: new Set(["hold-soft-next", "check-result-aims", "two-stage"]), switches: new Set(["HOLD_SOFT_1015", "TWO_STAGE_BROUGHT_BOTH"]) };
@@ -61,5 +61,31 @@ t("既定 on・=off で止まる", kbReachGapMorningOn({}) === true && kbReachGa
   const sb2 = kbReachSummary([rBook, rBookAnd, rBookSit, ra7a, r216], new Set(["9b8dbfca-1111"]), nb, { nowMs: now, sitStage: "off" });
   t("数: 本の名前だけで数えなかった行（道なし1・状況の表1）", sb2.nameOnly === 2 && sb2.code === 2 && sb2.situation === 1 && sb2.none === 2);
   t("1行に本の名前だけの数が出る・0 なら出さない", kbReachMorningLine(sb2).includes("考え方の本の名前だけの印は数えない 2") && !kbReachMorningLine(s).includes("考え方の本"));
+}
+// 2026-12-24 W1（統括役の決め 12/24 05:48）: 印が全部本番で動かない所の行は、道なしに混ぜずコードの印の内訳（scripts だけ・off のスイッチだけ）に数える
+{
+  const nl: CodeNames = {
+    files: new Set(["hold-soft-next", "kb-eval-set", "audit-foo-bar"]), switches: new Set(["HOLD_SOFT_1015", "OLD_SWITCH_OFF"]), cited: new Set(["aaaa0001", "bbbb0002"]),
+    liveFiles: new Set(["hold-soft-next"]), liveCited: new Set(["aaaa0001"]), liveFileNames: new Set(["hold-soft-next.ts"]),
+    paths: new Set(["app/lib/hold-soft-next.ts", "scripts/audit-foo-bar.ts", "app/lib/__tests__/hold-soft-next.test.ts"]), fileNames: new Set(["hold-soft-next.ts", "audit-foo-bar.ts", "hold-soft-next.test.ts"]),
+    offSwitches: new Set(["OLD_SWITCH_OFF"]),
+  };
+  t("注記の id8: 本番の所にあれば live・scripts だけなら scripts", markPlaceOf("kb:aaaa0001", nl) === "live" && markPlaceOf("kb:bbbb0002", nl) === "scripts");
+  t("道: app の今ある道は live・scripts の道／試験の道／今は無い道は scripts", markPlaceOf("app/lib/hold-soft-next.ts", nl) === "live" && markPlaceOf("scripts/audit-foo-bar.ts", nl) === "scripts" && markPlaceOf("app/lib/__tests__/hold-soft-next.test.ts", nl) === "scripts" && markPlaceOf("app/lib/gone-file.ts", nl) === "scripts");
+  t("ファイルの名前だけ: 本番の所にあれば live・scripts だけ／今は無い名前は scripts", markPlaceOf("hold-soft-next.ts", nl) === "live" && markPlaceOf("audit-foo-bar.ts", nl) === "scripts" && markPlaceOf("gone-file.ts", nl) === "scripts");
+  t("kebab の basename: 本番の所にあれば live・scripts だけなら scripts", markPlaceOf("hold-soft-next", nl) === "live" && markPlaceOf("kb-eval-set", nl) === "scripts");
+  t("スイッチ: 本番の段が off なら off・それ以外（読めないも）は live", markPlaceOf("OLD_SWITCH_OFF", nl) === "off" && markPlaceOf("HOLD_SOFT_1015", nl) === "live");
+  t("材料の欄が無ければ分けない（今まで通り live）", markPlaceOf("kb:bbbb0002", names) === "live" && markPlaceOf("scripts/audit-foo-bar.ts", names) === "scripts" && markPlaceOf("app/lib/gone-file.ts", names) === "live" && markPlaceOf("OLD_SWITCH_OFF", names) === "live");
+  const rLive = row("aaaa0001-0000", "【決定】本番の所に注記", "scripts/audit-foo-bar.ts・kb-eval-set", "2026-12-20T00:00:00Z");
+  const rScr = row("bbbb0002-0000", "【決定】scripts だけ", "scripts/audit-foo-bar.ts・kb-eval-set・app/lib/gone-file.ts", "2026-12-20T00:00:00Z");
+  const rOff = row("cccc0003-0000", "【決定】off のスイッチだけ", "戻す OLD_SWITCH_OFF=off", "2026-12-20T00:00:00Z");
+  const rMix = row("dddd0004-0000", "【決定】scripts と off", "kb-eval-set・OLD_SWITCH_OFF", "2026-12-20T00:00:00Z");
+  const rNone = row("eeee0005-0000", "【決定】印なし", "ブレイン・返信", "2026-12-20T00:00:00Z");
+  t("行の弱さ: 本番の印が1つでもあれば null・scripts だけ・off だけ・混ざれば scripts・印なしは null", weakCodeOf(rLive, nl) === null && weakCodeOf(rScr, nl) === "scripts" && weakCodeOf(rOff, nl) === "off" && weakCodeOf(rMix, nl) === "scripts" && weakCodeOf(rNone, nl) === null);
+  t("scripts だけ・off だけの行も届く道はコードのまま（道なしに混ぜない）", [rScr, rOff, rMix].every((r) => reachKindOf(r, new Set(), nl) === "code"));
+  const s3 = kbReachSummary([rLive, rScr, rOff, rMix, rNone], new Set(), nl, { nowMs: now, sitStage: "off" });
+  t("数: コードの印 4（うち scripts だけ 2・off だけ 1）・道なし 1", s3.code === 4 && s3.scriptsOnly === 2 && s3.offOnly === 1 && s3.none === 1);
+  const l3 = kbReachMorningLine(s3);
+  t("1行に別の数で出る・材料が無い時（0・0）は出さない", l3.includes("コードの印 4（うち scripts だけの印 2・off のスイッチだけ 1）") && l3.includes("道なし 1") && !kbReachMorningLine(s).includes("scripts だけの印"));
 }
 console.log(`ok ${n}`);

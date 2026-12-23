@@ -18,19 +18,43 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/** コードにある名前（ファイルの basename・スイッチ名・注記が引く設計知見の id8＝16進8字） */
+/** コードにある名前（ファイルの basename・スイッチ名・注記が引く設計知見の id8＝16進8字）。
+ *  2026-12-24 W1: 本番で動く所（app・chrome-extension の試験でないファイル）の名前・id8 と、今あるファイルの道も返す（kb-reach-gap の scripts だけの印） */
 export async function loadCodeNames(root: string = process.cwd()): Promise<CodeNames> {
   const files = new Set<string>(), switches = new Set<string>(), cited = new Set<string>();
+  const liveFiles = new Set<string>(), liveCited = new Set<string>(), liveFileNames = new Set<string>(), paths = new Set<string>(), fileNames = new Set<string>();
+  const rootN = root.replace(/\\/g, "/").replace(/\/$/, "");
   for (const f of ["app", "scripts", "chrome-extension"].flatMap((d) => walk(join(root, d)))) {
-    const base = f.replace(/\\/g, "/").split("/").pop()!.replace(/\.(tsx?|js)$/, "").replace(/\.test$/, "");
-    if (base.includes("-")) files.add(base);
+    const fn = f.replace(/\\/g, "/");
+    const rel = fn.startsWith(`${rootN}/`) ? fn.slice(rootN.length + 1) : fn;
+    const name = fn.split("/").pop()!;
+    const base = name.replace(/\.(tsx?|js)$/, "").replace(/\.test$/, "");
+    const live = !rel.startsWith("scripts/") && !/__tests__/.test(rel) && !/\.test\.tsx?$/.test(name);
+    paths.add(rel); fileNames.add(name);
+    if (live) liveFileNames.add(name);
+    if (base.includes("-")) { files.add(base); if (live) liveFiles.add(base); }
     if (/__tests__/.test(f)) continue;
     let src = ""; try { src = readFileSync(f, "utf8"); } catch { continue; }
-    for (const m of src.matchAll(/\b[0-9a-f]{8}\b/g)) cited.add(m[0]);
+    for (const m of src.matchAll(/\b[0-9a-f]{8}\b/g)) { cited.add(m[0]); if (live) liveCited.add(m[0]); }
     for (const m of src.matchAll(/process\.env\.([A-Z][A-Z0-9_]+)|process\.env\[["']([A-Z][A-Z0-9_]+)["']\]|stagedOn(?:Global)?\(\s*["']([A-Z][A-Z0-9_]+)["']/g)) switches.add(m[1] ?? m[2] ?? m[3]);
   }
   try { const { STAGED_SWITCHES } = await import("../../app/lib/switch-stage"); for (const r of STAGED_SWITCHES) switches.add(r.name); } catch { /* 名簿が読めなければ読み手だけ */ }
-  return { files, switches, cited };
+  return { files, switches, cited, liveFiles, liveCited, liveFileNames, paths, fileNames };
+}
+
+/** 本番の段が off のスイッチ（2026-12-24 W1・読むだけ）: brain-link-map.prodStageOf と同じ順（段の表 → env の記録 brain_switch_versions → 名簿の既定）。
+ *  名簿の外で env の記録も無い名前は決められない＝off に数えない（weakCodeOf が live の側に寄せる） */
+export async function loadOffSwitches(sb: SupabaseClient, names: ReadonlySet<string>): Promise<Set<string>> {
+  const { STAGED_SWITCHES } = await import("../../app/lib/switch-stage");
+  const { SWITCH_PREFIXES } = await import("../../app/lib/switch-fingerprint");
+  const { parseSwitchText } = await import("../../app/lib/linkage-watch-server");
+  const { prodStageOf } = await import("./brain-link-map");
+  const { data: ro, error } = await sb.from("rollout_overrides").select("switch_name, stage").limit(1000);
+  if (error) return new Set();
+  const { data: bsv } = await sb.from("brain_switch_versions").select("switches, last_seen_at").order("last_seen_at", { ascending: false }).limit(1);
+  const env = bsv?.[0] ? new Map(Object.entries(parseSwitchText((bsv[0] as { switches: string }).switches))) : null;
+  const src = { table: new Map(((ro ?? []) as Array<{ switch_name: string; stage: string }>).map((r) => [r.switch_name, String(r.stage)])), env, recordedPrefixes: SWITCH_PREFIXES, staged: new Map(STAGED_SWITCHES.map((r) => [r.name, r.defaultStage])), defaults: new Map<string, string>() };
+  return new Set([...names].filter((n) => prodStageOf(n, src as never).kind === "off"));
 }
 
 /** 状況の表の id（app/lib/kb-situations.json） */
@@ -67,7 +91,8 @@ export async function loadSituationStage(sb: SupabaseClient): Promise<string | n
 
 export async function runKbReachGap(sb: SupabaseClient, o: { root?: string; nowMs?: number } = {}): Promise<{ summary: ReachSummary; line: string }> {
   const root = o.root ?? process.cwd();
-  const [rows, names, sitStage] = await Promise.all([loadReplyP1Decisions(sb), loadCodeNames(root), loadSituationStage(sb)]);
+  const [rows, names0, sitStage] = await Promise.all([loadReplyP1Decisions(sb), loadCodeNames(root), loadSituationStage(sb)]);
+  const names: CodeNames = { ...names0, offSwitches: await loadOffSwitches(sb, names0.switches).catch(() => new Set<string>()) };
   const summary = kbReachSummary(rows, loadSituationIds(root), names, { nowMs: o.nowMs ?? Date.now(), sitStage });
   return { summary, line: kbReachMorningLine(summary) };
 }
