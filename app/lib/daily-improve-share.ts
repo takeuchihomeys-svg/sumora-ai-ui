@@ -13,12 +13,14 @@
 //     ⑥ 仕組みの詰まり: 点検の赤で台帳に入った数・直して閉じた数（KB 9e0ef8e5・ec8cb2ad）
 //   止める DAILY_IMPROVE_SHARE=off。同じ JST の日に2回は送らない（hanbancyo_settings の improve_share_last_day）。
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { stagedOnGlobal } from "./staged-global";
 
 const H = 3_600_000, D = 24 * H;
 export const IMPROVE_SHARE_KEY = "improve_share_last_day";
 const FLOW_PREFIX = "改善の流れの詰まり: ";
 
-export const dailyImproveShareOn = (env: Record<string, string | undefined> = process.env) => (env.DAILY_IMPROVE_SHARE ?? "").trim().toLowerCase() !== "off";
+// 2026-12-23 統括役: 段階で読む（stage-coverage の決まり・既定 all・rollout_overrides に off を書けば止まる・env の off でも止まる）
+export const dailyImproveShareOn = (env: Record<string, string | undefined> = process.env) => stagedOnGlobal("DAILY_IMPROVE_SHARE", env, { kind: "all" });
 
 export type ImproveShareFacts = {
   day: string; // JST の今日（YYYY-MM-DD）

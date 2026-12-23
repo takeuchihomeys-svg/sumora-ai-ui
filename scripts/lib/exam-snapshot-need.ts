@@ -120,6 +120,8 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   CURRENT_PROPERTY_NAME_REPAIR: "current_property_name_repair", // 2026-12-02 作業員A（C の見積書の取り違え B 型）
   AIX_DICTIONARY_FULL: "aix_dictionary", // 2026-12-04 作業員A（#688 の続き・辞書の1行が出た番・AIX_DICTIONARY_LINE と同じ印）
   AIX_BOUNDARY_PREVAIX: "aix_boundary", // 2026-12-02 作業員A（境目の1行が出た番・AIX_BOUNDARY_LINE と同じ印）
+  PREVAIX_BOUNDARY_V2: "aix_boundary", // 2026-12-23 統括役（switch-mark-coverage が main で赤のままだった直し）: W1 12/13 の境目の1行の V2 の3行＝AIX_BOUNDARY_LINE の中で効く・同じ印
+  PREVAIX_ESTIMATE_NARROW: "aix_boundary", // 2026-12-23 統括役（同上）: W1 12/13 の境目の1行の見積の語の読みの前の剥がし＝AIX_BOUNDARY_LINE の中で効く・同じ印
   BRANCH_SPLIT_PREVAIX: "branch_split", // 2026-12-02 作業員A（分かれ道の分けの1行が出た番・BRANCH_SPLIT_LINE と同じ印）
   AIX_LINK_TO_INTAKE: "aix_link_intake", // 2026-12-02 作業員A（AIX の連携の地図の⑤-1）
   BRAIN_FRESH_VOLATILE_LAST: "fresh_volatile_last", // 2026-12-02 作業員A（今回の層の材料を分けた番）

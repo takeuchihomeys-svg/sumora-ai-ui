@@ -21,6 +21,7 @@ assert.deepEqual(stagedOnNamesInCode('return stagedOnGlobal("SG_ON", env); stage
 assert.deepEqual(stagedOnNamesInCode('const name = "H_ON"; remStaged("R_ON", env)'), [], "__switchStagedOn の無いファイルの name = は数えない");
 assert.deepEqual(stagedOnNamesInCode('const SW = { a: { name: "T_ON", mark: "t" } }; const on = (p) => stagedOn(SW[p].name, env);'), ["T_ON"], "名前の表を通して段階で読む形（D の relation-wire・12/01）");
 assert.deepEqual(stagedOnNamesInCode('const g = globalThis.__switchStagedOn; return g ? g("G_ON", env, { kind: "off" }) : false'), ["G_ON"], "g(\"X\") の形も数える（A の listing-equipment・11/30）");
+assert.deepEqual(stagedOnNamesInCode('export const PK_SWITCH = "PK_ON"; export const on = (env) => stagedOnGlobal(PK_SWITCH, env); const f = (name) => stagedOn(name, env)'), ["PK_ON"], "同じファイルの定数に置いた名前も数える・引数の変数は数えない（W1 の AIX_PICKER_MOVE_1219・12/23）");
 assert.deepEqual(stagedNameCheck(["A_ON", "B_ON"], new Set(["A_ON", "C_ON"]), new Set(["C_ON", "D_ON"])), { listedOnly: ["B_ON"], unlisted: ["C_ON"], staleAllow: ["C_ON"] });
 {
   const { STAGED_SWITCHES } = require("../../../app/lib/switch-stage") as typeof import("../../../app/lib/switch-stage");
@@ -33,4 +34,4 @@ assert.deepEqual(stagedNameCheck(["A_ON", "B_ON"], new Set(["A_ON", "C_ON"]), ne
   assert.deepEqual(k.unlisted, [], `stagedOn で読んでいるのに名簿（STAGED_SWITCHES）に無い: ${k.unlisted.join(",")}（rollout-watch が見張らない）`);
   assert.deepEqual(k.staleAllow, [], `段階で読むようになったのに許しの一覧に残っている: ${k.staleAllow.join(",")}（stage-coverage-allowlist.json から外す）`);
 }
-console.log("stage-coverage ok 12");
+console.log("stage-coverage ok 13");

@@ -29,6 +29,7 @@ const green: FlowFacts = {
   metrics: { days: Array.from({ length: 15 }, (_, i) => ({ day: `2026-12-${String(22 - i).padStart(2, "0")}`, rows: 1500 - i })), lastFamilies: ["core", "watch"], baseFamilies: ["core", "watch"] },
   cronJobs: [{ name: "brain-sweep", runs: Array.from({ length: 60 }, (_, i) => ({ at: new Date(NOW - 60_000 - i * 5 * 60_000).toISOString(), ok: true })) }],
   cronUnlogged: [],
+  gateTests: { state: "ok", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ok app/lib/__tests__/switch-stage.test.ts", "ok scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -242,5 +243,21 @@ t("実物⑱: 竹内さんの頼みを確認なしで閉じた行（#1446 の17�
   const r = st({ ...green, ownerDroppedUnconfirmed: [{ id: 19, title: "試験の効率・質・費用（11/05 竹内さん）", owner: "作業員W1" }] }, "abandoned_work_items");
   assert.equal(r.state, "bad"); assert.ok(r.why.includes("竹内さんの確認なしで閉じた竹内さんの頼み（14日）1行") && r.why.includes("e5927f92"));
   assert.equal(st({ ...green, ownerDroppedUnconfirmed: [] }, "abandoned_work_items").state, "ok");
+});
+// ⑲ 関所の試験（12/23 統括役・12/11〜12/23 に main で3本が赤のままだった実物: switch-stage の KB_REACH_GAP_MORNING・stage-coverage の AIX_PICKER_MOVE_1219・switch-mark-coverage の10本）
+t("⑲ 関所の試験: 今の main で緑・前の main で緑（流れている途中）は緑", () => {
+  assert.equal(st(green, "gate_tests_green").state, "ok");
+  const r = st({ ...green, gateTests: { ...green.gateTests!, sha: "b".repeat(40), mainAt: new Date(NOW - 10 * 60_000).toISOString() } }, "gate_tests_green");
+  assert.equal(r.state, "ok"); assert.ok(r.why.includes("流れている途中"));
+});
+t("⑲ 関所の試験: ng は落ちた試験の名前つきで赤（実物 12/23 の3本）", () => {
+  const r = st({ ...green, gateTests: { state: "ng", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ng app/lib/__tests__/switch-stage.test.ts", "  NG  名簿: 移した2本（既定 all）＋足した物は全部既定 off", "ng scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] } }, "gate_tests_green");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("switch-stage") && r.why.includes("stage-coverage") && !r.why.includes("switch-mark-coverage"), r.why);
+});
+t("⑲ 関所の試験: 結果が今の main より古いまま1時間を超えたら赤・枝がまだ無い／読めないは不明", () => {
+  const r = st({ ...green, gateTests: { ...green.gateTests!, sha: "b".repeat(40), mainAt: new Date(NOW - 2 * 3_600_000).toISOString() } }, "gate_tests_green");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("動いていない"));
+  assert.equal(st({ ...green, gateTests: { state: "missing", sha: null, mainSha: "a".repeat(40), mainAt: null, lines: [] } }, "gate_tests_green").state, "unknown");
+  assert.equal(st({ ...green, gateTests: null }, "gate_tests_green").state, "unknown");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);

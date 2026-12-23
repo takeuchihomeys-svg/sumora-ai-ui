@@ -13,6 +13,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, statSync, readFileSync, writeFileSync, openSync, readSync, closeSync } from "node:fs";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
 import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, type FlowFacts, type FlowResult, type FlowRunner } from "./lib/improve-flow-bottlenecks";
@@ -292,6 +293,24 @@ export function cronUnloggedFacts(names: string[], vercelJson = join(process.cwd
   } catch { return null; }
 }
 
+// 2026-12-23 統括役（竹内さん 12/23「整ってない部分の土台…見つかったら整える」）: 関所の試験（段階の名簿・段階で読む・材料の印の3本）の結果
+//   main への push ごとに GitHub Actions（.github/workflows/gate-tests.yml）が流し、gate-result/main の枝に result.txt（1行目 ok／ng）と sha.txt を置く。
+//   12/11〜12/23 は main でこの3本が赤のままでも、合流は型の点検（tsc）だけを見ていて誰も気づかなかった。git だけで読む（DB を使わない）
+export function gateTestsFacts(cwd = process.cwd()): FlowFacts["gateTests"] {
+  const git = (args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 }).trim();
+  try {
+    try { git(["fetch", "-q", "origin", "main", "gate-result/main"]); } catch { try { git(["fetch", "-q", "origin", "main"]); } catch { /* 取れなくても手元の写しで見る */ } }
+    const mainSha = git(["rev-parse", "origin/main"]);
+    const mainAt = git(["log", "-1", "--format=%cI", "origin/main"]);
+    let text = "";
+    try { text = git(["show", "origin/gate-result/main:result.txt"]); } catch { return { state: "missing", sha: null, mainSha, mainAt, lines: [] }; }
+    let sha: string | null = null;
+    try { sha = git(["show", "origin/gate-result/main:sha.txt"]) || null; } catch { sha = null; }
+    const lines = text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    return { state: lines[0] === "ok" ? "ok" : "ng", sha, mainSha, mainAt, lines: lines.slice(1, 40) };
+  } catch { return null; }
+}
+
 export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): Promise<FlowFacts> {
   const local = localExamFacts(nowMs);
   const [watchQ, overQ, yumaQ, backlogQ, brainQ, dbLabelsQ] = await Promise.all([
@@ -353,6 +372,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     metrics,
     cronJobs,
     cronUnlogged,
+    gateTests: gateTestsFacts(),
   };
 }
 

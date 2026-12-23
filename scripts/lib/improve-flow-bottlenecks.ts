@@ -65,6 +65,8 @@ export type FlowFacts = {
   cronJobs?: Array<{ name: string; runs: CronRun[] }> | null;
   /** vercel.json の cron のうち cron_run_logs に名前が無い物（止まっても見えない仕事）。読めなければ null */
   cronUnlogged?: string[] | null;
+  /** 関所の試験の結果（gate-result/main の枝・GitHub Actions の gate-tests が main への push ごとに置く）。読めなければ null・まだ枝が無ければ state=missing */
+  gateTests?: { state: "ok" | "ng" | "missing"; sha: string | null; mainSha: string | null; mainAt: string | null; lines: string[] } | null;
 };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
@@ -448,6 +450,29 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
         ].filter(Boolean).join("・") + `／見ている ${live}本${retired ? `・30日より前に止まった ${retired}本は退いた扱い` : ""}` };
       }
       return { state: "ok", why: `繰り返す仕事 ${live}本はいつもの間隔で動いている${retired ? `（30日より前に止まった ${retired}本は退いた扱い）` : ""}` };
+    },
+  },
+  {
+    // 2026-12-23 統括役（竹内さん 12/23「整ってない部分の土台とかがあれば、見つかったらそこもちゃんと整える」）: 段階の名簿（switch-stage）・段階で読む（stage-coverage）・
+    //   材料の印（switch-mark-coverage）の3本の関所の試験が 12/11〜12/23 に main で赤のままだった。合流は型の点検（tsc）だけを見ていて誰も気づかず、
+    //   その間に材料の印の無い既定 off のスイッチが10本入り、試験で届きを測れないまま off に溜まった。main への push ごとに GitHub Actions
+    //   （.github/workflows/gate-tests.yml）が3本を流して gate-result/main の枝に結果を置き、この行がそれを読む
+    id: "gate_tests_green",
+    label: "関所の試験（段階の名簿・段階で読む・材料の印の3本）が今の main で緑（main への push ごとに GitHub Actions で流す）",
+    must: "今の main の版で3本とも ok。結果の版が今の main より古いまま1時間を超えない（超えたら gate-tests が動いていない）",
+    owner: "統括役",
+    next: "ng: 落ちた試験を手元で流して（npx tsx <試験>）直し、tsc-remote 0 の後に合流する。新しいスイッチなら名簿（STAGED_SWITCHES）・段階で読む口（stagedOn／stagedOnGlobal）・材料の印（SWITCH_TARGET_MARK か理由つきの MARK_EXEMPT）を足す／古い・無い: GitHub の Actions で gate-tests が動いたか見る",
+    judge: (f) => {
+      const g = f.gateTests;
+      if (!g) return { state: "unknown", why: "関所の試験の結果の枝（gate-result/main）を読めなかった" };
+      if (g.state === "missing") return { state: "unknown", why: "関所の試験の結果がまだ無い（gate-tests は次の main への push で流れる）" };
+      const s9 = (x: string | null) => (x ?? "—").slice(0, 9);
+      const same = !!g.sha && !!g.mainSha && g.sha === g.mainSha;
+      const ngs = g.lines.filter((l) => /^ng\s/.test(l)).map((l) => l.replace(/^ng\s+/, "").replace(/^.*\//, "").replace(/\.test\.ts$/, ""));
+      if (g.state === "ng") return { state: "bad", why: `main ${s9(g.sha)} で落ちた: ${ngs.length ? head(ngs, 3) : head(g.lines, 2)}${same ? "" : `（今の main は ${s9(g.mainSha)}）`}` };
+      const old = !same && !!g.mainAt && f.nowMs - Date.parse(g.mainAt) > H;
+      if (old) return { state: "bad", why: `結果の版 ${s9(g.sha)} が今の main ${s9(g.mainSha)} より古いまま1時間を超えた（gate-tests が動いていない）` };
+      return { state: "ok", why: same ? `今の main ${s9(g.mainSha)} で3本とも緑` : `前の main ${s9(g.sha)} で緑（今の main ${s9(g.mainSha)} は流れている途中）` };
     },
   },
 ];
