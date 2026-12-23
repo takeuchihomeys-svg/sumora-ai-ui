@@ -1,7 +1,7 @@
 // app/lib/__tests__/owner-pointers.test.ts — 竹内さんの指摘の帳面の分け方（2026-11-21 作業員N・台帳 #472）
 //   実行: npx tsx app/lib/__tests__/owner-pointers.test.ts
 import { pointerExamVerdict } from "../owner-pointers-server";
-import { pointerKindsOf, pointerAreasOf, canAdvance, pointerFromWorkItem, POINTER_KINDS } from "../owner-pointers";
+import { pointerKindsOf, pointerAreasOf, canAdvance, pointerFromWorkItem, POINTER_KINDS, isOwnerDecisionKb, ownerQuoteOfContext, pointerFromKb, pointerCoversKb, pointerCoversWorkItem, kbPointerToLink, planPointerSweep, pointerSweepSinceIso } from "../owner-pointers";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
@@ -35,6 +35,63 @@ t("比べていない qid＝incomplete", pointerExamVerdict(["q441", "q999"], { 
 t("揺れだけ＝flaky（進めない）", pointerExamVerdict(["q441"], { compared: ["q441"], worseSure: [], flaky: ["q441"] }) === "flaky");
 t("qids が空＝incomplete", pointerExamVerdict([], { compared: [], worseSure: [], flaky: [] }) === "incomplete");
 t("引用が無い時は題を言葉の代わりに", pointerFromWorkItem({ id: 3, title: "時系列の把握", requested_quote: null, requested_at: null, created_at: "2026-11-15T00:00:00Z", stage: "building" }).quote === "時系列の把握");
+
+// ── 入口を1つに（2026-12-23 作業員W1・竹内さんの決め 6b99087e）──
+{
+  t("決定: 題が【決定】", isOwnerDecisionKb({ title: "【決定】竹内さんの指摘は『正解と理由が分かっている外れ』として…", tags: ["分析強化の原則"] }));
+  t("決定: 題が【絶対・最優先】", isOwnerDecisionKb({ title: "【絶対・最優先】竹内さんの決定（11/11）: お客様の一通は…", tags: [] }));
+  t("決定: 題が「竹内さんの決定」で始まる", isOwnerDecisionKb({ title: "竹内さんの決定（12/02 19時台）: 探す約束へのお礼だけの番は…", tags: [] }));
+  t("決定: 札「竹内さんの決定」", isOwnerDecisionKb({ title: "AIX の2通目の型", tags: ["竹内さんの決定", "AIX"] }));
+  t("決定でない: 作業員の実装の知見（P2）", !isOwnerDecisionKb({ title: "同じプロバイダーの LINE アカウントは同じ人に同じ userId が付く — …", tags: ["静かに壊れる", "汎用"] }));
+  t("決定でない: 題の途中の【決定】は見ない", !isOwnerDecisionKb({ title: "古い行の整理（【決定】の行を3つまとめた）", tags: [] }));
+
+  // 6b99087e の状況（実物の形）: 竹内さんの言葉の後に作業員の読み（元の決め）が続く
+  const ctx6b = "竹内さん 12/23 13時「で、返信の質を上げれるのが、一番やから。それだと、間違いがあったとしたら、そこなんでこうなってるのかとか、なんでこんなことが起きてるのかとかっていうのを根本的なところを見つけて、で、他にそういうことが起きてるんちゃうかっていうところも根本的な原因を見つけて、で、改善するような考えになってるのかな。例えば俺から指摘あったら、俺から指摘あったことが結果となったら、結構その理由わかると思うから、そこから頻発してるミスの根本的な原因を探して、でそれをまたもし自信ないんだったら俺に聞いてもらったら、そこでわかるから、それを繰り返したら絶対にめっちゃ質高くなると思う。」 元の決め: ede436eb（11/21 指摘・試験・設計知見を1つのサイクルに）・5be49dda（10/18 一番多い型の根っこ）";
+  const q6b = ownerQuoteOfContext(ctx6b) ?? "";
+  t("言葉: 竹内さんの言葉だけ（200字を超える言葉も拾う・作業員の読みは入れない）", q6b.startsWith("で、返信の質を上げれるのが") && !q6b.includes("ede436eb") && !q6b.includes("元の決め"));
+  t("言葉: 300字に収まる言葉は切らない（281字・最後まで）", q6b.length === 281 && q6b.endsWith("質高くなると思う。"));
+  const qLong = ownerQuoteOfContext(`竹内さん「${"あ".repeat(400)}」`) ?? "";
+  t("言葉: 300字を超える言葉は 300字で切る（最後は …）", qLong.length === 300 && qLong.endsWith("…"));
+  t("言葉: 続けて並ぶ「…」も同じ人の言葉", ownerQuoteOfContext("竹内さん 10/21（打ち合わせ）「AIXでおくる」「物件確認した」。試験の正解の食い違いは AIX 側にそろえる") === "AIXでおくる ／ 物件確認した");
+  t("言葉: 竹内さんの言葉の無い状況は null", ownerQuoteOfContext("2026-12-23 作業員W1。見張り #23303 を本番 DB で読んで見つけた。統括役の承認で直した") === null);
+  t("言葉: 同じ言葉は1回", ownerQuoteOfContext("竹内さん「Aでおねがい」。のちに竹内さん「Aでおねがい」") === "Aでおねがい");
+  t("言葉: 問い「Q」→「A」は答えだけ（作業員の問いは入れない）", ownerQuoteOfContext("2026-12-15 竹内さんの答え。問い「送った部屋が全部募集なしと返した後のお礼だけの番は？」→「都度確認＋引き続きピックアップ」") === "都度確認＋引き続きピックアップ");
+  t("言葉: 問い「Q」→ 竹内さん「A」も答えだけ", ownerQuoteOfContext("竹内さんの答え。問い「答えるだけの番では約束を付けないのが基本でしょうか？」→ 竹内さん「付けないのが基本」。根拠の表: x.md") === "付けないのが基本");
+  t("言葉: 括弧の注（統括役の選ぶ形の質問）の後の「…」は竹内さんの答え", ownerQuoteOfContext("竹内さん（統括役の選ぶ形の質問）「最短の時期だけ伝える」") === "最短の時期だけ伝える");
+  t("言葉: 「竹内さんに確認。竹内さんの言葉:「…」」は近い方の竹内から読む", ownerQuoteOfContext("統括役が W1 の問い1を竹内さんに確認。竹内さんの言葉:「AIXの見積書からおくる」") === "AIXの見積書からおくる");
+  t("言葉: 竹内さんの後でも、間に別の人がいる「…」は拾わない", ownerQuoteOfContext("竹内さんが内覧の候補日を出し、お客様が「明日のお昼行けますよ」と返した") === null);
+  t("言葉: お客様の「…」は拾わない（竹内の後だけ）", ownerQuoteOfContext("お客様「いつ内覧できますか」に竹内さん 12/02「その場で答える」") === "その場で答える");
+
+  const kb = { id: "6b99087e-0f40-4320-aca6-bbb23a9082da", title: "【決定】竹内さんの指摘は『正解と理由が分かっている外れ』として、同じ型を本番で数えて直す", insight: "帳面 owner_pointers・点検", context: ctx6b, tags: ["竹内さんの決定", "分析強化の原則"], created_at: "2026-12-23T04:00:00Z" };
+  const pk = pointerFromKb(kb);
+  t("設計知見から: source=kb・source_ref は KB の id・kb_ids は id8・受けた", pk.row.source === "kb" && pk.row.source_ref === kb.id && pk.row.kb_ids[0] === "6b99087e" && pk.row.state === "received" && pk.quoteSrc === "context");
+  t("設計知見から: 言葉が無ければ題（quoteSrc=title）", pointerFromKb({ ...kb, context: "作業員の読みだけ" }).quoteSrc === "title" && pointerFromKb({ ...kb, context: null }).row.quote === kb.title);
+
+  const meeting = { id: 104, source: "meeting", source_ref: "1d0bddce-0000-0000-0000-000000000000", kb_ids: ["1d0bddce"], work_item_ids: [], state: "received", said_at: "2026-11-16T00:00:00Z" };
+  const fromWi = { id: 61, source: "work_item", source_ref: "461", kb_ids: ["56691196"], work_item_ids: [461], state: "fixing", said_at: "2026-11-21T00:00:00Z" };
+  t("重ねない: 同じ id の source_ref", pointerCoversKb(meeting, "1d0bddce-0000-0000-0000-000000000000"));
+  t("重ねない: 台帳から来た行の kb_ids に id8", pointerCoversKb(fromWi, "56691196-aaaa-bbbb-cccc-000000000000") && !pointerCoversKb(fromWi, "6b99087e-0f40-4320-aca6-bbb23a9082da"));
+  t("台帳: source_ref か work_item_ids", pointerCoversWorkItem(fromWi, 461) && pointerCoversWorkItem({ source: "kb", source_ref: "x", work_item_ids: [1435] }, 1435) && !pointerCoversWorkItem(fromWi, 1420));
+
+  const kbPtr = { id: 400, source: "kb", source_ref: kb.id, kb_ids: ["6b99087e"], work_item_ids: [], state: "received", said_at: "2026-12-23T04:00:00Z" };
+  t("つなぐ: 同じ決定の kb の行・3日の内", kbPointerToLink({ kb_ids: ["6b99087e"], requested_at: "2026-12-23T05:00:00Z", created_at: "2026-12-23T05:00:00Z" }, [kbPtr])?.id === 400);
+  t("つながない: 5日後に古い決定を引いた新しい指示（竹内さんの新しい言葉）", kbPointerToLink({ kb_ids: ["6b99087e"], requested_at: "2026-12-28T05:00:00Z", created_at: "2026-12-28T05:00:00Z" }, [kbPtr]) === null);
+  t("つながない: 閉じた行・kb でない行・KB の id が無い台帳", kbPointerToLink({ kb_ids: ["6b99087e"], requested_at: "2026-12-23T05:00:00Z", created_at: "x" }, [{ ...kbPtr, state: "closed" }]) === null
+    && kbPointerToLink({ kb_ids: ["56691196"], requested_at: "2026-11-21T01:00:00Z", created_at: "x" }, [fromWi]) === null
+    && kbPointerToLink({ kb_ids: [], requested_at: "2026-12-23T05:00:00Z", created_at: "x" }, [kbPtr]) === null);
+
+  // 掃き: 12/23 の形（設計知見に入れた決定・SQL で直に足した owner_request #1435（言葉なし）・同じ決定を引いた台帳・入っている台帳・やめた台帳）
+  const newKb = { id: "9e0ef8e5-1111-2222-3333-444444444444", title: "【決定】改善を回す流れの詰まりを点検する", insight: "", context: "竹内さん 12/23「ちゃんと回っているか見る」", tags: ["竹内さんの決定"], created_at: "2026-12-23T01:00:00Z" };
+  const p2 = { id: "aaaaaaaa-1111-2222-3333-444444444444", title: "rollout の段の見方（実装の知見）", insight: "", context: "", tags: ["汎用"], created_at: "2026-12-23T01:00:00Z" };
+  const old = { ...newKb, id: "1d0bddce-0000-0000-0000-000000000000", title: "【決定】photo_learn の枚数は統括が決める" };
+  const wi = (id: number, o: Partial<{ kb_ids: string[]; stage: string; requested_quote: string | null }> = {}) => ({ id, title: `台帳 ${id}`, requested_quote: o.requested_quote ?? null, requested_at: "2026-12-23T02:00:00Z", created_at: "2026-12-23T02:00:00Z", stage: o.stage ?? "todo", kb_ids: o.kb_ids ?? [] });
+  const plan = planPointerSweep({ kbRows: [newKb, p2, old], workItems: [wi(1435, { requested_quote: "" }), wi(1436, { kb_ids: ["9e0ef8e5"] }), wi(461), wi(999, { stage: "dropped" })], pointers: [meeting, fromWi] });
+  t("掃き: 帳面に無い決定だけ足す（P2・入っている決定は足さない）", plan.kbAdd.length === 1 && plan.kbAdd[0].id === newKb.id);
+  t("掃き: SQL で直に足した owner_request は足す・入っている・やめた台帳は足さない", plan.wiAdd.map((w) => w.id).join(",") === "1435");
+  t("掃き: 同じ回で足す決定を引いた台帳はつなぐ（重ねない）", plan.wiLink.length === 1 && plan.wiLink[0].workItemId === 1436 && plan.wiLink[0].pointer.id < 0 && plan.wiLink[0].pointer.source_ref === newKb.id);
+  t("朝の掃きの幅: 12/12 より前は見ない（12/23 の朝は 12/12 0時から）", pointerSweepSinceIso(Date.parse("2026-12-23T22:00:00Z")) === "2026-12-11T15:00:00.000Z");
+  t("朝の掃きの幅: 床を越えたら14日（1/10 の朝は 12/27 から）", pointerSweepSinceIso(Date.parse("2027-01-10T00:00:00Z")) === "2026-12-27T00:00:00.000Z");
+}
 
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);

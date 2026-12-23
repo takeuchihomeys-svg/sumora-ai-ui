@@ -1,6 +1,7 @@
 // scripts/kb-insert.ts — 設計知見を1件 INSERT する（Supabase MCP が落ちている時の経路）
 // 実行: npx tsx --env-file=.env.local scripts/kb-insert.ts <JSONファイル> [--approved=<誰が・何を読んだ>]
 //   台本の「自動の案」（"draft" の目印・context の「自動の案」「登録の前に」）は --approved が無ければ入れず要確認に出すだけ（2026-11-23）
+//   竹内さんの決定（題が【決定】【絶対・最優先】・札「竹内さんの決定」）は指摘の帳面（owner_pointers）にも1行入り、その型の点検が1回回る（2026-12-23・止める --no-pointer／点検だけ止める --no-check）
 //   JSON の形: { title, category, insight, rationale, context, applied_to, tags: string[], priority?: 0|1|2|3 }
 //   priority（段）: 0 絶対・最優先（札「絶対・最優先」と一緒・竹内さんが決める）／1 今の決まり（竹内さんの決定）／2 実装の知見／3 事例・経緯。無ければ推定
 //   category: architecture | prompt_engineering | data_model | ux | performance | ai_design
@@ -125,6 +126,31 @@ async function main() {
   //   子 → 新しい行に parent を付ける（段の線を守る）／上書き → 退役の案（自動では退役しない）／ぶつかる → 確認事項の下書き。止める: KB_INSERT_JUDGE=off
   if ((process.env.KB_INSERT_JUDGE ?? "on").toLowerCase() !== "off") {
     try { await judgeNewRows(ids, rows); } catch (err) { console.warn("  入れる時の統括に失敗（INSERT は済み）:", err instanceof Error ? err.message : err); }
+  }
+  // 2026-12-23 作業員W1（竹内さんの決め 6b99087e・統括役の頼み「入口を1つに」）: 竹内さんの決定（題が【決定】【絶対・最優先】・札「竹内さんの決定」）を入れた時は、
+  //   その場で指摘の帳面（owner_pointers・source=kb・引用は状況の竹内さんの言葉だけ・もう帳面にある決定は重ねない）にも1行足し、
+  //   その型の点検（owner-feedback-check --from --days=1 --write・LLM なし・軽い読み）を1回流す。止める: --no-pointer（点検だけ止めるのは --no-check）
+  if (!process.argv.includes("--no-pointer")) {
+    try { await pointersForNewRows(ids, rows); } catch (err) { console.warn("  指摘の帳面の口で止まった（INSERT は済み）:", err instanceof Error ? err.message : err); }
+  }
+}
+
+async function pointersForNewRows(ids: string[], rows: Array<Record<string, unknown>>) {
+  const { isOwnerDecisionKb } = await import("../app/lib/owner-pointers");
+  const { addPointerForKb } = await import("../app/lib/owner-pointers-server");
+  const at = new Date().toISOString();
+  for (let i = 0; i < ids.length; i++) {
+    const row = rows[i] ?? {};
+    const kb = { id: ids[i], title: String(row.title ?? ""), insight: (row.insight as string | undefined) ?? null, context: (row.context as string | undefined) ?? null, tags: (row.tags as string[] | undefined) ?? [], created_at: at };
+    if (!isOwnerDecisionKb(kb)) continue;
+    const r = await addPointerForKb(sb, kb);
+    if (!r.added) { console.log(`  指摘の帳面: ${ids[i].slice(0, 8)} は${r.why ?? "足せなかった"}${r.id ? `（P${r.id}）` : ""}`); continue; }
+    console.log(`  指摘の帳面に足した P${r.id}（${ids[i].slice(0, 8)}・言葉は${r.quoteSrc === "context" ? "状況の竹内さんの言葉" : "題（状況に竹内さんの言葉が無い）"}）`);
+    if (process.argv.includes("--no-check")) continue;
+    try {
+      const { runTsx } = await import("./lib/self-improve-growth");
+      console.log(runTsx(["scripts/owner-feedback-check.ts", `--from=${r.id}`, "--days=1", "--write"], 240_000).split("\n").slice(0, 12).map((l) => `    ${l}`).join("\n"));
+    } catch (e) { console.log(`  型の点検を流せなかった（owner-feedback-check --from=${r.id}）: ${e instanceof Error ? e.message.slice(0, 120) : e}`); }
   }
 }
 

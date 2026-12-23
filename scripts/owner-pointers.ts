@@ -2,6 +2,7 @@
 //   使い方（鍵のある .env で）:
 //     --list [--state=fixing]                 型ごと・状態ごとの数と上位
 //     --backfill [--since=2026-11-10T15:00Z] [--dry]   台帳の owner_request の行から埋める（(source, source_ref) で重ならない・何度流しても同じ）
+//     --sweep [--since=2026-12-12] [--only=kb|work_items] [--dry] [--check] [--top=60]   帳面の掃き（竹内さんの決定の設計知見・SQL で直に足した owner_request も拾う・重ねない・2026-12-23）
 //   お客様の文・名前は入れない（引用は竹内さんの言葉だけ）。
 import { createClient } from "@supabase/supabase-js";
 import { pointerFromWorkItem, pointerKindsOf, pointerAreasOf, POINTER_KIND_JA, type PointerKind, type WorkItemLite } from "../app/lib/owner-pointers";
@@ -96,10 +97,37 @@ async function fromKb() {
   console.log("入れた");
 }
 
+/**
+ * 2026-12-23 作業員W1（竹内さんの決め 6b99087e・統括役の頼み）: 帳面の掃き。since 以降の竹内さんの決定（設計知見・isOwnerDecisionKb）と台帳の owner_request で、
+ *   帳面に無い物を足す（設計知見は source=kb・言葉は状況の竹内さんの言葉だけ）・同じ決定の kb の行があれば台帳はつなぐ（重ねない）。
+ *   台帳を SQL で直に足した行（work_item_events の無い owner_request）もここで拾う。--dry は数と題だけ。LLM なし・軽い読み
+ *   --check を付けると、足した行ごとに型の点検（owner-feedback-check --from --days=1 --write）を流す（1行 30〜60秒・数が多い時は付けない）
+ */
+async function sweep() {
+  const { sweepPointers } = await import("../app/lib/owner-pointers-server");
+  const sinceIso = arg("since") ? new Date(arg("since").length <= 10 ? `${arg("since")}T00:00:00+09:00` : arg("since")).toISOString() : new Date(Date.now() - 14 * 86_400_000).toISOString();
+  const only = arg("only") === "kb" || arg("only") === "work_items" ? (arg("only") as "kb" | "work_items") : undefined;
+  const r = await sweepPointers(sb(), { sinceIso, dry: flag("dry"), only });
+  console.log(`帳面の掃き（${sinceIso.slice(0, 16)} 以降${only ? `・${only} だけ` : ""}${flag("dry") ? "・--dry 書いていない" : ""}）: 設計知見の決定を足す ${r.kbAdd}（うち言葉が題だけ ${r.titleQuotes}）・台帳を足す ${r.wiAdd}・台帳をつなぐ ${r.wiLink}`);
+  for (const k of r.plan.kbAdd.slice(0, Math.max(0, Number(arg("top", "60")) || 0))) console.log(`  + KB ${k.id.slice(0, 8)} ${String(k.created_at).slice(5, 10)} ${k.title.slice(0, 70)}`);
+  for (const w of r.plan.wiAdd) console.log(`  + 台帳 #${w.id} ${String(w.created_at).slice(5, 10)} ${w.title.slice(0, 70)}`);
+  for (const l of r.plan.wiLink) console.log(`  ＝ 台帳 #${l.workItemId} → ${l.pointer.id > 0 ? `P${l.pointer.id}` : `この回で足す KB ${String(l.pointer.source_ref).slice(0, 8)}`}`);
+  if (flag("dry")) return;
+  console.log(`書いた: 足した ${r.added.length}行・つないだ ${r.linked.length}行${r.errors.length ? `・入らなかった ${r.errors.length}（${r.errors.slice(0, 5).join("／")}）` : ""}`);
+  if (flag("check") && r.added.length) {
+    const { runTsx } = await import("./lib/self-improve-growth");
+    for (const id of r.added) {
+      try { console.log(runTsx(["scripts/owner-feedback-check.ts", `--from=${id}`, "--days=1", "--write"], 240_000).split("\n").slice(0, 4).map((l) => `    P${id} ${l}`).join("\n")); }
+      catch (e) { console.log(`    P${id} 点検を流せなかった: ${e instanceof Error ? e.message.slice(0, 100) : e}`); }
+    }
+  }
+}
+
 (async () => {
-  if (flag("from-kb")) await fromKb();
+  if (flag("sweep")) await sweep();
+  else if (flag("from-kb")) await fromKb();
   else if (flag("reclassify")) await reclassify();
   else if (flag("backfill")) await backfill();
   else if (flag("list")) await list();
-  else console.log("使い方: --list [--state=] ／ --backfill [--since=] [--dry]");
+  else console.log("使い方: --list [--state=] ／ --backfill [--since=] [--dry] ／ --sweep [--since=2026-12-12] [--only=kb|work_items] [--dry] [--check] [--top=60]");
 })().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

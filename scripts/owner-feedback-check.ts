@@ -160,11 +160,11 @@ async function main() {
   const days = Number(arg("days", "3")) || 3;
   const fromId = arg("from") ? Number(arg("from")) : null;
   let kinds: PointerKind[] = flag("all") ? POINTER_KINDS.filter((k) => k !== "other") : (arg("types").split(",").filter((k) => (POINTER_KINDS as readonly string[]).includes(k)) as PointerKind[]);
-  let pointer: { id: number; quote: string; kinds: PointerKind[] } | null = null;
+  let pointer: { id: number; quote: string; kinds: PointerKind[]; kb_ids: string[] | null; source: string | null } | null = null;
   if (fromId) {
-    const { data, error } = await sb().from("owner_pointers").select("id,quote,kinds").eq("id", fromId).single();
+    const { data, error } = await sb().from("owner_pointers").select("id,quote,kinds,kb_ids,source").eq("id", fromId).single();
     if (error || !data) throw new Error(`指摘 P${fromId} が無い`);
-    pointer = data as unknown as { id: number; quote: string; kinds: PointerKind[] };
+    pointer = data as unknown as { id: number; quote: string; kinds: PointerKind[]; kb_ids: string[] | null; source: string | null };
     if (!kinds.length) kinds = pointer!.kinds.filter((k) => k !== "other");
   }
   if (!kinds.length) { console.log("使い方: --all ／ --types=unread,no_measure ／ --from=<指摘の id> [--days=3] [--write]"); return; }
@@ -176,8 +176,11 @@ async function main() {
   }
   if (pointer) {
     const ids = kbIdsFor(pointer.quote);
-    console.log(`設計知見（${pointer.quote.slice(0, 40)}）: ${ids.join(",") || "なし→下書きを残す"}`);
-    if (flag("write")) await sb().from("owner_pointers").update(ids.length ? { kb_ids: ids } : { kb_draft: `竹内さんの決定（${new Date(Date.now() + 9 * 3600e3).toISOString().slice(5, 10).replace("-", "/")}）: ${pointer.quote.slice(0, 200)} — 型 ${pointer.kinds.map((k) => POINTER_KIND_JA[k]).join("・")}（P1 の下書き・統括役が読んで kb-insert）` }).eq("id", pointer.id);
+    console.log(`設計知見（${pointer.quote.slice(0, 40)}）: ${ids.join(",") || ((pointer.kb_ids ?? []).length ? `引けない・今の ${(pointer.kb_ids ?? []).join(",")} を残す` : "なし→下書きを残す")}`);
+    // 2026-12-23 作業員W1: 今ある kb_ids は消さずに足す（設計知見の口 source=kb の行は自分の決定の id8 を持つ・台帳の行は台帳の kb_ids）。
+    //   source=kb の行は決定がもう設計知見にある＝下書き（kb_draft）を作らない（作ると同じ決定をもう一度 kb-insert させてしまう）
+    const merged = [...new Set([...(pointer.kb_ids ?? []), ...ids])];
+    if (flag("write") && (merged.length || pointer.source !== "kb")) await sb().from("owner_pointers").update(merged.length ? { kb_ids: merged } : { kb_draft:`竹内さんの決定（${new Date(Date.now() + 9 * 3600e3).toISOString().slice(5, 10).replace("-", "/")}）: ${pointer.quote.slice(0, 200)} — 型 ${pointer.kinds.map((k) => POINTER_KIND_JA[k]).join("・")}（P1 の下書き・統括役が読んで kb-insert）` }).eq("id", pointer.id);
   }
   if (flag("write")) { const added = await writeResults(outs, fromId); console.log(`書いた: 台帳に足した ${Object.values(added).flat().length}行 ${JSON.stringify(added)}`); }
 }
