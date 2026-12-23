@@ -6,6 +6,7 @@
 //   送ったら自動で済み（AIX → completeAixActionItem／普通の送信の挨拶 → completeAixActionItemByStaffText）。前の日の残りはここで取り下げる。
 //   dryRun=true は読むだけ（登録・通知・取り下げをしない）＝監査とテスト用
 import { supabase } from "@/app/lib/supabase-server";
+import { loadSwitchStageCtx, enterSwitchStage } from "@/app/lib/switch-stage"; // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）
 import { buildActionLedger, type LedgerAixRow } from "@/app/lib/action-ledger";
 import { loadCustomerStateInput } from "@/app/lib/customer-state-server";
 import { isPostApplyStatus } from "@/app/lib/llm-alt-provider";
@@ -74,7 +75,11 @@ const CHANGED_WHYS = new Set<MorningGreetingWhy>(["not_today", "not_confirmed", 
 export async function runViewingMorningGreeting(opts: { nowMs?: number; dryRun?: boolean; only?: string[]; ignorePending?: boolean; probe?: boolean } = {}): Promise<{ rows: MorningGreetingRow[]; dismissed: number }> {
   const nowMs = opts.nowMs ?? Date.now();
   const dryRun = !!opts.dryRun;
-  const dismissed = await dismissPastGreetingItems(nowMs, dryRun);
+  // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）:
+  //   会話ごとの読み（行動台帳・今の段階: VIEWING_SAME_DAY_ADD_ON・LEDGER_*・IMAGE_READ_NOT_FORM ほか）が入れ物の外だった（本番ログ 12/23: 各3回 env だけ）。
+  //   段の表を最初の読み（前の日の残りの取り下げ）と並べて1回だけ読み、下の輪で会話ごとに入る（直列の輪なので enterWith で足りる・待ちは増えない）
+  const [dismissed, stage0] = await Promise.all([dismissPastGreetingItems(nowMs, dryRun), loadSwitchStageCtx(null)]);
+  enterSwitchStage(stage0);
   // 2026-10-15: 今日すでに立てた会話は読まない（30分おきの cron で1会話1日1回）。pending の行は取りやめ・変更を見るためだけに読む。戻す VIEWING_GREETING_SET_TIME=off（その時も1日1回は守る）
   const todays = opts.ignorePending ? new Map<string, { id: string; status: string }>() : await todaysMorningItems(nowMs);
   const baseIds = opts.only?.length ? opts.only : await candidateConversations(nowMs);
@@ -83,6 +88,7 @@ export async function runViewingMorningGreeting(opts: { nowMs?: number; dryRun?:
   const rows: MorningGreetingRow[] = [];
   const todayDay = Math.floor((nowMs + 9 * 3600_000) / DAY);
   for (const id of ids) {
+    enterSwitchStage({ ...stage0, conversationId: id });
     let input: Awaited<ReturnType<typeof loadCustomerStateInput>> = null;
     try { input = await loadCustomerStateInput(id, { now: nowMs }); } catch { input = null; }
     const [{ data: conv }, { data: open }] = await Promise.all([

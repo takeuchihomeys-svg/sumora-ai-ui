@@ -102,6 +102,88 @@ const SPECS: Spec[] = [
     parallelWith: null,
     after: ["loadPostApplyBrainGate(c.id"],
   },
+  // ── 2. 画面の口で出力が変わる物（段の読みが中の読みの最初の同期の所にある口は並べられない＝表を先に読む。暖かい実体は控えから即） ──
+  {
+    name: "customer-memo GET",
+    file: "app/api/customer-memo/route.ts",
+    fnStart: "export async function GET",
+    load: "enterSwitchStage(await loadSwitchStageCtx(conversationId))",
+    enter: "enterSwitchStage(await loadSwitchStageCtx(conversationId))",
+    parallelWith: null,
+    after: ["customerMemoView(conversationId)", "reapplyView(conversationId)", "parallelView(conversationId)"],
+  },
+  {
+    name: "customer-memo POST",
+    file: "app/api/customer-memo/route.ts",
+    fnStart: "export async function POST",
+    load: "enterSwitchStage(await loadSwitchStageCtx(conversationId))",
+    enter: "enterSwitchStage(await loadSwitchStageCtx(conversationId))",
+    parallelWith: null,
+    after: ["setReapplyPatternMemo(", "setParallelSecondMemo(", "applyStaffMemoEdit("],
+  },
+  {
+    name: "promise-queue GET",
+    file: "app/api/promise-queue/route.ts",
+    fnStart: "export async function GET",
+    load: "loadSwitchStageCtx(conversationId)",
+    enter: "enterSwitchStage(stageCtx)",
+    parallelWith: 'import("@/app/lib/promise-queue-server")',
+    after: ["promiseQueueView(conversationId)"],
+  },
+  {
+    name: "customer-state GET",
+    file: "app/api/customer-state/route.ts",
+    fnStart: "export async function GET",
+    load: "enterSwitchStage(await loadSwitchStageCtx(conversationId))",
+    enter: "enterSwitchStage(await loadSwitchStageCtx(conversationId))",
+    parallelWith: null,
+    after: ["getCustomerState(conversationId"],
+  },
+  {
+    name: "save-reply-example POST",
+    file: "app/api/save-reply-example/route.ts",
+    fnStart: "export async function POST",
+    load: "enterSwitchStage(await loadSwitchStageCtx(conversationId ?? null))",
+    enter: "enterSwitchStage(await loadSwitchStageCtx(conversationId ?? null))",
+    parallelWith: null,
+    after: ["after(", "analyzeAndSaveKnowledge(", "learnFromModifiedExample("],
+  },
+  {
+    name: "save-reply-example PATCH",
+    file: "app/api/save-reply-example/route.ts",
+    fnStart: "export async function PATCH",
+    load: "loadSwitchStageCtx(null)",
+    enter: "enterSwitchStage({ ...stage0, conversationId: (existing as { conversation_id?: string | null }).conversation_id ?? null })",
+    parallelWith: '.from("ai_reply_examples")',
+    after: ["after(", "analyzeAndSaveKnowledge(", "learnFromModifiedExample("],
+  },
+  {
+    name: "viewing-morning-greeting（1回だけ読む）",
+    file: "app/lib/viewing-morning-greeting-server.ts",
+    fnStart: "export async function runViewingMorningGreeting",
+    load: "loadSwitchStageCtx(null)",
+    enter: "enterSwitchStage(stage0)",
+    parallelWith: "dismissPastGreetingItems(nowMs, dryRun)",
+    after: ["todaysMorningItems(nowMs)", "candidateConversations(nowMs)"],
+  },
+  {
+    name: "viewing-morning-greeting（会話ごと）",
+    file: "app/lib/viewing-morning-greeting-server.ts",
+    fnStart: "for (const id of ids) {",
+    load: "for (const id of ids) {",
+    enter: "enterSwitchStage({ ...stage0, conversationId: id })",
+    parallelWith: null,
+    after: ["loadCustomerStateInput(id"],
+  },
+  {
+    name: "keep-warm GET",
+    file: "app/api/cron/keep-warm/route.ts",
+    fnStart: "export async function GET",
+    load: "enterSwitchStage(await loadSwitchStageCtx(null))",
+    enter: "enterSwitchStage(await loadSwitchStageCtx(null))",
+    parallelWith: null,
+    after: ['stagedOn("KEEP_WARM_BUSY"'],
+  },
 ];
 
 for (const s of SPECS) {
@@ -137,6 +219,28 @@ for (const s of SPECS) {
   // ④ brain-sweep の会話ごとの包みを外す
   const sw = read("app/api/cron/brain-sweep/route.ts").replace("runWithSwitchStage({ ...stage0, conversationId: conv.id }, () => sweepOneInner(conv))", "sweepOneInner(conv)");
   ok(!sw.includes("runWithSwitchStage({ ...stage0, conversationId: conv.id }"), "壊す④（包みを外す）で目印が消える");
+}
+{
+  const byName = (nm: string) => SPECS.find((s) => s.name === nm)!;
+  // ⑤ customer-memo GET: 入れ物に入る行を3つの読みの後へ動かす
+  const memo = byName("customer-memo GET");
+  const memoSrc = read(memo.file);
+  const memoMoved = memoSrc.replace("  enterSwitchStage(await loadSwitchStageCtx(conversationId));\n  try {", "  try {").replace("    return NextResponse.json({ ok: true, ...view, reapply, parallel }", "    enterSwitchStage(await loadSwitchStageCtx(conversationId));\n    return NextResponse.json({ ok: true, ...view, reapply, parallel }");
+  ok(memoMoved !== memoSrc && checkEntry(memoMoved, memo).some((m) => m.includes("customerMemoView")), "壊す⑤（customer-memo で読みの後へ動かす）で落ちる");
+  // ⑥ promise-queue: 表の読みをモジュールの読み込みと並べずに先に待つ
+  const pq = byName("promise-queue GET");
+  const pqSrc = read(pq.file);
+  const pqSerial = pqSrc.replace('const [stageCtx, { promiseQueueView }] = await Promise.all([loadSwitchStageCtx(conversationId), import("@/app/lib/promise-queue-server")]);', 'const stageCtx = await loadSwitchStageCtx(conversationId);\n    const { promiseQueueView } = await import("@/app/lib/promise-queue-server");');
+  ok(pqSerial !== pqSrc && checkEntry(pqSerial, pq).some((m) => m.includes("Promise.all")), "壊す⑥（promise-queue で表を先に待つ）で落ちる");
+  // ⑦ keep-warm: 段の読みを入れ物の前に置く
+  const kw = byName("keep-warm GET");
+  const kwSrc = read(kw.file);
+  const kwBroken = kwSrc.replace("  enterSwitchStage(await loadSwitchStageCtx(null));\n", "").replace("  const nowMs = Date.now();\n  if (busyOn) {", "  enterSwitchStage(await loadSwitchStageCtx(null));\n  const nowMs = Date.now();\n  if (busyOn) {");
+  ok(kwBroken !== kwSrc && checkEntry(kwBroken, kw).some((m) => m.includes("KEEP_WARM_BUSY")), "壊す⑦（keep-warm で段の読みが入れ物の前）で落ちる");
+  // ⑧ 朝の挨拶の輪: 会話ごとに入る行を消す
+  const mg = byName("viewing-morning-greeting（会話ごと）");
+  const mgBroken = read(mg.file).replace("    enterSwitchStage({ ...stage0, conversationId: id });\n", "");
+  ok(checkEntry(mgBroken, mg).length > 0, "壊す⑧（朝の挨拶の輪で会話ごとに入らない）で落ちる");
 }
 
 // ── 入れ物の動き（実物の switch-stage）: async の中で await の後に enterWith → 後の await・after の先でも表の段が効く ──
