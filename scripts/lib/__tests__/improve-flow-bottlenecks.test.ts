@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { selfImproveMarkOf, localExamFacts, cronRunsOf } from "../../check-improve-flow";
+import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
@@ -39,6 +39,7 @@ const green: FlowFacts = {
   settingsReach: { regionMiss: [], regionOk: 25, regionUnknown: [], noCtx: [] },
   examBrainNull: [{ label: "rt-main-1220-m", problems: 48, nullProblems: 1, pair: "rt-on-1220-m" }, { label: "rt-on-1220-m", problems: 48, nullProblems: 2, pair: "rt-main-1220-m" }],
   selfImprove: { lastOkAt: "2026-12-22T22:00:00Z", failsSinceOk: 0, mark: { day: "2026-12-23", ok: true, tries: 1, status: 0 } },
+  tscDaily: { day: "2026-12-23", n: 12, notifiedDay: null },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -69,6 +70,27 @@ t("実物⑤: 鼓動が古くても blockingUntil の内は緑・過ぎた／無
   assert.equal(r.state, "ok"); assert.ok(r.why.includes("長い仕事の最中"));
   assert.equal(st({ ...green, runners: [{ name: "run.lock", exists: true, beatAgeMin: 40, blockingLeftMin: -14 }, ...lanes] }, "runners_alive").state, "bad");
   assert.equal(st({ ...green, runners: [{ name: "run.lock", exists: true, beatAgeMin: 13, blockingLeftMin: null }, ...lanes] }, "runners_alive").state, "bad");
+});
+// 12/24 の実物: 型の点検の上限 50 に JST 07:40 で当たり（tsc-daily.json {day:2026-12-24,n:50,notifiedDay:2026-12-24}）、合流が JST 0時まで止まった
+t("実物⑥: 型の点検の上限に今日当たった＝赤・前の日に当たった物・上限の手前・ファイルが無い日は緑・読めないは？", () => {
+  const at740 = Date.parse("2026-12-23T22:40:00Z"); // JST 12/24 07:40
+  const r = st({ ...green, nowMs: at740, tscDaily: { day: "2026-12-24", n: 50, notifiedDay: "2026-12-24" } }, "tsc_cap_left");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("50回") && r.why.includes("JST 0時"));
+  assert.equal(st({ ...green, nowMs: at740, tscDaily: { day: "2026-12-23", n: 50, notifiedDay: "2026-12-23" } }, "tsc_cap_left").state, "ok"); // 日が変わった＝0回から
+  assert.equal(st({ ...green, nowMs: at740, tscDaily: { day: "2026-12-24", n: 31, notifiedDay: "2026-12-23" } }, "tsc_cap_left").state, "ok");
+  assert.equal(st({ ...green, nowMs: at740, tscDaily: { day: null, n: null, notifiedDay: null } }, "tsc_cap_left").state, "ok");
+  assert.equal(st({ ...green, nowMs: at740, tscDaily: null }, "tsc_cap_left").state, "unknown");
+});
+t("型の点検の回数の読み（localTscDailyFacts）: ファイルの値・無い時は day なし・壊れた時は null", () => {
+  const dir = mkdtempSync(join(tmpdir(), "exam-queue-"));
+  try {
+    assert.deepEqual(localTscDailyFacts(dir), { day: null, n: null, notifiedDay: null });
+    writeFileSync(join(dir, "tsc-daily.json"), JSON.stringify({ day: "2026-12-24", n: 50, byRunner: { gh: 50 }, notifiedDay: "2026-12-24" }));
+    assert.deepEqual(localTscDailyFacts(dir), { day: "2026-12-24", n: 50, notifiedDay: "2026-12-24" });
+    writeFileSync(join(dir, "tsc-daily.json"), "{壊れ");
+    assert.equal(localTscDailyFacts(dir), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  assert.equal(localTscDailyFacts(join(tmpdir(), "no-such-exam-queue-1224")), null);
 });
 t("係の鍵を読めない（このPCでない）は？", () => assert.equal(st({ ...green, runners: [] }, "runners_alive").state, "unknown"));
 t("作ったまま off が減っていない＝赤（12/23 は 155→159）", () => assert.equal(st({ ...green, offBacklog: { now: 159, weekAgo: 155 } }, "off_backlog_shrinking").state, "bad"));
@@ -420,7 +442,8 @@ t("係の印の読み: 古い形（day と at だけ）・新しい形・壊れ�
 t("点検の台本が自己改善の事実を集めて渡している（集めないと毎朝？のまま）", () => {
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(src.includes("selfImproveFacts(sb).catch(() => null)"));
-  assert.ok(/\n\s*selfImprove,\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に selfImprove が無い");
+  assert.ok(/\n\s*selfImprove,\r?\n(\s*tscDaily: localTscDailyFacts\(\),\r?\n)?\s*\};/.test(src), "collectFlowFacts の返す物に selfImprove が無い");
+  assert.ok(/\n\s*tscDaily: localTscDailyFacts\(\),\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に tscDaily が無い（12/24 統括役・集めないと tsc_cap_left が毎回？）");
   assert.ok(src.includes('.is("result_json->>only", null)'), "全部の回（--only でない）だけを成功に数える");
 });
 // 12/24 4:00 の偽の赤 ①: .reps を「DB に無い結果」に数えた（入れ直し exam-runs-sync の isQueueResultFile と食い違い）
