@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { assertNoExamTools, examToolWhy, EXAM_TOOL_SWITCHES, testGatedNear, candidatesOf, candTally, classifyCandidate, dropFingerprint, examRevertWhy, groupEnv, humanWaitWhy, pickHalf, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn } from "../realmiss-candidates";
-import { compareGroups, finalRouteOf, groupMismatchNotes, reportLines, rowVerdictOf, tallyRows, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
+import { compareGroups, finalRouteOf, groupMismatchNotes, reportLines, rowVerdictOf, stageDiffOf, STAGE_DIFF_WHY, tallyRows, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
 import { stageOf } from "../../../app/lib/rollout";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
@@ -135,6 +135,27 @@ t("札ごと: 型M・入口で外れの札で分ける", rep.byTag["型M"]?.bett
 t("数: 合格の回の合計", rep.all.mainPass === 3 && rep.all.mainReps === 7 && rep.all.onPass === 3 && rep.all.onReps === 6 && tallyRows(onRows, spec).get("q2")!.pass === 2);
 const lines = reportLines(rep, { main: "rt-main-1223", on: "rt-on-1223" });
 t("読む行: 悪くなった守り・入口で外れの注・流れなかった問題", lines.some((l) => l.includes("悪くなった守り: q1")) && lines.some((l) => l.includes("全部 on でも直らないのが正しい")) && lines.some((l) => l.includes("流れなかった問題")));
+
+// ─── 段が違う組（2026-12-24 W1・統括役の頼み: rt-on-1223 の q777・q673・q674＝main の下書きが審査の網で止まった偽の悪化） ───
+{
+  const sTable: TableRowLite[] = [
+    { id: "q1", kind: "guard", watch: 11, scene: "返信:質問", tags: [] }, // main 下書きなし ○ × on 下書きの文 ✕ → 比べられない（段が違う）
+    { id: "q3", kind: "miss", watch: 13, scene: "返信:質問", tags: [] }, // 逆向き（main 下書きの文 ✕ × on 下書きなし ○）→ 比べられない
+    { id: "q2", kind: "guard", watch: 12, scene: "AIX:property_send", tags: [] }, // main 下書きなし（返信）× on AIX＝本当の道の違い → 比べる
+    { id: "q9", kind: "guard", watch: 19, scene: "返信:質問", tags: [] }, // 両方とも下書きの文 → 今まで通り悪化
+  ];
+  const sSpec = new Map<string, SpecLite>([...spec, ["q9", { id: "q9", accept: ["返信"], mustNot: ["2段:check"] }]]);
+  const sMain = [rb("q1", 1, REPLY, null), rb("q3", 1, REPLY, "空室状況を確認させて頂きます。"), rb("q2", 1, { ...REPLY, two_stage: "pickup" }, null), rb("q9", 1, REPLY, "承知しました。")];
+  const sOn = [rb("q1", 1, REPLY, "空室状況を確認させて頂きます。"), rb("q3", 1, REPLY, null), rb("q2", 1, { reply_mode: "aix", action: "property_send" }), rb("q9", 1, REPLY, "空室状況を確認させて頂きます。")];
+  const sr = compareGroups({ table: sTable, specs: sSpec, main: sMain, on: sOn });
+  const sp = (id: string) => sr.pairs.find((p) => p.id === id)!;
+  t("段が違う: main 下書きなし × on 下書きの文 は悪化に数えず比べられない（訳つき）", sp("q1").move === "比べられない" && sp("q1").sure === null && !!sp("q1").why?.startsWith(STAGE_DIFF_WHY) && !sr.guard.worse.includes("q1") && !sr.all.sureWorse.includes("q1"));
+  t("段が違う: 逆向き（main 下書きの文 × on 下書きなし）も直りに数えない", sp("q3").move === "比べられない" && !sr.miss.better.includes("q3") && !!sp("q3").why);
+  t("段が違う: AIX の回は段に関わらず比べる（main ブレインの返信 × on AIX）", sp("q2").move !== "比べられない" && !sp("q2").why);
+  t("段が違う: 両方とも下書きの文なら今まで通り悪化", sp("q9").move === "悪くなった" && sr.guard.worse.includes("q9"));
+  t("段が違う: 数と読む行（比べた数から外れる・段が違った問題の行）", sr.all.stageDiff.join() === "q1,q3" && sr.all.compared === 2 && reportLines(sr, { main: "m", on: "o" }).some((l) => l.includes("段が違って比べなかった") && l.includes("q1,q3")));
+  t("段が違う: 混ざった組（main に下書きなしと下書きの文）は比べる", stageDiffOf({ id: "x", n: 2, pass: 1, labels: [], skips: [], froms: ["ブレイン（下書きなし）", "下書きの文"] }, { id: "x", n: 1, pass: 0, labels: [], skips: [], froms: ["下書きの文"] }) === null);
+}
 
 // ─── 2つの組の点検（比べる前） ───
 const nm = { dropFp: "a5671dde", head: "6037d6a0c", candidates: "c.json", endedAt: "2026-12-23T14:00:00Z", exit: 0 };
