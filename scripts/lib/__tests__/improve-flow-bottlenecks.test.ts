@@ -76,7 +76,12 @@ t("実物⑤: 竹内さんの頼みの朝の1行が12日 off＝赤・日付な�
 // 12/23 昼の実物 ⑥: 朝の自己改善が 12/14〜12/22 の9日1回も走っていなかった（書いた時刻: 12/13 06:52 の次が 12/23 09:08）
 t("実物⑥: 朝の自己改善の9日の抜け＝赤（抜けた日が出る）", () => {
   const r = st({ ...green, morningRuns: ["2026-12-23", "2026-12-13", "2026-12-11"] }, "morning_report_daily");
-  assert.equal(r.state, "bad"); assert.ok(r.why.includes("走ったのは 1日") && r.why.includes("12-17"));
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("走ったのは 1日") && r.why.includes("12-22・12-21"));
+});
+t("直った後は3日で緑に戻る（古い9日の抜けで1週間赤が残らない）", () => {
+  assert.equal(st({ ...green, morningRuns: ["2026-12-23", "2026-12-22", "2026-12-21", "2026-12-13"] }, "morning_report_daily").state, "ok");
+  // 一日おきに抜ける（揺れる）時は直近3日に抜けが入るので赤
+  assert.equal(st({ ...green, morningRuns: ["2026-12-23", "2026-12-21", "2026-12-19", "2026-12-17"] }, "morning_report_daily").state, "bad");
 });
 t("9時を過ぎて今日の分が無い＝赤・9時前は昨日までの7日で見る", () => {
   const noToday = green.morningRuns!.filter((d) => d !== "2026-12-23").concat("2026-12-16");

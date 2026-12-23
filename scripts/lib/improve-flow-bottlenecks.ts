@@ -173,7 +173,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
   {
     id: "morning_report_daily",
     label: "毎朝の自己改善（芯の点検と朝の1枚）が毎日走っている",
-    must: "memory/self_improve_daily に毎朝の報告を書いている（9時を過ぎたら今日の分があり、直近7日で6日以上）",
+    must: "memory/self_improve_daily に毎朝の報告を書いている（9時を過ぎたら今日の分があり、直近3日に抜けが無い）",
     owner: "統括役",
     // 芯の節（--only=core）も brain_decision_logs の全件読みを含む＝昼に回してはいけない（12/23 に確かめた）
     next: "9〜22時は重い読みをしない（芯の節も全件読みを含む）ので、昼に気づいたら22時以降に self-improve.ts を回して埋める。続けて抜けるなら、朝の cron（1d74ef91・セッションの中だけで生きる）とセッションが止まっていないかを確かめる",
@@ -184,11 +184,12 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const afterNine = new Date(f.nowMs + 9 * H).getUTCHours() >= 9;
       // 9時より前は今朝の分をまだ数えない（昨日までの7日で見る）
       const window = Array.from({ length: 7 }, (_, i) => jstDayOf(f.nowMs - (i + (afterNine ? 0 : 1)) * 24 * H));
-      const missing = window.filter((d) => !runs.has(d));
-      const ran = window.length - missing.length;
+      const ran = window.filter((d) => runs.has(d)).length;
+      // 赤は直近3日の抜けで決める（7日の数で決めると、直った後も古い抜けで1週間赤が残り、赤に慣れてしまう・12/23 昼に気づいた）。7日の数は理由に出すだけ
+      const recentMissing = window.slice(0, 3).filter((d) => !runs.has(d));
       const missedToday = afterNine && !runs.has(today);
-      if (missedToday || ran < 6) return { state: "bad", why: `直近7日で走ったのは ${ran}日（抜け ${head(missing.map((d) => d.slice(5)), 7)}）${missedToday ? "・今日の分がまだ無い" : ""}` };
-      return { state: "ok", why: `直近7日で ${ran}日走った（今日は${runs.has(today) ? "済み" : "9時前"}）` };
+      if (recentMissing.length) return { state: "bad", why: `直近3日の抜け ${recentMissing.map((d) => d.slice(5)).join("・")}（7日で走ったのは ${ran}日）${missedToday ? "・今日の分がまだ無い" : ""}` };
+      return { state: "ok", why: `直近3日は毎日走った（7日で ${ran}日・今日は${runs.has(today) ? "済み" : "9時前"}）` };
     },
   },
 ];
