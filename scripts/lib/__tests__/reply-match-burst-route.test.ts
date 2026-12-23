@@ -1,12 +1,13 @@
 // 2026-12-23 作業員W1（統括役の頼み・竹内さんの決め 9e0ef8e5）: 返信の一致の物差しの穴（道を番の返事のまとまりで決める）の試験
 // 実行: npx tsx scripts/lib/__tests__/reply-match-burst-route.test.ts
 // 材料は本番の外れ 12/02〜19 の「AIX の番を返信にした」20番そのもの（line_watch_turns・お客様の名前・URL・住所・番号は伏せた・会話の id は置き換えた）。
-//   20番を両側から読んだ内訳がそのまま答え: 内覧の挨拶だけ 4（19903・20390・22086・22126）・AI の道なし 1（24873）・
-//   二段が果たされた 5（19520・20643・21054・21342・25257）・後の AIX を道に入れない＝返信どうしの中身の外れに移る 3（20732・21697・22179）・
-//   本当に AIX の番を返信にした 7（22021・22160・22252・23303・23417・23855・24140）
+// 決めは本物の外れの表の作り（W2 scripts/lib/realmiss-table.ts・統括役の採用 12/23）と同じ3つ。答えは表の作りで同じ20番を数えた答え
+//   （AI の道の符号・スタッフの道の符号・mustNot）と同じにする。表と違うのは ④ AI の道なし（24873）だけ（理由は部品の頭）
+//   20番の内訳（on）: 数えない 4（挨拶だけ 19903・22021・22086／AI の道なし 24873）・
+//   返信どうし＝道は一致で中身を比べる 8（20390・20643・21697・22179・19520・21054・21342・20732）・AIX の番を返信にした 8（22126・22160・22252・23303・23417・23855・24140・25257）
 import assert from "node:assert/strict";
 import { classifyTurn, type WatchTurn } from "../reply-match-daily";
-import { burstRouteOf, draftPromisesOf, fulfilsPromise, CHECK_THEN_CONTACT_RE, GREETING_ONLY_GAP_MIN } from "../reply-match-burst-route";
+import { burstRouteOf, greetingOnlyFirstSend, staffCodesOf, aiCodesOf, replyCodesOf, aixCodeOf, fulfilCodeOf, GREETING_TEXT_MS, type BurstRouteInput } from "../reply-match-burst-route";
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 type Fx = WatchTurn & { id: number; customer_last_at: string | null; staff_aix: Array<{ at: string; burst: boolean; aix_type: string; by?: string }>; staff_texts: Array<{ at: string; burst: boolean; text: string }> };
 const FX: Fx[] = [
@@ -39,7 +40,7 @@ const withEnv = <T>(v: string | undefined, f: () => T): T => {
   try { return f(); } finally { if (old === undefined) delete process.env[ENV]; else process.env[ENV] = old; }
 };
 
-// ── 今の数え方（off）: 20番とも「AIX の番を返信にした」（W2 の表 realmiss-1202-1219 と同じ）
+// ── 今の数え方（off）: 20番とも「AIX の番を返信にした」（W2 の外れの表 realmiss-1202-1219 の元と同じ）
 for (const r of FX) {
   const c = withEnv(undefined, () => classifyTurn(r));
   t(`off: ${r.id} は AIX の番を返信にした`, c.skip === null && c.staffRoute === "aix" && c.aiRoute === "reply" && c.judgeMatch === false && c.cause === "aix_as_reply");
@@ -47,35 +48,67 @@ for (const r of FX) {
 
 // ── 新しい数え方（on）
 const on = (id: number) => withEnv("on", () => classifyTurn(byId(id)));
-for (const id of [19903, 20390, 22086, 22126]) t(`on: ${id} は内覧の挨拶だけ＝数えない`, on(id).skip === "greeting_only");
-t("on: 24873 は AI の道が無い＝数えない", on(24873).skip === "no_ai_output");
-for (const id of [19520, 20643, 21054, 21342, 25257]) { const c = on(id); t(`on: ${id} は二段が果たされた＝一致`, c.skip === null && c.judgeMatch === true && c.content === null && c.cause === null); }
-for (const id of [20732, 21697, 22179]) { const c = on(id); t(`on: ${id} は後の AIX を道に入れない＝返信どうしの中身の外れ`, c.skip === null && c.staffRoute === "reply" && c.judgeMatch === true && c.content !== "match" && c.cause !== null && c.cause !== "aix_as_reply"); }
-for (const id of [22021, 22160, 22252, 23303, 23417, 23855, 24140]) { const c = on(id); t(`on: ${id} は本当に AIX の番を返信にした`, c.skip === null && c.staffRoute === "aix" && c.cause === "aix_as_reply"); }
-// 数の内訳（20番 → 数えない 5・一致 5・外れ 10＝AIX の番を返信 7＋中身 3）
+for (const id of [19903, 22021, 22086]) t(`on: ${id} は内覧の挨拶だけ＝数えない`, on(id).skip === "greeting_only");
+t("on: 24873 は AI の道が無い＝数えない（表と違える所④）", on(24873).skip === "no_ai_output");
+for (const id of [20390, 20643, 21697, 22179, 19520, 21054, 21342, 20732]) {
+  const c = on(id);
+  t(`on: ${id} はまとまりが返信＝返信どうし（道は一致・中身を比べる）`, c.skip === null && c.staffRoute === "reply" && c.aiRoute === "reply" && c.judgeMatch === true && c.content !== null && c.content !== "match" && c.cause !== null && c.cause !== "aix_as_reply");
+}
+for (const id of [22126, 22160, 22252, 23303, 23417, 23855, 24140, 25257]) { const c = on(id); t(`on: ${id} は AIX の番を返信にした`, c.skip === null && c.staffRoute === "aix" && c.judgeMatch === false && c.cause === "aix_as_reply"); }
 const all = withEnv("on", () => FX.map((r) => classifyTurn(r)));
-t("on の内訳", all.filter((c) => c.skip).length === 5 && all.filter((c) => !c.skip && c.cause === null).length === 5
-  && all.filter((c) => c.cause === "aix_as_reply").length === 7 && all.filter((c) => c.cause && c.cause !== "aix_as_reply").length === 3);
+t("on の内訳（数えない 4・返信どうし 8・AIX の番を返信 8）", all.filter((c) => c.skip).length === 4 && all.filter((c) => c.cause === "aix_as_reply").length === 8
+  && all.filter((c) => !c.skip && c.cause && c.cause !== "aix_as_reply").length === 8 && all.every((c) => c.skip || c.cause));
 
-// ── 部品の細かい所
-t("21697: 翌日の内覧の挨拶は道に入れない", burstRouteOf(byId(21697)).staffRoute === "reply" && burstRouteOf(byId(21697)).laterIgnored.join() === "greeting_viewing");
-t("22179: 前の番の約束の見積書（後）は道に入れない", burstRouteOf(byId(22179)).laterIgnored.length === 4 && !burstRouteOf(byId(22179)).twoStageFulfilled);
-t("22021: 挨拶＋確かめの結果は答え＝数える", burstRouteOf(byId(22021)).skip === null);
-t("22160: まとまりで別の AIX（待ち合わせ）を先に押した番は、AI の約束があっても一致にしない", burstRouteOf(byId(22160)).twoStageFulfilled === false);
-t("25257: 「募集状況を確認してご連絡いたします」は確認の約束（見張りの draft_acts には無い）",
-  CHECK_THEN_CONTACT_RE.test(String(byId(25257).draft_last).normalize("NFKC")) && draftPromisesOf(byId(25257)).has("check_promise")
-  && !(byId(25257).verdict_detail as { draft_acts?: string[] }).draft_acts?.includes("check_promise"));
-t("約束を果たす AIX の組", fulfilsPromise("property_check_result", new Set(["check_promise"])) && fulfilsPromise("acknowledge_check", new Set(["check_promise"]))
-  && fulfilsPromise("property_recommendation", new Set(["pickup_promise"])) && fulfilsPromise("estimate_sheet", new Set(["estimate_promise"]))
-  && !fulfilsPromise("meeting_place", new Set(["check_promise", "estimate_promise", "pickup_promise"])) && !fulfilsPromise("estimate_sheet", new Set(["check_promise"])));
-const g = byId(19903);
-const quick: Fx = { ...g, customer_last_at: new Date(Date.parse(g.staff_aix[0].at) - 5 * 60_000).toISOString() };
-t(`挨拶がお客様の発言から${GREETING_ONLY_GAP_MIN}分より前なら返事として数える`, burstRouteOf(quick).skip === null && burstRouteOf(quick).staffRoute === "aix");
-const noGreet: Fx = { ...byId(20390), staff_aix: [] };
-t("挨拶の印が窓に無い到着の確かめは数える", burstRouteOf(noGreet).skip === null && burstRouteOf(noGreet).staffRoute === "reply");
-const o = byId(21697);
-const old: Fx = { ...o, staff_texts: o.staff_texts.map(({ burst: _b, ...x }) => x as Fx["staff_texts"][number]), staff_aix: o.staff_aix.map(({ burst: _b, ...x }) => x as Fx["staff_aix"][number]) };
-t("burst の印の無い古い行は今まで通り（窓の AIX で AIX）", burstRouteOf(old).staffRoute === "aix" && burstRouteOf(old).laterIgnored.length === 0);
-t("23303: ブレインの道が無くても下書きがあれば数える", burstRouteOf(byId(23303)).skip !== "no_ai_output");
+// ── 表の作り（W2）と同じ答え: 同じ20番で表が出した AI の符号・スタッフの符号・mustNot（表の作りを伏せた20番に当てた値）
+const W2: Record<number, { acc: string; ai: string; mustNot: string }> = {
+  19520: { acc: "2段:check", ai: "2段:check,2段:pickup,2段:estimate", mustNot: "2段:pickup,2段:estimate" },
+  20390: { acc: "返信", ai: "返信", mustNot: "" },
+  20643: { acc: "2段:pickup", ai: "2段:pickup", mustNot: "" },
+  20732: { acc: "2段:estimate", ai: "返信", mustNot: "返信" },
+  21054: { acc: "返信,2段:check", ai: "2段:check,2段:estimate", mustNot: "2段:estimate" },
+  21342: { acc: "2段:estimate", ai: "2段:pickup,2段:estimate", mustNot: "2段:pickup" },
+  21697: { acc: "返信", ai: "2段:check", mustNot: "2段:check" },
+  22126: { acc: "AIX:application_push", ai: "返信", mustNot: "返信" },
+  22160: { acc: "AIX:meeting_place", ai: "2段:estimate", mustNot: "2段:estimate" },
+  22179: { acc: "2段:estimate", ai: "返信", mustNot: "返信" },
+  22252: { acc: "AIX:condition_hearing", ai: "2段:pickup", mustNot: "2段:pickup" },
+  23303: { acc: "AIX:condition_hearing", ai: "2段:check,2段:pickup", mustNot: "2段:check,2段:pickup" },
+  23417: { acc: "AIX:phone_call", ai: "返信", mustNot: "返信" },
+  23855: { acc: "AIX:estimate_sheet,2段:estimate", ai: "返信", mustNot: "返信" },
+  24140: { acc: "AIX:物件,2段:pickup", ai: "返信", mustNot: "返信" },
+  25257: { acc: "AIX:property_check_result,2段:check", ai: "2段:estimate", mustNot: "2段:estimate" },
+};
+for (const [id, w] of Object.entries(W2)) {
+  const b = burstRouteOf(byId(Number(id)));
+  t(`表と同じ符号: ${id}`, b.skip === null && b.staffCodes.join() === w.acc && b.aiCodes.join() === w.ai && b.mustNot.join() === w.mustNot);
+}
+for (const id of [19903, 22021, 22086]) t(`表と同じ: ${id} は挨拶だけ`, greetingOnlyFirstSend(byId(id)) && burstRouteOf(byId(id)).skip === "greeting_only");
+t("表と違える所④: 24873 は表では mustNot=返信（試験でブレインが作り直す）・物差しは AI の道が無いので数えない", burstRouteOf(byId(24873)).skip === "no_ai_output" && aiCodesOf(byId(24873), "reply").join() === "返信");
+
+// ── 部品の細かい所（表の作りの試験と同じ形の作り物）
+const T0 = Date.parse("2026-12-07T03:40:56.207Z");
+const at = (min: number) => new Date(T0 + min * 60_000).toISOString();
+const row = (o: Partial<BurstRouteInput>): BurstRouteInput => ({ customer_turn_at: at(0), customer_last_at: at(0), verdict_detail: {}, brain_reply_mode: "auto_reply", brain_action: "", draft_last: "はい", staff_texts: [], staff_aix: [], ...o });
+t("符号: 約束の無い返信は 返信・約束は決まった順", replyCodesOf(["guarantor_detail", "cost_amount"]).join() === "返信" && replyCodesOf(["estimate_promise", "check_promise"]).join() === "2段:check,2段:estimate");
+t("符号: 物件の4種は AIX:物件・物件確認した の族は property_check_result", aixCodeOf("property_recommendation") === "AIX:物件" && aixCodeOf("acknowledge_check") === "AIX:property_check_result" && aixCodeOf("greeting_viewing") === "AIX:greeting_viewing" && aixCodeOf("") === null);
+t("符号: AIX を果たす約束", fulfilCodeOf("AIX:property_check_result") === "2段:check" && fulfilCodeOf("AIX:物件") === "2段:pickup" && fulfilCodeOf("AIX:estimate_sheet") === "2段:estimate" && fulfilCodeOf("AIX:greeting_viewing") === null);
+t("②: 挨拶の文が押した時刻と同じ分なら挨拶だけ", greetingOnlyFirstSend(row({ staff_aix: [{ aix_type: "greeting_viewing", at: at(1351), burst: true }], staff_texts: [{ text: "本日はよろしくお願いいたします！！", at: at(1351), burst: true }] })));
+t("②: 挨拶の AIX だけ（手打ちなし）も・印の無い古い形も挨拶だけ", greetingOnlyFirstSend(row({ staff_aix: [{ aix_type: "greeting_viewing" }] })) && greetingOnlyFirstSend(row({ verdict_detail: { staff_aix: ["greeting_viewing"] } })));
+t(`②: 挨拶の前後${GREETING_TEXT_MS / 60_000}分の外に人の返事がある番は数える`, !greetingOnlyFirstSend(row({ staff_aix: [{ aix_type: "greeting_viewing", at: at(10), burst: true }], staff_texts: [{ text: "承知しました", at: at(2), burst: true }] }))
+  && greetingOnlyFirstSend(row({ staff_aix: [{ aix_type: "greeting_viewing", at: at(10), burst: true }], staff_texts: [{ text: "本日はよろしくお願いします", at: at(13), burst: true }] })));
+t("②: 時刻の分からない手打ちは人の返事・挨拶でない AIX があれば数える", !greetingOnlyFirstSend(row({ staff_aix: [{ aix_type: "greeting_viewing" }], staff_texts: ["承知しました"] }))
+  && !greetingOnlyFirstSend(row({ staff_aix: [{ aix_type: "greeting_viewing", at: at(5), burst: true }, { aix_type: "application_push", at: at(6), burst: true }] })));
+t("②: まとまりの後の挨拶は数えない（まとまりは手打ち）", !greetingOnlyFirstSend(row({ staff_aix: [{ aix_type: "greeting_viewing", at: at(211), burst: false }], staff_texts: [{ text: "承知しました", at: at(120), burst: true }] })));
+const g21054 = row({ verdict_detail: { staff_acts: [], draft_acts: ["check_promise", "estimate_promise"] }, staff_aix: [{ aix_type: "property_check_result", at: at(19), burst: false }], staff_texts: [{ text: "空いております！！", at: at(8), burst: true }] });
+t("③: まとまりの後に果たした確認の約束は符号に入る（AIX の符号は入れない）", staffCodesOf(g21054, "reply").join() === "返信,2段:check" && burstRouteOf(g21054).mustNot.join() === "2段:estimate");
+const fulfilLater = row({ verdict_detail: { draft_acts: ["check_promise"] }, staff_aix: [{ aix_type: "meeting_place", at: at(3), burst: true }, { aix_type: "property_check_result", at: at(40), burst: false }], staff_texts: [] });
+t("③: まとまりで別の AIX・後で確認の結果 → AI の確認の約束は果たされた（道の一致）", burstRouteOf(fulfilLater).twoStageFulfilled && withEnv("on", () => classifyTurn({ ...fulfilLater, conversation_id: "c-x", verdict: "different", verdict_detail: { reason: "text_but_aix", draft_acts: ["check_promise"] } } as WatchTurn)).judgeMatch === true);
+const aiAixLater = row({ brain_reply_mode: "aix", brain_action: "property_check_result", verdict_detail: { path: "AIX", brain_aix: "property_check_result", staff_acts: ["check_promise"] }, staff_aix: [{ aix_type: "property_check_result", at: at(40), burst: false }], staff_texts: [{ text: "確認いたします！！", at: at(2), burst: true }] });
+t("③: スタッフはまとまりで約束の返信・後で AIX → AI が AIX を直接は道が違う（AIX の符号は入れない）", burstRouteOf(aiAixLater).staffRoute === "reply" && burstRouteOf(aiAixLater).mustNot.join() === "AIX:property_check_result"
+  && withEnv("on", () => classifyTurn({ ...aiAixLater, conversation_id: "c-x", verdict: "different", verdict_detail: { ...(aiAixLater.verdict_detail as object), reason: "aix_but_text" } } as WatchTurn)).cause === "scene");
+t("①: まとまりの印が無い古い行は今まで通り（窓の AIX で AIX）", (() => { const o = byId(21697); const old = { ...o, staff_texts: o.staff_texts.map((x) => ({ at: x.at, text: x.text })), staff_aix: o.staff_aix.map((x) => ({ at: x.at, aix_type: x.aix_type })) }; return burstRouteOf(old).staffRoute === "aix"; })());
+t("①: 行の staff_aix が空の古い形は見張りの名前（まとまりの中）", burstRouteOf(row({ verdict_detail: { staff_aix: ["estimate_sheet"] }, staff_texts: ["こちらです"] })).staffRoute === "aix");
+t("①: 21697 は翌日の挨拶を道に入れない", burstRouteOf(byId(21697)).staffRoute === "reply" && burstRouteOf(byId(21697)).laterIgnored.join() === "greeting_viewing");
+t("④: 23303 はブレインの道が無くても下書きがあれば数える", burstRouteOf(byId(23303)).skip === null);
 t("off の時は今まで通り（後の AIX でも AIX）", withEnv("off", () => classifyTurn(byId(21697))).cause === "aix_as_reply");
 console.log(`reply-match-burst-route: ${n} 件 OK`);

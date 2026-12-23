@@ -117,7 +117,7 @@ export function classifyTurn(t: WatchTurn, isTest: (cid: string) => boolean = ()
   if (SKIP_REASONS.has(reason)) return { ...base, skip: reason };
   if (POST_APPLY_STATUSES.has(String(t.conv_status ?? ""))) return { ...base, skip: "post_apply" };
   // 2026-12-23 W1（REPLY_MATCH_BURST_ROUTE・既定 off）: 道は返事のまとまり（burst）で決める・内覧の挨拶だけの番と AI の道が無い番は数えない・
-  //   後の AIX が AI の約束を果たした番は一致（reply-match-burst-route.ts・12/02〜19 の「AIX の番を返信にした」20番のうち11番が物差しの穴だった）
+  //   スタッフがまとまりで AIX の番は AI の約束が全部その AIX（まとまり・その後）で果たされたら一致（reply-match-burst-route.ts・本物の外れの表の作りと同じ3つの決め）
   const br = replyMatchBurstRouteOn() ? burstRouteOf(t) : null;
   if (br?.skip) return { ...base, skip: br.skip };
   const staffAix = arr(vd.staff_aix).length > 0 || arr(t.staff_aix).length > 0;
@@ -131,8 +131,7 @@ export function classifyTurn(t: WatchTurn, isTest: (cid: string) => boolean = ()
   const laterAix = replyMatchLaterAixOn() && laterAixAfterSameText({ aiRoute, staffRoute, verdict: t.verdict, reason });
   const judgeMatch = reason === "two_stage_fulfilled" || !!byText || laterAix || !!br?.twoStageFulfilled ? true : staffRoute === aiRoute;
   let content: TurnClass["content"] = null, edit: TurnClass["edit"] = null, sim: number | null = null, cause: Cause | null = null;
-  // 二段が果たされた番は見張りの two_stage_fulfilled と同じく中身を比べない（約束の文の言い回しの違いで外れにしない）
-  if (staffRoute === "reply" && !br?.twoStageFulfilled) {
+  if (staffRoute === "reply") {
     const draft = String(t.draft_last ?? "").trim();
     if (aiRoute === "reply") {
       content = t.verdict === "same" || t.verdict === "same_meaning" ? "match" : t.verdict === "partial" ? "partial" : "different";

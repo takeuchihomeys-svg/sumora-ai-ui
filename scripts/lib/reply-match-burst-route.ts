@@ -1,18 +1,25 @@
 // scripts/lib/reply-match-burst-route.ts — 返信の一致の物差しで、竹内さん（スタッフ）の道を「番の返事のまとまり（burst）」で決める（純関数・DB/LLM なし）
 //
 // 2026-12-23 作業員W1（統括役の頼み・竹内さんの決め 9e0ef8e5「詰まりはまず埋める」・KB a42e7458 の外れの表の物差し）:
-//   本番の外れ 12/02〜19 の「AIX の番を返信にした」20番を両側から読むと、11番は物差しの穴だった（scratchpad realmiss-1202-1219.json）:
+//   本番の外れ 12/02〜19 の「AIX の番を返信にした」20番を両側から読むと、11番は物差しの穴だった:
 //   classifyTurn は番の窓（次のお客様の発言まで・最大24時間）に AIX が1つでもあると、竹内さんの道を AIX にしていた。
-//   見張り（line-watch-judge）は返事のまとまり（最初の送信から10分以内のつながり・最長30分）を burst の印で持っているのに、物差しは使っていなかった。
-//   ① 道は burst の送信で決める（後の AIX＝翌日の内覧の挨拶・前の番の約束の見積書は番の道に入れない）実物 21697・22179
-//   ② 番に人が返事をしておらず、最初の送信が内覧当日・内覧後の挨拶（greeting_viewing・到着の確かめ・内覧の場の申込の案内）だけの番は
-//      「なし」＝分母から外す 実物 19903・20390・22086・22126（見張りの M4 after_viewing_greeting と同じ考え・こちらはお客様の文が無くても
-//      人の側だけで決める: 挨拶の印がある窓・お客様の最後の発言から60分以上後・挨拶の文に確かめの結果の報告が無い）
-//   ③ AI の下書きの約束（確認・ピックアップ・見積）を、窓の中の後の AIX が果たした番は一致（見張りの two_stage_fulfilled と同じ考え・
-//      見張りは burst の AIX だけを見ていた）実物 19520・20643・21054・21342・25257
-//   ④ AI の道が無い番（下書きもブレインの道も無い）は数えない 実物 24873
+//   見張り（line-watch-judge）は返事のまとまりを burst の印で持っているのに、物差しは使っていなかった。
+//
+// 決めは本物の外れの表の作り（W2 scripts/lib/realmiss-table.ts・統括役の採用 12/23）と同じ3つ。表の数と本番の数を同じ番で比べられるように、値も同じ:
+//   ① 道はまとまりの送信だけで決める（まとまり＝見張りの印・line-watch-judge の BURST_GAP_MIN=10・BURST_SPAN_MIN=30。印の無い古い形は「まとまりの中」）
+//      後の AIX（翌日の内覧の挨拶・前の番の約束の見積書）は番の道にしない 実物 21697・22179・20390
+//   ② 人の返事が無く、まとまりで押した AIX が内覧当日・内覧後の挨拶（greeting_viewing）だけ、かつ手打ちが全部 押した時刻の±3分の内（挨拶の文）の番は数えない
+//      実物 19903・22021・22086（時刻の分からない手打ちは人の返事とみなす）
+//   ③ まとまりの後、同じ窓（お客様の最後の通の後〜次のお客様の通の前・最長24時間＝見張りの staffWindowOf）で約束を果たす AIX
+//      （確認の結果→2段:check・物件→2段:pickup・見積書→2段:estimate）を送った番は、その約束もスタッフの道の符号に入れる。AIX の符号そのものは入れない
+//      AI の道の符号が全部スタッフの符号に入っていれば道は一致（＝表の mustNot が空）。実物 20643 は一致・19520・21054・21342 は AI が
+//      スタッフの言わない約束を足した外れのまま（返信どうしの番は今まで通り中身を比べる）
+//   表と違える所（理由）:
+//   ④ AI の下書きもブレインの道も種類も無い番は数えない（実物 24873）。本番の物差しは本番の AI の道を比べる物で、道が無い番を「AIX の番を返信にした」に
+//      数えると外れの元を取り違える。表は試験でブレインが作り直すので問題にしてよい
+//   表だけの外し（申込以降の文・スタッフだけが知る事の手打ち・型の字 M/?/S）は物差しには入れない（物差しは今まで通り会話の状態で申込以降を外す）
 //   既定 off（段の表 REPLY_MATCH_BURST_ROUTE）。記録だけの物差し（ブレインの判断・文は変えない）。on にする時は古い数え方と新しい数え方を並べて竹内さんに見せる。
-import { staffActsOf, APPLY_DOCS_RE, APPLY_FORM_RE } from "../../app/lib/customer-sim-shadow";
+import { staffActsOf } from "../../app/lib/customer-sim-shadow";
 import { stagedOnGlobal } from "../../app/lib/staged-global";
 
 export const replyMatchBurstRouteOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_BURST_ROUTE", env);
@@ -33,111 +40,125 @@ export type BurstRoute = {
   skip: BurstSkip | null;
   /** 番の返事のまとまりで決めた竹内さん（スタッフ）の道 */
   staffRoute: "reply" | "aix" | null;
-  /** AI の約束を窓の中の AIX が果たした（一致に数える） */
+  /** スタッフの道の符号（まとまりの送信＋まとまりの後に果たした約束）＝表の accept と同じ */
+  staffCodes: string[];
+  /** 本番の AI の道の符号（ブレインが AIX ならその種類・返信なら下書きの約束） */
+  aiCodes: string[];
+  /** AI の符号のうちスタッフの符号に無い物＝表の mustNot と同じ（空なら道は一致） */
+  mustNot: string[];
+  /** AI は返信・スタッフはまとまりで AIX の番で、AI の約束が全部スタッフの AIX（まとまり・その後）で果たされた（道の一致に数える） */
   twoStageFulfilled: boolean;
   /** 番の道に入れなかった後の AIX の種類 */
   laterIgnored: string[];
   why: string;
 };
 
-type Press = { type: string; at: string | null; burst: boolean | null };
-type Txt = { text: string; at: string | null; burst: boolean | null };
+/** ② 挨拶の文とみなす間（押した時刻から±3分・実物は同じ分〜2分後）。表の作りと同じ値 */
+export const GREETING_TEXT_MS = 3 * 60_000;
+/** ② 内覧当日・内覧後の挨拶（greeting_viewing は内覧前の当日の挨拶と内覧後のお礼の両方） */
+export const GREETING_ONLY_AIX: ReadonlySet<string> = new Set(["greeting_viewing"]);
+
+type Press = { type: string; atMs: number | null; burst: boolean | null };
+type Txt = { text: string; atMs: number | null; burst: boolean | null };
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const boolOrNull = (v: unknown): boolean | null => (v === true ? true : v === false ? false : null);
-function pressesOf(v: unknown): Press[] {
-  return arr(v).map((x) => {
-    if (typeof x === "string") return { type: x, at: null, burst: null };
-    const o = (x ?? {}) as { aix_type?: unknown; at?: unknown; burst?: unknown };
-    return { type: String(o.aix_type ?? ""), at: typeof o.at === "string" ? o.at : null, burst: boolOrNull(o.burst) };
-  }).filter((p) => p.type);
+const uniq = <T,>(xs: T[]): T[] => [...new Set(xs)];
+const msOf = (v: unknown): number | null => { const t = Date.parse(String(v ?? "")); return Number.isFinite(t) ? t : null; };
+const flagOf = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
+
+/** ① まとまりの中か（印が無い時は中） */
+export const inBurst = (x: { burst: boolean | null }): boolean => x.burst !== false;
+/** スタッフが押した AIX（行の staff_aix・押した順。行が空の古い形だけ見張りの名前 verdict_detail.staff_aix＝まとまりか分からない） */
+export function staffPressesOf(t: Pick<BurstRouteInput, "verdict_detail" | "staff_aix">): Press[] {
+  const row = arr(t.staff_aix).map((x): Press => (typeof x === "string"
+    ? { type: x.trim(), atMs: null, burst: null }
+    : { type: String((x as { aix_type?: unknown })?.aix_type ?? "").trim(), atMs: msOf((x as { at?: unknown })?.at), burst: flagOf((x as { burst?: unknown })?.burst) }))
+    .filter((p) => p.type);
+  if (row.length) return row;
+  return uniq(arr((t.verdict_detail ?? {}).staff_aix).map((s) => String(s).trim()).filter(Boolean)).map((type) => ({ type, atMs: null, burst: null }));
 }
-function textsOf(v: unknown): Txt[] {
-  return arr(v).map((x) => {
-    if (typeof x === "string") return { text: x, at: null, burst: null };
-    const o = (x ?? {}) as { text?: unknown; at?: unknown; burst?: unknown };
-    return { text: String(o.text ?? ""), at: typeof o.at === "string" ? o.at : null, burst: boolOrNull(o.burst) };
-  }).filter((t) => t.text.trim());
+/** スタッフの手打ちの文（AIX の文は見張りが除いている） */
+export function staffTextsOf(t: Pick<BurstRouteInput, "staff_texts">): Txt[] {
+  return arr(t.staff_texts).map((x): Txt => (typeof x === "string"
+    ? { text: x, atMs: null, burst: null }
+    : { text: String((x as { text?: unknown })?.text ?? ""), atMs: msOf((x as { at?: unknown })?.at), burst: flagOf((x as { burst?: unknown })?.burst) }))
+    .filter((x) => x.text.trim());
 }
-const ms = (s: string | null | undefined) => (s ? Date.parse(s) : NaN);
+/** ② 人の返事が無く、最初の送信（まとまり）が内覧当日・内覧後の挨拶だけの番 */
+export function greetingOnlyFirstSend(t: Pick<BurstRouteInput, "verdict_detail" | "staff_aix" | "staff_texts">): boolean {
+  const ps = staffPressesOf(t).filter(inBurst);
+  if (!ps.length || !ps.every((p) => GREETING_ONLY_AIX.has(p.type))) return false;
+  return staffTextsOf(t).filter(inBurst).every((x) => x.atMs !== null && ps.some((p) => p.atMs !== null && Math.abs((x.atMs as number) - p.atMs) <= GREETING_TEXT_MS));
+}
 
-/** 内覧当日・内覧後の挨拶の書き出し（AIX【内覧の挨拶】の文・手で直した物も）と、内覧の場の到着の確かめ */
-export const VIEWING_DAY_OPENER_RE =
-  /本日[^。！!？?\n]{0,14}(?:より|から)[^。！!？?\n]{0,10}ご案内させて(?:頂|いただ)きます|本日は?(?:お忙しい(?:中|ところ))?お時間(?:を)?(?:頂|いただ)き(?:誠に)?(?:ありがとう|有難う)|到着(?:して)?(?:おり|い)ますでしょうか|お気をつけてお越しください|(?:現地|エントランス)[^。！!？?\n]{0,10}(?:到着|お待ちして)/;
-/** 挨拶の文に書き足した確かめの結果・答え（これがあれば番の答え＝「なし」にしない）実物 22021 */
-export const RESULT_REPORT_RE =
-  /確認させて(?:頂|いただ)きました(?:が|ところ)|募集に出て(?:い|お)(?:ない|りません)|募集(?:中|して(?:おり|い))(?:です|となります|でございます|ます)|(?:お)?申し?込み?が入って|空いて(?:おり|い)ます|[0-9][0-9,]{3,}\s*円/;
-const greetingLike = (t: string) => VIEWING_DAY_OPENER_RE.test(t.normalize("NFKC")) && !RESULT_REPORT_RE.test(t.normalize("NFKC"));
-const applyDocsLike = (t: string) => APPLY_DOCS_RE.test(t.normalize("NFKC")) || APPLY_FORM_RE.test(t.normalize("NFKC"));
-/** ②の線: お客様の最後の発言から最初の送信までの分（これより短い番は返事として数える） */
-export const GREETING_ONLY_GAP_MIN = 60;
-
-/**
- * 確認の約束の言い方のうち CHECK_PROMISE_RE（customer-sim-shadow）が拾わない形: 「募集状況を確認してご連絡いたします」（実物 25257）。
- *   見張りの draft_acts にも入っていなかった（estimate だけ）
- */
-export const CHECK_THEN_CONTACT_RE =
-  /(?:募集状況|空室|空き状況|空き|入居可能日|管理会社|オーナー)[^\n。！!？?]{0,20}確認(?:し|致し|いたし)(?:て|た上で)[^\n。！!？?]{0,12}(?:ご連絡|ご報告|お知らせ)(?:させて(?:頂|いただ)きます|致します|いたします|します)/;
-
-/** AI の下書きの約束（見張りの draft_acts ＋下書きを読み直した物） */
-export function draftPromisesOf(t: Pick<BurstRouteInput, "draft_last" | "verdict_detail">): Set<"check_promise" | "pickup_promise" | "estimate_promise"> {
-  const out = new Set<"check_promise" | "pickup_promise" | "estimate_promise">();
-  const keep = (a: string) => { if (a === "check_promise" || a === "pickup_promise" || a === "estimate_promise") out.add(a); };
-  for (const a of arr((t.verdict_detail ?? {}).draft_acts)) keep(String(a));
-  const draft = String(t.draft_last ?? "");
-  if (draft.trim()) {
-    for (const a of staffActsOf(draft)) keep(a);
-    if (CHECK_THEN_CONTACT_RE.test(draft.normalize("NFKC"))) out.add("check_promise");
+// ─── 道の符号（試験の採点 scripts/lib/brain-exam-score.ts と同じ語彙・表の作りと同じ） ───
+const PROMISE_KIND: ReadonlyArray<[string, string]> = [["check_promise", "check"], ["pickup_promise", "pickup"], ["estimate_promise", "estimate"]];
+/** 返信の言った事 → 道の符号（約束があれば 2段:<種類>・無ければ 返信） */
+export function replyCodesOf(acts: Iterable<string>): string[] {
+  const s = new Set([...acts].map(String));
+  const kinds = PROMISE_KIND.filter(([a]) => s.has(a)).map(([, k]) => `2段:${k}`);
+  return kinds.length ? kinds : ["返信"];
+}
+const PROP_RE = /^property_(?:send|recommendation|pickup|search)$/;
+/** AIX の種類 → 道の符号（物件の4種は族・物件確認した の族は property_check_result） */
+export function aixCodeOf(action: string | null | undefined): string | null {
+  const a = String(action ?? "").trim();
+  if (!a) return null;
+  if (PROP_RE.test(a)) return "AIX:物件";
+  if (a === "property_check_result" || a === "acknowledge_check") return "AIX:property_check_result";
+  return `AIX:${a}`;
+}
+/** その AIX を果たす約束の返信（見張りの two_stage_fulfilled と同じ組） */
+export function fulfilCodeOf(aixCode: string): string | null {
+  if (aixCode === "AIX:property_check_result") return "2段:check";
+  if (aixCode === "AIX:物件") return "2段:pickup";
+  if (aixCode === "AIX:estimate_sheet") return "2段:estimate";
+  return null;
+}
+const actsField = (vd: Record<string, unknown>, k: string): string[] | null => (Array.isArray(vd[k]) ? (vd[k] as unknown[]).map(String) : null);
+const isCode = (x: string | null): x is string => !!x;
+/** ①③ スタッフの道の符号（まとまりの送信＋まとまりの後に約束を果たした AIX の約束・AIX の符号そのものは入れない） */
+export function staffCodesOf(t: BurstRouteInput, staffRoute: "reply" | "aix"): string[] {
+  const ps = staffPressesOf(t);
+  const later = uniq(ps.filter((p) => !inBurst(p)).map((p) => p.type)).map(aixCodeOf).filter(isCode).map(fulfilCodeOf).filter(isCode);
+  if (staffRoute === "aix") {
+    const aix = uniq(ps.filter(inBurst).map((p) => p.type)).map(aixCodeOf).filter(isCode);
+    return uniq([...aix, ...aix.map(fulfilCodeOf).filter(isCode), ...later]);
   }
-  return out;
+  const acts = actsField(t.verdict_detail ?? {}, "staff_acts") ?? [...staffActsOf(staffTextsOf(t).filter(inBurst).map((x) => x.text).join("\n"))];
+  return uniq([...replyCodesOf(acts), ...later]);
 }
-/** その AIX が約束を果たすか（見張りの two_stage_fulfilled と同じ組・物件確認した の族を含む） */
-export function fulfilsPromise(aix: string, promises: ReadonlySet<string>): boolean {
-  return (promises.has("pickup_promise") && /^property_(?:send|recommendation|search|pickup)$/.test(aix))
-    || (promises.has("check_promise") && (aix === "property_check_result" || aix === "acknowledge_check"))
-    || (promises.has("estimate_promise") && aix === "estimate_sheet");
+/** 本番の AI の道の符号（ブレインが AIX ならその種類・返信なら下書きの言った事） */
+export function aiCodesOf(t: BurstRouteInput, aiRoute: "reply" | "aix"): string[] {
+  const vd = t.verdict_detail ?? {};
+  if (aiRoute === "aix") { const c = aixCodeOf(t.brain_action || String(vd.brain_aix ?? "")); return c ? [c] : ["AIX"]; }
+  return replyCodesOf(actsField(vd, "draft_acts") ?? [...staffActsOf(String(t.draft_last ?? ""))]);
 }
 
 /** 1つの番の竹内さん（スタッフ）の道を返事のまとまりで決める（純関数） */
 export function burstRouteOf(t: BurstRouteInput): BurstRoute {
-  const presses = pressesOf(t.staff_aix);
-  const texts = textsOf(t.staff_texts);
-  // 古い行（burst の印が無い）は今まで通り窓の全部をまとまりとみなす
-  const hasFlags = [...presses, ...texts].some((x) => x.burst !== null);
-  const inBurst = (x: { burst: boolean | null }) => (hasFlags ? x.burst === true : true);
-  const bp = presses.filter(inBurst);
-  const bt = texts.filter(inBurst);
+  const presses = staffPressesOf(t);
+  const texts = staffTextsOf(t);
   const laterIgnored = presses.filter((p) => !inBurst(p)).map((p) => p.type);
   const vd = (t.verdict_detail ?? {}) as Record<string, unknown>;
   const aiRoute: "reply" | "aix" = t.brain_reply_mode === "aix" || vd.path === "AIX" ? "aix" : "reply";
-  const base = { laterIgnored, twoStageFulfilled: false };
+  const none = { staffCodes: [] as string[], aiCodes: [] as string[], mustNot: [] as string[], twoStageFulfilled: false, laterIgnored };
 
+  // ② 内覧の挨拶だけ（番に人が返事をしていない）。表と同じ決めを先に（両方に当たる番の札を表と揃える）
+  if (greetingOnlyFirstSend(t)) return { ...none, skip: "greeting_only", staffRoute: null, why: "最初の送信が内覧当日・内覧後の挨拶だけ" };
   // ④ AI の道が無い（下書きもブレインの道も種類も無い）
   if (!String(t.draft_last ?? "").trim() && !t.brain_reply_mode && !String(t.brain_action ?? "").trim() && aiRoute === "reply") {
-    return { ...base, skip: "no_ai_output", staffRoute: null, why: "AI の下書きもブレインの道も無い" };
+    return { ...none, skip: "no_ai_output", staffRoute: null, why: "AI の下書きもブレインの道も無い" };
   }
 
-  // ② 内覧の挨拶だけ（番に人が返事をしていない）
-  const firstSendMs = Math.min(...[...presses, ...texts].map((x) => ms(x.at)).filter(Number.isFinite));
-  const custMs = ms(t.customer_last_at ?? t.customer_turn_at);
-  const gapMin = Number.isFinite(firstSendMs) && Number.isFinite(custMs) ? (firstSendMs - custMs) / 60_000 : NaN;
-  const viewingDayWindow = presses.some((p) => p.type === "greeting_viewing");
-  const hasApplyPress = bp.some((p) => p.type === "application_push");
-  const greetingOnly = hasFlags && (bp.length + bt.length) > 0
-    && bp.every((p) => p.type === "greeting_viewing" || p.type === "application_push")
-    && bt.every((x) => greetingLike(x.text) || (hasApplyPress && applyDocsLike(x.text)))
-    && viewingDayWindow && Number.isFinite(gapMin) && gapMin >= GREETING_ONLY_GAP_MIN;
-  if (greetingOnly) {
-    return { ...base, skip: "greeting_only", staffRoute: null, why: `最初の送信が内覧の挨拶だけ（${Math.round(gapMin)}分後）` };
-  }
-
-  const staffRoute: "reply" | "aix" | null = bp.length ? "aix" : bt.length ? "reply" : texts.length ? "reply" : presses.length ? "aix" : null;
-  // ③ AI の約束を窓の中の AIX が果たした。まとまりに AIX がある時はその AIX が果たした時だけ（まとまりで別の AIX を先に押した番＝実物 22160 は道が違う）、
-  //   まとまりが手打ちだけの時は後の AIX が果たしてもよい（約束の手打ち→後で結果の AIX の二段）
-  if (aiRoute === "reply" && presses.length) {
-    const promises = draftPromisesOf(t);
-    const pool = bp.length ? bp : presses;
-    const hit = pool.find((p) => fulfilsPromise(p.type, promises));
-    if (hit) return { ...base, skip: null, staffRoute, twoStageFulfilled: true, why: `AI の約束（${[...promises].join("・")}）を ${hit.type} が果たした${inBurst(hit) ? "" : "（まとまりの後）"}` };
-  }
-  return { ...base, skip: null, staffRoute, why: laterIgnored.length && staffRoute === "reply" ? `後の AIX（${laterIgnored.join("・")}）は番の道に入れない` : "" };
+  // ① まとまりの道（まとまりに何も無い時は今まで通り窓の全部）
+  const staffRoute: "reply" | "aix" | null = presses.some(inBurst) ? "aix" : texts.some(inBurst) ? "reply" : presses.length ? "aix" : texts.length ? "reply" : null;
+  if (!staffRoute) return { ...none, skip: null, staffRoute: null, why: "" };
+  // ③ スタッフの符号（まとまりの後に果たした約束も）と AI の符号
+  const staffCodes = staffCodesOf(t, staffRoute);
+  const aiCodes = aiCodesOf(t, aiRoute);
+  const mustNot = aiCodes.filter((x) => !staffCodes.includes(x));
+  const twoStageFulfilled = aiRoute === "reply" && staffRoute === "aix" && mustNot.length === 0;
+  const why = twoStageFulfilled ? `AI の約束（${aiCodes.join("・")}）をスタッフの AIX が果たした`
+    : laterIgnored.length && staffRoute === "reply" ? `後の AIX（${laterIgnored.join("・")}）は番の道に入れない` : "";
+  return { skip: null, staffRoute, staffCodes, aiCodes, mustNot, twoStageFulfilled, laterIgnored, why };
 }
