@@ -3,14 +3,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  aiCodesOf, aixCodeOf, assignExisting, MUSTNOT_PROMISE_TAG, OWNER_ACCEPT_TAG, ownerAcceptOf, OUT_OF_SCOPE_SCENE_RE, burstRouteOf, existingIdNear, watchIdOfSpec, fulfilCodeOf, greetingOnlyFirstSend, guardSpecOf, missSkipReason, missSpecOf, pickGuards, problemPiiLeft, replyCodesOf, SKIP, spread, staffAixTypesOf, staffCodesOf,
+  aiCodesOf, aixCodeOf, assignExisting, MUSTNOT_PROMISE_TAG, OWNER_ACCEPT_TAG, OWNER_FLIP_TAG, ownerAcceptOf, ownerKbsOf, ownerOutcomeOf, OUT_OF_SCOPE_SCENE_RE, burstRouteOf, existingIdNear, watchIdOfSpec, fulfilCodeOf, greetingOnlyFirstSend, guardSpecOf, missSkipReason, missSpecOf, pickGuards, problemPiiLeft, replyCodesOf, SKIP, spread, staffAixTypesOf, staffCodesOf,
   type RealmissRow, type TurnClassLite,
 } from "../realmiss-table";
 import { judgePath, brainPathCode } from "../brain-exam-score";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 const W = "1202-1219";
-const row = (o: Partial<RealmissRow>): RealmissRow => ({ id: 1, conversation_id: "11111111-2222-3333-4444-555555555555", customer_turn_at: "2026-12-07T03:40:56.207+00:00", customer_last_at: "2026-12-07T03:40:56.207+00:00", conv_status: "proposing", verdict: "different", verdict_detail: {}, brain_reply_mode: "auto_reply", brain_action: "", scene_key: "返信:質問", draft_last: "", staff_texts: [], staff_aix: [], ...o });
+const row = (o: Partial<RealmissRow>): RealmissRow => ({ id: 1, conversation_id: "11111111-2222-3333-4444-555555555555", customer_turn_at: "2026-12-07T03:40:56.207+00:00", customer_last_at: "2026-12-07T03:40:56.207+00:00", conv_status: "proposing", verdict: "different", verdict_detail: {}, brain_reply_mode: "auto_reply", brain_action: "", scene_key: "返信:質問", draft_last: "（試験の下書き）", staff_texts: [], staff_aix: [], ...o }); // 2026-12-24 W2: 既定は下書きあり（約束の無い文＝今までと同じ符号）。下書きが空の番は noDraft で外す（試験は下で名指し）
 const cls = (o: Partial<TurnClassLite>): TurnClassLite => ({ skip: null, staffRoute: "reply", aiRoute: "reply", cause: "scene", judgeMatch: false, writerTakeuchi: false, ...o });
 
 // ─── 道の符号 ───
@@ -189,17 +189,105 @@ t("決めの上書き: 正解は決めの道・言ってはいけない道は AI
 t("AI がもう決めの道なら外れにしない（同じ符号）", (() => { const o = missSpecOf(g22252, c22252, "M", W, { includeM: true, owner: { accept: s0 && "spec" in s0 ? s0.spec.mustNot : [], kb: "b13a287b" } }); return "skip" in o && o.skip === SKIP.sameCode; })());
 t("上書きの欄の門: accept が空・kb が id 頭8字でない・kb が無い は使わない", ownerAcceptOf({ accept: [], kb: "b13a287b" }) === null && ownerAcceptOf({ accept: ["AIX:property_check_result"], kb: "b13a287" }) === null && ownerAcceptOf({ accept: ["AIX:property_check_result"] }) === null && ownerAcceptOf(null) === null
   && ownerAcceptOf({ accept: ["AIX:property_check_result", "AIX:property_check_result"], kb: "b13a287b" })?.accept.join() === "AIX:property_check_result");
+// 2026-12-23 W2（統括役 12/23 夜「q680 は探している番の決めと見積の依頼の決めの KB id を必ず欄の kb に」）: 決めが2つの欄
+{
+  const two = ownerAcceptOf({ accept: ["2段:check", "2段:pickup", "2段:estimate"], kb: "0874801e,d0c67ad5" });
+  t("上書きの欄: kb は「,」でつないだ2つでもよい・札は1つずつ", !!two && two.kb === "0874801e,d0c67ad5" && ownerKbsOf(two).join("|") === "0874801e|d0c67ad5");
+  t("上書きの欄: kb は配列でもよい", ownerAcceptOf({ accept: ["返信"], kb: ["1ce03414", "1ce03414"] })?.kb === "1ce03414");
+  t("上書きの欄の門: 1つでも id 頭8字でなければ使わない", ownerAcceptOf({ accept: ["返信"], kb: "0874801e,d0c67ad" }) === null && ownerAcceptOf({ accept: ["返信"], kb: "," }) === null);
+  const s2 = missSpecOf(g22252, c22252, "M", W, { includeM: true, owner: { accept: ["AIX:property_check_result"], kb: "b13a287b,1ce03414" } });
+  t("決めが2つ: 札 決め:<id> を1つずつ・why に両方", "spec" in s2 && s2.spec.tags.includes("決め:b13a287b") && s2.spec.tags.includes("決め:1ce03414") && !s2.spec.tags.includes("決め:b13a287b,1ce03414") && s2.spec.why.includes("b13a287b・1ce03414") && s2.meta.ownerKb === "b13a287b,1ce03414");
+}
+// 上書きの番が表でどうなったか（表の窓の ownerOutcome）
+{
+  const base = { skip: null, staffRoute: "reply" as const, aiRoute: "reply" as const, cause: "material", judgeMatch: false, writerTakeuchi: false };
+  t("ownerOutcome: 窓に無い・数えない・合っていた番・外す・表の行", ownerOutcomeOf(undefined, null) === "窓に無い" && ownerOutcomeOf({ ...base, skip: "staff_only_turn" }, null) === "数えない（staff_only_turn）"
+    && ownerOutcomeOf({ ...base, cause: null }, null) === "合っていた番" && ownerOutcomeOf(base, { skip: SKIP.sameCode }) === `外す: ${SKIP.sameCode}` && ownerOutcomeOf(base, { spec: {} }) === "表の行");
+}
+// 2026-12-24 W2（統括役 12/24・竹内さんの決め 470df100）: 見張りでは合っていた番（cause なし）でも、決めが AI の道を外す番は「決めで外れ」（実物 #19240 q674 の形・文は作り物）
+{
+  const g19240 = row({ id: 19240, scene_key: "返信:検討中・一時保留", verdict: "same", verdict_detail: { reason: "exact", path: "返信", staff_aix: [], draft_acts: [], staff_acts: [], missing_acts: [], extra_acts: [], facts: {} },
+    staff_texts: [{ text: "はい！！ごゆっくりご検討頂けますと幸いです！！", at: at(54), burst: true }], draft_last: "はい！！ごゆっくりご検討頂けますと幸いです！！" });
+  const c19240 = cls({ cause: null });
+  const NA = { accept: ["2段:pickup"], kb: "470df100" };
+  const flip = missSpecOf(g19240, c19240, "-", W, { owner: NA });
+  t("決めで外れ: 合っていた番でも決めが AI の道を外せば外れの問題（正解は決め・言ってはいけないは AI の道・札つき）", "spec" in flip && flip.spec.accept.join() === "2段:pickup" && flip.spec.mustNot.join() === "返信"
+    && flip.spec.tags.includes(OWNER_FLIP_TAG) && flip.spec.tags.includes("決め:470df100") && flip.spec.tags.includes(OWNER_ACCEPT_TAG) && flip.meta.kind === "miss" && flip.meta.ownerKb === "470df100");
+  t("決めで外れの門: 決めが AI の道を含む番は合っていた番のまま（外れにしない）・決めが無い合っていた番は今まで通り外れにしない",
+    (() => { const same = missSpecOf(g19240, c19240, "-", W, { owner: { accept: ["返信", "2段:pickup"], kb: "470df100" } }); return "skip" in same && same.skip === SKIP.sameCode; })() && missSkipReason(g19240, c19240, "-", {}) === SKIP.notMiss);
+  t("ownerOutcome: 合っていた番でも決めで外れの行があれば「表の行」", ownerOutcomeOf(c19240, flip) === "表の行" && ownerOutcomeOf(c19240, { skip: SKIP.sameCode }) === "合っていた番");
+  t("決めで外れの札は外れの番（cause あり）の上書きには付かない", (() => { const o = missSpecOf(g22252, c22252, "M", W, { includeM: true, owner: OWN }); return "spec" in o && !o.spec.tags.includes(OWNER_FLIP_TAG); })());
+}
+// 2026-12-24 W2（統括役 12/24「保留の問題の正解を決めに・刺さっていない番だけ」）: 保留の問題（W1 q673〜q677・W2 q672）の正解は刺さっているかで分かれる
+//   比べの物差し（下書きの文の約束）は「引き続き新着で〜お送り」を 2段:pickup と数える＝刺さっていない番は 2段:pickup が正解・刺さっている番（札「刺さっている」）は今のまま NG
+{
+  const spec = JSON.parse(readFileSync("scripts/brain-exam/spec.json", "utf8")) as Array<{ id: string; accept: string[]; mustNot?: string[]; tags: string[] }>;
+  const table = JSON.parse(readFileSync("scripts/brain-exam/realmiss-table.json", "utf8")) as { windows: Record<string, { rows: Array<{ id: string; kind: string; watch: number; tags: string[]; ownerAccept?: string[]; ownerKb?: string }> }> };
+  const hold = spec.filter((x) => x.id === "q672" || x.tags.includes("HOLD_NEW_ARRIVAL_PIERCE"));
+  t("保留の問題は6つ（q672〜q677）", hold.map((x) => x.id).sort().join() === "q672,q673,q674,q675,q676,q677");
+  for (const x of hold) {
+    const pierced = x.tags.includes("刺さっている");
+    t(`保留 ${x.id}: ${pierced ? "刺さっている＝新着の一言（2段:pickup）は NG のまま" : "刺さっていない＝決め 470df100 の 2段:pickup が正解・NG に無い"}`, pierced
+      ? (x.mustNot ?? []).includes("2段:pickup") && !x.accept.includes("2段:pickup") && !x.tags.includes("決め:470df100")
+      : x.accept.join() === "2段:pickup" && !(x.mustNot ?? []).includes("2段:pickup") && x.tags.includes("決め:470df100") && x.tags.includes(OWNER_ACCEPT_TAG));
+  }
+  const rows = table.windows["1202-1219"].rows;
+  const r674 = rows.find((x) => x.id === "q674"), r672 = rows.find((x) => x.id === "q672"), r677 = rows.find((x) => x.id === "q677");
+  t("表: q674（#19240）は決めで外れの行・守りに無い／q672（#25635）は決めの札つきの外れ／q677（刺さっている）は守りのまま", r674?.kind === "miss" && r674.watch === 19240 && r674.tags.includes(OWNER_FLIP_TAG) && !rows.some((x) => x.kind === "guard" && x.watch === 19240)
+    && r672?.kind === "miss" && r672.ownerKb === "470df100" && r677?.kind === "guard" && !r677.ownerKb);
+}
 // 置き場の3つ（型の字のファイルの read・spec.json・表のファイル）が同じ正解（作り直しても戻らない・手で片方だけ直していない）
+//   2026-12-23 W2: 表に行が無い上書きの番（決めの道が AI の道と同じ＝同じ符号・数えない番・合っていた番）は、作り直しが表の窓に書いた ownerOutcome に理由があり、spec の表の問題にも無い事を確かめる
+//     （#19198 q678・#19520 q680 は統括役 12/23 の見張りの付け直しで数えない番 staff_only_turn に移った）。表の行がある番は ownerOutcome も「表の行」
 {
   const types = JSON.parse(readFileSync("scripts/brain-exam/realmiss-types-1202-1219.json", "utf8")) as { read: Record<string, unknown> };
   const spec = JSON.parse(readFileSync("scripts/brain-exam/spec.json", "utf8")) as Array<{ id: string; watch?: number; accept: string[]; tags: string[] }>;
-  const table = JSON.parse(readFileSync("scripts/brain-exam/realmiss-table.json", "utf8")) as { windows: Record<string, { rows: Array<{ id: string; watch: number; ownerAccept?: string[]; ownerKb?: string }> }> };
+  const table = JSON.parse(readFileSync("scripts/brain-exam/realmiss-table.json", "utf8")) as { windows: Record<string, { rows: Array<{ id: string; watch: number; ownerAccept?: string[]; ownerKb?: string }>; ownerOutcome?: Record<string, string> }> };
   for (const [wid, note] of Object.entries(types.read)) {
     const o = ownerAcceptOf(note as never); if (!o) continue;
-    const sp = spec.find((x) => x.watch === Number(wid) && x.tags.includes("realmiss-1202-1219"));
     const tr = table.windows["1202-1219"].rows.find((x) => x.watch === Number(wid));
-    t(`上書き #${wid}: spec の正解・札と表の行が read と同じ`, !!sp && sp.accept.join() === o.accept.join() && sp.tags.includes(`決め:${o.kb}`) && !!tr && tr.ownerKb === o.kb && (tr.ownerAccept ?? []).join() === o.accept.join());
+    // 2026-12-24 W1: 前からある問題を表が使う番（reused・q638＝#23580）は spec に watch と表の札が無い＝表の行の id で引く（作り直しは書き換えない番なので手で揃えた物を見る）
+    const sp = spec.find((x) => x.watch === Number(wid) && x.tags.includes("realmiss-1202-1219")) ?? (tr ? spec.find((x) => x.id === tr.id) : undefined);
+    const outcome = table.windows["1202-1219"].ownerOutcome?.[wid];
+    if (!tr) { t(`上書き #${wid}: 表に行が無い番は理由（ownerOutcome）があり spec の表の問題にも無い`, !sp && !!outcome && outcome !== "表の行"); continue; }
+    t(`上書き #${wid}: 表の行がある番の ownerOutcome は「表の行」`, outcome === "表の行");
+    t(`上書き #${wid}: spec の正解・札と表の行が read と同じ`, !!sp && sp.accept.join() === o.accept.join() && ownerKbsOf(o).every((k) => sp.tags.includes(`決め:${k}`)) && !!tr && tr.ownerKb === o.kb && (tr.ownerAccept ?? []).join() === o.accept.join());
   }
+  // 2026-12-24 W1（統括役の了承）: q638（#23580）は竹内さんの決め fa3c2889 で 返信・2段:check を正解に（前からある問題を表が使う番）
+  const o638 = ownerAcceptOf(types.read["23580"] as never);
+  const sp638 = spec.find((x) => x.id === "q638");
+  t("上書き #23580: q638 の正解は決め fa3c2889 の 返信・2段:check（read と spec がそろう）", o638?.kb === "fa3c2889" && o638.accept.join() === "返信,2段:check" && sp638?.accept.join() === "返信,2段:check" && !!sp638?.tags.includes("決め:fa3c2889"));
+  // 2026-12-24 W2（統括役の了承 12/24・型C）: 持ち込みの物件の約束は竹内さんの決め 44fd05d5（募集状況の確認＋最大限割引した初期費用の御見積書の両方）。
+  //   #21054（q684）・#22969（q688）は AI が両方を約束し社員が確認だけ＝AI の道が決めの中で同じ符号＝表にも spec にも無い（作り直しの下見でも 外す: 同じ符号）
+  for (const [wid, qid] of [["21054", "q684"], ["22969", "q688"]] as const) {
+    const o = ownerAcceptOf(types.read[wid] as never);
+    t(`上書き #${wid}: 決め 44fd05d5 の 確認＋見積の両方・表にも spec にも無い・理由は同じ符号`, o?.kb === "44fd05d5" && o.accept.join() === "2段:check,2段:estimate"
+      && !table.windows["1202-1219"].rows.some((x) => x.watch === Number(wid) || x.id === qid) && !spec.some((x) => x.id === qid || x.watch === Number(wid))
+      && table.windows["1202-1219"].ownerOutcome?.[wid] === `外す: ${SKIP.sameCode}`);
+  }
+  // 決めの形: kb に 44fd05d5 を書いた上書きは確認と見積の両方を正解に持つ（片方だけにすると決めと違う正解になる）
+  for (const [wid, note] of Object.entries(types.read)) { const o = ownerAcceptOf(note as never); if (!o || !ownerKbsOf(o).includes("44fd05d5")) continue; t(`上書き #${wid}: 決め 44fd05d5 は確認と見積の両方`, o.accept.includes("2段:check") && o.accept.includes("2段:estimate")); }
 }
 
+// 2026-12-24 W2（統括役 12/24・W1 の型 F の読み）: #24873 は AI に下書きも判断も無い番（測りの誤り）＝read の drop（理由つき）で表にも spec にも入れない
+{
+  const types = JSON.parse(readFileSync("scripts/brain-exam/realmiss-types-1202-1219.json", "utf8")) as { read: Record<string, { decision?: string; why?: string }> };
+  const spec = JSON.parse(readFileSync("scripts/brain-exam/spec.json", "utf8")) as Array<{ watch?: number }>;
+  const table = JSON.parse(readFileSync("scripts/brain-exam/realmiss-table.json", "utf8")) as { windows: Record<string, { rows: Array<{ watch: number }> }> };
+  const d = types.read["24873"];
+  t("#24873: read の drop・理由に下書きも判断も無い事・表にも spec にも無い", d?.decision === "drop" && /下書き/.test(d.why ?? "") && /判断も無い/.test(d.why ?? "") && !spec.some((x) => x.watch === 24873) && !table.windows["1202-1219"].rows.some((x) => x.watch === 24873));
+}
+// 2026-12-24 W2（統括役 12/24・型なしの案）: 返信の番なのに下書きが空で、見張りが下書きの約束（draft_acts）も記録していない番は道が読めない＝表で数えない
+//   （実物 #22615・#23717 の形・文は作り物: ブレインは持ち込みの確認＋見積の約束を決めていたが下書きが無く、AI の道は「返信」とだけ数えられていた）
+{
+  const nd = row({ id: 22615, scene_key: "返信:持ち込み物件", draft_last: "", verdict_detail: { reason: "text_but_aix", path: "返信", staff_aix: ["property_check_result"] },
+    staff_aix: [{ aix_type: "property_check_result", at: at(23), burst: true, by: "employee" }] });
+  const cnd = cls({ staffRoute: "aix", aiRoute: "reply", cause: "aix_as_reply" });
+  t("下書きが空・約束の記録も無い返信の番は外す（道が読めない）", missSkipReason(nd, cnd, "-") === SKIP.noDraft && (missSpecOf(nd, cnd, "-", W) as { skip?: string }).skip === SKIP.noDraft);
+  t("下書きの約束の記録（draft_acts）がある番・下書きがある番・AIX の番は外さない",
+    missSkipReason(row({ ...nd, verdict_detail: { ...nd.verdict_detail, draft_acts: [] } }), cnd, "-") === null
+    && missSkipReason(row({ ...nd, draft_last: "募集状況確認させて頂きます！！" }), cnd, "-") === null
+    && missSkipReason(nd, cls({ staffRoute: "aix", aiRoute: "aix", cause: "aix_diff" }), "-") === null);
+  t("ほかの外す理由（申込以降・スタッフだけ・型M）が先", missSkipReason(nd, cnd, "S") === SKIP.staffOnly && missSkipReason(nd, cls({ ...cnd, skip: "post_apply" }), "-") === SKIP.post);
+}
 console.log(`realmiss-table ok ${n}`);
