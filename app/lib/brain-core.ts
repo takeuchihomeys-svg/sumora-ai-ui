@@ -8701,6 +8701,7 @@ async function analyzeAndSaveBrainMetaInner(
       if (parallelSecondActive(pf)) { parallelSecond = true; brainStatus = effectiveStatusForParallel(status, true); console.log(JSON.stringify({ tag: "brain:parallel-2nd", conversationId, status })); }
     } catch (e) { console.warn("[brain-core] parallel-2nd read failed (as before):", conversationId, e instanceof Error ? e.message : e); }
   }
+  if (!parallelSecond) brainStatus = await (await import("@/app/lib/post-apply")).brainStatusBeforeDocs(supabase, conversationId, brainStatus); // 2026-12-24 W2（KB 701730c4・APPLICATION_LINE_STATUS_NEEDS_DOCS・既定 off）: 押下だけで申込中になり書類が無い会話は押下の前の status で判断（読めなければそのまま）
   // 2026-09-12 竹内（名無しの権兵衛事例）: 旧「申込以降バッジあり（is_post_apply）→ 分析不要」は廃止。
   //   申込中でもお客様は並行して別の物件の内見・初期費用を聞く（「因みに、昭和グランドハイツ恵比寿の初期費用教えて下さい」→ AIX 見積書送る）。
   //   30日で is_post_apply の会話 13件にスタッフが AIX を 91回押していた（物件オススメ34・物件ピックアップ17・物件確認11・見積書10…）のに、

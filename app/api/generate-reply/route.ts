@@ -31,7 +31,7 @@ import { manualDraftPostApplyOn, manualDraftAllowedPostApply } from "@/app/lib/a
 import { writerFlashDecision, writerFlashScenes, WRITER_FLASH_ACTION } from "@/app/lib/writer-flash-scenes";
 import { flashWriterAdaptOn, flashWriterRecheckOn, isFlashModel, flashWriterParts, buildFlashChecklist, renderFlashChecklistNote, renderFlashExamplesNote, missingFlashItems, buildFlashRewriteFeedback, buildFlashPlanRequest, buildFlashWriteRequest, contractForbidsInvite, INVITE_RE, type FlashChecklistItem } from "@/app/lib/flash-writer";
 // 2026-09-23 竹内「AIXの申込へボタンがトリガーにする」: 申込以降の判定は status だけでなく 申込へ押下・本人確認書類の受信も根拠にする
-import { loadPostApplyFacts, resolvePostApply, postApplyDraftSkip, loadDeepseekCutoff, cutoffMs, isAfterCutoff, filterAfterCutoff, formatCutoffMark, loadPreCutoffCustomerChunks, NO_CUTOFF, parallelSecondActive, resolveDeepseekEntrance, entranceMarkOf, type DeepseekCutoff, type CutoffMark, type PostApplyFacts } from "@/app/lib/post-apply";
+import { loadPostApplyFacts, resolvePostApply, postApplyDraftSkip, loadDeepseekCutoff, cutoffMs, isAfterCutoff, filterAfterCutoff, formatCutoffMark, loadPreCutoffCustomerChunks, NO_CUTOFF, parallelSecondActive, statusAixApplyBeforeDocs, resolveDeepseekEntrance, entranceMarkOf, type DeepseekCutoff, type CutoffMark, type PostApplyFacts } from "@/app/lib/post-apply";
 import { PARALLEL_STATUSES, parallelSecondEnabled, effectiveStatusForParallel } from "@/app/lib/parallel-second";
 import { loadScreeningSensitive, screeningSensitiveInMessages, screeningPiiClaudeEnabled, type ScreeningSensitiveHit } from "@/app/lib/screening-sensitive";
 // 2026-09-26 竹内「申込の間の部分は DeepSeek に渡さず、切り替えたところ以降渡せば個人情報防げる」: 線で派生データを切る・出口の印を置く箱
@@ -3591,7 +3591,8 @@ async function handleGenerateReply(req: NextRequest) {
       //   旧の歯止め（戻した会話は丸ごと Claude のまま）はこの仕組みに置き換えた。監査: scripts/audit-deepseek-pii.ts
       // 2026-10-21（ec4d5990）2番手で申込中（並行で探す）は申込以降の切り替え（手続きの答え・メモ等を止める）も外す＝物件提案中として作る。
       //   DeepSeek は線を引かず印 masked（出口で申込フォームの値を伏せてから渡す・post-apply.resolveDeepseekEntrance）
-      postApplyConversation = r.postApply && !parallelSecondActive(facts);
+      // 2026-12-24 作業員W2（KB 701730c4・APPLICATION_LINE_STATUS_NEEDS_DOCS・既定 off＝事実が無い）: 押下だけで申込中になり書類が無い会話を bg-async が押下の前の status で頼んだ時（state が申込以降でない）も同じく物件提案の側で作る（画面の手の生成は state が申込中のまま＝今まで通り）
+      postApplyConversation = r.postApply && !parallelSecondActive(facts) && !(statusAixApplyBeforeDocs(facts) && !DRAFT_SKIP_STATUSES.has((state ?? "").trim()));
       const entrance = resolveDeepseekEntrance(facts);
       altPostApply = entrance.altPostApply;
       deepseekCutoff = entrance.cutoff;
