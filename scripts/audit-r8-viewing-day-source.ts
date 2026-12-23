@@ -2,6 +2,7 @@
 //   2026-10-08 竹内「これはAIXの挨拶では？」（7巡目の内覧当日の連絡の2行の注記について）
 // 実行: npx tsx --env-file=.env.local scripts/audit-r8-viewing-day-source.ts
 import { createClient } from "@supabase/supabase-js";
+import { fetchAllRows } from "./lib/fetch-all-rows";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { isViewingDayNotice, subSceneOf } from "../app/lib/reply-subscene";
 import { coreOf, dice } from "../app/lib/text-diff-types";
@@ -15,7 +16,8 @@ const jst = (iso: string) => new Date(Date.parse(iso) + 9 * 3600_000).toISOStrin
   const { data: hits } = await sb.from("messages").select("id, conversation_id, sender, created_at, text, is_aix_generated").eq("sender", "staff").ilike("text", "%お気をつけてお越し%").order("created_at");
   const { data: ex } = await sb.from("ai_reply_examples").select("conversation_id, sent_reply, ai_draft, created_at, sent_at, entry_source, aix_action").ilike("sent_reply", "%お気をつけてお越し%");
   const { data: gen } = await sb.from("aix_generate_log").select("conversation_id, action_type, created_at, generated_text").eq("action_type", "greeting_viewing");
-  const { data: logs } = await sb.from("aix_usage_logs").select("conversation_id, aix_type, sent_at, created_at, generated_text");
+  // 2026-12-24 W1（KB 4dfe36db・関所の頁なし）: 表の全部（3,794行）を1回で読み 1,000 で切れていた → 全部読む
+  const logs = await fetchAllRows<{ conversation_id: string; aix_type: string; sent_at: string | null; created_at: string; generated_text: string | null }>((a, b) => sb.from("aix_usage_logs").select("conversation_id, aix_type, sent_at, created_at, generated_text").order("id").range(a, b), { label: "aix_usage_logs" });
   const rows = (hits ?? []) as M[];
   const tally = new Map<string, number>();
   for (const m of rows) {

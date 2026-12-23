@@ -3,12 +3,14 @@
 //   名簿は今の last_brain_meta（その時の名簿の上位集合に近い）・引用先は quoted_message_id。current_property・turn_contract は今の物（参考）
 //   実行: npx tsx --env-file=.env.local scripts/audit-ng-mention-asked.ts [--days=30]
 import { createClient } from "@supabase/supabase-js";
+import { fetchAllRows } from "./lib/fetch-all-rows";
 import { ngExcludeAsked, normBuildingName } from "../app/lib/ng-mention-asked";
 const days = Number((process.argv.find((a) => a.startsWith("--days=")) ?? "--days=30").split("=")[1]);
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
 (async () => {
   const since = new Date(Date.now() - days * 86400000).toISOString();
-  const { data: turns } = await sb.from("line_watch_turns").select("id, conversation_id, customer_turn_at, customer_last_at, final_check, staff_texts, draft_last, draft_first").gte("created_at", since).not("final_check", "is", null);
+  // 2026-12-24 W1（KB 4dfe36db・関所の頁なし）: 30日は 425行・60日で 928（--days を延ばすと 1,000 で切れる）→ 全部読む
+  const turns = await fetchAllRows<{ id: number; conversation_id: string; customer_turn_at: string; customer_last_at: string; final_check: unknown; staff_texts: unknown; draft_last: string | null; draft_first: string | null }>((a, b) => sb.from("line_watch_turns").select("id, conversation_id, customer_turn_at, customer_last_at, final_check, staff_texts, draft_last, draft_first").gte("created_at", since).not("final_check", "is", null).order("id").range(a, b), { label: "line_watch_turns" });
   const hits = (turns ?? []).filter((t) => JSON.stringify((t.final_check as { pre?: unknown })?.pre ?? "").includes("NG_PROPERTY_MENTION"));
   let nRemoved = 0;
   for (const t of hits) {

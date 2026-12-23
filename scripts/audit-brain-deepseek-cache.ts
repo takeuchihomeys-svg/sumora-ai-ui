@@ -2,6 +2,7 @@
 // 2026-09-23 竹内「これプロンプトキャッシュ効くからもっと節約できるのでは？」
 // 実行: npx tsx --env-file=.env.local scripts/audit-brain-deepseek-cache.ts [HOURS=24]
 import { createClient } from "@supabase/supabase-js";
+import { fetchAllRows } from "./lib/fetch-all-rows";
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
 const PRICE = {
@@ -17,10 +18,10 @@ const med = (a: number[]) => a.slice().sort((x, y) => x - y)[Math.floor(a.length
 async function main() {
   const hours = Number(process.env.HOURS ?? 24);
   const since = new Date(Date.now() - hours * 3600_000).toISOString();
-  const { data } = await sb.from("llm_usage_logs")
+  // 2026-12-24 W1（KB 4dfe36db・関所の頁なし）: 24時間で 3,477行・1回の select は 1,000 で切れ 29% しか見ていなかった → 全部読む（id だけの順は表の頭から舐めるので created_at の順）
+  const rows = await fetchAllRows<Row>((a, b) => sb.from("llm_usage_logs")
     .select("created_at, model, action, route, input_uncached, cache_read, cache_write, output_tokens")
-    .gte("created_at", since).order("created_at");
-  const rows = (data ?? []) as Row[];
+    .gte("created_at", since).order("created_at").order("id").range(a, b), { label: "llm_usage_logs" });
   const ds = rows.filter((r) => /deepseek/.test(r.model ?? "") && (r.action ?? "").startsWith("brain_"));
   const cl = rows.filter((r) => /sonnet/.test(r.model ?? "") && (r.output_tokens ?? 0) > 100 &&
     ["/api/generate-draft-bg-async", "/api/line-webhook", "/api/send-line-message", "/api/cron/brain-sweep", "/api/cron/generate-pending-drafts"].includes(r.route));

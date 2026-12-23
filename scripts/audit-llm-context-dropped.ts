@@ -4,13 +4,15 @@
 //   印: 動的部分（キャッシュに無い入力）が数十トークンしか無く、別々の会話なのにキャッシュ読みが同じ数字になる。
 // 実行: npx tsx --env-file=.env.local scripts/audit-llm-context-dropped.ts [SINCE=2026-09-19]
 import { createClient } from "@supabase/supabase-js";
+import { fetchAllRows } from "./lib/fetch-all-rows";
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
 
 async function main() {
   const since = process.env.SINCE ?? "2026-09-19";
-  const { data } = await sb.from("llm_usage_logs").select("created_at, route, model, input_uncached, cache_read, conversation_id")
-    .in("route", ["/api/generate-reply", "/api/aix/action"]).gte("created_at", `${since}T00:00:00Z`).lt("input_uncached", 60).gt("cache_read", 0).order("created_at");
+  // 2026-12-24 W1（KB 4dfe36db・関所の頁なし）: 09/19 からで 1,007行（増え続ける）・1回の select は 1,000 で切れていた → 全部読む
+  const data = await fetchAllRows<{ created_at: string; route: string; model: string; input_uncached: number; cache_read: number; conversation_id: string | null }>((a, b) => sb.from("llm_usage_logs").select("created_at, route, model, input_uncached, cache_read, conversation_id")
+    .in("route", ["/api/generate-reply", "/api/aix/action"]).gte("created_at", `${since}T00:00:00Z`).lt("input_uncached", 60).gt("cache_read", 0).order("created_at").order("id").range(a, b), { label: "llm_usage_logs" });
   const rows = ((data ?? []) as Array<{ created_at: string; route: string; model: string; input_uncached: number; cache_read: number; conversation_id: string | null }>)
     .filter((r) => /deepseek-v4-pro|sonnet|opus/.test(r.model));
   console.log(`${since} 以降・動的部分が60トークン未満の主生成: ${rows.length}回（同じ材料で作り直した回も含む）`);

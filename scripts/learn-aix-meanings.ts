@@ -26,6 +26,7 @@ import { shouldBeAixOf } from "../app/lib/aix-should-be";
 import { isApplicationStatusQuestion } from "../app/lib/aix-new-pickers";
 import { applicationMaterialReason, piiValueSignal } from "../app/lib/test-pii-guard";
 import { maskExamText, addressNamesOf } from "./lib/brain-exam-mask";
+import { fetchAllRows } from "./lib/fetch-all-rows";
 import { piiGate, dedupeCandidates } from "./lib/exam-question-candidates";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { SPEC_FILE } from "./lib/exam-brain-io";
@@ -64,12 +65,12 @@ const writerOf = (m: Msg | undefined) => (m?.staff_writer && m.staff_writer_conf
   const since = usages.reduce((m, u) => (u.created_at < m ? u.created_at : m), new Date().toISOString());
   const msgs = (await pageAll<Msg>("messages", "conversation_id, sender, text, created_at, line_message_id, is_aix_generated, staff_writer, staff_writer_confidence", (q) => q.gte("created_at", new Date(P(since) - 7 * 86_400_000).toISOString())))
     .filter((m) => !isTestConversation(m.conversation_id));
-  const { data: convRows } = await sb.from("conversations").select("id, customer_name, call_name");
-  const convs = (convRows ?? []) as Array<{ id: string; customer_name: string | null; call_name: string | null }>;
+  // 2026-12-24 W1（KB 4dfe36db・関所の頁なし）: 会話（伏せる名前の出所）も1,000で切れないよう全部読む（今 534）
+  const convs = await fetchAllRows<{ id: string; customer_name: string | null; call_name: string | null }>((a, b) => sb.from("conversations").select("id, customer_name, call_name").order("id").range(a, b), { label: "conversations" });
   const custName = new Map(convs.map((c) => [c.id, c.customer_name ?? c.call_name ?? null]));
   const callName = new Map(convs.map((c) => [c.id, c.call_name ?? null]));
-  const { data: kbRows } = await sb.from("system_design_thinking").select("id, title, tags, priority, is_current").eq("is_current", true);
-  const kb = ((kbRows ?? []) as Array<{ id: string; title: string; tags: string[] | null; priority: number | null }>)
+  // 2026-12-24 W1（KB 4dfe36db・関所の頁なし）: 現行の行は 3,083 で1回の select は 1,000 で切れ、P0/P1 の決定 1,275行のうち 281行しか読めていなかった → 全部読む
+  const kb = (await fetchAllRows<{ id: string; title: string; tags: string[] | null; priority: number | null }>((a, b) => sb.from("system_design_thinking").select("id, title, tags, priority, is_current").eq("is_current", true).order("id").range(a, b), { label: "system_design_thinking" }))
     .filter((r) => (r.priority ?? 9) <= 1 && /【決定】|【お手本】|竹内/.test(r.title + (r.tags ?? []).join(" ")));
 
   const byLm = new Map<string, Msg>();

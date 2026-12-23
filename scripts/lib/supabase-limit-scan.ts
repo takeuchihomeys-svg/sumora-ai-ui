@@ -265,6 +265,48 @@ function deferredPaged(skel: string, name: string, end: number): boolean {
   return false;
 }
 
+/** 三項の枝の鎖を入れる名: `const X = cond ? <鎖> : …`・`const X = cond ? … : <鎖>` の X（条件は名・点・!・括弧・&& など＝ = ? : ; { } を含まない物だけ）。
+ *  12/24 W1: prefix-warm-server の lastRealQ（三項の枝に入れて後で .order(..).limit(1)）を頁なしと数えていた */
+function ternaryBranchName(skel: string, p: number): string | null {
+  let i = p - 1;
+  while (i >= 0 && /\s/.test(skel[i])) i--;
+  const isQ = (k: number) => skel[k] === "?" && skel[k + 1] !== "." && skel[k + 1] !== "?" && skel[k - 1] !== "?";
+  if (skel[i] === ":") { // 対の ? を同じ深さで戻って探す
+    let d = 0;
+    for (i--; i >= 0; i--) {
+      const c = skel[i];
+      if (c === ")" || c === "]" || c === "}") d++;
+      else if (c === "(" || c === "[" || c === "{") { if (d === 0) return null; d--; }
+      else if (d === 0 && c === ";") return null;
+      else if (d === 0 && isQ(i)) break;
+    }
+    if (i < 0) return null;
+  } else if (!isQ(i)) return null;
+  const before = skel.slice(Math.max(0, i - 240), i + 1);
+  const m = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=;\n]{1,80})?(?<![=!<>])=(?![=>])\s*[^;=?:{}]{1,160}\?$/.exec(before);
+  return m ? m[1] : null;
+}
+
+/** 名に入れた鎖を、すぐ呼ぶ矢印の関数（`(() => { const q = sb.from(..); …; return c ? q.like(..) : q; })()`）が返し、その呼びの値を入れた名。
+ *  12/24 W1: prefix-warm-server の lastRealQ の else の枝（後で .order(..).limit(1)）。返す文にその名が無い・すぐ呼ばない時は null */
+function iifeReturnedName(skel: string, name: string, end: number): { name: string; end: number } | null {
+  const stop = blockEndOf(skel, end);
+  if (stop >= skel.length) return null;
+  const nameRe = new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}(?![\\w$])`);
+  const body = skel.slice(end, stop);
+  if (![...body.matchAll(/\breturn\b[^;]*/g)].some((r) => nameRe.test(r[0]))) return null;
+  const call = /^\s*\)\s*\(\s*\)/.exec(skel.slice(stop + 1));
+  if (!call) return null;
+  let d = 0, open = -1;
+  for (let k = stop; k >= 0; k--) { const c = skel[k]; if (c === "}") d++; else if (c === "{") { d--; if (d === 0) { open = k; break; } } }
+  if (open < 0) return null;
+  const head = /\(\s*(?:async\s*)?\(\s*\)\s*=>\s*$/.exec(skel.slice(Math.max(0, open - 40), open));
+  if (!head) return null;
+  const start = open - (skel.slice(Math.max(0, open - 40), open).length - head.index);
+  const outer = ternaryBranchName(skel, start) ?? assignedNameBefore(skel, start);
+  return outer ? { name: outer, end: stop + 1 + call[0].length } : null;
+}
+
 /** 1つのファイルの頁なし（大きな表の limit も range も無い select）。行は .from の行 */
 export function findNoLimitReads(src: string, file: string, tables: ReadonlyArray<string> = NOLIMIT_TABLES): LimitSite[] {
   const { code, skel } = skeletonOf(src);
@@ -283,6 +325,11 @@ export function findNoLimitReads(src: string, file: string, tables: ReadonlyArra
     const root = chainRootAt(skel, from);
     const name = root ? assignedNameBefore(skel, root.start) : null;
     if (name && deferredPaged(skel, name, end)) continue;
+    // 三項の枝に入れた鎖（const X = c ? sb.from(..) : …; X.order(..).limit(1)）・すぐ呼ぶ関数が返す鎖（X = c ? … : (() => { const q = sb.from(..); return q; })()）
+    const tern = root && !name ? ternaryBranchName(skel, root.start) : null;
+    if (tern && deferredPaged(skel, tern, end)) continue;
+    const iife = name ? iifeReturnedName(skel, name, end) : null;
+    if (iife && deferredPaged(skel, iife.name, iife.end)) continue;
     out.push({ file, line: lineAt(src, from), table, n: 0, kind: "nolimit" });
   }
   return out;

@@ -125,6 +125,33 @@ function b(q: Q) { return q.range(0, 9); }`).length === 1);
   t("配列の中: 頁なしの1本だけ数える（隣の .limit を借りない）", arr2.length === 1, JSON.stringify(arr2));
   const asi = nl(["const { data } = await sb", "  .from(\"messages\")", "  .select(\"id\")", "const x = await other.select(\"y\").limit(10)"].join("\r\n"));
   t("; の無い書き方（CRLF）: 次の文の .limit を借りない・行は .from の行", asi.length === 1 && asi[0].line === 2, JSON.stringify(asi));
+  // 12/24 W1: 三項の枝に入れて後で頁を付ける形（prefix-warm-server の lastRealQ・関所の誤り）
+  const warm = `async function f() {
+  const lastRealQ = t.anyRealKey
+    ? supabase.from("llm_usage_logs").select("created_at, duration_ms").in("action", t.realActions).eq("env", "production")
+    : (() => {
+      const q = supabase.from("llm_usage_logs").select("created_at, duration_ms").in("action", t.realActions).eq("sys_key_full", t.key);
+      const realEnv = warmRealCallEnv();
+      return realEnv ? q.like("model", "claude%").eq("env", realEnv) : q;
+    })();
+  const [lastReal] = await Promise.all([
+    lastRealQ.order("created_at", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+}`;
+  t("三項の枝: prefix-warm-server の形（両方の枝・すぐ呼ぶ関数が返す q）は後の .limit(1) で頁あり", nl(warm).length === 0, JSON.stringify(nl(warm)));
+  const warmNo = nl(warm.replace(`.order("created_at", { ascending: false }).limit(1).maybeSingle()`, `.order("created_at", { ascending: false })`));
+  t("三項の枝: 後で頁を付けなければ両方の枝とも頁なし（壊して落ちる）", warmNo.length === 2 && warmNo[0].line === 3 && warmNo[1].line === 5, JSON.stringify(warmNo));
+  t("三項の枝: const X = c ? sb.from(..) : sb.from(..); 後で X.range(..) は頁あり", nl(`const q = c ? sb.from("messages").select("a").eq("x", 1) : sb.from("messages").select("a");
+const { data } = await q.order("id").range(0, 999);`).length === 0);
+  t("すぐ呼ぶ関数: q を返さない（別の名を返す）なら頁なし", nl(`const X = (() => { const q = sb.from("messages").select("a"); const r = other(); return r; })();
+await X.limit(1);`).length === 1);
+  t("すぐ呼ぶ関数: 括弧で包んでも呼ばない（(() => { … return q; })）なら、その名に頁が付いても頁なし", nl(`const X = (() => { const q = sb.from("messages").select("a"); return q; });
+await X.limit(1);`).length === 1);
+  t("三項の条件に = を含む（a === b ? …）は読まない＝頁なしのまま（控えめに）", nl(`const q = a === b ? sb.from("messages").select("a") : null;
+await q.limit(1);`).length === 1);
+  t("kb-retire の形（s = id ? s.eq('id') : s.eq('title')）は頁なしのまま（title は行を絞る保証が無い）", nl(`let s = sb.from("system_design_thinking").select("id").eq("is_current", true);
+s = id ? s.eq("id", id) : s.eq("title", title);
+const { data } = await s;`).length === 1);
   // 名簿の鍵: 1000超と頁なしは別の鍵（片方が増えて片方が減っても打ち消さない）
   const l1: LimitSite = { file: "f.ts", line: 1, table: "messages", n: 5000, kind: "limit" };
   const n1: LimitSite = { file: "f.ts", line: 2, table: "messages", n: 0, kind: "nolimit" };

@@ -7,6 +7,7 @@
 //       効き＝その後3日以内に結果を送った（手打ち・AIX どちらでも）／誤り＝3日以内に結果が来なかった
 // 実行（夜）: npx tsx --env-file=.env.local scripts/audit-check-result-offer.ts [--days=30] [--list] [--self-test]
 import { createClient } from "@supabase/supabase-js";
+import { fetchAllRows } from "./lib/fetch-all-rows";
 import { looksLikeCheckResultText, checkResultSentences, checkResultOfferOf, staffResultTypedNudgeOf, OFFER_MAX_AGE_MS, type OfferMsg } from "../app/lib/check-result-offer";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -92,7 +93,8 @@ async function main() {
     for (const k of Object.keys(sum) as (keyof Tally)[]) sum[k] += t[k];
   }
   // (b') 42番: watch の staff_texts に広い網の言い方がある番のうち、誘いが出る通がある番
-  const { data: wt } = await sb.from("line_watch_turns").select("id, conversation_id, staff_texts, draft_last").gte("customer_turn_at", from);
+  // 2026-12-24 W1（KB 4dfe36db・関所の頁なし）: 30日は 701行だが --days=45 で 1,055・60 で 1,486（1回の select は 1,000 で切れる）→ 全部読む
+  const wt = await fetchAllRows<{ id: number; conversation_id: string; staff_texts: Array<{ text?: string }> | null; draft_last: string | null }>((a, b) => sb.from("line_watch_turns").select("id, conversation_id, staff_texts, draft_last").gte("customer_turn_at", from).order("id").range(a, b), { label: "line_watch_turns" });
   let wide = 0, wideNudge = 0, draftPromise = 0;
   for (const w of (wt ?? []) as Array<{ id: number; conversation_id: string; staff_texts: Array<{ text?: string }> | null; draft_last: string | null }>) {
     if (TEST_IDS.has(w.conversation_id)) continue;
