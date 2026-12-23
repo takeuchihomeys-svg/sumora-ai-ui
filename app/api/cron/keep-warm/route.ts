@@ -5,7 +5,7 @@ import { startCronLog, finishCronLog } from "@/app/lib/cron-logger";
 import { createGenerationModel, REPLY_GENERATION_MODEL } from "@/app/lib/reply-generation-model";
 import { LLM_ACTION_HEADER } from "@/app/lib/llm-usage-recorder";
 import { selectWarmTargets, KEEP_WARM_DEFAULTS, KEEP_WARM_TAIL_TEXT, KEEP_WARM_BUSY, isBusyHourJst, countSameJstHour, type WarmBlock, type WarmPrefixRow } from "@/app/lib/reply-warm-prefix";
-import { stagedOn, STAGE_OFF } from "@/app/lib/switch-stage";
+import { stagedOn, STAGE_OFF, loadSwitchStageCtx, enterSwitchStage } from "@/app/lib/switch-stage";
 import { claudePriceOf } from "@/app/lib/llm-price";
 
 // ── keep-warm: 返信生成のプロンプトキャッシュを温め続ける（10分毎）──────────────────
@@ -93,6 +93,9 @@ export async function GET(req: NextRequest) {
   // 既定オフ。開くのは "on" の一語だけ（true / 1 では開かない＝他のフラグのコピペで意図せず動かない）
   // 2026-12-05 作業員D（竹内さんの決め 12/05 朝・KB d6391352）: KEEP_WARM_BUSY（段階で読む・既定 off）は、書き手の呼び出しが
   //   1時間に1回以上ある込む時間帯だけ温める（直近7日の同じ JST の時の数・読めない時は表 9〜19時）。KEEP_WARM=on は今まで通り時間帯の全部
+  // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）:
+  //   10分ごとの cron は控え（5分）より間が空く＝KEEP_WARM_BUSY が入れ物の外で表を読めず env だけだった（本番ログ 12/23: 6/約16回）。表を読んで入れ物に入ってから段を読む
+  enterSwitchStage(await loadSwitchStageCtx(null));
   const envOn = (process.env.KEEP_WARM ?? "").trim() === "on";
   const busyOn = !envOn && stagedOn("KEEP_WARM_BUSY", process.env, STAGE_OFF);
   if (!envOn && !busyOn) {
