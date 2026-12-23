@@ -29,14 +29,21 @@
 //   保留の番の「引き続き新着で〜お送り」は、送った部屋が刺さっていない時だけ付ける（気に入った部屋を検討中の保留には付けない）。
 //   読み（刺さっているか）・文は hold-new-arrival.ts（書き手の型の末尾・注記も同じ読み＝食い違う指示を2つ出さない）。
 //
+// ④ SECOND_RANK_DECLINE_CONTINUE（既定 off・KB P1 46571924・2026-12-23 作業員W2・台帳 #1464）
+//   2番手で申込中のお客様が別に持ち込んだ物件を見送って「引き続きよろしく」と言った番も、② と同じ締め（毎日確認＋進捗あり次第ご連絡・ピックアップの約束なし）。
+//   実物 25581（a3cc571e・12/19「少し遠いのでやめときます 引き続きよろしくお願いします」）は ② の語（検討／考え＋空き待ち／別の物件）が無く届かなかった。
+//   読み・文は second-rank-decline-continue.ts。② の番は読みが外す（同じ番に2行を出さない）。それ以外の2番手の番は当てない（並行の探し ec4d5990 はそのまま・5e6912d4）。
+//
 // 守る事: brain-core には行を足さない（既存の1行の末尾につなぐ）。当たらない番・off は空＝off と1文字も変わらない（固定の前置きは変えない＝キャッシュを崩さない）。
-// 印: materialMarks.check_partial_ack_close / second_rank_wait_close / hold_new_arrival（足した番だけ・字数）
+// 印: materialMarks.check_partial_ack_close / second_rank_wait_close / hold_new_arrival / second_rank_decline_continue（足した番だけ・字数）
 // テスト: npx tsx app/lib/__tests__/decided-turn-close.test.ts
 import { stagedOnGlobal } from "./staged-global";
 import { isAckOnlyTurn } from "./ack-topic-scope";
 import { latestRankMention } from "./parallel-second";
 import { checkPartialAckCloseOn as closeOn, unavailableReportOf, DECIDED_ACK_CHECK_LINE, DECIDED_ACK_PICKUP_LINE } from "./unavailable-ack";
 import { holdNewArrivalOn, readHoldPierce, holdNewArrivalBrainText } from "./hold-new-arrival";
+// ④（46571924）。循環の読み込み（あちらもここの splitTurn 等を読む）: 互いに関数の中でだけ使う
+import { secondRankDeclineContinueOn, secondRankDeclineContinueTurn, secondRankDeclineContinueText } from "./second-rank-decline-continue";
 
 type Env = Record<string, string | undefined>;
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
@@ -173,6 +180,15 @@ export function decidedTurnCloseLine(i: DecidedCloseInput, marks?: Record<string
         const s = secondRankWaitText(v.room);
         out += s;
         if (marks) marks.second_rank_wait_close = s.length;
+      }
+    }
+    // ④ 2番手で申込中の「別の物件の見送り＋引き続き」（46571924）。② の番（検討します）は読み（declineContinueTurnText）が外す＝同じ番に2行を出さない
+    if (secondRankDeclineContinueOn(env)) {
+      const v = secondRankDeclineContinueTurn(i);
+      if (v.hit) {
+        const s = secondRankDeclineContinueText(v.room);
+        out += s;
+        if (marks) marks.second_rank_decline_continue = s.length;
       }
     }
     // ③ 保留の番の新着の一言（470df100）。番手の話の番は hold-new-arrival の読みが外す（②と食い違わない）
