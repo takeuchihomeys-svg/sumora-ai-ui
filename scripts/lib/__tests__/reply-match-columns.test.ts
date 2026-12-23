@@ -1,7 +1,7 @@
 // 2026-12-23 作業員W1（統括役の頼み）: 物差しのスイッチを並べて数える部品（scripts/lib/reply-match-columns.ts）の試験（作り物の番・DB なし）
 // 実行: npx tsx scripts/lib/__tests__/reply-match-columns.test.ts
 import assert from "node:assert/strict";
-import { classifyWith, catOf, catKey, tallyCol, overlapOf, byHumanType, transitions, COLUMNS, type ColumnKey, type Cat } from "../reply-match-columns";
+import { classifyWith, catOf, catKey, tallyCol, overlapOf, byHumanType, transitions, COLUMNS, MAIN_COLUMNS, type ColumnKey, type Cat } from "../reply-match-columns";
 import type { WatchTurn } from "../reply-match-daily";
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 
@@ -56,4 +56,18 @@ t("型の字ごと: 型E は BURST＋AIX_BY_TEXT で判断の一致・型F は2�
   && tF.n === 2 && tF.byCol.burst.judgeOk === 1 && tF.byCol.all3.judgeOk === 2 && ty[0].type === "F");
 const tr = transitions(cats.old, cats.burst, ids);
 t("移り: 古い→BURST の移りが多い順に id 付きで出る", tr.length === 3 && tr.every((x) => x.n === 1) && tr.some((x) => x.from === "judge_miss:aix_as_reply" && x.to === "skip:greeting_only" && x.ids.join() === "5"));
+// 2026-12-24 W1（統括役 12/24「KINDS も入れた時の列を並べる・数え方は変えない」・文は作り物）: 列 all4（3本全部＋AIX_BY_TEXT_KINDS）
+t("列 all4 は 3本全部＋KINDS・主な列の最後に並ぶ", (() => { const c = COLUMNS.find((x) => x.key === "all4"); return !!c && c.on.length === 4 && c.on.includes("REPLY_MATCH_AIX_BY_TEXT_KINDS") && COLUMNS.find((x) => x.key === "all3")!.on.every((s) => c.on.includes(s)) && MAIN_COLUMNS.join() === "old,burst,burst_text,all3,all4"; })());
+{
+  // 8: AI は保証会社の AIX・スタッフは同じ種類の中身（保証会社の種類）を手打ち → KINDS だけが一致に（前の列は外れのまま）
+  const r8 = row(8, { brain_reply_mode: "aix", brain_action: "guarantor_info", verdict: "different", verdict_detail: vd({ reason: "aix_but_text", path: "AIX", brain_aix: "guarantor_info", draft_acts: [], staff_acts: [] }), staff_texts: [{ text: "保証会社は独立系の保証会社となります！！", at: at(4), burst: true }] });
+  const rowsK = [...rows, r8]; const idsK = rowsK.map((r) => r.id);
+  const catsK = Object.fromEntries(COLUMNS.map((c) => [c.key, classifyWith(rowsK, c.on, isTest).map(catOf)])) as Record<ColumnKey, Cat[]>;
+  const kk = (col: ColumnKey, id: number) => catKey(catsK[col][idsK.indexOf(id)]);
+  t("KINDS: 8 は 3本全部まで判断の外れ・4本全部で一致", kk("old", 8) === "judge_miss:scene" && kk("all3", 8) === "judge_miss:scene" && kk("all4", 8) === "match");
+  t("KINDS: 前の列（1〜7）は all4 でも all3 と同じ（3 本の上で KINDS が変えるのは 8 だけ）", overlapOf(idsK, catsK).kindsOnTopIds.join() === "8" && [1, 2, 3, 4, 5, 6, 7].every((id) => kk("all4", id) === kk("all3", id)));
+  t("KINDS: 前の列は env に =on があっても動かない（KINDS を off に決めて回す）", (() => { process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS = "on"; try { return catKey(classifyWith(rowsK, COLUMNS.find((c) => c.key === "all3")!.on, isTest).map(catOf)[idsK.indexOf(8)]) === "judge_miss:scene"; } finally { delete process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS; } })());
+  t("KINDS: env は呼んだ後に戻る", process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS === undefined);
+  t("KINDS: 前の作り物の番では 3本の上で KINDS が変える番は 0", ov.kindsOnTopOfAll3 === 0);
+}
 console.log(`reply-match-columns: ${n} 件 OK`);

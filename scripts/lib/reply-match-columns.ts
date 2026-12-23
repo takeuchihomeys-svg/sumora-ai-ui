@@ -4,21 +4,25 @@
 //   試験なしでまとめて on にするかを決める。その判断に使う並べ:
 //   列＝古い数え方／BURST_ROUTE だけ／BURST_ROUTE＋AIX_BY_TEXT／3本全部（＋重なりを見るための LATER_AIX だけ）
 //   それぞれ 全体・竹内さんの番 の判断の一致と返信の一致、外れの元・粗い型ごとの数、人が付けた型の字（型E・型F・型M 等）ごとに判断の一致に移った数。
-//   BURST_ROUTE と LATER_AIX の重なり（古い数え方で判断の外れの番を、どちらが直すか）と、BURST_ROUTE＋AIX_BY_TEXT の上で LATER_AIX が変える番の数。
+///   BURST_ROUTE と LATER_AIX の重なり（古い数え方で判断の外れの番を、どちらが直すか）と、BURST_ROUTE＋AIX_BY_TEXT の上で LATER_AIX が変える番の数。
+// 2026-12-24 W1（統括役 12/24「KINDS も入れた時の列を並べる・数え方は変えない」）: 4本目 REPLY_MATCH_AIX_BY_TEXT_KINDS（AI の AIX と同じ種類の中身をスタッフが手打ち＝一致・dff1013f9）を
+//   名簿に足し、列「4本全部（＋AIX_BY_TEXT_KINDS）」を3本全部の隣に並べる。前の列は KINDS を off に決めて回す（env に =on があっても前の列の数は動かない）。
+//   3本全部の上で KINDS が答えを変える番の数も出す（overlapOf の kindsOnTopOfAll3）
 import { classifyTurn, type WatchTurn, type TurnClass } from "./reply-match-daily";
 
-export const SWITCHES = ["REPLY_MATCH_BURST_ROUTE", "REPLY_MATCH_AIX_BY_TEXT", "REPLY_MATCH_LATER_AIX"] as const;
+export const SWITCHES = ["REPLY_MATCH_BURST_ROUTE", "REPLY_MATCH_AIX_BY_TEXT", "REPLY_MATCH_LATER_AIX", "REPLY_MATCH_AIX_BY_TEXT_KINDS"] as const;
 export type SwitchName = (typeof SWITCHES)[number];
-export type ColumnKey = "old" | "burst" | "burst_text" | "all3" | "later_only";
+export type ColumnKey = "old" | "burst" | "burst_text" | "all3" | "all4" | "later_only";
 export type Column = { key: ColumnKey; label: string; on: ReadonlyArray<SwitchName> };
 export const COLUMNS: ReadonlyArray<Column> = [
   { key: "old", label: "古い数え方", on: [] },
   { key: "burst", label: "BURST_ROUTE だけ", on: ["REPLY_MATCH_BURST_ROUTE"] },
   { key: "burst_text", label: "BURST_ROUTE＋AIX_BY_TEXT", on: ["REPLY_MATCH_BURST_ROUTE", "REPLY_MATCH_AIX_BY_TEXT"] },
   { key: "all3", label: "3本全部", on: ["REPLY_MATCH_BURST_ROUTE", "REPLY_MATCH_AIX_BY_TEXT", "REPLY_MATCH_LATER_AIX"] },
+  { key: "all4", label: "4本全部（＋AIX_BY_TEXT_KINDS）", on: ["REPLY_MATCH_BURST_ROUTE", "REPLY_MATCH_AIX_BY_TEXT", "REPLY_MATCH_LATER_AIX", "REPLY_MATCH_AIX_BY_TEXT_KINDS"] },
   { key: "later_only", label: "LATER_AIX だけ（重なりを見る用）", on: ["REPLY_MATCH_LATER_AIX"] },
 ];
-export const MAIN_COLUMNS: ReadonlyArray<ColumnKey> = ["old", "burst", "burst_text", "all3"];
+export const MAIN_COLUMNS: ReadonlyArray<ColumnKey> = ["old", "burst", "burst_text", "all3", "all4"];
 
 /** 1つの番の答えの種類: 数えない／一致／判断の外れ／中身の外れ（判断は一致） */
 export type Cat = { kind: "skip"; reason: string } | { kind: "match" } | { kind: "judge_miss"; cause: string } | { kind: "content_miss"; cause: string };
@@ -76,12 +80,12 @@ export function judgeFixed(oldCat: Cat, cat: Cat): "not_miss_before" | "still_ju
   return cat.kind === "judge_miss" ? "still_judge_miss" : cat.kind === "match" ? "to_match" : cat.kind === "content_miss" ? "to_content_miss" : "to_skip";
 }
 
-export type Overlap = { oldJudgeMiss: number; burstFixes: number; laterFixes: number; both: number; burstOnly: number; laterOnly: number; laterOnlyIds: number[]; laterOnTopOfBurstText: number; laterOnTopIds: number[]; textOnTopOfBurst: number; textOnTopIds: number[] };
+export type Overlap = { oldJudgeMiss: number; burstFixes: number; laterFixes: number; both: number; burstOnly: number; laterOnly: number; laterOnlyIds: number[]; laterOnTopOfBurstText: number; laterOnTopIds: number[]; textOnTopOfBurst: number; textOnTopIds: number[]; kindsOnTopOfAll3: number; kindsOnTopIds: number[] };
 /** BURST_ROUTE と LATER_AIX の重なり・3本の上で LATER_AIX が変える番（ids は行の id） */
 export function overlapOf(ids: ReadonlyArray<number>, cats: Record<ColumnKey, ReadonlyArray<Cat>>): Overlap {
   const fixed = (k: ColumnKey, i: number) => { const f = judgeFixed(cats.old[i], cats[k][i]); return f !== "not_miss_before" && f !== "still_judge_miss"; };
   let oldJudgeMiss = 0, burstFixes = 0, laterFixes = 0, both = 0;
-  const laterOnlyIds: number[] = [], laterOnTopIds: number[] = [], textOnTopIds: number[] = [];
+  const laterOnlyIds: number[] = [], laterOnTopIds: number[] = [], textOnTopIds: number[] = [], kindsOnTopIds: number[] = [];
   for (let i = 0; i < ids.length; i++) {
     if (cats.old[i].kind === "judge_miss") {
       oldJudgeMiss++;
@@ -93,8 +97,9 @@ export function overlapOf(ids: ReadonlyArray<number>, cats: Record<ColumnKey, Re
     }
     if (catKey(cats.all3[i]) !== catKey(cats.burst_text[i])) laterOnTopIds.push(ids[i]);
     if (catKey(cats.burst_text[i]) !== catKey(cats.burst[i])) textOnTopIds.push(ids[i]);
+    if (catKey(cats.all4[i]) !== catKey(cats.all3[i])) kindsOnTopIds.push(ids[i]); // 2026-12-24 W1: 3本全部の上で KINDS が変える番
   }
-  return { oldJudgeMiss, burstFixes, laterFixes, both, burstOnly: burstFixes - both, laterOnly: laterOnlyIds.length, laterOnlyIds, laterOnTopOfBurstText: laterOnTopIds.length, laterOnTopIds, textOnTopOfBurst: textOnTopIds.length, textOnTopIds };
+  return { oldJudgeMiss, burstFixes, laterFixes, both, burstOnly: burstFixes - both, laterOnly: laterOnlyIds.length, laterOnlyIds, laterOnTopOfBurstText: laterOnTopIds.length, laterOnTopIds, textOnTopOfBurst: textOnTopIds.length, textOnTopIds, kindsOnTopOfAll3: kindsOnTopIds.length, kindsOnTopIds };
 }
 
 /** 人が付けた型の字ごと（古い数え方の外れの番に付いた字）: 列ごとに 判断の一致に移った・数えない・判断の外れのまま */
