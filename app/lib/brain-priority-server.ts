@@ -7,7 +7,7 @@ import { loadRagRows } from "@/app/lib/design-knowledge-rag-server";
 import { hybridRank, rowInScene, sceneQuery, KB_SCENES, type KbScene, type RagRow } from "@/app/lib/design-knowledge-rag";
 import { priorityKbP1On, type PulledKbRow } from "@/app/lib/brain-priority";
 // 2026-12-01 作業員L（#902・BRAIN_PRIORITY_KB_SITUATION・段階で読む・既定 off）: P1 の決定を「状況」で引く（作業場所 brain-kb-situation の fb8918612 から作り直し）
-import { priorityKbSituationOn, turnSituationOf, matchKbSituations, factTopicsOf, refineKbSituation, type KbSituation, type TurnFacts, type TurnSituation } from "@/app/lib/brain-kb-situation";
+import { priorityKbSituationOn, turnSituationOf, matchKbSituations, factTopicsOf, refineKbSituation, childBodyOf, type KbSituation, type TurnFacts, type TurnSituation } from "@/app/lib/brain-kb-situation";
 import kbSituationsJson from "@/app/lib/kb-situations.json";
 // 2026-12-23 作業員W1（台帳 #818・R2・BRAIN_KB_SIT_CONTEXT 既定 off）: 一手を決める中身の決め・前のこちらの通の条件・前のこちらの通で確かめた決めを先に
 import { kbSitContextOn, contextQualifiersOf, refineForContext, preferContextMatches } from "@/app/lib/kb-situation-context";
@@ -99,7 +99,8 @@ export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: s
     const hits = ctxOn
       ? preferContextMatches(matchKbSituations(refined, situation, refined.length), (id) => refinedById.get(id)).slice(0, PULL_P1_SIT_K)
       : matchKbSituations(refined, situation, PULL_P1_SIT_K);
-    return [...p0.map(brief0), ...hits.map((m) => ({ ...brief0(byId.get(m.id)!), sit: m.why }))];
+    // 2026-12-24 W2: 子の行の本文から親の題を外す（childBodyOf・⚠ 本文は描かないので今は材料に効かない備え）
+    return [...p0.map(brief0), ...hits.map((m) => { const r = byId.get(m.id)!; return { ...brief0(r), insight: childBodyOf(r.insight).slice(0, 160), sit: m.why }; })];
   }
   // 2026-10-23 P1 の決定は既定で引かない（brain-priority.priorityKbP1On の注・試験 q047 q106）
   if (!(opts.p1 ?? priorityKbP1On())) return p0.map(brief0);

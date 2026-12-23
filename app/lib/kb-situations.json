@@ -1,6 +1,6 @@
 {
- "note": "竹内さんの決定（設計知見 P1・返信の決定）の状況。scripts/kb-situation.ts --structure で Haiku が付けた（DB には書かない）。語彙は app/lib/brain-kb-situation.ts（12/23 W2: b474e476・ec545624 は手で直した＝他の方の申込を、お客様自身の申込・申込の段と読んでいた・12/23 W1: 730c727e（アリバイ会社）を手で足した＝きっかけ work_verification を足したので Haiku の構造化の語彙に無かった）",
- "builtAt": "2026-12-23T00:27:49.779Z",
+ "note": "竹内さんの決定（設計知見 P1・返信の決定）の状況。scripts/kb-situation.ts --structure で Haiku が付けた（DB には書かない）。語彙は app/lib/brain-kb-situation.ts（12/23 W2: b474e476・ec545624 は手で直した＝他の方の申込を、お客様自身の申込・申込の段と読んでいた・12/23 W1: 730c727e（アリバイ会社）を手で足した＝きっかけ work_verification を足したので Haiku の構造化の語彙に無かった・12/24 W2: ffd6a7c2 は手で直した＝きっかけ hold_ask・段 hearing／proposing／viewing・12/24 W2: 統括役の頼みで表に無い P1 の上位19行（W1 の棚卸しの上位20から 5b05cb7d を除く）を --only で足した＝人の名前を伏せてから Haiku・$0.0385。目で読んで手で直した5つ: 8f2f88aa は general を false（了承だけ＋約束の続きのきっかけがある）・f309f843 は general を true（「お客様の連絡待ち」を語彙で表せず、約束の続きの了承の番で 8f2f88aa と逆の向きで当たる）・decd2a84 のきっかけを conditions→ack_thanks（条件がまだ無い初回の挨拶の番の決まり）・fc5a9c1a は general false・about handling（審査だけ先に試すの問いの番の答え）・fb8be915 の aix を 確認した（条件・交渉）（竹内さん「交渉したけっかはAIXの確認したから」））",
+ "builtAt": "2026-12-23T20:30:37.153Z",
  "model": "claude-haiku-4-5-20251001",
  "items": [
   {
@@ -502,6 +502,26 @@
    "summary": "返信か AIX かは「スタッフだけが知る情報が要るか」で先に完全に判断"
   },
   {
+   "id": "0f475703-4893-40d9-9a5a-f660853b4bdf",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "availability",
+    "property_share"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "promise_open"
+   ],
+   "excludes": [],
+   "knower": "staff",
+   "action": "promise",
+   "aix": null,
+   "summary": "同じ日の2通目でも募集確認は約束の返信に寄せる（約束→後でAIX）"
+  },
+  {
    "id": "0f701734-1e33-4994-883e-a7fea9f832a4",
    "general": true,
    "about": "system",
@@ -612,6 +632,24 @@
    "action": "reply",
    "aix": null,
    "summary": "締めの後のスタンプは了承。返信しない。当日内覧挨拶まで連絡なし。"
+  },
+  {
+   "id": "12e9ce97-d062-451a-aaf4-3df9a9c88950",
+   "general": true,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "conditions",
+    "property_share"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "条件変更と物件依頼は状況で AIX か返信か 2択を選ぶ"
   },
   {
    "id": "12ecf39d-90ca-4d4c-8c39-85916de2d823",
@@ -1391,6 +1429,25 @@
    "action": "reply",
    "aix": null,
    "summary": "内覧前に悪い方だけの1行（聞き返し）は出さない"
+  },
+  {
+   "id": "2123b6ce-7641-45c6-900c-78925891d49a",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "availability"
+   ],
+   "qualifiers": [
+    "no_vacancy_result"
+   ],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "staff",
+   "action": "aix",
+   "aix": "物件確認した",
+   "summary": "物件なかった時は付随物（駐車場等）の結果を書かない"
   },
   {
    "id": "2165c7f9-91fb-4c15-bc7d-e47c3239dfd7",
@@ -2322,6 +2379,25 @@
    "summary": "弱い部分は通常モード連続録画から有料で徹底学習する"
   },
   {
+   "id": "314b477e-16f4-4141-b53a-229994968f35",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "property_fact",
+    "cost_request",
+    "availability"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "staff",
+   "action": "promise",
+   "aix": null,
+   "summary": "管理会社に確かめる事は返信で言い切らず約束する"
+  },
+  {
    "id": "317c7a7c-3aae-4a1a-b74b-c3fb7ae420ac",
    "general": false,
    "about": "content",
@@ -2421,6 +2497,23 @@
    "action": "aix",
    "aix": "物件確認した_別の部屋が募集してた",
    "summary": "募集終了・代替部屋の号室を会話・資料から自動読み取り、入力手間を削減"
+  },
+  {
+   "id": "34a530c8-3613-47db-aaca-c5017e1d3f98",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "property_share"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "物件確認した",
+   "summary": "AIX【物件確認した】のピッカー選択と逆の事を書かない"
   },
   {
    "id": "34e33f69-3c06-4ffb-9728-ee3c14de02d7",
@@ -2658,6 +2751,25 @@
    "summary": "一度送ったマンションを別の回で再送しない（同一回内は複数部屋OK）"
   },
   {
+   "id": "36b4660b-4b20-4d93-a048-5453ebad6b19",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "viewing_request"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "viewing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "内覧可能時間は 11:00～18:30 と答える"
+  },
+  {
    "id": "36bb08ed-6998-4a34-a8dc-6be64d336381",
    "general": false,
    "about": "handling",
@@ -2677,6 +2789,21 @@
    "action": "reply",
    "aix": null,
    "summary": "初期費用を用意できる日が分かったら、内覧はそのまま・申込日を逆算（用意できる日の20〜10日前）"
+  },
+  {
+   "id": "36f8fe83-ef60-481b-9819-9052baf9962c",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "「出やすい」は電車15分乗換なし・タクシー5km・淀川区は梅田"
   },
   {
    "id": "379f3ca0-24a5-471c-918e-d584968e6a8b",
@@ -3035,6 +3162,27 @@
    "summary": "区選択の間隔を人の実測（中央値840ms）に合わせ・長い停止を入れない"
   },
   {
+   "id": "41b70b59-1bcd-4fd5-9917-01061bb241fb",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "discount_request"
+   ],
+   "qualifiers": [
+    "competitor"
+   ],
+   "stages": [],
+   "requires": [
+    "estimate_sent"
+   ],
+   "excludes": [],
+   "knower": "staff",
+   "action": "aix",
+   "aix": "見積書送る",
+   "summary": "他社見積で値引き依頼→AIX見積書 / 続けば代表確認でさらに下げた見積 / さらに続けば説明"
+  },
+  {
    "id": "41b77927-a5f6-4a8c-9f68-dae16039c865",
    "general": true,
    "about": "system",
@@ -3097,6 +3245,27 @@
    "action": "reply",
    "aix": null,
    "summary": "返信の場面はブレインの判断を主に決める・お礼だけの番はブレインの質問・条件変更・迷いを使わない"
+  },
+  {
+   "id": "4399272c-0b50-40cd-be84-9264762b77d8",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "conditions"
+   ],
+   "qualifiers": [
+    "after_promise"
+   ],
+   "stages": [
+    "hearing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "promise",
+   "aix": null,
+   "summary": "条件の言い直し・探し直しは同じ日でも約束の返信を先にする"
   },
   {
    "id": "442426b2-cd4b-4648-9fea-874ffac069b0",
@@ -3988,6 +4157,26 @@
    "action": "aix",
    "aix": "viewing_invite",
    "summary": "内覧の日時指定は「確認させて頂きます」を挟まず、AIX で直接案内する"
+  },
+  {
+   "id": "56b662a4-9186-4219-a829-3433a9c98c00",
+   "general": true,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "considering",
+    "ack_thanks",
+    "conditions",
+    "cost_confirm_sent"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "検討・お礼・条件言い直し・見積後の費用質問は2択にせず返信で決め切る"
   },
   {
    "id": "56d334a6-7564-4c19-9b01-85446e085d82",
@@ -5276,6 +5465,23 @@
    "summary": "つなぎのブレインが司令塔・分野読み手・管理者として従業員に期限付き指示を出す"
   },
   {
+   "id": "730c727e-0528-4ecf-a2ec-fb6412fde936",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "work_verification"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "staff",
+   "action": "aix",
+   "aix": "確認した（条件・交渉）",
+   "summary": "アリバイ会社（在籍確認の代行）を使えるか・紹介できるかは返信で答えず AIX【確認した】"
+  },
+  {
    "id": "73fac451-f562-4d4f-8da2-39f1b23740ff",
    "general": false,
    "about": "handling",
@@ -6315,6 +6521,21 @@
    "summary": "リアプロ・ITANDI・REINS を混ぜない・共有ファイルは登録制・見張りで止める"
   },
   {
+   "id": "8af5e463-6ae9-4789-a441-77b563113bb1",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "物件ピックアップした",
+   "summary": "物件ピックアップ AIX に謝罪の前置きを入れない"
+  },
+  {
    "id": "8b3214af-6fd4-4c7d-8269-9253948d4e01",
    "general": true,
    "about": "system",
@@ -6524,6 +6745,27 @@
    "action": "aix",
    "aix": null,
    "summary": "AIX ボタン・ピッカーの予測と竹内さんの実際の押し方を毎晩並べ、ずれの根本（読み違い・材料・古い決まり・データ残り・画面）を層ごとに突き止める"
+  },
+  {
+   "id": "8f2f88aa-9c54-4d04-8328-f671e1cf032a",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "ack_thanks"
+   ],
+   "qualifiers": [
+    "after_promise"
+   ],
+   "stages": [],
+   "requires": [
+    "promise_open"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "物件ピックアップした",
+   "summary": "約束の直後のお礼だけ→AIX から送る。返信は前の文の繰り返しにしない"
   },
   {
    "id": "8f6b32df-324d-4bfa-a274-01153a5178ba",
@@ -8925,6 +9167,21 @@
    "summary": "「AからBまで」の地域範囲は両端をつなぐ路線の間の駅＋町の表の駅"
   },
   {
+   "id": "b99bb6ca-3062-4004-8cc1-9a3e36254ae5",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "相場の数字は特定しすぎず丸める（築30年程・25～30㎡）"
+  },
+  {
    "id": "b9dac605-fdf5-44b5-83a3-770ab0c47216",
    "general": true,
    "about": "system",
@@ -9849,6 +10106,25 @@
    "summary": "初期費用の依頼は返信で約束→見積作成後 AIX【見積書】"
   },
   {
+   "id": "cf241dbd-bbeb-4068-8ad2-91ae2e6af9fa",
+   "general": true,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "conditions",
+    "property_share",
+    "cost_request"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "条件→約束+AIX物件 / 物件持ち込み→約束+AIX確認 / 質問→答え / 費用→内容で判断"
+  },
+  {
    "id": "cf9ada24-efc7-4f3f-9f07-00bca465c0e7",
    "general": true,
    "about": "system",
@@ -9963,6 +10239,25 @@
    "action": "aix",
    "aix": null,
    "summary": "持ち込み物件の見積依頼は、約束か見積書かをブレインが判断する"
+  },
+  {
+   "id": "d11b7583-9b56-40eb-a851-7153149c6458",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "viewing_request"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "hearing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "内覧の件数を聞かれた→事実（1部屋15〜30分＋移動時間）だけで答え、件数は言い切らない"
   },
   {
    "id": "d144af29-0dd2-4e9b-ada7-d90b46426705",
@@ -10632,6 +10927,27 @@
    "action": "reply",
    "aix": null,
    "summary": "送った物件への感想・質問が来た時は、冒頭に『ご査収頂きありがとうございます😊！！』と見てくれた事への感謝を入れる"
+  },
+  {
+   "id": "decd2a84-c69a-44b9-b392-66275b97f2c0",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "ack_thanks"
+   ],
+   "qualifiers": [
+    "first_contact"
+   ],
+   "stages": [
+    "hearing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "条件ヒアリング",
+   "summary": "初回で条件がまだ無い→AIX【条件ヒアリング】を送る。初回の守りで消さない"
   },
   {
    "id": "df2c22ab-b2c8-48a6-9675-b4f83224c4c9",
@@ -11631,6 +11947,27 @@
    "summary": "再申込で書類手元にある時はAIX【申込へ】送らず返信で受ける"
   },
   {
+   "id": "f309f843-388c-457c-94dc-d95f47a601eb",
+   "general": true,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "ack_thanks"
+   ],
+   "qualifiers": [
+    "after_promise"
+   ],
+   "stages": [],
+   "requires": [
+    "promise_open"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "お客様の連絡待ち中のお礼は短い受け止めだけで返信・AIX は出さない"
+  },
+  {
    "id": "f3474898-117c-4889-9177-79f612322746",
    "general": true,
    "about": "system",
@@ -12182,6 +12519,23 @@
    "summary": "入居日の質問は返信でなくAIX入居日ピッカーから送る"
   },
   {
+   "id": "fb8be915-ec35-406f-b996-37eb24fc0a57",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "property_fact"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "staff",
+   "action": "aix",
+   "aix": "確認した（条件・交渉）",
+   "summary": "ペット可否の交渉→管理会社に確認し AIX で結果を送る"
+  },
+  {
    "id": "fb9b0e79-2328-43c4-91ae-96f9178116f0",
    "general": false,
    "about": "system",
@@ -12203,6 +12557,23 @@
    "action": "promise",
    "aix": null,
    "summary": "探す約束もカレンダー・やることリストの【必ず】に出す"
+  },
+  {
+   "id": "fc5a9c1a-532f-4b9b-b8cd-2488282ce322",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "screening_concern"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "審査だけ先に試す＝今話しているそのお部屋への申込。一般論に流さない"
   },
   {
    "id": "fca0a40e-e403-40a8-934c-2488f2664da9",
@@ -12446,11 +12817,13 @@
    "about": "handling",
    "match": "any",
    "triggers": [
-    "apply_intent"
+    "hold_ask"
    ],
    "qualifiers": [],
    "stages": [
-    "applying"
+    "hearing",
+    "proposing",
+    "viewing"
    ],
    "requires": [],
    "excludes": [],
@@ -12458,23 +12831,6 @@
    "action": "reply",
    "aix": null,
    "summary": "『押さえられますか』は手続きの問い→『お申込みいただければ押さえられます』と返信"
-  },
-  {
-   "id": "730c727e-0528-4ecf-a2ec-fb6412fde936",
-   "general": false,
-   "about": "handling",
-   "match": "any",
-   "triggers": [
-    "work_verification"
-   ],
-   "qualifiers": [],
-   "stages": [],
-   "requires": [],
-   "excludes": [],
-   "knower": "staff",
-   "action": "aix",
-   "aix": "確認した（条件・交渉）",
-   "summary": "アリバイ会社（在籍確認の代行）を使えるか・紹介できるかは返信で答えず AIX【確認した】"
   }
  ]
 }

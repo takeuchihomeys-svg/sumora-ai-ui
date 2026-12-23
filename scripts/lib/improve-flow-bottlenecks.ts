@@ -611,8 +611,8 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   その間に材料の印の無い既定 off のスイッチが10本入り、試験で届きを測れないまま off に溜まった。main への push ごとに GitHub Actions
     //   （.github/workflows/gate-tests.yml）が3本を流して gate-result/main の枝に結果を置き、この行がそれを読む
     id: "gate_tests_green",
-    label: "関所の試験（段階の名簿・段階で読む・材料の印の3本）が今の main で緑（main への push ごとに GitHub Actions で流す）",
-    must: "今の main の版で3本とも ok。結果の版が今の main より古いまま1時間を超えない（超えたら gate-tests が動いていない）",
+    label: "関所の試験（段階の名簿・段階で読む・材料の印・中心の材料の印の書き込みの4本）が今の main で緑（main への push ごとに GitHub Actions で流す）",
+    must: "今の main の版で4本とも ok（gate-tests.yml の for の名簿・12/24 に core-material-marks を4本目に）。結果の版が今の main より古いまま1時間を超えない（超えたら gate-tests が動いていない）",
     owner: "統括役",
     next: "ng: 落ちた試験を手元で流して（npx tsx <試験>）直し、tsc-remote 0 の後に合流する。新しいスイッチなら名簿（STAGED_SWITCHES）・段階で読む口（stagedOn／stagedOnGlobal）・材料の印（SWITCH_TARGET_MARK か理由つきの MARK_EXEMPT）を足す／古い・無い: GitHub の Actions で gate-tests が動いたか見る",
     judge: (f) => {
@@ -625,7 +625,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (g.state === "ng") return { state: "bad", why: `main ${s9(g.sha)} で落ちた: ${ngs.length ? head(ngs, 3) : head(g.lines, 2)}${same ? "" : `（今の main は ${s9(g.mainSha)}）`}` };
       const old = !same && !!g.mainAt && f.nowMs - Date.parse(g.mainAt) > H;
       if (old) return { state: "bad", why: `結果の版 ${s9(g.sha)} が今の main ${s9(g.mainSha)} より古いまま1時間を超えた（gate-tests が動いていない）` };
-      return { state: "ok", why: same ? `今の main ${s9(g.mainSha)} で3本とも緑` : `前の main ${s9(g.sha)} で緑（今の main ${s9(g.mainSha)} は流れている途中）` };
+      return { state: "ok", why: same ? `今の main ${s9(g.mainSha)} で全部緑（${g.lines.filter((l) => /^ok\s/.test(l)).length}本）` : `前の main ${s9(g.sha)} で緑（今の main ${s9(g.mainSha)} は流れている途中）` };
     },
   },
   {
