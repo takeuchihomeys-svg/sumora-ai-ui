@@ -523,6 +523,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "COND_CHANGE_UPDATE_14", defaultStage: { kind: "off" } }, // 2026-12-20 W1（竹内さん KB 300dd028「条件変わったら14日以内の物件で新条件で検索」）: 条件が最後に物件を出した日より後に変わった人の最初の検索は更新日14（手の値が先・午後の便の1より先）・一覧に condition_changed_at（rp-update-days.condChangeBaseDays・search-update-days-server.planUpdateDaysFor）
   { name: "REPLY_MATCH_AIX_BY_TEXT", defaultStage: { kind: "off" } }, // 2026-12-21 W2（統括役の頼み・型E）: 返信の一致の物差しで、AI は AIX・スタッフは AIX の中身（管理会社の答え・案内の時間）を手打ちの番を判断の一致に数える（見張りの aix_by_text_staff_fact と揃える・記録だけ・aix-by-text-turn.ts）
   { name: "REPLY_MATCH_LATER_AIX", defaultStage: { kind: "off" } }, // 2026-12-21 W2（統括役の頼み・型F/型M）: 返信の一致の物差しで、AI は返信・スタッフも同じ中身の文を送った後に次の手の AIX を押した番を判断の一致に数える（見張りの文の判定が same／same_meaning の時だけ・記録だけ・reply-match-daily.laterAixAfterSameText）
+  { name: "REPLY_MATCH_BURST_ROUTE", defaultStage: { kind: "off" } }, // 2026-12-23 W1（統括役の頼み・竹内さんの決め 9e0ef8e5）: 返信の一致の物差しで、スタッフの道を番の返事のまとまり（burst）で決める・内覧の挨拶だけの番と AI の道が無い番は数えない・後の AIX が AI の約束を果たした番は一致（記録だけ・scripts/lib/reply-match-burst-route.ts）
   { name: "SENT_IMAGE_SHEET_URLS", defaultStage: { kind: "off" } }, // 2026-12-21 W2（統括役の頼み・①材料が届いていない）: 画像だけで記録された送った資料（sent_image_properties・物件確認した／見積書の AIX の資料）の image_url も読み、送った物件の現況・入居可能日（image_details）をブレインに届ける（sent-props-text.sentImagePropsSelect）
   { name: "KB_REACH_GAP_MORNING", defaultStage: { kind: "all" } }, // 2026-12-23 W2（統括役の頼み・根本①決めたのに届いていない）: 毎朝の1枚に、竹内さんの P1 の返信の決めのうちコードの印も状況の表（kb-situations.json）も無い＝ブレインに届く道の無い行の数を1行（記録だけ・kb-reach-gap.ts）
 ];

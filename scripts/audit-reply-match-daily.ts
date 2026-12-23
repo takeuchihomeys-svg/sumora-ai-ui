@@ -29,7 +29,8 @@ async function main() {
   const since = new Date(now - days * 86_400_000).toISOString();
   // 読むのは竹内さんの番の行だけ（verdict_detail.staff_writer＝takeuchi）。1つの会話の時はその会話の全部
   const { data, error } = await fetchAllRowsResult<WatchTurn>((f, t) => {
-    let q = sb.from("line_watch_turns").select("conversation_id, customer_turn_at, conv_status, verdict, verdict_detail, brain_reply_mode, brain_action, scene_key, draft_last, staff_texts, staff_aix").gte("customer_turn_at", since).not("verdict", "is", null);
+    // 2026-12-23 W1: customer_last_at は REPLY_MATCH_BURST_ROUTE（既定 off）の「内覧の挨拶だけの番」の線に使う
+    let q = sb.from("line_watch_turns").select("conversation_id, customer_turn_at, customer_last_at, conv_status, verdict, verdict_detail, brain_reply_mode, brain_action, scene_key, draft_last, staff_texts, staff_aix").gte("customer_turn_at", since).not("verdict", "is", null);
     q = conv ? q.like("conversation_id", `${conv}%`) : q.eq("verdict_detail->>staff_writer", "takeuchi");
     return q.order("id").range(f, t);
   }, { label: "line_watch_turns" });
