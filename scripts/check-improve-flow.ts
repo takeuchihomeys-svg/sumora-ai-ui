@@ -9,7 +9,7 @@ import { existsSync, readdirSync, statSync, readFileSync, openSync, readSync, cl
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
-import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, type FlowFacts, type FlowResult, type FlowRunner } from "./lib/improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, type FlowFacts, type FlowResult, type FlowRunner } from "./lib/improve-flow-bottlenecks";
 
 const H = 3_600_000, D = 24 * H;
 const RUNNER_LOCKS = ["run.lock", "run-remote-1.lock", "run-remote-2.lock"] as const;
@@ -67,6 +67,23 @@ export function localExamFacts(nowMs: number, root = join(examCacheRoot(), "exam
   return { runners, fileLabels, noKeyLines };
 }
 
+/** ブレインが見送る状態（unfollowed／blocked）で、7日以内のお客様の発言をブレインが読んでいない会話（見送る会話は数十なので軽い読み2本）。
+ *  話した後にブロックした正しい会話（ブレインはその発言を読んだ＝brain_full_analyzed_at が発言より後）は数えない（12/23 の a27f2d0a: 12:15 に話し 12:16 にブレイン・その後ブロック） */
+export async function talkingWhileSkipped(sb: SupabaseClient, nowMs: number): Promise<Array<{ id8: string; status: string; lastAt: string }> | null> {
+  const { data: convs, error } = await sb.from("conversations").select("id, line_status, brain_full_analyzed_at").in("line_status", ["unfollowed", "blocked"]).limit(1000);
+  if (error) return null;
+  const rows = ((convs ?? []) as Array<{ id: string; line_status: string; brain_full_analyzed_at: string | null }>).map((r) => ({ id: String(r.id), status: r.line_status, brainFullAt: r.brain_full_analyzed_at }));
+  if (!rows.length) return [];
+  const last = new Map<string, string>();
+  const ids = rows.map((r) => r.id);
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data: ms, error: me } = await sb.from("messages").select("conversation_id, created_at").in("conversation_id", ids.slice(i, i + 100)).eq("sender", "customer").gte("created_at", new Date(nowMs - 7 * D).toISOString()).limit(2000);
+    if (me) return null;
+    for (const m of (ms ?? []) as Array<{ conversation_id: string; created_at: string }>) if (!last.has(m.conversation_id) || m.created_at > last.get(m.conversation_id)!) last.set(m.conversation_id, m.created_at);
+  }
+  return unreadSkippedTalking(rows, last); // ブレインがその発言を読んでいない物だけ
+}
+
 export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): Promise<FlowFacts> {
   const local = localExamFacts(nowMs);
   const [watchQ, overQ, yumaQ, backlogQ, brainQ, dbLabelsQ] = await Promise.all([
@@ -88,6 +105,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const src = switchStageSource();
   // 表を読めなかった時（overQ.error）は、表に行がある物まで「off のまま」に見えるので？にする
   const recordOnlyOff = src && !overQ.error ? recordOnlyOffFromSource(src, new Set(over.map((r) => r.switch_name))) : null;
+  const talking = await talkingWhileSkipped(sb, nowMs).catch(() => null);
   return {
     nowMs,
     watch: { day: w?.day ?? null, mode: w?.detail?.mode ?? null, names: w?.n ?? null, judged: w?.value ?? null },
@@ -103,6 +121,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     lastBrainExamAt: brain ? brain.ran_at ?? brain.created_at : null,
     recordOnlyOff,
     morningRuns: morningRunDays(),
+    talkingWhileSkipped: talking,
   };
 }
 

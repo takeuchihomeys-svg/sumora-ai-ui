@@ -36,6 +36,8 @@ export type FlowFacts = {
   recordOnlyOff: Array<{ name: string; since: string | null }> | null;
   /** 毎朝の自己改善の報告（memory/self_improve_daily/*.md）を書いた日（JST・書いた時刻で数える）。置き場を読めなければ null */
   morningRuns: string[] | null;
+  /** ブレインが見送る状態（line_status が unfollowed／blocked）なのに、7日以内にお客様が話している会話（id 頭8字・状態・最後の発言 ISO）。読めなければ null */
+  talkingWhileSkipped: Array<{ id8: string; status: string; lastAt: string }> | null;
 };
 export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
 export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string };
@@ -44,6 +46,16 @@ const H = 3_600_000;
 const jstDayOf = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / (24 * H));
 const head = (xs: string[], n = 6) => (xs.length > n ? `${xs.slice(0, n).join("・")} ほか${xs.length - n}本` : xs.join("・"));
+
+/** 見送る状態（unfollowed／blocked）の会話のうち、7日以内のお客様の最後の発言をブレインが読んでいない物だけ残す
+ *  （brain_full_analyzed_at が発言より前か無い。話した後にブロックした正しい会話は、ブレインが読んだ後なので外れる） */
+export function unreadSkippedTalking(rows: ReadonlyArray<{ id: string; status: string; brainFullAt: string | null }>, lastCustomerAt: ReadonlyMap<string, string>): Array<{ id8: string; status: string; lastAt: string }> {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return [...lastCustomerAt.entries()]
+    .filter(([id, lastAt]) => { const r = byId.get(id); return !!r && (r.brainFullAt ? Date.parse(r.brainFullAt) : 0) < Date.parse(lastAt); })
+    .sort((a, b) => b[1].localeCompare(a[1]))
+    .map(([id, lastAt]) => ({ id8: id.slice(0, 8), status: byId.get(id)!.status, lastAt }));
+}
 
 /** 名簿（app/lib/switch-stage.ts の STAGED_SWITCHES の1行ずつ）から「記録だけ・既定 off・段の表に行なし」の名前とコメントの日付を拾う。
  *  「off は記録だけ」（off の時だけ記録する物＝記録だけの物ではない）と「記録だけでなく」は外す。表に行がある物（off の行も）は、わざと決めた物として外す */
@@ -173,9 +185,10 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
   {
     id: "morning_report_daily",
     label: "毎朝の自己改善（芯の点検と朝の1枚）が毎日走っている",
-    must: "memory/self_improve_daily に毎朝の報告を書いている（9時を過ぎたら今日の分があり、直近7日で6日以上）",
+    must: "memory/self_improve_daily に毎朝の報告を書いている（9時を過ぎたら今日の分があり、直近3日に抜けが無い）",
     owner: "統括役",
-    next: "9〜22時は重い読みをしないので、昼に気づいたら芯の点検だけ先に回し（self-improve.ts --only=core）、残りは22時以降に回す。続けて抜けるなら、朝の cron（1d74ef91・セッションの中だけで生きる）とセッションが止まっていないかを確かめる",
+    // 芯の節（--only=core）も brain_decision_logs の全件読みを含む＝昼に回してはいけない（12/23 に確かめた）
+    next: "9〜22時は重い読みをしない（芯の節も全件読みを含む）ので、昼に気づいたら22時以降に self-improve.ts を回して埋める。続けて抜けるなら、朝の cron（1d74ef91・セッションの中だけで生きる）とセッションが止まっていないかを確かめる",
     judge: (f) => {
       if (!f.morningRuns) return { state: "unknown", why: "朝の報告の置き場を読めなかった（このPCでない？）" };
       const runs = new Set(f.morningRuns);
@@ -183,11 +196,27 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const afterNine = new Date(f.nowMs + 9 * H).getUTCHours() >= 9;
       // 9時より前は今朝の分をまだ数えない（昨日までの7日で見る）
       const window = Array.from({ length: 7 }, (_, i) => jstDayOf(f.nowMs - (i + (afterNine ? 0 : 1)) * 24 * H));
-      const missing = window.filter((d) => !runs.has(d));
-      const ran = window.length - missing.length;
+      const ran = window.filter((d) => runs.has(d)).length;
+      // 赤は直近3日の抜けで決める（7日の数で決めると、直った後も古い抜けで1週間赤が残り、赤に慣れてしまう・12/23 昼に気づいた）。7日の数は理由に出すだけ
+      const recentMissing = window.slice(0, 3).filter((d) => !runs.has(d));
       const missedToday = afterNine && !runs.has(today);
-      if (missedToday || ran < 6) return { state: "bad", why: `直近7日で走ったのは ${ran}日（抜け ${head(missing.map((d) => d.slice(5)), 7)}）${missedToday ? "・今日の分がまだ無い" : ""}` };
-      return { state: "ok", why: `直近7日で ${ran}日走った（今日は${runs.has(today) ? "済み" : "9時前"}）` };
+      if (recentMissing.length) return { state: "bad", why: `直近3日の抜け ${recentMissing.map((d) => d.slice(5)).join("・")}（7日で走ったのは ${ran}日）${missedToday ? "・今日の分がまだ無い" : ""}` };
+      return { state: "ok", why: `直近3日は毎日走った（7日で ${ran}日・今日は${runs.has(today) ? "済み" : "9時前"}）` };
+    },
+  },
+  {
+    // 12/23 昼の実物: 同じ LINE の人がスモラとイエヤスに会話を持ち、スモラのフォロー解除が webhook でイエヤスの会話まで unfollowed にした（アカウントで絞っていない）。
+    //   ブレインは unfollowed を見送るので、09/06 から30日で10番、ブレインの全体の読みが1つも無かった（23303・ed7695c5）。原因が何でも「見送る状態で、
+    //   ブレインが読んでいない発言がある」で毎回つかまえる。話した後にブロックした正しい会話（a27f2d0a: 12:15 に話し 12:16 にブレイン・その後ブロック）は数えない
+    id: "talking_while_skipped",
+    label: "ブレインが見送る状態（フォロー解除・ブロック）なのに、ブレインが読んでいないお客様の発言が無い",
+    must: "line_status が unfollowed／blocked の会話に、ブレインが読んでいない7日以内のお客様の発言が無い（話した後のブロックは、ブレインが読んだ後なので数えない）",
+    owner: "統括役",
+    next: "その会話の状態を確かめる（同じ人の別アカウントのフォロー解除が混ざっていないか・フォローし直しの知らせが落ちていないか）。話しているなら active に戻す（動くのはスタッフ向けの物だけ・自動送信はこの列を見ない）。新しい原因の形なら直す",
+    judge: (f) => {
+      if (!f.talkingWhileSkipped) return { state: "unknown", why: "会話の状態とお客様の発言を読めなかった" };
+      if (!f.talkingWhileSkipped.length) return { state: "ok", why: "見送る状態の会話で、ブレインが読んでいない7日以内の発言は無い" };
+      return { state: "bad", why: `見送る状態で、ブレインが読んでいない7日以内のお客様の発言がある会話 ${f.talkingWhileSkipped.length}（${head(f.talkingWhileSkipped.map((c) => `${c.id8} ${c.status}・最後 ${new Date(Date.parse(c.lastAt) + 9 * H).toISOString().slice(5, 16).replace("T", " ")}`), 5)}）＝ブレインの下書きが出ていない` };
     },
   },
 ];

@@ -1,7 +1,7 @@
 // scripts/lib/__tests__/improve-flow-bottlenecks.test.ts — 改善の流れの詰まりの判定（KB 9e0ef8e5・12/23 の実物の4つが赤になるか）
 //   実行: npx tsx scripts/lib/__tests__/improve-flow-bottlenecks.test.ts
 import assert from "node:assert/strict";
-import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts } from "../improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts } from "../improve-flow-bottlenecks";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -18,6 +18,7 @@ const green: FlowFacts = {
   lastBrainExamAt: "2026-12-22T14:00:00Z",
   recordOnlyOff: [],
   morningRuns: ["2026-12-23", "2026-12-22", "2026-12-21", "2026-12-20", "2026-12-19", "2026-12-18", "2026-12-17"],
+  talkingWhileSkipped: [],
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -76,7 +77,27 @@ t("実物⑤: 竹内さんの頼みの朝の1行が12日 off＝赤・日付な�
 // 12/23 昼の実物 ⑥: 朝の自己改善が 12/14〜12/22 の9日1回も走っていなかった（書いた時刻: 12/13 06:52 の次が 12/23 09:08）
 t("実物⑥: 朝の自己改善の9日の抜け＝赤（抜けた日が出る）", () => {
   const r = st({ ...green, morningRuns: ["2026-12-23", "2026-12-13", "2026-12-11"] }, "morning_report_daily");
-  assert.equal(r.state, "bad"); assert.ok(r.why.includes("走ったのは 1日") && r.why.includes("12-17"));
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("走ったのは 1日") && r.why.includes("12-22・12-21"));
+});
+// 12/23 昼の実物 ⑦: フォロー解除の取り違えでブレインが見送ったまま、お客様は話していた（ed7695c5 イエヤス）。a27f2d0a は話した後のブロック（正しい）
+t("実物⑦: ブレインが読んでいない発言だけ残す（話した後のブロックは外す）", () => {
+  const rows = [
+    { id: "ed7695c5-0000-0000-0000-000000000000", status: "unfollowed", brainFullAt: "2026-09-06T09:31:00Z" }, // 全体の読みが 09/06 で止まっている
+    { id: "a27f2d0a-0000-0000-0000-000000000000", status: "unfollowed", brainFullAt: "2026-12-23T03:16:00Z" }, // 12:15 の発言を 12:16 に読んだ後にブロック
+  ];
+  const last = new Map([["ed7695c5-0000-0000-0000-000000000000", "2026-12-21T06:50:00Z"], ["a27f2d0a-0000-0000-0000-000000000000", "2026-12-23T03:15:00Z"]]);
+  assert.deepEqual(unreadSkippedTalking(rows, last), [{ id8: "ed7695c5", status: "unfollowed", lastAt: "2026-12-21T06:50:00Z" }]);
+  assert.deepEqual(unreadSkippedTalking([{ ...rows[1], brainFullAt: null }], last).map((x) => x.id8), ["a27f2d0a"]); // 一度も読んでいなければ残す
+});
+t("実物⑦: 読んでいない発言がある会話＝赤（id 頭8字と最後の発言の JST が出る）・読めないと？", () => {
+  const r = st({ ...green, talkingWhileSkipped: [{ id8: "ed7695c5", status: "unfollowed", lastAt: "2026-12-21T06:50:00Z" }] }, "talking_while_skipped");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("会話 1") && r.why.includes("ed7695c5 unfollowed・最後 12-21 15:50"));
+  assert.equal(st({ ...green, talkingWhileSkipped: null }, "talking_while_skipped").state, "unknown");
+});
+t("直った後は3日で緑に戻る（古い9日の抜けで1週間赤が残らない）", () => {
+  assert.equal(st({ ...green, morningRuns: ["2026-12-23", "2026-12-22", "2026-12-21", "2026-12-13"] }, "morning_report_daily").state, "ok");
+  // 一日おきに抜ける（揺れる）時は直近3日に抜けが入るので赤
+  assert.equal(st({ ...green, morningRuns: ["2026-12-23", "2026-12-21", "2026-12-19", "2026-12-17"] }, "morning_report_daily").state, "bad");
 });
 t("9時を過ぎて今日の分が無い＝赤・9時前は昨日までの7日で見る", () => {
   const noToday = green.morningRuns!.filter((d) => d !== "2026-12-23").concat("2026-12-16");
