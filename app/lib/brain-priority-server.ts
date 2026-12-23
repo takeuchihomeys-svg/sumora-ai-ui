@@ -32,12 +32,23 @@ async function loadP0Rows(sb: SupabaseClient): Promise<RagRow[]> {
   if (error) throw new Error(`system_design_thinking(P0): ${error.message}`);
   return (data ?? []) as unknown as RagRow[];
 }
+/**
+ * 2026-12-23 W2（統括役の頼み・状況の表の作り直し）: 表が 172行 → 1000行を超えると、id を1回の .in() に全部入れると URL が長すぎて落ち、
+ *   .limit(500) で黙って切れていた（落ちると pullPriorityKb が [] を返し、P0 の2行まで材料から消える）。id を100ずつに分けて読む（1回の行は上限 1000 の内）
+ */
+export const SIT_ID_CHUNK = 100;
+export function chunkIds(ids: readonly string[], size = SIT_ID_CHUNK): string[][] {
+  const out: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size));
+  return out;
+}
 /** 2026-12-01（#902）: 状況で引く時は、P0 に加えて状況の付いた P1 の行だけを id で読む（全行は読まない＝速さの決め BRAIN_PRIORITY_KB_P0_ONLY を崩さない） */
 async function loadSitRows(sb: SupabaseClient): Promise<RagRow[]> {
   const ids = [...KB_SITUATIONS.keys()];
-  const { data, error } = ids.length ? await sb.from("system_design_thinking").select("id, title, insight, tags, is_current, created_at, priority").eq("is_current", true).in("id", ids).limit(500) : { data: [], error: null };
-  if (error) throw new Error(`system_design_thinking(状況): ${error.message}`);
-  return (data ?? []) as unknown as RagRow[];
+  const parts = await Promise.all(chunkIds(ids).map((part) => sb.from("system_design_thinking").select("id, title, insight, tags, is_current, created_at, priority").eq("is_current", true).in("id", part)));
+  const bad = parts.find((p) => p.error);
+  if (bad?.error) throw new Error(`system_design_thinking(状況): ${bad.error.message}`);
+  return parts.flatMap((p) => (p.data ?? []) as unknown as RagRow[]);
 }
 async function rowsOf(sb: SupabaseClient, sit = false): Promise<RagRow[]> {
   const p0Only = priorityKbP0OnlyRead({ p1On: priorityKbP1On() });

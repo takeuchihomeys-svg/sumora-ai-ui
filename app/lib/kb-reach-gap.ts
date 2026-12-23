@@ -1,0 +1,91 @@
+// app/lib/kb-reach-gap.ts — 竹内さんの決め（設計知見 P1・返信の決定）に、ブレインへ届く道があるかの点検（純関数・LLM なし・DB なし）
+//
+// 2026-12-23 作業員W2（統括役の頼み・根本①「決めたのに届いていない」の数え 12/21）:
+//   本物の外れ70番のうち19番は、場面の決め（P1）があるのにブレインの入力に入っていなかった。ブレインの判断の記録の
+//   引いた設計知見（digest.pr.pulled.kb）は毎回 P0 の2行だけ＝P1 の決めは
+//     ①コード（規則・材料の1行・スイッチ）になっている、か
+//     ②状況の表（app/lib/kb-situations.json・BRAIN_PRIORITY_KB_SITUATION が on の番だけ引かれる）に入っている
+//   のどちらかでしかブレインに届かない。どちらも無い決めは、記録されただけで判断に効かない（12/21 は 1037行のうち約200行）。
+//   毎朝の1枚（self-improve）に「道なし」の数と新しい順の上位を1行で出す。数が増えたら、状況の表の取り直し
+//   （scripts/kb-situation.ts --structure・Haiku・足りない行だけ）かコードにする仕事を切る。
+//
+// 「コードの印」の線（決まった計算・誤って「道なし」に数えない側に寄せる）:
+//   コードの注記がその決めの id8 を引いている（app・scripts の .ts の「竹内さんの決め 216ef0bb」の形）、または
+//   題・本文・根拠・経緯・適用の欄に、コードのファイルの道（app/… scripts/… *.ts）・コードにあるファイルの名前（kebab-case の
+//   basename・6字以上）・コードにあるスイッチ名（段階の名簿 or 読み手の env の名前）のどれかが出れば「コードの印あり」。
+//   印があっても、その決めの中身が本当にコードになっているかまでは見ない（それは scripts/check-decisions-reflected.ts の仕事）。
+//   使う所: scripts/lib/kb-reach-gap-load.ts → scripts/self-improve.ts（KB_REACH_GAP_MORNING 既定 all・=off で止まる・記録だけ）。
+import { stagedOnGlobal } from "./staged-global";
+
+type Env = Record<string, string | undefined>;
+export const kbReachGapMorningOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean =>
+  stagedOnGlobal("KB_REACH_GAP_MORNING", env, { kind: "all" });
+
+export type ReachRow = {
+  id: string; title: string; created_at: string;
+  insight?: string | null; rationale?: string | null; context?: string | null; applied_to?: string | null;
+};
+export type ReachKind = "code" | "situation" | "none";
+/** コードの印を探す時に使う、コードにある名前（ファイルの basename・スイッチ名・コードの注記が引く設計知見の id8） */
+export type CodeNames = { files: ReadonlySet<string>; switches: ReadonlySet<string>; cited?: ReadonlySet<string> };
+
+const PATH_RE = /(?:app|scripts|chrome-extension)\/[\w\-/.[\]]+\.(?:tsx?|js|json)|\b[\w-]+\.(?:tsx?|js)\b/;
+const KEBAB_RE = /\b[a-z][a-z0-9]*(?:-[a-z0-9]+)+\b/g;
+const UPPER_RE = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
+
+/** 行の文（題・本文・根拠・経緯・適用）に出るコードの印（無ければ []） */
+export function codeMarksOf(r: ReachRow, names: CodeNames): string[] {
+  const text = [r.title, r.insight, r.rationale, r.context, r.applied_to].map((x) => String(x ?? "")).join("\n");
+  const out = new Set<string>();
+  // コードの注記がこの決めの id8 を引いている（実装の出どころ・一番確かな印）
+  if (names.cited?.has(r.id.slice(0, 8))) out.add(`kb:${r.id.slice(0, 8)}`);
+  const p = text.match(PATH_RE); if (p) out.add(p[0]);
+  for (const m of text.matchAll(KEBAB_RE)) if (m[0].length >= 6 && names.files.has(m[0])) out.add(m[0]);
+  for (const m of text.matchAll(UPPER_RE)) if (names.switches.has(m[0])) out.add(m[0]);
+  return [...out];
+}
+
+/** 決め1行の届く道: code＝コードの印あり／situation＝状況の表だけ／none＝道なし */
+export function reachKindOf(r: ReachRow, sitIds: ReadonlySet<string>, names: CodeNames): ReachKind {
+  if (codeMarksOf(r, names).length) return "code";
+  return sitIds.has(r.id) ? "situation" : "none";
+}
+
+export type ReachSummary = {
+  n: number; code: number; situation: number; none: number;
+  /** 道なしのうち、作られてから recentDays 日の内の数 */
+  noneRecent: number; recentDays: number;
+  /** 状況の表の行のうち、今の決め（写し）に無い行（退役した決め） */
+  sitStale: number;
+  /** 道なしの新しい順 */
+  noneTop: Array<{ id8: string; day: string; title: string }>;
+  /** 状況で引くスイッチの段（読めなければ null） */
+  sitStage: string | null;
+};
+
+export function kbReachSummary(rows: ReadonlyArray<ReachRow>, sitIds: ReadonlySet<string>, names: CodeNames, o: { nowMs: number; recentDays?: number; top?: number; sitStage?: string | null }): ReachSummary {
+  const recentDays = o.recentDays ?? 14;
+  const since = new Date(o.nowMs - recentDays * 86_400_000).toISOString();
+  const kinds = rows.map((r) => ({ r, k: reachKindOf(r, sitIds, names) }));
+  const none = kinds.filter((x) => x.k === "none").map((x) => x.r).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+  const ids = new Set(rows.map((r) => r.id));
+  return {
+    n: rows.length,
+    code: kinds.filter((x) => x.k === "code").length,
+    situation: kinds.filter((x) => x.k === "situation").length,
+    none: none.length,
+    noneRecent: none.filter((r) => r.created_at >= since).length,
+    recentDays,
+    sitStale: [...sitIds].filter((id) => !ids.has(id)).length,
+    noneTop: none.slice(0, o.top ?? 3).map((r) => ({ id8: r.id.slice(0, 8), day: r.created_at.slice(5, 10), title: String(r.title ?? "").replace(/^【[^】]*】/, "").replace(/\s+/g, " ").trim().slice(0, 36) })),
+    sitStage: o.sitStage ?? null,
+  };
+}
+
+/** 毎朝の1枚の1行 */
+export function kbReachMorningLine(s: ReachSummary): string {
+  const stage = s.sitStage ?? "読めない";
+  const sitNote = stage === "off" ? "（BRAIN_PRIORITY_KB_SITUATION=off の間は状況の表も届かない）" : `（状況で引く BRAIN_PRIORITY_KB_SITUATION=${stage}）`;
+  const top = s.noneTop.length ? `｜道なしの新しい順: ${s.noneTop.map((t) => `${t.id8}(${t.day}) ${t.title}`).join("・")}` : "";
+  return `- 決めがブレインに届く道（P1 の返信の決め ${s.n}行）: コードの印 ${s.code}・状況の表だけ ${s.situation}${sitNote}・**道なし ${s.none}**（${s.recentDays}日の内 ${s.noneRecent}）${s.sitStale ? `・表の古い行 ${s.sitStale}` : ""}${top}（足す: scripts/kb-situation.ts --snapshot→--structure）`;
+}

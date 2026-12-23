@@ -524,6 +524,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "REPLY_MATCH_AIX_BY_TEXT", defaultStage: { kind: "off" } }, // 2026-12-21 W2（統括役の頼み・型E）: 返信の一致の物差しで、AI は AIX・スタッフは AIX の中身（管理会社の答え・案内の時間）を手打ちの番を判断の一致に数える（見張りの aix_by_text_staff_fact と揃える・記録だけ・aix-by-text-turn.ts）
   { name: "REPLY_MATCH_LATER_AIX", defaultStage: { kind: "off" } }, // 2026-12-21 W2（統括役の頼み・型F/型M）: 返信の一致の物差しで、AI は返信・スタッフも同じ中身の文を送った後に次の手の AIX を押した番を判断の一致に数える（見張りの文の判定が same／same_meaning の時だけ・記録だけ・reply-match-daily.laterAixAfterSameText）
   { name: "SENT_IMAGE_SHEET_URLS", defaultStage: { kind: "off" } }, // 2026-12-21 W2（統括役の頼み・①材料が届いていない）: 画像だけで記録された送った資料（sent_image_properties・物件確認した／見積書の AIX の資料）の image_url も読み、送った物件の現況・入居可能日（image_details）をブレインに届ける（sent-props-text.sentImagePropsSelect）
+  { name: "KB_REACH_GAP_MORNING", defaultStage: { kind: "all" } }, // 2026-12-23 W2（統括役の頼み・根本①決めたのに届いていない）: 毎朝の1枚に、竹内さんの P1 の返信の決めのうちコードの印も状況の表（kb-situations.json）も無い＝ブレインに届く道の無い行の数を1行（記録だけ・kb-reach-gap.ts）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
