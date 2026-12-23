@@ -164,12 +164,18 @@ async function writeResults(outs: CheckOut[], fromId: number | null) {
   return added;
 }
 
-/** 点検の記録を型ごとに重ねる（純関数）: 前の by_kind は残し、この回の型だけ差し替える。穴の数は全部の型の合計（前の形 {ran,gaps,note} は捨てる） */
-export function mergeCheckDetail(prev: unknown, outs: ReadonlyArray<{ kind: string; ran: string; gaps: ReadonlyArray<{ title: string }>; note?: string }>, at: string): { detail: { by_kind: Record<string, { ran: string; gaps: string[]; note: string | null; at: string }> }; gaps: number } {
-  const old = (prev && typeof prev === "object" && "by_kind" in prev ? (prev as { by_kind: Record<string, { ran: string; gaps: string[]; note: string | null; at: string }> }).by_kind : null) ?? {};
-  const by_kind = { ...old };
+/**
+ * 点検の記録を型ごとに重ねる（純関数）: 前の by_kind は残し、この回の型だけ差し替える。穴の数は全部の型の合計。
+ *   他の鍵（例の番 example_turns・同じ型の数え same_type など）はそのまま残す（統括役の決め 12/23: 点検が書き直す時も例の番は消さない）。前の形の ran・gaps・note だけ捨てる
+ */
+type KindDetail = { ran: string; gaps: string[]; note: string | null; at: string };
+export function mergeCheckDetail(prev: unknown, outs: ReadonlyArray<{ kind: string; ran: string; gaps: ReadonlyArray<{ title: string }>; note?: string }>, at: string): { detail: Record<string, unknown> & { by_kind: Record<string, KindDetail> }; gaps: number } {
+  const base = prev && typeof prev === "object" && !Array.isArray(prev) ? { ...(prev as Record<string, unknown>) } : {};
+  const old = (base.by_kind && typeof base.by_kind === "object" ? (base.by_kind as Record<string, KindDetail>) : null) ?? {};
+  delete base.ran; delete base.gaps; delete base.note;
+  const by_kind: Record<string, KindDetail> = { ...old };
   for (const o of outs) by_kind[o.kind] = { ran: o.ran, gaps: o.gaps.map((g) => g.title), note: o.note ?? null, at };
-  return { detail: { by_kind }, gaps: Object.values(by_kind).reduce((s, k) => s + (k.gaps?.length ?? 0), 0) };
+  return { detail: { ...base, by_kind }, gaps: Object.values(by_kind).reduce((s, k) => s + (k.gaps?.length ?? 0), 0) };
 }
 
 async function main() {

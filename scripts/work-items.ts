@@ -4,7 +4,7 @@
 //   段: todo → building → built_off → testing → passed → on → done（ほかに blocked・waiting_owner・dropped）
 //   使い方（鍵のある .env で）:
 //     --list [--stage=built_off] [--area=2通] [--owner=作業員M]      段ごとの残りの件数と上位
-//     --add --title=... [--area= --origin= --stage= --owner= --switch= --switch-default= --priority= --quote= --next= --work-log-task= --kb=a,b]
+//     --add --title=... [--area= --origin= --stage= --owner= --switch= --switch-default= --priority= --quote= --next= --work-log-task= --kb=a,b --turn=<見張りの番の id,…>]
 //     --stage=<id> <新しい段> [--note=...] [--actor=作業員M] [--exam=<label> --result=<要約>] [--commit=<hash>] [--owner=<持ち主>]
 //     --done-check                                                  見張り（on なのに READY の印が無い・built_off のまま7日・testing のまま3日・passed のまま3日）
 //     --import=<json> [--dry]                                        scripts/unfinished-inventory.ts --json-out の行を一括で（switch_name か work_log_task が同じ行は更新）
@@ -84,7 +84,9 @@ async function cmdAdd() {
   if (row.origin === "owner_request" && !flag("no-pointer")) {
     try {
       const { addPointerForWorkItem } = await import("../app/lib/owner-pointers-server");
-      const pid = await addPointerForWorkItem(sb(), data.id);
+      // 2026-12-23 作業員W1: --turn=23303,24140 で例の番（見張りの番の id）を帳面の check_detail.example_turns に（同じ型を本番で数える元）
+      const turns = list(arg("turn")).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+      const pid = await addPointerForWorkItem(sb(), data.id, "work-items --add", { exampleTurns: turns });
       console.log(pid ? `指摘の帳面に足した P${pid}` : "指摘の帳面には足せなかった");
       if (pid && !flag("no-check")) {
         const { runTsx } = await import("./lib/self-improve-growth");

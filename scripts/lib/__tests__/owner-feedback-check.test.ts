@@ -42,5 +42,8 @@ const m2 = mergeCheckDetail(m1.detail, [{ kind: "no_measure", ran: "台本", gap
 t("点検の記録: 次の回はその型だけ差し替え、前の型は残す", m2.gaps === 7 && m2.detail.by_kind.no_measure.at === "2026-12-24T05:00:00Z" && m2.detail.by_kind.not_subdivided.at === "2026-12-23T05:00:00Z");
 t("点検の記録: 前の形（{ran,gaps,note}）は捨てて by_kind から", mergeCheckDetail({ ran: "x", gaps: ["a", "b"], note: null }, [{ kind: "unread", ran: "読み", gaps: [{ title: "u" }] }], "t").gaps === 1);
 
+const m3 = mergeCheckDetail({ example_turns: [23303, 24140], same_type: { key: "x", n: 5 }, by_kind: { unread: { ran: "r", gaps: ["u"], note: null, at: "t0" } } }, [{ kind: "no_measure", ran: "台本", gaps: [{ title: "m" }] }], "t1");
+t("点検の記録: 例の番 example_turns・同じ型の数え same_type は書き直しても残す（統括役の決め 12/23）", JSON.stringify((m3.detail as Record<string, unknown>).example_turns) === "[23303,24140]" && ((m3.detail as Record<string, unknown>).same_type as { n: number }).n === 5 && m3.gaps === 2);
+
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);
