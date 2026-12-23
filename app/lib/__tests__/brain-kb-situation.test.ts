@@ -2,10 +2,10 @@
 // 実行: npx tsx app/lib/__tests__/brain-kb-situation.test.ts（自己完結ハーネス。全 PASS で exit 0）
 import {
   priorityKbSituationOn, triggersOf, knowerOf, qualifiersOf, turnSituationOf, matchOne, matchKbSituations, normalizeKbSituation, refineKbSituation, customerParts, factTopicsOf, ackForm,
-  TRIGGER_KEYS, QUALIFIER_KEYS, SENT_KEYS, STAGES, holdAsk, forwardStageOk, FORWARD_STAGE, type KbSituation, type TurnSituation,
+  TRIGGER_KEYS, QUALIFIER_KEYS, SENT_KEYS, STAGES, holdAsk, forwardStageOk, FORWARD_STAGE, childBodyOf, PARENT_REF_RE, type KbSituation, type TurnSituation,
 } from "../brain-kb-situation";
 import { pickPulledRows } from "../brain-priority-server";
-import { renderPulledBlock } from "../brain-priority";
+import { renderPulledBlock, sitTitleOf, SIT_TITLE_MAX } from "../brain-priority";
 import type { RagRow } from "../design-knowledge-rag";
 import sitsJson from "../kb-situations.json";
 
@@ -195,6 +195,39 @@ ok("ec545624 は申込状況の問い（空き）・段を決めない", !!ec54 
   ok("段の前進: 前の段へ戻さない（契約の段の番に申込の段の札）", !forwardStageOk(apCard, { stage: "contract", triggers: ["apply_intent"] }) && !forwardStageOk({ ...apCard, stages: ["proposing"] }, { stage: "applying", triggers: ["apply_intent"] }));
   ok("段の前進は申込の意思だけ（内覧は 34問の比べで外した）", JSON.stringify(FORWARD_STAGE) === '{"apply_intent":"applying"}');
   ok("hold_ask は語彙にある（Haiku の札付けと番の読みが同じ語彙）", TRIGGER_KEYS.includes("hold_ask" as never));
+}
+
+// 2026-12-24 W2（統括役 12/24）: 状況で引いた P1 の題は切らずに 160 字まで・P0 と sit の無い枠は今まで通り
+{
+  const longRule = "【決定】会社の事実を4つ足す: 他社で内覧した物件も弊社で申込できる・学生名義は可 — 聞かれた時だけ";
+  ok("sitTitleOf: 「 — 」の後ろ（決まりの後ろ半分）も残す", sitTitleOf(longRule) === longRule);
+  ok("sitTitleOf: 空白はまとめる", sitTitleOf("【決定】A\n  B — C") === "【決定】A B — C");
+  const t200 = "あ".repeat(200);
+  ok("sitTitleOf: 160 字を超える題は 159 字＋…", sitTitleOf(t200).length === SIT_TITLE_MAX && sitTitleOf(t200).endsWith("…") && SIT_TITLE_MAX === 160);
+  ok("sitTitleOf: 160 字ちょうどは切らない", sitTitleOf("い".repeat(160)) === "い".repeat(160));
+  const mk = (id: string, title: string, priority: number, sit?: string) => ({ id, title, insight: "本文", priority, ...(sit ? { sit } : {}) });
+  const b = renderPulledBlock("question", [mk("p0", "原則の題 — 後ろ", 0), mk("s1", longRule, 1, "question"), mk("w1", "【決定】見積の依頼の番は約束の返信 — 後で AIX", 1)], null);
+  ok("状況の枠: 題を切らずに出す（当たりつき）", b.includes(`- ${longRule}（当たり: question）`), b);
+  ok("sit の無い枠は今まで通り「 — 」の前だけ", /^- 【決定】見積の依頼の番は約束の返信$/m.test(b), b);
+  ok("P0 は今まで通り題 150 字（「 — 」も残る）", b.includes("- ★原則の題 — 後ろ"), b);
+  ok("本文は描かない（状況の枠も）", !b.includes("本文"), b);
+}
+// 2026-12-24 W2: 子の行の本文から親の題を外す（⚠ 本文は描かないので今は材料に効かない備え）
+{
+  const kid = "他社で契約決定はお礼で終える（親 2845c395「【決定】他社との比べの返し方: 他社の見積が安い→AIX【初期費用について】から送る／『なぜ安い』の説明も AIX【初期」の決まりの1つ。竹内さんの言葉と理由は親の本文）";
+  ok("childBodyOf: 親の題を外して子の本文だけ", childBodyOf(kid) === "他社で契約決定はお礼で終える");
+  const kid2 = "竹内さんの決定（10/08）:7階以上の部屋は虫が出にくい（基本的に）（親 79cf95c8「竹内さんの決定（10/08）: 会社の事実」の決まりの1つ。竹内さんの言葉と理由は親の本文）";
+  ok("childBodyOf: 子の本文の中の（）は残す・親の「」の中の（）で止まらない", childBodyOf(kid2) === "竹内さんの決定（10/08）:7階以上の部屋は虫が出にくい（基本的に）", childBodyOf(kid2));
+  ok("childBodyOf: 親の無い本文はそのまま・null は空", childBodyOf("決まりの本文（例: 他社）") === "決まりの本文（例: 他社）" && childBodyOf(null) === "");
+  ok("childBodyOf: 札の中の「親 xxxxxxxx」（「」の無い書き方）は外さない", childBodyOf("札「竹内さんの決定」＋場面の札・P1・親 2e164f41）。続き") === "札「竹内さんの決定」＋場面の札・P1・親 2e164f41）。続き");
+  ok("PARENT_REF_RE は g（全部外す）", PARENT_REF_RE.flags.includes("g"));
+  const prow = (id: string, title: string, insight: string, priority: number, created_at: string): RagRow => ({ id, title, insight, tags: priority === 0 ? ["AIX", "判断"] : ["竹内さんの決定"], is_current: true, created_at, priority } as unknown as RagRow);
+  const rs: RagRow[] = [prow("p0x", "★原則", "原則の本文（親 aaaaaaaa「親の題」の決まりの1つ）", 0, "2026-10-01"), prow("kid", "【決定】他社で契約決定はお礼で終える", kid, 1, "2026-10-21")];
+  const sm = new Map<string, KbSituation>([["kid", { ...base, id: "kid", triggers: ["cost_confirm_sent"], requires: ["estimate_sent"], knower: "materials", action: "reply" }]]);
+  const got = pickPulledRows(rs, "cost", "x", "2026-12-24T00:00:00Z", { situation: turn47, sits: sm });
+  const k = got.find((r) => r.id === "kid");
+  ok("状況の枠の行: 本文は子の本文だけ（親の題を運ばない）", !!k && k.insight === "他社で契約決定はお礼で終える" && !!k.sit, JSON.stringify(got));
+  ok("P0 の行の本文は今まで通り（外さない）", got.find((r) => r.id === "p0x")?.insight.includes("（親 aaaaaaaa") === true, JSON.stringify(got));
 }
 console.log(`brain-kb-situation: ${passed} passed, ${failed} failed`);
 if (failed) { for (const f of failures) console.log("  FAIL " + f); process.exit(1); }

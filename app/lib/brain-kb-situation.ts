@@ -414,6 +414,18 @@ export function refineKbSituation<T extends KbSituation>(s: T, title: string): T
   return { ...s, qualifiers: [...q], about: contentOnly && s.about === "handling" ? "content" : s.about };
 }
 
+/**
+ * 2026-12-24 作業員W2（統括役 12/24・W1 の P1 の棚卸し）: 親の決まりを1つずつに分けた子の行（表に14行: 2845c395 の子4・79cf95c8 の子4・74618976 の子3・e2558968 の子3）は、
+ *   本文の後ろに「（親 2845c395「【決定】他社との比べの返し方: …」の決まりの1つ。竹内さんの言葉と理由は親の本文）」を持つ。向きが逆の子
+ *   （d2f73ddf 他社で決まった→お礼で終える／dbb39be9 他社で探す→別の物件を出す約束）が同じ親の題を運ぶので、子の本文から親の題を外す。
+ *   ⚠ 今は材料に効かない: ブレインに描くのは題だけ（brain-priority.renderPulledBlock）。本文（PulledKbRow.insight）は持つだけで描かない
+ *   （brain-core が読むのは数・描いた字・id 頭8字だけ）。後で本文を出す時の備え（brain-priority-server の状況の枠で使う）
+ */
+export const PARENT_REF_RE = /（親 [0-9a-f]{8}「[^」]*」[^）]*）/g;
+export function childBodyOf(insight: string | null | undefined): string {
+  return String(insight ?? "").replace(PARENT_REF_RE, "").replace(/\s+/g, " ").trim();
+}
+
 export type SituationMatch ={ id: string; score: number; on: Trigger[]; why: string };
 /** 当て方の細かい設定（既定＝本番の形。比べ・テスト用に変えられる） */
 export type MatchOpts = {
