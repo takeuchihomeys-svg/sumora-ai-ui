@@ -1,7 +1,8 @@
-# 関所の試験（段階の名簿・段階で読む・材料の印の3本）を main への push ごとに流し、結果を gate-result/main の枝に置く（2026-12-23 統括役）
+# 関所の試験（段階の名簿・段階で読む・材料の印・中心の材料の印の書き込みの4本）を main への push ごとに流し、結果を gate-result/main の枝に置く（2026-12-23 統括役）
 # 12/11〜12/23 は main でこの3本が赤のままでも、合流は型の点検（tsc）だけを見ていて誰も気づかなかった。
 # 改善の流れの点検（scripts/check-improve-flow.ts の gate_tests_green）がこの枝を読み、赤なら台帳に1行入る。合流そのものは止めない。
 # 秘密の値は使わない（GITHUB_TOKEN は GitHub が自動で渡す物・結果の枝を push するだけ）。試験は DB も LLM も使わない純関数の点検だけ。
+# 2026-12-24 作業員W2（統括役の頼み）: 4本目に core-material-marks（12/11 の 319f17b8d から main で赤のまま 12/24 の bb4f2f0e7 まで誰も気づかなかった）。
 name: gate-tests
 on:
   push:
@@ -33,7 +34,7 @@ jobs:
           set +e
           : > "$RUNNER_TEMP/gate.txt"
           fails=0
-          for t in app/lib/__tests__/switch-stage.test.ts scripts/lib/__tests__/stage-coverage.test.ts scripts/lib/__tests__/switch-mark-coverage.test.ts; do
+          for t in app/lib/__tests__/switch-stage.test.ts scripts/lib/__tests__/stage-coverage.test.ts scripts/lib/__tests__/switch-mark-coverage.test.ts app/lib/__tests__/core-material-marks.test.ts; do
             if [ ! -f "$t" ]; then echo "skip $t" >> "$RUNNER_TEMP/gate.txt"; continue; fi
             timeout 600 npx --yes tsx "$t" > "$RUNNER_TEMP/one.out" 2>&1
             c=$?
