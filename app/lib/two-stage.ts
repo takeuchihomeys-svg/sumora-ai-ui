@@ -28,6 +28,7 @@ import { generalMoveInExit, type GeneralMoveInTurnInput } from "./general-movein
 import { askPartsSplitOn } from "./ask-parts"; // 11/13 作業員7b: T4 は BRAIN_AIX_FOLLOWS_CONTRACT の③（古いスイッチ TWO_STAGE_KIND_FROM_ABOUT も残す）
 import { moveInAboutDirect } from "./aix-movein-about";
 import { overrideDemoted } from "./override-demote"; // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off）
+import { viewingOtherApplicationDirection } from "./viewing-other-application"; // 2026-12-23 作業員W1（#1432・b474e476）
 /** 2026-11-13 作業員7b: ブレインの約束の about が search_condition の時は、AIX の欄が物件確認したでもピックアップの約束にする（既定 off） */
 export function twoStageKindFromAboutOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.TWO_STAGE_KIND_FROM_ABOUT ?? "").trim().toLowerCase() === "on";
@@ -68,6 +69,8 @@ export type TwoStageInput = {
   viewingCheckFirst?: boolean;
   /** 6巡目: 内覧を希望されたお部屋が退去予定か（viewingRoomVacating）。false（VIEWING_CHECK_VACATING_ONLY=off で今見られる部屋に確認を挟む時）は 5巡目の文 */
   viewingCheckVacating?: boolean;
+  /** 2026-12-23 作業員W1（#1432・竹内さんの決め b474e476・VIEWING_CHECK_OTHER_APPLICATION 既定 off）: 内覧を頼まれたお部屋に他の方の申込がすでに入っている（viewing-other-application.viewingOtherApplicationFor）。あれば退去予定の門・日時の門の前に確認の約束 */
+  viewingOtherApplication?: { phrase: string } | null;
   /** 2026-10-15 軸: ブレインの turn_contract の先に答える依頼の「何について」（about）。あれば確認の約束の文はこれで決める（語の網は使わない・TWO_STAGE_AXIS=off で前の形） */
   askAbout?: string | null;
   /** 2026-10-18 竹内さん 10/16: 見積もる物件の資料が届いて（こちらが送った・お客様が送った・最後に募集状況を確かめた）からの日数。7日以上なら先に最新の募集状況を確認する旨を伝える */
@@ -508,6 +511,8 @@ function resolveTwoStageCore(i: TwoStageInput): TwoStageVerdict | null {
   //   6巡目（10/07 竹内さん「１退去予定ではない場合は内覧誘導する」）: 確認を挟むのは退去予定（入居中）のお部屋だけ（viewing-check-first.viewingRoomVacating）。
   //   今見られるお部屋は AIX【内覧調整】で候補日を出す＝内覧誘導（ここでは null）。文は退去予定の実送信の形（「退去予定のお部屋となり…内覧可能日確認し」「管理会社に内覧開始日確認させていただきます」）
   if (a === "viewing_invite") {
+    // 2026-12-23 作業員W1（#1432・b474e476）: 他の方の申込が入っている部屋は、すぐ案内せずまず内覧できるか確認（出所の字は今と同じ viewing_check）
+    if (i.viewingOtherApplication) return { kind: "check", direction: viewingOtherApplicationDirection(i.viewingOtherApplication), keyTopic: "ご内覧可能か確認する約束", source: "rule:two_stage_promise(viewing_check)" };
     if (!i.viewingCheckFirst) return null;
     return {
       kind: "check",
