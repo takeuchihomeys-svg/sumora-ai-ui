@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns, recordBrainSearchMode, searchModeCustomerMsgs } from "../search-mode-brain";
 
-const OFF = {}, ON = { SEARCH_MODE_BRAIN: "on" };
+// 2026-12-23 作業員W1（統括役の決め C）: コードの既定が all になった＝off は env で明示（戻した時の形）。既定（env 無し）は on と同じ
+const OFF = { SEARCH_MODE_BRAIN: "off" }, ON = { SEARCH_MODE_BRAIN: "on" };
 const pc = { desired_area: "西区・港区", town_names: null, condition_tiers: null };
 const msgs = [{ sender: "customer", text: "西区あたりで探しています", created_at: "2026-12-08T10:15:00Z" }];
 

@@ -35,8 +35,14 @@ for (const [name, read] of READERS) {
   t("名簿に既定 off で入る", !!row && row.defaultStage.kind === "off");
   t(LOAD_TIME.has(name) ? "loadTimeOnly の印がある" : "loadTimeOnly の印は無い", LOAD_TIME.has(name) ? row?.loadTimeOnly === true : row?.loadTimeOnly === undefined);
   t("入れ物の外: env 無しは off・=on は on・=off は off（今と同じ）", !read({}) && read({ [name]: "on" }) && !read({ [name]: "off" }));
-  t("表の yuma: YUMA の会話だけ on", runWithSwitchStage(ctx(YUMA_CONVERSATION_ID, name, "yuma"), () => read({})) && !runWithSwitchStage(ctx(other, name, "yuma"), () => read({})));
-  t("表の all: どの会話でも on・表の off は env の =on より先", runWithSwitchStage(ctx(other, name, "all"), () => read({})) && !runWithSwitchStage(ctx(other, name, "off"), () => read({ [name]: "on" })));
+  if (LOAD_TIME.has(name)) {
+    // 2026-12-23 作業員W1（統括役の決め C）: 読み込み時の定数（loadTimeOnly）は表を見ず env／コードの既定だけ（プロンプトの固定部と番ごとの読みを揃える）。上げる・戻すは env
+    t("読み込み時の定数: 表の yuma・all は効かない（env で上げる）", !runWithSwitchStage(ctx(YUMA_CONVERSATION_ID, name, "yuma"), () => read({})) && !runWithSwitchStage(ctx(other, name, "all"), () => read({})));
+    t("読み込み時の定数: 表の off も効かない（env の =on のまま・戻すのも env）", runWithSwitchStage(ctx(other, name, "off"), () => read({ [name]: "on" })));
+  } else {
+    t("表の yuma: YUMA の会話だけ on", runWithSwitchStage(ctx(YUMA_CONVERSATION_ID, name, "yuma"), () => read({})) && !runWithSwitchStage(ctx(other, name, "yuma"), () => read({})));
+    t("表の all: どの会話でも on・表の off は env の =on より先", runWithSwitchStage(ctx(other, name, "all"), () => read({})) && !runWithSwitchStage(ctx(other, name, "off"), () => read({ [name]: "on" })));
+  }
   t("表に行が無い: 既定 off（env の =on は効く）", !runWithSwitchStage(ctx(other, name, null), () => read({})) && runWithSwitchStage(ctx(other, name, null), () => read({ [name]: "on" })));
 }
 
@@ -44,7 +50,8 @@ console.log("■ BRAIN_READ_CANDIDATES の3段（off／shadow／on）は今と�
 t("env 無しは off", readCandidatesMode({}) === "off");
 t("env =shadow は shadow", readCandidatesMode({ BRAIN_READ_CANDIDATES: "shadow" }) === "shadow");
 t("env =on は on", readCandidatesMode({ BRAIN_READ_CANDIDATES: "on" }) === "on");
-t("表の all は on・env の =shadow は shadow のまま", runWithSwitchStage(ctx(other, "BRAIN_READ_CANDIDATES", "all"), () => readCandidatesMode({})) === "on" && runWithSwitchStage(ctx(other, "BRAIN_READ_CANDIDATES", "all"), () => readCandidatesMode({ BRAIN_READ_CANDIDATES: "shadow" })) === "shadow");
+// 2026-12-23 作業員W1（統括役の決め C）: 読み込み時の定数＝表の all は効かない（env 無しは off のまま）
+t("表の all は効かない（env 無しは off）・env の =shadow は shadow のまま", runWithSwitchStage(ctx(other, "BRAIN_READ_CANDIDATES", "all"), () => readCandidatesMode({})) === "off" && runWithSwitchStage(ctx(other, "BRAIN_READ_CANDIDATES", "all"), () => readCandidatesMode({ BRAIN_READ_CANDIDATES: "shadow" })) === "shadow");
 
 console.log("■ generate-reply の CONDITION_SHAPE_KEEP_FIRST_ONLY は同じ口で読む");
 const route = readFileSync(join(__dirname, "..", "..", "api", "generate-reply", "route.ts"), "utf8");

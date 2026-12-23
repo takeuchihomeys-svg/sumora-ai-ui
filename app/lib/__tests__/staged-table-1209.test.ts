@@ -67,8 +67,10 @@ t("TURN_READ: 表が空なら今の3段の答え（既定 log）", () => {
     assert.equal(runWithSwitchStage(ctx(null), () => turnReadMode({ TURN_READ: v })), old(v), String(v));
   }
 });
-t("TURN_READ: 表の all で on・入らない番は log のまま", () => {
-  assert.equal(runWithSwitchStage(withRow("TURN_READ", "all"), () => turnReadMode({})), "on");
+// 2026-12-23 作業員W1（統括役の決め C）: TURN_READ は読み込み時の定数（プロンプトの固定部の出力の欄）＝表を見ない。上げる時は env
+t("TURN_READ: 表の all でも env 無しは log のまま（読み込み時の定数・env で上げる）", () => {
+  assert.equal(runWithSwitchStage(withRow("TURN_READ", "all"), () => turnReadMode({})), "log");
+  assert.equal(runWithSwitchStage(withRow("TURN_READ", "all"), () => turnReadMode({ TURN_READ: "on" })), "on");
   assert.equal(runWithSwitchStage(withRow("TURN_READ", "off"), () => turnReadMode({})), "log");
 });
 console.log(`${n} ok`);

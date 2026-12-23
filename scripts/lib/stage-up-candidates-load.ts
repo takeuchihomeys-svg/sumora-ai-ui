@@ -3,6 +3,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { stageUpCandidates, stageUpMorningLines, ROLLBACK_LOOKBACK_DAYS, type OverrideRow, type RollbackRecord, type StageUpResult } from "../../app/lib/stage-up-candidates";
 import { noCtxOfTable, noCtxVerdicts, readNoCtxSeen } from "./settings-reach";
+import { loadTimeOnlyRefusal } from "../../app/lib/switch-stage";
 
 /**
  * 2026-12-23 作業員W2（統括役の頼み⑤・#1481）: 毎朝の点検 settings_reach と同じ読み（コードの読み × 本番ログの印）で、段が効かない／要確認の名前と理由。
@@ -10,9 +11,11 @@ import { noCtxOfTable, noCtxVerdicts, readNoCtxSeen } from "./settings-reach";
  */
 export function stageUpHold(rows: ReadonlyArray<OverrideRow>, root: string = process.cwd(), nowMs: number = Date.now()): Map<string, string> {
   const out = new Map<string, string>();
+  // 2026-12-23 作業員W1（統括役の決め C・台帳 #1473 の続き）: 読み込み時の定数の名は表で上げない（段上げの候補・試験からの自動 on の両方がこの口を通る）
+  for (const r of rows) { const why = loadTimeOnlyRefusal(r.switch_name); if (why) out.set(r.switch_name, why); }
   try {
     const v = noCtxVerdicts(noCtxOfTable(rows, root), readNoCtxSeen(root, nowMs));
-    for (const x of v) if (x.verdict !== "ok") out.set(x.name, `settings_reach ${x.verdict === "bad" ? "赤" : "要確認"}: ${x.why}`);
+    for (const x of v) if (x.verdict !== "ok" && !out.has(x.name)) out.set(x.name, `settings_reach ${x.verdict === "bad" ? "赤" : "要確認"}: ${x.why}`);
   } catch { /* 読めない時は止めない */ }
   return out;
 }
