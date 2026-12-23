@@ -1,6 +1,6 @@
 // 実行: npx tsx scripts/lib/__tests__/off-backlog.test.ts
 import assert from "node:assert/strict";
-import { classifyOff, leafKeyOf, leafMissOf, leafOfTurn, worthOrderOff, hasName, nightProposal, offHeadline, proposalToNightPlan, recordOnlyLine, shadowStageLine, stopReasonOf, type OffCtx, type OffRow } from "../off-backlog";
+import { classifyOff, leafKeyOf, leafMissOf, leafOfTurn, worthOrderOff, hasName, nightProposal, offHeadline, proposalToNightPlan, recordOnlyFor, recordOnlyLine, recordOnlyOwners, shadowStageLine, stopReasonOf, type OffCtx, type OffRow } from "../off-backlog";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -20,6 +20,39 @@ t("shadow＝記録だけ は記録だけではない", () => {
   assert.equal(recordOnlyLine("/** ブレインに渡した確かめる順番の型（CHECK_ORDER_GUIDE=on の時だけ・記録だけ） */"), true);
   // 12/11: 12/10 夜の一括の台帳の行の次の一手（問いの形）は記録だけではない（97件の取り違え）
   assert.equal(recordOnlyLine("UNSCORED_WISH_LINE: … 【12/10 夜の一括で足した・振り分け前（試験が要るか・記録だけかを持ち主が決める）】"), false);
+});
+// 2026-12-24 W1（統括役 12/24「記録だけ」の取り違え）: 今朝の自己改善が「記録だけ（試験なしで on 可）」に出した6本の、当たったコードの行そのまま。
+//   5本は印の注・印の入れ物の行・別のスイッチの事で、on にすると材料・プロンプト・ブレインの出力が変わる＝記録だけに入れない。REPLY_MATCH_BURST_ROUTE（物差しだけ）は入る
+t("記録だけの行の持ち主（今朝の6本の実物の行）", () => {
+  const leaf = "  // 2026-12-11 作業員C（統括役・switch-mark-coverage）: 葉で選び直した番に材料の印 interest_leaf（APPLY_ROUTE_INTEREST_LEAF=on の時だけ「葉:」の根拠が付く・記録だけ・答えは変えない）";
+  const flow = "  if (pickupFlowMarkLen) materialMarks.pickup_promise_flow = pickupFlowMarkLen; // 2026-11-26 作業員A（BRAIN_PICKUP_PROMISE_FLOW=on の番だけ） // 2026-11-25 作業員A（BRAIN_CHECK_PROMISE_FLOW=on の番だけ・記録だけ） // 2026-11-25 作業員A（#688・AIX_STATE_CARD=on の番だけ・記録だけ）";
+  const tmRoster = "  { name: \"TIME_MAP_RECORD\", defaultStage: { kind: \"off\" } }, // 2026-12-09 作業員C（#808・統括役の頼み）: 時間の地図（入居・内覧・約束・営業日の予定の並び）を見張りの番 materials.brain.time_map に残すだけ（記録だけ・ブレインの材料に入らない・1行 TIME_MAP_LINE は次の段）";
+  const tmRec = "// スイッチ TIME_MAP_RECORD（既定 off・記録だけ）: on の時、見張りの番（line_watch_turns.materials.brain.time_map）に予定の並びを残す。ブレインへの1行（TIME_MAP_LINE）は次の段。";
+  const mind = "    if (ctx.marks) ctx.marks.mindset_gap_leaf = 1; // 2026-12-11 作業員C（switch-mark-coverage）: 葉を作った番に材料の印（MINDSET_GAP_NEAR_ONLY=on の時だけ・記録だけ）";
+  const burst = "  { name: \"REPLY_MATCH_BURST_ROUTE\", defaultStage: { kind: \"off\" } }, // 2026-12-23 W1（統括役の頼み・竹内さんの決め 9e0ef8e5）: 返信の一致の物差しで、スタッフの道を番の返事のまとまり（burst）で決める（本物の外れの表の作り realmiss-table と同じ3つの決め・記録だけ・scripts/lib/reply-match-burst-route.ts）";
+  const burst2 = "//   既定 off（段の表 REPLY_MATCH_BURST_ROUTE）。記録だけの物差し（ブレインの判断・文は変えない）。on にする時は古い数え方と新しい数え方を並べて竹内さんに見せる。";
+  // 前の数え方（名前と「記録だけ」が同じ行）では全部当たっていた＝取り違えの形
+  for (const [l, sw] of [[leaf, "APPLY_ROUTE_INTEREST_LEAF"], [flow, "BRAIN_CHECK_PROMISE_FLOW"], [flow, "BRAIN_PICKUP_PROMISE_FLOW"], [tmRoster, "TIME_MAP_LINE"], [tmRec, "TIME_MAP_LINE"], [mind, "MINDSET_GAP_NEAR_ONLY"]] as const) {
+    assert.equal(hasName(l, sw) && recordOnlyLine(l), true, `前の数え方では当たる: ${sw}`);
+    assert.equal(recordOnlyFor(l, sw), false, `記録だけに入れない: ${sw}`);
+  }
+  assert.equal(recordOnlyFor(burst, "REPLY_MATCH_BURST_ROUTE"), true, "名簿の行の持ち主の記録だけは入る");
+  assert.equal(recordOnlyFor(burst2, "REPLY_MATCH_BURST_ROUTE"), true, "すぐ前の名前の記録だけは入る");
+  // 形ごと: ① 印の注 ② 印の入れ物の行 ③ 別のスイッチの事（名簿の行・すぐ前の名前）
+  assert.deepEqual(recordOnlyOwners(leaf), [], "① 印の注");
+  assert.deepEqual(recordOnlyOwners(flow), [], "② 印の入れ物に足す行の注");
+  assert.deepEqual(recordOnlyOwners(tmRoster), ["TIME_MAP_RECORD"], "③ 名簿の行は X の事");
+  assert.deepEqual(recordOnlyOwners(tmRec), ["TIME_MAP_RECORD"], "③ すぐ前の名前");
+  assert.equal(recordOnlyFor(tmRoster, "TIME_MAP_RECORD") && recordOnlyFor(tmRec, "TIME_MAP_RECORD"), true, "兄弟の TIME_MAP_RECORD は記録だけのまま");
+  // 前からの形は変わらない
+  assert.equal(recordOnlyFor("/** ブレインに渡した確かめる順番の型（CHECK_ORDER_GUIDE=on の時だけ・記録だけ） */", "CHECK_ORDER_GUIDE"), true);
+  assert.equal(recordOnlyFor("//   BRAIN_RECHECK: off／shadow（既定・読み直すはずの番と回数の上限を記録だけ・呼ばない＝費用0）／on（呼ぶ）", "BRAIN_RECHECK"), false);
+  // 1行に2つのスイッチ: 記録だけの持ち主だけ
+  const two = "// A_ONE_SW（既定 off・記録だけ）と B_TWO_SW（材料に1行）";
+  assert.equal(recordOnlyFor(two, "A_ONE_SW"), true);
+  assert.equal(recordOnlyFor(two, "B_TWO_SW"), false);
+  // 比べ（==）は印の入れ物に足す行ではない
+  assert.equal(recordOnlyFor("  if (marks.x === 1) return; // C_THREE_SW（既定 off・記録だけ）", "C_THREE_SW"), true);
 });
 t("止める理由", () => {
   assert.equal(stopReasonOf({ stage: "built_off", exam_result: "悪化 2・効いた 1", blocker: null, next_step: null }), "試験で悪化あり");

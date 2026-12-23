@@ -49,6 +49,41 @@ const RECORD_ONLY_RE = /記録だけ|記録のみ|ログだけ/;
 // 2026-12-11 作業員D（統括役の頼み・記録だけ 97 の振り分け）: 12/10 夜の一括で足した台帳の行の次の一手「振り分け前（試験が要るか・記録だけかを持ち主が決める）」を
 //   記録だけと読み、97件中 97件が誤り（ブレインの材料・書き手・AIX の文・検索の条件を変える物）だった → 「記録だけか」（問い）と「振り分け前」の行は数えない
 export const recordOnlyLine = (line: string) => RECORD_ONLY_RE.test(line) && !/shadow|影の|\blog\b|記録だけでなく|記録だけで終わらせ|記録だけか|振り分け前/i.test(line);
+// 2026-12-24 W1（統括役 12/24・今朝の仕分けの取り違え）: コードの1行に名前と「記録だけ」が並ぶだけで記録だけに数え、
+//   on で材料・プロンプト・ブレインの出力が変わる5本を「試験なしで on 可」に出していた（5本の名前と実物の行は試験 __tests__/off-backlog.test.ts に）。
+//   その行の「記録だけ」が、そのスイッチの効き目の事か を読んでから数える。数えない形は3つ:
+//   ① 印の注: 「記録だけ」の直前（同じ括弧の中か、括弧の前の24字）に「印」がある（形「材料の印 x（スイッチ=on の時だけ…・記録だけ・答えは変えない）」）
+//   ② 印の入れ物に足す行の注: コードの側が materialMarks.x = …／ctx.marks.x = …（その行の注の「記録だけ」は印の事）
+//   ③ 別のスイッチの事: 「記録だけ」のすぐ前に出るスイッチの名前がこのスイッチでない（名簿の行 name: "X" の注は全部 X の事・
+//      形「X の行: 残すだけ（記録だけ・…1行 Y は次の段）」は X の事で Y の事ではない）
+//   迷う形は数えない側に倒す（記録だけに入ると試験なしで on の候補になる＝取りこぼしより入れすぎの方が重い）。
+//   ※ この注にスイッチの実名を「記録だけ」と同じ行に書かない（この台本は scripts/lib も読む＝自分の注に当たる・12/24 に当たった）
+const SWITCH_NAME_RE = /(?<![A-Za-z0-9_])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?![A-Za-z0-9_])/g;
+const MARK_ASSIGN_RE = /[A-Za-z]*[Mm]arks?(?:\.[A-Za-z_]\w*|\[[^\]]+\])\s*(?:=(?!=)|\+=|\+\+)/;
+const ROSTER_NAME_RE = /\bname:\s*"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"/;
+/** その行の「記録だけ」の後ろ盾になるスイッチの名前（印の注・別のスイッチの事は除く）。無ければ空 */
+export function recordOnlyOwners(line: string): string[] {
+  if (!recordOnlyLine(line)) return [];
+  const ci = line.indexOf("//");
+  if (ci > 0 && MARK_ASSIGN_RE.test(line.slice(0, ci))) return []; // ②
+  const roster = ROSTER_NAME_RE.exec(line)?.[1] ?? null;
+  const owners = new Set<string>();
+  const re = new RegExp(RECORD_ONLY_RE.source, "g");
+  for (let m = re.exec(line); m; m = re.exec(line)) {
+    const p = m.index;
+    const stack: number[] = [];
+    for (let i = 0; i < p; i++) { const ch = line[i]; if (ch === "（" || ch === "(") stack.push(i); else if ((ch === "）" || ch === ")") && stack.length) stack.pop(); }
+    const open = stack.length ? stack[stack.length - 1] : -1;
+    if (/印/.test(line.slice(Math.max(0, (open >= 0 ? open : p) - 24), p))) continue; // ①
+    if (roster) { owners.add(roster); continue; } // ③ 名簿の行は X の事
+    const before = [...line.slice(0, p).matchAll(SWITCH_NAME_RE)];
+    const owner = before.length ? before[before.length - 1][0] : line.slice(p).match(SWITCH_NAME_RE)?.[0] ?? null; // ③ すぐ前の名前（前に無ければすぐ後）
+    if (owner) owners.add(owner);
+  }
+  return [...owners];
+}
+/** コードの行の中に、このスイッチの効き目が記録だけと書いた行があるか（scripts/off-backlog.ts の recordOnlyInCode） */
+export const recordOnlyFor = (line: string, sw: string): boolean => hasName(line, sw) && recordOnlyOwners(line).includes(sw);
 /** 名前の境目（PROMISE_KIND_WIDE が PROMISE_KIND_WIDE2 に当たらない） */
 export const hasName = (line: string, sw: string) => new RegExp(`(?<![A-Z0-9_])${sw}(?![A-Z0-9_])`).test(line);
 /** スイッチの段の説明に shadow がある行（off／shadow／on・=shadow・"shadow"） */

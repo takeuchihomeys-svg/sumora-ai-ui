@@ -8,7 +8,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { classifyOff, hasName, recordOnlyLine, shadowStageLine, nightProposal, offHeadline, proposalToNightPlan, worthOrderOff, OFF_KIND_JA, type OffKind, type OffRow, type OffVerdict, type NightProposal } from "./lib/off-backlog";
+import { classifyOff, hasName, recordOnlyFor, shadowStageLine, nightProposal, offHeadline, proposalToNightPlan, worthOrderOff, OFF_KIND_JA, type OffKind, type OffRow, type OffVerdict, type NightProposal } from "./lib/off-backlog";
 import { loadOffPass } from "./lib/exam-worth";
 import { BASELINE_DIR } from "./lib/brain-exam-baseline";
 import { examCacheRoot } from "./lib/llm-cassette";
@@ -61,7 +61,8 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
     return defaultOn(sw, code);
   };
   const lines = files.flatMap((f) => f.split(/\r?\n/));
-  const recordOnlyInCode = (sw: string) => lines.some((l) => l.includes(sw) && hasName(l, sw) && recordOnlyLine(l));
+  // 2026-12-24 W1（統括役 12/24）: 名前と「記録だけ」が同じ行にあるだけで数えない＝その「記録だけ」がこのスイッチの効き目の事か（印の注・別のスイッチの事は除く・lib/off-backlog.recordOnlyFor）
+  const recordOnlyInCode = (sw: string) => lines.some((l) => l.includes(sw) && recordOnlyFor(l, sw));
   const shadowStageInCode = (sw: string) => lines.some((l) => l.includes(sw) && hasName(l, sw) && shadowStageLine(l));
   const root = examCacheRoot();
   const qdir = join(root, "exam-queue");
