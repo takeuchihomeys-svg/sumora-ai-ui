@@ -123,6 +123,16 @@ t("守り: 確認の約束→確認の結果の AIX（決まりどおり）は�
   const plain = row({ verdict: "different", verdict_detail: { reason: "aix_as_reply", staff_aix: ["property_check_result"], draft_acts: [] }, draft_last: "かしこまりました！！" });
   const fk = missSpecOf(plain, cls({ staffRoute: "aix", aiRoute: "reply", cause: "aix_as_reply" }), "-", W, {});
   t("決めの無い外れ: 果たす約束は今まで通り正解に入り「も可」と書く", "spec" in fk && fk.spec.accept.join() === "AIX:property_check_result,2段:check" && fk.spec.why.includes("2段:check も可"));
+  t("決めの正解がスタッフの一手と違う番は why が今まで通り（決めを正解に）", "spec" in fq && fq.spec.why.includes("スタッフの一手と決めが違う番＝決めを正解に"));
+  // 2026-12-24 W1（統括役 12/24・q792 #22018 の形・決め f86ec2de・文は作り物）: 見送り＋他を頼む番。スタッフは探す約束（2段:pickup）・決めは条件ヒアリングの AIX を足す＝両方が正解。
+  //   why に「残した一手」と「足した決めの道」を両方書く（「決めが違う番」と書くとスタッフの一手を外したように読める）
+  const pass = row({ id: 22018, verdict: "partial", verdict_detail: { reason: "acts_missing", staff_acts: ["pickup_promise"], draft_acts: [], missing_acts: ["pickup_promise"] }, draft_last: "またいつでもご連絡ください！！" });
+  const fp = missSpecOf(pass, cls({ staffRoute: "reply", aiRoute: "reply", cause: "acts_missing" }), "-", W, { owner: { accept: ["2段:pickup", "AIX:condition_hearing"], kb: "f86ec2de" } });
+  t("決め f86ec2de: スタッフの探す約束を残し条件ヒアリングを足す番は why に両方を書く", "spec" in fp && fp.spec.accept.join() === "2段:pickup,AIX:condition_hearing" && fp.spec.tags.includes("決め:f86ec2de")
+    && fp.spec.why.includes("スタッフの一手 2段:pickup は残し、決めの AIX:condition_hearing を足した") && !fp.spec.why.includes("決めが違う番"));
+  // W2 の組（read の pair）の文と W1 の「残した一手」の文は両方が要る（同じ番に両方が当たれば両方書く）
+  const fpp = missSpecOf(pass, cls({ staffRoute: "reply", aiRoute: "reply", cause: "acts_missing" }), "-", W, { owner: { accept: ["2段:pickup", "AIX:condition_hearing"], pair: ["2段:estimate"], kb: "f86ec2de" } });
+  t("組と残した一手が同じ番に当たれば why に両方（組の文・残した一手の文）", "spec" in fpp && fpp.spec.why.includes("組: その後の返信で 2段:estimate") && fpp.spec.why.includes("スタッフの一手 2段:pickup は残し、決めの AIX:condition_hearing を足した"));
 }
 
 // ─── 採点の符号とつながっているか（brain-exam-score の judgePath で当てる） ───
