@@ -26,7 +26,13 @@ export function switchDefaultsInCode(code: string): Map<string, CodeDefault> {
   for (const x of code.matchAll(/env\.([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)[^;\n]{0,60}?!==\s*"off"/g)) set(x[1], "on");
   for (const x of code.matchAll(/env\.([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)[^;\n]{0,60}?===\s*"on"/g)) set(x[1], "off");
   for (const x of code.matchAll(/isOffSwitch\(\s*(?:process\.)?env\.([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)/g)) set(x[1], "on");
-  for (const x of code.matchAll(/\b(?:stagedOn|stageOn|stageOnNow)\(\s*["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]([^)\n]{0,160})/g)) set(x[1], /STAGE_ALL|kind:\s*"all"/.test(x[2]) ? "on" : "staged");
+  // 2026-12-24 W1: 既定が三項（DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF）の時は条件で決まる＝on と数えない（override-demote の8本が on と読まれ、
+  //   スイッチの一生で state=on→本物の外れの表の全部 on から BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3・BRAIN_DEMOTE_SEARCH_EXHAUSTED が抜けていた）
+  for (const x of code.matchAll(/\b(?:stagedOn|stageOn|stageOnNow)\(\s*["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]([^)\n]{0,160})/g)) {
+    const all = /STAGE_ALL|kind:\s*"all"/.test(x[2]);
+    const cond = all && /\?/.test(x[2]) && /STAGE_OFF|kind:\s*"off"/.test(x[2]);
+    set(x[1], all && !cond ? "on" : "staged");
+  }
   return m;
 }
 /** コード全体のスイッチの既定（app/lib・app/api）。同じ名前が on と off の両方で読まれる時は on（どこかで生きている） */

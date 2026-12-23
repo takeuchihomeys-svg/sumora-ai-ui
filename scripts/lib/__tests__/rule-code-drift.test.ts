@@ -1,10 +1,19 @@
 // npx tsx scripts/lib/__tests__/rule-code-drift.test.ts — 決まりとコードの食い違いの見張り（台帳 #818）
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { switchNamesInText, switchDefaultsInCode, ruleCodeDrift, writtenAsSwitch, idLinkedSwitchesInCode, idLinkDrift, driftLedgerTitle, type KbRow } from "../rule-code-drift";
 
 assert.deepEqual(switchNamesInText("戻す TWO_STAGE_ANSWERABLE_DIRECT=off・JST_ISO と A_B は拾わない・NEXT_PUBLIC_SUPABASE_URL も"), ["TWO_STAGE_ANSWERABLE_DIRECT"]);
 const d = switchDefaultsInCode('(env.A_SW_ON ?? "").trim().toLowerCase() !== "off"; env.B_SW_OFF === "on"; stagedOn("C_SW_ALL", env, STAGE_ALL); stageOnNow("D_SW_ST", c)');
 assert.deepEqual([d.get("A_SW_ON"), d.get("B_SW_OFF"), d.get("C_SW_ALL"), d.get("D_SW_ST")], ["on", "off", "on", "staged"]);
+// 2026-12-24 W1: 既定が三項（override-demote の形）は on と数えない＝段の名簿の既定で決まる（全部 on から抜けた元）
+const d3 = switchDefaultsInCode('if (f === "x") return stagedOn("E_SW_TERN", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); stagedOn("F_SW_KIND", env, on ? { kind: "all" } : { kind: "off" })');
+assert.deepEqual([d3.get("E_SW_TERN"), d3.get("F_SW_KIND")], ["staged", "staged"], "三項の既定は staged");
+{ // 本物の override-demote.ts: 8本とも on と読まない
+  const real = switchDefaultsInCode(readFileSync(join(process.cwd(), "app/lib/override-demote.ts"), "utf8"));
+  for (const n of ["BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", "BRAIN_DEMOTE_SEARCH_EXHAUSTED", "BRAIN_DEMOTE_ANSWERABLE_DIRECT"]) assert.equal(real.get(n), "staged", `${n} は三項の既定＝staged`);
+}
 assert.equal(writtenAsSwitch("戻す FOO_BAR_X=off で", "FOO_BAR_X"), true);
 assert.equal(writtenAsSwitch("SWITCH_TARGET_MARK に足す", "SWITCH_TARGET_MARK"), false);
 
