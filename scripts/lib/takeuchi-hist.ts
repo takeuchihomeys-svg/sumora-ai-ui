@@ -176,10 +176,32 @@ export type TakeuchiTurn = {
   twoStage: { code: string; aix: string; afterMin: number | null } | null;
   parts: SentenceTag[];
   aiRoute: "reply" | "aix"; aiCodes: string[] | null; mustNot: string[];
+  /** ブレインの決めの出所（brain_decision_logs.decision_source を部品に分けた物・決めの記録が無い番は「ブレインの記録なし」） */
+  src: string[];
   pattern: string; stage: string; bringsOwn: boolean | null; flags: Flags;
   exclude: MapExclude | null;
 };
-export type TurnCtx = { customerText: string; hasImage: boolean; firstTurn: boolean; pattern?: string | null; stage?: string | null; bringsOwn?: boolean | null; prev?: string | null };
+export type TurnCtx = {
+  customerText: string; hasImage: boolean; firstTurn: boolean; pattern?: string | null; stage?: string | null; bringsOwn?: boolean | null; prev?: string | null;
+  /** brain_decision_logs の行があったか・その decision_source（undefined＝読んでいない） */
+  decision?: { found: boolean; source: string | null };
+};
+
+/** 決めの記録が無い番（ブレインが動いていない・落ちた・記録が結ばれていない） */
+export const SRC_NO_DECISION = "ブレインの記録なし";
+/** 出所の空（記録はあるが decision_source が空＝LLM の決めのまま） */
+export const SRC_EMPTY = "出所なし（LLM の決めのまま）";
+/**
+ * decision_source を部品に分ける（例 "no_aix:llm+estimate_to_reply" → llm・estimate_to_reply、
+ * "rule:two_stage_promise(brought_estimate)+two_choice_narrow(estimate)" → その2つ）。頭の no_aix:（AIX にしなかった印）は外す
+ */
+export function srcPartsOf(d: TurnCtx["decision"]): string[] {
+  if (!d) return [];
+  if (!d.found) return [SRC_NO_DECISION];
+  const s = String(d.source ?? "").trim().replace(/^no_aix:/, "");
+  if (!s) return [SRC_EMPTY];
+  return uniq(s.split("+").map((x) => x.trim()).filter(Boolean));
+}
 export const monthOf = (iso: string): string => new Date(Date.parse(iso) + 9 * 3_600_000).toISOString().slice(0, 7);
 
 export function takeuchiTurnOf(r: HistRow, c: Pick<TurnClassLite, "skip" | "aiRoute">, msgs: ReadonlyArray<StaffMsg>, ctx: TurnCtx): TakeuchiTurn {
@@ -210,7 +232,7 @@ export function takeuchiTurnOf(r: HistRow, c: Pick<TurnClassLite, "skip" | "aiRo
     id: r.id, conv8: String(r.conversation_id).slice(0, 8), at, month: monthOf(r.customer_turn_at),
     sit: situationOf({ tpoLabel: r.tpo_label, convStatus: r.conv_status, customerText: ctx.customerText, hasImage: ctx.hasImage }), prev: ctx.prev || "前:なし", aiScene: r.scene_key || "場面なし",
     writer: w.cls, writerBasis: w.basis, mixed: w.mixed, route, primary, seq, codes, twoStage, parts,
-    aiRoute: c.aiRoute, aiCodes, mustNot: aiCodes ? aiCodes.filter((x) => !codes.includes(x)) : [],
+    aiRoute: c.aiRoute, aiCodes, mustNot: aiCodes ? aiCodes.filter((x) => !codes.includes(x)) : [], src: srcPartsOf(ctx.decision),
     pattern: ctx.pattern || "不明", stage: ctx.stage || "不明", bringsOwn: ctx.bringsOwn ?? null,
     flags: flagsOf(ctx.customerText, { hasImage: ctx.hasImage, firstTurn: ctx.firstTurn }), exclude: mapExcludeOf(r, c),
   };
@@ -290,6 +312,34 @@ export function flagSplitOf(turns: ReadonlyArray<TakeuchiTurn>, flag: keyof Flag
   const onIds: Record<string, number[]> = {};
   for (const t of on) { const ids = (onIds[t.primary] ??= []); if (ids.length < 8) ids.push(t.id); }
   return { on: sharesOf(on.map((t) => t.primary)), off: sharesOf(off.map((t) => t.primary)), onIds };
+}
+
+/**
+ * 決めの出所ごと（地図で外さない番・書き手を問わず）: 番の数・道の外れ（本番の AI の符号がスタッフの符号に無い）・スタッフと AI と端末の竹内さんの一手。
+ * 外れの多い順＝直す順の材料（根本の③「古い決まり・決め打ちがブレインの判断を上書きする」を出所の名で数える）
+ */
+export type SourceRow = { src: string; n: number; withAi: number; routeMiss: number; missPct: number; staff: CodeShare[]; ai: CodeShare[]; takeuchi: CodeShare[]; missIds: number[] };
+export function sourceTableOf(turns: ReadonlyArray<TakeuchiTurn>): SourceRow[] {
+  const by = new Map<string, TakeuchiTurn[]>();
+  for (const t of turns) { if (t.exclude) continue; for (const s of t.src) by.set(s, [...(by.get(s) ?? []), t]); }
+  return [...by.entries()].map(([src, xs]): SourceRow => {
+    const withAi = xs.filter((t) => t.aiCodes);
+    const miss = withAi.filter((t) => t.mustNot.length > 0);
+    return {
+      src, n: xs.length, withAi: withAi.length, routeMiss: miss.length, missPct: pct1(miss.length, withAi.length),
+      staff: sharesOf(xs.map((t) => t.primary)).slice(0, 3), ai: sharesOf(withAi.map((t) => (t.aiCodes as string[]).join("+"))).slice(0, 3),
+      takeuchi: sharesOf(xs.filter(isSure).map((t) => t.primary)).slice(0, 3), missIds: miss.slice().sort((a, b) => b.id - a.id).slice(0, 6).map((t) => t.id),
+    };
+  }).sort((a, b) => b.routeMiss - a.routeMiss || b.n - a.n || a.src.localeCompare(b.src));
+}
+
+/** 1晩に回す数と一巡の晩の数（上限 capUsd・main と全部 on の2組・1回ずつ・外れ→守りの順） */
+export function rotationPlanOf(nMiss: number, nGuard: number, unitUsd: number, capUsd = 10, sets = 2): { perNight: number; nights: number; perNightUsd: number } {
+  const perNight = Math.max(1, Math.floor(capUsd / (unitUsd * sets)));
+  const total = nMiss + nGuard;
+  const nights = total ? Math.ceil(total / perNight) : 0;
+  const per = nights ? Math.ceil(total / nights) : 0;
+  return { perNight: per, nights, perNightUsd: Math.round(per * unitUsd * sets * 10) / 10 };
 }
 
 // ─── 竹内さんの番の表（試験の問題の候補・本物の外れの表と同じ形） ───

@@ -27,7 +27,7 @@ import { isApplicationFormMessage } from "../app/lib/application-form-detect";
 import { tallyReasons, type TurnClassLite } from "./lib/realmiss-table";
 import { UNIT_USD } from "./lib/exam-brain";
 import {
-  FLAG_JA, flagSplitOf, isSure, lastMoveOf, MIN_N, tableItemOf, takeuchiTurnOf, trendMapOf, WRITER_JA, MAP_EXCLUDE_JA,
+  FLAG_JA, flagSplitOf, isSure, lastMoveOf, MIN_N, rotationPlanOf, sourceTableOf, tableItemOf, takeuchiTurnOf, trendMapOf, WRITER_JA, MAP_EXCLUDE_JA,
   type Cell, type Flags, type HistRow, type StaffMsg, type TakeuchiTurn,
 } from "./lib/takeuchi-hist";
 
@@ -58,7 +58,7 @@ async function main() {
 
   // ① 見張りの番
   const rows = must(await page<HistRow>("line_watch_turns", (f, t) => sb.from("line_watch_turns")
-    .select("id, conversation_id, customer_turn_at, customer_last_at, conv_status, verdict, verdict_detail, brain_reply_mode, brain_action, scene_key, draft_last, staff_texts, staff_aix, tpo_label")
+    .select("id, conversation_id, customer_turn_at, customer_last_at, conv_status, verdict, verdict_detail, brain_reply_mode, brain_action, scene_key, draft_last, staff_texts, staff_aix, tpo_label, decision_id")
     .gte("customer_turn_at", jstStart(since)).lt("customer_turn_at", untilNext).order("id").range(f, t)), "line_watch_turns");
   const convIds = [...new Set(rows.map((r) => r.conversation_id))];
   const lo = new Date(Date.parse(jstStart(since)) - DAY_MS).toISOString(), hi = new Date(Date.parse(untilNext) + 2 * DAY_MS).toISOString();
@@ -84,6 +84,14 @@ async function main() {
       const k = String(a.conversation_id); if (!aixOf.has(k)) aixOf.set(k, []);
       aixOf.get(k)!.push({ type: String(a.aix_type), atMs: Date.parse(String(a.created_at)) });
     }
+  }
+  // ブレインの決めの出所（brain_decision_logs.decision_source・決め打ち・見張り・合図の名）
+  const decisionIds = [...new Set(rows.map((r) => String((r as HistRow & { decision_id?: string | null }).decision_id ?? "")).filter(Boolean))];
+  const srcOf = new Map<string, string | null>();
+  for (const c of chunks(decisionIds, 200)) {
+    const { data: ds, error: de } = await sb.from("brain_decision_logs").select("id, decision_source").in("id", c);
+    if (de) throw new Error(`brain_decision_logs: ${de.message}`);
+    for (const d of (ds ?? []) as Row[]) srcOf.set(String(d.id), (d.decision_source as string | null) ?? null);
   }
   for (const xs of staff.values()) xs.sort((a, b) => a.atMs - b.atMs);
   for (const xs of cust.values()) xs.sort((a, b) => a.atMs - b.atMs);
@@ -133,6 +141,7 @@ async function main() {
     turns.push(takeuchiTurnOf(r, c, sm.filter((m) => m.atMs >= t0 - 60_000 && m.atMs <= t1 + 2 * DAY_MS), {
       customerText: own.filter((m) => !m.img).map((m) => m.text).join("\n"), hasImage: own.some((m) => !!m.img), firstTurn: before.length === 0,
       pattern, stage: cp.stage, bringsOwn: cp.bringsOwn, prev: prevOf.get(r.id) ?? "前:なし",
+      decision: (() => { const id = String((r as HistRow & { decision_id?: string | null }).decision_id ?? ""); return id && srcOf.has(id) ? { found: true, source: srcOf.get(id) ?? null } : { found: false, source: null }; })(),
     }));
   }
 
@@ -182,6 +191,10 @@ async function main() {
     const nOn = s.on.reduce((a, x) => a + x.n, 0), nOff = s.off.reduce((a, x) => a + x.n, 0);
     console.log(`  ${FLAG_JA[k as keyof Flags] ?? k}: あり ${nOn}（${s.on.slice(0, 4).map((x) => `${x.code} ${x.n}`).join("・")}）／なし ${nOff}（${s.off.slice(0, 3).map((x) => `${x.code} ${x.n}`).join("・")}）${Object.keys(s.onIds).length ? ` 例 ${Object.entries(s.onIds).slice(0, 3).map(([c, ids]) => `${c}:#${ids.slice(0, 4).join(",#")}`).join(" ")}` : ""}`);
   }
+  // 決めの出所ごとの道の外れ（書き手を問わず・外れの多い順＝直す順の材料）
+  const sources = sourceTableOf(turns);
+  console.log(`\n■ ブレインの決めの出所ごとの道の外れ（外さない番・書き手を問わず・外れの多い順・出所 ${sources.length}）`);
+  for (const s of sources.slice(0, 20)) console.log(`  ${s.src}: 番 ${s.n}・道の外れ ${s.routeMiss}/${s.withAi}（${s.missPct}%）｜スタッフ ${s.staff.map((x) => `${x.code} ${x.n}`).join("・")}｜AI ${s.ai.map((x) => `${x.code} ${x.n}`).join("・")}${s.takeuchi.length ? `｜竹内さん（端末）${s.takeuchi.map((x) => `${x.code} ${x.n}`).join("・")}` : ""}${s.missIds.length ? ` 例 #${s.missIds.join(",#")}` : ""}`);
   // 見たい番
   const ids = arg("ids").split(",").map(Number).filter(Boolean);
   for (const id of ids) {
@@ -206,6 +219,11 @@ async function main() {
   const nMiss = items.filter((x) => x.kind === "miss").length, nGuard = Math.min(items.filter((x) => x.kind === "guard").length, Math.max(nMiss, 1));
   const runs = (nMiss + nGuard) * 2;
   console.log(`  費用の見込み（外れ ${nMiss} 全部＋守り ${nGuard}・2組×1回＝${runs}回）: draft $${(runs * (UNIT_USD.brain + UNIT_USD.draftExtra)).toFixed(1)}・brain だけ $${(runs * UNIT_USD.brain).toFixed(1)}（DeepSeek の高い時間は ×${UNIT_USD.peakRatio}）`);
+  // 回し方の案（統括役 12/23: 明晩から W2 の表と順に回す・1晩 $10・外れ→守りの順）。道だけの採点はブレインの出力で決まる＝brain だけで足りる
+  for (const [name, unit] of [["brain だけ", UNIT_USD.brain], ["draft", UNIT_USD.brain + UNIT_USD.draftExtra]] as Array<[string, number]>) {
+    const p = rotationPlanOf(nMiss, nGuard, unit, 10, 2);
+    console.log(`  回し方の案（${name}・竹内さんの表だけの晩・1晩 $10・2組）: 1晩 ${p.perNight}問（約 $${p.perNightUsd}）→ ${p.nights}晩で一巡（外れ ${nMiss} を先に・残りを守り）`);
+  }
   console.log("  （spec.json には書かない。問題にする数と回し方は統括役と決める）");
   const out = arg("out");
   if (out) {
@@ -214,7 +232,7 @@ async function main() {
     writeFileSync(path.join(out, "takeuchi-hist-map.json"), JSON.stringify({
       note: "竹内さんの番の傾向の地図（KB e7be4f09・scripts/takeuchi-hist.ts）。会話 id・本文は入れない",
       sceneWhy: "場面は見張りの scene_key でなく、TPO→お客様の文で決めた場面＋前:<符号>（前の番でスタッフが最後にした事）。scene_key はブレインが AIX を選ぶと「AIX:<種類>」になり、竹内さんの一手と比べると AI と同じかどうかを数えてしまうため（統括役の採用 12/23）",
-      ...stamp, maps, splits, conflicts,
+      ...stamp, maps, splits, conflicts, sources,
     }, null, 1));
     writeFileSync(path.join(out, "takeuchi-hist-candidates.json"), JSON.stringify({ note: "竹内さんの番の表の候補（本物の外れの表の作りを通した・spec.json には未記入）。会話 id・本文は入れない＝見張りの id だけ", ...stamp, counts: { miss: items.filter((x) => x.kind === "miss").length, guard: items.filter((x) => x.kind === "guard").length, skips: Object.fromEntries(tallyReasons(skips)) }, items }, null, 1));
     writeFileSync(path.join(out, "takeuchi-hist-turns.json"), JSON.stringify(turns.map((t) => ({ ...t })), null, 0));

@@ -2,7 +2,8 @@
 // 実行: npx tsx scripts/lib/__tests__/takeuchi-hist.test.ts
 import assert from "node:assert/strict";
 import {
-  burstSendsOf, flagsOf, flagSplitOf, lastMoveOf, mapExcludeOf, routeOf, situationOf, tableItemOf, takeuchiTurnOf, trendMapOf, writerOf, MIN_N, TAKEUCHI_TABLE_BY, TAKEUCHI_TABLE_SOURCE, TAKEUCHI_TABLE_TAG, TABLE_SKIP,
+  burstSendsOf, flagsOf, flagSplitOf, lastMoveOf, mapExcludeOf, rotationPlanOf, routeOf, situationOf, sourceTableOf, srcPartsOf, tableItemOf, takeuchiTurnOf, trendMapOf, writerOf,
+  MIN_N, SRC_EMPTY, SRC_NO_DECISION, TAKEUCHI_TABLE_BY, TAKEUCHI_TABLE_SOURCE, TAKEUCHI_TABLE_TAG, TABLE_SKIP,
   type HistRow, type StaffMsg, type TakeuchiTurn,
 } from "../takeuchi-hist";
 import type { TurnClassLite } from "../realmiss-table";
@@ -113,4 +114,20 @@ t("守り: 合っていた番は守り（mustNot 空）", "spec" in guard && gua
 t("端末で確かでない竹内さんは表に入れない", (() => { const o = tableItemOf(r3, cls({}), { ...a3, writer: "takeuchi_style" }); return "skip" in o && o.skip === TABLE_SKIP.writer; })());
 t("従業員の端末の送信が混ざる番は入れない", (() => { const o = tableItemOf(r3, cls({}), { ...a3, mixed: true }); return "skip" in o && o.skip === TABLE_SKIP.mixed; })());
 t("地図で外した番は理由つきで外す", (() => { const o = tableItemOf(r3, cls({}), { ...a3, exclude: "post_apply" }); return "skip" in o && o.skip === "申込以降"; })());
+// ─── 決めの出所 ───
+t("出所を部品に分ける（頭の no_aix: は外す・+ でつなぐ物は別々）", srcPartsOf({ found: true, source: "no_aix:llm+estimate_to_reply" }).join() === "llm,estimate_to_reply"
+  && srcPartsOf({ found: true, source: "rule:two_stage_promise(brought_estimate)+two_choice_narrow(estimate)" }).join() === "rule:two_stage_promise(brought_estimate),two_choice_narrow(estimate)"
+  && srcPartsOf({ found: true, source: "no_aix:llm+viewing_to_reply+viewing_to_reply" }).join() === "llm,viewing_to_reply");
+t("記録なし・出所が空・読んでいない", srcPartsOf({ found: false, source: null }).join() === SRC_NO_DECISION && srcPartsOf({ found: true, source: null }).join() === SRC_EMPTY && srcPartsOf(undefined).length === 0);
+const st = sourceTableOf([
+  mk(40, { src: ["llm", "estimate_to_reply"], aiCodes: ["返信"], mustNot: ["返信"], primary: "AIX:estimate_sheet", route: "aix" }),
+  mk(41, { src: ["llm", "estimate_to_reply"], aiCodes: ["返信"], mustNot: [], primary: "返信", writer: "employee_device" }),
+  mk(42, { src: ["promise:pickup"], aiCodes: ["2段:pickup"], mustNot: [], primary: "2段:pickup" }),
+  mk(43, { src: ["estimate_to_reply"], exclude: "post_apply", aiCodes: ["返信"], mustNot: ["返信"] }),
+]);
+const er = st.find((s) => s.src === "estimate_to_reply")!;
+t("出所ごとの道の外れ（外した番は入れない・外れの多い順）", st[0].routeMiss >= st[st.length - 1].routeMiss && er.n === 2 && er.routeMiss === 1 && er.missPct === 50 && er.missIds.join() === "40"
+  && er.takeuchi.map((x) => x.code).join() === "AIX:estimate_sheet" && st.find((s) => s.src === "promise:pickup")!.routeMiss === 0);
+t("一巡の晩の数（$10・2組・brain $0.030 → 1晩 166問まで・外れ110＋守り100＝2晩）", (() => { const p = rotationPlanOf(110, 100, 0.03); return p.nights === 2 && p.perNight === 105 && p.perNightUsd === 6.3; })()
+  && rotationPlanOf(0, 0, 0.03).nights === 0);
 console.log(`takeuchi-hist: ${n} 件 OK`);
