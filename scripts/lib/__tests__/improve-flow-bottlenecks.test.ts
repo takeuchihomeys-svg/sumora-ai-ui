@@ -1,7 +1,7 @@
 // scripts/lib/__tests__/improve-flow-bottlenecks.test.ts — 改善の流れの詰まりの判定（KB 9e0ef8e5・12/23 の実物の4つが赤になるか）
 //   実行: npx tsx scripts/lib/__tests__/improve-flow-bottlenecks.test.ts
 import assert from "node:assert/strict";
-import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts } from "../improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts } from "../improve-flow-bottlenecks";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -23,6 +23,7 @@ const green: FlowFacts = {
   ownerPointers: { receivedOld: 0, oldestReceivedAt: null, created7d: 4, kbDecisions7d: 4 },
   nightJobs: { night: "2026-12-22", total: 116, failed: 1, keyFailed: 0, chainFailed: 0, otherFailed: ["audit-x"] },
   envKeys: [{ where: "exam-night（係・晩の台本）", exists: true, hasKey: true }, { where: "元の場所（手で回す台本）", exists: true, hasKey: true }],
+  stationLearn: { servedBad: 0, openRecent: 4, closed14d: 2 },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -184,5 +185,34 @@ t("実物⑪: exam-night の .env.local に鍵の行が無い＝赤（どこに�
   assert.ok(gone.why.includes(".env.local が無い"));
   assert.equal(st({ ...green, envKeys: null }, "service_key_files").state, "unknown");
   assert.equal(st({ ...green, envKeys: [] }, "service_key_files").state, "unknown");
+});
+// 12/23 昼の実物 ⑦（W2・KB 1c8fe0f8）: 押せなかった駅・言葉の原因の行 162種が全部 open・閉じた行0、配る口が駅でない行 113行を配っていた
+t("実物⑦: 配る口が駅でない行を配っている＝赤（数が出る）", () => {
+  const r = st({ ...green, stationLearn: { servedBad: 113, openRecent: 4, closed14d: 2 } }, "station_learn_closing");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("113行"));
+});
+t("実物⑦: 7日に開いた行があるのに14日で1行も閉じていない＝赤・開いた行が無ければ閉じなくても緑", () => {
+  const r = st({ ...green, stationLearn: { servedBad: 0, openRecent: 18, closed14d: 0 } }, "station_learn_closing");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("18種") && r.why.includes("閉じていない"));
+  assert.equal(st({ ...green, stationLearn: { servedBad: 0, openRecent: 0, closed14d: 0 } }, "station_learn_closing").state, "ok");
+});
+t("原因の表を読めない・事実が無い＝？・配る口だけ読めない時は輪が回っていても？（赤は先に出す）", () => {
+  assert.equal(st({ ...green, stationLearn: null }, "station_learn_closing").state, "unknown");
+  const { stationLearn: _drop, ...noFact } = green; void _drop;
+  assert.equal(st(noFact as FlowFacts, "station_learn_closing").state, "unknown");
+  assert.equal(st({ ...green, stationLearn: { servedBad: null, openRecent: 4, closed14d: 2 } }, "station_learn_closing").state, "unknown");
+  assert.equal(st({ ...green, stationLearn: { servedBad: null, openRecent: 4, closed14d: 0 } }, "station_learn_closing").state, "bad");
+});
+t("原因の行の数え: 3つの形だけ・7日の open・14日の閉じ（状態が空は open）", () => {
+  const d = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+  const got = stationLearnFromCauses([
+    { cause_key: "station_missing:realpro:-:小路", status: "open", last_seen: d(30), fixed_at: null },
+    { cause_key: "route_missing:itandi:阪神本線", status: null, last_seen: d(100), fixed_at: null },
+    { cause_key: "area_unresolved:realpro:all", status: "open", last_seen: d(24 * 8), fixed_at: null },
+    { cause_key: "station_missing:realpro:-:谷町4丁目", status: "fixed", last_seen: d(24 * 20), fixed_at: d(5) },
+    { cause_key: "station_missing:realpro:-:難波", status: "fixed", last_seen: d(24 * 30), fixed_at: d(24 * 15) },
+    { cause_key: "fill_timeout:realpro", status: "open", last_seen: d(1), fixed_at: null },
+  ], NOW);
+  assert.deepEqual(got, { openRecent: 2, closed14d: 1 });
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);

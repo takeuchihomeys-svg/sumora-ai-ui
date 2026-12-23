@@ -5,13 +5,15 @@
 //           手元の試験の列（results/*.json の名前・係の鍵・conductor.log の末尾）・名簿 app/lib/switch-stage.ts の文字・朝の報告の置き場の名前と時刻・
 //           owner_questions（未回答の時刻と dedupe_key）・work_log の waiting_owner の数・owner_pointers と設計知見の決定の数（頭の数だけ）・晩の口の控え・
 //           晩の費用0の仕事の出力（night-out の最後の晩・終わりの番号と誤りの型）・.env.local の鍵の行の有無（値は読み出さない）。本文は読まない。
+//           search_audit_causes（原因の鍵・状態・時刻だけ・260行ほど）・本番の GET /api/station-map（配っている行の source だけ数える・W2 12/23・KB 1c8fe0f8）
 // 実行: npx tsx --env-file=.env.local scripts/check-improve-flow.ts [--json]
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, statSync, readFileSync, openSync, readSync, closeSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
-import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, type FlowFacts, type FlowResult, type FlowRunner } from "./lib/improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, type FlowFacts, type FlowResult, type FlowRunner } from "./lib/improve-flow-bottlenecks";
+import { stationMapServable } from "../app/lib/station-miss-learn";
 
 const H = 3_600_000, D = 24 * H;
 const RUNNER_LOCKS = ["run.lock", "run-remote-1.lock", "run-remote-2.lock"] as const;
@@ -160,9 +162,21 @@ export async function ownerPointerFacts(sb: SupabaseClient, nowMs: number): Prom
   };
 }
 
+/** 本番の配る口（GET /api/station-map・拡張が起動の時に読む物）が今配っている駅でない行（unknown・town:・typo:・not_station）の数。読めなければ null（8秒で切る） */
+export async function servedNonStationRows(base = process.env.AUDIT_BASE || "https://sumora-ai-ui.vercel.app", timeoutMs = 8000): Promise<number | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(`${base}/api/station-map`, { cache: "no-store", signal: ctrl.signal });
+    if (!r.ok) return null;
+    const j = (await r.json()) as { stations?: Array<{ source?: string | null }> };
+    return Array.isArray(j.stations) ? j.stations.filter((row) => !stationMapServable(row)).length : null;
+  } catch { return null; } finally { clearTimeout(timer); }
+}
+
 export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): Promise<FlowFacts> {
   const local = localExamFacts(nowMs);
-  const [watchQ, overQ, yumaQ, backlogQ, brainQ, dbLabelsQ] = await Promise.all([
+  const [watchQ, overQ, yumaQ, backlogQ, brainQ, dbLabelsQ, causesQ, servedBad] = await Promise.all([
     sb.from("quality_daily").select("day,value,n,detail").eq("metric", "watch:rollout").eq("scope", "all").order("day", { ascending: false }).limit(1),
     sb.from("rollout_overrides").select("switch_name,stage,updated_at"),
     sb.from("line_watch_turns").select("conversation_id", { count: "exact", head: true }).eq("conversation_id", YUMA_CONVERSATION_ID).gte("customer_turn_at", new Date(nowMs - 7 * D).toISOString()),
@@ -170,6 +184,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     // 実際に回った時刻（ran_at）で並べる（created_at は取り込みの時刻＝12/23 の入れ直しで全部新しくなる）
     sb.from("exam_runs").select("label,ran_at,created_at").not("label", "ilike", "%tsc%").not("ran_at", "is", null).order("ran_at", { ascending: false }).limit(1),
     local.fileLabels.length ? sb.from("exam_runs").select("label").in("label", local.fileLabels.slice(0, 300)) : Promise.resolve({ data: [] as Array<{ label: string }>, error: null }),
+    sb.from("search_audit_causes").select("cause_key,status,last_seen,fixed_at").limit(5000),
+    servedNonStationRows(),
   ]);
   const w = ((watchQ.data ?? []) as Array<{ day: string; value: number | null; n: number | null; detail: { mode?: string } | null }>)[0];
   const over = (overQ.data ?? []) as Array<{ switch_name: string; stage: string; updated_at: string | null }>;
@@ -206,6 +222,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     ownerPointers,
     nightJobs: nightJobFacts(),
     envKeys: envKeyFacts(),
+    stationLearn: causesQ.error ? null : { servedBad, ...stationLearnFromCauses((causesQ.data ?? []) as Array<{ cause_key: string; status: string | null; last_seen: string | null; fixed_at: string | null }>, nowMs) },
   };
 }
 
