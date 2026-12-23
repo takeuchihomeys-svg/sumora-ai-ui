@@ -13,14 +13,14 @@
 //   --ledger（12/23 竹内さん「見つかったらそこもちゃんと整える」）: 赤い行を台帳 work_items に1行ずつ作り（題「改善の流れの詰まり: <行の名>」＝毎朝の自己改善と同じ・
 //            todo・優先0・完了の条件＝must）、緑に戻った行の台帳を done で閉じる（scripts/lib/flow-ledger-sync.ts）。3時間ごとの点検はこれを付けて回す
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { existsSync, readdirSync, statSync, readFileSync, writeFileSync, openSync, readSync, closeSync } from "node:fs";
+import { existsSync, readdirSync, statSync, readFileSync, writeFileSync, openSync, readSync, closeSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
 import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, type FlowFacts, type FlowResult, type FlowRunner } from "./lib/improve-flow-bottlenecks";
 import { stationMapServable } from "../app/lib/station-miss-learn";
-import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
+import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
@@ -309,6 +309,22 @@ export function cronUnloggedFacts(names: string[], vercelJson = join(process.cwd
   } catch { return null; }
 }
 
+/**
+ * 記録の無い名前を1つずつ読み直す（名前の控えは1日＝今日包んで本番で回った物も控えが古いと「記録が無い」に残る・2026-12-23 作業員W1 #1458）。
+ *   名前ごとに limit 1 の小さい読み（索引 cron_name）。読み直しで記録があった物は外し、控えを消して次の回に作り直させる
+ */
+export async function recheckUnloggedCrons(sb: SupabaseClient, unlogged: string[], cacheFile = join(examCacheRoot(), "cron-run-names.json")): Promise<string[]> {
+  const res = await Promise.all(unlogged.map((p) => sb.from("cron_run_logs").select("cron_name").eq("cron_name", p.split("/").filter(Boolean).pop() ?? "").limit(1)));
+  const still = unlogged.filter((_, k) => res[k].error || !(res[k].data ?? []).length);
+  if (still.length < unlogged.length) { try { unlinkSync(cacheFile); } catch { /* 控えが無くても続ける */ } }
+  return still;
+}
+
+/** 記録の無い cron を route の文で分ける（包んでいない／GET が無い＝405／包んだがまだ回っていない）。route は app/<path>/route.ts */
+export function cronUnloggedSplitFacts(unlogged: string[], root = process.cwd()) {
+  return splitUnloggedCrons(unlogged, (path) => { try { return readFileSync(join(root, "app", ...path.split("?")[0].split("/").filter(Boolean), "route.ts"), "utf8"); } catch { return null; } });
+}
+
 // 2026-12-23 統括役（竹内さん 12/23「整ってない部分の土台…見つかったら整える」）: 関所の試験（段階の名簿・段階で読む・材料の印の3本）の結果
 //   main への push ごとに GitHub Actions（.github/workflows/gate-tests.yml）が流し、gate-result/main の枝に result.txt（1行目 ok／ng）と sha.txt を置く。
 //   12/11〜12/23 は main でこの3本が赤のままでも、合流は型の点検（tsc）だけを見ていて誰も気づかなかった。git だけで読む（DB を使わない）
@@ -386,7 +402,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   ]);
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
-  const cronUnlogged = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
+  const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
+  const cronUnlogged = cronUnlogged0?.length ? await recheckUnloggedCrons(sb, cronUnlogged0).catch(() => cronUnlogged0) : cronUnlogged0;
   return {
     nowMs,
     watch: { day: w?.day ?? null, mode: w?.detail?.mode ?? null, names: w?.n ?? null, judged: w?.value ?? null },
@@ -416,6 +433,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     metrics,
     cronJobs,
     cronUnlogged,
+    cronUnloggedSplit: cronUnlogged?.length ? cronUnloggedSplitFacts(cronUnlogged) : null,
     gateTests: gateTestsFacts(),
     settingsReach,
   };

@@ -108,6 +108,43 @@ export function unloggedCrons(cronPaths: ReadonlyArray<string>, names: ReadonlyA
   return [...new Set(cronPaths.map((p) => p.split("?")[0]))].filter((p) => !have.has(p.split("/").filter(Boolean).pop() ?? "")).sort();
 }
 
+/**
+ * route の文から、cron_run_logs に書く名前と GET の有無を読む（純関数・2026-12-23 作業員W1・台帳 #1458）。
+ *   名前の形: withCronLog("x", …)・startCronLog("x")／startCronLog(c ? "x" : "y")・insert の cron_name: "x"（staff-todo-list）
+ *   GET の形: export const GET／export (async) function GET／export { … GET … }。Vercel の cron は GET で呼ぶ＝GET が無い route は 405 で記録も残らない
+ */
+export function cronLogOfRoute(src: string): { names: string[]; hasGet: boolean } {
+  const names: string[] = [];
+  for (const m of src.matchAll(/\b(?:withCronLog|startCronLog)\(([^)]*)\)/g)) for (const q of m[1].matchAll(/["'`]([^"'`]+)["'`]/g)) names.push(q[1]);
+  for (const m of src.matchAll(/\bcron_name:\s*["'`]([^"'`]+)["'`]/g)) names.push(m[1]);
+  const hasGet = /export\s+(?:const\s+GET\b|async\s+function\s+GET\b|function\s+GET\b|\{[^}]*\bGET\b[^}]*\})/.test(src);
+  return { names: [...new Set(names)], hasGet };
+}
+
+export type UnloggedCronSplit = {
+  /** route が cron の名前（path の最後の区切り）で記録していない＝包む仕事 */
+  notWrapped: string[];
+  /** GET が無い（POST だけ）＝Vercel の cron は 405。包まず「動かすか外すか」を竹内さんに聞く（#1463・#553 と同じ扱い） */
+  noGet: string[];
+  /** コードは包んである・まだ記録が無い（本番に出る前・出てから次の回がまだ・名前の控え1日）。回れば消える */
+  wrappedNotRun: string[];
+  /** route の文を読めなかった */
+  unread: string[];
+};
+/** 記録の無い vercel.json の cron を、コードで分ける（routeSrcOf は path → route の文・無ければ null） */
+export function splitUnloggedCrons(unlogged: ReadonlyArray<string>, routeSrcOf: (path: string) => string | null): UnloggedCronSplit {
+  const out: UnloggedCronSplit = { notWrapped: [], noGet: [], wrappedNotRun: [], unread: [] };
+  for (const p of unlogged) {
+    const src = routeSrcOf(p);
+    if (src == null) { out.unread.push(p); continue; }
+    const { names, hasGet } = cronLogOfRoute(src);
+    if (!hasGet) out.noGet.push(p);
+    else if (names.includes(p.split("?")[0].split("/").filter(Boolean).pop() ?? "")) out.wrappedNotRun.push(p);
+    else out.notWrapped.push(p);
+  }
+  return out;
+}
+
 /** 理由の無い dropped: blocker が空で、next_step にも「やらない理由・置き換えた先」が無い行（12/23 の #1433: 外れの型17番の直しが、次の一手の文を残したまま理由なしで dropped） */
 export const DROP_REASON_RE = /理由|置き換|重な|退役|やらない|不要|要らない|代わり|吸収|まとめ|統合|済み|終わ|done|→\s*#\d+|#\d{2,}\s*(?:に|へ|で)|KB\s*[0-9a-f]{8}/i;
 export function droppedWithoutReason<T extends { blocker: string | null; next_step: string | null }>(rows: ReadonlyArray<T>): T[] {

@@ -72,6 +72,8 @@ export type FlowFacts = {
   cronJobs?: Array<{ name: string; runs: CronRun[] }> | null;
   /** vercel.json の cron のうち cron_run_logs に名前が無い物（止まっても見えない仕事）。読めなければ null */
   cronUnlogged?: string[] | null;
+  /** 記録の無い cron を route の文で分けた物（包んでいない／GET が無い＝405／包んだがまだ回っていない・2026-12-23 作業員W1 #1458）。無ければ分けずに出す */
+  cronUnloggedSplit?: { notWrapped: string[]; noGet: string[]; wrappedNotRun: string[]; unread: string[] } | null;
   /** 関所の試験の結果（gate-result/main の枝・GitHub Actions の gate-tests が main への push ごとに置く）。読めなければ null・まだ枝が無ければ state=missing */
   gateTests?: { state: "ok" | "ng" | "missing"; sha: string | null; mainSha: string | null; mainAt: string | null; lines: string[] } | null;
   /** 書いた設定が本番で効いているか（scripts/lib/settings-reach.ts・#1481 W2 12/23）: 関数の場所（preferredRegion・vercel.json の functions.regions と本番の X-Vercel-Id の2つ目）と、
@@ -142,6 +144,13 @@ export function stationLearnFromCauses(rows: ReadonlyArray<{ cause_key: string; 
 }
 
 /** 正本の表（足す時は1行。id は朝の1枚と台帳の題の鍵になるので変えない） */
+/** 記録の無い cron の書き方。分けた物があれば「包んでいない／GET が無い＝405／包んだがまだ回っていない」で出す（何をすればよいかが分かる・#1458 で包み済みの6本をもう一度頼んだ） */
+export function unloggedText(unlogged: string[], split: FlowFacts["cronUnloggedSplit"]): string {
+  if (!split) return head(unlogged, 4);
+  const part = (label: string, xs: string[]) => (xs.length ? `${label} ${xs.length}（${head(xs, 4)}）` : "");
+  return [part("包んでいない", split.notWrapped), part("GET が無い＝cron は 405・動かすか外すかを竹内さんに", split.noGet), part("包んだがまだ回っていない（次の回で消える）", split.wrappedNotRun), part("route を読めない", split.unread)].filter(Boolean).join("・");
+}
+
 export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
   {
     id: "watch_running",
@@ -483,7 +492,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
         return { state: "bad", why: [
           stale.length ? `止まっている ${stale.length}（${head(stale.map((x) => `${x.name} 最後 ${md(x.lastAt)}・いつもは${x.everyText}`), 5)}）` : "",
           failing.length ? `落ち続けている ${failing.length}（${head(failing.map((x) => `${x.name} ${x.failStreak}回続けて`), 5)}）` : "",
-          unlogged.length ? `記録の無い vercel.json の cron ${unlogged.length}（${head(unlogged, 4)}）` : "",
+          unlogged.length ? `記録の無い vercel.json の cron ${unlogged.length}（${unloggedText(unlogged, f.cronUnloggedSplit)}）` : "",
         ].filter(Boolean).join("・") + `／見ている ${live}本${retired ? `・30日より前に止まった ${retired}本は退いた扱い` : ""}` };
       }
       return { state: "ok", why: `繰り返す仕事 ${live}本はいつもの間隔で動いている${retired ? `（30日より前に止まった ${retired}本は退いた扱い）` : ""}` };
