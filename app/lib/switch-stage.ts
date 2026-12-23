@@ -526,6 +526,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "REPLY_MATCH_BURST_ROUTE", defaultStage: { kind: "off" } }, // 2026-12-23 W1（統括役の頼み・竹内さんの決め 9e0ef8e5）: 返信の一致の物差しで、スタッフの道を番の返事のまとまり（burst）で決める・内覧の挨拶だけの番と AI の道が無い番は数えない・スタッフがまとまりで AIX の番は AI の約束が全部その AIX（まとまり・その後）で果たされたら一致（本物の外れの表の作り realmiss-table と同じ3つの決め・記録だけ・scripts/lib/reply-match-burst-route.ts）
   { name: "SENT_IMAGE_SHEET_URLS", defaultStage: { kind: "off" } }, // 2026-12-21 W2（統括役の頼み・①材料が届いていない）: 画像だけで記録された送った資料（sent_image_properties・物件確認した／見積書の AIX の資料）の image_url も読み、送った物件の現況・入居可能日（image_details）をブレインに届ける（sent-props-text.sentImagePropsSelect）
   { name: "KB_REACH_GAP_MORNING", defaultStage: { kind: "all" } }, // 2026-12-23 W2（統括役の頼み・根本①決めたのに届いていない）: 毎朝の1枚に、竹内さんの P1 の返信の決めのうちコードの印も状況の表（kb-situations.json）も無い＝ブレインに届く道の無い行の数を1行（記録だけ・kb-reach-gap.ts）
+  { name: "VIEWING_CHECK_OTHER_APPLICATION", defaultStage: { kind: "off" } }, // 2026-12-23 W1（台帳 #1432・竹内さんの決め b474e476・見張り 25033・試験 q671）: 他の方の申込が入っている部屋の内覧の依頼（日時なし）は、すぐ AIX【内覧調整】にせず内覧できるかの確認の約束（viewing-other-application.ts・two-stage の viewing_check）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
