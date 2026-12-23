@@ -855,6 +855,15 @@ export function sagasuPromiseOnlyText(text: string | null | undefined): boolean 
   if (!t || STAFF_PICKUP_DECL_RE.test(t)) return false;
   return !!findSagasuPromiseSentence(t.split(/\n|(?<=[。！!？?])(?![。！!？?])/));
 }
+/**
+ * 試験の印 sagasu_promise（brain-core は呼び出しの1行だけ・スイッチの読みと数えはここ＝KB ac338e01）:
+ *   on の時だけ、窓のスタッフの通のうち網に当たらない探す約束の通の数を marks に入れる（0 の時・off の時は何もしない）
+ */
+export function sagasuPromiseMarkInto(marks: Record<string, number>, messages: ReadonlyArray<{ sender: string; text: string | null }>, env: Record<string, string | undefined> = typeof process !== 'undefined' ? process.env : {}): void {
+  if (!ledgerSagasuPromiseOn(env)) return;
+  const n = messages.filter((m) => m.sender !== 'customer' && sagasuPromiseOnlyText(m.text)).length;
+  if (n) marks.sagasu_promise = n;
+}
 /** スタッフ本文1通 → 台帳エントリ（本文 regex＝confidence 1）。時制で promised / done を分ける */
 export function classifyStaffTextForLedger(text: string, at: string | null): LedgerEntry | null {
   const e = annotatePromiseRecord(classifyStaffTextForLedgerRaw(text, at));

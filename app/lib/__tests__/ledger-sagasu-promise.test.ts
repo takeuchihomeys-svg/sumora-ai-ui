@@ -2,7 +2,7 @@
 //   スタッフの「（お部屋）探させて頂きます」も探す約束（pickup_declared）として台帳に開く。条件の文（〜いただけましたら探させて頂きます）は除く。
 //   実物の本文（お名前は〇〇に伏せた）: 60日の全件監査 scripts/audit-ledger-sagasu-promise.ts で off/on が変わったのは 13通・全部本当の探す約束・off の行が消えた通 0
 // 実行: npx tsx app/lib/__tests__/ledger-sagasu-promise.test.ts
-import { classifyStaffTextFacts, findSagasuPromiseSentence, ledgerSagasuPromiseOn, sagasuPromiseOnlyText } from "../action-ledger";
+import { classifyStaffTextFacts, findSagasuPromiseSentence, ledgerSagasuPromiseOn, sagasuPromiseMarkInto, sagasuPromiseOnlyText } from "../action-ledger";
 import { promiseEventRows } from "../promise-calendar";
 
 let n = 0, ng = 0;
@@ -88,6 +88,26 @@ t("印の数え: 網に当たらない約束の通だけ", sagasuPromiseOnlyText
   t("off: カレンダーの行は作らない", promiseEventRows(kinds(kohama, false), { customerName: "〇〇", conversationId: "00000000-0000-0000-0000-000000000000", sentAt: at }).length === 0);
 }
 delete process.env.LEDGER_SAGASU_PROMISE;
+
+// ⑧ 試験の印（brain-core は呼び出しの1行だけ・スイッチの読みと数えは部品の中＝KB ac338e01）
+{
+  const win = [
+    { sender: "customer", text: "粉浜駅付近とかはないですか！？" },
+    { sender: "staff", text: kohama },
+    { sender: "staff", text: "ご条件に合ったお部屋ピックアップさせていただきます！" },
+    { sender: "staff", text: "お部屋探させていただきました！" },
+    { sender: "customer", text: "お部屋探させていただきます" },
+  ];
+  const off: Record<string, number> = { other: 1 };
+  sagasuPromiseMarkInto(off, win, {});
+  t("印: off は何も足さない", JSON.stringify(off) === JSON.stringify({ other: 1 }));
+  const on: Record<string, number> = { other: 1 };
+  sagasuPromiseMarkInto(on, win, { LEDGER_SAGASU_PROMISE: "on" });
+  t("印: on は網に当たらない約束のスタッフの通だけ数える（お客様の通・網に当たる通・過去形は数えない）", on.sagasu_promise === 1 && on.other === 1);
+  const none: Record<string, number> = {};
+  sagasuPromiseMarkInto(none, win.slice(2), { LEDGER_SAGASU_PROMISE: "on" });
+  t("印: 0 の時は欄を作らない", !("sagasu_promise" in none));
+}
 
 if (ng) { console.log(`ledger-sagasu-promise NG ${ng}/${n}`); process.exit(1); }
 console.log(`ledger-sagasu-promise ok ${n}`);

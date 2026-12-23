@@ -181,7 +181,7 @@ import { propertyLabelsForImages } from "@/app/lib/quoted-context";
 import { viewingReportBlockForBrain } from "@/app/lib/viewing-report";
 import { loadViewingReports } from "@/app/lib/viewing-report-store";
 // 2026-09-09 Fable5 行動台帳: 「我々が何をしたか（done）／何をすると言ったか（promised）」を generate-reply と同じ関数で構築しブレインにも渡す
-import { buildActionLedger, buildLedgerLinesForBrain, buildViewingFlowForBrain, ledgerEstimateDeclWideOn, STAFF_ESTIMATE_DECL_WIDE_RE, ledgerSagasuPromiseOn, sagasuPromiseOnlyText, type LedgerInput } from "@/app/lib/action-ledger";
+import { buildActionLedger, buildLedgerLinesForBrain, buildViewingFlowForBrain, ledgerEstimateDeclWideOn, STAFF_ESTIMATE_DECL_WIDE_RE, sagasuPromiseMarkInto, type LedgerInput } from "@/app/lib/action-ledger";
 // 2026-10-20 竹内さん（5b0b8e82・67f54c24）: 何の日か・確認の相手の決まった読み（既定 on・DAY_SUBJECT_READER=off で止まる）
 import { daySubjectNoteIfEnabled } from "@/app/lib/day-subject-reader";
 // 2026-10-21 つなぎのブレイン 段3 司令塔: 次の一手（スタッフしか分からない事は AIX）を1行（LINK_CONDUCTOR_BRAIN=on の時だけ・既定 off＝1文字も変わらない）
@@ -4029,11 +4029,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
     const n = typedMessages.filter((m) => m.sender !== "customer" && STAFF_ESTIMATE_DECL_WIDE_RE.test(m.text ?? "") && !STAFF_ESTIMATE_DECL_RE.test(m.text ?? "")).length;
     if (n) materialMarks.estimate_decl_wide = n;
   }
-  // 2026-12-23 作業員W2（LEDGER_SAGASU_PROMISE の印・記録だけ）: on で網に当たらない「探させて頂きます」を台帳が探す約束と読む通の数（この番の窓のスタッフの通）
-  if (ledgerSagasuPromiseOn()) {
-    const n = typedMessages.filter((m) => m.sender !== "customer" && sagasuPromiseOnlyText(m.text)).length;
-    if (n) materialMarks.sagasu_promise = n;
-  }
+  sagasuPromiseMarkInto(materialMarks, typedMessages); // 2026-12-23 作業員W2（LEDGER_SAGASU_PROMISE の印・記録だけ・スイッチの読みと数えは action-ledger の中＝KB ac338e01）
   // 2026-11-29 作業員L（竹内さんの決定 11/29・支払いの文の順）: 振込の一括を先にした会社の事実が材料に入った番だけ
   if (companyFactsText.includes("お振込での一括が基本")) materialMarks.payment_transfer_first = 1;
   if (msgWindowUnitsMark > 0) materialMarks.msg_window_units = msgWindowUnitsMark; // 2026-11-27 作業員A（BRAIN_MSG_WINDOW_UNITS の届きの印）
