@@ -2,7 +2,8 @@
 //
 // 2026-12-23 統括役（竹内さんの決め KB 9e0ef8e5）: 毎朝の自己改善（scripts/self-improve.ts の「芯: 改善の流れの詰まり」）と 3時間ごとの見回りから呼ぶ。
 //   読む物: quality_daily（watch:rollout・core:off_backlog）・rollout_overrides・exam_runs（名前と時刻だけ）・line_watch_turns（YUMA の会話の数だけ）・
-//           手元の試験の列（results/*.json の名前・係の鍵・conductor.log の末尾）・名簿 app/lib/switch-stage.ts の文字・朝の報告の置き場の名前と時刻。本文は読まない。
+//           手元の試験の列（results/*.json の名前・係の鍵・conductor.log の末尾）・名簿 app/lib/switch-stage.ts の文字・朝の報告の置き場の名前と時刻・
+//           owner_questions（未回答の時刻と dedupe_key）・work_log の waiting_owner の数・owner_pointers と設計知見の決定の数（頭の数だけ）・晩の口の控え。本文は読まない。
 // 実行: npx tsx --env-file=.env.local scripts/check-improve-flow.ts [--json]
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, statSync, readFileSync, openSync, readSync, closeSync } from "node:fs";
@@ -84,6 +85,52 @@ export async function talkingWhileSkipped(sb: SupabaseClient, nowMs: number): Pr
   return unreadSkippedTalking(rows, last); // ブレインがその発言を読んでいない物だけ
 }
 
+/** 竹内さんへの確認事項の台帳（小さい表・数百行）・答え待ちの作業の数（頭の数だけ）・晩の口の控えのうち台帳に無い行（KB e7d32d21） */
+export async function ownerQuestionFacts(sb: SupabaseClient, nowMs: number, pendingFile = join(examCacheRoot(), "owner-questions-pending.json")): Promise<FlowFacts["ownerQuestions"]> {
+  const [openQ, lastQ, waitQ, keysQ] = await Promise.all([
+    sb.from("owner_questions").select("id, created_at, updated_at").eq("status", "open").limit(2000),
+    sb.from("owner_questions").select("created_at").order("created_at", { ascending: false }).limit(1),
+    sb.from("work_log").select("id", { count: "exact", head: true }).eq("status", "waiting_owner").gte("created_at", new Date(nowMs - 3 * D).toISOString()),
+    sb.from("owner_questions").select("dedupe_key").not("dedupe_key", "is", null).limit(5000),
+  ]);
+  if (openQ.error || lastQ.error || waitQ.error || keysQ.error) return null;
+  const have = new Set(((keysQ.data ?? []) as Array<{ dedupe_key: string }>).map((r) => r.dedupe_key));
+  let pending: { rows: number; at: string | null } | null = null;
+  if (existsSync(pendingFile)) {
+    try {
+      const j = JSON.parse(readFileSync(pendingFile, "utf8")) as { at?: string; rows?: Array<{ dedupe_key?: string | null }> };
+      // 晩の口は表と照らさずに控えを書く日もある＝台帳にもう入った行（dedupe_key が同じ）は数えない
+      pending = { rows: (j.rows ?? []).filter((r) => !r.dedupe_key || !have.has(r.dedupe_key)).length, at: typeof j.at === "string" ? j.at : null };
+    } catch { pending = { rows: 0, at: null }; }
+  }
+  return {
+    open: ((openQ.data ?? []) as Array<{ id: string; created_at: string; updated_at: string | null }>).map((r) => ({ id8: String(r.id).slice(0, 8), touchedAt: r.updated_at ?? r.created_at })),
+    lastCreatedAt: ((lastQ.data ?? []) as Array<{ created_at: string }>)[0]?.created_at ?? null,
+    waitingOwner3d: waitQ.count ?? 0,
+    pending,
+  };
+}
+
+/** 竹内さんの指摘の帳面と、7日で設計知見に入れた竹内さんの決定（頭の数だけ・軽い読み・KB 6b99087e）。
+ *  決定の数は題【決定】と札「竹内さんの決定」の大きい方（重なりがあるので足さない＝少なめに数える。0 か 0 でないかだけを使う） */
+export async function ownerPointerFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["ownerPointers"]> {
+  const cut3 = new Date(nowMs - 3 * D).toISOString(), cut7 = new Date(nowMs - 7 * D).toISOString();
+  const [oldQ, oldestQ, newQ, kbTitleQ, kbTagQ] = await Promise.all([
+    sb.from("owner_pointers").select("id", { count: "exact", head: true }).eq("state", "received").lt("said_at", cut3),
+    sb.from("owner_pointers").select("said_at").eq("state", "received").not("said_at", "is", null).order("said_at", { ascending: true }).limit(1),
+    sb.from("owner_pointers").select("id", { count: "exact", head: true }).gte("created_at", cut7),
+    sb.from("system_design_thinking").select("id", { count: "exact", head: true }).eq("is_current", true).gte("created_at", cut7).like("title", "【決定】%"),
+    sb.from("system_design_thinking").select("id", { count: "exact", head: true }).eq("is_current", true).gte("created_at", cut7).contains("tags", ["竹内さんの決定"]),
+  ]);
+  if (oldQ.error || oldestQ.error || newQ.error || kbTitleQ.error || kbTagQ.error) return null;
+  return {
+    receivedOld: oldQ.count ?? 0,
+    oldestReceivedAt: ((oldestQ.data ?? []) as Array<{ said_at: string }>)[0]?.said_at ?? null,
+    created7d: newQ.count ?? 0,
+    kbDecisions7d: Math.max(kbTitleQ.count ?? 0, kbTagQ.count ?? 0),
+  };
+}
+
 export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): Promise<FlowFacts> {
   const local = localExamFacts(nowMs);
   const [watchQ, overQ, yumaQ, backlogQ, brainQ, dbLabelsQ] = await Promise.all([
@@ -105,7 +152,11 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const src = switchStageSource();
   // 表を読めなかった時（overQ.error）は、表に行がある物まで「off のまま」に見えるので？にする
   const recordOnlyOff = src && !overQ.error ? recordOnlyOffFromSource(src, new Set(over.map((r) => r.switch_name))) : null;
-  const talking = await talkingWhileSkipped(sb, nowMs).catch(() => null);
+  const [talking, ownerQuestions, ownerPointers] = await Promise.all([
+    talkingWhileSkipped(sb, nowMs).catch(() => null),
+    ownerQuestionFacts(sb, nowMs).catch(() => null),
+    ownerPointerFacts(sb, nowMs).catch(() => null),
+  ]);
   return {
     nowMs,
     watch: { day: w?.day ?? null, mode: w?.detail?.mode ?? null, names: w?.n ?? null, judged: w?.value ?? null },
@@ -122,6 +173,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     recordOnlyOff,
     morningRuns: morningRunDays(),
     talkingWhileSkipped: talking,
+    ownerQuestions,
+    ownerPointers,
   };
 }
 

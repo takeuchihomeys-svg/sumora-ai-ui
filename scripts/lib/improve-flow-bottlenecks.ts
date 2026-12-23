@@ -38,6 +38,11 @@ export type FlowFacts = {
   morningRuns: string[] | null;
   /** ブレインが見送る状態（line_status が unfollowed／blocked）なのに、7日以内にお客様が話している会話（id 頭8字・状態・最後の発言 ISO）。読めなければ null */
   talkingWhileSkipped: Array<{ id8: string; status: string; lastAt: string }> | null;
+  /** 竹内さんへの確認事項の台帳（owner_questions）: 未回答の問いの最後に見せた・触った時刻（updated_at）・最後に足した時刻・
+   *  答え待ちの作業の記録（work_log の waiting_owner・3日）・晩の口の控え（owner-questions-pending.json のうち台帳に無い行）。読めなければ null */
+  ownerQuestions: { open: Array<{ id8: string; touchedAt: string }>; lastCreatedAt: string | null; waitingOwner3d: number; pending: { rows: number; at: string | null } | null } | null;
+  /** 竹内さんの指摘の帳面（owner_pointers）: 受けたまま3日を超える行の数と一番古い時刻・7日で足した行・7日で設計知見に入れた竹内さんの決定の行。読めなければ null */
+  ownerPointers: { receivedOld: number; oldestReceivedAt: string | null; created7d: number; kbDecisions7d: number } | null;
 };
 export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
 export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string };
@@ -217,6 +222,51 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (!f.talkingWhileSkipped) return { state: "unknown", why: "会話の状態とお客様の発言を読めなかった" };
       if (!f.talkingWhileSkipped.length) return { state: "ok", why: "見送る状態の会話で、ブレインが読んでいない7日以内の発言は無い" };
       return { state: "bad", why: `見送る状態で、ブレインが読んでいない7日以内のお客様の発言がある会話 ${f.talkingWhileSkipped.length}（${head(f.talkingWhileSkipped.map((c) => `${c.id8} ${c.status}・最後 ${new Date(Date.parse(c.lastAt) + 9 * H).toISOString().slice(5, 16).replace("T", " ")}`), 5)}）＝ブレインの下書きが出ていない` };
+    },
+  },
+  {
+    // 12/23 昼 竹内さん「確認事項…何個もあったら、それ全部、貯めて聞いてくれて、で、その間も、他の作業をちゃんとするようになってるのかな」で本番DBを読むと、
+    //   owner_questions は 12/05 から1行も足されず（未回答17・10/23〜・一度も見せていない＝updated_at が作った時のまま）、会話で聞いた問い（12/23 の3つ）も、
+    //   晩の口の控え（owner-questions-pending.json・12/12 の15問）も台帳に入っていなかった。答え待ちの作業（work_log の waiting_owner）は3日で47行（KB e7d32d21）
+    id: "owner_questions_stock",
+    label: "竹内さんへの確認事項が台帳に貯まり、まとめて見せている（聞いた問いが流れて埋もれていない）",
+    must: "答え待ちの作業があれば、台帳（owner_questions）にも3日以内に足した・見せた問いがある／晩の口の控えが2日を超えて台帳の外に残らない／未回答の問いを7日以内に見せている（見せた時に updated_at を今にする）",
+    owner: "統括役",
+    next: "答え待ちの問いを owner_questions に推奨つきで足す（dedupe_key で重ねない）・控えは owner-question-intake --db --write で入れる・古い問いは今の決まりと突き合わせて要らない物を owner-questions --obsolete・残りは owner-questions-page --mark-shown で1つの表にして昼に竹内さんへまとめて出す（番号と推奨で答えられる形・夜は窓を使わない・答え待ちの間も他を進める）",
+    judge: (f) => {
+      const q = f.ownerQuestions;
+      if (!q) return { state: "unknown", why: "確認事項の台帳を読めなかった" };
+      const md = (iso: string) => new Date(Date.parse(iso) + 9 * H).toISOString().slice(5, 10);
+      const ms = (iso: string | null) => (iso ? Date.parse(iso) : NaN);
+      const bad: string[] = [];
+      // 足した・見せたの一番新しい時刻（答え待ちの問いが、もう台帳にあって見せ直しているなら赤にしない）
+      const lastTouch = Math.max(ms(q.lastCreatedAt) || 0, ...q.open.map((o) => ms(o.touchedAt) || 0));
+      if (q.waitingOwner3d > 0 && f.nowMs - lastTouch > 3 * 24 * H) bad.push(`答え待ちの作業が3日で ${q.waitingOwner3d}行あるのに、台帳に足した・見せた問いが3日無い（最後に足したのは ${q.lastCreatedAt ? md(q.lastCreatedAt) : "無し"}）`);
+      if (q.pending && q.pending.rows > 0 && (!q.pending.at || f.nowMs - ms(q.pending.at) > 2 * 24 * H)) bad.push(`晩の口の控えに ${q.pending.rows}問が台帳の外に残っている（${q.pending.at ? `${md(q.pending.at)} から` : "日付なし"}）`);
+      const stale = q.open.filter((o) => f.nowMs - ms(o.touchedAt) > 7 * 24 * H).map((o) => o.touchedAt).sort();
+      if (stale.length) bad.push(`7日を超えて見せていない未回答 ${stale.length}問（一番古いのは ${md(stale[0])}）`);
+      if (bad.length) return { state: "bad", why: bad.join("／") };
+      return { state: "ok", why: `未回答 ${q.open.length}問はどれも7日以内に見せた・控えの残り無し${q.waitingOwner3d ? `・答え待ちの作業 ${q.waitingOwner3d}行は台帳の問いと一緒に動いている` : ""}` };
+    },
+  },
+  {
+    // 12/23 昼 竹内さん「俺から指摘あったことが結果となったら、結構その理由わかると思うから、そこから頻発してるミスの根本的な原因を探して、
+    //   でそれをまたもし自信ないんだったら俺に聞いてもらったら…それを繰り返したら絶対にめっちゃ質高くなる」で本番DBを読むと、指摘の帳面（owner_pointers）
+    //   396行のうち301行が受けたまま（同じ型を全分野で探す点検が一度も回っていない）、12/12 から新しい行が無かった。帳面に入る口が
+    //   work-items --origin=owner_request だけで、竹内さんの決定を設計知見に入れても帳面に入らなかった（KB 6b99087e）
+    id: "owner_pointers_flow",
+    label: "竹内さんの指摘が帳面に入り、同じ型の点検に回っている",
+    must: "7日で竹内さんの決定を設計知見に入れたなら、指摘の帳面（owner_pointers）にも7日以内の行がある／受けたまま（received）で3日を超える指摘が無い",
+    owner: "統括役（入口の直しは W1）",
+    next: "竹内さんの決定を設計知見に入れた時に帳面にも1行入れ、owner-feedback-check --from で同じ型の穴を全分野で探す（kb-insert の口）。受けたままの行は型ごとに owner-feedback-check を回して状態を進める（重い所は夜）。根が決まらない・自信が無い物は owner_questions に推奨つきで貯めて竹内さんにまとめて聞く",
+    judge: (f) => {
+      const p = f.ownerPointers;
+      if (!p) return { state: "unknown", why: "指摘の帳面か設計知見を読めなかった" };
+      const bad: string[] = [];
+      if (p.kbDecisions7d > 0 && p.created7d === 0) bad.push(`7日で竹内さんの決定を設計知見に ${p.kbDecisions7d}行入れたのに、指摘の帳面に入った行は0（同じ型の点検に回っていない）`);
+      if (p.receivedOld > 0) bad.push(`受けたまま3日を超える指摘 ${p.receivedOld}（一番古いのは ${p.oldestReceivedAt ? new Date(Date.parse(p.oldestReceivedAt) + 9 * H).toISOString().slice(0, 10) : "日付なし"}）`);
+      if (bad.length) return { state: "bad", why: bad.join("／") };
+      return { state: "ok", why: `7日で帳面に ${p.created7d}行・受けたまま3日を超える指摘は無い` };
     },
   },
 ];
