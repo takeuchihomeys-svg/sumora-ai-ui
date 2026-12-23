@@ -34,6 +34,7 @@ import { secondaryNeedOf } from "@/app/lib/condition-reading";
 import { readClosingGaps } from "@/app/lib/closing-target";
 import { jstParts } from "@/app/lib/jst-date";
 import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
+import { loadSwitchStageCtx, enterSwitchStage } from "@/app/lib/switch-stage"; // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）
 import { guardCommuteMode } from "@/app/lib/commute-mode-guard"; // 2026-12-11 作業員C（自転車・徒歩の分を通勤の欄に入れない）
 
 export const maxDuration = 300;
@@ -331,11 +332,18 @@ export async function POST(req: NextRequest) {
   // ── 同期プリチェック ──
   // スキップ理由をレスポンスの skipped フィールドで返し、UI側が「準備中...」を即座に解除できるようにする
   // （旧実装は全スキップがサイレント200で、UIが60秒待ちぼうけになるバグの原因だった）
-  const { data: conv, error: convErr } = await db
-    .from("conversations")
-    .select("status, property_customer_id, ai_draft, last_sender, customer_name, draft_fail_count")
-    .eq("id", convId)
-    .single();
+  // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）:
+  //   この後の読み（AUTO_CUSTOMER_FROM_ANSWER・APPLICATION_LINE_DOCS_ONLY ほか）は入れ物の外だった＝冷えた実体・5分空いた実体は env だけ＝表の all が off に倒れていた
+  //   （本番ログ 12/23: AUTO_CUSTOMER_FROM_ANSWER が 2/約40 で off）。会話の最初の読みと並べて段の表を読み、入れ物に入ってから段を読む（待ちは増えない・会話 id を渡す＝pct・yuma も効く）
+  const [stageCtx, { data: conv, error: convErr }] = await Promise.all([
+    loadSwitchStageCtx(convId),
+    db
+      .from("conversations")
+      .select("status, property_customer_id, ai_draft, last_sender, customer_name, draft_fail_count")
+      .eq("id", convId)
+      .single(),
+  ]);
+  enterSwitchStage(stageCtx);
 
   if (convErr || !conv) {
     console.error("[bg-async] conv fetch error:", convErr?.message ?? "not found", "convId:", convId);
