@@ -269,4 +269,12 @@ t("上書きの欄の門: accept が空・kb が id 頭8字でない・kb が無
   for (const [wid, note] of Object.entries(types.read)) { const o = ownerAcceptOf(note as never); if (!o || !ownerKbsOf(o).includes("44fd05d5")) continue; t(`上書き #${wid}: 決め 44fd05d5 は確認と見積の両方`, o.accept.includes("2段:check") && o.accept.includes("2段:estimate")); }
 }
 
+// 2026-12-24 W2（統括役 12/24・W1 の型 F の読み）: #24873 は AI に下書きも判断も無い番（測りの誤り）＝read の drop（理由つき）で表にも spec にも入れない
+{
+  const types = JSON.parse(readFileSync("scripts/brain-exam/realmiss-types-1202-1219.json", "utf8")) as { read: Record<string, { decision?: string; why?: string }> };
+  const spec = JSON.parse(readFileSync("scripts/brain-exam/spec.json", "utf8")) as Array<{ watch?: number }>;
+  const table = JSON.parse(readFileSync("scripts/brain-exam/realmiss-table.json", "utf8")) as { windows: Record<string, { rows: Array<{ watch: number }> }> };
+  const d = types.read["24873"];
+  t("#24873: read の drop・理由に下書きも判断も無い事・表にも spec にも無い", d?.decision === "drop" && /下書き/.test(d.why ?? "") && /判断も無い/.test(d.why ?? "") && !spec.some((x) => x.watch === 24873) && !table.windows["1202-1219"].rows.some((x) => x.watch === 24873));
+}
 console.log(`realmiss-table ok ${n}`);
