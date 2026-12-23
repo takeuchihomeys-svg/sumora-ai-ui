@@ -13,6 +13,10 @@
 //     → 入れ物の中で読まれうる。どの読む所もそうでなければ「入れ物の外でしか読まれない」。
 //     入れ物が switchStageCtxForCustomer（API_SWITCH_STAGE_ENTRY=on の時だけ入る）だけの物は「API_SWITCH_STAGE_ENTRY の時だけ」と分けて出す。
 //     stageOnNow("X", 会話)・clientStagedOnFor("X", 会話) は会話 id を自分で渡す形＝効くので数えない。読み込み時の定数（STAGED_SWITCHES の loadTimeOnly）は pct・yuma が効かない物として数える。
+//   2026-12-23 作業員W1（統括役の頼み・台帳 #1473 の続き）: 入れ物に入る呼び出しを1つずつ分ける（ファイル単位で決めない）:
+//     id＝会話 id つき（pct・yuma が効く）／no_id＝loadSwitchStageCtx(null)・conversationId: null（入れ物の中だが pct・yuma は効かない・all／off は効く）／
+//     gated＝switchStageCtxForCustomer の口（API_SWITCH_STAGE_ENTRY の時だけ）。同じファイルの読みは、読みより前の一番近い入る呼び出しで決める
+//     （一覧の口が無条件に null で入り、同じファイルに ?id= の口がある形を gated にしない）。名前は 届く入れ物に id が1つでもあれば数えない→no_id があれば ctx_no_id→残りは gated_entry
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { stagedOnNamesInCode } from "./stage-coverage";
@@ -90,7 +94,52 @@ export function convReadsName(code: string, name: string): boolean {
 }
 
 export type CodeFile = { path: string; code: string };
-export type NoCtxName = { name: string; stage: string; how: "outside_only" | "gated_entry" | "load_time"; sites: string[] };
+export type NoCtxName = { name: string; stage: string; how: "outside_only" | "gated_entry" | "ctx_no_id" | "load_time"; sites: string[] };
+/** 2026-12-23 作業員W1（統括役の頼み・台帳 #1473 の続き）: 入れ物に入る呼び出しの種類（id＝会話 id つき／no_id＝会話 id なし／gated＝switchStageCtxForCustomer の口） */
+export type EntryKind = "id" | "no_id" | "gated";
+const ENTRY_G = /\b(?:enterSwitchStage|runWithSwitchStage|prepareSwitchStage)\(/g;
+/** s[from] から、括弧の深さ0で「,」か「)」が来るまで（最初の引数） */
+function firstArg(s: string, from: number): string {
+  let d = 0;
+  for (let i = from; i < s.length && i < from + 600; i++) {
+    const ch = s[i];
+    if (ch === "(" || ch === "[" || ch === "{") d++;
+    else if (ch === ")" || ch === "]" || ch === "}") { if (d === 0) return s.slice(from, i); d--; }
+    else if (ch === "," && d === 0) return s.slice(from, i);
+  }
+  return s.slice(from, from + 600);
+}
+/** 名前 v の、位置 before より前の一番近い定義（const／let／var・分割代入も）の文（次の「;」まで） */
+function defOf(s: string, v: string, before: number): { at: number; text: string } | null {
+  const e = v.replace(/\$/g, "\\$");
+  const re = new RegExp(`\\b(?:const|let|var)\\s+(?:\\[[^\\]=]*\\b${e}\\b[^\\]=]*\\]|\\{[^}=]*\\b${e}\\b[^}=]*\\}|${e}\\b)\\s*(?::[^=;]+)?=(?!=)`, "g");
+  let last: number | null = null;
+  for (const m of s.slice(0, before).matchAll(re)) last = m.index ?? null;
+  if (last == null) return null;
+  const end = s.indexOf(";", last);
+  return { at: last, text: s.slice(last, end < 0 ? last + 4000 : Math.min(end, last + 4000)) }; // 並べる読み（Promise.all）は長い＝文の終わりまで
+}
+/** 入れ物の中身の式の種類（分からなければ null）。名前は前の定義を2段まで辿る */
+function ctxKindOf(s: string, at: number, expr: string, depth: number): EntryKind | null {
+  if (/\bswitchStageCtxForCustomer\(/.test(expr)) return "gated";
+  const cid = expr.match(/\bconversationId\s*:\s*([^,}]+)/);
+  if (cid) return /^(?:null|undefined)\b/.test(cid[1].trim()) ? "no_id" : "id";
+  const l = expr.match(/\bloadSwitchStageCtx\(\s*([^),]*)/);
+  if (l) return /^(?:null|undefined)?$/.test(l[1].trim()) ? "no_id" : "id";
+  if (depth >= 2) return null;
+  for (const w of new Set([...expr.matchAll(/[A-Za-z_$][\w$]*/g)].map((x) => x[0]))) {
+    const d = defOf(s, w, at);
+    if (!d) continue;
+    const k = ctxKindOf(s, d.at, d.text, depth + 1);
+    if (k) return k;
+  }
+  return null;
+}
+/** コメントを除いた本文の、入れ物に入る呼び出しの位置と種類（分からない物は id＝今まで通り効く扱い） */
+export function containerEntries(code: string): Array<{ at: number; kind: EntryKind }> {
+  const s = stripComments(code);
+  return [...s.matchAll(ENTRY_G)].map((m) => ({ at: m.index ?? 0, kind: ctxKindOf(s, m.index ?? 0, firstArg(s, (m.index ?? 0) + m[0].length), 0) ?? "id" }));
+}
 
 /** import で届くファイル（@/ と相対・.ts/.tsx/index.ts）。files に無い物は辿らない */
 export function importsOf(f: CodeFile, has: (p: string) => boolean, root: string): string[] {
@@ -120,7 +169,9 @@ export function noCtxOnlyNames(
   if (!live.length) return [];
   const byPath = new Map(files.map((f) => [f.path, f]));
   const containers = files.filter((f) => !/app\/lib\/switch-stage\.ts$/.test(f.path) && containerCallIndex(f.code) >= 0);
-  const gatedOf = (f: CodeFile) => /\bswitchStageCtxForCustomer\(/.test(stripComments(f.code));
+  // 2026-12-23 作業員W1（統括役の頼み・台帳 #1473 の続き）: 入れ物のファイルごとの種類（import で届く部品は、そのファイルの入る呼び出しのどれかで入る＝id が1つでもあれば id・次に no_id・残りは gated）
+  const entriesOf = new Map(containers.map((c) => [c.path, containerEntries(c.code)] as const));
+  const fileKind = (p: string): EntryKind => { const es = entriesOf.get(p) ?? []; return es.some((e) => e.kind === "id") ? "id" : es.some((e) => e.kind === "no_id") ? "no_id" : "gated"; };
   // 入れ物ごとに import で届くファイル（入れ物のファイル自身は除く＝自身の中は位置で見る）
   const reach = new Map<string, Set<string>>();
   for (const c of containers) {
@@ -136,14 +187,19 @@ export function noCtxOnlyNames(
     if (loadTimeOnly.has(name)) { out.push({ name, stage: t.stage, how: "load_time", sites: [] }); continue; }
     const sites = files.filter((f) => stagedOnNamesInCode(f.code).includes(name) || convReadsName(f.code, name));
     if (!sites.length || sites.some((f) => convReadsName(f.code, name))) continue; // 読む所がコードに無い（消した部品）・会話 id を渡す形は数えない
-    const via = new Set<string>(); // 入れ物の中で読まれうる時の、その入れ物のファイル
+    const kinds: EntryKind[] = []; // 入れ物の中で読まれうる時の、その入れ物の種類
     for (const s of sites) {
-      for (const c of containers) if (reach.get(c.path)!.has(s.path)) via.add(c.path);
-      const ci = containerCallIndex(s.code);
-      if (ci >= 0 && ci < readIndexOf(s.code, name)) via.add(s.path);
+      for (const c of containers) if (reach.get(c.path)!.has(s.path)) kinds.push(fileKind(c.path));
+      // 同じファイルの中: 読みより前の一番近い入る呼び出し（関数の中の位置で見る・ファイル単位で決めない）
+      const ri = readIndexOf(s.code, name);
+      const own = (entriesOf.get(s.path) ?? containerEntries(s.code)).filter((e) => e.at < ri).pop();
+      if (own) kinds.push(own.kind);
     }
-    if (!via.size) out.push({ name, stage: t.stage, how: "outside_only", sites: sites.map((f) => f.path) });
-    else if ([...via].every((p) => { const f = byPath.get(p); return !!f && gatedOf(f); })) out.push({ name, stage: t.stage, how: "gated_entry", sites: sites.map((f) => f.path) });
+    const sitePaths = sites.map((f) => f.path);
+    if (!kinds.length) out.push({ name, stage: t.stage, how: "outside_only", sites: sitePaths });
+    else if (kinds.includes("id")) continue;
+    else if (kinds.includes("no_id")) out.push({ name, stage: t.stage, how: "ctx_no_id", sites: sitePaths });
+    else out.push({ name, stage: t.stage, how: "gated_entry", sites: sitePaths });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -225,6 +281,8 @@ export function noCtxVerdicts(items: ReadonlyArray<{ name: string; stage: string
     if (n != null && n > 0) return { ...x, seen: n, verdict: "bad" as const, why: `${logs}に入れ物の外の印 ${n}` };
     if (x.how === "outside_only") return { ...x, seen: n, verdict: "bad" as const, why: `入れ物の外だけ${n === 0 ? `（${logs}に印0＝呼ばれていない見込み）` : ""}` };
     if (x.how === "load_time") return { ...x, seen: n, verdict: "bad" as const, why: "読み込み時の定数" };
+    // 2026-12-23 作業員W1（統括役の頼み・台帳 #1473 の続き）: 入れ物の中だが会話 id が無い口だけ（loadSwitchStageCtx(null) 等）＝入れ物の外の印は出ない（印0でも効いていない）
+    if (x.how === "ctx_no_id") return { ...x, seen: n, verdict: "bad" as const, why: "入れ物の中だが会話 id が無い口だけ（pct・yuma は効かない・all／off は効く）" };
     if (n === 0) return { ...x, seen: n, verdict: "ok" as const, why: `API_SWITCH_STAGE_ENTRY の口の中で読まれている見込み（${logs}に印0）` };
     return { ...x, seen: null, verdict: "check" as const, why: "要確認（API_SWITCH_STAGE_ENTRY の口だけ・本番ログの印を数えていない）" };
   });

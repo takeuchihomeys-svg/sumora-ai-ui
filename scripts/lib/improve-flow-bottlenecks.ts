@@ -77,7 +77,7 @@ export type FlowFacts = {
   /** 関所の試験の結果（gate-result/main の枝・GitHub Actions の gate-tests が main への push ごとに置く）。読めなければ null・まだ枝が無ければ state=missing */
   gateTests?: { state: "ok" | "ng" | "missing"; sha: string | null; mainSha: string | null; mainAt: string | null; lines: string[] } | null;
   /** 書いた設定が本番で効いているか（scripts/lib/settings-reach.ts・#1481 W2 12/23）: 関数の場所（preferredRegion・vercel.json の functions.regions と本番の X-Vercel-Id の2つ目）と、
-   *  段の表で pct・yuma なのに入れ物の外でしか読まれない名前（how: outside_only／gated_entry＝API_SWITCH_STAGE_ENTRY の口だけ／load_time＝読み込み時の定数）。読めなければ null */
+   *  段の表で pct・yuma なのに入れ物の外でしか読まれない名前（how: outside_only／gated_entry＝API_SWITCH_STAGE_ENTRY の口だけ／ctx_no_id＝入れ物の中だが会話 id が無い口だけ・12/23 W1／load_time＝読み込み時の定数）。読めなければ null */
   settingsReach?: { regionMiss: Array<{ route: string; want: string[]; got: string | null; via: string }>; regionOk: number; regionUnknown: string[]; noCtx: Array<{ name: string; stage: string; how: string }> | null; noCtxSeen?: NoCtxSeen | null } | null;
 };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
