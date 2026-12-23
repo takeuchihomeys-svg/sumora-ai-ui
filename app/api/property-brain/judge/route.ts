@@ -33,7 +33,7 @@ import { matchFromSummary } from "@/app/lib/pickup-equipment";
 import { loadCustomerProfit } from "@/app/lib/estimate-profit-server";
 import { rentMgmtExtraColumns } from "@/app/lib/rent-mgmt-flag";
 import { costBrandOf } from "@/app/lib/initial-cost-total";
-import { stagedOn } from "@/app/lib/switch-stage";
+import { enterSwitchStage, loadSwitchStageCtx, stagedOn } from "@/app/lib/switch-stage";
 import { loadJudgeParallel, judgeCacheKey, judgeCacheGet, judgeCachePut, type JudgeLoaders, type JudgeLoaded } from "@/app/lib/judge-parallel-load";
 
 export const maxDuration = 30;
@@ -122,6 +122,12 @@ export async function POST(req: NextRequest) {
   if (items.length > 60) items.length = 60;
 
   try {
+    // 2026-12-23 作業員W2（台帳 #1481・統括役「入れ物の外で読んでいる」・station-map bdeab349c と同じ型）: 入れ物の外の stagedOn は、その実体が5分以内に
+    //   段の表を読めていた時だけ表の段が効く（冷えた実体・間の空いた実体は env だけ＝off）。表で all にした JUDGE_PARALLEL_LOAD と判定の中で読む名前
+    //   （PROPERTY_CONDITION_TIERS・PREF_MAP_JUDGE ほか）が、どの実体でも暖かい実体と同じ答えになるよう、段の表をここで読み始め、下の材料の読み（4本）と並べて待ち、
+    //   入れ物に入ってから段を読む（待ちは増やさない）。会話 id は渡さない（null）＝入れ物の外の表の読み（SWITCH_NO_CTX_TABLE・all）と同じ答え（pct・yuma は今と同じく効かない）。
+    //   loadSwitchStageCtx は失敗・時間切れを空の表（＝env だけ・今と同じ）で返す（reject しない）。select の rentMgmtExtraColumns() は入れ物の前（表に行が無い名前・今と同じ）
+    const switchCtxP = loadSwitchStageCtx(null);
     // ── 誰の判定か ──
     let customerId: string | null = body.property_customer_id ?? null;
     if (!customerId && body.conversation_id) {
@@ -134,7 +140,7 @@ export async function POST(req: NextRequest) {
 
     // ── 材料を並列で引く ──
     const since = new Date(Date.now() - 180 * 24 * 3600 * 1000).toISOString();
-    const [custRes, sentRes, patRes, convsRes] = await Promise.all([
+    const [custRes, sentRes, patRes, convsRes, switchCtx] = await Promise.all([
       supabase.from("property_customers")
         // structure_types: 条件の構造の欄（売上サポ recordPickupBatch と同じ読み・2026-09-25 反証レビュー）
         .select("rent_max, max_rent, rent_min, floor_plan, layout, walk_minutes, building_age, initial_cost_limit, preferences, ng_points, other_requests, additional_conditions, pet, structure_types, move_in_time, created_at, requirement_strength, floor_min" + rentMgmtExtraColumns())
@@ -143,7 +149,9 @@ export async function POST(req: NextRequest) {
       supabase.from("sent_properties").select("property_name, rent, delivery, source, room_no").eq("property_customer_id", customerId).gte("sent_at", since).limit(500),
       supabase.from("property_selection_patterns").select("selling_points, selection_label").eq("property_customer_id", customerId).order("created_at", { ascending: false }).limit(60),
       supabase.from("conversations").select("id, account").eq("property_customer_id", customerId).limit(10),
+      switchCtxP,
     ]);
+    enterSwitchStage(switchCtx);
     const customer = custRes.data as CustomerLike | null;
     if (!customer) {
       return NextResponse.json({ ok: false, error: "customer not found" }, { status: 404, headers: CORS });
