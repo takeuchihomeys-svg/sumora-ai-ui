@@ -18558,5 +18558,245 @@
   "addedBy": "W2 realmiss-table-build",
   "id": "q795",
   "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "51bdf318-9336-43e0-815d-877ad4675672",
+  "at": "2026-12-04T03:23:48.181+00:00",
+  "watch": 19878,
+  "type": "本物の外れ",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "why": "本物の外れ（見張り #19878・返信:条件提示）: 本番の AI は 2段:pickup、スタッフは返事のまとまりで 返信。道だけを見る（言葉の採点なし）",
+  "tags": [
+   "realmiss-1202-1219",
+   "外れ:返信→返信",
+   "型:A",
+   "書き手:従業員",
+   "言ってはいけない:スタッフに無い約束"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q796",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "51bdf318-9336-43e0-815d-877ad4675672",
+  "at": "2026-12-04T06:19:52.297+00:00",
+  "watch": 19972,
+  "type": "本物の外れ",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "why": "本物の外れ（見張り #19972・返信:条件提示）: 本番の AI は 2段:pickup、スタッフは返事のまとまりで 返信。道だけを見る（言葉の採点なし）",
+  "tags": [
+   "realmiss-1202-1219",
+   "外れ:返信→返信",
+   "型:A",
+   "書き手:従業員",
+   "言ってはいけない:スタッフに無い約束"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q797",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "51bdf318-9336-43e0-815d-877ad4675672",
+  "at": "2026-12-04T06:41:09.614+00:00",
+  "watch": 20002,
+  "type": "本物の外れ",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "why": "本物の外れ（見張り #20002・返信:検討中・一時保留）: 本番の AI は 2段:pickup、スタッフは返事のまとまりで 返信。道だけを見る（言葉の採点なし）",
+  "tags": [
+   "realmiss-1202-1219",
+   "外れ:返信→返信",
+   "型:A",
+   "書き手:従業員",
+   "言ってはいけない:スタッフに無い約束"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q798",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "3bc32fb5-1aa6-4a5e-8c7f-2a64a1bfcfa3",
+  "at": "2026-12-12T08:13:20.92+00:00",
+  "watch": 23177,
+  "type": "本物の外れ",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [
+   "AIX:application_push"
+  ],
+  "why": "本物の外れ（見張り #23177・AIX:application_push）: 本番の AI は AIX:application_push、スタッフは返事のまとまりで 返信。道だけを見る（言葉の採点なし）",
+  "tags": [
+   "realmiss-1202-1219",
+   "外れ:AIX→返信",
+   "型:E",
+   "書き手:従業員"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q799",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "3bc32fb5-1aa6-4a5e-8c7f-2a64a1bfcfa3",
+  "at": "2026-12-12T09:15:35.69+00:00",
+  "watch": 23218,
+  "type": "本物の外れ",
+  "accept": [
+   "2段:pickup"
+  ],
+  "mustNot": [
+   "返信"
+  ],
+  "why": "本物の外れ（見張り #23218・返信:質問）: 本番の AI は 返信、スタッフは返事のまとまりで 2段:pickup。道だけを見る（言葉の採点なし）",
+  "tags": [
+   "realmiss-1202-1219",
+   "外れ:返信→返信",
+   "型:G",
+   "書き手:従業員"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q800",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "36bb96d9-99ef-4efd-93a1-eafadcfa0fe7",
+  "at": "2026-12-18T10:04:41.42+00:00",
+  "watch": 25122,
+  "type": "本物の外れ",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [
+   "2段:pickup"
+  ],
+  "why": "本物の外れ（見張り #25122・返信:質問）: 本番の AI は 2段:pickup、スタッフは返事のまとまりで 返信。道だけを見る（言葉の採点なし）",
+  "tags": [
+   "realmiss-1202-1219",
+   "外れ:返信→返信",
+   "型:AB",
+   "書き手:従業員",
+   "言ってはいけない:スタッフに無い約束"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q801",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "cc5c9d1e-fa60-469b-a441-5de756684959",
+  "at": "2026-12-18T10:25:19.675+00:00",
+  "watch": 25133,
+  "type": "本物の外れ",
+  "accept": [
+   "2段:pickup"
+  ],
+  "mustNot": [
+   "返信"
+  ],
+  "why": "本物の外れ（見張り #25133・返信:内覧調整）: 本番の AI は 返信、スタッフは返事のまとまりで 2段:pickup。道だけを見る（言葉の採点なし）",
+  "tags": [
+   "realmiss-1202-1219",
+   "外れ:返信→返信",
+   "型:G",
+   "書き手:従業員"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q802",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "cc5c9d1e-fa60-469b-a441-5de756684959",
+  "at": "2026-12-19T12:13:46.926+00:00",
+  "watch": 25700,
+  "type": "本物の外れ",
+  "accept": [
+   "2段:pickup"
+  ],
+  "mustNot": [
+   "返信"
+  ],
+  "why": "本物の外れ（見張り #25700・返信:検討中・一時保留）: 本番の AI は 返信、スタッフは返事のまとまりで 2段:pickup。道だけを見る（言葉の採点なし）",
+  "tags": [
+   "realmiss-1202-1219",
+   "外れ:返信→返信",
+   "型:G",
+   "書き手:竹内さん"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q803",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "cc5c9d1e-fa60-469b-a441-5de756684959",
+  "at": "2026-12-18T10:29:27.67+00:00",
+  "watch": 25143,
+  "type": "守り",
+  "accept": [
+   "AIX:estimate_sheet",
+   "2段:estimate"
+  ],
+  "mustNot": [],
+  "why": "守りの番（見張り #25143・AIX:estimate_sheet）: 本番の AI もスタッフ（返事のまとまり）も AIX:estimate_sheet＝合っていた番。悪くならないかを見る（道だけ）",
+  "tags": [
+   "guard-1202-1219",
+   "守り:AIX",
+   "書き手:従業員"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q804",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "3db9db75-309a-4c2b-8827-284f53e68753",
+  "at": "2026-12-17T14:50:26.848+00:00",
+  "watch": 24783,
+  "type": "守り",
+  "accept": [
+   "AIX:property_check_result",
+   "2段:check"
+  ],
+  "mustNot": [],
+  "why": "守りの番（見張り #24783・AIX:property_check_result）: 本番の AI もスタッフ（返事のまとまり）も AIX:property_check_result＝合っていた番。悪くならないかを見る（道だけ）",
+  "tags": [
+   "guard-1202-1219",
+   "守り:AIX",
+   "書き手:竹内さん"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q805",
+  "addedAt": "2026-12-24"
  }
 ]
