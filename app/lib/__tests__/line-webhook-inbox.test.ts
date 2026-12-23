@@ -7,7 +7,8 @@ const t = (name: string, ok: boolean, extra?: unknown) => { if (ok) { passed++; 
 t("既定 on（鍵がある時）", lineInboxOn({ BLOB_READ_WRITE_TOKEN: "x" }) === true);
 t("off で止まる", lineInboxOn({ BLOB_READ_WRITE_TOKEN: "x", LINE_WEBHOOK_INBOX: "off" }) === false);
 t("Blob の鍵が無ければ何もしない", lineInboxOn({}) === false);
-t("private の置き場の鍵が先（無ければ今の鍵）", inboxBlobToken({ LINE_INBOX_BLOB_TOKEN: "priv", BLOB_READ_WRITE_TOKEN: "pub" }) === "priv" && inboxBlobToken({ BLOB_READ_WRITE_TOKEN: "pub" }) === "pub" && lineInboxOn({ LINE_INBOX_BLOB_TOKEN: "priv" }) === true);
+t("Vercel でつないだ private の置き場の名前（LINE_INBOX_READ_WRITE_TOKEN）も使う・手で入れた鍵が先・今の鍵より先", inboxBlobToken({ LINE_INBOX_READ_WRITE_TOKEN: "conn", BLOB_READ_WRITE_TOKEN: "pub" }) === "conn" && inboxBlobToken({ LINE_INBOX_BLOB_TOKEN: "priv", LINE_INBOX_READ_WRITE_TOKEN: "conn" }) === "priv" && lineInboxOn({ LINE_INBOX_READ_WRITE_TOKEN: "conn" }) === true);
+t("private の置き場の鍵が先（無ければ今の鍵）",inboxBlobToken({ LINE_INBOX_BLOB_TOKEN: "priv", BLOB_READ_WRITE_TOKEN: "pub" }) === "priv" && inboxBlobToken({ BLOB_READ_WRITE_TOKEN: "pub" }) === "pub" && lineInboxOn({ LINE_INBOX_BLOB_TOKEN: "priv" }) === true);
 {
   const p = inboxPathOf("2026-11-21T03:04:05.678Z", "ab/c!d12345678901");
   t("置き場の名前（時刻の順・記号を落とす）", p.startsWith(INBOX_PREFIX) && p === `${INBOX_PREFIX}2026-11-21T03-04-05-678Z-abcd12345678.json`, p);
