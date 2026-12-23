@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-23 統括役: 竹内さんの決め 12/23 16時 統括を強化して統括・ブレイン・土台の連携を全部確かめる・API は統括が場面で管理（7c013cf3）
+  { q: "竹内さんの決めがブレインに届いていなかったのはなぜか P0 の行だけ引いていた", gold: ["7c013cf3"] },
+  { q: "統括の重点がブレインに渡っていない・統括まわりのスイッチが本番で off のままの時", gold: ["7c013cf3"], ho: true },
+  { q: "材料や決め打ちを足す直しの前に読む量と月の API 費用の増えを数えるか", gold: ["7c013cf3"] },
   // 2026-12-23 統括役: 竹内さんの決め 12/23 昼 改善を回す流れの詰まりを毎朝見つけて先に埋める（9e0ef8e5）
   { q: "見張りや試験の記録が止まっていても気づかないのを防ぐ仕組み", gold: ["9e0ef8e5"] },
   { q: "改善のボトルネックが見つかったら質の直しより先に埋めるか", gold: ["9e0ef8e5"], ho: true },
