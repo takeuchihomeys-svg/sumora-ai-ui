@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   routePathOfFile, preferredRegionsInCode, regionDeclsFromVercelJson, functionRegionOfVercelId, regionMisses,
   noCtxOnlyNames, importsOf, readAppFiles, loadTimeOnlyNames, stripComments, type CodeFile,
+  parseNoCtxSeen, noCtxVerdicts, noCtxOfTable,
 } from "../settings-reach";
 
 let n = 0;
@@ -64,5 +65,34 @@ assert.deepEqual([...loadTimeOnlyNames('{ name: "A_X", defaultStage: { kind: "of
   const rimp = (p: string) => { const f = byPath.get(p); return f ? importsOf(f, (x) => set.has(x), root) : []; };
   const got = noCtxOnlyNames([{ switch_name: "JUDGE_PARALLEL_LOAD", stage: "pct:10" }, { switch_name: "CUSTOMER_ID_CONV_NARROW", stage: "pct:10" }, { switch_name: "LIST_PAGE_PARALLEL", stage: "pct:10" }], real, rimp);
   assert.deepEqual(got.map((x) => `${x.name}:${x.how}`), ["CUSTOMER_ID_CONV_NARROW:gated_entry", "JUDGE_PARALLEL_LOAD:outside_only", "LIST_PAGE_PARALLEL:outside_only"], JSON.stringify(got)); n++;
+}
+// ── 本番ログの印で分け直す（統括役の頼み②） ──
+{
+  const now = Date.parse("2026-12-23T11:00:00Z");
+  const ok = JSON.stringify({ at: "2026-12-23T18:55:00+09:00", hours: 12, by: "W2", counts: { CUSTOMER_ID_CONV_NARROW: 0, JUDGE_PARALLEL_LOAD: 5, bad_name: 1, NEG: -1 } });
+  const p = parseNoCtxSeen(ok, now);
+  assert.deepEqual(p, { at: "2026-12-23T18:55:00+09:00", hours: 12, by: "W2", counts: { CUSTOMER_ID_CONV_NARROW: 0, JUDGE_PARALLEL_LOAD: 5 } }, "名前の形でない鍵・負の数は捨てる"); n++;
+  assert.equal(parseNoCtxSeen(ok, now + 49 * 3_600_000), null, "48時間より古いと使わない（要確認に戻る）"); n++;
+  assert.equal(parseNoCtxSeen(ok, Date.parse("2026-12-23T08:00:00Z")), null, "未来の時刻は使わない"); n++;
+  assert.equal(parseNoCtxSeen("{", now), null); assert.equal(parseNoCtxSeen(null, now), null); assert.equal(parseNoCtxSeen(JSON.stringify({ at: "x", hours: 1, counts: {} }), now), null); n++;
+  const items = [
+    { name: "CUSTOMER_ID_CONV_NARROW", stage: "pct:10", how: "gated_entry" },
+    { name: "NG_POINTS_GROUNDED", stage: "pct:10", how: "gated_entry" },
+    { name: "JUDGE_PARALLEL_LOAD", stage: "pct:10", how: "outside_only" },
+    { name: "X_LOAD", stage: "yuma", how: "load_time" },
+  ];
+  const v = noCtxVerdicts(items, p);
+  assert.deepEqual(v.map((x) => `${x.name}:${x.verdict}:${x.seen}`), ["CUSTOMER_ID_CONV_NARROW:ok:0", "NG_POINTS_GROUNDED:check:null", "JUDGE_PARALLEL_LOAD:bad:5", "X_LOAD:bad:null"]); n++;
+  assert.ok(v[0].why.includes("12時間に印0") && v[1].why.startsWith("要確認") && v[2].why.includes("入れ物の外の印 5"), JSON.stringify(v)); n++;
+  const none = noCtxVerdicts(items, null);
+  assert.deepEqual(none.map((x) => x.verdict), ["check", "check", "bad", "bad"], "印を数えていない時: 口だけは要確認・外だけ／定数は赤"); n++;
+  const gatedSeen = noCtxVerdicts([items[0]], { at: "", hours: 6, counts: { CUSTOMER_ID_CONV_NARROW: 2 } });
+  assert.equal(gatedSeen[0].verdict, "bad", "口だけでも印があれば赤"); n++;
+  const outZero = noCtxVerdicts([items[2]], { at: "", hours: 6, counts: { JUDGE_PARALLEL_LOAD: 0 } });
+  assert.ok(outZero[0].verdict === "bad" && outZero[0].why.includes("呼ばれていない見込み"), "入れ物の外だけは印0でも赤"); n++;
+  // 本当の倉庫: 段上げと毎朝の点検が同じ読み（noCtxOfTable）
+  const root = join(__dirname, "..", "..", "..");
+  const got = noCtxOfTable([{ switch_name: "JUDGE_PARALLEL_LOAD", stage: "pct:10" }, { switch_name: "CUSTOMER_ID_CONV_NARROW", stage: "pct:10" }, { switch_name: "LIST_PAGE_PARALLEL", stage: "all" }], root);
+  assert.deepEqual(got.map((x) => `${x.name}:${x.how}`), ["CUSTOMER_ID_CONV_NARROW:gated_entry", "JUDGE_PARALLEL_LOAD:outside_only"], "all の段は見ない"); n++;
 }
 console.log(`settings-reach: ${n} 通り OK`);

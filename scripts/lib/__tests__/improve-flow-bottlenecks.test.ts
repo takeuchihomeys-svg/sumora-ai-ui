@@ -301,4 +301,20 @@ t("書いた設定: preferredRegion が効かず iad1・段の表の pct が入�
   assert.equal(st({ ...green, settingsReach: { regionMiss: [], regionOk: 0, regionUnknown: ["/api/a"], noCtx: null } }, "settings_reach").state, "unknown", "場所も段も読めない");
   assert.equal(st({ ...green, settingsReach: { regionMiss: [], regionOk: 3, regionUnknown: ["/api/a"], noCtx: [] } }, "settings_reach").state, "ok");
 });
+// 2026-12-23 統括役の頼み②: 口だけ（gated_entry）は本番ログの印で分ける（env の値は見ない）
+t("書いた設定: 口だけの名は本番ログの印0で緑・印ありで赤・数えていなければ要確認（？）・入れ物の外だけは印0でも赤", () => {
+  const gated = [{ name: "CUSTOMER_ID_CONV_NARROW", stage: "pct:10", how: "gated_entry" }, { name: "NG_POINTS_GROUNDED", stage: "pct:10", how: "gated_entry" }];
+  const seen = (counts: Record<string, number>) => ({ at: "2026-12-23T19:55:00+09:00", hours: 12, counts });
+  const base = { regionMiss: [], regionOk: 25, regionUnknown: [] };
+  const u = st({ ...green, settingsReach: { ...base, noCtx: gated } }, "settings_reach");
+  assert.equal(u.state, "unknown"); assert.ok(u.why.includes("要確認 2") && u.why.includes("段は上げない"), u.why);
+  const g = st({ ...green, settingsReach: { ...base, noCtx: gated, noCtxSeen: seen({ CUSTOMER_ID_CONV_NARROW: 0, NG_POINTS_GROUNDED: 0 }) } }, "settings_reach");
+  assert.equal(g.state, "ok"); assert.ok(g.why.includes("口の中で読まれている見込み 2") && g.why.includes("12時間に印0"), g.why);
+  const b = st({ ...green, settingsReach: { ...base, noCtx: gated, noCtxSeen: seen({ CUSTOMER_ID_CONV_NARROW: 3, NG_POINTS_GROUNDED: 0 }) } }, "settings_reach");
+  assert.equal(b.state, "bad"); assert.ok(b.why.includes("CUSTOMER_ID_CONV_NARROW=pct:10（本番ログ 12時間に入れ物の外の印 3）") && b.why.includes("口の中で読まれている見込み 1"), b.why);
+  const half = st({ ...green, settingsReach: { ...base, noCtx: gated, noCtxSeen: seen({ CUSTOMER_ID_CONV_NARROW: 0 }) } }, "settings_reach");
+  assert.equal(half.state, "unknown", "数えた名だけ緑・数えていない名は要確認"); assert.ok(half.why.includes("要確認 1（NG_POINTS_GROUNDED=pct:10"), half.why);
+  const o = st({ ...green, settingsReach: { ...base, noCtx: [{ name: "JUDGE_PARALLEL_LOAD", stage: "pct:10", how: "outside_only" }], noCtxSeen: seen({ JUDGE_PARALLEL_LOAD: 0 }) } }, "settings_reach");
+  assert.equal(o.state, "bad"); assert.ok(o.why.includes("呼ばれていない見込み"), o.why);
+});
 console.log(`improve-flow-bottlenecks ok ${ok}`);

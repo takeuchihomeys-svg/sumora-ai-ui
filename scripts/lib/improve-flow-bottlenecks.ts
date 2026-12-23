@@ -17,6 +17,7 @@
 //       しかも配る口（GET /api/station-map）が否定の控え・町・誤字の 113行を「学んだ駅」として配り、拡張が「入居時期」「急ぎ」を駅として押しに行っていた
 
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
+import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 
 export type FlowState = "ok" | "bad" | "unknown";
 export type FlowRunner = { name: string; exists: boolean; beatAgeMin: number | null };
@@ -75,7 +76,7 @@ export type FlowFacts = {
   gateTests?: { state: "ok" | "ng" | "missing"; sha: string | null; mainSha: string | null; mainAt: string | null; lines: string[] } | null;
   /** 書いた設定が本番で効いているか（scripts/lib/settings-reach.ts・#1481 W2 12/23）: 関数の場所（preferredRegion・vercel.json の functions.regions と本番の X-Vercel-Id の2つ目）と、
    *  段の表で pct・yuma なのに入れ物の外でしか読まれない名前（how: outside_only／gated_entry＝API_SWITCH_STAGE_ENTRY の口だけ／load_time＝読み込み時の定数）。読めなければ null */
-  settingsReach?: { regionMiss: Array<{ route: string; want: string[]; got: string | null; via: string }>; regionOk: number; regionUnknown: string[]; noCtx: Array<{ name: string; stage: string; how: string }> | null } | null;
+  settingsReach?: { regionMiss: Array<{ route: string; want: string[]; got: string | null; via: string }>; regionOk: number; regionUnknown: string[]; noCtx: Array<{ name: string; stage: string; how: string }> | null; noCtxSeen?: NoCtxSeen | null } | null;
 };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
@@ -515,7 +516,9 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     // 2026-12-23 作業員W2（台帳 #1481・竹内さん「他に何か改善できるとこあるんやったら、ちゃんと土台整えて改善する」「質が悪くなったりしたら一番あかん」）:
     //   拡張を開く時の重さを測って、書いたのに本番で効いていない設定が2つ見つかった: ① app/api/property-pickups の preferredRegion = "sin1" が効かず関数は iad1
     //   ② JUDGE_PARALLEL_LOAD・CUSTOMER_ID_CONV_NARROW を段の表で pct:10 にしたが、読む所が入れ物の外＝会話 id が無く pct が効かない（本番ログ [switch-stage:no-ctx] … table=unknown）。
-    //   どちらも「書いた＝効いた」と思い込める。毎朝と3時間ごとに、口の本当の場所（OPTIONS の X-Vercel-Id）と、段の表の pct・yuma の名前の読む所（コードの読み）を照らす
+    //   （12/23 晩 統括役: CUSTOMER_ID_CONV_NARROW・NG_POINTS_GROUNDED は API_SWITCH_STAGE_ENTRY の口だけで、本番ログ12時間に no-ctx の印0＝口の中で読まれている見込み。
+//    口だけの名は本番ログの印で分ける＝印0は緑・印ありは赤・数えていない時は要確認（？・段上げの候補からも外す）＝ settings-reach.noCtxVerdicts）
+//   どちらも「書いた＝効いた」と思い込める。毎朝と3時間ごとに、口の本当の場所（OPTIONS の X-Vercel-Id）と、段の表の pct・yuma の名前の読む所（コードの読み）を照らす
     id: "settings_reach",
     label: "書いた設定が本番で効いている（関数の場所＝書いた場所・段の表の pct／yuma が入れ物の中で読まれる）",
     must: "preferredRegion・vercel.json の functions.<path>.regions を書いた口の本当の場所（本番の X-Vercel-Id の2つ目）が書いた場所と同じ。段の表で pct・yuma の名前が、入れ物の外でしか読まれない物（会話 id が無く効かない）でない",
@@ -525,14 +528,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const s = f.settingsReach;
       if (!s) return { state: "unknown", why: "口の場所・段の読む所を読めなかった" };
       const miss = s.regionMiss.map((m) => `${m.route} 書いた ${m.want.join("/")}（${m.via === "vercel.json" ? "vercel.json" : "preferredRegion"}）→ 本当 ${m.got ?? "?"}`);
-      const noCtx = (s.noCtx ?? []).map((x) => `${x.name}=${x.stage}${x.how === "gated_entry" ? "（API_SWITCH_STAGE_ENTRY の口だけ）" : x.how === "load_time" ? "（読み込み時の定数）" : "（入れ物の外だけ）"}`);
+      const v = noCtxVerdicts(s.noCtx ?? [], s.noCtxSeen ?? null);
+      const noCtx = v.filter((x) => x.verdict === "bad").map((x) => `${x.name}=${x.stage}（${x.why}）`);
+      const chk = v.filter((x) => x.verdict === "check").map((x) => `${x.name}=${x.stage}`);
+      const okIn = v.filter((x) => x.verdict === "ok").map((x) => x.name);
+      const chkNote = chk.length ? `・要確認 ${chk.length}（${head(chk, 4)}・API_SWITCH_STAGE_ENTRY の口だけ・本番ログの [switch-stage:no-ctx] <名> を数えて memory/switch_no_ctx_seen.json へ・段は上げない）` : "";
+      const okNote = okIn.length ? `・口の中で読まれている見込み ${okIn.length}（${head(okIn, 4)}・本番ログ ${s.noCtxSeen?.hours ?? "?"}時間に印0）` : "";
       const tableNote = s.noCtx === null ? "・段の表は読めなかった" : "";
       if (miss.length || noCtx.length) {
-        return { state: "bad", why: [miss.length ? `場所が違う ${miss.length}（${head(miss, 3)}）` : "", noCtx.length ? `段が効かない ${noCtx.length}（${head(noCtx, 4)}）` : ""].filter(Boolean).join("・") + tableNote };
+        return { state: "bad", why: [miss.length ? `場所が違う ${miss.length}（${head(miss, 3)}）` : "", noCtx.length ? `段が効かない ${noCtx.length}（${head(noCtx, 4)}）` : ""].filter(Boolean).join("・") + chkNote + okNote + tableNote };
       }
       const checked = s.regionOk + s.regionUnknown.length;
       if (checked && !s.regionOk && s.noCtx === null) return { state: "unknown", why: `口の本当の場所が ${s.regionUnknown.length}本とも読めず、段の表も読めなかった` };
-      return { state: "ok", why: `書いた場所どおり ${s.regionOk}本${s.regionUnknown.length ? `（読めない ${s.regionUnknown.length}本）` : ""}・段の表の pct／yuma は入れ物の中で読まれる${tableNote}` };
+      if (chk.length) return { state: "unknown", why: `書いた場所どおり ${s.regionOk}本${chkNote.replace(/^・/, "・段の表の ")}${okNote}${tableNote}` };
+      return { state: "ok", why: `書いた場所どおり ${s.regionOk}本${s.regionUnknown.length ? `（読めない ${s.regionUnknown.length}本）` : ""}・段の表の pct／yuma は入れ物の中で読まれる${okNote}${tableNote}` };
     },
   },
 ];

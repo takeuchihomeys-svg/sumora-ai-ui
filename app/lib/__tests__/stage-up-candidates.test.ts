@@ -69,6 +69,19 @@ console.log("朝の行の印");
     y.some((l) => l.includes("insert into rollout_overrides")) && /^- 🔴/.test(r[0]), JSON.stringify([none[0], y, r[0]]));
 }
 
+console.log("効き目が比べられない名（settings_reach の赤・要確認）は上げない（2026-12-23 統括役の頼み⑤）");
+{
+  const rows = [{ switch_name: "JUDGE_PARALLEL_LOAD", stage: "pct:10", updated_at: ago(30) }, { switch_name: "B", stage: "pct:10", updated_at: ago(30) }, { switch_name: "C", stage: "pct:50", updated_at: ago(5) }];
+  const hold = new Map([["JUDGE_PARALLEL_LOAD", "settings_reach 赤: 入れ物の外だけ"], ["C", "settings_reach 要確認: 口だけ"]]);
+  const r = stageUpCandidates(rows, NOW, [], hold);
+  t("hold の名は候補にせず held に（1日未満でも held）・他は今まで通り",
+    r.candidates.map((c) => c.name).join() === "B" && r.held.map((h) => `${h.name}:${h.stage}`).join() === "C:pct:50,JUDGE_PARALLEL_LOAD:pct:10" && r.young.length === 0, JSON.stringify(r));
+  const lines = stageUpMorningLines(r);
+  t("朝の行に「効き目が比べられない」の数と理由の1行", lines[0].includes("効き目が比べられない 2") && lines.some((l) => l.includes("上げない（効き目が比べられない）: JUDGE_PARALLEL_LOAD（今 pct:10・30時間）｜settings_reach 赤: 入れ物の外だけ")), JSON.stringify(lines));
+  const plain = stageUpCandidates(rows, NOW);
+  t("hold を渡さなければ今まで通り（held 0）", plain.held.length === 0 && plain.candidates.length === 2 && !stageUpMorningLines(plain)[0].includes("効き目"), JSON.stringify(plain));
+}
+
 console.log("スイッチと SQL");
 t("既定 on・=off で止まる・引用符を逃がす",
   stageUpCandidatesWatchOn({}) && !stageUpCandidatesWatchOn({ STAGE_UP_CANDIDATES_WATCH: "OFF" }) && stageUpSql("X'Y", "pct:10", "pct:50", 30).includes("'X''Y'"));

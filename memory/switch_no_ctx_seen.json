@@ -1,0 +1,10 @@
+{
+  "at": "2026-12-23T18:55:00+09:00",
+  "hours": 12,
+  "by": "作業員W2（Vercel の本番ログ・query \"no-ctx] <名>\"・requestPath ごとの数・12/23 統括役の 12時間の見と同じ）",
+  "counts": {
+    "CUSTOMER_ID_CONV_NARROW": 0,
+    "NG_POINTS_GROUNDED": 0,
+    "JUDGE_PARALLEL_LOAD": 5
+  }
+}
