@@ -30,14 +30,14 @@
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { rmdirSync, unlinkSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, appendFileSync, openSync, closeSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { jobSpecificWhy, noHeadBlockOn, finalClaudeDayHoldOn, finalClaudeDayHoldWhy, smokeStoppedByClaudeCap, smokeEnvOf } from "./lib/exam-queue-flow";
 import { finalClaudeDailyMax, jstDayStartIso } from "../app/lib/llm-test-mode";
 import { examCacheRoot, layer1NoteOf } from "./lib/llm-cassette";
 import { nightOutNameOf, nightOutBodyOf, nightOutDirOf, saveNightOut, pruneNightOut } from "./lib/night-out"; // 2026-12-02 作業員L 2代目: 晩の段の出力を残す
 import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業員L 2代目
 import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveRunDue, selfImproveTryMark, selfImproveDoneMark, SELF_IMPROVE_MAX_TRIES, SELF_IMPROVE_RETRY_GAP_MIN, type SelfImproveMark } from "./lib/exam-near-hook";
-import { missingJobEnvNames, envGateStopLine, envGateAnomalyRow, ENV_GATE_ANOMALY_KIND } from "./lib/runner-env-gate"; // 2026-12-24 作業員W1: 晩と朝の仕事の前の鍵の関所（名前だけ）
+import { missingJobEnvNames, envGateStopLine, envGateAnomalyRow, writeEnvGateAnomaly, resolveEnvGateAnomalies } from "./lib/runner-env-gate"; // 2026-12-24 作業員W1: 晩と朝の仕事の前の鍵の関所（名前だけ）
 import { pathCheck, composePlanMarkers } from "./lib/exam-path-check";
 import { markersOf } from "./lib/exam-miss-stage";
 import { CONDUCTOR_LINKS } from "../app/lib/conductor-linkage";
@@ -195,7 +195,8 @@ export type ExamJob = {
 // ─── 関所 ───────────────────────────────────────────────────────────────
 /** 本番の調子を読む鍵（2026-11-14 作業員F）: --env-file=.env.local には service_role が無く anon（3秒の上限・RLS）に落ちていた。
  *  見張りだけ .env.prod の service_role を使う（中身は表示しない）。db()（台帳の書き込み）は今のまま＝鍵が無い時は weakness-pending.jsonl に残す動きを変えない */
-let _healthSb: ReturnType<typeof createClient> | null = null;
+// 2026-12-24 W1: 型は SupabaseClient（app/lib/ops-anomaly-server.ts の opsAdminClient と同じ）。ReturnType<typeof createClient> だと表の型が never になり、ops_anomalies に書けない
+let _healthSb: SupabaseClient | null = null;
 const healthDb = () => (_healthSb ??= createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
   serviceKeyFrom(process.env, () => { try { return readFileSync(".env.prod", "utf8"); } catch { return null; } }) || (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? ""),
   { auth: { persistSession: false } }));
@@ -241,7 +242,7 @@ function jobEnvGate(where: string, windowKey: string): boolean {
   if (!missing.length) {
     if (envGateOpen !== false) {
       envGateOpen = false;
-      void healthDb().from("ops_anomalies").update({ resolved_at: new Date().toISOString() }).eq("kind", ENV_GATE_ANOMALY_KIND).is("resolved_at", null).then(() => undefined, () => undefined);
+      void resolveEnvGateAnomalies(healthDb()).catch(() => undefined);
     }
     return true;
   }
@@ -253,17 +254,7 @@ function jobEnvGate(where: string, windowKey: string): boolean {
   log(`  ⚠ ${line}`);
   try { appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: "係", label: `env-gate-${runnerNameOf(process.argv)}`, msg: line }) + "\n"); } catch { /* 知らせを書けなくても止めない */ }
   const row = envGateAnomalyRow(where, runnerNameOf(process.argv), missing);
-  void (async () => {
-    try {
-      const { data: open, error: re } = await healthDb().from("ops_anomalies").select("id").eq("kind", row.kind).is("resolved_at", null).limit(1);
-      if (re) throw new Error(re.message);
-      const id = ((open ?? []) as Array<{ id: string }>)[0]?.id;
-      const { error } = id
-        ? await healthDb().from("ops_anomalies").update({ last_seen_at: new Date().toISOString(), why: row.why, value: row.value, detail: row.detail }).eq("id", id)
-        : await healthDb().from("ops_anomalies").insert(row);
-      if (error) throw new Error(error.message);
-    } catch (e) { log(`  鍵の関所: ops_anomalies に書けない（${String(e instanceof Error ? e.message : e).slice(0, 60)}）＝係の記録と notify.jsonl だけ`); }
-  })();
+  void writeEnvGateAnomaly(healthDb(), row).catch((e: unknown) => log(`  鍵の関所: ops_anomalies に書けない（${String(e instanceof Error ? e.message : e).slice(0, 60)}）＝係の記録と notify.jsonl だけ`));
   return false;
 }
 /** 本番の調子: 直近10分の LLM の失敗（テストの行は除く）と cron の失敗。

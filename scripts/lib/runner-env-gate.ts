@@ -9,6 +9,7 @@
  *   値は取り出さない・返さない・ログにも DB にも書かない（行の頭が「名前=」で、= の後ろが空でなく、置き場の文字 invalid でないかを真偽で見るだけ）。
  *   無ければ流さずに「鍵が無いので止めた（無い名前: …）」と1行出す（全部を「落ちた」にしない）。
  */
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 /** 係の晩の費用0の仕事と朝の自己改善が使う名前（DB の口。LLM は使わない仕事なので LLM の鍵は入れない） */
 export const RUNNER_JOB_ENV_NAMES = ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"] as const;
@@ -50,4 +51,27 @@ export function envGateAnomalyRow(where: string, runner: string, missing: Readon
     why: `${where}（係 ${runner}）: 無い名前 ${missing.join("・")}`,
     detail: { names: [...missing], where, runner },
   };
+}
+
+/**
+ * ops_anomalies への書き口（app/lib/ops-anomaly-server.ts と同じ形: SupabaseClient を受け取る・first_seen_at と last_seen_at を書く）。
+ *   開いている同じ kind の行があれば last_seen_at・why・value・detail を更新し、無ければ1行足す。書く物は名前だけ（値は持っていない）
+ */
+export async function writeEnvGateAnomaly(db: SupabaseClient, row: ReturnType<typeof envGateAnomalyRow>, nowIso = new Date().toISOString()): Promise<void> {
+  const { data: open, error: re } = await db.from("ops_anomalies").select("id").eq("kind", row.kind).is("resolved_at", null).limit(1);
+  if (re) throw new Error(re.message);
+  const id = ((open ?? []) as Array<{ id: string }>)[0]?.id;
+  if (id) {
+    const { error } = await db.from("ops_anomalies").update({ last_seen_at: nowIso, why: row.why, value: row.value, detail: row.detail }).eq("id", id);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  const { error } = await db.from("ops_anomalies").insert({ ...row, first_seen_at: nowIso, last_seen_at: nowIso });
+  if (error) throw new Error(error.message);
+}
+
+/** 名前が戻った時に、開いている runner_env_missing の行を閉じる（ops-anomaly-server の resolve と同じ形） */
+export async function resolveEnvGateAnomalies(db: SupabaseClient, nowIso = new Date().toISOString()): Promise<void> {
+  const { error } = await db.from("ops_anomalies").update({ resolved_at: nowIso }).eq("kind", ENV_GATE_ANOMALY_KIND).is("resolved_at", null);
+  if (error) throw new Error(error.message);
 }
