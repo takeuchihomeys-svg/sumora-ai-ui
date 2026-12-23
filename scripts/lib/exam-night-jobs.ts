@@ -40,6 +40,9 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "ブレインの穴の候補（find-brain-gaps）", args: ["scripts/find-brain-gaps.ts", "--days=30"], timeoutMin: 10 },
     // 2026-12-08 作業員L2（竹内さん KB 379f3ca0 の③・統括役の OK）: 合う AIX が無い場面→提案タブの pending（AIX_GAP_SUGGEST が all の時だけ書く）・朝の1行は aix-gaps.json
     { name: "合う AIX が無い場面（find-aix-gaps）", args: ["scripts/find-aix-gaps.ts", "--days=30", "--write"], timeoutMin: 10 },
+    // 2026-12-23 作業員W1（台帳 #1473・竹内さん 12/23 16時 KB 7c013cf3）: 連携の地図（統括の役・P1 の決め・材料のスイッチ・後ろの決め打ちの 段／届き／使われた／決め直し／読む量）
+    //   DB は読むだけ・LLM 0・他の仕事の json を読まない。朝の1行は exam-cache/brain-link-map.json（self-improve が読む）
+    { name: "連携の地図（brain-link-map）", args: ["scripts/brain-link-map.ts", "--days=7"], timeoutMin: 10 },
     // 2026-12-09 作業員D: AI 提案タブの整理（書かない・上位3つと件数を aix-suggest-top3.json へ・find-aix-gaps の後）
     { name: "AI 提案タブの上位3つ（aix-suggestion-triage）", args: ["scripts/aix-suggestion-triage.ts"], timeoutMin: 5 },
     { name: "試験の下書きと竹内さんの実送信（audit-exam-writer-match・前の24時間の組）", args: ["scripts/audit-exam-writer-match.ts", "--recent-hours=24", `--json=${jsonPath}.writer-match.json`], timeoutMin: 5 },
