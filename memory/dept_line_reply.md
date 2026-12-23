@@ -3,6 +3,11 @@
 最終更新: 2026-10-15
 
 > **決まり（12/06 夜 統括役）: 竹内さんの決めを実装したら、そのコードかスイッチの登録の行のコメントに設計知見の id 頭8字を書く。** `scripts/check-decisions-reflected.ts` が id の引用で「入っている」と数え、毎朝の1枚（self-improve の「芯: 決めたのに入っていない」）の迷うが減る。
+## 🪪 アリバイ会社の問いは返信で答えず AIX【確認した】（12/23 作業員W1・台帳 #1461・竹内さんの決め 730c727e・ブランチ w1-alibi-1223）
+- **下げ（BRAIN_DEMOTE_WORK_SUPPORT・既定 off・段階の名簿）**: two-stage の rule:two_stage_promise(work_support)（ブレインが 物件確認した／確認します／保証会社について を選んだ番を「お仕事面は弊社でサポートさせて頂きます」の返信に書き換える・10/02 e41b04d0＝12/23 退役）を当てず、ブレインの AIX のまま（ログ brain:override-demoted）。WORK_SUPPORT_ASK_RE そのものは off の時の今の動きのため変えない。
+- **決めを届ける（状況の表）**: brain-kb-situation に きっかけ work_verification（アリバイ・在籍確認の代行・勤務先の用意／知っているのはスタッフ／「在籍確認はありますか」だけは入れない／「アリバイ会社を紹介して」は conditions にしない）＋ kb-situations.json に 730c727e（AIX・確認した（条件・交渉））を手で足した。引かれるのは BRAIN_PRIORITY_KB_SITUATION の時だけ（既定 off）＝2本を一緒に on にして夜の本物の外れの表で比べる。
+- 試験 app/lib/__tests__/work-support-demote.test.ts（30）。完了の条件: 同じ型の番が AIX【確認した】になり、返信に『アリバイ』『お仕事面サポート』を書かない。
+
 ## 🤝 約束の強化 ①③（11/05 作業員3・ブランチ feat/promise-1105・KB a5a2f6f8）
 - **① 開いている約束の帳面（FACT_LEDGER_OPEN_PROMISE・既定 on・戻す =off）**: customer-fact-ledger の約束の行を種類ごとに書く（ピックアップ・見積書＝次の一手で果たす番／確認＝結果待ち／果たした／14日より古い＝流れた）。送った事の行の言い方は変えない（変えると q209 で費用の質問を読み飛ばしてお礼だけと読んだ）。試験は main 比 悪化0（op2-on 15問・op2-r3 ×3）。8873（q204）は竹内さんの「今のまま」（お礼でない番は2段）で、正解に 2段:pickup を足した
 - **③ 二度言いの出口（DRAFT_SELF_REPEAT_DROP・既定 on・戻す =off）**: generate-reply の仕上げの束で、同じ下書きの中の同じ約束の2つ目を外す（地の文の約束・条件と日時が同じ物だけ・箇条書き／札／金額の行で区切る）。監査 `scripts/audit-self-repeat.ts`（竹内さんの手打ち 1,316通・AIX の文 1,919通・スタッフ全員の実送信 2,664通、どれも当たり0・下書きは 145c2664 の1通）

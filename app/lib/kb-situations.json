@@ -1,5 +1,5 @@
 {
- "note": "竹内さんの決定（設計知見 P1・返信の決定）の状況。scripts/kb-situation.ts --structure で Haiku が付けた（DB には書かない）。語彙は app/lib/brain-kb-situation.ts（12/23 W2: b474e476・ec545624 は手で直した＝他の方の申込を、お客様自身の申込・申込の段と読んでいた）",
+ "note": "竹内さんの決定（設計知見 P1・返信の決定）の状況。scripts/kb-situation.ts --structure で Haiku が付けた（DB には書かない）。語彙は app/lib/brain-kb-situation.ts（12/23 W2: b474e476・ec545624 は手で直した＝他の方の申込を、お客様自身の申込・申込の段と読んでいた・12/23 W1: 730c727e（アリバイ会社）を手で足した＝きっかけ work_verification を足したので Haiku の構造化の語彙に無かった）",
  "builtAt": "2026-12-23T00:27:49.779Z",
  "model": "claude-haiku-4-5-20251001",
  "items": [
@@ -12458,6 +12458,23 @@
    "action": "reply",
    "aix": null,
    "summary": "『押さえられますか』は手続きの問い→『お申込みいただければ押さえられます』と返信"
+  },
+  {
+   "id": "730c727e-0528-4ecf-a2ec-fb6412fde936",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "work_verification"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "staff",
+   "action": "aix",
+   "aix": "確認した（条件・交渉）",
+   "summary": "アリバイ会社（在籍確認の代行）を使えるか・紹介できるかは返信で答えず AIX【確認した】"
   }
  ]
 }
