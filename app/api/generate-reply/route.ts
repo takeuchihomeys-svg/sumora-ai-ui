@@ -249,6 +249,7 @@ import { aixMetaKnowledgeBonus, extractMetaKeywords, type AixMetaRerankSignals }
 // AIX_STAFF_NOTES を単一ソースとして brain-core の AIX_BRAIN_NOTES と共有する（文言乖離の構造的防止）
 import { AIX_STAFF_NOTES, AIX_BUTTON_LABELS, AIX_LINE_LABELS, AIX_ACTION_REPLY_DIRECTION, buildAixLineNote, normalizeAixActionKey } from "@/app/lib/aix-taxonomy";
 import { holdNewArrivalOn, readHoldPierce, holdNewArrivalDirectionSuffix, holdNewArrivalWriterNote } from "@/app/lib/hold-new-arrival"; // 2026-12-23 作業員W1（竹内さんの決め 470df100・HOLD_NEW_ARRIVAL_PIERCE 既定 off）
+import { holdBrainMoveFirstOn, holdBrainMoveFirst, holdPiercedOf, mustNotForBrainMoves } from "@/app/lib/hold-brain-move-first"; // 2026-12-23 W2（型G 13番・KB 246945a7・台帳 #1460・HOLD_BRAIN_MOVE_FIRST 既定 off）
 import { unavailableAckAxisEnabled, checkResultAllUnavailable, lastPropertyMoveAllUnavailable, unavailableAckClose, decidedAckKeepsSentence } from "@/app/lib/unavailable-ack"; // 2026-12-15 作業員W3: この番の返信の指示は unavailableAckClose() の1つ（CHECK_PARTIAL_ACK_CLOSE で 10/16 の形と 12/15 の締めを差し替え）
 // 2026-09-09 Fable5 往復文脈（Turn-Pair）＋実質判定（Substance）: 生成・検査・few-shot・tpo_debug の四者同名（reply-context.ts が単一真実源）
 import {
@@ -5130,6 +5131,17 @@ async function handleGenerateReply(req: NextRequest) {
     const pairDirection = buildPairDirection(pairContext, {
       brainReplyDirection: brainDirForGen(brainStrategy?.reply_direction), brainFresh: brainLocalFresh, strategy: brainStrategy, brainFirst: pairBrainFirst,
     });
+    // 2026-12-23 W2（型G「言うべき一手が抜ける」・KB 246945a7・HOLD_BRAIN_MOVE_FIRST 既定 off）: 検討中の4型（after_wait）は下の after_wait の行で型の方向が先に返り、
+    //   ブレインの方向にある約束の一手（20732 見積・25700 新着）を書き手が落とした → 一手がある番だけ、ブレインの方向を主・型は参考（PAIR_BRAIN_FIRST と同じ形）。
+    //   型の禁止の中の一手とぶつかる所（「別物件の提案」等）は外す。刺さっている保留の新着だけの一手は W1 の読みに従い入れない（470df100）。off は holdMovePair=null＝今と同じ
+    const holdMoveFirst = holdBrainMoveFirst({
+      on: holdBrainMoveFirstOn() && !pairBrainFirst && !isFollowUp && !isTemplateOptimize, ruleId: pairContext.ruleId, brainFresh: brainLocalFresh,
+      brainDirection: () => brainDirForGen(brainStrategy?.reply_direction), brainAvoid: brainLocalFresh ? (brainStrategy?.avoid_topics ?? []) : [],
+      pierced: () => holdNa ? holdNa.state === "pierced" : holdPiercedOf({ recent: recentMessages, postApply: postApplyConversation, propertiesSentCount: ledger.facts.propertiesSentCount }),
+    });
+    const holdMovePair: PairContext | null = holdMoveFirst.applies && pairContext.rule
+      ? { ...pairContext, rule: { ...pairContext.rule, mustNot: mustNotForBrainMoves(pairContext.rule.mustNot, holdMoveFirst.moves) } } : null;
+    let holdMoveInDirection = false;
     // ラベル: tpoNoteForLLM ↔ prompts「■ 場面【…】」↔ final-check WAIT_TPO_RE（after_wait の検討中セルは「検討中フォロー」を含めて WE DO 免除を維持）
     const pairTpoLabel = pairContext.rule ? `${pairContext.rule.tpoLabel}（往復: ${pairContext.summary}。${pairContext.rule.length}）` : null;
     console.info("[turn-pair]", JSON.stringify({ staff: lastStaffTurn.kind, customer: customerResponse.kind, secondary: customerResponse.secondary, object: customerResponse.object, ruleId: pairContext.ruleId, precedence: pairContext.rule?.precedence ?? null }));
@@ -5236,7 +5248,12 @@ async function handleGenerateReply(req: NextRequest) {
       // A-13: 不安対応（applying より先に評価。謝罪は「ご不安にさせてしまい申し訳ございません」の1文のみ許可）
       if (isAnxietyMsg) return "不安対応（100〜150字）。開口語は「はい😊！！」または受け止め1文から。①不安を1文で受け止める（謝罪が必要な場合のみ「ご不安にさせてしまい申し訳ございません」の1文まで）②具体的な安心材料を1つだけ添える（保証会社通過までキャンセル料なし／独立系保証会社で再審査可／審査2〜3営業日〜1週間程 等・履歴にある事実のみ）③次アクション1文。「大丈夫ですよ」「ご安心ください」の根拠なし安心づけ禁止";
       // 2026-09-09 Fable5 往復文脈: after_wait セル（内覧受諾・検討中・回答受領・了承）は AIX action より先（brain の正しい reply_direction が L3735 で action に負けて捨てられていた）
-      if (pairContext.rule && pairDirection) return pairDirection;
+      if (pairContext.rule && pairDirection) {
+        // 2026-12-23 W2 HOLD_BRAIN_MOVE_FIRST: 検討中の4型でブレインの方向に約束の一手がある番だけ、ブレインの方向を主に（印は下で hold_brain_move_first）
+        const hm = holdMovePair ? buildPairDirection(holdMovePair, { brainReplyDirection: brainDirForGen(brainStrategy?.reply_direction), brainFresh: brainLocalFresh, strategy: brainStrategy, brainFirst: true, mark: false }) : null;
+        if (hm) { holdMoveInDirection = true; return hm; }
+        return pairDirection;
+      }
       // A-7 / S-3: brain action が有効（fresh）なら顧客向け方向性に変換して採用（スタッフ操作文は注入しない）
       if (effectiveAction && aixReplyDirectionFor(effectiveAction)) {
         const d = aixReplyDirectionFor(effectiveAction);
@@ -5263,6 +5280,7 @@ async function handleGenerateReply(req: NextRequest) {
       // A-4: state 別フォールバック（固定文「WE DO宣言を1文添える」の廃止）
       return STATE_FALLBACK_DIRECTION[phaseGuideKey] ?? null;
     })();
+    if (holdMoveInDirection) { noteWriterMark("hold_brain_move_first"); console.info("[hold-brain-move-first]", JSON.stringify({ conversationId, ruleId: pairContext.ruleId, moves: holdMoveFirst.moves })); }
     const effectiveKeyTopicsRaw: string[] = (() => {
       // S-3: key_topics も message-local。stale/cached では採用しない
       // 2026-09-30（みことさん事例）: 「10/2（金）13:00〜16:00の内覧日確定」を必須の話題にすると、未確定の内覧を決まった予定として書く。
@@ -5312,7 +5330,7 @@ async function handleGenerateReply(req: NextRequest) {
     })();
     // 2026-09-09 Fable5 往復文脈: セルの禁止事項（mustNot）を和集合
     const effectiveAvoidTopics: string[] = pairContext.rule
-      ? [...new Set([...effectiveAvoidTopicsBase, ...pairContext.rule.mustNot])]
+      ? [...new Set([...effectiveAvoidTopicsBase, ...((holdMoveInDirection ? holdMovePair?.rule : null) ?? pairContext.rule).mustNot])] // 2026-12-23 W2: HOLD_BRAIN_MOVE_FIRST の番は一手とぶつかる型の禁止を外した物
       : effectiveAvoidTopicsBase;
     // 顧客が最新メッセージで自ら言及した語は avoid_topics から除外
     // （stale brain_meta の avoid_topics が現在の質問を封じる逆転を防ぐ）
@@ -5791,7 +5809,7 @@ async function handleGenerateReply(req: NextRequest) {
     // 2026-10-08 入居の時期が先（ブレインの far_move_in）: 条件の受け取りのセル（ANY_CONDITION_CHANGE の「再ピックアップ宣言」）を入れない。
     //   この番の約束は連絡の日の1つだけ（YUMA の Claude の確かめで「2028年3月以降入居・…のご条件でピックアップ」の今の宣言が足されていた）
     const farMoveInFresh = !!(brainFreshForMessage && brainMeta && (brainMeta as { far_move_in?: unknown }).far_move_in);
-    const turnPairNote = (isFollowUp || isTemplateOptimize || farMoveInFresh ? "" : buildTurnPairNote(pairContext, message ?? "", customerName ?? "", { strategy: brainStrategy, brainFresh: brainLocalFresh, ackShape, brainFirst: pairBrainFirst, brainDir: brainDirForGen(brainStrategy?.reply_direction) })) + vocabAnchorNote;
+    const turnPairNote = (isFollowUp || isTemplateOptimize || farMoveInFresh ? "" : buildTurnPairNote((holdMoveInDirection ? holdMovePair : null) ?? pairContext, message ?? "", customerName ?? "", { strategy: brainStrategy, brainFresh: brainLocalFresh, ackShape, brainFirst: pairBrainFirst || holdMoveInDirection, brainDir: brainDirForGen(brainStrategy?.reply_direction) })) + vocabAnchorNote; // 2026-12-23 W2: HOLD_BRAIN_MOVE_FIRST の番もブレインの方向が主
     // 2026-09-09 Fable5 行動台帳: 【📒 我々の行動台帳】（往復文脈の直前）＋ 直前発言の宣言／実行注記（staffContextNote）。shadow では注入しない
     // 2026-09-15 竹内（yasuki 事例）: 内覧に行ったスタッフが分かったこと（台帳と同じ「こちらが知っている事実」の位置・往復文脈の前提）
     const viewingReportNote = viewingReportNoteForReply(viewingReports);

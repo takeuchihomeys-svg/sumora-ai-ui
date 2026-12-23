@@ -18,6 +18,7 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   SHARED_REF_GUARD_1121: { mark: "shared_ref_guard", path: "draft", ledger: 454 },
   PROMISE_READ_UNIFIED: { mark: "promise_read_unified", path: "draft", ledger: 152 },
   APPEAL_EFFECT_STUCK_LINE: { mark: "appeal_effect_stuck", path: "draft", ledger: 878 },
+  HOLD_BRAIN_MOVE_FIRST: { mark: "hold_brain_move_first", path: "draft", ledger: 1460 }, // 2026-12-23 W2（型G・KB 246945a7）: 検討中の4型でブレインの方向（一手あり）を主にした番だけ
   // 2026-12-12 作業員R1（#884・app/lib/writer-part-marks.ts・記録だけ）: 書き手の側の部品で印の無かった物
   BRAIN_COMPOSE_BLUEPRINT: { mark: "compose_blueprint", path: "draft", ledger: 109 },
   COMPOSE_CHECK_COVERAGE: { mark: "compose_checks", path: "draft", ledger: 109 },
