@@ -220,6 +220,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "COMPANY_FACT_PAYMENT_TRANSFER_FIRST", defaultStage: { kind: "off" } },
   { name: "REACTION_PASS_WIDE", defaultStage: { kind: "off" } }, // 決め KB f86ec2de
   { name: "LEDGER_ESTIMATE_DECL_WIDE", defaultStage: { kind: "off" } }, // 決め KB 30deb9fb
+  { name: "LEDGER_SAGASU_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-23 W2（台帳 #1488・竹内さんの決め fb9b0e79）: スタッフの「（お部屋）探させて頂きます」（条件の文は除く）も探す約束として台帳に開く＝カレンダー・やることの【必ず】へ
   { name: "PROMISE_DUE_SOON_TODO", defaultStage: { kind: "off" } }, // 2026-11-30 作業員L（#664 ⑤）期限が近い約束をやることリストに
   { name: "BRAIN_FRESH_STABLE_ORDER", defaultStage: { kind: "off" } },
   { name: "BRAIN_RAG_EXAMPLES", defaultStage: { kind: "off" } },
