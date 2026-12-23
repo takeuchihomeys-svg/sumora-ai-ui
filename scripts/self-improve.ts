@@ -391,7 +391,8 @@ async function main() {
         if (wl.routeWeakLoopMorningOn()) {
           const { data: w1 } = await sb.from("quality_daily").select("day,value,n,source").eq("metric", "route:weak_station:1").order("day", { ascending: false }).limit(14);
           const wr = ((w1 ?? []) as Array<{ day: string; value: number | null; n: number | null; source: string | null }>).map((x) => ({ day: x.day, station: wl.stationOfSource(x.source), weak: x.value == null ? null : Number(x.value), n: x.n }));
-          const { data: wi } = await sb.from("work_items").select("id,stage,title").not("stage", "in", "(done,dropped)").order("id", { ascending: false }).limit(1500);
+          // 2026-12-24 作業員W1（KB 4dfe36db・統括役の頼み）: .limit(N>1000) は1回 1,000行で静かに切れる＝.range で全部読む（新しい順の 1,500行のつもりが 1,000行だった・上限 1,500 は残す）
+          const { data: wi } = await fetchAllRowsResult<{ id: number; stage: string; title: string }>((a, b) => sb.from("work_items").select("id,stage,title").not("stage", "in", "(done,dropped)").order("id", { ascending: false }).range(a, b), { label: "self-improve route-weak work_items", enabled: true, max: 1500 });
           const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
           const ln = wl.routeWeakLoopLine(wl.routeWeakLoop(wr, ((wi ?? []) as Array<{ id: number; stage: string; title: string }>), today));
           if (ln) lines.push(ln);

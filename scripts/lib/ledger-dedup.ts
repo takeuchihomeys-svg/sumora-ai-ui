@@ -43,7 +43,7 @@ export function mergeNextStep(old: string | null | undefined, add: string, day: 
   return `${day} ${note}${prev ? `／前: ${prev}` : ""}`.slice(0, cap);
 }
 
-/** 開いた行の重なり（system-check の「二重の台帳の行」と同じ数え方＝題の全文から空白を除き小文字で同じ物）と、題の頭で同じ物の組 */
+/** 開いた行の重なり（題の全文から空白を除き小文字で同じ物）と、題の頭で同じ物の組（12/24 から system-check の「二重の台帳の行」は ledgerDupExtraOf＝この2つを合わせた数） */
 export function duplicateGroups(rows: ReadonlyArray<OpenRow>): { byTitle: OpenRow[][]; byHead: OpenRow[][]; extraByTitle: number; extraByHead: number } {
   const open = rows.filter((r) => isOpenStage(r.stage));
   const group = (key: (r: OpenRow) => string) => {

@@ -1,5 +1,5 @@
 // scripts/lib/__tests__/system-check.test.ts — 仕組みの点検と見込みの自動（作業員D・2026-12-07）
-import { flowOf, examWasteKindOf, qualityOf, ledgerCandidatesOf, weekCompareOf, ledgerKeyOf } from "../system-check";
+import { flowOf, examWasteKindOf, qualityOf, ledgerCandidatesOf, weekCompareOf, ledgerKeyOf, ledgerDupExtraOf } from "../system-check";
 import { autoForecastFor, writeHourOk } from "../auto-forecast";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
@@ -51,6 +51,13 @@ const exempt = { UNSEND_LOG: "記録だけ" }, writer = { ACK_OPENER_EITHER: "ac
 { const f = autoForecastFor("ACK_OPENER_EITHER", { exempt, writer }); t("自動: 書き手の段は返信の一致（竹内さん）", !("skip" in f) && f.metric === "reply_match" && f.scope === "takeuchi", f); }
 { const f = autoForecastFor("BRAIN_FLOW_SIGNALS", { exempt, writer }); t("自動: ほかは AIX の番の一致（7日）", !("skip" in f) && f.metric === "core:conductor_aix", f); }
 t("書く時間: JST 23時は可・12時は不可・8時は可", writeHourOk(Date.parse("2026-12-07T14:00:00Z")) && !writeHourOk(Date.parse("2026-12-07T03:00:00Z")) && writeHourOk(Date.parse("2026-12-06T23:00:00Z")));
+
+// 二重の台帳の行（12/24 作業員W1: 題の全文→ledgerKeyOf・頭が12字未満は全文）。題は形だけ（伏せた本番の形）
+t("二重: （）の中の数だけ違う2行は1つの余り（#1020・#1356 の形）", ledgerDupExtraOf(["仕組み: 無駄 比べた問題が少ない（昨夜 5本）", "仕組み: 無駄 比べた問題が少ない（昨夜 7本）"]) === 1);
+t("二重: 空白の違いも寄せる", ledgerDupExtraOf(["仕組み: 詰まり todo の段（9日）", "仕組み:  詰まり todo の段（12日）"]) === 1);
+t("二重: 頭が短い（12字未満）なら（）の後ろが違えば別の行", ledgerDupExtraOf(["記録に残らない（分母が無い）: 地図 writer.situation", "記録に残らない（分母が無い）: 地図 check.final", "読めていない（x）1日: 1/4", "読めていない（y）3日: 2/5"]) === 0);
+t("二重: 頭が短くても題の全文が同じなら余り", ledgerDupExtraOf(["読めていない（x）1日: 1/4", "読めていない（x）1日: 1/4"]) === 1);
+t("二重: 3行の組は余り2・違う題は0", ledgerDupExtraOf(["連携: 届いていない ROUTE_X（7日）", "連携: 届いていない ROUTE_X（8日）", "連携: 届いていない ROUTE_X（9日）", "連携: 届いていない ROUTE_Y（9日）"]) === 2);
 
 console.log(`system-check: ${pass} 通過・${fail} 失敗`);
 if (fail) process.exitCode = 1;
