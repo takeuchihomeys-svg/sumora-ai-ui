@@ -175,7 +175,8 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     label: "毎朝の自己改善（芯の点検と朝の1枚）が毎日走っている",
     must: "memory/self_improve_daily に毎朝の報告を書いている（9時を過ぎたら今日の分があり、直近7日で6日以上）",
     owner: "統括役",
-    next: "9〜22時は重い読みをしないので、昼に気づいたら芯の点検だけ先に回し（self-improve.ts --only=core）、残りは22時以降に回す。続けて抜けるなら、朝の cron（1d74ef91・セッションの中だけで生きる）とセッションが止まっていないかを確かめる",
+    // 芯の節（--only=core）も brain_decision_logs の全件読みを含む＝昼に回してはいけない（12/23 に確かめた）
+    next: "9〜22時は重い読みをしない（芯の節も全件読みを含む）ので、昼に気づいたら22時以降に self-improve.ts を回して埋める。続けて抜けるなら、朝の cron（1d74ef91・セッションの中だけで生きる）とセッションが止まっていないかを確かめる",
     judge: (f) => {
       if (!f.morningRuns) return { state: "unknown", why: "朝の報告の置き場を読めなかった（このPCでない？）" };
       const runs = new Set(f.morningRuns);
