@@ -56,7 +56,8 @@ async function main() {
   const isTest = (c: string) => isTestConversation(c) || isNoLineTestConversation(c);
   const { readSpec, readProblems, buildProblem, SPEC_FILE, PROBLEMS_FILE } = await import("./brain-exam-add");
   const spec = readSpec(), probs = readProblems();
-  type Item = { r: RealmissRow; spec: Record<string, unknown>; ai: string[]; staff: string[] };
+  type AddSpec = { conv: string; at: string; watch: number; type: string; accept: string[]; mustNot: string[]; why: string; tags: string[]; stage: "brain"; source: string; addedBy: string };
+  type Item = { r: RealmissRow; spec: AddSpec; ai: string[]; staff: string[] };
   const items: Item[] = [], skips: string[] = [];
   for (const id of ids) {
     const r = rows.find((x) => x.id === id);
@@ -77,7 +78,7 @@ async function main() {
   }
   console.log(`■ 見張りの番 ${ids.length}・足す ${items.length}・飛ばす ${skips.length}`);
   for (const s of skips) console.log(`  飛ばす ${s}`);
-  for (const it of items) console.log(`  #${it.r.id} 会話 ${it.r.conversation_id.slice(0, 8)} ${it.r.scene_key} 正解=${(it.spec.accept as string[]).join("|")} 言ってはいけない=${(it.spec.mustNot as string[]).join("|") || "-"} 札=${(it.spec.tags as string[]).join("・")}`);
+  for (const it of items) console.log(`  #${it.r.id} 会話 ${it.r.conversation_id.slice(0, 8)} ${it.r.scene_key} 正解=${it.spec.accept.join("|")} 言ってはいけない=${it.spec.mustNot.join("|") || "-"} 札=${it.spec.tags.join("・")}`);
   if (!flag("apply")) { console.log("\n（--apply で問題を作って spec.json と足した問題の名簿に足す。今は書かない）"); return; }
 
   const { ensureLedger, nextIdNumber, withSpec, writeLedger } = await import("./lib/exam-id-ledger");
@@ -97,7 +98,7 @@ async function main() {
     const pii = problemPiiLeft(b as never, names);
     if (pii) { console.log(`  作れなかった #${it.r.id}: 伏せた後に個人の値が残った（${pii}）`); continue; }
     n++; spec.push(s as never); probs.push(b); built.push(b as unknown as Record<string, unknown>); added.push({ id: s.id, it });
-    console.log(`  足した: ${s.id} #${it.r.id} 正解=${(s.accept as string[]).join("|")} 言ってはいけない=${(s.mustNot as string[]).join("|") || "-"}`);
+    console.log(`  足した: ${s.id} #${it.r.id} 正解=${s.accept.join("|")} 言ってはいけない=${s.mustNot.join("|") || "-"}`);
   }
   if (!added.length) { console.log("足した問題なし（書かない）"); return; }
   writeFileSync(SPEC_FILE, JSON.stringify(spec, null, 1));
