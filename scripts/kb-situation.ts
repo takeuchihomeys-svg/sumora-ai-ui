@@ -2,13 +2,15 @@
 //
 // 使い方:
 //   写し（DB を読むだけ）: npx tsx --env-file=.env.local scripts/kb-situation.ts --snapshot [--out=scripts/.out/kb-p1.json]
-//   状況を付ける（Haiku・付いていない行だけ・上限 $1）: npx tsx --env-file=.env.local scripts/kb-situation.ts --structure [--in=scripts/.out/kb-p1.json] [--max-usd=1] [--dry]
+//   状況を付ける（Haiku・付いていない行だけ・上限 $1）: npx tsx --env-file=.env.local scripts/kb-situation.ts --structure [--in=scripts/.out/kb-p1.json] [--max-usd=1] [--dry] [--only=id8,id8,…]
+//     2026-12-24 W2（統括役 12/24）: --only＝その行だけ付ける（id の頭で当てる）。送る前に題・本文・理由の人の名前を伏せる（maskNamesForStructure・伏せ残りがあれば送らない）
 //     → app/lib/kb-situations.json（DB には書かない。新しい決定が増えたら同じ命令で足りない行だけ足す）
 //   比べ（LLM なし・DB なし）: npx tsx scripts/kb-situation.ts --eval [--in=scripts/.out/kb-p1.json] [--labels=scripts/brain-exam/kb-situation-labels.json] [--show]
 //     34問（優先順位の段の確かめの問題）で、旧＝場面の語の点（pickPulledRows の P1・上位5）と新＝状況の当て方（上位3）の精度・拾い率
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { TRIGGERS, SENT_FLAGS, STAGES, QUALIFIERS, normalizeKbSituation, turnSituationOf, type KbSituation, type TurnFacts } from "../app/lib/brain-kb-situation";
+import { maskForLlm } from "../app/lib/design-knowledge-curation";
 
 const argv = process.argv.slice(2);
 const arg = (k: string) => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
@@ -51,13 +53,40 @@ general: 特定のきっかけ（お客様の言った事の型）に結び付�
 答えは JSON の配列だけ: [{"id":"…","general":false,"about":"handling|content|system","match":"any|all","triggers":[…],"qualifiers":[…],"stages":[…],"requires":[…],"excludes":[…],"knower":"…","action":"…","aix":"AIX のボタン名・キー（action=aix の時だけ・無ければ null）","summary":"状況→対応 を40字以内"}]`;
 
 const clip = (s: unknown, n: number) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+/**
+ * 2026-12-24 作業員W2（統括役 12/24「本文と理由の人の名前を伏せてから送って」）: 札付け（Haiku）に送る前に人の名前を伏せる。
+ *   記入欄の値・電話・メールは maskForLlm（設計知見を外に渡す時の共通の伏せ）。そのうえで
+ *   ① 事例の書き出しの名前（例「KAWASAKI 12/10:」＝LINE の表示名＋日付）② 敬称つきの名前（〇〇様・〇〇さん 等。竹内さん・お客様・管理会社さん等の役の言葉は残す）
+ */
+const NAME_ROLE_RE = /竹内|スモラ|客|皆|オーナー|管理|担当|社員|従業員|スタッフ|業者|大家|相手|他社|子|家族|奥|旦那|彼女|彼氏|友達|〇|○|◯|＊|\*/;
+/** 敬称の形でも名前でない語（同様・お疲れ様・たくさん・おかげさま・赤ちゃん 等） */
+const NOT_NAME_BEFORE_RE = /(?:同|仕|模|異|多|一|有|態|今|疲れ|苦労|世話|馳走|待たせ|如何|たく|みな|おじ|おば|おかげ|赤|隣|医者|屋)$/;
+const KNOWN_LATIN = new Set(["AIX", "LINE", "AI", "OK", "KB", "URL", "LLM", "SUUMO", "TPO", "OCR", "RAG", "DB", "API", "SNS", "PDF", "ID", "No"]);
+export function maskNamesForStructure(text: string): string {
+  return maskForLlm(text)
+    .replace(/(^|[\s。「（(：:])([A-Za-zＡ-Ｚａ-ｚ][A-Za-zＡ-Ｚａ-ｚ.\-ー]{1,20})(?=\s*\d{1,2}\/\d{1,2})/g, (m, pre: string, w: string) => (KNOWN_LATIN.has(w) ? m : `${pre}［名前］`))
+    .replace(/([^\s、。・「」『』（）()：:，,！!？?／/［］]{1,8})(様(?![子々式相変])|さま|さん|くん|ちゃん(?!と)|氏)/g, (m, w: string, h: string) => (NAME_ROLE_RE.test(w) || NOT_NAME_BEFORE_RE.test(w) ? m : `［名前］${h}`));
+}
+/** 伏せ残り（送らない）: 書き出しの形の名前が残る */
+export function nameLeftForStructure(text: string): string | null {
+  const m = text.match(/(?:^|[\s。「（(：:])([A-Za-zＡ-Ｚａ-ｚ]{3,20})\s*\d{1,2}\/\d{1,2}/);
+  return m && !KNOWN_LATIN.has(m[1]) ? "書き出しの名前" : null;
+}
 function rowText(r: KbRow): string {
-  return `id: ${r.id}\n題: ${clip(r.title, 300)}\n本文: ${clip(r.insight, 700)}\n理由: ${clip(r.rationale, 250)}\n札: ${(r.tags ?? []).join(" / ")}`;
+  const m = (x: unknown, n: number) => maskNamesForStructure(clip(x, n));
+  return `id: ${r.id}\n題: ${m(r.title, 300)}\n本文: ${m(r.insight, 700)}\n理由: ${m(r.rationale, 250)}\n札: ${(r.tags ?? []).join(" / ")}`;
 }
 async function structure() {
   const rows = JSON.parse(readFileSync(IN, "utf8")) as KbRow[];
   const cur: Record<string, KbSituation> = existsSync(SIT_FILE) ? Object.fromEntries((JSON.parse(readFileSync(SIT_FILE, "utf8")).items as KbSituation[]).map((s) => [s.id, s])) : {};
-  const todo = rows.filter((r) => flag("force") || !cur[r.id]);
+  const only = (arg("only") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const miss = only.filter((o) => !rows.some((r) => r.id.startsWith(o)));
+  if (miss.length) console.log(`--only で写しに無い行: ${miss.join(",")}`);
+  const todo = rows.filter((r) => (!only.length || only.some((o) => r.id.startsWith(o))) && (flag("force") || !cur[r.id]));
+  const left = todo.map((r) => [r.id.slice(0, 8), nameLeftForStructure(rowText(r))] as const).filter(([, w]) => w);
+  if (left.length) { console.log(`伏せ残りがあるので送らない: ${left.map(([id, w]) => `${id}（${w}）`).join("・")}`); return; }
+  const masked = todo.filter((r) => rowText(r) !== `id: ${r.id}\n題: ${clip(r.title, 300)}\n本文: ${clip(r.insight, 700)}\n理由: ${clip(r.rationale, 250)}\n札: ${(r.tags ?? []).join(" / ")}`);
+  console.log(`伏せた行 ${masked.length}/${todo.length}${masked.length ? `（${masked.map((r) => r.id.slice(0, 8)).join(",")}）` : ""}`);
   const maxUsd = Number(arg("max-usd") ?? "1");
   const B = 8;
   const estIn = todo.reduce((a, r) => a + rowText(r).length, 0) * 1.1 + Math.ceil(todo.length / B) * SYSTEM.length * 1.1;
