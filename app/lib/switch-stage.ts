@@ -539,6 +539,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "STATION_MAP_SERVE_STATIONS_ONLY", defaultStage: { kind: "off" } }, // 2026-12-23 W2（竹内さん 12/23「拡張が押せへんかった駅…自己学習できる方法に」・KB 1c8fe0f8）: GET /api/station-map が否定の控え（unknown）・町（town:）・誤字（typo:）・駅でない語（not_station）を配らない（station-miss-learn.stationMapRowsToServe・本番 113行・入居時期・急ぎ・柏里…が駅として押されていた）
   { name: "DAILY_IMPROVE_SHARE", defaultStage: { kind: "all" } }, // 2026-12-23 統括役（竹内さん 12/23 の頼み・KB fd22c4de）: 朝の報告の後に売上番長グループへ1日1回の改善の共有（DB の事実だけ・LLM なし・記録と知らせだけ）
   { name: "VIEWING_CHECK_OTHER_APPLICATION", defaultStage: { kind: "off" } }, // 2026-12-23 W1（台帳 #1432・竹内さんの決め b474e476・見張り 25033・試験 q671）: 他の方の申込が入っている部屋の内覧の依頼（日時なし）は、すぐ AIX【内覧調整】にせず内覧できるかの確認の約束（viewing-other-application.ts・two-stage の viewing_check）
+  { name: "BRAIN_AIX_FOLLOWS_PROMISE_ONLY", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W2（本物の外れの型E・KB be81beea・竹内さんの決め ce45f2ac）: 見積書送る／物件確認した の AIX なのにブレイン自身の依頼が約束だけの番を約束の返信に揃える（aix-follows-contract ④）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
