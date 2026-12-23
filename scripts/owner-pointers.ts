@@ -2,7 +2,10 @@
 //   使い方（鍵のある .env で）:
 //     --list [--state=fixing]                 型ごと・状態ごとの数と上位
 //     --backfill [--since=2026-11-10T15:00Z] [--dry]   台帳の owner_request の行から埋める（(source, source_ref) で重ならない・何度流しても同じ）
-//     --sweep [--since=2026-12-12] [--only=kb|work_items] [--dry] [--check] [--top=60]   帳面の掃き（竹内さんの決定の設計知見・SQL で直に足した owner_request も拾う・重ねない・2026-12-23）
+//     --sweep [--since=2026-12-12] [--only=kb|work_items] [--need-quote] [--dry] [--check] [--top=60]   帳面の掃き（竹内さんの決定の設計知見・SQL で直に足した owner_request も拾う・重ねない・2026-12-23）
+//                                             --need-quote: 状況に竹内さんの言葉がある決定だけ（題だけの決定は入れない・統括役の決め 12/23）
+//     --example=<帳面の id> --turns=23303,24140   例の番（見張りの番の id）を check_detail.example_turns に足す（本当にある番だけ・重ねない）
+//     --fill-examples [--dry]                   閉じていない行の言葉・設計知見の状況と本文・台帳の題と次の一手から #5〜6桁の番を拾って足す
 //   お客様の文・名前は入れない（引用は竹内さんの言葉だけ）。
 import { createClient } from "@supabase/supabase-js";
 import { pointerFromWorkItem, pointerKindsOf, pointerAreasOf, POINTER_KIND_JA, type PointerKind, type WorkItemLite } from "../app/lib/owner-pointers";
@@ -107,8 +110,8 @@ async function sweep() {
   const { sweepPointers } = await import("../app/lib/owner-pointers-server");
   const sinceIso = arg("since") ? new Date(arg("since").length <= 10 ? `${arg("since")}T00:00:00+09:00` : arg("since")).toISOString() : new Date(Date.now() - 14 * 86_400_000).toISOString();
   const only = arg("only") === "kb" || arg("only") === "work_items" ? (arg("only") as "kb" | "work_items") : undefined;
-  const r = await sweepPointers(sb(), { sinceIso, dry: flag("dry"), only });
-  console.log(`帳面の掃き（${sinceIso.slice(0, 16)} 以降${only ? `・${only} だけ` : ""}${flag("dry") ? "・--dry 書いていない" : ""}）: 設計知見の決定を足す ${r.kbAdd}（うち言葉が題だけ ${r.titleQuotes}）・台帳を足す ${r.wiAdd}・台帳をつなぐ ${r.wiLink}`);
+  const r = await sweepPointers(sb(), { sinceIso, dry: flag("dry"), only, requireQuote: flag("need-quote") });
+  console.log(`帳面の掃き（${sinceIso.slice(0, 16)} 以降${only ? `・${only} だけ` : ""}${flag("need-quote") ? "・竹内さんの言葉がある決定だけ" : ""}${flag("dry") ? "・--dry 書いていない" : ""}）: 設計知見の決定を足す ${r.kbAdd}（うち言葉が題だけ ${r.titleQuotes}）・台帳を足す ${r.wiAdd}・台帳をつなぐ ${r.wiLink}`);
   for (const k of r.plan.kbAdd.slice(0, Math.max(0, Number(arg("top", "60")) || 0))) console.log(`  + KB ${k.id.slice(0, 8)} ${String(k.created_at).slice(5, 10)} ${k.title.slice(0, 70)}`);
   for (const w of r.plan.wiAdd) console.log(`  + 台帳 #${w.id} ${String(w.created_at).slice(5, 10)} ${w.title.slice(0, 70)}`);
   for (const l of r.plan.wiLink) console.log(`  ＝ 台帳 #${l.workItemId} → ${l.pointer.id > 0 ? `P${l.pointer.id}` : `この回で足す KB ${String(l.pointer.source_ref).slice(0, 8)}`}`);
@@ -123,11 +126,59 @@ async function sweep() {
   }
 }
 
+/** 2026-12-23 作業員W1（統括役の決め 5）: 例の番を1行に足す */
+async function example() {
+  const { attachExampleTurns } = await import("../app/lib/owner-pointers-server");
+  const pid = Number(arg("example"));
+  const turns = arg("turns").split(",").map((x) => Number(x.trim().replace(/^#/, ""))).filter((n) => Number.isInteger(n) && n > 0);
+  if (!pid || !turns.length) { console.log("使い方: --example=<帳面の id> --turns=23303,24140"); return; }
+  const got = await attachExampleTurns(sb(), pid, turns, arg("actor", "owner-pointers --example"));
+  console.log(got.length ? `P${pid} に例の番 ${got.map((n) => `#${n}`).join(",")} を足した` : `P${pid}: 足す番なし（無い番・もう入っている番は足さない）`);
+}
+
+/** 2026-12-23 作業員W1: 閉じていない行の文から例の番を拾って足す（言葉・設計知見の状況と本文・台帳の題と竹内さんの言葉と次の一手） */
+async function fillExamples() {
+  const { exampleTurnRefsOf } = await import("../app/lib/owner-pointers");
+  const { attachExampleTurns } = await import("../app/lib/owner-pointers-server");
+  const db = sb();
+  const { data: ps, error } = await db.from("owner_pointers").select("id,quote,source,source_ref,work_item_ids").neq("state", "closed").order("id").limit(5000);
+  if (error) throw new Error(error.message);
+  const rows = (ps ?? []) as Array<{ id: number; quote: string; source: string | null; source_ref: string | null; work_item_ids: number[] | null }>;
+  // 設計知見は自分の決定（source=kb・meeting の source_ref＝KB の id）だけ読む（検索で足した kb_ids は別の決定なので見ない）
+  const isUuid = (x: string | null) => !!x && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
+  const kbIds = [...new Set(rows.filter((r) => (r.source === "kb" || r.source === "meeting") && isUuid(r.source_ref)).map((r) => String(r.source_ref)))];
+  const wis = [...new Set(rows.flatMap((r) => r.work_item_ids ?? []))];
+  const kbText = new Map<string, string>();
+  for (let i = 0; i < kbIds.length; i += 150) {
+    const { data } = await db.from("system_design_thinking").select("id,context,insight").in("id", kbIds.slice(i, i + 150));
+    for (const k of (data ?? []) as Array<{ id: string; context: string | null; insight: string | null }>) kbText.set(k.id, `${k.context ?? ""} ${k.insight ?? ""}`);
+  }
+  const wiText = new Map<number, string>();
+  for (let i = 0; i < wis.length; i += 300) {
+    const { data } = await db.from("work_items").select("id,title,requested_quote,next_step").in("id", wis.slice(i, i + 300));
+    for (const w of (data ?? []) as Array<{ id: number; title: string; requested_quote: string | null; next_step: string | null }>) wiText.set(w.id, `${w.title} ${w.requested_quote ?? ""} ${w.next_step ?? ""}`);
+  }
+  let hit = 0, added = 0;
+  for (const r of rows) {
+    const text = [r.quote, kbText.get(String(r.source_ref)) ?? "", ...(r.work_item_ids ?? []).map((w) => wiText.get(w) ?? "")].join(" ");
+    const turns = exampleTurnRefsOf(text);
+    if (!turns.length) continue;
+    hit++;
+    if (flag("dry")) { console.log(`  P${r.id}: ${turns.map((n) => `#${n}`).join(",")}`); continue; }
+    const got = await attachExampleTurns(db, r.id, turns, "owner-pointers --fill-examples");
+    added += got.length;
+    if (got.length) console.log(`  P${r.id}: 例の番 ${got.map((n) => `#${n}`).join(",")}`);
+  }
+  console.log(`例の番を拾う（閉じていない ${rows.length}行）: 文に番がある行 ${hit}${flag("dry") ? "（--dry 書いていない）" : `・足した番 ${added}`}`);
+}
+
 (async () => {
   if (flag("sweep")) await sweep();
+  else if (arg("example")) await example();
+  else if (flag("fill-examples")) await fillExamples();
   else if (flag("from-kb")) await fromKb();
   else if (flag("reclassify")) await reclassify();
   else if (flag("backfill")) await backfill();
   else if (flag("list")) await list();
-  else console.log("使い方: --list [--state=] ／ --backfill [--since=] [--dry] ／ --sweep [--since=2026-12-12] [--only=kb|work_items] [--dry] [--check] [--top=60]");
+  else console.log("使い方: --list [--state=] ／ --backfill [--since=] [--dry] ／ --sweep [--since=2026-12-12] [--only=kb|work_items] [--need-quote] [--dry] [--check] [--top=60] ／ --example=<id> --turns= ／ --fill-examples [--dry]");
 })().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

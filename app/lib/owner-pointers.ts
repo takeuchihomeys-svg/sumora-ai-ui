@@ -132,6 +132,24 @@ export function pointerFromKb(r: KbLite) {
   };
 }
 
+// ── 例の番（2026-12-23 作業員W1・統括役の決め: 列は作らず check_detail.example_turns に置く・点検が書き直す時もこの鍵は残す）──
+//   指摘から同じ型を本番で数えるには「どの番の指摘か」が要る（12/23 の帳面 530行で見張りの番の id があったのは1行だけ）。
+//   入口（kb-insert の JSON の "example_turns"・work-items --add --turn=・owner-pointers.ts --example=）で持たせ、文の #5〜6桁（見張りの番の id）からも拾う
+/** 文の中の見張りの番の id（#23303 の形・5〜6桁）。台帳の #1444（4桁以下）は拾わない */
+export function exampleTurnRefsOf(text: string | null | undefined): number[] {
+  const out = new Set<number>();
+  for (const m of String(text ?? "").matchAll(/#(\d{5,6})(?!\d)/g)) out.add(Number(m[1]));
+  return [...out].sort((a, b) => a - b);
+}
+/** check_detail に例の番を重ねる（純関数・前の番と他の鍵は残す・重ねない） */
+export function withExampleTurns(prev: unknown, turns: ReadonlyArray<number>): Record<string, unknown> {
+  const base = prev && typeof prev === "object" && !Array.isArray(prev) ? { ...(prev as Record<string, unknown>) } : {};
+  const old = Array.isArray(base.example_turns) ? (base.example_turns as unknown[]).map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
+  const all = [...new Set([...old, ...turns.map(Number).filter((n) => Number.isInteger(n) && n > 0)])].sort((a, b) => a - b);
+  if (all.length) base.example_turns = all;
+  return base;
+}
+
 export type PointerLite = { id: number; source: string | null; source_ref: string | null; kb_ids: string[] | null; work_item_ids: number[] | null; state: string; said_at: string };
 /** その決定（KB の id）がもう帳面にあるか: 同じ id を source_ref に持つ行・kb_ids に id8 がある行（11/21 の meeting の埋め・台帳から来た行の kb_ids も見る） */
 export function pointerCoversKb(p: Pick<PointerLite, "source_ref" | "kb_ids">, kbId: string): boolean {
@@ -169,8 +187,9 @@ export function kbPointerToLink(w: Pick<WorkItemLite, "kb_ids" | "requested_at" 
  *   台帳: pointerCoversWorkItem の行が無い物 → 同じ決定の kb の行があればつなぐ・無ければ足す（source=work_item）。閉じた（dropped）台帳の行は足さない
  *   同じ回で足す設計知見の行にも台帳をつなぐ（足す前に kb の行の形で並べて見る）
  */
-export function planPointerSweep(o: { kbRows: ReadonlyArray<KbLite>; workItems: ReadonlyArray<WorkItemLite>; pointers: ReadonlyArray<PointerLite> }) {
-  const kbAdd = o.kbRows.filter((r) => isOwnerDecisionKb(r) && !o.pointers.some((p) => pointerCoversKb(p, r.id)));
+export function planPointerSweep(o: { kbRows: ReadonlyArray<KbLite>; workItems: ReadonlyArray<WorkItemLite>; pointers: ReadonlyArray<PointerLite>; requireQuote?: boolean }) {
+  // requireQuote: 状況に竹内さんの言葉がある決定だけ（題だけの決定は根の手がかりが無い・統括役の決め 12/23＝11/22〜12/11 の埋め直し）
+  const kbAdd = o.kbRows.filter((r) => isOwnerDecisionKb(r) && !o.pointers.some((p) => pointerCoversKb(p, r.id)) && (!o.requireQuote || ownerQuoteOfContext(r.context) !== null));
   // 足す設計知見の行も「kb の行」として並べ、台帳のつなぎ先にする（id は負の仮の番号）
   const planned: PointerLite[] = kbAdd.map((r, i) => ({ id: -(i + 1), source: "kb", source_ref: r.id, kb_ids: [r.id.slice(0, 8)], work_item_ids: [], state: "received", said_at: r.created_at }));
   const all = [...o.pointers, ...planned];

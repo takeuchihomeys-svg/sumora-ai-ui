@@ -1,7 +1,7 @@
 // app/lib/__tests__/owner-pointers.test.ts — 竹内さんの指摘の帳面の分け方（2026-11-21 作業員N・台帳 #472）
 //   実行: npx tsx app/lib/__tests__/owner-pointers.test.ts
 import { pointerExamVerdict } from "../owner-pointers-server";
-import { pointerKindsOf, pointerAreasOf, canAdvance, pointerFromWorkItem, POINTER_KINDS, isOwnerDecisionKb, ownerQuoteOfContext, pointerFromKb, pointerCoversKb, pointerCoversWorkItem, kbPointerToLink, planPointerSweep, pointerSweepSinceIso } from "../owner-pointers";
+import { pointerKindsOf, pointerAreasOf, canAdvance, pointerFromWorkItem, POINTER_KINDS, isOwnerDecisionKb, ownerQuoteOfContext, pointerFromKb, pointerCoversKb, pointerCoversWorkItem, kbPointerToLink, planPointerSweep, pointerSweepSinceIso, exampleTurnRefsOf, withExampleTurns } from "../owner-pointers";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
@@ -89,6 +89,18 @@ t("引用が無い時は題を言葉の代わりに", pointerFromWorkItem({ id: 
   t("掃き: 帳面に無い決定だけ足す（P2・入っている決定は足さない）", plan.kbAdd.length === 1 && plan.kbAdd[0].id === newKb.id);
   t("掃き: SQL で直に足した owner_request は足す・入っている・やめた台帳は足さない", plan.wiAdd.map((w) => w.id).join(",") === "1435");
   t("掃き: 同じ回で足す決定を引いた台帳はつなぐ（重ねない）", plan.wiLink.length === 1 && plan.wiLink[0].workItemId === 1436 && plan.wiLink[0].pointer.id < 0 && plan.wiLink[0].pointer.source_ref === newKb.id);
+  // 統括役の決め 12/23: 11/22〜12/11 の埋め直しは状況に竹内さんの言葉がある決定だけ
+  const noQuote = { id: "aaaaaaaa-0000-4000-8000-000000000001", title: "【決定】題だけの決定", insight: "", context: "2026-12-05 統括役の選択で決めた", tags: [], created_at: "2026-12-05T00:00:00Z" };
+  const withQuote = { id: "bbbbbbbb-0000-4000-8000-000000000002", title: "【決定】言葉のある決定", insight: "", context: "竹内さん「これでおねがい」", tags: [], created_at: "2026-12-05T00:00:00Z" };
+  const pq = planPointerSweep({ kbRows: [noQuote, withQuote], workItems: [], pointers: [], requireQuote: true });
+  t("掃き --need-quote: 竹内さんの言葉がある決定だけ足す（題だけの決定は足さない）", pq.kbAdd.length === 1 && pq.kbAdd[0].id === withQuote.id);
+  t("掃き: --need-quote が無ければ題だけの決定も足す（今まで通り）", planPointerSweep({ kbRows: [noQuote, withQuote], workItems: [], pointers: [] }).kbAdd.length === 2);
+  // 例の番（統括役の決め 12/23: 列は作らず check_detail.example_turns）
+  t("例の番: 見張りの番の #5〜6桁だけ拾う（台帳の #1444 は拾わない・重ねない・並べる）", JSON.stringify(exampleTurnRefsOf("見張り #24140 と #23303（台帳 #1444・#23303 もう一度）")) === "[23303,24140]");
+  t("例の番: 7桁以上の数字の一部は拾わない", exampleTurnRefsOf("#1234567").length === 0);
+  const d1 = withExampleTurns({ by_kind: { unread: { ran: "r" } }, example_turns: [24140] }, [23303, 24140]);
+  t("例の番: 前の番と他の鍵（by_kind）は残し、重ねずに足す", JSON.stringify(d1.example_turns) === "[23303,24140]" && !!(d1.by_kind as Record<string, unknown>).unread);
+  t("例の番: 番が無ければ鍵を作らない", !("example_turns" in withExampleTurns(null, [])));
   t("朝の掃きの幅: 12/12 より前は見ない（12/23 の朝は 12/12 0時から）", pointerSweepSinceIso(Date.parse("2026-12-23T22:00:00Z")) === "2026-12-11T15:00:00.000Z");
   t("朝の掃きの幅: 床を越えたら14日（1/10 の朝は 12/27 から）", pointerSweepSinceIso(Date.parse("2027-01-10T00:00:00Z")) === "2026-12-27T00:00:00.000Z");
 }
