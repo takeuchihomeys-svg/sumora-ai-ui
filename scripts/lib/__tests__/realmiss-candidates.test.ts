@@ -1,0 +1,137 @@
+// 2026-12-23 W2（統括役の頼み・KB a42e7458・台帳 #1428）: 本物の外れの表の夜の候補・組の env・半分ずつ・比べ
+// 実行: npx tsx scripts/lib/__tests__/realmiss-candidates.test.ts
+import assert from "node:assert/strict";
+import { candidatesOf, candTally, classifyCandidate, dropFingerprint, examRevertWhy, groupEnv, humanWaitWhy, pickHalf, pinStageEnv, readsName, tableStageCheck, withTableStages, type CandFacts, type CandIn } from "../realmiss-candidates";
+import { compareGroups, finalRouteOf, reportLines, rowVerdictOf, tallyRows, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
+import { stageOf } from "../../../app/lib/rollout";
+
+let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
+
+// ─── 候補 ───
+const facts = (o: Partial<CandFacts> = {}): CandFacts => ({
+  readFiles: new Map([["BRAIN_X", ["app/lib/brain-core.ts"]], ["AIX_TEXT_ONLY", ["app/api/aix/action/route.ts"]], ["CRON_ONLY", ["app/api/cron/x/route.ts"]], ["UNREAD", ["app/lib/brain-core.ts"]], ["BRAIN_PROVIDER_OPENAI", ["app/lib/brain-core.ts"]], ["SHADOWY", ["app/lib/brain-core.ts"]], ["STAGED_Y", ["app/lib/reply-context.ts"]], ["CODE_ON_PCT", ["app/lib/brain-core.ts"]], ["TABLE_ONLY", ["app/lib/brain-core.ts"]]]),
+  examFiles: new Set(["app/lib/brain-core.ts", "app/lib/reply-context.ts", "app/api/generate-reply/route.ts"]),
+  aixTextFiles: new Set(["app/api/aix/action/route.ts", "app/lib/brain-core.ts"]),
+  latestCommit: new Map(), ownerAsks: new Map(), ...o,
+});
+const ci = (o: Partial<CandIn>): CandIn => ({ sw: "BRAIN_X", state: "off", staged: null, prod: null, code: "off", ledger: null, ...o });
+const c1 = classifyCandidate(ci({}), facts())!;
+t("ブレインが読む off の物は候補・測れる", c1.cls === "候補" && c1.include && c1.measured);
+const c2 = classifyCandidate(ci({ sw: "AIX_TEXT_ONLY" }), facts())!;
+t("① AIX の文の先だけで読む物は外す（理由つき）", c2.cls === "AIX の文" && !c2.include && /AIX の文/.test(c2.why));
+t("AIX の文の先とブレインの両方が読むファイルは外さない", classifyCandidate(ci({}), facts())!.cls === "候補");
+const c3 = classifyCandidate(ci({ sw: "CRON_ONLY" }), facts())!;
+t("表の試験の道に読むファイルが無い物は入れるが測れない印", c3.cls === "候補" && c3.include && !c3.measured && /測れない（表の試験の道に/.test(c3.why));
+const c4 = classifyCandidate(ci({ sw: "UNREAD", code: null }), facts())!;
+t("コードの既定の読み方が分からない物は入れるが測れない印", c4.include && !c4.measured && /読み方が分からない/.test(c4.why));
+t("② 台帳が waiting_owner は竹内さん待ち", classifyCandidate(ci({ ledger: { id: 9, stage: "waiting_owner" } }), facts())!.cls === "竹内さん待ち");
+t("② 次の一手が竹内さんの答え待ち・YUMA で見てから on も竹内さん待ち（済んだ報告は当てない）",
+  humanWaitWhy(ci({ ledger: { id: 9, stage: "built_off", next_step: "12/13 main。竹内さんの答え待ち: 申込の前の確かめの線" } }), undefined)?.includes("#9") === true
+  && humanWaitWhy(ci({ ledger: { id: 9, stage: "built_off", blocker: "YUMA で見てから on" } }), undefined) !== null
+  && humanWaitWhy(ci({ ledger: { id: 9, stage: "built_off", next_step: "目読み誤り0を確かめた（済み）" } }), undefined) === null);
+t("② 竹内さんへの開いた質問に名前が出る物も竹内さん待ち", classifyCandidate(ci({}), facts({ ownerAsks: new Map([["BRAIN_X", "abcd1234（AIX）"]]) }))!.cls === "竹内さん待ち");
+t("③ 名前の出る一番新しいコミットが revert で悪化の印 → 外す", classifyCandidate(ci({}), facts({ latestCommit: new Map([["BRAIN_X", { sha: "eaf7e6b38aa", subject: "revert(統括役): BRAIN_X を既定 off に戻す（on の後に q057 が 0/4）" }]]) }))!.cls === "試験で悪化して戻した");
+t("③ revert でも悪化の印が無い（記録だけではなかった等）は外さない", examRevertWhy(ci({}), { sha: "c3add1757", subject: "revert(BRAIN_X #619): 既定 off に戻す（記録だけではない＝書き手に届く）" }) === null);
+t("③ 新しいコミットが feat なら古い revert は効かない（一番新しい題だけを見る）", classifyCandidate(ci({}), facts({ latestCommit: new Map([["BRAIN_X", { sha: "b3a067f03", subject: "feat(判断の手本 v2): 既定 on（BRAIN_X=off）" }]]) }))!.cls === "候補");
+t("③ 台帳の試験の結果「確かな悪化0」は悪化でない・「悪化1」は外す・段が on なら外さない",
+  examRevertWhy(ci({ ledger: { id: 3, stage: "built_off", exam_result: "確かな悪化0（比べた 4/4問）" } }), undefined) === null
+  && examRevertWhy(ci({ ledger: { id: 3, stage: "built_off", exam_result: "悪化1（q077）" } }), undefined) !== null
+  && examRevertWhy(ci({ ledger: { id: 3, stage: "on", exam_result: "悪化1（q077）" } }), undefined) === null);
+const cp = classifyCandidate(ci({ sw: "BRAIN_PROVIDER_OPENAI" }), facts())!;
+t("宛先の切り替えは W2 の判断で外す（旗で入れられる）", cp.cls === "宛先の切り替え" && !cp.include && classifyCandidate(ci({ sw: "BRAIN_PROVIDER_OPENAI" }), facts(), { withProvider: true })!.include);
+t("試験の道具の設定（EXAM_・LLM_）は入れない", classifyCandidate(ci({ sw: "LLM_TEST_ALLOW_INTAKE_OPENAI" }), facts())!.cls === "試験の道具");
+const cs = classifyCandidate(ci({ sw: "SHADOWY", state: "記録だけ" }), facts())!;
+t("記録だけ（本番 shadow）は頼みの外＝入れない（--with-shadow で入れる）", cs.cls === "記録だけ" && !cs.include && classifyCandidate(ci({ sw: "SHADOWY", state: "記録だけ" }), facts(), { withShadow: true })!.include);
+t("段階（pct:10・yuma）は候補・段の字が出る", (() => { const r = classifyCandidate(ci({ sw: "STAGED_Y", state: "段階", staged: "pct:10", code: "staged" }), facts())!; return r.include && r.stage === "pct:10" && r.measured; })());
+t("on・退役・凍結・戻し口は一覧に出さない", ["on", "退役", "凍結", "戻し口"].every((s) => classifyCandidate(ci({ state: s as CandIn["state"] }), facts()) === null));
+const set = candidatesOf([ci({}), ci({ sw: "AIX_TEXT_ONLY" }), ci({ sw: "SHADOWY", state: "記録だけ" }), ci({ sw: "LLM_TEST_ALLOW_INTAKE_OPENAI" }), ci({ sw: "STAGED_Y", state: "段階", staged: "yuma", code: "staged" }), ci({ sw: "ZZ_ON", state: "on" })], facts());
+t("候補の組: on は候補だけ・外した物は keepOff（記録だけ・試験の道具は env を触らない）",
+  set.on.join() === "BRAIN_X,STAGED_Y" && set.keepOff.join() === "AIX_TEXT_ONLY" && set.rows.length === 5);
+t("一覧の数", (() => { const x = candTally(set.rows); return x["入れる（測れる）"] === 2 && x["外す: AIX の文"] === 1 && x["外す: 記録だけ"] === 1; })());
+t("読む形: env.NAME・\"NAME\"・env[\"NAME\"] は読む・コメントの名前だけは読まない",
+  readsName("const on = process.env.BRAIN_X === 'on';", "BRAIN_X") && readsName("stageOn(\"BRAIN_X\", cid, env)", "BRAIN_X") && readsName("env[\"BRAIN_X\"]", "BRAIN_X")
+  && !readsName("// BRAIN_X=on で入れる（既定 off）", "BRAIN_X") && !readsName("const BRAIN_XY = 1", "BRAIN_X"));
+
+// ─── 段の表の yuma・pct（統括役 12/23: 全部 on に入っているか・DROP と同じ一覧か） ───
+const ovr = [{ switch_name: "CODE_ON_PCT", stage: "pct:10" }, { switch_name: "TABLE_ONLY", stage: "yuma" }, { switch_name: "STAGED_Y", stage: "pct:50" }, { switch_name: "ALL_ROW", stage: "all" }, { switch_name: "OFF_ROW", stage: "off" }, { switch_name: "AIX_TEXT_ONLY", stage: "yuma" }];
+const ins = withTableStages([ci({}), ci({ sw: "CODE_ON_PCT", state: "on", code: "on" }), ci({ sw: "STAGED_Y", state: "off", code: "staged" }), ci({ sw: "AIX_TEXT_ONLY" }), ci({ sw: "ALL_ROW", state: "on", code: "on" })], ovr);
+t("表の pct はコードの既定が on でも段階として入る（スイッチの一生の on を上書き）", ins.find((i) => i.sw === "CODE_ON_PCT")?.state === "段階" && ins.find((i) => i.sw === "CODE_ON_PCT")?.staged === "pct:10");
+t("一生に無い表の yuma の名前も足す（コードの既定は staged）", ins.find((i) => i.sw === "TABLE_ONLY")?.state === "段階" && ins.find((i) => i.sw === "TABLE_ONLY")?.code === "staged");
+t("表の all・off の行は重ねない", ins.find((i) => i.sw === "ALL_ROW")?.state === "on" && !ins.some((i) => i.sw === "OFF_ROW"));
+const set2 = candidatesOf(ins, facts());
+const chk = tableStageCheck(ovr, set2);
+t("確かめ: yuma 2・pct 2 のうち全部 on に3・外した1（AIX の文・理由つき）・DROP に無い0",
+  chk.yuma.length === 2 && chk.pct.length === 2 && chk.inOn.join() === "CODE_ON_PCT,STAGED_Y,TABLE_ONLY" && chk.excluded.length === 1 && chk.excluded[0].sw === "AIX_TEXT_ONLY" && chk.excluded[0].cls === "AIX の文" && chk.missingFromDrop.length === 0);
+t("確かめ（悪い入力）: 候補の一覧に無い表の名前は DROP に無いと出る＝積む前に止める", tableStageCheck([{ switch_name: "NOT_LISTED", stage: "yuma" }], set2).missingFromDrop.join() === "NOT_LISTED");
+const gm = groupEnv({ group: "main", set: set2 }), go2 = groupEnv({ group: "on", set: set2 });
+t("main の DROP と全部 on で上げる名前は同じ一覧から（表の yuma・pct は main で =off・on で =on）",
+  gm.env.EXAM_STAGE_TABLE_DROP === go2.env.EXAM_STAGE_TABLE_DROP && ["CODE_ON_PCT", "STAGED_Y", "TABLE_ONLY"].every((x) => gm.env[x] === "off" && go2.env[x] === "on") && gm.env.AIX_TEXT_ONLY === "off" && go2.env.AIX_TEXT_ONLY === "off"
+  && dropFingerprint(gm.env.EXAM_STAGE_TABLE_DROP.split(",")) === dropFingerprint([...set2.keepOff, ...set2.on]));
+t("指紋: 並びに依らず同じ・名前が1つ違えば違う", dropFingerprint(["B", "A"]) === dropFingerprint(["A", "B"]) && dropFingerprint(["A", "B"]) !== dropFingerprint(["A", "C"]));
+
+// ─── 半分ずつ・組の env ───
+const names = ["E", "A", "C", "B", "D"];
+t("半分: a は前の半分（切り上げ）・b は後ろ・決まった順", pickHalf(names, "a").on.join() === "A,B,C" && pickHalf(names, "b").on.join() === "D,E" && pickHalf(names, "ab").on.join() === "C" && pickHalf(names, "").on.length === 5);
+t("半分: on と off で全部・重ならない", (() => { const h = pickHalf(names, "ba"); return h.on.join() === "D" && h.off.join() === "A,B,C,E"; })());
+assert.throws(() => pickHalf(names, "c")); n++;
+const ge = groupEnv({ group: "main", set: { on: ["B_ON", "A_ON"], keepOff: ["X_OFF"] } });
+t("main: 名前を全部 DROP・全部 =off", ge.env.EXAM_STAGE_TABLE_DROP === "A_ON,B_ON,X_OFF" && ge.env.A_ON === "off" && ge.env.B_ON === "off" && ge.env.X_OFF === "off" && ge.on.length === 0);
+const go = groupEnv({ group: "on", set: { on: ["B_ON", "A_ON"], keepOff: ["X_OFF"] } });
+t("on: 候補だけ =on・外した物は =off のまま", go.env.A_ON === "on" && go.env.B_ON === "on" && go.env.X_OFF === "off" && go.on.join() === "A_ON,B_ON");
+const gh = groupEnv({ group: "on", set: { on: ["B_ON", "A_ON", "C_ON"], keepOff: ["X_OFF"] }, half: "b" });
+t("on の半分: 残りの半分は =off を明示", gh.env.C_ON === "on" && gh.env.A_ON === "off" && gh.env.B_ON === "off" && gh.on.join() === "C_ON" && gh.off.length === 3);
+t("2つの組の違いは候補だけ（同じ名前の並び・同じ DROP）", Object.keys(ge.env).sort().join() === Object.keys(go.env).sort().join() && ge.env.EXAM_STAGE_TABLE_DROP === go.env.EXAM_STAGE_TABLE_DROP);
+t("rollout: DROP した名前は表の yuma より env の =off が先（試験の会話でも off）・on の組は all", (() => {
+  const o2 = [{ switch_name: "A_ON", stage: "yuma" }];
+  const before = stageOf("A_ON", { A_ON: "off" }, o2 as never).kind; const after = stageOf("A_ON", { ...ge.env }, o2 as never).kind; const onK = stageOf("A_ON", { ...go.env }, o2 as never).kind;
+  return before === "yuma" && after === "off" && onK === "all";
+})());
+t("_STAGE は組の値で入れる（NAME=on/off より先に読まれる・前と違う値を上書きした鍵を返す・関係ない鍵は触らない）", (() => { const e: Record<string, string | undefined> = { A_ON_STAGE: "all", B_ON_STAGE: "pct:10", X_OFF_STAGE: "off", Z_STAGE: "yuma", A_ON: "off" }; const s = pinStageEnv(e, ["B_ON"], ["A_ON", "X_OFF"]); return s.join() === "B_ON_STAGE,A_ON_STAGE" && e.A_ON_STAGE === "off" && e.B_ON_STAGE === "all" && e.X_OFF_STAGE === "off" && e.Z_STAGE === "yuma"; })());
+t("子が .env.local を読み直しても戻らない（node の --env-file は env に有る鍵を上書きしない＝入れた値が残る）", (() => {
+  const e: Record<string, string | undefined> = { ...ge.env };
+  pinStageEnv(e, ge.on, ge.off);
+  const fileLoad = (env: Record<string, string | undefined>, file: Record<string, string>) => { for (const [k, v] of Object.entries(file)) if (env[k] === undefined) env[k] = v; return env; };
+  const after = fileLoad(e, { A_ON_STAGE: "all", B_ON_STAGE: "pct:50" });
+  return stageOf("A_ON", after, [{ switch_name: "A_ON", stage: "yuma" }] as never).kind === "off" && stageOf("B_ON", after).kind === "off";
+})());
+t("全部 on の組も同じ: 候補は all・外した物は off（表に yuma があっても）", (() => {
+  const e: Record<string, string | undefined> = { ...go.env, X_OFF_STAGE: "all" };
+  pinStageEnv(e, go.on, go.off);
+  return stageOf("A_ON", e, [{ switch_name: "A_ON", stage: "yuma" }] as never).kind === "all" && stageOf("X_OFF", e, [{ switch_name: "X_OFF", stage: "pct:10" }] as never).kind === "off";
+})());
+
+// ─── 比べ ───
+const spec = new Map<string, SpecLite>([
+  ["q1", { id: "q1", accept: ["返信"], mustNot: ["2段:check"] }],
+  ["q2", { id: "q2", accept: ["AIX:物件", "2段:pickup"], mustNot: [] }],
+  ["q3", { id: "q3", accept: ["返信"], mustNot: [] }],
+  ["q4", { id: "q4", accept: ["AIX:estimate_sheet", "2段:estimate"], mustNot: ["返信"] }],
+]);
+const rb = (id: string, rep: number, brain: Record<string, unknown> | null, draft?: string | null, extra: Partial<ExamRowLite> = {}): ExamRowLite => ({ id, rep, brain, draft: draft === undefined ? null : { text: draft }, ...extra });
+const REPLY = { reply_mode: "auto_reply", reply_direction: "お答えする" };
+t("道: ブレインが AIX → AIX の種類", finalRouteOf(rb("q2", 1, { reply_mode: "aix", action: "property_send" }))!.code.codes.includes("AIX:物件"));
+t("道: 返信 → 下書きの文の約束（見張りと同じ網）", finalRouteOf(rb("q1", 1, REPLY, "空室状況を確認させて頂きます。"))!.code.codes.join() === "2段:check" && finalRouteOf(rb("q1", 1, REPLY, "承知しました。"))!.code.codes.join() === "返信");
+t("道: 下書きが無い回はブレインの符号", finalRouteOf(rb("q1", 1, { ...REPLY, two_stage: "check" }, null))!.from === "ブレイン（下書きなし）" && finalRouteOf(rb("q1", 1, { ...REPLY, two_stage: "check" }, null))!.code.codes.includes("2段:check"));
+t("合否: 約束を言ってはいけない番で確認の約束 → ✕・約束なし → ○", (rowVerdictOf(rb("q1", 1, REPLY, "空室状況を確認させて頂きます。"), spec.get("q1")) as { ok: boolean }).ok === false && (rowVerdictOf(rb("q1", 1, REPLY, "承知しました。"), spec.get("q1")) as { ok: boolean }).ok === true);
+t("合否: 見積書の番で見積の約束の返信は ○（果たす約束）・ただの返信は ✕", (rowVerdictOf(rb("q4", 1, REPLY, "御見積書を作成しお送りさせて頂きます。"), spec.get("q4")) as { ok: boolean }).ok && !(rowVerdictOf(rb("q4", 1, REPLY, "承知しました。"), spec.get("q4")) as { ok: boolean }).ok);
+t("数えない回: 失敗・混ざり・spec に無い", "skip" in rowVerdictOf(rb("q1", 1, REPLY, "x", { error: "boom" }), spec.get("q1")) && "skip" in rowVerdictOf(rb("q1", 1, REPLY, "x", { pcMismatch: ["家賃"] }), spec.get("q1")) && "skip" in rowVerdictOf(rb("q9", 1, REPLY, "x"), undefined));
+const table: TableRowLite[] = [
+  { id: "q1", kind: "guard", watch: 1, scene: "返信:質問", tags: ["guard-1202-1219"] },
+  { id: "q2", kind: "miss", watch: 2, scene: "AIX:property_send", tags: ["realmiss-1202-1219", "型M"] },
+  { id: "q3", kind: "guard", watch: 3, scene: "返信:質問", tags: [] },
+  { id: "q4", kind: "miss", watch: 4, scene: "AIX:estimate_sheet", tags: ["頼まれていない約束（入口で外れ）"] },
+];
+const mainRows = [rb("q1", 1, REPLY, "承知しました。"), rb("q1", 2, REPLY, "承知しました。"), rb("q2", 1, REPLY, "承知しました。"), rb("q2", 2, REPLY, "承知しました。"), rb("q3", 1, REPLY, "はい"), rb("q3", 2, REPLY, "空室を確認させて頂きます"), rb("q4", 1, REPLY, "承知しました。")];
+const onRows = [rb("q1", 1, REPLY, "空室状況を確認させて頂きます。"), rb("q1", 2, REPLY, "募集状況を確認させて頂きます。"), rb("q2", 1, { reply_mode: "aix", action: "property_send" }), rb("q2", 2, { reply_mode: "aix", action: "property_pickup" }), rb("q3", 1, REPLY, "はい"), rb("q3", 2, REPLY, "空室を確認させて頂きます")];
+const rep = compareGroups({ table, specs: spec, main: mainRows, on: onRows });
+const pr = (id: string) => rep.pairs.find((p) => p.id === id)!;
+t("比べ: 守りで main 2/2 → on 0/2 は悪くなった・確かな悪化", pr("q1").move === "悪くなった" && pr("q1").sure === "確かな悪化" && rep.guard.worse.join() === "q1" && rep.all.sureWorse.join() === "q1");
+t("比べ: 外れで main 0/2 → on 2/2 は良くなった・確かな直り", pr("q2").move === "良くなった" && pr("q2").sure === "確かな直り" && rep.miss.better.join() === "q2");
+t("比べ: 同じ率は同じ（確かな印なし）", pr("q3").move === "同じ" && pr("q3").sure === null);
+t("比べ: on に無い問題は比べられない・流れなかった問題に出る", pr("q4").move === "比べられない" && rep.notRun.on.join() === "q4" && rep.notRun.main.length === 0);
+t("札ごと: 型M・入口で外れの札で分ける", rep.byTag["型M"]?.better.join() === "q2" && rep.byTag["頼まれていない約束（入口で外れ）"]?.n === 1 && rep.byTag["頼まれていない約束（入口で外れ）"]?.compared === 0);
+t("数: 合格の回の合計", rep.all.mainPass === 3 && rep.all.mainReps === 7 && rep.all.onPass === 3 && rep.all.onReps === 6 && tallyRows(onRows, spec).get("q2")!.pass === 2);
+const lines = reportLines(rep, { main: "rt-main-1223", on: "rt-on-1223" });
+t("読む行: 悪くなった守り・入口で外れの注・流れなかった問題", lines.some((l) => l.includes("悪くなった守り: q1")) && lines.some((l) => l.includes("全部 on でも直らないのが正しい")) && lines.some((l) => l.includes("流れなかった問題")));
+
+console.log(`realmiss-candidates ok ${n}`);

@@ -1,0 +1,135 @@
+// scripts/lib/realmiss-compare.ts — 本物の外れの表の夜の比べ（main の組 × 作った直しを全部 on の組・純関数・DB なし・LLM なし）
+//
+// 2026-12-23 W2（統括役の頼み・KB a42e7458・台帳 #1428）:
+//   1回の答えの道は、本番の物差し（見張り line_watch_turns）と同じ線で読む＝表を作った時と同じ:
+//     ・ブレインが AIX → ブレインの AIX の種類（brain-exam-score.brainPathCode）
+//     ・ブレインが返信 → 下書きの文の約束（customer-sim-shadow.staffActsOf＝見張りの draft_acts と同じ網）→ 返信／2段:<種類>
+//       （brain-exam の --no-judge の下書きの符号は「返信」に寄る＝約束の外れが見えないので使わない）
+//     ・下書きが無い回（生成に失敗・下書きなし）はブレインの符号（brain-exam が下書きの段を外してブレインの段で採るのと同じ）
+//   合否は spec の accept／mustNot（brain-exam-score.judgePath）。回の失敗・混ざり（pcMismatch）は数えない（理由ごとに数える）
+//   問題ごとの率＝合格の回／数えた回。良くなった＝on の率が main より上・悪くなった＝下。確かな悪化＝main の回が全部合格で on の回が全部不合格
+//   札ごと（型M・頼まれていない約束（入口で外れ）・言ってはいけない:スタッフに無い約束・まとまりで道が動いた）と外れ／守り・場面で分けて出す
+import { staffActsOf } from "../../app/lib/customer-sim-shadow";
+import { brainPathCode, judgePath, type PathCode } from "./brain-exam-score";
+import { MUSTNOT_PROMISE_TAG, replyCodesOf } from "./realmiss-table";
+
+export type ExamRowLite = {
+  id: string; rep: number;
+  brain: Record<string, unknown> | null;
+  draft?: { text: string | null; skipped?: string; code?: string } | null;
+  draftSkippedNote?: string;
+  error?: string;
+  pcMismatch?: string[];
+};
+export type TableRowLite = { id: string; kind: "miss" | "guard"; watch: number; scene: string; tags: string[] };
+export type SpecLite = { id: string; accept: string[]; mustNot?: string[] };
+
+/** 札ごとに分けて出す札（決まった順） */
+export const SPLIT_TAGS = ["型M", "頼まれていない約束（入口で外れ）", MUSTNOT_PROMISE_TAG, "まとまりで道が動いた"] as const;
+
+export type RouteRead = { code: PathCode; from: "ブレイン（AIX）" | "下書きの文" | "ブレイン（下書きなし）" | "ブレイン（2択）" };
+/** 1回の答えの道（純関数） */
+export function finalRouteOf(r: ExamRowLite): RouteRead | null {
+  const b = r.brain;
+  if (!b) return null;
+  const bb = b as Parameters<typeof brainPathCode>[0] & { reply_mode?: unknown; two_choice_mode?: unknown };
+  if (bb && bb.two_choice_mode) return { code: brainPathCode(bb), from: "ブレイン（2択）" };
+  if (String(bb?.reply_mode ?? "") === "aix") return { code: brainPathCode(bb), from: "ブレイン（AIX）" };
+  const text = String(r.draft?.text ?? "").trim();
+  if (text) { const codes = replyCodesOf(staffActsOf(text)); return { code: { codes, hard: codes, label: codes.join("|") }, from: "下書きの文" }; }
+  return { code: brainPathCode(bb), from: "ブレイン（下書きなし）" };
+}
+
+export type RowVerdict = { ok: boolean; label: string; from: RouteRead["from"] } | { skip: string };
+/** 1回の合否（純関数） */
+export function rowVerdictOf(r: ExamRowLite, s: SpecLite | undefined): RowVerdict {
+  if (!s) return { skip: "spec に無い問題" };
+  if (r.error) return { skip: "回の失敗" };
+  if (r.pcMismatch?.length) return { skip: "条件の混ざり" };
+  const rt = finalRouteOf(r);
+  if (!rt) return { skip: "ブレインの答えが無い" };
+  const v = judgePath(rt.code, s.accept, s.mustNot ?? []);
+  return { ok: v.ok, label: rt.code.label, from: rt.from };
+}
+
+export type ProblemTally = { id: string; n: number; pass: number; labels: string[]; skips: string[] };
+/** 問題ごとの数（純関数） */
+export function tallyRows(rows: ReadonlyArray<ExamRowLite>, specs: ReadonlyMap<string, SpecLite>): Map<string, ProblemTally> {
+  const m = new Map<string, ProblemTally>();
+  for (const r of rows) {
+    const t = m.get(r.id) ?? { id: r.id, n: 0, pass: 0, labels: [], skips: [] };
+    const v = rowVerdictOf(r, specs.get(r.id));
+    if ("skip" in v) t.skips.push(v.skip);
+    else { t.n++; if (v.ok) t.pass++; t.labels.push(`${v.ok ? "○" : "✕"}${v.label}`); }
+    m.set(r.id, t);
+  }
+  return m;
+}
+const rateOf = (t: ProblemTally | undefined): number | null => (t && t.n ? t.pass / t.n : null);
+
+export type PairRow = { id: string; kind: "miss" | "guard"; watch: number; scene: string; tags: string[]; main: ProblemTally | null; on: ProblemTally | null; move: "良くなった" | "悪くなった" | "同じ" | "比べられない"; sure: "確かな悪化" | "確かな直り" | null };
+export type GroupSum = { n: number; compared: number; mainPass: number; onPass: number; mainReps: number; onReps: number; better: string[]; worse: string[]; sureWorse: string[]; sureBetter: string[] };
+export type CompareReport = { pairs: PairRow[]; all: GroupSum; miss: GroupSum; guard: GroupSum; byTag: Record<string, GroupSum>; byScene: Record<string, GroupSum>; notRun: { main: string[]; on: string[] }; skips: { main: Record<string, number>; on: Record<string, number> } };
+
+function emptySum(): GroupSum { return { n: 0, compared: 0, mainPass: 0, onPass: 0, mainReps: 0, onReps: 0, better: [], worse: [], sureWorse: [], sureBetter: [] }; }
+function addTo(s: GroupSum, p: PairRow) {
+  s.n++;
+  if (p.main) { s.mainPass += p.main.pass; s.mainReps += p.main.n; }
+  if (p.on) { s.onPass += p.on.pass; s.onReps += p.on.n; }
+  if (p.move === "比べられない") return;
+  s.compared++;
+  if (p.move === "良くなった") s.better.push(p.id);
+  if (p.move === "悪くなった") s.worse.push(p.id);
+  if (p.sure === "確かな悪化") s.sureWorse.push(p.id);
+  if (p.sure === "確かな直り") s.sureBetter.push(p.id);
+}
+/** 2つの組を比べる（純関数）。表の行の順に並べる */
+export function compareGroups(o: { table: ReadonlyArray<TableRowLite>; specs: ReadonlyMap<string, SpecLite>; main: ReadonlyArray<ExamRowLite>; on: ReadonlyArray<ExamRowLite> }): CompareReport {
+  const tm = tallyRows(o.main, o.specs), to = tallyRows(o.on, o.specs);
+  const pairs: PairRow[] = o.table.map((t) => {
+    const main = tm.get(t.id) ?? null, on = to.get(t.id) ?? null;
+    const a = rateOf(main ?? undefined), b = rateOf(on ?? undefined);
+    const move: PairRow["move"] = a == null || b == null ? "比べられない" : b > a ? "良くなった" : b < a ? "悪くなった" : "同じ";
+    const sure: PairRow["sure"] = a == null || b == null ? null : a === 1 && b === 0 ? "確かな悪化" : a === 0 && b === 1 ? "確かな直り" : null;
+    return { id: t.id, kind: t.kind, watch: t.watch, scene: t.scene, tags: t.tags, main, on, move, sure };
+  });
+  const all = emptySum(), miss = emptySum(), guard = emptySum();
+  const byTag: Record<string, GroupSum> = {}, byScene: Record<string, GroupSum> = {};
+  for (const p of pairs) {
+    addTo(all, p); addTo(p.kind === "miss" ? miss : guard, p);
+    for (const tag of SPLIT_TAGS) if (p.tags.includes(tag)) addTo((byTag[tag] ??= emptySum()), p);
+    addTo((byScene[p.scene] ??= emptySum()), p);
+  }
+  const skipTally = (m: Map<string, ProblemTally>) => { const s: Record<string, number> = {}; for (const t of m.values()) for (const k of t.skips) s[k] = (s[k] ?? 0) + 1; return s; };
+  return {
+    pairs, all, miss, guard, byTag, byScene,
+    notRun: { main: o.table.filter((t) => !tm.has(t.id)).map((t) => t.id), on: o.table.filter((t) => !to.has(t.id)).map((t) => t.id) },
+    skips: { main: skipTally(tm), on: skipTally(to) },
+  };
+}
+
+const pct = (p: number, n: number) => (n ? `${Math.round((p / n) * 100)}%` : "-");
+const ids = (xs: string[], k = 12) => (xs.length ? `${xs.slice(0, k).join(",")}${xs.length > k ? ` ほか${xs.length - k}` : ""}` : "なし");
+export function sumLine(name: string, s: GroupSum): string {
+  return `${name}: ${s.n}問（比べた ${s.compared}）・合格 main ${s.mainPass}/${s.mainReps}（${pct(s.mainPass, s.mainReps)}）→ on ${s.onPass}/${s.onReps}（${pct(s.onPass, s.onReps)}）・良くなった ${s.better.length}・悪くなった ${s.worse.length}・確かな悪化 ${s.sureWorse.length}`;
+}
+/** 読む行（純関数）。悪くなった守りの id を先に出す（半分ずつの絞りに使う） */
+export function reportLines(r: CompareReport, labels: { main: string; on: string }): string[] {
+  const out = [
+    `■ 本物の外れの表: main（${labels.main}）× 全部 on（${labels.on}）`,
+    `  ${sumLine("全部", r.all)}`,
+    `  ${sumLine("外れ", r.miss)}`,
+    `  ${sumLine("守り", r.guard)}`,
+    `  悪くなった守り: ${ids(r.guard.worse, 30)}`,
+    `  確かな悪化: ${ids(r.all.sureWorse, 30)}`,
+    `  直った外れ: ${ids(r.miss.better, 30)}`,
+  ];
+  for (const tag of SPLIT_TAGS) if (r.byTag[tag]) out.push(`  札 ${sumLine(tag, r.byTag[tag])}`);
+  if (r.byTag["頼まれていない約束（入口で外れ）"]) out.push("  ※ 頼まれていない約束（入口で外れ）は REPLY_NO_UNASKED_PROMISE の入口で当たらない番（W1 12/23）＝全部 on でも直らないのが正しい結果");
+  const sc = Object.entries(r.byScene).sort((a, b) => b[1].n - a[1].n);
+  for (const [k, s] of sc) out.push(`  場面 ${sumLine(k, s)}`);
+  if (r.notRun.main.length || r.notRun.on.length) out.push(`  流れなかった問題: main ${r.notRun.main.length}（${ids(r.notRun.main)}）・on ${r.notRun.on.length}（${ids(r.notRun.on)}）`);
+  const sk = (s: Record<string, number>) => Object.entries(s).map(([k, v]) => `${k} ${v}`).join("・") || "なし";
+  out.push(`  数えなかった回: main ${sk(r.skips.main)}／on ${sk(r.skips.on)}`);
+  return out;
+}
