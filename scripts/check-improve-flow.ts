@@ -22,6 +22,7 @@ import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalk
 import { stationMapServable } from "../app/lib/station-miss-learn";
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
+import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 
@@ -100,8 +101,9 @@ export function localExamFacts(nowMs: number, root = join(examCacheRoot(), "exam
   });
   const resDir = join(root, "results");
   const fileLabels = existsSync(resDir)
-    // .underlay は夜の土台の固まりの印（exam_runs には入れない・W2 12/23）
-    ? readdirSync(resDir).filter((f) => f.endsWith(".json") && !f.includes(".underlay")).filter((f) => { try { return nowMs - statSync(join(resDir, f)).mtimeMs <= 48 * H; } catch { return false; } }).map((f) => f.slice(0, -".json".length))
+    // 結果のファイルは入れ直し（exam-runs-sync）と同じ isQueueResultFile（.reps・.underlay・.leak-note は結果でない＝exam_runs に入らない）。
+    //   12/24 4:00 の点検で .reps を「DB に無い結果」に数える偽の赤が出た（srdc-on-1223b.reps・voa-on-1223b.reps）＝選び方が2つあって食い違っていた
+    ? readdirSync(resDir).filter((f) => isQueueResultFile(f)).filter((f) => { try { return nowMs - statSync(join(resDir, f)).mtimeMs <= 48 * H; } catch { return false; } }).map((f) => f.slice(0, -".json".length))
     : [];
   // 「DBには残せません」は、今の係の中で一番古い起動より後の行だけ数える（起動し直す前の古い係の行で、直した後も24時間赤が続かないように）
   const since = new Date(Math.max(nowMs - 24 * H, ...(started.length === RUNNER_LOCKS.length ? [Math.min(...started)] : []))).toISOString();
@@ -316,20 +318,27 @@ export async function cronNames(sb: SupabaseClient, nowMs: number, cacheFile = j
   return names;
 }
 
-/** 名前ごとの新しい60回（索引 (cron_name, started_at desc) で読む・10本ずつ）。終わりも ok も無いまま30分を超えた回は落ちた扱い（時間切れ） */
+/** cron_run_logs の行を回にする。--only の回（部分の回・result_json.only がある＝self-improve の --only=policy 等）は数えない。
+ *  12/24 W1: 12/23 に手で回した --only=policy の5回で self-improve の「いつもの間隔」が2時間に縮み、「止まっている」の偽の赤が出た
+ *  （26時間の行 self_improve_success_26h と同じ物差し＝全部の回だけ）。終わりも ok も無いまま30分を超えた回は落ちた扱い（時間切れ） */
+export function cronRunsOf(rows: ReadonlyArray<{ started_at: string; finished_at: string | null; ok: boolean | null; only?: string | null }>, nowMs: number): CronRun[] {
+  return rows.filter((r) => !r.only).map((r) => ({
+    at: r.started_at,
+    ok: !(r.ok === false || (r.ok === null && !r.finished_at && nowMs - Date.parse(r.started_at) > 30 * 60_000)),
+  }));
+}
+
+/** 名前ごとの新しい60回（索引 (cron_name, started_at desc) で読む・10本ずつ・--only の回は読む所で外す＝cronRunsOf でも外す） */
 export async function cronFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["cronJobs"]> {
   const names = await cronNames(sb, nowMs);
   if (!names) return null;
   const out: NonNullable<FlowFacts["cronJobs"]> = [];
   for (let i = 0; i < names.length; i += 10) {
     const part = names.slice(i, i + 10);
-    const res = await Promise.all(part.map((name) => sb.from("cron_run_logs").select("started_at, finished_at, ok").eq("cron_name", name).order("started_at", { ascending: false }).limit(60)));
+    const res = await Promise.all(part.map((name) => sb.from("cron_run_logs").select("started_at, finished_at, ok, only:result_json->>only").eq("cron_name", name).is("result_json->>only", null).order("started_at", { ascending: false }).limit(60)));
     for (let k = 0; k < part.length; k++) {
       if (res[k].error) return null;
-      const runs: CronRun[] = ((res[k].data ?? []) as Array<{ started_at: string; finished_at: string | null; ok: boolean | null }>).map((r) => ({
-        at: r.started_at,
-        ok: !(r.ok === false || (r.ok === null && !r.finished_at && nowMs - Date.parse(r.started_at) > 30 * 60_000)),
-      }));
+      const runs = cronRunsOf((res[k].data ?? []) as Array<{ started_at: string; finished_at: string | null; ok: boolean | null; only: string | null }>, nowMs);
       out.push({ name: part[k], runs });
     }
   }
