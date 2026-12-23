@@ -29,6 +29,8 @@ export type StageSrc = {
   staged: ReadonlyMap<string, Stage>;
   /** コードの既定の値（linkage-switch-defaults の on/off/shadow 等） */
   defaults: ReadonlyMap<string, string>;
+  /** 段で読むが、読む所ごとに既定の段が違う（`DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF` 等）名前＝コードの既定は決められない */
+  stagedUnknown?: ReadonlySet<string>;
 };
 
 const kindOfStage = (s: Stage): { kind: StageKind; pct: number | null } => (s.kind === "pct" ? { kind: "pct", pct: s.pct } : { kind: s.kind, pct: null });
@@ -69,6 +71,7 @@ export function prodStageOf(name: string, src: StageSrc): ProdStage {
   }
   const recorded = src.env != null && src.recordedPrefixes.some((p) => name.startsWith(p));
   if (!recorded && src.envNames?.has(name)) return { name, kind: "unknown", pct: null, from: "env", value: "?（名前だけ）", ...ignored };
+  if (staged && src.stagedUnknown?.has(name)) return { name, kind: "unknown", pct: null, from: "default", value: "?（読む所で既定が違う）" };
   if (staged) return { name, ...kindOfStage(staged), from: "default", value: stageText(staged) };
   const d = src.defaults.get(name);
   if (d != null) return { name, ...kindOfValue(d), from: "default", value: d, ...ignored };
@@ -230,6 +233,35 @@ export function overrideLedgerRows(
   return { rows, unlisted };
 }
 
+// ─── 4b. スイッチ → 材料の印（印の表に無い時はコードの印の名前で当てる） ───────────────
+/** コードが書く材料の印のキー（`materialMarks.x =`・`marks.x =`） */
+export function codeMarkKeysFromSource(src: string): string[] {
+  return [...new Set([...src.matchAll(/\b(?:materialMarks|marks)\.([a-z][a-z0-9_]{2,})\s*=(?!=)/g)].map((m) => m[1]))];
+}
+/** 印の表（SWITCH_TARGET_MARK・SWITCH_REACH）が先。無ければスイッチ名の小文字（頭の brain_ は外しても）がコードの印にある時だけそれ
+ *  （12/23 の昼: CHECK_PARTIAL_ACK_CLOSE・SECOND_RANK_WAIT_CLOSE は印 check_partial_ack_close 等を書くのに表に無く「印なし」と出ていた） */
+export function markOfSwitch(sw: string, table: (sw: string) => string | null, codeMarks: ReadonlySet<string>): string | null {
+  const t = table(sw);
+  if (t) return t;
+  const lc = sw.toLowerCase();
+  if (codeMarks.has(lc)) return lc;
+  const nb = lc.replace(/^brain_/, "");
+  return nb !== lc && codeMarks.has(nb) ? nb : null;
+}
+
+/** 段で読む読み手（stagedOn・stagedOnGlobal・stageOnNow・stageOn）の名前と、その呼び出しに書いた既定の段（STAGE_ALL・{ kind: "all" }＝all・三項＝?・無し＝off）。
+ *  12/23: CONDUCTOR_INTAKE は stageOnNow(…, { kind: "all" }) なのに名簿の外なので既定 off と読み、本番で毎番動いているのに off と出ていた */
+export function stagedReaderDefaultsFromSource(src: string): Array<{ name: string; def: "all" | "off" | "?" }> {
+  const out: Array<{ name: string; def: "all" | "off" | "?" }> = [];
+  // 後ろの字は先読み（?=）で取る＝同じ行の次の呼び出しを食べない
+  for (const m of src.matchAll(/\b(?:stagedOn(?:Global)?|stageOnNow|stageOn)\(\s*["'`]([A-Z][A-Z0-9_]+)["'`](?=([^\n]{0,160}))/g)) {
+    const args = m[2].split(/\b(?:stagedOn(?:Global)?|stageOnNow|stageOn)\(/)[0].split(")")[0];
+    const all = /\bSTAGE_ALL\b|kind:\s*["']all["']/.test(args);
+    out.push({ name: m[1], def: all ? (/\?(?!\?)/.test(args.replace(/\?\?/g, "")) ? "?" : "all") : "off" });
+  }
+  return out;
+}
+
 // ─── 4c. コードの既定（env の読み手の形から・段で読まない名前） ─────────────────
 /** 読み手の形からコードの既定を決める（`env.X ?? "on"`・`!== "off"`＝on／`=== "on"`・`on(env.X)`＝off）。
  *  同じ名前が on と off の両方の形で読まれていれば決めない（入れない）。process.env.X も env.X に当たる */
@@ -322,7 +354,8 @@ export function lineRowOf(line: MapLine, src: StageSrc, turns: readonly BrainTur
   void _u;
   const base = { ...rest, switches: [...line.switches], marks: [...line.marks], stages, live: !offSt.length && !unk.length, reach, use: useOf(line, turns), redo: redoOf(line.marks, turns), read };
   if (line.noPath) return { ...base, live: false, status: "no_path", why: line.note ?? "ブレインに届く道が無い" };
-  if (offSt.length) return { ...base, status: "off", why: `本番で効いていない: ${offSt.map(stageLabel).join("・")}` };
+  // off なのに届きの印がある＝段の読み違い（コードの既定の読み落とし）か、印がこのスイッチに依らない。状態は off のまま、なぜに出す
+  if (offSt.length) return { ...base, status: "off", why: `本番で効いていない: ${offSt.map(stageLabel).join("・")}${reach?.hit ? `・ただし届きの印 ${reach.hit}/${reach.n}（段の読み違いか、印がこのスイッチに依らない）` : ""}` };
   const unkWhy = unk.length ? `段が読めない（${unk.map(stageLabel).join("・")}）・` : "";
   if (unk.length && !reach?.hit) return { ...base, status: "no_mark", why: `${unkWhy}届きの印${reach ? ` 0/${reach.n}` : "なし"}` };
   if (!reach) return line.assume ? { ...base, status: "code", why: line.assume } : { ...base, status: "no_mark", why: `届いたかの印が無い（測れない）${stages.length ? `・${stages.map(stageLabel).join("・")}` : ""}` };

@@ -3,7 +3,7 @@
 import {
   prodStageOf, isLive, kindOfValue, turnOfRow, reachOf, parseRw, overrideCounts, overrideHarm, readCostOf, usdPerMonth, lineRowOf,
   ledgerChecks, doneButNotLive, childRefsOf, switchNamesInText, pullEvalView, pullEvalLine, countStatus, mapMorningLine,
-  metricRefsOf, metricFreshOf, ownerRequestGaps, morningLineOfMapFile, overrideLedgerRows, envReaderDefaults, problemLinks,
+  metricRefsOf, metricFreshOf, ownerRequestGaps, morningLineOfMapFile, overrideLedgerRows, envReaderDefaults, problemLinks, codeMarkKeysFromSource, markOfSwitch, stagedReaderDefaultsFromSource,
   type StageSrc, type BrainTurn, type DecisionRow, type MapLine, type LedgerItem, type OverrideDeps, type MetricRow,
 } from "../brain-link-map";
 import { winnerRule, aixKey } from "../read-to-use";
@@ -228,6 +228,30 @@ t("?? \"on\"・!== \"off\" は on", rd.get("ROUTE_TO_BRIEF") === "on" && rd.get(
 t("=== \"on\"・on(env.X) は off", rd.get("SIP_JUDGE") === "off" && rd.get("BRAIN_PRIORITY_KB_P1") === "off");
 t("同じ行の別の読みの形を取らない", rd.get("MIXED_A") === "off" && rd.get("MIXED_B") === "on");
 t("on と off の両方の形で読まれる名前・形の無い名前は決めない", !rd.has("BOTH_WAYS") && !rd.has("UNKNOWN_FORM"));
+
+console.log("⑫b スイッチ → 材料の印（表に無い時はコードの印の名前）");
+const cmk = new Set(codeMarkKeysFromSource('if (marks) marks.check_partial_ack_close = PARTIAL_ACK_TEXT.length;\nmaterialMarks.estimate_keep_alt = 1;\nif (marks.second_rank_wait_close === 1) x();\nmaterialMarks.deep_recheck_due = 2;'));
+t("コードの印のキー（= の書き込みだけ・=== の比べは拾わない）", [...cmk].sort().join() === "check_partial_ack_close,deep_recheck_due,estimate_keep_alt");
+const tbl = (x: string) => (x === "BRAIN_DEEP_RECHECK" ? "deep_recheck_due" : null);
+t("印の表が先", markOfSwitch("BRAIN_DEEP_RECHECK", tbl, cmk) === "deep_recheck_due");
+t("表に無い時はスイッチ名の小文字がコードの印にあればそれ", markOfSwitch("CHECK_PARTIAL_ACK_CLOSE", tbl, cmk) === "check_partial_ack_close");
+t("頭の BRAIN_ を外しても当てる・無ければ null", markOfSwitch("BRAIN_ESTIMATE_KEEP_ALT", tbl, cmk) === "estimate_keep_alt" && markOfSwitch("SECOND_RANK_WAIT_CLOSE", tbl, cmk) === null);
+
+console.log("⑫c 段で読む呼び出しに書いた既定の段");
+const sdf = stagedReaderDefaultsFromSource([
+  'if ((conductorIntakeMode() === "shadow" || await stageOnNow("CONDUCTOR_INTAKE", conversationId, { kind: "all" } /* 統括役（前倒し）: yuma → all */)) && x) {',
+  'const a = stagedOn("SW_OFF", env, STAGE_OFF) && stagedOn("SW_ALL", env, STAGE_ALL);',
+  'const b = stagedOn("SW_TERN", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF);',
+  'const c = stagedOnGlobal("SW_PLAIN", env);',
+  'const d = stagedOn("SW_NULLISH", env, opts ?? STAGE_ALL);',
+].join("\n"));
+const dOf = (n: string) => sdf.find((x) => x.name === n)?.def;
+t("{ kind: \"all\" } と STAGE_ALL は all・書いていなければ off", dOf("CONDUCTOR_INTAKE") === "all" && dOf("SW_ALL") === "all" && dOf("SW_OFF") === "off" && dOf("SW_PLAIN") === "off");
+t("同じ行の次の呼び出しの既定を取らない", dOf("SW_OFF") === "off");
+t("三項で決める既定は決められない（?）・?? は三項ではない", dOf("SW_TERN") === "?" && dOf("SW_NULLISH") === "all");
+const sQ = src({ staged: new Map([["SW_TERN", { kind: "off" as const }]]), stagedUnknown: new Set(["SW_TERN"]), table: new Map(), env: new Map() });
+t("読む所で既定が違う名前は読めない（unknown）", prodStageOf("SW_TERN", sQ).kind === "unknown" && prodStageOf("SW_TERN", src({ staged: new Map([["SW_TERN", { kind: "off" as const }]]), stagedUnknown: new Set(["SW_TERN"]), table: new Map([["SW_TERN", "all"]]) })).kind === "all");
+t("off なのに届きの印がある時は なぜ に出す（状態は off のまま）", (() => { const r = lineRowOf(L({ switches: ["NOT_STAGED"], marks: [{ src: "mark", key: "focus_brain_wide" }] }), s, turns); return r.status === "off" && /ただし届きの印 1\/2/.test(r.why); })());
 
 console.log("⑬ 試験の問題の届き・長い why の切り");
 const rowsP = [

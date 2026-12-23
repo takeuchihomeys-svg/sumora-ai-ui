@@ -20,7 +20,7 @@ import { dirname, join } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
   turnOfRow, lineRowOf, overrideCounts, overrideHarm, ledgerChecks, doneButNotLive, ownerRequestGaps, metricRefsOf, childRefsOf, countStatus, mapMorningLine, pullEvalView, pullEvalLine, usdPerMonth, prodStageOf, stageLabel, STATUS_JA,
-  envReaderDefaults, overrideLedgerRows, problemLinks, useTotal,
+  envReaderDefaults, overrideLedgerRows, problemLinks, useTotal, codeMarkKeysFromSource, markOfSwitch, stagedReaderDefaultsFromSource,
   type BrainTurn, type DecisionRow, type MapLine, type MarkRef, type LineRow, type LedgerItem, type LedgerCheck, type MetricRow, type PullEval, type StageSrc, type MapSummary, type OverrideCount,
 } from "./lib/brain-link-map";
 import { winnerRule, aixKey } from "./lib/read-to-use";
@@ -53,19 +53,23 @@ function tsFiles(dir: string, out: string[] = []): string[] {
 }
 /** 段の表を読む読み手（stagedOn・stagedOnGlobal・stageOnNow・stageOn）で読む名前と、app の env の読み手の形から決めたコードの既定（envReaderDefaults）。
  *  ファイルは1つずつ読んで捨てる（PC のメモリが少ない） */
-function codeScan(): { staged: Set<string>; readerDefaults: Map<string, "on" | "off"> } {
-  const s = new Set<string>();
+function codeScan(): { staged: Map<string, "all" | "off" | "?">; readerDefaults: Map<string, "on" | "off">; codeMarks: Set<string> } {
+  const sd = new Map<string, Set<"all" | "off" | "?">>(), codeMarks = new Set<string>();
   const seen = new Map<string, Set<"on" | "off">>();
   const appRoot = join(ROOT, "app");
   for (const f of [...tsFiles(appRoot), ...tsFiles(join(ROOT, "scripts"))]) {
     let src = ""; try { src = readFileSync(f, "utf8"); } catch { continue; }
-    for (const m of src.matchAll(/\b(?:stagedOn(?:Global)?|stageOnNow|stageOn)\(\s*["'`]([A-Z][A-Z0-9_]+)["'`]/g)) s.add(m[1]);
+    // 既定の段は app の読み手だけで決める（台本の読みは本番の既定ではない）・名前は両方から
+    for (const r of stagedReaderDefaultsFromSource(src)) { const set = sd.get(r.name) ?? sd.set(r.name, new Set()).get(r.name)!; if (f.startsWith(appRoot)) set.add(r.def); }
     if (!f.startsWith(appRoot)) continue;
     for (const [k, v] of envReaderDefaults(src)) (seen.get(k) ?? seen.set(k, new Set()).get(k)!).add(v);
+    for (const k of codeMarkKeysFromSource(src)) codeMarks.add(k);
   }
+  const staged = new Map<string, "all" | "off" | "?">();
+  for (const [k, vs] of sd) staged.set(k, vs.size === 0 ? "off" : vs.size === 1 ? [...vs][0] : "?");
   const readerDefaults = new Map<string, "on" | "off">();
   for (const [k, vs] of seen) if (vs.size === 1) readerDefaults.set(k, [...vs][0]);
-  return { staged: s, readerDefaults };
+  return { staged, readerDefaults, codeMarks };
 }
 
 // ─── 状況の表の効き（DB なし） ─────────────────────────────────────
@@ -152,10 +156,12 @@ async function main() {
   const { loadCodeOnSet } = await import("./lib/ledger-lag-load");
   const names = await loadCodeNames(ROOT);
   const codeOn = await loadCodeOnSet(ROOT);
-  const { staged: stagedNames, readerDefaults } = codeScan();
+  const { staged: stagedNames, readerDefaults, codeMarks } = codeScan();
+  // 段で読む名前: 名簿の外は呼び出しに書いた既定の段（{ kind: "all" }・STAGE_ALL＝all・読む所で違う＝決められない）・名簿の既定が正
   const staged = new Map<string, import("../app/lib/rollout").Stage>();
-  for (const n of stagedNames) staged.set(n, { kind: "off" });
-  for (const r of STAGED_SWITCHES) staged.set(r.name, r.defaultStage);
+  const stagedUnknown = new Set<string>();
+  for (const [n, d] of stagedNames) { staged.set(n, { kind: d === "all" ? "all" : "off" }); if (d === "?") stagedUnknown.add(n); }
+  for (const r of STAGED_SWITCHES) { staged.set(r.name, r.defaultStage); stagedUnknown.delete(r.name); }
   // コードの既定: process.env.X の名前は off を仮に置き → env の読み手の形（`env.X ?? "on"`・`on(env.X)` 等・12/23 の昼に BRAIN_PRIORITY_KB_P1・ROUTE_TO_BRIEF が読めなかった）
   //   → 既定 on の形（ledger-lag の codeDefaultOnNamesFromSource）→ 連携の既定の表、の順に上書き
   const defaults = new Map<string, string>();
@@ -169,7 +175,7 @@ async function main() {
   const envVals = bsv?.[0] ? new Map(Object.entries(parseSwitchText((bsv[0] as { switches: string }).switches))) : null;
   const envNamesFile = arg("env-names");
   const envNames = envNamesFile && existsSync(envNamesFile) ? new Set(readFileSync(envNamesFile, "utf8").split(/\r?\n/).map((s) => s.trim().split(/\s+/)[0]).filter((s) => /^[A-Z][A-Z0-9_]+$/.test(s))) : null;
-  const src: StageSrc = { table: new Map(((ro ?? []) as Array<{ switch_name: string; stage: string }>).map((r) => [r.switch_name, r.stage])), env: envVals, envNames, recordedPrefixes: SWITCH_PREFIXES, staged, defaults };
+  const src: StageSrc = { table: new Map(((ro ?? []) as Array<{ switch_name: string; stage: string }>).map((r) => [r.switch_name, r.stage])), env: envVals, envNames, recordedPrefixes: SWITCH_PREFIXES, staged, defaults, stagedUnknown };
   const known = new Set<string>([...names.switches, ...staged.keys(), ...defaults.keys()]);
 
   // ── 番（見張りの番 → 判断の記録 → brain_fresh の入力） ──
@@ -246,7 +252,7 @@ async function main() {
     const um = USED_MARKERS[mark] ?? USED_MARKERS[OWN_ROWS.find((r) => r.mark === mark)?.key ?? ""];
     return um ? (t) => um(t.digest ?? {}) : undefined;
   };
-  const markOf = (sw: string): string | null => SWITCH_TARGET_MARK[sw] ?? SWITCH_REACH[sw]?.mark ?? null;
+  const markOf = (sw: string): string | null => markOfSwitch(sw, (x) => SWITCH_TARGET_MARK[x] ?? SWITCH_REACH[x]?.mark ?? null, codeMarks);
   const matNames = new Set<string>([...STAGED_SWITCHES.map((r) => r.name), ...Object.keys(SWITCH_TARGET_MARK), ...Object.keys(SWITCH_REACH).filter((k) => SWITCH_REACH[k]?.mark)]);
   for (const sw of [...matNames].sort()) {
     const m = markOf(sw);
