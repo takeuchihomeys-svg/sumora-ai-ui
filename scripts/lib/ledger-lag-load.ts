@@ -3,6 +3,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchAllRowsResult } from "./fetch-all-rows";
 import { codeDefaultOnNamesFromSource, ledgerLagRows, prodStageMap, LAG_STAGES, type LagItem, type LagRow } from "../../app/lib/ledger-lag";
 
 function tsFiles(dir: string, out: string[] = []): string[] {
@@ -32,7 +33,8 @@ export async function loadCodeOnSet(root: string = process.cwd()): Promise<Set<s
 
 export async function runLedgerLag(sb: SupabaseClient, root?: string): Promise<LagRow[]> {
   const [{ data: items, error: e1 }, { data: ro, error: e2 }] = await Promise.all([
-    sb.from("work_items").select("id,title,stage,switch_name,next_step").in("stage", [...LAG_STAGES]).limit(3000),
+    // 2026-12-24 作業員W1（KB 4dfe36db・統括役の頼み「見張りが読む所を先に」）: .limit(N>1000) は1回 1,000行で静かに切れる＝.range で全部読む
+    fetchAllRowsResult<LagItem>((a, b) => sb.from("work_items").select("id,title,stage,switch_name,next_step").in("stage", [...LAG_STAGES]).order("id").range(a, b), { label: "ledger-lag work_items", enabled: true }),
     sb.from("rollout_overrides").select("switch_name,stage").limit(2000),
   ]);
   if (e1) throw new Error(e1.message);

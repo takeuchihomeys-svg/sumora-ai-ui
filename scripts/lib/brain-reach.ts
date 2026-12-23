@@ -17,6 +17,7 @@ import { SWITCH_TARGET_MARK } from "./exam-snapshot-need";
 import { writeHourOk } from "./auto-forecast";
 import { REACH_PLACES, WHERE_JA } from "./reach-place-table";
 import { findOpenDuplicate, mergeNextStep, titleHeadOf, type OpenRow } from "./ledger-dedup";
+import { fetchAllRowsResult } from "./fetch-all-rows";
 
 export const REACH_WINDOW_DAYS = 7;
 const D = 86_400_000;
@@ -80,7 +81,8 @@ export async function brainReach(sb: SupabaseClient, o: { now?: number; write?: 
   const now = o.now ?? Date.now();
   const out: BrainReachOut = { lines: [], closed: 0, reached: 0, reachPct: null, noMark: 0, added: 0 };
   const [{ data: wi, error }, { data: ro }] = await Promise.all([
-    sb.from("work_items").select("id,stage,title,owner,switch_name").not("switch_name", "is", null).limit(5000),
+    // 2026-12-24 作業員W1（KB 4dfe36db・統括役の頼み「見張りが読む所を先に」）: .limit(N>1000) は1回 1,000行で静かに切れる＝.range で全部読む
+    fetchAllRowsResult<{ id: number; stage: string; title: string; owner: string | null; switch_name: string }>((a, b) => sb.from("work_items").select("id,stage,title,owner,switch_name").not("switch_name", "is", null).order("id").range(a, b), { label: "brain-reach work_items", enabled: true }),
     sb.from("rollout_overrides").select("switch_name,stage,updated_at").limit(1000),
   ]);
   if (error) { out.lines.push(`- ブレインへの届き: 台帳を読めない（${error.message}）`); return out; }
@@ -97,7 +99,7 @@ export async function brainReach(sb: SupabaseClient, o: { now?: number; write?: 
   const started: Array<{ it: (typeof targets)[number]; startMs: number }> = [];
   for (let i = 0; i < markTargets.length; i += 200) {
     const ids = markTargets.slice(i, i + 200).map((x) => x.id);
-    const { data: ev } = await sb.from("work_item_events").select("item_id,at").in("item_id", ids).eq("to_stage", "on").order("at", { ascending: true }).limit(5000);
+    const { data: ev } = await fetchAllRowsResult<{ item_id: number; at: string }>((a, b) => sb.from("work_item_events").select("item_id,at").in("item_id", ids).eq("to_stage", "on").order("at", { ascending: true }).order("id").range(a, b), { label: "brain-reach work_item_events", enabled: true }); // 2026-12-24 作業員W1: .limit(5000)→.range
     const first = new Map<number, number>();
     for (const e of (ev ?? []) as Array<{ item_id: number; at: string }>) if (!first.has(e.item_id)) first.set(e.item_id, Date.parse(e.at));
     for (const it of markTargets.slice(i, i + 200)) {
@@ -107,7 +109,7 @@ export async function brainReach(sb: SupabaseClient, o: { now?: number; write?: 
   }
   // 2026-12-10 作業員F（統括役の頼み・二重の台帳の行の根本）: 開いた行は switch_name の有無に関わらず読む（足す行には switch_name が無いので、
   //   前は次の朝の重ね防止に入らず毎朝もう1行足していた）。題の頭か switch_name が同じ開いた行があれば足さずに next_step を更新（scripts/lib/ledger-dedup）
-  const { data: openAll } = await sb.from("work_items").select("id,title,stage,switch_name,next_step").not("stage", "in", "(done,dropped)").limit(5000);
+  const { data: openAll } = await fetchAllRowsResult<OpenRow>((a, b) => sb.from("work_items").select("id,title,stage,switch_name,next_step").not("stage", "in", "(done,dropped)").order("id").range(a, b), { label: "brain-reach open", enabled: true }); // 2026-12-24 作業員W1: .limit(5000)→.range（開いた行が 1,000 を超えると重ね防止から漏れる）
   const openRows: OpenRow[] = ((openAll ?? []) as OpenRow[]).slice();
   const canWrite = !!o.write && writeHourOk(now);
   const rows: string[] = [];

@@ -9,6 +9,7 @@
 //   前の値は本番に入る前の日までの quality_daily の最新（forecast_before）。幅は forecastCheck が「前の値 −2pt」で作る（NO_BAND_TOL）
 //   書くのは --write の時だけ・JST 9〜22時は書かない（統括役: 書き込みは22時以降・毎朝の1枚は 9時前）
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchAllRowsResult } from "./fetch-all-rows";
 
 export const AUTO_FORECAST_WINDOW_DAYS = 7;
 export type AutoForecast = { metric: string; scope: string; basis: string } | { skip: string };
@@ -31,7 +32,8 @@ export async function applyAutoForecasts(sb: SupabaseClient, o: { write?: boolea
   const now = o.now ?? Date.now();
   const out: AutoForecastOut = { lines: [], planned: 0, skipped: 0, written: 0 };
   const [{ data: wi, error }, { data: ro }] = await Promise.all([
-    sb.from("work_items").select("id,stage,switch_name,forecast_metric,forecast_basis").not("switch_name", "is", null).not("stage", "in", "(done,dropped)").limit(3000),
+    // 2026-12-24 作業員W1（KB 4dfe36db・統括役の頼み「見張りが読む所を先に」）: .limit(N>1000) は1回 1,000行で静かに切れる＝.range で全部読む
+    fetchAllRowsResult<Item>((a, b) => sb.from("work_items").select("id,stage,switch_name,forecast_metric,forecast_basis").not("switch_name", "is", null).not("stage", "in", "(done,dropped)").order("id").range(a, b), { label: "auto-forecast work_items", enabled: true }),
     sb.from("rollout_overrides").select("switch_name,stage,updated_at").limit(1000),
   ]);
   if (error) { out.lines.push(`- 見込みの自動: 台帳を読めない（${error.message}）`); return out; }

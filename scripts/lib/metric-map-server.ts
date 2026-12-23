@@ -2,6 +2,7 @@
 //   純な計算は app/lib/metric-map.ts。ここは DB の読み書きだけ。
 //   重い読み（60日の AIX の番の木）は夜（JST 22〜9時）だけ・1日1回（今日の行があれば作らない）。昼は前に作った木を読むだけ（営業時間は全件読みしない）。
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchAllRowsResult } from "./fetch-all-rows";
 import { checkConductor } from "../check-conductor";
 import { feelingAppealTurnsOf, type FeelingAppealRow } from "../../app/lib/feeling-appeal-map";
 import { pickupUnderstandTurnsOf, type PickupUnderstandRow } from "../../app/lib/pickup-understand-map";
@@ -30,7 +31,8 @@ const normItem = (r: Record<string, unknown>): ItemRow => ({ ...(r as unknown as
 
 /** 見込みの付いた作業（数か葉のどちらかがある・done/dropped も突き合わせのため読む） */
 export async function loadForecastItems(sb: SupabaseClient): Promise<ItemRow[]> {
-  const { data, error } = await sb.from("work_items").select(ITEM_COLS).or("forecast_metric.not.is.null,forecast_leaf.not.is.null").limit(1000);
+  // 2026-12-24 作業員W1（KB 4dfe36db・統括役の頼み「見張りが読む所を先に」）: .limit(N>1000) は1回 1,000行で静かに切れる＝.range で全部読む（ちょうど .limit(1000) も同じ）
+  const { data, error } = await fetchAllRowsResult<Record<string, unknown>>((a, b) => sb.from("work_items").select(ITEM_COLS).or("forecast_metric.not.is.null,forecast_leaf.not.is.null").order("id").range(a, b), { label: "metric-map work_items", enabled: true });
   if (error) throw new Error(`work_items: ${error.message}`);
   return ((data ?? []) as Array<Record<string, unknown>>).map(normItem);
 }

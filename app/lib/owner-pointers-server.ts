@@ -5,6 +5,7 @@
 //   recordPointerExam … 夜の全部の部が終わった後に1回（label の一覧）。その行の exam_qids が全部 compared に入り、どれも worseSure に無い時だけ exam_passed へ。
 //                        揺れ（flaky）だけの時は進めず events に残す。二分の子（-bA/-bB）の結果は呼ぶ側で外して渡す
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { readRowsUpTo } from "./read-all-rows";
 import { canAdvance, exampleTurnRefsOf, kbPointerToLink, planPointerSweep, pointerFromKb, pointerFromWorkItem, withExampleTurns, type KbLite, type PointerLite, type PointerState, type WorkItemLite } from "./owner-pointers";
 
 const POINTER_LITE_COLS = "id,source,source_ref,kb_ids,work_item_ids,state,said_at";
@@ -110,7 +111,8 @@ export async function sweepPointers(sb: SupabaseClient, o: { sinceIso: string; d
   // only: 片方だけ掃く（古い幅の台帳だけ埋める時など）。読まない側は空
   const [kb, wi, ps] = await Promise.all([
     o.only === "work_items" ? { data: [], error: null } : sb.from("system_design_thinking").select("id,title,insight,context,tags,created_at").eq("is_current", true).gte("created_at", o.sinceIso).order("created_at").limit(2000),
-    o.only === "kb" ? { data: [], error: null } : sb.from("work_items").select("id,title,requested_quote,requested_at,created_at,stage,kb_ids,switch_name").eq("origin", "owner_request").gte("created_at", o.sinceIso).order("created_at").limit(2000),
+    // 2026-12-24 作業員W1（KB 4dfe36db）: 台帳の読みは .range で全部（.limit(2000) は 1,000行で静かに切れる）
+    o.only === "kb" ? { data: [], error: null } : readRowsUpTo<WorkItemLite>((a, b) => sb.from("work_items").select("id,title,requested_quote,requested_at,created_at,stage,kb_ids,switch_name").eq("origin", "owner_request").gte("created_at", o.sinceIso).order("created_at").order("id").range(a, b), 200_000, true),
     sb.from("owner_pointers").select(POINTER_LITE_COLS).order("id").limit(5000),
   ]);
   for (const r of [kb, wi, ps]) if (r.error) throw new Error(`帳面の掃きの読み: ${r.error.message}`);

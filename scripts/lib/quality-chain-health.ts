@@ -6,6 +6,7 @@
 //   ③ 上位の型が台帳「材料に下げる: <鍵>」「AIX の根本: <鍵>」の行になったか・その行の段（案→試験→段上げ→直った）。7日動いていない行は赤
 //   ④ 直した型（段が on／done）の件数が段上げの後に減ったか（効き目）。7日たって減っていなければ「効いていない直し」で赤
 //   晩の鍵（nightKeyOf と同じ・JST の日付を12時で切る）。朝に読む「昨夜」は nightKeyOf(今−12時間)。
+import { fetchAllRowsResult } from "./fetch-all-rows";
 export type QRow = { day: string; metric: string; scope: string; value: number | null; n: number | null; detail: Record<string, unknown> | null };
 export type LedRow = { id: number; title: string; stage: string; updated_at: string | null; created_at: string | null };
 export type LedEvent = { item_id: number; at: string; to_stage: string | null };
@@ -107,7 +108,7 @@ export async function qualityChainHealth(sb: { from: (t: string) => any }, nowMs
   const ids = led.map((l) => l.id);
   const ev: LedEvent[] = [];
   for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await sb.from("work_item_events").select("item_id,at,to_stage").in("item_id", ids.slice(i, i + 200)).limit(2000);
+    const { data } = await fetchAllRowsResult<LedEvent>((a, b) => sb.from("work_item_events").select("item_id,at,to_stage").in("item_id", ids.slice(i, i + 200)).order("id").range(a, b), { label: "quality-chain work_item_events", enabled: true }); // 2026-12-24 作業員W1: .limit(2000)→.range
     ev.push(...((data ?? []) as LedEvent[]));
   }
   return chainHealth(rows, led, ev, nowMs);
