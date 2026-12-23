@@ -138,6 +138,10 @@ ok("駅の行は配る（hardcoded・manual・line_stations:1208・drift_fix:120
   ok("配る口 on: 空の表でも落ちない", stationMapRowsToServe([], true).stations.length === 0 && stationMapRowsToServe([], true).held_back === 0);
   const route = readFileSync(join(__dirname, "../../api/station-map/route.ts"), "utf8");
   ok("配線: GET が stationMapRowsToServe を段のスイッチで呼ぶ", route.includes("stationMapRowsToServe(data ?? [], stagedOn(\"STATION_MAP_SERVE_STATIONS_ONLY\"))"));
+  // 2026-12-23 統括役（W1 の見つけ）: 入れ物の外で読むと冷えた実体では表の all が効かない→段の表を読んで入れ物に入ってから段を読む
+  const getBody = route.slice(route.indexOf("export async function GET"), route.indexOf("export async function POST"));
+  const enterAt = getBody.indexOf("enterSwitchStage(ctx)"), readAt = getBody.indexOf("stagedOn(\"STATION_MAP_SERVE_STATIONS_ONLY\")");
+  ok("配線: GET は段の表を読んで入れ物に入ってから段を読む", getBody.includes("loadSwitchStageCtx(null)") && enterAt >= 0 && readAt > enterAt, { enterAt, readAt });
   const reg = readFileSync(join(__dirname, "../switch-stage.ts"), "utf8");
   ok("名簿: STATION_MAP_SERVE_STATIONS_ONLY は既定 off で1本だけ", (reg.match(/name: "STATION_MAP_SERVE_STATIONS_ONLY", defaultStage: \{ kind: "off" \}/g) ?? []).length === 1);
 }

@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { deriveSiteLines } from "@/app/lib/station-line-maps";
 import { stationMapRowsToServe } from "@/app/lib/station-miss-learn";
-import { stagedOn } from "@/app/lib/switch-stage";
+import { stagedOn, loadSwitchStageCtx, enterSwitchStage } from "@/app/lib/switch-stage";
 
 function getDb() {
   return createClient(
@@ -18,10 +18,16 @@ function getDb() {
 //   スイッチ STATION_MAP_SERVE_STATIONS_ONLY（段で読む・既定 off＝今まで通り全部）が on の時だけ外す（app/lib/station-miss-learn.ts stationMapRowsToServe）
 export async function GET() {
   const db = getDb();
-  const { data, error } = await db
-    .from("station_map")
-    .select("token, ward, realpro_lines, itandi_lines, reins_line, confidence, source, priority")
-    .order("created_at", { ascending: false });
+  // 2026-12-23 統括役（W1 の見つけ）: 入れ物の外の stagedOn は、その実体が5分以内に表を読んでいた時だけ表の all が効く（冷えた実体・間の空いた実体は env だけ＝off）。
+  //   拡張は開いた時にしかこの口を呼ばないので、表で all にしても大半の回で off のままになる。駅の表の読みと並べて段の表を読み、入れ物に入ってから段を読む（待ちは増えない）
+  const [ctx, { data, error }] = await Promise.all([
+    loadSwitchStageCtx(null),
+    db
+      .from("station_map")
+      .select("token, ward, realpro_lines, itandi_lines, reins_line, confidence, source, priority")
+      .order("created_at", { ascending: false }),
+  ]);
+  enterSwitchStage(ctx);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
