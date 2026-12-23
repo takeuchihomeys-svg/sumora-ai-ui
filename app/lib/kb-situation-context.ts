@@ -50,6 +50,13 @@ export function contextQualifiersOf(lastStaff: string | null | undefined): Quali
   return out;
 }
 
+/** 前のこちらの通: 新しい順の通の並びで、お客様でない通のうち文のある一番新しい物（無ければ null）。
+ *  brain-core の考え方の本の lastStaffForBook（:5252 の式）と同じ答え＝試験で確かめる。brain-core は facts.lastStaff にこれを渡す1つだけ（分岐はここに置く・設計知見 ac338e01）。
+ *  使うのは BRAIN_KB_SIT_CONTEXT=on の時だけ（pullPriorityKb の context）＝off の時の答えは変わらない。DB は読まない（既に読んだ通の並びから） */
+export function lastStaffOf(messagesNewestFirst: ReadonlyArray<{ sender: string; text?: string | null }>): string | null {
+  return messagesNewestFirst.find((m) => m.sender !== "customer" && !!(m.text ?? "").trim())?.text ?? null;
+}
+
 /** 決めの側: (a) 一手を決める中身の決めは handling に・(b) 題に前のこちらの通の条件がある決めはその条件付き */
 export function refineForContext<T extends KbSituation>(s: T, title: string): T {
   const q = new Set(s.qualifiers ?? []);

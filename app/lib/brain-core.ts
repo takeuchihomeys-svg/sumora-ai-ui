@@ -5230,12 +5230,12 @@ ${history}`;
   let priorityPulledText = "";
   let ownerBookCards: string[] | undefined; // 2026-12-01 作業員A（D の見つけ）: 考え方の本で引いたカードの id（記録だけ）
   if (BRAIN_PRIORITY_STEP_ON && priorityRetrievalOn()) {
-    const { pullPriorityKb } = await import("@/app/lib/brain-priority-server");
+    const { pullPriorityKb, lastStaffOf } = await import("@/app/lib/brain-priority-server");
     const sceneNow: string | null = brainScene ?? resolveReplyScene({ customerText: unrepliedTurn.text ?? "" }).scene ?? null;
-    // 2026-12-01 作業員L（#902・BRAIN_PRIORITY_KB_SITUATION・既定 off）: 番の事実（台帳の見積・物件・内覧・残った約束・段）。off の時は使わない
+    // 2026-12-01 作業員L（#902・BRAIN_PRIORITY_KB_SITUATION・既定 off）: 番の事実（台帳の見積・物件・内覧・残った約束・段）。off の時は使わない／12/23 W1（#818 R2）: 前のこちらの通 lastStaff（BRAIN_KB_SIT_CONTEXT の時だけ使う・ac338e01）
     const pulled = await pullPriorityKb(supabase, sceneNow, unrepliedTurn.text ?? "", {
       hasImage: unrepliedTurn.hasImage, estimateSent: brainLedger.facts.estimateSent, propertiesSent: brainLedger.facts.propertiesSentCount,
-      viewingBooked: viewings.some((v) => v.status === "scheduled"), promiseOpen: !!promiseBrainText.trim(), status: convStatus, firstContact: convStatus === "first_reply",
+      viewingBooked: viewings.some((v) => v.status === "scheduled"), promiseOpen: !!promiseBrainText.trim(), status: convStatus, firstContact: convStatus === "first_reply", lastStaff: lastStaffOf(typedMessages),
     });
     { const nSit = pulled.rows.filter((r) => r.sit).length; if (nSit) materialMarks.kb_situation = nSit; }
     const sit = {

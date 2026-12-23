@@ -11,6 +11,8 @@ import { priorityKbSituationOn, turnSituationOf, matchKbSituations, factTopicsOf
 import kbSituationsJson from "@/app/lib/kb-situations.json";
 // 2026-12-23 作業員W1（台帳 #818・R2・BRAIN_KB_SIT_CONTEXT 既定 off）: 一手を決める中身の決め・前のこちらの通の条件・前のこちらの通で確かめた決めを先に
 import { kbSitContextOn, contextQualifiersOf, refineForContext, preferContextMatches } from "@/app/lib/kb-situation-context";
+/** brain-core が pullPriorityKb と同じ取り寄せ（同じ import の行）で受け取る＝brain-core に import の行を足さない */
+export { lastStaffOf } from "@/app/lib/kb-situation-context";
 /** 決定の状況（app/lib/kb-situations.json・scripts/kb-situation.ts --structure）。id → 状況 */
 const KB_SITUATIONS: ReadonlyMap<string, KbSituation> = new Map(((kbSituationsJson as { items?: KbSituation[] }).items ?? []).map((s) => [s.id, s]));
 /** 状況で引く P1 の上限（状況が同じ決定だけ・少なく） */
