@@ -67,7 +67,7 @@ const OUT_OF_OSAKA_RE_OLD = /兵庫|神戸|西宮|芦屋|宝塚|伊丹|川西|�
 // 2026-12-15 作業員W2（竹内さんの決め 12/15 92b034a2・統括役）: 上の表は近くの府県と東京・神奈川・愛知・福岡だけで、愛媛（af78236a 12/11）等が抜け、
 //   内覧の対象外の事実（COMPANY_FACT_VIEWING_AREA・本番 all）が出なかった。大阪府以外の46都道府県と主な市を足す（決定論の直し・戻す COMPANY_FACT_AREA_ALL_PREFS=off）。
 //   人の名字・大阪府内の地名と重なる物は「県・市」付きだけ（千葉・山口・石川・長崎・宮崎 等は名字・福島は大阪市福島区・長野は河内長野市・津市は泉大津市・岡山は枚方の岡山手）
-export const KANSAI_OUTSIDE_OSAKA_SRC = "兵庫|神戸|西宮|芦屋|宝塚|伊丹|川西|明石|姫路|加古川|三田市|京都|宇治|長岡京|奈良|生駒|滋賀|(?<!泉)大津|草津|和歌山"; // 泉大津市（大阪府）を外す（前の表の誤当たり）
+export const KANSAI_OUTSIDE_OSAKA_SRC = "兵庫|神戸|西宮|芦屋|宝塚|伊丹|(?<!中)川西|明石|姫路|加古川|三田市|京都|宇治|長岡京|奈良|生駒|滋賀|(?<!泉)大津|草津|和歌山"; // 泉大津市（大阪府）を外す（前の表の誤当たり）・2026-12-24 W1: 大阪市生野区の中川西を外す（110b3053 09/30「中川西一戸建」に内覧の対象外が付いていた）
 export const FAR_AREA_SRC = [
   "北海道", "札幌", "函館", "青森県", "青森市", "岩手", "盛岡市", "宮城県", "仙台", "秋田県", "秋田市", "山形県", "山形市", "福島県",
   "茨城", "栃木県", "宇都宮市", "群馬", "埼玉", "さいたま市", "千葉県", "千葉市", "東京", "神奈川", "横浜", "川崎市", "相模原",
@@ -82,18 +82,43 @@ const FAR_AREA_RE = new RegExp(FAR_AREA_SRC);
 export const companyFactAreaAllPrefsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("COMPANY_FACT_AREA_ALL_PREFS", env, { kind: "all" }); // 2026-12-16 W1: 段で読む（既定 all＝今まで通り on・=off で止まる・stage-coverage）
 const outOfOsakaRe = () => (companyFactAreaAllPrefsOn() ? OUT_OF_OSAKA_RE_ALL : OUT_OF_OSAKA_RE_OLD);
 const VIEWING_OK_OUTSIDE_RE = /尼崎|三ノ宮|三宮/;
+/**
+ * 2026-12-24 W1（統括役 12/24・KB 246945a7）: 移動の文・住む所の文の網を地名の表から作る（内覧の対象エリア COMPANY_FACT_VIEWING_AREA と他県の形 OUT_OF_AREA_INTRO の両方）。
+ *   地名＋「を出・出まして・から〜かかる／向かう／新幹線で」＝出発の所（大阪の内覧に来る人）。地名＋「在住・に住んで・出身・から大阪へ引越」＝住む所。
+ *   行で見る時（前の通の所在地）は地名に付いた形だけ（「山陽新幹線 新神戸駅」のような物件の行を外さない）。1通の問いで見る時は「新幹線・飛行機・向かいます」の語も外す。
+ */
+const placeTravelSrc = (src: string) => `(?:${src})[^。\\n]{0,10}?(?:を出|出(?:まし|て|発|ます)|から[^。\\n]{0,15}?(?:かか|向か|来|行|移動|新幹線|飛行機|出発|伺|戻))|(?:${src})(?:駅)?\\s*\\d{1,2}[:：]\\d{2}\\s*[-ー〜~]|(?:新大阪|伊丹|関空|大阪)(?:駅|空港)?着`; // 地名＋発の時刻（「博多11:15-新大阪着」）も出発の所
+const placeLiveSrc = (src: string) => `(?:${src})[^。\\n]{0,6}(?:から(?:大阪|関西|こちら|引っ?越|上京|転勤|移)|在住|に住ん|住み|出身|の実家)`;
+const TRAVEL_WORDS_SRC = "新幹線|飛行機|フライト|新大阪着|向かいます|向かっており";
+/** 不動産会社の免許の行（「大阪府知事(1)第000号」）は所在地でない（3d2b1f6a 11/30 の通の免許の行の「大津」に内覧の対象外が付いていた） */
+const LICENSE_LINE_RE = /(?:知事|大臣)\s*[（(]\s*\d+\s*[）)]\s*第|宅地建物取引|免許番号/;
+const outOffOf = (src: string) => ({ line: new RegExp(`${placeTravelSrc(src)}|${placeLiveSrc(src)}|${LICENSE_LINE_RE.source}`), text: new RegExp(`${placeTravelSrc(src)}|${placeLiveSrc(src)}|${TRAVEL_WORDS_SRC}`) });
+const OUT_OFF_ALL = outOffOf(`${KANSAI_OUTSIDE_OSAKA_SRC}|${FAR_AREA_SRC}`);
+const OUT_OFF_OLD = outOffOf(OUT_OF_OSAKA_RE_OLD.source);
+const outOff = () => (companyFactAreaAllPrefsOn() ? OUT_OFF_ALL : OUT_OFF_OLD);
 // 2026-12-02 作業員A（作業員C の照らし・q045）: 物件の要約の路線の区間「JR神戸線(大阪～神戸) 塚本駅」の括弧の中の「神戸」も所在地でない＝区間（～・〜・~ のある括弧）も消す
 const stripLines = (t: string) => String(t ?? "").normalize("NFKC").replace(/[（(][^）)]*[～〜~][^）)]*[）)]/g, "").replace(/(?:JR|阪急|阪神|京阪|近鉄|南海)?(?:神戸|京都|宝塚|奈良|大和路|京阪|大阪)(?:本)?線/g, "");
-/** 前の通（お客様・こちら）に大阪府の外の所在地（尼崎・三ノ宮を除く）が書いてあるか。元の事例 969f0162 は内覧の問いに地名が無く、所在地は前の通にあった */
+/**
+ * 前の通（お客様・こちら）に大阪府の外の所在地（尼崎・三ノ宮を除く）が書いてあるか。元の事例 969f0162 は内覧の問いに地名が無く、所在地は前の通にあった。
+ *   2026-12-24 W1（統括役 12/24・段 all の事実なので本番の全部の会話に効く）: 申込の書類の通（勤務先所在地 等）は数えない・行ごとに見て移動と住む所の行は数えない
+ *   （福岡から内覧に来るお客様 2cb0feb7 の後の内覧の問いに「大阪府の外は対象外」が足されていた）。
+ *   客の文に当てた（テストの会話を除く・使い捨ての読み W1 12/24）: 90日 6,077通で ask＋askCtx(20) の当たり 14→4（誤り 10→0＝移動の文 5・申込の書類 3・中川西 1・免許の行 1／
+ *   正しい当たり 4 は残る＝神戸の物件 969f0162・愛媛の物件 3通）。他県の形の当たりの差 0。AIX の府外の印（aim-nudge）31→30＝中川西の誤り1つが外れただけ
+ */
 export function outOfAreaInTexts(texts: ReadonlyArray<string | null | undefined>): boolean {
-  return texts.some((x) => { const s = stripLines(String(x ?? "")); return outOfOsakaRe().test(s) && !VIEWING_OK_OUTSIDE_RE.test(s); });
+  return texts.some((x) => {
+    const s = stripLines(String(x ?? ""));
+    if (!outOfOsakaRe().test(s) || VIEWING_OK_OUTSIDE_RE.test(s) || isPersonalForm(s)) return false;
+    return s.split(/\n|(?<=[。！!？?])/).some((line) => outOfOsakaRe().test(line) && !outOff().line.test(line));
+  });
 }
 /** 1通が内覧を聞いているか（尼崎・三ノ宮の名前がある通は除く） */
 export function isViewingAsk(t: string): boolean { const s = stripLines(t); return !/^\s*\[(?:画像|動画)\]/.test(s) && VIEWING_ASK_RE.test(s) && !VIEWING_OK_OUTSIDE_RE.test(s); }
 export function isOutOfAreaViewingAsk(t: string): boolean {
   const s = stripLines(t);
   if (/^\s*\[(?:画像|動画)\]/.test(s)) return false;
-  return VIEWING_ASK_RE.test(s) && outOfOsakaRe().test(s) && !VIEWING_OK_OUTSIDE_RE.test(s);
+  // 2026-12-24 W1: 移動の文（「これから福岡の事務所出まして…向かいます」）・住む所の文（「神戸在住ですが」）は所在地の問いでない
+  return VIEWING_ASK_RE.test(s) && outOfOsakaRe().test(s) && !VIEWING_OK_OUTSIDE_RE.test(s) && !outOff().text.test(s);
 }
 /**
  * 2026-12-15 作業員W2（竹内さんの決め 12/15 92b034a2・COMPANY_FACT_OUT_OF_AREA_INTRO 既定 off）: 関西の外（他県）のお部屋を聞かれた番。
@@ -110,22 +135,27 @@ const FAR_LIVE_RE = new RegExp(`(?:${FAR_AREA_SRC}|他県|県外)[^。\\n]{0,6}(
  *      足す: FAR_CAN_ASK_RE（他県＋は／も＋可能・対応・紹介・扱い・探せる）・AREA_ONLY_ASK_RE（関西／大阪のみ・だけ）＋同じ1通に他県の地名・FAR_MOVE_TO_RE（他県への転居・引越）
  *   ② 移動の文（「これから福岡の事務所出まして／博多から2時間半かかります／新大阪着で向かいます」2cb0feb7 11/24＝大阪の内覧に来る人）に内覧の問いが当たっていた → FAR_TRAVEL_RE で外す
  *   ③ 前の通の所在地（farAreaInTexts）は、申込の書類の通（勤務先所在地 等・43e1cbb5 11/28）を数えず、行ごとに見て住む所・移動の行も数えない
- *   事実の当たり（ask・askCtx）を客の文に当てた（テストの会話を除く・使い捨ての読み W1 12/24）: 30日 1,911通で 6通→6通（誤り 2→0・新しく拾う 2＝元の文と「静岡への転居を予定」）、\n *   90日 6,077通で 12通→7通（誤り 7→0＝福岡から内覧に来る人の6通と申込の書類の後の1通・新しく拾う 2）。目で読んで、直した網の7通は全部 他県のお部屋の問い
+ *   事実の当たり（ask・askCtx）を客の文に当てた（テストの会話を除く・使い捨ての読み W1 12/24）: 30日 1,911通で 6通→6通（誤り 2→0・新しく拾う 2＝元の文と「静岡への転居を予定」）、
+ *   90日 6,077通で 12通→7通（誤り 7→0＝福岡から内覧に来る人の6通と申込の書類の後の1通・新しく拾う 2）。目で読んで、直した網の7通は全部 他県のお部屋の問い
  */
 const FAR_CAN_ASK_RE = new RegExp(`(?:${FAR_AREA_SRC})(?:県|府|都|道|市|エリア|方面)?(?:の(?:物件|お部屋|部屋))?(?:は|も)(?:(?![審申契勤住通])[^。\\n？?、]){0,3}?(?:可能|対応|ご?紹介|取り?扱|探せ|探して|お願いでき)`);
 const AREA_ONLY_ASK_RE = /(?:関西|大阪|近畿)(?:府|圏|エリア|地方)?(?:内)?(?:の(?:物件|お部屋|部屋))?(?:のみ|だけ|限定)(?:でしょうか|ですか|になりますか|なのでしょうか|なんですか)/;
 const FAR_MOVE_TO_RE = new RegExp(`(?:${FAR_AREA_SRC})(?:県|府|都|道|市)?(?:への|に)(?:転居|お?引っ?越|移住)`);
 /** 大阪へ来る移動の文（他県の地名は出発の所・内覧の所でない） */
-const FAR_TRAVEL_RE = new RegExp(`(?:${FAR_AREA_SRC})[^。\\n]{0,10}?(?:を出|出(?:まし|て|発|ます)|から[^。\\n]{0,15}?(?:かか|向か|来|行|移動|新幹線|飛行機|出発|伺|戻))|新幹線|飛行機|フライト|新大阪着|向かいます|向かっており`);
-/** 申込の書類・個人の値の通（勤務先所在地・現住所 等は物件の所在地でない・欄の名前と住所が別の行になるので通ごとに外す） */
-const FAR_PERSONAL_FORM_RE = /勤務先|勤め先|勤続|年収|雇用形態|現住所|本籍|緊急連絡|連帯保証|保証人|生年月日/;
+const FAR_TRAVEL_RE = new RegExp(`${placeTravelSrc(FAR_AREA_SRC)}|${TRAVEL_WORDS_SRC}`);
+/** 行で見る時は地名に付いた形だけ（2026-12-24 W1: 「JR山陽新幹線 博多駅」のような物件の行を外さない） */
+const FAR_TRAVEL_LINE_RE = new RegExp(placeTravelSrc(FAR_AREA_SRC));
+/** 申込の書類・個人の値の通（勤務先所在地・現住所 等は物件の所在地でない・欄の名前と住所が別の行になるので通ごとに外す）。
+ *   2026-12-24 W1: 欄の名前が2つ以上の通だけ（条件の用紙の「保証人なし」1つでは外さない＝希望エリアの府外は数える・申込の書類は「記入欄」「緊急連絡先」「居住年数」等が並ぶ） */
+const PERSONAL_FORM_LABEL_RE = /勤務先|勤め先|勤続|年収|雇用形態|現住所|本籍|緊急連絡|連帯保証|保証人|生年月日|居住年数|記入欄|申込者|続柄/g;
+const isPersonalForm = (t: string) => new Set(t.match(PERSONAL_FORM_LABEL_RE) ?? []).size >= 2;
 const farTextOff = (s: string) => FAR_LIVE_RE.test(s) || FAR_TRAVEL_RE.test(s);
 /** 前の通に関西の外の所在地があるか（farAreaContext の元）。申込の書類の通は数えない・行ごとに見て住む所・移動の行は数えない（2026-12-24 W1） */
 export function farAreaInTexts(texts: ReadonlyArray<string | null | undefined>): boolean {
   return texts.some((x) => {
     const t = stripLines(String(x ?? ""));
-    if (FAR_PERSONAL_FORM_RE.test(t)) return false;
-    return t.split(/\n|(?<=[。！!？?])/).some((line) => FAR_AREA_RE.test(line) && !farTextOff(line));
+    if (isPersonalForm(t)) return false;
+    return t.split(/\n|(?<=[。！!？?])/).some((line) => FAR_AREA_RE.test(line) && !FAR_LIVE_RE.test(line) && !FAR_TRAVEL_LINE_RE.test(line) && !LICENSE_LINE_RE.test(line));
   });
 }
 export function isFarAreaRoomAsk(t: string): boolean {
