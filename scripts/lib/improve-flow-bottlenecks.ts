@@ -73,6 +73,9 @@ export type FlowFacts = {
   cronUnlogged?: string[] | null;
   /** 関所の試験の結果（gate-result/main の枝・GitHub Actions の gate-tests が main への push ごとに置く）。読めなければ null・まだ枝が無ければ state=missing */
   gateTests?: { state: "ok" | "ng" | "missing"; sha: string | null; mainSha: string | null; mainAt: string | null; lines: string[] } | null;
+  /** 書いた設定が本番で効いているか（scripts/lib/settings-reach.ts・#1481 W2 12/23）: 関数の場所（preferredRegion・vercel.json の functions.regions と本番の X-Vercel-Id の2つ目）と、
+   *  段の表で pct・yuma なのに入れ物の外でしか読まれない名前（how: outside_only／gated_entry＝API_SWITCH_STAGE_ENTRY の口だけ／load_time＝読み込み時の定数）。読めなければ null */
+  settingsReach?: { regionMiss: Array<{ route: string; want: string[]; got: string | null; via: string }>; regionOk: number; regionUnknown: string[]; noCtx: Array<{ name: string; stage: string; how: string }> | null } | null;
 };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
@@ -506,6 +509,30 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const old = !same && !!g.mainAt && f.nowMs - Date.parse(g.mainAt) > H;
       if (old) return { state: "bad", why: `結果の版 ${s9(g.sha)} が今の main ${s9(g.mainSha)} より古いまま1時間を超えた（gate-tests が動いていない）` };
       return { state: "ok", why: same ? `今の main ${s9(g.mainSha)} で3本とも緑` : `前の main ${s9(g.sha)} で緑（今の main ${s9(g.mainSha)} は流れている途中）` };
+    },
+  },
+  {
+    // 2026-12-23 作業員W2（台帳 #1481・竹内さん「他に何か改善できるとこあるんやったら、ちゃんと土台整えて改善する」「質が悪くなったりしたら一番あかん」）:
+    //   拡張を開く時の重さを測って、書いたのに本番で効いていない設定が2つ見つかった: ① app/api/property-pickups の preferredRegion = "sin1" が効かず関数は iad1
+    //   ② JUDGE_PARALLEL_LOAD・CUSTOMER_ID_CONV_NARROW を段の表で pct:10 にしたが、読む所が入れ物の外＝会話 id が無く pct が効かない（本番ログ [switch-stage:no-ctx] … table=unknown）。
+    //   どちらも「書いた＝効いた」と思い込める。毎朝と3時間ごとに、口の本当の場所（OPTIONS の X-Vercel-Id）と、段の表の pct・yuma の名前の読む所（コードの読み）を照らす
+    id: "settings_reach",
+    label: "書いた設定が本番で効いている（関数の場所＝書いた場所・段の表の pct／yuma が入れ物の中で読まれる）",
+    must: "preferredRegion・vercel.json の functions.<path>.regions を書いた口の本当の場所（本番の X-Vercel-Id の2つ目）が書いた場所と同じ。段の表で pct・yuma の名前が、入れ物の外でしか読まれない物（会話 id が無く効かない）でない",
+    owner: "統括役",
+    next: "場所が違う: vercel.json の functions.<path>.regions に書く（preferredRegion は効かない形がある）→ 出した後に OPTIONS で X-Vercel-Id を見る。入れ物の外の名前: 段を all か off にする（pct・yuma は効かない）か、読む所を入れ物の中（loadSwitchStageCtx の後）へ移す",
+    judge: (f) => {
+      const s = f.settingsReach;
+      if (!s) return { state: "unknown", why: "口の場所・段の読む所を読めなかった" };
+      const miss = s.regionMiss.map((m) => `${m.route} 書いた ${m.want.join("/")}（${m.via === "vercel.json" ? "vercel.json" : "preferredRegion"}）→ 本当 ${m.got ?? "?"}`);
+      const noCtx = (s.noCtx ?? []).map((x) => `${x.name}=${x.stage}${x.how === "gated_entry" ? "（API_SWITCH_STAGE_ENTRY の口だけ）" : x.how === "load_time" ? "（読み込み時の定数）" : "（入れ物の外だけ）"}`);
+      const tableNote = s.noCtx === null ? "・段の表は読めなかった" : "";
+      if (miss.length || noCtx.length) {
+        return { state: "bad", why: [miss.length ? `場所が違う ${miss.length}（${head(miss, 3)}）` : "", noCtx.length ? `段が効かない ${noCtx.length}（${head(noCtx, 4)}）` : ""].filter(Boolean).join("・") + tableNote };
+      }
+      const checked = s.regionOk + s.regionUnknown.length;
+      if (checked && !s.regionOk && s.noCtx === null) return { state: "unknown", why: `口の本当の場所が ${s.regionUnknown.length}本とも読めず、段の表も読めなかった` };
+      return { state: "ok", why: `書いた場所どおり ${s.regionOk}本${s.regionUnknown.length ? `（読めない ${s.regionUnknown.length}本）` : ""}・段の表の pct／yuma は入れ物の中で読まれる${tableNote}` };
     },
   },
 ];

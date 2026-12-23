@@ -7,7 +7,8 @@
 //           晩の費用0の仕事の出力（night-out の最後の晩・終わりの番号と誤りの型）・.env.local の鍵の行の有無（値は読み出さない）・
 //           12/23 14時から（KB ec8cb2ad・c6a9eb08）: 台帳 work_items の building・testing・blocked の行・work_log の作業ごとの最後の行・作業員の最後の動き・
 //           quality_daily の日ごとの行の数（頭の数）と種類・cron_run_logs の名前ごとの新しい60回（名前は索引を1歩ずつ飛んで集め1日控える）。本文は読まない。
-//           search_audit_causes（原因の鍵・状態・時刻だけ・260行ほど）・本番の GET /api/station-map（配っている行の source だけ数える・W2 12/23・KB 1c8fe0f8）
+//           search_audit_causes（原因の鍵・状態・時刻だけ・260行ほど）・本番の GET /api/station-map（配っている行の source だけ数える・W2 12/23・KB 1c8fe0f8）・
+//           本番の口へ OPTIONS（関数の場所の X-Vercel-Id だけ・preferredRegion／vercel.json の functions.regions を書いた口・W2 12/23・#1481）と app の下のコード（段の読む所）
 // 実行: npx tsx --env-file=.env.local scripts/check-improve-flow.ts [--json] [--ledger]
 //   --ledger（12/23 竹内さん「見つかったらそこもちゃんと整える」）: 赤い行を台帳 work_items に1行ずつ作り（題「改善の流れの詰まり: <行の名>」＝毎朝の自己改善と同じ・
 //            todo・優先0・完了の条件＝must）、緑に戻った行の台帳を done で閉じる（scripts/lib/flow-ledger-sync.ts）。3時間ごとの点検はこれを付けて回す
@@ -22,6 +23,7 @@ import { stationMapServable } from "../app/lib/station-miss-learn";
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
+import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOnlyNames, importsOf, loadTimeOnlyNames } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 
 const H = 3_600_000, D = 24 * H;
 const RUNNER_LOCKS = ["run.lock", "run-remote-1.lock", "run-remote-2.lock"] as const;
@@ -325,6 +327,30 @@ export function gateTestsFacts(cwd = process.cwd()): FlowFacts["gateTests"] {
   } catch { return null; }
 }
 
+/** 本番の口の関数の場所（OPTIONS の X-Vercel-Id の2つ目・Next が返す 204＝中身は動かない・8秒で切る）。読めなければ null */
+async function probeFunctionRegion(base: string, route: string, timeoutMs = 8000): Promise<string | null> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(`${base}${route}`, { method: "OPTIONS", cache: "no-store", signal: ctrl.signal });
+    return functionRegionOfVercelId(r.headers.get("x-vercel-id"));
+  } catch { return null; } finally { clearTimeout(t); }
+}
+/** 書いた設定が本番で効いているか（settings-reach・#1481 W2 12/23）。口の場所は5本ずつ OPTIONS・段の読む所は app の下のコードを読むだけ（DB なし） */
+export async function settingsReachFacts(over: ReadonlyArray<{ switch_name: string; stage: string }> | null, base = process.env.AUDIT_BASE || "https://sumora-ai-ui.vercel.app", root = process.cwd()): Promise<FlowFacts["settingsReach"]> {
+  const files = readAppFiles(root);
+  if (!files.length) return null;
+  const decls = regionDeclsOf(root, files);
+  const routes = [...new Set(decls.map((d) => d.route))];
+  const observed = new Map<string, string | null>();
+  for (let i = 0; i < routes.length; i += 5) await Promise.all(routes.slice(i, i + 5).map(async (r) => { observed.set(r, await probeFunctionRegion(base, r)); }));
+  const rm = regionMisses(decls, observed);
+  const set = new Set(files.map((f) => f.path));
+  const byPath = new Map(files.map((f) => [f.path, f] as const));
+  const noCtx = over ? noCtxOnlyNames(over, files, (p) => { const f = byPath.get(p); return f ? importsOf(f, (x) => set.has(x), root) : []; }, loadTimeOnlyNames(switchStageSource())) : null;
+  return { regionMiss: rm.miss.map((m) => ({ route: m.route, want: m.want, got: m.got, via: m.via })), regionOk: rm.ok, regionUnknown: rm.unknown, noCtx: noCtx ? noCtx.map((x) => ({ name: x.name, stage: x.stage, how: x.how })) : null };
+}
+
 export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): Promise<FlowFacts> {
   const local = localExamFacts(nowMs);
   const [watchQ, overQ, yumaQ, backlogQ, brainQ, dbLabelsQ, causesQ, servedBad] = await Promise.all([
@@ -359,6 +385,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     droppedFacts(sb, nowMs).catch(() => null),
   ]);
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
+  const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
   return {
     nowMs,
@@ -390,6 +417,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     cronJobs,
     cronUnlogged,
     gateTests: gateTestsFacts(),
+    settingsReach,
   };
 }
 
