@@ -80,3 +80,96 @@ export function parentConvIdsToFetch(rows: ReadonlyArray<{ id: string; parent_cu
   }
   return out;
 }
+
+// ─── 2026-12-23 作業員W2（台帳 #1481・竹内さん「他に何か改善できるとこあるんやったら、ちゃんと土台整えて改善する」「質が悪くなったりしたら一番あかん」）
+//   ?view=list&limit=50&offset=N の読みの並べ方（LIST_PAGE_PARALLEL・既定 off）。本番の実測: 2.7〜3.3秒。関数は米国東部・DB はシンガポールで1回の往復が遠く、
+//   今の読みは順番に5回（印 → [全員の並び・全会話] → 列の確かめ → 50人の全列 → 50人の会話）。
+//   on: ① 印・全員の並び・全会話の並び・列の確かめを同時に ② 50人の全列と50人の会話を同時に（会話の id は並びの行の id と parent_customer_id から）。
+//       全列の行の parent_customer_id が並びの行と違う（その間に変わった）時だけ、足りない分の会話をもう1回読む。
+//       返す中身は off と同じ: 会話は off と同じ組（全列の行の id と親）に絞り、足りない分は後ろに足す（同じお客様の会話の並びは読んだ順のまま）。
+//   読む口（DB）は呼ぶ側が渡す＝この関数は DB を知らない（試験は偽の DB で順番と結果を見る）。
+export type ListPageError = { message: string };
+export type ListPageFocusRow = { property_customer_id: string; requested_at: string };
+export type ListPageConvIdxRow = { property_customer_id?: string | null; updated_at?: string | null };
+export type ListPageRowLike = { id: string; parent_customer_id?: string | null };
+export type ListPageDb<P extends ListPageRowLike, C extends { property_customer_id?: string | null }, F extends ListPageFocusRow> = {
+  focus: () => PromiseLike<F[]>;
+  index: () => PromiseLike<{ data: ActivityRow[] | null; error: ListPageError | null }>;
+  convIndex: () => PromiseLike<{ data: ListPageConvIdxRow[] | null }>;
+  columns: () => PromiseLike<string>;
+  full: (cols: string, ids: string[]) => PromiseLike<{ data: P[] | null; error: ListPageError | null }>;
+  conv: (customerIds: string[]) => PromiseLike<{ data: C[] | null }>;
+};
+export type ListPageLoaded<P, C, F> = {
+  ok: true;
+  focusRows: F[];
+  convAt: Map<string, string>;
+  focusAt: Map<string, string>;
+  cut: ReturnType<typeof slicePage>;
+  rows: P[];
+  convData: C[];
+  /** 順番に待った DB の回数（同時に読んだ物は1回） */
+  rounds: number;
+  /** on の時に親が変わっていて足りない会話を読み直した数（off は 0） */
+  reread: number;
+};
+
+/** お客様の行から会話を読む id（自分の id と親・重なりなし・行の順）。off の読みと同じ作り */
+export function convIdsOfRows(rows: ReadonlyArray<{ id: string; parent_customer_id?: string | null }>): string[] {
+  return [...new Set(rows.flatMap((r) => [r.id, r.parent_customer_id].filter((x): x is string => !!x)))];
+}
+
+/** 一覧の1ページの読み（off＝今までの順番・on＝同時に）。どちらも返す中身は同じ */
+export async function loadListPage<P extends ListPageRowLike, C extends { property_customer_id?: string | null }, F extends ListPageFocusRow>(
+  db: ListPageDb<P, C, F>, page: { limit: number; offset: number }, parallel: boolean,
+): Promise<ListPageLoaded<P, C, F> | { ok: false; error: string }> {
+  let rounds = 0;
+  let focusRows: F[], idxRes: { data: ActivityRow[] | null; error: ListPageError | null }, convIdxRes: { data: ListPageConvIdxRow[] | null }, cols: string | null = null;
+  if (parallel) {
+    [focusRows, idxRes, convIdxRes, cols] = await Promise.all([db.focus(), db.index(), db.convIndex(), db.columns()]);
+    rounds++;
+  } else {
+    focusRows = await db.focus(); rounds++;
+    [idxRes, convIdxRes] = await Promise.all([db.index(), db.convIndex()]); rounds++;
+  }
+  if (idxRes.error) return { ok: false, error: idxRes.error.message };
+  const idx = idxRes.data ?? [];
+  const convAt = convLatestMap(convIdxRes.data ?? []);
+  const focusAt = new Map(focusRows.map((f) => [f.property_customer_id, f.requested_at] as const));
+  const cut = slicePage(orderIdsByActivity(idx, convAt, focusAt), page);
+  const pickRows = (full: P[] | null): P[] => {
+    const byId = new Map((full ?? []).map((r) => [r.id, r]));
+    return cut.ids.map((id) => byId.get(id)).filter((r): r is P => !!r);
+  };
+  let rows: P[] = [];
+  let convData: C[] = [];
+  let reread = 0;
+  if (!parallel) {
+    if (cut.ids.length) {
+      cols = await db.columns(); rounds++;
+      const { data: full, error: e2 } = await db.full(cols, cut.ids); rounds++;
+      if (e2) return { ok: false, error: e2.message };
+      rows = pickRows(full);
+    }
+    const convIds = convIdsOfRows(rows);
+    if (convIds.length) { convData = (await db.conv(convIds)).data ?? []; rounds++; }
+  } else if (cut.ids.length) {
+    const idxById = new Map(idx.map((r) => [r.id, r]));
+    const preIds = convIdsOfRows(cut.ids.map((id) => idxById.get(id) ?? { id }));
+    const [fullRes, convRes] = await Promise.all([db.full(cols as string, cut.ids), db.conv(preIds)]);
+    rounds++;
+    if (fullRes.error) return { ok: false, error: fullRes.error.message };
+    rows = pickRows(fullRes.data);
+    const want = convIdsOfRows(rows);
+    const wantSet = new Set(want);
+    const pre = new Set(preIds);
+    convData = (convRes.data ?? []).filter((c) => { const k = c.property_customer_id; return typeof k === "string" && wantSet.has(k); });
+    const missing = want.filter((id) => !pre.has(id));
+    if (missing.length) {
+      convData = [...convData, ...((await db.conv(missing)).data ?? [])];
+      rounds++;
+      reread = missing.length;
+    }
+  }
+  return { ok: true, focusRows, convAt, focusAt, cut, rows, convData, rounds, reread };
+}
