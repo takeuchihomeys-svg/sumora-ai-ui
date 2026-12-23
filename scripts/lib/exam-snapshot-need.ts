@@ -158,6 +158,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_FRESH_STABLE_ORDER: "fresh_stable_order",
   BRAIN_RAG_EXAMPLES: "rag_examples",
   BRAIN_PRIORITY_KB_SITUATION: "kb_situation", // 2026-12-01 作業員L（#902）: 状況で引いた竹内さんの決め（P1）の数 // 2026-12-01 作業員L（#888）: お手本を RAG の行に差し替えた番（数） // 2026-12-01 作業員L: 今回の層の並べ替えをした番（今回の層の全部の番＝効き目は答えの比べ）
+  HOLD_NEW_ARRIVAL_PIERCE: "hold_new_arrival", // 2026-12-23 作業員W1（470df100）: 保留の番の新着の一言の読みを材料に足した番（decided-turn-close ③・字数）。書き手の側も同じ名の writer mark
   BRAIN_MSG_WINDOW_UNITS: "msg_window_units", // 束ねた画像の行＋いつもの窓より多く読めた通の数（0＝off と同じ材料）
   // 2026-12-01 作業員D（#878・relation-wire.ts・入口の統括に関係の数の欄を渡した番＝欄の字数）
   RELATION_PROMISE_LINE: "relation_promise", RELATION_REPLY_SPEED_LINE: "relation_reply_speed", RELATION_DEEP_LINE: "relation_deep", RELATION_EFFECT_LINE: "relation_effect",

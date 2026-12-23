@@ -248,6 +248,7 @@ import { aixMetaKnowledgeBonus, extractMetaKeywords, type AixMetaRerankSignals }
 // AIXボタン種別アナウンス統一（2026-08）: スタッフ向けボタン誘導メモは aix-taxonomy.ts の
 // AIX_STAFF_NOTES を単一ソースとして brain-core の AIX_BRAIN_NOTES と共有する（文言乖離の構造的防止）
 import { AIX_STAFF_NOTES, AIX_BUTTON_LABELS, AIX_LINE_LABELS, AIX_ACTION_REPLY_DIRECTION, buildAixLineNote, normalizeAixActionKey } from "@/app/lib/aix-taxonomy";
+import { holdNewArrivalOn, readHoldPierce, holdNewArrivalDirectionSuffix, holdNewArrivalWriterNote } from "@/app/lib/hold-new-arrival"; // 2026-12-23 作業員W1（竹内さんの決め 470df100・HOLD_NEW_ARRIVAL_PIERCE 既定 off）
 import { unavailableAckAxisEnabled, checkResultAllUnavailable, lastPropertyMoveAllUnavailable, unavailableAckClose, decidedAckKeepsSentence } from "@/app/lib/unavailable-ack"; // 2026-12-15 作業員W3: この番の返信の指示は unavailableAckClose() の1つ（CHECK_PARTIAL_ACK_CLOSE で 10/16 の形と 12/15 の締めを差し替え）
 // 2026-09-09 Fable5 往復文脈（Turn-Pair）＋実質判定（Substance）: 生成・検査・few-shot・tpo_debug の四者同名（reply-context.ts が単一真実源）
 import {
@@ -4925,6 +4926,18 @@ async function handleGenerateReply(req: NextRequest) {
     // 10/09: 確認の結果・見積書の後（申込の一言）／詳細を送った直後（内覧の案内）は扉の1文を許す＝避ける話題から扉を外す
     const consideringAfterEstimateOrCheck = !!ledger.facts.estimateSent || /募集中となります|御見積書|ご確認させて頂きましたところ|確認させていただき/.test(lastStaffMsgForSearch ?? "");
     const consideringAfterDetails = /🌟|オススメポイント|号室/.test(lastStaffMsgForSearch ?? "");
+    // 2026-12-23 作業員W1（竹内さんの決め 470df100・HOLD_NEW_ARRIVAL_PIERCE 既定 off）: 保留の番の「引き続き新着で…お送り」は送った部屋が刺さっていない時だけ。
+    //   下の検討・後で見るの型（10/08）はブレインの方向より先に返る＝ブレインの材料（decided-turn-close ③）だけでは書き手に届かない → 同じ読みで型の末尾・注記に足す（食い違う指示を2つ出さない）。off は null＝今と同じ
+    const holdNa = holdNewArrivalOn() && !isTemplateOptimize && ledger.facts.propertiesSentCount !== 0 ? (() => {
+      try {
+        const nf = [...recentMessages].reverse();
+        let img = false;
+        for (const m of nf) { if (m.sender !== "customer") break; if (m.imageUrl || /^\s*\[画像\]/.test(m.text ?? "")) img = true; }
+        return readHoldPierce({ messages: nf.map((m) => ({ sender: m.sender, text: m.text, created_at: m.createdAt ?? "" })), hasImage: img, postApply: postApplyConversation });
+      } catch { return null; }
+    })() : null;
+    const holdNaSuffix = holdNewArrivalDirectionSuffix(holdNa);
+    let holdNaInDirection = false;
 
     // ── ネガ文脈（2026-09-08 監査刷新）──
     // ①断り表現を TPO_REQUEST_RE より先に評価（「キャンセルしたいです」到達不能バグ修正）
@@ -5207,8 +5220,9 @@ async function handleGenerateReply(req: NextRequest) {
       }
       // 2026-09-09 Fable5 往復文脈: override_wait セル（懸念・持込予告・質問・条件変更）は待ち系TPO・AIX action より先に確定
       if (pairContext.rule?.precedence === "override_wait" && pairDirection) return pairDirection;
-      if (isTemporaryLeaveMsg) return "顧客が今は確認できない・後で連絡すると伝えている。30〜60字の超短文で受け取り、待ちの姿勢を示す。開口語は「はい😊！！」（単独行）一択。「承知いたしました」「ご連絡お待ちくださいませ」禁止。この場面では具体アクション宣言は不要（何も宣言しない）。物件追加・内見誘導・条件ヒアリング・長文説明は一切禁止";
-      if (isThinkingMsg) return consideringCloseOn ? consideringDirectionFor({
+      if (isTemporaryLeaveMsg) { holdNaInDirection = !!holdNaSuffix; return "顧客が今は確認できない・後で連絡すると伝えている。30〜60字の超短文で受け取り、待ちの姿勢を示す。開口語は「はい😊！！」（単独行）一択。「承知いたしました」「ご連絡お待ちくださいませ」禁止。この場面では具体アクション宣言は不要（何も宣言しない）。物件追加・内見誘導・条件ヒアリング・長文説明は一切禁止" + holdNaSuffix; }
+      if (isThinkingMsg) holdNaInDirection = !!holdNaSuffix;
+      if (isThinkingMsg) return (consideringCloseOn ? consideringDirectionFor({
         afterEstimateOrCheck: consideringAfterEstimateOrCheck,
         afterPropertyDetails: consideringAfterDetails,
         // 2026-10-18 竹内さん 10/16: 家族と相談の番は目安を足さずいつもの締めで簡単に（FAMILY_CONSULT_SIMPLE=off で旧）
@@ -5216,7 +5230,7 @@ async function handleGenerateReply(req: NextRequest) {
       }) : consideringDoorOn
         // 2026-10-07 3巡目: 検討中の決まりを1か所に（reply-scene.ts CONSIDERING_*）。扉の1文は許可・必須ではない・禁止は催促だけ
         ? `検討中の待ちフェーズ。70〜130字の短返し。開口語は「はい😊！！」（単独行）。①「ごゆっくりご検討頂けますと幸いです！！」（命令形「ごゆっくりご検討ください」は不可）②直前に物件・御見積書を送っている時は扉の1文を置いてよい（今ご内覧頂ける部屋＝「${CONSIDERING_DOOR_LINES.viewing}」／まだ内覧できない・御見積書の後・他の申込あり＝「${CONSIDERING_DOOR_LINES.apply}」。【訴求のタイミング】の材料があればその種類）③気になる点出てきましたらいつでもお気軽にご連絡ください。扉の1文は申込誘導に当たらない。禁止は「かしこまりました！！」単独終了・申込の催促（お申込いかがでしょうか・お早めに）・希少性煽り（人気のため早めに）・物件追加提案・「ご検討の程よろしく」の再掲`
-        : "検討中の待ちフェーズ。70〜130字の短返し。開口語は「はい😊！！」（単独行）。①「ごゆっくりご検討頂けますと幸いです！！」（命令形「ごゆっくりご検討ください」は不可）②直前送付物への次ステップ1文（「お気に召されましたらご内覧頂けます／お申込しお部屋抑えさせて頂きます」）は必ず入れる③気になる点出てきましたらいつでもお気軽にご連絡ください。「かしこまりました！！」単独終了・申込誘導・希少性煽り（人気のため早めに）・物件追加提案・「ご検討の程よろしく」の再掲は絶対禁止";
+        : "検討中の待ちフェーズ。70〜130字の短返し。開口語は「はい😊！！」（単独行）。①「ごゆっくりご検討頂けますと幸いです！！」（命令形「ごゆっくりご検討ください」は不可）②直前送付物への次ステップ1文（「お気に召されましたらご内覧頂けます／お申込しお部屋抑えさせて頂きます」）は必ず入れる③気になる点出てきましたらいつでもお気軽にご連絡ください。「かしこまりました！！」単独終了・申込誘導・希少性煽り（人気のため早めに）・物件追加提案・「ご検討の程よろしく」の再掲は絶対禁止") + holdNaSuffix;
       if (isPostStrongRecommendation) return "強推し直後の了承。開口語は「はい😊！！」一択（「かしこまりました」「承知いたしました」禁止）。①感謝を1行で受け取る②直前に推薦したお部屋（物件名は書かず「先ほどのお部屋」。2026-09-11 竹内方針2）をお手隙の際にごゆっくりご確認いただく旨1文③ご内覧・ご不明点はいつでもお申し付けくださいの開放1文④締め。合計50〜110字。他物件の募集確認・新規ピックアップ宣言・別物件の提案・申込誘導・「ご検討の程よろしくお願いします」の再掲は絶対禁止。顧客が「見てみます」（未来形）なら「ご覧頂きありがとう」等の既読扱いも禁止";
       if (isGratitudeReplyTPO) return `感謝を1行で受け取り、次のアクション文を1つだけ添える: ${gratitudeActionHint}。合計40〜130字。開口語は「はい😊！！」（単独行）一択（「かしこまりました」「承知いたしました」禁止）。締めは「何卒よろしくお願い致します！！」。上記以外のアクション・予告のみの進捗テンプレ・条件の再ヒアリング・情報追加は絶対禁止`;
       // A-13: 不安対応（applying より先に評価。謝罪は「ご不安にさせてしまい申し訳ございません」の1文のみ許可）
@@ -5965,6 +5979,11 @@ ${note}` : "";
         if (nr) lines.push(nr);
         const na = noNewArrivalNote(ledger.facts.propertiesSentCount);
         if (na) lines.push(na);
+        // 2026-12-23 作業員W1（竹内さんの決め 470df100・HOLD_NEW_ARRIVAL_PIERCE 既定 off）: 保留の番の新着の一言（型の方向の末尾に足さなかった番・刺さっている番の「書かない」）
+        //   本質（ブレイン）がある番は型が「形だけ」になる（ぶつかる中身は書かない）＝型の末尾だけに頼らず注記も出す
+        const hna = holdNewArrivalWriterNote(holdNa, holdNaInDirection && !tcBrain);
+        if (hna) lines.push(hna);
+        if (hna || holdNaInDirection) { noteWriterMark("hold_new_arrival"); console.info("[hold-new-arrival]", JSON.stringify({ conversationId, state: holdNa?.state ?? null, dir: holdNaInDirection })); }
         // 2026-10-08 竹内さん: 了承だけ（了解です・わかりました）への3行の型／締めの何卒の付け方（竹内さんの手打ちの率・takeuchi-reply-form-r13.ts）
         const ackOnly = isAckOnlyAgree(message);
         if (ackOnly) lines.push(relaxAckOpener(ACK_ONLY_NOTE)); // 2026-12-04 作業員D: ACK_OPENER_EITHER（既定 off）で開口を「はい😊！！」か「はい！！」に緩める
