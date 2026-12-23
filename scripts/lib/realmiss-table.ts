@@ -196,6 +196,17 @@ export function ownerAcceptOf(note: { accept?: unknown; kb?: unknown; why?: unkn
 }
 /** 上書きの決めの KB id（1つずつ） */
 export const ownerKbsOf = (o: OwnerAccept): string[] => [...(o.kbs ?? o.kb.split(","))];
+/**
+ * 2026-12-23 W2: 決めで正解を上書きする番（read の accept・kb）が、作り直した表でどうなったか（表の窓の ownerOutcome に書く）。
+ *   表に行が無い番（決めの道が AI の道と同じ＝同じ符号・数えない番・合っていた番）も理由を残す＝試験が「read・spec・表」の3つを作り直した後も確かめられる
+ *   （統括役 12/23 の見張りの付け直しで #19198・#19520 は数えない番 staff_only_turn に移った）
+ */
+export function ownerOutcomeOf(c: TurnClassLite | undefined, o: { skip: string } | { spec: unknown } | null): string {
+  if (!c) return "窓に無い";
+  if (c.skip) return `数えない（${c.skip}）`;
+  if (!c.cause) return "合っていた番";
+  return o && "skip" in o ? `外す: ${o.skip}` : "表の行";
+}
 export function missSkipReason(r: RealmissRow, c: TurnClassLite, type: string, opts: MissOpts = {}): string | null {
   if (c.skip === "test") return SKIP.test;
   if (c.skip === "post_apply" || c.skip === "out_of_scope" || outOfScopeScene(r)) return SKIP.post;

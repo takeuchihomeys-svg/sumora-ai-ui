@@ -19,7 +19,7 @@ import { classifyTurn, type WatchTurn } from "./lib/reply-match-daily";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
 import { addressNamesOf } from "../app/lib/text-mask-names";
-import { assignExisting, guardSpecOf, missSpecOf, ownerAcceptOf, pickGuards, problemPiiLeft, TABLE_SOURCE, tableTag, tallyReasons, type RealmissRow, type TableMeta, type TableSpec, type TurnClassLite } from "./lib/realmiss-table";
+import { assignExisting, guardSpecOf, missSpecOf, ownerAcceptOf, ownerOutcomeOf, pickGuards, problemPiiLeft, TABLE_SOURCE, tableTag, tallyReasons, type RealmissRow, type TableMeta, type TableSpec, type TurnClassLite } from "./lib/realmiss-table";
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -42,7 +42,7 @@ async function main() {
   const types: Record<string, string> = { ...(typesJson.types ?? {}), ...Object.fromEntries(Object.entries(read).filter(([, v]) => v.type).map(([k, v]) => [k, String(v.type)])) };
   if (!Object.keys(types).length) console.warn(`⚠ 型の字のファイルが無い（${typesFile}）→ ?・S は外せない（型は全部 "-"）`);
   for (const [k, v] of Object.entries(read)) if (!v.why?.trim()) throw new Error(`型の字のファイルの read #${k} に理由（why）が無い（理由の無い決めは残さない）`);
-  for (const [k, v] of Object.entries(read)) if ((v.accept !== undefined || v.kb !== undefined) && !ownerAcceptOf(v)) throw new Error(`型の字のファイルの read #${k} の正解の上書きは accept（符号の配列）と kb（KB の id 頭8字）の両方が要る`);
+  for (const [k, v] of Object.entries(read)) if ((v.accept !== undefined || v.kb !== undefined) && !ownerAcceptOf(v)) throw new Error(`型の字のファイルの read #${k} の正解の上書きは accept（符号の配列）と kb（KB の id 頭8字・決めが2つ以上は「,」でつなぐ）の両方が要る`);
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
   if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY が無い（見張りの表は公開キーでは読めない）");
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", key, { auth: { persistSession: false } });
@@ -107,6 +107,9 @@ async function main() {
     const kind = c.skip ? `数えない（${c.skip}）` : c.cause ? `外れ（型${types[String(id)] ?? "-"}）` : "合っていた番";
     console.log(`  trace #${id}: ${kind} → ${"skip" in o ? `外す: ${o.skip}` : `正解=${o.spec.accept.join("|")}${o.spec.mustNot.length ? ` 言ってはいけない=${o.spec.mustNot.join("|")}` : ""}${o.meta.burstMoved ? "（まとまりで道が動いた）" : ""}`}`);
   }
+  // 2026-12-23 W2: 決めで正解を上書きする番（read の accept・kb）が表でどうなったか（表の窓の ownerOutcome に残す＝表に行が無い番も試験が3つの置き場を確かめられる）
+  const ownerOutcome: Record<string, string> = Object.fromEntries(Object.entries(read).filter(([, v]) => !!ownerAcceptOf(v)).map(([k]) => { const id = Number(k), r = rowsById.get(id), c = cls.get(id); return [k, ownerOutcomeOf(c, r && c && c.cause && !c.skip ? missSpecOf(r, c, typeOf(id), windowKey, optsOf(id)) : null)]; }));
+  if (Object.keys(ownerOutcome).length) console.log(`  決めで正解を上書きする番: ${Object.entries(ownerOutcome).map(([k, v]) => `#${k} ${v}`).join("・")}`);
   if (flag("show")) {
     // 1番ずつの符号（本文・名前・会話 id は出さない）
     for (const x of items.filter((i) => i.meta.kind === "miss" || guardsPicked.includes(i))) {
@@ -177,7 +180,7 @@ async function main() {
   const prev = existsSync(TABLE_FILE) ? (JSON.parse(readFileSync(TABLE_FILE, "utf8")) as { windows?: Record<string, unknown> }) : {};
   const out = {
     note: "本物の外れの表（KB a42e7458）。毎晩 main と『作った直しを全部 on』をこの id に当てる（scripts/realmiss-table-run.ts）。作り方は scripts/realmiss-table-build.ts・決まりは scripts/lib/realmiss-table.ts",
-    windows: { ...(prev.windows ?? {}), [windowKey]: { since, until, builtAt: new Date().toISOString(), counts: { watchTurns: rows.length, scope: scope.length, misses: missRows.length, missProblems: table.filter((x) => x.kind === "miss").length, guards: table.filter((x) => x.kind === "guard").length, reused: table.filter((x) => x.reused).length, missSkips: Object.fromEntries(tallyReasons(missSkips)), buildSkips: Object.fromEntries(tallyReasons(buildSkips)) }, rows: table } },
+    windows: { ...(prev.windows ?? {}), [windowKey]: { since, until, builtAt: new Date().toISOString(), counts: { watchTurns: rows.length, scope: scope.length, misses: missRows.length, missProblems: table.filter((x) => x.kind === "miss").length, guards: table.filter((x) => x.kind === "guard").length, reused: table.filter((x) => x.reused).length, missSkips: Object.fromEntries(tallyReasons(missSkips)), buildSkips: Object.fromEntries(tallyReasons(buildSkips)) }, ...(Object.keys(ownerOutcome).length ? { ownerOutcome } : {}), rows: table } },
   };
   writeFileSync(TABLE_FILE, JSON.stringify(out, null, 1) + "\n");
   console.log(`\n足した ${added.length}・使った今の id ${table.filter((x) => x.reused).length}・作れなかった ${buildSkips.length}（${tallyReasons(buildSkips).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}）`);
