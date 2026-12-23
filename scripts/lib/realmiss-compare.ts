@@ -9,6 +9,8 @@
 //   合否は spec の accept／mustNot（brain-exam-score.judgePath）。回の失敗・混ざり（pcMismatch）は数えない（理由ごとに数える）
 //   問題ごとの率＝合格の回／数えた回。良くなった＝on の率が main より上・悪くなった＝下。確かな悪化＝main の回が全部合格で on の回が全部不合格
 //   札ごと（型M・頼まれていない約束（入口で外れ）・言ってはいけない:スタッフに無い約束・まとまりで道が動いた）と外れ／守り・場面で分けて出す
+// 2026-12-24 W1（統括役の頼み）: 片方の組の返信の回が全部「ブレイン（下書きなし）」で、もう片方が全部「下書きの文」の問題は段が違う＝悪化・直りに数えず「比べられない（段が違う）」
+//   （rt-on-1223: main の下書きが審査の網で止まり q777・q673・q674 が main はブレインの返信 ○・on は下書きの文の約束 ✕＝偽の悪化）。AIX・2択の回は段に関わらず比べる
 import { staffActsOf } from "../../app/lib/customer-sim-shadow";
 import { brainPathCode, judgePath, type PathCode } from "./brain-exam-score";
 import { MUSTNOT_PROMISE_TAG, replyCodesOf } from "./realmiss-table";
@@ -56,31 +58,40 @@ export function rowVerdictOf(r: ExamRowLite, s: SpecLite | undefined): RowVerdic
   return { ok: v.ok, label: rt.code.label, from: rt.from };
 }
 
-export type ProblemTally = { id: string; n: number; pass: number; labels: string[]; skips: string[] };
+export type ProblemTally = { id: string; n: number; pass: number; labels: string[]; skips: string[]; /** 2026-12-24 W1: 数えた回の道の読み方（段が違う組の見分け） */ froms?: Array<RouteRead["from"]> };
 /** 問題ごとの数（純関数） */
 export function tallyRows(rows: ReadonlyArray<ExamRowLite>, specs: ReadonlyMap<string, SpecLite>): Map<string, ProblemTally> {
   const m = new Map<string, ProblemTally>();
   for (const r of rows) {
-    const t = m.get(r.id) ?? { id: r.id, n: 0, pass: 0, labels: [], skips: [] };
+    const t = m.get(r.id) ?? { id: r.id, n: 0, pass: 0, labels: [], skips: [], froms: [] };
     const v = rowVerdictOf(r, specs.get(r.id));
     if ("skip" in v) t.skips.push(v.skip);
-    else { t.n++; if (v.ok) t.pass++; t.labels.push(`${v.ok ? "○" : "✕"}${v.label}`); }
+    else { t.n++; if (v.ok) t.pass++; t.labels.push(`${v.ok ? "○" : "✕"}${v.label}`); (t.froms ??= []).push(v.from); }
     m.set(r.id, t);
   }
   return m;
 }
 const rateOf = (t: ProblemTally | undefined): number | null => (t && t.n ? t.pass / t.n : null);
+export const STAGE_DIFF_WHY = "段が違う";
+/** 2つの組の返信の回の段が違うか（純関数）。片方の返信の回が全部「ブレイン（下書きなし）」で、もう片方が全部「下書きの文」の時だけ（混ざった組・AIX だけの組は比べる） */
+export function stageDiffOf(main: ProblemTally | null, on: ProblemTally | null): string | null {
+  const kinds = (t: ProblemTally | null) => { const f = t?.froms ?? []; return { noDraft: f.filter((x) => x === "ブレイン（下書きなし）").length, draft: f.filter((x) => x === "下書きの文").length }; };
+  const a = kinds(main), b = kinds(on);
+  if (a.noDraft && !a.draft && b.draft && !b.noDraft) return `${STAGE_DIFF_WHY}（main はブレイン（下書きなし）${a.noDraft}回・全部 on は下書きの文 ${b.draft}回）`;
+  if (b.noDraft && !b.draft && a.draft && !a.noDraft) return `${STAGE_DIFF_WHY}（main は下書きの文 ${a.draft}回・全部 on はブレイン（下書きなし）${b.noDraft}回）`;
+  return null;
+}
 
-export type PairRow = { id: string; kind: "miss" | "guard" | "added"; watch: number; scene: string; tags: string[]; main: ProblemTally | null; on: ProblemTally | null; move: "良くなった" | "悪くなった" | "同じ" | "比べられない"; sure: "確かな悪化" | "確かな直り" | null };
-export type GroupSum = { n: number; compared: number; mainPass: number; onPass: number; mainReps: number; onReps: number; better: string[]; worse: string[]; sureWorse: string[]; sureBetter: string[] };
+export type PairRow = { id: string; kind: "miss" | "guard" | "added"; watch: number; scene: string; tags: string[]; main: ProblemTally | null; on: ProblemTally | null; move: "良くなった" | "悪くなった" | "同じ" | "比べられない"; sure: "確かな悪化" | "確かな直り" | null; /** 2026-12-24 W1: 比べられない訳（段が違う） */ why?: string };
+export type GroupSum = { n: number; compared: number; mainPass: number; onPass: number; mainReps: number; onReps: number; better: string[]; worse: string[]; sureWorse: string[]; sureBetter: string[]; /** 2026-12-24 W1: 段が違って比べなかった問題 */ stageDiff: string[] };
 export type CompareReport = { pairs: PairRow[]; all: GroupSum; miss: GroupSum; guard: GroupSum; added: GroupSum; byTag: Record<string, GroupSum>; byScene: Record<string, GroupSum>; notRun: { main: string[]; on: string[] }; skips: { main: Record<string, number>; on: Record<string, number> } };
 
-function emptySum(): GroupSum { return { n: 0, compared: 0, mainPass: 0, onPass: 0, mainReps: 0, onReps: 0, better: [], worse: [], sureWorse: [], sureBetter: [] }; }
+function emptySum(): GroupSum { return { n: 0, compared: 0, mainPass: 0, onPass: 0, mainReps: 0, onReps: 0, better: [], worse: [], sureWorse: [], sureBetter: [], stageDiff: [] }; }
 function addTo(s: GroupSum, p: PairRow) {
   s.n++;
   if (p.main) { s.mainPass += p.main.pass; s.mainReps += p.main.n; }
   if (p.on) { s.onPass += p.on.pass; s.onReps += p.on.n; }
-  if (p.move === "比べられない") return;
+  if (p.move === "比べられない") { if (p.why?.startsWith(STAGE_DIFF_WHY)) s.stageDiff.push(p.id); return; }
   s.compared++;
   if (p.move === "良くなった") s.better.push(p.id);
   if (p.move === "悪くなった") s.worse.push(p.id);
@@ -93,6 +104,8 @@ export function compareGroups(o: { table: ReadonlyArray<TableRowLite>; specs: Re
   const pairs: PairRow[] = o.table.map((t) => {
     const main = tm.get(t.id) ?? null, on = to.get(t.id) ?? null;
     const a = rateOf(main ?? undefined), b = rateOf(on ?? undefined);
+    const why = a == null || b == null ? null : stageDiffOf(main, on);
+    if (why) return { id: t.id, kind: t.kind, watch: t.watch, scene: t.scene, tags: t.tags, main, on, move: "比べられない" as const, sure: null, why };
     const move: PairRow["move"] = a == null || b == null ? "比べられない" : b > a ? "良くなった" : b < a ? "悪くなった" : "同じ";
     const sure: PairRow["sure"] = a == null || b == null ? null : a === 1 && b === 0 ? "確かな悪化" : a === 0 && b === 1 ? "確かな直り" : null;
     return { id: t.id, kind: t.kind, watch: t.watch, scene: t.scene, tags: t.tags, main, on, move, sure };
@@ -148,6 +161,7 @@ export function reportLines(r: CompareReport, labels: { main: string; on: string
     `  悪くなった守り: ${ids(r.guard.worse, 30)}`,
     `  確かな悪化: ${ids(r.all.sureWorse, 30)}`,
     `  直った外れ: ${ids(r.miss.better, 30)}`,
+    ...(r.all.stageDiff.length ? [`  段が違って比べなかった（片方は下書きなし・片方は下書きの文）: ${ids(r.all.stageDiff, 30)}`] : []),
   ];
   for (const tag of SPLIT_TAGS) if (r.byTag[tag]) out.push(`  札 ${sumLine(tag, r.byTag[tag])}`);
   if (r.byTag["頼まれていない約束（入口で外れ）"]) out.push("  ※ 頼まれていない約束（入口で外れ）は REPLY_NO_UNASKED_PROMISE の入口で当たらない番（W1 12/23）＝全部 on でも直らないのが正しい結果");
