@@ -1,0 +1,119 @@
+// scripts/lib/stall-detectors.ts — 型で数える止まりの見張り（純関数・LLM なし）
+//
+// 2026-12-23 14時 竹内さんの決め（KB ec8cb2ad「作業が止まった事・ボトルネックを見逃さない」・c6a9eb08「作業の完了はマスト・投げ出した作業は後で分かる形で残し拾い直す」）:
+//   改善の流れの詰まりの正本（improve-flow-bottlenecks.ts）の決まった行だけでは、新しい形の止まりを見逃す。
+//   台帳の作業・work_log の作業・作業員・物差し（quality_daily）・繰り返す仕事（cron_run_logs）を「いつもの間隔より止まっている」で数える。
+//   12/23 の実物: 台帳の building・testing・blocked 102行のうち96行が3日以上動かず（持ち主の作業員A・L 等はもういない）、
+//   work_log は 762作業のうち約660が閉じていない、quality_daily の行は 12/11 の1,598行から 12/14〜21 は毎日39行に落ちていた（8日誰も気づかなかった）。
+
+const H = 3_600_000;
+const D = 24 * H;
+
+export type LedgerRow = { id: number; stage: string; priority: number | null; owner: string | null; updatedAt: string; title: string };
+export type ThreadLast = { task: string; status: string; at: string; actor: string | null };
+export type CronRun = { at: string; ok: boolean };
+export type CronState = "ok" | "stale" | "failing" | "few" | "retired";
+
+/** 投げ出しの候補: building・testing は3日、blocked は7日動いていない行（持ち主がいても・いなくても）。優先の小さい順・古い順 */
+export function abandonedLedger(rows: ReadonlyArray<LedgerRow>, nowMs: number): LedgerRow[] {
+  return rows
+    .filter((r) => {
+      const age = nowMs - Date.parse(r.updatedAt);
+      if (r.stage === "building" || r.stage === "testing") return age > 3 * D;
+      if (r.stage === "blocked") return age > 7 * D;
+      return false;
+    })
+    .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99) || a.updatedAt.localeCompare(b.updatedAt));
+}
+
+/** work_log の作業ごとの最後の行（新しい順の行から作業名ごとに最初の1行） */
+export function lastLineByTask(rows: ReadonlyArray<{ task: string; status: string; created_at: string; actor?: string | null }>): ThreadLast[] {
+  const seen = new Map<string, ThreadLast>();
+  for (const r of rows) {
+    const cur = seen.get(r.task);
+    if (!cur || r.created_at > cur.at) seen.set(r.task, { task: r.task, status: r.status, at: r.created_at, actor: r.actor ?? null });
+  }
+  return [...seen.values()];
+}
+
+/** 黙って止まった作業: 最後の行が途中（progress・started）のまま3日を超えた物（待ち waiting_owner・blocked は理由つきの止めなので数えない）。古い順 */
+export function silentThreads(threads: ReadonlyArray<ThreadLast>, nowMs: number): ThreadLast[] {
+  return threads.filter((t) => (t.status === "progress" || t.status === "started") && nowMs - Date.parse(t.at) > 3 * D).sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/** 物差しの流れ: 昨日（days[0]）の行の数を、その前の14日の3番目に多い日（1〜2日の入れ直しの山に引っ張られない）と比べる */
+export function metricsFlow(days: ReadonlyArray<{ day: string; rows: number }>): { lastDay: string; last: number; baseDay: string | null; base: number; pct: number } | null {
+  if (days.length < 8) return null;
+  const [lastD, ...prev] = days;
+  const sorted = [...prev.slice(0, 14)].sort((a, b) => b.rows - a.rows);
+  const baseRow = sorted[Math.min(2, sorted.length - 1)];
+  const base = baseRow?.rows ?? 0;
+  return { lastDay: lastD.day, last: lastD.rows, baseDay: baseRow?.day ?? null, base, pct: base > 0 ? Math.round((lastD.rows / base) * 100) : 0 };
+}
+
+/** 物差しの種類（metric の「:」の前） */
+export const metricFamily = (metric: string) => metric.split(":")[0];
+
+/**
+ * 繰り返す仕事のいつもの間隔と今の止まり。runs は新しい順（最大60回くらい）。
+ *   回の間の中央値 M が2時間以内で、ほぼ毎日回る仕事（回のあった日が間の日の6割以上・または60回が1日に収まる）: 最後から max(3M, 60分) を超え、かつ「今の時間帯にいつも回っている」時に止まり
+ *     （前の日の同じ時刻か1時間前に回っていた・または60回が20時間に収まる＝一日中回る）。夜だけ・昼だけ回る仕事を外の時間帯で赤にしない。
+ *     その時間帯で無くても、最後から26時間を超えたら止まり。
+ *   それより少ない仕事は日で見る: 新しい8日の、回のあった日（JST）の間の中央値 G 日で、最後から 24×max(2G, G+1) 時間を超えたら止まり
+ *     （毎日なら48時間・4日ごとなら8日・毎週なら14日。途中で間隔を変えた仕事は新しい間隔で見る＝12/23 の migrate-schema は毎日→4日ごと）。
+ *   新しい方から3回続けて失敗（日で見る仕事は2回）なら落ち続けている。30日より前で止まっている物は退いた扱い（赤にしない）。
+ */
+export function cronCadence(runs: ReadonlyArray<CronRun>, nowMs: number): { state: CronState; ageH: number; everyText: string; failStreak: number; lastAt: string | null } {
+  const rs = [...runs].sort((a, b) => b.at.localeCompare(a.at));
+  if (rs.length < 3) return { state: "few", ageH: rs[0] ? Math.round((nowMs - Date.parse(rs[0].at)) / H) : 0, everyText: "", failStreak: 0, lastAt: rs[0]?.at ?? null };
+  const lastMs = Date.parse(rs[0].at);
+  const ageMs = nowMs - lastMs;
+  let failStreak = 0;
+  for (const r of rs) { if (r.ok) break; failStreak++; }
+  const spanMs = lastMs - Date.parse(rs[rs.length - 1].at);
+  const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; };
+  const gaps = rs.slice(1).map((r, i) => Date.parse(rs[i].at) - Date.parse(r.at));
+  const m = median(gaps);
+  // 回の間が短くても、まとめて回る週の仕事（12/23 の weekly-learning: 日曜に30分おきに4回）は日で見る＝回のあった日が、間の日の6割以上ある物だけ
+  const activeDays = new Set(rs.map((r) => new Date(Date.parse(r.at) + 9 * H).toISOString().slice(0, 10))).size;
+  const frequent = m <= 2 * H && (spanMs < D || activeDays / (Math.ceil(spanMs / D) + 1) >= 0.6);
+  const ageH = Math.round(ageMs / H);
+  const out = (state: CronState, everyText: string) => ({ state, ageH, everyText, failStreak, lastAt: rs[0].at });
+  if (frequent) {
+    const everyText = m >= H ? `${Math.round(m / H)}時間ごと` : `${Math.max(1, Math.round(m / 60_000))}分ごと`;
+    if (ageMs > 30 * D) return out("retired", everyText);
+    if (failStreak >= 3) return out("failing", everyText);
+    const jstHour = (ms: number) => new Date(ms + 9 * H).getUTCHours();
+    const nowH = jstHour(nowMs), prevH = (nowH + 23) % 24;
+    const allDay = spanMs < 20 * H;
+    const usualNow = allDay || rs.some((r) => { const t = Date.parse(r.at); return nowMs - t > 20 * H && (jstHour(t) === nowH || jstHour(t) === prevH); });
+    const stale = (ageMs > Math.max(3 * m, 60 * 60_000) && usualNow) || ageMs > 26 * H;
+    return out(stale ? "stale" : "ok", everyText);
+  }
+  const days = [...new Set(rs.map((r) => new Date(Date.parse(r.at) + 9 * H).toISOString().slice(0, 10)))].sort().reverse().slice(0, 8);
+  const dayGaps = days.slice(1).map((d, i) => Math.round((Date.parse(`${days[i]}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`)) / D));
+  const g = Math.max(1, median(dayGaps));
+  const everyText = g === 1 ? "毎日" : `${g}日ごと`;
+  if (ageMs > 30 * D) return out("retired", everyText);
+  if (failStreak >= 2) return out("failing", everyText);
+  return out(ageMs > 24 * H * Math.max(2 * g, g + 1) ? "stale" : "ok", everyText);
+}
+
+/** vercel.json の cron のうち、cron_run_logs に名前が無い物（止まっても見えない仕事）。名前は path の最後の区切り */
+export function unloggedCrons(cronPaths: ReadonlyArray<string>, names: ReadonlyArray<string>): string[] {
+  const have = new Set(names);
+  return [...new Set(cronPaths.map((p) => p.split("?")[0]))].filter((p) => !have.has(p.split("/").filter(Boolean).pop() ?? "")).sort();
+}
+
+/** 理由の無い dropped: blocker が空で、next_step にも「やらない理由・置き換えた先」が無い行（12/23 の #1433: 外れの型17番の直しが、次の一手の文を残したまま理由なしで dropped） */
+export const DROP_REASON_RE = /理由|置き換|重な|退役|やらない|不要|要らない|代わり|吸収|まとめ|統合|済み|終わ|done|→\s*#\d+|#\d{2,}\s*(?:に|へ|で)|KB\s*[0-9a-f]{8}/i;
+export function droppedWithoutReason<T extends { blocker: string | null; next_step: string | null }>(rows: ReadonlyArray<T>): T[] {
+  return rows.filter((r) => !(r.blocker ?? "").trim() && !DROP_REASON_RE.test(r.next_step ?? ""));
+}
+
+/** 持ち主ごとの数（多い順・上位 n） */
+export function countByOwner(rows: ReadonlyArray<LedgerRow>, n = 4): string {
+  const m = new Map<string, number>();
+  for (const r of rows) m.set(r.owner ?? "（なし）", (m.get(r.owner ?? "（なし）") ?? 0) + 1);
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([o, c]) => `${o} ${c}`).join("・");
+}

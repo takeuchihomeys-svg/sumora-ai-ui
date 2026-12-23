@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/app/lib/supabase-server";
 import { newerCustomerMessageAfter, newerSubstantiveCustomerMessageAfter, staleDraftGuardOn } from "@/app/lib/draft-supersede";
 import { cronRetryKey, linePushIdem, sendIdempotencyOn } from "@/app/lib/send-idempotency";
+import { withCronLog } from "@/app/lib/cron-log-wrap";
 
 // Vercel Functions のタイムアウト上限（秒）— 最大100件のLINE push送信に余裕を持たせる
 export const maxDuration = 300;
@@ -42,7 +43,7 @@ async function pushToLine(lineUserId: string, messages: unknown[], token: string
   return r.sentMessageIds;
 }
 
-export async function GET(req: NextRequest) {
+async function handleCronGET(req: NextRequest) {
   // Vercel Cron は Authorization: Bearer <CRON_SECRET> を送る
   // fail-closed: CRON_SECRET 未設定時も拒否（未認証実行を防ぐ）
   const cronSecret = process.env.CRON_SECRET;
@@ -250,3 +251,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({ ok: true, processed });
 }
+
+// 2026-12-23 統括役: vercel.json の cron なのに cron_run_logs に記録が無く、止まっても誰も気づけなかった（改善の流れの点検の20行目・KB ec8cb2ad）。
+//   記録だけ・動きは変えない（止める CRON_LOG_WRAP=off）。毎分の仕事なので失敗の時と毎時0分の回だけ書く（hourly）
+export const GET = withCronLog("send-scheduled-messages", handleCronGET, { hourly: true });

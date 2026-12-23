@@ -1,0 +1,164 @@
+// scripts/lib/__tests__/stall-detectors.test.ts — 型で数える止まりの見張りと、赤い行を台帳に入れる計画（KB ec8cb2ad・c6a9eb08・12/23 の実物で）
+//   実行: npx tsx scripts/lib/__tests__/stall-detectors.test.ts
+import assert from "node:assert/strict";
+import { abandonedLedger, lastLineByTask, silentThreads, metricsFlow, cronCadence, unloggedCrons, countByOwner, droppedWithoutReason, type CronRun, type LedgerRow } from "../stall-detectors";
+import { sweepPlan } from "../../work-log-sweep";
+import { planFlowLedger, FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
+import type { FlowResult } from "../improve-flow-bottlenecks";
+
+let ok = 0;
+const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
+const H = 3_600_000, D = 24 * H;
+const NOW = Date.parse("2026-12-23T05:00:00Z"); // JST 12/23 14:00
+const iso = (ms: number) => new Date(ms).toISOString();
+
+// ── 台帳の投げ出し ──
+const row = (id: number, stage: string, ageD: number, priority: number | null = 1, owner = "作業員A"): LedgerRow => ({ id, stage, priority, owner, updatedAt: iso(NOW - ageD * D), title: `【決定】作業 ${id}` });
+t("building・testing は3日・blocked は7日を超えたら投げ出しの候補", () => {
+  const ab = abandonedLedger([row(1, "building", 4), row(2, "testing", 2), row(3, "blocked", 6), row(4, "blocked", 8), row(5, "todo", 30)], NOW);
+  assert.deepEqual(ab.map((r) => r.id), [4, 1]); // 同じ優先なら古い順
+});
+t("優先の小さい順・同じなら古い順", () => {
+  const ab = abandonedLedger([row(1, "building", 4, 2), row(2, "building", 9, 0), row(3, "building", 5, 0)], NOW);
+  assert.deepEqual(ab.map((r) => r.id), [2, 3, 1]);
+});
+t("持ち主ごとの数（12/23 の実物の形: 作業員A 49・作業員L 41）", () => {
+  const rows = [...Array.from({ length: 3 }, (_, i) => row(i, "building", 5)), row(9, "building", 5, 1, "作業員L")];
+  assert.equal(countByOwner(rows), "作業員A 3・作業員L 1");
+});
+
+// ── work_log の黙った止まり ──
+t("作業ごとの最後の行で見る・途中のまま3日超えだけ数える（待ち・止めは理由つきなので数えない）", () => {
+  const th = lastLineByTask([
+    { task: "A", status: "progress", created_at: iso(NOW - 5 * D) },
+    { task: "A", status: "done", created_at: iso(NOW - 4 * D) },
+    { task: "B", status: "progress", created_at: iso(NOW - 4 * D) },
+    { task: "C", status: "waiting_owner", created_at: iso(NOW - 9 * D) },
+    { task: "D", status: "started", created_at: iso(NOW - 1 * D) },
+    { task: "E", status: "started", created_at: iso(NOW - 40 * D) },
+  ]);
+  assert.deepEqual(silentThreads(th, NOW).map((x) => x.task), ["E", "B"]);
+});
+
+// ── 物差しの流れ（12/23 の実物: 12/08 1,521行 → 12/22 134行）──
+t("昨日が14日の3番目に多い日の半分を下回る＝落ちた形が数で見える", () => {
+  const days = [134, 39, 39, 39, 39, 39, 39, 39, 579, 1172, 1598, 1521, 1500, 1400, 1450].map((rows, i) => ({ day: `d${String(i).padStart(2, "0")}`, rows }));
+  const r = metricsFlow(days)!;
+  assert.equal(r.last, 134);
+  assert.equal(r.base, 1500); // 1598・1521 の次（1〜2日の入れ直しの山に引っ張られない）
+  assert.ok(r.last < r.base / 2);
+});
+t("8日分に足りなければ判断しない", () => assert.equal(metricsFlow([{ day: "a", rows: 1 }]), null));
+
+// ── 繰り返す仕事 ──
+const every = (n: number, gapMs: number, lastAgoMs: number, ok = true): CronRun[] => Array.from({ length: n }, (_, i) => ({ at: iso(NOW - lastAgoMs - i * gapMs), ok }));
+t("毎分の仕事（60回が1時間）: 2時間止まれば止まり・30分なら動いている", () => {
+  assert.equal(cronCadence(every(60, 60_000, 2 * H), NOW).state, "stale");
+  assert.equal(cronCadence(every(60, 60_000, 30 * 60_000), NOW).state, "ok");
+});
+t("毎時0分だけ書く毎分の仕事（hourly）: 4時間止まれば止まり", () => {
+  assert.equal(cronCadence(every(60, H, 4 * H), NOW).state, "stale");
+  assert.equal(cronCadence(every(60, H, 30 * 60_000), NOW).state, "ok");
+});
+t("夜だけ3回まとめて回る仕事を、昼に止まりと数えない・26時間を超えたら止まり", () => {
+  // JST 01:00・02:00・03:00 に毎晩（UTC 16・17・18時）
+  const nightly = (days: number, skipLatestDays = 0): CronRun[] => Array.from({ length: days }, (_, d) => [16, 17, 18].map((h) => ({ at: iso(Date.parse("2026-12-22T00:00:00Z") - (d + skipLatestDays) * D + h * H), ok: true }))).flat();
+  assert.equal(cronCadence(nightly(20), NOW).state, "ok"); // 最後は 12/23 03:00 JST＝11時間前
+  assert.equal(cronCadence(nightly(20, 2), NOW).state, "stale"); // 最後が2日前の晩
+});
+t("実物: situation-grasp（毎日）が 12/12 22:17 で止まり11日＝止まり", () => {
+  const runs = Array.from({ length: 12 }, (_, i) => ({ at: iso(Date.parse("2026-12-12T13:17:00Z") - i * D), ok: true }));
+  const r = cronCadence(runs, NOW);
+  assert.equal(r.state, "stale"); assert.equal(r.everyText, "毎日");
+});
+t("実物: migrate-schema は毎日→4日ごとに変わった＝新しい間隔で見る（3.6日は動いている）", () => {
+  const old = Array.from({ length: 20 }, (_, i) => ({ at: iso(Date.parse("2026-11-20T15:10:00Z") - i * D), ok: true }));
+  const recent = [0, 4, 8, 12, 16, 20, 24, 28].map((k) => ({ at: iso(Date.parse("2026-12-19T15:10:00Z") - k * D), ok: true }));
+  const r = cronCadence([...recent, ...old], NOW);
+  assert.equal(r.everyText, "4日ごと"); assert.equal(r.state, "ok");
+});
+t("実物: learn-design-thinking（毎日）が32回続けて 401＝落ち続け", () => {
+  const r = cronCadence(every(32, D, 3 * H, false), NOW);
+  assert.equal(r.state, "failing"); assert.equal(r.failStreak, 32);
+});
+t("実物: reading-audit-weekly（毎週）が3回続けて時間切れ＝落ち続け・1回だけなら落ち続けでない", () => {
+  const w = (fails: number): CronRun[] => Array.from({ length: 8 }, (_, i) => ({ at: iso(Date.parse("2026-12-21T00:40:00Z") - i * 7 * D), ok: i >= fails }));
+  assert.equal(cronCadence(w(3), NOW).state, "failing");
+  const one = cronCadence(w(1), NOW);
+  assert.equal(one.state, "ok"); assert.equal(one.everyText, "7日ごと");
+});
+t("毎分の仕事は3回続けて落ちたら落ち続け（2回はまだ）", () => {
+  const runs = every(60, 60_000, 60_000);
+  assert.equal(cronCadence([{ ...runs[0], ok: false }, { ...runs[1], ok: false }, ...runs.slice(2)], NOW).state, "ok");
+  assert.equal(cronCadence([{ ...runs[0], ok: false }, { ...runs[1], ok: false }, { ...runs[2], ok: false }, ...runs.slice(3)], NOW).state, "failing");
+});
+t("実物: weekly-learning（日曜に30分おきに4回）を「30分ごと」と取り違えない＝週の仕事として見る", () => {
+  const runs: CronRun[] = Array.from({ length: 15 }, (_, w) => [0, 1, 2, 3].map((k) => ({ at: iso(Date.parse("2026-12-21T04:30:00Z") - w * 7 * D - k * 30 * 60_000), ok: true }))).flat();
+  const r = cronCadence(runs, NOW);
+  assert.equal(r.state, "ok"); assert.equal(r.everyText, "7日ごと");
+});
+t("30日より前に止まった物は退いた扱い・3回に足りない物は数えない", () => {
+  assert.equal(cronCadence(every(10, D, 40 * D), NOW).state, "retired");
+  assert.equal(cronCadence(every(2, D, 0), NOW).state, "few");
+});
+
+// ── 記録の無い cron（12/23 の実物: 99本のうち7本）──
+t("vercel.json の path の最後の区切りが記録の名に無い物だけ", () => {
+  assert.deepEqual(
+    unloggedCrons(["/api/send-scheduled-messages", "/api/cron/brain-sweep", "/api/admin/bulk-judge-knowledge?x=1", "/api/cron/brain-sweep"], ["brain-sweep"]),
+    ["/api/admin/bulk-judge-knowledge", "/api/send-scheduled-messages"],
+  );
+});
+
+// ── 赤い行を台帳に（取りこぼさない・緑で閉じる）──
+const res = (id: string, state: FlowResult["state"], label = `行 ${id}`): FlowResult => ({ id, label, state, why: `理由 ${id}`, owner: "統括役", next: `次 ${id}` });
+const must = (id: string) => `must ${id}`;
+t("赤で開いた行が無い物を作る・題は毎朝の自己改善と同じ形", () => {
+  const p = planFlowLedger([res("a", "bad"), res("b", "ok"), res("c", "unknown")], [], must);
+  assert.deepEqual(p.create.map((c) => [c.flowId, c.title, c.must]), [["a", `${FLOW_LEDGER_PREFIX}行 a`, "must a"]]);
+  assert.deepEqual(p.close, []);
+});
+t("赤で開いた行があれば作らない・触れない（更新の時刻を動かさない）", () => {
+  const p = planFlowLedger([res("a", "bad")], [{ id: 10, title: `${FLOW_LEDGER_PREFIX}行 a`, stage: "building" }], must);
+  assert.deepEqual(p, { create: [], close: [] });
+});
+t("緑に戻ったら開いた行を done で閉じる・？の時は閉じない", () => {
+  const ledger = [{ id: 10, title: `${FLOW_LEDGER_PREFIX}行 a`, stage: "todo" }, { id: 11, title: `${FLOW_LEDGER_PREFIX}行 c`, stage: "todo" }];
+  const p = planFlowLedger([res("a", "ok"), res("c", "unknown")], ledger, must);
+  assert.deepEqual(p.close.map((c) => [c.ledgerId, c.stage]), [[10, "done"]]);
+});
+t("閉じた後にまた赤＝新しい行（再発が見える）", () => {
+  const p = planFlowLedger([res("a", "bad")], [{ id: 10, title: `${FLOW_LEDGER_PREFIX}行 a`, stage: "done" }], must);
+  assert.equal(p.create.length, 1);
+});
+t("正本の行の名を変えた・消した古い題の開いた行は dropped で閉じる・他の題の台帳には触れない", () => {
+  const ledger = [{ id: 12, title: `${FLOW_LEDGER_PREFIX}昔の名`, stage: "todo" }, { id: 13, title: "【決定】別の作業", stage: "todo" }];
+  const p = planFlowLedger([res("a", "ok")], ledger, must);
+  assert.deepEqual(p.close.map((c) => [c.ledgerId, c.stage]), [[12, "dropped"]]);
+});
+
+// ── 理由の無い dropped（12/23 の実物 #1433・#1432）と work_log の棚卸し ──
+t("実物: 次の一手の文を残したまま・空のまま dropped＝理由なし。blocker・置き換え先・KB があれば理由あり", () => {
+  const rows = [
+    { id: 1433, blocker: "", next_step: "17番を1番ずつ両側から読む→根本の3つで束ねる→入口から直す（スイッチ既定 off）" },
+    { id: 1432, blocker: null, next_step: "" },
+    { id: 1, blocker: "竹内さんの決めで不要", next_step: "" },
+    { id: 2, blocker: "", next_step: "→ #1440 に置き換えた" },
+    { id: 3, blocker: "", next_step: "KB a42e7458 の決めで外れの表に吸収" },
+  ];
+  assert.deepEqual(droppedWithoutReason(rows).map((r) => r.id), [1433, 1432]);
+});
+t("棚卸し: 台帳が閉じた作業は閉じる（on・done→done／理由ありの dropped→stopped）・理由なしの dropped は閉じずに review・開いた台帳には触れない", () => {
+  const threads = [{ task: "A", status: "progress" }, { task: "B", status: "started" }, { task: "C", status: "progress" }, { task: "D", status: "progress" }, { task: "E", status: "done" }, { task: "F", status: "progress" }];
+  const ledger = [
+    { id: 1, stage: "on", work_log_task: "A", title: "a" },
+    { id: 2, stage: "dropped", work_log_task: "B", title: "b", blocker: "重なり→#9", next_step: "" },
+    { id: 3, stage: "dropped", work_log_task: "C", title: "c", blocker: "", next_step: "17番を読む→束ねる" },
+    { id: 4, stage: "building", work_log_task: "D", title: "d" },
+    { id: 5, stage: "done", work_log_task: "E", title: "e" },
+    { id: 6, stage: "done", work_log_task: "F", title: "f" }, { id: 7, stage: "todo", work_log_task: "F", title: "f2" },
+  ];
+  assert.deepEqual(sweepPlan(threads, ledger).map((p) => [p.task, p.status]), [["A", "done"], ["B", "stopped"], ["C", "review"]]);
+});
+
+console.log(`stall-detectors: ${ok} ok`);
