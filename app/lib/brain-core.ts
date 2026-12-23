@@ -1767,7 +1767,7 @@ function runViewingCancelIfPending(conversationId: string): void {
 /** 2026-11-21 作業員M: conversations.customer_plan の列がまだ無い DB では、計画の読み書きを止める（関数の実体ごと・migrate-schema の後に戻る） */
 let customerPlanColumnMissing = false;
 export async function analyzeConversation(...args: Parameters<typeof analyzeConversationCore>): ReturnType<typeof analyzeConversationCore> {
-  const meta = await analyzeConversationDeep(...args);
+  const meta = await (await import("@/app/lib/aix-desk-promise-recheck")).deskPromiseRecheck(await analyzeConversationDeep(...args), args, analyzeConversationCore); // 2026-12-24 作業員W2（AIX_DESK_PROMISE_RECHECK・既定 off）: AIX の机の差し戻し promise の番だけ読み直しを1回（深い読み直し・BRAIN_RECHECK=on の番は回さない・印 desk_promise_recheck_due／digest.dpr）
   // 2026-11-05 作業員5（KB 3701b532・0dbfbc97「後の役は決め直さない」）: 統括の順番の表の combine（何通・どの順・各通の受け持ち）。
   //   判断と深い読み直しが終わった後に1回だけ。CONDUCTOR_COMBINE=on の時だけ meta.two_message_plan・two_message_plan_digest・conductor_order を足す（既定 off＝何も足さない）。
   //   返信か AIX か（action）は変えない。読み直しの中（opts.recheck）では作らない

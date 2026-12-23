@@ -152,6 +152,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_PICKUP_PROMISE_FLOW", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: env だけで読んでいた物を名簿へ（ピックアップの約束の後の流れの材料（悪化0 1回）・globalThis.__switchStagedOn の口）
   { name: "STATION_OURS_SPLIT_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A: 駅×前の通の種類（v4）で7割以上で決まる組の記録の1行（BRANCH_SPLIT_LINE と同じ形・表は今夜の数の後）
   { name: "AIX_DESK_REVIEW_REPLY", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（AIX の連携の地図の土台①）: ブレインが返信にした番でも、入口が AIX と読んだ・入口の読みが無い番を AIX の統括の相談に（記録だけ）
+  { name: "AIX_DESK_PROMISE_RECHECK", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W2（統括役の頼み・shadow の数え 363番で机の差し戻し promise は 直る6／悪化0）: AIX の机の答えが差し戻し promise の番だけ、ブレインに読み直しを1回させる（not_aix・違う札・相談は今のまま・AIX_DESK_COMMAND の env の読みは変えない・aix-desk-promise-recheck）
   { name: "CONDUCTOR_FOCUS_TO_BRAIN_WIDE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（統括→ブレインの受け渡し・案1）: 入口の統括の重点の1行を question・cost・property_share・ack の場面にも
   { name: "CONDUCTOR_ACK_KEEP_FOCUS", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（統括の層の外れ relation×T5 66回）: 了承だけの番で確認の約束が開いている時、ブレインに渡す重点を promise_keep に
   { name: "CUSTOMER_PART_TYPES", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（合わせの点検 stage-coverage）: お客様の一通の部分の型の表（型だけ・配線は試験の後）

@@ -158,6 +158,8 @@ export type FreshDigest = {
   rl?: string;
   /** 2026-11-03 読み直しの回数/上限:最後の理由（brain-recheck.ts・shadow は s が前） */
   rk?: string;
+  /** 2026-12-24 作業員W2: AIX の机の差し戻し promise の読み直し（aix-desk-promise-recheck・due:<回さない理由>／ran:reply|other|same|fail・AIX_DESK_PROMISE_RECHECK） */
+  dpr?: string;
   /** 2026-11-12 番ごとの部品の配分（"T4/d:judge>fetch>…"・conductor-allocation.ts・CONDUCTOR_ALLOCATION=shadow|on の時だけ） */
   al?: string;
   /** 2026-11-12 判断の順番の型の候補（"T4>T2|property_share"・check-order-wire.ts・CHECK_ORDER_TABLE=shadow|on の時だけ） */
@@ -227,6 +229,7 @@ export function toFreshDigest(meta: Record<string, unknown>, shift: string | nul
     ...(str(meta.recheck_digest, 40) ? { rk: str(meta.recheck_digest, 40)! } : {}),
     // 2026-11-05 作業員4: 複雑な番だけ深く読み直した番（BRAIN_DEEP_RECHECK・brain-depth.deepRecheckDigest＝理由:最初→最後）
     ...(str(meta.deep_recheck_digest, 60) ? { dr: str(meta.deep_recheck_digest, 60)! } : {}),
+    ...(str(meta.desk_promise_recheck, 20) ? { dpr: str(meta.desk_promise_recheck, 20)! } : {}), // 2026-12-24 作業員W2（出た due:／効いた ran:reply|other）
     // 深さの判定（記録・10/29 から brain:depth のログだけだった＝本番の当たりと突き合わせられなかった）
     ...((() => { const d = meta.brain_depth as { depth?: string; reason?: string } | undefined; return d?.depth ? { dp: `${d.depth[0]}:${String(d.reason ?? "").slice(0, 12)}` } : {}; })()),
     ...(str(meta.conductor_roles, 30) ? { rl: str(meta.conductor_roles, 30)! } : {}),
