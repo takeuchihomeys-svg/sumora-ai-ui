@@ -60,3 +60,73 @@ import { readAllWorkItems, planImport, importKeyOf } from "./work-items";
     console.log(process.exitCode ? "work-items ledger FAILED" : "work-items ledger ok 11");
   })();
 }
+
+// 2026-12-24 作業員W1（統括役の頼み）: 今ある行に work_log の作業名を後からつなぐ（--link）。dry は書かない・二重につながない・段と updated_at は変えない（DB なし・偽の db）
+import { planLink, linkWorkLogTask } from "./work-items";
+{
+  const ok4 = (n: string, c: boolean) => { console.log(`${c ? "  ✓" : "  ✗"} ${n}`); if (!c) process.exitCode = 1; };
+  type Item = { id: number; stage: string; work_log_task: string | null; updated_at: string };
+  const fake = (items: Item[], logTasks: string[], o: { changeBeforeWrite?: boolean } = {}) => {
+    const writes: Array<{ t: string; op: string; v: unknown }> = [];
+    const q = (t: string, op: "select" | "update", patch?: Record<string, unknown>) => {
+      const fs: Array<(r: Record<string, unknown>) => boolean> = [];
+      const rows = () => (t === "work_log" ? logTasks.map((task, i) => ({ id: i + 1, task })) : items as unknown as Record<string, unknown>[]).filter((r) => fs.every((f) => f(r)));
+      const run = () => {
+        if (op === "select") return { data: rows(), error: null };
+        if (o.changeBeforeWrite) for (const it of items) it.work_log_task = "誰かが先につないだ";
+        const hit = rows(); for (const r of hit) Object.assign(r, patch); writes.push({ t, op, v: patch });
+        return { data: hit.map((r) => ({ id: r.id })), error: null };
+      };
+      const b: Record<string, unknown> = {
+        eq: (c: string, v: unknown) => { fs.push((r) => r[c] === v); return b; },
+        is: (c: string, v: unknown) => { fs.push((r) => (r[c] ?? null) === v); return b; },
+        limit: () => b, select: () => b,
+        maybeSingle: () => Promise.resolve({ data: rows()[0] ?? null, error: null }),
+        then: (res: (x: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(run()).then(res, rej),
+      };
+      return b;
+    };
+    const db = { from: (t: string) => ({ select: () => q(t, "select"), update: (patch: Record<string, unknown>) => q(t, "update", patch), insert: (v: unknown) => { writes.push({ t, op: "insert", v }); return Promise.resolve({ error: null }); } }) };
+    return { db: db as never, writes };
+  };
+  const base = (): Item[] => [{ id: 5, stage: "building", work_log_task: null, updated_at: "2026-12-20T00:00:00Z" }, { id: 7, stage: "todo", work_log_task: "別の作業", updated_at: "2026-12-20T00:00:00Z" }];
+  (async () => {
+    // 純関数
+    ok4("つなぐ: 空の行に作業名", planLink({ id: 5, task: "A", item: { id: 5, work_log_task: null }, linkedElsewhere: [], taskSeen: true }).kind === "set");
+    ok4("同じ作業名が既に＝何もしない", planLink({ id: 5, task: "A", item: { id: 5, work_log_task: "A" }, linkedElsewhere: [{ id: 5 }], taskSeen: true }).kind === "same");
+    ok4("無い行・空の作業名はつながない", planLink({ id: 9, task: "A", item: null, linkedElsewhere: [], taskSeen: true }).kind === "refuse" && planLink({ id: 5, task: "  ", item: { id: 5, work_log_task: null }, linkedElsewhere: [], taskSeen: true }).kind === "refuse");
+    // dry と本番
+    const f1 = fake(base(), ["作業A"]);
+    const d = await linkWorkLogTask(f1.db, { id: 5, task: "作業A", dry: true });
+    ok4("dry: 計画だけ（set）で何も書かない", d.plan.kind === "set" && !d.wrote && f1.writes.length === 0);
+    const f2 = fake(base(), ["作業A"]);
+    const items2 = base(); const f2b = fake(items2, ["作業A"]);
+    const w = await linkWorkLogTask(f2b.db, { id: 5, task: "作業A", dry: false, actor: "作業員W1" });
+    const ev = f2b.writes.find((x) => x.t === "work_item_events")?.v as Record<string, unknown> | undefined;
+    ok4("本番: work_log_task だけを書き、出来事に kind=note の1行", w.wrote && items2[0].work_log_task === "作業A" && JSON.stringify(f2b.writes.find((x) => x.op === "update")?.v) === JSON.stringify({ work_log_task: "作業A" }) && ev?.kind === "note" && ev?.from_stage === "building" && ev?.to_stage === "building" && ev?.actor === "作業員W1");
+    ok4("本番: 段と updated_at は変えない（つなぐのは進みではない）", items2[0].stage === "building" && items2[0].updated_at === "2026-12-20T00:00:00Z");
+    void f2;
+    // 二重につながない
+    const f3 = fake(base(), ["別の作業"]);
+    const r3 = await linkWorkLogTask(f3.db, { id: 5, task: "別の作業", dry: false });
+    ok4("その作業名が別の行（#7）に既につながっていれば書かない", r3.plan.kind === "refuse" && /#7/.test((r3.plan as { why: string }).why) && f3.writes.length === 0);
+    const f4 = fake(base(), ["作業B"]);
+    const r4 = await linkWorkLogTask(f4.db, { id: 7, task: "作業B", dry: false });
+    ok4("行に別の作業名がつながっていれば書かない（--replace が無い）", r4.plan.kind === "refuse" && f4.writes.length === 0);
+    const r4b = await linkWorkLogTask(f4.db, { id: 7, task: "作業B", dry: false, replace: true });
+    ok4("--replace でも理由（--note）が無ければ書かない", r4b.plan.kind === "refuse" && f4.writes.length === 0);
+    const items5 = base(); const f5 = fake(items5, ["作業B"]);
+    const r5 = await linkWorkLogTask(f5.db, { id: 7, task: "作業B", dry: false, replace: true, note: "名前を替えた" });
+    ok4("--replace --note で替える（前の名を出来事に残す）", r5.wrote && r5.plan.kind === "replace" && items5[1].work_log_task === "作業B" && String((f5.writes.find((x) => x.t === "work_item_events")?.v as Record<string, unknown>)?.note).includes("前: 別の作業"));
+    // 打ち間違い・書く間の替わり
+    const f6 = fake(base(), ["作業A"]);
+    const r6 = await linkWorkLogTask(f6.db, { id: 5, task: "作業Aa", dry: false });
+    ok4("work_log に無い作業名は書かない（打ち間違い）", r6.plan.kind === "refuse" && f6.writes.length === 0);
+    const items6 = base(); const f6b = fake(items6, []);
+    ok4("--force なら work_log に無くても書く", (await linkWorkLogTask(f6b.db, { id: 5, task: "新しい作業", dry: false, force: true })).wrote && items6[0].work_log_task === "新しい作業");
+    const items7 = base(); const f7 = fake(items7, ["作業A"], { changeBeforeWrite: true });
+    const r7 = await linkWorkLogTask(f7.db, { id: 5, task: "作業A", dry: false });
+    ok4("読んだ後に誰かが先につないだら書かない（読んだ時のままを条件に）", !r7.wrote && r7.plan.kind === "refuse" && items7[0].work_log_task === "誰かが先につないだ" && !f7.writes.some((x) => x.t === "work_item_events"));
+    console.log(process.exitCode ? "work-items link FAILED" : "work-items link ok 13");
+  })();
+}

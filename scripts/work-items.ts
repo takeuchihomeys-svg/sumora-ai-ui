@@ -6,6 +6,7 @@
 //     --list [--stage=built_off] [--area=2通] [--owner=作業員M]      段ごとの残りの件数と上位
 //     --add --title=... [--area= --origin= --stage= --owner= --switch= --switch-default= --priority= --quote= --next= --work-log-task= --kb=a,b --turn=<見張りの番の id,…>]
 //     --stage=<id> <新しい段> [--note=...] [--actor=作業員M] [--exam=<label> --result=<要約>] [--commit=<hash>] [--owner=<持ち主>]
+//     --link=<id> --work-log-task=<作業名> [--dry] [--replace --note=理由] [--force]   今ある行に work_log の作業名を後からつなぐ（二重につながない・段は変えない・12/24 W1）
 //     --done-check                                                  見張り（on なのに READY の印が無い・built_off のまま7日・testing のまま3日・passed のまま3日）
 //     --import=<json> [--dry]                                        scripts/unfinished-inventory.ts --json-out の行を一括で（switch_name か work_log_task が同じ行は更新）
 //     --forecast=<id> --metric= --low= --high= ／ --map ／ --forecast-check ／ --forecast-cause ／ --no-forecast  見込み・数ごとの地図（台帳 #610・下の cmdForecast の上に説明）
@@ -141,6 +142,61 @@ async function cmdAdd() {
       }
     } catch (e) { console.log(`指摘の帳面の口で止まった: ${e instanceof Error ? e.message : e}`); }
   }
+}
+
+// ── 今ある行に work_log の作業名を後からつなぐ（2026-12-24 作業員W1・統括役の頼み・KB 9e0ef8e5）──
+//   棚卸し（work-log-sweep --export）の「続ける＝台帳の開いた行につなぐ」に使う。つなぐと work-log-sweep が台帳の段で作業の線を閉じられる。
+//   二重につながない: ①その作業名が別の行に既につながっている ②その行に別の作業名がつながっている（替えるのは --replace と --note=理由）時は書かない。
+//   work_log にその作業名の行が無い（打ち間違い）時も書かない（--force で通す）。書く時は「読んだ時のまま」を条件にする（間に替わったら書かない）。
+//   段と updated_at は変えない（つなぐのは進みではない＝投げ出しの見張りを誤らせない）。work_item_events に kind=note の1行を残す
+export type LinkPlan =
+  | { kind: "set" | "replace"; id: number; from: string | null; to: string }
+  | { kind: "same"; id: number; to: string }
+  | { kind: "refuse"; id: number; why: string };
+/** つなぐ計画（純関数） */
+export function planLink(o: { id: number; task: string; item: { id: number; work_log_task: string | null } | null; linkedElsewhere: ReadonlyArray<{ id: number }>; taskSeen: boolean; replace?: boolean; force?: boolean; note?: string }): LinkPlan {
+  const task = o.task.trim();
+  if (!o.id || !task) return { kind: "refuse", id: o.id, why: "--link=<id> と --work-log-task=<作業名> の両方が要る" };
+  if (!o.item) return { kind: "refuse", id: o.id, why: `台帳に #${o.id} が無い` };
+  if (o.item.work_log_task === task) return { kind: "same", id: o.id, to: task };
+  const other = o.linkedElsewhere.filter((x) => x.id !== o.id);
+  if (other.length) return { kind: "refuse", id: o.id, why: `その作業名は既に #${other.map((x) => x.id).join("・#")} につながっている（二重につながない）` };
+  if (!o.taskSeen && !o.force) return { kind: "refuse", id: o.id, why: "work_log にその作業名の行が無い（打ち間違い？・正しければ --force）" };
+  if (o.item.work_log_task) {
+    if (!o.replace) return { kind: "refuse", id: o.id, why: `#${o.id} には別の作業名「${o.item.work_log_task.slice(0, 40)}」がつながっている（替えるなら --replace --note=理由）` };
+    if (!(o.note ?? "").trim()) return { kind: "refuse", id: o.id, why: "--replace には --note= に理由が要る" };
+    return { kind: "replace", id: o.id, from: o.item.work_log_task, to: task };
+  }
+  return { kind: "set", id: o.id, from: null, to: task };
+}
+/** 読んで計画し、dry でなければ書く（db を受け取る＝試験は偽の db で回す） */
+export async function linkWorkLogTask(db: SupabaseClient, o: { id: number; task: string; dry: boolean; replace?: boolean; force?: boolean; note?: string; actor?: string }): Promise<{ plan: LinkPlan; wrote: boolean }> {
+  const task = o.task.trim();
+  const it = await db.from("work_items").select("id, stage, work_log_task").eq("id", o.id).maybeSingle();
+  if (it.error) throw new Error(it.error.message);
+  const item = (it.data ?? null) as { id: number; stage: string; work_log_task: string | null } | null;
+  const el = await db.from("work_items").select("id").eq("work_log_task", task).limit(20);
+  if (el.error) throw new Error(el.error.message);
+  const seen = await db.from("work_log").select("id").eq("task", task).limit(1);
+  if (seen.error) throw new Error(seen.error.message);
+  const plan = planLink({ id: o.id, task, item, linkedElsewhere: (el.data ?? []) as Array<{ id: number }>, taskSeen: (seen.data ?? []).length > 0, replace: o.replace, force: o.force, note: o.note });
+  if (plan.kind === "refuse" || plan.kind === "same" || o.dry || !item) return { plan, wrote: false };
+  const base = db.from("work_items").update({ work_log_task: plan.to }).eq("id", o.id);
+  const cond = plan.from == null ? base.is("work_log_task", null) : base.eq("work_log_task", plan.from);
+  const up = await cond.select("id");
+  if (up.error) throw new Error(up.error.message);
+  if (!(up.data ?? []).length) return { plan: { kind: "refuse", id: o.id, why: "書く間に行が替わった（読み直してから）" }, wrote: false };
+  const ev = await db.from("work_item_events").insert({ item_id: o.id, from_stage: item.stage, to_stage: item.stage, kind: "note", actor: o.actor ?? "session",
+    note: `work_log の作業をつなぐ: ${plan.to}${plan.kind === "replace" ? `（前: ${plan.from}・${o.note}）` : ""}` });
+  if (ev.error) console.warn(`つないだが、出来事の行を書けなかった: ${ev.error.message}`);
+  return { plan, wrote: true };
+}
+async function cmdLink() {
+  const r = await linkWorkLogTask(sb(), { id: Number(arg("link")), task: arg("work-log-task"), dry: flag("dry"), replace: flag("replace"), force: flag("force"), note: arg("note"), actor: arg("actor", "session") });
+  const p = r.plan;
+  if (p.kind === "refuse") throw new Error(`つながない: ${p.why}`);
+  if (p.kind === "same") { console.log(`#${p.id}: 既に「${p.to}」につながっている（何もしない）`); return; }
+  console.log(`${r.wrote ? "" : "（dry・書いていない）"}#${p.id}: work_log_task ${p.from ? `「${p.from}」→ ` : ""}「${p.to}」`);
 }
 
 async function cmdStage() {
@@ -456,10 +512,11 @@ async function main() {
   if (arg("forecast-cause")) return cmdForecastCause();
   if (flag("no-forecast")) return cmdNoForecast();
   if (flag("list")) return cmdList();
+  if (arg("link") && /^\d+$/.test(arg("link"))) return cmdLink(); // --add より先（どちらも --work-log-task を使う）
   if (flag("add")) return cmdAdd();
   if (arg("stage") && /^\d+$/.test(arg("stage"))) return cmdStage();
   if (flag("done-check")) return cmdDoneCheck();
   if (arg("import")) return cmdImport();
-  console.log("使い方: --list ／ --add --title=... ／ --stage=<id> <新しい段> --note=... ／ --done-check ／ --import=<json> [--dry] ／ --forecast=<id> --metric= --low= --high= ／ --map [--metric=] ／ --forecast-check [--write] ／ --forecast-cause=<id> <原因> --note= ／ --no-forecast");
+  console.log("使い方: --list ／ --add --title=... ／ --stage=<id> <新しい段> --note=... ／ --link=<id> --work-log-task=<作業名> [--dry] ／ --done-check ／ --import=<json> [--dry] ／ --forecast=<id> --metric= --low= --high= ／ --map [--metric=] ／ --forecast-check [--write] ／ --forecast-cause=<id> <原因> --note= ／ --no-forecast");
 }
 if (require.main === module) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
