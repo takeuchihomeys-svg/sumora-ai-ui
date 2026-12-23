@@ -1,7 +1,7 @@
 // 2026-12-23 W2（統括役の頼み・KB a42e7458・台帳 #1428）: 本物の外れの表の夜の候補・組の env・半分ずつ・比べ
 // 実行: npx tsx scripts/lib/__tests__/realmiss-candidates.test.ts
 import assert from "node:assert/strict";
-import { candidatesOf, candTally, classifyCandidate, dropFingerprint, examRevertWhy, groupEnv, humanWaitWhy, pickHalf, pinStageEnv, readsName, tableStageCheck, withTableStages, type CandFacts, type CandIn } from "../realmiss-candidates";
+import { candidatesOf, candTally, classifyCandidate, dropFingerprint, examRevertWhy, groupEnv, humanWaitWhy, pickHalf, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn } from "../realmiss-candidates";
 import { compareGroups, finalRouteOf, groupMismatchNotes, reportLines, rowVerdictOf, tallyRows, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
 import { stageOf } from "../../../app/lib/rollout";
 
@@ -110,7 +110,8 @@ const spec = new Map<string, SpecLite>([
 const rb = (id: string, rep: number, brain: Record<string, unknown> | null, draft?: string | null, extra: Partial<ExamRowLite> = {}): ExamRowLite => ({ id, rep, brain, draft: draft === undefined ? null : { text: draft }, ...extra });
 const REPLY = { reply_mode: "auto_reply", reply_direction: "お答えする" };
 t("道: ブレインが AIX → AIX の種類", finalRouteOf(rb("q2", 1, { reply_mode: "aix", action: "property_send" }))!.code.codes.includes("AIX:物件"));
-t("道: 返信 → 下書きの文の約束（見張りと同じ網）", finalRouteOf(rb("q1", 1, REPLY, "空室状況を確認させて頂きます。"))!.code.codes.join() === "2段:check" && finalRouteOf(rb("q1", 1, REPLY, "承知しました。"))!.code.codes.join() === "返信");
+t("道: 返信 → 下書きの文の約束（見張りと同じ網・総称の 2段 も足す＝brainPathCode と同じ形）", finalRouteOf(rb("q1", 1, REPLY, "空室状況を確認させて頂きます。"))!.code.codes.join() === "2段:check,2段" && finalRouteOf(rb("q1", 1, REPLY, "空室状況を確認させて頂きます。"))!.code.label === "2段:check" && finalRouteOf(rb("q1", 1, REPLY, "承知しました。"))!.code.codes.join() === "返信");
+t("言ってはいけない道が総称の「2段」だけの問題でも、下書きの約束が当たる（q167 の形）", (() => { const v = rowVerdictOf(rb("q9", 1, REPLY, "空室状況を確認させて頂きます。"), { id: "q9", accept: ["返信", "なし"], mustNot: ["2段"] }); return "ok" in v && !v.ok; })());
 t("道: 下書きが無い回はブレインの符号", finalRouteOf(rb("q1", 1, { ...REPLY, two_stage: "check" }, null))!.from === "ブレイン（下書きなし）" && finalRouteOf(rb("q1", 1, { ...REPLY, two_stage: "check" }, null))!.code.codes.includes("2段:check"));
 t("合否: 約束を言ってはいけない番で確認の約束 → ✕・約束なし → ○", (rowVerdictOf(rb("q1", 1, REPLY, "空室状況を確認させて頂きます。"), spec.get("q1")) as { ok: boolean }).ok === false && (rowVerdictOf(rb("q1", 1, REPLY, "承知しました。"), spec.get("q1")) as { ok: boolean }).ok === true);
 t("合否: 見積書の番で見積の約束の返信は ○（果たす約束）・ただの返信は ✕", (rowVerdictOf(rb("q4", 1, REPLY, "御見積書を作成しお送りさせて頂きます。"), spec.get("q4")) as { ok: boolean }).ok && !(rowVerdictOf(rb("q4", 1, REPLY, "承知しました。"), spec.get("q4")) as { ok: boolean }).ok);
@@ -143,5 +144,26 @@ t("点検: DROP が違う＝⚠（候補のファイルを出す）", (() => { c
 t("点検: main がまだ終わっていない（流す役が2本）＝⚠ 比べ直す", (() => { const r = groupMismatchNotes({ ...nm, endedAt: undefined, exit: undefined }, no); return !r.ok && r.notes.some((l) => l.includes("まだ終わっていない")); })());
 t("点検: main が途中で止まった（終わりの番号 0 でない）＝⚠", (() => { const r = groupMismatchNotes({ ...nm, exit: 3 }, no); return !r.ok && r.notes.some((l) => l.includes("終わりの番号 3")); })());
 t("点検: 控えが無い＝⚠", (() => { const r = groupMismatchNotes(null, no); return !r.ok && r.notes[0].startsWith("⚠ 組の控えが無い"); })());
+
+// ─── 竹内さんの決めの札（決め:<KB>）で分ける（統括役 12/23・d0c67ad5／a092eb66 の番が全部 on で直るか） ───
+const dTable: TableRowLite[] = [
+  { id: "q2", kind: "miss", watch: 2, scene: "AIX:property_send", tags: ["型M", "決め:a092eb66"] },
+  { id: "q5", kind: "added", watch: 23143, scene: "足す:AIX:estimate_sheet", tags: ["足した問題", "決め:d0c67ad5"] },
+  { id: "q6", kind: "added", watch: 22444, scene: "足す:AIX:estimate_sheet", tags: ["足した問題", "決め:d0c67ad5", "決め:d0c67ad5"] },
+  { id: "q7", kind: "added", watch: 0, scene: "足す:x", tags: ["足した問題", "決め:見積"] },
+];
+const dSpec = new Map<string, SpecLite>([...spec, ["q5", { id: "q5", accept: ["AIX:property_check_result", "2段:check"], mustNot: ["AIX:estimate_sheet"] }], ["q6", { id: "q6", accept: ["AIX:property_check_result", "2段:check"], mustNot: ["AIX:estimate_sheet"] }], ["q7", { id: "q7", accept: ["返信"], mustNot: [] }]]);
+const EST = { reply_mode: "aix", action: "estimate_sheet" }, CHK = { reply_mode: "aix", action: "property_check_result" };
+const dRep = compareGroups({ table: dTable, specs: dSpec, main: [...mainRows, rb("q5", 1, EST), rb("q6", 1, EST)], on: [...onRows, rb("q5", 1, CHK), rb("q6", 1, EST)] });
+t("決めの札: 札ごとに数える（同じ札が2つ付いても1回）・形の違う札（決め:見積）は分けない", dRep.byTag["決め:d0c67ad5"]?.n === 2 && dRep.byTag["決め:d0c67ad5"]?.better.join() === "q5" && dRep.byTag["決め:a092eb66"]?.n === 1 && !dRep.byTag["決め:見積"]);
+const dLines = reportLines(dRep, { main: "m", on: "o" });
+t("決めの札: 読む行に札の合計と1問ずつの動き（見張りの番つき）", dLines.some((l) => l.startsWith("  札 決め:d0c67ad5: 2問")) && dLines.some((l) => l.includes("q5（見張り #23143・足した問題）: main 0/1 → 全部 on 1/1（良くなった）")) && dLines.some((l) => l.includes("q6（見張り #22444・足した問題）: main 0/1 → 全部 on 0/1（同じ）")));
+
+// ─── 統括役が全部 on の組に足す名前（--also-on） ───
+const base0 = candidatesOf([ci({ sw: "BRAIN_X" }), ci({ sw: "UNREAD" }), ci({ sw: "BRAIN_PROVIDER_OPENAI" })], facts());
+const also = withAlsoOn(base0, ["BRAIN_DEMOTE_TURN_GUARDS", "BRAIN_PROVIDER_OPENAI", "BRAIN_X"], "統括役が足した（--also-on）");
+t("--also-on: 一覧に無い名前は候補の行を作って on に・外した物（宛先）は候補へ移す・もう on の物はそのまま", also.on.includes("BRAIN_DEMOTE_TURN_GUARDS") && also.on.includes("BRAIN_PROVIDER_OPENAI") && !also.keepOff.includes("BRAIN_PROVIDER_OPENAI") && also.rows.find((r) => r.sw === "BRAIN_DEMOTE_TURN_GUARDS")!.why.includes("スイッチの一生と段の表に無い") && also.rows.find((r) => r.sw === "BRAIN_PROVIDER_OPENAI")!.why.includes("前は 宛先の切り替え") && also.rows.find((r) => r.sw === "BRAIN_X")!.why === base0.rows.find((r) => r.sw === "BRAIN_X")!.why);
+t("--also-on: 同じ引数なら DROP の指紋がそろう・足さない時と違う・空なら元のまま", dropFingerprint([...also.on, ...also.keepOff]) === dropFingerprint([...withAlsoOn(base0, ["BRAIN_X", "BRAIN_PROVIDER_OPENAI", "BRAIN_DEMOTE_TURN_GUARDS"], "x").on, ...withAlsoOn(base0, ["BRAIN_DEMOTE_TURN_GUARDS", "BRAIN_PROVIDER_OPENAI"], "y").keepOff]) && dropFingerprint([...also.on, ...also.keepOff]) !== dropFingerprint([...base0.on, ...base0.keepOff]) && withAlsoOn(base0, [], "x") === base0);
+t("--also-on: 名前の形が違えば止める", (() => { try { withAlsoOn(base0, ["brain_x"], "x"); return false; } catch (e) { return String(e).includes("名前の形"); } })());
 
 console.log(`realmiss-candidates ok ${n}`);

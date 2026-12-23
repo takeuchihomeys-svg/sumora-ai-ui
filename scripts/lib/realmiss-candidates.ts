@@ -155,6 +155,31 @@ export function candidatesOf(ins: ReadonlyArray<CandIn>, f: CandFacts, o: CandOp
   return { rows, on, keepOff };
 }
 
+/** 名前の形（大文字・数字・_）。--also-on の打ち間違いを止める */
+export const SWITCH_NAME_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
+/**
+ * 統括役が全部 on の組に足す名前（--also-on・純関数）。
+ *   2026-12-23 W2（統括役の頼み・W1 の根の洗い出し）: スイッチの一生（#816）に無い上書きの口（override-demote の BRAIN_DEMOTE_TURN_GUARDS 等・
+ *   段の表にも無くコードの既定で読む物）は候補の集めに乗らない。統括役が決めた名前だけをここで候補に足す（黙って足さない・理由を行に残す）。
+ *   外した物（keepOff）にあれば候補に移す。DROP の名前（on＋keepOff）は2つの組で同じ引数なら同じ＝指紋がそろう
+ */
+export function withAlsoOn(set: CandSet, names: ReadonlyArray<string>, why: string): CandSet {
+  const add = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
+  const bad = add.filter((n) => !SWITCH_NAME_RE.test(n));
+  if (bad.length) throw new Error(`--also-on の名前の形が違う: ${bad.join(",")}`);
+  if (!add.length) return set;
+  const rows = new Map(set.rows.map((r) => [r.sw, r]));
+  for (const n of add) {
+    const r = rows.get(n);
+    rows.set(n, r
+      ? (r.include ? r : { ...r, cls: "候補", include: true, why: `${why}（前は ${r.cls}: ${r.why}）` })
+      : { sw: n, state: "off", stage: "off", cls: "候補", include: true, measured: false, why: `${why}（スイッチの一生と段の表に無い名前）`, ledgerId: null });
+  }
+  const all = [...rows.values()].sort((a, b) => (a.sw < b.sw ? -1 : a.sw > b.sw ? 1 : 0));
+  const addSet = new Set(add);
+  return { rows: all, on: [...new Set([...set.on, ...add])].sort(), keepOff: set.keepOff.filter((n) => !addSet.has(n)) };
+}
+
 /** 半分ずつ（純関数）: path の字ごとに a＝前の半分・b＝後ろの半分を残す。on＝残った名前・off＝残らなかった名前 */
 export function pickHalf(names: ReadonlyArray<string>, path: string): { on: string[]; off: string[] } {
   if (!/^[ab]*$/.test(path)) throw new Error(`--half は a と b だけ（${path}）`);

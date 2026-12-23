@@ -1,0 +1,113 @@
+// scripts/realmiss-add-watch.ts — 本物の外れの表の外にある見張りの番を試験の問題にし、今夜の「足した問題」の名簿に入れる（LLM なし・DB は読むだけ・本番に書かない）
+//
+// 2026-12-23 W2（統括役の頼み「竹内さんの決めが本番に届いていない番を、表に無ければ足した問題に入れる・道の採点でよい＝stage は brain・札 決め:<KB> を付ける」）:
+//   表（realmiss-table-build）は本番の一致の物差し（reply-match-daily.classifyTurn）で外れを選ぶ。物差しは道を「返信／AIX」の2つでしか比べないので、
+//   AI が AIX【見積書送る】・スタッフが AIX【物件確認した】のような AIX どうしの種類違いは「一致」に数えられ、表に入らない（例 #23143・#22444・#23460）。
+//   ここでは見張りの id を名指しして、表と同じ正解の決まり（realmiss-table.missSpecOf＝まとまりの送信・果たす約束も正解・本番の AI の違う道は言ってはいけない）で問題にする。
+//   作り方は表を作る台本の ⑤ と同じ（brain-exam-add.buildProblem＝申込の門・申込の書類の手前で切る・伏せる → 伏せた後に個人の値が残れば足さない → 番号の控え・共有の置き場）。
+//   表の窓の札（realmiss-<窓>）と作り手の印は付けない＝表を作り直しても「表から外れた前の問題」として消されない。物差しで外れになる番（cause あり）は表を作る台本の物＝足さない。
+//   手順書 memory/test_protocol_brain.md（申込の書類の手前で切る・伏せる・YUMA 以外の会話に書かない・LLM は使わない）
+//
+// 使い方（npx tsx --env-file=.env.local の後ろ）:
+//   下見（書かない）: scripts/realmiss-add-watch.ts --watch=23143,22444 --why="<足す訳>" [--tag=23143=決め:d0c67ad5 …]
+//   足す:            … --apply   （spec.json・problems.json・番号の控え・共有の置き場・scripts/brain-exam/realmiss-added.json を書く）
+import { createClient } from "@supabase/supabase-js";
+import { readFileSync, writeFileSync } from "node:fs";
+import { classifyTurn, type WatchTurn } from "./lib/reply-match-daily";
+import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
+import { addressNamesOf } from "../app/lib/text-mask-names";
+import { burstRouteOf, missSpecOf, problemPiiLeft, tableTag, type RealmissRow, type TurnClassLite } from "./lib/realmiss-table";
+import { DECISION_TAG_RE } from "./lib/realmiss-compare";
+
+const args = process.argv.slice(2);
+const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
+const flag = (k: string) => args.includes(`--${k}`);
+const allArgs = (k: string) => args.filter((a) => a.startsWith(`--${k}=`)).map((a) => a.slice(k.length + 3));
+export const ADDED_FILE = "scripts/brain-exam/realmiss-added.json";
+export const ADD_SOURCE = "本物の外れの表の外（line_watch_turns・scripts/realmiss-add-watch.ts）";
+export const ADD_BY = "W2 realmiss-add-watch";
+export const ADD_TAG = "realmiss-added";
+const WINDOW_KEY = "add";
+const ms = (x: string | null | undefined) => Date.parse(String(x ?? ""));
+type AddedFile = { _note?: string; ids?: Record<string, string>; meta?: Record<string, { watch: number; scene: string; ai: string[]; staff: string[] }> };
+
+async function main() {
+  const ids = arg("watch").split(",").map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0);
+  if (!ids.length) throw new Error("--watch=<見張りの id,…> が要る");
+  const why = arg("why").trim();
+  if (!why) throw new Error("--why=<足す訳> が要る（理由の無い足しは残さない）");
+  const tagsOf = new Map<number, string[]>();
+  for (const t of allArgs("tag")) {
+    const i = t.indexOf("="), id = Number(t.slice(0, i)), tag = t.slice(i + 1).trim();
+    if (i < 0 || !ids.includes(id) || !tag) throw new Error(`--tag は <--watch の id>=<札>（${t}）`);
+    if (tag.startsWith("決め:") && !DECISION_TAG_RE.test(tag)) throw new Error(`決めの札は 決め:<KB の id 頭8字>（${tag}）`);
+    tagsOf.set(id, [...(tagsOf.get(id) ?? []), tag]);
+  }
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+  if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY が無い（見張りの表は公開キーでは読めない）");
+  const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", key, { auth: { persistSession: false } });
+  const { data, error } = await sb.from("line_watch_turns")
+    .select("id, conversation_id, customer_turn_at, customer_last_at, conv_status, verdict, verdict_detail, brain_reply_mode, brain_action, scene_key, draft_last, staff_texts, staff_aix")
+    .in("id", ids);
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as RealmissRow[];
+  // 表と同じ本番の一致の物差し（物差しの直し2つを on）
+  process.env.REPLY_MATCH_AIX_BY_TEXT = "on"; process.env.REPLY_MATCH_LATER_AIX = "on";
+  const isTest = (c: string) => isTestConversation(c) || isNoLineTestConversation(c);
+  const { readSpec, readProblems, buildProblem, SPEC_FILE, PROBLEMS_FILE } = await import("./brain-exam-add");
+  const spec = readSpec(), probs = readProblems();
+  type Item = { r: RealmissRow; spec: Record<string, unknown>; ai: string[]; staff: string[] };
+  const items: Item[] = [], skips: string[] = [];
+  for (const id of ids) {
+    const r = rows.find((x) => x.id === id);
+    if (!r) { skips.push(`#${id}: 見張りの行が無い`); continue; }
+    const c = classifyTurn(r as unknown as WatchTurn, isTest) as TurnClassLite;
+    if (c.skip) { skips.push(`#${id}: 数えない番（${c.skip}）`); continue; }
+    if (c.cause) { skips.push(`#${id}: 一致の物差しで外れ（${c.cause}）＝表を作る台本の番（realmiss-table-build）`); continue; }
+    const staffRoute = burstRouteOf(r) ?? c.staffRoute;
+    const kind = c.aiRoute === "aix" && staffRoute === "aix" ? "AIX の種類違い" : "物差しで一致";
+    const o = missSpecOf(r, { ...c, cause: "aix_kind" }, "-", WINDOW_KEY, { includeM: true, tags: tagsOf.get(id) ?? [] });
+    if ("skip" in o) { skips.push(`#${id}: ${o.skip}`); continue; }
+    const ats = [r.customer_turn_at, r.customer_last_at ?? r.customer_turn_at].map(ms);
+    const have = spec.find((s) => s.conv === r.conversation_id && ats.some((a) => Math.abs(ms(s.at) - a) <= 10 * 60_000));
+    if (have) { skips.push(`#${id}: もう試験にある（${have.id}）＝名簿にその id を書く`); continue; }
+    const tags = [...new Set([ADD_TAG, `足した:${kind}`, ...o.spec.tags.filter((t) => t !== tableTag("miss", WINDOW_KEY) && t !== "型:-")])];
+    const whyText = `表の外の外れ（見張り #${r.id}・${r.scene_key || "場面なし"}・${kind}）: ${o.spec.why.replace(/^本物の外れ（[^）]*）: /, "")}。見張りの一致の物差し（classifyTurn）は道を返信／AIX でしか分けない＝表に入らなかった番。足した訳: ${why}`;
+    items.push({ r, ai: o.meta.aiCodes, staff: o.meta.staffCodes, spec: { conv: r.conversation_id, at: o.spec.at, watch: r.id, type: "本物の外れ", accept: o.spec.accept, mustNot: o.spec.mustNot, why: whyText, tags, stage: "brain", source: ADD_SOURCE, addedBy: ADD_BY } });
+  }
+  console.log(`■ 見張りの番 ${ids.length}・足す ${items.length}・飛ばす ${skips.length}`);
+  for (const s of skips) console.log(`  飛ばす ${s}`);
+  for (const it of items) console.log(`  #${it.r.id} 会話 ${it.r.conversation_id.slice(0, 8)} ${it.r.scene_key} 正解=${(it.spec.accept as string[]).join("|")} 言ってはいけない=${(it.spec.mustNot as string[]).join("|") || "-"} 札=${(it.spec.tags as string[]).join("・")}`);
+  if (!flag("apply")) { console.log("\n（--apply で問題を作って spec.json と足した問題の名簿に足す。今は書かない）"); return; }
+
+  const { ensureLedger, nextIdNumber, withSpec, writeLedger } = await import("./lib/exam-id-ledger");
+  const { examCacheRoot } = await import("./lib/llm-cassette");
+  const { publishProblems, sharedProblemsEnabled } = await import("./lib/exam-problems-store");
+  let n = nextIdNumber(spec, (() => { try { return ensureLedger(examCacheRoot(), process.cwd(), spec); } catch { return null; } })()) - 1;
+  const addedAt = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+  const built: Array<Record<string, unknown>> = [];
+  const added: Array<{ id: string; it: Item }> = [];
+  for (const it of items) {
+    const s = { ...it.spec, id: `q${String(n + 1).padStart(3, "0")}`, addedAt };
+    const b = await buildProblem(s as never);
+    if (typeof b === "string") { console.log(`  作れなかった #${it.r.id}: ${b.startsWith("申込の門") ? "申込の門" : b.slice(0, 60)}`); continue; }
+    const { data: conv } = await sb.from("conversations").select("customer_name").eq("id", it.r.conversation_id).maybeSingle();
+    const raw = String((conv as { customer_name?: string | null } | null)?.customer_name ?? "");
+    const names = [raw, ...raw.split(/[\s　]+/), ...addressNamesOf((Array.isArray(it.r.staff_texts) ? it.r.staff_texts : []).map((x) => (typeof x === "string" ? x : String((x as { text?: unknown })?.text ?? ""))))];
+    const pii = problemPiiLeft(b as never, names);
+    if (pii) { console.log(`  作れなかった #${it.r.id}: 伏せた後に個人の値が残った（${pii}）`); continue; }
+    n++; spec.push(s as never); probs.push(b); built.push(b as unknown as Record<string, unknown>); added.push({ id: s.id, it });
+    console.log(`  足した: ${s.id} #${it.r.id} 正解=${(s.accept as string[]).join("|")} 言ってはいけない=${(s.mustNot as string[]).join("|") || "-"}`);
+  }
+  if (!added.length) { console.log("足した問題なし（書かない）"); return; }
+  writeFileSync(SPEC_FILE, JSON.stringify(spec, null, 1));
+  try { writeLedger(examCacheRoot(), withSpec(ensureLedger(examCacheRoot(), process.cwd(), spec), spec)); } catch { /* 控えを書けなくても足す */ }
+  writeFileSync(PROBLEMS_FILE, JSON.stringify(probs, null, 1));
+  if (sharedProblemsEnabled()) { try { console.log(`共有の置き場に ${publishProblems(built)}問を置いた`); } catch (e) { console.warn("共有の置き場に置けない:", String(e)); } }
+  const f = JSON.parse(readFileSync(ADDED_FILE, "utf8")) as AddedFile;
+  f.ids = { ...(f.ids ?? {}) }; f.meta = { ...(f.meta ?? {}) };
+  for (const a of added) { f.ids[a.id] = `${why}（見張り #${a.it.r.id}）`; f.meta[a.id] = { watch: a.it.r.id, scene: String(a.it.r.scene_key || "場面なし"), ai: a.it.ai, staff: a.it.staff }; }
+  writeFileSync(ADDED_FILE, JSON.stringify(f, null, 1) + "\n");
+  console.log(`\n足した ${added.length}（${added.map((a) => a.id).join(",")}）→ ${SPEC_FILE}・${ADDED_FILE}`);
+}
+if (require.main === module) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });
