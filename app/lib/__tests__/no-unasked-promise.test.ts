@@ -261,5 +261,24 @@ console.log("入口の抜け: 送った・持ち込みの「他の物件」の�
   t("配線: 書き手の入口・方向の文の入口と同じ入力（noUnaskedInput）", route.split("input: noUnaskedInput, conversationId });").length - 1 === 2 && /answerOnlyVerdictWithRestate\(noUnaskedInput,/.test(route));
 }
 
+// 2026-12-24 W1（統括役の頼み・30日の当ての本当の悪化 #23971 ed7695c5 12/15 の形・文は作った例＝本番の文は写さない）:
+//   問いの中で新しい条件を「〇〇の物件／お部屋」の形で言った番は、その条件で探す約束を頼まれた側（実送信は答え＋その条件でピックアップ）
+console.log("問いの中の新しい条件（#23971 の形）");
+{
+  const Q = "検討してみます！\nお世話になっております。\n関西は都市ガスの物件って少ないのでしょうか？";
+  const v = answerOnlyTurn({ customerText: Q });
+  t("都市ガスの物件は少ないか → ピックアップは頼まれた側", v.asked.has("pickup"), JSON.stringify({ ...v, asked: [...v.asked] }));
+  const r = applyNoUnaskedPromise({ on: true, topics: [TWO_STAGE_TOPIC, "都市ガスのお部屋もピックアップしてお送りする旨"], direction: null, input: { customerText: Q } });
+  t("その条件で探す話題を外さない", r.dropped.length === 0 && r.topics.length === 2, JSON.stringify(r));
+  t("但し書きは見積だけ・新着の一言を付けないとは言わない", !!r.direction && r.direction.includes("御見積書") && !r.direction.includes("ピックアップ・新着") && !r.direction.includes("a8a116e1"), String(r.direction));
+  for (const s of ["オートロック付きの物件は家賃が上がりますか？", "ペット可のお部屋って少ないですかね？", "2人入居可の部屋はどのくらいありそうでしょうか？", "駐車場付きのマンションは高くなりますか？"])
+    t(`頼まれた側: ${s}`, customerAskedKinds(s, false).has("pickup"));
+  // 守り: 指した物件の設備の問い・相場の問いは今まで通り答えるだけ
+  for (const s of ["この部屋は都市ガスですか？", "こちらは都市ガスの物件ですか？", "302号室は都市ガスの部屋でしょうか？", "先ほどのお部屋はペット可の部屋ですか？", "2件目は駐車場付きの物件でしょうか？", "淀川区は家賃相場高いですか？", "ここってなんでそんなに初期費用安いんですかね？"])
+    t(`守り（答えるだけのまま）: ${s}`, answerOnlyTurn({ customerText: s }).answerOnly && !answerOnlyTurn({ customerText: s }).asked.has("pickup"));
+  t("守り: 問いでない条件の言い直しは触らない（今の線）", answerOnlyTurn({ customerText: "都市ガスの物件がいいです" }).why !== "question");
+  t("守り: 頼まれていない時の但し書きは今まで通り新着の一言も付けない", (noUnaskedPromiseNote({ answerOnly: true, asked: new Set(), why: "question" }) ?? "").includes("a8a116e1"));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);
