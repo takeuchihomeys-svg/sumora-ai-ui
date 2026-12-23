@@ -26,9 +26,9 @@ import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { cutBeforeApplicationMaterial, applicationMaterialReason } from "../app/lib/test-pii-guard";
 // 2026-11-12 作業員10（統括役）: 申込の記録で引く門も通す（文の網だけでは q036・q054・q100・q139 が残った）
-import { loadTurnApplicationRecords } from "../app/lib/turn-application-gate-server";
-import { turnApplicationReason } from "../app/lib/turn-application-gate";
-import { gateCheckSpecs, writeGateExcluded, readGateExcluded } from "./lib/exam-application-gate";
+// 2026-12-24 W2（統括役 12/24）: 門は試験と表の側の形（A 戻しは番より前の記録とだけ比べる・B スタッフの側の記録はお客様の記入・書類が続く時だけ・D 申込以降の番も戻しを見る）
+import { gateCheckSpecs, writeGateExcluded, readGateExcluded, examTurnApplicationReason, openPostStart } from "./lib/exam-application-gate";
+import { loadExamGateInput } from "./lib/exam-application-gate-server";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { pickSipRowsDesc } from "./lib/exam-ledger-sip";
 import { examLedgerCheckTasksOn, pickCheckTaskRows } from "./lib/exam-ledger-check-tasks";
@@ -178,7 +178,8 @@ type Msg = { id: number | string; sender: string; text: string | null; created_a
 /** 1問の会話を作る。作れない時は理由（文字列）を返す */
 export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string> {
   if (isTestConversation(spec.conv)) return "テスト・社内の会話";
-  { const why = turnApplicationReason(await loadTurnApplicationRecords(sb, spec.conv), spec.at, { allowAfterReject: true }); if (why) return `申込の門: ${why}`; /* 2026-12-02 作業員C: 審査の否決の後の切り替えの番は通す（竹内さんの決め・狭い通し道） */ }
+  const gateIn = await loadExamGateInput(sb, spec.conv);
+  { const why = examTurnApplicationReason(gateIn, spec.at, { allowAfterReject: true }); if (why) return `申込の門: ${why}`; /* 2026-12-02 作業員C: 審査の否決の後の切り替えの番は通す（竹内さんの決め・狭い通し道） */ }
   const { data: conv } = await sb.from("conversations").select("customer_name, property_customer_id").eq("id", spec.conv).maybeSingle();
   const { data } = await sb.from("messages").select("id, sender, text, created_at, is_aix_generated, staff_writer, line_message_id, quoted_message_id, image_url, image_type").eq("conversation_id", spec.conv).lte("created_at", spec.at).order("created_at", { ascending: false }).limit(60);
   const msgs = ((data ?? []) as Msg[]).reverse();
@@ -203,8 +204,9 @@ export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string
     ...((presses ?? []) as Array<{ aix_type: string | null; app_sub_mode: string | null; created_at: string }>).filter((p) => p.aix_type === "application_push" && (p.app_sub_mode ?? "") !== "push").map((p) => ms(p.created_at)),
     ...msgs.filter((m) => m.sender !== "customer" && APPLY_FORM_RE.test(m.text ?? "")).map((m) => ms(m.created_at)),
   ].sort((a, b) => a - b);
-  if (postStarts.length) {
-    const last = postStarts[postStarts.length - 1];
+  // 2026-12-24 W2（D）: 始まりの後・番より前に戻した（status_manual_back_at・deepseek_cutoff_at）会話は申込以降の番にしない（門の戻しと同じ線）
+  const last = openPostStart(postStarts, gateIn.rec.backAt, ms(spec.at));
+  if (last !== null) {
     if (!msgs.some((m) => STAFF_FAIL_RE.test(m.text ?? "") && ms(m.created_at) > last)) {
       // 2026-12-02 作業員C（969f0162）: 読んだ通は番の前の 60通だけ＝否決の知らせがそれより前（申込から1か月以上の切り替え）だと見つからず外していた。
       //   押下・申込のフォームの後・番までのこちらの通を DB で引き直す（否決・審査 の語で絞る軽い読み）
@@ -309,7 +311,7 @@ async function rebuild(only: string[] = []) {
     if (only.length && !only.includes(s.id)) { const p = prev.get(s.id); if (p) out.push(p); continue; }
     const sp = useShared ? readSharedProblem<ExamProblem>(s as unknown as Record<string, unknown>) : null;
     // 共有の置き場の問題も門に通す（前に作った問題は門を通っていない）
-    if (sp) { const why = turnApplicationReason(await loadTurnApplicationRecords(sb, s.conv), s.at, { allowAfterReject: true }); if (why) { skipped.push(`${s.id}（${s.type}）: 申込の門: ${why}`); gateOut.push({ id: s.id, reason: why }); continue; } out.push(sp); fromShared++; continue; }
+    if (sp) { const why = examTurnApplicationReason(await loadExamGateInput(sb, s.conv), s.at, { allowAfterReject: true }); if (why) { skipped.push(`${s.id}（${s.type}）: 申込の門: ${why}`); gateOut.push({ id: s.id, reason: why }); continue; } out.push(sp); fromShared++; continue; }
     const r = await buildProblem(s);
     if (typeof r === "string") { skipped.push(`${s.id}（${s.type}）: ${r}`); if (r.startsWith("申込の門: ")) gateOut.push({ id: s.id, reason: r.slice(6) }); continue; }
     out.push(r);
@@ -528,7 +530,7 @@ if (require.main === module) {
     // 2026-11-12 作業員10: spec の全部の問題を門に通して一覧だけ書く（DB を会話ごとに少し読む・営業時間の外に）。--remove-from-problems で problems.json からも外す
     else if (flag("gate-check")) {
       const spec = readSpec();
-      const out = await gateCheckSpecs(spec, (conv) => loadTurnApplicationRecords(sb, conv));
+      const out = await gateCheckSpecs(spec, (conv) => loadExamGateInput(sb, conv));
       writeGateExcluded(out);
       if (flag("remove-from-problems")) { const ids = new Set(out.map((x) => x.id)); const ps = readProblems(); writeFileSync(PROBLEMS_FILE, JSON.stringify(ps.filter((p) => !ids.has(p.id)), null, 1)); }
       console.log(`申込の門で外れた問題 ${out.length}/${spec.length}（scripts/brain-exam/gate-excluded.json）:\n  ${out.map((x) => `${x.id}: ${x.reason}`).join("\n  ")}`);
