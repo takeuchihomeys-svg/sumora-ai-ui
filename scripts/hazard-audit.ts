@@ -3,7 +3,7 @@
 // 2026-11-04 作業員6（竹内さんの決定 KB P1 a504029a「危ない所・抜けは同じ型を毎日自動で見つける見張りに足す」・dev_team_playbook の「事故を防ぐ決まり」と揃える）。
 //   11/04 の8件の型ごとに、台本で見つけられる物をここに置く（台本で見つからない型は memory/hazard_checklist.md に1行）:
 //   (a) 既定 off で竹内さんの決定があるスイッチ（取り残し）の前日との差分 … ④（作業員1の off-switch-inventory と同じ見つけ方）
-//   (b) app/ と scripts/ の Supabase の頁なしの1回読み（大きな表・.limit(1000 超)）… ③（1000行で黙って切れる）
+//   (b) 1,000行切れの読み … ③（1000行で黙って切れる）。12/24 から数えるのは関所（scripts/lib/supabase-limit-scan.ts・名簿 supabase-limit-allow.json）だけで、ここは結果の1行（名簿どおりか・増えた・減った）
 //   (c) 作業ツリーの node_modules がリンク（ジャンクション）か・本体の node_modules の件数 … ①（写しを消すと本体の中身が消える）
 //   (d) publication の行の条件の列が replica identity に入っているか … ⑤（入っていないと本番の UPDATE が断られる）
 //   (e) 本番の LP の「◯月実績」が今月か … ⑦（表示が止まったまま）
@@ -22,14 +22,15 @@
 //   (g) 48時間の試験の結果で「悪化0」なのに前（main）と両方で解いた問題が予定より少ない（0 含む）物 … ⑨（比べていないのに悪化0）
 // 出力: 1行のまとめ（毎朝の見張りに貼る）＋詳しい所。前日との差分の為の控えは .claude/exam-cache/hazard-audit/（git に入らない）。
 // 実行: npx tsx --env-file=.env.local scripts/hazard-audit.ts [--json] [--no-db] [--no-net] [--save]
-//   --save … 今日の控えを書く（(a)(b) の差分の元）。毎朝の見張りは --save 付きで1回
+//   --save … 今日の控えを書く（(a) の差分の元）。毎朝の見張りは --save 付きで1回
 // テスト: scripts/lib/__tests__/hazard-audit-core.test.ts（見つけ方の純関数）
 import { readdirSync, readFileSync, lstatSync, existsSync, mkdirSync, writeFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createClient } from "@supabase/supabase-js";
 import { pickupTriggerStillSkips } from "./lib/exam-pickup-copy";
-import { cmdSplitHazards, findOffSwitches, findUnpagedReads, lpMonthOk, commitsWithoutTsc, rowFilterMissingCols, hollowNoWorse, unknownsOpenLine, conductorLogHazards, laneDupConvs, dupProblemIds, idContentClashes, deepseekFailLine, deepseekWithoutCutoff, examConvMismatch, unownedTopWeaknesses, type WeaknessLite, type OffSwitch, type UnpagedRead } from "./lib/hazard-audit-core";
+import { cmdSplitHazards, findOffSwitches, lpMonthOk, commitsWithoutTsc, rowFilterMissingCols, hollowNoWorse, unknownsOpenLine, conductorLogHazards, laneDupConvs, dupProblemIds, idContentClashes, deepseekFailLine, deepseekWithoutCutoff, examConvMismatch, unownedTopWeaknesses, type WeaknessLite, type OffSwitch } from "./lib/hazard-audit-core";
+import { scanRepo, readAllowList, limitGuardCheck } from "./lib/supabase-limit-scan"; // 2026-12-24 W1: (b) は関所の結果を出すだけ
 
 const flag = (k: string) => process.argv.includes(`--${k}`);
 const git = (args: string[], cwd = process.cwd()) => execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
@@ -54,10 +55,9 @@ type Check = { key: string; ok: boolean | null; line: string; detail: string[] }
 async function main() {
   const checks: Check[] = [];
   const files = readFiles(["app"]);
-  const scriptFiles = readFiles(["scripts"]);
   if (!existsSync(SNAP_DIR)) mkdirSync(SNAP_DIR, { recursive: true });
   const prevFile = join(SNAP_DIR, "last.json");
-  const prev = existsSync(prevFile) ? JSON.parse(readFileSync(prevFile, "utf8")) as { off?: OffSwitch[]; unpaged?: UnpagedRead[] } : {};
+  const prev = existsSync(prevFile) ? JSON.parse(readFileSync(prevFile, "utf8")) as { off?: OffSwitch[] } : {};
 
   // (a) 既定 off で竹内さんの決定があるスイッチ
   const off = findOffSwitches(files).filter((s) => s.decided);
@@ -67,12 +67,8 @@ async function main() {
   checks.push({ key: "a", ok: newOff.length === 0, line: `既定offの決定スイッチ ${off.length}本（新+${newOff.length}・on/消-${goneOff.length}）`,
     detail: [...newOff.map((s) => `新: ${s.name}（${s.where}・${s.why}）`), ...goneOff.map((s) => `済: ${s.name}`)] });
 
-  // (b) 頁なしの1回読み
-  const unpaged = [...findUnpagedReads(files), ...findUnpagedReads(scriptFiles)];
-  const prevUn = new Set((prev.unpaged ?? []).map((u) => `${u.file}|${u.table}|${u.snippet}`));
-  const newUn = unpaged.filter((u) => !prevUn.has(`${u.file}|${u.table}|${u.snippet}`));
-  checks.push({ key: "b", ok: newUn.length === 0, line: `頁なしの1回読み ${unpaged.length}か所（新+${newUn.length}）`,
-    detail: newUn.slice(0, 30).map((u) => `${u.file}:${u.line} ${u.table} ${u.why}`) });
+  // (b) 1,000行切れの読み: 数えるのは関所だけ（前日の控えとの比べはしない・名簿との比べが正本）
+  checks.push({ key: "b", ...limitGuardCheck(scanRepo(here), readAllowList(here)) });
 
   // (c) 作業ツリーの node_modules
   const wtDir = join(repoRoot, ".claude", "worktrees");
@@ -290,7 +286,7 @@ async function main() {
   const summary = `危ない所の見張り ${new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 16).replace("T", " ")}: ` + checks.map((c) => `(${c.key})${mark(c)} ${c.line}`).join("／");
   if (flag("json")) console.log(JSON.stringify({ summary, checks }, null, 1));
   else { console.log(summary); for (const c of checks) if (c.detail.length) { console.log(`\n(${c.key}) ${c.line}`); for (const d of c.detail.slice(0, 20)) console.log(`  - ${d}`); } }
-  if (flag("save")) writeFileSync(prevFile, JSON.stringify({ at: new Date().toISOString(), off, unpaged }, null, 1));
+  if (flag("save")) writeFileSync(prevFile, JSON.stringify({ at: new Date().toISOString(), off }, null, 1));
   void statSync;
 }
 main().catch((e) => { console.error(e); process.exit(1); });

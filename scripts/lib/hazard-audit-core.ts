@@ -2,7 +2,6 @@
 // テスト: scripts/lib/__tests__/hazard-audit-core.test.ts
 export type SrcFile = { file: string; text: string };
 export type OffSwitch = { name: string; where: string; decided: boolean; why: string };
-export type UnpagedRead = { file: string; line: number; table: string; why: string; snippet: string };
 
 const DECISION_RE = /KB\s*[0-9a-f]{8}|竹内さんの決定|竹内さん[^\n]{0,20}(?:承認|指示|了承)|竹内（[^）]{0,20}）/;
 const ON_COMPARE_RE = /===\s*["'](?:on|1|true)["']/;
@@ -29,29 +28,8 @@ export function findOffSwitches(files: ReadonlyArray<SrcFile>): OffSwitch[] {
   return [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** (b) 大きな表を頁なし・1000行を超える limit で読む所（PostgREST は1回 1000行で黙って切る） */
-export const BIG_TABLES = ["messages", "ai_reply_examples", "aix_usage_logs", "llm_usage_logs", "conversations", "deal_outcomes", "property_customers", "system_design_thinking", "line_watch_turns", "brain_judgments"];
-export function findUnpagedReads(files: ReadonlyArray<SrcFile>, tables: ReadonlyArray<string> = BIG_TABLES): UnpagedRead[] {
-  const out: UnpagedRead[] = [];
-  const re = new RegExp(`\\.from\\(\\s*["'\`](${tables.join("|")})["'\`]\\s*\\)`, "g");
-  for (const f of files) {
-    if (/__tests__/.test(f.file)) continue;
-    for (const m of f.text.matchAll(re)) {
-      const at = m.index ?? 0;
-      const rest = f.text.slice(at, at + 700);
-      const end = rest.search(/;\s*\n|\)\s*;\s*$/m);
-      const chunk = end > 0 ? rest.slice(0, end + 1) : rest;
-      if (!/\.select\(/.test(chunk) || /\.(?:insert|update|upsert|delete)\(/.test(chunk)) continue;
-      const line = f.text.slice(0, at).split("\n").length;
-      const snippet = chunk.replace(/\s+/g, " ").slice(0, 90);
-      const lim = [...chunk.matchAll(/\.limit\(\s*([0-9_]+)\s*\)/g)].map((x) => Number(x[1].replace(/_/g, "")));
-      if (lim.some((n) => n > 1000)) { out.push({ file: f.file, line, table: m[1], why: `limit ${Math.max(...lim)}（1回 1000行で切れる）`, snippet }); continue; }
-      const bounded = /\.range\(|\.limit\(|\.single\(|\.maybeSingle\(|head:\s*true|\.eq\(\s*["'](?:id|message_id|conversation_id|src)["']|\.in\(\s*["'](?:id|message_id|conversation_id)["']/.test(chunk);
-      if (!bounded) out.push({ file: f.file, line, table: m[1], why: "頁なし（range・limit 無し）", snippet });
-    }
-  }
-  return out;
-}
+// (b) 1,000行切れの読み: 12/24 から数え方と1行は関所（scripts/lib/supabase-limit-scan.ts の limitGuardCheck）。ここには置かない
+//   （この部品は Vercel の cron hazard-audit-db も読むので、git や node:fs を使う関所を混ぜない）
 
 /** (e) LP の「◯月実績」: HTML の控えの月と、配っている lp-evidence.js が今描く月が今月か（日本時間） */
 export function lpMonthOk(html: string, js: string, now: Date): { ok: boolean; why: string } {

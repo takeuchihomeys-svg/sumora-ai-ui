@@ -1,10 +1,11 @@
 // scripts/lib/__tests__/improve-flow-bottlenecks.test.ts — 改善の流れの詰まりの判定（KB 9e0ef8e5・12/23 の実物の4つが赤になるか）
 //   実行: npx tsx scripts/lib/__tests__/improve-flow-bottlenecks.test.ts
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { selfImproveMarkOf } from "../../check-improve-flow";
+import { selfImproveMarkOf, localExamFacts, cronRunsOf } from "../../check-improve-flow";
+import { cronCadence } from "../stall-detectors";
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
 let ok = 0;
@@ -413,5 +414,44 @@ t("点検の台本が自己改善の事実を集めて渡している（集め�
   assert.ok(src.includes("selfImproveFacts(sb).catch(() => null)"));
   assert.ok(/\n\s*selfImprove,\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に selfImprove が無い");
   assert.ok(src.includes('.is("result_json->>only", null)'), "全部の回（--only でない）だけを成功に数える");
+});
+// 12/24 4:00 の偽の赤 ①: .reps を「DB に無い結果」に数えた（入れ直し exam-runs-sync の isQueueResultFile と食い違い）
+t("試験の結果の名: .reps・.underlay・.leak-note と48時間より前は数えない（入れ直しと同じ選び方）", () => {
+  const dir = mkdtempSync(join(tmpdir(), "exam-queue-"));
+  try {
+    mkdirSync(join(dir, "results"));
+    for (const n of ["rt-a.json", "srdc-on-1223b.reps.json", "night-base.underlay.json", "x.leak-note.json", "old-run.json", "notes.txt"]) writeFileSync(join(dir, "results", n), "{}");
+    const old = (Date.now() - 72 * 3_600_000) / 1000; utimesSync(join(dir, "results", "old-run.json"), old, old);
+    const facts = localExamFacts(Date.now(), dir);
+    assert.deepEqual(facts.fileLabels, ["rt-a"]);
+    assert.equal(st({ ...green, exam: { fileLabels: facts.fileLabels, dbLabels: ["rt-a"], noKeyLines: 0 } }, "exam_results_in_db").state, "ok");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+t("点検の台本の結果の名の選び方は exam-runs-resync の isQueueResultFile（もう1つの選び方を作らない）", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(src.includes('import { isQueueResultFile } from "./lib/exam-runs-resync"') && src.includes("filter((f) => isQueueResultFile(f))"));
+  assert.ok(!/f\.endsWith\("\.json"\) && !f\.includes\("\.underlay"\)/.test(src), "古い選び方が残っている");
+});
+// 12/24 4:00 の偽の赤 ②: 12/23 に手で回した --only=policy の回で self-improve の間隔が「2時間ごと」に縮んだ（本番の行の時刻と only だけ・会話の中身は無い）
+const SI_ROWS = "12-23T09:01@policy 12-23T07:12@policy 12-23T04:57@policy 12-23T04:51@policy 12-23T04:36@policy 12-22T23:55 12-12T21:31 12-12T08:15@policy 12-10T22:53 12-10T21:31 12-09T22:53 12-09T21:31 12-08T22:53 12-08T21:31 12-08T13:41 12-06T22:53 12-06T21:31 12-04T23:26 12-04T21:33 12-04T16:10@policy 12-04T16:09@policy 12-04T13:50 12-03T23:08 12-02T22:55 12-02T21:49 12-01T21:31 11-30T21:30 11-29T21:32 11-28T23:17 11-28T21:32 11-28T07:43@candidates 11-28T07:43@policy 11-28T05:43@candidates 11-28T05:43@policy 11-28T01:58@candidates 11-28T01:57@policy 11-28T01:57x 11-27T23:48 11-27T21:31 11-27T11:44@candidates 11-27T11:43@policy 11-27T09:44@candidates 11-27T09:43@policy 11-27T07:43@candidates 11-27T07:43@policy 11-27T05:43@candidates 11-27T05:43@policy 11-27T03:43@candidates 11-27T03:43@policy 11-27T01:44@candidates 11-27T01:43@policy 11-27T01:43x 11-27T01:43x 11-26T23:17 11-26T21:30 11-26T17:24@policy 11-26T11:43@candidates 11-26T11:43@policy 11-26T09:43@candidates 11-26T09:43@policy"
+  .split(" ").map((x) => { const m = /^(\d\d-\d\dT\d\d:\d\d)(x?)(?:@(\w+))?$/.exec(x)!; return { started_at: `2026-${m[1]}:00Z`, finished_at: `2026-${m[1]}:30Z`, ok: m[2] !== "x", only: m[3] ?? null }; });
+t("cron の回: --only の回（部分の回）は数えない・終わりの無い30分超えは落ちた扱い", () => {
+  const now = Date.parse("2026-12-24T04:40:00Z");
+  const runs = cronRunsOf(SI_ROWS, now);
+  assert.equal(runs.length, SI_ROWS.filter((r) => !r.only).length);
+  assert.deepEqual(runs.map((r) => r.at), SI_ROWS.filter((r) => !r.only).map((r) => r.started_at));
+  const tmo = cronRunsOf([{ started_at: "2026-12-24T03:00:00Z", finished_at: null, ok: null }, { started_at: "2026-12-24T04:30:00Z", finished_at: null, ok: null }], now);
+  assert.deepEqual(tmo.map((r) => r.ok), [false, true]);
+});
+t("実物: --only の回を入れると self-improve は「2時間ごと」で止まり（偽の赤）・外すと毎日で緑", () => {
+  const now = Date.parse("2026-12-23T18:13:00Z"); // JST 12/24 3:13 の流れの点検（本番の60行の時刻・only・ok だけ。11/26 2:24 の手の回で「いつもの時間帯」になり、9時間空いて止まった扱い）
+  const withOnly = cronCadence(cronRunsOf(SI_ROWS.map((r) => ({ ...r, only: null })), now), now); // 前の読み＝only を見ない
+  const fullOnly = cronCadence(cronRunsOf(SI_ROWS, now), now);
+  assert.equal(withOnly.everyText, "2時間ごと"); assert.equal(withOnly.state, "stale");
+  assert.equal(fullOnly.everyText, "毎日"); assert.equal(fullOnly.state, "ok");
+});
+t("点検の台本の cron の読みは --only の回を読む所で外す（cronRunsOf でも外す）", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(src.includes('.is("result_json->>only", null).order("started_at", { ascending: false }).limit(60)') && src.includes("const runs = cronRunsOf("));
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);

@@ -12,15 +12,35 @@
  * 見る物: コメントは消して、文字の中身は空にしてから探す（コメントの「.limit(5000) は切れる」を数えない）。
  *   引数は数の字・ファイルの中の `NAME = 5000`（const・既定値）・`?? 5000`／`a ? 15 : 120` の大きい方まで読む。
  *   `N * 3` のような計算は読まない（数えない）。表は直前の .from("x")（間に ; が無い時）・見つからなければ "?"。
+ *
+ * 2026-12-24 作業員W1（統括役の頼み「関所を正本に」）: 2つ目の種類「頁なし」（kind: "nolimit"）。
+ *   limit も range も無い select も、PostgREST の max-rows で 1,000行に静かに切れる。
+ *   これまで hazard-audit (b) が別に数えていた（コメントを消さない・定数を読まない・前日の控えの本文の頭90字で比べる）ので、
+ *   数え方をここ1つにした。hazard-audit (b) は、この関所の結果を1行で出すだけ。
+ *   まずは大きな10表（NOLIMIT_TABLES・hazard-audit の BIG_TABLES と同じ）だけ数える。
+ *   名簿の鍵は「ファイル|表|頁なし」で、1000超（ファイル|表）とは別に増減を見る（片方が増えて片方が減ったのを打ち消さない）。
+ *   頁があるとみなす物: 鎖に .range・.limit・.single・.maybeSingle・head: true・.eq("id"|"message_id"|"conversation_id"|"src")・.in("id"|"message_id"|"conversation_id")。
+ *   分けた書き方（`let q = sb.from(..)…; q = q.eq(..); await q.range(..)`・`const base = () => sb.from(..)`）は、
+ *   後でその名の鎖に .range などが付けば頁ありとみなす。
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 
-export type LimitSite = { file: string; line: number; table: string; n: number; kind: "limit" | "range" };
+export type LimitSite = { file: string; line: number; table: string; n: number; kind: "limit" | "range" | "nolimit" };
 export type AllowList = Record<string, number>;
 export const PG_MAX_ROWS = 1000;
+/** 頁なしを数える大きな表（12/24 は hazard-audit の BIG_TABLES と同じ10表から） */
+export const NOLIMIT_TABLES: ReadonlyArray<string> = ["messages", "ai_reply_examples", "aix_usage_logs", "llm_usage_logs", "conversations", "deal_outcomes", "property_customers", "system_design_thinking", "line_watch_turns", "brain_judgments"];
+/** 名簿の鍵の後ろに付ける印（「ファイル|表|頁なし」） */
+export const NOLIMIT_KEY = "頁なし";
+/** 名簿のファイル（倉庫の根からの位置） */
+export const ALLOW_REL = "scripts/lib/supabase-limit-allow.json";
+/** 名簿を読む（無い・壊れていれば null） */
+export function readAllowList(root: string): AllowList | null {
+  try { return (JSON.parse(readFileSync(join(root, ALLOW_REL), "utf8")) as { sites?: AllowList }).sites ?? null; } catch { return null; }
+}
 
 /** コメントを空白に・文字列/テンプレート/正規表現の中身を空白にした「骨」（位置と改行は元と同じ） */
 export function skeletonOf(src: string): { code: string; skel: string } {
@@ -144,8 +164,8 @@ function fromNameAt(code: string, skel: string, from: number): string {
 }
 
 const IDC = /[A-Za-z0-9_$]/;
-/** `base.not(..).limit(` の鎖の根の名（base）。`q().limit(` なら q。読めなければ null */
-export function chainRootOf(skel: string, at: number): string | null {
+/** `base.not(..).limit(` の鎖の根（名と、その名の始まりの位置）。`q().limit(` なら q。読めなければ null */
+export function chainRootAt(skel: string, at: number): { name: string; start: number } | null {
   let p = at - 1;
   for (let guard = 0; guard < 200; guard++) {
     while (p >= 0 && /\s/.test(skel[p])) p--;
@@ -162,9 +182,110 @@ export function chainRootOf(skel: string, at: number): string | null {
     if (!name) return null;
     let q = p; while (q >= 0 && /\s/.test(skel[q])) q--;
     if (q >= 0 && skel[q] === ".") { p = q - 1; continue; } // まだ鎖の途中
-    return name;
+    return { name, start: p + 1 };
   }
   return null;
+}
+/** `base.not(..).limit(` の鎖の根の名（base）。`q().limit(` なら q。読めなければ null */
+export function chainRootOf(skel: string, at: number): string | null {
+  return chainRootAt(skel, at)?.name ?? null;
+}
+
+/** `.from(` から鎖の終わり（深さ0の ; , か、閉じ括弧か、次の行が . で続かない改行）の位置 */
+export function chainEndOf(skel: string, from: number): number {
+  let d = 0;
+  for (let i = from; i < skel.length; i++) {
+    const c = skel[i];
+    if (c === "(" || c === "[" || c === "{") d++;
+    else if (c === ")" || c === "]" || c === "}") { if (d === 0) return i; d--; }
+    else if (d === 0 && (c === ";" || c === ",")) return i;
+    else if (d === 0 && c === "\n") {
+      let k = i + 1;
+      while (k < skel.length && /\s/.test(skel[k])) k++;
+      if (!(skel[k] === "." || (skel[k] === "?" && skel[k + 1] === "."))) return i;
+    }
+  }
+  return skel.length;
+}
+
+/** 頁があるとみなす鎖（骨と、コメントだけ消した字の同じ所） */
+const PAGED_SKEL = /\.(?:range|limit|single|maybeSingle)\s*\(|\bhead\s*:\s*true\b/;
+const PAGED_CODE = /\.eq\s*\(\s*["'`](?:id|message_id|conversation_id|src)["'`]|\.in\s*\(\s*["'`](?:id|message_id|conversation_id)["'`]/;
+/** 鎖をそのまま名に入れる形（`let q = `・`const base = () => `・`q = `）の名。await を挟む・分割代入は null */
+function assignedNameBefore(skel: string, start: number): string | null {
+  const before = skel.slice(Math.max(0, start - 240), start);
+  const m = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=;\n]{1,80})?(?<![=!<>])=(?![=>])\s*(?:(?:async\s*)?(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*(?::[^=;\n]{1,60})?=>\s*)?$/.exec(before);
+  return m ? m[1] : null;
+}
+
+/** 鎖が括弧の中で終わった後に、外で .range などが付くか（`(c ? sb.from(..) : sb.from(..)).order(..).limit(1)`・`filter(sb.from(..)).range(..)`）。外へ3段まで */
+function tailPaged(skel: string, end: number): boolean {
+  let pos = end;
+  for (let level = 0; level < 3; level++) {
+    let d = 0, close = -1;
+    for (let i = pos; i < skel.length; i++) {
+      const c = skel[i];
+      if (c === "(" || c === "[" || c === "{") d++;
+      else if (c === ")" || c === "]" || c === "}") { if (d === 0) { close = i; break; } d--; }
+      else if (d === 0 && c === ";") return false;
+    }
+    if (close < 0 || skel[close] !== ")") return false;
+    let k = close + 1;
+    while (k < skel.length && /\s/.test(skel[k])) k++;
+    if (skel[k] === ".") { const e = chainEndOf(skel, k); if (PAGED_SKEL.test(skel.slice(k, e))) return true; pos = e; }
+    else pos = close + 1;
+  }
+  return false;
+}
+
+/** pos を含む { } の塊の終わり（閉じの } の位置・無ければ終わり） */
+function blockEndOf(skel: string, pos: number): number {
+  let d = 0;
+  for (let i = pos; i < skel.length; i++) {
+    const c = skel[i];
+    if (c === "{") d++;
+    else if (c === "}") { if (d === 0) return i; d--; }
+  }
+  return skel.length;
+}
+
+/** 名に入れた鎖が、同じ塊の中で後から頁つきで読まれるか: その名を根にした .range など、
+ *  または根の読めない `(p ? q.order(..) : q).range(a, b)` で、同じ文（前の ; から）にその名がある */
+function deferredPaged(skel: string, name: string, end: number): boolean {
+  const stop = blockEndOf(skel, end);
+  const nameRe = new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}(?![\\w$])`);
+  const re = /\.(?:range|limit|single|maybeSingle)\s*\(/g;
+  re.lastIndex = end;
+  for (let y = re.exec(skel); y && y.index < stop; y = re.exec(skel)) {
+    const r0 = chainRootOf(skel, y.index);
+    const root = r0 && /^(?:return|await|typeof|void|yield|case|in|of|new|delete|throw)$/.test(r0) ? null : r0; // `return (p ? q : q).range(` の根は読めない扱い
+    if (root === name) return true;
+    if (root === null && nameRe.test(skel.slice(Math.max(skel.lastIndexOf(";", y.index), end), y.index))) return true;
+  }
+  return false;
+}
+
+/** 1つのファイルの頁なし（大きな表の limit も range も無い select）。行は .from の行 */
+export function findNoLimitReads(src: string, file: string, tables: ReadonlyArray<string> = NOLIMIT_TABLES): LimitSite[] {
+  const { code, skel } = skeletonOf(src);
+  const want = new Set(tables);
+  const out: LimitSite[] = [];
+  for (const x of skel.matchAll(/\.from\(/g)) {
+    const from = x.index ?? 0;
+    const table = fromNameAt(code, skel, from);
+    if (!want.has(table)) continue;
+    const end = chainEndOf(skel, from + x[0].length - 1); // `.from(` の ( から（その ( と ) で深さ0に戻る）
+    const chainSkel = skel.slice(from, end), chainCode = code.slice(from, end);
+    if (!/\.select\s*\(/.test(chainSkel) || /\.(?:insert|update|upsert|delete)\s*\(/.test(chainSkel)) continue;
+    if (PAGED_SKEL.test(chainSkel) || PAGED_CODE.test(chainCode)) continue;
+    if (tailPaged(skel, end)) continue;
+    // 分けた書き方: 名に入れた鎖は、同じ塊の中で後からその名の鎖に .range などが付けば頁あり
+    const root = chainRootAt(skel, from);
+    const name = root ? assignedNameBefore(skel, root.start) : null;
+    if (name && deferredPaged(skel, name, end)) continue;
+    out.push({ file, line: lineAt(src, from), table, n: 0, kind: "nolimit" });
+  }
+  return out;
 }
 
 function tableBefore(code: string, skel: string, at: number): string {
@@ -202,7 +323,8 @@ export function findOverLimitReads(src: string, file: string): LimitSite[] {
   return out.sort((a, b) => a.line - b.line);
 }
 
-export const siteKeyOf = (s: Pick<LimitSite, "file" | "table">) => `${s.file}|${s.table}`;
+/** 名簿の鍵: 1000超は「ファイル|表」（12/24 の名簿のまま）・頁なしは「ファイル|表|頁なし」 */
+export const siteKeyOf = (s: Pick<LimitSite, "file" | "table"> & { kind?: LimitSite["kind"] }) => (s.kind === "nolimit" ? `${s.file}|${s.table}|${NOLIMIT_KEY}` : `${s.file}|${s.table}`);
 
 export function countByKey(sites: ReadonlyArray<LimitSite>): AllowList {
   const m: AllowList = {};
@@ -227,6 +349,16 @@ export function guardVerdictOf(sites: ReadonlyArray<LimitSite>, allow: AllowList
     ...shrank.map((s) => `✗ 減った ${s.key}: 名簿 ${s.allowed} → 今 ${s.actual} → npx tsx scripts/supabase-limit-guard.ts --tighten で名簿を下げてください（直したコミットに一緒に入れる）`),
   ];
   return { ok: grew.length === 0 && shrank.length === 0, grew: grew.length, shrank: shrank.length, lines };
+}
+
+/** hazard-audit (b) の1行（12/24 統括役「関所を正本に」）: hazard-audit は数えず、関所の結果（名簿どおりか・増えた・減った）をこの1行で出す。
+ *  前は大きな10表を本文の頭700字で見て（コメントの中の .limit も数え・定数や分けた書き方を読まず）、前日の控えの本文の頭90字と比べていた（読みの文を直すだけで「新」に数えた）。
+ *  今は関所の結果（名簿どおりか・増えた・減った）を1行で出すだけ。名簿が読めなければ ok は null（？） */
+export function limitGuardCheck(sites: ReadonlyArray<LimitSite>, allow: AllowList | null): { ok: boolean | null; line: string; detail: string[] } {
+  const nol = sites.filter((s) => s.kind === "nolimit").length, over = sites.length - nol;
+  if (!allow) return { ok: null, line: `1,000行切れの読み（関所 supabase-limit-guard）: 名簿が読めない・1000超 ${over}・頁なし ${nol}`, detail: [] };
+  const v = guardVerdictOf(sites, allow);
+  return { ok: v.ok, line: `1,000行切れの読み（関所 supabase-limit-guard）: ${v.ok ? "名簿どおり" : "名簿と違う"}・1000超 ${over}・頁なし ${nol}（増えた ${v.grew}・減った ${v.shrank}）`, detail: v.lines.slice(0, 30) };
 }
 
 /** 名簿を下げる（上げない・足さない）: 減らした後に書き直す時だけ使う */
@@ -261,9 +393,9 @@ export function scanTargetsOf(root: string): string[] {
   }
 }
 
-/** scripts/ と app/ を全部読む（root＝倉庫の根） */
+/** scripts/ と app/ を全部読む（root＝倉庫の根）・1000超と頁なしの両方 */
 export function scanRepo(root: string, files: ReadonlyArray<string> = scanTargetsOf(root)): LimitSite[] {
   const out: LimitSite[] = [];
-  for (const r of files) out.push(...findOverLimitReads(readFileSync(join(root, r), "utf8"), r));
+  for (const r of files) { const src = readFileSync(join(root, r), "utf8"); out.push(...findOverLimitReads(src, r), ...findNoLimitReads(src, r)); }
   return out;
 }
