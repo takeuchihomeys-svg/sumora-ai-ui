@@ -150,6 +150,39 @@ export function isFetchFailed(e: unknown): boolean {
   const msg = typeof e === "string" ? e : e && typeof e === "object" && "message" in e ? String((e as { message?: unknown }).message ?? "") : "";
   return /\bfetch failed\b/i.test(msg);
 }
+/**
+ * 2026-12-23 作業員W1（統括役の決め E・台帳 #1473 の続き・記録だけ・動きは変えない）: fetch failed の元（error.cause）と、どの写しの控えか（写しの印）を残す。
+ *   見つけ（12/23 本番ログ）: 冷えた実体で「読めない: fetch failed」の直後も同じ番の読みが unknown→数秒後 all ＝倒れたのは別の写しの控えの見込み（確かめていない）。
+ *   写しの印（copy＝このモジュールが読み込まれた時の4字・up_ms＝読み込みからの ms）で同じ実体の中の写しの数が分かり、
+ *   元（ECONNRESET・UND_ERR_SOCKET・接続の時間切れ…）で次の直し（接続の作り方か・待ち方か）を決められる。
+ *   1つの写しで1回目・2回目の読みの fetch failed をそれぞれ最初の1回だけ [switch-stage:no-ctx] read-cause に出す（本番だけ）。
+ *   read-error・read-retry の行の末尾にも copy= を足す（前の数の欄はそのまま）
+ */
+export const ROLLOUT_COPY_ID = Math.random().toString(36).slice(2, 6);
+const ROLLOUT_LOADED_AT = Date.now();
+/** fetch failed の元（投げられた誤りの cause・postgrest の返りの details の「Caused by:」）。分からなければ "" */
+export function fetchFailedCause(e: unknown): string {
+  if (!e || typeof e !== "object") return "";
+  const c = (e as { cause?: unknown }).cause;
+  if (c && typeof c === "object") {
+    const o = c as { name?: unknown; message?: unknown; code?: unknown };
+    return `${String(o.name ?? "Error")}: ${String(o.message ?? "")}${o.code ? ` (${String(o.code)})` : ""}`.replace(/\s+/g, " ").trim().slice(0, 160);
+  }
+  if (typeof c === "string" && c.trim()) return c.replace(/\s+/g, " ").trim().slice(0, 160);
+  const d = (e as { details?: unknown }).details;
+  const m = typeof d === "string" ? d.match(/Caused by:\s*([^\n]+)/) : null;
+  return m ? m[1].replace(/\s+/g, " ").trim().slice(0, 160) : "";
+}
+/** read-cause の1行（試験用に文を返す） */
+export function readCauseLine(e: unknown, attempt: 1 | 2, nowMs = Date.now()): string {
+  return `[switch-stage:no-ctx] read-cause copy=${ROLLOUT_COPY_ID} up_ms=${Math.max(0, nowMs - ROLLOUT_LOADED_AT)} try=${attempt} cause=${fetchFailedCause(e) || "unknown"}`;
+}
+const causeLogged = new Set<number>();
+function logReadCauseOnce(e: unknown, attempt: 1 | 2): void {
+  if (causeLogged.has(attempt) || !process.env.VERCEL) return;
+  causeLogged.add(attempt);
+  try { console.warn(readCauseLine(e, attempt)); } catch { /* 記録だけ */ }
+}
 const retryCount = { ok: 0, ng: 0 };
 let retryLoggedAt = 0;
 /** 試験・点検用: fetch failed の読み直しの回数（ok＝2回目で読めた・ng＝2回目も落ちた） */
@@ -169,12 +202,14 @@ export async function readTableRetryOnFetchFailed(
   const first = await once();
   if (first.rows) return { rows: first.rows, retried: false, thrown: false, message: "" };
   if (!isFetchFailed(first.err)) return { rows: null, retried: false, thrown: first.thrown, message: msgOf(first.err) };
+  logReadCauseOnce(first.err, 1);
   await sleep(waitMs);
   const second = await once();
   if (second.rows) retryCount.ok++; else retryCount.ng++;
+  if (!second.rows && isFetchFailed(second.err)) logReadCauseOnce(second.err, 2);
   if (process.env.VERCEL && Date.now() - retryLoggedAt >= 60_000) {
     retryLoggedAt = Date.now();
-    try { console.warn(`[switch-stage:no-ctx] read-retry ok=${retryCount.ok} ng=${retryCount.ng}`); } catch { /* 記録だけ */ }
+    try { console.warn(`[switch-stage:no-ctx] read-retry ok=${retryCount.ok} ng=${retryCount.ng} copy=${ROLLOUT_COPY_ID}`); } catch { /* 記録だけ */ }
   }
   return second.rows
     ? { rows: second.rows, retried: true, thrown: false, message: "" }
@@ -194,7 +229,7 @@ function readFailed(nowMs: number): RolloutOverride[] {
   else { readErr.error++; cache = { at: nowMs, rows: cache!.rows }; }
   if (process.env.VERCEL && Date.now() - readErrLoggedAt >= 60_000) {
     readErrLoggedAt = Date.now();
-    try { console.warn(`[switch-stage:no-ctx] read-error error=${readErr.error} cold_error=${readErr.cold_error}`); } catch { /* 記録だけ */ }
+    try { console.warn(`[switch-stage:no-ctx] read-error error=${readErr.error} cold_error=${readErr.cold_error} copy=${ROLLOUT_COPY_ID}`); } catch { /* 記録だけ */ }
   }
   return cache!.rows;
 }
