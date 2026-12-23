@@ -1,5 +1,6 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/app/lib/supabase-server";
+import { withCronLog } from "@/app/lib/cron-log-wrap";
 
 export const maxDuration = 60;
 
@@ -142,7 +143,7 @@ async function cleanupExpiredUploads(req: NextRequest) {
 
 // GET /api/cleanup-images
 // Vercel CronはGETでリクエストするため、認証チェック後POSTへ委譲
-export async function GET(req: NextRequest) {
+async function handleCronGET(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   const authHeader = req.headers.get("authorization");
   if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
@@ -150,3 +151,7 @@ export async function GET(req: NextRequest) {
   }
   return POST(req);
 }
+
+// 2026-12-23 統括役: vercel.json の cron なのに cron_run_logs に記録が無く、止まっても誰も気づけなかった（改善の流れの点検の20行目・KB ec8cb2ad）。
+//   記録だけ・動きは変えない（止める CRON_LOG_WRAP=off）
+export const GET = withCronLog("cleanup-images", handleCronGET);

@@ -24,6 +24,13 @@ const green: FlowFacts = {
   nightJobs: { night: "2026-12-22", total: 116, failed: 1, keyFailed: 0, chainFailed: 0, otherFailed: ["audit-x"] },
   envKeys: [{ where: "exam-night（係・晩の台本）", exists: true, hasKey: true }, { where: "元の場所（手で回す台本）", exists: true, hasKey: true }],
   stationLearn: { servedBad: 0, openRecent: 4, closed14d: 2 },
+  ledgerOpen: [{ id: 1, stage: "building", priority: 0, owner: "W2", updatedAt: "2026-12-22T10:00:00Z", title: "動いている作業" }],
+  threads: [{ task: "動いている作業", status: "progress", at: "2026-12-22T10:00:00Z", actor: "W2" }, { task: "終えた作業", status: "done", at: "2026-11-01T00:00:00Z", actor: "W2" }],
+  workers: [{ name: "W2", building: 1, lastMoveAt: "2026-12-23T00:30:00Z" }],
+  metrics: { days: Array.from({ length: 15 }, (_, i) => ({ day: `2026-12-${String(22 - i).padStart(2, "0")}`, rows: 1500 - i })), lastFamilies: ["core", "watch"], baseFamilies: ["core", "watch"] },
+  cronJobs: [{ name: "brain-sweep", runs: Array.from({ length: 60 }, (_, i) => ({ at: new Date(NOW - 60_000 - i * 5 * 60_000).toISOString(), ok: true })) }],
+  cronUnlogged: [],
+  gateTests: { state: "ok", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ok app/lib/__tests__/switch-stage.test.ts", "ok scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -214,5 +221,73 @@ t("原因の行の数え: 3つの形だけ・7日の open・14日の閉じ（状
     { cause_key: "fill_timeout:realpro", status: "open", last_seen: d(1), fixed_at: null },
   ], NOW);
   assert.deepEqual(got, { openRecent: 2, closed14d: 1 });
+});
+// 12/23 14時の実物 ⑫〜⑯（竹内さん「作業が止まったこと分かってない・投げ出したやつも後で分かるように」KB ec8cb2ad・c6a9eb08）
+t("実物⑫: 持ち主のいない building が3日超え＝赤（持ち主ごとの数と優先0〜2 の行を出す）", () => {
+  const ledgerOpen = [
+    { id: 744, stage: "building", priority: 0, owner: "作業員A", updatedAt: "2026-12-01T00:00:00Z", title: "【決定】同じ場面で竹内さんの一手が割れる番" },
+    { id: 658, stage: "testing", priority: 1, owner: "作業員L", updatedAt: "2026-12-05T00:00:00Z", title: "統括の把握能力" },
+    { id: 900, stage: "blocked", priority: 5, owner: "作業員L", updatedAt: "2026-12-20T00:00:00Z", title: "7日以内の blocked" },
+  ];
+  const r = st({ ...green, ledgerOpen }, "abandoned_work_items");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("投げ出しの候補 2行") && r.why.includes("作業員A 1") && r.why.includes("#744"));
+  assert.equal(st({ ...green, ledgerOpen: null }, "abandoned_work_items").state, "unknown");
+});
+t("実物⑬: 途中のまま3日を超えた work_log の作業＝赤・待ち（waiting_owner）は数えない", () => {
+  const threads = [{ task: "夜の試験の前倒し（10/24 run-queue）", status: "progress", at: "2026-10-24T00:00:00Z", actor: "session" }, { task: "竹内さん待ち", status: "waiting_owner", at: "2026-12-01T00:00:00Z", actor: "統括役" }];
+  const r = st({ ...green, threads }, "work_log_unclosed");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("閉じていない作業 1") && r.why.includes("30日超 1"));
+});
+t("実物⑭: building を持つ作業員の最後の動きが6時間より前＝赤", () => {
+  const r = st({ ...green, workers: [{ name: "W1", building: 3, lastMoveAt: "2026-12-22T17:00:00Z" }] }, "workers_moving");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("W1") && r.why.includes("9時間前"));
+  assert.equal(st({ ...green, workers: [] }, "workers_moving").state, "ok");
+});
+t("実物⑮: 物差しが 12/08 1,521行 → 12/22 134行＝赤・消えた種類を出す", () => {
+  const rows = [134, 39, 39, 39, 39, 39, 39, 39, 579, 1172, 1598, 1521, 1500, 1400, 1450];
+  const metrics = { days: rows.map((n, i) => ({ day: `2026-12-${String(22 - i).padStart(2, "0")}`, rows: n })), lastFamilies: ["core", "watch"], baseFamilies: ["aix_miss", "core", "watch", "chain"] };
+  const r = st({ ...green, metrics }, "metrics_flowing");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("134") && r.why.includes("消えた種類 2") && r.why.includes("aix_miss"));
+});
+t("実物⑯: 繰り返す仕事の落ち続け（401 が32回）・止まり（situation-grasp 11日）・記録の無い cron＝赤", () => {
+  const daily = (n: number, lastIso: string, ok: boolean) => Array.from({ length: n }, (_, i) => ({ at: new Date(Date.parse(lastIso) - i * 86_400_000).toISOString(), ok }));
+  const cronJobs = [
+    ...green.cronJobs!,
+    { name: "learn-design-thinking", runs: daily(32, "2026-12-22T20:30:00Z", false) },
+    { name: "situation-grasp", runs: daily(12, "2026-12-12T13:17:00Z", true) },
+  ];
+  const r = st({ ...green, cronJobs, cronUnlogged: ["/api/send-scheduled-messages"] }, "recurring_jobs_running");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("learn-design-thinking 32回続けて") && r.why.includes("situation-grasp") && r.why.includes("記録の無い vercel.json の cron 1"));
+  assert.equal(st({ ...green, cronUnlogged: ["/api/x"] }, "recurring_jobs_running").state, "bad");
+});
+t("実物⑰: 理由の無い dropped（#1433 外れの型17番の直し）だけでも赤・理由のある物しか無ければ緑", () => {
+  const r = st({ ...green, droppedNoReason: [{ id: 1433, title: "AIX と返信の分け: 本物の外れ17番", owner: "作業員W1" }] }, "abandoned_work_items");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("理由の無い dropped（14日）1行") && r.why.includes("#1433"));
+  assert.equal(st({ ...green, droppedNoReason: [] }, "abandoned_work_items").state, "ok");
+});
+t("実物⑱: 竹内さんの頼みを確認なしで閉じた行（#1446 の17行）だけでも赤＝waiting_owner に戻して確認事項へ", () => {
+  const r = st({ ...green, ownerDroppedUnconfirmed: [{ id: 19, title: "試験の効率・質・費用（11/05 竹内さん）", owner: "作業員W1" }] }, "abandoned_work_items");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("竹内さんの確認なしで閉じた竹内さんの頼み（14日）1行") && r.why.includes("e5927f92"));
+  assert.equal(st({ ...green, ownerDroppedUnconfirmed: [] }, "abandoned_work_items").state, "ok");
+});
+// ⑲ 関所の試験（12/23 統括役・12/11〜12/23 に main で3本が赤のままだった実物: switch-stage の KB_REACH_GAP_MORNING・stage-coverage の AIX_PICKER_MOVE_1219・switch-mark-coverage の10本）
+t("⑲ 関所の試験: 今の main で緑・前の main で緑（流れている途中）は緑", () => {
+  assert.equal(st(green, "gate_tests_green").state, "ok");
+  const r = st({ ...green, gateTests: { ...green.gateTests!, sha: "b".repeat(40), mainAt: new Date(NOW - 10 * 60_000).toISOString() } }, "gate_tests_green");
+  assert.equal(r.state, "ok"); assert.ok(r.why.includes("流れている途中"));
+});
+t("⑲ 関所の試験: ng は落ちた試験の名前つきで赤（実物 12/23 の3本）", () => {
+  const r = st({ ...green, gateTests: { state: "ng", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ng app/lib/__tests__/switch-stage.test.ts", "  NG  名簿: 移した2本（既定 all）＋足した物は全部既定 off", "ng scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] } }, "gate_tests_green");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("switch-stage") && r.why.includes("stage-coverage") && !r.why.includes("switch-mark-coverage"), r.why);
+});
+t("⑲ 関所の試験: 結果が今の main より古いまま1時間を超えたら赤・枝がまだ無い／読めないは不明", () => {
+  const r = st({ ...green, gateTests: { ...green.gateTests!, sha: "b".repeat(40), mainAt: new Date(NOW - 2 * 3_600_000).toISOString() } }, "gate_tests_green");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("動いていない"));
+  assert.equal(st({ ...green, gateTests: { state: "missing", sha: null, mainSha: "a".repeat(40), mainAt: null, lines: [] } }, "gate_tests_green").state, "unknown");
+  assert.equal(st({ ...green, gateTests: null }, "gate_tests_green").state, "unknown");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);

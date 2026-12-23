@@ -141,6 +141,15 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   DEAL_STAGE_BEFORE_APPLY: "成約の記録の数え方（deal-outcome の段）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
   DEEPSEEK_AUTO_USAGE: "費用の記録（llm-usage-recorder）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
   ESTIMATE_RECORD_COST_ITEMS: "見積の記録（estimate-profit・費用の項目）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
+  // 2026-12-23 統括役（switch-mark-coverage が 12/11 から main で赤のままだった直し）: 材料の行を足さない8本は、何で効きを見るかを書いて外す
+  BROUGHT_ESTIMATE_KEEP_PROMISE: "2段の持ち込みの見積（brought_estimate）の2択の絞りの出口（two-choice narrowPromiseOrNow）で約束のままにするだけ・材料の行ではない・効きは道（AIX【見積書送る】／約束の返信）の比べで見る（作業員R2 12/12・#598）",
+  CHECK_SOURCE_AXIS: "ブレインの出力の欄の注記（checkSourceSchemaNote・on の回は全部の番に届く）と出口のピッカー選び（brain-check-pattern・aix-taxonomy・判断の手本の言い換え）・材料の行ではない・効きは AIX の check_pattern の比べで見る（W2 12/16）",
+  DOC_FACT_AIX: "ブレインの決まった計算の決め（rule:confirm_topic_in_material）の出口を AIX【物件確認した→物件について】に変えるだけ・材料の行ではない・効いた番は判断の記録の decisionSource の +doc_fact_aix で見る（W2 12/16・brain-core）",
+  EQUIP_WANT_ALIAS_WIDE: "条件の読み（parseEquipmentWants）の設備の言い換え・物件出し（pickup-equipment・property-brain judge）が主でブレインには条件のまとめを通して入るだけ・効きは物件出しの採点と条件の読みの試験で見る（作業員D 12/11）",
+  FLOOR_NG_SECOND_READ: "条件の読み（parseEquipmentWants）の「2階NG」の読み・物件出しが主でブレインには条件のまとめを通して入るだけ・効きは物件出しの採点と条件の読みの試験で見る（作業員D 12/11・KB 938a4611）",
+  MGMT_FACT_CHECK_DIRECT: "出口の分かれ（aix-check-direct・昼の会社の事実の問いで約束を挟まず AIX【確認した→管理会社に確認した】）だけ・材料の行ではない・効きは道（AIX／約束の返信）の比べで見る（作業員R2 12/12）",
+  VIEWING_ACK_DATE_CLOSE: "下書きの締めの形（本日／明日／M/D は何卒）を変えるだけ・材料の行ではない・効きは下書きの文の締めで見る（W1 12/13・竹内さんの決め b9c483c5）",
+  VIEWING_CLOSE_EXPIRE: "内覧の日付の締めの下書きの「いつまで正しいか」と generate-pending-drafts での作り直しだけ（cron）・材料の行ではない・効きは消して作り直した下書きの数で見る（W1 12/15）",
   BRAIN_HEALTH_LEDGER: "台帳・点検だけ（app に読む所なし）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
 };
 export function coveredSwitches(): Set<string> {

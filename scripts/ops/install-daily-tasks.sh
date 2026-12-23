@@ -40,7 +40,12 @@ cat > "$TMP/self-improve.xml" <<EOF
   </Actions>
 </Task>
 EOF
-( printf '\xff\xfe'; iconv -f UTF-8 -t UTF-16LE "$TMP/self-improve.xml" ) > "$TMP/self-improve.u16.xml"
+# schtasks の XML は UTF-16（BOM 付き）。Git Bash に iconv が無い PC（12/23 の事務所の PC）は node で変える
+if command -v iconv >/dev/null 2>&1; then
+  ( printf '\xff\xfe'; iconv -f UTF-8 -t UTF-16LE "$TMP/self-improve.xml" ) > "$TMP/self-improve.u16.xml"
+else
+  node -e 'const fs=require("fs");const s=fs.readFileSync(process.argv[1],"utf8");fs.writeFileSync(process.argv[2],Buffer.concat([Buffer.from([0xff,0xfe]),Buffer.from(s,"utf16le")]))' "$(cygpath -w "$TMP/self-improve.xml")" "$(cygpath -w "$TMP/self-improve.u16.xml")"
+fi
 schtasks //Create //TN "sumora\\self-improve" //XML "$(cygpath -w "$TMP/self-improve.u16.xml")" //F
 rm -rf "$TMP"
 echo "登録した: \\sumora\\self-improve（毎朝 7:30・$PS1_WIN）"

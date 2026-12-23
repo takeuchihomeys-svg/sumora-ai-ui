@@ -4,16 +4,24 @@
 //   読む物: quality_daily（watch:rollout・core:off_backlog）・rollout_overrides・exam_runs（名前と時刻だけ）・line_watch_turns（YUMA の会話の数だけ）・
 //           手元の試験の列（results/*.json の名前・係の鍵・conductor.log の末尾）・名簿 app/lib/switch-stage.ts の文字・朝の報告の置き場の名前と時刻・
 //           owner_questions（未回答の時刻と dedupe_key）・work_log の waiting_owner の数・owner_pointers と設計知見の決定の数（頭の数だけ）・晩の口の控え・
-//           晩の費用0の仕事の出力（night-out の最後の晩・終わりの番号と誤りの型）・.env.local の鍵の行の有無（値は読み出さない）。本文は読まない。
+//           晩の費用0の仕事の出力（night-out の最後の晩・終わりの番号と誤りの型）・.env.local の鍵の行の有無（値は読み出さない）・
+//           12/23 14時から（KB ec8cb2ad・c6a9eb08）: 台帳 work_items の building・testing・blocked の行・work_log の作業ごとの最後の行・作業員の最後の動き・
+//           quality_daily の日ごとの行の数（頭の数）と種類・cron_run_logs の名前ごとの新しい60回（名前は索引を1歩ずつ飛んで集め1日控える）。本文は読まない。
 //           search_audit_causes（原因の鍵・状態・時刻だけ・260行ほど）・本番の GET /api/station-map（配っている行の source だけ数える・W2 12/23・KB 1c8fe0f8）
-// 実行: npx tsx --env-file=.env.local scripts/check-improve-flow.ts [--json]
+// 実行: npx tsx --env-file=.env.local scripts/check-improve-flow.ts [--json] [--ledger]
+//   --ledger（12/23 竹内さん「見つかったらそこもちゃんと整える」）: 赤い行を台帳 work_items に1行ずつ作り（題「改善の流れの詰まり: <行の名>」＝毎朝の自己改善と同じ・
+//            todo・優先0・完了の条件＝must）、緑に戻った行の台帳を done で閉じる（scripts/lib/flow-ledger-sync.ts）。3時間ごとの点検はこれを付けて回す
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { existsSync, readdirSync, statSync, readFileSync, openSync, readSync, closeSync } from "node:fs";
+import { existsSync, readdirSync, statSync, readFileSync, writeFileSync, openSync, readSync, closeSync } from "node:fs";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
 import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, type FlowFacts, type FlowResult, type FlowRunner } from "./lib/improve-flow-bottlenecks";
 import { stationMapServable } from "../app/lib/station-miss-learn";
+import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
+import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
+import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 
 const H = 3_600_000, D = 24 * H;
 const RUNNER_LOCKS = ["run.lock", "run-remote-1.lock", "run-remote-2.lock"] as const;
@@ -174,6 +182,149 @@ export async function servedNonStationRows(base = process.env.AUDIT_BASE || "htt
   } catch { return null; } finally { clearTimeout(timer); }
 }
 
+// ── 12/23 14時 竹内さんの決め（KB ec8cb2ad 止まりを見逃さない・c6a9eb08 作業の完了はマスト）: 型で数える止まりの見張りの元（軽い読みだけ） ──
+
+/** 台帳の building・testing・blocked の行（百行ほど） */
+export async function ledgerOpenFacts(sb: SupabaseClient): Promise<LedgerRow[] | null> {
+  const { data, error } = await sb.from("work_items").select("id, stage, priority, owner, updated_at, created_at, title").in("stage", ["building", "testing", "blocked"]).limit(2000);
+  if (error) return null;
+  return ((data ?? []) as Array<{ id: number; stage: string; priority: number | null; owner: string | null; updated_at: string | null; created_at: string; title: string | null }>)
+    .map((r) => ({ id: Number(r.id), stage: r.stage, priority: r.priority, owner: r.owner, updatedAt: r.updated_at ?? r.created_at, title: r.title ?? "" }));
+}
+
+/** 14日以内に dropped にした行のうち、理由の無い物と、竹内さんの頼みを確認なしで閉じた物（百数十行の読み・KB e5927f92） */
+export async function droppedFacts(sb: SupabaseClient, nowMs: number): Promise<{ noReason: NonNullable<FlowFacts["droppedNoReason"]>; ownerUnconfirmed: NonNullable<FlowFacts["ownerDroppedUnconfirmed"]> } | null> {
+  const { data, error } = await sb.from("work_items").select("id, title, owner, origin, blocker, next_step").eq("stage", "dropped").gte("updated_at", new Date(nowMs - 14 * D).toISOString()).limit(2000);
+  if (error) return null;
+  const rows = (data ?? []) as Array<{ id: number; title: string; owner: string | null; origin: string | null; blocker: string | null; next_step: string | null }>;
+  const pick = (xs: typeof rows) => xs.map((r) => ({ id: Number(r.id), title: r.title ?? "", owner: r.owner })).sort((a, b) => b.id - a.id);
+  return { noReason: pick(droppedWithoutReason(rows)), ownerUnconfirmed: pick(ownerDroppedUnconfirmed(rows)) };
+}
+
+/** work_log の作業ごとの最後の行（全部で千行ほど・1,000行ずつ・名前と状態と時刻だけ） */
+export async function threadFacts(sb: SupabaseClient, maxRows = 20_000): Promise<ThreadLast[] | null> {
+  const rows: Array<{ task: string; status: string; created_at: string; actor: string | null }> = [];
+  for (let from = 0; from < maxRows; from += 1000) {
+    const { data, error } = await sb.from("work_log").select("task, status, created_at, actor").order("created_at", { ascending: false }).range(from, from + 999);
+    if (error) return null;
+    const page = (data ?? []) as typeof rows;
+    rows.push(...page);
+    if (page.length < 1000) break;
+  }
+  return lastLineByTask(rows);
+}
+
+/** 今の作業員＝3日以内に work_log に書いた名（actor）のうち building・testing の行を持つ物（統括役は除く）。
+ *  最後の動き＝その名の work_log の最後の行と台帳の更新の新しい方。台帳の更新だけで今の作業員に数えない
+ *  （12/23: 棚卸しが作業員A の行に触れて、もういない作業員A が「3時間前に動いた」に見えた） */
+export async function workerFacts(sb: SupabaseClient, nowMs: number, ledger: LedgerRow[] | null): Promise<FlowFacts["workers"]> {
+  if (!ledger) return null;
+  const { data: recent, error: re } = await sb.from("work_log").select("actor").gte("created_at", new Date(nowMs - 3 * D).toISOString()).not("actor", "is", null).limit(5000);
+  if (re) return null;
+  const active = new Set(((recent ?? []) as Array<{ actor: string | null }>).map((r) => String(r.actor)));
+  const mine = ledger.filter((r) => (r.stage === "building" || r.stage === "testing") && r.owner && !/統括役/.test(r.owner));
+  const names = [...new Set(mine.filter((r) => active.has(r.owner!)).map((r) => r.owner!))].sort();
+  const out: NonNullable<FlowFacts["workers"]> = [];
+  for (const name of names) {
+    const { data, error } = await sb.from("work_log").select("created_at").eq("actor", name).order("created_at", { ascending: false }).limit(1);
+    if (error) return null;
+    const logAt = ((data ?? []) as Array<{ created_at: string }>)[0]?.created_at ?? null;
+    const own = mine.filter((r) => r.owner === name);
+    const ledgerAt = own.map((r) => r.updatedAt).sort().reverse()[0] ?? null;
+    const lastMoveAt = [logAt, ledgerAt].filter((x): x is string => !!x).sort().reverse()[0] ?? null;
+    out.push({ name, building: own.length, lastMoveAt });
+  }
+  return out;
+}
+
+/** quality_daily の日ごとの行の数（JST の昨日から15日・頭の数だけ）と、昨日・多い日の物差しの種類 */
+export async function metricFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["metrics"]> {
+  const jstDay = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
+  const days = Array.from({ length: 15 }, (_, i) => jstDay(nowMs - (i + 1) * D));
+  const counts = await Promise.all(days.map((day) => sb.from("quality_daily").select("metric", { count: "exact", head: true }).eq("day", day)));
+  if (counts.some((c) => c.error)) return null;
+  const rows = days.map((day, i) => ({ day, rows: counts[i].count ?? 0 }));
+  const r = metricsFlow(rows);
+  const families = async (day: string | null) => {
+    if (!day) return null;
+    const { data, error } = await sb.from("quality_daily").select("metric").eq("day", day).limit(5000);
+    if (error) return null;
+    return [...new Set(((data ?? []) as Array<{ metric: string }>).map((x) => metricFamily(String(x.metric))))].sort();
+  };
+  const [lastFamilies, baseFamilies] = r ? await Promise.all([families(r.lastDay), families(r.baseDay)]) : [null, null];
+  return { days: rows, lastFamilies, baseFamilies };
+}
+
+/** cron_run_logs の名前の一覧（索引 cron_name を1歩ずつ飛ぶ＝名前の数＋1回の小さい読み・全件は読まない）。1日は控えを使う */
+export async function cronNames(sb: SupabaseClient, nowMs: number, cacheFile = join(examCacheRoot(), "cron-run-names.json")): Promise<string[] | null> {
+  try {
+    if (existsSync(cacheFile)) {
+      const j = JSON.parse(readFileSync(cacheFile, "utf8")) as { at?: string; names?: string[] };
+      if (j.at && Array.isArray(j.names) && nowMs - Date.parse(j.at) < D) return j.names;
+    }
+  } catch { /* 控えが壊れていれば読み直す */ }
+  const names: string[] = [];
+  let last: string | null = null;
+  for (let i = 0; i < 500; i++) {
+    let q = sb.from("cron_run_logs").select("cron_name").not("cron_name", "is", null).order("cron_name", { ascending: true }).limit(1);
+    if (last !== null) q = q.gt("cron_name", last);
+    const { data, error } = await q;
+    if (error) return null;
+    const n = ((data ?? []) as Array<{ cron_name: string }>)[0]?.cron_name;
+    if (n === undefined) break;
+    names.push(n);
+    last = n;
+  }
+  try { writeFileSync(cacheFile, JSON.stringify({ at: new Date(nowMs).toISOString(), names }, null, 1)); } catch { /* 控えが書けなくても続ける */ }
+  return names;
+}
+
+/** 名前ごとの新しい60回（索引 (cron_name, started_at desc) で読む・10本ずつ）。終わりも ok も無いまま30分を超えた回は落ちた扱い（時間切れ） */
+export async function cronFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["cronJobs"]> {
+  const names = await cronNames(sb, nowMs);
+  if (!names) return null;
+  const out: NonNullable<FlowFacts["cronJobs"]> = [];
+  for (let i = 0; i < names.length; i += 10) {
+    const part = names.slice(i, i + 10);
+    const res = await Promise.all(part.map((name) => sb.from("cron_run_logs").select("started_at, finished_at, ok").eq("cron_name", name).order("started_at", { ascending: false }).limit(60)));
+    for (let k = 0; k < part.length; k++) {
+      if (res[k].error) return null;
+      const runs: CronRun[] = ((res[k].data ?? []) as Array<{ started_at: string; finished_at: string | null; ok: boolean | null }>).map((r) => ({
+        at: r.started_at,
+        ok: !(r.ok === false || (r.ok === null && !r.finished_at && nowMs - Date.parse(r.started_at) > 30 * 60_000)),
+      }));
+      out.push({ name: part[k], runs });
+    }
+  }
+  return out;
+}
+
+/** vercel.json の cron のうち cron_run_logs に名前が無い物（手元の vercel.json を読む・無ければ null） */
+export function cronUnloggedFacts(names: string[], vercelJson = join(process.cwd(), "vercel.json")): string[] | null {
+  try {
+    const v = JSON.parse(readFileSync(vercelJson, "utf8")) as { crons?: Array<{ path?: string }> };
+    return unloggedCrons((v.crons ?? []).map((c) => String(c.path ?? "")).filter(Boolean), names);
+  } catch { return null; }
+}
+
+// 2026-12-23 統括役（竹内さん 12/23「整ってない部分の土台…見つかったら整える」）: 関所の試験（段階の名簿・段階で読む・材料の印の3本）の結果
+//   main への push ごとに GitHub Actions（.github/workflows/gate-tests.yml）が流し、gate-result/main の枝に result.txt（1行目 ok／ng）と sha.txt を置く。
+//   12/11〜12/23 は main でこの3本が赤のままでも、合流は型の点検（tsc）だけを見ていて誰も気づかなかった。git だけで読む（DB を使わない）
+export function gateTestsFacts(cwd = process.cwd()): FlowFacts["gateTests"] {
+  const git = (args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 }).trim();
+  try {
+    try { git(["fetch", "-q", "origin", "main", "gate-result/main"]); } catch { try { git(["fetch", "-q", "origin", "main"]); } catch { /* 取れなくても手元の写しで見る */ } }
+    const mainSha = git(["rev-parse", "origin/main"]);
+    const mainAt = git(["log", "-1", "--format=%cI", "origin/main"]);
+    let text = "";
+    try { text = git(["show", "origin/gate-result/main:result.txt"]); } catch { return { state: "missing", sha: null, mainSha, mainAt, lines: [] }; }
+    let sha: string | null = null;
+    try { sha = git(["show", "origin/gate-result/main:sha.txt"]) || null; } catch { sha = null; }
+    const lines = text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    return { state: lines[0] === "ok" ? "ok" : "ng", sha, mainSha, mainAt, lines: lines.slice(1, 40) };
+  } catch { return null; }
+}
+
 export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): Promise<FlowFacts> {
   const local = localExamFacts(nowMs);
   const [watchQ, overQ, yumaQ, backlogQ, brainQ, dbLabelsQ, causesQ, servedBad] = await Promise.all([
@@ -197,11 +348,18 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const src = switchStageSource();
   // 表を読めなかった時（overQ.error）は、表に行がある物まで「off のまま」に見えるので？にする
   const recordOnlyOff = src && !overQ.error ? recordOnlyOffFromSource(src, new Set(over.map((r) => r.switch_name))) : null;
-  const [talking, ownerQuestions, ownerPointers] = await Promise.all([
+  const [talking, ownerQuestions, ownerPointers, ledgerOpen, threads, metrics, cronJobs, dropped] = await Promise.all([
     talkingWhileSkipped(sb, nowMs).catch(() => null),
     ownerQuestionFacts(sb, nowMs).catch(() => null),
     ownerPointerFacts(sb, nowMs).catch(() => null),
+    ledgerOpenFacts(sb).catch(() => null),
+    threadFacts(sb).catch(() => null),
+    metricFacts(sb, nowMs).catch(() => null),
+    cronFacts(sb, nowMs).catch(() => null),
+    droppedFacts(sb, nowMs).catch(() => null),
   ]);
+  const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
+  const cronUnlogged = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
   return {
     nowMs,
     watch: { day: w?.day ?? null, mode: w?.detail?.mode ?? null, names: w?.n ?? null, judged: w?.value ?? null },
@@ -223,7 +381,41 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     nightJobs: nightJobFacts(),
     envKeys: envKeyFacts(),
     stationLearn: causesQ.error ? null : { servedBad, ...stationLearnFromCauses((causesQ.data ?? []) as Array<{ cause_key: string; status: string | null; last_seen: string | null; fixed_at: string | null }>, nowMs) },
+    ledgerOpen,
+    droppedNoReason: dropped?.noReason ?? null,
+    ownerDroppedUnconfirmed: dropped?.ownerUnconfirmed ?? null,
+    threads,
+    workers,
+    metrics,
+    cronJobs,
+    cronUnlogged,
+    gateTests: gateTestsFacts(),
   };
+}
+
+/** 赤い行を台帳に入れ、緑に戻った行の台帳を閉じる（--ledger）。書いた行の id を返す */
+export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], nowMs = Date.now()): Promise<{ created: Array<{ id: number; flowId: string }>; closed: Array<{ id: number; flowId: string }> } | null> {
+  const { data, error } = await sb.from("work_items").select("id, title, stage").like("title", `${FLOW_LEDGER_PREFIX}%`).limit(2000);
+  if (error) return null;
+  const mustOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.must ?? "点検のこの行が緑になる";
+  const plan = planFlowLedger(results, (data ?? []) as Array<{ id: number; title: string; stage: string }>, mustOf);
+  const iso = new Date(nowMs).toISOString();
+  const created: Array<{ id: number; flowId: string }> = [], closed: Array<{ id: number; flowId: string }> = [];
+  const ownerOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.owner ?? "統括役";
+  for (const c of plan.create) {
+    const { data: row, error: e } = await sb.from("work_items").insert({
+      title: c.title, area: "土台", origin: "found_gap", requested_at: iso, stage: "todo", priority: 0, owner: ownerOf(c.flowId),
+      done_definition: `改善の流れの点検（scripts/check-improve-flow.ts）のこの行が緑になる: ${c.must}`.slice(0, 2000),
+      next_step: `${c.next}（見つけた時: ${c.why}）`.slice(0, 2000),
+      kb_ids: ["9e0ef8e5", "ec8cb2ad", "c6a9eb08"],
+    }).select("id").single();
+    if (!e && row) created.push({ id: Number((row as { id: number }).id), flowId: c.flowId });
+  }
+  for (const c of plan.close) {
+    const { error: e } = await sb.from("work_items").update({ stage: c.stage, done_at: iso, next_step: (c.stage === "done" ? `点検で緑に戻った（${iso.slice(0, 16)}Z）: ${c.why}` : `閉じた理由: ${c.why}`).slice(0, 2000) }).eq("id", c.ledgerId);
+    if (!e) closed.push({ id: c.ledgerId, flowId: c.flowId ?? "（古い題）" });
+  }
+  return { created, closed };
 }
 
 export async function checkImproveFlow(sb: SupabaseClient, nowMs = Date.now()): Promise<{ facts: FlowFacts; results: FlowResult[] }> {
@@ -235,8 +427,13 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) { console.error("NEXT_PUBLIC_SUPABASE_URL・SUPABASE_SERVICE_ROLE_KEY が無い（--env-file=.env.local）"); process.exit(1); }
   const sb = createClient(url, key, { auth: { persistSession: false } });
-  checkImproveFlow(sb).then(({ facts, results }) => {
+  checkImproveFlow(sb).then(async ({ facts, results }) => {
     if (process.argv.includes("--json")) console.log(JSON.stringify({ facts, results }, null, 2));
     else console.log(flowMorningLines(results).join("\n"));
+    if (process.argv.includes("--ledger")) {
+      const r = await syncFlowLedger(sb, results);
+      if (!r) console.log("- 台帳: 読めなかったので入れていない");
+      else console.log(`- 台帳: 赤を新しく ${r.created.length}行${r.created.length ? `（${r.created.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}・緑に戻って閉じた ${r.closed.length}行${r.closed.length ? `（${r.closed.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}`);
+    }
   }).catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
 }
