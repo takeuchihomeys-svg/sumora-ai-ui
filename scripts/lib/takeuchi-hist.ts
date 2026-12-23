@@ -206,7 +206,8 @@ export function takeuchiTurnOf(r: HistRow, c: Pick<TurnClassLite, "skip" | "aiRo
   const at = String(r.customer_last_at || r.customer_turn_at);
   const w = writerOf(r, msgs);
   return {
-    id: r.id, conv8: String(r.conversation_id).slice(0, 8), at, month: monthOf(at),
+    // 月は番の始まり（お客様の最初の通・読む窓と同じ）。at（お客様の最後の通）はその時点の型・段に使う
+    id: r.id, conv8: String(r.conversation_id).slice(0, 8), at, month: monthOf(r.customer_turn_at),
     sit: situationOf({ tpoLabel: r.tpo_label, convStatus: r.conv_status, customerText: ctx.customerText, hasImage: ctx.hasImage }), prev: ctx.prev || "前:なし", aiScene: r.scene_key || "場面なし",
     writer: w.cls, writerBasis: w.basis, mixed: w.mixed, route, primary, seq, codes, twoStage, parts,
     aiRoute: c.aiRoute, aiCodes, mustNot: aiCodes ? aiCodes.filter((x) => !codes.includes(x)) : [],

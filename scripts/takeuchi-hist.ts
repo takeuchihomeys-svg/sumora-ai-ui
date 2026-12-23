@@ -25,6 +25,7 @@ import { conversationPatternOf, customerPatternOf, type PatternConditions } from
 import { PORTAL_URL_RE } from "../app/lib/condition-source-gate";
 import { isApplicationFormMessage } from "../app/lib/application-form-detect";
 import { tallyReasons, type TurnClassLite } from "./lib/realmiss-table";
+import { UNIT_USD } from "./lib/exam-brain";
 import {
   FLAG_JA, flagSplitOf, isSure, lastMoveOf, MIN_N, tableItemOf, takeuchiTurnOf, trendMapOf, WRITER_JA, MAP_EXCLUDE_JA,
   type Cell, type Flags, type HistRow, type StaffMsg, type TakeuchiTurn,
@@ -145,7 +146,17 @@ async function main() {
   console.log(`  書き手: ${byWriter.map(([k, v]) => `${k} ${v}`).join("・")}`);
   console.log(`  地図から外した: ${ex.map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
   console.log(`  端末で確かな竹内さんの番 ${sure.length}（書き手の決め: 通の印 ${sure.filter((t) => t.writerBasis === "messages").length}・見張りの印 ${sure.filter((t) => t.writerBasis === "judge_device").length}・まとまりに従業員も ${sure.filter((t) => t.mixed).length}）・文の癖だけ（書き手:たぶん）${sureStyle.length}`);
-  console.log(`  竹内さんの一手: AIX ${pct(sure.filter((t) => t.route === "aix").length, sure.length)}・二段 ${sure.filter((t) => t.twoStage).length}・月ごと ${tallyReasons(sure.map((t) => t.month)).sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => `${k} ${v}`).join("・")}`);
+  console.log(`  竹内さんの一手: AIX ${pct(sure.filter((t) => t.route === "aix").length, sure.length)}・二段 ${sure.filter((t) => t.twoStage).length}`);
+  // 月ごとの番の数（書き手ごと・統括役 12/23「明朝の竹内さんへの報告に月ごとの竹内さんの番の数を1行で」）
+  const months = [...new Set(turns.map((t) => t.month))].sort();
+  const monthly = months.map((m) => {
+    const xs = turns.filter((t) => t.month === m), sent = xs.filter((t) => t.route);
+    return { month: m, turns: xs.length, sent: sent.length, takeuchiDevice: sent.filter((t) => t.writer === "takeuchi_device").length, takeuchiSure: xs.filter(isSure).length,
+      employeeDevice: sent.filter((t) => t.writer === "employee_device").length, takeuchiStyle: sent.filter((t) => t.writer === "takeuchi_style").length, unknown: sent.filter((t) => t.writer === "unknown" || t.writer === "employee_style").length };
+  });
+  console.log("  月ごと（見張りの番・送信のあった番のうち書き手ごと）:");
+  for (const x of monthly) console.log(`    ${x.month}: 番 ${x.turns}・送信あり ${x.sent}・竹内さん（端末）${x.takeuchiDevice}（${pct(x.takeuchiDevice, x.sent)}・地図に入る ${x.takeuchiSure}）・従業員（端末）${x.employeeDevice}・たぶん竹内さん ${x.takeuchiStyle}・不明 ${x.unknown}`);
+  console.log(`  1行: 竹内さんの番（端末で確かな送信）${monthly.map((x) => `${Number(x.month.slice(5))}月 ${x.takeuchiDevice}`).join("・")}`);
   const aiSince = new Date(Date.parse(untilNext) - 30 * DAY_MS).toISOString();
   const maps: Record<string, Cell[]> = {
     "場面×お客様の型": trendMapOf(turns, (t) => `${t.sit}×${t.pattern}`, { aiSince }),
@@ -191,12 +202,20 @@ async function main() {
   console.log(`\n■ 竹内さんの番の表の候補: 外れ ${items.filter((x) => x.kind === "miss").length}・守り ${items.filter((x) => x.kind === "guard").length}（端末の竹内さんの番 ${turns.filter((x) => x.writer === "takeuchi_device").length} のうち）`);
   console.log(`  外れの道の組: ${pairs.map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
   console.log(`  外した: ${tallyReasons(skips).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
+  // 費用の見込み（1晩・main と全部 on の2組・1回ずつ・1問1回の値は exam-brain.UNIT_USD＝10/17 の実測）。守りは外れと同じくらいの数から（統括役 12/23）
+  const nMiss = items.filter((x) => x.kind === "miss").length, nGuard = Math.min(items.filter((x) => x.kind === "guard").length, Math.max(nMiss, 1));
+  const runs = (nMiss + nGuard) * 2;
+  console.log(`  費用の見込み（外れ ${nMiss} 全部＋守り ${nGuard}・2組×1回＝${runs}回）: draft $${(runs * (UNIT_USD.brain + UNIT_USD.draftExtra)).toFixed(1)}・brain だけ $${(runs * UNIT_USD.brain).toFixed(1)}（DeepSeek の高い時間は ×${UNIT_USD.peakRatio}）`);
   console.log("  （spec.json には書かない。問題にする数と回し方は統括役と決める）");
   const out = arg("out");
   if (out) {
     mkdirSync(out, { recursive: true });
-    const stamp = { since, until, builtAt: new Date().toISOString(), rows: rows.length, sure: sure.length, style: sureStyle.length, byWriter: Object.fromEntries(byWriter), excluded: Object.fromEntries(ex) };
-    writeFileSync(path.join(out, "takeuchi-hist-map.json"), JSON.stringify({ note: "竹内さんの番の傾向の地図（KB e7be4f09・scripts/takeuchi-hist.ts）。会話 id・本文は入れない", ...stamp, maps, splits, conflicts }, null, 1));
+    const stamp = { since, until, builtAt: new Date().toISOString(), rows: rows.length, sure: sure.length, style: sureStyle.length, byWriter: Object.fromEntries(byWriter), excluded: Object.fromEntries(ex), monthly };
+    writeFileSync(path.join(out, "takeuchi-hist-map.json"), JSON.stringify({
+      note: "竹内さんの番の傾向の地図（KB e7be4f09・scripts/takeuchi-hist.ts）。会話 id・本文は入れない",
+      sceneWhy: "場面は見張りの scene_key でなく、TPO→お客様の文で決めた場面＋前:<符号>（前の番でスタッフが最後にした事）。scene_key はブレインが AIX を選ぶと「AIX:<種類>」になり、竹内さんの一手と比べると AI と同じかどうかを数えてしまうため（統括役の採用 12/23）",
+      ...stamp, maps, splits, conflicts,
+    }, null, 1));
     writeFileSync(path.join(out, "takeuchi-hist-candidates.json"), JSON.stringify({ note: "竹内さんの番の表の候補（本物の外れの表の作りを通した・spec.json には未記入）。会話 id・本文は入れない＝見張りの id だけ", ...stamp, counts: { miss: items.filter((x) => x.kind === "miss").length, guard: items.filter((x) => x.kind === "guard").length, skips: Object.fromEntries(tallyReasons(skips)) }, items }, null, 1));
     writeFileSync(path.join(out, "takeuchi-hist-turns.json"), JSON.stringify(turns.map((t) => ({ ...t })), null, 0));
     console.log(`\n書いた: ${path.join(out, "takeuchi-hist-map.json")}・takeuchi-hist-candidates.json・takeuchi-hist-turns.json`);
