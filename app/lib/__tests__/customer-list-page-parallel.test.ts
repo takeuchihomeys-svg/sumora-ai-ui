@@ -2,6 +2,8 @@
 //   統括役の点検（12/23）: 同じお客様に会話が2本以上ある時、route の convMap は後の行が勝ち、toAccountsMap は読んだ順に並べる＝会話の行の並びまで off と同じでないといけない。
 //   偽の DB は3つ: 表の順（物理の順）／渡した id の順に並べる／問いの id の数で同じお客様の会話の並びが逆になる（本物の DB で計画が変わる形）。どれでも on と off の会話の行が並びまで同じか見る
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { loadListPage, convIdsOfRows, sameIdList, type ListPageDb, type ListPageLoaded, type ActivityRow } from "../customer-list-page";
 
 type Cust = { id: string; updated_at: string | null; parent_customer_id: string | null; name: string };
@@ -172,6 +174,21 @@ const scenarios: Array<{ name: string; make: () => World; reread: 0 | 1 }> = [
     assert.equal(sameIdList(["A", "B"], ["A", "B"]), true);
     assert.equal(sameIdList(["A", "B"], ["B", "A"]), false, "順が違えば違う問い");
     assert.equal(sameIdList(["A"], ["A", "B"]), false);
+  });
+
+  // 2026-12-23 W2（台帳 #1481・統括役「入れ物の外で読んでいる」・station-map bdeab349c と同じ型）: 一覧の口は段の表を読んで入れ物に入ってから LIST_PAGE_PARALLEL を読む
+  await t("配線: listPage は段の表を読んで入れ物に入ってから段を読む（一番目の読みは表を待つ前に始める）", async () => {
+    const route = readFileSync(join(__dirname, "..", "..", "api", "property-customers", "route.ts"), "utf8");
+    const body = route.slice(route.indexOf("async function listPage("), route.indexOf("export async function GET"));
+    const focusAt = body.indexOf("const focusP = loadFocusRows(null)");
+    const enterAt = body.indexOf("enterSwitchStage(await loadSwitchStageCtx(null));");
+    const readAt = body.indexOf('stagedOn("LIST_PAGE_PARALLEL")');
+    const condAt = body.indexOf('stagedOn("COND_CHANGE_UPDATE_14")');
+    assert.ok(focusAt >= 0 && enterAt > focusAt, `一番目の読みを先に始めてから表を待つ（focus ${focusAt}・表 ${enterAt}）`);
+    assert.ok(readAt > enterAt && condAt > enterAt, `入れ物に入ってから段を読む（入る ${enterAt}・並べ ${readAt}・条件 ${condAt}）`);
+    assert.equal(body.split("stagedOn(").length - 1, 2, "この口の段の読みは2か所（並べ・条件）で、どちらも入れ物の後");
+    assert.ok(body.includes("focus: () => focusP,"), "一番目の読みは始めた物をそのまま渡す（2回読まない）");
+    assert.ok(!body.includes("loadSwitchStageCtx(null, "), "会話 id は渡さない＝入れ物の外の表の読みと同じ答え");
   });
 
   console.log(`customer-list-page-parallel: ${n} 通り OK`);

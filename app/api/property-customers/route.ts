@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { loadConditionTiers, switchStageCtxForCustomer } from "@/app/lib/condition-tiers-server";
-import { enterSwitchStage, stagedOn } from "@/app/lib/switch-stage";
+import { enterSwitchStage, loadSwitchStageCtx, stagedOn } from "@/app/lib/switch-stage";
 import { ngPointsForSearch, type NgRow } from "@/app/lib/ng-points-grounding-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
@@ -196,9 +196,17 @@ async function listHead(n: number) {
 async function listPage(page: { limit: number; offset: number }) {
   // 2026-12-23 作業員W2（台帳 #1481・LIST_PAGE_PARALLEL 既定 off）: 読みの並べ方だけを customer-list-page.loadListPage に移した（off＝今までと同じ順番の5回・on＝同時に2回）。返す中身は変えない
   const t0 = Date.now();
+  // 2026-12-23 作業員W2（台帳 #1481・統括役「入れ物の外で読んでいる」・station-map bdeab349c と同じ型）: 入れ物の外の stagedOn は、その実体が5分以内に
+  //   段の表を読めていた時だけ表の段が効く（冷えた実体・間の空いた実体は env だけ＝off）。表で all にした LIST_PAGE_PARALLEL と、
+  //   この番で読む名前（本番ログ 12/23 21:44 で入れ物の外: COND_CHANGE_UPDATE_14・AREA_MODE_DIST_MORE ほか）が、どの実体でも暖かい実体と同じ答えになるよう、表を読んで入れ物に入ってから段を読む。
+  //   会話 id は渡さない（null）＝入れ物の外の表の読み（SWITCH_NO_CTX_TABLE・all）と同じ答え。pct・yuma の段は今と同じく効かない（新しい状態を作らない）。
+  //   待ちを増やさない: 一番目の読み（物件検索の印）を先に始めてから表を待つ（off は最初の1回・on は同時の4本の1本＝順も中身も同じ）。
+  //   loadFocusRows は失敗を [] で返す（reject しない）ので、待つ間に落ちる事は無い
+  const focusP = loadFocusRows(null);
+  enterSwitchStage(await loadSwitchStageCtx(null));
   const parallel = stagedOn("LIST_PAGE_PARALLEL");
   const loaded = await loadListPage<PcRow, ConvRow, FocusRow>({
-    focus: () => loadFocusRows(null),
+    focus: () => focusP,
     index: async () => {
       const { data, error } = await supabase.from("property_customers").select("id, updated_at, parent_customer_id").or("status.is.null,status.neq.merged");
       return { data: (data ?? null) as unknown as ActivityRow[] | null, error };
