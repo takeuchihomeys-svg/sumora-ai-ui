@@ -8,10 +8,12 @@
 //     流れの点検の「いつもの間隔」が手の回で縮む（12/23 の self-improve --only の偽の赤と同じ型）のを、trigger のある回は schedule だけで見積もって防ぐ。
 //     見分け: Vercel の cron は user-agent が vercel-cron/…（x-vercel-cron-schedule・x-vercel-cron の頭も見る）。DDL なし（jsonb に1つ）・既定で書く・止める CRON_LOG_TRIGGER=off
 import { startCronLog, finishCronLog } from "./cron-logger";
+import { stagedOnGlobal } from "./staged-global";
 
 export const cronLogWrapOn = (env: Record<string, string | undefined> = process.env) => (env.CRON_LOG_WRAP ?? "").trim().toLowerCase() !== "off";
 
-export const cronTriggerOn = (env: Record<string, string | undefined> = process.env) => (env.CRON_LOG_TRIGGER ?? "").trim().toLowerCase() !== "off";
+// 2026-12-24 W1: 段で読む（既定 all＝今まで通り書く・=off で止まる・stage-coverage の関所 gate-tests が env だけの読みで落ちていた）
+export const cronTriggerOn = (env: Record<string, string | undefined> = process.env) => stagedOnGlobal("CRON_LOG_TRIGGER", env, { kind: "all" });
 
 export type CronTrigger = "schedule" | "manual";
 type HeaderLike = { get(name: string): string | null };
