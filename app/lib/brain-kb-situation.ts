@@ -85,6 +85,8 @@ export const QUALIFIERS = {
   vacating: "退去予定・居住中の部屋",
   quoted: "お客様が引用（メンション）した",
   results_ready: "約束した確認の結果が手元に揃った後",
+  // 2026-12-23 作業員W1（台帳 #818・R2）: 前のこちらの通で確かめる条件。番の側は TurnFacts.lastStaff から（kb-situation-context.contextQualifiersOf・BRAIN_KB_SIT_CONTEXT の時だけ）
+  no_vacancy_result: "直前のこちらの通で、送った・持ち込みの部屋が募集なし（募集終了・別の間取りだけ募集中）と伝えた後",
 } as const;
 export type Qualifier = keyof typeof QUALIFIERS;
 export const QUALIFIER_KEYS = Object.keys(QUALIFIERS) as Qualifier[];
@@ -145,6 +147,8 @@ export type TurnFacts = {
   status?: string | null;
   /** 初回の番（こちらがまだ1通も返していない） */
   firstContact?: boolean;
+  /** 2026-12-23 作業員W1（#818・R2）: 直前のこちらの通の文（BRAIN_KB_SIT_CONTEXT の時だけ当て方に使う・無ければ前のこちらの通の条件は確かめられない＝その決めは引かない） */
+  lastStaff?: string | null;
 };
 export type TurnSituation = {
   triggers: Trigger[];
