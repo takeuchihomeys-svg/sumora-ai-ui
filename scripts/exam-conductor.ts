@@ -205,6 +205,8 @@ const healthDb = () => (_healthSb ??= createClient(process.env.NEXT_PUBLIC_SUPAB
  *   鍵の中身はログに出さない。読み直した時は true
  */
 let serviceKeyNoted = false;
+/** 鍵が無くて晩の費用0の仕事を待たせている晩の鍵（同じ晩に何度も書かない・2026-12-23 統括役） */
+let nightKeyWaitNoted: string | null = null;
 function refreshServiceKey(where: string): boolean {
   const r = serviceKeyRefresh(process.env, () => { try { return readFileSync(".env.local", "utf8"); } catch { return null; } });
   if (!r.refreshed) return false;
@@ -2185,7 +2187,13 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
         //   順に流し、前が落ちても次は流す。失敗しても試験は止めない（scripts/lib/exam-night-jobs.ts・止める EXAM_NIGHT_ZERO_COST=off）
         const nzFile = join(MARKS, "night-zero-cost-last.json");
         const nz = nightZeroCostDue(readJson<{ key?: string } | null>(nzFile, null)?.key ?? null, Date.now(), process.env);
-        if (nz.due) {
+        // 2026-12-23 統括役（改善の流れの詰まり night_zero_cost_jobs・KB 9e0ef8e5）: 12/16 17:13 に .env.local が Vercel CLI で作り直されて DB の鍵が消え、
+        //   12/16〜12/22 の晩は116本中73本が鍵で落ちたのに晩の印は付いた＝鍵を戻しても、その晩は流し直されなかった。
+        //   子の台本は係の env を受け継ぐ（--env-file は env にある物を上書きしない）ので、係の env に鍵が無い晩は流さず印も付けない＝鍵が戻れば同じ晩に流す
+        //   （serviceKeyPresentOrNotify が .env.local を読み直し、無ければ係ごとに1回知らせる）
+        const nzKeyOk = !nz.due || serviceKeyPresentOrNotify(null);
+        if (nz.due && !nzKeyOk && nightKeyWaitNoted !== nz.key) { nightKeyWaitNoted = nz.key; log(`  ⚠ 晩の費用0の仕事: DB の鍵が無いので流さずに待つ（${nz.key} の晩・.env.local に SUPABASE_SERVICE_ROLE_KEY を戻せば同じ晩のうちに流す）`); }
+        if (nz.due && nzKeyOk) {
           mkdirSync(MARKS, { recursive: true });
           // 2026-11-29 作業員L: 起動の失敗で鍵を戻した晩は、その回数（tries）を持ち越す（3回で止める）
           const nzPrev = readJson<{ released?: string; tries?: number } | null>(nzFile, null);

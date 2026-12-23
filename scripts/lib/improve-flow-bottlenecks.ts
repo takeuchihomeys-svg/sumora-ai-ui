@@ -43,7 +43,12 @@ export type FlowFacts = {
   ownerQuestions: { open: Array<{ id8: string; touchedAt: string }>; lastCreatedAt: string | null; waitingOwner3d: number; pending: { rows: number; at: string | null } | null } | null;
   /** 竹内さんの指摘の帳面（owner_pointers）: 受けたまま3日を超える行の数と一番古い時刻・7日で足した行・7日で設計知見に入れた竹内さんの決定の行。読めなければ null */
   ownerPointers: { receivedOld: number; oldestReceivedAt: string | null; created7d: number; kbDecisions7d: number } | null;
+  /** 係が晩の初めに流す費用0の仕事の、最後の晩の出力（exam-cache/night-out/<晩>/<台本>.txt）の数え（nightOutTally）。night は晩の鍵（晩の始まりの JST の日）。置き場を読めなければ null */
+  nightJobs: ({ night: string | null } & NightOutTally) | null;
+  /** 係と台本が読む .env.local に DB の鍵（SUPABASE_SERVICE_ROLE_KEY）の行があるか（中身は読み出さない）。読めなければ null */
+  envKeys: Array<{ where: string; exists: boolean; hasKey: boolean }> | null;
 };
+export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
 export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string };
 
@@ -74,6 +79,24 @@ export function recordOnlyOffFromSource(src: string, tableNames: ReadonlySet<str
     if (!comment.includes("記録だけ") || /off\s*(?:は|の時は|＝|=)\s*記録だけ|記録だけ(?:でなく|ではなく|では無く)/.test(comment)) continue;
     if (tableNames.has(name)) continue;
     out.push({ name, since: comment.match(/20\d{2}-\d{2}-\d{2}/)?.[0] ?? null });
+  }
+  return out;
+}
+
+/** 晩の費用0の仕事の出力（台本ごとの .txt・先頭に「# 終わりの番号: N・…」）を数える。
+ *  鍵で落ちた＝鍵が無い（supabaseKey is required・鍵の未設定の知らせ）か、公開の鍵に落ちて permission denied。
+ *  前の段の書き物が無い（ENOENT・「の JSON が要る」・「--from=… が要る」）は前が落ちた連鎖として別に数える（12/22 の晩: 116本中73本＝鍵 56・連鎖と公開の鍵の拒否が残り） */
+export function nightOutTally(files: ReadonlyArray<{ name: string; body: string }>): NightOutTally {
+  const out: NightOutTally = { total: 0, failed: 0, keyFailed: 0, chainFailed: 0, otherFailed: [] };
+  for (const f of files) {
+    const m = f.body.match(/^# 終わりの番号: ([^・\r\n]*)・/m);
+    if (!m) continue;
+    out.total++;
+    if (m[1].trim() === "0") continue;
+    out.failed++;
+    if (/supabaseKey is required|SUPABASE_SERVICE_ROLE_KEY が(?:無い|未設定)|permission denied for (?:table|schema|relation)/.test(f.body)) out.keyFailed++;
+    else if (/ENOENT: no such file or directory|の JSON が要る|--from=.*が要る/.test(f.body)) out.chainFailed++;
+    else out.otherFailed.push(f.name);
   }
   return out;
 }
@@ -267,6 +290,43 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (p.receivedOld > 0) bad.push(`受けたまま3日を超える指摘 ${p.receivedOld}（一番古いのは ${p.oldestReceivedAt ? new Date(Date.parse(p.oldestReceivedAt) + 9 * H).toISOString().slice(0, 10) : "日付なし"}）`);
       if (bad.length) return { state: "bad", why: bad.join("／") };
       return { state: "ok", why: `7日で帳面に ${p.created7d}行・受けたまま3日を超える指摘は無い` };
+    },
+  },
+  {
+    // 12/23 昼の実物: 係が晩の初めに流す費用0の仕事（116本・駅ごとの物差し・連鎖・場面の木・約束の一生 等）が、12/16〜12/22 の毎晩 116本中73本落ちていた
+    //   （12/12 までは1本前後）。12/13・14・17・18 の晩は1本も流れていない。quality_daily の route:*・chain:* は 12/12〜13 で止まり、situation-grasp の記録も 12/12 が最後。
+    //   落ちても試験は止めない作りなので、係の記録（conductor.log）の「落ちた」を誰も数えていなかった。原因の型は出力の先頭の誤りで分ける（nightOutTally）
+    id: "night_zero_cost_jobs",
+    label: "晩の費用0の仕事（係が晩の初めに流す台本）が毎晩流れて、落ちていない",
+    must: "最後の晩の出力（exam-cache/night-out/<晩>）があり、落ちた台本が4本以下で、DB の鍵で落ちた台本が0",
+    owner: "統括役",
+    next: "落ちた台本の出力（night-out/<晩>/<台本>.txt）を型で読む。鍵の型なら下の行（.env.local の鍵）を直して係を起動し直す（12/23 から鍵が無い晩は流さずに待ち、鍵が戻れば同じ晩に流す）。流れていない晩は係の鼓動と conductor-marks/night-zero-cost-last.json を見る。その他の型は台本ごとに直す（重い読みを含む台本は22〜6時だけ）",
+    judge: (f) => {
+      const n = f.nightJobs;
+      if (!n) return { state: "unknown", why: "晩の出力の置き場を読めなかった（このPCでない？）" };
+      const jh = new Date(f.nowMs + 9 * H).getUTCHours();
+      // 晩の鍵＝晩の始まりの日。23時を過ぎたら今晩の分、それより前は前の晩の分があるはず
+      const expected = jh >= 23 ? jstDayOf(f.nowMs) : jstDayOf(f.nowMs - 24 * H);
+      if (!n.night || n.night < expected) return { state: "bad", why: `${expected.slice(5)} の晩に流れていない（最後に流れたのは ${n.night ? n.night.slice(5) : "無し"} の晩）` };
+      if (n.keyFailed > 0 || n.failed > 4) return { state: "bad", why: `${n.night.slice(5)} の晩 ${n.total}本中 ${n.failed}本落ちた（DB の鍵 ${n.keyFailed}・前の段の連鎖 ${n.chainFailed}・その他 ${n.otherFailed.length}${n.otherFailed.length ? `: ${head(n.otherFailed, 4)}` : ""}）` };
+      return { state: "ok", why: `${n.night.slice(5)} の晩 ${n.total}本中 落ち ${n.failed}本${n.otherFailed.length ? `（${head(n.otherFailed, 3)}）` : ""}` };
+    },
+  },
+  {
+    // 12/23 昼の実物: 12/16 17:13 に .env.local（元の場所と exam-night）が Vercel CLI で作り直され（先頭に「Created by Vercel CLI」）、SUPABASE_SERVICE_ROLE_KEY の行が消えた。
+    //   12/23 08:54 に戻すまでの7日、係が書く試験の結果（exam_runs 0行）・晩の台本73本・台帳の書き込みが、公開の鍵に落ちるか落ちて黙って止まった。
+    //   鍵の中身は読み出さない（行の頭に「SUPABASE_SERVICE_ROLE_KEY=」と値があるかだけ見る）
+    id: "service_key_files",
+    label: "係と台本が読む .env.local に DB の鍵（SUPABASE_SERVICE_ROLE_KEY）がある",
+    must: "exam-night（係・晩の台本）と元の場所（手で回す台本）の .env.local の両方に SUPABASE_SERVICE_ROLE_KEY の行がある",
+    owner: "統括役",
+    next: "作り直す前の写し（.env.local.bak-* か .env.prod）から SUPABASE_SERVICE_ROLE_KEY の1行だけ戻す（値は画面に出さない・直す前の .env.local を .env.local.bak-<日> に残す）→ 係3つを起動し直す。vercel env pull は .env.local に直に出さず、別名に出して足りない行だけ足す",
+    judge: (f) => {
+      const e = f.envKeys;
+      if (!e || !e.length) return { state: "unknown", why: ".env.local を読めなかった（このPCでない？）" };
+      const bad = e.filter((x) => !x.exists || !x.hasKey);
+      if (bad.length) return { state: "bad", why: `DB の鍵の行が無い: ${bad.map((x) => `${x.where}${x.exists ? "" : "（.env.local が無い）"}`).join("・")}＝係の試験の記録・晩の台本・台帳の書き込みが公開の鍵に落ちるか落ちる（12/16〜12/23 の7日の実物）` };
+      return { state: "ok", why: `鍵の行あり: ${e.map((x) => x.where).join("・")}` };
     },
   },
 ];

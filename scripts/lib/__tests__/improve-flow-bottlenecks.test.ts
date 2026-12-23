@@ -1,7 +1,7 @@
 // scripts/lib/__tests__/improve-flow-bottlenecks.test.ts — 改善の流れの詰まりの判定（KB 9e0ef8e5・12/23 の実物の4つが赤になるか）
 //   実行: npx tsx scripts/lib/__tests__/improve-flow-bottlenecks.test.ts
 import assert from "node:assert/strict";
-import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts } from "../improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts } from "../improve-flow-bottlenecks";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -21,6 +21,8 @@ const green: FlowFacts = {
   talkingWhileSkipped: [],
   ownerQuestions: { open: [{ id8: "q1", touchedAt: "2026-12-22T03:00:00Z" }], lastCreatedAt: "2026-12-22T03:00:00Z", waitingOwner3d: 5, pending: { rows: 0, at: "2026-12-22T13:00:00Z" } },
   ownerPointers: { receivedOld: 0, oldestReceivedAt: null, created7d: 4, kbDecisions7d: 4 },
+  nightJobs: { night: "2026-12-22", total: 116, failed: 1, keyFailed: 0, chainFailed: 0, otherFailed: ["audit-x"] },
+  envKeys: [{ where: "exam-night（係・晩の台本）", exists: true, hasKey: true }, { where: "元の場所（手で回す台本）", exists: true, hasKey: true }],
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -135,5 +137,52 @@ t("実物⑨: 決定を設計知見に入れたのに帳面は0・受けたま�
   // 決定が7日で0なら、帳面が0でも「入っていない」の赤にはしない（受けたままだけを見る）
   assert.equal(st({ ...green, ownerPointers: { receivedOld: 0, oldestReceivedAt: null, created7d: 0, kbDecisions7d: 0 } }, "owner_pointers_flow").state, "ok");
   assert.equal(st({ ...green, ownerPointers: null }, "owner_pointers_flow").state, "unknown");
+});
+// 12/23 昼の実物 ⑩: 晩の費用0の仕事の出力（night-out/2026-12-22）の先頭の誤りをそのまま使う
+const out = (name: string, status: string, body: string) => ({ name, body: `# ${name}\n# 引数: scripts/${name}.ts\n# 終わりの番号: ${status}・2秒・2026-12-22T13:00:25.014Z\n\n${body}` });
+t("実物⑩の数え: 鍵が無い・公開の鍵の拒否・鍵の未設定は鍵、ENOENT と「の JSON が要る」は前の段の連鎖、それ以外はその他（頭の無いファイルは数えない）", () => {
+  const n = nightOutTally([
+    out("audit-route-progress-takeuchi", "1", "# stderr\n[supabase-server] SUPABASE_SERVICE_ROLE_KEY が無いので公開キーで動かします\nError: supabaseKey is required."),
+    out("audit-aix-miss-causes", "1", "  message: 'permission denied for table quality_daily'"),
+    out("find-aix-gaps", "2", "# stderr\nNEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY が未設定（--env-file=.env.local）"),
+    out("audit-route-next-stone", "1", "Error: ENOENT: no such file or directory, open 'C:\\Users\\x\\.claude\\exam-cache\\conductor-marks\\route-progress-60d-2026-12-22.json'"),
+    out("audit-promise-lifecycle", "1", "# stderr\n--kinds と --b1 の JSON が要る"),
+    out("audit-route-station-daily", "1", "# stderr\n--from=<audit-route-progress-takeuchi の json> が要る"),
+    out("mechanism-candidates", "0", "書いた: mechanism-candidates.json"),
+    out("audit-new-thing", "1", "TypeError: x is not a function"),
+    { name: "README", body: "メモ" },
+  ]);
+  assert.deepEqual(n, { total: 8, failed: 7, keyFailed: 3, chainFailed: 3, otherFailed: ["audit-new-thing"] });
+});
+t("実物⑩: 12/22 の晩 116本中73本落ち（鍵 56）＝赤・型の内訳を出す", () => {
+  const r = st({ ...green, nightJobs: { night: "2026-12-22", total: 116, failed: 73, keyFailed: 56, chainFailed: 17, otherFailed: [] } }, "night_zero_cost_jobs");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("116本中 73本落ちた") && r.why.includes("DB の鍵 56") && r.why.includes("前の段の連鎖 17"));
+});
+t("晩に流れていない（12/13・14・17・18 の形）＝赤・23時を過ぎたら今晩の分を待つ", () => {
+  const r = st({ ...green, nightJobs: { ...green.nightJobs!, night: "2026-12-21" } }, "night_zero_cost_jobs");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("12-22 の晩に流れていない") && r.why.includes("12-21 の晩"));
+  assert.equal(st({ ...green, nowMs: Date.parse("2026-12-23T14:30:00Z") }, "night_zero_cost_jobs").state, "bad"); // JST 23:30・今晩 12/23 の分が無い
+  assert.equal(st({ ...green, nowMs: Date.parse("2026-12-23T13:30:00Z") }, "night_zero_cost_jobs").state, "ok"); // JST 22:30・まだ流している途中
+  assert.equal(st({ ...green, nightJobs: { night: null, total: 0, failed: 0, keyFailed: 0, chainFailed: 0, otherFailed: [] } }, "night_zero_cost_jobs").state, "bad");
+});
+t("鍵でない落ちが4本までは緑（12/12 までのいつもの晩は1本前後）・5本で赤・鍵で1本でも赤・置き場が無ければ？", () => {
+  const four = { night: "2026-12-22", total: 116, failed: 4, keyFailed: 0, chainFailed: 0, otherFailed: ["a", "b", "c", "d"] };
+  assert.equal(st({ ...green, nightJobs: four }, "night_zero_cost_jobs").state, "ok");
+  assert.equal(st({ ...green, nightJobs: { ...four, failed: 5, otherFailed: ["a", "b", "c", "d", "e"] } }, "night_zero_cost_jobs").state, "bad");
+  assert.equal(st({ ...green, nightJobs: { ...four, failed: 1, keyFailed: 1, otherFailed: [] } }, "night_zero_cost_jobs").state, "bad");
+  assert.equal(st({ ...green, nightJobs: null }, "night_zero_cost_jobs").state, "unknown");
+});
+// 12/23 昼の実物 ⑪: 12/16 17:13 に .env.local が Vercel CLI で作り直され、鍵の行が消えた（12/23 08:54 まで7日）
+t("実物⑪: exam-night の .env.local に鍵の行が無い＝赤（どこに無いかを出す）・.env.local が無いのも赤", () => {
+  const r = st({ ...green, envKeys: [{ where: "exam-night（係・晩の台本）", exists: true, hasKey: false }, { where: "元の場所（手で回す台本）", exists: true, hasKey: true }] }, "service_key_files");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("exam-night") && !r.why.includes("元の場所"));
+  const gone = st({ ...green, envKeys: [{ where: "exam-night（係・晩の台本）", exists: false, hasKey: false }, green.envKeys![1]] }, "service_key_files");
+  assert.equal(gone.state, "bad");
+  assert.ok(gone.why.includes(".env.local が無い"));
+  assert.equal(st({ ...green, envKeys: null }, "service_key_files").state, "unknown");
+  assert.equal(st({ ...green, envKeys: [] }, "service_key_files").state, "unknown");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);
