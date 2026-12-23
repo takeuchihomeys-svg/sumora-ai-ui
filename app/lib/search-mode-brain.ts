@@ -8,12 +8,13 @@
 // スイッチ SEARCH_MODE_BRAIN（段階で読む・既定 off）。off の間はプロンプトも出力も保存も今まで通り（どの関数も空を返す）。
 // brain-core の大きな関数には分かれ道を足さない（制御の余白 TS2563）。分かれ道は全部ここに置き、brain-core からは式の中で呼ぶだけ。
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { stagedOn, STAGE_OFF } from "./switch-stage";
+import { stagedOn, STAGE_OFF, STAGE_ALL } from "./switch-stage";
 import { readSearchModeMaterial, searchModeMaterialLine, acceptBrainSearchMode, type SearchModeDecision } from "./search-mode";
 import { readAreaWording, areaReadingLine, areaReadingMismatch } from "./search-mode-area-reading";
 
 type Env = Record<string, string | undefined>;
-export const searchModeBrainOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("SEARCH_MODE_BRAIN", env, STAGE_OFF);
+// 2026-12-23 作業員W1（統括役の決め C・台帳 #1473 の続き）: コードの既定を all に（表は 12/09 から all・名簿 SEARCH_MODE_BRAIN と同じ）。戻す: env SEARCH_MODE_BRAIN=off
+export const searchModeBrainOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("SEARCH_MODE_BRAIN", env, STAGE_ALL);
 /** 2026-12-09 作業員L 2代目（竹内さん「駅の人か地域の人かをちゃんと把握・ブレインと連携」）: 希望エリアの言葉の読みの1行を材料に足す（既定 off） */
 export const searchModeAreaReadingOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => searchModeBrainOn(env) && stagedOn("SEARCH_MODE_AREA_READING", env, STAGE_OFF);
 

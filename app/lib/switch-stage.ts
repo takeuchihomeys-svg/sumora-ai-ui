@@ -23,6 +23,9 @@ export const COLD_PREPARE_TIMEOUT_MS = 1500;
 
 /** 段階で読む名簿（rollout-watch が見張る・移した順に足す）。defaultStage はコードの既定（今の読み手の既定と同じにする） */
 // loadTimeOnly: 読み込み時の定数で読む（段の yuma・pct が効かない）印（2026-12-08 作業員C）。上げる人は all か env で
+//   2026-12-23 作業員W1（統括役の決め C・台帳 #1473 の続き）: 印の名は表（rollout_overrides）を見ず env／コードの既定だけで読む（stagedOn・入れ物の中でも外でも同じ答え）。
+//   読み込み時の定数（プロンプトの固定部）は表が読めない時に作られる事があり（本番 12/23: 214回中105回 env だけ）、番ごとの読みだけ表の段になると
+//   プロンプトと受け取りが食い違う。上げる・戻すは env（Vercel）で。表に行を書く道具（段上げの候補・試験からの自動 on・夜の見張りの戻し）は loadTimeOnlyRefusal で断る
 export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage; codeDefaultOnDay?: string; loadTimeOnly?: true }> = [
   // 2026-11-27 移す1・2本目（統括役の条件: 明日の push で本番に出して1日見てから残りを移す）。どちらも env=on（brain_switch_versions に 11/03 から）＝all に上がった日は版の記録から
   { name: "BRAIN_RAG_STATE_FILTER", defaultStage: { kind: "all" } },
@@ -242,7 +245,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SEARCH_MODE_AREA_READING", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2（竹内さん「駅の人か地域の人かをちゃんと把握・ブレインと連携」）: 希望エリアの言葉の読みの1行を検索の形の材料に（SEARCH_MODE_BRAIN が on の時だけ）
   { name: "PREF_MAP_BRAIN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（竹内さんの決定 12/09・KB f77f229c）: こだわりの地図をブレインが作る。欄は会話ごとの材料に足す（読み込み時の定数ではない）＝yuma・pct で上げられる
   { name: "PREF_MAP_AIX_PICKUP", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（KB f77f229c）: AIX【物件ピックアップした】の材料にこだわりの地図の1行（pickup-tiers-reason）
-  { name: "SEARCH_MODE_BRAIN", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C: 出力の欄は読み込み時の定数（STATIC_BRAIN_SYSTEM）だが、yuma・pct の番は searchModeCallField が会話ごとの材料に足す＝段で上げられる。 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・所在地／駅／段分け）: ブレインが決め、condition_tiers.search_mode に保存し GET ?id= の search_mode で返す（search-mode-brain）
+  { name: "SEARCH_MODE_BRAIN", defaultStage: { kind: "all" }, codeDefaultOnDay: "2026-12-24" }, // 2026-12-23 作業員W1（統括役の決め C・台帳 #1473 の続き）: コードの既定を all に（表は 12/09 から all＝決まった段に揃えるだけ・読み込み時の定数の出力の欄が表を読めない実体でも入る＝前置きのキャッシュが1通りになる）。戻す: env SEARCH_MODE_BRAIN=off。 // 2026-12-08 作業員C: 出力の欄は読み込み時の定数（STATIC_BRAIN_SYSTEM）だが、yuma・pct の番は searchModeCallField が会話ごとの材料に足す＝段で上げられる。 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形・所在地／駅／段分け）: ブレインが決め、condition_tiers.search_mode に保存し GET ?id= の search_mode で返す（search-mode-brain）
   { name: "PROPERTY_CONDITION_TIERS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員D 物件出しの条件の段・「〜も・なども」のエリアの和集合（竹内さんの決め 12/02 昼）
   { name: "REPLY_CONDITION_TIERS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員L 2代目: 返信の下書きの材料に条件の段（第一希望・第二希望）の1行（帖数は書かない）
   { name: "REPLY_NO_UNASKED_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W4（竹内さんの決め 1ce03414）: 答えるだけ・聞き返すだけの番は頼まれていない約束（ピックアップ・見積）を書き手へ渡さない
@@ -361,7 +364,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "TIME_MAP_NEXT_DATE", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W2（#808・統括役）: 時間の地図の予定と申込までの地図の駅をつなぎ「次の一手を何日までに」の1行（約束の期日→内覧の当日→110日の線→内覧／申込の目安・営業日に寄せる・time-map-next.ts・station-gap-lines から・印 time_map_next）
   { name: "APPLY_ROUTE_INTEREST_LEAF", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（KB 944f1baa・a8af7479）: 地図の提案中・気に入ったの次の一手を関心の葉で選ぶ（関心だけ→返信で内覧・費用の気配→見積書）（interest-leaf.ts）
   { name: "ABOUT_MOVE_IN", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-10 作業員L2代目（54f412ce・統括役の頼み）: 何についての値に move_in（入居の時期）を見せる（request-ledger aboutPromptValues・turn-contract BRAIN_AXIS_ASK_FIELD）＝読み込み時の定数・上げるのは all か env
-  { name: "MINDSET_GAP_NEAR_ONLY", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（KB 944f1baa）: 心の読みの決め手の残り（decide_gap）は今の番の言葉だけ・ヒアリングの一覧の一語や資料の字は候補に入れない（customer-mindset.ts）
+  { name: "MINDSET_GAP_NEAR_ONLY", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-23 作業員W1（統括役の決め C・台帳 #1473 の続き）: 読み込み時の定数（ブレインのプロンプトの固定部の決まりの一文 MINDSET_GAP_NEAR_RULE）＝表を見ない・上げるのは env で。 // 2026-12-10 作業員L2代目（KB 944f1baa）: 心の読みの決め手の残り（decide_gap）は今の番の言葉だけ・ヒアリングの一覧の一語や資料の字は候補に入れない（customer-mindset.ts）
   { name: "STAFF_CHECK_NOTE_MATERIAL", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（竹内さんの決定 KB P1「電話の後はスタッフが内容を入れる」・統括役）: 画面で入れた電話の内容（customer_memos の callnote: の行）を、伏せてブレインの注記・返信の下書きの注記・AIX【物件確認した】の補足に載せる（staff-call-note-server.ts）
   { name: "PREF_MAP_ARBITER_PATHS", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（統括役の頼み）: 関所を通らず条件を書いていた format・p4・path_c の道を、こだわりの地図の関所（PREF_MAP_WRITE_ARBITER）に通す（pref-map-arbiter-paths.ts）
   { name: "CONDITION_FLOOR_MIN_STORE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さんの許可で列 floor_min・統括役の頼み）: こだわり・NG・その他 が変わった後に「〇階以上」の下限を property_customers.floor_min に書く（floor-min-store.ts・2階以上／1階以外→2・数の無い物とできればの節は書かない・消えても列は消さず floor_min_stale を1行）
@@ -458,7 +461,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CHECK_RESULT_STATE", defaultStage: { kind: "off" } }, // #615 確認の結果が手元か（TASK_RESULT_FROM_AIX と組で効く）
   { name: "ACK_FORM_COUNT_WITH_AIX", defaultStage: { kind: "off" } }, // #625 了承の番の ack_form の数に AIX を先に送った番も
   { name: "BRIEF_READ_EXTRA", defaultStage: { kind: "off" } }, // #674 統括の指示書が読んでいなかった材料を読む
-  { name: "TURN_READ", defaultStage: { kind: "off" } }, // #681 3段（off／log／on）のうち「on の段」だけをこの名前で上げる（入らない番は今の既定 log・env の =off は off）
+  { name: "TURN_READ", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-23 作業員W1（統括役の決め C・台帳 #1473 の続き）: 読み込み時の定数（ブレインのプロンプトの固定部の出力の欄 turnReadOutputItem）＝表を見ない・上げるのは env で。 // #681 3段（off／log／on）のうち「on の段」だけをこの名前で上げる（入らない番は今の既定 log・env の =off は off）
   { name: "IMAGE_READ_ROOMS", defaultStage: { kind: "off" } }, // #427 画像の読み取りに部屋ごとの帖数（画像の読みは会話の入れ物の外のことが多い＝効くのは all か env だけ）
   { name: "GENERAL_MOVEIN_ANSWER", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（台帳 #876・竹内さん 11/29）: 物件を指さない「最短でいつ入居」はその場で目安（材料の1行＋募集状況の確認の2段に倒れた番だけ返信に）
   { name: "TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY", defaultStage: { kind: "off" } }, // 2026-12-09 竹内さんの決め（作業員F）: 設備の問いの後回しは初めての持ち込みの番だけ・送った/確かめた部屋の設備は先に答えと確認・交渉の約束→ピックアップ（two-stage planPromiseSequence）
@@ -512,7 +515,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "WATCH_FIRST_MOVE", defaultStage: { kind: "off" } }, // 2026-12-16 W2（統括役の決め・KB 1c850ca2）: 見張りの判定に「この番の最初の一手」（次のお客様の通より前のスタッフの最初の送信）が文か AIX かを verdict_detail.first_move に並べる（記録だけ・決定論・今の数え方は残す・watch-first-move.ts）
   { name: "SIMPLE_REC_TAKEUCHI_FORM", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さん「AIX物件オススメのシンプルの部分の質も…実際竹内が送っているように」KB 2b64e02e）: シンプルの時だけ竹内さんの実送信の形（・始まり・家賃（合計）・間取り：・駅・新着の1文）の注記を利用者の文の最後に置く（simple-rec-form.ts・入口だけ）
   { name: "SIMPLE_REC_BULLET_FIX", defaultStage: { kind: "off" } }, // 2026-12-16 W2（KB 2b64e02e・1a4792c2）: シンプルの文で見出しの下に「・」の行が1つも無い時だけ行頭に「・」を足す出口（足すだけ・竹内さんの実送信 123通で変わるのは「・」無しの1通だけ・simple-rec-form.ts fixSimpleBullets）
-  { name: "CHECK_SOURCE_AXIS", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さんの決め・出所で選ぶ）: 確かめた結果のボタン→ピッカーを情報の出所（募集の確認・資料・管理会社）で選ぶ（check-source.ts・brain-check-pattern・判断の手本・LINE の1行・globalThis.__switchStagedOn の口）
+  { name: "CHECK_SOURCE_AXIS", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-23 作業員W1（統括役の決め C・台帳 #1473 の続き）: 読み込み時の定数（ブレインのプロンプトの固定部の check_pattern の注 checkSourceSchemaNote）＝表を見ない・上げるのは env で。 // 2026-12-16 W2（竹内さんの決め・出所で選ぶ）: 確かめた結果のボタン→ピッカーを情報の出所（募集の確認・資料・管理会社）で選ぶ（check-source.ts・brain-check-pattern・判断の手本・LINE の1行・globalThis.__switchStagedOn の口）
   { name: "RESULT_NOW_READY_LINE", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さん e97d7467「営業時間も見る」）: 今すぐ結果を出せるかの事実の1行（管理会社の営業時間・台帳の候補・資料の空き）（result-now-ready.ts・材料だけ・決め打ちにしない）
   { name: "DOC_FACT_AIX", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さん ebf25577「資料の事実は全部 AIX」・79d3d6ca 退役）: 資料に答えがある番を返信にしていた4か所（confirm_topic/contract_terms_in_material）を AIX【物件確認した→物件について】へ（印 +doc_fact_aix・check-source.ts・globalThis.__switchStagedOn の口）
   { name: "LEARN_BUNDLE_REBUILD_ONLY_NEW", defaultStage: { kind: "off" } }, // 2026-12-20 W2（竹内さん「拡張ツールかなりおもい」）: 学びの束は時間で古くても、前の束より後に動きの記録・監査が無ければ作り直さない（夜の30分ごとの作り直し 19回/晩・learn-rebuild-new-rows.ts）
@@ -587,8 +590,15 @@ export function enterSwitchStage(ctx: SwitchStageCtx): SwitchStageCtx { als.ente
 export function runWithSwitchStage<T>(ctx: SwitchStageCtx, fn: () => T): T { return als.run(ctx, fn); }
 export function currentSwitchStage(): SwitchStageCtx | null { return als.getStore() ?? null; }
 
+/** 2026-12-23 作業員W1（統括役の決め C・台帳 #1473 の続き）: 読み込み時の定数（名簿の loadTimeOnly）の名 */
+const LOAD_TIME_ONLY: ReadonlySet<string> = new Set(STAGED_SWITCHES.filter((s) => s.loadTimeOnly).map((s) => s.name));
+/** 表に行を書く道具が使う: 読み込み時の定数の名なら断る理由（書いてよい名は null） */
+export function loadTimeOnlyRefusal(name: string): string | null {
+  return LOAD_TIME_ONLY.has(name) ? `${name} は読み込み時の定数（名簿の loadTimeOnly）＝表の行は効かない・上げる／戻すは env（Vercel）で` : null;
+}
 /** 段階で読む（同期）。入れ物が無い所（テスト・台本・画面）は会話 id 無し・表は空＝env だけの答え（今と同じ） */
 export function stagedOn(name: string, env: Env = typeof process !== "undefined" ? process.env : {}, defaultStage: Stage = { kind: "off" }): boolean {
+  if (LOAD_TIME_ONLY.has(name)) return stageOn(name, null, env, [], defaultStage); // 2026-12-23 作業員W1（統括役の決め C・台帳 #1473 の続き）: 読み込み時の定数は表を見ず env／コードの既定だけ（プロンプトと番ごとの読みを揃える）
   const ctx = als.getStore();
   if (!ctx) { noteNoCtxRead(name); return stageOn(name, null, env, noCtxTable(env), defaultStage); }
   return stageOn(name, ctx.conversationId ?? null, env, ctx.overrides ?? [], defaultStage);

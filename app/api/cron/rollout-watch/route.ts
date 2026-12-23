@@ -3,7 +3,7 @@
 //   判断は app/lib/rollout-watch.ts。env（統括役の決定）は書き換えない＝表の上書きだけ。戻した事は画面の上の印と作業員の表に出る
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { STAGED_SWITCHES, codeDefaultOnDayOf } from "@/app/lib/switch-stage";
+import { STAGED_SWITCHES, codeDefaultOnDayOf, loadTimeOnlyRefusal } from "@/app/lib/switch-stage";
 import { allSinceMs, pctWindowStartMs, tableAllSinceMs, decideRollout, watchedSwitches, isMatchVerdict, isJudgedVerdict, rolloutWatchMode, type GroupRate, type WatchDecision } from "@/app/lib/rollout-watch";
 import { stageOf, stageOn, loadRolloutOverrides } from "@/app/lib/rollout";
 import { isTestConversation } from "@/app/lib/test-conversations";
@@ -60,8 +60,11 @@ async function handleGET(req: NextRequest) {
     const downs = decisions.filter((d) => d.action === "down");
     if (mode === "on") {
       for (const d of downs) {
-        await db.from("rollout_overrides").upsert({ switch_name: d.name, stage: d.to, reason: d.why, set_by: "rollout-watch", updated_at: new Date().toISOString() }, { onConflict: "switch_name" });
-        await db.from("ops_anomalies").insert({ kind: "rollout_down", label: "スイッチを1段戻した", severity: "warn", value: d.dropPt, why: `${d.name}: ${d.from} → ${d.to}（${d.why}）`, detail: { switch: d.name, from: d.from, to: d.to } });
+        // 2026-12-23 作業員W1（統括役の決め C・台帳 #1473 の続き）: 読み込み時の定数の名は表に書かない（書いても効かない）。知らせ（ops_anomalies）には env で戻すよう書く
+        const ltRefuse = loadTimeOnlyRefusal(d.name);
+        if (ltRefuse) console.warn(`[rollout-watch] 表に書かない: ${ltRefuse}`);
+        else await db.from("rollout_overrides").upsert({ switch_name: d.name, stage: d.to, reason: d.why, set_by: "rollout-watch", updated_at: new Date().toISOString() }, { onConflict: "switch_name" });
+        await db.from("ops_anomalies").insert({ kind: "rollout_down", label: "スイッチを1段戻した", severity: "warn", value: d.dropPt, why: `${d.name}: ${d.from} → ${d.to}（${d.why}）${ltRefuse ? `・表に書いていない（${ltRefuse}）` : ""}`, detail: { switch: d.name, from: d.from, to: d.to, ...(ltRefuse ? { table_refused: true } : {}) } });
       }
     }
     console.log(JSON.stringify({ tag: "rollout-watch", mode, decisions }));

@@ -8,7 +8,8 @@ import { join } from "node:path";
 process.env.NEXT_PUBLIC_SUPABASE_URL ||= "http://localhost:1";
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||= "dummy";
 process.env.ANTHROPIC_API_KEY ||= "dummy";
-delete process.env.SEARCH_MODE_BRAIN;
+// 2026-12-23 作業員W1（統括役の決め C）: コードの既定が all になった（表も 12/09 から all）。この試験は env=off（戻した時）の起動で、表の yuma・pct が会話ごとに欄を足す形を見る
+process.env.SEARCH_MODE_BRAIN = "off";
 delete process.env.SEARCH_MODE_BRAIN_STAGE;
 
 let ok = 0, ng = 0;
@@ -26,12 +27,13 @@ const t = (name: string, f: () => unknown) => { try { const r = f(); if (r === f
   const staticHas = bc.STATIC_BRAIN_SYSTEM.includes(SEARCH_MODE_FIELD);
 
   // 純関数
-  t("off: 空", () => searchModeCallField(false, {}) === "");
+  t("off: 空", () => searchModeCallField(false, { SEARCH_MODE_BRAIN: "off" }) === "");
+  t("既定（env も表も無い）は all: 読み込み時の欄が入る＝会話ごとには足さない", () => searchModeSchemaField({}) !== "" && searchModeCallField(true, {}) === "");
   t("読み込み時に欄がある（all）: 空＝二重にしない", () => searchModeCallField(true, { SEARCH_MODE_BRAIN: "on" }) === "");
   t("on で読み込み時に欄が無い: 欄そのものが入る", () => searchModeCallField(false, { SEARCH_MODE_BRAIN: "on" }).includes(SEARCH_MODE_FIELD));
 
   // 実物: 段が無い起動では読み込み時の固定部分に欄が無い
-  t("実物の STATIC_BRAIN_SYSTEM に欄が無い（段なしで読み込み）", () => !staticHas && searchModeSchemaField({}) === "");
+  t("実物の STATIC_BRAIN_SYSTEM に欄が無い（env=off で読み込み）", () => !staticHas && searchModeSchemaField({ SEARCH_MODE_BRAIN: "off" }) === "");
 
   // ① off の会話ではプロンプトが変わらない（入れ物の中でも外でも空）
   t("① 入れ物の外: 空", () => searchModeCallField(staticHas) === "");
