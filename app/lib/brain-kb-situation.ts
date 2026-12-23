@@ -35,6 +35,8 @@ export const TRIGGERS = {
   viewing_time: "内覧の日時を決める・指定する・その日は可能か",
   viewing_day: "決まった内覧の当日・前日の連絡（よろしく・向かっています・着きました・遅れます）",
   apply_intent: "申込・契約したい・ここに決めたい・こっちに行きたい",
+  // 2026-12-24 作業員W2（#21114 KB ffd6a7c2）: 押さえの頼み・問いは申込の意思（apply_intent）と分ける（「申込したい」の決めを押さえの番に当てない・押さえの決めを申込の番に当てない）
+  hold_ask: "部屋を押さえて（確保して）ほしい・押さえられるか・仮押さえできるかの頼み・問い",
   apply_process: "申込から入居までの流れ・審査の流れ・期間・必要書類の質問（一般の手続き）",
   screening_concern: "この方の審査が通るかの不安・事情（ブラック・無職・他社で落ちた・落ちたら）",
   screening_result: "審査の結果・進み具合を聞く",
@@ -221,7 +223,33 @@ const VIEW_CHANGE_NOT_RE = /入居|退去|契約|申込|申し込|審査|引っ�
 const MOVEIN_WHEN_RE = /(?:[0-9０-９]{1,2}\s*[\/／]\s*[0-9０-９]{1,2}|[0-9０-９]{1,2}\s*月(?:\s*[0-9０-９]{1,2}\s*日)?(?:上旬|中旬|下旬|頭|初め|初旬|末|中|半ば|以降|から)?|年内|年明け|今月|来月|再来月|月末|月初)[^。？?\n]{0,6}(?:入居|住み|住め|引っ越|引越)[^。？?\n]{0,10}(?:[？?]|ですか|ますか|でしょう|可能(?!なら|であれば|でしたら)|(?:でき|出来|いけ|行け)(?!たら|れば)|間に合)/;
 /** 2026-12-23 W2: 他の部屋の有無の問い（q664「お部屋他にあったりしませんか？」・「他にもありますか？」）＝条件の番。部屋の語以外を挟む「他に何か必要な書類はありますか」は外す */
 const MORE_ROOMS_RE = /(?:他|ほか)(?:に|にも|の)(?:も)?(?:(?:いい|良い|よい|おすすめ|オススメ|似た(?:ような)?|同じ(?:ような)?|近い|安い)?(?:物件|部屋|お部屋|ところ|所|とこ|候補))?(?:は|が|って|とか|も)?(?:あり|あっ|ない|無い|ござい)/;
-const APPLY_INTENT_RE = /申(?:し)?込(?:み)?(?:たい|します|させ|して|いたし|でき)|契約(?:したい|させ|します|いたし)|(?:ここ|こちら|こっち|この(?:物件|お部屋|部屋))(?:に|で)(?:決め|しよう|します|お願い)|決めました|行きたいです|(?:に|へ)行きたい|抑え(?:て|たい)|押さえ(?:て|たい)/;
+/**
+ * 2026-12-24 作業員W2（統括役の頼み・根本①「決めたのに届いていない」・#21114 KB ffd6a7c2）: 話し言葉の申込・押さえの頼みが other になり、状況の札に当たらなかった。
+ *   30日のお客様の通（申込・押さえ・契約・決めの語 169通・130の文）で読み直した線:
+ *   ・申込の頼み: 「申し込みお願いします／お願いできますでしょうか／お願いしてもよろしいでしょうか」「申し込み進めていただきたい」「すぐ申し込みしたい」
+ *     「申し込みだけお願いしたい」「先に契約進めたい」「こちらにしたいのですが」を足す。
+ *     入れない: 「申し込みもお願いしておりましたが、進捗は」（前の頼み）・「申し込み入ってる」（他の人）・保険・講座の申し込み・契約書の質問。
+ *   ・押さえ（部屋の確保）は HOLD_RE で別に読む（下）。旧の「抑え(て|たい)」は「家賃抑えて」「初期費用25万以内には抑えたい」「（初期費用ご予算）極力抑えたいです」を
+ *     申込の意思と読んでいた（30日 3文）。
+ */
+const APPLY_INTENT_RE = /申(?:し)?込(?:み)?(?:たい|します|ます|させ|して(?!(?:おり|い)ま)|いたし|でき)|申(?:し)?込(?:み)?(?:を|も|だけ)?(?:したい|しても|進め|お願い(?!して(?:おり|い)ま))|契約(?:したい|させ|します|いたし)|契約(?:を)?進めたい|(?:ここ|こちら|こっち|そちら|この(?:物件|お部屋|部屋))(?:に|で)(?:決め|しよう|します|お願い|したい)|決めました|行きたいです|(?:に|へ)行きたい/;
+/** 申込の語でも意思でない（他の人の申込・保険・講座の申し込み・前にした申込） */
+const APPLY_INTENT_NOT_RE = /申(?:し)?込(?:み)?(?:が|は)?(?:入っ|入り|中)|(?:保険|講座|電気|ガス|水道|ネット)[^。？?\n]{0,8}申(?:し)?込|申(?:し)?込(?:み)?(?:の|を)?(?:ご連絡|案内|流れ)|(?:お)?申(?:し)?込(?:み)?(?:し|いたし)ました|申(?:し)?込(?:み)?して(?:頂|いただ)きました/;
+/**
+ * 押さえ（部屋の確保）の頼み・問い（きっかけ hold_ask・竹内さんの決め ffd6a7c2「押さえられますか」は手続きの問い）。
+ *   話し言葉: 押さえといて・押さえてもよいですか・押さえられますか・押さえることって・仮押さえ・おさえて・302号室抑えておいて
+ *   費用を抑える言い方は入れない: 同じ文か（漢字の「抑え」だけ）すぐ前の2つの文に費用・家賃・予算・金額・〜万・以内がある時・願いの形（抑えたい）で部屋を指す語が無い時
+ */
+const HOLD_RE = /仮(?:押さえ|抑え|おさえ)|(?:押さえ|抑え|おさえ)(?:て|と[いきく]|たい|られ|れ(?:ます|る|ません)|る(?:こと|事|の)|ても|させ)|(?:お部屋|部屋|物件|号室)[^。？?\n]{0,6}(?:確保|キープ)/;
+const HOLD_COST_RE = /費用|家賃|予算|コスト|金額|価格|値段|出費|安く|安い|[0-9０-９]+\s*万|以内/;
+/** 押さえの頼み・問いか（前の文 prev＝すぐ前の2つの文は、漢字の「抑え」の時だけ費用の文脈を見る） */
+export function holdAsk(p: string, prev = ""): boolean {
+  if (!HOLD_RE.test(p) || HOLD_COST_RE.test(p)) return false;
+  // 「抑えたい・押さえたい」（願いの形）だけの時は部屋を指す語がある時だけ（30日の実物「（初期費用の予算）現時点では未定です。できるだけ抑えたいと考えています」を押さえと読まない）
+  if (!HOLD_RE.test(p.replace(/(?:押さえ|抑え|おさえ)たい/g, "□")) && !/部屋|号室|物件|ここ|こちら|そちら|この/.test(p)) return false;
+  if (!/押さえ|おさえ/.test(p) && HOLD_COST_RE.test(prev)) return false;
+  return true;
+}
 const APPLY_PROC_RE = /流れ|手続き|必要書類|書類|審査(?:など|って|の(?:流れ|期間|日数)|は(?:どの|何日|いつ))|詳細|何日|どれくらい(?:かかり|で)|期間|どうすれば|どうしたら|(?:何|なに)が必要/;
 const SCREEN_CONCERN_RE = /審査(?:に)?(?:通|落ち|とお|大丈夫|不安|厳し|難し)|落ちたら|ブラック|滞納|無職|収入|自己破産|保証会社[^。？?\n]{0,10}(?:通|落)|厳しい(?:か|と)/;
 // 2026-12-23 作業員W1（#1461）: アリバイ会社・在籍確認の代行・勤務先の用意の問い（two-stage の WORK_SUPPORT_ASK_RE と同じ語＋「在籍確認の代行」）。
@@ -286,7 +314,8 @@ export function triggersOf(text0: string, f: Pick<TurnFacts, "hasImage" | "estim
   if (PORTAL_RE.test(text) || f.hasImage || /^\s*\[画像\]/m.test(text)) out.add("property_share");
   // 文ごと（連投・句点・？で切る）に見る＝1つの文の意思と質問を両方拾う
   const parts = customerParts(text);
-  for (const p of parts.length ? parts : [text]) {
+  const ps = parts.length ? parts : [text];
+  ps.forEach((p, pi) => {
     const costy = COST_ASK_RE.test(p) || (COST_RE.test(p) && /[？?]|ですか|ますか/.test(p));
     if (costy) {
       // 送った見積の確かめは見積を送った後だけ（送る前の「いくら」は見積の依頼）
@@ -300,7 +329,8 @@ export function triggersOf(text0: string, f: Pick<TurnFacts, "hasImage" | "estim
     if (FACT_RE.test(p) && /[？?]|ですか|ますか|でしょう|かね/.test(p) && !AVAIL_RE.test(p.replace(/駐車場|駐輪場/g, ""))) out.add("property_fact");
     if (SCREEN_CONCERN_RE.test(p)) out.add("screening_concern");
     else if (SCREEN_RESULT_RE.test(p)) out.add("screening_result");
-    if (APPLY_INTENT_RE.test(p) && !/内覧|内見|見学|見に/.test(p)) out.add("apply_intent");
+    if (APPLY_INTENT_RE.test(p) && !APPLY_INTENT_NOT_RE.test(p) && !/内覧|内見|見学|見に/.test(p)) out.add("apply_intent");
+    if (holdAsk(p, ps.slice(Math.max(0, pi - 2), pi).join(" "))) out.add("hold_ask");
     if (APPLY_PROC_RE.test(p) && (/審査|申込|申し込|契約|入居|手続|書類|流れ/.test(p) || out.has("apply_intent"))) out.add("apply_process");
     if (MOVEIN_RE.test(p) || MOVEIN_WHEN_RE.test(p)) out.add("move_in_date");
     if (VIEW_DAY_RE.test(p)) out.add("viewing_day");
@@ -314,7 +344,7 @@ export function triggersOf(text0: string, f: Pick<TurnFacts, "hasImage" | "estim
     if (WORK_VERIFY_RE.test(p)) out.add("work_verification");
     if (CONDITIONS_RE.test(p) && !costy && !WORK_VERIFY_RE.test(p) && !/^(?:よろしく|お願い)/.test(p) && (/探|送って|ピックアップ|紹介|あれば|ありますか|ございますか|ないですか|条件|希望/.test(p))) out.add("conditions");
     else if (MORE_ROOMS_RE.test(p) && /[？?]|か(?:ね)?[。！!]*$|でしょう/.test(p)) out.add("conditions");
-  }
+  });
   if (!out.size) out.add(isAckOnly(text) ? "ack_thanks" : "other");
   else if (parts.every((p) => isAckOnly(p))) out.add("ack_thanks");
   return [...out];
@@ -393,7 +423,28 @@ export type MatchOpts = {
   broadAt?: number;
   /** 引かない about（既定 system・content＝仕組み・文の中身の決まり。34問で content も引くと精度 19%・外すと 32%） */
   skipAbout?: ReadonlyArray<KbSituation["about"]>;
+  /** 2026-12-24 W2: 申込の意思の番を申込の段の札にも当てる（forwardStageOk）。既定 false＝旧の厳しさ。30日の判断 1,394 の当て（読むだけ）で、変わる 15番の多くが
+   *  再申込の決め f30352d9（再申込の条件を札が持たない）と「こちらでお願いいたします」（内覧の日の返事）の申込の読み違いで、当たりより外れが多かった。札の直し（f30352d9 の条件）の後に比べ直す */
+  forwardStage?: boolean;
 };
+/**
+ * 2026-12-24 作業員W2（統括役の頼み・#21114 KB ffd6a7c2）: 段は会話の status（conversations.status）から読むので、お客様が「申込したい・押さえて」「内覧したい」と
+ *   言った番はまだ前の段（proposing・viewing）にいる。札の段（申込の決め＝applying・内覧の決め＝viewing）は、その言葉で次の段へ進む番の決まりなのに、
+ *   段を厳しく見る当て方（stageStrict）で外れていた（ffd6a7c2 は stages=["applying"]・押さえの問いの番 30日 19番は全部 申込の前の段）。
+ *   → 番のきっかけが次の段へ進める物で、札も同じきっかけを持ち、札の段がその先の段の時だけ通す（前の段へ戻す・別のきっかけで通すはしない）。
+ *   ⚠ 既定は使わない（MatchOpts.forwardStage・下の注）。ffd6a7c2 は札の段を直した（kb-situations.json: hearing・proposing・viewing・きっかけ hold_ask）。
+ *   内覧の頼み（viewing_request・viewing_time→viewing）は入れない: 34問の比べ（scripts/kb-situation.ts --eval）で、内覧の時間の変更の決め（95a09d19・f44ca5c3）が
+ *   見積と内覧の複数の依頼の番（q048）の正解 a71c2481 を上位3から押し出した（精度 11%→8%）。
+ */
+export const FORWARD_STAGE: Partial<Record<Trigger, Stage>> = { apply_intent: "applying" };
+export function forwardStageOk(s: Pick<KbSituation, "stages" | "triggers">, t: Pick<TurnSituation, "stage" | "triggers">): boolean {
+  if (!t.stage) return true;
+  const now = STAGES.indexOf(t.stage);
+  return s.triggers.some((tr) => {
+    const to = FORWARD_STAGE[tr];
+    return !!to && t.triggers.includes(tr) && s.stages.includes(to) && STAGES.indexOf(to) > now;
+  });
+}
 /** 1つの決定が番の状況に当たるか（当たらなければ null）。点＝重なったきっかけの数＋重なりの割合＋条件・前提の小さな足し */
 export function matchOne(s: KbSituation & { topics?: string[] }, t: TurnSituation & { topics?: string[] }, o: MatchOpts = {}): SituationMatch | null {
   if (s.general || !s.triggers.length) return null;
@@ -405,7 +456,7 @@ export function matchOne(s: KbSituation & { topics?: string[] }, t: TurnSituatio
   if (s.excludes.some((f) => t.sent[f])) return null;
   // 状況の条件: 決定に付いた条件が全部この番に有る時だけ（例「他社と比べている」「物件を出し切った後」）
   if ((s.qualifiers ?? []).some((q) => !(t.qualifiers ?? []).includes(q))) return null;
-  const stageOk = !s.stages.length || !t.stage || s.stages.includes(t.stage);
+  const stageOk = !s.stages.length || !t.stage || s.stages.includes(t.stage) || ((o.forwardStage ?? false) && forwardStageOk(s, t));
   if ((o.stageStrict ?? true) && !stageOk) return null;
   const on: Trigger[] = [];
   for (const tr of s.triggers) {

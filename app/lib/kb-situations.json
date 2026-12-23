@@ -12446,11 +12446,13 @@
    "about": "handling",
    "match": "any",
    "triggers": [
-    "apply_intent"
+    "hold_ask"
    ],
    "qualifiers": [],
    "stages": [
-    "applying"
+    "hearing",
+    "proposing",
+    "viewing"
    ],
    "requires": [],
    "excludes": [],

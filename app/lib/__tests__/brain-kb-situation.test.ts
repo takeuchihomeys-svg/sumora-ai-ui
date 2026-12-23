@@ -2,7 +2,7 @@
 // 実行: npx tsx app/lib/__tests__/brain-kb-situation.test.ts（自己完結ハーネス。全 PASS で exit 0）
 import {
   priorityKbSituationOn, triggersOf, knowerOf, qualifiersOf, turnSituationOf, matchOne, matchKbSituations, normalizeKbSituation, refineKbSituation, customerParts, factTopicsOf, ackForm,
-  TRIGGER_KEYS, QUALIFIER_KEYS, SENT_KEYS, STAGES, type KbSituation, type TurnSituation,
+  TRIGGER_KEYS, QUALIFIER_KEYS, SENT_KEYS, STAGES, holdAsk, forwardStageOk, FORWARD_STAGE, type KbSituation, type TurnSituation,
 } from "../brain-kb-situation";
 import { pickPulledRows } from "../brain-priority-server";
 import { renderPulledBlock } from "../brain-priority";
@@ -155,5 +155,46 @@ const ec54 = items.find((x) => x.id.startsWith("ec545624"));
 ok("ec545624 は申込状況の問い（空き）・段を決めない", !!ec54 && ec54.triggers.includes("availability") && !ec54.stages.includes("applying"), J(ec54));
 }
 
+// ── 2026-12-24 作業員W2（#21114 KB ffd6a7c2・根本①「決めたのに届いていない」）: 押さえの頼み・申込の頼みの話し言葉・札の段 ──
+{
+  const TR = (t: string, f: Parameters<typeof triggersOf>[1] = {}) => triggersOf(t, f);
+  // 押さえ（hold_ask）: 30日の実物の言い方を作った文で（物件名は作り物）
+  for (const t of ["テストハイツ押さえといて欲しいです！", "次出てきたらすぐに押さえといて欲しいです。", "こちらで一度仮押さえなど出来ますでしょうか？", "キャンセルするかもしれないのですが、おさえてもよいですか？",
+    "302号室抑えておいていただいてもよろしいでしょうか？", "この部屋押さえられますか？", "このお部屋押さえることってできるんですか", "こちら抑えてもらうことできますか？", "押さえていただくとしたらどれくらいの期間となりますか？"])
+    ok(`押さえの頼み・問い「${t}」＝hold_ask`, TR(t).includes("hold_ask"), JSON.stringify(TR(t)));
+  for (const t of ["初期費用はこれ以上抑えられないですか？", "家賃抑えて、築年をもう少し古めでもって感じでいけますかね？", "初期費用25万以内には抑えたいのでほかの物件探します", "もうちょい都心から離れたら家賃抑えられますかね？",
+    "⑦初期費用ご予算\n極力抑えたいです。", "⑦【初期費用の予算】\n現時点では未定です。\nできるだけ抑えたいと考えています。", "家賃なるべくおさえたくて、管理費込みで8.5万以内", "ここなら礼金なしですし、初期費用抑えれたりしませんか？"])
+    ok(`費用を抑える言い方は押さえにしない「${t.replace(/\n/g, "／")}」`, !TR(t).includes("hold_ask") && !TR(t).includes("apply_intent"), JSON.stringify(TR(t)));
+  ok("holdAsk: 漢字の抑えは前の文の費用を見る", !holdAsk("できるだけ抑えてもらえると助かります", "⑦初期費用ご予算") && holdAsk("できるだけ抑えてもらえると助かります", "ありがとうございます！") && holdAsk("302号室抑えておいていただけますか", "ありがとうございます！"));
+  ok("holdAsk: ひらがな・押さえは前の文の費用を見ない（部屋の確保の言い方）", holdAsk("おさえてもよいですか？", "初期費用も教えてください"));
+  ok("holdAsk: 願いの形（抑えたい）は部屋を指す語がある時だけ", !holdAsk("なるべく抑えたいです") && holdAsk("この部屋押さえたいです"));
+  // 申込の頼み（apply_intent）: 話し言葉を足し、前の頼み・他の人の申込は入れない
+  for (const t of ["テストハイツの入居申し込みお願いできますでしょうか。", "念の為テスト北も2番手で申し込みお願いしてもよろしいでしょうか？", "こちらの物件で申し込み進めていただきたいです！", "空室に変わることがあれば、すぐ申し込みしたいです",
+    "テスト南2番手で申し込みだけお願いしたいです", "一旦テスト東の申し込みお願いいたします！", "そちら申し込みお願いしたいです！", "では先に契約進めたいと思います！", "こちらにしたいのですが、審査できますか？", "そちら申し込みたいです！"])
+    ok(`申込の頼み「${t}」＝apply_intent`, TR(t).includes("apply_intent"), JSON.stringify(TR(t)));
+  for (const t of ["テストハイツの入居申し込みもお願いしておりましたが、こちらの進捗はいかがでしょうか。", "101も前回一番手の申し込み入ってると伺ってたのですが、空室なのでしょうか？", "管理会社様からの講座申し込みのメールが届きました",
+    "707号室にお申し込みしましたが、708号室も空き部屋と記載がございます。", "申し込みのご連絡ありがとうございました", "1番手でお申し込みして頂きましたが、日にちが空いてしまっているので", "火災保険について申し込みの案内が届いております"])
+    ok(`申込の意思でない「${t}」`, !TR(t).includes("apply_intent"), JSON.stringify(TR(t)));
+  ok("押さえは申込の意思（apply_intent）に入れない（申込したいの決めを押さえの番に当てない）", !TR("テストハイツ押さえといて欲しいです！").includes("apply_intent"));
+  ok("内覧の語がある申込の言い方は今まで通り申込にしない", !TR("2番手の申し込みでも良ければ内見に行きたいです").includes("apply_intent"));
+  // 札 ffd6a7c2: きっかけ hold_ask・段は申込の前（#21114 は proposing の番の「押さえといて欲しい」）
+  const cards = ((sitsJson as { items?: KbSituation[] }).items ?? []);
+  const ffd = cards.find((x) => x.id.startsWith("ffd6a7c2"));
+  ok("ffd6a7c2 のきっかけは hold_ask・段は hearing／proposing／viewing", !!ffd && JSON.stringify(ffd.triggers) === '["hold_ask"]' && JSON.stringify(ffd.stages) === '["hearing","proposing","viewing"]', JSON.stringify(ffd));
+  const t21114 = turnSituationOf({ text: "テストハイツ押さえといて欲しいです！", estimateSent: true, propertiesSent: 1, status: "proposing" });
+  ok("#21114 の形（proposing の押さえの頼み）に ffd6a7c2 が当たる", !!ffd && !!matchOne(ffd, t21114) && matchKbSituations(cards.filter((x) => !x.general), t21114, 3).some((m) => m.id === ffd.id), JSON.stringify(t21114.triggers));
+  ok("ffd6a7c2 は申込の頼み（押さえでない）には当てない", !!ffd && !matchOne(ffd, turnSituationOf({ text: "そちら申し込みお願いしたいです！", status: "proposing" })));
+  ok("ffd6a7c2 は申込の後の段には当てない", !!ffd && !matchOne(ffd, turnSituationOf({ text: "この部屋押さえられますか？", status: "applying" })));
+  // 他の札に hold_ask を足す時は 30日の当て（引かれる番・誤って引く物）を見てからここも直す（--structure の付け直しで知らずに増えるのを止める）
+  ok("hold_ask を持つ札は ffd6a7c2 だけ（他の札は今まで通り）", cards.filter((x) => x.triggers.includes("hold_ask" as never)).map((x) => x.id.slice(0, 8)).join() === "ffd6a7c2");
+  // 段の前進（forwardStageOk・既定 off）
+  const apCard: KbSituation = { id: "ap", general: false, about: "handling", match: "any", triggers: ["apply_intent"], qualifiers: [], stages: ["applying"], requires: [], excludes: [], knower: "any", action: "reply", aix: null, summary: "" };
+  const apTurn = turnSituationOf({ text: "そちら申し込みお願いしたいです！", status: "proposing" });
+  ok("段の前進は既定で使わない（旧の厳しさのまま）", !matchOne(apCard, apTurn) && !!matchOne(apCard, apTurn, { forwardStage: true }));
+  ok("段の前進: 札が同じきっかけを持つ時だけ", !forwardStageOk({ ...apCard, triggers: ["screening_concern"] }, apTurn) && forwardStageOk(apCard, apTurn));
+  ok("段の前進: 前の段へ戻さない（契約の段の番に申込の段の札）", !forwardStageOk(apCard, { stage: "contract", triggers: ["apply_intent"] }) && !forwardStageOk({ ...apCard, stages: ["proposing"] }, { stage: "applying", triggers: ["apply_intent"] }));
+  ok("段の前進は申込の意思だけ（内覧は 34問の比べで外した）", JSON.stringify(FORWARD_STAGE) === '{"apply_intent":"applying"}');
+  ok("hold_ask は語彙にある（Haiku の札付けと番の読みが同じ語彙）", TRIGGER_KEYS.includes("hold_ask" as never));
+}
 console.log(`brain-kb-situation: ${passed} passed, ${failed} failed`);
 if (failed) { for (const f of failures) console.log("  FAIL " + f); process.exit(1); }
