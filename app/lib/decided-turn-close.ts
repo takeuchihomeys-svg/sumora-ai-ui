@@ -25,13 +25,18 @@
 //   12/15 夕 竹内さんの答え（KB 5e6912d4）: ec4d5990（2番手は並行で別の物件も探す）と両方残す（場面で使い分け）。この1行は「この番の返信の約束」だけを今回の決めに合わせ、
 //   並行の探し自体（parallel-second の材料）は消さない＝両方を読める形。
 //
+// ③ HOLD_NEW_ARRIVAL_PIERCE（既定 off・KB P1 470df100・2026-12-23 作業員W1）
+//   保留の番の「引き続き新着で〜お送り」は、送った部屋が刺さっていない時だけ付ける（気に入った部屋を検討中の保留には付けない）。
+//   読み（刺さっているか）・文は hold-new-arrival.ts（書き手の型の末尾・注記も同じ読み＝食い違う指示を2つ出さない）。
+//
 // 守る事: brain-core には行を足さない（既存の1行の末尾につなぐ）。当たらない番・off は空＝off と1文字も変わらない（固定の前置きは変えない＝キャッシュを崩さない）。
-// 印: materialMarks.check_partial_ack_close / second_rank_wait_close（足した番だけ・字数）
+// 印: materialMarks.check_partial_ack_close / second_rank_wait_close / hold_new_arrival（足した番だけ・字数）
 // テスト: npx tsx app/lib/__tests__/decided-turn-close.test.ts
 import { stagedOnGlobal } from "./staged-global";
 import { isAckOnlyTurn } from "./ack-topic-scope";
 import { latestRankMention } from "./parallel-second";
 import { checkPartialAckCloseOn as closeOn, unavailableReportOf, DECIDED_ACK_CHECK_LINE, DECIDED_ACK_PICKUP_LINE } from "./unavailable-ack";
+import { holdNewArrivalOn, readHoldPierce, holdNewArrivalBrainText } from "./hold-new-arrival";
 
 type Env = Record<string, string | undefined>;
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
@@ -168,6 +173,14 @@ export function decidedTurnCloseLine(i: DecidedCloseInput, marks?: Record<string
         const s = secondRankWaitText(v.room);
         out += s;
         if (marks) marks.second_rank_wait_close = s.length;
+      }
+    }
+    // ③ 保留の番の新着の一言（470df100）。番手の話の番は hold-new-arrival の読みが外す（②と食い違わない）
+    if (holdNewArrivalOn(env)) {
+      const s = holdNewArrivalBrainText(readHoldPierce({ messages: i.messages, hasImage: i.hasImage, postApply: i.postApply }), env);
+      if (s) {
+        out += s;
+        if (marks) marks.hold_new_arrival = s.length;
       }
     }
   } catch {
