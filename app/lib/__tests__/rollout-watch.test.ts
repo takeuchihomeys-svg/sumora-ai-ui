@@ -1,6 +1,6 @@
 // app/lib/__tests__/rollout-watch.test.ts — 段階のスイッチの夜の見張りの判断
 //   実行: npx tsx app/lib/__tests__/rollout-watch.test.ts
-import { decideRollout, watchedSwitches, isMatchVerdict, isJudgedVerdict, rolloutWatchMode, pctWindowStartMs, tableAllSinceMs, overrideSinceMs } from "../rollout-watch";
+import { decideRollout, watchedSwitches, isMatchVerdict, isJudgedVerdict, rolloutWatchMode, pctWindowStartMs, tableAllSinceMs, overrideSinceMs, diffSePt, judgeShadow, marksOfMtk, rolloutShadowRows, type ShadowTurn } from "../rollout-watch";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
 const pct10 = { kind: "pct", pct: 10 } as const, all = { kind: "all" } as const;
@@ -37,5 +37,37 @@ t("表で段を変えたのが7日より前なら直近7日", pctWindowStartMs("
 t("表の行が無い物は直近7日", pctWindowStartMs("NONE", tbl, NOW) === NOW - 7 * D);
 t("表の all の時刻", tableAllSinceMs("T_NEW_ALL", tbl) === NOW - 2 * D && tableAllSinceMs("R1", tbl) === null && tableAllSinceMs("NONE", tbl) === null);
 t("時刻の読めない行は null", overrideSinceMs("X", [{ switch_name: "X", stage: "pct:10", updated_at: "bad" }]) === null && overrideSinceMs("X", [{ switch_name: "X", stage: "pct:10" }]) === null);
+// 2026-12-24 作業員W1（統括役の頼み）: 影の判定（記録だけ）— (b) 番の数に応じた線・(a) 印の付いた番だけ
+const pct50 = { kind: "pct", pct: 50 } as const;
+const G = (n: number, match: number) => ({ n, match });
+t("差の標準誤差（合わせた一致率）: 64番と62番・6割で約 8.7pt／0番は null", (() => { const se = diffSePt(G(64, 36), G(62, 42))!; return Math.abs(se - 8.65) < 0.1 && diffSePt(G(0, 0), G(10, 5)) === null; })());
+// 12/24 の手元の当て（本番の数）: 今の判定は down・影は線が2×標準誤差で keep
+t("実物 AREA_MODE_DIST_MORE（on 36/64・off 42/62・11.5pt 下がる）: 今は down・影の線 17.3pt で keep", (() => {
+  const now = decideRollout({ name: "A", stage: pct50, on: G(64, 36), off: G(62, 42), mode: "pct" });
+  const s = judgeShadow(G(64, 36), G(62, 42), "pct", 20);
+  return now.action === "down" && s.action === "keep" && s.linePt === 17.3 && s.dropPt === 11.5;
+})());
+t("影でも大きく下がれば down（200番ずつ・6割→4割＝20pt・線は今の 5pt より大きい 10pt）", (() => { const s = judgeShadow(G(200, 80), G(200, 120), "pct", 20); return s.action === "down" && s.linePt! > 5 && s.linePt! < 10.5; })());
+t("番が多いと線は今の 5pt（下限）", judgeShadow(G(5000, 2500), G(5000, 2750), "pct", 20).linePt === 5);
+t("all の前後比べの下限は 8pt", judgeShadow(G(5000, 2500), G(5000, 2500), "all_change", 20).linePt === 8);
+t("影でも番が少なければ thin（判断しない）", judgeShadow(G(19, 0), G(50, 40), "pct", 20).action === "thin");
+t("判断の印: 「名,名」と「名:数」・空", (() => { const m = marksOfMtk("check_partial_ack_close,move_in_line:52, core_ledger"); return m.has("check_partial_ack_close") && m.has("move_in_line") && m.has("core_ledger") && !m.has("move_in_line:52") && marksOfMtk(null).size === 0; })());
+// 印の付いた番だけ: on の印の番と、同じ場面の off の番だけで比べる
+const T = (c: string, v: string, scene: string | null, d: string | null): ShadowTurn => ({ conversationId: c, verdict: v, sceneKey: scene, decisionId: d });
+const onRows: ShadowTurn[] = [
+  ...Array.from({ length: 10 }, (_, i) => T(`c${i}`, "same", "返信:お礼", `d${i}`)), // 印のある番 10（全部一致）
+  ...Array.from({ length: 30 }, (_, i) => T(`e${i}`, i < 5 ? "same" : "different", "返信:質問", `x${i}`)), // 印の無い番 30（5一致）
+];
+const offRows: ShadowTurn[] = [
+  ...Array.from({ length: 12 }, (_, i) => T(`f${i}`, i < 6 ? "same" : "different", "返信:お礼", null)), // 同じ場面 12（6一致）
+  ...Array.from({ length: 30 }, (_, i) => T(`g${i}`, i < 25 ? "same" : "partial", "返信:質問", null)), // 別の場面 30（25一致）
+];
+const marksOfDecision = new Map(Array.from({ length: 10 }, (_, i) => [`d${i}`, new Set(["check_partial_ack_close", "core_ledger"])] as const));
+const nowD = decideRollout({ name: "CPA", stage: pct50, on: G(40, 15), off: G(42, 31), mode: "pct" });
+const rows = rolloutShadowRows([{ name: "CPA", stage: pct50, mode: "pct", onRows, offRows, now: nowD }, { name: "NOMARK", stage: pct50, mode: "pct", onRows, offRows, now: nowD }], (n) => (n === "CPA" ? "check_partial_ack_close" : null), marksOfDecision);
+t("印のある物: 全部の番では down（37.5% と 73.8%）でも、印の番 10/10 と同じ場面の off 6/12 なら keep", (() => { const r = rows[0]; return nowD.action === "down" && r.all.action === "down" && r.marked!.action === "keep" && r.marked!.on.n === 10 && r.marked!.off.n === 12 && r.marked!.markedTurns === 10 && r.marked!.scenes === 1 && r.shadow === "keep" && r.differs; })());
+t("印の無い物は全部の番（影の線）のまま・印の欄は null", (() => { const r = rows[1]; return r.marked === null && r.shadow === r.all.action; })());
+t("印の番が少なければ影は thin（今の判定は変えない＝記録だけ）", (() => { const few = new Map([["d0", new Set(["check_partial_ack_close"])]] as const); const r = rolloutShadowRows([{ name: "CPA", stage: pct50, mode: "pct", onRows, offRows, now: nowD }], () => "check_partial_ack_close", few)[0]; return r.marked!.action === "thin" && r.shadow === "thin" && r.now.action === "down"; })());
+t("all の前後比べは印で絞らない（前の週に印が無い）", rolloutShadowRows([{ name: "CPA", stage: all, mode: "all_change", onRows, offRows, now: nowD }], () => "check_partial_ack_close", marksOfDecision)[0].marked === null);
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

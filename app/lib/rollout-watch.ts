@@ -79,3 +79,66 @@ export function allSinceMs(name: string, versions: ReadonlyArray<{ switches: str
 export const isMatchVerdict = (v: string | null | undefined) => v === "same" || v === "same_meaning";
 export const isJudgedVerdict = (v: string | null | undefined) => v === "same" || v === "same_meaning" || v === "partial" || v === "different";
 export function rolloutWatchMode(env: Record<string, string | undefined> = process.env): "off" | "dry" | "on" { const v = String(env.ROLLOUT_WATCH ?? "").trim().toLowerCase(); return v === "on" ? "on" : v === "dry" ? "dry" : "off"; }
+
+// ── 影の判定（記録だけ・段は書かない）2026-12-24 作業員W1（統括役の頼み・段上げの判断表で見つけた形）────────────────
+//   今の線（5pt・各組20番）は、本番の番の数では差の揺れより小さい。12/24 の手元の当て: pct:50 の9本は同じ期間で差が −14〜+11pt に散り、
+//   on 約64番・off 約62番の差の標準誤差は約 8.7pt＝線 5pt はその 0.6倍（効きの無い物でも3割ほど down になる）。
+//   CHECK_PARTIAL_ACK_CLOSE は on の24番のうち部品が当たったのは2番だけ＝全部の番の差は部品のせいにできない。
+//   そこで影の判定を2つ足し、今の判定（decideRollout）と並べて watch:rollout の行に残す。今の判定と段の書き込みは変えない。
+//   (a) 印のある物（SWITCH_TARGET_MARK）: on の組＝on の会話で、その番の判断の印（brain_decision_logs.digest.mtk）に印がある番だけ。
+//       off の組＝off の会話で、on の印の付いた番と同じ場面（line_watch_turns.scene_key）の番（off では印が書かれないので場面で揃える）。
+//       pct の比べだけ（all の前後比べは前の週に印が無いので全部の番のまま）。印の無い物は今まで通り全部の番
+//   (b) 下げる線＝max(今の線, 2×差の標準誤差)（標準誤差は2つの組を合わせた一致率で）。番が少なすぎる時は thin（全部の番は各20・印の番は各10）
+export const SHADOW_SE_K = 2;
+export const SHADOW_MARKED_MIN_N = 10;
+export type ShadowTurn = { conversationId: string; verdict: string | null; sceneKey: string | null; decisionId: string | null };
+export type ShadowEntry = { name: string; stage: Stage; mode: "pct" | "all_change"; onRows: ReadonlyArray<ShadowTurn>; offRows: ReadonlyArray<ShadowTurn>; now: WatchDecision };
+export type ShadowJudge = { action: "down" | "keep" | "thin"; dropPt: number | null; linePt: number | null; sePt: number | null; on: GroupRate; off: GroupRate };
+export type ShadowRow = {
+  name: string; from: string;
+  /** 今の判定（decideRollout の答え・段に書くのはこれだけ） */
+  now: { action: WatchDecision["action"]; dropPt: number | null };
+  /** (b) 全部の番で、番の数に応じた線 */
+  all: ShadowJudge;
+  /** (a) 印の付いた番だけ（印の名・on の組で印のあった番・揃えた場面の数）。印の無い物・all の前後比べは null */
+  marked: (ShadowJudge & { mark: string; markedTurns: number; scenes: number }) | null;
+  /** 影の答え（印のある物は印の番の判定・無い物は全部の番の判定）と、今の判定と違うか */
+  shadow: ShadowJudge["action"]; differs: boolean;
+};
+const tallyOf = (rows: ReadonlyArray<ShadowTurn>): GroupRate => ({ n: rows.length, match: rows.filter((r) => isMatchVerdict(r.verdict)).length });
+/** 2つの組の一致率の差の標準誤差（pt・合わせた一致率で）。どちらかが0番なら null */
+export function diffSePt(on: GroupRate, off: GroupRate): number | null {
+  if (!on.n || !off.n) return null;
+  const p = (on.match + off.match) / (on.n + off.n);
+  return 100 * Math.sqrt(p * (1 - p) * (1 / on.n + 1 / off.n));
+}
+/** 影の判定1つ（線＝max(今の線, SHADOW_SE_K×標準誤差)・各組 minN 番から） */
+export function judgeShadow(on: GroupRate, off: GroupRate, mode: "pct" | "all_change", minN: number): ShadowJudge {
+  const se = diffSePt(on, off);
+  const sePt = se === null ? null : Math.round(se * 10) / 10;
+  if (on.n < minN || off.n < minN) return { action: "thin", dropPt: null, linePt: null, sePt, on, off };
+  const base = mode === "all_change" ? ROLLOUT_DROP_PT_ALL : ROLLOUT_DROP_PT;
+  const linePt = Math.round(Math.max(base, SHADOW_SE_K * (se ?? 0)) * 10) / 10;
+  const dropPt = Math.round((rate(off) - rate(on)) * 10) / 10;
+  return { action: dropPt >= linePt ? "down" : "keep", dropPt, linePt, sePt, on, off };
+}
+/** 番の判断の印の集まり（digest.mtk は「名,名,…」。「名:数」の形も名だけにする） */
+export function marksOfMtk(mtk: unknown): Set<string> {
+  return new Set(String(mtk ?? "").split(/[,\s]+/).map((s) => s.split(":")[0].trim()).filter(Boolean));
+}
+/** 影の判定の行（純）。markOf はスイッチ → 印（無ければ null）・marksOfDecision は判断の id → 印の集まり */
+export function rolloutShadowRows(entries: ReadonlyArray<ShadowEntry>, markOf: (name: string) => string | null | undefined, marksOfDecision: ReadonlyMap<string, ReadonlySet<string>>): ShadowRow[] {
+  return entries.map((e) => {
+    const all = judgeShadow(tallyOf(e.onRows), tallyOf(e.offRows), e.mode, ROLLOUT_MIN_N);
+    const mark = e.mode === "pct" ? markOf(e.name) ?? null : null;
+    let marked: ShadowRow["marked"] = null;
+    if (mark) {
+      const hit = e.onRows.filter((r) => !!r.decisionId && !!marksOfDecision.get(r.decisionId)?.has(mark));
+      const scenes = new Set(hit.map((r) => r.sceneKey).filter((s): s is string => !!s));
+      const offSame = e.offRows.filter((r) => !!r.sceneKey && scenes.has(r.sceneKey));
+      marked = { ...judgeShadow(tallyOf(hit), tallyOf(offSame), "pct", SHADOW_MARKED_MIN_N), mark, markedTurns: hit.length, scenes: scenes.size };
+    }
+    const shadow = (marked ?? all).action;
+    return { name: e.name, from: e.now.from, now: { action: e.now.action, dropPt: e.now.dropPt }, all, marked, shadow, differs: shadow !== e.now.action };
+  });
+}
