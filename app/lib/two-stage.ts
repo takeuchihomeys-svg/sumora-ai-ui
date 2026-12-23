@@ -119,6 +119,8 @@ export function twoStageAxisEnabled(env: Record<string, string | undefined> = ty
 // 2026-10-02 ⑫ 最後の確かめ（Claude）: 夜職のアリバイ会社の質問で、確認の約束の方向から「アリバイ会社の利用可否を管理会社に確認させて頂きます」と書いた（2回）。
 //   実送信（お客様がアリバイ・勤務先の用意を聞いた 9番）: スタッフは「お仕事面こちらでサポートさせて頂きます😊！！」「お仕事先こちらでご用意させて頂きます」と答え、
 //   線（お客様の発言で当たる 11通を目で読んだ）: 「在籍確認」は管理会社・保証会社の名前を聞く質問（確認が要る）だったので外した。「アリバイ」の語を書いた送信は全期間で 2通・「管理会社に確認」は 0 ＝ 確認の約束にしない。お仕事面のサポートを伝える返信（自動では送らない＝約束が無いので関所 ⑥-4 が人に残す）
+// 2026-12-23 竹内さんの決め 730c727e（e41b04d0 は退役）: アリバイ会社（在籍確認の代行）を聞かれた番は返信で答えず AIX【確認した】。下の work_support の返信の書き換えは
+//   BRAIN_DEMOTE_WORK_SUPPORT（override-demote・既定 off・台帳 #1461）で下げる＝ブレインの AIX のまま。この語の網そのものは off の時の今の動きのために変えない
 export const WORK_SUPPORT_ASK_RE = /アリバイ|勤務先[^\n。]{0,12}(?:用意|工作|空欄)|お仕事(?:先|面)[^\n。]{0,8}(?:用意|サポート)/;
 export type TwoStageVerdict = { kind: TwoStageKind; direction: string; keyTopic: string; source: string; /** 同じ返信でまとめて足した約束（TWO_STAGE_MULTI_PROMISE・10/09。10/13 からは2通目の約束だけ） */ extraPromises?: string[]; /** この返信では約束せず後に回した依頼（10/13 竹内さん・TWO_STAGE_PROMISE_SEQUENCE） */ laterPromises?: string[] };
 
@@ -576,6 +578,8 @@ function resolveTwoStageCore(i: TwoStageInput): TwoStageVerdict | null {
   }
   if (a === "property_check_result" || a === "acknowledge_check" || (a === "guarantor_info" && WORK_SUPPORT_ASK_RE.test(i.customerText ?? ""))) {
     if (WORK_SUPPORT_ASK_RE.test(i.customerText ?? "")) {
+      // 2026-12-23 作業員W1（台帳 #1461・竹内さんの決め 730c727e）: 下げる時は「お仕事面サポート」の返信にしない＝ブレインの AIX のまま（決めは状況の表 kb-situations で届く）
+      if (overrideDemoted("work_support")) { console.log(JSON.stringify({ tag: "brain:override-demoted", src: "rule:two_stage_promise(work_support)", aix: a })); return null; }
       return {
         kind: "check",
         direction: "お仕事面は弊社でサポートさせて頂く事を伝える返信にする（実際の送信の形「お仕事面こちらでサポートさせて頂きます😊！！」）。『アリバイ』の語・管理会社に確認・審査の見込みは書かない",
