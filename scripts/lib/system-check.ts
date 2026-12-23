@@ -8,6 +8,7 @@
 //   数は quality_daily の system:* に毎朝書く（週の比べはこの行を読む）。止める SELF_IMPROVE_SYSTEM_CHECK=off
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
+import { headMergeable } from "./ledger-dedup";
 
 export const WAIT_STAGES = ["todo", "building", "built_off", "testing", "blocked", "waiting_owner"] as const;
 export type FlowRow = { stage: string; n: number; medDays: number };
@@ -44,6 +45,23 @@ export function qualityOf(o: { verdicts: ReadonlyArray<string | null>; onCount: 
 
 /** 4 台帳の行の候補（純関数）: 鍵＝「仕組み:」から「（」の前まで。同じ鍵の開いた行があれば足さない */
 export const ledgerKeyOf = (title: string) => title.split("（")[0].trim();
+/**
+ * 二重の台帳の行（開いた行の余りの数）: 鍵は ledgerKeyOf（「（」の前・空白と大小は寄せる）。
+ * 2026-12-24 作業員W1（統括役の頼み）: 前は題の全文が同じ物だけを数えていた＝「仕組み: 無駄 比べた問題が少ない（昨夜 5本）」#1020 と
+ *   「（昨夜 7本）」#1356 のような、（）の中の数だけ違う二重を 0 と出していた。
+ *   ただし頭が12字より短い時（「記録に残らない（分母が無い）: 連携の地図 writer.situation」と「… check.final」のように（）の後ろで
+ *   中身が分かれる行）は題の全文で比べる＝足す時の重ね防止 ledger-dedup の HEAD_MIN_CHARS（統括役 12/10）と同じ線。
+ *   12/24 の本番: 頭だけで寄せると5組・余り10（うち4組は別の行）／この線で1組・余り1（#1020・#1356）。
+ */
+export function ledgerDupExtraOf(titles: ReadonlyArray<string>): number {
+  const c = new Map<string, number>();
+  for (const t of titles) {
+    const head = ledgerKeyOf(String(t ?? "")).replace(/\s+/g, " ");
+    const k = (headMergeable(head) ? head : String(t ?? "")).replace(/\s/g, "").toLowerCase();
+    if (k) c.set(k, (c.get(k) ?? 0) + 1);
+  }
+  return [...c.values()].filter((n) => n > 1).reduce((a, n) => a + n - 1, 0);
+}
 export function ledgerCandidatesOf(o: { bottleneck: FlowRow | null; waste: ReadonlyArray<{ kind: Exclude<ExamWasteKind, "usable">; labels: string[] }>; openTitles: ReadonlyArray<string> }): Array<{ title: string; owner: string; next_step: string }> {
   const open = new Set(o.openTitles.filter((t) => t.startsWith("仕組み:")).map(ledgerKeyOf));
   const out: Array<{ title: string; owner: string; next_step: string }> = [];
@@ -93,7 +111,7 @@ export async function systemCheck(sb: SupabaseClient, o: { now?: number; write?:
   const kinds = ((er ?? []) as Array<{ label: string; cost_usd: number | string | null; summary: string | null }>).map((r) => ({ label: r.label, k: examWasteKindOf(r) })).filter((x) => x.k);
   const waste = (["few", "failed", "no_cost"] as const).map((kind) => ({ kind, labels: kinds.filter((x) => x.k === kind).map((x) => x.label) }));
   const usable = kinds.filter((x) => x.k === "usable").length;
-  const dupKeys = (() => { const c = new Map<string, number>(); for (const x of open) { const k = x.title.replace(/\s/g, "").toLowerCase(); c.set(k, (c.get(k) ?? 0) + 1); } return [...c.values()].filter((n) => n > 1).reduce((a, n) => a + n - 1, 0); })();
+  const dupKeys = ledgerDupExtraOf(open.map((x) => x.title));
   const counting = items.filter((x) => (x as { forecast_gap_cause?: string }).forecast_gap_cause === "counting").length;
   lines.push(`- 無駄: 昨夜（前の日 20時から）の試験 ${kinds.length}本のうち判断に使えた ${usable}（${waste.map((w) => `${WASTE_JA[w.kind]} ${w.labels.length}`).join("・")}）・二重の台帳の行 ${dupKeys}${counting ? `・数え方の外れ ${counting}` : ""}`);
   // 3 質

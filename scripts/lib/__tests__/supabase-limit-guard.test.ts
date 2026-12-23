@@ -2,12 +2,12 @@
  * 1,000行切れの関所の試験（2026-12-24 作業員W1・KB 4dfe36db）
  *   npx tsx scripts/lib/__tests__/supabase-limit-guard.test.ts
  * ① 見つけ方（数の字・名・既定・複数行・コメントと文字は数えない・.range の数の字）
- * ② 名簿との比べ（名簿の外・数が増えた→落とす／減った→通す・下げる時は上げない）
+ * ② 名簿との比べ（名簿の外・数が増えた→落とす／減ったのに名簿を下げていない→落とす（12/24 統括役）・--tighten の後は通る・下げる時は上げない）
  * ③ 今の倉庫が名簿を超えていない（新しく .limit(1000超) を書いたらここで落ちる）
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { findOverLimitReads, ratchetOf, tightenAllow, countByKey, scanRepo, chainRootOf, skeletonOf, type AllowList } from "../supabase-limit-scan";
+import { findOverLimitReads, ratchetOf, guardVerdictOf, tightenAllow, countByKey, scanRepo, chainRootOf, skeletonOf, type AllowList } from "../supabase-limit-scan";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, info = "") => { if (ok) pass++; else { fail++; console.log(`✗ ${name}${info ? ` ${info}` : ""}`); } };
@@ -61,8 +61,14 @@ const one = (src: string) => { const s = sites(src); return s.length === 1 ? s[0
   t("同じファイルでも別の表なら名簿の外→落とす", g3.length === 1 && g3[0].key === "f.ts|c");
   const fewer = base.filter((s) => s.n !== 3000);
   const r = ratchetOf(fewer, allow);
-  t("減った→通す（下げてよいと出す）", r.grew.length === 0 && r.shrank.length === 1 && r.shrank[0].key === "f.ts|a" && r.shrank[0].actual === 1);
+  t("減ったのを数える（f.ts|a 2→1）", r.grew.length === 0 && r.shrank.length === 1 && r.shrank[0].key === "f.ts|a" && r.shrank[0].actual === 1);
+  const vf = guardVerdictOf(fewer, allow);
+  t("減ったのに名簿を下げていない→落とす（--tighten と出す）", !vf.ok && vf.shrank === 1 && vf.lines.some((l) => l.includes("f.ts|a") && l.includes("--tighten")), JSON.stringify(vf));
   const tight = tightenAllow(fewer, allow);
+  t("--tighten の後は通る", guardVerdictOf(fewer, tight).ok);
+  t("下げた後に同じ所へ書き戻す→落とす", (() => { const v = guardVerdictOf(base, tight); return !v.ok && v.grew === 1 && v.lines[0].includes("f.ts|a"); })());
+  t("名簿どおり→通す", guardVerdictOf(base, allow).ok && guardVerdictOf(base, allow).lines.length === 0);
+  t("増えた→落とす（guardVerdictOf）", !guardVerdictOf(added, allow).ok);
   t("下げる: 減った所だけ下げる", tight["f.ts|a"] === 1 && tight["f.ts|b"] === 1);
   t("下げる: 増えた所は上げない・名簿の外は足さない", (() => { const x = tightenAllow(added.concat([{ file: "new.ts", line: 1, table: "z", n: 5000, kind: "limit" }]), allow); return x["f.ts|b"] === 1 && !("new.ts|z" in x); })());
   t("下げる: 0 になった行は名簿から消す", !("f.ts|b" in tightenAllow(base.filter((s) => s.table !== "b"), allow)));
@@ -73,9 +79,8 @@ const one = (src: string) => { const s = sites(src); return s.length === 1 ? s[0
   const ROOT = join(__dirname, "..", "..", "..");
   const allow = (JSON.parse(readFileSync(join(__dirname, "..", "supabase-limit-allow.json"), "utf8")) as { sites: AllowList }).sites;
   const now = scanRepo(ROOT);
-  const { grew, shrank } = ratchetOf(now, allow);
-  t("今の倉庫は名簿を超えていない（増えたら fetchAllRows／readRowsUpTo の .range に直す）", grew.length === 0, grew.slice(0, 10).map((g) => `${g.key} 名簿${g.allowed}→今${g.actual}（行 ${g.lines.join(",")}）`).join("・"));
-  if (shrank.length) console.log(`○ 減った ${shrank.length}行（npx tsx scripts/supabase-limit-guard.ts --tighten で名簿を下げてよい）`);
+  const v = guardVerdictOf(now, allow);
+  t("今の倉庫は名簿どおり（増えた＝.range に直す／減った＝--tighten で名簿を下げる）", v.ok, v.lines.slice(0, 10).join("\n  "));
   // 名簿から1行消す＝その場所は名簿の外になる（落ちる）
   const k = Object.keys(allow)[0];
   const cut = { ...allow }; delete cut[k];
