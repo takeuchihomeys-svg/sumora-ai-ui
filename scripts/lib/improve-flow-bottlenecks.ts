@@ -82,9 +82,14 @@ export type FlowFacts = {
   /** 直近48時間の試験の回ごとの、全部の回でブレインが null（ふるい・審査の網で止まった）の問題の数（scripts/check-improve-flow.ts の localBrainNullFacts・12/24 W1）。
    *  pair は比べる相手の組の名（「-main-」⇔「-on-」・前＝base-snap は「<名>（前）」）。結果の置き場を読めなければ null */
   examBrainNull?: ExamNullGroup[] | null;
+  /** 毎朝の自己改善の最後の成功（cron_run_logs の self-improve・--only でない回）・その後に落ちた記録の数・係の印（12/24 W1・KB 9e0ef8e5）。読めなければ null */
+  selfImprove?: SelfImproveFacts | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
+/** 係の朝の1枚の印（conductor-marks/self-improve-last.json）。ok・tries が null＝12/23 までの古い形（流す前に付けた印・成否は分からない） */
+export type SelfImproveMarkFact = { day: string | null; ok: boolean | null; tries: number | null; status: number | null };
+export type SelfImproveFacts = { lastOkAt: string | null; failsSinceOk: number | null; mark: SelfImproveMarkFact | null };
 export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
 export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string };
 
@@ -207,6 +212,32 @@ export function examBrainNullVerdict(groups: ReadonlyArray<ExamNullGroup> | null
   }
   const worst = [...big].sort((a, b) => pctOf(b) - pctOf(a))[0];
   return { state: "ok", why: `数えた回 ${big.length}・一番多い回 ${nullText(worst)}` };
+}
+
+// ── 毎朝の自己改善の成功（12/24 W1・統括役の頼み・KB 9e0ef8e5）────────────────────────────
+//   12/13 06:31 JST の成功の後、全部の回の成功は 12/23 08:55 まで10日無かった。係の朝の1枚は 12/15〜12/23 の毎朝 exit 1・4秒
+//   （12/16 に .env.local の SUPABASE_SERVICE_ROLE_KEY が消え、createClient が読み込みで投げる＝cron_run_logs に落ちた行も残らない）。
+//   しかも済みの印を流す前に付けていたので、落ちてもその日はもう流さなかった（12/24 から印は成功の後・落ちたら同じ窓で1回だけ流し直す）。
+/** 最後の成功がこれより前なら赤（毎朝 6:30〜9:00 に成功していれば、翌朝の窓の終わり＋1時間まで緑） */
+export const SELF_IMPROVE_OK_MAX_HOURS = 26;
+const jstMd = (iso: string) => new Date(Date.parse(iso) + 9 * H).toISOString().slice(5, 16).replace("T", " ");
+function selfImproveMarkText(m: SelfImproveMarkFact | null): string {
+  if (!m || !m.day) return "";
+  const d = m.day.slice(5);
+  if (m.ok === null && m.tries === null) return `・係の印 ${d}（古い形＝流す前に付けた印・成否は分からない）`;
+  if (m.ok === true) return `・係の印 ${d} 済み`;
+  if (m.ok === false) return `・係の印 ${d} ${m.tries ?? "?"}回目 落ちた（exit ${m.status ?? "?"}）${(m.tries ?? 0) >= 2 ? "＝今日は係はもう流さない" : ""}`;
+  return `・係の印 ${d} ${m.tries ?? "?"}回目 流している途中か途中で止まった`;
+}
+/** 判定（純）: 読めなければ ？・成功の記録が無いか最後の成功が SELF_IMPROVE_OK_MAX_HOURS より前なら赤 */
+export function selfImproveSuccessVerdict(s: SelfImproveFacts | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (!s) return { state: "unknown", why: "自己改善の記録（cron_run_logs の self-improve）を読めなかった" };
+  const fails = s.failsSinceOk ? `・その後に落ちた記録 ${s.failsSinceOk}回` : "";
+  const mark = selfImproveMarkText(s.mark);
+  if (!s.lastOkAt || !Number.isFinite(Date.parse(s.lastOkAt))) return { state: "bad", why: `全部の回の成功の記録が無い${fails}${mark}` };
+  const age = Math.floor((nowMs - Date.parse(s.lastOkAt)) / H);
+  if (nowMs - Date.parse(s.lastOkAt) > SELF_IMPROVE_OK_MAX_HOURS * H) return { state: "bad", why: `最後の成功 ${jstMd(s.lastOkAt)} JST（${age}時間前・${SELF_IMPROVE_OK_MAX_HOURS}時間を超えた）${fails}${mark}` };
+  return { state: "ok", why: `最後の成功 ${jstMd(s.lastOkAt)} JST（${age}時間前）${mark}` };
 }
 
 /** 正本の表（足す時は1行。id は朝の1枚と台帳の題の鍵になるので変えない） */
@@ -346,6 +377,16 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (recentMissing.length) return { state: "bad", why: `直近3日の抜け ${recentMissing.map((d) => d.slice(5)).join("・")}（7日で走ったのは ${ran}日）${missedToday ? "・今日の分がまだ無い" : ""}` };
       return { state: "ok", why: `直近3日は毎日走った（7日で ${ran}日・今日は${runs.has(today) ? "済み" : "9時前"}）` };
     },
+  },
+  {
+    // 12/24 W1（統括役の頼み・KB 9e0ef8e5）: 上の morning_report_daily はこの PC の memory の .md の日で見る。こちらは DB の成功の記録（全部の回）で見る
+    //   （.md だけ書けて後で落ちた回・別の PC の回も分かる・読み込みで落ちて行を残さない回は係の印を並べて出す）。12/14 08:31〜12/23 08:55 JST はずっと赤だった形
+    id: "self_improve_success_26h",
+    label: "毎朝の自己改善（self-improve の全部の回）が26時間以内に成功している",
+    must: "cron_run_logs の self-improve（ok=true・--only でない回）の最後が26時間以内",
+    owner: "統括役",
+    next: "係の記録（exam-cache/exam-queue/conductor.log の「毎朝の1枚」）と印（conductor-marks/self-improve-last.json）を見る。「鍵が無いので止めた」なら .env.local に鍵の行を戻して係を起動し直す（値は画面に出さない）。落ちた（exit が0でない）なら、22時以降に self-improve.ts --write を手で流して誤りを読む（9〜22時は重い読みをしない）",
+    judge: (f) => selfImproveSuccessVerdict(f.selfImprove, f.nowMs),
   },
   {
     // 12/23 昼の実物: 同じ LINE の人がスモラとイエヤスに会話を持ち、スモラのフォロー解除が webhook でイエヤスの会話まで unfollowed にした（アカウントで絞っていない）。

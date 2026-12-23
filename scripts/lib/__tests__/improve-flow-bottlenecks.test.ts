@@ -1,7 +1,11 @@
 // scripts/lib/__tests__/improve-flow-bottlenecks.test.ts — 改善の流れの詰まりの判定（KB 9e0ef8e5・12/23 の実物の4つが赤になるか）
 //   実行: npx tsx scripts/lib/__tests__/improve-flow-bottlenecks.test.ts
 import assert from "node:assert/strict";
-import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { selfImproveMarkOf } from "../../check-improve-flow";
+import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -33,6 +37,7 @@ const green: FlowFacts = {
   gateTests: { state: "ok", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ok app/lib/__tests__/switch-stage.test.ts", "ok scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] },
   settingsReach: { regionMiss: [], regionOk: 25, regionUnknown: [], noCtx: [] },
   examBrainNull: [{ label: "rt-main-1220-m", problems: 48, nullProblems: 1, pair: "rt-on-1220-m" }, { label: "rt-on-1220-m", problems: 48, nullProblems: 2, pair: "rt-main-1220-m" }],
+  selfImprove: { lastOkAt: "2026-12-22T22:00:00Z", failsSinceOk: 0, mark: { day: "2026-12-23", ok: true, tries: 1, status: 0 } },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -359,5 +364,54 @@ t("比べる組の名: 前（base-snap）があればそれ・無ければ main 
   assert.equal(examPairLabel("voa-on-1223b", names), "voa-on-1223b（前）");
   assert.equal(examPairLabel("solo-main-9", names), null);
   assert.equal(examPairLabel("domain-x", new Set(["domain-x", "doon-x"])), null, "語の中の main は替えない");
+});
+// 12/24 W1: 毎朝の自己改善の成功（26時間）。12/13 06:31 JST（12/12 21:31Z）の後 12/23 08:55 まで成功が無かった実物
+t("自己改善: 26時間以内の成功は緑・係の印は理由に出る", () => {
+  const r = st(green, "self_improve_success_26h");
+  assert.equal(r.state, "ok"); assert.ok(r.why.includes("12-23 07:00") && r.why.includes("4時間前") && r.why.includes("係の印 12-23 済み"), r.why);
+});
+t("実物: 最後の成功が 12/13 06:31 JST で 12/20 は赤（古い形の印・落ちた記録の数も出す）", () => {
+  const r = st({ ...green, nowMs: Date.parse("2026-12-20T00:00:00Z"), selfImprove: { lastOkAt: "2026-12-12T21:31:58Z", failsSinceOk: 0, mark: { day: "2026-12-20", ok: null, tries: null, status: null } } }, "self_improve_success_26h");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("12-13 06:31") && r.why.includes("170時間前") && r.why.includes("古い形"), r.why);
+});
+t("自己改善: 26時間ちょうどまでは緑・超えたら赤（12/14 08:31 JST から赤）", () => {
+  const ok0 = Date.parse("2026-12-12T21:31:00Z");
+  const at = (h: number) => st({ ...green, nowMs: ok0 + h * 3_600_000, selfImprove: { lastOkAt: "2026-12-12T21:31:00Z", failsSinceOk: 0, mark: null } }, "self_improve_success_26h").state;
+  assert.equal(SELF_IMPROVE_OK_MAX_HOURS, 26);
+  assert.equal(at(25.9), "ok"); assert.equal(at(26), "ok"); assert.equal(at(26.1), "bad"); assert.equal(at(27), "bad");
+});
+t("自己改善: 成功の記録が無い＝赤・読めない＝？", () => {
+  assert.equal(st({ ...green, selfImprove: { lastOkAt: null, failsSinceOk: 3, mark: null } }, "self_improve_success_26h").state, "bad");
+  assert.ok(st({ ...green, selfImprove: { lastOkAt: null, failsSinceOk: 3, mark: null } }, "self_improve_success_26h").why.includes("落ちた記録 3回"));
+  assert.equal(st({ ...green, selfImprove: null }, "self_improve_success_26h").state, "unknown");
+  assert.equal(st({ ...green, selfImprove: undefined }, "self_improve_success_26h").state, "unknown");
+  assert.equal(selfImproveSuccessVerdict({ lastOkAt: "壊れた時刻", failsSinceOk: 0, mark: null }, NOW).state, "bad");
+});
+t("自己改善: 係の印の形ごとの書き方（2回落ちた＝もう流さない・途中）", () => {
+  const old = { lastOkAt: "2026-12-20T22:00:00Z", failsSinceOk: 0 };
+  const w2 = selfImproveSuccessVerdict({ ...old, mark: { day: "2026-12-23", ok: false, tries: 2, status: 1 } }, NOW).why;
+  assert.ok(w2.includes("2回目 落ちた（exit 1）＝今日は係はもう流さない"), w2);
+  const w1 = selfImproveSuccessVerdict({ ...old, mark: { day: "2026-12-23", ok: false, tries: 1, status: 1 } }, NOW).why;
+  assert.ok(w1.includes("1回目 落ちた（exit 1）") && !w1.includes("もう流さない"), w1);
+  assert.ok(selfImproveSuccessVerdict({ ...old, mark: { day: "2026-12-23", ok: null, tries: 1, status: null } }, NOW).why.includes("途中"));
+});
+t("係の印の読み: 古い形（day と at だけ）・新しい形・壊れた・無い", () => {
+  const dir = mkdtempSync(join(tmpdir(), "si-mark-"));
+  try {
+    const p = join(dir, "self-improve-last.json");
+    writeFileSync(p, JSON.stringify({ day: "2026-12-23", at: "2026-12-22T21:30:28.310Z" }));
+    assert.deepEqual(selfImproveMarkOf(p), { day: "2026-12-23", ok: null, tries: null, status: null });
+    writeFileSync(p, JSON.stringify({ day: "2026-12-24", at: "x", ok: false, tries: 1, lastTryAt: "x", status: 1, endedAt: "x" }));
+    assert.deepEqual(selfImproveMarkOf(p), { day: "2026-12-24", ok: false, tries: 1, status: 1 });
+    writeFileSync(p, "{壊れた");
+    assert.equal(selfImproveMarkOf(p), null);
+    assert.equal(selfImproveMarkOf(join(dir, "無い.json")), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+t("点検の台本が自己改善の事実を集めて渡している（集めないと毎朝？のまま）", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(src.includes("selfImproveFacts(sb).catch(() => null)"));
+  assert.ok(/\n\s*selfImprove,\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に selfImprove が無い");
+  assert.ok(src.includes('.is("result_json->>only", null)'), "全部の回（--only でない）だけを成功に数える");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);
