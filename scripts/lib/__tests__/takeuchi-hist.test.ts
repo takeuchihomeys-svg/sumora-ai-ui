@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import {
   burstSendsOf, flagsOf, flagSplitOf, lastMoveOf, mapExcludeOf, rotationPlanOf, routeOf, situationOf, sourceTableOf, srcPartsOf, tableItemOf, takeuchiTurnOf, trendMapOf, writerOf,
   MIN_N, SRC_EMPTY, SRC_NO_DECISION, TAKEUCHI_TABLE_BY, TAKEUCHI_TABLE_SOURCE, TAKEUCHI_TABLE_TAG, TABLE_SKIP,
-  type HistRow, type StaffMsg, type TakeuchiTurn,
+  ALL_EST_PATHS, LLM_ESTIMATE_PATH, estimateCondOf, estimatePathsOf, estimateTableOf, hiraganaAckGap, isCheckEstPromiseWide, isEstOnlyPromise, mappedAixOf, prevMoveOf, takeuchiAgainstOf,
+  type EstimateCond, type HistRow, type StaffMsg, type TakeuchiTurn,
 } from "../takeuchi-hist";
 import type { TurnClassLite } from "../realmiss-table";
 
@@ -57,6 +58,12 @@ t("その他は今ある網で分ける（画像・内覧の希望・入居の�
 t("前の番の最後の一手: 一番遅い送信（後の AIX があればそれ・翌日の手打ちが一番遅ければ手打ちの符号）", lastMoveOf(r1) === "返信" && lastMoveOf(row(26, { staff_texts: [{ text: "確認いたします", at: at(3), burst: true }], staff_aix: [{ aix_type: "property_check_result", at: at(40), burst: false }], verdict_detail: { staff_acts: ["check_promise"] } })) === "AIX:property_check_result");
 t("前の番の最後が手打ち→言った約束の符号・送信なし", lastMoveOf(row(27, { staff_aix: [{ aix_type: "property_send", at: at(2), burst: true }], staff_texts: [{ text: "ご確認ください", at: at(4), burst: true }], verdict_detail: { staff_acts: [] } })) === "返信"
   && lastMoveOf(row(28, {})) === "送信なし");
+// #23143 の形: 前の番の窓（確認の結果まで）が閉じた後に、スタッフから新着の物件オススメ → 前:AIX:物件
+const rPrev = row(29, { staff_texts: [{ text: "確認いたします", at: at(3), burst: true }], staff_aix: [{ aix_type: "property_check_result", at: at(40), burst: false }], verdict_detail: { staff_acts: ["check_promise"] } });
+t("窓が閉じた後に押した AIX があれば「前:」はその AIX・無ければ窓の最後の送信", prevMoveOf(rPrev, [{ atMs: ms(40), type: "property_check_result" }, { atMs: ms(1500), type: "property_recommendation" }], ms(1600)) === "AIX:物件"
+  && prevMoveOf(rPrev, [{ atMs: ms(40), type: "property_check_result" }], ms(1600)) === "AIX:property_check_result"
+  && prevMoveOf(rPrev, [{ atMs: ms(1700), type: "property_recommendation" }], ms(1600)) === "AIX:property_check_result");
+t("窓の最初の番は7日以内の AIX があればそれ・無ければなし", prevMoveOf(null, [{ atMs: ms(-2 * 1440), type: "viewing_invite" }], ms(0)) === "AIX:viewing_invite" && prevMoveOf(null, [{ atMs: ms(-10 * 1440), type: "viewing_invite" }], ms(0)) === "なし" && prevMoveOf(null, [], ms(0)) === "なし");
 
 // ─── 地図から外す番 ───
 t("テスト", mapExcludeOf(row(10, {}), { skip: "test" }) === "test");
@@ -130,4 +137,49 @@ t("出所ごとの道の外れ（外した番は入れない・外れの多い�
   && er.takeuchi.map((x) => x.code).join() === "AIX:estimate_sheet" && st.find((s) => s.src === "promise:pickup")!.routeMiss === 0);
 t("一巡の晩の数（$10・2組・brain $0.030 → 1晩 166問まで・外れ110＋守り100＝2晩）", (() => { const p = rotationPlanOf(110, 100, 0.03); return p.nights === 2 && p.perNight === 105 && p.perNightUsd === 6.3; })()
   && rotationPlanOf(0, 0, 0.03).nights === 0);
+
+// ─── 押し間違いの当てはめ（#23212 の形: 見積書を 物件確認した のボタンで送った） ───
+const rm = row(50, { verdict: "same", brain_action: "estimate_sheet", brain_reply_mode: "aix", staff_aix: [{ aix_type: "property_check_result", at: at(48), burst: true }],
+  verdict_detail: { reason: "same_via_mapping", raw_reason: "aix_other", should_be: { key: "estimate_sheet/single", via: "mis_press", match: true } } });
+const am = tk(rm, { aiRoute: "aix", staffRoute: "aix" }, [msg(48, "employee", true)]);
+t("見張りが本来の AIX に当てはめた番は本来の AIX で数える（外れにしない）", mappedAixOf(rm) === "estimate_sheet" && am.mapped && am.primary === "AIX:estimate_sheet" && am.codes[0] === "AIX:estimate_sheet" && am.mustNot.length === 0);
+t("当てはめの無い番は押したボタンのまま", mappedAixOf(r1) === null && !a1.mapped && a1.primary === "AIX:物件");
+
+// ─── 見積の決め打ちの道と竹内さんの決め（a092eb66・a95995dd・9de893ed） ───
+const P_CHECK_EST = "お送り頂きました6件それぞれの募集状況を確認し、最大限割引した初期費用の御見積書をお部屋ごとに作成してお送りさせて頂きます！！"; // #23460 の形（今の決め打ちの読みに無い）
+const P_G4 = "お送り頂きました物件の募集状況確認させて頂きます😊！！確認出来次第、最大限割引させていただいた初期費用のお見積書お送りさせて頂きます";
+const P_EST = "かしこまりました！！ 〇〇の初期費用を最大限割引した御見積書を作成し、お送りさせて頂きます😊！！"; // #23855 の形
+const P_EST2 = "お送りさせていただきましたお部屋の最大限割引させていただいたお見積書お送りさせていただきます！！"; // #23212 の形
+const R_DONE = "お送り頂きました物件の中で 2件現在募集中となります！！ 最大限割引しました初期費用御見積書同封させて頂きました。";
+const R_DONE_EST = "確認させて頂きました！！現在募集中です。最大限割引した御見積書をお送りさせて頂きます！！";
+t("確認＋見積の約束（「確認し、」の形・G4 の形）", isCheckEstPromiseWide(P_CHECK_EST) && isCheckEstPromiseWide(P_G4));
+t("見積だけの約束", isEstOnlyPromise(P_EST) && isEstOnlyPromise(P_EST2) && !isCheckEstPromiseWide(P_EST) && !isEstOnlyPromise(P_CHECK_EST));
+t("確かめた報告は約束でない・報告に添えた見積は見積だけの約束", !isCheckEstPromiseWide(R_DONE) && !isEstOnlyPromise(R_DONE) && !isCheckEstPromiseWide(R_DONE_EST) && isEstOnlyPromise(R_DONE_EST));
+const S = (min: number, text: string) => ({ atMs: ms(min), text });
+const A = (min: number, type: string) => ({ atMs: ms(min), type });
+t("#23460 の形: 確認＋見積の約束の後にピックアップの約束→確認＋見積の約束が残る", estimateCondOf({ staffTexts: [S(-140, P_CHECK_EST), S(-12, "入居までの期間が短いお部屋を優先してピックアップし、お送りいたします😌！！")], presses: [], customerText: "ありがとうございます！ よろしくお願いします。", propImageTexts: [] }).cond === "check_est_promise");
+t("#23855 の形: 確認の結果（AIX）の後の見積だけの約束→見積だけ", estimateCondOf({ staffTexts: [S(-1500, P_CHECK_EST), S(-22, P_EST)], presses: [A(-80, "property_check_result")], customerText: "おねがいします！", propImageTexts: [] }).cond === "est_only_promise");
+t("#23143 の形: 物件オススメの後に自分で見つけた部屋の画像＋見積→a95995dd", estimateCondOf({ staffTexts: [S(-1300, "お気に召されましたらご都合よろしいお日にちにお部屋ご案内させて頂きます！！")], presses: [A(-1305, "property_recommendation")], customerText: "こちらの物件なんですがお見積もり可能でしょうか？", propImageTexts: ["[画像] 【物件の画面（ポータル）】 〇〇 2LDK"] }).cond === "recommend_then_own");
+t("#22444 の形: 確認の結果の後に新しい URL＋いくら→持ち込みの費用", estimateCondOf({ staffTexts: [S(-3, "確認させて頂きましたところ、現在募集に出ていないお部屋となっております！！")], presses: [A(-3, "property_check_result")], customerText: "https://suumo.jp/chintai/bc_1/\nあとここの場合っていくらくらいになりますか？？", propImageTexts: [] }).cond === "brought_cost");
+t("こちらが送った URL・物件名がこちらの文にある画像は持ち込みでない→費用の問いだけ", estimateCondOf({ staffTexts: [S(-60, "（室内イメージ） https://www.homes.co.jp/chintai/room/abc/ ルミナス本町 302")], presses: [A(-60, "property_recommendation")], customerText: "https://www.homes.co.jp/chintai/room/abc/ こちら初期費用いくらですか", propImageTexts: ["[画像] 【物件の資料】 物件名：ルミナス本町 号室名：302"] }).cond === "cost_only");
+t("#22160 の形: 内覧打診の後の了承＋費用の語なし→条件なし", estimateCondOf({ staffTexts: [S(-1, "4件ご内覧可能ですので直近ですと明日ご案内可能です！！")], presses: [A(-1, "viewing_invite")], customerText: "明日のお昼行けますよ\nこの4つもこんな感じの行けるんですか？", propImageTexts: [] }).cond === "none");
+t("見積の道: 決め打ちの部品・LLM の見積・見積でない", estimatePathsOf({ src: ["llm", "estimate_to_reply"], aiCodes: ["返信"] }).join() === "estimate_to_reply"
+  && estimatePathsOf({ src: ["llm"], aiCodes: ["AIX:estimate_sheet"] }).join() === LLM_ESTIMATE_PATH && estimatePathsOf({ src: ["llm"], aiCodes: ["返信"] }).length === 0);
+const et = [
+  mk(60, { src: ["rule:two_stage_promise(brought_estimate)", "two_choice_narrow(estimate)"], aiCodes: ["AIX:estimate_sheet"], mustNot: ["AIX:estimate_sheet"], primary: "AIX:property_check_result", route: "aix", writer: "employee_device" }),
+  mk(61, { src: ["llm", "estimate_to_reply"], aiCodes: ["返信"], mustNot: ["返信"], primary: "AIX:estimate_sheet", route: "aix", writer: "employee_device" }),
+  mk(62, { src: ["promise:estimate"], aiCodes: ["AIX:estimate_sheet"], mustNot: [], primary: "AIX:estimate_sheet", route: "aix" }),
+  mk(63, { src: ["promise:estimate"], aiCodes: ["AIX:estimate_sheet"], mustNot: [], primary: "AIX:estimate_sheet", route: "aix" }),
+];
+const ec = new Map<number, EstimateCond>([[60, "recommend_then_own"], [61, "est_only_promise"], [62, "est_only_promise"], [63, "check_est_promise"]]);
+const etab = estimateTableOf(et, ec), allRow = etab.find((x) => x.path === ALL_EST_PATHS)!;
+t("見積の道×決めの条件: 先頭は道のどれか（1番1回）・条件ごとの外れ・決めどおり・AI が見積", etab[0].path === ALL_EST_PATHS && allRow.n === 4
+  && allRow.byCond.recommend_then_own?.miss === 1 && allRow.byCond.recommend_then_own?.staffOk === 1 && allRow.byCond.recommend_then_own?.aiOk === 0 && allRow.byCond.recommend_then_own?.aiEstimate === 1
+  && allRow.byCond.est_only_promise?.n === 2 && allRow.byCond.est_only_promise?.aiOk === 1 && allRow.byCond.est_only_promise?.staffOk === 2
+  && etab.find((x) => x.path === "two_choice_narrow(estimate)")?.n === 1 && etab.find((x) => x.path === "promise:estimate")?.n === 2);
+t("竹内さん（端末）が決めの言う一手と違う番だけ出す", takeuchiAgainstOf(et, ec).map((x) => `${x.id}:${x.cond}`).join() === "63:check_est_promise");
+
+// ─── ひらがなの了承（#23855 の読みの穴） ───
+t("ひらがなの「おねがいします」はブレインの約束の了承の読みで了承にならない", (() => { const g = hiraganaAckGap("おねがいします！"); return g.gap && g.substance && !g.ackNow; })());
+t("漢字の了承は穴でない（今の読みで了承）・了承でない文は穴でない", !hiraganaAckGap("お願いします！").gap && hiraganaAckGap("お願いします！").ackNow && !hiraganaAckGap("おねがいがあるのですが、内覧できますか？").gap);
 console.log(`takeuchi-hist: ${n} 件 OK`);

@@ -27,8 +27,9 @@ import { isApplicationFormMessage } from "../app/lib/application-form-detect";
 import { tallyReasons, type TurnClassLite } from "./lib/realmiss-table";
 import { UNIT_USD } from "./lib/exam-brain";
 import {
-  FLAG_JA, flagSplitOf, isSure, lastMoveOf, MIN_N, rotationPlanOf, sourceTableOf, tableItemOf, takeuchiTurnOf, trendMapOf, WRITER_JA, MAP_EXCLUDE_JA,
-  type Cell, type Flags, type HistRow, type StaffMsg, type TakeuchiTurn,
+  FLAG_JA, flagSplitOf, isSure, MIN_N, prevMoveOf, rotationPlanOf, sourceTableOf, tableItemOf, takeuchiTurnOf, trendMapOf, WRITER_JA, MAP_EXCLUDE_JA,
+  ALL_EST_PATHS, EST_COND_JA, EST_CONDS, estimateCondOf, estimatePathsOf, estimateTableOf, hiraganaAckGap, isCheckFirstCond, takeuchiAgainstOf,
+  type Cell, type EstCondCell, type EstimateCond, type Flags, type HistRow, type StaffMsg, type TakeuchiTurn,
 } from "./lib/takeuchi-hist";
 
 const args = process.argv.slice(2);
@@ -79,8 +80,9 @@ async function main() {
     const { data: cv, error: ce } = await sb.from("conversations").select("id, property_customer_id").in("id", c);
     if (ce) throw new Error(`conversations: ${ce.message}`);
     for (const r of (cv ?? []) as Row[]) if (r.property_customer_id) pcOf.set(String(r.id), String(r.property_customer_id));
+    // AIX の記録は全部の種類（段の内覧・見積の有無と、窓が閉じた後に押した AIX＝「前:」に使う・6月から 3,770行と小さい）
     for (const a of must(await page<Row>("aix_usage_logs", (f, t) => sb.from("aix_usage_logs").select("conversation_id, aix_type, created_at")
-      .in("conversation_id", c).in("aix_type", [...VIEWING_AIX, "estimate_sheet"]).lt("created_at", hi).order("id").range(f, t)), "aix_usage_logs")) {
+      .in("conversation_id", c).lt("created_at", hi).order("id").range(f, t)), "aix_usage_logs")) {
       const k = String(a.conversation_id); if (!aixOf.has(k)) aixOf.set(k, []);
       aixOf.get(k)!.push({ type: String(a.aix_type), atMs: Date.parse(String(a.created_at)) });
     }
@@ -120,13 +122,18 @@ async function main() {
   for (const r of rows) { if (clsOf.get(r.id)!.skip === "duplicate_turn") continue; if (!chain.has(r.conversation_id)) chain.set(r.conversation_id, []); chain.get(r.conversation_id)!.push(r); }
   for (const xs of chain.values()) {
     xs.sort((a, b) => a.customer_turn_at.localeCompare(b.customer_turn_at) || a.id - b.id);
-    xs.forEach((r, i) => prevOf.set(r.id, i === 0 ? "前:なし" : `前:${lastMoveOf(xs[i - 1])}`));
+    // 前の番の窓の最後の送信。窓が閉じた後に押した AIX（スタッフからの新着の物件オススメ等）があればそれ（prevMoveOf）
+    const presses = (aixOf.get(xs[0].conversation_id) ?? []).slice().sort((a, b) => a.atMs - b.atMs);
+    xs.forEach((r, i) => prevOf.set(r.id, `前:${prevMoveOf(i === 0 ? null : xs[i - 1], presses, Date.parse(r.customer_turn_at))}`));
   }
+  // その番のお客様の文（出さない・見積の決めの条件とひらがなの了承の数えにだけ使う）
+  const turnCust = new Map<number, { text: string; hasImage: boolean; propImageTexts: string[] }>();
   for (const r of rows) {
     const c = clsOf.get(r.id)!;
     const t0 = Date.parse(r.customer_turn_at), t1 = Date.parse(String(r.customer_last_at || r.customer_turn_at));
     const cm = cust.get(r.conversation_id) ?? [];
     const own = cm.filter((m) => m.atMs >= t0 - 1_000 && m.atMs <= t1 + 1_000 && !isApplicationFormMessage(m.text).detected);
+    turnCust.set(r.id, { text: own.filter((m) => !m.img).map((m) => m.text).join("\n"), hasImage: own.some((m) => !!m.img), propImageTexts: own.filter((m) => PROP_IMG.has(String(m.img ?? ""))).map((m) => m.text) });
     const atIso = String(r.customer_last_at || r.customer_turn_at), atMs = Date.parse(atIso);
     const pc = pcOf.get(r.conversation_id) ?? null, base = pc ? custRow.get(pc) : undefined;
     const pattern = base ? customerPatternOf(customerAt(base, hist.get(pc as string) ?? [], atIso).c as PatternConditions).patternKey : null;
@@ -195,6 +202,84 @@ async function main() {
   const sources = sourceTableOf(turns);
   console.log(`\n■ ブレインの決めの出所ごとの道の外れ（外さない番・書き手を問わず・外れの多い順・出所 ${sources.length}）`);
   for (const s of sources.slice(0, 20)) console.log(`  ${s.src}: 番 ${s.n}・道の外れ ${s.routeMiss}/${s.withAi}（${s.missPct}%）｜スタッフ ${s.staff.map((x) => `${x.code} ${x.n}`).join("・")}｜AI ${s.ai.map((x) => `${x.code} ${x.n}`).join("・")}${s.takeuchi.length ? `｜竹内さん（端末）${s.takeuchi.map((x) => `${x.code} ${x.n}`).join("・")}` : ""}${s.missIds.length ? ` 例 #${s.missIds.join(",#")}` : ""}`);
+  console.log(`  （押し間違い・手打ちを見張りが本来の AIX に当てはめた番は本来の AIX で数えた: ${turns.filter((t) => t.mapped).length} 番）`);
+
+  // ⑤ 見積の決め打ち・見張りの道と竹内さんの決め（統括役 12/23: 直近30日・決めの条件に当たる／当たらないに分ける）。
+  //   見積の道の番の会話だけ、こちらの文（本文・出さない）と AIX の記録を絞って読む（番の21日前から）
+  const EST_LOOKBACK_MS = 21 * DAY_MS;
+  const estCand = turns.filter((t) => !t.exclude && t.at >= aiSince && estimatePathsOf(t).length > 0);
+  const condOf = new Map<number, EstimateCond>(), condWhy = new Map<number, string>();
+  if (estCand.length) {
+    const estConvs = [...new Set(estCand.map((t) => rowOf.get(t.id)!.conversation_id))];
+    const estLo = new Date(Math.min(...estCand.map((t) => Date.parse(rowOf.get(t.id)!.customer_turn_at))) - EST_LOOKBACK_MS).toISOString();
+    const sText = new Map<string, Array<{ atMs: number; text: string }>>(), sPress = new Map<string, Array<{ atMs: number; type: string }>>();
+    for (const c of chunks(estConvs, 40)) {
+      for (const m of must(await page<Row>("messages:staff-text", (f, t) => sb.from("messages").select("conversation_id, created_at, text")
+        .in("conversation_id", c).eq("sender", "staff").gte("created_at", estLo).lt("created_at", untilNext).order("id").range(f, t)), "messages:staff-text")) {
+        const tx = String(m.text ?? "").trim();
+        if (!tx || /^\[(?:画像|動画|スタンプ|ファイル)\]$/.test(tx)) continue;
+        const k = String(m.conversation_id); if (!sText.has(k)) sText.set(k, []);
+        sText.get(k)!.push({ atMs: Date.parse(String(m.created_at)), text: tx });
+      }
+      for (const a of must(await page<Row>("aix_usage_logs:all", (f, t) => sb.from("aix_usage_logs").select("conversation_id, aix_type, created_at")
+        .in("conversation_id", c).gte("created_at", estLo).lt("created_at", untilNext).order("id").range(f, t)), "aix_usage_logs:all")) {
+        const k = String(a.conversation_id); if (!sPress.has(k)) sPress.set(k, []);
+        sPress.get(k)!.push({ atMs: Date.parse(String(a.created_at)), type: String(a.aix_type) });
+      }
+    }
+    for (const xs of [...sText.values(), ...sPress.values()]) xs.sort((a, b) => a.atMs - b.atMs);
+    for (const t of estCand) {
+      const r = rowOf.get(t.id)!, t0 = Date.parse(r.customer_turn_at), from = t0 - EST_LOOKBACK_MS;
+      const tc = turnCust.get(t.id) ?? { text: "", hasImage: false, propImageTexts: [] };
+      const o = estimateCondOf({
+        staffTexts: (sText.get(r.conversation_id) ?? []).filter((s) => s.atMs < t0 && s.atMs >= from),
+        presses: (sPress.get(r.conversation_id) ?? []).filter((p) => p.atMs < t0 && p.atMs >= from),
+        customerText: tc.text, propImageTexts: tc.propImageTexts,
+      });
+      condOf.set(t.id, o.cond); condWhy.set(t.id, o.why);
+    }
+  }
+  const estRows = estimateTableOf(turns, condOf);
+  const fmtCond = (c: EstCondCell) =>
+    `番 ${c.n}・外れ ${c.miss}${c.staffOk !== null ? `・スタッフが決めどおり ${c.staffOk}` : ""}${c.aiOk !== null ? `・AI が決めどおり ${c.aiOk}` : ""}・AI が見積 ${c.aiEstimate}・竹内さん ${c.takeuchi}｜スタッフ ${c.staff.map((x) => `${x.code} ${x.n}`).join("・")}${c.missIds.length ? ` 外れ #${c.missIds.join(",#")}` : ""}`;
+  console.log(`\n■ 見積の決め打ち・見張りの道と竹内さんの決め（直近30日・外さない番・書き手を問わず・見積の道の番 ${estCand.length}）`);
+  for (const row of estRows) {
+    console.log(`  ${row.path}: 番 ${row.n}・道の外れ ${row.miss}`);
+    for (const cond of EST_CONDS) { const c = row.byCond[cond]; if (c) console.log(`    ${EST_COND_JA[cond]}: ${fmtCond(c)}`); }
+  }
+  const all = estRows.find((x) => x.path === ALL_EST_PATHS);
+  if (all) {
+    const sum = (pick: (c: EstimateCond) => boolean, f: (c: EstCondCell) => number) => EST_CONDS.filter(pick).reduce((a, k) => a + (all.byCond[k] ? f(all.byCond[k]!) : 0), 0);
+    console.log(`  まとめ: 物件確認した が先の条件に当たる番 ${sum(isCheckFirstCond, (c) => c.n)}（外れ ${sum(isCheckFirstCond, (c) => c.miss)}・AI が見積 ${sum(isCheckFirstCond, (c) => c.aiEstimate)}・スタッフが決めどおり ${sum(isCheckFirstCond, (c) => c.staffOk ?? 0)}）`
+      + `・見積だけの約束の番 ${all.byCond.est_only_promise?.n ?? 0}（外れ ${all.byCond.est_only_promise?.miss ?? 0}・AI が決めどおり ${all.byCond.est_only_promise?.aiOk ?? 0}）・条件なし・費用の問いだけ ${sum((k) => k === "none" || k === "cost_only", (c) => c.n)}（外れ ${sum((k) => k === "none" || k === "cost_only", (c) => c.miss)}）`);
+  }
+  const against = takeuchiAgainstOf(turns, condOf);
+  console.log(`  竹内さん（端末）が決めの言う一手と違う一手 ${against.length}${against.length ? `: ${against.map((x) => `#${x.id}（${x.at.slice(5, 10)}・${EST_COND_JA[x.cond].split("（")[0]}・一手 ${x.primary}）`).join("・")}` : ""}`);
+  // #22160 の形（統括役 12/23: 内覧を了承した番を見積の番と読んだ・地図の升で数える）: 前の番が内覧の AIX で、スタッフの一手も内覧の AIX なのに見積の道を通った番
+  const VIEW_CODES = new Set(["AIX:viewing_invite", "AIX:meeting_place", "AIX:viewing_schedule"]);
+  const viewAsEst = estCand.filter((t) => VIEW_CODES.has(t.prev.replace(/^前:/, "")) && t.primary.split("+").some((p) => VIEW_CODES.has(p)));
+  console.log(`  内覧の AIX の後でスタッフも内覧の一手なのに見積の道を通った番（#22160 の形）${viewAsEst.length}${viewAsEst.length ? ` 例 #${viewAsEst.map((t) => t.id).sort((a, b) => b - a).slice(0, 8).join(",#")}` : ""}・升 ${tallyReasons(viewAsEst.map((t) => `${t.prev}×${t.sit}`)).slice(0, 3).map(([k, v]) => `${k} ${v}`).join("・") || "-"}`);
+
+  // ⑥ ひらがなの了承（統括役 12/23 の頼み (c)）: 直近30日の外さない番（画像なし）で、ひらがなの了承だけの番と、そのうち道・下書きが崩れた番。くらべに今の読みで了承だけの番
+  const hiraTurns: TakeuchiTurn[] = [], ackTurns: TakeuchiTurn[] = [];
+  const gapKind = { substance: 0, turn: 0 };
+  for (const t of turns) {
+    if (t.exclude || t.at < aiSince) continue;
+    const tc = turnCust.get(t.id);
+    if (!tc || tc.hasImage || !tc.text.trim()) continue;
+    const g = hiraganaAckGap(tc.text);
+    if (g.gap) { hiraTurns.push(t); if (g.substance) gapKind.substance++; if (g.turn) gapKind.turn++; } else if (g.ackNow) ackTurns.push(t);
+  }
+  const brk = (xs: TakeuchiTurn[]) => {
+    const withAi = xs.filter((t) => t.aiCodes), miss = withAi.filter((t) => t.mustNot.length > 0);
+    const diff = xs.filter((t) => /^(?:different|partial)$/.test(String(rowOf.get(t.id)!.verdict ?? "")));
+    return { n: xs.length, withAi: withAi.length, routeMiss: miss.length, judgeDiff: diff.length, textOnly: diff.filter((t) => !(t.aiCodes && t.mustNot.length > 0)).length,
+      prev: tallyReasons(xs.map((t) => t.prev)).slice(0, 4), src: tallyReasons(miss.flatMap((t) => t.src)).slice(0, 4), missIds: miss.sort((a, b) => b.id - a.id).slice(0, 8).map((t) => t.id) };
+  };
+  const hb = brk(hiraTurns), ab = brk(ackTurns);
+  console.log(`\n■ ひらがなの了承（おねがいします・りょうかい・しょうち）だけの番（直近30日・外さない番・画像なし）: ${hb.n}（ブレインの約束の了承の読みが外す ${gapKind.substance}・2択の了承の読みが外す ${gapKind.turn}）`);
+  console.log(`  AI の出力あり ${hb.withAi}・道の外れ ${hb.routeMiss}（${pct(hb.routeMiss, hb.withAi)}）・見張りの判定が違う／一部違う ${hb.judgeDiff}（うち道は合っていて文が違う ${hb.textOnly}）｜前の一手 ${hb.prev.map(([k, v]) => `${k} ${v}`).join("・") || "-"}｜外れの出所 ${hb.src.map(([k, v]) => `${k} ${v}`).join("・") || "-"}${hb.missIds.length ? ` 例 #${hb.missIds.join(",#")}` : ""}`);
+  console.log(`  くらべ（今の読みで了承だけの番）: ${ab.n}・道の外れ ${ab.routeMiss}/${ab.withAi}（${pct(ab.routeMiss, ab.withAi)}）・判定が違う／一部違う ${ab.judgeDiff}`);
   // 見たい番
   const ids = arg("ids").split(",").map(Number).filter(Boolean);
   for (const id of ids) {
@@ -202,7 +287,8 @@ async function main() {
     if (!t) { console.log(`  #${id}: 窓に無い`); continue; }
     const cell = maps["場面×お客様の型"].find((c) => c.key === `${t.sit}×${t.pattern}`);
     const on = (Object.keys(t.flags) as Array<keyof Flags>).filter((k) => t.flags[k]).map((k) => FLAG_JA[k]);
-    console.log(`  #${id} ${t.conv8} ${t.month} ${WRITER_JA[t.writer]} 場面=${t.sit} ${t.prev} 型=${t.pattern} 段=${t.stage}${t.exclude ? ` 外す=${MAP_EXCLUDE_JA[t.exclude]}` : ""} 一手=${t.primary} 順=${t.seq} 符号=${t.codes.join("|")} AI=${(t.aiCodes ?? ["なし"]).join("|")} 印=${on.join("・") || "なし"}${cell ? ` ｜升 ${fmtCell(cell)}` : ""}`);
+    const ec = condOf.get(id);
+    console.log(`  #${id} ${t.conv8} ${t.month} ${WRITER_JA[t.writer]} 場面=${t.sit} ${t.prev} 型=${t.pattern} 段=${t.stage}${t.exclude ? ` 外す=${MAP_EXCLUDE_JA[t.exclude]}` : ""} 一手=${t.primary}${t.mapped ? "（本来の AIX）" : ""} 順=${t.seq} 符号=${t.codes.join("|")} AI=${(t.aiCodes ?? ["なし"]).join("|")} 出所=${t.src.join("+") || "-"} 印=${on.join("・") || "なし"}${ec ? ` 見積の決め=${EST_COND_JA[ec].split("（")[0]}（${condWhy.get(id)}）` : ""}${cell ? ` ｜升 ${fmtCell(cell)}` : ""}`);
   }
   // 表の候補（本物の外れの表の作りを通す）
   const items: Array<{ watch: number; kind: string; sit: string; month: string; accept: string[]; mustNot: string[]; tags: string[] }> = [], skips: string[] = [];
@@ -233,6 +319,8 @@ async function main() {
       note: "竹内さんの番の傾向の地図（KB e7be4f09・scripts/takeuchi-hist.ts）。会話 id・本文は入れない",
       sceneWhy: "場面は見張りの scene_key でなく、TPO→お客様の文で決めた場面＋前:<符号>（前の番でスタッフが最後にした事）。scene_key はブレインが AIX を選ぶと「AIX:<種類>」になり、竹内さんの一手と比べると AI と同じかどうかを数えてしまうため（統括役の採用 12/23）",
       ...stamp, maps, splits, conflicts, sources,
+      estimate: { note: "見積の決め打ち・見張りの道×竹内さんの決めの条件（直近30日・統括役 12/23）", rows: estRows, takeuchiAgainst: against, condOf: Object.fromEntries(condOf) },
+      hiraganaAck: { note: "ひらがなの了承だけの番（直近30日・統括役 12/23 (c)）", ...hb, gapKind, compare: ab },
     }, null, 1));
     writeFileSync(path.join(out, "takeuchi-hist-candidates.json"), JSON.stringify({ note: "竹内さんの番の表の候補（本物の外れの表の作りを通した・spec.json には未記入）。会話 id・本文は入れない＝見張りの id だけ", ...stamp, counts: { miss: items.filter((x) => x.kind === "miss").length, guard: items.filter((x) => x.kind === "guard").length, skips: Object.fromEntries(tallyReasons(skips)) }, items }, null, 1));
     writeFileSync(path.join(out, "takeuchi-hist-turns.json"), JSON.stringify(turns.map((t) => ({ ...t })), null, 0));

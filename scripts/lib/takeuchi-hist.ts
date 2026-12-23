@@ -23,6 +23,8 @@ import { CUSTOMER_SCREENING_CONCERN_RE } from "../../app/lib/line-reply-prompts"
 import { nameLendingTurn, screeningConsultTurn, screeningRiskHereTurn } from "../../app/lib/screening-phone-material";
 import { sceneKeyOf } from "../../app/lib/line-watch-turn";
 import { GUARANTOR_Q_RE, MOVEIN_Q_RE, SCREENING_Q_RE, VIEWING_INTENT_RE } from "../../app/lib/scene-patterns";
+import { analyzeSubstance } from "../../app/lib/reply-context";
+import { isAckOnlyTurn } from "../../app/lib/ack-topic-scope";
 
 export type HistRow = RealmissRow & { tpo_label?: string | null };
 /** 番の近くのスタッフの通（messages・sender=staff・本文は持たない） */
@@ -132,6 +134,23 @@ export function lastMoveOf(r: Pick<RealmissRow, "verdict_detail" | "staff_aix" |
   return "送信なし";
 }
 
+/** 前の番が無い（窓の最初の番）時に、その前の AIX を「前:」に使う日数 */
+export const PREV_PRESS_MAX_DAYS = 7;
+/**
+ * その番の前の一手。前の番の窓の最後の送信（lastMoveOf）で、窓が閉じた後（次のお客様の番の前）に押した AIX（aix_usage_logs）があればその AIX。
+ * 2026-12-23 W1（#23143: 前の番の窓は約24時間で閉じ、翌日にスタッフから送った新着の物件オススメが「前:」に入らず 前:AIX:property_check_result になっていた）。
+ * 窓の最初の番は、7日以内に押した AIX があればそれ・無ければ「なし」
+ */
+export function prevMoveOf(prev: Pick<RealmissRow, "verdict_detail" | "staff_aix" | "staff_texts"> | null, presses: ReadonlyArray<{ atMs: number; type: string }>, t0: number): string {
+  let lastPress: { atMs: number; type: string } | null = null;
+  for (const p of presses) if (p.atMs < t0 && (!lastPress || p.atMs >= lastPress.atMs)) lastPress = p;
+  if (!prev) return lastPress && t0 - lastPress.atMs <= PREV_PRESS_MAX_DAYS * 86_400_000 ? (aixCodeOf(lastPress.type) ?? "AIX") : "なし";
+  const sends = [...staffPressesOf(prev), ...staffTextsOf(prev)].map((x) => x.atMs).filter((x): x is number => x !== null);
+  const windowEnd = sends.length ? Math.max(...sends) : -Infinity;
+  if (lastPress && lastPress.atMs > windowEnd + 60_000) return aixCodeOf(lastPress.type) ?? "AIX";
+  return lastMoveOf(prev);
+}
+
 /** 地図から外す番（理由ごとに数える・黙って外さない） */
 export type MapExclude = "test" | "post_apply" | "duplicate" | "pending" | "no_send" | "greeting" | "promise_only" | "staff_only_fact";
 export const MAP_EXCLUDE_JA: Record<MapExclude, string> = {
@@ -176,6 +195,8 @@ export type TakeuchiTurn = {
   twoStage: { code: string; aix: string; afterMin: number | null } | null;
   parts: SentenceTag[];
   aiRoute: "reply" | "aix"; aiCodes: string[] | null; mustNot: string[];
+  /** 見張りが本来の AIX に当てはめて一致にした番（same_via_mapping）で、一手を本来の AIX にした */
+  mapped: boolean;
   /** ブレインの決めの出所（brain_decision_logs.decision_source を部品に分けた物・決めの記録が無い番は「ブレインの記録なし」） */
   src: string[];
   pattern: string; stage: string; bringsOwn: boolean | null; flags: Flags;
@@ -204,13 +225,26 @@ export function srcPartsOf(d: TurnCtx["decision"]): string[] {
 }
 export const monthOf = (iso: string): string => new Date(Date.parse(iso) + 9 * 3_600_000).toISOString().slice(0, 7);
 
+/**
+ * 見張りが送った文を「本来の AIX」に当てはめて一致にした番（reason=same_via_mapping・押し間違い／手打ち・line-watch-judge.applyAixMapping）の本来の AIX のボタン。無ければ null。
+ * 2026-12-23 W1（#23212: 見積書4部屋を 物件確認した のボタンで送った＝見張りは本来の 見積書 で一致・出所の表は押したボタンで外れと数えていた）
+ */
+export function mappedAixOf(r: Pick<RealmissRow, "verdict_detail">): string | null {
+  const vd = (r.verdict_detail ?? {}) as Record<string, unknown>;
+  if (String(vd.reason ?? "") !== "same_via_mapping") return null;
+  const key = String((vd.should_be as { key?: unknown } | null | undefined)?.key ?? "").trim();
+  return key ? key.split("/")[0] : null; // 鍵は「ボタン」か「ボタン/ピッカー」（aix-should-be.shouldBeButtons と同じ読み）
+}
+
 export function takeuchiTurnOf(r: HistRow, c: Pick<TurnClassLite, "skip" | "aiRoute">, msgs: ReadonlyArray<StaffMsg>, ctx: TurnCtx): TakeuchiTurn {
   const presses = staffPressesOf(r), texts = staffTextsOf(r);
   const bt = texts.filter(inBurst), bp = presses.filter(inBurst);
   const route = routeOf(r);
   const vd = r.verdict_detail ?? {};
   const replyCodes = replyCodesOf(Array.isArray(vd.staff_acts) ? (vd.staff_acts as unknown[]).map(String) : [...staffActsOf(bt.map((x) => x.text).join("\n"))]);
-  const primary = route === "aix" ? (aixCodeOf((bp[0] ?? presses[0])?.type) ?? "AIX") : route === "reply" ? replyCodes.join("+") : "-";
+  // 押し間違い・手打ちを見張りが本来の AIX に当てはめた番は、本来の AIX を一手にする（押したボタンで数えない・本番の一致の物差しと同じ）
+  const mappedBtn = mappedAixOf(r), mappedCode = mappedBtn ? aixCodeOf(mappedBtn) : null;
+  const primary = mappedCode ?? (route === "aix" ? (aixCodeOf((bp[0] ?? presses[0])?.type) ?? "AIX") : route === "reply" ? replyCodes.join("+") : "-");
   const seq = burstSendsOf(r).map((s) => s.code).filter((x, i, a) => i === 0 || a[i - 1] !== x).join("→") || (route === "aix" ? primary : route === "reply" ? "手打ち" : "-");
   let twoStage: TakeuchiTurn["twoStage"] = null;
   if (route === "reply") {
@@ -224,7 +258,7 @@ export function takeuchiTurnOf(r: HistRow, c: Pick<TurnClassLite, "skip" | "aiRo
   for (const x of bt) for (const s of sentencesOf(x.text)) { const tg = tagSentence(s); if (!parts.includes(tg)) parts.push(tg); }
   const hasAi = !!String(r.draft_last ?? "").trim() || !!String(r.brain_reply_mode ?? "").trim() || !!String(r.brain_action ?? "").trim();
   const aiCodes = hasAi ? aiCodesOf(r, c.aiRoute) : null;
-  const codes = route ? staffCodesOf(r, route) : [];
+  const codes = uniq([...(mappedCode ? [mappedCode] : []), ...(route ? staffCodesOf(r, route) : [])]);
   const at = String(r.customer_last_at || r.customer_turn_at);
   const w = writerOf(r, msgs);
   return {
@@ -232,7 +266,7 @@ export function takeuchiTurnOf(r: HistRow, c: Pick<TurnClassLite, "skip" | "aiRo
     id: r.id, conv8: String(r.conversation_id).slice(0, 8), at, month: monthOf(r.customer_turn_at),
     sit: situationOf({ tpoLabel: r.tpo_label, convStatus: r.conv_status, customerText: ctx.customerText, hasImage: ctx.hasImage }), prev: ctx.prev || "前:なし", aiScene: r.scene_key || "場面なし",
     writer: w.cls, writerBasis: w.basis, mixed: w.mixed, route, primary, seq, codes, twoStage, parts,
-    aiRoute: c.aiRoute, aiCodes, mustNot: aiCodes ? aiCodes.filter((x) => !codes.includes(x)) : [], src: srcPartsOf(ctx.decision),
+    aiRoute: c.aiRoute, aiCodes, mustNot: aiCodes ? aiCodes.filter((x) => !codes.includes(x)) : [], mapped: !!mappedCode, src: srcPartsOf(ctx.decision),
     pattern: ctx.pattern || "不明", stage: ctx.stage || "不明", bringsOwn: ctx.bringsOwn ?? null,
     flags: flagsOf(ctx.customerText, { hasImage: ctx.hasImage, firstTurn: ctx.firstTurn }), exclude: mapExcludeOf(r, c),
   };
@@ -362,4 +396,180 @@ export function tableItemOf(r: HistRow, c: TurnClassLite, t: TakeuchiTurn): { sp
   // 表の作りの札の1つ目（realmiss-<窓>／guard-<窓>）を竹内さんの番の札に替える
   const tags = [TAKEUCHI_TABLE_TAG, `${TAKEUCHI_TABLE_TAG}:${o.meta.kind === "miss" ? "外れ" : "守り"}`, ...o.spec.tags.slice(1), `場面:${t.sit}`, `月:${t.month}`];
   return { spec: { ...o.spec, tags, why: `竹内さんの番の表・${o.spec.why}`, source: TAKEUCHI_TABLE_SOURCE, addedBy: TAKEUCHI_TABLE_BY }, meta: o.meta };
+}
+
+// ─── 見積の決め打ち・見張りの道と竹内さんの決め（統括役 12/23 の頼み・台帳 #1434） ───
+// 竹内さんの決め（どれも P1）: a092eb66（見積の約束の後: 確認＋見積の約束なら物件確認した が先・見積だけの約束ならすぐ見積書）・30deb9fb（見積の約束の後の催促は返信を挟まずすぐ見積書）・
+//   a95995dd（物件オススメの後にお客様が自分で見つけた部屋の見積→物件確認した が先）・9de893ed／0f475703／44fd05d5（持ち込みの部屋の費用は先に募集状況・確認＋見積の両方）。
+//   12/10〜16 の照らし（23143・22444・23460＝条件に当たるのに見積書・23855＝見積だけの約束の後に見張りが返信へ）を、30日の番で「条件に当たる／当たらない」に分けて数える。
+//   条件はこちらの文（本文）・AIX の記録・その番のお客様の文で決める（ブレインの答えは見ない）
+/** 見積の決め打ち・見張りの道（decision_source の部品） */
+export const ESTIMATE_SRC_RE = /^(?:estimate_to_reply|promise:estimate|two_choice_narrow\((?:estimate|brought_estimate_promise)\)|rule:two_stage_promise\(brought_estimate\)|signal:focused_estimate_request|check_first)$/;
+/** 決め打ちの部品が無く、本番の AI が見積書・見積の約束にした番 */
+export const LLM_ESTIMATE_PATH = "LLM の見積（決め打ちなし）";
+/** どの見積の道でも（1番1回） */
+export const ALL_EST_PATHS = "見積の道のどれか（1番1回）";
+const EST_AI_CODES = new Set(["AIX:estimate_sheet", "2段:estimate"]);
+export function estimatePathsOf(t: Pick<TakeuchiTurn, "src" | "aiCodes">): string[] {
+  const ps = t.src.filter((s) => ESTIMATE_SRC_RE.test(s));
+  if (ps.length) return ps;
+  return (t.aiCodes ?? []).some((c) => EST_AI_CODES.has(c)) ? [LLM_ESTIMATE_PATH] : [];
+}
+
+export type EstimateCond = "check_est_promise" | "recommend_then_own" | "brought_cost" | "est_only_promise" | "cost_only" | "none";
+export const EST_COND_JA: Record<EstimateCond, string> = {
+  check_est_promise: "確認＋見積の約束が残る（a092eb66 ①→物件確認した が先）",
+  recommend_then_own: "物件オススメの後にお客様が見つけた部屋の費用（a95995dd→物件確認した が先）",
+  brought_cost: "お客様が持ち込んだ部屋の費用（9de893ed・0f475703・44fd05d5→募集状況の確認が先）",
+  est_only_promise: "見積だけの約束が残る（a092eb66 ②・30deb9fb→すぐ見積書）",
+  cost_only: "費用の問い（持ち込みの部屋なし・約束なし）",
+  none: "決めの条件なし",
+};
+export const EST_CONDS = Object.keys(EST_COND_JA) as EstimateCond[];
+const CHECK_FIRST_CODES = ["AIX:property_check_result", "2段:check"];
+/** 決めが言う先の一手（null＝決めが無い） */
+export const EST_COND_WANT: Record<EstimateCond, string[] | null> = {
+  check_est_promise: CHECK_FIRST_CODES, recommend_then_own: CHECK_FIRST_CODES, brought_cost: CHECK_FIRST_CODES, est_only_promise: ["AIX:estimate_sheet"], cost_only: null, none: null,
+};
+export const isCheckFirstCond = (c: EstimateCond): boolean => c === "check_est_promise" || c === "recommend_then_own" || c === "brought_cost";
+
+const CHECK_WORD_SRC = "(?:募集状況|空室状況|空き状況|空室|空き)";
+/**
+ * 空きを確かめる約束（未来形）。今の決め打ちの読み（estimate-check-first・aix-task-link の G4）の形
+ * 「確認させて頂き／いたし／致し／して参ります」に、「確認し、」「確認して〜（お願い・報告でない）」「確認の上」も足す
+ * （#23460「お送り頂きました6件それぞれの募集状況を確認し、…御見積書を…お送りさせて頂きます」は今の読みでは当たらない）
+ */
+const CHECK_PROMISE_WIDE_RE = new RegExp(`${CHECK_WORD_SRC}[^\\n。！!]{0,40}?確認(?:させて(?:頂|いただ)き(?!まし)|(?:いた|致)し(?!まし)|して(?:参|まい)ります|し[、,]|して(?!おり|(?:頂|いただ)|くださ|下さ|ほし|欲し)|の上)`);
+/** 確かめた後の報告（結果・過去形）。報告の文に添えた見積の約束は「見積だけの約束」 */
+const CHECK_DONE_RE = /確認(?:させて(?:頂|いただ)きました|(?:いた|致)しました|しました|が取れ)|募集(?:中|して(?:おり|い)|に出て(?:おり|い)|(?:が)?終了)|空いて(?:おり|ござい)|空室(?:で|となって)(?:おり|ござい)/;
+/** 見積を送る約束（未来形） */
+const EST_PROMISE_RE = /御?見積(?:書|もり)?[^\n。！!]{0,30}?(?:お送り|作成|ご連絡|お出し)[^\n。！!]{0,30}?(?:させて(?:頂|いただ)きます|(?:いた|致)します|します|して(?:参|まい)ります)|初期費用[^\n。！!]{0,20}?(?:お送り|ご連絡)[^\n。！!]{0,20}?(?:させて(?:頂|いただ)きます|(?:いた|致)します|します)/;
+const nfkc = (s: string) => String(s ?? "").normalize("NFKC");
+/** 確認＋見積の約束の文か（a092eb66 ①・報告の文は除く） */
+export function isCheckEstPromiseWide(text: string): boolean {
+  const s = nfkc(text);
+  return CHECK_PROMISE_WIDE_RE.test(s) && EST_PROMISE_RE.test(s) && !CHECK_DONE_RE.test(s);
+}
+/** 見積だけの約束の文か（a092eb66 ②） */
+export function isEstOnlyPromise(text: string): boolean {
+  const s = nfkc(text);
+  return EST_PROMISE_RE.test(s) && !(CHECK_PROMISE_WIDE_RE.test(s) && !CHECK_DONE_RE.test(s));
+}
+
+export type EstCondInput = {
+  /** その番より前のこちらの文（古い順・媒体の印だけの通は除く・AIX の文も入れる） */
+  staffTexts: ReadonlyArray<{ atMs: number; text: string }>;
+  /** その番より前に押した AIX（古い順・aix_usage_logs の種類） */
+  presses: ReadonlyArray<{ atMs: number; type: string }>;
+  /** その番のお客様の文（画像の通を除く） */
+  customerText: string;
+  /** その番のお客様の物件の画像（間取り図・物件の写真）の通の文（画像の読み） */
+  propImageTexts: ReadonlyArray<string>;
+};
+/** 約束を果たす AIX（これより前の約束は果たした扱い） */
+const FULFIL_AIX = new Set(["property_check_result", "estimate_sheet"]);
+/** お客様の費用の問い（estimateToReply の費用の語と同じ並び） */
+const COST_ASK_RE = /初期費用|見積|いくら|幾ら|費用|お値段|金額/;
+const URL_G = /https?:\/\/[^\s　]+/g;
+const PROP_NAME_RE = /物件名[:：]\s*([^\s　]{3,40})/;
+/**
+ * その番が決めのどの条件に当たるか。順: 確認＋見積の約束が残る → 持ち込みの部屋の費用（直前の AIX が物件オススメなら a95995dd）→ 見積だけの約束が残る → 費用の問い → なし。
+ * 持ち込みの部屋＝こちらの文に無い URL・物件名がこちらの文に無い物件の画像（物件名の読めない画像は持ち込みとみる）
+ */
+export function estimateCondOf(i: EstCondInput): { cond: EstimateCond; why: string } {
+  const lastFul = [...i.presses].reverse().find((p) => FULFIL_AIX.has(p.type)) ?? null;
+  const open = i.staffTexts.filter((s) => !lastFul || s.atMs > lastFul.atMs);
+  if (open.some((s) => isCheckEstPromiseWide(s.text))) return { cond: "check_est_promise", why: "まだ果たしていない確認＋見積の約束" };
+  const staffAll = i.staffTexts.map((s) => nfkc(s.text)).join("\n");
+  const t = nfkc(i.customerText);
+  const cost = COST_ASK_RE.test(t);
+  const ownUrls = (t.match(URL_G) ?? []).filter((u) => !staffAll.includes(u));
+  const ownImgs = i.propImageTexts.filter((x) => { const m = PROP_NAME_RE.exec(nfkc(x)); return !m || !staffAll.includes(m[1].slice(0, 8)); });
+  const own = ownUrls.length > 0 || ownImgs.length > 0;
+  const lastPress = i.presses[i.presses.length - 1] ?? null;
+  if (own && cost) {
+    return lastPress?.type === "property_recommendation"
+      ? { cond: "recommend_then_own", why: `直前の AIX が物件オススメ・持ち込み（URL ${ownUrls.length}・画像 ${ownImgs.length}）の費用` }
+      : { cond: "brought_cost", why: `持ち込み（URL ${ownUrls.length}・画像 ${ownImgs.length}）の費用・直前の AIX ${lastPress?.type ?? "なし"}` };
+  }
+  if (open.some((s) => isEstOnlyPromise(s.text))) return { cond: "est_only_promise", why: "まだ果たしていない見積だけの約束" };
+  if (cost) return { cond: "cost_only", why: "費用の問い（持ち込みの部屋なし）" };
+  return { cond: "none", why: "条件なし" };
+}
+
+export type EstCondCell = {
+  n: number;
+  /** 道の外れ（本番の AI の符号がスタッフの符号に無い） */
+  miss: number;
+  /** スタッフの最初の一手が決めの言う一手（決めの無い条件は null） */
+  staffOk: number | null;
+  /** 本番の AI が決めの言う一手（物件確認した が先の条件で見積書の AIX は外す） */
+  aiOk: number | null;
+  /** 本番の AI が見積書・見積の約束 */
+  aiEstimate: number;
+  /** 端末で確かな竹内さんの番 */
+  takeuchi: number;
+  staff: CodeShare[];
+  missIds: number[];
+};
+export type EstimateRow = { path: string; n: number; miss: number; byCond: Partial<Record<EstimateCond, EstCondCell>> };
+const firstMoves = (primary: string) => primary.split("+");
+export const staffFollows = (t: Pick<TakeuchiTurn, "primary">, cond: EstimateCond): boolean | null => {
+  const want = EST_COND_WANT[cond];
+  return want ? firstMoves(t.primary).some((p) => want.includes(p)) : null;
+};
+export const aiFollows = (t: Pick<TakeuchiTurn, "aiCodes">, cond: EstimateCond): boolean | null => {
+  const want = EST_COND_WANT[cond];
+  if (!want) return null;
+  const ai = t.aiCodes ?? [];
+  if (isCheckFirstCond(cond) && ai.includes("AIX:estimate_sheet")) return false;
+  return ai.some((c) => want.includes(c));
+};
+/** 見積の道ごと×決めの条件ごとの数（外さない番・書き手を問わず・condOf にある番だけ） */
+export function estimateTableOf(turns: ReadonlyArray<TakeuchiTurn>, condOf: ReadonlyMap<number, EstimateCond>): EstimateRow[] {
+  const by = new Map<string, TakeuchiTurn[]>();
+  for (const t of turns) {
+    if (t.exclude || !condOf.has(t.id)) continue;
+    for (const p of [ALL_EST_PATHS, ...estimatePathsOf(t)]) by.set(p, [...(by.get(p) ?? []), t]);
+  }
+  const isMiss = (t: TakeuchiTurn) => !!t.aiCodes && t.mustNot.length > 0;
+  return [...by.entries()].map(([path, xs]): EstimateRow => {
+    const byCond: Partial<Record<EstimateCond, EstCondCell>> = {};
+    for (const cond of EST_CONDS) {
+      const ys = xs.filter((t) => condOf.get(t.id) === cond);
+      if (!ys.length) continue;
+      const want = EST_COND_WANT[cond];
+      byCond[cond] = {
+        n: ys.length, miss: ys.filter(isMiss).length,
+        staffOk: want ? ys.filter((t) => staffFollows(t, cond)).length : null,
+        aiOk: want ? ys.filter((t) => t.aiCodes && aiFollows(t, cond)).length : null,
+        aiEstimate: ys.filter((t) => (t.aiCodes ?? []).some((c) => EST_AI_CODES.has(c))).length,
+        takeuchi: ys.filter(isSure).length,
+        staff: sharesOf(ys.map((t) => t.primary)).slice(0, 3),
+        missIds: ys.filter(isMiss).sort((a, b) => b.id - a.id).slice(0, 8).map((t) => t.id),
+      };
+    }
+    return { path, n: xs.length, miss: xs.filter(isMiss).length, byCond };
+  }).sort((a, b) => (a.path === ALL_EST_PATHS ? -1 : b.path === ALL_EST_PATHS ? 1 : b.miss - a.miss || b.n - a.n || a.path.localeCompare(b.path)));
+}
+/** 端末で確かな竹内さんが、決めの言う一手と違う一手をした番（そのまま竹内さんに見せる） */
+export function takeuchiAgainstOf(turns: ReadonlyArray<TakeuchiTurn>, condOf: ReadonlyMap<number, EstimateCond>): Array<{ id: number; at: string; cond: EstimateCond; primary: string }> {
+  return turns.filter((t) => isSure(t) && condOf.has(t.id) && staffFollows(t, condOf.get(t.id)!) === false)
+    .map((t) => ({ id: t.id, at: t.at, cond: condOf.get(t.id)!, primary: t.primary })).sort((a, b) => b.id - a.id);
+}
+
+// ─── ひらがなの了承（統括役 12/23 の頼み (c)） ───
+// #23855: 見積だけの約束の後の「おねがいします！」が了承と読まれず（reply-context.PURE_ACK_SENT_RE・ack-topic-scope.ACK_TOKEN_RE は漢字の「お願い」だけ）、
+//   約束の AIX（aix-task-link.resolveStaffPromiseAix）が立たずに見積の見張りが返信にした。見積の番の外でも同じ読みの穴があるかを数える
+const HIRA_ACK_FIX: Array<[RegExp, string]> = [[/おねがい/g, "お願い"], [/りょうかい/g, "了解"], [/しょうち/g, "承知"]];
+/** ひらがなの了承の語を漢字にすると了承だけになるのに、今の読み（ブレインの約束の了承＝analyzeSubstance・2択の了承＝isAckOnlyTurn）のどちらかが了承と読まない文 */
+export function hiraganaAckGap(text: string): { gap: boolean; substance: boolean; turn: boolean; ackNow: boolean } {
+  const s = String(text ?? "").trim();
+  if (!s) return { gap: false, substance: false, turn: false, ackNow: false };
+  const fixed = HIRA_ACK_FIX.reduce((x, [re, to]) => x.replace(re, to), s);
+  const subNow = analyzeSubstance(s, [s]).isAckOnly, turnNow = isAckOnlyTurn(s);
+  if (fixed === s) return { gap: false, substance: false, turn: false, ackNow: subNow };
+  const subFix = analyzeSubstance(fixed, [fixed]).isAckOnly, turnFix = isAckOnlyTurn(fixed);
+  const substance = subFix && !subNow, turn = turnFix && !turnNow;
+  return { gap: substance || turn, substance, turn, ackNow: subNow };
 }
