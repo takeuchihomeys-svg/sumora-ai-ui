@@ -1,7 +1,7 @@
 // 2026-10-23 竹内さんの決定を状況で引く（brain-kb-situation.ts・優先順位の段の P1 の取り寄せ）
 // 実行: npx tsx app/lib/__tests__/brain-kb-situation.test.ts（自己完結ハーネス。全 PASS で exit 0）
 import {
-  priorityKbSituationOn, triggersOf, knowerOf, qualifiersOf, turnSituationOf, matchOne, matchKbSituations, normalizeKbSituation, refineKbSituation, customerParts, factTopicsOf,
+  priorityKbSituationOn, triggersOf, knowerOf, qualifiersOf, turnSituationOf, matchOne, matchKbSituations, normalizeKbSituation, refineKbSituation, customerParts, factTopicsOf, ackForm,
   TRIGGER_KEYS, QUALIFIER_KEYS, SENT_KEYS, STAGES, type KbSituation, type TurnSituation,
 } from "../brain-kb-situation";
 import { pickPulledRows } from "../brain-priority-server";
@@ -110,6 +110,50 @@ const items = (sitsJson as { items: KbSituation[] }).items;
 ok("状況のファイルがある", items.length >= 150, String(items.length));
 const bad = items.filter((s) => s.triggers.some((x) => !TRIGGER_KEYS.includes(x)) || (s.qualifiers ?? []).some((x) => !QUALIFIER_KEYS.includes(x)) || [...s.requires, ...s.excludes].some((x) => !SENT_KEYS.includes(x)) || s.stages.some((x) => !(STAGES as readonly string[]).includes(x)));
 ok("語彙の外が無い", bad.length === 0, bad.map((s) => s.id).join(","));
+
+// 2026-12-23 W2（統括役の頼み・BRAIN_PRIORITY_KB_SITUATION の試験の16問で other だった番の見直し）: 実物の文をそのまま入れる
+{
+const T = (t: string, f: { estimateSent?: boolean; hasImage?: boolean } = {}) => triggersOf(t, f);
+const J = (x: unknown) => JSON.stringify(x);
+ok("q666 内覧の時間の変更", has(T("14時のご案内に変更できますか？"), "viewing_time"), J(T("14時のご案内に変更できますか？")));
+ok("出した時間帯の承諾（36bb96d9 12/02・12/17）", has(T("その時間帯でお願いいたします(おねがいいたします)"), "viewing_time"));
+ok("入居日の変更は内覧の日時にしない", !T("入居日を12/30に変更できますか？").includes("viewing_time"));
+ok("その日でお願いします（入居日の返事にもなる）は内覧の日時にしない", !T("その日でお願いします").includes("viewing_time"));
+const q669 = "申し訳ございません。\n残業続きで返信を失念しておりました。\n\n一点質問なのですが、こちらの物件に決めたとして、12/30に入居することは可能でしょうか？";
+ok("q669 日付＋入居の可否の問い", has(T(q669), "move_in_date") && !T(q669).includes("other"), J(T(q669)));
+ok("12月末の入居って今からでも行けますか（65c2df5b）", has(T("12月末の入居って今からでも行けますか？"), "move_in_date"));
+ok("1月末入居って出来ますか（58ae93f3）", has(T("ありがとうございます、1月末入居って出来ますか？？ 遅いですかね"), "move_in_date"));
+ok("12月下旬までに入居できるお部屋（3d2b1f6a）", has(T("また、プレサンスなんばラフィーネで12月下旬までに入居できるお部屋はございますでしょうか。"), "move_in_date"));
+ok("希望の言い切りは入居日の問いにしない（5f455f99 12/15）", !T("1月中旬くらいには入居できたら助かります。").includes("move_in_date") && !T("8月に引越し予定です。").includes("move_in_date"));
+const q672 = "お返事できてなくてすみません！\n彼女とも一緒に見てみて、\nまた他の物件もサイトで見た中で気になるものがあれば随時連携させていただきます🙇";
+ok("q672 一緒に見てみて・随時連携＝保留", has(T(q672), "considering"), J(T(q672)));
+ok("q576 後ほど確認致します＝保留", J(T("ありがとうございます。\n後ほど確認致します。")) === J(["considering"]), J(T("ありがとうございます。\n後ほど確認致します。")));
+ok("相方と話してみます（f2967621）", has(T("ありがとうございます！\n相方と話してみますm(_ _)m"), "considering"));
+ok("親に確認を取ります（af78236a）", has(T("初期費用出してくれる親に確認を取りますので、もう少しお待ちください"), "considering"));
+ok("相談した結果は保留にしない（7404aa41 12/18）", !T("お世話になっております。\n妻と相談した結果、レジディア都島Ⅱが1番気になります。\n急ですが明日は内見可能でしょうか？").includes("considering"));
+ok("こちらへの相談の頼みは保留にしない", !T("審査について相談させてください").includes("considering"));
+const q553 = "クリーニング代は記載がないように思えたのですが、別途かかることはありますか？\n仕事に戻らないと行けないので、後ほどご連絡させていただきます。";
+ok("q553 送った資料の費用の確かめ＋後で連絡", has(T(q553, { estimateSent: true }), "cost_confirm_sent", "considering"), J(T(q553, { estimateSent: true })));
+ok("q637 絵文字つきのお礼", J(T("ありがとうございます😭")) === J(["ack_thanks"]));
+ok("q667 はーい", J(T("はーい")) === J(["ack_thanks"]));
+for (const a of ["宜しくお願いいたします(Brown bow)", "よろしくお願いします🙇🏻‍♀️⸒⸒", "有難う御座います。", "とっても助かります！！\nこちらこそ引き続き\n宜しくお願い致します(よろしく)", "かしこまりました🫡 ありがとうございます！", "(emoji)"]) ok("了承だけ: " + a, J(T(a)) === J(["ack_thanks"]), J(T(a)));
+ok("ackForm は絵文字・LINE の絵文字の名前・顔文字を外す", ackForm("お願いします🙇🏻‍♀️ m(_ _)m (Brown bow)") === "お願いします", ackForm("お願いします🙇🏻‍♀️ m(_ _)m (Brown bow)"));
+ok("q664 他にあったりしませんか＝条件", has(T("ありがとうございます。\n大国町の1DKで白基調のお部屋他にあったりしませんか？"), "conditions"));
+ok("他にもありますか（3623ee42）", has(T("他にもありますか？"), "conditions"));
+ok("他に何か必要な書類は＝条件にしない", !T("他に何か必要な書類はありますか？").includes("conditions"));
+ok("q554 いつあきますか＝空き", has(T("ハイラインっていつあきますか？？\n8日って厳しいですか？"), "availability", "viewing_time"));
+ok("何人待ち＝空き・申込の番手（KB ec545624）", has(T("13階は何人待ちですか？"), "availability"));
+ok("q670 候補からは外れます＝見送り", has(T("サンコーポラスに関しては立地があまり良くないイメージなのと礼金があるので候補からは外れます。"), "decline"));
+ok("2件はパスします（7d5c6008）", has(T("こちらの2件はパスします。"), "decline"));
+// 他の方の申込を、お客様自身の申込・申込の段と読んでいた行を手で直した（b474e476・ec545624）
+const b474 = items.find((x) => x.id.startsWith("b474e476"));
+ok("b474e476 はお客様の申込を前提にしない", !!b474 && !b474.requires.includes("applied") && !b474.stages.includes("applying") && b474.excludes.includes("applied"), J(b474));
+const q671Sit = turnSituationOf({ text: "ありがとうございます！\n内覧も可能でしょうか？", estimateSent: true, propertiesSent: 2, status: "hearing" });
+ok("q671 内覧の頼みに b474e476 が当たる", !!b474 && !!matchOne(b474, q671Sit), J(q671Sit.triggers));
+ok("申込の後の番には b474e476 を当てない", !!b474 && !matchOne(b474, turnSituationOf({ text: "内覧も可能でしょうか？", status: "applying" })));
+const ec54 = items.find((x) => x.id.startsWith("ec545624"));
+ok("ec545624 は申込状況の問い（空き）・段を決めない", !!ec54 && ec54.triggers.includes("availability") && !ec54.stages.includes("applying"), J(ec54));
+}
 
 console.log(`brain-kb-situation: ${passed} passed, ${failed} failed`);
 if (failed) { for (const f of failures) console.log("  FAIL " + f); process.exit(1); }

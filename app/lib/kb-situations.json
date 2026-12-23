@@ -1,6 +1,6 @@
 {
- "note": "竹内さんの決定（設計知見 P1・返信の決定）の状況。scripts/kb-situation.ts --structure で Haiku が付けた（DB には書かない）。語彙は app/lib/brain-kb-situation.ts",
- "builtAt": "2026-12-23T00:10:03.730Z",
+ "note": "竹内さんの決定（設計知見 P1・返信の決定）の状況。scripts/kb-situation.ts --structure で Haiku が付けた（DB には書かない）。語彙は app/lib/brain-kb-situation.ts（12/23 W2: b474e476・ec545624 は手で直した＝他の方の申込を、お客様自身の申込・申込の段と読んでいた）",
+ "builtAt": "2026-12-23T00:27:49.779Z",
  "model": "claude-haiku-4-5-20251001",
  "items": [
   {
@@ -591,6 +591,29 @@
    "summary": "見積書2枚以上送った時の2通目は、全物件名（または『お〇部屋分の』）で書く（1件だけの名前にしない）"
   },
   {
+   "id": "12c9f427-da38-401a-887c-f8aec440749e",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "ack_thanks"
+   ],
+   "qualifiers": [
+    "after_promise"
+   ],
+   "stages": [
+    "viewing"
+   ],
+   "requires": [
+    "viewing_booked"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "締めの後のスタンプは了承。返信しない。当日内覧挨拶まで連絡なし。"
+  },
+  {
    "id": "12ecf39d-90ca-4d4c-8c39-85916de2d823",
    "general": true,
    "about": "system",
@@ -1131,6 +1154,25 @@
    "action": "reply",
    "aix": null,
    "summary": "自動検索：ペット外し後は確定必押、賃料はchooseSelect、区は全部揃ってから確定"
+  },
+  {
+   "id": "1e616c3e-eeea-4a8b-8492-ae03af9e1688",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "property_share"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "hearing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "style",
+   "aix": null,
+   "summary": "物件を並べた後に『複数の』を足さない"
   },
   {
    "id": "1eab7e1f-3013-4024-a6f7-093fbf2d02e2",
@@ -1776,6 +1818,21 @@
    "summary": "Chrome拡張の一覧は最新50人＋さらに見る・学びの束は中身が変わった時だけ書く"
   },
   {
+   "id": "2a65bd4c-ef8c-4d5a-ab2f-efe450ad6b10",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "統括の段は記録だけでなく出来たものから本番で効かせ、毎日外れを数えて悪ければその日に戻す"
+  },
+  {
    "id": "2ab0598d-e67a-47b3-a7c2-eabb81396434",
    "general": true,
    "about": "system",
@@ -1902,6 +1959,21 @@
    "action": "promise",
    "aix": null,
    "summary": "出し切り後の条件追加は軸で範囲を決め、ピックアップ約束は2段に通す"
+  },
+  {
+   "id": "2c5842d3-f962-41da-afae-2f40d4f2a298",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "統括の重み・並び・割合は竹内さんの実送信を部品に分けて分析し、表から作る。竹内さんの確認後に入れる"
   },
   {
    "id": "2cd3c1c1-369f-484f-b001-750d4c62ee9a",
@@ -2571,6 +2643,21 @@
    "summary": "統括は学習反映（束→拡張→自動）まで見て、未反映なら優先度0で出す"
   },
   {
+   "id": "36a76be1-9274-4a22-a4bc-45c0c1daeb08",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "style",
+   "aix": null,
+   "summary": "一度送ったマンションを別の回で再送しない（同一回内は複数部屋OK）"
+  },
+  {
    "id": "36bb08ed-6998-4a34-a8dc-6be64d336381",
    "general": false,
    "about": "handling",
@@ -2698,6 +2785,21 @@
    "action": "aix",
    "aix": "追客する",
    "summary": "スモラのアカウント申込時に、スモ割（2,980円+前家賃）を追客AIXの選択肢に追加"
+  },
+  {
+   "id": "396d2dc3-3969-4783-aed9-525281926d4a",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "似た手本の検索は統括が倉庫を決め、問いはお客様の発言と状況のまとめだけ。担当には上位の数件だけ渡す"
   },
   {
    "id": "398b9781-5adc-4220-a237-5374b6233f80",
@@ -4261,6 +4363,21 @@
    "summary": "2番手『検討します』は空き確認＋連絡。他の返答は並行で別物件も探す"
   },
   {
+   "id": "5ea7b554-d82a-49a0-ae1e-70b157932193",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "統括は短い指示書で任せ、要点だけを受け取り、終わる前に確かめる。安全の線は決定論で止める"
+  },
+  {
    "id": "5f006710-320f-4a55-bf13-ca73e20b2a00",
    "general": true,
    "about": "system",
@@ -4306,6 +4423,43 @@
    "summary": "入力中のお客さんの条件を別客の依頼で上書きしない・検索は画面に出てから押す"
   },
   {
+   "id": "5fd0c94e-4899-4927-85f1-23c898ba1ced",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "conditions",
+    "property_share"
+   ],
+   "qualifiers": [
+    "multi_request"
+   ],
+   "stages": [
+    "hearing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "promise",
+   "aix": null,
+   "summary": "物件ピックアップと持ち込み物件確認は同じ作業。時間・意味をそろえて約束。"
+  },
+  {
+   "id": "6035d08a-9244-4a47-b2a3-873594204d69",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "揺れた番を場面×判断で1つずつ詰める。細部を固めて連携させる。"
+  },
+  {
    "id": "613e31d9-d227-4dd4-afff-8869fa94aa41",
    "general": true,
    "about": "system",
@@ -4319,6 +4473,21 @@
    "action": "reply",
    "aix": null,
    "summary": "一括送付完了後も拡張が次客へ進んだか見張り、止まれば指示"
+  },
+  {
+   "id": "61b81dfb-0171-4b3c-ad98-7c3ba6092c59",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "style",
+   "aix": null,
+   "summary": "見積書の節約額を割引と書かない（他社比較の金額）"
   },
   {
    "id": "622d32c7-c059-4e9a-a088-a25b4ccec001",
@@ -4433,6 +4602,25 @@
    "action": "reply",
    "aix": null,
    "summary": "リノベ物件は築年数が古くても減点しない（築年の希望超過を理由に保留にしない）"
+  },
+  {
+   "id": "64b848a1-a984-4362-9b7b-fda48a72a961",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "conditions"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "hearing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "promise",
+   "aix": null,
+   "summary": "条件の地名・予算を復唱してピックアップを約束、作業メモを本文に入れない"
   },
   {
    "id": "64e49bc9-b788-4414-9c79-5e2b706b0505",
@@ -4829,6 +5017,21 @@
    "summary": "こちらから送った部分とお客様が送ってきた部分を照らし合わせ、足りていない部分（答えていない問い・果たしていない約束・反応の無い物件・伝わっていない部分）を持つ"
   },
   {
+   "id": "6e0bd003-16f0-4af5-babe-7b52aa0189f4",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "弱い所は大きい順に持ち主を付け、原因を3つに決め、竹内さんの実送信を数えてから直す。本番で確かめるまで fixed にしない"
+  },
+  {
    "id": "6ecd8a4d-a844-49ff-9c17-a8018d999fb9",
    "general": true,
    "about": "system",
@@ -4891,6 +5094,25 @@
    "summary": "AIX2通目の推す点は1〜2点。設備揃った部屋は例外で3〜5点・最刺激順"
   },
   {
+   "id": "70c0c26a-e3ef-45f1-aa85-e0ee98a51a56",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "property_fact"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "viewing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "style",
+   "aix": null,
+   "summary": "分かっている事を先送りしない。曖昧な道案内をしない"
+  },
+  {
    "id": "70d0e66a-2667-492d-b353-0cdc12a05766",
    "general": false,
    "about": "handling",
@@ -4941,6 +5163,25 @@
    "action": "reply",
    "aix": null,
    "summary": "自動マウスは人の実測分布+persona・motion_plan APIで配信"
+  },
+  {
+   "id": "71212f58-d70a-4155-b770-c42f2af5bfb5",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "apply_intent"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "applying"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "style",
+   "aix": null,
+   "summary": "申込フォーマットにマイナンバー隠蔽の注意を記載"
   },
   {
    "id": "7131fbc3-abd7-49a3-a10f-5c6f4be1d1d0",
@@ -5568,6 +5809,27 @@
    "summary": "傘の仕事#5#78は閉じ子の仕事に任せ、#263#684#190は残す"
   },
   {
+   "id": "81b085c7-b5ab-4596-addc-464179383a06",
+   "general": false,
+   "about": "system",
+   "match": "any",
+   "triggers": [
+    "cost_request"
+   ],
+   "qualifiers": [
+    "multi_request"
+   ],
+   "stages": [
+    "proposing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "見積書送る",
+   "summary": "複数物件の見積はAIX【見積書送る】で物件資料→見積書→文言の順で送る"
+  },
+  {
    "id": "81f0727b-0ea0-4039-b289-a35e311c9669",
    "general": false,
    "about": "handling",
@@ -5955,6 +6217,21 @@
    "summary": "統括の土台整理は細かく質高く・判断の根本が分からない時は竹内さんに質問"
   },
   {
+   "id": "8a177bd3-b1ff-4dc5-b5cc-971436136452",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "お客様の要望は実際の会話データの傾向から学ぶ。発言の型と後の行動を結び付けて毎週更新する"
+  },
+  {
    "id": "8a21a141-84c5-4d59-a3b2-72a5e441355d",
    "general": false,
    "about": "content",
@@ -6175,6 +6452,29 @@
    "action": "reply",
    "aix": null,
    "summary": "拡張本番反映は再読込のみ、ext_versionとstepsで確認"
+  },
+  {
+   "id": "8e8ed2ed-e566-4525-b750-c5fa3cb353ec",
+   "general": false,
+   "about": "handling",
+   "match": "all",
+   "triggers": [
+    "cost_request",
+    "viewing_request"
+   ],
+   "qualifiers": [
+    "multi_request"
+   ],
+   "stages": [
+    "hearing",
+    "proposing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "staff",
+   "action": "promise",
+   "aix": null,
+   "summary": "見積と内覧の複合依頼は、見積書送信後にAIX内覧調整で順序を守る"
   },
   {
    "id": "8ea74f2a-c638-4f0c-a5ba-9a0faaa8c99d",
@@ -6516,6 +6816,21 @@
    "summary": "物件の不満（狭い等）→条件に追加し別物件ピックアップ約束"
   },
   {
+   "id": "93f11a75-8327-4b56-8a5b-18222ef40f33",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "本番で早く回す。スタッフ確認後なら小さく改善を反映。安全線だけ確認。"
+  },
+  {
    "id": "944f1baa-3f49-4289-8661-ecbca01777e3",
    "general": false,
    "about": "handling",
@@ -6586,6 +6901,27 @@
    "action": "reply",
    "aix": null,
    "summary": "日割家賃は（家賃＋管理費）÷日数・円未満切り捨て"
+  },
+  {
+   "id": "9586ae37-e589-4320-9325-730865bc66a8",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "availability"
+   ],
+   "qualifiers": [
+    "results_ready"
+   ],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "物件確認した",
+   "summary": "物件確認後は資料・見積書を読んで具体的に伝える（汎用結果報告にしない）"
   },
   {
    "id": "95a09d19-59d1-468d-a28c-3af23bd2d5f4",
@@ -6942,6 +7278,27 @@
    "action": "reply",
    "aix": null,
    "summary": "場面ごとに狙い（信用・申込誘導・比較・条件聴取・不安解消・関係維持・断り受け止め）を決め、軸と状況の応用で返す"
+  },
+  {
+   "id": "9d522b99-6f84-4750-8516-fe6b83f1f0e9",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "discount_request"
+   ],
+   "qualifiers": [
+    "first_contact"
+   ],
+   "stages": [
+    "hearing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "スモ割を名指し＝SNS 経由・成約率高。初回から優先・手厚く進める。"
   },
   {
    "id": "9e11ed47-b627-4bef-8a2e-85d05e3ace71",
@@ -7689,6 +8046,27 @@
    "summary": "物件を送った後の物件を指さない初期費用は返信で答える"
   },
   {
+   "id": "ac723892-a98b-4da6-a623-e0ab2380be3d",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "availability"
+   ],
+   "qualifiers": [
+    "results_ready"
+   ],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "物件確認した",
+   "summary": "物件確認の文を直近の会話（何階・残り数）に合わせて次の一手まで自然に言う"
+  },
+  {
    "id": "ac8d4b88-b711-41d7-9404-629fa81eb5c3",
    "general": false,
    "about": "handling",
@@ -7781,6 +8159,28 @@
    "action": "reply",
    "aix": null,
    "summary": "AIXツール改善は案3→案1→案2の順・持ち込み物件は【物件確認した】まで開く"
+  },
+  {
+   "id": "ad56d796-adf1-4ec8-9b4f-b378b4248122",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "cost_confirm_sent"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "proposing"
+   ],
+   "requires": [
+    "estimate_sent",
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "「予算オーバー」は対象物件を特定し、何が超過か把握してから対応"
   },
   {
    "id": "ad9ceac5-9ec5-4f2f-ba7d-957aef17c2e4",
@@ -7905,6 +8305,25 @@
    "action": "reply",
    "aix": null,
    "summary": "条件の全欄で読み取り→検索欄→駅展開→拡張→ブレイン把握の各層の落ちを分析"
+  },
+  {
+   "id": "af918da0-36e6-45cc-b764-81826af6e98a",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "property_share"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "hearing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "送られた物件に「も含めて」を足さない、その物件そのものに向き合う"
   },
   {
    "id": "afaa1308-3c4c-4f61-8de2-69bf696c6762",
@@ -8146,6 +8565,27 @@
    "summary": "入居日ピッカー『はい！！｜物件名号室時期でご入居可能😊｜お申込みさせていただきます』"
   },
   {
+   "id": "b3c8f4e1-8377-4dfe-a779-492301a78b7c",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "interest"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "proposing"
+   ],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "1件特にオススメする",
+   "summary": "AIX 2通目は会話からお客様の要点を捉え、物件がそこに応える1文を刺す。"
+  },
+  {
    "id": "b3dc2627-02c2-4f0a-831c-282ec8fe90cd",
    "general": true,
    "about": "system",
@@ -8184,13 +8624,11 @@
     "viewing_request"
    ],
    "qualifiers": [],
-   "stages": [
-    "applying"
-   ],
-   "requires": [
+   "stages": [],
+   "requires": [],
+   "excludes": [
     "applied"
    ],
-   "excludes": [],
    "knower": "staff",
    "action": "promise",
    "aix": null,
@@ -8384,6 +8822,43 @@
    "action": "reply",
    "aix": null,
    "summary": "会社の事実はブランド別。会社名・所在地は聞かれた時だけ"
+  },
+  {
+   "id": "b7a3a1cc-c3e2-4ebf-8d7a-b7729b5f2677",
+   "general": false,
+   "about": "handling",
+   "match": "all",
+   "triggers": [
+    "considering",
+    "ack_thanks"
+   ],
+   "qualifiers": [
+    "multi_request"
+   ],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "複数の発言に全て返す。『またお気軽に』で閉じない"
+  },
+  {
+   "id": "b7aa7e5e-3dc6-4501-b2f1-08d83562b1a3",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "ack_thanks"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "短い了承・お礼の番に『ご連絡お待ちくださいませ』『承知いたしました』を使わない"
   },
   {
    "id": "b830979e-cffe-492f-ad82-ab2747650dd5",
@@ -9046,6 +9521,25 @@
    "summary": "リセット前にタブが背面なら前に出してから押す。押せない失敗を防ぐ"
   },
   {
+   "id": "c5c16055-a9f9-45b5-942e-f768f00f7e04",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "property_share"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "hearing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "style",
+   "aix": null,
+   "summary": "駅・徒歩分を物件名にしない。『お送り頂きました物件』と呼ぶ"
+  },
+  {
    "id": "c60a1370-e565-4d49-9f58-e87bcebe8812",
    "general": true,
    "about": "system",
@@ -9400,6 +9894,21 @@
    "summary": "手打ち文も AIX ピッカーの意味で分類・お手本化・採点"
   },
   {
+   "id": "d053150b-36f5-4069-8bd3-ebfe57a24b9c",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "スタッフ記録の「他社検討中」は下書きに書かない、判断に使うのみ"
+  },
+  {
    "id": "d0a0ef0a-2464-4bbb-9be8-baf9267279c7",
    "general": false,
    "about": "system",
@@ -9480,6 +9989,27 @@
    "summary": "他社より安い理由は AIX【初期費用を説明】で送る"
   },
   {
+   "id": "d2ef6e7b-258f-4e43-9cea-6c6a319c1712",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "viewing_time"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "viewing"
+   ],
+   "requires": [
+    "viewing_booked"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "待ち合わせ",
+   "summary": "内覧日時確定後はAIX【待ち合わせ】で場所を送る、審査の話は別"
+  },
+  {
    "id": "d2f73ddf-0dec-4429-9a45-167271eebc03",
    "general": false,
    "about": "handling",
@@ -9558,6 +10088,21 @@
    "action": "aix",
    "aix": "物件ピックアップ / 物件オススメ / 全力サポート",
    "summary": "見積・物件送直後の『他はないですか』→AIX3択で別物件を提案（下書きがお客様文そのまま出さない）"
+  },
+  {
+   "id": "d423113f-2563-4ef5-a93b-9e0d2be3f5ad",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "統括は各ブレインの取扱説明書（得意・苦手・要る材料・返す物・外れ・時間・費用・当たり率）を持ち毎週直す"
   },
   {
    "id": "d433643b-f93c-4ebb-904a-47cb69a6ae67",
@@ -9888,6 +10433,21 @@
    "summary": "人が押したリセットを拡張が把握し、古い中身を取り除く"
   },
   {
+   "id": "da273581-e536-4783-809e-6e9dd90a33bf",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "返信の文は3つの確かめ（①聞かれた事に全部答えたか②根拠があるか③お客様の立場で読み直す）を設計図の段で行う"
+  },
+  {
    "id": "dacdd843-bcab-4d51-9380-f934c3625370",
    "general": false,
    "about": "content",
@@ -10157,6 +10717,21 @@
    "summary": "文の統括をブレインの統括と同じ形に細分化：土台→細分化→重要、場面×状態ごとの順番と根拠を持つ"
   },
   {
+   "id": "e1b7242e-ac51-4e69-b3a3-9c59037d520b",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "構成ブレインに意図を渡す。RAG で竹内さん実例から場面の形を引く。"
+  },
+  {
    "id": "e1d6829e-64b1-4a17-b9bd-97a9a2be53cc",
    "general": true,
    "about": "system",
@@ -10370,6 +10945,21 @@
    "summary": "火災保険が月額で額が決まらない時は分かる分だけ足し、確定にしない"
   },
   {
+   "id": "e5586d20-ca6e-4c0f-ba23-814daf097c7a",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "全ての文に構成ブレインを置く。統括→構成→書き手→安全線チェック。"
+  },
+  {
    "id": "e5927f92-d81c-4ca5-9f92-f2df5a1d8f03",
    "general": true,
    "about": "system",
@@ -10477,6 +11067,27 @@
    "action": "style",
    "aix": null,
    "summary": "外す・入れるは1タスクごとにいま/完了/次を把握、箱ごと完了後に次へ"
+  },
+  {
+   "id": "e7b393d1-6b0f-44c3-bbf5-bc1f9292c73f",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [
+    "after_promise"
+   ],
+   "stages": [
+    "viewing"
+   ],
+   "requires": [
+    "viewing_booked"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "内覧後に家族と相談すると言った時→お客様本人からの連絡を待つ。内覧の内容を挨拶に入れる"
   },
   {
    "id": "e7e50939-8847-4e6d-8c0d-27d458267490",
@@ -10694,15 +11305,12 @@
    "about": "handling",
    "match": "any",
    "triggers": [
-    "apply_intent",
-    "screening_concern"
+    "availability"
    ],
    "qualifiers": [
     "after_promise"
    ],
-   "stages": [
-    "applying"
-   ],
+   "stages": [],
    "requires": [
     "promise_open"
    ],
@@ -10726,6 +11334,27 @@
    "action": "reply",
    "aix": null,
    "summary": "スクロール定着関所：1件ずつ操作→scrollIntoView→押す→form 残がある限り次フェーズ禁止"
+  },
+  {
+   "id": "ecbb5cac-898a-4ce5-8dad-ea787bd8c763",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "considering"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "applying"
+   ],
+   "requires": [],
+   "excludes": [
+    "applied"
+   ],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "検討中の番にフォーマット送信前は『申込情報を受け取りました』を書かない"
   },
   {
    "id": "ecc7507c-49e3-436d-bcc9-a9ca9f5cb226",
@@ -10758,6 +11387,25 @@
    "action": "reply",
    "aix": null,
    "summary": "リアプロ左帯の絞り込み+は一番内側ボタンを押す・外側箱に学習位置を当てない"
+  },
+  {
+   "id": "ed57cb41-544a-4279-953f-252a32fc43b0",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "apply_intent"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "applying"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "申込時は入居希望日を待たずフォーマットを同時送信"
   },
   {
    "id": "eda23c77-db74-4a35-be35-1cb160bb3cc4",
@@ -10943,6 +11591,27 @@
    "summary": "物件検索の条件読み取りとブレイン把握の分析・直しを最優先に実行"
   },
   {
+   "id": "f27a5d8d-ccdc-4baa-8ccd-3b02d4e3df9f",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "property_fact"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "viewing"
+   ],
+   "requires": [
+    "viewing_booked"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "内覧当日の駐車場の質問は、近隣設備ではなく当日の対応を答える"
+  },
+  {
    "id": "f30352d9-070d-4dba-8833-e9b02196dea9",
    "general": false,
    "about": "handling",
@@ -11095,6 +11764,27 @@
    "summary": "文の設計図（段の構成・場面の狙い・形の変え方）を先に決め、決まりの重なりを解く"
   },
   {
+   "id": "f5df34a7-2cd8-47ab-926a-188e35486558",
+   "general": false,
+   "about": "content",
+   "match": "any",
+   "triggers": [
+    "viewing_request"
+   ],
+   "qualifiers": [
+    "vacating"
+   ],
+   "stages": [
+    "viewing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "内覧誘導",
+   "summary": "退去予定の部屋の内覧誘導に退去予定日を入れる"
+  },
+  {
    "id": "f64e0f5d-5bd3-4d6f-ae05-bd203cc5f50e",
    "general": true,
    "about": "system",
@@ -11146,6 +11836,21 @@
    "action": "style",
    "aix": null,
    "summary": "人の動きの停止は「わざとの待ち」として印を立て、見張りが止まりと数えない"
+  },
+  {
+   "id": "f7448706-c999-44a2-98b0-f1347170229a",
+   "general": true,
+   "about": "system",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "弱い部分は実際に何が必要かまで細分化して型ごとに改善する"
   },
   {
    "id": "f76d6838-d749-432f-bc33-350e718f18f3",
@@ -11305,6 +12010,23 @@
    "action": "reply",
    "aix": null,
    "summary": "見送り（パス）は受け止めの返信をする"
+  },
+  {
+   "id": "f8b1f1dc-40f5-4a37-a36e-b0b371f8c780",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "considering"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "迷っている番は推すか受け止めるかの2択で前に進める（決め打ちにしない）"
   },
   {
    "id": "f8e764c3-0e11-49ff-aca7-bee03d448b93",
@@ -11678,6 +12400,30 @@
    "action": "reply",
    "aix": null,
    "summary": "「キタ」の起点は梅田のまとまり（大阪・梅田・東梅田・西梅田・北新地）"
+  },
+  {
+   "id": "ff29aaf3-41fa-4eff-bac3-b5034233b359",
+   "general": false,
+   "about": "content",
+   "match": "all",
+   "triggers": [
+    "availability",
+    "viewing_request"
+   ],
+   "qualifiers": [
+    "results_ready"
+   ],
+   "stages": [
+    "viewing"
+   ],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "物件確認した",
+   "summary": "物件確認で会話を合わせる時は今の話題（内覧）を落とさない"
   },
   {
    "id": "ff3eaa38-e152-4c64-abd9-92e5acc8c0ca",
