@@ -1,8 +1,9 @@
 // 2026-12-23 W2（統括役の頼み・KB a42e7458）: 本物の外れの表を試験の問題にする部品（scripts/lib/realmiss-table.ts）
 // 実行: npx tsx scripts/lib/__tests__/realmiss-table.test.ts
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
-  aiCodesOf, aixCodeOf, assignExisting, MUSTNOT_PROMISE_TAG, OUT_OF_SCOPE_SCENE_RE, burstRouteOf, existingIdNear, watchIdOfSpec, fulfilCodeOf, greetingOnlyFirstSend, guardSpecOf, missSkipReason, missSpecOf, pickGuards, problemPiiLeft, replyCodesOf, SKIP, spread, staffAixTypesOf, staffCodesOf,
+  aiCodesOf, aixCodeOf, assignExisting, MUSTNOT_PROMISE_TAG, OWNER_ACCEPT_TAG, ownerAcceptOf, OUT_OF_SCOPE_SCENE_RE, burstRouteOf, existingIdNear, watchIdOfSpec, fulfilCodeOf, greetingOnlyFirstSend, guardSpecOf, missSkipReason, missSpecOf, pickGuards, problemPiiLeft, replyCodesOf, SKIP, spread, staffAixTypesOf, staffCodesOf,
   type RealmissRow, type TurnClassLite,
 } from "../realmiss-table";
 import { judgePath, brainPathCode } from "../brain-exam-score";
@@ -171,5 +172,34 @@ t("メールが残った → 外す", problemPiiLeft({ staffText: "abc.def@examp
 t("伏せた印のメール（yuma@example.com）は個人の値でない", problemPiiLeft({ staffText: "yuma@example.com にお送りします" }) === null);
 t("お客様の名前が残った → 外す", problemPiiLeft({ staffText: "山田さん お世話になっております" }, ["山田"]) === "お客様の名前");
 t("英字の名前は語の境で（短すぎる名前は見ない）", problemPiiLeft({ customer: "itemの件" }, ["it"]) === null && problemPiiLeft({ customer: "Kenji です" }, ["kenji"]) === "お客様の名前" && problemPiiLeft({ customer: "Kenjiro です" }, ["Kenji"]) === null);
+
+// ─── 2026-12-23 W2（統括役 12/23）: 竹内さんの決め（P1）で正解を上書き（スタッフの一手が決めと違う番・実物 22252 の形・文は作り物） ───
+const g22252 = row({ id: 22252, scene_key: "返信:条件提示", conv_status: "hearing", verdict_detail: { reason: "text_but_aix", path: "返信", staff_aix: ["condition_hearing"], draft_acts: ["pickup_promise"], staff_acts: ["pickup_promise"], missing_acts: [], extra_acts: [], facts: { conflict: ["name"], draftOnly: [], staffOnly: ["property"] } },
+  staff_aix: [{ aix_type: "condition_hearing", at: at(1143), burst: true, by: "employee" }], staff_texts: [{ text: "はじめまして！！物件番号お送りいただけましたら詳細お送りさせて頂きます！！", at: at(1143), burst: true }, { text: "こちらのフォーマットお送りいただけましたらピックアップさせて頂きます！！", at: at(1144), burst: true }],
+  draft_last: "はじめまして！！難波周辺からオススメできるお部屋をピックアップしてお送りさせて頂きます！！" });
+const c22252 = cls({ staffRoute: "aix", aiRoute: "reply", cause: "aix_as_reply" });
+const OWN = { accept: ["AIX:property_check_result"], kb: "b13a287b", why: "SNS の最初の通の物件の詳細" };
+const s0 = missSpecOf(g22252, c22252, "M", W, { includeM: true });
+const s1 = missSpecOf(g22252, c22252, "M", W, { includeM: true, owner: OWN });
+t("決めの上書きなし: 正解はスタッフの道（条件ヒアリング）", "spec" in s0 && s0.spec.accept.includes("AIX:condition_hearing") && !s0.spec.tags.some((x) => x.startsWith("決め:")));
+t("決めの上書き: 正解は決めの道・言ってはいけない道は AI の道のまま・札 決め:<kb>＋正解:竹内さんの決め・表の staff はスタッフの道のまま",
+  "spec" in s1 && "spec" in s0 && s1.spec.accept.join() === "AIX:property_check_result" && s1.spec.mustNot.join() === s0.spec.mustNot.join() && s1.spec.mustNot.length > 0
+  && s1.spec.tags.includes("決め:b13a287b") && s1.spec.tags.includes(OWNER_ACCEPT_TAG) && s1.meta.staffCodes.join() === s0.meta.staffCodes.join() && s1.meta.ownerKb === "b13a287b" && (s1.meta.ownerAccept ?? []).join() === "AIX:property_check_result"
+  && s1.spec.why.includes("竹内さんの決め b13a287b") && s1.spec.why.includes("AIX:condition_hearing"));
+t("AI がもう決めの道なら外れにしない（同じ符号）", (() => { const o = missSpecOf(g22252, c22252, "M", W, { includeM: true, owner: { accept: s0 && "spec" in s0 ? s0.spec.mustNot : [], kb: "b13a287b" } }); return "skip" in o && o.skip === SKIP.sameCode; })());
+t("上書きの欄の門: accept が空・kb が id 頭8字でない・kb が無い は使わない", ownerAcceptOf({ accept: [], kb: "b13a287b" }) === null && ownerAcceptOf({ accept: ["AIX:property_check_result"], kb: "b13a287" }) === null && ownerAcceptOf({ accept: ["AIX:property_check_result"] }) === null && ownerAcceptOf(null) === null
+  && ownerAcceptOf({ accept: ["AIX:property_check_result", "AIX:property_check_result"], kb: "b13a287b" })?.accept.join() === "AIX:property_check_result");
+// 置き場の3つ（型の字のファイルの read・spec.json・表のファイル）が同じ正解（作り直しても戻らない・手で片方だけ直していない）
+{
+  const types = JSON.parse(readFileSync("scripts/brain-exam/realmiss-types-1202-1219.json", "utf8")) as { read: Record<string, unknown> };
+  const spec = JSON.parse(readFileSync("scripts/brain-exam/spec.json", "utf8")) as Array<{ id: string; watch?: number; accept: string[]; tags: string[] }>;
+  const table = JSON.parse(readFileSync("scripts/brain-exam/realmiss-table.json", "utf8")) as { windows: Record<string, { rows: Array<{ id: string; watch: number; ownerAccept?: string[]; ownerKb?: string }> }> };
+  for (const [wid, note] of Object.entries(types.read)) {
+    const o = ownerAcceptOf(note as never); if (!o) continue;
+    const sp = spec.find((x) => x.watch === Number(wid) && x.tags.includes("realmiss-1202-1219"));
+    const tr = table.windows["1202-1219"].rows.find((x) => x.watch === Number(wid));
+    t(`上書き #${wid}: spec の正解・札と表の行が read と同じ`, !!sp && sp.accept.join() === o.accept.join() && sp.tags.includes(`決め:${o.kb}`) && !!tr && tr.ownerKb === o.kb && (tr.ownerAccept ?? []).join() === o.accept.join());
+  }
+}
 
 console.log(`realmiss-table ok ${n}`);

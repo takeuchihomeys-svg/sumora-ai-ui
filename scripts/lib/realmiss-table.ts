@@ -172,8 +172,23 @@ export const SKIP = {
 
 const nonName = (v: unknown) => arr(v).map(String).filter((k) => k !== "name");
 /** 外れの番の外す理由（無ければ null）。type は人が付けた型の字（M・?・S 等・無ければ "-"） */
-/** 外れの番の扱いの選び（includeM: 型M も問題にする・drop: 目で読んで外す理由・tags: 目で読んで足す札） */
-export type MissOpts = { includeM?: boolean; drop?: string | null; tags?: ReadonlyArray<string> };
+/** 外れの番の扱いの選び（includeM: 型M も問題にする・drop: 目で読んで外す理由・tags: 目で読んで足す札・owner: 竹内さんの決めで正解を上書き） */
+export type MissOpts = { includeM?: boolean; drop?: string | null; tags?: ReadonlyArray<string>; owner?: OwnerAccept | null };
+/**
+ * 2026-12-23 W2（統括役 12/23「試験の正解は竹内さんの決め（P1）に合わせる・スタッフの一手が決めと違う番は決めの方を正解に」・#1415 の正解の根拠の KB と同じ考え）:
+ *   実物 22252（q778・会話 58c6fcc5）: スタッフ（従業員）は物件番号を聞いて AIX【条件ヒアリング】、竹内さんの決め b13a287b は AIX【物件確認した】。
+ *   表の正解はスタッフの道で作るので、決めの直し（FIRST_CONTACT_SNS_DETAIL_CHECK）が当たっても外れに数えた。→ 型の字のファイルの read に accept・kb を書いた番は決めの道を正解にする。
+ *   kb は KB の id 頭8字（札「決め:<kb>」にもする）。スタッフの道は表の staff のまま残す（何と違ったかを見える形に）
+ */
+export type OwnerAccept = { accept: ReadonlyArray<string>; kb: string; why?: string };
+export const OWNER_KB_RE = /^[0-9a-f]{8}$/;
+/** 正解を上書きする決め（read の欄）。accept が空・kb が id 頭8字でない物は使わない（null） */
+export function ownerAcceptOf(note: { accept?: unknown; kb?: unknown; why?: unknown } | null | undefined): OwnerAccept | null {
+  const accept = arr(note?.accept).map(String).map((x) => x.trim()).filter(Boolean);
+  const kb = String(note?.kb ?? "").trim();
+  if (!accept.length || !OWNER_KB_RE.test(kb)) return null;
+  return { accept: uniq(accept), kb, why: typeof note?.why === "string" ? note.why : undefined };
+}
 export function missSkipReason(r: RealmissRow, c: TurnClassLite, type: string, opts: MissOpts = {}): string | null {
   if (c.skip === "test") return SKIP.test;
   if (c.skip === "post_apply" || c.skip === "out_of_scope" || outOfScopeScene(r)) return SKIP.post;
@@ -196,7 +211,9 @@ export type TableSpec = {
   watch: number;
 };
 /** burstMoved: まとまりの道が本番の物差し（classifyTurn・まとまりの外の AIX も数える）と違う番 */
-export type TableMeta = { watchId: number; kind: "miss" | "guard"; scene: string; missType: string; aiCodes: string[]; staffCodes: string[]; writer: "takeuchi" | "employee"; staffOnlyAix: boolean; burstMoved: boolean };
+export type TableMeta = { watchId: number; kind: "miss" | "guard"; scene: string; missType: string; aiCodes: string[]; staffCodes: string[]; writer: "takeuchi" | "employee"; staffOnlyAix: boolean; burstMoved: boolean; ownerAccept?: string[]; ownerKb?: string };
+/** 竹内さんの決めで正解を上書きした番の札（決め:<kb> と一緒に付ける） */
+export const OWNER_ACCEPT_TAG = "正解:竹内さんの決め";
 export const TABLE_SOURCE = "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）";
 /** 札（spec.json の tags）。期間ごと: realmiss-<窓>・guard-<窓> */
 export function tableTag(kind: "miss" | "guard", windowKey: string): string { return `${kind === "miss" ? "realmiss" : "guard"}-${windowKey}`; }
@@ -210,22 +227,24 @@ export function missSpecOf(r: RealmissRow, c: TurnClassLite, type: string, windo
   const staffRoute = burstRouteOf(r) ?? c.staffRoute;
   if (!staffRoute) return { skip: SKIP.noAccept };
   const burstMoved = staffRoute !== c.staffRoute;
-  const accept = staffCodesOf(r, staffRoute);
-  if (!accept.length) return { skip: SKIP.noAccept };
+  const staffAccept = staffCodesOf(r, staffRoute);
+  if (!staffAccept.length) return { skip: SKIP.noAccept };
+  const owner = opts.owner ? ownerAcceptOf(opts.owner) : null;
+  const accept = owner ? [...owner.accept] : staffAccept;
   const ai = aiCodesOf(r, c.aiRoute);
   const mustNot = ai.filter((x) => !accept.includes(x));
   // 道の符号が同じ: まとまりで見て道が動いた番・まとまりの後の AIX で約束を果たした番は「まとまりで一致」、それ以外は中身だけの外れ
-  if (!mustNot.length) return { skip: burstMoved || accept.length > staffCodesBurstOnly(r, staffRoute).length ? SKIP.burstSame : SKIP.sameCode };
+  if (!mustNot.length) return { skip: !owner && (burstMoved || accept.length > staffCodesBurstOnly(r, staffRoute).length) ? SKIP.burstSame : SKIP.sameCode };
   const vd = r.verdict_detail ?? {};
   const staffOnlyAix = staffRoute === "aix" && nonName((vd.facts as { staffOnly?: unknown } | undefined)?.staffOnly).length > 0;
   const writer: TableMeta["writer"] = c.writerTakeuchi ? "takeuchi" : "employee";
   const pair = `${c.aiRoute === "aix" ? "AIX" : "返信"}→${staffRoute === "aix" ? "AIX" : "返信"}`;
   const tags = [tableTag("miss", windowKey), `外れ:${pair}`, `型:${type || "-"}`, writer === "takeuchi" ? "書き手:竹内さん" : "書き手:従業員", ...(staffOnlyAix ? ["スタッフだけ:AIX"] : []), ...(burstMoved ? ["まとまりで道が動いた"] : []),
-    ...(type === "M" ? ["型M"] : []), ...(mustNot.some((x) => x.startsWith("2段:")) ? [MUSTNOT_PROMISE_TAG] : []), ...(opts.tags ?? [])];
-  const main = accept.filter((x) => !x.startsWith("2段") || (staffRoute === "reply" && replyCodesOfRow(r).includes(x)));
-  const extra = accept.filter((x) => !main.includes(x));
-  const why = `本物の外れ（見張り #${r.id}・${r.scene_key || "場面なし"}）: 本番の AI は ${ai.join("・")}、スタッフは返事のまとまりで ${main.join("・") || "返信"}${extra.length ? `（その AIX を果たす約束 ${extra.join("・")} も可）` : ""}。道だけを見る（言葉の採点なし）`;
-  return { spec: { conv: r.conversation_id, at: atOf(r), watch: r.id, type: "本物の外れ", accept, mustNot, why, tags, stage: "draft", source: TABLE_SOURCE, addedBy: "W2 realmiss-table-build" }, meta: { watchId: r.id, kind: "miss", scene: r.scene_key || "場面なし", missType: type || "-", aiCodes: ai, staffCodes: accept, writer, staffOnlyAix, burstMoved } };
+    ...(type === "M" ? ["型M"] : []), ...(mustNot.some((x) => x.startsWith("2段:")) ? [MUSTNOT_PROMISE_TAG] : []), ...(owner ? [`決め:${owner.kb}`, OWNER_ACCEPT_TAG] : []), ...(opts.tags ?? [])];
+  const main = staffAccept.filter((x) => !x.startsWith("2段") || (staffRoute === "reply" && replyCodesOfRow(r).includes(x)));
+  const extra = staffAccept.filter((x) => !main.includes(x));
+  const why = `本物の外れ（見張り #${r.id}・${r.scene_key || "場面なし"}）: 本番の AI は ${ai.join("・")}、スタッフは返事のまとまりで ${main.join("・") || "返信"}${extra.length ? `（その AIX を果たす約束 ${extra.join("・")} も可）` : ""}。道だけを見る（言葉の採点なし）${owner ? `。正解は竹内さんの決め ${owner.kb} の ${accept.join("・")}（スタッフの一手と決めが違う番＝決めを正解に）` : ""}`;
+  return { spec: { conv: r.conversation_id, at: atOf(r), watch: r.id, type: "本物の外れ", accept, mustNot, why, tags, stage: "draft", source: TABLE_SOURCE, addedBy: "W2 realmiss-table-build" }, meta: { watchId: r.id, kind: "miss", scene: r.scene_key || "場面なし", missType: type || "-", aiCodes: ai, staffCodes: staffAccept, writer, staffOnlyAix, burstMoved, ...(owner ? { ownerAccept: accept, ownerKb: owner.kb } : {}) } };
 }
 /** まとまりの送信だけの符号（まとまりの後に果たした約束を足す前） */
 function staffCodesBurstOnly(r: RealmissRow, staffRoute: "reply" | "aix"): string[] {

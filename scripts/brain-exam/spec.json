@@ -18202,12 +18202,12 @@
   "watch": 22252,
   "type": "本物の外れ",
   "accept": [
-   "AIX:condition_hearing"
+   "AIX:property_check_result"
   ],
   "mustNot": [
    "2段:pickup"
   ],
-  "why": "本物の外れ（見張り #22252・返信:条件提示）: 本番の AI は 2段:pickup、スタッフは返事のまとまりで AIX:condition_hearing。道だけを見る（言葉の採点なし）",
+  "why": "本物の外れ（見張り #22252・返信:条件提示）: 本番の AI は 2段:pickup、スタッフは返事のまとまりで AIX:condition_hearing。道だけを見る（言葉の採点なし）。正解は竹内さんの決め b13a287b の AIX:property_check_result（スタッフの一手と決めが違う番＝決めを正解に）",
   "tags": [
    "realmiss-1202-1219",
    "外れ:返信→AIX",
@@ -18215,7 +18215,9 @@
    "書き手:従業員",
    "スタッフだけ:AIX",
    "型M",
-   "言ってはいけない:スタッフに無い約束"
+   "言ってはいけない:スタッフに無い約束",
+   "決め:b13a287b",
+   "正解:竹内さんの決め"
   ],
   "stage": "draft",
   "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",

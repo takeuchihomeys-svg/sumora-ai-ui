@@ -668,9 +668,15 @@
       "書き手:従業員",
       "スタッフだけ:AIX",
       "型M",
-      "言ってはいけない:スタッフに無い約束"
+      "言ってはいけない:スタッフに無い約束",
+      "決め:b13a287b",
+      "正解:竹内さんの決め"
      ],
-     "staffOnlyAix": true
+     "staffOnlyAix": true,
+     "ownerAccept": [
+      "AIX:property_check_result"
+     ],
+     "ownerKb": "b13a287b"
     },
     {
      "id": "q662",
