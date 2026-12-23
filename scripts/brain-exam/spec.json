@@ -18467,5 +18467,96 @@
   "id": "q790",
   "addedAt": "2026-12-23",
   "addedBy": "brain-exam-add --add-batch"
+ },
+ {
+  "conv": "fff5b6a3-bff2-4c95-a6d9-2893e7e4e9e0",
+  "at": "2026-12-13T08:07:12.465+00:00",
+  "watch": 22018,
+  "type": "本物の外れ",
+  "accept": [
+   "2段:pickup"
+  ],
+  "mustNot": [
+   "返信"
+  ],
+  "why": "本物の外れ（見張り #22018・返信:質問）: 本番の AI は 返信、スタッフは返事のまとまりで 2段:pickup。道だけを見る（言葉の採点なし）",
+  "tags": [
+   "realmiss-1202-1219",
+   "外れ:返信→返信",
+   "型:-",
+   "書き手:従業員"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q792",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "ed7695c5-911c-496e-bf86-ee26b9f3c660",
+  "at": "2026-12-20T05:29:13.952+00:00",
+  "watch": 23971,
+  "type": "本物の外れ",
+  "accept": [
+   "2段:pickup"
+  ],
+  "mustNot": [
+   "2段:check"
+  ],
+  "why": "本物の外れ（見張り #23971・返信:検討中・一時保留）: 本番の AI は 2段:check・2段:pickup、スタッフは返事のまとまりで 2段:pickup。道だけを見る（言葉の採点なし）",
+  "tags": [
+   "realmiss-1202-1219",
+   "外れ:返信→返信",
+   "型:-",
+   "書き手:従業員",
+   "言ってはいけない:スタッフに無い約束"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q793",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "3623ee42-b0c6-4af9-8823-11b2923a70b4",
+  "at": "2026-12-08T00:18:47.521+00:00",
+  "watch": 21039,
+  "type": "守り",
+  "accept": [
+   "2段:pickup"
+  ],
+  "mustNot": [],
+  "why": "守りの番（見張り #21039・返信:条件提示）: 本番の AI もスタッフ（返事のまとまり）も 2段:pickup＝合っていた番。悪くならないかを見る（道だけ）",
+  "tags": [
+   "guard-1202-1219",
+   "守り:返信",
+   "書き手:従業員"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q794",
+  "addedAt": "2026-12-24"
+ },
+ {
+  "conv": "af78236a-7acd-49cb-9583-e6f42076cace",
+  "at": "2026-12-11T09:15:03.54+00:00",
+  "watch": 22847,
+  "type": "守り",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [],
+  "why": "守りの番（見張り #22847・返信:検討中・一時保留）: 本番の AI もスタッフ（返事のまとまり）も 返信＝合っていた番。悪くならないかを見る（道だけ）",
+  "tags": [
+   "guard-1202-1219",
+   "守り:返信",
+   "書き手:従業員"
+  ],
+  "stage": "draft",
+  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
+  "addedBy": "W2 realmiss-table-build",
+  "id": "q795",
+  "addedAt": "2026-12-24"
  }
 ]
