@@ -16089,34 +16089,6 @@
   "watch": 20826
  },
  {
-  "conv": "4e5daff0-73a1-4999-82ce-c8bba0dc82e5",
-  "at": "2026-12-08T01:53:05.229+00:00",
-  "type": "本物の外れ",
-  "accept": [
-   "返信",
-   "2段:check"
-  ],
-  "mustNot": [
-   "2段:estimate"
-  ],
-  "why": "本物の外れ（見張り #21054・返信:質問）: 本番の AI は 2段:check・2段:estimate、スタッフは返事のまとまりで 返信（その AIX を果たす約束 2段:check も可）。道だけを見る（言葉の採点なし）",
-  "tags": [
-   "realmiss-1202-1219",
-   "外れ:返信→返信",
-   "型:C",
-   "書き手:従業員",
-   "まとまりで道が動いた",
-   "言ってはいけない:スタッフに無い約束",
-   "頼まれていない約束（入口で外れ）"
-  ],
-  "stage": "draft",
-  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
-  "addedBy": "W2 realmiss-table-build",
-  "id": "q684",
-  "addedAt": "2026-12-23",
-  "watch": 21054
- },
- {
   "conv": "af78236a-7acd-49cb-9583-e6f42076cace",
   "at": "2026-12-11T00:06:11.623+00:00",
   "type": "本物の外れ",
@@ -16187,31 +16159,6 @@
   "id": "q687",
   "addedAt": "2026-12-23",
   "watch": 22893
- },
- {
-  "conv": "e2c6d9ce-65f0-4c92-8f4a-28fc94f4e93a",
-  "at": "2026-12-12T01:36:05.691+00:00",
-  "type": "本物の外れ",
-  "accept": [
-   "2段:check"
-  ],
-  "mustNot": [
-   "2段:estimate"
-  ],
-  "why": "本物の外れ（見張り #22969・返信:条件提示）: 本番の AI は 2段:check・2段:estimate、スタッフは返事のまとまりで 2段:check。道だけを見る（言葉の採点なし）",
-  "tags": [
-   "realmiss-1202-1219",
-   "外れ:返信→返信",
-   "型:C",
-   "書き手:従業員",
-   "言ってはいけない:スタッフに無い約束"
-  ],
-  "stage": "draft",
-  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
-  "addedBy": "W2 realmiss-table-build",
-  "id": "q688",
-  "addedAt": "2026-12-23",
-  "watch": 22969
  },
  {
   "conv": "c5cda84c-d72c-4346-be11-05250bccf7d9",

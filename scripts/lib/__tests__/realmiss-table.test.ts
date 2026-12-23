@@ -225,6 +225,16 @@ t("上書きの欄の門: accept が空・kb が id 頭8字でない・kb が無
   const o638 = ownerAcceptOf(types.read["23580"] as never);
   const sp638 = spec.find((x) => x.id === "q638");
   t("上書き #23580: q638 の正解は決め fa3c2889 の 返信・2段:check（read と spec がそろう）", o638?.kb === "fa3c2889" && o638.accept.join() === "返信,2段:check" && sp638?.accept.join() === "返信,2段:check" && !!sp638?.tags.includes("決め:fa3c2889"));
+  // 2026-12-24 W2（統括役の了承 12/24・型C）: 持ち込みの物件の約束は竹内さんの決め 44fd05d5（募集状況の確認＋最大限割引した初期費用の御見積書の両方）。
+  //   #21054（q684）・#22969（q688）は AI が両方を約束し社員が確認だけ＝AI の道が決めの中で同じ符号＝表にも spec にも無い（作り直しの下見でも 外す: 同じ符号）
+  for (const [wid, qid] of [["21054", "q684"], ["22969", "q688"]] as const) {
+    const o = ownerAcceptOf(types.read[wid] as never);
+    t(`上書き #${wid}: 決め 44fd05d5 の 確認＋見積の両方・表にも spec にも無い・理由は同じ符号`, o?.kb === "44fd05d5" && o.accept.join() === "2段:check,2段:estimate"
+      && !table.windows["1202-1219"].rows.some((x) => x.watch === Number(wid) || x.id === qid) && !spec.some((x) => x.id === qid || x.watch === Number(wid))
+      && table.windows["1202-1219"].ownerOutcome?.[wid] === `外す: ${SKIP.sameCode}`);
+  }
+  // 決めの形: kb に 44fd05d5 を書いた上書きは確認と見積の両方を正解に持つ（片方だけにすると決めと違う正解になる）
+  for (const [wid, note] of Object.entries(types.read)) { const o = ownerAcceptOf(note as never); if (!o || !ownerKbsOf(o).includes("44fd05d5")) continue; t(`上書き #${wid}: 決め 44fd05d5 は確認と見積の両方`, o.accept.includes("2段:check") && o.accept.includes("2段:estimate")); }
 }
 
 console.log(`realmiss-table ok ${n}`);
