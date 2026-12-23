@@ -1,6 +1,6 @@
 // scripts/lib/__tests__/owner-feedback-check.test.ts — 指摘の型の点検の純関数（2026-11-21 作業員N）
 //   実行: npx tsx scripts/lib/__tests__/owner-feedback-check.test.ts
-import { multiMeaningKeys, gapOwnerOf } from "../../owner-feedback-check";
+import { multiMeaningKeys, gapOwnerOf, mergeCheckDetail } from "../../owner-feedback-check";
 import { weakLinksOf } from "../../check-linkage";
 import { missOf } from "../../check-conductor";
 
@@ -34,6 +34,13 @@ t("段から持ち主", gapOwnerOf({ kind: "not_subdivided", title: "連携の�
 t("check は H・staff は M（統括役の決め 11/21）", gapOwnerOf({ kind: "not_subdivided", title: "連携の地図の段 check: 値の来る所が決まっていない行 1" }) === "作業員H" && gapOwnerOf({ kind: "not_subdivided", title: "連携の地図の段 staff: 値の来る所が決まっていない行 3" }) === "作業員M");
 t("決まらない段は統括役", gapOwnerOf({ kind: "not_subdivided", title: "連携の地図の段 zzz: 値の来る所が決まっていない行 1" }) === "統括役");
 t("型から持ち主", gapOwnerOf({ kind: "unread", title: "読めていない" }) === "作業員G" && gapOwnerOf({ kind: "other", title: "x" }) === "統括役");
+
+// 2026-12-23 作業員W1: 型が複数ある行の点検の記録（前は最後の型で上書き・P515 は穴 7＋1 なのに 0）
+const m1 = mergeCheckDetail(null, [{ kind: "not_subdivided", ran: "地図", gaps: Array.from({ length: 7 }, (_, i) => ({ title: "g" + i })) }, { kind: "no_measure", ran: "台本", gaps: [{ title: "m" }] }, { kind: "exam", ran: "係", gaps: [] }], "2026-12-23T05:00:00Z");
+t("点検の記録: 型ごとに残し、穴の数は合計（7＋1＋0）", m1.gaps === 8 && Object.keys(m1.detail.by_kind).length === 3 && m1.detail.by_kind.not_subdivided.gaps.length === 7);
+const m2 = mergeCheckDetail(m1.detail, [{ kind: "no_measure", ran: "台本", gaps: [] }], "2026-12-24T05:00:00Z");
+t("点検の記録: 次の回はその型だけ差し替え、前の型は残す", m2.gaps === 7 && m2.detail.by_kind.no_measure.at === "2026-12-24T05:00:00Z" && m2.detail.by_kind.not_subdivided.at === "2026-12-23T05:00:00Z");
+t("点検の記録: 前の形（{ran,gaps,note}）は捨てて by_kind から", mergeCheckDetail({ ran: "x", gaps: ["a", "b"], note: null }, [{ kind: "unread", ran: "読み", gaps: [{ title: "u" }] }], "t").gaps === 1);
 
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);
