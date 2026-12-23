@@ -1,6 +1,6 @@
 // H4（本質に無い確認の約束）を往復の型が方向を上書きした4型だけ出口で消す（h4-cell-strip.ts・2026-12-10 作業員F）
 // 実行: npx tsx app/lib/__tests__/h4-cell-strip.test.ts
-import { h4CellStrip, H4_STRIP_CELLS } from "../h4-cell-strip";
+import { h4CellStrip, H4_STRIP_CELLS, isConditionalConfirmLine } from "../h4-cell-strip";
 import type { TurnContract } from "../turn-contract";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, d?: unknown) => { if (ok) pass++; else { fail++; console.log("  NG  " + n + (d !== undefined ? "  " + JSON.stringify(d) : "")); } };
@@ -22,5 +22,31 @@ t("守り: 本質がブレインでない（ledger）", h4CellStrip({ ...base, c
 t("守り: 行の一部だけの約束は消さない", h4CellStrip({ ...base, draft: "かしこまりました！！ 管理会社に確認出来次第ご連絡させて頂きます！！\n902号室で進めます！！" }) === null);
 t("守り: 消すと本文が残らない", h4CellStrip({ ...base, draft: "管理会社に確認出来次第ご連絡させて頂きます！！" }) === null);
 t("守り: 確認の約束が無い", h4CellStrip({ ...base, draft: "かしこまりました！！\n902号室で進めさせて頂きます！！" }) === null);
+
+// ── 2026-12-24 作業員W2: 行ごとの確認の約束を全部消す・条件付きの誘いは触らない・並行しての頭（本番30日の H4 の送った番を目で読んだ物の形）
+// q597（54f412ce 12-10 CR_ANY）: 1行目だけ消すと2行目の「確認出来次第ご連絡」が主語なしで残っていた
+const Q597 = "かしこまりました！！\n1月ご入居ですと、先ほどのお部屋は1月でご入居出来る日程を管理会社に確認させて頂きます😊！！\n確認出来次第ご連絡させて頂きます！！";
+const r597 = h4CellStrip({ ...base, draft: Q597 });
+t("q597: 確認の約束の2行とも消す（2行目が残らない）", !!r597 && r597.text === "かしこまりました！！" && r597.removedLines.length === 2, r597);
+t("q597: 消した行は全部記録に（exitRec に渡す）", !!r597 && r597.removedLines[0].includes("管理会社に確認") && r597.removedLines[1].includes("確認出来次第ご連絡") && r597.removed === r597.removedLines[0], r597);
+// b37b3859 12-11 ANY_QUESTION: 消した行の次の「並行して、」の言い出しだけ外す
+const B37 = "〇〇さんお世話になっております！！\nはい！！\n303号室の12/30ご入居可否につきましては、管理会社に確認させて頂き、確認出来次第ご連絡させて頂きます！！\n並行して、内覧はご都合よろしいお日にち御座いますでしょうか！！\nお気に召されましたらお部屋ご案内させて頂きます！！";
+const rb = h4CellStrip({ ...base, cellId: "ANY_QUESTION", draft: B37 });
+t("b37b3859: 確認の行を消し、次の行の「並行して、」を外す", !!rb && !rb.text.includes("確認") && !rb.text.includes("並行して") && rb.text.includes("内覧はご都合よろしいお日にち") && rb.removedLines.length === 1, rb);
+t("並行して: 消した行のすぐ次でなければ外さない", (() => { const x = h4CellStrip({ ...base, draft: "並行して、新着も見ております！！\nかしこまりました！！\n管理会社に確認出来次第ご連絡させて頂きます！！\n902号室で進めます！！" }); return !!x && x.text.startsWith("並行して、新着") && x.text.includes("902号室で進めます"); })());
+// 9faff2ec 12-09 PS_QUESTION: 1行だけの時は今まで通り
+const r9 = h4CellStrip({ ...base, cellId: "PS_QUESTION", draft: "〇〇さんお世話になっております！！\n確認しご連絡させて頂きます😊！！\n初期費用につきましても、最大限割引させて頂きます！！\n\n気になるお部屋ございましたら、お気軽にお申し付けください😌！！" });
+t("9faff2ec: 1行だけの約束は今まで通り1行消す", !!r9 && !r9.text.includes("確認しご連絡") && r9.text.includes("最大限割引") && r9.removedLines.length === 1, r9);
+// 守り: お客様が送る事を条件にした確認（誘い）＝30日の3番すべてでスタッフも同じ意味を書いた
+t("守り: お送り頂き次第〜確認（誘い）は消さない", h4CellStrip({ ...base, draft: "かしこまりました！！\n他社様の物件もお送り頂き次第、募集状況を確認させて頂きます！！\nお気軽にお送りください😊！！" }) === null);
+t("守り: 誘いの行が1つでもあれば他の行も消さない", h4CellStrip({ ...base, draft: "かしこまりました！！\n管理会社に確認出来次第ご連絡させて頂きます！！\nお送りいただけましたら募集状況を確認させて頂きます！！" }) === null);
+t("条件付きの見分け: 送り頂き次第・いただけましたら・送って頂ければ・お送りください", ["お送り頂き次第、募集状況を確認させて頂きます", "お送りいただけましたら募集状況を確認させて頂きます", "URLを送って頂ければ確認させて頂きます", "お部屋お送りください！！確認させて頂きます"].every(isConditionalConfirmLine));
+t("条件付きの見分け: 済んだ事・こちらの連絡は条件ではない", !isConditionalConfirmLine("お送り頂きました物件の募集状況を確認させて頂きます") && !isConditionalConfirmLine("確認出来次第ご連絡させて頂きます！！") && !isConditionalConfirmLine("管理会社に確認させて頂きます"));
+t("済んだ事の「お送り頂きました物件の〜確認」は消す側", (() => { const x = h4CellStrip({ ...base, draft: "かしこまりました！！\nお送り頂きました物件の募集状況を確認させて頂きます！！\n902号室で進めます！！" }); return !!x && !x.text.includes("募集状況") && x.text.includes("902号室"); })());
+// 守り: 2行目が行の一部の約束なら何も消さない（半分だけ消すと文が崩れる）
+t("守り: 2つ目の約束が行の一部なら何も消さない", h4CellStrip({ ...base, draft: "かしこまりました！！\n管理会社に確認させて頂きます！！\n902号室で進めます！！確認出来次第ご連絡させて頂きます！！" }) === null);
+t("守り: 確認の約束が4行以上（確認が主の文）は消さない", h4CellStrip({ ...base, draft: "かしこまりました！！\nA号室の募集状況を確認させて頂きます！！\nB号室の募集状況を確認させて頂きます！！\nC号室の募集状況を確認させて頂きます！！\n確認出来次第ご連絡させて頂きます！！" }) === null);
+t("確認の約束が3行までは全部消す", (() => { const x = h4CellStrip({ ...base, draft: "かしこまりました！！\nA号室の募集状況を確認させて頂きます！！\nB号室の募集状況を確認させて頂きます！！\n確認出来次第ご連絡させて頂きます！！" }); return !!x && x.text === "かしこまりました！！" && x.removedLines.length === 3; })());
+t("守り: 全部消すと本文が残らない（2行とも約束）", h4CellStrip({ ...base, draft: "管理会社に確認させて頂きます！！\n確認出来次第ご連絡させて頂きます！！" }) === null);
 console.log(`h4-cell-strip: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
