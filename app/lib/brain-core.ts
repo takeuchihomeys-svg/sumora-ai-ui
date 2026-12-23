@@ -6956,6 +6956,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       }
       const keepHearing = finalAix === "condition_hearing" && !custSentConditionForm && !selfSendReply && (process.env.FIRST_CONTACT_KEEP_HEARING ?? "").toLowerCase() !== "off"
         && !pickupConditionsReady(pc, typedMessages.filter((m) => m.sender === "customer").map((m) => m.text ?? "")).ready;
+      (await import("@/app/lib/first-contact-ds0")).noteFirstContactDs0(markSink, decisionSource); // 2026-12-24 作業員W2（統括役・#1496）: 下で守りが上書きする前の出所を印 ds0:<出所> に残す（記録だけ・digest の ds0）
       if (keepHearing) {
         console.log(JSON.stringify({ tag: "brain:first-contact-keep-hearing", conversationId }));
         decisionSource = "guard:first_contact+keep_hearing";

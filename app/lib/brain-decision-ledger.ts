@@ -16,6 +16,7 @@ import { situationNowDigest } from "./situation-now";
 import { routeDigestOn, routeDigestOf } from "./apply-route-next";
 import { parseActionLedgerDigest } from "./action-ledger-digest";
 import { checkTagDigestStr } from "./check-tag";
+import { ds0FromMarks } from "./first-contact-ds0"; // 2026-12-24 作業員W2（統括役・#1496）: 初回の守りが上書きする前の出所
 
 /** 2026-11-11 作業員1（A1 ③）: 自己申告の鍵の印を digest に残すか（記録だけ・既定 off） */
 export function materialSideShadowOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -80,6 +81,9 @@ export function brainDecisionDigestExtra(meta: Record<string, unknown>, env: Rec
   if (typeof meta.near_opinion === "string" && meta.near_opinion) (out as Record<string, unknown>).nop = meta.near_opinion.slice(0, 60);
   if (meta.two_choice_mode === true) (out as Record<string, unknown>).tw = true;
   if (meta.pending_pickup === true) out.pp = true;
+  // 2026-12-24 作業員W2（統括役・#1496 の件数の直し）: 初回の守り（guard:first_contact）が ds を上書きする前の出所（印 ds0:<出所> から・記録だけ・ds の形は変えない）。
+  //   ds だけで決め打ちを数えると初回の番が隠れた（90日 2番）。数え方は scripts/audit-guard-hidden-source.ts（sourceBeforeGuard）
+  { const d0 = ds0FromMarks(meta.material_marks); if (d0) (out as Record<string, unknown>).ds0 = d0; }
   if (typeof meta.checkpoint_stage === "string" && meta.checkpoint_stage.trim()) out.cp = meta.checkpoint_stage.trim().slice(0, 20);
   if (typeof meta.closing_strategy === "string" && meta.closing_strategy.trim()) out.cs = meta.closing_strategy.trim().slice(0, 60);
   // 2026-10-28 作業員5: ブレインの今の状況（turn_contract.situation）は記録に残っていなかった＝AIX の文の試験（exam-aix-text --snap）で
