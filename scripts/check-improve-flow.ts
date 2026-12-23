@@ -1,0 +1,100 @@
+// scripts/check-improve-flow.ts — 改善を回す流れの詰まりの点検（事実を集めて scripts/lib/improve-flow-bottlenecks.ts で判定・LLM なし・軽い読みだけ＝昼も可）
+//
+// 2026-12-23 統括役（竹内さんの決め KB 9e0ef8e5）: 毎朝の自己改善（scripts/self-improve.ts の「芯: 改善の流れの詰まり」）と 3時間ごとの見回りから呼ぶ。
+//   読む物: quality_daily（watch:rollout・core:off_backlog）・rollout_overrides・exam_runs（名前と時刻だけ）・line_watch_turns（YUMA の会話の数だけ）・
+//           手元の試験の列（results/*.json の名前・係の鍵・conductor.log の末尾）。本文は読まない。
+// 実行: npx tsx --env-file=.env.local scripts/check-improve-flow.ts [--json]
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { existsSync, readdirSync, statSync, readFileSync, openSync, readSync, closeSync } from "node:fs";
+import { join } from "node:path";
+import { examCacheRoot } from "./lib/llm-cassette";
+import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
+import { judgeFlow, flowMorningLines, type FlowFacts, type FlowResult, type FlowRunner } from "./lib/improve-flow-bottlenecks";
+
+const H = 3_600_000, D = 24 * H;
+const RUNNER_LOCKS = ["run.lock", "run-remote-1.lock", "run-remote-2.lock"] as const;
+
+/** ファイルの末尾 bytes だけ読む（conductor.log は数十MB になるので全部は読まない） */
+function tailText(path: string, bytes = 2_000_000): string {
+  try {
+    const size = statSync(path).size;
+    const start = Math.max(0, size - bytes);
+    const fd = openSync(path, "r");
+    try { const buf = Buffer.alloc(size - start); readSync(fd, buf, 0, buf.length, start); return buf.toString("utf8"); } finally { closeSync(fd); }
+  } catch { return ""; }
+}
+
+/** 手元の試験の列の事実（係の鍵・48時間の結果の名前・24時間の「DBには残せません」の行） */
+export function localExamFacts(nowMs: number, root = join(examCacheRoot(), "exam-queue")): { runners: FlowRunner[]; fileLabels: string[]; noKeyLines: number } {
+  const started: number[] = [];
+  if (!existsSync(root)) return { runners: [], fileLabels: [], noKeyLines: 0 };
+  const runners: FlowRunner[] = RUNNER_LOCKS.map((name) => {
+    const p = join(root, name);
+    if (!existsSync(p)) return { name, exists: false, beatAgeMin: null };
+    try {
+      const j = JSON.parse(readFileSync(p, "utf8")) as { beatAt?: string; at?: string; startedAt?: string };
+      const beat = Date.parse(j.beatAt ?? j.at ?? "");
+      const st = Date.parse(j.startedAt ?? "");
+      if (Number.isFinite(st)) started.push(st);
+      return { name, exists: true, beatAgeMin: Number.isFinite(beat) ? Math.round((nowMs - beat) / 60_000) : null };
+    } catch { return { name, exists: true, beatAgeMin: null }; }
+  });
+  const resDir = join(root, "results");
+  const fileLabels = existsSync(resDir)
+    // .underlay は夜の土台の固まりの印（exam_runs には入れない・W2 12/23）
+    ? readdirSync(resDir).filter((f) => f.endsWith(".json") && !f.includes(".underlay")).filter((f) => { try { return nowMs - statSync(join(resDir, f)).mtimeMs <= 48 * H; } catch { return false; } }).map((f) => f.slice(0, -".json".length))
+    : [];
+  // 「DBには残せません」は、今の係の中で一番古い起動より後の行だけ数える（起動し直す前の古い係の行で、直した後も24時間赤が続かないように）
+  const since = new Date(Math.max(nowMs - 24 * H, ...(started.length === RUNNER_LOCKS.length ? [Math.min(...started)] : []))).toISOString();
+  const noKeyLines = tailText(join(root, "conductor.log")).split("\n").filter((l) => l.slice(0, 24) >= since && l.includes("no_service_key")).length;
+  return { runners, fileLabels, noKeyLines };
+}
+
+export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): Promise<FlowFacts> {
+  const local = localExamFacts(nowMs);
+  const [watchQ, overQ, yumaQ, backlogQ, brainQ, dbLabelsQ] = await Promise.all([
+    sb.from("quality_daily").select("day,value,n,detail").eq("metric", "watch:rollout").eq("scope", "all").order("day", { ascending: false }).limit(1),
+    sb.from("rollout_overrides").select("switch_name,stage,updated_at"),
+    sb.from("line_watch_turns").select("conversation_id", { count: "exact", head: true }).eq("conversation_id", YUMA_CONVERSATION_ID).gte("customer_turn_at", new Date(nowMs - 7 * D).toISOString()),
+    sb.from("quality_daily").select("day,value").eq("metric", "core:off_backlog").eq("scope", "all").order("day", { ascending: false }).limit(14),
+    // 実際に回った時刻（ran_at）で並べる（created_at は取り込みの時刻＝12/23 の入れ直しで全部新しくなる）
+    sb.from("exam_runs").select("label,ran_at,created_at").not("label", "ilike", "%tsc%").not("ran_at", "is", null).order("ran_at", { ascending: false }).limit(1),
+    local.fileLabels.length ? sb.from("exam_runs").select("label").in("label", local.fileLabels.slice(0, 300)) : Promise.resolve({ data: [] as Array<{ label: string }>, error: null }),
+  ]);
+  const w = ((watchQ.data ?? []) as Array<{ day: string; value: number | null; n: number | null; detail: { mode?: string } | null }>)[0];
+  const over = (overQ.data ?? []) as Array<{ switch_name: string; stage: string; updated_at: string | null }>;
+  const age = (r: { updated_at: string | null }) => (r.updated_at ? nowMs - Date.parse(r.updated_at) : 0);
+  const backlog = (backlogQ.data ?? []) as Array<{ day: string; value: number | null }>;
+  const latest = backlog[0];
+  const weekAgo = latest ? backlog.find((r) => Date.parse(`${latest.day}T00:00:00Z`) - Date.parse(`${r.day}T00:00:00Z`) >= 7 * D) : undefined;
+  const brain = ((brainQ.data ?? []) as Array<{ label: string; ran_at: string | null; created_at: string }>)[0];
+  return {
+    nowMs,
+    watch: { day: w?.day ?? null, mode: w?.detail?.mode ?? null, names: w?.n ?? null, judged: w?.value ?? null },
+    tablePct: over.filter((r) => /^pct:\d+$/.test(String(r.stage).trim())).length,
+    exam: { fileLabels: local.fileLabels, dbLabels: ((dbLabelsQ.data ?? []) as Array<{ label: string }>).map((r) => r.label), noKeyLines: local.noKeyLines },
+    yuma: { names: over.filter((r) => String(r.stage).trim() === "yuma").map((r) => r.switch_name).sort(), turns7d: yumaQ.count ?? 0 },
+    pctLong: {
+      pct10: over.filter((r) => String(r.stage).trim() === "pct:10" && age(r) > 10 * D).map((r) => r.switch_name).sort(),
+      pct50: over.filter((r) => String(r.stage).trim() === "pct:50" && age(r) > 7 * D).map((r) => r.switch_name).sort(),
+    },
+    runners: local.runners,
+    offBacklog: { now: latest?.value ?? null, weekAgo: weekAgo?.value ?? null },
+    lastBrainExamAt: brain ? brain.ran_at ?? brain.created_at : null,
+  };
+}
+
+export async function checkImproveFlow(sb: SupabaseClient, nowMs = Date.now()): Promise<{ facts: FlowFacts; results: FlowResult[] }> {
+  const facts = await collectFlowFacts(sb, nowMs);
+  return { facts, results: judgeFlow(facts) };
+}
+
+if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) { console.error("NEXT_PUBLIC_SUPABASE_URL・SUPABASE_SERVICE_ROLE_KEY が無い（--env-file=.env.local）"); process.exit(1); }
+  const sb = createClient(url, key, { auth: { persistSession: false } });
+  checkImproveFlow(sb).then(({ facts, results }) => {
+    if (process.argv.includes("--json")) console.log(JSON.stringify({ facts, results }, null, 2));
+    else console.log(flowMorningLines(results).join("\n"));
+  }).catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
+}

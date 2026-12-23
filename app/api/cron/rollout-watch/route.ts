@@ -65,6 +65,14 @@ async function handleGET(req: NextRequest) {
       }
     }
     console.log(JSON.stringify({ tag: "rollout-watch", mode, decisions }));
+    // 2026-12-23 統括役（KB 9e0ef8e5 改善の流れの詰まり・watch_running）: cron_run_logs には「200 で終わった」しか残らず、見張りが本当に判断したか DB で見えなかった
+    //   （12/23 まで ROLLOUT_WATCH が env に無く、空回りに誰も気づかなかった）。毎晩 quality_daily に1行（watch:rollout・見た本数・判断できた本数・形）。
+    //   朝の点検（scripts/check-improve-flow.ts）がこの行の日付・形・本数を見る。書けなくても見張りは止めない
+    try {
+      const judged = decisions.filter((d) => d.action !== "thin").length;
+      const jstDay = new Date(now + 9 * 3_600_000).toISOString().slice(0, 10);
+      await db.from("quality_daily").upsert({ day: jstDay, metric: "watch:rollout", scope: "all", value: judged, n: names.length, detail: { mode, down: downs.length, keep: decisions.filter((d) => d.action === "keep").length, thin: decisions.filter((d) => d.action === "thin").length, pct: decisions.filter((d) => d.from.startsWith("pct")).length }, source: "app/api/cron/rollout-watch" }, { onConflict: "day,metric,scope" });
+    } catch { /* 記録だけ */ }
     return NextResponse.json({ ok: true, mode, decisions, wrote: mode === "on" ? downs.length : 0 });
   } catch (e) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 500 });
