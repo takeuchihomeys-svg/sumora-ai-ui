@@ -31,6 +31,7 @@ const green: FlowFacts = {
   cronJobs: [{ name: "brain-sweep", runs: Array.from({ length: 60 }, (_, i) => ({ at: new Date(NOW - 60_000 - i * 5 * 60_000).toISOString(), ok: true })) }],
   cronUnlogged: [],
   gateTests: { state: "ok", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ok app/lib/__tests__/switch-stage.test.ts", "ok scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] },
+  settingsReach: { regionMiss: [], regionOk: 25, regionUnknown: [], noCtx: [] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -289,5 +290,15 @@ t("⑲ 関所の試験: 結果が今の main より古いまま1時間を超え�
   assert.equal(r.state, "bad"); assert.ok(r.why.includes("動いていない"));
   assert.equal(st({ ...green, gateTests: { state: "missing", sha: null, mainSha: "a".repeat(40), mainAt: null, lines: [] } }, "gate_tests_green").state, "unknown");
   assert.equal(st({ ...green, gateTests: null }, "gate_tests_green").state, "unknown");
+});
+// 2026-12-23 W2（#1481）: 書いた設定が本番で効いているか（12/23 の本番の実測の2つの形）
+t("書いた設定: preferredRegion が効かず iad1・段の表の pct が入れ物の外だけ → 赤／読めない → ？", () => {
+  const r1 = st({ ...green, settingsReach: { regionMiss: [{ route: "/api/property-pickups", want: ["sin1"], got: "iad1", via: "preferredRegion" }], regionOk: 24, regionUnknown: [], noCtx: [] } }, "settings_reach");
+  assert.equal(r1.state, "bad"); assert.ok(r1.why.includes("/api/property-pickups") && r1.why.includes("iad1"), r1.why);
+  const r2 = st({ ...green, settingsReach: { regionMiss: [], regionOk: 25, regionUnknown: [], noCtx: [{ name: "JUDGE_PARALLEL_LOAD", stage: "pct:10", how: "outside_only" }, { name: "CUSTOMER_ID_CONV_NARROW", stage: "pct:10", how: "gated_entry" }] } }, "settings_reach");
+  assert.equal(r2.state, "bad"); assert.ok(r2.why.includes("JUDGE_PARALLEL_LOAD=pct:10（入れ物の外だけ）") && r2.why.includes("API_SWITCH_STAGE_ENTRY"), r2.why);
+  assert.equal(st({ ...green, settingsReach: null }, "settings_reach").state, "unknown");
+  assert.equal(st({ ...green, settingsReach: { regionMiss: [], regionOk: 0, regionUnknown: ["/api/a"], noCtx: null } }, "settings_reach").state, "unknown", "場所も段も読めない");
+  assert.equal(st({ ...green, settingsReach: { regionMiss: [], regionOk: 3, regionUnknown: ["/api/a"], noCtx: [] } }, "settings_reach").state, "ok");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);
