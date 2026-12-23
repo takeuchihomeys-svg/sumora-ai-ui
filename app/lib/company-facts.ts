@@ -104,19 +104,40 @@ export function isOutOfAreaViewingAsk(t: string): boolean {
 const ROOM_WORD_SRC = "(?:お部屋|部屋|物件|賃貸|マンション|アパート|一軒家|戸建)";
 const FAR_ROOM_ASK_RE = new RegExp(`(?:${FAR_AREA_SRC})[^。\\n]{0,10}?(?:の|で|にある)[^。\\n]{0,4}${ROOM_WORD_SRC}|(?:他県|県外|関西以外|関西外|大阪府?以外)[^。\\n]{0,6}${ROOM_WORD_SRC}|${ROOM_WORD_SRC}[^。\\n]{0,8}(?:他県|県外|関西以外|大阪府?以外)`);
 const FAR_LIVE_RE = new RegExp(`(?:${FAR_AREA_SRC}|他県|県外)[^。\\n]{0,6}(?:から(?:大阪|関西|こちら|引っ?越|上京|転勤|移)|在住|に住ん|住み|出身|の実家)`);
-/** 前の通に関西の外の所在地があるか（farAreaContext の元） */
+/**
+ * 2026-12-24 W1（統括役 12/24・決め 92b034a2 の元の文 ed7695c5 12/13・COMPANY_FACT_OUT_OF_AREA_INTRO の中の見分けの精度・新しいスイッチなし）:
+ *   ① 元の文「ご紹介いただける物件についてですが、関西のみでしょうか？ 福岡県は可能ですか？」を前の網が拾わなかった（地名と「物件」が別の文・「関西のみ」が網に無い）。
+ *      足す: FAR_CAN_ASK_RE（他県＋は／も＋可能・対応・紹介・扱い・探せる）・AREA_ONLY_ASK_RE（関西／大阪のみ・だけ）＋同じ1通に他県の地名・FAR_MOVE_TO_RE（他県への転居・引越）
+ *   ② 移動の文（「これから福岡の事務所出まして／博多から2時間半かかります／新大阪着で向かいます」2cb0feb7 11/24＝大阪の内覧に来る人）に内覧の問いが当たっていた → FAR_TRAVEL_RE で外す
+ *   ③ 前の通の所在地（farAreaInTexts）は、申込の書類の通（勤務先所在地 等・43e1cbb5 11/28）を数えず、行ごとに見て住む所・移動の行も数えない
+ *   事実の当たり（ask・askCtx）を客の文に当てた（テストの会話を除く・使い捨ての読み W1 12/24）: 30日 1,911通で 6通→6通（誤り 2→0・新しく拾う 2＝元の文と「静岡への転居を予定」）、\n *   90日 6,077通で 12通→7通（誤り 7→0＝福岡から内覧に来る人の6通と申込の書類の後の1通・新しく拾う 2）。目で読んで、直した網の7通は全部 他県のお部屋の問い
+ */
+const FAR_CAN_ASK_RE = new RegExp(`(?:${FAR_AREA_SRC})(?:県|府|都|道|市|エリア|方面)?(?:の(?:物件|お部屋|部屋))?(?:は|も)(?:(?![審申契勤住通])[^。\\n？?、]){0,3}?(?:可能|対応|ご?紹介|取り?扱|探せ|探して|お願いでき)`);
+const AREA_ONLY_ASK_RE = /(?:関西|大阪|近畿)(?:府|圏|エリア|地方)?(?:内)?(?:の(?:物件|お部屋|部屋))?(?:のみ|だけ|限定)(?:でしょうか|ですか|になりますか|なのでしょうか|なんですか)/;
+const FAR_MOVE_TO_RE = new RegExp(`(?:${FAR_AREA_SRC})(?:県|府|都|道|市)?(?:への|に)(?:転居|お?引っ?越|移住)`);
+/** 大阪へ来る移動の文（他県の地名は出発の所・内覧の所でない） */
+const FAR_TRAVEL_RE = new RegExp(`(?:${FAR_AREA_SRC})[^。\\n]{0,10}?(?:を出|出(?:まし|て|発|ます)|から[^。\\n]{0,15}?(?:かか|向か|来|行|移動|新幹線|飛行機|出発|伺|戻))|新幹線|飛行機|フライト|新大阪着|向かいます|向かっており`);
+/** 申込の書類・個人の値の通（勤務先所在地・現住所 等は物件の所在地でない・欄の名前と住所が別の行になるので通ごとに外す） */
+const FAR_PERSONAL_FORM_RE = /勤務先|勤め先|勤続|年収|雇用形態|現住所|本籍|緊急連絡|連帯保証|保証人|生年月日/;
+const farTextOff = (s: string) => FAR_LIVE_RE.test(s) || FAR_TRAVEL_RE.test(s);
+/** 前の通に関西の外の所在地があるか（farAreaContext の元）。申込の書類の通は数えない・行ごとに見て住む所・移動の行は数えない（2026-12-24 W1） */
 export function farAreaInTexts(texts: ReadonlyArray<string | null | undefined>): boolean {
-  return texts.some((x) => FAR_AREA_RE.test(stripLines(String(x ?? ""))));
+  return texts.some((x) => {
+    const t = stripLines(String(x ?? ""));
+    if (FAR_PERSONAL_FORM_RE.test(t)) return false;
+    return t.split(/\n|(?<=[。！!？?])/).some((line) => FAR_AREA_RE.test(line) && !farTextOff(line));
+  });
 }
 export function isFarAreaRoomAsk(t: string): boolean {
   const s = stripLines(t);
   if (/^\s*\[(?:画像|動画)\]/.test(s) || VIEWING_OK_OUTSIDE_RE.test(s)) return false;
-  return FAR_ROOM_ASK_RE.test(s) && !FAR_LIVE_RE.test(s);
+  if (farTextOff(s)) return false;
+  return FAR_ROOM_ASK_RE.test(s) || FAR_CAN_ASK_RE.test(s) || FAR_MOVE_TO_RE.test(s) || (AREA_ONLY_ASK_RE.test(s) && FAR_AREA_RE.test(s));
 }
 export function isFarAreaViewingAsk(t: string): boolean {
   const s = stripLines(t);
   if (/^\s*\[(?:画像|動画)\]/.test(s)) return false;
-  return VIEWING_ASK_RE.test(s) && FAR_AREA_RE.test(s) && !VIEWING_OK_OUTSIDE_RE.test(s) && !FAR_LIVE_RE.test(s);
+  return VIEWING_ASK_RE.test(s) && FAR_AREA_RE.test(s) && !VIEWING_OK_OUTSIDE_RE.test(s) && !farTextOff(s);
 }
 /**
  * 2026-12-02 作業員A（D の asks-real-misses-1201 の A-3・cd0503c7 11/27）: 部屋があった場合に「どこの不動産に行けばよいか・どこで申込すればよいか」の一般の問い。

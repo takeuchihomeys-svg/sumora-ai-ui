@@ -54,5 +54,29 @@ t("文脈なしの地名の無い内覧の問いには当てない", !matchCompa
 t("文脈ありでも内覧・お部屋を聞いていない通には当てない", !matchCompanyFacts("そうなんですね！", { enabledStaged: ON, farAreaContext: true }).some((f) => f.id === "out_of_area_intro"));
 t("関西（神戸）の内覧の問いは内覧の対象エリアだけ（他県の形は出さない）", (() => { const ids = matchCompanyFacts("神戸市のお部屋内見できますか？", { enabledStaged: ON }).map((f) => f.id); return ids.includes("viewing_area") && !ids.includes("out_of_area_intro"); })());
 
+
+// ── ③ 2026-12-24 W1（統括役 12/24・決め 92b034a2 の元の文・見分けの精度）──
+// 決めの元の文（ed7695c5 12/13・お客様の文そのまま・名前や個人の値は入っていない）。前の網は地名と「物件」が別の文で拾わなかった
+const SOURCE_1213 = "お世話になっております。\nご紹介いただける物件についてですが、関西のみでしょうか？\n福岡県は可能ですか？";
+t("元の文（関西のみ？＋福岡県は可能？）を他県のお部屋の問いに拾う", isFarAreaRoomAsk(SOURCE_1213));
+t("元の文に段が on なら他県の形の事実が付く", matchCompanyFacts(SOURCE_1213, { enabledStaged: ON }).some((f) => f.id === "out_of_area_intro"));
+t("他県＋は／も＋対応・紹介・探せる", isFarAreaRoomAsk("静岡も対応していますか？") && isFarAreaRoomAsk("東京都はご紹介可能でしょうか") && isFarAreaRoomAsk("名古屋の物件も探せますか"));
+t("大阪だけ？＋同じ1通に他県の地名", isFarAreaRoomAsk("大阪だけですか？\n広島のお部屋もお願いしたいです"));
+t("他県への転居（その県のお部屋を探す人）", isFarAreaRoomAsk("来年2月頃に静岡への転居を予定しております。\nこちらの初期費用教えていただけますでしょうか？"));
+t("関西のみ？だけで他県の地名が無い通には当てない", !isFarAreaRoomAsk("ご紹介いただけるのは関西のみでしょうか？") && !isFarAreaRoomAsk("大阪だけですか？"));
+t("他県＋は／もの後が審査・申込・契約の話には当てない（住む所の話）", !isFarAreaRoomAsk("東京は審査可能ですか？") && !isFarAreaRoomAsk("福岡も申込できますか") && !isFarAreaRoomAsk("東京からでも申込できますか？"));
+t("他県に住んでいて大阪のお部屋の対応を聞く人には当てない", !isFarAreaRoomAsk("福岡在住ですが大阪のお部屋は対応できますか？"));
+t("関西（京都）は今のまま当てない（内覧の対象エリアの事実の受け持ち）", !isFarAreaRoomAsk("京都も対応していますか？"));
+// 移動の文（2cb0feb7 11/13・11/24 の形を借りた作った文・物件の名前と時刻は替えた）: 他県は出発の所で、大阪の内覧に来る人
+const TRAVEL = ["これから福岡の事務所出まして\n博多10:00-新大阪着12:30で\n向かいます。\n〇〇から内覧先でもいいですか？", "福岡から向かわさせ頂きます。\n事前に内覧させて頂ける物件何点か送って頂ければと思います。", "博多から2時間半かかりますので内見は午後でお願いします"];
+t("移動の文は他県の内覧の問いに当てない", TRAVEL.every((x) => !isFarAreaViewingAsk(x)), TRAVEL.filter((x) => isFarAreaViewingAsk(x)));
+t("移動の文は他県のお部屋の問いにも当てない", TRAVEL.every((x) => !isFarAreaRoomAsk(x)));
+t("移動の文は前の通の他県の所在地に数えない（その後の地名の無い内覧の問いに他県の形を付けない）", !farAreaInTexts(TRAVEL) && !matchCompanyFacts("〇〇桜川 11/18内覧させて頂ければ有難いです。", { enabledStaged: ON, farAreaContext: farAreaInTexts(TRAVEL) }).some((f) => f.id === "out_of_area_intro"));
+t("移動の行と物件の所在地の行が同じ通: 所在地の行で数える（行ごと）", farAreaInTexts(["福岡から向かいます。\nセントラル〇〇／愛媛県松山市〇〇町／2LDK"]));
+// 申込の書類（43e1cbb5 11/28 の形を借りた作った文・値は替えた）: 欄の名前と住所が別の行
+const FORM = "・勤務先名 〇〇\n・勤務先所在地\n〒000-0000\n岐阜県〇〇郡〇〇町0-0\n・勤続年数 3年\n・年収 300万";
+t("申込の書類の勤務先の住所は前の通の他県の所在地に数えない", !farAreaInTexts([FORM]));
+t("前のまま: 物件の所在地の通は数える", farAreaInTexts(["メゾン〇〇／愛媛県松山市西長戸町000／築37年 / 4階"]) && farAreaInTexts(["物件の所在地: 静岡県静岡市葵区〇〇"]));
+
 console.log(`company-fact-out-of-area: ${pass} pass / ${fail} fail`);
 if (fail) process.exitCode = 1;
