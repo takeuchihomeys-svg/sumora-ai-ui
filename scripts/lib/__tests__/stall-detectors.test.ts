@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { abandonedLedger, lastLineByTask, silentThreads, metricsFlow, cronCadence, unloggedCrons, countByOwner, droppedWithoutReason, ownerDroppedUnconfirmed, type CronRun, type LedgerRow } from "../stall-detectors";
 import { sweepPlan } from "../../work-log-sweep";
+import { stopReasonBlocker } from "../../work-items";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
 import type { FlowResult } from "../improve-flow-bottlenecks";
 
@@ -189,5 +190,19 @@ t("実物: 竹内さんの頼みを確認なしで閉じた行（#1446 の17行�
   const threads = [{ task: "T19", status: "progress" }, { task: "T505", status: "progress" }];
   const ledger = [{ id: 19, stage: "dropped", work_log_task: "T19", title: rows[0].title, origin: "owner_request", blocker: null, next_step: rows[0].next_step }, { id: 505, stage: "dropped", work_log_task: "T505", title: rows[2].title, origin: "owner_request", blocker: null, next_step: rows[2].next_step }];
   assert.deepEqual(sweepPlan(threads, ledger).map((p) => [p.task, p.status]), [["T19", "review"], ["T505", "stopped"]]);
+});
+// 2026-12-23 統括役: 台帳の道具で止める段にした時の理由が、点検の読む欄（blocker）に入る（--note が出来事の記録にしか残らず赤になった #1156 の型）
+t("道具の dropped の --note は理由の欄に写り、点検は理由ありと読む（竹内さんの答えも確認の印として読める）", () => {
+  const b1 = stopReasonBlocker("dropped", "置き換わり: #1443 が持つ", "", null);
+  assert.equal(b1, "置き換わり: #1443 が持つ");
+  assert.deepEqual(droppedWithoutReason([{ blocker: b1, next_step: "" }]), []);
+  const b2 = stopReasonBlocker("dropped", "竹内さんの答え 12/12「2つとも閉じる」", "", "");
+  assert.deepEqual(ownerDroppedUnconfirmed([{ origin: "owner_request", title: "x", blocker: b2, next_step: null }]), []);
+  // 今の理由の欄は上書きしない・--blocker が先・進む段（todo・on）では写さない・空の note は写さない
+  assert.equal(stopReasonBlocker("dropped", "新しい理由", "", "前からの理由"), null);
+  assert.equal(stopReasonBlocker("dropped", "note", "明示の理由", "前からの理由"), "明示の理由");
+  assert.equal(stopReasonBlocker("todo", "拾い直し", "", null), null);
+  assert.equal(stopReasonBlocker("waiting_owner", "確認事項 f447b972 で竹内さんに確認", "", null), "確認事項 f447b972 で竹内さんに確認");
+  assert.equal(stopReasonBlocker("blocked", "  ", "", null), null);
 });
 console.log(`stall-detectors: ${ok} ok`);

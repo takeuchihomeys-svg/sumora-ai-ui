@@ -29,6 +29,16 @@ export function stageMoveNeedsNote(from: string | null, to: Stage): boolean {
   if (a < 0 || b < 0) return false;
   return b < a || b > a + 2;
 }
+/** 止める段（dropped・blocked・waiting_owner）にする時に理由の欄（blocker）へ入れる物（純関数）。--blocker が無く今の欄が空なら --note を写す。
+ *  2026-12-23 統括役（改善の流れの点検 abandoned_work_items）: --note は出来事の記録（work_item_events）にしか残らず、点検
+ *  （stall-detectors の droppedWithoutReason・ownerDroppedUnconfirmed）が読む blocker が空のままだった＝決まりどおり道具で閉じるたびに
+ *  「理由の無い dropped」が増えた（#1156 は竹内さんの答え「2つとも閉じる」で閉じたのに、理由が note にしか無く赤になった） */
+export function stopReasonBlocker(to: Stage, note: string, blockerArg: string, curBlocker: string | null | undefined): string | null {
+  if (blockerArg.trim()) return blockerArg;
+  if (to !== "dropped" && to !== "blocked" && to !== "waiting_owner") return null;
+  if ((curBlocker ?? "").trim()) return null;
+  return note.trim() ? note.trim() : null;
+}
 /** 見張り（純関数）: 段と日付から気づく事 */
 export function doneCheckOf(r: { id: number; title: string; stage: string; updated_at: string; commits?: string[] | null; next_step?: string | null }, nowMs = Date.now()): string | null {
   const days = (nowMs - Date.parse(r.updated_at)) / 86_400_000;
@@ -103,7 +113,7 @@ async function cmdStage() {
   const to = argv.find((a) => !a.startsWith("--")) ?? "";
   if (!id || !isStage(to)) throw new Error("--stage=<id> <新しい段>（段: " + STAGES.join("/") + "）");
   const db = sb();
-  const { data: cur, error } = await db.from("work_items").select("id,stage,commits,exam_labels,switch_name").eq("id", id).single();
+  const { data: cur, error } = await db.from("work_items").select("id,stage,commits,exam_labels,switch_name,blocker").eq("id", id).single();
   if (error || !cur) throw new Error(error?.message ?? "無い");
   // 2026-11-25 作業員A（統括役の頼み・試験は DeepSeek／本番は Claude）: 本番と割れやすい場面の型の効く問題がある直しは、on の前に Claude の確かめの記録を見る（CLAUDE_CHECK_GATE 既定 warn・on で止める・--force で越える）
   if (to === "on" && cur.switch_name) {
@@ -130,7 +140,8 @@ async function cmdStage() {
   if (arg("result")) patch.exam_result = arg("result");
   if (arg("commit")) patch.commits = [...new Set([...(cur.commits ?? []), arg("commit")])];
   if (arg("next")) patch.next_step = arg("next");
-  if (arg("blocker")) patch.blocker = arg("blocker");
+  const stopBlocker = stopReasonBlocker(to, note, arg("blocker"), cur.blocker as string | null);
+  if (stopBlocker) patch.blocker = stopBlocker;
   if (arg("owner")) patch.owner = arg("owner"); // 2026-12-12 作業員R1（統括役の頼み「台帳の持ち主を替える」・DB を手で書き換えない）
   if (flag("dry")) { console.log(JSON.stringify({ id, from: cur.stage, ...patch, note })); return; }
   const { error: e2 } = await db.from("work_items").update(patch).eq("id", id);
