@@ -5,7 +5,8 @@
  *   PostgREST の max-rows は 1000。supabase-js の .limit(N>1000) と .range(0, 1999) のような
  *   1,000行を超える範囲は、エラー無しで 1,000行に切れる（11/28 に設計知見へ書いたのに 58文が残った＝決めが届いていない形）。
  *   ここでは scripts/ と app/ の .limit(1000超) と .range(a,b)（b-a+1>1000 の数の字）を数え、
- *   名簿（supabase-limit-allow.json・「ファイル|表」ごとの数）の外で増えたら落とす。減らす方向だけ通る。
+ *   名簿（supabase-limit-allow.json・「ファイル|表」ごとの数）と今の数が違えば落とす。増えた＝直す／減った＝同じコミットで --tighten で名簿を下げる
+ *   （12/24 統括役「下げていない時も落とす」: 直した人がその場で下げないと、同じファイル・同じ表に1つ書き足しても通る穴が残る）。
  *   直す時は scripts/lib/fetch-all-rows.ts の fetchAllRows（scripts）か app/lib/read-all-rows.ts の readRowsUpTo（app）で .range にする。
  *
  * 見る物: コメントは消して、文字の中身は空にしてから探す（コメントの「.limit(5000) は切れる」を数えない）。
@@ -209,13 +210,23 @@ export function countByKey(sites: ReadonlyArray<LimitSite>): AllowList {
   return Object.fromEntries(Object.entries(m).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
-/** 名簿との比べ: grew＝名簿の外・名簿より多い（落とす）／shrank＝名簿より少ない（通す・名簿を下げてよい） */
+/** 名簿との比べ: grew＝名簿の外・名簿より多い／shrank＝名簿より少ない（名簿が古い）。どちらも落とす（guardVerdictOf） */
 export function ratchetOf(sites: ReadonlyArray<LimitSite>, allow: AllowList): { grew: Array<{ key: string; allowed: number; actual: number; lines: number[] }>; shrank: Array<{ key: string; allowed: number; actual: number }> } {
   const actual = countByKey(sites);
   const grew = Object.entries(actual).filter(([k, v]) => v > (allow[k] ?? 0))
     .map(([key, v]) => ({ key, allowed: allow[key] ?? 0, actual: v, lines: sites.filter((s) => siteKeyOf(s) === key).map((s) => s.line) }));
   const shrank = Object.entries(allow).filter(([k, v]) => (actual[k] ?? 0) < v).map(([key, v]) => ({ key, allowed: v, actual: actual[key] ?? 0 }));
   return { grew, shrank };
+}
+
+/** 関所の判定（CLI と試験の正本）: 増えた・減ったのどちらかがあれば落とす */
+export function guardVerdictOf(sites: ReadonlyArray<LimitSite>, allow: AllowList): { ok: boolean; grew: number; shrank: number; lines: string[] } {
+  const { grew, shrank } = ratchetOf(sites, allow);
+  const lines = [
+    ...grew.map((g) => `✗ 増えた ${g.key}: 名簿 ${g.allowed} → 今 ${g.actual}（行 ${g.lines.join(",")}）→ fetchAllRows／readRowsUpTo で .range に直す`),
+    ...shrank.map((s) => `✗ 減った ${s.key}: 名簿 ${s.allowed} → 今 ${s.actual} → npx tsx scripts/supabase-limit-guard.ts --tighten で名簿を下げてください（直したコミットに一緒に入れる）`),
+  ];
+  return { ok: grew.length === 0 && shrank.length === 0, grew: grew.length, shrank: shrank.length, lines };
 }
 
 /** 名簿を下げる（上げない・足さない）: 減らした後に書き直す時だけ使う */
