@@ -98,12 +98,12 @@ export function otherApplicationMention(text: string | null | undefined): OtherA
 export type ViewingOtherApplicationInput = {
   /** ブレインの今の AIX（viewing_invite の時だけ見る） */
   finalAix: string | null | undefined;
-  /** 退去予定日の直接の答え（viewingDateAnswer）がある＝今までの退去予定の道 */
-  dateAnswer: boolean;
+  /** 退去予定日の直接の答え（viewingDateAnswer）。あれば今までの退去予定の道（brain-core は値をそのまま渡す） */
+  dateAnswer: unknown;
   /** 台帳の内覧の流れ（brainLedger.facts.viewingFlow） */
   flow: { stage: string; currentReply: string | null; currentWish: boolean } | null | undefined;
-  /** 退去予定か（viewingRoomVacating）。true は今までの退去予定の道のまま */
-  vacating?: boolean;
+  /** 退去予定か（viewingRoomVacating の答え・または真偽）。退去予定は今までの退去予定の道のまま */
+  vacating?: boolean | { vacating: boolean } | null;
   /** 今回のお客様の連投（unrepliedTurn.text） */
   turnText: string | null | undefined;
   /** 会話（古い順） */
@@ -120,7 +120,8 @@ export function viewingOtherApplicationFor(i: ViewingOtherApplicationInput, mark
   if ((env.VIEWING_CHECK_FIRST ?? "").toLowerCase() === "off") return null;
   if (i.finalAix !== "viewing_invite" || i.dateAnswer || !i.flow) return null;
   if (i.flow.stage !== "none" && i.flow.stage !== "wished") return null;
-  if (!i.flow.currentWish || i.vacating === true) return null;
+  const vacating = typeof i.vacating === "object" && i.vacating ? i.vacating.vacating : i.vacating;
+  if (!i.flow.currentWish || vacating === true) return null;
   const turnText = nfkc(i.turnText);
   if (i.flow.currentReply === "date_time" || i.flow.currentReply === "day_pick") return null;
   if (i.flow.currentReply && DATE_REPLIES.has(i.flow.currentReply) && DATE_WORD_RE.test(turnText)) return null;

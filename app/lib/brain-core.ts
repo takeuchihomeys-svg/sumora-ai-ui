@@ -6677,7 +6677,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
           vacating: viewingVacating?.vacating,
         }),
         viewingCheckVacating: viewingVacating?.vacating,
-        viewingOtherApplication: (await import("@/app/lib/viewing-other-application")).viewingOtherApplicationFor({ finalAix, dateAnswer: !!viewingDateAnswer, flow: brainLedger.facts.viewingFlow, vacating: viewingVacating?.vacating, turnText: unrepliedTurn.text, messagesOldestFirst }, markSink), // 2026-12-23 作業員W1（#1432・竹内さんの決め b474e476・VIEWING_CHECK_OTHER_APPLICATION 既定 off＝null で今と同じ）: 他の方の申込が入っている部屋の内覧の依頼は案内の前に確認
+        viewingOtherApplication: (await import("@/app/lib/viewing-other-application")).viewingOtherApplicationFor({ finalAix, dateAnswer: viewingDateAnswer, flow: brainLedger.facts.viewingFlow, vacating: viewingVacating, turnText: unrepliedTurn.text, messagesOldestFirst }, markSink), // 2026-12-23 作業員W1（#1432・竹内さんの決め b474e476・VIEWING_CHECK_OTHER_APPLICATION 既定 off＝null で今と同じ）: 他の方の申込が入っている部屋の内覧の依頼は案内の前に確認（?. や && を足すと関数が tsc の流れの解析の上限 TS2563 を超える＝値はそのまま渡す）
         asksCost: /初期費用|見積|いくら|費用/.test(unrepliedTurn.text ?? ""),
         // 2026-10-15 軸の直し: 確認の約束の文はブレインの「何について」（先に答える依頼の about）で決める（two-stage TWO_STAGE_AXIS=off で前の形）
         askAbout: (() => {

@@ -57,6 +57,8 @@ t("日時を言った依頼「8日って厳しいですか？」（day_only）�
 t("日時を言った依頼「今日って行けたりしますか？」→ 当てない", run({ turnText: "すみません、今日って行けたりしますか？", flow: { ...flow25033, currentReply: "day_only" } }) === null);
 t("日時＋時刻（date_time）→ 当てない", run({ flow: { ...flow25033, currentReply: "date_time" } }) === null);
 t("退去予定のお部屋（vacating=true）→ 今までの退去予定の道のまま", run({ vacating: true }) === null);
+t("brain-core が渡す形（viewingRoomVacating の答え）: 退去予定 → 当てない・退去予定でない → 当てる", run({ vacating: { vacating: true } }) === null && run({ vacating: { vacating: false } })?.phrase === "1番手でのお申し込みが入っております" && run({ vacating: null })?.phrase === "1番手でのお申し込みが入っております");
+t("brain-core が渡す形: 退去予定日の答え（物）がある → 当てない", run({ dateAnswer: { sentence: "6月30日退去予定のため、7月1日以降にご内覧可能です！！", viewableYmd: "2027-07-01", from: "資料" } }) === null);
 t("退去予定日の直接の答えがある → 当てない", run({ dateAnswer: true }) === null);
 t("AIX が内覧調整でない → 当てない", run({ finalAix: "property_check_result" }) === null);
 t("候補日を出した後（proposing）→ 当てない", run({ flow: { ...flow25033, stage: "proposing" } }) === null);
