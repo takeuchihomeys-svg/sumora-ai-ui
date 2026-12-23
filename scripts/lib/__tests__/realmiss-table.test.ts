@@ -1,0 +1,175 @@
+// 2026-12-23 W2（統括役の頼み・KB a42e7458）: 本物の外れの表を試験の問題にする部品（scripts/lib/realmiss-table.ts）
+// 実行: npx tsx scripts/lib/__tests__/realmiss-table.test.ts
+import assert from "node:assert/strict";
+import {
+  aiCodesOf, aixCodeOf, assignExisting, MUSTNOT_PROMISE_TAG, OUT_OF_SCOPE_SCENE_RE, burstRouteOf, existingIdNear, watchIdOfSpec, fulfilCodeOf, greetingOnlyFirstSend, guardSpecOf, missSkipReason, missSpecOf, pickGuards, problemPiiLeft, replyCodesOf, SKIP, spread, staffAixTypesOf, staffCodesOf,
+  type RealmissRow, type TurnClassLite,
+} from "../realmiss-table";
+import { judgePath, brainPathCode } from "../brain-exam-score";
+
+let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
+const W = "1202-1219";
+const row = (o: Partial<RealmissRow>): RealmissRow => ({ id: 1, conversation_id: "11111111-2222-3333-4444-555555555555", customer_turn_at: "2026-12-07T03:40:56.207+00:00", customer_last_at: "2026-12-07T03:40:56.207+00:00", conv_status: "proposing", verdict: "different", verdict_detail: {}, brain_reply_mode: "auto_reply", brain_action: "", scene_key: "返信:質問", draft_last: "", staff_texts: [], staff_aix: [], ...o });
+const cls = (o: Partial<TurnClassLite>): TurnClassLite => ({ skip: null, staffRoute: "reply", aiRoute: "reply", cause: "scene", judgeMatch: false, writerTakeuchi: false, ...o });
+
+// ─── 道の符号 ───
+t("約束の無い返信は 返信", replyCodesOf(["guarantor_detail", "cost_amount"]).join() === "返信");
+t("約束の返信は 2段:<種類>（決まった順）", replyCodesOf(["estimate_promise", "check_promise"]).join() === "2段:check,2段:estimate");
+t("物件の4種は AIX:物件・物件確認した の族は property_check_result", aixCodeOf("property_recommendation") === "AIX:物件" && aixCodeOf("property_send") === "AIX:物件" && aixCodeOf("acknowledge_check") === "AIX:property_check_result" && aixCodeOf("greeting_viewing") === "AIX:greeting_viewing" && aixCodeOf("") === null);
+t("AIX を果たす約束", fulfilCodeOf("AIX:property_check_result") === "2段:check" && fulfilCodeOf("AIX:物件") === "2段:pickup" && fulfilCodeOf("AIX:estimate_sheet") === "2段:estimate" && fulfilCodeOf("AIX:greeting_viewing") === null);
+t("押した AIX は見張りの名前と行の aix_type の両方から（重ねない）", staffAixTypesOf({ verdict_detail: { staff_aix: ["greeting_viewing"] }, staff_aix: [{ aix_type: "greeting_viewing", by: "employee" }, { aix_type: "estimate_sheet" }] }).join() === "greeting_viewing,estimate_sheet");
+
+// ─── 外れの番（DB の行の形の実物どおり・文は作り物） ───
+// ① AI は返信・スタッフは人の返事をしてから内覧当日の挨拶の AIX（型F）
+const T0 = Date.parse("2026-12-07T03:40:56.207Z");
+const at = (min: number) => new Date(T0 + min * 60_000).toISOString();
+const f = row({ id: 19903, scene_key: "返信:短い了承・お礼", verdict_detail: { reason: "text_but_aix", path: "返信", staff_aix: ["greeting_viewing"], staff_acts: [], draft_acts: [] }, staff_aix: [{ aix_type: "greeting_viewing", at: at(8), burst: true }], staff_texts: [{ text: "承知いたしました！！", at: at(1), burst: true }], draft_last: "ありがとうございます！！当日よろしくお願いします！！" });
+const fs = missSpecOf(f, cls({ staffRoute: "aix", aiRoute: "reply", cause: "aix_as_reply" }), "F", W);
+t("型F: accept=AIX:greeting_viewing・mustNot=返信", "spec" in fs && fs.spec.accept.join() === "AIX:greeting_viewing" && fs.spec.mustNot.join() === "返信" && fs.spec.stage === "draft" && fs.spec.type === "本物の外れ" && fs.spec.tags.includes("realmiss-1202-1219") && fs.spec.tags.includes("外れ:返信→AIX") && fs.spec.tags.includes("型:F"));
+// ①b 穴1（W1 12/23・実物 19903・22086 の形）: 人の返事が無く、最初の送信が内覧の挨拶だけ（挨拶の文は押した時刻と同じ分）→ 問題にしない
+const g19903 = row({ id: 19903, verdict_detail: { reason: "text_but_aix", staff_aix: ["greeting_viewing"], staff_acts: [], draft_acts: [] }, staff_aix: [{ aix_type: "greeting_viewing", at: at(1351), burst: true }], staff_texts: [{ text: "本日はよろしくお願いいたします！！", at: at(1351), burst: true }] });
+t("穴1: 翌日の挨拶だけが最初の送信 → 外す（挨拶だけ）", greetingOnlyFirstSend(g19903) && missSkipReason(g19903, cls({ staffRoute: "aix", cause: "aix_as_reply" }), "F") === SKIP.greetingOnly);
+t("穴1: 挨拶の AIX だけ（手打ちなし）も外す・印の無い古い形も同じ", greetingOnlyFirstSend(row({ staff_aix: [{ aix_type: "greeting_viewing" }] })) && greetingOnlyFirstSend(row({ verdict_detail: { staff_aix: ["greeting_viewing"] } })));
+t("挨拶の前後3分の外に人の返事がある番は外さない", !greetingOnlyFirstSend(f) && !greetingOnlyFirstSend(row({ staff_aix: [{ aix_type: "greeting_viewing", at: at(10), burst: true }], staff_texts: [{ text: "承知しました", at: at(2), burst: true }] })));
+t("時刻の分からない手打ちは人の返事とみなす・挨拶でない AIX があれば外さない", !greetingOnlyFirstSend(row({ staff_aix: [{ aix_type: "greeting_viewing" }], staff_texts: ["承知しました"] })) && !greetingOnlyFirstSend(row({ staff_aix: [{ aix_type: "greeting_viewing", at: at(5), burst: true }, { aix_type: "application_push", at: at(6), burst: true }] })));
+t("まとまりの後の挨拶は数えない（まとまりは手打ち）", !greetingOnlyFirstSend(row({ staff_aix: [{ aix_type: "greeting_viewing", at: at(211), burst: false }], staff_texts: [{ text: "承知しました", at: at(120), burst: true }] })));
+// ①c 穴1（実物 20390 の形）: まとまりは手打ちの返事・2時間半後の挨拶 AIX は番の道にしない → まとまりで見ると道は一致
+const g20390 = row({ id: 20390, verdict: "partial", verdict_detail: { reason: "ask_diff", staff_acts: [], draft_acts: [] }, staff_aix: [{ aix_type: "greeting_viewing", at: at(211), burst: false }], staff_texts: [{ text: "承知しました！！", at: at(120), burst: true }, { text: "本日はありがとうございました", at: at(211), burst: false }] });
+t("穴1: まとまりの道は返信（後の挨拶は数えない）→ 一致なので問題にしない", burstRouteOf(g20390) === "reply" && staffCodesOf(g20390, "reply").join() === "返信" && (missSpecOf(g20390, cls({ staffRoute: "aix", cause: "aix_as_reply" }), "F", W) as { skip: string }).skip === SKIP.burstSame);
+// ①d 穴1（実物 21697 の形）: まとまりは約束の無い返事・翌日の挨拶・AI は確認の約束 → 正解は返信・確認の約束は言ってはいけない
+const g21697 = row({ id: 21697, verdict_detail: { reason: "fact_conflict", staff_acts: [], draft_acts: ["check_promise"] }, staff_aix: [{ aix_type: "greeting_viewing", at: at(1402), burst: false }], staff_texts: [{ text: "大丈夫です！！", at: at(7), burst: true }] });
+const s21697 = missSpecOf(g21697, cls({ staffRoute: "aix", cause: "aix_as_reply" }), "-", W);
+t("穴1: 翌日の挨拶を除くと 返信・AI の確認の約束が外れ（道が動いた印）", "spec" in s21697 && s21697.spec.accept.join() === "返信" && s21697.spec.mustNot.join() === "2段:check" && s21697.spec.tags.includes("まとまりで道が動いた") && s21697.spec.tags.includes("外れ:返信→返信"));
+// ①e 穴1（実物 22126 の形）: まとまりの申込の AIX は残る・まとまりの後の挨拶は正解に入れない
+const g22126 = row({ id: 22126, verdict_detail: { reason: "text_but_aix", staff_aix: ["application_push"], staff_acts: ["apply_docs"], draft_acts: [] }, staff_aix: [{ aix_type: "application_push", at: at(108), burst: true }, { aix_type: "greeting_viewing", at: at(124), burst: false }], staff_texts: [{ text: "お申込みの流れです", at: at(110), burst: true }, { text: "本日はありがとうございました", at: at(124), burst: false }] });
+t("穴1: 正解は まとまりの AIX だけ（後の挨拶 AIX は入れない）", staffCodesOf(g22126, "aix").join() === "AIX:application_push" && staffAixTypesOf(g22126, "burst").join() === "application_push" && staffAixTypesOf(g22126, "later").join() === "greeting_viewing" && staffAixTypesOf(g22126).length === 2);
+// ①f 穴1（実物 22179 の形）: まとまりで見積の約束・7時間半後に見積書 → 正解は見積の約束・AI の約束なしは外れ
+const g22179 = row({ id: 22179, verdict: "partial", verdict_detail: { reason: "acts_missing", staff_acts: ["estimate_promise"], draft_acts: [] }, staff_aix: [450, 447, 449].map((m) => ({ aix_type: "estimate_sheet", at: at(m), burst: false, by: "takeuchi" })), staff_texts: [{ text: "お見積りお作りいたします！！", at: at(1), burst: true }] });
+const s22179 = missSpecOf(g22179, cls({ staffRoute: "aix", cause: "aix_as_reply" }), "-", W);
+t("穴1: 7時間半後の見積書は道にしない・正解は 2段:estimate", burstRouteOf(g22179) === "reply" && "spec" in s22179 && s22179.spec.accept.join() === "2段:estimate" && s22179.spec.mustNot.join() === "返信");
+// ①g 穴2（実物 21054 の形）: まとまりは約束の無い返事・11分後に確認の結果 AIX → AI の確認の約束は可・見積の約束は外れ
+const g21054 = row({ id: 21054, verdict: "partial", verdict_detail: { reason: "acts_extra", staff_acts: [], draft_acts: ["check_promise", "estimate_promise"] }, staff_aix: [{ aix_type: "property_check_result", at: at(19), burst: false }], staff_texts: [{ text: "空いております！！", at: at(8), burst: true }] });
+const s21054 = missSpecOf(g21054, cls({ staffRoute: "aix", cause: "aix_as_reply" }), "C", W);
+t("穴2: まとまりの後に果たした確認の約束は正解（AIX の符号は入れない）", staffCodesOf(g21054, "reply").join() === "返信,2段:check" && "spec" in s21054 && s21054.spec.mustNot.join() === "2段:estimate" && !s21054.spec.accept.includes("AIX:property_check_result"));
+// ①h 穴2（実物 20643 の形）: まとまりで探す約束・6時間半後に物件の AIX・AI も探す約束 → 一致（問題にしない）
+const g20643 = row({ id: 20643, verdict: "partial", verdict_detail: { reason: "fact_one_side", staff_acts: ["pickup_promise"], draft_acts: ["pickup_promise"] }, staff_aix: [{ aix_type: "property_send", at: at(1202), burst: false }, { aix_type: "property_recommendation", at: at(1207), burst: false }], staff_texts: [{ text: "お探しいたします！！", at: at(811), burst: true }] });
+t("穴2: 約束の後の物件の AIX で果たした番は まとまりで一致", (missSpecOf(g20643, cls({ staffRoute: "aix", cause: "aix_as_reply" }), "I", W) as { skip: string }).skip === SKIP.burstSame);
+// ② 見積の約束の後に見積書の AIX（約束の返信も正解）・AI は見積の約束＋頼まれていない探す約束（型B）
+const b = row({ id: 21342, verdict: "partial", verdict_detail: { reason: "acts_extra", path: "返信", staff_acts: ["estimate_promise"], draft_acts: ["estimate_promise", "pickup_promise"], extra_acts: ["pickup_promise"] }, staff_aix: [{ aix_type: "estimate_sheet" }] });
+const bs = missSpecOf(b, cls({ staffRoute: "aix", aiRoute: "reply", cause: "aix_as_reply" }), "B", W);
+t("型B: accept=見積書の AIX と見積の約束・mustNot=頼まれていない探す約束だけ", "spec" in bs && bs.spec.accept.join() === "AIX:estimate_sheet,2段:estimate" && bs.spec.mustNot.join() === "2段:pickup");
+// ②b 穴2（実物 21342 の形）: 見積書の AIX はまとまりの51分後 → 正解は見積の約束（AIX の符号は入れない）・探す約束は外れのまま
+const b2 = row({ ...b, staff_aix: [{ aix_type: "estimate_sheet", at: at(552), burst: false }], staff_texts: [{ text: "お見積りお作りします", at: at(501), burst: true }, { text: "こちらです", at: at(554), burst: false }] });
+const b2s = missSpecOf(b2, cls({ staffRoute: "aix", aiRoute: "reply", cause: "aix_as_reply" }), "B", W);
+t("穴2: 見積の約束は正解・頼まれていない探す約束は外れ（まとまりで道が動いた）", "spec" in b2s && b2s.spec.accept.join() === "2段:estimate" && b2s.spec.mustNot.join() === "2段:pickup" && b2s.spec.tags.includes("まとまりで道が動いた"));
+// ③ AI は見積書の AIX・スタッフは手打ちの返信（型H）
+const h = row({ id: 19183, brain_reply_mode: "aix", brain_action: "estimate_sheet", scene_key: "AIX:estimate_sheet", verdict_detail: { reason: "aix_but_text", path: "AIX", staff_acts: ["guarantor_detail"], brain_aix: "estimate_sheet" } });
+const hs = missSpecOf(h, cls({ staffRoute: "reply", aiRoute: "aix", cause: "scene" }), "H", W);
+t("型H: accept=返信・mustNot=AIX:estimate_sheet", "spec" in hs && hs.spec.accept.join() === "返信" && hs.spec.mustNot.join() === "AIX:estimate_sheet" && hs.spec.tags.includes("外れ:AIX→返信"));
+// ④ 見張りの acts が無い番は決まった網で読む（スタッフは確認の約束・AI は答えだけ）
+const g = row({ verdict_detail: { reason: "acts_missing" }, staff_texts: [{ text: "募集状況確認させて頂きます！！" }], draft_last: "こちらのお部屋は2階です！" });
+t("acts が無い番: スタッフの文から 2段:check・AI の下書きから 返信", staffCodesOf(g, "reply").join() === "2段:check" && aiCodesOf(g, "reply").join() === "返信");
+const gs = missSpecOf(g, cls({}), "G", W);
+t("型G: accept=2段:check・mustNot=返信", "spec" in gs && gs.spec.accept.join() === "2段:check" && gs.spec.mustNot.join() === "返信");
+
+// ─── 型M（12/23 統括役「入れる」・目で読む）・目で読んで外す・札 ───
+t("型M は既定で外す（前の決め）・includeM で入れて札「型M」", missSkipReason(g21697, cls({ staffRoute: "aix", cause: "aix_as_reply" }), "M") === SKIP.laterAix
+  && (() => { const o = missSpecOf(g21697, cls({ staffRoute: "aix", cause: "aix_as_reply" }), "M", W, { includeM: true }); return "spec" in o && o.spec.tags.includes("型M") && o.spec.tags.includes("型:M"); })());
+t("目で読んで外す番は理由つきで外す（理由が出る）", (() => { const o = missSpecOf(g21697, cls({ staffRoute: "aix", cause: "aix_as_reply" }), "M", W, { includeM: true, drop: "少々お待ちくださいだけ" }); return "skip" in o && o.skip === `${SKIP.readDrop}: 少々お待ちくださいだけ`; })());
+t("スタッフに無い約束（言ってはいけない側に約束）の札・目で読んだ札も足す", (() => { const o = missSpecOf(g21054, cls({ staffRoute: "aix", cause: "aix_as_reply" }), "C", W, { tags: ["頼まれていない約束（入口で外れ）"] }); return "spec" in o && o.spec.tags.includes(MUSTNOT_PROMISE_TAG) && !o.spec.tags.includes("言ってはいけない:頼まれていない約束") && o.spec.tags.includes("頼まれていない約束（入口で外れ）"); })()
+  && !(missSpecOf(f, cls({ staffRoute: "aix", aiRoute: "reply", cause: "aix_as_reply" }), "F", W) as { spec: { tags: string[] } }).spec.tags.includes(MUSTNOT_PROMISE_TAG));
+
+// ─── 悪い入力は問題にしない ───
+const postRow = row({ staff_texts: [{ text: "重要事項説明のお日にちですが…" }], verdict_detail: { reason: "aix_but_text", staff_acts: [] }, brain_reply_mode: "aix", brain_action: "estimate_sheet" });
+t("申込以降の語（重説）がスタッフの文にある番は外す", "skip" in missSpecOf(postRow, cls({ aiRoute: "aix" }), "-", W) && missSkipReason(postRow, cls({ aiRoute: "aix" }), "-") === SKIP.post);
+t("申込の書類の案内（本人確認書類）も申込以降", missSkipReason(row({ staff_texts: ["本人確認書類として運転免許証をお送りください"] }), cls({}), "-") === SKIP.post);
+t("状態が申込以降（classifyTurn の post_apply）は外す", missSkipReason(row({}), cls({ skip: "post_apply" }), "-") === SKIP.post);
+// 実物 #23646（1回目の表で守り q708 に入った）: 状態でも語でも外れないが、見張りの場面が「対象外:申込以降」
+const scenePost = row({ id: 23646, scene_key: "対象外:申込以降", verdict: "same", verdict_detail: { reason: "same", staff_acts: [], draft_acts: [] }, staff_texts: ["承知しました"] });
+t("見張りの場面が 対象外:… の番は外れでも守りでも外す（申込以降）", OUT_OF_SCOPE_SCENE_RE.test("対象外:申込以降") && !OUT_OF_SCOPE_SCENE_RE.test("返信:質問") &&
+  missSkipReason(scenePost, cls({ aiRoute: "aix" }), "-") === SKIP.post
+  && "skip" in guardSpecOf(scenePost, cls({ cause: null, judgeMatch: true }), W) && (guardSpecOf(scenePost, cls({ cause: null, judgeMatch: true }), W) as { skip: string }).skip === SKIP.post
+  && !("skip" in guardSpecOf({ ...scenePost, scene_key: "返信:短い了承・お礼" }, cls({ cause: null, judgeMatch: true }), W)));
+t("スタッフだけが知る事を手打ちした番は外す", missSkipReason(row({ verdict_detail: { facts: { staffOnly: ["datetime"] } } }), cls({ staffRoute: "reply" }), "-") === SKIP.staffOnly);
+t("名前だけのスタッフだけの事実は数えない", missSkipReason(row({ verdict_detail: { facts: { staffOnly: ["name"] }, staff_acts: [], draft_acts: ["pickup_promise"] } }), cls({}), "A") === null);
+t("型S は外す・型M と ? も外す", missSkipReason(row({}), cls({}), "S") === SKIP.staffOnly && missSkipReason(row({}), cls({ staffRoute: "aix" }), "M") === SKIP.laterAix && missSkipReason(row({}), cls({}), "?") === SKIP.unsure);
+t("外れでない番（物差しの直しで一致）は外す", missSkipReason(row({}), cls({ cause: null }), "-") === SKIP.notMiss);
+t("テストの会話は外す", missSkipReason(row({}), cls({ skip: "test" }), "-") === SKIP.test);
+const same = row({ verdict_detail: { reason: "fact_conflict", staff_acts: [], draft_acts: [] } });
+t("道の符号が同じ（中身だけの外れ）は問題にしない", "skip" in missSpecOf(same, cls({}), "J", W) && (missSpecOf(same, cls({}), "J", W) as { skip: string }).skip === SKIP.sameCode);
+const noAcc = row({ verdict_detail: { reason: "text_but_aix" }, staff_aix: [{ aix_type: "" }] });
+t("正解の道が作れない（押した AIX の名前が空）は問題にしない", "skip" in missSpecOf(noAcc, cls({ staffRoute: "aix" }), "-", W) && (missSpecOf(noAcc, cls({ staffRoute: "aix" }), "-", W) as { skip: string }).skip === SKIP.noAccept);
+
+// ─── 守りの番 ───
+const gd = row({ verdict: "same_meaning", verdict_detail: { reason: "acts_same", staff_acts: ["check_promise"], draft_acts: ["check_promise"] } });
+const gds = guardSpecOf(gd, cls({ cause: null, judgeMatch: true }), W);
+t("守り: accept=2段:check・mustNot は空・札 guard", "spec" in gds && gds.spec.accept.join() === "2段:check" && gds.spec.mustNot.length === 0 && gds.spec.type === "守り" && gds.spec.tags.includes("guard-1202-1219"));
+const gdD = row({ verdict: "different", brain_reply_mode: "aix", brain_action: "viewing_invite", verdict_detail: { reason: "aix_other", staff_aix: ["estimate_sheet"] }, staff_aix: [{ aix_type: "estimate_sheet" }] });
+t("守りにしない: AIX の種類が違う番（型D・物差しでは一致）", "skip" in guardSpecOf(gdD, cls({ cause: null, judgeMatch: true, staffRoute: "aix", aiRoute: "aix" }), W));
+const gdLater = row({ verdict: "same", verdict_detail: { reason: "exact", staff_acts: [], draft_acts: [] }, staff_aix: [{ aix_type: "property_check_result" }] });
+t("守りにしない: 同じ文の後の AIX で一致した番", "skip" in guardSpecOf(gdLater, cls({ cause: null, judgeMatch: true, staffRoute: "aix", aiRoute: "reply" }), W));
+const fulfil = row({ verdict: "same_meaning", verdict_detail: { reason: "two_stage_fulfilled", staff_aix: ["property_check_result"], draft_acts: ["check_promise"] }, draft_last: "募集状況確認させて頂きます！！" });
+const fus = guardSpecOf(fulfil, cls({ cause: null, judgeMatch: true, staffRoute: "aix", aiRoute: "reply" }), W);
+t("守り: 確認の約束→確認の結果の AIX（決まりどおり）は約束も正解", "spec" in fus && fus.spec.accept.join() === "AIX:property_check_result,2段:check");
+
+// ─── 採点の符号とつながっているか（brain-exam-score の judgePath で当てる） ───
+const fsSpec = (fs as { spec: { accept: string[]; mustNot: string[] } }).spec;
+t("採点: ブレインが内覧当日の挨拶の AIX なら合格", judgePath(brainPathCode({ reply_mode: "aix", action: "greeting_viewing" }), fsSpec.accept, fsSpec.mustNot).ok);
+t("採点: ブレインが返信なら言ってはいけない道で外れ", !judgePath(brainPathCode({ reply_mode: "auto_reply", action: null, reply_direction: "お礼を伝える" }), fsSpec.accept, fsSpec.mustNot).ok);
+const bsSpec = (bs as { spec: { accept: string[]; mustNot: string[] } }).spec;
+t("採点: 見積の約束（2段:estimate）は合格・探す約束（2段:pickup）は外れ", judgePath(brainPathCode({ two_stage: "estimate" }), bsSpec.accept, bsSpec.mustNot).ok && !judgePath(brainPathCode({ two_stage: "pickup" }), bsSpec.accept, bsSpec.mustNot).ok);
+t("採点: 物件確認した（acknowledge_check）も確認の結果の正解に当たる", judgePath(brainPathCode({ reply_mode: "aix", action: "acknowledge_check" }), ["AIX:property_check_result", "2段:check"], ["返信"]).ok);
+
+// ─── 守りの選び方（場面ごとに偏らない・同じ会話は2番まで） ───
+const cands = [
+  ...Array.from({ length: 30 }, (_, i) => ({ conv: `a${i % 3}`, at: `2026-12-${String(2 + (i % 18)).padStart(2, "0")}T0${i % 10}:00:00Z`, scene: "返信:質問", code: "返信" })),
+  ...Array.from({ length: 5 }, (_, i) => ({ conv: `b${i}`, at: `2026-12-1${i}T01:00:00Z`, scene: "AIX:estimate_sheet", code: "AIX:estimate_sheet" })),
+  ...Array.from({ length: 4 }, (_, i) => ({ conv: `c${i}`, at: `2026-12-0${i + 2}T01:00:00Z`, scene: "返信:内覧調整", code: i % 2 ? "2段:check" : "返信" })),
+];
+const pk = pickGuards(cands, 12);
+const byScene = (s: string) => pk.filter((x) => x.scene === s).length;
+t("守り: 12番を3つの場面から（小さい場面も全部取れる）", pk.length === 12 && byScene("AIX:estimate_sheet") === 4 && byScene("返信:内覧調整") === 4 && byScene("返信:質問") === 4);
+t("守り: 同じ会話は2番まで", Math.max(...["a0", "a1", "a2"].map((c) => pk.filter((x) => x.conv === c).length)) <= 2);
+t("守り: 同じ入力なら同じ答え", JSON.stringify(pickGuards(cands, 12)) === JSON.stringify(pk));
+t("守り: 場面の中は符号を回す（内覧調整は 返信 と 2段:check の両方）", new Set(pk.filter((x) => x.scene === "返信:内覧調整").slice(0, 2).map((x) => x.code)).size === 2);
+// 同じ会話2番までで 15番（見積5・内覧調整4・質問は3会話×2）。20番を頼むと緩めて足す（緩めた分は後ろ）
+const pk20 = pickGuards(cands, 20);
+const maxPerConv = (xs: typeof pk) => Math.max(...[...new Set(xs.map((x) => x.conv))].map((c) => xs.filter((x) => x.conv === c).length));
+t("守り: 2番までで足りない時は緩めて n まで取る・先の15番は2番まで", pk20.length === 20 && maxPerConv(pk20.slice(0, 15)) <= 2 && maxPerConv(pk20) === 4 && pk20.slice(0, 15).filter((x) => x.scene === "返信:質問").length === 6);
+t("守り: 候補より多く頼んでも候補の数で止まる（重ねない）", pickGuards(cands, 100).length === cands.length && new Set(pickGuards(cands, 100)).size === cands.length);
+t("時刻の均し: 真ん中・端から", spread([1, 2, 3, 4, 5]).slice(0, 3).join() === "1,5,3" && spread([1, 2]).join() === "1,2" && spread([1, 2, 3, 4, 5]).length === 5);
+
+// ─── もう試験にある番（同じ会話・10分以内）は今の id ───
+const spec = [{ id: "q100", conv: "c1", at: "2026-12-07T03:40:56.207Z" }, { id: "q101", conv: "c1", at: "2026-12-07T03:55:00Z" }, { id: "q102", conv: "c2", at: "2026-12-07T03:41:00Z" }];
+t("同じ時刻 → その id", existingIdNear(spec, "c1", ["2026-12-07T03:40:56.207+00:00"])?.id === "q100");
+t("10分以内で一番近い id・最初の通と最後の通の近い方", existingIdNear(spec, "c1", ["2026-12-07T03:30:00Z", "2026-12-07T03:52:00Z"])?.id === "q101");
+t("別の会話・10分より離れた番は無し", existingIdNear(spec, "c3", ["2026-12-07T03:40:56Z"]) === null && existingIdNear(spec, "c2", ["2026-12-07T03:55:00Z"]) === null);
+// 同じ会話の8分違いの2番（外れと守り）が、前に作った外れの問題に両方当たらない（12/23 の作り直しで q686 が2番に当たった形）
+{
+  const sp = [
+    { id: "q686", conv: "c9", at: "2026-12-10T01:00:00Z", watch: 500, addedBy: "W2" },
+    { id: "q700", conv: "c9", at: "2026-12-10T03:00:00Z", why: "守りの番（見張り #777・x）", addedBy: "W2" },
+    { id: "q600", conv: "c8", at: "2026-12-10T01:00:00Z", why: "別の作り" },
+  ];
+  const mine = (s: { id: string }) => s.id !== "q600";
+  const a = assignExisting([
+    { watchId: 500, conv: "c9", ats: ["2026-12-10T01:00:00Z"] },
+    { watchId: 501, conv: "c9", ats: ["2026-12-10T01:08:00Z"] },
+    { watchId: 777, conv: "c9", ats: ["2026-12-10T03:00:00Z"] },
+    { watchId: 900, conv: "c8", ats: ["2026-12-10T01:03:00Z"] },
+    { watchId: 901, conv: "c8", ats: ["2026-12-10T01:04:00Z"] },
+  ], sp, mine);
+  t("当て: 自分の問題は同じ見張りの番に（watch・why の #）・他の番の問題は使わない", a[0]?.id === "q686" && a[0]?.mine && a[1] === null && a[2]?.id === "q700" && a[2]?.mine === true);
+  t("当て: 他の作りの問題は近い番に1つだけ（2つ目は無し）", a[3]?.id === "q600" && a[3]?.mine === false && a[4] === null);
+  t("見張りの id の読み", watchIdOfSpec({ watch: 12 }) === 12 && watchIdOfSpec({ why: "本物の外れ（見張り #19903・x）" }) === 19903 && watchIdOfSpec({}) === null);
+}
+
+// ─── 作った問題に個人の値が残っていないか ───
+t("個人の値なし → null", problemPiiLeft({ context: [{ t: "YUMAさん お世話になっております！！" }], customer: "空いてますか？", staffText: "確認させて頂きます" }, ["山田"]) === null);
+t("携帯の番号が残った → 外す", problemPiiLeft({ context: [{ t: "090-1234-5678 までお願いします" }] }) === "携帯電話の番号");
+t("メールが残った → 外す", problemPiiLeft({ staffText: "abc.def@example.com に送ります" }) === "メールアドレス");
+t("伏せた印のメール（yuma@example.com）は個人の値でない", problemPiiLeft({ staffText: "yuma@example.com にお送りします" }) === null);
+t("お客様の名前が残った → 外す", problemPiiLeft({ staffText: "山田さん お世話になっております" }, ["山田"]) === "お客様の名前");
+t("英字の名前は語の境で（短すぎる名前は見ない）", problemPiiLeft({ customer: "itemの件" }, ["it"]) === null && problemPiiLeft({ customer: "Kenji です" }, ["kenji"]) === "お客様の名前" && problemPiiLeft({ customer: "Kenjiro です" }, ["Kenji"]) === null);
+
+console.log(`realmiss-table ok ${n}`);
