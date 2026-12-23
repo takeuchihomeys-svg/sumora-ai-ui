@@ -14,6 +14,10 @@
 //   題・本文・根拠・経緯・適用の欄に、コードのファイルの道（app/… scripts/… *.ts）・コードにあるファイルの名前（kebab-case の
 //   basename・6字以上）・コードにあるスイッチ名（段階の名簿 or 読み手の env の名前）のどれかが出れば「コードの印あり」。
 //   印があっても、その決めの中身が本当にコードになっているかまでは見ない（それは scripts/check-decisions-reflected.ts の仕事）。
+//   2026-12-24 W1（統括役 12/24・KB 246945a7）: 名前だけの印は数えない。竹内さんの考え方の本（owner-thinking-book・BRAIN_OWNER_BOOK／WRITER_OWNER_BOOK）は
+//   P1 の行を場面で引いて渡す入れ物で、本の名前が題・適用の欄に出ても、その決めがコードになった印でない（本は env で既定 off・
+//   本番のブレインの記録 30日 1,409番で本のカードが入った番は0）。道（app/…ts）は1つ目だけでなく全部見る（1つ目が本の道でも後ろの道を拾う）。
+//   12/24 の本番の返信の P1 の決め 1,061行（読むだけ）: 道なし 1→59（コードの印→道なし 58・コードの印→状況の表だけ 20）
 //   使う所: scripts/lib/kb-reach-gap-load.ts → scripts/self-improve.ts（KB_REACH_GAP_MORNING 既定 all・=off で止まる・記録だけ）。
 import { stagedOnGlobal } from "./staged-global";
 
@@ -32,17 +36,25 @@ export type CodeNames = { files: ReadonlySet<string>; switches: ReadonlySet<stri
 const PATH_RE = /(?:app|scripts|chrome-extension)\/[\w\-/.[\]]+\.(?:tsx?|js|json)|\b[\w-]+\.(?:tsx?|js)\b/;
 const KEBAB_RE = /\b[a-z][a-z0-9]*(?:-[a-z0-9]+)+\b/g;
 const UPPER_RE = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
+const PATH_RE_G = new RegExp(PATH_RE.source, "g");
+/** 名前だけの印（出てもその決めがコードになった印でない）: 竹内さんの考え方の本のファイルの名前・道・スイッチ名（2026-12-24 W1） */
+export const NAME_ONLY_MARK_RE = /owner-thinking-book|(?:BRAIN|WRITER)_OWNER_BOOK/;
 
-/** 行の文（題・本文・根拠・経緯・適用）に出るコードの印（無ければ []） */
-export function codeMarksOf(r: ReachRow, names: CodeNames): string[] {
+/** 行の文に出る印を、数える印と名前だけの印（NAME_ONLY_MARK_RE）に分ける */
+export function codeMarksSplit(r: ReachRow, names: CodeNames): { marks: string[]; nameOnly: string[] } {
   const text = [r.title, r.insight, r.rationale, r.context, r.applied_to].map((x) => String(x ?? "")).join("\n");
-  const out = new Set<string>();
+  const out = new Set<string>(), skip = new Set<string>();
+  const add = (m: string) => (NAME_ONLY_MARK_RE.test(m) ? skip : out).add(m);
   // コードの注記がこの決めの id8 を引いている（実装の出どころ・一番確かな印）
   if (names.cited?.has(r.id.slice(0, 8))) out.add(`kb:${r.id.slice(0, 8)}`);
-  const p = text.match(PATH_RE); if (p) out.add(p[0]);
-  for (const m of text.matchAll(KEBAB_RE)) if (m[0].length >= 6 && names.files.has(m[0])) out.add(m[0]);
-  for (const m of text.matchAll(UPPER_RE)) if (names.switches.has(m[0])) out.add(m[0]);
-  return [...out];
+  for (const m of text.matchAll(PATH_RE_G)) add(m[0]);
+  for (const m of text.matchAll(KEBAB_RE)) if (m[0].length >= 6 && names.files.has(m[0])) add(m[0]);
+  for (const m of text.matchAll(UPPER_RE)) if (names.switches.has(m[0])) add(m[0]);
+  return { marks: [...out], nameOnly: [...skip] };
+}
+/** 行の文（題・本文・根拠・経緯・適用）に出るコードの印（無ければ []・名前だけの印は入れない） */
+export function codeMarksOf(r: ReachRow, names: CodeNames): string[] {
+  return codeMarksSplit(r, names).marks;
 }
 
 /** 決め1行の届く道: code＝コードの印あり／situation＝状況の表だけ／none＝道なし */
@@ -53,6 +65,8 @@ export function reachKindOf(r: ReachRow, sitIds: ReadonlySet<string>, names: Cod
 
 export type ReachSummary = {
   n: number; code: number; situation: number; none: number;
+  /** コードの印が名前だけ（考え方の本の名前だけ）で、コードに数えなかった行（2026-12-24 W1） */
+  nameOnly: number;
   /** 道なしのうち、作られてから recentDays 日の内の数 */
   noneRecent: number; recentDays: number;
   /** 状況の表の行のうち、今の決め（写し）に無い行（退役した決め） */
@@ -74,6 +88,7 @@ export function kbReachSummary(rows: ReadonlyArray<ReachRow>, sitIds: ReadonlySe
     code: kinds.filter((x) => x.k === "code").length,
     situation: kinds.filter((x) => x.k === "situation").length,
     none: none.length,
+    nameOnly: rows.filter((r) => { const x = codeMarksSplit(r, names); return !x.marks.length && x.nameOnly.length > 0; }).length,
     noneRecent: none.filter((r) => r.created_at >= since).length,
     recentDays,
     sitStale: [...sitIds].filter((id) => !ids.has(id)).length,
@@ -87,5 +102,5 @@ export function kbReachMorningLine(s: ReachSummary): string {
   const stage = s.sitStage ?? "読めない";
   const sitNote = stage === "off" ? "（BRAIN_PRIORITY_KB_SITUATION=off の間は状況の表も届かない）" : `（状況で引く BRAIN_PRIORITY_KB_SITUATION=${stage}）`;
   const top = s.noneTop.length ? `｜道なしの新しい順: ${s.noneTop.map((t) => `${t.id8}(${t.day}) ${t.title}`).join("・")}` : "";
-  return `- 決めがブレインに届く道（P1 の返信の決め ${s.n}行）: コードの印 ${s.code}・状況の表だけ ${s.situation}${sitNote}・**道なし ${s.none}**（${s.recentDays}日の内 ${s.noneRecent}）${s.sitStale ? `・表の古い行 ${s.sitStale}` : ""}${top}（足す: scripts/kb-situation.ts --snapshot→--structure）`;
+  return `- 決めがブレインに届く道（P1 の返信の決め ${s.n}行）: コードの印 ${s.code}・状況の表だけ ${s.situation}${sitNote}・**道なし ${s.none}**（${s.recentDays}日の内 ${s.noneRecent}）${s.nameOnly ? `・考え方の本の名前だけの印は数えない ${s.nameOnly}` : ""}${s.sitStale ? `・表の古い行 ${s.sitStale}` : ""}${top}（足す: scripts/kb-situation.ts --snapshot→--structure）`;
 }

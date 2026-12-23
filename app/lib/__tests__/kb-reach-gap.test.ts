@@ -1,7 +1,7 @@
 // 2026-12-23 W2（KB_REACH_GAP_MORNING）: 竹内さんの P1 の決めにブレインへ届く道があるかの点検。行は 12/15・12/23 の実物の題と適用の欄の形
 // 実行: npx tsx app/lib/__tests__/kb-reach-gap.test.ts
 import assert from "node:assert/strict";
-import { codeMarksOf, reachKindOf, kbReachSummary, kbReachMorningLine, kbReachGapMorningOn, type ReachRow, type CodeNames } from "../kb-reach-gap";
+import { codeMarksOf, codeMarksSplit, NAME_ONLY_MARK_RE, reachKindOf, kbReachSummary, kbReachMorningLine, kbReachGapMorningOn, type ReachRow, type CodeNames } from "../kb-reach-gap";
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 
 const names: CodeNames = { files: new Set(["hold-soft-next", "check-result-aims", "two-stage"]), switches: new Set(["HOLD_SOFT_1015", "TWO_STAGE_BROUGHT_BOTH"]) };
@@ -47,4 +47,19 @@ t("off の時は届かないと書く", line.includes("off の間は状況の表
 t("段が on なら段を書く", kbReachMorningLine({ ...s, sitStage: "pct:50" }).includes("BRAIN_PRIORITY_KB_SITUATION=pct:50"));
 t("段が読めない", kbReachMorningLine({ ...s, sitStage: null }).includes("=読めない"));
 t("既定 on・=off で止まる", kbReachGapMorningOn({}) === true && kbReachGapMorningOn({ KB_REACH_GAP_MORNING: "off" }) === false);
+// 2026-12-24 W1（統括役 12/24・KB 246945a7）: 竹内さんの考え方の本（owner-thinking-book・BRAIN_OWNER_BOOK）の名前だけの印はコードに数えない
+{
+  const nb: CodeNames = { files: new Set([...names.files, "owner-thinking-book", "owner-thinking-book-server"]), switches: new Set([...names.switches, "BRAIN_OWNER_BOOK", "BRAIN_OWNER_BOOK_ONLY_BASE"]) };
+  const rBook = row("8569c584-0000", "【決定】物件ごとに状況を把握できていたら出来る", "app/lib/owner-thinking-book.ts（竹内さんの考え方の本）・BRAIN_OWNER_BOOK=on で引く", "2026-11-11T05:00:00Z", "owner-thinking-book-server が場面で引く");
+  const rBookAnd = row("1cbe81a4-0000", "【決定】状況を読み取る", "app/lib/owner-thinking-book.ts・app/lib/hold-soft-next.ts（isThanksOnly）", "2026-11-11T06:00:00Z");
+  const rBookSit = row("9b8dbfca-1111", "【決定】時期の質問に答える", "owner-thinking-book・BRAIN_OWNER_BOOK_ONLY_BASE", "2026-11-20T06:00:00Z");
+  t("本の道・basename・スイッチ名は印にしない（名前だけの側へ）", codeMarksOf(rBook, nb).length === 0 && codeMarksSplit(rBook, nb).nameOnly.length >= 3 && codeMarksSplit(rBook, nb).nameOnly.every((m) => NAME_ONLY_MARK_RE.test(m)));
+  t("本だけの行は道なし・状況の表にあれば状況の表だけ", reachKindOf(rBook, new Set(), nb) === "none" && reachKindOf(rBookSit, new Set(["9b8dbfca-1111"]), nb) === "situation");
+  t("道は1つ目だけでなく全部見る（1つ目が本の道でも後ろの道は印）", codeMarksOf(rBookAnd, nb).includes("app/lib/hold-soft-next.ts") && !codeMarksOf(rBookAnd, nb).some((m) => NAME_ONLY_MARK_RE.test(m)) && reachKindOf(rBookAnd, new Set(), nb) === "code");
+  t("注記の id8 は本の名前が並んでも印", reachKindOf(rBook, new Set(), { ...nb, cited: new Set(["8569c584"]) }) === "code");
+  t("本に似た名前でも別のファイル・スイッチは今まで通り印", codeMarksOf(ra7a, nb).includes("HOLD_SOFT_1015") && codeMarksOf(r735, nb).includes("check-result-aims"));
+  const sb2 = kbReachSummary([rBook, rBookAnd, rBookSit, ra7a, r216], new Set(["9b8dbfca-1111"]), nb, { nowMs: now, sitStage: "off" });
+  t("数: 本の名前だけで数えなかった行（道なし1・状況の表1）", sb2.nameOnly === 2 && sb2.code === 2 && sb2.situation === 1 && sb2.none === 2);
+  t("1行に本の名前だけの数が出る・0 なら出さない", kbReachMorningLine(sb2).includes("考え方の本の名前だけの印は数えない 2") && !kbReachMorningLine(s).includes("考え方の本"));
+}
 console.log(`ok ${n}`);
