@@ -7,7 +7,7 @@
 //   → 同じ記録の判定で「申込以降」なら関所に入れる（status が遅れている時は lagging＝申込が流れた動きがあれば回す側）。
 //   戻す: BRAIN_POST_APPLY_RECORDS=off（status だけの今まで）。関所ごと戻す: BRAIN_POST_APPLY_GATE=off
 import { supabase } from "@/app/lib/supabase-server";
-import { loadPostApplyFacts, resolvePostApply, parallelSecondActive, applicationLineDocsOnlyOn } from "@/app/lib/post-apply";
+import { loadPostApplyFacts, resolvePostApply, parallelSecondActive, applicationLineDocsOnlyOn, statusAixApplyBeforeDocs } from "@/app/lib/post-apply";
 import { PARALLEL_STATUSES, parallelSecondEnabled } from "@/app/lib/parallel-second";
 import { decidePostApplyBrainGate, POST_APPLY_GATE_STATUSES, postApplyAnchorAt, type GateMsg } from "@/app/lib/post-apply-brain-gate";
 
@@ -34,6 +34,8 @@ export async function loadPostApplyBrainGate(conversationId: string, status: str
   const docsOnly = applicationLineDocsOnlyOn(env);
   if (inGate && docsOnly) {
     const pf = await loadPostApplyFacts(supabase, conversationId);
+    // 2026-12-24 作業員W2（KB 701730c4・APPLICATION_LINE_STATUS_NEEDS_DOCS・既定 off＝事実が無い）: status を付けたのが【申込へ】の押下だけで書類がまだ無い会話は関所に入れない（申込前として回す）
+    if (statusAixApplyBeforeDocs(pf)) return null;
     anchorAt = postApplyAnchorAt(postApplyAnchorAt(pf.applicationPushAt, pf.idDocumentAt), pf.applicationLineDocsOnly ? pf.applicationFormAt : null);
   } else if (inGate) {
     const { data: pushRow, error } = await supabase.from("aix_usage_logs").select("created_at")

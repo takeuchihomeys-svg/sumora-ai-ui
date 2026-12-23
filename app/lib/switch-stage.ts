@@ -197,6 +197,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PRORATED_TARGET_WIDE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（統括役の頼み・#882 ③ の届き・本番の日割の問い 18通で1行 0）: 部屋が決まらない時は直前の送付の1部屋・月が無い時は登録の入居時期（決まった計算）
   { name: "WRITER_PRORATED_RENT", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（#882 の棚卸し）: 日割の1行（PRORATED_RENT_LINE と同じ計算）を返信の書き手の注記と資料の値の裏付けにも渡す（PRORATED_RENT_LINE も on の時だけ・印 writer_prorated_rent）
   { name: "APPLICATION_LINE_DOCS_ONLY", defaultStage: { kind: "off" } }, // #882 申込の線＝お客様の申込の書類（記入済みフォーム・本人確認／収入の書類）が届いた時（押下だけは申込前・竹内さんの決定 11/29）・決め KB 701730c4
+  { name: "APPLICATION_LINE_STATUS_NEEDS_DOCS", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W2（統括役の決め・KB 701730c4 の届き）: status を付けたのが【申込へ】の押下（aix_apply）だけでお客様の申込の書類がまだ無い申込中／審査中の会話は、自動の下書きとブレインで申込前として扱う（DeepSeek の線は変えない・post-apply.statusAixApplyBeforeDocs）
   { name: "COMPANY_FACT_RESIDENTIAL_ONLY", defaultStage: { kind: "off" } }, // #881 会社の事実: 住居用のみの取り扱い（店舗・事務所だけの物件は仲介しない・SOHO は探す・竹内さんの決定 11/29）・決め KB e2c104bf
   { name: "COMPANY_FACT_VIEWING_AREA", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さんの決め 12/01 23:50）: 会社の事実 内覧の対象エリア（大阪府の外は対象外・尼崎と三ノ宮は可）・決め KB a70e61e9
   { name: "COMPANY_FACT_OUT_OF_AREA_INTRO", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W2（竹内さんの決め 12/15 92b034a2）: 関西の外（他県）のお部屋を聞かれた番に「紹介はできる・内覧は地場の仲介業者さんで・申込は全国対応」の会社の事実を1行（ブレインと返信の材料・company-facts.ts）

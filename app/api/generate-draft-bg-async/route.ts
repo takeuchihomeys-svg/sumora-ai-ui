@@ -12,7 +12,7 @@ import { newerCustomerMessageAfter, revertDraftIfSupersededAfterSave, SUPERSEDED
 import { brainMissedCustomerMessage } from "@/app/lib/brain-meta-restore";
 import { BG_ASYNC_SKIP_STATUSES, AIX_SKIP_TYPES, firstReplyStateOrNull, staffHasEngaged } from "@/app/lib/conversation-status";
 // 2026-09-23 竹内「申込中は…ここ文生成しなくて大丈夫」: 申込以降の判定は status だけでなく記録（申込へ押下・本人確認書類・戻し）で
-import { loadPostApplyFacts, resolvePostApply, postApplyDraftSkip, parallelSecondActive } from "@/app/lib/post-apply";
+import { loadPostApplyFacts, resolvePostApply, postApplyDraftSkip, parallelSecondActive, statusBeforeDocsForDraft } from "@/app/lib/post-apply";
 import { PARALLEL_STATUSES, parallelSecondEnabled, effectiveStatusForParallel } from "@/app/lib/parallel-second";
 // 2026-09-09 Fable5: 複数通の結合は "\n" ではなく MSG_SEP（1通内の改行を「N通」に分割しない）
 import { MSG_SEP } from "@/app/lib/reply-context";
@@ -415,9 +415,11 @@ export async function POST(req: NextRequest) {
     if (PARALLEL_STATUSES.has(conv.status as string) && parallelSecondEnabled()) {
       try { par = parallelSecondActive(await loadPostApplyFacts(db, convId)); } catch { par = false; }
     }
-    if (!par) { logSkip("status", { status: conv.status }); return NextResponse.json({ ok: true, skipped: "status" }); }
-    parallelState = effectiveStatusForParallel(conv.status as string, true);
-    console.log(JSON.stringify({ tag: "bg-async:parallel-2nd", conversationId: convId, status: conv.status }));
+    // 2026-12-24 作業員W2（KB 701730c4・APPLICATION_LINE_STATUS_NEEDS_DOCS・既定 off）: status を付けたのが【申込へ】の押下だけで書類がまだ無い会話は、押下の前の status として作る（読めなければ止める）
+    const beforeDocs = par ? null : await statusBeforeDocsForDraft(db, convId, conv.status as string);
+    if (!par && !beforeDocs) { logSkip("status", { status: conv.status }); return NextResponse.json({ ok: true, skipped: "status" }); }
+    parallelState = beforeDocs ?? effectiveStatusForParallel(conv.status as string, true);
+    console.log(JSON.stringify({ tag: beforeDocs ? "bg-async:status-needs-docs" : "bg-async:parallel-2nd", conversationId: convId, status: conv.status, ...(beforeDocs ? { as: beforeDocs } : {}) }));
   }
   // 2026-09-23 竹内「申込中は別のツールで文生成しているので、ここ文生成しなくて大丈夫なところとなる」:
   //   status は27.4%の会話で遅れるので、申込へ押下・本人確認書類・スタッフの印も見る（否決で戻したら時間順で解く。app/lib/post-apply.ts）。
