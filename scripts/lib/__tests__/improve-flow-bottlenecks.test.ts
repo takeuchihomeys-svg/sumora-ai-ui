@@ -62,6 +62,14 @@ t("実物④: 係の鼓動が古い・鍵が無い＝赤", () => {
   assert.equal(r.state, "bad"); assert.ok(r.why.includes("9123"));
   assert.equal(st({ ...green, runners: [{ name: "run.lock", exists: false, beatAgeMin: null }] }, "runners_alive").state, "bad");
 });
+// 12/24 の実物: 本線の係が朝の1枚（self-improve --write）の最中で鼓動13分前・blockingUntil まで残り12分＝止まりではない
+t("実物⑤: 鼓動が古くても blockingUntil の内は緑・過ぎた／無い時は赤", () => {
+  const lanes = [{ name: "run-remote-1.lock", exists: true, beatAgeMin: 0 }, { name: "run-remote-2.lock", exists: true, beatAgeMin: 1 }];
+  const r = st({ ...green, runners: [{ name: "run.lock", exists: true, beatAgeMin: 13, blockingLeftMin: 12 }, ...lanes] }, "runners_alive");
+  assert.equal(r.state, "ok"); assert.ok(r.why.includes("長い仕事の最中"));
+  assert.equal(st({ ...green, runners: [{ name: "run.lock", exists: true, beatAgeMin: 40, blockingLeftMin: -14 }, ...lanes] }, "runners_alive").state, "bad");
+  assert.equal(st({ ...green, runners: [{ name: "run.lock", exists: true, beatAgeMin: 13, blockingLeftMin: null }, ...lanes] }, "runners_alive").state, "bad");
+});
 t("係の鍵を読めない（このPCでない）は？", () => assert.equal(st({ ...green, runners: [] }, "runners_alive").state, "unknown"));
 t("作ったまま off が減っていない＝赤（12/23 は 155→159）", () => assert.equal(st({ ...green, offBacklog: { now: 159, weekAgo: 155 } }, "off_backlog_shrinking").state, "bad"));
 t("山の数が無いと？", () => assert.equal(st({ ...green, offBacklog: { now: 159, weekAgo: null } }, "off_backlog_shrinking").state, "unknown"));

@@ -92,11 +92,12 @@ export function localExamFacts(nowMs: number, root = join(examCacheRoot(), "exam
     const p = join(root, name);
     if (!existsSync(p)) return { name, exists: false, beatAgeMin: null };
     try {
-      const j = JSON.parse(readFileSync(p, "utf8")) as { beatAt?: string; at?: string; startedAt?: string };
+      const j = JSON.parse(readFileSync(p, "utf8")) as { beatAt?: string; at?: string; startedAt?: string; blockingUntil?: string };
       const beat = Date.parse(j.beatAt ?? j.at ?? "");
       const st = Date.parse(j.startedAt ?? "");
+      const blk = Date.parse(j.blockingUntil ?? ""); // 2026-12-24 統括役: 長い仕事の最中（runners_alive が blockingUntil の内を止まりに数えない）
       if (Number.isFinite(st)) started.push(st);
-      return { name, exists: true, beatAgeMin: Number.isFinite(beat) ? Math.round((nowMs - beat) / 60_000) : null };
+      return { name, exists: true, beatAgeMin: Number.isFinite(beat) ? Math.round((nowMs - beat) / 60_000) : null, blockingLeftMin: Number.isFinite(blk) ? Math.floor((blk - nowMs) / 60_000) : null };
     } catch { return { name, exists: true, beatAgeMin: null }; }
   });
   const resDir = join(root, "results");

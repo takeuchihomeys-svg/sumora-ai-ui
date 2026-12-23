@@ -20,7 +20,8 @@ import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner,
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 
 export type FlowState = "ok" | "bad" | "unknown";
-export type FlowRunner = { name: string; exists: boolean; beatAgeMin: number | null };
+/** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
+export type FlowRunner = { name: string; exists: boolean; beatAgeMin: number | null; blockingLeftMin?: number | null };
 export type FlowFacts = {
   nowMs: number;
   /** 見張り（rollout-watch）が quality_daily に残した最後の1行（watch:rollout）。無ければ day は null */
@@ -312,10 +313,13 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     owner: "統括役",
     next: "止まった係を起動し直す（npx tsx --env-file=.env.local scripts/exam-conductor.ts --run [--remote --lane=1|2]）。鼓動が24時間より古い鍵は 12/23 から自動で引き継ぐ",
     judge: (f) => {
-      const bad = f.runners.filter((r) => !r.exists || r.beatAgeMin === null || r.beatAgeMin > 10);
+      // 2026-12-24 統括役（12/24 06:43 の偽の赤）: 係は長く止まる同期の呼び出し（朝の1枚 self-improve --write 等）の間、鍵に blockingUntil を書いて鼓動を止める。
+      //   runner-lock.holderState と同じく、blockingUntil の内は鼓動が古くても止まりに数えない（実物: run.lock 鼓動13分前・blockingUntil まで残り12分＝朝の1枚の最中）
+      const blocking = (r: FlowRunner) => typeof r.blockingLeftMin === "number" && r.blockingLeftMin >= 0;
+      const bad = f.runners.filter((r) => !r.exists || r.beatAgeMin === null || (r.beatAgeMin > 10 && !blocking(r)));
       if (!f.runners.length) return { state: "unknown", why: "係の鍵を読めなかった（このPCでない？）" };
       if (bad.length) return { state: "bad", why: bad.map((r) => (!r.exists ? `${r.name} が無い` : `${r.name} の鼓動が ${r.beatAgeMin ?? "?"}分前`)).join("・") };
-      return { state: "ok", why: f.runners.map((r) => `${r.name} ${r.beatAgeMin}分前`).join("・") };
+      return { state: "ok", why: f.runners.map((r) => `${r.name} ${r.beatAgeMin}分前${blocking(r) && (r.beatAgeMin ?? 0) > 10 ? `（長い仕事の最中・あと${r.blockingLeftMin}分）` : ""}`).join("・") };
     },
   },
   {
