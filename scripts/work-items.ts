@@ -12,6 +12,7 @@
 //   お客様の文・名前は入れない。費用 0（LLM なし）。
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { readFileSync, existsSync } from "node:fs";
+import { fetchAllRows, type PageResult } from "./lib/fetch-all-rows";
 
 export const STAGES = ["todo", "building", "built_off", "testing", "passed", "on", "done", "blocked", "waiting_owner", "dropped"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -57,14 +58,48 @@ const flag = (k: string) => argv.includes(`--${k}`);
 const sb = (): SupabaseClient => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
 const list = (v: string) => v.split(",").map((x) => x.trim()).filter(Boolean);
 
+// ── 台帳を全部読む（2026-12-24 作業員W1・統括役の頼み「--import と --list が1,000行で切れる穴を先に塞ぐ」）──
+//   supabase-js の select は .limit(5000) と書いても1回 1,000行で静かに切れる（エラーにならない・設計知見 P2・静かに壊れる）。
+//   台帳は 1,404行（12/24）になり、--import が後ろの行（#1350 など）を「無い」と見て新しい行を入れようとした（title が無く失敗＝入っていない）。
+//   ここで .range で 1,000行ずつ最後まで読む（scripts/lib/fetch-all-rows・並びは id で決める＝頁の境で重ならず抜けない）。
+//   READ_ALL_ROWS=off でも台帳は回して読む（取り込みの二重を防ぐのが目的＝1回だけの読みに戻すと穴が戻る）。
+type Filterable = { order(c: string, o?: { ascending?: boolean; nullsFirst?: boolean }): Filterable; range(from: number, to: number): PromiseLike<PageResult<Record<string, unknown>>>; eq(c: string, v: string): Filterable; not(c: string, op: string, v: string): Filterable };
+type LedgerDb = { from(t: string): { select(cols: string): Filterable } };
+export async function readAllWorkItems<T = Record<string, unknown>>(db: LedgerDb, cols: string, narrow: (q: Filterable) => Filterable = (q) => q, label = "work_items"): Promise<T[]> {
+  return (await fetchAllRows<Record<string, unknown>>((from, to) => narrow(db.from("work_items").select(cols)).order("id", { ascending: true }).range(from, to), { label, enabled: true })) as unknown as T[];
+}
+/** 取り込みの鍵（switch_name → work_log_task → title の順・今の形のまま） */
+export const importKeyOf = (r: Record<string, unknown>): string => (r.switch_name ? `sw:${r.switch_name}` : r.work_log_task ? `wl:${r.work_log_task}` : `t:${r.title}`);
+export type ImportAction = { i: number; key: string; kind: "update"; id: number } | { i: number; key: string; kind: "insert" } | { i: number; key: string; kind: "update_new"; firstIndex: number };
+/** 取り込みの計画（純関数）: 今ある行と鍵が同じ＝更新／無い＝足す／同じ束の中で同じ鍵が2回目以降＝先に足した行を更新（二重に入れない）。
+ *  今ある行に同じ鍵が2行ある時は小さい id を使う（並びで変わらない） */
+export function planImport(rows: ReadonlyArray<Record<string, unknown>>, existing: ReadonlyArray<Record<string, unknown> & { id: number }>): { actions: ImportAction[]; dupExisting: string[] } {
+  const have = new Map<string, number>();
+  const dup = new Set<string>();
+  for (const r of [...existing].sort((a, b) => a.id - b.id)) { const k = importKeyOf(r); if (have.has(k)) dup.add(k); else have.set(k, r.id); }
+  const firstNew = new Map<string, number>();
+  const actions = rows.map((r, i): ImportAction => {
+    const key = importKeyOf(r);
+    const id = have.get(key);
+    if (id != null) return { i, key, kind: "update", id };
+    const f = firstNew.get(key);
+    if (f != null) return { i, key, kind: "update_new", firstIndex: f };
+    firstNew.set(key, i);
+    return { i, key, kind: "insert" };
+  });
+  return { actions, dupExisting: [...dup] };
+}
+
 async function cmdList() {
-  let q = sb().from("work_items").select("id,title,area,stage,owner,priority,switch_name,next_step,updated_at").order("priority", { ascending: true, nullsFirst: false }).limit(2000);
-  if (arg("stage")) q = q.eq("stage", arg("stage"));
-  if (arg("area")) q = q.eq("area", arg("area"));
-  if (arg("owner")) q = q.eq("owner", arg("owner"));
-  const { data, error } = await q;
-  if (error) throw new Error(error.message);
-  const rows = data ?? [];
+  // 2026-12-24 作業員W1: .limit(2000) は1,000行で切れていた＝全部読んでから優先度の順に並べる（並びは今と同じ・同じ優先度は id の順）
+  type ListRow = { id: number; title: string; area: string | null; stage: string; owner: string | null; priority: number | null; switch_name: string | null; next_step: string | null; updated_at: string };
+  const rows = (await readAllWorkItems<ListRow>(sb() as unknown as LedgerDb, "id,title,area,stage,owner,priority,switch_name,next_step,updated_at", (q) => {
+    let x = q;
+    if (arg("stage")) x = x.eq("stage", arg("stage"));
+    if (arg("area")) x = x.eq("area", arg("area"));
+    if (arg("owner")) x = x.eq("owner", arg("owner"));
+    return x;
+  }, "work_items --list")).sort((a, b) => (a.priority ?? Number.POSITIVE_INFINITY) - (b.priority ?? Number.POSITIVE_INFINITY) || a.id - b.id);
   const by = new Map<string, number>();
   for (const r of rows) by.set(r.stage, (by.get(r.stage) ?? 0) + 1);
   console.log(`仕事の台帳 ${rows.length}行: ${STAGES.filter((s) => by.get(s)).map((s) => `${STAGE_JA[s]} ${by.get(s)}`).join("・")}`);
@@ -151,10 +186,10 @@ async function cmdStage() {
 }
 
 async function cmdDoneCheck() {
-  const { data, error } = await sb().from("work_items").select("id,title,stage,updated_at,commits,next_step").not("stage", "in", "(done,dropped)").limit(3000);
-  if (error) throw new Error(error.message);
+  // 2026-12-24 作業員W1: .limit(3000) は1,000行で切れる＝全部読む
+  const data = await readAllWorkItems<{ id: number; title: string; stage: string; updated_at: string; commits: string[] | null; next_step: string | null }>(sb() as unknown as LedgerDb, "id,title,stage,updated_at,commits,next_step", (q) => q.not("stage", "in", "(done,dropped)"), "work_items --done-check");
   let n = 0;
-  for (const r of data ?? []) { const w = doneCheckOf(r); if (w) { n++; console.log(`- #${r.id} [${r.stage}] ${String(r.title).slice(0, 70)}: ${w}`); } }
+  for (const r of data) { const w = doneCheckOf(r); if (w) { n++; console.log(`- #${r.id} [${r.stage}] ${String(r.title).slice(0, 70)}: ${w}`); } }
   console.log(`見張り: ${n}件`);
   // 2026-12-12 作業員R3（統括役・R2 の棚卸しで台帳だけ止まった行7件）: 本番の段 all／pct かコードの既定 on なのに台帳が building／testing／built_off の行（app/lib/ledger-lag.ts・自動では書かない）
   try {
@@ -170,37 +205,43 @@ async function cmdImport() {
   const wf = (v: unknown): unknown => (typeof v === "string" ? v.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "") : Array.isArray(v) ? v.map(wf) : v);
   const rows = (JSON.parse(readFileSync(arg("import"), "utf8")) as Array<Record<string, unknown>>).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, wf(v)])));
   const dry = flag("dry");
-  const db = dry ? (null as unknown as SupabaseClient) : sb();
-  const keyOf = (r: Record<string, unknown>) => (r.switch_name ? `sw:${r.switch_name}` : r.work_log_task ? `wl:${r.work_log_task}` : `t:${r.title}`);
-  // 今ある行（同じ鍵は更新）
-  const have = new Map<string, { id: number; stage: string }>();
-  if (!dry) {
-    const { data, error } = await db.from("work_items").select("id,stage,switch_name,work_log_task,title").limit(5000);
-    if (error) throw new Error(error.message);
-    for (const r of data ?? []) have.set(keyOf(r as Record<string, unknown>), { id: r.id, stage: r.stage });
-  }
-  let ins = 0, upd = 0;
+  // 段の名前は書く前に全部確かめる（途中まで書いて止まらない）
   const byStage = new Map<string, number>();
   for (const r of rows) {
     if (!isStage(String(r.stage))) throw new Error(`段が違う: ${r.stage}（${r.title}）`);
     byStage.set(String(r.stage), (byStage.get(String(r.stage)) ?? 0) + 1);
-    if (dry) continue;
-    const h = have.get(keyOf(r));
-    if (h) {
+  }
+  // 今ある行（同じ鍵は更新）。2026-12-24 作業員W1: .limit(5000) は1,000行で切れ、後ろの行を「無い」と見て二重に入れる穴だった＝全部読む。
+  //   --dry でも鍵がある時は読む（読むだけ）＝足す・更新の数を書く前に見られる
+  const canRead = !!(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const db = canRead ? sb() : (null as unknown as SupabaseClient);
+  if (!dry && !canRead) throw new Error("鍵が無い（.env.local）");
+  const existing = canRead ? await readAllWorkItems<{ id: number; stage: string; switch_name: string | null; work_log_task: string | null; title: string }>(db as unknown as LedgerDb, "id,stage,switch_name,work_log_task,title", (q) => q, "work_items --import") : [];
+  const plan = planImport(rows, existing);
+  const nIns = plan.actions.filter((x) => x.kind === "insert").length, nUpd = plan.actions.length - nIns;
+  if (plan.dupExisting.length) console.warn(`⚠ 台帳に同じ鍵の行が2つ以上: ${plan.dupExisting.length}（小さい id を更新する）: ${plan.dupExisting.slice(0, 5).join("・")}`);
+  let ins = 0, upd = 0;
+  const newIds = new Map<number, number>(); // 束の中の何番目 → 足した行の id
+  if (!dry) for (const act of plan.actions) {
+    const r = rows[act.i];
+    const id = act.kind === "update" ? act.id : act.kind === "update_new" ? newIds.get(act.firstIndex) : undefined;
+    if (act.kind !== "insert") {
+      if (id == null) throw new Error(`更新する行の id が無い（${act.key}）`);
       // 段は人が進めた物を上書きしない（台帳の段が棚卸しより進んでいる時は残す）
       const { stage: _s, owner: _o, ...rest } = r; void _o; // 段と持ち主は人が決めた物を上書きしない（11/18 統括役の割り振りで書き換えた owner を残す）
       void _s;
-      const { error } = await db.from("work_items").update({ ...rest, updated_at: new Date().toISOString() }).eq("id", h.id);
+      const { error } = await db.from("work_items").update({ ...rest, updated_at: new Date().toISOString() }).eq("id", id);
       if (error) throw new Error(error.message);
       upd++;
     } else {
       const { data, error } = await db.from("work_items").insert(r).select("id").single();
       if (error) throw new Error(`${error.message}（${r.title}）`);
+      newIds.set(act.i, data.id);
       await db.from("work_item_events").insert({ item_id: data.id, from_stage: null, to_stage: r.stage, actor: arg("actor", "作業員M"), note: "棚卸し 11/18 から入れた" });
       ins++;
     }
   }
-  console.log(`${dry ? "（見るだけ）" : ""}${rows.length}行: ${[...byStage].map(([s, n]) => `${STAGE_JA[s as Stage] ?? s} ${n}`).join("・")}${dry ? "" : `・足した ${ins}・更新 ${upd}`}`);
+  console.log(`${dry ? "（見るだけ）" : ""}${rows.length}行: ${[...byStage].map(([s, n]) => `${STAGE_JA[s as Stage] ?? s} ${n}`).join("・")}${dry ? (canRead ? `・足す見込み ${nIns}・更新の見込み ${nUpd}（台帳 ${existing.length}行と照らした）` : "・台帳を読めない（鍵が無い）＝足す・更新の数は出せない") : `・足した ${ins}・更新 ${upd}（台帳 ${existing.length}行と照らした）`}`);
   if (dry) for (const r of rows.slice(0, Number(arg("top", "10")) || 10)) console.log(`  p${r.priority} [${r.stage}] ${r.area} ${r.owner ?? ""}: ${String(r.title).slice(0, 80)}`);
 }
 
