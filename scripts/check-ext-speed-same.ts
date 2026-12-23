@@ -135,11 +135,22 @@ async function main() {
   const st = await useProdStages({ label: "check-ext-speed-same", requireTable: false });
   const sb = createClient(SUPA_URL, SUPA_KEY, { auth: { persistSession: false } });
   // 会話が2本以上あるお客様（property_customer_id ごとの本数・id だけ）
-  const { data: convIds } = await sb.from("conversations").select("property_customer_id").not("property_customer_id", "is", null).limit(20000);
+  // PostgREST は1回に最大1000行（max-rows）なので id の順に区切って全部読む
   const convCount = new Map<string, number>();
-  for (const r of (convIds ?? []) as Array<{ property_customer_id: string }>) convCount.set(r.property_customer_id, (convCount.get(r.property_customer_id) ?? 0) + 1);
+  for (let from = 0, guardN = 0; guardN < 100; guardN++, from += 1000) {
+    const { data: convIds, error } = await sb.from("conversations").select("id, property_customer_id").not("property_customer_id", "is", null).order("id", { ascending: true }).range(from, from + 999);
+    if (error) throw new Error(`conversations の読み: ${error.message}`);
+    const rs = (convIds ?? []) as Array<{ property_customer_id: string }>;
+    for (const r of rs) convCount.set(r.property_customer_id, (convCount.get(r.property_customer_id) ?? 0) + 1);
+    if (rs.length < 1000) break;
+  }
   const multi = new Set([...convCount].filter(([, c]) => c >= 2).map(([k]) => k));
-  const out: Record<string, unknown> = { at: new Date().toISOString(), table_rows: st.rows.length, multi_conv_customers: multi.size };
+  // 前提の点検: 一覧の並べる読み（listPage の index・convIndex）は区切らずに読む＝max-rows 1000 を越えると静かに切れる（read-all-rows.ts）
+  const { count: pcCount } = await sb.from("property_customers").select("id", { count: "exact", head: true }).or("status.is.null,status.neq.merged");
+  const convTotal = [...convCount.values()].reduce((x, y) => x + y, 0);
+  const premise = { customers_not_merged: pcCount ?? null, conv_with_customer: convTotal, max_rows: 1000,
+    index_cut: (pcCount ?? 0) > 1000, conv_index_cut: convTotal > 1000 };
+  const out: Record<string, unknown> = { at: new Date().toISOString(), table_rows: st.rows.length, conv_with_customer: convTotal, multi_conv_customers: multi.size, premise };
 
   // ── a. 一覧 ──
   if (ONLY.has("list")) {
@@ -213,7 +224,7 @@ async function main() {
     const { __judgeCacheClearForTest } = await import("../app/lib/judge-parallel-load");
     const since = new Date(Date.now() - DAYS * 24 * 3600_000).toISOString();
     const { data: jr } = await sb.from("property_brain_judgments").select("id, property_customer_id, batch_key, site, staff_mode, summary_text, property_url")
-      .gte("created_at", since).not("batch_key", "is", null).order("id", { ascending: false }).limit(4000);
+      .gte("created_at", since).not("batch_key", "is", null).order("id", { ascending: false }).limit(1000); // 1回の最大（新しい batch から・端の batch は一部でもよい）
     const byBatch = new Map<string, Array<{ id: number; property_customer_id: string; site: string | null; staff_mode: boolean | null; summary_text: string | null; property_url: string | null }>>();
     for (const r of (jr ?? []) as Array<{ id: number; property_customer_id: string; batch_key: string; site: string | null; staff_mode: boolean | null; summary_text: string | null; property_url: string | null }>) {
       if (!r.summary_text) continue;
@@ -253,7 +264,8 @@ async function main() {
       : `・batch ${v.batches}・物件 ${v.items}・srv 秒の中央値 off ${(v.ms_median as { off: unknown }).off}ms／on ${(v.ms_median as { on: unknown }).on}ms`;
     return `- ${k}: ${v.n}件中 同じ ${v.same}・データが動いた ${v.moved}・違う ${v.diff}・失敗 ${v.error}${extra}`;
   };
-  rawLog(`■ 速くする3つのスイッチの off／on の照合（${out.sec}秒・段の表 ${st.rows.length}行・会話2本以上のお客様 ${multi.size}人）`);
+  rawLog(`■ 速くする3つのスイッチの off／on の照合（${out.sec}秒・段の表 ${st.rows.length}行・お客様に付いた会話 ${out.conv_with_customer}本・会話2本以上のお客様 ${multi.size}人）`);
+  rawLog(`- 前提: 写しでないお客様 ${premise.customers_not_merged}人・お客様に付いた会話 ${premise.conv_with_customer}本（一覧の並べる読みは区切らない＝1000 を越えると切れる: お客様 ${premise.index_cut ? "⚠ 越えた" : "越えない"}・会話 ${premise.conv_index_cut ? "⚠ 越えた" : "越えない"}）`);
   for (const k of ["list", "id", "judge"]) { const l = line(k); if (l) rawLog(l); }
   for (const k of ["list", "id", "judge"]) {
     const v = out[k] as { not_same?: One[] } | undefined;

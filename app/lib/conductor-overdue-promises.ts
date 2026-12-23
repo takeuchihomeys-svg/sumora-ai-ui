@@ -59,6 +59,16 @@ const jstDay = (iso: string) => {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
 };
 
+/**
+ * 2026-12-23 作業員W2（台帳 #1481 ③「材料の時間切れ」・統括役の決め）: 期日超えの約束の読みが待ちの上限（overdueReadClock の timeoutMs）で切れた番の印（記録だけ・スイッチなし）。
+ *   今まで timedOut は console（brain:overdue-promises）にしか残らず、毎朝の割合が数えられなかった。切れた番だけ material_marks.overdue_timeout=1（digest の mtk に入る）。
+ *   読めた番は何も足さない（目録 MATERIAL_INDEX_MAX・mtk の上限 30 を押し出さない）。分母は入口の統括が回った番（digest の ci）＝ scripts/lib/ext-speed-daily.overdueTimeoutDaily。
+ *   判断・プロンプトは変えない（印は記録と材料の目録＝指示書の記録にだけ入る）。brain-core からはこの呼び出し1つだけ（KB ac338e01）
+ */
+export function markOverdueTimeout(marks: Record<string, number>, list: ReadonlyArray<unknown> | null | undefined): void {
+  if (list == null) marks.overdue_timeout = 1;
+}
+
 /** 期限を過ぎた約束の1行（無ければ ""）。事実だけ・古い順・最大3つ */
 export function overduePromisesLine(list: ReadonlyArray<OverduePromise>): string {
   if (!list.length) return "";

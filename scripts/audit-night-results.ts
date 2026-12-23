@@ -20,6 +20,7 @@ import { MARK_EXEMPT } from "./audit-switch-marks";
 import { readObs, flakeVerdict } from "./lib/exam-flake";
 import { shadowMorningSection } from "./lib/shadow-morning"; // 2026-12-06 作業員L 2代目（影の比べの朝の1行）
 import type { ShadowRunLite } from "../app/lib/brain-shadow";
+import { stageUpHold } from "./lib/stage-up-candidates-load"; // 2026-12-23 作業員W2（統括役の頼み⑤）: 効き目が比べられない名は自動で on にしない
 
 /** 2026-11-29 作業員A（統括役の決め）: 揺れる問題＝比べる元が当てにならない問題（scripts/brain-exam/base-distrust.json）と、係の揺れの記録で同じコードで答えが割れた問題（exam-flake・30日）。この問題の悪化は判断に使わない（既定 on・NIGHT_RESULTS_FLAKY=off で今まで通り） */
 const DISTRUST: Set<string> = (() => { try { return new Set(Object.keys((JSON.parse(readFileSync(join("scripts", "brain-exam", "base-distrust.json"), "utf8")) as { problems?: Record<string, unknown> }).problems ?? {})); } catch { return new Set<string>(); } })();
@@ -144,6 +145,8 @@ const readRows = (p: string): ProbRow[] => {
       const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
       for (const d of decisions.filter((x) => x.ok)) {
         if (have.has(d.switch)) { console.log(`  ${d.switch}: 表に行がもうある＝書かない（rollout-watch か人の決め）`); continue; }
+        // 2026-12-23 作業員W2（統括役の頼み⑤・#1481）: 最初の段（pct・yuma）が効かない名（入れ物の外だけで読む等＝settings_reach の赤・要確認）は書かない＝効き目の比べにならない
+        { const why = stageUpHold([{ switch_name: d.switch, stage: first }]).get(d.switch); if (why) { console.log(`  ${d.switch}: ${first} は効き目が比べられない＝書かない（${why}）`); continue; } }
         const reason = `試験で自動（悪化0・効いた ${d.effect.join(",")}・Claude の確かめ・組 ${d.groups.join(",")}）`;
         const { error } = await sb.from("rollout_overrides").upsert({ switch_name: d.switch, stage: first, reason, set_by: "auto-stage-on", updated_at: new Date().toISOString() }, { onConflict: "switch_name" });
         if (error) { console.log(`  ${d.switch}: 書けない（${error.message}）`); continue; }

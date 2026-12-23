@@ -2,6 +2,20 @@
 //   単独で回す: npx tsx --env-file=.env.local scripts/lib/stage-up-candidates-load.ts
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { stageUpCandidates, stageUpMorningLines, ROLLBACK_LOOKBACK_DAYS, type OverrideRow, type RollbackRecord, type StageUpResult } from "../../app/lib/stage-up-candidates";
+import { noCtxOfTable, noCtxVerdicts, readNoCtxSeen } from "./settings-reach";
+
+/**
+ * 2026-12-23 作業員W2（統括役の頼み⑤・#1481）: 毎朝の点検 settings_reach と同じ読み（コードの読み × 本番ログの印）で、段が効かない／要確認の名前と理由。
+ *   読めない時（app の下が無い等）は空＝今まで通り候補に出す（止めすぎない）
+ */
+export function stageUpHold(rows: ReadonlyArray<OverrideRow>, root: string = process.cwd(), nowMs: number = Date.now()): Map<string, string> {
+  const out = new Map<string, string>();
+  try {
+    const v = noCtxVerdicts(noCtxOfTable(rows, root), readNoCtxSeen(root, nowMs));
+    for (const x of v) if (x.verdict !== "ok") out.set(x.name, `settings_reach ${x.verdict === "bad" ? "赤" : "要確認"}: ${x.why}`);
+  } catch { /* 読めない時は止めない */ }
+  return out;
+}
 
 export async function runStageUpCandidates(sb: SupabaseClient, nowMs: number = Date.now()): Promise<StageUpResult> {
   const since = new Date(nowMs - ROLLBACK_LOOKBACK_DAYS * 864e5).toISOString();
@@ -14,7 +28,8 @@ export async function runStageUpCandidates(sb: SupabaseClient, nowMs: number = D
   const rb: RollbackRecord[] = e2 ? [] : ((an ?? []) as Array<{ first_seen_at: string; detail: { switch?: string; from?: string; to?: string } | null }>)
     .filter((a) => a.detail?.switch)
     .map((a) => ({ switch_name: String(a.detail!.switch), at: a.first_seen_at, from: a.detail?.from ?? null, to: a.detail?.to ?? null }));
-  return stageUpCandidates((ro ?? []) as OverrideRow[], nowMs, rb);
+  const rows = (ro ?? []) as OverrideRow[];
+  return stageUpCandidates(rows, nowMs, rb, stageUpHold(rows, process.cwd(), nowMs));
 }
 
 if (process.argv[1] && /stage-up-candidates-load\.ts$/.test(process.argv[1].replace(/\\/g, "/"))) {

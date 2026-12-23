@@ -186,3 +186,56 @@ export function loadTimeOnlyNames(switchStageSrc: string | null): Set<string> {
   }
   return out;
 }
+
+// ─── 本番ログの印で分け直す（2026-12-23 統括役の頼み②） ───
+//   コードの読みだけでは「API_SWITCH_STAGE_ENTRY の口だけ（gated_entry）」が効いているか決められない（口の env の値は本番の Vercel にあり、ここでは見ない・値は出さない）。
+//   switch-stage は入れ物の外で読まれた名前を、本番の実体ごと・名前ごとに1回 [switch-stage:no-ctx] <名> と出す＝その口が呼ばれていて印が0なら、入れ物の中で読まれている。
+//   印の数は Vercel の本番ログ（runtime logs・query "no-ctx] <名>"）で数え、memory/switch_no_ctx_seen.json に置く（48時間で古い扱い＝要確認に戻る）:
+//     { "at": "2026-12-23T19:55:00+09:00", "hours": 12, "by": "…", "counts": { "<名>": <印の数> } }
+export type NoCtxSeen = { at: string; hours: number; by?: string; counts: Record<string, number> };
+export const NO_CTX_SEEN_FILE = "memory/switch_no_ctx_seen.json";
+export const NO_CTX_SEEN_MAX_AGE_H = 48;
+/** 置き場の中身（形が違う・古い（48時間より前）・未来の時刻は null） */
+export function parseNoCtxSeen(text: string | null | undefined, nowMs: number, maxAgeH = NO_CTX_SEEN_MAX_AGE_H): NoCtxSeen | null {
+  if (!text) return null;
+  let j: unknown;
+  try { j = JSON.parse(text); } catch { return null; }
+  const o = j as Partial<NoCtxSeen> | null;
+  if (!o || typeof o.at !== "string" || typeof o.hours !== "number" || !o.counts || typeof o.counts !== "object") return null;
+  const t = Date.parse(o.at);
+  if (!Number.isFinite(t) || t > nowMs + 10 * 60_000 || nowMs - t > maxAgeH * 3_600_000) return null;
+  const counts: Record<string, number> = {};
+  for (const [k, v] of Object.entries(o.counts)) if (/^[A-Z0-9_]+$/.test(k) && typeof v === "number" && Number.isFinite(v) && v >= 0) counts[k] = v;
+  return { at: o.at, hours: o.hours, ...(typeof o.by === "string" ? { by: o.by } : {}), counts };
+}
+export function readNoCtxSeen(root: string, nowMs: number): NoCtxSeen | null {
+  const p = join(root, NO_CTX_SEEN_FILE);
+  try { return existsSync(p) ? parseNoCtxSeen(readFileSync(p, "utf8"), nowMs) : null; } catch { return null; }
+}
+export type NoCtxVerdict = { name: string; stage: string; how: string; seen: number | null; verdict: "bad" | "check" | "ok"; why: string };
+/**
+ * 段の表の pct／yuma の名前の、効いているかの分け方（コードの読み × 本番ログの印）:
+ *   印あり（>0）→ bad（本番で入れ物の外で読まれた）／入れ物の外だけ・読み込み時の定数 → bad（印が0でも＝呼ばれていないだけの見込み）／
+ *   口だけ（gated_entry）で印0 → ok（口の中で読まれている見込み）／口だけで印を数えていない → check（要確認・段は上げない）
+ */
+export function noCtxVerdicts(items: ReadonlyArray<{ name: string; stage: string; how: string }>, seen: NoCtxSeen | null): NoCtxVerdict[] {
+  return items.map((x) => {
+    const n = seen && Object.prototype.hasOwnProperty.call(seen.counts, x.name) ? seen.counts[x.name] : null;
+    const logs = seen ? `本番ログ ${seen.hours}時間` : "";
+    if (n != null && n > 0) return { ...x, seen: n, verdict: "bad" as const, why: `${logs}に入れ物の外の印 ${n}` };
+    if (x.how === "outside_only") return { ...x, seen: n, verdict: "bad" as const, why: `入れ物の外だけ${n === 0 ? `（${logs}に印0＝呼ばれていない見込み）` : ""}` };
+    if (x.how === "load_time") return { ...x, seen: n, verdict: "bad" as const, why: "読み込み時の定数" };
+    if (n === 0) return { ...x, seen: n, verdict: "ok" as const, why: `API_SWITCH_STAGE_ENTRY の口の中で読まれている見込み（${logs}に印0）` };
+    return { ...x, seen: null, verdict: "check" as const, why: "要確認（API_SWITCH_STAGE_ENTRY の口だけ・本番ログの印を数えていない）" };
+  });
+}
+
+/** 段の表から、入れ物の外で読まれうる名前（コードの読み）。毎朝の点検（check-improve-flow）と段上げの候補（stage-up-candidates-load）で同じ物を使う */
+export function noCtxOfTable(over: ReadonlyArray<{ switch_name: string; stage: string }>, root: string, files: ReadonlyArray<CodeFile> = readAppFiles(root)): NoCtxName[] {
+  const set = new Set(files.map((f) => f.path));
+  const byPath = new Map(files.map((f) => [f.path, f] as const));
+  const sw = join(root, "app", "lib", "switch-stage.ts");
+  let src: string | null = null;
+  try { src = existsSync(sw) ? readFileSync(sw, "utf8") : null; } catch { src = null; }
+  return noCtxOnlyNames(over, files, (p) => { const f = byPath.get(p); return f ? importsOf(f, (x) => set.has(x), root) : []; }, loadTimeOnlyNames(src));
+}
