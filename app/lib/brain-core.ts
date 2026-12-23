@@ -5241,6 +5241,7 @@ ${history}`;
     const pulled = await pullPriorityKb(supabase, sceneNow, unrepliedTurn.text ?? "", {
       hasImage: unrepliedTurn.hasImage, estimateSent: brainLedger.facts.estimateSent, propertiesSent: brainLedger.facts.propertiesSentCount,
       viewingBooked: viewings.some((v) => v.status === "scheduled"), promiseOpen: !!promiseBrainText.trim(), status: convStatus, firstContact: convStatus === "first_reply", lastStaff: lastStaffOf(typedMessages),
+      ...(await import("@/app/lib/kb-sit-turn-qual")).kbSitTurnQualFacts({ messages: brainLedgerInput.messages, aixRows: brainLedgerInput.recentAixRows, pickupReady: pickupReadyMaterial, propertyThreadNote: propertyThreadNoteText, status: convStatus, turnText: unrepliedTurn.text ?? "" }), // 2026-12-24 作業員W2（統括役 案2・BRAIN_KB_SIT_TURN_QUAL 既定 off＝{}・分岐と try は部品の中・ac338e01）
     });
     { const nSit = pulled.rows.filter((r) => r.sit).length; if (nSit) materialMarks.kb_situation = nSit; }
     const sit = {
