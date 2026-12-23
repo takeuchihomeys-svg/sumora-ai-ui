@@ -1,5 +1,8 @@
 // scripts/lib/__tests__/hazard-audit-core.test.ts — 危ない所の見張りの見つけ方（npx tsx scripts/lib/__tests__/hazard-audit-core.test.ts）
-import { findOffSwitches, findUnpagedReads, lpMonthOk, commitsWithoutTsc, cmdSplitHazards, unownedTopWeaknesses } from "../hazard-audit-core";
+import { findOffSwitches, lpMonthOk, commitsWithoutTsc, cmdSplitHazards, unownedTopWeaknesses } from "../hazard-audit-core";
+import { countByKey, findNoLimitReads, findOverLimitReads, limitGuardCheck, type LimitSite } from "../supabase-limit-scan";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) pass++; else { fail++; console.log("FAIL", name); } };
@@ -17,23 +20,27 @@ const t = (name: string, ok: boolean) => { if (ok) pass++; else { fail++; consol
   t("既定 on（!== off）は拾わない", !r.some((s) => s.name === "DEFAULT_ON_FLAG"));
   t("テストは見ない", !r.some((s) => s.name === "TEST_ONLY"));
 }
-// (b)
+// (b) 12/24 から関所の結果の1行だけ（数え方は supabase-limit-scan の試験 supabase-limit-guard.test.ts）
 {
-  const files = [{ file: "app/api/a/route.ts", text: [
+  const src = [
     "const { data } = await sb.from(\"messages\").select(\"id, text\").gte(\"created_at\", since);",
     "const { data: d2 } = await sb.from(\"messages\").select(\"id\").gte(\"created_at\", since).limit(5000);",
     "const { data: d3 } = await sb.from(\"messages\").select(\"id\").range(f, f + 999);",
     "const { data: d4 } = await sb.from(\"messages\").select(\"id\").eq(\"conversation_id\", c);",
-    "await sb.from(\"messages\").update({ x: 1 }).eq(\"id\", 1);",
-    "const { data: d5 } = await sb.from(\"small_table\").select(\"*\");",
-  ].join("\n") }];
-  const r = findUnpagedReads(files);
-  t("頁なしを拾う", r.some((u) => u.line === 1 && /頁なし/.test(u.why)));
-  t("limit 5000 を拾う", r.some((u) => u.line === 2 && /limit 5000/.test(u.why)));
-  t("range は拾わない", !r.some((u) => u.line === 3));
-  t("会話ごとは拾わない", !r.some((u) => u.line === 4));
-  t("update は拾わない", !r.some((u) => u.line === 5));
-  t("小さい表は拾わない", !r.some((u) => u.line === 6));
+  ].join("\n");
+  const sites: LimitSite[] = [...findOverLimitReads(src, "app/api/a/route.ts"), ...findNoLimitReads(src, "app/api/a/route.ts")];
+  const allow = countByKey(sites);
+  const same = limitGuardCheck(sites, allow);
+  t("(b) 名簿どおり＝ok・1000超と頁なしの数を1行で", same.ok === true && same.line.includes("名簿どおり") && same.line.includes("1000超 1・頁なし 1") && same.line.includes("増えた 0・減った 0") && same.detail.length === 0);
+  const grown = limitGuardCheck([...sites, { file: "app/api/a/route.ts", line: 9, table: "messages", n: 0, kind: "nolimit" }], allow);
+  t("(b) 頁なしが1つ増えた＝×・関所の行を詳しい所に", grown.ok === false && grown.line.includes("名簿と違う") && grown.line.includes("増えた 1") && grown.detail.some((l) => l.includes("|頁なし")));
+  const shrunk = limitGuardCheck(sites.filter((x) => x.kind !== "nolimit"), allow);
+  t("(b) 減ったのに名簿を下げていない＝×（関所と同じ決まり）", shrunk.ok === false && shrunk.line.includes("減った 1") && shrunk.detail.some((l) => l.includes("--tighten")));
+  t("(b) 名簿が読めない＝？", limitGuardCheck(sites, null).ok === null && limitGuardCheck(sites, null).line.includes("名簿が読めない"));
+  const hz = readFileSync(join(__dirname, "..", "..", "hazard-audit.ts"), "utf8");
+  t("(b) hazard-audit は自分で数えず関所の結果を出す（前日の控えの本文の比べもしない）", hz.includes("limitGuardCheck(scanRepo(here), readAllowList(here))") && !/findUnpagedReads|prev\.unpaged|snippet/.test(hz));
+  const core = readFileSync(join(__dirname, "..", "hazard-audit-core.ts"), "utf8");
+  t("(b) hazard-audit-core（Vercel の cron も読む）は関所を読み込まない", !/from "\.\/supabase-limit-scan"/.test(core));
 }
 // (e)
 {

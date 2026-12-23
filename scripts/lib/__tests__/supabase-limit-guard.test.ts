@@ -4,10 +4,11 @@
  * ① 見つけ方（数の字・名・既定・複数行・コメントと文字は数えない・.range の数の字）
  * ② 名簿との比べ（名簿の外・数が増えた→落とす／減ったのに名簿を下げていない→落とす（12/24 統括役）・--tighten の後は通る・下げる時は上げない）
  * ③ 今の倉庫が名簿を超えていない（新しく .limit(1000超) を書いたらここで落ちる）
+ * ④ 頁なし（12/24 統括役「関所を正本に」・大きな10表の limit も range も無い select）: コメント・文字・定数・分けた書き方・括弧の外の .range・名簿の鍵
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { findOverLimitReads, ratchetOf, guardVerdictOf, tightenAllow, countByKey, scanRepo, chainRootOf, skeletonOf, type AllowList } from "../supabase-limit-scan";
+import { findOverLimitReads, findNoLimitReads, ratchetOf, guardVerdictOf, tightenAllow, countByKey, scanRepo, chainRootOf, skeletonOf, siteKeyOf, readAllowList, NOLIMIT_KEY, NOLIMIT_TABLES, type AllowList, type LimitSite } from "../supabase-limit-scan";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, info = "") => { if (ok) pass++; else { fail++; console.log(`✗ ${name}${info ? ` ${info}` : ""}`); } };
@@ -74,6 +75,65 @@ const one = (src: string) => { const s = sites(src); return s.length === 1 ? s[0
   t("下げる: 0 になった行は名簿から消す", !("f.ts|b" in tightenAllow(base.filter((s) => s.table !== "b"), allow)));
 }
 
+// ④ 頁なし（findNoLimitReads）
+{
+  const nl = (src: string) => findNoLimitReads(src, "x.ts");
+  const a = nl(`const { data } = await sb.from("messages").select("id").gte("created_at", since);`);
+  t("頁なし: limit も range も無い select を表つきで見つける", a.length === 1 && a[0].table === "messages" && a[0].kind === "nolimit" && a[0].line === 1, JSON.stringify(a));
+  for (const [name, src] of [
+    [".limit(50)", `await sb.from("messages").select("id").limit(50);`],
+    [".range(0, 999)", `await sb.from("messages").select("id").range(0, 999);`],
+    [".single()", `await sb.from("conversations").select("id").eq("line_user_id", u).single();`],
+    [".maybeSingle()", `await sb.from("conversations").select("id").eq("x", u).maybeSingle();`],
+    ["head: true", `await sb.from("messages").select("id", { count: "exact", head: true }).gte("t", x);`],
+    ['.eq("conversation_id")', `await sb.from("messages").select("id").eq("conversation_id", c);`],
+    ['.in("id")', `await sb.from("conversations").select("id").in("id", ids);`],
+  ] as const) t(`頁なし: ${name} は頁あり`, nl(src).length === 0, JSON.stringify(nl(src)));
+  t("頁なし: 大きな10表の外は数えない（まずは10表）", nl(`await sb.from("work_items").select("id");`).length === 0 && NOLIMIT_TABLES.length === 10);
+  t("頁なし: 書き込み（insert/update/upsert/delete の後の select）は数えない", nl(`await sb.from("messages").insert(row).select("id");
+await sb.from("messages").update({ a: 1 }).eq("x", 1).select("id");
+await sb.from("messages").delete().eq("x", 1);`).length === 0);
+  t("頁なし: コメントの中の読みは数えない", nl(`// await sb.from("messages").select("id")
+/* sb.from("conversations").select("*") */
+const x = 1;`).length === 0);
+  t("頁なし: 文字の中の読みは数えない", nl(`const s = "sb.from('messages').select('id')"; const u = \`\${a} sb.from("messages").select("id")\`;`).length === 0);
+  t("頁なし: コメントの .limit(5000) は頁にならない（数える）", nl(`await sb.from("messages").select("id").gte("a", b) /* 前は .limit(5000) */;`).length === 1);
+  const fixed = `const { data } = await fetchAllRowsResult((f, t) => sb.from("line_watch_turns").select("x").gte("a", b).order("id").range(f, t) /* 2026-11-29: 前は .limit(5000) */);`;
+  t("頁なし: 直した読みのコメント（前は .limit(5000)）は頁なしにも1000超にも数えない（hazard (b) の誤り4か所の形）", nl(fixed).length === 0 && findOverLimitReads(fixed, "x.ts").length === 0);
+  t("頁なし: 定数の小さい limit（const N = 500）は頁あり", nl(`const N = 500;
+await sb.from("messages").select("id").limit(N);`).length === 0);
+  const big = `const N = 5000;
+await sb.from("messages").select("id").limit(N);`;
+  t("頁なし: 定数の大きい limit（5000）は1000超の方だけ（二重に数えない）", nl(big).length === 0 && findOverLimitReads(big, "x.ts").length === 1);
+  t("分けた書き方: let q = …; q = q.eq(..); await q.range(..) は頁あり", nl(`let q = sb.from("messages").select("id");
+if (a) q = q.eq("x", 1);
+const { data } = await q.range(0, 999);`).length === 0);
+  const deferredNo = nl(`let q = sb.from("messages").select("id");
+if (a) q = q.eq("x", 1);
+const { data } = await q;`);
+  t("分けた書き方: 後で頁を付けずに await q は頁なし（行は .from の行）", deferredNo.length === 1 && deferredNo[0].line === 1, JSON.stringify(deferredNo));
+  t("分けた書き方: const base = () => sb.from(..) と base().range(f, t) は頁あり", nl(`const base = () => sb.from("messages").select("id");
+const rows = await fetchAllRows((f, t) => base().range(f, t));`).length === 0);
+  t("分けた書き方: readRowsUpTo の (p ? q.order(..) : q).range(a, b) は頁あり", nl(`readRowsUpTo((a, b, p) => { const q = sb.from("messages").select("id"); return (p ? q.order("id", { ascending: true }) : q).range(a, b); }, 5000);`).length === 0);
+  t("分けた書き方: 別の関数の q.range は数えない（同じ塊の中だけ）", nl(`function a() { const q = sb.from("messages").select("id"); return q; }
+function b(q: Q) { return q.range(0, 9); }`).length === 1);
+  t("括弧の外: (c ? sb.from(..) : sb.from(..)).order(..).limit(1) は頁あり", nl(`await (x ? sb.from("llm_usage_logs").select("a").eq("env", e)
+  : sb.from("llm_usage_logs").select("a"))
+  .order("created_at").limit(1).maybeSingle();`).length === 0);
+  t("括弧の外: filter(sb.from(..)).order(..).range(..) は頁あり", nl(`r = await filter(sb.from("line_watch_turns").select(C)).order("id").range(i, i + 999);`).length === 0);
+  const arr2 = nl(`await Promise.all([sb.from("messages").select("a").gte("t", x), sb.from("messages").select("b").limit(5)]);`);
+  t("配列の中: 頁なしの1本だけ数える（隣の .limit を借りない）", arr2.length === 1, JSON.stringify(arr2));
+  const asi = nl(["const { data } = await sb", "  .from(\"messages\")", "  .select(\"id\")", "const x = await other.select(\"y\").limit(10)"].join("\r\n"));
+  t("; の無い書き方（CRLF）: 次の文の .limit を借りない・行は .from の行", asi.length === 1 && asi[0].line === 2, JSON.stringify(asi));
+  // 名簿の鍵: 1000超と頁なしは別の鍵（片方が増えて片方が減っても打ち消さない）
+  const l1: LimitSite = { file: "f.ts", line: 1, table: "messages", n: 5000, kind: "limit" };
+  const n1: LimitSite = { file: "f.ts", line: 2, table: "messages", n: 0, kind: "nolimit" };
+  t("名簿の鍵: 頁なしは「ファイル|表|頁なし」・1000超は今まで通り", siteKeyOf(n1) === `f.ts|messages|${NOLIMIT_KEY}` && siteKeyOf(l1) === "f.ts|messages");
+  const allow2 = countByKey([l1, n1]);
+  const swapped = guardVerdictOf([{ ...n1 }, { ...n1, line: 3 }], allow2);
+  t("名簿: 1000超が1つ減って頁なしが1つ増えた→両方出して落とす", !swapped.ok && swapped.grew === 1 && swapped.shrank === 1 && swapped.lines.some((l) => l.includes(`|${NOLIMIT_KEY}`)), JSON.stringify(swapped));
+}
+
 // ③ 今の倉庫と名簿
 {
   const ROOT = join(__dirname, "..", "..", "..");
@@ -81,13 +141,19 @@ const one = (src: string) => { const s = sites(src); return s.length === 1 ? s[0
   const now = scanRepo(ROOT);
   const v = guardVerdictOf(now, allow);
   t("今の倉庫は名簿どおり（増えた＝.range に直す／減った＝--tighten で名簿を下げる）", v.ok, v.lines.slice(0, 10).join("\n  "));
+  const nlKeys = Object.keys(allow).filter((k) => k.endsWith(`|${NOLIMIT_KEY}`));
+  t("名簿に頁なしの行があり、今の頁なしの数と同じ", nlKeys.length > 0 && nlKeys.reduce((a, k) => a + allow[k], 0) === now.filter((s) => s.kind === "nolimit").length);
+  const nk = nlKeys[0];
+  const cutN = { ...allow }; delete cutN[nk];
+  t("名簿から頁なしの1行を消すと落ちる（壊して落ちる）", !guardVerdictOf(now, cutN).ok && ratchetOf(now, cutN).grew.some((g) => g.key === nk));
+  t("名簿の読み口（readAllowList）は試験の読みと同じ", JSON.stringify(readAllowList(ROOT)) === JSON.stringify(allow));
   // 名簿から1行消す＝その場所は名簿の外になる（落ちる）
   const k = Object.keys(allow)[0];
   const cut = { ...allow }; delete cut[k];
   t("名簿から1行消すと落ちる（壊して落ちる）", ratchetOf(now, cut).grew.some((g) => g.key === k));
   // 関所の自分のファイルは数えない（コメントと正規表現の中だけ）
   for (const f of ["scripts/lib/supabase-limit-scan.ts", "scripts/supabase-limit-guard.ts", "scripts/lib/fetch-all-rows.ts", "app/lib/read-all-rows.ts"]) {
-    t(`${f} は 0か所（説明のコメントを数えない）`, findOverLimitReads(readFileSync(join(ROOT, f), "utf8"), f).length === 0);
+    t(`${f} は 0か所（説明のコメントを数えない）`, findOverLimitReads(readFileSync(join(ROOT, f), "utf8"), f).length === 0 && findNoLimitReads(readFileSync(join(ROOT, f), "utf8"), f).length === 0);
   }
   // 12/24 に直した見張りの読み（台帳）は名簿に無い
   for (const f of ["scripts/lib/system-check.ts", "scripts/lib/brain-reach.ts", "scripts/lib/auto-forecast.ts", "scripts/lib/found-gap-ledger.ts", "scripts/lib/ledger-lag-load.ts", "scripts/lib/metric-map-server.ts", "app/lib/owner-pointers-server.ts"]) {
