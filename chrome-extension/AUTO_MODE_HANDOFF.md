@@ -321,3 +321,52 @@ YUMA（テスト用の会話）: `dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7`（竹内
 ### 確かめる時（前と後を同じ物差しで）
 - 直す前: `npx tsx --env-file=.env.local scripts/ext-heavy-baseline.ts --from=2026-12-13 --to=2026-12-20`
 - 直した後（1週間後）: `--from=<入れた日> --to=<1週間後>`。見る数字: 止まりの率・1件の判定と送りの p50/p95・task_api_refresh の時間切れ・夜の束の作り直しの回数・統括 Pro の回数と当たり。
+
+---
+
+## 14. Cursor に頼む所 — 押せなかった駅・直せなかった言葉を自分で学ぶ（作業員W2・2026-12-23・竹内さん「駅とかを拡張ツール側が押せへんかったところってこっちに記憶されてるんかな。理解できてなかったところ。もしそれあるんやったら、そこもちゃんと理解できるように、自己学習できる方法にしたい。」・KB 1c8fe0f8）
+
+調べの台本: `scripts/station-miss-learn.ts`（読むだけ・LLM なし）。根の分けの純関数: `app/lib/station-miss-learn.ts`（試験 `app/lib/__tests__/station-miss-learn.test.ts`）。行番号は origin/main f5e6ea229 の拡張（manifest 2.8.380）。ずれている時は関数名で探す。
+
+### 今の数字（本番 12/23 昼・search_audit_causes と search_audits 30日）
+- 押せなかった駅・路線・直せなかった言葉の原因の行は 162種 364回。**全部 open のまま・閉じた行は0**（覚えているが、学んでいない）。
+- 根の内訳（台本の決まりで分けた物）:
+
+| 根 | 種類／回数 | 直す場所 |
+|---|---|---|
+| 今の版で読める（後の版で直った） | 52／132 | 後で押せた回があれば閉じる（7行は今すぐ閉じられる） |
+| 路線の名前など場所の言葉（駅ではない） | 37／97 | 路線・町の読み（サーバー） |
+| 大阪の外（京都・神戸・名古屋の駅や区） | 18／39 | 対象外の扱い（竹内さんの決め待ち） |
+| 場所でない言葉（特に決めてません・入居時期 など） | 21／31 | 押しに行かない（サーバーの配る口） |
+| 路線の駅並びを開いていない・3分の予算切れ | 23／27 | 拡張の開き方（12/16 の回に集中） |
+| 何も押していない回の「場所が無い」 | 2／22 | ④ の送る時の直し（誤報 2回を含む） |
+| こちらの表の誤字（香花園→香櫨園・鴨野→鴫野） | 2／6 | station_map の直し |
+| 路線の表の誤り（小路・公園東口・東寝屋川） | 4／5 | station_map の直し |
+| サイトの札の字の読み替えが要る | 3／5 | ① の読み替えの表 |
+
+- **学びの表が毒になっていた**: station_map の 113行（否定の控え unknown 106・町 town: 3・駅でない語 not_station 3・誤字 typo: 1）を GET /api/station-map が全部「学んだ駅」として配り、`resolveStation`（resolution-core.js:1745）が完全一致で駅にしていた。本番の表を写して確かめた: 特に決めてません・入居時期・急ぎ・ら1・柏里・堀江・新町 などが駅として押しに行かれる。12/08 の印（town:・typo:・not_station）は、どの読み手も見ていなかった。
+- **スタッフが手で押した駅は取り戻せない**: 人の検索の回（run_id human_…）13回は全部 `form: null`（page-script.js:10193）。動きの記録（human_motion_learn）は欄の名前と時刻だけで中身は持たない（竹内さんの決めどおり）。押せた駅の読み戻しがあるのは 151回のうち 27回だけ。
+
+### サーバー側（済み・枝 w2-ext-station-learn-1223・スイッチ既定 off）
+- `STATION_MAP_SERVE_STATIONS_ONLY`: GET /api/station-map が否定の控え・町・誤字・駅でない語を配らない（返りに `held_back`＝外した数）。外す行はコードの駅の表（STATION_LINE_MAP 657駅）に1つも無い＝popup の `seedMapsIfEmpty` が書き直しに行かない。**拡張は何も変えずに効く**（6時間の控えが切れた後から）。否定の控えの7日（resolve-search-conditions）はサーバーが表を直接読むので変わらない。
+- 点検の1行 `station_learn_closing`（scripts/check-improve-flow.ts・毎朝と3時間ごと）: 配る口が駅でない行を配っている／7日に開いた行があるのに14日で1行も閉じていない、のどちらかで赤。
+- 閉じる口: `scripts/station-miss-learn.ts --apply-close`（後で同じサイトで押せた行を status=fixed・fixed_in_version で閉じる・まだ流していない）。
+
+### 拡張側（未・Cursor にお願いする事）
+① **サイトごとの読み替えを DB から読む**（竹内さんの OK の後・新しい表 site_station_aliases。サーバーが GET /api/station-map の返りに `aliases` を足す）
+   - `_getLearnedMapsCached`（background.js:5865）で返りの `aliases`（[{site, name, label, line}]）を読み、ページに渡す。**`aliases` が無い・空の時は今まで通り**。
+   - リアプロ: `_stationNameMatch`（page-script.js:11134）の ALIAS に足す（今は `window.AxlxRealproGuidePlan.STATION_NAME_ALIASES`（realpro-guide-plan.js:272）だけ）。案内の `matchStations` も同じ表を使う。
+   - ITANDI: `ITANDI_STATION_ALIAS_MAP`（itandi-guide-plan.js:67・今は 難波⇔なんば・北浜⇔大阪北浜 の2つ）に足す。
+② **人の検索の回に、押した駅を読み戻す**（page-script.js:10170〜10215・今は `form: null`）
+   - スタッフが検索を押した時に、チェックの入った駅（`label.one_station` の checked）と路線の札を `form.stations`・`form.lines` に入れる（駅名と路線名だけ・お客様の情報は入れない）。
+   - 同じお客様の直前の自動の回の run_id を `prev_run_id` に添える＝「自動で押せなかった駅を、スタッフが何と押したか」がつながり、読み替えを自分で学べる（これが無いと ① の表は人が書くしかない）。
+③ **押せなかった駅の記録に、その時の路線と出どころを足す**（`selectStationsByName` page-script.js:14105〜・`_audit.stations_missing.push` :14320）
+   - 今は `{name, line: null, label_count, sample}`。`line`（その時開いていた路線の札）・`via`（area_plan／ローカルの読み）・`budget_left_ms`（駅の3分の予算の残り）を入れる。
+   - 今は原因の鍵が `station_missing:realpro:-:<駅>` で路線が無く、「路線を開いていない」と「札の字が違う」を分けられない（23種が分けられずに残る）。
+④ **intended を area_plan を当てた後に送る**（`_auditPostIntended` background.js:6242・area_plan を当てる所 :11554）
+   - 今は started の時（当てる前）に送るので、駅を 8〜15 押した回でも「場所が無い」（area_unresolved:realpro:all）の誤報になる（30日 9回のうち 2回）。
+⑤ 否定の控え・町・誤字の行はサーバーが配らなくなる（スイッチ on の後）。拡張の側で source を見て弾く直しは要らない。
+
+### 確かめる時（前と後を同じ物差しで）
+- 前: `npx tsx --env-file=.env.local scripts/station-miss-learn.ts`（根の表・閉じる案・学ぶ物の案・迷う物）
+- 後（1週間）: 同じ台本で「7日に開いた行」が減ったか・閉じた行が出たか・「何も押していない回の場所が無い」の誤報が0か。点検 `npx tsx --env-file=.env.local scripts/check-improve-flow.ts` の station_learn_closing が緑か。

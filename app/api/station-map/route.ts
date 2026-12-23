@@ -2,6 +2,8 @@ import { serverSupabaseKey } from "@/app/lib/supabase-server-key";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { deriveSiteLines } from "@/app/lib/station-line-maps";
+import { stationMapRowsToServe } from "@/app/lib/station-miss-learn";
+import { stagedOn } from "@/app/lib/switch-stage";
 
 function getDb() {
   return createClient(
@@ -10,6 +12,10 @@ function getDb() {
   );
 }
 
+// 2026-12-23 W2（竹内さん 12/23「拡張が押せへんかった駅…自己学習できる方法に」・KB 1c8fe0f8）:
+//   今まで表の行を全部「学んだ駅」として配っていた。否定の控え（source=unknown 106行）・町（town:）・誤字（typo:）・駅でない語（not_station）まで配ると、
+//   拡張の resolveStation が完全一致で駅にして押しに行く（本番の表で確かめた: 特に決めてません・入居時期・急ぎ・ら1・柏里・堀江…が駅になる）。
+//   スイッチ STATION_MAP_SERVE_STATIONS_ONLY（段で読む・既定 off＝今まで通り全部）が on の時だけ外す（app/lib/station-miss-learn.ts stationMapRowsToServe）
 export async function GET() {
   const db = getDb();
   const { data, error } = await db
@@ -19,7 +25,7 @@ export async function GET() {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  return NextResponse.json({ stations: data ?? [] });
+  return NextResponse.json(stationMapRowsToServe(data ?? [], stagedOn("STATION_MAP_SERVE_STATIONS_ONLY")));
 }
 
 // POST /api/station-map {token, ward?, realpro_lines?} → 「駅として登録」（従業員の手直し）

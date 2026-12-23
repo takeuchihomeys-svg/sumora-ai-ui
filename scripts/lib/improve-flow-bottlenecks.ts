@@ -12,6 +12,9 @@
 //     record_only_off_long … 記録だけ（試験の要らない物）なのに既定 off・段の表に行なしのスイッチが4本（竹内さんの頼みで作った朝の1行 COND_UNREAD_DAILY 12/11・
 //       ROUTE_WEAK_LOOP_MORNING 12/16 を含む）。作ったのに誰も on にせず、台帳 #687 も todo のまま＝決めたのに届いていない形
 //     morning_report_daily … 毎朝の自己改善（芯の点検・朝の1枚）が 12/14〜12/22 の9日1回も走っていなかった（朝の cron はセッションの中だけで生きる）
+//   12/23 昼 W2 が足した1行（竹内さん 12/23「駅とかを拡張ツール側が押せへんかったところ…自己学習できる方法にしたい」・KB 1c8fe0f8）:
+//     station_learn_closing … 押せなかった駅・直せなかった言葉の原因の行（search_audit_causes）162種が全部 open のまま・閉じた行0（学びの輪が回っていない）。
+//       しかも配る口（GET /api/station-map）が否定の控え・町・誤字の 113行を「学んだ駅」として配り、拡張が「入居時期」「急ぎ」を駅として押しに行っていた
 
 export type FlowState = "ok" | "bad" | "unknown";
 export type FlowRunner = { name: string; exists: boolean; beatAgeMin: number | null };
@@ -36,6 +39,9 @@ export type FlowFacts = {
   recordOnlyOff: Array<{ name: string; since: string | null }> | null;
   /** 毎朝の自己改善の報告（memory/self_improve_daily/*.md）を書いた日（JST・書いた時刻で数える）。置き場を読めなければ null */
   morningRuns: string[] | null;
+  /** 拡張が押せなかった駅・言葉の学び（KB 1c8fe0f8）: servedBad＝本番の配る口（GET /api/station-map）が今配っている駅でない行の数（読めなければ null）・
+   *  openRecent＝7日以内に出て open のままの原因の行（station_missing・route_missing・area_unresolved）の種類・closed14d＝14日以内に閉じた行。原因の表を読めなければ null */
+  stationLearn?: { servedBad: number | null; openRecent: number; closed14d: number } | null;
 };
 export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
 export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string };
@@ -59,6 +65,16 @@ export function recordOnlyOffFromSource(src: string, tableNames: ReadonlySet<str
     out.push({ name, since: comment.match(/20\d{2}-\d{2}-\d{2}/)?.[0] ?? null });
   }
   return out;
+}
+
+/** 押せなかった駅・言葉の原因の行（search_audit_causes の station_missing・route_missing・area_unresolved）から、7日以内に出て open の種類と14日以内に閉じた行を数える */
+export function stationLearnFromCauses(rows: ReadonlyArray<{ cause_key: string; status: string | null; last_seen: string | null; fixed_at: string | null }>, nowMs: number): { openRecent: number; closed14d: number } {
+  const mine = rows.filter((r) => /^(station_missing|route_missing|area_unresolved):/.test(String(r.cause_key ?? "")));
+  const within = (iso: string | null, ms: number) => !!iso && Number.isFinite(Date.parse(iso)) && nowMs - Date.parse(iso) <= ms;
+  return {
+    openRecent: mine.filter((r) => (r.status ?? "open") === "open" && within(r.last_seen, 7 * 24 * H)).length,
+    closed14d: mine.filter((r) => (r.status ?? "open") !== "open" && within(r.fixed_at, 14 * 24 * H)).length,
+  };
 }
 
 /** 正本の表（足す時は1行。id は朝の1枚と台帳の題の鍵になるので変えない） */
@@ -188,6 +204,23 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const missedToday = afterNine && !runs.has(today);
       if (missedToday || ran < 6) return { state: "bad", why: `直近7日で走ったのは ${ran}日（抜け ${head(missing.map((d) => d.slice(5)), 7)}）${missedToday ? "・今日の分がまだ無い" : ""}` };
       return { state: "ok", why: `直近7日で ${ran}日走った（今日は${runs.has(today) ? "済み" : "9時前"}）` };
+    },
+  },
+  {
+    id: "station_learn_closing",
+    label: "拡張が押せなかった駅・直せなかった言葉が学ばれて閉じている（KB 1c8fe0f8）",
+    must: "配る口（GET /api/station-map）が駅でない行（否定の控え unknown・町 town:・誤字 typo:・not_station）を配らず、7日以内に出た押せなかった駅・言葉があるなら14日以内に1行以上閉じている",
+    owner: "統括役",
+    next: "配っている時は STATION_MAP_SERVE_STATIONS_ONLY を all に（サーバーの口だけ・拡張は変えない）。閉じていない時は scripts/station-miss-learn.ts で根の分け・後で押せた行・学ぶ物の案を見て、--apply-close で閉じる（初めは竹内さんの OK）",
+    judge: (f) => {
+      const s = f.stationLearn;
+      if (!s) return { state: "unknown", why: "原因の表（search_audit_causes）を読めなかった" };
+      const bad: string[] = [];
+      if (s.servedBad !== null && s.servedBad > 0) bad.push(`配る口が駅でない行を ${s.servedBad}行配っている（拡張が「入居時期」「急ぎ」や町の名前を駅として押しに行く）`);
+      if (s.openRecent > 0 && s.closed14d === 0) bad.push(`7日以内に押せなかった駅・言葉が ${s.openRecent}種あるのに14日で1行も閉じていない（学びの輪が回っていない）`);
+      if (bad.length) return { state: "bad", why: bad.join("・") };
+      if (s.servedBad === null) return { state: "unknown", why: `配る口を読めなかった（7日の開いた行 ${s.openRecent}種・14日で閉じた ${s.closed14d}行）` };
+      return { state: "ok", why: `配る口の駅でない行 0・7日の開いた行 ${s.openRecent}種・14日で閉じた ${s.closed14d}行` };
     },
   },
 ];
