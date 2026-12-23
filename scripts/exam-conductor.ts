@@ -36,7 +36,8 @@ import { finalClaudeDailyMax, jstDayStartIso } from "../app/lib/llm-test-mode";
 import { examCacheRoot, layer1NoteOf } from "./lib/llm-cassette";
 import { nightOutNameOf, nightOutBodyOf, nightOutDirOf, saveNightOut, pruneNightOut } from "./lib/night-out"; // 2026-12-02 作業員L 2代目: 晩の段の出力を残す
 import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業員L 2代目
-import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveDue } from "./lib/exam-near-hook";
+import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveRunDue, selfImproveTryMark, selfImproveDoneMark, SELF_IMPROVE_MAX_TRIES, SELF_IMPROVE_RETRY_GAP_MIN, type SelfImproveMark } from "./lib/exam-near-hook";
+import { missingJobEnvNames, envGateStopLine, envGateAnomalyRow, ENV_GATE_ANOMALY_KIND } from "./lib/runner-env-gate"; // 2026-12-24 作業員W1: 晩と朝の仕事の前の鍵の関所（名前だけ）
 import { pathCheck, composePlanMarkers } from "./lib/exam-path-check";
 import { markersOf } from "./lib/exam-miss-stage";
 import { CONDUCTOR_LINKS } from "../app/lib/conductor-linkage";
@@ -225,6 +226,44 @@ function serviceKeyPresentOrNotify(startedAt: string | null): boolean {
   const msg = serviceKeyMissingLine(runnerNameOf(process.argv), process.pid, startedAt, process.cwd());
   log(`  ⚠ ${msg}`);
   try { appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: "係", label: `service-key-${runnerNameOf(process.argv)}`, msg }) + "\n"); } catch { /* 知らせを書けなくても止めない */ }
+  return false;
+}
+/**
+ * 2026-12-24 作業員W1（統括役の頼み・KB 9e0ef8e5）: 晩の費用0の仕事と毎朝の1枚を流す前の鍵の関所。
+ *   仕事が使う名前（RUNNER_JOB_ENV_NAMES）が係の env か .env.local の行にあるかを名前だけで見る（値は取り出さない・表示も記録もしない）。
+ *   無ければ流さず、印も付けず、同じ窓に1回だけ「鍵が無いので止めた（無い名前: …）」を係の記録・notify.jsonl・ops_anomalies（kind runner_env_missing）に残す
+ *   （ops_anomalies は見張りの口 healthDb＝.env.prod の鍵で書く。書けなければ係の記録と notify.jsonl だけ）。名前が戻ったら開いている行を閉じる
+ */
+const envGateNoted = new Set<string>();
+let envGateOpen: boolean | null = null; // null＝この係ではまだ見ていない（開いている行があれば閉じる）
+function jobEnvGate(where: string, windowKey: string): boolean {
+  const missing = missingJobEnvNames((() => { try { return readFileSync(".env.local", "utf8"); } catch { return null; } })(), process.env);
+  if (!missing.length) {
+    if (envGateOpen !== false) {
+      envGateOpen = false;
+      void healthDb().from("ops_anomalies").update({ resolved_at: new Date().toISOString() }).eq("kind", ENV_GATE_ANOMALY_KIND).is("resolved_at", null).then(() => undefined, () => undefined);
+    }
+    return true;
+  }
+  envGateOpen = true;
+  const k = `${where}|${windowKey}`;
+  if (envGateNoted.has(k)) return false;
+  envGateNoted.add(k);
+  const line = envGateStopLine(where, missing);
+  log(`  ⚠ ${line}`);
+  try { appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: "係", label: `env-gate-${runnerNameOf(process.argv)}`, msg: line }) + "\n"); } catch { /* 知らせを書けなくても止めない */ }
+  const row = envGateAnomalyRow(where, runnerNameOf(process.argv), missing);
+  void (async () => {
+    try {
+      const { data: open, error: re } = await healthDb().from("ops_anomalies").select("id").eq("kind", row.kind).is("resolved_at", null).limit(1);
+      if (re) throw new Error(re.message);
+      const id = ((open ?? []) as Array<{ id: string }>)[0]?.id;
+      const { error } = id
+        ? await healthDb().from("ops_anomalies").update({ last_seen_at: new Date().toISOString(), why: row.why, value: row.value, detail: row.detail }).eq("id", id)
+        : await healthDb().from("ops_anomalies").insert(row);
+      if (error) throw new Error(error.message);
+    } catch (e) { log(`  鍵の関所: ops_anomalies に書けない（${String(e instanceof Error ? e.message : e).slice(0, 60)}）＝係の記録と notify.jsonl だけ`); }
+  })();
   return false;
 }
 /** 本番の調子: 直近10分の LLM の失敗（テストの行は除く）と cron の失敗。
@@ -2191,8 +2230,10 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
         //   12/16〜12/22 の晩は116本中73本が鍵で落ちたのに晩の印は付いた＝鍵を戻しても、その晩は流し直されなかった。
         //   子の台本は係の env を受け継ぐ（--env-file は env にある物を上書きしない）ので、係の env に鍵が無い晩は流さず印も付けない＝鍵が戻れば同じ晩に流す
         //   （serviceKeyPresentOrNotify が .env.local を読み直し、無ければ係ごとに1回知らせる）
-        const nzKeyOk = !nz.due || serviceKeyPresentOrNotify(null);
-        if (nz.due && !nzKeyOk && nightKeyWaitNoted !== nz.key) { nightKeyWaitNoted = nz.key; log(`  ⚠ 晩の費用0の仕事: DB の鍵が無いので流さずに待つ（${nz.key} の晩・.env.local に SUPABASE_SERVICE_ROLE_KEY を戻せば同じ晩のうちに流す）`); }
+        // 2026-12-24 作業員W1: 先に名前の関所（無ければ「鍵が無いので止めた」を1行・ops_anomalies へ・全部を「落ちた」にしない）
+        const nzGate = !nz.due || jobEnvGate("晩の費用0の仕事", nz.key);
+        const nzKeyOk = nzGate && (!nz.due || serviceKeyPresentOrNotify(null));
+        if (nz.due && nzGate && !nzKeyOk && nightKeyWaitNoted !== nz.key) { nightKeyWaitNoted = nz.key; log(`  ⚠ 晩の費用0の仕事: DB の鍵が無いので流さずに待つ（${nz.key} の晩・.env.local に SUPABASE_SERVICE_ROLE_KEY を戻せば同じ晩のうちに流す）`); }
         if (nz.due && nzKeyOk) {
           mkdirSync(MARKS, { recursive: true });
           // 2026-11-29 作業員L: 起動の失敗で鍵を戻した晩は、その回数（tries）を持ち越す（3回で止める）
@@ -2224,7 +2265,8 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
         // 2026-11-21 作業員N（統括役の確かめ: quality_daily に growth:*・core:*・found:* が1行も無かった＝毎朝の1枚を流す所が無かった）:
         //   self-improve --write（全部・LLM なし）を JST 6:30〜8:59 に1日1回（流せなかった日は 22時以降）。失敗しても試験は止めない
         const siFile = join(MARKS, "self-improve-last.json");
-        const si = selfImproveDue(readJson<{ day?: string } | null>(siFile, null)?.day ?? null, Date.now(), process.env);
+        // 2026-12-24 作業員W1（統括役の頼み・KB 9e0ef8e5）: 「この日は済み」は成功（exit 0）の後だけ・落ちた日は同じ日の窓でもう1回だけ（selfImproveRunDue の注）
+        const si = selfImproveRunDue(readJson<SelfImproveMark | null>(siFile, null), Date.now(), process.env);
         // 2026-12-02 作業員L 2代目（統括役の決め）: on にならなかったスイッチの細分化を、晩の組が全部終わった後（列が空・7時台・self-improve の直前）にもう1回（晩の始めの回は前の晩の分）
         { const nmFile = join(MARKS, "not-on-morning-last.json");
           const qEmpty = !readJobs().some((x) => x.runner !== "tsc-remote" && x.runner !== "tsc" && !(x.runner === "cmd" && x.readOnly));
@@ -2234,16 +2276,19 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
             const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", "scripts/audit-not-on-subdivide.ts", `--night=${nm.key}`, "--db", "--write"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 5 * 60_000 });
             log(`on にならなかったスイッチの細分化（朝の回・晩 ${nm.key}・列が${qEmpty ? "空" : "まだ残る"}）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}）`}`);
           } }
-        if (si.due) {
+        if (si.due && jobEnvGate("毎朝の1枚（self-improve --write）", si.day)) {
           mkdirSync(MARKS, { recursive: true });
-          writeFileSync(siFile, JSON.stringify({ day: si.day, at: new Date().toISOString() })); // 先に印＝失敗しても同じ日に繰り返さない
+          // 流す前は「流している途中・n回目」の印（係が途中で落ちても1回と数える）。「済み」は流した後に exit 0 の時だけ
+          const siTry = selfImproveTryMark(si.day, si.tryNo, Date.now());
+          writeFileSync(siFile, JSON.stringify(siTry));
           // 2026-11-23 作業員N2（統括役の確かめ）: 毎朝の1枚も試験の依頼と同じく、流す前に係の作業ツリーを origin/main に合わせる（今までは試験の依頼の前だけ＝
           //   夜の SumoraExamNight の checkout の後に main へ入った台本は、次の夜まで毎朝の1枚に届かなかった）。合わせられなくても毎朝の1枚は今のまま流す（止めない）
           { const sy = syncExamWorktree(process.cwd()); if (sy.line) log(`  毎朝の1枚の前: ${sy.line}`); }
           const t0 = Date.now();
           const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", "scripts/self-improve.ts", "--write"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 25 * 60_000 });
+          writeFileSync(siFile, JSON.stringify(selfImproveDoneMark(siTry, r.status, Date.now())));
           const first = String(r.stdout ?? "").trim().split(/\r?\n/).find((x) => x.startsWith("書いた:")) ?? "";
-          log(`毎朝の1枚（self-improve --write）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）`}・${Math.round((Date.now() - t0) / 1000)}秒・${first.slice(0, 160)}`);
+          log(`毎朝の1枚（self-improve --write・${si.tryNo}回目）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）${si.tryNo < SELF_IMPROVE_MAX_TRIES ? `・${SELF_IMPROVE_RETRY_GAP_MIN}分後に同じ日の窓でもう1回流す` : "・今日は2回落ちた＝もう流さない（統括役へ）"}`}・${Math.round((Date.now() - t0) / 1000)}秒・${first.slice(0, 160)}`);
         }
       }
       const isRemoteJob = (x: ExamJob) => x.runner === "tsc-remote" || (x.runner === "tsc" && process.env.EXAM_TSC_LOCAL !== "on") || (x.runner === "cmd" && !!x.readOnly);

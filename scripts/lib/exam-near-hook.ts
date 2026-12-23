@@ -120,3 +120,37 @@ export function selfImproveDue(lastDay: string | null | undefined, nowMs: number
   const min = j.getUTCHours() * 60 + j.getUTCMinutes();
   return { due: lastDay !== day && ((min >= 390 && min < 540) || min >= 1320), day };
 }
+/** 係の朝の1枚の印（conductor-marks/self-improve-last.json）。ok＝流した回の結果（null は流している途中か係が途中で落ちた）・tries＝その日に流した回数 */
+export type SelfImproveMark = { day?: string | null; at?: string; ok?: boolean | null; tries?: number; lastTryAt?: string; endedAt?: string; status?: number | null };
+/** 落ちた後にもう1回流すまで空ける分（すぐ同じ形で落ちるのを避ける） */
+export const SELF_IMPROVE_RETRY_GAP_MIN = 30;
+/** 1日に流す回数の上限（1回目＋流し直し1回） */
+export const SELF_IMPROVE_MAX_TRIES = 2;
+/**
+ * 2026-12-24 作業員W1（統括役の頼み・KB 9e0ef8e5）: 係の朝の1枚を流す時か（純関数）。
+ *   前は流す前に「この日は済み」の印を付けていた（先に印＝失敗しても同じ日に繰り返さない）。12/15〜12/23 の朝は .env.local の鍵が消えて
+ *   毎回4秒で落ちたのに印だけ付き、12/23 08:54 に鍵が戻っても係は流し直さなかった（自己改善の成功が 12/13〜12/23 に0本）。
+ *   直し: 「済み」は成功（exit 0）の後だけ。落ちた日は同じ日の決まった窓（6:30〜8:59・22時以降）の中で、30分空けてもう1回だけ流す（何回も回さない）。
+ *   流している途中の印（ok: null）も1回と数える＝係が途中で落ちても回し続けない。古い形の印（ok も tries も無い {day, at}）は今まで通り済みとみる
+ */
+export function selfImproveRunDue(mark: SelfImproveMark | null | undefined, nowMs: number, env: Record<string, string | undefined> = {}): { due: boolean; day: string; tryNo: number; why: string } {
+  const base = selfImproveDue(null, nowMs, env);
+  const day = base.day;
+  if (!mark || mark.day !== day) return { due: base.due, day, tryNo: 1, why: base.due ? "今日の1回目" : "窓の外か off" };
+  const legacy = mark.ok === undefined && mark.tries === undefined;
+  if (legacy || mark.ok === true) return { due: false, day, tryNo: 0, why: "今日は済み" };
+  const tries = Math.max(1, Number(mark.tries ?? 1));
+  if (tries >= SELF_IMPROVE_MAX_TRIES) return { due: false, day, tryNo: 0, why: `今日は ${tries}回落ちた＝もう流さない（統括役へ）` };
+  const last = Date.parse(mark.lastTryAt ?? mark.at ?? "");
+  if (Number.isFinite(last) && nowMs - last < SELF_IMPROVE_RETRY_GAP_MIN * 60_000) return { due: false, day, tryNo: 0, why: `落ちた後 ${SELF_IMPROVE_RETRY_GAP_MIN}分は待つ` };
+  return { due: base.due, day, tryNo: tries + 1, why: base.due ? `落ちた日の流し直し（${tries + 1}回目）` : "窓の外か off" };
+}
+/** 流す前の印（流している途中＝ok: null・回数を先に数える） */
+export function selfImproveTryMark(day: string, tryNo: number, nowMs: number): SelfImproveMark {
+  const iso = new Date(nowMs).toISOString();
+  return { day, at: iso, ok: null, tries: tryNo, lastTryAt: iso };
+}
+/** 流した後の印（exit 0 の時だけ ok: true＝「この日は済み」） */
+export function selfImproveDoneMark(tryMark: SelfImproveMark, status: number | null, nowMs: number): SelfImproveMark {
+  return { ...tryMark, ok: status === 0, status, endedAt: new Date(nowMs).toISOString() };
+}

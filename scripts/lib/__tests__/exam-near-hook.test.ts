@@ -3,7 +3,8 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { pendingCounts, decideNearResolve, isExamJob, ownerBaseDue, nearLeakByOrigin, selfImproveDue } from "../exam-near-hook";
+import { pendingCounts, decideNearResolve, isExamJob, ownerBaseDue, nearLeakByOrigin, selfImproveDue, selfImproveRunDue, selfImproveTryMark, selfImproveDoneMark, SELF_IMPROVE_MAX_TRIES } from "../exam-near-hook";
+import { readFileSync } from "node:fs";
 
 let passed = 0, failed = 0;
 function t(name: string, cond: boolean, extra?: unknown) {
@@ -68,6 +69,36 @@ t("EXAM_NEAR_RESOLVE_HOOK=off で止まる", (() => { const d = decideNearResolv
   t("22:00 は取り返す", selfImproveDue("2026-11-21", at("22:00")).due);
   t("同じ日は繰り返さない", !selfImproveDue("2026-11-22", at("07:00")).due);
   t("off で止まる", !selfImproveDue(null, at("07:00"), { EXAM_SELF_IMPROVE_DAILY: "off" }).due);
+}
+{
+  // 2026-12-24 作業員W1（統括役・KB 9e0ef8e5）: 「この日は済み」は成功の後だけ・落ちた日は同じ日の窓でもう1回だけ
+  const at = (hm: string) => Date.parse(`2026-12-24T${hm}:00+09:00`);
+  const day = "2026-12-24";
+  t("印なし・6:30＝1回目", (() => { const d = selfImproveRunDue(null, at("06:30")); return d.due && d.tryNo === 1 && d.day === day; })());
+  t("前の日の印・6:30＝1回目", selfImproveRunDue({ day: "2026-12-23", ok: true, tries: 1 }, at("06:30")).tryNo === 1);
+  t("窓の外（9:00〜21:59）は流さない", !selfImproveRunDue(null, at("12:00")).due);
+  const t1 = selfImproveTryMark(day, 1, at("06:30"));
+  t("流す前の印は ok: null（済みではない）・1回と数える", t1.ok === null && t1.tries === 1 && t1.day === day);
+  const okMark = selfImproveDoneMark(t1, 0, at("06:45"));
+  t("exit 0 の後だけ済み", okMark.ok === true && !selfImproveRunDue(okMark, at("07:30")).due && !selfImproveRunDue(okMark, at("22:30")).due);
+  const ng1 = selfImproveDoneMark(t1, 1, at("06:30"));
+  t("落ちた印は済みではない（ok: false）", ng1.ok === false && ng1.status === 1);
+  t("落ちた直後（30分以内）は待つ", !selfImproveRunDue(ng1, at("06:50")).due);
+  t("30分後・同じ窓でもう1回（2回目）", (() => { const d = selfImproveRunDue(ng1, at("07:01")); return d.due && d.tryNo === 2; })());
+  t("落ちた日の流し直しは9時を過ぎたら22時以降の窓", !selfImproveRunDue(ng1, at("10:00")).due && selfImproveRunDue(ng1, at("22:00")).due);
+  const ng2 = selfImproveDoneMark(selfImproveTryMark(day, 2, at("07:01")), 1, at("07:02"));
+  t("2回落ちたら同じ日はもう流さない（何回も回さない）", SELF_IMPROVE_MAX_TRIES === 2 && !selfImproveRunDue(ng2, at("08:00")).due && !selfImproveRunDue(ng2, at("23:00")).due);
+  t("2回目で成功すれば済み", !selfImproveRunDue(selfImproveDoneMark(selfImproveTryMark(day, 2, at("07:01")), 0, at("07:20")), at("08:00")).due);
+  t("流している途中で係が落ちた印（ok: null）も1回と数え、30分後に2回目", (() => { const d = selfImproveRunDue(t1, at("07:05")); return d.due && d.tryNo === 2; })());
+  t("古い形の印（{day, at} だけ）は今まで通り済み", !selfImproveRunDue({ day, at: new Date(at("06:30")).toISOString() }, at("07:30")).due);
+  t("off で止まる（流し直しも）", !selfImproveRunDue(null, at("07:00"), { EXAM_SELF_IMPROVE_DAILY: "off" }).due && !selfImproveRunDue(ng1, at("07:30"), { EXAM_SELF_IMPROVE_DAILY: "off" }).due);
+  // 係の配線（壊して落ちる）: 先に「済み」を付ける形に戻っていない・流した後に結果の印・鍵の関所を通してから流す
+  const src = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8");
+  const spawnAt = src.indexOf('"scripts/self-improve.ts", "--write"]');
+  t("係: 流す前に { day, at } だけの済みの印を付けない", !/writeFileSync\(siFile, JSON\.stringify\(\{ day: si\.day, at: new Date\(\)\.toISOString\(\) \}\)\)/.test(src));
+  t("係: 流した後に selfImproveDoneMark で結果の印", spawnAt > 0 && src.indexOf("selfImproveDoneMark(siTry, r.status", spawnAt) > spawnAt);
+  t("係: 印の判定は selfImproveRunDue", /const si = selfImproveRunDue\(/.test(src) && !/const si = selfImproveDue\(/.test(src));
+  t("係: 朝の1枚と晩の仕事は鍵の関所を通してから", /if \(si\.due && jobEnvGate\(/.test(src) && /const nzGate = !nz\.due \|\| jobEnvGate\(/.test(src));
 }
 
 console.log(`\n${passed} OK / ${failed} NG`);
