@@ -161,6 +161,10 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_RAG_EXAMPLES: "rag_examples",
   BRAIN_PRIORITY_KB_SITUATION: "kb_situation", // 2026-12-01 作業員L（#902）: 状況で引いた竹内さんの決め（P1）の数 // 2026-12-01 作業員L（#888）: お手本を RAG の行に差し替えた番（数） // 2026-12-01 作業員L: 今回の層の並べ替えをした番（今回の層の全部の番＝効き目は答えの比べ）
   HOLD_NEW_ARRIVAL_PIERCE: "hold_new_arrival", // 2026-12-23 作業員W1（470df100）: 保留の番の新着の一言の読みを材料に足した番（decided-turn-close ③・字数）。書き手の側も同じ名の writer mark
+  // 2026-12-24 作業員W1（統括役の決め）: decided-turn-close が本番の digest.mtk に書いている印なのに表に無く、届きを測れなかった3つ（見張りの影 (a)・試験の reachGate が使う）
+  CHECK_PARTIAL_ACK_CLOSE: "check_partial_ack_close", // 募集なしの報告の後のお礼だけの番の締め（216ef0bb・357b2fb6・①）
+  SECOND_RANK_WAIT_CLOSE: "second_rank_wait_close", // 2番手で申込中の「検討します」の番の締め（fa3c2889・5e6912d4・②）
+  SECOND_RANK_DECLINE_CONTINUE: "second_rank_decline_continue", // 2番手で申込中に持ち込みを見送って「引き続き」の番の締め（46571924・④）
   BRAIN_MSG_WINDOW_UNITS: "msg_window_units", // 束ねた画像の行＋いつもの窓より多く読めた通の数（0＝off と同じ材料）
   // 2026-12-01 作業員D（#878・relation-wire.ts・入口の統括に関係の数の欄を渡した番＝欄の字数）
   RELATION_PROMISE_LINE: "relation_promise", RELATION_REPLY_SPEED_LINE: "relation_reply_speed", RELATION_DEEP_LINE: "relation_deep", RELATION_EFFECT_LINE: "relation_effect",
