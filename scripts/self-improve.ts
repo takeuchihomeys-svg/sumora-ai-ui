@@ -24,6 +24,8 @@ import { CONDUCTOR_DUTY, conductorDutyOf, conductorDutySummary, conductorDutyGap
 import { checkConductor, CAUSE_JA, type Cause } from "./check-conductor";
 import { checkFoundation } from "./check-foundation";
 import { checkStale } from "./check-stale";
+import { checkImproveFlow } from "./check-improve-flow"; // 2026-12-23 統括役（KB 9e0ef8e5）: 改善を回す流れの詰まり
+import { flowMorningLines, flowLedgerTitle } from "./lib/improve-flow-bottlenecks";
 import { checkDecisionsReflected, decisionsMorningLines, offFixTop } from "./check-decisions-reflected";
 import { scanStageReach, overrideEnvOnly, overrideEnvOnlyLines } from "./lib/stage-coverage";
 import { maskNames } from "./lib/decisions-reflected";
@@ -491,6 +493,19 @@ async function main() {
       // 2026-11-29 作業員A（#753・L の #858 と同じ扱い）: 物差しの元の欄の親が off の土台は「on 待ち」＝数が0でも弱い所に数えない
       if (cf.onWait?.length) lines.push(`- on 待ち（親が off・数が0でも弱いと見ない）: ${cf.onWait.map((x) => `${x.name}（${x.off.join("・")}）`).join("／")}`);
       for (const g of cf.gaps.slice(0, 5)) coreFix.push(`土台が無い: ${g.name}（欠け ${g.missing.join("・")}）→ ${currentOwnerOf(g.owner, g.id)}`);
+    }
+    // 2026-12-23 統括役（竹内さんの決め KB 9e0ef8e5「ボトルネックはまず埋めないとそこで止まってしまう」）: 改善を回す流れの詰まり
+    //   （見張り・試験の結果の DB・段 yuma・pct の長居・係の鍵・作ったまま off の山・毎晩の試験）。正本は scripts/lib/improve-flow-bottlenecks.ts（抜けたら1行足す）。
+    //   赤は台帳に priority 0 で足す（題で重ねない＝毎朝同じ題なら next_step だけ更新）。質の直しより先に埋める
+    const fl = await checkImproveFlow(sb, now).catch(() => null);
+    if (fl) {
+      const bad = fl.results.filter((r) => r.state === "bad");
+      coreRows.push({ metric: "core:flow_block", value: bad.length, n: fl.results.length });
+      lines.push(...flowMorningLines(fl.results));
+      for (const r of bad) {
+        coreFix.push(`改善の流れの詰まり: ${r.label}（${r.why.slice(0, 50)}）→ ${currentOwnerOf(r.owner)}`);
+        ledger.push({ title: flowLedgerTitle(r), owner: r.owner, next: `${r.why}｜→ ${r.next}（KB 9e0ef8e5・check-improve-flow）`, priority: 0, area: "土台" });
+      }
     }
     // 芯 ① の穴の型①「作ったのに回っていない」（check-stale・cron の最後の記録・毎日の数の最後の日・統括役 11/21 の5つの型）
     const st = await checkStale(sb, now).catch(() => null);
