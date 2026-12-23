@@ -161,6 +161,14 @@ export function deepseekWithoutCutoff(src: string, file?: string): boolean {
  * (p) 2026-11-05 作業員1（案A・相場の観測に試験の会話を入れない歯止め）: DB の is_exam_conversation（YUMA＋印 test_no_line／TEST-NOLINE-）が
  *   app/lib/test-conversations.ts の一覧（YUMA＋NO_LINE_TEST_CONVERSATIONS）と同じ会話を指すか。食い違えば試験の行が相場に入る・本番の行が落ちる。
  */
+/** 2026-12-24 W1（KB 4dfe36db）: exec_sql は RETURNS void（EXECUTE するだけ）で select の行を返さない＝data はいつも null。
+ *  配列でない時は「読めていない」の null（(d) が「0表」で緑・(p) が TS の全部と食い違いで × を出していた）。呼ぶ側は null を「不明」にする。
+ *  行を返す読み専用の関数を作るのは DDL（竹内さんの OK が要る）なので作らない */
+export function execSqlRows<T>(data: unknown): T[] | null {
+  return Array.isArray(data) ? (data as T[]) : null;
+}
+export const EXEC_SQL_VOID_NOTE = "exec_sql は行を返さない（RETURNS void）";
+
 export function examConvMismatch(tsIds: ReadonlyArray<string>, dbIds: ReadonlyArray<string>): { missingInDb: string[]; extraInDb: string[] } {
   const t = new Set(tsIds), d = new Set(dbIds);
   return { missingInDb: [...t].filter((x) => !d.has(x)), extraInDb: [...d].filter((x) => !t.has(x)) };

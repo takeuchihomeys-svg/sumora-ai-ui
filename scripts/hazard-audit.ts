@@ -29,7 +29,7 @@ import { join, relative } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createClient } from "@supabase/supabase-js";
 import { pickupTriggerStillSkips } from "./lib/exam-pickup-copy";
-import { cmdSplitHazards, findOffSwitches, lpMonthOk, commitsWithoutTsc, rowFilterMissingCols, hollowNoWorse, unknownsOpenLine, conductorLogHazards, laneDupConvs, dupProblemIds, idContentClashes, deepseekFailLine, deepseekWithoutCutoff, examConvMismatch, unownedTopWeaknesses, type WeaknessLite, type OffSwitch } from "./lib/hazard-audit-core";
+import { cmdSplitHazards, findOffSwitches, lpMonthOk, commitsWithoutTsc, rowFilterMissingCols, hollowNoWorse, unknownsOpenLine, conductorLogHazards, laneDupConvs, dupProblemIds, idContentClashes, deepseekFailLine, deepseekWithoutCutoff, examConvMismatch, execSqlRows, EXEC_SQL_VOID_NOTE, unownedTopWeaknesses, type WeaknessLite, type OffSwitch } from "./lib/hazard-audit-core";
 import { scanRepo, readAllowList, limitGuardCheck } from "./lib/supabase-limit-scan"; // 2026-12-24 W1: (b) は関所の結果を出すだけ
 
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -96,9 +96,10 @@ async function main() {
         from pg_publication_tables pt join pg_class c on c.relname = pt.tablename join pg_namespace n on n.oid = c.relnamespace and n.nspname = pt.schemaname
         where pt.rowfilter is not null`;
       const { data, error } = await sb.rpc("exec_sql", { sql });
-      if (error) checks.push({ key: "d", ok: null, line: `publication の条件の列: 不明（${error.message.slice(0, 60)}）`, detail: [] });
+      // 12/24 W1: exec_sql は void で行が返らない＝前は「0表」で緑のままだった → 配列でなければ不明
+      const rows = execSqlRows<{ tablename: string; rowfilter: string; relreplident: string; idcols: string[] }>(data);
+      if (error || !rows) checks.push({ key: "d", ok: null, line: `publication の条件の列: 不明（${(error?.message ?? EXEC_SQL_VOID_NOTE).slice(0, 60)}）`, detail: [] });
       else {
-        const rows = (Array.isArray(data) ? data : []) as Array<{ tablename: string; rowfilter: string; relreplident: string; idcols: string[] }>;
         const bad = rows.map((r) => ({ r, miss: rowFilterMissingCols(r.rowfilter, r.relreplident, r.idcols) })).filter((x) => x.miss.length);
         checks.push({ key: "d", ok: bad.length === 0, line: `publication の行の条件 ${rows.length}表（条件の列が replica identity に無い ${bad.length}）`,
           detail: bad.map((x) => `${x.r.tablename}: 無い列 ${x.miss.join(",")}（identity=${x.r.relreplident}）`) });
@@ -116,8 +117,9 @@ async function main() {
       const sql = `select (select pg_get_triggerdef(t.oid) from pg_trigger t join pg_class c on c.oid = t.tgrelid where c.relname = 'property_pickups' and t.tgname = 'rent_observe_pickup_trg') as trg,
         (select pg_get_functiondef(p.oid) from pg_proc p where p.proname = 'rent_observe_pickup_apply' limit 1) as fn`;
       const { data, error } = await createClient(url, key).rpc("exec_sql", { sql });
-      const row = (Array.isArray(data) ? data[0] : null) as { trg: string | null; fn: string | null } | null;
-      if (error || !row) checks.push({ key: "m", ok: null, line: `相場の観測の trigger: 不明（${(error?.message ?? "行なし").slice(0, 60)}）`, detail: [] });
+      const rows = execSqlRows<{ trg: string | null; fn: string | null }>(data);
+      const row = rows?.[0] ?? null;
+      if (error || !row) checks.push({ key: "m", ok: null, line: `相場の観測の trigger: 不明（${(error?.message ?? (rows ? "行なし" : EXEC_SQL_VOID_NOTE)).slice(0, 60)}）`, detail: [] });
       else {
         const v = pickupTriggerStillSkips(row.trg ?? "", row.fn ?? "");
         checks.push({ key: "m", ok: v.ok, line: `相場の観測の trigger（試験の写しを通さない前提）${v.ok ? "そのまま" : `崩れた ${v.why.length}`}`, detail: v.why });
@@ -162,10 +164,12 @@ async function main() {
     if (!url || !key) checks.push({ key: "p", ok: null, line: "試験の会話の決まり（DB）: 不明（サーバーの鍵が無い）", detail: [] });
     else {
       const { data, error } = await createClient(url, key).rpc("exec_sql", { sql: "select id from conversations where is_exam_conversation(id)" });
-      if (error) checks.push({ key: "p", ok: null, line: `試験の会話の決まり（DB）: 不明（${error.message.slice(0, 60)}）`, detail: [] });
+      // 12/24 W1: exec_sql は void で行が返らない＝前は DB の0件と比べて TS の全部が「食い違い」の × だった → 配列でなければ不明
+      const rows = execSqlRows<{ id: string }>(data);
+      if (error || !rows) checks.push({ key: "p", ok: null, line: `試験の会話の決まり（DB）: 不明（${(error?.message ?? EXEC_SQL_VOID_NOTE).slice(0, 60)}）`, detail: [] });
       else {
         const { YUMA_CONVERSATION_ID, NO_LINE_TEST_CONVERSATION_IDS } = await import("../app/lib/test-conversations");
-        const m = examConvMismatch([YUMA_CONVERSATION_ID, ...NO_LINE_TEST_CONVERSATION_IDS], ((Array.isArray(data) ? data : []) as Array<{ id: string }>).map((r) => r.id));
+        const m = examConvMismatch([YUMA_CONVERSATION_ID, ...NO_LINE_TEST_CONVERSATION_IDS], rows.map((r) => r.id));
         const n = m.missingInDb.length + m.extraInDb.length;
         checks.push({ key: "p", ok: n === 0, line: `試験の会話の決まり（DB と TS）${n ? `食い違い ${n}` : "一致"}`, detail: [...m.missingInDb.map((x) => `DB で試験と見ない: ${x}`), ...m.extraInDb.map((x) => `TS に無いのに試験と見る: ${x}`)] });
       }

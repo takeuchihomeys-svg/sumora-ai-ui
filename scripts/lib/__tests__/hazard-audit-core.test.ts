@@ -1,5 +1,5 @@
 // scripts/lib/__tests__/hazard-audit-core.test.ts — 危ない所の見張りの見つけ方（npx tsx scripts/lib/__tests__/hazard-audit-core.test.ts）
-import { findOffSwitches, lpMonthOk, commitsWithoutTsc, cmdSplitHazards, unownedTopWeaknesses } from "../hazard-audit-core";
+import { findOffSwitches, lpMonthOk, commitsWithoutTsc, cmdSplitHazards, unownedTopWeaknesses, execSqlRows, EXEC_SQL_VOID_NOTE } from "../hazard-audit-core";
 import { countByKey, findNoLimitReads, findOverLimitReads, limitGuardCheck, type LimitSite } from "../supabase-limit-scan";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -169,4 +169,14 @@ if (fail) process.exit(1);
   const r = unownedTopWeaknesses(rows, now);
   const ok = r.top.length === 5 && r.top[0].key === "a" && !r.top.some((w) => w.key === "e") && r.unowned.map((w) => w.key).join() === "a,c,g,d,f".split(",").filter((k) => r.top.some((w) => w.key === k)).join() && !r.unowned.some((w) => w.key === "b");
   console.log(ok ? "hazard-audit-core (r): pass" : "hazard-audit-core (r): FAIL " + JSON.stringify(r.top.map((w) => [w.key, w.score.toFixed(1), w.owned]))); if (!ok) process.exit(1);
+}
+// (d)(m)(p) 12/24 W1: exec_sql は RETURNS void で行が返らない（data はいつも null）→ 配列でない時は「不明」（緑や × を出さない）
+{
+  const ok1 = execSqlRows(null) === null && execSqlRows(undefined) === null && execSqlRows({}) === null && execSqlRows("") === null;
+  const ok2 = JSON.stringify(execSqlRows([])) === "[]" && execSqlRows<{ id: string }>([{ id: "a" }])?.[0]?.id === "a" && EXEC_SQL_VOID_NOTE.includes("void");
+  const src = readFileSync(join(__dirname, "..", "..", "hazard-audit.ts"), "utf8");
+  const uses = (src.match(/execSqlRows</g) ?? []).length;
+  const ok3 = uses === 3 && !/Array\.isArray\(data\)/.test(src) && /if \(error \|\| !rows\) checks\.push\(\{ key: "d", ok: null/.test(src) && /if \(error \|\| !rows\) checks\.push\(\{ key: "p", ok: null/.test(src) && /const row = rows\?\.\[0\] \?\? null;/.test(src);
+  const ok = ok1 && ok2 && ok3;
+  console.log(ok ? "hazard-audit-core (d)(m)(p) exec_sql: pass" : `hazard-audit-core (d)(m)(p) exec_sql: FAIL ${JSON.stringify({ ok1, ok2, ok3, uses })}`); if (!ok) process.exit(1);
 }
