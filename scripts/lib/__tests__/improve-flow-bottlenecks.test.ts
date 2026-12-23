@@ -19,6 +19,8 @@ const green: FlowFacts = {
   recordOnlyOff: [],
   morningRuns: ["2026-12-23", "2026-12-22", "2026-12-21", "2026-12-20", "2026-12-19", "2026-12-18", "2026-12-17"],
   talkingWhileSkipped: [],
+  ownerQuestions: { open: [{ id8: "q1", touchedAt: "2026-12-22T03:00:00Z" }], lastCreatedAt: "2026-12-22T03:00:00Z", waitingOwner3d: 5, pending: { rows: 0, at: "2026-12-22T13:00:00Z" } },
+  ownerPointers: { receivedOld: 0, oldestReceivedAt: null, created7d: 4, kbDecisions7d: 4 },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -106,5 +108,32 @@ t("9時を過ぎて今日の分が無い＝赤・9時前は昨日までの7日�
   const before9 = Date.parse("2026-12-23T22:30:00Z"); // JST 12/24 07:30
   assert.equal(st({ ...green, nowMs: before9 }, "morning_report_daily").state, "ok");
   assert.equal(st({ ...green, morningRuns: null }, "morning_report_daily").state, "unknown");
+});
+// 12/23 昼の実物 ⑧: 台帳は 12/05 から足されず未回答17（10/23〜・一度も見せていない）・晩の口の控え15問（12/12）が台帳の外・答え待ちの作業は3日で47行
+const q1223 = { open: Array.from({ length: 17 }, (_, i) => ({ id8: `q${i}`, touchedAt: i === 0 ? "2026-10-23T01:00:00Z" : "2026-12-05T01:00:00Z" })), lastCreatedAt: "2026-12-05T01:00:00Z", waitingOwner3d: 47, pending: { rows: 15, at: "2026-12-12T13:38:58Z" } };
+t("実物⑧: 確認事項が台帳に入らず見せてもいない＝赤（3つの理由が全部出る）", () => {
+  const r = st({ ...green, ownerQuestions: q1223 }, "owner_questions_stock");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("答え待ちの作業が3日で 47行") && r.why.includes("最後に足したのは 12-05"));
+  assert.ok(r.why.includes("控えに 15問") && r.why.includes("12-12 から"));
+  assert.ok(r.why.includes("見せていない未回答 17問") && r.why.includes("一番古いのは 10-23"));
+});
+t("問いを足して見せ直し・控えを入れれば緑（答え待ちの作業が多くても、台帳の問いと一緒に動いていれば赤にしない）", () => {
+  const fixed = { open: [{ id8: "a", touchedAt: "2026-12-23T01:30:00Z" }, { id8: "b", touchedAt: "2026-12-23T01:30:00Z" }], lastCreatedAt: "2026-12-23T01:00:00Z", waitingOwner3d: 47, pending: { rows: 0, at: "2026-12-12T13:38:58Z" } };
+  assert.equal(st({ ...green, ownerQuestions: fixed }, "owner_questions_stock").state, "ok");
+  // 古い問いでも、見せ直した（updated_at を今にした）なら新しく足していなくても緑
+  assert.equal(st({ ...green, ownerQuestions: { ...fixed, lastCreatedAt: "2026-12-05T01:00:00Z" } }, "owner_questions_stock").state, "ok");
+  // 答え待ちが無く未回答も無ければ緑・控えの日付が2日以内なら残っていても待つ
+  assert.equal(st({ ...green, ownerQuestions: { open: [], lastCreatedAt: null, waitingOwner3d: 0, pending: { rows: 3, at: "2026-12-22T13:00:00Z" } } }, "owner_questions_stock").state, "ok");
+  assert.equal(st({ ...green, ownerQuestions: null }, "owner_questions_stock").state, "unknown");
+});
+// 12/23 昼の実物 ⑨: 指摘の帳面 396行のうち301行が受けたまま（11/10〜）・7日で帳面に入った行は0・同じ7日で竹内さんの決定は設計知見に入っていた
+t("実物⑨: 決定を設計知見に入れたのに帳面は0・受けたままが3日を超える＝赤（両方の理由）", () => {
+  const r = st({ ...green, ownerPointers: { receivedOld: 301, oldestReceivedAt: "2026-11-10T03:00:00Z", created7d: 0, kbDecisions7d: 9 } }, "owner_pointers_flow");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("設計知見に 9行入れたのに、指摘の帳面に入った行は0") && r.why.includes("受けたまま3日を超える指摘 301") && r.why.includes("2026-11-10"));
+  // 決定が7日で0なら、帳面が0でも「入っていない」の赤にはしない（受けたままだけを見る）
+  assert.equal(st({ ...green, ownerPointers: { receivedOld: 0, oldestReceivedAt: null, created7d: 0, kbDecisions7d: 0 } }, "owner_pointers_flow").state, "ok");
+  assert.equal(st({ ...green, ownerPointers: null }, "owner_pointers_flow").state, "unknown");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);
