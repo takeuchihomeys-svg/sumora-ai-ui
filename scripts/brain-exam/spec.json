@@ -12834,7 +12834,9 @@
   "id": "q564",
   "type": "一般的な事を保留しない",
   "tags": [
-   "条件変更の型"
+   "条件変更の型",
+   "決め:0874801e",
+   "正解:竹内さんの決め"
   ],
   "source": "本番の見張り（brain-exam-add --add）",
   "conv": "d65c387a-98c9-4701-8dae-26161d80fc9e",
@@ -16069,30 +16071,6 @@
   "watch": 20465
  },
  {
-  "conv": "021c9269-3a1f-40fd-9017-a9ea624a8c35",
-  "at": "2026-12-07T07:34:03.003+00:00",
-  "type": "本物の外れ",
-  "accept": [
-   "2段:pickup"
-  ],
-  "mustNot": [
-   "AIX:condition_hearing"
-  ],
-  "why": "本物の外れ（見張り #20826・AIX:condition_hearing）: 本番の AI は AIX:condition_hearing、スタッフは返事のまとまりで 2段:pickup。道だけを見る（言葉の採点なし）",
-  "tags": [
-   "realmiss-1202-1219",
-   "外れ:AIX→返信",
-   "型:-",
-   "書き手:従業員"
-  ],
-  "stage": "draft",
-  "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",
-  "addedBy": "W2 realmiss-table-build",
-  "id": "q683",
-  "addedAt": "2026-12-23",
-  "watch": 20826
- },
- {
   "conv": "af78236a-7acd-49cb-9583-e6f42076cace",
   "at": "2026-12-11T00:06:11.623+00:00",
   "type": "本物の外れ",
@@ -18132,13 +18110,14 @@
   "watch": 23303,
   "type": "本物の外れ",
   "accept": [
-   "AIX:condition_hearing"
+   "AIX:condition_hearing",
+   "返信"
   ],
   "mustNot": [
    "2段:check",
    "2段:pickup"
   ],
-  "why": "本物の外れ（見張り #23303・返信:質問）: 本番の AI は 2段:check・2段:pickup、スタッフは返事のまとまりで AIX:condition_hearing。道だけを見る（言葉の採点なし）",
+  "why": "本物の外れ（見張り #23303・返信:質問）: 本番の AI は 2段:check・2段:pickup、スタッフは返事のまとまりで AIX:condition_hearing。道だけを見る（言葉の採点なし）。正解は竹内さんの決め 92b034a2 の AIX:condition_hearing・返信（スタッフの一手と決めが違う番＝決めを正解に）",
   "tags": [
    "realmiss-1202-1219",
    "外れ:返信→AIX",
@@ -18146,7 +18125,9 @@
    "書き手:従業員",
    "スタッフだけ:AIX",
    "型M",
-   "言ってはいけない:スタッフに無い約束"
+   "言ってはいけない:スタッフに無い約束",
+   "決め:92b034a2",
+   "正解:竹内さんの決め"
   ],
   "stage": "draft",
   "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",

@@ -191,6 +191,24 @@ export function qualifiersOf(text0: string, triggers: ReadonlyArray<Trigger>, f:
   return out;
 }
 
+/**
+ * 2026-12-24 W2（統括役の頼み・BRAIN_PRIORITY_KB_SITUATION の下だけ）: 申込の後の段（applying・contract＝申込・審査・契約）で、
+ *   文が物件を指さない番の画像は「物件の持ち込み」（property_share）にしない。
+ *   30日の実物（判断 1,394番・画像の番 338）: 申込の後の画像の番は 235 で、画像の読みは 書類 61・unknown 67・見積 32・物件でない 10・物件 64。
+ *   今は全部 property_share になり、「送った物件を送り返した→見積か内覧」（aa2c50ef）・「送った物件は物件確認した」（fd38ad9a）が
+ *   在籍証明書・支払いの明細・審査の問いの番に当たっていた（場面違い 833本のうち aa2c50ef 122・fd38ad9a 72）。
+ *   段だけで外すと（案A）物件の画像の番も 64 外れ、場面の合う引きを 98 失う（物件の画像の番 46）。物件を指す語がある番は残す（案A3）:
+ *   場面違い 833→755・場面違いの番 476→416・場面の合う引き −37/+30（失う物件の画像の番は 30日で3つ）。
+ *   申込の前の段は変えない（画像だけの番 12 は全部 物件の画像・文に手がかりの無い画像の番も 物件 10／物件でない 3・unknown 2・見積 1）。
+ *   画像の読み（nonPropertyImagesOnly）は brain-core から来ないので、ここでは文と段だけで決める。
+ */
+const LATE_IMAGE_PROPERTY_CUE_RE = /物件|部屋|間取り|号室|マンション|ハイツ|コーポ|レジデンス|内覧|内見|見学|[0-9]+件/;
+export function imageCountsAsPropertyShare(text0: string, status: string | null | undefined): boolean {
+  const st = stageOfStatus(status);
+  if (st !== "applying" && st !== "contract") return true;
+  return LATE_IMAGE_PROPERTY_CUE_RE.test(String(text0 ?? "").normalize("NFKC"));
+}
+
 const PORTAL_RE = /https?:\/\/|suumo|homes\.co|athome|chintai\.net|物件名\s*[:：]|専有面積|賃料\s*[:：]|【物件/i;
 // 2026-12-23 W2: 「クリーニング代は記載がないように思えたのですが、別途かかることはありますか？」（q553）も費用の問い
 const COST_RE = /初期費用|見積|総額|諸費用|費用|いくら|[0-9０-９,，]{4,}\s*円?|[0-9０-９.]+\s*万|クリーニング|清掃(?:費|代)|別途/;
@@ -307,11 +325,12 @@ export function customerParts(text: string): string[] {
 }
 
 /** 番の文 → きっかけ（複数）。決まった語の型だけ（外のサービスに会話を送らない） */
-export function triggersOf(text0: string, f: Pick<TurnFacts, "hasImage" | "estimateSent"> = {}): Trigger[] {
+export function triggersOf(text0: string, f: Pick<TurnFacts, "hasImage" | "estimateSent" | "status"> = {}): Trigger[] {
   const text = String(text0 ?? "").normalize("NFKC").replace(/⁣/g, "").trim();
   const out = new Set<Trigger>();
   if (!text && !f.hasImage) return [];
-  if (PORTAL_RE.test(text) || f.hasImage || /^\s*\[画像\]/m.test(text)) out.add("property_share");
+  const imageIn = !!f.hasImage || /^\s*\[画像\]/m.test(text);
+  if (PORTAL_RE.test(text) || (imageIn && imageCountsAsPropertyShare(text, f.status))) out.add("property_share");
   // 文ごと（連投・句点・？で切る）に見る＝1つの文の意思と質問を両方拾う
   const parts = customerParts(text);
   const ps = parts.length ? parts : [text];
@@ -370,7 +389,7 @@ export function turnSituationOf(f: TurnFacts): TurnSituation {
     estimate_sent: !!f.estimateSent, properties_sent: (f.propertiesSent ?? 0) > 0, viewing_booked: !!f.viewingBooked, promise_open: !!f.promiseOpen,
     applied: (() => { const s = stageOfStatus(f.status); return s === "applying" || s === "contract"; })(),
   };
-  const triggers = triggersOf(f.text, { hasImage: f.hasImage, estimateSent: f.estimateSent });
+  const triggers = triggersOf(f.text, { hasImage: f.hasImage, estimateSent: f.estimateSent, status: f.status });
   const knower: TurnSituation["knower"] = {};
   for (const t of triggers) { const k = knowerOf(t, sent); if (k) knower[t] = k; }
   return { triggers, sent, stage: stageOfStatus(f.status), knower, qualifiers: qualifiersOf(f.text, triggers, f), topics: factTopicsOf(customerParts(String(f.text ?? "").normalize("NFKC")).join(" ")) };

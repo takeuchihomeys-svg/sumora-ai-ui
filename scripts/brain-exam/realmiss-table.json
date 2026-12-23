@@ -4,21 +4,22 @@
   "1202-1219": {
    "since": "2026-12-02",
    "until": "2026-12-19",
-   "builtAt": "2026-12-23T18:13:59.486Z",
+   "builtAt": "2026-12-23T20:47:31.202Z",
    "counts": {
     "watchTurns": 492,
     "scope": 363,
     "misses": 106,
-    "missProblems": 52,
+    "missProblems": 51,
     "missFixed": 1,
     "guards": 100,
-    "reused": 142,
+    "reused": 151,
     "missSkips": {
      "スタッフだけが知る事（スタッフが手打ちで書いた）": 18,
      "申込以降": 15,
      "目で読んで外す: 測りの揺れ（目で読んだ）: できるだけ近くで探せるかの依頼。AI もスタッフも探す約束の返信（2段:pickup）で道は同じ。見張りの外れは家賃の言い方（AI「6.3万以内」・スタッフ「6万円前半台」）を金額の食い違い（fact_conflict money）と数えた物": 1,
      "内覧当日・内覧後の挨拶だけ（人の返事なし・最初の送信が挨拶）": 4,
      "まとまりだけで見ると道は一致（番の後の送信が道になっていた・約束の後の AIX で果たした）": 2,
+     "目で読んで外す: 物差しの誤り: AI の AIX【条件ヒアリング】の本文とスタッフの手打ちが一字一句同じ（same／exact）。道の符号だけが AIX と 2段:pickup に分かれて外れに数えた＝外れから外す（統括役 12/24）": 1,
      "道だけでは見えない（AI とスタッフの道の符号が同じ＝中身の外れ）": 7,
      "目で読んで外す: 目で読んだ: 内覧なしで申込に進む番（スタッフ「お申込みし審査かけさせて頂きます」・AI は部屋を聞き直す返信）。道は返信どうしで同じ＝中身の外れで、道だけの表では測れない": 1,
      "AI の下書きが無い返信の番（AI の約束が見えない＝道が読めない）": 3,
@@ -34,9 +35,11 @@
     "19198": "数えない（staff_only_turn）",
     "19240": "表の行",
     "19520": "数えない（staff_only_turn）",
+    "20016": "表の行",
     "21054": "外す: 道だけでは見えない（AI とスタッフの道の符号が同じ＝中身の外れ）",
     "22252": "表の行",
     "22969": "外す: 道だけでは見えない（AI とスタッフの道の符号が同じ＝中身の外れ）",
+    "23303": "表の行",
     "23580": "表の行",
     "25635": "表の行"
    },
@@ -147,7 +150,7 @@
       "返信"
      ],
      "writer": "employee",
-     "reused": false,
+     "reused": true,
      "tags": [
       "realmiss-1202-1219",
       "外れ:返信→返信",
@@ -169,7 +172,7 @@
       "返信"
      ],
      "writer": "employee",
-     "reused": false,
+     "reused": true,
      "tags": [
       "realmiss-1202-1219",
       "外れ:返信→返信",
@@ -191,7 +194,7 @@
       "返信"
      ],
      "writer": "employee",
-     "reused": false,
+     "reused": true,
      "tags": [
       "realmiss-1202-1219",
       "外れ:返信→返信",
@@ -205,7 +208,7 @@
      "kind": "miss",
      "watch": 20016,
      "scene": "AIX:condition_hearing",
-     "type": "A",
+     "type": "-",
      "ai": [
       "AIX:condition_hearing"
      ],
@@ -217,9 +220,16 @@
      "tags": [
       "realmiss-1202-1219",
       "外れ:AIX→返信",
-      "型:A",
-      "書き手:従業員"
-     ]
+      "型:-",
+      "書き手:従業員",
+      "決め:0874801e",
+      "正解:竹内さんの決め"
+     ],
+     "ownerAccept": [
+      "返信",
+      "2段:pickup"
+     ],
+     "ownerKb": "0874801e"
     },
     {
      "id": "q567",
@@ -368,27 +378,6 @@
       "realmiss-1202-1219",
       "外れ:AIX→返信",
       "型:E",
-      "書き手:従業員"
-     ]
-    },
-    {
-     "id": "q683",
-     "kind": "miss",
-     "watch": 20826,
-     "scene": "AIX:condition_hearing",
-     "type": "-",
-     "ai": [
-      "AIX:condition_hearing"
-     ],
-     "staff": [
-      "2段:pickup"
-     ],
-     "writer": "employee",
-     "reused": true,
-     "tags": [
-      "realmiss-1202-1219",
-      "外れ:AIX→返信",
-      "型:-",
       "書き手:従業員"
      ]
     },
@@ -791,7 +780,7 @@
       "返信"
      ],
      "writer": "employee",
-     "reused": false,
+     "reused": true,
      "tags": [
       "realmiss-1202-1219",
       "外れ:AIX→返信",
@@ -833,7 +822,7 @@
       "2段:pickup"
      ],
      "writer": "employee",
-     "reused": false,
+     "reused": true,
      "tags": [
       "realmiss-1202-1219",
       "外れ:返信→返信",
@@ -863,9 +852,16 @@
       "書き手:従業員",
       "スタッフだけ:AIX",
       "型M",
-      "言ってはいけない:スタッフに無い約束"
+      "言ってはいけない:スタッフに無い約束",
+      "決め:92b034a2",
+      "正解:竹内さんの決め"
      ],
-     "staffOnlyAix": true
+     "staffOnlyAix": true,
+     "ownerAccept": [
+      "AIX:condition_hearing",
+      "返信"
+     ],
+     "ownerKb": "92b034a2"
     },
     {
      "id": "q692",
@@ -1090,7 +1086,7 @@
       "返信"
      ],
      "writer": "employee",
-     "reused": false,
+     "reused": true,
      "tags": [
       "realmiss-1202-1219",
       "外れ:返信→返信",
@@ -1112,7 +1108,7 @@
       "2段:pickup"
      ],
      "writer": "employee",
-     "reused": false,
+     "reused": true,
      "tags": [
       "realmiss-1202-1219",
       "外れ:返信→返信",
@@ -1186,7 +1182,7 @@
       "2段:pickup"
      ],
      "writer": "takeuchi",
-     "reused": false,
+     "reused": true,
      "tags": [
       "realmiss-1202-1219",
       "外れ:返信→返信",
@@ -1394,6 +1390,27 @@
      ]
     },
     {
+     "id": "q804",
+     "kind": "guard",
+     "watch": 25143,
+     "scene": "AIX:estimate_sheet",
+     "type": "-",
+     "ai": [
+      "AIX:estimate_sheet"
+     ],
+     "staff": [
+      "AIX:estimate_sheet",
+      "2段:estimate"
+     ],
+     "writer": "employee",
+     "reused": true,
+     "tags": [
+      "guard-1202-1219",
+      "守り:AIX",
+      "書き手:従業員"
+     ]
+    },
+    {
      "id": "q705",
      "kind": "guard",
      "watch": 25108,
@@ -1411,6 +1428,27 @@
       "guard-1202-1219",
       "守り:AIX",
       "書き手:従業員"
+     ]
+    },
+    {
+     "id": "q805",
+     "kind": "guard",
+     "watch": 24783,
+     "scene": "AIX:property_check_result",
+     "type": "-",
+     "ai": [
+      "AIX:property_check_result"
+     ],
+     "staff": [
+      "AIX:property_check_result",
+      "2段:check"
+     ],
+     "writer": "takeuchi",
+     "reused": true,
+     "tags": [
+      "guard-1202-1219",
+      "守り:AIX",
+      "書き手:竹内さん"
      ]
     },
     {
@@ -3009,48 +3047,6 @@
       "guard-1202-1219",
       "守り:返信",
       "書き手:従業員"
-     ]
-    },
-    {
-     "id": "q804",
-     "kind": "guard",
-     "watch": 25143,
-     "scene": "AIX:estimate_sheet",
-     "type": "-",
-     "ai": [
-      "AIX:estimate_sheet"
-     ],
-     "staff": [
-      "AIX:estimate_sheet",
-      "2段:estimate"
-     ],
-     "writer": "employee",
-     "reused": false,
-     "tags": [
-      "guard-1202-1219",
-      "守り:AIX",
-      "書き手:従業員"
-     ]
-    },
-    {
-     "id": "q805",
-     "kind": "guard",
-     "watch": 24783,
-     "scene": "AIX:property_check_result",
-     "type": "-",
-     "ai": [
-      "AIX:property_check_result"
-     ],
-     "staff": [
-      "AIX:property_check_result",
-      "2段:check"
-     ],
-     "writer": "takeuchi",
-     "reused": false,
-     "tags": [
-      "guard-1202-1219",
-      "守り:AIX",
-      "書き手:竹内さん"
      ]
     },
     {

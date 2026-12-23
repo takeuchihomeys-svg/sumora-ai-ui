@@ -176,6 +176,12 @@ export function answerOnlyTurn(i: AnswerOnlyInput): AnswerOnlyVerdict {
   return { answerOnly: true, asked, why: "question" };
 }
 
+/** 話題・方向の文に「約束済み」等の言い直しの語があれば、開いた約束の言い直しとして読む（applyNoUnaskedPromise と型のセルの入口が同じ見分けを使う） */
+export function answerOnlyVerdictWithRestate(input: AnswerOnlyInput, restateTexts: ReadonlyArray<string | null | undefined>): AnswerOnlyVerdict {
+  const restate = restateTexts.some((x) => RESTATE_RE.test(nfkc(x)));
+  return answerOnlyTurn({ ...input, openPickupPromise: !!input.openPickupPromise || restate });
+}
+
 /** 話題の一覧から、お客様が頼んでいない種類の約束の話題を外す（答えるだけの番の時だけ）。外した物も返す */
 export function dropUnaskedPromiseTopics(topics: ReadonlyArray<string>, v: AnswerOnlyVerdict): { kept: string[]; dropped: string[] } {
   if (!v.answerOnly) return { kept: [...topics], dropped: [] };
@@ -206,8 +212,7 @@ export function applyNoUnaskedPromise(o: {
   input: AnswerOnlyInput;
 }): { topics: string[]; direction: string | null; dropped: string[]; applied: boolean; why: string; asked: PromiseKind[] } {
   if (!o.on) return { topics: [...o.topics], direction: o.direction, dropped: [], applied: false, why: "off", asked: [] };
-  const restate = [...o.topics, o.direction ?? ""].some((x) => RESTATE_RE.test(nfkc(x)));
-  const v = answerOnlyTurn({ ...o.input, openPickupPromise: !!o.input.openPickupPromise || restate });
+  const v = answerOnlyVerdictWithRestate(o.input, [...o.topics, o.direction]);
   const asked = [...v.asked];
   if (!v.answerOnly) return { topics: [...o.topics], direction: o.direction, dropped: [], applied: false, why: v.why, asked };
   const { kept, dropped } = dropUnaskedPromiseTopics(o.topics, v);
@@ -316,4 +321,47 @@ export function directionForWriter(o: { on: boolean; direction: string | null; r
   const s = stripUnaskedPromiseClauses(o.direction, new Set(r.asked));
   if (s.dropped.length) console.info("[no-unasked-promise:direction]", JSON.stringify({ conversationId: o.conversationId ?? null, dropped: s.dropped, kept: s.text }));
   return s.text;
+}
+
+// ─── 2026-12-24 作業員W2（統括役の頼み・型A の入口・竹内さんの決め 1ce03414）: 条件の型の往復のセル ───
+//   本物の外れ q797（#19972・ANY_CONDITION_CHANGE）: お客様は家賃の相場を聞いただけ（探す依頼の語は無い）。ブレインが condition_change と読み、
+//   往復の型のセルが「②新条件を復唱した{redo}ピックアップ宣言1文」（方向の文）・必須要素「…ピックアップ宣言」・手本の文・締め commit_until_found を書き手に渡した。
+//   REPLY_NO_UNASKED_PROMISE（答えるだけの但し書き）は届いていたが、セルは override_wait でブレインの方向より先に立ち、
+//   必須は 往復文脈の方向（buildPairDirection）・必ず含める内容（effectiveKeyTopics）・作り直しの【必須要素】・最終の点検（PAIR_ELEMENT_MISSING・cellElementGaps）の4か所に残る
+//   ＝書けと書くなが並んだ。下書きは答えの後に「改めてピックアップしてお送り」「見つかるまで全力でサポート」を足した（実送信は答えだけ）。
+// 直し方: 答えるだけの番（answerOnlyTurn と同じ見分け・ピックアップは頼まれていない）で、条件の型のセル（customer=condition_change）が
+//   ピックアップ宣言の必須を持つ時だけ、セルを1回差し替える（repeat-brain-align の ackFormCell と同じ型）: ピックアップ宣言の必須を外し、方向の文を「問いに答える」に、
+//   手本を出さず、締めを none に。resolveMustInclude を通らない所（PAIR_ELEMENT_MISSING・cellElementGaps・isCellRequiredSentence）も同じセルを見る＝四者同名。
+//   費用を抑える宣言・条件の復唱などピックアップでない必須と mustNot はそのまま。セルの id・tpoLabel は変えない（記録・試験の札のまま）。
+// 30日（line_watch_turns・条件の型のセルの番 85）: 差し替わるのは 3番（#18487・#18889 PS_CONDITION_CHANGE／#19972 ANY_CONDITION_CHANGE）で、
+//   3つとも下書きが頼まれていないピックアップの約束を足しスタッフは書いていない番。スタッフが約束を書いた条件の型の番 32 は1つも差し替わらない（悪化0）。
+//   約束がどちらにも無い 39番も差し替わらない。REPLY_NO_UNASKED_PROMISE_GAPS の off／on で同じ。
+// スイッチ: REPLY_NO_UNASKED_MUST_INCLUDE（既定 off・switch-stage の名簿）。REPLY_NO_UNASKED_PROMISE も on の時だけ効く（同じ見分けの続き）。
+// 印: 書き手 writer mark no_unasked_must_include・ログ [no-unasked-must-include]
+export const noUnaskedMustIncludeOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean =>
+  stagedOnGlobal("REPLY_NO_UNASKED_MUST_INCLUDE", env);
+
+/** 必須要素の名がピックアップ（探す・新着でお送り）の宣言か（見積の宣言を兼ねる物は外さない） */
+export function isPickupDeclElement(label: string | null | undefined): boolean {
+  const k = promiseKindsOfTopic(label);
+  return k.has("pickup") && !k.has("estimate");
+}
+
+export const ANSWER_ONLY_CONDITION_DIRECTION =
+  "お客様は条件の語を含む問いを書いた（探す依頼の語は無い）＝問いに答える番（竹内さんの決め 1ce03414）。①お客様の問いの語のままの受け止め1文 ②問いへの答え（資料・会社の事実・相場の文で答える。手元に無い事だけ「確認させて頂きます」の確認の約束） ③短い締め。ピックアップ・新着でお送りする約束、見つかるまでの伴走の締めは書かない";
+
+type ConditionCellLike = {
+  customer: string; direction: string; mustInclude: ReadonlyArray<{ label: string }>; example: string;
+  exampleBySent?: unknown; exampleRequires?: RegExp; exampleFallback?: string; closer?: string;
+};
+/** 答えるだけの番の条件の型のセル（当たらない番・条件の型でないセルはそのまま返す）。dropped は外した必須の名 */
+export function answerOnlyConditionCell<T extends ConditionCellLike>(rule: T | null, v: AnswerOnlyVerdict): { rule: T | null; dropped: string[] } {
+  if (!rule || rule.customer !== "condition_change" || !v.answerOnly || v.asked.has("pickup")) return { rule, dropped: [] };
+  const dropped = rule.mustInclude.filter((m) => isPickupDeclElement(m.label)).map((m) => m.label);
+  if (!dropped.length) return { rule, dropped: [] };
+  const cell = {
+    ...rule, direction: ANSWER_ONLY_CONDITION_DIRECTION, mustInclude: rule.mustInclude.filter((m) => !isPickupDeclElement(m.label)),
+    example: "", exampleBySent: undefined, exampleRequires: undefined, exampleFallback: undefined, closer: "none",
+  } as T;
+  return { rule: cell, dropped };
 }

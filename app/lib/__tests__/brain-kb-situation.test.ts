@@ -2,7 +2,7 @@
 // 実行: npx tsx app/lib/__tests__/brain-kb-situation.test.ts（自己完結ハーネス。全 PASS で exit 0）
 import {
   priorityKbSituationOn, triggersOf, knowerOf, qualifiersOf, turnSituationOf, matchOne, matchKbSituations, normalizeKbSituation, refineKbSituation, customerParts, factTopicsOf, ackForm,
-  TRIGGER_KEYS, QUALIFIER_KEYS, SENT_KEYS, STAGES, holdAsk, forwardStageOk, FORWARD_STAGE, childBodyOf, PARENT_REF_RE, type KbSituation, type TurnSituation,
+  TRIGGER_KEYS, QUALIFIER_KEYS, SENT_KEYS, STAGES, holdAsk, forwardStageOk, FORWARD_STAGE, childBodyOf, PARENT_REF_RE, imageCountsAsPropertyShare, stageOfStatus, type KbSituation, type TurnSituation,
 } from "../brain-kb-situation";
 import { pickPulledRows } from "../brain-priority-server";
 import { renderPulledBlock, sitTitleOf, SIT_TITLE_MAX } from "../brain-priority";
@@ -228,6 +228,40 @@ ok("ec545624 は申込状況の問い（空き）・段を決めない", !!ec54 
   const k = got.find((r) => r.id === "kid");
   ok("状況の枠の行: 本文は子の本文だけ（親の題を運ばない）", !!k && k.insight === "他社で契約決定はお礼で終える" && !!k.sit, JSON.stringify(got));
   ok("P0 の行の本文は今まで通り（外さない）", got.find((r) => r.id === "p0x")?.insight.includes("（親 aaaaaaaa") === true, JSON.stringify(got));
+}
+// ── 2026-12-24 作業員W2（統括役の頼み・BRAIN_PRIORITY_KB_SITUATION の下だけ）: 申込の後の段の画像は、文が物件を指す時だけ物件の持ち込み ──
+//   30日の実物: 申込の後の画像の番 235 は 書類・支払い・審査の問いが多く、aa2c50ef（送った物件を送り返した）・fd38ad9a（送った物件は物件確認した）が場面違いに当たっていた。
+//   文は作り物（お客様の文は入れない）
+{
+  const TR = (t: string, f: Parameters<typeof triggersOf>[1] = {}) => triggersOf(t, f);
+  const PS = "property_share";
+  ok("申込の後（審査中）: 書類の文＋画像は持ち込みにしない", !TR("在籍証明書を送ります。これで大丈夫でしょうか？", { hasImage: true, status: "screening" }).includes(PS as never));
+  ok("申込の後（申込中・契約）も同じ", !TR("支払いの明細です", { hasImage: true, status: "applying" }).includes(PS as never) && !TR("支払いの明細です", { hasImage: true, status: "contract" }).includes(PS as never) && !TR("支払いの明細です", { hasImage: true, status: "applied" }).includes(PS as never));
+  ok("申込の後でも、文が物件を指せば持ち込み（部屋・間取り）", TR("この部屋の間取りの寸法を教えてください", { hasImage: true, status: "screening" }).includes(PS as never));
+  ok("申込の後でも、内覧の話の画像は持ち込み", TR("明日の内覧ですがこちらで合ってますか？", { hasImage: true, status: "screening" }).includes(PS as never));
+  ok("申込の後でも「上記2件」（件の数）は持ち込み", TR("上記2件はペット不可でした", { hasImage: true, status: "screening" }).includes(PS as never));
+  ok("申込の後でも URL は持ち込み（文の型は段で変えない）", TR("https://example.com/room/1", { status: "screening" }).includes(PS as never));
+  ok("申込の後・画像だけ（文なし）は持ち込みにしない", !TR("", { hasImage: true, status: "screening" }).includes(PS as never));
+  ok("申込の前の段は今まで通り: 画像だけでも持ち込み", TR("", { hasImage: true, status: "proposing" }).includes(PS as never) && TR("", { hasImage: true, status: "hearing" }).includes(PS as never) && TR("", { hasImage: true }).includes(PS as never));
+  ok("申込の前の段は今まで通り: 書類の語があっても画像は持ち込み", TR("在籍証明書を送ります", { hasImage: true, status: "viewing" }).includes(PS as never));
+  ok("段の分からない番（status なし）は今まで通り", TR("支払いの明細です", { hasImage: true }).includes(PS as never) && TR("支払いの明細です", { hasImage: true, status: null }).includes(PS as never));
+  ok("文の中の [画像] も同じ扱い（書類）", !TR("[画像]\n在籍証明書を送ります", { status: "screening" }).includes(PS as never));
+  ok("文の中の [画像] の読みに物件の語があれば持ち込み", TR("[画像] 【物件情報画面】\n家賃7.5万円\nこちらの初期費用いくらですか？", { status: "screening" }).includes(PS as never));
+  ok("imageCountsAsPropertyShare: 段の境目", imageCountsAsPropertyShare("", "proposing") && imageCountsAsPropertyShare("", "viewed") && !imageCountsAsPropertyShare("", "screening") && !imageCountsAsPropertyShare("", "closed") && imageCountsAsPropertyShare("", "unknown_status"));
+  ok("stageOfStatus の後の段（申込中・審査中・契約）", ["applying", "applied", "screening"].every((x) => stageOfStatus(x) === "applying") && ["contract", "contracted", "closed"].every((x) => stageOfStatus(x) === "contract"));
+  // 番の状況（turnSituationOf）が段を triggersOf に渡す
+  const docTurn = turnSituationOf({ text: "在籍証明書を送ります。これで大丈夫でしょうか？", hasImage: true, propertiesSent: 3, status: "screening" });
+  ok("turnSituationOf: 審査中の書類の番に property_share が無い", !docTurn.triggers.includes(PS as never), JSON.stringify(docTurn.triggers));
+  const shareTurn = turnSituationOf({ text: "", hasImage: true, propertiesSent: 3, status: "proposing" });
+  ok("turnSituationOf: 提案中の画像だけの番は property_share", shareTurn.triggers.includes(PS as never), JSON.stringify(shareTurn.triggers));
+  // 実際の札で: 送った物件を送り返した（aa2c50ef）・物件確認した（fd38ad9a）
+  const cards = ((sitsJson as { items?: KbSituation[] }).items ?? []);
+  for (const id of ["aa2c50ef", "fd38ad9a"]) {
+    const c = cards.find((x) => x.id.startsWith(id));
+    ok(`${id}: 提案中の画像の番には当たる`, !!c && !!matchOne(c, shareTurn), JSON.stringify(c?.triggers));
+    ok(`${id}: 審査中の書類の画像の番には当てない`, !!c && !matchOne(c, docTurn));
+    ok(`${id}: 審査中でも部屋を指す画像の番には当たる`, !!c && !!matchOne(c, turnSituationOf({ text: "この部屋の間取りの寸法を教えてください", hasImage: true, propertiesSent: 3, status: "screening" })));
+  }
 }
 console.log(`brain-kb-situation: ${passed} passed, ${failed} failed`);
 if (failed) { for (const f of failures) console.log("  FAIL " + f); process.exit(1); }
