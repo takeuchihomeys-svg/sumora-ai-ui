@@ -67,6 +67,7 @@ function problemHashesOf(cwd: string): (id: string) => string[] | null {
   return (id) => (mm.size ? mm.get(id) ?? [] : null);
 }
 import { pcState } from "./lib/exam-pc-state";
+import { serviceKeyRefresh, runnerNameOf, serviceKeyMissingLine } from "./lib/exam-conductor-core"; // 2026-12-23 W2: 係の .env.local から鍵を読み直す
 import { prodWatchMs, prodHealthCap, prodHealthVerdict, serviceKeyFrom, parseAfterAixDraft, afterAixDraftArgv, examDayHoldWhy, parseNotBefore, switchEnvMissing, switchEnvMissingLine, isFinalClaudeEnv, finalClaudeRunPlan, FINAL_CLAUDE_MAX_CALLS } from "./lib/exam-conductor-core";
 import { hazardAuditDue, splitWorse, cheapNow, maxExamsNow, earlyVerdict, repsPlan, pickProblems, updateReleaseOrder, compareJobs, createdAtIso, effectivePriority, longWaiting, splitIds, splitAfterTimeout, splitByTime, cleanupTargets, remoteDeployState, inspectOutputText, estimateJobMin, remainingIds, comparedIds, staleExamGuard, type RowLite, type SceneMap } from "./lib/exam-conductor-core";
 import { ensureLedger, idClashes } from "./lib/exam-id-ledger";
@@ -197,6 +198,33 @@ let _healthSb: ReturnType<typeof createClient> | null = null;
 const healthDb = () => (_healthSb ??= createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
   serviceKeyFrom(process.env, () => { try { return readFileSync(".env.prod", "utf8"); } catch { return null; } }) || (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? ""),
   { auth: { persistSession: false } }));
+/**
+ * 2026-12-23 W2（統括役の頼み・exam_runs が 12/15〜12/22 に0行）: 係は立ち上げた時の env しか読まない＝後から .env.local に鍵を入れても、
+ *   長く動く係（12/16 からの run-remote-1）は鍵なしのまま試験の結果を書けなかった（exam-conductor-core.serviceKeyRefresh の注）。
+ *   鍵が env に無い時だけ、係の .env.local（process.cwd()）を読み直して env に入れ、公開の鍵で作り置いた DB の口を捨てる（次に呼ぶ時に鍵で作り直す）。
+ *   鍵の中身はログに出さない。読み直した時は true
+ */
+let serviceKeyNoted = false;
+function refreshServiceKey(where: string): boolean {
+  const r = serviceKeyRefresh(process.env, () => { try { return readFileSync(".env.local", "utf8"); } catch { return null; } });
+  if (!r.refreshed) return false;
+  process.env.SUPABASE_SERVICE_ROLE_KEY = r.key;
+  _sb = null; _healthSb = null;
+  serviceKeyNoted = false;
+  log(`  サービスの鍵を .env.local から読み直した（${where}・係 ${runnerNameOf(process.argv)}・pid ${process.pid}＝係を立ち上げた後に鍵が入った）`);
+  return true;
+}
+/** 鍵が env にも .env.local にも無ければ、係ごとに1回だけ知らせる（ログ＋notify.jsonl の to=main）。鍵があれば true */
+function serviceKeyPresentOrNotify(startedAt: string | null): boolean {
+  refreshServiceKey("係の見回り");
+  if (String(process.env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim() && process.env.SUPABASE_SERVICE_ROLE_KEY !== "invalid") return true;
+  if (serviceKeyNoted) return false;
+  serviceKeyNoted = true;
+  const msg = serviceKeyMissingLine(runnerNameOf(process.argv), process.pid, startedAt, process.cwd());
+  log(`  ⚠ ${msg}`);
+  try { appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: "係", label: `service-key-${runnerNameOf(process.argv)}`, msg }) + "\n"); } catch { /* 知らせを書けなくても止めない */ }
+  return false;
+}
 /** 本番の調子: 直近10分の LLM の失敗（テストの行は除く）と cron の失敗。
  *  2026-11-14 作業員F: count exact をやめ、各々「上限＋1行」までの id だけ読む（判断は同じ・prodHealthVerdict） */
 async function prodHealthy(): Promise<{ ok: boolean; why: string }> {
@@ -1208,8 +1236,9 @@ function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, 
         plan ? { candidates: plan.candidates, material: plan.material, label: plan.label } : null,
       );
       if (!row) return;
+      refreshServiceKey("結果を DB に残す前"); // 2026-12-23 W2: 立ち上げた後に .env.local へ鍵が入った係も書ける
       const w = await upsertExamRun(db() as never, row);
-      log(w.ok ? `  DBにも残しました（exam_runs・${row.label}）` : `  DBには残せません（${w.error}）※ファイルには残っています`);
+      log(w.ok ? `  DBにも残しました（exam_runs・${row.label}）` : `  DBには残せません（${w.error}・係 ${runnerNameOf(process.argv)}・pid ${process.pid}）※ファイルには残っています`);
     })().catch((e) => log(`  DBへの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`));
   } catch (e) {
     log(`  DBへの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`);
@@ -1915,6 +1944,7 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
         const hits = weaknessHitsFromMisses(j.label, missStages, { max: 5, acceptOf: (id) => probAccept.get(id) ?? null, gapsOf });
         if (hits.length) {
           appendFileSync(join(RES, "weakness-pending.jsonl"), JSON.stringify({ label: j.label, at: at(), hits }) + "\n");
+          refreshServiceKey("弱い所を台帳に入れる前"); // 2026-12-23 W2
           log(`  弱い所: ${process.env.SUPABASE_SERVICE_ROLE_KEY ? await recordExamWeaknesses(db() as never, j.label, hits) : `台帳の鍵が無い＝${hits.length}行を weakness-pending.jsonl に残した（${hits.map((h) => h.key).join("・")}）`}`);
         }
       } catch (e) { log(`  弱い所の台帳: ${String(e instanceof Error ? e.message : e).slice(0, 160)}`); }
@@ -1990,11 +2020,13 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
     writeFileSync(RUN_LOCK, JSON.stringify({ pid: process.pid, at: new Date().toISOString(), startedAt, beatAt: new Date().toISOString(), lane: REMOTE_ONLY ? (arg("lane") || "1") : "exam" }));
     setInterval(() => { beatLock(); }, 60_000).unref();
     setInterval(() => { watchRunners(); }, 5 * 60_000).unref();
+    serviceKeyPresentOrNotify(startedAt); // 2026-12-23 W2: 鍵の無い係を黙って動かさない（無ければ知らせる・後から入れたら読み直す）
     process.on("exit", () => { try { if (readJson<{ pid?: number } | null>(RUN_LOCK, null)?.pid === process.pid) unlinkSync(RUN_LOCK); } catch { /* */ } });
     cfg();
     const tscAlerted = new Set<string>();
     let emptyNoted = false; let nightSkipNoted = "";
     for (;;) {
+      serviceKeyPresentOrNotify(startedAt); // 2026-12-23 W2: 見回りごと（鍵がある時はファイルを読まない）
       // 2026-12-05 作業員D（積む前の関所・④ 固まりの見張り・EXAM_STALE_CLAIM_SWEEP=off で止める）: 取った印（.claimed）のまま上限時間の2倍（最低80分）を越えた
       //   試験の依頼は、この係が今流している物ではない（流すのは1本ずつ・ここは1本の合間）＝固まり。済みに移して枠と晩の上限の数えを空ける
       if (!REMOTE_ONLY) {

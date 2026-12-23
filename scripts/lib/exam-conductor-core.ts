@@ -86,6 +86,40 @@ export function serviceKeyFrom(env: Record<string, string | undefined>, readProd
   return line.slice("SUPABASE_SERVICE_ROLE_KEY=".length).trim().replace(/^"(.*)"$/, "$1");
 }
 
+// ─── 係の .env.local からサービスの鍵を読み直す（2026-12-23 W2・統括役の頼み・exam_runs が 12/15〜12/22 に0行）──────────
+//   調べた事: 係（--run）は立ち上げた時の env（tsx --env-file=.env.local）しか読まない。12/15 03:35Z に3つの係が立ち上がった時、
+//   exam-night の .env.local に SUPABASE_SERVICE_ROLE_KEY が無く、.env.prod も無い＝db() は公開の鍵・upsertExamRun は no_service_key で断った（12/15〜 183回）。
+//   12/23 08:54 JST に鍵を入れ直し、08:55 に起こし直した1つ目の係（run.lock）は書けた（00:18Z w2-kbsit-tsc1）が、12/16 から動く2つ目の係
+//   （run-remote-1・tsc だけを取る・待ちの行が「60秒ごと」）は鍵なしの env のまま＝その係が取った tsc の依頼は 00:04Z・00:33Z・00:54Z とも書けなかった。
+//   決め: 鍵が env に無い（空・"invalid"）時だけ、係の .env.local の行を読み直す（中身は出さない）。env に鍵がある時は替えない
+/** .env の文から1つの名前の値（同じ名前が2行あれば後の行＝node の --env-file と同じ・前後の引用符と \r を外す・export 付きも読む）。無ければ "" */
+export function dotenvValueOf(text: string | null | undefined, name: string): string {
+  let v = "";
+  for (const raw of String(text ?? "").split(/\r?\n/)) {
+    const line = raw.replace(/^\s*export\s+/, "").trimStart();
+    if (!line.startsWith(`${name}=`)) continue;
+    v = line.slice(name.length + 1).trim().replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1").trim();
+  }
+  return v;
+}
+/** 鍵の読み直し（純関数）: env に使える鍵があればそのまま（refreshed=false）・無ければ .env.local の文から（あれば refreshed=true）・どちらも無ければ key="" */
+export function serviceKeyRefresh(env: Record<string, string | undefined>, readEnvFile: () => string | null): { key: string; refreshed: boolean } {
+  const cur = String(env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim();
+  if (cur && cur !== "invalid") return { key: cur, refreshed: false };
+  const v = dotenvValueOf(readEnvFile(), "SUPABASE_SERVICE_ROLE_KEY");
+  return v && v !== "invalid" ? { key: v, refreshed: true } : { key: "", refreshed: false };
+}
+/** 係の名前（ログ・知らせ用）: --run は run・--run --remote は run-remote-<lane> */
+export function runnerNameOf(argv: readonly string[]): string {
+  if (!argv.includes("--remote")) return "run";
+  const lane = argv.find((a) => a.startsWith("--lane="))?.slice("--lane=".length) ?? "1";
+  return `run-remote-${/^[1-9]$/.test(lane) ? lane : "1"}`;
+}
+/** 鍵が無い時の知らせの文（係の名前・pid・立ち上げの時刻・どこに鍵を入れるか） */
+export function serviceKeyMissingLine(runner: string, pid: number, startedAt: string | null, cwd: string): string {
+  return `係（${runner}・pid ${pid}${startedAt ? `・立ち上げ ${startedAt.slice(0, 16)}Z` : ""}）にサービスの鍵（SUPABASE_SERVICE_ROLE_KEY）が無い＝試験の結果が exam_runs に残らず、弱い所も台帳に入らない。係の .env.local（${cwd}）に鍵を入れれば、次の回から係が読み直す（起こし直さなくてよい）`;
+}
+
 // ─── ① 早めの打ち切り ─────────────────────────────────────────────────────
 //   brain-exam の合格は「その問題の回の過半数が合格」（passN*2 > n）。予定の回数 n のうち落ちた回 f が f*2 >= n になった時点で、その問題はもう合格できない。
 //   前（main）で合格していた問題がそうなったら「悪化が確定」＝残りを回しても判断（悪化0か）は変わらない → 止める。
