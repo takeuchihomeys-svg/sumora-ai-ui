@@ -366,6 +366,10 @@ YUMA（テスト用の会話）: `dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7`（竹内
 ④ **intended を area_plan を当てた後に送る**（`_auditPostIntended` background.js:6242・area_plan を当てる所 :11554）
    - 今は started の時（当てる前）に送るので、駅を 8〜15 押した回でも「場所が無い」（area_unresolved:realpro:all）の誤報になる（30日 9回のうち 2回）。
 ⑤ 否定の控え・町・誤字の行はサーバーが配らなくなる（スイッチ on の後）。拡張の側で source を見て弾く直しは要らない。
+⑥ **組み込みの駅→路線の表の誤り2つ**（popup-maps.js:494 小路＝今里筋線 → 正しくは大阪市高速軌道千日前線・:640 公園東口＝大阪モノレール本線 → 正しくは大阪モノレール彩都線）
+   - 路線→駅の並び（:1173 千日前線・:1299 彩都線）は正しく、駅→路線の表だけが違う。
+   - リアプロは `_stationLines`（resolution-core.js:1805）が組み込みの表を学んだ表より先に見るので、DB の行を直しても（12/23 済み・前の値は exam-cache/station-map-fix-1223.before.json）area_plan の無い回は誤った路線で押しに行く。
+   - サーバーの写し app/api/seed-maps/route.ts（:267・:413）も同時に直す（試験 seed-maps-ext-copies-sync が写しの一致を見る）。
 
 ### 確かめる時（前と後を同じ物差しで）
 - 前: `npx tsx --env-file=.env.local scripts/station-miss-learn.ts`（根の表・閉じる案・学ぶ物の案・迷う物）
