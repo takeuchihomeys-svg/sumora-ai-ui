@@ -5,6 +5,7 @@ import {
   noUnaskedPromiseOn, customerAskedKinds, promiseKindsOfTopic, answerOnlyTurn, dropUnaskedPromiseTopics,
   applyNoUnaskedPromise, demoteUnaskedPromiseAsks, noUnaskedPromiseForWriter, noUnaskedPromiseNote,
   noUnaskedDirectionOn, stripUnaskedPromiseClauses, stepsForWriter, directionForWriter, customerSaidSearching,
+  noUnaskedGapsOn,
 } from "../no-unasked-promise";
 
 let pass = 0, fail = 0;
@@ -177,5 +178,40 @@ console.log("方向の文・予定ステップ");
   t("書き手の口: applied の番は asked を返す（予定ステップの絞りに使う）", Array.isArray(r.asked) && r.asked.length === 0 && r.note !== null);
   t("書き手の口: off は asked=null", noUnaskedPromiseForWriter({ on: false, topics: [], turnContract: null, input: IN }).asked === null);
 }
+// ─── 2026-12-23 W2（台帳 #1488・本物の外れ「探す約束を足す」19番・REPLY_NO_UNASKED_PROMISE_GAPS 既定 off）───
+console.log("入口の抜け: 送った・持ち込みの「他の物件」の状況を聞く問い（GAPS）");
+{
+  t("GAPS: 既定 off", noUnaskedGapsOn({}) === false);
+  t("GAPS: =on で on", noUnaskedGapsOn({ REPLY_NO_UNASKED_PROMISE_GAPS: "on" }) === true);
+  // 36bb96d9 12/18（#25122）: 7件の募集を伝えた後「他の物件は募集してなかったですか？」→ 下書きが「新着でオススメ…募集に出次第お送り」を足した／実送信は「確認できたお部屋は7件のみ」だけ
+  const Q1 = "他の物件は募集してなかったですか？";
+  // 36bb96d9 12/22（#26548）: 「他の物件はどのような感じですか？」→ 実送信は送った2件の「即日ご案内可能」だけ
+  const Q2 = "他の物件はどのような感じですか？";
+  t("off は今のまま（「他の物件」を探す依頼と読む）", customerAskedKinds(Q1, false).has("pickup") && customerAskedKinds(Q2, false).has("pickup"));
+  t("既定（env なし）も今のまま", customerAskedKinds(Q1).has("pickup"));
+  t("on: 状況を聞く問いは探す依頼に数えない（#25122）", !customerAskedKinds(Q1, true).has("pickup"));
+  t("on: 「どのような感じですか」も（#26548）", !customerAskedKinds(Q2, true).has("pickup"));
+  const v = answerOnlyTurn({ customerText: Q1, gaps: true });
+  t("on: 答えるだけの番に数える・頼まれた種類なし", v.answerOnly && v.asked.size === 0, JSON.stringify({ ...v, asked: [...v.asked] }));
+  t("off: 答えるだけでも pickup は頼まれた側（今のまま）", answerOnlyTurn({ customerText: Q1, gaps: false }).asked.has("pickup"));
+  const r = applyNoUnaskedPromise({ on: true, topics: [TWO_STAGE_TOPIC], direction: null, input: { customerText: Q1, gaps: true } });
+  t("on: 往復の型の探す約束の話題を外す", r.applied && r.dropped[0] === TWO_STAGE_TOPIC && r.topics.length === 0, JSON.stringify(r));
+  t("on でも台帳の約束が開いている番は外さない（今の線のまま）", answerOnlyTurn({ customerText: Q1, gaps: true, openPickupPromise: true }).asked.has("pickup"));
+  // 守り（on でも探す依頼のまま）: 実送信がピックアップの約束・物件の送付だった言い方と、同じ句に依頼の語がある言い方
+  for (const s of [
+    "他にもありますか？", // 3623ee42 12/01 #19063
+    "他の物件はありますか？",
+    "他の物件もありますか？",
+    "他の物件は募集ありますか？",
+    "ほかのお部屋は空いてないですか？",
+    "他の物件はどんな感じか送ってください",
+    "他の物件も探してほしいです",
+    "他の物件は募集してなかったですか？他にもあれば送ってほしいです",
+    "1K以外はありませんでしょうか？💦", // 9faff2ec 12/09 #21801
+    "大国町の1DKで白基調のお部屋他にあったりしませんか？", // 5f455f99 12/15 #23891
+  ]) t(`守り（on でも頼まれた側）: ${s}`, customerAskedKinds(s, true).has("pickup"));
+  t("見積の読みは変えない", customerAskedKinds("他の物件はどのような感じですか？初期費用はいくらですか？", true).has("estimate"));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);
