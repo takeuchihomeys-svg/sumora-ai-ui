@@ -142,18 +142,34 @@ async function writeResults(outs: CheckOut[], fromId: number | null) {
     const { data: ins } = await db.from("work_items").insert({ title: g.title, origin: "found_gap", stage: "todo", area: "指摘の点検", owner, priority: 10, next_step: `指摘の型「${POINTER_KIND_JA[g.kind]}」の点検で見つけた${fromId ? `（指摘 P${fromId}）` : ""}: ${g.detail.slice(0, 300)}` }).select("id").single();
     if (ins) { (added[o.kind] = added[o.kind] ?? []).push(ins.id); await db.from("work_item_events").insert({ item_id: ins.id, to_stage: "todo", actor: "owner-feedback-check", kind: "assign", note: `指摘の型 ${o.kind} の点検で足した・持ち主 ${owner}${fromId ? `（指摘 P${fromId}）` : ""}` }); }
   }
-  // その型の指摘の行に点検の記録
+  // その型の指摘の行に点検の記録。2026-12-23 作業員W1: 1行に型が複数ある時、前は型ごとに上書きして最後の型の穴の数だけが残っていた
+  //   （P515 は細分化 7・物差し 1 の穴なのに 0）→ 行ごとに型を集めて by_kind に残し（前の回の型も残す）、穴の数はその合計で1回だけ書く
+  const per = new Map<number, { state: string; workItemIds: number[]; prev: unknown; kinds: CheckOut[] }>();
   for (const o of outs) {
-    let q = db.from("owner_pointers").select("id,state,work_item_ids").contains("kinds", [o.kind]).neq("state", "closed");
+    let q = db.from("owner_pointers").select("id,state,work_item_ids,check_detail").contains("kinds", [o.kind]).neq("state", "closed");
     if (fromId) q = q.eq("id", fromId);
-    const { data: ps } = await q.limit(500);
-    for (const p of (ps ?? []) as Array<{ id: number; state: string; work_item_ids: number[] }>) {
-      const ids = [...new Set([...(p.work_item_ids ?? []), ...(added[o.kind] ?? [])])];
-      await db.from("owner_pointers").update({ checked_at: now, checked_gaps: o.gaps.length, check_detail: { ran: o.ran, gaps: o.gaps.map((g) => g.title), note: o.note ?? null }, work_item_ids: ids, state: p.state === "received" ? "checked" : p.state, updated_at: now }).eq("id", p.id);
-      await db.from("owner_pointer_events").insert({ pointer_id: p.id, kind: "check", from_state: p.state, to_state: p.state === "received" ? "checked" : null, actor: "owner-feedback-check", detail: { ran: o.ran, gaps: o.gaps.length, added: added[o.kind] ?? [] } });
+    const { data: ps } = await q.limit(3000);
+    for (const p of (ps ?? []) as Array<{ id: number; state: string; work_item_ids: number[] | null; check_detail: unknown }>) {
+      const cur = per.get(p.id) ?? { state: p.state, workItemIds: p.work_item_ids ?? [], prev: p.check_detail, kinds: [] };
+      cur.kinds.push(o);
+      cur.workItemIds = [...new Set([...cur.workItemIds, ...(added[o.kind] ?? [])])];
+      per.set(p.id, cur);
     }
   }
+  for (const [id, c] of per) {
+    const m = mergeCheckDetail(c.prev, c.kinds, now);
+    await db.from("owner_pointers").update({ checked_at: now, checked_gaps: m.gaps, check_detail: m.detail, work_item_ids: c.workItemIds, state: c.state === "received" ? "checked" : c.state, updated_at: now }).eq("id", id);
+    await db.from("owner_pointer_events").insert({ pointer_id: id, kind: "check", from_state: c.state, to_state: c.state === "received" ? "checked" : null, actor: "owner-feedback-check", detail: { kinds: c.kinds.map((o) => o.kind), gaps: m.gaps, added: c.kinds.flatMap((o) => added[o.kind] ?? []) } });
+  }
   return added;
+}
+
+/** 点検の記録を型ごとに重ねる（純関数）: 前の by_kind は残し、この回の型だけ差し替える。穴の数は全部の型の合計（前の形 {ran,gaps,note} は捨てる） */
+export function mergeCheckDetail(prev: unknown, outs: ReadonlyArray<{ kind: string; ran: string; gaps: ReadonlyArray<{ title: string }>; note?: string }>, at: string): { detail: { by_kind: Record<string, { ran: string; gaps: string[]; note: string | null; at: string }> }; gaps: number } {
+  const old = (prev && typeof prev === "object" && "by_kind" in prev ? (prev as { by_kind: Record<string, { ran: string; gaps: string[]; note: string | null; at: string }> }).by_kind : null) ?? {};
+  const by_kind = { ...old };
+  for (const o of outs) by_kind[o.kind] = { ran: o.ran, gaps: o.gaps.map((g) => g.title), note: o.note ?? null, at };
+  return { detail: { by_kind }, gaps: Object.values(by_kind).reduce((s, k) => s + (k.gaps?.length ?? 0), 0) };
 }
 
 async function main() {
