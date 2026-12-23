@@ -65,6 +65,15 @@ t("一手の読み: 実物の方向の文", () => {
   assert.deepEqual(brainMovesOf(DIR_20732).clauses, ["絞った2件の最大限割引した初期費用の御見積書をお送りし、"]);
 });
 
+t("一手の読み: お客様が選んだら・望んだらの扉は一手に数えない（試験の問題 q109・実送信は内覧の扉だけ）", () => {
+  assert.deepEqual(brainMovesOf("帰宅後にゆっくり見て頂く旨を受け止め、気になるお部屋があれば空室確認・割引見積を作成する姿勢で待つ").moves, []);
+  assert.deepEqual(brainMovesOf("お気に召されましたら御見積書を作成しお送りする旨で締める").moves, []);
+  assert.deepEqual(brainMovesOf("ご希望でしたら新着もピックアップしてお送りする").moves, []);
+  assert.deepEqual(brainMovesOf("もし必要であれば見積書をお送りする").moves, []);
+  assert.deepEqual(brainMovesOf(DIR_25700_B).moves, ["pickup"], "「出次第」はお客様の選びに依らない＝一手のまま");
+  assert.deepEqual(brainMovesOf(DIR_20732).moves, ["estimate"], "「お気に召された」（もう選んだ）は扉ではない");
+});
+
 t("一手の読み: 打ち消し・話題の並び・空", () => {
   assert.deepEqual(brainMovesOf("新規のピックアップはせず、気になる点はいつでもご連絡頂ける姿勢で締める").moves, []);
   assert.deepEqual(brainMovesOf("御見積書の金額には触れず、内覧の扉を開ける").moves, []);

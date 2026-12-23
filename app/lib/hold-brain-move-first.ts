@@ -40,6 +40,10 @@ const clausesOf = (t: string): string[] => t.split(/(?<=[、。，,；;\n])/).ma
 const NEGATE_RE = /せず|しない|しません|不要|要らない|いらない|避け|控え|触れ(?:ず|ない)|書か(?:ず|ない)|送ら(?:ず|ない)|促さ(?:ず|ない)|ではなく|じゃなく|禁止|NG/;
 /** 返信で言う一手ではない（約束の履行＝スタッフが進める物・25133 10:28「約束した見積書とピックアップの履行を進める」） */
 const NON_REPLY_RE = /履行/;
+/** お客様が選んだら・望んだらの扉（一手の約束ではない・型の扉の1文が持つ）。
+ *  試験の問題 q109（PS_THINKING）「気になるお部屋があれば空室確認・割引見積を作成する姿勢で待つ」＝実送信は内覧の扉だけ。
+ *  「出次第」（新着が出たら・お客様の選びに依らない）は扉に数えない＝25700「新着が出次第お送りする姿勢」は一手のまま */
+const CUSTOMER_DOOR_RE = /(?:気にな|気に入|お気に召|ご希望|ご要望|ご必要|必要|ご興味)[^、。\n]{0,12}(?:あれば|有れば|ございましたら|ありましたら|出てきましたら|出ましたら|でしたら|なら|たら|れば)|もし[^、。\n]{0,12}(?:あれば|たら|なら|れば)/;
 /** ピックアップ・新着の句が約束の形か（「新着の物件ピックアップ、申込誘導」のような話題の並びは数えない） */
 const PICKUP_COMMIT_RE = /お送り|送る|送らせ|お届け|ご紹介|紹介する|ピックアップ(?:し|する|させ|して)|継続|続け|引き続き|出次第|でき次第|出来次第|約束|宣言|姿勢|探(?:す|し|させ)/;
 
@@ -51,7 +55,7 @@ export function brainMovesOf(direction: string | null | undefined): BrainMoves {
   const moves = new Set<PromiseKind>();
   const clauses: string[] = [];
   for (const c of clausesOf(t)) {
-    if (NEGATE_RE.test(c) || NON_REPLY_RE.test(c)) continue;
+    if (NEGATE_RE.test(c) || NON_REPLY_RE.test(c) || CUSTOMER_DOOR_RE.test(c)) continue;
     const k = promiseKindsOfTopic(c);
     let hit = false;
     if (k.has("estimate")) { moves.add("estimate"); hit = true; }
