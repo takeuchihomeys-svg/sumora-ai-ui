@@ -158,6 +158,13 @@ async function main() {
   //   metrics … 見張りの判定が付いた時（その日の quality_daily を足し直す）。--only の時は毎朝の1枚（md）は書かない
   const only = arg("only", "");
   if (only && !["policy", "candidates", "metrics", "core"].includes(only)) throw new Error(`--only は policy・candidates・metrics・core のどれか: ${only}`);
+  // 2026-12-23 統括役（竹内さんの決め c735abee「仕組みとして日々強化されるように」）: 朝の1枚は Windows の予定（scripts/ops/daily-self-improve.ps1・7:30）と
+  //   セッションの中の予約（7:53）の両方から呼ぶ。同じ日の分が6時間以内に書けていたら2回目は飛ばす（費用と台帳の重なりを避ける）。もう一度書く時は --again
+  if (!only && flag("write") && !flag("again") && !arg("day", "")) {
+    const { data: done } = await sb.from("cron_run_logs").select("started_at, result_json").eq("cron_name", "self-improve").eq("ok", true).gte("started_at", new Date(now - 6 * 3_600_000).toISOString()).order("started_at", { ascending: false }).limit(5);
+    const hit = ((done ?? []) as Array<{ started_at: string; result_json: { day?: string; only?: string | null; file?: string } | null }>).find((r) => r.result_json?.day === day && !r.result_json?.only);
+    if (hit) { console.log(`済み: ${day} の分は ${new Date(Date.parse(hit.started_at) + 9 * 3_600_000).toISOString().slice(11, 16)} JST に書いてある（${hit.result_json?.file ?? `${MEMORY_DIR}/${day}.md`}）。もう一度書く時は --again`); return; }
+  }
   const doPolicy = !only || only === "policy", doMetrics = !only || only === "metrics", doChecks = !only, doCandidates = !only || only === "candidates", doCore = !only || only === "core";
   const lines: string[] = [`# 自己改善の統括 毎朝の1枚（${day} の分・${new Date(now + 9 * 3600e3).toISOString().slice(0, 16).replace("T", " ")} JST に作った・LLM なし）`, ""];
   // 2026-11-30 作業員L（竹内さん 11/30「完全に強化されるようになるまで」・統括役の頼み）: 完成度の1行を一番上に（晩の audit-completeness の completeness.json・36時間の内だけ）
