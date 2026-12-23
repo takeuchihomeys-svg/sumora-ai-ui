@@ -16,9 +16,12 @@
 //   two-stage に渡す（two-stage は viewing_check の約束の文を「申込が入っているので内覧可否含め確認」にする・出所の字は今と同じ viewing_check）。
 //   brain-core は呼び出しの1行だけ（KB ac338e01）。スイッチが off の時は最初の1行で null＝今と1文字も変わらない。
 //
+// 日時を言った依頼（竹内さんの決め 12/23 20:10・KB P1 6e51c279「両方それでお願い」）: 「8日って行けますか」「12/20の14時に内覧できますか」も、
+//   申込が入っている部屋は案内の前に確認を挟む（日時の門の前）。理由は日時の有無で変わらない＝内覧そのものができるかを先に確かめる。
+//   「8日って行けますか」は台帳の内覧の流れでは希望にならない（内覧の語が無い・stage none・reply none）ので、日時の語＋行く・見る・内覧の語でも依頼と読む。
+//   申込の話が無い部屋の日時の返事は今まで通り（AIX【内覧調整】を直接・ここは null）。
+//
 // 守る線（当てない番）:
-//   ・日時を言った内覧の依頼（「8日って厳しいですか」「今日って行けたりしますか」）＝今の決まり（AIX【内覧調整】を直接）のまま。
-//     ⚠ 申込が入っている部屋で日時を言われた時も確認を挟むかは決まっていない（竹内さんに聞く事・統括役へ）
 //   ・退去予定のお部屋（vacating=true）＝今までの退去予定の道（退去予定の文・退去予定日の直接の答え）のまま
 //   ・こちらの申込の進み（「2番手にてお申し込みさせていただきます」）・否定（「お申込は入っておりません」）・仮定（「入り次第」「入っていれば」）
 //   ・申込の話の後（同じ通の中も）に こちらが内覧できると伝えた／ご案内すると言った／申込がキャンセル・流れた（q569 の守り）
@@ -55,6 +58,8 @@ const CLEARED_RE = /(?:ご案内|ご内覧|内[覧見])(?:可能|出来|でき)(
 /** 日時の語（今回のお客様の発言に日時がある＝日時の指定。今の決まり＝AIX【内覧調整】を直接） */
 const DATE_WORD_RE = /[0-9]{1,2}\s*[\/月日時]|明日|明後日|あさって|今日|本日|今週|来週|再来週|週末|土日|平日|[月火水木金土日]曜|午前|午後|夕方|[0-9]{1,2}:[0-9]{2}/;
 const DATE_REPLIES = new Set(["date_time", "day_pick", "day_only", "ask_back"]);
+/** 日時と一緒に言う「行く・見る・内覧」（「8日って行けますか」＝台帳の流れでは希望にならない日時の依頼） */
+const VISIT_RE = /行け|いけ|行き|いき|伺え|伺い|見に|見れ|見られ|見せ|内[覧見]|案内|見学/;
 
 export type OtherApplicationMention = {
   /** 書き手に渡す言い方（「1番手でのお申し込みが入っております」） */
@@ -109,7 +114,7 @@ export type ViewingOtherApplicationInput = {
   /** 会話（古い順） */
   messagesOldestFirst: ReadonlyArray<{ sender: string; text?: string | null; created_at: string }>;
 };
-export type ViewingOtherApplication = { phrase: string; hit: string; mentionAt: string };
+export type ViewingOtherApplication = { phrase: string; hit: string; mentionAt: string; /** お客様が日時を言った（6e51c279） */ dateAsked: boolean };
 
 /**
  * 内覧の依頼（日時なし）の番で、そのお部屋に他の方の申込が入っている話が直前（72時間以内・まだ内覧できると伝えていない）にあるか。
@@ -121,10 +126,13 @@ export function viewingOtherApplicationFor(i: ViewingOtherApplicationInput, mark
   if (i.finalAix !== "viewing_invite" || i.dateAnswer || !i.flow) return null;
   if (i.flow.stage !== "none" && i.flow.stage !== "wished") return null;
   const vacating = typeof i.vacating === "object" && i.vacating ? i.vacating.vacating : i.vacating;
-  if (!i.flow.currentWish || vacating === true) return null;
+  if (vacating === true) return null;
   const turnText = nfkc(i.turnText);
-  if (i.flow.currentReply === "date_time" || i.flow.currentReply === "day_pick") return null;
-  if (i.flow.currentReply && DATE_REPLIES.has(i.flow.currentReply) && DATE_WORD_RE.test(turnText)) return null;
+  const dateReply = !!i.flow.currentReply && DATE_REPLIES.has(i.flow.currentReply);
+  const dateVisit = DATE_WORD_RE.test(turnText) && VISIT_RE.test(turnText);
+  // 内覧の依頼: 台帳の今回の希望・日時の返事（6e51c279＝日時を言っても挟む）・日時＋行く／見るの語
+  if (!i.flow.currentWish && !dateReply && !dateVisit) return null;
+  const dateAsked = i.flow.currentReply === "date_time" || i.flow.currentReply === "day_pick" || ((dateReply || dateVisit) && DATE_WORD_RE.test(turnText));
   const msgs = i.messagesOldestFirst;
   let k = msgs.length;
   while (k > 0 && msgs[k - 1].sender === "customer") k--;
@@ -136,7 +144,7 @@ export function viewingOtherApplicationFor(i: ViewingOtherApplicationInput, mark
     if (m.sender === "customer") continue;
     const text = nfkc(m.text);
     const hit = otherApplicationMention(text);
-    if (hit && (!Number.isFinite(turnAt) || turnAt - Date.parse(m.created_at) <= OTHER_APPLICATION_WINDOW_MS)) found = { ...hit, mentionAt: m.created_at };
+    if (hit && (!Number.isFinite(turnAt) || turnAt - Date.parse(m.created_at) <= OTHER_APPLICATION_WINDOW_MS)) found = { ...hit, mentionAt: m.created_at, dateAsked };
     if (found && CLEARED_RE.test(text) && !VIEWING_CHECK_PROMISE_RE.test(text)) found = null;
   }
   if (found && markSink) markSink.viewing_other_application = 1;
@@ -144,6 +152,7 @@ export function viewingOtherApplicationFor(i: ViewingOtherApplicationInput, mark
 }
 
 /** two-stage の viewing_check の約束の方向（他の方の申込が入っている時）。実送信の形は 25033 のスタッフの文 */
-export function viewingOtherApplicationDirection(a: { phrase: string }): string {
+export function viewingOtherApplicationDirection(a: { phrase: string; dateAsked?: boolean }): string {
+  if (a.dateAsked) return `お客様が日時を言って内覧を希望しているが、そのお部屋には他の方のお申し込みがすでに入っている（${a.phrase}）。その日時での内覧の案内（日程の確定・候補日）はまだせず、お申し込みが入っている事を伝えたうえで、ご希望の日時も含めて内覧できるか（内覧の可否）を確認すると約束する返信にする（実際の送信の形「かしこまりました！！\n${a.phrase}ので、内覧可否含め確認させていただきます！！」・ご希望の日時に内覧できるとは書かない・別の候補日は出さない）`;
   return `お客様が内覧を希望しているが、そのお部屋には他の方のお申し込みがすでに入っている（${a.phrase}）。候補日はまだ出さず、お申し込みが入っている事を伝えたうえで、内覧できるか（内覧の可否）を確認すると約束する返信にする（実際の送信の形「かしこまりました！！\n${a.phrase}ので、内覧可否含め確認させていただきます！！」・内覧できるとは書かない・候補日・日時は書かない）`;
 }
