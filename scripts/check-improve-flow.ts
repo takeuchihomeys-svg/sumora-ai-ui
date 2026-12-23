@@ -321,8 +321,11 @@ export async function cronNames(sb: SupabaseClient, nowMs: number, cacheFile = j
 /** cron_run_logs の行を回にする。--only の回（部分の回・result_json.only がある＝self-improve の --only=policy 等）は数えない。
  *  12/24 W1: 12/23 に手で回した --only=policy の5回で self-improve の「いつもの間隔」が2時間に縮み、「止まっている」の偽の赤が出た
  *  （26時間の行 self_improve_success_26h と同じ物差し＝全部の回だけ）。終わりも ok も無いまま30分を超えた回は落ちた扱い（時間切れ） */
-export function cronRunsOf(rows: ReadonlyArray<{ started_at: string; finished_at: string | null; ok: boolean | null; only?: string | null }>, nowMs: number): CronRun[] {
-  return rows.filter((r) => !r.only).map((r) => ({
+//  12/24 W1（統括役）: withCronLog が書く trigger のある回は schedule（Vercel の cron が呼んだ回）だけ数える＝手で呼んだ回で間隔が縮まない。trigger の無い回（前の行・自前で書く仕事）は今まで通り。
+//    schedule の回が1つも無い仕事は manual も外さない（見分けが効いていない時に全部を落として「止まった」の偽の赤にしない）
+export function cronRunsOf(rows: ReadonlyArray<{ started_at: string; finished_at: string | null; ok: boolean | null; only?: string | null; trigger?: string | null }>, nowMs: number): CronRun[] {
+  const hasSchedule = rows.some((r) => r.trigger === "schedule");
+  return rows.filter((r) => !r.only && (!hasSchedule || r.trigger !== "manual")).map((r) => ({
     at: r.started_at,
     ok: !(r.ok === false || (r.ok === null && !r.finished_at && nowMs - Date.parse(r.started_at) > 30 * 60_000)),
   }));
@@ -335,10 +338,10 @@ export async function cronFacts(sb: SupabaseClient, nowMs: number): Promise<Flow
   const out: NonNullable<FlowFacts["cronJobs"]> = [];
   for (let i = 0; i < names.length; i += 10) {
     const part = names.slice(i, i + 10);
-    const res = await Promise.all(part.map((name) => sb.from("cron_run_logs").select("started_at, finished_at, ok, only:result_json->>only").eq("cron_name", name).is("result_json->>only", null).order("started_at", { ascending: false }).limit(60)));
+    const res = await Promise.all(part.map((name) => sb.from("cron_run_logs").select("started_at, finished_at, ok, only:result_json->>only, trigger:result_json->>trigger").eq("cron_name", name).is("result_json->>only", null).order("started_at", { ascending: false }).limit(60)));
     for (let k = 0; k < part.length; k++) {
       if (res[k].error) return null;
-      const runs = cronRunsOf((res[k].data ?? []) as Array<{ started_at: string; finished_at: string | null; ok: boolean | null; only: string | null }>, nowMs);
+      const runs = cronRunsOf((res[k].data ?? []) as Array<{ started_at: string; finished_at: string | null; ok: boolean | null; only: string | null; trigger: string | null }>, nowMs);
       out.push({ name: part[k], runs });
     }
   }

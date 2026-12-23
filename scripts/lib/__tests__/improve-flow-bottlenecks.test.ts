@@ -450,6 +450,23 @@ t("実物: --only の回を入れると self-improve は「2時間ごと」で�
   assert.equal(withOnly.everyText, "2時間ごと"); assert.equal(withOnly.state, "stale");
   assert.equal(fullOnly.everyText, "毎日"); assert.equal(fullOnly.state, "ok");
 });
+t("cron の回: trigger のある仕事は schedule だけ数える（手で呼んだ回で間隔が縮まない）・trigger の無い前の行は今まで通り", () => {
+  const now = Date.parse("2026-12-24T04:40:00Z");
+  const rows = [
+    { started_at: "2026-12-24T03:00:00Z", finished_at: "2026-12-24T03:00:30Z", ok: true, only: null, trigger: "manual" },
+    { started_at: "2026-12-24T02:00:00Z", finished_at: "2026-12-24T02:00:30Z", ok: true, only: null, trigger: "manual" },
+    { started_at: "2026-12-23T17:30:00Z", finished_at: "2026-12-23T17:31:00Z", ok: true, only: null, trigger: "schedule" },
+    { started_at: "2026-12-22T17:30:00Z", finished_at: "2026-12-22T17:31:00Z", ok: true, only: null, trigger: null },
+  ];
+  assert.deepEqual(cronRunsOf(rows, now).map((r) => r.at), ["2026-12-23T17:30:00Z", "2026-12-22T17:30:00Z"]);
+  // schedule の回が1つも無い（見分けが効いていない・手でだけ呼ぶ仕事）なら manual も外さない＝全部を落として「止まった」にしない
+  const noSched = rows.filter((r) => r.trigger !== "schedule");
+  assert.equal(cronRunsOf(noSched, now).length, 3);
+});
+t("点検の台本の cron の読みは trigger も読む（result_json->>trigger）", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(src.includes('only:result_json->>only, trigger:result_json->>trigger'));
+});
 t("点検の台本の cron の読みは --only の回を読む所で外す（cronRunsOf でも外す）", () => {
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(src.includes('.is("result_json->>only", null).order("started_at", { ascending: false }).limit(60)') && src.includes("const runs = cronRunsOf("));

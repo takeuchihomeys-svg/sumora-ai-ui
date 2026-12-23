@@ -4,9 +4,32 @@
 //   check-stale（穴の型①「作ったのに回っていない」）が、止まった cron を見つけられるようにするため。
 //   包むだけ: 元の処理の戻り値・例外はそのまま。記録の書き込みに失敗しても握りつぶす（cron-logger と同じ）。止める CRON_LOG_WRAP=off。
 //   hourly: 高頻度の cron（毎分・2分・5分）は、失敗の時と、毎時0分の回だけ書く（1日 2,500行は DB に重い・統括役 11/21）。
+//   2026-12-24 W1（統括役・KB 9e0ef8e5・記録だけ）: result_json に trigger（schedule＝Vercel の cron が呼んだ回／manual＝手や台本で呼んだ回）を足す。
+//     流れの点検の「いつもの間隔」が手の回で縮む（12/23 の self-improve --only の偽の赤と同じ型）のを、trigger のある回は schedule だけで見積もって防ぐ。
+//     見分け: Vercel の cron は user-agent が vercel-cron/…（x-vercel-cron-schedule・x-vercel-cron の頭も見る）。DDL なし（jsonb に1つ）・既定で書く・止める CRON_LOG_TRIGGER=off
 import { startCronLog, finishCronLog } from "./cron-logger";
 
 export const cronLogWrapOn = (env: Record<string, string | undefined> = process.env) => (env.CRON_LOG_WRAP ?? "").trim().toLowerCase() !== "off";
+
+export const cronTriggerOn = (env: Record<string, string | undefined> = process.env) => (env.CRON_LOG_TRIGGER ?? "").trim().toLowerCase() !== "off";
+
+export type CronTrigger = "schedule" | "manual";
+type HeaderLike = { get(name: string): string | null };
+/** 呼びの頭から、Vercel の cron が呼んだ回か（純関数）。頭が読めない時は manual */
+export function cronTriggerOf(headers: HeaderLike | null | undefined): CronTrigger {
+  if (!headers || typeof headers.get !== "function") return "manual";
+  const ua = (headers.get("user-agent") ?? "").toLowerCase();
+  return ua.includes("vercel-cron") || headers.get("x-vercel-cron-schedule") != null || headers.get("x-vercel-cron") != null ? "schedule" : "manual";
+}
+/** route の最初の引数（Request）から頭を読む（無ければ null） */
+function headersOfArgs(args: ReadonlyArray<unknown>): HeaderLike | null {
+  const h = (args[0] as { headers?: unknown } | undefined)?.headers as HeaderLike | undefined;
+  return h && typeof h.get === "function" ? h : null;
+}
+/** cron_run_logs.result_json（純関数・trigger は CRON_LOG_TRIGGER=off で書かない） */
+export function cronResultJson(base: Record<string, unknown>, trigger: CronTrigger, env: Record<string, string | undefined> = process.env): Record<string, unknown> {
+  return cronTriggerOn(env) ? { ...base, trigger } : base;
+}
 
 /** hourly の時、成功の回を書くか（純関数・毎時0分の回だけ） */
 export function hourlySample(nowMs: number): boolean {
@@ -18,25 +41,26 @@ export function withCronLog<A extends any[], R extends Response>(cronName: strin
   return async (...args: A) => {
     if (!cronLogWrapOn()) return handler(...args);
     const t0 = Date.now();
+    const trigger = cronTriggerOf(headersOfArgs(args));
     if (o.hourly) {
       // 先に書かない＝終わってから「失敗か、毎時0分の回」だけ1行
       try {
         const res = await handler(...args);
-        if (res.status >= 400 || hourlySample(t0)) { const id = await startCronLog(cronName); await finishCronLog(id, res.status < 400, { status: res.status, via: "withCronLog:hourly" }); }
+        if (res.status >= 400 || hourlySample(t0)) { const id = await startCronLog(cronName); await finishCronLog(id, res.status < 400, cronResultJson({ status: res.status, via: "withCronLog:hourly" }, trigger)); }
         return res;
       } catch (e) {
         const id = await startCronLog(cronName);
-        await finishCronLog(id, false, { via: "withCronLog:hourly" }, e instanceof Error ? e.message : String(e));
+        await finishCronLog(id, false, cronResultJson({ via: "withCronLog:hourly" }, trigger), e instanceof Error ? e.message : String(e));
         throw e;
       }
     }
     const id = await startCronLog(cronName);
     try {
       const res = await handler(...args);
-      await finishCronLog(id, res.status < 400, { status: res.status, via: "withCronLog" });
+      await finishCronLog(id, res.status < 400, cronResultJson({ status: res.status, via: "withCronLog" }, trigger));
       return res;
     } catch (e) {
-      await finishCronLog(id, false, { via: "withCronLog" }, e instanceof Error ? e.message : String(e));
+      await finishCronLog(id, false, cronResultJson({ via: "withCronLog" }, trigger), e instanceof Error ? e.message : String(e));
       throw e;
     }
   };
