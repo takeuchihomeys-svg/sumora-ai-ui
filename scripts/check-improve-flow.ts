@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
-import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, type FlowFacts, type FlowResult, type FlowRunner } from "./lib/improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup } from "./lib/improve-flow-bottlenecks";
 import { stationMapServable } from "../app/lib/station-miss-learn";
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
@@ -107,6 +107,41 @@ export function localExamFacts(nowMs: number, root = join(examCacheRoot(), "exam
   const since = new Date(Math.max(nowMs - 24 * H, ...(started.length === RUNNER_LOCKS.length ? [Math.min(...started)] : []))).toISOString();
   const noKeyLines = tailText(join(root, "conductor.log")).split("\n").filter((l) => l.slice(0, 24) >= since && l.includes("no_service_key")).length;
   return { runners, fileLabels, noKeyLines };
+}
+
+/** 試験の結果の行（<名>.jsonl）を置く所: 係の作業ツリー（EXAM_SYNC_WORKTREES・既定 exam-night）と今の作業ツリー。倉庫の根は exam-cache（<倉庫>/.claude/exam-cache）から出す */
+export function brainExamResultDirs(cacheRoot = examCacheRoot(), cwd = process.cwd(), env: Record<string, string | undefined> = process.env): string[] {
+  const repo = join(cacheRoot, "..", "..");
+  const names = String(env.EXAM_SYNC_WORKTREES ?? "exam-night").split(",").map((s) => s.trim()).filter(Boolean);
+  const dirs = [...names.map((n) => join(repo, ".claude", "worktrees", n, "scripts", "brain-exam", "results")), join(cwd, "scripts", "brain-exam", "results")];
+  return [...new Set(dirs)];
+}
+
+/** 直近48時間の試験の回ごとの、全部の回でブレインが null の問題（2026-12-24 W1・12/23 晩 main の組だけ null 48問に誰も気づかなかった）。
+ *  数えるのは <名>.jsonl と <名>.base-snap.jsonl（前の回の写し＝「<名>（前）」）。base-merged などほかの .jsonl は数えない。先に見た置き場の回を使う。読めなければ null */
+export function localBrainNullFacts(nowMs: number, dirs = brainExamResultDirs()): ExamNullGroup[] | null {
+  try {
+    const seen = new Map<string, ExamNullGroup>();
+    for (const dir of dirs) {
+      if (!existsSync(dir)) continue;
+      for (const f of readdirSync(dir)) {
+        if (!f.endsWith(".jsonl")) continue;
+        const snap = f.endsWith(".base-snap.jsonl");
+        const label = f.slice(0, -(snap ? ".base-snap.jsonl" : ".jsonl").length);
+        if (!label || label.includes(".")) continue;
+        const name = snap ? `${label}（前）` : label;
+        if (seen.has(name)) continue;
+        const p = join(dir, f);
+        try { if (nowMs - statSync(p).mtimeMs > 48 * H) continue; } catch { continue; }
+        const rows = readFileSync(p, "utf8").split(/\r?\n/).filter(Boolean).map((l) => { try { return JSON.parse(l) as { id?: unknown; brain?: unknown; error?: unknown }; } catch { return null; } });
+        const t = brainNullTally(rows);
+        seen.set(name, { label: name, problems: t.problems, nullProblems: t.nullProblems, pair: snap ? label : null });
+      }
+    }
+    const names = new Set(seen.keys());
+    for (const g of seen.values()) if (!g.pair) g.pair = examPairLabel(g.label, names);
+    return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));
+  } catch { return null; }
 }
 
 /** ブレインが見送る状態（unfollowed／blocked）で、7日以内のお客様の発言をブレインが読んでいない会話（見送る会話は数十なので軽い読み2本）。
@@ -436,6 +471,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     cronUnloggedSplit: cronUnlogged?.length ? cronUnloggedSplitFacts(cronUnlogged) : null,
     gateTests: gateTestsFacts(),
     settingsReach,
+    examBrainNull: localBrainNullFacts(nowMs),
   };
 }
 

@@ -79,7 +79,11 @@ export type FlowFacts = {
   /** 書いた設定が本番で効いているか（scripts/lib/settings-reach.ts・#1481 W2 12/23）: 関数の場所（preferredRegion・vercel.json の functions.regions と本番の X-Vercel-Id の2つ目）と、
    *  段の表で pct・yuma なのに入れ物の外でしか読まれない名前（how: outside_only／gated_entry＝API_SWITCH_STAGE_ENTRY の口だけ／ctx_no_id＝入れ物の中だが会話 id が無い口だけ・12/23 W1／load_time＝読み込み時の定数）。読めなければ null */
   settingsReach?: { regionMiss: Array<{ route: string; want: string[]; got: string | null; via: string }>; regionOk: number; regionUnknown: string[]; noCtx: Array<{ name: string; stage: string; how: string }> | null; noCtxSeen?: NoCtxSeen | null } | null;
+  /** 直近48時間の試験の回ごとの、全部の回でブレインが null（ふるい・審査の網で止まった）の問題の数（scripts/check-improve-flow.ts の localBrainNullFacts・12/24 W1）。
+   *  pair は比べる相手の組の名（「-main-」⇔「-on-」・前＝base-snap は「<名>（前）」）。結果の置き場を読めなければ null */
+  examBrainNull?: ExamNullGroup[] | null;
 };
+export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
 export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string };
@@ -141,6 +145,68 @@ export function stationLearnFromCauses(rows: ReadonlyArray<{ cause_key: string; 
     openRecent: mine.filter((r) => (r.status ?? "open") === "open" && within(r.last_seen, 7 * 24 * H)).length,
     closed14d: mine.filter((r) => (r.status ?? "open") !== "open" && within(r.fixed_at, 14 * 24 * H)).length,
   };
+}
+
+// ── 試験の回でブレインが null の問題（12/24 W1・統括役の頼み）────────────────────────────
+//   12/23 晩の rt-main-1223（m・a・g）は main の組だけ 48問でブレインが null（SCREENING_STATIC_TEXTS_EXTRA=off で網が決まりの文に当たった・59e124d5b で直した）。
+//   流れの点検に見る行が無く、試験が全部終わって比べるまで誰も気づかず、晩の試験 $13.58 の半分近くが比べられない形になった。
+//   on の組（11〜19%）は両方の組で null の問題（本物の会話の文が網に当たる）＝これも比べられない分なので、割合の線は 15% にした。
+/** 数える回の問題の数の下限（4問の小さな回の1問で赤にしない） */
+export const EXAM_NULL_MIN_PROBLEMS = 8;
+/** 1つの組の null の割合がこれ以上で赤 */
+export const EXAM_NULL_RATE_BAD = 0.15;
+/** 比べる組の割合の差がこれ以上（かつ問題の数の差が EXAM_NULL_GAP_MIN 以上）で赤＝片方の組だけ高い（組の env の違いを先に疑う） */
+export const EXAM_NULL_GAP_BAD = 0.1;
+export const EXAM_NULL_GAP_MIN = 4;
+
+/** 結果の行（jsonl の1行ずつ）から、全部の回でブレインが null の問題を数える。
+ *  数えるのは error が「ブレインが null」の行だけ（写しのずれ・申込フォームの欄の止めは試験の写しの誤りで、ブレインの null ではない） */
+export function brainNullTally(rows: ReadonlyArray<{ id?: unknown; brain?: unknown; error?: unknown } | null | undefined>): { problems: number; nullProblems: number; nullIds: string[] } {
+  const byId = new Map<string, boolean>();
+  for (const r of rows) {
+    if (!r || typeof r.id !== "string" || !r.id) continue;
+    const isNull = !r.brain && /ブレインが\s*null/.test(String(r.error ?? ""));
+    byId.set(r.id, (byId.get(r.id) ?? true) && isNull);
+  }
+  const nullIds = [...byId.entries()].filter(([, v]) => v).map(([k]) => k).sort();
+  return { problems: byId.size, nullProblems: nullIds.length, nullIds };
+}
+
+/** 比べる相手の組の名: 「<名>（前）」（base-snap）があればそれ・無ければ「-main-」⇔「-on-」（rt-main-1223-m ⇔ rt-on-1223-m）。相手が無ければ null */
+export function examPairLabel(label: string, labels: ReadonlySet<string>): string | null {
+  if (labels.has(`${label}（前）`)) return `${label}（前）`;
+  const swapped = /(^|-)main(-|$)/.test(label) ? label.replace(/(^|-)main(-|$)/, "$1on$2") : /(^|-)on(-|$)/.test(label) ? label.replace(/(^|-)on(-|$)/, "$1main$2") : null;
+  return swapped && swapped !== label && labels.has(swapped) ? swapped : null;
+}
+
+const pctOf = (g: ExamNullGroup) => (g.problems ? g.nullProblems / g.problems : 0);
+const nullText = (g: ExamNullGroup) => `${g.label} ${g.nullProblems}/${g.problems}（${Math.round(pctOf(g) * 100)}%）`;
+
+/** 判定（純）: 問題が EXAM_NULL_MIN_PROBLEMS 以上の回だけ見る。赤＝null の割合が EXAM_NULL_RATE_BAD 以上の組がある、
+ *  または比べる組の割合の差が EXAM_NULL_GAP_BAD 以上で問題の差が EXAM_NULL_GAP_MIN 以上（片方の組だけ高い）。読めなければ ？ */
+export function examBrainNullVerdict(groups: ReadonlyArray<ExamNullGroup> | null | undefined): { state: FlowState; why: string } {
+  if (!groups) return { state: "unknown", why: "試験の結果の置き場を読めなかった" };
+  const big = groups.filter((g) => g.problems >= EXAM_NULL_MIN_PROBLEMS);
+  if (!big.length) return { state: "ok", why: `48時間に数える回なし（問題 ${EXAM_NULL_MIN_PROBLEMS} 以上の回が無い）` };
+  const byLabel = new Map(groups.map((g) => [g.label, g]));
+  const high = big.filter((g) => pctOf(g) >= EXAM_NULL_RATE_BAD).sort((a, b) => pctOf(b) - pctOf(a));
+  const gaps: string[] = [];
+  const seenPair = new Set<string>();
+  for (const g of big) {
+    const o = g.pair ? byLabel.get(g.pair) : undefined;
+    if (!o || o.problems < EXAM_NULL_MIN_PROBLEMS) continue;
+    const key = [g.label, o.label].sort().join("|");
+    if (seenPair.has(key)) continue;
+    seenPair.add(key);
+    const [hi, lo] = pctOf(g) >= pctOf(o) ? [g, o] : [o, g];
+    const gap = pctOf(hi) - pctOf(lo);
+    if (gap >= EXAM_NULL_GAP_BAD && hi.nullProblems - lo.nullProblems >= EXAM_NULL_GAP_MIN) gaps.push(`${nullText(hi)} ↔ ${nullText(lo)}（+${Math.round(gap * 100)}点）`);
+  }
+  if (high.length || gaps.length) {
+    return { state: "bad", why: [gaps.length ? `片方の組だけ高い ${gaps.length}（${head(gaps, 3)}）＝組の env の違いを先に見る` : "", high.length ? `null の割合が ${Math.round(EXAM_NULL_RATE_BAD * 100)}% 以上 ${high.length}回（${head(high.map(nullText), 4)}）` : ""].filter(Boolean).join("・") };
+  }
+  const worst = [...big].sort((a, b) => pctOf(b) - pctOf(a))[0];
+  return { state: "ok", why: `数えた回 ${big.length}・一番多い回 ${nullText(worst)}` };
 }
 
 /** 正本の表（足す時は1行。id は朝の1枚と台帳の題の鍵になるので変えない） */
@@ -552,6 +618,15 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (chk.length) return { state: "unknown", why: `書いた場所どおり ${s.regionOk}本${chkNote.replace(/^・/, "・段の表の ")}${okNote}${tableNote}` };
       return { state: "ok", why: `書いた場所どおり ${s.regionOk}本${s.regionUnknown.length ? `（読めない ${s.regionUnknown.length}本）` : ""}・段の表の pct／yuma は入れ物の中で読まれる${okNote}${tableNote}` };
     },
+  },
+  {
+    // 2026-12-24 W1（統括役の頼み）: 12/23 晩 rt-main-1223 の main の組だけブレインが null 48問・試験が終わるまで誰も気づかなかった（上の examBrainNullVerdict の注）
+    id: "exam_brain_null",
+    label: "試験の回で、ブレインが null（ふるい・審査の網で止まった）の問題が組ごとに多くない",
+    must: `直近48時間の試験の回ごと（問題 ${EXAM_NULL_MIN_PROBLEMS} 以上）に、全部の回でブレインが null の問題が ${Math.round(EXAM_NULL_RATE_BAD * 100)}% 未満で、比べる組（main と on・前と今）の差が ${Math.round(EXAM_NULL_GAP_BAD * 100)}点未満`,
+    owner: "統括役",
+    next: "片方の組だけ高い時は、組の env の違い（候補で off にした名）を先に見る（12/23 は SCREENING_STATIC_TEXTS_EXTRA=off の組だけ＝59e124d5b）。両方の組で高い時は、null の問題の会話の文が審査の網（screeningSensitiveSignal）に当たっていないかを読む。直すまで同じ組の試験を積まない（費用の半分が比べられない）",
+    judge: (f) => examBrainNullVerdict(f.examBrainNull),
   },
 ];
 
