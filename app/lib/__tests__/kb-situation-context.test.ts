@@ -2,7 +2,9 @@
 //   実物: 本物の外れ 21626（12/09）＝前のこちらの通「…確認させていただきましたが、現在1Kのお部屋のみ募集中となります！！」→ お客様「ありがとうございます😭」
 //         スタッフは「都度確認＋引き続きピックアップ」の返信（竹内さんの決め 216ef0bb・357b2fb6）。off では d9dbb756（約束を果たす AIX）が引かれていた
 //   実行: npx tsx app/lib/__tests__/kb-situation-context.test.ts
-import { decidesMove, contextQualifiersOf, refineForContext, preferContextMatches, kbSitContextOn } from "../kb-situation-context";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { decidesMove, contextQualifiersOf, refineForContext, preferContextMatches, kbSitContextOn, lastStaffOf } from "../kb-situation-context";
 import { turnSituationOf, matchKbSituations, type KbSituation } from "../brain-kb-situation";
 import { pickPulledRows } from "../brain-priority-server";
 import { STAGED_SWITCHES } from "../switch-stage";
@@ -69,6 +71,31 @@ t("context なし＝今と同じ（d9dbb756 だけ）", ids(pickPulledRows(rows,
 t("context off（on:false）も今と同じ", ids(pickPulledRows(rows, null, facts.text, "2026-12-09T04:23:00Z", { situation: ts, sits, context: { on: false, lastStaff: LAST_STAFF_21626 } })) === "d9dbb756");
 t("context on＋前のこちらの通 → 216ef0bb・357b2fb6", ids(pickPulledRows(rows, null, facts.text, "2026-12-09T04:23:00Z", { situation: ts, sits, context: { on: true, lastStaff: LAST_STAFF_21626 } })) === "216ef0bb,357b2fb6");
 t("context on でも前のこちらの通が無ければ今と同じ", ids(pickPulledRows(rows, null, facts.text, "2026-12-09T04:23:00Z", { situation: ts, sits, context: { on: true, lastStaff: null } })) === "d9dbb756");
+
+console.log("⑥ 前のこちらの通（lastStaffOf）: 考え方の本の lastStaffForBook と同じ答え・brain-core は facts に1つだけ（ac338e01）");
+// brain-core:5252 の式をそのまま写した物（下の源の点検で、brain-core の式が変わったら落ちる＝同じ答えかを確かめ直す）
+type Msg = { sender: string; text: string | null };
+const forBook = (typedMessages: Msg[]) => typedMessages.find((m) => m.sender !== "customer" && !!(m.text ?? "").trim())?.text ?? null;
+const cases: Array<[string, Msg[]]> = [
+  ["空", []],
+  ["お客様だけ", [{ sender: "customer", text: "ありがとうございます" }]],
+  ["今の通の前のスタッフの文", [{ sender: "customer", text: "ありがとうございます" }, { sender: "staff", text: LAST_STAFF_21626 }]],
+  ["空の文・空白・画像（null）は飛ばす", [{ sender: "customer", text: "了解です" }, { sender: "staff", text: "" }, { sender: "staff", text: "  \n" }, { sender: "staff", text: null }, { sender: "staff", text: "前の通" }]],
+  ["お客様の前の通を越えて探す（新しい順）", [{ sender: "customer", text: "a" }, { sender: "customer", text: "b" }, { sender: "staff", text: "c" }, { sender: "staff", text: "d" }]],
+  ["system の通も お客様でない側に数える（本と同じ）", [{ sender: "customer", text: "a" }, { sender: "system", text: "s" }, { sender: "staff", text: "c" }]],
+  ["文は整えずにそのまま返す", [{ sender: "staff", text: " 前の通\n" }]],
+];
+for (const [name, ms] of cases) t(`同じ答え: ${name}`, lastStaffOf(ms) === forBook(ms), { got: lastStaffOf(ms), want: forBook(ms) });
+const bcSrc = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8").replace(/\r\n/g, "\n");
+t("brain-core の考え方の本の式は写しと同じ（変わったら lastStaffOf を見直す）", bcSrc.includes('const lastStaffForBook = typedMessages.find((m) => m.sender !== "customer" && !!(m.text ?? "").trim())?.text ?? null;'));
+const wire = "lastStaff: lastStaffOf(typedMessages)";
+t("brain-core の配線は1つだけ", bcSrc.split(wire).length === 2);
+const callAt = bcSrc.indexOf("await pullPriorityKb(supabase"), wireAt = bcSrc.indexOf(wire);
+t("配線は pullPriorityKb の facts の中（呼び出しの閉じの手前）", callAt > 0 && wireAt > callAt && wireAt < bcSrc.indexOf("});", callAt));
+t("lastStaffOf は pullPriorityKb と同じ取り寄せの行で受け取る（brain-core に import の行を足さない）", bcSrc.includes('const { pullPriorityKb, lastStaffOf } = await import("@/app/lib/brain-priority-server");'));
+// off の時の答えは変わらない: facts.lastStaff を使うのは BRAIN_KB_SIT_CONTEXT が on の時の context だけ（off は context なし＝⑤の「今と同じ」）
+const bpsSrc = readFileSync(join(__dirname, "..", "brain-priority-server.ts"), "utf8").replace(/\r\n/g, "\n");
+t("facts.lastStaff を読むのはスイッチ on の context の1か所だけ", bpsSrc.split("facts?.lastStaff").length === 2 && bpsSrc.includes("const context = situation && kbSitContextOn() ? { on: true, lastStaff: facts?.lastStaff ?? null } : null;"));
 
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);
