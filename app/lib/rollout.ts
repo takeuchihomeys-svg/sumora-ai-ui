@@ -116,15 +116,69 @@ export function withTimeout(p: Promise<RolloutOverride[]>, ms: number): Promise<
 }
 async function fetchRolloutOverrides(nowMs: number): Promise<RolloutOverride[]> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) { if (!cache) console.warn("[rollout] SUPABASE_SERVICE_ROLE_KEY が無い → rollout_overrides を読まず env だけで段を決める"); cache = { at: nowMs, rows: [] }; return []; }
-  try {
+  if (!tableReadForTest && (!url || !key)) { if (!cache) console.warn("[rollout] SUPABASE_SERVICE_ROLE_KEY が無い → rollout_overrides を読まず env だけで段を決める"); cache = { at: nowMs, rows: [] }; return []; }
+  const read: TableRead = tableReadForTest ?? (async () => {
     const { createClient } = await import("@supabase/supabase-js");
-    const { data, error } = await createClient(url, key, { auth: { persistSession: false } }).from("rollout_overrides").select("switch_name, stage, reason, updated_at");
-    if (error) console.warn("[rollout] rollout_overrides を読めない:", error.message);
-    if (error) return readFailed(nowMs);
-    cache = { at: nowMs, rows: (data ?? []) as RolloutOverride[] };
-  } catch { return readFailed(nowMs); }
+    return await createClient(url as string, key as string, { auth: { persistSession: false } }).from("rollout_overrides").select("switch_name, stage, reason, updated_at");
+  });
+  const t0 = Date.now();
+  const got = await readTableRetryOnFetchFailed(read);
+  if (!got.rows) {
+    if (!got.thrown) console.warn("[rollout] rollout_overrides を読めない:", got.message); // 今まで通り（返りの error だけ出す・例外は出さない）
+    return readFailed(nowMs);
+  }
+  // 読み直しで読めた時の控えの時刻は読み直した時（冷えた実体の先読みは起動の時刻の nowMs を持ったまま止まっている事がある＝古い時刻だと読めた行がすぐ「5分より古い」になる）
+  cache = { at: got.retried ? nowMs + (Date.now() - t0) : nowMs, rows: got.rows };
   return cache.rows;
+}
+/**
+ * 2026-12-23 作業員W2（台帳 #1487・統括役「書いた設定が本番で効いている」の赤い行の続き）:
+ *   本番では冷えた実体の最初の表の読みが「TypeError: fetch failed」で落ちる（12/23 の24時間で上位25の口だけで155件・返信・AIX・判定・一覧・cron の口・iad1/kix1/icn1・OPTIONS にも出る）。
+ *   落ちるのは番の始まりから 64〜136ms（5番を目で読んだ・時間切れではなく、起動の時に始めた読みの接続が使えない形）で、同じ番の後の読みは 0.4〜0.5秒後に読めている（3番・表の段が出る）。
+ *   落ちた時は空の表＝env だけになり、STALE_OK の時は番の読みもその1本に乗るので、その番は表の段（all など）が効かない。
+ *   fetch failed（返りの error の文・投げられた TypeError の文）の時だけ FETCH_FAILED_RETRY_MS 待って1回だけ読み直す。
+ *   権限・SQL などほかの誤りは読み直さない（すぐ落ちる＝今と同じ）。2回とも落ちたら今と同じ（readFailed・空＝env だけ・5秒後にまた読む）。
+ *   全体の待ちの上限は呼ぶ側の時間切れ（300ms・冷えた時 1.5秒・裏の読み直し 4秒）のまま。時間切れの後に読めた行は控えに入り、次の読みから効く
+ */
+export const FETCH_FAILED_RETRY_MS = 150;
+type TableRead = () => Promise<{ data: unknown; error: { message?: string } | null }>;
+let tableReadForTest: TableRead | null = null;
+/** 試験用: 表の読みを差し替える（null で戻す）。差し替えている間は鍵が無くても読む */
+export function __setRolloutTableReadForTest(r: TableRead | null): void { tableReadForTest = r; }
+/** 誤りが「fetch failed」（つながらない・接続が切れた）か。返りの error（postgrest は「TypeError: fetch failed」の文）と投げられた TypeError の両方 */
+export function isFetchFailed(e: unknown): boolean {
+  const msg = typeof e === "string" ? e : e && typeof e === "object" && "message" in e ? String((e as { message?: unknown }).message ?? "") : "";
+  return /\bfetch failed\b/i.test(msg);
+}
+const retryCount = { ok: 0, ng: 0 };
+let retryLoggedAt = 0;
+/** 試験・点検用: fetch failed の読み直しの回数（ok＝2回目で読めた・ng＝2回目も落ちた） */
+export function rolloutRetryCounts(): { ok: number; ng: number } { return { ...retryCount }; }
+export async function readTableRetryOnFetchFailed(
+  read: TableRead,
+  waitMs = FETCH_FAILED_RETRY_MS,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((res) => setTimeout(res, ms)),
+): Promise<{ rows: RolloutOverride[] | null; retried: boolean; thrown: boolean; message: string }> {
+  const once = async (): Promise<{ rows: RolloutOverride[] | null; err: unknown; thrown: boolean }> => {
+    try {
+      const { data, error } = await read();
+      return error ? { rows: null, err: error, thrown: false } : { rows: (data ?? []) as RolloutOverride[], err: null, thrown: false };
+    } catch (e) { return { rows: null, err: e, thrown: true }; }
+  };
+  const msgOf = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message?: unknown }).message ?? "") : String(e ?? ""));
+  const first = await once();
+  if (first.rows) return { rows: first.rows, retried: false, thrown: false, message: "" };
+  if (!isFetchFailed(first.err)) return { rows: null, retried: false, thrown: first.thrown, message: msgOf(first.err) };
+  await sleep(waitMs);
+  const second = await once();
+  if (second.rows) retryCount.ok++; else retryCount.ng++;
+  if (process.env.VERCEL && Date.now() - retryLoggedAt >= 60_000) {
+    retryLoggedAt = Date.now();
+    try { console.warn(`[switch-stage:no-ctx] read-retry ok=${retryCount.ok} ng=${retryCount.ng}`); } catch { /* 記録だけ */ }
+  }
+  return second.rows
+    ? { rows: second.rows, retried: true, thrown: false, message: "" }
+    : { rows: null, retried: true, thrown: second.thrown, message: msgOf(second.err) };
 }
 /**
  * 2026-12-08 作業員C（統括役・A の見つけ「本番の warn に rollout_overrides を読めない: TypeError: fetch failed」）:
