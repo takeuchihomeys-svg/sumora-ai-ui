@@ -1,7 +1,7 @@
 // scripts/lib/__tests__/stall-detectors.test.ts — 型で数える止まりの見張りと、赤い行を台帳に入れる計画（KB ec8cb2ad・c6a9eb08・12/23 の実物で）
 //   実行: npx tsx scripts/lib/__tests__/stall-detectors.test.ts
 import assert from "node:assert/strict";
-import { abandonedLedger, lastLineByTask, silentThreads, metricsFlow, cronCadence, unloggedCrons, countByOwner, droppedWithoutReason, type CronRun, type LedgerRow } from "../stall-detectors";
+import { abandonedLedger, lastLineByTask, silentThreads, metricsFlow, cronCadence, unloggedCrons, countByOwner, droppedWithoutReason, ownerDroppedUnconfirmed, type CronRun, type LedgerRow } from "../stall-detectors";
 import { sweepPlan } from "../../work-log-sweep";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
 import type { FlowResult } from "../improve-flow-bottlenecks";
@@ -167,4 +167,27 @@ t("棚卸し: 台帳が閉じた作業は閉じる（on・done→done／理由�
   assert.deepEqual(sweepPlan(threads, ledger).map((p) => [p.task, p.status]), [["A", "done"], ["B", "stopped"], ["C", "review"]]);
 });
 
+t("実物: 竹内さんの頼みを確認なしで閉じた行（#1446 の17行・e5927f92）を見つける・答えの印があれば閉じてよい・頼みでない行は見ない", () => {
+  const rows = [
+    { id: 19, origin: "owner_request", title: "試験の効率・質・費用（11/05 竹内さん）", blocker: null, next_step: "KB a42e7458（12/23 竹内さんの決定）で置き換わった" },
+    { id: 215, origin: null, title: "11/13 竹内さんの指示: 文の重点を上げる", blocker: null, next_step: "→ #1434" },
+    { id: 505, origin: "owner_request", title: "足りていない土台を入れる", blocker: null, next_step: "竹内さんの答え（確認事項 1a2b3c4d）で閉じる" },
+    { id: 1366, origin: "found_gap", title: "古い境目の行", blocker: null, next_step: "→ #1434 に統合" },
+    { id: 70, origin: "meeting", title: "推す点の数を場面で", blocker: "竹内さんに確認した（12/24）", next_step: null },
+  ];
+  assert.deepEqual(ownerDroppedUnconfirmed(rows).map((r) => r.id), [19, 215]);
+  // 12/11 の実物: 竹内さん「11件やめた扱いで大丈夫」・決定 No.18 を取りやめ＝確認あり。数の話の「竹内さんの番」「竹内さんが 91%残し」は頼みでない
+  const more = [
+    { id: 88, origin: "built_off", title: "VIEWING_CONFIRMED_ACK_WAIT（既定 off）: 竹内さん「お客さんからスタンプきたら締まっている」", blocker: null, next_step: " ／12/11 竹内さん「11件やめた扱いで大丈夫」（作業員D の振り分け③・統括役）" },
+    { id: 22, origin: "built_off", title: "VIEWING_BEFORE_DETAIL（既定 off）: 作業員6（竹内さんの決定 No.18", blocker: null, next_step: "KB 9b013637（12/05 決定 No.18 を取りやめ・1行は入れない）で off" },
+    { id: 87, origin: "built_off", title: "BRAIN_DEEP_RECHECK（既定 off）: 竹内さんの番 680", blocker: "12/10 統括役 確かな悪化1", next_step: null },
+    { id: 140, origin: "built_off", title: "RECOMMEND_APPEAL_POINTS（既定 off）: 竹内さんが 91%残し", blocker: null, next_step: "dropped（12/10 統括役 1か月動かず）" },
+    { id: 804, origin: null, title: "【最優先 11/27 竹内さん】お客様の状況を細分化", blocker: null, next_step: "やらない（W1 の棚卸し）: 置き換え #1434" },
+    { id: 388, origin: "built_off", title: "COMPANY_FACT_PAYMENT_LUMP（既定 off）: 竹内さん「初期費用はカード」", blocker: null, next_step: "中身は竹内さんの決定 11/29（KB 380bc8eb）" },
+  ];
+  assert.deepEqual(ownerDroppedUnconfirmed(more).map((r) => r.id), [804, 388]);
+  const threads = [{ task: "T19", status: "progress" }, { task: "T505", status: "progress" }];
+  const ledger = [{ id: 19, stage: "dropped", work_log_task: "T19", title: rows[0].title, origin: "owner_request", blocker: null, next_step: rows[0].next_step }, { id: 505, stage: "dropped", work_log_task: "T505", title: rows[2].title, origin: "owner_request", blocker: null, next_step: rows[2].next_step }];
+  assert.deepEqual(sweepPlan(threads, ledger).map((p) => [p.task, p.status]), [["T19", "review"], ["T505", "stopped"]]);
+});
 console.log(`stall-detectors: ${ok} ok`);

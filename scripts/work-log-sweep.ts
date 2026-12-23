@@ -11,12 +11,12 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { lastLineByTask, silentThreads, droppedWithoutReason } from "./lib/stall-detectors";
+import { lastLineByTask, silentThreads, droppedWithoutReason, ownerDroppedUnconfirmed } from "./lib/stall-detectors";
 
 const D = 86_400_000;
 const CLOSED_LEDGER = new Set(["on", "done", "dropped"]);
 type LogRow = { task: string; status: string; created_at: string; actor: string | null; summary: string | null; next_step: string | null };
-type Ledger = { id: number; stage: string; work_log_task: string | null; title: string; blocker?: string | null; next_step?: string | null };
+type Ledger = { id: number; stage: string; work_log_task: string | null; title: string; blocker?: string | null; next_step?: string | null; origin?: string | null };
 
 /** 台帳が閉じたのに work_log が途中（progress・started・blocked）のままの作業に足す閉じる行（純関数） */
 export function sweepPlan(threads: ReadonlyArray<{ task: string; status: string }>, ledger: ReadonlyArray<Ledger>): Array<{ task: string; ledgerId: number; ledgerStage: string; status: "done" | "stopped" | "review" }> {
@@ -30,7 +30,9 @@ export function sweepPlan(threads: ReadonlyArray<{ task: string; status: string 
     if (!ls.length || ls.some((l) => !CLOSED_LEDGER.has(l.stage))) continue;
     const last = [...ls].sort((a, b) => b.id - a.id)[0];
     // 理由の無い dropped（12/23 の #1433）は閉じない＝黙って捨てた作業を、線まで閉じて見えなくしない（review で一覧に出す）
-    const noReason = last.stage === "dropped" && droppedWithoutReason([{ blocker: last.blocker ?? null, next_step: last.next_step ?? null }]).length > 0;
+    // 竹内さんの頼みを確認なしで閉じた行（12/23 の #1446 の17行・e5927f92）も閉じない＝竹内さんの答えが来るまで線を残す
+    const one = [{ blocker: last.blocker ?? null, next_step: last.next_step ?? null, origin: last.origin ?? null, title: last.title }];
+    const noReason = last.stage === "dropped" && (droppedWithoutReason(one).length > 0 || ownerDroppedUnconfirmed(one).length > 0);
     out.push({ task: t.task, ledgerId: last.id, ledgerStage: last.stage, status: noReason ? "review" : last.stage === "dropped" ? "stopped" : "done" });
   }
   return out;
@@ -44,7 +46,7 @@ async function readAll(sb: SupabaseClient): Promise<{ logs: LogRow[]; ledger: Le
     logs.push(...((data ?? []) as LogRow[]));
     if ((data ?? []).length < 1000) break;
   }
-  const { data: wi, error: we } = await sb.from("work_items").select("id, stage, work_log_task, title, blocker, next_step").not("work_log_task", "is", null).limit(5000);
+  const { data: wi, error: we } = await sb.from("work_items").select("id, stage, work_log_task, title, blocker, next_step, origin").not("work_log_task", "is", null).limit(5000);
   if (we) throw new Error(`work_items: ${we.message}`);
   return { logs, ledger: (wi ?? []) as Ledger[] };
 }
@@ -67,7 +69,7 @@ if (process.argv[1]?.endsWith("work-log-sweep.ts")) {
     console.log(`作業 ${threads.length}・途中のまま3日超え ${silent.length}（台帳に行が無い ${unledgered.length}）・台帳が閉じたのに途中のまま ${plan.length}`);
     for (const p of plan.slice(0, 8)) console.log(`  閉じる: 「${p.task.slice(0, 40)}」← 台帳 #${p.ledgerId} ${p.ledgerStage}`);
     if (plan.length > 8) console.log(`  …ほか ${plan.length - 8}`);
-    for (const r of review) console.log(`  閉じない（台帳 #${r.ledgerId} が理由なしの dropped＝理由を書くか拾い直す）: 「${r.task.slice(0, 40)}」`);
+    for (const r of review) console.log(`  閉じない（台帳 #${r.ledgerId} が理由なし、か竹内さんの確認なしの dropped＝理由を書く・拾い直す・竹内さんに聞く）: 「${r.task.slice(0, 40)}」`);
     if (apply && plan.length) {
       const rows = plan.map((p) => ({
         task: p.task, status: p.status,

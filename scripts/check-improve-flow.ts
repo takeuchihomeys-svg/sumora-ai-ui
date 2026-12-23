@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
 import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, type FlowFacts, type FlowResult, type FlowRunner } from "./lib/improve-flow-bottlenecks";
-import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, droppedWithoutReason, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
+import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 
@@ -177,12 +177,13 @@ export async function ledgerOpenFacts(sb: SupabaseClient): Promise<LedgerRow[] |
     .map((r) => ({ id: Number(r.id), stage: r.stage, priority: r.priority, owner: r.owner, updatedAt: r.updated_at ?? r.created_at, title: r.title ?? "" }));
 }
 
-/** 14日以内に dropped にした行のうち理由の無い物（百数十行の読み） */
-export async function droppedNoReasonFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["droppedNoReason"]> {
-  const { data, error } = await sb.from("work_items").select("id, title, owner, blocker, next_step").eq("stage", "dropped").gte("updated_at", new Date(nowMs - 14 * D).toISOString()).limit(2000);
+/** 14日以内に dropped にした行のうち、理由の無い物と、竹内さんの頼みを確認なしで閉じた物（百数十行の読み・KB e5927f92） */
+export async function droppedFacts(sb: SupabaseClient, nowMs: number): Promise<{ noReason: NonNullable<FlowFacts["droppedNoReason"]>; ownerUnconfirmed: NonNullable<FlowFacts["ownerDroppedUnconfirmed"]> } | null> {
+  const { data, error } = await sb.from("work_items").select("id, title, owner, origin, blocker, next_step").eq("stage", "dropped").gte("updated_at", new Date(nowMs - 14 * D).toISOString()).limit(2000);
   if (error) return null;
-  return droppedWithoutReason((data ?? []) as Array<{ id: number; title: string; owner: string | null; blocker: string | null; next_step: string | null }>)
-    .map((r) => ({ id: Number(r.id), title: r.title ?? "", owner: r.owner })).sort((a, b) => b.id - a.id);
+  const rows = (data ?? []) as Array<{ id: number; title: string; owner: string | null; origin: string | null; blocker: string | null; next_step: string | null }>;
+  const pick = (xs: typeof rows) => xs.map((r) => ({ id: Number(r.id), title: r.title ?? "", owner: r.owner })).sort((a, b) => b.id - a.id);
+  return { noReason: pick(droppedWithoutReason(rows)), ownerUnconfirmed: pick(ownerDroppedUnconfirmed(rows)) };
 }
 
 /** work_log の作業ごとの最後の行（全部で千行ほど・1,000行ずつ・名前と状態と時刻だけ） */
@@ -312,7 +313,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const src = switchStageSource();
   // 表を読めなかった時（overQ.error）は、表に行がある物まで「off のまま」に見えるので？にする
   const recordOnlyOff = src && !overQ.error ? recordOnlyOffFromSource(src, new Set(over.map((r) => r.switch_name))) : null;
-  const [talking, ownerQuestions, ownerPointers, ledgerOpen, threads, metrics, cronJobs, droppedNoReason] = await Promise.all([
+  const [talking, ownerQuestions, ownerPointers, ledgerOpen, threads, metrics, cronJobs, dropped] = await Promise.all([
     talkingWhileSkipped(sb, nowMs).catch(() => null),
     ownerQuestionFacts(sb, nowMs).catch(() => null),
     ownerPointerFacts(sb, nowMs).catch(() => null),
@@ -320,7 +321,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     threadFacts(sb).catch(() => null),
     metricFacts(sb, nowMs).catch(() => null),
     cronFacts(sb, nowMs).catch(() => null),
-    droppedNoReasonFacts(sb, nowMs).catch(() => null),
+    droppedFacts(sb, nowMs).catch(() => null),
   ]);
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
   const cronUnlogged = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
@@ -345,7 +346,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     nightJobs: nightJobFacts(),
     envKeys: envKeyFacts(),
     ledgerOpen,
-    droppedNoReason,
+    droppedNoReason: dropped?.noReason ?? null,
+    ownerDroppedUnconfirmed: dropped?.ownerUnconfirmed ?? null,
     threads,
     workers,
     metrics,

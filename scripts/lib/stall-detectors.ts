@@ -111,7 +111,24 @@ export function unloggedCrons(cronPaths: ReadonlyArray<string>, names: ReadonlyA
 /** 理由の無い dropped: blocker が空で、next_step にも「やらない理由・置き換えた先」が無い行（12/23 の #1433: 外れの型17番の直しが、次の一手の文を残したまま理由なしで dropped） */
 export const DROP_REASON_RE = /理由|置き換|重な|退役|やらない|不要|要らない|代わり|吸収|まとめ|統合|済み|終わ|done|→\s*#\d+|#\d{2,}\s*(?:に|へ|で)|KB\s*[0-9a-f]{8}/i;
 export function droppedWithoutReason<T extends { blocker: string | null; next_step: string | null }>(rows: ReadonlyArray<T>): T[] {
-  return rows.filter((r) => !(r.blocker ?? "").trim() && !DROP_REASON_RE.test(r.next_step ?? ""));
+  // 竹内さんの答え（確認事項の id）で閉じた物は理由がある扱い（OWNER_CONFIRM_RE は下）
+  return rows.filter((r) => !(r.blocker ?? "").trim() && !DROP_REASON_RE.test(r.next_step ?? "") && !OWNER_CONFIRM_RE.test(r.next_step ?? ""));
+}
+
+/**
+ * 竹内さんの頼みの行（origin が owner_request・meeting か、題に「竹内さん」）を、竹内さんの確認なしで dropped にした行（KB e5927f92
+ * 「台帳の止まった仕事の退役など、竹内さんの決定に関わる確認事項は、作業員や統括役が決めずに…竹内さんに確認する」）。
+ * 12/23 の実物: 棚卸し #1446 で、竹内さんの頼み17行を作業員の判断で dropped にした（後の決めで置き換わった・他の行が持つ、と読んだ）。
+ * 確認の印は「竹内さんの答え・承認・了承・OK」「竹内さんに確認した」か、確認事項（owner_questions）の id。
+ * 後の竹内さんの決定を理由に書いただけ（「a42e7458（竹内さんの決定）で置き換わった」）は確認ではない＝閉じてよいかは竹内さんが決める
+ */
+export const OWNER_CONFIRM_RE = /竹内さん(?:の|が|から)?(?:答え|承認|了承|OK|ＯＫ|閉じてよい)|竹内さんに確認(?:済み|した|して)|確認事項\s*[0-9a-f]{8}|owner_questions\s*[0-9a-f]{8}|竹内さん「[^」]{0,60}(?:大丈夫|でよい|でいい|OK|ＯＫ|やめた扱い|やめて|要らない)[^」]{0,40}」|(?:決定|決め)\s*(?:No\.?\s*\d+\s*)?を取りやめ/;
+// 題の「竹内さん」は頼みの印の形だけ（竹内さん「…」・竹内さんの指示／頼み／決定／決め／承認／訂正・【…竹内さん…】・（竹内さん 11/15））。
+//   「竹内さんの番 680」「竹内さんが 91%残し」のような数の話は頼みでない（作ったスイッチの題に多い）
+export const OWNER_TITLE_RE = /竹内さん(?:「|の(?:指示|頼み|決定|決め|承認|訂正))|【[^】]*竹内さん[^】]*】|[（(]竹内さん\s*\d{1,2}\/\d{1,2}/;
+export const isOwnerRequestRow = (r: { origin?: string | null; title?: string | null }) => r.origin === "owner_request" || r.origin === "meeting" || OWNER_TITLE_RE.test(r.title ?? "");
+export function ownerDroppedUnconfirmed<T extends { origin?: string | null; title?: string | null; blocker: string | null; next_step: string | null }>(rows: ReadonlyArray<T>): T[] {
+  return rows.filter((r) => isOwnerRequestRow(r) && !OWNER_CONFIRM_RE.test(`${r.blocker ?? ""} ${r.next_step ?? ""}`));
 }
 
 /** 持ち主ごとの数（多い順・上位 n） */

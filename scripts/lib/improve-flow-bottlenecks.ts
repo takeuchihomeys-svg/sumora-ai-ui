@@ -53,6 +53,8 @@ export type FlowFacts = {
   ledgerOpen?: LedgerRow[] | null;
   /** 14日以内に dropped にした行のうち理由の無い物（blocker が空・next_step にやらない理由も置き換え先も無い）。読めなければ null */
   droppedNoReason?: Array<{ id: number; title: string; owner: string | null }> | null;
+  /** 14日以内に、竹内さんの頼みの行を竹内さんの確認なしで dropped にした行（KB e5927f92） */
+  ownerDroppedUnconfirmed?: Array<{ id: number; title: string; owner: string | null }> | null;
   /** work_log の作業ごとの最後の行（途中のまま閉じていない作業を数える元）。読めなければ null */
   threads?: ThreadLast[] | null;
   /** 今の作業員（3日以内に動いた building・testing の持ち主・統括役は除く）ごとの building の数と最後の動き（work_log の行・台帳の更新）。読めなければ null */
@@ -350,16 +352,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     // 12/23 の実物: building・testing・blocked 102行のうち96行が3日以上動かず、95行の持ち主（作業員A 50・作業員L 41 等）はもういない。
     //   竹内さん自身の頼み（11/26〜27 の最優先・承認）を含む優先0〜2 の30行が投げ出されたまま、誰も拾い直さなかった
     id: "abandoned_work_items",
-    label: "台帳の作業が投げ出されたままになっていない（building・testing は3日・blocked は7日以内に動いている・dropped には理由がある）",
-    must: "building・testing の行は3日以内（blocked は7日以内）に動いているか、理由と次の一手を付けて todo（拾い直し・中断）・waiting_owner・dropped に移してある。dropped は blocker か next_step に、やらない理由か置き換えた先（#id・KB）を書く（黙って残さない・黙って捨てない・c6a9eb08）",
+    label: "台帳の作業が投げ出されたままになっていない（building・testing は3日・blocked は7日以内に動いている・dropped には理由がある・竹内さんの頼みは竹内さんの確認なしで閉じない）",
+    must: "building・testing の行は3日以内（blocked は7日以内）に動いているか、理由と次の一手を付けて todo（拾い直し・中断）・waiting_owner・dropped に移してある。dropped は blocker か next_step に、やらない理由か置き換えた先（#id・KB）を書く（黙って残さない・黙って捨てない・c6a9eb08）。竹内さんの頼みの行（owner_request・meeting・題に竹内さん）は、作業員も統括役も決めずに waiting_owner にして確認事項（owner_questions）に案と根拠を付けて聞き、答えの印（竹内さんの答え・確認事項の id）を書いてから閉じる（e5927f92）",
     owner: "統括役（棚卸しは W1 #1446）",
     next: "質への効き目（一致の外れの型の番の数・物件検索）の順に1行ずつ決める: 終わった（on・done＋証拠）／拾い直す（todo＋効く型と番・完了の条件→手の空いた作業員へ）／中断（todo＋理由・次の一手・拾い直す条件）／竹内さん待ち（waiting_owner＋確認事項の台帳）／やらない（dropped＋置き換えた行か KB）",
     judge: (f) => {
       if (!f.ledgerOpen) return { state: "unknown", why: "台帳を読めなかった" };
       const ab = abandonedLedger(f.ledgerOpen, f.nowMs);
       const nr = f.droppedNoReason ?? [];
-      const nrText = nr.length ? `理由の無い dropped（14日）${nr.length}行（${head(nr.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）` : "";
-      if (!ab.length && !nr.length) return { state: "ok", why: `building・testing・blocked ${f.ledgerOpen.length}行はどれも動いている・14日の dropped には理由がある` };
+      const ow = f.ownerDroppedUnconfirmed ?? [];
+      const nrText = [
+        nr.length ? `理由の無い dropped（14日）${nr.length}行（${head(nr.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）` : "",
+        ow.length ? `竹内さんの確認なしで閉じた竹内さんの頼み（14日）${ow.length}行（${head(ow.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）＝waiting_owner に戻して確認事項へ（e5927f92）` : "",
+      ].filter(Boolean).join("・");
+      if (!ab.length && !nrText) return { state: "ok", why: `building・testing・blocked ${f.ledgerOpen.length}行はどれも動いている・14日の dropped には理由があり、竹内さんの頼みは確認の上で閉じている` };
       if (!ab.length) return { state: "bad", why: nrText };
       const hi = ab.filter((r) => r.priority !== null && r.priority <= 2);
       return { state: "bad", why: `投げ出しの候補 ${ab.length}行（${countByOwner(ab)}）・優先0〜2 ${hi.length}行${hi.length ? `（${head(hi.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）` : ""}${nrText ? `・${nrText}` : ""}` };

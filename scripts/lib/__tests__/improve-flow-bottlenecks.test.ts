@@ -238,4 +238,9 @@ t("実物⑰: 理由の無い dropped（#1433 外れの型17番の直し）だ�
   assert.equal(r.state, "bad"); assert.ok(r.why.includes("理由の無い dropped（14日）1行") && r.why.includes("#1433"));
   assert.equal(st({ ...green, droppedNoReason: [] }, "abandoned_work_items").state, "ok");
 });
+t("実物⑱: 竹内さんの頼みを確認なしで閉じた行（#1446 の17行）だけでも赤＝waiting_owner に戻して確認事項へ", () => {
+  const r = st({ ...green, ownerDroppedUnconfirmed: [{ id: 19, title: "試験の効率・質・費用（11/05 竹内さん）", owner: "作業員W1" }] }, "abandoned_work_items");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("竹内さんの確認なしで閉じた竹内さんの頼み（14日）1行") && r.why.includes("e5927f92"));
+  assert.equal(st({ ...green, ownerDroppedUnconfirmed: [] }, "abandoned_work_items").state, "ok");
+});
 console.log(`improve-flow-bottlenecks ok ${ok}`);
