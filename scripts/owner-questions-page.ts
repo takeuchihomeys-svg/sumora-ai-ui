@@ -6,7 +6,7 @@
 //   実行: npx tsx --env-file=.env.local scripts/owner-questions-page.ts [--out=<file.md>] [--answered-days=14] [--limit=300] [--no-db] [--dry] [--mark-shown]
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { mergeForPage, ownerQuestionsPageMd, type PageQuestion } from "./lib/owner-questions-page";
 
@@ -16,7 +16,7 @@ const flag = (k: string) => process.argv.includes(`--${k}`);
 (async () => {
   const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
   let table: PageQuestion[] = [], pending: PageQuestion[] = [];
-  let sbShown: ReturnType<typeof createClient> | null = null;
+  let sbShown: SupabaseClient | null = null;
   if (flag("dry")) {
     table = [
       { id: "aaaaaaaa-0000", topic: "関係の地図", question: "催促の後の番は、まずお詫びの返信からにしますか？", options: ["A: お詫びから", "B: 結果から"], recommended: "A", why: "催促の後の番で竹内さんの一手が割れている", status: "open", priority: 1, created_at: "2026-11-30T01:00:00Z", dedupe_key: "k1" },
