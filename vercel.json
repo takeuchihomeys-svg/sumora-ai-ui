@@ -19,6 +19,33 @@
       "destination": "/giga-chintai.html"
     }
   ],
+  "functions": {
+    "app/api/property-customers/route.ts": { "regions": ["sin1"] },
+    "app/api/property-brain/judge/route.ts": { "regions": ["sin1"] },
+    "app/api/property-brain/search-params/route.ts": { "regions": ["sin1"] },
+    "app/api/human-learn-profile/route.ts": { "regions": ["sin1"] },
+    "app/api/human-motion/route.ts": { "regions": ["sin1"] },
+    "app/api/property-pickups/route.ts": { "regions": ["sin1"] },
+    "app/api/property-search-focus/route.ts": { "regions": ["sin1"] },
+    "app/api/station-map/route.ts": { "regions": ["sin1"] },
+    "app/api/search-audits/route.ts": { "regions": ["sin1"] },
+    "app/api/property-conditions/route.ts": { "regions": ["sin1"] },
+    "app/api/region-map/route.ts": { "regions": ["sin1"] },
+    "app/api/log-property-candidates/route.ts": { "regions": ["sin1"] },
+    "app/api/automation/pending/route.ts": { "regions": ["sin1"] },
+    "app/api/automation/sent-rooms/route.ts": { "regions": ["sin1"] },
+    "app/api/automation/sent-check/route.ts": { "regions": ["sin1"] },
+    "app/api/automation/trigger/route.ts": { "regions": ["sin1"] },
+    "app/api/automation/update/route.ts": { "regions": ["sin1"] },
+    "app/api/station-route-cache/route.ts": { "regions": ["sin1"] },
+    "app/api/line-stations/route.ts": { "regions": ["sin1"] },
+    "app/api/extension-snapshots/route.ts": { "regions": ["sin1"] },
+    "app/api/property-tasks/route.ts": { "regions": ["sin1"] },
+    "app/api/motion-plan/route.ts": { "regions": ["sin1"] },
+    "app/api/itandi-resolve/route.ts": { "regions": ["sin1"] },
+    "app/api/check-property-duplicate/route.ts": { "regions": ["sin1"] },
+    "app/api/screen-watch/route.ts": { "regions": ["sin1"] }
+  },
   "crons": [
     {
       "path": "/api/cron/daily-brief",
