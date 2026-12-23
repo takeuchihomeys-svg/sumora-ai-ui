@@ -56,6 +56,7 @@ import { readTestRun } from "../app/lib/llm-test-mode"; // 2026-12-25 作業員W
 import { SPARE_NOW_ENV, SPARE_PROBLEMS_ENV, SPARE_NONE, assignedSpareProblems, spareAssignMode, spareNowValue, spareProblemsEnvValue, sparePerRepMax } from "../app/lib/exam-spare-problem"; // 2026-12-25 作業員W2（#1680 ③）: OpenAI の余りの送り先を問題ごとに
 import { acquireTestConversation, type TestConvLease } from "./lib/test-conv-lease";
 import { shiftExamText, examShiftDays, shiftRowTexts, shiftLedgerTextOn } from "./lib/brain-exam-dates";
+import { examStageFromProblemMode, loadWatchStatusMap, problemConvStatus } from "./lib/exam-stage-from-problem";
 import { planStopOnDiffOn, planRepDiffers } from "./lib/exam-night";
 import { brainPathCode, judgePath, problemScore, primaryAskIndex, rateByType, aixFamily, judgeCurrentProperty, normalizeDraftCode, judgeFirstPick, type BrainExamOutput, type ProblemScore, type PathCode } from "./lib/brain-exam-score";
 import { similarity } from "../app/lib/property-name-match";
@@ -355,6 +356,7 @@ type LaneLocal = {
   curPc: Record<string, unknown> | null; held: HeldFixture | null; yumaPc: string;
   rawBrainOutputs: Array<Record<string, unknown>>; currentProblemId: string;
   /** 今の問題の元の番（近い番の読みから答えの番を外す・11/10 作業員4） */ currentProblemTurn?: { conv: string; at: string } | null;
+  /** 2026-12-24 W2（EXAM_STAGE_FROM_PROBLEM・既定 off）: 今の問題でブレインに渡す段（off の時は読まない＝proposing 固定のまま） */ curConvStatus?: string;
   /** 2026-12-09 作業員C: 地図の種の前の condition_tiers（種を外した物・undefined＝まだ読んでいない）と、今の問題に入れた項目の数 */ ctRestore?: { id: string; ct: unknown } | null; seedN?: number;
 };
 const newLaneLocal = (conv: string, tag: string, lease: TestConvLease | null, laneFiles: boolean): LaneLocal => ({
@@ -382,6 +384,10 @@ const laneLimiter = new LaneLimiter(CONCURRENCY);
 //   --count-writes（A・B を付けた時も）… 書いた行の数を最後に出す
 //   2026-10-28 指揮役（竹内さんの方針「試験の改善は聞かずに直す」）: A は既定 on。止める時は --no-reuse-fixture か EXAM_REUSE_FIXTURE=off（同じ会話を使う他の担当は、1問の繰り返しが終わるまで待つ＝前は回の間に入れた）
 const REUSE_FIXTURE = !args.includes("--no-reuse-fixture") && (process.env.EXAM_REUSE_FIXTURE ?? "").trim().toLowerCase() !== "off";
+// 2026-12-24 W2（統括役の頼み・KB 246945a7・注は scripts/lib/exam-stage-from-problem.ts）: EXAM_STAGE_FROM_PROBLEM=on|watch の時だけ、ブレインに渡す段を問題のその番の段にする
+//   （①問題の status＝台帳の AIX の記録の段 ②見張りの行 scripts/brain-exam/problem-conv-status.json ③proposing・watch は②を先に）。既定 off＝今まで通り proposing 固定
+const STAGE_FROM_PROBLEM = examStageFromProblemMode(process.env);
+const WATCH_CONV_STATUS = STAGE_FROM_PROBLEM === "off" ? null : loadWatchStatusMap(".");
 const PC_SKIP_SAME = args.includes("--pc-skip-same") || (process.env.EXAM_PC_SKIP_SAME ?? "").trim().toLowerCase() === "on";
 const COUNT_WRITES = PC_SKIP_SAME || args.includes("--count-writes") || args.includes("--reuse-fixture") || REUSE_FIXTURE;
 const writeCount = { msgIns: 0, msgDel: 0, ledgerIns: 0, ledgerDel: 0, pcUpd: 0, pcSkip: 0, reused: 0 };
@@ -1353,6 +1359,8 @@ async function prepareMainBaseline(): Promise<boolean> {
     // 2026-12-16 作業員W3（統括役の決め・#1393）: 段の表の行を外して読む回（EXAM_STAGE_TABLE_DROP・EXAM_ で指紋の外＝前の子にもそのまま渡る）は、
     //   表の段で動いた前の答えと比べない（構成に足す＝前を作り直す・入れた時だけ）
     ...(String(process.env.EXAM_STAGE_TABLE_DROP ?? "").trim() ? { stageTableDrop: String(process.env.EXAM_STAGE_TABLE_DROP).split(/[,\s]+/).filter(Boolean).sort().join(",") } : {}),
+    // 2026-12-24 W2: 段を問題の段にした回（EXAM_STAGE_FROM_PROBLEM・EXAM_ で指紋の外）は、proposing 固定の前の答えと比べない（入れた時だけ構成に足す）
+    ...(STAGE_FROM_PROBLEM !== "off" ? { convStatus: STAGE_FROM_PROBLEM } : {}),
   });
   const ch = B.configHash(cfg);
   // 2026-11-05 作業員8（統括役の了承の 1「前の答えを本番の commit ごとに1回だけ作って使い回す（夜に1回）」・scripts/lib/exam-base-pin.ts）:
@@ -2081,7 +2089,7 @@ async function main() {
   // 2026-11-04 レーンの時はブレインの間だけ線の囲い（inFloorScope）に入れる＝ブレインの読む DB にレーンの線を当てる（1本の時は何もしない）
   const runBrain = (o: Parameters<typeof analyzeConversation>[5], pcOn: boolean) => inFloorScope(() => runInDeepseekScope(async () => {
     setDeepseekScope({ conversationId: S().conv, mark: { kind: "all" } });
-    return analyzeConversation(S().conv, true, "proposing", pcOn ? S().yumaPc : null, "brain", o);
+    return analyzeConversation(S().conv, true, STAGE_FROM_PROBLEM === "off" ? "proposing" : (S().curConvStatus ?? "proposing"), pcOn ? S().yumaPc : null, "brain", o);
   }) as unknown as Promise<Record<string, unknown> | null>);
   // 10/09（q060 の条件の行の混ざり）: 写した後でも、ブレインを回す間に他の担当が YUMA の条件の行を書き換えることがある。
   //   回す直前に読み直して違えば写し直す（ensurePc）・回した後にも読み直し（要約の書き戻しの列は除く）、違えばその問題を回し直す（最大2回）
@@ -2167,6 +2175,8 @@ async function main() {
     // 2026-11-05 作業員1（統括役の (c)・入力が同じ回の写しと片付けを軽くする前に、回ごとの段の時間を測る）: row.timing＝回の始めからの ms
     const T0 = performance.now(); const tm: Record<string, number> = {}; const mark = (k: string) => { tm[k] = Math.round(performance.now() - T0); }; // Date.now は試験の時計（exam-clock）で動かされる＝本物の経過は performance.now
     S().currentProblemId = p.id;
+    // 2026-12-24 W2（EXAM_STAGE_FROM_PROBLEM・既定 off）: この問題でブレインに渡す段と出所を決め、答えの行にも残す（off は何もしない＝行も今と同じ）
+    if (STAGE_FROM_PROBLEM !== "off") { const cs = problemConvStatus(p, WATCH_CONV_STATUS, { watchFirst: STAGE_FROM_PROBLEM === "watch" }); S().curConvStatus = cs.status; (row as ResultRow & { convStatus?: { status: string; src: string } }).convStatus = { status: cs.status, src: cs.src }; }
     S().currentProblemTurn = p.conv && p.at ? { conv: p.conv, at: p.at } : null; // 11/10 作業員4: 近い番の読みは元の会話を外し元の番より前だけ（答えの漏れ・leakSafeKeyedBody）
     setCassetteTag({ problem: p.id, rep: String(rep) });
     process.env.BRAIN_JUDGE_EXAMPLES_EXCLUDE_CONV = p.conv; // 10/13 判断の手本: 問題の元の会話の番は手本に入れない（答えが漏れない）

@@ -1,0 +1,1494 @@
+{
+ "note": "試験の段を問題の status にする道具（EXAM_STAGE_FROM_PROBLEM）の見張りの段。id と段だけ。作り直し: npx tsx --env-file=.env.local scripts/exam-stage-from-problem.ts --build",
+ "builtAt": "2026-12-23T23:17:45.827Z",
+ "items": {
+  "q013": {
+   "watchId": 3487,
+   "status": null,
+   "turnAt": "2026-09-13T05:36:21.882+00:00",
+   "by": "turn"
+  },
+  "q014": {
+   "watchId": 3488,
+   "status": "viewing",
+   "turnAt": "2026-09-13T05:41:48.867+00:00",
+   "by": "turn"
+  },
+  "q018": {
+   "watchId": 10,
+   "status": "proposing",
+   "turnAt": "2026-09-30T13:36:14.464+00:00",
+   "by": "turn"
+  },
+  "q019": {
+   "watchId": 3710,
+   "status": "proposing",
+   "turnAt": "2026-09-23T19:29:51.788+00:00",
+   "by": "turn"
+  },
+  "q020": {
+   "watchId": 541,
+   "status": "hearing",
+   "turnAt": "2026-10-03T09:47:40.602+00:00",
+   "by": "turn"
+  },
+  "q021": {
+   "watchId": 3623,
+   "status": "hearing",
+   "turnAt": "2026-09-18T17:05:34.847+00:00",
+   "by": "turn"
+  },
+  "q035": {
+   "watchId": 3633,
+   "status": "proposing",
+   "turnAt": "2026-09-20T13:28:36.57+00:00",
+   "by": "turn"
+  },
+  "q065": {
+   "watchId": 3342,
+   "status": "property_recommendation",
+   "turnAt": "2026-09-05T17:53:21.387+00:00",
+   "by": "turn"
+  },
+  "q066": {
+   "watchId": 3353,
+   "status": "first_reply",
+   "turnAt": "2026-09-06T07:25:06.33+00:00",
+   "by": "turn"
+  },
+  "q067": {
+   "watchId": 3354,
+   "status": "first_reply",
+   "turnAt": "2026-09-06T07:32:34.633+00:00",
+   "by": "turn"
+  },
+  "q070": {
+   "watchId": 3491,
+   "status": "proposing",
+   "turnAt": "2026-09-14T03:59:10.504+00:00",
+   "by": "turn"
+  },
+  "q071": {
+   "watchId": 1054,
+   "status": "proposing",
+   "turnAt": "2026-10-05T14:07:21.641+00:00",
+   "by": "turn"
+  },
+  "q089": {
+   "watchId": 867,
+   "status": "proposing",
+   "turnAt": "2026-10-05T02:58:54.452+00:00",
+   "by": "turn"
+  },
+  "q094": {
+   "watchId": 3722,
+   "status": "hearing",
+   "turnAt": "2026-09-24T05:24:22.798+00:00",
+   "by": "turn"
+  },
+  "q101": {
+   "watchId": 3454,
+   "status": "condition_hearing",
+   "turnAt": "2026-09-09T08:59:59.84+00:00",
+   "by": "turn"
+  },
+  "q103": {
+   "watchId": 3368,
+   "status": "first_reply",
+   "turnAt": "2026-09-06T13:37:19.494+00:00",
+   "by": "turn"
+  },
+  "q112": {
+   "watchId": 3486,
+   "status": null,
+   "turnAt": "2026-09-11T03:14:36.197+00:00",
+   "by": "turn"
+  },
+  "q117": {
+   "watchId": 3568,
+   "status": "proposing",
+   "turnAt": "2026-09-16T00:21:04.62+00:00",
+   "by": "turn"
+  },
+  "q118": {
+   "watchId": 3464,
+   "status": "property_search",
+   "turnAt": "2026-09-09T12:48:55.902+00:00",
+   "by": "turn"
+  },
+  "q119": {
+   "watchId": 3365,
+   "status": "hearing",
+   "turnAt": "2026-09-06T12:59:19.169+00:00",
+   "by": "turn"
+  },
+  "q125": {
+   "watchId": 3756,
+   "status": "proposing",
+   "turnAt": "2026-09-28T02:30:21.66+00:00",
+   "by": "turn"
+  },
+  "q137": {
+   "watchId": 3469,
+   "status": "property_recommendation",
+   "turnAt": "2026-09-10T10:53:31.034+00:00",
+   "by": "turn"
+  },
+  "q171": {
+   "watchId": 3526,
+   "status": "property_search",
+   "turnAt": "2026-09-13T03:50:38.988+00:00",
+   "by": "turn"
+  },
+  "q178": {
+   "watchId": 3470,
+   "status": "property_recommendation",
+   "turnAt": "2026-09-10T13:33:42.111+00:00",
+   "by": "turn"
+  },
+  "q185": {
+   "watchId": 2322,
+   "status": null,
+   "turnAt": "2026-08-26T07:59:57.154+00:00",
+   "by": "turn"
+  },
+  "q187": {
+   "watchId": 3583,
+   "status": "proposing",
+   "turnAt": "2026-09-17T01:30:49.152+00:00",
+   "by": "turn"
+  },
+  "q204": {
+   "watchId": 8873,
+   "status": "proposing",
+   "turnAt": "2026-10-28T07:21:24.38+00:00",
+   "by": "turn"
+  },
+  "q324": {
+   "watchId": 8289,
+   "status": "availability_check",
+   "turnAt": "2026-10-26T13:06:51.653+00:00",
+   "by": "turn"
+  },
+  "q340": {
+   "watchId": 3786,
+   "status": "proposing",
+   "turnAt": "2026-09-30T09:39:34.173+00:00",
+   "by": "turn"
+  },
+  "q342": {
+   "watchId": 2253,
+   "status": null,
+   "turnAt": "2026-08-23T23:30:22.429+00:00",
+   "by": "turn"
+  },
+  "q343": {
+   "watchId": 2322,
+   "status": null,
+   "turnAt": "2026-08-26T07:59:57.154+00:00",
+   "by": "turn"
+  },
+  "q345": {
+   "watchId": 10875,
+   "status": "proposing",
+   "turnAt": "2026-11-04T10:17:54.048+00:00",
+   "by": "turn"
+  },
+  "q347": {
+   "watchId": 10919,
+   "status": "proposing",
+   "turnAt": "2026-11-04T12:32:23.778+00:00",
+   "by": "turn"
+  },
+  "q353": {
+   "watchId": 8778,
+   "status": "proposing",
+   "turnAt": "2026-10-28T05:30:55.348+00:00",
+   "by": "turn"
+  },
+  "q355": {
+   "watchId": 8873,
+   "status": "proposing",
+   "turnAt": "2026-10-28T07:21:24.38+00:00",
+   "by": "turn"
+  },
+  "q362": {
+   "watchId": 9002,
+   "status": "proposing",
+   "turnAt": "2026-10-28T18:29:49.824+00:00",
+   "by": "turn"
+  },
+  "q365": {
+   "watchId": 9176,
+   "status": "proposing",
+   "turnAt": "2026-10-29T05:57:46.481+00:00",
+   "by": "turn"
+  },
+  "q390": {
+   "watchId": 11203,
+   "status": "hearing",
+   "turnAt": "2026-11-05T06:06:33.544+00:00",
+   "by": "turn"
+  },
+  "q394": {
+   "watchId": 8293,
+   "status": "availability_check",
+   "turnAt": "2026-10-26T22:20:21.699+00:00",
+   "by": "turn"
+  },
+  "q395": {
+   "watchId": 7931,
+   "status": "proposing",
+   "turnAt": "2026-10-25T09:27:17.818+00:00",
+   "by": "turn"
+  },
+  "q407": {
+   "watchId": 12196,
+   "status": "proposing",
+   "turnAt": "2026-11-07T08:08:24.651+00:00",
+   "by": "turn"
+  },
+  "q408": {
+   "watchId": 12795,
+   "status": "proposing",
+   "turnAt": "2026-11-09T08:36:58.935+00:00",
+   "by": "turn"
+  },
+  "q410": {
+   "watchId": 12348,
+   "status": "proposing",
+   "turnAt": "2026-11-08T04:38:12.58+00:00",
+   "by": "turn"
+  },
+  "q413": {
+   "watchId": 5950,
+   "status": "proposing",
+   "turnAt": "2026-10-17T05:29:21.439+00:00",
+   "by": "turn"
+  },
+  "q432": {
+   "watchId": 11154,
+   "status": "hearing",
+   "turnAt": "2026-11-05T05:17:10.959+00:00",
+   "by": "turn"
+  },
+  "q433": {
+   "watchId": 12240,
+   "status": "hearing",
+   "turnAt": "2026-11-07T17:12:18.825+00:00",
+   "by": "turn"
+  },
+  "q434": {
+   "watchId": 12306,
+   "status": "hearing",
+   "turnAt": "2026-11-08T01:50:06.589+00:00",
+   "by": "turn"
+  },
+  "q445": {
+   "watchId": 3290,
+   "status": "property_recommendation",
+   "turnAt": "2026-09-06T07:47:11.009+00:00",
+   "by": "turn"
+  },
+  "q448": {
+   "watchId": 8297,
+   "status": "proposing",
+   "turnAt": "2026-10-26T23:11:09.541+00:00",
+   "by": "turn"
+  },
+  "q452": {
+   "watchId": 11482,
+   "status": "availability_check",
+   "turnAt": "2026-11-05T10:11:38.671+00:00",
+   "by": "turn"
+  },
+  "q453": {
+   "watchId": 5331,
+   "status": "hearing",
+   "turnAt": "2026-10-15T09:31:23.524+00:00",
+   "by": "turn"
+  },
+  "q457": {
+   "watchId": 848,
+   "status": "proposing",
+   "turnAt": "2026-10-05T02:03:18.039+00:00",
+   "by": "turn"
+  },
+  "q465": {
+   "watchId": 5185,
+   "status": "proposing",
+   "turnAt": "2026-10-15T03:40:10.973+00:00",
+   "by": "turn"
+  },
+  "q467": {
+   "watchId": 3881,
+   "status": "property_recommendation",
+   "turnAt": "2026-10-09T05:54:10.217+00:00",
+   "by": "turn"
+  },
+  "q468": {
+   "watchId": 6247,
+   "status": "hearing",
+   "turnAt": "2026-10-18T13:02:01.633+00:00",
+   "by": "turn"
+  },
+  "q471": {
+   "watchId": 5525,
+   "status": "proposing",
+   "turnAt": "2026-10-16T03:22:16.495+00:00",
+   "by": "turn"
+  },
+  "q476": {
+   "watchId": 789,
+   "status": "proposing",
+   "turnAt": "2026-10-04T15:39:19.585+00:00",
+   "by": "turn"
+  },
+  "q477": {
+   "watchId": 783,
+   "status": "proposing",
+   "turnAt": "2026-10-04T14:47:25.44+00:00",
+   "by": "turn"
+  },
+  "q481": {
+   "watchId": 7560,
+   "status": "proposing",
+   "turnAt": "2026-10-23T12:43:29.631+00:00",
+   "by": "turn"
+  },
+  "q482": {
+   "watchId": 13725,
+   "status": "proposing",
+   "turnAt": "2026-11-12T05:55:47.463+00:00",
+   "by": "turn"
+  },
+  "q483": {
+   "watchId": 11827,
+   "status": "proposing",
+   "turnAt": "2026-11-06T06:19:34.762+00:00",
+   "by": "turn"
+  },
+  "q484": {
+   "watchId": 7570,
+   "status": "proposing",
+   "turnAt": "2026-10-23T17:39:52.831+00:00",
+   "by": "turn"
+  },
+  "q489": {
+   "watchId": 15056,
+   "status": "proposing",
+   "turnAt": "2026-11-16T04:11:52.592+00:00",
+   "by": "turn"
+  },
+  "q497": {
+   "watchId": 17127,
+   "status": "proposing",
+   "turnAt": "2026-11-21T10:19:17.201+00:00",
+   "by": "turn"
+  },
+  "q510": {
+   "watchId": 6512,
+   "status": "proposing",
+   "turnAt": "2026-10-19T15:01:56.627+00:00",
+   "by": "turn"
+  },
+  "q511": {
+   "watchId": 7597,
+   "status": "proposing",
+   "turnAt": "2026-10-23T14:36:27.145+00:00",
+   "by": "turn"
+  },
+  "q512": {
+   "watchId": 16740,
+   "status": "proposing",
+   "turnAt": "2026-11-20T09:06:37.404+00:00",
+   "by": "turn"
+  },
+  "q545": {
+   "watchId": 3618,
+   "status": "proposing",
+   "turnAt": "2026-09-18T15:02:04.564+00:00",
+   "by": "turn"
+  },
+  "q546": {
+   "watchId": 4653,
+   "status": "proposing",
+   "turnAt": "2026-10-12T12:26:07.581+00:00",
+   "by": "turn"
+  },
+  "q547": {
+   "watchId": 3639,
+   "status": "proposing",
+   "turnAt": "2026-09-20T08:13:33.85+00:00",
+   "by": "turn"
+  },
+  "q548": {
+   "watchId": 1475,
+   "status": "proposing",
+   "turnAt": "2026-10-08T03:46:04.87+00:00",
+   "by": "turn"
+  },
+  "q549": {
+   "watchId": 3646,
+   "status": "proposing",
+   "turnAt": "2026-09-20T07:33:32.739+00:00",
+   "by": "turn"
+  },
+  "q553": {
+   "watchId": 19476,
+   "status": "proposing",
+   "turnAt": "2026-12-03T03:30:26.386+00:00",
+   "by": "id"
+  },
+  "q554": {
+   "watchId": 19713,
+   "status": "proposing",
+   "turnAt": "2026-12-03T09:52:49.572+00:00",
+   "by": "id"
+  },
+  "q559": {
+   "watchId": 5028,
+   "status": null,
+   "turnAt": "2026-10-14T08:14:43.354+00:00",
+   "by": "turn"
+  },
+  "q564": {
+   "watchId": 20016,
+   "status": "proposing",
+   "turnAt": "2026-12-04T06:48:19.514+00:00",
+   "by": "id"
+  },
+  "q565": {
+   "watchId": 21342,
+   "status": "proposing",
+   "turnAt": "2026-12-08T09:40:33.042+00:00",
+   "by": "id"
+  },
+  "q567": {
+   "watchId": 20044,
+   "status": "proposing",
+   "turnAt": "2026-12-04T07:20:04.602+00:00",
+   "by": "id"
+  },
+  "q569": {
+   "watchId": 21311,
+   "status": "proposing",
+   "turnAt": "2026-12-08T09:18:00.252+00:00",
+   "by": "id"
+  },
+  "q570": {
+   "watchId": 20807,
+   "status": "viewing",
+   "turnAt": "2026-12-07T07:25:07.089+00:00",
+   "by": "id"
+  },
+  "q573": {
+   "watchId": 16866,
+   "status": "proposing",
+   "turnAt": "2026-11-20T19:41:20.692+00:00",
+   "by": "turn"
+  },
+  "q580": {
+   "watchId": 20613,
+   "status": "proposing",
+   "turnAt": "2026-12-06T09:25:01.66+00:00",
+   "by": "id"
+  },
+  "q581": {
+   "watchId": 20967,
+   "status": "proposing",
+   "turnAt": "2026-12-07T14:32:41.396+00:00",
+   "by": "id"
+  },
+  "q584": {
+   "watchId": 22003,
+   "status": "proposing",
+   "turnAt": "2026-12-09T16:30:13.358+00:00",
+   "by": "turn"
+  },
+  "q587": {
+   "watchId": 22160,
+   "status": "viewing",
+   "turnAt": "2026-12-10T03:28:00.105+00:00",
+   "by": "id"
+  },
+  "q591": {
+   "watchId": 22189,
+   "status": "proposing",
+   "turnAt": "2026-12-10T04:32:45.122+00:00",
+   "by": "turn"
+  },
+  "q592": {
+   "watchId": 20798,
+   "status": "proposing",
+   "turnAt": "2026-12-07T07:16:01.852+00:00",
+   "by": "id"
+  },
+  "q593": {
+   "watchId": 21488,
+   "status": "proposing",
+   "turnAt": "2026-12-09T02:01:23.608+00:00",
+   "by": "id"
+  },
+  "q594": {
+   "watchId": 14763,
+   "status": "viewing",
+   "turnAt": "2026-11-15T03:25:31.207+00:00",
+   "by": "turn"
+  },
+  "q595": {
+   "watchId": 22189,
+   "status": "proposing",
+   "turnAt": "2026-12-10T04:32:45.122+00:00",
+   "by": "turn"
+  },
+  "q596": {
+   "watchId": 22198,
+   "status": "hearing",
+   "turnAt": "2026-12-10T04:47:59.644+00:00",
+   "by": "id"
+  },
+  "q597": {
+   "watchId": 22221,
+   "status": "viewing",
+   "turnAt": "2026-12-10T07:07:36.425+00:00",
+   "by": "id"
+  },
+  "q600": {
+   "watchId": 22012,
+   "status": "proposing",
+   "turnAt": "2026-12-09T23:20:04.852+00:00",
+   "by": "turn"
+  },
+  "q603": {
+   "watchId": 16560,
+   "status": "hearing",
+   "turnAt": "2026-11-20T03:16:27.03+00:00",
+   "by": "turn"
+  },
+  "q604": {
+   "watchId": 20660,
+   "status": "proposing",
+   "turnAt": "2026-12-06T14:09:40.988+00:00",
+   "by": "id"
+  },
+  "q609": {
+   "watchId": 22402,
+   "status": "proposing",
+   "turnAt": "2026-12-10T09:03:54.311+00:00",
+   "by": "id"
+  },
+  "q614": {
+   "watchId": 14556,
+   "status": "viewing",
+   "turnAt": "2026-11-13T23:09:54.104+00:00",
+   "by": "turn"
+  },
+  "q617": {
+   "watchId": 14768,
+   "status": "proposing",
+   "turnAt": "2026-11-15T03:49:37.295+00:00",
+   "by": "turn"
+  },
+  "q618": {
+   "watchId": 14736,
+   "status": "viewing",
+   "turnAt": "2026-11-15T03:09:18.651+00:00",
+   "by": "turn"
+  },
+  "q622": {
+   "watchId": 19183,
+   "status": "proposing",
+   "turnAt": "2026-12-02T04:34:19.007+00:00",
+   "by": "id"
+  },
+  "q627": {
+   "watchId": 14602,
+   "status": "proposing",
+   "turnAt": "2026-11-14T02:54:25.366+00:00",
+   "by": "turn"
+  },
+  "q628": {
+   "watchId": 17208,
+   "status": "proposing",
+   "turnAt": "2026-11-22T05:35:00.933+00:00",
+   "by": "turn"
+  },
+  "q630": {
+   "watchId": 21866,
+   "status": "viewing",
+   "turnAt": "2026-12-09T09:28:20.815+00:00",
+   "by": "id"
+  },
+  "q636": {
+   "watchId": 21004,
+   "status": "hearing",
+   "turnAt": "2026-12-07T14:12:16.353+00:00",
+   "by": "id"
+  },
+  "q637": {
+   "watchId": 21626,
+   "status": "proposing",
+   "turnAt": "2026-12-09T04:23:04.411+00:00",
+   "by": "id"
+  },
+  "q638": {
+   "watchId": 23580,
+   "status": "proposing",
+   "turnAt": "2026-12-14T08:53:25.198+00:00",
+   "by": "id"
+  },
+  "q641": {
+   "watchId": 22514,
+   "status": "proposing",
+   "turnAt": "2026-12-10T13:29:54.893+00:00",
+   "by": "id"
+  },
+  "q642": {
+   "watchId": 11873,
+   "status": "viewing",
+   "turnAt": "2026-11-06T07:55:22.078+00:00",
+   "by": "turn"
+  },
+  "q648": {
+   "watchId": 21114,
+   "status": "proposing",
+   "turnAt": "2026-12-08T03:25:48.594+00:00",
+   "by": "id"
+  },
+  "q652": {
+   "watchId": 19778,
+   "status": "proposing",
+   "turnAt": "2026-12-03T21:04:30.342+00:00",
+   "by": "id"
+  },
+  "q653": {
+   "watchId": 23330,
+   "status": "viewing",
+   "turnAt": "2026-12-13T15:15:57.515+00:00",
+   "by": "turn"
+  },
+  "q654": {
+   "watchId": 22928,
+   "status": "proposing",
+   "turnAt": "2026-12-12T00:40:31.052+00:00",
+   "by": "id"
+  },
+  "q655": {
+   "watchId": 20319,
+   "status": "hearing",
+   "turnAt": "2026-12-04T13:48:34.856+00:00",
+   "by": "id"
+  },
+  "q656": {
+   "watchId": 23987,
+   "status": "hearing",
+   "turnAt": "2026-12-15T15:18:58.021+00:00",
+   "by": "turn"
+  },
+  "q657": {
+   "watchId": 24133,
+   "status": "hearing",
+   "turnAt": "2026-12-16T06:31:04.165+00:00",
+   "by": "id"
+  },
+  "q658": {
+   "watchId": 20624,
+   "status": "proposing",
+   "turnAt": "2026-12-06T11:45:43.153+00:00",
+   "by": "turn"
+  },
+  "q659": {
+   "watchId": 20696,
+   "status": "proposing",
+   "turnAt": "2026-12-07T00:52:41.301+00:00",
+   "by": "turn"
+  },
+  "q660": {
+   "watchId": 24051,
+   "status": "proposing",
+   "turnAt": "2026-12-16T04:59:16.222+00:00",
+   "by": "turn"
+  },
+  "q661": {
+   "watchId": 21490,
+   "status": "proposing",
+   "turnAt": "2026-12-09T02:00:58.316+00:00",
+   "by": "id"
+  },
+  "q662": {
+   "watchId": 22621,
+   "status": "viewing",
+   "turnAt": "2026-12-11T04:27:44.961+00:00",
+   "by": "id"
+  },
+  "q665": {
+   "watchId": 20123,
+   "status": "proposing",
+   "turnAt": "2026-12-04T08:25:28.887+00:00",
+   "by": "id"
+  },
+  "q666": {
+   "watchId": 20380,
+   "status": "viewing",
+   "turnAt": "2026-12-05T03:09:24.177+00:00",
+   "by": "id"
+  },
+  "q668": {
+   "watchId": 22654,
+   "status": "viewing",
+   "turnAt": "2026-12-11T05:08:46.454+00:00",
+   "by": "id"
+  },
+  "q671": {
+   "watchId": 25033,
+   "status": "proposing",
+   "turnAt": "2026-12-18T05:23:33.964+00:00",
+   "by": "id"
+  },
+  "q672": {
+   "watchId": 25635,
+   "status": "proposing",
+   "turnAt": "2026-12-19T09:47:28.041+00:00",
+   "by": "id"
+  },
+  "q674": {
+   "watchId": 19240,
+   "status": "proposing",
+   "turnAt": "2026-12-02T05:38:06.846+00:00",
+   "by": "id"
+  },
+  "q677": {
+   "watchId": 24305,
+   "status": "viewing",
+   "turnAt": "2026-12-16T09:32:29.631+00:00",
+   "by": "id"
+  },
+  "q679": {
+   "watchId": 19254,
+   "status": "proposing",
+   "turnAt": "2026-12-02T07:06:29.375+00:00",
+   "by": "id"
+  },
+  "q681": {
+   "watchId": 20054,
+   "status": "proposing",
+   "turnAt": "2026-12-04T07:24:15.591+00:00",
+   "by": "id"
+  },
+  "q682": {
+   "watchId": 20465,
+   "status": "proposing",
+   "turnAt": "2026-12-05T07:51:34.998+00:00",
+   "by": "id"
+  },
+  "q685": {
+   "watchId": 21886,
+   "status": "viewing",
+   "turnAt": "2026-12-09T10:53:49.012+00:00",
+   "by": "id"
+  },
+  "q686": {
+   "watchId": 22837,
+   "status": "viewing",
+   "turnAt": "2026-12-11T09:04:39.836+00:00",
+   "by": "id"
+  },
+  "q687": {
+   "watchId": 22893,
+   "status": "proposing",
+   "turnAt": "2026-12-11T11:36:52.831+00:00",
+   "by": "id"
+  },
+  "q690": {
+   "watchId": 23096,
+   "status": "proposing",
+   "turnAt": "2026-12-12T05:02:44.825+00:00",
+   "by": "id"
+  },
+  "q691": {
+   "watchId": 23190,
+   "status": "proposing",
+   "turnAt": "2026-12-12T08:33:02.739+00:00",
+   "by": "id"
+  },
+  "q692": {
+   "watchId": 23417,
+   "status": "proposing",
+   "turnAt": "2026-12-14T03:19:46.387+00:00",
+   "by": "id"
+  },
+  "q693": {
+   "watchId": 23801,
+   "status": "property_recommendation",
+   "turnAt": "2026-12-15T03:43:41.368+00:00",
+   "by": "id"
+  },
+  "q694": {
+   "watchId": 23818,
+   "status": "viewing",
+   "turnAt": "2026-12-15T03:49:34.452+00:00",
+   "by": "id"
+  },
+  "q695": {
+   "watchId": 24140,
+   "status": "proposing",
+   "turnAt": "2026-12-16T06:57:31.863+00:00",
+   "by": "id"
+  },
+  "q696": {
+   "watchId": 24300,
+   "status": "proposing",
+   "turnAt": "2026-12-16T09:31:52.591+00:00",
+   "by": "id"
+  },
+  "q697": {
+   "watchId": 19306,
+   "status": "proposing",
+   "turnAt": "2026-12-02T10:08:45.975+00:00",
+   "by": "id"
+  },
+  "q698": {
+   "watchId": 19841,
+   "status": "proposing",
+   "turnAt": "2026-12-04T02:13:06.564+00:00",
+   "by": "id"
+  },
+  "q699": {
+   "watchId": 19154,
+   "status": "proposing",
+   "turnAt": "2026-12-02T02:01:14.022+00:00",
+   "by": "id"
+  },
+  "q700": {
+   "watchId": 21240,
+   "status": "viewing",
+   "turnAt": "2026-12-08T08:16:16.084+00:00",
+   "by": "id"
+  },
+  "q701": {
+   "watchId": 25647,
+   "status": "proposing",
+   "turnAt": "2026-12-19T10:34:07.647+00:00",
+   "by": "id"
+  },
+  "q702": {
+   "watchId": 25667,
+   "status": "hearing",
+   "turnAt": "2026-12-19T11:17:57.797+00:00",
+   "by": "id"
+  },
+  "q703": {
+   "watchId": 21025,
+   "status": "proposing",
+   "turnAt": "2026-12-08T00:15:19.045+00:00",
+   "by": "id"
+  },
+  "q704": {
+   "watchId": 23039,
+   "status": "viewing",
+   "turnAt": "2026-12-12T03:11:10.243+00:00",
+   "by": "id"
+  },
+  "q705": {
+   "watchId": 25108,
+   "status": "proposing",
+   "turnAt": "2026-12-18T08:55:18.772+00:00",
+   "by": "id"
+  },
+  "q706": {
+   "watchId": 24138,
+   "status": "proposing",
+   "turnAt": "2026-12-16T06:57:24.536+00:00",
+   "by": "id"
+  },
+  "q707": {
+   "watchId": 19172,
+   "status": "viewing",
+   "turnAt": "2026-12-02T03:24:43.816+00:00",
+   "by": "id"
+  },
+  "q709": {
+   "watchId": 19963,
+   "status": "proposing",
+   "turnAt": "2026-12-04T04:53:11.505+00:00",
+   "by": "id"
+  },
+  "q710": {
+   "watchId": 19461,
+   "status": "proposing",
+   "turnAt": "2026-12-03T02:20:27.923+00:00",
+   "by": "id"
+  },
+  "q711": {
+   "watchId": 23441,
+   "status": "viewing",
+   "turnAt": "2026-12-14T03:45:24.773+00:00",
+   "by": "id"
+  },
+  "q712": {
+   "watchId": 21561,
+   "status": "proposing",
+   "turnAt": "2026-12-09T02:39:30.317+00:00",
+   "by": "id"
+  },
+  "q713": {
+   "watchId": 22578,
+   "status": "viewing",
+   "turnAt": "2026-12-11T02:19:27.09+00:00",
+   "by": "id"
+  },
+  "q714": {
+   "watchId": 22591,
+   "status": "viewing",
+   "turnAt": "2026-12-11T02:24:06.853+00:00",
+   "by": "id"
+  },
+  "q715": {
+   "watchId": 21184,
+   "status": "proposing",
+   "turnAt": "2026-12-08T07:05:29.385+00:00",
+   "by": "id"
+  },
+  "q716": {
+   "watchId": 24774,
+   "status": "proposing",
+   "turnAt": "2026-12-17T14:46:41.505+00:00",
+   "by": "id"
+  },
+  "q717": {
+   "watchId": 25164,
+   "status": "viewing",
+   "turnAt": "2026-12-18T10:43:46.039+00:00",
+   "by": "id"
+  },
+  "q718": {
+   "watchId": 20299,
+   "status": "proposing",
+   "turnAt": "2026-12-04T23:50:45.513+00:00",
+   "by": "id"
+  },
+  "q719": {
+   "watchId": 19605,
+   "status": "viewing",
+   "turnAt": "2026-12-03T07:58:21.534+00:00",
+   "by": "id"
+  },
+  "q720": {
+   "watchId": 23297,
+   "status": "proposing",
+   "turnAt": "2026-12-13T03:17:06.009+00:00",
+   "by": "id"
+  },
+  "q721": {
+   "watchId": 21690,
+   "status": "proposing",
+   "turnAt": "2026-12-09T05:33:13.04+00:00",
+   "by": "id"
+  },
+  "q722": {
+   "watchId": 20727,
+   "status": "proposing",
+   "turnAt": "2026-12-07T02:53:06.404+00:00",
+   "by": "id"
+  },
+  "q723": {
+   "watchId": 19698,
+   "status": "proposing",
+   "turnAt": "2026-12-03T09:39:59.694+00:00",
+   "by": "id"
+  },
+  "q724": {
+   "watchId": 25711,
+   "status": "proposing",
+   "turnAt": "2026-12-19T12:41:17.695+00:00",
+   "by": "id"
+  },
+  "q725": {
+   "watchId": 25614,
+   "status": "proposing",
+   "turnAt": "2026-12-19T04:38:36.805+00:00",
+   "by": "id"
+  },
+  "q726": {
+   "watchId": 24594,
+   "status": "hearing",
+   "turnAt": "2026-12-17T07:48:47.582+00:00",
+   "by": "id"
+  },
+  "q727": {
+   "watchId": 23025,
+   "status": "proposing",
+   "turnAt": "2026-12-12T03:06:45.967+00:00",
+   "by": "id"
+  },
+  "q728": {
+   "watchId": 21119,
+   "status": "hearing",
+   "turnAt": "2026-12-08T03:41:20.577+00:00",
+   "by": "id"
+  },
+  "q729": {
+   "watchId": 21515,
+   "status": "proposing",
+   "turnAt": "2026-12-09T02:12:26.53+00:00",
+   "by": "id"
+  },
+  "q730": {
+   "watchId": 19854,
+   "status": "proposing",
+   "turnAt": "2026-12-04T02:51:16.646+00:00",
+   "by": "id"
+  },
+  "q731": {
+   "watchId": 19693,
+   "status": "proposing",
+   "turnAt": "2026-12-03T09:31:09.726+00:00",
+   "by": "id"
+  },
+  "q732": {
+   "watchId": 21801,
+   "status": "proposing",
+   "turnAt": "2026-12-09T07:43:38.198+00:00",
+   "by": "id"
+  },
+  "q733": {
+   "watchId": 22691,
+   "status": "proposing",
+   "turnAt": "2026-12-11T06:24:30.797+00:00",
+   "by": "id"
+  },
+  "q734": {
+   "watchId": 23844,
+   "status": "property_recommendation",
+   "turnAt": "2026-12-15T04:11:34.66+00:00",
+   "by": "id"
+  },
+  "q735": {
+   "watchId": 24790,
+   "status": "hearing",
+   "turnAt": "2026-12-17T14:44:55.209+00:00",
+   "by": "id"
+  },
+  "q736": {
+   "watchId": 24323,
+   "status": "proposing",
+   "turnAt": "2026-12-16T09:43:48.839+00:00",
+   "by": "id"
+  },
+  "q737": {
+   "watchId": 20865,
+   "status": "proposing",
+   "turnAt": "2026-12-07T07:58:37.555+00:00",
+   "by": "id"
+  },
+  "q738": {
+   "watchId": 20366,
+   "status": "proposing",
+   "turnAt": "2026-12-05T02:42:34.694+00:00",
+   "by": "id"
+  },
+  "q739": {
+   "watchId": 25237,
+   "status": "viewing",
+   "turnAt": "2026-12-18T12:38:56.837+00:00",
+   "by": "id"
+  },
+  "q740": {
+   "watchId": 20710,
+   "status": "proposing",
+   "turnAt": "2026-12-07T01:59:31.323+00:00",
+   "by": "id"
+  },
+  "q741": {
+   "watchId": 19737,
+   "status": "proposing",
+   "turnAt": "2026-12-03T10:12:55.092+00:00",
+   "by": "id"
+  },
+  "q742": {
+   "watchId": 20333,
+   "status": "proposing",
+   "turnAt": "2026-12-05T00:50:41.79+00:00",
+   "by": "id"
+  },
+  "q743": {
+   "watchId": 19282,
+   "status": "viewing",
+   "turnAt": "2026-12-02T08:37:38.926+00:00",
+   "by": "id"
+  },
+  "q744": {
+   "watchId": 24535,
+   "status": "proposing",
+   "turnAt": "2026-12-17T05:15:41.759+00:00",
+   "by": "id"
+  },
+  "q745": {
+   "watchId": 22985,
+   "status": "proposing",
+   "turnAt": "2026-12-12T01:51:14.041+00:00",
+   "by": "id"
+  },
+  "q746": {
+   "watchId": 20810,
+   "status": "viewing",
+   "turnAt": "2026-12-07T07:25:26.324+00:00",
+   "by": "id"
+  },
+  "q747": {
+   "watchId": 20762,
+   "status": "proposing",
+   "turnAt": "2026-12-07T06:48:52.572+00:00",
+   "by": "id"
+  },
+  "q748": {
+   "watchId": 24274,
+   "status": "proposing",
+   "turnAt": "2026-12-16T08:49:40.472+00:00",
+   "by": "id"
+  },
+  "q749": {
+   "watchId": 21049,
+   "status": "proposing",
+   "turnAt": "2026-12-08T01:47:08.39+00:00",
+   "by": "id"
+  },
+  "q750": {
+   "watchId": 22492,
+   "status": "proposing",
+   "turnAt": "2026-12-10T11:01:40.535+00:00",
+   "by": "id"
+  },
+  "q751": {
+   "watchId": 20083,
+   "status": "proposing",
+   "turnAt": "2026-12-04T07:33:35.592+00:00",
+   "by": "id"
+  },
+  "q752": {
+   "watchId": 20446,
+   "status": "proposing",
+   "turnAt": "2026-12-05T07:43:13.528+00:00",
+   "by": "id"
+  },
+  "q753": {
+   "watchId": 22899,
+   "status": "proposing",
+   "turnAt": "2026-12-11T11:41:12.042+00:00",
+   "by": "id"
+  },
+  "q754": {
+   "watchId": 21230,
+   "status": "proposing",
+   "turnAt": "2026-12-08T08:15:12.454+00:00",
+   "by": "id"
+  },
+  "q755": {
+   "watchId": 23393,
+   "status": "property_recommendation",
+   "turnAt": "2026-12-14T02:40:30.453+00:00",
+   "by": "id"
+  },
+  "q756": {
+   "watchId": 24080,
+   "status": "proposing",
+   "turnAt": "2026-12-16T05:29:24.867+00:00",
+   "by": "id"
+  },
+  "q757": {
+   "watchId": 24060,
+   "status": "proposing",
+   "turnAt": "2026-12-16T05:06:52.749+00:00",
+   "by": "id"
+  },
+  "q758": {
+   "watchId": 20657,
+   "status": "proposing",
+   "turnAt": "2026-12-06T19:54:40.782+00:00",
+   "by": "id"
+  },
+  "q759": {
+   "watchId": 20977,
+   "status": "proposing",
+   "turnAt": "2026-12-07T23:52:47.989+00:00",
+   "by": "id"
+  },
+  "q760": {
+   "watchId": 19158,
+   "status": "proposing",
+   "turnAt": "2026-12-02T03:00:39.828+00:00",
+   "by": "id"
+  },
+  "q761": {
+   "watchId": 19452,
+   "status": "proposing",
+   "turnAt": "2026-12-03T02:16:25.15+00:00",
+   "by": "id"
+  },
+  "q762": {
+   "watchId": 20855,
+   "status": "proposing",
+   "turnAt": "2026-12-07T07:52:12.347+00:00",
+   "by": "id"
+  },
+  "q763": {
+   "watchId": 22533,
+   "status": "proposing",
+   "turnAt": "2026-12-10T16:05:56.759+00:00",
+   "by": "id"
+  },
+  "q764": {
+   "watchId": 23255,
+   "status": "proposing",
+   "turnAt": "2026-12-12T10:11:26.885+00:00",
+   "by": "id"
+  },
+  "q765": {
+   "watchId": 23331,
+   "status": "proposing",
+   "turnAt": "2026-12-13T16:02:27.251+00:00",
+   "by": "id"
+  },
+  "q766": {
+   "watchId": 25051,
+   "status": "proposing",
+   "turnAt": "2026-12-18T06:12:44.151+00:00",
+   "by": "id"
+  },
+  "q767": {
+   "watchId": 23780,
+   "status": "viewing",
+   "turnAt": "2026-12-15T03:41:04.385+00:00",
+   "by": "id"
+  },
+  "q768": {
+   "watchId": 24810,
+   "status": "proposing",
+   "turnAt": "2026-12-17T16:27:01.283+00:00",
+   "by": "id"
+  },
+  "q769": {
+   "watchId": 19595,
+   "status": "proposing",
+   "turnAt": "2026-12-03T07:26:30.181+00:00",
+   "by": "id"
+  },
+  "q770": {
+   "watchId": 24791,
+   "status": "viewing",
+   "turnAt": "2026-12-17T15:48:44.924+00:00",
+   "by": "id"
+  },
+  "q771": {
+   "watchId": 23410,
+   "status": "proposing",
+   "turnAt": "2026-12-14T03:01:42.65+00:00",
+   "by": "id"
+  },
+  "q772": {
+   "watchId": 19141,
+   "status": "proposing",
+   "turnAt": "2026-12-01T18:00:58.462+00:00",
+   "by": "id"
+  },
+  "q773": {
+   "watchId": 25262,
+   "status": "proposing",
+   "turnAt": "2026-12-18T16:13:51.141+00:00",
+   "by": "id"
+  },
+  "q774": {
+   "watchId": 25657,
+   "status": "proposing",
+   "turnAt": "2026-12-19T10:37:46.866+00:00",
+   "by": "id"
+  },
+  "q775": {
+   "watchId": 25023,
+   "status": "proposing",
+   "turnAt": "2026-12-18T05:13:44.738+00:00",
+   "by": "id"
+  },
+  "q776": {
+   "watchId": 19470,
+   "status": "proposing",
+   "turnAt": "2026-12-03T03:15:10.337+00:00",
+   "by": "id"
+  },
+  "q777": {
+   "watchId": 21697,
+   "status": "proposing",
+   "turnAt": "2026-12-09T05:42:41.477+00:00",
+   "by": "id"
+  },
+  "q778": {
+   "watchId": 22252,
+   "status": "hearing",
+   "turnAt": "2026-12-10T07:41:25.363+00:00",
+   "by": "id"
+  },
+  "q779": {
+   "watchId": 23303,
+   "status": "property_recommendation",
+   "turnAt": "2026-12-13T04:23:01.13+00:00",
+   "by": "id"
+  },
+  "q780": {
+   "watchId": 23855,
+   "status": "viewing",
+   "turnAt": "2026-12-15T04:20:40.485+00:00",
+   "by": "id"
+  },
+  "q781": {
+   "watchId": 25257,
+   "status": "proposing",
+   "turnAt": "2026-12-18T16:17:10.966+00:00",
+   "by": "id"
+  },
+  "q782": {
+   "watchId": 22041,
+   "status": "proposing",
+   "turnAt": "2026-12-09T16:39:50.842+00:00",
+   "by": "id"
+  },
+  "q783": {
+   "watchId": 22411,
+   "status": "proposing",
+   "turnAt": "2026-12-10T09:13:41.381+00:00",
+   "by": "id"
+  },
+  "q784": {
+   "watchId": 23129,
+   "status": "proposing",
+   "turnAt": "2026-12-12T06:34:02.091+00:00",
+   "by": "id"
+  },
+  "q785": {
+   "watchId": 23143,
+   "status": "proposing",
+   "turnAt": "2026-12-12T07:00:52.936+00:00",
+   "by": "id"
+  },
+  "q786": {
+   "watchId": 22444,
+   "status": "proposing",
+   "turnAt": "2026-12-10T10:15:52.441+00:00",
+   "by": "id"
+  },
+  "q787": {
+   "watchId": 23460,
+   "status": "viewing",
+   "turnAt": "2026-12-14T04:27:23.991+00:00",
+   "by": "id"
+  },
+  "q792": {
+   "watchId": 22018,
+   "status": "proposing",
+   "turnAt": "2026-12-09T16:45:05.332+00:00",
+   "by": "id"
+  },
+  "q793": {
+   "watchId": 23971,
+   "status": "property_recommendation",
+   "turnAt": "2026-12-15T11:25:31.834+00:00",
+   "by": "id"
+  },
+  "q794": {
+   "watchId": 21039,
+   "status": "proposing",
+   "turnAt": "2026-12-08T00:18:47.521+00:00",
+   "by": "id"
+  },
+  "q795": {
+   "watchId": 22847,
+   "status": "viewing",
+   "turnAt": "2026-12-11T09:06:53.388+00:00",
+   "by": "id"
+  },
+  "q796": {
+   "watchId": 19878,
+   "status": "proposing",
+   "turnAt": "2026-12-04T03:23:07.432+00:00",
+   "by": "id"
+  },
+  "q797": {
+   "watchId": 19972,
+   "status": "proposing",
+   "turnAt": "2026-12-04T06:18:25.653+00:00",
+   "by": "id"
+  },
+  "q798": {
+   "watchId": 20002,
+   "status": "proposing",
+   "turnAt": "2026-12-04T06:40:39.505+00:00",
+   "by": "id"
+  },
+  "q799": {
+   "watchId": 23177,
+   "status": "proposing",
+   "turnAt": "2026-12-12T08:13:20.92+00:00",
+   "by": "id"
+  },
+  "q800": {
+   "watchId": 23218,
+   "status": "proposing",
+   "turnAt": "2026-12-12T09:13:57.546+00:00",
+   "by": "id"
+  },
+  "q801": {
+   "watchId": 25122,
+   "status": "proposing",
+   "turnAt": "2026-12-18T10:04:41.42+00:00",
+   "by": "id"
+  },
+  "q802": {
+   "watchId": 25133,
+   "status": "proposing",
+   "turnAt": "2026-12-18T10:25:19.675+00:00",
+   "by": "id"
+  },
+  "q803": {
+   "watchId": 25700,
+   "status": "proposing",
+   "turnAt": "2026-12-19T12:13:46.926+00:00",
+   "by": "id"
+  },
+  "q804": {
+   "watchId": 25143,
+   "status": "proposing",
+   "turnAt": "2026-12-18T10:29:27.67+00:00",
+   "by": "id"
+  },
+  "q805": {
+   "watchId": 24783,
+   "status": "proposing",
+   "turnAt": "2026-12-17T14:50:20.017+00:00",
+   "by": "id"
+  },
+  "q806": {
+   "watchId": 20718,
+   "status": "proposing",
+   "turnAt": "2026-12-07T02:00:48.618+00:00",
+   "by": "id"
+  },
+  "q807": {
+   "watchId": 23268,
+   "status": "proposing",
+   "turnAt": "2026-12-12T14:08:10.88+00:00",
+   "by": "id"
+  },
+  "q808": {
+   "watchId": 19434,
+   "status": "viewing",
+   "turnAt": "2026-12-03T02:02:01.957+00:00",
+   "by": "id"
+  },
+  "q809": {
+   "watchId": 21578,
+   "status": "proposing",
+   "turnAt": "2026-12-09T02:59:15.297+00:00",
+   "by": "id"
+  }
+ }
+}
