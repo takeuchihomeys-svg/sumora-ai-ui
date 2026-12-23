@@ -65,19 +65,27 @@ const SCHEDULE_CHANGE_RE = /(?:ご案内|ご?内覧|内見)[^。\n！!？?]{0,12
 const KIND_BY_AIX: Readonly<Record<string, AixContentKind>> = {
   application_push: "apply_accept", guarantor_info: "guarantor", cost_breakdown: "cost_breakdown", cost_explain: "cost_breakdown", viewing_invite: "viewing_schedule", meeting_place: "viewing_schedule",
 };
-const lineHit = (k: AixContentKind, line: string): boolean => {
+// 2026-12-24 W1（統括役 12/24 09:0x・#20380＝q666 と #17428 を目で読んで）: 内覧の2つの AIX は中身が違うのに、1つの「内覧の予定」に
+//   まとめて読んでいた。そのため AI が meeting_place で、確定した内覧の時刻の変更の手打ち（#20380）を一致に数えていた
+//   （決め 95a09d19「時間の変更は内覧日調整」）。逆に AI が viewing_invite で、時刻が決まった後の待ち合わせの手打ち（#17428）も
+//   一致に数えていた（決め d2ef6e7b「内覧日時確定後は AIX【待ち合わせ】で場所を送る」・一覧 viewing_invite の near「日と時刻が決まった後は待ち合わせ」）。
+//   今は AIX ごとに当てる文を分ける: 内覧日調整＝案内の時刻の変更、待ち合わせ＝時刻＋場所の前での待ち合わせ。
+//   日時と場所をそろえて送り直した文は、待ち合わせの形（MEET_AT_RE）に当たるので meeting_place のまま一致に数える。
+const VIEWING_LINE_BY_AIX: Readonly<Record<string, RegExp>> = { viewing_invite: SCHEDULE_CHANGE_RE, meeting_place: MEET_AT_RE };
+const lineHit = (k: AixContentKind, line: string, action: string): boolean => {
   if (CHECK_RE.test(line)) return false;
   if (k === "apply_accept") return APPLY_ACCEPT_RE.test(line) && !APPLY_PUSH_RE.test(line);
   if (k === "guarantor") return GUARANTOR_RE.test(line);
   if (k === "cost_breakdown") return COST_RE.test(line);
-  return MEET_AT_RE.test(line) || SCHEDULE_CHANGE_RE.test(line);
+  return VIEWING_LINE_BY_AIX[action]?.test(line) ?? false;
 };
 /** ブレインの AIX と同じ種類の中身を、スタッフが手打ちした番か（当たれば種類・無ければ null） */
 export function aixContentByText(brainAction: string | null | undefined, staffTexts: readonly string[]): AixContentKind | null {
-  const k = KIND_BY_AIX[String(brainAction ?? "").split("/")[0]];
+  const action = String(brainAction ?? "").split("/")[0];
+  const k = KIND_BY_AIX[action];
   if (!k) return null;
   for (const t of staffTexts) {
-    for (const line of String(t ?? "").normalize("NFKC").split(/(?<=[。！!？?])|\n/).map((x) => x.trim()).filter(Boolean)) if (lineHit(k, line)) return k;
+    for (const line of String(t ?? "").normalize("NFKC").split(/(?<=[。！!？?])|\n/).map((x) => x.trim()).filter(Boolean)) if (lineHit(k, line, action)) return k;
   }
   return null;
 }

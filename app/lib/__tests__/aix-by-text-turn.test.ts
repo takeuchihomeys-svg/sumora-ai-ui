@@ -49,7 +49,13 @@ if (prev === undefined) delete process.env.REPLY_MATCH_AIX_BY_TEXT; else process
   t("保証会社の確認の約束は当てない", aixContentByText("guarantor_info", ["保証会社につきましては管理会社に確認させていただきます！！"]) === null && aixContentByText("guarantor_info", ["独立系の保証会社かどうか管理会社に確認させていただきます！！"]) === null);
   t("費用の内訳: 項目と金額・見積書の直し", aixContentByText("cost_breakdown", ["[画像]", "失礼いたしました！！\n物件資料記載の保証金66,000円の表記が見積書から消えておりました！！\n35,000円はスモ割となり割引額となります！！"]) === "cost_breakdown");
   t("費用の内訳: 金額の無い文は当てない", aixContentByText("cost_breakdown", ["かしこまりました！！ ご確認ください！！"]) === null);
-  t("内覧の予定: 時刻＋建物の前にて待ち合わせ・案内の時刻の変更", aixContentByText("viewing_invite", ["かしこまりました！！ 14:15分A前にて待ち合わせの程よろしくお願い致します！！"]) === "viewing_schedule" && aixContentByText("meeting_place", ["かしこまりました！！ 本日のご案内を14時に変更させていただきます！！"]) === "viewing_schedule");
+  // 2026-12-24 W1（統括役 12/24 09:0x）: 内覧の2つの AIX は当てる文を分ける。前はこの行で組を逆に確かめていた
+  //   （待ち合わせの手打ちを viewing_invite に・時刻の変更の手打ちを meeting_place に当てて一致）
+  //   #20380（q666・確定した内覧の時刻の変更・AI は meeting_place）: 決め 95a09d19「時間の変更は内覧日調整」＝meeting_place は一致に数えない
+  t("#20380 の形: 確定した内覧の時刻の変更の手打ちは viewing_invite だけ（meeting_place は当てない・95a09d19）", aixContentByText("meeting_place", ["かしこまりました！！\n本日のご案内を14時に変更させていただきます！！\nお気をつけてお越しください！！"]) === null && aixContentByText("viewing_invite", ["かしこまりました！！\n本日のご案内を14時に変更させていただきます！！\nお気をつけてお越しください！！"]) === "viewing_schedule");
+  //   #17428（時刻が決まった後の待ち合わせ・AI は viewing_invite）: 決め d2ef6e7b「内覧日時確定後は AIX【待ち合わせ】で場所を送る」＝viewing_invite は一致に数えない
+  t("#17428 の形: 時刻＋建物の前にて待ち合わせの手打ちは meeting_place だけ（viewing_invite は当てない・d2ef6e7b）", aixContentByText("viewing_invite", ["かしこまりました！！\n14:15分A前にて待ち合わせの程よろしくお願い致します！！\n住所:〇〇"]) === null && aixContentByText("meeting_place", ["かしこまりました！！\n14:15分A前にて待ち合わせの程よろしくお願い致します！！\n住所:〇〇"]) === "viewing_schedule");
+  t("日時と場所をそろえて送り直した文は meeting_place のまま一致（時刻の変更の文が一緒でも）", aixContentByText("meeting_place", ["本日のご案内を14時に変更させていただきます！！\n14時にAエントランス前にて待ち合わせでお願い致します！！"]) === "viewing_schedule");
   t("内覧の予定: 内覧可否の確認の約束は当てない（本物の外れ）", aixContentByText("viewing_invite", ["かしこまりました！！ 1番手でのお申し込みが入っておりますので、内覧可否含め確認させていただきます！！"]) === null);
   t("ブレインの AIX の種類が違えば当てない（見積書の AIX に申込の受け）", aixContentByText("estimate_sheet", ["かしこまりました！！ Aのお部屋お申し込みさせていただきます！！"]) === null && aixContentByText("viewing_invite", ["かしこまりました！！ Aのお部屋お申し込みさせていただきます！！"]) === null && aixContentByText("cost_breakdown", ["独立系の保証会社となります！！"]) === null && aixContentByText(null, ["保証会社 〇〇株式会社となり信用系の保証会社となります！！"]) === null);
   const prevK = process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS;
@@ -59,6 +65,10 @@ if (prev === undefined) delete process.env.REPLY_MATCH_AIX_BY_TEXT; else process
   process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS = "on";
   const onK = classifyTurn(turnApply);
   const onKPush = classifyTurn(tk({ brain_action: "application_push", staff_texts: [{ text: "お気に召されましたらお申し込みいかがでしょうか😊！！" }], vd: { reason: "aix_but_text" } }));
+  const change20380 = [{ text: "かしこまりました！！\n本日のご案内を14時に変更させていただきます！！\nお気をつけてお越しください！！" }];
+  const onK20380 = classifyTurn(tk({ brain_action: "meeting_place", staff_texts: change20380, vd: { reason: "acts_equal_employee_wording" }, verdict: "same_meaning" }));
+  const onKInvite = classifyTurn(tk({ brain_action: "viewing_invite", staff_texts: change20380, vd: { reason: "aix_but_text" } }));
+  t("on: #20380 の番（AI meeting_place・時刻の変更の手打ち）は判断の外れのまま・AI viewing_invite なら一致", onK20380.judgeMatch === false && onKInvite.judgeMatch === true);
   if (prevK === undefined) delete process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS; else process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS = prevK;
   t("既定 off は今まで通り外れ・on で申込の受けの手打ちは一致・後押しの文は外れのまま", offK.judgeMatch === false && offK.cause === "scene" && onK.judgeMatch === true && onK.cause === null && onKPush.judgeMatch === false);
 }
