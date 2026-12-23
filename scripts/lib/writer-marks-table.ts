@@ -55,6 +55,7 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   AIX_SEND_EMPTY_FALLBACK: { mark: "send_empty_fallback", path: "aix", ledger: 1074 },
   AIX_ESTIMATE_IMAGE_ROLE: { mark: "estimate_image_role", path: "aix", ledger: 1074 },
   LISTING_NAME_STRIP: { mark: "listing_name_stripped", path: "aix", ledger: 1074 },
+  FC_VERIFY_KEEP_OTHERS: { mark: "fc_verify_keep_others", path: "draft", ledger: 0 }, // 2026-12-24 W1（q800 #23218・KB 246945a7）: 照合の後に残した指摘の数（最終チェックは書き手の段の中）
 };
 
 /** 2026-12-01 作業員A（AIX の連携の地図の土台②）: AIX の文の書き手が受け取った物の印（スイッチに付かない・記録だけ・exam-aix-text の行の writerMarks）
