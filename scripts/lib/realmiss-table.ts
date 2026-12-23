@@ -168,6 +168,7 @@ export const SKIP = {
   noAccept: "正解の道が作れない（スタッフの道の符号が無い）",
   guardCodeDiff: "守りにしない（本番の AI の道の符号がスタッフと違う・物差しの決まりで一致）",
   guardLaterAix: "守りにしない（後の AIX で一致）",
+  noDraft: "AI の下書きが無い返信の番（AI の約束が見えない＝道が読めない）",
 } as const;
 
 const nonName = (v: unknown) => arr(v).map(String).filter((k) => k !== "name");
@@ -222,6 +223,10 @@ export function missSkipReason(r: RealmissRow, c: TurnClassLite, type: string, o
   if (type === "S" || (staffOnly.length && route === "reply")) return SKIP.staffOnly;
   if (type === "M" && !opts.includeM) return SKIP.laterAix;
   if (type === "?") return SKIP.unsure;
+  // 2026-12-24 W2（統括役 12/24・型なしの読み）: 返信の番なのに下書きが空＝AI の約束（2段）が見えず、AI の道は「返信」とだけ数えられて偽の外れになる
+  //   （30日の外れ 161 のうち4番: #22615・#23717 はブレインが持ち込みの確認＋見積の約束を決めていた・#23263・#24873 は判断も無い）。表では数えない（毎日の見張りの物差しは触らない）。
+  //   AIX の番（aiRoute aix）は下書きが無いのが普通なので外さない。見張りが下書きの約束（draft_acts）を記録した番は約束が見えるので外さない（実物4番はどれも draft_acts が無い）
+  if (c.aiRoute === "reply" && !String(r.draft_last ?? "").trim() && actsField(vd, "draft_acts") === null) return SKIP.noDraft;
   return null;
 }
 

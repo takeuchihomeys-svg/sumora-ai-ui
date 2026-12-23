@@ -10,7 +10,7 @@ import { judgePath, brainPathCode } from "../brain-exam-score";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 const W = "1202-1219";
-const row = (o: Partial<RealmissRow>): RealmissRow => ({ id: 1, conversation_id: "11111111-2222-3333-4444-555555555555", customer_turn_at: "2026-12-07T03:40:56.207+00:00", customer_last_at: "2026-12-07T03:40:56.207+00:00", conv_status: "proposing", verdict: "different", verdict_detail: {}, brain_reply_mode: "auto_reply", brain_action: "", scene_key: "返信:質問", draft_last: "", staff_texts: [], staff_aix: [], ...o });
+const row = (o: Partial<RealmissRow>): RealmissRow => ({ id: 1, conversation_id: "11111111-2222-3333-4444-555555555555", customer_turn_at: "2026-12-07T03:40:56.207+00:00", customer_last_at: "2026-12-07T03:40:56.207+00:00", conv_status: "proposing", verdict: "different", verdict_detail: {}, brain_reply_mode: "auto_reply", brain_action: "", scene_key: "返信:質問", draft_last: "（試験の下書き）", staff_texts: [], staff_aix: [], ...o }); // 2026-12-24 W2: 既定は下書きあり（約束の無い文＝今までと同じ符号）。下書きが空の番は noDraft で外す（試験は下で名指し）
 const cls = (o: Partial<TurnClassLite>): TurnClassLite => ({ skip: null, staffRoute: "reply", aiRoute: "reply", cause: "scene", judgeMatch: false, writerTakeuchi: false, ...o });
 
 // ─── 道の符号 ───
@@ -276,5 +276,18 @@ t("上書きの欄の門: accept が空・kb が id 頭8字でない・kb が無
   const table = JSON.parse(readFileSync("scripts/brain-exam/realmiss-table.json", "utf8")) as { windows: Record<string, { rows: Array<{ watch: number }> }> };
   const d = types.read["24873"];
   t("#24873: read の drop・理由に下書きも判断も無い事・表にも spec にも無い", d?.decision === "drop" && /下書き/.test(d.why ?? "") && /判断も無い/.test(d.why ?? "") && !spec.some((x) => x.watch === 24873) && !table.windows["1202-1219"].rows.some((x) => x.watch === 24873));
+}
+// 2026-12-24 W2（統括役 12/24・型なしの案）: 返信の番なのに下書きが空で、見張りが下書きの約束（draft_acts）も記録していない番は道が読めない＝表で数えない
+//   （実物 #22615・#23717 の形・文は作り物: ブレインは持ち込みの確認＋見積の約束を決めていたが下書きが無く、AI の道は「返信」とだけ数えられていた）
+{
+  const nd = row({ id: 22615, scene_key: "返信:持ち込み物件", draft_last: "", verdict_detail: { reason: "text_but_aix", path: "返信", staff_aix: ["property_check_result"] },
+    staff_aix: [{ aix_type: "property_check_result", at: at(23), burst: true, by: "employee" }] });
+  const cnd = cls({ staffRoute: "aix", aiRoute: "reply", cause: "aix_as_reply" });
+  t("下書きが空・約束の記録も無い返信の番は外す（道が読めない）", missSkipReason(nd, cnd, "-") === SKIP.noDraft && (missSpecOf(nd, cnd, "-", W) as { skip?: string }).skip === SKIP.noDraft);
+  t("下書きの約束の記録（draft_acts）がある番・下書きがある番・AIX の番は外さない",
+    missSkipReason(row({ ...nd, verdict_detail: { ...nd.verdict_detail, draft_acts: [] } }), cnd, "-") === null
+    && missSkipReason(row({ ...nd, draft_last: "募集状況確認させて頂きます！！" }), cnd, "-") === null
+    && missSkipReason(nd, cls({ staffRoute: "aix", aiRoute: "aix", cause: "aix_diff" }), "-") === null);
+  t("ほかの外す理由（申込以降・スタッフだけ・型M）が先", missSkipReason(nd, cnd, "S") === SKIP.staffOnly && missSkipReason(nd, cls({ ...cnd, skip: "post_apply" }), "-") === SKIP.post);
 }
 console.log(`realmiss-table ok ${n}`);
