@@ -27,6 +27,7 @@ import { RESET_AFTER_PRESS_CHAIN, RESET_EMPTY_CHECK_RANGE, RESET_WAIT_RANGE } fr
 import { renderDeepCauseChecklist } from "../app/lib/deep-cause-checklist";
 import { checkPanelNowClosure, renderPanelNowClosureGuide } from "../app/lib/panel-now-closure";
 import { checkUpstreamBottlenecksInCode, renderUpstreamSweepGuide } from "../app/lib/layer-upstream-sweep";
+import { checkImproveLinkCoverage, checkImproveUntilDoneWiring, renderImproveUntilDoneGuide } from "../app/lib/improve-until-done";
 
 const args = process.argv.slice(2);
 const arg = (k: string) => (args.find((a) => a.startsWith(`--${k}=`)) || "").slice(k.length + 3);
@@ -86,6 +87,29 @@ if (args.includes("--check")) {
       return false;
     }
   })();
+  const untilGaps = (() => {
+    try {
+      return [
+        ...checkImproveUntilDoneWiring({
+          canon: readFileSync(join(process.cwd(), "app/lib/improve-until-done.ts"), "utf8"),
+          script: readFileSync(join(process.cwd(), "scripts/improve-until-done.ts"), "utf8"),
+          premise: readFileSync(join(process.cwd(), "scripts/change-premise.ts"), "utf8"),
+          rules: readFileSync(join(process.cwd(), ".cursor/rules/sumora-ai-ui.mdc"), "utf8"),
+          claude: readFileSync(join(process.cwd(), "CLAUDE.md"), "utf8"),
+          best: readFileSync(join(process.cwd(), "scripts/ext-improve-best.ts"), "utf8"),
+          deep: readFileSync(join(process.cwd(), "app/lib/deep-cause-checklist.ts"), "utf8"),
+        }),
+        ...checkImproveLinkCoverage({
+          linkTest: readFileSync(join(process.cwd(), "tests/chrome-extension/bulk-tier-link-v28389.test.js"), "utf8"),
+          graspTest: readFileSync(join(process.cwd(), "tests/chrome-extension/bulk-tier-done-grasp-v28388.test.js"), "utf8"),
+          chainTest: readFileSync(join(process.cwd(), "tests/chrome-extension/bulk-tier2-chain-v28387.test.js"), "utf8"),
+          sim: readFileSync(join(process.cwd(), "tests/chrome-extension/lib/bulk-sim.js"), "utf8"),
+        }),
+      ];
+    } catch {
+      return ["improve-until-done の配線ファイルが読めない"];
+    }
+  })();
   const deepQ9 = /ボトルネックとなる前まで/.test(deepSrc);
   const nowGaps = checkPanelNowClosure({
     bulkDl: readFileSync(join(process.cwd(), "chrome-extension/bulk-dl.js"), "utf8"),
@@ -102,7 +126,7 @@ if (args.includes("--check")) {
     "search-audit": readFileSync(join(process.cwd(), "chrome-extension/search-audit.js"), "utf8"),
   };
   const upGaps = checkUpstreamBottlenecksInCode("settle_empty", upCodeBundle);
-  if (p.length || s.length || pw.length || !deepOk || !deepQ8 || !deepQ9 || !reflectOk || !releaseOk || !bnOk || !discOk || !bestOk || !closureOk || !upOk || !verifyOk || !softRulesOk || !parityOk || nowGaps.length || upGaps.length) {
+  if (p.length || s.length || pw.length || !deepOk || !deepQ8 || !deepQ9 || !reflectOk || !releaseOk || !bnOk || !discOk || !bestOk || !closureOk || !upOk || !verifyOk || !softRulesOk || !parityOk || nowGaps.length || upGaps.length || untilGaps.length) {
     if (pw.length) console.log("❌ パネルの言葉が地図と合っていない:\n  - " + pw.join("\n  - "));
     if (p.length) console.log("❌ 流れの地図に問題:\n  - " + p.join("\n  - "));
     if (s.length) console.log("❌ 手順書の手が地図より弱い:\n  - " + s.join("\n  - "));
@@ -121,9 +145,10 @@ if (args.includes("--check")) {
     if (!parityOk) console.log("❌ Cursor×Claude 改善完了線の抜け点検（improve-parity-with-claude.ts）が欠けている");
     if (nowGaps.length) console.log("❌ 枠のいまチャネルが閉じていない:\n  - " + nowGaps.join("\n  - "));
     if (upGaps.length) console.log("❌ 症状層の前段ボトルネックが閉じていない:\n  - " + upGaps.join("\n  - "));
+    if (untilGaps.length) console.log("❌ 原因のあと改善まで閉じる土台が欠けている:\n  - " + untilGaps.join("\n  - "));
     process.exit(1);
   }
-  console.log("✅ 流れの地図の形は正しい。手順書の③④は地図の完了の文をそのまま載せている。パネルの言葉は地図と合っている。深く考える・反映鎖・抜け発見・いま閉じ・前段ウォーク・最新改善試験・Claude完了線突合（improve-best）あり");
+  console.log("✅ 流れの地図の形は正しい。手順書の③④は地図の完了の文をそのまま載せている。パネルの言葉は地図と合っている。深く考える・反映鎖・抜け発見・いま閉じ・前段ウォーク・最新改善試験・Claude完了線突合（improve-best）・原因のあと改善まで閉じる土台あり");
   process.exit(0);
 }
 
@@ -268,3 +293,7 @@ console.log(`
      → 当たったら層を⑥で決め、直して bottlenecks に1行（--scaffold）。auditBad も書く。
   ※ 反映済みと言う前に: ディスク版一致・監査 ext_version＝版・C（昔のボトルネック）が緑。
 `);
+
+// ⑧ 原因のあと、改善まで閉じる（原因の報告で止めない）
+console.log("");
+console.log(renderImproveUntilDoneGuide());

@@ -630,4 +630,8 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   {q: "旧ルール⑥ お礼の番は aix null の太字は今も決まりか",gold: ["d9dbb756"],from: "decision-1209"},
   {q: "短いお礼だけの番は返信だけの決まりは確認の約束がまだ果たされていない番にも当てるか",gold: ["d9dbb756"],from: "decision-1209"},
   {q: "物件確認した の約束が残ったまま了解ですとだけ来た時に送るのは",gold: ["d9dbb756", "2d0f33cf"],from: "decision-1209"},
+  // 2026-12-23 原因の報告で止めない。改善まで細かく閉じる
+  { q: "原因を見つけたあと、同じ回で直さずに止めてよいか", gold: ["98ef8b54"], from: "decision-1223" },
+  { q: "依頼の文が途中で切れた時、改善の依頼ならどこまで進めるか", gold: ["98ef8b54"], from: "decision-1223" },
+  { q: "第2希望の連携を直したと言う前に、把握といま以外に何を見るか", gold: ["98ef8b54"], ho: true, from: "decision-1223" },
 ];

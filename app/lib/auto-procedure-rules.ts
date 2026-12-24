@@ -23,7 +23,7 @@ import { flowNode, LOOP_FLOW_NODES, pressLine } from "./loop-flow-map";
  *   拡張（manifest.json）の版を上げたら、この一覧を見直してからここも同じ版にする。
  *   上げ忘れはテスト（auto-procedure-rules.test.ts）が止める＝直したのに手順書が古いまま、を出さない。
  */
-export const AUTO_RULES_REVIEWED_UP_TO = "2.8.380";
+export const AUTO_RULES_REVIEWED_UP_TO = "2.8.389";
 
 /** 決まりが効く場面（手順書の場面＋自動だけの場面） */
 export type RuleScene = "switch" | "clear" | "area" | "cond" | "pet" | "search" | "list" | "press";
@@ -659,7 +659,7 @@ export const AUTO_RULES: AutoRule[] = [
   {
     id: "series_handoff_order",
     scene: "switch",
-    text: "連続のお客さんのループ（一括・2.8.332 で時間の鎖を揃えた。竹内さん「ここでループが安定する」）。各お客さんの流れ：①入力前：最初のお客さんはリセットしない（まっさら）。2人目以降は前客の送付後のリセットが済んでいれば入れる前に押さない（済んでいない・失敗・20分以上前の時だけ入れる前に押す）②次客の条件を拡張ツールのAPI（/api/property-customers・キャッシュなし）から毎回読み直して（失敗は2秒・4秒あけて最大3回）空のフォームへ入力する＝ループの要（next_customer_api_reload・印 customer_api_reload）③検索：条件を入れ終えて 9〜12 秒見直してから押す（search_review_wait）→確認の時刻から40〜50秒待って並べ替え（押した後の猶予15〜20秒）→物件取得→送付 ④送付が終わったら、完了の小窓を閉じてリセットを押し、読み直しを待ち、30〜34秒落ち着かせ（reset_settle）→20〜30秒かけて空を確かめる（reset_empty_check）→空と読めたら完了＝reset_settled ⑤次のお客さんがいれば①へ戻る（リセットは各客の最後に1回だけ）。最後のお客さんは完了を待たせず裏でリセットして終わる。空を確かめられない時は保険（60〜90秒後に確かめ→押し直し1回）→それでもだめなら止める（reset_stop）。読み直し（②）は必ずリセット（待ち）より後。印: reset_settled／reset_empty_check／customer_api_reload／reset_before_fill／look_skip／bulk_pos／handoff_loop",
+    text: "連続のお客さんのループ（一括・2.8.332 で時間の鎖を揃えた。竹内さん「ここでループが安定する」）。各お客さんの流れ：①入力前：最初のお客さんはリセットしない（まっさら）。2人目以降は前客の送付後のリセットが済んでいれば入れる前に押さない（済んでいない・失敗・20分以上前の時だけ入れる前に押す）②次客の条件を拡張ツールのAPI（/api/property-customers・キャッシュなし）から毎回読み直して（失敗は2秒・4秒あけて最大3回）空のフォームへ入力する＝ループの要（next_customer_api_reload・印 customer_api_reload）③検索：条件を入れ終えて 9〜12 秒見直してから押す（search_review_wait）→確認の時刻から40〜50秒待って並べ替え（押した後の猶予15〜20秒）→物件取得→送付 ④送付が終わったら、完了の小窓を閉じてリセットを押し、読み直しを待ち、30〜34秒落ち着かせ（reset_settle）→20〜30秒かけて空を確かめる（reset_empty_check）→空と読めたら完了＝reset_settled。第1希望で送れた件数が5未満で第2希望の段があれば、次のお客さんへ移らず、同じリセット→読み直し→入れで同じお客さんの第2希望をもう1回する（件数が分からない時はしない）。第2希望が終わったら、また客完了から次へ。第1希望が完了したと分かってから第2希望へ。第2希望が完了したと分かってから次のお客さんへ。枠のつぎは、第2希望へ進む時は第2希望、第2希望の次が次のお客さん。送付の途中で裏が落ちても、送付が終わっていれば回をすぐ閉じず、リセットのあと第2希望か次のお客さんへ進む。この客のリセットが済んでいれば、入れる前のリセットは繰り返さない。⑤次のお客さんがいれば①へ戻る（リセットは各客の最後に1回だけ）。最後のお客さんは完了を待たせず裏でリセットして終わる。空を確かめられない時は保険（60〜90秒後に確かめ→押し直し1回）→それでもだめなら止める（reset_stop）。読み直し（②）は必ずリセット（待ち）より後。印: reset_settled／reset_empty_check／customer_api_reload／reset_before_fill／look_skip／bulk_pos／handoff_loop／tier_retry／tier2_done",
     since: "2.8.306",
     kb: "265a1cca",
     marker: "customer = await _refreshCustomerBeforeSearch(customer, site);",

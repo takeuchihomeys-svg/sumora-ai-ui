@@ -1,73 +1,73 @@
 {
-  "at": "2026-12-20T09:40:52.448Z",
+  "at": "2026-12-23T13:25:10.840Z",
   "ok": true,
-  "pass_n": 38,
+  "pass_n": 48,
   "fail_n": 0,
-  "gate_n": 38,
-  "line": "最新改善ゲート 38/38 全部緑",
+  "gate_n": 48,
+  "line": "最新改善ゲート 48/48 全部緑",
   "next": "chrome 再読込→自動2客→ ext-reflect-ready --fix=<版> → ext-improve-best",
   "items": [
     {
       "id": "now_wait_sync",
       "why": "待ち→いま同期・50〜90秒軟保険・潰し禁止",
       "ok": true,
-      "ms": 161,
+      "ms": 164,
       "detail": "OK"
     },
     {
       "id": "now_done_gap_api",
       "why": "空確認後の読み直し待ち→API／一括完了・200秒硬保険",
       "ok": true,
-      "ms": 176,
+      "ms": 190,
       "detail": "OK"
     },
     {
       "id": "zero_count0_to_reset",
       "why": "0棟0戸→客完了→リセット（armed前でも終える）",
       "ok": true,
-      "ms": 200,
+      "ms": 168,
       "detail": "結果: 12 件 OK / 0 件 NG"
     },
     {
       "id": "zero_acquire_timeout",
       "why": "検索後60〜75秒物件取得なし→0件把握→リセット",
       "ok": true,
-      "ms": 170,
+      "ms": 161,
       "detail": "結果: 13 件 OK / 0 件 NG"
     },
     {
       "id": "reset_press_runaway",
       "why": "検索後にリセット把握が暴走しない／物件ありは0件にしない（配線）",
       "ok": true,
-      "ms": 166,
+      "ms": 158,
       "detail": "reset-press-runaway-post-search-v28346.test OK"
     },
     {
       "id": "grasp_first_after_stop_reset",
       "why": "止めてリセット後も1人目把握・いま連動（box_live孤児／null代入）",
       "ok": true,
-      "ms": 180,
+      "ms": 163,
       "detail": "ALL OK"
     },
     {
       "id": "reset_runaway_logic",
       "why": "post-search／物件なし判定の純関数（根本・悪い入力）",
       "ok": true,
-      "ms": 146,
+      "ms": 170,
       "detail": "  ✓ bn／層表"
     },
     {
       "id": "reset_grasp_defer_acquire",
       "why": "取得中リセット把握は遅延→flush／押す前にいま＝リセット／空確認門（2.8.359）",
       "ok": true,
-      "ms": 147,
+      "ms": 154,
       "detail": "  ✓ bn／層表"
     },
     {
       "id": "zero_to_reset_press",
       "why": "0件→リセットを押す最中／空確認無しでAPIへ進まない（2.8.360）",
       "ok": true,
-      "ms": 138,
+      "ms": 140,
       "detail": "zero-to-reset-press-v28360.test OK"
     },
     {
@@ -81,197 +81,267 @@
       "id": "api_handoff_one_chain",
       "why": "空確認後→APIは1本の順（wait_end本線／二重タイマー禁止・2.8.362）",
       "ok": true,
-      "ms": 144,
+      "ms": 174,
       "detail": "api-handoff-one-chain-v28362.test OK"
     },
     {
       "id": "reset_before_api_dirty_page",
       "why": "結果ページ残りではリセットをAPIより先に把握・実行（2.8.368）",
       "ok": true,
-      "ms": 193,
+      "ms": 208,
       "detail": "reset-before-api-dirty-page-v28368.test OK"
     },
     {
       "id": "zero_lastpage_grasp_lock",
       "why": "0件・最終頁のあとリセット把握を潰さない／running kick は同じ客（2.8.369）",
       "ok": true,
-      "ms": 202,
+      "ms": 200,
       "detail": "zero-lastpage-grasp-lock-v28369.test OK"
     },
     {
       "id": "timeout_reset_press_grasp",
       "why": "件数少ないタイムアウト後はリセット押し→把握まで次客へ飛ばない（2.8.370）",
       "ok": true,
-      "ms": 184,
+      "ms": 195,
       "detail": "timeout-reset-press-grasp-v28370.test OK"
     },
     {
       "id": "timeout_reset_empty_now",
       "why": "タイムアウト後リセットの空確認いま連携と、駅入力途中打ち切りでも検索する（2.8.371）",
       "ok": true,
-      "ms": 154,
+      "ms": 187,
       "detail": "timeout-reset-empty-now-v28371.test OK"
     },
     {
       "id": "last_search_tier_grasp",
       "why": "検索のあと次が同じ客でも直前の検索と第1／第2希望が枠で分かる（2.8.372）",
       "ok": true,
-      "ms": 160,
+      "ms": 189,
       "detail": "PASS"
     },
     {
       "id": "same_customer_loop_after_reset",
       "why": "送付後リセットのあと、同じ客を第1希望からやり直さない（2.8.373）",
       "ok": true,
-      "ms": 177,
+      "ms": 203,
       "detail": "OK"
     },
     {
       "id": "tier2_done_goes_next",
       "why": "第2希望が済んだら同じ客で繰り返さず次のお客さんへ（2.8.374）",
       "ok": true,
-      "ms": 192,
+      "ms": 224,
       "detail": "OK"
     },
     {
       "id": "same_customer_restart_during_send",
       "why": "検索のあと送付が終わるまで、同じ客を第1希望から入れ直さない（2.8.375）",
       "ok": true,
-      "ms": 201,
+      "ms": 184,
       "detail": "OK"
     },
     {
       "id": "api_reload_before_fill",
       "why": "結果ページが残っている間は次客のAPIを読まず、読み直したら入れて検索する（2.8.376）",
       "ok": true,
-      "ms": 174,
+      "ms": 166,
       "detail": "api-reload-before-fill-v28376.test OK"
     },
     {
       "id": "tier2_stale_tier1_marks",
       "why": "最後の客の第2希望を送り終えたら完了にし、第1希望の古い印で第2希望を繰り返さない（2.8.376）",
       "ok": true,
-      "ms": 143,
+      "ms": 164,
       "detail": "tier2-last-customer-done-v28376.test OK"
     },
     {
       "id": "stop_reset_verify_empty",
       "why": "止めてリセットで消して空を確かめ、止めた一括を書き戻して続けない（2.8.376）",
       "ok": true,
-      "ms": 248,
+      "ms": 295,
       "detail": "  ✓ 登録: bn・層・最新ゲート・取りこぼし型"
+    },
+    {
+      "id": "stop_reset_form_clear",
+      "why": "止めてリセットで入力を止め、入れていたお客さんと条件を空にする（リアプロのリセットは押さない・2.8.381）",
+      "ok": true,
+      "ms": 170,
+      "detail": "ok"
+    },
+    {
+      "id": "stop_reset_press_record",
+      "why": "止めてリセットを押した記録を毎回残し、開いている回は個別検索も含めて閉じる（2.8.383）",
+      "ok": true,
+      "ms": 207,
+      "detail": "  ✓ 登録: bn・層・最新ゲート"
+    },
+    {
+      "id": "individual_search_tier2",
+      "why": "個別検索でも第1希望が足りなければ第2希望へ。判断は一括と同じ関数（2.8.382）",
+      "ok": true,
+      "ms": 152,
+      "detail": "OK"
+    },
+    {
+      "id": "bulk_tier2_then_next",
+      "why": "一括は第1希望のあと、足りなければ第2希望、第2希望のあと次のお客さん。印が20分で切れても第1希望からやり直さない（2.8.384）",
+      "ok": true,
+      "ms": 159,
+      "detail": "OK"
+    },
+    {
+      "id": "bulk_handoff_reset_repeat",
+      "why": "送付の途中で裏が落ちても、回をすぐ閉じず、この客のリセットが済んでいれば入れる前のリセットを繰り返さない（2.8.385）",
+      "ok": true,
+      "ms": 144,
+      "detail": "OK"
+    },
+    {
+      "id": "bulk_handoff_tier2_next",
+      "why": "客完了のつぎは、第2希望があれば第2希望。その次が次のお客さん（2.8.386）",
+      "ok": true,
+      "ms": 153,
+      "detail": "OK"
+    },
+    {
+      "id": "bulk_tier2_chain",
+      "why": "第1希望→第2希望→次のお客さん→その客の第2希望。第2希望のあとつぎをまた第2希望にしない（2.8.387）",
+      "ok": true,
+      "ms": 354,
+      "detail": "  OK 次の客だけ第2希望なら、1人目のあと2人目が第2希望へ"
+    },
+    {
+      "id": "bulk_tier_done_grasp",
+      "why": "第1希望が完了したと分かってから第2希望へ。第2希望が完了したと分かってから次のお客さんへ（2.8.388）",
+      "ok": true,
+      "ms": 300,
+      "detail": "OK"
+    },
+    {
+      "id": "bulk_tier_link_individual",
+      "why": "個別の完了と一括の誤認でも、把握・いま・つぎ・行動を第2希望へつなぐ（2.8.389）",
+      "ok": true,
+      "ms": 475,
+      "detail": "OK"
     },
     {
       "id": "api_gap_merge",
       "why": "空確認後の20秒と読み直し後の20秒を1つにまとめる（タブの読み直し後・最初の客・90秒過ぎは20秒・2.8.377）",
       "ok": true,
-      "ms": 144,
+      "ms": 149,
       "detail": "OK"
     },
     {
       "id": "panel_now_closure",
       "why": "いま書き手・潰し手・待ち表の閉じ",
       "ok": true,
-      "ms": 3666,
-      "detail": "(node:17292) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as t"
+      "ms": 3952,
+      "detail": "(node:76216) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as t"
     },
     {
       "id": "layer_upstream_sweep",
       "why": "症状層の前までの bn／待ち／症状を洗う",
       "ok": true,
-      "ms": 4213,
-      "detail": "(node:38476) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as t"
+      "ms": 3606,
+      "detail": "(node:70112) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as t"
     },
     {
       "id": "deep_cause_checklist",
       "why": "深く考える正本（層・Q1〜Q9・取りこぼし）",
       "ok": true,
-      "ms": 3844,
+      "ms": 3237,
       "detail": "deep-cause-checklist.test OK"
     },
     {
       "id": "panel_now_closure_unit",
       "why": "いま閉じの純関数＋悪い入力で赤",
       "ok": true,
-      "ms": 3234,
+      "ms": 3287,
       "detail": "panel-now-closure.test OK"
     },
     {
       "id": "layer_upstream_unit",
       "why": "前段ウォークの純関数＋悪い入力で赤",
       "ok": true,
-      "ms": 3432,
+      "ms": 3330,
       "detail": "layer-upstream-sweep.test OK"
     },
     {
       "id": "now_wait_sync_rules",
       "why": "軟保険の行き先決定・表の契約",
       "ok": true,
-      "ms": 3071,
+      "ms": 3678,
       "detail": "now-wait-sync-rules.test OK"
     },
     {
       "id": "check_panel_now",
       "why": "ディスク上のいまチャネル実点検",
       "ok": true,
-      "ms": 3199,
+      "ms": 3097,
       "detail": "✅ checkPanelNowClosure 緑"
     },
     {
       "id": "check_upstream",
       "why": "settle_empty までの前段 bn 実点検",
       "ok": true,
-      "ms": 3056,
+      "ms": 3480,
       "detail": "✅ checkUpstreamBottlenecksInCode 緑"
     },
     {
       "id": "check_upstream_after_press",
       "why": "押したあと層までの前段 bn（リセット把握暴走含む）",
       "ok": true,
-      "ms": 3075,
+      "ms": 3396,
       "detail": "✅ checkUpstreamBottlenecksInCode 緑"
     },
     {
       "id": "change_premise_check",
       "why": "地図・深く考える・いま閉じ・前段ウォークの形",
       "ok": true,
-      "ms": 3312,
+      "ms": 3365,
       "detail": "ok"
     },
     {
       "id": "ext_reflect_chain",
       "why": "反映鎖が最新改善を忘れない",
       "ok": true,
-      "ms": 145,
-      "detail": "  ✓ 5か所同じ版 2.8.380"
+      "ms": 155,
+      "detail": "  ✓ 5か所同じ版 2.8.389"
     },
     {
       "id": "ext_gap_discover",
       "why": "抜け発見ウォッチャーが層と繋がる",
       "ok": true,
-      "ms": 134,
+      "ms": 138,
       "detail": "  ✓ settle_empty ウォッチャー"
     },
     {
       "id": "f64_root_cause",
       "why": "Claude同型の根本改善完了線（F64・表面直し禁止）",
       "ok": true,
-      "ms": 3207,
+      "ms": 3196,
       "detail": "19 passed, 0 failed"
     },
     {
       "id": "tsc_gate",
       "why": "型エラーが基準より増えていない（絶対ルール5）",
       "ok": true,
-      "ms": 39782,
+      "ms": 42418,
       "detail": "ok"
     },
     {
       "id": "improve_parity_claude",
       "why": "Cursor×Claude Code 改善完了線の配線抜け0",
       "ok": true,
-      "ms": 3369,
+      "ms": 4793,
       "detail": "✅ improve parity（配線）緑"
+    },
+    {
+      "id": "improve_until_done",
+      "why": "原因の報告で止めず、同じ回で直して試験する（2026-12-23）",
+      "ok": true,
+      "ms": 3675,
+      "detail": "OK"
     }
   ]
 }

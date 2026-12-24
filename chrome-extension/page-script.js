@@ -4159,10 +4159,10 @@ function _guideLikeAreaSkip(why) {
     list: { now: "物件取得最中", next: "全部送付済みなら次ページへ・無ければ客完了" },
     all_sent: { now: "全部送付済み→次ページへ", next: "次ページ（無ければ客完了→リセット）" },
     next_page: { now: "次ページへ移動中", next: "物件取得（送付済み以外の行）" },
-    done: { now: "客完了→リセットへ", next: "リセットを押して30〜34秒落ち着かせ→20〜30秒空を確かめる（第2希望があれば同じ客でもう1回／無ければ次のお客さん）" }
+    done: { now: "客完了→リセットへ", next: "リセットを押して30〜34秒落ち着かせ→20〜30秒空を確かめる（第1希望で送れた件数が5未満で第2希望があれば同じ客でもう1回／それ以外は次のお客さん）" }
   };
   /* PANEL_WORDS:END */
-  var _AXLX_PAGE_VER = "2.8.380";
+  var _AXLX_PAGE_VER = "2.8.389";
   try { window.__axlxPageVer = _AXLX_PAGE_VER; } catch (_) {}
   /**
    * ★ 2.8.274 竹内さん「重くて固まったと思う」: 一括が止まった時、PC が重かったのかを後から DB で確かめられるようにする計測。
@@ -5781,14 +5781,19 @@ function _guideLikeAreaSkip(why) {
         try { _graspNextCustomerAndMove(why); } catch (_) {}
         try {
           if (_audit) {
+            var _t2Hand = !!(e.data.nextIsTier2 || /第2希望/.test(nm));
             _auditStepP(
               "loop_advance",
-              (nxt
-                ? ("客完了→次へ いま=" + (cur || "-") + " 次=" + nxt)
-                : ("客完了・一括末 いま=" + (cur || "-"))
+              (_t2Hand
+                ? ("客完了→第2希望 いま=" + (cur || "-") + " 第2希望の次=" + (nxt || "（末）"))
+                : (nxt
+                  ? ("客完了→次へ いま=" + (cur || "-") + " 次=" + nxt)
+                  : ("客完了・一括末 いま=" + (cur || "-")))
               ).slice(0, 120),
             );
-            _auditStepP("loop_who_grasp", "いま客=" + (cur || "-") + " 次客=" + (nxt || "（末）"));
+            _auditStepP("loop_who_grasp", _t2Hand
+              ? ("いま客=" + (cur || "-") + " つぎ=第2希望 第2希望の次=" + (nxt || "（末）"))
+              : ("いま客=" + (cur || "-") + " 次客=" + (nxt || "（末）")));
             _auditStepP("next_move_grasp", "次の動き=" + nm + " series_handoff");
           }
         } catch (_) {}
@@ -5839,8 +5844,9 @@ function _guideLikeAreaSkip(why) {
          */
         try { _graspCustomerLoopPhase("list_done", "bulk_done→外す"); } catch (_) {}
         try {
-          if (_audit && /外す/.test(String(window.__axlxBulkNextMove || e.data.nextMove || ""))) {
-            _auditStepP("next_move_grasp", "次の動き=リセットで空にして次のお客さんへ bulk_done");
+          if (_audit && /外す|第2希望|次へ|次のお客さん/.test(String(window.__axlxBulkNextMove || e.data.nextMove || ""))) {
+            var _mvDone = String(window.__axlxBulkNextMove || e.data.nextMove || "リセットで空にして次へ").slice(0, 40);
+            _auditStepP("next_move_grasp", "次の動き=" + _mvDone + " bulk_done");
             _graspCustomerLoopPhase("clear", "bulk_done_clear");
           }
         } catch (_) {}
@@ -6853,6 +6859,8 @@ function _guideLikeAreaSkip(why) {
     }
     if (el.__axPending) return false;
     if (_axHumanTookOver) return false;
+    // ★ 2.8.381: 止めてリセットのあとは押さない（残った入力が検索まで進まない）
+    if (window.__axlxStopResetHalt) return false;
     el.__axPending = true;
     /**
      * ★ 2026-11-17 統括Pro「短間隔37.9%の主因／既定80〜200を廃止」:
@@ -9235,6 +9243,7 @@ function _guideLikeAreaSkip(why) {
     function attempt() {
       if (_axHumanTookOver) return;
       if (window.__axlxLeftoverHalt) return; // 段階2: 残りで止めた客の待ちは以後の判定・検索へ進まない
+      if (window.__axlxStopResetHalt) return; // ★ 2.8.381: 止めてリセットのあとは入力の続きへ進まない
       // 人間らしいクリックキュー消化中は判定・クリックを開始しない
       // （前ステップのクリックが全て完了してから次ステップに進む＝順序保証。試行回数は消費しない）
       if (isClickQueueBusy()) {
@@ -13309,6 +13318,10 @@ function _guideLikeAreaSkip(why) {
     } catch (_) {}
   }
   function clickSearch() {
+    if (window.__axlxStopResetHalt) {
+      try { _auditStepP("search_block_stop_reset", "止めてリセットのあとなので検索を押さない"); } catch (_) {}
+      return;
+    }
     try { _auditBtnUnderstandLedger("search前"); } catch (_) {}
     try { _auditFlowUnderstandLedger("search前"); } catch (_) {}
     try { _auditFullFlowMapLedger("search前"); } catch (_) {}
@@ -14475,6 +14488,11 @@ function _guideLikeAreaSkip(why) {
     var j = null;
     try { j = JSON.parse(raw); } catch (_) { j = null; }
     if (!j || !j.cond || !j.at || Date.now() - Number(j.at) > 90000) return;
+    // ★ 2.8.381: 止めてリセットのあとは、移る前の控えで入力を続けない
+    try {
+      var _haltAt = Number(sessionStorage.getItem("axlx_stop_reset_halt") || 0);
+      if (_haltAt && Number(j.at) <= _haltAt) return;
+    } catch (_) {}
     var tries = 0;
     var go = function () {
       tries++;
@@ -14614,6 +14632,8 @@ function _guideLikeAreaSkip(why) {
   }
 
   function fillRealpro(cond) {
+    // 止めてリセットの直後は入力を始めない
+    try { if (window.__axlxStopResetHalt) return; } catch (_) {}
     _stGapFast = !!(cond && cond.commute && cond.station_names && cond.station_names.length > 60);
     // ★ 2026-11-16: お客・検索ごとにカーソル出発点を変える（軌跡がクローンにならない）
     try { _resetHumanPointerForRun(); } catch (_) {}
@@ -14714,6 +14734,8 @@ function _guideLikeAreaSkip(why) {
      */
     try { _auditReset(cond && cond._audit_run_id); } catch (_) {}
     _axHumanTookOver = false;
+    try { window.__axlxStopResetHalt = false; } catch (_) {}
+    try { sessionStorage.removeItem("axlx_stop_reset_halt"); } catch (_) {}
     _axFillStartedAt = Date.now();
     try { window.__axlxFillTouchAt = _axFillStartedAt; } catch (_) {}
     /**
@@ -18746,6 +18768,21 @@ function _guideLikeAreaSkip(why) {
         if (window.__axStallWatch) { clearInterval(window.__axStallWatch); window.__axStallWatch = null; }
         if (window.__axFastSearchWatch) { clearInterval(window.__axFastSearchWatch); window.__axFastSearchWatch = null; }
       } catch (_) {}
+      // ★ 2.8.381 竹内さん「止めてリセットしたら今のちゃんと止まって、入れている条件もリセット」:
+      //   旧は fillRunning と押す列だけ外し、検索の保険タイマーと入力の続きが残った。
+      //   リアプロのリセットは押さない。止めてリセットの時だけ入力を止め、拡張が持っている条件の控えを空にする。
+      if (/stop_reset|user_reset|^button$/.test(String(reason || ""))) {
+        try { window.__axlxStopResetHalt = true; } catch (_) {}
+        try { window.__axlxFillGen = (Number(window.__axlxFillGen) || 0) + 1; } catch (_) {}
+        try { if (window.__axSearchFallbackTimer) { clearTimeout(window.__axSearchFallbackTimer); window.__axSearchFallbackTimer = null; } } catch (_) {}
+        try { sessionStorage.setItem("axlx_stop_reset_halt", String(Date.now())); } catch (_) {}
+        try { sessionStorage.removeItem("axlx_refill_after_nav"); } catch (_) {}
+        try { if (typeof _ledgerClear === "function") _ledgerClear(); } catch (_) {}
+        try { sessionStorage.removeItem("axlx_last_filled_cid"); } catch (_) {}
+        try { window.__axlxLastFilledCustomerId = null; } catch (_) {}
+        try { _fillCustomerId = null; } catch (_) {}
+        try { if (_audit) _auditStepP("stop_reset_halt", "止めてリセット→入力と検索の保険を止め、入れていた条件の控えを空にした"); } catch (_) {}
+      }
       return true;
     } catch (_) { return false; }
   }
@@ -18882,6 +18919,12 @@ function _guideLikeAreaSkip(why) {
 
   window.addEventListener("message", function(e) {
     if (!e.data || e.data.from !== "aixlinx-fill") return;
+    try {
+      if (window.__axlxStopResetHalt) {
+        try { if (_audit) _auditStepP("stop_reset_halt", "止めてリセットのあとなので入力を始めない"); } catch (_) {}
+        return;
+      }
+    } catch (_) {}
     /**
      * ★ 2026-11-18 竹内さん「お客さん検索中や選択中上書きしないように ちゃんと１人のお客さん完了してから次のお客さんに移るように」:
      *   旧は別のお客さんの依頼が来ると前のお客さんの入力を閉じて（superseded）次を始めた＝入力途中の画面を上書きした。
@@ -18970,6 +19013,7 @@ function _guideLikeAreaSkip(why) {
         window.__axSearchFallbackTimer = setTimeout(function () {
           try {
             // すでに検索を押した／モーダルが開いている／入力中 → 何もしない
+            if (window.__axlxStopResetHalt) return;
             if (window._axSearchPressedAt && Date.now() - window._axSearchPressedAt < 60000) return;
             if (_axModalOpen()) return;
             if (isClickQueueBusy()) { return; }

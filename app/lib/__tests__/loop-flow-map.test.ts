@@ -83,6 +83,8 @@ console.log("■ 3. 失敗の道（リセットが押せない・読み直せな
   ok("読み直しの分かれ道は2本（飛ばす／第2希望でもう1回）", branchesOf("api_reload").map((b) => b.id).sort().join() === "b_api_skip,b_tier2");
   ok("第2希望の道は次客と同じ読み直しへ戻る（新しい手を作らない）", flowNode("b_tier2")!.next.join() === "api_reload" && flowNode("b_tier2")!.parent === "api_reload");
   ok("第2希望の文は「次のお客さんへ移る時と同じ流れ」と言う", /次のお客さんへ移る時と全く同じ流れ/.test(flowNode("b_tier2")!.playbook || ""));
+  ok("第2希望は送れた件数が5未満の時で、終わったら次のお客さんへ", /retry\.minResults（既定5）未満/.test(flowNode("b_tier2")!.when || "") && /そのあとは次のお客さんへ移る/.test(flowNode("b_tier2")!.playbook || ""));
+  ok("第2希望の文は、段に家賃・エリアがあれば差し替える", /家賃上限・エリアを差し替え/.test(flowNode("b_tier2")!.playbook || "") && !/エリア・家賃・ピンポイント／広げては変えない/.test(flowNode("b_tier2")!.playbook || ""));
   ok("止まり（b_reset_stop）は行き先が無い（ここで止まる・次のお客さんへ進まない）", flowNode("b_reset_stop")!.kind === "stop" && flowNode("b_reset_stop")!.next.length === 0);
   ok("失敗の道は全部 次のお客さんの読み直し（api_reload）か客完了へ出る", ["b_reset_late", "b_reset_insure", "b_api_skip"].every((id) => {
     const b = flowNode(id)!;

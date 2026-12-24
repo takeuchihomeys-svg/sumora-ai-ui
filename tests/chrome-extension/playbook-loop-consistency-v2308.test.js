@@ -44,6 +44,7 @@ console.log("\n■ 連続ループの道筋（series_handoff_order）が閉じ�
 const loop = by("series_handoff_order").text;
 ok("①〜⑤がある", ["①", "②", "③", "④", "⑤"].every((c) => loop.includes(c)));
 ok("⑤は次の客があれば①へ戻る（ループ）", /⑤[^。]*①へ戻る/.test(loop));
+ok("第1希望が足りなければ第2希望、終わったら次客", /第1希望で送れた件数が5未満で第2希望の段があれば/.test(loop) && /第2希望が終わったら、また客完了から次へ/.test(loop));
 ok("リセット→読み直し→次客の条件はAPIから、の順", loop.indexOf("リセット") > 0 && loop.indexOf("リセット") < loop.indexOf("読み直"), loop.slice(0, 60));
 ok("最後の客は待たず裏でリセットして終わる", /最後のお客さんは完了を待たせず裏でリセット/.test(loop));
 ok("リセットが押せない時は保険→空を確かめられなければ止める（従来の外しに戻らない・2.8.327）", /空を確かめられない時は保険/.test(loop) && /reset_stop/.test(loop));

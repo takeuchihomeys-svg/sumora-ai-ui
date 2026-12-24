@@ -72,6 +72,11 @@ function makeBox() {
   box.self.AxlxConditionTiers = {
     apply: () => ({ hasRetry: true, minResults: 5 }),
     shouldRetry: (min, count) => Number(count) < Number(min),
+    decideRetry: (o) => {
+      const n = o && o.sentCount != null ? Number(o.sentCount) : null;
+      const need = !!(o && o.hasRetry && !o.alreadyTier2 && Number(o.rank) !== 2 && !o.countUnknown && n != null && n < Number(o.minResults || 5));
+      return { needTier2: need, branch: need ? "tier2" : "enough", count: n, countFrom: "sent", minResults: 5 };
+    },
   };
   box.tick = (ms) => { now += ms; };
   box.store = store;

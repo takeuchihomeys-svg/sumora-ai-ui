@@ -53,7 +53,8 @@ export const PLAYBOOK_MAX_STEPS = 12;
 // 32（2026-11-27 竹内さん「押して空になったことを確実に確かめる。1で完了／2は保険（通知が来ない時だけ・60〜90秒後・確かめ→押し直し1回）／空とみなして次へは無くす」）
 // 37（2026-11-27 竹内さん「手ごとに押したことの把握を流れの地図から付ける・町と構造も手に足す（入れ物を先に直す）」）: リアプロの録画の手に、地図の押す物（playbookStep）と結んで grasp／when を持たせ、手の文に載せる。町・構造は客に要る時だけの手（when）で、録画に無ければ地図から足す（from: "map"）。ITANDI には付けない。
 // 38（2026-11-28 竹内さん「沿線までせんたくすると駅までちゃんと選択するように手順書にいれる ここ(中津～本町)とでているので中津駅から本町駅までの間の駅をすべてせんたくする」）: 地図の入力の手に「駅（沿線の次に駅まで選ぶ）」を足し、駅の場面の手（station_id[]）に区間の駅を全部選ぶ把握を載せる（録画に無ければ駅の設定へ進むの後ろに足す）。
-export const PLAYBOOK_BUILD_V = 41; // 2.8.332: リセット後は settle 30〜34秒→empty_check 20〜30秒（待つだけ＝空とみなすを廃す・LOOP_WAITS 正本）
+export const PLAYBOOK_BUILD_V = 45; // 2.8.388: 第1希望・第2希望の完了を把握してから、つぎの行動へ
+// 41 2.8.332: リセット後は settle 30〜34秒→empty_check 20〜30秒（待つだけ＝空とみなすを廃す・LOOP_WAITS 正本）
 // 40（2.8.331）: 第2希望は客完了→リセット→読み直し→入れ（次客と同じ流れ・地図 b_tier2）
 // 31（2026-11-27 竹内さん「まとめてなおす・ちゃんと手順書も反映」）: 押した結果（検索・高→低・リセット・確かめられなかった押し）を枠に出す。手順書の検索・並べ替え・リセットの手に載せた（拡張 2.8.326）。
 // 30（2026-11-27 竹内さん「改善する際、手順書の部分を細かく徹底的に強化」）: ③の末尾と④の文に、地図の「押した時点で並べ替えは完了／読み直した一覧は④物件取得／パネルは物件取得最中」をそのまま載せる。決まり1行だけでは手順書の手は強くならない。checkListPlaybookStrength が、手からその文が消えたら止める。
@@ -138,7 +139,7 @@ export const PLAYBOOK_FLOW_SERIES: ReadonlyArray<PlaybookFlowPhase> = [
   { id: "sort_ad", label: "①並べ替え→②AD→③高→低（押したら完了→④物件取得）", scene: "list", grasp: ["dl:sort_head_hover", "dl:sort_ad_hover", "dl:sort_hilo", "dl:sort_pressed", "dl:sort_done", "dl:sort_menu"], next: "list" },
   { id: "list", label: "一覧・印刷用PDF（並べ替え後）", scene: "list", grasp: ["dl:list_flow_grasp", "page:guide_phase_ok", "dl:auto_pdf_start"], next: "next" },
   { id: "next", label: "次ページ（この頁が全部送付済みなら「次へ」で次のページへ・次頁も全部送付済み／最後まで来たら客完了）", scene: "next", grasp: ["dl:next_flow_grasp"], next: "handoff" },
-  { id: "handoff", label: "客完了（送付済みのみ・次頁も全部送付済み・検索結果0件・送って終わり、どれも同じ）→リセットして次客へ（条件は毎回APIから読み直して入れる＝customer_api_reload）。第2希望があれば次客へ移らず同じ流れでもう1回（b_tier2）", scene: null, grasp: ["dl:handoff_grasp", "flow_handoff_ok", "page:flow_done_ready_next"], next: null },
+  { id: "handoff", label: "客完了（送付済みのみ・次頁も全部送付済み・検索結果0件・送って終わり、どれも同じ）→リセットして次客へ（条件は毎回APIから読み直して入れる＝customer_api_reload）。第1希望で送れた件数が5未満で第2希望があれば、次客へ移らず同じ流れでもう1回（b_tier2）。第2希望が終わったら次のお客さんへ", scene: null, grasp: ["dl:handoff_grasp", "flow_handoff_ok", "page:flow_done_ready_next"], next: null },
 ];
 
 /**
