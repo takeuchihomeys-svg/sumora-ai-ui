@@ -501,13 +501,28 @@ RETURNS void LANGUAGE sql AS $$
   ON CONFLICT (knowledge_id) DO UPDATE
     SET used_delta = knowledge_usage.used_delta + 1, last_used_at = now(), updated_at = now();
 $$;
--- 書き戻し: 足した分を消しながら（同じ1文で）ai_reply_knowledge に足す。戻した行の数を返す。消えたナレッジの分は捨てる
-CREATE OR REPLACE FUNCTION fold_knowledge_usage()
+-- 書き戻し: 足した分を消しながら（同じ1文で）ai_reply_knowledge に足す。消えたナレッジの分は捨てる
+-- 2026-12-24 統括役（竹内さんの決め KB b072a32c・owner_questions 5780f8a0「はい」・12/24 22:50 に本番へ入れた）:
+--   12/23・12/24 に statement timeout。ai_reply_knowledge の更新は HOT が 9% で毎回 HNSW を含む索引に書く（100行で約5秒）。
+--   1回に回す件数（p_limit・既定 100・残りは次の回へ）と FOR UPDATE SKIP LOCKED（ロックで待たない）。返り値はこの回に畳んだ行の数。
+--   呼ぶ側（app/lib/knowledge-usage.ts foldKnowledgeUsage）は、返り値が p_limit より小さくなるまで、回数と時間の中で繰り返す。
+--   引数なしの古い版は消す（同じ名前が2つあると引数なしの呼び出しが「どちらか決まらない」で落ちる）。
+--   2026-11-22 作業員N2（台帳 #593）: WHERE の無い DELETE は Supabase の safeupdate で止まる → USING と WHERE で消す
+DROP FUNCTION IF EXISTS fold_knowledge_usage();
+CREATE OR REPLACE FUNCTION fold_knowledge_usage(p_limit integer DEFAULT 100)
 RETURNS integer LANGUAGE plpgsql AS $$
 DECLARE n integer;
 BEGIN
-  -- 2026-11-22 作業員N2（台帳 #593）: WHERE の無い DELETE は Supabase の safeupdate で止まる（毎晩「DELETE requires a WHERE clause」）＝ WHERE true を付ける
-  WITH d AS (DELETE FROM knowledge_usage WHERE true RETURNING knowledge_id, used_delta, last_used_at),
+  WITH pick AS (
+    SELECT knowledge_id FROM knowledge_usage
+    ORDER BY last_used_at
+    LIMIT GREATEST(COALESCE(p_limit, 100), 1)
+    FOR UPDATE SKIP LOCKED
+  ),
+  d AS (
+    DELETE FROM knowledge_usage ku USING pick WHERE ku.knowledge_id = pick.knowledge_id
+    RETURNING ku.knowledge_id, ku.used_delta, ku.last_used_at
+  ),
   u AS (
     UPDATE ai_reply_knowledge k
     SET used_count = COALESCE(k.used_count, 0) + d.used_delta,
@@ -515,7 +530,7 @@ BEGIN
     FROM d WHERE k.id = d.knowledge_id AND d.used_delta > 0
     RETURNING k.id
   )
-  SELECT count(*) INTO n FROM u;
+  SELECT count(*) INTO n FROM d;
   RETURN n;
 END $$;
 
