@@ -205,14 +205,18 @@ export function untestedChanged(changed: ReadonlyArray<string>, picks: ReadonlyA
  *     「合格 5 / 不合格 0」「12 ok, 0 fail」）・「3 件 NG」・「合計: 71/71」。落ちた数が 1 以上で NG、0 ならそれより上の行の頭の NG
  *     （見出し「NG の名簿」＝12/25 viewing-add-sent を NG と取った本当の行）では落とさない。数の行の後に落ちた印が出たら NG（数の後の点検）
  *  ③ 数の行が無ければ、行の頭の ✗・✘・×・❌・「NG 」「FAIL 」か、終わりの5行の「NG あり」で NG。
- *  英語の語は前後が英字でない時だけ（「testing 3」の ng を落ちた数と取らない）。純関数 */
+ *  英語の語は前後が英字でない時だけ（「testing 3」の ng を落ちた数と取らない）。
+ *  通った語の値の数（「pass=10 fail=0」の 10・「OK 80 NG 0」の 80・「✓8 ✗0」の 8）は落ちた数にしない（12/25 の晩の下見で拡張の試験 5本と image-read-fill を NG と取った）。
+ *  拡張の試験の印の数（「結果: ✓8 ✗0」「11 件 ✓ / 0 件 ✗」・scripts/lib/ext-test-parse.ts と同じ形）も数の行。純関数 */
 export type TestOutcome = { mark: "OK" | "NG" | "TO"; last: string; why: string | null };
 const PASS_MARK_RE = /^(?:[✓✔○✅]|(?:OK|PASS)\s+(?=[^\s\d]))/;
 const FAIL_MARK_RE = /^(?:[✗✘×❌]|(?:NG|FAIL)\s)/;
-const PASS_W = String.raw`(?:(?<![A-Za-z])(?:passed|pass|PASS|OK|ok)(?![A-Za-z])|合格|通過)`;
-const FAIL_W = String.raw`(?:(?<![A-Za-z])(?:failed|failures?|fail|FAIL|NG|ng)(?![A-Za-z])|不合格|失敗)`;
-const HAS_PASS_N_RE = new RegExp(String.raw`\d+\s*${PASS_W}|${PASS_W}\s*[:：=]?\s*\d+`);
-const FAIL_N_RES: ReadonlyArray<RegExp> = [new RegExp(String.raw`(?<![A-Za-z\d.])(\d+)\s*(?:件\s*)?${FAIL_W}`, "g"), new RegExp(String.raw`${FAIL_W}\s*[:：=]?\s*(\d+)`, "g")];
+const PASS_W = String.raw`(?:(?<![A-Za-z])(?:passed|pass|PASS|OK|ok)(?![A-Za-z])|合格|通過|✓|✔)`;
+const FAIL_W = String.raw`(?:(?<![A-Za-z])(?:failed|failures?|fail|FAIL|NG|ng)(?![A-Za-z])|不合格|失敗|✗|✘)`;
+/** 通った語の直後の数（その語の値）＝「<数> <落ちた語>」の数にしない */
+const PASS_VALUE_BEFORE = String.raw`(?<!(?:passed|pass|PASS|OK|ok|合格|通過|✓|✔)\s*[=:：]?\s*)`;
+const HAS_PASS_N_RE = new RegExp(String.raw`\d+\s*(?:件\s*)?${PASS_W}|${PASS_W}\s*[:：=]?\s*\d+`);
+const FAIL_N_RES: ReadonlyArray<RegExp> = [new RegExp(String.raw`(?<![A-Za-z\d.])${PASS_VALUE_BEFORE}(\d+)\s*(?:件\s*)?${FAIL_W}`, "g"), new RegExp(String.raw`${FAIL_W}\s*[:：=]?\s*(\d+)`, "g")];
 const KEN_FAIL_RE = new RegExp(String.raw`\d+\s*件\s*${FAIL_W}`);
 const TOTAL_RE = /合計\s*[:：]\s*(\d+)\s*\/\s*(\d+)/;
 const TAIL_LINES = 5;

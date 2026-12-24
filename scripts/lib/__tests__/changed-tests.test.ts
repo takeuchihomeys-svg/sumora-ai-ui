@@ -170,18 +170,21 @@ t("結果の見分けの悪い入力（12/25 統括役の回しで viewing-add-s
   const vas = "  ✓ NG から外す名前は返す（略した名前で聞かれた当の物件）\n  ✓ NG から外す名前を返す\n  ✓ NG から外す名前は2部屋とも\nNG の名簿\n  ✓ 書き手: 話題・但し書き・NG の2か所につながる\n\n71 pass / 0 fail";
   assert.equal(outcomeOf(0, vas, false).mark, "OK", "viewing-add-sent の形は OK");
   assert.equal(outcomeOf(0, "  ✓ NG から外す名前は返す\n  ✓ NG から外す名前を返す", false).mark, "OK", "✓ の行の中の NG は印でない（数の行が無くても）");
-  for (const line of ["71 pass / 0 fail", "41 OK / 0 NG", "writer-mark: 90 通過 / 0 失敗", "結果: 合格 5 / 不合格 0", "■ 結果: 12 ok, 0 fail", "15 PASS / 0 FAIL", "pass 5 / fail 0", "OK 80・NG 0", "11 passed, 0 failed", "合計: 71/71", "0 件 NG"]) {
+  for (const line of ["71 pass / 0 fail", "41 OK / 0 NG", "writer-mark: 90 通過 / 0 失敗", "結果: 合格 5 / 不合格 0", "■ 結果: 12 ok, 0 fail", "15 PASS / 0 FAIL", "pass 5 / fail 0", "OK 80・NG 0", "11 passed, 0 failed", "合計: 71/71", "0 件 NG",
+    // 12/25 の晩の下見で NG と取った拡張の形（通った語の値の数を落ちた数と読んだ）と、拡張の印の数の形（scripts/lib/ext-test-parse.ts の青い形）
+    "結果: pass=10 fail=0", "OK 80 NG 0", "image-read-fill ok 12 ng 0", "結果: ✓8 ✗0", "11 件 ✓ / 0 件 ✗"]) {
     assert.equal(failCountOf(line), 0, `通過の数の行: ${line}`);
     assert.equal(outcomeOf(0, `NG の名簿\n  ✓ a\n${line}`, false).mark, "OK", `通過の数の行と見出し: ${line}`);
   }
   // 同じ形で落ちた数が 1 以上なら NG（わざと壊す側は止まる）
-  for (const [line, n] of [["70 pass / 1 fail", 1], ["41 OK / 2 NG", 2], ["writer-mark: 89 通過 / 1 失敗", 1], ["結果: 合格 4 / 不合格 1", 1], ["■ 結果: 11 ok, 1 fail", 1], ["14 PASS / 1 FAIL", 1], ["pass 4 / fail 1", 1], ["OK 79・NG 1", 1], ["OK  79・NG 1", 1], ["15 passed, 10 failed", 10], ["合計: 70/71", 1], ["3 件 NG", 3]] as const) {
+  for (const [line, n] of [["70 pass / 1 fail", 1], ["41 OK / 2 NG", 2], ["writer-mark: 89 通過 / 1 失敗", 1], ["結果: 合格 4 / 不合格 1", 1], ["■ 結果: 11 ok, 1 fail", 1], ["14 PASS / 1 FAIL", 1], ["pass 4 / fail 1", 1], ["OK 79・NG 1", 1], ["OK  79・NG 1", 1], ["15 passed, 10 failed", 10], ["合計: 70/71", 1], ["3 件 NG", 3],
+    ["結果: pass=8 fail=3", 3], ["OK 80 NG 2", 2], ["image-read-fill ok 11 ng 1", 1], ["結果: ✓7 ✗1", 1], ["10 件 ✓ / 1 件 ✗", 1], ["失敗: 2・通過: 9", 2]] as const) {
     assert.equal(failCountOf(line), n, `落ちた数の行: ${line}`);
     const o = outcomeOf(0, `  ✓ a\n${line}`, false);
     assert.equal(o.mark, "NG", `落ちた数の行: ${line}`); assert.match(o.why ?? "", /exitCode を立てない/);
   }
   // 数の行でない物（名・落ちた数だけ・英字の中の語）は null
-  for (const line of ["  ✓ 「3 passed, 1 failed」の行を数える", "  OK  名に 2 pass / 1 fail を含む", "running 3 tests: testing 3", "all ok 2", "FAIL 3", "NG の名簿", "x2 NG の名", "x2 NG・3 passed", ""]) assert.equal(failCountOf(line), null, `数の行でない: ${line}`);
+  for (const line of ["  ✓ 「3 passed, 1 failed」の行を数える", "  OK  名に 2 pass / 1 fail を含む", "running 3 tests: testing 3", "all ok 2", "FAIL 3", "NG の名簿", "x2 NG の名", "x2 NG・3 passed", "  ✗ 2 件目の落ち", ""]) assert.equal(failCountOf(line), null, `数の行でない: ${line}`);
   assert.equal(outcomeOf(0, "  ✓ 「3 passed, 1 failed」の行を数える\n\n5 passed, 0 failed", false).mark, "OK", "✓ の名の中の数は数えない");
   assert.equal(failCountOf("5 passed (running 3 suites)"), null, "英字の中の ng（running 3）を落ちた数と取らない");
   assert.equal(outcomeOf(0, "  ✓ a\n5 passed (running 3 suites)", false).mark, "OK", "英字の中の ng");
