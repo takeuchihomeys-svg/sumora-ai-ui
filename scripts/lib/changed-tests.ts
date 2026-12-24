@@ -256,17 +256,32 @@ export function childEnvOf(env: Readonly<Record<string, string | undefined>>): R
   for (const [k, v] of Object.entries(env)) if (!SECRET_ENV_RE.test(k) && !PROVIDER_ENV_RE.test(k)) out[k] = v;
   return out;
 }
+/** 写しの都合（統括役 12/25 7時40分「changed-tests が node_modules の無い写しで回る時は、この形を『写しの都合』と分けて出せると良い」）:
+ *  node_modules の無い写し（作業員・合流の worktree）で回すと、process.cwd()/node_modules を直に見る部品の試験が落ちる
+ *  （pdf-sheet-crop: app/lib/pdfjs-assets が process.cwd()/node_modules/pdfjs-dist/cmaps を見る＝main では 20/0・写しでは 13/7）。
+ *  写しに node_modules が無く、落ちた出力に下の印がある時だけ分ける（NG に数えない・node_modules のある写しで回すと決まる）。
+ *  写しに node_modules がある時は印があっても分けない（本物の落ち）。「Cannot find module」は上の階の node_modules でも解けない本物の欠けなので入れない。純関数 */
+export const COPY_ONLY_SIGNS: ReadonlyArray<{ re: RegExp; why: string }> = [
+  { re: /Ensure that the `cMapUrl` API parameter is provided/, why: "pdfjs の cMap を process.cwd()/node_modules/pdfjs-dist から読む" },
+  { re: /(?:ENOENT|no such file or directory)[^\n]*[\\/]node_modules[\\/]/i, why: "写しの node_modules の下のファイルを直に開いた" },
+];
+export function copyOnlyWhyOf(hasNodeModules: boolean, output: string): string | null {
+  if (hasNodeModules) return null;
+  return COPY_ONLY_SIGNS.find((s) => s.re.test(output))?.why ?? null;
+}
 /** 1行の結果（作業員の報告・統括役の合流の手順に貼る形） */
-export function resultLine(p: TestPick, o: TestOutcome, sec: number, knownRed = false): string {
-  const mark = o.mark !== "OK" && knownRed ? "既知の赤" : o.mark;
+export function resultLine(p: TestPick, o: TestOutcome, sec: number, knownRed = false, copyWhy: string | null = null): string {
+  const mark = o.mark !== "OK" && knownRed ? "既知の赤" : o.mark !== "OK" && copyWhy ? "写し" : o.mark;
   const why = p.why === "import" ? `import ${p.depth}段` : WHY_JA[p.why];
-  return `${mark.padEnd(3)} ${p.test}（${why}: ${p.via}${p.reasons > 1 ? `・ほか ${p.reasons - 1}` : ""}）${sec.toFixed(1)}秒｜${o.last}${o.why && o.mark !== "OK" ? `（${o.why}）` : ""}`;
+  return `${mark.padEnd(3)} ${p.test}（${why}: ${p.via}${p.reasons > 1 ? `・ほか ${p.reasons - 1}` : ""}）${sec.toFixed(1)}秒｜${o.last}${o.why && o.mark !== "OK" ? `（${o.why}）` : ""}`
+    + `${mark === "写し" ? `（写しの都合: ${copyWhy}・node_modules のある写しで回すと決まる）` : ""}`;
 }
 /** まとめの1行 */
 export function summaryLine(changed: number, picks: ReadonlyArray<TestPick>, ran: ReadonlyArray<{ mark: string }>, skipped: number, untested: number): string {
   const by = (w: Why) => picks.filter((p) => p.why === w).length;
   const n = (m: string) => ran.filter((r) => r.mark === m).length;
   return `変えたファイル ${changed}・試験 ${picks.length}（試験そのもの ${by("self")}・対 ${by("pair")}・名前で読む ${by("reader")}・import ${by("import")}）・回した ${ran.length}：OK ${n("OK")}・NG ${n("NG")}・時間切れ ${n("TO")}・既知の赤 ${n("既知の赤")}`
+    + `${n("写し") ? `・写しの都合 ${n("写し")}（node_modules のある写しで回すと決まる）` : ""}`
     + `${skipped ? `・上限で回していない ${skipped}（--max=0 で全部）` : ""}${untested ? `・試験の無い変えたファイル ${untested}` : ""}`;
 }
 
@@ -277,6 +292,8 @@ export const CHANGED_TESTS_RUNS_FILE = "changed-tests/runs.jsonl";
 export type ChangedTestsRecord = {
   at: string; base: string | null; head: string; dirty: boolean; label: string;
   changed: number; picks: number; ran: number; ok: number; ng: number; to: number; knownRed: number; skipped: number; untested: number; sec: number;
+  /** 写しの都合（node_modules の無い写しで、cwd の node_modules を直に見る試験が落ちた数・NG に入れない）。12/25 から・前の行には無い */
+  copy: number;
 };
 export function changedTestsRecordOf(o: {
   at: string; base: string | null; head: string; dirty: boolean; label: string; changed: number; picks: number;
@@ -285,7 +302,7 @@ export function changedTestsRecordOf(o: {
   const n = (m: string) => o.ran.filter((r) => r.mark === m).length;
   return {
     at: o.at, base: o.base, head: o.head, dirty: o.dirty, label: o.label, changed: o.changed, picks: o.picks,
-    ran: o.ran.length, ok: n("OK"), ng: n("NG"), to: n("TO"), knownRed: n("既知の赤"), skipped: o.skipped, untested: o.untested, sec: Math.round(o.sec),
+    ran: o.ran.length, ok: n("OK"), ng: n("NG"), to: n("TO"), knownRed: n("既知の赤"), copy: n("写し"), skipped: o.skipped, untested: o.untested, sec: Math.round(o.sec),
   };
 }
 /** 記録を書くか（CHANGED_TESTS_RECORD=off で止める）。純関数 */
