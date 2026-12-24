@@ -265,7 +265,7 @@ t("回の記録（本物の台本で）: 回すたびに1行・--list と CHANGE
     const cli = resolveTsxCli();
     assert.ok(cli, "tsx の cli.mjs が見つからない");
     const run = (args: string[], extra: Record<string, string> = {}) => {
-      const r = spawnSync(process.execPath, [cli!, join(ROOT, "scripts", "changed-tests.ts"), ...args], { cwd: ROOT, env: { ...childEnvOf(process.env), EXAM_CACHE_DIR: ec, ...extra } as NodeJS.ProcessEnv, encoding: "utf8", timeout: 120_000, windowsHide: true });
+      const r = spawnSync(process.execPath, [cli!, join(ROOT, "scripts", "changed-tests.ts"), ...args], { cwd: ROOT, env: { ...childEnvOf(process.env), EXAM_CACHE_DIR: ec, ...extra } as unknown as NodeJS.ProcessEnv, encoding: "utf8", timeout: 120_000, windowsHide: true });
       assert.equal(r.status, 0, `台本が落ちた: ${(r.stdout + r.stderr).slice(-300)}`);
     };
     const file = join(ec, ...CHANGED_TESTS_RUNS_FILE.split("/"));
