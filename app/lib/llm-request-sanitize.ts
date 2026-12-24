@@ -11,6 +11,8 @@
 
 import { mightHaveExamplePii, redactExampleSpansInPrompt } from "./example-pii-guard";
 import { redactImageDocsInJsonBody } from "./image-doc-redact";
+import { maskBirthdates, mightHaveBirthdate } from "./pii-mask";
+import { stagedOnGlobal } from "./staged-global";
 
 const LLM_API_HOSTS = new Set(["api.anthropic.com", "api.openai.com"]);
 /** 手本の個人情報の歯止めを当てる宛先（Anthropic・OpenAI に加え、別クラウドの chat/completions＝DeepSeek・Azure・Qwen） */
@@ -83,6 +85,37 @@ export function redactExamplePiiInJsonBody(body: string, env: Record<string, str
   return { body: JSON.stringify(cleaned), redacted };
 }
 
+// ─── 2026-12-24 作業員W1（統括役の頼み・個人情報を DeepSeek に渡さない決まり 414dc9d4 の線）: 別クラウドの出口で年つきの生年月日を伏せる ───
+// 穴: 入口の伏せ（maskPII・maskPIIForAlt）は月日を月に丸めて年を残し（「1996年5月中」）、斜線・点（1996/5/14）は触らない。出口の網（alt-pii-gate）は
+//   見出しのすぐ後の形だけを止め、直の口（vision-alt-provider.callDeepSeek・条件の要約・メモ・入口の統括の比べ…）は網も通らない。
+//   DeepSeek に出る呼び出しは全部この包みを通る（instrumentation の一番内側・llm-alt-provider の callOpenAICompatible も callDeepSeek も）ので、ここで1回だけ伏せる。
+//   当てるのは Anthropic・OpenAI 以外の宛先（DeepSeek・Qwen・Azure の chat/completions）だけ（Claude・OpenAI は渡してよい・竹内さん）。
+//   生年月日らしい物が無い本文は1字も変えない（前置きキャッシュの先頭一致を壊さない）・画像（data: と data の欄）は触らない。
+//   止める ALT_BIRTHDATE_MASK（段の名簿・既定 all＝on・表の off か env の =off）
+export function altBirthdateMaskOn(env: Record<string, string | undefined> = process.env): boolean {
+  return stagedOnGlobal("ALT_BIRTHDATE_MASK", env, { kind: "all" }); // 既定 on（段の表 rollout_overrides の off・env の =off で止まる）
+}
+export function redactBirthdatesInJsonBody(body: string, env: Record<string, string | undefined> = process.env): { body: string; hits: number } {
+  if (!altBirthdateMaskOn(env) || !mightHaveBirthdate(body)) return { body, hits: 0 };
+  let parsed: unknown;
+  try { parsed = JSON.parse(body); } catch { return { body, hits: 0 }; }
+  let hits = 0;
+  const walkB = (v: unknown, key: string | null): unknown => {
+    if (typeof v === "string") {
+      if (key === "data" || v.startsWith("data:")) return v;
+      const m = maskBirthdates(v);
+      if (m !== v) hits++;
+      return m;
+    }
+    if (Array.isArray(v)) return v.map((x) => walkB(x, key));
+    if (v && typeof v === "object") { const o: Record<string, unknown> = {}; for (const [k, x] of Object.entries(v as Record<string, unknown>)) o[k] = walkB(x, k); return o; }
+    return v;
+  };
+  const cleaned = walkB(parsed, null);
+  if (hits === 0) return { body, hits: 0 };
+  return { body: JSON.stringify(cleaned), hits };
+}
+
 function requestUrl(input: unknown): URL | null {
   try {
     if (typeof input === "string") return new URL(input);
@@ -123,6 +156,14 @@ export function wrapFetchWithLlmSanitizer(original: FetchLike): FetchLike {
         if (d.hits > 0) {
           console.log(JSON.stringify({ tag: "llm:image-doc-redacted", host: url.hostname, hits: d.hits }));
           body = d.body; changed = true;
+        }
+        // 2026-12-24 作業員W1: 別クラウド（Anthropic・OpenAI 以外）に出る本文の年つきの生年月日を伏せる（上の redactBirthdatesInJsonBody・止める ALT_BIRTHDATE_MASK=off）
+        if (!LLM_API_HOSTS.has(url.hostname)) {
+          const b = redactBirthdatesInJsonBody(body);
+          if (b.hits > 0) {
+            console.log(JSON.stringify({ tag: "llm:alt-birthdate-redacted", host: url.hostname, hits: b.hits }));
+            body = b.body; changed = true;
+          }
         }
         if (changed) return original(input, { ...init, body });
       }

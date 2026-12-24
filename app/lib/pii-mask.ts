@@ -362,3 +362,55 @@ export function maskBareRoomNo(s: string): string {
 function bareRoomMaskEnabled(): boolean {
   return typeof process === 'undefined' || (process.env?.PII_MASK_BARE_ROOM ?? '').toLowerCase() !== 'off';
 }
+
+// ─── 2026-12-24 作業員W1（統括役の頼み・個人情報を DeepSeek に渡さない決まり 414dc9d4 の線）: 年つきの生年月日を伏せる ─────────────
+// 穴: maskPII の「月日を月に丸める」（DAY_DATE_REGEX）は年を残すので、見出しのすぐ後でない生年月日（「1996年5月14日生まれ」「生年月日は…」「誕生日は…」）は
+//   「1996年5月中」になって出口の網（alt-pii-gate の LABELED_BIRTH_RE＝見出しのすぐ後だけ）をすり抜け、斜線・点（1996/5/14・1996.05.14）は丸めもされずに渡っていた。
+//   直の口（vision-alt-provider.callDeepSeek）は出口の網も通らない（入口の伏せだけ）。作り物の値11通の点検（scripts/audit-alt-birthdate.ts）で道ごとに 3〜11/11 が年月を残して渡る。
+//   → 別クラウドの出口（llm-request-sanitize の fetch の包み・DeepSeek／Qwen／Azure の chat/completions）で全部の道に1回だけ当てる。Claude・OpenAI には当てない（渡してよい・竹内さん）
+// 伏せる形: ①見出しの後（生年月日・誕生日＋は／が／：／改行…）の日付（年は問わない・月日だけも）②日付の後に「生まれ・生・が生年月日・の誕生日」
+//   ③見出しの無い古い年の日付（1920〜2009年・昭和／平成＝年月日か、丸めた「月中」まで・斜線と点は年月日）。③は前後に築・竣工・建築・リフォーム・入居・契約…
+//   がある時は触らない（物件の資料の日付）。「2026年12月14日」「令和8年12月14日」「12月14日」（今の日付）・「1998年3月築」（日の無い年月）・「1996年」は触らない。全角の数字も同じ
+export const BIRTHDATE_TOKEN = '[生年月日非表示]';
+const BD_D = '[0-9０-９]';
+const BD_SEP = '[/.\\-／．－]';
+const BD_Y4 = `(?:[1１][9９]|[2２][0０])${BD_D}{2}`;
+const BD_OLD_Y4 = `(?:[1１][9９][2-9２-９]${BD_D}|[2２][0０][0０]${BD_D})`;
+const BD_MD_K = `${BD_D}{1,2}\\s*月\\s*(?:${BD_D}{1,2}\\s*日|中)`;
+const BD_DATE = `(?<![0-9０-９A-Za-z])(?:${[
+  `${BD_Y4}\\s*年\\s*${BD_D}{1,2}\\s*月(?:\\s*${BD_D}{1,2}\\s*日|中)?`,
+  `(?:昭和|平成|令和)\\s*(?:${BD_D}{1,2}|元)\\s*年\\s*${BD_D}{1,2}\\s*月(?:\\s*${BD_D}{1,2}\\s*日|中)?`,
+  `[SHRＳＨＲ]\\s*\\.?\\s*${BD_D}{1,2}\\s*${BD_SEP}\\s*${BD_D}{1,2}\\s*${BD_SEP}\\s*${BD_D}{1,2}`,
+  `${BD_Y4}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])`,
+  `${BD_Y4}\\s*${BD_SEP}\\s*${BD_D}{1,2}(?:\\s*${BD_SEP}\\s*${BD_D}{1,2})?`,
+  BD_MD_K,
+].join('|')})(?![0-9０-９])`;
+/** ① 見出しが先（「生年月日：」「生年月日は」「誕生日は」「生年月日（西暦）」「生年月日⏎」） */
+const BD_CUE_BEFORE = new RegExp(`(生年月日|お?誕生日|生年月)((?:[はがのもを：:＝=、・（()）\\s]|西暦|和暦){0,8})(${BD_DATE})`, 'g');
+/** ② 日付が先（「…生まれ」「…生」「…が生年月日」「…の誕生日」） */
+const BD_CUE_AFTER = new RegExp(`(${BD_DATE})(\\s*(?:が|は|の)?\\s*)(生年月日|お?誕生日|生まれ|生(?![活産徒命きじ涯協]))`, 'g');
+/** ③ 見出しの無い古い年の日付（年月日か丸めた「月中」まで） */
+const BD_BARE_OLD = new RegExp([
+  `(?<![0-9０-９])${BD_OLD_Y4}\\s*年\\s*${BD_MD_K}`,
+  `(?:昭和|平成)\\s*(?:${BD_D}{1,2}|元)\\s*年\\s*${BD_MD_K}`,
+  `(?<![0-9０-９A-Za-z/／.．\\-－])${BD_OLD_Y4}\\s*${BD_SEP}\\s*${BD_D}{1,2}\\s*${BD_SEP}\\s*${BD_D}{1,2}(?![0-9０-９])`,
+].join('|'), 'g');
+/** ③ を触らない前後の語（物件の資料・書類の日付）。入居者・契約者は人なので触る */
+const BD_NOT_BIRTH_NEAR = /築|竣工|竣功|建築|新築|完成|建物|リフォーム|改装|改修|リノベ|設立|創業|登記|検査|入居(?!者)|契約(?!者)|更新|退去|解約|発行|交付|有効/;
+/** 生年月日らしい物があるかの速い判定（無ければ何もしない＝送る文を1字も変えない） */
+const BD_QUICK = /生年月|誕生日|生まれ|昭和|平成|[1１][9９][2-9２-９][0-9０-９]|[2２][0０][0０][0-9０-９]|[SHRＳＨＲ]\s*\.?\s*[0-9０-９]{1,2}\s*[/.\-／．－]|[0-9０-９]\s*月\s*[0-9０-９]{1,2}\s*日\s*(?:が|は|の)?\s*生/;
+export function mightHaveBirthdate(text: string): boolean {
+  return !!text && BD_QUICK.test(text);
+}
+/** 年つきの生年月日を BIRTHDATE_TOKEN に（純関数・見出しの語は残す）。生年月日らしい物が無い文は同じ文字列を返す */
+export function maskBirthdates(text: string): string {
+  if (!mightHaveBirthdate(text)) return text;
+  const s = text
+    .replace(BD_CUE_BEFORE, `$1$2${BIRTHDATE_TOKEN}`)
+    .replace(BD_CUE_AFTER, `${BIRTHDATE_TOKEN}$2$3`);
+  return s.replace(BD_BARE_OLD, (m: string, offset: number, full: string) => {
+    const before = full.slice(Math.max(0, offset - 10), offset);
+    const after = full.slice(offset + m.length, offset + m.length + 7);
+    return BD_NOT_BIRTH_NEAR.test(before) || BD_NOT_BIRTH_NEAR.test(after) ? m : BIRTHDATE_TOKEN;
+  });
+}
