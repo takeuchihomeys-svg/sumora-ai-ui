@@ -69,6 +69,9 @@ export type FlowFacts = {
   workers?: Array<{ name: string; building: number; lastMoveAt: string | null }> | null;
   /** quality_daily の日ごとの行の数（JST の昨日から新しい順に15日）と、昨日・多い日の種類（metric の「:」の前）。読めなければ null */
   metrics?: { days: Array<{ day: string; rows: number }>; lastFamilies: string[] | null; baseFamilies: string[] | null } | null;
+  /** 第2の竹内の取り込み（12/24 W1・台帳 #1613）: 毎日の回の最後の成功（cron_run_logs second-takeuchi-data の result_json.import.ok）・最後の回の誤り・記録の数・
+   *  答えが来て3日を過ぎても当たり外れの無い予想（ai_verdict の予想・14日以内）。表が無い（DDL の前）・読めなければ null */
+  secondTakeuchi?: { lastImportOkAt: string | null; lastImportError: string | null; records: number; records7d: number | null; unscored3d: number } | null;
   /** 繰り返す仕事（cron_run_logs の名前ごとの新しい回）。読めなければ null */
   cronJobs?: Array<{ name: string; runs: CronRun[] }> | null;
   /** vercel.json の cron のうち cron_run_logs に名前が無い物（止まっても見えない仕事）。読めなければ null */
@@ -581,6 +584,24 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
         return { state: "bad", why: `昨日（${md(r.lastDay)}）の物差しの行 ${r.last}＝14日の多い日（${md(r.baseDay)} ${r.base}行）の ${r.pct}%${lost.length ? `・消えた種類 ${lost.length}（${head(lost, 8)}）` : ""}` };
       }
       return { state: "ok", why: `昨日（${md(r.lastDay)}）の物差しの行 ${r.last}（14日の多い日 ${r.base} の ${r.pct}%）` };
+    },
+  },
+  {
+    // 12/24 の実物: 竹内さんの言葉と行動が、手本の表（1,366・181・412）・決め（P0/P1 1,292）・答え（133）・帳面（738）に別々にあり、1か所に集める表が無かった
+    //   （第2の竹内 ①記録〜④考えと問題・KB 20a19fea・6241d4b1）。毎日の取り込み（/api/cron/second-takeuchi-data の中・JST 5:20）が止まると、考えの根拠と予想の当たり外れが古くなる。
+    //   採点を見るのは ai_verdict で予想を書いた問いだけ（統括役が owner_verdict を付けると決めた物・12/24 で 13問中12問）
+    id: "second_takeuchi_import",
+    label: "第2の竹内の取り込み（竹内さんの言葉と行動の記録・問いの予想）が毎日回り、答えの来た予想が採点されている",
+    must: "second-takeuchi-data の毎日の回で取り込み（result_json.import.ok）が26時間以内に成功している・答えが来て3日を過ぎても当たり外れの無い ai_verdict の予想（14日以内）が3件以下",
+    owner: "統括役",
+    next: "止まり: cron_run_logs の second-takeuchi-data の result_json.import（error）と Vercel の get_runtime_errors を見る・SECOND_TAKEUCHI_IMPORT を off にしたなら理由を設計知見に残す。採点待ち: owner_questions の owner_verdict（当たり／外れ:軸／外れ:原則／はみ出し）を付ける（次の回で予想の表に入る）",
+    judge: (f) => {
+      const s = f.secondTakeuchi;
+      if (!s) return { state: "unknown", why: "第2の竹内の表を読めなかった（表がまだ無い＝DDL の前か、読みの誤り）" };
+      const ageH = s.lastImportOkAt ? Math.round((f.nowMs - Date.parse(s.lastImportOkAt)) / H) : null;
+      if (ageH == null || ageH > 26) return { state: "bad", why: `取り込みの成功が${ageH == null ? "まだ無い" : `${ageH}時間前`}${s.lastImportError ? `（最後の回の誤り: ${s.lastImportError.slice(0, 80)}）` : ""}・記録 ${s.records}行` };
+      if (s.unscored3d > 3) return { state: "bad", why: `答えが来て3日を過ぎても当たり外れの無い予想が ${s.unscored3d}件（ai_verdict の予想・14日以内）＝owner_verdict の採点が止まっている` };
+      return { state: "ok", why: `取り込み ${ageH}時間前・記録 ${s.records}行（7日で ${s.records7d ?? "?"}）・採点待ち ${s.unscored3d}件` };
     },
   },
   {

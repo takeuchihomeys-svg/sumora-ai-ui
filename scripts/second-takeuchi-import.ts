@@ -1,0 +1,116 @@
+// scripts/second-takeuchi-import.ts — 第2の竹内の表を元の表から埋める（手元の台本・LLM なし・費用 0）
+//
+// ★ 竹内さんの答えの数え方（統括役の決め 12/24・固定）: owner_questions の status='answered' かつ answer が空でない かつ answered_at がある行だけを「竹内さんの答え」に数える。
+//   obsolete の行と、答えの無い answered の行は入れない（12/24 夕方で 133行）。正本は app/lib/second-takeuchi-records.ts の isOwnerAnswered。
+//
+// 2026-12-24 作業員W1（竹内さんの決め KB 20a19fea・6241d4b1・台帳 #1613／#1624・統括役の決め 12/24 15:42〜15:53）:
+//   ①記録（takeuchi_records）・②考え（takeuchi_thoughts）・③予想（takeuchi_predictions）を埋める。毎日の分は /api/cron/second-takeuchi-data（JST 5:20）が同じ関数で回す。
+//   この台本だけがすること: 記憶のファイル（このPCの feedback_*.md・fact_*.md）の取り込み・初回の全部の埋め（--all）・考えの種（--thoughts）・目読み（--peek）。
+//   既定は dry（数えるだけ・書かない）。書くのは --write の時だけ。重い読みは夜だけ（22〜8時 JST・--force-day は統括役の許しがある時だけ）。
+//   画面に出すのは数だけ（--peek の時だけ伏せた文を種類ごとに n 行・ファイルに残さない）。お客様の名前は伏せてから表に入れる（伏せ方は second-takeuchi-records.ts）
+//
+// 実行:
+//   npx tsx --env-file=.env.local scripts/second-takeuchi-import.ts [--days=3 | --since=<ISO> | --all] [--until=<ISO>] [--sources=kb,op,oq,msg,turn,ex,mem]
+//       [--write] [--thoughts] [--predictions] [--thoughts-only] [--predictions-only] [--memory-dir=<道>] [--no-memory] [--peek=<n>] [--json=<道>（数だけ）] [--force-day]
+//   初回の埋め（表の DDL の後・この順＝考えは記録の id を根拠に持つ・予想の外れの考えは考えの表を引く）:
+//     --all --write → --thoughts-only --write → --predictions-only --all --write
+import { readdirSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { createClient } from "@supabase/supabase-js";
+import {
+  importSecondTakeuchi, importQuestionPredictions, recordIdsByOrigin, fullIdsOf, ST2_SOURCES, type St2Source,
+} from "../app/lib/second-takeuchi-import-server";
+import type { MemoryFileIn } from "../app/lib/second-takeuchi-records";
+import { seedThoughts, thoughtRows } from "./lib/second-takeuchi-thoughts";
+
+const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
+const has = (k: string) => process.argv.includes(`--${k}`);
+const jstHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hour12: false }).format(new Date())) % 24;
+if (jstHour >= 8 && jstHour < 22 && !has("force-day")) {
+  console.error(`今は JST ${jstHour}時。重い読みは 22〜8時だけ（--force-day は統括役の許しがある時だけ）`);
+  process.exit(2);
+}
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+if (!url || !key) { console.error("SUPABASE_SERVICE_ROLE_KEY が無い（--env-file=.env.local）"); process.exit(1); }
+const sb = createClient(url, key, { auth: { persistSession: false } });
+
+const write = has("write");
+const sinceIso = has("all") ? "2000-01-01T00:00:00Z" : arg("since") ?? new Date(Date.now() - (Number(arg("days") ?? 3) || 3) * 86_400_000).toISOString();
+if (!Number.isFinite(Date.parse(sinceIso))) { console.error(`--since が読めない: ${sinceIso}`); process.exit(1); }
+const untilIso = arg("until") ?? null;
+const sources = (arg("sources") ?? "").split(",").map((s) => s.trim()).filter(Boolean) as St2Source[];
+const badSource = sources.filter((s) => !ST2_SOURCES.includes(s));
+if (badSource.length) { console.error(`--sources に知らない物: ${badSource.join(",")}（使える物: ${ST2_SOURCES.join(",")}）`); process.exit(1); }
+const peek = Number(arg("peek") ?? 0) || 0;
+/** この PC の記憶の置き場（既定: ~/.claude/projects/c--Users-------sumora-ai-ui/memory） */
+const memoryDir = arg("memory-dir") ?? join(homedir(), ".claude", "projects", "c--Users-------sumora-ai-ui", "memory");
+
+/** 記憶のファイル（feedback_*.md・fact_*.md・窓の中で変わった物だけ） */
+function readMemory(sinceMs: number): { files: MemoryFileIn[]; dirFound: boolean } {
+  if (has("no-memory") || !existsSync(memoryDir)) return { files: [], dirFound: existsSync(memoryDir) };
+  const files: MemoryFileIn[] = [];
+  for (const name of readdirSync(memoryDir)) {
+    if (!/^(?:feedback|fact)_.+\.md$/.test(name)) continue;
+    const p = join(memoryDir, name);
+    const st = statSync(p);
+    if (!st.isFile() || st.mtimeMs < sinceMs) continue;
+    files.push({ file: name, text: readFileSync(p, "utf8"), mtimeMs: st.mtimeMs });
+  }
+  return { files, dirFound: true };
+}
+
+async function seedThoughtsToTable(): Promise<Record<string, unknown>> {
+  const seeds = seedThoughts();
+  const kb8 = [...new Set(seeds.flatMap((s) => s.kb8))], q8 = [...new Set(seeds.flatMap((s) => s.q8))];
+  const [kbFull, qFull] = await Promise.all([fullIdsOf(sb, "system_design_thinking", kb8), fullIdsOf(sb, "owner_questions", q8)]);
+  const recId = await recordIdsByOrigin(sb, [...[...kbFull.values()].map((u) => `kb:${u}`), ...[...qFull.values()].map((u) => `oq:${u}`)]);
+  const { rows, noEvidence, badId } = thoughtRows(seeds, { kbFull, qFull, recId });
+  let written = 0;
+  if (write && rows.length) {
+    const { data, error } = await sb.from("takeuchi_thoughts").upsert(rows, { onConflict: "id", ignoreDuplicates: true }).select("id");
+    if (error) throw new Error(`takeuchi_thoughts: ${error.message}`);
+    written = (data ?? []).length;
+  }
+  return {
+    seeds: seeds.length, kb8: kb8.length, kbResolved: kbFull.size, q8: q8.length, qResolved: qFull.size, evidenceRecords: recId.size,
+    rows: rows.length, written, already: write ? rows.length - written : null, noEvidence, badId,
+  };
+}
+
+async function main() {
+  const out: Record<string, unknown> = { dry: !write, since: sinceIso, until: untilIso };
+  const wantRecords = !has("thoughts-only") && !has("predictions-only");
+  if (wantRecords) {
+    const mem = sources.length && !sources.includes("mem") ? { files: [], dirFound: true } : readMemory(Date.parse(sinceIso));
+    if (!mem.dirFound) console.warn(`記憶の置き場が無い（${memoryDir}）＝記憶は入れない`);
+    const r = await importSecondTakeuchi(sb, { sinceIso, untilIso, sources: sources.length ? sources : undefined, write, memory: mem.files, budgetMs: 50 * 60_000, peek });
+    const { peeks, ...counts } = r;
+    out.records = counts;
+    console.log(`①記録: ${write ? "書いた" : "dry（書かない）"} 作った ${Object.values(r.built).reduce((a, b) => a + (b ?? 0), 0)}行（${Object.entries(r.built).map(([k, v]) => `${k} ${v}`).join("・")}）` +
+      `${write ? `・新しく ${r.written}・既に ${r.already}・退役の書き足し ${r.retiredMarked}` : ""}・二重の印 ${r.merges.applied}/${r.merges.built}（表の行へ ${r.merges.unresolved}・足した ${r.merges.existingUpdated}・行が無い ${r.merges.missing}）・${Math.round(r.ms / 1000)}秒${r.timeBudgetHit ? "・時間切れ" : ""}`);
+    console.log(`   読んだ数: ${Object.entries(r.read).map(([k, v]) => `${k} ${v}`).join("・")}`);
+    console.log(`   入れなかった数: ${Object.entries(r.skipped).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
+    if (r.errors.length) console.log(`   誤り: ${r.errors.join(" ／ ")}`);
+    if (peeks?.length) {
+      console.log("   目読み（伏せた文・ファイルに残さない）:");
+      for (const p of peeks) console.log(`   - [${p.kind}] ${p.ref8} ${p.quote.replace(/\n/g, " ⏎ ").slice(0, 160)}${p.context ? `  ｜ ${p.context.replace(/\n/g, " ⏎ ").slice(0, 100)}` : ""}`);
+    }
+  }
+  if (has("thoughts") || has("thoughts-only")) {
+    const th = await seedThoughtsToTable();
+    out.thoughts = th;
+    console.log(`②考え: 種 ${th.seeds}・根拠のある ${th.rows}${write ? `・新しく ${th.written}・既に ${th.already}` : "（dry）"}・根拠の記録が無い ${(th.noEvidence as string[]).length}（${(th.noEvidence as string[]).join("・") || "なし"}）${(th.badId as string[]).length ? `・id の形が違う ${(th.badId as string[]).join("・")}` : ""}`);
+  }
+  if (has("predictions") || has("predictions-only")) {
+    const p = await importQuestionPredictions(sb, { sinceIso, write });
+    out.predictions = p;
+    console.log(`③予想: 問い ${p.questions}・予想の行 ${p.built}${write ? `・書いた ${p.written}` : "（dry）"}・人の採点を残した ${p.keptHumanVerdict}・考えの表 ${p.knownThoughts}本（無い考えの id を外した ${p.missThoughtDropped}）・${Object.entries(p.verdicts).map(([k, v]) => `${k} ${v}`).join("・")}${p.errors.length ? `・誤り ${p.errors.join(" ／ ")}` : ""}`);
+  }
+  const j = arg("json");
+  if (j) writeFileSync(j, JSON.stringify(out, null, 2));
+  const failed = [out.records, out.predictions].some((x) => x && (x as { ok?: boolean }).ok === false);
+  if (failed) process.exit(1);
+}
+
+main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

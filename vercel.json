@@ -109,7 +109,7 @@
     },
     {
       "path": "/api/cron/second-takeuchi-data",
-      "schedule": "20 20 * * 0"
+      "schedule": "20 20 * * *"
     },
     {
       "path": "/api/cron/takeuchi-compose-examples",

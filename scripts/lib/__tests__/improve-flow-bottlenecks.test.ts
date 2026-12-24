@@ -33,6 +33,7 @@ const green: FlowFacts = {
   threads: [{ task: "動いている作業", status: "progress", at: "2026-12-22T10:00:00Z", actor: "W2" }, { task: "終えた作業", status: "done", at: "2026-11-01T00:00:00Z", actor: "W2" }],
   workers: [{ name: "W2", building: 1, lastMoveAt: "2026-12-23T00:30:00Z" }],
   metrics: { days: Array.from({ length: 15 }, (_, i) => ({ day: `2026-12-${String(22 - i).padStart(2, "0")}`, rows: 1500 - i })), lastFamilies: ["core", "watch"], baseFamilies: ["core", "watch"] },
+  secondTakeuchi: { lastImportOkAt: "2026-12-22T20:20:00Z", lastImportError: null, records: 9000, records7d: 300, unscored3d: 0 },
   cronJobs: [{ name: "brain-sweep", runs: Array.from({ length: 60 }, (_, i) => ({ at: new Date(NOW - 60_000 - i * 5 * 60_000).toISOString(), ok: true })) }],
   cronUnlogged: [],
   gateTests: { state: "ok", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ok app/lib/__tests__/switch-stage.test.ts", "ok scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] },
@@ -267,6 +268,21 @@ t("実物⑮: 物差しが 12/08 1,521行 → 12/22 134行＝赤・消えた種�
   const r = st({ ...green, metrics }, "metrics_flowing");
   assert.equal(r.state, "bad");
   assert.ok(r.why.includes("134") && r.why.includes("消えた種類 2") && r.why.includes("aix_miss"));
+});
+// 12/24 W1: 第2の竹内の取り込み（表が無い＝？・成功が26時間を超える／まだ無い＝赤・採点待ち4件＝赤）
+t("第2の竹内: 表が無い（DDL の前）＝？", () => assert.equal(st({ ...green, secondTakeuchi: null }, "second_takeuchi_import").state, "unknown"));
+t("第2の竹内: 取り込みの成功がまだ無い・最後の回の誤りを出す＝赤", () => {
+  const r = st({ ...green, secondTakeuchi: { lastImportOkAt: null, lastImportError: "takeuchi_records: relation does not exist", records: 0, records7d: 0, unscored3d: 0 } }, "second_takeuchi_import");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("まだ無い") && r.why.includes("relation"));
+});
+t("第2の竹内: 成功が30時間前＝赤・25時間前＝緑", () => {
+  assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, lastImportOkAt: new Date(NOW - 30 * 3_600_000).toISOString() } }, "second_takeuchi_import").state, "bad");
+  assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, lastImportOkAt: new Date(NOW - 25 * 3_600_000).toISOString() } }, "second_takeuchi_import").state, "ok");
+});
+t("第2の竹内: 答えの後3日を過ぎた採点待ち4件＝赤・3件＝緑", () => {
+  assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, unscored3d: 4 } }, "second_takeuchi_import").state, "bad");
+  assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, unscored3d: 3 } }, "second_takeuchi_import").state, "ok");
 });
 t("実物⑯: 繰り返す仕事の落ち続け（401 が32回）・止まり（situation-grasp 11日）・記録の無い cron＝赤", () => {
   const daily = (n: number, lastIso: string, ok: boolean) => Array.from({ length: n }, (_, i) => ({ at: new Date(Date.parse(lastIso) - i * 86_400_000).toISOString(), ok }));

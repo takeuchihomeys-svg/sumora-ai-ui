@@ -1,0 +1,164 @@
+// 実行: npx tsx app/lib/__tests__/second-takeuchi-import-server.test.ts
+// 2026-12-24 作業員W1（台帳 #1613）: 第2の竹内の取り込みの読み書きを、手元の作り物の DB（下の FakeDb・本物の DB には繋がない）で通す。
+//   dry は書かない／write は書く・2回目は重ねない／手本の表の二重の印／窓の前の行への印／元の決めの退役／問いの予想（人の採点は残す）・スイッチの既定。
+//   値はすべて合成（名前は「架空」・物件はサンプルハイツ北堀江 101号室）
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { importSecondTakeuchi, importQuestionPredictions, recordIdsByOrigin, fullIdsOf, secondTakeuchiImportOn, secondTakeuchiPredictOn } from "../second-takeuchi-import-server";
+
+let pass = 0, fail = 0;
+function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
+
+type Row = Record<string, unknown>;
+const getv = (r: Row, c: string): unknown => { if (c.includes("->>")) { const [a, b] = c.split("->>"); return (r[a] as Row | null | undefined)?.[b] ?? null; } return r[c]; };
+const cmp = (a: unknown, b: unknown) => String(a ?? "").localeCompare(String(b ?? ""));
+class Q implements PromiseLike<{ data: Row[] | null; error: { message: string } | null }> {
+  private filters: Array<(r: Row) => boolean> = []; private op: "select" | "upsert" | "update" = "select"; private cols = "*"; private wantSel = false;
+  private rng: [number, number] | null = null; private lim: number | null = null; private payload: unknown = null; private opts: { onConflict?: string; ignoreDuplicates?: boolean } = {};
+  constructor(private db: FakeDb, private table: string) {}
+  select(c = "*") { if (this.op === "select") this.cols = c; else this.wantSel = true; return this; }
+  eq(c: string, v: unknown) { this.filters.push((r) => getv(r, c) === v); return this; }
+  neq(c: string, v: unknown) { this.filters.push((r) => getv(r, c) !== v); return this; }
+  gte(c: string, v: unknown) { this.filters.push((r) => getv(r, c) != null && cmp(getv(r, c), v) >= 0); return this; }
+  lt(c: string, v: unknown) { this.filters.push((r) => getv(r, c) != null && cmp(getv(r, c), v) < 0); return this; }
+  lte(c: string, v: unknown) { this.filters.push((r) => getv(r, c) != null && cmp(getv(r, c), v) <= 0); return this; }
+  in(c: string, xs: unknown[]) { const s = new Set(xs); this.filters.push((r) => s.has(getv(r, c))); return this; }
+  is(c: string, _v: null) { this.filters.push((r) => getv(r, c) == null); return this; }
+  contains(c: string, xs: unknown[]) { this.filters.push((r) => xs.every((x) => ((getv(r, c) as unknown[]) ?? []).includes(x))); return this; }
+  order() { return this; }
+  range(a: number, b: number) { this.rng = [a, b]; return this; }
+  limit(n: number) { this.lim = n; return this; }
+  upsert(rows: Row[], o: { onConflict?: string; ignoreDuplicates?: boolean } = {}) { this.op = "upsert"; this.payload = rows; this.opts = o; return this; }
+  update(v: Row) { this.op = "update"; this.payload = v; return this; }
+  then<A = { data: Row[] | null; error: { message: string } | null }, B = never>(ok?: ((v: { data: Row[] | null; error: { message: string } | null }) => A | PromiseLike<A>) | null, ng?: ((e: unknown) => B | PromiseLike<B>) | null): PromiseLike<A | B> {
+    return Promise.resolve(this.run()).then(ok, ng);
+  }
+  private run(): { data: Row[] | null; error: { message: string } | null } {
+    const tb = (this.db.tables[this.table] ??= []);
+    if (this.op === "upsert") {
+      const keys = String(this.opts.onConflict ?? "id").split(",");
+      const key = (r: Row) => keys.map((k) => String(r[k])).join("|");
+      const out: Row[] = [];
+      for (const r of this.payload as Row[]) {
+        const hit = tb.find((x) => key(x) === key(r));
+        if (hit) { if (!this.opts.ignoreDuplicates) { Object.assign(hit, r); out.push(hit); } continue; }
+        const row = { id: ++this.db.seq, ...r }; tb.push(row); out.push(row);
+      }
+      this.db.writes.push(this.table);
+      return { data: this.wantSel ? out : null, error: null };
+    }
+    let rows = tb.filter((r) => this.filters.every((f) => f(r)));
+    if (this.op === "update") { for (const r of rows) Object.assign(r, this.payload as Row); this.db.writes.push(this.table); return { data: this.wantSel ? rows : null, error: null }; }
+    if (this.rng) rows = rows.slice(this.rng[0], this.rng[1] + 1);
+    if (this.lim != null) rows = rows.slice(0, this.lim);
+    if (this.cols.includes("staff_writer:verdict_detail->>staff_writer")) rows = rows.map((r) => ({ ...r, staff_writer: getv(r, "verdict_detail->>staff_writer") }));
+    return { data: rows.map((r) => ({ ...r })), error: null };
+  }
+}
+class FakeDb { tables: Record<string, Row[]> = {}; seq = 0; writes: string[] = []; from(t: string) { return new Q(this, t); } }
+const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const at = (d: string) => new Date(d).toISOString();
+const CONV = "c0000000-0000-4000-8000-000000000001";
+function seed(): FakeDb {
+  const db = new FakeDb();
+  db.tables.conversations = [{ id: CONV, customer_name: "架空 花子", call_name: null }];
+  db.tables.system_design_thinking = [
+    { id: U(1), title: "【決定】確認の結果の後も内覧へ誘う", context: "竹内さん「確認の結果の後も誘って」", tags: ["竹内さんの決定", "場面:内覧"], priority: 1, is_current: true, created_at: at("2026-12-24T06:00:00Z") },
+    { id: U(2), title: "【決定】古い決め", context: null, tags: ["竹内さんの決定"], priority: 1, is_current: false, created_at: at("2026-12-01T00:00:00Z"), retired_at: at("2026-12-24T05:00:00Z"), retired_reason: "上書き" },
+    { id: U(3), title: "【決定】細かい実装の型", context: null, tags: ["竹内さんの決定"], priority: 2, is_current: true, created_at: at("2026-12-24T06:30:00Z") },
+    { id: U(4), title: "診断: 型", context: null, tags: ["汎用"], priority: 2, is_current: true, created_at: at("2026-12-24T06:31:00Z") },
+  ];
+  db.tables.owner_pointers = [
+    { id: 11, said_at: at("2026-12-24T06:01:00Z"), quote: "誘って", areas: [], kb_ids: [], source: "kb", source_ref: U(1), created_at: at("2026-12-24T06:01:00Z") },
+    { id: 12, said_at: at("2026-12-24T06:02:00Z"), quote: "物件の当てが弱い", areas: ["AIX"], kb_ids: ["00000000"], source: "meeting", source_ref: null, created_at: at("2026-12-24T06:02:00Z") },
+  ];
+  db.tables.owner_questions = [
+    { id: U(20), topic: "第2の竹内", question: "表を4つに？", recommended: "4つにする", status: "answered", answer: "4つにする（おすすめ）", answered_at: at("2026-12-24T06:45:00Z"), kb_id: null, created_at: at("2026-12-24T06:42:00Z"), ai_verdict: null, owner_verdict: null },
+    { id: U(21), topic: "x", question: "y", recommended: "A", status: "obsolete", answer: "B", answered_at: at("2026-12-24T06:45:00Z"), kb_id: null, created_at: at("2026-12-24T06:40:00Z"), ai_verdict: null, owner_verdict: null },
+  ];
+  const tk = { staff_writer: "takeuchi", staff_writer_confidence: "sure" };
+  db.tables.messages = [
+    { id: "m1", conversation_id: CONV, sender: "customer", text: "架空です。サンプルハイツ北堀江 101号室は空いてますか？", created_at: at("2026-12-24T03:00:00Z") },
+    { id: "m2", conversation_id: CONV, sender: "staff", text: "架空さん、空室でございます。", created_at: at("2026-12-24T03:05:00Z"), is_aix_generated: false, line_message_id: "L2", ...tk },
+    { id: "m3", conversation_id: CONV, sender: "staff", text: "【物件確認した】空室でした", created_at: at("2026-12-24T03:06:00Z"), is_aix_generated: true, line_message_id: "L3", ...tk },
+    { id: "m4", conversation_id: CONV, sender: "staff", text: "別のスタッフの文", created_at: at("2026-12-24T03:07:00Z"), is_aix_generated: false, line_message_id: "L4", staff_writer: "employee", staff_writer_confidence: "sure" },
+  ];
+  db.tables.aix_usage_logs = [{ id: U(30), aix_type: "property_check_result", check_pattern: "available", line_message_id: "L3", conversation_id: CONV, created_at: at("2026-12-24T03:06:00Z") }];
+  db.tables.line_watch_turns = [
+    { id: 501, conversation_id: CONV, customer_turn_at: at("2026-12-24T03:00:00Z"), draft_first: "確認いたします。", staff_texts: [{ at: at("2026-12-24T03:05:00Z"), burst: true, text: "架空さん、空室でございます。" }], staff_first_at: at("2026-12-24T03:05:00Z"), scene_key: "question", verdict_detail: { staff_writer: "takeuchi" } },
+  ];
+  db.tables.takeuchi_compose_examples = [{ message_id: "m2", sent_at: at("2026-12-24T03:05:00Z") }];
+  db.tables.takeuchi_exemplars = [];
+  db.tables.second_takeuchi_examples = [{ id: 7, src: U(30), created_at: at("2026-12-24T03:10:00Z") }];
+  return db;
+}
+const asSb = (db: FakeDb) => db as unknown as SupabaseClient;
+const SINCE = "2026-12-23T15:00:00Z";
+const UNTIL = "2026-12-31T00:00:00Z";
+
+(async () => {
+  console.log("スイッチ（記録だけ・既定 all・=off で止まる）");
+  t("取り込みは既定 on・=off で止まる", secondTakeuchiImportOn({}) && !secondTakeuchiImportOn({ SECOND_TAKEUCHI_IMPORT: "off" }));
+  t("予想は既定 on・=off で止まる", secondTakeuchiPredictOn({}) && !secondTakeuchiPredictOn({ SECOND_TAKEUCHI_PREDICT: "off" }));
+
+  console.log("dry（数えるだけ）");
+  {
+    const db = seed();
+    const r = await importSecondTakeuchi(asSb(db), { sinceIso: SINCE, untilIso: UNTIL, write: false, peek: 1 });
+    t("書かない", db.writes.length === 0 && r.dry && r.written === 0, JSON.stringify(db.writes));
+    t("種類ごとの数（決め1・打ち合わせ1・答え1・文1・AIX1・直した下書き1）", r.built.decision === 1 && r.built.meeting === 1 && r.built.answer === 1 && r.built.sent_line === 1 && r.built.pressed_aix === 1 && r.built.edited_draft === 1, JSON.stringify(r.built));
+    t("入れない物は理由ごと（P2 の決め・決めでない行。ほかのスタッフの送信は読みで外す＝数に出ない）", r.skipped["kb:not_p01"] === 1 && r.skipped["kb:not_owner"] === 1 && !Object.keys(r.skipped).some((k) => k.startsWith("msg:")), JSON.stringify(r.skipped));
+    t("二重の印（帳面の kb・手本の tc・st2）を当てた", r.merges.built === 3 && r.merges.applied === 3 && r.merges.unresolved === 0, JSON.stringify(r.merges));
+    t("目読みの文は伏せてある（お客様の名前が無い）", !!r.peeks?.length && r.peeks.every((p) => !p.quote.includes("架空") && !(p.context ?? "").includes("架空")), JSON.stringify(r.peeks));
+    t("文は数の報告に入らない（peek を頼まない時）", (await importSecondTakeuchi(asSb(seed()), { sinceIso: SINCE, untilIso: UNTIL, write: false })).peeks === undefined);
+  }
+
+  console.log("write（書く）・2回目は重ねない");
+  {
+    const db = seed();
+    const r1 = await importSecondTakeuchi(asSb(db), { sinceIso: SINCE, untilIso: UNTIL, write: true });
+    const recs = db.tables.takeuchi_records ?? [];
+    t("記録を書いた", r1.ok && r1.written === recs.length && recs.length === 6, JSON.stringify({ w: r1.written, n: recs.length, e: r1.errors }));
+    const byRef = new Map(recs.map((x) => [String(x.origin_ref), x]));
+    t("帳面の kb は決めの行の also_in", JSON.stringify(byRef.get(`kb:${U(1)}`)?.also_in) === JSON.stringify(["op:11"]));
+    t("手本の tc は送信の行・st2 は AIX の行の also_in（AIX の行は msg:m3 も持つ）", JSON.stringify(byRef.get("msg:m2")?.also_in) === JSON.stringify(["tc:m2"]) && JSON.stringify(byRef.get(`aix:${U(30)}`)?.also_in) === JSON.stringify(["msg:m3", "st2:7"]));
+    t("直した下書きは送信の msg: を also_in に（時刻で引いた）", JSON.stringify(byRef.get("turn:501")?.also_in) === JSON.stringify(["msg:m2"]));
+    t("退役した決めの行に retired_at（窓の中で退役）", r1.retiredMarked === 0 && !byRef.has(`kb:${U(2)}`), "窓の前に入った決めは窓の取り込みでは作らない");
+    const r2 = await importSecondTakeuchi(asSb(db), { sinceIso: SINCE, untilIso: UNTIL, write: true });
+    t("2回目は重ねない（written 0・already 6）", r2.written === 0 && r2.already === 6 && (db.tables.takeuchi_records ?? []).length === 6, JSON.stringify({ w: r2.written, a: r2.already }));
+    // 窓の前に入った決めが窓の中で退役した時: 表の行に retired_at を書き足す
+    db.tables.takeuchi_records.push({ id: ++db.seq, origin_ref: `kb:${U(2)}`, kind: "decision", retired_at: null, also_in: [] });
+    const r3 = await importSecondTakeuchi(asSb(db), { sinceIso: SINCE, untilIso: UNTIL, write: true, sources: ["kb"] });
+    const old = (db.tables.takeuchi_records ?? []).find((x) => x.origin_ref === `kb:${U(2)}`);
+    t("窓の前の決めの退役を書き足す（消さない）", r3.retiredMarked === 1 && old?.retired_at === at("2026-12-24T05:00:00Z") && old?.retired_reason === "上書き");
+    // 窓の中で作られた手本が、窓の前に入った送信の写しだった時: 表の行の also_in に足す
+    db.tables.takeuchi_exemplars.push({ id: "tx9", source_turn: "m2", updated_at: at("2026-12-24T08:00:00Z") });
+    const r4 = await importSecondTakeuchi(asSb(db), { sinceIso: "2026-12-24T07:00:00Z", untilIso: UNTIL, write: true, sources: ["ex"] });
+    t("窓の前の行への二重の印（表の行に足す）", r4.merges.unresolved === 1 && r4.merges.existingUpdated === 1 && JSON.stringify((db.tables.takeuchi_records ?? []).find((x) => x.origin_ref === "msg:m2")?.also_in) === JSON.stringify(["tc:m2", "tx:tx9"]));
+    t("直した下書きの行（also_in に msg:m2）には付けない", JSON.stringify((db.tables.takeuchi_records ?? []).find((x) => x.origin_ref === "turn:501")?.also_in) === JSON.stringify(["msg:m2"]));
+    // 送信の行が表に無い AIX の写し: also_in に msg: を持つ AIX の行を探す（直した下書きの行は見ない）
+    db.tables.takeuchi_exemplars.push({ id: "tx10", source_turn: "m3", updated_at: at("2026-12-24T08:01:00Z") });
+    const r5 = await importSecondTakeuchi(asSb(db), { sinceIso: "2026-12-24T08:00:30Z", untilIso: UNTIL, write: true, sources: ["ex"] });
+    t("AIX の送信の写しは AIX の行へ", r5.merges.existingUpdated === 1 && r5.merges.missing === 0 && JSON.stringify((db.tables.takeuchi_records ?? []).find((x) => x.origin_ref === `aix:${U(30)}`)?.also_in) === JSON.stringify(["msg:m3", "st2:7", "tx:tx10"]));
+    const ids = await recordIdsByOrigin(asSb(db), [`kb:${U(1)}`, "msg:none"]);
+    t("origin_ref → 表の id", ids.size === 1 && typeof ids.get(`kb:${U(1)}`) === "number");
+    const full = await fullIdsOf(asSb(db), "system_design_thinking", ["00000000"]);
+    t("8字 → uuid（2つに当たる物は入れない）", full.size === 0, "合成の id は全部 00000000 で始まる＝2つ以上に当たる");
+  }
+
+  console.log("③問いの予想");
+  {
+    const db = seed();
+    db.tables.takeuchi_thoughts = [{ id: "ax:certainty", status: "hypothesis" }];
+    const p1 = await importQuestionPredictions(asSb(db), { sinceIso: SINCE, write: true });
+    const preds = db.tables.takeuchi_predictions ?? [];
+    t("obsolete の問いは入れない・おすすめで始まる答えは当たり（rule）", p1.ok && p1.built === 1 && preds.length === 1 && preds[0].verdict === "当たり" && preds[0].verdict_by === "rule:answer_starts_with_recommended", JSON.stringify(p1));
+    preds[0].verdict = "外れ"; preds[0].verdict_by = "統括役"; preds[0].miss_layer = "axis"; preds[0].note = "人の採点";
+    const p2 = await importQuestionPredictions(asSb(db), { sinceIso: SINCE, write: true });
+    t("人が付けた当たり外れは書き換えない", p2.keptHumanVerdict === 1 && db.tables.takeuchi_predictions[0].verdict === "外れ" && db.tables.takeuchi_predictions[0].note === "人の採点" && db.tables.takeuchi_predictions.length === 1);
+    const dry = await importQuestionPredictions(asSb(seed()), { sinceIso: SINCE, write: false });
+    t("dry は書かない", dry.written === 0 && dry.built === 1);
+  }
+
+  console.log(`\n${pass} pass / ${fail} fail`);
+  if (fail) process.exit(1);
+})().catch((e) => { console.error(e); process.exit(1); });
