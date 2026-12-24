@@ -27,6 +27,15 @@ foreach ($off in @("exam-runner.off", "exam-runner-$Lane.off")) {
 }
 $tsx = @("tsx", "--env-file=.env.local", "scripts/exam-conductor.ts", "--run")
 if ($Lane -ne "main") { $tsx += @("--remote", ("--lane=" + $Lane.Split("-")[1])) }
+# 2026-12-25 統括役（#1642 の登録の前に見つけた抜け）: 係の設定がセッションの起こし直しの手の中にだけあった
+#   （型の点検の1日の上限 50＝竹内さんの承認・AIX の文の判定は記録だけ・夜の基準の札が取れない係は積まない・夜の基準を先に流す）。
+#   この予定から起こすとコードの既定（上限30・札は warn＝二重に積む・先にしない・記録しない）で戻ってしまう。
+#   係の設定はここを正本にする（セッションもこの台本で起こす）。呼ぶ側の env に同じ名前があればそちらを使う（上書きしない）。
+$laneEnv = @{
+  "main"     = [ordered]@{ EXAM_TSC_DAILY_CAP = "50"; EXAM_AIX_FIELD_VERDICT = "shadow"; EXAM_NIGHT_BASE_CLAIM = "on"; EXAM_NIGHT_BASE_FIRST = "on" }
+  "remote-1" = [ordered]@{ EXAM_TSC_DAILY_CAP = "50" }
+  "remote-2" = [ordered]@{ EXAM_TSC_DAILY_CAP = "50" }
+}
 $npx = Join-Path $env:ProgramFiles "nodejs\npx.cmd"
 ("=== " + (Get-Date -Format o) + " start " + $Lane + " " + $wt) | Out-File -Append -Encoding utf8 $log
 # PowerShell 5.1 は外の物の stderr を包むので、cmd に渡して標準出力は捨て・stderr はファイルへ（引数は1つの字で組む＝引用符を崩さない）
@@ -36,6 +45,12 @@ $psi.Arguments = '/d /c ""' + $npx + '" ' + ($tsx -join ' ') + ' 1>nul 2>"' + $e
 $psi.WorkingDirectory = $wt
 $psi.UseShellExecute = $false
 $psi.CreateNoWindow = $true
+$set = @()
+foreach ($k in $laneEnv[$Lane].Keys) {
+  if (-not [Environment]::GetEnvironmentVariable($k)) { $psi.EnvironmentVariables[$k] = $laneEnv[$Lane][$k] }
+  $set += ($k + "=" + $psi.EnvironmentVariables[$k])
+}
+("  設定: " + ($set -join " ")) | Out-File -Append -Encoding utf8 $log
 $p = [System.Diagnostics.Process]::Start($psi)
 $p.WaitForExit()
 $rc = $p.ExitCode
