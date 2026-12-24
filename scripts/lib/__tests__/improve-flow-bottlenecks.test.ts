@@ -55,6 +55,7 @@ const green: FlowFacts = {
   selfImproveSections: [{ at: "2026-12-22T22:00:00Z", fails: [] }, { at: "2026-12-21T21:30:00Z", fails: ["晩の空き枠を出せない"] }],
   examThinking: greenExamThinking(NOW),
   nightDbReads: { night: "2026-12-22", maxHourN: 18_000, maxHour: "2026-12-22T23", total: 90_000, line: 22_000, processes: 40 },
+  ruleVsBrain: { night: "2026-12-22", cands: 1, clash: 120, decisions: 30_000, problems: [] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -446,7 +447,7 @@ t("点検の台本が自己改善の事実を集めて渡している（集め�
   assert.ok(/\n\s*selfImproveSections,\r?\n/.test(src), "collectFlowFacts の返す物に selfImproveSections が無い");
   // 12/24 W2（#1631）: 夜の DB の読みも集めて渡す（集めないと night_db_reads は毎回？のまま）
   assert.ok(src.includes("nightDbReadsFacts(sb).catch(() => null)") && src.includes('.eq("metric", "db_reads:night")'));
-  assert.ok(/\n\s*nightDbReads,\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に nightDbReads が無い");
+  assert.ok(/\n\s*nightDbReads,\r?\n/.test(src), "collectFlowFacts の返す物に nightDbReads が無い");
   assert.ok(src.includes('.is("result_json->>only", null)'), "全部の回（--only でない）だけを成功に数える");
 });
 // 12/24 4:00 の偽の赤 ①: .reps を「DB に無い結果」に数えた（入れ直し exam-runs-sync の isQueueResultFile と食い違い）
@@ -523,6 +524,25 @@ t("夜の DB の読み: 線の内は緑・越えたら赤（12/23 の形）・�
   assert.equal(st({ ...green, nightDbReads: null }, "night_db_reads").state, "unknown");
   assert.equal(st({ ...green, nightDbReads: undefined }, "night_db_reads").state, "unknown");
   assert.equal(st({ ...green, nightDbReads: { ...green.nightDbReads!, night: "2026-12-19" } }, "night_db_reads").state, "unknown");
-  assert.equal(judgeFlow(green).at(-1)!.id, "night_db_reads");
+  assert.ok(judgeFlow(green).findIndex((r) => r.id === "night_db_reads") > judgeFlow(green).findIndex((r) => r.id === "self_improve_sections"), "W2 の行は配列の最後の方");
+});
+// 12/24 W2（#1644・統括役「W2 の行は配列の最後に」）: 古い決め打ちとブレインの毎晩の表
+t("古い決め打ちとブレイン: 新しく読めて自己点検が空なら緑・2晩より古い／判断0行／判断が多いのにぶつかった番0／自己点検ありは赤・無いは ？・配列の最後の行・台本が集めて渡す", () => {
+  const ok0 = st(green, "rule_vs_brain");
+  assert.equal(ok0.state, "ok"); assert.ok(ok0.why.includes("下げの候補 1"), ok0.why);
+  const old = st({ ...green, ruleVsBrain: { ...green.ruleVsBrain!, night: "2026-12-19" } }, "rule_vs_brain");
+  assert.equal(old.state, "bad"); assert.ok(old.why.includes("止まっている"), old.why);
+  assert.equal(st({ ...green, ruleVsBrain: { ...green.ruleVsBrain!, night: "2026-12-20" } }, "rule_vs_brain").state, "ok", "2晩前までは緑");
+  assert.equal(st({ ...green, ruleVsBrain: { ...green.ruleVsBrain!, decisions: 0 } }, "rule_vs_brain").state, "bad");
+  assert.equal(st({ ...green, ruleVsBrain: { ...green.ruleVsBrain!, clash: 0 } }, "rule_vs_brain").state, "bad");
+  assert.equal(st({ ...green, ruleVsBrain: { ...green.ruleVsBrain!, clash: 0, decisions: 400 } }, "rule_vs_brain").state, "ok", "判断が少ない時の 0 は赤にしない");
+  const p = st({ ...green, ruleVsBrain: { ...green.ruleVsBrain!, problems: ["rule:x: 内訳の合計が ぶつかった番 と合わない"] } }, "rule_vs_brain");
+  assert.equal(p.state, "bad"); assert.ok(p.why.includes("自己点検"), p.why);
+  assert.equal(st({ ...green, ruleVsBrain: null }, "rule_vs_brain").state, "unknown");
+  assert.equal(st({ ...green, ruleVsBrain: undefined }, "rule_vs_brain").state, "unknown");
+  assert.deepEqual(judgeFlow(green).slice(-2).map((r) => r.id), ["night_db_reads", "rule_vs_brain"]);
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(src.includes("ruleVsBrainFacts(sb).catch(() => null)") && src.includes('.eq("metric", "rule_vs_brain")'));
+  assert.ok(/\n\s*ruleVsBrain,\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に ruleVsBrain が無い");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);

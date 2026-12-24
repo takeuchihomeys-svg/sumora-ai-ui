@@ -34,7 +34,7 @@ const D_SIDE_STEPS = ["aix-suggestion-triage", "audit-exam-unusable", "audit-exa
 // 2026-12-10 作業員F: 差の根本の層（直近→遡りの順・LLM 0・他の仕事の json を読まない）は並びの確かめの外
 const F_SIDE_STEPS = ["root-cause-diff"];
 // 2026-12-24 作業員W2（#1623・試験の考え方の正本の原則2・3・4 の数の元）: 問題の目録とつなぎ・近さの選びの記録・退役の見張り（決めと正解の点検のすぐ前）
-const W2_SIDE_STEPS = ["scripts/exam-rag.ts", "scripts/exam-problem-rag.ts", "scripts/exam-problem-decisions.ts"];
+const W2_SIDE_STEPS = ["scripts/exam-rag.ts", "scripts/exam-problem-rag.ts", "scripts/exam-problem-decisions.ts", /* 2026-12-24 作業員W2（#1644・古い決め打ちとブレインの毎晩の表・読むだけ＋quality_daily と台帳の候補・他の仕事の json を読まない） */ "scripts/audit-rule-vs-brain.ts"];
 const _RC = nightZeroCostSteps("x.json").map((s, i) => [s, i] as const).filter(([s]) => s.args[0].includes("root-cause-diff"));
 t("差の根本の層: 直近の次に遡り・どちらも LLM 0 で書く", _RC.length === 2 && _RC[1][1] === _RC[0][1] + 1 && !_RC[0][0].args.includes("--backfill") && _RC[1][0].args.includes("--backfill") && _RC.every(([s]) => s.args.includes("--write") && s.args.includes("--llm-budget=0")));
 // 2026-12-15 作業員W1（#747）: shadow の当たりのスタッフ全体（--writer=all・他の仕事の json を読まない・上の竹内さん本人の行のすぐ後）は並びの確かめの外
@@ -52,6 +52,10 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   t("#1623: 日曜の晩だけつなぎを全部付け直す（--relink）", !xs[i("scripts/exam-rag.ts")].args.includes("--relink") && examRagNightSteps({ nowMs: sun, env: {} })[0].args.includes("--relink"));
   t("#1623: EXAM_NIGHT_RAG_INDEX=off で埋め込みの2本だけ止まる（退役の見張りは残る）", (() => { const off = nightZeroCostSteps("x.json", { nowMs: sat, env: { EXAM_NIGHT_RAG_INDEX: "off" } }); return !off.some((x) => x.args[0] === "scripts/exam-rag.ts" || x.args[0] === "scripts/exam-problem-rag.ts") && off.some((x) => x.args[0] === "scripts/exam-problem-decisions.ts"); })());
   t("#1623: 近さの選びの記録は空きの memory を待つ（--wait-min）", xs[i("scripts/exam-problem-rag.ts")].args.some((a) => a.startsWith("--wait-min=")));
+}
+{ // 2026-12-24 作業員W2（#1644）
+  const xs = nightZeroCostSteps("x.json", { env: {} }); const i = xs.findIndex((x) => x.args[0] === "scripts/audit-rule-vs-brain.ts");
+  t("#1644: 古い決め打ちとブレインの表は毎晩1本・30日・--write・差の根本の層の遡りのすぐ後", i > 0 && xs.filter((x) => x.args[0] === "scripts/audit-rule-vs-brain.ts").length === 1 && xs[i].args.includes("--days=30") && xs[i].args.includes("--write") && xs[i - 1].args[0].includes("root-cause-diff") && xs[i - 1].args.includes("--backfill"));
 }
 console.log(`exam-night-jobs: ${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);

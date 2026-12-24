@@ -394,6 +394,15 @@ export async function nightDbReadsFacts(sb: SupabaseClient): Promise<FlowFacts["
   return { night: String(r.detail?.night ?? r.day), maxHourN: Number(r.value ?? 0), maxHour: r.detail?.maxHour ?? null, total: Number(r.n ?? 0), line: Number(r.detail?.line ?? 22_000), processes: r.detail?.processes };
 }
 
+/** 古い決め打ちとブレインの毎晩の表（quality_daily rule_vs_brain の新しい1行・晩の費用0の仕事が書く・12/24 W2 #1644）。読めない・行が無ければ null（＝？） */
+export async function ruleVsBrainFacts(sb: SupabaseClient): Promise<FlowFacts["ruleVsBrain"]> {
+  const { data, error } = await sb.from("quality_daily").select("day, value, n, detail").eq("metric", "rule_vs_brain").eq("scope", "all").order("day", { ascending: false }).limit(1);
+  if (error) return null;
+  const r = ((data ?? []) as Array<{ day: string; value: number | null; n: number | null; detail: { decisions?: number; problems?: unknown[] } | null }>)[0];
+  if (!r) return null;
+  return { night: String(r.day), cands: Number(r.value ?? 0), clash: Number(r.n ?? 0), decisions: Number(r.detail?.decisions ?? 0), problems: Array.isArray(r.detail?.problems) ? r.detail!.problems!.map(String) : [] };
+}
+
 /** vercel.json の cron のうち cron_run_logs に名前が無い物（手元の vercel.json を読む・無ければ null） */
 export function cronUnloggedFacts(names: string[], vercelJson = join(process.cwd(), "vercel.json")): string[] | null {
   try {
@@ -606,6 +615,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const examThinking = await examThinkingFacts(sb, nowMs).catch(() => null);
   const selfImproveSections = await selfImproveSectionFacts(sb).catch(() => null);
   const nightDbReads = await nightDbReadsFacts(sb).catch(() => null);
+  const ruleVsBrain = await ruleVsBrainFacts(sb).catch(() => null);
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
   const cronUnlogged = cronUnlogged0?.length ? await recheckUnloggedCrons(sb, cronUnlogged0).catch(() => cronUnlogged0) : cronUnlogged0;
@@ -646,6 +656,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     selfImprove,
     selfImproveSections,
     nightDbReads,
+    ruleVsBrain,
   };
 }
 

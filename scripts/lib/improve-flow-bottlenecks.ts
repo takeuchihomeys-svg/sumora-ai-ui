@@ -21,6 +21,7 @@ import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 // 2026-12-24 作業員W2（#1628・竹内さんの決め KB e6d3fb79・統括役の案 fb274b38）: 試験のブレインの考え方の7つの原則の行は正本 exam-thinking-canon.ts から作る（ここに手で書かない）
 import { examThinkingFlowRows, type ExamThinkingFacts } from "./exam-thinking-canon";
 import { nightDbReadsVerdict, lastNightKeyOf, DB_READS_HOUR_LINE } from "./db-reads-night";
+import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2026-12-24 W2（#1644）
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -96,6 +97,9 @@ export type FlowFacts = {
   /** 夜の手元の DB の要求の数（quality_daily の db_reads:night の新しい1行・毎朝の1枚が db-throttle の数えの行を晩で合わせて書く・12/24 W2 #1631）。
    *  読めない・行が無ければ null・集めていなければ無し＝？ */
   nightDbReads?: { night: string; maxHourN: number; maxHour: string | null; total: number; line: number; processes?: number } | null;
+  /** 古い決め打ちとブレインの毎晩の表（quality_daily rule_vs_brain の新しい1行・晩の費用0の仕事 scripts/audit-rule-vs-brain.ts が書く・12/24 W2 #1644）。
+   *  読めない・行が無ければ null・集めていなければ無し＝？ */
+  ruleVsBrain?: RuleVsBrainFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -727,6 +731,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     next: "朝の1枚の「夜の DB の読み」の行で多い台本と表を見る。brain-exam なら回の頭の区切り待ちが効いているか（区切りで待った秒が0のまま線を越えた＝係が古い版か EXAM_DB_RPS=0）。晩の費用0の仕事なら多い台本の読み方（30秒以内の同じ読み dup）を直す。数えが無い時は係を新しい版で起動し直す（EXAM_DB_THROTTLE=off になっていないか）",
     kb: [],
     judge: (f) => nightDbReadsVerdict(f.nightDbReads, lastNightKeyOf(f.nowMs)),
+  },
+  // 2026-12-24 作業員W2（#1644・統括役の頼み「古い決め打ちと今のブレインを毎晩並べる」・W2 の行は配列の最後に）
+  {
+    // 12/23 の試験の外れの層 166番のうち 上書き 27・最終の点検 28。決め打ちの家族ごとに実際の一手（竹内さん・スタッフ）と比べる表は 10/15 の audit-rest-1015 の1回きりで、
+    //   12/10 の override-watch は two_stage_promise の細かい型だけだった＝古い決め打ちがブレインより外れていても、誰も数えない。毎晩の表が止まる・読めていない・自己点検に問題 を赤に。
+    //   ブレインの方が実際に合う家族（下げの候補）は表が自分で台帳に足す（origin=found_gap・同じ題の開いた行があれば足さない）
+    id: "rule_vs_brain",
+    label: "古い決め打ちとブレインの毎晩の表（quality_daily rule_vs_brain）が2晩より古くなく、読めていて、表の自己点検に問題が無い",
+    must: "quality_daily rule_vs_brain の新しい行が2晩以内・読んだ判断が1行以上（千行以上なら ぶつかった番も1以上）・detail.problems が空",
+    owner: "統括役",
+    next: "古い: 係の晩の費用0の仕事（exam-night-jobs の「古い決め打ちとブレイン」）が流れたか night-out を見る（昼に流す時は --force）。読めていない: サーバーの鍵と brain_decision_logs の digest.la を確かめる。自己点検: 出た文（内訳の合計・判定の数・安全の決定論）を scripts/lib/rule-vs-brain.ts で直す。候補は台帳の「古い決め打ちの下げの候補」の行で、下げる前に悪化0の試験と竹内さん本人の番を見る",
+    kb: ["9eb6aa9c"],
+    judge: (f) => ruleVsBrainVerdict(f.ruleVsBrain, lastNightKeyOf(f.nowMs)),
   },
 ];
 
