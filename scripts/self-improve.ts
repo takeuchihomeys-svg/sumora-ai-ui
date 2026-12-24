@@ -1345,6 +1345,15 @@ async function main() {
       const openaiNow = credits.find((c) => c.provider === "OpenAI")?.spentUsd ?? 0;
       if (est && (!only || doCandidates)) lines.push(shadowCostLine(est, { openaiUsd: openaiNow, allowanceUsd: bc.openaiAllowanceUsd }));
     } catch (e) { console.warn("[self-improve] 影の費用の見積もりを作れない:", e instanceof Error ? e.message : String(e)); }
+    // 2026-12-25 W1（#1679・統括役 12/24 夜「回った後の場面ごとの一致を、朝の報告に出す1行」）: Claude の線を越えた後に OpenAI で動いた回数と、
+    //   場面ごとの一致（見張りの verdict・番のブレインの相手で分ける・同じ場面の Claude と並べる）。段は本番のスイッチの組と表で読む。LLM なし
+    // 2026-12-25 統括役（合流）: W2 #1625 の控えの形に合わせ、Claude の額は credits の Claude の行から読む（W1 の版は ls[0].spendUsd）
+    try {
+      const [{ loadOverLineMorning }, ol, { stageOn, loadRolloutOverrides }] = await Promise.all([import("./lib/over-line-morning"), import("../app/lib/budget-over-line"), import("../app/lib/rollout")]);
+      const on = stageOn(ol.OVER_LINE_SWITCH, null, be.env, await loadRolloutOverrides(), { kind: "all" });
+      const r = await loadOverLineMorning(sb as never, { nowMs: now, days: 7, on, claudeSpendUsd: credits.find((c) => c.provider === "Claude")?.spentUsd ?? 0, lineUsd: ol.overLineUsdOf(be.env, bc.claudeCreditUsd) });
+      if (r && (!only || doCandidates)) lines.push(r.line);
+    } catch (e) { console.warn("[self-improve] 線を越えた後の OpenAI の行を作れない:", e instanceof Error ? e.message : String(e)); }
     for (const c of credits) spendRows.push({ metric: `cost:${c.provider.toLowerCase()}_month_usd`, value: c.spentUsd, n: null }, { metric: `cost:${c.provider.toLowerCase()}_month_forecast_usd`, value: c.forecastUsd, n: null });
     if (yd && !only) dayCostRows.push(sd.dayCostRow(yd, { tools, exam: examUse }));
   } catch (e) { sectionFail("API の使用額", e); }

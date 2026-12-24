@@ -3,7 +3,7 @@
 //   古い時は、前に読んだ一番新しい id より後の行だけ足す（最初の1回だけ数え始めの時刻から全部）。読めない時は null（＝Claude のまま）
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { claudeUsageUsd, altUsageUsd } from "./llm-price";
-import { readBudgetConfig, spendWindowStart, openaiWindowStart, claudeMonthSpendUsd, budgetDecision, budgetRoleOf, type BudgetDecision } from "./llm-budget-route";
+import { readBudgetConfig, spendWindowStart, openaiWindowStart, claudeMonthSpendUsd, budgetDecision, budgetRoleOf, creditPeriodStartMs, type BudgetDecision } from "./llm-budget-route";
 
 export const BUDGET_CACHE_MS = 5 * 60_000;
 // 2026-11-25 統括役の頼み（本番と試験を混ぜた誤りの直し）: 本番（route が script: でない行）の分も持つ。振り分けの決めは特典を食う全部の額（試験も同じ鍵）で、見せる所は本番と試験を分ける
@@ -42,7 +42,9 @@ export async function writeBudgetSnapshot(sb: SupabaseClient, nowMs = Date.now()
   if (!s) return { written: false, why: "使用額を読めない" };
   if (s.partial) return { written: false, why: "読み切れていない" };
   const day = new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
-  const detail = { since: s.since, key: s.key, lastId: s.lastId, claudeUsd: s.claudeUsd, openaiUsd: s.openaiUsd, deepseekUsd: s.deepseekUsd, prod: s.prod, at: nowMs };
+  // 2026-12-25 作業員W1（#1679）: 本番の OpenAI の枠と止める割合も控える＝手元の試験（本番の枠・区切りの env が無い）が、試験の線を本番と同じ枠で決める（examBudgetOf）
+  const bcfg = readBudgetConfig(env, nowMs);
+  const detail = { since: s.since, key: s.key, lastId: s.lastId, claudeUsd: s.claudeUsd, openaiUsd: s.openaiUsd, deepseekUsd: s.deepseekUsd, prod: s.prod, at: nowMs, openaiAllowanceUsd: bcfg.openaiAllowanceUsd, openaiStopShare: bcfg.openaiStopShare };
   const { error } = await sb.from("quality_daily").upsert({ day, metric: BUDGET_SNAPSHOT_METRIC, scope: "all", value: Math.round(s.openaiUsd * 100) / 100, n: s.lastId, source: "llm-budget", detail }, { onConflict: "day,metric,scope" });
   return error ? { written: false, why: error.message.slice(0, 80) } : { written: true, why: "ok" };
 }
@@ -116,6 +118,90 @@ export function budgetSumsNoWait(sb: SupabaseClient, nowMs = Date.now(), env: Re
   }
   return cache;
 }
+// ─── 2026-12-25 作業員W1（台帳 #1679・竹内さん 12/24「クロード超えそうならオープン AI でお願い」・#1677 ④ の冷えた関数の漏れ）──────────
+//   冷えた関数（控えが無い）は budgetSumsNoWait が null＝今までは Claude のまま（12/24 02:00 に学びの13本が並んで全部 Claude・表の係の Claude 漏れ 12/10〜 約700回）。
+//   線の判断（budget-over-line）と試験の止める線は、控えが無い時に毎時の控えの1行（quality_daily の budget:month_sums）だけを読んで決める
+//   （5分の控え・同時に1本・待ちは最大 SNAPSHOT_WAIT_MS）。使用額は区切りの中で減らない＝控えの時点で線を越えていれば今も越えている。
+//   控えより後に越えた分は、次の控え（1時間以内）か温まった関数の続きの読み（budgetSumsNoWait）で拾う。区切りの鍵が違う控えは使わない
+export const SNAPSHOT_WAIT_MS = 1500;
+let snapRow: { detail: unknown; readAt: number } | null = null;
+let snapReading: Promise<unknown> | null = null;
+/** 今の区切りの鍵（monthSums と同じ形） */
+export function budgetKeyOf(env: Record<string, string | undefined>, nowMs: number): string {
+  const cfg = readBudgetConfig(env, nowMs);
+  return `${spendWindowStart(cfg, nowMs).since}|${openaiWindowStart(cfg, nowMs)}`;
+}
+async function raceWait<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try { return await Promise.race([p, new Promise<null>((r) => { timer = setTimeout(() => r(null), ms); })]); } finally { if (timer) clearTimeout(timer); }
+}
+/** 毎時の控えの1行の detail（5分の控え・同時に1本）。読めない・待ちの上限を越えた時は null */
+export async function budgetSnapshotDetailNow(sb: SupabaseClient, nowMs = Date.now(), waitMs = SNAPSHOT_WAIT_MS): Promise<unknown> {
+  if (snapRow && nowMs - snapRow.readAt < BUDGET_CACHE_MS) return snapRow.detail;
+  if (!snapReading) {
+    snapReading = (async () => {
+      try {
+        const { data, error } = await sb.from("quality_daily").select("detail").eq("scope", "all").eq("metric", BUDGET_SNAPSHOT_METRIC).order("day", { ascending: false }).limit(1).maybeSingle();
+        if (error) return null;
+        const detail = (data as { detail?: unknown } | null)?.detail ?? null;
+        snapRow = { detail, readAt: nowMs };
+        return detail;
+      } catch { return null; } finally { snapReading = null; }
+    })();
+  }
+  return raceWait(snapReading, waitMs);
+}
+/** 毎時の控えの1行（区切りの鍵が同じ・3時間より新しい時だけ）。読めない・待ちの上限を越えた時は null */
+export async function budgetSnapshotSeedNow(sb: SupabaseClient, nowMs = Date.now(), env: Record<string, string | undefined> = process.env, waitMs = SNAPSHOT_WAIT_MS): Promise<Sums | null> {
+  return budgetSnapshotSeedOf(await budgetSnapshotDetailNow(sb, nowMs, waitMs), budgetKeyOf(env, nowMs), nowMs);
+}
+/**
+ * 試験の線の材料（純関数）: 本番が毎時書く控えの1行の OpenAI の使用額・枠・止める割合。区切りは控えの鍵の物を使う
+ *   （手元の試験の env には本番の枠と区切りが無く、手元で数えると鍵が合わない＝12/25 の試しで手元の鍵は 12/01・本番は 12/10）。
+ *   3時間より古い・枠が書かれていない（12/25 より前の控え）・控えの後に OpenAI の区切りが変わった時は null＝決められない（止めない）
+ */
+export function examBudgetOf(detail: unknown, nowMs: number): { openaiUsd: number; allowanceUsd: number; stopShare: number; since: string } | null {
+  const d = (detail ?? null) as { key?: unknown; at?: unknown; openaiUsd?: unknown; openaiAllowanceUsd?: unknown; openaiStopShare?: unknown } | null;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  if (!d || typeof d.key !== "string") return null;
+  const at = num(d.at), usd = num(d.openaiUsd), allow = num(d.openaiAllowanceUsd), share = num(d.openaiStopShare);
+  if (at == null || nowMs - at > BUDGET_SNAPSHOT_MAX_AGE_MS || at > nowMs + 60_000 || usd == null) return null;
+  if (!(allow != null && allow > 0) || !(share != null && share > 0 && share <= 1)) return null;
+  const since = d.key.split("|")[1] ?? "";
+  const sinceMs = Date.parse(since);
+  if (!Number.isFinite(sinceMs)) return null;
+  // 本番の OpenAI の区切りの日＝控えの区切りの始め（JST）の日。今の区切りの始めが控えと違う＝控えの後に区切りが変わった
+  if (creditPeriodStartMs(new Date(sinceMs + 9 * 3_600_000).getUTCDate(), nowMs) !== sinceMs) return null;
+  return { openaiUsd: usd, allowanceUsd: allow, stopShare: share, since };
+}
+/** 試験の線の材料を今読む（毎時の控えの1行だけ・月の行 llm_usage_logs は読まない＝試験の作業から重い読みを出さない） */
+export async function examBudgetNow(sb: SupabaseClient, nowMs = Date.now(), waitMs = SNAPSHOT_WAIT_MS): Promise<ReturnType<typeof examBudgetOf>> {
+  return examBudgetOf(await budgetSnapshotDetailNow(sb, nowMs, waitMs), nowMs);
+}
+export type BudgetSpendNow = { claudeUsd: number | null; openaiUsd: number | null; from: "sums" | "snapshot" | "none" };
+/** 今の区切りの使用額（温まった控え → 無ければ毎時の控えの1行 → どちらも無ければ null） */
+export async function budgetSpendNow(sb: SupabaseClient, nowMs = Date.now(), env: Record<string, string | undefined> = process.env): Promise<BudgetSpendNow> {
+  const cfg = readBudgetConfig(env, nowMs);
+  const useBase = spendWindowStart(cfg, nowMs).useBase;
+  const key = budgetKeyOf(env, nowMs);
+  const s = budgetSumsNoWait(sb, nowMs, env);
+  if (s && s.key === key) return { claudeUsd: claudeMonthSpendUsd(cfg, { useBase, sinceUsd: s.claudeUsd }), openaiUsd: s.openaiUsd, from: "sums" };
+  const seed = await budgetSnapshotSeedNow(sb, nowMs, env);
+  if (seed) return { claudeUsd: claudeMonthSpendUsd(cfg, { useBase, sinceUsd: seed.claudeUsd }), openaiUsd: seed.openaiUsd, from: "snapshot" };
+  return { claudeUsd: null, openaiUsd: null, from: "none" };
+}
+/** #1679: Claude の温めを止めるか（線を越えて本物が OpenAI に回っている間・段は会話なしで読む＝all の時だけ）。決められない時は止めない */
+export async function overLineWarmSkipNow(sb: SupabaseClient, nowMs = Date.now(), env: Record<string, string | undefined> = process.env): Promise<{ skip: boolean; why: string }> {
+  try {
+    const [{ stageOnNow }, ol] = await Promise.all([import("./rollout"), import("./budget-over-line")]);
+    const cfg = readBudgetConfig(env, nowMs);
+    if (cfg.mode === "off") return { skip: false, why: "LLM_BUDGET_ROUTE=off" };
+    const on = await stageOnNow(ol.OVER_LINE_SWITCH, null, { kind: "all" });
+    if (!on) return { skip: false, why: `${ol.OVER_LINE_SWITCH} が off` };
+    const sp = await budgetSpendNow(sb, nowMs, env);
+    return ol.overLineWarmSkip({ on, claudeSpendUsd: sp.claudeUsd, lineUsd: ol.overLineUsdOf(env, cfg.claudeCreditUsd), openaiUsd: sp.openaiUsd, allowanceUsd: cfg.openaiAllowanceUsd, stopShare: cfg.openaiStopShare });
+  } catch (e) { return { skip: false, why: "error:" + (e instanceof Error ? e.message : String(e)).slice(0, 80) }; }
+}
 /** 名札の振り分け（off の時は DB を読まない） */
 export async function budgetDecisionFor(sb: SupabaseClient, routeName: string | null, nowMs = Date.now(), env: Record<string, string | undefined> = process.env, ctx: { httpRoute?: string | null; claudeModel?: string | null; piiWriter?: boolean } = {}): Promise<BudgetDecision> {
   const cfg = readBudgetConfig(env);
@@ -134,4 +220,4 @@ export async function httpRouteNow(): Promise<string | null> {
   try { const mod = await import("next/dist/server/app-render/work-async-storage.external"); return ((mod as unknown as { workAsyncStorage?: { getStore(): { route?: string } | undefined } }).workAsyncStorage?.getStore()?.route) ?? null; } catch { return null; }
 }
 
-export function resetBudgetCache(): void { cache = null; }
+export function resetBudgetCache(): void { cache = null; snapRow = null; snapReading = null; }
