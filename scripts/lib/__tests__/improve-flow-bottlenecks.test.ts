@@ -641,7 +641,8 @@ t("古い決め打ちとブレイン: 新しく読めて自己点検が空なら
   { const ids = judgeFlow(green).map((r) => r.id); assert.equal(ids.indexOf("rule_vs_brain"), ids.indexOf("night_db_reads") + 1, "W2 の行は配列の最後の方（夜の DB の読みのすぐ後）"); }
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(src.includes("ruleVsBrainFacts(sb).catch(() => null)") && src.includes('.eq("metric", "rule_vs_brain")'));
-  assert.ok(/\n\s*ruleVsBrain,\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に ruleVsBrain が無い");
+  // 2026-12-25 統括役（合流）: 返す物の最後は tscDaily（統括役 12/24）になったので、ruleVsBrain は「返す物に入っている」だけを見る
+  assert.ok(/\n\s*ruleVsBrain,\r?\n/.test(src), "collectFlowFacts の返す物に ruleVsBrain が無い");
 });
 // 12/24 W2（#1587 の足し・統括役 12/24 20時「守りの問題（間違った AIX・個人情報・約束の取りこぼし）を試験の土台に付け、一致が上がっても守りが悪くなったら上げない」）
 t("守りの種類: 0問の種類・古い土台・止めた・そろわないスイッチは赤（#1587 に結ぶ）・数が無ければ ？・研究の型の行の前", () => {
