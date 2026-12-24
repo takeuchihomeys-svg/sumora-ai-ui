@@ -35,6 +35,7 @@ import { examSpendOfDays, type SnapRow } from "../app/lib/spend-daily"; // 2026-
 import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; // 2026-12-24 作業員W2（#1587 の足し）: 守りの種類の数え
 import type { GuardKind } from "./lib/exam-guard-kinds";
 import { nightOutNameOf } from "./lib/night-out";
+import { realmissNightFacts } from "./lib/realmiss-auto"; // 2026-12-25 作業員W2（#1707）
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { builtOffMatches, builtOffUnassigned, STRATEGY_BUILT_OFF, STRATEGY_BUILT_OFF_EXCLUDED, type BuiltOffRow } from "../app/lib/strategy-table"; // 2026-12-25 統括役（#1681 段1・W1 の頼み）: 作ったまま off の割り当て
 
@@ -811,6 +812,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     fullRecord: withRouteTurnsFacts(fullRecordFacts()), // 2026-12-25 作業員W2（#1682 段1・2時 決め1: 切り替えの状態と2つの数の並べ）
     strategyBuiltOff,
     examSpare: examSpareFacts(), // 2026-12-25 作業員W2（#1680）
+    realmissNights: realmissNightFacts(examCacheRoot(), nowMs), // 2026-12-25 作業員W2（#1707）: 毎晩の本物の外れの表が積まれて流れたか
     selfImprove,
     selfImproveSections,
     nightDbReads,

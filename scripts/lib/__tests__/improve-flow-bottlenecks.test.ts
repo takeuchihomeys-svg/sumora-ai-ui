@@ -68,6 +68,8 @@ const green: FlowFacts = {
   fullRecord: { at: new Date(NOW - 86_400_000).toISOString(), turns: 1000, notInGuide: 20, aixFirst: 15, afterOther: 5, followup: 80, dedup: true },
   strategyBuiltOff: { hit: 30, assigned: 22, excluded: 8, unassigned: [], stale: [] }, // 12/25 統括役（#1681 段1）: W1 の見張りの 12/25 の実物（30行＝葉 22・地図でない 8）
   examSpare: { runs: [{ at: new Date(NOW - 3_600_000).toISOString(), route: "script:brain-exam-rt-on-1225", blockedScreening: 0, openaiCalls: 2, openaiUsd: 0.1, spareOn: true, spareTaken: 0, spareMax: 40 }], gates: [] },
+  // 12/25 W2（#1707）: 前の晩（12/22）の本物の外れの表の2組が流れた形
+  realmissNights: { since: "2026-12-20", runs: [{ key: "2026-12-22", mark: null, main: { label: "rt-main-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T15:00:00Z" }, on: { label: "rt-on-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T18:00:00Z" }, queued: [], running: [], held: [], compare: null }] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -755,5 +757,20 @@ t("OpenAI の余り（試験）: 止まったのに道が off＝赤・上限の�
   } finally { rmSync(dir, { recursive: true, force: true }); }
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/examSpare: examSpareFacts\(\)/.test(src), "collectFlowFacts の返す物に examSpare が無い");
+});
+// 2026-12-25 作業員W2（#1707・KB dcf0dfa4 ④）: 毎晩の本物の外れの表が係の手で積まれて流れたか
+t("毎晩の本物の外れの表: 前の晩が流れた＝緑・壊れた／積まれなかった＝赤（台帳 #1707）・読めない＝？・行は OpenAI の余りの行の後", () => {
+  assert.equal(st(green, "realmiss_nightly").state, "ok");
+  const run0 = green.realmissNights!.runs[0];
+  const b = st({ ...green, realmissNights: { since: "2026-12-20", runs: [{ ...run0, on: null }] } }, "realmiss_nightly");
+  assert.equal(b.state, "bad"); assert.match(b.why, /12\/22 の晩: 壊れた（全部 on の組が流れていない/); assert.equal(b.ledgerItem, 1707);
+  const none = st({ ...green, realmissNights: { since: "2026-12-20", runs: [{ ...run0, main: null, on: null }] } }, "realmiss_nightly");
+  assert.equal(none.state, "bad"); assert.match(none.why, /積まれなかった（係の印も結果も無い/);
+  assert.equal(st({ ...green, realmissNights: null }, "realmiss_nightly").state, "unknown");
+  assert.equal(st({ ...green, realmissNights: undefined }, "realmiss_nightly").state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("realmiss_nightly"), ids.indexOf("exam_openai_spare") + 1, "OpenAI の余りの行の後・研究の型の行（配列の最後）の前");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/realmissNights: realmissNightFacts\(examCacheRoot\(\), nowMs\)/.test(src), "collectFlowFacts の返す物に realmissNights が無い");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);

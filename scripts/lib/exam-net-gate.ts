@@ -34,20 +34,26 @@ export type NetGate = { hold: boolean; measurable: number; line: string };
  * 止めるか（純）。finalClaude＝最後の Claude の回（網に当たっても Claude で答える＝止めない）。
  *   2026-12-25 作業員W2（#1680・KB 061d883d）: spareProblems＝OpenAI の余りの道（EXAM_OPENAI_SPARE）で測れる見込みの網に当たる問題の数（関所 exam-openai-spare の回数から）。
  *   その分は測れる問題に数える（無ければ今まで通り）
+ *   2026-12-25 作業員W2（#1707・統括役「流す前に測れない問題（材料の欠け #1698・審査の事情）を費用0で数えて線より下なら積まない」）: materialGap＝材料が欠ける見込みの問題の id
+ *   （写しの日に一度も流れておらず、下ごしらえ（EXAM_NEAR_PREP）もしない＝鍵が要る読みの控えが無い＝比べに使えない）。網の問題と重ねて1問1回で数える（両方に当たる問題は1つ）。
+ *   線は同じ（測れる問題が 0、または 10問以上で半分に届かない）。OpenAI の余りが救うのは網の問題だけ。brain-exam は今まで通り渡さない（材料の関所は係が流す直前に見る）
  */
-export function decideNetGate(i: { total: number; hits: readonly NetHit[]; finalClaude: boolean; env?: Record<string, string | undefined>; force?: boolean; spareProblems?: number }): NetGate {
+export function decideNetGate(i: { total: number; hits: readonly NetHit[]; finalClaude: boolean; env?: Record<string, string | undefined>; force?: boolean; spareProblems?: number; materialGap?: readonly string[] }): NetGate {
   const env = i.env ?? {};
   const sw = (env.EXAM_NET_GATE ?? "").trim().toLowerCase();
-  const n = new Set(i.hits.map((h) => h.id)).size;
+  const netIds = new Set(i.hits.map((h) => h.id));
+  const n = netIds.size;
+  const gap = [...new Set(i.materialGap ?? [])];
+  const gapOnly = gap.filter((id) => !netIds.has(id)).length;
   const covered = Math.min(n, Math.max(0, Math.floor(i.spareProblems ?? 0)));
-  const measurable = Math.max(0, i.total - n + covered);
+  const measurable = Math.max(0, i.total - n - gapOnly + covered);
   if (sw === "off" || i.total <= 0) return { hold: false, measurable, line: "" };
   const cat: Record<string, number> = {};
   for (const h of i.hits) cat[h.category] = (cat[h.category] ?? 0) + 1;
   const ids = [...new Set(i.hits.map((h) => h.id))];
-  const head = `審査の事情の網（場面の文・伏せた後）: ${i.total}問のうち当たる ${n}${n ? `（${Object.entries(cat).map(([k, v]) => `${k} ${v}`).join("・")}・${ids.slice(0, 20).join(",")}${ids.length > 20 ? ` ほか ${ids.length - 20}` : ""}）` : ""}・測れる ${measurable}${covered ? `（うち OpenAI の余りで測る見込み ${covered}）` : ""}`;
+  const head = `審査の事情の網（場面の文・伏せた後）: ${i.total}問のうち当たる ${n}${n ? `（${Object.entries(cat).map(([k, v]) => `${k} ${v}`).join("・")}・${ids.slice(0, 20).join(",")}${ids.length > 20 ? ` ほか ${ids.length - 20}` : ""}）` : ""}${gap.length ? `・材料が欠ける見込み ${gap.length}（写しの日に流れておらず下ごしらえもしない・${gap.slice(0, 10).join(",")}${gap.length > 10 ? ` ほか ${gap.length - 10}` : ""}）` : ""}・測れる ${measurable}${covered ? `（うち OpenAI の余りで測る見込み ${covered}）` : ""}`;
   if (i.finalClaude) return { hold: false, measurable, line: `${head}（最後の Claude の回＝網に当たっても Claude で答える）` };
-  if (!n) return { hold: false, measurable, line: head };
+  if (!n && !gap.length) return { hold: false, measurable, line: head };
   const ratio = Number(env.EXAM_NET_GATE_RATIO ?? "");
   const r = ratio > 0 && ratio <= 1 ? ratio : NET_GATE_MIN_RATIO;
   const few = measurable === 0 || (i.total >= NET_GATE_MIN_TOTAL && measurable / i.total < r);

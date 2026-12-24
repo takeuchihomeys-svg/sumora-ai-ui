@@ -13,7 +13,9 @@
 //   scripts/realmiss-table-run.ts --group=on [--label=rt-on-MMDD] [--main=rt-main-MMDD] [--half=ab] …   （main の結果があれば終わりに比べる）
 //   scripts/realmiss-table-run.ts --compare --main=<label> --on=<label>
 //   scripts/realmiss-table-run.ts --bisect=<on の label> [--levels=9]   悪くなった問題だけで候補を半分ずつ on（他の半分は =off）・1つまで降りる
-//   scripts/realmiss-table-run.ts --add-lines [--cwd=<作業ツリー>] [組み方の引数] [--follow-main]   今夜の係への積み方（exam-conductor --add の2行・頭に組み方）を出す（既定は積む時の版で2つの組を流す）
+//   scripts/realmiss-table-run.ts --add-lines [--cwd=<作業ツリー>] [組み方の引数] [--follow-main] [--owner=W2]   今夜の係への積み方（exam-conductor --add の2行・頭に組み方）を出す（既定は積む時の版で2つの組を流す）
+//   scripts/realmiss-table-run.ts --auto-gate --json=<file> [--owner=係] [--concurrency=2] [組み方の引数]   係が毎晩自分で積む前の関所（#1707・費用0・LLM なし）。今夜の候補と組み方を書き、
+//     測れない問題（審査の事情の網・材料が欠ける見込み）を brain-exam の積む前の関所と同じ関数（exam-net-gate.decideNetGate）で数えて --json= に1つ。終わりの番号 0＝積む・3＝積まない・1＝読めない
 // 2026-12-23 夕 W2（統括役の頼み「1晩の上限 $10・上限は上げない」）: 組み方は scripts/lib/realmiss-plan.ts（段は問題ごと・外れ→足した問題→守り・守りは場面ごとに同じ割合で減らし明晩に回す）。
 //   組の中は3回の brain-exam（label-m／-a／-g）を順に流し、回ごとに「この組の上限−使った額」を EXAM_MAX_USD に渡す（brain-exam の --only は spec の順に絞るだけ＝1回では順を守れない）
 import { createClient } from "@supabase/supabase-js";
@@ -27,6 +29,9 @@ import { countsText, decideNearPrep, movePrepResults, nearPrepArgv, nearPrepEnv,
 import { decideNearResolve, LEAK_STOP_FILE, pendingCounts } from "./lib/exam-near-hook";
 import { examGraph, reach, workingFiles } from "./lib/exam-scope";
 import { AIX_TEXT_ENTRIES, assertNoExamTools, candidatesOf, testGatedNear, candTally, dropFingerprint, groupEnv, nameRe, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn, type CandOpts, type CandSet, type CandRow, type OverrideRow } from "./lib/realmiss-candidates";
+import { decideNetGate, sceneNetHits, type NetProblem } from "./lib/exam-net-gate";
+import { maskProblemScreening } from "./lib/exam-screening-mask";
+import { REALMISS_GATE_HOLD_CODE, type RealmissGateCounts } from "./lib/realmiss-auto";
 import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, reportLines, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
 import { lastIncludedOf, PLAN_UNIT, planLines, planNight, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem } from "./lib/realmiss-plan";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
@@ -566,6 +571,78 @@ async function bisect(onLabel: string, levels: number) {
   console.log(`  続き: npx tsx --env-file=.env.local scripts/realmiss-table-run.ts --bisect=${label}`);
 }
 
+/** 今夜の2組を係に積む exam-conductor --add の引数（--add-lines の表示と係の自動の積み〔--auto-gate〕が同じ物を使う・#1707） */
+function tableAddArgv(o: { cwd: string; owner: string; cap: string; planArgs: string; alsoArg: string; followMain: boolean; env?: string[]; notify?: string }): Array<{ group: "main" | "on"; label: string; argv: string[] }> {
+  const d = mmdd();
+  const base = ["scripts/exam-conductor.ts", "--add", "--runner=cmd", `--owner=${o.owner}`, ...(o.notify ? [`--notify=${o.notify}`] : []), "--night", ...(o.followMain ? ["--follow-main"] : []), `--cwd=${o.cwd}`, `--cap-usd=${o.cap}`, ...(o.env?.length ? [`--env=${o.env.join(",")}`] : [])];
+  return [
+    { group: "main", label: `rt-main-${d}`, argv: [...base, `--label=rt-main-${d}`, `--cmd=scripts/realmiss-table-run.ts --group=main --label=rt-main-${d} ${o.planArgs}${o.alsoArg}`] },
+    { group: "on", label: `rt-on-${d}`, argv: [...base, `--label=rt-on-${d}`, `--cmd=scripts/realmiss-table-run.ts --group=on --label=rt-on-${d} --main=rt-main-${d} ${o.planArgs}${o.alsoArg}`] },
+  ];
+}
+/** 表示用（--add-lines の今までの形: --cwd と --cmd の値を "" で包む） */
+const showArg = (x: string) => { const m = x.match(/^(--(?:cwd|cmd)=)(.*)$/); return m ? `${m[1]}"${m[2]}"` : x; };
+
+/**
+ * 2026-12-25 作業員W2（台帳 #1707・KB dcf0dfa4 ④・竹内さんの決め 12/23 a42e7458）: 係が毎晩自分で積む前の関所（費用0・LLM なし）。
+ *   ①今夜の候補と組み方を書く（2つの組が同じ物を読む＝人が積む時と同じ）②組の問題の測れない問題を数える＝審査の事情の網（brain-exam の積む前の関所と同じ sceneNetHits・
+ *   伏せの表を当てた後）と材料が欠ける見込み（この写しの日に一度も流れておらず、下ごしらえ #1698 もしない問題）③線は exam-net-gate.decideNetGate と同じ（測れる問題が 0、
+ *   または 10問以上で半分に届かない）。線より下・候補の点検で組が止まる時は積まない（終わりの番号 3）。読めない時は 1。結果は --json= に1つ（係が読む）
+ *   ※ 網の数えの関数は #1669 ② で「ブレインが受け取る材料の全部の文」に替える（替えれば brain-exam の関所とここの両方が替わる＝同じ関数）
+ */
+async function autoGate(): Promise<number> {
+  const out = arg("json");
+  if (!out) throw new Error("--auto-gate は --json= が要る");
+  const a = planArgs();
+  const d = mmdd();
+  const labels = { main: `rt-main-${d}`, on: `rt-on-${d}` };
+  const write = (j: Record<string, unknown>) => { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), key: nightDay(), labels, head: head(), ...j }, null, 1)); };
+  const cand = await loadCandidates();
+  const { plan, path, made } = loadPlan(true);
+  if (made) console.log(`組み方を作った（${path}）`);
+  const ids = [...new Set([...plan.parts.miss, ...plan.parts.added, ...plan.parts.guard])];
+  // 組が流れ始めてすぐ止まる形（runGroup の頭と同じ点検）は積まない
+  try {
+    assertNoExamTools(cand, { examEnvNames: examEnvNamesOf() });
+    if (cand.table?.missingFromDrop?.length) throw new Error(`段の表の yuma・pct の名前が DROP に無い（main で表の段のまま on になる）: ${cand.table.missingFromDrop.join(",")}`);
+    const specs = specMap(); const missing = ids.filter((id) => !specs.has(id));
+    if (missing.length) throw new Error(`spec に無い問題: ${missing.join(",")}`);
+  } catch (e) {
+    const line = `候補の点検で組が止まる（${e instanceof Error ? e.message : String(e)}）＝積まない`;
+    write({ hold: true, line, counts: null, add: null });
+    console.log(line);
+    return REALMISS_GATE_HOLD_CODE;
+  }
+  // 審査の事情の網（伏せの表を当てた後・brain-exam の積む前の関所と同じ関数）。手元の problems.json に無い問題は数えられない（数に出す）
+  const want = new Set(ids);
+  const probs: NetProblem[] = [];
+  try {
+    const all = JSON.parse(readFileSync(join("scripts", "brain-exam", "problems.json"), "utf8")) as Array<NetProblem & { id: string }>;
+    for (const p of all) if (want.has(p.id)) probs.push(maskProblemScreening(p));
+  } catch (e) { console.log(`⚠ 手元の problems.json を読めない（${e instanceof Error ? e.message : String(e)}）＝網は数えない`); }
+  const unknown = ids.length - new Set(probs.map((p) => p.id)).size;
+  const hits = sceneNetHits(probs);
+  // 材料が欠ける見込み（#1698 と同じ数え・下ごしらえが流れる時は欠けない）
+  const snapDay = (process.env.EXAM_DB_SNAPSHOT_DAY ?? "").trim() || snapshotDay(Date.now());
+  const snapRoot = join(examCacheRoot(), "db-snapshot");
+  const prepD = decideNearPrep({ ids, ran: new Set([...readNearRan(snapRoot, snapDay), ...ranFromNotes(readTableNotes(), snapDay)]), day: snapDay, group: "main", env: process.env });
+  const materialGap = prepD.run ? [] : prepD.unran;
+  const ng = decideNetGate({ total: ids.length, hits, finalClaude: false, env: process.env, force: (process.env.EXAM_NET_GATE_FORCE ?? "").trim() === "1", materialGap });
+  const counts: RealmissGateCounts = { total: ids.length, net: new Set(hits.map((h) => h.id)).size, material: materialGap.length, measurable: ng.measurable, prepUnran: prepD.unran.length, prepMode: prepD.mode };
+  const cap = String(plan.perGroupCapUsd ?? Math.round((a.capUsd / a.groups) * 100) / 100);
+  const alsoArg = alsoOnNames().length ? ` --also-on=${alsoOnNames().join(",")}` : "";
+  const conc = arg("concurrency", "2").trim();
+  // 知らせ（流し終えた・関所で止めた 等）は統括役へ（owner=係 には exam-queue/config.json の notify が無く、誰にも届かない）
+  const add = tableAddArgv({ cwd: process.cwd(), owner: arg("owner", "係"), notify: arg("notify", "main"), cap, planArgs: plan.args, alsoArg, followMain: false, env: conc ? [`EXAM_CONCURRENCY=${conc}`] : [] });
+  const line = `${ng.line || `測れない問題の関所: ${ids.length}問・測れる ${ng.measurable}`}${unknown ? `・手元の problems.json に無く網を数えられない ${unknown}` : ""}`;
+  for (const l of planLines(plan)) console.log(l);
+  console.log(`  ${prepD.line}`);
+  console.log(`  ${line}`);
+  console.log(ng.hold ? "→ 積まない（測れる問題が線より下）" : `→ 積む: ${add.map((x) => x.label).join("・")}（1組の上限 $${cap}・${plan.args}）`);
+  write({ hold: ng.hold, line, prepLine: prepD.line, counts, unknown, plan: { path, args: plan.args, perGroupCapUsd: cap, ids: ids.length, over: plan.over ?? null }, add: Object.fromEntries(add.map((x) => [x.group, x.argv])) });
+  return ng.hold ? REALMISS_GATE_HOLD_CODE : 0;
+}
+
 async function main() {
   // --list は既定で夜のファイルに書かない（昼に見ても今夜の候補を先に決めない）。--write で書く
   if (flag("list")) { const c = flag("fresh") || flag("write") || !existsSync(candFile()) ? await gatherCandidates(flag("write")) : (readJson<CandFile>(candFile()) as CandFile); printCandidates(c); if (!flag("write")) console.log("\n（--list は今夜の候補のファイルに書かない・--write で書く）"); return; }
@@ -574,20 +651,19 @@ async function main() {
   if (flag("compare")) { const m = arg("main"), o = arg("on"); if (!m || !o) throw new Error("--compare は --main= と --on= が要る"); compareAndPrint(m, o, onlyIds(), { morning: !onlyIds() }); return; }
   if (arg("bisect")) { await bisect(arg("bisect"), Math.max(1, Number(arg("levels", "1")) || 1)); return; }
   if (flag("add-lines")) {
-    const cwd = arg("cwd", process.cwd()), d = mmdd(), a = planArgs();
+    const a = planArgs();
     const cap = arg("cap-usd", String(Math.round((a.capUsd / a.groups) * 100) / 100));
     const { plan, path } = loadPlan(false);
     // --follow-main は既定で付けない: 付けると係が組ごとに流す前に origin/main へ早送りし、2つの組の間に main が進むと版が違う組を比べる（版の差が直りと悪化に入る）。
     //   積む前に作業ツリーを合わせておけば（git merge --ff-only origin/main）2つの組は同じ版。付けたい時だけ --follow-main（比べは版の違いを ⚠ で出す）
-    const base = `npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --runner=cmd --owner=W2 --night${flag("follow-main") ? " --follow-main" : ""} --cwd="${cwd}" --cap-usd=${cap}`;
     const alsoArg = alsoOnNames().length ? ` --also-on=${alsoOnNames().join(",")}` : "";
     for (const l of planLines(plan)) console.log(`# ${l}`);
     if (alsoArg) console.log(`# 統括役が全部 on の組に足す名前（2つの組に同じ引数）:${alsoArg}`);
     console.log(`# 組み方のファイル: ${path}（先に --plan --write で書いておけば2つの組は同じ組み方を読む・無ければ最初の組が同じ引数で作る）`);
-    console.log(`${base} --label=rt-main-${d} --cmd="scripts/realmiss-table-run.ts --group=main --label=rt-main-${d} ${plan.args}${alsoArg}"`);
-    console.log(`${base} --label=rt-on-${d} --cmd="scripts/realmiss-table-run.ts --group=on --label=rt-on-${d} --main=rt-main-${d} ${plan.args}${alsoArg}"`);
+    for (const g of tableAddArgv({ cwd: arg("cwd", process.cwd()), owner: arg("owner", "W2"), cap, planArgs: plan.args, alsoArg, followMain: flag("follow-main") })) console.log(`npx tsx --env-file=.env.local ${g.argv.map(showArg).join(" ")}`);
     return;
   }
+  if (flag("auto-gate")) process.exit(await autoGate());
   const group = arg("group") as "main" | "on";
   if (group !== "main" && group !== "on") { console.log("使い方: 頭の説明（--list ／ --plan ／ --group=main|on ／ --compare ／ --bisect= ／ --add-lines）"); process.exit(2); }
   const cand = await loadCandidates();
