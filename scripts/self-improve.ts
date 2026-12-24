@@ -231,8 +231,26 @@ async function main() {
     const f = (q: number | null) => (v == null || q == null ? "—" : `${v - q >= 0 ? "+" : ""}${Math.round((v - q) * 10) / 10}`);
     return `前の日 ${f(x)}・前の週 ${f(y)}`;
   };
+  // 2026-12-24 作業員W1（竹内さんの決め owner_questions e63bb2f8・台帳 #1634／#1600・PDCA の C＝確かめ KB d746ec63）: 返信の完成の目安＝直近4週間（主の日まで28日）の
+  //   竹内さんとの一致（reply_match scope=takeuchi）を番の数で重みづけ。主の日は今の回の数・前の27日は quality_daily の日ごとの行（読むのは28行まで・顧客の文は読まない）。
+  //   30番未満は「番が少ない」と添えて判定しない。2週間の窓は ±9点揺れるので使わない（14日の owner_model の行はそのまま）。純関数は scripts/lib/owner-model-metrics.ts
+  let completionLine = "";
+  let completionQd: Array<{ day: string; metric: string; scope: string; value: number | null; n: number; detail: Record<string, unknown> }> = [];
+  if (doMetrics) {
+    try {
+      const om = await import("./lib/owner-model-metrics");
+      const { data: rm, error: rmErr } = await sb.from("quality_daily").select("day,value,n").eq("metric", "reply_match").eq("scope", "takeuchi")
+        .gte("day", om.replyCompletionFrom(day)).lt("day", day).order("day", { ascending: false }).range(0, 99);
+      if (rmErr) throw new Error(rmErr.message);
+      const c = om.replyCompletionOf([{ day, value: mTk.match, n: mTk.n }, ...((rm ?? []) as Array<{ day: string; value: number | string | null; n: number | string | null }>)], day);
+      completionLine = om.replyCompletionLine(c);
+      completionQd = [{ day, metric: "reply_match_28d", scope: "takeuchi", value: c.rate, n: c.n,
+        detail: { se: c.se, state: c.state, days: c.days, hit: c.hit, from: c.from, gap_pt: c.gapPt, target_pct: om.COMPLETION_TARGET_PCT, min_n: om.COMPLETION_MIN_N, pdca: "C" } }];
+    } catch (e) { completionLine = `- 返信の完成の目安（直近4週間・C 確かめ）: 読めない（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`; }
+  }
   if (doMetrics) lines.push("## 2. 外れ", `### 本番の物差し（主: ${day}・${mainLag === 2 ? "判定がそろった日" : `前の日・判定 ${mainCover ? `${mainCover.judged}/${mainCover.n}番（残り ${mainCover.n - mainCover.judged} は窓が開いている）` : "—"}`}）${evalNote}`,
     `- 返信の一致（竹内さんの番）: ${mTk.match ?? "—"}%（${mTk.n}番）｜${diff(mTk.match, "reply_match", "takeuchi")}`,
+    ...(completionLine ? [completionLine] : []),
     `- 返信の一致（全体）: ${mAll.match ?? "—"}%（${mAll.n}番）｜${diff(mAll.match, "reply_match", "all")}`,
     `- AIX の最初の一手の一致（竹内さんの番・audit-aix-first-move と同じ数え方）: ${mMain.firstTk.rate ?? "—"}%（${mMain.firstTk.n}番・ブレインは返信 ${mMain.firstTk.reply}・別の AIX ${mMain.firstTk.other}）｜${diff(mMain.firstTk.rate, "aix_first_match", "takeuchi")}`,
     `- AIX の最初の一手の一致（全体）: ${mMain.firstAll.rate ?? "—"}%（${mMain.firstAll.n}番）｜${diff(mMain.firstAll.rate, "aix_first_match", "all")}`,
@@ -1388,6 +1406,8 @@ async function main() {
         { day, metric: "growth:ask:取り違え", scope: "takeuchi", value: cd.ask.取り違え, n: cd.ask.n }, { day, metric: "growth:ask:合う", scope: "takeuchi", value: cd.ask.合う率, n: cd.ask.n }] : []),
       // 2026-12-24 作業員W1（#1600）: 竹内さんの考えの当たり（C 確かめ・14日の窓・detail に SE・PDCA の段・おすすめあり／なし）
       ...ownerModelQd,
+      // 2026-12-24 作業員W1（#1634／#1600）: 返信の完成の目安（28日・番の数で重み・detail に SE・判定の状態）。名前が reply_match で始まるので --only=core と doMetrics の外では書かない
+      ...completionQd,
     ].filter((r) => (r.metric.startsWith("core:") ? doCore : true) && (doMetrics || r.metric.startsWith("core:") || !/^(?:reply_match|aix_first_match|growth:|owner_model:)/.test(r.metric)) && (doChecks || !/^check_gaps(?:_rows)?:/.test(r.metric)) && (!only || only === "metrics" || !/^exam_/.test(r.metric) || doCandidates))
      .filter((r) => !only || only === "metrics" || (only === "core" && r.metric.startsWith("core:")))
      .map((r) => ({ ...r, source: only ? `scripts/self-improve.ts --only=${only}` : "scripts/self-improve.ts" }));

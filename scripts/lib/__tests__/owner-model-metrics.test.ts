@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/owner-model-metrics.test.ts（全 PASS で exit 0）。値は全部作り物（本物の会話・問いの値は使わない）
 import {
   rateSe, questionHitMetric, askedWithRecommendation, takeuchiTurnMetric, windowDiff, ownerModelLine, ownerModelRows, bothFromRow, ownerModelWindow,
-  OWNER_MODEL_PDCA, type OwnerQRow,
+  OWNER_MODEL_PDCA, type OwnerQRow, replyCompletionOf, replyCompletionLine, replyCompletionFrom,
 } from "../owner-model-metrics";
 
 let pass = 0, fail = 0;
@@ -82,6 +82,27 @@ ok("行: 組の数えが無ければ問いの3本だけ", ownerModelRows("2026-1
 const back = bothFromRow({ value: "33.3", n: 3, detail: qr[3].detail });
 ok("前の行から両方を戻す（value は文字でも読む）", back?.both.rate === 33.3 && back.both.hit === 1 && back.both.se === 27.2, back);
 ok("前の行が無い・0番は null", bothFromRow(null) === null && bothFromRow({ value: null, n: 0 }) === null);
+
+// 返信の完成の目安（12/24 竹内さんの決め・28日・番の数で重みづけ・30番未満は判定しない）
+{
+  const days = (from: string, vals: Array<[number | null, number]>) => vals.map(([v, n], i) => ({ day: new Date(Date.parse(`${from}T00:00:00Z`) - i * 86_400_000).toISOString().slice(0, 10), value: v, n }));
+  // 12/24 の本番の形（日ごとの値と番・値は作り直した物）: 52番・重みづけ 71.1%
+  const rows = days("2026-12-23", [[null, 0], [null, 0], [null, 0], [80, 5], [71.4, 7], [null, 0], [100, 4], [0, 1], [null, 0], [null, 0], [null, 0], [100, 2], [100, 1], [53.8, 13], [0, 1], [50, 2], [75, 4], [50, 2], [100, 1], [100, 1], [null, 0], [100, 1], [100, 2], [null, 0], [100, 4], [null, 0], [0, 1], [null, 0], [100, 9]]);
+  const c = replyCompletionOf(rows, "2026-12-23");
+  ok("完成: 28日（11/26〜12/23）・28日目より前（11/25 の9番）は入れない・番の数で重みづけ", c.from === "2026-11-26" && c.n === 52 && c.rate === 71.1 && c.state === "not_yet" && c.gapPt === 18.9 && c.days === 17, c);
+  ok("完成: 標準誤差は合わせた番で（52番・71% ＝ ±6.3）", c.se === 6.3, c);
+  const line = replyCompletionLine(c);
+  ok("完成の1行: 形は頼みの通り・C 確かめ・あと何 pt", line.startsWith("- 返信の完成の目安: 竹内さんとの一致 直近4週間 71.1%（52番・±6.3）／目標90%｜C 確かめ: まだ（あと 18.9pt）") && line.includes("11-26〜12-23"), line);
+  const thin = replyCompletionOf(days("2026-12-23", [[100, 10], [100, 19]]), "2026-12-23");
+  ok("完成: 30番未満は番が少ない＝判定しない（100% でも届いたと言わない）", thin.state === "thin" && thin.n === 29 && replyCompletionLine(thin).includes("番が少ない（30番から判定・判定しない）"), thin);
+  const done = replyCompletionOf(days("2026-12-23", [[95, 20], [90, 20]]), "2026-12-23");
+  ok("完成: 40番で 92.5%＝目標に届いた", done.state === "reached" && done.rate === 92.5 && replyCompletionLine(done).includes("目標に届いた"), done);
+  const dup = replyCompletionOf([{ day: "2026-12-23", value: 100, n: 40 }, { day: "2026-12-23", value: 0, n: 40 }], "2026-12-23");
+  ok("完成: 同じ日の2行目は読まない（主の日は今の回の数を先に置く）・値が文字でも読む", dup.n === 40 && dup.rate === 100 && replyCompletionOf([{ day: "2026-12-23", value: "75", n: "40" }], "2026-12-23").rate === 75);
+  ok("完成: 行が無い＝—・番が少ない", replyCompletionLine(replyCompletionOf([], "2026-12-23")).startsWith("- 返信の完成の目安: 竹内さんとの一致 直近4週間 —（0番）／目標90%｜C 確かめ: 番が少ない"));
+  // 読む側（self-improve の .gte("day", from)）と数える側の初めの日が同じ（月をまたぐ・28日＝主の日を含めて28日）
+  ok("完成: 窓の初めの日は主の日を含めて28日（月・年をまたいでも同じ線）", replyCompletionFrom("2026-12-23") === "2026-11-26" && replyCompletionFrom("2027-01-05") === "2026-12-09" && replyCompletionOf([], "2027-01-05").from === "2026-12-09");
+}
 
 console.log(`owner-model-metrics: PASS ${pass} / FAIL ${fail}`);
 if (fail) process.exit(1);

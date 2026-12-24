@@ -136,6 +136,41 @@ export function bothFromRow(r: { value: number | string | null; n: number | null
 
 // ─── 読む（朝の自己改善が使う・軽い読みだけ） ──────────────────────────────────────────────
 
+// ── 返信の完成の目安（2026-12-24 竹内さんの決め・owner_questions e63bb2f8・台帳 #1634／#1600・PDCA の C 確かめ）──────────────
+//   完成＝直近4週間（28日・主の日まで・約40番）の竹内さんとの一致（quality_daily reply_match scope=takeuchi）が 90% 以上。
+//   2週間（約20番）の窓は ±9点揺れ、本当は85%でも約4割の確率で90%以上に見えるので使わない。28日は日ごとの行を番の数で重みづけする。
+//   窓の番が30番未満の時は「番が少ない」と添えて判定しない（統括役の頼み 12/24 19時半）。owner_model の14日の窓（上）はそのまま
+export const COMPLETION_TARGET_PCT = 90;
+export const COMPLETION_WINDOW_DAYS = 28;
+export const COMPLETION_MIN_N = 30;
+export type ReplyCompletion = { from: string; to: string; days: number; hit: number; n: number; rate: number | null; se: number | null; state: "reached" | "not_yet" | "thin"; gapPt: number | null };
+/** 28日の窓の初めの日（主の日を含めて span 日・日付の文字で数える＝読む側と数える側で同じ線） */
+export function replyCompletionFrom(mainDay: string, span = COMPLETION_WINDOW_DAYS): string {
+  return new Date(Date.parse(`${mainDay}T00:00:00Z`) - (span - 1) * D).toISOString().slice(0, 10);
+}
+/** 28日の重みづけの一致（純）。rows は日ごとの reply_match（takeuchi）の行（value は % か文字・n は番の数）。主の日の行は今の回の数で上書きして渡す */
+export function replyCompletionOf(rows: ReadonlyArray<{ day: string; value: number | string | null; n: number | string | null }>, mainDay: string, span = COMPLETION_WINDOW_DAYS): ReplyCompletion {
+  const from = replyCompletionFrom(mainDay, span);
+  const byDay = new Map<string, { v: number; n: number }>();
+  for (const r of rows) {
+    if (r.day < from || r.day > mainDay || byDay.has(r.day)) continue;
+    const n = Number(r.n ?? 0), v = r.value == null || r.value === "" ? NaN : Number(r.value);
+    if (n > 0 && Number.isFinite(v)) byDay.set(r.day, { v, n });
+  }
+  let hit = 0, n = 0;
+  for (const x of byDay.values()) { hit += (x.v / 100) * x.n; n += x.n; }
+  const rs = rateSe(Math.round(hit), n);
+  const rate = n ? Math.round((1000 * hit) / n) / 10 : null;
+  const state = n < COMPLETION_MIN_N || rate == null ? "thin" : rate >= COMPLETION_TARGET_PCT ? "reached" : "not_yet";
+  return { from, to: mainDay, days: byDay.size, hit: Math.round(hit), n, rate, se: rs.se, state, gapPt: rate == null ? null : Math.round((COMPLETION_TARGET_PCT - rate) * 10) / 10 };
+}
+/** 朝の報告の完成の1行（形は統括役の頼みの通り） */
+export function replyCompletionLine(c: ReplyCompletion): string {
+  const head = `- 返信の完成の目安: 竹内さんとの一致 直近4週間 ${c.rate == null ? "—" : `${c.rate}%`}（${c.n}番${c.se != null ? `・±${c.se}` : ""}）／目標${COMPLETION_TARGET_PCT}%`;
+  const tail = c.state === "thin" ? `番が少ない（${COMPLETION_MIN_N}番から判定・判定しない）` : c.state === "reached" ? "目標に届いた（完成の目安）" : `まだ（あと ${c.gapPt}pt）`;
+  return `${head}｜${OWNER_MODEL_PDCA.stage} ${OWNER_MODEL_PDCA.word}: ${tail}（${c.from.slice(5)}〜${c.to.slice(5)}・番のある日 ${c.days}）`;
+}
+
 /** 14日の窓（主の日の次の JST 0時で切る・combo-daily の comboDaily(day, 14) と同じ線） */
 export function ownerModelWindow(day: string, span = OWNER_MODEL_WINDOW_DAYS): { fromMs: number; toMs: number } {
   const toMs = Date.parse(`${day}T00:00:00+09:00`) + D;
