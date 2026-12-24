@@ -99,6 +99,7 @@ const examCopyCheckOn = () => (process.env.EXAM_COPY_CHECK ?? "").trim().toLower
 
 const PROBLEMS_FILE = "scripts/brain-exam/problems.json";
 import { filterGateExcluded, readGateExcluded } from "./lib/exam-application-gate";
+import { problemSceneMaterial, scenePiiGateOn } from "./lib/exam-scene-pii";
 const SPEC_FILE = "scripts/brain-exam/spec.json";
 const RESULTS_DIR = "scripts/brain-exam/results";
 const PREFIX = "bexam-";
@@ -115,10 +116,18 @@ DB_THROTTLE?.noRequestWaits();
  *   手元の今の正解の問題は共有の置き場に置く（他の担当が DB から作り直さない）。止める: EXAM_SHARED_PROBLEMS=off
  */
 let problemsCache: ExamProblem[] | null = null;
+/** 2026-12-24 W2（q729）: 場面に印の残る問題を外す（id だけ出す・本文は出さない） */
+function dropScenePii(ps: ExamProblem[]): ExamProblem[] {
+  if (!scenePiiGateOn()) return ps;
+  const piiHit = new Set(ps.filter((p) => problemSceneMaterial(p).length > 0).map((p) => p.id));
+  if (piiHit.size) console.warn(`⚠ 問題: 場面に申込の書類・個人の値の印が残る ${piiHit.size}問（${[...piiHit].join(",")}）は回さない（作り直す: scripts/brain-exam-add.ts --rebuild --only=${[...piiHit].join(",")} --fresh・共有の置き場の写しも）`);
+  return piiHit.size ? ps.filter((p) => !piiHit.has(p.id)) : ps;
+}
 function loadProblems(): ExamProblem[] {
   if (problemsCache) return problemsCache;
   const local = existsSync(PROBLEMS_FILE) ? JSON.parse(readFileSync(PROBLEMS_FILE, "utf8")) as ExamProblem[] : [];
-  if (!sharedProblemsEnabled() || !existsSync(SPEC_FILE)) return (problemsCache = local);
+  // 2026-12-24 W2（q729）: 共有の置き場を使わない道（EXAM_SHARED_PROBLEMS=off・spec が無い）でも、場面に印の残る問題は回さない（下の門と同じ）
+  if (!sharedProblemsEnabled() || !existsSync(SPEC_FILE)) return (problemsCache = dropScenePii(local));
   const spec = JSON.parse(readFileSync(SPEC_FILE, "utf8")) as Array<Record<string, unknown>>;
   const only = arg("only").split(",").filter(Boolean);
   const r = fillProblemsFromShared<ExamProblem>(spec, local, { addMissing: (id) => !local.length || only.includes(id) });
@@ -142,7 +151,9 @@ function loadProblems(): ExamProblem[] {
   const employeeIds = new Set(spec.filter((s) => s.writer === "employee").map((s) => String(s.id)));
   const skipEmployee = r.problems.filter((p) => inSpec.has(p.id) && employeeIds.has(p.id) && !process.argv.includes("--include-employee")).map((p) => p.id);
   if (skipEmployee.length) console.log(`問題: 正解が従業員の番の ${skipEmployee.length}問（${skipEmployee.join(",")}）は数えない（writer:employee・回す時は --include-employee）`);
-  return (problemsCache = r.problems.filter((p) => inSpec.has(p.id) && !skipEmployee.includes(p.id)));
+  // 2026-12-24 W2（q729・統括役 12/24）: 送る前の最後の門＝場面（context）に申込の書類・個人の値の印が残る問題は回さない（DeepSeek・Claude に渡さない）。
+  //   作る時の切り（brain-exam-add）を通らずに入った通（q729 の古い引用の写し・共有の置き場や古い作業ツリーの写し）も止める。印は作る時の切りと同じ物差し。止める EXAM_SCENE_PII_GATE=off
+  return (problemsCache = dropScenePii(r.problems.filter((p) => inSpec.has(p.id) && !skipEmployee.includes(p.id))));
 }
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => args.includes(`--${k}`);
