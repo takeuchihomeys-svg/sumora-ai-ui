@@ -9,7 +9,7 @@
 //   手順書 memory/test_protocol_brain.md（申込の書類の手前で切る・伏せる・YUMA 以外の会話に書かない・LLM は使わない）
 //
 // 使い方（npx tsx --env-file=.env.local の後ろ）:
-//   下見（書かない）: scripts/realmiss-add-watch.ts --watch=23143,22444 --why="<足す訳>" [--tag=23143=決め:d0c67ad5 …]
+//   下見（書かない）: scripts/realmiss-add-watch.ts --watch=23143,22444 --why="<足す訳>" [--tag=23143=決め:7b18f795 …]
 //   足す:            … --apply   （spec.json・problems.json・番号の控え・共有の置き場・scripts/brain-exam/realmiss-added.json を書く）
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync } from "node:fs";

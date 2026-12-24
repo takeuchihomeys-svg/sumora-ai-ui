@@ -436,7 +436,7 @@ export function refineKbSituation<T extends KbSituation>(s: T, title: string): T
 /**
  * 2026-12-24 作業員W2（統括役 12/24・W1 の P1 の棚卸し）: 親の決まりを1つずつに分けた子の行（表に14行: 2845c395 の子4・79cf95c8 の子4・74618976 の子3・e2558968 の子3）は、
  *   本文の後ろに「（親 2845c395「【決定】他社との比べの返し方: …」の決まりの1つ。竹内さんの言葉と理由は親の本文）」を持つ。向きが逆の子
- *   （d2f73ddf 他社で決まった→お礼で終える／dbb39be9 他社で探す→別の物件を出す約束）が同じ親の題を運ぶので、子の本文から親の題を外す。
+ *   （d2f73ddf 他社で決まった→お礼で終える／dbb39be9 他社で探す→別の物件を出す約束・12/24 退役し同じ中身の 5b05cb7d へ）が同じ親の題を運ぶので、子の本文から親の題を外す。
  *   ⚠ 今は材料に効かない: ブレインに描くのは題だけ（brain-priority.renderPulledBlock）。本文（PulledKbRow.insight）は持つだけで描かない
  *   （brain-core が読むのは数・描いた字・id 頭8字だけ）。後で本文を出す時の備え（brain-priority-server の状況の枠で使う）
  */
@@ -464,7 +464,7 @@ export type MatchOpts = {
  *   段を厳しく見る当て方（stageStrict）で外れていた（ffd6a7c2 は stages=["applying"]・押さえの問いの番 30日 19番は全部 申込の前の段）。
  *   → 番のきっかけが次の段へ進める物で、札も同じきっかけを持ち、札の段がその先の段の時だけ通す（前の段へ戻す・別のきっかけで通すはしない）。
  *   ⚠ 既定は使わない（MatchOpts.forwardStage・下の注）。ffd6a7c2 は札の段を直した（kb-situations.json: hearing・proposing・viewing・きっかけ hold_ask）。
- *   内覧の頼み（viewing_request・viewing_time→viewing）は入れない: 34問の比べ（scripts/kb-situation.ts --eval）で、内覧の時間の変更の決め（95a09d19・f44ca5c3）が
+ *   内覧の頼み（viewing_request・viewing_time→viewing）は入れない: 34問の比べ（scripts/kb-situation.ts --eval）で、内覧の時間の変更の決め（95a09d19＝12/24 退役し時間の部分は f9df2089・f44ca5c3）が
  *   見積と内覧の複数の依頼の番（q048）の正解 a71c2481 を上位3から押し出した（精度 11%→8%）。
  */
 export const FORWARD_STAGE: Partial<Record<Trigger, Stage>> = { apply_intent: "applying" };

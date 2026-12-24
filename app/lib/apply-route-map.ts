@@ -413,7 +413,7 @@ export function applyRouteBrainTextIfEnabled(s: ApplyRouteSignals, env?: Record<
   //   値が変わった番は位置の根拠に残す（印 lapsed_from_history の代わり・brain-core に分かれ道を足さないため）
   const locV = vu.marks.lapsed_from_history ? { ...loc0, evidence: [...loc0.evidence, `内覧の記録で実施を確かめた:${vu.why}`] } : loc0;
   const locR = withRefinedNext(locV, { routeType: s.routeType ?? null, upcomingViewingYmd: s.upcomingViewingYmd ?? null, greetingSentToday: s.greetingSentToday ?? null, nowMs: s.nowMs }, env);
-  // 2026-12-10 作業員L2代目（KB 944f1baa・a8af7479・APPLY_ROUTE_INTEREST_LEAF・既定 off）: 提案中・気に入ったの駅の次の一手を葉（関心の示し方・費用の気配・申込の意思・内覧できるか）で選ぶ（interest-leaf.ts）
+  // 2026-12-10 作業員L2代目（KB 944f1baa→34c4e0e6・a8af7479・APPLY_ROUTE_INTEREST_LEAF・既定 off）: 提案中・気に入ったの駅の次の一手を葉（関心の示し方・費用の気配・申込の意思・内覧できるか）で選ぶ（interest-leaf.ts）
   const locI = withInterestLeaf(locR, { turnText: s.customerTurnText ?? null, routeType: s.routeType ?? null, farMoveIn: s.farMoveIn ?? null, holdReason: s.holdReason ?? null }, env);
   const loc = withApplyCheckFirst(locI, s, env);
   return { text: buildApplyRouteBrainText(loc), loc };
