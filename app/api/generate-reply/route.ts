@@ -358,7 +358,7 @@ import { sceneStyleNote, replyStyleR11Enabled, noRepeatNote, noNewArrivalNote, r
 import { demoteRepeatNote, pickupAckMaterial, pendingPickupAckLine, ackEchoToWait, repeatBrainAlignEnabled, confirmAckMaterialFor, pickupAckMaterialFor, ackFormCell, ackFormFollowEnabled, ackFormShapeLine, ackFormCloserLine, ackFormDropTopic } from "@/app/lib/repeat-brain-align";
 import { isAckOnlyTurn, applySelfRepeatExit } from "@/app/lib/draft-repeat";
 import { noUnaskedPromiseOn, noUnaskedPromiseForWriter, noUnaskedDirectionOn, directionForWriter, stepsForWriter, noUnaskedMustIncludeOn, answerOnlyVerdictWithRestate, answerOnlyConditionCell, type AnswerOnlyInput } from "@/app/lib/no-unasked-promise"; // 2026-12-13 作業員W4（1ce03414・既定 off）
-import { viewingAddSentOn, viewingAddSentForWriter, dropAddedFromNg, sentOrReportedNames } from "@/app/lib/viewing-add-sent"; // 2026-12-15 作業員W4（b1aa3683・VIEWING_ADD_SENT_DIRECT 既定 off）
+import { viewingAddSentOn, viewingAddSentForWriter, dropAddedFromNg, sentOrReportedNames, sentOrReportedInfo } from "@/app/lib/viewing-add-sent"; // 2026-12-15 作業員W4（b1aa3683→12/24 c51dda3e の②・VIEWING_ADD_SENT_DIRECT 既定 off）・12/24 作業員W1（ba80c252・部屋ごとの事実 sentOrReportedInfo）
 import { ackLengthGuide, pickupAckLengthPhrase, knowledgeHeading, relaxAckOpener } from "@/app/lib/ack-form-takeuchi";
 import { priorityStepOn, normalizePriorities } from "@/app/lib/brain-priority";
 import { messagePlanOn, normalizeMessagePlan, alignPlanWithPriorities, planHasNextBusinessDay, type MessagePlan } from "@/app/lib/message-plan";
@@ -5347,8 +5347,10 @@ async function handleGenerateReply(req: NextRequest) {
     })();
     // 2026-12-13 作業員W4（竹内さんの決め 1ce03414「答えるだけの番は約束を付けないのが基本」・REPLY_NO_UNASKED_PROMISE 既定 off）: 答えるだけ・聞き返すだけの番は、頼まれていない約束（ピックアップ・見積）の話題を必ず含める内容から外し・本質の約束の依頼を答えに戻し・書き手に但し書きを1行渡す（app/lib/no-unasked-promise.ts）
     const noUnasked = noUnaskedPromiseForWriter({ on: noUnaskedPromiseOn() && !isFollowUp && !isTemplateOptimize, topics: effectiveKeyTopicsRaw, turnContract, input: noUnaskedInput, conversationId });
-    // 2026-12-15 作業員W4（竹内さんの決め b1aa3683・VIEWING_ADD_SENT_DIRECT 既定 off）: 決まった内覧に送った物件を足したい番は「一緒にご案内」と即答（確認の約束・聞き返しにしない・当の物件を NG の名簿から外す）
-    const viewAdd = viewingAddSentForWriter({ on: viewingAddSentOn() && !isFollowUp && !isTemplateOptimize, topics: noUnasked.topics, turnContract, input: { customerText: customerMsgUnits.join("\n") || (message ?? ""), sentNames: sentOrReportedNames(ledger), viewingConfirmed: !!(ledger.facts.viewingFlow ? ledger.facts.viewingFlow.confirmed : (ledger.facts.viewingAppointment || ledger.facts.viewingDeclared)), viewingStage: ledger.facts.viewingFlow?.stage ?? null, postApply: postApplyConversation }, conversationId });
+    // 2026-12-15 作業員W4（竹内さんの決め b1aa3683→12/24 c51dda3e の②・VIEWING_ADD_SENT_DIRECT 既定 off）: 決まった内覧に送った物件を足したい番は「一緒にご案内」と即答（確認の約束・聞き返しにしない・当の物件を NG の名簿から外す）
+    // 2026-12-24 作業員W1（竹内さんの決め ba80c252・台帳 #1626）: 即答はその日に空きが分かる部屋（今日送った・今日確かめて募集中）だけ。それ以外は話題・turn_contract を触らず但し書きだけ（確かめてから AIX【物件確認した】）。
+    //   今日＝お客様の番の時刻（lastCustomerMsgAt）の日本の暦日。当たった名前はどちらの時も NG の名簿から外す
+    const viewAdd = viewingAddSentForWriter({ on: viewingAddSentOn() && !isFollowUp && !isTemplateOptimize, topics: noUnasked.topics, turnContract, input: { customerText: customerMsgUnits.join("\n") || (message ?? ""), sentNames: sentOrReportedNames(ledger), viewingConfirmed: !!(ledger.facts.viewingFlow ? ledger.facts.viewingFlow.confirmed : (ledger.facts.viewingAppointment || ledger.facts.viewingDeclared)), viewingStage: ledger.facts.viewingFlow?.stage ?? null, postApply: postApplyConversation, sent: sentOrReportedInfo(ledger), refAt: lastCustomerMsgAt }, conversationId });
     const effectiveKeyTopics: string[] = viewAdd.topics;
     const effectiveAvoidTopicsBase: string[] = (() => {
       // 2026-09-13 監査 抜け3: avoid_topics の多くは「その分析時点の最新発言」で決まる（例: 費用の質問が無い時だけ「見積書・初期費用」）。

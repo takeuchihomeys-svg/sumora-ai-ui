@@ -134,7 +134,20 @@ const nonWs = (s: string) => s.replace(/[\s　⁣]/g, "");
   const none = { closer: "none", nanisotsu: false, text: "", reason: "質問回答で終える" } as C;
   t("スイッチ: 既定 off", resolvedViewingInviteOn({}) === false && resolvedViewingInviteOn({ VIEWING_INVITE_AFTER_RESOLVED: "on" }) === true);
   t("物件の送付の後の質問だけ＝当てる", resolvedViewingInviteApplies(pairOf("property_send", "question"), none));
-  t("確認の結果の報告の後は当てない（分からない所＝問いへ）", !resolvedViewingInviteApplies(pairOf("check_result", "question"), none));
+  // 2026-12-24 作業員W1（竹内さんの決め c24c84f8・台帳 #1626）: 確認の結果「空いていました」の後の質問だけの番も同じく誘う
+  t("確認の結果（募集中）の後の質問だけ＝当てる（c24c84f8）", resolvedViewingInviteApplies(pairOf("check_result", "question", { confirmationReportDetail: "募集中1件" }), none)
+    && resolvedViewingInviteApplies(pairOf("check_result", "question", { confirmationReportDetail: "募集中1件・募集終了1件" }), none));
+  t("確認の結果（物件ごとの結果なし・check_pattern available）の後も当てる", resolvedViewingInviteApplies(pairOf("check_result", "question", { confirmationReportPattern: "available" }), none));
+  t("確認の結果が募集中でない・結果の記録が無い報告の後は当てない（空いていたと読めない）",
+    !resolvedViewingInviteApplies(pairOf("check_result", "question", { confirmationReportDetail: "募集終了1件" }), none)
+    && !resolvedViewingInviteApplies(pairOf("check_result", "question", { confirmationReportDetail: "申込あり1件・退去予定1件" }), none)
+    && !resolvedViewingInviteApplies(pairOf("check_result", "question", { confirmationReportPattern: "unavailable" }), none)
+    && !resolvedViewingInviteApplies(pairOf("check_result", "question"), none));
+  t("確認の結果（募集中）の後でも、内覧が決まった・質問でない・締めの指定がある番は当てない",
+    !resolvedViewingInviteApplies(pairOf("check_result", "question", { confirmationReportDetail: "募集中1件", viewingFlow: { stage: "confirmed", confirmed: true } }), none)
+    && !resolvedViewingInviteApplies(pairOf("check_result", "positive", { confirmationReportDetail: "募集中1件" }), none)
+    && !resolvedViewingInviteApplies(pairOf("check_result", "question", { confirmationReportDetail: "募集中1件" }), { ...none, closer: "open_door" } as C));
+  t("ほかのこちらの番（見積・候補日）の後は当てない", !resolvedViewingInviteApplies(pairOf("estimate_send", "question", { confirmationReportDetail: "募集中1件" }), none) && !resolvedViewingInviteApplies(pairOf("viewing_invite", "question"), none));
   t("質問でない番（前向き・検討）は当てない（6bb6195c・fd949dd7 のまま）", !resolvedViewingInviteApplies(pairOf("property_send", "positive"), none) && !resolvedViewingInviteApplies(pairOf("property_send", "thinking"), none));
   t("締めの指定がある番は当てない", !resolvedViewingInviteApplies(pairOf("property_send", "question"), { ...none, closer: "open_door" } as C));
   t("内覧が決まった・済んだ・候補日のやり取り中は誘い直さない",
@@ -152,8 +165,10 @@ const nonWs = (s: string) => s.replace(/[\s　⁣]/g, "");
   const onNote = withEnv({ VIEWING_INVITE_AFTER_RESOLVED: "on" }, () => buildStanceNote(pairOf("property_send", "question"), hedge, none, opts));
   t("off: 締めの行は今と同じ（追加の締め文なし）", /🔚 締め: 追加の締め文なし/.test(offNote) && !offNote.includes(RESOLVED_VIEWING_INVITE_TEXT));
   t("on: 締めの行が条件つきの内覧の1行に差し替わる（1行だけ）", onNote.includes(RESOLVED_VIEWING_INVITE_TEXT) && !/🔚 締め: 追加の締め文なし/.test(onNote) && (onNote.match(/🔚/g) ?? []).length === 1);
-  const otherOn = withEnv({ VIEWING_INVITE_AFTER_RESOLVED: "on" }, () => buildStanceNote(pairOf("check_result", "question"), hedge, none, opts));
-  t("on でも当てない番は今と同じ", otherOn === withEnv({}, () => buildStanceNote(pairOf("check_result", "question"), hedge, none, opts)));
+  const otherOn = withEnv({ VIEWING_INVITE_AFTER_RESOLVED: "on" }, () => buildStanceNote(pairOf("check_result", "question", { confirmationReportDetail: "募集終了1件" }), hedge, none, opts));
+  t("on でも当てない番（確認の結果が募集終了）は今と同じ", otherOn === withEnv({}, () => buildStanceNote(pairOf("check_result", "question", { confirmationReportDetail: "募集終了1件" }), hedge, none, opts)));
+  const crOn = withEnv({ VIEWING_INVITE_AFTER_RESOLVED: "on" }, () => buildStanceNote(pairOf("check_result", "question", { confirmationReportDetail: "募集中1件" }), hedge, none, opts));
+  t("on: 確認の結果（募集中）の後の質問も締めの行が条件つきの内覧の1行（1行だけ・c24c84f8）", crOn.includes(RESOLVED_VIEWING_INVITE_TEXT) && (crOn.match(/🔚/g) ?? []).length === 1 && crOn.includes("c24c84f8"));
 }
 
 // ── 名簿と触らない所 ──────────────────────────────────────────────────────

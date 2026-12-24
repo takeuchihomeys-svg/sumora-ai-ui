@@ -263,7 +263,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "REPLY_NO_UNASKED_PROMISE_GAPS", defaultStage: { kind: "off" } }, // 2026-12-23 W2（台帳 #1488・1ce03414 の入口の抜け）: 送った・持ち込みの「他の物件は募集してなかったですか」「他の物件はどのような感じですか」を探す依頼に数えない（答えるだけの番の見分け・REPLY_NO_UNASKED_PROMISE／BRAIN_ANSWER_ONLY_NOTE が on の時だけ効く）
   { name: "REPLY_NO_UNASKED_MUST_INCLUDE", defaultStage: { kind: "off" } }, // 2026-12-24 W2（型A の入口・1ce03414・REPLY_NO_UNASKED_PROMISE も on の時だけ）: 答えるだけの番に条件の型のセルが選ばれた時、ピックアップ宣言の必須・方向の文・手本・締めを答えの形に差し替える（30日 3番・悪化0）
   { name: "BRAIN_ANSWER_ONLY_NOTE", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W4（竹内さんの決め 1ce03414・統括役の案 (b)）: 答えるだけの番をブレインの番ごとの材料に1行（ルール⑨の再ピックアップを問いに当てない・固定の前置きは変えない）
-  { name: "VIEWING_ADD_SENT_DIRECT", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W4（竹内さんの決め b1aa3683）: 決まった内覧に送った物件を足したい番は確認の約束にせず「一緒にご案内」と即答（書き手の話題・NG の名簿・ブレインの材料1行）
+  { name: "VIEWING_ADD_SENT_DIRECT", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W4（竹内さんの決め b1aa3683→12/24 c51dda3e の②）: 決まった内覧に送った物件を足したい番は確認の約束にせず「一緒にご案内」と即答（書き手の話題・NG の名簿・ブレインの材料1行）。12/24 作業員W1（竹内さんの決め ba80c252・台帳 #1626）: 即答はその日に空きが分かる部屋（今日送った・今日確かめて募集中）だけ・それ以外は話題を触らず部屋ごとの事実の但し書きとブレインの材料（確かめてから AIX【物件確認した】）・当たった名前はどちらも NG の名簿から外す。本番は 12/24 15時に pct:50→off
   { name: "CUSTOMER_KARTE", defaultStage: { kind: "off" } }, // 2026-12-03 作業員L 2代目 #806 お客様のカルテ本体（今まで env だけ・本番の env に無い＝off のまま段で入れられるように）
   { name: "CUSTOMER_KARTE_TIERS", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員L 2代目 #806 カルテの欄を条件の段（第一・第二・必須/NG・要確認）から作る（CUSTOMER_KARTE も on の時だけ）
   { name: "AIX_PICKUP_COND_WORDS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さん「徹底的に強化」・pickup.cond_words）: 物件ピックアップした の2通目の材料にお客様の元の字（フォームの答え・強さつき）

@@ -3065,7 +3065,10 @@ export function computeStanceLite(text: string, customerText: string): StanceLit
  *   竹内さんが付けて下書きが付けなかった通が3通（W1 の数え）。今の締め（resolveCloser）は質問の番を「質問回答で終える」にしていて、内覧の話が出た時だけ誘っていた。
  *   「迷いが解けたか」は答えの中身で決まる＝書く前の決定論では決められない → 書き手の締めの行を「答えの中身で決める」条件つきの1行に差し替える（出口で本文は書き換えない）。
  *   当てる番: 直前のこちらの番が物件の送付（property_send＝PS_QUESTION）・お客様は質問・締めの指定なし・内覧がまだ決まっていない／済んでいない。
- *   当てない番: 確認の結果の報告の後（check_result）・了承の返事の締めの行がある番 → 分からない所は次の問いの束へ（推測で広げない）。
+ *   2026-12-24 作業員W1（竹内さんの決め KB c24c84f8「確認の結果（空いていました）を送った後の質問だけの番も同じく誘う」・台帳 #1626）:
+ *     直前のこちらの番が確認の結果の報告（check_result）で、最後の結果に「募集中」がある番も当てる（台帳の confirmationReportDetail／
+ *     物件ごとの結果が無い時は check_pattern の available）。募集終了・申込あり・退去予定だけの結果・結果の記録が無い報告は当てない（空いていたと読めない）。
+ *   当てない番: 了承の返事の締めの行がある番 → 分からない所は次の問いの束へ（推測で広げない）。
  *   出口の点検: 「よろしければ」は final-check の CONDITION_CLAUSE_RE に入る＝GOCHOUGO_NO_CONDITION に当たらない。答えるだけの番の約束の外し（1ce03414・a8a116e1）の名簿に内覧の誘いは無い。
  *   VIEWING_INVITE_AFTER_RESOLVED（既定 off・段の表で読む）。印: writer mark resolved_viewing_invite（当てた番）
  */
@@ -3075,17 +3078,24 @@ export function resolvedViewingInviteOn(env: Record<string, string | undefined> 
   const name = "VIEWING_INVITE_AFTER_RESOLVED";
   return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
 }
+/** 最後の確認の結果に「募集中」（空いていました）がある（c24c84f8）。物件ごとの結果が無い報告は check_pattern の available だけ */
+export function lastReportAvailable(f: { confirmationReportDetail?: string | null; confirmationReportPattern?: string | null } | null | undefined): boolean {
+  if (f?.confirmationReportDetail) return f.confirmationReportDetail.includes("募集中");
+  return f?.confirmationReportPattern === "available";
+}
 export function resolvedViewingInviteApplies(pair: PairContext, closer: CloserVerdict): boolean {
-  if (pair.staff.kind !== "property_send" || pair.customer.kind !== "question") return false;
-  if (closer.closer !== "none") return false;
+  if (pair.customer.kind !== "question") return false;
   const f = pair.ledger?.facts;
+  // 物件の送付の後（cf7f0c86）・確認の結果「空いていました」の後（c24c84f8・同じ線）
+  if (!(pair.staff.kind === "property_send" || (pair.staff.kind === "check_result" && lastReportAvailable(f)))) return false;
+  if (closer.closer !== "none") return false;
   // 内覧が決まった・済んだ・こちらが候補日を出してやり取り中の番は誘い直さない（GOCHOUGO_AFTER_FIXED と同じ側）
   const st = f?.viewingFlow?.stage;
   if (f?.viewingDone || f?.viewingFlow?.confirmed || st === "date_agreed" || st === "confirmed" || st === "done" || st === "proposing") return false;
   return true;
 }
 export function resolvedViewingInviteLine(): string {
-  return `- 🔚 締め（答えの中身で決める・竹内さんの決め cf7f0c86）: 答えでその部屋に問題が無いと分かった時（入居日に間に合う・費用や設備がご希望に合う 等＝お客様の迷いが解けた時）だけ、最終行に「${RESOLVED_VIEWING_INVITE_TEXT}」の1行で内覧へ誘う。問題が残る答え（間に合わない・ご希望に合わない）や、分からず確認の約束で終える時は付けない。日時・候補日は書かない（AIX【内覧日調整】の番）。「全力でサポート」「何卒よろしく」は足さない`;
+  return `- 🔚 締め（答えの中身で決める・竹内さんの決め cf7f0c86・c24c84f8）: 答えでその部屋に問題が無いと分かった時（入居日に間に合う・費用や設備がご希望に合う 等＝お客様の迷いが解けた時）だけ、最終行に「${RESOLVED_VIEWING_INVITE_TEXT}」の1行で内覧へ誘う。問題が残る答え（間に合わない・ご希望に合わない）や、分からず確認の約束で終える時は付けない。日時・候補日は書かない（AIX【内覧日調整】の番）。「全力でサポート」「何卒よろしく」は足さない`;
 }
 
 /** dynamicBlock【姿勢】ブロック（往復文脈ブロックの直後・tpoGuidanceNote より上位）。決定論の値をリテラルで渡し LLM に選ばせない */
