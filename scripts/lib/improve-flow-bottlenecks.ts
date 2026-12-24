@@ -134,6 +134,8 @@ export type FlowFacts = {
   strategyBuiltOff?: StrategyBuiltOffFact | null;
   /** 2026-12-25 作業員W2（#1680）: 試験の OpenAI の余りの記録（exam-cache/openai-spare の runs.jsonl・gate.jsonl）。runs.jsonl が無ければ null・読んでいなければ undefined */
   examSpare?: ExamSpareFact | null;
+  /** 2026-12-25 作業員W1（#1681・統括役 12/25 03:43）: 作戦の表の読み出しの要約（exam-cache/strategy-table/summary.json の時刻・材料の表の時刻・朝の1行）。表が無ければ null・読んでいなければ undefined */
+  strategyReadout?: StrategyReadoutFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -296,6 +298,36 @@ export function strategyBuiltOffVerdict(f: StrategyBuiltOffFact | null | undefin
   const base = `地図まわりの作ったまま off ${f.hit}行・葉に割り当て ${f.assigned}・地図でない物 ${f.excluded}${f.stale.length ? `・built_off でなくなった割り当て ${f.stale.length}（${ids(f.stale)}＝表の割り当てを外すか段の印を見直す）` : ""}`;
   if (f.unassigned.length) return { state: "bad", why: `${base}・割り当て無し ${f.unassigned.length}（${ids(f.unassigned)}）＝作戦の表がその直しを番の一手として選べない` };
   return { state: "ok", why: base };
+}
+
+/**
+ * 2026-12-25 作業員W1（台帳 #1681・統括役 12/25 03:43 の流れの点検「全部の記録の表も作戦の表の読み出しも毎晩の鎖に入っていない」）:
+ *   作戦の表の読み出し（scripts/strategy-table-readout.ts・晩の費用0の仕事で全部の記録の表のすぐ後）が新しく、朝の1行（summary.json の morningLine）が出ているか。
+ *   赤＝読み出しが無い・STRATEGY_READOUT_STALE_HOURS 時間より古い・材料の全部の記録の表（source.mtime）が古い（表が落ちて前の表を読み直しただけ）・朝の1行が空。
+ *   why には朝の1行をそのまま出す（統括役の頼み・赤の時は前に訳を付ける）。時刻が読めない時は新しいと読まない（赤）
+ */
+export type StrategyReadoutFact = { generatedAt: string; sourceMtime: string | null; turnsIn: number | null; morningLine: string };
+export const STRATEGY_READOUT_STALE_HOURS = 30;
+/** summary.json の中身から事実を作る（generatedAt が無い・読めない形は null）。純関数 */
+export function strategyReadoutFactOf(s: unknown): StrategyReadoutFact | null {
+  if (!s || typeof s !== "object") return null;
+  const o = s as { generatedAt?: unknown; source?: { mtime?: unknown; turns?: unknown } | null; turnsIn?: unknown; morningLine?: unknown };
+  if (typeof o.generatedAt !== "string" || !o.generatedAt) return null;
+  const mt = o.source && typeof o.source.mtime === "string" && o.source.mtime ? o.source.mtime : null;
+  const n = typeof o.turnsIn === "number" ? o.turnsIn : o.source && typeof o.source.turns === "number" ? o.source.turns : null;
+  return { generatedAt: o.generatedAt, sourceMtime: mt, turnsIn: n, morningLine: typeof o.morningLine === "string" ? o.morningLine : "" };
+}
+export function strategyReadoutVerdict(f: StrategyReadoutFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "作戦の表の読み出しが無い（exam-cache/strategy-table/summary.json）＝晩の費用0の仕事で流れていない" };
+  const hoursOf = (iso: string | null) => (iso ? (nowMs - Date.parse(iso)) / 3_600_000 : NaN);
+  const jst = (iso: string) => { const ms = Date.parse(iso); return Number.isFinite(ms) ? new Date(ms + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ") : "時刻が読めない"; };
+  const line = f.morningLine.trim();
+  const h = hoursOf(f.generatedAt), hs = hoursOf(f.sourceMtime);
+  if (!(h <= STRATEGY_READOUT_STALE_HOURS)) return { state: "bad", why: `読み出しが古い（${jst(f.generatedAt)}${Number.isFinite(h) ? `・${Math.floor(h)}時間前` : ""}）｜${line || "朝の1行なし"}` };
+  if (!(hs <= STRATEGY_READOUT_STALE_HOURS)) return { state: "bad", why: `読み出しは新しいが材料の全部の記録の表が古い（${f.sourceMtime ? `${jst(f.sourceMtime)}${Number.isFinite(hs) ? `・${Math.floor(hs)}時間前` : ""}` : "時刻なし"}）＝表が落ちて前の表を読み直しただけ｜${line || "朝の1行なし"}` };
+  if (!line) return { state: "bad", why: `読み出し（${jst(f.generatedAt)}）に朝の1行（morningLine）が無い` };
+  return { state: "ok", why: line };
 }
 
 export function examBrainNullVerdict(groups: ReadonlyArray<ExamNullGroup> | null | undefined): { state: FlowState; why: string } {
@@ -982,6 +1014,17 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["061d883d"],
     ledgerItem: 1680,
     judge: (f) => examSpareVerdict(f.examSpare, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W1（#1681・統括役 12/25 03:43「全部の記録の表も作戦の表の読み出しも毎晩の鎖に入っていない」）: 作戦の表の読み出しが新しく、朝の1行が出ているか（上の strategyReadoutVerdict の注）
+    id: "strategy_readout_fresh",
+    label: "作戦の表の読み出しが新しく、朝の1行が出ている（材料の全部の記録の表も同じ晩の物）",
+    must: `exam-cache/strategy-table/summary.json と材料の full-record/turns.jsonl が ${STRATEGY_READOUT_STALE_HOURS}時間以内・朝の1行（morningLine）がある`,
+    owner: "作業員W1",
+    next: "古い: 晩の費用0の仕事（scripts/lib/exam-night-jobs.ts の 全部の記録の表 → 作戦の表の読み出し）が流れたか night-out を見る。手で流すなら JST 22〜9時に npx tsx --env-file=.env.local scripts/full-record-turns.ts → npx tsx scripts/strategy-table-readout.ts。材料だけ古い: 全部の記録の表が落ちた（時間切れ・DB の読み）＝W2 に知らせる",
+    kb: ["0769f158"],
+    ledgerItem: 1681,
+    judge: (f) => strategyReadoutVerdict(f.strategyReadout, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),
