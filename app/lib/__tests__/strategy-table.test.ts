@@ -6,13 +6,15 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   STRATEGY_LEAVES, STRATEGIES, STRATEGY_STATIONS, STRATEGY_CONTAINERS, STRATEGY_SUBSTATE_LEAF, STRATEGY_BUILT_OFF, STRATEGY_BUILT_OFF_EXCLUDED,
-  STRATEGY_GUARD_EXAM_TYPES, STRATEGY_CHAIN, STRATEGY_MEASURE,
+  STRATEGY_GUARD_EXAM_TYPES, STRATEGY_CHAIN, STRATEGY_MEASURE, STRATEGY_READERS, STRATEGY_READER_JA, STRATEGY_LINKS, strategyChainReaders, staleReaderNamesOf,
+  type StrategyChainStep,
   checkStrategyTable, checkStrategyCompanions, matchStrategyLeaf, strategyHoleOf, leavesAt, strategyPathToJoin, leafDefaultPick, strategyLeaf, leafFirstActs,
   builtOffUnassigned, type StrategyLeaf, type StrategyAixIndex, type BuiltOffRow, type Strategy, type StrategyMove,
 } from "../strategy-table";
 import { AIX_CATALOG, MAIN_PICKER_FIELD } from "../aix-catalog";
 import { MAIN_ROUTE, ROUTE_NODES, ROUTE_BRANCHES, type RouteBranchId } from "../apply-route-map";
 import { SUBSTATES } from "../apply-route-substate";
+import { SINK_JA } from "../linkage-gap-matrix";
 
 let ok = 0;
 let ng = 0;
@@ -39,7 +41,28 @@ const aixIndex: StrategyAixIndex = {
   t("進める葉も待つ葉もある", STRATEGY_LEAVES.some((l) => l.push === "進める") && STRATEGY_LEAVES.some((l) => l.push === "待つ"));
   t("葉は 30 以上（作戦9つ・合流1つ）", STRATEGY_LEAVES.length >= 30 && Object.keys(STRATEGIES).length === 9, STRATEGY_LEAVES.length);
   t("主の物差しは N 日以内・10件未満は順位なし", STRATEGY_MEASURE.days === 7 && STRATEGY_MEASURE.minRankN === 10);
-  t("読み手のたどりは7つ（ブレイン→…→試験）", STRATEGY_CHAIN.length === 7 && STRATEGY_CHAIN[0] === "brain" && STRATEGY_CHAIN[6] === "exam");
+  // 受け取る側の名前とたどり（台帳 #1695 の正本・統括役 12/25 2時）: 形は一本道の中に分かれ道1つ（writer／aix2）＝一列に並べない
+  const replyPath = strategyChainReaders("reply").join(">");
+  const aixPath = strategyChainReaders("aix").join(">");
+  t("返信の1手のたどり brain→aix_button→aix_picker→compose→writer→final→handoff→shadow→exam→second_takeuchi",
+    replyPath === "brain>aix_button>aix_picker>compose>writer>final>handoff>shadow>exam>second_takeuchi", replyPath);
+  t("AIX の1手のたどりは writer の所が aix2（ほかは同じ順）", aixPath === replyPath.replace(">writer>", ">aix2>"), aixPath);
+  t("分かれ道は1つで腕は返信=writer・AIX=aix2（一方の道に他方は出ない）",
+    STRATEGY_CHAIN.filter((s) => typeof s !== "string").length === 1 && !replyPath.includes("aix2") && !aixPath.includes("writer"));
+  t("分かれ道を開くと両方の腕が出る（10段＋1）", strategyChainReaders().length === 11 && strategyChainReaders().includes("writer") && strategyChainReaders().includes("aix2"));
+  t("受け取る側は14（Sink 13＋strategy）・重なりなし", STRATEGY_READERS.length === 14 && new Set(STRATEGY_READERS).size === 14);
+  const readerSet = new Set<string>(STRATEGY_READERS);
+  t("linkage-gap-matrix の Sink の名前は全部 受け取る側にある（W2 が Sink を広げても揃う）", Object.keys(SINK_JA).every((k) => readerSet.has(k)), Object.keys(SINK_JA).filter((k) => !readerSet.has(k)));
+  t("受け取る側の日本語は全部ある", STRATEGY_READERS.every((r) => !!STRATEGY_READER_JA[r]?.trim()));
+  t("古い仮の名前（aix・conductor）が残っていない", !readerSet.has("aix") && !readerSet.has("conductor") && staleReaderNamesOf(STRATEGY_BUILT_OFF.map((b) => b.role)).length === 0,
+    staleReaderNamesOf(STRATEGY_BUILT_OFF.map((b) => b.role)));
+  t("たどりの受け取る側は全部つなぎ（STRATEGY_LINKS）がある", strategyChainReaders().every((r) => STRATEGY_LINKS.some((l) => l.reader === r)),
+    strategyChainReaders().filter((r) => !STRATEGY_LINKS.some((l) => l.reader === r)));
+  t("正本を受け取る側 strategy のつなぎは段1（決定論の数え）", STRATEGY_LINKS.some((l) => l.reader === "strategy" && l.stage === "段1"));
+  // 悪い入力を止める自己点検: 古い名前の役・分かれ道を一列に並べたたどり
+  t("自己点検: 役の文の古い名前を拾う", staleReaderNamesOf(["AIX の文へ（読み手 aix・writer）", "入口へ（読み手 conductor）", "（読み手 aix2）"]).join(",") === "aix,conductor");
+  const flatChain: StrategyChainStep[] = ["brain", "writer", "aix2", "final"];
+  t("自己点検: 分かれ道を一列にしたたどりは返信の道に aix2 が出る（＝形の誤りが見える）", strategyChainReaders("reply", flatChain).includes("aix2"));
 }
 
 // ── 2. 地図とそろう ──
