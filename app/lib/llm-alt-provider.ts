@@ -96,6 +96,32 @@ export function examBrainTarget(env: EnvLike): ProviderTarget | null {
   if (!apiKey) return null;
   return { provider: "openai", endpoint: OPENAI_CHAT_ENDPOINT, apiKey, model: (env.EXAM_BRAIN_MODEL ?? "").trim() || OPENAI_DEFAULT_MODEL };
 }
+/**
+ * 2026-12-25 作業員W2（台帳 #1680・竹内さんの決め 12/24 KB 061d883d「OpenAI の枠が余りそうなら試験でも OpenAI を使ってよい」）:
+ *   試験だけ（テスト用の切り替えの時だけ）、審査の事情の網に当たって Claude に行く（＝試験の歯止めで止まり、その問題が測れない・12/23 の晩は 88回）呼び出しを
+ *   OpenAI の余りへ回す。DeepSeek には今まで通り出さない（網は残す）。失敗しても Claude には戻さない（試験の歯止め）。
+ *   回数は積む前の関所（scripts/lib/exam-openai-spare.ts）が決めた EXAM_OPENAI_SPARE_MAX_CALLS まで（無い・0 なら回さない＝今と同じ）。
+ *   入り切り EXAM_OPENAI_SPARE=on（既定 off）・モデル EXAM_OPENAI_SPARE_MODEL（既定 gpt-6.2-sol）。本番（Vercel）では isTestModeAllowed が false＝null
+ */
+export function examSpareTarget(env: EnvLike): ProviderTarget | null {
+  if ((env.EXAM_OPENAI_SPARE ?? "").trim().toLowerCase() !== "on") return null;
+  if (!isTestModeAllowed(env)) return null;
+  const apiKey = (env.OPENAI_API_KEY ?? "").trim();
+  if (!apiKey) return null;
+  return { provider: "openai", endpoint: OPENAI_CHAT_ENDPOINT, apiKey, model: (env.EXAM_OPENAI_SPARE_MODEL ?? "").trim() || OPENAI_DEFAULT_MODEL };
+}
+let examSpareTaken = 0;
+/** 余りの道を1回使ってよいか（使う時は数える）。上限 EXAM_OPENAI_SPARE_MAX_CALLS が無い・0 以下・使い切った時は false */
+export function takeExamSpareCall(env: EnvLike): boolean {
+  const max = Math.floor(Number((env.EXAM_OPENAI_SPARE_MAX_CALLS ?? "").trim()));
+  if (!(max > 0) || examSpareTaken >= max) return false;
+  examSpareTaken++;
+  return true;
+}
+/** この実行で余りの道を使った回数（llm-test-harness の終わりの1行・試験の記録） */
+export const examSpareCallsTaken = (): number => examSpareTaken;
+/** 試験用: 数えを 0 に戻す */
+export const resetExamSpareCallsForTest = (): void => { examSpareTaken = 0; };
 
 /** DeepSeek 本家 API（OpenAI 互換）。Azure と同じ変換処理がそのまま使える */
 export const DEEPSEEK_ENDPOINT = "https://api.deepseek.com/v1/chat/completions";
@@ -1662,6 +1688,11 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
         budgetTarget = { ...cfg, ...examOa, model, routes: new Map() }; budgetFallback = false;
         // 印（届いたかを見る用・統括役の B）: 入口の読みが審査の事情の網に当たって OpenAI に回った番
         console.log(JSON.stringify({ tag: "llm-test:intake-screening", route: routeName, to: "openai", model, category: sens.category, conversationId: convForGate }));
+      } else if (sens && cfg.testMode && examSpareTarget(process.env) && takeExamSpareCall(process.env)) {
+        // 2026-12-25 作業員W2（#1680・KB 061d883d）: 試験だけ、網に当たる呼び出しを OpenAI の余りへ（回数は関所の EXAM_OPENAI_SPARE_MAX_CALLS まで・DeepSeek には出さない・Claude に戻さない）
+        const spareOa = examSpareTarget(process.env)!;
+        budgetTarget = { ...cfg, ...spareOa, routes: new Map() }; budgetFallback = false;
+        console.log(JSON.stringify({ tag: "llm-test:spare-screening", route: routeName, to: "openai", model: spareOa.model, category: sens.category, conversationId: convForGate, n: examSpareCallsTaken() }));
       } else if (sens && !(overLineTarget && piiPassToOpenAI(`審査の事情（${sens.category}）`))) { // 2026-12-25 W1（#1679）: 線を越えている間は Claude でなく OpenAI
         if (cfg.testMode && routeName === INTAKE_OPENAI_ACTION) console.log(JSON.stringify({ tag: "llm-test:intake-screening", route: routeName, to: "blocked", category: sens.category, conversationId: convForGate }));
         // 2026-12-09 作業員D: どの通・塊・語で当たったか（記録だけ・答えは変えない）。語と見出しは決まった物だけ

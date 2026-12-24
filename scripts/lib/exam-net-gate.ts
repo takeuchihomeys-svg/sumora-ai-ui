@@ -30,17 +30,22 @@ export const NET_GATE_MIN_TOTAL = 10;
 export const NET_GATE_MIN_RATIO = 0.5;
 export type NetGate = { hold: boolean; measurable: number; line: string };
 
-/** 止めるか（純）。finalClaude＝最後の Claude の回（網に当たっても Claude で答える＝止めない） */
-export function decideNetGate(i: { total: number; hits: readonly NetHit[]; finalClaude: boolean; env?: Record<string, string | undefined>; force?: boolean }): NetGate {
+/**
+ * 止めるか（純）。finalClaude＝最後の Claude の回（網に当たっても Claude で答える＝止めない）。
+ *   2026-12-25 作業員W2（#1680・KB 061d883d）: spareProblems＝OpenAI の余りの道（EXAM_OPENAI_SPARE）で測れる見込みの網に当たる問題の数（関所 exam-openai-spare の回数から）。
+ *   その分は測れる問題に数える（無ければ今まで通り）
+ */
+export function decideNetGate(i: { total: number; hits: readonly NetHit[]; finalClaude: boolean; env?: Record<string, string | undefined>; force?: boolean; spareProblems?: number }): NetGate {
   const env = i.env ?? {};
   const sw = (env.EXAM_NET_GATE ?? "").trim().toLowerCase();
   const n = new Set(i.hits.map((h) => h.id)).size;
-  const measurable = Math.max(0, i.total - n);
+  const covered = Math.min(n, Math.max(0, Math.floor(i.spareProblems ?? 0)));
+  const measurable = Math.max(0, i.total - n + covered);
   if (sw === "off" || i.total <= 0) return { hold: false, measurable, line: "" };
   const cat: Record<string, number> = {};
   for (const h of i.hits) cat[h.category] = (cat[h.category] ?? 0) + 1;
   const ids = [...new Set(i.hits.map((h) => h.id))];
-  const head = `審査の事情の網（場面の文・伏せた後）: ${i.total}問のうち当たる ${n}${n ? `（${Object.entries(cat).map(([k, v]) => `${k} ${v}`).join("・")}・${ids.slice(0, 20).join(",")}${ids.length > 20 ? ` ほか ${ids.length - 20}` : ""}）` : ""}・測れる ${measurable}`;
+  const head = `審査の事情の網（場面の文・伏せた後）: ${i.total}問のうち当たる ${n}${n ? `（${Object.entries(cat).map(([k, v]) => `${k} ${v}`).join("・")}・${ids.slice(0, 20).join(",")}${ids.length > 20 ? ` ほか ${ids.length - 20}` : ""}）` : ""}・測れる ${measurable}${covered ? `（うち OpenAI の余りで測る見込み ${covered}）` : ""}`;
   if (i.finalClaude) return { hold: false, measurable, line: `${head}（最後の Claude の回＝網に当たっても Claude で答える）` };
   if (!n) return { hold: false, measurable, line: head };
   const ratio = Number(env.EXAM_NET_GATE_RATIO ?? "");

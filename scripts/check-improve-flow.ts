@@ -19,6 +19,8 @@ import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
 import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact, type FullRecordFact } from "./lib/improve-flow-bottlenecks";
+import type { ExamSpareFact, SpareRunLine, SpareGateLine } from "./lib/exam-openai-spare"; // 2026-12-25 作業員W2（#1680）
+import { routeFullTurnsOn, readCompare, compareFactOf, compareLineText, type CompareLine } from "./lib/route-full-turns"; // 2026-12-25 作業員W2（#1682・決め1）
 import { stationMapServable } from "../app/lib/station-miss-learn";
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
@@ -161,9 +163,26 @@ export function writerLabelFacts(dirs = brainExamResultDirs().map((d) => dirname
 /** 2026-12-25 作業員W2（#1682 段1）: 全部の記録の番の表の要約（scripts/full-record-turns.ts が書く exam-cache/full-record/summary.json）。無い・読めなければ null */
 export function fullRecordFacts(dir = join(examCacheRoot(), "full-record")): FullRecordFact | null {
   try {
-    const s = JSON.parse(readFileSync(join(dir, "summary.json"), "utf8")) as { at?: string; turns?: number; notInGuide?: number; aixFirst?: number; afterOther?: number; followup?: number; dedup?: unknown };
-    return s.at ? { at: s.at, turns: Number(s.turns ?? 0), notInGuide: Number(s.notInGuide ?? 0), aixFirst: Number(s.aixFirst ?? 0), afterOther: Number(s.afterOther ?? 0), ...(s.followup != null ? { followup: Number(s.followup) } : {}), dedup: !!s.dedup } : null;
+    const s = JSON.parse(readFileSync(join(dir, "summary.json"), "utf8")) as { at?: string; turns?: number; notInGuide?: number; aixFirst?: number; afterOther?: number; followup?: number; dedup?: unknown; notInGuideFull?: number };
+    return s.at ? { at: s.at, turns: Number(s.turns ?? 0), notInGuide: Number(s.notInGuide ?? 0), aixFirst: Number(s.aixFirst ?? 0), afterOther: Number(s.afterOther ?? 0), ...(s.followup != null ? { followup: Number(s.followup) } : {}), dedup: !!s.dedup,
+      ...(s.notInGuideFull != null ? { notInGuideFull: Number(s.notInGuideFull) } : {}) } : null;
   } catch { return null; }
+}
+/** 2026-12-25 2時 作業員W2（#1682・統括役の決め1）: 全部の記録の表の要約に、地図の監査の番の数え方の切り替えの状態と旧と新の2つの数の並べを足す（表が無ければ null のまま） */
+export function withRouteTurnsFacts(f: FullRecordFact | null, o: { on?: boolean; lines?: ReadonlyArray<CompareLine> } = {}): FullRecordFact | null {
+  if (!f) return f;
+  let lines: ReadonlyArray<CompareLine> = o.lines ?? [];
+  if (!o.lines) { try { lines = readCompare(); } catch { lines = []; } }
+  const c = compareFactOf(lines);
+  return { ...f, guideFullOn: o.on ?? routeFullTurnsOn(), compare: c ? { label: c.label, nights: c.nights, first: c.first, line: compareLineText(c.last) } : null };
+}
+/** 2026-12-25 作業員W2（#1680・KB 061d883d）: 試験の OpenAI の余りの記録（llm-test-harness が runs.jsonl・関所が gate.jsonl に1回1行・本文なし）。runs.jsonl が無ければ null。新しい 500行だけ */
+export function examSpareFacts(dir = join(examCacheRoot(), "openai-spare")): ExamSpareFact | null {
+  const lines = <T>(f: string): T[] => {
+    try { return readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean).slice(-500).flatMap((l) => { try { return [JSON.parse(l) as T]; } catch { return []; } }); } catch { return []; }
+  };
+  if (!existsSync(join(dir, "runs.jsonl"))) return null;
+  return { runs: lines<SpareRunLine>("runs.jsonl"), gates: lines<SpareGateLine>("gate.jsonl") };
 }
 export function localBrainNullFacts(nowMs: number, dirs = brainExamResultDirs()): ExamNullGroup[] | null {
   try {
@@ -789,8 +808,9 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     settingsReach,
     examBrainNull: localBrainNullFacts(nowMs),
     examThinking,
-    fullRecord: fullRecordFacts(), // 2026-12-25 作業員W2（#1682 段1）
+    fullRecord: withRouteTurnsFacts(fullRecordFacts()), // 2026-12-25 作業員W2（#1682 段1・2時 決め1: 切り替えの状態と2つの数の並べ）
     strategyBuiltOff,
+    examSpare: examSpareFacts(), // 2026-12-25 作業員W2（#1680）
     selfImprove,
     selfImproveSections,
     nightDbReads,

@@ -31,6 +31,8 @@ export const YUMA = YUMA_CONVERSATION_ID;
 
 export type UsageSummary = {
   rows: number; claudeCalls: number; claudeUsd: number; altCalls: number; altUsd: number; blocked: number;
+  /** 2026-12-25 作業員W2（#1680・KB 061d883d）: altCalls・altUsd のうち OpenAI（gpt-*）。OpenAI の余りの内＝1日 $5〜10 の試験の上限（Claude と DeepSeek）とは別に数える */
+  openaiCalls: number; openaiUsd: number;
   byKey: Array<{ key: string; calls: number; usd: number }>;
 };
 
@@ -172,17 +174,18 @@ export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
       .eq("route", routeLabel).gte("created_at", t0).order("created_at").limit(5000);
     const rows = (data ?? []) as Array<Record<string, unknown> & { model: string | null; action: string | null; status: number; error_type: string | null; created_at: string }>;
     const by = new Map<string, { calls: number; usd: number }>();
-    let claudeCalls = 0, claudeUsd = 0, altCalls = 0, altUsd = 0, blocked = 0;
+    let claudeCalls = 0, claudeUsd = 0, altCalls = 0, altUsd = 0, blocked = 0, openaiCalls = 0, openaiUsd = 0;
     for (const r of rows) {
       const isClaude = /claude/.test(r.model ?? "");
       if (r.error_type === "test_blocked") { blocked++; continue; }
       const usd = isClaude ? claudeUsageUsd(r) : altUsageUsd(r);
       if (isClaude && r.status < 400) { claudeCalls++; claudeUsd += usd; } else if (!isClaude) { altCalls++; altUsd += usd; }
+      if (!isClaude && /^gpt-/.test(r.model ?? "")) { openaiUsd += usd; if (r.status > 0 && r.status < 400) openaiCalls++; }
       const k = `${r.action ?? "(名札なし)"} ${r.model}${r.status >= 400 || r.status === 0 ? ` status=${r.status}` : ""}`;
       const v = by.get(k) ?? { calls: 0, usd: 0 };
       v.calls++; v.usd += usd; by.set(k, v);
     }
-    return { rows: rows.length, claudeCalls, claudeUsd, altCalls, altUsd, blocked, byKey: [...by].map(([key, v]) => ({ key, ...v })).sort((a, b) => b.usd - a.usd) };
+    return { rows: rows.length, claudeCalls, claudeUsd, altCalls, altUsd, blocked, openaiCalls, openaiUsd, byKey: [...by].map(([key, v]) => ({ key, ...v })).sort((a, b) => b.usd - a.usd) };
   };
 
   const finish = async () => {
@@ -195,6 +198,26 @@ export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
     console.log(`\n=== llm_usage_logs（route=${routeLabel}・この回）: ${s.rows}行 ===`);
     for (const b of s.byKey) console.log(`  ${String(b.calls).padStart(3)}回 $${b.usd.toFixed(4)}  ${b.key}`);
     console.log(`  Claude ${s.claudeCalls}回 $${s.claudeUsd.toFixed(4)}／DeepSeek・Jev 等 ${s.altCalls}回 $${s.altUsd.toFixed(4)}／止めた ${Math.max(s.blocked, blockedLog.length)}回`);
+    // 2026-12-25 作業員W2（#1680・竹内さんの決め 12/24 KB 061d883d）: OpenAI の分は余りの内＝試験の上限（Claude と DeepSeek）とは別に数える（係の summarize が「うち OpenAI」を読む）。
+    //   網に当たって止まった呼び出し・余りの道の回数を exam-cache/openai-spare/runs.jsonl に1行（流れの点検 exam_openai_spare が読む・本文は書かない）
+    {
+      const spareOn = (process.env.EXAM_OPENAI_SPARE ?? "").trim().toLowerCase() === "on";
+      const blockedScreening = blockedLog.filter((l) => /理由: 本文に審査の事情/.test(l)).length;
+      let spareTaken: number | null = null;
+      if (spareOn) { try { spareTaken = (await import("../../app/lib/llm-alt-provider")).examSpareCallsTaken(); } catch { spareTaken = null; } }
+      const maxRaw = Math.floor(Number((process.env.EXAM_OPENAI_SPARE_MAX_CALLS ?? "").trim()));
+      const spareMax = spareOn ? (Number.isFinite(maxRaw) && maxRaw > 0 ? maxRaw : 0) : null;
+      if (s.openaiCalls || s.openaiUsd > 0 || spareOn) console.log(`  うち OpenAI ${s.openaiCalls}回 $${s.openaiUsd.toFixed(4)}（OpenAI の余りの内・試験の上限とは別${spareOn ? `・余りの道 ${spareTaken ?? "?"}回／上限 ${spareMax}回` : ""}）`);
+      if (blockedScreening) console.log(`  審査の事情の網で止まった呼び出し ${blockedScreening}回${spareOn ? "" : "（EXAM_OPENAI_SPARE=on なら OpenAI の余りの内で測れる・KB 061d883d）"}`);
+      if (routeLabel.startsWith("script:brain-exam") || blockedScreening || s.openaiCalls) {
+        try {
+          const dir = (await import("node:path")).join(cas.examCacheRoot(), "openai-spare");
+          const nfs = await import("node:fs");
+          nfs.mkdirSync(dir, { recursive: true });
+          nfs.appendFileSync((await import("node:path")).join(dir, "runs.jsonl"), JSON.stringify({ at: new Date().toISOString(), route: routeLabel, blockedScreening, openaiCalls: s.openaiCalls, openaiUsd: Math.round(s.openaiUsd * 10000) / 10000, spareOn, spareTaken, spareMax }) + "\n");
+        } catch { /* 記録だけ */ }
+      }
+    }
     console.log("  ※ 開発サーバ経由（/api/...）の呼び出しはこの数に入らない。scripts/test-llm-usage.ts --since=" + t0 + " で YUMA・env 全体を数える");
     // 2026-10-15 (c): 最後の Claude はその日の env=local:final-claude の合計（開発サーバ /api/* の分も・全部の route）と上限の残りを出す
     if (run === "final-claude") {

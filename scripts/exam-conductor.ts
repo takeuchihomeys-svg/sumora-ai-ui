@@ -39,6 +39,7 @@ import { nightOutNameOf, nightOutBodyOf, nightOutDirOf, saveNightOut, pruneNight
 import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業員L 2代目
 import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveRunDue, selfImproveTryMark, selfImproveDoneMark, SELF_IMPROVE_MAX_TRIES, SELF_IMPROVE_RETRY_GAP_MIN, type SelfImproveMark } from "./lib/exam-near-hook";
 import { listPending, decideMaterialGate } from "./lib/exam-near-pending"; // 2026-12-24 作業員W2（#1669 ②）: 流す直前の材料の関所
+import { realPartUsd } from "./lib/exam-openai-spare"; // 2026-12-25 作業員W2（#1680）: 晩の上限は OpenAI の余りの分を引いて数える
 import { missingJobEnvNames, envGateStopLine, envGateAnomalyRow, writeEnvGateAnomaly, resolveEnvGateAnomalies } from "./lib/runner-env-gate"; // 2026-12-24 作業員W1: 晩と朝の仕事の前の鍵の関所（名前だけ）
 import { pathCheck, composePlanMarkers } from "./lib/exam-path-check";
 import { markersOf } from "./lib/exam-miss-stage";
@@ -293,13 +294,15 @@ let fcUsed: { day: string; at: number; n: number | null } | null = null;
  *   10分覚える。昼（JST 9〜22時）は読まない（重い読みをしない・昼の DeepSeek の試験は examDayHoldWhy で止まる）。読めない時は null＝止めない。
  *   created_at の窓を id の順に読むと表の頭から読み進めて statement timeout になる（12/23 reading-audit-weekly）＝先に created_at の索引で窓の最初の id を引く
  */
-let nightActual: { start: number; at: number; usd: number | null } | null = null;
+// 2026-12-25 作業員W2（#1680・竹内さんの決め 12/24 KB 061d883d）: usd は実の払い（Claude と DeepSeek）だけ。OpenAI の分は枠の余りの内（実の支払いが増えない・
+//   月の線は W1 #1679 の試験の線）＝晩の上限には数えず、openaiUsd に別に持って記録に出す
+let nightActual: { start: number; at: number; usd: number | null; openaiUsd: number | null } | null = null;
 async function nightActualUsdCached(nowMs = Date.now()): Promise<number | null> {
   const h = new Date(nowMs + 9 * 3600_000).getUTCHours();
   if (h >= 9 && h < 22) return null;
   const start = nightStartMs(nowMs);
   if (nightActual && nightActual.start === start && nowMs - nightActual.at < 10 * 60_000) return nightActual.usd;
-  let usd: number | null = null;
+  let usd: number | null = null, openaiUsd: number | null = null;
   try {
     const { addRow } = await import("../app/lib/llm-budget-route-server");
     const first = await db().from("llm_usage_logs").select("id").gte("created_at", new Date(start).toISOString()).order("created_at", { ascending: true }).limit(1);
@@ -314,9 +317,10 @@ async function nightActualUsdCached(nowMs = Date.now()): Promise<number | null> 
       for (const r of rows) { addRow(acc, r); lastId = Math.max(lastId, Number(r.id)); }
       if (rows.length < 1000) done = true;
     }
-    usd = done ? Math.round((acc.claudeUsd + acc.openaiUsd + acc.deepseekUsd) * 100) / 100 : null; // 読み切れなければ止めない
-  } catch { usd = null; }
-  nightActual = { start, at: nowMs, usd };
+    usd = done ? Math.round((acc.claudeUsd + acc.deepseekUsd) * 100) / 100 : null; // 読み切れなければ止めない
+    openaiUsd = done ? Math.round(acc.openaiUsd * 100) / 100 : null;
+  } catch { usd = null; openaiUsd = null; }
+  nightActual = { start, at: nowMs, usd, openaiUsd };
   return usd;
 }
 const nightActualNoted = new Set<string>();
@@ -332,7 +336,7 @@ async function nightActualHoldWhy(j: ExamJob): Promise<string | null> {
     const key = `${nightStartMs(Date.now())}|${j.label}`;
     if (!nightActualNoted.has(key)) {
       nightActualNoted.add(key);
-      appendFileSync(join(examCacheRoot(), "gate-night-actual.jsonl"), JSON.stringify({ at: new Date().toISOString(), label: j.label, actualUsd: actual, newUsd: Number(newUsd.toFixed(4)), cap: nightCapUsd(), go: g.go, on }) + "\n");
+      appendFileSync(join(examCacheRoot(), "gate-night-actual.jsonl"), JSON.stringify({ at: new Date().toISOString(), label: j.label, actualUsd: actual, openaiUsd: nightActual?.openaiUsd ?? null, newUsd: Number(newUsd.toFixed(4)), cap: nightCapUsd(), go: g.go, on }) + "\n");
       if (!g.go) log(`  晩の実際の額の関所（${on ? "on" : "記録だけ"}）: ${g.why}`);
     }
     return on && !g.go ? g.why : null;
@@ -441,11 +445,14 @@ function nightJobsForBudget(): NightJob[] {
       let j: (ExamJob & { planUsd?: number }) | null = null; try { j = JSON.parse(readFileSync(join(dir, f), "utf8")); } catch { continue; }
       if (!j || (j.runner && j.runner !== "brain-exam")) continue;
       const n = String(j.only ?? "").split(",").filter(Boolean).length || 8;
-      const res = done ? readJson<{ usd?: string | number }>(join(RES, `${j.label}.json`), {}) : {};
-      const usd = budgetUsdOf({ state: done ? "done" : f.endsWith(".claimed") ? "running" : "queued", resultUsd: res.usd ?? null, planUsd: j.planUsd ?? null, capUsd: j.capUsd ?? null, problems: n, repeat: j.repeat, unitUsd: BRAIN_USD_PER_REP });
+      const res: { usd?: string | number; usdOpenai?: string | number | null } = done ? readJson<{ usd?: string | number; usdOpenai?: string | number | null }>(join(RES, `${j.label}.json`), {}) : {};
+      // 2026-12-25 作業員W2（#1680・KB 061d883d）: 済んだ依頼の費用から OpenAI の分（余りの内）を引いて晩の上限（Claude と DeepSeek）で数える。
+      //   見込みと実際の比（actualRatioOf）の実際も同じ実の払い（見込みの単価は Claude と DeepSeek で作った物＝OpenAI の分を入れると比が上がり実の上限が狭まる）
+      const realRes = done ? realPartUsd(res.usd, res.usdOpenai) : null;
+      const usd = budgetUsdOf({ state: done ? "done" : f.endsWith(".claimed") ? "running" : "queued", resultUsd: realRes, planUsd: j.planUsd ?? null, capUsd: j.capUsd ?? null, problems: n, repeat: j.repeat, unitUsd: BRAIN_USD_PER_REP });
       const st = done ? "done" as const : f.endsWith(".claimed") ? "running" as const : "queued" as const;
-      const act = done ? Number(String(res.usd ?? "").replace(/[^0-9.]/g, "")) : NaN;
-      out.push({ label: j.label, createdAt: createdAtIso(j.createdAt as unknown), usd, state: st, planUsd: j.planUsd ?? null, actualUsd: done && String(res.usd ?? "").trim() !== "" && Number.isFinite(act) ? act : null });
+      const act = done ? Number(String(realRes ?? "").replace(/[^0-9.]/g, "")) : NaN;
+      out.push({ label: j.label, createdAt: createdAtIso(j.createdAt as unknown), usd, state: st, planUsd: j.planUsd ?? null, actualUsd: done && String(realRes ?? "").trim() !== "" && Number.isFinite(act) ? act : null });
     }
   };
   read(ROOT, false); read(DONE, true);
@@ -1096,11 +1103,13 @@ function bisectJob(label: string): void {
 }
 
 // ─── 流す・結果を読む ─────────────────────────────────────────────────────
-function summarize(out: string): { worse: number | null; better: number | null; pass: string | null; usd: string | null } {
+function summarize(out: string): { worse: number | null; better: number | null; pass: string | null; usd: string | null; usdOpenai: string | null } {
   const last = (re: RegExp) => { const ms = [...out.matchAll(re)]; return ms.length ? ms[ms.length - 1] : null; };
   const w = last(/悪くなった (\d+)/g), b = last(/良くなった (\d+)/g), p = last(/合格 前 (\d+) → 今 (\d+)/g);
   const usd = [...out.matchAll(/DeepSeek・Jev 等 \d+回 \$([0-9.]+)/g)].map((m) => Number(m[1])).reduce((a, x) => a + x, 0);
-  return { worse: w ? Number(w[1]) : null, better: b ? Number(b[1]) : null, pass: p ? `${p[1]}→${p[2]}` : null, usd: usd ? `$${usd.toFixed(3)}` : null };
+  // 2026-12-25 作業員W2（#1680・竹内さんの決め 12/24 KB 061d883d）: 「DeepSeek・Jev 等」のうち OpenAI（llm-test-harness の「うち OpenAI N回 $Y」）。OpenAI の余りの内＝晩の上限（Claude と DeepSeek）とは別に数える
+  const oa = [...out.matchAll(/うち OpenAI \d+回 \$([0-9.]+)/g)].map((m) => Number(m[1])).reduce((a, x) => a + x, 0);
+  return { worse: w ? Number(w[1]) : null, better: b ? Number(b[1]) : null, pass: p ? `${p[1]}→${p[2]}` : null, usd: usd ? `$${usd.toFixed(3)}` : null, usdOpenai: oa ? `$${oa.toFixed(3)}` : null };
 }
 const resultsDirOf = (cwd: string) => join(cwd, "scripts", "brain-exam", "results");
 function readRows(f: string): RowLite[] {

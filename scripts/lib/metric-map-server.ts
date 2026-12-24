@@ -14,10 +14,12 @@ import { weakStationHolesOf } from "./hole-reach-weekly";
 import {
   MAP_ROOTS, rootOf, covers, buildTree, sumMismatches, rankLeaves, leavesOf, forecastVerdictOf, dueChecksOf, gapCauseHintOf, sceneOfWatchKey, relatedFoundationOf, ownerOfLeaf,
   itemsForRoot, rebaseKey, deviceTurnsOf, routeTurnsOf, holesOf, decidedTurnIdsOf, decidedRouteIdxOf, routeProgressTurnsOf, closingTurnsOf, promiseMapTurnsOf, jsonTurnsOf, conductorReachOf, type LinkageStatus, sideOf, deviceMoveRowOf, type SideMark, leafJa, missBreakdownOf, BROUGHT_SHAPE_RE, fixedSinceOf, ackPlusCheckPromiseOf, type DeviceTurnRow, type RouteTurnRow,
-  MAP_CAUSE_JA, COUNT_VERSION, countVersionLine, type MapNode, type MapRootDef, type MapTurn, type ForecastItem, type RankedLeaf, type WriterSelect, type MapCause, type ForecastVerdict,
+  MAP_CAUSE_JA, COUNT_VERSION, countVersionLine, countVersionOf, type MapNode, type MapRootDef, type MapTurn, type ForecastItem, type RankedLeaf, type WriterSelect, type MapCause, type ForecastVerdict,
 } from "../../app/lib/metric-map";
 // 2026-12-24 作業員W1（台帳 #1591・統括役の決め 3・C 確かめ）: 見込みの物差しを見張りの番に・細い見込みを pending から外す（純な計算は forecast-watch-turns）
 import { WATCH_FORECAST_METRIC, watchWindowVerdict, watchRateOf, thinSweepOf, thinNoteOf, isThinForecast, forecastWatchTurnsOn, type WatchTurnLite } from "./forecast-watch-turns";
+// 2026-12-25 作業員W2（#1682・統括役の決め1）: 申込までの地図の番の数え方の切り替え（on の日から数え方の版 v7）
+import { routeFullTurnsOn } from "./route-full-turns";
 import { isJudgedVerdict, isMatchVerdict } from "../../app/lib/rollout-watch";
 import { isTestConversation } from "../../app/lib/test-conversations";
 
@@ -470,7 +472,7 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
     try {
       const { data: pv } = await sb.from("quality_daily").select("day,detail").eq("metric", `map:${def.metric}:value`).eq("scope", "all").lt("day", day).order("day", { ascending: false }).limit(1);
       const prevRow = (pv ?? [])[0] as { detail?: { count_version?: string | null } | null } | undefined;
-      const vl = countVersionLine(prevRow?.detail?.count_version ?? null, COUNT_VERSION[def.metric] ?? null, !!prevRow);
+      const vl = countVersionLine(prevRow?.detail?.count_version ?? null, countVersionOf(def.metric, { routeFullTurns: routeFullTurnsOn() }), !!prevRow);
       if (vl) lines.push(vl);
     } catch { /* 版の印は読めなくても1枚は出す */ }
     if (built && o.write) await writeTree(sb, day, def, nodes, ranked, foundRows);
@@ -480,7 +482,7 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
       lines.push(`- 測れなかった番（判断の記録に今の状況が無い・割合に入れていない）: ${meta.unmeasured}${meta.takeuchi_turns != null ? `/${meta.takeuchi_turns}番` : "番"}`);
       qd.push({ day, metric: `map:${def.metric}:unmeasured`, scope: "all", value: meta.unmeasured, n: meta.takeuchi_turns ?? null });
     }
-    qd.push({ day, metric: `map:${def.metric}:value`, scope: "all", value, n, detail: { writer_select: def.writerSelect, built, count_version: COUNT_VERSION[def.metric] ?? null } },
+    qd.push({ day, metric: `map:${def.metric}:value`, scope: "all", value, n, detail: { writer_select: def.writerSelect, built, count_version: countVersionOf(def.metric, { routeFullTurns: routeFullTurnsOn() }) } },
       { day, metric: `map:${def.metric}:sum_mismatch`, scope: "all", value: bad.length, n: nodes.length },
       { day, metric: `map:${def.metric}:holes`, scope: "all", value: hs.length, n: ranked.length },
       { day, metric: `map:${def.metric}:hold`, scope: "all", value: ranked.filter((r) => r.hold).length, n: ranked.length },

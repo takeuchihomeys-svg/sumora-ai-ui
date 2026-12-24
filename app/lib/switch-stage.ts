@@ -570,6 +570,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "VIEWING_CHECK_OTHER_APPLICATION", defaultStage: { kind: "off" } }, // 2026-12-23 W1（台帳 #1432・竹内さんの決め b474e476・見張り 25033・試験 q671）: 他の方の申込が入っている部屋の内覧の依頼（日時なし）は、すぐ AIX【内覧調整】にせず内覧できるかの確認の約束（viewing-other-application.ts・two-stage の viewing_check）
   { name: "BRAIN_AIX_FOLLOWS_PROMISE_ONLY", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W2（本物の外れの型E・KB be81beea・竹内さんの決め ce45f2ac）: 見積書送る／物件確認した の AIX なのにブレイン自身の依頼が約束だけの番を約束の返信に揃える（aix-follows-contract ④）
   { name: "FC_VERIFY_KEEP_OTHERS", defaultStage: { kind: "off" } }, // 2026-12-24 W1（統括役・本物の外れ q800 #23218・KB 246945a7）: 最終チェックの照合（FABRICATED_*）の後に、照合の対象でない指摘（RULE_VIOLATION 等）を残す（app/lib/fc-verify-keep-others.ts）。off は今と同じ
+  { name: "ROUTE_PROGRESS_FULL_TURNS", defaultStage: { kind: "off" } }, // 2026-12-25 作業員W2（台帳 #1682・統括役の決め1 12/25 2時「guideTurnsOf を fullTurnsOf に揃える（はい）」・KB b8746c44）: 申込までの地図の監査（audit-route-progress-takeuchi＝route:next_match_60d・route:progress_60d と同じ json を読む駅ごとの数の元）の主の番を全部の記録の番（turn-segments の正本・fullTurnsOf と同じ）にする（記録だけ・ブレインの判断も文も変えない。既定 off の間は旧の番で出し、新の番の数を compare.jsonl に並べる・3日並べて 3日以内に on・on の日に scripts/route-full-turns.ts --rebase-forecast --apply で台帳の見込みを始め直す）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
