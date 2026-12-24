@@ -14,6 +14,7 @@ import { createClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import {
   runAttachOf, ledgerPatchOf, attachBucketOf, writeSwitchNames, isRealmissOnCmd, realmissNotePath, realmissComparePath, ATTACH_BUCKET_JA,
   type AttachBucket, type JobLite, type LedgerRowLite, type RunAttach, type AttachDb,
@@ -63,9 +64,10 @@ async function main() {
   const { attaches, jobs, skipped } = attachesFromQueue(queueDir, Date.now() - days * 86_400_000);
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
   if (!String(process.env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim()) { console.log("サーバーの鍵（SUPABASE_SERVICE_ROLE_KEY）が無い＝台帳を読めない・書けない（RLS）。鍵のある .env.local で流す"); process.exitCode = 1; return; }
-  let q = sb.from("work_items").select("id, stage, switch_name, exam_labels, exam_result").not("switch_name", "is", null).not("stage", "in", "(done,dropped)");
-  if (arg("stage")) q = q.eq("stage", arg("stage"));
-  const { data, error } = await q.order("id").limit(5000);
+  // 2026-12-25 統括役（合流・supabase-limit-guard）: limit(5000) は1回 1,000行で切れる（開いた行は約600＝いずれ越える）＝1,000行ずつ回して読む
+  const stageArg = arg("stage");
+  const ledgerQ = () => { let q = sb.from("work_items").select("id, stage, switch_name, exam_labels, exam_result").not("switch_name", "is", null).not("stage", "in", "(done,dropped)"); if (stageArg) q = q.eq("stage", stageArg); return q; };
+  const { data, error } = await fetchAllRowsResult((from, to) => ledgerQ().order("id").range(from, to), { max: 5000, label: "台帳" });
   if (error) throw new Error(`台帳を読めない: ${error.message}`);
   const rows = (data ?? []) as LedgerRowLite[];
   const target = arg("rows") === "all" ? rows : rows.filter((r) => !(r.exam_labels?.length) && !(r.exam_result ?? "").trim());

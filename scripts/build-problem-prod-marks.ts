@@ -49,9 +49,13 @@ const chunks = <T>(xs: readonly T[], n: number): T[][] => { const out: T[][] = [
   const rest = probs.filter((p) => { const m = matched.get(p.id); return (!m || !m.turn.decision_id) && String(p.at) >= MTK_SINCE; });
   const decByConv = new Map<string, Array<{ id: string; created_at: string; mtk: string | null }>>();
   for (const cs of chunks([...new Set(rest.map((p) => String(p.conv)))], 40)) {
-    const { data, error } = await sb.from("brain_decision_logs").select("id, conversation_id, created_at, mtk:digest->>mtk").in("conversation_id", cs).gte("created_at", MTK_SINCE).order("created_at").limit(5000);
-    if (error) throw new Error(`brain_decision_logs(会話): ${error.message}`);
-    for (const d of (data ?? []) as unknown as Array<{ id: string; conversation_id: string; created_at: string; mtk: string | null }>) { const xs = decByConv.get(d.conversation_id) ?? []; xs.push(d); decByConv.set(d.conversation_id, xs); }
+    // 2026-12-25 統括役（合流・supabase-limit-guard）: limit(5000) は1回 1,000行で静かに切れる＝①と同じく 1,000行ずつ回して読む（5,000行まで）
+    for (let from = 0; from < 5000; from += 1000) {
+      const { data, error } = await sb.from("brain_decision_logs").select("id, conversation_id, created_at, mtk:digest->>mtk").in("conversation_id", cs).gte("created_at", MTK_SINCE).order("created_at").order("id").range(from, from + 999);
+      if (error) throw new Error(`brain_decision_logs(会話): ${error.message}`);
+      for (const d of (data ?? []) as unknown as Array<{ id: string; conversation_id: string; created_at: string; mtk: string | null }>) { const xs = decByConv.get(d.conversation_id) ?? []; xs.push(d); decByConv.set(d.conversation_id, xs); }
+      if ((data ?? []).length < 1000) break;
+    }
   }
   for (const p of probs) {
     const m = matched.get(p.id);

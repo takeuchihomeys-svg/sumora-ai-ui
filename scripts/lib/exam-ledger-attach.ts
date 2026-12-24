@@ -145,7 +145,9 @@ export async function attachRunToDb(sb: AttachDb, a: RunAttach): Promise<AttachO
   out.switchNames = await writeSwitchNames(sb, a.label, a.switches);
   for (let i = 0; i < a.switches.length; i += 100) {
     const part = a.switches.slice(i, i + 100);
-    const { data, error } = await sb.from("work_items").select("id, stage, switch_name, exam_labels, exam_result").in("switch_name", part).not("stage", "in", `(${CLOSED_STAGES.join(",")})`).limit(2000);
+    // 2026-12-25 統括役（合流・supabase-limit-guard）: limit(2000) でも1回 1,000行で切れる（PostgREST の上限）＝本当の上限の 1000 と書く。
+    //   スイッチ100本ずつの開いた行は数百まで（1本あたり1〜3行）。AttachDb は試験の偽物に合わせて range を持たないので、回して読む形にはしない
+    const { data, error } = await sb.from("work_items").select("id, stage, switch_name, exam_labels, exam_result").in("switch_name", part).not("stage", "in", `(${CLOSED_STAGES.join(",")})`).limit(1000);
     if (error) { out.errors.push(`台帳を読めない（${error.message.slice(0, 80)}）`); continue; }
     for (const row of (data ?? []) as LedgerRowLite[]) {
       out.rows++;

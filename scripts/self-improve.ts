@@ -1296,7 +1296,8 @@ async function main() {
     let tools: { usd: number; n: number } | null = null, examUse: import("../app/lib/spend-daily").ExamDayUse | null = null;
     if (!only && yd?.fromMs && yd.toMs) {
       // 手元の道具（env が local・route が script: でない）＝控えの prod に入る分。前の日の窓だけ（12/23 は 108回・12/24 は朝6時までに 156回）
-      const { data: tl, error: te } = await sb.from("llm_usage_logs").select("model, route, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens").gte("created_at", new Date(yd.fromMs).toISOString()).lt("created_at", new Date(yd.toMs).toISOString()).like("env", "local%").limit(20000);
+      // 2026-12-25 統括役（合流・supabase-limit-guard）: limit(20000) は1回 1,000行で切れる＝1,000行ずつ回して読む（20,000行まで）
+      const { data: tl, error: te } = await fetchAllRowsResult((from, to) => sb.from("llm_usage_logs").select("model, route, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens").gte("created_at", new Date(yd.fromMs).toISOString()).lt("created_at", new Date(yd.toMs).toISOString()).like("env", "local%").order("id").range(from, to), { max: 20000, label: "手元の道具（前の日）" });
       if (!te) {
         const acc = { claudeUsd: 0, openaiUsd: 0, deepseekUsd: 0 }; let n = 0;
         for (const r of (tl ?? []) as Array<Parameters<typeof addRow>[1] & { route?: string | null }>) { if (/^script:/.test(String(r.route ?? ""))) continue; addRow(acc, r); n++; }
