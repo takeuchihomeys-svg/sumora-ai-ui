@@ -332,7 +332,7 @@ export function overnightGreetingFixup(draft: string, messages: Msg[], now: numb
   let i = messages.length - 1;
   while (i > 0 && messages[i - 1].sender === "customer") i--;
   const unreplied = messages.slice(i).filter((m) => m.sender === "customer").map((m) => m.text ?? "").join("\n").trim();
-  if (ACK_THANKS_ONLY_RE.test(unreplied.normalize("NFKC").replace(/[\s！!。、〜~ー😊😌🙇🙏✨👍]|[\p{Extended_Pictographic}️‍]/gu, ""))) return { text: draft, added: false, why: "お客様は了承・お礼だけ（挨拶は省いてよい・10/09）" };
+  if (isAckThanksOnlyText(unreplied)) return { text: draft, added: false, why: "お客様は了承・お礼だけ（挨拶は省いてよい・10/09）" };
   if (/^[^\n]{0,30}(?:ご連絡遅くなり|申し訳|はじめまして|初めまして|お久しぶり|ご無沙汰)/.test(draft.trimStart())) return { text: draft, added: false, why: "頭にお詫び・名乗り・久しぶりの行" };
   const r = applyDailyGreeting(draft, { staffSentToday: false, greetingPhrase: "お世話になっております！！", name: call });
   return r.action === "added" ? { text: r.text, added: true, why: "一晩空いた続きの番（送る前の時刻で挨拶を足した）" } : { text: draft, added: false, why: "頭に挨拶がある・足せない形" };
@@ -545,7 +545,7 @@ export function resolveGreeting(opts: {
   //   戻す: GREETING_DAILY_REQUIRED=off（旧＝付けてもよい）
   // 2026-10-09 竹内さん「その日最初でも、お客様が了承・お礼だけの番は挨拶を省いてよい」: 竹内さんの手打ち（その日最初の返信）で了承だけ 28%・お礼だけ 11% しか挨拶しない。
   //   了承・お礼だけの番は「必ず」にしない（付けてもよい＝enforce なし）。戻す GREETING_SKIP_ACK_DAILY=off
-  if (dailyGreetingRequired() && (process.env.GREETING_SKIP_ACK_DAILY ?? "").toLowerCase() !== "off" && ACK_THANKS_ONLY_RE.test(String(unrepliedCustomerText ?? "").normalize("NFKC").replace(/[s！!。、〜~ー😊😌🙇🙏✨👍]|[p{Extended_Pictographic}️‍]/gu, "")))
+  if (dailyGreetingRequired() && (process.env.GREETING_SKIP_ACK_DAILY ?? "").toLowerCase() !== "off" && isAckThanksOnlyText(unrepliedCustomerText))
     return mk("standard", `${nightPrefix}${call}お世話になっております！！`, !!nightPrefix, `その日最初・お客様は了承・お礼だけ（挨拶は省いてよい・竹内さん 10/09）${ovNote}`);
   if (dailyGreetingRequired()) return mk("standard", `${nightPrefix}${call}お世話になっております！！`, true, `その日最初のこちらの会話文（必ず「お世話になっております」・竹内さん 10/08）${ovNote}`);
   return mk("standard", `${nightPrefix}${call}お世話になっております！！`, !!nightPrefix, `継続会話・当日未挨拶${ovNote}`);
@@ -554,6 +554,16 @@ export function resolveGreeting(opts: {
 /** その日最初の会話文に「お世話になっております」を必ず置く（2026-10-08 竹内さん）。GREETING_DAILY_REQUIRED=off で旧（付けてもよい） */
 /** お礼・了承・よろしくだけの1通（記号・絵文字を除いて見る） */
 const ACK_THANKS_ONLY_RE = /^(?:はい|了解(?:です|しました)?|わかりました|分かりました|承知(?:しました|致しました|いたしました)|かしこまりました|ありがとうございます|ありがとうございました|有難うございます|よろしくお願い(?:します|致します|いたします)|宜しくお願い(?:します|致します)|お願いします|助かります)+$/;
+/**
+ * 了承・お礼だけかを見る前に、空白・改行・記号・絵文字を落とす（2か所＝その日最初の挨拶を省いてよい番・一晩空いた続きの番の挨拶を足さない番で同じ関数）。
+ * 2026-12-24 作業員W1（統括役の頼み）: resolveGreeting の GREETING_SKIP_ACK_DAILY の網は `\s` と `\p{Extended_Pictographic}` の `\` が抜けて
+ *   `[s！!…]|[p{Extended_Pictographic}…]` になっていた＝空白・改行（連投のつなぎ）と多くの絵文字を落とさず、代わりに英字の s と p・E・x・t…を落としていた。
+ *   連投の了承（「ありがとうございます⏎よろしくお願いします」）や絵文字つきのお礼が「了承・お礼だけ」に当たらず、挨拶が「必ず」になっていた（10/09 の決めとずれる）
+ */
+const ACK_STRIP_RE = /[\s！!。、〜~ー😊😌🙇🙏✨👍]|[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu;
+export function isAckThanksOnlyText(s: string | null | undefined): boolean {
+  return ACK_THANKS_ONLY_RE.test(String(s ?? "").normalize("NFKC").replace(ACK_STRIP_RE, ""));
+}
 export function dailyGreetingRequired(): boolean {
   return (process.env.GREETING_DAILY_REQUIRED ?? "").trim().toLowerCase() !== "off";
 }

@@ -33,7 +33,7 @@ const ctx: ShadowReachCtx = {
   let clock = 0; const slow: ShadowPart = { sw: "X_SLOW", mark: "slow", build: async () => { clock += 80; return "a"; } };
   const r3 = await runShadowReach(ctx, { env: {}, parts: [slow, ok1], now: () => clock, budgetMs: 50 });
   t("上限の時間を超えたら残りは skip", r3.parts.slow === 1 && r3.parts.ok1 === "skip" && r3.ms === 80);
-  t("digest: 届いた・失敗・飛ばしただけ・ms", /^boom:err,ok1:3|d+ms$/.test(shadowReachDigest(r2) ?? "") && shadowReachDigest({ v: "x", parts: { a: 0, b: "on" }, ms: 2 }) === "-|2ms");
+  t("digest: 届いた・失敗・飛ばしただけ・ms", /^boom:err,ok1:3\|\d+ms$/.test(shadowReachDigest(r2) ?? "") && shadowReachDigest({ v: "x", parts: { a: 0, b: "on" }, ms: 2 }) === "-|2ms");
   t("brain-layers の digest.shr も同じ形", (toFreshDigest({ shadow_reach: r2 }, null) as Record<string, unknown>).shr === shadowReachDigest(r2));
   t("既定 off", !shadowReachOn({}) && shadowReachOn({ SHADOW_REACH: "on" }));
   // プロンプトを1バイトも変えない線: 影の組みは LLM の後（判断の記録を組む所）で動き、材料の文・塊・印に書かない

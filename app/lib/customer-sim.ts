@@ -264,8 +264,8 @@ export function auditSimTurn(input: SimAuditInput): SimAuditFinding[] {
   }
   if ((input.stateConflicts ?? 0) > 0) f.push({ kind: "state_conflict", detail: `ずれ ${input.stateConflicts} 件` });
   if (sent && input.materialMustShow && input.materialMustShow.length > 0) {
-    const flat = toHalf(sent).replace(/[s,]/g, "");
-    const missing = input.materialMustShow.filter((x) => x && !flat.includes(toHalf(x).replace(/[s,]/g, "")));
+    const flat = toHalf(sent).replace(/[\s,]/g, "");
+    const missing = input.materialMustShow.filter((x) => x && !flat.includes(toHalf(x).replace(/[\s,]/g, "")));
     if (missing.length > 0) f.push({ kind: "material_missing", detail: `文に無い: ${missing.slice(0, 4).join("・")}` });
   }
   return f;

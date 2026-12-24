@@ -50,7 +50,7 @@ export function normalizeFloorPlanColumn(raw: string | null | undefined): FloorP
   if (FLOOR_NEGATION_RE.test(s)) return { kind: "negation", floorPlan: original, note: null, original };
   if (FLOOR_UPPER_RE.test(s)) return { kind: "upper", floorPlan: original, note: null, original };
   if (FLOOR_BARE_RANGE_RE.test(s)) return { kind: "unsure", floorPlan: original, note: null, original };
-  if (FLOOR_NO_PREFERENCE_RE.test(s.replace(/[s。．.!！]/g, ""))) return { kind: "no_preference", floorPlan: null, note: null, original };
+  if (FLOOR_NO_PREFERENCE_RE.test(s.replace(/[\s。．.!！]/g, ""))) return { kind: "no_preference", floorPlan: null, note: null, original };
   const syms = [...new Set(s.match(SYM_G) ?? [])];
   if (!syms.length) return { kind: "no_symbol", floorPlan: null, note: original, original };
   let floorPlan: string;
