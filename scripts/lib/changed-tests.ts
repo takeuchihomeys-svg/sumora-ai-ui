@@ -269,3 +269,24 @@ export function summaryLine(changed: number, picks: ReadonlyArray<TestPick>, ran
   return `変えたファイル ${changed}・試験 ${picks.length}（試験そのもの ${by("self")}・対 ${by("pair")}・名前で読む ${by("reader")}・import ${by("import")}）・回した ${ran.length}：OK ${n("OK")}・NG ${n("NG")}・時間切れ ${n("TO")}・既知の赤 ${n("既知の赤")}`
     + `${skipped ? `・上限で回していない ${skipped}（--max=0 で全部）` : ""}${untested ? `・試験の無い変えたファイル ${untested}` : ""}`;
 }
+
+/** 回の記録（統括役 12/25 05:36「changed-tests が回るたびに exam-cache の決まった場所に1行（時刻・base・head・回した数・OK・NG・時間切れ・上限で回していない数）」）。
+ *  置き場は <exam-cache>/changed-tests/runs.jsonl・止める CHANGED_TESTS_RECORD=off・--list では書かない。head は回した版の sha（作業中なら dirty）。
+ *  流れの点検の行 changed_tests_main_head（台帳 #1709）が「main の頭に記録があり NG 0」を見る。純関数 */
+export const CHANGED_TESTS_RUNS_FILE = "changed-tests/runs.jsonl";
+export type ChangedTestsRecord = {
+  at: string; base: string | null; head: string; dirty: boolean; label: string;
+  changed: number; picks: number; ran: number; ok: number; ng: number; to: number; knownRed: number; skipped: number; untested: number; sec: number;
+};
+export function changedTestsRecordOf(o: {
+  at: string; base: string | null; head: string; dirty: boolean; label: string; changed: number; picks: number;
+  ran: ReadonlyArray<{ mark: string }>; skipped: number; untested: number; sec: number;
+}): ChangedTestsRecord {
+  const n = (m: string) => o.ran.filter((r) => r.mark === m).length;
+  return {
+    at: o.at, base: o.base, head: o.head, dirty: o.dirty, label: o.label, changed: o.changed, picks: o.picks,
+    ran: o.ran.length, ok: n("OK"), ng: n("NG"), to: n("TO"), knownRed: n("既知の赤"), skipped: o.skipped, untested: o.untested, sec: Math.round(o.sec),
+  };
+}
+/** 記録を書くか（CHANGED_TESTS_RECORD=off で止める）。純関数 */
+export const changedTestsRecordOn = (env: Readonly<Record<string, string | undefined>>): boolean => (env.CHANGED_TESTS_RECORD ?? "").trim().toLowerCase() !== "off";

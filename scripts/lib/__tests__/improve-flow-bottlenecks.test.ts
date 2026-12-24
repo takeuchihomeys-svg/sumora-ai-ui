@@ -12,6 +12,8 @@ import { strategyReadoutFacts } from "../../check-improve-flow"; // 12/25 W1（#
 import { reflectionQuestionVerdict, reflectionRunFactOf, REFLECTION_QUESTION_DAYS, type ReflectionRunFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1700）: 週の振り返りの問いの届き
 import { reflectionFacts } from "../../check-improve-flow"; // 12/25 W1（#1700）
 import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 ②）: 全部の試験の晩の回し
+import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
+import { changedTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 の記録）
 import { allTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 ②）
 import { ALL_TESTS_SUMMARY_FILE } from "../all-tests-night"; // 12/25 W1（#1709 ②）: 書く側と同じ名前
 import type { SupabaseClient } from "@supabase/supabase-js"; // 12/25 W1（#1700）: 読みの試験の偽の DB
@@ -77,6 +79,7 @@ const green: FlowFacts = {
   strategyBuiltOff: { hit: 30, assigned: 22, excluded: 8, unassigned: [], stale: [] }, // 12/25 統括役（#1681 段1）: W1 の見張りの 12/25 の実物（30行＝葉 22・地図でない 8）
   strategyReadout: { generatedAt: new Date(NOW - 3 * 3_600_000).toISOString(), sourceMtime: new Date(NOW - 3.5 * 3_600_000).toISOString(), turnsIn: 2179, morningLine: "作戦の表: 竹内さんの一手が葉に入る 98.2%" }, // 12/25 W1（#1681）
   allTests: { at: new Date(NOW - 3 * 3_600_000).toISOString(), failing: [], guarded: [], notRun7d: 0, neverRun: 0, ranNow: 812, considered: 2390 }, // 12/25 W1（#1709 ②）
+  changedTests: { mainHead: "a".repeat(40), records: 3, exact: true, sinceFiles: [], rec: { head: "a".repeat(40), at: new Date(NOW - 3_600_000).toISOString(), ran: 80, ok: 80, ng: 0, to: 0, knownRed: 0, skipped: 0 } }, // 12/25 W1（#1709 の記録）
   reflection: { lastQuestionAt: new Date(NOW - 2 * 86_400_000).toISOString(), runs: [{ at: new Date(NOW - 2 * 86_400_000).toISOString(), ok: true, skipped: false, write: true, weak: 2, asked: 2, qError: null }] }, // 12/25 W1（#1700）
   examSpare: { runs: [{ at: new Date(NOW - 3_600_000).toISOString(), route: "script:brain-exam-rt-on-1225", blockedScreening: 0, openaiCalls: 2, openaiUsd: 0.1, spareOn: true, spareTaken: 0, spareMax: 40 }], gates: [] },
   // 12/25 W2（#1707）: 前の晩（12/22）の本物の外れの表の2組が流れた形
@@ -947,6 +950,49 @@ t("全部の試験の晩の回し: 無い＝赤・読んでいない＝？・古
   } finally { rmSync(dir, { recursive: true, force: true }); }
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/allTests: allTestsFacts\(\)/.test(src), "collectFlowFacts の返す物に allTests が無い");
+});
+// 2026-12-25 作業員W1（#1709 の記録・統括役 12/25 05:36「main の頭の sha（または合流の sha）に changed-tests の記録があり NG 0」）
+t("changed-tests の回の記録: 無い＝赤・main の頭か祖先の記録で NG 0＝緑・NG／時間切れ＝赤・祖先の記録の後にコードが変わった＝赤（--base の案）・作業中の記録は数えない・台帳 #1709・行は全部の試験の後", () => {
+  const H = "a".repeat(40), P = "p".repeat(40), Q = "q".repeat(40), X = "x".repeat(40);
+  const rec = (head: string, at: string, extra: Record<string, unknown> = {}) => JSON.stringify({ at, base: "b", head, dirty: false, label: "l", changed: 3, picks: 4, ran: 4, ok: 4, ng: 0, to: 0, knownRed: 0, skipped: 0, untested: 0, sec: 9, ...extra });
+  const anc = (set: string[]) => (a: string) => set.includes(a);
+  const files = (m: Record<string, string[]>) => (a: string) => m[a] ?? [];
+  // 選び方: main の頭と同じ sha が一番（作業中は数えない）→ 無ければ新しい順の祖先（10の sha まで）
+  const text = [rec(P, "2026-12-25T01:00:00Z"), rec(H, "2026-12-25T02:00:00Z", { dirty: true }), "壊れた行", rec(Q, "2026-12-25T03:00:00Z"), JSON.stringify({ head: 1 })].join("\n");
+  const viaAnc = changedTestsFactOf(text, H, anc([P, Q]), files({ [Q]: ["app/lib/x.ts"], [P]: [] }));
+  assert.equal(viaAnc?.exact, false); assert.equal(viaAnc?.rec?.head, Q, "新しい祖先（作業中の H は数えない）"); assert.deepEqual(viaAnc?.sinceFiles, ["app/lib/x.ts"]); assert.equal(viaAnc?.records, 3);
+  const ex = changedTestsFactOf(text + "\n" + rec(H, "2026-12-25T00:30:00Z"), H, anc([]), files({}));
+  assert.equal(ex?.exact, true); assert.equal(ex?.rec?.head, H, "同じ sha の記録が古くても一番");
+  assert.equal(changedTestsFactOf("", H, anc([]), files({})), null, "記録が無い＝null");
+  assert.equal(changedTestsFactOf(rec(P, "t"), null, anc([P]), files({}))?.rec, null, "main の頭が読めない");
+  assert.equal(changedTestsFactOf(rec(X, "t"), H, anc([]), files({}))?.rec, null, "祖先でない記録だけ");
+  const many = Array.from({ length: 12 }, (_, i) => rec(String(i).padStart(40, "0"), `2026-12-25T${String(10 + i).padStart(2, "0")}:00:00Z`)).join("\n");
+  assert.equal(changedTestsFactOf(many, H, anc(["0".repeat(40)]), files({}))?.rec, null, "見る祖先は新しい10の sha まで（一番古い記録は見ない）");
+  // 判定
+  const f: ChangedTestsFact = { mainHead: H, records: 3, exact: true, sinceFiles: [], rec: { head: H, at: "2026-12-25T02:00:00Z", ran: 80, ok: 79, ng: 0, to: 0, knownRed: 1, skipped: 5 } };
+  const okv = changedTestsVerdict(f);
+  assert.equal(okv.state, "ok"); assert.equal(okv.why, "main の頭の changed-tests の記録あり・NG 0・時間切れ 0｜記録 aaaaaaaaa＝main の頭・12-25 11:00・回した 80・OK 79・既知の赤 1・上限で回していない 5");
+  assert.equal(changedTestsVerdict(undefined).state, "unknown"); assert.equal(changedTestsVerdict(null).state, "bad");
+  assert.equal(changedTestsVerdict({ ...f, mainHead: null }).state, "unknown");
+  assert.match(changedTestsVerdict({ ...f, rec: null, exact: false }).why, /^main の頭 aaaaaaaaa とその祖先に changed-tests の記録が無い（記録 3 行）/);
+  assert.match(changedTestsVerdict({ ...f, rec: { ...f.rec!, ng: 2 } }).why, /^main の頭の changed-tests で NG 2・時間切れ 0｜/);
+  assert.equal(changedTestsVerdict({ ...f, rec: { ...f.rec!, to: 1 } }).state, "bad");
+  const later = changedTestsVerdict({ ...f, exact: false, rec: { ...f.rec!, head: Q }, sinceFiles: ["app/lib/a.ts", "app/lib/b.ts", "scripts/c.ts", "scripts/d.ts"] });
+  assert.equal(later.state, "bad"); assert.match(later.why, /^記録の後に main でコードと試験が 4 ファイル変わった（app\/lib\/a\.ts・app\/lib\/b\.ts・scripts\/c\.ts・ほか）＝その後に回していない（--base=qqqqqqqqq で回すと足りる）｜記録 qqqqqqqqq（main の頭 aaaaaaaaa の祖先）/);
+  assert.equal(changedTestsVerdict({ ...f, exact: false, rec: { ...f.rec!, head: Q }, sinceFiles: [] }).state, "ok", "祖先の記録の後にコードの変更が無い（文書だけ）＝緑");
+  // 流れの点検の行
+  assert.equal(st(green, "changed_tests_main_head").state, "ok");
+  assert.equal(st({ ...green, changedTests: undefined }, "changed_tests_main_head").state, "unknown");
+  assert.equal(st({ ...green, changedTests: null }, "changed_tests_main_head").state, "bad");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "changed_tests_main_head");
+  assert.equal(row?.ledgerItem, 1709); assert.equal(row?.owner, "統括役");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("changed_tests_main_head"), ids.indexOf("all_tests_main_green") + 1, "全部の試験の行の後");
+  // 読み手: 記録の置き場が無ければ null（git は読まない）・collectFlowFacts の返す物に入っている
+  const dir = mkdtempSync(join(tmpdir(), "ctr-"));
+  try { assert.equal(changedTestsFacts(dir), null); } finally { rmSync(dir, { recursive: true, force: true }); }
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/changedTests: changedTestsFacts\(\)/.test(src), "collectFlowFacts の返す物に changedTests が無い");
 });
 void (async () => {
   await reflectionReaderTest();

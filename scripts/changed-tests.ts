@@ -14,12 +14,14 @@
  *   npx tsx scripts/changed-tests.ts --files=a.ts,b.ts      変えたファイルを手で渡す
  *   --list（選ぶだけ・回さない）・--max=<本>（既定 80・0 で全部）・--timeout=<秒>（1本ごと・既定 300）・--untracked（git に無い新しいファイルも）
  *   --heap=<MB>（子の上限・既定 1536）・--dummy-db=off（1回目から偽の DB なし）
+ *   回の記録: --list でない回は <exam-cache>/changed-tests/runs.jsonl に1行（時刻・base・head・回した数・OK・NG・時間切れ・上限で回していない数・止める CHANGED_TESTS_RECORD=off）
+ *     ＝流れの点検の行 changed_tests_main_head（台帳 #1709）が「main の頭（合流の sha）に記録があり NG 0」を見る
  *   終わりの番号: NG か時間切れが1本でもあれば 1
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { buildRepoIndex, selectTests, untestedChanged, resultLine, summaryLine, type TestPick } from "./lib/changed-tests";
+import { buildRepoIndex, selectTests, untestedChanged, resultLine, summaryLine, changedTestsRecordOf, changedTestsRecordOn, CHANGED_TESTS_RUNS_FILE, type TestPick } from "./lib/changed-tests";
 import { resolveTsxCli, runTestGuarded, testBaseEnvOf, repoEnvNamesOf, knownRedTestsOf } from "./lib/run-test-file";
 import { examCacheRoot } from "./lib/llm-cassette";
 
@@ -31,21 +33,36 @@ const git = (args: string[]) => execFileSync("git", args, { cwd: ROOT, encoding:
 const lines = (s: string) => s.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
 
 
-function changedFiles(): { files: string[]; label: string } {
+/** 変えたファイルと、回の記録に書く base・head・作業中か。試験はいつも今の写しで回る＝記録の head は --head の値でなく今の HEAD（full の sha）、
+ *  dirty は git が追うファイルに未コミットの変更がある（その版そのものを回していない）。--head=<b> が HEAD と違っても、回したのは HEAD の写し */
+function changedFiles(): { files: string[]; label: string; base: string | null; head: string; dirty: boolean } {
+  const full = (rev: string) => { try { return git(["rev-parse", rev]); } catch { return rev; } };
+  const tracked = () => { try { return lines(git(["status", "--porcelain", "--untracked-files=no"])).length > 0; } catch { return true; } };
   const list = val("files");
-  if (list) return { files: list.split(",").map((x) => x.trim().replace(/\\/g, "/")).filter(Boolean), label: "--files" };
+  if (list) return { files: list.split(",").map((x) => x.trim().replace(/\\/g, "/")).filter(Boolean), label: "--files", base: null, head: full("HEAD"), dirty: tracked() };
   const base = val("base") ?? git(["merge-base", "HEAD", "origin/main"]);
   const head = val("head");
   const diff = lines(git(["diff", "--name-only", "--diff-filter=ACMRD", base, ...(head ? [head] : [])]));
   const extra = has("untracked") && !head ? lines(git(["ls-files", "--others", "--exclude-standard"])) : [];
   const short = (rev: string) => { try { return git(["rev-parse", "--short", rev]); } catch { return rev.slice(0, 9); } };
-  return { files: [...new Set([...diff, ...extra])], label: `${short(base)}${head ? `..${short(head)}` : "..作業中"}` };
+  return { files: [...new Set([...diff, ...extra])], label: `${short(base)}${head ? `..${short(head)}` : "..作業中"}`, base: full(base), head: full("HEAD"), dirty: tracked() };
+}
+/** 回の記録を1行（書けなくても回しは止めない） */
+function writeRunRecord(r: Parameters<typeof changedTestsRecordOf>[0]): void {
+  if (!changedTestsRecordOn(process.env)) return;
+  try {
+    const p = join(examCacheRoot(), ...CHANGED_TESTS_RUNS_FILE.split("/"));
+    mkdirSync(dirname(p), { recursive: true });
+    appendFileSync(p, JSON.stringify(changedTestsRecordOf(r)) + "\n");
+  } catch (e) { console.log(`  ⚠ 回の記録を書けない: ${e instanceof Error ? e.message : String(e)}`); }
 }
 
 async function main(): Promise<void> {
   const t0 = Date.now();
-  const { files: changed, label } = changedFiles();
-  if (!changed.length) { console.log(`変えたファイル 0（${label}）＝回す試験なし`); return; }
+  const { files: changed, label, base, head, dirty } = changedFiles();
+  const rec = (picks: number, ran: ReadonlyArray<{ mark: string }>, skipped: number, untested: number) =>
+    writeRunRecord({ at: new Date().toISOString(), base, head, dirty, label, changed: changed.length, picks, ran, skipped, untested, sec: (Date.now() - t0) / 1000 });
+  if (!changed.length) { console.log(`変えたファイル 0（${label}）＝回す試験なし`); if (!has("list")) rec(0, [], 0, 0); return; }
   const tracked = lines(git(["ls-files"]));
   const idx = buildRepoIndex(tracked, (p) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } }, changed.filter((c) => !existsSync(join(ROOT, c)) || !tracked.includes(c)));
   const picks = selectTests(changed, idx);
@@ -86,7 +103,9 @@ async function main(): Promise<void> {
   }
   for (const p of missing) console.log(`無い  ${p.test}（${p.via} の試験として選んだが置き場に無い＝消した試験）`);
   if (untested.length) console.log(`試験の無い変えたファイル: ${untested.join("・")}`);
-  console.log(summaryLine(changed.length, picks, ran, Math.max(0, picks.length - missing.length - run.length), untested.length) + `・${((Date.now() - t0) / 1000).toFixed(0)}秒`);
+  const skipped = Math.max(0, picks.length - missing.length - run.length);
+  console.log(summaryLine(changed.length, picks, ran, skipped, untested.length) + `・${((Date.now() - t0) / 1000).toFixed(0)}秒`);
+  rec(picks.length, ran.map((r) => ({ mark: r.mark })), skipped, untested.length);
   if (ran.some((r) => r.mark === "NG" || r.mark === "TO")) process.exitCode = 1;
 }
 

@@ -4,12 +4,14 @@
 //     名前で読む試験（決まった名前 route.ts だけでは選ばない）／import のたどり（間接・訳の全部）／結果の見分け（終わりの番号 0 でも失敗の印）／
 //     子の env から鍵を外す／今夜の3件（a20b53a63・ece57319e・efec4e62d）を本物のリポジトリで選べる
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveTsxCli } from "../run-test-file";
 import {
   isTestPath, namesOfChanged, pairTestDirsOf, ownerNameOf, importSpecsOf, resolveSpec, buildRepoIndex, pairTestsOf, namesFileIn, importersOf,
-  selectTests, untestedChanged, outcomeOf, failCountOf, resultLine, summaryLine, childEnvOf, type TestPick,
+  selectTests, untestedChanged, outcomeOf, failCountOf, resultLine, summaryLine, childEnvOf, changedTestsRecordOf, changedTestsRecordOn, CHANGED_TESTS_RUNS_FILE, type TestPick,
 } from "../changed-tests";
 
 let ok = 0;
@@ -165,6 +167,15 @@ t("結果の見分け: 終わりの番号・時間切れ・終わりの番号 0 
   assert.equal(outcomeOf(0, "a\nb\nlast line", false).last, "last line");
 });
 
+t("回の記録（統括役 12/25 05:36）: 時刻・base・head・作業中か・回した数・OK・NG・時間切れ・既知の赤・上限で回していない数・止める CHANGED_TESTS_RECORD=off", () => {
+  const r = changedTestsRecordOf({ at: "2026-12-25T06:00:00Z", base: "b".repeat(40), head: "h".repeat(40), dirty: false, label: "bbbbbbbbb..hhhhhhhhh", changed: 5, picks: 7,
+    ran: [{ mark: "OK" }, { mark: "OK" }, { mark: "NG" }, { mark: "TO" }, { mark: "既知の赤" }], skipped: 2, untested: 1, sec: 12.6 });
+  assert.deepEqual(r, { at: "2026-12-25T06:00:00Z", base: "b".repeat(40), head: "h".repeat(40), dirty: false, label: "bbbbbbbbb..hhhhhhhhh", changed: 5, picks: 7, ran: 5, ok: 2, ng: 1, to: 1, knownRed: 1, skipped: 2, untested: 1, sec: 13 });
+  assert.equal(changedTestsRecordOf({ at: "t", base: null, head: "h", dirty: true, label: "--files", changed: 0, picks: 0, ran: [], skipped: 0, untested: 0, sec: 0 }).ran, 0, "変えたファイル 0 の回も1行");
+  assert.equal(changedTestsRecordOn({}), true); assert.equal(changedTestsRecordOn({ CHANGED_TESTS_RECORD: " OFF " }), false); assert.equal(changedTestsRecordOn({ CHANGED_TESTS_RECORD: "on" }), true);
+  assert.equal(CHANGED_TESTS_RUNS_FILE, "changed-tests/runs.jsonl", "流れの点検の読み手と同じ置き場");
+});
+
 t("結果の見分けの悪い入力（12/25 統括役の回しで viewing-add-sent を NG と取った）: ✓ の行の中の NG・通過の数の行・数の行より上の見出し「NG の名簿」では落とさない", () => {
   // 本物の形（終わりの番号 0・71 pass / 0 fail）。NG と取ったのは ✓ の行でなく、行の頭の見出し「NG の名簿」だった
   const vas = "  ✓ NG から外す名前は返す（略した名前で聞かれた当の物件）\n  ✓ NG から外す名前を返す\n  ✓ NG から外す名前は2部屋とも\nNG の名簿\n  ✓ 書き手: 話題・但し書き・NG の2か所につながる\n\n71 pass / 0 fail";
@@ -246,5 +257,28 @@ t("本物④（#1700）: 週の振り返りの route と -server → conductor-r
 t("本物⑤: この台本そのものの変え → この試験（scripts の上の台本 ↔ scripts/lib/__tests__）", () => {
   assert.equal(pickOf("scripts/changed-tests.ts", "scripts/lib/__tests__/changed-tests.test.ts")?.why, "pair");
   assert.equal(pickOf("scripts/lib/changed-tests.ts", "scripts/lib/__tests__/changed-tests.test.ts")?.why, "pair");
+});
+// ── 回の記録（本物の台本で・変えたファイル 0 の回＝試験を回さないので速い・置き場は一時の exam-cache） ──
+t("回の記録（本物の台本で）: 回すたびに1行・--list と CHANGED_TESTS_RECORD=off は書かない・head は今の HEAD（full の sha）・dirty は真偽", () => {
+  const ec = mkdtempSync(join(tmpdir(), "ctr-"));
+  try {
+    const cli = resolveTsxCli();
+    assert.ok(cli, "tsx の cli.mjs が見つからない");
+    const run = (args: string[], extra: Record<string, string> = {}) => {
+      const r = spawnSync(process.execPath, [cli!, join(ROOT, "scripts", "changed-tests.ts"), ...args], { cwd: ROOT, env: { ...childEnvOf(process.env), EXAM_CACHE_DIR: ec, ...extra } as NodeJS.ProcessEnv, encoding: "utf8", timeout: 120_000, windowsHide: true });
+      assert.equal(r.status, 0, `台本が落ちた: ${(r.stdout + r.stderr).slice(-300)}`);
+    };
+    const file = join(ec, ...CHANGED_TESTS_RUNS_FILE.split("/"));
+    const rows = () => { try { return readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean); } catch { return []; } };
+    // --head を HEAD と違う版（HEAD~1）にしても、回したのは今の写し＝記録の head は HEAD・base は渡した版
+    run(["--base=HEAD~1", "--head=HEAD~1"]); assert.equal(rows().length, 1, "変えたファイル 0 の回も1行");
+    run(["--base=HEAD", "--head=HEAD", "--list"]); assert.equal(rows().length, 1, "--list は書かない");
+    run(["--base=HEAD", "--head=HEAD"], { CHANGED_TESTS_RECORD: "off" }); assert.equal(rows().length, 1, "CHANGED_TESTS_RECORD=off は書かない");
+    const rec = JSON.parse(rows()[0]) as Record<string, unknown>;
+    const rev = (r: string) => execFileSync("git", ["rev-parse", r], { cwd: ROOT, encoding: "utf8" }).trim();
+    assert.equal(rec.head, rev("HEAD"), "head は今の HEAD の full の sha（--head の値でない）");
+    assert.equal(rec.base, rev("HEAD~1"), "base は渡した版の full の sha");
+    assert.equal(rec.changed, 0); assert.equal(rec.ran, 0); assert.equal(typeof rec.dirty, "boolean");
+  } finally { rmSync(ec, { recursive: true, force: true }); }
 });
 console.log(`changed-tests ok ${ok}`);
