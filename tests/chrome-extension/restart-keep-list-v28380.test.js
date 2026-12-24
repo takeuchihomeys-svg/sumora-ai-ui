@@ -100,7 +100,7 @@ function makeCtx(quiet, openRuns) {
   }
 
   console.log("■ ③ 守る段");
-  ok("KEEP_STEP に sw_restart_keep_list", /\|sw_restart_keep_list\)/.test(audit));
+  ok("KEEP_STEP に sw_restart_keep_list", /\|sw_restart_keep_list[|)]/.test(audit));
 
   if (failed) { console.log("\n❌ " + failed + " 件失敗"); process.exit(1); }
   console.log("\n✅ 全部通過");

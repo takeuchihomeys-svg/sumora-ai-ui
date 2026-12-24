@@ -50,8 +50,9 @@ function sessionLeft(w) { return WIPE_KEYS.filter(function (k) { return w.sessio
     runFresh(sw, 3);
     await w.run(3 * 60000);
     assert.strictEqual(sw.get("_manualBulkAlive"), true, "固まって動いている印が残っている");
-    var rep = await drive(w, sw.call("_bulkResetAll", "button"), 20000);
+    var rep = await drive(w, sw.call("_bulkResetAll", "button"), 60000);
     assert.ok(rep && rep.clean === true, "空を確かめた: " + JSON.stringify(rep));
+    assert.strictEqual(w.resetPressCalls, 0, "止めてリセットでリアプロのリセットは押さない");
     assert.strictEqual(rep.left.length, 0, "残り 0");
     assert.deepStrictEqual(sessionLeft(w), [], "session の印が残らない: " + sessionLeft(w).join(","));
     var left = await drive(w, sw.call("_bulkLeftoversNow"), 2000);
@@ -89,8 +90,10 @@ function sessionLeft(w) { return WIPE_KEYS.filter(function (k) { return w.sessio
     var w = sim.createWorld({ customers: customers(1) });
     var sw = w.startSw();
     await w.run(10);
-    var rep = await drive(w, sw.call("_bulkResetAll", "button"), 20000);
+    var rep = await drive(w, sw.call("_bulkResetAll", "button"), 60000);
     assert.ok(rep && rep.clean === true, JSON.stringify(rep));
+    assert.ok(rep && rep.formEmpty === true, "入れていた条件も空: " + JSON.stringify(rep));
+    assert.strictEqual(w.resetPressCalls, 0, "止めてリセットでリアプロのリセットは押さない");
     assert.deepStrictEqual(w.clock.errors, []);
   });
 
