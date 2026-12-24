@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { assertNoExamTools, examToolWhy, EXAM_TOOL_SWITCHES, testGatedNear, candidatesOf, candTally, classifyCandidate, dropFingerprint, examRevertWhy, groupEnv, humanWaitWhy, pickHalf, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn } from "../realmiss-candidates";
-import { compareGroups, finalRouteOf, groupMismatchNotes, MAT_MISS_WHY, matMissWhyOf, reportLines, rowVerdictOf, stageDiffOf, STAGE_DIFF_WHY, tallyRows, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
+import { compareGroups, finalRouteOf, groupMismatchNotes, MAT_MISS_WHY, matMissWhyOf, reportLines, rowVerdictOf, stageDiffOf, STAGE_DIFF_WHY, tallyRows, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
 import { stageOf } from "../../../app/lib/rollout";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
@@ -177,6 +177,13 @@ t("点検: 控えが無い＝⚠", (() => { const r = groupMismatchNotes(null, n
   t("材料: 数と読む行（比べた数から外れる）", mr.all.matMiss.join() === "q2,q3" && mr.all.compared === rep.all.compared - 2 && reportLines(mr, { main: "m", on: "o" }).some((l) => l.includes("材料が欠けて比べなかった問題") && l.includes("q2,q3")));
   t("材料: 欠けた印が空（ファイルが無い）＝今まで通り", compareGroups({ table, specs: spec, main: mainRows, on: onRows, matMiss: { main: new Set(), on: new Set() } }).miss.better.join() === "q2");
   t("材料: matMissWhyOf の両方・印なし", matMissWhyOf("q9", { main: new Set(["q9"]), on: new Set(["q9"]) })!.includes("両方") && matMissWhyOf("q9", null) === null && matMissWhyOf("q8", { main: new Set(["q9"]), on: new Set() }) === null);
+  // 2026-12-25 W2（#1698 ⑤）: 材料が欠けた組を構造で持つ（訳の文を読み直さない）・比べられない数と訳の1行（朝の1枚の一番上の段）
+  t("材料: 欠けた組は matSide（main／全部 on）・欠けていない問題には付けない", mp("q2").matSide === "main" && mp("q3").matSide === "on" && mp("q1").matSide === undefined);
+  t("比べられない数: 材料が欠けた組ごと・比べた数は表の数と合う", (() => { const u = uncomparableOf(mr); return u.mat.main === 1 && u.mat.on === 1 && u.mat.both === 0 && u.compared === mr.all.compared && u.uncomparable === mr.pairs.filter((p) => p.move === "比べられない").length && u.ids.includes("q2") && u.ids.includes("q3"); })());
+  t("比べられない数: 前の版の比べのファイル（matSide なし）は訳の文から組を読む", uncomparableOf({ pairs: [{ id: "x", move: "比べられない", why: matMissWhyOf("x", { main: new Set(["x"]), on: new Set(["x"]) })!, main: null, on: null }] }).mat.both === 1);
+  t("比べられない数: 段が違う・結果が無い（組ごと）・数えられる回が無いを分ける", (() => { const tl = { id: "y", n: 1, pass: 1, labels: [], skips: [] }; const u = uncomparableOf({ pairs: [{ id: "a", move: "比べられない", why: `${STAGE_DIFF_WHY}（x）`, main: tl, on: tl }, { id: "b", move: "比べられない", main: null, on: tl }, { id: "c", move: "比べられない", main: tl, on: tl }, { id: "d", move: "同じ", main: tl, on: tl }] }); return u.stage === 1 && u.noResult.either === 1 && u.noResult.main === 1 && u.noResult.on === 0 && u.noCount === 1 && u.compared === 1 && u.total === 4; })());
+  t("朝の1行: ⚠ で始まり材料の欠けの組・鍵が要る読み・下ごしらえを出す", (() => { const l = uncomparableLine(uncomparableOf(mr), { main: "m", on: "o", keyed: { main: { match_conductor_focus: 3 }, on: {} }, prep: { run: true, unran: 94, total: 94, leftover: { takeuchi_compose_examples: 2 } } }); return l.startsWith("- ⚠ 夜の比べ（本物の外れの表 o／m）: 比べられない ") && l.includes("材料が欠けた 2（main だけ 1・全部 on だけ 1）") && l.includes("鍵が要る読みの欠け（回）main match_conductor_focus 3／全部 on 0") && l.includes("下ごしらえ した（その日に流れていなかった 94/94・解いた後に残った頼み takeuchi_compose_examples 2）"); })());
+  t("朝の1行: 比べられない 0 は ⚠ なし", uncomparableLine(uncomparableOf({ pairs: [{ id: "a", move: "同じ", main: null, on: null }] }), { main: "m", on: "o" }) === "- 夜の比べ（本物の外れの表 o／m）: 比べられない 0/1・比べた 1");
   t("点検: main の終わりの番号 1 でも全部の問題に結果の行がある（完走）なら比べに使う（12/23 の形）", (() => { const r = groupMismatchNotes({ ...nm, exit: 1, completed: true }, no); return r.ok && r.notes.some((l) => l.includes("完走")); })());
   t("点検: 完走の印が無い終わりの番号 1 は今まで通り ⚠", (() => { const r = groupMismatchNotes({ ...nm, exit: 1 }, no); return !r.ok && r.notes.some((l) => l.includes("終わりの番号 1")); })());
 }

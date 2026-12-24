@@ -79,11 +79,16 @@ export const STAGE_DIFF_WHY = "段が違う";
  *   後の全部 on の組だけが材料の揃った形で回る＝直りと悪化に材料の差が入る。どちらかの組で欠けた問題は比べない（両方の数には出す）
  */
 export const MAT_MISS_WHY = "材料が欠けた";
-/** 片方でも鍵が要る読みが欠けた問題の訳（純関数・無ければ null） */
-export function matMissWhyOf(id: string, mm: { main: ReadonlySet<string>; on: ReadonlySet<string> } | null | undefined): string | null {
+/** 2026-12-25 W2（#1698 ⑤）: 鍵が要る読みが欠けた組（純関数・無ければ null）。朝の1行が訳の文を読み直さずに組ごとに数える */
+export function matMissSideOf(id: string, mm: { main: ReadonlySet<string>; on: ReadonlySet<string> } | null | undefined): "main" | "on" | "both" | null {
   if (!mm) return null;
   const a = mm.main.has(id), b = mm.on.has(id);
-  return a || b ? `${MAT_MISS_WHY}（${a && b ? "両方" : a ? "main だけ" : "全部 on だけ"}・鍵が要る読みの控えが無かった）` : null;
+  return a && b ? "both" : a ? "main" : b ? "on" : null;
+}
+/** 片方でも鍵が要る読みが欠けた問題の訳（純関数・無ければ null） */
+export function matMissWhyOf(id: string, mm: { main: ReadonlySet<string>; on: ReadonlySet<string> } | null | undefined): string | null {
+  const side = matMissSideOf(id, mm);
+  return side ? `${MAT_MISS_WHY}（${side === "both" ? "両方" : side === "main" ? "main だけ" : "全部 on だけ"}・鍵が要る読みの控えが無かった）` : null;
 }
 /** 2つの組の返信の回の段が違うか（純関数）。片方の返信の回が全部「ブレイン（下書きなし）」で、もう片方が全部「下書きの文」の時だけ（混ざった組・AIX だけの組は比べる） */
 export function stageDiffOf(main: ProblemTally | null, on: ProblemTally | null): string | null {
@@ -94,7 +99,7 @@ export function stageDiffOf(main: ProblemTally | null, on: ProblemTally | null):
   return null;
 }
 
-export type PairRow = { id: string; kind: "miss" | "guard" | "added"; watch: number; scene: string; tags: string[]; main: ProblemTally | null; on: ProblemTally | null; move: "良くなった" | "悪くなった" | "同じ" | "比べられない"; sure: "確かな悪化" | "確かな直り" | null; /** 2026-12-24 W1: 比べられない訳（段が違う） */ why?: string };
+export type PairRow = { id: string; kind: "miss" | "guard" | "added"; watch: number; scene: string; tags: string[]; main: ProblemTally | null; on: ProblemTally | null; move: "良くなった" | "悪くなった" | "同じ" | "比べられない"; sure: "確かな悪化" | "確かな直り" | null; /** 2026-12-24 W1: 比べられない訳（段が違う） */ why?: string; /** 2026-12-25 W2（#1698 ⑤）: 材料が欠けた組 */ matSide?: "main" | "on" | "both" };
 export type GroupSum = { n: number; compared: number; mainPass: number; onPass: number; mainReps: number; onReps: number; better: string[]; worse: string[]; sureWorse: string[]; sureBetter: string[]; /** 2026-12-24 W1: 段が違って比べなかった問題 */ stageDiff: string[]; /** 2026-12-24 W2（#1669）: 片方の組だけ鍵が要る読みが欠けて比べなかった問題 */ matMiss: string[] };
 export type CompareReport = { pairs: PairRow[]; all: GroupSum; miss: GroupSum; guard: GroupSum; added: GroupSum; byTag: Record<string, GroupSum>; byScene: Record<string, GroupSum>; notRun: { main: string[]; on: string[] }; skips: { main: Record<string, number>; on: Record<string, number> } };
 
@@ -117,7 +122,8 @@ export function compareGroups(o: { table: ReadonlyArray<TableRowLite>; specs: Re
     const main = tm.get(t.id) ?? null, on = to.get(t.id) ?? null;
     const a = rateOf(main ?? undefined), b = rateOf(on ?? undefined);
     const why = a == null || b == null ? null : (matMissWhyOf(t.id, o.matMiss) ?? stageDiffOf(main, on));
-    if (why) return { id: t.id, kind: t.kind, watch: t.watch, scene: t.scene, tags: t.tags, main, on, move: "比べられない" as const, sure: null, why };
+    const side = a == null || b == null ? null : matMissSideOf(t.id, o.matMiss);
+    if (why) return { id: t.id, kind: t.kind, watch: t.watch, scene: t.scene, tags: t.tags, main, on, move: "比べられない" as const, sure: null, why, ...(side ? { matSide: side } : {}) };
     const move: PairRow["move"] = a == null || b == null ? "比べられない" : b > a ? "良くなった" : b < a ? "悪くなった" : "同じ";
     const sure: PairRow["sure"] = a == null || b == null ? null : a === 1 && b === 0 ? "確かな悪化" : a === 0 && b === 1 ? "確かな直り" : null;
     return { id: t.id, kind: t.kind, watch: t.watch, scene: t.scene, tags: t.tags, main, on, move, sure };
@@ -192,4 +198,46 @@ export function reportLines(r: CompareReport, labels: { main: string; on: string
   out.push(`  数えなかった回: main ${sk(r.skips.main)}／on ${sk(r.skips.on)}`);
   if (r.all.matMiss.length) out.push(`  材料が欠けて比べなかった問題（片方でも鍵が要る読みの控えが無かった）: ${r.all.matMiss.length}（${ids(r.all.matMiss, 30)}）`);
   return out;
+}
+
+/**
+ * 2026-12-25 作業員W2（台帳 #1698 ⑤・KB c0d680dc・統括役「朝の報告の一番上に比べられない数と訳」）: 夜の比べの比べられない数と訳。
+ *   12/24 の晩は材料の欠けで比べが空になったのに、朝の1枚には出ていなかった（比べのファイルの中の matMiss を開かないと見えない）。
+ *   書くのは scripts/realmiss-table-run.ts（表の全部を比べた時）・読むのは scripts/lib/morning-cache-lines.ts（exam-cache/<この名前>）
+ */
+export const UNCOMPARABLE_FILE = "realmiss-uncomparable.json";
+export type Uncomparable = { total: number; compared: number; uncomparable: number; mat: { main: number; on: number; both: number }; stage: number; noResult: { either: number; main: number; on: number }; noCount: number; ids: string[] };
+/** 比べられなかった問題の数と訳（純関数）: 材料が欠けた（どの組か）・段が違う・結果が無い（どの組か）・数えられる回が無い */
+export function uncomparableOf(rep: { pairs: ReadonlyArray<Pick<PairRow, "id" | "move" | "why" | "main" | "on" | "matSide">> }): Uncomparable {
+  const u: Uncomparable = { total: rep.pairs.length, compared: 0, uncomparable: 0, mat: { main: 0, on: 0, both: 0 }, stage: 0, noResult: { either: 0, main: 0, on: 0 }, noCount: 0, ids: [] };
+  for (const p of rep.pairs) {
+    if (p.move !== "比べられない") { u.compared++; continue; }
+    u.uncomparable++; u.ids.push(p.id);
+    const w = p.why ?? "";
+    if (w.startsWith(MAT_MISS_WHY)) {
+      // 組は matSide（この版から）。前の版の比べのファイルは訳の文から読む
+      const side = p.matSide ?? (w.includes("（両方") ? "both" : w.includes("（main だけ") ? "main" : "on");
+      u.mat[side]++;
+    } else if (w.startsWith(STAGE_DIFF_WHY)) u.stage++;
+    else if (!p.main || !p.on) { u.noResult.either++; if (!p.main) u.noResult.main++; if (!p.on) u.noResult.on++; }
+    else u.noCount++;
+  }
+  return u;
+}
+const countsOf = (m: Readonly<Record<string, number>> | null | undefined) => {
+  const xs = Object.entries(m ?? {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  return xs.length ? xs.map(([k, n]) => `${k} ${n}`).join("・") : "0";
+};
+/** 朝の1枚の1行（純関数）。比べられない問題があれば ⚠ で始める。下ごしらえ（#1698 ①）の数えと解いた後に残った頼みも付ける */
+export function uncomparableLine(u: Uncomparable, o: { main: string; on: string; keyed?: { main: Readonly<Record<string, number>>; on: Readonly<Record<string, number>> } | null; prep?: { run?: boolean; unran?: number; total?: number; leftover?: Readonly<Record<string, number>> | null; stopped?: string } | null }): string {
+  const why: string[] = [];
+  const m = u.mat.main + u.mat.on + u.mat.both;
+  if (m) why.push(`材料が欠けた ${m}（${[u.mat.main ? `main だけ ${u.mat.main}` : "", u.mat.on ? `全部 on だけ ${u.mat.on}` : "", u.mat.both ? `両方 ${u.mat.both}` : ""].filter(Boolean).join("・")}）`);
+  if (u.stage) why.push(`段が違う ${u.stage}`);
+  if (u.noResult.either) why.push(`結果が無い ${u.noResult.either}（main ${u.noResult.main}・全部 on ${u.noResult.on}）`);
+  if (u.noCount) why.push(`数えられる回が無い ${u.noCount}`);
+  const keyed = o.keyed ? `・鍵が要る読みの欠け（回）main ${countsOf(o.keyed.main)}／全部 on ${countsOf(o.keyed.on)}` : "";
+  const p = o.prep;
+  const prep = p ? `・下ごしらえ ${p.run ? "した" : "しない"}（その日に流れていなかった ${p.unran ?? "?"}/${p.total ?? "?"}${p.leftover ? `・解いた後に残った頼み ${countsOf(p.leftover)}` : ""}${p.stopped ? `・止めた: ${p.stopped}` : ""}）` : "";
+  return `- ${u.uncomparable ? "⚠ " : ""}夜の比べ（本物の外れの表 ${o.on}／${o.main}）: 比べられない ${u.uncomparable}/${u.total}${why.length ? `（${why.join("／")}）` : ""}・比べた ${u.compared}${keyed}${prep}`;
 }

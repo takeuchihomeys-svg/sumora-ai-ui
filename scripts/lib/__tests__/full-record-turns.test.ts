@@ -1,7 +1,7 @@
 // npx tsx scripts/lib/__tests__/full-record-turns.test.ts
 // 2026-12-25 作業員W2（台帳 #1682 段1・KB b8746c44）: 全部の記録の番・合図・めがけた所・結末・記録の割り当て（作った文だけ・本番の本文は使わない）
 import assert from "node:assert/strict";
-import { fullTurnsOf, customerSignalsOf, monthsAheadOf, aimOfAct, materialGapsAt, convEndOf, nextMilestoneOf, assignRecords, compressSeq, majorityOf, dedupePressedAix, turnSceneOf, preTurnStateInput, yardOf, forecastFieldsOf, pairedAgreeDiff, unitCountsOf, FOLLOWUP_GAP_MS, FULL_RECORD_METRIC, type FMsg } from "../full-record-turns";
+import { fullTurnsOf, customerSignalsOf, applyIntentOf, SIGNALS, monthsAheadOf, aimOfAct, materialGapsAt, convEndOf, nextMilestoneOf, assignRecords, compressSeq, majorityOf, dedupePressedAix, turnSceneOf, preTurnStateInput, yardOf, forecastFieldsOf, pairedAgreeDiff, unitCountsOf, FOLLOWUP_GAP_MS, FULL_RECORD_METRIC, type FMsg } from "../full-record-turns";
 import type { CustomerStateInput } from "../../../app/lib/customer-state";
 import { guideTurnsOf } from "../guide-measure";
 
@@ -60,6 +60,22 @@ t("合図: 8つの語の決まり（写真を見たいは部屋を見たいに�
   assert.deepEqual(customerSignalsOf("ありがとうございます", { atMs: A, silentH: 72 }), ["返事が止まった"], "追客の番: こちらの前の通から72時間お客様の返事が無い");
   assert.deepEqual(customerSignalsOf("ありがとうございます", { atMs: A, silentH: 30 }), ["その他"], "48時間より短い");
   assert.deepEqual(customerSignalsOf("内覧したいけど初期費用が気になる", { atMs: A, silentH: null }), ["部屋を見たい", "費用を気にする"], "並びは統括役の並び");
+});
+
+t("合図: 申込の意思（W1 の頼み・駅の中の状態 apply_intent に揃える・費用を抑えたい／日程を決めたい／ほかの申込は付けない）", () => {
+  const A = Date.parse(at(0));
+  assert.deepEqual([...SIGNALS], ["部屋を見たい", "費用を気にする", "遠方", "比べている", "入居が先", "家族と相談", "返事が止まった", "申込の意思", "その他"], "前の7つの並びは変えず「その他」の前");
+  for (const x of ["申込したいです", "こちらの物件で申し込みをしても大丈夫ですか", "お申込みさせて頂きたいです", "契約したいです", "ここに決めます", "203号室でお願いします", "このお部屋にしたいです", "決めたいと思っています", "押さえてもらえますか", "仮押さえできますか", "申込お願いします", "この部屋を抑えてもらえますか", "抑えておいて頂けますか", "押さえておいてください", "こちらに決めました", "203号室を先に抑えたいです"])
+    assert.equal(applyIntentOf(x), true, x);
+  for (const x of ["初期費用を抑えたいです", "家賃は抑えたい", "内覧の日程を決めたいです", "引越し日を決めたい", "電気の申込します", "申込が入っていますか", "申込の流れを教えてください", "申込しました", "まだ決めていません", "ネット回線の申し込みしたい", "連絡は明日にします",
+    // 12/25 03時 本番の全部の記録の語の数えから（抑えたい の多くは費用・こちらでお願い は日時の候補への返事）
+    "なるべく抑えたいです", "5万以内に抑えたい", "安く抑えられますか", "できるだけ抑えてもらえると助かります", "こちらでお願いします", "ここにします", "内覧してから決めたい", "見学の日を決めたいです"])
+    assert.equal(applyIntentOf(x), false, x);
+  assert.equal(applyIntentOf("日程を決めたいです。こちらで申込したいです"), true, "文ごとに見る（外す語が別の文にあっても消さない）");
+  assert.equal(applyIntentOf("初期費用が少し高いです。抑えてもらえますか"), false, "頼む形の抑えは前の文の費用の語でも外す");
+  assert.equal(applyIntentOf("初期費用が少し高いです。この部屋を抑えてもらえますか"), true, "物の語のある抑えは前の文が費用でも残す");
+  assert.deepEqual(customerSignalsOf("申込したいのですが初期費用が気になります", { atMs: A, silentH: null }), ["費用を気にする", "申込の意思"]);
+  assert.deepEqual(customerSignalsOf("ここに決めます", { atMs: A, silentH: null }), ["申込の意思"], "合図なし（その他）にならない");
 });
 
 t("入居が先: 入居・引越の行の N月が2か月以上先・まだ先 等の語（日付の内覧の話は数えない）", () => {

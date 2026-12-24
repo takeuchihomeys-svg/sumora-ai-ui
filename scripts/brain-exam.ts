@@ -90,6 +90,7 @@ import { verifyCopy, type CopyVerdict } from "./lib/exam-copy-check";
 import { isNoLineTestConversation, isTestOnlyConversation, NO_LINE_TEST_CONVERSATIONS } from "../app/lib/test-conversations";
 // 2026-11-05 作業員8（弱い所 314・統括役の了承の 1）: 試験の入力を決まった形に（時計を問題ごとに固定・本番 DB の育つ材料をその日の写しに固定）
 import { frozenSceneNow, frozenClockOn, frozenClockAllOn, dbSnapshotOn, installDbSnapshot, snapshotDay, examClockAnchorOn, CLOCK_ANCHOR_LAG_MS, type SnapshotStats } from "./lib/exam-frozen-input";
+import { markNearRan, snapDayOf } from "./lib/exam-near-prep";
 import { decideBasePin, defaultOnFromSubjects, touchesExam, nightPinUpdate, type NightlyRecord } from "./lib/exam-base-pin";
 import { essenceOverride } from "./lib/exam-essence";
 import { readLedger, rowFromReusedId } from "./lib/exam-id-ledger";
@@ -2449,6 +2450,8 @@ async function main() {
       }
     }
     mark("cleanup"); (row as ResultRow & { timing?: Record<string, number> }).timing = { ...tm, reused: fx && S().held === fx ? 1 : 0 };
+    // 2026-12-25 作業員W2（#1698 ③・KB c0d680dc）: この写しの日にこの問題が流れた印（近い番の頼みはこの回で作られた＝表の下ごしらえの数え・scripts/lib/exam-near-prep.ts）。失敗の行は置かない
+    if (dbSnap && !row.error) markNearRan(join(examCacheRoot(), "db-snapshot"), snapDayOf(process.env), p.id, { label: LABEL, keyedMiss: Object.values(dbSnap.skipKeyed ?? {}).reduce((x, y) => x + y, 0) - keyedBefore });
     // 10/09: 条件の行が混ざった回は数えずに回し直す（最大2回・それでも混ざったら印を付けて残す）
     if (row.pcMismatch?.length && !row.error) {
       const k = `${p.id}#${rep}`, n = pcRetries.get(k) ?? 0;
