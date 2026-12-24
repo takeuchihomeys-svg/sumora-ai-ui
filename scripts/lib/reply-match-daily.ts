@@ -14,14 +14,18 @@
 //   一番の数（返信の一致）＝竹内さんの返信の番のうち、AI も返信で中身が一致した割合（100% が目標）
 import { classifyEdit } from "../../app/lib/edit-diff";
 import { DRAFT_SKIP_STATUSES } from "../../app/lib/conversation-status";
-import { aixTurnByText, aixContentByText } from "../../app/lib/aix-by-text-turn";
+import { aixTurnByText, aixContentByText, aixSameTextTurn, aixEstimateSentByText } from "../../app/lib/aix-by-text-turn";
 import { stagedOnGlobal } from "../../app/lib/staged-global";
-import { burstRouteOf, replyMatchBurstRouteOn } from "./reply-match-burst-route"; // 2026-12-23 W1（REPLY_MATCH_BURST_ROUTE・既定 off）
+import { burstRouteOf, replyMatchBurstRouteOn, staffTextsOf, inBurst } from "./reply-match-burst-route"; // 2026-12-23 W1（REPLY_MATCH_BURST_ROUTE・既定 off）
 
 /** 2026-12-21 W2: AI は AIX・スタッフは AIX の中身を手打ちの番を判断の一致に数える（既定 off・段の表 REPLY_MATCH_AIX_BY_TEXT） */
 export const replyMatchAixByTextOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_BY_TEXT", env);
 /** 2026-12-24 W1（統括役 12/24・型E 12問）: ブレインの AIX と同じ種類の中身（申込の受け・保証会社・費用の内訳・内覧の予定の別の言い方）の手打ちも一致に数える（既定 off・段の表 REPLY_MATCH_AIX_BY_TEXT_KINDS・aix-by-text-turn.aixContentByText） */
 export const replyMatchAixByTextKindsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_BY_TEXT_KINDS", env);
+/** 2026-12-24 W1（統括役 12/24「一致の物差しの穴2つ」(a)）: AI は AIX・スタッフの手打ちが AI の下書きと同じ文（見張りの文の近さ exact／acts_equal_close）の番を一致に（既定 off・段の表 REPLY_MATCH_AIX_SAME_TEXT・aix-by-text-turn.aixSameTextTurn） */
+export const replyMatchAixSameTextOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_SAME_TEXT", env);
+/** 2026-12-24 W1（統括役 12/24「一致の物差しの穴2つ」(b)）: AI は見積書の AIX・スタッフは返事のまとまりで見積書を手で送った（過去形の送った文）番を一致に（既定 off・段の表 REPLY_MATCH_AIX_ESTIMATE_BY_TEXT・aix-by-text-turn.aixEstimateSentByText） */
+export const replyMatchAixEstimateByTextOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_ESTIMATE_BY_TEXT", env);
 /**
  * 2026-12-21 W2（統括役の頼み・型F と型M）: AI は返信・スタッフも同じ中身の文を送り（見張りの文の判定が same／same_meaning）、その後で AIX を押した番。
  *   後の AIX は次の手（確認の結果・見積書・内覧の後の挨拶・条件のヒアリング）で、この番の判断は返信どおり。今は押した AIX があるだけで道が違うと数えていた
@@ -132,7 +136,11 @@ export function classifyTurn(t: WatchTurn, isTest: (cid: string) => boolean = ()
     ? aixTurnByText({ verdict: t.verdict, reason, brainAction: t.brain_action, staffTexts }) : null;
   const byKind = aiRoute === "aix" && staffRoute === "reply" && !byText && replyMatchAixByTextKindsOn() ? aixContentByText(t.brain_action, staffTexts) : null; // 2026-12-24 W1（既定 off）
   const laterAix = replyMatchLaterAixOn() && laterAixAfterSameText({ aiRoute, staffRoute, verdict: t.verdict, reason });
-  const judgeMatch = reason === "two_stage_fulfilled" || !!byText || !!byKind || laterAix || !!br?.twoStageFulfilled ? true : staffRoute === aiRoute;
+  // 2026-12-24 W1（既定 off・(a) 同じ文／(b) 見積書を手で送った・まとまりの手打ちだけ）
+  const aixWhenReply = aiRoute === "aix" && staffRoute === "reply";
+  const sameText = aixWhenReply && replyMatchAixSameTextOn() && aixSameTextTurn({ verdict: t.verdict, reason, draft: t.draft_last });
+  const estimateSent = aixWhenReply && replyMatchAixEstimateByTextOn() && aixEstimateSentByText(t.brain_action, staffTextsOf(t).filter(inBurst).map((x) => x.text));
+  const judgeMatch = reason === "two_stage_fulfilled" || !!byText || !!byKind || laterAix || sameText || estimateSent || !!br?.twoStageFulfilled ? true : staffRoute === aiRoute;
   let content: TurnClass["content"] = null, edit: TurnClass["edit"] = null, sim: number | null = null, cause: Cause | null = null;
   if (staffRoute === "reply") {
     const draft = String(t.draft_last ?? "").trim();

@@ -57,7 +57,7 @@ t("型の字ごと: 型E は BURST＋AIX_BY_TEXT で判断の一致・型F は2�
 const tr = transitions(cats.old, cats.burst, ids);
 t("移り: 古い→BURST の移りが多い順に id 付きで出る", tr.length === 3 && tr.every((x) => x.n === 1) && tr.some((x) => x.from === "judge_miss:aix_as_reply" && x.to === "skip:greeting_only" && x.ids.join() === "5"));
 // 2026-12-24 W1（統括役 12/24「KINDS も入れた時の列を並べる・数え方は変えない」・文は作り物）: 列 all4（3本全部＋AIX_BY_TEXT_KINDS）
-t("列 all4 は 3本全部＋KINDS・主な列の最後に並ぶ", (() => { const c = COLUMNS.find((x) => x.key === "all4"); return !!c && c.on.length === 4 && c.on.includes("REPLY_MATCH_AIX_BY_TEXT_KINDS") && COLUMNS.find((x) => x.key === "all3")!.on.every((s) => c.on.includes(s)) && MAIN_COLUMNS.join() === "old,burst,burst_text,all3,all4"; })());
+t("列 all4 は 3本全部＋KINDS・主な列の最後に並ぶ", (() => { const c = COLUMNS.find((x) => x.key === "all4"); return !!c && c.on.length === 4 && c.on.includes("REPLY_MATCH_AIX_BY_TEXT_KINDS") && COLUMNS.find((x) => x.key === "all3")!.on.every((s) => c.on.includes(s)) && MAIN_COLUMNS.slice(0, 5).join() === "old,burst,burst_text,all3,all4"; })());
 {
   // 8: AI は保証会社の AIX・スタッフは同じ種類の中身（保証会社の種類）を手打ち → KINDS だけが一致に（前の列は外れのまま）
   const r8 = row(8, { brain_reply_mode: "aix", brain_action: "guarantor_info", verdict: "different", verdict_detail: vd({ reason: "aix_but_text", path: "AIX", brain_aix: "guarantor_info", draft_acts: [], staff_acts: [] }), staff_texts: [{ text: "保証会社は独立系の保証会社となります！！", at: at(4), burst: true }] });
@@ -69,5 +69,29 @@ t("列 all4 は 3本全部＋KINDS・主な列の最後に並ぶ", (() => { cons
   t("KINDS: 前の列は env に =on があっても動かない（KINDS を off に決めて回す）", (() => { process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS = "on"; try { return catKey(classifyWith(rowsK, COLUMNS.find((c) => c.key === "all3")!.on, isTest).map(catOf)[idsK.indexOf(8)]) === "judge_miss:scene"; } finally { delete process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS; } })());
   t("KINDS: env は呼んだ後に戻る", process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS === undefined);
   t("KINDS: 前の作り物の番では 3本の上で KINDS が変える番は 0", ov.kindsOnTopOfAll3 === 0);
+}
+// 2026-12-24 W1（統括役 12/24「一致の物差しの穴2つ」・文は作り物）: 列 all5（＋AIX_SAME_TEXT）・all6（＋AIX_ESTIMATE_BY_TEXT）
+{
+  // 9: AI は条件のヒアリングの AIX・スタッフは下書きと同じ文を手打ち（見張りは exact）→ all5 で一致
+  const r9 = row(9, { brain_reply_mode: "aix", brain_action: "condition_hearing", verdict: "same", draft_last: "下記のフォーマットにご入力ください！！", verdict_detail: vd({ reason: "exact", path: "AIX", brain_aix: "condition_hearing" }), staff_texts: [{ text: "下記のフォーマットにご入力ください！！", at: at(3), burst: true }] });
+  // 10: AI は待ち合わせの AIX・従業員の言い回し（acts_equal_employee_wording）→ all6 でも外れのまま
+  const r10 = row(10, { brain_reply_mode: "aix", brain_action: "meeting_place", verdict: "same_meaning", draft_last: "本日のご案内を16時に変更できるか確認させて頂きます！！", verdict_detail: { staff_writer: "employee", reason: "acts_equal_employee_wording", path: "AIX" }, staff_texts: [{ text: "本日のご案内を16時に変更させていただきます！！", at: at(3), burst: true }] });
+  // 11: AI は見積書の AIX・まとまりで見積書を手で送った（過去形）→ all6 で一致
+  const r11 = row(11, { brain_reply_mode: "aix", brain_action: "estimate_sheet", verdict: "different", verdict_detail: vd({ reason: "aix_but_text", path: "AIX", brain_aix: "estimate_sheet" }), staff_texts: [{ text: "サンプル荘101号室のお見積書お送りさせていただきました！！\nお手隙の際にご査収ください！！", at: at(6), burst: true }] });
+  // 12: AI は見積書の AIX・まとまりは約束・後で AIX＋添え書き → all6 でも外れのまま
+  const r12 = row(12, { brain_reply_mode: "aix", brain_action: "estimate_sheet", verdict: "partial", draft_last: "御見積書を作成しお送りさせて頂きます！！", verdict_detail: vd({ reason: "fact_one_side", path: "AIX", brain_aix: "estimate_sheet" }), staff_texts: [{ text: "サンプル荘101号室の御見積書を作成しお送りさせて頂きます！！", at: at(5), burst: true }, { text: "お見積書お送りさせていただきました！！ご査収ください！！", at: at(300), burst: false }], staff_aix: [{ aix_type: "estimate_sheet", at: at(299), burst: false }] });
+  const rowsS = [...rows, r9, r10, r11, r12]; const idsS = rowsS.map((r) => r.id);
+  const catsS = Object.fromEntries(COLUMNS.map((c) => [c.key, classifyWith(rowsS, c.on, isTest).map(catOf)])) as Record<ColumnKey, Cat[]>;
+  const ks = (col: ColumnKey, id: number) => catKey(catsS[col][idsS.indexOf(id)]);
+  t("列 all5・all6 は 4本全部＋1本ずつ・主な列の最後に並ぶ", (() => { const c5 = COLUMNS.find((x) => x.key === "all5")!, c6 = COLUMNS.find((x) => x.key === "all6")!, c4 = COLUMNS.find((x) => x.key === "all4")!;
+    return c5.on.length === 5 && c5.on.includes("REPLY_MATCH_AIX_SAME_TEXT") && c4.on.every((s) => c5.on.includes(s)) && c6.on.length === 6 && c6.on.includes("REPLY_MATCH_AIX_ESTIMATE_BY_TEXT") && c5.on.every((s) => c6.on.includes(s)) && MAIN_COLUMNS.join() === "old,burst,burst_text,all3,all4,all5,all6"; })());
+  t("SAME_TEXT: 9 は 4本全部まで判断の外れ・5本で一致", ks("all4", 9) === "judge_miss:scene" && ks("all5", 9) === "match" && ks("all6", 9) === "match");
+  t("SAME_TEXT: 従業員の言い回しの 10 は 6本全部でも外れ", ks("all6", 10) === "judge_miss:scene");
+  t("ESTIMATE: 11 は 5本まで判断の外れ・6本全部で一致", ks("all5", 11) === "judge_miss:scene" && ks("all6", 11) === "match");
+  t("ESTIMATE: まとまりは約束・後で AIX＋添え書きの 12 は 6本全部でも外れ", ks("all6", 12) === "judge_miss:scene");
+  const ovS = overlapOf(idsS, catsS);
+  t("重なり: 4本の上で SAME_TEXT が変えるのは 9 だけ・5本の上で ESTIMATE が変えるのは 11 だけ", ovS.sameTextOnTopIds.join() === "9" && ovS.estimateOnTopIds.join() === "11");
+  t("前の列は env に =on があっても動かない（2本を off に決めて回す）", (() => { process.env.REPLY_MATCH_AIX_SAME_TEXT = "on"; process.env.REPLY_MATCH_AIX_ESTIMATE_BY_TEXT = "on"; try { const c4 = classifyWith(rowsS, COLUMNS.find((c) => c.key === "all4")!.on, isTest).map(catOf); return catKey(c4[idsS.indexOf(9)]) === "judge_miss:scene" && catKey(c4[idsS.indexOf(11)]) === "judge_miss:scene"; } finally { delete process.env.REPLY_MATCH_AIX_SAME_TEXT; delete process.env.REPLY_MATCH_AIX_ESTIMATE_BY_TEXT; } })());
+  t("前の作り物の番（1〜8）では 2本が変える番は 0", ov.sameTextOnTopOfAll4 === 0 && ov.estimateOnTopOfAll5 === 0 && [1, 2, 3, 4, 5, 6, 7].every((id) => ks("all6", id) === ks("all4", id)));
 }
 console.log(`reply-match-columns: ${n} 件 OK`);

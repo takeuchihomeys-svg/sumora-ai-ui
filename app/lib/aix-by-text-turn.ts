@@ -89,3 +89,44 @@ export function aixContentByText(brainAction: string | null | undefined, staffTe
   }
   return null;
 }
+
+// 2026-12-24 W1（統括役 12/24「一致の物差しの穴2つ」(a)・KB 246945a7）: AI は AIX・スタッフはまとまりで押さずに手打ち、その手打ちが AI の下書きと同じ文の番。
+//   見張り（line-watch-judge）は AI の AIX の番でも、まとまりで押さず手打ちを送った時は下書きと返事のまとまりの文の近さ（judgeText）で判定する。
+//   返信の番の中身の一致と同じ物差し。その理由が exact（同じ文）か acts_equal_close（言った事が同じで、似ている度 SAME_MEANING_SIM 0.5 か残り SAME_MEANING_KEPT 0.6 以上）の番は、
+//   AI が出した物（約束の文・条件のヒアリングの形）をスタッフがそのまま送った＝判断の一致。30日の 4本全部で判断の外れの AI の AIX→手打ち 47番のうち 11番
+//   （条件のヒアリングの2番を含む）を目で読み、11番とも手打ちが下書きどおりだった＝誤り0。
+//   acts_equal_employee_wording（言い回しが遠いのを従業員の書き方として一致にした物）は入れない。実物 20380 は、下書きが「時刻を変えられるか確認」で、
+//   スタッフは「時刻を変えました」と送った。確認の約束と済んだ事で、本物の外れ（決め 95a09d19「時間の変更は内覧日調整」）。
+//   既定 off（REPLY_MATCH_AIX_SAME_TEXT・段の表）。記録だけの物差し（ブレインの判断・文は変えない）。
+export const AIX_SAME_TEXT_REASONS: ReadonlySet<string> = new Set(["exact", "acts_equal_close"]);
+export function aixSameTextTurn(o: { verdict: string | null; reason: string; draft: string | null | undefined }): boolean {
+  return (o.verdict === "same" || o.verdict === "same_meaning") && AIX_SAME_TEXT_REASONS.has(o.reason) && !!String(o.draft ?? "").trim();
+}
+
+// 2026-12-24 W1（統括役 12/24「一致の物差しの穴2つ」(b)・KB 246945a7）: スタッフが見積書を手で送った番を、見積書の AIX と同じ種類に読む（KINDS に見積の種類が無かった）。
+//   実物を読んだ（30日・軽い読み）: AI が見積書の AIX の番で、判断の外れの手打ちに「見積書お送りさせていただきました…ご査収ください」があった5番
+//   （20869・21740・23107・26856・19921）は、メッセージの表で見ると5番とも見積書は AIX（見積書）で送っていた。押したのはまとまりの後で、手打ちはその AIX の
+//   1分以内の添え書きだった。手で見積書を送った番ではない。30日の全会話でも、手打ちの「見積書…お送り…ました」34通のうち 33通は AIX の 15分以内の添え書きだった。
+//   手の画像と一緒だった1通は、AI の AIX が物件確認した（見張りの理由で一致済み）だった。
+//   後の AIX は番の道にしない（REPLY_MATCH_BURST_ROUTE ①「後の AIX（前の番の約束の見積書）は番の道にしない」）。後の添え書きを数えて一致にすると、① を裏から崩す。
+//   そのため当てるのは返事のまとまりの手打ちだけ（まとまりで AIX を押していない番＝道が返信の時）。見積書を送った過去形
+//   （お送り・送付・添付・同封…ました）だけを当てる。次は当てない（決めの言葉が無いので保守的に）:
+//   約束（お送りさせていただきます）・「となります」（30日の送った体 33通のうち5通・AIX の添え書きにもある）・作成しました・
+//   前に送った物の振り返り（見積書のすぐ前の 先ほど・昨日／でしょうか）・確認の約束。30日の手打ちの送った体 33通のうち 28通に当たる。
+//   手の画像と一緒の1通（25008）にも当たる。
+//   既定 off（REPLY_MATCH_AIX_ESTIMATE_BY_TEXT・段の表）。記録だけの物差し（ブレインの判断・文は変えない）。
+export const ESTIMATE_SENT_AIX: ReadonlySet<string> = new Set(["estimate_sheet"]);
+const ESTIMATE_SENT_RE = /(?:御|お)?見積(?:書|もり|り)(?:を)?[^\n。！!？?]{0,6}?(?:お送り|送付|添付|同封)(?:させて(?:頂|いただ)き|いたし|致し|し)ました/;
+// 振り返りの語は見積書のすぐ前だけ（「先ほどお見積書お送りしました」＝前に送った物の話）。「昨日ご内覧いただいた〇〇号室のお見積書をお送りしました」は送った文（実物の形）
+const ESTIMATE_LOOKBACK_RE = /(?:先日|昨日|先程|先ほど|以前|前回)[^\n。！!？?]{0,4}(?:御|お)?見積|でしょうか/;
+/** ブレインの AIX が見積書で、スタッフの返事のまとまりの手打ちに、見積書を送った文（過去形）があるか（まとまりの手打ちだけを渡す） */
+export function aixEstimateSentByText(brainAction: string | null | undefined, burstTexts: readonly string[]): boolean {
+  if (!ESTIMATE_SENT_AIX.has(String(brainAction ?? "").split("/")[0])) return false;
+  for (const t of burstTexts) {
+    for (const line of String(t ?? "").normalize("NFKC").split(/(?<=[。！!？?])|\n/).map((x) => x.trim()).filter(Boolean)) {
+      if (CHECK_RE.test(line) || ESTIMATE_LOOKBACK_RE.test(line)) continue;
+      if (ESTIMATE_SENT_RE.test(line)) return true;
+    }
+  }
+  return false;
+}
