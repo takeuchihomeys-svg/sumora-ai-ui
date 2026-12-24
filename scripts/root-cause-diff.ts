@@ -36,6 +36,9 @@ const EXAMPLES = Number(arg("examples", "5"));
 const CACHE = arg("cache", join(process.cwd(), "..", "..", "exam-cache", "root-cause"));
 const EARLIEST = "2026-05-01T00:00:00Z";
 const SOURCE = "root-cause-diff";
+// 2026-12-24 W2（#1665）: 物差しの版。この日から 気遣い・名乗り・探す約束・内覧の誘い・申込の後の番・待ち合わせ・古い判断 を読み違い（read:missing_*）に数えない
+//   （同じ30日で read:missing_answer 17→2・missing_proposal 9→2・missing_next 12→14・3つの合計 38→18）＝数が落ちたのは物差しの直しで、質が上がったのではない
+const RULER = "2026-12-24-w2-1665";
 
 const L: LedgerLookup = {
   ofExit: (e) => { const r = ledgerOfExit(e); return r ? { id: r.id, layer: r.layer } : null; },
@@ -43,7 +46,9 @@ const L: LedgerLookup = {
 };
 
 type Ex = { id: string; conversation_id: string; created_at: string; customer_message: string | null; ai_draft: string; sent_reply: string;
-  raw: string | null; ee: unknown; bdir: string | null; erd: string | null; cell: string | null; misses: unknown; lsh: string | null; mats: string | null; scm: string | null; bsd: string | null; bdm: string | null; bss: string | null };
+  raw: string | null; ee: unknown; bdir: string | null; erd: string | null; cell: string | null; misses: unknown; lsh: string | null; mats: string | null; scm: string | null; bsd: string | null; bdm: string | null; bss: string | null;
+  /** 2026-12-24 W2（#1665）: 番の本質の出所（turnContract.source）・お礼の型（isGratitudeReplyTPO） */
+  tcs?: string | null; grat?: string | null };
 
 /** 名前（〇〇さん・様）・電話・住所を伏せる */
 const NAME_HON_RE = /[一-龥ぁ-んァ-ヶーA-Za-zＡ-Ｚａ-ｚ]{1,12}(?=さん|様|ちゃん|くん)/g;
@@ -118,7 +123,7 @@ async function main() {
   const rows: Ex[] = [];
   for (let off = 0; ; off += 200) {
     const { data, error } = await sb.from("ai_reply_examples")
-      .select("id, conversation_id, created_at, customer_message, ai_draft, sent_reply, raw:reply_context_snapshot->postprocess->>rawGen, ee:reply_context_snapshot->postprocess->exitEdits, bdir:reply_context_snapshot->>brainReplyDirection, erd:reply_context_snapshot->>effectiveReplyDirection, cell:reply_context_snapshot->turnPair->>ruleId, misses:reply_context_snapshot->turnContract->misses, lsh:reply_context_snapshot->>lastStaffMsgHead, mats:reply_context_snapshot->>materials, scm:reply_context_snapshot->>sceneMaterials, bsd:reply_context_snapshot->>brainStrategyDirection, bdm:reply_context_snapshot->>brainDirMissing, bss:reply_context_snapshot->>brainStrategySource")
+      .select("id, conversation_id, created_at, customer_message, ai_draft, sent_reply, raw:reply_context_snapshot->postprocess->>rawGen, ee:reply_context_snapshot->postprocess->exitEdits, bdir:reply_context_snapshot->>brainReplyDirection, erd:reply_context_snapshot->>effectiveReplyDirection, cell:reply_context_snapshot->turnPair->>ruleId, misses:reply_context_snapshot->turnContract->misses, lsh:reply_context_snapshot->>lastStaffMsgHead, mats:reply_context_snapshot->>materials, scm:reply_context_snapshot->>sceneMaterials, bsd:reply_context_snapshot->>brainStrategyDirection, bdm:reply_context_snapshot->>brainDirMissing, bss:reply_context_snapshot->>brainStrategySource, tcs:reply_context_snapshot->turnContract->>source, grat:reply_context_snapshot->>isGratitudeReplyTPO")
       .gte("created_at", from).lt("created_at", to).eq("was_ai_modified", true).not("entry_source", "like", "aix%").not("ai_draft", "is", null).not("sent_reply", "is", null)
       .order("created_at", { ascending: true }).range(off, off + 199);
     if (error) { console.error("読めない:", error.message); process.exit(1); }
@@ -153,7 +158,11 @@ async function main() {
   const out: TurnOut[] = [];
   const reconnect: ReconnectRow[] = []; // --reconnect: 読み違いの番 → exam-cache/root-cause/reconnect-<日>.json（12/11 統括役 04:20 の下書き・つなぎは別）
   const eyes: Array<{ id8: string; conv8: string; customer: string; bdir: string; erdHead: string; raw: string; draft: string; sent: string; verdicts: TurnOut["verdicts"] }> = [];
+  // 2026-12-24 W2（#1665）: 同じ会話の前の番と同じブレインの方向＝古い判断の使い回し（758091e4 は朝の内覧の前の方向を夕方の内覧の後に使っていた）
+  const prevBdir = new Map<string, string>();
   for (const r of turns) {
+    const repeated = !!r.bdir && prevBdir.get(r.conversation_id) === r.bdir;
+    if (r.bdir) prevBdir.set(r.conversation_id, r.bdir);
     const t: RootTurn = {
       customer: String(r.customer_message ?? ""), draft: String(r.ai_draft), sent: String(r.sent_reply), rawGen: firstRaw(r.raw),
       // 12/10: last_brain_meta の方針で生成した番は brainStrategyDirection に残る（それより前の番は理由だけ brainStrategySource で分ける）
@@ -163,6 +172,8 @@ async function main() {
       brainAix: lastBefore(dsOf.get(r.conversation_id), r.created_at)?.aix ?? null,
       brainPicker: lastBefore(dsOf.get(r.conversation_id), r.created_at)?.picker ?? null,
       knownText: [r.lsh, r.mats, r.scm].filter(Boolean).join("\n"),
+      brainStale: (!r.bdir && !!r.bsd) || repeated,
+      brainBlocked: r.tcs !== "brain" && r.grat === "true",
     };
     const items = LLM_BUDGET > 0 ? await llmDiffs(t, spent) : null;
     const res = readTurn(t, L, items ?? undefined);
@@ -233,12 +244,12 @@ async function main() {
     const pastKeys = existsSync(pastF) ? (JSON.parse(readFileSync(pastF, "utf8")) as { keys: Record<string, { n: number }> }).keys : {};
     for (const l of ROOT_LAYERS) {
       const c = byLayer.get(l) ?? { all: 0, tk: 0, pregen: 0 };
-      up.push({ day, metric: `root_layer:${l}`, scope: "all", value: c.all, n, source: SOURCE, detail: { layer: l, pregen_by_D: c.pregen, days: DAYS, llm_usd: +spent.usd.toFixed(3) } });
+      up.push({ day, metric: `root_layer:${l}`, scope: "all", value: c.all, n, source: SOURCE, detail: { layer: l, pregen_by_D: c.pregen, days: DAYS, llm_usd: +spent.usd.toFixed(3), ruler: RULER } });
       up.push({ day, metric: `root_layer:${l}`, scope: "takeuchi", value: c.tk, n: nT, source: SOURCE, detail: { layer: l } });
     }
     for (const [k, c] of ranked) {
       const [layer] = k.split(":");
-      const base = { layer, key: k.slice(layer.length + 1), examples: c.ex, ledger: c.ledger, fix: null, part: Object.entries(c.parts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null, recent7: c.recent7, total: c.all + (pastKeys[k]?.n ?? 0) };
+      const base = { layer, key: k.slice(layer.length + 1), examples: c.ex, ledger: c.ledger, fix: null, part: Object.entries(c.parts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null, recent7: c.recent7, total: c.all + (pastKeys[k]?.n ?? 0), ruler: RULER };
       up.push({ day, metric: `${fixedNow(c) ? "root_layer_fixed" : "root_layer"}:${k}`, scope: "all", value: c.all, n, source: SOURCE, detail: base });
       if (c.tk) up.push({ day, metric: `${fixedNow(c) ? "root_layer_fixed" : "root_layer"}:${k}`, scope: "takeuchi", value: c.tk, n: nT, source: SOURCE, detail: base });
     }
