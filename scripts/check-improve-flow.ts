@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
 import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact, type FullRecordFact } from "./lib/improve-flow-bottlenecks";
+import type { ExamSpareFact, SpareRunLine, SpareGateLine } from "./lib/exam-openai-spare"; // 2026-12-25 作業員W2（#1680）
 import { stationMapServable } from "../app/lib/station-miss-learn";
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
@@ -164,6 +165,14 @@ export function fullRecordFacts(dir = join(examCacheRoot(), "full-record")): Ful
     const s = JSON.parse(readFileSync(join(dir, "summary.json"), "utf8")) as { at?: string; turns?: number; notInGuide?: number; aixFirst?: number; afterOther?: number; followup?: number; dedup?: unknown };
     return s.at ? { at: s.at, turns: Number(s.turns ?? 0), notInGuide: Number(s.notInGuide ?? 0), aixFirst: Number(s.aixFirst ?? 0), afterOther: Number(s.afterOther ?? 0), ...(s.followup != null ? { followup: Number(s.followup) } : {}), dedup: !!s.dedup } : null;
   } catch { return null; }
+}
+/** 2026-12-25 作業員W2（#1680・KB 061d883d）: 試験の OpenAI の余りの記録（llm-test-harness が runs.jsonl・関所が gate.jsonl に1回1行・本文なし）。runs.jsonl が無ければ null。新しい 500行だけ */
+export function examSpareFacts(dir = join(examCacheRoot(), "openai-spare")): ExamSpareFact | null {
+  const lines = <T>(f: string): T[] => {
+    try { return readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean).slice(-500).flatMap((l) => { try { return [JSON.parse(l) as T]; } catch { return []; } }); } catch { return []; }
+  };
+  if (!existsSync(join(dir, "runs.jsonl"))) return null;
+  return { runs: lines<SpareRunLine>("runs.jsonl"), gates: lines<SpareGateLine>("gate.jsonl") };
 }
 export function localBrainNullFacts(nowMs: number, dirs = brainExamResultDirs()): ExamNullGroup[] | null {
   try {
@@ -791,6 +800,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     examThinking,
     fullRecord: fullRecordFacts(), // 2026-12-25 作業員W2（#1682 段1）
     strategyBuiltOff,
+    examSpare: examSpareFacts(), // 2026-12-25 作業員W2（#1680）
     selfImprove,
     selfImproveSections,
     nightDbReads,
