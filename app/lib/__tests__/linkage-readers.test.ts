@@ -6,7 +6,7 @@ import * as path from "path";
 import { LINKAGE_GAP_SOURCES, SINKS, LEGACY_SINKS, SINK_JA, rankGaps, gapTopLines, type GapSource, type Sink } from "../linkage-gap-matrix";
 import { NEW_SINKS, SOURCE_MARKS, READER_CELLS, KB_RULES_SOURCE } from "../linkage-reader-cells";
 import { SINK_READERS, sinkKindOf, sinkOfStrategyReader, codeLinesOf, hasMark, findMark, staleReaderCells, readerTable, sinkCounts, readerTableLines, type ReadText } from "../linkage-readers";
-import { STRATEGY_CHAIN } from "../strategy-table";
+import { STRATEGY_CHAIN, strategyChainReaders } from "../strategy-table";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, info = "") => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}${info ? `\n      ${info}` : ""}`); } };
@@ -18,7 +18,10 @@ t("受け取る側は14（今の7つ＋足す6つ＋strategy）・並びは今�
 t("どの読み手にも日本語の名前と読み手の行がある", SINKS.every((k) => !!SINK_JA[k] && !!SINK_READERS[k] && SINK_READERS[k].files.length > 0 && !!SINK_READERS[k].inputs && !!SINK_READERS[k].arrival));
 t("測る側は影の比べと試験だけ", SINKS.filter((k) => sinkKindOf(k) === "measure").join(",") === "shadow,exam");
 {
-  const w1 = [...STRATEGY_CHAIN, "conductor", "second_takeuchi"].map((n) => [n, sinkOfStrategyReader(n)] as const);
+  // 2026-12-25 統括役（合流 ece57319e の食い違い）: W1 の作戦の表のたどりに分かれ道（{ either: { reply: writer, aix: aix2 } }・#1696 の後）が入った＝
+  //   1本道の前提で文字列として読むと分かれ道が null になる。W1 の strategyChainReaders で両方の腕を並べてから当てる（分かれ道の段の数も見る）
+  const w1 = [...strategyChainReaders(), "conductor", "second_takeuchi"].map((n) => [n, sinkOfStrategyReader(n)] as const);
+  t("作戦の表のたどりの分かれ道の腕も読み手に数える", STRATEGY_CHAIN.some((s) => typeof s !== "string") ? strategyChainReaders().length > STRATEGY_CHAIN.length : true);
   t("W1 の作戦の表の読み手の名前は全部受け取る側に当たる（仮の aix→aix_button・conductor→intake）", w1.every(([, s]) => s !== null) && sinkOfStrategyReader("aix") === "aix_button" && sinkOfStrategyReader("conductor") === "intake" && sinkOfStrategyReader("aix_button") === "aix_button" && sinkOfStrategyReader("nope") === null, JSON.stringify(w1));
 }
 
