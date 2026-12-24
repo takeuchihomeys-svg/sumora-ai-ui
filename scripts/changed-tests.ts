@@ -21,7 +21,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { buildRepoIndex, selectTests, untestedChanged, resultLine, summaryLine, changedTestsRecordOf, changedTestsRecordOn, CHANGED_TESTS_RUNS_FILE, type TestPick } from "./lib/changed-tests";
+import { buildRepoIndex, selectTests, untestedChanged, resultLine, summaryLine, changedTestsRecordOf, changedTestsRecordOn, copyOnlyWhyOf, CHANGED_TESTS_RUNS_FILE, type TestPick } from "./lib/changed-tests";
 import { resolveTsxCli, runTestGuarded, testBaseEnvOf, repoEnvNamesOf, knownRedTestsOf } from "./lib/run-test-file";
 import { examCacheRoot } from "./lib/llm-cassette";
 
@@ -81,6 +81,9 @@ async function main(): Promise<void> {
     return;
   }
   const knownRed = knownRedTestsOf(ROOT);
+  // 2026-12-25 統括役: node_modules の無い写しでは、cwd の node_modules を直に見る試験の落ちを「写しの都合」と分ける（lib の COPY_ONLY_SIGNS）
+  const hasNm = existsSync(join(ROOT, "node_modules"));
+  if (!hasNm) console.log("  この写しに node_modules が無い（上の階の物を使う）＝cwd の node_modules を直に見る試験の落ちは「写し」と分けて出す");
   const timeoutMs = Math.max(10, Number(val("timeout") ?? "300")) * 1000;
   const heapArg = Number(val("heap") ?? "1536");
   const ran: Array<{ pick: TestPick; mark: string }> = [];
@@ -98,8 +101,9 @@ async function main(): Promise<void> {
     const r = await runTestGuarded(p.test, guard);
     const o = { mark: r.mark === "GUARD" ? "NG" as const : r.mark, last: r.last, why: r.why };
     const kr = o.mark !== "OK" && knownRed.has(p.test);
-    console.log(resultLine(p, o, r.sec, kr) + (r.plainOnly ? "（偽の DB なしで通った）" : ""));
-    ran.push({ pick: p, mark: kr ? "既知の赤" : o.mark });
+    const cw = o.mark === "NG" && !kr ? copyOnlyWhyOf(hasNm, r.out) : null;
+    console.log(resultLine(p, o, r.sec, kr, cw) + (r.plainOnly ? "（偽の DB なしで通った）" : ""));
+    ran.push({ pick: p, mark: kr ? "既知の赤" : cw ? "写し" : o.mark });
   }
   for (const p of missing) console.log(`無い  ${p.test}（${p.via} の試験として選んだが置き場に無い＝消した試験）`);
   if (untested.length) console.log(`試験の無い変えたファイル: ${untested.join("・")}`);
