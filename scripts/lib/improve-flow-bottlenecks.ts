@@ -950,6 +950,8 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
   {
     // 2026-12-25 作業員W2（#1682 段1・統括役 12/25 0時「作戦の表をめちゃくちゃ優先」KB 0769f158）: 全部の記録の番の表が古い・地図の監査が竹内さんの番を数えていない（上の fullRecordVerdict の注）
     id: "full_record_turns",
+    // 2026-12-25 統括役（03:43 の流れの点検で、作業の行 #1682 があるのに赤が別の行 #1699 を新しく作った）: 作業の行に結ぶ
+    ledgerItem: 1682,
     label: "竹内さんの全部の記録の番の表が新しく、申込までの地図の監査がその番を数えている",
     must: `exam-cache/full-record/summary.json が ${FULL_RECORD_STALE_DAYS}日以内・地図の監査（guideTurnsOf）が数えない竹内さんの番が ${Math.round(FULL_RECORD_GUIDE_GAP_BAD * 100)}% 以下`,
     owner: "作業員W2",
