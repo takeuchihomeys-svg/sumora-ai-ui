@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-24 作業員W1（台帳 #1630・竹内さんの決め 22c3d6c9 外からの見張り）:
+  { q: "手元の PC やセッションが止まった時は誰にどこから知らせるか", gold: ["22c3d6c9"], ho: true },
+  { q: "朝の自己改善や夜の試験の記録が丸一日以上無い時の知らせ先と回数", gold: ["22c3d6c9"], ho: true },
+  { q: "手元の見張りが見張る相手と同じ PC で動いていて一緒に止まった", gold: ["22c3d6c9"], ho: true },
   // 2026-12-24 作業員W1: 竹内さんの答え 12/24 15時台（ba80c252 内覧に足す部屋の線・31118e66 内覧に足す用のピッカー・d2ea9e87 物件確認したの物件の当て・c24c84f8 確認の結果の後の質問で内覧へ）＋型 T6（e4c1bcd0）
   { q: "決まった内覧に前に送った部屋も一緒に見たいと言われた時そのまま一緒にご案内と答えてよい部屋はどれか", gold: ["ba80c252"], scene: "viewing" },
   { q: "送ってから何日たった部屋なら内覧に足す前に管理会社に空きを確かめるか", gold: ["ba80c252"], scene: "viewing" },
