@@ -34,6 +34,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { jobSpecificWhy, noHeadBlockOn, finalClaudeDayHoldOn, finalClaudeDayHoldWhy, smokeStoppedByClaudeCap, smokeEnvOf } from "./lib/exam-queue-flow";
 import { finalClaudeDailyMax, jstDayStartIso } from "../app/lib/llm-test-mode";
 import { examCacheRoot, layer1NoteOf } from "./lib/llm-cassette";
+import { preloadEnvOf, paceMachine, rpsOf as dbRpsOf } from "./lib/db-throttle.cjs";
 import { nightOutNameOf, nightOutBodyOf, nightOutDirOf, saveNightOut, pruneNightOut } from "./lib/night-out"; // 2026-12-02 作業員L 2代目: 晩の段の出力を残す
 import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業員L 2代目
 import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveRunDue, selfImproveTryMark, selfImproveDoneMark, SELF_IMPROVE_MAX_TRIES, SELF_IMPROVE_RETRY_GAP_MIN, type SelfImproveMark } from "./lib/exam-near-hook";
@@ -1123,6 +1124,17 @@ function runTsx(cwd: string, argv: string[], env: Record<string, string>, outFil
   const finalClaude = String(env.LLM_TEST_FINAL_CLAUDE ?? "").trim() === "1";
   return runNpx(cwd, ["tsx", "--env-file=.env.local", ...argv], { ...env, ...(finalClaude ? {} : { LLM_TEST_MODE: "deepseek-all" }), EXAM_DAILY_CAP_USD: process.env.EXAM_DAILY_CAP_USD ?? "30" }, outFile);
 }
+/**
+ * 2026-12-24 作業員W2（台帳 #1631）: 晩の費用0の仕事の間で、手元の全部の DB の要求が直近5分で 上限×300本 以上なら下がるまで待つ（最長10分）。
+ *   仕事の中は待たせない＝各仕事の上限時間（2〜40分）で切られない・中の時間は変わらない（1本ごとに 6／秒で待たせると、晩の117本は 50分→75分の見込み・毎朝の1枚は 20分→47分で25分の上限に当たる）。
+ *   上限は係の env か config.json の examEnv の EXAM_DB_RPS（既定 6・0 で待たない）。数えの置き場は係が子に渡す EXAM_DB_THROTTLE_DIR
+ */
+async function paceNightDb(): Promise<{ waitedMs: number; before: number; cap: number; capped: boolean }> {
+  const env = { ...process.env, ...configExamEnv() };
+  const c = dbRpsOf(env), dir = String(process.env.EXAM_DB_THROTTLE_DIR ?? "").trim();
+  if (!c || !(c.rps > 0) || !dir) return { waitedMs: 0, before: 0, cap: 0, capped: false };
+  try { return await paceMachine({ dir, rps: c.rps }); } catch { return { waitedMs: 0, before: 0, cap: 0, capped: false }; }
+}
 function runNpx(cwd: string, argv: string[], env: Record<string, string>, outFile: string): { child: ReturnType<typeof spawn>; done: Promise<number | null> } {
   const fd = openSync(outFile, "a");
   // Windows は shell 経由で動かす＝空白・日本語のあるパス（C:\Users\竹内 悠馬\…）は引用符で包む
@@ -2098,6 +2110,15 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
       if (legacy?.pid && legacy.pid !== process.pid && !rl.mayTakeLock(rl.holderState(legacy, { nowMs: Date.now(), isAlive: rl.pidAlive, startOf: rl.processStartMs, staleMs: rl.staleMs() }))) { log(`前の形の2つ目の係が動いている（run-remote.lock・pid ${legacy.pid}）→ それを止めてから --lane=1 を起こす`); return; }
     }
     ensureDirs();
+    // 2026-12-24 作業員W2（台帳 #1631・12/23 23時台に手元の DB の要求 51,966本/時で本番の 5xx 122本）: 子の台本を db-throttle.cjs で包む（NODE_OPTIONS=--require）。
+    //   数え: <exam-cache>/db-reads/<晩>.jsonl（毎朝の1枚と流れの点検の「夜の DB の読み」）。待ち: 晩の仕事の間（下の paceNightDb）と brain-exam の回の頭だけ（既定 6／秒・EXAM_DB_RPS）。
+    //   係そのものは包まない（何日も動く係の数えを1つの晩に混ぜない）。止める: EXAM_DB_THROTTLE=off（係の起動し直しで効く）
+    {
+      const pre = preloadEnvOf(process.env, join(process.cwd(), "scripts", "lib", "db-throttle.cjs"), join(examCacheRoot(), "db-reads"));
+      Object.assign(process.env, pre);
+      const c = dbRpsOf(process.env);
+      log(pre.EXAM_DB_THROTTLE_AUTO ? `子の DB の読みを数える（${pre.EXAM_DB_THROTTLE_DIR}）・区切りの待ち ${c?.rps ? `手元の全部で ${c.rps}／秒（直近5分 ${Math.round(c.rps * 300)}本）` : "なし（EXAM_DB_RPS=0）"}${c?.reqRps ? `・1本ごと ${c.reqRps}／秒` : ""}` : `子の DB の読みを数えない（${String(process.env.EXAM_DB_THROTTLE ?? "").trim().toLowerCase() === "off" ? "EXAM_DB_THROTTLE=off" : "scripts/lib/db-throttle.cjs が無い"}）`);
+    }
     RUN_LOCK_PATH = RUN_LOCK;
     try { cl.sweepClaimLocks(ROOT); } catch { /* 取りの鍵の古い物の片付け（7日より古い） */ }
     const startedAt = rl.selfStartedAtIso();
@@ -2290,6 +2311,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           const outDir = nightOutDirOf(examCacheRoot(), nz.key), outUsed = new Set<string>();
           { const gone = pruneNightOut(examCacheRoot(), nz.key); if (gone.length) log(`  晩の段の出力: 7日より古い ${gone.length}晩を消した`); }
           for (const st of nightZeroCostSteps(join(MARKS, `route-progress-60d-${nz.key}.json`))) {
+            { const w = await paceNightDb(); if (w.waitedMs) log(`  DB の読みの区切り待ち ${Math.round(w.waitedMs / 1000)}秒（手元の全部の直近5分 ${w.before}本 ≧ ${w.cap}本${w.capped ? "・最長10分で打ち切り" : ""}）→ ${st.name}`); }
             const t0 = Date.now();
             // 2026-11-25 作業員A: shell: true は空白の入った引数（置き場の道筋「竹内 悠馬」）を2つに割る＝--json= の書き先が壊れて落ちた（11/25 22:03 の2つ）。空白のある引数は引用符で包む
             const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", ...st.args.map((x) => (/\s/.test(x) ? `"${x}"` : x))], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: st.timeoutMin * 60_000 });

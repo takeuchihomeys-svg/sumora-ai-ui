@@ -1283,6 +1283,17 @@ async function main() {
     if (yd && !only) dayCostRows.push(sd.dayCostRow(yd, { tools, exam: examUse }));
   } catch (e) { sectionFail("API の使用額", e); }
 
+  // 2026-12-24 作業員W2（台帳 #1631・統括役「晩ごとの DB の読みの数を quality_daily に記録」）: 前の晩（22〜9時 JST）の手元の係の子の DB の要求の数。
+  //   db-throttle.cjs の数えの行（<exam-cache>/db-reads/<晩>.jsonl と途中の数 live/）を読むだけ（DB は読まない）。流れの点検の night_db_reads が読む
+  const dbReadRows: Array<{ day: string; metric: string; scope: string; value: number; n: number | null; detail: Record<string, unknown> }> = [];
+  try {
+    const [dr, { examCacheRoot }] = await Promise.all([import("./lib/db-reads-night"), import("./lib/llm-cassette")]);
+    const night = dr.lastNightKeyOf(now);
+    const r = dr.nightDbReadsOf(dr.readDbReadLines(join(examCacheRoot(), "db-reads"), night), night);
+    lines.push(dr.nightDbReadsLine(r.processes ? r : null, night));
+    if (r.processes && !only) dbReadRows.push(dr.nightDbReadsRow(r, jstDay(now)));
+  } catch (e) { sectionFail("夜の DB の読み", e); }
+
   // 2026-11-27 作業員A（#817・統括役の頼み「朝の1枚にブレインの健康」）: 今ある物差しを1つの欄に束ねる（新しく数えない）。悪い所→変わらない所→分からない所。
   //   悪い所は BRAIN_HEALTH_LEDGER=on かつ --write の時だけ台帳（work_items・origin=found_gap）に積む（既定 off・記録だけから・題で重ねない）
   if (!only || doCandidates) {
@@ -1401,6 +1412,8 @@ async function main() {
       { day, metric: "exam_cost_usd", scope: "all", value: cost, n: runs.length }, { day, metric: "exam_worse_runs", scope: "all", value: worse.length, n: runs.length },
       // 2026-12-24 作業員W2（#1625）: 前の日の費用（控えの差・合計／本番／試験／手元の道具／判断に使えた回）と、この回の落ちた節
       ...dayCostRows,
+      // 2026-12-24 作業員W2（#1631）: 前の晩の手元の DB の要求（value＝一番多い1時間・n＝晩の窓の合計）
+      ...dbReadRows,
       ...(!only ? [{ day: jstDay(now), metric: "self_improve:section_fail", scope: "all", value: sectionFails.length, n: null, detail: { names: sectionFails } }] : []),
       ...outs.map((o) => ({ day, metric: `check_gaps:${o.kind}`, scope: "all", value: o.gaps.length, n: null })),
       // 2026-11-23 作業員N2（統括役の頼み）: 穴のまとまりの数（上）は残し、まとまりが表す行の数を並べる（not_subdivided の 8 は地図の7行＋設計知見 89行＋欄4つ）

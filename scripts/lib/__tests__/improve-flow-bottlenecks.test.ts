@@ -53,6 +53,7 @@ const green: FlowFacts = {
   selfImprove: { lastOkAt: "2026-12-22T22:00:00Z", failsSinceOk: 0, mark: { day: "2026-12-23", ok: true, tries: 1, status: 0 } },
   selfImproveSections: [{ at: "2026-12-22T22:00:00Z", fails: [] }, { at: "2026-12-21T21:30:00Z", fails: ["晩の空き枠を出せない"] }],
   examThinking: greenExamThinking(NOW),
+  nightDbReads: { night: "2026-12-22", maxHourN: 18_000, maxHour: "2026-12-22T23", total: 90_000, line: 22_000, processes: 40 },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -439,7 +440,10 @@ t("点検の台本が自己改善の事実を集めて渡している（集め�
   assert.ok(/\n\s*selfImprove,\r?\n/.test(src), "collectFlowFacts の返す物に selfImprove が無い");
   // 12/24 W2（#1625）: 節の落ちも集めて渡す（集めないと self_improve_sections は毎朝？のまま）
   assert.ok(src.includes("selfImproveSectionFacts(sb).catch(() => null)"));
-  assert.ok(/\n\s*selfImproveSections,\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に selfImproveSections が無い");
+  assert.ok(/\n\s*selfImproveSections,\r?\n/.test(src), "collectFlowFacts の返す物に selfImproveSections が無い");
+  // 12/24 W2（#1631）: 夜の DB の読みも集めて渡す（集めないと night_db_reads は毎回？のまま）
+  assert.ok(src.includes("nightDbReadsFacts(sb).catch(() => null)") && src.includes('.eq("metric", "db_reads:night")'));
+  assert.ok(/\n\s*nightDbReads,\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に nightDbReads が無い");
   assert.ok(src.includes('.is("result_json->>only", null)'), "全部の回（--only でない）だけを成功に数える");
 });
 // 12/24 4:00 の偽の赤 ①: .reps を「DB に無い結果」に数えた（入れ直し exam-runs-sync の isQueueResultFile と食い違い）
@@ -507,5 +511,15 @@ t("毎朝の自己改善の節: 新しい2回とも落ちた節があれば赤�
   assert.equal(selfImproveSectionsVerdict([{ at: "2026-12-23T21:30:00Z", fails: ["x"] }, { at: "2026-12-22T21:30:00Z", fails: null }]).state, "unknown");
   assert.equal(selfImproveSectionsVerdict(null).state, "unknown");
   assert.equal(st({ ...green, selfImproveSections: undefined }, "self_improve_sections").state, "unknown");
+});
+// 12/24 W2（#1631・統括役「正本の配列の最後に」）: 夜の手元の DB の読みが1時間 22,000本を超えない
+t("夜の DB の読み: 線の内は緑・越えたら赤（12/23 の形）・数えが無い・2日より古いは ？・配列の最後の行", () => {
+  assert.equal(st(green, "night_db_reads").state, "ok");
+  const bad = st({ ...green, nightDbReads: { night: "2026-12-22", maxHourN: 51_966, maxHour: "2026-12-22T23", total: 200_000, line: 22_000 } }, "night_db_reads");
+  assert.equal(bad.state, "bad"); assert.ok(bad.why.includes("51,966"), bad.why);
+  assert.equal(st({ ...green, nightDbReads: null }, "night_db_reads").state, "unknown");
+  assert.equal(st({ ...green, nightDbReads: undefined }, "night_db_reads").state, "unknown");
+  assert.equal(st({ ...green, nightDbReads: { ...green.nightDbReads!, night: "2026-12-19" } }, "night_db_reads").state, "unknown");
+  assert.equal(judgeFlow(green).at(-1)!.id, "night_db_reads");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);

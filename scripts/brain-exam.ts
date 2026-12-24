@@ -80,6 +80,7 @@ import { checkKbRules, kbRulesMode, type KbRuleHit } from "./lib/exam-kb-rules";
 import { currentCodeKey, flakeEnabled, flakeVerdict, readObs, recordObs, shouldRunRep, skipNoRegressionOn, noRegressionPossible, repsOnlyIfDifferOn, firstTwoSameAsBase, repsOneIfSameOn, firstSameAsUnanimousBase, passPathOf, type PassPath, sigOfRow, pathSigOfRow, majoritySigOfRow, majoritySettled, majorityEarlyStopOn, judgeMajoritySettled, confirmJudgeMerge, type JudgeVote, type FlakeVerdict } from "./lib/exam-flake";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { currentLane, makeLane, runInLane, readConcurrency, installLaneEnvProxy, LaneLimiter, runLanes, splitRepsOn, planLaneUnits, type ExamLane } from "./lib/exam-lane";
+import { installDbThrottle } from "./lib/db-throttle.cjs";
 import type { ReplayFloor } from "../app/lib/test-replay-floor";
 import { examPickupNameLateOn, splitPickupNames } from "./lib/exam-pickup-copy";
 import { examRealGapsOn, gapSceneTimesByDay } from "./lib/exam-scene-times";
@@ -102,6 +103,12 @@ const SPEC_FILE = "scripts/brain-exam/spec.json";
 const RESULTS_DIR = "scripts/brain-exam/results";
 const PREFIX = "bexam-";
 const args = process.argv.slice(2);
+// 2026-12-24 作業員W2（台帳 #1631・12/23 23時台に手元の DB の要求 51,966本/時で本番の 5xx 122本・その大半がこの台本の4レーン）:
+//   DB の要求を数え、回の頭で手元の全部の直近5分が EXAM_DB_RPS×300本（既定 1,800本＝1時間 21,600本）以上なら下がるまで待つ（最長10分）。
+//   回の中は1本ごとに待たせない（noRequestWaits・ブレインの材料の 4〜8秒の競争を本番と同じに保つ）。
+//   係の子は NODE_OPTIONS で先に包まれている（ここは同じ口を返す）・作業員が直に流す時はここで包む。写し（installDbSnapshot）はこの外側＝写しに当たった読みは数えない。止める: EXAM_DB_THROTTLE=off／EXAM_DB_RPS=0
+const DB_THROTTLE = installDbThrottle({ env: process.env, dir: String(process.env.EXAM_DB_THROTTLE_DIR ?? "").trim() || join(examCacheRoot(), "db-reads") });
+DB_THROTTLE?.noRequestWaits();
 /**
  * 2026-10-15 ③ 問題を読む。手元の problems.json が今の正解（spec.json）と違う問題・手元に無い問題（手元の problems.json が無い時か --only で名指しした時）は
  *   全部の作業ツリーで共有する置き場（.claude/exam-cache/brain-exam-problems）の同じ正解の物を使い、手元の problems.json を書き直す（.gitignore）。
@@ -2069,6 +2076,14 @@ async function main() {
     // 2026-11-24 作業員L（竹内さん「試験の費用がもったいない」・統括役の a）: 前の回が全部そろっていて今の1回目が同じなら2回目から回さない（EXAM_REPS_ONE_IF_SAME=off で止める）
     if (rep > 1 && repsOneIfSameOn() && baseRowsById.size && firstSameAsUnanimousBase(donePP.get(p.id) ?? [], (baseRowsById.get(p.id) ?? []) as never)) { skippedReps.n++; skippedReps.sameAsBase++; continue; }
     if (EARLY_STOP && rep > 1 && majoritySettled(doneMaj.get(p.id) ?? [], REPS_OF ? Math.max(1, Math.min(REPEAT, REPS_OF[p.id] ?? 1)) : REPEAT)) { skippedReps.n++; skippedReps.settled++; continue; }
+    // 2026-12-24 作業員W2（台帳 #1631）: 回の頭で DB の読みの区切り待ち（待った後に止める印があれば、ここで止める）
+    if (DB_THROTTLE) {
+      const w = await DB_THROTTLE.pace();
+      if (w.waitedMs) {
+        console.log(`${LANES.length ? `[${currentLane()?.name ?? "?"}] ` : ""}DB の読みの区切り待ち ${Math.round(w.waitedMs / 1000)}秒（手元の全部の直近5分 ${w.before}本 ≧ ${w.cap}本${w.capped ? "・最長で打ち切り" : ""}）→ ${p.id}#${rep}`);
+        if (stopAsked() && (!IS_BASELINE_CHILD || !startedReps)) { console.log(`⏹ 止める印（${STOP_FILE}）→ ここで止める（区切り待ちの後・残りの問題は回さない）`); return "stop"; }
+      }
+    }
     const realBefore = nonJudgeReal(); startedReps = true;
     const keyedBefore = Object.values(dbSnap?.skipKeyed ?? {}).reduce((x, y) => x + y, 0); // 2026-12-02 作業員L 2代目: この回の鍵が要る読みの欠け（材料の差の見分け）
     const row: ResultRow = { ...({ profiles: examProfileVersions(process.env) } as object), id: p.id, rep, type: p.type, tags: p.tags ?? [], label: LABEL, model, layer: LAYER, at: new Date().toISOString(), brain: null, path: { code: "", acceptHit: null, mustNotHit: null, ok: false }, asks: null, ng: null, score: { path: false, asks: null, ng: null, pass: false } };

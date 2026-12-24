@@ -20,6 +20,7 @@ import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner,
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 // 2026-12-24 作業員W2（#1628・竹内さんの決め KB e6d3fb79・統括役の案 fb274b38）: 試験のブレインの考え方の7つの原則の行は正本 exam-thinking-canon.ts から作る（ここに手で書かない）
 import { examThinkingFlowRows, type ExamThinkingFacts } from "./exam-thinking-canon";
+import { nightDbReadsVerdict, lastNightKeyOf, DB_READS_HOUR_LINE } from "./db-reads-night";
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -92,6 +93,9 @@ export type FlowFacts = {
   selfImproveSections?: Array<{ at: string; fails: string[] | null }> | null;
   /** 試験の考え方の7つの原則の事実（scripts/lib/exam-thinking-canon.ts の数の元・check-improve-flow の examThinkingFacts・12/24 W2 #1628）。集めていなければ無し＝？ */
   examThinking?: ExamThinkingFacts | null;
+  /** 夜の手元の DB の要求の数（quality_daily の db_reads:night の新しい1行・毎朝の1枚が db-throttle の数えの行を晩で合わせて書く・12/24 W2 #1631）。
+   *  読めない・行が無ければ null・集めていなければ無し＝？ */
+  nightDbReads?: { night: string; maxHourN: number; maxHour: string | null; total: number; line: number; processes?: number } | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -703,6 +707,18 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     next: "落ちた節の名前で scripts/self-improve.ts の catch を探し、22時以降に self-improve.ts（--write なし）を流して誤りを読む（9〜22時は重い読みをしない）。読めない元（表・ファイル・鍵）を直す。直せない節は外すか止める（黙って落ち続けさせない）",
     kb: ["9e0ef8e5"],
     judge: (f) => selfImproveSectionsVerdict(f.selfImproveSections),
+  },
+  // 2026-12-24 作業員W2（#1631・統括役 12/24「流れの点検に『夜の DB の読みが1時間○本を超えない』の行を足す（正本の配列の最後）」）
+  {
+    // 12/23 23時台に手元の DB の要求 51,966本/時（全体 54,296）で本番の 5xx 122本（rollout_overrides の読みの 522／504）。5xx の無かった重い1時間は全体 31,458・41,404。
+    //   線は手元 22,000本/時（全体 25,000＝壊れた1時間の約半分から夜の本番 約3千を引く）。待ち（区切りの既定 6／秒）は 1時間 21,600本＝線の内に収まる設計
+    id: "night_db_reads",
+    label: `夜の手元の DB の読みが1時間 ${DB_READS_HOUR_LINE.toLocaleString("en-US")}本を超えない（全体 25,000本・12/23 は手元 51,966本で本番の 5xx 122本）`,
+    must: "quality_daily の db_reads:night（毎朝の1枚が db-throttle の数えの行を晩で合わせて書く）の新しい行の一番多い1時間が線の内で、2日より古くない",
+    owner: "統括役",
+    next: "朝の1枚の「夜の DB の読み」の行で多い台本と表を見る。brain-exam なら回の頭の区切り待ちが効いているか（区切りで待った秒が0のまま線を越えた＝係が古い版か EXAM_DB_RPS=0）。晩の費用0の仕事なら多い台本の読み方（30秒以内の同じ読み dup）を直す。数えが無い時は係を新しい版で起動し直す（EXAM_DB_THROTTLE=off になっていないか）",
+    kb: [],
+    judge: (f) => nightDbReadsVerdict(f.nightDbReads, lastNightKeyOf(f.nowMs)),
   },
 ];
 
