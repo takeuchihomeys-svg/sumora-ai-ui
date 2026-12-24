@@ -77,3 +77,14 @@ export function sceneRuleQuestionsOf(leaves: ReadonlyArray<{ metric: string; val
   }
   return { questions: qs, counting };
 }
+
+/** 2026-12-25 作業員W1（#1700 の続き・統括役 12/25 04:50「同じ型の数（scripts/owner-question-intake.ts）は、#1709 の後に小さく直せるなら直してください」）:
+ *  貯め口の終わりの1行と終わりの番号。書けなかった・読めなかったを「書いた」「新しい」と言わない
+ *  （#1700: 週の振り返りの問いが owner_questions の制約で入らず、回の記録は ok のまま7週＝書けなかった事が見えなかった型）。
+ *  前は「・書いた」を書く前に出し、書けなくても console.warn だけで終わりの番号 0・表の読みの失敗は「表にもうある 0」に見えた。純関数 */
+export function intakeOutcomeOf(o: { write: boolean; fresh: number; writeError: string | null; readErrors: ReadonlyArray<string> }): { line: string; failed: boolean } {
+  const read = o.readErrors.length ? `・⚠ 読めない ${o.readErrors.length}（${o.readErrors.slice(0, 2).join("・").slice(0, 160)}）` : "";
+  if (!o.write) return { line: `記録だけ（表に書かない）${read}`, failed: o.readErrors.length > 0 };
+  if (o.writeError) return { line: `⚠ 書けなかった ${o.fresh}（${o.writeError.slice(0, 160)}）${read}`, failed: true };
+  return { line: `書いた ${o.fresh}${read}`, failed: o.readErrors.length > 0 };
+}
