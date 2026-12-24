@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { selfImproveMarkOf, localExamFacts, cronRunsOf } from "../../check-improve-flow";
+import { selfImproveMarkOf, localExamFacts, cronRunsOf, examGuardFacts } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
@@ -57,6 +57,7 @@ const green: FlowFacts = {
   selfImproveSections: [{ at: "2026-12-22T22:00:00Z", fails: [] }, { at: "2026-12-21T21:30:00Z", fails: ["晩の空き枠を出せない"] }],
   examThinking: greenExamThinking(NOW),
   nightDbReads: { night: "2026-12-22", maxHourN: 18_000, maxHour: "2026-12-22T23", total: 90_000, line: 22_000, processes: 40 },
+  examGuards: { at: "2026-12-22T19:00:00Z", typedGuards: true, counts: { aix_wrong: 233, pii: 2, promise_drop: 134 }, eff2: 69, complete: 69 },
   ruleVsBrain: { night: "2026-12-22", cands: 1, clash: 120, decisions: 30_000, problems: [] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
@@ -546,6 +547,33 @@ t("古い決め打ちとブレイン: 新しく読めて自己点検が空なら
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(src.includes("ruleVsBrainFacts(sb).catch(() => null)") && src.includes('.eq("metric", "rule_vs_brain")'));
   assert.ok(/\n\s*ruleVsBrain,\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に ruleVsBrain が無い");
+});
+// 12/24 W2（#1587 の足し・統括役 12/24 20時「守りの問題（間違った AIX・個人情報・約束の取りこぼし）を試験の土台に付け、一致が上がっても守りが悪くなったら上げない」）
+t("守りの種類: 0問の種類・古い土台・止めた・そろわないスイッチは赤（#1587 に結ぶ）・数が無ければ ？・研究の型の行の前", () => {
+  const ok0 = st(green, "exam_guard_kinds");
+  assert.equal(ok0.state, "ok", ok0.why); assert.match(ok0.why, /間違った AIX 233・個人情報 2・約束の取りこぼし 134/);
+  const pii0 = st({ ...green, examGuards: { ...green.examGuards!, counts: { aix_wrong: 233, pii: 0, promise_drop: 134 } } }, "exam_guard_kinds");
+  assert.equal(pii0.state, "bad"); assert.match(pii0.why, /個人情報 の守りの問題が0問/); assert.match(pii0.why, /守り:個人情報/); assert.equal(pii0.ledgerItem, 1587);
+  assert.equal(st({ ...green, examGuards: { ...green.examGuards!, at: "2026-12-20T19:00:00Z" } }, "exam_guard_kinds").state, "bad", "48時間より古い土台");
+  assert.equal(st({ ...green, examGuards: { ...green.examGuards!, at: null } }, "exam_guard_kinds").state, "bad");
+  assert.equal(st({ ...green, examGuards: { ...green.examGuards!, typedGuards: false } }, "exam_guard_kinds").state, "bad");
+  assert.match(st({ ...green, examGuards: { ...green.examGuards!, complete: 60 } }, "exam_guard_kinds").why, /そろわない 9/);
+  assert.equal(st({ ...green, examGuards: null }, "exam_guard_kinds").state, "unknown");
+  assert.equal(st({ ...green, examGuards: undefined }, "exam_guard_kinds").state, "unknown");
+  // 土台の読み: 種類の数が無い前の版は null・効く問題が2問以上の行で そろった数（どこでも選べない種類は除いて数える）
+  { const d = mkdtempSync(join(tmpdir(), "w2-guard-"));
+    try {
+      writeFileSync(join(d, "exam-foundation.json"), JSON.stringify({ at: "2026-12-22T19:00:00Z", rows: [] }));
+      assert.equal(examGuardFacts(d), null, "前の版の土台（guardKindCounts なし）");
+      const rows = [{ effN: 3, guardKinds: { aix_wrong: "a", promise_drop: "p" }, guardKindLack: ["pii"] }, { effN: 2, guardKinds: { aix_wrong: "a" }, guardKindLack: ["pii", "promise_drop"] }, { effN: 1 }, { effN: 5, notExam: "cron" }];
+      writeFileSync(join(d, "exam-foundation.json"), JSON.stringify({ at: "2026-12-22T19:00:00Z", typedGuards: true, guardKindCounts: { aix_wrong: 233, pii: 0, promise_drop: 134 }, rows }));
+      assert.deepEqual(examGuardFacts(d), { at: "2026-12-22T19:00:00Z", typedGuards: true, counts: { aix_wrong: 233, pii: 0, promise_drop: 134 }, eff2: 2, complete: 1 });
+      assert.equal(examGuardFacts(join(d, "無い")), null);
+    } finally { rmSync(d, { recursive: true, force: true }); } }
+  const ids = judgeFlow(green).map((r) => r.id);
+  assert.equal(ids.indexOf("exam_guard_kinds"), ids.indexOf("rule_vs_brain") + 1, "W2 の行は rule_vs_brain の後・研究の型の行（配列の最後）の前");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(src.includes("const examGuards = examGuardFacts();") && /\n\s*examGuards,\r?\n/.test(src), "collectFlowFacts の返す物に examGuards が無い");
 });
 // 12/24 W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts）
 t("研究の型: 行は配列の最後・数の元がまだ無い点検は赤で数を作る作業の行に結ぶ・⑥は原則1 の事実で判定し W1 の行があれば出さない", () => {

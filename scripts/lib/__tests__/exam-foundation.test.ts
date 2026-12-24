@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { verdictClassOf, foundationRows, problemFlags, autoBaselineIds, foundationMorningLines, autoBaselineOn, autoQueuePicks, autoQueueOn, sceneGuardsOf, wideEffOf, foundationWideOn, foundationSceneGuardsOn } from "../exam-foundation";
+import { verdictClassOf, foundationRows, problemFlags, autoBaselineIds, foundationMorningLines, autoBaselineOn, autoQueuePicks, autoQueueOn, sceneGuardsOf, wideEffOf, foundationWideOn, foundationSceneGuardsOn, typedGuardsOf, guardKindSummary } from "../exam-foundation";
 import { obsCountOf } from "../exam-dictionary";
 import { nightZeroCostSteps } from "../exam-night-jobs";
 
@@ -90,4 +90,37 @@ console.log("exam-foundation ok 20");
   const src = readFileSync(join(__dirname, "..", "..", "build-exam-foundation.ts"), "utf8");
   assert.ok(src.includes("!/^(?:LLM_TEST_|EXAM_)/.test(k)") && src.includes("if (!DRY) writeFileSync") && src.includes('argv.includes("--auto-queue") && !DRY') && src.includes("minGuard: 1"));
   console.log("exam-foundation の守りの場面・広げ・基準の費用 ok");
+}
+
+// 2026-12-24 作業員W2（#1587 の足し・統括役 12/24 20時「守りの問題（間違った AIX・個人情報・約束の取りこぼし）を試験の土台に付け」）: 種類ごとの守り
+{
+  const Q = (id: string, scene: string, x: Record<string, unknown> = {}) => P(id, { scene, last: { pass: true, at: "2026-12-01" }, obsN: 3, passN: 3, ...x });
+  const d3 = { v: 1 as const, builtAt: "2026-12-24T00:00:00Z", switches: {} as never,
+    problems: { e1: Q("e1", "cost"), e2: Q("e2", "cost"), a1: Q("a1", "cost"), a2: Q("a2", "viewing"), p1: Q("p1", "cost"), b1: Q("b1", "cost", { obsN: 1 }), f1: Q("f1", "cost", { flake: { n: 6, same: 2, share: 0.33, flaky: true } }), n1: Q("n1", "cost", { neverPassed: true }), g1: Q("g1", "cost") } as never };
+  const K: Record<string, Array<"aix_wrong" | "pii" | "promise_drop">> = { a1: ["aix_wrong"], a2: ["aix_wrong"], p1: ["promise_drop"], b1: ["aix_wrong", "promise_drop"], f1: ["aix_wrong"], n1: ["aix_wrong"], e2: ["aix_wrong"] };
+  const kindsOf = (id: string) => K[id] ?? [];
+  // 1問で2つの種類を持つ b1 を先に（観測が少なくても・同じ場面）・個人情報は問題が無い＝lack
+  assert.deepEqual(typedGuardsOf({ dict: d3, eff: ["e1", "e2"], kindsOf }), { ids: ["b1"], byKind: { aix_wrong: "b1", promise_drop: "b1" }, lack: ["pii"], otherScene: 0 }, "効く問題 e2 は守りにしない・揺れる f1・合格したことの無い n1 は選ばない");
+  assert.deepEqual(typedGuardsOf({ dict: d3, eff: ["e1"], kindsOf, avoid: new Set(["b1"]) }).ids, ["a1", "p1"], "b1 を外すと 同じ場面の a1（viewing の a2 より先）と p1");
+  const other = typedGuardsOf({ dict: d3, eff: ["e1", "e2"], kindsOf, avoid: new Set(["b1", "a1", "p1"]) });
+  assert.deepEqual([other.ids, other.otherScene, other.lack], [["a2"], 1, ["pii", "promise_drop"]], "同じ場面に無ければ他の場面から・約束の守りが選べなければ lack");
+  assert.deepEqual(typedGuardsOf({ dict: d3, eff: [], kindsOf }).ids, [], "効く問題が無ければ選ばない");
+  // 土台の行: 種類の守りを先頭に・元の数・選べなかった種類。渡さない・止めた時は今まで通り
+  const reach3 = { SW_T: { mark: "t_mark", eff: ["e1"] } };
+  const rt = foundationRows({ dict: d3, reach: reach3, jobs: [{ label: "t-1", at: "2026-12-20T13:00:00Z", switches: ["SW_T"], only: ["e1"], guards: ["g1", "b1"], verdict: null }], nightlyBase: new Set(), kindsOf }).find((r) => r.sw === "SW_T")!;
+  assert.deepEqual([rt.guards.slice(0, 2), rt.guardSrc, rt.guardKinds, rt.guardKindLack], [["b1", "g1"], { job: 1, scene: rt.guardSrc!.scene, typed: 1 }, { aix_wrong: "b1", promise_drop: "b1" }, ["pii"]], "種類の守り b1 が先・前の依頼の g1 は b1 と重ねない");
+  const rOff = foundationRows({ dict: d3, reach: reach3, jobs: [], nightlyBase: new Set(), kindsOf, typedGuards: false }).find((r) => r.sw === "SW_T")!;
+  assert.deepEqual([rOff.guardKinds, rOff.guardSrc?.typed], [undefined, undefined], "EXAM_FOUNDATION_TYPED_GUARDS=off は今まで通り");
+  assert.equal(foundationRows({ dict: d3, reach: reach3, jobs: [], nightlyBase: new Set() }).find((r) => r.sw === "SW_T")!.guardKinds, undefined, "kindsOf を渡さなければ今まで通り");
+  // 朝の1行: 効く問題が2問以上のスイッチで そろった数と選べない種類
+  const r2 = { ...rt, effN: 2 };
+  const ml = foundationMorningLines([r2], [], "2026-12-24T00:00:00Z");
+  assert.ok(ml.includes("  - 守りの種類（間違った AIX・個人情報・約束の取りこぼし）: 効く問題が2問以上のスイッチ 1 のうち 選べる種類がそろった 1｜どのスイッチでも選べない 個人情報（問題が無い＝作る・決めるのは統括役）｜よく使う守り b1 1"), ml.join("\n"));
+  // 数え: どの行でも選べない種類（問題が無い）と一部の行で選べない種類を分ける
+  assert.deepEqual(guardKindSummary([{ guardKinds: { aix_wrong: "a" }, guardKindLack: ["pii", "promise_drop"] }, { guardKinds: { aix_wrong: "a", promise_drop: "p" }, guardKindLack: ["pii"] }, {}]), { noneAnywhere: ["pii"], partial: [["promise_drop", 1]], complete: 1 });
+  assert.deepEqual(guardKindSummary([]), { noneAnywhere: [], partial: [], complete: 0 });
+  // 台本: 問題の札から種類を作って渡す・exam-foundation.json に種類ごとの問題の数
+  const src = readFileSync(join(__dirname, "..", "..", "build-exam-foundation.ts"), "utf8");
+  assert.ok(src.includes("guardKindIndex(") && src.includes("kindsOf: (id: string) =>") && src.includes("guardKindCounts: guardIx?.counts ?? null"));
+  console.log("exam-foundation の種類ごとの守り ok");
 }

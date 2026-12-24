@@ -5,6 +5,7 @@
 //   問題ごとに「いつも落ちる」（独立の観測が6回以上で合格0）・「いつも割れる」（辞書の flake.flaky）を数え、比べから外す候補として朝の1枚に出す（外すのは統括役が朝に決める）。
 import type { ExamDictionary, DictProblem } from "./exam-dictionary";
 import type { ProdMark } from "./exam-prod-marks";
+import { GUARD_KINDS, GUARD_KIND_JA, type GuardKind } from "./exam-guard-kinds";
 
 export type VerdictClass = "決まった" | "比べた問題が少ない" | "基準なし" | "届かず" | "悪化あり" | "読めない";
 export function verdictClassOf(v: string | null | undefined): VerdictClass {
@@ -23,7 +24,8 @@ export type FoundationRow = {
   noBase: string[]; scene: string | null; last: { label: string; at: string; cls: VerdictClass } | null; notExam: string | null;
   /** 2026-11-29（竹内さん「試験のブレインとブレインは連携できているのか」）: 試験の確かな悪化の数と、統括の学びの下書きに返った数（exam-lessons-shadow.json） */ lessonBack?: { misses: number; drafted: number };
   /** 2026-12-24 作業員W2（#1587）: 広げた効く問題の数と元（EXAM_FOUNDATION_WIDE=on の時は eff がこの集まり・off でも数は出す） */ wide?: { n: number; src: Record<EffSrc, number> };
-  /** 守りの元（前の依頼の guards の数・同じ場面から選んだ数） */ guardSrc?: { job: number; scene: number };
+  /** 守りの元（前の依頼の guards の数・同じ場面から選んだ数・種類ごとに選んだ数） */ guardSrc?: { job: number; scene: number; typed?: number };
+  /** 2026-12-24 作業員W2（#1587 の足し）: 種類ごとの守り（間違った AIX・約束の取りこぼし・個人情報 → 問題 id）と、選べなかった種類（kindsOf を渡した時だけ） */ guardKinds?: Partial<Record<GuardKind, string>>; guardKindLack?: GuardKind[];
   /** 部品の手の印（SWITCH_REACH.mark・SWITCH_TARGET_MARK・書き手の印） */ handMarks?: string[];
   /** スイッチの一生（switch-life.json）の状態（off・on・段階・退役 など・一生に無い時は null・表を渡さない時は欄なし） */ state?: string | null;
 };
@@ -81,9 +83,47 @@ export function sceneGuardsOf(i: { dict: ExamDictionary; eff: readonly string[];
   roundRobin(sceneOrder.map((sc) => pool.filter((p) => p.scene === sc)));
   return out;
 }
+// ─── 2026-12-24 作業員W2（台帳 #1587 の足し・統括役 12/24 20時「研究の見方の足し: 守りの問題（間違った AIX・個人情報・約束の取りこぼし）を試験の土台に付け、一致が上がっても守りが悪くなったら上げない」）───
+//   場面の守り（sceneGuardsOf）は場面だけで選ぶ＝守りの種類を持たない。種類（scripts/lib/exam-guard-kinds）ごとに1問を守りの先頭に入れる（晩の組は守りの先頭 maxGuard 問を使う）。
+//   選び方: 効く問題が無ければ選ばない・選ばない物は場面の守りと同じ（効きそうな問題・前の on で入力が同じ・本番のその番で部品の印が立った・揺れる・一度も合格していない・いつも落ちる）。
+//   並び: 効く問題と同じ辞書の場面＞まだ要る種類を多く持つ＞前回合格・夜の基準あり＞観測の多い順。1問で2つの種類を持てば1問で済ませる。同じ場面に無ければ他の場面から（otherScene に数える）。
+//   問題が0問の種類（12/24 は個人情報）は lack に残す＝朝の1行と流れの点検が「作る」を出す。止める: EXAM_FOUNDATION_TYPED_GUARDS=off（今まで通り）
+export function typedGuardsOf(i: { dict: ExamDictionary; eff: readonly string[]; kindsOf: (id: string) => readonly GuardKind[]; avoid?: ReadonlySet<string>; marks?: readonly string[]; prod?: Readonly<Record<string, ProdMark>> | null; nightlyBase?: ReadonlySet<string>; skip?: ReadonlySet<string> }): { ids: string[]; byKind: Partial<Record<GuardKind, string>>; lack: GuardKind[]; otherScene: number } {
+  if (!i.eff.length) return { ids: [], byKind: {}, lack: [], otherScene: 0 };
+  const effSet = new Set(i.eff), marks = i.marks ?? [];
+  const scenes = new Set(i.eff.map((id) => i.dict.problems[id]?.scene).filter((x): x is string => !!x && x !== "-"));
+  const ok = (p: DictProblem) => !effSet.has(p.id) && !i.avoid?.has(p.id) && !i.skip?.has(p.id) && !p.flake.flaky && !p.neverPassed && !(i.prod?.[p.id]?.marks ?? []).some((m) => marks.includes(m));
+  const pool = Object.values(i.dict.problems).filter((p) => i.kindsOf(p.id).length && ok(p));
+  const score = (p: DictProblem) => (p.last.pass === true ? 2 : 0) + (i.nightlyBase?.has(p.id) ? 1 : 0);
+  const ids: string[] = [], byKind: Partial<Record<GuardKind, string>> = {}, lack: GuardKind[] = [];
+  let otherScene = 0;
+  for (const k of GUARD_KINDS) {
+    if (byKind[k]) continue;
+    const need = GUARD_KINDS.filter((x) => !byKind[x]);
+    const cover = (p: DictProblem) => i.kindsOf(p.id).filter((x) => need.includes(x)).length;
+    const best = pool.filter((p) => !ids.includes(p.id) && i.kindsOf(p.id).includes(k))
+      .sort((a, b) => Number(scenes.has(b.scene)) - Number(scenes.has(a.scene)) || cover(b) - cover(a) || score(b) - score(a) || (b.obsN ?? 0) - (a.obsN ?? 0) || a.id.localeCompare(b.id))[0];
+    if (!best) { lack.push(k); continue; }
+    ids.push(best.id);
+    if (!scenes.has(best.scene)) otherScene++;
+    for (const x of i.kindsOf(best.id)) if (!byKind[x]) byKind[x] = best.id;
+  }
+  return { ids, byKind, lack, otherScene };
+}
+/** 種類ごとの守りの数え（純関数）: どの行でも選べない種類（＝問題が無い）・一部の行で選べない種類と数・それ以外の種類がそろった行の数 */
+export function guardKindSummary(rows: ReadonlyArray<Pick<FoundationRow, "guardKinds" | "guardKindLack">>): { noneAnywhere: GuardKind[]; partial: Array<readonly [GuardKind, number]>; complete: number } {
+  const xs = rows.filter((r) => r.guardKinds);
+  const lackN = (k: GuardKind) => xs.filter((r) => (r.guardKindLack ?? []).includes(k)).length;
+  const noneAnywhere = xs.length ? GUARD_KINDS.filter((k) => lackN(k) === xs.length) : [];
+  const partial = GUARD_KINDS.filter((k) => !noneAnywhere.includes(k) && lackN(k) > 0).map((k) => [k, lackN(k)] as const);
+  const complete = xs.filter((r) => !(r.guardKindLack ?? []).some((k) => !noneAnywhere.includes(k))).length;
+  return { noneAnywhere, partial, complete };
+}
 export function foundationRows(i: { dict: ExamDictionary; reach: ReachLite; jobs: readonly JobLite[]; nightlyBase: ReadonlySet<string>; lessonBack?: Record<string, { misses: number; drafted: number }>;
   /** 2026-12-24 #1587: 本番の印（problem-prod-marks.json の problems）・スイッチの一生の状態・広げるか・守りを場面から選ぶか（既定 選ぶ）・いつも落ちる問題 */
-  prod?: Readonly<Record<string, ProdMark>> | null; life?: Readonly<Record<string, string>> | null; wide?: boolean; sceneGuards?: boolean; alwaysFail?: ReadonlySet<string> }): FoundationRow[] {
+  prod?: Readonly<Record<string, ProdMark>> | null; life?: Readonly<Record<string, string>> | null; wide?: boolean; sceneGuards?: boolean; alwaysFail?: ReadonlySet<string>;
+  /** 2026-12-24 #1587 の足し: 問題の守りの種類（problems.json の札から・scripts/lib/exam-guard-kinds）。渡すと種類ごとの守りを先に入れる（typedGuards=false で入れない） */
+  kindsOf?: (id: string) => readonly GuardKind[]; typedGuards?: boolean }): FoundationRow[] {
   const names = [...new Set([...Object.keys(i.dict.switches), ...Object.keys(i.reach)])].sort();
   const known = i.prod ? Object.values(i.prod).filter((p) => p.marks) : [];
   const shareN = new Map<string, number>(); for (const p of known) for (const m of p.marks ?? []) shareN.set(m, (shareN.get(m) ?? 0) + 1);
@@ -96,16 +136,21 @@ export function foundationRows(i: { dict: ExamDictionary; reach: ReachLite; jobs
     const w = wideEffOf({ dict: i.dict, sw, reachEff: r?.eff, handMarks, prod: i.prod, prodShare });
     const eff = i.wide ? w.ids : narrow;
     const jobs = i.jobs.filter((j) => j.switches.includes(sw)).sort((a, b) => b.at.localeCompare(a.at));
-    const jobGuards = [...new Set(jobs[0]?.guards ?? [])].filter((id) => !eff.includes(id));
+    // 2026-12-24 #1587 の足し: 種類ごとの守りを先頭に（晩の組は守りの先頭 maxGuard 問を使う）
+    const typedG = i.kindsOf && i.typedGuards !== false ? typedGuardsOf({ dict: i.dict, eff, kindsOf: i.kindsOf, avoid: new Set([...w.ids, ...(d?.none ?? [])]), marks: handMarks, prod: i.prod, nightlyBase: i.nightlyBase, skip: new Set(i.alwaysFail ?? []) }) : null;
+    const typedIds = typedG?.ids ?? [];
+    const jobGuards = [...new Set(jobs[0]?.guards ?? [])].filter((id) => !eff.includes(id) && !typedIds.includes(id));
     // 効きそうな問題（広げた効く問題）と前の on で入力が同じだった問題（覚えの none＝on と off の答えが変わりようがない）は守りにしない
-    const sceneG = sceneGuards && jobGuards.length < GUARD_STORE_MAX ? sceneGuardsOf({ dict: i.dict, eff, avoid: new Set([...w.ids, ...(d?.none ?? [])]), marks: handMarks, prod: i.prod, nightlyBase: i.nightlyBase, skip: new Set([...jobGuards, ...(i.alwaysFail ?? [])]), max: GUARD_STORE_MAX - jobGuards.length }) : [];
-    const guards = [...jobGuards, ...sceneG];
+    const room = GUARD_STORE_MAX - typedIds.length - jobGuards.length;
+    const sceneG = sceneGuards && room > 0 ? sceneGuardsOf({ dict: i.dict, eff, avoid: new Set([...w.ids, ...(d?.none ?? [])]), marks: handMarks, prod: i.prod, nightlyBase: i.nightlyBase, skip: new Set([...jobGuards, ...typedIds, ...(i.alwaysFail ?? [])]), max: room }) : [];
+    const guards = [...typedIds, ...jobGuards, ...sceneG];
     const noBase = [...eff, ...guards].filter((id) => !i.nightlyBase.has(id));
     const scenes = new Map<string, number>(); for (const id of eff) { const sc = i.dict.problems[id]?.scene ?? "-"; scenes.set(sc, (scenes.get(sc) ?? 0) + 1); }
     const scene = [...scenes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
     const mark = r?.mark ?? d?.marks?.find((m) => m.source === "手")?.mark ?? d?.marks?.[0]?.mark ?? null;
     return { sw, mark, eff, guards, effN: eff.length, guardN: guards.length, noBase, scene, last: jobs[0] ? { label: jobs[0].label, at: jobs[0].at, cls: verdictClassOf(jobs[0].verdict) } : null, notExam: r?.notExam ?? null, ...(i.lessonBack?.[sw] ? { lessonBack: i.lessonBack[sw] } : {}),
-      wide: { n: w.ids.length, src: w.src }, guardSrc: { job: jobGuards.length, scene: sceneG.length }, ...(handMarks.length ? { handMarks } : {}), ...(i.life ? { state: i.life[sw] ?? null } : {}) };
+      wide: { n: w.ids.length, src: w.src }, guardSrc: { job: jobGuards.length, scene: sceneG.length, ...(typedG ? { typed: typedIds.length } : {}) }, ...(handMarks.length ? { handMarks } : {}), ...(i.life ? { state: i.life[sw] ?? null } : {}),
+      ...(typedG && eff.length ? { guardKinds: typedG.byKind, ...(typedG.lack.length ? { guardKindLack: typedG.lack } : {}) } : {}) };
   });
 }
 export const ALWAYS_FAIL_MIN = 6;
@@ -139,6 +184,13 @@ export function foundationMorningLines(rows: readonly FoundationRow[], flags: re
   if (lm) out.push(`  - 試験の外れ→統括の学び: 確かな悪化 ${lm}・学びの下書きに返った ${ld}（スイッチ ${lb.length}・shadow＝本番は読まない）`);
   const af = flags.filter((f) => f.kind === "いつも落ちる"), sp = flags.filter((f) => f.kind === "いつも割れる");
   if (af.length || sp.length) out.push(`  - 比べから外す候補（決めるのは統括役）: いつも落ちる ${af.length}（${af.slice(0, 6).map((f) => `${f.id} ${f.n}回`).join("・")}）・いつも割れる ${sp.length}（${sp.slice(0, 6).map((f) => `${f.id} ${f.why}`).join("・")}）`);
+  // 2026-12-24 #1587 の足し: 種類ごとの守りの数え（効く問題が2問以上のスイッチ・選べなかった種類＝問題を作る・選べた物の多い問題）
+  const tk = ex.filter((r) => r.effN >= 2 && r.guardKinds);
+  if (tk.length) {
+    const s = guardKindSummary(tk);
+    const top = new Map<string, number>(); for (const r of tk) for (const id of new Set(Object.values(r.guardKinds ?? {}))) if (id) top.set(id, (top.get(id) ?? 0) + 1);
+    out.push(`  - 守りの種類（${GUARD_KINDS.map((k) => GUARD_KIND_JA[k]).join("・")}）: 効く問題が2問以上のスイッチ ${tk.length} のうち 選べる種類がそろった ${s.complete}${s.noneAnywhere.length ? `｜どのスイッチでも選べない ${s.noneAnywhere.map((k) => GUARD_KIND_JA[k]).join("・")}（問題が無い＝作る・決めるのは統括役）` : ""}${s.partial.length ? `｜一部で選べない ${s.partial.map(([k, n]) => `${GUARD_KIND_JA[k]} ${n}`).join("・")}` : ""}｜よく使う守り ${[...top.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 4).map(([id, n]) => `${id} ${n}`).join("・")}`);
+  }
   // 2026-12-24 #1587: 広げた数え（off の時も出す）と、on にする候補のスイッチ（スイッチの一生で off）だけの数え
   const wd = ex.filter((r) => r.wide);
   if (wd.length) {

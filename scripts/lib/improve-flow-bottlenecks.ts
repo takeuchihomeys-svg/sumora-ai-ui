@@ -23,6 +23,7 @@ import { examThinkingFlowRows, type ExamThinkingFacts } from "./exam-thinking-ca
 import { researchFlowRows, type ResearchFacts } from "./research-checks-canon"; // 2026-12-24 W2（#1648）
 import { nightDbReadsVerdict, lastNightKeyOf, DB_READS_HOUR_LINE } from "./db-reads-night";
 import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2026-12-24 W2（#1644）
+import { examGuardVerdict, type ExamGuardFact } from "./exam-guard-kinds"; // 2026-12-24 W2（#1587 の足し）
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -100,6 +101,8 @@ export type FlowFacts = {
   /** 夜の手元の DB の要求の数（quality_daily の db_reads:night の新しい1行・毎朝の1枚が db-throttle の数えの行を晩で合わせて書く・12/24 W2 #1631）。
    *  読めない・行が無ければ null・集めていなければ無し＝？ */
   nightDbReads?: { night: string; maxHourN: number; maxHour: string | null; total: number; line: number; processes?: number } | null;
+  /** 試験の守りの種類（exam-foundation.json の guardKindCounts・typedGuards・効く問題が2問以上のスイッチで種類がそろった数・12/24 W2 #1587 の足し）。読めない・数が無ければ null・集めていなければ無し＝？ */
+  examGuards?: ExamGuardFact | null;
   /** 古い決め打ちとブレインの毎晩の表（quality_daily rule_vs_brain の新しい1行・晩の費用0の仕事 scripts/audit-rule-vs-brain.ts が書く・12/24 W2 #1644）。
    *  読めない・行が無ければ null・集めていなければ無し＝？ */
   ruleVsBrain?: RuleVsBrainFact | null;
@@ -749,6 +752,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     next: "古い: 係の晩の費用0の仕事（exam-night-jobs の「古い決め打ちとブレイン」）が流れたか night-out を見る（昼に流す時は --force）。読めていない: サーバーの鍵と brain_decision_logs の digest.la を確かめる。自己点検: 出た文（内訳の合計・判定の数・安全の決定論）を scripts/lib/rule-vs-brain.ts で直す。候補は台帳の「古い決め打ちの下げの候補」の行で、下げる前に悪化0の試験と竹内さん本人の番を見る",
     kb: ["9eb6aa9c"],
     judge: (f) => ruleVsBrainVerdict(f.ruleVsBrain, lastNightKeyOf(f.nowMs)),
+  },
+  // 2026-12-24 作業員W2（#1587 の足し・統括役 12/24 20時「研究の見方の足し: 守りの問題（間違った AIX・個人情報・約束の取りこぼし）を試験の土台に付け、一致が上がっても守りが悪くなったら上げない」）
+  {
+    // 守りは場面と前の依頼だけで選んでいた（6e6f61512）＝種類を持たず、段上げの判定に「守りが悪くなったか」の欄が無かった（18晩 232組で 悪化0かつ効いた問題のある組は 1組・
+    //   その組は揺れる悪化 1 を悪化0 に読み替えていた）。12/24 の問題 593 のうち 間違った AIX 233・約束の取りこぼし 134・個人情報 0＝個人情報は段上げで求めようがない。
+    //   赤は #1587 の行に結ぶ（新しい行は作らない）。研究の型の行（下）は配列の最後のまま
+    id: "exam_guard_kinds",
+    label: "試験の守りに種類（間違った AIX・個人情報・約束の取りこぼし）の問題があり、効く問題のあるスイッチの守りに種類ごとに1問入っている（段上げは守りの悪化で止まる）",
+    must: "exam-foundation.json の guardKindCounts が3つとも1問以上・typedGuards が on・効く問題が2問以上のスイッチは全部 種類がそろう・48時間以内に作った",
+    owner: "統括役",
+    next: "0問の種類: 本番の番から守りの問題を作る（何問・どの場面からは統括役が決める・作った問題に札 守り:個人情報 等を付けると数える）。古い: 晩の build-exam-foundation が流れたか night-out を見る。止めている: EXAM_FOUNDATION_TYPED_GUARDS を戻す",
+    kb: ["eeccf8e4", "e6103ed5"],
+    ledgerItem: 1587,
+    judge: (f) => examGuardVerdict(f.examGuards, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

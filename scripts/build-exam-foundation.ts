@@ -15,9 +15,10 @@ import { SWITCH_REACH } from "./lib/exam-switch-reach";
 import { switchEdgesOf, linkedOffPartners, switchLinkComboOn } from "./lib/switch-links";
 import { LINKAGE_MAP } from "../app/lib/linkage-map";
 import { LINKAGE_SWITCH_DEFAULTS } from "../app/lib/linkage-switch-defaults";
-import { foundationRows, problemFlags, autoBaselineIds, autoBaselineOn, autoQueueOn, autoQueuePicks, foundationWideOn, foundationSceneGuardsOn, type JobLite } from "./lib/exam-foundation";
+import { foundationRows, problemFlags, autoBaselineIds, autoBaselineOn, autoQueueOn, autoQueuePicks, foundationWideOn, foundationSceneGuardsOn, guardKindSummary, type JobLite } from "./lib/exam-foundation";
 import type { ExamDictionary } from "./lib/exam-dictionary";
 import type { ProdMarksFile } from "./lib/exam-prod-marks";
+import { guardKindIndex, typedGuardsOn, GUARD_KINDS, GUARD_KIND_JA, type GuardProblemLite } from "./lib/exam-guard-kinds";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -54,7 +55,12 @@ const lifeRows = readJson<{ rows?: Array<{ sw: string; state?: string | null }> 
 const life = lifeRows ? Object.fromEntries(lifeRows.map((x) => [x.sw, String(x.state ?? "")])) : null;
 const flags = problemFlags(dict);
 const wide = foundationWideOn(), sceneGuards = foundationSceneGuardsOn();
-const rows = foundationRows({ dict, reach: SWITCH_REACH as never, jobs, nightlyBase, lessonBack, prod: prod?.problems ?? null, life, wide, sceneGuards, alwaysFail: new Set(flags.filter((f) => f.kind === "いつも落ちる").map((f) => f.id)) });
+// 2026-12-24 作業員W2（#1587 の足し・統括役 12/24 20時「守りの問題（間違った AIX・個人情報・約束の取りこぼし）を試験の土台に付け」）: 問題の札から守りの種類（本文は読まない）。
+//   読めない時は種類の守りを入れない（今まで通り）。止める: EXAM_FOUNDATION_TYPED_GUARDS=off
+const guardIx = (() => { try { return guardKindIndex(JSON.parse(readFileSync(join("scripts", "brain-exam", "problems.json"), "utf8")) as GuardProblemLite[]); } catch { return null; } })();
+const typedGuards = typedGuardsOn() && !!guardIx;
+const rows = foundationRows({ dict, reach: SWITCH_REACH as never, jobs, nightlyBase, lessonBack, prod: prod?.problems ?? null, life, wide, sceneGuards, alwaysFail: new Set(flags.filter((f) => f.kind === "いつも落ちる").map((f) => f.id)),
+  ...(guardIx ? { kindsOf: (id: string) => guardIx!.byId[id] ?? [], typedGuards } : {}) });
 const auto = autoBaselineIds(rows, flags);
 const at = new Date().toISOString();
 // 2026-11-29 作業員L: SWITCH_LINK_COMBO=on の時、作る側と読む側で off の相手を同じ組に入れる（作る側だけ on にして読む側が off のままにしない・scripts/lib/switch-links.ts）
@@ -68,15 +74,20 @@ const newProblemCandidates = prod ? rows.filter((r) => !r.notExam && r.state !==
   .map((r) => { const m = (r.handMarks ?? []).filter((k) => prod.candidates[k]?.total).sort((a, b) => prod.candidates[b].total - prod.candidates[a].total)[0]; const c = prod.candidates[m]; return { sw: r.sw, state: r.state ?? null, mark: m, total: c.total, byScene: Object.entries(c.byScene).sort((a, b) => b[1] - a[1]).slice(0, 4) }; })
   .sort((a, b) => (a.state === "off" ? 0 : 1) - (b.state === "off" ? 0 : 1) || b.total - a.total) : [];
 const DRY = argv.includes("--dry");
-if (!DRY) writeFileSync(join(root, "exam-foundation.json"), JSON.stringify({ at, dictBuiltAt: dict.builtAt, jobs: jobs.length, nightlyBase: nightlyBase.size, prodMarksAt: prod?.at ?? null, wide, sceneGuards, rows, flags, autoBaseline: auto, autoQueue: { on: autoQueueOn(), payBase, picks }, newProblemCandidates }, null, 1));
+if (!DRY) writeFileSync(join(root, "exam-foundation.json"), JSON.stringify({ at, dictBuiltAt: dict.builtAt, jobs: jobs.length, nightlyBase: nightlyBase.size, prodMarksAt: prod?.at ?? null, wide, sceneGuards, typedGuards, guardKindCounts: guardIx?.counts ?? null, rows, flags, autoBaseline: auto, autoQueue: { on: autoQueueOn(), payBase, picks }, newProblemCandidates }, null, 1));
 const ex = rows.filter((r) => !r.notExam);
 console.log(`試験の土台: スイッチ ${ex.length}・効く問題が2問未満 ${ex.filter((r) => r.effN < 2).length}・基準なし ${ex.filter((r) => r.effN >= 2 && r.noBase.length).length}・守りなし ${ex.filter((r) => r.effN >= 2 && !r.guardN).length}｜夜の基準 ${nightlyBase.size}問・依頼 ${jobs.length}｜いつも落ちる ${flags.filter((f) => f.kind === "いつも落ちる").length}・いつも割れる ${flags.filter((f) => f.kind === "いつも割れる").length}｜基準を積む候補 ${auto.length}問`);
 {
   const offs = ex.filter((r) => r.state === "off");
   const wl = (xs: typeof ex) => xs.filter((r) => (r.wide?.n ?? r.effN) < 2).length;
-  console.log(`  広げた数え（EXAM_FOUNDATION_WIDE=${wide ? "on＝eff に使う" : "off＝数だけ"}・本番の印 ${prod ? `${prod.at.slice(0, 16)}` : "なし"}）: 効く問題が2問未満 ${wl(ex)}｜スイッチの一生で off ${offs.length}: 2問未満 今 ${offs.filter((r) => r.effN < 2).length}・広げると ${wl(offs)}・守りなし ${offs.filter((r) => r.effN >= 2 && !r.guardN).length}｜守りの元 前の依頼 ${ex.reduce((a, r) => a + (r.guardSrc?.job ?? 0), 0)}・同じ場面 ${ex.reduce((a, r) => a + (r.guardSrc?.scene ?? 0), 0)}`);
+  console.log(`  広げた数え（EXAM_FOUNDATION_WIDE=${wide ? "on＝eff に使う" : "off＝数だけ"}・本番の印 ${prod ? `${prod.at.slice(0, 16)}` : "なし"}）: 効く問題が2問未満 ${wl(ex)}｜スイッチの一生で off ${offs.length}: 2問未満 今 ${offs.filter((r) => r.effN < 2).length}・広げると ${wl(offs)}・守りなし ${offs.filter((r) => r.effN >= 2 && !r.guardN).length}｜守りの元 前の依頼 ${ex.reduce((a, r) => a + (r.guardSrc?.job ?? 0), 0)}・同じ場面 ${ex.reduce((a, r) => a + (r.guardSrc?.scene ?? 0), 0)}・種類 ${ex.reduce((a, r) => a + (r.guardSrc?.typed ?? 0), 0)}`);
   console.log(`  晩の組の候補（EXAM_AUTO_QUEUE=${autoQueueOn() ? "on" : "off＝選ぶだけ"}・基準の費用を足す ${payBase ? "on" : "off"}）: ${picks.length}組 $${picks.reduce((a, p) => a + p.usd, 0).toFixed(2)}（うち前 $${picks.reduce((a, p) => a + (p.baseUsd ?? 0), 0).toFixed(2)}）${picks.length ? `＝${picks.map((p) => `${p.sw}（${p.ids.length}+${p.guards.length}問・$${p.usd}）`).join("・")}` : ""}`);
   if (newProblemCandidates.length) console.log(`  新しい問題の候補（本番の直近の番・問題になっていない番・決めるのは統括役）: ${newProblemCandidates.slice(0, 12).map((c) => `${c.sw}[${c.state ?? "-"}]（${c.mark} ${c.total}番: ${c.byScene.map(([k, n]) => `${k} ${n}`).join("・")}）`).join("／")}`);
+  // 2026-12-24 #1587 の足し: 種類ごとの守りの数え（問題の数・効く問題が2問以上のスイッチで選べなかった種類）
+  { const tk = ex.filter((r) => r.effN >= 2 && r.guardKinds), gs = guardKindSummary(tk);
+    console.log(guardIx
+      ? `  守りの種類（EXAM_FOUNDATION_TYPED_GUARDS=${typedGuards ? "on" : "off"}）: 問題 ${GUARD_KINDS.map((k) => `${GUARD_KIND_JA[k]} ${guardIx!.counts[k]}`).join("・")}／${guardIx.total}｜効く2問以上のスイッチ ${tk.length}: 選べる種類がそろった ${gs.complete}${gs.noneAnywhere.length ? `・どこでも選べない ${gs.noneAnywhere.map((k) => GUARD_KIND_JA[k]).join("・")}（問題が無い＝作る）` : ""}${gs.partial.map(([k, n]) => `・${GUARD_KIND_JA[k]} が選べない ${n}`).join("")}｜種類の守りに使った問題 ${new Set(tk.flatMap((r) => Object.values(r.guardKinds ?? {}))).size}`
+      : "  守りの種類: 問題の札（scripts/brain-exam/problems.json）が読めない＝種類の守りは入れていない"); }
   if (DRY) console.log("  --dry: exam-foundation.json は書いていない・積んでいない");
 }
 if (argv.includes("--auto-baseline") && !DRY) {

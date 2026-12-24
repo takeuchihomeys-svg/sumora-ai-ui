@@ -107,3 +107,47 @@ console.log("night-results: PASS");
   assert.equal(refusalRowOf("d", [one], { hours: 24, groups: 2, autoOn: true, applied: ["ROUTE_MOVE_IN_LATER_SPLIT"], applySkip: {} }).detail.top, "断った物なし");
   console.log("night-results single-first (#1640): PASS");
 }
+
+// 2026-12-24 作業員W2（台帳 #1587 の足し・統括役 12/24 20時「一致が上がっても守りが悪くなったら上げない」）: 種類の付いた守りの関所
+{
+  const kinds: Record<string, Array<"aix_wrong" | "pii" | "promise_drop">> = { q489: ["aix_wrong", "promise_drop"], q500: ["aix_wrong"], q501: ["promise_drop"] };
+  const kindsOf = (id: string) => kinds[id] ?? [];
+  const env = { ROUTE_MOVE_IN_LATER_SPLIT: "on" };
+  // 12/02 の d-condtiers-dig の形: 効いた問題あり・悪化が揺れる問題だけ＝悪化0 に読み替え。揺れる問題が種類の付いた守り（q500）なら守りの悪化に入れる
+  const g = readGroup({ label: "w2-guard", switch: "ROUTE_MOVE_IN_LATER_SPLIT", env, at: "t", verdict: "確かな悪化 1（q500 合格 前 2/2 → 今 1/2）", worseSure: ["q500"], flaky: new Set(["q500"]), kindsOf,
+    only: ["q482", "q489", "q500", "q501", "q502"],
+    nowRows: [mk("q482", true, true), mk("q489", true), mk("q500", true), mk("q500", false), { id: "q501", pass: false, marks: null, err: true }, mk("q502", false)],
+    baseRows: [mk("q482", false), mk("q489", true), mk("q500", true), mk("q500", true), mk("q501", true), mk("q502", true)] });
+  assert.equal(g.kind, "悪化0", "揺れる問題だけの悪化は今まで通り悪化0（11/29 の決め）");
+  assert.deepEqual(g.effect, ["q482"]);
+  assert.deepEqual(g.guardWorse, ["q500"], "種類の付いた守りは揺れる問題でも 前 合格→今 不合格 を入れる・種類の無い q502 は入れない・失敗の回だけの q501 は入れない");
+  assert.deepEqual(g.guardKindsSeen, ["aix_wrong", "promise_drop"], "q489 で両方の種類を前と今で比べた（q501 は今の回が失敗だけ＝比べていない）");
+  // kindsOf を渡さなければ欄を出さない（今まで通り）
+  const g0 = readGroup({ label: "w2-guard0", switch: "ROUTE_MOVE_IN_LATER_SPLIT", env, at: "t", verdict: "確かな悪化0（比べた 2/2問）", only: ["q482"], nowRows: [mk("q482", true, true)], baseRows: [mk("q482", false)] });
+  assert.equal(g0.guardWorse, undefined); assert.equal(g0.guardKindsSeen, undefined);
+  const gcl = { ...g, label: "w2-guard-claude", claude: true, effect: [], guardWorse: [] as string[] };
+  const req = ["aix_wrong", "promise_drop"] as const;
+  // 関所を渡さない（既定）＝今まで通り上がる
+  assert.equal(autoOnCandidates([g, gcl], { staged, pending: new Set() })[0].ok, true, "guardGate を渡さなければ今まで通り");
+  // on: 守りが悪くなった（揺れる問題でも）＝上げない
+  const w = autoOnCandidates([g, gcl], { staged, pending: new Set(), guardGate: "on", guardKindsRequired: req })[0];
+  assert.equal(w.ok, false); assert.equal(w.code, "guard_worse"); assert.match(w.why, /守りが悪くなった（q500 が 前 合格→今 不合格）＝一致が上がっても上げない/);
+  // Claude の組で守りが悪くなっても上げない
+  const wc = autoOnCandidates([{ ...g, guardWorse: [] }, { ...gcl, guardWorse: ["q489"] }], { staged, pending: new Set(), guardGate: "worse" })[0];
+  assert.equal(wc.code, "guard_worse");
+  // 悪化の組は今まで通り worse が先
+  assert.equal(autoOnCandidates([{ ...g, kind: "悪化" }, gcl], { staged, pending: new Set(), guardGate: "on", guardKindsRequired: req })[0].code, "worse");
+  // on: 求める種類を比べていない＝上げない（約束の取りこぼしが無い組）
+  const un = autoOnCandidates([{ ...g, guardWorse: [], guardKindsSeen: ["aix_wrong"] }, gcl], { staged, pending: new Set(), guardGate: "on", guardKindsRequired: req })[0];
+  assert.equal(un.ok, false); assert.equal(un.code, "guard_unseen"); assert.match(un.why, /守りの問題（約束の取りこぼし）を前と今で比べていない/);
+  // worse の時は比べていない種類では止めない・種類がそろえば上がる
+  assert.equal(autoOnCandidates([{ ...g, guardWorse: [], guardKindsSeen: ["aix_wrong"] }, gcl], { staged, pending: new Set(), guardGate: "worse", guardKindsRequired: req })[0].ok, true);
+  const okG = autoOnCandidates([{ ...g, guardWorse: [] }, gcl], { staged, pending: new Set(), guardGate: "on", guardKindsRequired: req })[0];
+  assert.equal(okG.ok, true, okG.why);
+  // 効いた問題0 は今まで通り no_effect が先（守りの種類は効いた問題がある時だけ見る）
+  assert.equal(autoOnCandidates([{ ...g, effect: [], guardWorse: [], guardKindsSeen: [] }, gcl], { staged, pending: new Set(), guardGate: "on", guardKindsRequired: req })[0].code, "no_effect");
+  // 求める種類が空（問題の札が読めない・0問）なら比べていない種類では止めない
+  assert.equal(autoOnCandidates([{ ...g, guardWorse: [], guardKindsSeen: [] }, gcl], { staged, pending: new Set(), guardGate: "on", guardKindsRequired: [] })[0].ok, true);
+  for (const c of ["guard_worse", "guard_unseen"] as const) assert.ok(AUTO_ON_CODES.includes(c) && AUTO_ON_CODE_JA[c], c);
+  console.log("night-results guard gate (#1587): PASS");
+}

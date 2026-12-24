@@ -21,6 +21,7 @@ import { readObs, flakeVerdict } from "./lib/exam-flake";
 import { shadowMorningSection } from "./lib/shadow-morning"; // 2026-12-06 作業員L 2代目（影の比べの朝の1行）
 import type { ShadowRunLite } from "../app/lib/brain-shadow";
 import { stageUpHold } from "./lib/stage-up-candidates-load"; // 2026-12-23 作業員W2（統括役の頼み⑤）: 効き目が比べられない名は自動で on にしない
+import { guardKindIndex, requiredGuardKinds, guardGateMode, GUARD_KINDS, GUARD_KIND_JA, type GuardKindIndex, type GuardProblemLite } from "./lib/exam-guard-kinds";
 
 /** 2026-11-29 作業員A（統括役の決め）: 揺れる問題＝比べる元が当てにならない問題（scripts/brain-exam/base-distrust.json）と、係の揺れの記録で同じコードで答えが割れた問題（exam-flake・30日）。この問題の悪化は判断に使わない（既定 on・NIGHT_RESULTS_FLAKY=off で今まで通り） */
 const DISTRUST: Set<string> = (() => { try { return new Set(Object.keys((JSON.parse(readFileSync(join("scripts", "brain-exam", "base-distrust.json"), "utf8")) as { problems?: Record<string, unknown> }).problems ?? {})); } catch { return new Set<string>(); } })();
@@ -39,6 +40,10 @@ function isFlaky(id: string): boolean {
   flakyMemo.set(id, v); return v;
 }
 const flakyOn = () => String(process.env.NIGHT_RESULTS_FLAKY ?? "on").trim().toLowerCase() !== "off";
+/** 2026-12-24 作業員W2（台帳 #1587 の足し・統括役 12/24 20時「一致が上がっても守りが悪くなったら上げない」）: 守りの種類（間違った AIX・約束の取りこぼし・個人情報）を問題の札から。
+ *  読めない時は null（守りの関所は働かない＝下の「守りの関所」の行に出す）。AUTO_STAGE_GUARD_GATE=off|worse|on（既定 on） */
+const GUARD_IX: GuardKindIndex | null = (() => { try { return guardKindIndex(JSON.parse(readFileSync(join("scripts", "brain-exam", "problems.json"), "utf8")) as GuardProblemLite[]); } catch { return null; } })();
+const GUARD_GATE = guardGateMode();
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const Q = join(examCacheRoot(), "exam-queue");
@@ -59,7 +64,7 @@ const readRows = (p: string): ProbRow[] => {
   const out: ProbRow[] = [];
   for (const line of readFileSync(p, "utf8").split(/\r?\n/)) {
     if (!line.trim()) continue;
-    try { const x = JSON.parse(line) as { id: string; score?: { pass?: boolean }; brain?: { material_marks?: Record<string, unknown> } }; out.push({ id: x.id, pass: !!x.score?.pass, marks: x.brain?.material_marks ?? null }); } catch { /* 壊れた行は飛ばす */ }
+    try { const x = JSON.parse(line) as { id: string; score?: { pass?: boolean }; brain?: { material_marks?: Record<string, unknown> }; error?: unknown }; out.push({ id: x.id, pass: !!x.score?.pass, marks: x.brain?.material_marks ?? null, ...(x.error ? { err: true } : {}) }); } catch { /* 壊れた行は飛ばす */ }
   }
   return out;
 };
@@ -91,7 +96,7 @@ const readRows = (p: string): ProbRow[] => {
     }
     const worse = (r.worseSure ?? []).map((w) => (typeof w === "string" ? w : w?.id ?? "")).filter(Boolean);
     const flaky = flakyOn() ? new Set([...only, ...worse].filter(isFlaky)) : new Set<string>();
-    const g = readGroup({ label: r.label!, switch: r.switch ?? "", env: job.env ?? {}, at: r.at!, verdict: r.verdict!, worseSure: worse, only, nowRows, baseRows, flaky });
+    const g = readGroup({ label: r.label!, switch: r.switch ?? "", env: job.env ?? {}, at: r.at!, verdict: r.verdict!, worseSure: worse, only, nowRows, baseRows, flaky, ...(GUARD_IX ? { kindsOf: (id: string) => GUARD_IX!.byId[id] ?? [] } : {}) });
     groups.push({ ...g, only });
     lessonsOut.push({ label: r.label!, switches: g.onSwitches.length ? g.onSwitches : [r.switch ?? ""].filter(Boolean), at: r.at!, verdict: noBody(r.verdict!, 300)!,
       worseSure: (r.worseSure ?? []).map((w) => (typeof w === "string" ? { id: w } : { id: w?.id ?? "", ...(w?.why ? { why: w.why } : {}) })).filter((w) => w.id),
@@ -99,7 +104,7 @@ const readRows = (p: string): ProbRow[] => {
   }
   groups.sort((a, b) => a.at.localeCompare(b.at));
   console.log(`### 前の ${hours}時間の試験の組（${groups.length}組・ブレインの試験だけ）`);
-  for (const g of groups) console.log(`- ${g.label}［${g.switch}${g.onSwitches.length > 1 ? `＋${g.onSwitches.length - 1}` : ""}${g.claude ? "・Claude" : ""}］${g.kind}・効いた ${g.effect.join(",") || "—"}・印の届いた ${g.reached.length}問・守り 合格 ${g.guardsPass.length}／不合格 ${g.guardsFail.join(",") || "0"}${g.worse.length ? `・悪化 ${g.worse.join(",")}` : ""}${g.worseFlaky.length ? `・揺れ（判断に使わない） ${g.worseFlaky.join(",")}` : ""}`);
+  for (const g of groups) console.log(`${g.guardWorse?.length ? "  ⚠ 守りが悪くなった " + g.guardWorse.join(",") + "（次の行の組）\n" : ""}- ${g.label}［${g.switch}${g.onSwitches.length > 1 ? `＋${g.onSwitches.length - 1}` : ""}${g.claude ? "・Claude" : ""}］${g.kind}・効いた ${g.effect.join(",") || "—"}・印の届いた ${g.reached.length}問・守り 合格 ${g.guardsPass.length}／不合格 ${g.guardsFail.join(",") || "0"}${g.worse.length ? `・悪化 ${g.worse.join(",")}` : ""}${g.worseFlaky.length ? `・揺れ（判断に使わない） ${g.worseFlaky.join(",")}` : ""}`);
   if (skipped.length) console.log(`  （読まない組 ${skipped.length}: ${skipped.slice(0, 8).join("・")}）`);
   if (flakyOn()) console.log(`  （揺れの元: 比べる元が当てにならない ${DISTRUST.size}問・試験の土台の印 ${FOUNDATION.fresh ? `${FOUNDATION.ids.size}問（${FOUNDATION.at}）` : `使わない（${FOUNDATION.at ? `古い表 ${FOUNDATION.at}` : "表が無い・読めない"}）`}・係の揺れの記録）`);
 
@@ -110,8 +115,14 @@ const readRows = (p: string): ProbRow[] => {
   // 2026-12-07 作業員L 2代目（統括役の頼み 2・決め: 既定は警告＋12/08 以降の新しいスイッチだけ止める）: 段上げの前の関所＝受け持ち表に行があること（AUTO_ON_DUTY_GATE=off|warn|block）
   const dutyOpt = { targetMark: SWITCH_TARGET_MARK, ownRows: OWN_ROWS, duty: CONDUCTOR_DUTY, exempt: MARK_EXEMPT };
   const gateMode = dutyGateMode(), dutyBase = loadDutyBaseline(() => readFileSync(join(__dirname, "..", DUTY_BASELINE_FILE), "utf8"));
-  const decisions = autoOnCandidates(groups, { staged: new Set(STAGED_SWITCHES.map((s) => s.name)), pending, ...(gateMode !== "off" ? { dutyOf: (sw: string) => dutyGateDecision(switchDutyOf(sw, dutyOpt), gateMode, dutyBase) } : {}) });
+  const guardReq = GUARD_IX ? requiredGuardKinds(GUARD_IX) : [];
+  const decisions = autoOnCandidates(groups, { staged: new Set(STAGED_SWITCHES.map((s) => s.name)), pending, ...(gateMode !== "off" ? { dutyOf: (sw: string) => dutyGateDecision(switchDutyOf(sw, dutyOpt), gateMode, dutyBase) } : {}),
+    ...(GUARD_IX ? { guardGate: GUARD_GATE, guardKindsRequired: guardReq } : {}) });
   console.log(`\n### 自動で on にしてよいか（3つ: 悪化0・効いた問題・Claude の確かめ）`);
+  // 2026-12-24 #1587 の足し: 守りの関所の1行（種類ごとの問題の数・求める種類・守りが悪くなった組の数）
+  console.log(GUARD_IX
+    ? `  守りの関所（AUTO_STAGE_GUARD_GATE=${GUARD_GATE}）: 問題の数 ${GUARD_KINDS.map((k) => `${GUARD_KIND_JA[k]} ${GUARD_IX!.counts[k]}`).join("・")}／求める種類 ${guardReq.map((k) => GUARD_KIND_JA[k]).join("・") || "なし"}${GUARD_KINDS.some((k) => !GUARD_IX!.counts[k]) ? `（0問の種類 ${GUARD_KINDS.filter((k) => !GUARD_IX!.counts[k]).map((k) => GUARD_KIND_JA[k]).join("・")}＝求めようがない・問題を作るのは統括役）` : ""}・守りが悪くなった組 ${groups.filter((g) => g.guardWorse?.length).length}`
+    : "  守りの関所: 問題の札（scripts/brain-exam/problems.json）が読めない＝働いていない");
   for (const d of decisions) console.log(`- ${d.ok ? "◎" : "・"} ${d.switch}: ${d.why}（組 ${d.groups.join(",")}${d.effect.length ? `・効いた ${d.effect.join(",")}` : ""}）`);
 
   // 原因を分ける組

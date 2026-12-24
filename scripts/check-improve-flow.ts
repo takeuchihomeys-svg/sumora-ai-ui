@@ -28,6 +28,8 @@ import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, no
 // 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
 import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey } from "./lib/exam-thinking-canon";
 import { examSpendOfDays, type SnapRow } from "../app/lib/spend-daily"; // 2026-12-24 作業員W2（#1625）: 原則5の正の額（控えの差）
+import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; // 2026-12-24 作業員W2（#1587 の足し）: 守りの種類の数え
+import type { GuardKind } from "./lib/exam-guard-kinds";
 import { nightOutNameOf } from "./lib/night-out";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
@@ -394,6 +396,16 @@ export async function nightDbReadsFacts(sb: SupabaseClient): Promise<FlowFacts["
   return { night: String(r.detail?.night ?? r.day), maxHourN: Number(r.value ?? 0), maxHour: r.detail?.maxHour ?? null, total: Number(r.n ?? 0), line: Number(r.detail?.line ?? 22_000), processes: r.detail?.processes };
 }
 
+/** 2026-12-24 作業員W2（#1587 の足し）: 試験の土台（exam-foundation.json）の守りの種類。読めない・種類の数が無い（前の版の土台）時は null（＝？） */
+export function examGuardFacts(root = examCacheRoot()): FlowFacts["examGuards"] {
+  try {
+    const j = JSON.parse(readFileSync(join(root, "exam-foundation.json"), "utf8")) as { at?: string; typedGuards?: boolean; guardKindCounts?: Record<GuardKind, number> | null; rows?: FoundationRow[] };
+    if (!j.guardKindCounts) return null;
+    const eff2 = (j.rows ?? []).filter((r) => !r.notExam && (r.effN ?? 0) >= 2);
+    return { at: j.at ?? null, typedGuards: typeof j.typedGuards === "boolean" ? j.typedGuards : null, counts: j.guardKindCounts, eff2: eff2.length, complete: guardKindSummary(eff2).complete };
+  } catch { return null; }
+}
+
 /** 古い決め打ちとブレインの毎晩の表（quality_daily rule_vs_brain の新しい1行・晩の費用0の仕事が書く・12/24 W2 #1644）。読めない・行が無ければ null（＝？） */
 export async function ruleVsBrainFacts(sb: SupabaseClient): Promise<FlowFacts["ruleVsBrain"]> {
   const { data, error } = await sb.from("quality_daily").select("day, value, n, detail").eq("metric", "rule_vs_brain").eq("scope", "all").order("day", { ascending: false }).limit(1);
@@ -616,6 +628,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const selfImproveSections = await selfImproveSectionFacts(sb).catch(() => null);
   const nightDbReads = await nightDbReadsFacts(sb).catch(() => null);
   const ruleVsBrain = await ruleVsBrainFacts(sb).catch(() => null);
+  const examGuards = examGuardFacts();
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
   const cronUnlogged = cronUnlogged0?.length ? await recheckUnloggedCrons(sb, cronUnlogged0).catch(() => cronUnlogged0) : cronUnlogged0;
@@ -656,6 +669,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     selfImprove,
     selfImproveSections,
     nightDbReads,
+    examGuards,
     ruleVsBrain,
   };
 }
