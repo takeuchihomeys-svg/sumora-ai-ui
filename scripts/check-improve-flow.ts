@@ -295,24 +295,26 @@ export async function metricFacts(sb: SupabaseClient, nowMs: number): Promise<Fl
   return { days: rows, lastFamilies, baseFamilies };
 }
 
-/** 第2の竹内の取り込み（12/24 W1・台帳 #1613）: 毎日の回（second-takeuchi-data の result_json.import）・記録の数・採点待ちの予想。表が無ければ null（頭の数だけ・全件は読まない） */
+/** 第2の竹内の取り込み（12/24 W1・台帳 #1613）: 毎日の回（second-takeuchi-data の result_json.import）・記録の数・採点待ちの予想。表が無ければ null（頭の数だけ・全件は読まない）
+ *  12/24 夜 W1（#1635）: 毎日の回の種類ごとの数え（result_json.coverage・新しい10回）も返す（second_takeuchi_coverage の判定） */
 export async function secondTakeuchiFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["secondTakeuchi"]> {
   const iso = (ms: number) => new Date(ms).toISOString();
   const [runsQ, recQ, rec7Q, openQ] = await Promise.all([
-    sb.from("cron_run_logs").select("started_at, import_ok:result_json->import->>ok, import_err:result_json->import->>error").eq("cron_name", "second-takeuchi-data").order("started_at", { ascending: false }).limit(10),
+    sb.from("cron_run_logs").select("started_at, import_ok:result_json->import->>ok, import_err:result_json->import->>error, coverage:result_json->coverage").eq("cron_name", "second-takeuchi-data").order("started_at", { ascending: false }).limit(10),
     sb.from("takeuchi_records").select("id", { count: "exact", head: true }),
     sb.from("takeuchi_records").select("id", { count: "exact", head: true }).gte("ingested_at", iso(nowMs - 7 * D)),
     sb.from("takeuchi_predictions").select("id", { count: "exact", head: true }).eq("predicted_by", "oq.ai_verdict").is("verdict", null)
       .not("resolved_at", "is", null).lt("resolved_at", iso(nowMs - 3 * D)).gte("resolved_at", iso(nowMs - 14 * D)),
   ]);
   if (recQ.error || openQ.error) return null;
-  const runs = runsQ.error ? [] : ((runsQ.data ?? []) as Array<{ started_at: string; import_ok: string | null; import_err: string | null }>);
+  const runs = runsQ.error ? [] : ((runsQ.data ?? []) as Array<{ started_at: string; import_ok: string | null; import_err: string | null; coverage?: unknown }>);
   const lastOk = runs.find((r) => r.import_ok === "true");
   const last = runs.find((r) => r.import_ok != null || r.import_err != null);
   return {
     lastImportOkAt: lastOk?.started_at ?? null,
     lastImportError: last && last.import_ok !== "true" ? last.import_err ?? "import.ok が true でない" : null,
     records: recQ.count ?? 0, records7d: rec7Q.error ? null : rec7Q.count ?? 0, unscored3d: openQ.count ?? 0,
+    coverage: runsQ.error ? null : runs.map((r) => ({ at: r.started_at, coverage: r.coverage ?? null })),
   };
 }
 

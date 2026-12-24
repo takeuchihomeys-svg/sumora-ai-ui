@@ -21,6 +21,7 @@ import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1
 
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
+import { st2CoverageVerdict } from "../../app/lib/second-takeuchi-coverage"; // 2026-12-24 夜 作業員W1（#1635）: 第2の竹内の種類ごとの「元の数＝入った数」
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -74,7 +75,11 @@ export type FlowFacts = {
   metrics?: { days: Array<{ day: string; rows: number }>; lastFamilies: string[] | null; baseFamilies: string[] | null } | null;
   /** 第2の竹内の取り込み（12/24 W1・台帳 #1613）: 毎日の回の最後の成功（cron_run_logs second-takeuchi-data の result_json.import.ok）・最後の回の誤り・記録の数・
    *  答えが来て3日を過ぎても当たり外れの無い予想（ai_verdict の予想・14日以内）。表が無い（DDL の前）・読めなければ null */
-  secondTakeuchi?: { lastImportOkAt: string | null; lastImportError: string | null; records: number; records7d: number | null; unscored3d: number } | null;
+  secondTakeuchi?: {
+    lastImportOkAt: string | null; lastImportError: string | null; records: number; records7d: number | null; unscored3d: number;
+    /** 毎日の回の種類ごとの数え（result_json.coverage・新しい順・12/24 夜 W1 #1635）。読めなければ null・前の版の回は coverage が null */
+    coverage?: Array<{ at: string; coverage: unknown }> | null;
+  } | null;
   /** 朝の報告の竹内さんの番の物差しの n（12/24 W1・#1600）: quality_daily の scope=takeuchi・OWNER_TURN_MEASURES の metric を日（主の日）ごとに・新しい順に10日まで。読めなければ null */
   ownerTurnN?: Array<{ day: string; n: Record<string, number | null> }> | null;
   /** 見込みの突き合わせが判定できているか（12/24 W1・#1591・統括役の決め 2・C 確かめ）: 窓を過ぎた見込み（細い物を除く）・そのうち pending・細い（n<MIN_N）で外した物・
@@ -611,6 +616,18 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (s.unscored3d > 3) return { state: "bad", why: `答えが来て3日を過ぎても当たり外れの無い予想が ${s.unscored3d}件（ai_verdict の予想・14日以内）＝owner_verdict の採点が止まっている` };
       return { state: "ok", why: `取り込み ${ageH}時間前・記録 ${s.records}行（7日で ${s.records7d ?? "?"}）・採点待ち ${s.unscored3d}件` };
     },
+  },
+  {
+    // 12/24 夜 W1（#1635・統括役 12/24 20時「11種類すべて・元の数と takeuchi_records の数・2日続けば赤・書き手の分からない送信は別に数える」）:
+    //   取り込みが毎日成功していても、入るはずの行が入らない形があった（数えを作って見つけた・表の前＝本番の行はまだ無い）:
+    //   ①既に表にある行（ignoreDuplicates）に窓の中で当てた印が入らない ②書き方の手本を送信の時刻で窓に入れ、週1の作り直しで入る古い送信の手本が毎日の窓に入らない。
+    //   毎日の回（月曜を除く）が閉じた窓（8日前〜1日前）で種類ごとに数え、result_json.coverage に残す。1回だけの抜けは待つ（次の回の取り込みが埋める事がある）
+    id: "second_takeuchi_coverage",
+    label: "第2の竹内の記録が、元の表と同じ数（11種類・二重の印）で入っている",
+    must: "毎日の回（second-takeuchi-data・月曜を除く）の result_json.coverage で、数え切れた新しい2回が続けて同じ種類か印で抜けていない・新しい2回が続けて数え切れない事が無い",
+    owner: "統括役",
+    next: "抜けた所の8字の id を scripts/second-takeuchi-import.ts --since=<窓の頭> --until=<窓の尻> --coverage で確かめ、窓を広げて埋める（--days=8 --write の後にもう一度 --coverage）。数え切れない時は result_json.coverage.why（時間切れ・読みの誤り・読んだ数と行き先の和の差）",
+    judge: (f) => (f.secondTakeuchi ? st2CoverageVerdict(f.secondTakeuchi.coverage ?? []) : { state: "unknown", why: "第2の竹内の表を読めなかった（表がまだ無い＝DDL の前か、読みの誤り）" }),
   },
   {
     // 12/24 の実物（#1600）: 朝の報告の「返信の一致（竹内さんの番）」は reply_match（takeuchi）の1日の値で、12/21〜23 は3日続けて0番・12/10〜23 の14日のうち7日が0番だった。

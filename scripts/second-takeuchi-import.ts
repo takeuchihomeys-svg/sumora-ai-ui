@@ -11,16 +11,19 @@
 //
 // 実行:
 //   npx tsx --env-file=.env.local scripts/second-takeuchi-import.ts [--days=3 | --since=<ISO> | --all] [--until=<ISO>] [--sources=kb,op,oq,msg,turn,ex,mem]
-//       [--write] [--thoughts] [--predictions] [--thoughts-only] [--predictions-only] [--memory-dir=<道>] [--no-memory] [--peek=<n>] [--json=<道>（数だけ）] [--force-day]
+//       [--write] [--thoughts] [--predictions] [--thoughts-only] [--predictions-only] [--memory-dir=<道>] [--no-memory] [--peek=<n>] [--json=<道>（数だけ）] [--force-day] [--coverage]
 //   初回の埋め（表の DDL の後・この順＝考えは記録の id を根拠に持つ・予想の外れの考えは考えの表を引く）:
 //     --all --write → --thoughts-only --write → --predictions-only --all --write
+//   種類ごとの「元の数＝入った数」（12/24 夜 W1・#1635）: --coverage（--write と一緒なら書いた後に数える）。例: 埋めの後に --all --coverage
+//     11種類ごとに 元（取り込みが作った行）＝入った（takeuchi_records にある行）・二重の印（op:・tc:・tx:・st2:）・元ごとの読んだ数＝作った＋印＋入れない・書き手の分からない送信（30日）。数と8字の id だけ
 import { readdirSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import {
-  importSecondTakeuchi, importQuestionPredictions, recordIdsByOrigin, fullIdsOf, ST2_SOURCES, type St2Source,
+  importSecondTakeuchi, importQuestionPredictions, recordIdsByOrigin, fullIdsOf, st2UnknownWriter, ST2_SOURCES, type St2Source,
 } from "../app/lib/second-takeuchi-import-server";
+import { st2CoverageLines } from "../app/lib/second-takeuchi-coverage";
 import type { MemoryFileIn } from "../app/lib/second-takeuchi-records";
 import { seedThoughts, thoughtRows } from "./lib/second-takeuchi-thoughts";
 
@@ -84,14 +87,21 @@ async function main() {
   if (wantRecords) {
     const mem = sources.length && !sources.includes("mem") ? { files: [], dirFound: true } : readMemory(Date.parse(sinceIso));
     if (!mem.dirFound) console.warn(`記憶の置き場が無い（${memoryDir}）＝記憶は入れない`);
-    const r = await importSecondTakeuchi(sb, { sinceIso, untilIso, sources: sources.length ? sources : undefined, write, memory: mem.files, budgetMs: 50 * 60_000, peek });
+    const r = await importSecondTakeuchi(sb, { sinceIso, untilIso, sources: sources.length ? sources : undefined, write, memory: mem.files, budgetMs: 50 * 60_000, peek, coverage: has("coverage") });
     const { peeks, ...counts } = r;
     out.records = counts;
     console.log(`①記録: ${write ? "書いた" : "dry（書かない）"} 作った ${Object.values(r.built).reduce((a, b) => a + (b ?? 0), 0)}行（${Object.entries(r.built).map(([k, v]) => `${k} ${v}`).join("・")}）` +
       `${write ? `・新しく ${r.written}・既に ${r.already}・退役の書き足し ${r.retiredMarked}` : ""}・二重の印 ${r.merges.applied}/${r.merges.built}（表の行へ ${r.merges.unresolved}・足した ${r.merges.existingUpdated}・行が無い ${r.merges.missing}）・${Math.round(r.ms / 1000)}秒${r.timeBudgetHit ? "・時間切れ" : ""}`);
     console.log(`   読んだ数: ${Object.entries(r.read).map(([k, v]) => `${k} ${v}`).join("・")}`);
     console.log(`   入れなかった数: ${Object.entries(r.skipped).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
+    const gaps = Object.entries(r.identity ?? {}).filter(([, v]) => v.gap !== 0);
+    console.log(`   元ごとの読んだ数＝行き先の和: ${gaps.length ? `合わない ${gaps.map(([k, v]) => `${k} 差${v.gap > 0 ? "+" : ""}${v.gap}`).join("・")}（途中で止まったか読みの誤り）` : `全部合う（${Object.keys(r.identity ?? {}).join("・")}）`}`);
     if (r.errors.length) console.log(`   誤り: ${r.errors.join(" ／ ")}`);
+    if (r.coverage) {
+      const uw = await st2UnknownWriter(sb).catch((e) => { console.log(`   書き手の分からない送信: 読めない（${e instanceof Error ? e.message : e}）`); return null; });
+      out.unknownWriter = uw;
+      for (const l of st2CoverageLines(r.coverage, r.identity ?? {}, uw)) console.log(`   ${l}`);
+    }
     if (peeks?.length) {
       console.log("   目読み（伏せた文・ファイルに残さない）:");
       for (const p of peeks) console.log(`   - [${p.kind}] ${p.ref8} ${p.quote.replace(/\n/g, " ⏎ ").slice(0, 160)}${p.context ? `  ｜ ${p.context.replace(/\n/g, " ⏎ ").slice(0, 100)}` : ""}`);

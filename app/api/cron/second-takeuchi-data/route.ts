@@ -6,13 +6,18 @@
 //     2つは別の try（片方が落ちてももう片方は走る）。月曜は取り込みを先に小さく（45秒まで）回し、作り直しは残りの時間（最大200秒・280秒で止める）。
 //       12/20 までの作り直しは毎回 201秒（200秒の区切りで止まって next を返す）＝取り込み＋作り直しで 300秒（maxDuration）の手前に収める
 //     結果は cron_run_logs.result_json の import・predict・weekly の欄に数だけ（文は残さない・withCronLog の summarize）
+//   2026-12-24 夜 W1（#1635・統括役 12/24 20時「11種類すべて・元の数と takeuchi_records の数・2日続けば赤・書き手の分からない送信は別に数える」）:
+//     取り込みの後に、閉じた窓（8日前〜1日前）で種類ごとの「元の数＝入った数」を数える（書かない・60秒まで・月曜は作り直しに時間を回すので数えない）。
+//     書き手の分からない送信（30日）も数える。result_json.coverage に数と8字の id だけ。cron の成否には入れない（数えは確かめ＝落ちても取り込みは成功のまま）。
+//     流れの点検 second_takeuchi_coverage が新しい2回を見る（app/lib/second-takeuchi-coverage.ts の st2CoverageVerdict）
 //   元: 竹内さん本人の AIX の2通目（手本）と場面ごとの型の要約を作り直して表に置く（second_takeuchi_examples・second_takeuchi_forms）。
 //   2026-10-29 作業員5（竹内さん KB 585ec774「今までの竹内が送っているのを参考に」）。会話由来の文は倉庫に置かず DB に（RLS・サーバーの鍵だけ）。
 //   ?dry=1 … 数だけ返す（書かない）。&days=365（作り直しの集める期間）・&importDays=3（取り込みの窓・1〜14）・&only=import|weekly（片方だけ）・&weekly=1（月曜でなくても作り直す）
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { runSecondTakeuchiData } from "@/app/lib/second-takeuchi-data-server";
-import { importSecondTakeuchi, importQuestionPredictions, secondTakeuchiImportOn, secondTakeuchiPredictOn, type St2ImportReport, type St2PredictReport } from "@/app/lib/second-takeuchi-import-server";
+import { importSecondTakeuchi, importQuestionPredictions, secondTakeuchiImportOn, secondTakeuchiPredictOn, st2UnknownWriter, type St2ImportReport, type St2PredictReport } from "@/app/lib/second-takeuchi-import-server";
+import { st2CoverageRunOf } from "@/app/lib/second-takeuchi-coverage";
 import { decideBatchRunFromEnv } from "@/app/lib/batch-daytime-guard";
 import { withCronLog } from "@/app/lib/cron-log-wrap";
 
@@ -29,6 +34,7 @@ function importSummary(r: St2ImportReport) {
   return {
     ok: r.ok, dry: r.dry, written: r.written, already: r.already, retiredMarked: r.retiredMarked, built: r.built,
     skipped: Object.values(r.skipped).reduce((a, b) => a + b, 0), merges: r.merges, timeBudgetHit: r.timeBudgetHit, ms: r.ms, errors: r.errors.slice(0, 3),
+    identityGaps: Object.fromEntries(Object.entries(r.identity ?? {}).filter(([, v]) => v.gap !== 0).map(([k, v]) => [k, v.gap])),
   };
 }
 function predictSummary(r: St2PredictReport) {
@@ -64,6 +70,17 @@ async function handleGET(req: NextRequest) {
       if (secondTakeuchiImportOn()) {
         const r = await importSecondTakeuchi(sb, { sinceIso: new Date(t0 - importDays * DAY).toISOString(), write: !dry, budgetMs: runWeekly ? 45_000 : 120_000 });
         out.import = importSummary(r);
+        // #1635: 閉じた窓（8日前〜1日前）の種類ごとの「元の数＝入った数」（書かない・月曜は数えない）
+        if (!runWeekly) {
+          try {
+            const from = new Date(t0 - 8 * DAY).toISOString(), to = new Date(t0 - DAY).toISOString();
+            const c = await importSecondTakeuchi(sb, { sinceIso: from, untilIso: to, write: false, coverage: true, budgetMs: 60_000 });
+            const uw = await st2UnknownWriter(sb, t0).catch(() => null);
+            out.coverage = st2CoverageRunOf({ from, to, coverage: c.coverage, identity: c.identity, timeBudgetHit: c.timeBudgetHit, errors: c.errors, unknownWriter: uw, ms: c.ms });
+          } catch (e) {
+            out.coverage = { ok: false, error: errText(e) };
+          }
+        } else out.coverage = { skipped: "weekly" };
       } else out.import = { skipped: "SECOND_TAKEUCHI_IMPORT=off" };
       if (secondTakeuchiPredictOn()) {
         const p = await importQuestionPredictions(sb, { sinceIso: new Date(t0 - 14 * DAY).toISOString(), write: !dry });
@@ -103,7 +120,7 @@ async function handleGET(req: NextRequest) {
 function secondTakeuchiCronSummary(body: unknown): Record<string, unknown> | null {
   if (!body || typeof body !== "object") return null;
   const b = body as Record<string, unknown>;
-  return { monday: b.monday ?? null, import: b.import ?? null, predict: b.predict ?? null, weekly: b.weekly ?? null, ms: b.ms ?? null };
+  return { monday: b.monday ?? null, import: b.import ?? null, coverage: b.coverage ?? null, predict: b.predict ?? null, weekly: b.weekly ?? null, ms: b.ms ?? null };
 }
 
 // 2026-11-21 作業員N: cron_run_logs に記録を残す（記録だけ・動きは変えない・止める CRON_LOG_WRAP=off）

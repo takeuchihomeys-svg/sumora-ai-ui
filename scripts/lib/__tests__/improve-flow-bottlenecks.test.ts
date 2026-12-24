@@ -33,7 +33,7 @@ const green: FlowFacts = {
   threads: [{ task: "動いている作業", status: "progress", at: "2026-12-22T10:00:00Z", actor: "W2" }, { task: "終えた作業", status: "done", at: "2026-11-01T00:00:00Z", actor: "W2" }],
   workers: [{ name: "W2", building: 1, lastMoveAt: "2026-12-23T00:30:00Z" }],
   metrics: { days: Array.from({ length: 15 }, (_, i) => ({ day: `2026-12-${String(22 - i).padStart(2, "0")}`, rows: 1500 - i })), lastFamilies: ["core", "watch"], baseFamilies: ["core", "watch"] },
-  secondTakeuchi: { lastImportOkAt: "2026-12-22T20:20:00Z", lastImportError: null, records: 9000, records7d: 300, unscored3d: 0 },
+  secondTakeuchi: { lastImportOkAt: "2026-12-22T20:20:00Z", lastImportError: null, records: 9000, records7d: 300, unscored3d: 0, coverage: [{ at: "2026-12-22T20:20:00Z", coverage: { from: "2026-12-14T20:20:00Z", to: "2026-12-21T20:20:00Z", complete: true, why: [], built: 120, inTable: 120, missing: {}, missing8: {}, noTarget: 0, identityGaps: {}, unknownWriter: null, ms: 900 } }] },
   ownerTurnN: [22, 21, 20].map((d) => ({ day: `2026-12-${d}`, n: { reply_match: 2, aix_first_match: 0, "growth:combo:本当の一致": 23, "owner_model:takeuchi_turn:text": 37, "owner_model:takeuchi_turn:move": 23, "owner_model:takeuchi_turn": 18 } })),
   forecastHealth: { metric: "watch:match_7d", minN: 5, past: 14, pendingPast: 2, thin: 185, nDays: [22, 21, 20, 19, 18, 17, 16].map((d) => ({ day: `2026-12-${d}`, n: 126 })) },
   cronJobs: [{ name: "brain-sweep", runs: Array.from({ length: 60 }, (_, i) => ({ at: new Date(NOW - 60_000 - i * 5 * 60_000).toISOString(), ok: true })) }],
@@ -273,6 +273,16 @@ t("実物⑮: 物差しが 12/08 1,521行 → 12/22 134行＝赤・消えた種�
 });
 // 12/24 W1: 第2の竹内の取り込み（表が無い＝？・成功が26時間を超える／まだ無い＝赤・採点待ち4件＝赤）
 t("第2の竹内: 表が無い（DDL の前）＝？", () => assert.equal(st({ ...green, secondTakeuchi: null }, "second_takeuchi_import").state, "unknown"));
+// 12/24 夜 W1（#1635）: 種類ごとの数え。2回続けて同じ所が抜けたら赤・1回は待つ・数えた回が無ければ？
+{
+  const cov = (missing: Record<string, number>, complete = true) => ({ from: "2026-12-14T20:20:00Z", to: "2026-12-21T20:20:00Z", complete, why: complete ? [] : ["時間切れ"], built: 120, inTable: 119, missing, missing8: { sent_line: ["msg:00000001"] }, noTarget: 0, identityGaps: {}, unknownWriter: null, ms: 900 });
+  const withCov = (runs: Array<{ at: string; coverage: unknown }>) => ({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, coverage: runs } });
+  t("第2の竹内の数え: 表が無い＝？", () => assert.equal(st({ ...green, secondTakeuchi: null }, "second_takeuchi_coverage").state, "unknown"));
+  t("第2の竹内の数え: 数えた回がまだ無い（前の版の回だけ）＝？", () => assert.equal(st(withCov([{ at: "2026-12-22T20:20:00Z", coverage: null }]), "second_takeuchi_coverage").state, "unknown"));
+  t("第2の竹内の数え: 抜け1回目は待つ", () => assert.equal(st(withCov([{ at: "2026-12-23T20:20:00Z", coverage: cov({ sent_line: 1 }) }, { at: "2026-12-22T20:20:00Z", coverage: cov({}) }]), "second_takeuchi_coverage").state, "ok"));
+  t("第2の竹内の数え: 2回続けて同じ所が抜けた＝赤（月曜の回は飛ばす）", () => { const r = st(withCov([{ at: "2026-12-23T20:20:00Z", coverage: cov({ sent_line: 1 }) }, { at: "2026-12-22T20:20:00Z", coverage: { skipped: "weekly" } }, { at: "2026-12-21T20:20:00Z", coverage: cov({ sent_line: 2 }) }]), "second_takeuchi_coverage"); assert.equal(r.state, "bad"); assert.match(r.why, /sent_line 1.*msg:00000001/); });
+  t("第2の竹内の数え: 2回続けて数え切れない＝赤", () => assert.equal(st(withCov([{ at: "2026-12-23T20:20:00Z", coverage: cov({}, false) }, { at: "2026-12-22T20:20:00Z", coverage: cov({}, false) }]), "second_takeuchi_coverage").state, "bad"));
+}
 t("第2の竹内: 取り込みの成功がまだ無い・最後の回の誤りを出す＝赤", () => {
   const r = st({ ...green, secondTakeuchi: { lastImportOkAt: null, lastImportError: "takeuchi_records: relation does not exist", records: 0, records7d: 0, unscored3d: 0 } }, "second_takeuchi_import");
   assert.equal(r.state, "bad");

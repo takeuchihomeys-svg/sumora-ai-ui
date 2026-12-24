@@ -7,10 +7,16 @@
 //   既に表にある行への二重の印（also_in）と、元の決めの退役（retired_at）だけは後から書き足す。
 //   スイッチ（名簿 switch-stage・どちらも記録だけ＝既定 all・=off で止まる）: SECOND_TAKEUCHI_IMPORT（①の取り込み）・SECOND_TAKEUCHI_PREDICT（③の問いの予想）
 //   返す物は数だけ（文は返さない）。peek は手元の台本の目読み用（伏せた文・cron は使わない）
+//   12/24 夜 W1（#1635・種類ごとの「元の数＝入った数」・app/lib/second-takeuchi-coverage.ts）: coverage=true で、作った行の origin_ref が表にあるか・印が行き先の行にあるかを数える。
+//     元ごとの行き先（作った・印・入れない）を bySource に数え、読んだ数との和を identity に出す。
+//     数えを作って見つけた抜け2つも直した（表ができる前＝本番の行はまだ無い）:
+//       ①既に表にある行（ignoreDuplicates で書き換えない）に、窓の中で当てた印が入らなかった（毎日の窓は3日重なる＝同じ行を作り直すたび印が落ちる）→ 書いた後に足す（marks-existing）
+//       ②書き方の手本（takeuchi_compose_examples）を送信の時刻（sent_at）で窓に入れていた＝週1の作り直し（月曜）で入る4日より前の送信の手本は毎日の窓に入らない → 作った時刻（built_at）で入れる
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readRowsUpTo } from "./read-all-rows";
 import { stagedOn } from "./switch-stage";
-import { isTestConversation } from "./test-conversations";
+import { isTestConversation, TEST_CONVERSATIONS_IN } from "./test-conversations";
+import { st2CoverageOf, st2IdentityOf, st2MarkPrefixOf, type St2Coverage, type St2Identity, type St2SourceTally, type St2TableRow, type St2UnknownWriter } from "./second-takeuchi-coverage";
 import {
   ownerTextNames, convNameTokens, kbRecord, pointerRecord, answerRecord, memoryRecord, sendRecord, editedDraftRecord, exemplarMerge, applyMerges,
   customerTurnBefore, isTakeuchiSend, watchSentText, watchSentTimes, questionPrediction, isUuid,
@@ -35,6 +41,8 @@ export type St2ImportOpts = {
   budgetMs?: number;
   /** 手元の目読み: 種類ごとに伏せた文を n 行ずつ返す（cron は渡さない） */
   peek?: number;
+  /** 種類ごとの「元の数＝入った数」を数える（作った行・印を表で引く。write の時は書いた後に数える） */
+  coverage?: boolean;
 };
 export type St2Peek = { kind: St2Kind; ref8: string; quote: string; context: string | null };
 export type St2ImportReport = {
@@ -42,10 +50,14 @@ export type St2ImportReport = {
   read: Record<string, number>;
   built: Partial<Record<St2Kind, number>>;
   skipped: Record<string, number>;
-  merges: { built: number; applied: number; unresolved: number; existingUpdated: number; missing: number };
+  /** 元ごとの行き先（作った・印・入れない）。読んだ数との和は identity */
+  bySource: Record<string, St2SourceTally>;
+  identity?: Record<string, St2Identity>;
+  merges: { built: number; applied: number; unresolved: number; existingUpdated: number; missing: number; marksAdded: number };
   written: number; already: number; retiredMarked: number;
   timeBudgetHit: boolean; errors: string[]; ms: number;
   peeks?: St2Peek[];
+  coverage?: St2Coverage;
 };
 
 type Res<T> = { data: T[] | null; error: { message: string } | null };
@@ -74,15 +86,24 @@ export async function importSecondTakeuchi(sb: SupabaseClient, o: St2ImportOpts)
   const untilQ = until ?? new Date(Date.now() + 60_000).toISOString();
   const want = new Set<St2Source>(o.sources?.length ? o.sources : ST2_SOURCES);
   const rep: St2ImportReport = {
-    ok: true, dry: !o.write, since, until, read: {}, built: {}, skipped: {}, merges: { built: 0, applied: 0, unresolved: 0, existingUpdated: 0, missing: 0 },
+    ok: true, dry: !o.write, since, until, read: {}, built: {}, skipped: {}, bySource: {}, merges: { built: 0, applied: 0, unresolved: 0, existingUpdated: 0, missing: 0, marksAdded: 0 },
     written: 0, already: 0, retiredMarked: 0, timeBudgetHit: false, errors: [], ms: 0,
   };
   const records: St2Record[] = [];
   const merges: St2Merge[] = [];
-  const take = (src: St2Source, b: St2Built) => {
-    if (b.record) { records.push(b.record); rep.built[b.record.kind] = (rep.built[b.record.kind] ?? 0) + 1; }
-    else if (b.merge) { merges.push(b.merge); rep.merges.built++; }
-    else if (b.skip) { const k = `${src}:${b.skip}`; rep.skipped[k] = (rep.skipped[k] ?? 0) + 1; }
+  /** 窓の中で入れなかった元（msg:<id> → 「msg:apply_docs」等）＝印の行き先なしの理由 */
+  const skippedRefs = new Map<string, string>();
+  const tally = (src: St2Source) => (rep.bySource[src] ??= { built: 0, merged: 0, skipped: 0 });
+  const skip = (src: St2Source, why: string, ref?: string) => {
+    const k = `${src}:${why}`;
+    rep.skipped[k] = (rep.skipped[k] ?? 0) + 1;
+    tally(src).skipped++;
+    if (ref) skippedRefs.set(ref, k);
+  };
+  const take = (src: St2Source, b: St2Built, ref?: string) => {
+    if (b.record) { records.push(b.record); rep.built[b.record.kind] = (rep.built[b.record.kind] ?? 0) + 1; tally(src).built++; }
+    else if (b.merge) { merges.push(b.merge); rep.merges.built++; tally(src).merged++; }
+    else if (b.skip) skip(src, b.skip, ref);
   };
   const over = () => { if (Date.now() - t0 > budget) { rep.timeBudgetHit = true; return true; } return false; };
   const step = async (label: string, fn: () => Promise<void>) => {
@@ -177,7 +198,7 @@ export async function importSecondTakeuchi(sb: SupabaseClient, o: St2ImportOpts)
         const s = sendsByConv.get(c) ?? [];
         const tokens = convNameTokens(convOf.get(c), s.map((m) => m.text));
         const all = allOf.get(c) ?? [];
-        for (const m of s) take("msg", sendRecord({ m, aix: aixOf(m), customerTurn: customerTurnBefore(all, m.id), tokens, names }));
+        for (const m of s) take("msg", sendRecord({ m, aix: aixOf(m), customerTurn: customerTurnBefore(all, m.id), tokens, names }), `msg:${m.id}`);
       }
     }
   });
@@ -196,14 +217,16 @@ export async function importSecondTakeuchi(sb: SupabaseClient, o: St2ImportOpts)
     }
   });
   // ── 手本の表（全部 messages／aix_usage_logs の写し＝二重の印だけ）
+  //   窓に入れるのは表の行を作った時刻（tc は built_at・tx は updated_at・st2 は created_at）。tc を送信の時刻で入れると、週1の作り直しで入る古い送信の手本が毎日の窓に入らない（12/24 W1 ②）
   if (want.has("ex")) await step("ex", async () => {
-    const tc = await readAll<{ message_id: string }>("takeuchi_compose_examples", (a, b) => sb.from("takeuchi_compose_examples").select("message_id").gte("sent_at", since).lt("sent_at", untilQ).order("sent_at").order("message_id").range(a, b));
+    const tc = await readAll<{ message_id: string }>("takeuchi_compose_examples", (a, b) => sb.from("takeuchi_compose_examples").select("message_id").gte("built_at", since).lt("built_at", untilQ).order("built_at").order("message_id").range(a, b));
     const tx = await readAll<{ id: string; source_turn: string | null }>("takeuchi_exemplars", (a, b) => sb.from("takeuchi_exemplars").select("id, source_turn").gte("updated_at", since).lt("updated_at", untilQ).order("updated_at").order("id").range(a, b));
     const st = await readAll<{ id: number; src: string | null }>("second_takeuchi_examples", (a, b) => sb.from("second_takeuchi_examples").select("id, src").gte("created_at", since).lt("created_at", untilQ).order("created_at").order("id").range(a, b));
     rep.read.ex = tc.length + tx.length + st.length;
-    for (const r of tc) { const m = exemplarMerge("takeuchi_compose_examples", r.message_id, r.message_id); if (m) { merges.push(m); rep.merges.built++; } }
-    for (const r of tx) { const m = exemplarMerge("takeuchi_exemplars", r.id, r.source_turn); if (m) { merges.push(m); rep.merges.built++; } }
-    for (const r of st) { const m = exemplarMerge("second_takeuchi_examples", r.id, r.src); if (m) { merges.push(m); rep.merges.built++; } }
+    const mark = (m: St2Merge | null) => { if (m) { merges.push(m); rep.merges.built++; tally("ex").merged++; } else skip("ex", "no_ref"); };
+    for (const r of tc) mark(exemplarMerge("takeuchi_compose_examples", r.message_id, r.message_id));
+    for (const r of tx) mark(exemplarMerge("takeuchi_exemplars", r.id, r.source_turn));
+    for (const r of st) mark(exemplarMerge("second_takeuchi_examples", r.id, r.src));
   });
 
   const merged = applyMerges(records, merges);
@@ -216,13 +239,35 @@ export async function importSecondTakeuchi(sb: SupabaseClient, o: St2ImportOpts)
   }
 
   if (o.write) {
+    const inserted = new Set<string>();
+    let wrote = false;
     await step("write", async () => {
       for (const c of chunks(merged.records, 200)) {
-        const { data, error } = await sb.from("takeuchi_records").upsert(c, { onConflict: "origin_ref", ignoreDuplicates: true }).select("id");
+        const { data, error } = await sb.from("takeuchi_records").upsert(c, { onConflict: "origin_ref", ignoreDuplicates: true }).select("id, origin_ref");
         if (error) throw new Error(`takeuchi_records: ${error.message}`);
+        for (const r of (data ?? []) as Array<{ origin_ref: string }>) inserted.add(r.origin_ref);
         rep.written += (data ?? []).length;
       }
       rep.already = merged.records.length - rep.written;
+      wrote = true;
+    });
+    // 既に表にあった行（ignoreDuplicates＝書き換えない）に、窓の中で当てた印（op:・tc:・tx:・st2:）を足す（12/24 W1 ①・足すだけ・消さない）
+    if (wrote) await step("marks-existing", async () => {
+      const need = merged.records.filter((r) => !inserted.has(r.origin_ref) && r.also_in.some((a) => st2MarkPrefixOf(a)));
+      for (const c of chunks(need, 100)) {
+        const rows = await readAll<{ id: number; origin_ref: string; also_in: string[] | null }>("takeuchi_records(marks)", (a, b) => sb.from("takeuchi_records").select("id, origin_ref, also_in").in("origin_ref", c.map((r) => r.origin_ref)).order("id").range(a, b));
+        const byRef = new Map(rows.map((r) => [r.origin_ref, r]));
+        for (const r of c) {
+          const row = byRef.get(r.origin_ref);
+          if (!row) continue;
+          const have = row.also_in ?? [];
+          const add = r.also_in.filter((a) => st2MarkPrefixOf(a) && !have.includes(a));
+          if (!add.length) continue;
+          const u = await sb.from("takeuchi_records").update({ also_in: [...have, ...add] }).eq("id", row.id);
+          if (u.error) throw new Error(`takeuchi_records(marks): ${u.error.message}`);
+          rep.merges.marksAdded += add.length;
+        }
+      }
     });
     // 表にある行への二重の印（例: 窓の中で作られた手本が、窓の前に入った送信の写しだった）
     await step("merge-existing", async () => {
@@ -258,8 +303,52 @@ export async function importSecondTakeuchi(sb: SupabaseClient, o: St2ImportOpts)
       }
     });
   }
+  // 種類ごとの「元の数＝入った数」（#1635・書いた後に数える）。時間切れの後も数える（数え切れない回は identity と timeBudgetHit で分かる）
+  if (o.coverage) {
+    try {
+      const refs = [...new Set([...merged.records.map((r) => r.origin_ref), ...merged.unresolved.map((m) => m.into)])];
+      const table = new Map<string, St2TableRow>();
+      for (const c of chunks(refs, 100)) {
+        const rows = await readAll<St2TableRow & { id: number }>("takeuchi_records(coverage)", (a, b) => sb.from("takeuchi_records").select("id, origin_ref, kind, also_in").in("origin_ref", c).order("id").range(a, b));
+        for (const r of rows) table.set(r.origin_ref, r);
+      }
+      // AIX の送信の写し（msg:<id>）の行き先は、also_in にそれを持つ押した AIX の行
+      const needMsg = [...new Set(merged.unresolved.map((m) => m.into).filter((x) => x.startsWith("msg:") && !table.has(x)))];
+      const pressedByMsg = new Map<string, St2TableRow>();
+      for (const c of chunks(needMsg, 100)) {
+        const rows = await readAll<St2TableRow & { id: number }>("takeuchi_records(coverage:aix)", (a, b) => sb.from("takeuchi_records").select("id, origin_ref, kind, also_in").eq("kind", "pressed_aix").overlaps("also_in", c).order("id").range(a, b));
+        const wantMsg = new Set(c);
+        for (const r of rows) for (const x of r.also_in ?? []) if (wantMsg.has(x) && !pressedByMsg.has(x)) pressedByMsg.set(x, r);
+      }
+      rep.coverage = st2CoverageOf({ records: merged.records, unresolved: merged.unresolved, table, pressedByMsg, skippedRefs });
+    } catch (e) {
+      rep.ok = false;
+      rep.errors.push(`coverage: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  // 元ごとの読んだ数＝行き先の和（頼んだ元だけ＝turn だけの時の送信の読みは行き先を持たないので数えない・読めなかった元は read が無い＝出ない）
+  rep.identity = st2IdentityOf(rep.read, rep.bySource, ST2_SOURCES.filter((s) => want.has(s)));
   rep.ms = Date.now() - t0;
   return rep;
+}
+
+/**
+ * 書き手の分からない送信（#1635・30日・テストの会話を除く）: スタッフの送信のうち、竹内さん sure・従業員 sure でない物。
+ *   第2の竹内に入らない竹内さんの送信かもしれない＝別に数える。数え（head）を4回・行は読まない
+ */
+export async function st2UnknownWriter(sb: SupabaseClient, nowMs = Date.now(), days = 30): Promise<St2UnknownWriter> {
+  const since = new Date(nowMs - days * 86_400_000).toISOString();
+  const base = () => sb.from("messages").select("id", { count: "exact", head: true }).eq("sender", "staff").gte("created_at", since).not("conversation_id", "in", TEST_CONVERSATIONS_IN);
+  const count = async (label: string, f: (q: ReturnType<typeof base>) => ReturnType<typeof base>): Promise<number> => {
+    const { count: c, error } = await f(base());
+    if (error) throw new Error(`messages(${label}): ${error.message}`);
+    return c ?? 0;
+  };
+  const staffSends = await count("staff", (q) => q);
+  const takeuchiSure = await count("takeuchi", (q) => q.eq("staff_writer", "takeuchi").eq("staff_writer_confidence", "sure"));
+  const employeeSure = await count("employee", (q) => q.eq("staff_writer", "employee").eq("staff_writer_confidence", "sure"));
+  const unknownAix = await count("unknown_aix", (q) => q.is("staff_writer", null).eq("is_aix_generated", true)).catch(() => null);
+  return { days, staffSends, takeuchiSure, employeeSure, unknown: Math.max(0, staffSends - takeuchiSure - employeeSure), unknownAix };
 }
 
 // ─── ③ 問いの予想 ─────────────────────────────────────────────────────────────────────────────

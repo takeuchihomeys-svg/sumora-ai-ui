@@ -3,7 +3,8 @@
 //   dry は書かない／write は書く・2回目は重ねない／手本の表の二重の印／窓の前の行への印／元の決めの退役／問いの予想（人の採点は残す）・スイッチの既定。
 //   値はすべて合成（名前は「架空」・物件はサンプルハイツ北堀江 101号室）
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { importSecondTakeuchi, importQuestionPredictions, recordIdsByOrigin, fullIdsOf, secondTakeuchiImportOn, secondTakeuchiPredictOn } from "../second-takeuchi-import-server";
+import { importSecondTakeuchi, importQuestionPredictions, recordIdsByOrigin, fullIdsOf, secondTakeuchiImportOn, secondTakeuchiPredictOn, st2UnknownWriter } from "../second-takeuchi-import-server";
+import { YUMA_CONVERSATION_ID } from "../test-conversations";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
@@ -11,11 +12,12 @@ function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console
 type Row = Record<string, unknown>;
 const getv = (r: Row, c: string): unknown => { if (c.includes("->>")) { const [a, b] = c.split("->>"); return (r[a] as Row | null | undefined)?.[b] ?? null; } return r[c]; };
 const cmp = (a: unknown, b: unknown) => String(a ?? "").localeCompare(String(b ?? ""));
-class Q implements PromiseLike<{ data: Row[] | null; error: { message: string } | null }> {
-  private filters: Array<(r: Row) => boolean> = []; private op: "select" | "upsert" | "update" = "select"; private cols = "*"; private wantSel = false;
+type Res = { data: Row[] | null; error: { message: string } | null; count?: number | null };
+class Q implements PromiseLike<Res> {
+  private filters: Array<(r: Row) => boolean> = []; private op: "select" | "upsert" | "update" = "select"; private cols = "*"; private wantSel = false; private head = false;
   private rng: [number, number] | null = null; private lim: number | null = null; private payload: unknown = null; private opts: { onConflict?: string; ignoreDuplicates?: boolean } = {};
   constructor(private db: FakeDb, private table: string) {}
-  select(c = "*") { if (this.op === "select") this.cols = c; else this.wantSel = true; return this; }
+  select(c = "*", o: { count?: string; head?: boolean } = {}) { if (this.op === "select") { this.cols = c; this.head = !!o.head; } else this.wantSel = true; return this; }
   eq(c: string, v: unknown) { this.filters.push((r) => getv(r, c) === v); return this; }
   neq(c: string, v: unknown) { this.filters.push((r) => getv(r, c) !== v); return this; }
   gte(c: string, v: unknown) { this.filters.push((r) => getv(r, c) != null && cmp(getv(r, c), v) >= 0); return this; }
@@ -24,15 +26,17 @@ class Q implements PromiseLike<{ data: Row[] | null; error: { message: string } 
   in(c: string, xs: unknown[]) { const s = new Set(xs); this.filters.push((r) => s.has(getv(r, c))); return this; }
   is(c: string, _v: null) { this.filters.push((r) => getv(r, c) == null); return this; }
   contains(c: string, xs: unknown[]) { this.filters.push((r) => xs.every((x) => ((getv(r, c) as unknown[]) ?? []).includes(x))); return this; }
+  overlaps(c: string, xs: unknown[]) { this.filters.push((r) => xs.some((x) => ((getv(r, c) as unknown[]) ?? []).includes(x))); return this; }
+  not(c: string, op: string, v: string) { if (op !== "in") throw new Error(`not.${op} は作っていない`); const s = new Set(v.replace(/^\(|\)$/g, "").split(",")); this.filters.push((r) => !s.has(String(getv(r, c)))); return this; }
   order() { return this; }
   range(a: number, b: number) { this.rng = [a, b]; return this; }
   limit(n: number) { this.lim = n; return this; }
   upsert(rows: Row[], o: { onConflict?: string; ignoreDuplicates?: boolean } = {}) { this.op = "upsert"; this.payload = rows; this.opts = o; return this; }
   update(v: Row) { this.op = "update"; this.payload = v; return this; }
-  then<A = { data: Row[] | null; error: { message: string } | null }, B = never>(ok?: ((v: { data: Row[] | null; error: { message: string } | null }) => A | PromiseLike<A>) | null, ng?: ((e: unknown) => B | PromiseLike<B>) | null): PromiseLike<A | B> {
+  then<A = Res, B = never>(ok?: ((v: Res) => A | PromiseLike<A>) | null, ng?: ((e: unknown) => B | PromiseLike<B>) | null): PromiseLike<A | B> {
     return Promise.resolve(this.run()).then(ok, ng);
   }
-  private run(): { data: Row[] | null; error: { message: string } | null } {
+  private run(): Res {
     const tb = (this.db.tables[this.table] ??= []);
     if (this.op === "upsert") {
       const keys = String(this.opts.onConflict ?? "id").split(",");
@@ -48,6 +52,7 @@ class Q implements PromiseLike<{ data: Row[] | null; error: { message: string } 
     }
     let rows = tb.filter((r) => this.filters.every((f) => f(r)));
     if (this.op === "update") { for (const r of rows) Object.assign(r, this.payload as Row); this.db.writes.push(this.table); return { data: this.wantSel ? rows : null, error: null }; }
+    if (this.head) return { data: null, count: rows.length, error: null };
     if (this.rng) rows = rows.slice(this.rng[0], this.rng[1] + 1);
     if (this.lim != null) rows = rows.slice(0, this.lim);
     if (this.cols.includes("staff_writer:verdict_detail->>staff_writer")) rows = rows.map((r) => ({ ...r, staff_writer: getv(r, "verdict_detail->>staff_writer") }));
@@ -86,7 +91,7 @@ function seed(): FakeDb {
   db.tables.line_watch_turns = [
     { id: 501, conversation_id: CONV, customer_turn_at: at("2026-12-24T03:00:00Z"), draft_first: "確認いたします。", staff_texts: [{ at: at("2026-12-24T03:05:00Z"), burst: true, text: "架空さん、空室でございます。" }], staff_first_at: at("2026-12-24T03:05:00Z"), scene_key: "question", verdict_detail: { staff_writer: "takeuchi" } },
   ];
-  db.tables.takeuchi_compose_examples = [{ message_id: "m2", sent_at: at("2026-12-24T03:05:00Z") }];
+  db.tables.takeuchi_compose_examples = [{ message_id: "m2", sent_at: at("2026-12-24T03:05:00Z"), built_at: at("2026-12-24T03:20:00Z") }];
   db.tables.takeuchi_exemplars = [];
   db.tables.second_takeuchi_examples = [{ id: 7, src: U(30), created_at: at("2026-12-24T03:10:00Z") }];
   return db;
@@ -143,6 +148,57 @@ const UNTIL = "2026-12-31T00:00:00Z";
     t("origin_ref → 表の id", ids.size === 1 && typeof ids.get(`kb:${U(1)}`) === "number");
     const full = await fullIdsOf(asSb(db), "system_design_thinking", ["00000000"]);
     t("8字 → uuid（2つに当たる物は入れない）", full.size === 0, "合成の id は全部 00000000 で始まる＝2つ以上に当たる");
+  }
+
+  console.log("#1635 既に表にある行への印・種類ごとの元の数＝入った数・書き手の分からない送信");
+  {
+    // ① 窓の中で当てた印が、既に表にある行（ignoreDuplicates で書き換えない）にも入る（毎日の窓は3日重なる＝同じ行を作り直す）
+    const db = seed();
+    db.tables.takeuchi_compose_examples = [];
+    const w1 = await importSecondTakeuchi(asSb(db), { sinceIso: SINCE, untilIso: UNTIL, write: true });
+    t("手本が来る前に書いた送信の行は印なし", w1.ok && JSON.stringify((db.tables.takeuchi_records ?? []).find((x) => x.origin_ref === "msg:m2")?.also_in) === "[]");
+    db.tables.takeuchi_compose_examples.push({ message_id: "m2", sent_at: at("2026-12-24T03:05:00Z"), built_at: at("2026-12-24T09:00:00Z") });
+    const w2 = await importSecondTakeuchi(asSb(db), { sinceIso: SINCE, untilIso: UNTIL, write: true });
+    t("同じ窓で作り直した送信の行（表にある）に手本の印を足す", w2.ok && w2.written === 0 && w2.merges.marksAdded === 1 && JSON.stringify(db.tables.takeuchi_records.find((x) => x.origin_ref === "msg:m2")?.also_in) === JSON.stringify(["tc:m2"]), JSON.stringify(w2.merges));
+    const w3 = await importSecondTakeuchi(asSb(db), { sinceIso: SINCE, untilIso: UNTIL, write: true });
+    t("3回目は足さない（重ねない）", w3.merges.marksAdded === 0 && JSON.stringify(db.tables.takeuchi_records.find((x) => x.origin_ref === "msg:m2")?.also_in) === JSON.stringify(["tc:m2"]));
+    // ② 手本は作った時刻（built_at）で窓に入る（送信が窓の前でも読む）
+    const late = await importSecondTakeuchi(asSb(db), { sinceIso: "2026-12-24T08:00:00Z", untilIso: UNTIL, write: false, sources: ["ex"] });
+    t("送信が窓の前でも、作った時刻が窓の中の手本は読む", late.read.ex === 1 && late.merges.unresolved === 1, JSON.stringify({ read: late.read, m: late.merges }));
+    // ③ 書いた後の数え: 作った行は全部表にある・印も入った・元ごとの和が合う
+    const c1 = await importSecondTakeuchi(asSb(db), { sinceIso: SINCE, untilIso: UNTIL, write: false, coverage: true });
+    const k = c1.coverage!.kinds;
+    t("数え: 作った行は全部表にある", c1.ok && k.decision.inTable === 1 && k.meeting.inTable === 1 && k.answer.inTable === 1 && k.sent_line.inTable === 1 && k.pressed_aix.inTable === 1 && k.edited_draft.inTable === 1 && Object.values(k).every((v) => v.missing === 0 && v.built === v.inTable), JSON.stringify(k));
+    t("数え: 作る口の無い種類（pointer・exemplar）は0", k.pointer.built === 0 && k.exemplar.built === 0);
+    t("数え: 印も全部入った（op・tc・st2）", c1.coverage!.marks.op.inTable === 1 && c1.coverage!.marks.tc.inTable === 1 && c1.coverage!.marks.st2.inTable === 1 && Object.values(c1.coverage!.marks).every((v) => v.missing === 0 && v.noTarget === 0), JSON.stringify(c1.coverage!.marks));
+    const id = c1.identity ?? {};
+    t("数え: 元ごとの読んだ数＝行き先の和（kb 3＝1＋0＋2・op 2＝1＋1・msg 2・ex 2 は印）", Object.values(id).every((v) => v.gap === 0) && id.kb?.read === 3 && id.kb?.skipped === 2 && id.op?.merged === 1 && id.msg?.built === 2 && id.ex?.merged === 2 && !("mem" in id), JSON.stringify(id));
+    // ④ 表から行を1つ消すと抜け・行き先の行から印を1つ消すと印の抜け
+    db.tables.takeuchi_records = db.tables.takeuchi_records.filter((x) => x.origin_ref !== "turn:501");
+    const aixRow = db.tables.takeuchi_records.find((x) => x.origin_ref === `aix:${U(30)}`)!;
+    aixRow.also_in = (aixRow.also_in as string[]).filter((a) => a !== "st2:7");
+    const wBefore = db.writes.length;
+    const c2 = await importSecondTakeuchi(asSb(db), { sinceIso: SINCE, untilIso: UNTIL, write: false, coverage: true });
+    t("数え: 表に無い行は抜け（8字の id）", c2.coverage!.kinds.edited_draft.missing === 1 && c2.coverage!.kinds.edited_draft.missing8[0] === "turn:501", JSON.stringify(c2.coverage!.kinds.edited_draft));
+    t("数え: 行き先の行に無い印は抜け", c2.coverage!.marks.st2.missing === 1 && c2.coverage!.marks.st2.missing8[0] === "st2:7", JSON.stringify(c2.coverage!.marks.st2));
+    t("dry の数えは書かない", db.writes.length === wBefore && db.tables.takeuchi_records.length === 5);
+    // ⑤ 行き先なし: 入れなかった送信（空の文）の写しの手本は、理由つきで「行き先なし」（抜けに数えない）・手本の行き先の無い行は ex:no_ref
+    const db5 = seed();
+    db5.tables.messages.push({ id: "m5", conversation_id: CONV, sender: "staff", text: "  ", created_at: at("2026-12-24T03:08:00Z"), is_aix_generated: false, line_message_id: "L5", staff_writer: "takeuchi", staff_writer_confidence: "sure" });
+    db5.tables.takeuchi_compose_examples.push({ message_id: "m5", sent_at: at("2026-12-24T03:08:00Z"), built_at: at("2026-12-24T03:20:00Z") });
+    db5.tables.takeuchi_exemplars.push({ id: "tx1", source_turn: null, updated_at: at("2026-12-24T03:30:00Z") });
+    await importSecondTakeuchi(asSb(db5), { sinceIso: SINCE, untilIso: UNTIL, write: true });
+    const c5 = await importSecondTakeuchi(asSb(db5), { sinceIso: SINCE, untilIso: UNTIL, write: false, coverage: true });
+    t("行き先なしは理由つき・抜けに数えない", c5.coverage!.marks.tc.noTarget === 1 && c5.coverage!.marks.tc.noTargetWhy["msg:empty"] === 1 && c5.coverage!.marks.tc.missing === 0 && c5.coverage!.marks.tc.inTable === 1, JSON.stringify(c5.coverage!.marks.tc));
+    t("手本の行き先の無い行は ex:no_ref・入れなかった送信は msg:empty・元ごとの和は合う", c5.skipped["ex:no_ref"] === 1 && c5.skipped["msg:empty"] === 1 && c5.identity?.ex?.gap === 0 && c5.identity?.msg?.gap === 0 && c5.identity?.msg?.read === 3, JSON.stringify(c5.identity));
+    // ⑥ 書き手の分からない送信（テストの会話は数えない）
+    const db6 = seed();
+    db6.tables.messages.push(
+      { id: "m6", conversation_id: CONV, sender: "staff", text: "書き手の無い送信", created_at: at("2026-12-24T03:09:00Z"), is_aix_generated: true, staff_writer: null, staff_writer_confidence: null },
+      { id: "m7", conversation_id: YUMA_CONVERSATION_ID, sender: "staff", text: "テストの送信", created_at: at("2026-12-24T03:09:00Z"), is_aix_generated: false, staff_writer: null, staff_writer_confidence: null },
+    );
+    const uw = await st2UnknownWriter(asSb(db6), Date.parse("2026-12-25T00:00:00Z"));
+    t("書き手の分からない送信: スタッフ 4・竹内さん 2・従業員 1・分からない 1（AIX 1）・テストの会話は数えない", uw.staffSends === 4 && uw.takeuchiSure === 2 && uw.employeeSure === 1 && uw.unknown === 1 && uw.unknownAix === 1 && uw.days === 30, JSON.stringify(uw));
   }
 
   console.log("③問いの予想");
