@@ -27,6 +27,7 @@ import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 // 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
 import { EXAM_THINKING_PRINCIPLES, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey } from "./lib/exam-thinking-canon";
+import { examSpendOfDays, type SnapRow } from "../app/lib/spend-daily"; // 2026-12-24 作業員W2（#1625）: 原則5の正の額（控えの差）
 import { nightOutNameOf } from "./lib/night-out";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
@@ -374,6 +375,16 @@ export async function selfImproveFacts(sb: SupabaseClient, markFile?: string): P
   return { lastOkAt, failsSinceOk: fails.error ? null : fails.count ?? 0, mark: selfImproveMarkOf(markFile) };
 }
 
+/** 毎朝の自己改善の新しい5回（--only でない成功の回）の落ちた節（result_json.sectionFails・無い回は null＝12/24 W2 #1625 より前の回） */
+export async function selfImproveSectionFacts(sb: SupabaseClient): Promise<FlowFacts["selfImproveSections"]> {
+  const { data, error } = await sb.from("cron_run_logs").select("started_at, result_json").eq("cron_name", "self-improve").eq("ok", true).is("result_json->>only", null).order("started_at", { ascending: false }).limit(5);
+  if (error) return null;
+  return ((data ?? []) as Array<{ started_at: string; result_json: { sectionFails?: unknown } | null }>).map((r) => ({
+    at: r.started_at,
+    fails: Array.isArray(r.result_json?.sectionFails) ? (r.result_json!.sectionFails as unknown[]).map((x) => String(x)) : null,
+  }));
+}
+
 /** vercel.json の cron のうち cron_run_logs に名前が無い物（手元の vercel.json を読む・無ければ null） */
 export function cronUnloggedFacts(names: string[], vercelJson = join(process.cwd(), "vercel.json")): string[] | null {
   try {
@@ -492,12 +503,19 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
   let spec: Array<Record<string, unknown>> | null = null;
   try { const sp = join(root, "scripts", "brain-exam", "spec.json"); if (existsSync(sp)) spec = JSON.parse(readFileSync(sp, "utf8")) as Array<Record<string, unknown>>; } catch { spec = null; }
   const j = (name: string) => readCacheJson(cache, name).json;
+  // 2026-12-24 作業員W2（#1625）: 原則5の「使えた1回あたり」の正の額＝毎時の控え（quality_daily の budget:month_sums）の日の差の試験の分（直近14日・数十行）
+  const examSpend = await (async () => {
+    try {
+      const q = await sb.from("quality_daily").select("day, detail").eq("scope", "all").eq("metric", "budget:month_sums").gte("day", new Date(nowMs + 9 * 3_600_000 - 16 * D).toISOString().slice(0, 10)).order("day", { ascending: true }).limit(40);
+      return q.error ? null : examSpendOfDays((q.data ?? []) as SnapRow[], { nowMs, days: 14 });
+    } catch { return null; } // 読めなければ照らし（回の記録の額）のまま
+  })();
   const built: Record<ExamPrincipleKey, PrincipleFact | null> = {
     purpose_production: fc.error ? null : forecastFact(fc.data ?? []),
     problems_from_decisions: recent.error || !spec ? null : decisionProblemFact((recent.data ?? []).map((r) => r.id), spec),
     gold_current: retiredFact(j("problem-decisions-retired.json") as never, j("decision-exam-align.json") as never, spec?.length ?? null),
     boundary_deep: foundationFact(j("exam-foundation.json") as never),
-    usable_only: qualityFact(j("exam-quality.json") as never),
+    usable_only: qualityFact(j("exam-quality.json") as never, 14, examSpend),
     connect_all: attach.error ? null : ledgerAttachFact(attach.data ?? []),
     doubt_spread: { value: null, missing: "型の帳面（#1601）がまだ無い" },
   };
@@ -545,6 +563,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   ]);
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
   const examThinking = await examThinkingFacts(sb, nowMs).catch(() => null);
+  const selfImproveSections = await selfImproveSectionFacts(sb).catch(() => null);
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
   const cronUnlogged = cronUnlogged0?.length ? await recheckUnloggedCrons(sb, cronUnlogged0).catch(() => cronUnlogged0) : cronUnlogged0;
@@ -583,6 +602,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     examBrainNull: localBrainNullFacts(nowMs),
     examThinking,
     selfImprove,
+    selfImproveSections,
   };
 }
 

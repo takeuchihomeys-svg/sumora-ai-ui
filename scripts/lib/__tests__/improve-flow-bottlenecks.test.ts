@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { selfImproveMarkOf, localExamFacts, cronRunsOf } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
-import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
 // 2026-12-24 作業員W2（#1628）: 試験の考え方の7つの原則の行（正本 exam-thinking-canon.ts）も、事実がそろえば緑。数の元がまだ無い原則（⑦ 型の帳面 #1601）だけは赤のまま＝わざと
 import { EXAM_THINKING_PRINCIPLES, examThinkingFlowId, type ExamThinkingFacts } from "../exam-thinking-canon";
@@ -51,6 +51,7 @@ const green: FlowFacts = {
   settingsReach: { regionMiss: [], regionOk: 25, regionUnknown: [], noCtx: [] },
   examBrainNull: [{ label: "rt-main-1220-m", problems: 48, nullProblems: 1, pair: "rt-on-1220-m" }, { label: "rt-on-1220-m", problems: 48, nullProblems: 2, pair: "rt-main-1220-m" }],
   selfImprove: { lastOkAt: "2026-12-22T22:00:00Z", failsSinceOk: 0, mark: { day: "2026-12-23", ok: true, tries: 1, status: 0 } },
+  selfImproveSections: [{ at: "2026-12-22T22:00:00Z", fails: [] }, { at: "2026-12-21T21:30:00Z", fails: ["晩の空き枠を出せない"] }],
   examThinking: greenExamThinking(NOW),
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
@@ -435,7 +436,10 @@ t("係の印の読み: 古い形（day と at だけ）・新しい形・壊れ�
 t("点検の台本が自己改善の事実を集めて渡している（集めないと毎朝？のまま）", () => {
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(src.includes("selfImproveFacts(sb).catch(() => null)"));
-  assert.ok(/\n\s*selfImprove,\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に selfImprove が無い");
+  assert.ok(/\n\s*selfImprove,\r?\n/.test(src), "collectFlowFacts の返す物に selfImprove が無い");
+  // 12/24 W2（#1625）: 節の落ちも集めて渡す（集めないと self_improve_sections は毎朝？のまま）
+  assert.ok(src.includes("selfImproveSectionFacts(sb).catch(() => null)"));
+  assert.ok(/\n\s*selfImproveSections,\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に selfImproveSections が無い");
   assert.ok(src.includes('.is("result_json->>only", null)'), "全部の回（--only でない）だけを成功に数える");
 });
 // 12/24 4:00 の偽の赤 ①: .reps を「DB に無い結果」に数えた（入れ直し exam-runs-sync の isQueueResultFile と食い違い）
@@ -493,5 +497,15 @@ t("点検の台本の cron の読みは trigger も読む（result_json->>trigge
 t("点検の台本の cron の読みは --only の回を読む所で外す（cronRunsOf でも外す）", () => {
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(src.includes('.is("result_json->>only", null).order("started_at", { ascending: false }).limit(60)') && src.includes("const runs = cronRunsOf("));
+});
+// 12/24 W2（#1625・統括役「W2 の行は最後に」）: 節が黙って落ち続ける（12/12・12/22・12/23 の1枚は「### API の使用額」の節が無かった）
+t("毎朝の自己改善の節: 新しい2回とも落ちた節があれば赤・1回だけなら緑・残した回が足りなければ ？", () => {
+  const two = [{ at: "2026-12-23T21:30:00Z", fails: ["API の使用額を読めない"] }, { at: "2026-12-22T21:30:00Z", fails: ["API の使用額を読めない", "晩の空き枠を出せない"] }];
+  const r = st({ ...green, selfImproveSections: two }, "self_improve_sections");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("API の使用額を読めない"), r.why);
+  assert.equal(st(green, "self_improve_sections").state, "ok");
+  assert.equal(selfImproveSectionsVerdict([{ at: "2026-12-23T21:30:00Z", fails: ["x"] }, { at: "2026-12-22T21:30:00Z", fails: null }]).state, "unknown");
+  assert.equal(selfImproveSectionsVerdict(null).state, "unknown");
+  assert.equal(st({ ...green, selfImproveSections: undefined }, "self_improve_sections").state, "unknown");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);

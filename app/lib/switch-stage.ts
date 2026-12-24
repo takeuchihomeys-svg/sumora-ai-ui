@@ -142,6 +142,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONTRACT_TERMS_ALL_SENT", defaultStage: { kind: "off" } }, // #882 ⑤ 送った物件の全体を指す問いで送った物件を全部見る（竹内さんの決定 311b379e ⑦）
   { name: "VIEWING_SYNC", defaultStage: { kind: "off" } }, // #883 会話で決まった内覧の日時を viewings にそろえる（今は挨拶のボタンの重なりを直すだけ・会話から書く道は shadow の数を見てから）
   { name: "BUDGET_FORECAST_ADVICE", defaultStage: { kind: "off" } }, // 竹内さんの決め 11/30「案だけ出す」: 月末の見込みが特典を越えそうな時に朝の1枚へ線を前に動かす案（線は自動で動かさない）
+  { name: "EXAM_NIGHT_CAP_ACTUAL", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W2（#1625）: 晩の上限 $10 を流す前に晩の始めからの試験の実際の呼び出し（llm_usage_logs の script:）＋見込みで見る（試験の係の側だけ・off は記録だけ gate-night-actual.jsonl）
   { name: "EXAM_GATE_ACTUAL_RATIO", defaultStage: { kind: "off" } }, // 費用の④つなぎ 試験の係の晩の上限の関所に 前の3晩の 実際÷見込み の比を掛ける（試験の係の側だけ・off は記録だけ）
   { name: "BRANCH_SPLIT_LINE", defaultStage: { kind: "off" } }, // #752 分かれ道×こちらの前の通の種類（v4）で7割以上で決まる組の記録の1行（分:持ち込み×探す約束）
   { name: "UPTAKE_TO_AIX_DESK", defaultStage: { kind: "off" } }, // 訴求の持つ→使う: 直前のこちらの送信の受け取られ方を AIX の統括の状況のまとめへ事実の1行で（統括役の決め 11/30）

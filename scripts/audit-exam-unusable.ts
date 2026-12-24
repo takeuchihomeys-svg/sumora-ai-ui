@@ -25,24 +25,29 @@ function defaultNight(nowMs: number): string {
   return h >= 12 ? nightKeyOf(nowMs - 24 * 3_600_000) : nightKeyOf(nowMs); // 晩の初め（22時）に流す時は前の晩・朝は今明けた晩
 }
 
-/** 数えて exam-unusable.json に書く（DB は EXAM_UNUSABLE_LOOP の時だけ）。朝の self-improve からも呼ぶ（明けた晩を数え直す） */
-export async function runExamUnusable(o: { night?: string; print?: boolean; json?: boolean } = {}): Promise<{ line: string }> {
-  const night = o.night ?? defaultNight(Date.now());
-  const print = o.print ?? false;
+/**
+ * 係の結果（<exam-queue>/results/<label>.json）から試験の回を集める（runExamUnusable と朝の1枚の「判断に使えた回」で同じ分け方）。
+ *   tsc・cmd（依頼の runner か、結果に書いた runner が brain-exam でない回）は試験の判断ではないので数えない。
+ *   pick＝結果の時刻（at）で選ぶ（晩の鍵・窓）。months＝依頼の置き場（done/）を絞る年月（ファイル名の頭＝依頼を作った時刻）
+ *   2026-12-24 作業員W2（#1625）: runExamUnusable の中の読みを外に出した（中身は同じ。結果に書いた runner でも外すのだけ足した＝12/01 からの結果で、
+ *   依頼の置き場（done/）に無い tsc-remote 1本・det-audit 1本が試験の回に混ざっていた）
+ */
+export function collectRuns(o: { pick: (atMs: number) => boolean; months: ReadonlyArray<string> }): RunLite[] {
   const q = join(examCacheRoot(), "exam-queue");
   const reqOf = new Map<string, Record<string, unknown>>();
   for (const f of existsSync(join(q, "done")) ? readdirSync(join(q, "done")) : []) {
-    if (!f.endsWith(".json") || !f.startsWith(night.slice(0, 7))) continue; // 月で絞る（数千本ある）
+    if (!f.endsWith(".json") || !o.months.some((m) => f.startsWith(m))) continue; // 月で絞る（数千本ある）
     try { const j = JSON.parse(readFileSync(join(q, "done", f), "utf8")) as Record<string, unknown>; if (typeof j.label === "string") reqOf.set(j.label, j); } catch { /* 壊れた依頼は飛ばす */ }
   }
   const runs: RunLite[] = [];
-  for (const f of readdirSync(join(q, "results")).filter((x) => x.endsWith(".json"))) {
+  for (const f of existsSync(join(q, "results")) ? readdirSync(join(q, "results")).filter((x) => x.endsWith(".json")) : []) {
     let j: Record<string, unknown>;
     try { j = JSON.parse(readFileSync(join(q, "results", f), "utf8")); } catch { continue; }
     const at = String(j.at ?? ""), label = String(j.label ?? "");
-    if (!label || !at || nightKeyOf(Date.parse(at)) !== night) continue;
+    if (!label || !at || !o.pick(Date.parse(at))) continue;
     const req = (reqOf.get(label) ?? null) as RunLite["req"];
     if (req?.runner && req.runner !== "brain-exam") continue; // tsc・cmd は試験の判断ではない
+    if (typeof j.runner === "string" && j.runner && j.runner !== "brain-exam") continue; // 結果に書いた係の名前（tsc-gh・cmd・det-audit・yardstick）
     if (/^tsc /.test(String(j.verdict ?? ""))) continue;
     let reachMarked: number | null = null, reachRows: number | null = null;
     const mark = req?.switch ? SWITCH_TARGET_MARK[req.switch] : undefined;
@@ -54,6 +59,19 @@ export async function runExamUnusable(o: { night?: string; print?: boolean; json
     }
     runs.push({ label, verdict: String(j.verdict ?? ""), usd: parseUsd(j.usd), at, req, replanCmd: (j.replan as { cmd?: string } | undefined)?.cmd ?? null, reachMarked, reachRows });
   }
+  return runs;
+}
+/** 窓 [fromMs, toMs) に結果が出た試験の回（朝の1枚の1日の費用・控えの差と同じ窓）。依頼の置き場は窓の7日前の月から読む */
+export function collectRunsIn(fromMs: number, toMs: number): RunLite[] {
+  const months = [...new Set([fromMs - 7 * 86_400_000, fromMs, toMs].map((ms) => new Date(ms).toISOString().slice(0, 7)))];
+  return collectRuns({ pick: (ms) => ms >= fromMs && ms < toMs, months });
+}
+
+/** 数えて exam-unusable.json に書く（DB は EXAM_UNUSABLE_LOOP の時だけ）。朝の self-improve からも呼ぶ（明けた晩を数え直す） */
+export async function runExamUnusable(o: { night?: string; print?: boolean; json?: boolean } = {}): Promise<{ line: string }> {
+  const night = o.night ?? defaultNight(Date.now());
+  const print = o.print ?? false;
+  const runs = collectRuns({ pick: (ms) => nightKeyOf(ms) === night, months: [night.slice(0, 7)] });
   const refusals: RefusalLite[] = [];
   const rf = join(examCacheRoot(), "exam-refusals.jsonl");
   if (existsSync(rf)) for (const l of readFileSync(rf, "utf8").split("\n").filter(Boolean)) {

@@ -94,7 +94,7 @@ import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, prefl
 import { examNarrowOn, narrowProblems, baseMajorityOf } from "./lib/exam-narrow";
 import { roomOfWindows, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf, ROOM_WINDOW_DAYS } from "./lib/exam-room";
 import { appReaders, readDotenvLocal } from "./lib/exam-env-fp";
-import { examRefusalOf, nightBudgetGate, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, type NightJob } from "./lib/exam-cost-gate";
+import { examRefusalOf, nightBudgetGate, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, nightActualGate, nightStartMs, type NightJob } from "./lib/exam-cost-gate";
 import { stagedOn, STAGE_OFF } from "../app/lib/switch-stage";
 import { aixFieldVerdictMode, aixFieldVerdict, compareAixFields, aixResultFilesOf, aixQfileOf, pickOffOn, type AixResultMeta, type AixResultRow } from "./lib/exam-aix-text-verdict"; // 2026-12-15 作業員W4（#868・既定 off）
 import type { AixQuestion } from "./lib/exam-aix-text";
@@ -285,6 +285,56 @@ function gateTsc(): { ok: boolean; why: string } {
 }
 /** 2026-12-06 作業員D: 今日（JST）の最後の Claude の回数（llm_usage_logs の env=local:final-claude・5分覚える・読めない時は null＝止めない） */
 let fcUsed: { day: string; at: number; n: number | null } | null = null;
+/**
+ * 2026-12-24 作業員W2（台帳 #1625）: 晩の始め（JST 12時）からの試験の実際の呼び出しの額（llm_usage_logs の route が script: の行・llm-price の単価）。
+ *   10分覚える。昼（JST 9〜22時）は読まない（重い読みをしない・昼の DeepSeek の試験は examDayHoldWhy で止まる）。読めない時は null＝止めない。
+ *   created_at の窓を id の順に読むと表の頭から読み進めて statement timeout になる（12/23 reading-audit-weekly）＝先に created_at の索引で窓の最初の id を引く
+ */
+let nightActual: { start: number; at: number; usd: number | null } | null = null;
+async function nightActualUsdCached(nowMs = Date.now()): Promise<number | null> {
+  const h = new Date(nowMs + 9 * 3600_000).getUTCHours();
+  if (h >= 9 && h < 22) return null;
+  const start = nightStartMs(nowMs);
+  if (nightActual && nightActual.start === start && nowMs - nightActual.at < 10 * 60_000) return nightActual.usd;
+  let usd: number | null = null;
+  try {
+    const { addRow } = await import("../app/lib/llm-budget-route-server");
+    const first = await db().from("llm_usage_logs").select("id").gte("created_at", new Date(start).toISOString()).order("created_at", { ascending: true }).limit(1);
+    if (first.error) throw new Error(first.error.message);
+    const firstId = Number(((first.data ?? []) as Array<{ id: number | string }>)[0]?.id ?? NaN);
+    const acc = { claudeUsd: 0, openaiUsd: 0, deepseekUsd: 0 };
+    let lastId = Number.isFinite(firstId) ? firstId - 1 : NaN, done = !Number.isFinite(firstId);
+    for (let p = 0; p < 40 && !done; p++) {
+      const { data, error } = await db().from("llm_usage_logs").select("id, created_at, model, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens").gt("id", lastId).like("route", "script:%").order("id", { ascending: true }).limit(1000);
+      if (error) throw new Error(error.message);
+      const rows = (data ?? []) as Array<Parameters<typeof addRow>[1]>;
+      for (const r of rows) { addRow(acc, r); lastId = Math.max(lastId, Number(r.id)); }
+      if (rows.length < 1000) done = true;
+    }
+    usd = done ? Math.round((acc.claudeUsd + acc.openaiUsd + acc.deepseekUsd) * 100) / 100 : null; // 読み切れなければ止めない
+  } catch { usd = null; }
+  nightActual = { start, at: nowMs, usd };
+  return usd;
+}
+const nightActualNoted = new Set<string>();
+/** 流す前の晩の実際の額の関所（EXAM_NIGHT_CAP_ACTUAL・段階で読む・既定 off＝記録だけ: exam-cache/gate-night-actual.jsonl に晩×依頼で1行）。on で越える時だけ理由を返す */
+async function nightActualHoldWhy(j: ExamJob): Promise<string | null> {
+  try {
+    const actual = await nightActualUsdCached();
+    if (actual == null) return null;
+    // 見込みは晩の上限の数え（nightJobsForBudget）と同じ: planUsd → cap → 問題×回×1回の単価（問題の名指しが無ければ8問）
+    const newUsd = budgetUsdOf({ state: "queued", planUsd: (j as ExamJob & { planUsd?: number | null }).planUsd ?? null, capUsd: j.capUsd ?? null, problems: String(j.only ?? "").split(",").filter(Boolean).length || 8, repeat: j.repeat, unitUsd: j.stage === "draft" ? DRAFT_USD_PER_REP : BRAIN_USD_PER_REP });
+    const g = nightActualGate({ actualUsd: actual, newUsd, cap: nightCapUsd(), nowMs: Date.now() });
+    const on = stagedOn("EXAM_NIGHT_CAP_ACTUAL", process.env, STAGE_OFF);
+    const key = `${nightStartMs(Date.now())}|${j.label}`;
+    if (!nightActualNoted.has(key)) {
+      nightActualNoted.add(key);
+      appendFileSync(join(examCacheRoot(), "gate-night-actual.jsonl"), JSON.stringify({ at: new Date().toISOString(), label: j.label, actualUsd: actual, newUsd: Number(newUsd.toFixed(4)), cap: nightCapUsd(), go: g.go, on }) + "\n");
+      if (!g.go) log(`  晩の実際の額の関所（${on ? "on" : "記録だけ"}）: ${g.why}`);
+    }
+    return on && !g.go ? g.why : null;
+  } catch { return null; }
+}
 /** 2026-12-07 作業員D: 影の比べの判定（直近7日・marked・error なし・その直しの行だけ）。読めなければ null（関所は止めない） */
 async function loadShadowVerdicts(switches: string[]): Promise<ShadowVerdict[] | null> {
   // shadow_brain_runs は RLS が有効＝サービスの鍵が無い（公開キーの）時は 0行に見える → 「影の行なし」と言わずに読めないとして止めない
@@ -342,6 +392,8 @@ async function gate(j?: ExamJob): Promise<{ ok: boolean; why: string }> {
   if (pc.exams >= maxExamsNow()) return { ok: false, why: `試験が ${pc.exams}本（上限 ${maxExamsNow()}）` };
   const minFree = Number(process.env.EXAM_MIN_FREE_MB ?? "1000");
   if (pc.free < minFree) return { ok: false, why: `空きメモリ ${pc.free}MB（${minFree} 未満）` };
+  // 2026-12-24 作業員W2（#1625・統括役「1晩 $10 の上限は、その日の実際の呼び出しの合計で見る」）: 流す前に晩の実際の額＋この依頼の見込み（既定 off＝記録だけ）
+  if (j && (!j.runner || j.runner === "brain-exam")) { const na = await nightActualHoldWhy(j); if (na) return { ok: false, why: na }; }
   const h = await prodHealthy();
   return h.ok ? { ok: true, why: `${h.why}・空き ${pc.free}MB` } : h;
 }

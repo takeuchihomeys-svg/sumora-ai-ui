@@ -1,7 +1,7 @@
 // scripts/lib/__tests__/stall-detectors.test.ts — 型で数える止まりの見張りと、赤い行を台帳に入れる計画（KB ec8cb2ad・c6a9eb08・12/23 の実物で）
 //   実行: npx tsx scripts/lib/__tests__/stall-detectors.test.ts
 import assert from "node:assert/strict";
-import { abandonedLedger, lastLineByTask, silentThreads, metricsFlow, cronCadence, unloggedCrons, countByOwner, droppedWithoutReason, ownerDroppedUnconfirmed, type CronRun, type LedgerRow } from "../stall-detectors";
+import { abandonedLedger, lastLineByTask, silentThreads, metricsFlow, cronCadence, unloggedCrons, countByOwner, droppedWithoutReason, ownerDroppedUnconfirmed, sectionFailsOfLines, sectionFailStreak, type CronRun, type LedgerRow } from "../stall-detectors";
 import { sweepPlan } from "../../work-log-sweep";
 import { stopReasonBlocker } from "../../work-items";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
@@ -204,5 +204,30 @@ t("道具の dropped の --note は理由の欄に写り、点検は理由あり
   assert.equal(stopReasonBlocker("todo", "拾い直し", "", null), null);
   assert.equal(stopReasonBlocker("waiting_owner", "確認事項 f447b972 で竹内さんに確認", "", null), "確認事項 f447b972 で竹内さんに確認");
   assert.equal(stopReasonBlocker("blocked", "  ", "", null), null);
+});
+// 12/24 W2（#1625）: 毎朝の自己改善の節の落ち（self-improve の catch が出す行の形は実物から）
+t("落ちた節の名前を行から拾う（「- 名前: 失敗（」「読めない（」「止まった（」・🔴・字下げ・### 芯:）", () => {
+  const lines = [
+    "# 自己改善の統括 毎朝の1枚（2026-12-23 の分）", "### 試験（前の24時間に走った回・exam_runs）", "- 本 1・費用 $2.29（回の記録の額＝照らし）・確かな悪化のあった本 0",
+    "- 条件の読み残し: 失敗（statement timeout）", "- 🔴 Vercel の今月: 読めない（vercel usage が 401）", "  - 受け持ち表の抜け: 失敗（ENOENT）",
+    "### 芯: 仕組みの点検（止まった: timeout）", "- 学びの葉の印: 止まった（読めない）", "- AIX のボタン・ピッカー（竹内さん vs ブレイン）: 読めない（x）",
+    "- 条件の読み残し: 失敗（2回目）", "- 試験の費用（昨日・実際）: $0.37（回の記録を読めない＝判断に使えた回は出せない）", "- 台帳が読めない: permission denied", "- ⚠ 試験の効率の数が古い（12-21）",
+  ];
+  assert.deepEqual(sectionFailsOfLines(lines), ["条件の読み残し", "Vercel の今月", "受け持ち表の抜け", "仕組みの点検", "学びの葉の印", "AIX のボタン・ピッカー（竹内さん vs ブレイン）"]);
+  assert.deepEqual(sectionFailsOfLines(["- API の費用（昨日・控えの差）: 合計 $17.99", "### API の費用（控え quality_daily の budget:month_sums）"]), []);
+});
+t("2回続けて落ちた節だけ（新しい順に並べ直す・残していない回は数えない・2回に足りなければ判定しない）", () => {
+  const runs = [
+    { at: "2026-12-23T21:30:00Z", fails: ["API の使用額を読めない", "晩の空き枠を出せない"] },
+    { at: "2026-12-24T21:30:00Z", fails: ["API の使用額を読めない"] },
+    { at: "2026-12-22T21:30:00Z", fails: null },
+  ];
+  const s = sectionFailStreak(runs, 2);
+  assert.deepEqual(s.names, ["API の使用額を読めない"]);
+  assert.equal(s.measured, 2);
+  assert.equal(s.lastAt, "2026-12-24T21:30:00Z");
+  assert.equal(s.lastFails, 1);
+  assert.deepEqual(sectionFailStreak([{ at: "2026-12-24T21:30:00Z", fails: ["x"] }, { at: "2026-12-23T21:30:00Z", fails: null }], 2), { names: [], measured: 1, lastAt: "2026-12-24T21:30:00Z", lastFails: 1 });
+  assert.deepEqual(sectionFailStreak([{ at: "2026-12-24T21:30:00Z", fails: ["x"] }, { at: "2026-12-23T21:30:00Z", fails: [] }], 2).names, []);
 });
 console.log(`stall-detectors: ${ok} ok`);

@@ -236,7 +236,11 @@ export function foundationFact(j: FoundationJson | null | undefined): PrincipleF
 
 /** 原則5: 試験の質の物差し（exam-quality.json の nights）の直近 nights 晩から、判断に使えた回の割合・使えた1回あたりの費用・使えなかった額 */
 export type QualityJson = { at?: string; nights?: Record<string, { runs?: number; usableRatio?: number | null; usdAll?: number; wastedUsd?: number }> };
-export function qualityFact(j: QualityJson | null | undefined, nights = 14): PrincipleFact {
+/**
+ * 2026-12-24 作業員W2（#1625・統括役「正は llm_usage_logs、照らしは exam_runs」）: spend＝毎時の控え（budget:month_sums）の日の差の試験の分（直近の締まった日）。
+ *   あれば「使えた1回あたり」はその額で割る（照らしの回の記録の額も並べる）。無い時は今まで通り回の記録の額（照らし）
+ */
+export function qualityFact(j: QualityJson | null | undefined, nights = 14, spend?: { examUsd: number; days: number } | null): PrincipleFact {
   if (!j?.nights || typeof j.nights !== "object") return { value: null, missing: "試験の質の物差し（exam-quality.json）の nights が無い" };
   const keys = Object.keys(j.nights).sort().slice(-nights);
   let runs = 0, usable = 0, usd = 0, wasted = 0;
@@ -251,7 +255,10 @@ export function qualityFact(j: QualityJson | null | undefined, nights = 14): Pri
   return {
     value: ratio(usable, runs), n: runs,
     sub: [
-      { ja: "使えた1回あたりの費用（照らし: exam_runs の額・正の llm_usage_logs は #1625）", value: usable ? Math.round((usd / usable) * 100) / 100 : null, unit: "$" },
+      ...(spend
+        ? [{ ja: `使えた1回あたりの費用（正: llm_usage_logs の控えの差・試験の ${spend.days}日 $${spend.examUsd.toFixed(2)}）`, value: usable ? Math.round((spend.examUsd / usable) * 100) / 100 : null, unit: "$" },
+          { ja: "使えた1回あたりの費用（照らし: 回の記録の額）", value: usable ? Math.round((usd / usable) * 100) / 100 : null, unit: "$" }]
+        : [{ ja: "使えた1回あたりの費用（照らし: 回の記録の額・正の控えの差が読めない）", value: usable ? Math.round((usd / usable) * 100) / 100 : null, unit: "$" }]),
       { ja: `使えなかった額（${keys.length}晩）`, value: Math.round(wasted * 100) / 100, unit: "$" },
     ],
   };

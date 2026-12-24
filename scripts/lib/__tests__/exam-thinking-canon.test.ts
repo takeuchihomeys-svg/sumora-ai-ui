@@ -118,6 +118,11 @@ t("原則5: 直近14晩の回を足して割る・使えた1回あたりの費�
   assert.equal(f.n, 140); assert.equal(f.value, 0.5);
   assert.equal(f.sub![0].value, 0.4); // $28 ÷ 70回
   assert.ok(qualityFact({}).missing);
+  // 12/24 W2（#1625）: 正の額（控えの差の試験の分）があればそれで割り、照らし（回の記録の額）を並べる
+  const g = qualityFact({ nights }, 14, { examUsd: 56, days: 14 });
+  assert.equal(g.sub![0].value, 0.8); assert.ok(g.sub![0].ja.startsWith("使えた1回あたりの費用（正:"), g.sub![0].ja);
+  assert.equal(g.sub![1].value, 0.4); assert.ok(g.sub![1].ja.includes("照らし"));
+  assert.ok(f.sub![0].ja.includes("照らし"));
 });
 t("原則6: exam_labels の付いた行の割合", () => assert.equal(ledgerAttachFact([{ exam_labels: ["a"] }, { exam_labels: [] }, { exam_labels: null }, { exam_labels: ["b", "c"] }]).value, 0.5));
 t("数の元の止まり: none＝まだ無い・night の番号 0 でない＝落ちた・file の時刻が無い", () => {
@@ -149,6 +154,11 @@ const run = async () => {
       "work_items|forecast": [{ forecast_verdict: "in" }, { forecast_verdict: "pending" }],
       system_design_thinking: [{ id: "aaaaaaaa-1" }, { id: "bbbbbbbb-2" }],
       "work_items|ledger": [{ exam_labels: ["x"] }, { exam_labels: null }],
+      // 12/24 W2（#1625）: 原則5の正の額＝毎時の控えの日の差（12/22→12/23 の試験の分 $0.38）
+      quality_daily: [
+        { day: "2026-12-22", detail: { key: "k", claudeUsd: 149.58, openaiUsd: 47.36, deepseekUsd: 73.93, prod: { claudeUsd: 145.85, openaiUsd: 23.81, deepseekUsd: 29.97 }, at: Date.parse("2026-12-22T14:00:00Z") } },
+        { day: "2026-12-23", detail: { key: "k", claudeUsd: 161.45, openaiUsd: 50.62, deepseekUsd: 76.79, prod: { claudeUsd: 157.72, openaiUsd: 27.06, deepseekUsd: 32.46 }, at: Date.parse("2026-12-23T14:00:00Z") } },
+      ],
     };
     const fake = {
       from(table: string) {
@@ -157,6 +167,7 @@ const run = async () => {
           select(cols: string) { if (table === "work_items") key = cols.includes("forecast") ? "work_items|forecast" : "work_items|ledger"; return q; },
           not() { return q; }, eq() { return q; }, or() { return q; }, gte() { return q; }, order() { return q; },
           range(a: number) { return Promise.resolve({ data: a === 0 ? rows[key] ?? [] : [], error: null }); },
+          limit() { return Promise.resolve({ data: rows[key] ?? [], error: null }); },
         };
         return q;
       },
@@ -168,6 +179,8 @@ const run = async () => {
     assert.equal(f.gold_current!.value, 0); assert.deepEqual(f.gold_current!.scope, { seen: 2, total: 2 });
     assert.equal(f.boundary_deep!.value, 0.5);
     assert.equal(f.usable_only!.value, 0.75);
+    assert.ok(f.usable_only!.sub![0].ja.startsWith("使えた1回あたりの費用（正:"), f.usable_only!.sub![0].ja);
+    assert.equal(f.usable_only!.sub![0].value, 0.13); // 試験の分 $0.38 ÷ 使えた3回
     assert.equal(f.connect_all!.value, 0.5);
     // 数の元の読み（正本の sources の順）: 近さの選びの記録が無い（原則4 の2つ目）＝その原則は赤・ほかの file と night は時刻が入る
     const p4 = P.find((x) => x.key === "boundary_deep")!;

@@ -174,3 +174,29 @@ export function countByOwner(rows: ReadonlyArray<LedgerRow>, n = 4): string {
   for (const r of rows) m.set(r.owner ?? "（なし）", (m.get(r.owner ?? "（なし）") ?? 0) + 1);
   return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([o, c]) => `${o} ${c}`).join("・");
 }
+
+// ── 毎朝の自己改善の節の落ち（2026-12-24 作業員W2・台帳 #1625・統括役 12/24「self-improve の節が catch→console.warn で黙って落ちる」・KB 9e0ef8e5 の手順4）──
+//   毎朝の1枚（scripts/self-improve.ts）は節ごとに try/catch で続ける。落ちた節は「- 名前: 失敗（…）」「- 名前: 読めない（…）」「- 名前: 止まった（…）」
+//   「### 芯: 名前（止まった: …）」の1行を出すか、console.warn だけ（画面にも記録にも出ない）だった。全体は成功（cron_run_logs の ok=true）のまま。
+//   12/12・12/22・12/23 の1枚は「### API の使用額」の節が3回続けて無かった（console.warn の側か、読めずに黙って飛ばす側＝誰も気づかなかった）。
+//   落ちた節の名前をその回の記録（cron_run_logs の result_json.sectionFails・quality_daily の self_improve:section_fail）に残し、2回続けて落ちた節を
+//   流れの点検（improve-flow-bottlenecks の self_improve_sections）で赤にする
+export const SECTION_FAIL_LINE_RE = /^\s*-\s*(?:🔴\s*)?(.{1,60}?):\s*(?:失敗|読めない|止まった)[（(]/;
+export const SECTION_FAIL_HEAD_RE = /^#{2,4}\s*芯:\s*(.{1,40}?)[（(]止まった/;
+/** 1枚の行から落ちた節の名前を拾う（純関数・重ねない・出た順） */
+export function sectionFailsOfLines(lines: ReadonlyArray<string>): string[] {
+  const out: string[] = [];
+  for (const l of lines) {
+    const m = SECTION_FAIL_HEAD_RE.exec(l) ?? SECTION_FAIL_LINE_RE.exec(l);
+    const name = m?.[1]?.trim();
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+/** 自己改善の回 → 新しい n 回の全部で落ちた節（純関数）。fails が null の回（12/24 より前の、残していない回）は数えない。measured が n に足りなければ names は空 */
+export function sectionFailStreak(runs: ReadonlyArray<{ at: string; fails: ReadonlyArray<string> | null }>, n = 2): { names: string[]; measured: number; lastAt: string | null; lastFails: number | null } {
+  const xs = runs.filter((r) => Array.isArray(r.fails)).slice().sort((a, b) => b.at.localeCompare(a.at)).slice(0, n);
+  const last = xs[0] ?? null;
+  if (xs.length < n) return { names: [], measured: xs.length, lastAt: last?.at ?? null, lastFails: last ? (last.fails ?? []).length : null };
+  return { names: (last!.fails ?? []).filter((name) => xs.every((r) => (r.fails ?? []).includes(name))), measured: xs.length, lastAt: last!.at, lastFails: (last!.fails ?? []).length };
+}

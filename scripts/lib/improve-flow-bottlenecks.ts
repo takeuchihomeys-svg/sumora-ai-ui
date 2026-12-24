@@ -16,7 +16,7 @@
 //     station_learn_closing … 押せなかった駅・直せなかった言葉の原因の行（search_audit_causes）162種が全部 open のまま・閉じた行0（学びの輪が回っていない）。
 //       しかも配る口（GET /api/station-map）が否定の控え・町・誤字の 113行を「学んだ駅」として配り、拡張が「入居時期」「急ぎ」を駅として押しに行っていた
 
-import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
+import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, sectionFailStreak, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 // 2026-12-24 作業員W2（#1628・竹内さんの決め KB e6d3fb79・統括役の案 fb274b38）: 試験のブレインの考え方の7つの原則の行は正本 exam-thinking-canon.ts から作る（ここに手で書かない）
 import { examThinkingFlowRows, type ExamThinkingFacts } from "./exam-thinking-canon";
@@ -87,6 +87,9 @@ export type FlowFacts = {
   examBrainNull?: ExamNullGroup[] | null;
   /** 毎朝の自己改善の最後の成功（cron_run_logs の self-improve・--only でない回）・その後に落ちた記録の数・係の印（12/24 W1・KB 9e0ef8e5）。読めなければ null */
   selfImprove?: SelfImproveFacts | null;
+  /** 毎朝の自己改善の新しい回（--only でない成功の回・新しい順）の落ちた節の名前（cron_run_logs の result_json.sectionFails・12/24 W2 #1625）。
+   *  fails が null の回は残していない古い回。読めなければ null・集めていなければ無し＝？ */
+  selfImproveSections?: Array<{ at: string; fails: string[] | null }> | null;
   /** 試験の考え方の7つの原則の事実（scripts/lib/exam-thinking-canon.ts の数の元・check-improve-flow の examThinkingFacts・12/24 W2 #1628）。集めていなければ無し＝？ */
   examThinking?: ExamThinkingFacts | null;
 };
@@ -244,6 +247,15 @@ export function selfImproveSuccessVerdict(s: SelfImproveFacts | null | undefined
   const age = Math.floor((nowMs - Date.parse(s.lastOkAt)) / H);
   if (nowMs - Date.parse(s.lastOkAt) > SELF_IMPROVE_OK_MAX_HOURS * H) return { state: "bad", why: `最後の成功 ${jstMd(s.lastOkAt)} JST（${age}時間前・${SELF_IMPROVE_OK_MAX_HOURS}時間を超えた）${fails}${mark}` };
   return { state: "ok", why: `最後の成功 ${jstMd(s.lastOkAt)} JST（${age}時間前）${mark}` };
+}
+
+/** 判定（純）: 新しい2回の両方で落ちた節があれば赤。残した回が2回に足りなければ ？（12/24 から残す） */
+export function selfImproveSectionsVerdict(runs: FlowFacts["selfImproveSections"]): { state: FlowState; why: string } {
+  if (!runs) return { state: "unknown", why: "自己改善の回の記録（cron_run_logs の self-improve）を読めなかった" };
+  const s = sectionFailStreak(runs, 2);
+  if (s.measured < 2) return { state: "unknown", why: `落ちた節を残した回がまだ ${s.measured}回（2回そろってから判定・12/24 の版から残す）` };
+  if (s.names.length) return { state: "bad", why: `新しい2回とも落ちた節 ${s.names.length}（${head(s.names, 4)}）` };
+  return { state: "ok", why: `新しい2回で続けて落ちた節は無い（最新の回 ${jstMd(s.lastAt!)} JST の落ち ${s.lastFails ?? 0}）` };
 }
 
 /** 正本の表（足す時は1行。id は朝の1枚と台帳の題の鍵になるので変えない） */
@@ -680,6 +692,18 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
   },
   // 2026-12-24 作業員W2（#1628）: 試験のブレインの考え方の7つの原則（正本 exam-thinking-canon.ts・原則ごとに点検の数を1つ・赤は --ledger で台帳へ）
   ...examThinkingFlowRows(),
+  // 2026-12-24 作業員W2（#1625・統括役 12/24「W2 の行は配列の最後に」＝W1 は metrics_flowing の後に足す）
+  {
+    // 12/24 W2（台帳 #1625・統括役・KB 9e0ef8e5 の手順4）: 毎朝の1枚は節ごとに catch して続ける＝落ちた節は1行（「- 名前: 失敗（…）」）か console.warn だけで、
+    //   全体の成功（上の self_improve_success_26h）は緑のまま。12/12・12/22・12/23 の1枚は「### API の使用額」の節が3回続けて無かった（誰も気づかなかった）
+    id: "self_improve_sections",
+    label: "毎朝の自己改善の節が、2回続けて落ちていない",
+    must: "cron_run_logs の self-improve（ok=true・--only でない回）の result_json.sectionFails を新しい2回で見て、両方に出た節が無い",
+    owner: "統括役",
+    next: "落ちた節の名前で scripts/self-improve.ts の catch を探し、22時以降に self-improve.ts（--write なし）を流して誤りを読む（9〜22時は重い読みをしない）。読めない元（表・ファイル・鍵）を直す。直せない節は外すか止める（黙って落ち続けさせない）",
+    kb: ["9e0ef8e5"],
+    judge: (f) => selfImproveSectionsVerdict(f.selfImproveSections),
+  },
 ];
 
 export function judgeFlow(f: FlowFacts, rows: ReadonlyArray<FlowRow> = IMPROVE_FLOW_BOTTLENECKS): FlowResult[] {
