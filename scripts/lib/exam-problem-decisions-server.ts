@@ -36,6 +36,11 @@ export async function loadKbSets(sb: SupabaseClient): Promise<KbSets> {
   const retired = new Map(ret.map((r) => [id8(r.id), r.superseded_by ? id8(r.superseded_by) : null] as [string, string | null]));
   return { decisions, byId8, current, otherCurrent, retired };
 }
+/** 2026-12-24 W2（#1623・統括役 12/24 q777）: 退役した行の本文（題・中身・根拠・状況）＝決めが名指しした問題（retiredCitations）を探す元。退役の行だけ（約190行・軽い） */
+export async function loadRetiredTexts(sb: SupabaseClient): Promise<Map<string, string>> {
+  const rows = await pages<{ id: string; title: string | null; insight: string | null; rationale: string | null; context: string | null }>((a, b) => sb.from("system_design_thinking").select("id, title, insight, rationale, context").eq("is_current", false).order("id").range(a, b));
+  return new Map(rows.map((r) => [id8(r.id), [r.title, r.insight, r.rationale, r.context].map((x) => String(x ?? "")).join("\n")] as [string, string]));
+}
 /** 足す入口用: 名指しの頭8字だけ引く（uuid の幅で1本ずつ） */
 export async function kbSetsForIds(sb: SupabaseClient, ids: readonly string[]): Promise<Pick<KbSets, "byId8" | "current" | "retired">> {
   const byId8 = new Map<string, KbDecision>(), current = new Set<string>(), retired = new Map<string, string | null>();

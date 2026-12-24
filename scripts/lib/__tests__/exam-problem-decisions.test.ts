@@ -6,6 +6,7 @@ import {
   parseDecisionArg, checkProblemDecisions, explicitKbIdsOf, deriveDecisions, planProblem, namedProblemsOf, countPlan, alignByField, toField,
   decisionsGateOn, goldHas, NEAR_MIN_SIM, type ProblemDecision,
   retiredReviews, retiredAutoLinks, retiredMorningLine, planRetiredLedger, retiredLedgerTitle, RETIRED_LEDGER_PREFIX,
+  retiredCitations, reviewedPairsOf, reviewedRetiredCount,
 } from "../exam-problem-decisions";
 import { polarityAt, type KbDecision } from "../decision-exam-align";
 import { problemHash } from "../brain-exam-baseline";
@@ -154,6 +155,53 @@ t("足す入口3つが門を通す・表は門を通さず数だけ出す・数�
     const jobs = readFileSync(join(__dirname, "..", "exam-night-jobs.ts"), "utf8"), morning = readFileSync(join(__dirname, "..", "morning-cache-lines.ts"), "utf8");
     return /"scripts\/exam-problem-decisions\.ts", "--retired-watch", "--write-ledger"/.test(jobs) && morning.includes('"problem-decisions-retired.json"');
   });
+}
+
+// ── 4つ目の持ち方「決めが名指し」と見直した組の印（2026-12-24 W2・統括役 12/24 q777＝#1623 の見直し待ちの最初の実物）──
+//   退役した決めの本文・会話の頭8字・問題の番号は作った物。形だけ実物（b1aa3683 の根拠「実送信がこの形（<会話> 12/09）」・q777 は文に id も欄もつなぎも無かった）
+{
+  const retired = new Map<string, string | null>([["aaaaaaaa", "bbbbbbbb"], ["cccccccc", null], ["eeeeeeee", "ffffffff"]]);
+  const current = new Set(["bbbbbbbb", "ffffffff"]);
+  const probs = [
+    { id: "q901", conv: "11112222-aaaa-bbbb-cccc-000000000001", at: "2026-12-09T05:42:41Z" }, // JST 12/9
+    { id: "q902", conv: "11112222-aaaa-bbbb-cccc-000000000001", at: "2026-12-14T03:01:00Z" }, // 同じ会話の別の日
+    { id: "q903", conv: "33334444-aaaa-bbbb-cccc-000000000002", at: "2026-12-01T16:30:00Z" }, // JST 12/2
+    { id: "q904", conv: "55556666-aaaa-bbbb-cccc-000000000003", at: "2026-11-20T01:00:00Z" },
+    { id: "q905", conv: "55556666-aaaa-bbbb-cccc-000000000003", at: "2026-11-25T01:00:00Z" },
+  ];
+  const texts = new Map<string, string>([
+    ["aaaaaaaa", "【決定】作った決め。根拠: 実送信がこの形（11112222 12/09）"],
+    ["cccccccc", "作った決め。12/2 の会話 33334444 で外れた・問題 q904 も同じ"],
+    ["eeeeeeee", "作った決め。会話 55556666 の流れ（日付なし）"],
+    ["bbbbbbbb", "現行の決め q901 11112222 12/09"],
+  ]);
+  const c = retiredCitations(texts, probs, current);
+  const pairs = c.pairs.map((x) => `${x.kb}:${x.problem}`).sort().join(",");
+  t("決めが名指し: 会話＋後ろの日付はその日の問題だけ・前の日付も読む・問題番号・現行の決めは見ない", () => pairs === "aaaaaaaa:q901,cccccccc:q903,cccccccc:q904");
+  t("決めが名指し: 日付の無い会話の名指しは見直しに入れず数だけ（会話の問題全部に広げない）", () => c.convOnly.length === 1 && c.convOnly[0].kb === "eeeeeeee" && c.convOnly[0].problems === 2 && !c.pairs.some((x) => x.kb === "eeeeeeee"));
+  const rows = [{ id: "q906", retired: [{ kb: "cccccccc", by: null }] }];
+  const field = { retired: [] as Array<{ kb: string; problem: string; by: string | null }> };
+  const all = retiredReviews(rows, field, null, retired, current, { cited: c.pairs });
+  t("決めが名指しは4つ目の持ち方として見直し待ちに入る", () => all.find((r) => r.kb === "aaaaaaaa")?.problems.map((p) => `${p.id}:${p.via.join("・")}`).join() === "q901:決めが名指し"
+    && all.find((r) => r.kb === "cccccccc")?.problems.map((p) => `${p.id}:${p.via.join("・")}`).join() === "q903:決めが名指し,q904:決めが名指し,q906:文の id");
+  const reviewed = reviewedPairsOf([{ id: "q901", retiredReviewed: [{ kb: "aaaaaaaa", at: "2026-12-24", note: "正解を新しい決めに直した" }] }, { id: "q903", retiredReviewed: [{ kb: "cccccccc", at: "2026-12-24", note: "" }] }, { id: "q904", retiredReviewed: [{ kb: "zz", note: "x" }] }]);
+  t("見直した組の印: 理由（note）の無い印・頭8字でない印は使わない", () => reviewed.size === 1 && !!reviewed.get("q901")?.has("aaaaaaaa"));
+  const rv = retiredReviews(rows, field, null, retired, current, { cited: c.pairs, reviewed });
+  t("見直した組は見直し待ちから外れ、全部見直した決めは消える（台帳の行が閉じる）", () => !rv.some((r) => r.kb === "aaaaaaaa") && rv.find((r) => r.kb === "cccccccc")?.problems.length === 3
+    && planRetiredLedger(rv, [{ id: 20, title: `${RETIRED_LEDGER_PREFIX}aaaaaaaa（→ bbbbbbbb）`, stage: "todo", next_step: "x" }]).close.map((x) => x.id).join() === "20");
+  t("見直し済みの数は退役した決めの組だけ・朝の1行に出す", () => reviewedRetiredCount(reviewed, retired, current) === 1 && reviewedRetiredCount(new Map([["q1", new Set(["bbbbbbbb"])]]), retired, current) === 0
+    && retiredMorningLine(rv, { problems: 5, retiredRead: 3, autoLinks: 0, reviewed: 1 }).includes("見直し済み 1組"));
+}
+// 実物: q777 の正解は竹内さんの決め ba80c252（12/24・統括役の決め）・同じ型（決まった内覧に部屋を足す番）の q049・q050 は決めの「その日に空きが分かる部屋」の側で返信のまま
+{
+  const spec = JSON.parse(readFileSync(join(__dirname, "..", "..", "brain-exam", "spec.json"), "utf8")) as Array<{ id: string; accept: string[]; mustNot?: string[]; tags?: string[]; why?: string; source?: string; addedBy?: string; decisions?: ProblemDecision[]; retiredReviewed?: Array<{ kb: string; note: string }> }>;
+  const q = spec.find((x) => x.id === "q777")!;
+  t("q777: 正解は確かめる約束（2段:check）・すぐ一緒にご案内の返信は言ってはいけない・欄は ba80c252・正解の訳に決め", () => q.accept.join() === "2段:check" && (q.mustNot ?? []).join() === "返信"
+    && (q.decisions ?? []).some((d) => d.kb === "ba80c252" && d.move === "2段:check" && d.polarity === "allow") && (q.decisions ?? []).some((d) => d.kb === "ba80c252" && d.move === "返信" && d.polarity === "forbid")
+    && /ba80c252/.test(q.why ?? "") && checkProblemDecisions(q as never, { current: new Set(["ba80c252"]), retired: new Set(["b1aa3683"]) }).ok);
+  t("q777: 表の問題ではない（作り直しで消えない・戻らない）・退役した b1aa3683 は見直した印つき", () => !(q.tags ?? []).includes("realmiss-1202-1219") && q.addedBy !== "W2 realmiss-table-build"
+    && (q.retiredReviewed ?? []).some((r) => r.kb === "b1aa3683" && r.note.length > 10));
+  for (const id of ["q049", "q050"]) { const p = spec.find((x) => x.id === id)!; t(`${id}: 決めの「その日に空きが分かる部屋」の側＝返信のまま・欄に ba80c252`, () => p.accept.includes("返信") && (p.decisions ?? []).some((d) => d.kb === "ba80c252" && d.move === "返信" && d.polarity === "allow")); }
 }
 
 console.log(`exam-problem-decisions: ${ok} OK / ${ng} NG`);

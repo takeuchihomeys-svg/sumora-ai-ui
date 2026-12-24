@@ -21,12 +21,12 @@ import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { countPlan, namedProblemsOf, planProblem, toField, NEAR_MIN_SIM, alignByField, retiredReviews, retiredAutoLinks, retiredMorningLine, planRetiredLedger, RETIRED_LEDGER_PREFIX, type DecisionGold, type PlanRow, type ProblemDecision } from "./lib/exam-problem-decisions";
+import { countPlan, namedProblemsOf, planProblem, toField, NEAR_MIN_SIM, alignByField, retiredReviews, retiredAutoLinks, retiredMorningLine, planRetiredLedger, RETIRED_LEDGER_PREFIX, retiredCitations, reviewedPairsOf, reviewedRetiredCount, type DecisionGold, type PlanRow, type ProblemDecision } from "./lib/exam-problem-decisions";
 import { writeHourOk } from "./lib/auto-forecast";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { resolveReplyScene } from "../app/lib/reply-scene";
 import { maskForEmbedding } from "../app/lib/pii-mask";
-import { loadKbSets } from "./lib/exam-problem-decisions-server";
+import { loadKbSets, loadRetiredTexts } from "./lib/exam-problem-decisions-server";
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -120,11 +120,17 @@ async function retiredWatch(sb: SupabaseClient, spec: Array<DecisionGold & { id:
   // 近さは使わない（退役の判定は確かな持ち方だけ: 問題の文の id・本文の問題番号・欄・結んだつなぎ）
   const rows = spec.map((p) => planProblem(p, { decisions: kb.decisions, retired: kb.retired, otherCurrent: kb.otherCurrent }, kb.byId8, named));
   const field = alignByField(spec, kb.current, kb.retired);
-  const reviews = retiredReviews(rows, field, links.map, kb.retired, kb.current);
+  // 2026-12-24 W2（統括役 12/24 q777）: 4つ目の持ち方＝退役した決めの本文が問題番号か会話（＋日付）を名指し。見直した組（問題の欄 retiredReviewed）は外す
+  let texts = new Map<string, string>();
+  try { texts = await loadRetiredTexts(sb); } catch (e) { console.log(`  退役した行の本文を読めない（${e instanceof Error ? e.message : String(e)}）→ 決めの名指しは数えない`); }
+  const cite = retiredCitations(texts, spec, kb.current);
+  const reviewed = reviewedPairsOf(spec as Array<{ id: string; retiredReviewed?: unknown }>);
+  const reviews = retiredReviews(rows, field, links.map, kb.retired, kb.current, { cited: cite.pairs, reviewed });
   const autoLinks = retiredAutoLinks(links.map, kb.retired, kb.current);
   const holding = new Set(reviews.flatMap((r) => r.problems.map((x) => x.id))).size;
-  const counts = { problems: spec.length, holding, retiredKb: reviews.length, retiredRead: kb.retired.size, autoLinks, links: links.rows, linksFrom: links.from };
-  const morning = retiredMorningLine(reviews, { problems: spec.length, retiredRead: kb.retired.size, autoLinks });
+  const reviewedN = reviewedRetiredCount(reviewed, kb.retired, kb.current);
+  const counts = { problems: spec.length, holding, retiredKb: reviews.length, retiredRead: kb.retired.size, retiredTexts: texts.size, cited: cite.pairs.length, citedConvOnly: cite.convOnly.length, citedConvOnlyProblems: cite.convOnly.reduce((a, x) => a + x.problems, 0), reviewed: reviewedN, autoLinks, links: links.rows, linksFrom: links.from };
+  const morning = retiredMorningLine(reviews, { problems: spec.length, retiredRead: kb.retired.size, autoLinks, reviewed: reviewedN });
   writeFileSync(RETIRED_FILE(), JSON.stringify({ at: new Date().toISOString(), counts, morning, reviews }, null, 1));
   console.log(morning);
   console.log(`記録: ${RETIRED_FILE()}（つなぎ ${links.rows}本・${links.from}）`);
