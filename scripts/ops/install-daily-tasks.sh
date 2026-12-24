@@ -23,7 +23,8 @@ WT="${POS[0]:-$(cd "$(dirname "$0")/../.." && pwd)}"
 LANES="${RUNNER_LANES:-main remote-1 remote-2}"
 TMP="$(mktemp -d)"
 TODAY="$(date +%Y-%m-%d)"
-TOMORROW="$(date -d tomorrow +%Y-%m-%d)"
+# 2026-12-25 統括役: 毎朝 7:30 の初回は「次の 7:30」。夜中（0時〜7時半）に流すと翌日にずれ、その朝の分が抜けていた
+if [ "$(date +%H%M)" -lt 0730 ]; then NEXT_0730="$TODAY"; else NEXT_0730="$(date -d tomorrow +%Y-%m-%d)"; fi
 
 # schtasks の XML は UTF-16（BOM 付き）。Git Bash に iconv が無い PC（12/23 の事務所の PC）は node で変える
 to_u16() {
@@ -75,7 +76,7 @@ need() { [ -f "$WT/scripts/ops/$1" ] || echo "注意: $WT にまだ $1 が無い
 need daily-self-improve.ps1
 register 'sumora\self-improve' self-improve "$(task_xml 'sumora-ai-ui 毎朝の自己改善（scripts/self-improve.ts --write・セッションが止まっても動く・KB c735abee）' \
 "    <CalendarTrigger>
-      <StartBoundary>${TOMORROW}T07:30:00</StartBoundary>
+      <StartBoundary>${NEXT_0730}T07:30:00</StartBoundary>
       <Enabled>true</Enabled>
       <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
     </CalendarTrigger>" PT2H "$(cygpath -w "$WT/scripts/ops/daily-self-improve.ps1")" '')"
