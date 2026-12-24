@@ -169,7 +169,7 @@ async function main() {
     firstDates: fd, records: recs.length, recordsByStatus: recStatus.reduce((m, r) => (inc(m, r.status), m), {} as Record<string, number>), sceneStatus,
     status: by((x) => x.status), gaps: by((x) => (x.scope !== "in" ? [] : (x.gaps as string[]).length ? (x.gaps as string[]) : ["（欠けなし）"])), beyondLoader: inS.filter((x) => x.beyondLoader).length,
     signal: by((x) => (x.scope === "in" ? x.signal : [])), station: by((x) => (x.scope === "in" ? String(x.stationName ?? "（穴）") : [])), aim: by((x) => (x.scope === "in" ? x.aim : [])),
-    agree: by((x) => (x.scope === "in" ? String(x.agree ?? "（穴）") : [])), endConv: convsOut.reduce((m, x) => (inc(m, String(x.end)), m), {} as Record<string, number>),
+    agree: by((x) => (x.scope === "in" ? String(x.agree ?? "（穴）") : [])), endConv: convsOut.reduce<Record<string, number>>((m, x) => (inc(m, String(x.end)), m), {}), // 2026-12-25 統括役（合流の tsc）: 型を先に渡す＝m が Record<string, unknown> にならない
     seconds: Math.round((Date.now() - t0) / 1000),
   };
   const dir = arg("out") || join(examCacheRoot(), "full-record");
