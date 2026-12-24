@@ -109,7 +109,7 @@ export async function runTestGuarded(test: string, o: {
   const envOf = (dummy: boolean): NodeJS.ProcessEnv => ({
     ...o.baseEnv, ...(dummy ? DUMMY_DB_ENV : {}),
     NODE_OPTIONS: `--max-old-space-size=${o.heapMb} --require "${o.guardPath.replace(/\\/g, "/")}"`, TEST_GUARD_LOG: o.logPath, TEST_GUARD_TEST: test, TEST_GUARD_ROOTS: o.roots,
-  }) as NodeJS.ProcessEnv;
+  }) as unknown as NodeJS.ProcessEnv; // 2026-12-25 統括役（tsc-merge-1225r TS2352）: Next の型で NODE_ENV が要る＝unknown を通す（中身は同じ）
   const once = async (dummy: boolean) => {
     writeFileSync(o.logPath, "");
     const r = await runTestFile(test, { cwd: o.cwd, env: envOf(dummy), timeoutMs: o.timeoutMs, tsxCli: o.tsxCli });

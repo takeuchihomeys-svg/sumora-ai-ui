@@ -222,8 +222,9 @@ t("地図に当てる時の内覧の日と番の型: locateAt が番の時点の
   assert.equal(r.rt, routeTypeOf({ customerText: "当日は何を持っていけばいいですか？", prevStaffText: "内覧の日時と待ち合わせ場所をお送りします", ackOnly: isAckOnlyTurn("当日は何を持っていけばいいですか？") }), "型は本番 brain-core と同じ入力（束の文・前のこちらの通・受けだけか）");
   // 番の時刻より前の予定（過ぎた予定）は upcoming に入らない＝daysToViewing は null（負の数は出ない）
   const past = locateAt({ ...base, viewingHistory: [vh("2026-12-23")] }, T, false);
-  assert.equal(past.upcoming, null);
+  // 2026-12-25 統括役（tsc-merge-1225r TS2339）: assert.equal(x, null) の後は x が null に絞られて ?.ymd が never になる＝先に日数を見てから null を見る（当てる中身は同じ）
   assert.equal(daysToViewingOf(past.upcoming?.ymd ?? null, T), null);
+  assert.equal(past.upcoming, null);
   // 予定が無い会話
   assert.equal(locateAt(base, T, false).upcoming, null);
   // 番の時刻より後に作られた予定は、番の時点ではまだ無い（cutAt）

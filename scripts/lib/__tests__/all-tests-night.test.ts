@@ -214,7 +214,7 @@ t("門: 網（fetch・ESM の http・net・dns）と倉庫の .env.local と --e
   writeFileSync(join(tmp, "probe.mjs"), PROBE);
   mkdirSync(join(tmp, "envdir"), { recursive: true }); writeFileSync(join(tmp, "envdir", ".env.local"), "X=1\n");
   const log = join(tmp, "guard.jsonl");
-  const env = { ...childEnvOf(process.env), NODE_OPTIONS: `--require "${fwd(GUARD)}"`, TEST_GUARD_LOG: log, TEST_GUARD_TEST: "probe", TEST_GUARD_ROOTS: ROOT } as NodeJS.ProcessEnv;
+  const env = { ...childEnvOf(process.env), NODE_OPTIONS: `--require "${fwd(GUARD)}"`, TEST_GUARD_LOG: log, TEST_GUARD_TEST: "probe", TEST_GUARD_ROOTS: ROOT } as unknown as NodeJS.ProcessEnv;
   const r2 = await new Promise<string>((resolve) => {
     const c = spawn(process.execPath, [join(tmp, "probe.mjs"), fwd(ROOT), fwd(join(tmp, "envdir"))], { env, windowsHide: true });
     let out = ""; c.stdout.on("data", (d: Buffer) => { out += String(d); }); c.stderr.on("data", (d: Buffer) => { out += String(d); });
@@ -239,7 +239,7 @@ t("1本の回し: OK は 0・落ちは番号・時間切れは木ごと切って
   writeFileSync(join(tmp, "hang.mjs"), "setInterval(() => {}, 1000);\n");
   writeFileSync(join(tmp, "db.mjs"), `await fetch("https://${DUMMY_DB_HOST}/rest/v1/x").catch((e) => { console.log("  NG  db: " + e.message); process.exitCode = 1; });\n`);
   const log = join(tmp, "run.jsonl");
-  const env = { ...childEnvOf(process.env), ...DUMMY_DB_ENV, NODE_OPTIONS: `--require "${fwd(GUARD)}"`, TEST_GUARD_LOG: log, TEST_GUARD_TEST: "db", TEST_GUARD_ROOTS: ROOT } as NodeJS.ProcessEnv;
+  const env = { ...childEnvOf(process.env), ...DUMMY_DB_ENV, NODE_OPTIONS: `--require "${fwd(GUARD)}"`, TEST_GUARD_LOG: log, TEST_GUARD_TEST: "db", TEST_GUARD_ROOTS: ROOT } as unknown as NodeJS.ProcessEnv;
   const cli = resolveTsxCli();
   const nodeRun = (f: string, ms: number) => runTestFile(join(tmp, f), { cwd: tmp, env, timeoutMs: ms, tsxCli: cli });
   const a = await nodeRun("ok.mjs", 30_000);
