@@ -1,0 +1,72 @@
+{
+ "v": 1,
+ "at": "2026-12-25",
+ "note": "全部の試験の晩の回し（scripts/all-tests-night.ts・台帳 #1709 ②・統括役 12/25 05:05／05:36）で外す試験の名簿。費用0（LLM 0・DB 0・網 0）で数えた: 12/25 未明に、試験 2,422本のうち DB・網・env・子の env に触りそうな印（鍵の名・fetch・--env-file・createClient・子の起動・前の pre-commit の needsEnv）のある 154本を、門（scripts/lib/test-net-guard.cjs＝網・本物の env・--env-file の子を止めて記録）つきで1本ずつ、偽の DB の宛先あり・なしの2つの形で回した。本物の網・本物の DB・LLM に届いた試験は 0（出ようとした宛先は偽の DB の宛先だけ）。門で止めても通った 18本（偽の DB の宛先を読みに行った 17・倉庫の .env.local を読みに行った 1）は外さない（門が止めるので本番に届かない・外すとその見張りが消える）＝touched に理由つきで残す（晩ごとの記録は exam-cache の all-tests/state.json の guard にも残る）。2つの形のどちらかで通る物は回し方で吸収する（modes・scripts/lib/all-tests-night.ts の combineRuns）。両方の形で落ちて門の記録がある試験（門で止めた＝GUARD）が朝の1行に出たら、ここの rows に理由つきで足す。rows の訳は EXCLUDE_REASONS（db・net・env・llm・child_env・heavy）。朝の報告には外した数だけ出す。",
+ "counted": {
+  "tests": 2422,
+  "candidates": 154,
+  "withDummyDb": { "ok": 143, "ng": 11 },
+  "withoutDummyDb": { "ng": 16 },
+  "reachedRealNetDbLlm": 0,
+  "guardHitButPassed": 18,
+  "dummyDbOnly": 9,
+  "plainOnly": 4,
+  "cwdNodeModules": 2,
+  "knownRed": 3,
+  "fixedOnMainBy76685041e": 2,
+  "excluded": 0
+ },
+ "rows": [],
+ "modes": {
+  "dummyDbOnly": {
+   "why": "DB の URL が要る（読み込みの時に createClient を作る・無いと supabaseUrl is required で落ちる）＝偽の DB の宛先ありでだけ通る（前の pre-commit の needsEnv とほぼ同じ）",
+   "tests": [
+    "app/lib/__tests__/cron-log-wrap.test.ts",
+    "app/lib/__tests__/learn-improvements.test.ts",
+    "app/lib/__tests__/man-yen.test.ts",
+    "app/lib/__tests__/relative-area.test.ts",
+    "app/lib/__tests__/sent-image-doc-guard.test.ts",
+    "app/lib/__tests__/shot-ops-focus.test.ts",
+    "app/lib/__tests__/shot-retention.test.ts",
+    "app/lib/__tests__/supervisor-save.test.ts",
+    "scripts/lib/__tests__/exam-near-followups.test.ts"
+   ]
+  },
+  "plainOnly": {
+   "why": "試験の中で fetch を差し替えて LLM の答えを返す形で、偽の DB の宛先があると DB の読み（rollout_overrides ほか）もその差し替えが受けて形が合わず落ちる＝偽の DB の宛先なし（手で npx tsx を回した時の形）でだけ通る",
+   "tests": [
+    "app/lib/__tests__/alt-pii-gate.test.ts",
+    "app/lib/__tests__/deepseek-busy-fallback.test.ts",
+    "app/lib/__tests__/deepseek-cutoff-routes.test.ts",
+    "app/lib/__tests__/deepseek-read-no-claude.test.ts"
+   ]
+  },
+  "cwdNodeModules": {
+   "why": "pdfjs の CMap と標準フォントを cwd の node_modules から読む（app/lib/pdfjs-assets.ts）＝node_modules の無い作業の写しでだけ落ちる（写しで 15/10・13/7、exam-night で 25/0・20/0）。外さない・写しからは要約を書かない（writePlanOf）",
+   "tests": [
+    "app/lib/__tests__/pdf-render-text.test.ts",
+    "app/lib/__tests__/pdf-sheet-crop.test.ts"
+   ]
+  }
+ },
+ "touched": [
+  { "test": "app/lib/__tests__/alt-birthdate-mask.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/brain-system-blocks.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/company-fact-guard.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/desired-area-stations-stage.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/image-ledger-room-jo.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/image-read-rooms.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/line-webhook-ensure-conversation.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/llm-alt-provider.test.ts", "kind": "env", "detail": "倉庫の .env.local を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/man-yen.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/pref-map-aix-pickup.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/pref-map-arbiter-paths.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/pref-map-brain.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/relative-area.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/second-takeuchi-import-server.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/sent-image-doc-guard.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/switch-stage-no-ctx-table.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/todo-old-promises-combo.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" },
+  { "test": "app/lib/__tests__/writer-prorated-rent.test.ts", "kind": "db", "detail": "偽の DB の宛先を読みに行った（門が止めて通った）", "at": "2026-12-25" }
+ ]
+}

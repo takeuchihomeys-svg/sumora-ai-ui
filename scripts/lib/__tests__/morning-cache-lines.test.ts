@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { morningCacheLines } from "../morning-cache-lines";
 import { UNCOMPARABLE_FILE } from "../realmiss-compare";
+import { ALL_TESTS_SUMMARY_FILE } from "../all-tests-night";
 
 const dir = mkdtempSync(join(tmpdir(), "mcl-"));
 try {
@@ -38,5 +39,13 @@ try {
   assert.deepEqual(morningCacheLines(dir, now).top.slice(0, 3), ["- 返信の一致 M", "- ⚠ 夜の比べ U", "- ★完成度 X"], "一番上: 返信の一致 → 夜の比べ → 完成度");
   w(UNCOMPARABLE_FILE, { at: old, morning: "- 夜の比べ 古い" });
   assert.ok(!morningCacheLines(dir, now).top.some((x) => x.includes("夜の比べ 古い")), "古い夜の比べは出さない");
-  console.log("morning-cache-lines ok 10");
+  // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し＝落ちている時（warn）は一番上・緑は本文・古い物は出さない・書く側と同じ名前
+  w(ALL_TESTS_SUMMARY_FILE, { at, warn: true, morning: "- ⚠ 全部の試験 落ちている 2" });
+  assert.ok(morningCacheLines(dir, now).top.includes("- ⚠ 全部の試験 落ちている 2"), "落ちている時は一番上");
+  w(ALL_TESTS_SUMMARY_FILE, { at, warn: false, morning: "- 全部の試験 落ちている 0" });
+  { const r2 = morningCacheLines(dir, now); assert.ok(r2.body.includes("- 全部の試験 落ちている 0") && !r2.top.some((x) => x.includes("全部の試験")), "緑は本文"); }
+  w(ALL_TESTS_SUMMARY_FILE, { at: old, warn: true, morning: "- ⚠ 全部の試験 古い" });
+  { const r3 = morningCacheLines(dir, now); assert.ok(![...r3.top, ...r3.body].some((x) => x.includes("全部の試験 古い")), "古い要約は出さない"); }
+  assert.equal(ALL_TESTS_SUMMARY_FILE, "all-tests-night.json");
+  console.log("morning-cache-lines ok 14");
 } finally { rmSync(dir, { recursive: true, force: true }); }
