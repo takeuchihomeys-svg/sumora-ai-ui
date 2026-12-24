@@ -6363,7 +6363,7 @@ ALTER TABLE shadow_targets ADD COLUMN IF NOT EXISTS claude_check_note TEXT;
 --     文は伏せ字済み（お客様の名前・連絡先・住所・申込の書類の値）。元が退役しても消さない（retired_at）。origin_ref（kb:・op:・oq:・mem:・msg:・aix:・turn:・tx:・st2:）で二重を防ぐ
 --   takeuchi_thoughts … ②考え（軸・原則・順番・重点・書き方）。id は ax:｜pr:｜or:｜em:｜st: ＋英小文字（試験の問題の thoughts 欄と同じ形）。根拠の記録が1つも無い行は入らない（CHECK）
 --   takeuchi_predictions … ③予想と当たり。竹内さんが答える・送る前の材料だけで予想し、当たり／外れ／はみ出しと外れた層（軸・原則・順番・重点・書き方・材料）を残す
---   書くのはサーバーの鍵だけ（RLS 有効・ポリシーなし・anon と authenticated から REVOKE）。4つ目の takeuchi_thought_problems（考え⇔試験の問題）は竹内さんの答え（owner_questions 95dac0f2）待ち
+--   書くのはサーバーの鍵だけ（RLS 有効・ポリシーなし・anon と authenticated から REVOKE）。4つ目の takeuchi_thought_problems（考え⇔試験の問題）は下（竹内さん 12/24 15:45「4つにする」）
 CREATE TABLE IF NOT EXISTS takeuchi_records (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   origin_ref TEXT NOT NULL UNIQUE,
@@ -6458,6 +6458,32 @@ CREATE INDEX IF NOT EXISTS idx_takeuchi_predictions_open ON takeuchi_predictions
 CREATE INDEX IF NOT EXISTS idx_takeuchi_predictions_verdict ON takeuchi_predictions(verdict, verdict_at DESC);
 ALTER TABLE takeuchi_predictions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON takeuchi_predictions FROM anon, authenticated;
+-- 2026-12-24 作業員W1（竹内さんの決め KB 4d192a1b・台帳 #1624 (a)・竹内さんの答え owner_questions 95dac0f2「4つにする」12/24 15:45）: takeuchi_thought_problems … ②考え⇔試験の問題（両方向に引く）。
+--   problem_id は q### か作る前の種 'seed:<n>'。正解の出どころ（gold_source）は竹内さんの送った文・決めの文・竹内さんの答えだけ（スタッフの番は正解にしない・CHECK）。
+--   決めが退役したら kb_id で引いた問題をまとめて正解の見直しに回す。problems.json の thoughts 欄はこの表の写し（W2 の夜の作り直しが書く）
+CREATE TABLE IF NOT EXISTS takeuchi_thought_problems (
+  thought_id TEXT NOT NULL REFERENCES takeuchi_thoughts(id),
+  problem_id TEXT NOT NULL,
+  side TEXT NOT NULL CHECK (side IN ('yes','no','guard')),
+  value TEXT,
+  kb_id UUID,
+  move TEXT,
+  polarity TEXT CHECK (polarity IN ('must','must_not')),
+  gold_source TEXT NOT NULL CHECK (gold_source IN ('owner_send','decision_text','owner_answer')),
+  gold_record_id BIGINT REFERENCES takeuchi_records(id),
+  origin TEXT NOT NULL CHECK (origin IN ('new_decision','miss_seed','backfill','manual')),
+  prediction_id BIGINT REFERENCES takeuchi_predictions(id),
+  status TEXT NOT NULL DEFAULT 'seed' CHECK (status IN ('seed','built','in_exam','retired')),
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  built_at TIMESTAMPTZ,
+  retired_at TIMESTAMPTZ,
+  PRIMARY KEY (thought_id, problem_id)
+);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_thought_problems_problem ON takeuchi_thought_problems(problem_id);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_thought_problems_kb ON takeuchi_thought_problems(kb_id);
+ALTER TABLE takeuchi_thought_problems ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON takeuchi_thought_problems FROM anon, authenticated;
 -- スキーマキャッシュ再読込（新カラム追加後に必須・末尾で再実行）
 SELECT pg_notify('pgrst', 'reload schema');
 
