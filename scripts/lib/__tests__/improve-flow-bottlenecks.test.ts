@@ -7,6 +7,11 @@ import { join } from "node:path";
 import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts, examSpareFacts } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
 import { strategyBuiltOffVerdict } from "../improve-flow-bottlenecks"; // 12/25 統括役（#1681 段1）
+import { strategyReadoutVerdict, strategyReadoutFactOf, STRATEGY_READOUT_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1681）: 作戦の表の読み出し
+import { strategyReadoutFacts } from "../../check-improve-flow"; // 12/25 W1（#1681）
+import { reflectionQuestionVerdict, reflectionRunFactOf, REFLECTION_QUESTION_DAYS, type ReflectionRunFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1700）: 週の振り返りの問いの届き
+import { reflectionFacts } from "../../check-improve-flow"; // 12/25 W1（#1700）
+import type { SupabaseClient } from "@supabase/supabase-js"; // 12/25 W1（#1700）: 読みの試験の偽の DB
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
 // 2026-12-24 作業員W2（#1628）: 試験の考え方の7つの原則の行（正本 exam-thinking-canon.ts）も、事実がそろえば緑。数の元がまだ無い原則（⑦ 型の帳面 #1601）だけは赤のまま＝わざと
@@ -67,6 +72,8 @@ const green: FlowFacts = {
   ruleVsBrain: { night: "2026-12-22", cands: 1, clash: 120, decisions: 30_000, problems: [] },
   fullRecord: { at: new Date(NOW - 86_400_000).toISOString(), turns: 1000, notInGuide: 20, aixFirst: 15, afterOther: 5, followup: 80, dedup: true },
   strategyBuiltOff: { hit: 30, assigned: 22, excluded: 8, unassigned: [], stale: [] }, // 12/25 統括役（#1681 段1）: W1 の見張りの 12/25 の実物（30行＝葉 22・地図でない 8）
+  strategyReadout: { generatedAt: new Date(NOW - 3 * 3_600_000).toISOString(), sourceMtime: new Date(NOW - 3.5 * 3_600_000).toISOString(), turnsIn: 2179, morningLine: "作戦の表: 竹内さんの一手が葉に入る 98.2%" }, // 12/25 W1（#1681）
+  reflection: { lastQuestionAt: new Date(NOW - 2 * 86_400_000).toISOString(), runs: [{ at: new Date(NOW - 2 * 86_400_000).toISOString(), ok: true, skipped: false, write: true, weak: 2, asked: 2, qError: null }] }, // 12/25 W1（#1700）
   examSpare: { runs: [{ at: new Date(NOW - 3_600_000).toISOString(), route: "script:brain-exam-rt-on-1225", blockedScreening: 0, openaiCalls: 2, openaiUsd: 0.1, spareOn: true, spareTaken: 0, spareMax: 40 }], gates: [] },
   // 12/25 W2（#1707）: 前の晩（12/22）の本物の外れの表の2組が流れた形
   realmissNights: { since: "2026-12-20", runs: [{ key: "2026-12-22", mark: null, main: { label: "rt-main-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T15:00:00Z" }, on: { label: "rt-on-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T18:00:00Z" }, queued: [], running: [], held: [], compare: null }] },
@@ -758,6 +765,95 @@ t("OpenAI の余り（試験）: 止まったのに道が off＝赤・上限の�
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/examSpare: examSpareFacts\(\)/.test(src), "collectFlowFacts の返す物に examSpare が無い");
 });
+// 2026-12-25 作業員W1（#1681・統括役 12/25 03:43）: 作戦の表の読み出しが新しく、朝の1行が出ているか（材料の全部の記録の表も同じ晩の物）
+t("作戦の表の読み出し: 無い＝赤・読んでいない＝？・古い＝赤・材料の表だけ古い＝赤・朝の1行が空＝赤・そろえば緑で why は朝の1行そのまま・台帳 #1681・行は OpenAI の余りの後", () => {
+  const LINE = "作戦の表: 竹内さんの一手が葉に入る 98.2%（確かな番 98.1%・1602/1632番）・地図と違う一手が半分を超える駅 3";
+  const f = { generatedAt: new Date(NOW - 2 * 3_600_000).toISOString(), sourceMtime: new Date(NOW - 2.5 * 3_600_000).toISOString(), turnsIn: 2179, morningLine: LINE };
+  const okv = strategyReadoutVerdict(f, NOW);
+  assert.equal(okv.state, "ok"); assert.equal(okv.why, LINE, "緑の時の why は朝の1行そのまま");
+  assert.equal(strategyReadoutVerdict(undefined, NOW).state, "unknown");
+  assert.equal(strategyReadoutVerdict(null, NOW).state, "bad");
+  const old = strategyReadoutVerdict({ ...f, generatedAt: new Date(NOW - (STRATEGY_READOUT_STALE_HOURS + 1) * 3_600_000).toISOString() }, NOW);
+  assert.equal(old.state, "bad"); assert.ok(old.why.includes("古い") && old.why.endsWith(LINE), "赤でも朝の1行はそのまま出す");
+  assert.equal(strategyReadoutVerdict({ ...f, generatedAt: new Date(NOW - (STRATEGY_READOUT_STALE_HOURS - 1) * 3_600_000).toISOString(), sourceMtime: new Date(NOW - (STRATEGY_READOUT_STALE_HOURS - 1) * 3_600_000).toISOString() }, NOW).state, "ok", "線の内側は緑");
+  const srcOld = strategyReadoutVerdict({ ...f, sourceMtime: new Date(NOW - 50 * 3_600_000).toISOString() }, NOW);
+  assert.equal(srcOld.state, "bad"); assert.match(srcOld.why, /材料の全部の記録の表が古い/); assert.ok(srcOld.why.endsWith(LINE));
+  assert.equal(strategyReadoutVerdict({ ...f, sourceMtime: null }, NOW).state, "bad", "材料の時刻が無い＝確かめられない＝赤");
+  assert.equal(strategyReadoutVerdict({ ...f, morningLine: "  " }, NOW).state, "bad");
+  assert.equal(strategyReadoutVerdict({ ...f, generatedAt: "壊れた時刻" }, NOW).state, "bad", "時刻が読めない＝赤（NaN を新しいと読まない）");
+  // 形から事実を作る（summary.json の実物の形: generatedAt・source.file／mtime／turns・turnsIn・morningLine）
+  assert.deepEqual(strategyReadoutFactOf({ generatedAt: f.generatedAt, source: { file: "full-record/turns.jsonl", mtime: f.sourceMtime, turns: 2179 }, turnsIn: 2179, morningLine: LINE }), f);
+  assert.equal(strategyReadoutFactOf({ source: {} }), null, "generatedAt が無ければ null");
+  assert.equal(strategyReadoutFactOf("x"), null);
+  assert.equal(strategyReadoutFactOf({ generatedAt: f.generatedAt })?.morningLine, "", "朝の1行が無い形は空＝判定で赤");
+  assert.equal(strategyReadoutFactOf({ generatedAt: f.generatedAt, source: { turns: 9 } })?.turnsIn, 9, "turnsIn が無い時は source.turns");
+  // 流れの点検の行: 緑の事実で緑・読んでいなければ ？・台帳 #1681・持ち主 作業員W1・並び
+  assert.equal(st(green, "strategy_readout_fresh").state, "ok");
+  assert.equal(st({ ...green, strategyReadout: undefined }, "strategy_readout_fresh").state, "unknown");
+  assert.equal(st({ ...green, strategyReadout: null }, "strategy_readout_fresh").state, "bad");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "strategy_readout_fresh");
+  assert.equal(row?.ledgerItem, 1681); assert.equal(row?.owner, "作業員W1");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("strategy_readout_fresh"), ids.indexOf("exam_openai_spare") + 1, "OpenAI の余りの行の後・研究の型の行（配列の最後）の前");
+  // 置き場の読み（一時の置き場・本物の exam-cache は読まない）
+  const dir = mkdtempSync(join(tmpdir(), "srd-"));
+  try {
+    assert.equal(strategyReadoutFacts(dir), null, "読み出しが無ければ null");
+    writeFileSync(join(dir, "summary.json"), "{壊れた");
+    assert.equal(strategyReadoutFacts(dir), null, "壊れた json は null");
+    writeFileSync(join(dir, "summary.json"), JSON.stringify({ generatedAt: f.generatedAt, source: { mtime: f.sourceMtime, turns: 2179 }, turnsIn: 2179, morningLine: LINE }));
+    assert.deepEqual(strategyReadoutFacts(dir), f);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/strategyReadout: strategyReadoutFacts\(\)/.test(src), "collectFlowFacts の返す物に strategyReadout が無い");
+});
+// 2026-12-25 作業員W1（#1700・統括役 12/25 4時・KB 8b4e8c53「書いた件数0のまま ok」）: 週の振り返りの竹内さんへの問いが8日以内に入ったか
+t("週の振り返りの問い: 8日以内に入った＝緑・弱い場面0の週＝緑・回っていない／落ちた／書かない形／数が無い（直す前の route）／弱い場面があるのに問い無し＝赤・台帳 #1700", () => {
+  const D1 = 86_400_000;
+  const run = (o: Partial<ReflectionRunFact> = {}): ReflectionRunFact => ({ at: new Date(NOW - 2 * D1).toISOString(), ok: true, skipped: false, write: true, weak: 2, asked: 2, qError: null, ...o });
+  // 緑
+  assert.equal(reflectionQuestionVerdict({ lastQuestionAt: new Date(NOW - 3 * D1).toISOString(), runs: [run()] }, NOW).state, "ok");
+  assert.equal(reflectionQuestionVerdict({ lastQuestionAt: null, runs: [run({ weak: 0, asked: 0 })] }, NOW).state, "ok", "弱い場面0の週は問いが要らない");
+  // 境目: 8日ちょうどは緑・8日と1時間は（回の記録も無ければ）赤
+  assert.equal(reflectionQuestionVerdict({ lastQuestionAt: new Date(NOW - REFLECTION_QUESTION_DAYS * D1).toISOString(), runs: [] }, NOW).state, "ok");
+  const old = reflectionQuestionVerdict({ lastQuestionAt: new Date(NOW - REFLECTION_QUESTION_DAYS * D1 - 3_600_000).toISOString(), runs: [] }, NOW);
+  assert.equal(old.state, "bad"); assert.match(old.why, /回っていない/);
+  // 12/25 の本番の形: 問いは1行も無い・最後の回は ok だが数が無い（直す前の route）
+  const prod = reflectionQuestionVerdict({ lastQuestionAt: null, runs: [run({ weak: null, asked: null, write: null })] }, NOW);
+  assert.equal(prod.state, "bad"); assert.match(prod.why, /問いは1行も無い/); assert.match(prod.why, /直す前の route/);
+  // 落ちた・書かない形・弱い場面があるのに問いが無い
+  const fail = reflectionQuestionVerdict({ lastQuestionAt: null, runs: [run({ ok: false, asked: 0, qError: 'violates check constraint "owner_questions_kind_chk"' })] }, NOW);
+  assert.equal(fail.state, "bad"); assert.match(fail.why, /落ちた/); assert.match(fail.why, /owner_questions_kind_chk/);
+  const dry = reflectionQuestionVerdict({ lastQuestionAt: null, runs: [run({ write: false, asked: 0 })] }, NOW);
+  assert.equal(dry.state, "bad"); assert.match(dry.why, /書かない形/);
+  const noQ = reflectionQuestionVerdict({ lastQuestionAt: null, runs: [run({ asked: 2 })] }, NOW);
+  assert.equal(noQ.state, "bad"); assert.match(noQ.why, /弱い場面 2 なのに問いが入っていない/);
+  // 営業時間に動かなかった回・鍵なしの呼びは回に数えない（その前の回で判定）
+  assert.equal(reflectionQuestionVerdict({ lastQuestionAt: null, runs: [run({ skipped: true, at: new Date(NOW - 3_600_000).toISOString(), weak: null }), run({ weak: 0, asked: 0 })] }, NOW).state, "ok");
+  assert.equal(reflectionQuestionVerdict({ lastQuestionAt: null, runs: [run({ skipped: true })] }, NOW).state, "bad", "動かなかった回だけ＝回っていない");
+  // 読んでいない＝？・読めない＝赤・時刻が壊れていれば新しいと読まない
+  assert.equal(reflectionQuestionVerdict(undefined, NOW).state, "unknown");
+  assert.equal(reflectionQuestionVerdict(null, NOW).state, "bad");
+  assert.equal(reflectionQuestionVerdict({ lastQuestionAt: "壊れた時刻", runs: [run({ at: "壊れた時刻" })] }, NOW).state, "bad");
+  // 回の事実の作り方（cron_run_logs の1行）
+  assert.deepEqual(reflectionRunFactOf({ started_at: "2026-12-27T19:10:43Z", ok: true, result_json: { status: 200, via: "withCronLog", write: true, weak: 3, asked: 3, qError: null, trigger: "schedule" } }),
+    { at: "2026-12-27T19:10:43Z", ok: true, skipped: false, write: true, weak: 3, asked: 3, qError: null });
+  assert.deepEqual(reflectionRunFactOf({ started_at: "2026-12-20T19:10:43Z", ok: true, result_json: { status: 200, via: "withCronLog" } }),
+    { at: "2026-12-20T19:10:43Z", ok: true, skipped: false, write: null, weak: null, asked: null, qError: null }, "直す前の route の記録＝数が無い");
+  assert.equal(reflectionRunFactOf({ started_at: "x", ok: true, result_json: { status: 200, skipped: "営業時間（JST 9〜22）は動かない" } })?.skipped, true);
+  assert.equal(reflectionRunFactOf({ started_at: "x", ok: false, result_json: { status: 401 } })?.skipped, true, "鍵なしの呼びは回に数えない");
+  assert.equal(reflectionRunFactOf({ started_at: "x", ok: false, result_json: { status: 500, weak: 1, asked: 0 } })?.skipped, false, "落ちた回は数える");
+  assert.equal(reflectionRunFactOf({ ok: true }), null); assert.equal(reflectionRunFactOf("x"), null);
+  // 流れの点検の行: 緑の事実で緑・読んでいなければ ？・台帳 #1700・持ち主 作業員W1・並び
+  assert.equal(st(green, "reflection_questions_week").state, "ok");
+  assert.equal(st({ ...green, reflection: undefined }, "reflection_questions_week").state, "unknown");
+  assert.equal(st({ ...green, reflection: null }, "reflection_questions_week").state, "bad");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "reflection_questions_week");
+  assert.equal(row?.ledgerItem, 1700); assert.equal(row?.owner, "作業員W1"); assert.deepEqual(row?.kb, ["8b4e8c53"]);
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("reflection_questions_week"), ids.indexOf("strategy_readout_fresh") + 1, "作戦の表の読み出しの行の後・研究の型の行（配列の最後）の前");
+});
+// 2026-12-25 作業員W1（#1700）: 読み（check-improve-flow の reflectionFacts）は偽の DB で確かめる＝非同期なので最後に回してから数を出す
 // 2026-12-25 作業員W2（#1707・KB dcf0dfa4 ④）: 毎晩の本物の外れの表が係の手で積まれて流れたか
 t("毎晩の本物の外れの表: 前の晩が流れた＝緑・壊れた／積まれなかった＝赤（台帳 #1707）・読めない＝？・行は OpenAI の余りの行の後", () => {
   assert.equal(st(green, "realmiss_nightly").state, "ok");
@@ -769,8 +865,43 @@ t("毎晩の本物の外れの表: 前の晩が流れた＝緑・壊れた／積
   assert.equal(st({ ...green, realmissNights: null }, "realmiss_nightly").state, "unknown");
   assert.equal(st({ ...green, realmissNights: undefined }, "realmiss_nightly").state, "unknown");
   const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
-  assert.equal(ids.indexOf("realmiss_nightly"), ids.indexOf("exam_openai_spare") + 1, "OpenAI の余りの行の後・研究の型の行（配列の最後）の前");
+  // 2026-12-25 統括役（合流: W1 の作戦の表の読み出し・週の振り返りの2行が先に入った）: 週の振り返りの行の後
+  assert.equal(ids.indexOf("realmiss_nightly"), ids.indexOf("reflection_questions_week") + 1, "週の振り返りの行の後・研究の型の行（配列の最後）の前");
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/realmissNights: realmissNightFacts\(examCacheRoot\(\), nowMs\)/.test(src), "collectFlowFacts の返す物に realmissNights が無い");
 });
-console.log(`improve-flow-bottlenecks ok ${ok}`);
+async function reflectionReaderTest(): Promise<void> {
+  const fake = (o: { q?: Array<{ created_at: string }>; runs?: unknown[]; err?: "q" | "runs" }) => {
+    const calls: Array<{ table: string; eq: Array<[string, unknown]> }> = [];
+    const sb = {
+      from(table: string) {
+        const c = { table, eq: [] as Array<[string, unknown]> };
+        calls.push(c);
+        const q = {
+          select: () => q, order: () => q,
+          eq: (k: string, v: unknown) => { c.eq.push([k, v]); return q; },
+          limit: async () => (table === "owner_questions" ? (o.err === "q" ? { data: null, error: { message: "x" } } : { data: o.q ?? [], error: null })
+            : o.err === "runs" ? { data: null, error: { message: "x" } } : { data: o.runs ?? [], error: null }),
+        };
+        return q;
+      },
+    };
+    return { sb: sb as unknown as SupabaseClient, calls };
+  };
+  const f = fake({ q: [{ created_at: "2026-12-27T19:10:44Z" }], runs: [{ started_at: "2026-12-27T19:10:43Z", ok: true, result_json: { status: 200, write: true, weak: 2, asked: 2 } }, null] });
+  assert.deepEqual(await reflectionFacts(f.sb), { lastQuestionAt: "2026-12-27T19:10:44Z", runs: [{ at: "2026-12-27T19:10:43Z", ok: true, skipped: false, write: true, weak: 2, asked: 2, qError: null }] });
+  assert.deepEqual(f.calls.map((c) => [c.table, c.eq]), [["owner_questions", [["source_kind", "conductor_reflection"]]], ["cron_run_logs", [["cron_name", "conductor-reflection"]]]], "書く側の出所の印と記録の名で読む");
+  assert.equal(await reflectionFacts(fake({ err: "q" }).sb), null, "問いが読めなければ null");
+  assert.equal(await reflectionFacts(fake({ err: "runs" }).sb), null, "回の記録が読めなければ null");
+  assert.deepEqual(await reflectionFacts(fake({}).sb), { lastQuestionAt: null, runs: [] });
+  // 書く側の記録の名（route の withCronLog）と読む側の名が同じ・collectFlowFacts の返す物に入っている
+  const route = readFileSync(join(__dirname, "..", "..", "..", "app", "api", "cron", "conductor-reflection", "route.ts"), "utf8");
+  assert.ok(/withCronLog\("conductor-reflection",/.test(route), "route の記録の名が読む側と違う");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(/const reflection = await reflectionFacts\(sb\)/.test(src) && /\n\s+reflection, \/\//.test(src), "collectFlowFacts の返す物に reflection が無い");
+  ok++;
+}
+void (async () => {
+  await reflectionReaderTest();
+  console.log(`improve-flow-bottlenecks ok ${ok}`);
+})().catch((e) => { console.error(e); process.exitCode = 1; });

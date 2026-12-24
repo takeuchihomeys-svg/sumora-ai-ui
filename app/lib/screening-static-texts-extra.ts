@@ -6,6 +6,18 @@
 //   今の表（screening-static-texts.ts の SCREENING_STATIC_TEXTS・既定で効く）には足さない: 本番で効かせると呼び先が Claude→DeepSeek に変わり答えが変わる。
 //   スイッチ SCREENING_STATIC_TEXTS_EXTRA（既定 off・試験の係の examEnv で on → 試験で悪化0を見てから上げる）。
 //   画面からも読まれ得る＝switch-stage を読まず、サーバーで置かれる globalThis.__switchStagedOn を使う（reply-context と同じ）
+// ── DB の文の例外（統括役 12/25 の決め）────────────────────────────────────────────────
+//   決まりは「お客様の値・他の会話の事情（RAG・Brain戦略・DB のナレッジの文）は入れない」。次の5本だけは例外として残す
+//   （統括役の挙げた DB の5本のうち4本＋物件の資料の【条件】1本・2026-12-25 W1 が1本ずつ本文を読んで確かめた。本文はここに写さない）。
+//   残す訳＝決まりの文・型の文で、お客様を特定できる事・そのお客様だけの事情（実際の会話から写した文）を含まない。
+//     ・ai_reply_knowledge c4c9a0f3（「参照すべき重要ルール」の行・審査に不安があるお客様への返し方の決まり。お客様の文の写しは無い）
+//     ・system_design_thinking 72b25e63 の題の頭（担当の札の竹内さんの決定の行）。12/14・12/21 の札の作り直しの後はどの札にも無い＝今は効いていない（次の見直しで外してよい）
+//     ・aix_desk_cards property_check_result/mgmt_screening の入力欄の行（aix-pickers.ts の screening_topic の選択肢の名前をつないだ物）
+//     ・system_design_thinking 2cefbfef の題の一節（mgmt_screening・mgmt_guarantor の札の竹内さんの決定の行）
+//     ・物件の資料の【条件】の札の並び（物件の事実だけ・個人の情報は無い）
+//   外した1本: ai_reply_knowledge f73752d8 の後ろの半分（その行はお客様が送った条件の文の写しを持ち、外していた半分もそのお客様の事情＝例外に当たらない）。
+//   見直しの時: DB の本文が変わると一字どおりの取り除きは黙って効かなくなる（網に当たる側に戻るだけ＝お客様の事情は漏れない）。
+//     試験のログの「本文に審査の事情」の当たりが増えたら、この5本の本文がまだ同じかを確かめる。札は作り直しの時に desk-card-screening-watch.ts が数える。
 import { ANSWER_SOURCE_JA, STAFF_WHO_JA } from "./answer-source";
 type StagedFn = (name: string, env: Record<string, string | undefined>, d: { kind: "off" }) => boolean;
 // 2026-12-15 作業員W4（統括役の頼み・w4-nup-on1 で reply_generate が Claude の道に入り試験の歯止めで止まった穴）:
@@ -58,8 +70,7 @@ EXTRA_RAW.push("答えの書き方（出所 ");
 EXTRA_RAW.push("審査に触れる実送信はお客様が夜職等と書いた時だけ");
 //   ナレッジ ai_reply_knowledge c4c9a0f3（こちらの学びの決まりの文・お客様の値は無い）。reply_generate が「夜職」で当たる（番号つきで 16回）
 EXTRA_RAW.push("夜職・給与明細なしなど審査に不安があるお客様には、審査の具体的な");
-//   ナレッジ ai_reply_knowledge f73752d8 の後ろの半分（こちらの見立ての文だけ・前の半分のお客様の言葉は外さない＝前の半分に網の語は無い）。reply_generate が「夜職」で当たる（2回）
-EXTRA_RAW.push("正しくは冒頭挨拶と夜職等の不安への安心表明");
+//   （ナレッジ ai_reply_knowledge f73752d8 の後ろの半分は 12/25 に外した＝頭の「DB の文の例外」の外した1本）
 //   物件の資料の【条件】の札の並び（ログに出た所まで一字違わず・お客様の文に出ない長さ）。brain_full が「外国人」で当たる（6回）
 EXTRA_RAW.push("【条件】ペット相談・外国人受け付け可能・業務利用可能・2人入居可能・保証人不要・高齢者");
 export const SCREENING_STATIC_TEXTS_EXTRA: readonly string[] = EXTRA_RAW.filter((s) => typeof s === "string" && s.length >= 8);

@@ -1,5 +1,5 @@
 // app/lib/__tests__/writer-mark.test.ts — 書き手・2通目・出口の段の記録だけの印（2026-12-01 作業員A・統括役の決め①・中身は変えない）
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { noteWriterMark } from "../writer-mark";
 import { withWriterMarks, writerMarksNow, enterWriterMarks, ensureWriterMarks, snapWithWriterMarks } from "../writer-mark-server";
@@ -57,7 +57,13 @@ const read = (p: string) => readFileSync(join(__dirname, "..", "..", "..", p), "
   ];
   for (const [f, re] of wires) t(`配線 ${f} ${re.source.slice(0, 40)}`, re.test(read(f)));
   // 表と配線がそろう（表の印は全部どこかで付く）
-  const all = ["app/lib/compose-blueprint.ts", "app/api/generate-reply/route.ts", "app/lib/compose-sentence-plan.ts", "app/lib/reply-context.ts", "app/lib/compose-decided.ts", "app/lib/compose-value-slots.ts", "app/lib/compose-brief-roles.ts", "app/lib/shared-property-ref.ts", "app/api/aix-template-generate/route.ts", "app/lib/second-message-scene.ts", "app/lib/two-message-plan.ts", "app/lib/recommend-appeal-points-server.ts", "app/lib/promise-read-mark.ts", "app/lib/appeal-effect-stuck.ts", "app/lib/recommend-rooms-jo.ts", "app/lib/hearing-known-tiers.ts", "app/api/aix/action/route.ts", "app/lib/writer-part-marks.ts"].map(read).join("\n");
+  // 2026-12-25 統括役（合流の対の試験で main でも落ちていた）: 手で並べた一覧が 12/24 の app/lib/fc-verify-keep-others.ts（FC_VERIFY_KEEP_OTHERS の印）を落とし、
+  //   付いているのに「付く所が無い」と止めていた。印を付ける所は app の下を全部読んで探す（新しいファイルで一覧が古くならない）
+  const walkApp = (d: string): string[] => readdirSync(join(__dirname, "..", "..", "..", d), { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? (e.name === "__tests__" || e.name === "node_modules" ? [] : walkApp(`${d}/${e.name}`)) : /\.tsx?$/.test(e.name) ? [`${d}/${e.name}`] : []);
+  const markFiles = walkApp("app").filter((f) => read(f).includes("noteWriterMark("));
+  t("印を付けるファイルを app の下で見つける（前の一覧の18本より少なくない）", markFiles.length >= 18, markFiles.length);
+  const all = markFiles.map(read).join("\n");
   for (const [sw, v] of Object.entries(SWITCH_WRITER_MARK)) t(`表の印 ${sw}=${v.mark} が付く所がある`, all.includes(`noteWriterMark("${v.mark}"`));
   // 試験の側
   t("brain-exam は書き手の印を全部残す", /const wm = prm\.writerMarksNow\(\); if \(wm\) row\.writerMarks = \{ \.\.\.\(row\.writerMarks \?\? \{\}\), \.\.\.wm \};/.test(read("scripts/brain-exam.ts")));

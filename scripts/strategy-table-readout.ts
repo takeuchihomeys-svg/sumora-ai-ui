@@ -7,8 +7,9 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { readoutOf, strategyMorningLine, type FullTurn } from "./lib/strategy-readout";
-import { STRATEGY_HOLE_JA, STRATEGY_LEAVES, STRATEGY_MEASURE, type StrategyHole } from "../app/lib/strategy-table";
+import { readoutOf, strategyMorningLine, signalSyncProblems, type FullTurn } from "./lib/strategy-readout";
+import { STRATEGY_HOLE_JA, STRATEGY_LEAVES, STRATEGY_MEASURE, STRATEGY_SIGNALS, type StrategyHole } from "../app/lib/strategy-table";
+import { SIGNALS } from "./lib/full-record-turns";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -26,6 +27,7 @@ function main() {
   const line = strategyMorningLine(r);
   const holesJa = Object.fromEntries(Object.entries(r.holes).sort((a, b) => b[1] - a[1]).map(([k, v]) => [`${k}（${STRATEGY_HOLE_JA[k as StrategyHole] ?? k}）`, v]));
   const used = r.leaves.filter((l) => l.n > 0).length;
+  const signalSync = signalSyncProblems(SIGNALS, STRATEGY_SIGNALS);
   const summary = {
     generatedAt: new Date().toISOString(),
     source: { file: src.replace(/\\/g, "/").split("/").slice(-2).join("/"), mtime: statSync(src).mtime.toISOString(), turns: turns.length },
@@ -34,6 +36,8 @@ function main() {
     note: "順位（leaves.json の rank）は駅をまたぐと駅の進みやすさが混ざる。葉の比べは byStation（同じ駅の中・10件未満は順位なし）で。葉に入る割合は表の当てはまり（表は同じ記録から作った＝標本の中）で、ブレインが同じ葉を選ぶかは段2〜3 の影の比べで数える",
     leaves: { total: STRATEGY_LEAVES.length, used, ranked: r.leaves.filter((l) => l.rank != null).length, unused: r.leaves.filter((l) => l.n === 0).map((l) => l.leaf) },
     morningLine: line,
+    // 2026-12-25 W1（#1696）: 地図と違う一手の駅ごとの数・作戦の表に無い合図・合図の名の揃い
+    mapDisagree: r.mapDisagree, unknownSignals: r.unknownSignals, signalSync,
   };
   if (!has("no-write")) {
     const dir = arg("out") || join(examCacheRoot(), "strategy-table");
@@ -48,6 +52,8 @@ function main() {
     console.log(`書いた: ${dir}（summary・leaves・holes と日付つきの写し）`);
   }
   console.log(`\n■ ${line}`);
+  console.log(`  地図と違う一手（駅ごと・対象の番で分かれ道なし・agree のある番 ${r.mapDisagree.withAgree}）: ${r.mapDisagree.rows.map((x) => `${x.name} ${x.bad}/${x.n}${x.arms ? "〔腕〕" : ""}`).join("・")}`);
+  if (signalSync.length) console.log(`  ⚠ 合図の名が揃っていない（全部の記録の表→作戦の表）: ${signalSync.join("・")}`);
   console.log(`  対象の番 ${r.turnsIn}（確かな番 ${r.sure}）・葉に入った ${r.coverage.matched}（${pct(r.coverage.all)}）・確かな番で ${r.coverage.matchedSure}（${pct(r.coverage.sure)}）・使われた葉 ${used}/${STRATEGY_LEAVES.length}`);
   console.log(`  穴: ${Object.entries(holesJa).map(([k, v]) => `${k} ${v}`).join("・")}`);
   console.log(`  穴の多い型（駅|分かれ道|一手）:`);
