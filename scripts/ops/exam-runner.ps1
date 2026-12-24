@@ -32,7 +32,9 @@ if ($Lane -ne "main") { $tsx += @("--remote", ("--lane=" + $Lane.Split("-")[1]))
 #   この予定から起こすとコードの既定（上限30・札は warn＝二重に積む・先にしない・記録しない）で戻ってしまう。
 #   係の設定はここを正本にする（セッションもこの台本で起こす）。呼ぶ側の env に同じ名前があればそちらを使う（上書きしない）。
 $laneEnv = @{
-  "main"     = [ordered]@{ EXAM_TSC_DAILY_CAP = "50"; EXAM_AIX_FIELD_VERDICT = "shadow"; EXAM_NIGHT_BASE_CLAIM = "on"; EXAM_NIGHT_BASE_FIRST = "on" }
+#   2026-12-25 統括役（竹内さんの決め 12/24 KB 061d883d・台帳 #1680）: OpenAI の月の枠 $500（区切り 10日）の余りの内で、審査の事情で DeepSeek に渡せない問題を OpenAI で測る。
+#   回数は積む前の関所（scripts/lib/exam-openai-spare.ts・枠×0.95−今の使用−本番と影の見込み・試験の線 $450・1晩 $20 まで）が決める。止める時は EXAM_OPENAI_SPARE を off に。
+  "main"     = [ordered]@{ EXAM_TSC_DAILY_CAP = "50"; EXAM_AIX_FIELD_VERDICT = "shadow"; EXAM_NIGHT_BASE_CLAIM = "on"; EXAM_NIGHT_BASE_FIRST = "on"; EXAM_OPENAI_SPARE = "on"; EXAM_OPENAI_SPARE_ALLOWANCE_USD = "500"; EXAM_OPENAI_SPARE_RESET_DAY = "10" }
   "remote-1" = [ordered]@{ EXAM_TSC_DAILY_CAP = "50" }
   "remote-2" = [ordered]@{ EXAM_TSC_DAILY_CAP = "50" }
 }
