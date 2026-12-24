@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { selfImproveMarkOf, localExamFacts, cronRunsOf } from "../../check-improve-flow";
+import { selfImproveMarkOf, localExamFacts, cronRunsOf, examNightCostFromRows } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
-import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, examNightKeyOf, examNightCostVerdict, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -39,6 +39,7 @@ const green: FlowFacts = {
   settingsReach: { regionMiss: [], regionOk: 25, regionUnknown: [], noCtx: [] },
   examBrainNull: [{ label: "rt-main-1220-m", problems: 48, nullProblems: 1, pair: "rt-on-1220-m" }, { label: "rt-on-1220-m", problems: 48, nullProblems: 2, pair: "rt-main-1220-m" }],
   selfImprove: { lastOkAt: "2026-12-22T22:00:00Z", failsSinceOk: 0, mark: { day: "2026-12-23", ok: true, tries: 1, status: 0 } },
+  examNightCost: { cap: 10, nights: [{ night: "2026-12-21", main: 0.63, own: 0, other: 0, total: 0.63, openaiEyeUsd: 0.5 }, { night: "2026-12-22", main: 0, own: 0, other: 0.05, total: 0.05, openaiEyeUsd: 0 }] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -479,4 +480,18 @@ t("点検の台本の cron の読みは --only の回を読む所で外す（cro
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(src.includes('.is("result_json->>only", null).order("started_at", { ascending: false }).limit(60)') && src.includes("const runs = cronRunsOf("));
 });
+// ── 2026-12-24 W2: 晩の試験の実費が晩の上限を越えていない（exam_night_cost_cap・KB 9e0ef8e5）──
+t("晩の鍵は JST の12時で切る（11:59 は前の日の晩・12:00 から今日の晩）", () => { assert.equal(examNightKeyOf(Date.parse("2026-12-24T02:59:59Z")), "2026-12-23"); assert.equal(examNightKeyOf(Date.parse("2026-12-24T03:00:00Z")), "2026-12-24"); });
+t("前の晩が $13.58（12/23 の晩の形・作り物の値）＝赤", () => { const r = st({ ...green, examNightCost: { cap: 10, nights: [{ night: "2026-12-21", main: 1.08, own: 12.47, other: 0.03, total: 13.58, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap"); assert.equal(r.state, "bad"); assert.ok(r.why.includes("12-21 の晩 $13.58") && r.why.includes("手元 $12.47") && r.why.includes("$10.00"), r.why); });
+t("今晩が途中で越えた＝赤（朝まで待たない）", () => assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ night: "2026-12-22", main: 10.5, own: 0, other: 0, total: 10.5, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap").state, "bad"));
+t("OpenAI の夜の2つ目の目は引く（12/10 の決め・別に数える）", () => { const n = { night: "2026-12-21", main: 10.4, own: 0, other: 0, total: 10.4, openaiEyeUsd: 0.6 }; assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [n] } }, "exam_night_cost_cap").state, "ok"); assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ ...n, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap").state, "bad"); });
+t("上限ちょうどは緑・2晩より前の晩は見ない", () => { assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ night: "2026-12-21", main: 10, own: 0, other: 0, total: 10, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap").state, "ok"); assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ night: "2026-12-20", main: 30, own: 0, other: 0, total: 30, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap").state, "ok"); });
+t("読めない＝？・上限 off＝緑", () => { assert.equal(examNightCostVerdict(null, NOW).state, "unknown"); assert.equal(examNightCostVerdict({ cap: null, nights: [{ night: "2026-12-21", main: 99, own: 0, other: 0, total: 99, openaiEyeUsd: 0 }] }, NOW).state, "ok"); });
+t("集計の行を晩ごとに足す（分けの無い行は「ほか」・行の無い晩は0）", () => {
+  const c = examNightCostFromRows([{ night: "2026-12-23", cat: "main", usd: 1.076 }, { night: "2026-12-23", cat: "own", usd: "1.854" }, { night: "2026-12-23", cat: "own", usd: 1.834 }, { night: "2026-12-23", cat: "other", usd: 0.032 }, { night: "2026-12-23T00:00:00", cat: null, usd: 0.01 }], ["2026-12-22", "2026-12-23"], { "2026-12-23": 0.428 }, 10);
+  assert.deepEqual(c.nights[0], { night: "2026-12-22", main: 0, own: 0, other: 0, total: 0, openaiEyeUsd: 0 });
+  assert.deepEqual(c.nights[1], { night: "2026-12-23", main: 1.08, own: 3.69, other: 0.04, total: 4.81, openaiEyeUsd: 0.43 });
+  assert.equal(c.cap, 10);
+});
+t("点検の台本は exam_cost_by_night を前の晩と今晩で1本だけ読む", () => { const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8"); assert.ok(src.includes('sb.rpc("exam_cost_by_night", { p_from: prev, p_to: cur })') && src.includes("examNightCostFacts(sb, nowMs).catch(() => null)") && src.includes("    examNightCost,")); });
 console.log(`improve-flow-bottlenecks ok ${ok}`);

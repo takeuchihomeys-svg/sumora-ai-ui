@@ -7,6 +7,7 @@
 //           晩の費用0の仕事の出力（night-out の最後の晩・終わりの番号と誤りの型）・.env.local の鍵の行の有無（値は読み出さない）・
 //           12/23 14時から（KB ec8cb2ad・c6a9eb08）: 台帳 work_items の building・testing・blocked の行・work_log の作業ごとの最後の行・作業員の最後の動き・
 //           quality_daily の日ごとの行の数（頭の数）と種類・cron_run_logs の名前ごとの新しい60回（名前は索引を1歩ずつ飛んで集め1日控える）。本文は読まない。
+//           12/24 W2: 前の晩と今晩の試験の実費（DB の関数 exam_cost_by_night の集計1本・名札ごとの行だけ）と係の results/night-oa-<晩>.json の usd。
 //           search_audit_causes（原因の鍵・状態・時刻だけ・260行ほど）・本番の GET /api/station-map（配っている行の source だけ数える・W2 12/23・KB 1c8fe0f8）・
 //           本番の口へ OPTIONS（関数の場所の X-Vercel-Id だけ・preferredRegion／vercel.json の functions.regions を書いた口・W2 12/23・#1481）と app の下のコード（段の読む所）
 // 実行: npx tsx --env-file=.env.local scripts/check-improve-flow.ts [--json] [--ledger]
@@ -18,12 +19,13 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
-import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact } from "./lib/improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, examNightKeyOf, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact } from "./lib/improve-flow-bottlenecks";
 import { stationMapServable } from "../app/lib/station-miss-learn";
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
+import { nightCapUsd } from "./lib/exam-cost-gate"; // 2026-12-24 W2: 晩の上限（EXAM_NIGHT_CAP_USD・既定 10）は係の関所と同じ読み
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 
 const H = 3_600_000, D = 24 * H;
@@ -145,6 +147,37 @@ export function localBrainNullFacts(nowMs: number, dirs = brainExamResultDirs())
     for (const g of seen.values()) if (!g.pair) g.pair = examPairLabel(g.label, names);
     return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));
   } catch { return null; }
+}
+
+/** exam_cost_by_night の行（晩・分け・名札・数・額）を晩ごとに足す（純・2026-12-24 W2）。nights の晩は行が無くても 0 で出す。
+ *  eyeUsd＝晩ごとの夜の2つ目の目（OpenAI）の額（別に数える・統括役の決め 12/10） */
+export function examNightCostFromRows(rows: ReadonlyArray<{ night: unknown; cat: unknown; usd: unknown }>, nights: readonly string[], eyeUsd: Readonly<Record<string, number>>, cap: number | null): NonNullable<FlowFacts["examNightCost"]> {
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  return {
+    cap,
+    nights: nights.map((night) => {
+      const xs = rows.filter((r) => String(r.night ?? "").slice(0, 10) === night);
+      const sum = (c: "main" | "own" | "other") => r2(xs.filter((r) => (c === "other" ? r.cat !== "main" && r.cat !== "own" : r.cat === c)).reduce((s, r) => s + (Number(r.usd) || 0), 0));
+      const main = sum("main"), own = sum("own"), other = sum("other");
+      return { night, main, own, other, total: r2(main + own + other), openaiEyeUsd: r2(Math.max(0, eyeUsd[night] ?? 0)) };
+    }),
+  };
+}
+/** 前の晩と今晩の試験の実費（DB の関数 exam_cost_by_night の集計1本・0.5秒ほど＝軽い読み）と夜の2つ目の目の額（係の結果のファイル）。読めなければ null */
+export async function examNightCostFacts(sb: SupabaseClient, nowMs: number, resultsDir = join(examCacheRoot(), "exam-queue", "results")): Promise<FlowFacts["examNightCost"]> {
+  const cur = examNightKeyOf(nowMs), prev = examNightKeyOf(nowMs - D);
+  const { data, error } = await sb.rpc("exam_cost_by_night", { p_from: prev, p_to: cur });
+  if (error) return null;
+  const eye: Record<string, number> = {};
+  for (const night of [prev, cur]) {
+    try {
+      const p = join(resultsDir, `night-oa-${night}.json`);
+      if (!existsSync(p)) continue;
+      const v = Number(String((JSON.parse(readFileSync(p, "utf8")) as { usd?: unknown }).usd ?? "").replace(/[^0-9.]/g, ""));
+      if (Number.isFinite(v)) eye[night] = v;
+    } catch { /* 読めなければ引かない（赤に寄る側） */ }
+  }
+  return examNightCostFromRows((data ?? []) as Array<{ night: unknown; cat: unknown; usd: unknown }>, [prev, cur], eye, nightCapUsd());
 }
 
 /** ブレインが見送る状態（unfollowed／blocked）で、7日以内のお客様の発言をブレインが読んでいない会話（見送る会話は数十なので軽い読み2本）。
@@ -459,7 +492,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const src = switchStageSource();
   // 表を読めなかった時（overQ.error）は、表に行がある物まで「off のまま」に見えるので？にする
   const recordOnlyOff = src && !overQ.error ? recordOnlyOffFromSource(src, new Set(over.map((r) => r.switch_name))) : null;
-  const [talking, ownerQuestions, ownerPointers, ledgerOpen, threads, metrics, cronJobs, dropped, selfImprove] = await Promise.all([
+  const [talking, ownerQuestions, ownerPointers, ledgerOpen, threads, metrics, cronJobs, dropped, selfImprove, examNightCost] = await Promise.all([
     talkingWhileSkipped(sb, nowMs).catch(() => null),
     ownerQuestionFacts(sb, nowMs).catch(() => null),
     ownerPointerFacts(sb, nowMs).catch(() => null),
@@ -469,6 +502,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     cronFacts(sb, nowMs).catch(() => null),
     droppedFacts(sb, nowMs).catch(() => null),
     selfImproveFacts(sb).catch(() => null),
+    examNightCostFacts(sb, nowMs).catch(() => null),
   ]);
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
@@ -507,6 +541,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     gateTests: gateTestsFacts(),
     settingsReach,
     examBrainNull: localBrainNullFacts(nowMs),
+    examNightCost,
     selfImprove,
   };
 }

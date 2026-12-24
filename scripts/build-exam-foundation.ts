@@ -58,7 +58,9 @@ if (argv.includes("--auto-baseline")) {
   else {
     const label = `base-auto-${at.slice(0, 10)}`;
     const cmd = `scripts/brain-exam.ts --label=${label} --conv=auto --baseline=main --baseline-only --repeat=4 --stage=brain --only=${auto.join(",")}`;
-    const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/exam-conductor.ts", "--add", "--runner=cmd", `--label=${label}`, "--owner=作業員L", "--priority=-5", `"--cmd=${cmd}"`], { encoding: "utf8", shell: true, timeout: 120_000 });
+    // 2026-12-24 W2: 係は上限の無い cmd を積まない（exam-cost-gate.cmdCapMissing）＝問題×4回×$0.03 を上限に付ける（晩の上限にもこの額で数える）
+    const capUsd = Math.max(0.5, Math.ceil(auto.length * 4 * 0.03 * 100) / 100);
+    const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/exam-conductor.ts", "--add", "--runner=cmd", `--label=${label}`, "--owner=作業員L", "--priority=-5", `--cap-usd=${capUsd}`, `"--cmd=${cmd}"`], { encoding: "utf8", shell: true, timeout: 120_000 });
     console.log(`  基準の依頼を積んだ: ${label}（${auto.length}問・終わりの番号 ${r.status}）${String(r.stdout ?? "").trim().split(/\r?\n/).pop() ?? ""}`);
   }
 }

@@ -94,7 +94,7 @@ import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, prefl
 import { examNarrowOn, narrowProblems, baseMajorityOf } from "./lib/exam-narrow";
 import { roomOfWindows, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf, ROOM_WINDOW_DAYS } from "./lib/exam-room";
 import { appReaders, readDotenvLocal } from "./lib/exam-env-fp";
-import { examRefusalOf, nightBudgetGate, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, type NightJob } from "./lib/exam-cost-gate";
+import { examRefusalOf, nightBudgetGate, nightCapUsd, partPlanUsd, actualRatioOf, nightBudgetGateRatio, nightJobOf, nightCapCmdOn, cmdCapMissing, cmdJobPlanUsd, CMD_LINE_DEFAULT_USD, type NightJob } from "./lib/exam-cost-gate";
 import { stagedOn, STAGE_OFF } from "../app/lib/switch-stage";
 import { aixFieldVerdictMode, aixFieldVerdict, compareAixFields, aixResultFilesOf, aixQfileOf, pickOffOn, type AixResultMeta, type AixResultRow } from "./lib/exam-aix-text-verdict"; // 2026-12-15 作業員W4（#868・既定 off）
 import type { AixQuestion } from "./lib/exam-aix-text";
@@ -374,23 +374,22 @@ function readJobs(): Array<ExamJob & { file: string }> {
   return out.sort((a, b) => compareJobs(a, b));
 }
 const longWaitNoted = new Set<string>();
-/** 晩の上限を数える依頼: 列の待ち（.json・.claimed）と済み（done）。tsc・cmd は数えない。
+/** 晩の上限を数える依頼: 列の待ち（.json・.claimed）と済み（done）。tsc は数えない。cmd は 2026-12-24 W2 から数える（exam-cost-gate.nightJobOf・止める EXAM_NIGHT_CAP_CMD=off）。
  *  2026-11-21 作業員H: 済んだ依頼は結果の実際の費用（results/<label>.json の usd）・流れている／待っている依頼は見込み（planUsd → cap → 問題×回×$0.03）。
  *  旧は cap の合計で数え、実際 約 $2 の晩が $19.80 と数えられた（exam-cost-gate.budgetUsdOf） */
 function nightJobsForBudget(): NightJob[] {
   const out: NightJob[] = [];
+  const cmdOn = nightCapCmdOn();
   const read = (dir: string, done: boolean) => {
     let fs: string[] = []; try { fs = readdirSync(dir); } catch { return; }
     for (const f of fs) {
       if (!/\.json(\.claimed)?$/.test(f) || f === "config.json" || f === "scene-map.json" || f === "prod-env.json") continue;
       let j: (ExamJob & { planUsd?: number }) | null = null; try { j = JSON.parse(readFileSync(join(dir, f), "utf8")); } catch { continue; }
-      if (!j || (j.runner && j.runner !== "brain-exam")) continue;
-      const n = String(j.only ?? "").split(",").filter(Boolean).length || 8;
+      if (!j || (j.runner && j.runner !== "brain-exam" && j.runner !== "cmd")) continue;
       const res = done ? readJson<{ usd?: string | number }>(join(RES, `${j.label}.json`), {}) : {};
-      const usd = budgetUsdOf({ state: done ? "done" : f.endsWith(".claimed") ? "running" : "queued", resultUsd: res.usd ?? null, planUsd: j.planUsd ?? null, capUsd: j.capUsd ?? null, problems: n, repeat: j.repeat, unitUsd: BRAIN_USD_PER_REP });
       const st = done ? "done" as const : f.endsWith(".claimed") ? "running" as const : "queued" as const;
-      const act = done ? Number(String(res.usd ?? "").replace(/[^0-9.]/g, "")) : NaN;
-      out.push({ label: j.label, createdAt: createdAtIso(j.createdAt as unknown), usd, state: st, planUsd: j.planUsd ?? null, actualUsd: done && String(res.usd ?? "").trim() !== "" && Number.isFinite(act) ? act : null });
+      const nj = nightJobOf({ ...j, createdAt: createdAtIso(j.createdAt as unknown) }, st, res.usd ?? null, { unitUsd: BRAIN_USD_PER_REP, draftUnitUsd: DRAFT_USD_PER_REP, cmdOn });
+      if (nj) out.push(nj);
     }
   };
   read(ROOT, false); read(DONE, true);
@@ -579,6 +578,17 @@ async function addJob(): Promise<void> {
       } else {
         log(`  見込み（cmd）: ${a[0]} は見込みを出せない${job.readOnly ? "（--read-only＝LLM を呼ばない）" : "（LLM を呼ぶなら依頼に --cap-usd を書く・終わったら係の費用の行で確かめる）"}`);
       }
+    }
+    // 2026-12-24 W2（統括役の頼み・KB 9e0ef8e5）: cmd の依頼も晩の上限の関所に通す（12/23 の晩は rt-main-1223・rt-on-1223 の上限 $5 ずつが数えに入らなかった）。
+    //   LLM を呼ぶ cmd（--read-only でない）に --cap-usd が無ければ積まない（見込みは数えるだけで止めない＝上限が数える額と止める額の1つ）。止める EXAM_NIGHT_CAP_CMD=off
+    if (nightCapCmdOn()) {
+      const miss = cmdCapMissing(job);
+      if (miss && !flag("force")) throw new Error(`積まない（上限なし）: ${miss}（それでも積む時は --force＝1本 $${CMD_LINE_DEFAULT_USD} で数える・止める EXAM_NIGHT_CAP_CMD=off）`);
+      const p = cmdJobPlanUsd(job, { unitUsd: BRAIN_USD_PER_REP, draftUnitUsd: DRAFT_USD_PER_REP });
+      const nb = nightBudgetGate(nightJobsForBudget(), p.usd, Date.now(), nightCapUsd());
+      const how = { read_only: "--read-only＝$0", openai: "OpenAI の目＝別に数える", plan: "見込み", cap: "上限で数えた行あり", default: `上限の無い行は1本 $${CMD_LINE_DEFAULT_USD}` }[p.how];
+      if (!nb.go && !flag("force")) throw new Error(`積まない（晩の上限）: ${nb.why}（cmd・${how}）。統括役に知らせる・急ぎなら --force`);
+      log(`  晩の上限（cmd・この依頼 $${p.usd.toFixed(2)}・${how}）: ${nb.why}${!nb.go ? "（--force で越えて積む）" : ""}`);
     }
   } else {
     const spec = readJson<Array<{ id: string; type: string }>>(join(cwd, "scripts/brain-exam/spec.json"), []);

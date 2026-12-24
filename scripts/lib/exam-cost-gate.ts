@@ -44,7 +44,9 @@ export function nightStartMs(nowMs: number): number {
 }
 export type NightJob = { label: string; createdAt: string; usd: number;
   /** 2026-11-30 作業員A（EXAM_GATE_ACTUAL_RATIO）: 依頼の状態・見込み・終わった依頼の実際の額（比を作る元・無ければ今まで通り） */
-  state?: "done" | "running" | "queued"; planUsd?: number | null; actualUsd?: number | null };
+  state?: "done" | "running" | "queued"; planUsd?: number | null; actualUsd?: number | null;
+  /** 2026-12-24 W2: runner=cmd の依頼（見込みは cmdJobPlanUsd・実際の比は掛けない＝比は brain-exam の見込みの当たり方） */
+  kind?: "cmd" };
 
 /**
  * 2026-11-30 作業員A（輪の表 費用の④つなぎ・統括役の決め: EXAM_GATE_ACTUAL_RATIO・既定 off・段階で読む・試験の係の側だけ）:
@@ -64,7 +66,7 @@ export function actualRatioOf(jobs: ReadonlyArray<NightJob>, nowMs: number, o: {
 }
 /** 比を掛けた晩の関所（純関数）: 終わった依頼はそのまま（実際の額）・まだの依頼と新しい依頼は 見込み×比 */
 export function nightBudgetGateRatio(jobs: ReadonlyArray<NightJob>, newUsd: number, nowMs: number, cap: number | null, ratio: number): { go: boolean; usedUsd: number; why: string } {
-  const scaled = jobs.map((j) => (j.state && j.state !== "done" ? { ...j, usd: Math.max(0, Number(j.usd) || 0) * ratio } : j));
+  const scaled = jobs.map((j) => (j.state && j.state !== "done" && j.kind !== "cmd" ? { ...j, usd: Math.max(0, Number(j.usd) || 0) * ratio } : j));
   const g = nightBudgetGate(scaled, newUsd * ratio, nowMs, cap);
   return { ...g, why: `${g.why}（見込み×実際の比 ${ratio}）` };
 }
@@ -272,4 +274,75 @@ export function budgetUsdOf(j: { state: "done" | "running" | "queued"; resultUsd
 export function partPlanUsd(totalPlanUsd: number | null | undefined, partProblems: number, totalProblems: number): number | undefined {
   if (totalPlanUsd == null || !Number.isFinite(totalPlanUsd) || totalProblems <= 0) return undefined;
   return Number((totalPlanUsd * partProblems / totalProblems).toFixed(4));
+}
+
+// ─── 2026-12-24 W2（統括役の頼み・KB 9e0ef8e5 改善の流れの詰まり）: 晩の上限の関所が runner=cmd の依頼を数えていなかった ───
+//   12/23 の晩の実物: 係の列の cmd（rt-main-1223・rt-on-1223 は上限 $5 ずつ・夜の基準）は数えに入らず、数えたのは brain-exam の2本（見込み $1.02）だけ。
+//     関所は cmd を積む時に呼ばれもしない（exam-conductor の brain-exam の枝の中だけ）。12/01〜24 の cmd の依頼 92本のうち --read-only でなく上限も無い物が29本
+//     （実際 $4.34・$2.67 の組あり＝EXAM_MAX_USD が渡らず止まらない）。
+//   ① 数える: cmd の依頼も晩の上限に入れる（nightJobOf）。済み＝結果の実際の額・まだ＝1本ずつ「見込みと上限の小さい方」の合計（cmdJobPlanUsd）
+//      1本の見込み（cmdLineEstimateUsd）: brain-exam の行は 問題（--only）×回（--repeat・無ければ1）×単価×（--baseline=main で --baseline-only でない時は前と今の2）・
+//      他の台本は行の --cap-usd。見込みが出ない行は依頼の上限（係は EXAM_MAX_USD を1本ずつ渡す＝1本の上限）・それも無い行は1本 $2（CMD_LINE_DEFAULT_USD）
+//      OpenAI の目（env EXAM_BRAIN_PROVIDER=openai）は数えない（統括役の決め 12/10「OpenAI の額は試験の $5〜10 とは別に数える」・exam-night-openai-eye）・--read-only は $0
+//   ② 積む時: LLM を呼ぶ cmd（--read-only でない）に --cap-usd が無ければ積まない（cmdCapMissing・--force で越える＝1本 $2 で数える）。
+//      既定の見込みを付けて積む方にしなかった訳: 見込みは数えるだけで実際の費用を止めない（上限が無いと EXAM_MAX_USD が渡らず、12/10 の $4.34 のように走り切る）。
+//      上限を書けば「数える額」と「止める額」が同じ1つになる
+//   止める: EXAM_NIGHT_CAP_CMD=off（cmd を数えない・積む時に断らない＝12/23 までの形）
+export const CMD_LINE_DEFAULT_USD = 2;
+export const nightCapCmdOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.EXAM_NIGHT_CAP_CMD ?? "").trim().toLowerCase() !== "off";
+/** exam-plan.splitCmdArgs と同じ割り方（exam-plan がこの門を読むので写した＝引用符の塊は1つ） */
+const splitCmdLine = (line: string) => (line.match(/(?:[^\s"]*"[^"]*")+[^\s"]*|\S+/g) ?? []).map((x) => x.replace(/"/g, ""));
+/** cmd の1本（"scripts/x.ts --a=1"）の見込み（$）。出せない時は null */
+export function cmdLineEstimateUsd(line: string, o: { unitUsd: number; draftUnitUsd: number }): number | null {
+  const a = splitCmdLine(line);
+  const get = (k: string) => a.find((x) => x.startsWith(`--${k}=`))?.slice(k.length + 3) ?? "";
+  if (a[0] === "scripts/brain-exam.ts") {
+    const n = get("only").split(",").filter(Boolean).length;
+    if (!n) return null; // 全問・RAG の選び＝問題の数が分からない
+    const rep = Math.max(1, Number(get("repeat") || "1") || 1);
+    const sides = get("baseline").startsWith("main") && !a.includes("--baseline-only") ? 2 : 1;
+    return n * rep * sides * (get("stage") === "draft" ? o.draftUnitUsd : o.unitUsd);
+  }
+  const c = Number(get("cap-usd"));
+  return Number.isFinite(c) && c > 0 ? c : null;
+}
+export type CmdJobLite = { cmds?: string[] | null; capUsd?: number | null; readOnly?: boolean | null; env?: Record<string, string> | null };
+export type CmdPlanHow = "read_only" | "openai" | "plan" | "cap" | "default";
+/** まだ流れていない cmd の依頼の見込み（$）と、どう数えたか（1本でも既定なら default・上限で数えた行があれば cap） */
+export function cmdJobPlanUsd(j: CmdJobLite, o: { unitUsd: number; draftUnitUsd: number; defaultLineUsd?: number }): { usd: number; how: CmdPlanHow } {
+  if (j.readOnly) return { usd: 0, how: "read_only" };
+  if (String(j.env?.EXAM_BRAIN_PROVIDER ?? "").trim().toLowerCase() === "openai") return { usd: 0, how: "openai" };
+  const cap = typeof j.capUsd === "number" && Number.isFinite(j.capUsd) && j.capUsd > 0 ? j.capUsd : null;
+  const def = o.defaultLineUsd ?? CMD_LINE_DEFAULT_USD;
+  const lines = (j.cmds ?? []).filter(Boolean);
+  let usd = 0; let how: CmdPlanHow = "plan";
+  for (const c of lines.length ? lines : [""]) {
+    const est = c ? cmdLineEstimateUsd(c, o) : null;
+    if (est != null) usd += cap != null ? Math.min(est, cap) : est;
+    else if (cap != null) { usd += cap; if (how === "plan") how = "cap"; }
+    else { usd += def; how = "default"; }
+  }
+  return { usd: Number(usd.toFixed(4)), how };
+}
+/** 積む時の断り: LLM を呼ぶ cmd（--read-only でない）に上限が無い時の理由（無ければ null） */
+export function cmdCapMissing(j: CmdJobLite): string | null {
+  if (j.readOnly) return null;
+  if (typeof j.capUsd === "number" && Number.isFinite(j.capUsd) && j.capUsd > 0) return null;
+  return "cmd の依頼に --cap-usd が無い（1本ずつ EXAM_MAX_USD として渡り、晩の上限にも数える額）。LLM を呼ばない台本なら --read-only を付ける";
+}
+export type QueueJobLite = CmdJobLite & { label: string; createdAt: string; runner?: string | null; only?: string | null; repeat?: number | null; planUsd?: number | null };
+/** 列のファイル1つを晩の上限の数えの1行に（純関数）。brain-exam は今まで通り（budgetUsdOf）・cmd は cmdOn の時だけ・tsc 等は null */
+export function nightJobOf(j: QueueJobLite, state: "done" | "running" | "queued", resultUsd: string | number | null | undefined, o: { unitUsd: number; draftUnitUsd: number; cmdOn: boolean; defaultLineUsd?: number }): NightJob | null {
+  const runner = j.runner || "brain-exam";
+  const act = state === "done" ? (typeof resultUsd === "number" ? resultUsd : Number(String(resultUsd ?? "").replace(/[^0-9.]/g, ""))) : NaN;
+  const hasAct = state === "done" && String(resultUsd ?? "").trim() !== "" && Number.isFinite(act);
+  if (runner === "brain-exam") {
+    const n = String(j.only ?? "").split(",").filter(Boolean).length || 8;
+    const usd = budgetUsdOf({ state, resultUsd: resultUsd ?? null, planUsd: j.planUsd ?? null, capUsd: j.capUsd ?? null, problems: n, repeat: j.repeat, unitUsd: o.unitUsd });
+    return { label: j.label, createdAt: j.createdAt, usd, state, planUsd: j.planUsd ?? null, actualUsd: hasAct ? act : null };
+  }
+  if (runner !== "cmd" || !o.cmdOn) return null;
+  const p = cmdJobPlanUsd(j, o);
+  const usd = p.how === "openai" || p.how === "read_only" ? 0 : hasAct ? Math.max(0, act) : p.usd; // OpenAI の目は済んでも数えない（別に数える）
+  return { label: j.label, createdAt: j.createdAt, usd, state, planUsd: null, actualUsd: null, kind: "cmd" };
 }

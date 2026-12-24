@@ -85,7 +85,11 @@ export type FlowFacts = {
   examBrainNull?: ExamNullGroup[] | null;
   /** 毎朝の自己改善の最後の成功（cron_run_logs の self-improve・--only でない回）・その後に落ちた記録の数・係の印（12/24 W1・KB 9e0ef8e5）。読めなければ null */
   selfImprove?: SelfImproveFacts | null;
+  /** 晩ごとの試験の実費（DB の関数 exam_cost_by_night の集計＝quality_daily exam_cost:* と同じ数え・前の晩と今晩）と晩の上限（EXAM_NIGHT_CAP_USD・既定 10・off は null）。
+   *  openaiEyeUsd＝その晩の夜の2つ目の目（results/night-oa-<晩>.json の usd・統括役の決め 12/10 で別に数える）。読めなければ null（12/24 W2・KB 9e0ef8e5） */
+  examNightCost?: ExamNightCostFacts | null;
 };
+export type ExamNightCostFacts = { cap: number | null; nights: Array<{ night: string; main: number; own: number; other: number; total: number; openaiEyeUsd: number }> };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 /** 係の朝の1枚の印（conductor-marks/self-improve-last.json）。ok・tries が null＝12/23 までの古い形（流す前に付けた印・成否は分からない） */
@@ -151,6 +155,26 @@ export function stationLearnFromCauses(rows: ReadonlyArray<{ cause_key: string; 
     openRecent: mine.filter((r) => (r.status ?? "open") === "open" && within(r.last_seen, 7 * 24 * H)).length,
     closed14d: mine.filter((r) => (r.status ?? "open") !== "open" && within(r.fixed_at, 14 * 24 * H)).length,
   };
+}
+
+// ── 晩の試験の実費が上限を越えていない（12/24 W2・統括役の頼み・KB 9e0ef8e5）────────────────────
+//   12/23 の晩: 係の晩の上限の関所が runner=cmd の依頼（rt-main-1223・rt-on-1223 の上限 $5 ずつ）を数えておらず、関所は「入る」と言い続けた
+//   （exam-cost-gate.nightJobOf で直した）。係を通らない手元の試験（名札 own）は関所では止められない＝実費を見る所がここ。
+//   quality_daily の exam_cost:* は晩の初めに書く（--nights=3）ので、朝の点検の時に前の晩はまだ半分の値＝そのまま読むと赤にならない。だから集計の関数を直に読む。
+/** 晩の鍵（JST の 12時で切る日＝exam_cost_by_night・exam-cost-gate.nightStartMs と同じ） */
+export const examNightKeyOf = (ms: number) => new Date(ms + 9 * H - 12 * H).toISOString().slice(0, 10);
+/** 判定（純）: 前の晩（終わった晩）と今晩（途中）の実費から OpenAI の目を引いた額が上限を越えたら赤。読めなければ ？・上限なし（off）は緑 */
+export function examNightCostVerdict(c: ExamNightCostFacts | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (!c) return { state: "unknown", why: "晩の試験の費用（exam_cost_by_night）を読めなかった" };
+  if (c.cap == null) return { state: "ok", why: "晩の上限なし（EXAM_NIGHT_CAP_USD=off）" };
+  const cur = examNightKeyOf(nowMs), prev = examNightKeyOf(nowMs - 24 * H);
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  const of = (night: string) => { const n = c.nights.find((x) => x.night === night); const net = n ? Math.max(0, n.total - n.openaiEyeUsd) : 0; return { night, n, net: r2(net) }; };
+  const xs = [of(prev), of(cur)];
+  const line = (x: ReturnType<typeof of>) => `${x.night.slice(5)} の晩 $${x.net.toFixed(2)}${x.n ? `（係 $${x.n.main.toFixed(2)}・手元 $${x.n.own.toFixed(2)}・ほか $${x.n.other.toFixed(2)}${x.n.openaiEyeUsd > 0 ? `・OpenAI の目 $${x.n.openaiEyeUsd.toFixed(2)} を除く` : ""}）` : ""}`;
+  const over = xs.filter((x) => x.net > (c.cap as number));
+  if (over.length) return { state: "bad", why: `${over.map(line).join("／")} ＞ 晩の上限 $${c.cap.toFixed(2)}` };
+  return { state: "ok", why: `${xs.map((x, i) => (i ? `今晩（途中）${line(x).replace(/^\S+ の晩 /, "")}` : line(x))).join("・")}（上限 $${c.cap.toFixed(2)}）` };
 }
 
 // ── 試験の回でブレインが null の問題（12/24 W1・統括役の頼み）────────────────────────────
@@ -672,6 +696,15 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     owner: "統括役",
     next: "片方の組だけ高い時は、組の env の違い（候補で off にした名）を先に見る（12/23 は SCREENING_STATIC_TEXTS_EXTRA=off の組だけ＝59e124d5b）。両方の組で高い時は、null の問題の会話の文が審査の網（screeningSensitiveSignal）に当たっていないかを読む。直すまで同じ組の試験を積まない（費用の半分が比べられない）",
     judge: (f) => examBrainNullVerdict(f.examBrainNull),
+  },
+  {
+    // 2026-12-24 W2（統括役の頼み）: 12/23 の晩は係の関所が cmd の依頼を数えずに「入る」と言い続けた（上の examNightCostVerdict の注）
+    id: "exam_night_cost_cap",
+    label: "晩の試験の実費が晩の上限（全員で $10・竹内さんの決め）を越えていない",
+    must: "前の晩と今晩の試験の実費（exam_cost_by_night＝係＋手元＋ほか・OpenAI の夜の2つ目の目は除く）が EXAM_NIGHT_CAP_USD（既定 $10）以下",
+    owner: "統括役",
+    next: "越えた晩の名札ごとの上位を scripts/audit-exam-cost-daily.ts --nights=2 で見る。係（main）なら関所が数えていない依頼の形（cmd の --cap-usd・夜の基準）を exam-cost-gate.nightJobOf に足す。手元（own）なら係を通さずに流した人に係の列（exam-conductor --add・--cap-usd 付き）で積み直してもらう。今晩が途中で越えたら、まだ流れていない依頼を withdrawn へ",
+    judge: (f) => examNightCostVerdict(f.examNightCost, f.nowMs),
   },
 ];
 
