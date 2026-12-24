@@ -42,6 +42,12 @@ export function examRagNightSteps(o: { nowMs?: number; env?: Record<string, stri
 export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: Record<string, string | undefined> } = {}): Array<{ name: string; args: string[]; timeoutMin: number }> {
   const env = o.env ?? process.env;
   return [
+    // 2026-12-25 作業員W1（統括役 12/25 03:43 の流れの点検「全部の記録の表も作戦の表の読み出しも毎晩の鎖に入っていない」・台帳 #1682／#1681）:
+    //   全部の記録の表（W2 の scripts/full-record-turns.ts・読むだけ・LLM 0・手で流して約4分・係の子は db-throttle の待ちで延びる）→ 作戦の表の読み出し（W1・手元の表だけ・DB も LLM も使わない）。
+    //   地図の監査（下の 60日の照らし）より前＝同じ晩の表で作戦の表の朝の1行（exam-cache/strategy-table/summary.json の morningLine）が出る。
+    //   表が落ちても読み出しは流れる（前の表を読み直す）→ 流れの点検 strategy_readout_fresh が材料の表の古さ（source.mtime）で赤にする
+    { name: "全部の記録の表（exam-cache/full-record/turns.jsonl・#1682）", args: ["scripts/full-record-turns.ts"], timeoutMin: 25 },
+    { name: "作戦の表の読み出し（exam-cache/strategy-table/summary.json・朝の1行・#1681）", args: ["scripts/strategy-table-readout.ts"], timeoutMin: 3 },
     { name: "駅ごとの元の数（9/1〜の照らし・竹内さん本人の番は過去の LINE を見る・11/29）", args: ["scripts/audit-route-progress-takeuchi.ts", "--since=2026-09-01", "--max-conv=400", "--first-move", `--json=${jsonPath}`], timeoutMin: 40 },
     { name: "駅ごとの物差し（quality_daily）", args: ["scripts/audit-route-station-daily.ts", `--from=${jsonPath}`, "--since=2026-09-01", "--write"], timeoutMin: 15 },
     // 2026-12-07 作業員A（朝の自己改善・作ったのに回っていない）: 土台 route.now の物差し route:substate_mismatch_v2（同じ照らしの json・DB は書くだけ）

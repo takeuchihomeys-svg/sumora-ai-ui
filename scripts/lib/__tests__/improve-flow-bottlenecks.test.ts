@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts, examSpareFacts } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
 import { strategyBuiltOffVerdict } from "../improve-flow-bottlenecks"; // 12/25 統括役（#1681 段1）
+import { strategyReadoutVerdict, strategyReadoutFactOf, STRATEGY_READOUT_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1681）: 作戦の表の読み出し
+import { strategyReadoutFacts } from "../../check-improve-flow"; // 12/25 W1（#1681）
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
 // 2026-12-24 作業員W2（#1628）: 試験の考え方の7つの原則の行（正本 exam-thinking-canon.ts）も、事実がそろえば緑。数の元がまだ無い原則（⑦ 型の帳面 #1601）だけは赤のまま＝わざと
@@ -67,6 +69,7 @@ const green: FlowFacts = {
   ruleVsBrain: { night: "2026-12-22", cands: 1, clash: 120, decisions: 30_000, problems: [] },
   fullRecord: { at: new Date(NOW - 86_400_000).toISOString(), turns: 1000, notInGuide: 20, aixFirst: 15, afterOther: 5, followup: 80, dedup: true },
   strategyBuiltOff: { hit: 30, assigned: 22, excluded: 8, unassigned: [], stale: [] }, // 12/25 統括役（#1681 段1）: W1 の見張りの 12/25 の実物（30行＝葉 22・地図でない 8）
+  strategyReadout: { generatedAt: new Date(NOW - 3 * 3_600_000).toISOString(), sourceMtime: new Date(NOW - 3.5 * 3_600_000).toISOString(), turnsIn: 2179, morningLine: "作戦の表: 竹内さんの一手が葉に入る 98.2%" }, // 12/25 W1（#1681）
   examSpare: { runs: [{ at: new Date(NOW - 3_600_000).toISOString(), route: "script:brain-exam-rt-on-1225", blockedScreening: 0, openaiCalls: 2, openaiUsd: 0.1, spareOn: true, spareTaken: 0, spareMax: 40 }], gates: [] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
@@ -755,5 +758,47 @@ t("OpenAI の余り（試験）: 止まったのに道が off＝赤・上限の�
   } finally { rmSync(dir, { recursive: true, force: true }); }
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/examSpare: examSpareFacts\(\)/.test(src), "collectFlowFacts の返す物に examSpare が無い");
+});
+// 2026-12-25 作業員W1（#1681・統括役 12/25 03:43）: 作戦の表の読み出しが新しく、朝の1行が出ているか（材料の全部の記録の表も同じ晩の物）
+t("作戦の表の読み出し: 無い＝赤・読んでいない＝？・古い＝赤・材料の表だけ古い＝赤・朝の1行が空＝赤・そろえば緑で why は朝の1行そのまま・台帳 #1681・行は OpenAI の余りの後", () => {
+  const LINE = "作戦の表: 竹内さんの一手が葉に入る 98.2%（確かな番 98.1%・1602/1632番）・地図と違う一手が半分を超える駅 3";
+  const f = { generatedAt: new Date(NOW - 2 * 3_600_000).toISOString(), sourceMtime: new Date(NOW - 2.5 * 3_600_000).toISOString(), turnsIn: 2179, morningLine: LINE };
+  const okv = strategyReadoutVerdict(f, NOW);
+  assert.equal(okv.state, "ok"); assert.equal(okv.why, LINE, "緑の時の why は朝の1行そのまま");
+  assert.equal(strategyReadoutVerdict(undefined, NOW).state, "unknown");
+  assert.equal(strategyReadoutVerdict(null, NOW).state, "bad");
+  const old = strategyReadoutVerdict({ ...f, generatedAt: new Date(NOW - (STRATEGY_READOUT_STALE_HOURS + 1) * 3_600_000).toISOString() }, NOW);
+  assert.equal(old.state, "bad"); assert.ok(old.why.includes("古い") && old.why.endsWith(LINE), "赤でも朝の1行はそのまま出す");
+  assert.equal(strategyReadoutVerdict({ ...f, generatedAt: new Date(NOW - (STRATEGY_READOUT_STALE_HOURS - 1) * 3_600_000).toISOString(), sourceMtime: new Date(NOW - (STRATEGY_READOUT_STALE_HOURS - 1) * 3_600_000).toISOString() }, NOW).state, "ok", "線の内側は緑");
+  const srcOld = strategyReadoutVerdict({ ...f, sourceMtime: new Date(NOW - 50 * 3_600_000).toISOString() }, NOW);
+  assert.equal(srcOld.state, "bad"); assert.match(srcOld.why, /材料の全部の記録の表が古い/); assert.ok(srcOld.why.endsWith(LINE));
+  assert.equal(strategyReadoutVerdict({ ...f, sourceMtime: null }, NOW).state, "bad", "材料の時刻が無い＝確かめられない＝赤");
+  assert.equal(strategyReadoutVerdict({ ...f, morningLine: "  " }, NOW).state, "bad");
+  assert.equal(strategyReadoutVerdict({ ...f, generatedAt: "壊れた時刻" }, NOW).state, "bad", "時刻が読めない＝赤（NaN を新しいと読まない）");
+  // 形から事実を作る（summary.json の実物の形: generatedAt・source.file／mtime／turns・turnsIn・morningLine）
+  assert.deepEqual(strategyReadoutFactOf({ generatedAt: f.generatedAt, source: { file: "full-record/turns.jsonl", mtime: f.sourceMtime, turns: 2179 }, turnsIn: 2179, morningLine: LINE }), f);
+  assert.equal(strategyReadoutFactOf({ source: {} }), null, "generatedAt が無ければ null");
+  assert.equal(strategyReadoutFactOf("x"), null);
+  assert.equal(strategyReadoutFactOf({ generatedAt: f.generatedAt })?.morningLine, "", "朝の1行が無い形は空＝判定で赤");
+  assert.equal(strategyReadoutFactOf({ generatedAt: f.generatedAt, source: { turns: 9 } })?.turnsIn, 9, "turnsIn が無い時は source.turns");
+  // 流れの点検の行: 緑の事実で緑・読んでいなければ ？・台帳 #1681・持ち主 作業員W1・並び
+  assert.equal(st(green, "strategy_readout_fresh").state, "ok");
+  assert.equal(st({ ...green, strategyReadout: undefined }, "strategy_readout_fresh").state, "unknown");
+  assert.equal(st({ ...green, strategyReadout: null }, "strategy_readout_fresh").state, "bad");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "strategy_readout_fresh");
+  assert.equal(row?.ledgerItem, 1681); assert.equal(row?.owner, "作業員W1");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("strategy_readout_fresh"), ids.indexOf("exam_openai_spare") + 1, "OpenAI の余りの行の後・研究の型の行（配列の最後）の前");
+  // 置き場の読み（一時の置き場・本物の exam-cache は読まない）
+  const dir = mkdtempSync(join(tmpdir(), "srd-"));
+  try {
+    assert.equal(strategyReadoutFacts(dir), null, "読み出しが無ければ null");
+    writeFileSync(join(dir, "summary.json"), "{壊れた");
+    assert.equal(strategyReadoutFacts(dir), null, "壊れた json は null");
+    writeFileSync(join(dir, "summary.json"), JSON.stringify({ generatedAt: f.generatedAt, source: { mtime: f.sourceMtime, turns: 2179 }, turnsIn: 2179, morningLine: LINE }));
+    assert.deepEqual(strategyReadoutFacts(dir), f);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/strategyReadout: strategyReadoutFacts\(\)/.test(src), "collectFlowFacts の返す物に strategyReadout が無い");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);
