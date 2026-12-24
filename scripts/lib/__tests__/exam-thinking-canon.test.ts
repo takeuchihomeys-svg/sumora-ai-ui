@@ -238,7 +238,7 @@ const run = async () => {
     const fake = {
       from(table: string) {
         let key = table;
-        const q = {
+        const q: Record<string, unknown> = {
           select(cols: string) { if (table === "work_items") key = cols.includes("forecast") ? "work_items|forecast" : "work_items|ledger"; return q; },
           eq(col: string, v: string) { if (table === "quality_daily" && col === "metric") key = `quality_daily|${v}`; return q; },
           like(col: string, v: string) { if (table === "quality_daily" && col === "metric") key = `quality_daily|${v}`; return q; },

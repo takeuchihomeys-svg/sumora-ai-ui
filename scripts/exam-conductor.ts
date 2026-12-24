@@ -1335,6 +1335,17 @@ function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, 
       refreshServiceKey("結果を DB に残す前"); // 2026-12-23 W2: 立ち上げた後に .env.local へ鍵が入った係も書ける
       const w = await upsertExamRun(db() as never, row);
       log(w.ok ? `  DBにも残しました（exam_runs・${row.label}）` : `  DBには残せません（${w.error}・係 ${runnerNameOf(process.argv)}・pid ${process.pid}）※ファイルには残っています`);
+      // 2026-12-24 作業員W2（台帳 #1589 p0・統括役「係が回ごとに、試したスイッチと結果を exam_runs と台帳に自分で書く。依頼者の採点に任せない」）:
+      //   試したスイッチの名を exam_runs.switch_names（DDL の後）に、台帳の行に 印（label）と結果の1行を（scripts/lib/exam-ledger-attach.ts）。止める EXAM_LEDGER_ATTACH=off
+      if (w.ok) {
+        const la = await import("./lib/exam-ledger-attach");
+        if (la.ledgerAttachOn()) {
+          const rj = <T,>(f: string): T | null => { try { return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) as T : null; } catch { return null; } };
+          const on = la.isRealmissOnCmd(j.cmds) && j.cwd;
+          const a = la.runAttachOf({ job: { ...j, label: j.label }, result: { ...result, label: j.label }, note: on ? rj(la.realmissNotePath(j.cwd!, j.label)) : null, compare: on ? rj(la.realmissComparePath(j.cwd!, j.label)) : null });
+          if (a.line) log(`  台帳に結果の印: ${(await la.attachRunToDb(db() as never, a)).line}`);
+        }
+      }
     })().catch((e) => log(`  DBへの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`));
   } catch (e) {
     log(`  DBへの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`);

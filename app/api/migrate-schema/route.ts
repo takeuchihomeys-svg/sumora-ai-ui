@@ -5287,6 +5287,9 @@ CREATE INDEX IF NOT EXISTS idx_exam_runs_created ON exam_runs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_exam_runs_ran ON exam_runs(ran_at DESC);
 ALTER TABLE exam_runs ENABLE ROW LEVEL SECURITY;
 COMMENT ON TABLE exam_runs IS '試験の統括（exam-conductor）の1回分の結果。計画・点・不合格の内訳・費用。手元のファイルから同期する。2026-11-13 竹内さん承認';
+-- 2026-12-24 作業員W2（台帳 #1589 p0・統括役の DDL）: 回ごとに試したスイッチの名（単独は1本・束は on にした全部）。係の finish が書く（scripts/lib/exam-ledger-attach.ts）・
+--   無かった間（12/09〜12/24）は台帳の exam_labels が手でしか付かず、作ったまま off の 184行の名が30日の exam_runs に1本も出なかった。付け直しは scripts/exam-ledger-backfill.ts
+ALTER TABLE exam_runs ADD COLUMN IF NOT EXISTS switch_names TEXT[];
 
 -- 2026-10-24 竹内さん「会話大切な部分データベースにいれているのか」→「それでおねがい」:
 --   work_log … 作業の途中経過（何の作業が・どこまで・どの枝とコミット・次にやる事・待っている事）。始めた時・区切り・止まる前に1行ずつ足す（上書きしない）。
