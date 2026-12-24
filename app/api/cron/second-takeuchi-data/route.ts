@@ -76,7 +76,7 @@ async function handleGET(req: NextRequest) {
             const from = new Date(t0 - 8 * DAY).toISOString(), to = new Date(t0 - DAY).toISOString();
             const c = await importSecondTakeuchi(sb, { sinceIso: from, untilIso: to, write: false, coverage: true, budgetMs: 60_000 });
             const uw = await st2UnknownWriter(sb, t0).catch(() => null);
-            out.coverage = st2CoverageRunOf({ from, to, coverage: c.coverage, identity: c.identity, timeBudgetHit: c.timeBudgetHit, errors: c.errors, unknownWriter: uw, ms: c.ms });
+            out.coverage = st2CoverageRunOf({ from, to, coverage: c.coverage, identity: c.identity, timeBudgetHit: c.timeBudgetHit, errors: c.errors, unknownWriter: uw, ms: c.ms, skipped: c.skipped });
           } catch (e) {
             out.coverage = { ok: false, error: errText(e) };
           }

@@ -16,11 +16,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { readRowsUpTo } from "./read-all-rows";
 import { stagedOn } from "./switch-stage";
 import { isTestConversation, TEST_CONVERSATIONS_IN } from "./test-conversations";
+import { isOwnerDecisionKb } from "./owner-pointers";
 import { st2CoverageOf, st2IdentityOf, st2MarkPrefixOf, type St2Coverage, type St2Identity, type St2SourceTally, type St2TableRow, type St2UnknownWriter } from "./second-takeuchi-coverage";
 import {
-  ownerTextNames, convNameTokens, kbRecord, pointerRecord, answerRecord, memoryRecord, sendRecord, editedDraftRecord, exemplarMerge, applyMerges,
+  ownerTextNames, convNameTokens, kbRecord, pointerRecord, pointerKeepPlan, answerRecord, memoryRecord, sendRecord, editedDraftRecord, exemplarMerge, applyMerges,
   customerTurnBefore, isTakeuchiSend, watchSentText, watchSentTimes, questionPrediction, isUuid,
-  type St2Built, type St2Kind, type St2Merge, type St2Record, type St2Prediction, type KbRowIn, type PointerRowIn, type QuestionRowIn, type MemoryFileIn,
+  type St2Built, type St2Kind, type St2Merge, type St2Record, type St2Prediction, type KbRowIn, type KbStateIn, type PointerRowIn, type QuestionRowIn, type MemoryFileIn,
   type MsgIn, type AixUseIn, type WatchTurnIn,
 } from "./second-takeuchi-records";
 
@@ -28,6 +29,11 @@ import {
 export const secondTakeuchiImportOn = (env: Record<string, string | undefined> = process.env) => stagedOn("SECOND_TAKEUCHI_IMPORT", env, { kind: "all" });
 /** ③の問いの予想の埋めと採点（記録だけ・既定 all・=off で止まる） */
 export const secondTakeuchiPredictOn = (env: Record<string, string | undefined> = process.env) => stagedOn("SECOND_TAKEUCHI_PREDICT", env, { kind: "all" });
+/**
+ * 帳面の写し（source=kb）の合流先が作られない時に、帳面の行を指示として残す（記録だけ・既定 all・=off で今まで通り＝行き先なし）。
+ *   2026-12-24 夜 W1（#1635 の found_gap・統括役の答え (b)）: 合流先の決めが P2/P3 で作られず、帳面の写し4行（#607・#705〜707）も一緒に落ちていた
+ */
+export const secondTakeuchiPointerKeepOn = (env: Record<string, string | undefined> = process.env) => stagedOn("SECOND_TAKEUCHI_POINTER_KEEP", env, { kind: "all" });
 
 export type St2Source = "kb" | "op" | "oq" | "msg" | "turn" | "ex" | "mem";
 export const ST2_SOURCES: readonly St2Source[] = ["kb", "op", "oq", "msg", "turn", "ex", "mem"];
@@ -53,7 +59,8 @@ export type St2ImportReport = {
   /** 元ごとの行き先（作った・印・入れない）。読んだ数との和は identity */
   bySource: Record<string, St2SourceTally>;
   identity?: Record<string, St2Identity>;
-  merges: { built: number; applied: number; unresolved: number; existingUpdated: number; missing: number; marksAdded: number };
+  /** kept＝帳面の写しを指示として残した数・keptRetired＝合流先ができて退役した、前に残した帳面の行（12/24 夜 W1 (b)） */
+  merges: { built: number; applied: number; unresolved: number; existingUpdated: number; missing: number; marksAdded: number; kept?: number; keptRetired?: number };
   written: number; already: number; retiredMarked: number;
   timeBudgetHit: boolean; errors: string[]; ms: number;
   peeks?: St2Peek[];
@@ -118,8 +125,13 @@ export async function importSecondTakeuchi(sb: SupabaseClient, o: St2ImportOpts)
   // ── 言葉: 竹内さんの決め（設計知見）
   if (want.has("kb")) await step("kb", async () => {
     const rows = await readAll<KbRowIn>("system_design_thinking", (a, b) => sb.from("system_design_thinking").select(KB_COLS).gte("created_at", since).lt("created_at", untilQ).order("created_at").order("id").range(a, b));
-    rep.read.kb = rows.length;
-    for (const r of rows) take("kb", kbRecord(r, names));
+    // 2026-12-24 夜 W1（#1635 (a) の続き）: 窓の前に作って窓の中で段を上げた決め（P2→P1・週の見張りの直し）も入れる。作った日で読むだけだと --all まで入らない。
+    //   表に既にある行は書き換えない（ignoreDuplicates）＝読むのは竹内さんの決めの印の P0/P1 の現行だけ
+    const promoted = (await readAll<KbRowIn>("system_design_thinking(updated)", (a, b) => sb.from("system_design_thinking").select(KB_COLS).lt("created_at", since).gte("updated_at", since).lt("updated_at", untilQ).eq("is_current", true).lte("priority", 1).order("updated_at").order("id").range(a, b)))
+      .filter((r) => isOwnerDecisionKb(r));
+    rep.read.kb = rows.length + promoted.length; // 読んだ数＝行き先の和（identity）に段を上げた決めも入れる
+    if (promoted.length) rep.read.kb_promoted = promoted.length;
+    for (const r of [...rows, ...promoted]) take("kb", kbRecord(r, names), `kb:${r.id}`);
     // 窓の前に入って窓の中で退役した決め（表の行の retired_at を後から書く）
     const ret = await readAll<KbRowIn>("system_design_thinking(retired)", (a, b) => sb.from("system_design_thinking").select(KB_COLS).eq("is_current", false).gte("retired_at", since).order("retired_at").order("id").range(a, b));
     rep.read.kb_retired = ret.length;
@@ -136,7 +148,8 @@ export async function importSecondTakeuchi(sb: SupabaseClient, o: St2ImportOpts)
       for (const { id } of ids) { const k = id.slice(0, 8).toLowerCase(); by8.set(k, by8.has(k) ? null : id); }
       resolve = (id8) => by8.get(id8) ?? null;
     }
-    for (const r of rows) take("op", pointerRecord(r, names, resolve));
+    const keep = secondTakeuchiPointerKeepOn();
+    for (const r of rows) take("op", pointerRecord(r, names, resolve, { keep }));
   });
   // ── 言葉: 竹内さんの答え（★ 数え方は isOwnerAnswered）
   if (want.has("oq")) await step("oq", async () => {
@@ -232,6 +245,31 @@ export async function importSecondTakeuchi(sb: SupabaseClient, o: St2ImportOpts)
   const merged = applyMerges(records, merges);
   rep.merges.applied = merged.applied;
   rep.merges.unresolved = merged.unresolved.length;
+  // 帳面の写し（fallback 付き）のうち、この回の中で合流した物（前の回に帳面の行として残した写しを退役する印）
+  const fbResolved = new Set<string>(merges.filter((m) => m.fallback && !merged.unresolved.includes(m)).map((m) => m.also));
+  // 2026-12-24 夜 W1（#1635 の found_gap・統括役の答え (b)・SECOND_TAKEUCHI_POINTER_KEEP）: 帳面の写しの合流先 kb:<id> が窓の中にも表にも無く、
+  //   その決めが現行で取り込みの作らない段（P2/P3・印なし）なら、帳面の行を指示として残す（pointerKeepPlan）。表にあれば下の merge-existing が印を足す
+  const withFb = merged.unresolved.filter((m) => m.fallback && m.into.startsWith("kb:"));
+  if (withFb.length) await step("pointer-keep", async () => {
+    const intos = [...new Set(withFb.map((m) => m.into))];
+    const inTable = new Set<string>();
+    for (const c of chunks(intos, 100)) {
+      const rows = await readAll<{ id: number; origin_ref: string }>("takeuchi_records(keep)", (a, b) => sb.from("takeuchi_records").select("id, origin_ref").in("origin_ref", c).order("id").range(a, b));
+      for (const r of rows) inTable.add(r.origin_ref);
+    }
+    const ids = intos.filter((x) => !inTable.has(x)).map((x) => x.slice(3)).filter(isUuid);
+    const kb = new Map<string, KbStateIn | null>(ids.map((id) => [id, null]));
+    for (const c of chunks(ids, 100)) {
+      const rows = await readAll<KbStateIn>("system_design_thinking(keep)", (a, b) => sb.from("system_design_thinking").select("id, title, tags, priority, is_current").in("id", c).order("id").range(a, b));
+      for (const r of rows) kb.set(r.id, r);
+    }
+    const plan = pointerKeepPlan({ unresolved: withFb, inTable, kb });
+    const kept = new Set(plan.keep);
+    for (const m of plan.keep) { const r = m.fallback as St2Record; merged.records.push(r); rep.built[r.kind] = (rep.built[r.kind] ?? 0) + 1; }
+    merged.unresolved = merged.unresolved.filter((m) => !kept.has(m));
+    rep.merges.kept = plan.keep.length;
+    rep.merges.unresolved = merged.unresolved.length;
+  });
   if (o.peek) {
     const per = new Map<St2Kind, number>();
     rep.peeks = merged.records.filter((r) => { const n = per.get(r.kind) ?? 0; if (n >= (o.peek as number)) return false; per.set(r.kind, n + 1); return true; })
@@ -283,6 +321,7 @@ export async function importSecondTakeuchi(sb: SupabaseClient, o: St2ImportOpts)
             row = ((r2.data ?? []) as Array<{ id: number; origin_ref: string; also_in: string[] | null }>)[0];
           }
           if (!row) { rep.merges.missing++; continue; }
+          if (m.fallback) fbResolved.add(m.also);
           const also = row.also_in ?? [];
           if (also.includes(m.also) || row.origin_ref === m.also) continue;
           const next = [...also, m.also];
@@ -291,6 +330,15 @@ export async function importSecondTakeuchi(sb: SupabaseClient, o: St2ImportOpts)
           row.also_in = next;
           rep.merges.existingUpdated++;
         }
+      }
+    });
+    // 2026-12-24 夜 W1（#1635 (b)）: 前の回に帳面の行として残した写しは、合流先の決めの行ができたら退役（消さない・同じ決めを二重に数えない）
+    if (fbResolved.size) await step("pointer-keep-retire", async () => {
+      for (const c of chunks([...fbResolved], 100)) {
+        const { data, error } = await sb.from("takeuchi_records").update({ retired_at: new Date().toISOString(), retired_reason: "合流先の決めの行ができた（帳面の写しは決めの行の also_in に）" })
+          .in("origin_ref", c).eq("source_table", "owner_pointers").is("retired_at", null).select("id");
+        if (error) throw new Error(`takeuchi_records(keep-retire): ${error.message}`);
+        rep.merges.keptRetired = (rep.merges.keptRetired ?? 0) + (data ?? []).length;
       }
     });
     // 元の決めの退役（消さない・retired_at を書くだけ）

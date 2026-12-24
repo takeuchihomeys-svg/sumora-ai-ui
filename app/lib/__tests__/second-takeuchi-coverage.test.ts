@@ -1,7 +1,7 @@
 // 実行: npx tsx app/lib/__tests__/second-takeuchi-coverage.test.ts
 // 2026-12-24 作業員W1（台帳 #1635）: 第2の竹内の種類ごとの「元の数＝入った数」・元ごとの読んだ数・毎日の回の数・流れの点検の判定（2回続けば赤）。値はすべて合成
 import {
-  st2CoverageOf, st2IdentityOf, st2CoverageRunOf, st2CoverageVerdict, st2CoverageLines, st2MarkPrefixOf, st2Ref8, st2UnknownWriterText,
+  st2CoverageOf, st2IdentityOf, st2CoverageRunOf, st2CoverageVerdict, st2CoverageLines, st2MarkPrefixOf, st2Ref8, st2UnknownWriterText, st2GapText,
   ST2_KINDS_NO_BUILDER, ST2_KIND_SOURCE_LABEL, type St2CoverageRun,
 } from "../second-takeuchi-coverage";
 import { ST2_KINDS } from "../second-takeuchi-records";
@@ -66,6 +66,17 @@ t("2回続けて同じ所が抜けた＝赤（例の8字つき）", (() => { con
 t("2回続けて抜けても所が違えば待つ", st2CoverageVerdict([{ at: at(23), coverage: missA }, { at: at(22), coverage: missB }]).state === "ok");
 t("2回続けて数え切れない＝赤", st2CoverageVerdict([{ at: at(23), coverage: cut }, { at: at(22), coverage: cut }]).state === "bad");
 t("数え切れない回は1回なら待つ・その前の回の抜けと続けない", st2CoverageVerdict([{ at: at(23), coverage: cut }, { at: at(22), coverage: missA }]).state === "ok" && st2CoverageVerdict([{ at: at(23), coverage: missA }, { at: at(22), coverage: cut }]).state === "ok");
+
+console.log("竹内さんの決めの段の外と印の行き先なし（12/24 夜 W1 #1635・統括役「見張りの1行」）");
+{
+  const r2 = st2CoverageRunOf({ from: "2026-12-16T20:20:00Z", to: "2026-12-23T20:20:00Z", coverage: cov, identity: { kb: id.kb, op: id.op }, timeBudgetHit: false, errors: [], unknownWriter: null, ms: 1, skipped: { "kb:not_p01": 3, "msg:apply_docs": 2 } });
+  t("回に kb:not_p01 と行き先なしの理由（<頭>:<理由>）を残す", r2.kbNotP01 === 3 && r2.noTargetWhy != null && Object.keys(r2.noTargetWhy).every((k) => /^(op|tc|tx|st2):/.test(k)), JSON.stringify({ k: r2.kbNotP01, w: r2.noTargetWhy }));
+  t("1行: 段の外の数・行き先なしの数と理由", st2GapText(r2).startsWith("竹内さんの決めの段の外 3・印の行き先なし ") && st2GapText({ noTarget: 0 }) === "", st2GapText(r2));
+  const a3: St2CoverageRun = { ...r2, missing: {}, missing8: {}, inTable: 4 };
+  const z: St2CoverageRun = { ...a3, kbNotP01: 0 };
+  t("段の外が数え切れた2回続けば赤・1回なら緑で数を出す・前の版の回（数なし）は続けない", (() => { const v2 = st2CoverageVerdict([{ at: at(23), coverage: a3 }, { at: at(22), coverage: a3 }]); const v1 = st2CoverageVerdict([{ at: at(23), coverage: a3 }, { at: at(22), coverage: z }]); const v0 = st2CoverageVerdict([{ at: at(23), coverage: a3 }, { at: at(22), coverage: ok }]); return v2.state === "bad" && v2.why.includes("段の外（P2/P3）") && v1.state === "ok" && v1.why.includes("竹内さんの決めの段の外 3") && v0.state === "ok"; })());
+  t("前の版の回は行き先なしを今まで通り1回だけ出す（重ねない）", (() => { const v = st2CoverageVerdict([{ at: at(23), coverage: z }]); return (v.why.match(/印の行き先なし/g) ?? []).length === 1; })());
+}
 
 console.log("手元の台本の報告");
 const lines = st2CoverageLines(cov, id, uw);

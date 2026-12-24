@@ -3,7 +3,7 @@
 //   dry は書かない／write は書く・2回目は重ねない／手本の表の二重の印／窓の前の行への印／元の決めの退役／問いの予想（人の採点は残す）・スイッチの既定。
 //   値はすべて合成（名前は「架空」・物件はサンプルハイツ北堀江 101号室）
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { importSecondTakeuchi, importQuestionPredictions, recordIdsByOrigin, fullIdsOf, secondTakeuchiImportOn, secondTakeuchiPredictOn, st2UnknownWriter } from "../second-takeuchi-import-server";
+import { importSecondTakeuchi, importQuestionPredictions, recordIdsByOrigin, fullIdsOf, secondTakeuchiImportOn, secondTakeuchiPredictOn, secondTakeuchiPointerKeepOn, st2UnknownWriter } from "../second-takeuchi-import-server";
 import { YUMA_CONVERSATION_ID } from "../test-conversations";
 
 let pass = 0, fail = 0;
@@ -103,6 +103,7 @@ const UNTIL = "2026-12-31T00:00:00Z";
 (async () => {
   console.log("スイッチ（記録だけ・既定 all・=off で止まる）");
   t("取り込みは既定 on・=off で止まる", secondTakeuchiImportOn({}) && !secondTakeuchiImportOn({ SECOND_TAKEUCHI_IMPORT: "off" }));
+  t("帳面の写しを残すのは既定 on・=off で今まで通り（12/24 夜 W1 #1635 (b)）", secondTakeuchiPointerKeepOn({}) && !secondTakeuchiPointerKeepOn({ SECOND_TAKEUCHI_POINTER_KEEP: "off" }));
   t("予想は既定 on・=off で止まる", secondTakeuchiPredictOn({}) && !secondTakeuchiPredictOn({ SECOND_TAKEUCHI_PREDICT: "off" }));
 
   console.log("dry（数えるだけ）");

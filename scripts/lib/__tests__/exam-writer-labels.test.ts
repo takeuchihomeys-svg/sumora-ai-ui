@@ -126,5 +126,34 @@ const okFile = buildWriterLabels({ problems: changed, prev: f2, lookups: new Map
 t("全部付いた＝緑（札の数・書き手・作り直し待ち）", (() => { const v = writerLabelVerdict(writerLabelFactsOf(okFile, Date.parse("2026-12-26T18:00:00Z")), N); return v.state === "ok" && v.why.startsWith("札 6/6（竹内さん 2・従業員 3・分からない 1）") && v.why.includes("前の晩の後に問題が変わった"); })(), writerLabelVerdict(writerLabelFactsOf(okFile, null), N).why);
 t("読みの誤りが1晩だけ＝緑（待つ）", writerLabelVerdict(writerLabelFactsOf(f2, null), Date.parse("2026-12-25T20:00:00Z")).state === "ok");
 
+console.log("出所の文だけの竹内さん（12/24 統括役: 端末で分かった sure を材料の文より先に・q176 等の4問の形）");
+{
+  const pS = P("q60", { source: "竹内さんの実送信（--suggest-sends）" });
+  const hS = problemHash(pS);
+  const rS = (x: Partial<ExamWriterLabelsFile["labels"][string]>) => ({ ...row({ hash: hS, writer: "takeuchi", how: "source" }), ...x });
+  t("出所の文だけの竹内さん: 前の札なし・まだ引いていない（how source）・印が違う＝読む",
+    needsLookup(pS, hS, null, now) && needsLookup(pS, hS, rS({}), now) && needsLookup(pS, hS, rS({ hash: "other" }), now) && needsLookup(pS, hS, rS({ how: "lookup_failed" }), now));
+  t("出所の文だけの竹内さん: 引いた札（msg）・sure でない／送信なしの注記がある札＝読まない",
+    !needsLookup(pS, hS, rS({ how: "msg", writer: "employee" }), now) && !needsLookup(pS, hS, rS({ conflict: "msg:unsure" }), now) && !needsLookup(pS, hS, rS({ conflict: "x・msg:none" }), now));
+  t("札・writer の欄の竹内さんは今まで通り読まない", !needsLookup(P("q61", { tags: ["書き手:竹内さん"], source: "竹内さんの実送信" }), "h", null, now) && !needsLookup(P("q62", { writer: "takeuchi" }), "h", null, now));
+  const pr = [pS, P("q63", { source: "竹内さんの番" }), P("q64", { source: "竹内さん本人の番" }), P("q65", { source: "竹内さんの返信" }), P("q66", { tags: ["書き手:竹内さん"], source: "竹内さんの番" })];
+  const lk = new Map<string, ReturnType<typeof s>[] | null>([
+    ["q60", [s("e0e0e0e0-1", "2026-12-01T01:05:00Z", "employee")]],
+    ["q63", [s("e3e3e3e3-1", "2026-12-01T01:05:00Z", "takeuchi")]],
+    ["q64", [s("e4e4e4e4-1", "2026-12-01T01:05:00Z", "employee", "maybe")]],
+    ["q65", null],
+    ["q66", [s("e6e6e6e6-1", "2026-12-01T01:05:00Z", "employee")]],
+  ]);
+  const g = buildWriterLabels({ problems: pr, prev: null, lookups: lk, nowIso: "2026-12-24T14:30:00.000Z", problemsPath: "p" }).labels;
+  t("sure の従業員 → 従業員（msg）・食い違いの注記・正解の元は従業員の送信・作り直し待ち",
+    g.q60.writer === "employee" && g.q60.how === "msg" && /source:takeuchi→msg:employee/.test(g.q60.conflict ?? "") && g.q60.answerFrom === "employee_send" && g.q60.rebuild === "pending", JSON.stringify(g.q60));
+  t("sure の竹内さん → 竹内さん（msg）・作り直さない", g.q63.writer === "takeuchi" && g.q63.how === "msg" && g.q63.answerFrom === "takeuchi_send" && g.q63.rebuild === null);
+  t("sure でない → 材料のまま竹内さん（source）＋注記 msg:unsure", g.q64.writer === "takeuchi" && g.q64.how === "source" && /msg:unsure/.test(g.q64.conflict ?? "") && g.q64.msg8 === "e4e4e4e4");
+  t("引けない晩 → 材料のまま竹内さん（注記なし＝次の晩に引く）", g.q65.writer === "takeuchi" && g.q65.how === "source" && !/msg:/.test(g.q65.conflict ?? "") && needsLookup(pr[3], problemHash(pr[3]), g.q65, now));
+  t("札の竹内さんは引いた結果があっても札のまま", g.q66.writer === "takeuchi" && g.q66.how === "tag");
+  const f = buildWriterLabels({ problems: pr, prev: { _note: "", version: WRITER_LABELS_VERSION, builtAt: "2026-12-24T14:30:00.000Z", problemsPath: "p", problems: pr.length, counts: {}, labels: g } satisfies ExamWriterLabelsFile, lookups: new Map(), nowIso: "2026-12-25T14:30:00.000Z", problemsPath: "p" }).labels;
+  t("次の晩に引かなくても、前に引いた従業員の札は残る（材料の竹内さんに戻さない）", f.q60.writer === "employee" && f.q60.how === "msg" && f.q60.answerFrom === "employee_send");
+}
+
 console.log(`\n${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);

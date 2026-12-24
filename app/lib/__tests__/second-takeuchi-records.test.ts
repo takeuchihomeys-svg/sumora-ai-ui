@@ -7,7 +7,7 @@ import {
   ST2_KINDS, ST2_MASK_VERSION, ST2_THOUGHT_ID_RE, DOC_CONTEXT, isOwnerAnswered, ownerTextNames, convNameTokens, maskOwnerText, maskConvText,
   kbSceneOf, sendSceneOf, kbKindOf, kbRecord, pointerRecord, answerRecord, parseMemoryNote, memoryDateOf, memoryRecord, customerTurnBefore,
   sendRecord, watchSentText, editedDraftRecord, exemplarMerge, applyMerges, parseVerdictText, thoughtIdsIn, answerStartsWithOption, questionPrediction,
-  resolveKbIds, cutText, type St2Record, type MsgIn,
+  resolveKbIds, cutText, pointerKeepPlan, type St2Record, type St2Merge, type KbStateIn, type MsgIn,
 } from "../second-takeuchi-records";
 import { parseAiVerdict } from "../../../scripts/lib/takeuchi-model";
 import { YUMA_CONVERSATION_ID } from "../test-conversations";
@@ -183,6 +183,28 @@ console.log("形の点検");
   t("DDL にも同じ形", route.includes("CHECK (id ~ '^(ax|pr|or|em|st):[a-z][a-z0-9_]{1,39}$')"));
   t("書類の番の代わりの文字列に名前が無い", !/YUMA|お客様の名前/.test(DOC_CONTEXT));
   t("切り詰めは字の数で（絵文字を割らない）", cutText("😀😀😀", 2) === "😀…" && cutText("abc", 3) === "abc");
+}
+
+console.log("帳面の写しの合流先が作られない時（12/24 夜 W1 #1635 (b)・SECOND_TAKEUCHI_POINTER_KEEP）");
+{
+  const base = { id: 707, quote: "【決定】架空の定期の仕事を一覧から外す", source: "kb", source_ref: U(31), said_at: "2026-12-24T04:00:00Z", created_at: "2026-12-24T04:01:00Z" };
+  const off = pointerRecord(base, NAMES).merge!;
+  const on = pointerRecord(base, NAMES, () => null, { keep: true }).merge!;
+  t("keep なし＝今まで通り（合流だけ・fallback なし）", off.into === `kb:${U(31)}` && off.also === "op:707" && !off.fallback);
+  t("keep＝合流＋fallback（帳面の行＝指示・op:<id>・帳面の表）", on.into === `kb:${U(31)}` && on.fallback?.kind === "instruction" && on.fallback?.origin_ref === "op:707" && on.fallback?.source_table === "owner_pointers" && on.fallback?.said_at === "2026-12-24T04:00:00.000Z", JSON.stringify(on.fallback));
+  t("時刻が無い帳面は fallback を持たない（合流だけ）", !pointerRecord({ ...base, said_at: null, created_at: "x" }, NAMES, () => null, { keep: true }).merge!.fallback);
+  const m = (n: number): St2Merge => ({ into: `kb:${U(n)}`, also: `op:${n}`, fallback: on.fallback });
+  const kb = new Map<string, KbStateIn | null>([
+    [U(41), { id: U(41), title: "【決定】架空 P2", tags: [], priority: 2, is_current: true }],
+    [U(42), { id: U(42), title: "【決定】架空 P1", tags: [], priority: 1, is_current: true }],
+    [U(43), { id: U(43), title: "【決定】架空 退役", tags: [], priority: 2, is_current: false }],
+    [U(44), { id: U(44), title: "実装の知見（印なし）", tags: ["汎用"], priority: 2, is_current: true }],
+    [U(45), null],
+  ]);
+  const plan = pointerKeepPlan({ unresolved: [m(41), m(42), m(43), m(44), m(45), m(46), m(47), { into: "kb:x", also: "op:9" }], inTable: new Set([`kb:${U(47)}`]), kb });
+  const keep = plan.keep.map((x) => x.also).join(","), stay = plan.stay.map((x) => x.also).join(",");
+  t("残す: 現行の P2 の決め・印の無い決め・見つからない決め／残さない: P1（次の回に合流）・退役・決めの今を読めていない・表にある・fallback 無し",
+    keep === "op:41,op:44,op:45" && stay === "op:42,op:43,op:46,op:47,op:9", `keep=${keep} stay=${stay}`);
 }
 
 console.log(`\n${pass} pass / ${fail} fail`);

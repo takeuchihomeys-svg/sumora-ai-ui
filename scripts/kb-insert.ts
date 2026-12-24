@@ -9,7 +9,7 @@ import { createClient } from "@supabase/supabase-js";
 import * as fs from "fs";
 import { embedKbRows, neighborsOf } from "../app/lib/design-knowledge-rag-server";
 import { sceneTagsToAdd } from "./kb-scene-tag";
-import { inferPriority, normalizeTags, P0_TAG, PRIORITY_LABEL, planP0Insert, type KbPriority } from "../app/lib/design-knowledge-priority";
+import { inferPriority, normalizeTags, ownerDecisionFloor, P0_TAG, PRIORITY_LABEL, planP0Insert, type KbPriority } from "../app/lib/design-knowledge-priority";
 import { mojibakeFields, isDraftKbRow } from "../app/lib/design-knowledge-curation";
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
@@ -71,7 +71,11 @@ async function main() {
       const p = Number(given);
       if (![0, 1, 2, 3].includes(p)) { console.error(`priority は 0〜3: ${String(given)}（${String(row.title)}）`); process.exit(1); }
       if (p === 0 && !(row.tags as string[]).includes(P0_TAG)) { console.error(`P0 は札「${P0_TAG}」と一緒の時だけ（竹内さんが決める）: ${String(row.title)}`); process.exit(1); }
-      row.priority = p;
+      // 2026-12-24 夜 W1（#1635・統括役の答え (a)）: 竹内さんの決めの印（札「竹内さんの決定」・題【決定】）の行は P1（CLAUDE.md）。P2/P3 で渡されても上げる
+      //   （12/24 に P2 で入った【決定】3本が第2の竹内の取り込み kb:not_p01 で落ちていた）
+      const fl = ownerDecisionFloor(p as KbPriority, { title: String(row.title), tags: row.tags as string[] });
+      if (fl.raised) console.log(`  決定の印 → P1 に上げた（P${p} で渡された・札「竹内さんの決定」か題【決定】・CLAUDE.md「竹内さんの決定は P1」）: ${String(row.title).slice(0, 50)}`);
+      row.priority = fl.priority;
     }
   }
   // 2026-11-07 P0 の木（竹内さん「親5本の木にする」）: 札「絶対・最優先」でも親 P0 を選ぶ（JSON の "parent": 親の id か先頭8字）。

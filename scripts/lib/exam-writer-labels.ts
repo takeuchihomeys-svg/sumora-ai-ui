@@ -165,9 +165,16 @@ const MSG_HOWS: ReadonlySet<ExamWriterHow> = new Set<ExamWriterHow>(["msg", "msg
 /**
  * この問題の札を引き直す（messages を読む）か。材料で竹内さんと決まる問題・印が同じで messages で決まっている問題は読まない。
  *   読む: 前の札が無い／印が違う（W2 が変えた）／読みの誤りだった／材料が従業員で、まだ messages で分けていない（版 2 ⑦）／分からないのまま7日たった
+ *   12/24 統括役: 材料が出所の文だけで竹内さん（札・writer の欄でない）の問題も、まだ引いていなければ読む（sure の従業員なら従業員＝q176 等の4問）
  */
+/** 材料が出所の文だけで竹内さん（札・writer の欄ではない）。12/24 統括役: 端末で分かった sure が材料の文より確か＝この時も messages を引く */
+export const sourceOnlyTakeuchi = (m: { writer: string | null; how: string | null }): boolean => m.writer === "takeuchi" && m.how === "source";
+/** 出所の文だけの竹内さんで、messages をもう引いた印（msg の how・sure でない／送信なしの注記）がある前の札か */
+const srcLookedUp = (prev: ExamWriterLabel): boolean => MSG_HOWS.has(prev.how) || /(?:^|・)msg:(?:unsure|none)(?:・|$)/.test(prev.conflict ?? "");
 export function needsLookup(p: ExamProblemLite, hash: string, prev: ExamWriterLabel | null | undefined, nowMs: number): boolean {
-  const mat = writerFromMaterials(p).writer;
+  const m = writerFromMaterials(p);
+  const mat = m.writer;
+  if (sourceOnlyTakeuchi(m)) return !prev || prev.hash !== hash || prev.how === "lookup_failed" || !srcLookedUp(prev);
   if (mat === "takeuchi") return false;
   if (!prev || prev.hash !== hash || prev.how === "lookup_failed") return true;
   if (mat === "employee" && !MSG_HOWS.has(prev.how)) return true;
@@ -206,17 +213,25 @@ export function buildWriterLabels(o: {
     const win = staffSendWindow(p);
     const matRow = (): Pick<ExamWriterLabel, "writer" | "how" | "msg8" | "conflict"> => ({ writer: mat.writer as Exclude<ExamWriter, "unknown">, how: mat.how as ExamWriterHow, msg8: null, conflict: mat.conflict });
     let row: Pick<ExamWriterLabel, "writer" | "how" | "msg8" | "conflict">;
-    if (mat.writer === "takeuchi") {
-      // 材料で竹内さんと決まる（統括役の決め ②・messages は読まない）
+    const srcTk = sourceOnlyTakeuchi(mat);
+    const joinC = (...xs: Array<string | null | undefined>) => xs.filter(Boolean).join("・") || null;
+    if (mat.writer === "takeuchi" && !srcTk) {
+      // 札か writer の欄で竹内さんと決まる（統括役の決め ②・messages は読まない）
       row = matRow();
     } else if (o.lookups.has(p.id)) {
       const sends = o.lookups.get(p.id) ?? null;
       const w = win ? writerFromSend(sends) : { writer: "unknown" as const, how: "no_turn" as const, msg8: null };
-      if (mat.writer === "employee" && (w.how === "lookup_failed" || w.how === "no_turn")) row = matRow(); // 引けない晩は材料のまま（札なしにしない）
-      else row = { ...w, conflict: [mat.conflict, mat.writer === "employee" && w.how === "msg" && w.writer === "takeuchi" ? `${mat.how}:employee→msg:takeuchi` : ""].filter(Boolean).join("・") || null };
+      if (srcTk) {
+        // 12/24 統括役（q176・q177・q179・q181）: 出所の文だけの竹内さんは、端末で分かった sure の書き手を先にする。
+        //   sure の従業員 → 従業員（作り直しの側）・sure の竹内さん → msg の札・sure でない／送信なし → 材料のまま（引いた注記を残す＝毎晩は引かない）・引けない → 材料のまま
+        if (w.how === "msg") row = { ...w, conflict: joinC(mat.conflict, w.writer === "employee" ? "source:takeuchi→msg:employee" : "") };
+        else if (w.how === "msg:unsure" || w.how === "msg:none") row = { ...matRow(), msg8: w.msg8, conflict: joinC(mat.conflict, w.how) };
+        else row = matRow();
+      } else if (mat.writer === "employee" && (w.how === "lookup_failed" || w.how === "no_turn")) row = matRow(); // 引けない晩は材料のまま（札なしにしない）
+      else row = { ...w, conflict: joinC(mat.conflict, mat.writer === "employee" && w.how === "msg" && w.writer === "takeuchi" ? `${mat.how}:employee→msg:takeuchi` : "") };
     } else if (same && prev) {
       row = { writer: prev.writer, how: prev.how, msg8: prev.msg8, conflict: prev.conflict };
-    } else if (mat.writer === "employee") {
+    } else if (mat.writer === "employee" || srcTk) {
       // まだ messages で分けていない（昼・上限の外）＝材料のまま。次の晩に引く（needsLookup）
       row = matRow();
     } else {

@@ -68,8 +68,8 @@ export type St2Record = {
   retired_reason: string | null;
   ingested_by: string;
 };
-/** 二重の印: into（残す行の origin_ref）の also_in に also を足す */
-export type St2Merge = { into: string; also: string };
+/** 二重の印: into（残す行の origin_ref）の also_in に also を足す。fallback＝合流先が作られない時に代わりに入れる行（帳面の写しだけ・pointerKeepPlan が決める） */
+export type St2Merge = { into: string; also: string; fallback?: St2Record };
 export type St2Skip =
   | "not_owner" | "not_p01" | "empty" | "apply_docs" | "pii_document" | "test_conversation" | "not_takeuchi"
   | "same_as_draft" | "no_draft" | "not_memory_kind" | "bad_time";
@@ -237,23 +237,55 @@ export type PointerRowIn = {
 export function resolveKbIds(ids: ReadonlyArray<string> | null | undefined, resolve: (id8: string) => string | null): string[] {
   return uniq((ids ?? []).map((x) => (isUuid(x) ? x : resolve(String(x).trim().toLowerCase().slice(0, 8)))).filter((x): x is string => !!x));
 }
-export function pointerRecord(p: PointerRowIn, names: ReadonlyArray<string>, resolve: (id8: string) => string | null = () => null): St2Built {
-  const raw = clean(p.quote);
-  if (!raw) return { skip: "empty" };
-  if (p.source === "kb" && p.source_ref) return { merge: { into: `kb:${p.source_ref}`, also: `op:${p.id}` } };
+/** 帳面の1行を記録の行に（meeting → meeting・ほか → instruction）。時刻が無ければ null */
+function pointerOwnRecord(p: PointerRowIn, raw: string, names: ReadonlyArray<string>, resolve: (id8: string) => string | null): St2Record | null {
   const saidAt = isoOrNull(p.said_at) ?? isoOrNull(p.created_at);
-  if (!saidAt) return { skip: "bad_time" };
+  if (!saidAt) return null;
   const q = ownerQuoteOfContext(raw, QUOTE_MAX);
   const kind: St2Kind = p.source === "meeting" ? "meeting" : "instruction";
   // 打ち合わせ・会話の帳面の言葉は竹内さんの言葉そのまま。台帳から入った行の半分（12/24 147行中74行）は台帳の題＝作業員の言葉
   const verbatim = !!q || p.source === "meeting" || p.source === "chat";
-  return {
-    record: base({
-      origin_ref: `op:${p.id}`, kind, said_at: saidAt, scene: kbSceneOf({ title: raw }).scene, scene_raw: (p.areas ?? []).filter(Boolean).join("・") || null,
-      source_table: "owner_pointers", source_id: String(p.id), quote: cutText(maskOwnerText(q ?? raw, names), QUOTE_MAX),
-      context: q ? cutText(maskOwnerText(raw, names), CONTEXT_MAX) : null, verbatim, kb_ids: resolveKbIds(p.kb_ids, resolve),
-    }),
-  };
+  return base({
+    origin_ref: `op:${p.id}`, kind, said_at: saidAt, scene: kbSceneOf({ title: raw }).scene, scene_raw: (p.areas ?? []).filter(Boolean).join("・") || null,
+    source_table: "owner_pointers", source_id: String(p.id), quote: cutText(maskOwnerText(q ?? raw, names), QUOTE_MAX),
+    context: q ? cutText(maskOwnerText(raw, names), CONTEXT_MAX) : null, verbatim, kb_ids: resolveKbIds(p.kb_ids, resolve),
+  });
+}
+/**
+ * 帳面の1行。source=kb は同じ決めの写し＝kb:<source_ref> の also_in に op:<id>（合流）。
+ *   2026-12-24 夜 W1（#1635 の found_gap・統括役の答え (b)・SECOND_TAKEUCHI_POINTER_KEEP 既定 all）: keep の時は、合流先が作られない時に残す
+ *   帳面の行（指示）を fallback に持たせる（使うかは取り込みが表と決めの段を見て決める＝pointerKeepPlan）
+ */
+export function pointerRecord(p: PointerRowIn, names: ReadonlyArray<string>, resolve: (id8: string) => string | null = () => null, opts: { keep?: boolean } = {}): St2Built {
+  const raw = clean(p.quote);
+  if (!raw) return { skip: "empty" };
+  if (p.source === "kb" && p.source_ref) {
+    const fallback = opts.keep ? pointerOwnRecord(p, raw, names, resolve) : null;
+    return { merge: { into: `kb:${p.source_ref}`, also: `op:${p.id}`, ...(fallback ? { fallback } : {}) } };
+  }
+  const rec = pointerOwnRecord(p, raw, names, resolve);
+  return rec ? { record: rec } : { skip: "bad_time" };
+}
+
+/** 合流先の決めの今（system_design_thinking の1行・無ければ null） */
+export type KbStateIn = { id: string; title?: string | null; tags?: string[] | null; priority?: number | null; is_current?: boolean | null };
+/**
+ * 帳面の写し（fallback 付きの合流）を、帳面の行として残すか（純関数）。
+ *   残す: 合流先 kb:<id> が窓の中にも表にも無く、その決めが現行で、取り込みが作らない段（竹内さんの決めの印が無い・P2/P3）か、決めの行が見つからない
+ *   残さない: 合流先が表にある（表の行に印を足す）・決めが退役（退役した決めの写しを今の指示にしない）・決めが P0/P1 で作られる（次の取り込みで合流する）
+ */
+export function pointerKeepPlan(o: { unresolved: ReadonlyArray<St2Merge>; inTable: ReadonlySet<string>; kb: ReadonlyMap<string, KbStateIn | null> }): { keep: St2Merge[]; stay: St2Merge[] } {
+  const keep: St2Merge[] = [], stay: St2Merge[] = [];
+  for (const m of o.unresolved) {
+    if (!m.fallback || !m.into.startsWith("kb:") || o.inTable.has(m.into)) { stay.push(m); continue; }
+    const k = o.kb.get(m.into.slice(3));
+    if (k === undefined) { stay.push(m); continue; } // 決めの今を読めていない＝今まで通り（行き先なし）
+    if (k === null) { keep.push(m); continue; }
+    if (k.is_current === false) { stay.push(m); continue; }
+    const built = isOwnerDecisionKb(k) && (k.priority ?? 2) <= 1;
+    (built ? stay : keep).push(m);
+  }
+  return { keep, stay };
 }
 
 export type QuestionRowIn = {

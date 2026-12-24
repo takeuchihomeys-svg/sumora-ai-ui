@@ -117,6 +117,9 @@ export type St2CoverageRun = {
   missing: Record<string, number>;
   missing8: Record<string, string[]>;
   noTarget: number;
+  /** 2026-12-24 夜 W1（#1635 の found_gap・統括役「見張りの1行」）: 印の行き先なしの理由（<頭>:<理由>）と、竹内さんの決めの印なのに P2/P3 で入らなかった決め（kb:not_p01）。前の版の回には無い */
+  noTargetWhy?: Record<string, number>;
+  kbNotP01?: number;
   /** 読んだ数と行き先の和が違う元だけ */
   identityGaps: Record<string, number>;
   unknownWriter: St2UnknownWriter | null;
@@ -125,6 +128,8 @@ export type St2CoverageRun = {
 export function st2CoverageRunOf(o: {
   from: string; to: string; coverage: St2Coverage | null | undefined; identity: Readonly<Record<string, St2Identity>> | null | undefined;
   timeBudgetHit: boolean; errors: ReadonlyArray<string>; unknownWriter: St2UnknownWriter | null; ms: number;
+  /** 取り込みの入れなかった数（rep.skipped・"kb:not_p01" 等） */
+  skipped?: Readonly<Record<string, number>> | null;
 }): St2CoverageRun {
   const why: string[] = [];
   if (o.timeBudgetHit) why.push("時間切れ");
@@ -135,6 +140,7 @@ export function st2CoverageRunOf(o: {
   if (Object.keys(identityGaps).length) why.push(`読んだ数と行き先の和が違う（${Object.entries(identityGaps).map(([s, g]) => `${s} ${g > 0 ? "+" : ""}${g}`).join("・")}）`);
   const missing: Record<string, number> = {}, missing8: Record<string, string[]> = {};
   let built = 0, inTable = 0, noTarget = 0;
+  const noTargetWhy: Record<string, number> = {};
   if (o.coverage) {
     for (const k of ST2_KINDS) {
       const c = o.coverage.kinds[k];
@@ -144,10 +150,11 @@ export function st2CoverageRunOf(o: {
     for (const p of ST2_MARK_PREFIXES) {
       const c = o.coverage.marks[p];
       noTarget += c.noTarget;
+      for (const [w, k] of Object.entries(c.noTargetWhy ?? {})) noTargetWhy[`${p}:${w}`] = (noTargetWhy[`${p}:${w}`] ?? 0) + k;
       if (c.missing) { missing[`印:${p}`] = c.missing; missing8[`印:${p}`] = c.missing8; }
     }
   }
-  return { from: o.from, to: o.to, complete: why.length === 0, why, built, inTable, missing, missing8, noTarget, identityGaps, unknownWriter: o.unknownWriter, ms: o.ms };
+  return { from: o.from, to: o.to, complete: why.length === 0, why, built, inTable, missing, missing8, noTarget, noTargetWhy, kbNotP01: o.skipped?.["kb:not_p01"] ?? 0, identityGaps, unknownWriter: o.unknownWriter, ms: o.ms };
 }
 
 const isRun = (x: unknown): x is St2CoverageRun => !!x && typeof x === "object" && typeof (x as St2CoverageRun).complete === "boolean" && typeof (x as St2CoverageRun).missing === "object";
@@ -160,6 +167,20 @@ export function st2UnknownWriterText(u: St2UnknownWriter | null | undefined): st
 }
 
 /**
+ * 竹内さんの決めの段の外（kb:not_p01）と印の行き先なし（理由の多い順3つ）の1行。前の版の回（数が無い）は空
+ *   2026-12-24 夜 W1（#1635 の found_gap・統括役「second_takeuchi_coverage に kb:not_p01 と行き先なしの数」）
+ */
+export function st2GapText(c: Pick<St2CoverageRun, "kbNotP01" | "noTarget" | "noTargetWhy">): string {
+  const parts: string[] = [];
+  if (c.kbNotP01 != null) parts.push(`竹内さんの決めの段の外 ${c.kbNotP01}`);
+  if (c.noTargetWhy != null) {
+    const top = Object.entries(c.noTargetWhy).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([w, k]) => `${w} ${k}`).join("・");
+    parts.push(`印の行き先なし ${c.noTarget}${top ? `（${top}）` : ""}`);
+  }
+  return parts.join("・");
+}
+
+/**
  * 流れの点検の判定（新しい回から順の毎日の回・coverage の無い回＝月曜・前の版は飛ばす）。
  *   赤: 数え切れた新しい2回が続けて同じ所（種類か印）で抜けた／新しい2回が続けて数え切れなかった。1回だけの抜けは待つ（次の回の取り込みが埋める事がある）
  */
@@ -168,7 +189,7 @@ export function st2CoverageVerdict(runs: ReadonlyArray<{ at: string; coverage: u
   if (!cov.length) return { state: "unknown", why: "数えた回がまだ無い（毎日の回 JST 5:20 の中で数える・月曜は数えない）" };
   const [a, b] = cov;
   const uw = st2UnknownWriterText(a.c.unknownWriter);
-  const tail = uw ? `・${uw}` : "";
+  const tail = [st2GapText(a.c), uw].filter(Boolean).map((x) => `・${x}`).join("");
   if (!a.c.complete && b && !b.c.complete) return { state: "bad", why: `2回続けて数え切れなかった（${md(a.at)}: ${a.c.why.join("・")}／${md(b.at)}: ${b.c.why.join("・")}）${tail}` };
   const keysA = a.c.complete ? Object.keys(a.c.missing) : [];
   const keysB = b?.c.complete ? Object.keys(b.c.missing) : [];
@@ -177,9 +198,11 @@ export function st2CoverageVerdict(runs: ReadonlyArray<{ at: string; coverage: u
     const ex = both.flatMap((k) => (a.c.missing8[k] ?? []).slice(0, 2)).slice(0, 4);
     return { state: "bad", why: `2回続けて同じ所が抜けた: ${missText(a.c.missing, both)}（窓 ${md(a.c.from)}〜${md(a.c.to)}${ex.length ? `・例 ${ex.join(" ")}` : ""}）${tail}` };
   }
+  // 2026-12-24 夜 W1（#1635）: 竹内さんの決めの印なのに P2/P3 で第2の竹内に入らない決めが、数え切れた新しい2回とも残る＝赤（週の整理の直しを待たない）
+  if (a.c.complete && b?.c.complete && (a.c.kbNotP01 ?? 0) > 0 && (b.c.kbNotP01 ?? 0) > 0) return { state: "bad", why: `2回続けて竹内さんの決めが段の外（P2/P3）で第2の竹内に入らない: ${a.c.kbNotP01}（kb:not_p01・kb-priority で P1 に／週の整理が直す・窓 ${md(a.c.from)}〜${md(a.c.to)}）${tail}` };
   if (!a.c.complete) return { state: "ok", why: `新しい回は数え切れなかった（${a.c.why.join("・")}・次の回も続けば赤）${tail}` };
   if (keysA.length) return { state: "ok", why: `抜け 1回目（次の回も続けば赤）: ${missText(a.c.missing, keysA)}（窓 ${md(a.c.from)}〜${md(a.c.to)}）${tail}` };
-  return { state: "ok", why: `元の数＝入った数 ${a.c.inTable}/${a.c.built}（窓 ${md(a.c.from)}〜${md(a.c.to)}${a.c.noTarget ? `・印の行き先なし ${a.c.noTarget}` : ""}）${tail}` };
+  return { state: "ok", why: `元の数＝入った数 ${a.c.inTable}/${a.c.built}（窓 ${md(a.c.from)}〜${md(a.c.to)}${a.c.noTarget && a.c.noTargetWhy == null ? `・印の行き先なし ${a.c.noTarget}` : ""}）${tail}` };
 }
 
 const n = (x: number) => x.toLocaleString("en-US");
