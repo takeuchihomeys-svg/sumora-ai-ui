@@ -108,6 +108,9 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     // 2026-11-29 作業員L（built_off の仕分け 2A）: 竹内さんの決定 No.15/17/19/20 の場面の問題の候補（9/1〜・竹内さん本人の番・費用0）
     { name: "決定の場面の問題の候補", args: ["scripts/find-decision-turns.ts", "--since=2026-09-01"], timeoutMin: 15 },
     { name: "スイッチのつながりの表", args: ["scripts/build-switch-links.ts"], timeoutMin: 3 },
+    // 2026-12-24 作業員W2（#1587・竹内さん 12/24 の決め KB e6103ed5）: 試験の問題ごとの本番のその番の印・場面（DB は軽く読むだけ・LLM 0・会話の id と文は書かない）。
+    //   試験の土台が効く問題（本番で部品の印が立った番）と守り（同じ場面で印が立たなかった番）に使う。置き場が8日より古いと土台は読まない＝毎晩作る
+    { name: "本番の印と場面（problem-prod-marks.json）", args: ["scripts/build-problem-prod-marks.ts", "--days=30"], timeoutMin: 5 },
     { name: "試験の土台（exam-foundation.json）", args: ["scripts/build-exam-foundation.ts", "--auto-baseline", "--auto-queue"], timeoutMin: 5 },
     // 2026-11-27 作業員L（#816 スイッチの一生の台帳）: 既定 off の部品ごとの1行と「試す／退役／印が先」の候補（exam-cache/switch-life.json・朝の1枚の1行・DB は台帳と設計知見の軽い読み・積まない）
     { name: "スイッチの一生（switch-life.json）", args: ["scripts/switch-life.ts", "--write"], timeoutMin: 30 },
