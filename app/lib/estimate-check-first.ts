@@ -24,12 +24,22 @@
 //   focusedEstimateCheckFirst: 主のお部屋の見積の依頼で、こちらがその部屋を7日以内に送った・確かめた事が無ければ true
 //     （brain-core は【物件確認した】にする）。7日は 10/16 竹内さんの estimate_stale（資料が7日以上前なら先に最新の募集状況）と同じ線。
 //   FOCUSED_ESTIMATE_ASK_WIDE（12/09 all）で広がった依頼の読みも、ここを通る（見積書に倒す前に鮮度を見る）。
+// ■ 2026-12-24 作業員W2（統括役「AI は見積書送る・スタッフは物件確認した」の30日11番の読み・ESTIMATE_CHECK_FIRST_WIDE・段の表で読む・既定 off）
+//   23460（12/14・ESTIMATE_CHECK_FIRST all の後）で門が働かなかった2つ:
+//   (1) 約束の形「6件それぞれの募集状況を確認し、最大限割引した初期費用の御見積書を…お送りさせて頂きます」（確認し、と続く形）を確認＋見積と読まない
+//   (2) 確認＋見積の約束の後に、こちらが別の約束（ピックアップしてお送り）を書いた＝最後のこちらの文が確認＋見積でない。
+//       resolveStaffPromiseAix は順の決め（約束が複数残る時は確認・見積を先に・10/07）で見積の約束を立てるのに、門は最後の文しか見ていなかった
+//   直し（on の時だけ）: 最後の文で当たらない時は、まだ果たしていない一番新しい見積の約束の文（openEstimatePromiseText）を中身で分ける（a092eb66 ①）。
+//     遡りは こちらが AIX で何か送った・確かめた報告の手打ち・見積だけの新しい約束 に当たったら止める（その前の約束は果たした／中身が見積だけ＝②）。
+//   off の時は今と1字も変わらない（試験の版は estimate-check-first.test.ts）。brain-core は触らない（呼び出しは今のまま・messagesOldestFirst に is_aix_generated がある）
 // テスト: app/lib/__tests__/estimate-check-first.test.ts（実物の4番の文）
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { estimatePromiseFirstOn } from "./estimate-promise-first"; // 2026-12-24 作業員W1（#1491・ce45f2ac・ESTIMATE_PROMISE_FIRST 既定 off）
 
 type Env = Record<string, string | undefined>;
 export const estimateCheckFirstOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("ESTIMATE_CHECK_FIRST", env, STAGE_OFF);
+/** 2026-12-24 作業員W2: 門の広げ（「確認し、」の形・最後の文でない見積の約束）。ESTIMATE_CHECK_FIRST も on の時だけ効く */
+export const estimateCheckFirstWideOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("ESTIMATE_CHECK_FIRST_WIDE", env, STAGE_OFF);
 
 /** 募集状況（空き）を確かめる約束（未来形）。「確認させて頂き、」の続く形・間に別の確かめ（ペット等）が挟まる形も拾う */
 const VACANCY_CHECK_PROMISE_RE = /(?:募集状況|空室状況|空き状況|空室|空き)[^\n。！!]{0,40}?確認(?:させて(?:頂|いただ)き(?!まし)|いたし(?!まし)|致し(?!まし)|して(?:参|まい)ります)/;
@@ -48,6 +58,36 @@ type PromiseAix = { action: string; kind: string; alt?: string; checkPattern?: s
 
 const isMedia = (t: string) => /^\[(?:画像|動画|スタンプ|ファイル)\]/.test(t.trim());
 
+/** 2026-12-24 W2: 「募集状況を確認し、〜御見積書を…お送り」（確認し＋読点で続く形）。試験の問題のこちらの文 2,971通で当たるのは3通・3通とも確認＋見積の約束（誤り0） */
+const VACANCY_CHECK_PROMISE_WIDE_RE = /(?:募集状況|空室状況|空き状況|空室|空き)[^\n。！!]{0,40}?確認し[、,]/;
+/** 確かめた報告の手打ち（ここより前の約束は果たした扱い） */
+const CHECK_REPORT_RE = /確認(?:させて(?:頂|いただ)き|致し|いたし)?まし(?:た|て)|募集中(?:と|で)(?:なり|ござい)|募集に出て(?:い|お)(?:ない|りません)|募集終了|同封させて/;
+/** 確認＋見積の約束か（広げた形も読む・on の時だけ使う） */
+export function isCheckAndEstimatePromiseWide(text: string | null | undefined): boolean {
+  const t = String(text ?? "");
+  if (!t.trim()) return false;
+  return (VACANCY_CHECK_PROMISE_RE.test(t) || VACANCY_CHECK_PROMISE_WIDE_RE.test(t)) && ESTIMATE_PROMISE_RE.test(t);
+}
+/**
+ * まだ果たしていない一番新しい見積の約束の文（こちらの手打ち）。新しい方から遡り、
+ * こちらが AIX で何か送った（結果・資料・見積書）・確かめた報告の手打ちに当たったら null（その前の約束は果たした扱い）。
+ * 見積の約束の文に当たったらそれ（見積だけの新しい約束ならその文＝確認＋見積ではない）。こちらの文を maxStaffTexts 通見ても無ければ null
+ */
+export function openEstimatePromiseText(messages: ReadonlyArray<Msg>, maxStaffTexts = 6): string | null {
+  let seen = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.sender !== "staff") continue;
+    if (m.is_aix_generated === true) return null;
+    const tx = String(m.text ?? "");
+    if (!tx.trim() || isMedia(tx)) continue;
+    if (CHECK_REPORT_RE.test(tx)) return null;
+    if (ESTIMATE_PROMISE_RE.test(tx)) return tx;
+    if (++seen >= maxStaffTexts) return null;
+  }
+  return null;
+}
+
 /**
  * 見積の約束の AIX を、確認＋見積の約束なら【物件確認した】にする（a092eb66 ①）。
  * 最後のこちらの文（媒体を除く）が確認＋見積の約束の時だけ＝その後に確認の結果を送っていれば（最後の文が報告）変えない。
@@ -56,8 +96,11 @@ export function promiseEstimateCheckFirst<T extends PromiseAix>(promiseAix: T, m
   if (!promiseAix || promiseAix.kind !== "estimate" || promiseAix.action !== "estimate_sheet") return promiseAix;
   if (!estimateCheckFirstOn(env)) return promiseAix;
   const lastStaff = [...messages].reverse().find((m) => m.sender === "staff" && !isMedia(String(m.text ?? "")) && String(m.text ?? "").trim());
-  if (!lastStaff || !isCheckAndEstimatePromise(lastStaff.text)) return promiseAix;
-  console.log(JSON.stringify({ tag: "brain:estimate-check-first", conversationId: convId, from: "promise", would: "estimate_sheet", to: "property_check_result" }));
+  const narrow = !!lastStaff && isCheckAndEstimatePromise(lastStaff.text);
+  // 2026-12-24 作業員W2（ESTIMATE_CHECK_FIRST_WIDE・既定 off＝ここで今まで通り返る）: 最後の文で当たらない時だけ、まだ果たしていない見積の約束の文を広げた形で読む
+  const wide = !narrow && estimateCheckFirstWideOn(env) && isCheckAndEstimatePromiseWide(openEstimatePromiseText(messages));
+  if (!narrow && !wide) return promiseAix;
+  console.log(JSON.stringify({ tag: "brain:estimate-check-first", conversationId: convId, from: wide ? "promise_wide" : "promise", would: "estimate_sheet", to: "property_check_result" }));
   return { action: "property_check_result", kind: "check" } as T; // 呼び出し側の型（resolveStaffPromiseAix の答え）は action に property_check_result・kind に check を持つ
 }
 

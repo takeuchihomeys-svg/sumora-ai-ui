@@ -2,7 +2,10 @@
 // 2026-12-09 作業員F（竹内さんの決め a092eb66）: 確認＋見積の約束／7日以内にこちらが送り・確かめていない部屋の見積の依頼は【物件確認した】が先。
 // 文は本番の実物（お名前・担当の名前だけ伏せた）。日時は本番の番の時刻
 import assert from "node:assert/strict";
-import { isCheckAndEstimatePromise, promiseEstimateCheckFirst, focusedEstimateCheckFirst, withFocusedEstimateCheckFirst } from "../estimate-check-first";
+import { isCheckAndEstimatePromise, promiseEstimateCheckFirst, focusedEstimateCheckFirst, withFocusedEstimateCheckFirst, isCheckAndEstimatePromiseWide, openEstimatePromiseText, estimateCheckFirstWideOn } from "../estimate-check-first";
+import { STAGED_SWITCHES } from "../switch-stage";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
@@ -82,5 +85,70 @@ t("withFocusedEstimateCheckFirst: brain-core が読む値（on で古い部屋�
   const off = withFocusedEstimateCheckFirst(fe, o, OFF);
   assert.equal(off.aix, "estimate_sheet"); assert.equal(off.source, "signal:focused_estimate_request"); assert.equal(off.overrideName, "ヴィレーラ南住吉");
   assert.equal(withFocusedEstimateCheckFirst({ ...fe, hit: false }, o, ON).aix, "estimate_sheet");
+});
+
+// ── 2026-12-24 作業員W2（ESTIMATE_CHECK_FIRST_WIDE・既定 off）: 30日の「AI 見積書送る・スタッフ 物件確認した」11番の 23460（12/14）
+//   約束「お送り頂きました6件それぞれの募集状況を確認し、…御見積書をお部屋ごとに作成してお送り」→ こちらが「…ピックアップし、お送りいたします」→ お客様のお礼
+//   ブレインは promise:estimate（順の決めで見積の約束）＝【見積書送る】・スタッフは翌日【物件確認した】（募集中2件＋御見積書同封）
+const WIDE = { ESTIMATE_CHECK_FIRST: "on", ESTIMATE_CHECK_FIRST_WIDE: "on" };
+const P23460 = "〇〇さんお世話になっております！！\nご条件お送り頂きありがとうございます😊！！\nお部屋探しを担当させて頂きます〇〇と申します。\n\n大国町・桜川・本町周辺全域から、ミナミ・なんばに徒歩で行ける範囲で、家賃を出来る限り抑えた1K〜1DKのお部屋をピックアップしてお送りします！！\n\nお送り頂きました6件それぞれの募集状況を確認し、最大限割引した初期費用の御見積書をお部屋ごとに作成してお送りさせて頂きます！！";
+const PICK23460 = "早めのご入居に向けて、優先して進めさせて頂きます！！\nお送り頂いた6件も踏まえ、入居までの期間が短いお部屋を優先してピックアップし、お送りいたします😌！！";
+const M23460 = [
+  { sender: "customer", text: "https://suumo.jp/chintai/jnc_000000000001/" },
+  { sender: "staff", text: P23460, is_aix_generated: false },
+  { sender: "customer", text: "できればすぐにでも入居したいのでその予定で考えていただければ助かります🙇🏻‍♀️" },
+  { sender: "staff", text: PICK23460, is_aix_generated: false },
+  { sender: "customer", text: "ありがとうございます！ よろしくお願いします。" },
+];
+t("W2 広げ: スイッチは段の表に既定 off で載る・ESTIMATE_CHECK_FIRST_WIDE だけでは読まない", () => {
+  const e = STAGED_SWITCHES.find((x) => x.name === "ESTIMATE_CHECK_FIRST_WIDE");
+  assert.ok(e); assert.deepEqual(e!.defaultStage, { kind: "off" });
+  assert.equal(estimateCheckFirstWideOn({}), false);
+  assert.equal(estimateCheckFirstWideOn({ ESTIMATE_CHECK_FIRST_WIDE: "on" }), true);
+});
+t("W2 広げ: 「確認し、」の形を確認＋見積と読む（今の形は読まない＝off は今のまま）", () => {
+  assert.equal(isCheckAndEstimatePromise(P23460), false);
+  assert.equal(isCheckAndEstimatePromiseWide(P23460), true);
+  // 試験の問題のこちらの文（q454・q709 の約束の一文・広げた形で当たる3通のうち2通）
+  assert.equal(isCheckAndEstimatePromiseWide("募集状況を確認し、最大限割引した初期費用のお見積書を合わせてご連絡させて頂きます😊！！"), true);
+  assert.equal(isCheckAndEstimatePromiseWide("募集状況を確認し、確認出来次第、募集中のお部屋は初期費用を最大限割引した御見積書とあわせてご連絡いたします！！"), true);
+  // 今の形はそのまま読む・報告・見積だけ・確認だけは読まない
+  assert.equal(isCheckAndEstimatePromiseWide(P4132), true);
+  assert.equal(isCheckAndEstimatePromiseWide(DONE), false);
+  assert.equal(isCheckAndEstimatePromiseWide(PEST_ONLY), false);
+  assert.equal(isCheckAndEstimatePromiseWide("募集状況確認しましたところ、現在募集中となります！！最大限割引しました御見積書をお送りさせて頂きました！！"), false);
+  assert.equal(isCheckAndEstimatePromiseWide("お送り頂きました物件の募集状況を確認し、確認出来次第ご連絡させて頂きます！！"), false);
+});
+t("W2 広げ 23460: 最後の文が別の約束でも、まだ果たしていない確認＋見積の約束なら 物件確認した（on と on+広げ の違い・off は今のまま）", () => {
+  assert.deepEqual(promiseEstimateCheckFirst(EST, M23460, null, ON), EST); // 今の門（最後の文だけ）＝本番 12/14 と同じ
+  assert.deepEqual(promiseEstimateCheckFirst(EST, M23460, null, WIDE), { action: "property_check_result", kind: "check" });
+  assert.deepEqual(promiseEstimateCheckFirst(EST, M23460, null, { ESTIMATE_CHECK_FIRST_WIDE: "on" }), EST); // 親の門が off なら読まない
+  assert.deepEqual(promiseEstimateCheckFirst(EST, M23460, null, OFF), EST);
+  assert.equal(openEstimatePromiseText(M23460), P23460);
+});
+t("W2 広げ: 遡りは AIX で送った文・確かめた報告の手打ち・見積だけの新しい約束で止まる", () => {
+  const afterAix = [...M23460.slice(0, 3), { sender: "staff", text: "[画像]", is_aix_generated: true }, { sender: "staff", text: PICK23460, is_aix_generated: false }, { sender: "customer", text: "ありがとうございます" }];
+  assert.equal(openEstimatePromiseText(afterAix), null);
+  assert.deepEqual(promiseEstimateCheckFirst(EST, afterAix, null, WIDE), EST);
+  const afterReport = [...M23460.slice(0, 3), { sender: "staff", text: "確認させて頂きましたところ、2件現在募集中となります！！", is_aix_generated: false }, { sender: "customer", text: "ありがとうございます" }];
+  assert.deepEqual(promiseEstimateCheckFirst(EST, afterReport, null, WIDE), EST);
+  const afterEstOnly = [...M23460.slice(0, 3), { sender: "staff", text: PEST_ONLY, is_aix_generated: false }, { sender: "customer", text: "よろしくお願いします" }];
+  assert.equal(openEstimatePromiseText(afterEstOnly), PEST_ONLY);
+  assert.deepEqual(promiseEstimateCheckFirst(EST, afterEstOnly, null, WIDE), EST); // a092eb66 ②（見積だけ）
+  const far = [M23460[1], ...Array.from({ length: 6 }, (_, i) => ({ sender: "staff", text: `ご連絡ありがとうございます${i}！！`, is_aix_generated: false })), { sender: "customer", text: "お願いします" }];
+  assert.equal(openEstimatePromiseText(far), null); // こちらの文を6通見ても無い
+});
+t("W2 広げ: 今の門で当たる番・見積以外の約束の AIX は on+広げ でも今と同じ", () => {
+  const msgs = [{ sender: "customer", text: "https://suumo.jp/chintai/xxx/" }, { sender: "staff", text: P4132 }, { sender: "customer", text: "(emoji)" }];
+  assert.deepEqual(promiseEstimateCheckFirst(EST, msgs, null, WIDE), promiseEstimateCheckFirst(EST, msgs, null, ON));
+  const pick = { action: "property_send", kind: "pickup" } as const;
+  assert.deepEqual(promiseEstimateCheckFirst(pick, M23460, null, WIDE), pick);
+  assert.equal(promiseEstimateCheckFirst(null, M23460, null, WIDE), null);
+});
+t("W2 広げ: brain-core は触らない（呼び出しは1か所のまま・messagesOldestFirst に is_aix_generated がある）", () => {
+  const core = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8");
+  assert.equal((core.match(/promiseEstimateCheckFirst\(/g) ?? []).length, 1);
+  assert.equal(/ESTIMATE_CHECK_FIRST_WIDE|openEstimatePromiseText|isCheckAndEstimatePromiseWide/.test(core), false);
+  assert.ok(/const typedMessages = messages as Array<\{[^}]*is_aix_generated: boolean \| null/.test(core));
 });
 console.log(`estimate-check-first: ${n} ok`);
