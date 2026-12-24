@@ -85,6 +85,8 @@ export type FlowFacts = {
   examBrainNull?: ExamNullGroup[] | null;
   /** 毎朝の自己改善の最後の成功（cron_run_logs の self-improve・--only でない回）・その後に落ちた記録の数・係の印（12/24 W1・KB 9e0ef8e5）。読めなければ null */
   selfImprove?: SelfImproveFacts | null;
+  /** 2026-12-25 作業員W2（#1682 段1）: 全部の記録の番の表の要約（exam-cache/full-record/summary.json）。表が無ければ null・読んでいなければ undefined */
+  fullRecord?: FullRecordFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -190,6 +192,26 @@ const nullText = (g: ExamNullGroup) => `${g.label} ${g.nullProblems}/${g.problem
 
 /** 判定（純）: 問題が EXAM_NULL_MIN_PROBLEMS 以上の回だけ見る。赤＝null の割合が EXAM_NULL_RATE_BAD 以上の組がある、
  *  または比べる組の割合の差が EXAM_NULL_GAP_BAD 以上で問題の差が EXAM_NULL_GAP_MIN 以上（片方の組だけ高い）。読めなければ ？ */
+/**
+ * 2026-12-25 作業員W2（台帳 #1682 段1・KB b8746c44・竹内さん「ここ4週間っていう縛りが毎回出てくるんかな。ここがボトルネックやん」）:
+ *   全部の記録の番の表（scripts/full-record-turns.ts）を作ると、guideTurnsOf（申込までの地図の監査・route:progress の元）が竹内さんの番のうち
+ *   「最初の通が AIX」「従業員が先に返し、同じ並びで竹内さんが続けた」番を数えていなかった（2会話の試しで 45番中 22）。
+ *   赤＝表が無い・FULL_RECORD_STALE_DAYS 日より古い・地図の監査が数えない番の割合が FULL_RECORD_GUIDE_GAP_BAD を超える（直すまで赤のまま見せる）
+ */
+export type FullRecordFact = { at: string; turns: number; notInGuide: number; aixFirst: number; afterOther: number };
+export const FULL_RECORD_STALE_DAYS = 8;
+export const FULL_RECORD_GUIDE_GAP_BAD = 0.10;
+export function fullRecordVerdict(f: FullRecordFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "全部の記録の番の表が無い（exam-cache/full-record/summary.json）" };
+  const ageD = (nowMs - Date.parse(f.at)) / 86_400_000;
+  const share = f.turns ? f.notInGuide / f.turns : 0;
+  const base = `${f.at.slice(0, 10)} の表: 竹内さんの番 ${f.turns}・地図の監査（guideTurnsOf）が数えない番 ${f.notInGuide}（${Math.round(share * 100)}%・最初の通が AIX ${f.aixFirst}・従業員の後に続けた ${f.afterOther}）`;
+  if (!(ageD <= FULL_RECORD_STALE_DAYS)) return { state: "bad", why: `${base}・${Number.isFinite(ageD) ? Math.floor(ageD) : "?"}日前で古い` };
+  if (share > FULL_RECORD_GUIDE_GAP_BAD) return { state: "bad", why: `${base}＝申込までの地図の一致（route:progress）はこの番を見ていない` };
+  return { state: "ok", why: base };
+}
+
 export function examBrainNullVerdict(groups: ReadonlyArray<ExamNullGroup> | null | undefined): { state: FlowState; why: string } {
   if (!groups) return { state: "unknown", why: "試験の結果の置き場を読めなかった" };
   const big = groups.filter((g) => g.problems >= EXAM_NULL_MIN_PROBLEMS);
@@ -672,6 +694,15 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     owner: "統括役",
     next: "片方の組だけ高い時は、組の env の違い（候補で off にした名）を先に見る（12/23 は SCREENING_STATIC_TEXTS_EXTRA=off の組だけ＝59e124d5b）。両方の組で高い時は、null の問題の会話の文が審査の網（screeningSensitiveSignal）に当たっていないかを読む。直すまで同じ組の試験を積まない（費用の半分が比べられない）",
     judge: (f) => examBrainNullVerdict(f.examBrainNull),
+  },
+  {
+    // 2026-12-25 作業員W2（#1682 段1・統括役 12/25 0時「作戦の表をめちゃくちゃ優先」KB 0769f158）: 全部の記録の番の表が古い・地図の監査が竹内さんの番を数えていない（上の fullRecordVerdict の注）
+    id: "full_record_turns",
+    label: "竹内さんの全部の記録の番の表が新しく、申込までの地図の監査がその番を数えている",
+    must: `exam-cache/full-record/summary.json が ${FULL_RECORD_STALE_DAYS}日以内・地図の監査（guideTurnsOf）が数えない竹内さんの番が ${Math.round(FULL_RECORD_GUIDE_GAP_BAD * 100)}% 以下`,
+    owner: "作業員W2",
+    next: "古い時は scripts/full-record-turns.ts を晩に流す（JST 22〜9時）。数えない番が多い時は、guideTurnsOf の番の決め（最初の通が AIX の番・従業員の後に竹内さんが続けた番）を scripts/lib/full-record-turns.ts の fullTurnsOf にそろえる案を統括役に（地図の一致の数が変わるので切り替えで段を上げる）",
+    judge: (f) => fullRecordVerdict(f.fullRecord, f.nowMs),
   },
 ];
 

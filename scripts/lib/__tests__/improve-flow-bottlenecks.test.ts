@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { selfImproveMarkOf, localExamFacts, cronRunsOf } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
-import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
+import { fullRecordFacts } from "../../check-improve-flow";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -39,6 +40,7 @@ const green: FlowFacts = {
   settingsReach: { regionMiss: [], regionOk: 25, regionUnknown: [], noCtx: [] },
   examBrainNull: [{ label: "rt-main-1220-m", problems: 48, nullProblems: 1, pair: "rt-on-1220-m" }, { label: "rt-on-1220-m", problems: 48, nullProblems: 2, pair: "rt-main-1220-m" }],
   selfImprove: { lastOkAt: "2026-12-22T22:00:00Z", failsSinceOk: 0, mark: { day: "2026-12-23", ok: true, tries: 1, status: 0 } },
+  fullRecord: { at: new Date(NOW - 86_400_000).toISOString(), turns: 1000, notInGuide: 20, aixFirst: 15, afterOther: 5 },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -478,5 +480,23 @@ t("点検の台本の cron の読みは trigger も読む（result_json->>trigge
 t("点検の台本の cron の読みは --only の回を読む所で外す（cronRunsOf でも外す）", () => {
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(src.includes('.is("result_json->>only", null).order("started_at", { ascending: false }).limit(60)') && src.includes("const runs = cronRunsOf("));
+});
+// 2026-12-25 作業員W2（#1682 段1）: 全部の記録の番の表の見張り（地図の監査が数えない竹内さんの番・表の古さ）
+t("全部の記録の番の表: 無い＝赤・読んでいない＝？・古い＝赤・地図の監査が数えない番が1割を超える＝赤・そろえば緑", () => {
+  const now = Date.parse("2026-12-25T00:00:00Z");
+  assert.equal(fullRecordVerdict(undefined, now).state, "unknown");
+  assert.equal(fullRecordVerdict(null, now).state, "bad");
+  const f = { at: "2026-12-24T16:00:00Z", turns: 45, notInGuide: 22, aixFirst: 22, afterOther: 5 };
+  const v = fullRecordVerdict(f, now);
+  assert.equal(v.state, "bad"); assert.match(v.why, /数えない番 22（49%/);
+  assert.equal(fullRecordVerdict({ ...f, notInGuide: 2 }, now).state, "ok");
+  assert.equal(fullRecordVerdict({ ...f, notInGuide: 2, at: new Date(now - (FULL_RECORD_STALE_DAYS + 1) * 86_400_000).toISOString() }, now).state, "bad");
+  assert.ok(IMPROVE_FLOW_BOTTLENECKS[IMPROVE_FLOW_BOTTLENECKS.length - 1].id === "full_record_turns", "W2 の行は名簿の終わり");
+  const dir = mkdtempSync(join(tmpdir(), "fr-"));
+  try {
+    assert.equal(fullRecordFacts(dir), null, "表が無ければ null");
+    writeFileSync(join(dir, "summary.json"), JSON.stringify({ at: f.at, turns: 45, notInGuide: 22, aixFirst: 22, afterOther: 5, status: {} }));
+    assert.deepEqual(fullRecordFacts(dir), f);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);
