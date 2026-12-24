@@ -34,6 +34,7 @@ import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; //
 import type { GuardKind } from "./lib/exam-guard-kinds";
 import { nightOutNameOf } from "./lib/night-out";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { builtOffMatches, builtOffUnassigned, STRATEGY_BUILT_OFF, STRATEGY_BUILT_OFF_EXCLUDED, type BuiltOffRow } from "../app/lib/strategy-table"; // 2026-12-25 統括役（#1681 段1・W1 の頼み）: 作ったまま off の割り当て
 
 const H = 3_600_000, D = 24 * H;
 const RUNNER_LOCKS = ["run.lock", "run-remote-1.lock", "run-remote-2.lock"] as const;
@@ -509,6 +510,25 @@ export async function ruleVsBrainFacts(sb: SupabaseClient): Promise<FlowFacts["r
   return { night: String(r.day), cands: Number(r.value ?? 0), clash: Number(r.n ?? 0), decisions: Number(r.detail?.decisions ?? 0), problems: Array.isArray(r.detail?.problems) ? r.detail!.problems!.map(String) : [] };
 }
 
+/** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの作ったまま off の作戦の表への割り当て。scripts/strategy-builtoff-check.ts と同じ条件・同じ2回の読み（どちらも id の索引）。読めなければ null（＝？） */
+export async function strategyBuiltOffFacts(sb: SupabaseClient): Promise<FlowFacts["strategyBuiltOff"]> {
+  const rowsQ = await fetchAllRowsResult<BuiltOffRow>((a, b) => sb.from("work_items").select("id,stage,switch_name,area,title").eq("stage", "built_off").order("id").range(a, b), { label: "flow strategy built_off" });
+  if (rowsQ.error) return null;
+  const rows = rowsQ.data ?? [];
+  const knownIds = [...STRATEGY_BUILT_OFF.map((x) => x.id), ...STRATEGY_BUILT_OFF_EXCLUDED.map((x) => x.id)];
+  const known = knownIds.length ? await sb.from("work_items").select("id,stage").in("id", knownIds) : { data: [], error: null };
+  if (known.error) return null;
+  const hit = rows.filter(builtOffMatches);
+  const assigned = new Set(STRATEGY_BUILT_OFF.map((x) => x.id)), excluded = new Set(STRATEGY_BUILT_OFF_EXCLUDED.map((x) => x.id));
+  return {
+    hit: hit.length,
+    assigned: hit.filter((r) => assigned.has(Number(r.id))).length,
+    excluded: hit.filter((r) => excluded.has(Number(r.id))).length,
+    unassigned: builtOffUnassigned(rows).map((r) => Number(r.id)),
+    stale: ((known.data ?? []) as Array<{ id: number; stage: string | null }>).filter((r) => r.stage !== "built_off").map((r) => Number(r.id)),
+  };
+}
+
 /** vercel.json の cron のうち cron_run_logs に名前が無い物（手元の vercel.json を読む・無ければ null） */
 export function cronUnloggedFacts(names: string[], vercelJson = join(process.cwd(), "vercel.json")): string[] | null {
   try {
@@ -726,6 +746,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const selfImproveSections = await selfImproveSectionFacts(sb).catch(() => null);
   const nightDbReads = await nightDbReadsFacts(sb).catch(() => null);
   const ruleVsBrain = await ruleVsBrainFacts(sb).catch(() => null);
+  const strategyBuiltOff = await strategyBuiltOffFacts(sb).catch(() => null); // 2026-12-25 統括役（#1681 段1）
   const examGuards = examGuardFacts();
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
@@ -769,6 +790,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     examBrainNull: localBrainNullFacts(nowMs),
     examThinking,
     fullRecord: fullRecordFacts(), // 2026-12-25 作業員W2（#1682 段1）
+    strategyBuiltOff,
     selfImprove,
     selfImproveSections,
     nightDbReads,

@@ -129,6 +129,8 @@ export type FlowFacts = {
   ruleVsBrain?: RuleVsBrainFact | null;
   /** 2026-12-25 作業員W2（#1682 段1）: 全部の記録の番の表の要約（exam-cache/full-record/summary.json）。表が無ければ null・読んでいなければ undefined */
   fullRecord?: FullRecordFact | null;
+  /** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの「作ったまま off」の作戦の表への割り当て（scripts/strategy-builtoff-check.ts と同じ条件）。読めなければ null・読んでいなければ undefined */
+  strategyBuiltOff?: StrategyBuiltOffFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -264,6 +266,22 @@ export function fullRecordVerdict(f: FullRecordFact | null | undefined, nowMs: n
   if (f.dedup === false) return { state: "bad", why: `${base}・押した AIX の二重（AIX の送信の2通目以降）を落とす前の古い形＝full-record-turns.ts で作り直す` };
   if (!(ageD <= FULL_RECORD_STALE_DAYS)) return { state: "bad", why: `${base}・${Number.isFinite(ageD) ? Math.floor(ageD) : "?"}日前で古い` };
   if (share > FULL_RECORD_GUIDE_GAP_BAD) return { state: "bad", why: `${base}＝申込までの地図の一致（route:progress）はこの番を見ていない` };
+  return { state: "ok", why: base };
+}
+
+/**
+ * 2026-12-25 統括役（台帳 #1681 段1・W1 の頼み「strategy-builtoff-check を流れの点検に1行」・竹内さん 12/25「作戦の表を…めちゃくちゃ優先」KB 0769f158）:
+ *   地図まわりの「作ったまま off」（work_items の stage=built_off で ROUTE／地図／駅・次の一手・逆算・分かれ道）が、作戦の表（app/lib/strategy-table.ts）の
+ *   葉に割り当ててあるか（地図でない物は外す訳）。割り当ての無い直しは、表がその番の一手として選べない＝作ったまま眠る。
+ *   赤＝割り当て無しが1行でもある。built_off でなくなった割り当て（on にした・退役した）は知らせだけ（赤にしない・W1 の見張りと同じ）
+ */
+export type StrategyBuiltOffFact = { hit: number; assigned: number; excluded: number; unassigned: number[]; stale: number[] };
+export function strategyBuiltOffVerdict(f: StrategyBuiltOffFact | null | undefined): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "unknown", why: "台帳（work_items の built_off）を読めなかった" };
+  const ids = (xs: number[]) => xs.slice(0, 8).map((x) => `#${x}`).join("・") + (xs.length > 8 ? " ほか" : "");
+  const base = `地図まわりの作ったまま off ${f.hit}行・葉に割り当て ${f.assigned}・地図でない物 ${f.excluded}${f.stale.length ? `・built_off でなくなった割り当て ${f.stale.length}（${ids(f.stale)}＝表の割り当てを外すか段の印を見直す）` : ""}`;
+  if (f.unassigned.length) return { state: "bad", why: `${base}・割り当て無し ${f.unassigned.length}（${ids(f.unassigned)}）＝作戦の表がその直しを番の一手として選べない` };
   return { state: "ok", why: base };
 }
 
@@ -924,6 +942,17 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     owner: "作業員W2",
     next: "古い時は scripts/full-record-turns.ts を晩に流す（JST 22〜9時）。数えない番が多い時は、guideTurnsOf の番の決め（最初の通が AIX の番・従業員の後に竹内さんが続けた番）を scripts/lib/full-record-turns.ts の fullTurnsOf にそろえる案を統括役に（地図の一致の数が変わるので切り替えで段を上げる）",
     judge: (f) => fullRecordVerdict(f.fullRecord, f.nowMs),
+  },
+  {
+    // 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの作ったまま off が作戦の表の葉に割り当てられているか（上の strategyBuiltOffVerdict の注）
+    id: "strategy_builtoff_assigned",
+    label: "地図まわりの「作ったまま off」が全部、作戦の表の葉に割り当てられている（地図でない物は外す訳がある）",
+    must: "work_items の stage=built_off で ROUTE／地図／駅・次の一手・逆算・分かれ道に当たる行が全部、app/lib/strategy-table.ts の STRATEGY_BUILT_OFF か STRATEGY_BUILT_OFF_EXCLUDED にある",
+    owner: "作業員W1",
+    next: "割り当て無しの行: app/lib/strategy-table.ts の STRATEGY_BUILT_OFF に { id, sw, leaves, role } を1行（地図でない物は STRATEGY_BUILT_OFF_EXCLUDED に { id, sw, why }）。確かめ: npx tsx --env-file=.env.local scripts/strategy-builtoff-check.ts",
+    kb: ["0769f158"],
+    ledgerItem: 1681,
+    judge: (f) => strategyBuiltOffVerdict(f.strategyBuiltOff),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

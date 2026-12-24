@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
+import { strategyBuiltOffVerdict } from "../improve-flow-bottlenecks"; // 12/25 統括役（#1681 段1）
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
 // 2026-12-24 作業員W2（#1628）: 試験の考え方の7つの原則の行（正本 exam-thinking-canon.ts）も、事実がそろえば緑。数の元がまだ無い原則（⑦ 型の帳面 #1601）だけは赤のまま＝わざと
@@ -65,6 +66,7 @@ const green: FlowFacts = {
   examGuards: { at: "2026-12-22T19:00:00Z", typedGuards: true, counts: { aix_wrong: 233, pii: 2, promise_drop: 134 }, eff2: 69, complete: 69 },
   ruleVsBrain: { night: "2026-12-22", cands: 1, clash: 120, decisions: 30_000, problems: [] },
   fullRecord: { at: new Date(NOW - 86_400_000).toISOString(), turns: 1000, notInGuide: 20, aixFirst: 15, afterOther: 5, followup: 80, dedup: true },
+  strategyBuiltOff: { hit: 30, assigned: 22, excluded: 8, unassigned: [], stale: [] }, // 12/25 統括役（#1681 段1）: W1 の見張りの 12/25 の実物（30行＝葉 22・地図でない 8）
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -714,5 +716,20 @@ t("全部の記録の番の表: 無い＝赤・読んでいない＝？・古い
     writeFileSync(join(dir, "summary.json"), JSON.stringify({ at: f.at, turns: 45, notInGuide: 22, aixFirst: 22, afterOther: 5, followup: 7, dedup: { dupTyped: 3 }, status: {} }));
     assert.deepEqual(fullRecordFacts(dir), { ...f, followup: 7, dedup: true });
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+// 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの作ったまま off が作戦の表の葉に割り当てられているか
+t("作ったまま off の割り当て: 割り当て無しが1行でも赤（id が出る）・built_off でなくなった割り当ては知らせだけ・読めない／読んでいないは ？・行は全部の記録の表の後で研究の型の行の前・台帳 #1681 に結ぶ", () => {
+  assert.equal(st(green, "strategy_builtoff_assigned").state, "ok");
+  const bad = strategyBuiltOffVerdict({ hit: 31, assigned: 22, excluded: 8, unassigned: [1700], stale: [] });
+  assert.equal(bad.state, "bad"); assert.match(bad.why, /割り当て無し 1（#1700）/);
+  const stale = strategyBuiltOffVerdict({ hit: 29, assigned: 21, excluded: 8, unassigned: [], stale: [1153] });
+  assert.equal(stale.state, "ok", "on にした・退役した割り当ては赤にしない"); assert.match(stale.why, /built_off でなくなった割り当て 1（#1153/);
+  assert.equal(strategyBuiltOffVerdict(null).state, "unknown");
+  assert.equal(st({ ...green, strategyBuiltOff: undefined }, "strategy_builtoff_assigned").state, "unknown");
+  const many = strategyBuiltOffVerdict({ hit: 40, assigned: 22, excluded: 8, unassigned: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], stale: [] });
+  assert.match(many.why, /#8 ほか/, "多い時は8つまで出して ほか");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("strategy_builtoff_assigned"), ids.indexOf("full_record_turns") + 1, "全部の記録の表の行の後（研究の型の行は配列の最後のまま）");
+  assert.equal(IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "strategy_builtoff_assigned")?.ledgerItem, 1681, "赤は作戦の表の台帳の行に結ぶ（新しい行を作らない）");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);
