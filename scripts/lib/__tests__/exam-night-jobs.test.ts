@@ -1,6 +1,6 @@
 // 2026-11-25 作業員A: 試験の係が晩の初めに1回流す費用0の仕事（scripts/lib/exam-night-jobs.ts）
 // 実行: npx tsx scripts/lib/__tests__/exam-night-jobs.test.ts
-import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps } from "../exam-night-jobs";
+import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps } from "../exam-night-jobs";
 
 let passed = 0, failed = 0;
 const t = (name: string, c: boolean, d?: unknown) => { if (c) passed++; else { failed++; console.log("  NG  " + name + (d !== undefined ? "  " + JSON.stringify(d) : "")); } };
@@ -33,13 +33,25 @@ const C_SIDE_STEPS = ["exam-problem-candidates", "audit-property-map", /* 2026-1
 const D_SIDE_STEPS = ["aix-suggestion-triage", "audit-exam-unusable", "audit-exam-quality"];
 // 2026-12-10 作業員F: 差の根本の層（直近→遡りの順・LLM 0・他の仕事の json を読まない）は並びの確かめの外
 const F_SIDE_STEPS = ["root-cause-diff"];
+// 2026-12-24 作業員W2（#1623・試験の考え方の正本の原則2・3・4 の数の元）: 問題の目録とつなぎ・近さの選びの記録・退役の見張り（決めと正解の点検のすぐ前）
+const W2_SIDE_STEPS = ["scripts/exam-rag.ts", "scripts/exam-problem-rag.ts", "scripts/exam-problem-decisions.ts"];
 const _RC = nightZeroCostSteps("x.json").map((s, i) => [s, i] as const).filter(([s]) => s.args[0].includes("root-cause-diff"));
 t("差の根本の層: 直近の次に遡り・どちらも LLM 0 で書く", _RC.length === 2 && _RC[1][1] === _RC[0][1] + 1 && !_RC[0][0].args.includes("--backfill") && _RC[1][0].args.includes("--backfill") && _RC.every(([s]) => s.args.includes("--write") && s.args.includes("--llm-budget=0")));
 // 2026-12-15 作業員W1（#747）: shadow の当たりのスタッフ全体（--writer=all・他の仕事の json を読まない・上の竹内さん本人の行のすぐ後）は並びの確かめの外
 const W1_SIDE = (s: { args: string[] }) => s.args.includes("--writer=all");
 t("shadow の当たりのスタッフ全体は竹内さん本人の行のすぐ後", (() => { const xs = nightZeroCostSteps("x.json"); const i = xs.findIndex(W1_SIDE); return i > 0 && xs[i - 1].args[0].includes("audit-material-priority-hit") && !xs[i - 1].args.includes("--writer=all"); })());
-const st = nightZeroCostSteps("x.json").filter((s) => !W1_SIDE(s)).filter((s) => !L_STEPS.some((n) => s.args[0].includes(n)) && !A_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !C_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !D_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !F_SIDE_STEPS.some((n) => s.args[0].includes(n)));
+const st = nightZeroCostSteps("x.json").filter((s) => !W1_SIDE(s)).filter((s) => !L_STEPS.some((n) => s.args[0].includes(n)) && !A_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !C_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !D_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !F_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !W2_SIDE_STEPS.some((n) => s.args[0] === n));
 t("D の外の3つは毎晩ある", D_SIDE_STEPS.every((n) => nightZeroCostSteps("x.json").some((s) => s.args[0].includes(n))));
 t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり → 次の石 → 連携の升 → 連鎖 → 受け持ち表 → AIX の外れ → 覚えた表 → 割れの型の表 → on の後 → shadow の当たり → 辞書 → 週の組 → 影の自動返信 → 地図の木 → 試験を寄せる場面 → 条件の取り合い → 木の数え直し → 訴求の場面 → 地図の外の off の行", st.length === 27 && st[26].args[0].includes("audit-night-results") && st[26].args.includes("--apply") && st[25].args[0].includes("audit-exam-scene-coverage") && st[25].args.includes("--from=x.json") && st[23].args[0].includes("audit-closing-takeuchi") && st[24].args[0].includes("audit-closing-by-scene") && st[24].args.includes("--closing=x-closing.json") && st[24].args.includes("--from=x.json") && st[22].args[0].includes("audit-feeling-by-scene") && st[22].args.includes("--write") && st[21].args[0].includes("audit-off-reasons") && st[21].args.includes("--offparts") && st[21].args.includes("--gen=x-offparts.json") && !st[21].args.includes("--write") && st[20].args[0].includes("audit-appeal-by-scene") && st[20].args.includes("--from=x.json") && st[20].args.includes("--write") && st[18].args[0].includes("audit-condition-write-arbiter") && st[18].args.includes("--write") && st[15].args[0].includes("audit-shadow-auto") && st[16].args.includes("--tree-out=x-tree.json") && st[17].args[0].includes("audit-exam-focus-scenes") && st[19].args.includes("--tree=x-tree.json") && st[0].args[0].includes("route-progress") && st[1].args.includes("--from=x.json") && st[2].args[0].includes("backplan-hit") && st[2].args.includes("--from=x.json") && st[3].args[0].includes("backplan-miss") && st[4].args[0].includes("next-stone") && st[4].args.includes("--from=x.json") && st[5].args[0].includes("linkage-gap-recount") && st[6].args[0].includes("chain-patterns") && st[7].args[0].includes("conductor-ownership") && st[8].args[0].includes("aix-miss") && st[9].args[0].includes("learned-reach") && st[10].args[0].includes("build-claude-split") && st[11].args[0].includes("audit-on-after") && st[12].args[0].includes("audit-material-priority-hit") && st[13].args[0].includes("build-exam-dictionary") && st[14].args[0].includes("plan-week-combo"));
+{ // 2026-12-24 作業員W2（#1623）
+  const sat = Date.parse("2026-12-26T22:05:00+09:00"), sun = Date.parse("2026-12-27T22:05:00+09:00");
+  const xs = nightZeroCostSteps("x.json", { nowMs: sat, env: {} }); const i = (f: string) => xs.findIndex((x) => x.args[0] === f);
+  t("#1623: 目録とつなぎ・近さの選び・退役の見張りの3本が毎晩ある", i("scripts/exam-rag.ts") >= 0 && i("scripts/exam-problem-rag.ts") >= 0 && i("scripts/exam-problem-decisions.ts") >= 0);
+  t("#1623: 退役の見張りは決めと正解の点検のすぐ前・台帳に書く", i("scripts/exam-problem-decisions.ts") === i("scripts/audit-decision-exam-align.ts") - 1 && xs[i("scripts/exam-problem-decisions.ts")].args.includes("--retired-watch") && xs[i("scripts/exam-problem-decisions.ts")].args.includes("--write-ledger"));
+  t("#1623: 目録の作り直しは退役の見張りより前（同じ晩のつなぎで数える）", i("scripts/exam-rag.ts") < i("scripts/exam-problem-decisions.ts") && xs[i("scripts/exam-rag.ts")].args.includes("--index"));
+  t("#1623: 日曜の晩だけつなぎを全部付け直す（--relink）", !xs[i("scripts/exam-rag.ts")].args.includes("--relink") && examRagNightSteps({ nowMs: sun, env: {} })[0].args.includes("--relink"));
+  t("#1623: EXAM_NIGHT_RAG_INDEX=off で埋め込みの2本だけ止まる（退役の見張りは残る）", (() => { const off = nightZeroCostSteps("x.json", { nowMs: sat, env: { EXAM_NIGHT_RAG_INDEX: "off" } }); return !off.some((x) => x.args[0] === "scripts/exam-rag.ts" || x.args[0] === "scripts/exam-problem-rag.ts") && off.some((x) => x.args[0] === "scripts/exam-problem-decisions.ts"); })());
+  t("#1623: 近さの選びの記録は空きの memory を待つ（--wait-min）", xs[i("scripts/exam-problem-rag.ts")].args.some((a) => a.startsWith("--wait-min=")));
+}
 console.log(`exam-night-jobs: ${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);

@@ -247,3 +247,71 @@ export function alignByField(probs: ReadonlyArray<DecisionGold & { id: string }>
   }
   return out;
 }
+
+// ── 退役の見張り（2026-12-24 W2 台帳 #1623・試験の考え方の正本 exam-thinking-canon.ts の原則3「正解は今の決めと合う」の点検の中身）──────────
+//   決めが退役したら、その決めを持つ問題の正解を「見直し待ち」にする。持ち方は3つ: 問題の文の id（正解の訳・書き手の注・要点など）・試す決めの欄・
+//   結んだつなぎ（exam_problem_kb_links の kind=fixed＝直して通った問題を知見に結んだ物）。近さのつなぎ（kind=auto）は問題の正解の根拠ではない＝数だけ出し、
+//   晩の目録の作り直し（exam-rag --index・日曜は --relink）で付け替わる。
+export type RetiredVia = "文の id" | "欄" | "結んだつなぎ";
+export type RetiredReview = { kb: string; by: string | null; problems: Array<{ id: string; via: RetiredVia[] }> };
+/** 退役した決めごとに、持っている問題をまとめる（純関数）。links＝問題 id → つなぎ（kind と決めの頭8字） */
+export function retiredReviews(
+  rows: ReadonlyArray<Pick<PlanRow, "id" | "retired">>,
+  field: Pick<FieldAlign, "retired">,
+  links: ReadonlyMap<string, ReadonlyArray<{ kb: string; kind: string }>> | null,
+  retired: ReadonlyMap<string, string | null>,
+  current: ReadonlySet<string>,
+): RetiredReview[] {
+  const by = new Map<string, Map<string, Set<RetiredVia>>>();
+  const add = (kb: string, problem: string, via: RetiredVia) => { const m = by.get(kb) ?? new Map<string, Set<RetiredVia>>(); const s = m.get(problem) ?? new Set<RetiredVia>(); s.add(via); m.set(problem, s); by.set(kb, m); };
+  for (const r of rows) for (const x of r.retired) add(x.kb, r.id, "文の id");
+  for (const x of field.retired) add(x.kb, x.problem, "欄");
+  for (const [pid, ls] of links ?? []) for (const l of ls) { const kb = String(l.kb).slice(0, 8).toLowerCase(); if (l.kind === "fixed" && retired.has(kb) && !current.has(kb)) add(kb, pid, "結んだつなぎ"); }
+  const order: RetiredVia[] = ["文の id", "欄", "結んだつなぎ"];
+  return [...by.entries()]
+    .map(([kb, m]) => ({ kb, by: retired.get(kb) ?? null, problems: [...m.entries()].map(([id, s]) => ({ id, via: order.filter((v) => s.has(v)) })).sort((a, b) => a.id.localeCompare(b.id)) }))
+    .sort((a, b) => b.problems.length - a.problems.length || a.kb.localeCompare(b.kb));
+}
+/** 近さのつなぎ（kind=auto）のうち退役した決めにつながる本数（作り直しで消える分・正解の見直しではない） */
+export function retiredAutoLinks(links: ReadonlyMap<string, ReadonlyArray<{ kb: string; kind: string }>> | null, retired: ReadonlyMap<string, string | null>, current: ReadonlySet<string>): number {
+  let n = 0;
+  for (const ls of links?.values() ?? []) for (const l of ls) { const kb = String(l.kb).slice(0, 8).toLowerCase(); if (l.kind === "auto" && retired.has(kb) && !current.has(kb)) n++; }
+  return n;
+}
+/** 朝の1行（morning-cache-lines が problem-decisions-retired.json の morning を出す） */
+export function retiredMorningLine(reviews: ReadonlyArray<RetiredReview>, o: { problems: number; retiredRead: number; autoLinks: number }): string {
+  const holding = new Set(reviews.flatMap((r) => r.problems.map((p) => p.id))).size;
+  const head = `- 試験の正解の見直し待ち（退役した決めを持つ問題・#1623・試験の考え方 ③）: ${holding}問`;
+  const scope = `問題 ${o.problems} を見た・退役の行 ${o.retiredRead} を読んだ`;
+  if (!reviews.length) return `${head}（${scope}）${o.autoLinks ? `・近さのつなぎの退役 ${o.autoLinks}本（晩の作り直しで消える）` : ""}`;
+  const list = reviews.slice(0, 6).map((r) => `${r.kb}→${r.by ?? "上書き先なし"} ${r.problems.length}問`).join("・");
+  return `${head}（決め ${reviews.length}本: ${list}${reviews.length > 6 ? ` ほか${reviews.length - 6}本` : ""}・${scope}）${o.autoLinks ? `・近さのつなぎの退役 ${o.autoLinks}本（晩の作り直しで消える）` : ""}→ 台帳の「${RETIRED_LEDGER_PREFIX}…」の行で正解を新しい決めで読み直す`;
+}
+
+export const RETIRED_LEDGER_PREFIX = "試験の正解の見直し待ち: 退役した決め ";
+const LEDGER_CLOSED = new Set(["on", "done", "dropped"]);
+export const retiredLedgerTitle = (r: Pick<RetiredReview, "kb" | "by">) => `${RETIRED_LEDGER_PREFIX}${r.kb}（→ ${r.by ?? "上書き先なし"}）`;
+export const retiredNextStep = (r: RetiredReview) =>
+  `問題 ${r.problems.length}: ${r.problems.slice(0, 30).map((p) => `${p.id}（${p.via.join("・")}）`).join("、")}${r.problems.length > 30 ? " ほか" : ""}。正解（accept・mustNot・正解の訳）を新しい決め ${r.by ?? "（上書き先なし＝決めが消えた）"} で読み直し、問題の文の id・試す決めの欄・結んだつなぎを新しい行に付け替える（正解が変わる問題は brain-exam の前後で悪くなった問題を確かめる）`;
+export type RetiredLedgerPlan = {
+  create: Array<{ kb: string; title: string; next: string; kbIds: string[] }>;
+  update: Array<{ id: number; kb: string; next: string }>;
+  close: Array<{ id: number; kb: string }>;
+};
+/** 台帳の計画（純関数）: 開いた行が無い決め→作る／開いた行がある→次の一手を今の問題に／開いた行の決めがもう無い（見直し済み）→閉じる。
+ *  題の頭（「…退役した決め <頭8字>」）で同じ決めの行を探す（上書き先の頭8字が変わっても同じ行） */
+export function planRetiredLedger(reviews: ReadonlyArray<RetiredReview>, open: ReadonlyArray<{ id: number; title: string; stage: string; next_step?: string | null }>): RetiredLedgerPlan {
+  const plan: RetiredLedgerPlan = { create: [], update: [], close: [] };
+  const kbOfTitle = (t: string) => (t.startsWith(RETIRED_LEDGER_PREFIX) ? t.slice(RETIRED_LEDGER_PREFIX.length, RETIRED_LEDGER_PREFIX.length + 8) : null);
+  const openByKb = new Map<string, Array<{ id: number; next_step?: string | null }>>();
+  for (const r of open) { if (LEDGER_CLOSED.has(r.stage)) continue; const kb = kbOfTitle(r.title); if (kb) openByKb.set(kb, [...(openByKb.get(kb) ?? []), r]); }
+  const live = new Set(reviews.map((r) => r.kb));
+  for (const r of reviews) {
+    const rows = openByKb.get(r.kb) ?? [];
+    const next = retiredNextStep(r);
+    if (!rows.length) plan.create.push({ kb: r.kb, title: retiredLedgerTitle(r), next, kbIds: [r.kb, ...(r.by ? [r.by] : []), "e6d3fb79", "2e17981f"] });
+    else for (const row of rows) if ((row.next_step ?? "") !== next) plan.update.push({ id: row.id, kb: r.kb, next });
+  }
+  for (const [kb, rows] of openByKb) if (!live.has(kb)) for (const row of rows) plan.close.push({ id: row.id, kb });
+  return plan;
+}

@@ -18,6 +18,8 @@
 
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
+// 2026-12-24 作業員W2（#1628・竹内さんの決め KB e6d3fb79・統括役の案 fb274b38）: 試験のブレインの考え方の7つの原則の行は正本 exam-thinking-canon.ts から作る（ここに手で書かない）
+import { examThinkingFlowRows, type ExamThinkingFacts } from "./exam-thinking-canon";
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -85,13 +87,16 @@ export type FlowFacts = {
   examBrainNull?: ExamNullGroup[] | null;
   /** 毎朝の自己改善の最後の成功（cron_run_logs の self-improve・--only でない回）・その後に落ちた記録の数・係の印（12/24 W1・KB 9e0ef8e5）。読めなければ null */
   selfImprove?: SelfImproveFacts | null;
+  /** 試験の考え方の7つの原則の事実（scripts/lib/exam-thinking-canon.ts の数の元・check-improve-flow の examThinkingFacts・12/24 W2 #1628）。集めていなければ無し＝？ */
+  examThinking?: ExamThinkingFacts | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 /** 係の朝の1枚の印（conductor-marks/self-improve-last.json）。ok・tries が null＝12/23 までの古い形（流す前に付けた印・成否は分からない） */
 export type SelfImproveMarkFact = { day: string | null; ok: boolean | null; tries: number | null; status: number | null };
 export type SelfImproveFacts = { lastOkAt: string | null; failsSinceOk: number | null; mark: SelfImproveMarkFact | null };
-export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
+/** kb＝台帳に入れる時の設計知見の頭8字（無ければ流れの点検の決め 9e0ef8e5 ほか・check-improve-flow の syncFlowLedger） */
+export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; kb?: string[]; judge: (f: FlowFacts) => { state: FlowState; why: string } };
 export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string };
 
 const H = 3_600_000;
@@ -673,6 +678,8 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     next: "片方の組だけ高い時は、組の env の違い（候補で off にした名）を先に見る（12/23 は SCREENING_STATIC_TEXTS_EXTRA=off の組だけ＝59e124d5b）。両方の組で高い時は、null の問題の会話の文が審査の網（screeningSensitiveSignal）に当たっていないかを読む。直すまで同じ組の試験を積まない（費用の半分が比べられない）",
     judge: (f) => examBrainNullVerdict(f.examBrainNull),
   },
+  // 2026-12-24 作業員W2（#1628）: 試験のブレインの考え方の7つの原則（正本 exam-thinking-canon.ts・原則ごとに点検の数を1つ・赤は --ledger で台帳へ）
+  ...examThinkingFlowRows(),
 ];
 
 export function judgeFlow(f: FlowFacts, rows: ReadonlyArray<FlowRow> = IMPROVE_FLOW_BOTTLENECKS): FlowResult[] {

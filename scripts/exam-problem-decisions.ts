@@ -13,11 +13,17 @@
 // 使い方（npx tsx --env-file=.env.local の後ろ）:
 //   下見: scripts/exam-problem-decisions.ts [--min-sim=0.5] [--max-near=2] [--no-near] [--verbose]
 //   書く: … --apply
+//   退役の見張り（2026-12-24 W2 #1623・試験の考え方の正本 原則3・晩の費用0の仕事）: … --retired-watch [--write-ledger]
+//     退役した決めを持つ問題（問題の文の id・試す決めの欄・結んだつなぎ）を <exam-cache>/problem-decisions-retired.json に（朝の1行 morning・流れの点検の数の元）。
+//     --write-ledger: 決めごとに台帳 work_items「試験の正解の見直し待ち: 退役した決め <頭8字>（→ <新しい行>）」を作る・次の一手を今の問題に・見直し済みは閉じる
+//     （書くのは JST 22〜9時だけ＝統括役の決め・auto-forecast.writeHourOk と同じ）。problems.json（50MB）は読まない・spec.json と設計知見と目録のつなぎだけ
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { countPlan, namedProblemsOf, planProblem, toField, NEAR_MIN_SIM, type DecisionGold, type PlanRow, type ProblemDecision } from "./lib/exam-problem-decisions";
+import { countPlan, namedProblemsOf, planProblem, toField, NEAR_MIN_SIM, alignByField, retiredReviews, retiredAutoLinks, retiredMorningLine, planRetiredLedger, RETIRED_LEDGER_PREFIX, type DecisionGold, type PlanRow, type ProblemDecision } from "./lib/exam-problem-decisions";
+import { writeHourOk } from "./lib/auto-forecast";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { resolveReplyScene } from "../app/lib/reply-scene";
 import { maskForEmbedding } from "../app/lib/pii-mask";
 import { loadKbSets } from "./lib/exam-problem-decisions-server";
@@ -28,12 +34,34 @@ const flag = (k: string) => args.includes(`--${k}`);
 const SPEC_FILE = "scripts/brain-exam/spec.json";
 const PROBLEMS_FILE = "scripts/brain-exam/problems.json";
 export const PLAN_FILE = () => join(examCacheRoot(), "problem-decisions-plan.json");
+export const RETIRED_FILE = () => join(examCacheRoot(), "problem-decisions-retired.json");
+
+/** 試験の目録のつなぎ（4列だけ・頁で読む）。表が読めない時は手元の置き場。問題 id → [{ 決めの頭8字・kind・近さ }] */
+async function readLinks(sb: SupabaseClient): Promise<{ map: Map<string, Array<{ kb: string; kind: string; score: number }>>; from: "表" | "手元" | "無し"; rows: number }> {
+  const { LINK_TABLE, LINKS_FILE } = await import("./lib/exam-rag-store");
+  const links: Record<string, Array<{ kbId: string; kind: string; score: number }>> = {};
+  let error: { message: string } | null = null;
+  for (let from = 0; from < 50000; from += 1000) { // 1回の読みは 1,000 行まで（PostgREST）＝頁で読む
+    const r = await sb.from(LINK_TABLE).select("problem_id, kb_id, kind, score").order("problem_id").order("kb_id").range(from, from + 999);
+    if (r.error) { error = r.error; break; }
+    for (const x of (r.data ?? []) as Array<{ problem_id: string; kb_id: string; kind: string; score: number }>) (links[x.problem_id] ??= []).push({ kbId: x.kb_id, kind: x.kind, score: x.score });
+    if ((r.data ?? []).length < 1000) break;
+  }
+  let from: "表" | "手元" | "無し" = "表";
+  if (error) {
+    console.log(`  試験の目録のつなぎの表が読めない（${error.message}）→ 手元の置き場`);
+    if (existsSync(LINKS_FILE)) { Object.assign(links, JSON.parse(readFileSync(LINKS_FILE, "utf8")) as typeof links); from = "手元"; } else from = "無し";
+  }
+  const map = new Map(Object.entries(links).map(([pid, ls]) => [pid, ls.map((l) => ({ kb: String(l.kbId).slice(0, 8).toLowerCase(), kind: String(l.kind), score: Number(l.score) || 0 }))]));
+  return { map, from, rows: [...map.values()].reduce((a, l) => a + l.length, 0) };
+}
 
 async function main() {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
   if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY が無い（設計知見の退役の行・試験の目録のつなぎは公開キーでは読めない）");
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", key, { auth: { persistSession: false } });
   const spec = JSON.parse(readFileSync(SPEC_FILE, "utf8")) as Array<DecisionGold & { id: string } & Record<string, unknown>>;
+  if (flag("retired-watch")) return retiredWatch(sb, spec);
   const pj = existsSync(PROBLEMS_FILE) ? (JSON.parse(readFileSync(PROBLEMS_FILE, "utf8")) as Array<{ id: string; customer?: string }>) : [];
   const inProblems = new Set(pj.map((p) => p.id));
   // 問題の場面＝お客様の通の場面（audit-decision-exam-align と同じ resolveReplyScene・手元で決める＝費用0）
@@ -43,20 +71,8 @@ async function main() {
   let near: Map<string, Array<{ kb: string; sim: number }>> | undefined;
   if (!flag("no-near")) {
     // つなぎは4列だけ読む（exam-rag-store.loadLinks は設計知見の本文を結んで読む＝重い）。表が読めない時は手元の置き場
-    const { LINK_TABLE, LINKS_FILE } = await import("./lib/exam-rag-store");
-    const links: Record<string, Array<{ kbId: string; kind: string; score: number }>> = {};
-    let error: { message: string } | null = null;
-    for (let from = 0; from < 50000; from += 1000) { // 1回の読みは 1,000 行まで（PostgREST）＝頁で読む
-      const r = await sb.from(LINK_TABLE).select("problem_id, kb_id, kind, score").order("problem_id").order("kb_id").range(from, from + 999);
-      if (r.error) { error = r.error; break; }
-      for (const x of (r.data ?? []) as Array<{ problem_id: string; kb_id: string; kind: string; score: number }>) (links[x.problem_id] ??= []).push({ kbId: x.kb_id, kind: x.kind, score: x.score });
-      if ((r.data ?? []).length < 1000) break;
-    }
-    if (error) {
-      console.log(`  試験の目録のつなぎの表が読めない（${error.message}）→ 手元の置き場`);
-      if (existsSync(LINKS_FILE)) Object.assign(links, JSON.parse(readFileSync(LINKS_FILE, "utf8")) as typeof links);
-    }
-    near = new Map(Object.entries(links).map(([pid, ls]) => [pid, ls.filter((l) => l.kind === "auto" || l.kind === "fixed").map((l) => ({ kb: String(l.kbId).slice(0, 8).toLowerCase(), sim: l.kind === "fixed" ? 1 : Number(l.score) || 0 }))]));
+    const links = await readLinks(sb);
+    near = new Map([...links.map].map(([pid, ls]) => [pid, ls.filter((l) => l.kind === "auto" || l.kind === "fixed").map((l) => ({ kb: l.kb, sim: l.kind === "fixed" ? 1 : l.score }))]));
     const all = [...near.values()].flat();
     const q = (p: number) => { const s = all.map((x) => x.sim).sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(3) : "-"; };
     console.log(`試験の目録のつなぎ: 問題 ${near.size}・つなぎ ${all.length}（近さ 中央 ${q(0.5)}・上位1割 ${q(0.9)}）`);
@@ -94,6 +110,45 @@ async function main() {
   if (!changed) { console.log("書く物なし（欄は今のまま）"); return; }
   writeFileSync(SPEC_FILE, JSON.stringify(spec, null, 1));
   console.log(`書いた: spec.json の decisions ${changed}問（problems.json は書かない＝問題の中身の hash は変えない）`);
+}
+
+/** 退役の見張り（#1623）: 退役した決めを持つ問題を数えて JSON と朝の1行に・--write-ledger で台帳の見直し待ち（夜だけ書く） */
+async function retiredWatch(sb: SupabaseClient, spec: Array<DecisionGold & { id: string } & Record<string, unknown>>): Promise<void> {
+  const kb = await loadKbSets(sb);
+  const links = await readLinks(sb);
+  const named = namedProblemsOf(kb.decisions);
+  // 近さは使わない（退役の判定は確かな持ち方だけ: 問題の文の id・本文の問題番号・欄・結んだつなぎ）
+  const rows = spec.map((p) => planProblem(p, { decisions: kb.decisions, retired: kb.retired, otherCurrent: kb.otherCurrent }, kb.byId8, named));
+  const field = alignByField(spec, kb.current, kb.retired);
+  const reviews = retiredReviews(rows, field, links.map, kb.retired, kb.current);
+  const autoLinks = retiredAutoLinks(links.map, kb.retired, kb.current);
+  const holding = new Set(reviews.flatMap((r) => r.problems.map((x) => x.id))).size;
+  const counts = { problems: spec.length, holding, retiredKb: reviews.length, retiredRead: kb.retired.size, autoLinks, links: links.rows, linksFrom: links.from };
+  const morning = retiredMorningLine(reviews, { problems: spec.length, retiredRead: kb.retired.size, autoLinks });
+  writeFileSync(RETIRED_FILE(), JSON.stringify({ at: new Date().toISOString(), counts, morning, reviews }, null, 1));
+  console.log(morning);
+  console.log(`記録: ${RETIRED_FILE()}（つなぎ ${links.rows}本・${links.from}）`);
+  const { data: open, error } = await sb.from("work_items").select("id, title, stage, next_step").like("title", `${RETIRED_LEDGER_PREFIX}%`).limit(500);
+  if (error) { console.log(`台帳を読めない（${error.message}）→ 台帳は触らない`); return; }
+  const plan = planRetiredLedger(reviews, (open ?? []) as Array<{ id: number; title: string; stage: string; next_step: string | null }>);
+  console.log(`台帳の計画: 作る ${plan.create.length}（${plan.create.map((c) => c.kb).join("・") || "-"}）・次の一手を更新 ${plan.update.length}・見直し済みで閉じる ${plan.close.length}`);
+  if (!flag("write-ledger")) { console.log("（--write-ledger で台帳に書く。今は書かない）"); return; }
+  const now = Date.now();
+  if (!writeHourOk(now)) { console.log("台帳は JST 22〜9時だけ書く（統括役の決め・auto-forecast.writeHourOk）＝今は書かない"); return; }
+  const iso = new Date(now).toISOString();
+  let wrote = 0;
+  for (const c of plan.create) {
+    const { error: e } = await sb.from("work_items").insert({
+      title: c.title, area: "試験", origin: "found_gap", requested_at: iso, stage: "todo", priority: 1, owner: "統括役",
+      requested_quote: "#1623 退役の見張り（試験の考え方の正本 ③ 正解は今の決めと合う・KB e6d3fb79・fb274b38）",
+      done_definition: `退役した決め ${c.kb} を持つ問題が 0（scripts/exam-problem-decisions.ts --retired-watch の晩の数え・流れの点検の「試験の考え方 ③」）`,
+      next_step: c.next.slice(0, 2000), kb_ids: c.kbIds,
+    });
+    if (e) console.log(`  作れない ${c.kb}: ${e.message}`); else wrote++;
+  }
+  for (const u of plan.update) { const { error: e } = await sb.from("work_items").update({ next_step: u.next.slice(0, 2000), updated_at: iso }).eq("id", u.id); if (e) console.log(`  更新できない #${u.id}: ${e.message}`); else wrote++; }
+  for (const c of plan.close) { const { error: e } = await sb.from("work_items").update({ stage: "done", done_at: iso, updated_at: iso, next_step: `見直し済み（${iso.slice(0, 16)}Z の退役の見張りで、退役した決め ${c.kb} を持つ問題が 0）` }).eq("id", c.id); if (e) console.log(`  閉じられない #${c.id}: ${e.message}`); else wrote++; }
+  console.log(`台帳に書いた: ${wrote}行`);
 }
 
 if (require.main === module) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });

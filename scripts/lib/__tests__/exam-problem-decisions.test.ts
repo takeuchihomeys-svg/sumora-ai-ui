@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   parseDecisionArg, checkProblemDecisions, explicitKbIdsOf, deriveDecisions, planProblem, namedProblemsOf, countPlan, alignByField, toField,
   decisionsGateOn, goldHas, NEAR_MIN_SIM, type ProblemDecision,
+  retiredReviews, retiredAutoLinks, retiredMorningLine, planRetiredLedger, retiredLedgerTitle, RETIRED_LEDGER_PREFIX,
 } from "../exam-problem-decisions";
 import { polarityAt, type KbDecision } from "../decision-exam-align";
 import { problemHash } from "../brain-exam-baseline";
@@ -123,6 +124,37 @@ t("足す入口3つが門を通す・表は門を通さず数だけ出す・数�
     && table.includes("試す決めの欄の無い新しい問題") && !table.includes("decisionGateRefusal")
     && audit.includes("alignByField(") && audit.includes('strength: "欄"');
 });
+
+// ── 退役の見張り（2026-12-24 W2 #1623・試験の考え方 ③）──
+{
+  const retired = new Map<string, string | null>([["aaaaaaaa", "bbbbbbbb"], ["cccccccc", null]]);
+  const current = new Set(["bbbbbbbb", "dddddddd"]);
+  const rows = [{ id: "q2", retired: [{ kb: "aaaaaaaa", by: "bbbbbbbb" }] }, { id: "q1", retired: [{ kb: "aaaaaaaa", by: "bbbbbbbb" }] }, { id: "q3", retired: [] }];
+  const field = { retired: [{ kb: "aaaaaaaa", problem: "q1", by: "bbbbbbbb" }, { kb: "cccccccc", problem: "q4", by: null }] };
+  const links = new Map([["q5", [{ kb: "cccccccc", kind: "fixed" }, { kb: "aaaaaaaa", kind: "auto" }]], ["q6", [{ kb: "aaaaaaaa", kind: "auto" }, { kb: "dddddddd", kind: "auto" }]]]);
+  const rv = retiredReviews(rows, field, links, retired, current);
+  t("退役の見張り: 決めごとにまとめ、持ち方（文の id・欄・結んだつなぎ）を残す・近さのつなぎは見直しに入れない", () =>
+    rv.length === 2 && rv[0].kb === "aaaaaaaa" && rv[0].by === "bbbbbbbb" && rv[0].problems.map((x) => x.id).join(",") === "q1,q2"
+    && rv[0].problems[0].via.join("・") === "文の id・欄" && rv[1].kb === "cccccccc" && rv[1].problems.map((x) => `${x.id}:${x.via.join("・")}`).join(",") === "q4:欄,q5:結んだつなぎ");
+  t("退役の見張り: 近さのつなぎの退役は本数だけ（現行の決めへのつなぎは数えない）", () => retiredAutoLinks(links, retired, current) === 2);
+  t("退役の見張り: 朝の1行に問題の数・決めごとの上書き先・見た範囲", () => { const l = retiredMorningLine(rv, { problems: 656, retiredRead: 189, autoLinks: 2 }); return l.includes(": 4問") && l.includes("aaaaaaaa→bbbbbbbb 2問") && l.includes("cccccccc→上書き先なし 2問") && l.includes("問題 656 を見た・退役の行 189 を読んだ") && l.includes("近さのつなぎの退役 2本"); });
+  t("退役の見張り: 0 の時も見た範囲を出す（見せかけの 0 と分ける）", () => retiredMorningLine([], { problems: 656, retiredRead: 189, autoLinks: 0 }).includes("0問（問題 656 を見た・退役の行 189 を読んだ）"));
+  const open = [
+    { id: 10, title: `${RETIRED_LEDGER_PREFIX}aaaaaaaa（→ bbbbbbbb）`, stage: "todo", next_step: "古い" },
+    { id: 11, title: `${RETIRED_LEDGER_PREFIX}eeeeeeee（→ ffffffff）`, stage: "todo", next_step: "x" },
+    { id: 12, title: `${RETIRED_LEDGER_PREFIX}cccccccc（→ 上書き先なし）`, stage: "done", next_step: "x" },
+    { id: 13, title: "関係ない行", stage: "todo", next_step: "x" },
+  ];
+  const plan = planRetiredLedger(rv, open);
+  t("台帳の計画: 開いた行が無い決め→作る（閉じた行はやり直しで作る）・ある→次の一手を更新・もう無い決め→見直し済みで閉じる・関係ない行は触らない", () =>
+    plan.create.map((c) => c.kb).join(",") === "cccccccc" && plan.create[0].title === retiredLedgerTitle(rv[1]) && plan.create[0].kbIds.includes("e6d3fb79")
+    && plan.update.map((u) => u.id).join(",") === "10" && plan.close.map((c) => c.id).join(",") === "11");
+  t("台帳の計画: 次の一手が同じなら更新しない（毎晩の書き込みを増やさない）", () => planRetiredLedger(rv, [{ ...open[0], next_step: planRetiredLedger(rv, []).create[0].next }]).update.length === 0);
+  t("晩の費用0の仕事が退役の見張りを台帳つきで流し、朝の1行が拾う", () => {
+    const jobs = readFileSync(join(__dirname, "..", "exam-night-jobs.ts"), "utf8"), morning = readFileSync(join(__dirname, "..", "morning-cache-lines.ts"), "utf8");
+    return /"scripts\/exam-problem-decisions\.ts", "--retired-watch", "--write-ledger"/.test(jobs) && morning.includes('"problem-decisions-retired.json"');
+  });
+}
 
 console.log(`exam-problem-decisions: ${ok} OK / ${ng} NG`);
 if (ng) process.exit(1);

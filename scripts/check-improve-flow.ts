@@ -25,6 +25,10 @@ import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
+// 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
+import { EXAM_THINKING_PRINCIPLES, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey } from "./lib/exam-thinking-canon";
+import { nightOutNameOf } from "./lib/night-out";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 const H = 3_600_000, D = 24 * H;
 const RUNNER_LOCKS = ["run.lock", "run-remote-1.lock", "run-remote-2.lock"] as const;
@@ -436,6 +440,75 @@ export async function settingsReachFacts(over: ReadonlyArray<{ switch_name: stri
   return { regionMiss: rm.miss.map((m) => ({ route: m.route, want: m.want, got: m.got, via: m.via })), regionOk: rm.ok, regionUnknown: rm.unknown, noCtx: noCtx ? noCtx.map((x) => ({ name: x.name, stage: x.stage, how: x.how })) : null, noCtxSeen };
 }
 
+// ── 試験の考え方の7つの原則の事実（2026-12-24 作業員W2 #1628・正本 scripts/lib/exam-thinking-canon.ts）────────────────
+//   読む物（軽い読みだけ・本文は読まない）: work_items の forecast_verdict（見込みのある行 約200）と exam_labels（スイッチのある行 約600）・
+//   設計知見の直近30日の現行の決めの id（約400）・手元の spec.json（約700KB）・exam-cache の JSON（試験の土台・試験の質・退役の見張り・決めと正解の点検）・
+//   近さの選びの記録（11MB＝中身は読まず書いた時刻だけ）・晩の出力（night-out の一番新しい晩の台本ごとの先頭の行）
+/** 晩の出力の先頭の行（「# 終わりの番号: 0・7秒・2026-12-23T13:31:45.355Z」）から終わりの番号と時刻 */
+export function nightOutHeadOf(body: string): { code: number | null; at: string | null } {
+  const m = body.match(/^# 終わりの番号: ([^・\r\n]*)・(.*)$/m);
+  if (!m) return { code: null, at: null };
+  const code = /^-?\d+$/.test(m[1].trim()) ? Number(m[1].trim()) : null;
+  const at = m[2].match(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/)?.[0] ?? null;
+  return { code, at };
+}
+const BIG_JSON_BYTES = 2_000_000;
+/** exam-cache の JSON を1つ読む（大きい物は中身を読まず書いた時刻だけ）。at＝JSON の at か書いた時刻 */
+export function readCacheJson(cache: string, name: string): { json: unknown; at: string | null; missing: string | null } {
+  const p = join(cache, name);
+  if (!existsSync(p)) return { json: null, at: null, missing: `${name} が無い` };
+  try {
+    const st = statSync(p);
+    const mtime = new Date(st.mtimeMs).toISOString();
+    if (st.size > BIG_JSON_BYTES) return { json: null, at: mtime, missing: null };
+    const j = JSON.parse(readFileSync(p, "utf8")) as { at?: unknown };
+    return { json: j, at: typeof j?.at === "string" ? j.at : mtime, missing: null };
+  } catch (e) { return { json: null, at: null, missing: `${name} を読めない（${e instanceof Error ? e.message.slice(0, 60) : String(e)}）` }; }
+}
+/** 数の元1つの読み（file＝書いた時刻・night＝一番新しい晩の台本の出力の先頭） */
+export function sourceRawOf(s: SourceSpec, cache: string, nightRoot = join(cache, "night-out")): SourceRaw {
+  if (s.kind === "file") { const r = readCacheJson(cache, s.name); return { at: r.at, missing: r.missing }; }
+  if (s.kind !== "night") return {};
+  try {
+    if (!existsSync(nightRoot)) return { night: null };
+    const night = readdirSync(nightRoot).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop() ?? null;
+    if (!night) return { night: null };
+    const f = join(nightRoot, night, `${nightOutNameOf([s.writer], new Set())}.txt`);
+    if (!existsSync(f)) return { night: null };
+    const fd = openSync(f, "r"); const buf = Buffer.alloc(2048); const n = readSync(fd, buf, 0, 2048, 0); closeSync(fd);
+    const h = nightOutHeadOf(buf.subarray(0, n).toString("utf8"));
+    return { night, code: h.code, at: h.at };
+  } catch { return { night: null }; }
+}
+export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), o: { cache?: string; root?: string } = {}): Promise<ExamThinkingFacts> {
+  const cache = o.cache ?? examCacheRoot();
+  const root = o.root ?? process.cwd();
+  const since = new Date(nowMs - 30 * D).toISOString();
+  const [fc, recent, attach] = await Promise.all([
+    fetchAllRowsResult<{ forecast_verdict: string | null }>((a, b) => sb.from("work_items").select("id, forecast_verdict").not("forecast_metric", "is", null).order("id").range(a, b), { label: "exam-thinking forecast" }),
+    fetchAllRowsResult<{ id: string }>((a, b) => sb.from("system_design_thinking").select("id").eq("is_current", true).or("priority.lte.1,tags.cs.{竹内さんの決定}").gte("created_at", since).order("id").range(a, b), { label: "exam-thinking decisions" }),
+    fetchAllRowsResult<{ exam_labels: string[] | null }>((a, b) => sb.from("work_items").select("id, exam_labels").not("switch_name", "is", null).order("id").range(a, b), { label: "exam-thinking ledger" }),
+  ]);
+  let spec: Array<Record<string, unknown>> | null = null;
+  try { const sp = join(root, "scripts", "brain-exam", "spec.json"); if (existsSync(sp)) spec = JSON.parse(readFileSync(sp, "utf8")) as Array<Record<string, unknown>>; } catch { spec = null; }
+  const j = (name: string) => readCacheJson(cache, name).json;
+  const built: Record<ExamPrincipleKey, PrincipleFact | null> = {
+    purpose_production: fc.error ? null : forecastFact(fc.data ?? []),
+    problems_from_decisions: recent.error || !spec ? null : decisionProblemFact((recent.data ?? []).map((r) => r.id), spec),
+    gold_current: retiredFact(j("problem-decisions-retired.json") as never, j("decision-exam-align.json") as never, spec?.length ?? null),
+    boundary_deep: foundationFact(j("exam-foundation.json") as never),
+    usable_only: qualityFact(j("exam-quality.json") as never),
+    connect_all: attach.error ? null : ledgerAttachFact(attach.data ?? []),
+    doubt_spread: { value: null, missing: "型の帳面（#1601）がまだ無い" },
+  };
+  const out: ExamThinkingFacts = {};
+  for (const p of EXAM_THINKING_PRINCIPLES) {
+    const f = built[p.key];
+    out[p.key] = f ? { ...f, sources: p.sources.map((s) => sourceRawOf(s, cache)) } : f;
+  }
+  return out;
+}
+
 export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): Promise<FlowFacts> {
   const local = localExamFacts(nowMs);
   const [watchQ, overQ, yumaQ, backlogQ, brainQ, dbLabelsQ, causesQ, servedBad] = await Promise.all([
@@ -471,6 +544,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     selfImproveFacts(sb).catch(() => null),
   ]);
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
+  const examThinking = await examThinkingFacts(sb, nowMs).catch(() => null);
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
   const cronUnlogged = cronUnlogged0?.length ? await recheckUnloggedCrons(sb, cronUnlogged0).catch(() => cronUnlogged0) : cronUnlogged0;
@@ -507,6 +581,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     gateTests: gateTestsFacts(),
     settingsReach,
     examBrainNull: localBrainNullFacts(nowMs),
+    examThinking,
     selfImprove,
   };
 }
@@ -520,12 +595,14 @@ export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], 
   const iso = new Date(nowMs).toISOString();
   const created: Array<{ id: number; flowId: string }> = [], closed: Array<{ id: number; flowId: string }> = [];
   const ownerOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.owner ?? "統括役";
+  // 2026-12-24 作業員W2（#1628）: 行が設計知見の頭8字を持つ時はそれを入れる（試験の考え方の原則の行＝e6d3fb79・fb274b38 ほか）
+  const kbOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.kb ?? ["9e0ef8e5", "ec8cb2ad", "c6a9eb08"];
   for (const c of plan.create) {
     const { data: row, error: e } = await sb.from("work_items").insert({
       title: c.title, area: "土台", origin: "found_gap", requested_at: iso, stage: "todo", priority: 0, owner: ownerOf(c.flowId),
       done_definition: `改善の流れの点検（scripts/check-improve-flow.ts）のこの行が緑になる: ${c.must}`.slice(0, 2000),
       next_step: `${c.next}（見つけた時: ${c.why}）`.slice(0, 2000),
-      kb_ids: ["9e0ef8e5", "ec8cb2ad", "c6a9eb08"],
+      kb_ids: kbOf(c.flowId),
     }).select("id").single();
     if (!e && row) created.push({ id: Number((row as { id: number }).id), flowId: c.flowId });
   }
