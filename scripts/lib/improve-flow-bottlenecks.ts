@@ -95,7 +95,7 @@ export type FlowFacts = {
    *  今の見込みの物差し（FORECAST_WATCH_TURNS が on＝watch:match_7d・off＝core:conductor_aix）とその quality_daily の n（8日）。読めなければ null */
   forecastHealth?: { metric: string; minN: number; past: number; pendingPast: number; thin: number; nDays: Array<{ day: string; n: number | null }> } | null;
   /** 繰り返す仕事（cron_run_logs の名前ごとの新しい回）。読めなければ null */
-  cronJobs?: Array<{ name: string; runs: CronRun[] }> | null;
+  cronJobs?: Array<{ name: string; runs: CronRun[]; /** 前の3日の同じ時刻（±1時間）に回っていた日の数（60回が20時間に収まる仕事だけ数える・読めなければ null）12/25 */ sameHourDays?: number | null }> | null;
   /** vercel.json の cron のうち cron_run_logs に名前が無い物（止まっても見えない仕事）。読めなければ null */
   cronUnlogged?: string[] | null;
   /** 記録の無い cron を route の文で分けた物（包んでいない／GET が無い＝405／包んだがまだ回っていない・2026-12-23 作業員W1 #1458）。無ければ分けずに出す */
@@ -752,7 +752,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     judge: (f) => {
       if (!f.cronJobs) return { state: "unknown", why: "繰り返す仕事の記録を読めなかった" };
       const unlogged = f.cronUnlogged ?? [];
-      const res = f.cronJobs.map((j) => ({ name: j.name, ...cronCadence(j.runs, f.nowMs) }));
+      const res = f.cronJobs.map((j) => ({ name: j.name, ...cronCadence(j.runs, f.nowMs, { sameHourDays: j.sameHourDays }) }));
       const md = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 9 * H).toISOString().slice(5, 16).replace("T", " ") : "—");
       const stale = res.filter((x) => x.state === "stale"), failing = res.filter((x) => x.state === "failing");
       const live = res.filter((x) => x.state === "ok" || x.state === "stale" || x.state === "failing").length;

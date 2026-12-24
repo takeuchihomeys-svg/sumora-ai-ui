@@ -21,6 +21,7 @@ import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
 import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact } from "./lib/improve-flow-bottlenecks";
 import { stationMapServable } from "../app/lib/station-miss-learn";
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
+import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
@@ -428,10 +429,18 @@ export async function cronFacts(sb: SupabaseClient, nowMs: number): Promise<Flow
     for (let k = 0; k < part.length; k++) {
       if (res[k].error) return null;
       const runs = cronRunsOf((res[k].data ?? []) as Array<{ started_at: string; finished_at: string | null; ok: boolean | null; only: string | null; trigger: string | null }>, nowMs);
-      out.push({ name: part[k], runs });
+      out.push({ name: part[k], runs, sameHourDays: needsSameHourProbe(runs) ? await sameHourDaysOf(sb, part[k], nowMs) : null });
     }
   }
   return out;
+}
+
+/** 2026-12-25 統括役（keep-warm の夜の誤った赤）: 前の3日の同じ時刻（±1時間）に回っていた日の数。索引 (cron_name, started_at) の1行の読み × 3。
+ *  読めなければ null（cronCadence は今まで通り一日中回る扱い＝止まりを見逃さない側） */
+async function sameHourDaysOf(sb: SupabaseClient, name: string, nowMs: number): Promise<number | null> {
+  const rs = await Promise.all(sameHourProbeWindows(nowMs, 3).map((w) => sb.from("cron_run_logs").select("started_at").eq("cron_name", name).is("result_json->>only", null).gte("started_at", w.from).lte("started_at", w.to).limit(1)));
+  if (rs.some((r) => r.error)) return null;
+  return rs.filter((r) => (r.data ?? []).length > 0).length;
 }
 
 /** 係の朝の1枚の印（conductor-marks/self-improve-last.json）を読む。無い・読めなければ null。ok・tries が無い古い形はそれぞれ null */
