@@ -99,3 +99,31 @@ export function shadowConversationStopWhy(messages: ReadonlyArray<{ text?: strin
   if (cut.cutAt != null) return `申込の書類・個人の値の通がある（${cut.reason}）`;
   return null;
 }
+
+// ─── 2026-12-24 作業員W1（統括役の頼み・SHADOW_MASK_APPLY_DOCS 既定 off）: 申込の書類の門を竹内さんの決め 414dc9d4 に揃える ───────────
+//   414dc9d4「申込中の所の情報は伏せてから DeepSeek に渡す — 網に当たったら Claude に戻すのではなく、まず値を伏せて渡し、伏せきれない時だけ Claude」。
+//   off（今まで）: 会話に申込の書類・個人の値の通が1通でもあれば（shadowConversationStopWhy）その会話は影で回さない（14日 309番・16会話）。
+//   on: 会話の門では止めず、出口（llm-alt-provider の影の道＝shadowDsMaskBody）で伏せてから渡す。伏せ方は新しく作らない＝
+//     本番の DeepSeek の道（414dc9d4 の REAPPLY_MASK_INSTEAD）と同じ maskAltBody（申込フォームの束・欄の値・生年月日・年収・勤務先・書類の読み取り・携帯・メール）に、
+//     影が前から当てている maskPII・当事者の名前の伏せと網（伏せきれない値・名前の残り・個人の値・審査の事情）を重ねる。
+//     伏せきれない番は影では回さない（Claude にも回さない＝費用を増やさない）。どちらの番にも印を付ける:
+//       回した番: on_marks に SHADOW_APPLY_DOCS_MASKED_MARK ／ 伏せきれず止めた番: error を SHADOW_MASK_STOP_PREFIX＋止めた理由（pii_stop を言い直す）
+//   名前が2字に満たない番（shadowPartyNames の stop）は今まで通り回さない（伏せると本文を壊す＝伏せきれない）
+export const SHADOW_APPLY_DOCS_MASKED_MARK = "gate:apply_docs_masked";
+export const SHADOW_MASK_STOP_PREFIX = "ds_mask_stop: ";
+/** 申込の書類の門: why（shadowConversationStopWhy の理由）と SHADOW_MASK_APPLY_DOCS から、回さない理由（skip）か、伏せて回すか（masked）を決める */
+export function shadowApplyDocsGate(why: string | null, maskOn: boolean): { skip: string | null; masked: boolean } {
+  if (!why) return { skip: null, masked: false };
+  return maskOn ? { skip: null, masked: true } : { skip: why, masked: false };
+}
+/** 伏せて回した番の行の印（error と on_marks）。masked でない番・行は1字も変えない */
+export function shadowApplyDocsRowMark<R extends { error?: unknown; on_marks?: unknown }>(row: R, masked: boolean): R {
+  if (!masked) return row;
+  const err = typeof row.error === "string" ? row.error : null;
+  if (err) {
+    const m = err.match(/pii_stop:\s*(.*)$/);
+    return m ? { ...row, error: `${SHADOW_MASK_STOP_PREFIX}${m[1]}`.slice(0, 200) } : row;
+  }
+  const marks = Array.isArray(row.on_marks) ? (row.on_marks as unknown[]).map(String) : [];
+  return marks.includes(SHADOW_APPLY_DOCS_MASKED_MARK) ? row : { ...row, on_marks: [...marks, SHADOW_APPLY_DOCS_MASKED_MARK] };
+}

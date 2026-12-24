@@ -25,7 +25,7 @@ import { isTestOnlyConversation, YUMA_CONVERSATION_ID } from "@/app/lib/test-con
 import { isPostApplyStatus, altProviderInstalledAnywhere, shadowDeepseekTarget, BRAIN_SHADOW_ACTION_SUFFIX } from "@/app/lib/llm-alt-provider";
 import { claudeUsageUsd, altUsageUsd } from "@/app/lib/llm-price";
 import { actionCodeOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, pickShadowTargetsByMarks, SHADOW_PER_TURN_MAX, SHADOW_NO_MARK_NAME, shadowSkipRowName, shadowOutMarksOf, shadowFlipOf, shadowDiffersOf, shadowRunsPerTurn, SHADOW_FLIP_PER_TURN_MAX, shadowMatchMarks, shadowRowMarksOf, pickStarvedExtra, type ShadowTarget, type ShadowMetaLite, type ShadowProvider } from "@/app/lib/brain-shadow";
-import { shadowConversationStopWhy, shadowPartyNames } from "@/app/lib/brain-shadow-pii";
+import { shadowConversationStopWhy, shadowPartyNames, shadowApplyDocsGate, shadowApplyDocsRowMark } from "@/app/lib/brain-shadow-pii";
 import { isKnownStation } from "@/app/lib/osaka-geo";
 
 export const brainShadowCompareOn = () => stagedOn("BRAIN_SHADOW_COMPARE", process.env, STAGE_OFF);
@@ -42,6 +42,8 @@ export const shadowDsSkipLabelOn = () => stagedOn("SHADOW_DS_SKIP_LABEL", proces
 // 2026-12-24 作業員W1（統括役の頼み・30本が0回の穴・決まりは brain-shadow.ts）: 当てる印に本番の off の印も足す／直近7日で一番回っていない当たりを1つ足す（どちらも既定 off）
 export const shadowMarksFromOffOn = () => stagedOn("SHADOW_MARKS_FROM_OFF", process.env, STAGE_OFF);
 export const shadowStarvedSlotOn = () => stagedOn("SHADOW_STARVED_SLOT", process.env, STAGE_OFF);
+// 2026-12-24 作業員W1（414dc9d4・既定 off）: 申込の書類の通がある会話を、門で止めずに出口で伏せてから回す（決まりは brain-shadow-pii.ts の shadowApplyDocsGate）
+export const shadowMaskApplyDocsOn = () => stagedOn("SHADOW_MASK_APPLY_DOCS", process.env, STAGE_OFF);
 const TOTAL_TIMEOUT_MS = 150_000;
 const TOTAL_TIMEOUT_DS_MS = 200_000;
 /** DeepSeek に1回も回らなかった時に止める（この入れ物＝実行の単位の間） */
@@ -133,6 +135,7 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
   const deadline = <T>(p: Promise<T>) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), Math.max(1000, limitMs - (Date.now() - t0))))]);
   const notes: BrainShadowCtx[] = [];
   let names: string[] = [];
+  let applyDocsMasked = false; // SHADOW_MASK_APPLY_DOCS で門を通した番（行に印を付ける）
   const shadowOf = (preflight: boolean): BrainShadowCtx => { const c: BrainShadowCtx = { readOnly: true, preflight, provider: ds ? "deepseek" : null, names }; notes.push(c); return c; };
   try {
     if (ds) {
@@ -143,7 +146,10 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
       const why = shadowConversationStopWhy(await conversationTexts(o.conversationId));
       // 当事者の名前（表示名・呼び名）を出口の伏せに渡す（brain-core の伏せと二重の鍵）
       const { data: cv } = await supabase.from("conversations").select("customer_name, call_name").eq("id", o.conversationId).maybeSingle();
-      if (why) { row.error = `ds_skip: ${why}`.slice(0, 200); row.switch_name = shadowSkipRowName(String(row.switch_name), { multi: !!multi, on: runWithSwitchStage(base, () => shadowDsSkipLabelOn()) }); return; }
+      // SHADOW_MASK_APPLY_DOCS（既定 off）: on の時は申込の書類の通があっても止めず、出口（llm-alt-provider の影の道・shadowDsMaskBody）で伏せてから回す。伏せきれない番は出口が送らずに止める（Claude に戻さない）
+      const docGate = shadowApplyDocsGate(why, runWithSwitchStage(base, () => shadowMaskApplyDocsOn()));
+      applyDocsMasked = docGate.masked;
+      if (docGate.skip) { row.error = `ds_skip: ${docGate.skip}`.slice(0, 200); row.switch_name = shadowSkipRowName(String(row.switch_name), { multi: !!multi, on: runWithSwitchStage(base, () => shadowDsSkipLabelOn()) }); return; }
       // 2026-12-06 統括役の決め: 当事者の名前は前後の字に関係なく伏せる。駅名・この会話の物件名と完全に同じ名前だけ外す。伏せきれない（2字に満たない）時は回さない
       const [{ data: sp }, { data: pp }] = await Promise.all([
         supabase.from("sent_properties").select("property_name").eq("conversation_id", o.conversationId).limit(500),
@@ -258,7 +264,9 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
     if (ds) row.usd = Math.round(notes.reduce((a, c) => a + (c.ds?.usd ?? 0), 0) * 1e5) / 1e5;
     else { try { row.usd = Math.round((await usdBetween(o.conversationId, startedIso, new Date().toISOString())) * 1e5) / 1e5; } catch { row.usd = 0; } }
     // 1本目が比べられなかった番（off が無い）は足した対象も比べない（off を共有しているため）
-    const extraOut: Array<Record<string, unknown>> = row.error ? [] : extraRows.map((er) => { const { __onMeta: _m, __onMeta2: _m2, ...rest } = er; void _m; void _m2; return { ...rest, ms: row.ms }; });
+    // SHADOW_MASK_APPLY_DOCS で門を通した番: 回せた行は on_marks に印・伏せきれず止めた行は error を ds_mask_stop: に言い直す（off の時は1字も変えない）
+    Object.assign(row, shadowApplyDocsRowMark(row, applyDocsMasked));
+    const extraOut: Array<Record<string, unknown>> = row.error ? [] : extraRows.map((er) => { const { __onMeta: _m, __onMeta2: _m2, ...rest } = er; void _m; void _m2; return shadowApplyDocsRowMark({ ...rest, ms: row.ms }, applyDocsMasked); });
     const { error } = await supabase.from("shadow_brain_runs").insert([row, ...extraOut]);
     if (error) console.warn("[brain-shadow] 記録に失敗:", error.message);
     console.log(JSON.stringify({ tag: "brain-shadow", conv: o.conversationId.slice(0, 8), sw: row.switch_name, multi: multi ? candidates.length : undefined, extra: extraOut.length ? extraOut.map((r) => r.switch_name) : undefined, provider, flip: flipGuard || undefined, marked: row.marked ?? false, differs: row.differs ?? null, usd: row.usd, ms: row.ms, error: row.error ?? null, action_suffix: ds ? BRAIN_SHADOW_ACTION_SUFFIX : null }));
