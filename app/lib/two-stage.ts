@@ -29,6 +29,7 @@ import { askPartsSplitOn } from "./ask-parts"; // 11/13 作業員7b: T4 は BRAI
 import { moveInAboutDirect } from "./aix-movein-about";
 import { overrideDemoted } from "./override-demote"; // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off）
 import { viewingOtherApplicationDirection } from "./viewing-other-application"; // 2026-12-23 作業員W1（#1432・b474e476）
+import { estimatePromiseFirstOn } from "./estimate-promise-first"; // 2026-12-24 作業員W1（#1491・ce45f2ac・ESTIMATE_PROMISE_FIRST 既定 off）
 /** 2026-11-13 作業員7b: ブレインの約束の about が search_condition の時は、AIX の欄が物件確認したでもピックアップの約束にする（既定 off） */
 export function twoStageKindFromAboutOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.TWO_STAGE_KIND_FROM_ABOUT ?? "").trim().toLowerCase() === "on";
@@ -222,6 +223,9 @@ export function answerableDirectAix(v: TwoStageVerdict | null, i: Pick<TwoStageI
     if (/check_question/.test(v.source)) return null;
     if (/\(check\)$/.test(v.source) && /ack_to_check/.test(i.decisionSource ?? "") && !i.asksCost) return null;
   }
+  // 2026-12-24 作業員W1（#1491・竹内さんの決め ce45f2ac「初期費用はどれくらい？」「見積も見せて」は、返信（作成してお送りします）→あとで AIX【見積書】・ESTIMATE_PROMISE_FIRST 既定 off）:
+  //   見積の2段の約束（こちらが送った物件）は AIX【見積書送る】の直接にしない（約束の返信のまま）。持ち込み（brought_estimate）は上の線の持ち物なので触らない
+  if (v.kind === "estimate" && !/\(brought_/.test(v.source) && estimatePromiseFirstOn(env)) return null;
   return v.kind === "estimate" ? "estimate_sheet" : "property_check_result";
 }
 /** brain-core が使う形: 2段の約束の返信（verdict）か、AIX 直接（direct＝AIX のキー・coreSource＝元の2段の出所）か */
