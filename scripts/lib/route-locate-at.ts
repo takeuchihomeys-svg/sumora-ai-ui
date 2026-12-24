@@ -33,7 +33,7 @@ export function cutAt(input: CustomerStateInput, t: number): CustomerStateInput 
 
 /** T（直前のお客様の連投の最後＋1秒）の地図の位置（audit-apply-route-map と同じ当て方）
  *  2026-12-25 作業員W2（#1682 段1・追客の番）: o.lastStaffAt＝最後の通がこちらの時のこちらの通の時刻（本番 brain-core の lastStaffAtIfStaffLast と同じ・分かれ道「音信不通」を開く）。既定 null＝前と同じ */
-export function locateAt(input: CustomerStateInput, T: number, envV2: boolean, o: { farMoveIn?: boolean; lastStaffAt?: string | null } = {}): { loc: ApplyRouteLocation; loc2: ApplyRouteLocation; loc3: ApplyRouteLocation; loc4: ApplyRouteLocation; rt: string | null; detail: string | null; turnText: string; sub1: string | null; sub2: string | null } {
+export function locateAt(input: CustomerStateInput, T: number, envV2: boolean, o: { farMoveIn?: boolean; lastStaffAt?: string | null } = {}): { loc: ApplyRouteLocation; loc2: ApplyRouteLocation; loc3: ApplyRouteLocation; loc4: ApplyRouteLocation; rt: string | null; detail: string | null; turnText: string; sub1: string | null; sub2: string | null; upcoming: { ymd: string | null } | null } {
   const cut = cutAt(input, T);
   const ledger = buildActionLedger({ recentAixRows: cut.aixRows, messages: cut.messages.map((m) => ({ sender: m.sender, text: m.text ?? "", createdAt: m.createdAt, isAix: m.isAix, lineMessageId: m.lineMessageId })), lineTasks: cut.lineTasks, recordedFacts: cut.recordedFacts, now: T });
   const state = resolveCustomerState({ ...cut, ledger });
@@ -68,5 +68,6 @@ export function locateAt(input: CustomerStateInput, T: number, envV2: boolean, o
   const loc3 = withRefinedNext(loc, { routeType: rt, upcomingViewingYmd: state.upcomingViewing?.ymd ?? null, nowMs: T }, { APPLY_ROUTE_NEXT_BY_TURN: "on", APPLY_ROUTE_ACK_SETUP_NOT_TODAY: "on" });
   // ②（APPLY_ROUTE_GREETING_SENT_SKIP=on）も足した次の一手（今日もう当日のご挨拶を送ったか＝番の時点の AIX の行）
   const loc4 = withRefinedNext(loc, { routeType: rt, upcomingViewingYmd: state.upcomingViewing?.ymd ?? null, greetingSentToday: greetingSentTodayOf(cut.aixRows, T), nowMs: T }, { APPLY_ROUTE_NEXT_BY_TURN: "on", APPLY_ROUTE_ACK_SETUP_NOT_TODAY: "on", APPLY_ROUTE_GREETING_SENT_SKIP: "on" });
-  return { loc, loc2, loc3, loc4, rt, detail: state.stageDetail ?? null, turnText, sub1: matchSubstateOf(turnText, {})?.id ?? null, sub2: matchSubstateOf(turnText, { ROUTE_SUBSTATE_NET_V2: "on" })?.id ?? null };
+  // 2026-12-25 作業員W2（W1 の頼み3・全部の記録の daysToViewing）: 番の時点 T の「これからの内覧」（済み・取りやめでない今日以降の一番早い予定）の日。無ければ null・日が分からない予定は ymd null
+  return { loc, loc2, loc3, loc4, rt, detail: state.stageDetail ?? null, turnText, sub1: matchSubstateOf(turnText, {})?.id ?? null, sub2: matchSubstateOf(turnText, { ROUTE_SUBSTATE_NET_V2: "on" })?.id ?? null, upcoming: state.upcomingViewing ? { ymd: state.upcomingViewing.ymd ?? null } : null };
 }

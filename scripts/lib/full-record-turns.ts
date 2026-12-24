@@ -7,6 +7,11 @@
 //   2026-12-25 1時 W2（統括役の点検 7つ・DB で1つずつ確かめた）: ①押した AIX の二重を落とす（dedupePressedAix）②追客の番（こちらの通の後 24時間以上お客様の返事が無く続けた送信）を
 //   前の番に混ぜずに番にする・吹き出し／番／会話の3つで数える ③番の場面は答え（押した AIX の種類）から作らずお客様の束の文から（turnSceneOf）
 //   ④地図に当てる材料から今の値（会話の状態・ブレインの段階 等）を外す（preTurnStateInput）⑤主の物差し（Wilson の幅）と台帳の見込みの欄・前と後の番ごとの答え合わせ
+//   2026-12-25 5時 W2（W1 の頼み3・作戦の表 #1681 が番の型と内覧までの日で引く）: 番ごとに2つ足す（どちらも地図に当てない番＝対象外・穴は null）
+//   ・routeType＝その番のお客様の発言の型（app/lib/brain-route-type.routeTypeOf。locateAt が地図に当てる時と同じ入力＝束の文・前のこちらの通・受けだけか＝本番 brain-core と同じ形）。拾えない番は null
+//   ・daysToViewing＝その番の時刻から見た、これからの内覧の日までの日数（今日=0・明日=1）。番の時刻＝地図に当てた時刻 T（お客様の最後の通の1秒後・追客の番はこちらの通の1秒前）の JST の日。
+//     これからの内覧＝customer-state の upcomingViewing（済み・取りやめでない今日以降の一番早い予定）。過ぎた予定は null（upcomingViewing は今日より前の予定を持たない＝負の数は出ない・
+//     daysToViewingOf も負なら null）。今日の予定は時刻が過ぎていても 0（日で見る）。内覧が無い・日が分からない（待ち合わせの文で日付が読めない）番も null
 import { closeKindOf, handInviteOf, HAND_INVITE_AFTER_AIX_MS } from "./guide-measure";
 // 2026-12-25 W2（統括役の決め1「guideTurnsOf を fullTurnsOf に揃える」）: 番の切り方は turn-segments（地図の監査 guideTurnsOf の fullTurns と同じ正本）
 import { turnSegmentsOf, FOLLOWUP_GAP_MS } from "./turn-segments";
@@ -186,6 +191,19 @@ export function aimOfAct(act: string, handInvite?: string | null): string[] {
   if (handInvite === "invite_viewing" && !out.includes("内覧")) out.push("内覧");
   return out;
 }
+
+/** 番の時刻 atMs（JST の日）から内覧の日 ymd（YYYY-MM-DD）までの日数。今日=0・明日=1。ymd が無い・読めない・過ぎた（負）は null（頭の注の daysToViewing） */
+export function daysToViewingOf(ymd: string | null | undefined, atMs: number): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd ?? ""));
+  if (!m || !Number.isFinite(atMs)) return null;
+  const v = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (!Number.isFinite(v)) return null;
+  const today = Math.floor((atMs + 9 * H) / 86_400_000) * 86_400_000;
+  const d = Math.round((v - today) / 86_400_000);
+  return d >= 0 ? d : null;
+}
+/** daysToViewing の数えの箱（summary 用） */
+export function daysToViewingBucket(d: number | null): string { return d == null ? "（なし）" : d === 0 ? "当日" : d === 1 ? "翌日" : d <= 3 ? "2〜3日" : d <= 7 ? "4〜7日" : "8日以上"; }
 
 /** その時の材料の欠け（表ごとの最初の行の時刻より前の番は、その材料が無い＝今のブレインで解かせても同じ材料にならない） */
 export function materialGapsAt(atMs: number, firstAt: Readonly<Record<string, string | null>>): string[] {

@@ -1,7 +1,10 @@
 // npx tsx scripts/lib/__tests__/full-record-turns.test.ts
 // 2026-12-25 作業員W2（台帳 #1682 段1・KB b8746c44）: 全部の記録の番・合図・めがけた所・結末・記録の割り当て（作った文だけ・本番の本文は使わない）
 import assert from "node:assert/strict";
-import { fullTurnsOf, customerSignalsOf, applyIntentOf, SIGNALS, monthsAheadOf, aimOfAct, materialGapsAt, convEndOf, nextMilestoneOf, assignRecords, compressSeq, majorityOf, dedupePressedAix, turnSceneOf, preTurnStateInput, yardOf, forecastFieldsOf, pairedAgreeDiff, unitCountsOf, FOLLOWUP_GAP_MS, FULL_RECORD_METRIC, type FMsg } from "../full-record-turns";
+import { fullTurnsOf, customerSignalsOf, applyIntentOf, SIGNALS, monthsAheadOf, aimOfAct, materialGapsAt, convEndOf, nextMilestoneOf, assignRecords, compressSeq, majorityOf, dedupePressedAix, turnSceneOf, preTurnStateInput, yardOf, forecastFieldsOf, pairedAgreeDiff, unitCountsOf, FOLLOWUP_GAP_MS, FULL_RECORD_METRIC, daysToViewingOf, daysToViewingBucket, type FMsg } from "../full-record-turns";
+import { locateAt } from "../route-locate-at";
+import { routeTypeOf } from "../../../app/lib/brain-route-type";
+import { isAckOnlyTurn } from "../../../app/lib/ack-topic-scope";
 import type { CustomerStateInput } from "../../../app/lib/customer-state";
 import { guideTurnsOf } from "../guide-measure";
 
@@ -190,6 +193,42 @@ t("点検 2: 吹き出し（行）・番・会話の3つの数", () => {
   const u = unitCountsOf(recs, ["c1|0", "c1|0", "c2|3", "c1|0", null]);
   assert.deepEqual(u.sent_line, { records: 4, turns: 2, convs: 3, outside: 1 });
   assert.deepEqual(u.pressed_aix, { records: 1, turns: 1, convs: 1, outside: 0 });
+});
+
+// 2026-12-25 W2（W1 の頼み3）: 番ごとの routeType と daysToViewing
+t("内覧までの日数: JST の日で数える（今日=0・日付の境の前後）・過ぎた予定と読めない日は null", () => {
+  const jst = (s: string) => Date.parse(`${s}+09:00`);
+  assert.equal(daysToViewingOf("2026-12-26", jst("2026-12-25T23:30:00")), 1, "23:30 は前の日＝翌日の予定は 1");
+  assert.equal(daysToViewingOf("2026-12-26", jst("2026-12-26T00:10:00")), 0, "日付が変われば当日＝0（UTC ではまだ 12/25）");
+  assert.equal(daysToViewingOf("2026-12-26", jst("2026-12-26T18:00:00")), 0, "今日の予定は時刻が過ぎていても 0");
+  assert.equal(daysToViewingOf("2027-01-02", jst("2026-12-30T09:00:00")), 3, "年をまたいでも日で数える");
+  assert.equal(daysToViewingOf("2026-12-24", jst("2026-12-25T10:00:00")), null, "過ぎた予定は負の数でなく null");
+  for (const bad of [null, undefined, "", "日時は履歴で確認"]) assert.equal(daysToViewingOf(bad, jst("2026-12-25T10:00:00")), null);
+  assert.deepEqual([null, 0, 1, 2, 3, 4, 7, 8].map(daysToViewingBucket), ["（なし）", "当日", "翌日", "2〜3日", "2〜3日", "4〜7日", "4〜7日", "8日以上"]);
+});
+
+t("地図に当てる時の内覧の日と番の型: locateAt が番の時点の upcomingViewing と本番と同じ入力の routeTypeOf を返す", () => {
+  const jstIso = (s: string) => new Date(Date.parse(`${s}+09:00`)).toISOString();
+  const msgs = [
+    { sender: "staff", text: "内覧の日時と待ち合わせ場所をお送りします", createdAt: jstIso("2026-12-20T10:00:00") },
+    { sender: "customer", text: "当日は何を持っていけばいいですか？", createdAt: jstIso("2026-12-25T10:00:00") },
+  ];
+  const base: CustomerStateInput = { status: null, messages: msgs, aixRows: [], recordedFacts: [], viewingHistory: [], sentProperties: [], lineTasks: [] };
+  const T = Date.parse(`2026-12-25T10:00:01+09:00`);
+  const vh = (date: string, status = "scheduled") => ({ scheduled_date: date, scheduled_time: "14:00", status, property_name: "テスト館 101", created_at: jstIso("2026-12-20T10:00:00") });
+  const r = locateAt({ ...base, viewingHistory: [vh("2026-12-27")] }, T, false);
+  assert.deepEqual(r.upcoming, { ymd: "2026-12-27" });
+  assert.equal(daysToViewingOf(r.upcoming?.ymd ?? null, T), 2);
+  assert.equal(r.rt, routeTypeOf({ customerText: "当日は何を持っていけばいいですか？", prevStaffText: "内覧の日時と待ち合わせ場所をお送りします", ackOnly: isAckOnlyTurn("当日は何を持っていけばいいですか？") }), "型は本番 brain-core と同じ入力（束の文・前のこちらの通・受けだけか）");
+  // 番の時刻より前の予定（過ぎた予定）は upcoming に入らない＝daysToViewing は null（負の数は出ない）
+  const past = locateAt({ ...base, viewingHistory: [vh("2026-12-23")] }, T, false);
+  assert.equal(past.upcoming, null);
+  assert.equal(daysToViewingOf(past.upcoming?.ymd ?? null, T), null);
+  // 予定が無い会話
+  assert.equal(locateAt(base, T, false).upcoming, null);
+  // 番の時刻より後に作られた予定は、番の時点ではまだ無い（cutAt）
+  const later = locateAt({ ...base, viewingHistory: [{ ...vh("2026-12-27"), created_at: jstIso("2026-12-25T12:00:00") }] }, T, false);
+  assert.equal(later.upcoming, null);
 });
 
 console.log(`\n${n} ok`);
