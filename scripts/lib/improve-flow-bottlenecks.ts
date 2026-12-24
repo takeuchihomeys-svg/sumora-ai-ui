@@ -105,10 +105,12 @@ export type SelfImproveFacts = { lastOkAt: string | null; failsSinceOk: number |
 /** kb＝台帳に入れる時の設計知見の頭8字（無ければ流れの点検の決め 9e0ef8e5 ほか・check-improve-flow の syncFlowLedger） */
 /** 判定。stopped（任意）＝点検が動いていない（数の元が無い・止まった・直近の出力が0）＝段の行（members）が使う・この行の赤緑は変えない（12/24 W2 #1628 PDCA） */
 export type FlowJudgement = { state: FlowState; why: string; stopped?: boolean };
-/** members と judgeMembers（任意・12/24 W2 #1628 PDCA）: 他の行の判定から決める行（試験の PDCA の段の行）。judgeFlow の2回目に、members の順の結果（無い id は undefined）で決める */
+/** members と judgeMembers（任意・12/24 W2 #1628 PDCA）: 他の行の判定から決める行（試験の PDCA の段の行）。judgeFlow の2回目に、1回目の結果を id で引いて決める（無い id は undefined）。
+ *  deferTo（任意）: 同じ数を見る別の行の id。その行が正本（rows）にあれば、この行は結果に出さない（同じ数を2回赤にしない・台帳もその行の1本）。無ければこの行が自分で判定する（合流の順に強い） */
 export type FlowRow = {
   id: string; label: string; must: string; owner: string; next: string; kb?: string[]; judge: (f: FlowFacts) => FlowJudgement;
-  members?: ReadonlyArray<string>; judgeMembers?: (rs: ReadonlyArray<FlowResult | undefined>, f: FlowFacts) => FlowJudgement;
+  members?: ReadonlyArray<string>; judgeMembers?: (get: (id: string) => FlowResult | undefined, f: FlowFacts) => FlowJudgement;
+  deferTo?: string;
 };
 export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string; stopped?: boolean };
 
@@ -734,10 +736,12 @@ export function judgeFlow(f: FlowFacts, rows: ReadonlyArray<FlowRow> = IMPROVE_F
     try { j = run(); } catch (e) { j = { state: "unknown", why: `判定できない（${e instanceof Error ? e.message : String(e)}）` }; }
     return { id: r.id, label: r.label, state: j.state, why: j.why, owner: r.owner, next: r.next, ...(j.stopped != null ? { stopped: j.stopped } : {}) };
   };
-  // 1回目: ふつうの行。2回目: 他の行から決める行（judgeMembers・members の行の結果で・段の行どうしは見ない）
-  const first = rows.map((r) => (r.judgeMembers ? null : resultOf(r, () => r.judge(f))));
+  // 任せた行（deferTo の行が正本にある）は出さない。1回目: ふつうの行。2回目: 他の行から決める行（judgeMembers・1回目の結果を id で引く・段の行どうしは見ない）
+  const present = new Set(rows.map((r) => r.id));
+  const live = rows.filter((r) => !(r.deferTo && r.deferTo !== r.id && present.has(r.deferTo)));
+  const first = live.map((r) => (r.judgeMembers ? null : resultOf(r, () => r.judge(f))));
   const byId = new Map(first.filter((x): x is FlowResult => !!x).map((x) => [x.id, x] as const));
-  return rows.map((r, i) => first[i] ?? resultOf(r, () => r.judgeMembers!((r.members ?? []).map((id) => byId.get(id)), f)));
+  return live.map((r, i) => first[i] ?? resultOf(r, () => r.judgeMembers!((id) => byId.get(id), f)));
 }
 
 /** 台帳の題（題の頭で重ねない＝毎朝同じ題なら next_step だけ更新される） */

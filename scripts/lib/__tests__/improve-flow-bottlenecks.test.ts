@@ -60,7 +60,9 @@ const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
 t("全部そろえば全部緑（数の元がまだ無い試験の考え方の原則だけは赤）", () => assert.deepEqual(judgeFlow(green).filter((r) => r.state !== "ok" && !NO_SOURCE_YET.has(r.id)).map((r) => r.id), []));
 t("数の元がまだ無い原則は事実がそろっても赤（点検が無い＝見られていない）", () => { for (const id of NO_SOURCE_YET) { const r = st(green, id); assert.equal(r.state, "bad"); assert.ok(r.why.includes("点検の元がまだ無い")); } });
-t("試験の考え方の原則の事実を集めていない時は ？（赤にしない）", () => { const f = { ...green, examThinking: undefined }; for (const p of EXAM_THINKING_PRINCIPLES) if (!NO_SOURCE_YET.has(examThinkingFlowId(p))) assert.equal(st(f, examThinkingFlowId(p)).state, "unknown"); });
+// 12/24 19時半 W2（#1628）: 別の行に任せた原則（sameAs＝W1 の forecast_judgeable）は、その行が正本にあれば結果に出ない＝ここでは見ない
+const DEFERRED = new Set(EXAM_THINKING_PRINCIPLES.filter((p) => p.sameAs && IMPROVE_FLOW_BOTTLENECKS.some((r) => r.id === p.sameAs)).map(examThinkingFlowId));
+t("試験の考え方の原則の事実を集めていない時は ？（赤にしない）", () => { const f = { ...green, examThinking: undefined }; for (const p of EXAM_THINKING_PRINCIPLES) if (!NO_SOURCE_YET.has(examThinkingFlowId(p)) && !DEFERRED.has(examThinkingFlowId(p))) assert.equal(st(f, examThinkingFlowId(p)).state, "unknown"); });
 t("id は重ならない（朝の1枚と台帳の題の鍵）", () => assert.equal(new Set(IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id)).size, IMPROVE_FLOW_BOTTLENECKS.length));
 // 12/23 の実物 ①: ROLLOUT_WATCH が env に無く、見張りが一度も判断していなかった（表の pct は32本）
 t("実物①: 見張りの記録が無く表に pct がある＝赤", () => assert.equal(st({ ...green, watch: { day: null, mode: null, names: null, judged: null } }, "watch_running").state, "bad"));

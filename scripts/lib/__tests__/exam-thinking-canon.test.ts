@@ -79,7 +79,7 @@ t("原則3: 見える範囲が狭い 0 は信じない（古い spec で数え�
 });
 t("原則7: 数の元がまだ無い（型の帳面 #1601）＝事実があっても赤", () => { const p = P.find((x) => x.key === "doubt_spread")!; assert.equal(principleVerdict(p, factAt(p, 9), NOW).state, "bad"); assert.ok(principleVerdict(p, undefined, NOW).why.includes("#1601")); });
 t("判定は流れの点検の判定に乗る（judgeFlow で同じ答え）", () => {
-  const p = P[0];
+  const p = P.find((x) => !x.sameAs && !x.sources.some((s) => s.kind === "none"))!; // 任せた原則（sameAs）は W1 の行が合流すると結果に出ない
   const f = { nowMs: NOW, examThinking: { [p.key]: factAt(p, 0.01) } } as unknown as FlowFacts;
   assert.equal(judgeFlow(f).find((r) => r.id === examThinkingFlowId(p))!.state, "bad");
 });
@@ -91,14 +91,14 @@ t("原則1: 判定率＝幅の中・下・上 ／ 全部（線を見る数は今
   assert.ok(f.sub![0].note!.includes("当たり 1") && f.sub![0].note!.includes("下に外れ 1"), f.sub![0].note);
 });
 // 12/24 19時 W2（#1628・統括役「原則1の行は判定できた／細い／待ちを分けて出す」）
-t("原則1: 判定できた／細い（最後の突き合わせの n が MIN_N 未満・数が出なかった・thin の印）／待ち（窓の前・窓の後）に分ける・3つの和は全部", () => {
+t("原則1: 判定できた／細い（最後の突き合わせの n が MIN_N 未満・数が出なかった・W1 の細いの印）／待ち（窓の前・窓の後）に分ける・3つの和は全部", () => {
   const c = (n: number | null, value: number | null, verdict = "pending", at = fresh) => ({ n, value, verdict, at });
   const rows = [
     { forecast_verdict: "in", forecast_checks: [c(9, 0.5, "in")] },
     { forecast_verdict: "above", forecast_checks: [c(9, 0.5, "above", old), c(9, 0.6, "above", new Date(NOW - 10 * 86_400_000).toISOString())] },
     { forecast_verdict: "pending", forecast_checks: [c(3, 0.5)] },
     { forecast_verdict: "pending", forecast_checks: [c(null, null)] },
-    { forecast_verdict: "thin", forecast_checks: [] },
+    { forecast_verdict: null, forecast_gap_note: "細い（n<MIN_N）・窓を過ぎた", forecast_checks: [] }, // W1 の印（#1591）
     { forecast_verdict: "pending", forecast_checks: [] },
     { forecast_verdict: "pending", forecast_checks: null },
     { forecast_verdict: "pending", forecast_checks: [c(FORECAST_THIN_N, 0.4)] },
@@ -367,18 +367,33 @@ t("流れの点検: D は夜の DB の読みの行（正本の外）も見る＝
   const rs = judgeFlow({ nowMs: NOW, examThinking: et, nightDbReads: null } as unknown as FlowFacts);
   assert.equal(stOf(rs, examPdcaStageFlowId("D")).state, "unknown"); // 夜の読みの数がまだ無い＝？（赤にしない）
 });
-t("W1 の行に任せる口: 原則1 に sameAs を書くと原則1 の行は出ず、段 C はその行で見る（同じ数を2回赤にしない）", () => {
-  const ps = P.map((p) => (p.key === "purpose_production" ? { ...p, sameAs: "w1_forecast_pending_half" } : p));
-  const rows = examThinkingFlowRows(ps);
-  assert.ok(!rows.some((r) => r.id === examThinkingFlowId(P[0])));
+t("W1 の行に任せる（統括役「行の名前と数の元は W1 の物にそろえて」）: 原則1 の sameAs は forecast_judgeable・その行が正本にあれば原則1 の行は結果に出ず、段 C はその行で見て原則1 の3つの数を添える・無ければ原則1 が自分で判定（合流の順に強い）", () => {
+  assert.equal(P[0].sameAs, "forecast_judgeable");
+  const rows = examThinkingFlowRows();
+  assert.equal(rows.find((r) => r.id === examThinkingFlowId(P[0]))!.deferTo, "forecast_judgeable");
   const c = rows.find((r) => r.id === examPdcaStageFlowId("C"))!;
-  assert.deepEqual(c.members, ["w1_forecast_pending_half", ID("connect_all")]);
-  const w1: FlowRow = { id: "w1_forecast_pending_half", label: "見込みの待ちが半分を超えない（W1）", must: "", owner: "W1", next: "", judge: () => ({ state: "bad", why: "待ち 6割" }) };
-  const et = freshAll(); et.connect_all = { ...et.connect_all!, activity: { n: 0, days: 7, ja: "x" } };
-  const rs = judgeFlow({ nowMs: NOW, examThinking: et } as unknown as FlowFacts, [w1, ...rows]);
-  assert.equal(stOf(rs, examPdcaStageFlowId("C")).state, "ok", stOf(rs, examPdcaStageFlowId("C")).why); // W1 の行は動いている（赤でも）
-  assert.deepEqual(canonProblems(ps, nightScripts), []);
+  assert.deepEqual(c.members, ["forecast_judgeable", ID("connect_all")]);
+  const w1: FlowRow = { id: "forecast_judgeable", label: "C 確かめ: 見込みの突き合わせが判定できている（窓を過ぎた pending が半分以下）", must: "", owner: "統括役", next: "", judge: () => ({ state: "bad", why: "pending 162/174" }) };
+  const et = freshAll();
+  et.connect_all = { ...et.connect_all!, activity: { n: 0, days: 7, ja: "x" } };
+  et.purpose_production = { ...forecastFact([{ forecast_verdict: "in" }, { forecast_verdict: null, forecast_gap_note: "細い（n<MIN_N）・14日を過ぎた", forecast_checks: [{ n: 9, value: 0.5 }] }, { forecast_verdict: "pending" }], NOW), sources: rawFresh(P[0]) };
+  // W1 の行がある（合流の後）: 原則1 の行は出ない・段 C は W1 の行（赤でも動いている＝緑）・原則1 の数を添える
+  const rsW = judgeFlow({ nowMs: NOW, examThinking: et } as unknown as FlowFacts, [w1, ...rows]);
+  assert.ok(!rsW.some((r) => r.id === examThinkingFlowId(P[0])));
+  const cW = stOf(rsW, examPdcaStageFlowId("C"));
+  assert.equal(cW.state, "ok", cW.why);
+  assert.ok(cW.why.includes("C 確かめ: 見込みの突き合わせが判定できている 動く・赤"), cW.why);
+  assert.ok(cW.why.includes("① は forecast_judgeable の行で判定") && cW.why.includes("判定できた 1/3") && cW.why.includes("細い（n が 5 未満） 1/3") && cW.why.includes("待ち 1/3"), cW.why);
+  // W1 の行が無い（合流の前）: 原則1 の行が自分で判定し、段 C はそれを見る
+  const rs0 = judgeFlow({ nowMs: NOW, examThinking: et } as unknown as FlowFacts, rows);
+  assert.ok(rs0.some((r) => r.id === examThinkingFlowId(P[0])));
+  const c0 = stOf(rs0, examPdcaStageFlowId("C"));
+  assert.ok(c0.why.includes("① 目的は本番") && !c0.why.includes("の行で判定"), c0.why);
   assert.ok(canonProblems(P.map((p) => (p.key === "purpose_production" ? { ...p, sameAs: examThinkingFlowId(p) } : p)), nightScripts).some((x) => x.includes("sameAs")));
+});
+t("細いの見分けは W1 の印（verdict が NULL で注の頭が「細い（n<MIN_N）」）にそろえる・最後の n が足りても印があれば細い", () => {
+  const f = forecastFact([{ forecast_verdict: null, forecast_gap_note: "細い（n<MIN_N）・窓を過ぎた", forecast_checks: [{ n: 7, value: 0.4 }] }, { forecast_verdict: "pending", forecast_gap_note: "細い（n<MIN_N）", forecast_checks: [{ n: 7, value: 0.4 }] }]);
+  assert.deepEqual(f.sub!.map((x) => x.value), [0, 1, 1]); // 2本目は pending のまま（印は verdict NULL の時だけ）＝窓の後の待ち
 });
 t("壊れた PDCA: 段の順が違う・同じ点検が2つの段・どの段にも無い・正本に無い鍵・点検が無い段", () => {
   const S = PDCA_STAGES;

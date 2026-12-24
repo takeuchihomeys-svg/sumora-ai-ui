@@ -22,8 +22,10 @@
 //   「止まった段は流れの点検で赤」: 段ごとに1行（exam_pdca_P〜A）。段の点検が1つも動いていない（数の元が止まった・直近の出力が0）時だけ赤。
 //     点検の行の赤（線を切った）とは別の数＝同じ数を2回赤にしない。段の行は judgeFlow の2回目に、点検の行の判定（stopped）から決める（members）。
 //   A の段の2つ（自動の段上げと戻し・外れから作った問題）は原則でないので EXAM_PDCA_CHECKS に置く（7つの原則の数は変えない）。
-//   原則1 は「判定できた／細い（n が MIN_N 未満）／待ち」を分けて出す（統括役の頼み）。W1 の新しい見張りの行（待ちが半分超で赤・#1591）が入ったら、
-//     原則1 の sameAs にその行の id を書く＝原則1 の行は出さず、段 C はその行で見る（同じ数を2回赤にしない）。12/24 19時の時点で W1 の行はどの枝にも無い。
+//   原則1 は「判定できた／細い（n が MIN_N 未満）／待ち」を分けて出す（統括役の頼み）。W1 の新しい見張りの行 forecast_judgeable
+//     （窓を過ぎた pending が半分超で赤・#1591・w1-offbacklog-1224 の 008926b85）と同じ数を2回赤にしないよう、原則1 の sameAs に W1 の行の id を書いた（19時半）:
+//     W1 の行が正本にあれば原則1 の行は結果に出さず（deferTo）、段 C はその行で見て、原則1 の3つの数は段 C の行に添える。W1 の行がまだ無い枝（合流の前）では原則1 の行が自分で判定する。
+//     細いの見分けも W1 の印にそろえた（forecast_verdict が NULL で forecast_gap_note の頭が「細い（n<MIN_N）」＝W1 の isThinForecast と同じ）。
 import type { FlowFacts, FlowResult, FlowRow, FlowState } from "./improve-flow-bottlenecks";
 import { QUALITY_LIMITS } from "./exam-quality";
 
@@ -75,7 +77,7 @@ export type ExamPrinciple = {
   /** 赤の時の次の一手 */
   next: string;
   /** 同じ数を判定する流れの点検の行の id（あればこの原則の行は出さず、PDCA の段はその行で見る＝同じ数を2回赤にしない）。
-   *  原則1 は W1 の「待ちが半分超で赤」の行（#1591）が入ったらその id を書く（12/24 19時の時点で無い） */
+   *  その行が正本に無い間（合流の前）はこの原則の行が自分で判定する（deferTo）。原則1＝W1 の forecast_judgeable（#1591・12/24 19時半） */
   sameAs?: string;
 };
 
@@ -93,8 +95,9 @@ export const EXAM_THINKING_PRINCIPLES: ReadonlyArray<ExamPrinciple> = [
     body: "良い試験とは、本番の竹内さんの番の一致の伸びを当てる試験。見込みを付けた直しが、本番の数で判定され、当たっているか",
     check: { ja: "見込みの答え合わせの判定率（見込みのある台帳の行のうち、幅の中・下・上が出た割合）", unit: "%", dir: "up", line: 0.2, goal: 0.5, now: { text: "208行のうち判定 16＝8%・当たり 14", value: 0.08, kb: ["fb274b38"] } },
     sources: [{ kind: "db", table: "work_items（forecast_metric のある行の forecast_verdict）" }],
-    parts: ["#1628 この正本（判定の無い行の訳を分ける）"],
+    parts: ["#1628 この正本（判定の無い行の訳を分ける）", "#1591 見込みの物差しを見張りの番に・細い pending を外して別に数える（W1・008926b85・流れの点検 forecast_judgeable）"],
     owner: "統括役",
+    sameAs: "forecast_judgeable",
     next: "判定の無い行（pending）の訳を分ける（7日たっていない・n が足りない・前の値が無い・夜の突き合わせが回っていない）→一番多い訳を直す（scripts/lib/metric-map-server.ts の forecastCheck・毎朝の self-improve）",
   },
   {
@@ -236,11 +239,13 @@ const ID8_RE = /\b[0-9a-f]{8}\b/g;
 /** app/lib/metric-map.ts の MIN_N（突き合わせの n がこれ未満は pending）と同じ数。試験が本文の数と比べる（重い import を正本に入れない） */
 export const FORECAST_THIN_N = 5;
 const JUDGED_VERDICTS = new Set(["in", "below", "above"]);
-type ForecastRow = { forecast_verdict: string | null; forecast_checks?: ReadonlyArray<{ n?: number | null; value?: number | null; verdict?: string | null; at?: string | null }> | null };
+type ForecastRow = { forecast_verdict: string | null; forecast_gap_note?: string | null; forecast_checks?: ReadonlyArray<{ n?: number | null; value?: number | null; verdict?: string | null; at?: string | null }> | null };
+/** W1 の細いの印（scripts/lib/forecast-watch-turns.ts の isThinForecast と同じ＝verdict が NULL で注の頭がこれ・CHECK が 'thin' を許さないため）。合流の後は W1 の関数を引いてよい */
+export const FORECAST_THIN_NOTE_HEAD = "細い（n<MIN_N）";
 /**
  * 原則1: 見込みのある行を「判定できた／細い／待ち」に分ける（12/24 統括役の頼み・PDCA の C の数）。
  *   判定できた＝forecast_verdict が in・below・above。細い＝突き合わせはしたが最後の n が MIN_N 未満（数が出なかった n なしも含む）か、
- *   forecast_verdict が thin（W1 の #1591 の直しで細い物を pending から出した時の印の見込み・違う名なら ここを直す）。待ち＝それ以外（窓の前・窓の後で幅が無い）。
+ *   W1 の印（forecast_verdict が NULL で forecast_gap_note の頭が FORECAST_THIN_NOTE_HEAD＝#1591 で pending から外した物）。待ち＝それ以外（窓の前・窓の後で幅が無い）。
  *   主の数（線を見る数）は今まで通り 判定できた／全部（統括役が決めた線 20% の数を変えない）。
  *   activity＝直近7日に判定が出た（突き合わせの at が7日以内で verdict が in・below・above）行の数＝段 C が止まったかを見る
  */
@@ -252,7 +257,8 @@ export function forecastFact(rows: ReadonlyArray<ForecastRow>, nowMs?: number): 
     if (nowMs != null && checks.some((c) => JUDGED_VERDICTS.has(String(c?.verdict ?? "")) && c?.at && Number.isFinite(Date.parse(c.at)) && nowMs - Date.parse(c.at) <= 7 * 24 * H)) recent++;
     const v = String(r.forecast_verdict ?? "");
     if (JUDGED_VERDICTS.has(v)) { judged++; if (v === "in") hits++; else if (v === "below") below++; else above++; continue; }
-    if (v === "thin" || (last && (Number(last.n) || 0) < FORECAST_THIN_N)) { thin++; if (last && last.value == null) thinNoValue++; continue; }
+    const thinMarked = !v && String(r.forecast_gap_note ?? "").startsWith(FORECAST_THIN_NOTE_HEAD);
+    if (thinMarked || (last && (Number(last.n) || 0) < FORECAST_THIN_N)) { thin++; if (last && last.value == null) thinNoValue++; continue; }
     if (last) waitAfter++; else waitBefore++;
   }
   return {
@@ -492,7 +498,8 @@ export function pdcaStageVerdict(s: Pick<PdcaStageSpec, "stage" | "ja">, ids: Re
 /**
  * 流れの点検の行（IMPROVE_FLOW_BOTTLENECKS に足す）。12/24 19時 W2（#1628・KB d746ec63）から PDCA の4段の順:
  *   段ごとに 段の行（exam_pdca_P〜A・judgeFlow の2回目に点検の行から決める）→ その段の点検の行（原則か A の段の点検・PDCA_STAGES の items の順）。
- *   external（正本の外の行・D の night_db_reads）は段の行の members に入れるだけ（行は元の場所のまま）。sameAs のある原則は行を出さず、その id を members に入れる。
+ *   external（正本の外の行・D の night_db_reads）は段の行の members に入れるだけ（行は元の場所のまま）。sameAs のある原則は行に deferTo を付け
+ *   （sameAs の行が正本にあれば結果に出さない）、段は sameAs の行を見る（無ければ原則の行）。任せた時は原則の数（sub）を段の行の why に添える。
  * 行の名は名だけ（数を入れない＝台帳の題が毎回同じ）。原則の行の id と名は 12/24 の7行のまま（台帳の行を変えない）
  */
 export function examThinkingFlowRows(
@@ -523,15 +530,25 @@ export function examThinkingFlowRows(
   for (const s of stages) {
     const rows: FlowRow[] = [];
     const members: string[] = [];
+    // sameAs の原則: 段は sameAs の行を先に見て、無ければ原則の行（alt）。任せた時は原則の数を why に添える
+    const alt = new Map<string, { id: string; p: ExamPrinciple }>();
     for (const k of s.items) {
       const p = principles.find((x) => x.key === k);
       const c = p ? undefined : checks.find((x) => x.key === k);
-      if (p?.sameAs) { members.push(p.sameAs); continue; }
       const r = p ? principleRow(p) : c ? checkRow(c, s.stage) : null;
       if (!r) continue; // 鍵が正本に無い（canonProblems が止める）
+      if (p?.sameAs) { rows.push({ ...r, deferTo: p.sameAs }); members.push(p.sameAs); alt.set(p.sameAs, { id: r.id, p }); continue; }
       rows.push(r); members.push(r.id);
     }
     members.push(...s.external);
+    const judgeStage = (get: (id: string) => FlowResult | undefined, f: FlowFacts) => {
+      const v = pdcaStageVerdict(s, members, members.map((id) => get(id) ?? (alt.has(id) ? get(alt.get(id)!.id) : undefined)));
+      const deferred = [...alt.entries()].filter(([id]) => get(id)).map(([id, a]) => {
+        const nums = subText(f.examThinking?.[a.p.key]?.sub).replace(/^・/, "");
+        return `${CIRCLED[a.p.no]} は ${id} の行で判定（同じ数を2回赤にしない）${nums ? `：${nums}` : ""}`;
+      });
+      return deferred.length ? { ...v, why: `${v.why}｜${deferred.join("｜")}` } : v;
+    };
     out.push({
       id: examPdcaStageFlowId(s.stage),
       label: `試験の PDCA ${s.stage}（${s.short}）の段が止まっていない`,
@@ -541,7 +558,7 @@ export function examThinkingFlowRows(
       kb: ["d746ec63", "e6d3fb79", "fb274b38"],
       members,
       judge: () => ({ state: "unknown", why: "段の行は点検の行の判定から決める（judgeFlow の2回目）" }),
-      judgeMembers: (rs) => pdcaStageVerdict(s, members, rs),
+      judgeMembers: judgeStage,
     }, ...rows);
   }
   return out;

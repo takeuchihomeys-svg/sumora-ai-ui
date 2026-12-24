@@ -506,7 +506,7 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
   const since = new Date(nowMs - 30 * D).toISOString();
   const [fc, recent, attach] = await Promise.all([
     // 12/24 19時 W2（#1628 PDCA）: 原則1を 判定できた／細い／待ち に分けるため、突き合わせの記録（forecast_checks）も読む（210行・軽い）
-    fetchAllRowsResult<{ forecast_verdict: string | null; forecast_checks: Array<{ n?: number | null; value?: number | null; verdict?: string | null; at?: string | null }> | null }>((a, b) => sb.from("work_items").select("id, forecast_verdict, forecast_checks").not("forecast_metric", "is", null).order("id").range(a, b), { label: "exam-thinking forecast" }),
+    fetchAllRowsResult<{ forecast_verdict: string | null; forecast_gap_note: string | null; forecast_checks: Array<{ n?: number | null; value?: number | null; verdict?: string | null; at?: string | null }> | null }>((a, b) => sb.from("work_items").select("id, forecast_verdict, forecast_gap_note, forecast_checks").not("forecast_metric", "is", null).order("id").range(a, b), { label: "exam-thinking forecast" }),
     fetchAllRowsResult<{ id: string }>((a, b) => sb.from("system_design_thinking").select("id").eq("is_current", true).or("priority.lte.1,tags.cs.{竹内さんの決定}").gte("created_at", since).order("id").range(a, b), { label: "exam-thinking decisions" }),
     fetchAllRowsResult<{ exam_labels: string[] | null }>((a, b) => sb.from("work_items").select("id, exam_labels").not("switch_name", "is", null).order("id").range(a, b), { label: "exam-thinking ledger" }),
   ]);
