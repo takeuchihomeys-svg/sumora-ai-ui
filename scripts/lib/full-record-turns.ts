@@ -8,6 +8,8 @@
 //   前の番に混ぜずに番にする・吹き出し／番／会話の3つで数える ③番の場面は答え（押した AIX の種類）から作らずお客様の束の文から（turnSceneOf）
 //   ④地図に当てる材料から今の値（会話の状態・ブレインの段階 等）を外す（preTurnStateInput）⑤主の物差し（Wilson の幅）と台帳の見込みの欄・前と後の番ごとの答え合わせ
 import { closeKindOf, handInviteOf, HAND_INVITE_AFTER_AIX_MS } from "./guide-measure";
+// 2026-12-25 W2（統括役の決め1「guideTurnsOf を fullTurnsOf に揃える」）: 番の切り方は turn-segments（地図の監査 guideTurnsOf の fullTurns と同じ正本）
+import { turnSegmentsOf, FOLLOWUP_GAP_MS } from "./turn-segments";
 import { isAddonAfterAix } from "../../app/lib/closing-chance";
 import { resolveReplyScene } from "../../app/lib/reply-scene";
 import type { CustomerStateInput } from "../../app/lib/customer-state";
@@ -36,8 +38,9 @@ const r1 = (x: number) => Math.round(x * 10) / 10;
  * 2026-12-25 W2（統括役の点検 2「番の単位」）: こちらの並びの中で、前のこちらの通から FOLLOWUP_GAP_MS 以上空いた通は追客の番にする。
  *   12/25 本番: 竹内さんの送信で、前の通もこちら・24時間以上空いた物 167通（6時間以上 211・1時間以上 275）。段1 はこれを前の番に混ぜていた
  *   ＝「返事が止まった」（合図の8つの1つ・待つ作戦 KB f94d233b）の番が表に無く、地図の分かれ道「音信不通」（apply-route-map・SILENT_DAYS）も当てていなかった
+ *   2026-12-25 2時（決め1）: 線の正本は turn-segments.ts（ここは読む側のために同じ名前で出す）
  */
-export const FOLLOWUP_GAP_MS = 24 * H;
+export { FOLLOWUP_GAP_MS };
 
 /**
  * 竹内さんの番（古い順の messages と AIX の記録から）。番＝お客様の束の後の、最初のこちらの通（手打ちでも AIX でも）から次のお客様の通まで。
@@ -48,58 +51,41 @@ export function fullTurnsOf(msgs: ReadonlyArray<FMsg>, aix: ReadonlyArray<FAix>,
   // writer: null の時は書き手が1通も分からない番（AIX だけの番など）を返す（数えるため）
   const writer = o.writer === undefined ? "takeuchi" : o.writer;
   const now = o.nowMs ?? Date.now();
-  const gapMs = o.followupGapMs ?? FOLLOWUP_GAP_MS;
   const ms = [...msgs].sort((a, b) => a.created_at.localeCompare(b.created_at));
   const out: FTurn[] = [];
-  for (let i = 1; i < ms.length; i++) {
-    if (ms[i].sender === "customer" || ms[i - 1].sender !== "customer") continue;
-    let k = i; while (k < ms.length && ms[k].sender !== "customer") k++;
-    const nextCustAt = k < ms.length ? ms[k].created_at : null;
-    let j = i - 1; while (j > 0 && ms[j - 1].sender === "customer") j--;
-    const burst = ms.slice(j, i);
+  // 2026-12-25 2時 W2（決め1）: 番の切り方（束・こちらの並びの切れ・書き手・従業員の後に続けた番・追客の番）は turn-segments の正本（地図の監査と同じ）
+  for (const sg of turnSegmentsOf(ms, { writer, gapMs: o.followupGapMs ?? FOLLOWUP_GAP_MS })) {
+    const burst = ms.slice(sg.burstFrom, sg.burstTo);
     const lastCust = burst[burst.length - 1];
     const texts = burst.filter((x) => !/^\[画像\]/.test(String(x.text ?? "").trim())).map((x) => String(x.text ?? "").trim()).filter(Boolean);
     const rawTexts: string[] = [];
     for (let q = burst.length - 1; q >= 0 && rawTexts.length < 6; q--) { const tx = String(burst[q].text ?? "").trim(); if (tx) rawTexts.push(tx); }
     const imgOnly = burst.every((x) => { const t = String(x.text ?? "").trim(); return !t || t === "[画像]"; });
     const lost = imgOnly && burst.every((x) => !x.image_url || (x.image_expires_at != null && Date.parse(x.image_expires_at) < now));
-    // こちらの並びを切る（切れ目＝前の通から gapMs 以上）
-    const segs: Array<{ from: number; to: number }> = [];
-    let s0 = i;
-    for (let q = i + 1; q < k; q++) if (Date.parse(ms[q].created_at) - Date.parse(ms[q - 1].created_at) >= gapMs) { segs.push({ from: s0, to: q }); s0 = q; }
-    segs.push({ from: s0, to: k });
-    for (let si = 0; si < segs.length; si++) {
-      const { from, to } = segs[si];
-      const run = ms.slice(from, to);
-      const w = run.find((x) => x.staff_writer)?.staff_writer ?? null;
-      // 2026-12-25 W2: 従業員が先に一言返し、同じ並び（次のお客様の通の前）で竹内さんが AIX・文を続けた番も、竹内さんの通の所から竹内さんの番にする（22b2511e の試しで 30行中 29行がこの形）
-      let off = 0;
-      if (writer === null) { if (w !== null) continue; }
-      else if (w !== writer) { off = run.findIndex((x) => x.staff_writer === writer); if (off < 0) continue; }
-      const ours = run.slice(off);
-      const joined: FTurn["joined"] = si > 0 ? "followup" : off > 0 ? "after_other" : "first";
-      const endAt = si + 1 < segs.length ? ms[segs[si + 1].from].created_at : nextCustAt;
-      const m = ours[0];
-      const inTurn = (a: FAix) => { const at = a.sent_at ?? a.created_at; return Date.parse(at) >= Date.parse(m.created_at) - 1000 && (!endAt || at < endAt); };
-      const aixHere = [...aix].filter(inTurn).sort((a, b) => (a.sent_at ?? a.created_at).localeCompare(b.sent_at ?? b.created_at))[0];
-      const typed = ours.filter((x) => !x.is_aix_generated);
-      const anyAixMsg = ours.some((x) => x.is_aix_generated);
-      const act = aixHere?.aix_type ? `aix:${aixHere.aix_type}` : anyAixMsg ? "aix:unknown" : `reply:${closeKindOf(typed.map((x) => String(x.text ?? "")).join("\n"))}`;
-      let handInvite: FTurn["handInvite"] = null;
-      if (act.startsWith("aix:")) {
-        const a0 = aixHere ? Date.parse(aixHere.sent_at ?? aixHere.created_at) : Date.parse(m.created_at);
-        const aixMsgs = ours.filter((x) => x.is_aix_generated).map((x) => ({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: true }));
-        handInvite = handInviteOf(typed.filter((x) => Date.parse(x.created_at) >= a0 && Date.parse(x.created_at) - a0 <= HAND_INVITE_AFTER_AIX_MS)
-          .map((x) => ({ text: String(x.text ?? ""), afterAix10: isAddonAfterAix({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: false }, aixMsgs) }))) ?? null;
-      }
-      const prevOursAt = si > 0 ? ms[from - 1].created_at : null;
-      out.push({
-        i: from + off, at: m.created_at, endAt, firstIsAix: !!m.is_aix_generated, writerSrc: ours.find((x) => x.staff_writer_source)?.staff_writer_source ?? null, joined,
-        act, actKind: act.startsWith("aix:") ? "aix" : "reply", handInvite, lastCustAt: lastCust.created_at, firstCustAt: burst[0].created_at,
-        burstText: texts.join("\n"), burstRaw: rawTexts.reverse().join("\n"), burstImageLost: lost, quietH: r1((Date.parse(m.created_at) - Date.parse(lastCust.created_at)) / H),
-        silentH: prevOursAt ? r1((Date.parse(ms[from].created_at) - Date.parse(prevOursAt)) / H) : null, prevOursAt,
-      });
+    // 2026-12-25 W2: 従業員が先に一言返し、同じ並び（次のお客様の通の前）で竹内さんが AIX・文を続けた番も、竹内さんの通の所から竹内さんの番にする（22b2511e の試しで 30行中 29行がこの形）
+    const ours = ms.slice(sg.start, sg.to);
+    const joined: FTurn["joined"] = sg.joined;
+    const endAt = sg.endAt;
+    const m = ours[0];
+    const inTurn = (a: FAix) => { const at = a.sent_at ?? a.created_at; return Date.parse(at) >= Date.parse(m.created_at) - 1000 && (!endAt || at < endAt); };
+    const aixHere = [...aix].filter(inTurn).sort((a, b) => (a.sent_at ?? a.created_at).localeCompare(b.sent_at ?? b.created_at))[0];
+    const typed = ours.filter((x) => !x.is_aix_generated);
+    const anyAixMsg = ours.some((x) => x.is_aix_generated);
+    const act = aixHere?.aix_type ? `aix:${aixHere.aix_type}` : anyAixMsg ? "aix:unknown" : `reply:${closeKindOf(typed.map((x) => String(x.text ?? "")).join("\n"))}`;
+    let handInvite: FTurn["handInvite"] = null;
+    if (act.startsWith("aix:")) {
+      const a0 = aixHere ? Date.parse(aixHere.sent_at ?? aixHere.created_at) : Date.parse(m.created_at);
+      const aixMsgs = ours.filter((x) => x.is_aix_generated).map((x) => ({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: true }));
+      handInvite = handInviteOf(typed.filter((x) => Date.parse(x.created_at) >= a0 && Date.parse(x.created_at) - a0 <= HAND_INVITE_AFTER_AIX_MS)
+        .map((x) => ({ text: String(x.text ?? ""), afterAix10: isAddonAfterAix({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: false }, aixMsgs) }))) ?? null;
     }
+    const prevOursAt = sg.prevOursAt;
+    out.push({
+      i: sg.start, at: m.created_at, endAt, firstIsAix: !!m.is_aix_generated, writerSrc: ours.find((x) => x.staff_writer_source)?.staff_writer_source ?? null, joined,
+      act, actKind: act.startsWith("aix:") ? "aix" : "reply", handInvite, lastCustAt: lastCust.created_at, firstCustAt: burst[0].created_at,
+      burstText: texts.join("\n"), burstRaw: rawTexts.reverse().join("\n"), burstImageLost: lost, quietH: r1((Date.parse(m.created_at) - Date.parse(lastCust.created_at)) / H),
+      silentH: prevOursAt ? r1((Date.parse(ms[sg.from].created_at) - Date.parse(prevOursAt)) / H) : null, prevOursAt,
+    });
   }
   return out;
 }

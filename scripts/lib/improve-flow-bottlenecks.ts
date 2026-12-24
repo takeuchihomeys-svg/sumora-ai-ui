@@ -257,19 +257,29 @@ const nullText = (g: ExamNullGroup) => `${g.label} ${g.nullProblems}/${g.problem
  *   赤＝表が無い・FULL_RECORD_STALE_DAYS 日より古い・地図の監査が数えない番の割合が FULL_RECORD_GUIDE_GAP_BAD を超える（直すまで赤のまま見せる）
  */
 /** 2026-12-25 1時 W2（統括役の点検）: followup＝追客の番の数・dedup＝押した AIX の二重を落とした後の表か（false＝落とす前の古い形＝作り直す） */
-export type FullRecordFact = { at: string; turns: number; notInGuide: number; aixFirst: number; afterOther: number; followup?: number; dedup?: boolean };
+export type FullRecordFact = { at: string; turns: number; notInGuide: number; aixFirst: number; afterOther: number; followup?: number; dedup?: boolean;
+  /** 2026-12-25 2時 W2（統括役の決め1「guideTurnsOf を fullTurnsOf に揃える」）: 揃えた後の地図の監査（guideTurnsOf の fullTurns）が数えない番（表がこの欄を持つ時だけ） */ notInGuideFull?: number;
+  /** 地図の監査の番の数え方の切り替え ROUTE_PROGRESS_FULL_TURNS が今 on か（点検の時に読む・記録だけ・既定 off） */ guideFullOn?: boolean;
+  /** 旧と新の2つの数の並べ（exam-cache/route-progress-full-turns/compare.jsonl・地図の木の回 days=60 を先に）。並べが無ければ null */ compare?: { label: string; nights: number; first: string; line: string } | null };
 export const FULL_RECORD_STALE_DAYS = 8;
 export const FULL_RECORD_GUIDE_GAP_BAD = 0.10;
 export function fullRecordVerdict(f: FullRecordFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
   if (f === undefined) return { state: "unknown", why: "読んでいない" };
   if (f === null) return { state: "bad", why: "全部の記録の番の表が無い（exam-cache/full-record/summary.json）" };
   const ageD = (nowMs - Date.parse(f.at)) / 86_400_000;
-  const share = f.turns ? f.notInGuide / f.turns : 0;
-  const base = `${f.at.slice(0, 10)} の表: 竹内さんの番 ${f.turns}・地図の監査（guideTurnsOf）が数えない番 ${f.notInGuide}（${Math.round(share * 100)}%・最初の通が AIX ${f.aixFirst}・従業員の後に続けた ${f.afterOther}${f.followup != null ? `・追客 ${f.followup}` : ""}）`;
-  if (f.dedup === false) return { state: "bad", why: `${base}・押した AIX の二重（AIX の送信の2通目以降）を落とす前の古い形＝full-record-turns.ts で作り直す` };
-  if (!(ageD <= FULL_RECORD_STALE_DAYS)) return { state: "bad", why: `${base}・${Number.isFinite(ageD) ? Math.floor(ageD) : "?"}日前で古い` };
-  if (share > FULL_RECORD_GUIDE_GAP_BAD) return { state: "bad", why: `${base}＝申込までの地図の一致（route:progress）はこの番を見ていない` };
-  return { state: "ok", why: base };
+  const oldShare = f.turns ? f.notInGuide / f.turns : 0;
+  // 2026-12-25 2時 W2（統括役の決め1）: 切り替え（ROUTE_PROGRESS_FULL_TURNS）が on なら揃えた後の地図の監査が数えない番で見る。off の間は旧の番のまま＝赤のまま見せる（3日並べて on）
+  const on = !!f.guideFullOn;
+  const share = on && f.notInGuideFull != null ? (f.turns ? f.notInGuideFull / f.turns : 0) : oldShare;
+  const base = `${f.at.slice(0, 10)} の表: 竹内さんの番 ${f.turns}・地図の監査（guideTurnsOf）が数えない番 ${f.notInGuide}（${Math.round(oldShare * 100)}%・最初の通が AIX ${f.aixFirst}・従業員の後に続けた ${f.afterOther}${f.followup != null ? `・追客 ${f.followup}` : ""}）`
+    + (f.notInGuideFull != null ? `・揃えた後（fullTurns）が数えない番 ${f.notInGuideFull}` : "");
+  const sw = f.guideFullOn === undefined ? "" : `・切り替え ROUTE_PROGRESS_FULL_TURNS ${on ? "on" : "off（記録だけ・旧と新の数を並べて3日以内に on）"}`
+    + (f.compare ? `・並べた晩 ${f.compare.nights}（${f.compare.first.slice(5)}〜・${f.compare.line}）` : f.compare === null ? "・並べはまだ無い（次の晩の地図の監査から）" : "");
+  if (f.dedup === false) return { state: "bad", why: `${base}${sw}・押した AIX の二重（AIX の送信の2通目以降）を落とす前の古い形＝full-record-turns.ts で作り直す` };
+  if (!(ageD <= FULL_RECORD_STALE_DAYS)) return { state: "bad", why: `${base}${sw}・${Number.isFinite(ageD) ? Math.floor(ageD) : "?"}日前で古い` };
+  if (on && f.notInGuideFull == null) return { state: "bad", why: `${base}${sw}＝表が切り替えの前の形（揃えた後の数が無い）＝full-record-turns.ts を晩に流し直す` };
+  if (share > FULL_RECORD_GUIDE_GAP_BAD) return { state: "bad", why: on ? `${base}${sw}＝揃えた後も地図の監査が数えない番が多い（申込の駅の番の外し方を見る）` : `${base}${sw}＝申込までの地図の一致（route:progress）はこの番を見ていない` };
+  return { state: "ok", why: `${base}${sw}` };
 }
 
 /**
@@ -943,7 +953,8 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     label: "竹内さんの全部の記録の番の表が新しく、申込までの地図の監査がその番を数えている",
     must: `exam-cache/full-record/summary.json が ${FULL_RECORD_STALE_DAYS}日以内・地図の監査（guideTurnsOf）が数えない竹内さんの番が ${Math.round(FULL_RECORD_GUIDE_GAP_BAD * 100)}% 以下`,
     owner: "作業員W2",
-    next: "古い時は scripts/full-record-turns.ts を晩に流す（JST 22〜9時）。数えない番が多い時は、guideTurnsOf の番の決め（最初の通が AIX の番・従業員の後に竹内さんが続けた番）を scripts/lib/full-record-turns.ts の fullTurnsOf にそろえる案を統括役に（地図の一致の数が変わるので切り替えで段を上げる）",
+    // 2026-12-25 2時 W2（統括役の決め1「guideTurnsOf を fullTurnsOf に揃える（はい）」）: 揃え方は作った（turn-segments の正本・guideTurnsOf の fullTurns・切り替え ROUTE_PROGRESS_FULL_TURNS 記録だけ）。残りは on にするだけ
+    next: "古い時は scripts/full-record-turns.ts を晩に流す（JST 22〜9時）。数えない番が多い時: 切り替え ROUTE_PROGRESS_FULL_TURNS（記録だけ・既定 off）の旧と新の数を scripts/route-full-turns.ts で3晩並べて見て on に（段の表かコードの既定）→ on の日に scripts/route-full-turns.ts --rebase-forecast --apply で台帳の見込み（#608・#617・#650）を新しい数で始め直す",
     judge: (f) => fullRecordVerdict(f.fullRecord, f.nowMs),
   },
   {

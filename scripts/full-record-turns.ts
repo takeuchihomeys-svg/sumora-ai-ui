@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { fetchAllRows } from "./lib/fetch-all-rows";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { guideTurnsOf, outOfScopeAtOf, decisionOfDigest, type GMsg } from "./lib/guide-measure";
+// 2026-12-25 作業員W2（#1682・統括役の決め1）: 地図の監査の番の数え方の切り替え（ROUTE_PROGRESS_FULL_TURNS・記録だけ・既定 off）
+import { routeFullTurnsOn } from "./lib/route-full-turns";
 import { routeAgreement } from "./lib/route-progress";
 import { locateAt } from "./lib/route-locate-at";
 import { fullTurnsOf, customerSignalsOf, aimOfAct, materialGapsAt, convEndOf, nextMilestoneOf, assignRecords, compressSeq, dedupePressedAix, turnSceneOf, preTurnStateInput, yardOf, forecastFieldsOf, pairedAgreeDiff, unitCountsOf, type FMsg, type DealLite, type PairRow } from "./lib/full-record-turns";
@@ -83,7 +85,7 @@ async function main() {
   const convsOut: Array<Record<string, unknown>> = [];
   const recStatus: Array<{ scene: string; kind: string; status: string }> = [];
   const unitRecs: Array<{ kind: string; conversation_id: string | null }> = []; const unitKeys: Array<string | null> = [];
-  let failedConv = 0, unknownWriterTurns = 0, guideTurnsTotal = 0;
+  let failedConv = 0, unknownWriterTurns = 0, guideTurnsTotal = 0, guideFullTurnsTotal = 0;
   const startedAt = Date.now();
   for (let ci = 0; ci < convs.length; ci++) {
     const c = convs[ci];
@@ -100,8 +102,12 @@ async function main() {
     const turns = fullTurnsOf(msgs, aix);
     unknownWriterTurns += fullTurnsOf(msgs, aix, { writer: null }).length;
     // 地図の監査（guideTurnsOf）が数える番との差（最初の通が AIX の番を飛ばす）
-    const gT = new Set(guideTurnsOf(c, msgs as unknown as GMsg[], aix, dR.map((d) => decisionOfDigest(d.created_at, { sg: d.sg, cp: d.cp })), 48, {}).map((x) => x.at));
+    const gDs = dR.map((d) => decisionOfDigest(d.created_at, { sg: d.sg, cp: d.cp }));
+    const gT = new Set(guideTurnsOf(c, msgs as unknown as GMsg[], aix, gDs, 48, {}).map((x) => x.at));
     guideTurnsTotal += gT.size;
+    // 2026-12-25 2時 W2（統括役の決め1「guideTurnsOf を fullTurnsOf に揃える」）: 揃えた後の地図の監査（fullTurns）が数える番（数えないのは判断の記録で申込の駅の番だけのはず）
+    const gTF = new Set(guideTurnsOf(c, msgs as unknown as GMsg[], aix, gDs, 48, { fullTurns: true }).map((x) => x.at));
+    guideFullTurnsTotal += gTF.size;
     const myRecs = (recBy.get(c) ?? []).sort((a, b) => a.said_at.localeCompare(b.said_at));
     const recTurn = assignRecords(turns, myRecs.map((r) => r.said_at));
     if (!turns.length) { for (const r of myRecs) { recStatus.push({ scene: r.scene ?? "(なし)", kind: r.kind, status: "番に入らない" }); unitRecs.push(r); unitKeys.push(null); } continue; }
@@ -148,7 +154,7 @@ async function main() {
       const nextCust = msgs.find((m) => m.sender === "customer" && Date.parse(m.created_at) > tAt);
       const nm = nextMilestoneOf(tAt, end.at);
       rowsHere.push({
-        conv: c.slice(0, 8), n: k + 1, at: t.at, writerSrc: t.writerSrc, firstIsAix: t.firstIsAix, joined: t.joined, inGuide: gT.has(t.at),
+        conv: c.slice(0, 8), n: k + 1, at: t.at, writerSrc: t.writerSrc, firstIsAix: t.firstIsAix, joined: t.joined, inGuide: gT.has(t.at), inGuideFull: gTF.has(t.at),
         scope, status, hole, gaps, beyondLoader, scene, moves,
         signal: customerSignalsOf(followup ? t.burstText : (turnText ?? t.burstText), { atMs: T, silentH: t.silentH }), quietH: t.quietH, silentH: t.silentH,
         station, stationName: station ? ROUTE_NODES[station]?.name ?? station : null, branch, branchName: branch ? (ROUTE_BRANCHES as Record<string, { name: string }>)[branch]?.name ?? branch : null, mapNext, agree,
@@ -191,7 +197,9 @@ async function main() {
   }
   const summary = {
     at: new Date().toISOString(), by: "scripts/full-record-turns.ts（作業員W2・#1682 段1）", convs: convs.length, failedConv, turns: turnsOut.length, inScope: inS.length,
-    unknownWriterTurns, guideTurnsTotal, notInGuide: turnsOut.filter((x) => !x.inGuide).length, aixFirst: turnsOut.filter((x) => x.firstIsAix).length, afterOther: turnsOut.filter((x) => x.joined === "after_other").length,
+    unknownWriterTurns, guideTurnsTotal, notInGuide: turnsOut.filter((x) => !x.inGuide).length,
+    // 2026-12-25 2時 W2（決め1）: 揃えた後（fullTurns）の地図の監査が数えない番・その時の切り替えの状態（off＝主はまだ旧の番）
+    guideFullTurnsTotal, notInGuideFull: turnsOut.filter((x) => !x.inGuideFull).length, guideFullOn: routeFullTurnsOn(), aixFirst: turnsOut.filter((x) => x.firstIsAix).length, afterOther: turnsOut.filter((x) => x.joined === "after_other").length,
     followup: turnsOut.filter((x) => x.joined === "followup").length,
     dedup: { pressedRecords: pressedRaw, dupTyped: dd.dupTyped, sameRun: dd.sameRun, pressedKept: pressedRaw - dd.dupTyped - dd.sameRun, rule: "messages 由来の aix_unknown は同じ会話の ±10分に種類つきの行があれば落とす・残りは3分以内の続きを1回に" },
     units, inScopeConvs: new Set(inS.map((x) => x.conv)).size,
@@ -215,6 +223,7 @@ async function main() {
   const top = (m: Record<string, number>, n = 12) => Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${k} ${v}`).join("・");
   console.log(`\n■ 竹内さんの番 ${summary.turns}（会話 ${summary.convs}・読めない会話 ${failedConv}）・対象 ${summary.inScope}・書き手の分からない番 ${unknownWriterTurns}`);
   console.log(`  最初の通が AIX の番 ${summary.aixFirst}・従業員が先に返した並びで竹内さんが続けた番 ${summary.afterOther}・追客の番 ${summary.followup}・地図の監査（guideTurnsOf）が数えない番 ${summary.notInGuide}（guideTurnsOf の番 ${guideTurnsTotal}）`);
+  console.log(`  揃えた後の地図の監査（fullTurns）が数えない番 ${summary.notInGuideFull}（fullTurns の番 ${guideFullTurnsTotal}）・切り替え ROUTE_PROGRESS_FULL_TURNS ${summary.guideFullOn ? "on（主は新の番）" : "off（記録だけ・主はまだ旧の番）"}`);
   console.log(`  押した AIX の二重: 行 ${pressedRaw} のうち落とした ${dd.dupTyped + dd.sameRun}（±10分に種類つき ${dd.dupTyped}・3分以内の続き ${dd.sameRun}）`);
   console.log(`  吹き出し・番・会話: ${Object.entries(units).map(([k, v]) => `${k} 行 ${v.records}・番 ${v.turns}・会話 ${v.convs}（番に入らない ${v.outside}）`).join("／")}`);
   const yl = (y: ReturnType<typeof yardOf>) => y.pct == null ? "—" : `${y.k}/${y.n}＝${y.pct}%（${y.lo}〜${y.hi}・±${y.halfPt}）`;
