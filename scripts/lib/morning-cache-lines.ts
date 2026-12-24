@@ -16,6 +16,11 @@ export function morningCacheLines(dir: string, now = Date.now()): { top: string[
   // 2026-12-03 作業員L 2代目（竹内さん 12/03「つくる」・統括役の頼み）: 返信の一致（竹内さん本人の返信の番・30日）を一番上に（CLAUDE.md「返信は100%一致が目標」）
   const rm = rd(dir, "reply-match.json");
   if (fresh(rm, now) && typeof rm!.morning === "string") top.push(rm!.morning as string);
+  // 2026-12-25 作業員W2（#1698 ⑤・統括役「朝の報告の一番上に比べられない数と訳」）: 夜の比べの比べられない数と訳（材料の欠け・段の違い）。
+  //   書くのは scripts/realmiss-table-run.ts（名前は realmiss-compare.UNCOMPARABLE_FILE・試験が同じ名前か確かめる）。
+  //   先頭は竹内さんの決め（12/03）の返信の一致のまま＝そのすぐ下（一番上の段の2行目）
+  const unc = rd(dir, "realmiss-uncomparable.json");
+  if (fresh(unc, now) && typeof unc!.morning === "string") top.push(unc!.morning as string);
   const cpl = rd(dir, "completeness.json");
   if (fresh(cpl, now) && typeof cpl.morning === "string") top.push(cpl.morning);
   const gi = rd(dir, "gap-intake.json");

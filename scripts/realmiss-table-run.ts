@@ -17,14 +17,17 @@
 // 2026-12-23 夕 W2（統括役の頼み「1晩の上限 $10・上限は上げない」）: 組み方は scripts/lib/realmiss-plan.ts（段は問題ごと・外れ→足した問題→守り・守りは場面ごとに同じ割合で減らし明晩に回す）。
 //   組の中は3回の brain-exam（label-m／-a／-g）を順に流し、回ごとに「この組の上限−使った額」を EXAM_MAX_USD に渡す（brain-exam の --only は spec の順に絞るだけ＝1回では順を守れない）
 import { createClient } from "@supabase/supabase-js";
-import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { snapshotDay } from "./lib/exam-frozen-input";
+import { countsText, decideNearPrep, movePrepResults, nearPrepArgv, nearPrepEnv, nearPrepMaxMin, pendingByName, prepLabelOf, prepSideLine, ranFromNotes, readNearRan, readPrepOutcome, type NearPrepSide, type PrepOutcome, type TableNoteLite } from "./lib/exam-near-prep";
+import { decideNearResolve, LEAK_STOP_FILE, pendingCounts } from "./lib/exam-near-hook";
 import { examGraph, reach, workingFiles } from "./lib/exam-scope";
 import { AIX_TEXT_ENTRIES, assertNoExamTools, candidatesOf, testGatedNear, candTally, dropFingerprint, groupEnv, nameRe, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn, type CandOpts, type CandSet, type CandRow, type OverrideRow } from "./lib/realmiss-candidates";
-import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, reportLines, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
+import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, reportLines, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
 import { lastIncludedOf, PLAN_UNIT, planLines, planNight, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem } from "./lib/realmiss-plan";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageText } from "../app/lib/rollout";
@@ -280,10 +283,84 @@ function spentOf(label: string): number | null {
 }
 type PartKey = "m" | "a" | "g" | "x";
 type PartRun = { key: PartKey; label: string; ids: string[]; draftIds: string[]; exit: number | null; spentUsd: number | null; estUsd: number; capUsd: number | null; skipped?: string; /** 2026-12-24 W2（#1669）: 全部の問題に結果の行がある */ completed?: boolean };
-type RunNote = { label: string; root: string; group: "main" | "on"; half: string | null; main: string | null; ids: string[]; on: string[]; offN: number; dropFp: string; stageOverridden: string[]; candidates: string; plan: string | null; parts: PartRun[]; head: string; at: string; repeat: number; endedAt?: string; exit?: number | null; /** 2026-12-24 W2（#1669）: 全部の回が完走（終わりの番号 1 がテストの歯止めだけ） */ completed?: boolean; /** 2026-12-24 W2（#1669 ②）: 写しの日（main と全部 on で揃える） */ snapDay?: string };
+type RunNote = { label: string; root: string; group: "main" | "on"; half: string | null; main: string | null; ids: string[]; on: string[]; offN: number; dropFp: string; stageOverridden: string[]; candidates: string; plan: string | null; parts: PartRun[]; head: string; at: string; repeat: number; endedAt?: string; exit?: number | null; /** 2026-12-24 W2（#1669）: 全部の回が完走（終わりの番号 1 がテストの歯止めだけ） */ completed?: boolean; /** 2026-12-24 W2（#1669 ②）: 写しの日（main と全部 on で揃える） */ snapDay?: string; /** 2026-12-25 W2（#1698）: 近い番の頼みの下ごしらえ */ prep?: PrepNote };
+/** 2026-12-25 W2（#1698）: 下ごしらえの控え（env ごとの回・解き・解いた後に残った頼み）。朝の1行（realmiss-uncomparable.json）にも出す */
+type PrepNote = { day: string; mode: string; total: number; unran: number; run: boolean; sides: Array<{ side: NearPrepSide; label: string; asked: number; secs: number; code: number | null; timedOut: boolean } & PrepOutcome>; resolve?: string; leftover?: Record<string, number>; stopped?: string };
 const noteFile = (label: string) => join(RESULTS_DIR, `${label}.realmiss.json`);
 const compareFile = (label: string) => join(RESULTS_DIR, `${label}.realmiss-compare.json`);
 const PART_NAME: Record<PartKey, string> = { m: "外れ", a: "足した問題", g: "守り", x: "選んだ問題" };
+
+/** 2026-12-25 W2（#1698 ③）: 表の控え（results/*.realmiss.json）を全部（数えに要る所だけ） */
+function readTableNotes(): TableNoteLite[] {
+  try { return readdirSync(RESULTS_DIR).filter((f) => f.endsWith(".realmiss.json")).map((f) => readJson<TableNoteLite>(join(RESULTS_DIR, f))).filter((x): x is TableNoteLite => !!x); } catch { return []; }
+}
+/** 漏れの番人が立っているか（係と同じ置き場・EXAM_NEAR_LEAK_GUARD=off で越える） */
+const leakStopped = () => existsSync(join(examCacheRoot(), "exam-queue", LEAK_STOP_FILE)) && String(process.env.EXAM_NEAR_LEAK_GUARD ?? "").trim().toLowerCase() !== "off";
+/** 2026-12-25 W2（#1698 ①）: 鍵が要る読みの頼みを今解く（係の nearResolveHook と同じ決め・同じ台本・同じ鍵のある env） */
+function resolveNearNow(): string {
+  const snap = join(examCacheRoot(), "db-snapshot");
+  const cfgEnv = readJson<{ nearResolveEnv?: string }>(join(examCacheRoot(), "exam-queue", "config.json"))?.nearResolveEnv ?? null;
+  const d = decideNearResolve({ job: { runner: "brain-exam" }, counts: pendingCounts(snap), configEnv: cfgEnv, env: process.env, envExists: (p) => existsSync(p) });
+  if (!d.run) return `解かない（${d.why}）`;
+  const t0 = Date.now();
+  // shell: true は引数を空白でつなぐ＝パスの空白（竹内 悠馬）を引用符で包む（係と同じ）
+  const r = spawnSync("npx", ["tsx", `"--env-file=${d.envPath}"`, "scripts/exam-near-resolve.ts"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 10 * 60_000, env: process.env });
+  const out = String(r.stdout ?? "");
+  const errTail = r.status !== 0 ? (String(r.stderr ?? "").trim().split(/\r?\n/).filter(Boolean).slice(-1)[0] ?? "").slice(0, 160) : "";
+  const last = out.trim().split(/\r?\n/).filter((l) => l.startsWith("鍵が要る読みの控え")).pop() ?? `終わりの番号 ${r.status}${r.error ? `・${r.error.message}` : ""}${errTail ? `・${errTail}` : ""}`;
+  return `頼み ${d.total}・日 ${d.days.join(",")}・${Math.round((Date.now() - t0) / 1000)}秒: ${last.slice(0, 200)}`;
+}
+/** 下ごしらえの1回を流す（長さの上限・係の止めるファイルは「次の問題の前で止める」ファイルに移す＝片付けはいつも通り） */
+async function spawnPrep(argv: string[], env: NodeJS.ProcessEnv, capMs: number): Promise<{ code: number | null; timedOut: boolean; outerStop: boolean }> {
+  const stopFile = join(tmpdir(), `near-prep-stop-${process.pid}-${Date.now()}`);
+  const outer = String(env.EXAM_STOP_FILE ?? "").trim();
+  const t0 = Date.now();
+  let timedOut = false, outerStop = false;
+  const tick = setInterval(() => {
+    try {
+      if (existsSync(stopFile)) return;
+      if (outer && existsSync(outer)) { outerStop = true; writeFileSync(stopFile, "outer"); return; }
+      if (Date.now() - t0 > capMs) { timedOut = true; writeFileSync(stopFile, "cap"); }
+    } catch { /* 次の拍で */ }
+  }, 15_000);
+  try { return { code: await spawnTsx(argv, nearPrepEnv(env, { stopFile }) as NodeJS.ProcessEnv), timedOut, outerStop }; }
+  finally { clearInterval(tick); try { unlinkSync(stopFile); } catch { /* 作っていない */ } }
+}
+/**
+ * 2026-12-25 作業員W2（#1698 ①・KB c0d680dc）: 近い番の頼みの下ごしらえ。env ごとに LLM を呼ばない回（brain-exam・probe・録らない）で、その日に流れていない問題を流して頼みを作り、
+ *   結果のファイルを results/near-prep/ へ移し（results/*.jsonl を全部読む監査に stub の答えを混ぜない）、最後に1回解く。
+ *   main の組は main の env → 全部 on の env（全部 on の候補が足す読みもある・2つの組と同じ groupEnv）。全部 on の組（main の後でも流れていない問題がある時だけ）は自分の env。
+ *   漏れの番人が立ったら組を止める（係と同じ）。返り: 止めた訳（無ければ null）
+ */
+async function runNearPrep(o: { group: "main" | "on"; label: string; cand: CandFile; childEnv: NodeJS.ProcessEnv; snapDay: string; snapRoot: string; unran: string[]; sides: NearPrepSide[]; draftIds: ReadonlySet<string>; prep: PrepNote; save: () => void }): Promise<string | null> {
+  o.prep.run = true;
+  const envOf = (side: NearPrepSide): NodeJS.ProcessEnv => {
+    if (side === o.group) return { ...o.childEnv };
+    const g = groupEnv({ group: side, set: o.cand });
+    const env: NodeJS.ProcessEnv = { ...process.env, ...g.env };
+    pinStageEnv(env as Record<string, string | undefined>, g.on, g.off);
+    env.EXAM_DB_SNAPSHOT_DAY = o.snapDay;
+    return env;
+  };
+  for (const side of o.sides) {
+    const label = prepLabelOf(o.label, side);
+    const t0 = Date.now();
+    const r = await spawnPrep(nearPrepArgv({ label, ids: o.unran, draftIds: o.unran.filter((id) => o.draftIds.has(id)) }), envOf(side), nearPrepMaxMin(process.env) * 60_000);
+    const secs = Math.round((Date.now() - t0) / 1000);
+    const out = readPrepOutcome(RESULTS_DIR, label);
+    const mv = movePrepResults(RESULTS_DIR, label, { keepCost: (out.realUsd ?? 0) > 0 });
+    console.log(`  ${prepSideLine(side, out, { secs, code: r.code, timedOut: r.timedOut, asked: o.unran.length })}${mv.moved.length ? `・結果のファイル ${mv.moved.length}本を results/near-prep/ へ` : ""}${mv.kept.length ? `・results に残した ${mv.kept.join(",")}` : ""}`);
+    o.prep.sides.push({ side, label, asked: o.unran.length, secs, code: r.code, timedOut: r.timedOut, ...out });
+    o.save();
+    if (r.outerStop) { o.prep.stopped = "止めるファイル"; o.save(); return "係の止めるファイル（EXAM_STOP_FILE）"; }
+  }
+  o.prep.resolve = resolveNearNow();
+  o.prep.leftover = pendingByName(o.snapRoot, o.snapDay);
+  console.log(`  下ごしらえの後の解き: ${o.prep.resolve}・解いた後に残った頼み（この日）: ${countsText(o.prep.leftover)}`);
+  o.save();
+  if (leakStopped()) { o.prep.stopped = "漏れの番人"; o.save(); return `漏れの番人（exam-cache/exam-queue/${LEAK_STOP_FILE} を確かめて消す・係と同じ・EXAM_NEAR_LEAK_GUARD=off で越える）`; }
+  return null;
+}
 
 async function runGroup(o: { group: "main" | "on"; label: string; root?: string; half?: string; parts: Array<{ key: PartKey; ids: string[] }>; draftIds: ReadonlySet<string>; repsOf: Readonly<Record<string, number>>; capUsd: number; mainLabel: string | null; cand: CandFile; candPath: string; planPath: string | null }): Promise<number | null> {
   // 2026-12-24 W1: 前の晩の候補のファイルを読み直す時も、試験の道具が組に入っていたら止める（rt-main-1223 で main だけブレインが null になった形）
@@ -317,11 +394,22 @@ async function runGroup(o: { group: "main" | "on"; label: string; root?: string;
   const snapDay = (childEnv.EXAM_DB_SNAPSHOT_DAY ?? "").trim() || mainNote?.snapDay || (mainNote?.at ? snapshotDay(Date.parse(mainNote.at)) : snapshotDay(Date.now()));
   childEnv.EXAM_DB_SNAPSHOT_DAY = snapDay;
   console.log(`  写しの日: ${snapDay}（${o.group === "on" ? "main の組と同じ" : "全部 on の組もこの日を読む"}）`);
+  // 2026-12-25 作業員W2（#1698 ①③・KB c0d680dc）: 表の問題のうち、この写しの日に一度も流れていない問題を数える（印 near-ran ＋表の控え）。
+  //   多ければ（EXAM_NEAR_PREP_MIN 問以上）main と全部 on の回の前に LLM を呼ばない回で頼みを作って解く（scripts/lib/exam-near-prep.ts）。--dry でも数えて出す
+  const snapRoot = join(examCacheRoot(), "db-snapshot");
+  const prepD = decideNearPrep({ ids, ran: new Set([...readNearRan(snapRoot, snapDay), ...ranFromNotes(readTableNotes(), snapDay)]), day: snapDay, group: o.group, env: process.env });
+  console.log(`  ${prepD.line}`);
   const note: RunNote = { snapDay, label: o.label, root: o.root ?? o.label, group: o.group, half: o.half ?? null, main: o.mainLabel, ids, on, offN: off.length, dropFp: fp, stageOverridden, candidates: o.candPath, plan: o.planPath, parts: [], head: head(), at: new Date().toISOString(), repeat: Math.max(1, ...ids.map(repOf)) };
+  const prepNote: PrepNote = { day: snapDay, mode: prepD.mode, total: prepD.total, unran: prepD.unran.length, run: false, sides: [] };
+  note.prep = prepNote; // 同じ物（runNearPrep が足した分も控えに書かれる）
   mkdirSync(RESULTS_DIR, { recursive: true });
   const save = (extra: Partial<RunNote> = {}) => writeFileSync(noteFile(o.label), JSON.stringify({ ...note, ...extra }, null, 1));
   save();
   if (flag("dry")) { console.log("  （--dry: 流さない）"); return 0; }
+  if (prepD.run) {
+    const stop = await runNearPrep({ group: o.group, label: o.label, cand: o.cand, childEnv, snapDay, snapRoot, unran: prepD.unran, sides: prepD.sides, draftIds: o.draftIds, prep: prepNote, save });
+    if (stop) { save({ endedAt: new Date().toISOString(), exit: 5, completed: false }); console.log(`  この組は流さない（${stop}）`); return 5; }
+  }
   let spent = 0, worst: number | null = 0;
   for (const p of o.parts) {
     if (!p.ids.length) continue;
@@ -403,7 +491,16 @@ function readResults(label: string): ExamRowLite[] {
   }
   return out;
 }
-function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> | null) {
+/** 2026-12-25 W2（#1698 ⑤）: 組（label と回ごとの label-m/-a/-g/-x）の鍵が要る読みの欠けの回（名前ごと・<label>.matmiss.json の keyed） */
+function readMatMissKeyed(label: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const lb of [label, ...(["m", "a", "g", "x"] as const).map((k) => `${label}-${k}`)]) {
+    const j = readJson<{ keyed?: Record<string, number> }>(join(RESULTS_DIR, `${lb}.matmiss.json`));
+    for (const [k, n] of Object.entries(j?.keyed ?? {})) if (n > 0) out[k] = (out[k] ?? 0) + n;
+  }
+  return out;
+}
+function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> | null, opts: { morning?: boolean } = {}) {
   const main = readResults(mainLabel), on = readResults(onLabel);
   if (!main.length || !on.length) { console.log(`比べられない（結果が無い: main ${main.length}行・on ${on.length}行）`); return null; }
   const mn = readJson<RunNote>(noteFile(mainLabel)), on2 = readJson<RunNote>(noteFile(onLabel));
@@ -417,6 +514,17 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
   const plan = mn?.plan ? readJson<PlanFile>(mn.plan) : null;
   if (plan?.guards.deferred.length) console.log(`  明晩に回した守り ${plan.guards.deferred.length}（${plan.guards.byScene.filter((s) => s.deferred).map((s) => `${s.scene} ${s.deferred}/${s.total}`).join("・")}）`);
   writeFileSync(compareFile(onLabel), JSON.stringify({ main: mainLabel, on: onLabel, at: new Date().toISOString(), groupsOk: mm.ok, groupNotes: mm.notes, deferredGuards: plan?.guards.deferred ?? [], ...rep }, null, 1));
+  // 2026-12-25 作業員W2（#1698 ⑤・KB c0d680dc）: 比べられない数と訳（材料の欠け・段の違い・結果が無い）を朝の1枚の一番上の段へ（exam-cache/${UNCOMPARABLE_FILE}・
+  //   scripts/lib/morning-cache-lines.ts が読む）。表の全部を比べた時だけ（--only の一部・半分ずつは書かない＝夜の1行を一部の比べで上書きしない）
+  if (opts.morning) {
+    try {
+      const u = uncomparableOf(rep);
+      const keyed = { main: readMatMissKeyed(mainLabel), on: readMatMissKeyed(onLabel) };
+      const morning = uncomparableLine(u, { main: mainLabel, on: onLabel, keyed, prep: mn?.prep ?? null });
+      console.log(morning);
+      writeFileSync(join(examCacheRoot(), UNCOMPARABLE_FILE), JSON.stringify({ at: new Date().toISOString(), main: mainLabel, on: onLabel, ...u, keyed, prep: mn?.prep ?? null, morning }, null, 1));
+    } catch (e) { console.log(`  （朝の1行を書けない: ${String(e).slice(0, 120)}）`); }
+  }
   const worse = [...new Set([...rep.guard.worse, ...rep.added.worse, ...rep.all.sureWorse])];
   if (worse.length) console.log(`\n  半分ずつ（1行）: npx tsx --env-file=.env.local scripts/realmiss-table-run.ts --bisect=${onLabel}`);
   return rep;
@@ -463,7 +571,7 @@ async function main() {
   if (flag("list")) { const c = flag("fresh") || flag("write") || !existsSync(candFile()) ? await gatherCandidates(flag("write")) : (readJson<CandFile>(candFile()) as CandFile); printCandidates(c); if (!flag("write")) console.log("\n（--list は今夜の候補のファイルに書かない・--write で書く）"); return; }
   // --plan は今夜の組み方を見せる（--write で今夜の物として書く＝統括役が見てから積む物と夜に流す物を同じにする）
   if (flag("plan")) { const { plan, path, made } = loadPlan(flag("write")); printPlan(plan, path, flag("write") || !made); return; }
-  if (flag("compare")) { const m = arg("main"), o = arg("on"); if (!m || !o) throw new Error("--compare は --main= と --on= が要る"); compareAndPrint(m, o, onlyIds()); return; }
+  if (flag("compare")) { const m = arg("main"), o = arg("on"); if (!m || !o) throw new Error("--compare は --main= と --on= が要る"); compareAndPrint(m, o, onlyIds(), { morning: !onlyIds() }); return; }
   if (arg("bisect")) { await bisect(arg("bisect"), Math.max(1, Number(arg("levels", "1")) || 1)); return; }
   if (flag("add-lines")) {
     const cwd = arg("cwd", process.cwd()), d = mmdd(), a = planArgs();
@@ -498,7 +606,7 @@ async function main() {
     if (plan.over) console.log(`⚠ ${plan.over}`);
     code = await runGroup({ group, label, half: arg("half") || undefined, parts: [{ key: "m", ids: plan.parts.miss }, { key: "a", ids: plan.parts.added }, { key: "g", ids: plan.parts.guard }], draftIds: new Set(plan.draftIds), repsOf: plan.repsOf, capUsd: plan.perGroupCapUsd, mainLabel, cand, candPath: arg("candidates") || candFile(), planPath: path });
   }
-  if (group === "on" && mainLabel && !flag("dry")) compareAndPrint(mainLabel, label, only);
+  if (group === "on" && mainLabel && !flag("dry")) compareAndPrint(mainLabel, label, only, { morning: !only });
   if (code !== 0 && !flag("dry")) process.exit(code ?? 1);
 }
 if (require.main === module) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
