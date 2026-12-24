@@ -1,0 +1,82 @@
+// npx tsx scripts/lib/__tests__/rollout-effect.test.ts
+// 2026-12-24 作業員W1（#1584 ③・#1591）: 本番の見張りの影の判定と直しの当たりの数えの自己点検（合成の値だけ）
+import {
+  DAY_MS, CLUSTER_MIN_CONV, clusterVar, clusterDiffSePt, judgeCluster, placeboFalseDown, placeboAllChange,
+  weeklyRates, markReach, anyMarkBound, nPerWeekToSee, zeroReachByAge, ZERO_REACH_FRESH_DAYS, ZERO_REACH_LONG_DAYS, type EffTurn,
+} from "../rollout-effect";
+
+let n = 0;
+const t = (name: string, ok: boolean, info?: unknown) => { n++; if (!ok) { console.error("NG:", name, info ?? ""); process.exitCode = 1; } };
+const cid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+const turn = (i: number, verdict: string | null, o: Partial<EffTurn> = {}): EffTurn => ({
+  conversationId: cid(i), at: "2026-12-01T03:00:00.000Z", verdict, sceneKey: "s1", writer: "takeuchi", decisionId: null, marks: new Set<string>(), ...o,
+});
+
+// --- 会話でまとめた分散 ---
+const one = clusterVar([turn(1, "same"), turn(1, "differ")]);
+t("会話が1つなら分散は出さない（薄い）", one.conv === 1 && one.p === 0.5 && one.v === null, one);
+t("番が0なら p も無い", clusterVar([]).p === null && clusterVar([]).n === 0);
+// 会話ごとに全部一致・全部外れ（会話の中で似る）→ 番を独立と見るより大きい
+const lumpy = [...Array.from({ length: 10 }, (_, i) => [turn(i, "same"), turn(i, "same"), turn(i, "same")]).flat(), ...Array.from({ length: 10 }, (_, i) => [turn(100 + i, "differ"), turn(100 + i, "differ"), turn(100 + i, "differ")]).flat()];
+const cv = clusterVar(lumpy);
+const naive = (0.5 * 0.5) / lumpy.length;
+t("会話の中で似る時は番を独立と見た分散より大きい", cv.v !== null && cv.v > naive, { v: cv.v, naive });
+t("一致の割合（same と same_meaning を一致に数える）", clusterVar([turn(1, "same"), turn(2, "same_meaning"), turn(3, "differ"), turn(4, null)]).p === 0.5);
+t("差の SE は2つの分散から（片方が薄いと null）", clusterDiffSePt(lumpy, lumpy) !== null && clusterDiffSePt(lumpy, [turn(1, "same")]) === null);
+
+// --- 判定 ---
+const many = (base: number, m: number, k: number) => Array.from({ length: k }, (_, i) => turn(base + i, i < m ? "same" : "differ"));
+t("会話が少ないと薄い", judgeCluster(many(0, 15, 25).map((x) => ({ ...x, conversationId: cid(1) })), many(100, 15, 25), "pct").action === "thin");
+const on = many(0, 10, 40), off = many(1000, 30, 40);
+const j = judgeCluster(on, off, "pct");
+t("大きく下がれば下げ（線は今の線か 2×SE の大きい方）", j.action === "down" && j.dropPt === 50 && (j.linePt ?? 0) >= 5, j);
+t("同じなら下げない", judgeCluster(many(0, 20, 40), many(1000, 20, 40), "pct").action === "keep");
+t("CLUSTER_MIN_CONV は 8", CLUSTER_MIN_CONV === 8);
+
+// --- 偽の比べ ---
+const flat = Array.from({ length: 400 }, (_, i) => turn(i, i % 2 ? "same" : "differ"));
+const pf = placeboFalseDown(flat, ["PLACEBO_A", "PLACEBO_B", "PLACEBO_C"], 50);
+t("偽のスイッチの数だけ試す・数は割れない", pf.tried === 3 && pf.judged + pf.thin === 3 && pf.nowDown <= pf.judged, pf);
+const nights = [Date.parse("2026-12-20T13:00:00.000Z")];
+const dated = Array.from({ length: 300 }, (_, i) => turn(i, i % 2 ? "same" : "differ", { at: new Date(nights[0] - (i % 14) * DAY_MS - 3600_000).toISOString() }));
+const pa = placeboAllChange(dated, nights, [1, 2, 3]);
+t("前後比べの偽: 晩×k の数だけ試す", pa.tried === 3 && pa.judged + pa.thin === 3, pa);
+
+// --- 週ごと ---
+const wk = weeklyRates([
+  turn(1, "same", { at: "2026-12-07T00:30:00.000Z" }), // JST 12/07（月）09:30
+  turn(2, "differ", { at: "2026-12-06T14:59:00.000Z" }), // JST 12/06（日）23:59 → 前の週
+  turn(3, "same", { at: "2026-12-13T14:00:00.000Z" }), // JST 12/13（日）23:00 → 12/07 の週
+  turn(4, "same", { writer: "employee", at: "2026-12-08T00:00:00.000Z" }),
+], "takeuchi");
+t("週は JST の月曜はじまり・書き手で絞る", wk.length === 2 && wk[0].week === "2026-11-30" && wk[1].week === "2026-12-07" && wk[1].n === 2 && wk[1].rate === 100, wk);
+
+// --- 印の当たり ---
+const mk = (i: number, v: string, marks: string[], scene = "s1") => turn(i, v, { marks: new Set(marks), sceneKey: scene });
+const marked = [mk(1, "differ", ["m1"]), mk(2, "same", ["m1"]), mk(3, "same", []), mk(4, "differ", []), mk(5, "same", [], "s2")];
+const mr = markReach(marked, new Map([["m1", ["SW_ONE"]], ["m0", ["SW_ZERO"]]]));
+const m1 = mr.find((r) => r.mark === "m1")!;
+t("印の番・同じ場面の印の無い番・全体を動かせる上限", m1.hit === 2 && m1.hitRate === 50 && m1.sameSceneOther === 2 && m1.otherRate === 50 && m1.shareOfAll === 40 && m1.maxLiftPt === 20, m1);
+t("当たり0の印も行に出る（多い順の後ろ）", mr[mr.length - 1].mark === "m0" && mr[mr.length - 1].hit === 0);
+const ab = anyMarkBound(marked, new Set(["m1", "m9"]));
+t("どれかの印の番の数と上限", ab.hit === 2 && ab.total === 5 && ab.share === 40 && ab.maxLiftPt === 20, ab);
+
+// --- 要る番の数 ---
+t("効き 0 は見分けられない（無限）", nPerWeekToSee(0, 0.5) === Infinity);
+t("効きが大きいほど要る番は少ない", nPerWeekToSee(10, 0.5) < nPerWeekToSee(5, 0.5) && nPerWeekToSee(10, 0.5) === 200, nPerWeekToSee(10, 0.5));
+
+// --- 当たり0の印の日数 ---
+const now = Date.parse("2026-12-24T03:00:00.000Z");
+const zr = zeroReachByAge(["mA", "mB", "mC", "mD"], new Map([["mA", ["SW_A"]], ["mB", ["SW_B1", "SW_B2"]], ["mC", ["SW_C"]], ["mD", ["SW_OFF"]]]), [
+  { switch_name: "SW_A", stage: "all", updated_at: new Date(now - 1 * DAY_MS).toISOString() },
+  { switch_name: "SW_B1", stage: "pct:50", updated_at: new Date(now - 12 * DAY_MS).toISOString() },
+  { switch_name: "SW_B2", stage: "all", updated_at: new Date(now - 5 * DAY_MS).toISOString() },
+  { switch_name: "SW_C", stage: "pct:50", updated_at: new Date(now - 5 * DAY_MS).toISOString() },
+  { switch_name: "SW_OFF", stage: "off", updated_at: new Date(now - 30 * DAY_MS).toISOString() },
+], now);
+const band = Object.fromEntries(zr.map((r) => [r.mark, r.band]));
+t("on にしたばかり＝fresh・長い＝long（複数なら一番早い物）・その間＝watch・off だけ＝unknown",
+  band.mA === "fresh" && band.mB === "long" && band.mC === "watch" && band.mD === "unknown" && ZERO_REACH_FRESH_DAYS === 3 && ZERO_REACH_LONG_DAYS === 10, zr);
+t("並びは日数の長い順", zr[0].mark === "mB" && zr[zr.length - 1].mark === "mD");
+
+console.log(process.exitCode ? `NG（${n}件中に失敗あり）` : `ok ${n}件`);
