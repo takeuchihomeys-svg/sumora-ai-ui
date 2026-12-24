@@ -15,6 +15,8 @@
 //   12/23 昼 W2 が足した1行（竹内さん 12/23「駅とかを拡張ツール側が押せへんかったところ…自己学習できる方法にしたい」・KB 1c8fe0f8）:
 //     station_learn_closing … 押せなかった駅・直せなかった言葉の原因の行（search_audit_causes）162種が全部 open のまま・閉じた行0（学びの輪が回っていない）。
 //       しかも配る口（GET /api/station-map）が否定の控え・町・誤字の 113行を「学んだ駅」として配り、拡張が「入居時期」「急ぎ」を駅として押しに行っていた
+// 2026-12-24 作業員W1（#1600）: 朝の報告の竹内さんの番の物差しが読める数か（owner_turn_metric_readable）。下の import の行は W2 も足すので別の1行にした
+import { lowNStreak, OWNER_TURN_MEASURES } from "./stall-detectors";
 
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
@@ -72,6 +74,8 @@ export type FlowFacts = {
   /** 第2の竹内の取り込み（12/24 W1・台帳 #1613）: 毎日の回の最後の成功（cron_run_logs second-takeuchi-data の result_json.import.ok）・最後の回の誤り・記録の数・
    *  答えが来て3日を過ぎても当たり外れの無い予想（ai_verdict の予想・14日以内）。表が無い（DDL の前）・読めなければ null */
   secondTakeuchi?: { lastImportOkAt: string | null; lastImportError: string | null; records: number; records7d: number | null; unscored3d: number } | null;
+  /** 朝の報告の竹内さんの番の物差しの n（12/24 W1・#1600）: quality_daily の scope=takeuchi・OWNER_TURN_MEASURES の metric を日（主の日）ごとに・新しい順に10日まで。読めなければ null */
+  ownerTurnN?: Array<{ day: string; n: Record<string, number | null> }> | null;
   /** 繰り返す仕事（cron_run_logs の名前ごとの新しい回）。読めなければ null */
   cronJobs?: Array<{ name: string; runs: CronRun[] }> | null;
   /** vercel.json の cron のうち cron_run_logs に名前が無い物（止まっても見えない仕事）。読めなければ null */
@@ -602,6 +606,24 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (ageH == null || ageH > 26) return { state: "bad", why: `取り込みの成功が${ageH == null ? "まだ無い" : `${ageH}時間前`}${s.lastImportError ? `（最後の回の誤り: ${s.lastImportError.slice(0, 80)}）` : ""}・記録 ${s.records}行` };
       if (s.unscored3d > 3) return { state: "bad", why: `答えが来て3日を過ぎても当たり外れの無い予想が ${s.unscored3d}件（ai_verdict の予想・14日以内）＝owner_verdict の採点が止まっている` };
       return { state: "ok", why: `取り込み ${ageH}時間前・記録 ${s.records}行（7日で ${s.records7d ?? "?"}）・採点待ち ${s.unscored3d}件` };
+    },
+  },
+  {
+    // 12/24 の実物（#1600）: 朝の報告の「返信の一致（竹内さんの番）」は reply_match（takeuchi）の1日の値で、12/21〜23 は3日続けて0番・12/10〜23 の14日のうち7日が0番だった。
+    //   「—%（0番）」は赤にならず、読めない数が毎朝並んでも誰も気づかなかった（AIX の最初の一手 aix_first_match も 12/22・23 は0番）。直しは14日の窓（owner_model:takeuchi_turn・self-improve の reply_match の所）。
+    //   判定は stall-detectors の lowNStreak（組＝1日の値と14日の窓・どれかが n≥10 ならその日は読める）。統括役の決め 12/24 17時台「n<10 の日が3日続いたら赤」
+    id: "owner_turn_metric_readable",
+    label: "朝の報告の竹内さんの番の物差し（文・一手・両方）が、読める数（n≥10）で出ている",
+    must: `物差しのある新しい3日のうち少なくとも1日、組ごとに n≥10（${Object.entries(OWNER_TURN_MEASURES).map(([k, v]) => `${k}＝${v.join("／")}`).join("・")}）`,
+    owner: "統括役",
+    next: "窓の物差し（owner_model:takeuchi_turn・:move・:text）が書かれているか確かめる（朝の自己改善の「竹内さんの考えの当たり」の行・読めないの文・SELF_IMPROVE_OWNER_MODEL）。窓でも n<10 なら、竹内さん本人の番が記録に残っていない形を疑う（messages.staff_writer と staff_writer_source=device・line_watch_turns の verdict_detail.staff_writer・見張りの判定の追いつき）",
+    judge: (f) => {
+      const r = f.ownerTurnN ? lowNStreak(f.ownerTurnN) : null;
+      if (!f.ownerTurnN || !r) return { state: "unknown", why: "竹内さんの番の物差しの行を読めなかった（物差しのある日が3日に足りない）" };
+      const md = (d: string) => d.slice(5);
+      const show = (b: number[]) => b.join("・");
+      if (r.low.length) return { state: "bad", why: `${r.days.map(md).join("・")} の3日とも n<10: ${r.low.map((x) => `${x.measure}（${show(x.best)}）`).join("・")}＝朝の報告の竹内さんの番の数が読めない` };
+      return { state: "ok", why: `新しい3日（${r.days.map(md).join("・")}）の一番多い n: ${Object.entries(r.best).map(([k, b]) => `${k} ${show(b)}`).join("・")}` };
     },
   },
   {

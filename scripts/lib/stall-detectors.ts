@@ -51,6 +51,29 @@ export function metricsFlow(days: ReadonlyArray<{ day: string; rows: number }>):
   return { lastDay: lastD.day, last: lastD.rows, baseDay: baseRow?.day ?? null, base, pct: base > 0 ? Math.round((lastD.rows / base) * 100) : 0 };
 }
 
+/** 2026-12-24 作業員W1（#1600・統括役の決め 12/24 17時台「朝の報告の竹内さんの番の物差しが、n<10 の日が3日続いたら赤」）:
+ *  朝の報告の竹内さんの番の物差しの組（quality_daily の scope=takeuchi の metric）。組の中は同じ物を見る1日の値と14日の窓で、どれかが読めればその日は読める。
+ *  12/24 の実物: 文の1日の値 reply_match（竹内さん）は 12/10〜23 の14日のうち7日が0番・ほかも1〜7番（10番以上は 12/10 の13番だけ）。窓は一手（growth:combo）にしか無かった */
+export const OWNER_TURN_MEASURES: Readonly<Record<string, ReadonlyArray<string>>> = {
+  文: ["reply_match", "owner_model:takeuchi_turn:text"],
+  一手: ["aix_first_match", "growth:combo:本当の一致", "owner_model:takeuchi_turn:move"],
+  両方: ["owner_model:takeuchi_turn"],
+};
+/** 読めない数が続いた組: days は日ごと（JST の主の日）の metric → n。物差しのある新しい streak 日（朝の報告の新しい回・暦で飛んでいてもよい）が
+ *  全部 min 未満の組を返す（行が無い組は 0 として数える）。日が streak に足りなければ null */
+export function lowNStreak(
+  days: ReadonlyArray<{ day: string; n: Readonly<Record<string, number | null>> }>,
+  measures: Readonly<Record<string, ReadonlyArray<string>>> = OWNER_TURN_MEASURES,
+  o: { min?: number; streak?: number } = {},
+): { days: string[]; best: Record<string, number[]>; low: Array<{ measure: string; best: number[] }> } | null {
+  const min = o.min ?? 10, streak = o.streak ?? 3;
+  const ds = [...days].sort((a, b) => b.day.localeCompare(a.day)).slice(0, streak);
+  if (ds.length < streak) return null;
+  const best: Record<string, number[]> = {};
+  for (const [m, names] of Object.entries(measures)) best[m] = ds.map((d) => Math.max(0, ...names.map((x) => Number(d.n[x] ?? 0) || 0)));
+  return { days: ds.map((d) => d.day), best, low: Object.entries(best).filter(([, b]) => b.every((x) => x < min)).map(([measure, b]) => ({ measure, best: b })) };
+}
+
 /** 物差しの種類（metric の「:」の前） */
 export const metricFamily = (metric: string) => metric.split(":")[0];
 

@@ -34,6 +34,7 @@ const green: FlowFacts = {
   workers: [{ name: "W2", building: 1, lastMoveAt: "2026-12-23T00:30:00Z" }],
   metrics: { days: Array.from({ length: 15 }, (_, i) => ({ day: `2026-12-${String(22 - i).padStart(2, "0")}`, rows: 1500 - i })), lastFamilies: ["core", "watch"], baseFamilies: ["core", "watch"] },
   secondTakeuchi: { lastImportOkAt: "2026-12-22T20:20:00Z", lastImportError: null, records: 9000, records7d: 300, unscored3d: 0 },
+  ownerTurnN: [22, 21, 20].map((d) => ({ day: `2026-12-${d}`, n: { reply_match: 2, aix_first_match: 0, "growth:combo:本当の一致": 23, "owner_model:takeuchi_turn:text": 37, "owner_model:takeuchi_turn:move": 23, "owner_model:takeuchi_turn": 18 } })),
   cronJobs: [{ name: "brain-sweep", runs: Array.from({ length: 60 }, (_, i) => ({ at: new Date(NOW - 60_000 - i * 5 * 60_000).toISOString(), ok: true })) }],
   cronUnlogged: [],
   gateTests: { state: "ok", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ok app/lib/__tests__/switch-stage.test.ts", "ok scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] },
@@ -283,6 +284,22 @@ t("第2の竹内: 成功が30時間前＝赤・25時間前＝緑", () => {
 t("第2の竹内: 答えの後3日を過ぎた採点待ち4件＝赤・3件＝緑", () => {
   assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, unscored3d: 4 } }, "second_takeuchi_import").state, "bad");
   assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, unscored3d: 3 } }, "second_takeuchi_import").state, "ok");
+});
+// 12/24 W1（#1600）: 朝の報告の竹内さんの番の物差し（組ごとに n<10 が3日続いたら赤）
+t("竹内さんの番の物差し: 12/21〜23 の実物（文 0・0・0・両方の行なし）＝赤・読めない組と数を出す", () => {
+  const ownerTurnN = ["2026-12-23", "2026-12-22", "2026-12-21"].map((day) => ({ day, n: { reply_match: 0, aix_first_match: 0, "growth:combo:本当の一致": day === "2026-12-21" ? null : 23 } }));
+  const r = st({ ...green, ownerTurnN }, "owner_turn_metric_readable");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("12-23・12-22・12-21") && r.why.includes("文（0・0・0）") && r.why.includes("両方（0・0・0）") && !r.why.includes("一手（"), r.why);
+});
+t("竹内さんの番の物差し: 読めない・物差しのある日が3日に足りない＝？", () => {
+  assert.equal(st({ ...green, ownerTurnN: null }, "owner_turn_metric_readable").state, "unknown");
+  assert.equal(st({ ...green, ownerTurnN: green.ownerTurnN!.slice(0, 2) }, "owner_turn_metric_readable").state, "unknown");
+});
+t("竹内さんの番の物差し: 14日の窓が書かれれば1日の値が少なくても緑・一番多い n を出す", () => {
+  const r = st(green, "owner_turn_metric_readable");
+  assert.equal(r.state, "ok");
+  assert.ok(r.why.includes("文 37・37・37") && r.why.includes("両方 18・18・18"), r.why);
 });
 t("実物⑯: 繰り返す仕事の落ち続け（401 が32回）・止まり（situation-grasp 11日）・記録の無い cron＝赤", () => {
   const daily = (n: number, lastIso: string, ok: boolean) => Array.from({ length: n }, (_, i) => ({ at: new Date(Date.parse(lastIso) - i * 86_400_000).toISOString(), ok }));

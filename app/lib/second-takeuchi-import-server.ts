@@ -150,10 +150,10 @@ export async function importSecondTakeuchi(sb: SupabaseClient, o: St2ImportOpts)
       const aixSends = mine.filter((m) => m.is_aix_generated);
       const lineIds = aixSends.map((m) => m.line_message_id).filter((x): x is string => !!x);
       const byLine = new Map<string, AixUseIn>();
+      // 12/24 W1: 1,000行切れの関所（supabase-limit-guard）に合わせて頁の読みに（200件の id で1,000行を超える事は無いが、黙って切れない形にそろえる）
       for (const ids of chunks(lineIds, 200)) {
-        const { data, error } = await sb.from("aix_usage_logs").select("id, aix_type, check_pattern, line_message_id").in("line_message_id", ids);
-        if (error) throw new Error(`aix_usage_logs: ${error.message}`);
-        for (const r of (data ?? []) as AixUseIn[]) if (r.line_message_id) byLine.set(r.line_message_id, r);
+        const rows = await readAll<AixUseIn>("aix_usage_logs", (a, b) => sb.from("aix_usage_logs").select("id, aix_type, check_pattern, line_message_id").in("line_message_id", ids).order("id").range(a, b));
+        for (const r of rows) if (r.line_message_id) byLine.set(r.line_message_id, r);
       }
       const needTime = aixSends.filter((m) => !(m.line_message_id && byLine.has(m.line_message_id)));
       let nearRows: Array<AixUseIn & { conversation_id: string; created_at: string }> = [];

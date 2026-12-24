@@ -6,6 +6,7 @@ import { sweepPlan } from "../../work-log-sweep";
 import { stopReasonBlocker } from "../../work-items";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
 import type { FlowResult } from "../improve-flow-bottlenecks";
+import { lowNStreak, OWNER_TURN_MEASURES } from "../stall-detectors"; // 12/24 W1（#1600）: 上の import の行は W2 も足すので別の1行
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -50,6 +51,39 @@ t("昨日が14日の3番目に多い日の半分を下回る＝落ちた形が�
   assert.ok(r.last < r.base / 2);
 });
 t("8日分に足りなければ判断しない", () => assert.equal(metricsFlow([{ day: "a", rows: 1 }]), null));
+
+// ── 朝の報告の竹内さんの番の物差しが読める数か（12/24 W1・#1600・統括役の決め「n<10 の日が3日続いたら赤」）──
+t("12/24 の実物: 文が3日続けて0番・両方の行なし＝読めない組・一手は窓（growth:combo）で読める", () => {
+  const days = [
+    { day: "2026-12-23", n: { reply_match: 0, aix_first_match: 0, "growth:combo:本当の一致": 23 } },
+    { day: "2026-12-22", n: { reply_match: 0, aix_first_match: 0, "growth:combo:本当の一致": 23 } },
+    { day: "2026-12-21", n: { reply_match: 0 } },
+    { day: "2026-12-10", n: { reply_match: 13 } },
+  ];
+  const r = lowNStreak(days)!;
+  assert.deepEqual(r.days, ["2026-12-23", "2026-12-22", "2026-12-21"]);
+  assert.deepEqual(r.low.map((x) => x.measure), ["文", "両方"]);
+  assert.deepEqual(r.best["一手"], [23, 23, 0]);
+});
+t("窓が n≥10 なら1日の値が0番でも読める", () => {
+  const d = (day: string) => ({ day, n: { reply_match: 0, aix_first_match: 0, "owner_model:takeuchi_turn:text": 37, "owner_model:takeuchi_turn:move": 23, "owner_model:takeuchi_turn": 18 } });
+  assert.equal(lowNStreak([d("2026-12-26"), d("2026-12-25"), d("2026-12-24")])!.low.length, 0);
+});
+t("3日のうち1日でも読めれば続いていない・日は新しい順に直す・null は0", () => {
+  const r = lowNStreak([{ day: "2026-12-21", n: { reply_match: 12 } }, { day: "2026-12-23", n: { reply_match: 3 } }, { day: "2026-12-22", n: { reply_match: null } }], { 文: ["reply_match"] })!;
+  assert.deepEqual(r.days, ["2026-12-23", "2026-12-22", "2026-12-21"]);
+  assert.equal(r.low.length, 0);
+  assert.deepEqual(r.best["文"], [3, 0, 12]);
+});
+t("物差しのある日が3日に足りなければ判断しない・線と日数は変えられる", () => {
+  assert.equal(lowNStreak([{ day: "a", n: {} }, { day: "b", n: {} }]), null);
+  assert.equal(lowNStreak([{ day: "b", n: { x: 5 } }, { day: "a", n: { x: 5 } }], { x: ["x"] }, { min: 5, streak: 2 })!.low.length, 0);
+  assert.equal(lowNStreak([{ day: "b", n: { x: 4 } }, { day: "a", n: { x: 4 } }], { x: ["x"] }, { min: 5, streak: 2 })!.low.length, 1);
+});
+t("組は朝の報告の3つ（文・一手・両方）で、14日の窓の物差しを含む", () => {
+  assert.deepEqual(Object.keys(OWNER_TURN_MEASURES), ["文", "一手", "両方"]);
+  assert.ok(OWNER_TURN_MEASURES["文"].includes("owner_model:takeuchi_turn:text") && OWNER_TURN_MEASURES["一手"].includes("growth:combo:本当の一致") && OWNER_TURN_MEASURES["両方"].includes("owner_model:takeuchi_turn"));
+});
 
 // ── 繰り返す仕事 ──
 const every = (n: number, gapMs: number, lastAgoMs: number, ok = true): CronRun[] => Array.from({ length: n }, (_, i) => ({ at: iso(NOW - lastAgoMs - i * gapMs), ok }));

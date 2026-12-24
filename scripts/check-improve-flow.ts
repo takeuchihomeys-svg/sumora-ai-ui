@@ -316,6 +316,20 @@ export async function secondTakeuchiFacts(sb: SupabaseClient, nowMs: number): Pr
   };
 }
 
+/** 朝の報告の竹内さんの番の物差しの n（12/24 W1・#1600）: quality_daily の scope=takeuchi・OWNER_TURN_MEASURES の metric だけ・主の日の10日（1日に7行まで＝70行ほど）。
+ *  名前の表は stall-detectors（上の import の行は W2 も足すので、ここは中で読む） */
+export async function ownerTurnNFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["ownerTurnN"]> {
+  const { OWNER_TURN_MEASURES } = await import("./lib/stall-detectors");
+  const metrics = [...new Set(Object.values(OWNER_TURN_MEASURES).flat())];
+  const since = new Date(nowMs + 9 * H - 10 * D).toISOString().slice(0, 10);
+  const { data, error } = await sb.from("quality_daily").select("day, metric, n").eq("scope", "takeuchi").in("metric", metrics).gte("day", since)
+    .order("day", { ascending: false }).order("metric").range(0, 999);
+  if (error) return null;
+  const by = new Map<string, Record<string, number | null>>();
+  for (const r of (data ?? []) as Array<{ day: string; metric: string; n: number | null }>) by.set(r.day, { ...(by.get(r.day) ?? {}), [r.metric]: r.n });
+  return [...by.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([day, n]) => ({ day, n }));
+}
+
 /** cron_run_logs の名前の一覧（索引 cron_name を1歩ずつ飛ぶ＝名前の数＋1回の小さい読み・全件は読まない）。1日は控えを使う */
 export async function cronNames(sb: SupabaseClient, nowMs: number, cacheFile = join(examCacheRoot(), "cron-run-names.json")): Promise<string[] | null> {
   try {
@@ -493,6 +507,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   ]);
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
   const secondTakeuchi = await secondTakeuchiFacts(sb, nowMs).catch(() => null);
+  const ownerTurnN = await ownerTurnNFacts(sb, nowMs).catch(() => null);
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
   const cronUnlogged = cronUnlogged0?.length ? await recheckUnloggedCrons(sb, cronUnlogged0).catch(() => cronUnlogged0) : cronUnlogged0;
@@ -524,6 +539,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     workers,
     metrics,
     secondTakeuchi,
+    ownerTurnN,
     cronJobs,
     cronUnlogged,
     cronUnloggedSplit: cronUnlogged?.length ? cronUnloggedSplitFacts(cronUnlogged) : null,

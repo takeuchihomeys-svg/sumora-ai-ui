@@ -237,6 +237,8 @@ async function main() {
     `- AIX の最初の一手の一致（竹内さんの番・audit-aix-first-move と同じ数え方）: ${mMain.firstTk.rate ?? "—"}%（${mMain.firstTk.n}番・ブレインは返信 ${mMain.firstTk.reply}・別の AIX ${mMain.firstTk.other}）｜${diff(mMain.firstTk.rate, "aix_first_match", "takeuchi")}`,
     `- AIX の最初の一手の一致（全体）: ${mMain.firstAll.rate ?? "—"}%（${mMain.firstAll.n}番）｜${diff(mMain.firstAll.rate, "aix_first_match", "all")}`,
     ...(mPre ? [`- ${preLabel}: 返信の一致 竹内さん ${mPre.takeuchi.match ?? "—"}%（${mPre.takeuchi.n}番）・全体 ${mPre.all.match ?? "—"}%（${mPre.all.n}番）／AIX の最初の一手 竹内さん ${mPre.firstTk.rate ?? "—"}%（${mPre.firstTk.n}番）`] : []));
+  // 2026-12-24 作業員W1（#1600）: 竹内さんの考えの当たり（C 確かめ・14日）の1行を入れる場所＝本番の物差しの終わり（組の本当の一致が出た後に、下の owner_model の所で入れる）
+  const ownerModelAt = lines.length;
 
   // 2 外れ: 重点の型の点検（軽い物だけ・unread は1日）
   const kinds = focus.kinds.map((x) => x.k as PointerKind);
@@ -771,6 +773,26 @@ async function main() {
     if (dc) growthFix.push(`返信と AIX の組の一致が${dc === "down" ? "前の日より下がった" : "前の週から上がっていない"}（${cd.sameRate}%）→ 作業員A・台帳 #405・#32・#624`);
     lines.push(`- 組の外れ（14日・竹内さん本人の番 ${cd.n}）: AIX→返信の外れ ${cd.aixToReply}（${Object.entries(cd.aixToReplyByKind).map(([k, n]) => `${k} ${n}`).join("・") || "—"}）・返信→AIX の外れ ${cd.replyToAix}・2つ目の AIX の取りこぼし ${cd.secondAixMiss}｜会話 ${cd.examples.comboMiss.join(",") || "—"}`);
     lines.push(`- 要件の帳面（14日・竹内さん本人の番・記録なしを除く ${cd.ask.n}）: 合う ${cd.ask.合う率 ?? "—"}%・取りこぼし ${cd.ask.取りこぼし}・重ね ${cd.ask.重ね}・取り違え ${cd.ask.取り違え}・種類違い ${cd.ask.種類違い}｜外れの会話 ${cd.ask.misses.slice(0, 8).map((x) => `${x.conv}（${x.cls}）`).join(",") || "—"}（作業員M・台帳 #520）`);
+  }
+  // 2026-12-24 作業員W1（#1600・統括役の決め 12/24 17時台「物差し2本は2本とも・reply_match の所・朝の報告の 2. 外れ に1行・おすすめあり／なしを分ける」・PDCA の C＝確かめ KB d746ec63）:
+  //   ① owner_model:question_hit＝問いの予想（ai_verdict）の当たり ② owner_model:takeuchi_turn＝竹内さん本人の番の一手（組の本当の一致）・文（見張りの判定）・両方。どれも14日の窓・SE 付き。
+  //   読むのは問い（28日で数十行）と竹内さんの番の判定（14日で数十番）と前の窓の1行だけ・LLM なし（scripts/lib/owner-model-metrics.ts）。止める SELF_IMPROVE_OWNER_MODEL=off
+  let ownerModelQd: Array<{ day: string; metric: string; scope: string; value: number | null; n: number; detail: Record<string, unknown> }> = [];
+  if (doMetrics && (process.env.SELF_IMPROVE_OWNER_MODEL ?? "").trim().toLowerCase() !== "off") {
+    try {
+      const om = await import("./lib/owner-model-metrics");
+      const w = om.ownerModelWindow(day), wp = { fromMs: w.fromMs - om.OWNER_MODEL_WINDOW_DAYS * 86_400_000, toMs: w.fromMs };
+      const qs = await om.readOwnerQuestions(sb as never, wp.fromMs, w.toMs);
+      const q = om.questionHitMetric(qs, w.fromMs, w.toMs), qPrev = om.questionHitMetric(qs, wp.fromMs, wp.toMs);
+      const turn = cd?.net?.judged ? om.takeuchiTurnMetric(cd.net.judged, await om.readTakeuchiTurnTexts(sb as never, w.fromMs, w.toMs)) : null;
+      // 前の14日の両方は、14日前の主の日（無ければその前の3日のうち新しい日）に書いた行（書き始めの2週間は無い＝—）
+      const prevDayMs = Date.parse(dayStart) - om.OWNER_MODEL_WINDOW_DAYS * 86_400_000;
+      const { data: tp } = await sb.from("quality_daily").select("value, n, detail").eq("metric", "owner_model:takeuchi_turn").eq("scope", "takeuchi")
+        .lte("day", jstDay(prevDayMs)).gte("day", jstDay(prevDayMs - 3 * 86_400_000)).order("day", { ascending: false }).limit(1);
+      const turnPrev = om.bothFromRow(((tp ?? []) as Array<{ value: number | string | null; n: number | null; detail: unknown }>)[0]);
+      lines.splice(ownerModelAt, 0, om.ownerModelLine({ q, qPrev, turn, turnPrev }));
+      ownerModelQd = om.ownerModelRows(day, q, turn);
+    } catch (e) { lines.splice(ownerModelAt, 0, `- 竹内さんの考えの当たり（C 確かめ・14日）: 読めない（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
   }
   // 物件オススメが売上サポ（AIX ツール）を通っているか（作業員K2 の audit-appeal-vs-codes・台帳 #479・竹内さん 11/21「ここもちゃんと自己改善のところにいれる」・前の1日・書き手 all）
   const av = doMetrics ? appealViaToolNow(1, (x) => existsSyncPU(x)) : null;
@@ -1363,7 +1385,9 @@ async function main() {
         // 2026-11-22 作業員N2（作業員M の頼み・台帳 #520）: 要件の帳面の分け（combo-daily の同じ番・14日・記録なしは分母外）。合うは合う率（%）
         { day, metric: "growth:ask:取りこぼし", scope: "takeuchi", value: cd.ask.取りこぼし, n: cd.ask.n }, { day, metric: "growth:ask:重ね", scope: "takeuchi", value: cd.ask.重ね, n: cd.ask.n },
         { day, metric: "growth:ask:取り違え", scope: "takeuchi", value: cd.ask.取り違え, n: cd.ask.n }, { day, metric: "growth:ask:合う", scope: "takeuchi", value: cd.ask.合う率, n: cd.ask.n }] : []),
-    ].filter((r) => (r.metric.startsWith("core:") ? doCore : true) && (doMetrics || r.metric.startsWith("core:") || !/^(?:reply_match|aix_first_match|growth:)/.test(r.metric)) && (doChecks || !/^check_gaps(?:_rows)?:/.test(r.metric)) && (!only || only === "metrics" || !/^exam_/.test(r.metric) || doCandidates))
+      // 2026-12-24 作業員W1（#1600）: 竹内さんの考えの当たり（C 確かめ・14日の窓・detail に SE・PDCA の段・おすすめあり／なし）
+      ...ownerModelQd,
+    ].filter((r) => (r.metric.startsWith("core:") ? doCore : true) && (doMetrics || r.metric.startsWith("core:") || !/^(?:reply_match|aix_first_match|growth:|owner_model:)/.test(r.metric)) && (doChecks || !/^check_gaps(?:_rows)?:/.test(r.metric)) && (!only || only === "metrics" || !/^exam_/.test(r.metric) || doCandidates))
      .filter((r) => !only || only === "metrics" || (only === "core" && r.metric.startsWith("core:")))
      .map((r) => ({ ...r, source: only ? `scripts/self-improve.ts --only=${only}` : "scripts/self-improve.ts" }));
     if (rows.length) { const { error } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" }); if (error) throw new Error(`quality_daily: ${error.message}`); }
