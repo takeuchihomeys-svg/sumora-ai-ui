@@ -1,7 +1,7 @@
 // scripts/lib/__tests__/stall-detectors.test.ts — 型で数える止まりの見張りと、赤い行を台帳に入れる計画（KB ec8cb2ad・c6a9eb08・12/23 の実物で）
 //   実行: npx tsx scripts/lib/__tests__/stall-detectors.test.ts
 import assert from "node:assert/strict";
-import { abandonedLedger, lastLineByTask, silentThreads, metricsFlow, cronCadence, unloggedCrons, countByOwner, droppedWithoutReason, ownerDroppedUnconfirmed, sectionFailsOfLines, sectionFailStreak, type CronRun, type LedgerRow } from "../stall-detectors";
+import { abandonedLedger, lastLineByTask, silentThreads, metricsFlow, cronCadence, unloggedCrons, countByOwner, droppedWithoutReason, ownerDroppedUnconfirmed, sectionFailsOfLines, sectionFailStreak, familyStalls, mergeFamilyDays, writerWhereOf, type CronRun, type LedgerRow } from "../stall-detectors";
 import { sweepPlan } from "../../work-log-sweep";
 import { stopReasonBlocker } from "../../work-items";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
@@ -318,4 +318,89 @@ t("作業員: 台帳の「W1」と work_log の「作業員W1」は同じ人・�
   assert.deepEqual(workersOf([{ actor: "作業員W1", created_at: null }, { actor: "作業員W1", created_at: "壊れた時刻" }], [lr(1, "作業員W1", 2)]), [{ name: "作業員W1", building: 1, lastMoveAt: iso(NOW - 2 * H) }], "時刻の読めない行は今いる印だけ（最後の動きは台帳）");
   assert.deepEqual(workersOf([{ actor: "作業員W1", created_at: iso(NOW - H) }], [{ ...lr(1, "作業員W1", 2), updatedAt: "" }]), [{ name: "作業員W1", building: 1, lastMoveAt: iso(NOW - H) }], "台帳の更新の時刻が空でも work_log の時刻");
 });
+// ── 物差しの族ごとの黙った止まり（2026-12-24 W2・KB 9e0ef8e5）。日の並びは 12/24 朝の本番の quality_daily の形（族の名と書かれた日だけ） ──
+{
+  const span = (a: string, b: string) => { const out: string[] = []; for (let d = Date.parse(`${a}T00:00:00Z`); d <= Date.parse(`${b}T00:00:00Z`); d += D) out.push(iso(d).slice(0, 10)); return out; };
+  const REF = "2026-12-23"; // JST 12/24 朝に見る＝昨日
+  const RUNNERS = { nightPaths: ["scripts/root-cause-diff.ts"], runnerSrc: 'runTsx(["scripts/image-field-fill-daily.ts", "--write"]);\n// 数えは夜の scripts/audit-brain-direction-loss.ts（コメントの言及は流れ先にしない）', cronNames: ["search-audit-daily", "rollout-watch"] };
+  const W = (src: string) => writerWhereOf(src, RUNNERS);
+  const DAYS = {
+    route: ["2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-23", "2026-12-24"], // 12/14〜22 は鍵が消えて全部止まった→12/23 に戻った
+    brain_dir_loss: ["2026-12-10"], // 晩の一覧に入れ忘れ（12/10 の手の1回だけ）
+    cost: [...span("2026-11-25", "2026-12-07"), "2026-12-11"], // 毎朝の self-improve が書いていたのに 12/11 で止まった
+    pro_search_miss: ["2026-12-08", ...span("2026-12-10", "2026-12-17"), "2026-12-20"], // 検索0回の日は書かない
+    image_mismatch: ["2026-12-08", "2026-12-10"],
+    watch: ["2026-12-24"],
+    weekly: ["2026-12-06", "2026-12-13", "2026-12-20"],
+    old: ["2026-11-10", "2026-11-11", "2026-11-12", "2026-11-20"],
+    every2: ["2026-12-11", "2026-12-13", "2026-12-15", "2026-12-17", "2026-12-19"],
+  };
+  const WR = { brain_dir_loss: W("scripts/audit-brain-direction-loss.ts"), cost: W("scripts/self-improve.ts"), image_mismatch: W("scripts/image-field-fill-daily.ts"), pro_search_miss: W("cron/search-audit-daily") };
+  const by = (xs: ReturnType<typeof familyStalls>) => Object.fromEntries(xs.map((x) => [x.family, x.state]));
+  t("12/24 朝の実物: 毎日の族が3日書かれず止まり・一度きりで流れ先の無い書き手は赤・止まって戻った族と今日だけの族は緑", () => {
+    const s = by(familyStalls(DAYS, REF, { writers: WR }));
+    assert.equal(s.route, "ok"); // 12/14〜22 に抜けても 12/23 に戻った
+    assert.equal(s.cost, "stalled");
+    assert.equal(s.brain_dir_loss, "once_unscheduled");
+    assert.equal(s.watch, "ok"); // 今日だけ＝まだ間隔が無い
+    assert.equal(s.image_mismatch, "once"); // 2日だけ・書き手は朝の自己改善から流れる＝赤にしない
+    assert.equal(s.pro_search_miss, "ok"); // 書く物が無い日は書かない族＝7日まで待つ
+    assert.equal(s.weekly, "ok"); // 毎週＝15日まで待つ
+    assert.equal(s.every2, "ok"); // 2日ごとで最後 12/19＝4日の抜け（5日まで待つ・境は下の試験）
+    assert.equal(s.old, "retired"); // 30日より前に止まった
+  });
+  t("境: 毎日の族は2日の抜けは緑・3日で赤／2日ごとの族は4日は緑・5日で赤", () => {
+    const daily = { d: span("2026-12-10", "2026-12-20") };
+    assert.equal(familyStalls(daily, "2026-12-22")[0].state, "ok");
+    assert.equal(familyStalls(daily, "2026-12-23")[0].state, "stalled");
+    const e2 = { e: ["2026-12-11", "2026-12-13", "2026-12-15", "2026-12-17", "2026-12-19"] };
+    assert.equal(familyStalls(e2, "2026-12-23")[0].state, "ok");
+    assert.equal(familyStalls(e2, "2026-12-24")[0].state, "stalled");
+  });
+  t("退く: 30日は止まり・31日で退いた／わざと止めた族（理由つき）は退いた", () => {
+    const d = { d: span("2026-11-01", "2026-11-22") };
+    assert.equal(familyStalls(d, "2026-12-22")[0].state, "stalled");
+    assert.equal(familyStalls(d, "2026-12-23")[0].state, "retired");
+    const r = familyStalls({ cost: DAYS.cost }, REF, { retired: { cost: "12/24 名を cost2: に替えた" } })[0];
+    assert.equal(r.state, "retired"); assert.ok(r.note?.includes("替えた"));
+  });
+  t("書く物が無い日は書かない族: 待つ日数を超えたら赤", () => {
+    assert.equal(familyStalls({ pro_search_miss: DAYS.pro_search_miss }, "2026-12-27")[0].state, "ok");
+    assert.equal(familyStalls({ pro_search_miss: DAYS.pro_search_miss }, "2026-12-28")[0].state, "stalled");
+  });
+  t("一度きりの族: 書き手が晩の一覧に入れば赤でない（12/24 に一覧へ足した後の形）", () => {
+    const w = writerWhereOf("scripts/audit-brain-direction-loss.ts", { ...RUNNERS, nightPaths: [...RUNNERS.nightPaths, "scripts/audit-brain-direction-loss.ts"] });
+    assert.equal(w.where, "night");
+    assert.equal(familyStalls({ brain_dir_loss: ["2026-12-10"] }, REF, { writers: { brain_dir_loss: w } })[0].state, "once");
+    assert.equal(familyStalls({ brain_dir_loss: ["2026-12-10"] }, REF)[0].state, "once"); // 書き手が分からない時も赤にしない
+  });
+  t("新しい族: 書いて2日までは、流れ先の無い書き手でも緑（3日の門の前）", () => {
+    const none = { fresh: { source: "scripts/new-audit.ts", where: "none" as const } };
+    assert.equal(familyStalls({ fresh: ["2026-12-21"] }, REF, { writers: none })[0].state, "ok");
+    assert.equal(familyStalls({ fresh: ["2026-12-20"] }, REF, { writers: none })[0].state, "once_unscheduled");
+  });
+  t("書き手の流れ先: 晩の一覧・引用符つきの道・cron の名・どこにも無い・分からない", () => {
+    assert.equal(W("scripts/root-cause-diff.ts").where, "night");
+    assert.equal(W("scripts/image-field-fill-daily.ts").where, "runner");
+    assert.equal(W("scripts/self-improve.ts").where, "runner");
+    assert.equal(W("scripts/audit-brain-direction-loss.ts").where, "none"); // コメントの言及は数えない
+    assert.equal(W("scripts/audit-final-check-health.ts（最終チェックの健康）").where, "none"); // 説明つきの source
+    assert.equal(W("cron/search-audit-daily").where, "cron");
+    assert.equal(W("app/api/cron/rollout-watch").where, "cron"); // .ts の無い route の道も cron の名（最後の区切り）で見る
+    assert.equal(W("audit-ext-speed-daily").where, "unknown");
+    assert.equal(W("scripts/lib/cond-unread-daily.ts").where, "unknown"); // lib は呼ぶ所が分からない
+    assert.equal(writerWhereOf(null, RUNNERS).where, "unknown");
+  });
+  t("控えと合わせる: 日は重ねない・45日より前は捨てる・形の悪い日は捨てる", () => {
+    const m = mergeFamilyDays({ a: ["2026-11-01", "2026-12-01", "x"], b: ["2026-12-20"] }, { a: ["2026-12-01", "2026-12-22"], c: ["2026-12-23"] }, "2026-12-23");
+    assert.deepEqual(m, { a: ["2026-12-01", "2026-12-22"], b: ["2026-12-20"], c: ["2026-12-23"] });
+    assert.deepEqual(mergeFamilyDays(null, {}, REF), {});
+  });
+  t("並び: 止まり→一度きりで流れ先なし→一度きり→緑→退いた・同じなら抜けの長い順", () => {
+    const xs = familyStalls(DAYS, REF, { writers: WR }).map((x) => x.state);
+    const rank = ["stalled", "once_unscheduled", "once", "ok", "retired"];
+    assert.ok(xs.every((s, i) => i === 0 || rank.indexOf(xs[i - 1]) <= rank.indexOf(s)));
+    assert.equal(familyStalls(DAYS, REF, { writers: WR })[0].family, "cost"); // 止まりの中で抜けが一番長い
+  });
+}
 console.log(`stall-detectors: ${ok} ok`);

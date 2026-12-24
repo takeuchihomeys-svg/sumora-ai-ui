@@ -11,7 +11,9 @@
 //           search_audit_causes（原因の鍵・状態・時刻だけ・260行ほど）・本番の GET /api/station-map（配っている行の source だけ数える・W2 12/23・KB 1c8fe0f8）・
 //           本番の口へ OPTIONS（関数の場所の X-Vercel-Id だけ・preferredRegion／vercel.json の functions.regions を書いた口・W2 12/23・#1481）と app の下のコード（段の読む所）・
 //           12/25 W2（KB 4a34cb19）: work_log の14日の commit_ref と、合流待ちの sha がある時だけ統括役の行（文は sha の近くの入れない決めを拾うだけ）・
-//           手元の git の origin/main（scripts/lib/merge-wait.ts・sha ごとに git を呼ばない）
+//           手元の git の origin/main（scripts/lib/merge-wait.ts・sha ごとに git を呼ばない）・
+//           12/24 W2（KB 9e0ef8e5）: quality_daily の day・metric（今日＋前の14日・1日ずつ day で絞る）と、止まりの候補の族だけ窓の前の16日の day と最後の日の source・
+//           控え exam-cache/metric-family-days.json・晩の一覧（exam-night-jobs）と self-improve／exam-conductor の文と vercel.json（書き手の流れ先）
 // 実行: npx tsx --env-file=.env.local scripts/check-improve-flow.ts [--json] [--ledger]
 //   --ledger（12/23 竹内さん「見つかったらそこもちゃんと整える」）: 赤い行を台帳 work_items に1行ずつ作り（題「改善の流れの詰まり: <行の名>」＝毎朝の自己改善と同じ・
 //            todo・優先0・完了の条件＝must）、緑に戻った行の台帳を done で閉じる（scripts/lib/flow-ledger-sync.ts）。3時間ごとの点検はこれを付けて回す
@@ -25,9 +27,10 @@ import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalk
 import type { ExamSpareFact, SpareRunLine, SpareGateLine } from "./lib/exam-openai-spare"; // 2026-12-25 作業員W2（#1680）
 import { routeFullTurnsOn, readCompare, compareFactOf, compareLineText, type CompareLine } from "./lib/route-full-turns"; // 2026-12-25 作業員W2（#1682・決め1）
 import { stationMapServable } from "../app/lib/station-miss-learn";
-import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
+import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, mergeFamilyDays, familyStalls, writerWhereOf, FAMILY_RETIRE_DAYS, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter } from "./lib/stall-detectors";
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
+import { nightZeroCostSteps } from "./lib/exam-night-jobs"; // 2026-12-24 W2: 物差しの族の書き手が晩の一覧にあるか
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
@@ -495,6 +498,67 @@ export async function forecastHealthFacts(sb: SupabaseClient, nowMs: number): Pr
   return { metric, minN: MIN_N, ...fw.forecastHealthOf(data ?? [], nowMs), nDays: ((q ?? []) as Array<{ day: string; n: number | string | null }>).map((r) => ({ day: r.day, n: r.n == null ? null : Number(r.n) })) };
 }
 
+/** 書き手の流れ先を決める元（手元のファイルだけ・DB なし）: 晩の一覧の台本の道・朝の自己改善と係の台本の文・vercel.json の cron の名 */
+export function writerRunnersOf(root = process.cwd()): { nightPaths: string[]; runnerSrc: string; cronNames: string[] } {
+  const read = (p: string) => { try { return readFileSync(join(root, p), "utf8"); } catch { return ""; } };
+  const nightPaths = nightZeroCostSteps("x.json").map((s) => s.args[0]);
+  const runnerSrc = ["scripts/self-improve.ts", "scripts/exam-conductor.ts"].map(read).join("\n");
+  let cronNames: string[] = [];
+  try {
+    const v = JSON.parse(read("vercel.json") || "{}") as { crons?: Array<{ path?: string }> };
+    cronNames = (v.crons ?? []).map((c) => String(c.path ?? "").split("?")[0].split("/").filter(Boolean).pop() ?? "").filter(Boolean);
+  } catch { /* 読めなければ cron は無い扱い（流れ先は unknown に寄る） */ }
+  return { nightPaths, runnerSrc, cronNames };
+}
+
+/**
+ * 物差しの族ごとの書かれた日（2026-12-24 作業員W2・統括役 12/24 10:50・KB 9e0ef8e5）。軽い読み: 今日＋前の14日を1日ずつ day で絞り metric だけ（1000行ずつ）。
+ *   控え（exam-cache/metric-family-days.json・45日）と合わせる＝窓の14日を出た族も、止まってから30日（退いた扱い）までは見え続ける（窓を出ただけで緑に戻り台帳が閉じない）。
+ *   1〜2日しか無い止まりの候補の族だけ、窓の前の16日を族ごとに1回読み足す（同じ日に読み足した族は控えで飛ばす・例: 毎朝の cost:* は窓の中では 12/11 の1日だけ）。
+ *   止まりの候補の族は、最後の日の行の source（書き手）を1行だけ読む（day で絞る）。族の名が英数字と _ - でない物は読み足さない
+ */
+export async function metricFamilyFacts(sb: SupabaseClient, nowMs: number, cacheFile = join(examCacheRoot(), "metric-family-days.json"), root = process.cwd()): Promise<FlowFacts["metricFamilies"]> {
+  const jstDay = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
+  const refDay = jstDay(nowMs - D);
+  const days = Array.from({ length: 15 }, (_, i) => jstDay(nowMs - i * D));
+  const fresh: FamilyDays = {};
+  const readDay = async (day: string): Promise<boolean> => {
+    for (let from = 0; from < 20_000; from += 1000) {
+      const { data, error } = await sb.from("quality_daily").select("metric").eq("day", day).order("metric").range(from, from + 999);
+      if (error) return false;
+      for (const r of (data ?? []) as Array<{ metric: string }>) { const xs = (fresh[metricFamily(String(r.metric))] ??= []); if (!xs.includes(day)) xs.push(day); }
+      if ((data ?? []).length < 1000) return true;
+    }
+    return true;
+  };
+  for (let i = 0; i < days.length; i += 5) if ((await Promise.all(days.slice(i, i + 5).map(readDay))).some((ok) => !ok)) return null;
+  let memo: { days?: FamilyDays; lookedBack?: Record<string, string> } = {};
+  try { if (existsSync(cacheFile)) memo = JSON.parse(readFileSync(cacheFile, "utf8")) as typeof memo; } catch { memo = {}; }
+  let merged = mergeFamilyDays(memo.days ?? null, fresh, refDay);
+  const lookedBack: Record<string, string> = Object.fromEntries(Object.entries(memo.lookedBack ?? {}).filter(([, d]) => d === refDay));
+  const safe = (f: string) => /^[A-Za-z0-9_-]+$/.test(f);
+  const famFilter = (f: string) => `metric.eq.${f},metric.like.${f}:*`;
+  const windowStart = days[days.length - 1];
+  const backFrom = new Date(Date.parse(`${refDay}T00:00:00Z`) - FAMILY_RETIRE_DAYS * D).toISOString().slice(0, 10);
+  for (const x of familyStalls(merged, refDay).filter((s) => s.state === "once" && safe(s.family) && lookedBack[s.family] !== refDay).slice(0, 20)) {
+    const { data, error } = await sb.from("quality_daily").select("day,metric").gte("day", backFrom).lt("day", windowStart).or(famFilter(x.family)).order("day", { ascending: false }).limit(1000);
+    if (error) continue;
+    const add = [...new Set(((data ?? []) as Array<{ day: string; metric: string }>).filter((r) => metricFamily(String(r.metric)) === x.family).map((r) => r.day))];
+    if (add.length) merged = mergeFamilyDays(merged, { [x.family]: add }, refDay);
+    lookedBack[x.family] = refDay;
+  }
+  try { writeFileSync(cacheFile, JSON.stringify({ at: new Date(nowMs).toISOString(), refDay, days: merged, lookedBack })); } catch { /* 控えが書けなくても続ける */ }
+  const runners = writerRunnersOf(root);
+  const writers: Record<string, FamilyWriter> = {};
+  for (const x of familyStalls(merged, refDay).filter((s) => (s.state === "stalled" || s.state === "once") && safe(s.family)).slice(0, 40)) {
+    const { data, error } = await sb.from("quality_daily").select("metric,source").eq("day", x.lastDay).or(famFilter(x.family)).limit(20);
+    if (error) continue;
+    const row = ((data ?? []) as Array<{ metric: string; source: string | null }>).find((r) => metricFamily(String(r.metric)) === x.family);
+    writers[x.family] = writerWhereOf(row?.source ?? null, runners);
+  }
+  return { refDay, days: merged, writers };
+}
+
 /** cron_run_logs の名前の一覧（索引 cron_name を1歩ずつ飛ぶ＝名前の数＋1回の小さい読み・全件は読まない）。1日は控えを使う */
 export async function cronNames(sb: SupabaseClient, nowMs: number, cacheFile = join(examCacheRoot(), "cron-run-names.json")): Promise<string[] | null> {
   try {
@@ -860,7 +924,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const src = switchStageSource();
   // 表を読めなかった時（overQ.error）は、表に行がある物まで「off のまま」に見えるので？にする
   const recordOnlyOff = src && !overQ.error ? recordOnlyOffFromSource(src, new Set(over.map((r) => r.switch_name))) : null;
-  const [talking, ownerQuestions, ownerPointers, ledgerOpen, threads, metrics, cronJobs, dropped, selfImprove, examNightCost] = await Promise.all([
+  const [talking, ownerQuestions, ownerPointers, ledgerOpen, threads, metrics, cronJobs, dropped, selfImprove, examNightCost, metricFamilies] = await Promise.all([
     talkingWhileSkipped(sb, nowMs).catch(() => null),
     ownerQuestionFacts(sb, nowMs).catch(() => null),
     ownerPointerFacts(sb, nowMs).catch(() => null),
@@ -871,6 +935,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     droppedFacts(sb, nowMs).catch(() => null),
     selfImproveFacts(sb).catch(() => null),
     examNightCostFacts(sb, nowMs).catch(() => null),
+    metricFamilyFacts(sb, nowMs).catch(() => null),
   ]);
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
   const secondTakeuchi = await secondTakeuchiFacts(sb, nowMs).catch(() => null);
@@ -923,6 +988,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     writerLabels: writerLabelFacts(),
     ownerTurnN,
     forecastHealth,
+    metricFamilies,
     cronJobs,
     cronUnlogged,
     cronUnloggedSplit: cronUnlogged?.length ? cronUnloggedSplitFacts(cronUnlogged) : null,
