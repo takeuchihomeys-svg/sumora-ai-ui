@@ -194,6 +194,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SHADOW_STARVED_SLOT", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（同②）: 1番の枠に、直近7日で一番回っていない当たりの対象を1つ足す（優先3・印の名前の無い15本が順番待ちで0回・取り替えない・1日の上限の見積もりで先に外れる）
   { name: "SHADOW_STAGE_ON_NOW", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（同④）: 影の入れ物の中で rollout.stageOnNow にも影の上書きを見せる（ACK_SOFT_NEXT のように表を直に読む直しが影で on にならない・本番は口が null＝今と同じ）
   { name: "SHADOW_MASK_APPLY_DOCS", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の頼み・竹内さんの決め 414dc9d4）: 影の比べの申込の書類の門で会話ごと止めず、本番の DeepSeek の道と同じ伏せ方（maskAltBody＋影の網）で伏せてから回す・伏せきれない番は回さない（Claude にもしない）・印 gate:apply_docs_masked／error ds_mask_stop:
+  { name: "SHADOW_MASK_KEEP_DATES", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の頼み）: 影の比べの出口の伏せ（brain-shadow-pii.shadowDsMaskBody）で、名前のある番も日付の日を残す（名前の伏せ maskPIIForAlt が「12月14日」→「12月中」に丸めていた・名前の無い番は前から残す）。名前・電話・申込の値の伏せと網は変えない
   { name: "SHADOW_DS_SKIP_LABEL", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W3: DeepSeek の影の門（申込の書類・個人の値）で回さなかった行の名前を SHADOW_DS_SKIP に分ける（SHADOW_PREFLIGHT_NO_MARK の error 91 の正体）
   { name: "BRAIN_AIX_PICKER_MAP", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん 12/10 P1「AIXのボタンとそれぞれのピッカーの内容の把握…」）: AIX の地図の子のピッカーの1行をブレインに渡す案（aix-map.aixPickerMapLine・呼ぶ所はまだ無い）
   { name: "BRAIN_SHADOW_MULTI_PREFLIGHT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の承認・影の比べの対象を足す）: 下見で回してよい候補を全部 on にして印の出た対象から1つ選ぶ（off は今までどおり対象を1つ選んでから下見）

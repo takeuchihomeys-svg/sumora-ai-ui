@@ -323,13 +323,15 @@ function maskBoundedNames(text: string, names: ReadonlyArray<string>): string {
   }
   return normalizeMaskedHonorifics(result);
 }
-/** buildAltNameMask の束で伏せる（敬称つきは全部・足した名前は境目つきで裸・base は maskPII のまま） */
-export function maskPIIForAlt(text: string, m: AltNameMask): string {
+/** buildAltNameMask の束で伏せる（敬称つきは全部・足した名前は境目つきで裸・base は maskPII のまま）
+ *   2026-12-24 作業員W1（統括役の頼み・影の比べの日付の丸め SHADOW_MASK_KEEP_DATES）: opts は maskPII にそのまま渡す（keepDates＝日付の日を残す）。
+ *   opts を渡さない呼び出し（今の全部）は1字も変わらない */
+export function maskPIIForAlt(text: string, m: AltNameMask, opts?: { keepDates?: boolean }): string {
   if (!text) return text;
   const bare = m.base ?? m.names;
   const bounded = m.names.filter((n) => !bare.includes(n));
   const honored = maskHonorificNames(text, [...m.shortNames, ...bounded]);
-  return maskPII(maskBoundedNames(honored, bounded), bare);
+  return maskPII(maskBoundedNames(honored, bounded), bare, opts);
 }
 
 // 2026-09-13 RAG 監査: 検索の問い（直近の顧客発言を含む）が平文のまま OpenAI に送られ、同じ平文が embedding_cache に期限なしで残っていた
