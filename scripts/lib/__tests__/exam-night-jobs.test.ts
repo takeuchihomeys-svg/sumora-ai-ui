@@ -1,6 +1,6 @@
 // 2026-11-25 作業員A: 試験の係が晩の初めに1回流す費用0の仕事（scripts/lib/exam-night-jobs.ts）
 // 実行: npx tsx scripts/lib/__tests__/exam-night-jobs.test.ts
-import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs } from "../exam-night-jobs";
+import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN } from "../exam-night-jobs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -39,7 +39,8 @@ const F_SIDE_STEPS = ["root-cause-diff"];
 const W2_SIDE_STEPS = ["scripts/exam-rag.ts", "scripts/exam-problem-rag.ts", "scripts/exam-problem-decisions.ts", /* 2026-12-24 作業員W2（#1644・古い決め打ちとブレインの毎晩の表・読むだけ＋quality_daily と台帳の候補・他の仕事の json を読まない） */ "scripts/audit-rule-vs-brain.ts"];
 // 2026-12-25 作業員W1: 並びの確かめの外（決まった位置は下の自分の試験で見る）。書き手の札（#1649・12/24 夜に足した時にここへ入れ忘れ、下の「順」の試験が 12/24 夜から落ちていた）と、
 //   全部の記録の表 → 作戦の表の読み出し（#1682／#1681・地図の監査の前）
-const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts"];
+//   全部の試験の晩の回し（#1709 ②・晩の一番後）
+const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts"];
 const _RC = nightZeroCostSteps("x.json").map((s, i) => [s, i] as const).filter(([s]) => s.args[0].includes("root-cause-diff"));
 t("差の根本の層: 直近の次に遡り・どちらも LLM 0 で書く", _RC.length === 2 && _RC[1][1] === _RC[0][1] + 1 && !_RC[0][0].args.includes("--backfill") && _RC[1][0].args.includes("--backfill") && _RC.every(([s]) => s.args.includes("--write") && s.args.includes("--llm-budget=0")));
 // 2026-12-15 作業員W1（#747）: shadow の当たりのスタッフ全体（--writer=all・他の仕事の json を読まない・上の竹内さん本人の行のすぐ後）は並びの確かめの外
@@ -54,8 +55,16 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   t("#1681: 2本とも毎晩1本ずつ・時間の上限あり（表は係の待ちで延びるので 20分以上・読み出しは手元の表だけで短い）", n("scripts/full-record-turns.ts") === 1 && n("scripts/strategy-table-readout.ts") === 1 && xs[0].timeoutMin >= 20 && xs[1].timeoutMin > 0 && xs[1].timeoutMin <= 5);
   t("#1681: 読み出しは置き場の既定（exam-cache の表）を読み書きする・書かない旗（--no-write）を付けない", !xs[1].args.includes("--no-write") && !xs[1].args.some((a) => a.startsWith("--in=") || a.startsWith("--out=")));
   t("#1649: 書き手の札は毎晩1本・--write", n("scripts/exam-writer-labels.ts") === 1 && xs[i("scripts/exam-writer-labels.ts")].args.includes("--write"));
+  // 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05）: 全部の試験の晩の回しは一番後に1本・時間の上限は回しの上限＋余り・ALL_TESTS_NIGHT=off でその1本だけ止まる
+  const last = xs[xs.length - 1];
+  t("#1709: 全部の試験の晩の回しは晩の一番後に1本（ほかの段の出力を遅らせない）", n("scripts/all-tests-night.ts") === 1 && last.args[0] === "scripts/all-tests-night.ts");
+  // 最後の1本は上限の直前に始まりうる・2回回すと 120秒×2・その後にまとめを書く 60秒 → 段の上限は回しの上限＋5分以上（--timeout を付けない＝1本 120秒の既定）
+  const lastTestSec = 120, runsPerTest = 2, writeSec = 60;
+  t("#1709: 回しの上限（--budget-min）より段の時間の上限が長い（最後の1本が2回回っても途中で切られず要約まで書く）", last.args.includes(`--budget-min=${ALL_TESTS_NIGHT_BUDGET_MIN}`) && !last.args.some((a) => a.startsWith("--timeout=")) && last.timeoutMin * 60 >= ALL_TESTS_NIGHT_BUDGET_MIN * 60 + lastTestSec * runsPerTest + writeSec && ALL_TESTS_NIGHT_BUDGET_MIN > 0 && ALL_TESTS_NIGHT_BUDGET_MIN <= 60);
+  { const off = nightZeroCostSteps("x.json", { env: { ALL_TESTS_NIGHT: "off" } });
+    t("#1709: ALL_TESTS_NIGHT=off で全部の試験の1本だけ止まる", !off.some((x) => x.args[0] === "scripts/all-tests-night.ts") && off.length === xs.length - 1); }
   // 自己点検: 並びの確かめの外の名前が、本当に晩の仕事にある（名前を間違えて外すと、何でも通る）
-  t("自己点検: W1 の外の3本は全部、晩の仕事にある", W1_SIDE_STEPS.every((f) => n(f) === 1));
+  t("自己点検: W1 の外の4本は全部、晩の仕事にある", W1_SIDE_STEPS.every((f) => n(f) === 1));
 }
 { // 2026-12-24 作業員W2（#1623）
   const sat = Date.parse("2026-12-26T22:05:00+09:00"), sun = Date.parse("2026-12-27T22:05:00+09:00");

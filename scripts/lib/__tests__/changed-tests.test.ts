@@ -4,12 +4,14 @@
 //     名前で読む試験（決まった名前 route.ts だけでは選ばない）／import のたどり（間接・訳の全部）／結果の見分け（終わりの番号 0 でも失敗の印）／
 //     子の env から鍵を外す／今夜の3件（a20b53a63・ece57319e・efec4e62d）を本物のリポジトリで選べる
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveTsxCli } from "../run-test-file";
 import {
   isTestPath, namesOfChanged, pairTestDirsOf, ownerNameOf, importSpecsOf, resolveSpec, buildRepoIndex, pairTestsOf, namesFileIn, importersOf,
-  selectTests, untestedChanged, outcomeOf, resultLine, summaryLine, childEnvOf, type TestPick,
+  selectTests, untestedChanged, outcomeOf, failCountOf, resultLine, summaryLine, childEnvOf, changedTestsRecordOf, changedTestsRecordOn, CHANGED_TESTS_RUNS_FILE, type TestPick,
 } from "../changed-tests";
 
 let ok = 0;
@@ -165,6 +167,59 @@ t("結果の見分け: 終わりの番号・時間切れ・終わりの番号 0 
   assert.equal(outcomeOf(0, "a\nb\nlast line", false).last, "last line");
 });
 
+t("回の記録（統括役 12/25 05:36）: 時刻・base・head・作業中か・回した数・OK・NG・時間切れ・既知の赤・上限で回していない数・止める CHANGED_TESTS_RECORD=off", () => {
+  const r = changedTestsRecordOf({ at: "2026-12-25T06:00:00Z", base: "b".repeat(40), head: "h".repeat(40), dirty: false, label: "bbbbbbbbb..hhhhhhhhh", changed: 5, picks: 7,
+    ran: [{ mark: "OK" }, { mark: "OK" }, { mark: "NG" }, { mark: "TO" }, { mark: "既知の赤" }], skipped: 2, untested: 1, sec: 12.6 });
+  assert.deepEqual(r, { at: "2026-12-25T06:00:00Z", base: "b".repeat(40), head: "h".repeat(40), dirty: false, label: "bbbbbbbbb..hhhhhhhhh", changed: 5, picks: 7, ran: 5, ok: 2, ng: 1, to: 1, knownRed: 1, skipped: 2, untested: 1, sec: 13 });
+  assert.equal(changedTestsRecordOf({ at: "t", base: null, head: "h", dirty: true, label: "--files", changed: 0, picks: 0, ran: [], skipped: 0, untested: 0, sec: 0 }).ran, 0, "変えたファイル 0 の回も1行");
+  assert.equal(changedTestsRecordOn({}), true); assert.equal(changedTestsRecordOn({ CHANGED_TESTS_RECORD: " OFF " }), false); assert.equal(changedTestsRecordOn({ CHANGED_TESTS_RECORD: "on" }), true);
+  assert.equal(CHANGED_TESTS_RUNS_FILE, "changed-tests/runs.jsonl", "流れの点検の読み手と同じ置き場");
+});
+
+t("結果の見分けの悪い入力（12/25 統括役の回しで viewing-add-sent を NG と取った）: ✓ の行の中の NG・通過の数の行・数の行より上の見出し「NG の名簿」では落とさない", () => {
+  // 本物の形（終わりの番号 0・71 pass / 0 fail）。NG と取ったのは ✓ の行でなく、行の頭の見出し「NG の名簿」だった
+  const vas = "  ✓ NG から外す名前は返す（略した名前で聞かれた当の物件）\n  ✓ NG から外す名前を返す\n  ✓ NG から外す名前は2部屋とも\nNG の名簿\n  ✓ 書き手: 話題・但し書き・NG の2か所につながる\n\n71 pass / 0 fail";
+  assert.equal(outcomeOf(0, vas, false).mark, "OK", "viewing-add-sent の形は OK");
+  assert.equal(outcomeOf(0, "  ✓ NG から外す名前は返す\n  ✓ NG から外す名前を返す", false).mark, "OK", "✓ の行の中の NG は印でない（数の行が無くても）");
+  for (const line of ["71 pass / 0 fail", "41 OK / 0 NG", "writer-mark: 90 通過 / 0 失敗", "結果: 合格 5 / 不合格 0", "■ 結果: 12 ok, 0 fail", "15 PASS / 0 FAIL", "pass 5 / fail 0", "OK 80・NG 0", "11 passed, 0 failed", "合計: 71/71", "0 件 NG",
+    // 12/25 の晩の下見で NG と取った拡張の形（通った語の値の数を落ちた数と読んだ）と、拡張の印の数の形（scripts/lib/ext-test-parse.ts の青い形）
+    "結果: pass=10 fail=0", "OK 80 NG 0", "image-read-fill ok 12 ng 0", "結果: ✓8 ✗0", "11 件 ✓ / 0 件 ✗"]) {
+    assert.equal(failCountOf(line), 0, `通過の数の行: ${line}`);
+    assert.equal(outcomeOf(0, `NG の名簿\n  ✓ a\n${line}`, false).mark, "OK", `通過の数の行と見出し: ${line}`);
+  }
+  // 同じ形で落ちた数が 1 以上なら NG（わざと壊す側は止まる）
+  for (const [line, n] of [["70 pass / 1 fail", 1], ["41 OK / 2 NG", 2], ["writer-mark: 89 通過 / 1 失敗", 1], ["結果: 合格 4 / 不合格 1", 1], ["■ 結果: 11 ok, 1 fail", 1], ["14 PASS / 1 FAIL", 1], ["pass 4 / fail 1", 1], ["OK 79・NG 1", 1], ["OK  79・NG 1", 1], ["15 passed, 10 failed", 10], ["合計: 70/71", 1], ["3 件 NG", 3],
+    ["結果: pass=8 fail=3", 3], ["OK 80 NG 2", 2], ["image-read-fill ok 11 ng 1", 1], ["結果: ✓7 ✗1", 1], ["10 件 ✓ / 1 件 ✗", 1], ["失敗: 2・通過: 9", 2]] as const) {
+    assert.equal(failCountOf(line), n, `落ちた数の行: ${line}`);
+    const o = outcomeOf(0, `  ✓ a\n${line}`, false);
+    assert.equal(o.mark, "NG", `落ちた数の行: ${line}`); assert.match(o.why ?? "", /exitCode を立てない/);
+  }
+  // 数の行でない物（名・落ちた数だけ・英字の中の語）は null
+  for (const line of ["  ✓ 「3 passed, 1 failed」の行を数える", "  OK  名に 2 pass / 1 fail を含む", "running 3 tests: testing 3", "all ok 2", "FAIL 3", "NG の名簿", "x2 NG の名", "x2 NG・3 passed", "  ✗ 2 件目の落ち", ""]) assert.equal(failCountOf(line), null, `数の行でない: ${line}`);
+  assert.equal(outcomeOf(0, "  ✓ 「3 passed, 1 failed」の行を数える\n\n5 passed, 0 failed", false).mark, "OK", "✓ の名の中の数は数えない");
+  assert.equal(failCountOf("5 passed (running 3 suites)"), null, "英字の中の ng（running 3）を落ちた数と取らない");
+  assert.equal(outcomeOf(0, "  ✓ a\n5 passed (running 3 suites)", false).mark, "OK", "英字の中の ng");
+  // 終わりの番号が 0 でなければ、数の行が 0 でも・印が無くても NG（読み込みで落ちた試験＝本物の probe の形）
+  const crash = outcomeOf(1, "  ✓ a\n3 passed, 0 failed", false);
+  assert.equal(crash.mark, "NG"); assert.match(crash.why ?? "", /終わりの番号 1/);
+  assert.equal(outcomeOf(1, "Error: supabaseUrl is required.\n    at x (y.ts:1:1)\n\nNode.js v25.8.1", false).mark, "NG", "読み込みで落ちた試験");
+  // 決めるのは終わりの5行の最後の数の行（子の試験の出力を途中に書いても、自分の数が 0 なら OK）
+  assert.equal(outcomeOf(0, "  ✓ 子を回した\n子: 1 passed, 1 failed\n  ✓ 子の NG を拾った\n\n8 passed, 0 failed", false).mark, "OK", "最後の数の行が決める");
+  // 見るのは終わりの5行（数の行の後に注が1行あっても数の行が決める・6行より上の数の行は子の出力として見ない）
+  assert.equal(outcomeOf(0, "  ✓ a\n11 passed, 1 failed\n（終わりの注）", false).mark, "NG", "数の行の後の注");
+  assert.equal(outcomeOf(0, "NG の名簿\n71 pass / 0 fail\n（終わりの注）", false).mark, "OK", "数の行の後の注・上の見出し");
+  assert.equal(outcomeOf(0, "子: 1 passed, 1 failed\n  ✓ b\n  ✓ c\n  ✓ d\n  ✓ e\n  ✓ f", false).mark, "OK", "終わりの5行の外の数の行は決めない（印も無い）");
+  // 数の行の後に落ちた印が出たら NG（数の後の自己点検）
+  assert.equal(outcomeOf(0, "  ✓ a\n10 passed, 0 failed\nNG 自己点検: 外す名簿が古い", false).mark, "NG", "数の行の後の NG");
+  // 数の行が無い時は今まで通り行の頭の印で落とす（FAIL・❌ も）
+  assert.equal(outcomeOf(0, "PASS a\nFAIL b\n全部済み", false).mark, "NG", "数の行が無い時の FAIL");
+  assert.equal(outcomeOf(0, "  ❌ b\nおわり", false).mark, "NG", "数の行が無い時の ❌");
+  assert.equal(outcomeOf(0, "見出し\nNG の名簿\nおわり", false).mark, "NG", "数の行が無い時の行の頭の NG は今まで通り落とす（見出しと印の見分けは数の行がある時だけ）");
+  assert.equal(outcomeOf(0, "a\nb\n9 OK（NG あり）", false).mark, "NG", "NG あり（数の行でない）");
+  // 自己点検: 悪い入力そのもの（この試験が守る形）が上の for にある
+  assert.ok(vas.includes("\nNG の名簿\n") && vas.includes("✓ NG から外す"), "自己点検: 本物の2つの形（見出しと ✓ の名）を入れている");
+});
+
 t("1行の形とまとめ: 印・試験・訳（import は段）・変えたファイル・秒・終わりの行／既知の赤／上限で回していない数", () => {
   const p: TestPick = { test: "app/lib/__tests__/aix-picker.test.ts", why: "import", via: "app/lib/aix.ts", vias: ["app/lib/aix.ts"], depth: 2, reasons: 1 };
   assert.equal(resultLine(p, { mark: "OK", last: "ok 3", why: null }, 2.04), "OK  app/lib/__tests__/aix-picker.test.ts（import 2段: app/lib/aix.ts）2.0秒｜ok 3");
@@ -202,5 +257,28 @@ t("本物④（#1700）: 週の振り返りの route と -server → conductor-r
 t("本物⑤: この台本そのものの変え → この試験（scripts の上の台本 ↔ scripts/lib/__tests__）", () => {
   assert.equal(pickOf("scripts/changed-tests.ts", "scripts/lib/__tests__/changed-tests.test.ts")?.why, "pair");
   assert.equal(pickOf("scripts/lib/changed-tests.ts", "scripts/lib/__tests__/changed-tests.test.ts")?.why, "pair");
+});
+// ── 回の記録（本物の台本で・変えたファイル 0 の回＝試験を回さないので速い・置き場は一時の exam-cache） ──
+t("回の記録（本物の台本で）: 回すたびに1行・--list と CHANGED_TESTS_RECORD=off は書かない・head は今の HEAD（full の sha）・dirty は真偽", () => {
+  const ec = mkdtempSync(join(tmpdir(), "ctr-"));
+  try {
+    const cli = resolveTsxCli();
+    assert.ok(cli, "tsx の cli.mjs が見つからない");
+    const run = (args: string[], extra: Record<string, string> = {}) => {
+      const r = spawnSync(process.execPath, [cli!, join(ROOT, "scripts", "changed-tests.ts"), ...args], { cwd: ROOT, env: { ...childEnvOf(process.env), EXAM_CACHE_DIR: ec, ...extra } as unknown as NodeJS.ProcessEnv, encoding: "utf8", timeout: 120_000, windowsHide: true });
+      assert.equal(r.status, 0, `台本が落ちた: ${(r.stdout + r.stderr).slice(-300)}`);
+    };
+    const file = join(ec, ...CHANGED_TESTS_RUNS_FILE.split("/"));
+    const rows = () => { try { return readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean); } catch { return []; } };
+    // --head を HEAD と違う版（HEAD~1）にしても、回したのは今の写し＝記録の head は HEAD・base は渡した版
+    run(["--base=HEAD~1", "--head=HEAD~1"]); assert.equal(rows().length, 1, "変えたファイル 0 の回も1行");
+    run(["--base=HEAD", "--head=HEAD", "--list"]); assert.equal(rows().length, 1, "--list は書かない");
+    run(["--base=HEAD", "--head=HEAD"], { CHANGED_TESTS_RECORD: "off" }); assert.equal(rows().length, 1, "CHANGED_TESTS_RECORD=off は書かない");
+    const rec = JSON.parse(rows()[0]) as Record<string, unknown>;
+    const rev = (r: string) => execFileSync("git", ["rev-parse", r], { cwd: ROOT, encoding: "utf8" }).trim();
+    assert.equal(rec.head, rev("HEAD"), "head は今の HEAD の full の sha（--head の値でない）");
+    assert.equal(rec.base, rev("HEAD~1"), "base は渡した版の full の sha");
+    assert.equal(rec.changed, 0); assert.equal(rec.ran, 0); assert.equal(typeof rec.dirty, "boolean");
+  } finally { rmSync(ec, { recursive: true, force: true }); }
 });
 console.log(`changed-tests ok ${ok}`);

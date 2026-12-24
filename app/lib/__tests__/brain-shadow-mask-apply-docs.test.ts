@@ -101,7 +101,8 @@ const USER = [
     assert.ok(/applyDocsMasked = docGate\.masked;/.test(src) && /if \(docGate\.skip\) \{ row\.error = `ds_skip: \$\{docGate\.skip\}`/.test(src), "止める・伏せるの分かれが無い");
     assert.ok(!/if \(why\) \{ row\.error/.test(src), "古い門（why で必ず止める）が残る");
     assert.ok(/Object\.assign\(row, shadowApplyDocsRowMark\(row, applyDocsMasked\)\);/.test(src), "本体の行に印が付かない");
-    assert.ok(/return shadowApplyDocsRowMark\(\{ \.\.\.rest, ms: row\.ms \}, applyDocsMasked\);/.test(src), "足した対象の行に印が付かない");
+    // 2026-12-25 統括役（全部の試験の回 changed-tests で見つけた・KB 75d4b655 の型）: 12/25 00:44 の合流の型の直し 158fb6e7a で呼び出しに型の引数 <Record<string, unknown>> が付いた＝印は付いたまま。型の引数はあっても無くても通す
+    assert.ok(/return shadowApplyDocsRowMark(?:<Record<string, unknown>>)?\(\{ \.\.\.rest, ms: row\.ms \}, applyDocsMasked\);/.test(src), "足した対象の行に印が付かない");
     assert.ok(/export const shadowMaskApplyDocsOn = \(\) => stagedOn\("SHADOW_MASK_APPLY_DOCS", process\.env, STAGE_OFF\);/.test(src), "読み手が段の表を読まない");
   });
   console.log(`brain-shadow-mask-apply-docs: ${pass} pass / 0 fail`);

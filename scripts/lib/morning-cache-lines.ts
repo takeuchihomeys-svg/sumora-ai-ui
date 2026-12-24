@@ -5,6 +5,7 @@
 //   どれも 36時間より古いファイルは出さない（前の晩の物を今日の物と取り違えない）。
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { ALL_TESTS_SUMMARY_FILE } from "./all-tests-night";
 import { nightKeyOf } from "./exam-night-jobs";
 import { nightLabelsOf, realmissMorningLine, realmissNightFacts } from "./realmiss-auto";
 
@@ -57,6 +58,9 @@ export function morningCacheLines(dir: string, now = Date.now()): { top: string[
   // 2026-12-02 作業員L: 出しの見張り（⚠＝本番の出しが READY でない・main より 24時間超え遅れ → 一番上）
   { const j = rd(dir, "deploy-watch.json"); if (fresh(j, now) && typeof j!.morning === "string") (j!.warn === true ? top : body).push(j!.morning as string); }
   { const j = rd(dir, "storage-watch.json"); if (fresh(j, now) && typeof j!.morning === "string") ((j!.morning as string).includes("⚠") ? top : body).push(j!.morning as string); }
+  // 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05「落ちた試験の名前と落ちた日を朝の報告に」）: 全部の試験の晩の回し。warn（main で落ちている・門で止めた・7日で回っていない・回している間に写しが変わった）は一番上。既知の赤だけなら warn にしない。
+  //   書くのは scripts/all-tests-night.ts（名前は all-tests-night.ALL_TESTS_SUMMARY_FILE・試験が同じ名前か確かめる）
+  { const j = rd(dir, ALL_TESTS_SUMMARY_FILE); if (fresh(j, now) && typeof j!.morning === "string") (j!.warn === true ? top : body).push(j!.morning as string); }
   try {
     const nights = readdirSync(dir).filter((f) => /^night-a-/.test(f) && existsSync(join(dir, f, "morning-a.md"))).sort();
     const last = nights.pop();
