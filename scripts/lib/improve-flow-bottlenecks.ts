@@ -104,6 +104,8 @@ export type FlowFacts = {
   examBrainNull?: ExamNullGroup[] | null;
   /** 毎朝の自己改善の最後の成功（cron_run_logs の self-improve・--only でない回）・その後に落ちた記録の数・係の印（12/24 W1・KB 9e0ef8e5）。読めなければ null */
   selfImprove?: SelfImproveFacts | null;
+  /** 型の点検の1日（JST）の回数（exam-queue/tsc-daily.json・係の tscDailyGate が上限に当たった日に notifiedDay を書く・12/24 統括役）。読めなければ null */
+  tscDaily?: { day: string | null; n: number | null; notifiedDay: string | null } | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -258,6 +260,19 @@ export function selfImproveSuccessVerdict(s: SelfImproveFacts | null | undefined
   const age = Math.floor((nowMs - Date.parse(s.lastOkAt)) / H);
   if (nowMs - Date.parse(s.lastOkAt) > SELF_IMPROVE_OK_MAX_HOURS * H) return { state: "bad", why: `最後の成功 ${jstMd(s.lastOkAt)} JST（${age}時間前・${SELF_IMPROVE_OK_MAX_HOURS}時間を超えた）${fails}${mark}` };
   return { state: "ok", why: `最後の成功 ${jstMd(s.lastOkAt)} JST（${age}時間前）${mark}` };
+}
+
+/**
+ * 2026-12-24 統括役（KB 9e0ef8e5「ボトルネックは見つけ次第埋める」）: 型の点検の1日の上限（EXAM_TSC_DAILY_CAP・50 は竹内さんの承認）に JST 07:40 で当たり、
+ *   その日の合流・晩の本番の出しが JST 0時まで止まった。作業員の枝の点検＋統括役の合流の点検＋main 側の点検で重ねて数えていた。
+ *   係は上限に当たった日に notifiedDay を書く＝その日の notifiedDay があれば赤（上げるのは竹内さんの許可だけ・点検を減らす側で埋める）
+ */
+export function tscCapVerdict(t: FlowFacts["tscDaily"], nowMs: number): { state: FlowState; why: string } {
+  if (!t) return { state: "unknown", why: "型の点検の回数（exam-queue/tsc-daily.json）を読めなかった（このPCでない？）" };
+  const today = jstDayOf(nowMs);
+  if (t.day !== today) return { state: "ok", why: `今日（JST ${today}）はまだ0回` };
+  if (t.notifiedDay === today) return { state: "bad", why: `型の点検の1日の上限に今日（JST ${today}）当たった（${t.n ?? "?"}回）→ JST 0時まで合流と晩の本番の出しが止まる` };
+  return { state: "ok", why: `今日 ${t.n ?? "?"}回（上限の手前）` };
 }
 
 /** 正本の表（足す時は1行。id は朝の1枚と台帳の題の鍵になるので変えない） */
@@ -774,6 +789,14 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     owner: "統括役",
     next: "片方の組だけ高い時は、組の env の違い（候補で off にした名）を先に見る（12/23 は SCREENING_STATIC_TEXTS_EXTRA=off の組だけ＝59e124d5b）。両方の組で高い時は、null の問題の会話の文が審査の網（screeningSensitiveSignal）に当たっていないかを読む。直すまで同じ組の試験を積まない（費用の半分が比べられない）",
     judge: (f) => examBrainNullVerdict(f.examBrainNull),
+  },
+  {
+    id: "tsc_cap_left",
+    label: "型の点検の1日の上限に当たっていない（合流が止まらない）",
+    must: "その日（JST）の型の点検が上限（EXAM_TSC_DAILY_CAP）に当たっていない",
+    owner: "統括役",
+    next: "上限は上げない（竹内さんの許可だけ）。作業員は自分の枝の点検を列に足さず sha を報告するだけ・統括役は合流の後に1回だけ点検する。点検した sha の一覧を覚える（tsc-gh.rememberCheckedList）ので、そのまま main に上げた後は main 側を点検し直さない。当たった日の合流は JST 0時の後",
+    judge: (f) => tscCapVerdict(f.tscDaily, f.nowMs),
   },
 ];
 

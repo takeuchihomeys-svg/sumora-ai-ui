@@ -1381,6 +1381,7 @@ async function runTscGhJob(j: ExamJob & { file: string }): Promise<void> {
     tscDailyBump("gh"); if (needBase) tscDailyBump("gh");
     if (!baseList && baseSha && baseSha === headSha) { const bl = tg.listOfResult(t0.res); if (bl) { tg.writeBaseList(baseDir, baseSha, bl); baseList = bl; note(`main の一覧を覚えた（${bl.length}件・点検した物が main そのもの）`); } }
     if (b0) { const bl = tg.listOfResult(b0.res); if (bl) { tg.writeBaseList(baseDir, baseSha!, bl); baseList = bl; note(`main の一覧を覚えた（${bl.length}件）`); } else note("main の点検が読めない→比べずに判定"); }
+    if (tg.rememberCheckedList(baseDir, headSha, t0.res)) note(`点検した物の一覧を ${headSha!.slice(0, 9)} の一覧として覚えた（main に上げた後の点検で main 側を点検し直さない・12/24）`);
   } catch (e) { finishStop(j, `点検していない（点検用のコミットが作れない・push できない: ${String(e).slice(0, 120)}）`); return; }
   const { sha, head, res } = target;
   if (target.pushErr) { finishStop(j, `点検していない（push できない: ${target.pushErr}）`); return; }

@@ -113,6 +113,17 @@ export function localExamFacts(nowMs: number, root = join(examCacheRoot(), "exam
   return { runners, fileLabels, noKeyLines };
 }
 
+/** 型の点検の1日（JST）の回数（exam-queue/tsc-daily.json・係の tscDailyGate／tscDailyBump が書く）。ファイルが無い日は day なし（0回）・読めなければ null（12/24 統括役） */
+export function localTscDailyFacts(root = join(examCacheRoot(), "exam-queue")): FlowFacts["tscDaily"] {
+  if (!existsSync(root)) return null;
+  const p = join(root, "tsc-daily.json");
+  if (!existsSync(p)) return { day: null, n: null, notifiedDay: null };
+  try {
+    const j = JSON.parse(readFileSync(p, "utf8")) as { day?: unknown; n?: unknown; notifiedDay?: unknown };
+    return { day: typeof j.day === "string" ? j.day : null, n: typeof j.n === "number" ? j.n : null, notifiedDay: typeof j.notifiedDay === "string" ? j.notifiedDay : null };
+  } catch { return null; }
+}
+
 /** 試験の結果の行（<名>.jsonl）を置く所: 係の作業ツリー（EXAM_SYNC_WORKTREES・既定 exam-night）と今の作業ツリー。倉庫の根は exam-cache（<倉庫>/.claude/exam-cache）から出す */
 export function brainExamResultDirs(cacheRoot = examCacheRoot(), cwd = process.cwd(), env: Record<string, string | undefined> = process.env): string[] {
   const repo = join(cacheRoot, "..", "..");
@@ -582,6 +593,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     settingsReach,
     examBrainNull: localBrainNullFacts(nowMs),
     selfImprove,
+    tscDaily: localTscDailyFacts(),
   };
 }
 
