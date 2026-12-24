@@ -2,7 +2,7 @@
 //
 // 2026-12-07 作業員C（竹内さんの決定 12/07「改善の循環を仕組みとして強化し速くする」P1・統括役の頼み）。
 //   1行＝台帳の built_off の1行。4つに分ける（強い証拠から順に）:
-//     stop        止める理由がある: 試験で悪化あり／竹内さん待ち／材料・土台が足りない（scripts/audit-off-switch-inventory.ts の offReasonOf と同じ線）
+//     stop        止める理由がある: 試験で悪化あり／竹内さん待ち／影の比べで止める（12/24・blocker／next_step の shadowStopLine）／材料・土台が足りない（scripts/audit-off-switch-inventory.ts の offReasonOf と同じ線）
 //     record_only 記録だけ（試験なしで on 可）: スイッチの登録・読む所のコメント、台帳の題・次の一手に「記録だけ」（11/29 竹内さんの決め: 記録だけは試験しない）
 //     shadow      本番の記録・影の比べで先に絞れる: ブレインの印（SWITCH_TARGET_MARK）か書き手の印（writer-marks-table）がある
 //     needs_exam  夜の試験が要る: 上のどれでもない
@@ -112,6 +112,14 @@ export function leafMissOf(gaps: ReadonlyArray<{ source?: string; what?: string;
   return m;
 }
 
+/** 影の比べ（本番の shadow_brain_runs・off で出して on は裏で記録）で止めた理由が台帳の blocker／next_step にあるか（2026-12-24 統括役の頼み・#1330 で初め）。
+ *  当たる形: ①「止める（…影の比べ…）」で始まる ②「影の比べで止める／止めた」 ③影の比べの数えで「近づく 0 … 遠ざかる N（N>0）」。
+ *  当てない形: 「朝の影の比べで悪化を見て all/off」（これから見る予定）・「効き目は影の比べか問題の追加で」（測り方の案）・「影の比べは続ける」だけ */
+export const shadowStopLine = (text: string): boolean => {
+  const s = String(text ?? "");
+  if (/^\s*止める（[^）]{0,80}影の比べ/.test(s) || /影の比べで止め(?:る|た)/.test(s)) return true;
+  return /影の比べ/.test(s) && /近づく\s*0[^。]{0,40}遠ざかる\s*[1-9]/.test(s);
+};
 /** 止める理由（audit-off-switch-inventory.ts の offReasonOf と同じ線・あちらは取り込むと動くので写す） */
 export function stopReasonOf(r: Pick<OffRow, "stage" | "exam_result" | "blocker" | "next_step">): string | null {
   const ex = String(r.exam_result ?? ""), bl = String(r.blocker ?? ""), nx = String(r.next_step ?? "");
@@ -119,6 +127,7 @@ export function stopReasonOf(r: Pick<OffRow, "stage" | "exam_result" | "blocker"
   const worseN = [...ex.matchAll(/悪化\s*(\d+)/g)].map((m) => Number(m[1]));
   if (worseN.some((n) => n > 0) || /悪化あり|悪くなった|止めた/.test(ex)) return "試験で悪化あり";
   if (/狙いの[^。]{0,30}→今 0|前 \d+\/\d+→今 0\//.test(ex)) return "狙いの問題が下がった";
+  if (shadowStopLine(bl) || shadowStopLine(nx)) return "影の比べで止める";
   if (/材料|土台|欄が無い|配線が無い|記録が無い|データが無い|n が足りない/.test(bl + nx) && !/悪化\s*0|合格/.test(ex)) return "材料・土台が足りない";
   return null;
 }

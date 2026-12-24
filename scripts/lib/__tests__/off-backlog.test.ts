@@ -59,6 +59,25 @@ t("止める理由", () => {
   assert.equal(stopReasonOf({ stage: "built_off", exam_result: "悪化 0", blocker: "竹内さんの決め待ち", next_step: null }), "竹内さん待ち");
   assert.equal(stopReasonOf({ stage: "built_off", exam_result: "悪化 0・効いた 2", blocker: null, next_step: null }), null);
 });
+t("止める理由: 影の比べで止める（#1330 の形・12/24）", () => {
+  // #1330 UNSCORED_WISH_LINE の blocker の形（本番 30日の影の比べで近づく0・遠ざかる2）
+  const b1330 = "止める（作業員W1 12/24・影の比べ 本番30日 shadow_brain_runs）: 40回（個人情報で止めた12）・答えが変わった6番で、スタッフに近づく0・遠ざかる2（2番ともスタッフは返信・on は AIX）・分からない4（スタッフの一手の記録なし）。夜の試験に積まない。影の比べは続ける（近づく番が出たら見直す）";
+  const n1330 = "影の比べ（shadow_targets on）を続け、近づく番が出たら夜の試験の候補に戻す。注意: 影はスタッフが off の答えを見て打つので off に寄る（近づく0は偏りの恐れ）";
+  assert.equal(stopReasonOf({ stage: "built_off", exam_result: null, blocker: b1330, next_step: n1330 }), "影の比べで止める");
+  // 印があって shadow だった行が stop に移る
+  assert.equal(classifyOff(row({ blocker: b1330, next_step: n1330 }), ctx({ markOf: () => "unscored_wish" })).kind, "stop");
+  assert.equal(classifyOff(row({ blocker: b1330, next_step: n1330 }), ctx({ markOf: () => "unscored_wish" })).why, "影の比べで止める");
+  // next_step だけに書いた形・「影の比べで止めた」も当たる
+  assert.equal(stopReasonOf({ stage: "built_off", exam_result: null, blocker: null, next_step: "12/24 影の比べで止めた（近づく番が無い）" }), "影の比べで止める");
+  assert.equal(stopReasonOf({ stage: "built_off", exam_result: null, blocker: "影の比べ 30日: 近づく 0・遠ざかる 3", next_step: null }), "影の比べで止める");
+  // 当てない: これから影の比べで見る予定・測り方の案・続けるだけ・遠ざかる0
+  for (const nx of ["12/10 統括役が pct:50 にした → 朝の影の比べで悪化を見て all/off", "効き目は影の比べか問題の追加で", "影の比べは続ける", "影の比べ 30日: 近づく 0・遠ざかる 0・同じ 9"]) {
+    assert.equal(stopReasonOf({ stage: "built_off", exam_result: null, blocker: null, next_step: nx }), null, nx);
+    assert.equal(classifyOff(row({ next_step: nx }), ctx({ markOf: () => "m" })).kind, "shadow", nx);
+  }
+  // 試験の悪化が先（理由の名前は試験の方）
+  assert.equal(stopReasonOf({ stage: "built_off", exam_result: "悪化 1", blocker: b1330, next_step: null }), "試験で悪化あり");
+});
 t("分けの順", () => {
   assert.equal(classifyOff(row({ switch_name: null }), ctx()).kind, "no_switch");
   assert.equal(classifyOff(row({}), ctx({ isOn: () => true })).kind, "already_on");
