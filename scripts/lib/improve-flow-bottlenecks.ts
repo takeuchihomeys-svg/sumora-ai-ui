@@ -20,6 +20,7 @@ import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner,
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 // 2026-12-24 作業員W2（#1628・竹内さんの決め KB e6d3fb79・統括役の案 fb274b38）: 試験のブレインの考え方の7つの原則の行は正本 exam-thinking-canon.ts から作る（ここに手で書かない）
 import { examThinkingFlowRows, type ExamThinkingFacts } from "./exam-thinking-canon";
+import { researchFlowRows, type ResearchFacts } from "./research-checks-canon"; // 2026-12-24 W2（#1648）
 import { nightDbReadsVerdict, lastNightKeyOf, DB_READS_HOUR_LINE } from "./db-reads-night";
 import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2026-12-24 W2（#1644）
 
@@ -94,6 +95,8 @@ export type FlowFacts = {
   selfImproveSections?: Array<{ at: string; fails: string[] | null }> | null;
   /** 試験の考え方の7つの原則の事実（scripts/lib/exam-thinking-canon.ts の数の元・check-improve-flow の examThinkingFacts・12/24 W2 #1628）。集めていなければ無し＝？ */
   examThinking?: ExamThinkingFacts | null;
+  /** 研究の型の点検表の事実（scripts/lib/research-checks-canon.ts・数を作る作業が出来た点検から check-improve-flow の researchFacts が集める・12/24 W2 #1648）。集めていなければ無し＝？ */
+  research?: ResearchFacts | null;
   /** 夜の手元の DB の要求の数（quality_daily の db_reads:night の新しい1行・毎朝の1枚が db-throttle の数えの行を晩で合わせて書く・12/24 W2 #1631）。
    *  読めない・行が無ければ null・集めていなければ無し＝？ */
   nightDbReads?: { night: string; maxHourN: number; maxHour: string | null; total: number; line: number; processes?: number } | null;
@@ -115,8 +118,10 @@ export type FlowRow = {
   id: string; label: string; must: string; owner: string; next: string; kb?: string[]; judge: (f: FlowFacts) => FlowJudgement;
   members?: ReadonlyArray<string>; judgeMembers?: (get: (id: string) => FlowResult | undefined, f: FlowFacts) => FlowJudgement;
   deferTo?: string;
+  /** ledgerItem（任意・12/24 W2 #1648）: 赤の時に結ぶ台帳の行（その数を作る作業）。開いていれば流れの点検の台帳の行を新しく作らない（同じ作業を2行にしない・flow-ledger-sync の linked） */
+  ledgerItem?: number;
 };
-export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string; stopped?: boolean };
+export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string; stopped?: boolean; ledgerItem?: number };
 
 const H = 3_600_000;
 const jstDayOf = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
@@ -745,13 +750,15 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["9eb6aa9c"],
     judge: (f) => ruleVsBrainVerdict(f.ruleVsBrain, lastNightKeyOf(f.nowMs)),
   },
+  // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
+  ...researchFlowRows(),
 ];
 
 export function judgeFlow(f: FlowFacts, rows: ReadonlyArray<FlowRow> = IMPROVE_FLOW_BOTTLENECKS): FlowResult[] {
   const resultOf = (r: FlowRow, run: () => FlowJudgement): FlowResult => {
     let j: FlowJudgement;
     try { j = run(); } catch (e) { j = { state: "unknown", why: `判定できない（${e instanceof Error ? e.message : String(e)}）` }; }
-    return { id: r.id, label: r.label, state: j.state, why: j.why, owner: r.owner, next: r.next, ...(j.stopped != null ? { stopped: j.stopped } : {}) };
+    return { id: r.id, label: r.label, state: j.state, why: j.why, owner: r.owner, next: r.next, ...(j.stopped != null ? { stopped: j.stopped } : {}), ...(r.ledgerItem != null ? { ledgerItem: r.ledgerItem } : {}) };
   };
   // 任せた行（deferTo の行が正本にある）は出さない。1回目: ふつうの行。2回目: 他の行から決める行（judgeMembers・1回目の結果を id で引く・段の行どうしは見ない）
   const present = new Set(rows.map((r) => r.id));

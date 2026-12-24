@@ -127,12 +127,21 @@ t("赤で開いた行が無い物を作る・題は毎朝の自己改善と同�
 });
 t("赤で開いた行があれば作らない・触れない（更新の時刻を動かさない）", () => {
   const p = planFlowLedger([res("a", "bad")], [{ id: 10, title: `${FLOW_LEDGER_PREFIX}行 a`, stage: "building" }], must);
-  assert.deepEqual(p, { create: [], close: [] });
+  assert.deepEqual(p, { create: [], close: [], linked: [] });
 });
 t("緑に戻ったら開いた行を done で閉じる・？の時は閉じない", () => {
   const ledger = [{ id: 10, title: `${FLOW_LEDGER_PREFIX}行 a`, stage: "todo" }, { id: 11, title: `${FLOW_LEDGER_PREFIX}行 c`, stage: "todo" }];
   const p = planFlowLedger([res("a", "ok"), res("c", "unknown")], ledger, must);
   assert.deepEqual(p.close.map((c) => [c.ledgerId, c.stage]), [[10, "done"]]);
+});
+// 12/24 W2（#1648）: 赤い行が数を作る作業の行（ledgerItem）を持つ時
+t("赤で数を作る作業の行が開いていれば作らずに結ぶ・閉じていれば・読めなければ今まで通り作る・緑でもその行は閉じない", () => {
+  const r = { ...res("a", "bad"), ledgerItem: 1588 };
+  assert.deepEqual(planFlowLedger([r], [{ id: 1588, title: "判断に使えない試験を積む前に止める", stage: "building" }], must), { create: [], close: [], linked: [{ flowId: "a", ledgerId: 1588 }] });
+  assert.equal(planFlowLedger([r], [{ id: 1588, title: "x", stage: "done" }], must).create.length, 1);
+  assert.equal(planFlowLedger([r], [], must).create.length, 1);
+  assert.deepEqual(planFlowLedger([{ ...r, state: "ok" }], [{ id: 1588, title: "x", stage: "building" }], must).close, [], "題が流れの点検の物でない行は閉じない");
+  assert.deepEqual(planFlowLedger([r], [{ id: 10, title: `${FLOW_LEDGER_PREFIX}行 a`, stage: "todo" }, { id: 1588, title: "x", stage: "building" }], must), { create: [], close: [], linked: [] }, "流れの点検の行が開いていればそのまま");
 });
 t("閉じた後にまた赤＝新しい行（再発が見える）", () => {
   const p = planFlowLedger([res("a", "bad")], [{ id: 10, title: `${FLOW_LEDGER_PREFIX}行 a`, stage: "done" }], must);

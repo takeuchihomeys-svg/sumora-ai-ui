@@ -661,11 +661,15 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
 }
 
 /** 赤い行を台帳に入れ、緑に戻った行の台帳を閉じる（--ledger）。書いた行の id を返す */
-export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], nowMs = Date.now()): Promise<{ created: Array<{ id: number; flowId: string }>; closed: Array<{ id: number; flowId: string }> } | null> {
+export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], nowMs = Date.now()): Promise<{ created: Array<{ id: number; flowId: string }>; closed: Array<{ id: number; flowId: string }>; linked: Array<{ id: number; flowId: string }> } | null> {
   const { data, error } = await sb.from("work_items").select("id, title, stage").like("title", `${FLOW_LEDGER_PREFIX}%`).limit(2000);
   if (error) return null;
+  // 2026-12-24 作業員W2（#1648）: 赤い行が数を作る作業の行（ledgerItem）を持つ時は、その行の段も読む（開いていれば作らずに結ぶ・読めなければ何も書かない）
+  const linkIds = [...new Set(results.filter((r) => r.state === "bad" && r.ledgerItem != null).map((r) => r.ledgerItem!))];
+  const items = linkIds.length ? await sb.from("work_items").select("id, title, stage").in("id", linkIds) : { data: [], error: null };
+  if (items.error) return null;
   const mustOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.must ?? "点検のこの行が緑になる";
-  const plan = planFlowLedger(results, (data ?? []) as Array<{ id: number; title: string; stage: string }>, mustOf);
+  const plan = planFlowLedger(results, [...((data ?? []) as Array<{ id: number; title: string; stage: string }>), ...((items.data ?? []) as Array<{ id: number; title: string; stage: string }>)], mustOf);
   const iso = new Date(nowMs).toISOString();
   const created: Array<{ id: number; flowId: string }> = [], closed: Array<{ id: number; flowId: string }> = [];
   const ownerOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.owner ?? "統括役";
@@ -684,7 +688,7 @@ export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], 
     const { error: e } = await sb.from("work_items").update({ stage: c.stage, done_at: iso, next_step: (c.stage === "done" ? `点検で緑に戻った（${iso.slice(0, 16)}Z）: ${c.why}` : `閉じた理由: ${c.why}`).slice(0, 2000) }).eq("id", c.ledgerId);
     if (!e) closed.push({ id: c.ledgerId, flowId: c.flowId ?? "（古い題）" });
   }
-  return { created, closed };
+  return { created, closed, linked: plan.linked.map((x) => ({ id: x.ledgerId, flowId: x.flowId })) };
 }
 
 export async function checkImproveFlow(sb: SupabaseClient, nowMs = Date.now()): Promise<{ facts: FlowFacts; results: FlowResult[] }> {
@@ -702,7 +706,7 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
     if (process.argv.includes("--ledger")) {
       const r = await syncFlowLedger(sb, results);
       if (!r) console.log("- 台帳: 読めなかったので入れていない");
-      else console.log(`- 台帳: 赤を新しく ${r.created.length}行${r.created.length ? `（${r.created.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}・緑に戻って閉じた ${r.closed.length}行${r.closed.length ? `（${r.closed.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}`);
+      else console.log(`- 台帳: 赤を新しく ${r.created.length}行${r.created.length ? `（${r.created.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}・緑に戻って閉じた ${r.closed.length}行${r.closed.length ? `（${r.closed.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}${r.linked.length ? `・数を作る作業の行に結んだ ${r.linked.length}行（${r.linked.map((x) => `#${x.id} ← ${x.flowId}`).join("・")}）` : ""}`);
     }
   }).catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
 }
