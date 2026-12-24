@@ -174,6 +174,33 @@ export function pickShadowTargetsByMarks(candidates: ReadonlyArray<ShadowTarget>
   return [...named, ...loose].slice(0, Math.max(1, Math.floor(max)));
 }
 
+// ─── 2026-12-24 作業員W1（統括役の頼み「影の比べの対象 53本のうち 30本が一度も回らない穴」・既定 off）─────────────────────────────
+//   本番 30日の数え（shadow_targets の on 53・shadow_brain_runs）: 0回の30本は ①本番で既に all（12・候補から外れる＝表の行が古い）②印の名前の無い優先3（15・
+//   1番の枠3つを優先2の印のある対象が埋めるので順番が来ない）③印が LLM の後に付く（BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3 の date_wish_s3_fired・下見は LLM の前で止まる）
+//   ④読む所が表を直に読む（ACK_SOFT_NEXT＝rollout.stageOnNow・影の上書きが見えない）⑤印が30日で0（d1103_n17）。ここは③と②の部品（④は switch-stage と rollout の口）。
+/** SHADOW_MARKS_FROM_OFF（③）: 当てる印に、この番の本番の off の判断の印（meta.material_marks の 0 より大きい物）を下見の印の後ろに足す（重ねない）。
+ *  LLM の後に付く印（date_wish_s3_fired・answerable_direct_fired 等は on／off どちらでも付く＝本番の off の記録にある）も当て先に届く */
+export const SHADOW_OFF_PREFIX = "off:";
+export function shadowMatchMarks(preMarks: ReadonlyArray<string>, prodOffMeta: unknown): string[] {
+  const mm = (prodOffMeta as { material_marks?: unknown } | null | undefined)?.material_marks;
+  if (!mm || typeof mm !== "object") return [...preMarks];
+  const add = Object.keys(mm).filter((k) => Number((mm as Record<string, unknown>)[k] ?? 0) > 0 && !preMarks.includes(k)).sort();
+  return [...preMarks, ...add];
+}
+/** on_marks に残す形: 下見の印＋本番の off からだけ足した印は off:<印>（どちらで当たったかを朝の数えで分ける） */
+export const shadowRowMarksOf = (preMarks: ReadonlyArray<string>, hitMarks: ReadonlyArray<string>): string[] => [...preMarks, ...hitMarks.filter((k) => !preMarks.includes(k)).map((k) => `${SHADOW_OFF_PREFIX}${k}`)];
+/** SHADOW_STARVED_SLOT（②）: 上の並びで選んだ対象（picked）の外の当たりの候補から、直近7日の回数（recent）が一番少ない1つを選ぶ（同じ数なら候補の並び＝優先→今日の数）。
+ *  呼ぶ側は足す対象の後ろに1つ足す（枠を1つ増やす・取り替えない＝今回っている対象の数は減らさない）。1日の上限の見積もりは足した後で当てる（後ろから削る＝この1つが先に外れる） */
+export function pickStarvedExtra(candidates: ReadonlyArray<ShadowTarget>, marks: ReadonlyArray<string>, picked: ReadonlyArray<Pick<ShadowTarget, "switch_name">>, recent: ReadonlyMap<string, number>): ShadowTarget | null {
+  const used = new Set(picked.map((t) => t.switch_name));
+  let best: ShadowTarget | null = null;
+  for (const t of candidates) {
+    if (used.has(t.switch_name) || !shadowMarkedFor(t, marks)) continue;
+    if (!best || (recent.get(t.switch_name) ?? 0) < (recent.get(best.switch_name) ?? 0)) best = t;
+  }
+  return best;
+}
+
 // ─── 2026-12-09 作業員D（統括役の決め・DDL なし）: ②の出口の印を on_marks に足す ──────────────────────────────
 //   on_marks（jsonb・読む所は無い）は下見の印の並び。②まで回した番だけ、後ろに「out:<印>」（on の判断の material_marks）と
 //   「cct_off:<値>」「cct_on:<値>」（condition_change_type・無ければ null）を足す。BRAIN_COND_OBJECT_SOURCE のように

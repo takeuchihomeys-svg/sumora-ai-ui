@@ -190,6 +190,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "NEW_ARRIVAL_WAIT_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739 の残り）: 分かれ道 新着待ち の状態（約束から何日・約束の後の条件の言い直し）の1行（印 new_arrival_wait_state・q521）
   { name: "BRAIN_SHADOW_FLIP_GUARD", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（統括役の頼み・W3 の調べ）: DeepSeek の影で off も on も2回ずつ回し、off の2回が割れた番は differs=null＋印 flip:off で効き・悪化から外す（on の割れは印 flip:on だけ・足す対象は最大2・$3 の上限はそのまま）
   { name: "BRAIN_SHADOW_MULTI_TARGET", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん「deepseek で大量に」・統括役の決め）: DeepSeek の影で1つの番に印の出た対象を最大3つ回す（off は共有・on を対象ごと・$3 の上限はそのまま・本番の答え・材料は変えない）
+  { name: "SHADOW_MARKS_FROM_OFF", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の頼み・影の比べの対象の0回の穴③）: 当てる印に本番の off の判断の印（LLM の後に付く date_wish_s3_fired 等）も足す（brain-shadow.ts の shadowMatchMarks・on_marks に off:<印>）
+  { name: "SHADOW_STARVED_SLOT", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（同②）: 1番の枠に、直近7日で一番回っていない当たりの対象を1つ足す（優先3・印の名前の無い15本が順番待ちで0回・取り替えない・1日の上限の見積もりで先に外れる）
+  { name: "SHADOW_STAGE_ON_NOW", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（同④）: 影の入れ物の中で rollout.stageOnNow にも影の上書きを見せる（ACK_SOFT_NEXT のように表を直に読む直しが影で on にならない・本番は口が null＝今と同じ）
   { name: "SHADOW_DS_SKIP_LABEL", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W3: DeepSeek の影の門（申込の書類・個人の値）で回さなかった行の名前を SHADOW_DS_SKIP に分ける（SHADOW_PREFLIGHT_NO_MARK の error 91 の正体）
   { name: "BRAIN_AIX_PICKER_MAP", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん 12/10 P1「AIXのボタンとそれぞれのピッカーの内容の把握…」）: AIX の地図の子のピッカーの1行をブレインに渡す案（aix-map.aixPickerMapLine・呼ぶ所はまだ無い）
   { name: "BRAIN_SHADOW_MULTI_PREFLIGHT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の承認・影の比べの対象を足す）: 下見で回してよい候補を全部 on にして印の出た対象から1つ選ぶ（off は今までどおり対象を1つ選んでから下見）
@@ -686,6 +689,15 @@ export function brainShadowPreflightStop(marks: Record<string, number>): void {
   throw new BrainShadowPreflightStop(s.marks);
 }
 (globalThis as { __brainShadowReadOnly?: () => boolean }).__brainShadowReadOnly = () => !!brainShadowNow()?.readOnly;
+/** 2026-12-24 作業員W1（SHADOW_STAGE_ON_NOW・既定 off・統括役の頼み「30本が0回の穴」の④）: 影の入れ物の中だけ、影が上書きした名（reason が brain-shadow で始まる行）を返す。
+ *  rollout.stageOnNow は表を直に読み入れ物を見ない＝ACK_SOFT_NEXT（brain-core が stageOnNow で読む）は影で on にしても off のまま・印 ack_soft_next が出ず30日0回だった。
+ *  stageOnNow が globalThis.__brainShadowOverrideOf でこれを読む。本番・試験（影の入れ物の外）・スイッチ off・影が触っていない名は null＝今と同じ */
+export function brainShadowOverrideOf(name: string): RolloutOverride | null {
+  if (!brainShadowNow()) return null;
+  const r = als.getStore()?.overrides.find((o) => o.switch_name === name && /^brain-shadow/.test(String(o.reason ?? "")));
+  return r && stagedOn("SHADOW_STAGE_ON_NOW") ? r : null;
+}
+(globalThis as { __brainShadowOverrideOf?: typeof brainShadowOverrideOf }).__brainShadowOverrideOf = brainShadowOverrideOf;
 (globalThis as { __brainShadowPreflightStop?: typeof brainShadowPreflightStop }).__brainShadowPreflightStop = brainShadowPreflightStop;
 /** 影の DeepSeek の流れか（fetch の包み・willRouteAlt が globalThis.__brainShadowDeepseek で読む）。本番・試験・Claude 片側の影は null */
 export function brainShadowDeepseekNow(): BrainShadowDsNote | null {
