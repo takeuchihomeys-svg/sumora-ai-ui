@@ -19,7 +19,8 @@ export type ExamWriterLabel = {
   hash: string; writer: ExamWriter; how: ExamWriterHow;
   /** messages で引いた送信の id の8字（引いた時だけ） */
   msg8: string | null;
-  /** 材料どうし・材料と messages の食い違い（例「tag:employee≠msg:takeuchi」）。札は材料を先にする（統括役の決め ②） */
+  /** 材料どうしの食い違い（例「tag:employee≠source:takeuchi」「source:両方」）。札は材料を先にする（統括役の決め ②）。
+   *  材料で決まった問題は messages を読まないので、材料と messages の食い違いはここに出ない（確かめるなら別に1回だけ・統括役の許しの後） */
   conflict: string | null;
   labeledAt: string; checkedAt: string;
   /** 作り直しの印（pending＝作り直し待ち・done:<置き場>＝作り直した・null＝竹内さん本人の番） */
@@ -38,8 +39,19 @@ export type ExamProblemLite = {
   tags?: ReadonlyArray<string> | null; writer?: string | null; source?: string | null; writerNote?: string | null;
 };
 
-/** 問題の中身の印（問題の行をそのまま JSON にした sha1 の頭16字。W2 が欄を1つでも変えれば変わる） */
-export const problemHash = (p: unknown): string => createHash("sha1").update(JSON.stringify(p)).digest("hex").slice(0, 16);
+/**
+ * 問題の中身の印＝試験の鎖と同じ線（scripts/lib/brain-exam-baseline.ts の problemHash・前の取り置きと揺れの記録が使う物）。
+ *   作った時刻 builtAt と返すまでの分 staffDelayMin は中身でない（builtAt のある行だけ外す）＝W2 が問題を作り直しても中身が同じなら札はそのまま。
+ *   ほかの欄が1つでも変われば変わる（W2 が問題を変えた＝札は無い扱い）。そろいは試験が止める（同じ値になるか）。ここで import しないのは、流れの点検が読む判定を軽くするため
+ */
+export function problemHash(p: unknown): string {
+  const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+  if (p && typeof p === "object" && !Array.isArray(p) && "builtAt" in (p as Record<string, unknown>)) {
+    const rest = { ...(p as Record<string, unknown>) }; delete rest.builtAt; delete rest.staffDelayMin;
+    return sha(JSON.stringify(rest)).slice(0, 12);
+  }
+  return sha(JSON.stringify(p)).slice(0, 12);
+}
 
 const TK_SRC = /竹内さん(?:本人)?の(?:番|実送信|返信|送信)/;
 const EM_SRC = /従業員の(?:番|実送信|返信|送信)/;

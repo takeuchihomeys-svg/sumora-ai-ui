@@ -4,6 +4,7 @@ import {
   writerFromMaterials, staffSendWindow, writerFromSend, needsLookup, buildWriterLabels, validLabelOf, writerLabelFactsOf, writerLabelVerdict, problemHash,
   UNKNOWN_RECHECK_DAYS, type ExamWriterLabelsFile,
 } from "../exam-writer-labels";
+import { problemHash as examProblemHash } from "../brain-exam-baseline";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
@@ -62,6 +63,14 @@ t("作り直した印（done:…）は問題が同じ間は残す", f2.labels.q2
 t("札の読みは問題の今の中身と印が同じ時だけ", validLabelOf(f2, changed[0])?.writer === "takeuchi" && validLabelOf(f2, { ...changed[0], tags: ["書き手:竹内さん", "新しい札"] }) === null && validLabelOf(f2, changed[3]) === null);
 const f3 = buildWriterLabels({ problems: changed, prev: f2, lookups: new Map([["q12", null]]), nowIso: "2026-12-26T13:00:00.000Z", problemsPath: "p" });
 t("読みの誤りが続けば最初の時刻を持ち越す", f3.labels.q12.failedSince === "2026-12-25T13:00:00.000Z");
+
+console.log("中身の印は試験の鎖と同じ線（brain-exam-baseline.problemHash）");
+{
+  const withBuilt = P("q20", { builtAt: "2026-12-01T00:00:00.000Z" });
+  t("builtAt のある行・無い行とも、試験の鎖の印と同じ値", problemHash(withBuilt) === examProblemHash(withBuilt) && problemHash(P("q21")) === examProblemHash(P("q21")));
+  t("作り直し（builtAt・staffDelayMin だけ変わる）では印は変わらない・ほかの欄が変われば変わる",
+    problemHash(withBuilt) === problemHash({ ...withBuilt, builtAt: "2026-12-20T00:00:00.000Z", staffDelayMin: 45 }) && problemHash(withBuilt) !== problemHash({ ...withBuilt, staffText: "YUMA様、確認いたします。" }));
+}
 
 console.log("流れの点検（札の無い問題の数・2晩続けば赤）");
 const N = Date.parse("2026-12-26T23:00:00Z");
