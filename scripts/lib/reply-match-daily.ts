@@ -20,10 +20,10 @@ import { burstRouteOf, replyMatchBurstRouteOn, staffTextsOf, inBurst } from "./r
 
 /** 2026-12-21 W2: AI は AIX・スタッフは AIX の中身を手打ちの番を判断の一致に数える（既定 off・段の表 REPLY_MATCH_AIX_BY_TEXT） */
 export const replyMatchAixByTextOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_BY_TEXT", env);
-/** 2026-12-24 W1（統括役 12/24・型E 12問）: ブレインの AIX と同じ種類の中身（申込の受け・保証会社・費用の内訳・内覧の予定の別の言い方）の手打ちも一致に数える（既定 off・段の表 REPLY_MATCH_AIX_BY_TEXT_KINDS・aix-by-text-turn.aixContentByText） */
-export const replyMatchAixByTextKindsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_BY_TEXT_KINDS", env);
-/** 2026-12-24 W1（統括役 12/24「一致の物差しの穴2つ」(a)）: AI は AIX・スタッフの手打ちが AI の下書きと同じ文（見張りの文の近さ exact／acts_equal_close）の番を一致に（既定 off・段の表 REPLY_MATCH_AIX_SAME_TEXT・aix-by-text-turn.aixSameTextTurn） */
-export const replyMatchAixSameTextOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_SAME_TEXT", env);
+/** 2026-12-24 W1（統括役 12/24・型E 12問）: ブレインの AIX と同じ種類の中身（申込の受け・保証会社・費用の内訳・内覧の予定の別の言い方）の手打ちも一致に数える（12/24 午後から既定 all・段の表 REPLY_MATCH_AIX_BY_TEXT_KINDS・aix-by-text-turn.aixContentByText） */
+export const replyMatchAixByTextKindsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_BY_TEXT_KINDS", env, { kind: "all" }); // 2026-12-24 W1 午後（統括役・KB 31314d83 ②「記録だけは試験なしで即 all」）: 既定 all（env=off で止まる）
+/** 2026-12-24 W1（統括役 12/24「一致の物差しの穴2つ」(a)）: AI は AIX・スタッフの手打ちが AI の下書きと同じ文（見張りの文の近さ exact／acts_equal_close）の番を一致に（12/24 午後から既定 all・段の表 REPLY_MATCH_AIX_SAME_TEXT・aix-by-text-turn.aixSameTextTurn） */
+export const replyMatchAixSameTextOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_SAME_TEXT", env, { kind: "all" }); // 2026-12-24 W1 午後（統括役・KB 31314d83 ②）: 既定 all（env=off で止まる）
 /** 2026-12-24 W1（統括役 12/24「一致の物差しの穴2つ」(b)）: AI は見積書の AIX・スタッフは返事のまとまりで見積書を手で送った（過去形の送った文）番を一致に（既定 off・段の表 REPLY_MATCH_AIX_ESTIMATE_BY_TEXT・aix-by-text-turn.aixEstimateSentByText） */
 export const replyMatchAixEstimateByTextOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_AIX_ESTIMATE_BY_TEXT", env);
 /**
@@ -34,6 +34,37 @@ export const replyMatchAixEstimateByTextOn = (env: Record<string, string | undef
 export const replyMatchLaterAixOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("REPLY_MATCH_LATER_AIX", env);
 export function laterAixAfterSameText(o: { aiRoute: "reply" | "aix"; staffRoute: "reply" | "aix"; verdict: string | null; reason: string }): boolean {
   return o.aiRoute === "reply" && o.staffRoute === "aix" && (o.verdict === "same" || o.verdict === "same_meaning") && !/^(?:aix_|two_stage_|text_but_|text_plus_aix|text_same_plus_aix|first_text_same_plus_aix)/.test(o.reason);
+}
+
+/**
+ * 2026-12-24 W1 午後（統括役・KB 31314d83 ②）: 一致の物差しの数え方の版。数え方が変わった日に一致の数字が跳ねるので、毎日の数字（quality_daily reply_turn:* の detail.measure・
+ *   毎朝の1行）に版と、その日に on だった物差しの名前を残す。朝の報告で「質が上がった」と読み違えないため、前の数え方（下の DEFAULT_ALL を off に戻した数）も並べて出す。
+ *   版の付け方: 物差しの既定を変えた日（2026-12-24＝AIX_BY_TEXT_KINDS・AIX_SAME_TEXT を既定 all）。既定を変える時は版と REPLY_MATCH_DEFAULT_ALL を同じコミットで変える。
+ */
+export const REPLY_MATCH_MEASURE_VERSION = "2026-12-24";
+export const REPLY_MATCH_MEASURES = ["REPLY_MATCH_BURST_ROUTE", "REPLY_MATCH_AIX_BY_TEXT", "REPLY_MATCH_LATER_AIX", "REPLY_MATCH_AIX_BY_TEXT_KINDS", "REPLY_MATCH_AIX_SAME_TEXT", "REPLY_MATCH_AIX_ESTIMATE_BY_TEXT"] as const;
+export type ReplyMatchMeasure = (typeof REPLY_MATCH_MEASURES)[number];
+/** この版で既定 all にした物差し（前の数え方＝これを off に戻した数） */
+export const REPLY_MATCH_DEFAULT_ALL: ReadonlyArray<ReplyMatchMeasure> = ["REPLY_MATCH_AIX_BY_TEXT_KINDS", "REPLY_MATCH_AIX_SAME_TEXT"];
+const MEASURE_ON: Record<ReplyMatchMeasure, (env: Record<string, string | undefined>) => boolean> = {
+  REPLY_MATCH_BURST_ROUTE: (env) => replyMatchBurstRouteOn(env), REPLY_MATCH_AIX_BY_TEXT: (env) => replyMatchAixByTextOn(env), REPLY_MATCH_LATER_AIX: (env) => replyMatchLaterAixOn(env),
+  REPLY_MATCH_AIX_BY_TEXT_KINDS: (env) => replyMatchAixByTextKindsOn(env), REPLY_MATCH_AIX_SAME_TEXT: (env) => replyMatchAixSameTextOn(env), REPLY_MATCH_AIX_ESTIMATE_BY_TEXT: (env) => replyMatchAixEstimateByTextOn(env),
+};
+/** 今 on の物差しの名前（読み口と同じ既定・env で読む） */
+export function replyMatchMeasuresOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): ReplyMatchMeasure[] {
+  return REPLY_MATCH_MEASURES.filter((k) => MEASURE_ON[k](env));
+}
+/** 物差しを on の名前だけに決めて fn を回す（env は呼ぶ間だけ書き換えて戻す・前の数え方を並べる用） */
+export function withReplyMatchMeasures<T>(on: ReadonlyArray<string>, fn: () => T, env: Record<string, string | undefined> = process.env): T {
+  const old = REPLY_MATCH_MEASURES.map((k) => [k, env[k]] as const);
+  try { for (const k of REPLY_MATCH_MEASURES) env[k] = on.includes(k) ? "on" : "off"; return fn(); }
+  finally { for (const [k, v] of old) { if (v === undefined) delete env[k]; else env[k] = v; } }
+}
+/** 毎日の数字に残す数え方（版・on の名前・前の数え方の on） */
+export type ReplyMatchMeasureInfo = { version: string; on: ReadonlyArray<string>; prevOn: ReadonlyArray<string> };
+export function replyMatchMeasureInfo(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): ReplyMatchMeasureInfo {
+  const on = replyMatchMeasuresOn(env);
+  return { version: REPLY_MATCH_MEASURE_VERSION, on, prevOn: on.filter((k) => !REPLY_MATCH_DEFAULT_ALL.includes(k)) };
 }
 
 export type WatchTurn = {
@@ -225,13 +256,17 @@ export function tallyReplyMatch(turns: ReadonlyArray<WatchTurn>, days: number, n
 }
 
 /** quality_daily の行（scope=all・30d／90d の窓ごと） */
-export function replyMatchRows(ts: ReadonlyArray<ReplyMatchTally>, day: string, source = "scripts/audit-reply-match-daily.ts（作業員L 2代目）"): Array<{ day: string; metric: string; scope: string; value: number | null; n: number; source: string; detail: Record<string, unknown> }> {
+// 2026-12-24 W1 午後（統括役・KB 31314d83 ②）: measure を渡すと全部の行の detail.measure に版と on の名前、match／judge の行の detail.prev に前の数え方の数（prev の同じ窓）
+export function replyMatchRows(ts: ReadonlyArray<ReplyMatchTally>, day: string, source = "scripts/audit-reply-match-daily.ts（作業員L 2代目）", measure?: { info: ReplyMatchMeasureInfo; prev?: ReadonlyArray<ReplyMatchTally> }): Array<{ day: string; metric: string; scope: string; value: number | null; n: number; source: string; detail: Record<string, unknown> }> {
   const out: Array<{ day: string; metric: string; scope: string; value: number | null; n: number; source: string; detail: Record<string, unknown> }> = [];
+  const m = measure ? { version: measure.info.version, on: [...measure.info.on] } : null;
   for (const t of ts) {
     const w = `${t.days}d`;
-    const put = (metric: string, value: number | null, n: number, detail: Record<string, unknown> = {}) => out.push({ day, metric: `reply_turn:${metric}_${w}`, scope: "all", value, n, source, detail });
-    put("match", t.replyRate, t.replyTurns, { writer: "takeuchi", match: t.replyMatch, takeuchi_turns: t.takeuchi, skipped: t.skipped });
-    put("judge", t.judgeRate, t.scope, { match: t.judgeMatch, ai_aix_when_reply: t.aixWhenReply, aix_as_reply: t.aixAsReply });
+    const pv = measure?.prev?.find((x) => x.days === t.days) ?? null;
+    const prevOf = (value: number | null, match: number, n: number) => (pv && measure ? { prev: { on: [...measure.info.prevOn], value, match, n } } : {});
+    const put = (metric: string, value: number | null, n: number, detail: Record<string, unknown> = {}) => out.push({ day, metric: `reply_turn:${metric}_${w}`, scope: "all", value, n, source, detail: m ? { ...detail, measure: m } : detail });
+    put("match", t.replyRate, t.replyTurns, { writer: "takeuchi", match: t.replyMatch, takeuchi_turns: t.takeuchi, skipped: t.skipped, ...(pv ? prevOf(pv.replyRate, pv.replyMatch, pv.replyTurns) : {}) });
+    put("judge", t.judgeRate, t.scope, { match: t.judgeMatch, ai_aix_when_reply: t.aixWhenReply, aix_as_reply: t.aixAsReply, ...(pv ? prevOf(pv.judgeRate, pv.judgeMatch, pv.scope) : {}) });
     put("content", t.contentRate, t.contentN, t.content);
     for (const k of ["asis", "minor", "major", "unused"] as const) put(`edit:${k}`, t.editRate[k], t.edit.asis + t.edit.minor + t.edit.major + t.edit.unused, { count: t.edit[k], no_draft: t.edit.no_draft });
     for (const k of ["material", "scene", "aix_as_reply", "unclassified"] as const) put(`cause:${k}`, t.causes[k], t.misses, { examples: t.examples[k] ?? [], kinds: (t.pairKinds[k] ?? []).slice(0, 10), pairs: (t.pairs[k] ?? []).slice(0, 10) });
@@ -240,9 +275,15 @@ export function replyMatchRows(ts: ReadonlyArray<ReplyMatchTally>, day: string, 
 }
 
 /** 毎朝の1枚の一番上の1行 */
-export function replyMatchMorningLine(t30: ReplyMatchTally, t90?: ReplyMatchTally | null): string {
+// 2026-12-24 W1 午後（統括役・KB 31314d83 ②）: measure を渡すと末尾に数え方の版と、前の数え方（既定 all にした物差しを off）の 返信の一致・判断（30日）を並べる（跳ねを「質が上がった」と読まない）
+export function replyMatchMorningLine(t30: ReplyMatchTally, t90?: ReplyMatchTally | null, measure?: { info: ReplyMatchMeasureInfo; prev30?: ReplyMatchTally | null }): string {
   const f = (v: number | null) => (v == null ? "—" : `${v}%`);
   const c = t30.causes;
+  const short = (k: string) => k.replace(/^REPLY_MATCH_/, "");
+  const added = measure ? measure.info.on.filter((k) => !measure.info.prevOn.includes(k)) : [];
+  const ms = measure
+    ? `｜数え方 ${measure.info.version} 版（on: ${measure.info.on.map(short).join("・") || "なし"}）${measure.prev30 && added.length ? `・前の数え方（${added.map(short).join("・")} を off）${f(measure.prev30.replyRate)}（${measure.prev30.replyMatch}/${measure.prev30.replyTurns}番）・判断 ${f(measure.prev30.judgeRate)}` : ""}`
+    : "";
   return `- 返信の一致（竹内さんの返信の番・30日）: ${f(t30.replyRate)}（${t30.replyMatch}/${t30.replyTurns}番・目標100%）｜判断 ${f(t30.judgeRate)}・中身 ${f(t30.contentRate)}・そのまま ${f(t30.editRate.asis)}`
-    + `｜外れ ${t30.misses}: 材料 ${c.material}・場面 ${c.scene}・AIX の番を返信 ${c.aix_as_reply}・未分類 ${c.unclassified}${t90 ? `｜90日 ${f(t90.replyRate)}（${t90.replyTurns}番）` : ""}`;
+    + `｜外れ ${t30.misses}: 材料 ${c.material}・場面 ${c.scene}・AIX の番を返信 ${c.aix_as_reply}・未分類 ${c.unclassified}${t90 ? `｜90日 ${f(t90.replyRate)}（${t90.replyTurns}番）` : ""}${ms}`;
 }

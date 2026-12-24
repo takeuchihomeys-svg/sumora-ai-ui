@@ -60,8 +60,11 @@ if (prev === undefined) delete process.env.REPLY_MATCH_AIX_BY_TEXT; else process
   t("ブレインの AIX の種類が違えば当てない（見積書の AIX に申込の受け）", aixContentByText("estimate_sheet", ["かしこまりました！！ Aのお部屋お申し込みさせていただきます！！"]) === null && aixContentByText("viewing_invite", ["かしこまりました！！ Aのお部屋お申し込みさせていただきます！！"]) === null && aixContentByText("cost_breakdown", ["独立系の保証会社となります！！"]) === null && aixContentByText(null, ["保証会社 〇〇株式会社となり信用系の保証会社となります！！"]) === null);
   const prevK = process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS;
   const turnApply = tk({ brain_action: "application_push", staff_texts: [{ text: "かしこまりました！！\nA2番手にてお申し込みさせていただきます！！" }], vd: { reason: "aix_but_text" } });
-  delete process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS;
+  // 2026-12-24 W1 午後（統括役・KB 31314d83 ②）: 既定 all になった＝env が無い時は on・env=off で今まで通りの外れ
+  process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS = "off";
   const offK = classifyTurn(turnApply);
+  delete process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS;
+  const defK = classifyTurn(turnApply);
   process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS = "on";
   const onK = classifyTurn(turnApply);
   const onKPush = classifyTurn(tk({ brain_action: "application_push", staff_texts: [{ text: "お気に召されましたらお申し込みいかがでしょうか😊！！" }], vd: { reason: "aix_but_text" } }));
@@ -70,7 +73,8 @@ if (prev === undefined) delete process.env.REPLY_MATCH_AIX_BY_TEXT; else process
   const onKInvite = classifyTurn(tk({ brain_action: "viewing_invite", staff_texts: change20380, vd: { reason: "aix_but_text" } }));
   t("on: #20380 の番（AI meeting_place・時刻の変更の手打ち）は判断の外れのまま・AI viewing_invite なら一致", onK20380.judgeMatch === false && onKInvite.judgeMatch === true);
   if (prevK === undefined) delete process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS; else process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS = prevK;
-  t("既定 off は今まで通り外れ・on で申込の受けの手打ちは一致・後押しの文は外れのまま", offK.judgeMatch === false && offK.cause === "scene" && onK.judgeMatch === true && onK.cause === null && onKPush.judgeMatch === false);
+  t("env=off は今まで通り外れ・on で申込の受けの手打ちは一致・後押しの文は外れのまま", offK.judgeMatch === false && offK.cause === "scene" && onK.judgeMatch === true && onK.cause === null && onKPush.judgeMatch === false);
+  t("12/24 午後から既定 all: env が無い時は on と同じ（申込の受けの手打ちは一致）", defK.judgeMatch === true && defK.cause === null);
 }
 
 // 2026-12-24 W1（統括役 12/24「一致の物差しの穴2つ」・KB 246945a7・文は全部作り物）: (a) 同じ文 aixSameTextTurn・(b) 見積書を手で送った aixEstimateSentByText
@@ -105,8 +109,11 @@ if (prev === undefined) delete process.env.REPLY_MATCH_AIX_BY_TEXT; else process
   const wording = wt({ brain_action: "meeting_place", verdict: "same_meaning", draft_last: "本日のご案内を16時に変更できるか確認させて頂きます！！", vd: { reason: "acts_equal_employee_wording" }, staff_texts: [{ text: "本日のご案内を16時に変更させていただきます！！", at: later(3), burst: true }] });
   const handSent = wt({ vd: { reason: "aix_but_text" }, staff_texts: [{ text: SENT, at: later(5), burst: true }] });
   const laterCover = wt({ verdict: "partial", draft_last: "御見積書を作成しお送りさせて頂きます！！", vd: { reason: "fact_one_side" }, staff_texts: [{ text: "サンプル荘101号室の御見積書を作成しお送りさせて頂きます！！", at: later(5), burst: true }, { text: SENT, at: later(300), burst: false }], staff_aix: [{ aix_type: "estimate_sheet", at: later(299), burst: false }] });
-  delete process.env.REPLY_MATCH_AIX_SAME_TEXT; delete process.env.REPLY_MATCH_AIX_ESTIMATE_BY_TEXT; process.env.REPLY_MATCH_BURST_ROUTE = "on";
+  // 2026-12-24 W1 午後（統括役・KB 31314d83 ②）: SAME_TEXT は既定 all（env が無い時は on）・ESTIMATE_BY_TEXT は既定 off のまま（竹内さんの答え e26b511a 待ち）
+  process.env.REPLY_MATCH_AIX_SAME_TEXT = "off"; delete process.env.REPLY_MATCH_AIX_ESTIMATE_BY_TEXT; process.env.REPLY_MATCH_BURST_ROUTE = "on";
   const offS = classifyTurn(same), offE = classifyTurn(handSent);
+  delete process.env.REPLY_MATCH_AIX_SAME_TEXT;
+  const defS = classifyTurn(same), defE = classifyTurn(handSent);
   process.env.REPLY_MATCH_AIX_SAME_TEXT = "on";
   const onS = classifyTurn(same), onW = classifyTurn(wording), onSE = classifyTurn(handSent);
   process.env.REPLY_MATCH_AIX_ESTIMATE_BY_TEXT = "on";
@@ -114,7 +121,8 @@ if (prev === undefined) delete process.env.REPLY_MATCH_AIX_BY_TEXT; else process
   process.env.REPLY_MATCH_BURST_ROUTE = "off";
   const onLnoBurst = classifyTurn(laterCover);
   for (const [k, v] of [["REPLY_MATCH_AIX_SAME_TEXT", keep.s], ["REPLY_MATCH_AIX_ESTIMATE_BY_TEXT", keep.e], ["REPLY_MATCH_BURST_ROUTE", keep.b]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  t("(a) 既定 off は外れのまま・on で同じ文の番は一致・従業員の言い回しの番（時刻の変更）は外れのまま", offS.judgeMatch === false && onS.judgeMatch === true && onS.cause === null && onW.judgeMatch === false);
+  t("(a) env=off は外れのまま・on で同じ文の番は一致・従業員の言い回しの番（時刻の変更）は外れのまま", offS.judgeMatch === false && onS.judgeMatch === true && onS.cause === null && onW.judgeMatch === false);
+  t("(a) 12/24 午後から既定 all: env が無い時は同じ文の番は一致・(b) 見積の手送りは既定 off のまま外れ", defS.judgeMatch === true && defS.cause === null && defE.judgeMatch === false);
   t("(b) 既定 off は外れのまま（SAME_TEXT だけ on でも）・on でまとまりで手で送った番は一致", offE.judgeMatch === false && onSE.judgeMatch === false && onE.judgeMatch === true);
   t("(b) まとまりは約束・後で AIX＋添え書きの番は外れのまま（後の AIX は番の道にしない）", onL.staffRoute === "reply" && onL.judgeMatch === false);
   t("(b) BURST_ROUTE が off なら後の AIX でスタッフの道は AIX（物差しの手打ちの線は通らない）", onLnoBurst.staffRoute === "aix");

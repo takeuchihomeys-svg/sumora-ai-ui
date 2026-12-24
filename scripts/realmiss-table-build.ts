@@ -56,7 +56,7 @@ async function main() {
   if (error) throw new Error(error.message);
   const rows = data ?? [];
   // 本番の一致の物差し（物差しの直し2つを on）
-  process.env.REPLY_MATCH_AIX_BY_TEXT = "on"; process.env.REPLY_MATCH_LATER_AIX = "on";
+  process.env.REPLY_MATCH_AIX_BY_TEXT = "on"; process.env.REPLY_MATCH_LATER_AIX = "on"; process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS ??= "off"; process.env.REPLY_MATCH_AIX_SAME_TEXT ??= "off"; /* 2026-12-24 W1 午後: 2本を既定 all にした（毎日の物差し）。この台本の数え方は前のまま（env で on にした時だけ数える）＝揃えるかは持ち主の決め */
   const isTest = (c: string) => isTestConversation(c) || isNoLineTestConversation(c);
   const cls = new Map<number, TurnClassLite>(rows.map((r) => [r.id, classifyTurn(r as unknown as WatchTurn, isTest) as TurnClassLite]));
   const scope = rows.filter((r) => !cls.get(r.id)!.skip);
