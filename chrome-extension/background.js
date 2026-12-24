@@ -44,6 +44,7 @@ import "./update-order-stop.js";
 import "./learn-refresh-gate.js"; // 2.8.183 束・手順書の強制取込判定（更新直後／欠落／needs_auto）
 import "./bulk-panel-grasp.js"; // 2.8.217 一括パネル「誰・何件・次客・把握」
 import "./condition-tiers-ext.js"; // 2.8.331 条件の段（第1／第2希望）の間取り・広さ差し替え
+import "./api-wait-summary.js"; // 2.8.390 API の失敗・遅さを回の外でも数える（self.AxlxApiWaitSummary）
 
 // ── 2026-09-29 v2.5.40 SW のログの末尾（画面の写真に添える・最大80行） ──
 //   console.log / warn / error をそのまま出したうえで、メモリの輪に貯める（storage.session へは15秒に1回まで）。
@@ -5806,6 +5807,7 @@ function _apiWaitPush(name, ms, result, srvMs) {
     _apiWaitRing.push({ name: String(name || "?").slice(0, 16), ms: Math.max(0, Math.round(Number(ms) || 0)), r: String(result || "?").slice(0, 16), srv: srvMs != null && Number.isFinite(Number(srvMs)) ? Math.round(Number(srvMs)) : null, at: Date.now() });
     if (_apiWaitRing.length > API_WAIT_RING_MAX) _apiWaitRing.splice(0, _apiWaitRing.length - API_WAIT_RING_MAX);
   } catch (_) {}
+  try { _apiStatNote(name, ms, result); } catch (_) {}
 }
 function _apiWaitResultOf(e) {
   var n = e && e.name;
@@ -5902,6 +5904,74 @@ function _apiWaitFlushToOpenRuns() {
     return true;
   } catch (_) { return false; }
 }
+
+/**
+ * ★ 2.8.390: 自動の点検の回が無い時も、API の失敗・遅さを10分に1行残す。
+ *   輪（最新30件）とは別に名前ごとの数を持ち、遅い物も失敗も無い10分は送らない。
+ *   送るのは API の名前・回数・ms・http の番号・版だけ。
+ */
+var API_STAT_EVERY_MS = 10 * 60 * 1000;
+var _apiStat = null;
+var _apiStatPostedAt = 0;
+function _apiStatState() {
+  var S = self.AxlxApiWaitSummary;
+  if (!_apiStat && S) _apiStat = S.emptyState();
+  return _apiStat;
+}
+function _apiStatNote(name, ms, result) {
+  var S = self.AxlxApiWaitSummary;
+  var st = _apiStatState();
+  if (S && st) S.noteApi(st, name, ms, result);
+}
+function _apiStatNoteError(text) {
+  var S = self.AxlxApiWaitSummary;
+  var st = _apiStatState();
+  if (S && st) S.noteError(st, text);
+}
+function _apiStatSite() {
+  var s = String((_searchWatch && _searchWatch.lastSearchSite) || "");
+  if (s === "realnetpro") s = "realpro";
+  if (s === "realpro" || s === "itandi" || s === "reins") return s;
+  return "";
+}
+async function _apiStatMaybePost() {
+  var S = self.AxlxApiWaitSummary;
+  var st = _apiStatState();
+  if (!S || !st) return false;
+  var now = Date.now();
+  if (_apiStatPostedAt && now - _apiStatPostedAt < API_STAT_EVERY_MS) return false;
+  var line = S.buildLine(st, { ver: _extVersion(), site: _apiStatSite(), windowMin: 10 });
+  if (!line) return false;
+  _apiStatPostedAt = now;
+  _apiStat = S.emptyState();
+  try {
+    var body = { category: "other", content: String(line).slice(0, 800) };
+    var site = _apiStatSite();
+    if (site) body.site = site;
+    await fetch(SUMORA_BATCH_API + "/api/chrome-extension-feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (_) {}
+  return true;
+}
+try {
+  var _apiSumBoot = self.AxlxApiWaitSummary && self.AxlxApiWaitSummary.selfCheck();
+  if (_apiSumBoot && !_apiSumBoot.ok) console.warn("[api] summary self-check failed");
+} catch (_) {}
+try {
+  self.addEventListener("error", function (ev) {
+    try { _apiStatNoteError(ev && (ev.message || (ev.error && ev.error.message))); } catch (_) {}
+  });
+  self.addEventListener("unhandledrejection", function (ev) {
+    try {
+      var r = ev && ev.reason;
+      _apiStatNoteError(r && r.message ? r.message : String(r || ""));
+    } catch (_) {}
+  });
+} catch (_) {}
 
 // ── Supabase Realtime WebSocket（スマホ→拡張 リアルタイムコマンド配信）─────────────────
 // スマホからボタンを押したとき、30秒ポーリングを待たずに即座に拡張に届けるための双方向チャンネル
@@ -10494,12 +10564,25 @@ async function _snapPollTick() {
   } catch (_) {}
   // ★ 2.8.378 ⑦-2: 開いている点検の回へ「遅かった・失敗した API」を1行（止まった回にも残る）
   try { _apiWaitFlushToOpenRuns(); } catch (_) {}
-  var res = await fetch(SUMORA_BATCH_API + "/api/extension-snapshots?poll=1&install_id=" + encodeURIComponent(installId), {
-    cache: "no-store",
-    headers: Object.assign({ "x-snap-state": encodeURIComponent(JSON.stringify(hb)) }, await _getAutomationKeyHeader()),
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) return;
+  // ★ 2.8.390: 回の外でも、遅い物・失敗があれば10分に1行
+  try { void _apiStatMaybePost(); } catch (_) {}
+  if (_snapBackoffUntil && Date.now() < _snapBackoffUntil) return;
+  var res;
+  try {
+    res = await _timedFetch("snap", SUMORA_BATCH_API + "/api/extension-snapshots?poll=1&install_id=" + encodeURIComponent(installId), {
+      cache: "no-store",
+      headers: Object.assign({ "x-snap-state": encodeURIComponent(JSON.stringify(hb)) }, await _getAutomationKeyHeader()),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (e) {
+    _snapOnPollFail(e);
+    return;
+  }
+  if (!res.ok) {
+    _snapOnPollFail({ name: "HttpError", message: "http_" + res.status });
+    return;
+  }
+  _snapOnPollOk();
   var json = await res.json().catch(function () { return null; });
   var reqs = json && Array.isArray(json.requests) ? json.requests : [];
   if (reqs.length && reqs[0] && reqs[0].id != null) {
@@ -10508,12 +10591,44 @@ async function _snapPollTick() {
   }
 }
 
+var _snapFailStreak = 0;
+var _snapBackoffUntil = 0;
+var _snapConsoleAt = 0;
+function _snapSetPeriod(min) {
+  try { chrome.alarms.create("sumora-snap-poll", { periodInMinutes: min }); } catch (_) {}
+}
+function _snapOnPollFail(e) {
+  _snapFailStreak += 1;
+  if (_snapFailStreak >= 3) {
+    _snapBackoffUntil = Date.now() + 5 * 60 * 1000;
+    _snapSetPeriod(5);
+  }
+  var now = Date.now();
+  if (!_snapConsoleAt || now - _snapConsoleAt >= API_STAT_EVERY_MS) {
+    _snapConsoleAt = now;
+    console.warn("[snap] poll fail ×" + _snapFailStreak + "（10分に1行） " + String((e && e.message) || e || "").slice(0, 80));
+  }
+}
+function _snapOnPollOk() {
+  var wasBackoff = _snapFailStreak >= 3 || (_snapBackoffUntil && Date.now() < _snapBackoffUntil);
+  _snapFailStreak = 0;
+  _snapBackoffUntil = 0;
+  if (wasBackoff) _snapSetPeriod(1);
+}
+
 chrome.alarms.get("sumora-snap-poll", function (existing) {
   if (!existing) chrome.alarms.create("sumora-snap-poll", { periodInMinutes: 1 });
 });
+chrome.alarms.get("sumora-api-stat", function (existing) {
+  if (!existing) chrome.alarms.create("sumora-api-stat", { periodInMinutes: 10 });
+});
 chrome.alarms.onAlarm.addListener(function (alarm) {
+  if (alarm.name === "sumora-api-stat") {
+    _apiStatMaybePost().catch(function () {});
+    return;
+  }
   if (alarm.name !== "sumora-snap-poll") return;
-  _snapPollTick().catch(function (e) { console.warn("[snap] poll error (transient):", e && e.message); });
+  _snapPollTick().catch(function (e) { _snapOnPollFail(e); });
 });
 
 // 帯（score-overlay）の「最終の条件 hh:mm」: popup が条件（axlx_score_data）を書いた時刻を別の鍵に残す（popup の4か所を触らない）
