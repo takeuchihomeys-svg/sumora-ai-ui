@@ -198,18 +198,50 @@ export function untestedChanged(changed: ReadonlyArray<string>, picks: ReadonlyA
   return changed.filter((c) => SRC_EXT_RE.test(c) && !isTestPath(c) && !via.has(c));
 }
 
-/** 試験の結果（OK・NG・時間切れ TO）。終わりの番号が 0 でも失敗の印があれば NG:
- *  行の頭の ✗・NG／終わりの3行に「N failed」「N fail」「N NG」（N>0）・「NG あり」。試験の名の中の言葉（「✗ の見分け」「NG の数え方」）で NG にしないよう、
- *  印は行の頭だけ・数の印は終わりの3行だけ見る（12/25 の自分の回しで、名に ✗ と AssertionError を書いた試験を NG と取った）。純関数 */
+/** 試験の結果（OK・NG・時間切れ TO）。終わりの番号が 0 でも、試験が exitCode を立てずに落ちた物を拾う。見る順:
+ *  ① 通った印の行（行の頭が ✓・✔・○・✅・「OK 」「PASS 」の後に名）は試験の名＝中の NG・✗・数の言葉は見ない
+ *     （12/25 統括役の回し: viewing-add-sent の名「✓ NG から外す名前は返す」）
+ *  ② 終わりの5行の中の最後の「数の行」が決める: 通った数と落ちた数の両方（「71 pass / 0 fail」「41 OK / 0 NG」「90 通過 / 0 失敗」
+ *     「合格 5 / 不合格 0」「12 ok, 0 fail」）・「3 件 NG」・「合計: 71/71」。落ちた数が 1 以上で NG、0 ならそれより上の行の頭の NG
+ *     （見出し「NG の名簿」＝12/25 viewing-add-sent を NG と取った本当の行）では落とさない。数の行の後に落ちた印が出たら NG（数の後の点検）
+ *  ③ 数の行が無ければ、行の頭の ✗・✘・×・❌・「NG 」「FAIL 」か、終わりの5行の「NG あり」で NG。
+ *  英語の語は前後が英字でない時だけ（「testing 3」の ng を落ちた数と取らない）。純関数 */
 export type TestOutcome = { mark: "OK" | "NG" | "TO"; last: string; why: string | null };
-const FAIL_LINE_RE = /^\s*(?:✗|NG)\s/m;
-const FAIL_TAIL_RE = /\b[1-9]\d*\s*(?:failed|fail)\b|[1-9]\d*\s*NG\b|NG\s*あり/;
+const PASS_MARK_RE = /^(?:[✓✔○✅]|(?:OK|PASS)\s+(?=[^\s\d]))/;
+const FAIL_MARK_RE = /^(?:[✗✘×❌]|(?:NG|FAIL)\s)/;
+const PASS_W = String.raw`(?:(?<![A-Za-z])(?:passed|pass|PASS|OK|ok)(?![A-Za-z])|合格|通過)`;
+const FAIL_W = String.raw`(?:(?<![A-Za-z])(?:failed|failures?|fail|FAIL|NG|ng)(?![A-Za-z])|不合格|失敗)`;
+const HAS_PASS_N_RE = new RegExp(String.raw`\d+\s*${PASS_W}|${PASS_W}\s*[:：=]?\s*\d+`);
+const FAIL_N_RES: ReadonlyArray<RegExp> = [new RegExp(String.raw`(?<![A-Za-z\d.])(\d+)\s*(?:件\s*)?${FAIL_W}`, "g"), new RegExp(String.raw`${FAIL_W}\s*[:：=]?\s*(\d+)`, "g")];
+const KEN_FAIL_RE = new RegExp(String.raw`\d+\s*件\s*${FAIL_W}`);
+const TOTAL_RE = /合計\s*[:：]\s*(\d+)\s*\/\s*(\d+)/;
+const TAIL_LINES = 5;
+/** 1行が「数の行」なら落ちた数・そうでなければ null（通った印の行は名なので null）。純関数 */
+export function failCountOf(line: string): number | null {
+  const s = line.trim();
+  if (!s || PASS_MARK_RE.test(s)) return null;
+  const tot = TOTAL_RE.exec(s);
+  if (tot) return Math.max(0, Number(tot[2]) - Number(tot[1]));
+  const fails: number[] = [];
+  for (const re of FAIL_N_RES) for (const m of s.matchAll(re)) fails.push(Number(m[1]));
+  if (!fails.length || (!HAS_PASS_N_RE.test(s) && !KEN_FAIL_RE.test(s))) return null;
+  return Math.max(...fails);
+}
 export function outcomeOf(code: number | null, output: string, timedOut: boolean): TestOutcome {
   const lines = output.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
   const last = (lines[lines.length - 1] ?? "").slice(0, 160);
   if (timedOut) return { mark: "TO", last, why: "時間切れ" };
   if (code !== 0) return { mark: "NG", last, why: `終わりの番号 ${code}` };
-  if (FAIL_LINE_RE.test(output) || FAIL_TAIL_RE.test(lines.slice(-3).join("\n"))) return { mark: "NG", last, why: "終わりの番号は 0 だが失敗の印（試験が exitCode を立てない）" };
+  const tailFrom = Math.max(0, lines.length - TAIL_LINES);
+  for (let i = lines.length - 1; i >= tailFrom; i--) {
+    const fail = failCountOf(lines[i]);
+    if (fail === null) continue;
+    if (fail > 0) return { mark: "NG", last, why: `終わりの番号は 0 だが落ちた数 ${fail}（試験が exitCode を立てない）` };
+    if (lines.slice(i + 1).some((l) => FAIL_MARK_RE.test(l))) return { mark: "NG", last, why: "終わりの番号は 0 だが数の行の後に失敗の印（試験が exitCode を立てない）" };
+    return { mark: "OK", last, why: null };
+  }
+  const markFail = lines.some((l) => FAIL_MARK_RE.test(l)) || lines.slice(tailFrom).some((l) => !PASS_MARK_RE.test(l) && /NG\s*あり/.test(l));
+  if (markFail) return { mark: "NG", last, why: "終わりの番号は 0 だが失敗の印（試験が exitCode を立てない）" };
   return { mark: "OK", last, why: null };
 }
 /** 子の試験に渡す env（DB・LLM・鍵を名前で外す＝試験が本番の DB や LLM に届かない）。純関数 */
