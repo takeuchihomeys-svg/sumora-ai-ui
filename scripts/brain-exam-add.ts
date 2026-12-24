@@ -25,6 +25,7 @@ import { baseShrinkRefusal } from "./lib/exam-base-problems";
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { cutBeforeApplicationMaterial, applicationMaterialReason } from "../app/lib/test-pii-guard";
+import { dropApplicationMaterial, lateSceneCutReason } from "./lib/exam-scene-pii";
 // 2026-11-12 作業員10（統括役）: 申込の記録で引く門も通す（文の網だけでは q036・q054・q100・q139 が残った）
 // 2026-12-24 W2（統括役 12/24）: 門は試験と表の側の形（A 戻しは番より前の記録とだけ比べる・B スタッフの側の記録はお客様の記入・書類が続く時だけ・D 申込以降の番も戻しを見る）
 import { gateCheckSpecs, writeGateExcluded, readGateExcluded, examTurnApplicationReason, openPostStart } from "./lib/exam-application-gate";
@@ -234,10 +235,15 @@ export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string
       //   引用先（LOCHAS豊中稲津町の🌟の文）が写しに無く、ブレインは直前に送ったルッソ豊中蛍池を指していた（答案 15行とも）。こちらの通だけ（お客様の通は書類の恐れ）。戻す EXAM_OLD_QUOTE_TEXT=off
       const quoteText = (process.env.EXAM_OLD_QUOTE_TEXT ?? "").trim().toLowerCase() !== "off";
       const olds = ((qd ?? []) as Msg[]).filter((m) => m.sender !== "customer" && (!!m.image_url || (quoteText && !!(m.text ?? "").trim())) && ms(m.created_at) < ms(ctx[0]?.created_at ?? cust[0].created_at)).sort((a, b) => ms(a.created_at) - ms(b.created_at));
-      if (olds.length) ctx = [...olds, ...ctx];
+      // 2026-12-24 W2（q729・統括役 12/24）: 古い引用の写しは申込の書類の切り（上の cutBeforeApplicationMaterial）の後に足すので、切りを通っていなかった。
+      //   q729 は約49日前のこちらの通（申込フォームの欄）が場面の頭に入った＝足す通にも1通ずつ同じ切りを当て、当たる通は写さない（scripts/lib/exam-scene-pii.ts）
+      const safeOlds = dropApplicationMaterial(olds).kept;
+      if (safeOlds.length) ctx = [...safeOlds, ...ctx];
     }
   }
   const sceneMsgs = [...ctx, ...cust, ...tail];
+  // 2026-12-24 W2（q729）: 組み終えた場面にもう一度切りを当てる（後から足す通が増えても、申込の書類・個人の値の通を場面に入れない）
+  { const late = lateSceneCutReason(sceneMsgs); if (late) return late; }
   const quotedIds = new Set(sceneMsgs.map((m) => m.quoted_message_id).filter((x): x is string => !!x && sceneMsgs.some((o) => o.line_message_id === x)));
   const context: ExamMsg[] = sceneMsgs.map((m) => ({
     s: m.sender === "customer" ? "customer" : "staff", t: mask(m.text) || "[画像]", aix: !!m.is_aix_generated, ago: Math.round((at - ms(m.created_at)) / 60_000),
