@@ -10,7 +10,7 @@ import { existsSync, readFileSync, readdirSync, appendFileSync, writeFileSync } 
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, type NightGroup, type ProbRow } from "./lib/night-results";
+import { readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, refusalRowOf, type NightGroup, type ProbRow } from "./lib/night-results";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { switchDutyOf, dutyGateMode, dutyGateDecision, loadDutyBaseline, DUTY_BASELINE_FILE } from "./lib/switch-duty-gate";
 import { SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
@@ -137,22 +137,32 @@ const readRows = (p: string): ProbRow[] => {
 
   // 自動で on（既定 off）
   if (process.argv.includes("--apply")) {
-    if (String(process.env.AUTO_STAGE_ON_FROM_EXAM ?? "").trim().toLowerCase() !== "on") console.log("\n--apply: AUTO_STAGE_ON_FROM_EXAM が on でない＝書かない（既定 off）");
+    const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+    const autoOn = String(process.env.AUTO_STAGE_ON_FROM_EXAM ?? "").trim().toLowerCase() === "on";
+    const applied: string[] = [], applySkip: { have: string[]; hold: string[]; error: string[] } = { have: [], hold: [], error: [] };
+    if (!autoOn) console.log("\n--apply: AUTO_STAGE_ON_FROM_EXAM が on でない＝書かない（既定 off）");
     else {
       const first = String(process.env.AUTO_STAGE_ON_FIRST ?? "pct:10").trim();
       const { data: ex } = await sb.from("rollout_overrides").select("switch_name");
       const have = new Set(((ex ?? []) as Array<{ switch_name: string }>).map((x) => x.switch_name));
-      const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
       for (const d of decisions.filter((x) => x.ok)) {
-        if (have.has(d.switch)) { console.log(`  ${d.switch}: 表に行がもうある＝書かない（rollout-watch か人の決め）`); continue; }
+        if (have.has(d.switch)) { applySkip.have.push(d.switch); console.log(`  ${d.switch}: 表に行がもうある＝書かない（rollout-watch か人の決め）`); continue; }
         // 2026-12-23 作業員W2（統括役の頼み⑤・#1481）: 最初の段（pct・yuma）が効かない名（入れ物の外だけで読む等＝settings_reach の赤・要確認）は書かない＝効き目の比べにならない
-        { const why = stageUpHold([{ switch_name: d.switch, stage: first }]).get(d.switch); if (why) { console.log(`  ${d.switch}: ${first} は効き目が比べられない＝書かない（${why}）`); continue; } }
+        { const why = stageUpHold([{ switch_name: d.switch, stage: first }]).get(d.switch); if (why) { applySkip.hold.push(d.switch); console.log(`  ${d.switch}: ${first} は効き目が比べられない＝書かない（${why}）`); continue; } }
         const reason = `試験で自動（悪化0・効いた ${d.effect.join(",")}・Claude の確かめ・組 ${d.groups.join(",")}）`;
         const { error } = await sb.from("rollout_overrides").upsert({ switch_name: d.switch, stage: first, reason, set_by: "auto-stage-on", updated_at: new Date().toISOString() }, { onConflict: "switch_name" });
-        if (error) { console.log(`  ${d.switch}: 書けない（${error.message}）`); continue; }
+        if (error) { applySkip.error.push(d.switch); console.log(`  ${d.switch}: 書けない（${error.message}）`); continue; }
         await sb.from("quality_daily").upsert({ day, metric: `auto_stage_on:${d.switch}`, scope: "all", value: 1, n: d.effect.length, detail: { stage: first, groups: d.groups, effect: d.effect }, source: "scripts/audit-night-results.ts（作業員A）" }, { onConflict: "day,metric,scope" });
+        applied.push(d.switch);
         console.log(`  ${d.switch}: ${first} で on にした`);
       }
+    }
+    // 2026-12-24 作業員W2（台帳 #1640 ③・統括役「断った訳を毎晩 quality_daily に数で」）: 段上げの on/off と別に、判定の訳の数を毎晩1行（記録だけ・止める AUTO_STAGE_REFUSALS=off）。
+    //   14日で判定61本・上がった0本の時に、どこで止まっているか（束だけ・効いた問題0・Claude の確かめがまだ…）を朝の流れの点検（試験の PDCA の A の段）が同じ行で出す
+    if (String(process.env.AUTO_STAGE_REFUSALS ?? "").trim().toLowerCase() !== "off") {
+      const row = refusalRowOf(day, decisions, { hours, groups: groups.length, autoOn, applied, applySkip });
+      const { error: re } = await sb.from("quality_daily").upsert(row, { onConflict: "day,metric,scope" });
+      console.log(re ? `  断った訳の数を書けない（${re.message}）` : `  断った訳の数（quality_daily ${row.metric}）: 判定 ${row.n}・断った ${row.value}（${row.detail.top}）`);
     }
   }
   if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ hours, groups, decisions, plan, skipped }, null, 1));

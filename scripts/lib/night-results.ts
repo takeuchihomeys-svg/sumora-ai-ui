@@ -61,32 +61,73 @@ export function readGroup(o: {
   };
 }
 
-export type AutoOnDecision = { switch: string; ok: boolean; why: string; groups: string[]; effect: string[] };
+/** 断った訳の短い名（毎晩 quality_daily auto_stage_refusals に数で残す・#1640 ③）。ok＝3つがそろった */
+export type AutoOnCode = "ok" | "aix" | "pending" | "not_staged" | "bundle_only" | "no_deepseek" | "worse" | "no_ok" | "no_effect" | "no_claude" | "claude_bundle_only" | "claude_not_ok" | "duty";
+export const AUTO_ON_CODES: readonly AutoOnCode[] = ["ok", "aix", "pending", "not_staged", "bundle_only", "no_deepseek", "worse", "no_ok", "no_effect", "no_claude", "claude_bundle_only", "claude_not_ok", "duty"];
+export const AUTO_ON_CODE_JA: Record<AutoOnCode, string> = {
+  ok: "そろった", aix: "AIX の文（提案タブ）", pending: "竹内さんの確認待ち", not_staged: "段階の名簿に無い", bundle_only: "束の組だけ", no_deepseek: "DeepSeek の組なし",
+  worse: "悪化あり", no_ok: "悪化0の組なし", no_effect: "効いた問題0", no_claude: "Claude の確かめがまだ", claude_bundle_only: "Claude の確かめが束だけ", claude_not_ok: "Claude で悪化0でない", duty: "受け持ち表に行なし",
+};
+export type AutoOnDecision = { switch: string; ok: boolean; why: string; groups: string[]; effect: string[]; code: AutoOnCode };
+/** そのスイッチだけを on にした組（on のスイッチが1本以下＝env で on にした名がそのスイッチだけか、switch の欄だけ） */
+export const isSingleGroup = (g: Pick<NightGroup, "onSwitches">) => g.onSwitches.length <= 1;
 /** 3つの条件がそろったスイッチ（純関数）。staged＝段階で読む名簿の名前・pending＝竹内さんの確認待ちのスイッチ */
 /** 2026-12-07 作業員L 2代目（竹内さんの決定 KB b250ded1・統括役の頼み 2）: dutyOf を渡すと、受け持ち表に行が無いスイッチは on にしない（段上げの前の関所・scripts/lib/switch-duty-gate.ts） */
+/**
+ * 2026-12-24 作業員W2（台帳 #1640 ①・統括役「そのスイッチだけ on の組があれば、その組で判定する」）:
+ *   今までは2本以上 on の組が1つでもあると断っていた（単独の組があっても）。DeepSeek の組・Claude の組それぞれで、単独の組があれば単独の組だけで判定し、
+ *   束の組は判定に使わない（どれが効いたか分からない・効いた問題も単独の組からだけ数える）。単独の組が無い時だけ今まで通り断る（束は #1640 ② の束の段上げで見る）。
+ *   Claude の確かめも単独の組で（束の Claude の組しか無い時は断る＝単独の確かめにならない）。
+ *   12/10〜12/23 の10晩の数え（conductor-marks の night-results.json）: 2本以上で断った 18 のうち、単独の組もあった物は 1（REPLY_NO_UNASKED_PROMISE・単独で効いた問題0＝この直しでも断る）・
+ *   束だけ 17（16 は目当ての1本＋相方1〜2本・親子の組）＝この直しで上がる物は 0。束の側の3つ（同じ組み合わせ19）も そろった 0（効いた問題0 が 8・少ない 6・届かず 3・Claude の組 0）。
+ */
 export function autoOnCandidates(groups: readonly NightGroup[], o: { staged: ReadonlySet<string>; pending: ReadonlySet<string>; dutyOf?: (sw: string) => { ok: boolean; why: string } }): AutoOnDecision[] {
   const out: AutoOnDecision[] = [];
   for (const sw of [...new Set(groups.map((g) => g.switch))]) {
     const gs = groups.filter((g) => g.switch === sw);
-    const ds = gs.filter((g) => !g.claude), cl = gs.filter((g) => g.claude);
-    const labels = gs.map((g) => g.label);
+    const dsAll = gs.filter((g) => !g.claude), clAll = gs.filter((g) => g.claude);
+    const dsOne = dsAll.filter(isSingleGroup), clOne = clAll.filter(isSingleGroup);
+    const ds = dsOne.length ? dsOne : dsAll, cl = clOne.length ? clOne : clAll;
+    const labels = [...ds, ...cl].map((g) => g.label);
     const effect = [...new Set(ds.flatMap((g) => g.effect))];
-    const no = (why: string) => out.push({ switch: sw, ok: false, why, groups: labels, effect });
-    if (/^AIX_/.test(sw)) { no("AIX の文を変えるスイッチ＝提案タブ・竹内さんの見比べ"); continue; }
-    if (o.pending.has(sw)) { no("竹内さんの確認待ち"); continue; }
-    if (!o.staged.has(sw)) { no("段階で読む名簿に無い（表に書いても効かない）"); continue; }
-    if (ds.some((g) => g.onSwitches.length > 1)) { no("on にしたスイッチが2つ以上の組がある（どれが効いたか分からない）"); continue; }
-    if (!ds.length) { no("DeepSeek の組が無い"); continue; }
-    if (ds.some((g) => g.kind === "悪化")) { no("悪化の組がある"); continue; }
-    if (!ds.some((g) => g.kind === "悪化0")) { no(`悪化0の組が無い（${[...new Set(ds.map((g) => g.kind))].join("・")}）`); continue; }
-    if (!effect.length) { no("効いた問題が無い（印の付いた問題で off 不合格→on 合格が0）"); continue; }
-    if (!cl.length) { no("Claude の確かめがまだ"); continue; }
-    if (!cl.every((g) => g.kind === "悪化0")) { no(`Claude の確かめが悪化0でない（${cl.map((g) => g.kind).join("・")}）`); continue; }
+    const skippedBundles = gs.length - ds.length - cl.length;
+    const note = skippedBundles > 0 ? `（束の組 ${skippedBundles} は判定に使わない）` : "";
+    const no = (code: AutoOnCode, why: string) => out.push({ switch: sw, ok: false, why: why + note, groups: labels, effect, code });
+    if (/^AIX_/.test(sw)) { no("aix", "AIX の文を変えるスイッチ＝提案タブ・竹内さんの見比べ"); continue; }
+    if (o.pending.has(sw)) { no("pending", "竹内さんの確認待ち"); continue; }
+    if (!o.staged.has(sw)) { no("not_staged", "段階で読む名簿に無い（表に書いても効かない）"); continue; }
+    if (ds.some((g) => !isSingleGroup(g))) { no("bundle_only", "on にしたスイッチが2つ以上の組だけ（単独の組が無い＝どれが効いたか分からない・束の段上げで見る）"); continue; }
+    if (!ds.length) { no("no_deepseek", "DeepSeek の組が無い"); continue; }
+    if (ds.some((g) => g.kind === "悪化")) { no("worse", "悪化の組がある"); continue; }
+    if (!ds.some((g) => g.kind === "悪化0")) { no("no_ok", `悪化0の組が無い（${[...new Set(ds.map((g) => g.kind))].join("・")}）`); continue; }
+    if (!effect.length) { no("no_effect", "効いた問題が無い（印の付いた問題で off 不合格→on 合格が0）"); continue; }
+    if (!cl.length) { no("no_claude", "Claude の確かめがまだ"); continue; }
+    if (cl.some((g) => !isSingleGroup(g))) { no("claude_bundle_only", "Claude の確かめが束の組だけ（単独の確かめにならない）"); continue; }
+    if (!cl.every((g) => g.kind === "悪化0")) { no("claude_not_ok", `Claude の確かめが悪化0でない（${cl.map((g) => g.kind).join("・")}）`); continue; }
     const du = o.dutyOf?.(sw);
-    if (du && !du.ok) { no(`受け持ち表に行が無い（${du.why}）＝統括が数えない部品は on にしない`); continue; }
-    out.push({ switch: sw, ok: true, why: `3つがそろった（悪化0・効いた問題・Claude の確かめ）${du ? `・${du.why}` : ""}`, groups: labels, effect });
+    if (du && !du.ok) { no("duty", `受け持ち表に行が無い（${du.why}）＝統括が数えない部品は on にしない`); continue; }
+    out.push({ switch: sw, ok: true, why: `3つがそろった（悪化0・効いた問題・Claude の確かめ）${du ? `・${du.why}` : ""}${note}`, groups: labels, effect, code: "ok" });
   }
   return out;
+}
+
+/** 毎晩の断った訳の数（#1640 ③・純）: 訳ごとの数とスイッチの名（訳ごとに30本まで）。書くのは audit-night-results の --apply の時（quality_daily auto_stage_refusals） */
+export function refusalCounts(ds: readonly AutoOnDecision[]): { total: number; refused: number; byCode: Record<AutoOnCode, number>; names: Partial<Record<AutoOnCode, string[]>> } {
+  const byCode = Object.fromEntries(AUTO_ON_CODES.map((c) => [c, 0])) as Record<AutoOnCode, number>;
+  const names: Partial<Record<AutoOnCode, string[]>> = {};
+  for (const d of ds) { byCode[d.code]++; const xs = (names[d.code] ??= []); if (xs.length < 30) xs.push(d.switch); }
+  return { total: ds.length, refused: ds.filter((d) => !d.ok).length, byCode, names };
+}
+export const REFUSAL_METRIC = "auto_stage_refusals";
+/** quality_daily に書く1行（純）。top＝断った訳の上位5つの1行（朝の流れの点検 試験の PDCA の A の段が同じ行で出す） */
+export function refusalRowOf(day: string, ds: readonly AutoOnDecision[], ctx: { hours: number; groups: number; autoOn: boolean; applied: readonly string[]; applySkip: Readonly<Record<string, readonly string[]>> }) {
+  const rc = refusalCounts(ds);
+  const top = (Object.entries(rc.byCode) as Array<[AutoOnCode, number]>).filter(([c, n]) => c !== "ok" && n > 0).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([c, n]) => `${AUTO_ON_CODE_JA[c]} ${n}`).join("・");
+  return {
+    day, metric: REFUSAL_METRIC, scope: "all", value: rc.refused, n: rc.total,
+    detail: { hours: ctx.hours, groups: ctx.groups, byCode: rc.byCode, names: rc.names, top: top || (rc.total ? "断った物なし" : "判定の組が無い"), autoOn: ctx.autoOn, applied: [...ctx.applied], applySkip: ctx.applySkip },
+    source: "scripts/audit-night-results.ts（作業員W2・#1640 ③）",
+  };
 }
 
 /** 悪化した組で on にしたスイッチが2つ以上なら、1つずつの組の案（次の晩の候補の md の行） */

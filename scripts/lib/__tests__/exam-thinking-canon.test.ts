@@ -180,6 +180,17 @@ t("A の段: 自動の段上げと戻し＝上げ＋戻し・人の手は照ら�
   assert.equal(v.state, "bad"); assert.equal(v.stopped, true); assert.ok(v.why.includes("止まっている"), v.why);
   assert.equal(principleVerdict(c, { ...f, sources: rawFresh(c) }, NOW).state, "ok");
 });
+t("A の段: 段上げの判定で断った訳の1行（#1640 ③）＝渡さない時は今まで通り3行・記録が無い／読めない／一番新しい晩の数と上位の訳", () => {
+  assert.equal(autoStageFact({ ups: 0, downs: 0, manual: 1, watchMode: "dry" }).sub!.length, 3);
+  const none = autoStageFact({ ups: 0, downs: 0, manual: 1, watchMode: "dry", refusals: [] }).sub![3];
+  assert.equal(none.value, null); assert.ok(none.note!.includes("記録がまだ無い"), none.note);
+  assert.equal(autoStageFact({ ups: 0, downs: 0, manual: 1, watchMode: "dry", refusals: null }).sub![3].note, "読めない");
+  const rows = [{ day: "2026-12-23", value: 6, n: 7, detail: { top: "束の組だけ 3・効いた問題0 2" } }, { day: "2026-12-24", value: 4, n: 5, detail: { top: "効いた問題0 4" } }];
+  const r = autoStageFact({ ups: 0, downs: 0, manual: 1, watchMode: "dry", refusals: rows }).sub![3];
+  assert.equal(r.value, 4); assert.equal(r.n, 5); assert.equal(r.note, "効いた問題0 4"); assert.ok(r.ja.includes("2026-12-24"), r.ja);
+  // 段が止まったかの数（activity）は今まで通り 上げ＋戻し（断った数は数えない）
+  assert.equal(autoStageFact({ ups: 0, downs: 0, manual: 1, watchMode: "dry", refusals: rows }).activity!.n, 0);
+});
 t("A の段: 外れから作った問題＝直近7日に足した問題のうち 本物の外れの表 か 考えの印", () => {
   const ps = [
     { id: "a", source: "本物の外れの表（12/23）", addedAt: fresh },

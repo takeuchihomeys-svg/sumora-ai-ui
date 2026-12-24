@@ -527,12 +527,14 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
   const safe = async (q: PromiseLike<{ data: unknown; error: unknown }>): Promise<{ data: Array<Record<string, unknown>> | null; error: unknown }> => {
     try { const r = await q; return { data: Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : null, error: r.error ?? null }; } catch (e) { return { data: null, error: e }; }
   };
-  const [runs7, ups, downs, manual, watch] = await Promise.all([
+  const [runs7, ups, downs, manual, watch, refusals] = await Promise.all([
     safe(sb.from("exam_runs").select("label").gte("ran_at", since7).limit(5000)),
     safe(sb.from("quality_daily").select("day, metric").like("metric", "auto_stage_on:%").gte("day", day7).limit(1000)),
     safe(sb.from("ops_anomalies").select("first_seen_at").eq("kind", "rollout_down").gte("first_seen_at", since7).limit(1000)),
     safe(sb.from("rollout_overrides").select("set_by").gte("updated_at", since7).limit(5000)),
     safe(sb.from("quality_daily").select("day, detail").eq("metric", "watch:rollout").eq("scope", "all").order("day", { ascending: false }).limit(1)),
+    // 12/24 20時 W2（#1640 ③）: 段上げの判定で断った訳（毎晩1行・7日）
+    safe(sb.from("quality_daily").select("day, value, n, detail").eq("metric", "auto_stage_refusals").eq("scope", "all").gte("day", day7).order("day", { ascending: false }).limit(14)),
   ]);
   const recentLabels = runs7.error ? null : new Set((runs7.data ?? []).map((r) => String(r.label ?? "")).filter(Boolean));
   const built: Record<ExamPrincipleKey, PrincipleFact | null> = {
@@ -550,6 +552,7 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
       ups: (ups.data ?? []).length, downs: (downs.data ?? []).length,
       manual: manual.error ? null : (manual.data ?? []).filter((r) => !AUTO_SET_BY.has(String(r.set_by ?? ""))).length,
       watchMode: watch.error ? null : (String(((watch.data ?? [])[0]?.detail as { mode?: unknown } | undefined)?.mode ?? "") || null),
+      refusals: refusals.error ? null : (refusals.data ?? []),
     }),
     misses_to_problems: spec ? missesToProblemsFact(spec, nowMs) : null,
   };

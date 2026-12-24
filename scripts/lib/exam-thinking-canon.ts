@@ -383,7 +383,18 @@ export function ledgerAttachFact(rows: ReadonlyArray<{ exam_labels: string[] | n
 /** A の段: 自動の段上げと戻し（12/24 19時 W2 #1628 PDCA）。ups＝quality_daily の auto_stage_on:*（audit-night-results が段上げ1本ごとに1行）・
  *  downs＝ops_anomalies の rollout_down（rollout-watch が戻し1本ごとに1行）・manual＝人の手の段の変更（rollout_overrides の set_by が自動の2つでない・照らし）・
  *  watchMode＝本番の見張りの形（quality_daily の watch:rollout の detail.mode）。主の数＝activity＝ups＋downs */
-export function autoStageFact(x: { ups: number; downs: number; manual: number | null; watchMode: string | null; days?: number }): PrincipleFact {
+/** 毎晩の段上げの判定で断った訳の1行（quality_daily auto_stage_refusals・scripts/audit-night-results.ts --apply が書く・#1640 ③） */
+export type RefusalRowLite = { day?: unknown; value?: unknown; n?: unknown; detail?: unknown };
+export function refusalSub(rows: ReadonlyArray<RefusalRowLite> | null | undefined): PrincipleSub {
+  const ja = "段上げの判定で断った（一番新しい晩）";
+  if (rows == null) return { ja, value: null, unit: "件", note: "読めない" };
+  const last = [...rows].sort((a, b) => String(b.day ?? "").localeCompare(String(a.day ?? "")))[0];
+  if (!last) return { ja, value: null, unit: "件", note: "記録がまだ無い（晩の audit-night-results --apply の1行・#1640 ③）" };
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const top = String((last.detail as { top?: unknown } | null | undefined)?.top ?? "").slice(0, 160);
+  return { ja: `段上げの判定で断った（${String(last.day ?? "?")} の晩）`, value: num(last.value), n: num(last.n), unit: "件", note: top || undefined };
+}
+export function autoStageFact(x: { ups: number; downs: number; manual: number | null; watchMode: string | null; days?: number; refusals?: ReadonlyArray<RefusalRowLite> | null }): PrincipleFact {
   const days = x.days ?? 7;
   const n = x.ups + x.downs;
   return {
@@ -392,6 +403,8 @@ export function autoStageFact(x: { ups: number; downs: number; manual: number | 
       { ja: "自動で段を上げた", value: x.ups, unit: "件" },
       { ja: "本番の見張りが戻した", value: x.downs, unit: "件", note: x.watchMode && x.watchMode !== "on" ? `見張りは ${x.watchMode}＝戻さない` : x.watchMode ? undefined : "見張りの形が読めない" },
       { ja: "人の手の段の変更（照らし）", value: x.manual, unit: "件" },
+      // 2026-12-24 作業員W2（#1640 ③）: 段上げ 0 が続く時に、どこで止まっているか（束だけ・効いた問題0 …）を同じ行で見る。渡さない時は今まで通り
+      ...(x.refusals !== undefined ? [refusalSub(x.refusals)] : []),
     ],
     activity: { n, days, ja: "自動の段の変更" },
   };

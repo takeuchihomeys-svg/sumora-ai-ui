@@ -1,7 +1,7 @@
 // scripts/lib/night-results.ts（前の晩の結果の組ごとの読み・自動で on の条件）
 // 実行: npx tsx scripts/lib/__tests__/night-results.test.ts
 import assert from "node:assert/strict";
-import { kindOfVerdict, readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds } from "../night-results";
+import { kindOfVerdict, readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, refusalCounts, refusalRowOf, REFUSAL_METRIC, AUTO_ON_CODES, AUTO_ON_CODE_JA, isSingleGroup, type NightGroup } from "../night-results";
 
 assert.equal(kindOfVerdict("確かな悪化0（比べた 5/5問）"), "悪化0");
 assert.equal(kindOfVerdict("確かな悪化 1（q065 合格 前 4/4 → 今 1/4）"), "悪化");
@@ -69,4 +69,41 @@ console.log("night-results: PASS");
   // 前の条件で止まる物は前の理由のまま
   assert.match(autoOnCandidates([mil], { staged, pending: new Set(), dutyOf: () => ({ ok: false, why: "x" }) })[0].why, /Claude の確かめがまだ/);
   console.log("night-results duty gate: PASS");
+}
+
+// 2026-12-24 作業員W2（台帳 #1640 ①③）: 単独の組があれば単独の組だけで判定する・束の組は判定に使わない・断った訳の短い名と数
+{
+  const bundle: NightGroup = { ...mil, label: "a-mil-bundle", onSwitches: ["ROUTE_MOVE_IN_LATER_SPLIT", "MOVE_IN_LATER_STATE_LINE"], kind: "悪化", worse: ["q489"], effect: ["q999"] };
+  assert.ok(isSingleGroup(mil) && !isSingleGroup(bundle));
+  // 前は束の組が1つでもあると断っていた → 単独の DeepSeek と単独の Claude がそろえば上がる（束の悪化・効いた問題は数えない）
+  const one = autoOnCandidates([mil, bundle, cl], { staged, pending: new Set() })[0];
+  assert.equal(one.ok, true, one.why); assert.equal(one.code, "ok");
+  assert.deepEqual(one.effect, ["q482"], "効いた問題は単独の組から");
+  assert.deepEqual(one.groups, ["a-mil-1129", "a-mil-claude"], "判定に使った組だけ");
+  assert.match(one.why, /束の組 1 は判定に使わない/);
+  // 束の組しか無い時は今まで通り断る（束の段上げで見る）
+  const onlyB = autoOnCandidates([bundle, cl], { staged, pending: new Set() })[0];
+  assert.equal(onlyB.ok, false); assert.equal(onlyB.code, "bundle_only"); assert.match(onlyB.why, /2つ以上の組だけ/);
+  // Claude の確かめが束の組だけ＝単独の確かめにならない
+  const clB = { ...cl, label: "a-mil-claude-bundle", onSwitches: bundle.onSwitches };
+  const cb = autoOnCandidates([mil, clB], { staged, pending: new Set() })[0];
+  assert.equal(cb.ok, false); assert.equal(cb.code, "claude_bundle_only");
+  // 単独の組でも条件が欠ければ前と同じ訳で断る（効いた問題0）
+  const noEff = autoOnCandidates([{ ...mil, effect: [] }, bundle, cl], { staged, pending: new Set() })[0];
+  assert.equal(noEff.code, "no_effect");
+  // 訳の短い名は全部に日本語がある・数え
+  for (const c of AUTO_ON_CODES) assert.ok(AUTO_ON_CODE_JA[c], c);
+  const ds = [one, onlyB, cb, noEff, ...autoOnCandidates([mil], { staged, pending: new Set() }), ...autoOnCandidates([rn], { staged: new Set(["APPLY_ROUTE_NEXT_BY_TURN"]), pending: new Set() })];
+  const rc = refusalCounts(ds);
+  assert.equal(rc.total, 6); assert.equal(rc.refused, 5);
+  assert.equal(rc.byCode.ok, 1); assert.equal(rc.byCode.bundle_only, 2); assert.equal(rc.byCode.no_claude, 1); assert.equal(rc.byCode.claude_bundle_only, 1); assert.equal(rc.byCode.no_effect, 1);
+  assert.equal(Object.values(rc.byCode).reduce((a, b) => a + b, 0), rc.total, "訳の数の合計＝判定の数");
+  assert.deepEqual(rc.names.bundle_only, ["ROUTE_MOVE_IN_LATER_SPLIT", "APPLY_ROUTE_NEXT_BY_TURN"]);
+  // 毎晩の1行（quality_daily）: 訳の数と上位の1行・段上げの書いた物と書かなかった物
+  const row = refusalRowOf("2026-12-24", ds, { hours: 24, groups: 4, autoOn: false, applied: [], applySkip: { have: [], hold: [], error: [] } });
+  assert.equal(row.metric, REFUSAL_METRIC); assert.equal(row.scope, "all"); assert.equal(row.value, 5); assert.equal(row.n, 6);
+  assert.equal(row.detail.top, "束の組だけ 2・効いた問題0 1・Claude の確かめがまだ 1・Claude の確かめが束だけ 1");
+  assert.equal(refusalRowOf("d", [], { hours: 24, groups: 0, autoOn: false, applied: [], applySkip: {} }).detail.top, "判定の組が無い");
+  assert.equal(refusalRowOf("d", [one], { hours: 24, groups: 2, autoOn: true, applied: ["ROUTE_MOVE_IN_LATER_SPLIT"], applySkip: {} }).detail.top, "断った物なし");
+  console.log("night-results single-first (#1640): PASS");
 }
