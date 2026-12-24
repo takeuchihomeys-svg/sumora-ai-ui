@@ -1,6 +1,6 @@
 // 差の根本の層（app/lib/root-cause-diff.ts）の試験。実物は はたけ 54f412ce 12/10 08:08Z（名前・物件名は伏せた）
 // 実行: npx tsx app/lib/__tests__/root-cause-diff.test.ts
-import { diffParts, readTurn, layerOf, partOf, cellFirst, unknownFacts, moveOfDirection, moveOfText, safeKey, isFixedKey, type RootTurn, type LedgerLookup } from "../root-cause-diff";
+import { diffParts, readTurn, layerOf, partOf, cellFirst, unknownFacts, moveOfDirection, moveOfText, safeKey, isFixedKey, directionClauses, typeReplacedBrain, POST_APPLY_RE, type RootTurn, type LedgerLookup } from "../root-cause-diff";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, d?: unknown) => { if (ok) pass++; else { fail++; console.log("  NG  " + name + (d !== undefined ? "  " + JSON.stringify(d) : "")); } };
@@ -60,5 +60,50 @@ t("直った型", isFixedKey(0, 5) && !isFixedKey(1, 5) && !isFixedKey(0, 2));
   t("judge: ブレインは AIX・ピッカー無し → no_picker", layerOf(it, { ...T1, brainAix: "property_check_result" }, L0).key === "judge:aix_not_reply:no_picker");
   t("judge: ブレインは AIX＋ピッカー → staff_typed", layerOf(it, { ...T1, brainAix: "property_check_result", brainPicker: "rent_nego" }, L0).key === "judge:aix_not_reply:staff_typed");
   t("judge: 送った文が確認の結果でなければ当てない", !layerOf({ ...it, sentText: "12月下旬にご入居可能です" }, { ...T1, sent: "12月下旬にご入居可能です" }, L0).key.startsWith("judge")); }
+// 2026-12-24 W2（#1665・読み違いの上位3型 35番を1通ずつ読んだ）: 物差しの誤り（答えでない文・方向にある手を語で拾えない・対象外の番）を直した形。文は作った文（実物の本文は使わない）
+{ const L0 = { ofExit: () => null, ofDs: () => null } as unknown as Parameters<typeof layerOf>[2];
+  // 部分の分け: 気遣い・名乗り・お時間のお礼・「ご確認ください」の一言は数えない（前は「答え」）
+  for (const c of ["お気をつけてお越しください😌！！", "一度失礼致します😌！！", "お部屋探しを担当させていただきます山田と申します😊！！", "〇〇さんご連絡頂きありがとうございます！！", "ご案内の際にご確認いただけますと幸いです！！", "本日お時間頂きありがとうございました！！"])
+    t("気遣い・名乗りは数えない: " + c.slice(0, 10), partOf(c) === null, partOf(c));
+  // 悪い入力の止め: 中身のある文は消さない（時刻・お送り・内覧・フォーマットのお願い・長い文）
+  t("時刻のある「お越しください」は事実のまま", partOf("明日10時に現地へお越しください！！") === "fact", partOf("明日10時に現地へお越しください！！"));
+  t("お送りした・お送りしますの文は次の一手のまま", partOf("御見積書お送りしましたのでご確認ください！！") === "next");
+  t("フォーマットのお願いは次の一手（お客様にしてほしい一手）", partOf("お手隙の際にお部屋探しフォーマットのご入力いただけますと幸いです！！") === "next");
+  t("気遣いの語があっても 40字を超える中身の文は答えのまま", partOf("お気をつけてお越しください、なお駐車場は建物の裏手にございまして、お車の方はそちらをご利用頂けます") === "answer");
+  // 内覧・提案・次の一手の見分け
+  t("「ご案内も」「ご案内いかが」は内覧", partOf("お気に召されましたらお部屋のご案内もさせていただきます！！") === "viewing" && partOf("お部屋のご案内いかがでしょうか😊！！") === "viewing");
+  t("「オススメ…ピックアップさせて」は探す約束＝次の一手（提案にしない）", partOf("引き続きオススメできるお部屋もピックアップさせていただきます！！") === "next" && partOf("1月下旬入居に向けてお部屋探し続けさせていただきます！！") === "next");
+  t("「お申込させて頂きます」は提案", partOf("お気に召されましたらお申込させて頂きます😊！！") === "proposal" && partOf("お部屋のお申し込みもさせていただきます！！") === "proposal");
+  // 対象外の番（申込の後）は judge:post_apply・申込の前の「契約って形」は当てない
+  const T0: RootTurn = { customer: "重説は何時からでしょうか？", draft: "確認させて頂きます！！", sent: "明日18時から重説させていただきます。", rawGen: null, brainDir: "宅建士に確認すると約束する", effectiveDir: null, cell: null, tcMisses: [], exitEdits: [], ds: null, knownText: "" };
+  t("申込の後の番 → judge:post_apply", layerOf({ part: "fact", kind: "lost", sentText: "明日18時から重説させていただきます。", draftText: "" }, T0, L0).key === "judge:post_apply");
+  t("申込の前の「契約って形でも」は対象外にしない", !POST_APPLY_RE.test("1ヶ月後にまだ空いていたら契約って形でも大丈夫ですか") && POST_APPLY_RE.test("契約書類をお送りさせていただきます"));
+  // 内覧の待ち合わせ＝AIX の番（待ち合わせの語が別の文にあっても時刻・住所の文は待ち合わせ）
+  const SM = "かしこまりました！！\n16:00に〇〇マンション\n現地エントランスお待ち合わせで何卒よろしくお願い致します！！\n住所: 大阪市〇〇";
+  const TM: RootTurn = { ...T0, customer: "こちらも見たいです", sent: SM, draft: "かしこまりました！！\nあわせてご案内できるか確認させて頂きます！！", brainDir: "あわせて内覧できるか確認する" };
+  t("待ち合わせの時刻の文 → judge:aix_not_reply:viewing_meeting", layerOf({ part: "fact", kind: "lost", sentText: "16:00に〇〇マンション", draftText: "" }, TM, L0).key === "judge:aix_not_reply:viewing_meeting");
+  t("待ち合わせの無い送った文の時刻は当てない", layerOf({ part: "fact", kind: "lost", sentText: "16:00に〇〇マンション", draftText: "" }, { ...TM, sent: "16:00に〇〇マンションでございます" }, L0).key !== "judge:aix_not_reply:viewing_meeting");
+  // 人だけが知る結果（割引の限界・探した結果・管理会社の返答）
+  for (const c of ["こちら〇〇の割引限界値となります！", "設備付きのお部屋はお送りいただきました2部屋のみとなります！", "図面上ですと2号室の前にエレベーターとの事です！"])
+    t("人だけが知る結果 → material:staff_check_result: " + c.slice(0, 8), layerOf({ part: "answer", kind: "lost", sentText: c, draftText: "" }, { ...T0, customer: "どうですか", sent: c }, L0).key === "material:staff_check_result");
+  // 次の一手: 話題が同じ時だけ「ブレインにある」・打ち消しの節とお客様の連絡は手に数えない
+  const LOST_SEARCH = { part: "next" as const, kind: "lost" as const, sentText: "引き続きオススメできるお部屋もピックアップさせていただきます！！", draftText: "" };
+  const TN: RootTurn = { ...T0, customer: "お世話になっております。", sent: LOST_SEARCH.sentText, draft: "はい😊！！", brainDir: "御見積書は初期費用が確認出来次第お送りする旨を伝える" };
+  t("ブレインは見積の一手・スタッフは探し続ける一手 → read:missing_next", layerOf(LOST_SEARCH, TN, L0).key === "read:missing_next", layerOf(LOST_SEARCH, TN, L0));
+  t("ブレインにも新着ピックアップがある → 生成が落とした（gen:dropped_next）", layerOf(LOST_SEARCH, { ...TN, brainDir: "お礼を受け止め、新着ピックアップ継続の姿勢で締める" }, L0).key === "gen:dropped_next");
+  t("「到着の連絡を受け取り」はこちらの一手でない → read:missing_next", layerOf(LOST_SEARCH, { ...TN, brainDir: "到着の連絡を受け取り、すぐ向かう旨を伝えて合流する" }, L0).key === "read:missing_next");
+  t("打ち消しの節の手は数えない", directionClauses("お礼を受け止める。新着のピックアップは書かない") === "お礼を受け止める、" || !/ピックアップ/.test(directionClauses("お礼を受け止める。新着のピックアップは書かない")));
+  // その番の判断が無い・使い回し → read:no_brain_direction:stale（読み違いに混ぜない）
+  t("古い方針だけの番 → read:no_brain_direction:stale", layerOf(LOST_SEARCH, { ...TN, brainStale: true }, L0).key === "read:no_brain_direction:stale");
+  // お礼の型が本質の行の無い番で方向を丸ごと決めた → 型の上書き（③）
+  const GRAT = "感謝を1行で受け取り、次のアクション文を1つだけ添える: 「気になる点等出てきましたらいつでもお気軽にご連絡ください！！」。上記以外のアクション・情報追加は絶対禁止";
+  const LOST_FORMAT = { part: "next" as const, kind: "lost" as const, sentText: "お手隙の際にお部屋探しフォーマットのご入力いただけますと幸いです！！", draftText: "" };
+  const TG: RootTurn = { ...T0, customer: "ありがとうございます！", sent: LOST_FORMAT.sentText, draft: "はい！！\n何卒よろしくお願い致します！！", brainDir: "了承を受け、フォーマットのご入力をお願いし物件ピックアップをお送りする待ちの一文で締める", effectiveDir: GRAT };
+  t("お礼の型が丸ごと・本質なし → reply-context:gratitude:replaced", layerOf(LOST_FORMAT, { ...TG, brainBlocked: true }, L0).key === "reply-context:gratitude:replaced" && layerOf(LOST_FORMAT, { ...TG, brainBlocked: true }, L0).layer === "override");
+  t("本質の行がある番（brainBlocked なし）は前の通り", layerOf(LOST_FORMAT, TG, L0).key === "gen:dropped_next");
+  t("型の丸ごとの見分け（参考の印・ブレインの先頭は丸ごとでない）", typeReplacedBrain(GRAT, TG.brainDir) && !typeReplacedBrain(GRAT + " brain方向性（参考）:「x」", TG.brainDir) && !typeReplacedBrain("ブレインの方向（主）:「x」", "y") && !typeReplacedBrain(null, "x"));
+  // 申込の一言が両方にある（物件名の有無だけ）→ 言い方の差
+  t("申込の一言が両方 → wording", layerOf({ part: "proposal", kind: "changed", sentText: "〇〇お気に召されましたらお申込しお部屋抑えさせて頂きます！", draftText: "お申込しお部屋抑えさせて頂きます！" }, { ...T0, customer: "ありがとうございます", sent: "〇〇お気に召されましたらお申込しお部屋抑えさせて頂きます！", brainDir: "お礼を受け止める" }, L0).key === "wording:-");
+}
 console.log(`root-cause-diff: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
