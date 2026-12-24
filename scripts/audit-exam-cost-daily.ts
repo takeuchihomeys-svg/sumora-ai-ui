@@ -1,9 +1,13 @@
 // scripts/audit-exam-cost-daily.ts — 晩ごとの試験の費用を llm_usage_logs の名札で数えて quality_daily に書く（統括役の決め 11/28・作業員L・LLM 0）
 //   読みは DB の関数 exam_cost_by_night の集計1本だけ（全件を読まない）。前の N 晩を書き直す（遅れて入る行があるので既定 3晩）。
 //   書く物: quality_daily exam_cost:main・own・other・total（day＝晩・scope all・own の detail に名札ごとの上位15）。朝の1枚が1行で出す（self-improve）
+//   2026-12-25 作業員W2（#1680・KB 061d883d）: total の detail に試験の OpenAI の分（openai）と実の払い（real）。OpenAI の行（env local%・gpt-%・1晩 数十行）だけを読む。
+//     読めない時は今まで通り（detail は cap だけ・朝の1枚は計で上限を見る）
 // 実行: npx tsx --env-file=.env.local scripts/audit-exam-cost-daily.ts [--nights=3] [--write]
 import { createClient } from "@supabase/supabase-js";
-import { nightCostsOf, qualityRowsOf, type CostRow } from "./lib/exam-cost-daily";
+import { nightCostsOf, qualityRowsOf, openaiByNightOf, type CostRow } from "./lib/exam-cost-daily";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { altUsageUsd } from "../app/lib/llm-price";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -16,9 +20,16 @@ async function main() {
   const { data, error } = await sb.rpc("exam_cost_by_night", { p_from: from, p_to: to });
   if (error) throw new Error(`exam_cost_by_night: ${error.message}`);
   const costs = nightCostsOf((data ?? []) as CostRow[]);
-  for (const c of costs) console.log(`${c.night}: 係 $${c.main}・手元 $${c.own}・ほか $${c.other}・計 $${c.total}${c.own > 1 ? `｜手元の上位 ${c.ownRoutes.slice(0, 3).map((x) => `${x.route} $${x.usd}`).join("・")}` : ""}`);
+  // 晩の窓（exam_cost_by_night と同じ: from の日の JST 12時 〜 to の次の日の JST 12時）の試験の OpenAI の行
+  const fromIso = new Date(Date.parse(`${from}T12:00:00+09:00`)).toISOString(), toIso = new Date(Date.parse(`${to}T12:00:00+09:00`) + 86_400_000).toISOString();
+  const oaRows = await fetchAllRowsResult<{ created_at: string; model: string | null; action: string | null; input_uncached: number | null; cache_read: number | null; output_tokens: number | null }>((a, b) =>
+    sb.from("llm_usage_logs").select("created_at, model, action, input_uncached, cache_read, output_tokens").like("env", "local%").like("model", "gpt-%").gte("created_at", fromIso).lt("created_at", toIso).order("id").range(a, b),
+  { label: "audit-exam-cost-daily OpenAI", max: 20_000 });
+  const oaBy = oaRows.error || !oaRows.data ? null : openaiByNightOf(oaRows.data, (r) => altUsageUsd(r));
+  if (!oaBy) console.warn("試験の OpenAI の行を読めない＝分けずに書く（detail は cap だけ）");
+  for (const c of costs) console.log(`${c.night}: 係 $${c.main}・手元 $${c.own}・ほか $${c.other}・計 $${c.total}${oaBy ? `（うち OpenAI $${(oaBy[c.night] ?? 0).toFixed(2)}）` : ""}${c.own > 1 ? `｜手元の上位 ${c.ownRoutes.slice(0, 3).map((x) => `${x.route} $${x.usd}`).join("・")}` : ""}`);
   if (argv.includes("--write") && costs.length) {
-    const rows = costs.flatMap((c) => qualityRowsOf(c, "scripts/audit-exam-cost-daily.ts（作業員L）"));
+    const rows = costs.flatMap((c) => qualityRowsOf(c, "scripts/audit-exam-cost-daily.ts（作業員L）", { openaiUsd: oaBy ? oaBy[c.night] ?? 0 : null }));
     const { error: we } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" });
     if (we) throw new Error(`quality_daily: ${we.message}`);
     console.log(`quality_daily に ${rows.length}行（${from}〜${to}）`);

@@ -58,6 +58,10 @@ LLM_TEST_MODE=deepseek-all LINE_STAFF_GROUP_ID=invalid … npx next dev --webpac
   画像つき（DeepSeek は文字だけ。例 `extract_estimate`）／申込以降の会話／他の会話／時刻の線の印が blocked／個人の値／DeepSeek の包みが無い。
   - 画像の読み取りなどどうしても Claude で回す名札だけ `LLM_TEST_ALLOW_CLAUDE=extract_estimate` のように名前ごとに通す（`*` は不可・費用は報告に書く）。
   - 入口の読みだけ、審査の事情に当たる番は本番と同じく OpenAI（竹内さんの決め 11/25・11/27）。DeepSeek には出さない（`LLM_TEST_ALLOW_INTAKE_OPENAI=on`・名札 `conductor_intake` だけ・試験の係が夜だけ on・ログの印 `llm-test:intake-screening`）。
+  - **OpenAI の余り（2026-12-25・竹内さんの決め 12/24 KB 061d883d・台帳 #1680）**: ほかの名札でも審査の事情に当たって止まる番は、`EXAM_OPENAI_SPARE=on` の時だけ OpenAI の余りの内で答える（DeepSeek には出さない・Claude に戻さない・ログの印 `llm-test:spare-screening`）。
+    回数は積む前の関所（`scripts/lib/exam-openai-spare.ts`・brain-exam が流す前に数える）が決めて `EXAM_OPENAI_SPARE_MAX_CALLS` に入れる＝余りの見込み（枠×0.95−今の使用（記録の無い影の見積もりを含む）−区切りの終わりまでの本番と影の見込み）÷残りの晩、1晩 $20 まで。
+    今の使用が試験の線（`app/lib/budget-over-line.ts` の `openaiStopAtUsdFor("exam")`・既定 $450）に届いた・昼（JST 9〜22時）・枠が分からない（係の env に `EXAM_OPENAI_SPARE_ALLOWANCE_USD`・`EXAM_OPENAI_SPARE_RESET_DAY`）時は 0＝今まで通り止まる。関所の形は `EXAM_OPENAI_SPARE_GATE`（off／shadow／既定 on）。
+    1回ごとの記録は `exam-cache/openai-spare/runs.jsonl`（止まった数・OpenAI の回数と額・余りの道の回数）・関所は `gate.jsonl`。流れの点検の行 `exam_openai_spare` が読む。
   - 呼び出し側が失敗を飲み込む（fail-open）所でも、止めた事はログと終わりの集計（`h.finish()`）に必ず出て、終了コードが 1 になる。
 - スクリプトは deepseek-all の間 `ANTHROPIC_API_KEY` を偽の値にする → 入口を通らずに作った SDK（静的 import 等）は 401 で必ず落ちる。
 - 開発サーバは Next の HMR で fetch の包みが外れる（resetFetch）→ 2026-10-01 から instrumentation の見張りがその場で包み直す。それでも**印を付け外ししたら必ず再起動**。
@@ -142,6 +146,7 @@ WHERE created_at >= '<開始>' AND env LIKE 'local:%' AND conversation_id IS NOT
 テストの費用（llm_usage_logs・<開始>〜<終わり>）
 - 試行錯誤（local:deepseek-all）: DeepSeek N回 $x.xx ／ Claude 0回（漏れ 0・止めた N回: 理由）
 - 最後の確かめ（local:final-claude）: Claude N回 $x.xx（ブレイン n・判定 n・最終チェック n）＋ DeepSeek N回 $x.xx
+- OpenAI（試験の中の分）: N回 $x.xx（OpenAI の余りの内・1日 $5〜10 の試験の上限（Claude と DeepSeek の実の払い）とは別に数える・KB 061d883d。h.finish() の「うち OpenAI」の行）
 - YUMA 以外の会話: 0 ／ 混ざり: N回（除外）／ 片付け: YUMA の行 N件を消した（id を控えて）
 ```
 - Claude が 0 でない試行錯誤・記録の無い回・YUMA 以外の行があれば、隠さずに先頭に書く。

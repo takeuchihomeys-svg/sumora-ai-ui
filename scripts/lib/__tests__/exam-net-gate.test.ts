@@ -37,6 +37,13 @@ const g8 = decideNetGate({ total: 2, hits: [{ id: "a", category: "借金" }, { i
 t("同じ問題の重なりは1つに数える・力ずくの印で止めない", !g8.hold && g8.measurable === 0 && g8.line.includes("FORCE"), g8);
 const g9 = decideNetGate({ total: 0, hits: [], finalClaude: false });
 t("問題 0＝何もしない", !g9.hold && g9.line === "");
+// 2026-12-25 作業員W2（#1680・KB 061d883d）: OpenAI の余りの道で測れる見込みの問題は測れる問題に数える（網に当たる数より多くは数えない）
+const g10 = decideNetGate({ total: 20, hits: h12, finalClaude: false, spareProblems: 5 });
+t("余りで測れる 5問を足すと 20 のうち 13＝止めない・行に書く", !g10.hold && g10.measurable === 13 && g10.line.includes("うち OpenAI の余りで測る見込み 5"), g10);
+const g11 = decideNetGate({ total: 3, hits: [{ id: "a", category: "借金" }, { id: "b", category: "借金" }, { id: "c", category: "職業" }], finalClaude: false, spareProblems: 99 });
+t("余りの見込みは網に当たる数まで（全部当たる 3問＋余り 99＝測れる 3）", !g11.hold && g11.measurable === 3, g11);
+const g12 = decideNetGate({ total: 20, hits: h12, finalClaude: false, spareProblems: 0 });
+t("余りの見込み 0＝今まで通り（20 のうち 8＝止める）", g12.hold && g12.measurable === 8 && !g12.line.includes("余りで測る"), g12);
 
 console.log(`\n${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);

@@ -29,6 +29,7 @@ import { researchFlowRows, type ResearchFacts } from "./research-checks-canon"; 
 import { nightDbReadsVerdict, lastNightKeyOf, DB_READS_HOUR_LINE } from "./db-reads-night";
 import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2026-12-24 W2（#1644）
 import { examGuardVerdict, type ExamGuardFact } from "./exam-guard-kinds"; // 2026-12-24 W2（#1587 の足し）
+import { examSpareVerdict, SPARE_WATCH_HOURS, type ExamSpareFact } from "./exam-openai-spare"; // 2026-12-25 W2（#1680・KB 061d883d）
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -129,6 +130,8 @@ export type FlowFacts = {
   ruleVsBrain?: RuleVsBrainFact | null;
   /** 2026-12-25 作業員W2（#1682 段1）: 全部の記録の番の表の要約（exam-cache/full-record/summary.json）。表が無ければ null・読んでいなければ undefined */
   fullRecord?: FullRecordFact | null;
+  /** 2026-12-25 作業員W2（#1680）: 試験の OpenAI の余りの記録（exam-cache/openai-spare の runs.jsonl・gate.jsonl）。runs.jsonl が無ければ null・読んでいなければ undefined */
+  examSpare?: ExamSpareFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -924,6 +927,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     owner: "作業員W2",
     next: "古い時は scripts/full-record-turns.ts を晩に流す（JST 22〜9時）。数えない番が多い時は、guideTurnsOf の番の決め（最初の通が AIX の番・従業員の後に竹内さんが続けた番）を scripts/lib/full-record-turns.ts の fullTurnsOf にそろえる案を統括役に（地図の一致の数が変わるので切り替えで段を上げる）",
     judge: (f) => fullRecordVerdict(f.fullRecord, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W2（#1680・竹内さんの決め 12/24 KB 061d883d「試験のところとかも、もしあまりそうやったら全然オープン AI の方のやつ使えるんや使ってもいいし」）:
+    //   12/23 の晩は審査の事情の網に当たる呼び出し 88回が試験の歯止めで止まり、その問題は比べに使えなかった（#1669 ③）。網に当たる呼び出しは DeepSeek には出さない（竹内さんの決め）
+    //   ＝OpenAI の余りの内で測る道（app/lib/llm-alt-provider の examSpareTarget・回数は積む前の関所 exam-openai-spare）。赤＝止まったのに道が off・上限の内なのに止まった（道の抜け）
+    id: "exam_openai_spare",
+    label: "審査の事情の網で止まる試験の呼び出しが、OpenAI の余りの内で測れている（DeepSeek には出さない・決め 061d883d）",
+    must: `${SPARE_WATCH_HOURS}時間の試験で、審査の事情の網で止まった呼び出しが 0・または余りの道が on で上限まで使った（関所が回さないと決めた時は理由つき）`,
+    owner: "作業員W2",
+    next: "道が off: 試験の係の env に EXAM_OPENAI_SPARE=on と枠（EXAM_OPENAI_SPARE_ALLOWANCE_USD=500・EXAM_OPENAI_SPARE_RESET_DAY=10）を書く（統括役の決め・関所は余りの見込みと試験の線 $450 で回数を決める）。道の抜け: app/lib/llm-alt-provider.ts の examSpareTarget の前で Claude に回る道を探し、app/lib/__tests__/exam-openai-spare-route.test.ts に足す",
+    kb: ["061d883d"],
+    ledgerItem: 1680,
+    judge: (f) => examSpareVerdict(f.examSpare, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

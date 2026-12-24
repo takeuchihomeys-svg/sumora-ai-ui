@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts } from "../../check-improve-flow";
+import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts, examSpareFacts } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
@@ -65,6 +65,7 @@ const green: FlowFacts = {
   examGuards: { at: "2026-12-22T19:00:00Z", typedGuards: true, counts: { aix_wrong: 233, pii: 2, promise_drop: 134 }, eff2: 69, complete: 69 },
   ruleVsBrain: { night: "2026-12-22", cands: 1, clash: 120, decisions: 30_000, problems: [] },
   fullRecord: { at: new Date(NOW - 86_400_000).toISOString(), turns: 1000, notInGuide: 20, aixFirst: 15, afterOther: 5, followup: 80, dedup: true },
+  examSpare: { runs: [{ at: new Date(NOW - 3_600_000).toISOString(), route: "script:brain-exam-rt-on-1225", blockedScreening: 0, openaiCalls: 2, openaiUsd: 0.1, spareOn: true, spareTaken: 0, spareMax: 40 }], gates: [] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -714,5 +715,28 @@ t("全部の記録の番の表: 無い＝赤・読んでいない＝？・古い
     writeFileSync(join(dir, "summary.json"), JSON.stringify({ at: f.at, turns: 45, notInGuide: 22, aixFirst: 22, afterOther: 5, followup: 7, dedup: { dupTyped: 3 }, status: {} }));
     assert.deepEqual(fullRecordFacts(dir), { ...f, followup: 7, dedup: true });
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+// 2026-12-25 作業員W2（#1680・KB 061d883d）: 審査の事情の網で止まる試験の呼び出しが OpenAI の余りで測れているか
+t("OpenAI の余り（試験）: 止まったのに道が off＝赤・上限の内で止まった＝赤・止まりが 0＝緑・記録が無い＝？・行は全部の記録の表の後", () => {
+  const runAt = new Date(NOW - 3_600_000).toISOString();
+  const run = { at: runAt, route: "script:brain-exam-rt-main-1225", blockedScreening: 44, openaiCalls: 0, openaiUsd: 0, spareOn: false, spareTaken: null, spareMax: null };
+  assert.equal(st(green, "exam_openai_spare").state, "ok");
+  const off = st({ ...green, examSpare: { runs: [run], gates: [] } }, "exam_openai_spare");
+  assert.equal(off.state, "bad"); assert.match(off.why, /余りの道が off/); assert.equal(off.ledgerItem, 1680);
+  assert.equal(st({ ...green, examSpare: { runs: [{ ...run, spareOn: true, spareTaken: 3, spareMax: 50 }], gates: [] } }, "exam_openai_spare").state, "bad");
+  assert.equal(st({ ...green, examSpare: null }, "exam_openai_spare").state, "unknown");
+  assert.equal(st({ ...green, examSpare: undefined }, "exam_openai_spare").state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("exam_openai_spare"), ids.indexOf("full_record_turns") + 1, "全部の記録の表の行の後・研究の型の行（配列の最後）の前");
+  const dir = mkdtempSync(join(tmpdir(), "spare-"));
+  try {
+    assert.equal(examSpareFacts(dir), null, "runs.jsonl が無ければ null");
+    writeFileSync(join(dir, "runs.jsonl"), JSON.stringify(run) + "\n壊れた行\n");
+    writeFileSync(join(dir, "gate.jsonl"), JSON.stringify({ at: runAt, label: "x", mode: "on", hold: true, why: "余りの見込みが無い", spareUsd: -1, nightCapUsd: 0, maxCalls: 0 }) + "\n");
+    const f = examSpareFacts(dir)!;
+    assert.equal(f.runs.length, 1, "壊れた行は飛ばす"); assert.equal(f.gates.length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/examSpare: examSpareFacts\(\)/.test(src), "collectFlowFacts の返す物に examSpare が無い");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);
