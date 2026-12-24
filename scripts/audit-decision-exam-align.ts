@@ -12,6 +12,8 @@ import { alignConflicts, reachOf, reachByMarks, switchesOfDecision, alignGaps, r
 import { resolveReplyScene } from "../app/lib/reply-scene";
 import { SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
 import { isDaytimeJst } from "./lib/relation-weight";
+// 2026-12-24 W2（台帳 #1622）: 問題の spec の試す決めの欄（decisions）でも数える（本文に問題の番号が無い決めもつながる・欄の決めの退役＝見直し待ち）
+import { alignByField, type DecisionGold } from "./lib/exam-problem-decisions";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -31,6 +33,16 @@ const listOf = <T>(j: unknown): T[] => (Array.isArray(j) ? j : ((j as { problems
   const sceneOf = new Map(pj.map((p) => [p.id, p.customer ? resolveReplyScene({ customerText: String(p.customer) }).scene : null]));
   const probs = spec.map((p) => ({ ...p, sub: p.sub ?? subOf.get(p.id) ?? undefined, scene: sceneOf.get(p.id) ?? null }));
   const { rows, linked } = alignConflicts(ds, probs);
+  // 2026-12-24 W2（#1622）: 欄でつなぐ（決めの本文に問題の番号が無くても・12/23 までの「つなげた決め3本」は本文の番号の当たりだけ）。退役は上書き先の頭8字（2列だけ読む）
+  const retired = new Map<string, string | null>();
+  for (let from = 0; from < 20000; from += 1000) { const { data, error } = await sb.from("system_design_thinking").select("id, superseded_by").eq("is_current", false).order("id").range(from, from + 999); if (error) throw new Error(error.message); for (const r of (data ?? []) as Array<{ id: string; superseded_by: string | null }>) retired.set(String(r.id).slice(0, 8), r.superseded_by ? String(r.superseded_by).slice(0, 8) : null); if ((data ?? []).length < 1000) break; }
+  const fa = alignByField(probs as unknown as Array<DecisionGold & { id: string }>, new Set(ds.map((d) => d.id.slice(0, 8))), retired);
+  const byNumber = linked.size;
+  for (const [k, l] of fa.linked) { const cur = linked.get(k) ?? []; for (const m of l) if (!cur.some((x) => x.problem === m.problem && x.move === m.move && x.polarity === m.polarity)) cur.push(m); linked.set(k, cur); }
+  const probOf = new Map(probs.map((p) => [p.id, p]));
+  for (const c of fa.conflicts) { const d = ds.find((x) => x.id.startsWith(c.kb)); const p = probOf.get(c.problem); rows.push({ kb: c.kb, title: (d?.title ?? "").slice(0, 60), priority: d?.priority ?? null, problem: c.problem, scene: p?.scene ?? p?.sub ?? p?.type ?? "-", move: c.move, polarity: c.polarity, kind: c.kind, quote: c.quote, strength: "欄" }); }
+  console.log(`欄: 試す決めの欄を持つ問題 ${fa.withField}/${fa.problems}・欄でつないだ決め ${fa.linked.size}（本文の番号の当たり ${byNumber} と合わせて ${linked.size}）・欄の食い違い ${fa.conflicts.length}・欄の決めが退役 ${fa.retired.length}問（見直し待ち）・設計知見に無い ${fa.unknown.length}`);
+  for (const r of fa.retired.slice(0, 20)) console.log(`  見直し待ち ${r.problem}: 決め ${r.kb} が退役（上書き ${r.by ?? "不明"}）`);
   let reach: Map<string, number> | null = null;
   if (!flag("no-reach") && !isDaytimeJst(Date.now())) {
     const since = new Date(Date.now() - (Number(arg("days", "7")) || 7) * 86_400_000).toISOString();
@@ -66,7 +78,7 @@ const listOf = <T>(j: unknown): T[] => (Array.isArray(j) ? j : ((j as { problems
   console.log(`穴 ${gaps.length}（食い違い＝counting・届いていない＝material）`);
   if (flag("write")) {
     const f = join(examCacheRoot(), "decision-exam-align.json");
-    writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), day, decisions: ds.length, problems: probs.length, linked: Object.fromEntries(linked), rows, reach: reach ? Object.fromEntries(reach) : null, gaps, morning: `- 竹内さんの決めと試験の正解（決め ${ds.length}・問題と当たった決め ${linked.size}）: 食い違い ${strong.length}${strong.length ? `（${strong.slice(0, 3).map((r) => `${r.kb}×${r.problem}`).join("・")}）` : ""}・場面で当たった要確認 ${weak.length}・ブレインに届いていない決め ${reach ? [...reach.values()].filter((n) => n === 0).length : "（数えていない）"}` }, null, 1));
+    writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), day, decisions: ds.length, problems: probs.length, linked: Object.fromEntries(linked), rows, reach: reach ? Object.fromEntries(reach) : null, gaps, field: { withField: fa.withField, problems: fa.problems, linked: fa.linked.size, conflicts: fa.conflicts.length, retired: fa.retired, unknown: fa.unknown }, morning: `- 竹内さんの決めと試験の正解（決め ${ds.length}・問題と当たった決め ${linked.size}・試す決めの欄 ${fa.withField}/${fa.problems}問${fa.retired.length ? `・欄の決めが退役 ${fa.retired.length}問＝見直し待ち` : ""}）: 食い違い ${strong.length}${strong.length ? `（${strong.slice(0, 3).map((r) => `${r.kb}×${r.problem}`).join("・")}）` : ""}・場面で当たった要確認 ${weak.length}・ブレインに届いていない決め ${reach ? [...reach.values()].filter((n) => n === 0).length : "（数えていない）"}` }, null, 1));
     console.log(`書いた: ${f}`);
   }
   if (!existsSync(join(process.cwd(), "scripts", "brain-exam", "problems.json"))) console.log("（problems.json が無い＝場面は spec の type）");

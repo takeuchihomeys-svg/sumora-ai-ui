@@ -185,6 +185,8 @@ async function main() {
     probs.splice(0, probs.length, ...probs.filter((p) => !rm.has(String((p as unknown as { id?: string }).id ?? ""))));
     console.log(`  表から外れた前の問題を除いた: ${removed.join(",")}`);
   }
+  // 2026-12-24 W2（#1622）: 表は自動で作る（正解はスタッフの実際の一手）＝試す決めの欄の門は通さない。欄の無い新しい問題の数だけ出す（付けは scripts/exam-problem-decisions.ts --apply・費用0）
+  if (added.length) console.log(`  試す決めの欄の無い新しい問題 ${added.length}（表は門を通さない・付けは scripts/exam-problem-decisions.ts --apply）`);
   if (updated.length) console.log(`  前に作った問題の正解・札を今の決まりに揃えた: ${updated.join(",")}`);
   writeFileSync(SPEC_FILE, JSON.stringify(spec, null, 1));
   try { writeLedger(examCacheRoot(), withSpec(ensureLedger(examCacheRoot(), process.cwd(), spec), spec)); } catch { /* 控えを書けなくても足す */ }

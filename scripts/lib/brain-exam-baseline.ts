@@ -46,6 +46,8 @@ export function problemHash(p: unknown): string {
     const rest = { ...(p as Record<string, unknown>) }; delete rest.builtAt;
     // 2026-11-05 作業員1: 元の番の経過（staffDelayMin・再生の時計の材料）は問題の中身でない＝足しても前の取り置き・揺れの記録を作り直さない
     delete rest.staffDelayMin;
+    // 2026-12-24 W2（台帳 #1622）: 試す決めの欄（decisions）も問題の中身でない＝付けても前の取り置き・揺れの記録を作り直さない（欄の無い問題の hash は変わらない）
+    delete rest.decisions;
     return sha(JSON.stringify(rest)).slice(0, 12);
   }
   return sha(JSON.stringify(p)).slice(0, 12);

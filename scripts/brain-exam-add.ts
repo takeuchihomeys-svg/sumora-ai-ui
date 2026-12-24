@@ -18,7 +18,8 @@
 //   ③ 1問足す（正解は自分で決めて書く。決まらない番は足さない）
 //      npx tsx --env-file=.env.local scripts/brain-exam-add.ts --add --conv=<会話id> --at=<お客様の最後の通の ISO> --type=出し切り \
 //        --accept=返信,AIX:zenryoku_support --must-not=2段:pickup,AIX:物件 --ask="もう少し探して|reply|新着を随時確認し出次第お送りする" \
-//        [--ask=…] [--ng="…"] [--tags=謝罪] --why="竹内さんがそうした理由（会話から言える事だけ）"
+//        [--ask=…] [--ng="…"] [--tags=謝罪] --why="竹内さんがそうした理由（会話から言える事だけ）" \
+//        --decision="<決めの頭8字>|<一手>|allow|forbid|<決めの言葉>"（何本でも・2026-12-24 #1622: 試す決めの欄が無い・正解と食い違う問題は足さない・止める EXAM_ADD_DECISIONS=off）
 //   accept / must-not の符号は scripts/lib/brain-exam-score.ts の先頭（返信・2段:<種類>・なし・AIX:<action>[/<ピッカー>]・AIX:物件）。
 import { ledgerTableAllowed } from "./lib/exam-ledger-floor";
 import { baseShrinkRefusal } from "./lib/exam-base-problems";
@@ -44,6 +45,9 @@ import { publishProblems, readSharedProblem, sharedProblemsEnabled, SHARED_PROBL
 import { ensureLedger, nextIdNumber, withSpec, writeLedger } from "./lib/exam-id-ledger";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { sceneSliceOf } from "./lib/exam-after-ours";
+// 2026-12-24 W2（台帳 #1622・統括役の頼み）: 問題が試す竹内さんの決めの欄（形は decision-exam-align の linked と同じ {kb, move, polarity, quote}）
+import { parseDecisionArg, DECISION_ARG_HELP, type ProblemDecision } from "./lib/exam-problem-decisions";
+import { decisionGateRefusal } from "./lib/exam-problem-decisions-server";
 
 /** 2026-11-07 統括役: 番号は spec と使った id の控えの両方の最大＋1（外した id を別の番に使い回さない・exam-id-ledger） */
 function nextNumber(spec: ExamSpec[]): number { try { return nextIdNumber(spec, ensureLedger(examCacheRoot(), process.cwd(), spec)); } catch { return nextIdNumber(spec, null); } }
@@ -75,6 +79,13 @@ export type ExamSpec = {
   property?: string;
   /** 2026-10-15 回す所（brain-exam.ts --stage=auto の時）: brain＝ブレインまで／draft＝下書きまで。無ければ scripts/brain-exam/stage-by-type.json の型 → brain */
   stage?: "brain" | "draft";
+  /**
+   * 2026-12-24 W2（台帳 #1622・統括役の頼み・竹内さん 12/24 KB 4d192a1b「試験の土台をちゃんと整備して」）: この問題が試す竹内さんの決め。
+   *   形は decision-exam-align の linked の1行と同じ（kb＝決めの頭8字・move＝試験の符号・polarity＝allow（正解の accept に入る）／forbid（mustNot に入る）・quote＝決めの言葉）。
+   *   足す入口（--add・--add-batch・realmiss-add-watch）は欄が無い・正解と食い違う物を断る。今ある問題は scripts/exam-problem-decisions.ts が費用0で付ける。
+   *   問題の中身の hash（problemHash）・正解の hash（specHashOf）には入れない＝付けても前の取り置き・共有の置き場を作り直さない
+   */
+  decisions?: ProblemDecision[];
 };
 export type ExamMsg = {
   s: "customer" | "staff"; t: string; aix: boolean; ago: number;
@@ -345,6 +356,11 @@ async function add() {
   const accept = arg("accept").split(",").map((x) => x.trim()).filter(Boolean);
   if (!conv || !at || !type || !accept.length || !why) throw new Error("--conv --at --type --accept --why は必須（正解が決まらない番は足さない）");
   const asks: ExamAsk[] = argAll("ask").map((a) => { const [q, route, point] = a.split("|"); if (!/^(reply|promise|aix|none)$/.test(route ?? "")) throw new Error(`--ask の答え方は reply|promise|aix|none: ${a}`); return { q, route: route as ExamAsk["route"], point: point ?? "" }; });
+  // 2026-12-24 W2（#1622）: --decision="<決めの頭8字>|<一手>|allow|forbid|<決めの言葉>"（何本でも）
+  const parsed = argAll("decision").map((d) => ({ raw: d, r: parseDecisionArg(d) }));
+  const badDec = parsed.filter((x) => typeof x.r === "string");
+  if (badDec.length) throw new Error(`--decision の形が違う: ${badDec.map((x) => `${x.raw}（${String(x.r)}）`).join("／")}。${DECISION_ARG_HELP}`);
+  const decisions = parsed.map((x) => x.r as ProblemDecision);
   const spec = readSpec();
   if (spec.some((s) => s.conv === conv && Math.abs(ms(s.at) - ms(at)) < 60_000)) throw new Error("同じ番はもう入っています");
   const n = nextNumber(spec);
@@ -353,7 +369,11 @@ async function add() {
     conv, at, accept, mustNot: arg("must-not").split(",").map((x) => x.trim()).filter(Boolean), asks, ng: argAll("ng"), why,
     addedAt: new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10), addedBy: arg("by", "brain-exam-add"),
     ...(arg("property") ? { property: arg("property") } : {}),
+    ...(decisions.length ? { decisions } : {}),
   };
+  // 2026-12-24 W2（#1622）: 試す決めの欄の門（欄が無い・形が違う・退役した決め・正解と食い違う・その一手を試していない → 足さない）
+  const refusal = await decisionGateRefusal(sb, s);
+  if (refusal) throw new Error(refusal);
   const built = await buildProblem(s);
   if (typeof built === "string") throw new Error(`この番は問題にできません: ${built}`);
   writeFileSync(SPEC_FILE, JSON.stringify([...spec, s], null, 1)); noteIds([...spec, s]);
@@ -473,6 +493,8 @@ async function addBatch() {
   const skipped: string[] = [];
   for (const it of items) {
     if (!it.conv || !it.at || !it.type || !it.accept?.length || !it.why) { skipped.push(`${it.conv}: 必須が無い`); continue; }
+    // 2026-12-24 W2（#1622）: 試す決めの欄（decisions）の門＝欄が無い・正解と食い違う番は足さない
+    { const refusal = await decisionGateRefusal(sb, it as never); if (refusal) { skipped.push(`${it.conv} ${it.at}: ${refusal}`); continue; } }
     if (spec.some((s) => s.conv === it.conv && Math.abs(ms(s.at) - ms(it.at)) < 60_000 && !!s.pcAssume === !!it.pcAssume)) { skipped.push(`${it.conv} ${it.at}: もう入っている`); continue; }
     const s: ExamSpec = { ...it, id: `q${String(n + 1).padStart(3, "0")}`, addedAt: new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10), addedBy: it.addedBy ?? "brain-exam-add --add-batch" } as ExamSpec;
     const built = await buildProblem(s);
@@ -542,6 +564,6 @@ if (require.main === module) {
     else if (flag("suggest-sends")) await suggestSends();
     else if (flag("suggest-scenes")) await suggestScenes();
     else if (arg("add-batch")) await addBatch();
-    else console.log("使い方: --rebuild [--only=q001,q002] ／ --gate-check [--remove-from-problems] ／ --suggest [--days=14] ／ --add --conv= --at= --type= --accept= --why= [--must-not=] [--ask=] [--ng=] [--tags=]");
+    else console.log("使い方: --rebuild [--only=q001,q002] ／ --gate-check [--remove-from-problems] ／ --suggest [--days=14] ／ --add --conv= --at= --type= --accept= --why= --decision=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉> [--must-not=] [--ask=] [--ng=] [--tags=]");
   })().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });
 }
